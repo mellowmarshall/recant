@@ -23,7 +23,7 @@ pub fn module(name: &str) -> String {
 }
 
 /// The number after `"key":` in the JSON text `out`.
-fn field(out: &str, key: &str) -> usize {
+pub fn field(out: &str, key: &str) -> usize {
     let tail = out
         .split(&format!("\"{key}\":"))
         .nth(1)
@@ -67,13 +67,36 @@ impl Program {
         let path = file.path().to_str().unwrap();
         let stats = recant(&["build", path, "--stats", "--json"]);
         assert_eq!(stats.code, Exit::Ok, "{source}\n{stats:?}");
+        let words = |ty: &str| if ty.ends_with("64") { 2 } else { 1 };
         Program {
             vars: field(&stats.out, "vars"),
             msize: field(&stats.out, "msize"),
-            lens: arrays.iter().map(|a| a.2).collect(),
+            lens: arrays.iter().map(|a| a.2 * words(a.1)).collect(),
             file,
             vectors: 0,
         }
+    }
+
+    /// The arrays of the R-MIR end store that `recant run` printed in `out`,
+    /// one word list per array as [`Program::store`] takes them.
+    pub fn arrays(&self, out: &str) -> Vec<Vec<u32>> {
+        let line = out
+            .lines()
+            .find_map(|l| l.strip_prefix("mir: ["))
+            .unwrap_or_else(|| panic!("no R-MIR store in {out}"));
+        let words: Vec<u32> = line
+            .trim_end_matches(']')
+            .split(", ")
+            .map(|w| w.parse().unwrap())
+            .collect();
+        let mut at = self.vars;
+        self.lens
+            .iter()
+            .map(|&n| {
+                at += n;
+                words[at - n..at].to_vec()
+            })
+            .collect()
     }
 
     /// Its path.
@@ -81,7 +104,8 @@ impl Program {
         self.file.path().to_str().unwrap()
     }
 
-    /// The whole store with each array's words; local memory is zero.
+    /// The whole store with each array's words (two, low word first, for a
+    /// 64-bit element); local memory is zero.
     pub fn store(&self, arrays: &[Vec<u32>]) -> Vec<u32> {
         let mut all = vec![0; self.vars];
         for (words, len) in arrays.iter().zip(&self.lens) {

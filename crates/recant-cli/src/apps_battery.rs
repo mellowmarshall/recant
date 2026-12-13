@@ -17,8 +17,9 @@
 //!   4-state range-bearing `EkfQ16`, another filter [I]) over 12 steps.
 //! - App 2 on Recant-Core, one control tick: [`crate::apps_auv`] rows and
 //!   [`crate::apps_auv_tank`] (the lifted `PidQ15::step`, the mean of
-//!   Baseline A's 32-sample closed loop; `EkfQ16` is not priced on either
-//!   side here).
+//!   Baseline A's 32-sample closed loop; App 2 prices its EKF step,
+//!   `std/ekf_q16.rc`, on Recant-Core too, but its tank and schedule are
+//!   not priced [I], so this event is the PID part on either side).
 //! - App 3, one inference: `recant_engine::apps_vib` (the Q15 FIR, the
 //!   `qcnn` GEMM tiles and its max-pooling runs) and
 //!   `recant_engine::apps_vib_onnx` (the FIR, the tiles and the pool and
@@ -70,7 +71,7 @@ use crate::apps_battery_power::SYSTEM;
 use crate::scorecard_entry_pid::PID_SAMPLES;
 
 /// The system work not priced in any table [I].
-pub const NOT_PRICED: &str = "radio / RF transmission of the log frames not priced [I] outside the Radio TX section (its payload bits only, a LOWER BOUND [I]); DC-DC converter efficiency and quiescent loss beyond the stated sleep floor not priced [I]; sensor analog bias, warm-up and drift not priced [I]; harvester intermittency (dark hours, still machines), its storage capacitor's leakage and its cold start not priced [I] (every harvest is a mean); the cell's capacity fade under pulse load, temperature and its rising internal resistance not priced [I]; Tier-2 NVM program and erase energy of the log frames not priced [I]; board leakage not priced [I]; App 2 on the engine array runs the scalar steady-state Q16.16 Kalman filter `ekf_1d_q16.rc` (fixed gain, no Jacobian, no matrix inverse) while Baseline A's `ekf_q16` runs the 4-state range-bearing `EkfQ16`, another filter [I]: that ratio compares two filters, not one filter on two machines [I]; the 6-DOF navigation EKF not priced on either side [I]; every compute boundary of Apps 1..3 as their sections state (configuration loads and input streaming, controller-side im2col and the ONNX stages App 3 marks controller-side, `EkfQ16` on Recant)";
+pub const NOT_PRICED: &str = "radio / RF transmission of the log frames not priced [I] outside the Radio TX section (its payload bits only, a LOWER BOUND [I]); DC-DC converter efficiency and quiescent loss beyond the stated sleep floor not priced [I]; sensor analog bias, warm-up and drift not priced [I]; harvester intermittency (dark hours, still machines), its storage capacitor's leakage and its cold start not priced [I] (every harvest is a mean); the cell's capacity fade under pulse load, temperature and its rising internal resistance not priced [I]; Tier-2 NVM program and erase energy of the log frames not priced [I]; board leakage not priced [I]; App 2 on the engine array runs the scalar steady-state Q16.16 Kalman filter `ekf_1d_q16.rc` (fixed gain, no Jacobian, no matrix inverse) while Baseline A's `ekf_q16` runs the 4-state range-bearing `EkfQ16`, another filter [I]: that ratio compares two filters, not one filter on two machines [I]; the 4-state filter itself, `std/ekf_q16.rc`, does not map onto the engine array and is priced on Recant-Core in App 2's tick only, not in these events [I]; the 6-DOF navigation EKF not priced on either side [I]; every compute boundary of Apps 1..3 as their sections state (configuration loads and input streaming, controller-side im2col and the ONNX stages App 3 marks controller-side)";
 
 /// The ADC samples of one App 1 grid cycle: the 64-point FFT's input [I].
 pub const GRID_ADC_SAMPLES: u32 = 64;
@@ -390,7 +391,7 @@ pub fn auv(
             Ok(Event {
                 app: "App 2 on the core: auv_drone_kalman_pid (#46)".into(),
                 unit: "one control tick (the PidQ15::step part)",
-                source: "`recant_cli::apps_auv` rows and `apps_auv_tank` (`EkfQ16` not priced on either side [I])",
+                source: "`recant_cli::apps_auv` rows and `apps_auv_tank`, the `PidQ15::step` part (App 2's EKF step is priced in its tick, not in this event [I])",
                 set: p.name.clone(),
                 label: p.label(),
                 rows: rs.len(),

@@ -7,8 +7,14 @@
 //! `recant-workloads`) on every entry. `PidQ15::step` lifts whole; both
 //! EKF entries are refused, and [`Tick::ekf`] keeps the lifter's own
 //! reason, read at run time. An EKF entry that lifts is an error: it must
-//! then be priced here. The EKF is not priced on Recant-Core [I]
-//! ([`NOT_PRICED`]).
+//! then be priced from the lift here.
+//!
+//! **The EKF.** The same 4-state filter runs on Recant-Core as the Recant
+//! source `std/ekf_q16.rc` (#2022): the first of Baseline A's
+//! [`EKF_STEPS`] steps, bit-exact with the native step
+//! ([`crate::apps_auv_ekf`]). One tick's EKF energy is that step's forward
+//! [`Ledger::of`]; Baseline A's run of [`EKF_STEPS`] steps is that step
+//! times [`EKF_STEPS`], scaled, not run [I].
 //!
 //! **The run.** The lifted `step` runs on the core model once per sample
 //! of Baseline A's 32-sample closed loop (`crate::scorecard_entry_pid`),
@@ -22,10 +28,11 @@
 //! forward runs' [`Ledger::of`] (clocked; all N contexts held, or idle
 //! contexts stopped, #301) at every stage-2 pick and η: the core figure
 //! and the restated core (#410, the front end priced [I]). Baseline A is
-//! `ekf_q16` / [`EKF_STEPS`] + `pid` / 32 from `baseline_a.tsv`; the ratio
-//! is against the `pid` part only, whose row runs the plant and harness
-//! too [I]. Every row carries its set's label: CALIBRATED at 10 MHz,
-//! UNCALIBRATED at 1 MHz (#23's gate state at each pick).
+//! `ekf_q16` / [`EKF_STEPS`] + `pid` / 32 from `baseline_a.tsv`; the PID
+//! ratio is against the `pid` part, whose row runs the plant and harness
+//! too [I], and the EKF ratio against the `ekf_q16` part. Every row carries
+//! its set's label: CALIBRATED at 10 MHz, UNCALIBRATED at 1 MHz (#23's gate
+//! state at each pick).
 //!
 //! **Continuous vs burst.** The tick's tank at [`TICK_HZ`] [I] is
 //! [`crate::apps_auv_tank`], from the core model's own tank traces.
@@ -33,12 +40,14 @@
 use std::fmt::Write;
 
 use recant_core_model::energy::{Baseline, Gating, Hold, Ledger, Prices, Tables};
-use recant_core_model::events::Events;
+use recant_core_model::events::{Bits, Events};
+use recant_core_model::pipeline::Core;
 use recant_core_model::timing::Timing;
-use recant_emu::machine::Dir;
+use recant_emu::machine::{Dir, Machine};
 use recant_energy::calibrate::Pair;
 use recant_mir::wf;
 
+use crate::apps_auv_ekf::{self, EkfStep};
 use crate::apps_auv_tank::{self, TickTank};
 use crate::core_lockstep::{self, CoreRun};
 use crate::scorecard_entry_pid::{self as pid, PID_SAMPLES, PidClosedLoop};
@@ -69,7 +78,7 @@ pub const MODES: [(&str, Hold); 2] = [
 ];
 
 /// The work of a tick that is not priced on Recant-Core [I].
-pub const NOT_PRICED: &str = "`EkfQ16::predict` and `EkfQ16::update` not priced [I] (the lifter refuses both, reasons below), so Baseline A's 4-state range-bearing EKF has no Recant-Core figure and the scope of a 6-DOF navigation EKF is not priced either [I]; Baseline A's `pid` row runs the first-order plant and the harness around `PidQ15::step`, an upper bound on the step alone [I]; the controller's I/O and the sensor reads not priced [I]";
+pub const NOT_PRICED: &str = "the lifter refuses `EkfQ16::predict` and `EkfQ16::update` (reasons below), so the EKF is priced as the Recant source `std/ekf_q16.rc`, bit-exact with them, not as their lift [I]; only the first of Baseline A's EKF steps runs on the core, and the run's figure is that step × the steps, scaled [I]; the EKF's tank and its schedule not priced [I] (one step takes more core cycles than a tick period at either pick); the scope of a 6-DOF navigation EKF not priced [I]; Baseline A's `pid` row runs the first-order plant and the harness around `PidQ15::step`, an upper bound on the step alone [I]; the controller's I/O and the sensor reads not priced [I]";
 
 /// The step limit of each leg of a run.
 const LIMIT: u64 = 200_000;
@@ -105,6 +114,8 @@ pub struct Tick {
     pub config: ([i32; 3], (i16, i16)),
     /// The PID calls, one per sample.
     pub steps: Vec<Step>,
+    /// The first EKF step of Baseline A's run, on the core.
+    pub ekf_step: EkfStep,
     /// The integrator after the last sample.
     pub integ: i64,
 }
@@ -128,6 +139,10 @@ pub struct TickRow {
     pub pid_a: f64,
     /// Baseline A's `ekf_q16` per tick, J.
     pub ekf_a: f64,
+    /// The EKF step's core figure per tick, J (low..high).
+    pub ekf_core: Pair,
+    /// Its restated core, J (low..high).
+    pub ekf_restated: Pair,
 }
 
 impl TickRow {
@@ -135,6 +150,13 @@ impl TickRow {
     pub fn ratios(&self) -> (Pair, Pair) {
         let r = |x: Pair| (x.0 / self.pid_a, x.1 / self.pid_a);
         (r(self.core), r(self.restated))
+    }
+
+    /// The EKF's core figure and restated core over Baseline A's `ekf_q16`
+    /// per tick.
+    pub fn ekf_ratios(&self) -> (Pair, Pair) {
+        let r = |x: Pair| (x.0 / self.ekf_a, x.1 / self.ekf_a);
+        (r(self.ekf_core), r(self.ekf_restated))
     }
 }
 
@@ -165,29 +187,26 @@ fn pid_spec() -> Result<(&'static PidClosedLoop, EntryTarget), String> {
     }
 }
 
-/// Run the machine of `store` on the core of shape `t`
-/// ([`core_lockstep::forward`]), then run back. The step (`input` and `u`
-/// left 0) and the forward run's end store.
-fn on_core(
+/// Run the machine of `store` (`run` from its loaded machine, at most
+/// `limit` instructions a leg), then run back from the end. The run and
+/// the forward run's end store; a backward run that does not give back
+/// `store` is refused.
+pub(crate) fn on_core<R>(
     c: &recant_backend::Compiled,
     store: &[u32],
-    t: Timing,
-) -> Result<(Step, Vec<u32>), String> {
+    limit: u64,
+    run: impl FnOnce(Machine) -> Result<(R, Core), String>,
+) -> Result<(R, Vec<u32>), String> {
     let m = c.try_load(store, Dir::Forward).map_err(|e| e.to_string())?;
-    let (run, mut core) = core_lockstep::forward(m, t, LIMIT)?;
+    let (r, mut core) = run(m)?;
     let end = c.store(core.outcome(0).machine());
     core.set_dir(0, Dir::Backward).map_err(|v| v.to_string())?;
-    core.run(LIMIT, |_, _| {}).map_err(|v| v.to_string())?;
+    core.run(limit, |_, _| {}).map_err(|v| v.to_string())?;
     let back = core.outcome(0);
     if back.trap().is_none() || c.store(back.machine()) != store {
         return Err("the backward run does not give back the start store".into());
     }
-    let step = Step {
-        core: run,
-        input: (0, 0),
-        u: 0,
-    };
-    Ok((step, end))
+    Ok((r, end))
 }
 
 /// Every sample of `pc`'s closed loop through the lifted `l` (entry
@@ -215,8 +234,13 @@ fn pid_steps(
         given.extend(mem);
         let store = crate::profile_lifted::lifted_store(l, name, Some(&given))
             .map_err(|e| format!("{name} {what}: {e:?}"))?;
-        let (mut step, end) =
-            on_core(&c, &store, t).map_err(|e| format!("whole entry `{name}` {what}: {e}"))?;
+        let (run, end) = on_core(&c, &store, LIMIT, |m| core_lockstep::forward(m, t, LIMIT))
+            .map_err(|e| format!("whole entry `{name}` {what}: {e}"))?;
+        let mut step = Step {
+            core: run,
+            input: (0, 0),
+            u: 0,
+        };
         let next: [u32; 16] = end
             .get(mem_at..mem_at + 16)
             .and_then(|s| s.try_into().ok())
@@ -260,23 +284,35 @@ pub fn run(ir: &str, t: Timing) -> Result<Tick, String> {
         timing: t,
         config: (pc.gains_q16, pc.output),
         steps,
+        ekf_step: apps_auv_ekf::run(t)?,
         integ,
     })
+}
+
+/// The core figure and restated core of `runs` at `p`, `eta`, `hold`: the
+/// mean of their forward runs' ledgers.
+fn mean_ledger(runs: &[(&Events, &Bits)], p: &Prices, eta: f64, hold: Hold) -> (Pair, Pair) {
+    let n = runs.len() as f64;
+    let (mut core, mut restated) = ((0.0, 0.0), (0.0, 0.0));
+    for (e, b) in runs {
+        let l = Ledger::of(e, b, p, eta, Gating::Clocked, hold);
+        let (c, r) = (l.core(), l.core_restated());
+        core = (core.0 + c.0 / n, core.1 + c.1 / n);
+        restated = (restated.0 + r.0 / n, restated.1 + r.1 / n);
+    }
+    (core, restated)
 }
 
 impl Tick {
     /// The PID step's core figure and restated core per tick at `p`,
     /// `eta`, `hold`: the mean over the samples.
     pub fn ledger(&self, p: &Prices, eta: f64, hold: Hold) -> (Pair, Pair) {
-        let n = self.steps.len() as f64;
-        let (mut core, mut restated) = ((0.0, 0.0), (0.0, 0.0));
-        for s in &self.steps {
-            let l = Ledger::of(&s.core.events, &s.core.bits, p, eta, Gating::Clocked, hold);
-            let (c, r) = (l.core(), l.core_restated());
-            core = (core.0 + c.0 / n, core.1 + c.1 / n);
-            restated = (restated.0 + r.0 / n, restated.1 + r.1 / n);
-        }
-        (core, restated)
+        let runs: Vec<_> = self
+            .steps
+            .iter()
+            .map(|s| (&s.core.events, &s.core.bits))
+            .collect();
+        mean_ledger(&runs, p, eta, hold)
     }
 
     /// Core cycles and instructions retired per tick (the sample mean).
@@ -284,6 +320,13 @@ impl Tick {
         let n = self.steps.len() as f64;
         let sum = |f: fn(&Events) -> u64| self.steps.iter().map(|s| f(&s.core.events)).sum::<u64>();
         (sum(|e| e.cycles) as f64 / n, sum(|e| e.retired) as f64 / n)
+    }
+
+    /// The EKF step's core figure and restated core per tick at `p`,
+    /// `eta`, `hold`.
+    pub fn ekf_ledger(&self, p: &Prices, eta: f64, hold: Hold) -> (Pair, Pair) {
+        let c = &self.ekf_step.core;
+        mean_ledger(&[(&c.events, &c.bits)], p, eta, hold)
     }
 }
 
@@ -305,6 +348,7 @@ pub fn rows(tick: &Tick, t: &Tables, prices: &[Prices]) -> Result<Vec<TickRow>, 
         for (mode, hold) in MODES {
             for &eta in p.etas() {
                 let (core, restated) = tick.ledger(p, eta, hold);
+                let (ekf_core, ekf_restated) = tick.ekf_ledger(p, eta, hold);
                 out.push(TickRow {
                     set: p.name.clone(),
                     label: p.label(),
@@ -314,6 +358,8 @@ pub fn rows(tick: &Tick, t: &Tables, prices: &[Prices]) -> Result<Vec<TickRow>, 
                     restated,
                     pid_a,
                     ekf_a,
+                    ekf_core,
+                    ekf_restated,
                 });
             }
         }
@@ -325,10 +371,15 @@ pub fn rows(tick: &Tick, t: &Tables, prices: &[Prices]) -> Result<Vec<TickRow>, 
 /// tank.
 pub fn markdown(tick: &Tick, rows: &[TickRow], tank: &[TickTank]) -> String {
     let (cycles, retired) = tick.per_tick();
+    let ekf = &tick.ekf_step.core;
+    let ekf_cycles = ekf.events.cycles;
+    let run_cycles = ekf_cycles * EKF_STEPS as u64;
     let lock: u64 = tick.steps.iter().map(|s| s.core.lockstep).sum();
     let mut s = format!(
-        "## App 2: auv_drone_kalman_pid (#46)\n\nOne control tick = one `EkfQ16` step (`predict` + `update`) and one `PidQ15::step`. On Recant-Core: the lifted `PidQ15::step` on Baseline A's {}-sample closed loop, each call bit-exact with the native step and run in lockstep with the emulator there and back ({lock} instructions compared), and run back to its start store; {cycles:.1} core cycles and {retired:.1} instructions per tick. Energy per tick = the mean of the forward runs' ledger (clocked) at every η of the set. Baseline A per tick = `ekf_q16` / {EKF_STEPS} + `pid` / {PID_SAMPLES}; ratio = Recant-Core's PID step over Baseline A's `pid` part. Not priced: {NOT_PRICED}.\n\n| EKF entry | Lift |\n|---|---|\n",
-        tick.steps.len()
+        "## App 2: auv_drone_kalman_pid (#46)\n\nOne control tick = one `EkfQ16` step (`predict` + `update`) and one `PidQ15::step`. On Recant-Core: the lifted `PidQ15::step` on Baseline A's {}-sample closed loop, each call bit-exact with the native step and run in lockstep with the emulator there and back ({lock} instructions compared), and run back to its start store; {cycles:.1} core cycles and {retired:.1} instructions per tick. The EKF step as `std/ekf_q16.rc` (#2022) on the first of Baseline A's {EKF_STEPS} steps, bit-exact with the native `EkfQ16` step, run in lockstep there and back ({} instructions compared) and back to its start store, zero erasure; {ekf_cycles} core cycles and {} instructions per step. Baseline A's {EKF_STEPS}-step run on Recant-Core is that step × {EKF_STEPS}, scaled, not run [I]: {run_cycles} core cycles. Energy per tick = the mean of the forward runs' ledger (clocked) at every η of the set. Baseline A per tick = `ekf_q16` / {EKF_STEPS} + `pid` / {PID_SAMPLES}; ratio = Recant-Core's PID step over Baseline A's `pid` part; EKF ratio = Recant-Core's EKF step over Baseline A's `ekf_q16` part. Not priced: {NOT_PRICED}.\n\n| EKF entry | Lift |\n|---|---|\n",
+        tick.steps.len(),
+        ekf.lockstep,
+        ekf.events.retired
     );
     for e in &tick.ekf {
         let _ = writeln!(s, "| `{}` | refused: {} |", e.entry, e.reason);
@@ -339,14 +390,15 @@ pub fn markdown(tick: &Tick, rows: &[TickRow], tank: &[TickTank]) -> String {
             set.clone_from(&r.set);
             let _ = writeln!(
                 s,
-                "\n### {} ({})\n\n| Hold | η | PID step core (pJ) | PID step restated (pJ) | Baseline A `pid` / {PID_SAMPLES} (pJ) [I] | Ratio core | Ratio restated | EKF on Recant-Core | Baseline A `ekf_q16` / {EKF_STEPS} (nJ) | Baseline A tick (nJ) |\n|---|---|---|---|---|---|---|---|---|---|",
+                "\n### {} ({})\n\n| Hold | η | PID step core (pJ) | PID step restated (pJ) | Baseline A `pid` / {PID_SAMPLES} (pJ) [I] | Ratio core | Ratio restated | EKF step core (nJ) | EKF step restated (nJ) | EKF run core, step × {EKF_STEPS}, scaled [I] (nJ) | Baseline A `ekf_q16` / {EKF_STEPS} (nJ) | EKF ratio core | EKF ratio restated | Baseline A tick (nJ) |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
                 r.set, r.label
             );
         }
         let (rc, rr) = r.ratios();
+        let (ec, er) = r.ekf_ratios();
         let _ = writeln!(
             s,
-            "| {} | {} | {} | {} | {:.3} | {} | {} | not priced [I] | {:.3} | {:.3} |",
+            "| {} | {} | {} | {} | {:.3} | {} | {} | {} | {} | {} | {:.3} | {} | {} | {:.3} |",
             r.mode,
             r.eta,
             pair(r.core, 1e12, 3),
@@ -354,7 +406,12 @@ pub fn markdown(tick: &Tick, rows: &[TickRow], tank: &[TickTank]) -> String {
             r.pid_a * 1e12,
             pair(rc, 1.0, 4),
             pair(rr, 1.0, 4),
+            pair(r.ekf_core, 1e9, 3),
+            pair(r.ekf_restated, 1e9, 3),
+            pair(r.ekf_core, 1e9 * EKF_STEPS as f64, 3),
             r.ekf_a * 1e9,
+            pair(ec, 1.0, 4),
+            pair(er, 1.0, 4),
             (r.ekf_a + r.pid_a) * 1e9
         );
     }
@@ -374,6 +431,15 @@ mod tests {
             "for _ in 0..EKF_STEPS {",
             "ekf.predict(&m).expect(\"EKF prediction\");",
             "ekf.update(&m, &z).expect(\"EKF update\");",
+            "pub const EKF_TRUTH: [i32; 4] = [20 << 16, 10 << 16, 1 << 16, -(1 << 15)];",
+            "pub const EKF_PRIOR: [i32; 4] = [18 << 16, 12 << 16, 0, 0];",
+            "pub const EKF_PRIOR_VAR: [i64; 4] = [4 << 32, 4 << 32, 1 << 32, 1 << 32];",
+            "let qn = ONE_Q32 / 100;",
+            "r: q32(&[&[ONE_Q32 / 4, 0], &[0, ONE_Q32 / 10_000]]),",
+            "beacon: [0, 0],",
+            "&[ONE, 0, ONE, 0],",
+            "truth[0] += truth[2];",
+            "let z = vector(truth[0] - m.beacon[0], truth[1] - m.beacon[1]);",
         ] {
             assert!(
                 firmware.contains(line),

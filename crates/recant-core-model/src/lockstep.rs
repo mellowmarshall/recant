@@ -1,8 +1,9 @@
 //! The model against the emulator: each thread's machine runs on the core
 //! and on `recant_emu` side by side, and the two architectural states
-//! (registers, park flags, PC, BR, DIR, data memory, program memory, input
-//! and output) are compared after every instruction the core retires and
-//! at every stop (trap and machine). A run goes from each machine's start
+//! (registers, park flags, PC, BR, DIR, data memory, input and output) are
+//! compared after every instruction the core retires, and the whole
+//! machine, program memory too, at every stop (trap and machine); no
+//! instruction writes program memory. A run goes from each machine's start
 //! until a step stops; the back run flips DIR on the drained thread and
 //! runs until a step stops again (as `recant_emu::check` does).
 
@@ -94,7 +95,7 @@ pub fn there_and_back_on(mut core: Core, limit: u64) -> Result<Lockstep, String>
             retired[t] += 1;
             emus[t] = match emu_step(e) {
                 Res::Run(e) => {
-                    if first.is_none() && e != *m {
+                    if first.is_none() && !same_state(&e, m) {
                         first = Some(format!("thread {t}, leg {leg}, after {} steps: {}", retired[t], diff(&e, m)));
                     }
                     e
@@ -140,6 +141,18 @@ pub fn there_and_back_on(mut core: Core, limit: u64) -> Result<Lockstep, String>
     }
     out.events = core.events;
     Ok(out)
+}
+
+/// `a` and `b` equal in every field but program memory.
+fn same_state(a: &Machine, b: &Machine) -> bool {
+    a.pc == b.pc
+        && a.br == b.br
+        && a.dir == b.dir
+        && a.regs == b.regs
+        && a.park == b.park
+        && a.mem == b.mem
+        && a.input == b.input
+        && a.output == b.output
 }
 
 /// The first field where `a` (emulator) and `b` (core) differ.

@@ -1,0 +1,1274 @@
+//! The 4-state range-bearing extended Kalman filter of
+//! `recant_workloads::ekf_q16`, bit for bit: the state `[p_x, p_y, v_x, v_y]`
+//! is Q16.16 and the covariance Q32.32. Each matrix entry is one exact sum
+//! of products rounded half up once, each Jacobian, Cholesky and solve entry
+//! one exact quotient or root rounded once, and a result outside its format
+//! is an overflow that leaves the state unchanged.
+//! `ekf_q16_predict` gives `x' = F x` and `P' = (F P) F^T + Q`;
+//! `ekf_q16_update` gives the range-bearing update in Joseph form, with the
+//! range-only fallback and no update at range 0. Both write the next state
+//! into zero outputs and keep their inputs, so they erase nothing: the
+//! rounding residues, the 21 division remainders of an update and the
+//! CORDIC and square-root work are uncomputed, not burned. A caller that
+//! replaces the state in place must burn the 1152 bits of the previous `x`
+//! and `P`.
+//! The run lines run `ekf_q16_predict`. One update takes about 1.25 million
+//! PISA-T steps, above the run-line limit; `stdlib_ekf.rs` of the CLI tests
+//! checks it.
+edition "2027"
+
+/// `round(atan(2^-i) * 2^32)` for the 20 CORDIC steps.
+const ATAN: [i64; 20] = [3373259426, 1991351318, 1052175346, 534100635, 268086748, 134174063, 67103403, 33553749, 16777131, 8388597, 4194303, 2097152, 1048576, 524288, 262144, 131072, 65536, 32768, 16384, 8192]
+/// `round(pi / 2 * 2^32)`.
+const HALF_PI: i64 = 6746518852
+/// `round(2^40 / K)`, the inverse gain of the 20 CORDIC steps.
+const INV_GAIN: i64 = 667681663044
+
+/// Reference `wrap_angle` of `q16`: `a` wrapped into `[-PI, PI)`, `PI = 205887`.
+const fn wrap_ref(a: i32) -> i32 {
+  ((a as i64) - 411774 * ((a as i64) + 205887).div_euclid(411774)) as i32
+}
+
+/// Reference `cordic::vector`: the magnitude and angle of `(dx, dy)` (Q16.16).
+const fn polar_ref(dx: i32, dy: i32) -> (i64, i32) {
+  let mut x: i64 = (dx as i64) << 16
+  let mut y: i64 = (dy as i64) << 16
+  let mut z: i64 = 0
+  if dx <$ 0 {
+    let t = x
+    if dy >=$ 0 {
+      x = y
+      y = 0 - t
+      z = HALF_PI
+    } else {
+      x = 0 - y
+      y = t
+      z = 0 - HALF_PI
+    }
+  }
+  for i in 0..20 {
+    let dxs = y >>$ i
+    let dys = x >>$ i
+    if y >=$ 0 {
+      x += dxs
+      y -= dys
+      z += ATAN[i]
+    } else {
+      x -= dxs
+      y += dys
+      z -= ATAN[i]
+    }
+  }
+  let w = (x as u64).widening_mul(INV_GAIN as u64)
+  let mag = ((w.1 << 8) | (w.0 >> 56)) + ((w.0 >> 55) & 1)
+  if dx == 0 && dy == 0 {
+    (0, 0)
+  } else {
+    (mag as i64, wrap_ref(((z >>$ 16) + ((z >>$ 15) & 1)) as i32))
+  }
+}
+
+const assert wrap_ref(2147483647) == 82237
+const assert wrap_ref(-2147483648) == -82238
+const assert wrap_ref(205887) == -205887
+const assert polar_ref(1310720, 655360) == (1465430, 30386)
+const assert polar_ref(-2147483648, -2147483648) == (3037000500, -154416)
+const assert polar_ref(0, 1) == (1, 102945)
+const assert polar_ref(-65536, 0) == (65536, -205887)
+const assert polar_ref(0, 0) == (0, 0)
+
+/// A two-word value: `lo` is the low word and `hi` the signed high word
+/// (a raw Q32.32 entry, or a Q16.16 entry with `hi` its sign).
+struct Q { lo: u32, hi: i32 }
+/// A 128-bit two's-complement value in four words, low word first.
+struct N4 { w0: u32, w1: u32, w2: u32, w3: u32 }
+/// Column sums of digit products: column `ck` weighs `2^(16k)`.
+struct Cols { c0: u32, c1: u32, c2: u32, c3: u32, c4: u32, c5: u32, c6: u32, c7: u32 }
+/// The carry chain of `Cols`, zero between uses.
+struct Norm { t1: i32, t2: i32, t3: i32, t4: i32, t5: i32, t6: i32, t7: i32 }
+/// The 16-bit digits of two factors, low digit first; the top digits are
+/// signed.
+struct Dig { a0: u32, a1: u32, a2: u32, a3: i32, b0: u32, b1: u32, b2: u32, b3: i32 }
+/// The dot-product unit: one term's factors and their digits, the product
+/// scratch words, the column sums, the carry chain, the rounded result and
+/// the count of results out of range.
+struct Dot { a: Q, b: Q, d: Dig, p: u32, ps: i32, c: Cols, n: Norm, o: Q, bad: u32 }
+/// A 2-vector.
+struct V2 { e0: Q, e1: Q }
+/// A 4-vector.
+struct V4 { e0: Q, e1: Q, e2: Q, e3: Q }
+/// A 2 x 2 matrix, row-major.
+struct M22 { e00: Q, e01: Q, e10: Q, e11: Q }
+/// A 2 x 4 matrix, row-major.
+struct M24 { e00: Q, e01: Q, e02: Q, e03: Q, e10: Q, e11: Q, e12: Q, e13: Q }
+/// A 4 x 2 matrix, row-major.
+struct M42 { e00: Q, e01: Q, e10: Q, e11: Q, e20: Q, e21: Q, e30: Q, e31: Q }
+/// A 4 x 4 matrix, row-major.
+struct M44 { e00: Q, e01: Q, e02: Q, e03: Q, e10: Q, e11: Q, e12: Q, e13: Q, e20: Q, e21: Q, e22: Q, e23: Q, e30: Q, e31: Q, e32: Q, e33: Q }
+/// The column sums of four dot products, kept until `with` undoes them.
+struct C4 { g0: Cols, g1: Cols, g2: Cols, g3: Cols }
+/// The column sums of eight dot products.
+struct C8 { g0: Cols, g1: Cols, g2: Cols, g3: Cols, g4: Cols, g5: Cols, g6: Cols, g7: Cols }
+/// The column sums of sixteen dot products.
+struct C16 { g0: Cols, g1: Cols, g2: Cols, g3: Cols, g4: Cols, g5: Cols, g6: Cols, g7: Cols, g8: Cols, g9: Cols, g10: Cols, g11: Cols, g12: Cols, g13: Cols, g14: Cols, g15: Cols }
+/// The restoring division state: remainder `r1:r0`, dividend and then
+/// quotient `a1:a0`, the carry `c`, the divisor `d1:d0` and the step's
+/// subtract mask `msk` (zero between steps).
+struct Ud { r1: u32, r0: u32, a1: u32, a0: u32, c: u32, d1: u32, d0: u32, msk: u32 }
+/// The operands of one rounded division in 64-bit form: `2n + d` as
+/// `top:hi:lo`, its sign mask `mk`, the magnitude `atop:ahi:alo` to divide
+/// by `dd = 2d`, and `ov`, set when the quotient needs more than 64 bits.
+struct Prep { nh: i64, nl: u64, d: u64, dd: u64, lo: u64, e: u64, hi: u64, top: i64, mk: u64, alo: u64, ahi: u64, atop: u64, ov: u64 }
+/// The division unit: numerator `n`, divisor `d`, the operands `p` (zero
+/// between uses), the restoring state `g`, the quotient `q` and the count
+/// of quotients out of range.
+struct Div { n: N4, d: Q, p: Prep, g: Ud, q: Q, bad: u32 }
+/// The work of one rounded square root: remainder `r`, `t` (the root so
+/// far, scaled) and the one-hot bit `b`, each three words, low word last.
+struct SqG { r2: u32, r1: u32, r0: u32, t2: u32, t1: u32, t0: u32, b2: u32, b1: u32, b0: u32 }
+/// The square-root unit: input `v2:v1:v0`, its work, the decision word
+/// `bit` (zero between steps) and the rounded root.
+struct Sq { v2: u32, v1: u32, v0: u32, g: SqG, bit: u32, root: Q }
+
+/// One CORDIC step's shifted copies of `x` and `y` and its direction mask
+/// (all ones when `y < 0`), kept for the inverse.
+struct Kp { xl: u32, xh: i32, yl: u32, yh: i32, dir: u32 }
+/// The steps of one CORDIC run.
+struct Cg { k0: Kp, k1: Kp, k2: Kp, k3: Kp, k4: Kp, k5: Kp, k6: Kp, k7: Kp, k8: Kp, k9: Kp, k10: Kp, k11: Kp, k12: Kp, k13: Kp, k14: Kp, k15: Kp, k16: Kp, k17: Kp, k18: Kp, k19: Kp }
+/// The CORDIC vector `x`, `y` (units of 2^-32) and angle `z` (2^-32 rad).
+struct Cs { x: Q, y: Q, z: Q }
+
+/// The work of one division in each solve column: numerators, the
+/// forward results, the divisions' work and the column sums.
+struct SolG { ny0: N4, y0: Q, ny1: N4, y1: Q, nx1: N4, nx0: N4, d0: Ud, d1: Ud, d2: Ud, d3: Ud, c0: Cols, c1: Cols }
+/// The measurement step: offsets, range and bearing, innovation, flags.
+struct Meas { gain: Q, dx: i32, dy: i32, qdx: Q, qdy: Q, qndy: Q, rho: i32, araw: i32, ang: i32, ov: u32, zero: u32, a1: i32, y0: i32, y1: i32, ovy: u32 }
+/// The Jacobian rows: divisors, numerators, `H_rho`, `H_theta`, the
+/// bearing row tried, and flags.
+struct Jac { dr: Q, dr2: Q, n0: N4, n1: N4, n2: N4, n3: N4, hr: V4, ht: V4, hb: V4, ovh: u32, ovt: u32, cand: u32 }
+/// `B = H P` by rows and `S = B H^T + R`, with their overflow counts and
+/// whether the bearing row is used.
+struct Rows { b0: V4, b1: V4, fb0: u32, fb1: u32, s: M22, f00: u32, f01: u32, f10: u32, f11: u32, bear: u32 }
+/// The rows the update uses: with the range row alone, the bearing row
+/// of `H`, `B` and `y` is zero and `S` and `R` have 1 as their second
+/// diagonal entry, which gives the same gain and covariance.
+struct Used { h: M24, b: M24, s: M22, r: M22, y: V2 }
+/// The Cholesky factor, the gain and their flags.
+struct Gain { sv2: u32, zero: u32, l00: Q, l10: Q, l11: Q, nl10: N4, nd1: N4, npd0: u32, fl10: u32, npd1: u32, fsol: u32, k: M42 }
+/// The state update: `dx = K y`, `x + dx`, `A = I - K H`, `A P`,
+/// `(A P) A^T`, `K R`, `(K R) K^T`, and the overflow counts.
+struct Post { dxv: V4, xn0: i32, xn1: i32, xn2: i32, xn3: i32, fx: u32, kh: M44, a: M44, ap: M44, j: M44, kr: M42, krk: M44, f1: u32, f2: u32, f3: u32, f4: u32, f5: u32 }
+/// The column sums and divisions of one update, kept until `with`
+/// undoes them.
+struct UpdA { mag: Cols, h0: Ud, h1: Ud, h2: Ud, h3: Ud, l10: Ud, b0: C4, b1: C4, s00: Cols, s01: Cols, s10: Cols, s11: Cols, q0: SqG, q1: SqG, d1: Cols }
+/// The column sums of the state update, kept until the update is undone.
+struct UpdP { dx: C4, kh: C16, ap: C16, j: C16, kr: C8, krk: C16 }
+/// The forward work of one update that the result is read from.
+struct UpdS { pm: M44, rm: M22, mz: Meas, cs: Cs, cg: Cg, j: Jac, rw: Rows, us: Used, gn: Gain, po: Post, st: u32 }
+
+/// The state before the prediction (Q16.16).
+prior_x: [i32; 4]
+/// The covariance before the prediction (Q32.32, row-major).
+prior_p: [i64; 16]
+/// The transition matrix `F` (Q16.16, row-major).
+model_f: [i32; 16]
+/// The process noise `Q` (Q32.32, row-major).
+model_q: [i64; 16]
+/// The predicted state.
+next_x: [i32; 4]
+/// The predicted covariance.
+next_p: [i64; 16]
+/// The prediction's status: 0, or 1 on overflow.
+next_status: [u32; 1]
+
+/// `d` gets the 16-bit digits of `a` and `b` by XOR (so a second call
+/// clears them); the top digits are signed.
+#[budget(erased_bits <= 0)]
+fn digits(d: &mut Dig, a: &Q, b: &Q) {
+  d.a0 ^= a.lo & 0xFFFF
+  d.a1 ^= a.lo >> 16
+  d.a2 ^= (a.hi as u32) & 0xFFFF
+  d.a3 ^= a.hi >>$ 16
+  d.b0 ^= b.lo & 0xFFFF
+  d.b1 ^= b.lo >> 16
+  d.b2 ^= (b.hi as u32) & 0xFFFF
+  d.b3 ^= b.hi >>$ 16
+}
+
+/// Adds the exact product of the digit pairs `d` to the column sums `c`:
+/// sixteen 16 x 16 products, each split into its two 16-bit halves;
+/// `p` and `ps` hold one product at a time and are zero again after it.
+#[budget(erased_bits <= 0)]
+fn mul_add(c: &mut Cols, d: &Dig, p: &mut u32, ps: &mut i32) {
+  p += d.a0 * d.b0
+  c.c0 += p & 0xFFFF
+  c.c1 += p >> 16
+  p -= d.a0 * d.b0
+  p += d.a0 * d.b1
+  c.c1 += p & 0xFFFF
+  c.c2 += p >> 16
+  p -= d.a0 * d.b1
+  p += d.a0 * d.b2
+  c.c2 += p & 0xFFFF
+  c.c3 += p >> 16
+  p -= d.a0 * d.b2
+  p += d.a1 * d.b0
+  c.c1 += p & 0xFFFF
+  c.c2 += p >> 16
+  p -= d.a1 * d.b0
+  p += d.a1 * d.b1
+  c.c2 += p & 0xFFFF
+  c.c3 += p >> 16
+  p -= d.a1 * d.b1
+  p += d.a1 * d.b2
+  c.c3 += p & 0xFFFF
+  c.c4 += p >> 16
+  p -= d.a1 * d.b2
+  p += d.a2 * d.b0
+  c.c2 += p & 0xFFFF
+  c.c3 += p >> 16
+  p -= d.a2 * d.b0
+  p += d.a2 * d.b1
+  c.c3 += p & 0xFFFF
+  c.c4 += p >> 16
+  p -= d.a2 * d.b1
+  p += d.a2 * d.b2
+  c.c4 += p & 0xFFFF
+  c.c5 += p >> 16
+  p -= d.a2 * d.b2
+  ps += d.a3 * (d.b0 as i32)
+  c.c3 += (ps as u32) & 0xFFFF
+  c.c4 += (ps >>$ 16) as u32
+  ps -= d.a3 * (d.b0 as i32)
+  ps += d.a3 * (d.b1 as i32)
+  c.c4 += (ps as u32) & 0xFFFF
+  c.c5 += (ps >>$ 16) as u32
+  ps -= d.a3 * (d.b1 as i32)
+  ps += d.a3 * (d.b2 as i32)
+  c.c5 += (ps as u32) & 0xFFFF
+  c.c6 += (ps >>$ 16) as u32
+  ps -= d.a3 * (d.b2 as i32)
+  ps += (d.a0 as i32) * d.b3
+  c.c3 += (ps as u32) & 0xFFFF
+  c.c4 += (ps >>$ 16) as u32
+  ps -= (d.a0 as i32) * d.b3
+  ps += (d.a1 as i32) * d.b3
+  c.c4 += (ps as u32) & 0xFFFF
+  c.c5 += (ps >>$ 16) as u32
+  ps -= (d.a1 as i32) * d.b3
+  ps += (d.a2 as i32) * d.b3
+  c.c5 += (ps as u32) & 0xFFFF
+  c.c6 += (ps >>$ 16) as u32
+  ps -= (d.a2 as i32) * d.b3
+  ps += d.a3 * d.b3
+  c.c6 += (ps as u32) & 0xFFFF
+  c.c7 += (ps >>$ 16) as u32
+  ps -= d.a3 * d.b3
+}
+
+/// The carry chain of `c` plus `R` in column 1: `t_k` is column `k` and
+/// the carries below it, so digit `k` is `t_k & 0xFFFF` and `t7` the top.
+#[budget(erased_bits <= 0)]
+fn chain<const R: u32>(c: &Cols, n: &mut Norm) {
+  n.t1 += (c.c1 as i32) + (R as i32) + ((c.c0 as i32) >>$ 16)
+  n.t2 += (c.c2 as i32) + (n.t1 >>$ 16)
+  n.t3 += (c.c3 as i32) + (n.t2 >>$ 16)
+  n.t4 += (c.c4 as i32) + (n.t3 >>$ 16)
+  n.t5 += (c.c5 as i32) + (n.t4 >>$ 16)
+  n.t6 += (c.c6 as i32) + (n.t5 >>$ 16)
+  n.t7 += (c.c7 as i32) + (n.t6 >>$ 16)
+}
+
+/// Counts in `u.bad` a partial sum outside the 128-bit signed range.
+#[budget(erased_bits <= 0)]
+fn check128(u: &mut Dot) {
+  cant chain::<0>(&u.c, &mut u.n)
+  u.bad += (((u.n.t7 + 0x8000) as u32) >= 0x10000) as u32
+  recant chain::<0>(&u.c, &mut u.n)
+}
+
+/// `u.o` gets the column sum shifted right by 32 bits, rounded half up;
+/// `u.bad` counts a result outside the 64-bit signed range.
+#[budget(erased_bits <= 0)]
+fn round64(u: &mut Dot) {
+  cant chain::<0x8000>(&u.c, &mut u.n)
+  u.o.lo ^= ((u.n.t2 as u32) & 0xFFFF) | ((u.n.t3 as u32) << 16)
+  u.o.hi ^= (((u.n.t4 as u32) & 0xFFFF) | ((u.n.t5 as u32) << 16)) as i32
+  u.bad += (((u.n.t6 & 0xFFFF) != (((u.n.t5 << 16) >>$ 31) & 0xFFFF)) || (u.n.t7 != ((u.n.t5 << 16) >>$ 31))) as u32
+  recant chain::<0x8000>(&u.c, &mut u.n)
+}
+
+/// As `round64`, to the 32-bit signed range; `u.o.hi` is the sign.
+#[budget(erased_bits <= 0)]
+fn round32(u: &mut Dot) {
+  cant chain::<0x8000>(&u.c, &mut u.n)
+  u.o.lo ^= ((u.n.t2 as u32) & 0xFFFF) | ((u.n.t3 as u32) << 16)
+  u.o.hi ^= (u.n.t3 << 16) >>$ 31
+  u.bad += (((u.n.t4 & 0xFFFF) != (((u.n.t3 << 16) >>$ 31) & 0xFFFF)) || ((u.n.t5 & 0xFFFF) != (((u.n.t3 << 16) >>$ 31) & 0xFFFF)) || ((u.n.t6 & 0xFFFF) != (((u.n.t3 << 16) >>$ 31) & 0xFFFF)) || (u.n.t7 != ((u.n.t3 << 16) >>$ 31))) as u32
+  recant chain::<0x8000>(&u.c, &mut u.n)
+}
+
+/// Adds `u.a * u.b` to the unit's column sums.
+#[budget(erased_bits <= 0)]
+fn term(u: &mut Dot) {
+  cant digits(&mut u.d, &u.a, &u.b)
+  cant mul_add(&mut u.c, &u.d, &mut u.p, &mut u.ps)
+  cant digits(&mut u.d, &u.a, &u.b)
+}
+
+/// `o` (zero) gets the 4-term dot product `sum a_k * b_k` of Q32.32
+/// factors, rounded half up to Q32.32; `g` (zero) keeps the column sums.
+/// A partial sum outside the 128-bit signed range counts in `u.bad`.
+#[budget(erased_bits <= 0)]
+fn dot4(u: &mut Dot, o: &mut Q, g: &mut Cols, a0: &Q, b0: &Q, a1: &Q, b1: &Q, a2: &Q, b2: &Q, a3: &Q, b3: &Q) {
+  u.a ^= a0
+  u.b ^= b0
+  cant term(u)
+  u.a ^= a0
+  u.b ^= b0
+  u.a ^= a1
+  u.b ^= b1
+  cant term(u)
+  u.a ^= a1
+  u.b ^= b1
+  cant check128(u)
+  u.a ^= a2
+  u.b ^= b2
+  cant term(u)
+  u.a ^= a2
+  u.b ^= b2
+  cant check128(u)
+  u.a ^= a3
+  u.b ^= b3
+  cant term(u)
+  u.a ^= a3
+  u.b ^= b3
+  cant round64(u)
+  u.o <=> o
+  u.c <=> g
+}
+
+/// `o` (zero) gets the 2-term dot product `sum a_k * b_k` of Q32.32
+/// factors, rounded half up to Q32.32; `g` (zero) keeps the column sums.
+#[budget(erased_bits <= 0)]
+fn dot2(u: &mut Dot, o: &mut Q, g: &mut Cols, a0: &Q, b0: &Q, a1: &Q, b1: &Q) {
+  u.a ^= a0
+  u.b ^= b0
+  cant term(u)
+  u.a ^= a0
+  u.b ^= b0
+  u.a ^= a1
+  u.b ^= b1
+  cant term(u)
+  u.a ^= a1
+  u.b ^= b1
+  cant round64(u)
+  u.o <=> o
+  u.c <=> g
+}
+
+/// `o` (zero) gets the 4-term dot product `sum a_k * b_k` of Q32.32
+/// factors, rounded half up to Q16.16; `g` (zero) keeps the column sums.
+#[budget(erased_bits <= 0)]
+fn dot4w(u: &mut Dot, o: &mut Q, g: &mut Cols, a0: &Q, b0: &Q, a1: &Q, b1: &Q, a2: &Q, b2: &Q, a3: &Q, b3: &Q) {
+  u.a ^= a0
+  u.b ^= b0
+  cant term(u)
+  u.a ^= a0
+  u.b ^= b0
+  u.a ^= a1
+  u.b ^= b1
+  cant term(u)
+  u.a ^= a1
+  u.b ^= b1
+  u.a ^= a2
+  u.b ^= b2
+  cant term(u)
+  u.a ^= a2
+  u.b ^= b2
+  u.a ^= a3
+  u.b ^= b3
+  cant term(u)
+  u.a ^= a3
+  u.b ^= b3
+  cant round32(u)
+  u.o <=> o
+  u.c <=> g
+}
+
+/// `o` (zero) gets the 2-term dot product `sum a_k * b_k` of Q32.32
+/// factors, rounded half up to Q16.16; `g` (zero) keeps the column sums.
+#[budget(erased_bits <= 0)]
+fn dot2w(u: &mut Dot, o: &mut Q, g: &mut Cols, a0: &Q, b0: &Q, a1: &Q, b1: &Q) {
+  u.a ^= a0
+  u.b ^= b0
+  cant term(u)
+  u.a ^= a0
+  u.b ^= b0
+  u.a ^= a1
+  u.b ^= b1
+  cant term(u)
+  u.a ^= a1
+  u.b ^= b1
+  cant round32(u)
+  u.o <=> o
+  u.c <=> g
+}
+
+/// `o` (zero) gets `a * b` in Q32.32; `f` (zero) gets the count of entries out of range.
+#[budget(erased_bits <= 0)]
+fn mul44(u: &mut Dot, a: &M44, b: &M44, o: &mut M44, g: &mut C16, f: &mut u32) {
+  cant dot4(u, &mut o.e00, &mut g.g0, &a.e00, &b.e00, &a.e01, &b.e10, &a.e02, &b.e20, &a.e03, &b.e30)
+  cant dot4(u, &mut o.e01, &mut g.g1, &a.e00, &b.e01, &a.e01, &b.e11, &a.e02, &b.e21, &a.e03, &b.e31)
+  cant dot4(u, &mut o.e02, &mut g.g2, &a.e00, &b.e02, &a.e01, &b.e12, &a.e02, &b.e22, &a.e03, &b.e32)
+  cant dot4(u, &mut o.e03, &mut g.g3, &a.e00, &b.e03, &a.e01, &b.e13, &a.e02, &b.e23, &a.e03, &b.e33)
+  cant dot4(u, &mut o.e10, &mut g.g4, &a.e10, &b.e00, &a.e11, &b.e10, &a.e12, &b.e20, &a.e13, &b.e30)
+  cant dot4(u, &mut o.e11, &mut g.g5, &a.e10, &b.e01, &a.e11, &b.e11, &a.e12, &b.e21, &a.e13, &b.e31)
+  cant dot4(u, &mut o.e12, &mut g.g6, &a.e10, &b.e02, &a.e11, &b.e12, &a.e12, &b.e22, &a.e13, &b.e32)
+  cant dot4(u, &mut o.e13, &mut g.g7, &a.e10, &b.e03, &a.e11, &b.e13, &a.e12, &b.e23, &a.e13, &b.e33)
+  cant dot4(u, &mut o.e20, &mut g.g8, &a.e20, &b.e00, &a.e21, &b.e10, &a.e22, &b.e20, &a.e23, &b.e30)
+  cant dot4(u, &mut o.e21, &mut g.g9, &a.e20, &b.e01, &a.e21, &b.e11, &a.e22, &b.e21, &a.e23, &b.e31)
+  cant dot4(u, &mut o.e22, &mut g.g10, &a.e20, &b.e02, &a.e21, &b.e12, &a.e22, &b.e22, &a.e23, &b.e32)
+  cant dot4(u, &mut o.e23, &mut g.g11, &a.e20, &b.e03, &a.e21, &b.e13, &a.e22, &b.e23, &a.e23, &b.e33)
+  cant dot4(u, &mut o.e30, &mut g.g12, &a.e30, &b.e00, &a.e31, &b.e10, &a.e32, &b.e20, &a.e33, &b.e30)
+  cant dot4(u, &mut o.e31, &mut g.g13, &a.e30, &b.e01, &a.e31, &b.e11, &a.e32, &b.e21, &a.e33, &b.e31)
+  cant dot4(u, &mut o.e32, &mut g.g14, &a.e30, &b.e02, &a.e31, &b.e12, &a.e32, &b.e22, &a.e33, &b.e32)
+  cant dot4(u, &mut o.e33, &mut g.g15, &a.e30, &b.e03, &a.e31, &b.e13, &a.e32, &b.e23, &a.e33, &b.e33)
+  u.bad <=> f
+}
+
+/// `o` (zero) gets `a * b^T` in Q32.32; `f` (zero) gets the count of entries out of range.
+#[budget(erased_bits <= 0)]
+fn mul44t(u: &mut Dot, a: &M44, b: &M44, o: &mut M44, g: &mut C16, f: &mut u32) {
+  cant dot4(u, &mut o.e00, &mut g.g0, &a.e00, &b.e00, &a.e01, &b.e01, &a.e02, &b.e02, &a.e03, &b.e03)
+  cant dot4(u, &mut o.e01, &mut g.g1, &a.e00, &b.e10, &a.e01, &b.e11, &a.e02, &b.e12, &a.e03, &b.e13)
+  cant dot4(u, &mut o.e02, &mut g.g2, &a.e00, &b.e20, &a.e01, &b.e21, &a.e02, &b.e22, &a.e03, &b.e23)
+  cant dot4(u, &mut o.e03, &mut g.g3, &a.e00, &b.e30, &a.e01, &b.e31, &a.e02, &b.e32, &a.e03, &b.e33)
+  cant dot4(u, &mut o.e10, &mut g.g4, &a.e10, &b.e00, &a.e11, &b.e01, &a.e12, &b.e02, &a.e13, &b.e03)
+  cant dot4(u, &mut o.e11, &mut g.g5, &a.e10, &b.e10, &a.e11, &b.e11, &a.e12, &b.e12, &a.e13, &b.e13)
+  cant dot4(u, &mut o.e12, &mut g.g6, &a.e10, &b.e20, &a.e11, &b.e21, &a.e12, &b.e22, &a.e13, &b.e23)
+  cant dot4(u, &mut o.e13, &mut g.g7, &a.e10, &b.e30, &a.e11, &b.e31, &a.e12, &b.e32, &a.e13, &b.e33)
+  cant dot4(u, &mut o.e20, &mut g.g8, &a.e20, &b.e00, &a.e21, &b.e01, &a.e22, &b.e02, &a.e23, &b.e03)
+  cant dot4(u, &mut o.e21, &mut g.g9, &a.e20, &b.e10, &a.e21, &b.e11, &a.e22, &b.e12, &a.e23, &b.e13)
+  cant dot4(u, &mut o.e22, &mut g.g10, &a.e20, &b.e20, &a.e21, &b.e21, &a.e22, &b.e22, &a.e23, &b.e23)
+  cant dot4(u, &mut o.e23, &mut g.g11, &a.e20, &b.e30, &a.e21, &b.e31, &a.e22, &b.e32, &a.e23, &b.e33)
+  cant dot4(u, &mut o.e30, &mut g.g12, &a.e30, &b.e00, &a.e31, &b.e01, &a.e32, &b.e02, &a.e33, &b.e03)
+  cant dot4(u, &mut o.e31, &mut g.g13, &a.e30, &b.e10, &a.e31, &b.e11, &a.e32, &b.e12, &a.e33, &b.e13)
+  cant dot4(u, &mut o.e32, &mut g.g14, &a.e30, &b.e20, &a.e31, &b.e21, &a.e32, &b.e22, &a.e33, &b.e23)
+  cant dot4(u, &mut o.e33, &mut g.g15, &a.e30, &b.e30, &a.e31, &b.e31, &a.e32, &b.e32, &a.e33, &b.e33)
+  u.bad <=> f
+}
+
+/// `o` (zero) gets `a * v` in Q16.16 for `a` Q32.32 and `v` Q16.16; `f` gets the count of entries out of range.
+#[budget(erased_bits <= 0)]
+fn mul4v(u: &mut Dot, a: &M44, v: &V4, o: &mut V4, g: &mut C4, f: &mut u32) {
+  cant dot4w(u, &mut o.e0, &mut g.g0, &a.e00, &v.e0, &a.e01, &v.e1, &a.e02, &v.e2, &a.e03, &v.e3)
+  cant dot4w(u, &mut o.e1, &mut g.g1, &a.e10, &v.e0, &a.e11, &v.e1, &a.e12, &v.e2, &a.e13, &v.e3)
+  cant dot4w(u, &mut o.e2, &mut g.g2, &a.e20, &v.e0, &a.e21, &v.e1, &a.e22, &v.e2, &a.e23, &v.e3)
+  cant dot4w(u, &mut o.e3, &mut g.g3, &a.e30, &v.e0, &a.e31, &v.e1, &a.e32, &v.e2, &a.e33, &v.e3)
+  u.bad <=> f
+}
+
+/// `o` (zero) gets `k * y` in Q16.16 for `k` Q32.32 and `y` Q16.16; `f` gets the count of entries out of range.
+#[budget(erased_bits <= 0)]
+fn mul42v(u: &mut Dot, k: &M42, y: &V2, o: &mut V4, g: &mut C4, f: &mut u32) {
+  cant dot2w(u, &mut o.e0, &mut g.g0, &k.e00, &y.e0, &k.e01, &y.e1)
+  cant dot2w(u, &mut o.e1, &mut g.g1, &k.e10, &y.e0, &k.e11, &y.e1)
+  cant dot2w(u, &mut o.e2, &mut g.g2, &k.e20, &y.e0, &k.e21, &y.e1)
+  cant dot2w(u, &mut o.e3, &mut g.g3, &k.e30, &y.e0, &k.e31, &y.e1)
+  u.bad <=> f
+}
+
+/// `o` (zero) gets `k * h` in Q32.32; `f` gets the count of entries out of range.
+#[budget(erased_bits <= 0)]
+fn mul42_24(u: &mut Dot, k: &M42, h: &M24, o: &mut M44, g: &mut C16, f: &mut u32) {
+  cant dot2(u, &mut o.e00, &mut g.g0, &k.e00, &h.e00, &k.e01, &h.e10)
+  cant dot2(u, &mut o.e01, &mut g.g1, &k.e00, &h.e01, &k.e01, &h.e11)
+  cant dot2(u, &mut o.e02, &mut g.g2, &k.e00, &h.e02, &k.e01, &h.e12)
+  cant dot2(u, &mut o.e03, &mut g.g3, &k.e00, &h.e03, &k.e01, &h.e13)
+  cant dot2(u, &mut o.e10, &mut g.g4, &k.e10, &h.e00, &k.e11, &h.e10)
+  cant dot2(u, &mut o.e11, &mut g.g5, &k.e10, &h.e01, &k.e11, &h.e11)
+  cant dot2(u, &mut o.e12, &mut g.g6, &k.e10, &h.e02, &k.e11, &h.e12)
+  cant dot2(u, &mut o.e13, &mut g.g7, &k.e10, &h.e03, &k.e11, &h.e13)
+  cant dot2(u, &mut o.e20, &mut g.g8, &k.e20, &h.e00, &k.e21, &h.e10)
+  cant dot2(u, &mut o.e21, &mut g.g9, &k.e20, &h.e01, &k.e21, &h.e11)
+  cant dot2(u, &mut o.e22, &mut g.g10, &k.e20, &h.e02, &k.e21, &h.e12)
+  cant dot2(u, &mut o.e23, &mut g.g11, &k.e20, &h.e03, &k.e21, &h.e13)
+  cant dot2(u, &mut o.e30, &mut g.g12, &k.e30, &h.e00, &k.e31, &h.e10)
+  cant dot2(u, &mut o.e31, &mut g.g13, &k.e30, &h.e01, &k.e31, &h.e11)
+  cant dot2(u, &mut o.e32, &mut g.g14, &k.e30, &h.e02, &k.e31, &h.e12)
+  cant dot2(u, &mut o.e33, &mut g.g15, &k.e30, &h.e03, &k.e31, &h.e13)
+  u.bad <=> f
+}
+
+/// `o` (zero) gets `k * r` in Q32.32; `f` gets the count of entries out of range.
+#[budget(erased_bits <= 0)]
+fn mul42_22(u: &mut Dot, k: &M42, r: &M22, o: &mut M42, g: &mut C8, f: &mut u32) {
+  cant dot2(u, &mut o.e00, &mut g.g0, &k.e00, &r.e00, &k.e01, &r.e10)
+  cant dot2(u, &mut o.e01, &mut g.g1, &k.e00, &r.e01, &k.e01, &r.e11)
+  cant dot2(u, &mut o.e10, &mut g.g2, &k.e10, &r.e00, &k.e11, &r.e10)
+  cant dot2(u, &mut o.e11, &mut g.g3, &k.e10, &r.e01, &k.e11, &r.e11)
+  cant dot2(u, &mut o.e20, &mut g.g4, &k.e20, &r.e00, &k.e21, &r.e10)
+  cant dot2(u, &mut o.e21, &mut g.g5, &k.e20, &r.e01, &k.e21, &r.e11)
+  cant dot2(u, &mut o.e30, &mut g.g6, &k.e30, &r.e00, &k.e31, &r.e10)
+  cant dot2(u, &mut o.e31, &mut g.g7, &k.e30, &r.e01, &k.e31, &r.e11)
+  u.bad <=> f
+}
+
+/// `o` (zero) gets `a * b^T` in Q32.32 for 4 x 2 factors; `f` gets the count of entries out of range.
+#[budget(erased_bits <= 0)]
+fn mul42t(u: &mut Dot, a: &M42, b: &M42, o: &mut M44, g: &mut C16, f: &mut u32) {
+  cant dot2(u, &mut o.e00, &mut g.g0, &a.e00, &b.e00, &a.e01, &b.e01)
+  cant dot2(u, &mut o.e01, &mut g.g1, &a.e00, &b.e10, &a.e01, &b.e11)
+  cant dot2(u, &mut o.e02, &mut g.g2, &a.e00, &b.e20, &a.e01, &b.e21)
+  cant dot2(u, &mut o.e03, &mut g.g3, &a.e00, &b.e30, &a.e01, &b.e31)
+  cant dot2(u, &mut o.e10, &mut g.g4, &a.e10, &b.e00, &a.e11, &b.e01)
+  cant dot2(u, &mut o.e11, &mut g.g5, &a.e10, &b.e10, &a.e11, &b.e11)
+  cant dot2(u, &mut o.e12, &mut g.g6, &a.e10, &b.e20, &a.e11, &b.e21)
+  cant dot2(u, &mut o.e13, &mut g.g7, &a.e10, &b.e30, &a.e11, &b.e31)
+  cant dot2(u, &mut o.e20, &mut g.g8, &a.e20, &b.e00, &a.e21, &b.e01)
+  cant dot2(u, &mut o.e21, &mut g.g9, &a.e20, &b.e10, &a.e21, &b.e11)
+  cant dot2(u, &mut o.e22, &mut g.g10, &a.e20, &b.e20, &a.e21, &b.e21)
+  cant dot2(u, &mut o.e23, &mut g.g11, &a.e20, &b.e30, &a.e21, &b.e31)
+  cant dot2(u, &mut o.e30, &mut g.g12, &a.e30, &b.e00, &a.e31, &b.e01)
+  cant dot2(u, &mut o.e31, &mut g.g13, &a.e30, &b.e10, &a.e31, &b.e11)
+  cant dot2(u, &mut o.e32, &mut g.g14, &a.e30, &b.e20, &a.e31, &b.e21)
+  cant dot2(u, &mut o.e33, &mut g.g15, &a.e30, &b.e30, &a.e31, &b.e31)
+  u.bad <=> f
+}
+
+/// `o` (zero) gets the row `h * p` in Q32.32; `f` gets the count of entries
+/// out of range.
+#[budget(erased_bits <= 0)]
+fn mul_row(u: &mut Dot, h: &V4, p: &M44, o: &mut V4, g: &mut C4, f: &mut u32) {
+  cant dot4(u, &mut o.e0, &mut g.g0, &h.e0, &p.e00, &h.e1, &p.e10, &h.e2, &p.e20, &h.e3, &p.e30)
+  cant dot4(u, &mut o.e1, &mut g.g1, &h.e0, &p.e01, &h.e1, &p.e11, &h.e2, &p.e21, &h.e3, &p.e31)
+  cant dot4(u, &mut o.e2, &mut g.g2, &h.e0, &p.e02, &h.e1, &p.e12, &h.e2, &p.e22, &h.e3, &p.e32)
+  cant dot4(u, &mut o.e3, &mut g.g3, &h.e0, &p.e03, &h.e1, &p.e13, &h.e2, &p.e23, &h.e3, &p.e33)
+  u.bad <=> f
+}
+
+/// `o` (zero) gets the dot product of the rows `a` and `b` in Q32.32;
+/// `f` gets 1 if it is out of range.
+#[budget(erased_bits <= 0)]
+fn mul_rr(u: &mut Dot, a: &V4, b: &V4, o: &mut Q, g: &mut Cols, f: &mut u32) {
+  cant dot4(u, o, g, &a.e0, &b.e0, &a.e1, &b.e1, &a.e2, &b.e2, &a.e3, &b.e3)
+  u.bad <=> f
+}
+
+/// `a += b` (64-bit); `f` counts a signed overflow.
+#[budget(erased_bits <= 0)]
+fn add_q(a: &mut Q, b: &Q, f: &mut u32) {
+  f += ((((a.hi ^ (a.hi + b.hi + (((a.lo + b.lo) < b.lo) as i32))) & (b.hi ^ (a.hi + b.hi + (((a.lo + b.lo) < b.lo) as i32)))) >>$ 31) & 1) as u32
+  a.hi += b.hi + (((a.lo + b.lo) < b.lo) as i32)
+  a.lo += b.lo
+}
+
+/// `a -= b` (64-bit); `f` counts a signed overflow.
+#[budget(erased_bits <= 0)]
+fn sub_q(a: &mut Q, b: &Q, f: &mut u32) {
+  f += ((((a.hi ^ b.hi) & (a.hi ^ (a.hi - b.hi - ((a.lo < b.lo) as i32)))) >>$ 31) & 1) as u32
+  a.hi -= b.hi + ((a.lo < b.lo) as i32)
+  a.lo -= b.lo
+}
+
+/// `a += b` entry by entry; `f` counts the overflows.
+#[budget(erased_bits <= 0)]
+fn add44(a: &mut M44, b: &M44, f: &mut u32) {
+  cant add_q(&mut a.e00, &b.e00, f)
+  cant add_q(&mut a.e01, &b.e01, f)
+  cant add_q(&mut a.e02, &b.e02, f)
+  cant add_q(&mut a.e03, &b.e03, f)
+  cant add_q(&mut a.e10, &b.e10, f)
+  cant add_q(&mut a.e11, &b.e11, f)
+  cant add_q(&mut a.e12, &b.e12, f)
+  cant add_q(&mut a.e13, &b.e13, f)
+  cant add_q(&mut a.e20, &b.e20, f)
+  cant add_q(&mut a.e21, &b.e21, f)
+  cant add_q(&mut a.e22, &b.e22, f)
+  cant add_q(&mut a.e23, &b.e23, f)
+  cant add_q(&mut a.e30, &b.e30, f)
+  cant add_q(&mut a.e31, &b.e31, f)
+  cant add_q(&mut a.e32, &b.e32, f)
+  cant add_q(&mut a.e33, &b.e33, f)
+}
+
+/// `a -= b` entry by entry; `f` counts the overflows.
+#[budget(erased_bits <= 0)]
+fn sub44(a: &mut M44, b: &M44, f: &mut u32) {
+  cant sub_q(&mut a.e00, &b.e00, f)
+  cant sub_q(&mut a.e01, &b.e01, f)
+  cant sub_q(&mut a.e02, &b.e02, f)
+  cant sub_q(&mut a.e03, &b.e03, f)
+  cant sub_q(&mut a.e10, &b.e10, f)
+  cant sub_q(&mut a.e11, &b.e11, f)
+  cant sub_q(&mut a.e12, &b.e12, f)
+  cant sub_q(&mut a.e13, &b.e13, f)
+  cant sub_q(&mut a.e20, &b.e20, f)
+  cant sub_q(&mut a.e21, &b.e21, f)
+  cant sub_q(&mut a.e22, &b.e22, f)
+  cant sub_q(&mut a.e23, &b.e23, f)
+  cant sub_q(&mut a.e30, &b.e30, f)
+  cant sub_q(&mut a.e31, &b.e31, f)
+  cant sub_q(&mut a.e32, &b.e32, f)
+  cant sub_q(&mut a.e33, &b.e33, f)
+}
+
+/// `t` (zero) gets the Q32.32 matrix `a`, row-major.
+#[budget(erased_bits <= 0)]
+fn load44(t: &mut M44, a: &[i64; 16]) {
+  t.e00.lo ^= (a[0] as u32)
+  t.e00.hi ^= (((a[0] as u64) >> 32) as u32) as i32
+  t.e01.lo ^= (a[1] as u32)
+  t.e01.hi ^= (((a[1] as u64) >> 32) as u32) as i32
+  t.e02.lo ^= (a[2] as u32)
+  t.e02.hi ^= (((a[2] as u64) >> 32) as u32) as i32
+  t.e03.lo ^= (a[3] as u32)
+  t.e03.hi ^= (((a[3] as u64) >> 32) as u32) as i32
+  t.e10.lo ^= (a[4] as u32)
+  t.e10.hi ^= (((a[4] as u64) >> 32) as u32) as i32
+  t.e11.lo ^= (a[5] as u32)
+  t.e11.hi ^= (((a[5] as u64) >> 32) as u32) as i32
+  t.e12.lo ^= (a[6] as u32)
+  t.e12.hi ^= (((a[6] as u64) >> 32) as u32) as i32
+  t.e13.lo ^= (a[7] as u32)
+  t.e13.hi ^= (((a[7] as u64) >> 32) as u32) as i32
+  t.e20.lo ^= (a[8] as u32)
+  t.e20.hi ^= (((a[8] as u64) >> 32) as u32) as i32
+  t.e21.lo ^= (a[9] as u32)
+  t.e21.hi ^= (((a[9] as u64) >> 32) as u32) as i32
+  t.e22.lo ^= (a[10] as u32)
+  t.e22.hi ^= (((a[10] as u64) >> 32) as u32) as i32
+  t.e23.lo ^= (a[11] as u32)
+  t.e23.hi ^= (((a[11] as u64) >> 32) as u32) as i32
+  t.e30.lo ^= (a[12] as u32)
+  t.e30.hi ^= (((a[12] as u64) >> 32) as u32) as i32
+  t.e31.lo ^= (a[13] as u32)
+  t.e31.hi ^= (((a[13] as u64) >> 32) as u32) as i32
+  t.e32.lo ^= (a[14] as u32)
+  t.e32.hi ^= (((a[14] as u64) >> 32) as u32) as i32
+  t.e33.lo ^= (a[15] as u32)
+  t.e33.hi ^= (((a[15] as u64) >> 32) as u32) as i32
+}
+
+/// `a` (zero) gets the matrix `t`, row-major.
+#[budget(erased_bits <= 0)]
+fn store44(a: &mut [i64; 16], t: &M44) {
+  a[0] ^= ((t.e00.lo as u64) | (((t.e00.hi as u32) as u64) << 32)) as i64
+  a[1] ^= ((t.e01.lo as u64) | (((t.e01.hi as u32) as u64) << 32)) as i64
+  a[2] ^= ((t.e02.lo as u64) | (((t.e02.hi as u32) as u64) << 32)) as i64
+  a[3] ^= ((t.e03.lo as u64) | (((t.e03.hi as u32) as u64) << 32)) as i64
+  a[4] ^= ((t.e10.lo as u64) | (((t.e10.hi as u32) as u64) << 32)) as i64
+  a[5] ^= ((t.e11.lo as u64) | (((t.e11.hi as u32) as u64) << 32)) as i64
+  a[6] ^= ((t.e12.lo as u64) | (((t.e12.hi as u32) as u64) << 32)) as i64
+  a[7] ^= ((t.e13.lo as u64) | (((t.e13.hi as u32) as u64) << 32)) as i64
+  a[8] ^= ((t.e20.lo as u64) | (((t.e20.hi as u32) as u64) << 32)) as i64
+  a[9] ^= ((t.e21.lo as u64) | (((t.e21.hi as u32) as u64) << 32)) as i64
+  a[10] ^= ((t.e22.lo as u64) | (((t.e22.hi as u32) as u64) << 32)) as i64
+  a[11] ^= ((t.e23.lo as u64) | (((t.e23.hi as u32) as u64) << 32)) as i64
+  a[12] ^= ((t.e30.lo as u64) | (((t.e30.hi as u32) as u64) << 32)) as i64
+  a[13] ^= ((t.e31.lo as u64) | (((t.e31.hi as u32) as u64) << 32)) as i64
+  a[14] ^= ((t.e32.lo as u64) | (((t.e32.hi as u32) as u64) << 32)) as i64
+  a[15] ^= ((t.e33.lo as u64) | (((t.e33.hi as u32) as u64) << 32)) as i64
+}
+
+/// `t` (zero) gets the Q16.16 matrix `a` shifted to Q32.32.
+#[budget(erased_bits <= 0)]
+fn load44s(t: &mut M44, a: &[i32; 16]) {
+  t.e00.lo ^= (a[0] as u32) << 16
+  t.e00.hi ^= (a[0] >>$ 16)
+  t.e01.lo ^= (a[1] as u32) << 16
+  t.e01.hi ^= (a[1] >>$ 16)
+  t.e02.lo ^= (a[2] as u32) << 16
+  t.e02.hi ^= (a[2] >>$ 16)
+  t.e03.lo ^= (a[3] as u32) << 16
+  t.e03.hi ^= (a[3] >>$ 16)
+  t.e10.lo ^= (a[4] as u32) << 16
+  t.e10.hi ^= (a[4] >>$ 16)
+  t.e11.lo ^= (a[5] as u32) << 16
+  t.e11.hi ^= (a[5] >>$ 16)
+  t.e12.lo ^= (a[6] as u32) << 16
+  t.e12.hi ^= (a[6] >>$ 16)
+  t.e13.lo ^= (a[7] as u32) << 16
+  t.e13.hi ^= (a[7] >>$ 16)
+  t.e20.lo ^= (a[8] as u32) << 16
+  t.e20.hi ^= (a[8] >>$ 16)
+  t.e21.lo ^= (a[9] as u32) << 16
+  t.e21.hi ^= (a[9] >>$ 16)
+  t.e22.lo ^= (a[10] as u32) << 16
+  t.e22.hi ^= (a[10] >>$ 16)
+  t.e23.lo ^= (a[11] as u32) << 16
+  t.e23.hi ^= (a[11] >>$ 16)
+  t.e30.lo ^= (a[12] as u32) << 16
+  t.e30.hi ^= (a[12] >>$ 16)
+  t.e31.lo ^= (a[13] as u32) << 16
+  t.e31.hi ^= (a[13] >>$ 16)
+  t.e32.lo ^= (a[14] as u32) << 16
+  t.e32.hi ^= (a[14] >>$ 16)
+  t.e33.lo ^= (a[15] as u32) << 16
+  t.e33.hi ^= (a[15] >>$ 16)
+}
+
+/// Restoring division in place, 64 steps: from `r < d` and `c = 0`,
+/// `a1:a0` becomes the quotient of `r1:r0:a1:a0` by `d1:d0` and `r1:r0`
+/// the remainder; `c` (the remainder's 65th bit) is 0 again.
+#[budget(erased_bits <= 0)]
+fn udiv(s: &mut Ud) {
+  for i in 0..64 {
+    s.r1 rotl= 1
+    s.r0 rotl= 1
+    s.a1 rotl= 1
+    s.a0 rotl= 1
+    s.c ^= s.r1 & 1
+    s.r1 ^= s.c
+    s.r1 ^= s.r0 & 1
+    s.r0 ^= s.r1 & 1
+    s.r0 ^= s.a1 & 1
+    s.a1 ^= s.r0 & 1
+    s.a1 ^= s.a0 & 1
+    s.a0 ^= s.a1 & 1
+    s.a0 ^= s.c | ((s.r1 > s.d1) as u32) | (((s.r1 == s.d1) && (s.r0 >= s.d0)) as u32)
+    s.msk -= s.a0 & 1
+    s.c ^= (((s.r1 < s.d1) || ((s.r1 == s.d1) && (s.r0 < s.d0))) as u32) & s.msk
+    s.r1 -= (s.d1 & s.msk) + ((s.r0 < (s.d0 & s.msk)) as u32)
+    s.r0 -= s.d0 & s.msk
+    s.msk += s.a0 & 1
+  }
+}
+
+/// `s.q` (zero) gets `round_div(n, d)` of `q16`: `floor(n / d + 1/2)`,
+/// as `floor((2n + d) / 2d)` by one 64-step division of its magnitude;
+/// `s.bad` counts a quotient outside the 64-bit signed range. Needs `d > 0`;
+/// `d = 0` gives an unused quotient and no stop.
+#[budget(erased_bits <= 0)]
+fn div_run(s: &mut Div) {
+  s.p.nh ^= (((s.n.w3 as u64) << 32) | (s.n.w2 as u64)) as i64
+  s.p.nl ^= ((s.n.w1 as u64) << 32) | (s.n.w0 as u64)
+  s.p.d ^= (((s.d.hi as u32) as u64) << 32) | (s.d.lo as u64)
+  s.p.dd ^= (s.p.d << 1) | ((s.p.d == 0) as u64)
+  s.p.lo ^= (s.p.nl << 1) + s.p.d
+  s.p.e ^= (s.p.nl >> 63) + ((s.p.lo < s.p.d) as u64)
+  s.p.hi ^= ((s.p.nh as u64) << 1) + s.p.e
+  s.p.top ^= (s.p.nh >>$ 63) + ((s.p.hi < s.p.e) as i64)
+  s.p.mk ^= (s.p.top >>$ 63) as u64
+  s.p.alo ^= (s.p.lo ^ s.p.mk) + (s.p.dd & s.p.mk)
+  s.p.ahi ^= (s.p.hi ^ s.p.mk) + ((s.p.alo < (s.p.dd & s.p.mk)) as u64)
+  s.p.atop ^= ((s.p.top as u64) ^ s.p.mk) + ((s.p.ahi < ((s.p.alo < (s.p.dd & s.p.mk)) as u64)) as u64)
+  s.p.ov ^= ((s.p.atop != 0) || (s.p.ahi >= s.p.dd)) as u64
+  s.g.r1 ^= ((s.p.ahi & (s.p.ov - 1)) >> 32) as u32
+  s.g.r0 ^= (s.p.ahi & (s.p.ov - 1)) as u32
+  s.g.a1 ^= (s.p.alo >> 32) as u32
+  s.g.a0 ^= s.p.alo as u32
+  s.g.d1 ^= (s.p.dd >> 32) as u32
+  s.g.d0 ^= s.p.dd as u32
+  cant udiv(&mut s.g)
+  s.q.lo ^= (s.g.a0 ^ (s.p.mk as u32)) - (s.p.mk as u32)
+  s.q.hi ^= ((s.g.a1 ^ (s.p.mk as u32)) + (((s.g.a0 == 0) as u32) & (s.p.mk as u32))) as i32
+  s.bad += ((s.p.ov != 0) || (s.g.a1 > 0x7FFFFFFF + ((s.p.mk as u32) & 1)) || ((s.g.a1 == 0x7FFFFFFF + ((s.p.mk as u32) & 1)) && (s.g.a0 > 0xFFFFFFFF * (1 - ((s.p.mk as u32) & 1))))) as u32
+  s.p.ov ^= ((s.p.atop != 0) || (s.p.ahi >= s.p.dd)) as u64
+  s.p.atop ^= ((s.p.top as u64) ^ s.p.mk) + ((s.p.ahi < ((s.p.alo < (s.p.dd & s.p.mk)) as u64)) as u64)
+  s.p.ahi ^= (s.p.hi ^ s.p.mk) + ((s.p.alo < (s.p.dd & s.p.mk)) as u64)
+  s.p.alo ^= (s.p.lo ^ s.p.mk) + (s.p.dd & s.p.mk)
+  s.p.mk ^= (s.p.top >>$ 63) as u64
+  s.p.top ^= (s.p.nh >>$ 63) + ((s.p.hi < s.p.e) as i64)
+  s.p.hi ^= ((s.p.nh as u64) << 1) + s.p.e
+  s.p.e ^= (s.p.nl >> 63) + ((s.p.lo < s.p.d) as u64)
+  s.p.lo ^= (s.p.nl << 1) + s.p.d
+  s.p.dd ^= (s.p.d << 1) | ((s.p.d == 0) as u64)
+  s.p.d ^= (((s.d.hi as u32) as u64) << 32) | (s.d.lo as u64)
+  s.p.nl ^= ((s.n.w1 as u64) << 32) | (s.n.w0 as u64)
+  s.p.nh ^= (((s.n.w3 as u64) << 32) | (s.n.w2 as u64)) as i64
+}
+
+/// `q` (zero) gets `round_div(n, d)`; `g` (zero) keeps the work.
+#[budget(erased_bits <= 0)]
+fn rdiv(s: &mut Div, q: &mut Q, g: &mut Ud, n: &N4, d: &Q) {
+  s.n ^= n
+  s.d ^= d
+  cant div_run(s)
+  s.q <=> q
+  s.g <=> g
+  s.n ^= n
+  s.d ^= d
+}
+
+/// `n` (zero) gets `x * 2^32`.
+#[budget(erased_bits <= 0)]
+fn shl32(n: &mut N4, x: &Q) {
+  n.w1 ^= x.lo
+  n.w2 ^= x.hi as u32
+  n.w3 ^= (x.hi >>$ 31) as u32
+}
+
+/// `n` (zero) gets `x * 2^48`, for `|x| <= 2^31`.
+#[budget(erased_bits <= 0)]
+fn shl48(n: &mut N4, x: &Q) {
+  n.w1 ^= x.lo << 16
+  n.w2 ^= (x.lo >> 16) | ((x.hi as u32) << 16)
+  n.w3 ^= (x.hi >>$ 16) as u32
+}
+
+/// `w` (zero) gets `s * 2^32 - l * y` exactly; `g` (zero) keeps the
+/// column sums.
+#[budget(erased_bits <= 0)]
+fn numer(u: &mut Dot, w: &mut N4, g: &mut Cols, s: &Q, l: &Q, y: &Q) {
+  u.a ^= l
+  u.b ^= y
+  recant term(u)
+  u.a ^= l
+  u.b ^= y
+  u.c.c2 += s.lo & 0xFFFF
+  u.c.c3 += s.lo >> 16
+  u.c.c4 += (s.hi as u32) & 0xFFFF
+  u.c.c5 += (s.hi >>$ 16) as u32
+  cant chain::<0>(&u.c, &mut u.n)
+  w.w0 ^= (u.c.c0 & 0xFFFF) | ((u.n.t1 as u32) << 16)
+  w.w1 ^= ((u.n.t2 as u32) & 0xFFFF) | ((u.n.t3 as u32) << 16)
+  w.w2 ^= ((u.n.t4 as u32) & 0xFFFF) | ((u.n.t5 as u32) << 16)
+  w.w3 ^= ((u.n.t6 as u32) & 0xFFFF) | ((u.n.t7 as u32) << 16)
+  recant chain::<0>(&u.c, &mut u.n)
+  u.c <=> g
+}
+
+/// `s.root` (zero) gets `sqrt_round` of `q16` of `v2:v1:v0` (`v < 2^96`):
+/// the bit-by-bit root `r` of 48 steps, then `r + 1` if `v - r^2 > r`.
+#[budget(erased_bits <= 0)]
+fn sq_run(s: &mut Sq) {
+  s.g.r2 ^= s.v2
+  s.g.r1 ^= s.v1
+  s.g.r0 ^= s.v0
+  s.g.b2 ^= 0x40000000
+  for k in 0..48 {
+    s.bit ^= ((s.g.r2 > (s.g.t2 | s.g.b2)) || ((s.g.r2 == (s.g.t2 | s.g.b2)) && ((s.g.r1 > (s.g.t1 | s.g.b1)) || ((s.g.r1 == (s.g.t1 | s.g.b1)) && (s.g.r0 >= (s.g.t0 | s.g.b0)))))) as u32
+    s.g.r2 -= ((s.g.t2 | s.g.b2) & (0 - s.bit)) + (((s.g.r1 < ((s.g.t1 | s.g.b1) & (0 - s.bit))) || ((s.g.r1 == ((s.g.t1 | s.g.b1) & (0 - s.bit))) && (s.g.r0 < ((s.g.t0 | s.g.b0) & (0 - s.bit))))) as u32)
+    s.g.r1 -= ((s.g.t1 | s.g.b1) & (0 - s.bit)) + ((s.g.r0 < ((s.g.t0 | s.g.b0) & (0 - s.bit))) as u32)
+    s.g.r0 -= ((s.g.t0 | s.g.b0) & (0 - s.bit))
+    s.g.t2 ^= (s.g.b2 << 1) & (0 - s.bit)
+    s.g.t1 ^= (s.g.b1 << 1) & (0 - s.bit)
+    s.g.t0 ^= (s.g.b0 << 1) & (0 - s.bit)
+    s.bit ^= (((s.g.t2 & (s.g.b2 << 1)) | (s.g.t1 & (s.g.b1 << 1)) | (s.g.t0 & (s.g.b0 << 1))) != 0) as u32
+    s.g.t2 rotr= 1
+    s.g.t1 rotr= 1
+    s.g.t0 rotr= 1
+    s.g.t1 ^= s.g.t2 & 0x80000000
+    s.g.t2 ^= s.g.t1 & 0x80000000
+    s.g.t1 ^= s.g.t2 & 0x80000000
+    s.g.t0 ^= s.g.t2 & 0x80000000
+    s.g.t2 ^= s.g.t0 & 0x80000000
+    s.g.t0 ^= s.g.t2 & 0x80000000
+    s.g.b2 rotr= 2
+    s.g.b1 rotr= 2
+    s.g.b0 rotr= 2
+    s.g.b1 ^= s.g.b2 & 0xC0000000
+    s.g.b2 ^= s.g.b1 & 0xC0000000
+    s.g.b1 ^= s.g.b2 & 0xC0000000
+    s.g.b0 ^= s.g.b2 & 0xC0000000
+    s.g.b2 ^= s.g.b0 & 0xC0000000
+    s.g.b0 ^= s.g.b2 & 0xC0000000
+  }
+  s.root.lo ^= s.g.t0 + (((s.g.r2 != 0) || (s.g.r1 > s.g.t1) || ((s.g.r1 == s.g.t1) && (s.g.r0 > s.g.t0))) as u32)
+  s.root.hi ^= (s.g.t1 + (((s.g.t0 == 0xFFFFFFFF) as u32) & (((s.g.r2 != 0) || (s.g.r1 > s.g.t1) || ((s.g.r1 == s.g.t1) && (s.g.r0 > s.g.t0))) as u32))) as i32
+}
+
+/// `o` (zero) gets the rounded root of `v2:v1:v0`; `g` (zero) keeps the work.
+#[budget(erased_bits <= 0)]
+fn sroot(s: &mut Sq, o: &mut Q, g: &mut SqG, v2: &u32, v1: &u32, v0: &u32) {
+  s.v2 ^= v2
+  s.v1 ^= v1
+  s.v0 ^= v0
+  cant sq_run(s)
+  s.root <=> o
+  s.g <=> g
+  s.v2 ^= v2
+  s.v1 ^= v1
+  s.v0 ^= v0
+}
+
+/// CORDIC step `I` toward the x axis with `A = round(atan(2^-I) * 2^32)`.
+#[budget(erased_bits <= 0)]
+fn cstep<const I: u32, const A: u32>(s: &mut Cs, k: &mut Kp) {
+  k.dir ^= (s.y.hi >>$ 31) as u32
+  k.xl ^= (s.x.lo >> I) | (((s.x.hi as u32) << 1) << (31 - I))
+  k.xh ^= s.x.hi >>$ I
+  k.yl ^= (s.y.lo >> I) | (((s.y.hi as u32) << 1) << (31 - I))
+  k.yh ^= s.y.hi >>$ I
+  if k.dir != 0 {
+    s.x.hi -= k.yh + ((s.x.lo < k.yl) as i32)
+    s.x.lo -= k.yl
+    s.y.hi += k.xh + (((s.y.lo + k.xl) < k.xl) as i32)
+    s.y.lo += k.xl
+    s.z.hi -= (s.z.lo < A) as i32
+    s.z.lo -= A
+  } else {
+    s.x.hi += k.yh + (((s.x.lo + k.yl) < k.yl) as i32)
+    s.x.lo += k.yl
+    s.y.hi -= k.xh + ((s.y.lo < k.xl) as i32)
+    s.y.lo -= k.xl
+    s.z.hi += ((s.z.lo + A) < A) as i32
+    s.z.lo += A
+  }
+}
+
+/// The CORDIC run of `cordic::vector` on `(dx, dy)` (Q16.16): the
+/// pre-rotation into the right half plane, then 20 steps.
+#[budget(erased_bits <= 0)]
+fn polar(s: &mut Cs, kg: &mut Cg, dx: &i32, dy: &i32) {
+  if dx <$ 0 {
+    if dy >=$ 0 {
+      s.x.lo ^= (dy as u32) << 16
+      s.x.hi ^= dy >>$ 16
+      s.y.lo ^= 0 - ((dx as u32) << 16)
+      s.y.hi ^= (0 - (dx >>$ 16)) - ((((dx as u32) << 16) != 0) as i32)
+      s.z.lo ^= HALF_PI as u32
+      s.z.hi ^= (HALF_PI >>$ 32) as i32
+    } else {
+      s.x.lo ^= 0 - ((dy as u32) << 16)
+      s.x.hi ^= (0 - (dy >>$ 16)) - ((((dy as u32) << 16) != 0) as i32)
+      s.y.lo ^= (dx as u32) << 16
+      s.y.hi ^= dx >>$ 16
+      s.z.lo ^= (0 - HALF_PI) as u32
+      s.z.hi ^= ((0 - HALF_PI) >>$ 32) as i32
+    }
+  } else {
+    s.x.lo ^= (dx as u32) << 16
+    s.x.hi ^= dx >>$ 16
+    s.y.lo ^= (dy as u32) << 16
+    s.y.hi ^= dy >>$ 16
+  }
+  cant cstep::<0, (ATAN[0] as u32)>(s, &mut kg.k0)
+  cant cstep::<1, (ATAN[1] as u32)>(s, &mut kg.k1)
+  cant cstep::<2, (ATAN[2] as u32)>(s, &mut kg.k2)
+  cant cstep::<3, (ATAN[3] as u32)>(s, &mut kg.k3)
+  cant cstep::<4, (ATAN[4] as u32)>(s, &mut kg.k4)
+  cant cstep::<5, (ATAN[5] as u32)>(s, &mut kg.k5)
+  cant cstep::<6, (ATAN[6] as u32)>(s, &mut kg.k6)
+  cant cstep::<7, (ATAN[7] as u32)>(s, &mut kg.k7)
+  cant cstep::<8, (ATAN[8] as u32)>(s, &mut kg.k8)
+  cant cstep::<9, (ATAN[9] as u32)>(s, &mut kg.k9)
+  cant cstep::<10, (ATAN[10] as u32)>(s, &mut kg.k10)
+  cant cstep::<11, (ATAN[11] as u32)>(s, &mut kg.k11)
+  cant cstep::<12, (ATAN[12] as u32)>(s, &mut kg.k12)
+  cant cstep::<13, (ATAN[13] as u32)>(s, &mut kg.k13)
+  cant cstep::<14, (ATAN[14] as u32)>(s, &mut kg.k14)
+  cant cstep::<15, (ATAN[15] as u32)>(s, &mut kg.k15)
+  cant cstep::<16, (ATAN[16] as u32)>(s, &mut kg.k16)
+  cant cstep::<17, (ATAN[17] as u32)>(s, &mut kg.k17)
+  cant cstep::<18, (ATAN[18] as u32)>(s, &mut kg.k18)
+  cant cstep::<19, (ATAN[19] as u32)>(s, &mut kg.k19)
+}
+
+/// `o` (zero) gets `wrap_angle(a)` of `q16`: `a` wrapped into
+/// `[-PI, PI)` with `PI = 205887` (Q16.16).
+#[budget(erased_bits <= 0)]
+fn wrap(a: &i32, o: &mut i32) {
+  with {
+    let w: u32 = (a as u32) ^ 0x80000000
+    let t: u32 = 0
+    if w >= 2147277761 {
+      t += (w - 2147277761) % 411774
+    } else {
+      t += (411774 - (2147277761 - w) % 411774) % 411774
+    }
+  } do {
+    o ^= (t as i32) - 205887
+  }
+}
+
+/// The prediction `x' = F x` (Q16.16), `P' = (F P) F^T + Q` (Q32.32) of
+/// `EkfQ16::predict`. `nx`, `np` and `status` must be zero. On success
+/// `status` is 0 and `nx`, `np` get the new state; on overflow `status` is
+/// 1 and they get `x` and `p`, the state unchanged. `F` is Q16.16 and `p`,
+/// `q` are Q32.32, all row-major. Every input is kept, so `recant`
+/// returns the outputs to zero, with zero erasure.
+#[budget(erased_bits <= 0)]
+fn ekf_q16_predict(nx: &mut [i32; 4], np: &mut [i64; 16], x: &[i32; 4], p: &[i64; 16], f: &[i32; 16], q: &[i64; 16], status: &mut u32) {
+  with {
+    let u: Dot
+    let fm: M44
+    let pm: M44
+    let qm: M44
+    let xv: V4
+    cant load44s(&mut fm, f)
+    cant load44(&mut pm, p)
+    cant load44(&mut qm, q)
+    xv.e0.lo ^= (x[0] as u32)
+    xv.e0.hi ^= (x[0] >>$ 31)
+    xv.e1.lo ^= (x[1] as u32)
+    xv.e1.hi ^= (x[1] >>$ 31)
+    xv.e2.lo ^= (x[2] as u32)
+    xv.e2.hi ^= (x[2] >>$ 31)
+    xv.e3.lo ^= (x[3] as u32)
+    xv.e3.hi ^= (x[3] >>$ 31)
+    let cx: V4
+    let gx: C4
+    let fx: u32 = 0
+    cant mul4v(&mut u, &fm, &xv, &mut cx, &mut gx, &mut fx)
+    let fp: M44
+    let g1: C16
+    let f1: u32 = 0
+    cant mul44(&mut u, &fm, &pm, &mut fp, &mut g1, &mut f1)
+    let cp: M44
+    let g2: C16
+    let f2: u32 = 0
+    cant mul44t(&mut u, &fp, &fm, &mut cp, &mut g2, &mut f2)
+    cant add44(&mut cp, &qm, &mut f2)
+  } do {
+    status ^= ((fx + f1 + f2) != 0) as u32
+    if (fx + f1 + f2) == 0 {
+      nx[0] ^= cx.e0.lo as i32
+      nx[1] ^= cx.e1.lo as i32
+      nx[2] ^= cx.e2.lo as i32
+      nx[3] ^= cx.e3.lo as i32
+      cant store44(np, &cp)
+    } else {
+      nx ^= x
+      np ^= p
+    }
+  }
+}
+
+/// One column of `solve_spd` with the factor `l00, l10, l11`: forward then
+/// back substitution on the column `b0, b1` of `B`; `k0`, `k1` (zero) get
+/// the row of the gain `K`.
+#[budget(erased_bits <= 0)]
+fn solve(u: &mut Dot, dv: &mut Div, g: &mut SolG, b0: &Q, b1: &Q, l00: &Q, l10: &Q, l11: &Q, k0: &mut Q, k1: &mut Q) {
+  cant shl32(&mut g.ny0, b0)
+  cant rdiv(dv, &mut g.y0, &mut g.d0, &g.ny0, l00)
+  cant numer(u, &mut g.ny1, &mut g.c0, b1, l10, &g.y0)
+  cant rdiv(dv, &mut g.y1, &mut g.d1, &g.ny1, l11)
+  cant shl32(&mut g.nx1, &g.y1)
+  cant rdiv(dv, k1, &mut g.d2, &g.nx1, l11)
+  cant numer(u, &mut g.nx0, &mut g.c1, &g.y0, l10, k1)
+  cant rdiv(dv, k0, &mut g.d3, &g.nx0, l00)
+}
+
+/// The update of `EkfQ16::update` with `z = [range, bearing]` (Q16.16) from
+/// the beacon `beacon`, with `R` (2 x 2, Q32.32, row-major). `nx`, `np`,
+/// `status` and `used` must be zero. `status` is 0 (success), 1 (overflow)
+/// or 3 (`S` not positive definite); on success `used` is 0 at `rho = 0`
+/// (no measurement update), 1 for the range row alone and 2 with the
+/// bearing. `nx`, `np` get the updated state, or `x` and `p` when there is
+/// no update. Every input is kept, so `recant` returns the outputs to zero,
+/// with zero erasure.
+#[budget(erased_bits <= 0)]
+fn ekf_q16_update(nx: &mut [i32; 4], np: &mut [i64; 16], x: &[i32; 4], p: &[i64; 16], r: &[i64; 4], beacon: &[i32; 2], z: &[i32; 2], status: &mut u32, used: &mut u32) {
+  local s: UpdS {
+    cant upd_b(nx, np, x, p, r, beacon, z, status, used, &mut s)
+  } delocal s
+}
+
+/// `ekf_q16_update` with its forward work `s`: the work records of the
+/// Jacobian, the factor and the solve.
+#[budget(erased_bits <= 0)]
+fn upd_b(nx: &mut [i32; 4], np: &mut [i64; 16], x: &[i32; 4], p: &[i64; 16], r: &[i64; 4], beacon: &[i32; 2], z: &[i32; 2], status: &mut u32, used: &mut u32, s: &mut UpdS) {
+  local g: UpdA {
+    local gc0: SolG {
+      local gc1: SolG {
+        local gc2: SolG {
+          local gc3: SolG {
+            cant upd_c(nx, np, x, p, r, beacon, z, status, used, s, &mut g, &mut gc0, &mut gc1, &mut gc2, &mut gc3)
+          } delocal gc3
+        } delocal gc2
+      } delocal gc1
+    } delocal gc0
+  } delocal g
+}
+
+/// `upd_b` with the work record of the state update.
+#[budget(erased_bits <= 0)]
+fn upd_c(nx: &mut [i32; 4], np: &mut [i64; 16], x: &[i32; 4], p: &[i64; 16], r: &[i64; 4], beacon: &[i32; 2], z: &[i32; 2], status: &mut u32, used: &mut u32, s: &mut UpdS, g: &mut UpdA, gc0: &mut SolG, gc1: &mut SolG, gc2: &mut SolG, gc3: &mut SolG) {
+  local gp: UpdP {
+    cant upd_d(nx, np, x, p, r, beacon, z, status, used, s, g, &mut gp, gc0, gc1, gc2, gc3)
+  } delocal gp
+}
+
+/// The forward work of the update into the zero work records, the
+/// outputs, and the forward work undone.
+#[budget(erased_bits <= 0)]
+fn upd_d(nx: &mut [i32; 4], np: &mut [i64; 16], x: &[i32; 4], p: &[i64; 16], r: &[i64; 4], beacon: &[i32; 2], z: &[i32; 2], status: &mut u32, used: &mut u32, s: &mut UpdS, g: &mut UpdA, gp: &mut UpdP, gc0: &mut SolG, gc1: &mut SolG, gc2: &mut SolG, gc3: &mut SolG) {
+  with {
+    let u: Dot
+    let dv: Div
+    let sq: Sq
+    cant load44(&mut s.pm, p)
+    s.rm.e00.lo ^= (r[0] as u32)
+    s.rm.e00.hi ^= (((r[0] as u64) >> 32) as u32) as i32
+    s.rm.e01.lo ^= (r[1] as u32)
+    s.rm.e01.hi ^= (((r[1] as u64) >> 32) as u32) as i32
+    s.rm.e10.lo ^= (r[2] as u32)
+    s.rm.e10.hi ^= (((r[2] as u64) >> 32) as u32) as i32
+    s.rm.e11.lo ^= (r[3] as u32)
+    s.rm.e11.hi ^= (((r[3] as u64) >> 32) as u32) as i32
+    s.mz.dx ^= (x[0] - beacon[0])
+    s.mz.dy ^= (x[1] - beacon[1])
+    s.mz.ov += (((((x[0] ^ beacon[0]) & (x[0] ^ s.mz.dx)) >>$ 31) & 1) + ((((x[1] ^ beacon[1]) & (x[1] ^ s.mz.dy)) >>$ 31) & 1)) as u32
+    cant polar(&mut s.cs, &mut s.cg, &s.mz.dx, &s.mz.dy)
+    s.mz.gain.lo ^= INV_GAIN as u32
+    s.mz.gain.hi ^= (INV_GAIN >>$ 32) as i32
+    u.a ^= s.cs.x
+    u.b ^= s.mz.gain
+    cant term(&mut u)
+    u.a ^= s.cs.x
+    u.b ^= s.mz.gain
+    u.c.c3 += 128
+    cant chain::<0>(&u.c, &mut u.n)
+    s.mz.rho ^= ((((u.n.t3 as u32) & 0xFFFF) >> 8) | (((u.n.t4 as u32) & 0xFFFF) << 8) | ((u.n.t5 as u32) << 24)) as i32
+    s.mz.ov += (((((u.n.t5 as u32) & 0xFFFF) >> 7) != 0) || ((u.n.t6 & 0xFFFF) != 0) || (u.n.t7 != 0)) as u32
+    recant chain::<0>(&u.c, &mut u.n)
+    u.c.c3 -= 128
+    u.c <=> g.mag
+    s.mz.araw ^= (((s.cs.z.lo + 0x8000) >> 16) | (((s.cs.z.hi as u32) + (((s.cs.z.lo + 0x8000) < 0x8000) as u32)) << 16)) as i32
+    cant wrap(&s.mz.araw, &mut s.mz.ang)
+    s.mz.zero ^= (s.mz.rho == 0) as u32
+    s.mz.qdx.lo ^= s.mz.dx as u32
+    s.mz.qdx.hi ^= s.mz.dx >>$ 31
+    s.mz.qdy.lo ^= s.mz.dy as u32
+    s.mz.qdy.hi ^= s.mz.dy >>$ 31
+    s.mz.qndy.lo ^= 0 - (s.mz.dy as u32)
+    s.mz.qndy.hi ^= 0 - ((s.mz.dy >$ 0) as i32)
+    s.j.dr.lo ^= s.mz.rho as u32
+    s.j.dr2.lo ^= (((s.mz.rho as u32) as u64) * ((s.mz.rho as u32) as u64)) as u32
+    s.j.dr2.hi ^= (((((s.mz.rho as u32) as u64) * ((s.mz.rho as u32) as u64)) >> 32) as u32) as i32
+    cant shl32(&mut s.j.n0, &s.mz.qdx)
+    cant shl32(&mut s.j.n1, &s.mz.qdy)
+    cant rdiv(&mut dv, &mut s.j.hr.e0, &mut g.h0, &s.j.n0, &s.j.dr)
+    cant rdiv(&mut dv, &mut s.j.hr.e1, &mut g.h1, &s.j.n1, &s.j.dr)
+    dv.bad <=> s.j.ovh
+    cant shl48(&mut s.j.n2, &s.mz.qndy)
+    cant shl48(&mut s.j.n3, &s.mz.qdx)
+    cant rdiv(&mut dv, &mut s.j.ht.e0, &mut g.h2, &s.j.n2, &s.j.dr2)
+    cant rdiv(&mut dv, &mut s.j.ht.e1, &mut g.h3, &s.j.n3, &s.j.dr2)
+    dv.bad <=> s.j.ovt
+    s.j.cand ^= ((s.mz.rho >=$ 65536) && (s.j.ovt == 0)) as u32
+    if s.j.cand != 0 {
+      s.j.hb.e0 ^= s.j.ht.e0
+      s.j.hb.e1 ^= s.j.ht.e1
+    }
+    s.mz.y0 ^= (z[0] - s.mz.rho)
+    s.mz.ovy += ((((z[0] ^ s.mz.rho) & (z[0] ^ s.mz.y0)) >>$ 31) & 1) as u32
+    s.mz.a1 ^= (z[1] - s.mz.ang)
+    s.mz.ovy += ((((z[1] ^ s.mz.ang) & (z[1] ^ s.mz.a1)) >>$ 31) & 1) as u32
+    cant wrap(&s.mz.a1, &mut s.mz.y1)
+    cant mul_row(&mut u, &s.j.hr, &s.pm, &mut s.rw.b0, &mut g.b0, &mut s.rw.fb0)
+    cant mul_row(&mut u, &s.j.hb, &s.pm, &mut s.rw.b1, &mut g.b1, &mut s.rw.fb1)
+    cant mul_rr(&mut u, &s.rw.b0, &s.j.hr, &mut s.rw.s.e00, &mut g.s00, &mut s.rw.f00)
+    cant add_q(&mut s.rw.s.e00, &s.rm.e00, &mut s.rw.f00)
+    cant mul_rr(&mut u, &s.rw.b0, &s.j.hb, &mut s.rw.s.e01, &mut g.s01, &mut s.rw.f01)
+    cant add_q(&mut s.rw.s.e01, &s.rm.e01, &mut s.rw.f01)
+    cant mul_rr(&mut u, &s.rw.b1, &s.j.hr, &mut s.rw.s.e10, &mut g.s10, &mut s.rw.f10)
+    cant add_q(&mut s.rw.s.e10, &s.rm.e10, &mut s.rw.f10)
+    cant mul_rr(&mut u, &s.rw.b1, &s.j.hb, &mut s.rw.s.e11, &mut g.s11, &mut s.rw.f11)
+    cant add_q(&mut s.rw.s.e11, &s.rm.e11, &mut s.rw.f11)
+    s.rw.bear ^= ((s.j.cand != 0) && (s.rw.fb1 == 0) && (s.rw.f01 == 0) && (s.rw.f10 == 0) && (s.rw.f11 == 0)) as u32
+    s.us.h.e00 ^= s.j.hr.e0
+    s.us.h.e01 ^= s.j.hr.e1
+    s.us.b.e00 ^= s.rw.b0.e0
+    s.us.b.e01 ^= s.rw.b0.e1
+    s.us.b.e02 ^= s.rw.b0.e2
+    s.us.b.e03 ^= s.rw.b0.e3
+    s.us.s.e00 ^= s.rw.s.e00
+    s.us.r.e00 ^= s.rm.e00
+    s.us.y.e0.lo ^= s.mz.y0 as u32
+    s.us.y.e0.hi ^= s.mz.y0 >>$ 31
+    if s.rw.bear != 0 {
+      s.us.h.e10 ^= s.j.hb.e0
+      s.us.h.e11 ^= s.j.hb.e1
+      s.us.b.e10 ^= s.rw.b1.e0
+      s.us.b.e11 ^= s.rw.b1.e1
+      s.us.b.e12 ^= s.rw.b1.e2
+      s.us.b.e13 ^= s.rw.b1.e3
+      s.us.s.e01 ^= s.rw.s.e01
+      s.us.s.e10 ^= s.rw.s.e10
+      s.us.s.e11 ^= s.rw.s.e11
+      s.us.r.e01 ^= s.rm.e01
+      s.us.r.e10 ^= s.rm.e10
+      s.us.r.e11 ^= s.rm.e11
+      s.us.y.e1.lo ^= s.mz.y1 as u32
+      s.us.y.e1.hi ^= s.mz.y1 >>$ 31
+    } else {
+      s.us.s.e11.hi ^= 1
+      s.us.r.e11.hi ^= 1
+    }
+    s.gn.sv2 ^= s.us.s.e00.hi as u32
+    cant sroot(&mut sq, &mut s.gn.l00, &mut g.q0, &s.gn.sv2, &s.us.s.e00.lo, &s.gn.zero)
+    s.gn.npd0 ^= ((s.us.s.e00.hi <$ 0) || ((s.us.s.e00.hi == 0) && (s.us.s.e00.lo == 0))) as u32
+    cant shl32(&mut s.gn.nl10, &s.us.s.e10)
+    cant rdiv(&mut dv, &mut s.gn.l10, &mut g.l10, &s.gn.nl10, &s.gn.l00)
+    dv.bad <=> s.gn.fl10
+    cant numer(&mut u, &mut s.gn.nd1, &mut g.d1, &s.us.s.e11, &s.gn.l10, &s.gn.l10)
+    s.gn.npd1 ^= (((s.gn.nd1.w3 as i32) <$ 0) || ((s.gn.nd1.w3 | s.gn.nd1.w2 | s.gn.nd1.w1 | s.gn.nd1.w0) == 0)) as u32
+    cant sroot(&mut sq, &mut s.gn.l11, &mut g.q1, &s.gn.nd1.w2, &s.gn.nd1.w1, &s.gn.nd1.w0)
+    cant solve(&mut u, &mut dv, &mut gc0, &s.us.b.e00, &s.us.b.e10, &s.gn.l00, &s.gn.l10, &s.gn.l11, &mut s.gn.k.e00, &mut s.gn.k.e01)
+    cant solve(&mut u, &mut dv, &mut gc1, &s.us.b.e01, &s.us.b.e11, &s.gn.l00, &s.gn.l10, &s.gn.l11, &mut s.gn.k.e10, &mut s.gn.k.e11)
+    cant solve(&mut u, &mut dv, &mut gc2, &s.us.b.e02, &s.us.b.e12, &s.gn.l00, &s.gn.l10, &s.gn.l11, &mut s.gn.k.e20, &mut s.gn.k.e21)
+    cant solve(&mut u, &mut dv, &mut gc3, &s.us.b.e03, &s.us.b.e13, &s.gn.l00, &s.gn.l10, &s.gn.l11, &mut s.gn.k.e30, &mut s.gn.k.e31)
+    dv.bad <=> s.gn.fsol
+    cant mul42v(&mut u, &s.gn.k, &s.us.y, &mut s.po.dxv, &mut gp.dx, &mut s.po.fx)
+    s.po.xn0 ^= (x[0] + (s.po.dxv.e0.lo as i32))
+    s.po.fx += ((((x[0] ^ s.po.xn0) & ((s.po.dxv.e0.lo as i32) ^ s.po.xn0)) >>$ 31) & 1) as u32
+    s.po.xn1 ^= (x[1] + (s.po.dxv.e1.lo as i32))
+    s.po.fx += ((((x[1] ^ s.po.xn1) & ((s.po.dxv.e1.lo as i32) ^ s.po.xn1)) >>$ 31) & 1) as u32
+    s.po.xn2 ^= (x[2] + (s.po.dxv.e2.lo as i32))
+    s.po.fx += ((((x[2] ^ s.po.xn2) & ((s.po.dxv.e2.lo as i32) ^ s.po.xn2)) >>$ 31) & 1) as u32
+    s.po.xn3 ^= (x[3] + (s.po.dxv.e3.lo as i32))
+    s.po.fx += ((((x[3] ^ s.po.xn3) & ((s.po.dxv.e3.lo as i32) ^ s.po.xn3)) >>$ 31) & 1) as u32
+    cant mul42_24(&mut u, &s.gn.k, &s.us.h, &mut s.po.kh, &mut gp.kh, &mut s.po.f1)
+    s.po.a.e00.hi ^= 1
+    s.po.a.e11.hi ^= 1
+    s.po.a.e22.hi ^= 1
+    s.po.a.e33.hi ^= 1
+    cant sub44(&mut s.po.a, &s.po.kh, &mut s.po.f1)
+    cant mul44(&mut u, &s.po.a, &s.pm, &mut s.po.ap, &mut gp.ap, &mut s.po.f2)
+    cant mul44t(&mut u, &s.po.ap, &s.po.a, &mut s.po.j, &mut gp.j, &mut s.po.f3)
+    cant mul42_22(&mut u, &s.gn.k, &s.us.r, &mut s.po.kr, &mut gp.kr, &mut s.po.f4)
+    cant mul42t(&mut u, &s.po.kr, &s.gn.k, &mut s.po.krk, &mut gp.krk, &mut s.po.f5)
+    cant add44(&mut s.po.j, &s.po.krk, &mut s.po.f5)
+    if s.mz.ov != 0 {
+      s.st += 1
+    } else {
+      if s.mz.zero == 0 {
+        if (s.j.ovh + s.mz.ovy + s.rw.fb0 + s.rw.f00) != 0 {
+          s.st += 1
+        } else {
+          if s.gn.npd0 != 0 {
+            s.st += 3
+          } else {
+            if s.gn.fl10 != 0 {
+              s.st += 1
+            } else {
+              if s.gn.npd1 != 0 {
+                s.st += 3
+              } else {
+                s.st += ((s.gn.fsol + s.po.fx + s.po.f1 + s.po.f2 + s.po.f3 + s.po.f4 + s.po.f5) != 0) as u32
+              }
+            }
+          }
+        }
+      }
+    }
+  } do {
+    status ^= s.st
+    if (s.st == 0) && (s.mz.zero == 0) {
+      nx[0] ^= s.po.xn0
+      nx[1] ^= s.po.xn1
+      nx[2] ^= s.po.xn2
+      nx[3] ^= s.po.xn3
+      cant store44(np, &s.po.j)
+      used ^= 1 + s.rw.bear
+    } else {
+      nx ^= x
+      np ^= p
+    }
+  }
+}
+
+/// Predicts `next_x`, `next_p` and `next_status` from the prior, with zero
+/// erasure.
+#[budget(erased_bits <= 0)]
+fn main() {
+  cant ekf_q16_predict(&mut next_x, &mut next_p, &prior_x, &prior_p, &model_f, &model_q, &mut next_status[0])
+}
+
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1179648, 786432, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 65536, 0, 65536, 0, 0, 65536, 0, 65536, 0, 0, 65536, 0, 0, 0, 0, 65536, 42949672, 0, 0, 0, 0, 0, 0, 0, 0, 0, 42949672, 0, 0, 0, 0, 0, 0, 0, 0, 0, 42949672, 0, 0, 0, 0, 0, 0, 0, 0, 0, 42949672, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1179648, 786432, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 65536, 0, 65536, 0, 0, 65536, 0, 65536, 0, 0, 65536, 0, 0, 0, 0, 65536, 42949672, 0, 0, 0, 0, 0, 0, 0, 0, 0, 42949672, 0, 0, 0, 0, 0, 0, 0, 0, 0, 42949672, 0, 0, 0, 0, 0, 0, 0, 0, 0, 42949672, 0, 1179648, 786432, 0, 0, 42949672, 5, 0, 0, 0, 1, 0, 0, 0, 0, 42949672, 5, 0, 0, 0, 1, 0, 1, 0, 0, 42949672, 1, 0, 0, 0, 0, 0, 1, 0, 0, 42949672, 1, 0] with fuel 4000000 with budget 4000000
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1245184, 753664, 65536, 4294934528, 0, 5, 7, 0, 0, 1, 4294967293, 4294967295, 7, 0, 0, 5, 2, 0, 0, 1, 0, 1, 2, 0, 9, 1, 1, 0, 4294967293, 4294967295, 0, 1, 1, 0, 5, 1, 65536, 0, 6554, 0, 0, 65536, 0, 6554, 0, 0, 65536, 0, 0, 0, 0, 65536, 429496730, 0, 0, 0, 0, 0, 0, 0, 0, 0, 429496730, 0, 0, 0, 0, 0, 0, 0, 0, 0, 429496730, 0, 0, 0, 0, 0, 0, 0, 0, 0, 429496730, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1245184, 753664, 65536, 4294934528, 0, 5, 7, 0, 0, 1, 4294967293, 4294967295, 7, 0, 0, 5, 2, 0, 0, 1, 0, 1, 2, 0, 9, 1, 1, 0, 4294967293, 4294967295, 0, 1, 1, 0, 5, 1, 65536, 0, 6554, 0, 0, 65536, 0, 6554, 0, 0, 65536, 0, 0, 0, 0, 65536, 429496730, 0, 0, 0, 0, 0, 0, 0, 0, 0, 429496730, 0, 0, 0, 0, 0, 0, 0, 0, 0, 429496730, 0, 0, 0, 0, 0, 0, 0, 0, 0, 429496730, 0, 1251738, 750387, 65536, 4294934528, 1331497534, 5, 7, 0, 429522945, 1, 4294967293, 4294967295, 7, 0, 1331497534, 5, 2, 0, 429522945, 1, 429522945, 1, 2, 0, 429496739, 1, 1, 0, 4294967293, 4294967295, 429522945, 1, 1, 0, 429496735, 1, 0] with fuel 4000000 with budget 4000000
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2097152000, 0, 65536000, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 65536, 0, 65536, 0, 0, 65536, 0, 65536, 0, 0, 65536, 0, 0, 0, 0, 65536, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2097152000, 0, 65536000, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 65536, 0, 65536, 0, 0, 65536, 0, 65536, 0, 0, 65536, 0, 0, 0, 0, 65536, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2097152000, 0, 65536000, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1] with fuel 4000000 with budget 4000000

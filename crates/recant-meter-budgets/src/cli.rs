@@ -8,16 +8,18 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_pisa_worst_cases_cover_the_core_on_every_example_run",
         &[
-            // 239_313 before #2000 added scoped/sha2.rc and scoped/aes.rc
-            // (261_519 spent × 1.25; 183_765 before #1471)
-            (Parse, 326_899),
-            // 295_883 before #2005 added the aes.rc block run lines
-            // (399_545 spent × 1.25; 86_563 before #2000)
-            (Compile, 499_432),
-            // 8_111_559 before #2020 added scoped/recursive_params.rc and
-            // scoped/recursive_fns.rc (10_489_260 spent × 1.25; 5_638_381
-            // before #2000, 4_409_745 before #976)
-            (Core, 13_111_575),
+            // 326_899 before #2022 added scoped/ekf_q16.rc (417_595 spent ×
+            // 1.25; 239_313 before #2000 added scoped/sha2.rc and
+            // scoped/aes.rc, 183_765 before #1471)
+            (Parse, 521_994),
+            // 499_432 before #2022 (644_336 spent × 1.25; 295_883 before
+            // #2005 added the aes.rc block run lines, 86_563 before #2000)
+            (Compile, 805_420),
+            // 13_111_575 before #2022 (11_368_706 spent × 1.25; 8_111_559
+            // before #2020 added scoped/recursive_params.rc and
+            // scoped/recursive_fns.rc, 5_638_381 before #2000, 4_409_745
+            // before #976)
+            (Core, 14_210_883),
         ],
     ),
     (
@@ -109,12 +111,19 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_auv_tick_runs_lifted_pid_on_the_core_against_native_and_baseline_a",
         // 32 `PidQ15::step` calls on the core model, each in lockstep
-        // there and back, traced forward and run back (spent × 1.25)
+        // there and back, traced forward and run back, and from #2022 the
+        // first EKF step of `std/ekf_q16.rc` the same way, counted (spent ×
+        // 1.25)
         &[
-            (Emu, 91_600),
-            (Compile, 1_431),
+            // 91_600 before #2022 (3_197_830 spent × 1.25)
+            (Emu, 3_997_288),
+            // none before #2022 (99_557 spent × 1.25)
+            (Parse, 124_447),
+            // 1_431 before #2022 (349_941 spent × 1.25)
+            (Compile, 437_426),
             (Lift, 230),
-            (Core, 916_000),
+            // 916_000 before #2022 (31_978_300 spent × 1.25)
+            (Core, 39_972_875),
             (LiftIr, 9_280_459),
             (Child, 2),
         ],
@@ -159,7 +168,9 @@ pub(super) const ENTRIES: &[Entry] = &[
     ),
     (
         "tier2_native_c_matches_every_run_line_of_spec_lang",
-        &[(Parse, 390_000), (Child, 140)],
+        // Parse 390_000 before #2022 added scoped/ekf_q16.rc (484_781 spent
+        // × 1.25)
+        &[(Parse, 605_977), (Child, 140)],
     ),
     (
         "tier2_native_bench_corpus_stays_near_c",

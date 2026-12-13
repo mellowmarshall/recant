@@ -308,6 +308,7 @@ mod with_composite_locals;
 mod stdlib_aes;
 mod stdlib_checksum;
 mod stdlib_cipher;
+mod stdlib_ekf;
 mod stdlib_fft;
 mod stdlib_filter;
 mod stdlib_fips;

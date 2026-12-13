@@ -1,0 +1,15 @@
+const PH_TY = 4
+const TL = 1
+const TK = 2
+const TP = 3
+const TU = 4
+
+array ttg[CS_MAX]
+array iidx[ID_MAX]
+array pbody[ID_MAX]
+array pvis[ID_MAX]
+array pvl[ID_MAX]
+array ifl[NODE_MAX]
+array wmk[SLOT_MAX]
+
+tg tvl ta tb tx tf tn terr ua ub sa sb sab tapp ssg tpart psg tarith pnone tfold anyk tyq rix gb nif tw2 yq yk yk3 ysg ynr yhit ynx yk2 ypl yv yt2 yp yvis ypn yn yi ypk rtok2 top tpl tpk txs trh trk tys yd

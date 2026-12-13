@@ -1,0 +1,187 @@
+procedure tpush
+  lim ^= cvp + 1 >= CS_MAX;
+  if lim then
+    rt ^= ntok;
+    call refuse_at
+  fi lim;
+  burn lim;
+  cvs[cvp] ^= tvl;
+  ttg[cvp] ^= tg;
+  cvp += 1;
+  burn tvl;
+  burn tg
+
+procedure tpop
+  cvp -= 1;
+  tvl ^= cvs[cvp];
+  cvs[cvp] ^= tvl;
+  tg ^= ttg[cvp];
+  ttg[cvp] ^= tg
+
+procedure tcheck
+  if terr then
+    rt ^= ctk;
+    call refuse_at
+  fi terr;
+  burn terr
+
+procedure tleaf
+  if ck3 == N_NUM then
+    tvl ^= nv[cn];
+    tg ^= TL;
+    call tpush
+  fi ck3 == N_NUM;
+  if ck3 == N_NAME then
+    tw2 ^= nv[cn];
+    terr ^= tw2 + 1 == tf;
+    call tcheck;
+    burn tw2;
+    tg ^= TK;
+    call tpush
+  fi ck3 == N_NAME;
+  if ck3 == N_UN || ck3 == N_BIN then
+    cie ^= cn;
+    cip ^= 1;
+    call cpushi;
+    if ck3 == N_BIN then
+      cie ^= nb[cn];
+      call cpushi
+    fi ck3 == N_BIN;
+    cie ^= na[cn];
+    call cpushi
+  fi ck3 == N_UN || ck3 == N_BIN
+
+procedure tsigns
+  ua ^= ta >= TU;
+  ub ^= tb >= TU;
+  sa ^= ua * (ta - TU);
+  sb ^= ub * (tb - TU);
+  sab ^= sa + (sa == 0) * sb
+
+procedure tunary
+  terr ^= cop == 38 && ta == TU + 1;
+  call tcheck;
+  tg ^= (cop == 36) * TP + (cop != 36) * ((ta == TL) * TL + (ta == TP || ta == TK) * TK) + (cop == 37 && ta >= TU) * ta + (cop == 38 && ta >= TU) * (TU + 2);
+  tfold ^= cop != 36 && ta == TL;
+  if tfold then
+    call capply;
+    tvl <=> cr
+  fi tfold;
+  burn tfold
+
+procedure tcompare
+  tapp ^= (ua && (tb == TL || ub)) || (ub && (ta == TL || ua));
+  terr ^= cop >= T_EQEQ && ((sa != 0 && sb != 0 && sa != sb) || (tapp && ((cop >= 44 && cop <= 47 && sab == 2) || (cop >= 48 && sab == 1))));
+  call tcheck;
+  tg ^= TP
+
+procedure tshift
+  ssg ^= (cop == 56) + (cop == 57) * 2;
+  terr ^= tb == TP || (ta >= TU && ((cop == 57 && ta == TU + 1) || (cop == 56 && ta == TU + 2)));
+  call tcheck;
+  tg ^= (ta == TL) * ((tb == TL) * TL + (tb != TL) * (TU + ssg)) + (ta >= TU) * (TU + ssg + (ssg == 0) * (ta - TU)) + (ta == TP || ta == TK) * TK;
+  tfold ^= ta == TL && tb == TL;
+  if tfold then
+    call capply;
+    tvl <=> cr
+  fi tfold;
+  burn tfold
+
+procedure tbinary
+  tpart ^= cop >= 61;
+  psg ^= tpart * (1 + (cop >= 63));
+  tarith ^= cop >= 58;
+  terr ^= (sa != 0 && sb != 0 && sa != sb) || (tpart && (ta == TP || tb == TP || (ta > TU && ta - TU != psg) || (tb > TU && tb - TU != psg)));
+  call tcheck;
+  pnone ^= tpart && ta == TL && tb == TL && (cb == 0 || (cop >= 63 && ca == 0x80000000 && cb == 0xffffffff));
+  anyk ^= ta == TK || tb == TK;
+  tg ^= (ta == TL && tb == TL) * (pnone * (TU + psg) + !pnone * TL) + anyk * TK;
+  tg += (!anyk && (ua || ub)) * ((ta == TP || tb == TP) * TK + (ta != TP && tb != TP) * (TU + tpart * psg + !tpart * sab));
+  tg += (ta == TP && tb == TP) * (tarith * TK + !tarith * TP);
+  tg += ((ta == TP && tb == TL && cb <= 1) || (ta == TL && tb == TP && ca <= 1)) * (tarith * TK + !tarith * TP);
+  tg += ((ta == TP && tb == TL && cb > 1) || (ta == TL && tb == TP && ca > 1)) * TK;
+  tfold ^= ta == TL && tb == TL && !pnone;
+  if tfold then
+    call capply;
+    tvl <=> cr
+  fi tfold;
+  burn tfold;
+  burn anyk;
+  burn pnone;
+  burn tarith;
+  burn psg;
+  burn tpart
+
+procedure tnode
+  call tpop;
+  tb <=> tg;
+  cb <=> tvl;
+  if ck3 == N_BIN then
+    call tpop;
+    ta <=> tg;
+    ca <=> tvl
+  else
+    ta <=> tb;
+    ca <=> cb
+  fi ck3 == N_BIN;
+  ctv ^= tc[ctk];
+  cop ^= ctv - (ck3 == N_UN && ctv == T_MINUS) * 21;
+  burn ctv;
+  call tsigns;
+  if cop <= 38 then
+    call tunary
+  fi cop <= 38;
+  if cop >= T_OROR && cop <= T_CMP_LAST then
+    call tcompare
+  fi cop >= T_OROR && cop <= T_CMP_LAST;
+  if cop >= 55 && cop <= 57 then
+    call tshift
+  fi cop >= 55 && cop <= 57;
+  if (cop >= 52 && cop <= 54) || cop >= 58 then
+    call tbinary
+  fi (cop >= 52 && cop <= 54) || cop >= 58;
+  call tpush;
+  burn ssg;
+  burn tapp;
+  burn sab;
+  burn sb;
+  burn sa;
+  burn ub;
+  burn ua;
+  burn cop;
+  burn ca;
+  burn cb;
+  burn ta;
+  burn tb
+
+procedure tstep
+  csp -= 1;
+  cit ^= ces[csp];
+  ces[csp] ^= cit;
+  cn ^= cit >> 1;
+  cph ^= cit & 1;
+  burn cit;
+  ck3 ^= nk[cn];
+  ctk ^= nt[cn];
+  if cph == 0 then
+    call tleaf
+  else
+    call tnode
+  fi cph == 0;
+  burn ctk;
+  burn ck3;
+  burn cph;
+  burn cn
+
+procedure tyeval
+  cie ^= tx;
+  call cpushi;
+  from tn == 0 do
+    skip
+  loop
+    tn += 1;
+    call tstep
+  until csp == 0;
+  burn tn;
+  call tpop;
+  burn tx

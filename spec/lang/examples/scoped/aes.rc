@@ -88,8 +88,9 @@ fn aes128_key_step(k: &mut [u8; 16], rcon: &u8) {
 }
 
 /// AES-128 key expansion: `rk` must start at zero and receives round key
-/// `r` in `rk[16 * r .. 16 * r + 16]` for `r <= 10`. `recant` returns `rk`
-/// to zero.
+/// `r` in `rk[16 * r .. 16 * r + 16]` for `r <= 10`. Only the last sixteen
+/// bytes are checked: a nonzero byte before them gives wrong round keys and
+/// no stop. `recant` returns `rk` to zero.
 #[budget(erased_bits <= 0)]
 fn aes128_expand_key(rk: &mut [u8; 176], key: &[u8; 16]) {
   local k: [u8; 16] {

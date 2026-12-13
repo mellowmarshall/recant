@@ -1,4 +1,4 @@
-use crate::support::{Ran, Temp, recant};
+use crate::support::{Ran, Temp, examples_dir, recant};
 use recant_cli::exit::Exit;
 use std::process::Command;
 
@@ -201,7 +201,7 @@ fn cost_v2_opt_on_a_lifted_function_has_no_contract_count() {
 
 #[test]
 fn cost_v2_markdown_reports_bounded_unbounded_and_branch_token_programs() {
-    let header = "| Procedure | Data | Erased bits | Fanouts | Parks | Memory | Control | aJ range |\n| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n";
+    let header = "| Procedure | Data | Erased bits | Fanouts | Parks | Memory | Control | Io | aJ range |\n| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n";
     let bounded = Temp::with("cost-v2-md.rc", XSWAP);
     let md = cost(&bounded, &["--markdown"]);
     assert_eq!(md.code, Exit::Ok, "{md:?}");
@@ -212,7 +212,7 @@ fn cost_v2_markdown_reports_bounded_unbounded_and_branch_token_programs() {
     );
     assert!(md.out.contains(header), "{md:?}");
     assert!(
-        md.out.contains("| `xswap` | 3 | 0 | 3 | 0 | 0 | 1 | "),
+        md.out.contains("| `xswap` | 3 | 0 | 3 | 0 | 0 | 1 | 0 | "),
         "{md:?}"
     );
     assert!(md.out.contains("\n### Diagnostics\n\n- "), "{md:?}");
@@ -222,7 +222,7 @@ fn cost_v2_markdown_reports_bounded_unbounded_and_branch_token_programs() {
     assert_eq!(md.code, Exit::Ok, "{md:?}");
     assert!(
         md.out
-            .contains("| `fib` | unbounded | — | — | — | — | — | — |"),
+            .contains("| `fib` | unbounded | — | — | — | — | — | — | — |\n"),
         "{md:?}"
     );
     assert!(
@@ -244,6 +244,44 @@ fn cost_v2_markdown_reports_bounded_unbounded_and_branch_token_programs() {
         &cost(&bounded, &["--json", "--markdown"]),
         "`--json` and `--markdown` together",
     );
+}
+
+/// The cells of each table line of `md`, a `recant cost --markdown` report.
+fn table_cells(md: &str) -> Vec<usize> {
+    let cells = |l: &str| l.matches('|').count() - l.matches("\\|").count() - 1;
+    md.lines()
+        .filter(|l| l.starts_with("| "))
+        .map(cells)
+        .collect()
+}
+
+#[test]
+fn cost_v2_markdown_rows_have_the_header_s_cells() {
+    let mixed = Temp::with("cost-v2-md-cells.rc", MIXED);
+    let spec = examples_dir().join("../..");
+    let files = [
+        mixed.path().display().to_string(),
+        spec.join("lang/io/stream.rc").display().to_string(),
+        spec.join("bench/siphash.rc").display().to_string(),
+    ];
+    for file in &files {
+        let md = recant(&["cost", file.as_str(), "--markdown", "--summary"]);
+        assert_eq!(md.code, Exit::Ok, "{md:?}");
+        let cells = table_cells(&md.out);
+        assert!(
+            cells.len() >= 3,
+            "{file}: a header, a separator, a row: {}",
+            md.out
+        );
+        assert_eq!(cells[0], recant_mir::cost::CLASSES.len() + 2, "{}", md.out);
+        assert!(
+            cells.iter().all(|n| *n == cells[0]),
+            "{file}: {cells:?}\n{}",
+            md.out
+        );
+    }
+    let md = recant(&["cost", &files[0], "--markdown", "--summary"]);
+    assert!(md.out.contains(" | unbounded | "), "{}", md.out);
 }
 
 #[test]

@@ -9,8 +9,8 @@
 //! the recant-energy parameter set (`--params`, default the stage-2 set)
 //! and labelled by it (`recant_energy::label`: CALIBRATED where the
 //! simulation gate, #23, is closed at the set's pick, else UNCALIBRATED);
-//! the report's one label is that of the most events of each class over
-//! its priced procedures, so it names every class any figure prices. The counts map to the set's classes: `data` to
+//! the report's one label is [`report_label`]'s, over the procedures it
+//! shows, so it names every class any figure shown prices. The counts map to the set's classes: `data` to
 //! `forward` (the set prices `uncompute` the same), `erased_bits / 32`
 //! to `burn`, `parks` to `park`, `memory`, `control` and `io` to theirs
 //! ([`set_counts`]);
@@ -90,6 +90,19 @@ pub fn priced(p: &Params, e: &Events) -> Result<(Range, String), String> {
         hi: hi * pj_hi * 1e6,
     };
     Ok((aj, label(p, &est)))
+}
+
+/// The one label of a report of the figures `es` under `p`: the label of
+/// the most events of each class over them, so it names every class any
+/// of them prices; `None` with no figure.
+pub fn report_label<'a>(
+    p: &Params,
+    es: impl IntoIterator<Item = &'a Events>,
+) -> Result<Option<String>, String> {
+    let most = es.into_iter().fold(None, |m: Option<Events>, e| {
+        Some(m.unwrap_or_default().max(*e))
+    });
+    most.map(|e| priced(p, &e).map(|(_, l)| l)).transpose()
 }
 
 /// The program `file` (`lift`: a function of LLVM IR `file`), with its
@@ -425,12 +438,10 @@ pub(crate) fn command_with_manifest(
         .filter(|n| picked(&n.proc))
         .collect();
     let mut rows: Vec<Row> = Vec::new();
-    let mut every: Option<Events> = None;
     for (p, name) in c.procs() {
         let (worst, why, aj) = match c.costs.of(p) {
             Ok(e) => {
                 let (r, _) = priced(params, e).map_err(|e| fail(Exit::Usage, e))?;
-                every = Some(every.unwrap_or_default().max(*e));
                 (Some(*e), None, Some(r))
             }
             Err(u) => (
@@ -443,10 +454,10 @@ pub(crate) fn command_with_manifest(
             rows.push((name.to_string(), worst, why, aj, c.under_contract(p)));
         }
     }
-    let set_label = match every {
-        Some(e) => priced(params, &e).map_err(|e| fail(Exit::Usage, e))?.1,
-        None => String::new(),
-    };
+    let shown = rows.iter().filter_map(|r| r.1.as_ref());
+    let set_label = report_label(params, shown)
+        .map_err(|e| fail(Exit::Usage, e))?
+        .unwrap_or_default();
     let notes: Vec<Note> = blame(&c)
         .into_iter()
         .filter(|n| !(a.summary && n.code == Code::StatementEvents) && picked(&n.proc))

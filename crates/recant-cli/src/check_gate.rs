@@ -18,7 +18,8 @@
 //! each class over its limit one more (`R-NRG-003`, at the statement that
 //! takes it over); with a gate flag, `laws_checked` then names
 //! `recant_mir::cost` and `recant_cli::energy_budget`. The `budgets`
-//! object below is the budget file's alone.
+//! object below is the budget file's alone; its one `label` is
+//! [`crate::cost::report_label`]'s over its entries' worst cases.
 //!
 //! **The JSON form** (`--json` with `--prove` or `--budgets`): `{"ok",
 //! "file", "laws_checked": [ID, ...], "diagnostics": [DIAGNOSTIC, ...],
@@ -35,7 +36,7 @@ use crate::analyze_deny;
 use crate::args::{CheckCmd, HINT};
 use crate::check_prove::{Proofs, prove_contracted, prove_contracted_explained};
 use crate::check_snapshot::{self, Snapshot};
-use crate::cost::{self, priced};
+use crate::cost::{self, priced, report_label};
 use crate::cost_render::counts;
 use crate::energy_notes::{Note, words};
 use crate::exit::Exit;
@@ -409,11 +410,11 @@ fn budgeted_eval(
         };
         let worst = c.costs.of(p).as_ref().ok().copied();
         let aj = match &worst {
-            Some(e) => {
-                let (r, l) = priced(params, e).map_err(|e| stages::fail(Exit::Usage, e))?;
-                out.label = Some(l);
-                Some(r)
-            }
+            Some(e) => Some(
+                priced(params, e)
+                    .map_err(|e| stages::fail(Exit::Usage, e))?
+                    .0,
+            ),
             None => None,
         };
         let ok = worst.is_some_and(|w| b.limits.iter().all(|&(k, limit)| w.0[k] <= limit));
@@ -426,6 +427,8 @@ fn budgeted_eval(
             source: i >= from_file,
         });
     }
+    let shown = out.entries.iter().filter_map(|e| e.worst.as_ref());
+    out.label = report_label(params, shown).map_err(|e| stages::fail(Exit::Usage, e))?;
     if out.entries.iter().all(|e| e.source) {
         warn!(
             "recant: {budgets}: no budget names `{}`: no entry point is checked",

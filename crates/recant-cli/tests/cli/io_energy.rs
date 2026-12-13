@@ -6,6 +6,8 @@
 //!   procedures crosses, whichever procedure comes last;
 //! - `recant profile` counts them as `io` at both levels, and `--energy`
 //!   prices each at the default set's `io` cost;
+//! - `recant check --budgets` labels its budgets with `class io` when a
+//!   budgeted procedure crosses, in either order of the budget lines;
 //! - `#[budget(io <= N)]` passes at the worst case and is refused one
 //!   below it, at the crossing that takes the count over, and the
 //!   crossings no longer count against `memory`.
@@ -84,11 +86,53 @@ fn io_cost_labels_every_class_any_figure_prices() {
         assert!(head.contains(", class io, "), "{rel}: {head}");
         assert!(json.contains(", class io, "), "{rel}: {json}");
     }
+    let siphash = spec("../bench/siphash.rc");
+    for (proc, io) in [("round", false), ("main", true)] {
+        let c = recant(&["cost", &siphash, "--summary", "--proc", proc]);
+        assert_eq!(c.code, Exit::Ok, "{c:?}");
+        let head = c.out.lines().next().expect("the header");
+        assert_eq!(head.contains("class io"), io, "--proc {proc}: {head}");
+    }
     let (head, json) = labels(&examples_dir().join("dot_product.rc").display().to_string());
     assert!(
         !head.contains("class io") && !json.contains("class io"),
         "{head}"
     );
+}
+
+const BUMPED: &str =
+    "x\nprocedure bump\n  x += 2\nprocedure main\n  in_exch x;\n  call bump;\n  out_commit x\n";
+
+#[test]
+fn io_check_budgets_labels_every_class_in_either_order() {
+    let prog = Temp::with("io_bumped.rc", BUMPED);
+    let f = prog.path().display().to_string();
+    let id = recant_cli::energy_budget::locate(&f).0;
+    let main = format!("{id} main io<=5\n");
+    let bump = format!("{id} bump data<=5\n");
+    for (tag, lines) in [
+        ("main-first", [main.as_str(), bump.as_str()]),
+        ("bump-first", [bump.as_str(), main.as_str()]),
+    ] {
+        let budgets = Temp::with(&format!("{tag}.budgets"), &lines.concat());
+        let b = budgets.path().display().to_string();
+        let t = recant(&["check", &f, "--budgets", &b]);
+        assert_eq!(t.code, Exit::Ok, "{tag}: {t:?}");
+        let head = format!("{f}: budgets: {b} (aJ CALIBRATED");
+        let line = t
+            .out
+            .lines()
+            .find(|l| l.starts_with(&head))
+            .expect("the budgets line");
+        assert!(line.contains(", class io, "), "{tag}: {}", t.out);
+        let j = recant(&["check", &f, "--budgets", &b, "--json"]);
+        assert_eq!(j.code, Exit::Ok, "{tag}: {j:?}");
+        let label = j.out.split("\"label\":\"").nth(1).expect("a label");
+        let label = label.split('"').next().expect("its end");
+        assert!(label.contains(", class io, "), "{tag}: {}", j.out);
+        let entry = "{\"procedure\":\"main\",\"limits\":{\"io\":5},\"worst\":{\"data\":1,\"erased_bits\":0,\"fanouts\":0,\"parks\":0,\"memory\":0,\"control\":3,\"io\":2},";
+        assert!(j.out.contains(entry), "{tag}: {}", j.out);
+    }
 }
 
 #[test]

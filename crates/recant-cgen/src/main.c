@@ -1,8 +1,9 @@
 static int rc_usage(const char *argv0)
 {
     fprintf(stderr, "usage: %s [--backward] [--store W,W,...] [--input W,W,... | --input-file F] [--output-bytes]\n"
-            "--input-file F: the input words are F's byte count, then one word per byte;\n"
-            "--output-bytes: each output word's low byte goes to stdout, and the run line to stderr;\n"
+            "--input-file F: the input words are F's byte count, then one word per byte (exit 7\n"
+            "when F cannot be read); --output-bytes: each output word's low byte goes to stdout,\n"
+            "and the run line to stderr; --store @F and --input @F read the word list from F;\n"
             "the words are decimal or 0x hexadecimal, separated by commas; --store is the\n"
             "variables then the data memory; the program has no fuel: a recursion that\n"
             "uses more than RC_MAX_STACK bytes of stack stops with SFuel\n", argv0);
@@ -108,6 +109,53 @@ static int rc_words(const char *s, uint32_t **out, size_t *n)
     return 1;
 }
 
+static char *rc_text(const char *v)
+{
+    FILE *f;
+    char *text;
+    size_t len = 0;
+    size_t cap = 4096;
+    int c;
+    if (v[0] != '@') {
+        text = (char *)malloc(strlen(v) + 1);
+        if (text != NULL) {
+            strcpy(text, v);
+        }
+        return text;
+    }
+    f = fopen(v + 1, "rb");
+    if (f == NULL) {
+        return NULL;
+    }
+    text = (char *)malloc(cap);
+    while (text != NULL && (c = fgetc(f)) != EOF) {
+        if (len + 1 == cap) {
+            char *grown = (char *)realloc(text, 2 * cap);
+            if (grown == NULL) {
+                free(text);
+            }
+            text = grown;
+            cap *= 2;
+        }
+        if (text != NULL) {
+            text[len++] = (char)c;
+        }
+    }
+    if (text != NULL) {
+        text[len] = '\0';
+    }
+    fclose(f);
+    return text;
+}
+
+static int rc_list(const char *v, uint32_t **out, size_t *n)
+{
+    char *text = rc_text(v);
+    int ok = text != NULL && rc_words(text, out, n);
+    free(text);
+    return ok;
+}
+
 int main(int argc, char **argv)
 {
     uint32_t v[RC_NVARS + 1];
@@ -126,7 +174,7 @@ int main(int argc, char **argv)
             store = argv[++i];
         } else if (strcmp(argv[i], "--input") == 0 && i + 1 < argc && input_file == NULL) {
             input = argv[++i];
-        } else if (strcmp(argv[i], "--input-file") == 0 && i + 1 < argc && input == NULL) {
+        } else if (strcmp(argv[i], "--input-file") == 0 && i + 1 < argc && input == NULL && input_file == NULL) {
             input_file = argv[++i];
         } else if (strcmp(argv[i], "--output-bytes") == 0) {
             rc_bytes = 1;
@@ -137,7 +185,7 @@ int main(int argc, char **argv)
     if (store != NULL) {
         uint32_t *w;
         size_t n;
-        if (!rc_words(store, &w, &n)) {
+        if (!rc_list(store, &w, &n)) {
             return rc_usage(argv[0]);
         }
         if (n < rc_vars || (n > rc_vars && !RC_MEMORY)) {
@@ -157,7 +205,7 @@ int main(int argc, char **argv)
         }
         rc_msize = (uint32_t)RC_MSIZE;
     }
-    if (input != NULL && !rc_words(input, &rc_in, &rc_in_len)) {
+    if (input != NULL && !rc_list(input, &rc_in, &rc_in_len)) {
         return rc_usage(argv[0]);
     }
     if (input_file != NULL && !rc_file_words(input_file)) {

@@ -161,7 +161,7 @@ fn native(t: &mut Target<'_>, v: &IoRun, show: Show<'_>) -> Result<(), String> {
     let built = t
         .native
         .get_or_insert_with(|| crate::native_run::build(module));
-    let n = built.as_ref().map_err(|e| format!("{name} build: {e}"))?;
+    let n = built.as_mut().map_err(|e| format!("{name} build: {e}"))?;
     let r = &v.run;
     let (got, _, _, emitted) = n.run(false, &r.start, &v.input)?;
     compare_output(name, &v.output, &emitted)?;

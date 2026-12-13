@@ -1,29 +1,20 @@
-#![doc = "`--engine native` (#1981): a checked program's C99 (recant-cgen), built once with the host `cc` into a cache keyed by its text, and run with a store, input words and a direction."]
+#![doc = "`--engine native` (#1981): a checked program's C99 (recant-cgen), built with the host compiler through the private cache (`native_cache`), and run with a store, input words and a direction. The store and the input go to the program in files of the cache directory, so their size has no command-line limit."]
 
 use crate::exit::Exit;
+use crate::native_cache;
 use crate::stages;
 use recant_mir::ir::Module;
-use std::path::PathBuf;
-use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
 
-const CFLAGS: [&str; 2] = ["-O2", "-std=c99"];
-
-#[doc = "A built native program."]
-pub(crate) struct Native(PathBuf);
+#[doc = "A built native program and the C it was built from."]
+pub(crate) struct Native {
+    bin: PathBuf,
+    c: String,
+}
 
 #[doc = "What one native run gave: the run line without its output, the exit, the end store when it finished, and the output words."]
 pub(crate) type Ran = (String, Exit, Option<Vec<u32>>, Vec<u32>);
-
-fn fnv(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, b| {
-        (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
-    })
-}
-
-fn csv(ws: &[u32]) -> String {
-    ws.iter().map(u32::to_string).collect::<Vec<_>>().join(",")
-}
 
 fn words(list: &str) -> Result<Vec<u32>, String> {
     let inner = list
@@ -37,39 +28,28 @@ fn words(list: &str) -> Result<Vec<u32>, String> {
         .collect()
 }
 
-#[doc = "Build `m` with `cc`, or find the binary an earlier build of the same C left in the cache."]
+fn list_file(dir: &Path, tag: &str, ws: &[u32]) -> Result<PathBuf, String> {
+    let path = native_cache::fresh(dir, tag);
+    let text = ws.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+    std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(path)
+}
+
+#[cfg(unix)]
+fn signal(o: &Output) -> Option<i32> {
+    std::os::unix::process::ExitStatusExt::signal(&o.status)
+}
+
+#[cfg(not(unix))]
+fn signal(_o: &Output) -> Option<i32> {
+    None
+}
+
+#[doc = "Build `m`, or find its binary in the cache."]
 pub(crate) fn build(m: &Module) -> Result<Native, String> {
     let c = recant_cgen::emit(m, 0).map_err(|e| e.to_string())?;
-    let dir = std::env::temp_dir().join("recant-native");
-    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let key = fnv(format!("{}\n{c}", CFLAGS.join(" ")).as_bytes());
-    let bin = dir.join(format!("{key:016x}"));
-    if bin.is_file() {
-        return Ok(Native(bin));
-    }
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    let part = dir.join(format!("{key:016x}.{}.{n}", std::process::id()));
-    let src = part.with_extension("c");
-    std::fs::write(&src, c).map_err(|e| format!("{}: {e}", src.display()))?;
-    let cc = Command::new("cc")
-        .args(CFLAGS)
-        .arg(&src)
-        .arg("-o")
-        .arg(&part)
-        .output()
-        .map_err(|e| format!("cannot run cc: {e}"));
-    let _ = std::fs::remove_file(&src);
-    let cc = cc?;
-    if !cc.status.success() {
-        let _ = std::fs::remove_file(&part);
-        return Err(format!(
-            "cc failed: {}",
-            String::from_utf8_lossy(&cc.stderr).trim_end()
-        ));
-    }
-    std::fs::rename(&part, &bin).map_err(|e| format!("{}: {e}", bin.display()))?;
-    Ok(Native(bin))
+    let bin = native_cache::binary(&c, false)?;
+    Ok(Native { bin, c })
 }
 
 #[doc = "`recant run --engine native`: the run line, exit, end store and output of `m` from `store` and `input`."]
@@ -79,42 +59,58 @@ pub(crate) fn execute(
     store: &[u32],
     input: &[u32],
 ) -> Result<Ran, Exit> {
-    let native = build(m).map_err(|e| stages::fail(Exit::Compile, e))?;
+    let mut native = build(m).map_err(|e| stages::fail(Exit::Compile, e))?;
     native
         .run(backward, store, input)
         .map_err(|e| stages::fail(Exit::Internal, e))
 }
 
 impl Native {
-    #[doc = "Run the program from the flat store `store` (the variables, then the memory) with the input words `input`, forward or backward."]
-    pub(crate) fn run(&self, backward: bool, store: &[u32], input: &[u32]) -> Result<Ran, String> {
-        let mut cmd = Command::new(&self.0);
+    fn launch(&self, backward: bool, store: &Path, input: &Path) -> std::io::Result<Output> {
+        let mut cmd = Command::new(&self.bin);
         if backward {
             cmd.arg("--backward");
         }
-        if !store.is_empty() {
-            cmd.args(["--store", &csv(store)]);
+        let at = |p: &Path| format!("@{}", p.display());
+        cmd.args(["--store", &at(store), "--input", &at(input)]);
+        cmd.output()
+    }
+
+    #[doc = "Run the program from the flat store `store` (the variables, then the memory) with the input words `input`, forward or backward. A cached binary that cannot start is built again once."]
+    pub(crate) fn run(
+        &mut self,
+        backward: bool,
+        store: &[u32],
+        input: &[u32],
+    ) -> Result<Ran, String> {
+        let dir = native_cache::dir()?;
+        let files = (
+            list_file(&dir, "store", store)?,
+            list_file(&dir, "input", input)?,
+        );
+        let mut out = self.launch(backward, &files.0, &files.1);
+        if out.is_err() {
+            self.bin = native_cache::binary(&self.c, true)?;
+            out = self.launch(backward, &files.0, &files.1);
         }
-        if !input.is_empty() {
-            cmd.args(["--input", &csv(input)]);
-        }
-        let o = cmd
-            .output()
-            .map_err(|e| format!("cannot run the native program: {e}"))?;
+        let _ = std::fs::remove_file(&files.0);
+        let _ = std::fs::remove_file(&files.1);
+        let o = out.map_err(|e| format!("cannot run the native program: {e}"))?;
         let text = String::from_utf8_lossy(&o.stdout);
         let line = text.trim_end();
         let (result, output) = match line.split_once(" out ") {
             Some((r, out)) => (r, words(out)?),
             None => (line, Vec::new()),
         };
-        match o.status.code() {
-            Some(0) => Ok((result.to_owned(), Exit::Ok, Some(words(result)?), output)),
-            Some(3) if result.starts_with("stop ") => {
+        match (o.status.code(), signal(&o)) {
+            (Some(0), _) => Ok((result.to_owned(), Exit::Ok, Some(words(result)?), output)),
+            (Some(3), _) if result.starts_with("stop ") => {
                 Ok((result.to_owned(), Exit::Stop, None, output))
             }
-            code => Err(format!(
-                "the native program exited with {code:?}: {}{}",
-                line,
+            (_, Some(sig)) => Err(format!("the native program was killed by signal {sig}")),
+            (code, None) => Err(format!(
+                "the native program exited with {}: {line}{}",
+                code.map_or_else(|| "no code".into(), |c| c.to_string()),
                 String::from_utf8_lossy(&o.stderr).trim_end()
             )),
         }

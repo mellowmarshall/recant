@@ -47,6 +47,16 @@ pub fn recant_tools<S: AsRef<std::ffi::OsStr>>(args: &[S], tools: &Path) -> Ran 
         .env("RECANT_TOOLS", tools))
 }
 
+#[doc = "Run `recant` with `args`, `TMPDIR` set to `tmp` and `CC` to `cc` when given (the native engine's cache and compiler, #1981)."]
+pub fn recant_native<S: AsRef<std::ffi::OsStr>>(args: &[S], tmp: &Path, cc: Option<&str>) -> Ran {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_recant"));
+    c.args(args).env("TMPDIR", tmp);
+    if let Some(cc) = cc {
+        c.env("CC", cc);
+    }
+    ran(&mut c)
+}
+
 /// Run `recant` with `args` in the working directory `dir` (relative
 /// paths in `args` are read from there).
 pub fn recant_in<S: AsRef<std::ffi::OsStr>>(dir: &Path, args: &[S]) -> Ran {

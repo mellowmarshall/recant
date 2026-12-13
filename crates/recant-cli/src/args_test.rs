@@ -17,7 +17,7 @@ pub(crate) const FLAGS: &[&str] = &[
     "--zero-burn",
 ];
 pub(crate) const USAGE: &str =
-    "  recant test [PATH...] [--engine mir|emu|both] [--opt] [--prove] [--budgets FILE]
+    "  recant test [PATH...] [--engine mir|emu|both|native] [--opt] [--prove] [--budgets FILE]
                        [--params PARAMS] [--filter SUBSTR] [--list] [--fail-fast|-x]
                        [--json | --format human|json|sarif|junit] [--doc] [--zero-burn]
                        [--stdin-filepath PATH] (inputs: PATH|-...)

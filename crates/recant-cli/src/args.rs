@@ -503,6 +503,7 @@ pub(crate) fn run_opts<'a>(
         None | Some("mir") => Engine::Mir,
         Some("emu") => Engine::Emu,
         Some("native") if native => Engine::Native,
+        Some(e) if native => return Err(format!("unknown engine `{e}`: mir, emu, both or native")),
         Some(e) => return Err(format!("unknown engine `{e}`: mir, emu or both")),
     };
     let only = |f: &str, e: Engine, why: &str| match val(f) {

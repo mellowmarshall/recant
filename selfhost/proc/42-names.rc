@@ -89,6 +89,7 @@ procedure rbind
   ikind[rid] ^= K_VAR;
   ival[rid] ^= rs;
   nv[rnode] ^= rs;
+  ropen += 1;
   burn rs;
   burn rid;
   burn rtok
@@ -99,6 +100,7 @@ procedure runbind
   rv ^= nv[rnode];
   ikind[rid] ^= K_VAR;
   ival[rid] ^= rv;
+  ropen -= 1;
   burn rv;
   burn rid;
   burn rtok

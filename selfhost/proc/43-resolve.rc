@@ -156,6 +156,9 @@ procedure rsimple
       call refuse_at
     fi rv == 0 || rid == mainid;
     nv[rnode] ^= rv - 1;
+    if ropen != 0 then
+      call fnote
+    fi ropen != 0;
     burn rv;
     burn rid;
     burn rtok
@@ -253,4 +256,5 @@ procedure resolve
   call rdecls;
   nslot ^= nvar;
   call rprocs;
-  call rfiwrites
+  call rfiwrites;
+  call rframes

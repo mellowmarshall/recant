@@ -27,6 +27,16 @@ def session(lines):
                 except OSError:
                     break
         assert prompt in out[mark:], (line, prompt, out)
+    end = time.time() + 60
+    while time.time() < end:
+        if select.select([fd], [], [], 0.2)[0]:
+            try:
+                chunk = os.read(fd, 4096)
+            except OSError:
+                break
+            if not chunk:
+                break
+            out += chunk
     _, status = os.waitpid(pid, 0)
     assert os.waitstatus_to_exitcode(status) == 0, (status, out)
     return out.decode().replace("\r\n", "\n")

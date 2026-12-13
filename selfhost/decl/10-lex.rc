@@ -5,8 +5,13 @@ const K_NUMBER = 2
 const K_SYMBOL = 3
 const K_STRING = 4
 const K_CHAR = 5
+const K_ERROR = 6
 const PACK_ROTL = 0x726f746c
 const PACK_ROTR = 0x726f7472
+const PACK_EDIT = 0x65646974
+const PACK_ION = 0x696f6e
+const PACK_Q202 = 0x22323032
+const PACK_7Q = 0x3722
 
 array src[SRC_MAX]
 array tk[TOK_MAX]
@@ -14,5 +19,6 @@ array ts[TOK_MAX]
 array tl[TOK_MAX]
 array tw[TOK_MAX]
 array sym2[65536]
+array starts[256]
 
-nsrc ntok pos c n1 n2 cls start flag pack kind i j b cnt w
+nsrc ntok pos c n1 n2 cls start flag pack kind i j b cnt w modern checked at qend esc e2 st d k hit quote

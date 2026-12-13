@@ -110,29 +110,48 @@ fn the_selfhost_lexer_splits_every_spec_program_as_the_rust_lexer_does() {
     let mut checked = 0;
     for f in &files {
         let src = std::fs::read_to_string(f).expect("read a program");
-        let want: Vec<String> = recant_syntax::lexer::lex(&src)
-            .tokens
-            .into_iter()
-            .map(|t| t.text)
-            .collect();
-        assert_eq!(tokens(&s, f), want, "{}", f.display());
+        assert_eq!(tokens(&s, f), rust_tokens(&src), "{}", f.display());
         checked += 1;
     }
     assert!(checked >= 130, "only {checked} programs");
 }
 
+fn rust_tokens(src: &str) -> Vec<String> {
+    recant_syntax::lexer::lex(src)
+        .tokens
+        .into_iter()
+        .map(|t| t.text)
+        .collect()
+}
+
 #[test]
-fn the_selfhost_lexer_reads_an_empty_file_and_the_longest_symbols() {
+fn the_selfhost_lexer_matches_the_rust_lexer_on_hard_inputs_in_both_editions() {
     let s = stage1();
     let empty = Temp::with("empty.rc", "");
     assert!(tokens(&s, empty.path()).is_empty());
-    let ops = Temp::with(
-        "ops.rc",
+    let samples = [
         "a<=>b<<=c>>$d..=e!=f::g rotl= h rotr=i rotl j// x\nk",
-    );
-    let want = [
-        "a", "<=>", "b", "<<=", "c", ">>$", "d", "..=", "e", "!=", "f", "::", "g", "rotl=", "h",
-        "rotr=", "i", "rotl", "j", "k",
+        "x <<= y >>= z ..= w .. v -> u *= t /= s %= r &= q |= p",
+        "\"C:\\\" x",
+        "\"ab\ncd\"",
+        "'\\x41' 'a' '\\n' '\\'' 'ab'",
+        "\"abc",
+        "b\"x",
+        "'a",
+        "\"a\\",
+        "$@? `\\ caf\u{e9} \u{2014}",
+        "a // x\ry\nz",
+        "a // x\0y\nz",
+        "xb\"a\" b\"a\\\"b\" b\"",
+        "1_000 0x1F 12abc 0b102 0x 1__2",
+        "\"\" \"\"\" $\"ab\" $\"ab",
+        "a\tb\r\nc\u{c}d",
     ];
-    assert_eq!(tokens(&s, ops.path()), want);
+    for body in samples {
+        for head in ["", "edition \"2027\"\n"] {
+            let src = format!("{head}{body}");
+            let file = Temp::with("sample.rc", &src);
+            assert_eq!(tokens(&s, file.path()), rust_tokens(&src), "{src:?}");
+        }
+    }
 }

@@ -1,5 +1,5 @@
 procedure main
-  call init_symbols;
+  call init_tables;
   call read_source;
   call lex;
   call dump

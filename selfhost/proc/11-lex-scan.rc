@@ -1,0 +1,133 @@
+procedure scan_word
+  start ^= pos;
+  tk[ntok] ^= kind;
+  c ^= src[pos];
+  from pos == start do
+    skip
+  loop
+    pack rotl= 8;
+    pack ^= c;
+    burn c;
+    pos += 1;
+    c ^= src[pos]
+  until !((c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c == 95);
+  flag += pos - start == 4 && (pack == PACK_ROTL || pack == PACK_ROTR) && c == 61;
+  burn c;
+  if flag then
+    pos += 1
+  fi flag;
+  burn flag;
+  call close_token
+
+procedure skip_comment
+  j ^= pos;
+  c ^= src[pos];
+  from pos == j do
+    skip
+  loop
+    burn c;
+    pos += 1;
+    c ^= src[pos]
+  until c == 10 || c == 13 || pos >= nsrc;
+  burn c;
+  burn j
+
+procedure find_close
+  k ^= at;
+  d ^= src[k];
+  from k == at do
+    skip
+  loop
+    burn d;
+    k += 1;
+    d ^= src[k]
+  until d == 34 || d == 10 || d == 13 || k >= nsrc;
+  qend ^= (d == 34 && k < nsrc) * (k + 1);
+  burn d;
+  burn k
+
+procedure stray_at
+  c ^= src[pos];
+  b ^= starts[c];
+  if c == 34 then
+    at ^= pos + 1;
+    call find_close;
+    burn at
+  fi c == 34;
+  st ^= pos < nsrc && b == 0 && (c != 34 || qend == 0);
+  burn qend;
+  burn b;
+  burn c
+
+procedure scan_stray
+  start ^= pos;
+  tk[ntok] ^= K_ERROR;
+  pos += 1;
+  call stray_at;
+  j ^= pos;
+  from pos == j do
+    skip
+  loop
+    burn st;
+    pos += 1;
+    call stray_at
+  until st == 0;
+  burn st;
+  burn j;
+  call close_token
+
+procedure scan_string
+  at ^= pos + 1;
+  call find_close;
+  burn at;
+  if qend then
+    start ^= pos;
+    tk[ntok] ^= K_STRING;
+    pos += qend - start;
+    call close_token
+  else
+    call scan_stray
+  fi qend;
+  burn qend
+
+procedure scan_quoted
+  start ^= pos;
+  tk[ntok] ^= kind;
+  pos += 1 + (quote == 34);
+  j ^= pos;
+  c ^= src[pos];
+  from pos == j do
+    skip
+  loop
+    e2 ^= c == 92 && !esc;
+    burn esc;
+    esc <=> e2;
+    burn c;
+    pos += 1;
+    c ^= src[pos]
+  until c == 10 || c == 13 || pos >= nsrc || (c == quote && !esc);
+  flag ^= c == quote && !esc && pos < nsrc;
+  pos += flag;
+  burn flag;
+  burn esc;
+  burn c;
+  burn j;
+  call close_token
+
+procedure scan_symbol
+  start ^= pos;
+  tk[ntok] ^= K_SYMBOL;
+  c ^= src[pos];
+  n1 ^= src[pos + 1];
+  n2 ^= src[pos + 2];
+  flag ^= sym2[c * 256 + n1];
+  pack ^= c * 65536 + n1 * 256 + n2;
+  w ^= pack == 3947812 || pack == 3947838 || pack == 4078884 || pack == 4079140;
+  w ^= modern && (pack == 3026493 || pack == 3947581 || pack == 4079165);
+  pos += 1 + (flag == 1 || (flag == 2 && modern)) + w;
+  burn w;
+  burn flag;
+  burn c;
+  burn n1;
+  burn n2;
+  call close_token

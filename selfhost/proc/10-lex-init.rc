@@ -1,0 +1,98 @@
+procedure init_tables
+  sym2[8509] ^= 1;
+  sym2[9508] ^= 1;
+  sym2[9766] ^= 1;
+  sym2[11069] ^= 1;
+  sym2[11581] ^= 1;
+  sym2[12068] ^= 1;
+  sym2[14906] ^= 1;
+  sym2[15396] ^= 1;
+  sym2[15420] ^= 1;
+  sym2[15421] ^= 1;
+  sym2[15677] ^= 1;
+  sym2[15678] ^= 1;
+  sym2[15908] ^= 1;
+  sym2[15933] ^= 1;
+  sym2[15934] ^= 1;
+  sym2[24125] ^= 1;
+  sym2[31868] ^= 1;
+  sym2[11822] ^= 2;
+  sym2[11582] ^= 2;
+  sym2[10813] ^= 2;
+  sym2[12093] ^= 2;
+  sym2[9533] ^= 2;
+  sym2[9789] ^= 2;
+  sym2[31805] ^= 2;
+  starts[33] ^= 1;
+  starts[35] ^= 1;
+  starts[37] ^= 1;
+  starts[38] ^= 1;
+  starts[39] ^= 1;
+  starts[40] ^= 1;
+  starts[41] ^= 1;
+  starts[42] ^= 1;
+  starts[43] ^= 1;
+  starts[44] ^= 1;
+  starts[45] ^= 1;
+  starts[46] ^= 1;
+  starts[47] ^= 1;
+  starts[58] ^= 1;
+  starts[59] ^= 1;
+  starts[60] ^= 1;
+  starts[61] ^= 1;
+  starts[62] ^= 1;
+  starts[91] ^= 1;
+  starts[93] ^= 1;
+  starts[94] ^= 1;
+  starts[95] ^= 1;
+  starts[123] ^= 1;
+  starts[124] ^= 1;
+  starts[125] ^= 1;
+  starts[126] ^= 1;
+  starts[9] ^= 1;
+  starts[10] ^= 1;
+  starts[13] ^= 1;
+  starts[32] ^= 1;
+  for x = 48 to 57 do
+    starts[x] ^= 1
+  rof;
+  for x = 65 to 90 do
+    starts[x] ^= 1
+  rof;
+  for x = 97 to 122 do
+    starts[x] ^= 1
+  rof
+
+procedure read_source
+  in_exch nsrc;
+  assert nsrc + 4 <= SRC_MAX;
+  from j == 0 do
+    skip
+  loop
+    in_exch b;
+    src[j] ^= b;
+    b ^= src[j];
+    j += 1
+  until j == nsrc;
+  burn j
+
+procedure pack_bytes
+  i ^= at;
+  from i == at do
+    skip
+  loop
+    b ^= src[i];
+    w rotl= 8;
+    w ^= b;
+    b ^= src[i];
+    i += 1
+  until i == at + cnt;
+  burn i
+
+procedure close_token
+  ts[ntok] ^= start;
+  tl[ntok] ^= pos - start;
+  tw[ntok] ^= pack;
+  burn pack;
+  burn start;
+  ntok += 1

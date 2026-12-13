@@ -317,6 +317,7 @@ mod stdlib_fips;
 mod stdlib_galois;
 mod stdlib_number;
 mod stdlib_permute;
+mod stdlib_poly1305;
 mod stdlib_prng_ecc_transform;
 mod stdlib_sha2;
 mod stdlib_sort;

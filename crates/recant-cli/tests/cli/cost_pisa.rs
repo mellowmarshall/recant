@@ -311,10 +311,10 @@ fn check_example_core_runs(step: usize) {
             // fixtures' runs from a seeded store), which PISA-T, with no
             // iteration budget, never ends, and the backward runs of rec_down,
             // base_heavy and rec_back_heavy from a seeded k, which PISA-T,
-            // with no fuel, nests k deep, and the run lines of sha2, aes and
-            // ekf_q16, whose blocks, key expansions and predictions are
-            // longer than LIMIT
-            programs >= 33 && t.runs >= 153 && t.exact >= 12 && t.truncated <= 22,
+            // with no fuel, nests k deep, and the run lines of sha2, aes,
+            // ekf_q16, poly1305 and aead, whose blocks, key expansions,
+            // predictions, tags and sealed texts are longer than LIMIT
+            programs >= 33 && t.runs >= 153 && t.exact >= 12 && t.truncated <= 56,
             "{programs} {t:?}"
         );
     } else {

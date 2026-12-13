@@ -116,7 +116,7 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
             // new and raised budgets alone (whole `aes128::encrypt_block`);
             // #1179 raised Emu, Interp, Lift, LiftIr and SmtIr by its
             // new budgets alone (whole `aes128::decrypt_block`)
-            (Emu, 1_136_574_688),
+            (Emu, 1_203_574_688),
             // #53 raised Interp by its differential η report's budget
             // alone (2_800_000)
             // #25 raised Emu, Interp, Query, Egraph, Compile, Lift, Core and
@@ -133,15 +133,20 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
             // (Parse) and its AUV tick (one EKF step on the core) alone
             // #2046 raised Emu, Interp, Parse, Compile and Child by its
             // `spec/apps/grid_phasor.rc` frames' budget alone
-            (Interp, 209_500_000),
+            // #2055 raised Parse, Compile and Core by the raises of its
+            // example-run sweep and its native C sweep (Parse) alone
+            // (scoped/poly1305.rc and scoped/aead.rc), and Emu, Interp,
+            // Egraph, Parse, Compile and Child by its `std/poly1305.rc` and
+            // `std/aead.rc` test's budget alone
+            (Interp, 220_500_000),
             (Query, 2_656_000_000),
-            (Egraph, 3_875_000),
-            (Parse, 60_809_519),
-            (Compile, 1_193_803_983),
+            (Egraph, 6_975_000),
+            (Parse, 65_102_171),
+            (Compile, 1_735_503_916),
             (Lift, 800_100),
             (Deflate, 1_400_000),
             (Extern, 2_200_000),
-            (Core, 78_528_199),
+            (Core, 93_609_671),
             (Route, 110_000_000),
             (Sweep, 27_000_000),
             (LiftIr, 1_125_500_000),
@@ -149,7 +154,7 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
             (Bank, 1_200_000),
             (Deck, 150_000_000),
             (DeckScan, 45_000_000),
-            (Child, 784),
+            (Child, 829),
         ],
     ),
 ];

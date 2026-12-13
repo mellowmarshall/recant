@@ -33,16 +33,14 @@
 use std::fmt::Write;
 
 use recant_core_model::energy::{Baseline, Gating, Hold, Ledger, Prices, Tables};
-use recant_core_model::events::{Bits, Events};
-use recant_core_model::lockstep::there_and_back;
-use recant_core_model::pipeline::{Core, UnFetch};
-use recant_core_model::tank::{self, TankTrace};
+use recant_core_model::events::Events;
 use recant_core_model::timing::Timing;
-use recant_emu::machine::{Dir, Trap};
+use recant_emu::machine::Dir;
 use recant_energy::calibrate::Pair;
 use recant_mir::wf;
 
 use crate::apps_auv_tank::{self, TickTank};
+use crate::core_lockstep::{self, CoreRun};
 use crate::scorecard_entry_pid::{self as pid, PID_SAMPLES, PidClosedLoop};
 use crate::scorecard_spec::{
     BEACHHEAD, EntryProfileSpec, EntryTarget, WorkloadSpec, concise_reason,
@@ -88,18 +86,12 @@ pub struct Refused {
 /// One `PidQ15::step` call on the core model.
 #[derive(Clone, Debug)]
 pub struct Step {
-    /// The forward run's events.
-    pub events: Events,
-    /// Its held bits.
-    pub bits: Bits,
-    /// Its tank trace (all contexts held).
-    pub trace: TankTrace,
+    /// The call's run on the core.
+    pub core: CoreRun,
     /// The call's setpoint and measurement.
     pub input: (i16, i16),
     /// The control output `u[n]`.
     pub u: i16,
-    /// Instructions retired in lockstep with the emulator, both legs.
-    pub lockstep: u64,
 }
 
 /// One control tick's runs, every one checked (module docs).
@@ -173,43 +165,27 @@ fn pid_spec() -> Result<(&'static PidClosedLoop, EntryTarget), String> {
     }
 }
 
-/// Run the machine of `store` on the core of shape `t`: in lockstep with
-/// the emulator there and back, then traced forward and run back. The
-/// step (`input` and `u` left 0) and the forward run's end store.
+/// Run the machine of `store` on the core of shape `t`
+/// ([`core_lockstep::forward`]), then run back. The step (`input` and `u`
+/// left 0) and the forward run's end store.
 fn on_core(
     c: &recant_backend::Compiled,
     store: &[u32],
     t: Timing,
 ) -> Result<(Step, Vec<u32>), String> {
     let m = c.try_load(store, Dir::Forward).map_err(|e| e.to_string())?;
-    let lock = there_and_back(t, UnFetch::Carried, vec![m.clone()], LIMIT)?;
-    let mut core = Core::new(t, UnFetch::Carried, vec![m.clone()]);
-    let trace = tank::trace_core(&mut core, LIMIT, true)?;
-    let fwd = core.outcome(0);
-    if fwd.trap() != Some(Trap::THalt) {
-        return Err(format!("the forward run stops with {:?}", fwd.trap()));
-    }
-    let end = c.store(fwd.machine());
-    let events = core.events.clone();
-    let bits = Bits::of(&t, m.regs.len(), &[core.threads[0].touched], m.prog.len());
+    let (run, mut core) = core_lockstep::forward(m, t, LIMIT)?;
+    let end = c.store(core.outcome(0).machine());
     core.set_dir(0, Dir::Backward).map_err(|v| v.to_string())?;
     core.run(LIMIT, |_, _| {}).map_err(|v| v.to_string())?;
     let back = core.outcome(0);
     if back.trap().is_none() || c.store(back.machine()) != store {
         return Err("the backward run does not give back the start store".into());
     }
-    let legs = &lock.legs[0];
-    if legs[0].retired != events.retired {
-        return Err("the lockstep and traced runs retire differently".into());
-    }
-    let lockstep = legs[0].retired + legs[1].retired;
     let step = Step {
-        events,
-        bits,
-        trace,
+        core: run,
         input: (0, 0),
         u: 0,
-        lockstep,
     };
     Ok((step, end))
 }
@@ -295,7 +271,7 @@ impl Tick {
         let n = self.steps.len() as f64;
         let (mut core, mut restated) = ((0.0, 0.0), (0.0, 0.0));
         for s in &self.steps {
-            let l = Ledger::of(&s.events, &s.bits, p, eta, Gating::Clocked, hold);
+            let l = Ledger::of(&s.core.events, &s.core.bits, p, eta, Gating::Clocked, hold);
             let (c, r) = (l.core(), l.core_restated());
             core = (core.0 + c.0 / n, core.1 + c.1 / n);
             restated = (restated.0 + r.0 / n, restated.1 + r.1 / n);
@@ -306,7 +282,7 @@ impl Tick {
     /// Core cycles and instructions retired per tick (the sample mean).
     pub fn per_tick(&self) -> (f64, f64) {
         let n = self.steps.len() as f64;
-        let sum = |f: fn(&Events) -> u64| self.steps.iter().map(|s| f(&s.events)).sum::<u64>();
+        let sum = |f: fn(&Events) -> u64| self.steps.iter().map(|s| f(&s.core.events)).sum::<u64>();
         (sum(|e| e.cycles) as f64 / n, sum(|e| e.retired) as f64 / n)
     }
 }
@@ -349,7 +325,7 @@ pub fn rows(tick: &Tick, t: &Tables, prices: &[Prices]) -> Result<Vec<TickRow>, 
 /// tank.
 pub fn markdown(tick: &Tick, rows: &[TickRow], tank: &[TickTank]) -> String {
     let (cycles, retired) = tick.per_tick();
-    let lock: u64 = tick.steps.iter().map(|s| s.lockstep).sum();
+    let lock: u64 = tick.steps.iter().map(|s| s.core.lockstep).sum();
     let mut s = format!(
         "## App 2: auv_drone_kalman_pid (#46)\n\nOne control tick = one `EkfQ16` step (`predict` + `update`) and one `PidQ15::step`. On Recant-Core: the lifted `PidQ15::step` on Baseline A's {}-sample closed loop, each call bit-exact with the native step and run in lockstep with the emulator there and back ({lock} instructions compared), and run back to its start store; {cycles:.1} core cycles and {retired:.1} instructions per tick. Energy per tick = the mean of the forward runs' ledger (clocked) at every η of the set. Baseline A per tick = `ekf_q16` / {EKF_STEPS} + `pid` / {PID_SAMPLES}; ratio = Recant-Core's PID step over Baseline A's `pid` part. Not priced: {NOT_PRICED}.\n\n| EKF entry | Lift |\n|---|---|\n",
         tick.steps.len()

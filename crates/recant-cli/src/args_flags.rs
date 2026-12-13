@@ -164,7 +164,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "profile",
-        summary: "Count R-MIR and PISA-T steps by class and optional energy multiplier",
+        summary: "Count R-MIR and PISA-T steps by class, with an optional energy multiplier or Recant-Core ledger",
         choices: &[],
         flags: &[
             "--lift=",
@@ -177,6 +177,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             "--opt",
             "--json",
             "--energy",
+            "--core",
             "--params=",
             "--cmos-ops=",
             "--cmos-rv32=",
@@ -436,6 +437,9 @@ pub fn flag_summary(flag: &str) -> &'static str {
         "--steps" => "PISA-T emulator step limit",
         "--lift" => "Lift named function from an LLVM IR file",
         "--energy" => "Report energy figure against CMOS",
+        "--core" => {
+            "profile: the cycle-accurate Recant-Core ledger of the PISA-T run, priced at the --params set's clock pick"
+        }
         "--cmos-ops" => "Reference CMOS operation count",
         "--cmos-rv32" => "Measure CMOS ops on RV32IM from crate root",
         "--deny-thermodynamic-loss" => "Refuse Tier B procedures with R-NRG-004",

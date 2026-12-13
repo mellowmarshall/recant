@@ -87,9 +87,9 @@ pub fn profile(tick: &Tick, p: &Prices, eta: f64, ledger_j: Pair) -> Result<Tick
     let data: Vec<f64> = tick
         .steps
         .iter()
-        .flat_map(|s| s.trace.rows.iter().map(|r| r.data_f))
+        .flat_map(|s| s.core.trace.rows.iter().map(|r| r.data_f))
         .collect();
-    let stage = tick.steps.first().ok_or("no PID call")?.trace.stage;
+    let stage = tick.steps.first().ok_or("no PID call")?.core.trace.stage;
     let pick = *bank::PICKS
         .iter()
         .find(|b| b.f == p.hz)

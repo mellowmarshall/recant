@@ -20,7 +20,7 @@ pub struct ProfileArgs {
     pub input: Vec<u32>,
     #[doc = "Rewrite the linear regions first."]
     pub opt: bool,
-    #[doc = "Emit the profile or energy report as JSON."]
+    #[doc = "Emit the profile, energy report or core ledger as JSON."]
     pub json: bool,
     #[doc = "The energy figure instead of the profile (`--energy`)."]
     pub energy: Option<EnergyOpts>,
@@ -28,6 +28,15 @@ pub struct ProfileArgs {
     pub sets: Vec<Set>,
     #[doc = "Refuse a burn or unburn before the runs (`--zero-burn`)."]
     pub zero_burn: bool,
+    #[doc = "The Recant-Core ledger instead of the profile (`--core`)."]
+    pub core: Option<CoreOpts>,
+}
+
+#[doc = "The options of `profile --core`."]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CoreOpts {
+    #[doc = "The stage-2 parameter set file whose clock pick prices the core; `None` is the default set."]
+    pub params: Option<String>,
 }
 
 impl ProfileArgs {
@@ -81,6 +90,17 @@ pub(crate) fn parse<'a>(
     if !sets.is_empty() && get("--lift").is_some() {
         return Err("--set requires a Recant source file, not --lift".into());
     }
+    let core = get("--core").is_some();
+    if core && get("--energy").is_some() {
+        return Err(
+            "`--energy` and `--core` together: one report, the class figure or the core ledger"
+                .into(),
+        );
+    }
+    let energy_val = |f: &str| match f {
+        "--params" if core => None,
+        _ => val(f),
+    };
     if get("--energy").is_some()
         && get("--lift").is_some()
         && get("--cmos-ops").is_none()
@@ -97,8 +117,11 @@ pub(crate) fn parse<'a>(
         input: input_words(val("--input"))?,
         opt: get("--opt").is_some(),
         json: get("--json").is_some(),
-        energy: energy_opts(val, get("--energy").is_some())?,
+        energy: energy_opts(&energy_val, get("--energy").is_some())?,
         sets,
         zero_burn: get("--zero-burn").is_some(),
+        core: core.then(|| CoreOpts {
+            params: val("--params").map(String::from),
+        }),
     })
 }

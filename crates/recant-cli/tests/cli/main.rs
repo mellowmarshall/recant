@@ -165,6 +165,7 @@ mod pattern_matching;
 mod proc_infer_holes;
 mod profile;
 mod profile_analyze_zero_burn;
+mod profile_core;
 mod record_arrays;
 mod repl;
 mod repl_v10;

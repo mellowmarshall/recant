@@ -48,6 +48,7 @@ pub mod check_gate;
 pub mod check_prove;
 mod check_snapshot;
 pub mod completions;
+pub mod core_lockstep;
 pub mod cost;
 pub mod cost_render;
 #[doc = "Interactive and scripted reversible trace debugging."]
@@ -103,6 +104,8 @@ mod onnx_record;
 pub mod onnx_verify;
 pub mod profile;
 pub mod profile_cmos;
+mod profile_core;
+mod profile_core_json;
 pub mod profile_energy;
 mod profile_input;
 pub mod profile_json;
@@ -268,6 +271,29 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
                     None => stages::run(m, &opts, &input),
                 }
             }
+        }
+        Cmd::Profile(a) if a.core.is_some() => {
+            let name = a.path().to_owned();
+            let manifest = project::configuration(&name)?;
+            let params = project::defaults(manifest.as_ref(), a.core.and_then(|c| c.params), |m| {
+                m.energy.params.as_ref()
+            })
+            .map_err(|e| stages::fail(Exit::Usage, e))?;
+            let set = profile_core::prices(params.as_deref())?;
+            let src = if a.stdin {
+                check_gate::read_stdin()?
+            } else {
+                stages::read(&a.file)?
+            };
+            profile_core::command(
+                (&name, &src),
+                a.lift.as_deref(),
+                Some(manifest),
+                &a.opts,
+                (&a.input, &a.sets),
+                (a.opt, a.json, a.zero_burn),
+                set,
+            )
         }
         Cmd::Profile(mut a) => {
             let name = a.path().to_owned();

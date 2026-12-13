@@ -1,0 +1,274 @@
+//! `recant profile --core` (#1999) on the real binary: the ledger of a
+//! program's PISA-T run against `recant_core_model` called here on the
+//! image `recant build` prints; the R-MIR stop of the issue's command; the
+//! erased words of real runs that burn against `profile --energy`'s R-MIR
+//! burn count, and none for a burn of a 0 word; the `--params` pick, both
+//! refusals of a set, and the usage errors.
+
+use crate::support::{Temp, csv, recant};
+use recant_ast::runs::runs;
+use recant_backend::Compiled;
+use recant_cli::exit::Exit;
+use recant_core_model::energy::{Gating, Hold, Ledger, Prices, Tables};
+use recant_core_model::events::Bits;
+use recant_core_model::pipeline::{Core, UnFetch};
+use recant_core_model::timing::Timing;
+use recant_emu::machine::{Dir, Trap};
+use recant_emu::step::DEFAULT_STEPS;
+use recant_energy::Base;
+
+const STAGE2_10MHZ: &str = include_str!("../../../recant-energy/params/stage2_10mhz.params");
+
+fn ledger_json(file: &str, extra: &[&str]) -> String {
+    let mut args = vec!["profile", file, "--core", "--json"];
+    args.extend(extra);
+    let r = recant(&args);
+    assert_eq!(r.code, Exit::Ok, "{}", r.err);
+    assert!(
+        r.out.starts_with("{\"schema\":\"recant-core-ledger/1\""),
+        "{}",
+        r.out
+    );
+    r.out
+}
+
+fn compiled(path: &str) -> Compiled {
+    let src = std::fs::read_to_string(path).expect("the example");
+    let p = recant_syntax::parse_checked(&src).expect("parses and checks");
+    let m = recant_mir::lower::lower(&p).expect("lowers");
+    let c = recant_mir::wf::check(&m).expect("well formed");
+    recant_backend::compile(&c).expect("compiles")
+}
+
+fn ten_mhz() -> Prices {
+    let t = Tables::committed().expect("the committed tables");
+    Prices::at(&t, 10e6, "stage2-10MHz").expect("the 10 MHz prices")
+}
+
+fn pair(x: (f64, f64)) -> String {
+    format!("[{:e},{:e}]", x.0, x.1)
+}
+
+fn path(rel: &str) -> String {
+    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(rel);
+    p.to_str().expect("a UTF-8 path").to_owned()
+}
+
+fn number_after(text: &str, key: &str) -> u64 {
+    let at = text.find(key).unwrap_or_else(|| panic!("{key}: {text}")) + key.len();
+    let digits: String = text[at..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    digits.parse().unwrap_or_else(|_| panic!("{key}: {text}"))
+}
+
+fn rmir_burns(file: &str, run: &[&str]) -> u64 {
+    let mut args = vec!["profile", file, "--energy", "--cmos-ops", "1", "--json"];
+    args.extend(run);
+    let r = recant(&args);
+    assert_eq!(r.code, Exit::Ok, "{}", r.err);
+    let rmir = r.out.find("\"rmir\":").expect("the R-MIR level");
+    let counts = r.out[rmir..].find("\"counts\":{").expect("its counts") + rmir;
+    number_after(&r.out[counts..], "\"burn\":")
+}
+
+#[test]
+fn profile_core_chacha20_block_equals_the_core_model_on_the_built_image() {
+    let path = path("spec/lang/examples/scoped/chacha20_block.rc");
+    let path = path.as_str();
+    let src = std::fs::read_to_string(path).expect("the example");
+    let run = runs(&src).expect("run lines").swap_remove(0);
+    let budget = run.budget.to_string();
+    let out = ledger_json(path, &["--store", &csv(&run.start), "--budget", &budget]);
+
+    let built = recant(&["build", path]);
+    assert_eq!(built.code, Exit::Ok, "{}", built.err);
+    let image = recant_emu::asm::assemble(&built.out).expect("the built image assembles");
+    let m = compiled(path).load(&run.start, Dir::Forward);
+    assert_eq!(m.prog, image.machine.prog, "the built image is the run's");
+
+    let p = ten_mhz();
+    let t = Timing::at(p.hz).expect("the 10 MHz shape");
+    let mut core = Core::new(t, UnFetch::Carried, vec![m.clone()]);
+    core.run(DEFAULT_STEPS, |_, _| {}).expect("the core runs");
+    assert_eq!(core.outcome(0).trap(), Some(Trap::THalt));
+    let e = &core.events;
+    let bits = Bits::of(&t, m.regs.len(), &[core.threads[0].touched], m.prog.len());
+    assert!(e.cycles > e.retired && e.retired > 1000, "{e:?}");
+    let counts = format!("\"cycles\":{},\"retired\":{},", e.cycles, e.retired);
+    assert!(out.contains(&counts), "{counts}\n{out}");
+    for (name, hold) in [("all", Hold::All), ("stopped", Hold::Stopped)] {
+        for &eta in p.etas() {
+            let l = Ledger::of(e, &bits, &p, eta, Gating::Clocked, hold);
+            let row = format!(
+                "{{\"hold\":\"{name}\",\"eta\":{eta},\"core\":{},\"restated\":{},",
+                pair(l.core()),
+                pair(l.core_restated())
+            );
+            assert!(out.contains(&row), "{row}\n{out}");
+        }
+    }
+    assert!(out.contains("\"rmir\":{\"outcome\":\"["), "{out}");
+    assert!(out.contains("\"stopped\":null},\"pisa\""), "{out}");
+    assert!(
+        out.contains("\"erased\":{\"words\":0,\"bits\":0,\"granularity\":\"word:"),
+        "{out}"
+    );
+    assert!(out.contains("\"erased\":[0e0,0e0]"), "{out}");
+}
+
+#[test]
+fn profile_core_issue_command_states_the_r_mir_stop() {
+    let path = path("spec/lang/examples/scoped/chacha20_block.rc");
+    let r = recant(&["profile", &path, "--core", "--json"]);
+    assert_eq!(r.code, Exit::Stop, "{}", r.err);
+    assert!(
+        r.out.contains(
+            "\"rmir\":{\"outcome\":\"stop SFuel\",\"stopped\":\"fuel\"},\"pisa\":{\"outcome\":\"["
+        ),
+        "{}",
+        r.out
+    );
+    assert!(r.out.contains("\"ledgers\":["), "{}", r.out);
+    assert_eq!(r.err.lines().count(), 1, "{}", r.err);
+    assert!(
+        r.err
+            .contains("the R-MIR run stopped (fuel: stop SFuel), so the exit is 3; the core ledger is of the PISA-T run, which finished"),
+        "{}",
+        r.err
+    );
+    let text = recant(&["profile", &path, "--core"]);
+    assert_eq!(text.code, Exit::Stop, "{}", text.err);
+    assert!(
+        text.out
+            .contains("R-MIR outcome: stop SFuel (stopped: fuel)\nPISA-T outcome: ["),
+        "{}",
+        text.out
+    );
+}
+
+#[test]
+fn profile_core_erased_words_are_profile_energy_burns_on_real_runs() {
+    let p = ten_mhz();
+    let burn = p
+        .params
+        .costs
+        .iter()
+        .find(|c| c.class == "burn")
+        .expect("the burn class");
+    assert_eq!(burn.base, Base::Cmos);
+    let each = (burn.k.lo * p.cmos.0, burn.k.hi * p.cmos.1);
+    assert!(each.0 > 0.0 && each.1 >= each.0, "{each:?}");
+    let rows = 2 * p.etas().len();
+    let bench = "--fuel 12 --budget 12";
+    let cases = [
+        ("spec/lang/examples/memory/burn.rc", "--store 3,0", 1),
+        ("spec/lang/examples/memory/burn.rc", "--store 0,0", 0),
+        ("spec/bench/chacha20_burn.rc", "--input 1", 16),
+        ("spec/bench/chacha20_burn.rc", "--input 3", 48),
+    ];
+    for (file, run, words) in cases {
+        let file = path(file);
+        let mut run: Vec<&str> = run.split(' ').collect();
+        if file.ends_with("chacha20_burn.rc") {
+            run.extend(bench.split(' '));
+        }
+        assert_eq!(rmir_burns(&file, &run), words, "{file} {run:?}");
+        let out = ledger_json(&file, &run);
+        if file.ends_with("chacha20_burn.rc") {
+            let outputs = out.matches(" out [").count();
+            assert_eq!(outputs, 2, "both outcomes show the output stream: {out}");
+        }
+        let erased = format!("\"erased\":{{\"words\":{words},\"bits\":{},", 32 * words);
+        assert!(out.contains(&erased), "{erased}\n{out}");
+        let burns = number_after(&out, "\"burns\":");
+        assert_eq!(burns, 2 * words, "every burn is two BURNs: {out}");
+        let n = words as f64;
+        let priced = format!("\"erased\":{}", pair((n * each.0, n * each.1)));
+        assert_eq!(out.matches(&priced).count(), rows, "{priced}\n{out}");
+    }
+
+    let zero = Temp::with(
+        "zero_burn.rc",
+        "x y\n\nprocedure main\n  y += 1;\n  burn x\n",
+    );
+    let zero = zero.path().to_str().expect("a UTF-8 path");
+    assert_eq!(rmir_burns(zero, &["--store", "0,0"]), 1);
+    let out = ledger_json(zero, &["--store", "0,0"]);
+    assert!(
+        out.contains("\"erased\":{\"words\":0,\"bits\":0,"),
+        "a burn of a 0 word erases nothing: {out}"
+    );
+    assert_eq!(number_after(&out, "\"burns\":"), 2, "{out}");
+
+    let file = path("spec/lang/examples/memory/burn.rc");
+    let text = recant(&["profile", &file, "--core", "--store", "3,0"]);
+    assert_eq!(text.code, Exit::Ok, "{}", text.err);
+    let line = "erased words: 1, 32 bits (word: 32 bits a word erased, an upper bound when a word holds fewer live bits); 2 BURN retired, 1 of a 0 word;";
+    assert!(text.out.contains(line), "{line}\n{}", text.out);
+    assert!(
+        text.out.contains("idle contexts stopped (#301)"),
+        "{}",
+        text.out
+    );
+}
+
+#[test]
+fn profile_core_prices_at_the_params_pick_and_refuses_other_sets_and_reports() {
+    let file = path("spec/lang/examples/memory/burn.rc");
+    let file = file.as_str();
+    let params = path("crates/recant-energy/params/stage2_1mhz.params");
+    let out = ledger_json(file, &["--params", &params]);
+    assert!(
+        out.contains("\"set\":\"stage2-1MHz\",\"label\":\"UNCALIBRATED"),
+        "{out}"
+    );
+    assert!(out.contains("\"hz\":1000000,"), "{out}");
+
+    let refused = |params: &str, why: &str| {
+        let r = recant(&["profile", file, "--core", "--params", params]);
+        assert_eq!(r.code, Exit::Usage, "{}", r.err);
+        assert!(r.err.contains(why), "{why}: {}", r.err);
+        assert!(r.out.is_empty(), "{}", r.out);
+    };
+    refused(
+        &path("crates/recant-energy/params/assumed.params"),
+        "no `calibration` line",
+    );
+    let renamed = Temp::with(
+        "renamed.params",
+        &STAGE2_10MHZ.replacen("stage2-10MHz", "stage2-20MHz", 1),
+    );
+    refused(
+        renamed.path().to_str().expect("a UTF-8 path"),
+        "`stage2-20MHz` is not a stage-2 set of a clock pick (stage2-10MHz, stage2-1MHz)",
+    );
+    let burn = "class burn  data cmos 1  [I]";
+    assert_eq!(STAGE2_10MHZ.matches(burn).count(), 1);
+    let edited = Temp::with(
+        "edited.params",
+        &STAGE2_10MHZ.replace(burn, "class burn  data cmos 2  [I]"),
+    );
+    refused(
+        edited.path().to_str().expect("a UTF-8 path"),
+        "not the stage2-10MHz set the measured tables compose",
+    );
+
+    let both = recant(&["profile", file, "--core", "--energy"]);
+    assert_eq!(both.code, Exit::Usage, "{}", both.err);
+    assert!(
+        both.err.contains("`--energy` and `--core` together"),
+        "{}",
+        both.err
+    );
+    let alone = recant(&["profile", file, "--params", &params]);
+    assert_eq!(alone.code, Exit::Usage, "{}", alone.err);
+    assert!(
+        alone.err.contains("`--params` is for --energy or --core"),
+        "{}",
+        alone.err
+    );
+}

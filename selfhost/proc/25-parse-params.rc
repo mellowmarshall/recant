@@ -1,3 +1,14 @@
+procedure ptype
+  pty ^= (cur >= T_BOOL && cur < T_BOOL + 9) * (cur - T_BOOL + 1);
+  if pty == 5 || pty == 9 then
+    call refuse
+  fi pty == 5 || pty == 9;
+  ny[sq] ^= pty;
+  if pty != 0 then
+    call advance
+  fi pty != 0;
+  burn pty
+
 procedure plink
   if zh == 0 then
     zh ^= sn
@@ -33,13 +44,16 @@ procedure pparams
   zlp2 ^= pp;
   call advance;
   from zr == 0 do
+    call new_node;
+    sq <=> sn;
+    call ptype;
     if cur != C_NAME then
       rt ^= zlp2;
       call refuse_at
     fi cur != C_NAME;
-    call new_node;
-    nk[sn] ^= N_NAME;
-    nt[sn] ^= pp;
+    nk[sq] ^= N_NAME;
+    nt[sq] ^= pp;
+    sn <=> sq;
     call plink;
     call advance;
     zr += 1

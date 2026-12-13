@@ -5,49 +5,130 @@ procedure tsfail
   fi terr;
   burn terr
 
-procedure texpr
+procedure tyfail
+  if terr then
+    rt ^= tyat;
+    call refuse_at
+  fi terr;
+  burn terr
+
+procedure tindex
+  tyat ^= nfs[tx];
   call tyeval;
+  terr ^= tg == TU + 2 || tg == TY0 + 1 || tg >= TY0 + 5;
+  call tyfail;
+  burn tyat;
   burn tvl;
   burn tg
 
-procedure tindex
+procedure tcond
+  tyat ^= nfs[tx];
   call tyeval;
-  terr ^= tg == TU + 2;
-  call tsfail;
+  terr ^= tg > TY0 + 1;
+  call tyfail;
+  burn tyat;
   burn tvl;
   burn tg
+
+procedure tassign
+  tyat ^= nfs[tx];
+  call tyeval;
+  ka ^= tye;
+  kg ^= tg;
+  kv ^= tvl;
+  call tcompat;
+  terr ^= kerr;
+  uncall tcompat;
+  ka ^= tye;
+  kg ^= tg;
+  kv ^= tvl;
+  call tyfail;
+  burn tyat
+
+procedure tlocal
+  tye ^= ny[rnode];
+  tx ^= na[rnode];
+  if tye != 0 then
+    call tassign
+  else
+    call tyeval
+  fi tye != 0;
+  tlt ^= tye + (tye == 0) * ((tg > TY0) * (tg - TY0));
+  burn tye;
+  burn tvl;
+  burn tg
+
+procedure tyrhs
+  tyrot ^= top <= T_ROTL + 1;
+  ka ^= tyw;
+  kg ^= tg;
+  kv ^= tvl;
+  call tcompat;
+  terr ^= (tyrot && ((tg == TL && tyw != 0 && tvl >= 32) || tg == TU + 2 || (tg == TP && tyw != 0) || tg == TY0 + 1 || tg >= TY0 + 5)) || (!tyrot && kerr);
+  uncall tcompat;
+  ka ^= tyw;
+  kg ^= tg;
+  kv ^= tvl;
+  burn tyrot;
+  call tyfail
 
 procedure tupd
   tpl ^= na[rnode];
   tpk ^= nk[tpl];
   txs ^= nv[tpl];
+  if tpk == N_NAME then
+    tyw ^= vty[txs]
+  else
+    tyw ^= ny[tpl]
+  fi tpk == N_NAME;
+  trh ^= nb[rnode];
+  trk ^= nk[trh];
+  top ^= tc[rtok2];
+  tyr ^= rk == S_UPD && trk != N_IDX;
+  if trk == N_IDX then
+    tys2 ^= ny[trh]
+  fi trk == N_IDX;
+  if trk == N_NAME && rk == S_SWAP then
+    tyn ^= nv[trh];
+    tys2 ^= vty[tyn];
+    burn tyn
+  fi trk == N_NAME && rk == S_SWAP;
+  terr ^= (tyr && top <= T_ROTL + 1 && tyw != 0 && tyw != 4 && tyw != 8) || (tyr && top >= T_ROTL + 2 && top <= T_ROTL + 3 && tyw == 1) || (!tyr && tys2 != tyw);
+  burn tys2;
+  tyat ^= nt[tpl];
+  call tyfail;
+  burn tyat;
   if tpk == N_IDX then
     tx ^= na[tpl];
     call tindex
   fi tpk == N_IDX;
-  trh ^= nb[rnode];
-  trk ^= nk[trh];
   tf ^= (tpk == N_NAME) * (txs + 1);
   if trk == N_IDX then
     tx ^= na[trh];
     call tindex
   fi trk == N_IDX;
   if trk == N_NAME && rk == S_SWAP then
-    tys ^= nv[trh];
-    terr ^= tys == txs;
+    tyn ^= nv[trh];
+    terr ^= tyn == txs;
     call tsfail;
-    burn tys
+    burn tyn
   fi trk == N_NAME && rk == S_SWAP;
-  if trk != N_IDX && rk == S_UPD then
+  if tyr then
     tx ^= trh;
     call tyeval;
-    top ^= tc[rtok2];
-    terr ^= top >= T_ROTL && top <= T_ROTL + 1 && tg == TU + 2;
-    call tsfail;
-    burn top;
+    tyat ^= nt[tpl];
+    call tyrhs;
+    burn tyat;
     burn tvl;
     burn tg
-  fi trk != N_IDX && rk == S_UPD;
+  fi tyr;
+  if tsr != 0 then
+    rt ^= tsr - 1;
+    call refuse_at
+  fi tsr != 0;
+  burn tyr;
+  burn top;
+  burn tyw;
   burn tf;
   burn trk;
   burn trh;
@@ -60,14 +141,24 @@ procedure tstmt
   if rk == S_UPD || rk == S_SWAP then
     call tupd
   fi rk == S_UPD || rk == S_SWAP;
-  if rk == S_IF || rk == S_FROM || rk == S_LOCAL || rk == S_ASSERT then
+  if rk == S_IF || rk == S_FROM || rk == S_ASSERT then
     tx ^= na[rnode];
-    call texpr;
+    call tcond;
     yd ^= nd[rnode];
     if yd != 0 then
       tx ^= yd;
-      call texpr
+      call tcond
     fi yd != 0;
     burn yd
-  fi rk == S_IF || rk == S_FROM || rk == S_LOCAL || rk == S_ASSERT;
+  fi rk == S_IF || rk == S_FROM || rk == S_ASSERT;
+  if rk == S_LOCAL then
+    tyn ^= nv[rnode];
+    tye ^= vty[tyn];
+    tx ^= nd[rnode];
+    call tassign;
+    burn tvl;
+    burn tg;
+    burn tye;
+    burn tyn
+  fi rk == S_LOCAL;
   burn rtok2

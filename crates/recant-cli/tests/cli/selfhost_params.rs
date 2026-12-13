@@ -137,12 +137,12 @@ fn stage1_c_matches_recant_run_on_procedures_with_parameters() {
     }
 }
 
-fn marked(src: &str) -> (String, usize) {
+pub(crate) fn marked(src: &str) -> (String, usize) {
     let at = src.find('@').expect("a marker");
     (src.replacen('@', "", 1), at)
 }
 
-fn refused_at(src: &str) -> Option<usize> {
+pub(crate) fn refused_at(src: &str) -> Option<usize> {
     let f = Temp::with("refused.rc", src);
     let o = run(stage1(Main::Emit), f.path());
     let out = String::from_utf8_lossy(&o.stdout);
@@ -150,7 +150,7 @@ fn refused_at(src: &str) -> Option<usize> {
     Some(at.parse().expect("an offset"))
 }
 
-fn first_diagnostic(src: &str) -> Option<usize> {
+pub(crate) fn first_diagnostic(src: &str) -> Option<usize> {
     let f = Temp::with("checked.rc", src);
     let r = recant(&["check".as_ref(), f.path().as_os_str()]);
     if r.code == Exit::Ok {

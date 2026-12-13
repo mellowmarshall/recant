@@ -20,7 +20,7 @@ procedure tpop
 
 procedure tcheck
   if terr then
-    rt ^= ctk;
+    call tleft;
     call refuse_at
   fi terr;
   burn terr
@@ -33,10 +33,15 @@ procedure tleaf
   fi ck3 == N_NUM;
   if ck3 == N_NAME then
     tw2 ^= nv[cn];
-    terr ^= tw2 + 1 == tf;
-    call tcheck;
+    tsq ^= tw2 + 1 == tf && tsr == 0;
+    if tsq then
+      tsr ^= ctk + 1
+    fi tsq;
+    burn tsq;
+    tyk ^= vty[tw2];
+    tg ^= (tyk == 0) * TK + (tyk != 0) * (TY0 + tyk);
+    burn tyk;
     burn tw2;
-    tg ^= TK;
     call tpush
   fi ck3 == N_NAME;
   if ck3 == N_UN || ck3 == N_BIN then
@@ -128,18 +133,13 @@ procedure tnode
   cop ^= ctv - (ck3 == N_UN && ctv == T_MINUS) * 21;
   burn ctv;
   call tsigns;
-  if cop <= 38 then
-    call tunary
-  fi cop <= 38;
-  if cop >= T_OROR && cop <= T_CMP_LAST then
-    call tcompare
-  fi cop >= T_OROR && cop <= T_CMP_LAST;
-  if cop >= 55 && cop <= 57 then
-    call tshift
-  fi cop >= 55 && cop <= 57;
-  if (cop >= 52 && cop <= 54) || cop >= 58 then
-    call tbinary
-  fi (cop >= 52 && cop <= 54) || cop >= 58;
+  tyx ^= ta > TY0 || (tb > TY0 && (cop < 55 || cop > 57 || tb == TY0 + 1));
+  if tyx then
+    call ttyped
+  else
+    call tuntyped
+  fi tyx;
+  burn tyx;
   call tpush;
   burn ssg;
   burn tapp;
@@ -153,6 +153,20 @@ procedure tnode
   burn cb;
   burn ta;
   burn tb
+
+procedure tuntyped
+  if cop <= 38 then
+    call tunary
+  fi cop <= 38;
+  if cop >= T_OROR && cop <= T_CMP_LAST then
+    call tcompare
+  fi cop >= T_OROR && cop <= T_CMP_LAST;
+  if cop >= 55 && cop <= 57 then
+    call tshift
+  fi cop >= 55 && cop <= 57;
+  if (cop >= 52 && cop <= 54) || cop >= 58 then
+    call tbinary
+  fi (cop >= 52 && cop <= 54) || cop >= 58
 
 procedure tstep
   csp -= 1;

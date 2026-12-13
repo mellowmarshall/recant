@@ -146,6 +146,7 @@ procedure xop
   burn bp
 
 procedure pexpr
+  pxs ^= pp;
   os[osp] ^= ntok * 2;
   osp += 1;
   from xn == 0 do
@@ -169,4 +170,6 @@ procedure pexpr
   burn te;
   vsp -= 1;
   res ^= vs[vsp];
-  vs[vsp] ^= res
+  vs[vsp] ^= res;
+  nfs[res] ^= pxs;
+  burn pxs

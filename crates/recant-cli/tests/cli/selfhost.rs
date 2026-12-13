@@ -364,7 +364,7 @@ fn the_selfhost_parser_writes_explicit_core_syntax_and_refuses_other_forms() {
         "a long left-deep expression prints"
     );
     for src in [
-        "edition \"2026\"\nx\nprocedure main\n  skip\n",
+        "edition \"2027\"\nx\nprocedure main\n  skip\n",
         "x\n",
         "",
         "struct S { a }\nprocedure main\n  skip\n",

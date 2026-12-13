@@ -132,7 +132,12 @@ procedure rlocal
     call rpush
   fi rph == 0;
   if rph == 1 then
+    call tlocal;
     call rbind;
+    tyn ^= nv[rnode];
+    vty[tyn] ^= tlt;
+    burn tyn;
+    burn tlt;
     rwe ^= nb[rnode];
     call rpush
   fi rph == 1;
@@ -180,6 +185,14 @@ procedure rsimple
     rtok ^= nt[rnode];
     call rvar;
     nv[rnode] ^= rv;
+    if rk == S_IN then
+      tyk ^= vty[rv];
+      if tyk != 0 && tyk != 4 && tyk != 8 then
+        rt ^= rtok;
+        call refuse_at
+      fi tyk != 0 && tyk != 4 && tyk != 8;
+      burn tyk
+    fi rk == S_IN;
     burn rv;
     burn rtok;
     rqn ^= rnode;

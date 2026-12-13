@@ -104,18 +104,24 @@ procedure pclose
 
 procedure pdecl1
   kc ^= cur;
-  if kc != T_CONST && kc != T_ARRAY && kc != C_NAME then
+  wty ^= kc >= T_BOOL && kc < T_BOOL + 9;
+  if kc != T_CONST && kc != T_ARRAY && kc != C_NAME && !wty then
     call refuse
-  fi kc != T_CONST && kc != T_ARRAY && kc != C_NAME;
+  fi kc != T_CONST && kc != T_ARRAY && kc != C_NAME && !wty;
   call new_node;
   sq <=> sn;
-  if kc == C_NAME then
+  if kc == C_NAME || wty then
     nk[sq] ^= D_VAR;
-    nt[sq] ^= pp;
-    call advance
+    call ptype;
+    call take_name;
+    nt[sq] ^= got;
+    burn got
   else
     nk[sq] ^= D_CONST + (kc == T_ARRAY);
     call advance;
+    if kc == T_ARRAY then
+      call ptype
+    fi kc == T_ARRAY;
     call take_name;
     nt[sq] ^= got;
     burn got;
@@ -123,12 +129,13 @@ procedure pdecl1
     call pexpect_expr;
     na[sq] ^= res;
     burn res
-  fi kc == C_NAME;
+  fi kc == C_NAME || wty;
   if kc == T_ARRAY then
     want ^= T_RB;
     call expect;
     burn want
   fi kc == T_ARRAY;
+  burn wty;
   burn kc;
   sn <=> sq;
   call gappend
@@ -138,6 +145,15 @@ procedure parse
   call classify;
   nn += 1;
   cur ^= tc[0];
+  zed ^= cur == T_EDITION;
+  if zed then
+    call advance;
+    if e26 == 0 then
+      call refuse
+    fi e26 == 0;
+    call advance
+  fi zed;
+  burn zed;
   from rn3 == 0 do
     skip
   loop

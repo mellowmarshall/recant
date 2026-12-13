@@ -12,6 +12,9 @@ procedure rparams
     fi lim;
     burn lim;
     nv[zn] ^= PBASE + npar;
+    tyk ^= ny[zn];
+    vty[PBASE + npar] ^= tyk;
+    burn tyk;
     npar += 1;
     zk += 1;
     zx ^= nx[zn];
@@ -131,6 +134,16 @@ procedure rcarg1
   burn zkd;
   zv ^= ival[zid];
   nv[zn] ^= zv;
+  tyk ^= vty[zv];
+  zg ^= pfirst[zc];
+  tyw ^= vty[PBASE + zg + zk];
+  burn zg;
+  if tyk != tyw then
+    rt ^= ztok;
+    call refuse_at
+  fi tyk != tyw;
+  burn tyw;
+  burn tyk;
   zix ^= iidx[zid];
   nc[zn] ^= zix;
   burn zix;

@@ -78,10 +78,13 @@ procedure check_edition
   cnt -= 2;
   call pack_bytes;
   hit += w == PACK_7Q;
+  hk6 ^= w == PACK_6Q;
   burn w;
   burn cnt;
   burn at;
   modern ^= hit == 7;
+  e26 ^= hit == 6 && hk6;
+  burn hk6;
   burn hit
 
 procedure lex

@@ -14,7 +14,7 @@
 use recant_sim::presets::ASAP7;
 use recant_sim::scenario::TidPoint;
 
-use crate::calibrate::{Inputs, PICKS, gate_closed};
+use crate::calibrate::{Inputs, PICKS, TYPICAL, gate_closed};
 use crate::scenario::{
     RADIATOR_EMISSIVITY, RADIATOR_FACES, RADIATOR_TEMP_K, RECANT_CORE_AREA_SCALE,
     SEU_COLLECT_DEPTH_UM, SEU_DATA_BITS, SEU_FLUX_GEO_SAA_PER_CM2_S, SEU_FLUX_LEO_PER_CM2_S,
@@ -27,7 +27,7 @@ use crate::scenario::{
 
 /// The label of the figures at pick `hz`.
 fn word(hz: f64) -> &'static str {
-    match gate_closed(hz) {
+    match gate_closed(hz, TYPICAL) {
         true => "CALIBRATED (gate-closed)",
         false => "UNCALIBRATED (gate-open)",
     }

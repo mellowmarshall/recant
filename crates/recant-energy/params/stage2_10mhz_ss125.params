@@ -1,0 +1,42 @@
+# GENERATED from crates/recant-energy/data/lal2_datapath.tsv and crates/recant-energy/data/baseline_a.tsv and crates/recant-energy/model/bank_eta.tsv and crates/recant-energy/params/assumed.params and crates/recant-energy/data/lal2_exch_hier.tsv by crates/recant-energy (recant-calibrate); do not edit
+# crates/recant-energy/src/calibrate.rs states the composition; scripts/generate/all.sh regenerates this file.
+# The format: crates/recant-energy/src/params.rs.
+
+calibration  UNCALIBRATED  stage2-10MHz-SS125  gate-open  stage 2 of the simulation gate (#23) at the 10 MHz pick, SS 125 °C: E_cell and D from our simulations at this corner; eta, r, the memory class and E_CMOS the TT 25 °C values [I], no run at this corner; UNCALIBRATED as criterion 3 is open at this corner: the c1536 power-clock lock (#774, PR #952) ran at TT 25 °C only (the bank's corners: #586); criterion 4 passes at SS 125 °C too (#301, PR #303)
+
+E_cell/E_CMOS  1.3561e-2..6.4579e-2  [SIM on I]  one PISA-T step at 10 MHz, SS 125 °C: E_cell 531.5..978.4 fJ = slice 1541.0 aJ (median wire) .. 1820.9 aJ (p90 wire; = median where the pick has none) per bit with copies x W 32 x L 7/4 = 86.3..102.0 fJ; held bits 992..1953 x hold 448.7 aJ per bit per cycle = 445.2..876.4 fJ (#20 PR #294); over E_CMOS 15.15..39.19 pJ per RV32 instruction, the lowest and highest of Baseline A's 27 workloads (gated PicoRV32 at 500 MHz, #22, the #960 run; TT value, no run at this corner (assume corner-cmos-tt)); the low end divides the low E_cell by the high E_CMOS
+
+D/E_CMOS  5.8394e-1..2.9524e0  [SIM on I]  the C_T·V² per step: clocks' delivered energy 6632.4..11988.3 fJ (#20 decks) x C_T·V² per delivered 3.450..3.731 (the #18 bank, PR #296, sized for 20 pF: assume bank-20pF; r: TT value, no run at this corner (assume corner-r-tt)) = 22.88..44.73 pJ; over the same E_CMOS
+
+eta  0.9455,0.977,0.9836  [I]  TT value, no run at this corner: the #18 bank at 10 MHz (PR #296, #142's basis): lowest locked run 0.9455 (Q models, alternating trace), main gcd runs 0.977..0.9836 (class-cost ends, driver efficiency 0.5..0.8 [I])
+
+omitted  instruction fetch and decode and the control logic; the data memory beyond one bank slice's word EXCH: the bank's standing hold (477.6..1965.7 aJ per held bit and cycle with its bank share at the memory class's ends, PR #745; a stopped sub-column pays only #301's stop and restart), its bank select and the routing between slices; every corner but SS 125 °C, and this corner's effect on eta, r, the memory class and E_CMOS (TT 25 °C values here, [I]; at SS 125 °C E_cell is 5.5..5.9x TT 25 °C's); the datapath runs hold TT 25 °C, SS -40 °C and SS 125 °C only; the 100 MHz pick (no bank run, no p90 pick)
+
+assume  levels-7/4  the 4-level #20 slice scaled by 7/4 to a 32-bit prefix tree's 7 levels, at both ends: a level count, not a bound
+assume  held-bits  992 held bits (r1-r31 x 32) to Baseline A's 1953 flops, a proxy for Recant-Core's pipeline and control state
+assume  adder-per-step  every data step priced as one 32-bit adder pass (XOR is cheaper; shifts and MAC are not measured)
+assume  step-per-cycle  one PISA-T step per Recant-Core cycle, every held bit clocked each cycle
+assume  bank-20pF  r and eta from the #18 bank sized for a 20 pF rail load (crates/recant-spice/src/bank.rs C_REF), transferred to the decks' load per step
+assume  bank-driver  the bank's driver efficiency 0.5-0.8
+assume  bank-controller  the bank's controller, 302 pJ per update every 4096 cycles
+assume  bank-class-loads  the bank's class to rail-load mapping (the factors of params/assumed.params)
+assume  ideal-drivers  the #20 decks' ideal drivers and stage loads, not counted
+assume  exch-bank-slice  one memory step priced as one 32-bit word EXCH of the #740 S4xN8 M8 bank slice (32 words, PR #745): a larger memory is several such slices, its bank select and the routing between slices not measured
+assume  exch-ideal-periphery  the EXCH-RAM decks' ideal sources: the decoded selects' and write enables' drive across a word's 32 slices, the write switches' controls, the periphery's data and the address generation, not counted
+assume  exch-wire-pitch  the global bit lines S·N row pitches long, without each sub-column's local periphery (about 20% more length)
+assume  corner-r-tt  r (C_T·V² per delivered energy) of the #18 bank at TT 25 °C (model/bank_eta.tsv): TT value, no run at this corner
+assume  corner-cmos-tt  E_CMOS of Baseline A at TT 25 °C (#22, the #960 run): TT value, no run at this corner
+
+class forward  data rev 1  [I]  the definition of E_rev: one data operation (#142 comment 6620056161, Updated results 2)
+
+class uncompute  data rev 1  [I]  an uncompute operation is a data operation run backward on the same datapath: E_rev, as (1 + u)*E_rev in #142 comment 6620056161
+
+class burn  data cmos 1  [I]  no published or simulated source: a burned word is erased irreversibly, so it is priced as one CMOS operation with nothing recovered (E_burn = E_CMOS); the count is 0 until #93 part B
+
+class park  step rev 1  [I]  no published or simulated source: a park or wake moves a register's charge on the same adiabatic datapath, so it is priced as one data operation; the backend emits none yet
+
+class memory  step cmos 8.2385e-3..5.2858e-2  [I]  TT value, no run at this corner: one memory step (an EXCH; an MXOR priced as one, an upper bound) as one 32-bit word EXCH of the #740 bank slice S4xN8/l4g8/M8 (32 words; PR #745, crates/recant-energy/data/lal2_exch_hier.tsv) at 10 MHz, TT 25 °C: W 32 x E_exch 5552.6/75151.6 aJ (median wire) .. 6748.8/83964.4 aJ (p90) per bit + the decoders 1.66/131.44 fJ .. 3.31/172.92 fJ (own/delivered; the local 3→8 with its level-4 copies and the upper 3→8 over 2 cycles, each #419's dec5_31 per stage), priced own + (1 - eta)·r·delivered = 0.323..0.801 pJ (median at eta 0.9836 and r 3.450 .. p90 at eta 0.9455 and r 3.731: the cmos base does not follow eta, so the range spans every eta point); over the same E_CMOS (the low end divides by the high E_CMOS); replaces the [I] bound 1.14..1.29 of params/assumed.params; not in it: the bank's standing hold (omitted) and the assume lines exch-bank-slice, exch-ideal-periphery and exch-wire-pitch
+
+class control  step cmos 0.9..1  [I]  from [P] Horowitz, ISSCC 2014, paper 1.1, 45 nm: the instruction overhead (fetch, decode, registers, about 70 pJ) dwarfs the operation (a few pJ), so a branch, linkage or condition instruction costs (70 - a few)/70 to 1 of a CMOS instruction; priced in E_CMOS (the derivation above): an upper bound, as nothing is recovered; a lower bound would be one Recant-Core cycle (rev 1), which stage 2's composition prices but no simulation of a control step confirms
+
+class io  step cmos 1.14..1.29  [I]  one crossing of the I/O horizon (#3 §3.5: an IN_EXCH or OUT_COMMIT, an R-MIR in_exch or out_commit, #483) priced as one CMOS load or store to a peripheral latch, by a stand-in: the Horowitz cache-access figure used for a port access, (70 + 10..20)/70 of a CMOS instruction from [P] Horowitz, ISSCC 2014, paper 1.1, 45 nm, as no source measures a port access; priced in E_CMOS with nothing recovered, as the latch past the horizon is CMOS; not a Landauer erasure of the committed bits: OUT_COMMIT copies its word and leaves the register as it was, so the program pays that erasure where it clears the word (a burn, priced as burn, or an uncompute), and the latch's overwritten word is the CMOS program's cost too (kT ln 2 for 32 bits is about 0.09 aJ at 300 K, far below this price); the peripheral's own work (a conversion, a radio, an actuator) is the same for the CMOS program and not counted; no simulation measures a port access yet

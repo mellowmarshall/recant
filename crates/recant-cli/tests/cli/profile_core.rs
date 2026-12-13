@@ -3,7 +3,9 @@
 //! image `recant build` prints; the R-MIR stop of the issue's command; the
 //! erased words of real runs that burn against `profile --energy`'s R-MIR
 //! burn count, and none for a burn of a 0 word; the `--params` pick, both
-//! refusals of a set, and the usage errors.
+//! refusals of a set, and the usage errors; the SS 125 °C set (#2061) on
+//! chacha20_block, priced from that corner's runs, and a corner the
+//! measured tables do not hold refused.
 
 use crate::support::{Temp, csv, recant};
 use recant_ast::runs::runs;
@@ -16,8 +18,11 @@ use recant_core_model::timing::Timing;
 use recant_emu::machine::{Dir, Trap};
 use recant_emu::step::DEFAULT_STEPS;
 use recant_energy::Base;
+use recant_energy::calibrate::TYPICAL;
 
 const STAGE2_10MHZ: &str = include_str!("../../../recant-energy/params/stage2_10mhz.params");
+const STAGE2_10MHZ_SS125: &str =
+    include_str!("../../../recant-energy/params/stage2_10mhz_ss125.params");
 
 fn ledger_json(file: &str, extra: &[&str]) -> String {
     let mut args = vec!["profile", file, "--core", "--json"];
@@ -42,7 +47,7 @@ fn compiled(path: &str) -> Compiled {
 
 fn ten_mhz() -> Prices {
     let t = Tables::committed().expect("the committed tables");
-    Prices::at(&t, 10e6, "stage2-10MHz").expect("the 10 MHz prices")
+    Prices::at(&t, 10e6, TYPICAL, "stage2-10MHz").expect("the 10 MHz prices")
 }
 
 fn pair(x: (f64, f64)) -> String {
@@ -270,5 +275,91 @@ fn profile_core_prices_at_the_params_pick_and_refuses_other_sets_and_reports() {
         alone.err.contains("`--params` is for --energy or --core"),
         "{}",
         alone.err
+    );
+}
+
+/// The SS 125 °C set on the real binary: every ledger row is the core
+/// model's at that corner's prices; the core's own energy (the ledger at
+/// η = 1, no clock loss) rises over the TT set's by the corner's datapath
+/// pass and held-bit ratios; the label is UNCALIBRATED with the gate open;
+/// a corner with no datapath run (FF -40 °C) is refused, and a set renamed
+/// to another corner is not the one the tables compose there.
+#[test]
+fn profile_core_prices_chacha20_block_at_ss125_from_the_corner_runs() {
+    let path = path("spec/lang/examples/scoped/chacha20_block.rc");
+    let path = path.as_str();
+    let src = std::fs::read_to_string(path).expect("the example");
+    let run = runs(&src).expect("run lines").swap_remove(0);
+    let (store, budget) = (csv(&run.start), run.budget.to_string());
+    let params = self::path("crates/recant-energy/params/stage2_10mhz_ss125.params");
+    let out = ledger_json(
+        path,
+        &["--store", &store, "--budget", &budget, "--params", &params],
+    );
+    assert!(
+        out.contains("\"set\":\"stage2-10MHz-SS125\",\"label\":\"UNCALIBRATED (stage2-10MHz-SS125, assumed inputs; gate open)\""),
+        "{out}"
+    );
+
+    let t = Tables::committed().expect("the committed tables");
+    let ss = Prices::at(&t, 10e6, ("SS", "125"), "stage2-10MHz-SS125").expect("the SS 125 prices");
+    let tt = ten_mhz();
+    assert_eq!(ss.r, tt.r);
+    assert_eq!(ss.memory, tt.memory);
+    assert_eq!(ss.etas(), tt.etas());
+    let m = compiled(path).load(&run.start, Dir::Forward);
+    let timing = Timing::at(ss.hz).expect("the 10 MHz shape");
+    let mut core = Core::new(timing, UnFetch::Carried, vec![m.clone()]);
+    core.run(DEFAULT_STEPS, |_, _| {}).expect("the core runs");
+    let e = &core.events;
+    let bits = Bits::of(
+        &timing,
+        m.regs.len(),
+        &[core.threads[0].touched],
+        m.prog.len(),
+    );
+    for (name, hold) in [("all", Hold::All), ("stopped", Hold::Stopped)] {
+        for &eta in ss.etas() {
+            let l = Ledger::of(e, &bits, &ss, eta, Gating::Clocked, hold);
+            let row = format!(
+                "{{\"hold\":\"{name}\",\"eta\":{eta},\"core\":{},\"restated\":{},",
+                pair(l.core()),
+                pair(l.core_restated())
+            );
+            assert!(out.contains(&row), "{row}\n{out}");
+        }
+    }
+    let own = |p: &Prices| Ledger::of(e, &bits, p, 1.0, Gating::Clocked, Hold::All).core();
+    let (o_ss, o_tt) = (own(&ss), own(&tt));
+    let ratio = (o_ss.0 / o_tt.0, o_ss.1 / o_tt.1);
+    let held = ss.hold / tt.hold;
+    let pass = (ss.pass.0 / tt.pass.0, ss.pass.1 / tt.pass.1);
+    let within = |x: f64, a: f64, b: f64| x >= a.min(b) && x <= a.max(b);
+    assert!(
+        within(ratio.0, held, pass.0) && within(ratio.1, held, pass.1),
+        "own {ratio:?} against held {held} and pass {pass:?}"
+    );
+    assert!((5.80..5.81).contains(&held), "{held}");
+
+    let refused = |text: &str, why: &str| {
+        let f = Temp::with("corner.params", text);
+        let r = recant(&[
+            "profile",
+            path,
+            "--core",
+            "--params",
+            f.path().to_str().expect("a UTF-8 path"),
+        ]);
+        assert_eq!(r.code, Exit::Usage, "{}", r.err);
+        assert!(r.err.contains(why), "{why}: {}", r.err);
+        assert!(r.out.is_empty(), "{}", r.out);
+    };
+    refused(
+        &STAGE2_10MHZ_SS125.replacen("stage2-10MHz-SS125", "stage2-10MHz-FFm40", 1),
+        "`stage2-10MHz-FFm40`: the measured tables hold no FF -40 °C run at the stage2-10MHz pick (TT 25 °C, SS -40 °C, SS 125 °C)",
+    );
+    refused(
+        &STAGE2_10MHZ_SS125.replacen("stage2-10MHz-SS125", "stage2-10MHz-SSm40", 1),
+        "not the stage2-10MHz-SSm40 set the measured tables compose",
     );
 }

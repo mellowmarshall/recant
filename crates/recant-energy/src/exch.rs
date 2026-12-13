@@ -97,12 +97,17 @@ pub fn word(t: &Table, hz: f64, eta: Pair, r: Pair) -> Result<Option<Word>, Stri
 }
 
 /// The `class memory` line of `w` over E_CMOS `cmos` (J per instruction),
-/// at the set's η ends and r, at `mhz`.
-pub fn class_line(w: &Word, cmos: Pair, eta: Pair, r: Pair, mhz: f64) -> String {
+/// at the set's η ends and r, at `mhz`; [SIM on I] in a set at TT 25 °C
+/// (`typical`), else [I] as the TT value with no run at the set's corner.
+pub fn class_line(w: &Word, cmos: Pair, eta: Pair, r: Pair, mhz: f64, typical: bool) -> String {
     let aj = |e: Pair| format!("{:.1}/{:.1} aJ", e.0 * 1e18, e.1 * 1e18);
     let fj = |e: Pair| format!("{:.2}/{:.2} fJ", e.0 * 1e15, e.1 * 1e15);
+    let tag = match typical {
+        true => "[SIM on I]  ",
+        false => "[I]  TT value, no run at this corner: ",
+    };
     format!(
-        "class memory  step cmos {:.4e}..{:.4e}  [SIM on I]  one memory step (an EXCH; an MXOR priced as one, an upper bound) \
+        "class memory  step cmos {:.4e}..{:.4e}  {tag}one memory step (an EXCH; an MXOR priced as one, an upper bound) \
          as one 32-bit word EXCH of the #740 bank slice {} (32 words; PR #745, crates/recant-energy/data/lal2_exch_hier.tsv) \
          at {mhz} MHz, TT 25 °C: W {WORD_BITS} x E_exch {} (median wire) .. {} (p90) per bit + the decoders {} .. {} \
          (own/delivered; the local 3→8 with its level-4 copies and the upper 3→8 over 2 cycles, each #419's dec5_31 per stage), \

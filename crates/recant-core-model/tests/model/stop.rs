@@ -12,6 +12,7 @@ use recant_core_model::lockstep::there_and_back;
 use recant_core_model::pipeline::{Core, UnFetch};
 use recant_core_model::stop::{Restart, Stops, breakeven, contexts};
 use recant_emu::machine::{Machine, Res};
+use recant_energy::calibrate::TYPICAL;
 use support::{emu_programs, examples, groups, timing};
 
 /// The step limit of a run.
@@ -88,7 +89,7 @@ fn around(be: f64) -> (Events, Vec<u64>) {
 #[test]
 fn a_released_interval_stops_exactly_at_the_break_even_and_pays_once() {
     let t = Tables::committed().expect("the committed tables");
-    let p = Prices::at(&t, 10e6, "stage2-10MHz").expect("the 10 MHz prices");
+    let p = Prices::at(&t, 10e6, TYPICAL, "stage2-10MHz").expect("the 10 MHz prices");
     let bits = Bits::of(&timing(), 32, &[], 0);
     let r = p.restart;
     for &eta in p.etas() {
@@ -124,11 +125,14 @@ fn the_restart_figures_are_read_for_their_pick() {
         (1e6, "stage2-1MHz", "SRAM", "0.60"),
         (10e6, "stage2-10MHz", "SRAM", "0.70"),
     ] {
-        let p = Prices::at(&t, hz, name).expect("the prices");
+        let p = Prices::at(&t, hz, TYPICAL, name).expect("the prices");
         let r = p.restart;
         assert_eq!(r.stages, 8);
         assert!(eq(r.charge(), r.restart + r.switches));
-        assert_eq!(Restart::at(&t.restart, hz, flavor, vdd, 8.0), Ok(r));
+        assert_eq!(
+            Restart::at(&t.restart, hz, TYPICAL, flavor, vdd, 8.0),
+            Ok(r)
+        );
         // the writer's break-even (`recant-s2lal --restart-tsv`, to 0.1 cycle)
         let row = t
             .restart
@@ -142,8 +146,8 @@ fn the_restart_figures_are_read_for_their_pick() {
         assert!((r.breakeven_own() - written).abs() <= 0.05, "{name}");
     }
     // a ring of another stage count, or another pick's supply, is refused
-    assert!(Restart::at(&t.restart, 10e6, "SRAM", "0.70", 9.0).is_err());
-    assert!(Restart::at(&t.restart, 10e6, "SRAM", "0.60", 8.0).is_err());
+    assert!(Restart::at(&t.restart, 10e6, TYPICAL, "SRAM", "0.70", 9.0).is_err());
+    assert!(Restart::at(&t.restart, 10e6, TYPICAL, "SRAM", "0.60", 8.0).is_err());
 }
 
 /// The context-cycles of `c`'s run released, beyond its `empty` contexts

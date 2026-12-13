@@ -6,9 +6,11 @@
 //! emulator there and back and traced forward to its `HALT`
 //! ([`crate::core_lockstep`], App 2's path).
 //!
-//! **Prices.** `recant_core_model::energy::Prices::at` the pick of the
-//! stage-2 set that `--params` gives (default the 10 MHz set). A set that
-//! is not the one the measured tables compose at its pick is refused.
+//! **Prices.** `recant_core_model::energy::Prices::at` the pick and corner
+//! of the stage-2 set that `--params` gives (default the 10 MHz set), read
+//! from its name (`recant_energy::calibrate::set_pick`, #2061): a clock
+//! pick, and a corner the datapath runs hold at that pick. A set that is
+//! not the one the measured tables compose there is refused.
 //!
 //! **Ledger.** `Ledger::of` the traced run, clocked, at each η of the set,
 //! with all N contexts held and with released idle contexts stopped
@@ -51,7 +53,7 @@ use recant_core_model::energy::{Gating, Hold, Ledger, Prices, Tables};
 use recant_core_model::timing::Timing;
 use recant_core_model::uop::Class as Unit;
 use recant_emu::machine::Dir;
-use recant_energy::calibrate::{PICKS, Pair};
+use recant_energy::calibrate::{self, PICKS, Pair};
 use recant_energy::{Base, Cost, DEFAULT, DEFAULT_PATH, WORD_BITS};
 use recant_syntax::manifest::Manifest;
 
@@ -105,7 +107,7 @@ pub(crate) fn prices(params: Option<&str>) -> Result<CoreSet, Exit> {
     let usage = |m: String| fail(Exit::Usage, format!("{file}: {m}"));
     let set = recant_energy::parse(&text).map_err(&usage)?;
     let name = set.calibration.name.as_str();
-    let Some((hz, pick, _)) = PICKS.iter().find(|(_, n, _)| *n == name) else {
+    let Some((hz, pick, (c, t))) = calibrate::set_pick(name) else {
         let picks: Vec<&str> = PICKS.iter().map(|(_, n, _)| *n).collect();
         return Err(usage(format!(
             "`{name}` is not a stage-2 set of a clock pick ({}): the core is priced from the measured tables at a pick",
@@ -114,10 +116,18 @@ pub(crate) fn prices(params: Option<&str>) -> Result<CoreSet, Exit> {
     };
     let internal = |e: String| fail(Exit::Internal, e);
     let tables = Tables::committed().map_err(internal)?;
-    let prices = Prices::at(&tables, *hz, pick).map_err(internal)?;
+    let held = calibrate::corners(&tables.datapath, hz).map_err(internal)?;
+    if !held.contains(&(c.clone(), t.clone())) {
+        let held: Vec<String> = held.iter().map(|(c, t)| format!("{c} {t} °C")).collect();
+        return Err(usage(format!(
+            "`{name}`: the measured tables hold no {c} {t} °C run at the {pick} pick ({}): the core is priced from the measured tables at a pick and corner",
+            held.join(", ")
+        )));
+    }
+    let prices = Prices::at(&tables, hz, (&c, &t), name).map_err(internal)?;
     if prices.params != set {
         return Err(usage(format!(
-            "not the {pick} set the measured tables compose (crates/recant-energy/src/calibrate.rs)"
+            "not the {name} set the measured tables compose (crates/recant-energy/src/calibrate.rs)"
         )));
     }
     let burn = set.costs.into_iter().find(|c| c.class == "burn");

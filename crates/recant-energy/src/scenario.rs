@@ -15,7 +15,7 @@ use recant_sim::scenario::{
 };
 use recant_sim::stack_3d::{Stack3dInputs, Stack3dResult, analyze_3d_stack};
 
-use crate::calibrate::{Inputs, Pick, corner_energy, pick};
+use crate::calibrate::{Inputs, Pick, TYPICAL, corner_energy, pick};
 
 /// Authoritative Baseline A PicoRV32 OpenROAD ASAP7 place-and-route log (#22).
 const BASELINE_A_PNR_LOG: &str = include_str!("../../recant-baseline/tests/data/pnr.log");
@@ -261,7 +261,7 @@ pub fn compute_pick(
     hz: f64,
     name: &'static str,
 ) -> Result<PickScenarios, String> {
-    let p = pick(i, hz)?;
+    let p = pick(i, hz, TYPICAL)?;
     let (tt_corner, tt_temp) = ("TT", "25");
     let (ss_corner, ss_temp) = ("SS", "125");
     let (e_tt, d_tt, (rf_own_tt, rf_dlv_tt)) = corner_energy(i, hz, (tt_corner, tt_temp))?;

@@ -24,6 +24,7 @@ use recant_core_model::report::{Row, Workload, assumptions, markdown};
 use recant_emu::asm::assemble;
 use recant_emu::machine::{Dir, Machine, Res, Trap};
 use recant_emu::step::run as run_steps;
+use recant_energy::calibrate::TYPICAL;
 use recant_energy::measured::Table;
 use recant_mir::wf;
 use support::configs::{CONFIGS, banks_held, f, m_plus, rows};
@@ -203,7 +204,7 @@ fn the_report_labels_the_region_and_its_reads() {
 #[test]
 fn rom_reads_are_priced_at_the_memory_class_and_the_break_even_is_computed() {
     let t = Tables::committed().expect("the committed tables");
-    let p = Prices::at(&t, 10e6, "stage2-10MHz").expect("the 10 MHz prices");
+    let p = Prices::at(&t, 10e6, TYPICAL, "stage2-10MHz").expect("the 10 MHz prices");
     let rom = run(2..4).expect("equal");
     let e = &rom.events;
     let bits = Bits::of(&timing(), 32, &[2], 8);

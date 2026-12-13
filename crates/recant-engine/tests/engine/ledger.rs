@@ -4,7 +4,7 @@
 //! lines sum to the totals and equal the counters times the prices, and
 //! η* is where the figure meets Baseline A.
 
-use recant_energy::calibrate::{PICKS, pick, stage2};
+use recant_energy::calibrate::{PICKS, TYPICAL, pick, stage2};
 use recant_energy::{Breakeven, WORD_BITS};
 use recant_engine::cases;
 use recant_engine::counters::Activity;
@@ -24,8 +24,9 @@ fn prices_are_the_stage2_composition() {
     let t = Tables::committed().expect("tables");
     for (p, (hz, name, _)) in prices().iter().zip(PICKS) {
         let i = t.inputs();
-        let c = pick(&i, hz).expect("pick");
-        let set = recant_energy::parse(&stage2(&i, hz, name).expect("set")).expect("parse");
+        let c = pick(&i, hz, TYPICAL).expect("pick");
+        let set =
+            recant_energy::parse(&stage2(&i, hz, TYPICAL, name).expect("set")).expect("parse");
         assert_eq!(p.params, set, "{name}");
         assert_eq!(p.etas(), &set.eta.0[..]);
         assert_eq!(p.r, c.r);

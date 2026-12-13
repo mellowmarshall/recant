@@ -18,7 +18,7 @@
 //! (the stage-2 sets' rule); a multiplier M is a CMOS energy over a step's,
 //! low with the low CMOS end over the high step end.
 
-use crate::calibrate::{Inputs, PICKS, Pair, pick};
+use crate::calibrate::{Inputs, PICKS, Pair, TYPICAL, pick};
 
 /// One step at η: (low, high), joules.
 fn step(e: Pair, d: Pair, eta: f64) -> Pair {
@@ -100,7 +100,7 @@ pub fn headline(i: &Inputs) -> Result<String, String> {
         r2(comb_ins, 1e12),
     );
     for (hz, name, _) in PICKS {
-        let p = pick(i, hz)?;
+        let p = pick(i, hz, TYPICAL)?;
         s += &format!(
             "\n**{name}** ({:.0} M steps/s against {:.0}–{:.0} MIPS; TT 25 °C only, SS 125 °C: E_cell {:.1}–{:.1}×)\n\n\
              | η | step (pJ) | 1. per cycle M | 2. per instruction M (median workload) | 4. datapath part (pJ) | 4. datapath M per cycle / per instruction |\n\

@@ -49,11 +49,12 @@
 //! #301); and #301's domain is a buffer chain, not a ring with its write
 //! port.
 
+use recant_energy::calibrate::Corner;
 use recant_energy::measured::Table;
 
 use crate::events::{Bits, Events};
 
-/// #301's 2LAL domain stop and restart at one pick, TT 25 °C, joules.
+/// #301's 2LAL domain stop and restart at one pick and corner, joules.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Restart {
     /// The domain's stages.
@@ -69,17 +70,24 @@ pub struct Restart {
 }
 
 impl Restart {
-    /// The figures of the pick at clock `hz`, flavor `flavor` and supply
-    /// `vdd` (as the tables write it) from the committed table `t`
-    /// (`recant_energy::RESTART_TSV`), TT 25 °C, checked to be a domain of
-    /// `stages` stages (one held bit's ring).
-    pub fn at(t: &Table, hz: f64, flavor: &str, vdd: &str, stages: f64) -> Result<Restart, String> {
+    /// The figures of the pick at clock `hz`, `corner`, flavor `flavor` and
+    /// supply `vdd` (as the tables write them) from the committed table `t`
+    /// (`recant_energy::RESTART_TSV`), checked to be a domain of `stages`
+    /// stages (one held bit's ring).
+    pub fn at(
+        t: &Table,
+        hz: f64,
+        corner: Corner,
+        flavor: &str,
+        vdd: &str,
+        stages: f64,
+    ) -> Result<Restart, String> {
         let r = t.one(&[
             ("clock_hz", &format!("{hz}")),
             ("flavor", flavor),
             ("vdd_v", vdd),
-            ("corner", "TT"),
-            ("temp_c", "25"),
+            ("corner", corner.0),
+            ("temp_c", corner.1),
         ])?;
         if r.num("stages")? != stages {
             return Err(format!(

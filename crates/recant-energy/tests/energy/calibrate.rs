@@ -8,10 +8,13 @@
 //! assumption,
 //! and their class costs are the assumed set's, [I], exactly, but for the
 //! 10 MHz `memory` class: the measured EXCH-RAM word (#996), [SIM on I],
-//! with its own assumptions.
+//! with its own assumptions. The SS 125 °C set (#2061) takes E_cell and D
+//! from that corner's rows and the TT 25 °C values of η, r, the memory
+//! class and E_CMOS, each [I], and is UNCALIBRATED with the gate open.
 
 use recant_energy::calibrate::{
-    ASSUMPTIONS, Inputs, PICKS, REGISTERS, SLICE_LEVELS, WORD_LEVELS, gate_closed, pick, stage2,
+    ASSUMPTIONS, CORNER_ASSUMPTIONS, CORNER_SETS, Inputs, PICKS, REGISTERS, SLICE_LEVELS, TYPICAL,
+    WORD_LEVELS, gate_closed, pick, set_name, set_pick, stage2,
 };
 use recant_energy::measured::Table;
 use recant_energy::{ASSUMED, Base, Params, Tag, WORD_BITS, assumed, exch, parse};
@@ -58,7 +61,16 @@ fn every_set_is_fresh() {
         exch: &d.exch,
     };
     for (hz, name, file) in PICKS {
-        let want = stage2(&i, hz, name).expect(name);
+        let want = stage2(&i, hz, TYPICAL, name).expect(name);
+        assert_eq!(
+            text(file),
+            want,
+            "{file} is stale: run scripts/generate/all.sh"
+        );
+    }
+    for (hz, corner, file) in CORNER_SETS {
+        let pick = PICKS.iter().find(|p| p.0 == hz).expect("a pick").1;
+        let want = stage2(&i, hz, corner, &set_name(pick, corner)).expect(file);
         assert_eq!(
             text(file),
             want,
@@ -125,7 +137,7 @@ fn the_tags_say_what_is_measured() {
     for (hz, _, file) in PICKS {
         let p = parse(&text(file)).expect(file);
         let closed = hz == 10e6;
-        assert_eq!(gate_closed(hz), closed, "{file}");
+        assert_eq!(gate_closed(hz, TYPICAL), closed, "{file}");
         assert_eq!(
             (p.calibration.calibrated, p.calibration.gate_closed),
             (closed, closed),
@@ -187,7 +199,7 @@ fn the_10mhz_row_by_literal_values() {
         assumed: ASSUMED,
         exch: &d.exch,
     };
-    let p = pick(&i, 10e6).expect("10 MHz");
+    let p = pick(&i, 10e6, TYPICAL).expect("10 MHz");
     let close = |x: f64, want: f64| (x - want).abs() <= 5e-4 * want;
     assert!(
         close(p.e_cell.0, 90.7e-15) && close(p.e_cell.1, 177.9e-15),
@@ -246,5 +258,123 @@ fn the_10mhz_row_by_literal_values() {
             .is_some_and(|o| o.contains("standing hold (477.6..1965.7 aJ"))
     );
     // no bank slice at 1 MHz: the [I] class, exactly
-    assert!(pick(&i, 1e6).expect("1 MHz").memory.is_none());
+    assert!(pick(&i, 1e6, TYPICAL).expect("1 MHz").memory.is_none());
+}
+
+/// The SS 125 °C set: E_cell and D from the SS 125 °C rows over the TT
+/// E_CMOS, so E_cell/E_CMOS is the TT set's times the table's E_cell ratio
+/// (5.86 at the median end, 5.50 at the p90 end); η, the memory class and
+/// every other class cost are the TT set's, η and memory tagged [I] as TT
+/// values; UNCALIBRATED with the gate open, as criterion 3 ran at TT only.
+#[test]
+fn the_ss125_set_takes_its_corner_runs_and_tags_its_tt_values() {
+    let d = data();
+    let i = Inputs {
+        datapath: &d.datapath,
+        baseline: &d.baseline,
+        bank: &d.bank,
+        assumed: ASSUMED,
+        exch: &d.exch,
+    };
+    let tt = parse(&text("params/stage2_10mhz.params")).expect("TT");
+    let ss = parse(&text("params/stage2_10mhz_ss125.params")).expect("SS 125");
+    assert_eq!(ss.calibration.name, "stage2-10MHz-SS125");
+    assert!(!gate_closed(10e6, ("SS", "125")));
+    assert_eq!(
+        (ss.calibration.calibrated, ss.calibration.gate_closed),
+        (false, false)
+    );
+    for w in [
+        "criterion 3 is open at this corner",
+        "TT 25 °C only",
+        "#586",
+    ] {
+        assert!(ss.calibration.source.contains(w), "{w}");
+    }
+    let close = |x: f64, want: f64| (x - want).abs() <= 5e-4 * want;
+    let hot = pick(&i, 10e6, TYPICAL).expect("TT").hot;
+    let ratio = (ss.e_cell.lo / tt.e_cell.lo, ss.e_cell.hi / tt.e_cell.hi);
+    assert!(
+        close(ratio.0, hot.1) && close(ratio.1, hot.0),
+        "{ratio:?} against {hot:?}"
+    );
+    assert!((5.85..5.87).contains(&ratio.0) && (5.49..5.51).contains(&ratio.1));
+    let corner = pick(&i, 10e6, ("SS", "125")).expect("SS 125");
+    assert!(
+        close(corner.e_cell.0, 531.5e-15) && close(corner.e_cell.1, 978.4e-15),
+        "{:?}",
+        corner.e_cell
+    );
+    assert!(
+        ss.e_cell.source.contains("SS 125 °C")
+            && ss.e_cell.source.contains("assume corner-cmos-tt")
+    );
+    assert!(ss.d.source.contains("assume corner-r-tt"));
+    assert_eq!((ss.e_cell.tag, ss.d.tag), (Tag::SimOnI, Tag::SimOnI));
+    assert_eq!(ss.eta.0, tt.eta.0);
+    assert_eq!(ss.eta.1.tag, Tag::I);
+    assert!(
+        ss.eta
+            .1
+            .source
+            .starts_with("TT value, no run at this corner")
+    );
+    for (got, want) in ss.costs.iter().zip(&tt.costs) {
+        match got.class.as_str() {
+            "memory" => {
+                assert_eq!(
+                    (got.k.lo, got.k.hi, got.k.tag),
+                    (want.k.lo, want.k.hi, Tag::I)
+                );
+                assert!(got.k.source.starts_with("TT value, no run at this corner"));
+            }
+            _ => assert_eq!(got, want),
+        }
+    }
+    let names: Vec<&str> = ss.assumptions.iter().map(|(n, _)| n.as_str()).collect();
+    let want: Vec<&str> = ASSUMPTIONS
+        .iter()
+        .chain(&exch::ASSUMPTIONS)
+        .chain(&CORNER_ASSUMPTIONS)
+        .map(|(n, _)| *n)
+        .collect();
+    assert_eq!(names, want);
+    let omitted = ss.omitted.as_deref().expect("omitted");
+    assert!(
+        omitted.contains("every corner but SS 125 °C")
+            && omitted.contains("SS -40 °C and SS 125 °C only")
+    );
+    let tt_omitted = tt.omitted.as_deref().expect("omitted");
+    assert!(tt_omitted.contains("5.5..5.9x: the set stage2-10MHz-SS125"));
+}
+
+/// A set's name gives its pick and corner, and back.
+#[test]
+fn a_set_name_states_its_pick_and_corner() {
+    let corner = |c: &str, t: &str| (c.to_string(), t.to_string());
+    assert_eq!(
+        set_pick("stage2-10MHz-SS125"),
+        Some((10e6, "stage2-10MHz", corner("SS", "125")))
+    );
+    assert_eq!(
+        set_pick("stage2-1MHz"),
+        Some((1e6, "stage2-1MHz", corner("TT", "25")))
+    );
+    assert_eq!(
+        set_pick("stage2-10MHz-SSm40"),
+        Some((10e6, "stage2-10MHz", corner("SS", "-40")))
+    );
+    assert_eq!(
+        set_name("stage2-10MHz", ("SS", "-40")),
+        "stage2-10MHz-SSm40"
+    );
+    for bad in [
+        "stage2-20MHz",
+        "stage2-10MHz-",
+        "stage2-10MHzSS125",
+        "stage2-10MHz-TT25",
+        "stage2-10MHz-125",
+    ] {
+        assert_eq!(set_pick(bad), None, "{bad}");
+    }
 }

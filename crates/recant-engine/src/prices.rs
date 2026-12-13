@@ -23,7 +23,9 @@
 //! `UNCALIBRATED (…; gate open)` where it is open (1 MHz); its [I] inputs
 //! ([`Prices::assumed`]) stay [I] either way.
 
-use recant_energy::calibrate::{Inputs, PICKS, Pair, SLICE_LEVELS, WORD_LEVELS, pick, stage2};
+use recant_energy::calibrate::{
+    Inputs, PICKS, Pair, SLICE_LEVELS, TYPICAL, WORD_LEVELS, pick, stage2,
+};
 use recant_energy::exch::Word;
 use recant_energy::measured::{Row, Table};
 use recant_energy::{Params, Tag, WORD_BITS};
@@ -168,8 +170,8 @@ impl Prices {
     /// The prices at pick `hz` (set `name`).
     pub fn at(t: &Tables, hz: f64, name: &str) -> Result<Prices, String> {
         let i = t.inputs();
-        let p = pick(&i, hz)?;
-        let params = recant_energy::parse(&stage2(&i, hz, name)?)?;
+        let p = pick(&i, hz, TYPICAL)?;
+        let params = recant_energy::parse(&stage2(&i, hz, TYPICAL, name)?)?;
         let h = format!("{hz}");
         checked_stages(&t.datapath.one(&key("prefix", &h, "median"))?)?;
         checked_stages(&t.datapath.one(&key("prefix", &h, "p90"))?)?;

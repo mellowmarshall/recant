@@ -195,6 +195,10 @@ impl<'a> Direct<'a, '_> {
                         if let Some(pk) = self.param(&arg.name.text) {
                             self.param_edges.push((dst, k, pk));
                         }
+                        arg.range
+                            .iter()
+                            .flat_map(|r| r.iter())
+                            .for_each(|e| self.expr(e));
                         if matches!(
                             arg.kind,
                             VarKind::Global(_)

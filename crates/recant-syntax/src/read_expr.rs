@@ -313,7 +313,10 @@ impl Reader<'_> {
                 crate::const_array_lut::scalar(ty, value, span)
             }
             Rule::ByteLiteralRead | Rule::ByteLength | Rule::VariantTag => {
-                let (expr, ty) = self.fold_word(n, self.const_expr(n)?)?;
+                let (expr, ty) = match self.slice_length(n)? {
+                    Some(length) => length,
+                    None => self.fold_word(n, self.const_expr(n)?)?,
+                };
                 Value::word(expr, ty, None)
             }
             Rule::ByteStringLiteral => return Err(self.byte_operand_error(span)),

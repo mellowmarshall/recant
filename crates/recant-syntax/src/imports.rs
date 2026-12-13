@@ -485,7 +485,7 @@ fn read_one_imported(
             ParamKind::Scalar(_) => {
                 known.insert(param.name.text.clone());
             }
-            ParamKind::Array { .. } => {
+            ParamKind::Array { .. } | ParamKind::Slice(_) => {
                 sup_check.insert(param.name.text.clone());
             }
             ParamKind::Struct {

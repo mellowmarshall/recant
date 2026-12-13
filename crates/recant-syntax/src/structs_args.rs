@@ -16,6 +16,7 @@ impl StructLayout {
             | VarKind::Local { .. }
             | VarKind::GlobalArray(_, _)
             | VarKind::ArrayParam(_, _)
+            | VarKind::SliceParam(_)
             | VarKind::GlobalField(_)
             | VarKind::ParamField(_) => vec![arg.name.text.clone()],
             VarKind::GlobalStruct(_) => self
@@ -61,6 +62,17 @@ pub(crate) fn check_arg_kind(
 ) -> bool {
     match (&param.kind, &arg.kind) {
         (_, VarKind::Free | VarKind::Invalid) => false,
+        (ParamKind::Slice(want), _) => {
+            crate::slice_check::arg_kind(param, *want, arg, callee, errors)
+        }
+        (_, VarKind::SliceParam(_)) => {
+            crate::slice_check::not_slice(param, arg, callee, errors);
+            false
+        }
+        _ if arg.range.is_some() => {
+            crate::slice_check::not_slice(param, arg, callee, errors);
+            false
+        }
         (
             ParamKind::Scalar(want_ty),
             VarKind::Global(got_ty)

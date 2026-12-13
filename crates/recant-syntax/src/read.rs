@@ -272,7 +272,7 @@ impl<'a> Reader<'a> {
             &mut errors,
         );
         let homed = if errors.is_empty() {
-            let (s, l) = (&mut struct_layout, &layout);
+            let (s, l) = (&mut struct_layout, &mut layout);
             crate::param_homes::rewrite(
                 &mut raw_procs,
                 &homed,

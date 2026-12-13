@@ -94,8 +94,18 @@ fn each_bound_stops_as_before() {
         (8, 6000, 1),
         (8, 6000, 700),
     ];
+    let widest = Bounds {
+        iters: 8,
+        nodes: 6000,
+        matches: 200_000,
+    };
+    let saturates = operands(&programs()).into_iter().find(|e| {
+        let mut g = EGraph::new();
+        g.add_expr(e);
+        saturate_within(&mut g, rules(), &widest) == Stop::Saturated
+    });
     let mut stops = Vec::new();
-    for (i, e) in largest(12).iter().enumerate() {
+    for (i, e) in largest(12).iter().chain(saturates.as_ref()).enumerate() {
         for (iters, nodes, matches) in bounds {
             let b = Bounds {
                 iters,

@@ -123,6 +123,7 @@ pub(crate) fn bind(
         };
     let arg = Arg {
         indexed: None,
+        range: None,
         dims: Vec::new(),
         borrow: crate::borrow::Borrow::Bare,
         name,

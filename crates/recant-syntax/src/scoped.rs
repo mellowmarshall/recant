@@ -44,6 +44,9 @@ pub(crate) struct Locals {
     pub(crate) scalar_params: HashMap<String, ScalarType>,
     /// Array parameters of the procedure currently being read (`name -> (len, elem_ty)`).
     pub(crate) array_params: HashMap<String, (u32, ScalarType)>,
+    /// Slice parameters of the procedure currently being read, also in
+    /// `array_params` with length 0 ([`crate::slice_read`]).
+    pub(crate) slice_params: HashSet<String>,
     /// Struct parameters of the procedure currently being read (`name -> type`).
     pub(crate) struct_params: HashMap<String, String>,
     /// Struct parameters whose type was undefined (suppresses cascades).
@@ -211,6 +214,7 @@ impl Locals {
                 } => {
                     self.bad_struct_params.insert(p.name.text.clone());
                 }
+                ParamKind::Slice(ty) => self.open_slice(p, *ty),
             }
         }
         self.open_secret_params(params);
@@ -220,6 +224,7 @@ impl Locals {
     pub(crate) fn close_params(&mut self) {
         self.scalar_params.clear();
         self.array_params.clear();
+        self.slice_params.clear();
         self.param_dims.clear();
         self.struct_params.clear();
         self.bad_struct_params.clear();

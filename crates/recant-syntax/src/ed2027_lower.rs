@@ -204,8 +204,19 @@ fn typed(mut node: Cst, tokens: &[Token]) -> Cst {
         .position(|k| k.rule == Identifier)
         .expect("declaration name");
     let name = node.kids.remove(name_index);
-    let form = normalize(ty.kids.pop().expect("type form"), tokens);
     let param = node.rule == ModernParameter;
+    if ty.rule == ModernSliceType {
+        let mut kids = vec![name];
+        kids.extend(ty.kids.drain(..).filter(|k| k.rule == ScalarType));
+        let decl = Cst {
+            rule: SliceDeclaration,
+            start: node.start,
+            end: node.end,
+            kids,
+        };
+        return parameter(node, decl);
+    }
+    let form = normalize(ty.kids.pop().expect("type form"), tokens);
     let (rule, parts) = match form.rule {
         ModernArrayType => {
             let mut parts = vec![name];
@@ -257,6 +268,10 @@ fn typed(mut node: Cst, tokens: &[Token]) -> Cst {
         end: node.end,
         kids,
     };
+    parameter(node, decl)
+}
+
+fn parameter(mut node: Cst, decl: Cst) -> Cst {
     node.rule = Parameter;
     node.kids.push(Cst {
         rule: ParameterDeclaration,

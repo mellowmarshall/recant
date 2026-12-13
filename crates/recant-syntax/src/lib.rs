@@ -132,6 +132,9 @@ mod scalar_match_condition;
 mod scoped;
 mod secret;
 mod signed;
+mod slice_calls;
+mod slice_check;
+mod slice_read;
 mod specialize;
 mod strided_loops;
 mod strided_range;
@@ -201,6 +204,7 @@ mod read_ops;
 
 mod specialize_holes;
 mod specialize_names;
+mod specialize_subst;
 
 mod multi_dim;
 

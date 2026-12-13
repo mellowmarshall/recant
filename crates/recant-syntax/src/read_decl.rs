@@ -33,7 +33,7 @@ pub(crate) fn proc_has_array_param(p: &Cst, toks: &[Token], structs: &StructLayo
         kids(pl, Rule::Parameter).into_iter().any(|param| {
             param.kids.last().is_some_and(|decl| {
                 decl.kids.iter().any(|k| match k.rule {
-                    Rule::ArrayDeclaration => true,
+                    Rule::ArrayDeclaration | Rule::SliceDeclaration => true,
                     Rule::StructDeclaration | Rule::EnumDeclaration => kids(k, Rule::Identifier)
                         .first()
                         .and_then(|id| Reader::new(toks).name(id).ok())
@@ -189,11 +189,15 @@ impl Reader<'_> {
                     secret,
                 })
             }
-            Rule::VariableDeclaration => {
+            Rule::VariableDeclaration | Rule::SliceDeclaration => {
                 let (name, ty) = self.var_decl(child)?;
+                let kind = match child.rule {
+                    Rule::SliceDeclaration => ParamKind::Slice(ty),
+                    _ => ParamKind::Scalar(ty),
+                };
                 Ok(Param {
                     name,
-                    kind: ParamKind::Scalar(ty),
+                    kind,
                     borrow,
                     secret,
                 })
@@ -304,12 +308,12 @@ impl Reader<'_> {
                 for param in kids(pl, Rule::Parameter) {
                     let child = self.param_decl(param)?;
                     let name = match child.rule {
-                        Rule::ArrayDeclaration | Rule::VariableDeclaration => {
-                            kids(child, Rule::Identifier)
-                                .first()
-                                .ok_or_else(|| self.odd(child))
-                                .and_then(|n| self.name(n))?
-                        }
+                        Rule::ArrayDeclaration
+                        | Rule::SliceDeclaration
+                        | Rule::VariableDeclaration => kids(child, Rule::Identifier)
+                            .first()
+                            .ok_or_else(|| self.odd(child))
+                            .and_then(|n| self.name(n))?,
                         Rule::StructDeclaration | Rule::EnumDeclaration => {
                             let (_, name) = self.struct_decl(child)?;
                             name

@@ -51,7 +51,7 @@ pub(crate) fn reanchor_proc(p: &mut RawProc, span: Span) {
     for param in &mut p.params {
         param.name.span = span;
         match &mut param.kind {
-            ParamKind::Scalar(_) => {}
+            ParamKind::Scalar(_) | ParamKind::Slice(_) => {}
             ParamKind::Array { size_span, .. } => *size_span = span,
             ParamKind::Struct { type_span, .. } => *type_span = span,
         }
@@ -108,11 +108,20 @@ fn reanchor_stmts(body: &mut [RawStmt], span: Span) {
             } => {
                 *sp = span;
                 proc.span = span;
-                for Arg { name, indexed, .. } in args {
+                for Arg {
+                    name,
+                    indexed,
+                    range,
+                    ..
+                } in args
+                {
                     name.span = span;
                     if let Some(indexed) = indexed {
                         indexed.array.name.span = span;
                         reanchor_expr(&mut indexed.index, span);
+                    }
+                    for bound in range.iter_mut().flat_map(|r| r.iter_mut()) {
+                        reanchor_expr(bound, span);
                     }
                 }
             }

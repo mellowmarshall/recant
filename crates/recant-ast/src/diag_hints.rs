@@ -45,13 +45,13 @@ impl Code {
                 "pass one argument per parameter of the procedure; `main` takes no parameters"
             }
             Code::AliasedArgument => {
-                "pass distinct words; to use a global the callee reads, pass it as a parameter instead"
+                "pass distinct words and disjoint slices; to use a global the callee reads, pass it as a parameter instead"
             }
             Code::ParamRecursion => {
-                "pass the array's words as scalar parameters, or remove the recursive call: a recursive procedure takes only scalar and record-of-scalar parameters"
+                "declare the array parameter a slice (`array a[]`, `a: &mut [u32]`), pass a record's array field as a slice, or remove the recursive call"
             }
             Code::ArraySize => {
-                "give the array a length of 1 or more, keep the total below 2^32 words, or pass an array of the parameter's length"
+                "give the array a length of 1 or more, keep the total below 2^32 words, pass an array of the parameter's length, or declare the parameter a slice"
             }
             Code::RawMemoryMix => "read and write the data memory through the declared arrays only",
             Code::ArrayKind => {

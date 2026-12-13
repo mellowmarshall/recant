@@ -96,7 +96,7 @@ fn recursive_params_refuse_array_parameters_and_moved_shared_borrows() {
     );
     assert!(arr.contains("R-WF-013"), "{arr}");
     assert!(
-        arr.contains("its array parameter `u` would need a run-time slice"),
+        arr.contains("its array parameter `u` has a fixed length; declare it a slice `array u[]`"),
         "{arr}"
     );
     let field = check(

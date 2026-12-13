@@ -479,7 +479,8 @@ pub(crate) fn build_decls(
 
     crate::const_fn::check(decls, &layout, errors);
     crate::const_assert::check(decls, &layout, errors);
-    (vars, ArrayLayout { arrays }, layout)
+    let slices = HashMap::new();
+    (vars, ArrayLayout { arrays, slices }, layout)
 }
 
 fn declare_top_array(

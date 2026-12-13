@@ -3,9 +3,7 @@
 use recant_ast::diag::Code;
 
 use crate::engine::Cst;
-use crate::grammar::{
-    EXCLUSIVE_RANGE, INCLUSIVE_RANGE, KW_CANT, KW_EDITION, KW_FN, KW_IN, KW_RECANT, Rule,
-};
+use crate::grammar::{INCLUSIVE_RANGE, KW_CANT, KW_EDITION, KW_FN, KW_IN, KW_RECANT, Rule};
 use crate::lexer::{Kind, Token};
 use crate::read_decl::header_kids;
 use crate::render::string;
@@ -59,7 +57,6 @@ pub fn modern_only(text: &str) -> bool {
             | KW_CANT
             | KW_RECANT
             | KW_IN
-            | EXCLUSIVE_RANGE
             | INCLUSIVE_RANGE
             | "type"
             | "impl"

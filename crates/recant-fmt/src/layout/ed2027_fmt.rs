@@ -133,7 +133,7 @@ impl Layout<'_> {
                 self.at[node.start].prefix = true;
                 self.at[node.start].tight_left = true;
             }
-            Rule::ArrayDeclaration | Rule::TypeAlias => {
+            Rule::ArrayDeclaration | Rule::SliceDeclaration | Rule::TypeAlias => {
                 for i in node.start + 1..node.end {
                     if self.tokens[i].text == "["
                         && matches!(

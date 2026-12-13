@@ -9,9 +9,10 @@
 //!   struct/field is passed twice to one call, and no argument aliases a
 //!   declared global variable, array, or struct field referenced directly or
 //!   transitively by the callee (`R-WF-012` `aliased-argument`);
-//! - a parameterized procedure on a call-graph cycle has no array
-//!   parameter and no record parameter with an array field (`R-WF-013`
-//!   `param-recursion`); the others take homes ([`crate::param_homes`]);
+//! - a parameterized procedure on a call-graph cycle has no fixed-length
+//!   array parameter and no record parameter with an array field
+//!   (`R-WF-013` `param-recursion`); the others take homes
+//!   ([`crate::param_homes`]); slice arguments follow [`crate::slice_check`];
 //! - a `for` loop index cannot be passed to a parameter written by the
 //!   callee (`R-WF-009` `index-write`);
 //! - every parameterized procedure's body is checked for `R-WF-003`,
@@ -49,6 +50,8 @@ pub(crate) enum VarKind {
     Param(ScalarType),
     /// An array parameter of the enclosing procedure, with length and element type.
     ArrayParam(u32, ScalarType),
+    /// A slice parameter of the enclosing procedure, with its element type.
+    SliceParam(ScalarType),
     /// A struct parameter of the enclosing procedure, with its type name.
     StructParam(String),
     /// A field of a struct parameter (`s.f`) of the enclosing procedure.
@@ -66,6 +69,8 @@ pub(crate) enum VarKind {
 pub(crate) struct Arg {
     pub(crate) dims: Vec<u32>,
     pub(crate) indexed: Option<Box<crate::indexed_calls::IndexedBorrow>>,
+    /// The bounds `lo` and `hi` of a slice argument `a[lo..hi]`.
+    pub(crate) range: Option<Box<[Expr; 2]>>,
     /// Resolved store/parameter name, with the argument token's span.
     pub(crate) name: Name,
     /// Source spelling (before slot/field lowering).
@@ -343,7 +348,7 @@ impl<'a> ProcTable<'a> {
                         ParamKind::Scalar(_) => {
                             known.insert(param.name.text.clone());
                         }
-                        ParamKind::Array { .. } => {
+                        ParamKind::Array { .. } | ParamKind::Slice(_) => {
                             sup.insert(param.name.text.clone());
                         }
                         ParamKind::Struct {
@@ -517,15 +522,19 @@ impl<'a> ProcTable<'a> {
                     ),
                 ));
             }
-            seen.arg(
-                arg,
-                param,
-                &callee.name.text,
-                self.graph.globals(callee_idx, param.borrow),
-                self.structs,
-                errors,
-            );
+            if !crate::slice_check::repeated(args, k) {
+                let globals = self.graph.globals(callee_idx, param.borrow);
+                seen.arg(arg, param, &callee.name.text, globals, self.structs, errors);
+            }
         }
+        crate::slice_check::check_call(
+            args,
+            callee,
+            &self.graph.writes_param[callee_idx],
+            self.graph.globals(callee_idx, borrow::Borrow::Shared),
+            self.structs,
+            errors,
+        );
         if self.homed[callee_idx] {
             crate::param_homes::check_moved(
                 args,

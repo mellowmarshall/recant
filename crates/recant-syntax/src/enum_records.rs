@@ -157,6 +157,7 @@ pub(crate) fn bind(
     locals.structs.vars.insert(key.clone());
     let arg = crate::params::Arg {
         indexed: None,
+        range: None,
         dims: Vec::new(),
         borrow: crate::borrow::Borrow::Bare,
         name: Name {

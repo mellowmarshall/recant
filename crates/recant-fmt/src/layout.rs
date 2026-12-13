@@ -88,6 +88,10 @@ impl<'a> Layout<'a> {
                 self.children(node, depth);
             }
             Rule::PrefixOperator => self.at[node.start].prefix = true,
+            Rule::ExclusiveRange => {
+                self.at[node.start].prefix = true;
+                self.at[node.start].tight_left = true;
+            }
             Rule::OldValue | Rule::DeclassifyValue | Rule::ByteLength => {
                 self.at[node.start + 1].tight_left = true;
                 self.children(node, depth);

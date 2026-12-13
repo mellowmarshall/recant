@@ -167,7 +167,11 @@ parameter = [ secret qualifier ], and, mutable qualifier, parameter declaration
           | [ secret qualifier ], and, parameter declaration
           | parameter declaration ;
 
-parameter declaration = array declaration | enum declaration | struct declaration | variable declaration ;
+parameter declaration = slice declaration | array declaration | enum declaration | struct declaration | variable declaration ;
+
+(* array a[]: a slice parameter, a run-time base and length over the
+   one-word elements of an array (README.md, Slices). *)
+slice declaration = [ secret qualifier ], "array", [ scalar type ], identifier, left bracket, right bracket ;
 
 mutable qualifier = "mut" ;
 
@@ -337,7 +341,12 @@ uncall statement = "uncall", qualified name, [ argument list ] ;
 
 argument list = left parenthesis, argument, { comma, argument }, right parenthesis ;
 
-argument = and, mutable qualifier, array element | and, array element | array element
+(* a[lo..hi]: the elements lo to hi - 1 of an array or slice, passed to a
+   slice parameter. *)
+slice argument = place, left bracket, expression, exclusive range, expression, right bracket ;
+
+argument = and, mutable qualifier, slice argument | and, slice argument | slice argument
+         | and, mutable qualifier, array element | and, array element | array element
          | and, mutable qualifier, place | and, place | place ;
 
 (* from a do b [loop r] until c: core SLoop{a, b, r, c}; an omitted loop
@@ -667,7 +676,8 @@ modern procedure = modern procedure head, modern block ;
 modern procedure head = { attribute }, "fn", identifier, [ const parameters ], modern parameter list, { contract clause } ;
 modern parameter list = left parenthesis, [ modern parameter, { comma, modern parameter }, [ comma ] ], right parenthesis ;
 receiver parameter = [ secret qualifier ], [ and, [ mutable qualifier ] ], [ secret qualifier ], "self" ;
-modern parameter = receiver parameter | [ secret qualifier ], identifier, colon, [ and, [ mutable qualifier ] ], modern type | parameter ;
+modern parameter = receiver parameter | [ secret qualifier ], identifier, colon, [ and, [ mutable qualifier ] ], ( modern slice type | modern type ) | parameter ;
+modern slice type = left bracket, scalar type, right bracket ;
 
 modern block = left brace,
                [ modern statement, { modern boundary, modern statement }, { semicolon } ],

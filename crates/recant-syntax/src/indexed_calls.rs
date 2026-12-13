@@ -32,7 +32,9 @@ impl Reader<'_> {
         let mut group = 0usize;
         for list in kids(s, Rule::ArgumentList) {
             for arg in kids(list, Rule::Argument) {
-                if let Some(el) = kids(arg, Rule::ArrayElement).first() {
+                if let Some(el) = kids(arg, Rule::SliceArgument).first() {
+                    args.push(self.slice_argument(arg, el)?);
+                } else if let Some(el) = kids(arg, Rule::ArrayElement).first() {
                     let (actual, exchange, allocated) =
                         self.indexed_call_argument(arg, el, group)?;
                     args.extend(actual);
@@ -80,7 +82,9 @@ impl Reader<'_> {
         let path = self.array_path(el)?;
         let array = self.locals.borrow_mut().arg_place(path);
         match array.kind.clone() {
-            VarKind::GlobalArray(_, elem_ty) | VarKind::ArrayParam(_, elem_ty) => {
+            VarKind::GlobalArray(_, elem_ty)
+            | VarKind::ArrayParam(_, elem_ty)
+            | VarKind::SliceParam(elem_ty) => {
                 self.indexed_scalar_argument(arg, el, array, elem_ty, source_display, group)
             }
             VarKind::GlobalStruct(ty) | VarKind::StructParam(ty)
@@ -211,6 +215,7 @@ impl Reader<'_> {
                     index_reads: index_reads.clone(),
                     group,
                 })),
+                range: None,
                 dims: Vec::new(),
             });
             slots.push(slot);
@@ -330,6 +335,7 @@ impl Reader<'_> {
             borrow,
             secret: Vec::new(),
             indexed: None,
+            range: None,
             dims: Vec::new(),
         };
         actual.secret = locals.arg_leaves(&actual);

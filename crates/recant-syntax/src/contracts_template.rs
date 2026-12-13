@@ -132,6 +132,11 @@ fn template<'a>(
     for q in &p.params {
         let at = q.name.span;
         match &q.kind {
+            ParamKind::Slice(_) => {
+                return Err(format!(
+                    "`{proc}` has a slice parameter, so its contract has no template"
+                ));
+            }
             ParamKind::Scalar(_) => {
                 let text = fresh(&mut taken, &q.name.text.replace(".$", "__"));
                 env.insert(q.name.text.clone(), text.clone());

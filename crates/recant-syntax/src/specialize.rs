@@ -12,8 +12,9 @@ use crate::borrow::Borrows;
 use crate::engine::MAX_DEPTH;
 use crate::loop_spec::raw_loops;
 use crate::params::{RawProc, RawStmt};
+use crate::specialize_subst::Subst;
 use crate::structs::StructLayout;
-use recant_ast::ast::{Expr, ExprKind, Name, Procedure, Stmt, StmtKind};
+use recant_ast::ast::{Expr, Name, Procedure, Stmt, StmtKind};
 use recant_ast::check::MAIN;
 use recant_ast::contracts::Loops;
 use recant_ast::diag::{Code, Diagnostic};
@@ -79,6 +80,7 @@ fn peel_body(body: Vec<RawStmt>, layout: &ArrayLayout) -> Vec<Stmt> {
                 span,
             } => {
                 if let Some(&info) = layout.arrays.get(&array.text) {
+                    let info = arrays::Region::Fixed(info);
                     out.extend(arrays::lower_access(kind, info, index, inverted, span));
                 }
             }
@@ -308,7 +310,7 @@ impl Specializer<'_> {
                             borrowed.extend(inst.ordered_slots.iter().map(&word));
                         }
                     }
-                    ParamKind::Array { .. } => {}
+                    ParamKind::Array { .. } | ParamKind::Slice(_) => {}
                 }
             }
             if let ParamKind::Struct { .. } = &p.kind
@@ -371,15 +373,17 @@ impl Specializer<'_> {
         env: &HashMap<String, String>,
         errors: &mut Vec<Diagnostic>,
     ) -> Option<Vec<Stmt>> {
+        let layout = self.layout;
+        let sub = Subst { env, layout };
         Some(match s {
             RawStmt::PendingWith(_) => unreachable!("with already resolved"),
-            RawStmt::Core(st) => vec![subst_core(st, env)],
+            RawStmt::Core(st) => vec![sub.core(st)],
             RawStmt::If {
                 c, t, f, d, span, ..
             } => {
-                let c_rw = subst_expr(c, env);
+                let c_rw = sub.expr(c);
                 let d_rw = match d {
-                    Some(d) => subst_expr(d, env),
+                    Some(d) => sub.expr(d),
                     None => c_rw.clone(),
                 };
                 vec![Stmt {
@@ -396,10 +400,10 @@ impl Specializer<'_> {
                 a, b, r, c, span, ..
             } => vec![Stmt {
                 kind: StmtKind::Loop {
-                    a: subst_expr(a, env),
+                    a: sub.expr(a),
                     b: self.rewrite_body(b, env, errors)?,
                     r: self.rewrite_body(r, env, errors)?,
-                    c: subst_expr(c, env),
+                    c: sub.expr(c),
                 },
                 span: *span,
             }],
@@ -440,82 +444,21 @@ impl Specializer<'_> {
                 let concrete = env
                     .get(array.text.as_str())
                     .map_or(array.text.as_str(), String::as_str);
-                let &info = self.layout.arrays.get(concrete)?;
+                let region = layout.region(concrete)?;
                 let subst_kind = match kind {
                     ArrayAccessKind::Mem { op, x, lane } => ArrayAccessKind::Mem {
                         op: *op,
-                        x: subst_name(x, env),
+                        x: sub.name(x),
                         lane: *lane,
                     },
                     ArrayAccessKind::Update { op, slot, rhs } => ArrayAccessKind::Update {
                         op: *op,
                         slot: slot.clone(),
-                        rhs: subst_expr(rhs, env),
+                        rhs: sub.expr(rhs),
                     },
                 };
-                arrays::lower_access(subst_kind, info, subst_expr(index, env), *inverted, *span)
+                arrays::lower_access(subst_kind, region, sub.expr(index), *inverted, *span)
             }
         })
     }
-}
-
-fn subst_name(x: &Name, env: &HashMap<String, String>) -> Name {
-    match env.get(x.text.as_str()) {
-        Some(target) => Name {
-            text: target.clone(),
-            span: x.span,
-        },
-        None => x.clone(),
-    }
-}
-
-fn subst_core(st: &Stmt, env: &HashMap<String, String>) -> Stmt {
-    let kind = match &st.kind {
-        StmtKind::Skip => StmtKind::Skip,
-        StmtKind::Update { op, x, e } => StmtKind::Update {
-            op: *op,
-            x: subst_name(x, env),
-            e: subst_expr(e, env),
-        },
-        StmtKind::Swap(x, y) => StmtKind::Swap(subst_name(x, env), subst_name(y, env)),
-        StmtKind::Mem { op, x, e } => StmtKind::Mem {
-            op: *op,
-            x: subst_name(x, env),
-            e: subst_expr(e, env),
-        },
-        StmtKind::Park { z, x } => StmtKind::Park {
-            z: *z,
-            x: subst_name(x, env),
-        },
-        StmtKind::Wake { z, x } => StmtKind::Wake {
-            z: *z,
-            x: subst_name(x, env),
-        },
-        StmtKind::Burn(x) => StmtKind::Burn(subst_name(x, env)),
-        StmtKind::InExch(x) => StmtKind::InExch(subst_name(x, env)),
-        StmtKind::InEnd(x) => StmtKind::InEnd(subst_name(x, env)),
-        StmtKind::OutCommit(x) => StmtKind::OutCommit(subst_name(x, env)),
-        StmtKind::If { .. } | StmtKind::Loop { .. } | StmtKind::Call(_) | StmtKind::Uncall(_) => {
-            st.kind.clone()
-        }
-    };
-    Stmt {
-        kind,
-        span: st.span,
-    }
-}
-
-fn subst_expr(e: &Expr, env: &HashMap<String, String>) -> Expr {
-    let kind = match &e.kind {
-        ExprKind::Lit(v) => ExprKind::Lit(*v),
-        ExprKind::Var(x) => ExprKind::Var(subst_name(x, env)),
-        ExprKind::Bin(op, a, b) => ExprKind::Bin(
-            *op,
-            Box::new(subst_expr(a, env)),
-            Box::new(subst_expr(b, env)),
-        ),
-        ExprKind::Not(a) => ExprKind::Not(Box::new(subst_expr(a, env))),
-        ExprKind::Shift(op, a, k) => ExprKind::Shift(*op, Box::new(subst_expr(a, env)), *k),
-    };
-    Expr { kind, span: e.span }
 }

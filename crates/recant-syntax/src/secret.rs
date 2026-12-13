@@ -147,7 +147,9 @@ impl Locals {
                             .map(|lane| format!("{}{lane}", p.name.text)),
                     );
                 }
-                ParamKind::Scalar(_) | ParamKind::Array { .. } if p.secret => {
+                ParamKind::Scalar(_) | ParamKind::Array { .. } | ParamKind::Slice(_)
+                    if p.secret =>
+                {
                     self.secret_params.insert(p.name.text.clone());
                 }
                 ParamKind::Struct {

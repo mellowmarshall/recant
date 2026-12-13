@@ -444,7 +444,7 @@ fn param_recursion_is_refused_only_through_array_parameters() {
     assert!(ds.iter().all(|d| d.code == Code::ParamRecursion), "{ds:?}");
     assert!(
         ds.iter()
-            .all(|d| d.message.contains("would need a run-time slice")),
+            .all(|d| d.message.contains("has a fixed length; declare it a slice")),
         "{ds:?}"
     );
     assert_eq!(ds.len(), 2);

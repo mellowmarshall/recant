@@ -106,6 +106,8 @@ pub enum Rule {
     Parameter,
     /// `parameter declaration`
     ParameterDeclaration,
+    /// `slice declaration`
+    SliceDeclaration,
     /// `mutable qualifier`
     MutableQualifier,
     /// `comma`
@@ -228,6 +230,8 @@ pub enum Rule {
     UncallStatement,
     /// `argument list`
     ArgumentList,
+    /// `slice argument`
+    SliceArgument,
     /// `argument`
     Argument,
     /// `loop statement`
@@ -538,6 +542,8 @@ pub enum Rule {
     ReceiverParameter,
     /// `modern parameter`
     ModernParameter,
+    /// `modern slice type`
+    ModernSliceType,
     /// `modern block`
     ModernBlock,
     /// `modern statement`
@@ -654,7 +660,7 @@ pub enum Rule {
 
 impl Rule {
     /// Every production, in the order of the grammar file.
-    pub const ALL: [Rule; 321] = [
+    pub const ALL: [Rule; 324] = [
         Rule::Program,
         Rule::ModuleHeader,
         Rule::EditionDeclaration,
@@ -704,6 +710,7 @@ impl Rule {
         Rule::ParameterList,
         Rule::Parameter,
         Rule::ParameterDeclaration,
+        Rule::SliceDeclaration,
         Rule::MutableQualifier,
         Rule::Comma,
         Rule::ContractClause,
@@ -765,6 +772,7 @@ impl Rule {
         Rule::CallStatement,
         Rule::UncallStatement,
         Rule::ArgumentList,
+        Rule::SliceArgument,
         Rule::Argument,
         Rule::LoopStatement,
         Rule::LoopClause,
@@ -920,6 +928,7 @@ impl Rule {
         Rule::ModernParameterList,
         Rule::ReceiverParameter,
         Rule::ModernParameter,
+        Rule::ModernSliceType,
         Rule::ModernBlock,
         Rule::ModernStatement,
         Rule::RetagStatement,
@@ -1030,6 +1039,7 @@ impl Rule {
             Rule::ParameterList => "parameter list",
             Rule::Parameter => "parameter",
             Rule::ParameterDeclaration => "parameter declaration",
+            Rule::SliceDeclaration => "slice declaration",
             Rule::MutableQualifier => "mutable qualifier",
             Rule::Comma => "comma",
             Rule::ContractClause => "contract clause",
@@ -1091,6 +1101,7 @@ impl Rule {
             Rule::CallStatement => "call statement",
             Rule::UncallStatement => "uncall statement",
             Rule::ArgumentList => "argument list",
+            Rule::SliceArgument => "slice argument",
             Rule::Argument => "argument",
             Rule::LoopStatement => "loop statement",
             Rule::LoopClause => "loop clause",
@@ -1246,6 +1257,7 @@ impl Rule {
             Rule::ModernParameterList => "modern parameter list",
             Rule::ReceiverParameter => "receiver parameter",
             Rule::ModernParameter => "modern parameter",
+            Rule::ModernSliceType => "modern slice type",
             Rule::ModernBlock => "modern block",
             Rule::ModernStatement => "modern statement",
             Rule::RetagStatement => "retag statement",
@@ -1357,6 +1369,7 @@ impl Rule {
             Rule::ParameterList => &BODY_PARAMETER_LIST,
             Rule::Parameter => &BODY_PARAMETER,
             Rule::ParameterDeclaration => &BODY_PARAMETER_DECLARATION,
+            Rule::SliceDeclaration => &BODY_SLICE_DECLARATION,
             Rule::MutableQualifier => &BODY_MUTABLE_QUALIFIER,
             Rule::Comma => &BODY_COMMA,
             Rule::ContractClause => &BODY_CONTRACT_CLAUSE,
@@ -1418,6 +1431,7 @@ impl Rule {
             Rule::CallStatement => &BODY_CALL_STATEMENT,
             Rule::UncallStatement => &BODY_UNCALL_STATEMENT,
             Rule::ArgumentList => &BODY_ARGUMENT_LIST,
+            Rule::SliceArgument => &BODY_SLICE_ARGUMENT,
             Rule::Argument => &BODY_ARGUMENT,
             Rule::LoopStatement => &BODY_LOOP_STATEMENT,
             Rule::LoopClause => &BODY_LOOP_CLAUSE,
@@ -1573,6 +1587,7 @@ impl Rule {
             Rule::ModernParameterList => &BODY_MODERN_PARAMETER_LIST,
             Rule::ReceiverParameter => &BODY_RECEIVER_PARAMETER,
             Rule::ModernParameter => &BODY_MODERN_PARAMETER,
+            Rule::ModernSliceType => &BODY_MODERN_SLICE_TYPE,
             Rule::ModernBlock => &BODY_MODERN_BLOCK,
             Rule::ModernStatement => &BODY_MODERN_STATEMENT,
             Rule::RetagStatement => &BODY_RETAG_STATEMENT,
@@ -1768,7 +1783,8 @@ static BODY_BUDGET_LIMIT: Node = Node::Seq(&[Node::Ref(Rule::Identifier), Node::
 static BODY_HASH: Node = Node::Term("#");
 static BODY_PARAMETER_LIST: Node = Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Parameter), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::Parameter)])), Node::Ref(Rule::RightParenthesis)]);
 static BODY_PARAMETER: Node = Node::Alt(&[Node::Seq(&[Node::Opt(&Node::Ref(Rule::SecretQualifier)), Node::Ref(Rule::And), Node::Ref(Rule::MutableQualifier), Node::Ref(Rule::ParameterDeclaration)]), Node::Seq(&[Node::Opt(&Node::Ref(Rule::SecretQualifier)), Node::Ref(Rule::And), Node::Ref(Rule::ParameterDeclaration)]), Node::Ref(Rule::ParameterDeclaration)]);
-static BODY_PARAMETER_DECLARATION: Node = Node::Alt(&[Node::Ref(Rule::ArrayDeclaration), Node::Ref(Rule::EnumDeclaration), Node::Ref(Rule::StructDeclaration), Node::Ref(Rule::VariableDeclaration)]);
+static BODY_PARAMETER_DECLARATION: Node = Node::Alt(&[Node::Ref(Rule::SliceDeclaration), Node::Ref(Rule::ArrayDeclaration), Node::Ref(Rule::EnumDeclaration), Node::Ref(Rule::StructDeclaration), Node::Ref(Rule::VariableDeclaration)]);
+static BODY_SLICE_DECLARATION: Node = Node::Seq(&[Node::Opt(&Node::Ref(Rule::SecretQualifier)), Node::Term("array"), Node::Opt(&Node::Ref(Rule::ScalarType)), Node::Ref(Rule::Identifier), Node::Ref(Rule::LeftBracket), Node::Ref(Rule::RightBracket)]);
 static BODY_MUTABLE_QUALIFIER: Node = Node::Term("mut");
 static BODY_COMMA: Node = Node::Term(",");
 static BODY_CONTRACT_CLAUSE: Node = Node::Alt(&[Node::Ref(Rule::RequiresClause), Node::Ref(Rule::EnsuresClause)]);
@@ -1830,7 +1846,8 @@ static BODY_ARROW: Node = Node::Term("=>");
 static BODY_CALL_STATEMENT: Node = Node::Seq(&[Node::Term("call"), Node::Ref(Rule::QualifiedName), Node::Opt(&Node::Ref(Rule::ArgumentList))]);
 static BODY_UNCALL_STATEMENT: Node = Node::Seq(&[Node::Term("uncall"), Node::Ref(Rule::QualifiedName), Node::Opt(&Node::Ref(Rule::ArgumentList))]);
 static BODY_ARGUMENT_LIST: Node = Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Argument), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::Argument)])), Node::Ref(Rule::RightParenthesis)]);
-static BODY_ARGUMENT: Node = Node::Alt(&[Node::Seq(&[Node::Ref(Rule::And), Node::Ref(Rule::MutableQualifier), Node::Ref(Rule::ArrayElement)]), Node::Seq(&[Node::Ref(Rule::And), Node::Ref(Rule::ArrayElement)]), Node::Ref(Rule::ArrayElement), Node::Seq(&[Node::Ref(Rule::And), Node::Ref(Rule::MutableQualifier), Node::Ref(Rule::Place)]), Node::Seq(&[Node::Ref(Rule::And), Node::Ref(Rule::Place)]), Node::Ref(Rule::Place)]);
+static BODY_SLICE_ARGUMENT: Node = Node::Seq(&[Node::Ref(Rule::Place), Node::Ref(Rule::LeftBracket), Node::Ref(Rule::Expression), Node::Ref(Rule::ExclusiveRange), Node::Ref(Rule::Expression), Node::Ref(Rule::RightBracket)]);
+static BODY_ARGUMENT: Node = Node::Alt(&[Node::Seq(&[Node::Ref(Rule::And), Node::Ref(Rule::MutableQualifier), Node::Ref(Rule::SliceArgument)]), Node::Seq(&[Node::Ref(Rule::And), Node::Ref(Rule::SliceArgument)]), Node::Ref(Rule::SliceArgument), Node::Seq(&[Node::Ref(Rule::And), Node::Ref(Rule::MutableQualifier), Node::Ref(Rule::ArrayElement)]), Node::Seq(&[Node::Ref(Rule::And), Node::Ref(Rule::ArrayElement)]), Node::Ref(Rule::ArrayElement), Node::Seq(&[Node::Ref(Rule::And), Node::Ref(Rule::MutableQualifier), Node::Ref(Rule::Place)]), Node::Seq(&[Node::Ref(Rule::And), Node::Ref(Rule::Place)]), Node::Ref(Rule::Place)]);
 static BODY_LOOP_STATEMENT: Node = Node::Seq(&[Node::Term("from"), Node::Ref(Rule::Expression), Node::Rep(&Node::Ref(Rule::LoopClause)), Node::Term("do"), Node::Ref(Rule::Statements), Node::Opt(&Node::Seq(&[Node::Term("loop"), Node::Ref(Rule::Statements)])), Node::Term("until"), Node::Ref(Rule::Expression)]);
 static BODY_LOOP_CLAUSE: Node = Node::Alt(&[Node::Ref(Rule::InvariantClause), Node::Ref(Rule::DecreasesClause)]);
 static BODY_INVARIANT_CLAUSE: Node = Node::Seq(&[Node::Term("invariant"), Node::Ref(Rule::ContractCondition)]);
@@ -1984,7 +2001,8 @@ static BODY_MODERN_PROCEDURE: Node = Node::Seq(&[Node::Ref(Rule::ModernProcedure
 static BODY_MODERN_PROCEDURE_HEAD: Node = Node::Seq(&[Node::Rep(&Node::Ref(Rule::Attribute)), Node::Term("fn"), Node::Ref(Rule::Identifier), Node::Opt(&Node::Ref(Rule::ConstParameters)), Node::Ref(Rule::ModernParameterList), Node::Rep(&Node::Ref(Rule::ContractClause))]);
 static BODY_MODERN_PARAMETER_LIST: Node = Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Opt(&Node::Seq(&[Node::Ref(Rule::ModernParameter), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::ModernParameter)])), Node::Opt(&Node::Ref(Rule::Comma))])), Node::Ref(Rule::RightParenthesis)]);
 static BODY_RECEIVER_PARAMETER: Node = Node::Seq(&[Node::Opt(&Node::Ref(Rule::SecretQualifier)), Node::Opt(&Node::Seq(&[Node::Ref(Rule::And), Node::Opt(&Node::Ref(Rule::MutableQualifier))])), Node::Opt(&Node::Ref(Rule::SecretQualifier)), Node::Term("self")]);
-static BODY_MODERN_PARAMETER: Node = Node::Alt(&[Node::Ref(Rule::ReceiverParameter), Node::Seq(&[Node::Opt(&Node::Ref(Rule::SecretQualifier)), Node::Ref(Rule::Identifier), Node::Ref(Rule::Colon), Node::Opt(&Node::Seq(&[Node::Ref(Rule::And), Node::Opt(&Node::Ref(Rule::MutableQualifier))])), Node::Ref(Rule::ModernType)]), Node::Ref(Rule::Parameter)]);
+static BODY_MODERN_PARAMETER: Node = Node::Alt(&[Node::Ref(Rule::ReceiverParameter), Node::Seq(&[Node::Opt(&Node::Ref(Rule::SecretQualifier)), Node::Ref(Rule::Identifier), Node::Ref(Rule::Colon), Node::Opt(&Node::Seq(&[Node::Ref(Rule::And), Node::Opt(&Node::Ref(Rule::MutableQualifier))])), Node::Alt(&[Node::Ref(Rule::ModernSliceType), Node::Ref(Rule::ModernType)])]), Node::Ref(Rule::Parameter)]);
+static BODY_MODERN_SLICE_TYPE: Node = Node::Seq(&[Node::Ref(Rule::LeftBracket), Node::Ref(Rule::ScalarType), Node::Ref(Rule::RightBracket)]);
 static BODY_MODERN_BLOCK: Node = Node::Seq(&[Node::Ref(Rule::LeftBrace), Node::Opt(&Node::Seq(&[Node::Ref(Rule::ModernStatement), Node::Rep(&Node::Seq(&[Node::Ref(Rule::ModernBoundary), Node::Ref(Rule::ModernStatement)])), Node::Rep(&Node::Ref(Rule::Semicolon))])), Node::Ref(Rule::RightBrace)]);
 static BODY_MODERN_STATEMENT: Node = Node::Alt(&[Node::Ref(Rule::RetagStatement), Node::Ref(Rule::IndexedSwap), Node::Ref(Rule::SkipStatement), Node::Ref(Rule::MemoryExchange), Node::Ref(Rule::MemoryXor), Node::Ref(Rule::ArrayExchange), Node::Ref(Rule::ArrayXor), Node::Ref(Rule::ArrayUpdate), Node::Ref(Rule::Update), Node::Ref(Rule::Swap), Node::Ref(Rule::ParkStatement), Node::Ref(Rule::WakeStatement), Node::Ref(Rule::BurnStatement), Node::Ref(Rule::InExchStatement), Node::Ref(Rule::InEndStatement), Node::Ref(Rule::OutCommitStatement), Node::Ref(Rule::AssertStatement), Node::Ref(Rule::ModernIf), Node::Ref(Rule::ModernMatch), Node::Ref(Rule::ModernCall), Node::Ref(Rule::ModernUncall), Node::Ref(Rule::ModernLoop), Node::Ref(Rule::ModernLocal), Node::Ref(Rule::ModernFor), Node::Ref(Rule::ModernWith), Node::Ref(Rule::ModernLet)]);
 static BODY_RETAG_STATEMENT: Node = Node::Seq(&[Node::Term("retag"), Node::Alt(&[Node::Ref(Rule::ArrayElement), Node::Ref(Rule::Place)]), Node::Ref(Rule::Colon), Node::Ref(Rule::VariantTag), Node::Ref(Rule::ThinArrow), Node::Ref(Rule::VariantTag)]);

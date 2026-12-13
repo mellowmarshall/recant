@@ -129,7 +129,7 @@ pub(crate) const TABLE: &[CodeInfo] = &[
         Kind::WellFormed,
         12,
         "aliased-argument",
-        "a `call` or `uncall` passes the same variable, array, struct, or overlapping struct/field twice, or passes a declared global variable, array, or struct/field referenced in the callee (L2 strict disjoint aliasing)",
+        "a `call` or `uncall` passes the same variable, array, struct, or overlapping struct/field twice, passes a declared global variable, array, or struct/field referenced in the callee, passes two slices of one array whose constant ranges overlap, or passes a slice whose bound reads a word the callee writes (L2 strict disjoint aliasing)",
         "L2, R-CHK",
     ),
     row(
@@ -137,7 +137,7 @@ pub(crate) const TABLE: &[CodeInfo] = &[
         Kind::WellFormed,
         13,
         "param-recursion",
-        "a procedure with an array parameter, or a record parameter with an array field, calls or uncalls itself, directly or through other procedures: on a cycle, a procedure has one copy over home words, and an array parameter would need a run-time slice",
+        "a procedure with a fixed-length array parameter, or a record parameter with an array field, calls or uncalls itself, directly or through other procedures: on a cycle, a procedure has one copy over home words, so an array parameter must be a slice, whose base and length are run-time words",
         "R-CALL",
     ),
     row(
@@ -145,7 +145,7 @@ pub(crate) const TABLE: &[CodeInfo] = &[
         Kind::WellFormed,
         14,
         "array-size",
-        "`array a[N]` with `N = 0`, declared arrays whose combined length passes `2^32 - 1`, or an array argument whose length does not match the parameter's",
+        "`array a[N]` with `N = 0`, declared arrays whose combined length passes `2^32 - 1`, an array argument whose length does not match the parameter's, or a slice passed to a fixed-length array parameter",
         "R-MEM",
     ),
     row(

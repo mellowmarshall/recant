@@ -1,0 +1,77 @@
+edition "2027";
+
+// Slices in edition 2027 (#2025): a parameter `a: &[u32]` or
+// `a: &mut [u32]` is a slice, whose base and length are run-time words,
+// and `&g[lo..hi]` passes the elements lo to hi - 1 of g. rank adds to c
+// the number of elements of the sorted slice a below k: a recursive
+// binary search on a[mid + 1..len(a)] or a[0..mid]. main copies the rank
+// to z and runs `recant rank`, so r is 0 again. sum adds the elements of
+// g[lo..hi] to total, an empty slice too. tail passes a[1..N] of its
+// fixed-length array parameter to add, which adds z to each element.
+//
+// Each slice parameter has two hidden home words (_rank_a__base,
+// _rank_a__len, ...), and each call two words of its own for the base
+// and the length (_rank_a__at, _rank_a__count, ...), which move to the
+// frame stack _frames around a recursive call (#2002). The last two runs
+// stop with SAssert before any word changes: g[7..9] is past the end of
+// g, and g[5..3] is reversed.
+//
+// run: [8, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [1, 3, 5, 7, 9, 11, 13, 15] -> [8, 0, 4, 0, 8, 64, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [1, 7, 9, 11, 13, 15, 17, 19] with fuel 8
+// run: [10, 0, 0, 2, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [1, 3, 5, 7, 9, 11, 13, 15] -> [10, 0, 3, 2, 6, 32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [1, 6, 8, 10, 12, 14, 16, 18] with fuel 8
+// run: [1, 0, 0, 4, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [1, 3, 5, 7, 9, 11, 13, 15] -> [1, 0, 0, 4, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [1, 3, 5, 7, 9, 11, 13, 15] with fuel 8
+// run: [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [1, 3, 5, 7, 9, 11, 13, 15] -> [0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [1, 3, 5, 7, 9, 11, 13, 15] with fuel 8
+// run: [3, 0, 0, 7, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [1, 3, 5, 7, 9, 11, 13, 15] -> stop SAssert with fuel 8
+// run: [3, 0, 0, 5, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [1, 3, 5, 7, 9, 11, 13, 15] -> stop SAssert with fuel 8
+
+key: u32;
+r: u32;
+z: u32;
+lo: u32;
+hi: u32;
+total: u32;
+g: [u32; 8];
+
+fn rank(a: &[u32], k: &u32, c: &mut u32) {
+  if len(a) != 0 {
+    local mid: u32 = len(a) >> 1 {
+      local v: u32 = 0 {
+        v ^= a[mid]
+        if v < k {
+          c += mid + 1
+          cant rank(&a[mid + 1..len(a)], k, c)
+        } else {
+          cant rank(&a[0..mid], k, c)
+        } fi v < k
+        v ^= a[mid]
+      } delocal v = 0
+    } delocal mid = len(a) >> 1
+  }
+}
+
+fn sum(a: &[u32], acc: &mut u32) {
+  for i in 0..len(a) {
+    local t: u32 = 0 {
+      t ^= a[i]
+      acc += t
+      t ^= a[i]
+    } delocal t = 0
+  }
+}
+
+fn add(a: &mut [u32], k: &u32) {
+  for i in 0..len(a) {
+    a[i] += k
+  }
+}
+
+fn tail<const N: u32>(a: &mut [u32; N], k: &u32) {
+  cant add(&mut a[1..N], k)
+}
+
+fn main() {
+  cant rank(&g[lo..hi], &key, &mut r)
+  z ^= r
+  recant rank(&g[lo..hi], &key, &mut r)
+  cant sum(&g[lo..hi], &mut total)
+  cant tail(&mut g, &z)
+}

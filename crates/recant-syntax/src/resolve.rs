@@ -367,6 +367,7 @@ impl Locals {
                     kind,
                     secret: Vec::new(),
                     indexed: None,
+                    range: None,
                     dims: Vec::new(),
                 },
                 PathTarget::Invalid(name) => Arg {
@@ -376,6 +377,7 @@ impl Locals {
                     kind: VarKind::Invalid,
                     secret: Vec::new(),
                     indexed: None,
+                    range: None,
                     dims: Vec::new(),
                 },
             };
@@ -407,11 +409,14 @@ impl Locals {
                 },
                 secret: Vec::new(),
                 indexed: None,
+                range: None,
                 dims: Vec::new(),
             };
         }
         let kind = if let Some(&ty) = self.scalar_params.get(&base.text) {
             VarKind::Param(ty)
+        } else if let Some(ty) = self.slice_elem(&base.text) {
+            VarKind::SliceParam(ty)
         } else if let Some(&(len, elem_ty)) = self.array_params.get(&base.text) {
             VarKind::ArrayParam(len, elem_ty)
         } else if let Some(ty) = self.struct_params.get(&base.text) {
@@ -466,6 +471,7 @@ impl Locals {
             kind,
             secret: Vec::new(),
             indexed: None,
+            range: None,
             dims: Vec::new(),
         }
     }

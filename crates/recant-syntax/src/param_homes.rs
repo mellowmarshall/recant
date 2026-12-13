@@ -7,11 +7,13 @@
 //! the home's old value waits in the argument word, which the callee does
 //! not reach (L2) or which moves to the frame stack ([`crate::frames`]).
 //! The swaps are their own mirror, so `uncall` and backward runs need no
-//! rule.
+//! rule. A slice parameter has two home words on every procedure, on a
+//! cycle or not ([`crate::slice_calls`]).
 
-use crate::arrays::{ArrayLayout, Param, ParamKind};
+use crate::arrays::{ArrayLayout, Param, ParamKind, SliceInfo};
 use crate::frames::Cycles;
 use crate::params::{Arg, RawProc, RawStmt, VarKind};
+use crate::slice_calls::{SliceCall, Temps};
 use crate::specialize::ExpandedProcs;
 use crate::structs::StructLayout;
 use recant_ast::ast::{Name, Stmt, StmtKind};
@@ -19,18 +21,21 @@ use recant_ast::diag::{Code, Diagnostic};
 use recant_ast::span::Span;
 use std::collections::{HashMap, HashSet};
 
-/// Why `param` cannot have a home: an array, or a record with an array field.
+/// Why `param` cannot have a home: a fixed-length array, or a record with
+/// an array field.
 pub(crate) fn unhomed(param: &Param, structs: &StructLayout) -> Option<String> {
     let name = &param.name.text;
     match &param.kind {
-        ParamKind::Scalar(_) => None,
+        ParamKind::Scalar(_) | ParamKind::Slice(_) => None,
         ParamKind::Array { .. } => Some(format!(
-            "its array parameter `{name}` would need a run-time slice"
+            "its array parameter `{name}` has a fixed length; declare it a slice `array {name}[]`"
         )),
         ParamKind::Struct { type_name, .. } => {
             let paths = structs.leaf_paths(type_name).len();
             (paths != structs.leaf_scalars(type_name).len()).then(|| {
-                format!("its record parameter `{name}` has an array field, which would need a run-time slice")
+                format!(
+                    "its record parameter `{name}` has an array field; pass the field as a slice"
+                )
             })
         }
     }
@@ -87,27 +92,33 @@ pub(crate) fn check_moved(
 }
 
 /// The home of one parameter: its root name, the record type of a record
-/// parameter, and each parameter word with its home word.
+/// parameter, and each parameter word with its home word; or the home
+/// words of a slice.
 struct Home {
     root: String,
     record: Option<String>,
     words: Vec<(String, String)>,
+    slice: Option<SliceInfo>,
+}
+
+fn sliced(p: &RawProc) -> bool {
+    (p.params.iter()).any(|q| matches!(q.kind, ParamKind::Slice(_)))
 }
 
 /// Give each homed procedure its home words (slots after the others; a
-/// record parameter's home is a record instance, as a declared record is)
-/// and route each call of one through them. Returns the homed procedures'
-/// names.
+/// record parameter's home is a record instance, as a declared record is),
+/// and each slice parameter its two, and route each call of one through
+/// them. Returns the homed procedures' names.
 pub(crate) fn rewrite(
     procs: &mut [RawProc],
     homed: &[bool],
     vars: &[Name],
     slots: &mut Vec<Name>,
-    layout: &ArrayLayout,
+    layout: &mut ArrayLayout,
     structs: &mut StructLayout,
     errors: &mut Vec<Diagnostic>,
 ) -> HashSet<String> {
-    if !homed.contains(&true) {
+    if !homed.contains(&true) && !procs.iter().any(sliced) {
         return HashSet::new();
     }
     let mut taken: HashSet<String> = (vars.iter().chain(slots.iter()))
@@ -122,23 +133,30 @@ pub(crate) fn rewrite(
         let mut at = Alloc {
             proc: &p.name,
             structs,
-            slots,
-            taken: &mut taken,
+            layout,
+            temps: Temps {
+                slots,
+                taken: &mut taken,
+            },
             errors,
         };
-        let mine: Vec<Home> = (p.params.iter())
-            .filter(|_| homed[i])
-            .map(|q| at.home(q))
+        let mine: Vec<Option<Home>> = (p.params.iter())
+            .map(|q| (homed[i] || matches!(q.kind, ParamKind::Slice(_))).then(|| at.home(q)))
             .collect();
         homes.push(mine);
     }
-    let routes = Routes {
+    let mut routes = Routes {
         by_name,
         homes,
+        params: procs.iter().map(|p| p.params.clone()).collect(),
         structs,
+        temps: Temps {
+            slots,
+            taken: &mut taken,
+        },
     };
     for (i, p) in procs.iter_mut().enumerate() {
-        let own: HashMap<String, String> = (routes.homes[i].iter())
+        let own: HashMap<String, String> = (routes.homes[i].iter().flatten())
             .flat_map(|h| h.words.iter().cloned())
             .collect();
         let body = std::mem::take(&mut p.body);
@@ -153,8 +171,8 @@ pub(crate) fn rewrite(
 struct Alloc<'a> {
     proc: &'a Name,
     structs: &'a mut StructLayout,
-    slots: &'a mut Vec<Name>,
-    taken: &'a mut HashSet<String>,
+    layout: &'a mut ArrayLayout,
+    temps: Temps<'a>,
     errors: &'a mut Vec<Diagnostic>,
 }
 
@@ -164,30 +182,44 @@ impl Alloc<'_> {
         let stem = format!("_{}_{}", self.proc.text, q.name.text.replace(".$", "__"));
         let mut root = stem.clone();
         let mut k = 0usize;
-        while self.taken.contains(&root) {
+        while self.temps.taken.contains(&root) {
             k += 1;
             root = format!("{stem}_{k}");
         }
-        self.taken.insert(root.clone());
-        let ParamKind::Struct { type_name, .. } = &q.kind else {
-            self.slots.push(Name {
-                text: root.clone(),
-                span,
-            });
-            return Home {
-                words: vec![(q.name.text.clone(), root.clone())],
-                root,
-                record: None,
-            };
+        self.temps.taken.insert(root.clone());
+        let mut home = Home {
+            words: Vec::new(),
+            root: root.clone(),
+            record: None,
+            slice: None,
+        };
+        let type_name = match &q.kind {
+            ParamKind::Struct { type_name, .. } => type_name,
+            ParamKind::Slice(_) => {
+                let base = self.temps.fresh(&format!("{root}__base"), span);
+                let len = self.temps.fresh(&format!("{root}__len"), span);
+                let info = SliceInfo { base, len };
+                self.layout.slices.insert(root, info.clone());
+                home.slice = Some(info);
+                return home;
+            }
+            _ => {
+                self.temps.slots.push(Name {
+                    text: root.clone(),
+                    span,
+                });
+                home.words.push((q.name.text.clone(), root));
+                return home;
+            }
         };
         let inst = crate::structs_instance::instantiate_struct(
             type_name,
             &root,
             span,
             self.structs,
-            self.slots,
+            self.temps.slots,
             &mut HashMap::new(),
-            self.taken,
+            self.temps.taken,
             &mut 0,
             self.errors,
         );
@@ -198,23 +230,23 @@ impl Alloc<'_> {
             })
             .collect();
         self.structs.instances.insert(root.clone(), inst);
-        Home {
-            root,
-            record: Some(type_name.clone()),
-            words,
-        }
+        home.record = Some(type_name.clone());
+        home.words = words;
+        home
     }
 }
 
 struct Routes<'a> {
     by_name: HashMap<String, usize>,
-    homes: Vec<Vec<Home>>,
+    homes: Vec<Vec<Option<Home>>>,
+    params: Vec<Vec<Param>>,
     structs: &'a StructLayout,
+    temps: Temps<'a>,
 }
 
 impl Routes<'_> {
     fn body(
-        &self,
+        &mut self,
         body: Vec<RawStmt>,
         own: &HashMap<String, String>,
         errors: &mut Vec<Diagnostic>,
@@ -229,9 +261,9 @@ impl Routes<'_> {
                     frame,
                     span,
                 } => match self.by_name.get(&proc.text) {
-                    Some(&j) if !self.homes[j].is_empty() => {
+                    Some(&j) if self.homes[j].iter().any(Option::is_some) => {
                         let call = Call { args, frame, span };
-                        out.extend(self.call(uncall, proc, call, &self.homes[j], own, errors));
+                        out.extend(self.call(uncall, proc, call, j, own, errors));
                     }
                     _ => out.push(RawStmt::Call {
                         uncall,
@@ -282,14 +314,15 @@ impl Routes<'_> {
     }
 
     /// `a <=> h` for each argument word and its home, the call with the
-    /// homes as its arguments, and the same swaps in reverse order. An
-    /// argument word that is the caller's own home is where it is now.
+    /// homes as its arguments, and the same swaps in reverse order, inside
+    /// the slice sequence of [`SliceCall`]. An argument word that is the
+    /// caller's own home is where it is now.
     fn call(
-        &self,
+        &mut self,
         uncall: bool,
         proc: Name,
         call: Call,
-        homes: &[Home],
+        j: usize,
         own: &HashMap<String, String>,
         errors: &mut Vec<Diagnostic>,
     ) -> Vec<RawStmt> {
@@ -298,8 +331,29 @@ impl Routes<'_> {
             mut frame,
             span,
         } = call;
+        let homes = &self.homes[j];
+        let mut slices = SliceCall::default();
+        for ((arg, q), home) in args.iter().zip(&self.params[j]).zip(homes) {
+            if let Some(Home {
+                root,
+                slice: Some(info),
+                ..
+            }) = home
+            {
+                slices.arg(arg, q, (root, info), &mut self.temps);
+            }
+        }
+        let (pre, post) = slices.around(span);
+        frame.extend(slices.frame);
         let mut pairs = Vec::new();
         for (arg, home) in args.iter_mut().zip(homes) {
+            let Some(home) = home else {
+                continue;
+            };
+            if home.slice.is_some() {
+                arg.name.text = home.root.clone();
+                continue;
+            }
             let words = arg_words(arg, home.record.as_deref(), self.structs);
             let Some(words) = words.filter(|w| w.len() == home.words.len()) else {
                 errors.push(Diagnostic::new(
@@ -331,7 +385,8 @@ impl Routes<'_> {
                 span,
             })
         };
-        let mut out: Vec<RawStmt> = swaps.iter().map(swap).collect();
+        let mut out = pre;
+        out.extend(swaps.iter().map(swap));
         out.push(RawStmt::Call {
             uncall,
             proc,
@@ -340,6 +395,7 @@ impl Routes<'_> {
             span,
         });
         out.extend(swaps.iter().rev().map(swap));
+        out.extend(post);
         out
     }
 }

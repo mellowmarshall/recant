@@ -141,6 +141,7 @@ pub(crate) fn read_gated(
         low64: mode == Mode::Low,
         two64: mode.two64(),
         wide128: mode.wide128(),
+        phi64: mode == Mode::WideTwo || (mode == Mode::Two && !slices.is_empty()),
         target,
         sigs: crate::scall::signatures(ir, start),
         word_shift_counts: std::collections::BTreeSet::new(),
@@ -441,6 +442,7 @@ pub(crate) struct Reader {
     pub(crate) two64: bool,
     /// Whether `i128` values are read as four words (`crate::wide128`).
     pub(crate) wide128: bool,
+    pub(crate) phi64: bool,
     pub(crate) word_shift_counts: std::collections::BTreeSet<String>,
     /// The module's target (`crate::target`, #511).
     pub(crate) target: crate::target::Target,

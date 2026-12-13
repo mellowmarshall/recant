@@ -182,7 +182,9 @@ pub(crate) fn intrinsic(c: &mut Cur) -> bool {
         };
         (n, flag)
     };
-    let range_arg = name.starts_with("llvm.smin.") || name.starts_with("llvm.smax.");
+    let range_arg = ["llvm.smin.", "llvm.smax.", "llvm.umin."]
+        .iter()
+        .any(|p| name.starts_with(p));
     let mut ok = k.is_none_or(|k| k == w) && w > 1 && c.p('(');
     for j in 0..n {
         ok = ok

@@ -80,17 +80,27 @@ pub fn filter(taps: &[i16], x: &[i16]) -> Vec<i16> {
     if let Some(y) = crate::xcv::fir_filter(taps, x) {
         return y;
     }
-    (0..x.len())
-        .map(|n| {
-            let acc: i64 = taps
-                .iter()
-                .enumerate()
-                .take(n + 1)
-                .map(|(k, &h)| i64::from(h) * i64::from(x[n - k]))
-                .sum();
-            round_sat_q15(acc)
-        })
-        .collect()
+    let mut y = vec![0; x.len()];
+    filter_into(taps, x, &mut y);
+    y
+}
+
+#[doc = "The block form without allocation: `y[n]` for each `n` below the lengths of both `x` and `y`, from rest."]
+#[doc = "Other words of `y` keep their values."]
+pub fn filter_into(taps: &[i16], x: &[i16], y: &mut [i16]) {
+    let len = x.len().min(y.len());
+    let mut n = 0;
+    while n < len {
+        let terms = taps.len().min(n + 1);
+        let mut acc: i64 = 0;
+        let mut k = 0;
+        while k < terms {
+            acc += i64::from(taps[k]) * i64::from(x[n - k]);
+            k += 1;
+        }
+        y[n] = round_sat_q15(acc);
+        n += 1;
+    }
 }
 
 /// The f64 version of the block form: y[n] = Σ h[k]·x[n − k], from rest.

@@ -147,6 +147,9 @@ mod deflate_dist;
 mod divisions;
 mod erase;
 mod fft_twiddle;
+mod fir_filter;
+#[path = "../support/fir_filter_ir.rs"]
+mod fir_filter_ir;
 mod fir_reset;
 #[path = "../support/fir_reset_ir.rs"]
 mod fir_reset_ir;

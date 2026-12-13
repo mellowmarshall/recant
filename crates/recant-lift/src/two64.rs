@@ -207,7 +207,7 @@ impl Reader {
         b: &mut Open,
     ) -> Result<bool, Error> {
         let (op, rest) = rhs.split_once(' ').unwrap_or((rhs, ""));
-        if op == "phi" && self.wide128 {
+        if op == "phi" && self.phi64 {
             return self.two_phi(line, name, rest, b);
         }
         let refuse = |op: &str| {

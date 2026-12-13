@@ -39,7 +39,7 @@ const DEFAULT_LIFTS: [(&str, usize); 12] = [
     ("adler32", 2),
     ("q16", 9),
     ("quant", 2),
-    ("fir", 1),
+    ("fir", 2),
     ("iir", 1),
     ("chacha20", 4),
     ("deflate", 3),

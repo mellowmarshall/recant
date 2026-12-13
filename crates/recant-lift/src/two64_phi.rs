@@ -1,11 +1,13 @@
 //! A two-word `i64` `phi` (#1017, `crate::two64`), in the reading beside
-//! four-word `i128` values (`crate::wide128_two`): `%v = phi i64 [ a, %P ],
+//! four-word `i128` values (`crate::wide128_two`) and in the two-word
+//! reading with slice capacities (#507): `%v = phi i64 [ a, %P ],
 //! ...` is the two 32-bit phis `%v.lo = phi i32 [ a.lo, %P ], ...` and
 //! `%v.hi = phi i32 [ a.hi, %P ], ...`, in that order, each value's words
 //! from the same predecessor (`a.lo` and `a.hi` of a constant its low and
 //! high 32 bits). The real program is `poly1305::mac`, whose accumulator
 //! words of `%h` meet at its loop's header and after its loop
-//! (`crate::local_region`). recant-smt reads the same phis apart
+//! (`crate::local_region`), and `fir::filter_into`, whose accumulator
+//! meets at its inner loop's header. recant-smt reads the same phis apart
 //! (`llvm_two64_phi`) and states each as its pair of word phis.
 
 use crate::error::Error;

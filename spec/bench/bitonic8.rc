@@ -1,0 +1,75 @@
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] in [3] -> [0, 0, 0, 0, 0, 0, 0, 0, 3, 3, 3668340011, 4143008948, 0] out [4143008948] with fuel 12 with budget 12 with horizon
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] in [0] -> [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] out [0] with fuel 12 with budget 12 with horizon
+
+struct Lanes { l0, l1, l2, l3, l4, l5, l6, l7 }
+
+struct Lanes v
+n i seed acc hist
+
+procedure cswap(a, b, h)
+  h rotl= 1;
+  h ^= a >$ b;
+  if h & 1 then
+    a <=> b
+  else
+    skip
+  fi h & 1
+
+procedure bitonic8(struct Lanes s, h)
+  call cswap(s.l0, s.l1, h);
+  call cswap(s.l3, s.l2, h);
+  call cswap(s.l4, s.l5, h);
+  call cswap(s.l7, s.l6, h);
+  call cswap(s.l0, s.l2, h);
+  call cswap(s.l1, s.l3, h);
+  call cswap(s.l6, s.l4, h);
+  call cswap(s.l7, s.l5, h);
+  call cswap(s.l0, s.l1, h);
+  call cswap(s.l2, s.l3, h);
+  call cswap(s.l5, s.l4, h);
+  call cswap(s.l7, s.l6, h);
+  call cswap(s.l0, s.l4, h);
+  call cswap(s.l1, s.l5, h);
+  call cswap(s.l2, s.l6, h);
+  call cswap(s.l3, s.l7, h);
+  call cswap(s.l0, s.l2, h);
+  call cswap(s.l1, s.l3, h);
+  call cswap(s.l4, s.l6, h);
+  call cswap(s.l5, s.l7, h);
+  call cswap(s.l0, s.l1, h);
+  call cswap(s.l2, s.l3, h);
+  call cswap(s.l4, s.l5, h);
+  call cswap(s.l6, s.l7, h)
+
+procedure fill
+  v.l0 ^= (seed ^ 0 * 0x85EBCA6B) * 0xC2B2AE35;
+  v.l1 ^= (seed ^ 1 * 0x85EBCA6B) * 0xC2B2AE35;
+  v.l2 ^= (seed ^ 2 * 0x85EBCA6B) * 0xC2B2AE35;
+  v.l3 ^= (seed ^ 3 * 0x85EBCA6B) * 0xC2B2AE35;
+  v.l4 ^= (seed ^ 4 * 0x85EBCA6B) * 0xC2B2AE35;
+  v.l5 ^= (seed ^ 5 * 0x85EBCA6B) * 0xC2B2AE35;
+  v.l6 ^= (seed ^ 6 * 0x85EBCA6B) * 0xC2B2AE35;
+  v.l7 ^= (seed ^ 7 * 0x85EBCA6B) * 0xC2B2AE35
+
+procedure main
+  in_exch n;
+  from i == 0 do
+    skip
+  loop
+    seed += 0x9E3779B9;
+    call fill;
+    call bitonic8(v, hist);
+    acc ^= v.l0;
+    acc += v.l1 * 3;
+    acc ^= v.l2;
+    acc += v.l3 * 5;
+    acc ^= v.l4;
+    acc += v.l5 * 7;
+    acc ^= v.l6;
+    acc += v.l7 * 9;
+    acc rotl= 5;
+    uncall bitonic8(v, hist);
+    uncall fill;
+    i += 1
+  until i == n;
+  out_commit acc

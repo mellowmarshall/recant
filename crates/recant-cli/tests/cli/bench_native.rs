@@ -146,7 +146,7 @@ fn the_bench_corpus_passes_its_vectors_on_mir_and_native() {
     for engine in ["mir", "native"] {
         let r = run(&["test", &dir, "--engine", engine]);
         assert_eq!(r.code, Exit::Ok, "{engine}: {r:?}");
-        assert!(r.out.contains("4 files (0 failed)"), "{engine}: {r:?}");
+        assert!(r.out.contains("5 files (0 failed)"), "{engine}: {r:?}");
     }
 }
 
@@ -159,6 +159,7 @@ fn tier2_native_bench_corpus_stays_near_c() {
         ("siphash.rc", "siphash.c", "8000000"),
         ("chacha20_burn.rc", "chacha20.c", "300000"),
         ("chacha20_uncall.rc", "chacha20.c", "300000"),
+        ("bitonic8.rc", "bitonic8.c", "1000000"),
     ] {
         let (rc, c) = (bench(rc), bench(c));
         let r = run(&[
@@ -171,7 +172,7 @@ fn tier2_native_bench_corpus_stays_near_c() {
             "--input",
             n,
             "--iterations",
-            "5",
+            "15",
             "--warmup",
             "1",
             "--json",

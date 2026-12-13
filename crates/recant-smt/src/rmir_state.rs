@@ -192,7 +192,12 @@ impl Side {
                         lit(32, 0),
                         machine::live(),
                     ),
-                    FlagOp::InExch | FlagOp::OutCommit | FlagOp::UnInExch | FlagOp::UnOutCommit => {
+                    FlagOp::InExch
+                    | FlagOp::InEnd
+                    | FlagOp::OutCommit
+                    | FlagOp::UnInExch
+                    | FlagOp::UnInEnd
+                    | FlagOp::UnOutCommit => {
                         return Err(EncodeError::Unencoded {
                             proc: proc.to_string(),
                             what: recant_mir::print::instr_word(i),

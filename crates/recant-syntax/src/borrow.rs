@@ -51,7 +51,8 @@ pub(crate) fn writes(stmt: &RawStmt) -> [Option<&Name>; 2] {
             | StmtKind::Park { x, .. }
             | StmtKind::Wake { x, .. }
             | StmtKind::Burn(x)
-            | StmtKind::InExch(x) => [Some(x), None],
+            | StmtKind::InExch(x)
+            | StmtKind::InEnd(x) => [Some(x), None],
             StmtKind::Swap(x, y) => [Some(x), Some(y)],
             _ => [None, None],
         },

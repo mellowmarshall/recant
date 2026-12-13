@@ -94,6 +94,8 @@ pub enum StmtKind {
     Burn(Name),
     #[doc = "Read one input word into a zero variable."]
     InExch(Name),
+    #[doc = "XOR 1 into a variable when no input word is left, else 0."]
+    InEnd(Name),
     #[doc = "Append a variable's word to the output log."]
     OutCommit(Name),
     /// `if c then t else f fi d`: `SIf{c, t, f, d}`
@@ -342,6 +344,7 @@ fn unspan_body(body: &mut [Stmt]) {
             | StmtKind::Wake { x, .. }
             | StmtKind::Burn(x)
             | StmtKind::InExch(x)
+            | StmtKind::InEnd(x)
             | StmtKind::OutCommit(x) => x.unspan(),
             StmtKind::If { c, t, f, d } => {
                 unspan_expr(c);

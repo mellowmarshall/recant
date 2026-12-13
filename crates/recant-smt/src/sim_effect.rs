@@ -307,7 +307,12 @@ pub(crate) fn effect_owned(
             };
             if matches!(
                 op,
-                FlagOp::InExch | FlagOp::OutCommit | FlagOp::UnInExch | FlagOp::UnOutCommit
+                FlagOp::InExch
+                    | FlagOp::InEnd
+                    | FlagOp::OutCommit
+                    | FlagOp::UnInExch
+                    | FlagOp::UnInEnd
+                    | FlagOp::UnOutCommit
             ) {
                 return (None, Some(m));
             }

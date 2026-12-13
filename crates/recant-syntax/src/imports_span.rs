@@ -154,6 +154,7 @@ fn reanchor_core(st: &mut Stmt, span: Span) {
         | StmtKind::Wake { x, .. }
         | StmtKind::Burn(x)
         | StmtKind::InExch(x)
+        | StmtKind::InEnd(x)
         | StmtKind::OutCommit(x) => x.span = span,
         StmtKind::Call(p) | StmtKind::Uncall(p) => p.span = span,
         StmtKind::If { c, t, f, d } => {

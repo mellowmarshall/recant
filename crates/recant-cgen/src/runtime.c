@@ -96,6 +96,11 @@ static inline RC_UNUSED uint32_t rc_in_word(void)
     return rc_in[rc_in_pos++];
 }
 
+static inline RC_UNUSED uint32_t rc_in_end(void)
+{
+    return rc_in_pos == rc_in_len ? 1u : 0u;
+}
+
 static inline RC_UNUSED void rc_out_word(uint32_t w)
 {
     if (rc_bytes) {

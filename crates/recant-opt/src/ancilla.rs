@@ -235,8 +235,10 @@ impl<'b> ZeroTrack<'b> {
                     }
                     FlagOp::Unburn
                     | FlagOp::InExch
+                    | FlagOp::InEnd
                     | FlagOp::OutCommit
                     | FlagOp::UnInExch
+                    | FlagOp::UnInEnd
                     | FlagOp::UnOutCommit => {
                         self.parked[s] = false;
                         self.known_zero[s] = false;

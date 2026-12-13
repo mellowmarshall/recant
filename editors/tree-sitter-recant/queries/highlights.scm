@@ -173,6 +173,7 @@
   "wakez"
   "burn"
   "in_exch"
+  "in_end"
   "out_commit"
   "assert"
   "requires"

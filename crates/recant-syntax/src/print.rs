@@ -164,6 +164,11 @@ fn stmt(s: &Stmt, depth: usize, o: &mut String) {
             o,
             &format!("{} {}", crate::grammar::INPUT_EXCHANGE, x.text),
         ),
+        StmtKind::InEnd(x) => line(
+            depth,
+            o,
+            &format!("{} {}", crate::grammar::INPUT_END, x.text),
+        ),
         StmtKind::OutCommit(x) => line(
             depth,
             o,

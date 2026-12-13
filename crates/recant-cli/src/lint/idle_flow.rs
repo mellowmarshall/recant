@@ -109,7 +109,7 @@ impl<'a> BlockFlow<'a> {
                     FlagOp::Burn | FlagOp::Park { z: true } | FlagOp::Wake { z: true } => {
                         word.value = Some(0);
                     }
-                    FlagOp::InExch | FlagOp::UnInExch => {
+                    FlagOp::InExch | FlagOp::UnInExch | FlagOp::InEnd | FlagOp::UnInEnd => {
                         word.value = None;
                     }
                     _ => {}

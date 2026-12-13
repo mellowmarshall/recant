@@ -77,3 +77,53 @@ fn io_horizons_check_zero_before_consuming_input_and_reject_parked_targets() {
         assert_eq!(streams.output, [word]);
     }
 }
+
+#[test]
+fn in_end_sets_the_bit_at_the_end_of_input_takes_no_word_and_stops_in_reverse() {
+    let parsed = recant_syntax::parse(
+        "x\ny\nprocedure probe\n in_end x\nprocedure main\n call probe;\n in_exch y;\n in_end x\n",
+    )
+    .unwrap();
+    let module = lower::lower(&parsed).unwrap();
+    let checked = wf::check(&module).unwrap();
+    for (word, input, end) in [
+        (0, vec![5], [1, 5]),
+        (1, vec![5], [0, 5]),
+        (0, vec![], [0, 0]),
+    ] {
+        let mut streams = Streams {
+            input: input.clone().into(),
+            ..Streams::default()
+        };
+        let start = State::flat(2, &[word, 0]).unwrap();
+        let got = run_bounded_io(&checked, Dir::Forward, 100, start, &mut streams, |_| {});
+        if input.is_empty() {
+            assert_eq!(got, Err(Stop::In));
+            assert_eq!(streams.input, input);
+            continue;
+        }
+        assert_eq!(got.unwrap().words(), end);
+        assert!(streams.input.is_empty() && streams.output.is_empty());
+        let mut streams = Streams {
+            input: [9].into(),
+            ..Streams::default()
+        };
+        let back = State::flat(2, &end).unwrap();
+        assert_eq!(
+            run_bounded_io(&checked, Dir::Backward, 100, back, &mut streams, |_| {}),
+            Err(Stop::Horizon)
+        );
+        assert_eq!(streams.input, [9]);
+    }
+    let inverted = invert::module(&module);
+    let text = print::print(&inverted);
+    assert!(text.contains("un_in_end"), "{text}");
+    assert_eq!(recant_mir::parse::parse(&text).unwrap(), inverted);
+    assert!(module.has_io() && inverted.has_io());
+
+    let source = "x\nprocedure main\n park x;\n in_end x;\n wake x\n";
+    let (module, map) = lower::lower_mapped(&recant_syntax::parse(source).unwrap()).unwrap();
+    let diagnostics = park::diagnostics(&wf::check(&module).unwrap(), &map);
+    assert_eq!(diagnostics[0].code, recant_ast::diag::Code::ParkedAccess);
+    assert!(diagnostics[0].message.contains("in_end"));
+}

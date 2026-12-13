@@ -32,8 +32,10 @@ fn flag_counts(m: &Module) -> (usize, usize, usize, usize, usize) {
                 FlagOp::Burn => burn_n += 1,
                 FlagOp::Unburn
                 | FlagOp::InExch
+                | FlagOp::InEnd
                 | FlagOp::OutCommit
                 | FlagOp::UnInExch
+                | FlagOp::UnInEnd
                 | FlagOp::UnOutCommit => {}
             }
         }

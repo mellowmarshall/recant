@@ -127,13 +127,17 @@ pub fn flag(op: FlagOp, x: Cell, streams: &mut Streams) -> Result<Cell, Stop> {
             zok(true)?;
             Ok(Cell::live(streams.input.pop_front().ok_or(Stop::In)?))
         }
+        FlagOp::InEnd => {
+            gate(x.park.is_none(), Stop::Parked)?;
+            Ok(Cell::live(x.w ^ u32::from(streams.input.is_empty())))
+        }
         FlagOp::OutCommit => {
             gate(x.park.is_none(), Stop::Parked)?;
             streams.output.push(x.w);
             Ok(x)
         }
         FlagOp::Unburn => Err(Stop::Horizon),
-        FlagOp::UnInExch | FlagOp::UnOutCommit => {
+        FlagOp::UnInExch | FlagOp::UnInEnd | FlagOp::UnOutCommit => {
             gate(x.park.is_none(), Stop::Parked)?;
             Err(Stop::Horizon)
         }

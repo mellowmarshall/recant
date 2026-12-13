@@ -142,8 +142,10 @@ pub(super) fn parks(defs: &Defs, limits: Limits) -> Result<Reply, String> {
 pub(super) fn ios(defs: &Defs, limits: Limits) -> Result<Reply, String> {
     flag_sites(defs, limits, "ios", "no I/O sites", |op| match op {
         FlagOp::InExch => Some("in_exch"),
+        FlagOp::InEnd => Some("in_end"),
         FlagOp::OutCommit => Some("out_commit"),
         FlagOp::UnInExch => Some("un_in_exch"),
+        FlagOp::UnInEnd => Some("un_in_end"),
         FlagOp::UnOutCommit => Some("un_out_commit"),
         _ => None,
     })
@@ -383,19 +385,23 @@ pub(super) fn horizons(defs: &Defs, limits: Limits, rest: &str) -> Result<Reply,
             FlagOp::Burn => Some("burn"),
             FlagOp::Unburn => Some("unburn"),
             FlagOp::InExch => Some("in_exch"),
+            FlagOp::InEnd => Some("in_end"),
             FlagOp::OutCommit => Some("out_commit"),
             FlagOp::UnInExch => Some("un_in_exch"),
+            FlagOp::UnInEnd => Some("un_in_end"),
             FlagOp::UnOutCommit => Some("un_out_commit"),
             _ => None,
         },
     )
 }
 
-#[doc = "`:ins [PROC]`: every lowered R-MIR input instruction (`in_exch`, `un_in_exch`) of the session, by procedure in the order of `:procs` and then in block and instruction order, or only those of `PROC`; nothing is changed."]
+#[doc = "`:ins [PROC]`: every lowered R-MIR input instruction (`in_exch`, `in_end`, `un_in_exch`, `un_in_end`) of the session, by procedure in the order of `:procs` and then in block and instruction order, or only those of `PROC`; nothing is changed."]
 pub(super) fn ins(defs: &Defs, limits: Limits, rest: &str) -> Result<Reply, String> {
     flag_audit(defs, limits, "ins", "ins in", rest, |op| match op {
         FlagOp::InExch => Some("in_exch"),
+        FlagOp::InEnd => Some("in_end"),
         FlagOp::UnInExch => Some("un_in_exch"),
+        FlagOp::UnInEnd => Some("un_in_end"),
         _ => None,
     })
 }

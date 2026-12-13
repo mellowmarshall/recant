@@ -208,4 +208,7 @@ procedure init_keywords
   kwl[93] ^= 3;
   kw0[93] ^= 0x693634;
   kwl[94] ^= 1;
-  kw0[94] ^= 0x6d
+  kw0[94] ^= 0x6d;
+  kwl[95] ^= 6;
+  kw0[95] ^= 0x696e5f65;
+  kw1[95] ^= 0x6e64

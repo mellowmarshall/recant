@@ -379,7 +379,12 @@ fn flag_cases(
                 Dir::Backward,
             ));
         }
-        FlagOp::InExch | FlagOp::OutCommit | FlagOp::UnInExch | FlagOp::UnOutCommit => {
+        FlagOp::InExch
+        | FlagOp::InEnd
+        | FlagOp::OutCommit
+        | FlagOp::UnInExch
+        | FlagOp::UnInEnd
+        | FlagOp::UnOutCommit => {
             return Err("the memory lemma does not model I/O horizons".into());
         }
     }

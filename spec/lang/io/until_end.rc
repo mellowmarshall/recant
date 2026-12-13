@@ -1,0 +1,21 @@
+// Read input words into the data memory until `in_end` finds no word
+// left. `in_end done` sets done ^= 1 at the end of the input and takes no
+// word. Each word goes to the output and to m[n]; a fifth word goes past
+// the 4 words of memory and stops with SMem.
+//
+// run: [0, 0, 0] m [0, 0, 0, 0] -> [0, 0, 1] m [0, 0, 0, 0] with horizon
+// run: [0, 0, 0] m [0, 0, 0, 0] in [7] -> [1, 0, 1] m [7, 0, 0, 0] out [7] with budget 8 with horizon
+// run: [0, 0, 0] m [0, 0, 0, 0] in [7, 13, 22] -> [3, 0, 1] m [7, 13, 22, 0] out [7, 13, 22] with budget 8 with horizon
+// run: [0, 0, 0] m [0, 0, 0, 0] in [1, 2, 3, 4, 5] -> stop SMem out [1, 2, 3, 4, 5] with budget 8
+
+n w done
+
+procedure main
+  from n == 0 do
+    in_end done
+  loop
+    in_exch w;
+    out_commit w;
+    w <=> m[n];
+    n += 1
+  until done == 1

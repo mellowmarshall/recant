@@ -48,7 +48,8 @@ fn writes(body: &[Stmt], v: &str) -> bool {
         StmtKind::Park { x, .. }
         | StmtKind::Wake { x, .. }
         | StmtKind::Burn(x)
-        | StmtKind::InExch(x) => x.text == v,
+        | StmtKind::InExch(x)
+        | StmtKind::InEnd(x) => x.text == v,
         StmtKind::Swap(a, b) => a.text == v || b.text == v,
         StmtKind::If { t, f, .. } => writes(t, v) || writes(f, v),
         StmtKind::Loop { b, r, .. } => writes(b, v) || writes(r, v),

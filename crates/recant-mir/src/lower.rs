@@ -421,6 +421,7 @@ impl<'s, 'a> Builder<'s, 'a> {
             StmtKind::Wake { z, x } => self.flag(FlagOp::Wake { z: *z }, x, here),
             StmtKind::Burn(x) => self.flag(FlagOp::Burn, x, here),
             StmtKind::InExch(x) => self.flag(FlagOp::InExch, x, here),
+            StmtKind::InEnd(x) => self.flag(FlagOp::InEnd, x, here),
             StmtKind::OutCommit(x) => self.flag(FlagOp::OutCommit, x, here),
             StmtKind::Call(p) => self.call(Dir::Forward, p, of(s.span, Form::Call)),
             StmtKind::Uncall(p) => self.call(Dir::Backward, p, of(s.span, Form::Call)),

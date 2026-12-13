@@ -174,10 +174,14 @@ pub enum FlagOp {
     Unburn,
     #[doc = "Replace a zero word with the next input word."]
     InExch,
+    #[doc = "XOR 1 into the word when no input word is left, else 0."]
+    InEnd,
     #[doc = "Append the word to the output log."]
     OutCommit,
     #[doc = "The inverse of in_exch, which stops at the horizon."]
     UnInExch,
+    #[doc = "The inverse of in_end, which stops at the horizon."]
+    UnInEnd,
     #[doc = "The inverse of out_commit, which stops at the horizon."]
     UnOutCommit,
 }
@@ -187,7 +191,12 @@ impl FlagOp {
     pub fn is_io(self) -> bool {
         matches!(
             self,
-            Self::InExch | Self::OutCommit | Self::UnInExch | Self::UnOutCommit
+            Self::InExch
+                | Self::InEnd
+                | Self::OutCommit
+                | Self::UnInExch
+                | Self::UnInEnd
+                | Self::UnOutCommit
         )
     }
 }

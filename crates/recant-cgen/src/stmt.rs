@@ -173,8 +173,9 @@ impl<'v> Body<'v> {
                         self.line(&format!("RC_REQUIRE({x} == 0u, RC_SNULL);"));
                         self.line(&format!("{x} = rc_in_word();"));
                     }
+                    FlagOp::InEnd => self.line(&format!("{x} ^= rc_in_end();")),
                     FlagOp::OutCommit => self.line(&format!("rc_out_word({x});")),
-                    FlagOp::Unburn | FlagOp::UnInExch | FlagOp::UnOutCommit => {
+                    FlagOp::Unburn | FlagOp::UnInExch | FlagOp::UnInEnd | FlagOp::UnOutCommit => {
                         self.line("rc_stop(RC_SHORIZON);");
                     }
                 }

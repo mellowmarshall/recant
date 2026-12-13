@@ -145,6 +145,7 @@ impl Scope<'_> {
             | StmtKind::Wake { x, .. }
             | StmtKind::Burn(x)
             | StmtKind::InExch(x)
+            | StmtKind::InEnd(x)
             | StmtKind::OutCommit(x) => self.var(x, out),
             StmtKind::Swap(x, y) => {
                 self.var(x, out);

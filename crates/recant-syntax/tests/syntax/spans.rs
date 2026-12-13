@@ -55,6 +55,7 @@ impl<'a> Nodes<'a> {
                 | StmtKind::Wake { x, .. }
                 | StmtKind::Burn(x)
                 | StmtKind::InExch(x)
+                | StmtKind::InEnd(x)
                 | StmtKind::OutCommit(x) => self.names.push(x),
                 StmtKind::Call(p) | StmtKind::Uncall(p) => self.names.push(p),
                 StmtKind::If {

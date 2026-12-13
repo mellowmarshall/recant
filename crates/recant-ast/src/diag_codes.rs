@@ -257,7 +257,7 @@ pub(crate) const TABLE: &[CodeInfo] = &[
         Kind::WellFormed,
         28,
         "with-uncompute",
-        "a `with` whose setup cannot be uncomputed automatically: the setup burns, parks or wakes (directly or through a call), or the body writes a variable, `let` temporary, struct field, array or data memory that the setup reads or writes (Bennett disjointness)",
+        "a `with` whose setup cannot be uncomputed automatically: the setup burns, parks, wakes or crosses an I/O horizon (`in_exch`, `in_end`, `out_commit`), directly or through a call, or the body writes a variable, `let` temporary, struct field, array or data memory that the setup reads or writes (Bennett disjointness)",
         "L6",
     ),
     row(

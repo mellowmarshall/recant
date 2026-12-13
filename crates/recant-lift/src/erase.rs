@@ -199,7 +199,8 @@ fn writes(body: &[Stmt]) -> Vec<String> {
             StmtKind::Park { x, .. }
             | StmtKind::Wake { x, .. }
             | StmtKind::Burn(x)
-            | StmtKind::InExch(x) => out.push(x.text.clone()),
+            | StmtKind::InExch(x)
+            | StmtKind::InEnd(x) => out.push(x.text.clone()),
             StmtKind::Swap(a, b) => out.extend([a.text.clone(), b.text.clone()]),
             StmtKind::If { t, f, .. } => out.extend(writes(t).into_iter().chain(writes(f))),
             StmtKind::Loop { b, r, .. } => out.extend(writes(b).into_iter().chain(writes(r))),

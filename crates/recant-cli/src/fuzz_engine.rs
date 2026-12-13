@@ -41,7 +41,7 @@ fn module_has_horizon(module: &Module) -> bool {
                 matches!(
                     instr,
                     Instr::Flag {
-                        op: FlagOp::Burn | FlagOp::InExch | FlagOp::OutCommit,
+                        op: FlagOp::Burn | FlagOp::InExch | FlagOp::InEnd | FlagOp::OutCommit,
                         ..
                     }
                 )
@@ -155,7 +155,7 @@ impl Runner<'_, '_> {
                     pending_horizon = matches!(
                         s.ran,
                         Ran::Instr(Oriented::Flag {
-                            op: FlagOp::Burn | FlagOp::InExch | FlagOp::OutCommit,
+                            op: FlagOp::Burn | FlagOp::InExch | FlagOp::InEnd | FlagOp::OutCommit,
                             ..
                         })
                     );

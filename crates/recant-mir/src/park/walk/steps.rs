@@ -218,8 +218,10 @@ impl Walk<'_> {
             FlagOp::Burn
             | FlagOp::Unburn
             | FlagOp::InExch
+            | FlagOp::InEnd
             | FlagOp::OutCommit
             | FlagOp::UnInExch
+            | FlagOp::UnInEnd
             | FlagOp::UnOutCommit => {
                 let name = format!("`{}`", crate::print::flag_op(op));
                 self.live(f, k, &name, site);

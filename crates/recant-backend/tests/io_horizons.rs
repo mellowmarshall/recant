@@ -106,3 +106,26 @@ fn backward_parked_io_horizon_stops_with_parked_on_mir_and_pisat() {
         assert_eq!(compiled.core_stop(why, &at), Some(Stop::Parked), "{op}");
     }
 }
+
+#[test]
+fn in_end_and_its_inverse_are_refused_with_a_diagnostic() {
+    let program = recant_syntax::parse("x\nprocedure main\n in_end x\n").unwrap();
+    let module = recant_mir::lower::lower(&program).unwrap();
+    for (module, what) in [
+        (recant_mir::invert::module(&module), "un_in_end"),
+        (module, "in_end"),
+    ] {
+        let checked = recant_mir::wf::check(&module).unwrap();
+        let Err(error) = compile(&checked) else {
+            panic!("PISA-T compiled `{what}`");
+        };
+        assert!(
+            matches!(&error, recant_backend::Error::Unsupported { what: w, .. } if *w == what),
+            "{error:?}"
+        );
+        assert_eq!(
+            error.to_string(),
+            format!("main: the backend has no rule for `{what}`")
+        );
+    }
+}

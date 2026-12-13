@@ -71,7 +71,12 @@ fn names<'a>(b: &'a [Stmt], words: &mut HashSet<&'a str>, calls: &mut Vec<&'a st
                 words.insert(&x.text);
                 words.insert(&y.text);
             }
-            K::Park { x, .. } | K::Wake { x, .. } | K::Burn(x) | K::InExch(x) | K::OutCommit(x) => {
+            K::Park { x, .. }
+            | K::Wake { x, .. }
+            | K::Burn(x)
+            | K::InExch(x)
+            | K::InEnd(x)
+            | K::OutCommit(x) => {
                 words.insert(&x.text);
             }
             K::If { c, t, f, d } => {

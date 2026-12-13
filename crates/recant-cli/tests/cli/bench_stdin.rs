@@ -844,7 +844,7 @@ fn bench_help_man_and_completions_list_stdin() {
     assert_eq!((man.code, man.err.as_str()), (Exit::Ok, ""), "{man:?}");
     let text = man.out.replace("\\-", "-");
     for want in [
-        ".B bench\nVerify and time a program on R-MIR or PISA-T, optionally against the optimizer\nPassing - instead of a file benchmarks one source from standard input;\nafter -- it is a file named -.\n.BI --stdin-filepath \" PATH\"\nnames that source in diagnostics, refusals, reports and JSON and resolves\nits imports and its project from the directory of PATH.\n",
+        ".B bench\nVerify and time a program on R-MIR, PISA-T or natively, optionally against the optimizer or C\nPassing - instead of a file benchmarks one source from standard input;\nafter -- it is a file named -.\n.BI --stdin-filepath \" PATH\"\nnames that source in diagnostics, refusals, reports and JSON and resolves\nits imports and its project from the directory of PATH.\n",
         "or in bench, where it resolves imports and the project",
     ] {
         assert!(text.contains(want), "{want}: {text}");

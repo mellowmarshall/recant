@@ -30,6 +30,14 @@ fn field<'a>(json: &'a str, key: &str) -> &'a str {
     &rest[..end]
 }
 
+fn ratio_min(json: &str) -> f64 {
+    let (_, rest) = json
+        .split_once("\"ratio\":{\"min\":")
+        .unwrap_or_else(|| panic!("no ratio in {json}"));
+    let end = rest.find(',').expect("the end of the ratio");
+    rest[..end].parse().expect("a ratio")
+}
+
 #[test]
 fn native_bench_times_a_program_against_its_c_reference() {
     let (rc, c) = (bench("crc32.rc"), bench("crc32.c"));
@@ -51,7 +59,7 @@ fn native_bench_times_a_program_against_its_c_reference() {
     );
     assert_eq!(field(&r.out, "iterations"), "2");
     assert!(r.out.contains("\"output\":[2298615326]"), "{r:?}");
-    let min: f64 = field(&r.out, "min").parse().expect("a ratio");
+    let min: f64 = ratio_min(&r.out);
     assert!(min > 0.0, "{r:?}");
     let human = run(&[&args[..], &["--iterations", "1", "--warmup", "0"]].concat());
     assert_eq!(human.code, Exit::Ok, "{human:?}");
@@ -96,6 +104,34 @@ fn native_bench_refuses_a_different_output_and_the_count_only_flags() {
             "{flag:?}: {r:?}"
         );
     }
+    let missing = run(&[
+        "bench",
+        &sip,
+        "--engine",
+        "native",
+        "--against",
+        "/nonexistent/ref.c",
+    ]);
+    assert_eq!(missing.code, Exit::Io, "{missing:?}");
+    let bad = crate::support::Temp::with("bad_ref.c", "int main(void) { return }\n");
+    let path = bad.path().to_str().expect("path");
+    let broken = run(&["bench", &sip, "--engine", "native", "--against", path]);
+    assert_eq!(broken.code, Exit::Compile, "{broken:?}");
+    let zero = run(&[
+        "bench",
+        &bench("chacha20_uncall.rc"),
+        "--engine",
+        "native",
+        "--against",
+        &bench("chacha20.c"),
+        "--input",
+        "0",
+        "--iterations",
+        "1",
+        "--warmup",
+        "0",
+    ]);
+    assert_eq!(zero.code, Exit::Ok, "{zero:?}");
     let r = run(&["bench", &sip, "--against", &crc]);
     assert_eq!(r.code, Exit::Usage, "{r:?}");
     assert!(
@@ -141,7 +177,7 @@ fn tier2_native_bench_corpus_stays_near_c() {
             "--json",
         ]);
         assert_eq!(r.code, Exit::Ok, "{rc}: {r:?}");
-        let min: f64 = field(&r.out, "min").parse().expect("a ratio");
+        let min = ratio_min(&r.out);
         assert!(
             min <= BOUND,
             "{rc}: native/C {min} is over {BOUND}: {}",

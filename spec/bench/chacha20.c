@@ -13,7 +13,7 @@ static void block(const uint32_t in[16], uint32_t out[16]) {
     for (i = 0; i < 16; i++) out[i] = x[i] + in[i];
 }
 int main(int argc, char **argv) {
-    uint32_t n = (uint32_t)strtoul(argv[1], 0, 10), acc[16] = {0}, st[16] = {0x61707865, 0x3320646e, 0x79622d32, 0x6b206574}, out[16];
+    uint32_t n = argc > 1 ? (uint32_t)strtoul(argv[1], 0, 10) : 0, acc[16] = {0}, st[16] = {0x61707865, 0x3320646e, 0x79622d32, 0x6b206574}, out[16];
     uint32_t i; int k;
     for (i = 0; i < n; i++) { st[12] = i; block(st, out); for (k = 0; k < 16; k++) acc[k] ^= out[k]; }
     for (k = 0; k < 16; k++) printf("%s%lu", k ? ", " : "out [", (unsigned long)acc[k]);

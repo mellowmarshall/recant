@@ -10,6 +10,7 @@ use std::process::{Command, Output};
 #[doc = "A built native program and the C it was built from."]
 pub(crate) struct Native {
     bin: PathBuf,
+    dir: PathBuf,
     c: String,
 }
 
@@ -49,7 +50,8 @@ fn signal(_o: &Output) -> Option<i32> {
 pub(crate) fn build(m: &Module) -> Result<Native, String> {
     let c = recant_cgen::emit(m, 0).map_err(|e| e.to_string())?;
     let bin = native_cache::binary(&c, false)?;
-    Ok(Native { bin, c })
+    let dir = native_cache::dir()?;
+    Ok(Native { bin, dir, c })
 }
 
 #[doc = "`recant run --engine native`: the run line, exit, end store and output of `m` from `store` and `input`."]
@@ -83,10 +85,9 @@ impl Native {
         store: &[u32],
         input: &[u32],
     ) -> Result<Ran, String> {
-        let dir = native_cache::dir()?;
         let files = (
-            list_file(&dir, "store", store)?,
-            list_file(&dir, "input", input)?,
+            list_file(&self.dir, "store", store)?,
+            list_file(&self.dir, "input", input)?,
         );
         let mut out = self.launch(backward, &files.0.0, &files.1.0);
         if out.is_err() {

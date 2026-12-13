@@ -186,6 +186,11 @@ pub fn usage() -> String {
              grows. Latency is never gated. - reads the one source from stdin, after -- it is
              a file named -; --stdin-filepath PATH names stdin in diagnostics, refusals,
              reports and JSON and resolves its imports and project from PATH's directory.
+             --engine native times the native build instead (wall clock, process start
+             included); --against REF.c also builds and times a C99 reference, run with the
+             input words as decimal arguments, alternating with the native runs, whose one
+             `out [w, ...]` line must equal the program's output; --json schema is
+             recant.bench.native.v1. A missing REF.c exits 7 and a REF.c cc refuses exits 6.
   repl       edition 2027 scratchpad: evaluate constant expressions, add definitions (kept
              only when the session still checks), :set typed paths in the live store,
              :state, :run and :back statements on R-MIR, :mir, :cost, :load, :save,
@@ -277,7 +282,7 @@ pub fn usage() -> String {
   --json     run: structured final store or stop, on mir or emu; trace events when --trace is set
   --backward run the inverse program (from a final store back to the start)
   --engine   mir: the R-MIR interpreter (default); emu: the compiled program on recant-emu
-             (run: both compares the two engines); native (run, test): the program's C99
+             (run: both compares the two engines); native (run, test, bench): the program's C99
              (build --emit c) built once with the host cc into a cache in the temp directory
   --fuel N   R-MIR only (run --engine mir, profile, analyze, diff): core.bend fuel (default {DEFAULT_FUEL})
   --budget N R-MIR only (run --engine mir, profile, analyze, diff): core.bend iteration budget (default {DEFAULT_BUDGET})

@@ -14,54 +14,67 @@ struct Timed {
     output: Vec<u32>,
 }
 
-fn timed(a: &Args, mut once: impl FnMut() -> Result<Vec<u32>, String>) -> Result<Timed, String> {
-    let mut samples = Vec::new();
-    let mut output = Vec::new();
-    for i in 0..a.warmup + a.iterations {
-        let t = Instant::now();
-        let out = once()?;
-        let ns = u64::try_from(t.elapsed().as_nanos()).unwrap_or(u64::MAX);
-        if i >= a.warmup {
-            samples.push(ns);
-        }
-        output = out;
+struct Reference<'a> {
+    path: &'a str,
+    bin: std::path::PathBuf,
+    argv: Vec<String>,
+}
+
+impl Reference<'_> {
+    fn words(&self, stdout: &[u8]) -> Result<Vec<u32>, String> {
+        let path = self.path;
+        let text = String::from_utf8_lossy(stdout);
+        let line = text.lines().next().unwrap_or("");
+        let list = line
+            .strip_prefix("out [")
+            .and_then(|l| l.strip_suffix(']'))
+            .filter(|_| text.trim_end().lines().count() == 1)
+            .ok_or_else(|| {
+                format!("{path}: the reference printed `{line}`, not one `out [w, ...]` line")
+            })?;
+        list.split(", ")
+            .filter(|w| !w.is_empty())
+            .map(|w| {
+                w.parse()
+                    .map_err(|e| format!("{path}: the reference word `{w}`: {e}"))
+            })
+            .collect()
     }
-    Ok(Timed {
-        stats: stats(samples, 0),
-        output,
-    })
-}
 
-fn reference_words(stdout: &[u8]) -> Result<Vec<u32>, String> {
-    let text = String::from_utf8_lossy(stdout);
-    let line = text.trim_end();
-    let list = line
-        .strip_prefix("out [")
-        .and_then(|l| l.strip_suffix(']'))
-        .ok_or_else(|| format!("the reference printed `{line}`, not `out [w, ...]`"))?;
-    list.split(", ")
-        .filter(|w| !w.is_empty())
-        .map(|w| {
-            w.parse()
-                .map_err(|e| format!("the reference word `{w}`: {e}"))
-        })
-        .collect()
-}
-
-fn reference(a: &Args, path: &str) -> Result<Timed, String> {
-    let c = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-    let bin = crate::native_cache::binary(&c, false)?;
-    let argv: Vec<String> = a.input.iter().map(u32::to_string).collect();
-    timed(a, || {
-        let o = Command::new(&bin)
-            .args(&argv)
+    fn run(&self) -> Result<Vec<u32>, String> {
+        let o = Command::new(&self.bin)
+            .args(&self.argv)
             .output()
-            .map_err(|e| format!("{path}: {e}"))?;
+            .map_err(|e| format!("{}: {e}", self.path))?;
         if !o.status.success() {
-            return Err(format!("{path}: the reference exited with {}", o.status));
+            return Err(format!(
+                "{}: the reference exited with {}",
+                self.path, o.status
+            ));
         }
-        reference_words(&o.stdout)
-    })
+        self.words(&o.stdout)
+    }
+}
+
+fn reference<'a>(a: &Args, path: &'a str) -> Result<Reference<'a>, Exit> {
+    let c = std::fs::read_to_string(path).map_err(|e| fail(Exit::Io, format!("{path}: {e}")))?;
+    let bin = crate::native_cache::binary(&c, false)
+        .map_err(|e| fail(Exit::Compile, format!("{path}: {e}")))?;
+    let argv = a.input.iter().map(u32::to_string).collect();
+    Ok(Reference { path, bin, argv })
+}
+
+fn sample(
+    samples: &mut Vec<u64>,
+    keep: bool,
+    run: impl FnOnce() -> Result<Vec<u32>, String>,
+) -> Result<Vec<u32>, String> {
+    let t = Instant::now();
+    let out = run()?;
+    if keep {
+        samples.push(u64::try_from(t.elapsed().as_nanos()).unwrap_or(u64::MAX));
+    }
+    Ok(out)
 }
 
 fn ms(ns: u64) -> String {
@@ -126,27 +139,41 @@ fn human(a: &Args, name: &str, native: &Timed, reference: Option<&Timed>) -> Str
 pub(super) fn command(a: &Args, name: &str, m: &Module, start: &[u32]) -> Result<Exit, Exit> {
     stages::checked(m, |_| Ok(()))?;
     let mut program = crate::native_run::build(m).map_err(|e| fail(Exit::Compile, e))?;
-    let native = timed(a, || {
-        let (line, exit, _, out) = program.run(false, start, &a.input)?;
+    let reference = a.against.as_deref().map(|p| reference(a, p)).transpose()?;
+    let diag = |e: String| fail(Exit::Diagnostics, format!("{name}: {e}"));
+    let native = |p: &mut crate::native_run::Native| -> Result<Vec<u32>, String> {
+        let (line, exit, _, out) = p.run(false, start, &a.input)?;
         match exit {
             Exit::Ok => Ok(out),
             _ => Err(format!("the native run stopped: {line}")),
         }
-    })
-    .map_err(|e| fail(Exit::Diagnostics, format!("{name}: {e}")))?;
-    let reference = match &a.against {
-        Some(p) => Some(reference(a, p).map_err(|e| fail(Exit::Diagnostics, e))?),
-        None => None,
     };
-    if let Some(r) = &reference
-        && r.output != native.output
-    {
-        let why = format!(
-            "{name}: the native output {:?} differs from the reference output {:?}",
-            native.output, r.output
-        );
-        return Err(fail(Exit::Diagnostics, why));
+    let want = native(&mut program).map_err(diag)?;
+    if let Some(r) = &reference {
+        let got = r.run().map_err(diag)?;
+        if got != want {
+            return Err(diag(format!(
+                "the native output {want:?} differs from the reference output {got:?}"
+            )));
+        }
     }
+    let (mut ns, mut cs) = (Vec::new(), Vec::new());
+    for i in 0..a.warmup + a.iterations {
+        let keep = i >= a.warmup;
+        let out = sample(&mut ns, keep, || native(&mut program)).map_err(diag)?;
+        let reference_out = match &reference {
+            Some(r) => Some(sample(&mut cs, keep, || r.run()).map_err(diag)?),
+            None => None,
+        };
+        if out != want || reference_out.is_some_and(|o| o != want) {
+            return Err(diag("a timed run gave a different output".into()));
+        }
+    }
+    let timed = |samples: Vec<u64>| Timed {
+        stats: stats(samples, 0),
+        output: want.clone(),
+    };
+    let (native, reference) = (timed(ns), reference.map(|_| timed(cs)));
     let text = match a.format {
         Format::Json => json(a, name, &native, reference.as_ref()),
         _ => human(a, name, &native, reference.as_ref()),

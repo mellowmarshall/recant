@@ -1,4 +1,5 @@
 // run: [0, 0, 0, 0, 0] in [3] -> [3, 3, 1063713196, 0, 0] out [1063713196] with fuel 12 with budget 12 with horizon
+// run: [0, 0, 0, 0, 0] in [0] -> [0, 0, 0, 0, 0] out [0] with fuel 12 with budget 12 with horizon
 
 const POLY_LO = 0x6DB88320
 const TOP_BIT = 0x80000000

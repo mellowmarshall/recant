@@ -262,7 +262,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "bench",
-        summary: "Verify and time a program on R-MIR or PISA-T, optionally against the optimizer",
+        summary: "Verify and time a program on R-MIR, PISA-T or natively, optionally against the optimizer or C",
         choices: &[],
         flags: crate::bench::args::FLAGS,
     },

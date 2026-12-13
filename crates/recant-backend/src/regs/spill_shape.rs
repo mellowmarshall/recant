@@ -13,7 +13,7 @@ use recant_mir::ir::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-type TargetMeta = (Vec<u32>, Vec<(Target, u64)>);
+type TargetMeta = (Vec<u64>, Vec<(Target, u64)>);
 
 impl SpillModel {
     /// Incrementally update this model when `proc` may have changed its CFG
@@ -37,7 +37,7 @@ impl SpillModel {
             }
             let (code, _) = resolved[ti].as_ref().ok_or(())?;
             any_changed = true;
-            let depths = weight_graph::block_depths(code);
+            let depths = weight_graph::block_loops(code);
             let edges = weight_graph::call_edges(code, &depths);
             if edges != tm.edges {
                 edges_changed = true;

@@ -1,13 +1,22 @@
 use super::Fact;
 use recant_mir::ir::{BinOp, Expr, Value};
 
+/// The word of `e` when it reads no value (a literal, or a closed term such
+/// as `256 >> 1`, #2048).
+fn closed(e: &Expr) -> Option<u32> {
+    recant_mir::eval::eval(e, &|_| None)
+}
+
+/// The address `v + delta`: `Val(v)` with closed terms ([`closed`]) added
+/// or subtracted.
 pub(super) fn offset(e: &Expr) -> Option<(Value, u32)> {
     match e {
         Expr::Val(v) => Some((*v, 0)),
         Expr::Bin(op, a, b) => {
-            let (inner, delta) = match (op, a.as_ref(), b.as_ref()) {
-                (BinOp::Add, Expr::Lit(n), e) | (BinOp::Add, e, Expr::Lit(n)) => (e, *n),
-                (BinOp::Sub, e, Expr::Lit(n)) => (e, n.wrapping_neg()),
+            let (inner, delta) = match (op, closed(a), closed(b)) {
+                (BinOp::Add, Some(n), None) => (b.as_ref(), n),
+                (BinOp::Add, None, Some(n)) => (a.as_ref(), n),
+                (BinOp::Sub, None, Some(n)) => (a.as_ref(), n.wrapping_neg()),
                 _ => return None,
             };
             let (v, bias) = offset(inner)?;

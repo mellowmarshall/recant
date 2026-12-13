@@ -49,7 +49,7 @@ pub(crate) struct TargetModel {
     pub(crate) target: Target,
     pub(crate) blocks: Vec<Arc<BlockData>>,
     pub(super) src_blocks: Vec<Arc<Block>>,
-    pub(super) depths: Vec<u32>,
+    pub(super) depths: Vec<u64>,
     pub(super) edges: Vec<(Target, u64)>,
     pub(crate) pw: u64,
 }

@@ -1,29 +1,47 @@
-//! Loop nesting depth and inter-procedural call-site weight propagation for
+//! Loop weights and inter-procedural call-site weight propagation for
 //! spilled register allocation ([`super::weight`]).
 
 use crate::{Target, callees};
 use recant_mir::ids::IdMap;
-use recant_mir::ir::{Block, Dir, Expr, Instr, Label, Link, Module, Proc, Region};
+use recant_mir::ir::{BinOp, Block, Dir, Expr, Instr, Label, Link, Module, Proc, Region};
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
-/// Exponential weight per loop nesting level.
+/// The weight of a loop whose trips are not counted ([`trips`]).
 const LOOP_BASE: u64 = 16;
-/// Maximum loop depth exponent (`16^12 = 2^48`, leaving headroom in `u64`).
-const MAX_DEPTH: u32 = 12;
 /// Maximum per-procedure / per-block weight multiplier.
 pub(super) const MAX_WEIGHT: u64 = 1u64 << 48;
 
-pub(super) fn depth_weight(depth: u32) -> u64 {
-    LOOP_BASE.saturating_pow(depth.min(MAX_DEPTH))
-}
-
-pub(super) fn effective_weight(pw: u64, depth: u32) -> u64 {
+pub(super) fn effective_weight(pw: u64, loops: u64) -> u64 {
     if pw == 0 {
         0
     } else {
-        pw.saturating_mul(depth_weight(depth)).min(MAX_WEIGHT)
+        pw.saturating_mul(loops).min(MAX_WEIGHT)
+    }
+}
+
+/// The literal `n` of a counter test `v == n` (or `n == v`).
+fn counted(cond: &Expr) -> Option<u32> {
+    match cond {
+        Expr::Bin(BinOp::Eq, a, b) => match (a.as_ref(), b.as_ref()) {
+            (Expr::Val(_), Expr::Lit(n)) | (Expr::Lit(n), Expr::Val(_)) => Some(*n),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The weight of a loop with the entry assertion `entry` and the exit
+/// condition `exit` (#2048): a counted loop, `from v == a` to `until v ==
+/// b` (the `.rc` lowering of `for`, either way), runs `|a - b| + 1`
+/// trips, and one with no entry literal but an exit `v == n`, `n > 0`,
+/// `n + 1`; another loop weighs [`LOOP_BASE`].
+fn trips(entry: Option<&Expr>, exit: &Expr) -> u64 {
+    match (entry.and_then(counted), counted(exit)) {
+        (Some(a), Some(b)) if a != b => u64::from(a.abs_diff(b)) + 1,
+        (None, Some(n)) if n > 0 => u64::from(n) + 1,
+        _ => LOOP_BASE,
     }
 }
 
@@ -34,10 +52,10 @@ pub(crate) fn single_trip(cond: &Expr) -> bool {
     matches!(cond, Expr::Lit(v) if *v != 0)
 }
 
-/// Loop nesting depth of every block in `p`, walked from its `begin` block:
-/// the loops around it (each named by its back label), less the loops whose
-/// exit is [`single_trip`].
-pub(super) fn block_depths(p: &Proc) -> Vec<u32> {
+/// The loop weight of every block in `p`, walked from its `begin` block:
+/// the product of the [`trips`] of the loops around it (each named by its
+/// back label), less the loops whose exit is [`single_trip`].
+pub(super) fn block_loops(p: &Proc) -> Vec<u64> {
     let n = p.blocks.len();
     if n == 0 {
         return Vec::new();
@@ -53,13 +71,14 @@ pub(super) fn block_depths(p: &Proc) -> Vec<u32> {
         .iter()
         .position(|b| matches!(b.head, Link::Ends(_)))
         .unwrap_or(0);
-    let top_asserts_once = |back: Label| {
-        heads.get(&back).is_some_and(|&t| {
-            matches!(&p.blocks[t].head, Link::Fork(g) if g.labels[1] == back && single_trip(&g.cond))
+    let entry = |back: Label| {
+        heads.get(&back).and_then(|&t| match &p.blocks[t].head {
+            Link::Fork(g) if g.labels[1] == back => Some(&g.cond),
+            _ => None,
         })
     };
     let mut loops: Vec<Option<Vec<Label>>> = vec![None; n];
-    let mut once: HashSet<Label> = HashSet::new();
+    let mut weight: HashMap<Label, u64> = HashMap::new();
     let mut work: Vec<(usize, Option<Label>, Vec<Label>)> = vec![(begin, None, Vec::new())];
     while let Some((b, via, mut inner)) = work.pop() {
         if loops[b].is_some() {
@@ -86,10 +105,10 @@ pub(super) fn block_depths(p: &Proc) -> Vec<u32> {
                     push(f.labels[1], inner.clone());
                 }
                 Region::Loop => {
-                    if let Some(&back) = inner.last()
-                        && (single_trip(&f.cond) || top_asserts_once(back))
-                    {
-                        once.insert(back);
+                    if let Some(&back) = inner.last() {
+                        let top = entry(back);
+                        let once = single_trip(&f.cond) || top.is_some_and(single_trip);
+                        weight.insert(back, if once { 1 } else { trips(top, &f.cond) });
                     }
                     let mut outer = inner.clone();
                     outer.pop();
@@ -104,14 +123,17 @@ pub(super) fn block_depths(p: &Proc) -> Vec<u32> {
         .into_iter()
         .map(|around| {
             let around = around.unwrap_or_default();
-            around.iter().filter(|l| !once.contains(l)).count() as u32
+            around.iter().fold(1u64, |w, l| {
+                let f = weight.get(l).copied().unwrap_or(LOOP_BASE);
+                w.saturating_mul(f).min(MAX_WEIGHT)
+            })
         })
         .collect()
 }
 
 /// Reachable targets from `Target::Main`, each with its code and block loop
 /// depths.
-pub(super) fn reachable<'a>(m: &'a Module) -> Vec<(Target, Cow<'a, Proc>, Vec<u32>)> {
+pub(super) fn reachable<'a>(m: &'a Module) -> Vec<(Target, Cow<'a, Proc>, Vec<u64>)> {
     let mut found = vec![Target::Main];
     let mut out = Vec::new();
     let mut k = 0;
@@ -125,7 +147,7 @@ pub(super) fn reachable<'a>(m: &'a Module) -> Vec<(Target, Cow<'a, Proc>, Vec<u3
                 found.push(c);
             }
         }
-        let depths = block_depths(&code);
+        let depths = block_loops(&code);
         out.push((t, code, depths));
     }
     out
@@ -139,10 +161,10 @@ fn target_sort_key(t: Target) -> (u8, usize, u8) {
     }
 }
 
-pub(super) fn call_edges(code: &Proc, depths: &[u32]) -> Vec<(Target, u64)> {
+pub(super) fn call_edges(code: &Proc, depths: &[u64]) -> Vec<(Target, u64)> {
     let mut by_callee: HashMap<Target, u64> = HashMap::new();
     for (b, blk) in code.blocks.iter().enumerate() {
-        let bw = depth_weight(depths[b]);
+        let bw = depths[b];
         for instr in &blk.body {
             if let Instr::Call { dir, proc, .. } = instr {
                 let entry = by_callee.entry(Target::Proc(*proc, *dir)).or_insert(0);
@@ -211,7 +233,7 @@ pub(super) fn proc_weights_from_edges(
 }
 
 /// Propagate inter-procedural call-site weights from `Target::Main` (index 0).
-pub(super) fn proc_weights(procs: &[(Target, Cow<'_, Proc>, Vec<u32>)]) -> Vec<u64> {
+pub(super) fn proc_weights(procs: &[(Target, Cow<'_, Proc>, Vec<u64>)]) -> Vec<u64> {
     let targets: Vec<Target> = procs.iter().map(|(t, _, _)| *t).collect();
     let edges: Vec<Vec<(Target, u64)>> = procs
         .iter()
@@ -220,7 +242,7 @@ pub(super) fn proc_weights(procs: &[(Target, Cow<'_, Proc>, Vec<u32>)]) -> Vec<u
     proc_weights_from_edges(&targets, &edges)
 }
 
-pub(super) type RawTargetModel = (Target, Vec<Arc<Block>>, Vec<u32>, Vec<(Target, u64)>, u64);
+pub(super) type RawTargetModel = (Target, Vec<Arc<Block>>, Vec<u64>, Vec<(Target, u64)>, u64);
 
 /// Reachable targets of `m` with their blocks, loop depths, outgoing weighted
 /// call edges, and inter-procedural call weight.

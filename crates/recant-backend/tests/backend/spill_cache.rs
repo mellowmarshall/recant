@@ -71,11 +71,11 @@ fn count_r29_xori(insts: &[Instr]) -> usize {
 fn straight_line_reuse_eliminates_redundant_exch_and_xori_r29() {
     let vars: Vec<String> = (0..29).map(|i| format!("v{i}")).collect();
     // Make v0..v20 hot in a loop so v21..v24 are spilled to the frame. 29
-    // variables: since `until v0 == 2` lowers as `XORI` with no temporary
+    // variables: since `until v0 == 20` lowers as `XORI` with no temporary
     // (#770), 28 fit the registers-only layout.
     let hot: Vec<String> = (1..21).map(|i| format!("v{i} += 1")).collect();
     let src = format!(
-        "{}\nprocedure main\n  from v0 == 0 do v0 += 1; {} loop skip until v0 == 2;\n  v0 -= 2;\n  v21 += 1;\n  v22 ^= v21;\n  v23 += v22;\n  v21 += 3;\n  v22 ^= v23;\n  v23 += v21;\n  v21 ^= 7;\n  v22 += v21;\n  v23 ^= v22\n",
+        "{}\nprocedure main\n  from v0 == 0 do v0 += 1; {} loop skip until v0 == 20;\n  v0 -= 20;\n  v21 += 1;\n  v22 ^= v21;\n  v23 += v22;\n  v21 += 3;\n  v22 ^= v23;\n  v23 += v21;\n  v21 ^= 7;\n  v22 += v21;\n  v23 ^= v22\n",
         vars.join(" "),
         hot.join("; "),
     );
@@ -122,7 +122,7 @@ fn flush_at_call_and_block_boundaries() {
     let vars: Vec<String> = (0..29).map(|i| format!("v{i}")).collect();
     let hot: Vec<String> = (1..21).map(|i| format!("v{i} += 1")).collect();
     let src = format!(
-        "{}\nprocedure helper\n  v21 += 5;\n  v22 ^= v21\nprocedure main\n  from v0 == 0 do v0 += 1; {} loop skip until v0 == 2;\n  v0 -= 2;\n  v21 += 1;\n  v22 += v21;\n  call helper;\n  v21 ^= 9;\n  v22 += v21;\n  if v21 == 0 then\n    v22 += 3;\n    v23 ^= v22;\n    v22 += v23\n  else\n    v23 += 11\n  fi v21 == 0;\n  v21 += 2;\n  v23 ^= v21\n",
+        "{}\nprocedure helper\n  v21 += 5;\n  v22 ^= v21\nprocedure main\n  from v0 == 0 do v0 += 1; {} loop skip until v0 == 20;\n  v0 -= 20;\n  v21 += 1;\n  v22 += v21;\n  call helper;\n  v21 ^= 9;\n  v22 += v21;\n  if v21 == 0 then\n    v22 += 3;\n    v23 ^= v22;\n    v22 += v23\n  else\n    v23 += 11\n  fi v21 == 0;\n  v21 += 2;\n  v23 ^= v21\n",
         vars.join(" "),
         hot.join("; "),
     );

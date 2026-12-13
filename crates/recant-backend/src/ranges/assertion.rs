@@ -1,7 +1,8 @@
 //! **Asserted accesses** (#921, [`asserted`]): with no partial mask in
 //! the contract ([`super`]), an access of `main` at `m[i]` or `m[b + i]` leaves out
 //! its bounds guard where an assertion keeps `i < n` with `b + n <= msize`
-//! (in 64 bits, so `b + i` cannot wrap). A `.rc` array access is
+//! (in 64 bits, so `b + i` cannot wrap). `b` is the sum of the closed
+//! terms added to `i` (`256 >> 1` as 128, #2048). A `.rc` array access is
 //! `if 1 skip skip fi (i < n)`, the access, then the same assertion again
 //! (recant-syntax `arrays::lower_access`). [`asserted`] is a must
 //! dataflow by variable position, run both ways: a block's head that

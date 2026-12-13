@@ -1,4 +1,4 @@
-//! Loop-depth-weighted variable access scoring for spilled register
+//! Loop-weighted variable access scoring for spilled register
 //! allocation (#624).
 //!
 //! When a module has more than [`super::MAX_RESIDENT`] variables and must
@@ -17,8 +17,8 @@
 //!   a return to its top, so it adds no depth: its blocks weigh what the
 //!   code around it weighs (as `recant_mir::cost::graph` reads a literal
 //!   fork as one-way).
-//! - A block at loop depth `d` contributes weight
-//!   `LOOP_BASE^min(d, MAX_DEPTH)` (saturating arithmetic, clamped to
+//! - A block contributes the product of the trip weights of the loops
+//!   around it (`weight_graph`, #2048; saturating, clamped to
 //!   `MAX_WEIGHT`).
 //! - Reachable call targets (`Target::Main` and reachable `call`/`uncall`
 //!   callees) propagate call-site weights inter-procedurally from `main`;
@@ -34,7 +34,7 @@
 
 use super::MAX_BASE;
 use super::pressure::{self, Piece};
-use super::weight_graph::{MAX_WEIGHT, depth_weight, proc_weights, reachable};
+use super::weight_graph::{MAX_WEIGHT, proc_weights, reachable};
 use crate::flow::mem::expr_range;
 use recant_mir::ids::IdMap;
 use recant_mir::ir::{Block, Expr, FlagOp, Instr, Link, Module, Value};
@@ -280,7 +280,7 @@ pub(super) fn walk(m: &Module, visit: &mut dyn FnMut(Visit<'_>)) {
             continue;
         }
         for (b, blk) in code.blocks.iter().enumerate() {
-            let w = pw.saturating_mul(depth_weight(depths[b])).min(MAX_WEIGHT);
+            let w = pw.saturating_mul(depths[b]).min(MAX_WEIGHT);
             walk_block_with(blk, w, &mut touched, &mut val_to_var, visit);
         }
     }
@@ -358,7 +358,7 @@ fn score_module(m: &Module) -> (Vec<u64>, Vec<bool>) {
     (scores, parked)
 }
 
-/// Loop-depth-weighted access score for every variable `0..m.vars.len()`.
+/// Loop-weighted access score for every variable `0..m.vars.len()`.
 pub fn weights(m: &Module) -> Vec<u64> {
     score_module(m).0
 }

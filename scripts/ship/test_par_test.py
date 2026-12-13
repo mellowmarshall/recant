@@ -204,7 +204,7 @@ class ParTestFailFastTests(unittest.TestCase):
             runner_sh.write_text(
                 "#!/usr/bin/env bash\n"
                 "sleep 60 &\n"
-                f"echo $! > {pid_file}\n"
+                f"echo $! > {pid_file}.tmp && mv {pid_file}.tmp {pid_file}\n"
                 "wait\n",
                 encoding="utf-8",
             )
@@ -262,7 +262,7 @@ class ParTestFailFastTests(unittest.TestCase):
             slow_certs.write_text(
                 "#!/usr/bin/env bash\n"
                 "sleep 60 &\n"
-                f"echo $! > {pid_file}\n"
+                f"echo $! > {pid_file}.tmp && mv {pid_file}.tmp {pid_file}\n"
                 "wait\n",
                 encoding="utf-8",
             )

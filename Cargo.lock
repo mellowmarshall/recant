@@ -36,12 +36,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "recant-cgen"
+version = "0.1.0"
+dependencies = [
+ "recant-mir",
+]
+
+[[package]]
 name = "recant-cli"
 version = "0.1.0"
 dependencies = [
  "recant-ast",
  "recant-backend",
  "recant-baseline",
+ "recant-cgen",
  "recant-core-model",
  "recant-emu",
  "recant-energy",

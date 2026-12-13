@@ -24,6 +24,8 @@ pub struct BuildArgs {
     pub file: String,
     /// The output file; `None` is stdout.
     pub out: Option<String>,
+    #[doc = "Write native C99 (`--emit c`) instead of PISA-T assembly."]
+    pub emit_c: bool,
     /// Rewrite the linear regions first.
     pub opt: bool,
     /// The data memory's size; `None` takes the declared arrays' size.
@@ -89,9 +91,11 @@ pub(crate) fn parse<'a>(
     if val("-o") == Some("") {
         return Err("-o needs a file path".into());
     }
+    let emit_c = crate::cgen_cmd::emit_flag(val("--emit"), get)?;
     Ok(BuildArgs {
         file: files.pop().unwrap_or_default(),
         out: val("-o").map(String::from),
+        emit_c,
         opt: get("--opt").is_some(),
         msize: val("--msize")
             .map(|v| word(v).map_err(|e| format!("--msize: {e}")))
@@ -253,6 +257,10 @@ pub fn command(a: &BuildArgs) -> Result<Exit, Exit> {
     let name = a.path();
     let input = read_input(a)?;
     let prepared = prepare(&input)?;
+    if a.emit_c {
+        let (raw, need) = gate_budgets(input, prepared, a.budgets.as_deref())?;
+        return crate::cgen_cmd::write(a, raw, need);
+    }
     let (compiled, msize) = compile_prepared(a, input, prepared)?;
     let stats = Stats::of(&compiled);
     let refused = a.zero_burn && stats.burns() > 0;

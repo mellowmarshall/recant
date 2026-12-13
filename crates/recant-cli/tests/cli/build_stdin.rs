@@ -488,7 +488,7 @@ fn build_help_man_and_completions_list_stdin() {
     let help = recant_in(tree.path(), &["--help"]);
     assert_eq!(help.code, Exit::Ok, "{help:?}");
     for want in [
-        "  recant build FILE.rc [-o OUT.s] [--opt] [--msize N] [--budgets FILE] [--stats] [--json]\n                   [--zero-burn] [--stdin-filepath PATH] (input: FILE.rc|-)\n",
+        "  recant build FILE.rc [-o OUT] [--emit asm|c] [--opt] [--msize N] [--budgets FILE]\n                   [--stats] [--json] [--zero-burn] [--stdin-filepath PATH] (input: FILE.rc|-)\n",
         "output (exit 1); - reads the one source from stdin, after -- it is a file\n             named -; --stdin-filepath PATH names stdin in diagnostics, --stats and --json\n             and resolves its imports and project from PATH's directory\n",
     ] {
         assert!(help.out.contains(want), "{want}: {}", help.out);
@@ -497,7 +497,7 @@ fn build_help_man_and_completions_list_stdin() {
     assert_eq!((man.code, man.err.as_str()), (Exit::Ok, ""), "{man:?}");
     let text = man.out.replace("\\-", "-");
     for want in [
-        ".B build\nCompile a Recant program to PISA-T assembly\nPassing - instead of a file builds one source from standard input;\nafter -- it is a file named -.\n.BI --stdin-filepath \" PATH\"\nnames that source in diagnostics, statistics and JSON and resolves\nits imports and its project from the directory of PATH.\n",
+        ".B build\nCompile a Recant program to PISA-T assembly or native C99\nPassing - instead of a file builds one source from standard input;\nafter -- it is a file named -.\n.BI --stdin-filepath \" PATH\"\nnames that source in diagnostics, statistics and JSON and resolves\nits imports and its project from the directory of PATH.\n",
         "or in mir, where it resolves imports, or in build, where it resolves imports and the project",
     ] {
         assert!(text.contains(want), "{want}: {text}");
@@ -505,7 +505,7 @@ fn build_help_man_and_completions_list_stdin() {
     for (shell, want) in [
         (
             "bash",
-            "\"-o --opt --msize --budgets --stats --json --zero-burn --stdin-filepath\"",
+            "\"-o --emit --opt --msize --budgets --stats --json --zero-burn --stdin-filepath\"",
         ),
         (
             "fish",

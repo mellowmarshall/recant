@@ -1,0 +1,5 @@
+procedure main
+  call init_symbols;
+  call read_source;
+  call lex;
+  call dump

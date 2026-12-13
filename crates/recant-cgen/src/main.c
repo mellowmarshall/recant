@@ -1,9 +1,10 @@
 static int rc_usage(const char *argv0)
 {
-    fprintf(stderr, "usage: %s [--backward] [--store W,W,...] [--input W,W,... | --input-file F] [--output-bytes]\n"
+    fprintf(stderr, "usage: %s [--backward] [--store W,W,...] [--input W,W,... | --input-file F] [--output-bytes] [--quiet]\n"
             "--input-file F: the input words are F's byte count, then one word per byte (exit 7\n"
             "when F cannot be read); --output-bytes: each output word's low byte goes to stdout,\n"
-            "and the run line to stderr; --store @F and --input @F read the word list from F;\n"
+            "and the run line to stderr; --quiet leaves out the run line of a run that ends;\n"
+            "--store @F and --input @F read the word list from F;\n"
             "the words are decimal or 0x hexadecimal, separated by commas; --store is the\n"
             "variables then the data memory; the program has no fuel: a recursion that\n"
             "uses more than RC_MAX_STACK bytes of stack stops with SFuel\n", argv0);
@@ -160,6 +161,7 @@ int main(int argc, char **argv)
 {
     uint32_t v[RC_NVARS + 1];
     int back = 0;
+    int quiet = 0;
     const char *store = NULL;
     const char *input = NULL;
     const char *input_file = NULL;
@@ -178,6 +180,8 @@ int main(int argc, char **argv)
             input_file = argv[++i];
         } else if (strcmp(argv[i], "--output-bytes") == 0) {
             rc_bytes = 1;
+        } else if (strcmp(argv[i], "--quiet") == 0) {
+            quiet = 1;
         } else {
             return rc_usage(argv[0]);
         }
@@ -215,6 +219,9 @@ int main(int argc, char **argv)
         rc_main_b(v);
     } else {
         rc_main_f(v);
+    }
+    if (quiet) {
+        return 0;
     }
     fputc('[', rc_line());
     for (k = 0; k < rc_vars; k++) {

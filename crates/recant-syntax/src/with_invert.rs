@@ -76,11 +76,13 @@ fn invert_stmt(s: &RawStmt) -> RawStmt {
             uncall,
             proc,
             args,
+            frame,
             span,
         } => RawStmt::Call {
             uncall: !uncall,
             proc: proc.clone(),
             args: args.clone(),
+            frame: frame.clone(),
             span: *span,
         },
         // lowered as core.bend's `inv` of its lowering

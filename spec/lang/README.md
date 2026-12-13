@@ -441,7 +441,9 @@ In edition 2026, there is no `;` before `delocal`, `rof` or `end`, as there is n
 
 **Loops and fuel.** A `for` is a core loop: it returns to its top `hi - lo` times, so a run needs that iteration budget in `main` and that fuel in a called procedure (Fuel).
 
-**Known limit.** A slot belongs to its site, not to a call: a recursive call that reaches a `local` or a `for` whose slot is not zero (its outer activation is in the scope) stops with `SAssert`.
+**Frames.** A slot belongs to its site, not to a call. A `call` or `uncall` of a procedure that can call the caller again (a call-graph cycle), made inside open scopes of the caller, keeps those slots in a frame of their own (#2002, `crates/recant-syntax/src/frames.rs`). Before the call, each open word (a `local`, a `for` index, a `let` temporary, both words of a wide local, the scalar fields of a local record) moves to the hidden frame stack, outermost first: `w <=> _frames[_frame_sp]; _frame_sp += 1`. After the call, `_frame_sp -= 1; w <=> _frames[_frame_sp]` moves them back in reverse order. The sequence is its own mirror, so `uncall` and backward runs need no new rule. `_frames` is a hidden array of 64 words after the other arrays in the data memory, with the bounds checks of any array: a recursion that needs more than 64 frame words stops with `SAssert` before it writes. `_frame_sp` is a slot after all other slots. When a name is taken, each of the two gets the first free suffix `_1`, `_2`, ..., as a slot does. A run line gives the 64 words in its `m [...]` (`examples/scoped/recursive_frames.rc`). A program gets the two only when a call needs a frame; other programs do not change. A program with raw `m[e]` cannot have the array, so such a call is refused (`R-WF-015`).
+
+**Known limit.** Local arrays, and the hidden words that the reader adds for a strided `for` counter or an `if` or `match` condition, do not move to a frame: a recursive call that reaches one of them while it is not zero (its outer activation is in the scope) stops with `SAssert`. Recursion through procedures with parameters stays refused (`R-WF-013`).
 
 ## Contracts
 
@@ -703,6 +705,7 @@ Each example states its results in `// run: START -> RESULT` lines (a store is `
 | `scoped/fir.rc` | `local` inside `for`: a four-tap FIR filter over the data memory, the index as address and weight |
 | `scoped/arx_hash.rc` | `for` in a called procedure and its inverse by `uncall` (Bennett's compute, copy, uncompute); `~` |
 | `scoped/nested_locals.rc` | nested `local`s and their inverse by `uncall`; a slot that is not zero on entry (`SAssert`) |
+| `scoped/recursive_frames.rc` | a `local` and a `for` index kept across a recursive call, an indirect cycle, and `uncall`, through the hidden frame stack; a recursion past its 64 words (`SAssert`) |
 | `scoped/chacha_qr_proc.rc` | parameterized `procedure qr(a, b, c, d)` called on two disjoint 4-tuples and uncalled (RFC 8439 section 2.1.1) |
 | `scoped/param_swap_rot.rc` | nested parameterized procedures with `local`, `for`, `~`, `<=>`, passing an in-scope `local` as an argument, and `uncall` |
 | `scoped/fir_array.rc` | named fixed-length arrays `array x[4]` and `array h[4]`: 4-tap FIR dot product over `for i = 0 to 3` with `^= a[i]` and an out-of-bounds `SAssert` run |

@@ -235,7 +235,7 @@ impl<'a> Reader<'a> {
         &self,
         mut vars: Vec<Name>,
         mut slots: Vec<Name>,
-        layout: ArrayLayout,
+        mut layout: ArrayLayout,
         struct_layout: StructLayout,
         suppressed: HashSet<String>,
         mut raw_procs: Vec<RawProc>,
@@ -260,6 +260,7 @@ impl<'a> Reader<'a> {
             &slot_names,
             &mut errors,
         );
+        crate::frames::rewrite(&mut raw_procs, &vars, &mut slots, &mut layout, &mut errors);
         // a contract's template is built from the procedures as read
         let raw = (!self.contracts.borrow().list.is_empty()).then(|| raw_procs.clone());
         let expanded = params::expand(

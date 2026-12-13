@@ -407,6 +407,7 @@ impl Specializer<'_> {
                 proc,
                 args,
                 span,
+                ..
             } => {
                 let target = if args.is_empty() {
                     proc.clone()

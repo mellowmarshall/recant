@@ -111,6 +111,8 @@ pub(crate) enum RawStmt {
         uncall: bool,
         proc: Name,
         args: Vec<Arg>,
+        /// The words of the caller's open scopes ([`crate::frames`]).
+        frame: Vec<String>,
         span: Span,
     },
     /// Bounds-checked array operation lowered onto core `m[base + index]`;

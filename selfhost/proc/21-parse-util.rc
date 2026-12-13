@@ -122,7 +122,11 @@ procedure take_name
   call advance
 
 procedure new_node
-  assert nn + 1 < NODE_MAX;
+  lim ^= !(nn + 1 < NODE_MAX);
+  if lim then
+    call refuse
+  fi lim;
+  burn lim;
   sn ^= nn;
   nn += 1
 

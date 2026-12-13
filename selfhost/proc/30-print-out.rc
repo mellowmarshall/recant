@@ -57,7 +57,7 @@ procedure putnl
   burn pi
 
 procedure wpush
-  assert wsp + 1 < STK_MAX;
+  assert wsp + 1 < NODE_MAX;
   ws[wsp] ^= we * 16 + wq;
   wsp += 1;
   burn we;

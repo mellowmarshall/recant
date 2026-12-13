@@ -139,7 +139,11 @@ procedure pcompound
     burn want
   fi kc == T_FOR || kc == T_LOCAL;
   burn kc;
-  assert fsp + 1 < STK_MAX;
+  lim ^= !(fsp + 1 < STK_MAX);
+  if lim then
+    call refuse
+  fi lim;
+  burn lim;
   fnd[fsp] ^= sq;
   fph[fsp] ^= 1;
   fh[fsp] ^= lh;

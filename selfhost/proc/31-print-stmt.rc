@@ -9,9 +9,15 @@ procedure wblock
   fi bk == 1 || bk == 5 || bk == 9 || bk == 10 || bk == 13;
   pk ^= (bk <= 9) * (bk + 4) + (bk == 10 || bk == 13) * T_DO + (bk == 11) * T_ROF + (bk == 12) * T_LOCAL + (bk == 14) * T_DELOCAL;
   call putkw;
-  if bk == 0 || bk == 3 || bk == 4 || bk == 7 || bk == 8 || bk == 9 || bk == 12 || bk == 14 then
+  if bk == 3 then
+    dd ^= nd[wnode]
+  fi bk == 3;
+  if bk == 0 || (bk == 3 && dd != 0) || bk == 4 || bk == 7 || bk == 8 || bk == 9 || bk == 12 || bk == 14 then
     call putsp
-  fi bk == 0 || bk == 3 || bk == 4 || bk == 7 || bk == 8 || bk == 9 || bk == 12 || bk == 14;
+  fi bk == 0 || (bk == 3 && dd != 0) || bk == 4 || bk == 7 || bk == 8 || bk == 9 || bk == 12 || bk == 14;
+  if bk == 3 then
+    dd ^= nd[wnode]
+  fi bk == 3;
   if bk == 8 || bk == 12 then
     pt ^= nt[wnode];
     call puttok
@@ -46,11 +52,6 @@ procedure wblock
   if bk == 3 || bk == 7 || bk == 14 then
     tq ^= nd[wnode]
   fi bk == 3 || bk == 7 || bk == 14;
-  hasx ^= bk == 3 && tq == 0;
-  if hasx then
-    tq ^= na[wnode]
-  fi hasx;
-  burn hasx;
   if tq != 0 then
     we ^= tq;
     call wpush

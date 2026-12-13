@@ -86,7 +86,7 @@ array fnd[STK_MAX]
 array fph[STK_MAX]
 array fh[STK_MAX]
 array ft[STK_MAX]
-array ws[STK_MAX]
+array ws[NODE_MAX]
 array dig[16]
 
-ci ck cl hitc kj q0 q1 q2 t1 t2 t3 t4 pp cur want bad got res sn nn lh lt gh gt mode pdone fsp osp vsp pdep wop xdone xn xf xa xb bp te tcode tun go rn ra rb pr pc sk sc kc nx2 isidx place opc arx fnode fphase fkind hasel tmp ob pw pn pi ps pl pt pk kl ind wsp wn we wq wnode wph wk wt dv dv2 dn dq sq pq prn rn2 rn3 sm hasx lst tq bk
+ci ck cl hitc kj q0 q1 q2 t1 t2 t3 t4 pp cur want bad got res sn nn lh lt gh gt mode pdone fsp osp vsp pdep wop xdone xn xf xa xb bp te tcode tun go rn ra rb pr pc sk sc kc nx2 isidx place opc arx fnode fphase fkind hasel tmp ob pw pn pi ps pl pt pk kl ind wsp wn we wq wnode wph wk wt dv dv2 dn dq sq pq prn rn2 rn3 sm hasx lst tq bk lim dd

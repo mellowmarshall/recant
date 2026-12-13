@@ -57,7 +57,11 @@ procedure xreduce_to
 
 procedure xarg
   xa ^= (cur == T_LP) + 2 * (cur == T_NOT || cur == T_TILDE || cur == T_MINUS) + 3 * (cur == C_NAME || cur == C_NUM);
-  assert osp + 1 < STK_MAX && vsp + 1 < STK_MAX;
+  lim ^= !(osp + 1 < STK_MAX && vsp + 1 < STK_MAX);
+  if lim then
+    call refuse
+  fi lim;
+  burn lim;
   if xa == 0 then
     call refuse
   fi xa == 0;

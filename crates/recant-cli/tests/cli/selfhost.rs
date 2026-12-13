@@ -43,7 +43,14 @@ struct Stage1 {
     bin: Temp,
 }
 
-fn stage1(main: Option<&str>) -> Stage1 {
+fn stage1(main: Option<&str>) -> &'static Stage1 {
+    static DUMP: std::sync::OnceLock<Stage1> = std::sync::OnceLock::new();
+    static PRINT: std::sync::OnceLock<Stage1> = std::sync::OnceLock::new();
+    let cell = if main.is_some() { &DUMP } else { &PRINT };
+    cell.get_or_init(|| build_stage1(main))
+}
+
+fn build_stage1(main: Option<&str>) -> Stage1 {
     let (rc, c, bin) = (
         Temp::with("recantc.rc", &bundle(main)),
         Temp::new("recantc.c"),
@@ -120,7 +127,7 @@ fn the_selfhost_lexer_splits_every_spec_program_as_the_rust_lexer_does() {
     let mut checked = 0;
     for f in &files {
         let src = std::fs::read_to_string(f).expect("read a program");
-        assert_eq!(tokens(&s, f), rust_tokens(&src), "{}", f.display());
+        assert_eq!(tokens(s, f), rust_tokens(&src), "{}", f.display());
         checked += 1;
     }
     assert!(checked >= 130, "only {checked} programs");
@@ -138,7 +145,7 @@ fn rust_tokens(src: &str) -> Vec<String> {
 fn the_selfhost_lexer_matches_the_rust_lexer_on_hard_inputs_in_both_editions() {
     let s = stage1(Some(DUMP_MAIN));
     let empty = Temp::with("empty.rc", "");
-    assert!(tokens(&s, empty.path()).is_empty());
+    assert!(tokens(s, empty.path()).is_empty());
     let samples = [
         "a<=>b<<=c>>$d..=e!=f::g rotl= h rotr=i rotl j// x\nk",
         "x <<= y >>= z ..= w .. v -> u *= t /= s %= r &= q |= p",
@@ -161,7 +168,7 @@ fn the_selfhost_lexer_matches_the_rust_lexer_on_hard_inputs_in_both_editions() {
         for head in ["", "edition \"2027\"\n"] {
             let src = format!("{head}{body}");
             let file = Temp::with("sample.rc", &src);
-            assert_eq!(tokens(&s, file.path()), rust_tokens(&src), "{src:?}");
+            assert_eq!(tokens(s, file.path()), rust_tokens(&src), "{src:?}");
         }
     }
 }
@@ -191,9 +198,9 @@ fn the_selfhost_parser_prints_programs_with_the_same_rmir_as_the_rust_compiler()
     sources(&root().join("selfhost"), &mut files);
     files.sort();
     files.push(own.path().to_path_buf());
-    let (mut accepted, mut refused) = (0, 0);
+    let (mut accepted, mut refused, mut compared) = (0, 0, 0);
     for f in &files {
-        let Some(text) = printed(&s, f) else {
+        let Some(text) = printed(s, f) else {
             assert_ne!(f, own.path(), "stage 1 refuses its own source");
             refused += 1;
             continue;
@@ -203,7 +210,7 @@ fn the_selfhost_parser_prints_programs_with_the_same_rmir_as_the_rust_compiler()
             &String::from_utf8(text.clone()).expect("utf-8"),
         );
         assert_eq!(
-            printed(&s, out.path()),
+            printed(s, out.path()),
             Some(text),
             "{}: no fixed point",
             f.display()
@@ -215,12 +222,13 @@ fn the_selfhost_parser_prints_programs_with_the_same_rmir_as_the_rust_compiler()
         assert_eq!(a.code, b.code, "{}: {a:?} {b:?}", f.display());
         if a.code == Exit::Ok {
             assert_eq!(a.out, b.out, "{}", f.display());
+            compared += 1;
         }
         accepted += 1;
     }
     assert!(
-        accepted >= 30,
-        "only {accepted} accepted, {refused} refused"
+        compared >= 20,
+        "only {compared} R-MIR comparisons ({accepted} accepted, {refused} refused)"
     );
     assert!(refused > 0);
 }
@@ -251,7 +259,7 @@ procedure main
     y += ((2 * x) + 1)
   else
     skip
-  fi (x < 1);
+  fi;
   from (x == 0) do
     x += 1
   loop
@@ -276,7 +284,7 @@ procedure p
 fn the_selfhost_parser_writes_explicit_core_syntax_and_refuses_other_forms() {
     let s = stage1(None);
     let src = Temp::with("sample.rc", SAMPLE);
-    let text = printed(&s, src.path()).expect("the sample is accepted");
+    let text = printed(s, src.path()).expect("the sample is accepted");
     assert_eq!(String::from_utf8(text).expect("utf-8"), SAMPLE_PRINTED);
     for body in [
         "x += y == 1 == 2",
@@ -295,8 +303,41 @@ fn the_selfhost_parser_writes_explicit_core_syntax_and_refuses_other_forms() {
             "refused.rc",
             &format!("x y\narray a[2]\nprocedure main\n  {body}\n"),
         );
-        assert_eq!(printed(&s, f.path()), None, "{body}");
+        assert_eq!(printed(s, f.path()), None, "{body}");
     }
+    let bare = Temp::with(
+        "bare_fi.rc",
+        "x\nprocedure main\n  if x < 1 then\n    x += 1\n  fi\n",
+    );
+    let text = String::from_utf8(printed(s, bare.path()).expect("accepted")).expect("utf-8");
+    assert!(text.contains("  fi\n"), "{text}");
+    let out = Temp::with("bare_printed.rc", &text);
+    let (a, b) = (
+        recant(&["mir".as_ref(), bare.path().as_os_str()]),
+        recant(&["mir".as_ref(), out.path().as_os_str()]),
+    );
+    assert_eq!(
+        (a.code, b.code),
+        (Exit::Diagnostics, Exit::Diagnostics),
+        "{a:?} {b:?}"
+    );
+    let deep = format!(
+        "x y\nprocedure main\n  x += {}y{}\n",
+        "(".repeat(70_000),
+        ")".repeat(70_000)
+    );
+    let deep = Temp::with("deep.rc", &deep);
+    assert_eq!(
+        printed(s, deep.path()),
+        None,
+        "a parse stack overflow is refused"
+    );
+    let long = format!("x y\nprocedure main\n  x += y{}\n", " - 1".repeat(70_000));
+    let long = Temp::with("long.rc", &long);
+    assert!(
+        printed(s, long.path()).is_some(),
+        "a long left-deep expression prints"
+    );
     for src in [
         "edition \"2026\"\nx\nprocedure main\n  skip\n",
         "x\n",
@@ -304,6 +345,6 @@ fn the_selfhost_parser_writes_explicit_core_syntax_and_refuses_other_forms() {
         "struct S { a }\nprocedure main\n  skip\n",
     ] {
         let f = Temp::with("refused.rc", src);
-        assert_eq!(printed(&s, f.path()), None, "{src:?}");
+        assert_eq!(printed(s, f.path()), None, "{src:?}");
     }
 }

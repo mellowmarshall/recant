@@ -100,7 +100,7 @@ impl Code {
                 "index with a public word (a `for` index), or touch every element and select with a mask"
             }
             Code::SecretOperation => {
-                "uncompute the secret instead of burning it, and rotate by a constant amount"
+                "uncompute the secret instead of burning it, and rotate or shift by a constant or public amount"
             }
             Code::SecretFlow => {
                 "declare the target `secret`, give the parameter the argument's secrecy, or release the value with `declassify(...)`"

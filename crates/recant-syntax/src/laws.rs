@@ -159,7 +159,7 @@ pub const LAWS: &[Law] = &[
         id: "L8",
         name: "Constant power",
         status: Status::Enforced,
-        summary: "a `secret` word (a declared variable, array, struct field or whole struct, parameter, `local` or `let`) never decides control flow, never addresses memory, is never burned or used as a rotation amount, and never flows into a public word, directly or through a call (argument secrecy matches each parameter's, leaf by leaf), except through the explicit `declassify(e)`; so a program's statements, addresses and erasures are the same for every secret, and its power trace with them",
+        summary: "a `secret` word (a declared variable, array, struct field or whole struct, parameter, `local` or `let`) never decides control flow, never addresses memory, is never burned or used as a rotation or shift amount, and never flows into a public word, directly or through a call (argument secrecy matches each parameter's, leaf by leaf), except through the explicit `declassify(e)`; so a program's statements, addresses and erasures are the same for every secret, and its power trace with them",
         enforced_by: &[BY_CHECK],
         codes: &[
             Code::SecretControl,

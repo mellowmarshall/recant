@@ -15,8 +15,8 @@
 //! - `R-SEC-002` a secret is an address: `m[e]`, `a[e]`, `s.a[e]`;
 //! - `R-SEC-003` a secret meets an operation whose power depends on it:
 //!   `burn` of a secret word (its erasure costs its Hamming weight), a
-//!   rotation `rotl=`/`rotr=` by a secret amount (a shift amount is a
-//!   constant by the grammar, so always public);
+//!   rotation `rotl=`/`rotr=` or a shift `<<`, `>>`, `>>$` by a secret
+//!   amount;
 //! - `R-SEC-004` a secret flows into a public word: an update, a swap, an
 //!   exchange with an array or with `m`, an array update, a `local` or `let`
 //!   initializer or `delocal` value, or a call argument whose secrecy is not
@@ -281,6 +281,18 @@ impl Locals {
                 false => "this update",
             };
             self.flow(&x.text, k, how);
+        }
+    }
+
+    /// `a << k`, `a >> k`, `a >>$ k`: a shift by a secret amount
+    /// (`R-SEC-003`).
+    pub(crate) fn secret_shift(&mut self, taint: &Taint) {
+        if let Some(k) = taint {
+            let m = format!(
+                "the amount of this shift reads secret `{}`: a shift by a secret amount has data-dependent power (L8); shift by a constant or a public amount",
+                k.text
+            );
+            self.errors.push(refusal(Code::SecretOperation, k, m));
         }
     }
 

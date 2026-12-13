@@ -2,7 +2,7 @@
 //! leak is refused with its `R-SEC` code at the secret word (or the
 //! statement) at fault, and what L8 allows is accepted. `R-SEC-001` a secret
 //! decides control, `R-SEC-002` a secret is an address, `R-SEC-003` a secret
-//! is burned or sets a rotation amount, `R-SEC-004` a secret flows into a
+//! is burned or sets a rotation or shift amount, `R-SEC-004` a secret flows into a
 //! public word. The qualifier and `declassify` are erased: a program reads to
 //! the tree of the same program written without them.
 
@@ -126,10 +126,45 @@ fn a_secret_is_never_burned_or_a_rotation_amount() {
         "{}",
         ds[0].message
     );
-    accepted(&format!("{src}  key.k += p << k"));
+    refuses(&format!("{src}  key.k += p << k"), &[(OPER, "k")]);
     refuses(&format!("{src}  key.k ^= p / k"), &[(CTRL, "k")]);
     accepted(&format!(
         "{src}  k rotl= 7;\n  key.k rotr= 3;\n  ks[0] rotl= 13;\n  k ^= key.k << 3 | key.k >> 29;\n  burn p;\n  burn key.tag;\n  k rotl= declassify(key.k)"
+    ));
+}
+
+#[test]
+fn a_secret_is_never_a_shift_amount() {
+    let src = "struct Key { secret u32 k, u32 tag }\nstruct Key key\nsecret u32 k\nu32 p\nsecret array u32 ks[2]\nprocedure main\n";
+    refuses(&format!("{src}  key.k ^= p << k"), &[(OPER, "k")]);
+    refuses(&format!("{src}  key.k += p >> key.k"), &[(OPER, "key.k")]);
+    refuses(
+        &format!("{src}  ks[0] ^= (p + (1 << (k & 3))) ^ 1"),
+        &[(OPER, "k")],
+    );
+    refuses(
+        &format!("{src}  with let secret t = k & 7 do key.k += p << t end"),
+        &[(OPER, "t")],
+    );
+    refuses(&format!("{src}  p += 1 << k"), &[(OPER, "k"), (FLOW, "k")]);
+    let ds = parse_checked(&format!("{src}  key.k ^= p << k")).expect_err("refused");
+    assert!(
+        ds[0].message.contains("amount of this shift"),
+        "{}",
+        ds[0].message
+    );
+    accepted(&format!(
+        "{src}  k ^= key.k << 3;\n  key.k += k >> p;\n  ks[1] ^= k << declassify(key.k);\n  with let u = p & 7 do ks[0] += k << u end"
+    ));
+    let modern = "edition \"2027\"\nx: secret u32\nk: secret u32\ns: secret i32\nn: i32\np: u32\nfn main() {\n";
+    refuses(&format!("{modern}  x ^= 1 << k\n}}\n"), &[(OPER, "k")]);
+    refuses(
+        &format!("{modern}  x ^= (p >> k) + 1\n}}\n"),
+        &[(OPER, "k")],
+    );
+    refuses(&format!("{modern}  s ^= n >>$ k\n}}\n"), &[(OPER, "k")]);
+    accepted(&format!(
+        "{modern}  x ^= k << 3\n  x ^= k >> p\n  s ^= n >>$ 2\n  s += n >>$ p\n}}\n"
     ));
 }
 

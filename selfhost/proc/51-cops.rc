@@ -105,6 +105,7 @@ procedure init_ops
   sl[104] ^= 3;
   sl[105] ^= 3;
   sl[106] ^= 3;
+  sl[107] ^= 12;
   xpre[36] ^= Q_CAST;
   xsuf[36] ^= Q_EQZ;
   xpre[37] ^= Q_LP;

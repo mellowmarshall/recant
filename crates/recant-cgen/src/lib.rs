@@ -104,9 +104,13 @@ fn function(m: &Module, facts: &footprint::Facts, key: Key, deep: bool) -> Resul
     let tree = shape::tree(&run).map_err(fail)?;
     let mut body = stmt::Body::new(&vars, facts, deep);
     body.nodes(&tree).map_err(fail)?;
-    let enter = if deep { "    RC_ENTER();\n" } else { "" };
+    let (enter, leave) = if deep {
+        ("    RC_ENTER();\n", "    RC_LEAVE();\n")
+    } else {
+        ("", "")
+    };
     Ok(format!(
-        "static RC_UNUSED void {}(uint32_t *restrict v)\n{{\n    (void)v;\n{enter}{}}}\n\n",
+        "static RC_UNUSED void {}(uint32_t *restrict v)\n{{\n    (void)v;\n{enter}{}{leave}}}\n\n",
         stmt::function_name(key.0, dir(key.1)),
         body.text
     ))

@@ -74,6 +74,8 @@ procedure efunc
     call estep
   until rsp == 0;
   burn en4;
+  qs ^= Q_LEAVE;
+  call cputs;
   eind -= 1;
   qs ^= Q_CLOSE;
   call cputs

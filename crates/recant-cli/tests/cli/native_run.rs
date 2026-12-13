@@ -264,3 +264,40 @@ fn run_native_builds_with_cc_from_the_environment() {
         "{r:?}"
     );
 }
+
+#[test]
+fn run_native_stops_a_tail_recursion_with_sfuel_as_mir_does() {
+    let cases = [
+        (
+            "self_only.rc",
+            "procedure self\n  call self\nprocedure main\n  call self\n",
+        ),
+        (
+            "ping_pong.rc",
+            "procedure ping\n  call pong\nprocedure pong\n  call ping\nprocedure main\n  call ping\n",
+        ),
+    ];
+    for (tag, src) in cases {
+        let file = Temp::with(tag, src);
+        let path = file.path().to_str().expect("utf-8 path");
+        for back in [false, true] {
+            let mut args = vec![path];
+            if back {
+                args.push("--backward");
+            }
+            let mir = on("mir", &args);
+            assert_eq!(mir.out.trim_end(), "stop SFuel", "{tag}: {mir:?}");
+            let started = std::time::Instant::now();
+            let native = on("native", &args);
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(30),
+                "{tag}"
+            );
+            assert_eq!(
+                (native.code, &native.out),
+                (mir.code, &mir.out),
+                "{tag} {args:?}: {native:?}"
+            );
+        }
+    }
+}

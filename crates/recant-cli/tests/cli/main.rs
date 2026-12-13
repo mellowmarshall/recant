@@ -200,6 +200,7 @@ mod self_and_slices;
 mod selfhost;
 mod selfhost_emit;
 mod selfhost_params;
+mod selfhost_types;
 mod ship_select;
 mod short_stores;
 mod signed;

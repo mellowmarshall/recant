@@ -1,0 +1,116 @@
+procedure tleft
+  tlq ^= cn;
+  tlk ^= nk[cn];
+  from tlq == cn do
+    skip
+  loop
+    burn tlp;
+    tlx ^= na[tlq];
+    burn tlq;
+    tlq <=> tlx;
+    burn tlk;
+    tlk ^= nk[tlq];
+    tlp ^= nos[tlq]
+  until tlk != N_BIN || tlp != 0;
+  if tlp != 0 then
+    rt ^= tlp - 1
+  else
+    rt ^= nt[tlq]
+  fi tlp != 0;
+  burn tlp;
+  burn tlk;
+  burn tlq
+
+procedure tnote
+  tbt ^= tmin == 0 || rt + 1 < tmin;
+  if tbt then
+    burn tmin;
+    tmin ^= rt + 1
+  fi tbt;
+  burn tbt;
+  burn rt
+
+procedure tflush
+  if tmin != 0 then
+    rt ^= tmin - 1;
+    call refuse_at
+  fi tmin != 0
+
+procedure tcompat
+  kerr ^= (kg == TL && !(ka == 0 || ka == 4 || ka == 5 || ka == 8 || ka == 9 || (ka == 1 && kv <= 1) || (ka == 2 && kv <= 255) || (ka == 3 && kv <= 65535) || (ka == 6 && (kv <= 127 || kv >= 0xFFFFFF80)) || (ka == 7 && (kv <= 32767 || kv >= 0xFFFF8000)))) || (kg >= TU && kg <= TU + 2 && !(ka != 1 && (ka == 0 || kg == TU || (kg == TU + 2 && ka >= 6) || (kg == TU + 1 && ka >= 2 && ka <= 5)))) || (kg == TP && ka > 1) || (kg == TK && ka != 0) || (kg > TY0 && kg - TY0 != ka)
+
+procedure tydec
+  tka ^= ta == TK || ta > TY0;
+  tkb ^= tb == TK || tb > TY0;
+  tca ^= (ta > TY0) * (ta - TY0);
+  tcb ^= (tb > TY0) * (tb - TY0);
+  tua ^= ta >= TU && ta <= TU + 2;
+  tub ^= tb >= TU && tb <= TU + 2;
+  tsa ^= tua * (ta - TU);
+  tsb ^= tub * (tb - TU);
+  tyt ^= (tka && tkb) * tca + (tka != tkb) * (tka * tca + tkb * tcb);
+  tyo ^= (tka && !tkb) * tb + (tkb && !tka) * ta;
+  tyov ^= (tka && !tkb) * cb + (tkb && !tka) * ca
+
+procedure tycmp
+  tyal ^= cop <= 43 || (tyt != 1 && ((cop <= 47 && tyt < 6) || (cop >= 48 && (tyt < 2 || tyt > 5))));
+  ka ^= tyt;
+  kg ^= tyo;
+  kv ^= tyov;
+  call tcompat;
+  terr ^= (tka && tkb && (tca != tcb || !tyal)) || (tka != tkb && ((tyo == TP && (tyt != 1 || cop > 43)) || (tyo != TP && (!tyal || kerr))));
+  uncall tcompat;
+  ka ^= tyt;
+  kg ^= tyo;
+  kv ^= tyov;
+  burn tyal;
+  call tcheck;
+  tg ^= TP
+
+procedure tyarith
+  tyar ^= cop >= 58;
+  typ ^= cop >= 61;
+  typs ^= cop >= 63;
+  tpe ^= typ && (ta == TP || tb == TP || (tua && tsa != 0 && (tsa == 2) != typs) || (tub && tsb != 0 && (tsb == 2) != typs) || (tka && (tca == 1 || (typs && tca >= 2 && tca <= 5) || (!typs && tca >= 6))) || (tkb && (tcb == 1 || (typs && tcb >= 2 && tcb <= 5) || (!typs && tcb >= 6))));
+  ka ^= tyt;
+  kg ^= tyo;
+  kv ^= tyov;
+  call tcompat;
+  tme ^= (tka && tkb && (tca != tcb || (tyar && tca == 1))) || (tka != tkb && ((tyo == TP && (tyt != 1 || tyar)) || (tyo != TP && ((tyar && tyt == 1) || kerr))));
+  uncall tcompat;
+  ka ^= tyt;
+  kg ^= tyo;
+  kv ^= tyov;
+  terr ^= tpe || tme;
+  burn tme;
+  burn tpe;
+  burn typs;
+  burn typ;
+  burn tyar;
+  call tcheck;
+  tg ^= TY0 + tyt
+
+procedure ttyped
+  call tydec;
+  if cop <= 38 then
+    terr ^= (cop == 36 && tca != 1) || (cop == 37 && tca <= 3) || (cop == 38 && tca <= 5);
+    call tcheck;
+    tg ^= (cop == 36) * TP + (cop != 36) * ta
+  fi cop <= 38;
+  if cop == T_OROR || cop == T_ANDAND then
+    terr ^= (tka && tca > 1) || (tkb && tcb > 1);
+    call tcheck;
+    tg ^= TP
+  fi cop == T_OROR || cop == T_ANDAND;
+  if cop >= T_EQEQ && cop <= T_CMP_LAST then
+    call tycmp
+  fi cop >= T_EQEQ && cop <= T_CMP_LAST;
+  if cop >= 55 && cop <= 57 then
+    terr ^= tb == TP || (tkb && tcb == 1) || !tka || tca == 1 || (cop == 57 && tca >= 2 && tca <= 5) || (cop == 56 && tca >= 6) || (tb == TL && cb >= (8 << ((tca - 2) % 4)));
+    call tcheck;
+    tg ^= ta
+  fi cop >= 55 && cop <= 57;
+  if (cop >= 52 && cop <= 54) || cop >= 58 then
+    call tyarith
+  fi (cop >= 52 && cop <= 54) || cop >= 58;
+  uncall tydec

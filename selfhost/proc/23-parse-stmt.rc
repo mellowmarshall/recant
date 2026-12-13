@@ -126,6 +126,9 @@ procedure pcompound
   fi kc == T_IF || kc == T_FROM;
   if kc == T_FOR || kc == T_LOCAL then
     nk[sq] ^= S_FOR + (kc == T_LOCAL);
+    if kc == T_LOCAL then
+      call ptype
+    fi kc == T_LOCAL;
     call take_name;
     nt[sq] ^= got;
     burn got;

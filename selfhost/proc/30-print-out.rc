@@ -42,6 +42,16 @@ procedure puttok
   burn ps;
   burn pt
 
+procedure wtyp
+  pk ^= ny[wtn];
+  wtf ^= pk != 0;
+  if wtf then
+    pk += T_BOOL - 1;
+    call putkw;
+    call putsp
+  fi wtf;
+  burn wtf
+
 procedure putnl
   ob ^= 10;
   call putb;
@@ -138,6 +148,11 @@ procedure wdecl
     call putkw;
     call putsp
   fi (wk == D_CONST || wk == D_ARRAY) && wph == 0;
+  if (wk == D_VAR || wk == D_ARRAY) && wph == 0 then
+    wtn ^= wnode;
+    call wtyp;
+    wtn ^= wnode
+  fi (wk == D_VAR || wk == D_ARRAY) && wph == 0;
   if wph == 0 then
     pt ^= nt[wnode];
     call puttok

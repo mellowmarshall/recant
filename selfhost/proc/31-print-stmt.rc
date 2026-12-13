@@ -18,6 +18,11 @@ procedure wblock
   if bk == 3 then
     dd ^= nd[wnode]
   fi bk == 3;
+  if bk == 12 then
+    wtn ^= wnode;
+    call wtyp;
+    wtn ^= wnode
+  fi bk == 12;
   if bk == 8 || bk == 12 then
     pt ^= nt[wnode];
     call puttok
@@ -108,6 +113,9 @@ procedure wnames
     call putb;
     zpc ^= zpl;
     from zpc == zpl do
+      wtn ^= zpc;
+      call wtyp;
+      wtn ^= zpc;
       pt ^= nt[zpc];
       call puttok;
       zpx ^= nx[zpc];

@@ -60,6 +60,9 @@ procedure rplace
     rv ^= ilen[rid];
     nw[rpn] ^= rv;
     burn rv;
+    tyk ^= ity[rid];
+    ny[rpn] ^= tyk;
+    burn tyk;
     burn rkd;
     burn rid;
     zrq ^= nv[gid];
@@ -121,6 +124,9 @@ procedure rdecl1
   if gk == D_VAR then
     ikind[rid] ^= K_VAR;
     ival[rid] ^= nvar;
+    tyk ^= ny[gid];
+    vty[nvar] ^= tyk;
+    burn tyk;
     nvar += 1
   fi gk == D_VAR;
   if gk == D_CONST || gk == D_ARRAY then
@@ -141,6 +147,9 @@ procedure rdecl1
     burn gbad;
     ikind[rid] ^= K_ARRAY;
     ival[rid] ^= msize;
+    tyk ^= ny[gid];
+    ity[rid] ^= tyk;
+    burn tyk;
     ilen[rid] ^= cres;
     msize += cres
   fi gk == D_ARRAY;

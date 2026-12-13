@@ -155,8 +155,16 @@ the synopsis, the flags with their defaults and the exit codes
   and back and traced forward (`src/core_lockstep.rs`, App 2's path), and
   the ledger gives its cycles, its energy by stage and by class at each η
   with all contexts held and with idle contexts stopped (#301), the tank
-  and the erased bits, priced at the clock pick of the stage-2 set
-  `--params` gives. `src/profile_core.rs` states the parts;
+  and the erased words, priced at the clock pick of the stage-2 set
+  `--params` gives. An erased word is a `BURN` of a register that holds a
+  word other than 0 (the backend's second `BURN` of a `burn`, on a zero
+  temporary, erases nothing), so the count is `profile --energy`'s R-MIR
+  `burn` steps whenever each burned variable is not 0; it is
+  word-granular, 32 bits a word, an upper bound when a word holds fewer
+  live bits. The ledger shows both runs' outcomes and prints when the
+  PISA-T run finishes; the exit is `profile`'s, so an R-MIR run that
+  stops (raise `--fuel` or `--budget`) gives 3, with the ledger and a
+  note on standard error. `src/profile_core.rs` states the parts;
   `src/profile_core_json.rs` states the `--json` schema.
 - `recant analyze FILE [--lift FUNC [--opt]] [--store W,W,... | --set
   PATH=VALUE ...] [--fuel N] [--budget N] [--steps N] [--json] [--params
@@ -336,9 +344,12 @@ error; a closed stderr loses the message, never the exit code.
 - `profile_core.rs`: `profile --core` on `chacha20_block.rc`'s first run
   line: its cycles and the core and restated energy of every row equal
   `recant_core_model`'s `Ledger::of` of the image `recant build` prints,
-  run here on a fresh core; `burn.rc`'s erased bits, and their energy at
-  the set's `burn` class, when it burns, and zero when it does not; the
-  `--params` pick and the usage errors.
+  run here on a fresh core, and the issue's command with no budget, whose
+  R-MIR stop the ledger and standard error state (exit 3); the erased
+  words of `burn.rc` and `spec/bench/chacha20_burn.rc` runs against
+  `profile --energy`'s R-MIR `burn` count, and their energy at the set's
+  `burn` class; the `--params` pick, both refusals of a set and the usage
+  errors.
 - `analyze.rs`: `analyze` on real programs: the ChaCha quarter round is
   Tier A; sum_loop.rc's loop lines carry its PISA-T cost, with its
   per-line counts at both levels by hand from the source and the

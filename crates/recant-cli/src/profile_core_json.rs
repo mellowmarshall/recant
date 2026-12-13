@@ -11,7 +11,9 @@
 //!   "set": STRING, "label": STRING,      the stage-2 set and its label
 //!   "params": STRING, "hz": NUMBER,      the set's file and its clock pick
 //!   "shape": { "ex": N, "mem": N, "threads": N, "depth": N },
-//!   "outcome": STRING,                   the PISA-T run's, as `recant run` prints it
+//!   "rmir": { "outcome": STRING,         the R-MIR run's, as `recant run` prints it
+//!             "stopped": STOPPED | null }, why it stopped (crate::profile_json's STOPPED)
+//!   "pisa": { "outcome": STRING },       the PISA-T run's, which finished
 //!   "cycles": N, "retired": N,
 //!   "lockstep": N,                       instructions compared with the emulator, both legs
 //!   "events": { "fetches": N, "decodes": N, "mem_accesses": N, "rom_reads": N,
@@ -19,7 +21,10 @@
 //!               "live_contexts": N, "released": N },
 //!   "passes": { UNIT: N, ..., "idle": N },
 //!   "bits": { "latches": N, "context": N, "contexts": N, "mem": N, "imem": N },
-//!   "erased": { "burns": N, "bits": N,
+//!   "erased": { "words": N,              the BURNs of a word other than 0
+//!               "bits": N,               32 a word
+//!               "granularity": STRING,   word: an upper bound when a word holds fewer live bits
+//!               "burns": N,              every BURN retired, a 0 word's too
 //!               "class": { "base": "rev" | "cmos", "k": RANGE, "tag": TAG } },
 //!   "tank": { "label": STRING, "cycles": N, "peak_f": NUMBER, "mean_f": NUMBER,
 //!             "peak_to_mean": NUMBER, "active_peak_f": NUMBER,
@@ -34,15 +39,18 @@
 //!                    "erased": RANGE },
 //!         "stopped": { "stops": RANGE, "cycles": RANGE, "breakeven": RANGE } | null }
 //! UNIT = "add" | "logic" | "shift" | "mul" | "move" | "control"
-//! OPT = crate::profile_json's OPT; TAG = crate::profile_energy's TAG
+//! OPT, STOPPED = crate::profile_json's; TAG = crate::profile_energy's
 //! ```
 
-use crate::profile_core::{CoreLedger, Row, apart, by_stage};
+use crate::profile_core::{CoreLedger, Row, apart, by_stage, outcome};
 use recant_energy::Base;
 use recant_energy::calibrate::Pair;
 use recant_syntax::render::string;
 
 pub(crate) const SCHEMA: &str = "recant-core-ledger/1";
+
+const GRANULARITY: &str =
+    "word: 32 bits a word erased, an upper bound when a word holds fewer live bits";
 
 fn range(x: Pair) -> String {
     format!("[{:e},{:e}]", x.0, x.1)
@@ -97,7 +105,7 @@ pub(crate) fn json(c: &CoreLedger) -> String {
     let rows: Vec<String> = c.rows().iter().map(|r| row(c, r)).collect();
     let released: u64 = e.released_intervals().sum();
     format!(
-        "{{\"schema\":{},\"file\":{},\"lift\":{},\"opt\":{},\n\"set\":{},\"label\":{},\"params\":{},\"hz\":{},\n\"shape\":{{\"ex\":{},\"mem\":{},\"threads\":{},\"depth\":{}}},\n\"outcome\":{},\"cycles\":{},\"retired\":{},\"lockstep\":{},\n\"events\":{{\"fetches\":{},\"decodes\":{},\"mem_accesses\":{},\"rom_reads\":{},\"id_reads\":{},\"wb_uncomputes\":{},\"rf_writes\":{},\"live_contexts\":{},\"released\":{released}}},\n\"passes\":{},\n\"bits\":{{\"latches\":{},\"context\":{},\"contexts\":{},\"mem\":{},\"imem\":{}}},\n\"erased\":{{\"burns\":{},\"bits\":{},\"class\":{{\"base\":{},\"k\":[{},{}],\"tag\":{}}}}},\n\"tank\":{{\"label\":{},\"cycles\":{},\"peak_f\":{:e},\"mean_f\":{:e},\"peak_to_mean\":{},\"active_peak_f\":{:e},\"ballast_bits\":{},\"enable_j\":{:e}}},\n\"ledgers\":[\n{}]}}\n",
+        "{{\"schema\":{},\"file\":{},\"lift\":{},\"opt\":{},\n\"set\":{},\"label\":{},\"params\":{},\"hz\":{},\n\"shape\":{{\"ex\":{},\"mem\":{},\"threads\":{},\"depth\":{}}},\n\"rmir\":{{\"outcome\":{},\"stopped\":{}}},\"pisa\":{{\"outcome\":{}}},\n\"cycles\":{},\"retired\":{},\"lockstep\":{},\n\"events\":{{\"fetches\":{},\"decodes\":{},\"mem_accesses\":{},\"rom_reads\":{},\"id_reads\":{},\"wb_uncomputes\":{},\"rf_writes\":{},\"live_contexts\":{},\"released\":{released}}},\n\"passes\":{},\n\"bits\":{{\"latches\":{},\"context\":{},\"contexts\":{},\"mem\":{},\"imem\":{}}},\n\"erased\":{{\"words\":{},\"bits\":{},\"granularity\":{},\"burns\":{},\"class\":{{\"base\":{},\"k\":[{},{}],\"tag\":{}}}}},\n\"tank\":{{\"label\":{},\"cycles\":{},\"peak_f\":{:e},\"mean_f\":{:e},\"peak_to_mean\":{},\"active_peak_f\":{:e},\"ballast_bits\":{},\"enable_j\":{:e}}},\n\"ledgers\":[\n{}]}}\n",
         string(SCHEMA),
         string(&p.file),
         p.lift.as_deref().map_or("null".to_owned(), string),
@@ -110,7 +118,11 @@ pub(crate) fn json(c: &CoreLedger) -> String {
         s.mem,
         s.threads,
         s.depth(),
-        string(&p.pisa.outcome),
+        string(&outcome(&p.rmir)),
+        p.rmir
+            .stopped
+            .map_or("null".to_owned(), |s| string(s.name())),
+        string(&outcome(&p.pisa)),
         e.cycles,
         e.retired,
         c.run.lockstep,
@@ -128,8 +140,10 @@ pub(crate) fn json(c: &CoreLedger) -> String {
         b.contexts,
         b.mem,
         b.imem,
-        c.burns,
+        c.run.erased,
         c.erased_bits(),
+        string(GRANULARITY),
+        c.run.burns,
         string(base(c.set.burn.base)),
         k.lo,
         k.hi,
@@ -173,9 +187,17 @@ pub(crate) fn table(c: &CoreLedger) -> String {
         s.threads,
         s.depth()
     );
+    let (rmir, pisa) = (&c.profile.rmir, &c.profile.pisa);
+    o += &format!("R-MIR outcome: {}", outcome(rmir));
+    if let Some(s) = rmir.stopped {
+        o += &format!(" (stopped: {})", s.name());
+    }
     o += &format!(
-        "run: {} cycles, {} retired; {} instructions compared with the emulator there and back; PISA-T outcome: {}\n",
-        e.cycles, e.retired, c.run.lockstep, c.profile.pisa.outcome
+        "\nPISA-T outcome: {}\nrun: {} cycles, {} retired; {} instructions compared with the emulator there and back\n",
+        outcome(pisa),
+        e.cycles,
+        e.retired,
+        c.run.lockstep
     );
     let passes: Vec<String> = c.passes().iter().map(|(k, n)| format!("{k} {n}")).collect();
     o += &format!("passes: {}\n", passes.join(", "));
@@ -185,10 +207,11 @@ pub(crate) fn table(c: &CoreLedger) -> String {
     );
     let k = &c.set.burn.k;
     o += &format!(
-        "erased: {} bits ({} BURN of {} bits; burn class {} {}..{} [{}])\n",
+        "erased words: {}, {} bits ({GRANULARITY}); {} BURN retired, {} of a 0 word; burn class {} {}..{} [{}]\n",
+        c.run.erased,
         c.erased_bits(),
-        c.burns,
-        recant_energy::WORD_BITS,
+        c.run.burns,
+        c.run.burns - c.run.erased,
         base(c.set.burn.base),
         k.lo,
         k.hi,

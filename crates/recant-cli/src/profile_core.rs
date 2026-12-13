@@ -24,19 +24,27 @@
 //!   and ROM reads at the set's memory class, the data banks' held words
 //!   and the erased bits.
 //!
-//! **Erased bits** are the word of each `BURN` the PISA-T run retired
-//! (the lockstep run retires the same instructions), each priced at the
-//! set's `burn` class: K × E_CMOS on the cmos base, K × one datapath pass
-//! on the rev base.
+//! **Erased words** are the `BURN`s the traced run retired on a register
+//! that held a word other than 0 just before it retired. A `BURN` of a 0
+//! word (the backend's second `BURN` of each `burn`, on a zero temporary)
+//! erases nothing; its cycles stay in the ledger. So the count is the
+//! R-MIR `burn` steps of `recant profile --energy` whenever each burned
+//! variable holds a word other than 0. The figure is word-granular: 32
+//! bits a word, an upper bound when a word holds fewer live bits. Each
+//! word is priced at the set's `burn` class: K × E_CMOS on the cmos base,
+//! K × one datapath pass on the rev base.
 //!
-//! A PISA-T run that does not finish has no ledger, and the exit is the
-//! profile's. [`crate::profile_core_json`] states the `--json` schema.
+//! **Exit.** A PISA-T run that does not finish has no ledger. Otherwise the
+//! ledger prints, with both runs' outcomes, and the exit is the profile's:
+//! an R-MIR run that stopped (say on `--fuel` or `--budget`) gives its 3
+//! and a note on standard error. [`crate::profile_core_json`] states the
+//! `--json` schema.
 
 use crate::args::RunOpts;
 use crate::core_lockstep::{self, CoreRun};
 use crate::exit::Exit;
 use crate::named_store::Set;
-use crate::profile::{Class, Profile, watched_input};
+use crate::profile::{Level, Profile, watched_input};
 use crate::profile_input::input_src;
 use crate::stages::{self, fail};
 use recant_core_model::energy::{Gating, Hold, Ledger, Prices, Tables};
@@ -72,7 +80,6 @@ pub(crate) struct CoreLedger {
     pub(crate) set: CoreSet,
     pub(crate) timing: Timing,
     pub(crate) run: CoreRun,
-    pub(crate) burns: u64,
 }
 
 pub(crate) struct Row {
@@ -105,19 +112,16 @@ pub(crate) fn prices(params: Option<&str>) -> Result<CoreSet, Exit> {
             picks.join(", ")
         )));
     };
-    let tables = Tables::committed().map_err(|e| fail(Exit::Internal, e))?;
-    let prices = Prices::at(&tables, *hz, pick).map_err(|e| fail(Exit::Internal, e))?;
+    let internal = |e: String| fail(Exit::Internal, e);
+    let tables = Tables::committed().map_err(internal)?;
+    let prices = Prices::at(&tables, *hz, pick).map_err(internal)?;
     if prices.params != set {
         return Err(usage(format!(
             "not the {pick} set the measured tables compose (crates/recant-energy/src/calibrate.rs)"
         )));
     }
-    let burn = set
-        .costs
-        .iter()
-        .find(|c| c.class == "burn")
-        .cloned()
-        .ok_or_else(|| usage("the set prices no burn class".into()))?;
+    let burn = set.costs.into_iter().find(|c| c.class == "burn");
+    let burn = burn.ok_or_else(|| internal(format!("{pick}: no burn class")))?;
     Ok(CoreSet { prices, file, burn })
 }
 
@@ -145,7 +149,7 @@ impl CoreLedger {
     }
 
     pub(crate) fn erased_bits(&self) -> u64 {
-        self.burns * WORD_BITS
+        self.run.erased * WORD_BITS
     }
 
     pub(crate) fn erased(&self, eta: f64) -> Pair {
@@ -155,7 +159,7 @@ impl CoreLedger {
             Base::Rev => p.pass_at(eta),
         };
         let k = &self.set.burn.k;
-        scale((k.lo * each.0, k.hi * each.1), self.burns as f64)
+        scale((k.lo * each.0, k.hi * each.1), self.run.erased as f64)
     }
 
     pub(crate) fn passes(&self) -> Vec<(&'static str, u64)> {
@@ -231,7 +235,6 @@ pub(crate) fn command(
     let (run, _) = core_lockstep::forward(m, timing, o.steps)
         .map_err(|e| fail(Exit::Internal, format!("{file}: the core: {e}")))?;
     let c = CoreLedger {
-        burns: profile.pisa.get(Class::Burn),
         profile,
         set,
         timing,
@@ -242,5 +245,25 @@ pub(crate) fn command(
         false => crate::profile_core_json::table(&c),
     };
     stages::say(&text)?;
-    Ok(exit)
+    if exit == Exit::Ok {
+        return Ok(exit);
+    }
+    let why = match c.profile.rmir.stopped {
+        Some(s) => format!(
+            "the R-MIR run stopped ({}: {}), so the exit is {}; the core ledger is of the PISA-T run, which finished",
+            s.name(),
+            outcome(&c.profile.rmir),
+            exit as u8
+        ),
+        None => format!(
+            "the PISA-T run ended {}, so the exit is {}",
+            outcome(&c.profile.pisa),
+            exit as u8
+        ),
+    };
+    Ok(fail(exit, format!("{file}: {why}")))
+}
+
+pub(crate) fn outcome(l: &Level) -> String {
+    format!("{}{}", l.outcome, stages::output_suffix(&l.output))
 }

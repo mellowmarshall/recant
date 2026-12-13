@@ -418,7 +418,7 @@ fn profile_literal_dash_reads_file_and_usage_errors_fail_before_reading_stdin() 
         (
             &["-", "--params", "one.params"],
             Exit::Usage,
-            "recant: `--params` is for --energy",
+            "recant: `--params` is for --energy or --core",
         ),
         (
             &["-", "--energy", "--params", "nope.params"],

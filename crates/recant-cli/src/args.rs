@@ -455,14 +455,19 @@ fn listing(cmd: &str, rest: &[String]) -> Result<bool, String> {
 }
 
 /// The options of `profile --energy` from its flag values; `--params`
-/// and `--cmos-ops` need `--energy`.
+/// needs `--energy` (or `--core`, which takes it before this), and
+/// `--cmos-ops` and `--cmos-rv32` need `--energy`.
 pub(crate) fn energy_opts<'a>(
     val: &impl Fn(&str) -> Option<&'a str>,
     energy: bool,
 ) -> Result<Option<EnergyOpts>, String> {
-    for f in ["--params", "--cmos-ops", "--cmos-rv32"] {
+    for (f, what) in [
+        ("--params", "--energy or --core"),
+        ("--cmos-ops", "--energy"),
+        ("--cmos-rv32", "--energy"),
+    ] {
         if val(f).is_some() && !energy {
-            return Err(format!("`{f}` is for --energy"));
+            return Err(format!("`{f}` is for {what}"));
         }
     }
     if val("--cmos-rv32").is_some() && val("--cmos-ops").is_some() {

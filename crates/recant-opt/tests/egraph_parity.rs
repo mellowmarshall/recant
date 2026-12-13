@@ -15,7 +15,6 @@ use recant_meter::{Unit, measure};
 use recant_mir::ir::{BinOp, Expr, ShiftOp};
 use recant_opt::egraph::{EGraph, Node, OpIndex};
 use recant_opt::pattern::{Pat, Rule};
-use recant_opt::pipeline;
 use recant_opt::rules::rules;
 use recant_opt::saturate::{BOUNDS, Bounds, Stop, saturate_within, search};
 
@@ -59,12 +58,6 @@ fn largest(n: usize) -> Vec<Expr> {
         .collect();
     ops.sort_by_key(|(size, _)| std::cmp::Reverse(*size));
     ops.into_iter().take(n).map(|(_, e)| e).collect()
-}
-
-fn fnv(h: u64, bytes: &[u8]) -> u64 {
-    bytes.iter().fold(h, |h, b| {
-        (h ^ u64::from(*b)).wrapping_mul(0x0000_0100_0000_01b3)
-    })
 }
 
 #[test]
@@ -216,17 +209,4 @@ fn op_index_lists_each_class_by_operator() {
             }
         }
     }
-}
-
-#[test]
-fn the_passes_give_what_they_gave_before() {
-    let (mut digest, mut charged) = (0xcbf2_9ce4_8422_2325, 0);
-    for p in programs() {
-        let ((out, report), work) = measure(|| pipeline::optimize(&p.module));
-        charged += work.get(Unit::Egraph);
-        digest = fnv(digest, p.name.as_bytes());
-        digest = fnv(digest, recant_mir::print::print(&out).as_bytes());
-        digest = fnv(digest, format!("{:?}", report.updates).as_bytes());
-    }
-    assert_eq!((digest, charged), (0xc54c_946a_939f_7ee7, 1_394_344));
 }

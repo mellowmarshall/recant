@@ -6,7 +6,6 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 pub struct Program {
-    pub name: String,
     pub module: Module,
 }
 
@@ -33,7 +32,7 @@ pub fn programs() -> Vec<Program> {
                 parsed => parsed.unwrap_or_else(|d| panic!("{name}: {d:?}")),
             };
             let module = recant_mir::lower::lower(&ast).unwrap_or_else(|d| panic!("{name}: {d:?}"));
-            Some(Program { name, module })
+            Some(Program { module })
         })
         .collect()
 }

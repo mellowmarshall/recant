@@ -8,7 +8,7 @@ mod vars;
 use recant_mir::invert;
 use recant_mir::ir::{Dir, Instr, Module, Proc};
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 const RUNTIME: &str = include_str!("runtime.c");
@@ -51,28 +51,44 @@ fn proc_of(m: &Module, p: Option<usize>) -> Result<&Proc, Error> {
     }
 }
 
-fn reached(m: &Module) -> Result<BTreeSet<Key>, Error> {
-    let mut seen: BTreeSet<Key> = BTreeSet::new();
+fn reached(m: &Module) -> Result<BTreeMap<Key, Vec<Key>>, Error> {
+    let mut graph: BTreeMap<Key, Vec<Key>> = BTreeMap::new();
     let mut work: Vec<Key> = vec![(None, false), (None, true)];
     while let Some(key) = work.pop() {
-        if !seen.insert(key) {
+        if graph.contains_key(&key) {
             continue;
         }
         let p = proc_of(m, key.0)?;
+        let mut callees = Vec::new();
         for b in &p.blocks {
             for i in &b.body {
                 if let Instr::Call { dir, proc, .. } = i {
                     proc_of(m, Some(*proc))?;
-                    let callee = (*dir == Dir::Backward) != key.1;
-                    work.push((Some(*proc), callee));
+                    callees.push((Some(*proc), (*dir == Dir::Backward) != key.1));
                 }
             }
         }
+        work.extend(callees.iter().copied());
+        graph.insert(key, callees);
     }
-    Ok(seen)
+    Ok(graph)
 }
 
-fn function(m: &Module, key: Key) -> Result<String, Error> {
+fn recursive(graph: &BTreeMap<Key, Vec<Key>>, key: Key) -> bool {
+    let mut seen = BTreeSet::new();
+    let mut work: Vec<Key> = graph[&key].clone();
+    while let Some(k) = work.pop() {
+        if k == key {
+            return true;
+        }
+        if seen.insert(k) {
+            work.extend(graph[&k].iter().copied());
+        }
+    }
+    false
+}
+
+fn function(m: &Module, key: Key, deep: bool) -> Result<String, Error> {
     let p = proc_of(m, key.0)?;
     let fail = |why: String| Error {
         proc: p.name.clone(),
@@ -87,35 +103,40 @@ fn function(m: &Module, key: Key) -> Result<String, Error> {
     let tree = shape::tree(&run).map_err(fail)?;
     let mut body = stmt::Body::new(&vars);
     body.nodes(&tree).map_err(fail)?;
+    let (enter, leave) = if deep {
+        ("    RC_ENTER();\n", "    RC_LEAVE();\n")
+    } else {
+        ("", "")
+    };
     Ok(format!(
-        "static void {}(uint32_t *restrict v)\n{{\n    (void)v;\n{}}}\n\n",
+        "static void {}(uint32_t *restrict v)\n{{\n    (void)v;\n{enter}{}{leave}}}\n\n",
         stmt::function_name(key.0, dir(key.1)),
         body.text
     ))
 }
 
-#[doc = "The C99 translation unit of `m`: the runtime, every procedure `main` reaches forward or backward, and a `main` that runs the program and prints its run line."]
-pub fn emit(m: &Module) -> Result<String, Error> {
-    let keys = reached(m)?;
+#[doc = "The C99 translation unit of `m`: the runtime, every procedure `main` reaches forward or backward, and a `main` that runs the program and prints its run line. With no `--store`, the native program starts with `msize` zero memory words, the size of the declared arrays."]
+pub fn emit(m: &Module, msize: u32) -> Result<String, Error> {
+    let graph = reached(m)?;
     let uses_memory = m.procs.iter().chain([&m.main]).any(|p| {
         p.blocks
             .iter()
             .any(|b| b.body.iter().any(|i| matches!(i, Instr::Mem { .. })))
     });
     let mut out = format!(
-        "{RUNTIME}\n#define RC_NVARS ((size_t){})\n#define RC_MEMORY {}\n\n",
+        "{RUNTIME}\n#define RC_NVARS ((size_t){})\n#define RC_MEMORY {}\n#define RC_MSIZE ((size_t){msize})\n\n",
         m.vars.len(),
         u8::from(uses_memory)
     );
-    for key in &keys {
+    for key in graph.keys() {
         out += &format!(
             "static void {}(uint32_t *restrict v);\n",
             stmt::function_name(key.0, dir(key.1))
         );
     }
     out.push('\n');
-    for key in &keys {
-        out += &function(m, *key)?;
+    for key in graph.keys() {
+        out += &function(m, *key, recursive(&graph, *key))?;
     }
     out += MAIN;
     Ok(out)

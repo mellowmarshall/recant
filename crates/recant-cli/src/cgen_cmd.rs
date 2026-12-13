@@ -23,14 +23,15 @@ pub(crate) fn emit_flag<'a>(
     }
 }
 
-pub(crate) fn write(a: &BuildArgs, raw: Module) -> Result<Exit, Exit> {
+pub(crate) fn write(a: &BuildArgs, raw: Module, need: Option<u32>) -> Result<Exit, Exit> {
     let m = if a.opt {
         crate::certify::optimized(&raw)
     } else {
         raw
     };
     stages::checked(&m, |_| Ok(()))?;
-    let c = recant_cgen::emit(&m)
+    let msize = need.filter(|_| stages::uses_memory(&m)).unwrap_or(0);
+    let c = recant_cgen::emit(&m, msize)
         .map_err(|e| stages::fail(Exit::Compile, format!("{}: {e}", a.path())))?;
     match &a.out {
         Some(o) => std::fs::write(o, c).map_err(|e| stages::fail(Exit::Io, format!("{o}: {e}")))?,

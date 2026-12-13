@@ -50,12 +50,7 @@ fn build(file: &Path, args: &[&str]) -> Ran {
     recant(&all)
 }
 
-fn check(file: &Path) -> usize {
-    let src = std::fs::read_to_string(file).expect("read the source");
-    let io = runs_with_io(&src).expect("run lines");
-    if io.is_empty() {
-        return 0;
-    }
+fn compile(file: &Path) -> Option<(Temp, Temp)> {
     let (c, bin) = (Temp::new("cgen.c"), Temp::new("cgen.bin"));
     let r = build(
         file,
@@ -68,7 +63,7 @@ fn check(file: &Path) -> usize {
             "{}: {r:?}",
             file.display()
         );
-        return 0;
+        return None;
     }
     assert_eq!(r.code, Exit::Ok, "{}: {r:?}", file.display());
     let cc = Command::new("cc")
@@ -80,6 +75,18 @@ fn check(file: &Path) -> usize {
         .expect("run cc");
     let why = String::from_utf8_lossy(&cc.stderr);
     assert!(cc.status.success(), "{}: {why}", file.display());
+    Some((c, bin))
+}
+
+fn check(file: &Path) -> usize {
+    let src = std::fs::read_to_string(file).expect("read the source");
+    let io = runs_with_io(&src).expect("run lines");
+    if io.is_empty() {
+        return 0;
+    }
+    let Some((_c, bin)) = compile(file) else {
+        return 0;
+    };
     let mut checked = 0;
     for IoRun { run, input, output } in io {
         if run.want == Outcome::Stop("SFuel".into()) {
@@ -166,4 +173,52 @@ fn emit_c_refuses_the_assembly_only_flags_and_an_unknown_form() {
     assert_eq!(r.code, Exit::Usage, "{r:?}");
     let r = build(&file, &["--emit", "wasm"]);
     assert_eq!(r.code, Exit::Usage, "{r:?}");
+}
+
+fn interpreted(file: &Path, args: &[&str]) -> (Option<i32>, String) {
+    let mut all = vec!["run", file.to_str().expect("utf-8 path")];
+    all.extend(args);
+    let r = recant(&all);
+    (Some(r.code as i32), r.out.trim_end().to_owned())
+}
+
+#[test]
+fn native_c_sizes_memory_from_the_declared_arrays_without_a_store() {
+    let file = spec().join("ed2027/array_expr_reads.rc");
+    let (_c, bin) = compile(&file).expect("it builds");
+    let want = interpreted(&file, &["--fuel", "4096", "--budget", "4096"]);
+    assert_eq!(want.0, Some(0), "{want:?}");
+    assert_eq!(native(bin.path(), &[]), want);
+}
+
+#[test]
+fn native_c_builds_a_program_without_variables() {
+    let file = Temp::with("novars.rc", "procedure main\n  skip\n");
+    let (_c, bin) = compile(file.path()).expect("it builds");
+    assert_eq!(native(bin.path(), &[]), (Some(0), "[]".to_owned()));
+}
+
+#[test]
+fn native_c_stops_a_deep_recursion_with_sfuel_and_matches_a_shallow_one() {
+    let src = "n acc\nprocedure main\n  call down\nprocedure down\n  if n == 0 then skip else\n    n -= 1;\n    acc += 2;\n    call down;\n    n += 1\n  fi n == 0\n";
+    let file = Temp::with("down.rc", src);
+    let (_c, bin) = compile(file.path()).expect("it builds");
+    let want = interpreted(file.path(), &["--store", "5,0", "--fuel", "100"]);
+    assert_eq!(want, (Some(0), "[5, 10]".to_owned()));
+    assert_eq!(native(bin.path(), &["--store", "5,0"]), want);
+    let deep = native(bin.path(), &["--store", "300000,0"]);
+    assert_eq!(deep, (Some(3), "stop SFuel".to_owned()));
+}
+
+#[test]
+fn native_c_refuses_a_malformed_word_list() {
+    let file = spec().join("io/stream.rc");
+    let (_c, bin) = compile(&file).expect("it builds");
+    for args in [
+        ["--input", "5,"],
+        ["--store", "1,,2"],
+        ["--store", "[0, 0]"],
+    ] {
+        assert_eq!(native(bin.path(), &args).0, Some(2), "{args:?}");
+    }
 }

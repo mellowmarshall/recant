@@ -1,15 +1,21 @@
 static int rc_usage(const char *argv0)
 {
-    fprintf(stderr, "usage: %s [--backward] [--store W,W,...] [--input W,W,...]\n", argv0);
+    fprintf(stderr, "usage: %s [--backward] [--store W,W,...] [--input W,W,...]\n"
+            "the words are decimal or 0x hexadecimal, separated by commas; --store is the\n"
+            "variables then the data memory; the program has no fuel: a recursion deeper\n"
+            "than RC_MAX_DEPTH stops with SFuel\n", argv0);
     return 2;
 }
+
+static const size_t rc_vars = RC_NVARS;
 
 static int rc_words(const char *s, uint32_t **out, size_t *n)
 {
     size_t cap = 0;
+    int more = 0;
     *out = NULL;
     *n = 0;
-    while (*s != '\0') {
+    while (*s != '\0' || more) {
         const char *p = s;
         int hex;
         int digits = 0;
@@ -17,7 +23,7 @@ static int rc_words(const char *s, uint32_t **out, size_t *n)
         while (*p == ' ') {
             p++;
         }
-        if (*p == '\0') {
+        if (*p == '\0' && !more) {
             break;
         }
         hex = p[0] == '0' && (p[1] == 'x' || p[1] == 'X');
@@ -45,7 +51,8 @@ static int rc_words(const char *s, uint32_t **out, size_t *n)
         while (*p == ' ') {
             p++;
         }
-        if (*p == ',') {
+        more = *p == ',';
+        if (more) {
             p++;
         } else if (*p != '\0') {
             return 0;
@@ -91,15 +98,22 @@ int main(int argc, char **argv)
         if (!rc_words(store, &w, &n)) {
             return rc_usage(argv[0]);
         }
-        if (n < RC_NVARS || (n > RC_NVARS && !RC_MEMORY)) {
-            fprintf(stderr, "--store has %lu words; the program has %lu variables\n", (unsigned long)n, (unsigned long)RC_NVARS);
+        if (n < rc_vars || (n > rc_vars && !RC_MEMORY)) {
+            fprintf(stderr, "--store has %lu words; the program has %lu variables\n", (unsigned long)n, (unsigned long)rc_vars);
             return 2;
         }
         if (n > 0) {
-            memcpy(v, w, RC_NVARS * sizeof *w);
+            memcpy(v, w, rc_vars * sizeof *w);
         }
-        rc_m = w + RC_NVARS;
-        rc_msize = (uint32_t)(n - RC_NVARS);
+        rc_m = w + rc_vars;
+        rc_msize = (uint32_t)(n - rc_vars);
+    } else if (RC_MEMORY && RC_MSIZE > 0) {
+        rc_m = (uint32_t *)calloc(RC_MSIZE + 1, sizeof *rc_m);
+        if (rc_m == NULL) {
+            fputs("recant: out of memory\n", stderr);
+            return 8;
+        }
+        rc_msize = (uint32_t)RC_MSIZE;
     }
     if (input != NULL && !rc_words(input, &rc_in, &rc_in_len)) {
         return rc_usage(argv[0]);
@@ -110,11 +124,11 @@ int main(int argc, char **argv)
         rc_main_f(v);
     }
     putchar('[');
-    for (k = 0; k < RC_NVARS; k++) {
+    for (k = 0; k < rc_vars; k++) {
         printf("%s%lu", k ? ", " : "", (unsigned long)v[k]);
     }
     for (k = 0; k < rc_msize; k++) {
-        printf("%s%lu", k + RC_NVARS ? ", " : "", (unsigned long)rc_m[k]);
+        printf("%s%lu", k + rc_vars ? ", " : "", (unsigned long)rc_m[k]);
     }
     putchar(']');
     rc_print_out();

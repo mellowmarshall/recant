@@ -488,7 +488,7 @@ fn build_help_man_and_completions_list_stdin() {
     let help = recant_in(tree.path(), &["--help"]);
     assert_eq!(help.code, Exit::Ok, "{help:?}");
     for want in [
-        "  recant build FILE.rc [-o OUT.s] [--emit asm|c] [--opt] [--msize N] [--budgets FILE]\n                   [--stats] [--json] [--zero-burn] [--stdin-filepath PATH] (input: FILE.rc|-)\n",
+        "  recant build FILE.rc [-o OUT] [--emit asm|c] [--opt] [--msize N] [--budgets FILE]\n                   [--stats] [--json] [--zero-burn] [--stdin-filepath PATH] (input: FILE.rc|-)\n",
         "output (exit 1); - reads the one source from stdin, after -- it is a file\n             named -; --stdin-filepath PATH names stdin in diagnostics, --stats and --json\n             and resolves its imports and project from PATH's directory\n",
     ] {
         assert!(help.out.contains(want), "{want}: {}", help.out);

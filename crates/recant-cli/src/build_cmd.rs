@@ -258,8 +258,8 @@ pub fn command(a: &BuildArgs) -> Result<Exit, Exit> {
     let input = read_input(a)?;
     let prepared = prepare(&input)?;
     if a.emit_c {
-        let (raw, _) = gate_budgets(input, prepared, a.budgets.as_deref())?;
-        return crate::cgen_cmd::write(a, raw);
+        let (raw, need) = gate_budgets(input, prepared, a.budgets.as_deref())?;
+        return crate::cgen_cmd::write(a, raw, need);
     }
     let (compiled, msize) = compile_prepared(a, input, prepared)?;
     let stats = Stats::of(&compiled);

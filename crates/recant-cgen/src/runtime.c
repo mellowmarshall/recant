@@ -21,12 +21,20 @@
 #define RC_UNUSED
 #endif
 
+#ifndef RC_MAX_DEPTH
+#define RC_MAX_DEPTH 65536
+#endif
+
 #ifdef RECANT_UNCHECKED
 #define RC_ASSERT(c) ((void)(0 && (c)))
 #define RC_REQUIRE(c, why) ((void)(0 && (c) && (why)))
+#define RC_ENTER() ((void)0)
+#define RC_LEAVE() ((void)0)
 #else
 #define RC_ASSERT(c) do { if (!(c)) rc_stop(RC_SASSERT); } while (0)
 #define RC_REQUIRE(c, why) do { if (!(c)) rc_stop(why); } while (0)
+#define RC_ENTER() do { if (++rc_depth > RC_MAX_DEPTH) rc_stop(RC_SFUEL); } while (0)
+#define RC_LEAVE() (--rc_depth)
 #endif
 
 static uint32_t *rc_m;
@@ -37,6 +45,7 @@ static size_t rc_in_pos;
 static uint32_t *rc_out;
 static size_t rc_out_len;
 static size_t rc_out_cap;
+static RC_UNUSED long rc_depth;
 
 static void rc_print_out(void)
 {

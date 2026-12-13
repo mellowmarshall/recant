@@ -14,6 +14,7 @@ pub mod analyze_json;
 pub(crate) mod analyze_lifted;
 pub mod analyze_sites;
 pub mod apps_auv;
+pub mod apps_auv_ekf;
 pub mod apps_auv_tank;
 pub mod apps_battery;
 pub mod apps_battery_ekf;

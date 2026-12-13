@@ -17,7 +17,10 @@
 //! the records' forward [`Ledger::of`] totals; its tank is
 //! `recant_engine::apps_tank::profile` of the one configuration. Baseline
 //! A is `ekf_q16` scaled from its [`EKF_STEPS`] steps to
-//! [`STREAM_STEPS`]: a 4-state range-bearing EKF, another filter [I].
+//! [`STREAM_STEPS`]: a 4-state range-bearing EKF, another filter [I]. That
+//! filter as `std/ekf_q16.rc` does not map onto the array (its store words
+//! pass the registers of `map_mem`'s 12 PEs); App 2's tick prices it on
+//! Recant-Core ([`crate::apps_auv_ekf`]).
 
 use recant_ast::runs::{Outcome, runs};
 use recant_engine::apps_orbital::mid_eta;

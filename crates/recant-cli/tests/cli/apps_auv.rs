@@ -2,15 +2,22 @@
 //! tick of the real lifted `pid::PidQ15::step` on the Recant-Core model,
 //! from `recant-workloads`' own RV32IM IR, against the native step and
 //! Baseline A's measured `ekf_q16` and `pid` rows; the lifter's live
-//! refusal of both EKF entries; the #18 bank tank on the core's own traces.
+//! refusal of both EKF entries; the EKF step as `std/ekf_q16.rc` on the
+//! core, the first of Baseline A's steps against the native `EkfQ16`, and
+//! its run scaled from it (#2022); the #18 bank tank on the core's own
+//! traces.
 
 use crate::tiers::root;
 use recant_cli::apps_auv::{self, EKF_STEPS, MODES, NOT_PRICED, TICK_HZ};
+use recant_cli::apps_auv_ekf::{self, PRIOR, PRIOR_VAR, TRUTH};
 use recant_cli::apps_auv_tank;
 use recant_cli::scorecard::emit_workloads_ir;
 use recant_core_model::energy::{Baseline, Hold, Prices, Tables};
 use recant_core_model::timing::Timing;
+use recant_workloads::cordic::vector;
+use recant_workloads::ekf_q16::EkfQ16;
 use recant_workloads::pid::{GainsQ16, PidQ15};
+use recant_workloads::qmatrix::{Fmt, QMat};
 use std::path::PathBuf;
 
 /// Baseline A's per-tick figures are its measured rows over their own run
@@ -67,6 +74,20 @@ fn tier2_auv_tick_runs_lifted_pid_on_the_core_against_native_and_baseline_a() {
     }
     assert_eq!(tick.integ, native.integrator());
 
+    let m = apps_auv_ekf::model().expect("the model");
+    let p0: Vec<i64> = (0..16)
+        .map(|k| if k % 5 == 0 { PRIOR_VAR[k / 5] } else { 0 })
+        .collect();
+    let rows: Vec<&[i64]> = p0.chunks(4).collect();
+    let mut ekf = EkfQ16::new(PRIOR.to_vec(), QMat::from_rows(Fmt::Q32, &rows).unwrap());
+    let z = vector(TRUTH[0] + TRUTH[2], TRUTH[1] + TRUTH[3]);
+    ekf.predict(&m).unwrap();
+    ekf.update(&m, &[z.magnitude as i32, z.angle]).unwrap();
+    let s = &tick.ekf_step;
+    assert_eq!(s.x[..], ekf.x[..]);
+    assert_eq!((s.core.burns, s.core.erased), (0, 0));
+    assert!(s.core.lockstep >= 2 * s.core.events.retired && s.core.events.retired > 0);
+
     // every pick, both hold modes, every η; ratios against `pid` only
     let rows = apps_auv::rows(&tick, &t, &prices).expect("the rows");
     let etas: usize = prices.iter().map(|p| p.etas().len()).sum();
@@ -76,6 +97,13 @@ fn tier2_auv_tick_runs_lifted_pid_on_the_core_against_native_and_baseline_a() {
         let (rc, rr) = r.ratios();
         assert!(rc.0 > 0.0 && rc.0 <= rc.1 && rr.0 >= rc.0, "{r:?}");
         assert!(r.ekf_a > r.pid_a, "{r:?}");
+        let (ec, er) = r.ekf_ratios();
+        assert!(ec.0 > 0.0 && ec.0 <= ec.1 && er.0 >= ec.0, "{r:?}");
+        assert!(r.ekf_core.0 > r.core.1, "{r:?}");
+    }
+    let ekf_cycles = tick.ekf_step.core.events.cycles as f64;
+    for p in &prices {
+        assert!(ekf_cycles > p.hz / TICK_HZ, "{}: {ekf_cycles}", p.name);
     }
     for p in &prices {
         for &eta in p.etas() {
@@ -100,7 +128,10 @@ fn tier2_auv_tick_runs_lifted_pid_on_the_core_against_native_and_baseline_a() {
         "## App 2: auv_drone_kalman_pid (#46)",
         NOT_PRICED,
         "refused: ",
-        "not priced [I]",
+        "`std/ekf_q16.rc` (#2022)",
+        "EKF step core (nJ)",
+        "EKF run core, step × 8, scaled [I] (nJ)",
+        "that step × 8, scaled, not run [I]",
         "CALIBRATED (stage2-10MHz",
         "UNCALIBRATED (stage2-1MHz",
         "Continuous vs burst, one control tick at 100 Hz [I]",
@@ -109,6 +140,9 @@ fn tier2_auv_tick_runs_lifted_pid_on_the_core_against_native_and_baseline_a() {
     ] {
         assert!(md.contains(want), "{want}:\n{md}");
     }
+    let run = tick.ekf_step.core.events.cycles * EKF_STEPS as u64;
+    let scaled = format!("scaled, not run [I]: {run} core cycles");
+    assert!(md.contains(&scaled), "{scaled}:\n{md}");
     assert_eq!(md, apps_auv::markdown(&tick, &rows, &tank), "deterministic");
 
     crate::apps_battery::check_with_auv(&tick);

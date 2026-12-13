@@ -52,11 +52,11 @@ recant-opt = { path = "../recant-opt" }
 recant-smt = { path = "../recant-smt" }
 recant-spice = { path = "../recant-spice" }
 recant-syntax = { path = "../recant-syntax" }
+recant-workloads = { path = "../recant-workloads" }
 
 [dev-dependencies]
 recant-lift-kernels = { path = "../recant-lift-kernels" }
 recant-meter-budgets = { path = "../recant-meter-budgets" }
-recant-workloads = { path = "../recant-workloads" }
 
 [lints]
 workspace = true

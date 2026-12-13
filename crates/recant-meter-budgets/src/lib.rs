@@ -116,7 +116,7 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
             // new and raised budgets alone (whole `aes128::encrypt_block`);
             // #1179 raised Emu, Interp, Lift, LiftIr and SmtIr by its
             // new budgets alone (whole `aes128::decrypt_block`)
-            (Emu, 1_090_669_000),
+            (Emu, 1_094_574_688),
             // #53 raised Interp by its differential η report's budget
             // alone (2_800_000)
             // #25 raised Emu, Interp, Query, Egraph, Compile, Lift, Core and
@@ -128,15 +128,18 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
             // block run lines)
             // #2009 raised Emu, Interp, Query, Egraph, Parse, Compile and Child
             // by its `std/fft.rc` sweep's budget alone
+            // #2022 raised Emu, Parse, Compile and Core by the raises of its
+            // example-run sweep (scoped/ekf_q16.rc), its native C sweep
+            // (Parse) and its AUV tick (one EKF step on the core) alone
             (Interp, 188_000_000),
             (Query, 2_656_000_000),
             (Egraph, 3_315_000),
-            (Parse, 53_834_000),
-            (Compile, 661_962_000),
+            (Parse, 54_369_519),
+            (Compile, 662_703_983),
             (Lift, 800_100),
             (Deflate, 1_400_000),
             (Extern, 2_200_000),
-            (Core, 38_372_016),
+            (Core, 78_528_199),
             (Route, 110_000_000),
             (Sweep, 27_000_000),
             (LiftIr, 1_125_500_000),

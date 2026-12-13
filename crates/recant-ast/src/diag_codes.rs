@@ -137,7 +137,7 @@ pub(crate) const TABLE: &[CodeInfo] = &[
         Kind::WellFormed,
         13,
         "param-recursion",
-        "a parameterized procedure calls or uncalls itself, directly or through other procedures: parameterized procedures are specialized per call site and cannot be recursive",
+        "a procedure with an array parameter, or a record parameter with an array field, calls or uncalls itself, directly or through other procedures: on a cycle, a procedure has one copy over home words, and an array parameter would need a run-time slice",
         "R-CALL",
     ),
     row(

@@ -111,6 +111,7 @@ mod match_arm_guard;
 mod match_indexed;
 mod match_patterns;
 mod match_stmt;
+mod param_homes;
 mod params;
 pub mod parse;
 pub mod pegcheck;

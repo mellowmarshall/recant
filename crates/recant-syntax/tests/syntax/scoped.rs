@@ -430,22 +430,23 @@ fn duplicate_and_shadowing_params_are_refused() {
 }
 
 #[test]
-fn param_recursion_is_refused_but_zero_arg_recursion_calling_helper_is_allowed() {
-    rejects(
-        "scoped/chacha_qr_proc.rc",
-        "c += d; b ^= c; b rotl= 7",
-        "call qr(a, b, c, d)",
-        Code::ParamRecursion,
-        At::Edit(0, 0, 8),
-        "qr",
-        "cannot call itself recursively",
-    );
-    let mutual = "x\n\
+fn param_recursion_is_refused_only_through_array_parameters() {
+    let scalar = "x\n\
                   procedure f(a)\n  call g(a)\n\
                   procedure g(b)\n  call f(b)\n\
                   procedure main\n  call f(x)";
-    let ds = parse_checked(mutual).expect_err("mutual param recursion refused");
+    parse_checked(scalar).expect("mutual scalar param recursion takes homes");
+    let mutual = "x\narray v[2]\n\
+                  procedure f(array a[2])\n  call g(a)\n\
+                  procedure g(array b[2])\n  call f(b)\n\
+                  procedure main\n  call f(v)";
+    let ds = parse_checked(mutual).expect_err("mutual array param recursion refused");
     assert!(ds.iter().all(|d| d.code == Code::ParamRecursion), "{ds:?}");
+    assert!(
+        ds.iter()
+            .all(|d| d.message.contains("would need a run-time slice")),
+        "{ds:?}"
+    );
     assert_eq!(ds.len(), 2);
 
     let ok = "k x\n\

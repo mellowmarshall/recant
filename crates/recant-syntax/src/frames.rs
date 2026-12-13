@@ -213,13 +213,13 @@ fn raw_memory(body: &[RawStmt]) -> bool {
 }
 
 /// Which procedures each procedure reaches along `call` and `uncall`.
-struct Cycles {
+pub(crate) struct Cycles {
     by_name: HashMap<String, usize>,
     reach: Vec<HashSet<usize>>,
 }
 
 impl Cycles {
-    fn new(procs: &[RawProc]) -> Self {
+    pub(crate) fn new(procs: &[RawProc]) -> Self {
         let mut by_name = HashMap::new();
         for (i, p) in procs.iter().enumerate() {
             by_name.entry(p.name.text.clone()).or_insert(i);
@@ -244,6 +244,11 @@ impl Cycles {
             })
             .collect();
         Cycles { by_name, reach }
+    }
+
+    /// Whether procedure `i` reaches itself.
+    pub(crate) fn recursive(&self, i: usize) -> bool {
+        self.reach[i].contains(&i)
     }
 
     /// Whether a call from `caller` to `callee` with `frame` open is framed.

@@ -170,6 +170,7 @@ mod profile_analyze_zero_burn;
 mod profile_core;
 mod record_arrays;
 mod recursive_frames;
+mod recursive_params;
 mod repl;
 mod repl_v10;
 mod repl_v11;

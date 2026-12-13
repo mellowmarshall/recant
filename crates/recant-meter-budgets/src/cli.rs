@@ -13,9 +13,10 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Parse, 326_899),
             // 86_563 before #2000 (236_706 spent × 1.25; 85_087 before #938)
             (Compile, 295_883),
-            // 5_638_381 before #2000 (6_489_247 spent × 1.25; 4_409_745
-            // before #976 added scoped/ekf_1d_q16.rc)
-            (Core, 8_111_559),
+            // 8_111_559 before #2020 added scoped/recursive_params.rc and
+            // scoped/recursive_fns.rc (10_489_260 spent × 1.25; 5_638_381
+            // before #2000, 4_409_745 before #976)
+            (Core, 13_111_575),
         ],
     ),
     (

@@ -515,9 +515,13 @@ fn l2_disjoint_struct_and_field_aliasing_is_enforced() {
                                  procedure main\n  call f(p.a)";
     parse_checked(disjoint_global_field).expect("disjoint global field allowed");
 
-    // 6. Struct parameter recursion is refused
+    // 6. Struct parameter recursion takes homes; an array field is refused
     let rec = "struct Pair { a, b }\nstruct Pair p\n\
                procedure f(struct Pair s)\n  call f(s)\n\
+               procedure main\n  call f(p)";
+    parse_checked(rec).expect("record of scalars recursion");
+    let rec = "struct Buf { a, array d[2] }\nstruct Buf p\n\
+               procedure f(struct Buf s)\n  call f(s)\n\
                procedure main\n  call f(p)";
     assert_eq!(codes_of(rec), [Code::ParamRecursion]);
 }

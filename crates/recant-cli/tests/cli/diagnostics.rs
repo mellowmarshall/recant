@@ -148,8 +148,8 @@ fn malformed() -> Vec<(String, String)> {
         ),
         (
             "param-recursion",
-            "scoped/chacha_qr_proc.rc",
-            &[("c += d; b ^= c; b rotl= 7", "call qr(a, b, c, d)")],
+            "scoped/array_mix_proc.rc",
+            &[("dst[i] rotl= 3;", "call mix(dst, src, key);")],
         ),
         (
             "array-size-zero",

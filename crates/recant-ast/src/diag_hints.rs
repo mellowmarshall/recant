@@ -48,7 +48,7 @@ impl Code {
                 "pass distinct words; to use a global the callee reads, pass it as a parameter instead"
             }
             Code::ParamRecursion => {
-                "remove the recursive call: only a procedure with no parameters may call itself"
+                "pass the array's words as scalar parameters, or remove the recursive call: a recursive procedure takes only scalar and record-of-scalar parameters"
             }
             Code::ArraySize => {
                 "give the array a length of 1 or more, keep the total below 2^32 words, or pass an array of the parameter's length"

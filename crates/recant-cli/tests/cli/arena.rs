@@ -139,3 +139,27 @@ fn arena_release_stops_unless_the_block_is_newest_and_zero() {
         assert_eq!(store(&r.out)[..5], [0, 0, 0, 0, 2], "{engine}: {r:?}");
     }
 }
+
+#[test]
+fn arena_release_with_a_wrapping_length_stops_before_any_write() {
+    let src = "edition \"2027\"\n\nimport \"std/arena.rc\" as arena\n\nar: arena::Arena<8>\n\
+               n1: u32\nn2: u32\nb1: u32\nb2: u32\n\nfn main() {\n  cant ar.alloc(&n1, &mut b1)\n  \
+               cant ar.release(&n2, &mut b2)\n}\n";
+    let f = Temp::with("arena-wrap.rc", src);
+    let path = f.path().to_str().expect("utf-8 path");
+    let set = ["--set", "n1=3", "--set", "b2=5", "--set", "n2=4294967294"];
+    for engine in ["mir", "emu", "native"] {
+        let r = run(path, engine, &set);
+        assert!(r.out.contains("stop SAssert"), "{engine}: {r:?}");
+        if engine == "native" {
+            continue;
+        }
+        let mut args = set.to_vec();
+        args.push("--json");
+        let r = run(path, engine, &args);
+        let at = r.out.find("store_at_stop").expect("a stop store");
+        let stop: String = r.out[at..].chars().filter(|c| !c.is_whitespace()).collect();
+        assert!(stop.contains("\"ar__top\":3"), "{engine}: {stop}");
+        assert!(stop.contains("\"b2\":5"), "{engine}: {stop}");
+    }
+}

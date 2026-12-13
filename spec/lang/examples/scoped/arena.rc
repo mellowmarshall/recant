@@ -28,6 +28,7 @@ impl<const N: u32> Arena<N> {
       }
     }
     assert base + n == self.top
+    assert n <= self.top
   }
   /// Give back the newest block, whose words the caller made zero again,
   /// and clear base.

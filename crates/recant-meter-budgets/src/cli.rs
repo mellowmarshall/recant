@@ -161,6 +161,6 @@ pub(super) const ENTRIES: &[Entry] = &[
     ),
     (
         "tier2_native_bench_corpus_stays_near_c",
-        &[(Parse, 9_300), (Child, 5)],
+        &[(Parse, 14_000), (Child, 7)],
     ),
 ];

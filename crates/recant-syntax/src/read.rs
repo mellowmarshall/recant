@@ -238,7 +238,7 @@ impl<'a> Reader<'a> {
         mut vars: Vec<Name>,
         mut slots: Vec<Name>,
         mut layout: ArrayLayout,
-        struct_layout: StructLayout,
+        mut struct_layout: StructLayout,
         suppressed: HashSet<String>,
         mut raw_procs: Vec<RawProc>,
         imported_count: usize,
@@ -262,6 +262,29 @@ impl<'a> Reader<'a> {
             &slot_names,
             &mut errors,
         );
+        let homed = params::check(
+            &vars,
+            &slots,
+            &layout,
+            &struct_layout,
+            &suppressed,
+            &raw_procs,
+            &mut errors,
+        );
+        let homed = if errors.is_empty() {
+            let (s, l) = (&mut struct_layout, &layout);
+            crate::param_homes::rewrite(
+                &mut raw_procs,
+                &homed,
+                &vars,
+                &mut slots,
+                l,
+                s,
+                &mut errors,
+            )
+        } else {
+            HashSet::new()
+        };
         crate::frames::rewrite(
             &mut raw_procs,
             &vars,
@@ -272,15 +295,10 @@ impl<'a> Reader<'a> {
         );
         // a contract's template is built from the procedures as read
         let raw = (!self.contracts.borrow().list.is_empty()).then(|| raw_procs.clone());
-        let expanded = params::expand(
-            &vars,
-            &slots,
-            &layout,
-            &struct_layout,
-            &suppressed,
-            raw_procs,
-            &mut errors,
-        );
+        let mut expanded = params::expand(&layout, &struct_layout, raw_procs, &mut errors);
+        if let Some(x) = &mut expanded {
+            crate::param_homes::release(x, &homed);
+        }
         if !errors.is_empty() {
             return Err(recant_ast::diag::sorted_unique(errors));
         }

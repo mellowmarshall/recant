@@ -184,7 +184,7 @@ pub const LAWS: &[Law] = &[
         id: "L10",
         name: "Termination and bounded resources",
         status: Status::Partial,
-        summary: "a `for` loop has constant bounds and owns its index, a parameterized procedure does not recurse, the cost inference names every loop with no proven bound, and a contract proof shows its run ends within its fuel; a `from` loop with `invariant` and `decreases` clauses is proved to end for every input (its measure falls on each return, so at most 2^32 returns) by `recant check --prove`; an unannotated `from` loop's termination is not proved, and a run is bounded by fuel",
+        summary: "a `for` loop has constant bounds and owns its index, a procedure with an array parameter does not recurse, a recursion stops when its frames pass 64 words, the cost inference names every loop with no proven bound, and a contract proof shows its run ends within its fuel; a `from` loop with `invariant` and `decreases` clauses is proved to end for every input (its measure falls on each return, so at most 2^32 returns) by `recant check --prove`; an unannotated `from` loop's termination is not proved, and a run is bounded by fuel",
         enforced_by: &[BY_CHECK, BY_COST, BY_SPEC],
         codes: &[
             Code::IndexWrite,

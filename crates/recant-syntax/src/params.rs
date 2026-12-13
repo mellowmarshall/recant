@@ -9,8 +9,9 @@
 //!   struct/field is passed twice to one call, and no argument aliases a
 //!   declared global variable, array, or struct field referenced directly or
 //!   transitively by the callee (`R-WF-012` `aliased-argument`);
-//! - parameterized procedures cannot be recursive, directly or indirectly
-//!   (`R-WF-013` `param-recursion`);
+//! - a parameterized procedure on a call-graph cycle has no array
+//!   parameter and no record parameter with an array field (`R-WF-013`
+//!   `param-recursion`); the others take homes ([`crate::param_homes`]);
 //! - a `for` loop index cannot be passed to a parameter written by the
 //!   callee (`R-WF-009` `index-write`);
 //! - every parameterized procedure's body is checked for `R-WF-003`,
@@ -139,50 +140,68 @@ pub(crate) struct RawProc {
     pub(crate) withs: Vec<WithBlock>,
 }
 
-/// Expand parameterized procedures and named arrays into core 0-arg procedures.
-///
-/// When the program uses no procedure parameters, no call arguments, and no
-/// arrays, statements peel straight to core [`Procedure`]s so every existing
-/// check-phase diagnostic stays unchanged.
-pub(crate) fn expand(
+fn uses_params(procs: &[RawProc]) -> bool {
+    (procs.iter()).any(|p| !p.params.is_empty() || body_has_args(&p.body))
+}
+
+/// Check the calls and parameterized procedures of a program, before
+/// [`expand`]; returns which procedures take homes
+/// ([`crate::param_homes::homed`]).
+pub(crate) fn check(
     vars: &[Name],
     slots: &[Name],
     layout: &ArrayLayout,
     structs: &StructLayout,
     suppressed: &HashSet<String>,
+    procs: &[RawProc],
+    errors: &mut Vec<Diagnostic>,
+) -> Vec<bool> {
+    if uses_params(procs) {
+        let table = ProcTable::new(vars, slots, layout, structs, suppressed, procs, errors);
+        table.check_all(errors);
+        return table.homed;
+    }
+    if !layout.arrays.is_empty() || procs.iter().any(|p| body_has_arrays(&p.body)) {
+        let known_scalars: HashSet<String> =
+            vars.iter().chain(slots).map(|v| v.text.clone()).collect();
+        let mut sup = suppressed.clone();
+        sup.extend(layout.arrays.keys().cloned());
+        for p in procs {
+            arrays::check_body_accesses(&p.body, &known_scalars, &sup, errors);
+        }
+    }
+    Vec::new()
+}
+
+/// Expand parameterized procedures and named arrays into core 0-arg procedures.
+///
+/// When the program uses no procedure parameters and no call arguments,
+/// statements peel straight to core [`Procedure`]s.
+pub(crate) fn expand(
+    layout: &ArrayLayout,
+    structs: &StructLayout,
     procs: Vec<RawProc>,
     errors: &mut Vec<Diagnostic>,
 ) -> Option<ExpandedProcs> {
-    let uses_params = procs
-        .iter()
-        .any(|p| !p.params.is_empty() || body_has_args(&p.body));
-    let uses_arrays = !layout.arrays.is_empty() || procs.iter().any(|p| body_has_arrays(&p.body));
-    if !uses_params {
-        if uses_arrays {
-            let known_scalars: HashSet<String> =
-                vars.iter().chain(slots).map(|v| v.text.clone()).collect();
-            let mut sup = suppressed.clone();
-            sup.extend(layout.arrays.keys().cloned());
-            for p in &procs {
-                arrays::check_body_accesses(&p.body, &known_scalars, &sup, errors);
-            }
-        }
+    if !errors.is_empty() {
+        return None;
+    }
+    if !uses_params(&procs) {
         let empty = HashMap::new();
         let loops: Loops = (procs.iter())
             .map(|p| (p.name.text.clone(), raw_loops(&p.body, &empty)))
             .collect();
-        return errors.is_empty().then(|| ExpandedProcs {
+        return Some(ExpandedProcs {
             procs: procs.into_iter().map(|p| peel_proc(p, layout)).collect(),
             loops,
             ..ExpandedProcs::default()
         });
     }
-    let table = ProcTable::new(vars, slots, layout, structs, suppressed, &procs, errors);
-    table.check_all(errors);
-    if !errors.is_empty() {
-        return None;
+    let mut by_name = HashMap::new();
+    for (i, p) in procs.iter().enumerate() {
+        by_name.entry(p.name.text.as_str()).or_insert(i);
     }
-    specialize_all(&procs, &table.by_name, layout, structs, errors)
+    specialize_all(&procs, &by_name, layout, structs, errors)
 }
 
 /// Run call-level checks (arity, argument kind/size, L2 aliasing, `for` index
@@ -252,6 +271,8 @@ struct ProcTable<'a> {
     by_name: HashMap<&'a str, usize>,
     /// Call-graph reachability and parameter-write facts.
     graph: CallGraph,
+    /// Which procedures take homes ([`crate::param_homes`]).
+    homed: Vec<bool>,
 }
 
 impl<'a> ProcTable<'a> {
@@ -287,6 +308,7 @@ impl<'a> ProcTable<'a> {
             }
         }
         let graph = CallGraph::analyze(&declared, &declared_arrays, structs, &by_name, procs);
+        let homed = crate::param_homes::homed(procs, structs);
         ProcTable {
             procs,
             declared,
@@ -297,6 +319,7 @@ impl<'a> ProcTable<'a> {
             uses_arrays,
             by_name,
             graph,
+            homed,
         }
     }
 
@@ -402,15 +425,17 @@ impl<'a> ProcTable<'a> {
             return;
         };
         let callee = &self.procs[callee_idx];
-        if !self.procs[caller].params.is_empty() && self.graph.can_reach(callee_idx, caller) {
+        let why = (self.procs[caller].params.iter())
+            .find_map(|q| crate::param_homes::unhomed(q, self.structs));
+        if let Some(why) = why.filter(|_| self.graph.can_reach(callee_idx, caller)) {
             let msg = if callee_idx == caller {
                 format!(
-                    "parameterized procedure `{}` cannot call itself recursively",
+                    "parameterized procedure `{}` cannot call itself recursively: {why}",
                     self.procs[caller].name.text
                 )
             } else {
                 format!(
-                    "parameterized procedure `{}` cannot recurse through `{}`",
+                    "parameterized procedure `{}` cannot recurse through `{}`: {why}",
                     self.procs[caller].name.text, callee.name.text
                 )
             };
@@ -497,6 +522,16 @@ impl<'a> ProcTable<'a> {
                 param,
                 &callee.name.text,
                 self.graph.globals(callee_idx, param.borrow),
+                self.structs,
+                errors,
+            );
+        }
+        if self.homed[callee_idx] {
+            crate::param_homes::check_moved(
+                args,
+                callee,
+                self.graph.globals(callee_idx, borrow::Borrow::Bare),
+                self.graph.globals(callee_idx, borrow::Borrow::Shared),
                 self.structs,
                 errors,
             );

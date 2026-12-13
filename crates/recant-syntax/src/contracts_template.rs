@@ -112,6 +112,11 @@ fn template<'a>(
     if p.params.is_empty() {
         return Ok(None);
     }
+    if (by_name.get(proc)).is_some_and(|&i| crate::frames::Cycles::new(x.raw).recursive(i)) {
+        return Err(format!(
+            "`{proc}` is recursive and has parameters, so its contract has no template"
+        ));
+    }
     let mut taken = taken(x);
     let mut structs = x.structs.clone();
     let mut layout = x.layout.clone();

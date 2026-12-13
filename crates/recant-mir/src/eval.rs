@@ -11,7 +11,7 @@ fn b2w(b: bool) -> u32 {
 
 /// A shift by `k` bits; `k` of 32 or more gives 0 (core.bend `shlk`,
 /// `shrk`; the right shift is logical).
-fn shift(op: ShiftOp, w: u32, k: u32) -> u32 {
+pub fn shift(op: ShiftOp, w: u32, k: u32) -> u32 {
     match op {
         ShiftOp::Left => w.checked_shl(k).unwrap_or(0),
         ShiftOp::Right => w.checked_shr(k).unwrap_or(0),

@@ -13,8 +13,13 @@
 //! found first and applied after, in the order of the rules and classes,
 //! so the result does not depend on hashing.
 
-use crate::egraph::{EGraph, Id, Node};
-use crate::pattern::{Cond, Pat, Rule, build, konst};
+mod matching;
+
+pub use matching::{Subst, holds};
+
+use crate::egraph::{EGraph, Id, OpIndex};
+use crate::pattern::{Rule, build};
+use matching::{Inline, Slots, each_match};
 
 /// The most rounds of matching.
 pub const MAX_ITERS: usize = 8;
@@ -58,135 +63,13 @@ pub enum Stop {
     Conflict,
 }
 
-/// A match: the classes of the variables, the words of the parameters.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Subst {
-    /// The class of each variable.
-    pub vars: Vec<Option<Id>>,
-    /// The word of each parameter.
-    pub params: Vec<Option<u32>>,
-}
-
-fn bind<T: Copy + PartialEq>(
-    slot: &mut [Option<T>],
-    i: usize,
-    v: T,
-    eq: impl Fn(T, T) -> bool,
-) -> bool {
-    match slot[i] {
-        Some(w) => eq(w, v),
-        None => {
-            slot[i] = Some(v);
-            true
-        }
-    }
-}
-
-/// The matches of `p` in class `a`, extending `s`, while `out` holds fewer
-/// than `cap`.
-fn matches(g: &EGraph, p: &Pat, a: Id, s: Subst, out: &mut Vec<Subst>, cap: usize) {
-    if out.len() >= cap {
-        return;
-    }
-    let word = g.facts(a).word;
-    match p {
-        Pat::Var(i) => {
-            let mut s = s;
-            if bind(&mut s.vars, *i, a, |x, y| g.find(x) == g.find(y)) {
-                out.push(s);
-            }
-        }
-        Pat::Param(i) => {
-            let mut s = s;
-            if let Some(w) = word
-                && bind(&mut s.params, *i, w, |x, y| x == y)
-            {
-                out.push(s);
-            }
-        }
-        Pat::Lit(k) => {
-            if word == Some(*k) {
-                out.push(s);
-            }
-        }
-        Pat::Bin(op, pa, pb) => {
-            for n in g.nodes(a) {
-                if let Node::Bin(o, x, y) = n
-                    && o == op
-                {
-                    let mut left = Vec::new();
-                    matches(g, pa, *x, s.clone(), &mut left, cap);
-                    for t in left {
-                        matches(g, pb, *y, t, out, cap);
-                    }
-                }
-            }
-        }
-        Pat::Not(pa) => {
-            for n in g.nodes(a) {
-                if let Node::Not(x) = n {
-                    matches(g, pa, *x, s.clone(), out, cap);
-                }
-            }
-        }
-        Pat::Shift(op, pa, pk) => {
-            for n in g.nodes(a) {
-                if let Node::Shift(o, x, k) = n
-                    && o == op
-                {
-                    let mut t = s.clone();
-                    let ok = match &**pk {
-                        Pat::Param(i) => bind(&mut t.params, *i, *k, |x, y| x == y),
-                        Pat::Lit(l) => l == k,
-                        _ => false,
-                    };
-                    if ok {
-                        matches(g, pa, *x, t, out, cap);
-                    }
-                }
-            }
-        }
-        // `Rule::parse` keeps ctz out of a left side
-        Pat::Ctz(_) => {}
-    }
-}
-
-/// Do `r`'s conditions hold for match `s`?
-pub fn holds(g: &EGraph, r: &Rule, s: &Subst) -> bool {
-    r.conds.iter().all(|c| match c {
-        Cond::Holds(p) => konst(p, &s.params).is_some_and(|w| w != 0),
-        Cond::Disjoint(i, j) => match (s.vars[*i], s.vars[*j]) {
-            (Some(a), Some(b)) => g.disjoint(a, b),
-            _ => false,
-        },
-    })
-}
-
 /// The matches of `r` in `g` whose conditions hold, each with its class:
 /// all of them, or the first `cap` the classes give (`cap` bounds the
 /// matches found, before the conditions are checked).
 pub fn search(g: &EGraph, r: &Rule, cap: usize) -> Vec<(Id, Subst)> {
-    counted(g, r, cap).1
-}
-
-/// [`search`] with `cap`, and how many matches it found before the
-/// conditions were checked.
-fn counted(g: &EGraph, r: &Rule, cap: usize) -> (usize, Vec<(Id, Subst)>) {
-    let empty = Subst {
-        vars: vec![None; r.vars.len()],
-        params: vec![None; r.params.len()],
-    };
-    let (mut out, mut seen) = (Vec::new(), 0);
-    for a in g.classes() {
-        let mut found = Vec::new();
-        matches(g, &r.lhs, a, empty.clone(), &mut found, cap - seen);
-        seen += found.len();
-        out.extend(found.into_iter().filter(|s| holds(g, r, s)).map(|s| (a, s)));
-        if seen == cap {
-            break;
-        }
-    }
-    (seen, out)
+    let mut out = Vec::new();
+    each_match::<Subst>(g, r, &g.classes(), cap, |a, s| out.push((a, s)));
+    out
 }
 
 /// Saturate `g` with `rules`, within [`BOUNDS`].
@@ -198,32 +81,37 @@ pub fn saturate(g: &mut EGraph, rules: &[Rule]) -> Stop {
 /// matches it finds are charged once (recant-meter, scripts/ship/tiers.md).
 pub fn saturate_within(g: &mut EGraph, rules: &[Rule], b: &Bounds) -> Stop {
     let (start, mut found) = (g.size(), 0);
-    let stop = rounds(g, rules, b, &mut found);
+    let stop = if rules.iter().all(Inline::fits) {
+        rounds::<Inline>(g, rules, b, &mut found)
+    } else {
+        rounds::<Subst>(g, rules, b, &mut found)
+    };
     let added = g.size().saturating_sub(start);
     recant_meter::charge(recant_meter::Unit::Egraph, (added + found) as u64);
     stop
 }
 
 /// The rounds of [`saturate_within`]; `matched` counts the matches found.
-fn rounds(g: &mut EGraph, rules: &[Rule], b: &Bounds, matched: &mut usize) -> Stop {
+fn rounds<S: Slots>(g: &mut EGraph, rules: &[Rule], b: &Bounds, matched: &mut usize) -> Stop {
+    let (mut index, mut found) = (OpIndex::default(), Vec::new());
     g.rebuild();
     for _ in 0..b.iters {
         if g.conflict {
             return Stop::Conflict;
         }
-        let mut found: Vec<(usize, Id, Subst)> = Vec::new();
+        index.rebuild_from(g);
         let mut left = b.matches;
         for (k, r) in rules.iter().enumerate() {
-            let (seen, ms) = counted(g, r, left);
+            let classes = index.classes_for(&r.lhs);
+            let seen = each_match::<S>(g, r, classes, left, |a, s| found.push((k, a, s)));
             left -= seen;
             *matched += seen;
-            found.extend(ms.into_iter().map(|(a, s)| (k, a, s)));
             if left == 0 {
                 break;
             }
         }
         let (size, mut changed) = (g.size(), false);
-        for (k, a, s) in found {
+        for (k, a, s) in found.drain(..) {
             if g.size() >= b.nodes {
                 g.rebuild();
                 return if g.conflict {
@@ -232,7 +120,7 @@ fn rounds(g: &mut EGraph, rules: &[Rule], b: &Bounds, matched: &mut usize) -> St
                     Stop::Nodes
                 };
             }
-            if let Some(n) = build(&rules[k].rhs, &s.vars, &s.params, g) {
+            if let Some(n) = s.with(|vars, params| build(&rules[k].rhs, vars, params, g)) {
                 changed |= g.union(a, n);
             }
         }

@@ -2,4 +2,5 @@ procedure main
   call init_tables;
   call read_source;
   call lex;
-  call dump
+  call parse;
+  call print

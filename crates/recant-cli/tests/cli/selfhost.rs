@@ -18,14 +18,20 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn bundle() -> String {
+const DUMP_MAIN: &str =
+    "procedure main\n  call init_tables;\n  call read_source;\n  call lex;\n  call dump\n";
+
+fn bundle(main: Option<&str>) -> String {
     let mut text = String::new();
     for part in ["decl", "proc"] {
         let mut files = Vec::new();
         sources(&root().join("selfhost").join(part), &mut files);
         files.sort();
         for f in files {
-            text += &std::fs::read_to_string(f).expect("read a part");
+            match main {
+                Some(m) if f.ends_with("90-main.rc") => text += m,
+                _ => text += &std::fs::read_to_string(f).expect("read a part"),
+            }
         }
     }
     text
@@ -37,9 +43,9 @@ struct Stage1 {
     bin: Temp,
 }
 
-fn stage1() -> Stage1 {
+fn stage1(main: Option<&str>) -> Stage1 {
     let (rc, c, bin) = (
-        Temp::with("recantc.rc", &bundle()),
+        Temp::with("recantc.rc", &bundle(main)),
         Temp::new("recantc.c"),
         Temp::new("recantc.bin"),
     );
@@ -78,8 +84,8 @@ fn stage1() -> Stage1 {
     }
 }
 
-fn tokens(s: &Stage1, file: &Path) -> Vec<String> {
-    let o = Command::new(s.bin.path())
+fn run(s: &Stage1, file: &Path) -> std::process::Output {
+    Command::new(s.bin.path())
         .args([
             "--input-file",
             file.to_str().expect("path"),
@@ -87,7 +93,11 @@ fn tokens(s: &Stage1, file: &Path) -> Vec<String> {
             "--quiet",
         ])
         .output()
-        .expect("run the lexer");
+        .expect("run stage 1")
+}
+
+fn tokens(s: &Stage1, file: &Path) -> Vec<String> {
+    let o = run(s, file);
     assert_eq!(
         o.status.code(),
         Some(0),
@@ -102,7 +112,7 @@ fn tokens(s: &Stage1, file: &Path) -> Vec<String> {
 
 #[test]
 fn the_selfhost_lexer_splits_every_spec_program_as_the_rust_lexer_does() {
-    let s = stage1();
+    let s = stage1(Some(DUMP_MAIN));
     let mut files = Vec::new();
     sources(&root().join("spec"), &mut files);
     sources(&root().join("selfhost"), &mut files);
@@ -126,7 +136,7 @@ fn rust_tokens(src: &str) -> Vec<String> {
 
 #[test]
 fn the_selfhost_lexer_matches_the_rust_lexer_on_hard_inputs_in_both_editions() {
-    let s = stage1();
+    let s = stage1(Some(DUMP_MAIN));
     let empty = Temp::with("empty.rc", "");
     assert!(tokens(&s, empty.path()).is_empty());
     let samples = [
@@ -153,5 +163,147 @@ fn the_selfhost_lexer_matches_the_rust_lexer_on_hard_inputs_in_both_editions() {
             let file = Temp::with("sample.rc", &src);
             assert_eq!(tokens(&s, file.path()), rust_tokens(&src), "{src:?}");
         }
+    }
+}
+
+fn printed(s: &Stage1, file: &Path) -> Option<Vec<u8>> {
+    let o = run(s, file);
+    if o.status.code() == Some(0) {
+        assert!(o.stderr.is_empty(), "{}: {:?}", file.display(), o.stderr);
+        return Some(o.stdout);
+    }
+    assert!(
+        o.stdout.starts_with(b"refused "),
+        "{}: {:?} {}",
+        file.display(),
+        o.status,
+        String::from_utf8_lossy(&o.stdout)
+    );
+    None
+}
+
+#[test]
+fn the_selfhost_parser_prints_programs_with_the_same_rmir_as_the_rust_compiler() {
+    let s = stage1(None);
+    let own = Temp::with("recantc-src.rc", &bundle(None));
+    let mut files = Vec::new();
+    sources(&root().join("spec"), &mut files);
+    sources(&root().join("selfhost"), &mut files);
+    files.sort();
+    files.push(own.path().to_path_buf());
+    let (mut accepted, mut refused) = (0, 0);
+    for f in &files {
+        let Some(text) = printed(&s, f) else {
+            assert_ne!(f, own.path(), "stage 1 refuses its own source");
+            refused += 1;
+            continue;
+        };
+        let out = Temp::with(
+            "printed.rc",
+            &String::from_utf8(text.clone()).expect("utf-8"),
+        );
+        assert_eq!(
+            printed(&s, out.path()),
+            Some(text),
+            "{}: no fixed point",
+            f.display()
+        );
+        let (a, b) = (
+            recant(&["mir".as_ref(), f.as_os_str()]),
+            recant(&["mir".as_ref(), out.path().as_os_str()]),
+        );
+        assert_eq!(a.code, b.code, "{}: {a:?} {b:?}", f.display());
+        if a.code == Exit::Ok {
+            assert_eq!(a.out, b.out, "{}", f.display());
+        }
+        accepted += 1;
+    }
+    assert!(
+        accepted >= 30,
+        "only {accepted} accepted, {refused} refused"
+    );
+    assert!(refused > 0);
+}
+
+const SAMPLE: &str = "const N = 2 + 1
+array a[N]
+x y z
+procedure main
+  if x < 1 then y += 2 * x + 1 fi;
+  from x == 0 do x += 1 until x == N;
+  for i = 0 to N - 1 do a[i] ^= -i rof;
+  local t = 0 do t ^= a[1]; y <=> t; t <=> y delocal t = 0;
+  z -= !(y == 1 || x >$ ~y) && 3 % 2 << 1;
+  uncall p
+
+procedure p
+  skip
+";
+
+const SAMPLE_PRINTED: &str = "const N = (2 + 1)
+array a[N]
+x
+y
+z
+
+procedure main
+  if (x < 1) then
+    y += ((2 * x) + 1)
+  else
+    skip
+  fi (x < 1);
+  from (x == 0) do
+    x += 1
+  loop
+    skip
+  until (x == N);
+  for i = 0 to (N - 1) do
+    a[i] ^= -i
+  rof;
+  local t = 0 do
+    t ^= a[1];
+    y <=> t;
+    t <=> y
+  delocal t = 0;
+  z -= (!((y == 1) || (x >$ ~y)) && ((3 % 2) << 1));
+  uncall p
+
+procedure p
+  skip
+";
+
+#[test]
+fn the_selfhost_parser_writes_explicit_core_syntax_and_refuses_other_forms() {
+    let s = stage1(None);
+    let src = Temp::with("sample.rc", SAMPLE);
+    let text = printed(&s, src.path()).expect("the sample is accepted");
+    assert_eq!(String::from_utf8(text).expect("utf-8"), SAMPLE_PRINTED);
+    for body in [
+        "x += y == 1 == 2",
+        "x ^= m[0]",
+        "x += a[1]",
+        "x += (y",
+        "if x then skip else fi",
+        "call p(x)",
+        "a[1] <=> x",
+        "x <=> a[1] + 1",
+        "x += 1;",
+        "from x do skip",
+        "park x",
+    ] {
+        let f = Temp::with(
+            "refused.rc",
+            &format!("x y\narray a[2]\nprocedure main\n  {body}\n"),
+        );
+        assert_eq!(printed(&s, f.path()), None, "{body}");
+    }
+    for src in [
+        "edition \"2026\"\nx\nprocedure main\n  skip\n",
+        "x\n",
+        "",
+        "struct S { a }\nprocedure main\n  skip\n",
+    ] {
+        let f = Temp::with("refused.rc", src);
+        assert_eq!(printed(&s, f.path()), None, "{src:?}");
     }
 }

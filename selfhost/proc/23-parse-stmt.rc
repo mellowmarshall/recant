@@ -1,0 +1,200 @@
+procedure pplace
+  bad ^= cur != C_NAME;
+  if bad then
+    call refuse
+  fi bad;
+  burn bad;
+  nx2 ^= tc[pp + 1];
+  isidx ^= nx2 == T_LB;
+  burn nx2;
+  call new_node;
+  pq <=> sn;
+  nt[pq] ^= pp;
+  call advance;
+  if isidx then
+    nk[pq] ^= N_IDX;
+    call advance;
+    call pexpr;
+    na[pq] ^= res;
+    burn res;
+    want ^= T_RB;
+    call expect;
+    burn want
+  else
+    nk[pq] ^= N_NAME
+  fi isidx;
+  burn isidx;
+  res <=> pq
+
+procedure pname_stmt
+  call pplace;
+  place <=> res;
+  opc ^= cur;
+  kc ^= (opc >= T_ROTL && opc <= T_XOR) + 2 * (opc == T_SWAP);
+  if kc == 0 then
+    call refuse
+  fi kc == 0;
+  call new_node;
+  sq <=> sn;
+  na[sq] ^= place;
+  nt[sq] ^= pp;
+  tmp ^= nk[place];
+  call advance;
+  if kc == 1 then
+    nk[sq] ^= S_UPD;
+    nx2 ^= tc[pp + 1];
+    arx ^= opc == T_XOR && tmp == N_NAME && cur == C_NAME && nx2 == T_LB;
+    burn nx2;
+    if arx then
+      call pplace
+    else
+      call pexpr
+    fi arx;
+    burn arx
+  fi kc == 1;
+  if kc == 2 then
+    if tmp != N_NAME then
+      call refuse
+    fi tmp != N_NAME;
+    nk[sq] ^= S_SWAP;
+    call pplace
+  fi kc == 2;
+  nb[sq] ^= res;
+  burn res;
+  burn tmp;
+  burn kc;
+  burn opc;
+  burn place;
+  sn <=> sq;
+  call append
+
+procedure psimple
+  call new_node;
+  sq <=> sn;
+  kc ^= cur;
+  call advance;
+  if kc == T_SKIP then
+    nk[sq] ^= S_SKIP
+  fi kc == T_SKIP;
+  if kc == T_CALL || kc == T_UNCALL then
+    nk[sq] ^= S_CALL + (kc == T_UNCALL);
+    call take_name;
+    nt[sq] ^= got;
+    burn got
+  fi kc == T_CALL || kc == T_UNCALL;
+  if kc >= T_BURN && kc <= T_OUT then
+    nk[sq] ^= S_BURN + kc - T_BURN;
+    call take_name;
+    nt[sq] ^= got;
+    burn got
+  fi kc >= T_BURN && kc <= T_OUT;
+  if kc == T_ASSERT then
+    nk[sq] ^= S_ASSERT;
+    call pexpr;
+    na[sq] ^= res;
+    burn res
+  fi kc == T_ASSERT;
+  burn kc;
+  sn <=> sq;
+  call append
+
+procedure pexpect_expr
+  call expect;
+  burn want;
+  call pexpr
+
+procedure pcompound
+  call new_node;
+  sq <=> sn;
+  kc ^= cur;
+  call advance;
+  if kc == T_IF || kc == T_FROM then
+    nk[sq] ^= S_IF + (kc == T_FROM);
+    call pexpr;
+    na[sq] ^= res;
+    burn res;
+    want ^= T_THEN + (kc == T_FROM) * (T_DO - T_THEN);
+    call expect;
+    burn want
+  fi kc == T_IF || kc == T_FROM;
+  if kc == T_FOR || kc == T_LOCAL then
+    nk[sq] ^= S_FOR + (kc == T_LOCAL);
+    call take_name;
+    nt[sq] ^= got;
+    burn got;
+    want ^= T_EQ;
+    call pexpect_expr;
+    na[sq] ^= res;
+    burn res
+  fi kc == T_FOR || kc == T_LOCAL;
+  if kc == T_FOR then
+    want ^= T_TO;
+    call pexpect_expr;
+    nb[sq] ^= res;
+    burn res
+  fi kc == T_FOR;
+  if kc == T_FOR || kc == T_LOCAL then
+    want ^= T_DO;
+    call expect;
+    burn want
+  fi kc == T_FOR || kc == T_LOCAL;
+  burn kc;
+  assert fsp + 1 < STK_MAX;
+  fnd[fsp] ^= sq;
+  fph[fsp] ^= 1;
+  fh[fsp] ^= lh;
+  ft[fsp] ^= lt;
+  burn lh;
+  burn lt;
+  burn sq;
+  fsp += 1
+
+procedure pstart
+  sk ^= (cur == C_NAME) + 2 * (cur == T_SKIP || cur == T_CALL || cur == T_UNCALL || (cur >= T_BURN && cur <= T_ASSERT)) + 3 * (cur == T_IF || cur == T_FROM || cur == T_FOR || cur == T_LOCAL);
+  if sk == 0 then
+    call refuse
+  fi sk == 0;
+  if sk == 1 then
+    call pname_stmt;
+    mode ^= 1
+  fi sk == 1;
+  if sk == 2 then
+    call psimple;
+    mode ^= 1
+  fi sk == 2;
+  if sk == 3 then
+    call pcompound
+  fi sk == 3;
+  burn sk
+
+procedure pafter
+  sc ^= (cur == T_SEMI) + 2 * (cur != T_SEMI && fsp == 0) + 3 * (cur != T_SEMI && fsp != 0);
+  if sc == 1 then
+    call advance;
+    mode ^= 1
+  fi sc == 1;
+  if sc == 2 then
+    pdone ^= 1
+  fi sc == 2;
+  if sc == 3 then
+    call pclose
+  fi sc == 3;
+  burn sc
+
+procedure pbody
+  from rn2 == 0 do
+    skip
+  loop
+    rn2 += 1;
+    sm ^= mode;
+    if sm == 0 then
+      call pstart
+    fi sm == 0;
+    if sm == 1 then
+      call pafter
+    fi sm == 1;
+    burn sm
+  until pdone;
+  burn rn2;
+  burn pdone;
+  burn mode

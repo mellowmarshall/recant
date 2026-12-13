@@ -1,0 +1,97 @@
+procedure wblock
+  bk ^= (wk - S_IF) * 4 + wph;
+  if bk == 2 || bk == 3 || bk == 6 || bk == 7 || bk == 11 || bk == 14 then
+    ind -= 1;
+    call putnl
+  fi bk == 2 || bk == 3 || bk == 6 || bk == 7 || bk == 11 || bk == 14;
+  if bk == 1 || bk == 5 || bk == 9 || bk == 10 || bk == 13 then
+    call putsp
+  fi bk == 1 || bk == 5 || bk == 9 || bk == 10 || bk == 13;
+  pk ^= (bk <= 9) * (bk + 4) + (bk == 10 || bk == 13) * T_DO + (bk == 11) * T_ROF + (bk == 12) * T_LOCAL + (bk == 14) * T_DELOCAL;
+  call putkw;
+  if bk == 0 || bk == 3 || bk == 4 || bk == 7 || bk == 8 || bk == 9 || bk == 12 || bk == 14 then
+    call putsp
+  fi bk == 0 || bk == 3 || bk == 4 || bk == 7 || bk == 8 || bk == 9 || bk == 12 || bk == 14;
+  if bk == 8 || bk == 12 then
+    pt ^= nt[wnode];
+    call puttok
+  fi bk == 8 || bk == 12;
+  if bk == 14 then
+    pt ^= nc[wnode];
+    call puttok
+  fi bk == 14;
+  if bk == 8 || bk == 12 || bk == 14 then
+    call putsp;
+    ob ^= 61;
+    call putb;
+    call putsp
+  fi bk == 8 || bk == 12 || bk == 14;
+  if bk == 1 || bk == 2 || bk == 5 || bk == 6 || bk == 10 || bk == 13 then
+    ind += 1;
+    call putnl
+  fi bk == 1 || bk == 2 || bk == 5 || bk == 6 || bk == 10 || bk == 13;
+  if bk != 3 && bk != 7 && bk != 11 && bk != 14 then
+    wq ^= wph + 1;
+    call wself
+  fi bk != 3 && bk != 7 && bk != 11 && bk != 14;
+  if bk == 0 || bk == 4 || bk == 8 || bk == 12 then
+    tq ^= na[wnode]
+  fi bk == 0 || bk == 4 || bk == 8 || bk == 12;
+  if bk == 1 || bk == 5 || bk == 9 || bk == 13 then
+    tq ^= nb[wnode]
+  fi bk == 1 || bk == 5 || bk == 9 || bk == 13;
+  if bk == 2 || bk == 6 || bk == 10 then
+    tq ^= nc[wnode]
+  fi bk == 2 || bk == 6 || bk == 10;
+  if bk == 3 || bk == 7 || bk == 14 then
+    tq ^= nd[wnode]
+  fi bk == 3 || bk == 7 || bk == 14;
+  hasx ^= bk == 3 && tq == 0;
+  if hasx then
+    tq ^= na[wnode]
+  fi hasx;
+  burn hasx;
+  if tq != 0 then
+    we ^= tq;
+    call wpush
+  fi tq != 0;
+  burn tq;
+  burn bk
+
+procedure wstmt
+  if wph == 0 then
+    wq ^= PH_NEXT;
+    call wself
+  fi wph == 0;
+  if (wk == S_UPD || wk == S_SWAP) && wph == 0 then
+    wq ^= 1;
+    call wself;
+    we ^= na[wnode];
+    call wpush
+  fi (wk == S_UPD || wk == S_SWAP) && wph == 0;
+  if (wk == S_UPD || wk == S_SWAP) && wph == 1 then
+    call putsp;
+    pt ^= nt[wnode];
+    call puttok;
+    call putsp;
+    we ^= nb[wnode];
+    call wpush
+  fi (wk == S_UPD || wk == S_SWAP) && wph == 1;
+  if wk >= S_CALL && wk <= S_ASSERT then
+    pk ^= wk + 1;
+    call putkw
+  fi wk >= S_CALL && wk <= S_ASSERT;
+  if wk >= S_CALL && wk <= S_ASSERT && wk != S_SKIP then
+    call putsp
+  fi wk >= S_CALL && wk <= S_ASSERT && wk != S_SKIP;
+  if wk >= S_CALL && wk <= S_OUT && wk != S_SKIP then
+    pt ^= nt[wnode];
+    call puttok
+  fi wk >= S_CALL && wk <= S_OUT && wk != S_SKIP;
+  if wk == S_ASSERT then
+    we ^= na[wnode];
+    call wpush
+  fi wk == S_ASSERT;
+  if wk >= S_IF && wk <= S_LOCAL then
+    call wblock
+  fi wk >= S_IF && wk <= S_LOCAL

@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 
 pub(super) fn unit(e: Engine) -> &'static str {
     match e {
-        Engine::Mir => "steps",
+        Engine::Mir | Engine::Native => "steps",
         Engine::Emu => "cycles",
     }
 }
@@ -252,7 +252,7 @@ pub(super) fn markdown(r: &Report<'_>) -> String {
         let (c, s) = (&m.counts, &m.stats);
         let emu = |v: u64| match m.engine {
             Engine::Emu => v.to_string(),
-            Engine::Mir => "-".into(),
+            Engine::Mir | Engine::Native => "-".into(),
         };
         let _ = writeln!(
             o,

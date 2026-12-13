@@ -168,7 +168,8 @@ fn engine_values_match_each_real_parser() {
         let values = flag_values(spec.name, "--engine");
         let want: &[&str] = match spec.name {
             "repl" => &["mir", "emu"],
-            "run" | "test" | "fuzz" | "bench" | "doc" => &["mir", "emu", "both"],
+            "run" | "test" => &["mir", "emu", "both", "native"],
+            "fuzz" | "bench" | "doc" => &["mir", "emu", "both"],
             other => panic!("`{other}` takes --engine: add its values to this test"),
         };
         assert_eq!(values, want, "{} --engine", spec.name);

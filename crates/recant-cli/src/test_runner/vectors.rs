@@ -1,5 +1,6 @@
 use crate::args_test::Engines;
 use crate::exit::Exit;
+use crate::native_run::Native;
 use crate::stages;
 use recant_ast::runs::{IoRun, Outcome, Run};
 use recant_backend::{Compiled, compile_mem};
@@ -60,6 +61,7 @@ fn compare(
 pub(super) struct Target<'a> {
     pub checked: &'a Checked<'a>,
     pub compiled: BTreeMap<u32, Result<Compiled, String>>,
+    pub native: Option<Result<Native, String>>,
     pub mir: &'static str,
     pub emu: &'static str,
 }
@@ -74,6 +76,7 @@ impl<'a> Target<'a> {
         Self {
             checked,
             compiled: BTreeMap::new(),
+            native: None,
             mir,
             emu,
         }
@@ -106,7 +109,7 @@ pub(super) fn vector(
         return;
     };
     let fuel_stop = matches!(&r.want, Outcome::Stop(s) if s == Stop::Fuel.name());
-    if engines != Engines::Emu || fuel_stop {
+    if !matches!(engines, Engines::Emu | Engines::Native) || fuel_stop {
         let mir = |dir, from: &[u32], input, output: &[u32]| {
             let (got, emitted) = run_mir(checked, dir, (r.fuel, r.budget), from, input);
             compare_output(mir_name, output, &emitted)?;
@@ -126,6 +129,12 @@ pub(super) fn vector(
     if engines == Engines::Mir {
         return;
     }
+    if engines == Engines::Native {
+        if !fuel_stop && let Err(e) = native(t, v, show) {
+            failures.push(e);
+        }
+        return;
+    }
     let build = t
         .compiled
         .entry(msize)
@@ -140,6 +149,28 @@ pub(super) fn vector(
     if let Err(e) = emulator(checked, b, v, (fuel_stop, show), emu_name) {
         failures.push(e);
     }
+}
+
+fn native(t: &mut Target<'_>, v: &IoRun, show: Show<'_>) -> Result<(), String> {
+    let name = if t.mir == "mir" {
+        "native"
+    } else {
+        "native-opt"
+    };
+    let module = t.checked.module();
+    let built = t
+        .native
+        .get_or_insert_with(|| crate::native_run::build(module));
+    let n = built.as_mut().map_err(|e| format!("{name} build: {e}"))?;
+    let r = &v.run;
+    let (got, _, _, emitted) = n.run(false, &r.start, &v.input)?;
+    compare_output(name, &v.output, &emitted)?;
+    compare(show, name, "forward", &r.want, got)?;
+    let Outcome::Ok(end) = &r.want else {
+        return Ok(());
+    };
+    let (back, _, _, _) = n.run(true, end, &[])?;
+    compare(show, name, "backward", &inverse(r), back)
 }
 
 fn run_mir(

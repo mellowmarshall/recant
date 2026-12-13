@@ -17,7 +17,7 @@ pub(crate) const FLAGS: &[&str] = &[
     "--zero-burn",
 ];
 pub(crate) const USAGE: &str =
-    "  recant test [PATH...] [--engine mir|emu|both] [--opt] [--prove] [--budgets FILE]
+    "  recant test [PATH...] [--engine mir|emu|both|native] [--opt] [--prove] [--budgets FILE]
                        [--params PARAMS] [--filter SUBSTR] [--list] [--fail-fast|-x]
                        [--json | --format human|json|sarif|junit] [--doc] [--zero-burn]
                        [--stdin-filepath PATH] (inputs: PATH|-...)
@@ -46,6 +46,7 @@ pub(crate) enum Engines {
     Mir,
     Emu,
     Both,
+    Native,
 }
 
 impl Engines {
@@ -54,6 +55,7 @@ impl Engines {
             Self::Mir => "mir",
             Self::Emu => "emu",
             Self::Both => "both",
+            Self::Native => "native",
         }
     }
 }
@@ -122,7 +124,8 @@ pub(crate) fn test<'a>(
         "mir" => Engines::Mir,
         "emu" => Engines::Emu,
         "both" => Engines::Both,
-        e => return Err(format!("unknown engine `{e}`: mir, emu or both")),
+        "native" => Engines::Native,
+        e => return Err(format!("unknown engine `{e}`: mir, emu, both or native")),
     };
     let format = TestFormat::parse(get("--json").is_some(), val("--format"))?;
     let list = get("--list").is_some();

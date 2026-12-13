@@ -44,6 +44,12 @@ static uint32_t *rc_out;
 static size_t rc_out_len;
 static size_t rc_out_cap;
 static uintptr_t rc_stack_base;
+static int rc_bytes;
+
+static FILE *rc_line(void)
+{
+    return rc_bytes ? stderr : stdout;
+}
 
 static void rc_print_out(void)
 {
@@ -51,11 +57,11 @@ static void rc_print_out(void)
     if (rc_out_len == 0) {
         return;
     }
-    fputs(" out [", stdout);
+    fputs(" out [", rc_line());
     for (i = 0; i < rc_out_len; i++) {
-        printf("%s%lu", i ? ", " : "", (unsigned long)rc_out[i]);
+        fprintf(rc_line(), "%s%lu", i ? ", " : "", (unsigned long)rc_out[i]);
     }
-    fputs("]", stdout);
+    fputs("]", rc_line());
 }
 
 static RC_NORETURN void rc_stop(int why)
@@ -63,9 +69,9 @@ static RC_NORETURN void rc_stop(int why)
     static const char *const names[] = {
         "SCheck", "SAssert", "SFuel", "SMem", "SParked", "SNull", "SHorizon", "SIn"
     };
-    printf("stop %s", names[why]);
+    fprintf(rc_line(), "stop %s", names[why]);
     rc_print_out();
-    putchar('\n');
+    fputc('\n', rc_line());
     exit(3);
 }
 
@@ -89,6 +95,10 @@ static inline RC_UNUSED uint32_t rc_in_word(void)
 
 static inline RC_UNUSED void rc_out_word(uint32_t w)
 {
+    if (rc_bytes) {
+        putchar((int)(w & 0xffu));
+        return;
+    }
     if (rc_out_len == rc_out_cap) {
         size_t cap = rc_out_cap ? 2 * rc_out_cap : 16;
         uint32_t *grown = (uint32_t *)realloc(rc_out, cap * sizeof *rc_out);

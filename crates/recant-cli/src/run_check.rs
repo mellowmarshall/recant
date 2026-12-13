@@ -107,6 +107,7 @@ fn report(
         engine: match engine {
             Engine::Mir => "mir",
             Engine::Emu => "emu",
+            Engine::Native => "native",
         },
         run,
         back,

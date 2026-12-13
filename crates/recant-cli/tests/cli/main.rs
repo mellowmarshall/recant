@@ -147,6 +147,7 @@ mod lint_v5;
 mod lint_v6;
 mod local_arrays;
 mod local_records;
+mod native_run;
 mod onnx;
 mod opt;
 mod opt_certify_incremental;

@@ -5,6 +5,11 @@
   "apps": {},
   "roles": {},
   "env": {
+    "CC": {
+      "why": "read in crates/recant-cli/src/native_cache.rs (#1981): the C compiler that `recant run --engine native` and `recant test --engine native` build a program's C99 with, `cc` when unset; set by the user, not by the fleet",
+      "apps": [],
+      "tooling": true
+    },
     "LD_LIBRARY_PATH": {
       "why": "read in bin/host-env, which scripts/host-deps/setup.sh writes (#318): the wrapper appends the bundled host libraries to the library path its caller set (bin/klayout-batch and bin/openroad set the tools' own directories first); the dynamic loader's variable, not set by the fleet",
       "apps": [],

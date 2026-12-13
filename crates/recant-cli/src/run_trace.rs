@@ -18,7 +18,7 @@ pub(crate) fn parse_limit(
     if !trace && limit.is_some() {
         return Err("--trace-limit requires --trace".into());
     }
-    if trace && engine == Some("emu") {
+    if trace && matches!(engine, Some("emu" | "native")) {
         return Err("--trace requires --engine mir".into());
     }
     let n = limit.map_or(Ok(1000), |s| {

@@ -34,7 +34,7 @@ pub fn usage() -> String {
   recant build FILE.rc [-o OUT] [--emit asm|c] [--opt] [--msize N] [--budgets FILE]
                    [--stats] [--json] [--zero-burn] [--stdin-filepath PATH] (input: FILE.rc|-)
   recant run FILE.rc [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...] [--backward]
-                     [--engine mir|emu|both] [--fuel N] [--budget N] [--steps N] [--opt]
+                     [--engine mir|emu|both|native] [--fuel N] [--budget N] [--steps N] [--opt]
                      [--trace [--trace-limit N]] [--round-trip] [--json] [--named] [--zero-burn]
                      [--stdin-filepath PATH] (input: FILE.rc|-)
   recant debug FILE.rc [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...] [--backward]
@@ -277,7 +277,8 @@ pub fn usage() -> String {
   --json     run: structured final store or stop, on mir or emu; trace events when --trace is set
   --backward run the inverse program (from a final store back to the start)
   --engine   mir: the R-MIR interpreter (default); emu: the compiled program on recant-emu
-             (run: both compares the two engines)
+             (run: both compares the two engines); native (run, test): the program's C99
+             (build --emit c) built once with the host cc into a cache in the temp directory
   --fuel N   R-MIR only (run --engine mir, profile, analyze, diff): core.bend fuel (default {DEFAULT_FUEL})
   --budget N R-MIR only (run --engine mir, profile, analyze, diff): core.bend iteration budget (default {DEFAULT_BUDGET})
   --steps N  emulator only (run --engine emu, profile, analyze, diff): the step limit, a word (default {DEFAULT_STEPS})

@@ -94,6 +94,8 @@ mod named_enum;
 mod named_runs;
 mod named_store;
 mod named_store_render;
+mod native_cache;
+mod native_run;
 pub mod onnx;
 mod onnx_fields;
 pub mod onnx_json;

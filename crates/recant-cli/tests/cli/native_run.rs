@@ -1,0 +1,265 @@
+use crate::support::{Ran, Temp, recant, recant_native};
+use recant_cli::exit::Exit;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn spec(name: &str) -> String {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../spec/lang")
+        .join(name);
+    p.to_str().expect("utf-8 path").to_owned()
+}
+
+fn tmp(tag: &str) -> PathBuf {
+    let d = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("native-{tag}"));
+    std::fs::create_dir_all(&d).expect("a temporary directory");
+    d
+}
+
+fn on(engine: &str, args: &[&str]) -> Ran {
+    let mut all = vec!["run"];
+    all.extend(args);
+    all.extend(["--engine", engine]);
+    recant_native(&all, &tmp("shared"), None)
+}
+
+const COPY: &str = "n b i\nprocedure main\n  in_exch n;\n  from i == 0 do\n    skip\n  loop\n    in_exch b;\n    out_commit b;\n    burn b;\n    i += 1\n  until i == n\n";
+
+#[test]
+fn run_native_matches_mir_on_io_stops_memory_and_the_backward_run() {
+    let (stream, called) = (spec("io/stream.rc"), spec("examples/called_loop.rc"));
+    let arrays = spec("ed2027/array_expr_reads.rc");
+    let cases: [Vec<&str>; 6] = [
+        vec![&stream, "--store", "0,0", "--input", "7,13"],
+        vec![&stream, "--store", "0,0", "--input", "7"],
+        vec![&stream, "--store", "5,0", "--input", "7"],
+        vec![&called, "--store", "0,3"],
+        vec![&called, "--store", "3,3", "--backward"],
+        vec![&arrays],
+    ];
+    for args in cases {
+        let mir = on(
+            "mir",
+            &[&args[..], &["--fuel", "4096", "--budget", "4096"]].concat(),
+        );
+        let native = on("native", &args);
+        assert_eq!(
+            (native.code, &native.out),
+            (mir.code, &mir.out),
+            "{args:?}: {native:?}"
+        );
+    }
+}
+
+#[test]
+fn test_native_checks_each_vector_and_reports_a_wrong_one() {
+    for file in [
+        "io/stream.rc",
+        "examples/called_loop.rc",
+        "examples/memory/memory_xor.rc",
+    ] {
+        let r = recant_native(
+            &["test", &spec(file), "--engine", "native"],
+            &tmp("shared"),
+            None,
+        );
+        assert_eq!(r.code, Exit::Ok, "{file}: {r:?}");
+    }
+    let wrong = Temp::with(
+        "wrong.rc",
+        "// run: [0, 3] -> [4, 3]\n\ni n\n\nprocedure main\n  from i == 0 do\n    i += 1\n  loop\n    skip\n  until i == n\n",
+    );
+    let r = recant_native(
+        &[
+            "test",
+            wrong.path().to_str().expect("path"),
+            "--engine",
+            "native",
+        ],
+        &tmp("shared"),
+        None,
+    );
+    assert_eq!(r.code, Exit::Diagnostics, "{r:?}");
+    assert!(
+        r.out.contains("native forward: want [4, 3], got [3, 3]"),
+        "{r:?}"
+    );
+}
+
+#[test]
+fn native_refuses_the_mir_and_emu_only_options_and_other_commands() {
+    let file = spec("examples/called_loop.rc");
+    for (args, msg) in [
+        (vec!["--json"], "--json requires --engine mir or emu"),
+        (vec!["--trace"], "--trace requires --engine mir"),
+        (vec!["--fuel", "9"], "`--fuel` is for --engine mir"),
+        (vec!["--steps", "9"], "`--steps` is for --engine emu"),
+    ] {
+        let r = on("native", &[&[file.as_str()][..], &args].concat());
+        assert_eq!(r.code, Exit::Usage, "{args:?}: {r:?}");
+        assert!(r.err.contains(msg), "{args:?}: {r:?}");
+    }
+    for cmd in ["bench", "fuzz"] {
+        let r = recant(&[cmd, &file, "--engine", "native"]);
+        assert_eq!(r.code, Exit::Usage, "{cmd}: {r:?}");
+    }
+}
+
+fn copier() -> (Temp, Temp, PathBuf) {
+    let (src, c) = (Temp::with("copy.rc", COPY), Temp::new("copy.c"));
+    let r = recant(&[
+        "build",
+        src.path().to_str().expect("path"),
+        "--emit",
+        "c",
+        "-o",
+        c.path().to_str().expect("path"),
+    ]);
+    assert_eq!(r.code, Exit::Ok, "{r:?}");
+    let bin = c.path().with_extension("bin");
+    let cc = Command::new("cc")
+        .args([
+            "-O2",
+            "-std=c99",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-pedantic",
+        ])
+        .arg(c.path())
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .expect("run cc");
+    assert!(
+        cc.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cc.stderr)
+    );
+    (src, c, bin)
+}
+
+#[test]
+fn native_reads_a_file_as_bytes_and_writes_output_bytes() {
+    let (_src, _c, bin) = copier();
+    let bytes: Vec<u8> = (0..=255u8).chain(*b"\n\0end").collect();
+    let input = Temp::new("copy.in");
+    std::fs::write(input.path(), &bytes).expect("write input");
+    let o = Command::new(&bin)
+        .args([
+            "--input-file",
+            input.path().to_str().expect("path"),
+            "--output-bytes",
+        ])
+        .output()
+        .expect("run copy");
+    assert_eq!(o.status.code(), Some(0), "{o:?}");
+    assert_eq!(o.stdout, bytes);
+    let n = bytes.len();
+    assert_eq!(
+        String::from_utf8_lossy(&o.stderr),
+        format!("[{n}, 0, {n}]\n")
+    );
+    std::fs::write(input.path(), b"").expect("empty input");
+    let o = Command::new(&bin)
+        .args([
+            "--input-file",
+            input.path().to_str().expect("path"),
+            "--output-bytes",
+        ])
+        .output()
+        .expect("run copy");
+    assert_eq!((o.status.code(), o.stdout.len()), (Some(0), 0), "{o:?}");
+    let both = Command::new(&bin)
+        .args([
+            "--input",
+            "1",
+            "--input-file",
+            input.path().to_str().expect("path"),
+        ])
+        .output()
+        .expect("run copy");
+    assert_eq!(both.status.code(), Some(2), "{both:?}");
+    let missing = Command::new(&bin)
+        .args(["--input-file", "/nonexistent/recant-input"])
+        .output()
+        .expect("run copy");
+    assert_eq!(missing.status.code(), Some(7), "{missing:?}");
+    let _ = std::fs::remove_file(&bin);
+}
+
+#[test]
+fn run_native_passes_a_store_too_long_for_one_argument() {
+    let big = Temp::with(
+        "big.rc",
+        "edition \"2027\"\na: [u32; 70000];\ni: u32;\nfn main() {\n  a[0] += 7;\n  i += a[0]\n}\n",
+    );
+    let file = big.path().to_str().expect("path");
+    let (mir, native) = (on("mir", &[file]), on("native", &[file]));
+    assert_eq!(mir.code, Exit::Ok, "{mir:?}");
+    assert_eq!((native.code, native.out), (mir.code, mir.out));
+}
+
+#[cfg(unix)]
+#[test]
+fn the_native_cache_is_private_and_rebuilds_a_bad_binary() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tmp("private");
+    let file = spec("examples/memory/memory_xor.rc");
+    let args = [
+        "run",
+        file.as_str(),
+        "--engine",
+        "native",
+        "--store",
+        "0,0,0,5,6,7",
+    ];
+    let good = recant_native(&args, &dir, None);
+    assert_eq!(
+        (good.code, good.out.as_str()),
+        (Exit::Ok, "[12, 0, 0, 5, 6, 7]\n"),
+        "{good:?}"
+    );
+    let cache = std::fs::read_dir(&dir)
+        .expect("read tmp")
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .find(|p| {
+            p.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("recant-native-"))
+        })
+        .expect("the cache directory");
+    let mode = |p: &Path| std::fs::metadata(p).expect("metadata").permissions().mode() & 0o777;
+    assert_eq!(mode(&cache), 0o700);
+    for entry in std::fs::read_dir(&cache)
+        .expect("read cache")
+        .filter_map(Result::ok)
+    {
+        let bin = entry.path();
+        assert_eq!(mode(&bin), 0o700, "{}", bin.display());
+        std::fs::write(&bin, "#!/bin/sh\necho planted\n").expect("plant");
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o777)).expect("chmod");
+    }
+    let rebuilt = recant_native(&args, &dir, None);
+    assert_eq!(rebuilt.out, good.out, "{rebuilt:?}");
+    std::fs::set_permissions(&cache, std::fs::Permissions::from_mode(0o777)).expect("chmod");
+    let open = recant_native(&args, &dir, None);
+    std::fs::set_permissions(&cache, std::fs::Permissions::from_mode(0o700)).expect("chmod");
+    assert_eq!(open.code, Exit::Compile, "{open:?}");
+    assert!(
+        open.err.contains("no one else can read or write"),
+        "{open:?}"
+    );
+}
+
+#[test]
+fn run_native_builds_with_cc_from_the_environment() {
+    let file = spec("examples/called_loop.rc");
+    let args = ["run", file.as_str(), "--engine", "native", "--store", "0,3"];
+    let r = recant_native(&args, &tmp("cc"), Some("/nonexistent/recant-cc"));
+    assert_eq!(r.code, Exit::Compile, "{r:?}");
+    assert!(
+        r.err.contains("cannot run `/nonexistent/recant-cc`"),
+        "{r:?}"
+    );
+}

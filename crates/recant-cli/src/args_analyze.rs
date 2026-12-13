@@ -98,7 +98,7 @@ pub(crate) fn parse<'a>(
         stdin_filepath: stdin_filepath.map(str::to_owned),
         lift: val("--lift").map(String::from),
         opt: get("--opt").is_some(),
-        opts: run_opts(val, false, true)?,
+        opts: run_opts(val, false, true, false)?,
         input: input_words(val("--input"))?,
         json: get("--json").is_some(),
         energy: energy_opts(val, true)?.unwrap_or(EnergyOpts {

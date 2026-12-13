@@ -317,7 +317,8 @@ pub fn flag_values(cmd: &str, flag: &str) -> &'static [&'static str] {
         ("build", "--emit") => &["asm", "c"],
         ("init", "--edition") => &["2026", "2027"],
         ("init", "--template") => &crate::init_templates::Template::NAMES,
-        ("run" | "test" | "fuzz" | "bench" | "doc", "--engine") => &["mir", "emu", "both"],
+        ("run" | "test", "--engine") => &["mir", "emu", "both", "native"],
+        ("fuzz" | "bench" | "doc", "--engine") => &["mir", "emu", "both"],
         ("repl", "--engine") => &["mir", "emu"],
         _ => &[],
     }

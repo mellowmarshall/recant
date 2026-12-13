@@ -115,6 +115,13 @@ pub(crate) fn build_entry(
                 Err(e) => return refuse(e),
             }
         }
+        EntryProfileSpec::FirFilter => {
+            use crate::scorecard_entry_fir::{SLICES, profile_fir};
+            match recant_lift::lift_with_gated(ctx.gated, &sym, &SLICES) {
+                Ok(l) => profile_fir(&mut call(&l))?,
+                Err(e) => return refuse(e),
+            }
+        }
     };
     Ok(lifted(Some(totals.finish(
         ctx,

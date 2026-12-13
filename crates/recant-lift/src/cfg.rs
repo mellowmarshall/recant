@@ -2,8 +2,9 @@
 //! self-loops (a block that jumps to itself is a loop of one block), the
 //! immediate post-dominator of each branch (where its two arms meet), and
 //! the users of each value. Any other cycle is refused: the lifter unrolls
-//! every other loop first (`crate::unroll`). A stop block (`Term::Stop`)
-//! ends no arm, so every block post-dominates it.
+//! every other loop first (`crate::unroll`), or keeps it as a store loop,
+//! whose back edge the facts leave out (`crate::store_loop`). A stop block
+//! (`Term::Stop`) ends no arm, so every block post-dominates it.
 
 use crate::error::Error;
 use crate::llvm::{Function, Operand, Term};
@@ -34,6 +35,12 @@ pub struct Cfg {
 impl Cfg {
     /// The facts of `f`, or why its control flow is refused.
     pub fn new(f: &Function) -> Result<Cfg, Error> {
+        Cfg::looped(f, &[])
+    }
+
+    /// [`Cfg::new`] with the store loops' back edges `back` (from, to)
+    /// left out.
+    pub(crate) fn looped(f: &Function, back: &[(usize, usize)]) -> Result<Cfg, Error> {
         let index: HashMap<String, usize> = f
             .blocks
             .iter()
@@ -69,7 +76,10 @@ impl Cfg {
         let self_loop: Vec<bool> = (0..n).map(|i| succs[i].contains(&i)).collect();
         // the forward graph: self edges removed
         let fwd: Vec<Vec<usize>> = (0..n)
-            .map(|i| succs[i].iter().copied().filter(|&j| j != i).collect())
+            .map(|i| {
+                let kept = |j: &usize| *j != i && !back.contains(&(i, *j));
+                succs[i].iter().copied().filter(kept).collect()
+            })
             .collect();
         if let Some((from, to)) = back_edge(&fwd) {
             return Err(refuse(format!(

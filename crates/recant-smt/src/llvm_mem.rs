@@ -101,6 +101,9 @@ pub struct Array {
     /// Its shadow's first data word, when the function stores into it at
     /// a run-time index (#387, [`crate::llvm_store`]).
     pub shadow: Option<u32>,
+    /// Its history region's first data word, when a store loop stores
+    /// into it ([`crate::llvm_store_loop`]).
+    pub history: Option<u32>,
     /// Is it a read-only slice placed with a capacity
     /// ([`crate::llvm_slice`], #773)? Its slots round up like a table's.
     pub slice: bool,
@@ -649,6 +652,7 @@ impl<'a> Reader<'a> {
                 base,
                 init: init.as_ref().map(|b| crate::llvm_table::words(b, width)),
                 shadow: None,
+                history: None,
                 slice: self.slices.iter().any(|s| s.ptr == *name),
             };
             let slots = a.slot_len().ok_or("data memory reaches 2^32 words")?;

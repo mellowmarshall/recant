@@ -16,20 +16,22 @@ use crate::cfg::Cfg;
 use crate::consume::Contract;
 use crate::error::Error;
 use crate::llvm::Function;
+use crate::parse;
 use crate::position::Positions;
 use crate::pure::fresh_update_op;
 use crate::relation::Header;
 use crate::unroll::{self, Unrolled};
 use crate::walk::{RetVal, Role, Walk, ident, update};
-use crate::{bound, parse};
 use recant_ast::ast::{Name, Procedure, Program, Stmt, StmtKind, UpdateOp};
 use recant_ast::check::MAIN;
 use recant_ast::span::Span;
 use recant_mir::ir::Module;
 use recant_mir::lower::lower;
 use recant_mir::wf;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+#[path = "embed_plan.rs"]
+mod plan;
 #[path = "embed_store.rs"]
 mod store;
 
@@ -236,147 +238,16 @@ fn lift_in(
         });
     }
     let pos = Positions::of(gated.ir());
-    let mut plan = Vec::new();
-    // the loops of more than one block, the outermost first: unrolling a
-    // loop makes copies of the loops inside it loops of the result
-    let mut g = f.clone();
-    while let Some(lp) = unroll::outermost(&g)? {
-        let block = g.blocks[lp.header].label.clone();
-        let (times, steps) = bound::bound(&g, &lp).ok_or_else(|| Error::Unstructured {
-            func: f.name.clone(),
-            msg: format!(
-                "a loop of more than one block (`%{}` jumps back to `%{block}`) with no trip-count bound the lifter can state ({RULES})",
-                unroll::latch_label(&g, &lp)
-            ),
-        })?;
-        g = unroll::unroll(&g, &lp, times)?;
-        sized(&g, &f.name)?;
-        plan.push(Unrolled {
-            block,
-            times,
-            steps,
-        });
-    }
-    loop {
-        let mut g = f.clone();
-        for u in &plan {
-            g = unroll::unroll(&g, &unroll::find(&g, &u.block)?, u.times)?;
-        }
-        // the instructions of each attempt, unrolled, charged once
-        // (recant-meter, scripts/ship/tiers.md); an attempt past the size
-        // limit lifts nothing
-        let insts = sized(&g, &f.name)?;
-        recant_meter::charge(recant_meter::Unit::Lift, insts as u64);
-        let walk = |preserve: bool, down: Option<(String, String)>| {
-            build(
-                (&pos, &callees),
-                &g,
-                plan.clone(),
-                most,
-                (preserve, down, guarded),
-            )
-        };
-        let (e, at) = match walk(false, None) {
-            // (erased here when the first walk changed no input:
-            // `crc32::checksum`'s slice loop then counts down)
-            Ok((l, false)) => return Ok(countdown(l, insts, |d| walk(false, Some(d)))),
-            // the walk again with the inputs kept (`crate::erase`), charged
-            // once more; any failure keeps the first walk's `inv(C)`
-            Ok((l, true)) => {
-                recant_meter::charge(recant_meter::Unit::Lift, insts as u64);
-                return Ok(match walk(true, None) {
-                    Ok((kept, _)) if kept.erased => countdown(kept, insts, |d| walk(true, Some(d))),
-                    _ => l,
-                });
-            }
-            Err(failed) => failed,
-        };
-        let (Error::NotInPlace { func, line, msg }, Some(b)) = (&e, at) else {
-            return Err(e);
-        };
-        // the loop that failed, and every other copy of its LLVM block
-        // that is a loop not yet unrolled: the copies are one loop renamed,
-        // so each would fail in place alike
-        let base = unroll::original(&g.blocks[b].label).to_string();
-        let mut found = false;
-        for lp in unroll::loops(&g)? {
-            let block = g.blocks[lp.header].label.clone();
-            if unroll::original(&block) != base || plan.iter().any(|u| u.block == block) {
-                continue;
-            }
-            let Some((times, steps)) = bound::bound(&g, &lp) else {
-                return Err(Error::NotInPlace {
-                    func: func.clone(),
-                    line: *line,
-                    msg: format!(
-                        "{msg}, and it has no trip-count bound the lifter can state ({RULES})"
-                    ),
-                });
-            };
-            found = true;
-            plan.push(Unrolled {
-                block,
-                times,
-                steps,
-            });
-        }
-        if !found {
-            return Err(Error::NotInPlace {
-                func: func.clone(),
-                line: *line,
-                msg: format!(
-                    "{msg}, and it has no trip-count bound the lifter can state ({RULES})"
-                ),
-            });
-        }
-    }
-}
-
-/// `l` in the countdown form (#787, `crate::inplace`) when it is an erased
-/// slice loop: the walk again by `walk` with the loop's counter phi and
-/// length, charged once more; any failure keeps `l`.
-fn countdown<E>(
-    l: Lifted,
-    insts: usize,
-    walk: impl FnOnce((String, String)) -> Result<(Lifted, bool), E>,
-) -> Lifted {
-    let form = l.trips.first().and_then(|t| t.passes.as_ref().ok());
-    let Some(crate::trips::Form::SliceLen { phi, len, .. }) = form.map(|c| &c.form) else {
-        return l;
+    let run = |f: &Function, keep: &BTreeSet<String>| {
+        plan::attempt(f, keep, (&pos, &callees), most, guarded)
     };
-    if !l.erased {
-        return l;
+    match run(&f, &BTreeSet::new()) {
+        Err((e, true)) => match crate::store_loop::looped(&f)? {
+            Some((g, keep)) => run(&g, &keep).map_err(|(e, _)| e),
+            None => Err(e),
+        },
+        r => r.map_err(|(e, _)| e),
     }
-    recant_meter::charge(recant_meter::Unit::Lift, insts as u64);
-    match walk((phi.clone(), len.clone())) {
-        Ok((down, _)) if down.erased => down,
-        _ => l,
-    }
-}
-
-/// The instructions of the unrolled function `g` (phis and terminators
-/// counted), or its refusal past [`MAX_UNROLLED`] ([`MAX_UNROLLED_WIDE`]
-/// for a four-word reading).
-fn sized(g: &Function, func: &str) -> Result<usize, Error> {
-    let insts: usize = g
-        .blocks
-        .iter()
-        .map(|b| b.phis.len() + b.insts.len() + 1)
-        .sum();
-    let most = if g.wide {
-        MAX_UNROLLED_WIDE
-    } else {
-        MAX_UNROLLED
-    };
-    if insts > most {
-        return Err(Error::Unstructured {
-            func: func.to_string(),
-            msg: format!(
-                "the unrolled function has {insts} instructions, more than the lifter's limit of {most}"
-            ),
-        });
-    }
-    Ok(insts)
 }
 
 /// Lift `f`, whose loops in `unrolled` are unrolled already, keeping the
@@ -390,8 +261,10 @@ fn build(
     unrolled: Vec<Unrolled>,
     most: Contract,
     (preserve, down, guarded): (bool, Option<(String, String)>, bool),
+    keep: &BTreeSet<String>,
 ) -> Result<(Lifted, bool), (Error, Option<usize>)> {
-    let cfg = Cfg::new(f).map_err(|e| (e, None))?;
+    let (store_loops, back) = crate::store_loop::kept(f, keep).map_err(|e| (e, None))?;
+    let cfg = Cfg::looped(f, &back).map_err(|e| (e, None))?;
     let inputs: Vec<String> = f
         .params
         .iter()
@@ -403,6 +276,7 @@ fn build(
     w.at = pos;
     w.preserve_inputs = preserve;
     w.down = down;
+    w.store_loops = store_loops;
     w.iterations = unrolled
         .iter()
         .flat_map(|u| {
@@ -420,6 +294,7 @@ fn build(
             w.path.lost(&x.text);
         }
     }
+    compute.extend(w.history_fill());
     compute.extend(w.region(0, None).map_err(|e| (e, w.retry.get()))?);
     crate::slice::check_bounds(f).map_err(|e| (e, None))?;
     let ret = w

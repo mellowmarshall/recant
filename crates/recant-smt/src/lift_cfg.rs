@@ -19,10 +19,15 @@ pub(crate) fn self_loop(f: &Func, b: usize) -> bool {
 }
 
 /// The immediate post-dominator of each block of `f`, acyclic but for
-/// blocks that jump to themselves (each such edge left out); refused on
-/// any other cycle. A stop past an unrolling (`Term::Beyond`) has every
-/// block as a post-dominator.
-pub(crate) fn ipdoms(f: &Func, index: &HashMap<&str, usize>) -> Result<Vec<Option<usize>>, String> {
+/// blocks that jump to themselves and the store loops' back edges `back`
+/// (latch, header; `crate::llvm_store_loop`), each such edge left out;
+/// refused on any other cycle. A stop past an unrolling (`Term::Beyond`)
+/// has every block as a post-dominator.
+pub(crate) fn ipdoms(
+    f: &Func,
+    index: &HashMap<&str, usize>,
+    back: &[(usize, usize)],
+) -> Result<Vec<Option<usize>>, String> {
     let n = f.blocks.len();
     let succ = |b: usize| -> Result<Vec<usize>, String> {
         let ls: Vec<&String> = match &f.blocks[b].term {
@@ -30,7 +35,8 @@ pub(crate) fn ipdoms(f: &Func, index: &HashMap<&str, usize>) -> Result<Vec<Optio
             Term::CondBr(_, t, e) => vec![t, e],
             Term::Ret(_) | Term::Beyond => vec![],
         };
-        ls.iter()
+        let all: Vec<usize> = ls
+            .iter()
             .filter(|l| **l != &f.blocks[b].label)
             .map(|l| {
                 index
@@ -38,7 +44,11 @@ pub(crate) fn ipdoms(f: &Func, index: &HashMap<&str, usize>) -> Result<Vec<Optio
                     .copied()
                     .ok_or(format!("no block `%{l}`"))
             })
-            .collect()
+            .collect::<Result<_, _>>()?;
+        Ok(all
+            .into_iter()
+            .filter(|t| !back.contains(&(b, *t)))
+            .collect())
     };
     // post-order by depth-first search, refusing a back edge
     let (mut state, mut post) = (vec![0u8; n], Vec::new());

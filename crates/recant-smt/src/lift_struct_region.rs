@@ -1,7 +1,8 @@
 //! The control-flow walk of the structural lift check
 //! ([`crate::lift_struct`]): the blocks of a region in step with the
 //! statements, each unrolled iteration's mark ([`crate::lift_marks`]), each
-//! in-place loop ([`crate::lift_loop`]), the edges' copies, a conditional
+//! in-place loop ([`crate::lift_loop`]), each store loop
+//! ([`crate::lift_store_loop`]), the edges' copies, a conditional
 //! branch's `if` with its arms walked up to the immediate post-dominator,
 //! and the return. Trusted code, with the rest of the check.
 
@@ -31,6 +32,12 @@ impl St<'_> {
                 let exit = self.in_place(p, cur, stmts, at)?;
                 self.copies(p, (cur, exit), stmts, at)?;
                 cur = exit;
+                continue;
+            }
+            if let Some(sl) = self.store_loops.get(&cur).cloned()
+                && self.pass != Some(cur)
+            {
+                cur = self.store_loop(p, &sl, stmts, at)?;
                 continue;
             }
             let mut k = 0;

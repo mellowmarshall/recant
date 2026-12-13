@@ -118,6 +118,10 @@ pub fn check_unrolled(f: &Func, l: &Lifted) -> Result<Found, String> {
 
 /// [`check_unrolled`], each callee's reading in `table`.
 fn check_unrolled_in(f: &Func, l: &Lifted, table: &[Func]) -> Result<Found, String> {
+    let placed = crate::llvm_store_loop::placed(f)?;
+    let f = &placed;
+    let store_loops = crate::llvm_store_loop::read(f)?;
+    let back: Vec<_> = store_loops.iter().map(|s| (s.latch, s.header)).collect();
     // each use at its definition's width (`crate::lift_struct_widths`)
     crate::lift_struct_widths::check(f)?;
     let widths: Vec<u32> = f.params.iter().map(|p| p.width.min(32)).collect();
@@ -133,7 +137,7 @@ fn check_unrolled_in(f: &Func, l: &Lifted, table: &[Func]) -> Result<Found, Stri
         .enumerate()
         .map(|(i, b)| (b.label.as_str(), i))
         .collect();
-    let ipdom = ipdoms(f, &index)?;
+    let ipdom = ipdoms(f, &index, &back)?;
     // the callees, their procedures and variables (`crate::lift_call`)
     let (sites, call_lemmas, own_n) = crate::lift_call::procs(f, l, table)?;
     let main = l.program.procs.last().ok_or("no procedure")?;
@@ -176,6 +180,8 @@ fn check_unrolled_in(f: &Func, l: &Lifted, table: &[Func]) -> Result<Found, Stri
         sites,
         calls: Vec::new(),
         wide: crate::lift_struct_wide::Wide::new(crate::rmir_wide_plan::parts(f)),
+        store_loops: store_loops.into_iter().map(|s| (s.header, s)).collect(),
+        pass: None,
     };
     let inputs = || f.params.iter().zip(&vars);
     let mut p = Path {
@@ -193,10 +199,11 @@ fn check_unrolled_in(f: &Func, l: &Lifted, table: &[Func]) -> Result<Found, Stri
     let body = &bare(&main.body);
     // a written array's shadow filled first (`crate::lift_store`)
     let mut at = crate::lift_store::fill(f, &vars, &mut p, body)?;
+    st.history_fill(&mut p, body, &mut at)?;
     let ret = st
         .region(&mut p, 0, None, body, &mut at)?
         .ok_or("no return")?;
-    if !l.unrolled.is_empty() {
+    if !l.unrolled.is_empty() && st.store_loops.is_empty() {
         // the in-place shift loops summarized (`crate::llvm_summary`)
         let c = crate::lift_marks::bound(&crate::llvm_summary::summarized(f), &f.name)?;
         st.lemmas.insert(c.query.clone(), c);
@@ -321,7 +328,7 @@ pub(crate) fn bare(body: &[Stmt]) -> Vec<Stmt> {
 }
 
 /// Does a statement of `body` write `x`, or read it (`reads`)?
-fn mentions(body: &[Stmt], x: &str, reads: &dyn Fn(&Expr) -> bool) -> bool {
+pub(crate) fn mentions(body: &[Stmt], x: &str, reads: &dyn Fn(&Expr) -> bool) -> bool {
     body.iter().any(|s| match &s.kind {
         StmtKind::Update { x: y, e, .. } => y.text == x || reads(e),
         StmtKind::If { c, t, f, d } => {

@@ -321,6 +321,9 @@ fn defined(s: &mut Script, d: &Ins) -> Result<V, String> {
 /// constant-table load). Proves on the summarized unrolled function that no
 /// reachable load index is poison or out of bounds.
 fn cfg_bound(f: &Func, is_slice: bool) -> Result<Certificate, String> {
+    if let Some(c) = crate::lift_store_loop_lemma::access(f)? {
+        return Ok(c);
+    }
     let g = crate::llvm_summary::summarized(f);
     let mut s = Script::new();
     let writes_slice = is_slice

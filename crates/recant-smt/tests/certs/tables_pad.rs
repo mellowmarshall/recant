@@ -152,6 +152,7 @@ fn padded_const_table_layout_and_exact_len_match_lifter() {
         base: 0,
         init: is_const.then(|| vec![0; (bytes / (width / 8)).min(4) as usize]),
         shadow: None,
+        history: None,
         slice: false,
     };
     assert_eq!(arr(0, 32, true).slot_len(), Some(0));
@@ -174,6 +175,7 @@ fn padded_const_table_layout_and_exact_len_match_lifter() {
         base: 0,
         init: None,
         shadow: None,
+        history: None,
         slice: true,
     };
     assert_eq!(Array::MAX_SLICE_PAD_SLOTS, 4_096);

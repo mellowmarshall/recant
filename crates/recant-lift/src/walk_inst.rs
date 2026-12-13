@@ -1,6 +1,7 @@
 //! The per-instruction steps of [`Walk::region`] (`crate::walk`) outside
 //! loops: read-modify-write fusions, stores at a run-time index, folded
-//! pure values, in-place updates, and fresh Bennett ancillas.
+//! pure values, in-place updates, and fresh Bennett ancillas. A store loop's
+//! pass leaves its stores to the loop's end (`crate::store_loop`).
 
 use crate::error::Error;
 use crate::llvm::{Bin, Intrinsic, Op, Operand};
@@ -22,6 +23,9 @@ impl Walk<'_> {
             }
             self.rules
                 .insert(inst.name.clone(), crate::rules::name(&inst.op));
+            if self.held.contains(&inst.name) {
+                continue;
+            }
             if let Op::Call(callee, args) = &inst.op {
                 // a pure scalar call's site (`crate::scall`, #1026)
                 let n = out.len();

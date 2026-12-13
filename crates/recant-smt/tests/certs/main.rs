@@ -71,6 +71,7 @@ mod fft_twiddle;
 mod fir_filter;
 #[path = "../../../recant-lift/tests/support/fir_filter_ir.rs"]
 mod fir_filter_ir;
+mod fir_filter_loop;
 mod fir_reset;
 #[path = "../../../recant-lift/tests/support/fir_reset_ir.rs"]
 mod fir_reset_ir;

@@ -102,6 +102,8 @@ mod slice_field_wide;
 mod slice_field_wide_guard;
 pub(crate) mod slice_ptr;
 pub mod store;
+mod store_loop;
+mod store_loop_walk;
 pub mod straight;
 mod switch_lower;
 pub mod table;

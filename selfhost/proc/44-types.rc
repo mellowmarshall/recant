@@ -21,8 +21,9 @@ procedure tpop
 procedure tcheck
   if terr then
     call tleft;
-    call refuse_at
+    call tnote
   fi terr;
+  tfl ^= terr;
   burn terr
 
 procedure tleaf
@@ -133,13 +134,27 @@ procedure tnode
   cop ^= ctv - (ck3 == N_UN && ctv == T_MINUS) * 21;
   burn ctv;
   call tsigns;
-  tyx ^= ta > TY0 || (tb > TY0 && (cop < 55 || cop > 57 || tb == TY0 + 1));
-  if tyx then
-    call ttyped
+  tem ^= (cop <= 38 || cop == T_OROR || cop == T_ANDAND) * (ta == TE) + (cop >= T_EQEQ) * (ta == TE || tb == TE);
+  if tem then
+    tg ^= TE
   else
-    call tuntyped
-  fi tyx;
-  burn tyx;
+    tyx ^= ta > TY0 || (tb > TY0 && (cop < 55 || cop > 57 || tb == TY0 + 1));
+    if tyx then
+      call ttyped
+    else
+      call tuntyped
+    fi tyx;
+    burn tyx
+  fi tem;
+  tfe ^= tfl || ((cop == T_OROR || cop == T_ANDAND) && tb == TE && !tem);
+  if tfe then
+    burn tg;
+    burn tvl;
+    tg ^= TE
+  fi tfe;
+  burn tfe;
+  burn tfl;
+  burn tem;
   call tpush;
   burn ssg;
   burn tapp;

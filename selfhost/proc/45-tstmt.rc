@@ -8,7 +8,7 @@ procedure tsfail
 procedure tyfail
   if terr then
     rt ^= tyat;
-    call refuse_at
+    call tnote
   fi terr;
   burn terr
 
@@ -56,7 +56,8 @@ procedure tlocal
   tlt ^= tye + (tye == 0) * ((tg > TY0) * (tg - TY0));
   burn tye;
   burn tvl;
-  burn tg
+  burn tg;
+  call tflush
 
 procedure tyrhs
   tyrot ^= top <= T_ROTL + 1;
@@ -122,6 +123,7 @@ procedure tupd
     burn tvl;
     burn tg
   fi tyr;
+  call tflush;
   if tsr != 0 then
     rt ^= tsr - 1;
     call refuse_at
@@ -138,20 +140,22 @@ procedure tupd
 
 procedure tstmt
   rtok2 ^= nt[rnode];
-  if rk == S_UPD || rk == S_SWAP then
+  if rph != PH_TY then
+    if rph == PH_C then
+      tx ^= na[rnode]
+    else
+      tx ^= nd[rnode]
+    fi rph == PH_C;
+    call tcond
+  fi rph != PH_TY;
+  if rph == PH_TY && (rk == S_UPD || rk == S_SWAP) then
     call tupd
-  fi rk == S_UPD || rk == S_SWAP;
-  if rk == S_IF || rk == S_FROM || rk == S_ASSERT then
+  fi rph == PH_TY && (rk == S_UPD || rk == S_SWAP);
+  if rph == PH_TY && rk == S_ASSERT then
     tx ^= na[rnode];
-    call tcond;
-    yd ^= nd[rnode];
-    if yd != 0 then
-      tx ^= yd;
-      call tcond
-    fi yd != 0;
-    burn yd
-  fi rk == S_IF || rk == S_FROM || rk == S_ASSERT;
-  if rk == S_LOCAL then
+    call tcond
+  fi rph == PH_TY && rk == S_ASSERT;
+  if rph == PH_TY && rk == S_LOCAL then
     tyn ^= nv[rnode];
     tye ^= vty[tyn];
     tx ^= nd[rnode];
@@ -160,5 +164,6 @@ procedure tstmt
     burn tg;
     burn tye;
     burn tyn
-  fi rk == S_LOCAL;
+  fi rph == PH_TY && rk == S_LOCAL;
+  call tflush;
   burn rtok2

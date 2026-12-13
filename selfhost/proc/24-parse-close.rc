@@ -105,6 +105,10 @@ procedure pclose
 procedure pdecl1
   kc ^= cur;
   wty ^= kc >= T_BOOL && kc < T_BOOL + 9;
+  if kc == T_EDITION then
+    rt ^= pp + 1;
+    call refuse_at
+  fi kc == T_EDITION;
   if kc != T_CONST && kc != T_ARRAY && kc != C_NAME && !wty then
     call refuse
   fi kc != T_CONST && kc != T_ARRAY && kc != C_NAME && !wty;

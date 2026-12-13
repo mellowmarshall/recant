@@ -200,6 +200,21 @@ fn stage1_refuses_typed_programs_where_the_rust_compiler_does() {
         format!("edition @\"2025\"\n{main}  skip\n"),
         format!("{main}  @x += y + y\n"),
         format!("{main}  x += @y + x\n"),
+        "w\nv\nprocedure main\n  w += @(1 >>$ v) + (1 >> v)\n".into(),
+        "w\nv\nprocedure main\n  w += @((1 >>$ v)) + (1 >> v)\n".into(),
+        "u8 x\nu8 x1\nprocedure main\n  x += @(x1 * 2) + 300\n".into(),
+        format!("{main}  f ^= @x || (h /$ 2)\n"),
+        format!("{main}  f ^= @x && (h /$ 2)\n"),
+        format!("{main}  f ^= @x || h /$ 2\n"),
+        format!("{main}  x += (@x + f) << f\n"),
+        format!("{main}  if @y < 1 then x += 300 fi y < 1\n"),
+        format!("{main}  from @y < 1 do x += 300 until y < 1\n"),
+        format!("{main}  if f then @x += 300 fi y < 1\n"),
+        format!(
+            "{g}procedure p(u8 c)\n  c += 1\nprocedure main\n  if @y < 1 then call p(y) fi y <$ 1\n"
+        ),
+        "x\nedition @\"2026\"\nprocedure main\n  skip\n".into(),
+        "edition \"2026\"\nedition @\"2026\"\nx\nprocedure main\n  skip\n".into(),
     ];
     for case in &cases {
         let (src, at) = marked(case);

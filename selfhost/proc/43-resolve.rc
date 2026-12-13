@@ -62,20 +62,26 @@ procedure rupd
   burn rpk2
 
 procedure rcond
+  rnd ^= nd[rnode];
+  if rnd != 0 then
+    rwe ^= rnode;
+    rwq ^= PH_D;
+    call rpush;
+    rwe ^= rnd;
+    call rpush
+  fi rnd != 0;
   rwe ^= nc[rnode];
   call rpush;
   rwe ^= nb[rnode];
   call rpush;
-  rnd ^= nd[rnode];
-  if rnd != 0 then
-    rwe ^= rnd;
-    call rpush
-  fi rnd != 0;
   if rk == S_IF && rnd == 0 then
     ifl[nif] ^= rnode;
     nif += 1
   fi rk == S_IF && rnd == 0;
   burn rnd;
+  rwe ^= rnode;
+  rwq ^= PH_C;
+  call rpush;
   rwe ^= na[rnode];
   call rpush
 
@@ -212,7 +218,7 @@ procedure rstmt
       call rpush
     fi rnx != 0;
     burn rnx;
-    tyq ^= rk == S_UPD || rk == S_SWAP || rk == S_IF || rk == S_FROM || rk == S_LOCAL || rk == S_ASSERT;
+    tyq ^= rk == S_UPD || rk == S_SWAP || rk == S_LOCAL || rk == S_ASSERT;
     if tyq then
       rwe ^= rnode;
       rwq ^= PH_TY;
@@ -220,11 +226,11 @@ procedure rstmt
     fi tyq;
     burn tyq
   fi rph == 0;
-  if rph == PH_TY then
+  if rph >= PH_TY then
     call tstmt
   else
     call rkind
-  fi rph == PH_TY
+  fi rph >= PH_TY
 
 procedure rkind
   if rk == S_UPD || rk == S_SWAP then

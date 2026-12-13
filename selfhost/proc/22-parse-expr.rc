@@ -125,6 +125,11 @@ procedure xop
     osp -= 1;
     te ^= os[osp];
     os[osp] ^= te;
+    tpn ^= vs[vsp - 1];
+    tpo ^= nos[tpn];
+    nos[tpn] ^= tpo ^ ((te >> 1) + 1);
+    burn tpo;
+    burn tpn;
     burn te;
     tq ^= cf[pdep];
     cf[pdep] ^= tq;

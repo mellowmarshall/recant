@@ -192,4 +192,17 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Child, 23),
         ],
     ),
+    (
+        "tier2_app_grid_phasor_matches_recant_workloads_on_both_engines_with_and_without_opt",
+        &[
+            // #2046: eight frames of `spec/apps/grid_phasor.rc` on both
+            // engines, one of them also with `--opt` (spent × 1.25, two
+            // significant digits up)
+            (Emu, 38_000_000),
+            (Interp, 3_500_000),
+            (Parse, 310_000),
+            (Compile, 1_100_000),
+            (Child, 12),
+        ],
+    ),
 ];

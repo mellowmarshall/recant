@@ -167,6 +167,7 @@ impl Reader<'_> {
             Rule::MemoryRead => {
                 let e = n.kids.iter().flat_map(|w| kids(w, Rule::Expression)).next();
                 let e = e.ok_or_else(|| self.odd(n))?;
+                self.contract_memory.set(true);
                 if self.has_arrays.get() {
                     let m = "raw `m[e]` in a program that declares an `array`: declared arrays own the data memory".to_string();
                     errors.push(err(Code::RawMemoryMix, span, m));

@@ -10,7 +10,7 @@ use crate::params::{RawProc, RawStmt};
 use crate::scoped::{self, Locals};
 use crate::types::ScalarType;
 use crate::wide_places::CORE_LANES;
-use recant_ast::ast::{Expr, ExprKind, MemOp, Name, StmtKind, UpdateOp};
+use recant_ast::ast::{BinOp, Expr, ExprKind, MemOp, Name, StmtKind, UpdateOp};
 use recant_ast::diag::{Code, Diagnostic};
 use recant_ast::span::Span;
 use std::collections::{HashMap, HashSet};
@@ -87,6 +87,27 @@ impl FrameStack {
         scoped::update(op, &sp, one, span)
     }
 
+    fn room(&self, n: usize, span: Span) -> RawStmt {
+        let free = u32::try_from(n)
+            .ok()
+            .and_then(|n| (FRAME_WORDS + 1).checked_sub(n));
+        let kind = match free {
+            Some(free) => ExprKind::Bin(
+                BinOp::Lt,
+                Box::new(Expr {
+                    kind: ExprKind::Var(self.sp.clone()),
+                    span,
+                }),
+                Box::new(Expr {
+                    kind: ExprKind::Lit(free),
+                    span,
+                }),
+            ),
+            None => ExprKind::Lit(0),
+        };
+        scoped::assert(Expr { kind, span }, span)
+    }
+
     /// `w <=> fs[sp]; sp += 1` for each word, in order.
     pub(crate) fn push(&self, words: &[String], span: Span) -> Vec<RawStmt> {
         let each = words
@@ -114,6 +135,7 @@ pub(crate) fn rewrite(
     vars: &[Name],
     slots: &mut Vec<Name>,
     layout: &mut ArrayLayout,
+    contract_memory: bool,
     errors: &mut Vec<Diagnostic>,
 ) {
     let cycles = Cycles::new(procs);
@@ -124,7 +146,7 @@ pub(crate) fn rewrite(
     let Some(&first) = sites.first() else {
         return;
     };
-    if procs.iter().any(|p| raw_memory(&p.body)) {
+    if contract_memory || procs.iter().any(|p| raw_memory(&p.body)) {
         errors.push(Diagnostic::new(
             Code::RawMemoryMix,
             first,
@@ -260,9 +282,12 @@ impl Cycles {
                     ..
                 } if self.framed(caller, proc, frame) => {
                     let pop = stack.pop(frame, span);
+                    let after = stack.room(frame.len(), span);
+                    out.push(stack.room(frame.len(), span));
                     out.extend(stack.push(frame, span));
                     out.push(s);
                     out.extend(pop);
+                    out.push(after);
                 }
                 RawStmt::If {
                     for_bounds,

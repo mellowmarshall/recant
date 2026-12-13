@@ -108,3 +108,55 @@ fn recursive_frames_are_refused_next_to_raw_memory_and_absent_when_unneeded() {
     assert_eq!(m.code, Exit::Ok, "{m:?}");
     assert!(!m.out.contains("_frame"), "{m:?}");
 }
+
+const DEEP: &str = "n acc t\n\nprocedure f\n  if n == 0 then\n    skip\n  else\n    local k1 = n + 1 do\n    local k2 = n + 2 do\n    local k3 = n + 3 do\n      n -= 1;\n      call f;\n      n += 1;\n      acc += k1\n    delocal k3 = n + 3\n    delocal k2 = n + 2\n    delocal k1 = n + 1\n  fi n == 0\n\nprocedure main\n  call f;\n  t ^= acc;\n  uncall f\n";
+
+#[test]
+fn recursive_frames_overflow_stops_before_a_partial_frame() {
+    let deep = Temp::with("frames-deep.rc", DEEP);
+    let file = deep.path().to_str().expect("path");
+    for engine in ["mir", "emu", "native"] {
+        let mut ok = vec!["run", file, "--engine", engine, "--set", "n=21"];
+        let mut over = vec!["run", file, "--engine", engine, "--set", "n=22"];
+        if engine == "mir" {
+            ok.extend(["--fuel", "200", "--budget", "200"]);
+            over.extend(["--fuel", "200", "--budget", "200"]);
+        }
+        let r = recant_native(&ok, &tmp(), None);
+        assert_eq!(r.code, Exit::Ok, "{engine}: {r:?}");
+        assert_eq!(store(&r.out)[2], 252, "{engine}: {r:?}");
+        let r = recant_native(&over, &tmp(), None);
+        assert_eq!(r.out.trim(), "stop SAssert", "{engine}: {r:?}");
+        if engine == "native" {
+            continue;
+        }
+        over.push("--json");
+        let r = recant_native(&over, &tmp(), None);
+        assert!(
+            r.out.contains(
+                "\"vars\":{\"n\":0,\"acc\":0,\"t\":0,\"k1\":2,\"k2\":3,\"k3\":4,\"_frame_sp\":63}"
+            ),
+            "{engine}: {r:?}"
+        );
+    }
+}
+
+#[test]
+fn recursive_frames_are_refused_next_to_raw_memory_in_a_contract() {
+    let src = DEEP.replace(
+        "procedure main\n",
+        "procedure main\n  requires m[0] == 7\n  ensures m[0] == 7\n",
+    );
+    let f = Temp::with("frames-contract.rc", &src);
+    let r = recant(&["check", f.path().to_str().expect("path")]);
+    assert_eq!(r.code, Exit::Diagnostics, "{r:?}");
+    let all = format!("{}{}", r.out, r.err);
+    assert!(all.contains("R-WF-015"), "{r:?}");
+    assert!(all.contains("hidden frame stack"), "{r:?}");
+    let plain = Temp::with(
+        "frames-contract-flat.rc",
+        "n t\n\nprocedure main\n  requires m[0] == 7\n  ensures m[0] == 7\n  t += n\n",
+    );
+    let r = recant(&["check", plain.path().to_str().expect("path")]);
+    assert_eq!(r.code, Exit::Ok, "{r:?}");
+}

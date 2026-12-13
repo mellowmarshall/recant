@@ -28,11 +28,11 @@ fn words(list: &str) -> Result<Vec<u32>, String> {
         .collect()
 }
 
-fn list_file(dir: &Path, tag: &str, ws: &[u32]) -> Result<PathBuf, String> {
-    let path = native_cache::fresh(dir, tag);
+fn list_file(dir: &Path, tag: &str, ws: &[u32]) -> Result<native_cache::Scratch, String> {
+    let file = native_cache::Scratch(native_cache::fresh(dir, tag));
     let text = ws.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
-    std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(path)
+    std::fs::write(&file.0, text).map_err(|e| format!("{}: {e}", file.0.display()))?;
+    Ok(file)
 }
 
 #[cfg(unix)]
@@ -88,13 +88,12 @@ impl Native {
             list_file(&dir, "store", store)?,
             list_file(&dir, "input", input)?,
         );
-        let mut out = self.launch(backward, &files.0, &files.1);
+        let mut out = self.launch(backward, &files.0.0, &files.1.0);
         if out.is_err() {
             self.bin = native_cache::binary(&self.c, true)?;
-            out = self.launch(backward, &files.0, &files.1);
+            out = self.launch(backward, &files.0.0, &files.1.0);
         }
-        let _ = std::fs::remove_file(&files.0);
-        let _ = std::fs::remove_file(&files.1);
+        drop(files);
         let o = out.map_err(|e| format!("cannot run the native program: {e}"))?;
         let text = String::from_utf8_lossy(&o.stdout);
         let line = text.trim_end();

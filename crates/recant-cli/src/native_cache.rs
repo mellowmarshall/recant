@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 const CFLAGS: [&str; 2] = ["-O2", "-std=c99"];
 const KEEP: usize = 64;
+const STALE: std::time::Duration = std::time::Duration::from_secs(3600);
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
@@ -21,11 +22,23 @@ pub(crate) fn fresh(dir: &Path, tag: &str) -> PathBuf {
     dir.join(format!("{tag}.{}.{n}", std::process::id()))
 }
 
-fn compiler() -> String {
-    std::env::var("CC")
-        .ok()
-        .filter(|c| !c.trim().is_empty())
-        .unwrap_or_else(|| "cc".into())
+#[doc = "A file of the cache directory that is removed when this goes out of scope, on every path."]
+pub(crate) struct Scratch(pub(crate) PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn compiler() -> Vec<String> {
+    let cc = std::env::var("CC").unwrap_or_default();
+    let words: Vec<String> = cc.split_whitespace().map(String::from).collect();
+    if words.is_empty() {
+        vec!["cc".into()]
+    } else {
+        words
+    }
 }
 
 #[cfg(unix)]
@@ -34,15 +47,31 @@ mod private {
     use std::path::{Path, PathBuf};
 
     pub(super) fn uid(tmp: &Path) -> Result<u32, String> {
-        let probe = super::fresh(tmp, "recant-native-probe");
-        std::fs::File::create_new(&probe).map_err(|e| format!("{}: {e}", probe.display()))?;
-        let uid = std::fs::symlink_metadata(&probe).map(|m| m.uid());
-        let _ = std::fs::remove_file(&probe);
-        uid.map_err(|e| format!("{}: {e}", probe.display()))
+        let mut tries = 0;
+        let probe = loop {
+            let probe = super::fresh(tmp, "recant-native-probe");
+            match std::fs::File::create_new(&probe) {
+                Ok(_) => break super::Scratch(probe),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && tries < 16 => {
+                    tries += 1;
+                }
+                Err(e) => return Err(format!("{}: {e}", probe.display())),
+            }
+        };
+        std::fs::symlink_metadata(&probe.0)
+            .map(|m| m.uid())
+            .map_err(|e| format!("{}: {e}", probe.0.display()))
     }
 
     pub(super) fn dir() -> Result<PathBuf, String> {
         let tmp = std::env::temp_dir();
+        let t = std::fs::metadata(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+        if t.permissions().mode() & 0o1002 == 0o002 {
+            return Err(format!(
+                "{}: a temporary directory that anyone can write needs the sticky bit",
+                tmp.display()
+            ));
+        }
         let uid = uid(&tmp)?;
         let dir = tmp.join(format!("recant-native-{uid}"));
         match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
@@ -104,11 +133,20 @@ fn prune(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
-    let mut bins: Vec<(std::time::SystemTime, PathBuf)> = entries
-        .filter_map(Result::ok)
-        .filter(|e| e.file_name().len() == 16)
-        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
-        .collect();
+    let now = std::time::SystemTime::now();
+    let mut bins: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
+    for e in entries.filter_map(Result::ok) {
+        let Some(at) = e.metadata().ok().and_then(|m| m.modified().ok()) else {
+            continue;
+        };
+        let name = e.file_name();
+        let name = name.to_string_lossy();
+        if name.len() == 16 && name.bytes().all(|b| b.is_ascii_hexdigit()) {
+            bins.push((at, e.path()));
+        } else if now.duration_since(at).is_ok_and(|age| age > STALE) {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
     if bins.len() <= KEEP {
         return;
     }
@@ -122,30 +160,33 @@ fn prune(dir: &Path) {
 pub(crate) fn binary(c: &str, rebuild: bool) -> Result<PathBuf, String> {
     let dir = dir()?;
     let cc = compiler();
-    let key = fnv(format!("{cc}\n{}\n{c}", CFLAGS.join(" ")).as_bytes());
+    let named = cc.join(" ");
+    let key = fnv(format!("{named}\n{}\n{c}", CFLAGS.join(" ")).as_bytes());
     let bin = dir.join(format!("{key:016x}"));
     if !rebuild && private::trusted(&bin, &dir) {
+        let _ = std::fs::File::options()
+            .write(true)
+            .open(&bin)
+            .and_then(|f| f.set_modified(std::time::SystemTime::now()));
         return Ok(bin);
     }
-    let part = fresh(&dir, &format!("{key:016x}"));
-    let src = part.with_extension("c");
-    std::fs::write(&src, c).map_err(|e| format!("{}: {e}", src.display()))?;
-    let out = Command::new(&cc)
+    let part = Scratch(fresh(&dir, &format!("{key:016x}")));
+    let src = Scratch(PathBuf::from(format!("{}.c", part.0.display())));
+    std::fs::write(&src.0, c).map_err(|e| format!("{}: {e}", src.0.display()))?;
+    let out = Command::new(&cc[0])
+        .args(&cc[1..])
         .args(CFLAGS)
-        .arg(&src)
+        .arg(&src.0)
         .arg("-o")
-        .arg(&part)
+        .arg(&part.0)
         .output()
-        .map_err(|e| format!("cannot run `{cc}`: {e}"));
-    let _ = std::fs::remove_file(&src);
-    let out = out?;
+        .map_err(|e| format!("cannot run `{named}`: {e}"))?;
     if !out.status.success() {
-        let _ = std::fs::remove_file(&part);
         let why = String::from_utf8_lossy(&out.stderr);
-        return Err(format!("`{cc}` failed: {}", why.trim_end()));
+        return Err(format!("`{named}` failed: {}", why.trim_end()));
     }
-    private::seal(&part)?;
-    std::fs::rename(&part, &bin).map_err(|e| format!("{}: {e}", bin.display()))?;
+    private::seal(&part.0)?;
+    std::fs::rename(&part.0, &bin).map_err(|e| format!("{}: {e}", bin.display()))?;
     prune(&dir);
     Ok(bin)
 }

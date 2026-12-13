@@ -1,0 +1,285 @@
+procedure eif
+  ec ^= na[rnode];
+  edd ^= nd[rnode];
+  ed ^= edd + (edd == 0) * ec;
+  burn edd;
+  if edir then
+    ec <=> ed
+  fi edir;
+  if rph == 0 then
+    qs ^= Q_IF1;
+    call cputs;
+    env ^= rnode;
+    call cnum;
+    qs ^= Q_IF2;
+    call cputs;
+    rwq ^= 1;
+    call eself;
+    rwe ^= ec;
+    call rpush
+  fi rph == 0;
+  if rph == 1 then
+    qs ^= Q_IF3;
+    call cputs;
+    env ^= rnode;
+    call cnum;
+    qs ^= Q_IF4;
+    call cputs;
+    eind += 1;
+    rwq ^= 2;
+    call eself;
+    elh ^= nb[rnode];
+    call elist
+  fi rph == 1;
+  if rph == 2 then
+    eind -= 1;
+    qs ^= Q_ELSE;
+    call cputs;
+    eind += 1;
+    rwq ^= 3;
+    call eself;
+    elh ^= nc[rnode];
+    call elist
+  fi rph == 2;
+  if rph == 3 then
+    eind -= 1;
+    qs ^= Q_IF5;
+    call cputs;
+    rwq ^= 4;
+    call eself;
+    rwe ^= ed;
+    call rpush
+  fi rph == 3;
+  if rph == 4 then
+    qs ^= Q_IF6;
+    call cputs;
+    env ^= rnode;
+    call cnum;
+    qs ^= Q_IF7;
+    call cputs
+  fi rph == 4;
+  burn ed;
+  burn ec
+
+procedure efrom
+  ec ^= na[rnode];
+  ed ^= nd[rnode];
+  if edir then
+    ec <=> ed
+  fi edir;
+  if rph == 0 || rph == 4 then
+    qs ^= Q_ASSERT;
+    call cputs;
+    rwq ^= rph + 1;
+    call eself;
+    rwe ^= ec;
+    call rpush
+  fi rph == 0 || rph == 4;
+  if rph == 1 then
+    qs ^= Q_NZ;
+    call cputs;
+    qs ^= Q_FOR;
+    call cputs;
+    eind += 1;
+    rwq ^= 2;
+    call eself;
+    elh ^= nb[rnode];
+    call elist
+  fi rph == 1;
+  if rph == 2 then
+    qs ^= Q_IFP;
+    call cputs;
+    rwq ^= 3;
+    call eself;
+    rwe ^= ed;
+    call rpush
+  fi rph == 2;
+  if rph == 3 then
+    qs ^= Q_BRK;
+    call cputs;
+    rwq ^= 4;
+    call eself;
+    elh ^= nc[rnode];
+    call elist
+  fi rph == 3;
+  if rph == 5 then
+    qs ^= Q_Z;
+    call cputs;
+    eind -= 1;
+    qs ^= Q_RBR;
+    call cputs
+  fi rph == 5;
+  burn ed;
+  burn ec
+
+procedure elocal
+  ec ^= na[rnode];
+  ed ^= nd[rnode];
+  if edir then
+    ec <=> ed
+  fi edir;
+  exi ^= nv[rnode];
+  if rph == 0 then
+    call ezero
+  fi rph == 0;
+  if rph == 0 || rph == 2 then
+    env ^= exi;
+    call cvn;
+    qs ^= Q_XOREQ;
+    call cputs;
+    rwq ^= rph + 1;
+    call eself;
+    rwe ^= ec * (rph == 0) + ed * (rph == 2);
+    call rpush
+  fi rph == 0 || rph == 2;
+  if rph == 1 || rph == 3 then
+    qs ^= Q_SEMI;
+    call cputs
+  fi rph == 1 || rph == 3;
+  if rph == 1 then
+    rwq ^= 2;
+    call eself;
+    elh ^= nb[rnode];
+    call elist
+  fi rph == 1;
+  if rph == 3 then
+    call ezero
+  fi rph == 3;
+  burn exi;
+  burn ed;
+  burn ec
+
+procedure efor_end
+  qs ^= Q_IFV;
+  call cputs;
+  env ^= exi;
+  call cnum;
+  qs ^= Q_EQ;
+  call cputs;
+  env ^= ehi2;
+  call cnum;
+  qs ^= Q_UBRK;
+  call cputs;
+  env ^= exi;
+  call cvn;
+  qs ^= Q_INC + edir;
+  call cputs;
+  qs ^= Q_ZERO;
+  call cputs;
+  env ^= exi;
+  call cnum;
+  qs ^= Q_NE;
+  call cputs;
+  env ^= elo;
+  call cnum;
+  qs ^= Q_UEND;
+  call cputs;
+  eind -= 1;
+  qs ^= Q_RBR;
+  call cputs;
+  env ^= exi;
+  call cvn;
+  qs ^= Q_XOREQ;
+  call cputs;
+  env ^= ehi2;
+  call cnum;
+  qs ^= Q_USEMI;
+  call cputs;
+  call ezero
+
+procedure efor
+  exi ^= nv[rnode];
+  fna ^= na[rnode];
+  elo ^= nv[fna];
+  burn fna;
+  fna ^= nb[rnode];
+  ehi2 ^= nv[fna];
+  burn fna;
+  if edir then
+    elo <=> ehi2
+  fi edir;
+  if rph == 0 then
+    call ezero;
+    env ^= exi;
+    call cvn;
+    qs ^= Q_XOREQ;
+    call cputs;
+    env ^= elo;
+    call cnum;
+    qs ^= Q_USEMI;
+    call cputs;
+    qs ^= Q_ZERO;
+    call cputs;
+    env ^= exi;
+    call cnum;
+    qs ^= Q_EQ;
+    call cputs;
+    env ^= elo;
+    call cnum;
+    qs ^= Q_UEND;
+    call cputs;
+    qs ^= Q_FOR;
+    call cputs;
+    eind += 1;
+    rwq ^= 1;
+    call eself;
+    elh ^= nc[rnode];
+    call elist
+  else
+    call efor_end
+  fi rph == 0;
+  burn ehi2;
+  burn elo;
+  burn exi
+
+procedure esimple
+  if rk == S_CALL || rk == S_UNCALL then
+    qs ^= Q_PN;
+    call cputs;
+    env ^= nv[rnode];
+    call cnum;
+    qs ^= Q_CF + ((rk == S_UNCALL) ^ edir);
+    call cputs
+  fi rk == S_CALL || rk == S_UNCALL;
+  if rk >= S_BURN && rk <= S_OUT && edir then
+    qs ^= Q_HOR;
+    call cputs
+  fi rk >= S_BURN && rk <= S_OUT && edir;
+  if rk == S_BURN && !edir then
+    env ^= nv[rnode];
+    call cvn;
+    qs ^= Q_BURN;
+    call cputs
+  fi rk == S_BURN && !edir;
+  if rk == S_IN && !edir then
+    qs ^= Q_REQ;
+    call cputs;
+    env ^= nv[rnode];
+    call cnum;
+    qs ^= Q_REQ2;
+    call cputs;
+    env ^= nv[rnode];
+    call cvn;
+    qs ^= Q_IN;
+    call cputs
+  fi rk == S_IN && !edir;
+  if rk == S_OUT && !edir then
+    qs ^= Q_OUT;
+    call cputs;
+    env ^= nv[rnode];
+    call cnum;
+    qs ^= Q_OUT2;
+    call cputs
+  fi rk == S_OUT && !edir;
+  if rk == S_ASSERT && rph == 0 then
+    qs ^= Q_ASSERT;
+    call cputs;
+    rwq ^= 1;
+    call eself;
+    rwe ^= na[rnode];
+    call rpush
+  fi rk == S_ASSERT && rph == 0;
+  if rk == S_ASSERT && rph == 1 then
+    qs ^= Q_NZ;
+    call cputs
+  fi rk == S_ASSERT && rph == 1

@@ -3,11 +3,11 @@ use recant_cli::exit::Exit;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-fn root() -> PathBuf {
+pub(crate) fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
+pub(crate) fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
     for e in std::fs::read_dir(dir).expect("read a directory") {
         let p = e.expect("directory entry").path();
         if p.is_dir() {
@@ -21,7 +21,26 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
 const DUMP_MAIN: &str =
     "procedure main\n  call init_tables;\n  call read_source;\n  call lex;\n  call dump\n";
 
-fn bundle(main: Option<&str>) -> String {
+const PRINT_MAIN: &str = "procedure main\n  call init_tables;\n  call read_source;\n  call lex;\n  call parse;\n  call print\n";
+
+#[derive(Clone, Copy)]
+pub(crate) enum Main {
+    Dump,
+    Print,
+    Emit,
+}
+
+impl Main {
+    fn text(self) -> Option<&'static str> {
+        match self {
+            Main::Dump => Some(DUMP_MAIN),
+            Main::Print => Some(PRINT_MAIN),
+            Main::Emit => None,
+        }
+    }
+}
+
+pub(crate) fn bundle(main: Option<&str>) -> String {
     let mut text = String::new();
     for part in ["decl", "proc"] {
         let mut files = Vec::new();
@@ -37,17 +56,22 @@ fn bundle(main: Option<&str>) -> String {
     text
 }
 
-struct Stage1 {
+pub(crate) struct Stage1 {
     _rc: Temp,
     _c: Temp,
     bin: Temp,
 }
 
-fn stage1(main: Option<&str>) -> &'static Stage1 {
+pub(crate) fn stage1(main: Main) -> &'static Stage1 {
     static DUMP: recant_meter::Once<Stage1> = recant_meter::Once::new();
     static PRINT: recant_meter::Once<Stage1> = recant_meter::Once::new();
-    let cell = if main.is_some() { &DUMP } else { &PRINT };
-    cell.get_or_init(|| build_stage1(main))
+    static EMIT: recant_meter::Once<Stage1> = recant_meter::Once::new();
+    let cell = match main {
+        Main::Dump => &DUMP,
+        Main::Print => &PRINT,
+        Main::Emit => &EMIT,
+    };
+    cell.get_or_init(|| build_stage1(main.text()))
 }
 
 fn build_stage1(main: Option<&str>) -> Stage1 {
@@ -91,7 +115,7 @@ fn build_stage1(main: Option<&str>) -> Stage1 {
     }
 }
 
-fn run(s: &Stage1, file: &Path) -> std::process::Output {
+pub(crate) fn run(s: &Stage1, file: &Path) -> std::process::Output {
     Command::new(s.bin.path())
         .args([
             "--input-file",
@@ -119,7 +143,7 @@ fn tokens(s: &Stage1, file: &Path) -> Vec<String> {
 
 #[test]
 fn the_selfhost_lexer_splits_every_spec_program_as_the_rust_lexer_does() {
-    let s = stage1(Some(DUMP_MAIN));
+    let s = stage1(Main::Dump);
     let mut files = Vec::new();
     sources(&root().join("spec"), &mut files);
     sources(&root().join("selfhost"), &mut files);
@@ -143,7 +167,7 @@ fn rust_tokens(src: &str) -> Vec<String> {
 
 #[test]
 fn the_selfhost_lexer_matches_the_rust_lexer_on_hard_inputs_in_both_editions() {
-    let s = stage1(Some(DUMP_MAIN));
+    let s = stage1(Main::Dump);
     let empty = Temp::with("empty.rc", "");
     assert!(tokens(s, empty.path()).is_empty());
     let samples = [
@@ -191,7 +215,7 @@ fn printed(s: &Stage1, file: &Path) -> Option<Vec<u8>> {
 
 #[test]
 fn the_selfhost_parser_prints_programs_with_the_same_rmir_as_the_rust_compiler() {
-    let s = stage1(None);
+    let s = stage1(Main::Print);
     let own = Temp::with("recantc-src.rc", &bundle(None));
     let mut files = Vec::new();
     sources(&root().join("spec"), &mut files);
@@ -282,7 +306,7 @@ procedure p
 
 #[test]
 fn the_selfhost_parser_writes_explicit_core_syntax_and_refuses_other_forms() {
-    let s = stage1(None);
+    let s = stage1(Main::Print);
     let src = Temp::with("sample.rc", SAMPLE);
     let text = printed(s, src.path()).expect("the sample is accepted");
     assert_eq!(String::from_utf8(text).expect("utf-8"), SAMPLE_PRINTED);

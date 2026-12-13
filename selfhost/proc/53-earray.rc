@@ -1,0 +1,187 @@
+procedure earr0
+  qs ^= Q_AR1;
+  call cputs;
+  rwq ^= 1;
+  call eself;
+  rwe ^= eix;
+  call rpush;
+  burn eix
+
+procedure ebline
+  qs ^= Q_BND;
+  call cputs;
+  env ^= ebn;
+  call cnum;
+  qs <=> ebe;
+  call cputs;
+  burn ebn
+
+procedure eaddr
+  qs ^= Q_ADDR;
+  call cputs;
+  env ^= ebs;
+  call cnum;
+  qs ^= Q_PLUS;
+  call cputs
+
+procedure eexch
+  call eaddr;
+  qs ^= Q_EX1;
+  call cputs;
+  env ^= exi;
+  call cnum;
+  qs ^= Q_SW2;
+  call cputs;
+  env ^= exi;
+  call cnum;
+  qs ^= Q_EX3;
+  call cputs
+
+procedure ezero
+  qs ^= Q_ZERO;
+  call cputs;
+  env ^= exi;
+  call cnum;
+  qs ^= Q_ZEND;
+  call cputs
+
+procedure emxor
+  if rph == 0 then
+    eix ^= na[eb2];
+    call earr0
+  else
+    qs ^= Q_SEMI;
+    call cputs;
+    ebn ^= nw[eb2];
+    ebe ^= Q_UEND;
+    call ebline;
+    ebs ^= nv[eb2];
+    call eaddr;
+    burn ebs;
+    env ^= nv[ea];
+    call cvn;
+    qs ^= Q_MX;
+    call cputs;
+    ebn ^= nw[eb2];
+    ebe ^= Q_BEND;
+    call ebline
+  fi rph == 0
+
+procedure earrupd
+  if rph == 0 then
+    eix ^= na[ea];
+    call earr0
+  fi rph == 0;
+  if rph == 1 then
+    qs ^= Q_SEMI;
+    call cputs;
+    ebn ^= nw[ea];
+    ebe ^= Q_UEND;
+    call ebline;
+    exi ^= nv[rnode];
+    call ezero;
+    ebs ^= nv[ea];
+    call eexch;
+    burn ebs;
+    call eopof;
+    ehi <=> exi;
+    call ehead;
+    burn ehi;
+    burn eop;
+    rwq ^= 2;
+    call eself;
+    rwe ^= eb2;
+    call rpush
+  fi rph == 1;
+  if rph == 2 then
+    call eopof;
+    call etail;
+    burn eop;
+    exi ^= nv[rnode];
+    ebs ^= nv[ea];
+    call eexch;
+    burn ebs;
+    call ezero;
+    burn exi;
+    ebn ^= nw[ea];
+    ebe ^= Q_BEND;
+    call ebline
+  fi rph == 2
+
+procedure eupd
+  ea ^= na[rnode];
+  eb2 ^= nb[rnode];
+  eak ^= nk[ea];
+  ebk ^= nk[eb2];
+  if eak == N_NAME && ebk != N_IDX then
+    call eopof;
+    if rph == 0 then
+      ehi ^= nv[ea];
+      call ehead;
+      burn ehi;
+      rwq ^= 1;
+      call eself;
+      rwe ^= eb2;
+      call rpush
+    else
+      call etail
+    fi rph == 0;
+    burn eop
+  fi eak == N_NAME && ebk != N_IDX;
+  if eak == N_NAME && ebk == N_IDX then
+    call emxor
+  fi eak == N_NAME && ebk == N_IDX;
+  if eak == N_IDX then
+    call earrupd
+  fi eak == N_IDX;
+  burn ebk;
+  burn eak;
+  burn eb2;
+  burn ea
+
+procedure eswap
+  ea ^= na[rnode];
+  eb2 ^= nb[rnode];
+  ebk ^= nk[eb2];
+  if ebk == N_NAME then
+    qs ^= Q_SW1;
+    call cputs;
+    env ^= nv[ea];
+    call cnum;
+    qs ^= Q_SW2;
+    call cputs;
+    env ^= nv[ea];
+    call cnum;
+    qs ^= Q_SW3;
+    call cputs;
+    env ^= nv[eb2];
+    call cnum;
+    qs ^= Q_SW2;
+    call cputs;
+    env ^= nv[eb2];
+    call cnum;
+    qs ^= Q_SW4;
+    call cputs
+  else
+    if rph == 0 then
+      eix ^= na[eb2];
+      call earr0
+    else
+      qs ^= Q_SEMI;
+      call cputs;
+      ebn ^= nw[eb2];
+      ebe ^= Q_UEND;
+      call ebline;
+      exi ^= nv[ea];
+      ebs ^= nv[eb2];
+      call eexch;
+      burn ebs;
+      burn exi;
+      ebn ^= nw[eb2];
+      ebe ^= Q_BEND;
+      call ebline
+    fi rph == 0
+  fi ebk == N_NAME;
+  burn ebk;
+  burn eb2;
+  burn ea

@@ -3,4 +3,5 @@ procedure main
   call read_source;
   call lex;
   call parse;
-  call print
+  call resolve;
+  call emit

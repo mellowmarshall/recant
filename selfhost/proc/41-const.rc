@@ -1,0 +1,131 @@
+procedure cpushi
+  lim ^= csp + 1 >= CS_MAX;
+  if lim then
+    rt ^= ntok;
+    call refuse_at
+  fi lim;
+  burn lim;
+  ces[csp] ^= cie * 2 + cip;
+  csp += 1;
+  burn cie;
+  burn cip
+
+procedure cpushv
+  lim ^= cvp + 1 >= CS_MAX;
+  if lim then
+    rt ^= ntok;
+    call refuse_at
+  fi lim;
+  burn lim;
+  cvs[cvp] ^= cpv;
+  cvp += 1;
+  burn cpv
+
+procedure cpopv
+  cvp -= 1;
+  cpv ^= cvs[cvp];
+  cvs[cvp] ^= cpv
+
+procedure capply
+  cdz ^= cop >= 61 && cop <= 64 && (cb == 0 || (cop >= 63 && ca == 0x80000000 && cb == 0xffffffff));
+  if cdz then
+    rt ^= ctk;
+    call refuse_at
+  fi cdz;
+  burn cdz;
+  cbu ^= cb + (cb == 0);
+  csv ^= ca == 0x80000000 && cb == 0xffffffff;
+  cbs ^= cbu + csv * (1 - cbu);
+  cr ^= (cop == 36) * !ca + (cop == 37) * ~ca + (cop == 38) * -ca + (cop == 40) * (ca || cb) + (cop == 41) * (ca && cb) + (cop == 42) * (ca == cb) + (cop == 43) * (ca != cb) + (cop == 44) * (ca < cb) + (cop == 45) * (ca <= cb) + (cop == 46) * (ca > cb) + (cop == 47) * (ca >= cb);
+  cr += (cop == 48) * (ca <$ cb) + (cop == 49) * (ca <=$ cb) + (cop == 50) * (ca >$ cb) + (cop == 51) * (ca >=$ cb) + (cop == 52) * (ca | cb) + (cop == 53) * (ca ^ cb) + (cop == 54) * (ca & cb) + (cop == 55) * (ca << cb) + (cop == 56) * (ca >> cb) + (cop == 57) * (ca >>$ cb);
+  cr += (cop == 58) * (ca + cb) + (cop == 59) * (ca - cb) + (cop == 60) * (ca * cb) + (cop == 61) * (ca / cbu) + (cop == 62) * (ca % cbu) + (cop == 63) * (ca /$ cbs) + (cop == 64) * (ca %$ cbs);
+  burn cbs;
+  burn csv;
+  burn cbu
+
+procedure cleaf
+  if ck3 == N_NUM then
+    ut ^= ctk;
+    call parse_num;
+    burn ut;
+    cpv <=> uv;
+    call cpushv
+  fi ck3 == N_NUM;
+  if ck3 == N_NAME then
+    cid ^= tid[ctk];
+    cki ^= ikind[cid];
+    if cki != K_CONST then
+      rt ^= ctk;
+      call refuse_at
+    fi cki != K_CONST;
+    cpv ^= ival[cid];
+    call cpushv;
+    burn cki;
+    burn cid
+  fi ck3 == N_NAME;
+  if ck3 == N_IDX then
+    rt ^= ctk;
+    call refuse_at
+  fi ck3 == N_IDX;
+  if ck3 == N_UN || ck3 == N_BIN then
+    cie ^= cn;
+    cip ^= 1;
+    call cpushi;
+    if ck3 == N_BIN then
+      cie ^= nb[cn];
+      call cpushi
+    fi ck3 == N_BIN;
+    cie ^= na[cn];
+    call cpushi
+  fi ck3 == N_UN || ck3 == N_BIN
+
+procedure cnode
+  call cpopv;
+  cb <=> cpv;
+  if ck3 == N_BIN then
+    call cpopv;
+    ca <=> cpv
+  else
+    ca <=> cb
+  fi ck3 == N_BIN;
+  ctv ^= tc[ctk];
+  cop ^= ctv - (ck3 == N_UN && ctv == T_MINUS) * 21;
+  burn ctv;
+  call capply;
+  burn cop;
+  burn ca;
+  burn cb;
+  cpv <=> cr;
+  call cpushv
+
+procedure cstep
+  csp -= 1;
+  cit ^= ces[csp];
+  ces[csp] ^= cit;
+  cn ^= cit >> 1;
+  cph ^= cit & 1;
+  burn cit;
+  ck3 ^= nk[cn];
+  ctk ^= nt[cn];
+  if cph == 0 then
+    call cleaf
+  else
+    call cnode
+  fi cph == 0;
+  burn ctk;
+  burn ck3;
+  burn cph;
+  burn cn
+
+procedure ceval
+  cie ^= cx;
+  call cpushi;
+  from cn2 == 0 do
+    skip
+  loop
+    cn2 += 1;
+    call cstep
+  until csp == 0;
+  burn cn2;
+  call cpopv;
+  cres <=> cpv

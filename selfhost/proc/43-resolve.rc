@@ -1,0 +1,228 @@
+procedure rexpr
+  if rk == N_NUM then
+    ut ^= nt[rnode];
+    call parse_num;
+    nv[rnode] ^= uv;
+    burn uv;
+    burn ut
+  fi rk == N_NUM;
+  if rk == N_NAME then
+    rtok ^= nt[rnode];
+    call rlook;
+    if rkd != K_VAR && rkd != K_CONST then
+      rt ^= rtok;
+      call refuse_at
+    fi rkd != K_VAR && rkd != K_CONST;
+    rv ^= ival[rid];
+    nv[rnode] ^= rv;
+    burn rv;
+    if rkd == K_CONST then
+      nk[rnode] -= N_NAME - N_NUM
+    fi rkd == K_CONST;
+    burn rkd;
+    burn rid;
+    burn rtok
+  fi rk == N_NAME;
+  if rk == N_UN || rk == N_BIN then
+    rwe ^= na[rnode];
+    call rpush
+  fi rk == N_UN || rk == N_BIN;
+  if rk == N_BIN then
+    rwe ^= nb[rnode];
+    call rpush
+  fi rk == N_BIN
+
+procedure rupd
+  rpn ^= na[rnode];
+  rpk2 ^= nk[rpn];
+  if rpk2 == N_IDX then
+    call rslot;
+    nv[rnode] ^= rs;
+    burn rs
+  fi rpk2 == N_IDX;
+  burn rpk2;
+  call rplace;
+  rpn ^= nb[rnode];
+  rpk2 ^= nk[rpn];
+  if rk == S_SWAP || rpk2 == N_IDX then
+    call rplace
+  else
+    rwe ^= rpn;
+    call rpush;
+    burn rpn
+  fi rk == S_SWAP || rpk2 == N_IDX;
+  burn rpk2
+
+procedure rcond
+  rwe ^= nc[rnode];
+  call rpush;
+  rwe ^= nb[rnode];
+  call rpush;
+  rnd ^= nd[rnode];
+  if rnd != 0 then
+    rwe ^= rnd;
+    call rpush
+  fi rnd != 0;
+  burn rnd;
+  rwe ^= na[rnode];
+  call rpush
+
+procedure rfor
+  if rph == 0 then
+    cx ^= na[rnode];
+    call ceval;
+    flo <=> cres;
+    burn cx;
+    cx ^= nb[rnode];
+    call ceval;
+    fhi <=> cres;
+    burn cx;
+    if flo > fhi then
+      rt ^= nt[rnode];
+      call refuse_at
+    fi flo > fhi;
+    fna ^= na[rnode];
+    nv[fna] ^= flo;
+    burn fna;
+    fna ^= nb[rnode];
+    nv[fna] ^= fhi;
+    burn fna;
+    burn fhi;
+    burn flo;
+    call rbind;
+    rwe ^= rnode;
+    rwq ^= 1;
+    call rpush;
+    rwe ^= nc[rnode];
+    call rpush
+  else
+    call runbind
+  fi rph == 0
+
+procedure rlocal
+  if rph == 0 then
+    rwe ^= rnode;
+    rwq ^= 2;
+    call rpush;
+    rwe ^= rnode;
+    rwq ^= 1;
+    call rpush;
+    rwe ^= na[rnode];
+    call rpush
+  fi rph == 0;
+  if rph == 1 then
+    call rbind;
+    rwe ^= nb[rnode];
+    call rpush
+  fi rph == 1;
+  if rph == 2 then
+    call runbind;
+    rtok ^= nc[rnode];
+    rid ^= tid[rtok];
+    rtk2 ^= nt[rnode];
+    rid2 ^= tid[rtk2];
+    if rid != rid2 then
+      rt ^= rtok;
+      call refuse_at
+    fi rid != rid2;
+    burn rid2;
+    burn rtk2;
+    burn rid;
+    burn rtok;
+    rwe ^= nd[rnode];
+    call rpush
+  fi rph == 2
+
+procedure rsimple
+  if rk == S_CALL || rk == S_UNCALL then
+    rtok ^= nt[rnode];
+    rid ^= tid[rtok];
+    rv ^= iproc[rid];
+    if rv == 0 || rid == mainid then
+      rt ^= rtok;
+      call refuse_at
+    fi rv == 0 || rid == mainid;
+    nv[rnode] ^= rv - 1;
+    burn rv;
+    burn rid;
+    burn rtok
+  fi rk == S_CALL || rk == S_UNCALL;
+  if rk >= S_BURN && rk <= S_OUT then
+    rtok ^= nt[rnode];
+    call rvar;
+    nv[rnode] ^= rv;
+    burn rv;
+    burn rtok
+  fi rk >= S_BURN && rk <= S_OUT;
+  if rk == S_ASSERT then
+    rwe ^= na[rnode];
+    call rpush
+  fi rk == S_ASSERT
+
+procedure rstmt
+  if rph == 0 then
+    rnx ^= nx[rnode];
+    if rnx != 0 then
+      rwe ^= rnx;
+      call rpush
+    fi rnx != 0;
+    burn rnx
+  fi rph == 0;
+  if rk == S_UPD || rk == S_SWAP then
+    call rupd
+  fi rk == S_UPD || rk == S_SWAP;
+  if rk == S_IF || rk == S_FROM then
+    call rcond
+  fi rk == S_IF || rk == S_FROM;
+  if rk == S_FOR then
+    call rfor
+  fi rk == S_FOR;
+  if rk == S_LOCAL then
+    call rlocal
+  fi rk == S_LOCAL;
+  if rk >= S_CALL then
+    call rsimple
+  fi rk >= S_CALL
+
+procedure rstep
+  call rpop;
+  rk ^= nk[rnode];
+  if rk <= N_IDX then
+    call rexpr
+  else
+    call rstmt
+  fi rk <= N_IDX;
+  burn rk;
+  burn rph;
+  burn rnode
+
+procedure rprocs
+  gid ^= gh;
+  from gn == 0 do
+    skip
+  loop
+    gn += 1;
+    gk ^= nk[gid];
+    if gk == D_PROC then
+      rwe ^= na[gid];
+      call rpush;
+      from rn4 == 0 do
+        skip
+      loop
+        rn4 += 1;
+        call rstep
+      until rsp == 0;
+      burn rn4
+    fi gk == D_PROC;
+    burn gk;
+    gnx ^= nx[gid];
+    burn gid;
+    gid <=> gnx
+  until gid == 0;
+  burn gn
+
+procedure resolve
+  call intern;
+  call rdecls;
+  nslot ^= nvar;
+  call rprocs

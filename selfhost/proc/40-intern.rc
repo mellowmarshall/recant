@@ -1,0 +1,157 @@
+procedure refuse_at
+  burn pp;
+  pp ^= rt;
+  call refuse
+
+procedure hash_tok
+  hp ^= ts[hti];
+  hl ^= tl[hti];
+  from hq == 0 do
+    skip
+  loop
+    hb ^= src[hp + hq];
+    hh rotl= 7;
+    hh ^= hb;
+    burn hb;
+    hq += 1
+  until hq == hl;
+  burn hq;
+  hs ^= (hh ^ (hh >> 15)) & HASH_MASK;
+  burn hh;
+  burn hl;
+  burn hp
+
+procedure teq
+  la ^= tl[qa];
+  lb ^= tl[qb];
+  qx ^= la == lb;
+  if qx then
+    pa ^= ts[qa];
+    pb ^= ts[qb];
+    from qk == 0 do
+      skip
+    loop
+      ba ^= src[pa + qk];
+      bb2 ^= src[pb + qk];
+      qm += ba != bb2;
+      burn ba;
+      burn bb2;
+      qk += 1
+    until qk == la;
+    burn qk;
+    burn pb;
+    burn pa
+  fi qx;
+  qe ^= qx && qm == 0;
+  burn qm;
+  burn qx;
+  burn lb;
+  burn la
+
+procedure hprobe
+  hk2 ^= hk[hs];
+  if hk2 != 0 then
+    qa ^= hk2 - 1;
+    call teq;
+    hdone ^= qe;
+    burn qe;
+    burn qa
+  fi hk2 != 0;
+  hdone ^= hk2 == 0;
+  burn hk2
+
+procedure intern1
+  hc ^= tc[hti];
+  if hc == C_NAME then
+    call hash_tok;
+    qb ^= hti;
+    call hprobe;
+    from hr == 0 do
+      skip
+    loop
+      hr += 1;
+      burn hdone;
+      hs2 ^= (hs + 1) & HASH_MASK;
+      burn hs;
+      hs <=> hs2;
+      call hprobe
+    until hdone;
+    burn hr;
+    burn qb;
+    hkv ^= hk[hs];
+    if hkv == 0 then
+      lim ^= nid + 1 >= ID_MAX;
+      if lim then
+        rt ^= hti;
+        call refuse_at
+      fi lim;
+      burn lim;
+      hk[hs] ^= hti + 1;
+      hv[hs] ^= nid;
+      nid += 1
+    fi hkv == 0;
+    burn hkv;
+    burn hdone;
+    hid ^= hv[hs];
+    tid[hti] ^= hid;
+    burn hid;
+    burn hs
+  fi hc == C_NAME;
+  burn hc
+
+procedure intern
+  nid ^= 1;
+  from hti == 0 do
+    skip
+  loop
+    call intern1;
+    hti += 1
+  until hti == ntok;
+  burn hti
+
+procedure parse_num
+  up ^= ts[ut];
+  ul ^= tl[ut];
+  ub0 ^= src[up];
+  ub1 ^= src[up + 1];
+  ux ^= ul > 1 && ub0 == 48 && (ub1 == 120 || ub1 == 88);
+  ug ^= ul > 1 && ub0 == 48 && (ub1 == 98 || ub1 == 66);
+  burn ub1;
+  burn ub0;
+  ur ^= 10 + 6 * ux - 8 * ug;
+  uq ^= 2 * (ux || ug);
+  burn ux;
+  burn ug;
+  uus ^= 1;
+  us0 ^= uq;
+  from uq == us0 do
+    skip
+  loop
+    uc ^= src[up + uq];
+    ud ^= (uc >= 48 && uc <= 57) * (uc - 48) + (uc >= 97 && uc <= 102) * (uc - 87) + (uc >= 65 && uc <= 70) * (uc - 55) + !((uc >= 48 && uc <= 57) || (uc >= 97 && uc <= 102) || (uc >= 65 && uc <= 70)) * 99;
+    uun ^= uc == 95;
+    udg ^= !uun && ud < ur;
+    ubad += (uun && uus) || (!uun && ud >= ur) || (udg && uv > (4294967295 - ud) / ur);
+    uw ^= udg * (uv * ur + ud) + !udg * uv;
+    burn uv;
+    uv <=> uw;
+    burn uus;
+    uus ^= uun;
+    burn uun;
+    burn udg;
+    burn ud;
+    burn uc;
+    uq += 1
+  until uq == ul;
+  ubad += uus;
+  if ubad then
+    rt ^= ut;
+    call refuse_at
+  fi ubad;
+  burn ubad;
+  burn uq;
+  burn us0;
+  burn uus;
+  burn ur;
+  burn ul;
+  burn up

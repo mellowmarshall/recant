@@ -68,6 +68,9 @@ mod egraph;
 mod egraph_certs;
 mod encoder;
 mod fft_twiddle;
+mod fir_filter;
+#[path = "../../../recant-lift/tests/support/fir_filter_ir.rs"]
+mod fir_filter_ir;
 mod fir_reset;
 #[path = "../../../recant-lift/tests/support/fir_reset_ir.rs"]
 mod fir_reset_ir;

@@ -104,7 +104,7 @@ pub fn expand(f: &Func) -> Result<Func, String> {
 /// phis (`crate::llvm_two64_phi`) and `zext i8` is a group as `zext i16`
 /// is; with `sliced`, a function with slice parameters whose run-time
 /// indexed accesses are 32 bits or fewer (stores on slice arrays only)
-/// is read.
+/// is read, a 64-bit `phi` as its two word phis (#507).
 pub(crate) fn expand_with(f: &Func, wide: bool, sliced: bool) -> Result<Func, String> {
     let refuse = |what: String| format!("{REFUSED}{what} ({FORM})");
     let sliced = sliced && !f.slices.is_empty();
@@ -188,7 +188,7 @@ pub(crate) fn expand_with(f: &Func, wide: bool, sliced: bool) -> Result<Func, St
     for b in &f.blocks {
         let mut phis = Vec::with_capacity(b.phis.len());
         for p in &b.phis {
-            match (p.width > 32, wide) {
+            match (p.width > 32, wide || sliced) {
                 (false, _) => phis.push(p.clone()),
                 (true, true) => phis.extend(
                     crate::llvm_two64_phi::split(p)

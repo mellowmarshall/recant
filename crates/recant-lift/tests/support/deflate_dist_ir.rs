@@ -81,6 +81,10 @@ fn edit_body_text(ir: &str, from: &str, to: &str) -> String {
 pub fn near_misses(ir: &str) -> Vec<NearMiss> {
     let cut = key_gen_ir::slice(ir, &[&symbol(ir)]);
     let ir = cut.as_str();
+    let empty = ir
+        .lines()
+        .find_map(|l| l.strip_suffix(" = !{}"))
+        .expect("the empty metadata node");
     vec![
         NearMiss {
             what: "unsupported switch width i64",
@@ -177,7 +181,7 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
             ir: replace_once(
                 ir,
                 "    i16 2, label %bb4",
-                "    i16 2, label %bb4, !prof !316",
+                &format!("    i16 2, label %bb4, !prof {empty}"),
             ),
             lifter: "invalid `!prof` metadata",
             checker: Some("invalid `!prof` metadata"),

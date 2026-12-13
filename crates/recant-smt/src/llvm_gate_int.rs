@@ -189,7 +189,7 @@ pub(crate) fn intrinsic(t: &[&str], _: Target) -> bool {
         } else {
             value_intrinsic(callee, w)?
         };
-        let range_arg = matches!(op, "smin" | "smax");
+        let range_arg = matches!(op, "smin" | "smax" | "umin");
         let mut t = lit(t, "(")?;
         for j in 0..n {
             if j > 0 {

@@ -12,7 +12,8 @@
 //! [`DUPLICATION`] times as many block emissions as the function has
 //! blocks, counted over the whole function).
 //!
-//! A block that jumps to itself is a loop (`crate::inplace`).
+//! A block that jumps to itself is a loop (`crate::inplace`); a loop with
+//! stores kept as a loop is `crate::store_loop`'s.
 
 use crate::cfg::Cfg;
 use crate::error::Error;
@@ -175,6 +176,13 @@ pub struct Walk<'f> {
     /// The values' bounds in definition order (`crate::divide_bound`):
     /// a division's dividend bound.
     pub(crate) div_bounds: crate::divide_bound::Bounds,
+    /// The loops with stores lifted as loops, by header
+    /// (`crate::store_loop`).
+    pub(crate) store_loops: HashMap<usize, crate::store_loop::StoreLoop>,
+    /// The header of the store loop whose pass is being walked.
+    pub(crate) pass: Option<usize>,
+    /// The stores that pass leaves to the loop's end.
+    pub(crate) held: HashSet<String>,
 }
 
 /// `x op= e`.
@@ -247,6 +255,9 @@ impl<'f> Walk<'f> {
             inputs: inputs.iter().cloned().collect(),
             down: None,
             div_bounds: crate::divide_bound::table(f),
+            store_loops: HashMap::new(),
+            pass: None,
+            held: HashSet::new(),
         }
     }
 
@@ -302,32 +313,14 @@ impl<'f> Walk<'f> {
                 cur = next;
                 continue;
             }
+            if self.store_loops.contains_key(&cur) && self.pass != Some(cur) {
+                let (s, next) = self.lift_store_loop(cur)?;
+                out.extend(s);
+                cur = next;
+                continue;
+            }
+            self.steps(cur, &mut out)?;
             let blk = &self.f.blocks[cur];
-            if let Some((head, j)) = self.iterations.get(&blk.label).cloned() {
-                let first = blk.phis.first().map(|p| p.line);
-                let first = first.or(blk.insts.first().map(|i| i.line));
-                let s = self.mark(head, j);
-                out.push(self.at.place(s, first.unwrap_or(blk.term_line)));
-            }
-            self.insts(cur, &mut out)?;
-            if self.guarded_panics
-                && let Some(panic) = self.f.panics.iter().find(|p| p.block == blk.label)
-            {
-                let first = out.len();
-                let c = self.cond(&panic.cond, &mut out)?;
-                let scratch = self.aux_for("panic", Role::Stop);
-                let (t, f) = (UpdateOp::Add, UpdateOp::Sub);
-                out.push(stmt(StmtKind::If {
-                    c,
-                    t: vec![update(t, &scratch, ops::lit(1))],
-                    f: vec![update(f, &scratch, ops::lit(1))],
-                    d: ops::lit(u32::from(!panic.on)),
-                }));
-                let undo = if panic.on { t } else { f };
-                out.push(update(undo, &scratch, ops::lit(1)));
-                self.at.place_all(&mut out[first..], blk.term_line);
-            }
-            self.pure_pin.clear();
             match &blk.term {
                 Term::Stop => {
                     let s = self.aux_for("stop", Role::Stop);
@@ -391,6 +384,38 @@ impl<'f> Walk<'f> {
         }
     }
 
+    /// The steps of block `cur` but its terminator: an unrolled
+    /// iteration's mark, its instructions, and its guarded panic.
+    pub(crate) fn steps(&mut self, cur: usize, out: &mut Vec<Stmt>) -> Result<(), Error> {
+        let blk = &self.f.blocks[cur];
+        if let Some((head, j)) = self.iterations.get(&blk.label).cloned() {
+            let first = blk.phis.first().map(|p| p.line);
+            let first = first.or(blk.insts.first().map(|i| i.line));
+            let s = self.mark(head, j);
+            out.push(self.at.place(s, first.unwrap_or(blk.term_line)));
+        }
+        self.insts(cur, out)?;
+        if self.guarded_panics
+            && let Some(panic) = self.f.panics.iter().find(|p| p.block == blk.label)
+        {
+            let first = out.len();
+            let c = self.cond(&panic.cond, out)?;
+            let scratch = self.aux_for("panic", Role::Stop);
+            let (t, f) = (UpdateOp::Add, UpdateOp::Sub);
+            out.push(stmt(StmtKind::If {
+                c,
+                t: vec![update(t, &scratch, ops::lit(1))],
+                f: vec![update(f, &scratch, ops::lit(1))],
+                d: ops::lit(u32::from(!panic.on)),
+            }));
+            let undo = if panic.on { t } else { f };
+            out.push(update(undo, &scratch, ops::lit(1)));
+            self.at.place_all(&mut out[first..], blk.term_line);
+        }
+        self.pure_pin.clear();
+        Ok(())
+    }
+
     /// A branch condition no arm changes: a literal, an unchanged variable,
     /// or a fresh ancilla that holds it (its step goes to `out`).
     fn cond(&mut self, c: &Operand, out: &mut Vec<Stmt>) -> Result<Expr, Error> {
@@ -413,7 +438,7 @@ impl<'f> Walk<'f> {
     /// `to` gets its incoming value from `from`.
     pub(crate) fn copies(&mut self, from: usize, to: usize) -> Result<Vec<Stmt>, Error> {
         let label = &self.f.blocks[from].label;
-        let carried = self.cfg.self_loop[to];
+        let carried = self.cfg.self_loop[to] || self.store_loops.contains_key(&to);
         let mut out = Vec::new();
         for p in &self.f.blocks[to].phis {
             let Some((o, _)) = p.incoming.iter().find(|(_, l)| l == label) else {

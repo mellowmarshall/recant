@@ -105,6 +105,10 @@ pub struct Array {
     /// The first data word of its shadow, when the function stores into
     /// it at a run-time index (`crate::store`).
     pub shadow: Option<u32>,
+    /// The first data word of its history region, when a loop lifted as a
+    /// loop stores into it (`crate::store_loop`): one word per word, 0
+    /// before the loop, each word the loop overwrote after it.
+    pub history: Option<u32>,
     /// Is it a read-only slice parameter placed with a capacity
     /// (`crate::slice`, #773)? Its slots round up like a table's.
     pub slice: bool,
@@ -186,22 +190,22 @@ pub struct Memory {
 
 impl Memory {
     /// Checked data memory size: every array's reserved `slot_len()`, and
-    /// each shadow's `len()` (`crate::store`), or `None` on `u32` overflow.
+    /// each shadow's and history region's `len()` (`crate::store`,
+    /// `crate::store_loop`), or `None` on `u32` overflow.
     pub fn checked_msize(&self) -> Option<u32> {
         let primary = self
             .arrays
             .iter()
             .try_fold(0u32, |acc, a| acc.checked_add(a.slot_len()?))?;
-        self.arrays
-            .iter()
-            .filter(|a| a.shadow.is_some())
-            .try_fold(primary, |acc, a| {
-                acc.checked_add(a.bytes.checked_div(a.width / 8)?)
-            })
+        self.arrays.iter().try_fold(primary, |acc, a| {
+            let regions = u32::from(a.shadow.is_some()) + u32::from(a.history.is_some());
+            acc.checked_add(a.bytes.checked_div(a.width / 8)?.checked_mul(regions)?)
+        })
     }
 
     /// The data memory's size: every array's reserved `slot_len()`, and each
-    /// shadow's `len()` (`crate::store`).
+    /// shadow's and history region's `len()` (`crate::store`,
+    /// `crate::store_loop`).
     pub fn msize(&self) -> u32 {
         self.checked_msize().expect("data memory size fits in u32")
     }

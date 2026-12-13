@@ -5,8 +5,9 @@
 //! is not repeated in the other.
 //!
 //! **The loop** of header `h` is `h` and every block that `h` reaches and
-//! that reaches `h`, neither path passing `h`. It must have no edge into
-//! it but into `h`. A cycle inside it that does not pass `h` (a loop
+//! that reaches a back edge into `h` (an edge to a block on the path of a
+//! depth-first walk from the entry), neither path passing `h`. It must
+//! have no edge into it but into `h`. A cycle inside it that does not pass `h` (a loop
 //! inside the loop, issue #198) is copied with each iteration: its back
 //! edges stay inside copy `j`, so copy `j` of an inner loop is a loop of
 //! the unrolled function, which a later statement unrolls (header
@@ -80,9 +81,18 @@ pub fn unroll(f: &Func, head: &str, times: usize) -> Result<Func, String> {
             .map(|b| b.label.clone())
             .collect()
     };
-    blk(head).ok_or(format!("no block %{head} to unroll"))?;
+    let h = f
+        .blocks
+        .iter()
+        .position(|b| b.label == head)
+        .ok_or(format!("no block %{head} to unroll"))?;
     let down = closure(succ(head), head, &succ);
-    let up = closure(pred(head), head, &pred);
+    let latches = crate::llvm_store_loop::back_edges(f)?
+        .into_iter()
+        .filter(|(_, t)| *t == h)
+        .map(|(b, _)| f.blocks[b].label.clone())
+        .collect();
+    let up = closure(latches, head, &pred);
     let mut body: BTreeSet<String> = down.intersection(&up).cloned().collect();
     if !pred(head).iter().any(|p| p == head || body.contains(p)) {
         return Err(format!("%{head} is no loop header"));

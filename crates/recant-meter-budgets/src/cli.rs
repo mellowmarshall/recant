@@ -97,13 +97,16 @@ pub(super) const ENTRIES: &[Entry] = &[
             // 71_378 before #1025 S3 (2_663_548 spent × 1.25); 56_000
             // before #962 S5 (57_102 spent × 1.25); 36_000 before #781
             (Interp, 3_329_435),
-            // 412_418 before #1025 S3 (515_864 spent × 1.25); 200_000
-            // before #962 S5 (329_934 spent × 1.25); 280_000 before #781
-            // compiles each whole entry once for all its calls
-            (Compile, 644_830),
-            // 37_595 before #1025 S3 (44_800 spent × 1.25); 27_000 before
-            // #962 S5 (30_076 spent × 1.25)
-            (Lift, 56_000),
+            // 644_830 before #2039's whole `fir::filter_into` at 16 × 64
+            // (644_792 spent × 1.25); 412_418 before #1025 S3 (515_864
+            // spent × 1.25); 200_000 before #962 S5 (329_934 spent ×
+            // 1.25); 280_000 before #781 compiles each whole entry once for
+            // all its calls
+            (Compile, 805_990),
+            // 56_000 before #2039 (54_834 spent × 1.25); 37_595 before
+            // #1025 S3 (44_800 spent × 1.25); 27_000 before #962 S5 (30_076
+            // spent × 1.25)
+            (Lift, 68_543),
             (LiftIr, 20_000_000),
             (Child, 4),
         ],

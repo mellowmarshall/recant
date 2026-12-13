@@ -106,6 +106,9 @@ pub(crate) enum EntryProfileSpec {
     /// One `aes128::encrypt_block` call (#1025).
     Aes128Block(Aes128Block),
     WaveletD4,
+    /// One `fir::filter_into` call, its sample loop lifted as a loop
+    /// (#2039).
+    FirFilter,
 }
 
 /// A whole entry profiled on Baseline A's exact inputs and checked against
@@ -339,8 +342,14 @@ pub(crate) const BEACHHEAD: [WorkloadSpec; 12] = [
         name: "fir",
         domain: "DSP",
         baseline_rows: &[("fir", false)],
-        entry: EntryTarget::Path("recant_workloads::fir::filter"),
-        entry_profile: None,
+        entry: EntryTarget::Path("recant_workloads::fir::filter_into"),
+        entry_profile: Some(EntryProfileCheck {
+            profile: EntryProfileSpec::FirFilter,
+            baseline_rows: &[EntryBaselineRow {
+                row: "fir",
+                reads_as: "upper bound on own `N_CMOS`: the row runs `filter` (its `Vec`), output and harness work around `filter_into`",
+            }],
+        }),
         kernels: &[KernelSpec {
             target: EntryTarget::Path("recant_workloads::fir::round_sat_q15"),
             whole_baseline_row: None,

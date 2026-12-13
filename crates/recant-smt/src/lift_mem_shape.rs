@@ -281,6 +281,13 @@ pub(crate) fn rules(f: &Func, l: &Lifted) -> Result<Shape, String> {
             m.msize
         ));
     }
+    let their_history: Vec<Option<u32>> = w.memory.arrays.iter().map(|a| a.history).collect();
+    let our_history: Vec<Option<u32>> = m.arrays.iter().map(|a| a.history).collect();
+    if their_history != our_history {
+        return Err(format!(
+            "the lifter's history regions {their_history:?} are not the checker's {our_history:?}"
+        ));
+    }
     let body = |p: &recant_ast::ast::Program, n: &str| {
         p.procs
             .iter()

@@ -362,7 +362,7 @@ impl St<'_> {
     /// the state and the counter). A constant word is stated only at the
     /// variable `hoisted` set before the loop, as its word; a countdown
     /// only at the countdown variable of `left`, as its length.
-    fn header(
+    pub(crate) fn header(
         &mut self,
         p: &Path,
         (label, iteration): (&str, Option<usize>),

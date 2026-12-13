@@ -110,6 +110,8 @@ fn exch_stmt(var: &Name, addr: u32) -> Stmt {
 /// The `lift-mem` certificate of `l` against the reading `f`.
 pub fn wrapper(f: &Func, l: &Lifted, name: &str) -> Result<Certificate, LiftError> {
     let refused = |m: String| LiftError::Refused(format!("{name}: {m}"));
+    let placed = crate::llvm_store_loop::layout(f, &l.unrolled);
+    let f = &placed;
     let shape = rules(f, l).map_err(refused)?;
     crate::cert_lift::io_rule(f, &crate::cert_lift::Io::of(l), l.module.vars.len())
         .map_err(refused)?;

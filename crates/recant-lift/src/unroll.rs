@@ -459,16 +459,19 @@ fn rename_op(op: &mut crate::llvm::Op, ren: &dyn Fn(&Operand) -> Operand) {
 
 /// The next loop the walk must unroll: a loop of more than one block
 /// that no other loop holds (its inner loops come after it, as loops of
-/// the unrolled function).
-pub(crate) fn outermost(f: &Function) -> Result<Option<Loop>, Error> {
+/// the unrolled function), the store loops kept as loops (`keep`, by
+/// header, `crate::store_loop`) aside: a loop inside one is unrolled.
+pub(crate) fn outermost(f: &Function, keep: &BTreeSet<String>) -> Result<Option<Loop>, Error> {
     let all = loops(f)?;
+    let kept = |l: &Loop| keep.contains(&f.blocks[l.header].label);
     Ok(all
         .iter()
         .find(|l| {
             l.blocks.len() > 1
+                && !kept(l)
                 && !all
                     .iter()
-                    .any(|o| o.header != l.header && o.blocks.contains(&l.header))
+                    .any(|o| o.header != l.header && !kept(o) && o.blocks.contains(&l.header))
         })
         .cloned())
 }

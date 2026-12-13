@@ -13,7 +13,7 @@ const LOWPASS: [i16; 4] = [-300, -200, 0, 500];
 
 const SIGNAL: [i16; 8] = [-11400, -8100, -6600, 4200, -2400, 600, 9600, -3000];
 
-fn lift(ir: &str, caps: &[(&str, u32)]) -> Lifted {
+pub(crate) fn lift(ir: &str, caps: &[(&str, u32)]) -> Lifted {
     recant_lift::lift_with(ir, &symbol(ir), caps).unwrap_or_else(|e| panic!("filter_into: {e}"))
 }
 
@@ -21,7 +21,7 @@ fn junk(k: usize) -> i16 {
     (0x5A17u16.wrapping_mul(k as u16 + 3) ^ 0x8001) as i16
 }
 
-fn run_case(l: &Lifted, taps: &[i16], x: &[i16], y_len: usize) {
+pub(crate) fn run_case(l: &Lifted, taps: &[i16], x: &[i16], y_len: usize) {
     let w = l.memory.as_ref().expect("wrapped FIR memory");
     let c = recant_mir::wf::check(&w.module).expect("well-formed R-MIR");
     let p = recant_backend::compile_mem(&c, w.msize()).expect("PISA-T");
@@ -29,6 +29,7 @@ fn run_case(l: &Lifted, taps: &[i16], x: &[i16], y_len: usize) {
     let [ta, xa, ya] = &w.memory.arrays[..] else {
         panic!("three slice arrays");
     };
+    let budget = ta.len().max(xa.len()).max(ya.len());
     let mut start = w.store(l, &[taps.len() as u32, x.len() as u32, y_len as u32]);
     start.resize(vars + w.msize() as usize, 0);
     for (a, v) in [(ta, taps), (xa, x)] {
@@ -41,8 +42,13 @@ fn run_case(l: &Lifted, taps: &[i16], x: &[i16], y_len: usize) {
         start[vars + ya.base as usize + k] = u32::from(s as u16);
     }
     let shadow = ya.shadow.expect("a written slice has a shadow") as usize;
-    for k in 0..ya.len() as usize {
-        start[vars + shadow + k] = 0x2468_ACE1u32.wrapping_add(k as u32);
+    for region in [Some(shadow), ya.history.map(|h| h as usize)]
+        .into_iter()
+        .flatten()
+    {
+        for k in 0..ya.len() as usize {
+            start[vars + region + k] = 0x2468_ACE1u32.wrapping_add((region + k) as u32);
+        }
     }
     let mut end = start.clone();
     filter_into(taps, x, &mut y[..y_len]);
@@ -54,12 +60,12 @@ fn run_case(l: &Lifted, taps: &[i16], x: &[i16], y_len: usize) {
     }
     let what = format!("taps {}, x {}, y {y_len}", taps.len(), x.len());
     assert_eq!(
-        interp::run(&c, Dir::Forward, l.fuel(), 64, &start),
+        interp::run(&c, Dir::Forward, l.fuel(), budget, &start),
         Ok(end.clone()),
         "{what}"
     );
     assert_eq!(
-        interp::run(&c, Dir::Backward, l.fuel(), 64, &end),
+        interp::run(&c, Dir::Backward, l.fuel(), budget, &end),
         Ok(start.clone()),
         "{what}"
     );

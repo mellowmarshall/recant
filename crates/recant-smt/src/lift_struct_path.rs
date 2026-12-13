@@ -49,6 +49,10 @@ pub(crate) struct St<'a> {
     pub(crate) calls: Vec<(String, String, crate::lift_call::Site)>,
     /// The planned word groups and their walks ([`crate::lift_struct_wide`]).
     pub(crate) wide: crate::lift_struct_wide::Wide,
+    /// The store loops, by header ([`crate::lift_store_loop`]).
+    pub(crate) store_loops: HashMap<usize, crate::llvm_store_loop::StoreLoop>,
+    /// The header of the store loop whose pass is being walked.
+    pub(crate) pass: Option<usize>,
 }
 
 /// Upper bound on AST nodes in any single cached [`Loc::Pure`] expression so
@@ -452,6 +456,8 @@ start:
             sites: HashMap::new(),
             calls: Vec::new(),
             wide: crate::lift_struct_wide::Wide::new(Vec::new()),
+            store_loops: HashMap::new(),
+            pass: None,
         };
         let mut p = Path {
             env: HashMap::from([("a".into(), Loc::Var("x0".into()))]),

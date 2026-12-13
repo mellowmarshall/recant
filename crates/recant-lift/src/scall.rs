@@ -237,8 +237,15 @@ pub struct Callee {
 
 impl crate::embed::Lifted {
     /// The fuel the program needs: `crate::FUEL`, or one more than its
-    /// deepest callee's (a call runs its callee with one unit less).
+    /// deepest callee's (a call runs its callee with one unit less), or
+    /// one more than its deepest nesting of loops (a store loop's marks,
+    /// `crate::store_loop`).
     pub fn fuel(&self) -> u32 {
-        crate::scall_module::fuel(&self.callees)
+        let main = self
+            .program
+            .procs
+            .last()
+            .map_or(0, |p| crate::store_loop::depth(&p.body));
+        crate::scall_module::fuel(&self.callees).max(1 + main)
     }
 }

@@ -63,6 +63,10 @@ procedure rcond
     rwe ^= rnd;
     call rpush
   fi rnd != 0;
+  if rk == S_IF && rnd == 0 then
+    ifl[nif] ^= rnode;
+    nif += 1
+  fi rk == S_IF && rnd == 0;
   burn rnd;
   rwe ^= na[rnode];
   call rpush
@@ -90,14 +94,23 @@ procedure rfor
     burn fhi;
     burn flo;
     call rbind;
+    call rfidx;
     rwe ^= rnode;
     rwq ^= 1;
     call rpush;
     rwe ^= nc[rnode];
     call rpush
   else
+    call rfidx;
     call runbind
   fi rph == 0
+
+procedure rfidx
+  rtok ^= nt[rnode];
+  rid ^= tid[rtok];
+  iidx[rid] ^= 1;
+  burn rid;
+  burn rtok
 
 procedure rlocal
   if rph == 0 then
@@ -166,8 +179,22 @@ procedure rstmt
       rwe ^= rnx;
       call rpush
     fi rnx != 0;
-    burn rnx
+    burn rnx;
+    tyq ^= rk == S_UPD || rk == S_SWAP || rk == S_IF || rk == S_FROM || rk == S_LOCAL || rk == S_ASSERT;
+    if tyq then
+      rwe ^= rnode;
+      rwq ^= PH_TY;
+      call rpush
+    fi tyq;
+    burn tyq
   fi rph == 0;
+  if rph == PH_TY then
+    call tstmt
+  else
+    call rkind
+  fi rph == PH_TY
+
+procedure rkind
   if rk == S_UPD || rk == S_SWAP then
     call rupd
   fi rk == S_UPD || rk == S_SWAP;
@@ -225,4 +252,5 @@ procedure resolve
   call intern;
   call rdecls;
   nslot ^= nvar;
-  call rprocs
+  call rprocs;
+  call rfiwrites

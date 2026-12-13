@@ -218,7 +218,7 @@ procedure main
   uncall ops
 ";
 
-const STORES: [(&str, &[&str]); 3] = [
+const STORES: [(&str, &[&str]); 4] = [
     (
         ARRAYS,
         &[
@@ -244,6 +244,10 @@ const STORES: [(&str, &[&str]); 3] = [
     (
         "x y\narray a[3]\nprocedure main\n  y ^= (x == 0) == 7\n",
         &["", "5,0", "0,0", "5,0,1,2,3"],
+    ),
+    (
+        "x\narray a[4]\nprocedure main\n  a[3] += x;\n  if x == 1 then\n    a[4] += x\n  fi x == 1\n",
+        &["", "0,0,0,0,0", "1,0,0,0,0", "2,9,8,7,6"],
     ),
 ];
 
@@ -275,7 +279,7 @@ fn stage1_c_matches_recant_run_on_arrays_and_every_operator() {
 }
 
 #[test]
-fn stage1_refuses_bad_names_and_literals_as_the_rust_compiler_does() {
+fn stage1_refuses_and_accepts_the_programs_the_rust_compiler_does() {
     for src in [
         "x\nprocedure main\n  y += 1\n",
         "x x\nprocedure main\n  skip\n",
@@ -305,6 +309,46 @@ fn stage1_refuses_bad_names_and_literals_as_the_rust_compiler_does() {
         "x\narray a[0]\nprocedure main\n  skip\n",
         "x\nconst N = x\nprocedure main\n  skip\n",
         "x\nconst N = 1 / 0\nprocedure main\n  skip\n",
+        "x\nprocedure main\n  x += x + 1\n",
+        "x\nprocedure main\n  x rotl= x & 3\n",
+        "x\narray a[4]\nprocedure main\n  x <=> a[x & 3]\n",
+        "x\narray a[4]\nprocedure main\n  x ^= a[x & 3]\n",
+        "x\nprocedure main\n  local t = 0 do skip delocal t = t\n",
+        "x y\nprocedure main\n  x <=> x\n",
+        "x\nprocedure main\n  for i = 0 to 3 do i += 1 rof\n",
+        "x\nprocedure main\n  for i = 0 to 3 do i rotl= 1 rof\n",
+        "x\nprocedure main\n  for i = 0 to 3 do x <=> i rof\n",
+        "x\nprocedure main\n  for i = 0 to 3 do i <=> x rof\n",
+        "x\narray a[4]\nprocedure main\n  for i = 0 to 3 do i <=> a[0] rof\n",
+        "x\narray a[4]\nprocedure main\n  for i = 0 to 3 do i ^= a[0] rof\n",
+        "x\nprocedure main\n  for i = 0 to 3 do burn i rof\n",
+        "x\nprocedure main\n  for i = 0 to 3 do in_exch i rof\n",
+        "x\nprocedure main\n  for i = 0 to 3 do for j = 0 to 1 do i += j rof rof\n",
+        "x y\nprocedure main\n  if x == 0 then x += 1 fi\n",
+        "x y\nprocedure main\n  if x == 0 then y += 1 else x += 1 fi\n",
+        "x y\nprocedure main\n  if x == 0 then y <=> x fi\n",
+        "x y\nprocedure main\n  if x == 0 then burn x fi\n",
+        "x y\nprocedure main\n  if x == 0 then in_exch x fi\n",
+        "x y\narray a[2]\nprocedure main\n  if x == 0 then x <=> a[0] fi\n",
+        "x y\nprocedure main\n  if x == 0 then from y == 0 do x += 1 loop skip until 1 fi\n",
+        "x y\nprocedure q\n  x += 1\nprocedure p\n  call q\nprocedure main\n  if x == 0 then uncall p fi\n",
+        "x\nprocedure p\n  local t = 0 do if t == 0 then call p fi delocal t = 0\nprocedure main\n  call p\n",
+        "x\nprocedure p\n  for i = 0 to 1 do if i == 0 then call p fi rof\nprocedure main\n  call p\n",
+        "x y\nprocedure main\n  x rotl= 1 >>$ y\n",
+        "x y\nprocedure main\n  x rotr= -(1 << y)\n",
+        "x y\nprocedure main\n  x rotl= (1 << y) /$ 3\n",
+        "x y\nprocedure main\n  x rotl= 1 %$ 0\n",
+        "x y\narray a[4]\nprocedure main\n  x ^= a[1 >>$ y]\n",
+        "x y\narray a[4]\nprocedure main\n  a[1 >>$ y] += 1\n",
+        "x y\nprocedure main\n  x += y / (1 >>$ y)\n",
+        "x y\nprocedure main\n  x += y % (y == 1)\n",
+        "x y\nprocedure main\n  x += ((y == 1) & 1) / 2\n",
+        "x y\nprocedure main\n  x += (1 >>$ y) >> 2\n",
+        "x y\nprocedure main\n  x += y << (y == 1)\n",
+        "x y\nprocedure main\n  x += 3 < (1 >>$ y)\n",
+        "x y\nprocedure main\n  x += (1 >> y) <$ 3\n",
+        "x y\nprocedure main\n  x += (1 >> y) + (1 >>$ y)\n",
+        "x y\nprocedure main\n  x += -(1 >> y)\n",
     ] {
         let f = Temp::with("refused.rc", src);
         assert_eq!(emitted(f.path()), None, "{src:?}");
@@ -314,11 +358,34 @@ fn stage1_refuses_bad_names_and_literals_as_the_rust_compiler_does() {
             "{src:?}"
         );
     }
-    let ok = Temp::with(
-        "sequential.rc",
+    for src in [
         "x\nprocedure main\n  local t = 0 do skip delocal t = 0;\n  local t = 0 do x += t delocal t = 0\n",
-    );
-    assert!(emitted(ok.path()).is_some());
+        "x y\nprocedure main\n  x += y + 1;\n  x rotl= y & 3\n",
+        "x y\narray a[4]\nprocedure main\n  x <=> a[y & 3];\n  a[x & 3] += x\n",
+        "x y\nprocedure main\n  x <=> y\n",
+        "x\nprocedure main\n  local t = 0 do t += x delocal t = x\n",
+        "x\narray a[4]\nprocedure main\n  for i = 0 to 3 do x += i; a[i] += i; out_commit i rof\n",
+        "x y\nprocedure main\n  if x == 0 then y += 1 fi\n",
+        "x y\nprocedure main\n  if x == 0 then x += 1 fi x == 1\n",
+        "x y\nprocedure main\n  if x == 0 then out_commit x fi\n",
+        "x y\nprocedure q\n  y += 1\nprocedure p\n  call q\nprocedure main\n  if x == 0 then uncall p fi\n",
+        "x y\nprocedure p\n  for i = 0 to 1 do y += i rof\nprocedure main\n  for i = 0 to 1 do if i then call p fi rof\n",
+        "x y\nprocedure main\n  x rotl= 1 >> y;\n  x rotr= y /$ 3;\n  x rotl= (1 << y) / 3\n",
+        "x y\narray a[4]\nprocedure main\n  x ^= a[(y == 1) + (1 >> y)]\n",
+        "x y\nprocedure main\n  x += y / (1 << y) + ((y == 1) & 2) / 2\n",
+        "x y\nprocedure main\n  x += (y < (1 >>$ y)) + ((1 >>$ y) <$ 3)\n",
+        "x y\nprocedure main\n  x += ((1 >> y) && (1 >>$ y)) + ((1 >> y) << (1 >>$ y))\n",
+        "x y\nprocedure main\n  x += 1 /$ 0\n",
+        "x\narray a[4]\nprocedure main\n  a[4] += 1\n",
+    ] {
+        let f = Temp::with("accepted.rc", src);
+        assert!(emitted(f.path()).is_some(), "{src:?}");
+        assert_eq!(
+            recant(&["check".as_ref(), f.path().as_os_str()]).code,
+            Exit::Ok,
+            "{src:?}"
+        );
+    }
 }
 
 #[test]

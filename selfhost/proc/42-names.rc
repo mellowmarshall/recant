@@ -29,6 +29,12 @@ procedure rvar
     call refuse_at
   fi rkd != K_VAR;
   rv ^= ival[rid];
+  rix ^= iidx[rid];
+  if rix != 0 && rk != S_OUT then
+    rt ^= rtok;
+    call refuse_at
+  fi rix != 0 && rk != S_OUT;
+  burn rix;
   burn rkd;
   burn rid
 
@@ -149,6 +155,9 @@ procedure rproc
   burn rv;
   iproc[rid] ^= npr + 1;
   nv[gid] ^= npr;
+  gb ^= na[gid];
+  pbody[npr] ^= gb;
+  burn gb;
   npr += 1;
   at ^= ts[rtok];
   cnt ^= tl[rtok];

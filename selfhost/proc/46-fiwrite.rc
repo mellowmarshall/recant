@@ -1,0 +1,146 @@
+procedure ymark
+  cie ^= yq;
+  call cpushi;
+  from yn == 0 do
+    skip
+  loop
+    yn += 1;
+    csp -= 1;
+    cit ^= ces[csp];
+    ces[csp] ^= cit;
+    cn ^= cit >> 1;
+    burn cit;
+    ck3 ^= nk[cn];
+    if ck3 == N_NAME then
+      yv ^= nv[cn];
+      wmk[yv] += ysg;
+      ynr += 1;
+      burn yv
+    fi ck3 == N_NAME;
+    if ck3 == N_UN || ck3 == N_BIN then
+      cie ^= na[cn];
+      call cpushi
+    fi ck3 == N_UN || ck3 == N_BIN;
+    if ck3 == N_BIN then
+      cie ^= nb[cn];
+      call cpushi
+    fi ck3 == N_BIN;
+    burn ck3;
+    burn cn
+  until csp == 0;
+  burn yn
+
+procedure ytest
+  yt2 ^= wmk[yv];
+  yhit += yt2 != 0;
+  burn yt2;
+  burn yv
+
+procedure yplace
+  ypk ^= nk[ypl];
+  if ypk == N_NAME then
+    yv ^= nv[ypl];
+    call ytest
+  fi ypk == N_NAME;
+  burn ypk;
+  burn ypl
+
+procedure ycall
+  yp ^= nv[rnode];
+  yvis ^= pvis[yp];
+  if yvis == 0 then
+    pvis[yp] ^= 1;
+    pvl[ypn] ^= yp;
+    ypn += 1;
+    rwe ^= pbody[yp];
+    call rpush
+  fi yvis == 0;
+  burn yvis;
+  burn yp
+
+procedure ystep
+  call rpop;
+  ynx ^= nx[rnode];
+  if ynx != 0 then
+    rwe ^= ynx;
+    call rpush
+  fi ynx != 0;
+  burn ynx;
+  yk2 ^= nk[rnode];
+  if yk2 == S_UPD || yk2 == S_SWAP then
+    ypl ^= na[rnode];
+    call yplace
+  fi yk2 == S_UPD || yk2 == S_SWAP;
+  if yk2 == S_SWAP then
+    ypl ^= nb[rnode];
+    call yplace
+  fi yk2 == S_SWAP;
+  if yk2 == S_FOR || yk2 == S_LOCAL || yk2 == S_BURN || yk2 == S_IN then
+    yv ^= nv[rnode];
+    call ytest
+  fi yk2 == S_FOR || yk2 == S_LOCAL || yk2 == S_BURN || yk2 == S_IN;
+  if yk2 == S_IF || yk2 == S_FROM || yk2 == S_FOR then
+    rwe ^= nc[rnode];
+    call rpush
+  fi yk2 == S_IF || yk2 == S_FROM || yk2 == S_FOR;
+  if yk2 == S_IF || yk2 == S_FROM || yk2 == S_LOCAL then
+    rwe ^= nb[rnode];
+    call rpush
+  fi yk2 == S_IF || yk2 == S_FROM || yk2 == S_LOCAL;
+  if yk2 == S_CALL || yk2 == S_UNCALL then
+    call ycall
+  fi yk2 == S_CALL || yk2 == S_UNCALL;
+  burn yk2;
+  burn rph;
+  burn rnode
+
+procedure yquery
+  ysg ^= 1;
+  yq ^= na[yk];
+  call ymark;
+  if ynr != 0 then
+    rwe ^= nb[yk];
+    call rpush;
+    rwe ^= nc[yk];
+    call rpush;
+    from yn == 0 do
+      skip
+    loop
+      yn += 1;
+      call ystep
+    until rsp == 0;
+    burn yn
+  fi ynr != 0;
+  ysg -= 2;
+  call ymark;
+  burn yq;
+  burn ynr;
+  burn ysg;
+  from yk3 == 0 do
+    skip
+  loop
+    yp ^= pvl[yk3];
+    pvl[yk3] ^= yp;
+    pvis[yp] ^= 1;
+    burn yp;
+    yk3 += 1
+  until yk3 == ypn;
+  burn yk3;
+  burn ypn;
+  if yhit != 0 then
+    yv ^= na[yk];
+    rt ^= nt[yv];
+    call refuse_at
+  fi yhit != 0;
+  burn yhit
+
+procedure rfiwrites
+  from yi == 0 do
+    skip
+  loop
+    yk ^= ifl[yi];
+    call yquery;
+    burn yk;
+    yi += 1
+  until yi == nif;
+  burn yi

@@ -290,7 +290,7 @@ fn native_c_restores_a_snapshot_for_an_uncall_whose_footprint_is_untouched() {
 
 #[test]
 fn native_c_keeps_the_real_uncall_in_a_recursion_so_its_frames_stay_small() {
-    let names: Vec<String> = (0..64).map(|k| format!("v{k}")).collect();
+    let names: Vec<String> = (0..24).map(|k| format!("v{k}")).collect();
     let bumps: Vec<String> = names.iter().map(|n| format!("  {n} += 1")).collect();
     let src = format!(
         "{} n acc\nprocedure q\n{}\nprocedure p\n  if n == 0 then skip else\n    call q;\n    acc += v0;\n    uncall q;\n    n -= 1;\n    call p;\n    n += 1\n  fi n == 0\nprocedure main\n  call p\n",
@@ -299,8 +299,13 @@ fn native_c_keeps_the_real_uncall_in_a_recursion_so_its_frames_stay_small() {
     );
     let file = Temp::with("deep_pair.rc", &src);
     let (c, bin) = compile(file.path()).expect("it builds");
-    assert!(main_body(c.path(), 'f').contains("rc_p"), "main calls p");
-    let store = format!("{},3000,0", vec!["0"; 64].join(","));
+    let text = std::fs::read_to_string(c.path()).expect("read the C");
+    let at = text
+        .find("void rc_p1_f(uint32_t *restrict v)\n{")
+        .expect("p");
+    let p_body = &text[at..at + text[at..].find("\n}\n").expect("its end")];
+    assert!(p_body.contains("rc_p0_b(v);"), "{p_body}");
+    let store = format!("{},6000,0", vec!["0"; 24].join(","));
     let want = interpreted(
         file.path(),
         &["--store", &store, "--fuel", "10000", "--budget", "10000"],

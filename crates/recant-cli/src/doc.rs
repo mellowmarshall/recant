@@ -272,7 +272,7 @@ pub(crate) struct BudgetDoc {
 pub(crate) enum CostDoc {
     Bounded {
         tier: Option<&'static str>,
-        events: [u64; 6],
+        events: [u64; recant_mir::cost::CLASS_COUNT],
         aj_lo: f64,
         aj_hi: f64,
         label: String,

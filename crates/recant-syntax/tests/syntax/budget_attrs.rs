@@ -66,7 +66,8 @@ fn the_classes_are_the_cost_inference_classes() {
             "fanouts",
             "parks",
             "memory",
-            "control"
+            "control",
+            "io"
         ]
     );
 }
@@ -177,7 +178,7 @@ fn an_unknown_class_is_a_syntax_error_at_the_class() {
     assert!(d.message.contains("unknown budget class `cycles`"), "{d:?}");
     assert!(
         d.message
-            .contains("data, erased_bits, fanouts, parks, memory, control"),
+            .contains("data, erased_bits, fanouts, parks, memory, control, io"),
         "{d:?}"
     );
     assert_eq!(d.expected, BUDGET_CLASSES);

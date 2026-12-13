@@ -8,7 +8,7 @@ use crate::exit::Exit;
 use crate::stages::{self, fail};
 use recant_ast::contracts::Contracted;
 use recant_energy::Params;
-use recant_mir::cost::{Events, infer};
+use recant_mir::cost::{CLASS_COUNT, Events, infer};
 use recant_mir::lower::{lower_contracted, lower_mapped};
 use recant_syntax::contracts::{self, ParseFileOptions};
 use recant_syntax::doc_surface::DocSurface;
@@ -99,7 +99,7 @@ pub(crate) fn proc_cost(
         })
         .collect();
     if !matching.is_empty() {
-        let mut worst = [0u64; 6];
+        let mut worst = [0u64; CLASS_COUNT];
         for (pid, _) in matching {
             match costed.costs.of(pid) {
                 Ok(ev) => {
@@ -136,15 +136,8 @@ pub(crate) fn proc_cost(
 
 fn priced_doc(params: &Params, ev: Events) -> Result<CostDoc, Exit> {
     let (r, label) = cost::priced(params, &ev).map_err(|e| fail(Exit::Usage, e))?;
-    let [data, bits, _, parks, memory, control] = ev.0;
-    let counts = [
-        ("forward", data),
-        ("uncompute", 0),
-        ("burn", bits / recant_energy::WORD_BITS),
-        ("park", parks),
-        ("memory", memory),
-        ("control", control),
-    ];
+    let counts = cost::set_counts(&ev);
+    let [data, ..] = ev.0;
     let tier = if data == 0 {
         None
     } else {

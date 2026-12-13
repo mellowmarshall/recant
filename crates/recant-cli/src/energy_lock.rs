@@ -6,9 +6,12 @@
 //! their copy.
 //!
 //! **The format.** Comment lines start with `#`. Each other line is one
-//! procedure: `PROGRAM PROCEDURE` and either the six counts in the order of
-//! `recant_mir::cost::CLASSES`, or `unbounded` and the reason. A bounded
-//! line may add a second column (#440): [`UNDER`] and six more counts,
+//! procedure: `PROGRAM PROCEDURE` and either the counts, one for each class
+//! the columns line names ([`COLUMNS`], `recant_mir::cost::CLASSES` when
+//! written; a class it does not name counts 0, so a lock written before a
+//! class was added reads with that class at 0), or `unbounded` and the
+//! reason. A bounded line may add a second column (#440): [`UNDER`] and as
+//! many counts more,
 //! the procedure's worst case under the lifter's entry contract
 //! (`recant_mir::cost::under`), for a lifted `main` with a loop whose
 //! pass count the lifter states (crates/recant-lift/src/trips.rs) and
@@ -38,7 +41,7 @@
 //! intent check reads that one, and it refuses a contract it does not know
 //! (devtools' `pb_intent.NAMES`).
 
-use recant_mir::cost::{CLASSES, Events};
+use recant_mir::cost::{CLASSES, Events, class};
 use std::collections::BTreeMap;
 
 /// The lock's place, from the repository root.
@@ -50,6 +53,9 @@ pub const SECTION: &str = "## Energy Intent";
 /// The word that starts a line's second column: the counts under the
 /// entry contract.
 pub const UNDER: &str = "contract";
+
+/// The start of the comment line that names the classes of the counts.
+pub const COLUMNS: &str = "# PROGRAM PROCEDURE ";
 
 /// The shortest reason a declared line may give.
 pub const MIN_WHY: usize = 5;
@@ -80,8 +86,8 @@ pub fn render(lock: &Lock, under: &Under) -> String {
         "# GENERATED from crates/recant-mir/src/cost.rs by crates/recant-cli (recant-energy-lock); do not edit\n\
          # scripts/generate/all.sh regenerates it from the programs' R-MIR. The classes and the inference: crates/recant-mir/src/cost.rs;\n\
          # the programs, the format and the ratchet: crates/recant-cli/src/energy_programs.rs and src/energy_lock.rs.\n\
-         # `{UNDER}`: the counts under the lifter's entry contract (#440); budgets and the ratchet read the first six only.\n\
-         # PROGRAM PROCEDURE {classes} [{UNDER} {classes}] | unbounded REASON\n"
+         # `{UNDER}`: the counts under the lifter's entry contract (#440); budgets and the ratchet read the general counts only.\n\
+         {COLUMNS}{classes} [{UNDER} {classes}] | unbounded REASON\n"
     );
     let counts = |ev: &Events| ev.0.map(|n| n.to_string()).join(" ");
     for (key, e) in lock {
@@ -107,18 +113,45 @@ pub fn parse_under(text: &str) -> Result<Under, String> {
     read(text).map(|(_, under)| under)
 }
 
-/// Six counts.
-fn six(text: &str) -> Option<Events> {
+/// The class index of each count, from the columns line of `text`
+/// ([`COLUMNS`]); without one, `CLASSES`. Refused: a class not in
+/// `CLASSES`, or one named twice.
+fn columns(text: &str) -> Result<Vec<usize>, String> {
+    let Some(names) = text.lines().find_map(|l| l.strip_prefix(COLUMNS)) else {
+        return Ok((0..CLASSES.len()).collect());
+    };
+    let mut ks = Vec::new();
+    for name in names.split(' ').take_while(|w| !w.starts_with('[')) {
+        let k = class(name).ok_or(format!("{PATH}: no class `{name}` in the columns line"))?;
+        if ks.contains(&k) {
+            return Err(format!("{PATH}: class `{name}` twice in the columns line"));
+        }
+        ks.push(k);
+    }
+    Ok(ks)
+}
+
+/// The counts of `text`, one for each class of `cols`.
+fn counts(text: &str, cols: &[usize]) -> Option<Events> {
     let ns: Vec<u64> = text
         .split(' ')
         .map(str::parse)
         .collect::<Result<_, _>>()
         .ok()?;
-    Some(Events(ns.try_into().ok()?))
+    if ns.len() != cols.len() {
+        return None;
+    }
+    let mut e = Events::default();
+    for (k, n) in cols.iter().zip(ns) {
+        e.0[*k] = n;
+    }
+    Some(e)
 }
 
 /// Read a lock file: both columns.
 fn read(text: &str) -> Result<(Lock, Under), String> {
+    let cols = columns(text)?;
+    let of = |t: &str| counts(t, &cols);
     let mut lock = Lock::new();
     let mut under = Under::new();
     for (n, line) in text.lines().enumerate() {
@@ -140,13 +173,13 @@ fn read(text: &str) -> Result<(Lock, Under), String> {
             Some(why) => Entry::Unbounded(why.to_string()),
             None => {
                 let (general, second) = match rest.split_once(&format!(" {UNDER} ")) {
-                    Some((g, u)) => (g, Some(six(u).ok_or_else(bad)?)),
+                    Some((g, u)) => (g, Some(of(u).ok_or_else(bad)?)),
                     None => (rest, None),
                 };
                 if let Some(u) = second {
                     under.insert(key.clone(), u);
                 }
-                Entry::Bounded(six(general).ok_or_else(bad)?)
+                Entry::Bounded(of(general).ok_or_else(bad)?)
             }
         };
         if lock.insert(key, entry).is_some() {

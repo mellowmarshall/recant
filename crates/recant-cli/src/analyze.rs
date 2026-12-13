@@ -57,7 +57,7 @@
 use crate::analyze_sites::{Lines, PcSites};
 use crate::args::{EnergyOpts, RunOpts};
 use crate::exit::Exit;
-use crate::profile::{CLASSES, Class, Profile, watched_input};
+use crate::profile::{CLASS_COUNT, CLASSES, Class, Profile, watched_input};
 use crate::profile_input::Prepared;
 use crate::profile_watch::Watch;
 use crate::stages::{self, fail};
@@ -73,7 +73,7 @@ use std::collections::BTreeMap;
 pub type ProcId = Option<usize>;
 
 /// Steps by class, in the order of [`CLASSES`].
-pub type Counts = [u64; 6];
+pub type Counts = [u64; CLASS_COUNT];
 
 /// One level's attribution (module doc).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -481,6 +481,7 @@ pub fn kind(cost: &Estimate, form: Option<Form>) -> &'static str {
         (Class::Control, Some(Form::If)) => "if control",
         (Class::Control, Some(Form::Call | Form::Proc)) => "call overhead",
         (Class::Control, _) => "control",
+        (Class::Io, _) => "i/o horizon",
     }
 }
 

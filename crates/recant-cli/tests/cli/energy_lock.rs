@@ -7,7 +7,7 @@
 use crate::support::Temp;
 use recant_cli::energy_lock::{Entry, Lock, judge, parse, parse_under, raises, render};
 use recant_cli::energy_programs::{Costed, native};
-use recant_mir::cost::CLASSES;
+use recant_mir::cost::{CLASS_COUNT, CLASSES};
 use std::path::Path;
 use std::process::Command;
 
@@ -42,6 +42,46 @@ fn with(base: &Lock, c: &Costed) -> Lock {
         .collect();
     head.extend(c.entries());
     head
+}
+
+/// `text` as a lock written before the class `name` was added: no column
+/// for it in its columns line or in any line.
+fn without_class(text: &str, name: &str) -> String {
+    let k = CLASSES.iter().position(|c| *c == name).expect("a class");
+    let cut = |counts: &str| {
+        let mut ws: Vec<&str> = counts.split(' ').collect();
+        ws.remove(k);
+        ws.join(" ")
+    };
+    let line = |l: &str| match l.strip_prefix("# PROGRAM PROCEDURE ") {
+        Some(rest) => format!(
+            "# PROGRAM PROCEDURE {}",
+            rest.replace(&format!(" {name}"), "")
+        ),
+        None if l.starts_with('#') || l.contains(" unbounded ") => l.to_string(),
+        None => {
+            let mut w = l.splitn(3, ' ');
+            let (p, q, rest) = (w.next().unwrap(), w.next().unwrap(), w.next().unwrap());
+            let rest = match rest.split_once(" contract ") {
+                Some((g, u)) => format!("{} contract {}", cut(g), cut(u)),
+                None => cut(rest),
+            };
+            format!("{p} {q} {rest}")
+        }
+    };
+    text.lines().map(|l| line(l) + "\n").collect()
+}
+
+#[test]
+fn a_lock_written_before_a_class_reads_it_as_0() {
+    let text = std::fs::read_to_string(root().join("energy.lock")).expect("energy.lock");
+    let old = without_class(&text, "io");
+    assert!(old.contains("memory control [contract data"), "{old}");
+    assert_eq!(parse(&old), parse(&text));
+    assert_eq!(parse_under(&old), parse_under(&text));
+    assert_eq!(raises(&parse(&old).unwrap(), &committed()), Vec::new());
+    let renamed = old.replacen(" control ", " cycles ", 1);
+    assert!(parse(&renamed).unwrap_err().contains("no class `cycles`"));
 }
 
 #[test]
@@ -139,7 +179,7 @@ fn a_lowering_is_free_and_a_new_or_unbounded_procedure_is_a_raise() {
 }
 
 /// The committed lock with `f` applied to dot_product.rc main's counts.
-fn bumped(base: &Lock, f: impl Fn(&mut [u64; 6])) -> Lock {
+fn bumped(base: &Lock, f: impl Fn(&mut [u64; CLASS_COUNT])) -> Lock {
     let mut head = base.clone();
     let key = (DOT.to_string(), "main".to_string());
     let Some(Entry::Bounded(e)) = head.get_mut(&key) else {

@@ -44,11 +44,14 @@
 //! - `control`: each `call` or `uncall`, and each block end (`end`, a
 //!   jump, the conditional jumps of `if` and loops): `recant profile`'s
 //!   R-MIR `control` class.
+//! - `io`: each crossing of the I/O horizon (#3 §3.5, PISA-T `IN_EXCH`
+//!   and `OUT_COMMIT`): an `in_exch` or an `out_commit`, or its inverse,
+//!   which stops with `SHorizon` (`FlagOp::is_io`), the price table's
+//!   `io` class. It counts crossings, not words or bits: a horizon
+//!   statement that takes no word is one crossing too.
 //!
-//! So `data + erased_bits / 32 + parks + memory + control` is the number
-//! of steps the interpreter counts (`recant_meter::Unit::Interp`). An
-//! input or output horizon (PISA-T `IN_EXCH`, `OUT_COMMIT`) has no R-MIR
-//! statement, so it is no class here.
+//! So `data + erased_bits / 32 + parks + memory + control + io` is the
+//! number of steps the interpreter counts (`recant_meter::Unit::Interp`).
 //!
 //! **The worst case** of a procedure is, for each class on its own, the
 //! most events any run of it takes, from any store, its callees included:
@@ -225,14 +228,26 @@ pub use plan::{Plan, Step};
 pub const WORD_BITS: u64 = 32;
 
 /// The event classes (module doc), in the order of [`Events`].
-pub const CLASSES: [&str; 6] = [
+pub const CLASSES: [&str; 7] = [
     "data",
     "erased_bits",
     "fanouts",
     "parks",
     "memory",
     "control",
+    "io",
 ];
+
+/// The number of event classes: the length of [`CLASSES`] and of [`Events`].
+pub const CLASS_COUNT: usize = CLASSES.len();
+
+const DATA: usize = 0;
+const ERASED_BITS: usize = 1;
+const FANOUTS: usize = 2;
+const PARKS: usize = 3;
+const MEMORY: usize = 4;
+const CONTROL: usize = 5;
+const IO: usize = 6;
 
 /// The index of `class` in [`CLASSES`].
 pub fn class(name: &str) -> Option<usize> {
@@ -241,7 +256,7 @@ pub fn class(name: &str) -> Option<usize> {
 
 /// Events by class, in the order of [`CLASSES`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct Events(pub [u64; 6]);
+pub struct Events(pub [u64; CLASS_COUNT]);
 
 impl Events {
     /// One event of class `k`.
@@ -253,7 +268,7 @@ impl Events {
 
     /// One block end.
     pub fn end() -> Events {
-        Events::one(5, 1)
+        Events::one(CONTROL, 1)
     }
 
     /// The sum, class by class (saturating: a count never wraps).
@@ -273,13 +288,13 @@ impl Events {
 
     /// Is every class at most `o`'s?
     pub fn within(self, o: Events) -> bool {
-        (0..6).all(|k| self.0[k] <= o.0[k])
+        (0..CLASS_COUNT).all(|k| self.0[k] <= o.0[k])
     }
 
     /// The interpreter steps these events are (module doc).
     pub fn steps(self) -> u64 {
-        let [data, bits, _, parks, memory, control] = self.0;
-        data + bits / WORD_BITS + parks + memory + control
+        let [data, bits, _, parks, memory, control, io] = self.0;
+        data + bits / WORD_BITS + parks + memory + control + io
     }
 
     /// The events of one instruction as it runs, its callee's apart: a
@@ -291,15 +306,17 @@ impl Events {
             n
         };
         match i {
-            Oriented::Update { e, .. } => Events([1, 0, reads(e), 0, 0, 0]),
-            Oriented::Swap { .. } => Events::one(0, 1),
-            Oriented::Mem { addr, .. } => Events([0, 0, reads(addr), 0, 1, 0]),
+            Oriented::Update { e, .. } => Events::one(DATA, 1).plus(Events::one(FANOUTS, reads(e))),
+            Oriented::Swap { .. } => Events::one(DATA, 1),
+            Oriented::Mem { addr, .. } => {
+                Events::one(MEMORY, 1).plus(Events::one(FANOUTS, reads(addr)))
+            }
             Oriented::Flag {
                 op: FlagOp::Burn | FlagOp::Unburn,
                 ..
-            } => Events::one(1, WORD_BITS),
-            Oriented::Flag { op, .. } if op.is_io() => Events::one(4, 1),
-            Oriented::Flag { .. } => Events::one(3, 1),
+            } => Events::one(ERASED_BITS, WORD_BITS),
+            Oriented::Flag { op, .. } if op.is_io() => Events::one(IO, 1),
+            Oriented::Flag { .. } => Events::one(PARKS, 1),
             Oriented::Call { .. } => Events::end(),
         }
     }
@@ -535,7 +552,7 @@ fn worst_of(
     writes: &[Vec<bool>],
     callee: &dyn Fn(usize) -> Option<Worst>,
 ) -> Worst {
-    let own: Vec<[u64; 6]> = own_events(p, callee)?.iter().map(|e| e.0).collect();
+    let own: Vec<[u64; CLASS_COUNT]> = own_events(p, callee)?.iter().map(|e| e.0).collect();
     let me = me.map(|i| (i, Dir::Forward));
     worst_self(p, me, writes, &own).map(Events)
 }
@@ -643,7 +660,7 @@ pub fn worst_dir<const N: usize>(
 /// has the instruction's events).
 pub fn under(m: &Module, costs: &Costs, caps: &[(usize, u64)], joints: &[Joint]) -> Worst {
     let callee = |q: usize| costs.procs.get(q).cloned();
-    let own: Vec<[u64; 6]> = own_events(&m.main, &callee)?.iter().map(|e| e.0).collect();
+    let own: Vec<[u64; CLASS_COUNT]> = own_events(&m.main, &callee)?.iter().map(|e| e.0).collect();
     let plan = Plan::capped_joint(&m.main, Dir::Forward, &writes(m), caps, joints)?;
     let e = plan.worst(&own);
     match e.contains(&u64::MAX) {
@@ -661,7 +678,7 @@ pub fn worst_in(m: &Module, costs: &Costs, p: ProcId, dir: Dir) -> Worst {
         true => None,
         false => costs.procs.get(q).cloned(),
     };
-    let own: Vec<[u64; 6]> = own_events(proc(m, p), &callee)?
+    let own: Vec<[u64; CLASS_COUNT]> = own_events(proc(m, p), &callee)?
         .iter()
         .map(|e| e.0)
         .collect();

@@ -447,7 +447,7 @@ fn main() {
 
 Put `requires` and `ensures` between a function header and its opening brace. They are pure conditions, erased before execution. `old(x)` and `old(a[i])` refer to entry values in postconditions; a contract on a parameterized function names only parameters and constants. Use `recant check --prove` or `recant test --prove`: checking syntax alone does not prove a contract. The prover checks satisfiable preconditions and executes the body, including callees, rather than assuming callee contracts. Loop `invariant` and `decreases` clauses permit unbounded proofs for supported loops; otherwise proofs use run-line fuel and budgets.
 
-Place `#[budget(erased_bits <= 0, data <= N * 4)]` before `fn` to bound static event counts at each specialization. Classes are `data`, `erased_bits`, `fanouts`, `parks`, `memory` and `control`. Limits are compile-time expressions. `recant cost kernel.rc --json` reports counts; an unbounded cost is `R-NRG-002`, an exceeded limit `R-NRG-003`.
+Place `#[budget(erased_bits <= 0, data <= N * 4)]` before `fn` to bound static event counts at each specialization. Classes are `data`, `erased_bits`, `fanouts`, `parks`, `memory`, `control` and `io` (`in_exch` and `out_commit`). Limits are compile-time expressions. `recant cost kernel.rc --json` reports counts; an unbounded cost is `R-NRG-002`, an exceeded limit `R-NRG-003`.
 
 `#[deny(thermodynamic_loss)]` rejects measured Tier B runs against the selected CMOS/energy parameter set (`R-NRG-004`); Tier A and `depends` pass. `recant check` uses the run lines or the all-zero store. This is a model-dependent run check, not a universal physical efficiency proof.
 

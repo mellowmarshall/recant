@@ -108,13 +108,14 @@ fn research_only_arx256_figure_against_register_resident_chacha20() {
 
 /// ARX-256's PISA-T classes, four blocks: 392 forward instructions and
 /// the `HALT` (control) per block, nothing else.
-const ARX: [(&str, u64); 6] = [
+const ARX: [(&str, u64); 7] = [
     ("forward", 1568),
     ("uncompute", 0),
     ("burn", 0),
     ("park", 0),
     ("memory", 0),
     ("control", 4),
+    ("io", 0),
 ];
 /// By set: M at each η (ARX-256 low, high; register-resident ChaCha20
 /// low, high), then η* (the same order).

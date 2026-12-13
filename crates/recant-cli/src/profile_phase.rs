@@ -115,7 +115,7 @@ pub(crate) fn rmir_class(s: &Seen<'_>, after: bool) -> (&'static str, Class) {
             let class = match op {
                 FlagOp::Burn | FlagOp::Unburn => Class::Burn,
                 FlagOp::InExch | FlagOp::OutCommit | FlagOp::UnInExch | FlagOp::UnOutCommit => {
-                    Class::Memory
+                    Class::Io
                 }
                 FlagOp::Park { .. } | FlagOp::Wake { .. } => Class::Park,
             };

@@ -163,7 +163,7 @@ fn the_recursive_examples() {
     assert!(c.costs.main.is_err());
     let (n, e, done) = run(&c, Dir::Forward, &[0, 0, 4], 6);
     // main's own: its call and its end
-    let main = fwd.plus(Events([0, 0, 0, 0, 0, 2]));
+    let main = fwd.plus(Events([0, 0, 0, 0, 0, 2, 0]));
     assert!(done && n == 5 && e.within(main), "{n} {e:?} {main:?}");
     assert_eq!(e.0[0], 14, "{e:?}");
     for fuel in [16, 64] {
@@ -180,10 +180,10 @@ fn the_recursive_examples() {
     let a: u64 = 1 << 32;
     let fwd = worst_in(&c.module, &c.costs, Some(0), Dir::Forward).expect("bounded forward");
     let bwd = worst_in(&c.module, &c.costs, Some(0), Dir::Backward).expect("bounded backward");
-    assert_eq!(fwd, Events([4 * a + 1, 0, a + 1, 0, 0, 6 * a + 3]));
-    assert_eq!(bwd, Events([9 * a - 4, 0, 3 * a - 1, 0, 0, 10 * a]));
+    assert_eq!(fwd, Events([4 * a + 1, 0, a + 1, 0, 0, 6 * a + 3, 0]));
+    assert_eq!(bwd, Events([9 * a - 4, 0, 3 * a - 1, 0, 0, 10 * a, 0]));
     assert_eq!(c.costs.procs[0], Ok(bwd));
-    assert_eq!(c.costs.main, Ok(bwd.plus(Events([0, 0, 0, 0, 0, 2]))));
+    assert_eq!(c.costs.main, Ok(bwd.plus(Events([0, 0, 0, 0, 0, 2, 0]))));
     for (p, proc) in [(Some(0), "r"), (None, "main")] {
         let w = c.costs.of(p).clone().expect("bounded");
         for (k, class) in [(0, "data"), (2, "fanouts"), (5, "control")] {

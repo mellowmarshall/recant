@@ -5,7 +5,7 @@
 //! [`crate::cost::worst_dir`].
 
 use super::summary::DirBound;
-use super::{Costs, Events, ProcId, Step, Worst, own_events, proc, statement, writes};
+use super::{CLASS_COUNT, Costs, Events, ProcId, Step, Worst, own_events, proc, statement, writes};
 use crate::interp::Site;
 use crate::ir::{Dir, Instr, Module, Proc};
 
@@ -25,7 +25,7 @@ pub fn statements(m: &Module, costs: &Costs, p: ProcId) -> Vec<(Site, Worst)> {
     let times = times(m, p, &callee);
     let mut out = Vec::new();
     for (b, blk) in proc(m, p).blocks.iter().enumerate() {
-        let n = times.get(b).copied().unwrap_or([1; 6]);
+        let n = times.get(b).copied().unwrap_or([1; CLASS_COUNT]);
         let by = |e: Events| Events(std::array::from_fn(|k| e.0[k].saturating_mul(n[k])));
         for (k, i) in blk.body.iter().enumerate() {
             let site = Site::Instr(b, k);
@@ -47,7 +47,11 @@ fn has_self_call(p: &Proc, me: usize) -> bool {
 /// For each block of a recursive `p` and each class, the passes of the
 /// block in the class's worst run (module doc; a block off it, 1). Empty
 /// when `p` makes no self call the rule bounds.
-fn times(m: &Module, p: ProcId, callee: &dyn Fn(usize) -> Option<Worst>) -> Vec<[u64; 6]> {
+fn times(
+    m: &Module,
+    p: ProcId,
+    callee: &dyn Fn(usize) -> Option<Worst>,
+) -> Vec<[u64; CLASS_COUNT]> {
     let Some(i) = p else { return Vec::new() };
     let pr = proc(m, p);
     if !has_self_call(pr, i) {
@@ -56,7 +60,7 @@ fn times(m: &Module, p: ProcId, callee: &dyn Fn(usize) -> Option<Worst>) -> Vec<
     let Ok(own) = own_events(pr, callee) else {
         return Vec::new();
     };
-    let own: Vec<[u64; 6]> = own.iter().map(|e| e.0).collect();
+    let own: Vec<[u64; CLASS_COUNT]> = own.iter().map(|e| e.0).collect();
     let writes = writes(m);
     let me = Some((i, Dir::Forward));
     let mut dirs = Vec::with_capacity(2);
@@ -70,7 +74,7 @@ fn times(m: &Module, p: ProcId, callee: &dyn Fn(usize) -> Option<Worst>) -> Vec<
         let w = db.worst(&own);
         dirs.push((db, w));
     }
-    let passes: Vec<Vec<u64>> = (0..6)
+    let passes: Vec<Vec<u64>> = (0..CLASS_COUNT)
         .map(|k| {
             let mut on = vec![0u64; pr.blocks.len()];
             // the direction of the larger worst case, forward on a tie
@@ -129,7 +133,7 @@ fn items(
 pub fn over(m: &Module, costs: &Costs, p: ProcId, k: usize, limit: u64) -> Option<(Site, u64)> {
     let pr = proc(m, p);
     let callee = callee(costs, p);
-    let own: Vec<[u64; 6]> = own_events(pr, &callee).ok()?.iter().map(|e| e.0).collect();
+    let own: Vec<[u64; CLASS_COUNT]> = own_events(pr, &callee).ok()?.iter().map(|e| e.0).collect();
     let writes = writes(m);
     let me = p.map(|i| (i, Dir::Forward));
     for dir in [Dir::Forward, Dir::Backward] {

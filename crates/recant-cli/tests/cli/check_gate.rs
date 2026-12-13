@@ -130,7 +130,7 @@ fn budget_file(tag: &str, limit: &str) -> Temp {
 #[test]
 fn budgets_pass_a_real_budget_and_refuse_a_tight_one() {
     let f = examples_dir().join("dot_product.rc").display().to_string();
-    let worst = "\"worst\":{\"data\":7,\"erased_bits\":0,\"fanouts\":13,\"parks\":0,\"memory\":0,\"control\":5}";
+    let worst = "\"worst\":{\"data\":7,\"erased_bits\":0,\"fanouts\":13,\"parks\":0,\"memory\":0,\"control\":5,\"io\":0}";
     let ok = budget_file("ok.budgets", "data<=12 erased_bits<=0");
     let b = ok.path().display().to_string();
     let r = recant(&["check", &f, "--budgets", &b, "--json"]);

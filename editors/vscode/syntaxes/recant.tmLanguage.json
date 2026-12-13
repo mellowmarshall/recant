@@ -54,7 +54,7 @@
         },
         {
           "name": "variable.other.property.recant",
-          "match": "\\b(?:data|erased_bits|fanouts|parks|memory|control)\\b"
+          "match": "\\b(?:data|erased_bits|fanouts|parks|memory|control|io)\\b"
         },
         { "include": "#numbers" },
         { "include": "#operators" },

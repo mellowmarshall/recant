@@ -4,6 +4,7 @@ use crate::doc::{CostDoc, DocSet, ModuleDoc, ProcDoc};
 use crate::doc_html;
 use crate::doc_links::{Linker, md_anchor, md_anchors, variant_names};
 use crate::doc_search::anchors;
+use recant_mir::cost::CLASSES;
 use std::fmt::Write;
 
 pub(crate) fn mod_file(rel_rc: &str, ext: &str) -> String {
@@ -278,16 +279,10 @@ fn write_proc_md(o: &mut String, p: &ProcDoc, lk: &Linker<'_>) {
                     "Static tier (forward-count reference): {}\n",
                     tier.unwrap_or("undefined")
                 );
-                let _ = writeln!(
-                    o,
-                    "| data | erased_bits | fanouts | parks | memory | control |"
-                );
-                let _ = writeln!(o, "|---|---|---|---|---|---|");
-                let _ = writeln!(
-                    o,
-                    "| {} | {} | {} | {} | {} | {} |\n",
-                    events[0], events[1], events[2], events[3], events[4], events[5]
-                );
+                let row = |cells: Vec<String>| format!("| {} |", cells.join(" | "));
+                let _ = writeln!(o, "{}", row(CLASSES.map(str::to_string).to_vec()));
+                let _ = writeln!(o, "|{}", "---|".repeat(CLASSES.len()));
+                let _ = writeln!(o, "{}\n", row(events.map(|n| n.to_string()).to_vec()));
                 let _ = writeln!(
                     o,
                     "- Energy upper bound: `{aj_lo:.3e} .. {aj_hi:.3e}` aJ ({label})\n"

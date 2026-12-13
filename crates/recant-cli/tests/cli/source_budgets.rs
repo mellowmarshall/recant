@@ -125,7 +125,7 @@ fn over_budget_is_refused_at_every_specialization() {
         .lines()
         .position(|l| l.starts_with("#[budget(erased"))
         .expect("the budget");
-    let worst = "the worst case is data=12 erased_bits=0 fanouts=8 parks=0 memory=0 control=1";
+    let worst = "the worst case is data=12 erased_bits=0 fanouts=8 parks=0 memory=0 control=1 io=0";
     let msg = |p: &str| {
         format!(
             "R-NRG-003 over-budget: `{p}` is over its budget data<=11 ({f}:{budget}): this statement takes data to 12; {worst}"

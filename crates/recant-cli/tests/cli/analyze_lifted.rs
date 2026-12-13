@@ -388,7 +388,7 @@ fn check_lifted_array_kernel(f: &str, func: &str, cmos_ops: &str) {
     let pr = recant(&["profile", f, "--lift", func, "--budget", "64", "--json"]);
     assert_eq!(pr.code, Exit::Ok, "{func} profile: {pr:?}");
     assert!(
-        pr.out.contains(r#""schema":"recant-profile/4""#),
+        pr.out.contains(r#""schema":"recant-profile/5""#),
         "{func}: {}",
         pr.out
     );

@@ -64,7 +64,7 @@ pub struct LevelReport {
     /// Total dynamic steps executed at this level.
     pub steps: u64,
     /// Dynamic step counts indexed by [`Class`].
-    pub counts: [u64; 6],
+    pub counts: [u64; crate::profile::CLASS_COUNT],
     /// Whether the level completed without stopping early.
     pub finished: bool,
     /// Profitability figures when backed by a measured `N_CMOS`; `None` otherwise.

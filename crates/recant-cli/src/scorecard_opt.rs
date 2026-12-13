@@ -158,7 +158,7 @@ pub(crate) mod tests {
     pub(crate) fn level(steps: u64) -> LevelReport {
         LevelReport {
             steps,
-            counts: [steps, 0, 0, 0, 0, 0],
+            counts: std::array::from_fn(|k| if k == 0 { steps } else { 0 }),
             finished: true,
             profitability: None,
         }

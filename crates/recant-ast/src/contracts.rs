@@ -356,13 +356,14 @@ impl Term {
 
 /// The classes a budget limits: recant_mir::cost::CLASSES, in its order
 /// (recant-cli pins the two equal).
-pub const BUDGET_CLASSES: [&str; 6] = [
+pub const BUDGET_CLASSES: [&str; 7] = [
     "data",
     "erased_bits",
     "fanouts",
     "parks",
     "memory",
     "control",
+    "io",
 ];
 
 /// One `CLASS <= N` of a `#[budget(...)]`.

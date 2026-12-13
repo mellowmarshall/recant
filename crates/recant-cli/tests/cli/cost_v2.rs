@@ -182,7 +182,7 @@ fn cost_v2_opt_checks_in_source_budgets_on_the_optimized_rmir() {
 fn cost_v2_opt_on_a_lifted_function_has_no_contract_count() {
     let ir = Temp::with("cost-v2-kernels.ll", crate::analyze_lifted::kernels_ir(0));
     let lift = ["--lift", "kernels::chacha20::rounds"];
-    let general = "  main  data=841813590064 erased_bits=0 fanouts=549755813936 parks=0 memory=32 control=17179869185  aJ";
+    let general = "  main  data=841813590064 erased_bits=0 fanouts=549755813936 parks=0 memory=32 control=17179869185 io=0  aJ";
     let plain = cost(&ir, &[&lift[..], &["--summary"]].concat());
     assert_eq!(plain.code, Exit::Ok, "{plain:?}");
     assert!(plain.out.contains("under the entry contract"), "{plain:?}");

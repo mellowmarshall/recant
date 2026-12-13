@@ -25,7 +25,7 @@ use crate::opt_corpus::{Certified, Kernel, certified};
 use recant_ast::runs::Outcome;
 use recant_backend::compile_mem;
 use recant_backend::exec::Outcome as Emu;
-use recant_cli::profile::CLASSES;
+use recant_cli::profile::{CLASS_COUNT, CLASSES};
 use recant_cli::profile_pisa;
 use recant_core_model::energy::{Gating, Hold, Ledger, Prices, Tables};
 use recant_core_model::events::Bits;
@@ -77,7 +77,7 @@ pub struct Sums {
     /// R-MIR interpreter steps.
     pub rmir: u64,
     /// PISA-T steps by class, in the order of [`CLASSES`].
-    pub classes: [u64; 6],
+    pub classes: [u64; CLASS_COUNT],
     /// Core-model cycles.
     pub cycles: u64,
     /// Core energy (J, low and high) by pick, η and reading, in that
@@ -126,7 +126,7 @@ pub fn measured(k: &Kernel, m: &Module, prices: &[Prices; 2]) -> (Sums, Vec<Opti
     let points = prices.len() * ETAS.len() * READINGS.len();
     let mut s = Sums {
         rmir: 0,
-        classes: [0; 6],
+        classes: [0; CLASS_COUNT],
         cycles: 0,
         core: vec![(0.0, 0.0); points],
     };

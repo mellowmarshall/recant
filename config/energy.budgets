@@ -4,7 +4,7 @@
 # One line per entry point: PROGRAM PROCEDURE CLASS<=N [CLASS<=N ...]
 #   PROGRAM    the program's id in energy.lock (a native program's path from the
 #              repository root; a lifted function's CRATE_ROOT@PATH)
-#   CLASS      data, erased_bits, fanouts, parks, memory or control
+#   CLASS      data, erased_bits, fanouts, parks, memory, control or io
 #              (crates/recant-mir/src/cost.rs defines each)
 # For example:
 #   spec/lang/examples/dot_product.rc main data<=12 erased_bits<=0

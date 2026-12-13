@@ -68,7 +68,7 @@ fn point_solver_handles_all_boundary_cases() {
 #[test]
 fn breakeven_satisfies_exact_energy_identity_on_shipped_params_and_real_kernels() {
     // Real profiled (R-MIR / PISA-T) class counts paired with real PicoRV32 / Baseline A N_CMOS:
-    type RealCase = (&'static str, [(&'static str, u64); 6], u64);
+    type RealCase = (&'static str, [(&'static str, u64); 7], u64);
     let real_cases: &[RealCase] = &[
         // chacha20::quarter_round (R-MIR == PISA-T, PicoRV32 measured N_CMOS = 25)
         (
@@ -80,6 +80,7 @@ fn breakeven_satisfies_exact_energy_identity_on_shipped_params_and_real_kernels(
                 ("park", 0),
                 ("memory", 0),
                 ("control", 1),
+                ("io", 0),
             ],
             25,
         ),
@@ -93,6 +94,7 @@ fn breakeven_satisfies_exact_energy_identity_on_shipped_params_and_real_kernels(
                 ("park", 0),
                 ("memory", 0),
                 ("control", 1),
+                ("io", 0),
             ],
             59,
         ),
@@ -106,6 +108,7 @@ fn breakeven_satisfies_exact_energy_identity_on_shipped_params_and_real_kernels(
                 ("park", 0),
                 ("memory", 684),
                 ("control", 3),
+                ("io", 0),
             ],
             59,
         ),
@@ -119,6 +122,7 @@ fn breakeven_satisfies_exact_energy_identity_on_shipped_params_and_real_kernels(
                 ("park", 0),
                 ("memory", 0),
                 ("control", 157),
+                ("io", 0),
             ],
             103,
         ),
@@ -132,6 +136,7 @@ fn breakeven_satisfies_exact_energy_identity_on_shipped_params_and_real_kernels(
                 ("park", 0),
                 ("memory", 14883),
                 ("control", 479),
+                ("io", 0),
             ],
             6688,
         ),
@@ -145,6 +150,7 @@ fn breakeven_satisfies_exact_energy_identity_on_shipped_params_and_real_kernels(
                 ("park", 0),
                 ("memory", 0),
                 ("control", 1),
+                ("io", 0),
             ],
             9,
         ),
@@ -158,6 +164,7 @@ fn breakeven_satisfies_exact_energy_identity_on_shipped_params_and_real_kernels(
                 ("park", 0),
                 ("memory", 2),
                 ("control", 5),
+                ("io", 0),
             ],
             10,
         ),
@@ -171,6 +178,7 @@ fn breakeven_satisfies_exact_energy_identity_on_shipped_params_and_real_kernels(
                 ("park", 0),
                 ("memory", 0),
                 ("control", 1),
+                ("io", 0),
             ],
             1,
         ),
@@ -243,6 +251,7 @@ fn real_kernels_hit_always_at_and_never_regimes_on_default_stage2_10mhz() {
         ("park", 0),
         ("memory", 0),
         ("control", 1),
+        ("io", 0),
     ];
     let b_qr = eta_breakeven(&p, &qr, "forward", Some((25, Reference::Measured))).unwrap();
     assert_eq!(b_qr.lo, Breakeven::Always);
@@ -259,6 +268,7 @@ fn real_kernels_hit_always_at_and_never_regimes_on_default_stage2_10mhz() {
         ("park", 0),
         ("memory", 14883),
         ("control", 479),
+        ("io", 0),
     ];
     let b_rounds = eta_breakeven(
         &p,
@@ -283,6 +293,7 @@ fn real_kernels_hit_always_at_and_never_regimes_on_default_stage2_10mhz() {
         ("park", 0),
         ("memory", 0),
         ("control", 1),
+        ("io", 0),
     ];
     let b_burn = eta_breakeven(&p, &burn_rmir, "forward", None).unwrap();
     assert_eq!(b_burn.lo, Breakeven::Never);
@@ -299,6 +310,7 @@ fn validation_matches_estimate() {
         ("park", 0),
         ("memory", 0),
         ("control", 0),
+        ("io", 0),
     ];
     assert!(eta_breakeven(&p, &zero, "forward", None).is_err());
 

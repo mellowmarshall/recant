@@ -8,8 +8,8 @@ static int rc_usage(const char *argv0)
             "--store @F and --input @F read the word list from F;\n"
             "the words are decimal or 0x hexadecimal, separated by commas; --store is the\n"
             "variables then the data memory (left-out trailing memory words are 0);\n"
-            "the program has no fuel: a recursion that\n"
-            "uses more than RC_MAX_STACK bytes of stack stops with SFuel\n", argv0);
+            "the program has no fuel: a recursion that uses more than RC_MAX_STACK\n"
+            "bytes of stack or RC_MAX_DEPTH nested calls stops with SFuel\n", argv0);
     return 2;
 }
 

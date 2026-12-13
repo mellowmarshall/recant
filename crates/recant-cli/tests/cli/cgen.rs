@@ -237,6 +237,35 @@ fn native_c_stops_a_deep_recursion_with_sfuel_and_matches_a_shallow_one() {
 }
 
 #[test]
+fn native_c_stops_a_tail_recursion_and_compiles_with_the_strict_flags() {
+    let cases = [
+        (
+            "self_only.rc",
+            "procedure self\n  call self\nprocedure main\n  call self\n",
+        ),
+        (
+            "ping_pong.rc",
+            "procedure ping\n  call pong\nprocedure pong\n  call ping\nprocedure main\n  call ping\n",
+        ),
+    ];
+    for (tag, src) in cases {
+        let file = Temp::with(tag, src);
+        for opt in ["-O2", "-O3"] {
+            let (c, bin) = compile_at(file.path(), opt).expect("it builds");
+            let text = std::fs::read_to_string(c.path()).expect("read the C");
+            assert!(text.contains("RC_LEAVE();\n}"), "{tag}");
+            for args in [&[][..], &["--backward"][..]] {
+                assert_eq!(
+                    native(bin.path(), args),
+                    (Some(3), "stop SFuel".to_owned()),
+                    "{tag} {opt} {args:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn native_c_refuses_a_malformed_word_list() {
     let file = spec().join("io/stream.rc");
     let (_c, bin) = compile(&file).expect("it builds");

@@ -23,19 +23,27 @@
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC diagnostic ignored "-Wbool-compare"
 #endif
+#if defined(__clang__) || (defined(__GNUC__) && __GNUC__ >= 12)
+#pragma GCC diagnostic ignored "-Winfinite-recursion"
+#endif
 
 #ifndef RC_MAX_STACK
 #define RC_MAX_STACK 524288u
+#endif
+#ifndef RC_MAX_DEPTH
+#define RC_MAX_DEPTH RC_MAX_STACK
 #endif
 
 #ifdef RECANT_UNCHECKED
 #define RC_ASSERT(c) ((void)(0 && (c)))
 #define RC_REQUIRE(c, why) ((void)(0 && (c) && (why)))
 #define RC_ENTER() ((void)0)
+#define RC_LEAVE() ((void)0)
 #else
 #define RC_ASSERT(c) do { if (!(c)) rc_stop(RC_SASSERT); } while (0)
 #define RC_REQUIRE(c, why) do { if (!(c)) rc_stop(why); } while (0)
 #define RC_ENTER() rc_enter()
+#define RC_LEAVE() ((void)rc_depth--)
 #endif
 
 static uint32_t *rc_m;
@@ -47,6 +55,7 @@ static uint32_t *rc_out;
 static size_t rc_out_len;
 static size_t rc_out_cap;
 static uintptr_t rc_stack_base;
+static RC_UNUSED size_t rc_depth;
 static int rc_bytes;
 
 static FILE *rc_line(void)
@@ -83,7 +92,7 @@ static RC_UNUSED void rc_enter(void)
     char probe;
     uintptr_t here = (uintptr_t)&probe;
     uintptr_t used = here < rc_stack_base ? rc_stack_base - here : here - rc_stack_base;
-    if (used > RC_MAX_STACK) {
+    if (used > RC_MAX_STACK || ++rc_depth > RC_MAX_DEPTH) {
         rc_stop(RC_SFUEL);
     }
 }

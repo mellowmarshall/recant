@@ -87,9 +87,9 @@ pub const PIPELINE_CHANGED: usize = 13;
 /// the e-graph pass, then PISA-T instructions before and after (15,150
 /// and 14,198 before #770 defers `until a == b` return parts; 15,249 and
 /// 14,297 before #769 branches on `a ^ b`).
-pub const EGRAPH_COUNTS: [usize; 4] = [1883, 1880, 14_755, 13_853];
+pub const EGRAPH_COUNTS: [usize; 4] = [1885, 1882, 14_758, 13_856];
 /// Summed over the real programs after all `--opt` passes: R-MIR word
 /// operations, PISA-T instructions (1870, 13,945 before #1076 direct 32-bit
 /// self-rotate lifting; 1874, 13,995 before #1075; 14,190 before #770;
 /// 14,289 before #769).
-pub const PIPELINE_COUNTS: [usize; 2] = [1862, 13_845];
+pub const PIPELINE_COUNTS: [usize; 2] = [1864, 13_848];

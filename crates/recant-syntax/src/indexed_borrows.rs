@@ -77,8 +77,12 @@ pub(crate) fn check(
             let other_footprint = layout.arg_footprint(other_target);
             let j_shared = other.indexed.as_ref().is_none_or(|_| other.borrow.shared())
                 && callee.params[j].borrow.shared();
+            let disjoint = other.indexed.as_ref().is_some_and(|other_idx| {
+                crate::indexed_disjoint::disjoint(&indexed.index, &other_idx.index)
+            });
             if !alias_conflict
                 && !(i_shared && j_shared)
+                && !disjoint
                 && other_footprint.iter().any(|key| footprint.contains(key))
             {
                 alias_conflict = true;

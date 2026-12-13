@@ -97,6 +97,7 @@ mod imports_payloads;
 mod imports_span;
 mod indexed_borrows;
 mod indexed_calls;
+mod indexed_disjoint;
 pub mod laws;
 pub mod levels;
 pub mod lexer;

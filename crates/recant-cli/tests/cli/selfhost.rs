@@ -44,8 +44,8 @@ struct Stage1 {
 }
 
 fn stage1(main: Option<&str>) -> &'static Stage1 {
-    static DUMP: std::sync::OnceLock<Stage1> = std::sync::OnceLock::new();
-    static PRINT: std::sync::OnceLock<Stage1> = std::sync::OnceLock::new();
+    static DUMP: recant_meter::Once<Stage1> = recant_meter::Once::new();
+    static PRINT: recant_meter::Once<Stage1> = recant_meter::Once::new();
     let cell = if main.is_some() { &DUMP } else { &PRINT };
     cell.get_or_init(|| build_stage1(main))
 }

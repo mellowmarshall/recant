@@ -9,22 +9,16 @@ procedure rexpr
   if rk == N_NAME then
     rtok ^= nt[rnode];
     call rlook;
-    if rkd != K_VAR && rkd != K_CONST then
-      rt ^= rtok;
-      call refuse_at
-    fi rkd != K_VAR && rkd != K_CONST;
-    rv ^= ival[rid];
-    nv[rnode] ^= rv;
-    burn rv;
-    if rkd == K_VAR then
-      rqn ^= rnode;
-      call rnote
-    fi rkd == K_VAR;
-    if rkd == K_CONST then
-      nk[rnode] -= N_NAME - N_NUM
-    fi rkd == K_CONST;
+    vb ^= nph[rnode];
+    vb += rkd == K_REC || rkd == K_ARRAY || rkd == K_STYPE;
     burn rkd;
     burn rid;
+    if vb != 0 then
+      call rexpath
+    else
+      call rexname
+    fi vb != 0;
+    burn vb;
     burn rtok
   fi rk == N_NAME;
   if rk == N_UN || rk == N_BIN then
@@ -35,6 +29,25 @@ procedure rexpr
     rwe ^= nb[rnode];
     call rpush
   fi rk == N_BIN
+
+procedure rexname
+  call rlook;
+  if rkd != K_VAR && rkd != K_CONST then
+    rt ^= rtok;
+    call refuse_at
+  fi rkd != K_VAR && rkd != K_CONST;
+  rv ^= ival[rid];
+  nv[rnode] ^= rv;
+  burn rv;
+  if rkd == K_VAR then
+    rqn ^= rnode;
+    call rnote
+  fi rkd == K_VAR;
+  if rkd == K_CONST then
+    nk[rnode] -= N_NAME - N_NUM
+  fi rkd == K_CONST;
+  burn rkd;
+  burn rid
 
 procedure rupd
   rpn ^= na[rnode];
@@ -189,7 +202,17 @@ procedure rsimple
   fi rk == S_CALL || rk == S_UNCALL;
   if rk >= S_BURN && rk <= S_OUT then
     rtok ^= nt[rnode];
-    call rvar;
+    call rlook;
+    vb ^= nph[rnode];
+    vb += rkd == K_REC;
+    burn rkd;
+    burn rid;
+    if vb != 0 then
+      call rsimpath
+    else
+      call rvar
+    fi vb != 0;
+    burn vb;
     nv[rnode] ^= rv;
     if rk == S_IN then
       tyk ^= vty[rv];

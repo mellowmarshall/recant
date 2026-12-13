@@ -1,0 +1,82 @@
+procedure putpath
+  vl ^= 2 * vp + 1;
+  from vw == 0 do
+    pt ^= vx + vw;
+    call puttok;
+    vw += 1
+  loop
+    skip
+  until vw == vl;
+  burn vw;
+  burn vl
+
+procedure wpath
+  vx ^= nt[wpn];
+  vp ^= nph[wpn];
+  call putpath;
+  burn vp;
+  burn vx
+
+procedure wrec
+  if wk == D_SDEF && wph == 0 then
+    pk ^= T_STRUCT;
+    call putkw;
+    call putsp;
+    pt ^= nt[wnode];
+    call puttok;
+    call putsp;
+    ob ^= 123;
+    call putb;
+    call putsp;
+    wq ^= PH_NEXT;
+    call wself;
+    wq ^= 1;
+    call wself;
+    we ^= na[wnode];
+    call wpush
+  fi wk == D_SDEF && wph == 0;
+  if wk == D_SDEF && wph == 1 then
+    call putsp;
+    ob ^= 125;
+    call putb
+  fi wk == D_SDEF && wph == 1;
+  if (wk == D_SVAR || wk == F_REC) && wph == 0 then
+    pk ^= T_STRUCT;
+    call putkw;
+    call putsp;
+    pt ^= nc[wnode];
+    call puttok;
+    call putsp
+  fi (wk == D_SVAR || wk == F_REC) && wph == 0;
+  if wk == F_ARR && wph == 0 then
+    pk ^= T_ARRAY;
+    call putkw;
+    call putsp
+  fi wk == F_ARR && wph == 0;
+  if (wk == F_VAR || wk == F_ARR) && wph == 0 then
+    wtn ^= wnode;
+    call wtyp;
+    wtn ^= wnode
+  fi (wk == F_VAR || wk == F_ARR) && wph == 0;
+  if wk != D_SDEF && wph == 0 then
+    pt ^= nt[wnode];
+    call puttok
+  fi wk != D_SDEF && wph == 0;
+  if wk == F_ARR && wph == 0 then
+    ob ^= 91;
+    call putb
+  fi wk == F_ARR && wph == 0;
+  if wk != D_SDEF && wph == 0 then
+    wq ^= PH_NEXT;
+    call wself
+  fi wk != D_SDEF && wph == 0;
+  if wk == F_ARR && wph == 0 then
+    wq ^= 1;
+    call wself;
+    we ^= na[wnode];
+    call wpush
+  fi wk == F_ARR && wph == 0;
+  if wk == F_ARR && wph == 1 then
+    ob ^= 93;
+    call putb
+  fi wk == F_ARR && wph == 1

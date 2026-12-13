@@ -79,15 +79,20 @@ procedure wself
 
 procedure wnext
   tq ^= nx[wnode];
-  if wk >= D_CONST then
+  if wk >= D_CONST && wk <= D_SVAR then
     ob ^= 10;
     call putb
-  fi wk >= D_CONST;
+  fi wk >= D_CONST && wk <= D_SVAR;
   if tq != 0 && wk < D_CONST then
     ob ^= 59;
     call putb;
     call putnl
   fi tq != 0 && wk < D_CONST;
+  if tq != 0 && wk >= F_VAR then
+    ob ^= 44;
+    call putb;
+    call putsp
+  fi tq != 0 && wk >= F_VAR;
   if tq != 0 then
     we ^= tq;
     call wpush
@@ -95,10 +100,15 @@ procedure wnext
   burn tq
 
 procedure wexpr
-  if wk <= N_NAME || wk == N_UN || (wk == N_IDX && wph == 0) then
+  if wk <= N_NAME || (wk == N_IDX && wph == 0) then
+    wpn ^= wnode;
+    call wpath;
+    wpn ^= wnode
+  fi wk <= N_NAME || (wk == N_IDX && wph == 0);
+  if wk == N_UN then
     pt ^= nt[wnode];
     call puttok
-  fi wk <= N_NAME || wk == N_UN || (wk == N_IDX && wph == 0);
+  fi wk == N_UN;
   if wk == N_UN then
     we ^= na[wnode];
     call wpush
@@ -210,9 +220,12 @@ procedure wstep
   if wph != PH_NEXT && wk >= S_UPD && wk <= S_ASSERT then
     call wstmt
   fi wph != PH_NEXT && wk >= S_UPD && wk <= S_ASSERT;
-  if wph != PH_NEXT && wk >= D_CONST then
+  if wph != PH_NEXT && wk >= D_CONST && wk <= D_PROC then
     call wdecl
-  fi wph != PH_NEXT && wk >= D_CONST;
+  fi wph != PH_NEXT && wk >= D_CONST && wk <= D_PROC;
+  if wph != PH_NEXT && wk >= D_SDEF then
+    call wrec
+  fi wph != PH_NEXT && wk >= D_SDEF;
   burn wk;
   burn wph;
   burn wnode

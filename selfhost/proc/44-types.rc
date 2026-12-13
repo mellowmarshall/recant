@@ -33,16 +33,22 @@ procedure tleaf
     call tpush
   fi ck3 == N_NUM;
   if ck3 == N_NAME then
-    tw2 ^= nv[cn];
-    tsq ^= tw2 + 1 == tf && tsr == 0;
-    if tsq then
-      tsr ^= ctk + 1
-    fi tsq;
-    burn tsq;
-    tyk ^= vty[tw2];
-    tg ^= (tyk == 0) * TK + (tyk != 0) * (TY0 + tyk);
-    burn tyk;
-    burn tw2;
+    vb ^= ner[cn];
+    if vb then
+      tg ^= TE
+    else
+      tw2 ^= nv[cn];
+      tsq ^= tw2 + 1 == tf && tsr == 0;
+      if tsq then
+        tsr ^= ctk + 1
+      fi tsq;
+      burn tsq;
+      tyk ^= vty[tw2];
+      tg ^= (tyk == 0) * TK + (tyk != 0) * (TY0 + tyk);
+      burn tyk;
+      burn tw2
+    fi vb;
+    burn vb;
     call tpush
   fi ck3 == N_NAME;
   if ck3 == N_UN || ck3 == N_BIN then

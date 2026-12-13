@@ -1,0 +1,85 @@
+procedure pseg
+  from zph == 0 do
+    skip
+  loop
+    call advance;
+    call take_name;
+    burn got;
+    zph += 1
+  until cur != T_DOT
+
+procedure pfield
+  call new_node;
+  sq <=> sn;
+  vfk ^= (cur == T_ARRAY) + 2 * (cur == T_STRUCT);
+  if vfk != 0 then
+    call advance
+  fi vfk != 0;
+  if vfk == 2 then
+    call take_name;
+    nc[sq] ^= got;
+    burn got
+  else
+    vsv <=> vre;
+    call ptype;
+    vsv <=> vre
+  fi vfk == 2;
+  call take_name;
+  nt[sq] ^= got;
+  burn got;
+  nk[sq] ^= F_VAR + vfk;
+  if vfk == 1 then
+    want ^= T_LB;
+    vcm ^= 1;
+    call pexpect_expr;
+    burn vcm;
+    na[sq] ^= res;
+    burn res;
+    want ^= T_RB;
+    call expect;
+    burn want
+  fi vfk == 1;
+  burn vfk;
+  sn <=> sq;
+  call plink
+
+procedure pfields
+  vsq <=> sq;
+  call advance;
+  from zr == 0 do
+    call pfield;
+    zr += 1
+  loop
+    call advance
+  until cur != T_COMMA;
+  burn zr;
+  want ^= T_RBR;
+  call expect;
+  burn want;
+  res ^= zh;
+  burn zh;
+  burn zt;
+  vsq <=> sq
+
+procedure pstruct
+  vre ^= pp + 1;
+  call advance;
+  call take_name;
+  zsd ^= cur == T_LBR;
+  if zsd then
+    nk[sq] ^= D_SDEF;
+    nt[sq] ^= got;
+    burn got;
+    call pfields;
+    na[sq] ^= res;
+    burn res
+  else
+    nk[sq] ^= D_SVAR;
+    nc[sq] ^= got;
+    burn got;
+    call take_name;
+    nt[sq] ^= got;
+    burn got
+  fi zsd;
+  burn zsd;
+  burn vre

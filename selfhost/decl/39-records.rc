@@ -1,0 +1,46 @@
+const T_STRUCT = 68
+const T_DOT = 96
+const T_LBR = 97
+const T_RBR = 98
+const D_SDEF = 34
+const D_SVAR = 35
+const F_VAR = 36
+const F_ARR = 37
+const F_REC = 38
+const K_STYPE = 4
+const K_REC = 5
+const TY_MAX = 65536
+const FLD_MAX = 65536
+const LEAF_MAX = 262144
+const MAX_DEPTH = 32
+const MAX_LEAVES = 1024
+const MAX_TOTAL = 8192
+
+array rtf[TY_MAX]
+array rtn[TY_MAX]
+array rts[TY_MAX]
+array rta[TY_MAX]
+array rtm[TY_MAX]
+array rtd[TY_MAX]
+array rtsl[TY_MAX]
+array rtal[TY_MAX]
+array rtb[TY_MAX]
+array fid[FLD_MAX]
+array fkd[FLD_MAX]
+array fty[FLD_MAX]
+array fln[FLD_MAX]
+array fsb[FLD_MAX]
+array fso[FLD_MAX]
+array fao[FLD_MAX]
+array fmo[FLD_MAX]
+array sct[LEAF_MAX]
+array alo[LEAF_MAX]
+array irm[ID_MAX]
+array irt[ID_MAX]
+array irp[ID_MAX]
+array plf[ID_MAX]
+array nph[NODE_MAX]
+array ner[NODE_MAX]
+array npa[NODE_MAX]
+
+ntype nfld nsl nal ntot vsq zph zsd vt vf vk vd vn vw vx vy vz vq vp vl vm vsv vb vc vg vh vi vj vo va vr vu vtk vok vfk vfs vbig vdep vns vna vnm vsl vlo vrt vrs vrx vrp vrc vrl vry vrb vrk vre vlf vcs vca vpn vpx vpk vpt vpb vlp vls vlz vqk vqj vqn vqx vqb vqa yab wpn vcm vlx

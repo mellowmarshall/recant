@@ -109,36 +109,46 @@ procedure pdecl1
     rt ^= pp + 1;
     call refuse_at
   fi kc == T_EDITION;
-  if kc != T_CONST && kc != T_ARRAY && kc != C_NAME && !wty then
+  if kc != T_CONST && kc != T_ARRAY && kc != C_NAME && kc != T_STRUCT && !wty then
     call refuse
-  fi kc != T_CONST && kc != T_ARRAY && kc != C_NAME && !wty;
+  fi kc != T_CONST && kc != T_ARRAY && kc != C_NAME && kc != T_STRUCT && !wty;
+  vtk ^= pp;
   call new_node;
   sq <=> sn;
+  if kc == T_STRUCT then
+    call pstruct
+  fi kc == T_STRUCT;
   if kc == C_NAME || wty then
     nk[sq] ^= D_VAR;
     call ptype;
     call take_name;
     nt[sq] ^= got;
     burn got
-  else
+  fi kc == C_NAME || wty;
+  if kc == T_CONST || kc == T_ARRAY then
     nk[sq] ^= D_CONST + (kc == T_ARRAY);
     call advance;
     if kc == T_ARRAY then
-      call ptype
+      call ptype;
+      vre ^= vtk + 1
     fi kc == T_ARRAY;
     call take_name;
     nt[sq] ^= got;
     burn got;
     want ^= T_EQ - (kc == T_ARRAY) * 2;
+    vcm ^= kc == T_ARRAY;
     call pexpect_expr;
+    burn vcm;
     na[sq] ^= res;
     burn res
-  fi kc == C_NAME || wty;
+  fi kc == T_CONST || kc == T_ARRAY;
   if kc == T_ARRAY then
     want ^= T_RB;
     call expect;
-    burn want
+    burn want;
+    burn vre
   fi kc == T_ARRAY;
+  burn vtk;
   burn wty;
   burn kc;
   sn <=> sq;

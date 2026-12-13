@@ -91,8 +91,9 @@ procedure wstmt
     call putsp
   fi wk >= S_CALL && wk <= S_ASSERT && wk != S_SKIP;
   if wk >= S_CALL && wk <= S_OUT && wk != S_SKIP then
-    pt ^= nt[wnode];
-    call puttok
+    wpn ^= wnode;
+    call wpath;
+    wpn ^= wnode
   fi wk >= S_CALL && wk <= S_OUT && wk != S_SKIP;
   if wk == S_CALL || wk == S_UNCALL then
     zpl ^= na[wnode];
@@ -116,8 +117,19 @@ procedure wnames
       wtn ^= zpc;
       call wtyp;
       wtn ^= zpc;
-      pt ^= nt[zpc];
-      call puttok;
+      vb ^= nc[zpc];
+      if vb != 0 then
+        pk ^= T_STRUCT;
+        call putkw;
+        call putsp;
+        pt ^= vb;
+        call puttok;
+        call putsp
+      fi vb != 0;
+      burn vb;
+      wpn ^= zpc;
+      call wpath;
+      wpn ^= zpc;
       zpx ^= nx[zpc];
       if zpx != 0 then
         ob ^= 44;

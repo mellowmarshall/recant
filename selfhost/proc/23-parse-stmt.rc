@@ -4,13 +4,14 @@ procedure pplace
     call refuse
   fi bad;
   burn bad;
-  nx2 ^= tc[pp + 1];
-  isidx ^= nx2 == T_LB;
-  burn nx2;
   call new_node;
   pq <=> sn;
   nt[pq] ^= pp;
   call advance;
+  call pseg;
+  nph[pq] ^= zph;
+  burn zph;
+  isidx ^= cur == T_LB;
   if isidx then
     nk[pq] ^= N_IDX;
     call advance;
@@ -42,9 +43,9 @@ procedure pname_stmt
   call advance;
   if kc == 1 then
     nk[sq] ^= S_UPD;
-    nx2 ^= tc[pp + 1];
-    arx ^= opc == T_XOR && tmp == N_NAME && cur == C_NAME && nx2 == T_LB;
-    burn nx2;
+    call plook;
+    arx ^= opc == T_XOR && tmp == N_NAME && cur == C_NAME && vo == T_LB;
+    burn vo;
     if arx then
       call pplace
     else
@@ -93,7 +94,10 @@ procedure psimple
     nk[sq] ^= S_BURN + kc - T_BURN;
     call take_name;
     nt[sq] ^= got;
-    burn got
+    burn got;
+    call pseg;
+    nph[sq] ^= zph;
+    burn zph
   fi kc >= T_BURN && kc <= T_OUT;
   if kc == T_ASSERT then
     nk[sq] ^= S_ASSERT;
@@ -132,6 +136,7 @@ procedure pcompound
     call take_name;
     nt[sq] ^= got;
     burn got;
+    vcm ^= kc == T_FOR;
     want ^= T_EQ;
     call pexpect_expr;
     na[sq] ^= res;
@@ -141,7 +146,8 @@ procedure pcompound
     want ^= T_TO;
     call pexpect_expr;
     nb[sq] ^= res;
-    burn res
+    burn res;
+    burn vcm
   fi kc == T_FOR;
   if kc == T_FOR || kc == T_LOCAL then
     want ^= T_DO;

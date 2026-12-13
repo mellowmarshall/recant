@@ -1,4 +1,10 @@
 procedure refuse_at
+  vlx ^= tmin != 0 && tmin - 1 < rt;
+  if vlx then
+    burn rt;
+    rt ^= tmin - 1
+  fi vlx;
+  burn vlx;
   burn pp;
   pp ^= rt;
   call refuse

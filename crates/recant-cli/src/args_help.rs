@@ -25,16 +25,16 @@ pub fn usage() -> String {
   recant laws [--json]
   recant editions [--json]
   recant doctor [--json] [--project DIR] [--strict]
-  recant mir FILE.rc [--opt] [--dot | --json] [--proc NAME] [--stats | --callgraph]
+  recant mir FILE.rc [--opt [--opt-pebble]] [--dot | --json] [--proc NAME] [--stats | --callgraph]
                  [--invert] [--zero-burn] [-o OUT]
                  [--stdin-filepath PATH] (input: FILE.rc|-)
   recant bindgen FILE.rc --lang c|rust|python|py|cpp|c++|go|ts|typescript|js|javascript [--out FILE] [--name PREFIX]
                  [--opt] [--consts] [--check [--diff]] [--json] [--zero-burn]
                  [--stdin-filepath PATH] (input: FILE.rc|-)
-  recant build FILE.rc [-o OUT] [--emit asm|c] [--opt] [--msize N] [--budgets FILE]
+  recant build FILE.rc [-o OUT] [--emit asm|c] [--opt [--opt-pebble]] [--msize N] [--budgets FILE]
                    [--stats] [--json] [--zero-burn] [--stdin-filepath PATH] (input: FILE.rc|-)
   recant run FILE.rc [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...] [--backward]
-                     [--engine mir|emu|both|native] [--fuel N] [--budget N] [--steps N] [--opt]
+                     [--engine mir|emu|both|native] [--fuel N] [--budget N] [--steps N] [--opt [--opt-pebble]]
                      [--trace [--trace-limit N]] [--round-trip] [--json] [--named] [--zero-burn]
                      [--stdin-filepath PATH] (input: FILE.rc|-)
   recant debug FILE.rc [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...] [--backward]
@@ -43,7 +43,7 @@ pub fn usage() -> String {
                        [--stdin-filepath PATH] (input: FILE.rc|-)
   recant profile FILE [--lift FUNC] [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...]
                       [--fuel N] [--budget N]
-                      [--steps N] [--opt] [--json]
+                      [--steps N] [--opt [--opt-pebble]] [--json]
                       [--energy [--params PARAMS] [--cmos-ops N | --cmos-rv32 CRATE.rs]]
                       [--core [--params PARAMS]]
                       [--zero-burn] [--stdin-filepath PATH] (input: FILE|-)
@@ -304,6 +304,19 @@ pub fn usage() -> String {
              with the pinned Z3 (RECANT_TOOLS) each kept rewrite must be proved by the
              rewrite certificate, else it is refused; without Z3 the rewrites are only
              checked by sampling, and a warning on stderr says they are not certified
+  --opt-pebble mir, build, run, profile (needs --opt; profile: not with --lift): after the
+             --opt passes, the calibrated recant/burn pebbler (recant-opt Pass 2): in main, a
+             word that main's entry contract makes 0 (its scope slots and each `requires x == 0`
+             on main) and that an uncall or an update chain brings back to 0 may be burned in
+             place of that uncompute, priced by the --params set (profile) or recant.toml's
+             [energy].params (default: the CALIBRATED set above; an UNCALIBRATED set is
+             refused) and kept only when every eta and both ends of the set's range make the
+             same choice, every declared budget still holds, and the pinned Z3 proves its
+             pebble certificate within a bounded resource limit. Without Z3 nothing is burned,
+             and a warning on stderr says why. A burned program assumes main's entry contract:
+             run and profile refuse a start store that breaks it (exit 2), and a program that
+             build writes is right only from starts that meet it. It trades the backward run
+             for energy: a burned program's --backward and --round-trip stop with SHorizon
 "
     )
 }

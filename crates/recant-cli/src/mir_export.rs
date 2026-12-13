@@ -11,8 +11,8 @@ use std::path::Path;
 pub struct Args {
     #[doc = "The file; empty when the input is standard input."]
     pub file: String,
-    #[doc = "Rewrite the linear regions first."]
-    pub opt: bool,
+    #[doc = "The rewrites of `--opt` and `--opt-pebble`."]
+    pub opt: crate::opt_pebble::Opt,
     #[doc = "Emit Graphviz."]
     pub dot: bool,
     #[doc = "Emit JSON."]
@@ -95,7 +95,7 @@ pub(crate) fn parse<'a>(
     }
     Ok(Args {
         file: files.pop().unwrap_or_default(),
-        opt: on("--opt"),
+        opt: crate::opt_pebble::Opt::of(get)?,
         dot: on("--dot"),
         json: on("--json"),
         proc,
@@ -119,6 +119,7 @@ pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
     let need_layout =
         !a.callgraph && (a.stats || (!a.dot && a.json)) && crate::named_runs::has_named(&src);
     let (mut module, declared, layout) = lower_once(name, &src, a.opt, need_layout)?;
+    let opt = a.opt.on();
     stages::checked(&module, |_| Ok(()))?;
     let only = a.proc.as_deref().map(|n| select(&module, n)).transpose()?;
     if a.invert {
@@ -132,10 +133,10 @@ pub(crate) fn command(a: &Args) -> Result<Exit, Exit> {
         zero_burn(a, &module, only)?;
     }
     let output = if a.callgraph {
-        crate::mir_stats::callgraph(&module, only, a.opt, a.dot, a.json)
+        crate::mir_stats::callgraph(&module, only, opt, a.dot, a.json)
     } else if a.stats {
         let memory = memory(&src, &module, declared, layout.as_ref())?;
-        crate::mir_stats::stats(&module, only, a.opt, memory, a.json)
+        crate::mir_stats::stats(&module, only, opt, memory, a.json)
     } else if a.dot {
         graph(&module, only)
     } else if a.json {
@@ -211,7 +212,7 @@ fn listing(m: &Module, p: &Proc) -> String {
 fn lower_once(
     file: &str,
     src: &str,
-    opt: bool,
+    opt: crate::opt_pebble::Opt,
     need_layout: bool,
 ) -> Result<
     (
@@ -232,11 +233,8 @@ fn lower_once(
         stages::report(file, &ds, src);
         Exit::Diagnostics
     })?;
-    let module = if opt {
-        crate::certify::optimized(&module)
-    } else {
-        module
-    };
+    let pebble = crate::opt_pebble::Pebble::new(opt, file, None, (src, &contracted), &module);
+    let module = crate::opt_pebble::optimized(opt, pebble.as_ref(), module)?;
     Ok((module, declared, layout))
 }
 

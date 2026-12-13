@@ -56,6 +56,7 @@ pub(crate) fn direction(dir: Dir) -> &'static str {
 pub(crate) struct Flags {
     pub trace: Option<usize>,
     pub json: bool,
+    pub pebbled: bool,
 }
 
 pub(crate) fn command(
@@ -64,7 +65,11 @@ pub(crate) fn command(
     opts: &RunOpts,
     input: &[u32],
     layout: Option<&recant_syntax::host_layout::Layout>,
-    Flags { trace, json }: Flags,
+    Flags {
+        trace,
+        json,
+        pebbled,
+    }: Flags,
 ) -> Result<Exit, Exit> {
     let store = stages::start(m, opts)?;
     let start = State::flat(m.vars.len(), &store).ok_or(Exit::Internal)?;
@@ -112,6 +117,10 @@ pub(crate) fn command(
         };
         Ok((text, exit, report.result.as_ref().ok().map(State::words)))
     })?;
+    let text = match text.strip_suffix("}\n").filter(|_| json && pebbled) {
+        Some(body) => format!("{body},\"opt_pebble\":true}}\n"),
+        None => text,
+    };
     let text = match layout {
         None => text,
         Some(layout) => {

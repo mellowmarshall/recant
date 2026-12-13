@@ -231,6 +231,9 @@ run_tier3 -p recant-cli --test cli -- --ignored --exact \
   lifted_opt_mem::with_the_solver_memory_wrappers_are_proved_and_near_misses_refused \
   opt_certs_z3::every_opt_rewrite_and_its_program_prove_cold_in_z3_and_wrong_ones_are_refuted \
   opt_park_z3::with_the_solver_parked_programs_prove_cold_both_ways_and_mutants_are_refuted \
+  opt_pebble::with_the_solver_a_burn_is_kept_only_when_its_certificate_proves \
+  opt_pebble::with_the_solver_a_burned_program_runs_on_every_engine_from_starts_that_meet_the_contract \
+  opt_pebble::with_the_solver_the_fixture_burns_x6_in_place_of_its_uncall \
   scorecard::with_the_solver_scorecard_opt_shows_only_proved_figures \
   secret::with_the_solver_check_prove_proves_the_secret_tag_and_refutes_a_broken_round \
   test_runner::prove_checks_contracts_and_loop_invariants \

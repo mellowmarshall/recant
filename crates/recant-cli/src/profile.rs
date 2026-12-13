@@ -123,6 +123,7 @@
 
 use crate::args::{EnergyOpts, RunOpts};
 use crate::exit::Exit;
+use crate::opt_pebble::Opt;
 use crate::profile_input::{Prepared, input_src};
 use crate::profile_opt::Proof;
 use crate::profile_phase::{consumes, rmir_class};
@@ -388,6 +389,7 @@ pub(crate) fn watched_io(
     w: &mut dyn Watch,
 ) -> Result<(Profile, Exit), Exit> {
     let src = stages::read(file)?;
+    let flags = ((flags.0.into(), None), flags.1);
     watched_io_src((file, &src), lift, None, None, o, start, flags, w)
 }
 
@@ -400,7 +402,7 @@ pub(crate) fn watched_io_src(
     manifest: Option<Option<recant_syntax::manifest::Manifest>>,
     o: &RunOpts,
     (input_words, sets): (&[u32], &[crate::named_store::Set]),
-    (opt, zero_burn): (bool, bool),
+    (opt, zero_burn): ((Opt, Option<&str>), bool),
     w: &mut dyn Watch,
 ) -> Result<(Profile, Exit), Exit> {
     let (i, store) = input_src(file, src, lift, prelifted, manifest, o, opt, sets)?;
@@ -532,7 +534,7 @@ pub fn command(
         None,
         o,
         start,
-        flags,
+        (flags.0.into(), flags.1, flags.2),
         energy.zip(params.as_ref()),
     )
 }
@@ -554,7 +556,7 @@ pub fn command_src(
         None,
         o,
         start,
-        flags,
+        (flags.0.into(), flags.1, flags.2),
         energy.zip(params.as_ref()),
     )
 }
@@ -567,7 +569,7 @@ pub(crate) fn command_prepared(
     manifest: Option<Option<recant_syntax::manifest::Manifest>>,
     o: &RunOpts,
     start: (&[u32], &[(String, String)]),
-    (opt, json, zero_burn): (bool, bool, bool),
+    (opt, json, zero_burn): (Opt, bool, bool),
     energy: Option<(&EnergyOpts, &(recant_energy::Params, String))>,
 ) -> Result<Exit, Exit> {
     let (p, exit) = watched_io_src(
@@ -577,7 +579,10 @@ pub(crate) fn command_prepared(
         manifest,
         o,
         start,
-        (opt, zero_burn),
+        (
+            (opt, energy.and_then(|(e, _)| e.params.as_deref())),
+            zero_burn,
+        ),
         &mut (),
     )?;
     let text = match (energy, json) {

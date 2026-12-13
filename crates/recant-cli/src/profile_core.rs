@@ -217,7 +217,7 @@ pub(crate) fn command(
     manifest: Option<Option<Manifest>>,
     o: &RunOpts,
     (input, sets): (&[u32], &[Set]),
-    (opt, json, zero_burn): (bool, bool, bool),
+    (opt, json, zero_burn): ((crate::opt_pebble::Opt, Option<&str>), bool, bool),
     set: CoreSet,
 ) -> Result<Exit, Exit> {
     let (i, store) = input_src(file, src, lift, None, manifest, o, opt, sets)?;

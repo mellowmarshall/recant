@@ -95,6 +95,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         choices: &[],
         flags: &[
             "--opt",
+            "--opt-pebble",
             "--dot",
             "--json",
             "--proc=",
@@ -131,6 +132,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             "-o=",
             "--emit=",
             "--opt",
+            "--opt-pebble",
             "--msize=",
             "--budgets=",
             "--stats",
@@ -145,6 +147,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         choices: &[],
         flags: &[
             "--opt",
+            "--opt-pebble",
             "--trace",
             "--trace-limit=",
             "--json",
@@ -175,6 +178,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             "--budget=",
             "--steps=",
             "--opt",
+            "--opt-pebble",
             "--json",
             "--energy",
             "--core",
@@ -411,6 +415,9 @@ pub fn flag_summary(flag: &str) -> &'static str {
         "--vectors" => "Path to golden vector file",
         "--opt" => {
             "Optimize R-MIR before lowering or execution; fuzz and test compare both versions"
+        }
+        "--opt-pebble" => {
+            "mir, build, run, profile: after --opt, burn a clean ancilla of main in place of its uncompute when the calibrated price picks it and Z3 proves it"
         }
         "--consts" => "Export evaluated top-level scalar and 1D array constants in bindings",
         "-o" => "Write the output to a file (build: PISA-T assembly; mir: the selected R-MIR form)",

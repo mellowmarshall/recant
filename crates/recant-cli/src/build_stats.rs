@@ -117,6 +117,8 @@ pub struct Report<'a> {
     pub out: Option<&'a str>,
     /// `--opt` was given.
     pub opt: bool,
+    #[doc = "`--opt-pebble` was given: the object then says `\"opt_pebble\":true`."]
+    pub opt_pebble: bool,
     /// The data memory's size.
     pub msize: u32,
     /// The assembly, when it goes in the object.
@@ -134,7 +136,7 @@ pub fn json(s: &Stats, r: &Report<'_>) -> String {
     format!(
         "{{\"schema\":\"recant.build.v1\",\"ok\":{},\"file\":{},\"out\":{},\"opt\":{},\
          \"msize\":{},\"instructions\":{},\"vars\":{},\"registers\":{},\"spills\":{},\
-         \"families\":{{{}}},\"burn_instructions\":{},\"zero_burn\":{},\"asm\":{}}}\n",
+         \"families\":{{{}}},\"burn_instructions\":{},\"zero_burn\":{},{}\"asm\":{}}}\n",
         r.ok,
         string(r.file),
         opt_str(r.out),
@@ -147,6 +149,10 @@ pub fn json(s: &Stats, r: &Report<'_>) -> String {
         fams.join(","),
         s.burns(),
         s.burns() == 0,
+        match r.opt_pebble {
+            true => "\"opt_pebble\":true,",
+            false => "",
+        },
         opt_str(r.asm),
     )
 }

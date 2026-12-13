@@ -103,6 +103,7 @@ mod onnx_fields;
 pub mod onnx_json;
 mod onnx_record;
 pub mod onnx_verify;
+pub mod opt_pebble;
 pub mod profile;
 pub mod profile_cmos;
 mod profile_core;
@@ -229,11 +230,14 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
                 name,
                 std::path::Path::new(name),
                 &src,
-                opt,
+                opt.on(),
                 need_layout,
                 None,
             )?;
-            let m = &compiled.module;
+            let parts = (src.as_str(), &compiled.contracted);
+            let pebble = opt_pebble::Pebble::new(opt, name, None, parts, &compiled.module);
+            let (module, burned) = opt_pebble::stepped(pebble.as_ref(), compiled.module)?;
+            let m = &module;
             if zero_burn {
                 zero_burn_gate::refuse(name, m)?;
             }
@@ -260,12 +264,24 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
                     )),
                 })
                 .transpose()?;
+            if let Some(p) = pebble.as_ref().filter(|_| burned && !opts.backward) {
+                p.admits(&m.vars, &stages::start(m, &opts)?)?;
+            }
+            let pebbled = opt == opt_pebble::Opt::Pebble;
             if check.round_trip || check.both {
-                let flags = run_trace::Flags { trace, json };
-                run_check::command(m, &opts, &input, opt, layout.as_ref(), (check, flags))
+                let flags = run_trace::Flags {
+                    trace,
+                    json,
+                    pebbled,
+                };
+                run_check::command(m, &opts, &input, opt.on(), layout.as_ref(), (check, flags))
             } else if trace.is_some() || json {
-                let map = (!opt).then_some(&compiled.map);
-                let flags = run_trace::Flags { trace, json };
+                let map = (!opt.on()).then_some(&compiled.map);
+                let flags = run_trace::Flags {
+                    trace,
+                    json,
+                    pebbled,
+                };
                 run_trace::command(&src, (m, map), &opts, &input, layout.as_ref(), flags)
             } else {
                 match layout.as_ref() {
@@ -293,7 +309,7 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
                 Some(manifest),
                 &a.opts,
                 (&a.input, &a.sets),
-                (a.opt, a.json, a.zero_burn),
+                ((a.opt, params.as_deref()), a.json, a.zero_burn),
                 set,
             )
         }

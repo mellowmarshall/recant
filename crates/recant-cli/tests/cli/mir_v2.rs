@@ -338,7 +338,7 @@ fn mir_v2_help_completions_and_man() {
     let help = recant(&["--help"]);
     assert_eq!(help.code, Exit::Ok, "{help:?}");
     assert!(help.out.contains(
-        "recant mir FILE.rc [--opt] [--dot | --json] [--proc NAME] [--stats | --callgraph]"
+        "recant mir FILE.rc [--opt [--opt-pebble]] [--dot | --json] [--proc NAME] [--stats | --callgraph]"
     ));
     for shell in ["bash", "zsh", "fish"] {
         let output = recant(&["completions", shell]);

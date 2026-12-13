@@ -39,8 +39,9 @@
 
 use crate::fold;
 use crate::pass::{self, Rewrite};
+use crate::pebble::{self, PebbleCost};
 use crate::updates::{self, Saturated};
-use recant_mir::ir::{Instr, Module};
+use recant_mir::ir::{Expr, Instr, Module};
 use recant_mir::{park, wf};
 
 /// What the passes did.
@@ -83,7 +84,7 @@ fn both(
     zero: &[u32],
     accept: &mut dyn FnMut(&Module, &Module) -> bool,
 ) -> (Module, Report) {
-    if m.any_expr(recant_mir::ir::Expr::can_assert) {
+    if m.any_expr(Expr::can_assert) {
         return (m.clone(), Report::default());
     }
     let guard = if tracks_charge(m) {
@@ -243,6 +244,26 @@ pub fn has_flags(m: &Module) -> bool {
 /// Both passes, with no check but their own.
 pub fn optimize(m: &Module) -> (Module, Report) {
     optimize_checked(m, &mut |_, _| true)
+}
+
+/// The pebble step of `--opt-pebble` (#2008), after the passes: `m` with
+/// each clean ancilla of `main` uncomputed or burned as [`pebble::pebble`]
+/// chooses under `main`'s entry contract `zero`, kept only when every price
+/// of `prices` makes the same choice and `keep` takes it; else `m`.
+pub fn pebble_step(
+    m: &Module,
+    zero: &[u32],
+    prices: &[PebbleCost],
+    keep: &mut dyn FnMut(&Module, &Module) -> bool,
+) -> Module {
+    if m.has_io() || m.any_expr(Expr::can_assert) {
+        return m.clone();
+    }
+    let mut chosen = prices.iter().map(|p| pebble::pebble(m, zero, p).0);
+    match chosen.next() {
+        Some(first) if first != *m && chosen.all(|o| o == first) && keep(m, &first) => first,
+        _ => m.clone(),
+    }
 }
 
 #[cfg(test)]

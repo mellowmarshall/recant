@@ -24,6 +24,16 @@ pub(crate) fn collect_types(node: &Cst, tokens: &[Token], out: &mut Vec<String>)
     }
 }
 
+/// A `local` or `let` of named elements under `node`, which [`expand_type`] folds into one name.
+pub(crate) fn contains_named_array(node: &Cst) -> bool {
+    fn named(n: &Cst) -> bool {
+        n.rule == ModernNamedType || n.kids.iter().any(named)
+    }
+    (matches!(node.rule, LocalStatement | LetStatement)
+        && kids(node, ModernArrayType).into_iter().any(named))
+        || node.kids.iter().any(contains_named_array)
+}
+
 pub(crate) fn expand_type(
     node: &mut Cst,
     tokens: &mut Vec<Token>,

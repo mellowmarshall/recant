@@ -1,5 +1,5 @@
 use crate::bindgen_native::compile_with_c_flags;
-use crate::support::{Temp, recant};
+use crate::support::{Temp, recant, recant_native};
 use recant_cli::exit::Exit;
 use std::path::Path;
 
@@ -326,4 +326,61 @@ fn const_generics_bare_method_receivers_imports_distinct_sizes_and_qualified_pat
     let res = recant(&["check", bad.to_str().unwrap(), "--json"]);
     assert_eq!(res.code, Exit::Diagnostics, "{res:?}");
     assert!(res.out.contains("invalid-const"), "{res:?}");
+}
+
+const GENERIC_RECORD_LOCALS: &str = r#"edition "2027"
+struct Limbs { a: u32, b: u32 }
+g: [Limbs; 3]
+x: u32
+y: u32
+fn hist<const H: u32>(v: &mut u32, out: &mut u32) {
+  local h: [Limbs; H] {
+    h[H - 1].a += v
+    out += h[H - 1].a + H
+    h[H - 1].a -= v
+  } delocal h
+}
+fn fill<const H: u32>(out: &mut u32) {
+  with {
+    let h: [Limbs; H] = [Limbs { a: H, b: 1 }; H]
+  } do {
+    out += h[H - 1].a
+  }
+}
+fn bump<const H: u32>(h: &mut [Limbs; H], v: &u32) {
+  h[H - 1].b += v
+}
+fn main() {
+  cant hist::<4>(&mut x, &mut y)
+  cant hist::<2>(&mut x, &mut y)
+  cant fill::<5>(&mut y)
+  cant bump::<3>(&mut g, &x)
+}
+"#;
+
+#[test]
+fn const_generic_record_array_locals_and_lets_run_on_every_engine() {
+    let parsed = recant_syntax::contracts::parse(GENERIC_RECORD_LOCALS).unwrap();
+    let words = parsed.program.vars.len();
+    let memory = parsed.arrays.iter().map(|a| a.base + a.len).max().unwrap() as usize;
+    let g = parsed.arrays.iter().find(|a| a.name == "g__b").unwrap();
+    let mut start = vec![0; words];
+    start[0] = 3;
+    let mut end = start.clone();
+    end[1] = 17;
+    let mut after = vec![0; memory];
+    after[g.base as usize + 2] = 3;
+    let source = format!(
+        "{GENERIC_RECORD_LOCALS}// run: {start:?} m {:?} -> {end:?} m {after:?} with fuel 100000 with budget 100000\n",
+        vec![0; memory]
+    );
+    let file = Temp::with("const-generic-record-locals.rc", &source);
+    let tmp = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("native-generic-records");
+    std::fs::create_dir_all(&tmp).expect("a temporary directory");
+    for engine in ["both", "native"] {
+        let path = file.path().to_str().unwrap();
+        let r = recant_native(&["test", path, "--engine", engine], &tmp, None);
+        assert_eq!(r.code, Exit::Ok, "{engine}: {r:?}");
+        assert!(r.out.contains("1/1 vectors"), "{engine}: {r:?}");
+    }
 }

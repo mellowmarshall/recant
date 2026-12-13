@@ -44,7 +44,7 @@ pub(crate) fn prepare(
         matches!(n.rule, TypeConstArguments | AssociatedTarget)
             || (n.rule == Procedure
                 && !kids(n, ConstParameters).is_empty()
-                && crate::tuples::contains(n))
+                && (crate::tuples::contains(n) || crate::local_records::contains_named_array(n)))
             || (matches!(n.rule, StructDefinition | EnumDefinition | ImplBlock)
                 && !kids(n, ConstParameters).is_empty())
             || n.kids.iter().any(present)

@@ -118,7 +118,7 @@ pub fn command(c: &CheckCmd) -> Result<Exit, Exit> {
             c.stdin_filepath.as_deref().unwrap_or("-"),
             c.stdin_filepath.is_none(),
         )?,
-        [one] if !c.stdin && !std::fs::metadata(one).is_ok_and(|m| m.is_dir()) => {
+        [one] if !c.stdin && !check_snapshot::Input::names_dir(one) => {
             check_snapshot::Input::read_file(one)?
         }
         _ => return crate::check_batch::command(c),

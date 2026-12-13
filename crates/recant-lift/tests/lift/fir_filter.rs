@@ -29,6 +29,7 @@ pub(crate) fn run_case(l: &Lifted, taps: &[i16], x: &[i16], y_len: usize) {
     let [ta, xa, ya] = &w.memory.arrays[..] else {
         panic!("three slice arrays");
     };
+    let budget = ta.len().max(xa.len()).max(ya.len());
     let mut start = w.store(l, &[taps.len() as u32, x.len() as u32, y_len as u32]);
     start.resize(vars + w.msize() as usize, 0);
     for (a, v) in [(ta, taps), (xa, x)] {
@@ -59,12 +60,12 @@ pub(crate) fn run_case(l: &Lifted, taps: &[i16], x: &[i16], y_len: usize) {
     }
     let what = format!("taps {}, x {}, y {y_len}", taps.len(), x.len());
     assert_eq!(
-        interp::run(&c, Dir::Forward, l.fuel(), 64, &start),
+        interp::run(&c, Dir::Forward, l.fuel(), budget, &start),
         Ok(end.clone()),
         "{what}"
     );
     assert_eq!(
-        interp::run(&c, Dir::Backward, l.fuel(), 64, &end),
+        interp::run(&c, Dir::Backward, l.fuel(), budget, &end),
         Ok(start.clone()),
         "{what}"
     );

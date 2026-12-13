@@ -187,4 +187,16 @@ fn fir_filter_into_as_a_loop_certificates_prove_with_z3() {
         format!("{head}, i32 {next}")
     });
     refuted(&past, "lift-loop access bound", "store to y[n + 1]");
+    let wraps = edit(whole(), "%n.sroa.0.022 = phi i32", |line| {
+        format!("  %zz = phi i32 [ %zz.next, %bb13 ], [ -2, %bb3.preheader ]\n{line}")
+    });
+    let wraps = edit(&wraps, "ptr %y.0, i32 %n.sroa.0.022", |line| {
+        let store = line.replacen("i32 %n.sroa.0.022", "i32 %zz.i", 1);
+        format!("  %zz.next = add nuw i32 %zz, 1\n  %zz.i = add i32 %zz, 2\n{store}")
+    });
+    refuted(
+        &wraps,
+        "lift-loop invariant",
+        "a counter from -2 that wraps under nuw",
+    );
 }

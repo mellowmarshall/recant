@@ -15,7 +15,9 @@
 //! `n`. No word of `P` is poison.
 //!
 //! - `lift-loop invariant`: `e ⇒ Inv(start)`, and `ctx ∧ back ⇒ Inv(P')`
-//!   for the back edge's values `P'`. By induction every pass of every run
+//!   for each arrival of the pass at `h` (the latch's edge, the one edge
+//!   into `h` from the loop; a pass that arrives elsewhere, or never, is
+//!   refused), `P'` its counters' values. By induction every pass of every run
 //!   that reaches the loop starts in a state `Inv` holds in, with the
 //!   values before the loop the first segment's. Each pass's index of the
 //!   exit counter is then its count of passes before it, below `2^32`.
@@ -51,7 +53,6 @@ struct Encoded {
     pass: Walked,
     first: Walked,
 }
-
 
 /// `Inv` on the counters' values `at` (module documentation).
 fn inv(f: &Func, sl: &StoreLoop, at: &HashMap<String, V>, limit: &V) -> Result<String, String> {
@@ -105,8 +106,11 @@ fn encode(f: &Func, sl: &StoreLoop, what: &str) -> Result<Encoded, String> {
     for (n, t) in &pass.pre {
         s.assert_named(n, &app("=>", &[&ctx, t]));
     }
+    if pass.arrivals.is_empty() || pass.arrivals.iter().any(|a| a.block != sl.header) {
+        return Err("a pass does not arrive at the header only by its back edge".into());
+    }
     let mut back = Vec::new();
-    for a in pass.arrivals.iter().filter(|a| a.back) {
+    for a in &pass.arrivals {
         back.push(and(&[a.guard.clone(), not(&inv(f, sl, &a.env, &limit)?)]));
     }
     let start = and(&[arrival.guard.clone(), not(&start)]);

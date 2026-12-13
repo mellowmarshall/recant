@@ -11,8 +11,9 @@ pub(super) const ENTRIES: &[Entry] = &[
             // 239_313 before #2000 added scoped/sha2.rc and scoped/aes.rc
             // (261_519 spent × 1.25; 183_765 before #1471)
             (Parse, 326_899),
-            // 86_563 before #2000 (236_706 spent × 1.25; 85_087 before #938)
-            (Compile, 295_883),
+            // 295_883 before #2005 added the aes.rc block run lines
+            // (399_545 spent × 1.25; 86_563 before #2000)
+            (Compile, 499_432),
             // 8_111_559 before #2020 added scoped/recursive_params.rc and
             // scoped/recursive_fns.rc (10_489_260 spent × 1.25; 5_638_381
             // before #2000, 4_409_745 before #976)

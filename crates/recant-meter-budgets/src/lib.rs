@@ -124,11 +124,13 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
             // #2000 raised Parse, Compile and Core by its example-run sweep's
             // raise alone (scoped/sha2.rc and scoped/aes.rc), and #2020 Core
             // (scoped/recursive_params.rc and scoped/recursive_fns.rc)
+            // #2005 raised Compile by that sweep's raise alone (the aes.rc
+            // block run lines)
             (Interp, 154_000_000),
             (Query, 2_617_000_000),
             (Egraph, 3_300_000),
             (Parse, 53_534_000),
-            (Compile, 311_758_000),
+            (Compile, 311_962_000),
             (Lift, 800_100),
             (Deflate, 1_400_000),
             (Extern, 2_200_000),

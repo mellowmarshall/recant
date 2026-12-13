@@ -1,10 +1,10 @@
-//! `std/aes.rc` (#2000): the FIPS 197 key-expansion run lines of the
+//! `std/aes.rc` (#2000, #2005): the FIPS 197 full-block run lines of the
 //! module, the Appendix B and C.1 ciphertexts and their decryption, and
 //! every key-schedule step, against `recant_workloads::aes128` on R-MIR and
 //! PISA-T, without and with `--opt`, with round trips; zero erasure.
 
 use crate::stdlib_fips::{LIMITS, Program, erased, module, named};
-use crate::support::{csv, recant};
+use crate::support::{Temp, csv, recant};
 use recant_ast::runs::{Outcome, runs};
 use recant_cli::exit::Exit;
 use recant_workloads::aes128;
@@ -41,8 +41,15 @@ fn holds(store: &[u32], part: &[u32]) -> bool {
     store.windows(part.len()).any(|w| w == part)
 }
 
+fn layout(key: &str, rk: Vec<u32>, block: &str) -> Vec<u32> {
+    let mut all = words(&bytes(key));
+    all.extend(rk);
+    all.extend(words(&bytes(block)));
+    all
+}
+
 #[test]
-fn stdlib_aes_fips_197_key_expansion_run_lines_on_both_engines() {
+fn stdlib_aes_fips_197_block_run_lines_on_both_engines() {
     let last = words(&bytes("d014f9a8c9ee2589e13f0cc8b6630ca6"));
     assert_eq!(round_keys(B[0])[160..], last);
     let path = module("aes.rc");
@@ -54,18 +61,24 @@ fn stdlib_aes_fips_197_key_expansion_run_lines_on_both_engines() {
         let result = recant(&args);
         assert_eq!(result.code, Exit::Ok, "{result:?}");
         assert!(
-            result.out.contains("2/2 vectors passed (0 failed)"),
+            result.out.contains("3/3 vectors passed (0 failed)"),
             "{result:?}"
         );
     }
     let lines = runs(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(lines.len(), 2);
-    for (run, key) in lines.iter().zip([B[0], C1[0]]) {
+    let vectors = [
+        (0, B[0], B[1], B[2]),
+        (0, C1[0], C1[1], C1[2]),
+        (1, C1[0], C1[2], C1[1]),
+    ];
+    assert_eq!(lines.len(), vectors.len());
+    for (run, (decrypt, key, from, to)) in lines.iter().zip(vectors) {
         let Outcome::Ok(end) = &run.want else {
             panic!("{run:?}")
         };
-        assert!(holds(&run.start, &words(&bytes(key))), "{key}");
-        assert!(holds(end, &round_keys(key)), "{key}");
+        assert_eq!((run.start[0], end[0]), (decrypt, decrypt), "{key}");
+        assert!(holds(&run.start, &layout(key, vec![0; 176], from)), "{key}");
+        assert!(holds(end, &layout(key, round_keys(key), to)), "{key}");
         let store = csv(&run.start);
         let mut args = vec!["run", &path, "--store", &store, "--engine", "both"];
         args.push("--round-trip");
@@ -79,27 +92,31 @@ fn stdlib_aes_fips_197_key_expansion_run_lines_on_both_engines() {
     }
 }
 
-const CIPHER: &str = "  with {
-    let rk1: [u8; 176]
-    let rk2: [u8; 176]
-    cant lib::aes128_expand_key(&mut rk1, &k1)
-    cant lib::aes128_expand_key(&mut rk2, &k2)
-  } do {
-    cant lib::aes128_encrypt_block(&mut p1, &rk1)
-    cant lib::aes128_encrypt_block(&mut p2, &rk2)
-    cant lib::aes128_decrypt_block(&mut c1, &rk1)
-    cant lib::aes128_decrypt_block(&mut c2, &rk2)
-  }";
+fn cipher(q: &str, ct: &str) -> String {
+    format!(
+        "  with {{
+    let {q}rk1: [u8; 176]
+    let {q}rk2: [u8; 176]
+    cant lib::aes128_expand_key{ct}(&mut rk1, &k1)
+    cant lib::aes128_expand_key{ct}(&mut rk2, &k2)
+  }} do {{
+    cant lib::aes128_encrypt_block{ct}(&mut p1, &rk1)
+    cant lib::aes128_encrypt_block{ct}(&mut p2, &rk2)
+    cant lib::aes128_decrypt_block{ct}(&mut c1, &rk1)
+    cant lib::aes128_decrypt_block{ct}(&mut c2, &rk2)
+  }}"
+    )
+}
 
-#[test]
-fn stdlib_aes_fips_197_ciphertexts_and_decryption_on_both_engines_with_and_without_opt() {
+fn ciphertexts_and_decryption(q: &str, ct: &str) {
     for [key, plain, cipher] in [B, C1] {
         let (key, plain, cipher) = (bytes(key), bytes(plain), bytes(cipher));
         assert_eq!(aes128::encrypt_block(&key, &plain), cipher);
         assert_eq!(aes128::decrypt_block(&key, &cipher), plain);
     }
-    let arrays = ["k1", "k2", "p1", "p2", "c1", "c2"].map(|name| (name, "u8", 16));
-    let program = Program::new("aes.rc", &arrays, CIPHER);
+    let names = ["k1", "k2", "p1", "p2", "c1", "c2"].map(|name| format!("{q}{name}"));
+    let arrays = names.each_ref().map(|name| (name.as_str(), "u8", 16));
+    let program = Program::new("aes.rc", &arrays, &cipher(q, ct));
     let start = [B[0], C1[0], B[1], C1[1], B[2], C1[2]].map(|hex| words(&bytes(hex)));
     for extra in [&[][..], &["--opt"]] {
         let out = program.round_trip(&start, extra);
@@ -116,11 +133,21 @@ fn stdlib_aes_fips_197_ciphertexts_and_decryption_on_both_engines_with_and_witho
 }
 
 #[test]
-fn stdlib_aes_key_step_gives_each_round_key_and_recant_the_previous() {
+fn stdlib_aes_fips_197_ciphertexts_and_decryption_on_both_engines_with_and_without_opt() {
+    ciphertexts_and_decryption("", "");
+}
+
+#[test]
+fn stdlib_aes_constant_time_fips_197_ciphertexts_and_decryption_of_secret_data() {
+    ciphertexts_and_decryption("secret ", "_ct");
+}
+
+fn key_steps(q: &str, ct: &str) {
+    let k = format!("{q}k");
     let mut program = Program::new(
         "aes.rc",
-        &[("k", "u8", 16), ("rcon", "u8", 1)],
-        "  cant lib::aes128_key_step(&mut k, &rcon[0])",
+        &[(&k, "u8", 16), ("rcon", "u8", 1)],
+        &format!("  cant lib::aes128_key_step{ct}(&mut k, &rcon[0])"),
     );
     let mut cases = Vec::new();
     for key in [B[0], C1[0]] {
@@ -133,4 +160,40 @@ fn stdlib_aes_key_step_gives_each_round_key_and_recant_the_previous() {
     }
     program.expect(&cases);
     program.verify();
+}
+
+#[test]
+fn stdlib_aes_key_step_gives_each_round_key_and_recant_the_previous() {
+    key_steps("", "");
+}
+
+#[test]
+fn stdlib_aes_constant_time_key_step_on_a_secret_round_key() {
+    key_steps("secret ", "_ct");
+}
+
+fn codes(source: &str) -> Vec<String> {
+    let file = Temp::with("secret_aes.rc", source);
+    let result = recant(&["check", file.path().to_str().unwrap(), "--json"]);
+    result
+        .out
+        .split("\"code\":\"")
+        .skip(1)
+        .map(|tail| tail.split('"').next().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn stdlib_aes_secret_key_and_state_check_on_the_ct_path_and_are_refused_on_the_table_path() {
+    let program = |ct: &str| {
+        format!(
+            "edition \"2027\"\nimport \"std/aes.rc\" as lib\nsecret key: [u8; 16]\nsecret state: [u8; 16]\nfn main() {{\n  with {{\n    let secret rk: [u8; 176]\n    cant lib::aes128_expand_key{ct}(&mut rk, &key)\n  }} do {{\n    cant lib::aes128_encrypt_block{ct}(&mut state, &rk)\n    cant lib::aes128_decrypt_block{ct}(&mut state, &rk)\n  }}\n}}\n"
+        )
+    };
+    assert_eq!(codes(&program("_ct")), Vec::<String>::new());
+    let refused = codes(&program(""));
+    assert_eq!(refused.len(), 6, "{refused:?}");
+    assert!(refused.iter().all(|c| c == "R-SEC-004"), "{refused:?}");
+    let lookup = "edition \"2027\"\nimport \"std/galois.rc\" as g\nsecret x: u8\nsecret y: u8\nfn main() {\n  y ^= (g::SBOX_WORDS[x >> 2] & 255) as u8\n}\n";
+    assert_eq!(codes(lookup), ["R-SEC-001"]);
 }

@@ -256,8 +256,7 @@ fn sbox_vectors() -> (Vec<u32>, Vec<u32>) {
     (sbox, inverse)
 }
 
-#[test]
-fn stdlib_galois_sboxes_all_engines() {
+fn sboxes(qualifier: &str, ct: &str) {
     let (sbox, inverse) = sbox_vectors();
     let cases = (0..256)
         .map(|i| {
@@ -267,12 +266,25 @@ fn stdlib_galois_sboxes_all_engines() {
             )
         })
         .collect::<Vec<_>>();
+    let q = qualifier;
     suite(
-        "x: u8\nb: u8\ns: u8\nv: u8",
-        "cant g::aes_sub_byte(&mut b)\ncant g::aes_sbox_acc(&mut s,&x)\ncant g::aes_inv_sbox_acc(&mut v,&x)",
+        &format!("{q}x: u8\n{q}b: u8\n{q}s: u8\n{q}v: u8"),
+        &format!(
+            "cant g::aes_sub_byte{ct}(&mut b)\ncant g::aes_sbox_acc{ct}(&mut s,&x)\ncant g::aes_inv_sbox_acc{ct}(&mut v,&x)"
+        ),
         &["x", "b", "s", "v"],
         &cases,
     );
+}
+
+#[test]
+fn stdlib_galois_sboxes_all_engines() {
+    sboxes("", "");
+}
+
+#[test]
+fn stdlib_galois_constant_time_sboxes_on_secret_bytes_all_engines() {
+    sboxes("secret ", "_ct");
 }
 
 #[test]
@@ -307,11 +319,11 @@ const MIXED: [u32; 16] = [
     0x04, 0x66, 0x81, 0xe5, 0xe0, 0xcb, 0x19, 0x9a, 0x48, 0xf8, 0xd3, 0x7a, 0x28, 0x06, 0x26, 0x4c,
 ];
 
-fn aes_stage(call: &str, before: &[u32; 16], after: &[u32; 16]) {
+fn aes_stage(qualifier: &str, call: &str, before: &[u32; 16], after: &[u32; 16]) {
     let fields = (0..16).map(|i| format!("state[{i}]")).collect::<Vec<_>>();
     let paths = fields.iter().map(String::as_str).collect::<Vec<_>>();
     suite(
-        "state: [u8; 16]",
+        &format!("{qualifier}state: [u8; 16]"),
         &format!("cant g::{call}(&mut state)"),
         &paths,
         &[(before.to_vec(), Some(after.to_vec()))],
@@ -320,17 +332,33 @@ fn aes_stage(call: &str, before: &[u32; 16], after: &[u32; 16]) {
 
 #[test]
 fn stdlib_galois_sub_bytes_all_engines() {
-    aes_stage("aes_sub_bytes", &INPUT, &SUB);
+    aes_stage("", "aes_sub_bytes", &INPUT, &SUB);
 }
 
 #[test]
 fn stdlib_galois_shift_rows_all_engines() {
-    aes_stage("aes_shift_rows", &SUB, &SHIFT);
+    aes_stage("", "aes_shift_rows", &SUB, &SHIFT);
 }
 
 #[test]
 fn stdlib_galois_mix_columns_all_engines() {
-    aes_stage("aes_mix_columns", &SHIFT, &MIXED);
+    aes_stage("", "aes_mix_columns", &SHIFT, &MIXED);
+}
+
+#[test]
+fn stdlib_galois_constant_time_round_stages_on_a_secret_state_all_engines() {
+    aes_stage("secret ", "aes_sub_bytes_ct", &INPUT, &SUB);
+    aes_stage("secret ", "aes_shift_rows_ct", &SUB, &SHIFT);
+    aes_stage("secret ", "aes_mix_columns_ct", &SHIFT, &MIXED);
+    suite(
+        "secret col: [u8; 4]",
+        "cant g::aes_mix_column_ct(&mut col)",
+        &["col[0]", "col[1]", "col[2]", "col[3]"],
+        &[
+            (SHIFT[..4].to_vec(), Some(MIXED[..4].to_vec())),
+            (vec![255; 4], Some(vec![255; 4])),
+        ],
+    );
 }
 
 #[test]

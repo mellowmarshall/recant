@@ -1,0 +1,4 @@
+array fcn[CS_MAX]
+array fcp[CS_MAX]
+
+ropen nfc fk fq fcl fpr fhit

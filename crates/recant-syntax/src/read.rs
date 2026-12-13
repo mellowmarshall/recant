@@ -48,6 +48,7 @@ pub(crate) struct Reader<'a> {
     pub(crate) locals: RefCell<Locals>,
     /// Whether the program declares any `array` (top-level or parameter).
     pub(crate) has_arrays: Cell<bool>,
+    pub(crate) contract_memory: Cell<bool>,
     /// The contracts read, which the program erases ([`crate::contracts`]).
     pub(crate) contracts: RefCell<Found>,
     pub(crate) array_reads: RefCell<Vec<crate::params::RawStmt>>,
@@ -72,6 +73,7 @@ impl<'a> Reader<'a> {
             toks,
             locals: RefCell::default(),
             has_arrays: Cell::new(false),
+            contract_memory: Cell::new(false),
             contracts: RefCell::default(),
             array_reads: RefCell::default(),
         }
@@ -235,7 +237,7 @@ impl<'a> Reader<'a> {
         &self,
         mut vars: Vec<Name>,
         mut slots: Vec<Name>,
-        layout: ArrayLayout,
+        mut layout: ArrayLayout,
         struct_layout: StructLayout,
         suppressed: HashSet<String>,
         mut raw_procs: Vec<RawProc>,
@@ -258,6 +260,14 @@ impl<'a> Reader<'a> {
             imported_count,
             &struct_layout,
             &slot_names,
+            &mut errors,
+        );
+        crate::frames::rewrite(
+            &mut raw_procs,
+            &vars,
+            &mut slots,
+            &mut layout,
+            self.contract_memory.get(),
             &mut errors,
         );
         // a contract's template is built from the procedures as read

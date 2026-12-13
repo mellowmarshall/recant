@@ -50,6 +50,7 @@ impl Reader<'_> {
             uncall: s.rule == Rule::UncallStatement,
             proc: self.name(p)?,
             args,
+            frame: self.locals.borrow().frame_words(),
             span,
         });
         out.extend(swaps.into_iter().rev());

@@ -1,0 +1,59 @@
+procedure fnote
+  lim ^= nfc + 1 >= CS_MAX;
+  if lim then
+    rt ^= nt[rnode];
+    call refuse_at
+  fi lim;
+  burn lim;
+  fcn[nfc] ^= rnode;
+  fpr ^= nv[gid];
+  fcp[nfc] ^= fpr;
+  burn fpr;
+  nfc += 1
+
+procedure fquery
+  fq ^= fcn[fk];
+  fpr ^= fcp[fk];
+  fcl ^= nv[fq];
+  pvis[fcl] ^= 1;
+  pvl[ypn] ^= fcl;
+  ypn += 1;
+  rwe ^= pbody[fcl];
+  call rpush;
+  from yn == 0 do
+    skip
+  loop
+    yn += 1;
+    call ystep
+  until rsp == 0;
+  burn yn;
+  fhit ^= pvis[fpr];
+  from yk3 == 0 do
+    skip
+  loop
+    yp ^= pvl[yk3];
+    pvl[yk3] ^= yp;
+    pvis[yp] ^= 1;
+    burn yp;
+    yk3 += 1
+  until yk3 == ypn;
+  burn yk3;
+  burn ypn;
+  if fhit then
+    rt ^= nt[fq];
+    rt -= 1;
+    call refuse_at
+  fi fhit;
+  burn fhit;
+  burn fcl;
+  burn fpr;
+  burn fq
+
+procedure rframes
+  from fk == 0 do
+    skip
+  loop
+    call fquery;
+    fk += 1
+  until fk == nfc;
+  burn fk

@@ -229,8 +229,8 @@ fn repl_v13_help_lists_calls_and_branches() {
         "                       of PROC, each with the labels it goes to when its condition\n",
         "                       is true and false, as :mir names them; nothing is changed\n",
         "  :parks               list the park, parkz, wake and wakez sites of the session by\n",
-        "  :ios                 list the in_exch and out_commit sites of the session and their\n",
-        "                       inverses, as :parks lists its sites; nothing is changed\n",
+        "  :ios                 list the in_exch, in_end and out_commit sites of the session and\n",
+        "                       their inverses, as :parks lists its sites; nothing is changed\n",
         "  :items | :list       list the session's imports and definitions\n",
         "  :quit | :q           leave\n",
     ] {

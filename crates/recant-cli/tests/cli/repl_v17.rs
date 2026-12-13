@@ -178,7 +178,7 @@ for row in outs:
 fn repl_v17_help_documents_ins_and_outs() {
     let help = repl(&[], ":help");
     for line in [
-        "  :ins [PROC]          list the lowered R-MIR input sites (in_exch and un_in_exch) of\n",
+        "  :ins [PROC]          list the lowered R-MIR input sites (in_exch, in_end and their inverses) of\n",
         "                       the session by procedure, in the order of :procs, or only those\n",
         "                       of PROC, each with its variable (optimized with :opt on);\n",
         "                       nothing is changed\n",

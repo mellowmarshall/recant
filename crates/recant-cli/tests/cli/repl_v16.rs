@@ -146,7 +146,7 @@ fn repl_v16_help_documents_horizons() {
     let help = repl(&[], ":help");
     for line in [
         "  :horizons [PROC]     list the lowered irreversible R-MIR horizon sites (burn, unburn,\n",
-        "                       in_exch, out_commit, and their inverses) of the session by\n",
+        "                       in_exch, in_end, out_commit, and their inverses) of the session by\n",
         "                       procedure, in the order of :procs, or only those of PROC, each\n",
         "                       with its variable (optimized with :opt on); nothing is changed\n",
     ] {

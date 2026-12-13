@@ -332,7 +332,7 @@ PID gains are shift counts: `step` adds the new error to the integral, adds `(er
 
 ### I/O horizons
 
-`in_exch x` consumes a 32-bit input word into a zero, live target (`SNull` if nonzero, `SIn` if input is empty). `in_end x` sets `x ^= 1` when no input word is left and `x ^= 0` otherwise; it takes no word. `out_commit x` appends a public word to the output log and leaves `x` unchanged. All three stop with `SHorizon` in reverse; none belongs in a `with` setup. The PISA-T backend refuses `in_end` (it has no read of the input state); the R-MIR interpreter and the native C run it. Run lines can add `in [words]`, `out [words]` and `with horizon`; [ed2027/pipeline.rc](ed2027/pipeline.rc) is a complete example.
+`in_exch x` consumes a 32-bit input word into a zero, live target (`SNull` if nonzero, `SIn` if input is empty). `in_end x` sets `x ^= 1` when no input word is left and `x ^= 0` otherwise; it takes no word. `out_commit x` appends a public word to the output log and leaves `x` unchanged. All three stop with `SHorizon` in reverse; none belongs in a `with` setup. The PISA-T backend refuses `in_end` (it has no read of the input state); the R-MIR interpreter and the native C run it, so test, run and fuzz such a program with `--engine mir` or `--engine native`: the engines that include PISA-T (`emu`, and `both`, the default of `recant fuzz`) refuse it. Run lines can add `in [words]`, `out [words]` and `with horizon`; [ed2027/pipeline.rc](ed2027/pipeline.rc) is a complete example.
 
 ## Program structure (edition 2026)
 

@@ -362,10 +362,9 @@ impl Reader<'_> {
             (Rule::InEndStatement, [], [], [], [x]) => {
                 let (x, ty) = self.write_place(x)?;
                 if ty.is_some_and(ScalarType::is_wide) {
-                    return Err(crate::wide_expr::mismatch(
-                        span,
-                        "in_end requires a word of at most 32 bits",
-                    ));
+                    let mut locals = self.locals.borrow_mut();
+                    let msg = "in_end requires a word of at most 32 bits".to_string();
+                    crate::typecheck::err(x.span, msg, &mut locals.errors);
                 }
                 RawStmt::Core(Stmt {
                     kind: StmtKind::InEnd(x),

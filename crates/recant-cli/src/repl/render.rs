@@ -64,8 +64,8 @@ Recant REPL (edition \"2027\")
   :parks               list the park, parkz, wake and wakez sites of the session by
                        procedure, in the order of :procs, each with its variable
                        (optimized with :opt on); nothing is changed
-  :ios                 list the in_exch and out_commit sites of the session and their
-                       inverses, as :parks lists its sites; nothing is changed
+  :ios                 list the in_exch, in_end and out_commit sites of the session and
+                       their inverses, as :parks lists its sites; nothing is changed
   :calls [PROC]        list the call and uncall sites of the session by calling
                        procedure, in the order of :procs, or only those that call
                        PROC (optimized with :opt on); nothing is changed
@@ -87,10 +87,10 @@ Recant REPL (edition \"2027\")
                        by procedure, in the order of :procs, or only those of PROC, each
                        with its variable (optimized with :opt on); nothing is changed
   :horizons [PROC]     list the lowered irreversible R-MIR horizon sites (burn, unburn,
-                       in_exch, out_commit, and their inverses) of the session by
+                       in_exch, in_end, out_commit, and their inverses) of the session by
                        procedure, in the order of :procs, or only those of PROC, each
                        with its variable (optimized with :opt on); nothing is changed
-  :ins [PROC]          list the lowered R-MIR input sites (in_exch and un_in_exch) of
+  :ins [PROC]          list the lowered R-MIR input sites (in_exch, in_end and their inverses) of
                        the session by procedure, in the order of :procs, or only those
                        of PROC, each with its variable (optimized with :opt on);
                        nothing is changed

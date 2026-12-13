@@ -1,0 +1,126 @@
+procedure step
+  c ^= src[pos];
+  n1 ^= src[pos + 1];
+  cls += c == 32 || c == 9 || c == 10 || c == 13;
+  cls += 2 * (c == 47 && n1 == 47);
+  cls += 3 * ((c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 95) * !(c == 98 && n1 == 34);
+  cls += 4 * (c >= 48 && c <= 57);
+  cls += 5 * (c == 34);
+  cls += 6 * (c == 39 || (c == 98 && n1 == 34));
+  b ^= starts[c];
+  flag ^= cls == 0 && b == 0;
+  cls += 7 * flag;
+  burn flag;
+  burn b;
+  quote ^= (c == 39) * 39 + (c == 98) * 34;
+  burn c;
+  burn n1;
+  if cls == 1 then
+    pos += 1
+  else
+    if cls == 2 then
+      call skip_comment
+    else
+      if cls == 3 || cls == 4 then
+        kind ^= K_WORD + (cls == 4);
+        call scan_word;
+        burn kind
+      else
+        if cls == 5 then
+          call scan_string
+        else
+          if cls == 6 then
+            kind ^= K_CHAR + (quote == 34) * (K_STRING - K_CHAR);
+            call scan_quoted;
+            burn kind
+          else
+            if cls == 7 then
+              call scan_stray
+            else
+              call scan_symbol
+            fi cls == 7
+          fi cls == 6
+        fi cls == 5
+      fi cls == 3 || cls == 4
+    fi cls == 2
+  fi cls == 1;
+  burn quote;
+  burn cls
+
+procedure check_edition
+  k ^= tl[0];
+  hit += k == 7;
+  burn k;
+  k ^= tl[1];
+  hit += k == 6;
+  burn k;
+  k ^= tk[1];
+  hit += k == K_STRING;
+  burn k;
+  at ^= ts[0];
+  cnt ^= 4;
+  call pack_bytes;
+  hit += w == PACK_EDIT;
+  burn w;
+  at += 4;
+  cnt -= 1;
+  call pack_bytes;
+  hit += w == PACK_ION;
+  burn w;
+  burn cnt;
+  burn at;
+  at ^= ts[1];
+  cnt ^= 4;
+  call pack_bytes;
+  hit += w == PACK_Q202;
+  burn w;
+  at += 4;
+  cnt -= 2;
+  call pack_bytes;
+  hit += w == PACK_7Q;
+  burn w;
+  burn cnt;
+  burn at;
+  modern ^= hit == 7;
+  burn hit
+
+procedure lex
+  from pos == 0 do
+    skip
+  loop
+    call step;
+    flag ^= checked == 0 && ntok >= 2;
+    if flag then
+      call check_edition;
+      checked ^= 1
+    fi flag;
+    burn flag
+  until pos >= nsrc
+
+procedure dump_one
+  start ^= ts[j];
+  cnt ^= tl[j];
+  i ^= start;
+  from i == start do
+    skip
+  loop
+    b ^= src[i];
+    out_commit b;
+    b ^= src[i];
+    i += 1
+  until i == start + cnt;
+  b ^= 10;
+  out_commit b;
+  b ^= 10;
+  burn i;
+  burn cnt;
+  burn start
+
+procedure dump
+  from j == 0 do
+    skip
+  loop
+    call dump_one;
+    j += 1
+  until j == ntok;
+  burn j

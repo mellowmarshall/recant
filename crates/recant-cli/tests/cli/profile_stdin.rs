@@ -436,7 +436,7 @@ fn profile_help_man_and_completions_list_stdin() {
     let help = recant_in(tree.path(), &["--help"]);
     assert_eq!(help.code, Exit::Ok, "{help:?}");
     for want in [
-        "  recant profile FILE [--lift FUNC] [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...]\n                      [--fuel N] [--budget N]\n                      [--steps N] [--opt] [--json]\n                      [--energy [--params PARAMS] [--cmos-ops N | --cmos-rv32 CRATE.rs]]\n                      [--zero-burn] [--stdin-filepath PATH] (input: FILE|-)\n",
+        "  recant profile FILE [--lift FUNC] [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...]\n                      [--fuel N] [--budget N]\n                      [--steps N] [--opt] [--json]\n                      [--energy [--params PARAMS] [--cmos-ops N | --cmos-rv32 CRATE.rs]]\n                      [--core [--params PARAMS]]\n                      [--zero-burn] [--stdin-filepath PATH] (input: FILE|-)\n",
         "lifted program with a burn or unburn before either run (exit 1, no output).\n             - reads the one source from stdin, after -- it is a file named -;\n             --stdin-filepath PATH names stdin in diagnostics, refusals, tables and --json\n             and resolves its imports and project from PATH's directory\n",
     ] {
         assert!(help.out.contains(want), "{want}: {}", help.out);
@@ -445,7 +445,7 @@ fn profile_help_man_and_completions_list_stdin() {
     assert_eq!((man.code, man.err.as_str()), (Exit::Ok, ""), "{man:?}");
     let text = man.out.replace("\\-", "-");
     for want in [
-        ".B profile\nCount R-MIR and PISA-T steps by class and optional energy multiplier\nPassing - instead of a file profiles one source from standard input;\nafter -- it is a file named -.\n.BI --stdin-filepath \" PATH\"\nnames that source in diagnostics, refusals, tables and JSON and resolves\nits imports and its project from the directory of PATH.\n",
+        ".B profile\nCount R-MIR and PISA-T steps by class, with an optional energy multiplier or Recant-Core ledger\nPassing - instead of a file profiles one source from standard input;\nafter -- it is a file named -.\n.BI --stdin-filepath \" PATH\"\nnames that source in diagnostics, refusals, tables and JSON and resolves\nits imports and its project from the directory of PATH.\n",
         "or in run, where it resolves imports, or in profile, where it resolves imports and the project",
     ] {
         assert!(text.contains(want), "{want}: {text}");
@@ -453,7 +453,7 @@ fn profile_help_man_and_completions_list_stdin() {
     for (shell, want) in [
         (
             "bash",
-            "\"--lift --store --set --input --fuel --budget --steps --opt --json --energy --params --cmos-ops --cmos-rv32 --zero-burn --stdin-filepath\"",
+            "\"--lift --store --set --input --fuel --budget --steps --opt --json --energy --core --params --cmos-ops --cmos-rv32 --zero-burn --stdin-filepath\"",
         ),
         (
             "fish",

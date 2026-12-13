@@ -1,0 +1,246 @@
+//! `recant profile --core` (#1999): the cycle-accurate Recant-Core ledger
+//! of one run of a program. The program is prepared and profiled as
+//! `recant profile` does it ([`crate::profile::watched_input`]); its
+//! compiled PISA-T program then runs from the same start store and input
+//! on the core model at the set's clock pick, in lockstep with the
+//! emulator there and back and traced forward to its `HALT`
+//! ([`crate::core_lockstep`], App 2's path).
+//!
+//! **Prices.** `recant_core_model::energy::Prices::at` the pick of the
+//! stage-2 set that `--params` gives (default the 10 MHz set). A set that
+//! is not the one the measured tables compose at its pick is refused.
+//!
+//! **Ledger.** `Ledger::of` the traced run, clocked, at each η of the set,
+//! with all N contexts held and with released idle contexts stopped
+//! (#301). Its parts:
+//! - by stage, adding up to the restated core (#410): ID (its logic, the
+//!   PC add and the control), the register file's ports (ID's operand
+//!   reads and WB's uncomputes), EX (the datapath passes) and the held
+//!   bits (the N contexts and the stage latches);
+//! - by class, adding up to EX: the passes of each instruction class and
+//!   the idle passes, the clocked datapath's cycles with no data operation
+//!   (bubbles, and control instructions, which pass EX with no operation);
+//! - apart, in neither figure: IF's IMEM reads, MEM's data-bank accesses
+//!   and ROM reads at the set's memory class, the data banks' held words
+//!   and the erased bits.
+//!
+//! **Erased bits** are the word of each `BURN` the PISA-T run retired
+//! (the lockstep run retires the same instructions), each priced at the
+//! set's `burn` class: K × E_CMOS on the cmos base, K × one datapath pass
+//! on the rev base.
+//!
+//! A PISA-T run that does not finish has no ledger, and the exit is the
+//! profile's. [`crate::profile_core_json`] states the `--json` schema.
+
+use crate::args::RunOpts;
+use crate::core_lockstep::{self, CoreRun};
+use crate::exit::Exit;
+use crate::named_store::Set;
+use crate::profile::{Class, Profile, watched_input};
+use crate::profile_input::input_src;
+use crate::stages::{self, fail};
+use recant_core_model::energy::{Gating, Hold, Ledger, Prices, Tables};
+use recant_core_model::timing::Timing;
+use recant_core_model::uop::Class as Unit;
+use recant_emu::machine::Dir;
+use recant_energy::calibrate::{PICKS, Pair};
+use recant_energy::{Base, Cost, DEFAULT, DEFAULT_PATH, WORD_BITS};
+use recant_syntax::manifest::Manifest;
+
+pub(crate) const HOLDS: [(&str, &str, Hold); 2] = [
+    ("all", "all contexts held", Hold::All),
+    ("stopped", "idle contexts stopped (#301)", Hold::Stopped),
+];
+
+pub(crate) const UNITS: [(Unit, &str); 6] = [
+    (Unit::Add, "add"),
+    (Unit::Logic, "logic"),
+    (Unit::Shift, "shift"),
+    (Unit::Mul, "mul"),
+    (Unit::Move, "move"),
+    (Unit::Control, "control"),
+];
+
+pub(crate) struct CoreSet {
+    pub(crate) prices: Prices,
+    pub(crate) file: String,
+    pub(crate) burn: Cost,
+}
+
+pub(crate) struct CoreLedger {
+    pub(crate) profile: Profile,
+    pub(crate) set: CoreSet,
+    pub(crate) timing: Timing,
+    pub(crate) run: CoreRun,
+    pub(crate) burns: u64,
+}
+
+pub(crate) struct Row {
+    pub(crate) hold: &'static str,
+    pub(crate) text: &'static str,
+    pub(crate) eta: f64,
+    pub(crate) ledger: Ledger,
+}
+
+fn add(a: Pair, b: Pair) -> Pair {
+    (a.0 + b.0, a.1 + b.1)
+}
+
+fn scale(x: Pair, n: f64) -> Pair {
+    (x.0 * n, x.1 * n)
+}
+
+pub(crate) fn prices(params: Option<&str>) -> Result<CoreSet, Exit> {
+    let (text, file) = match params {
+        Some(f) => (stages::read(f)?, f.to_owned()),
+        None => (DEFAULT.to_owned(), DEFAULT_PATH.to_owned()),
+    };
+    let usage = |m: String| fail(Exit::Usage, format!("{file}: {m}"));
+    let set = recant_energy::parse(&text).map_err(&usage)?;
+    let name = set.calibration.name.as_str();
+    let Some((hz, pick, _)) = PICKS.iter().find(|(_, n, _)| *n == name) else {
+        let picks: Vec<&str> = PICKS.iter().map(|(_, n, _)| *n).collect();
+        return Err(usage(format!(
+            "`{name}` is not a stage-2 set of a clock pick ({}): the core is priced from the measured tables at a pick",
+            picks.join(", ")
+        )));
+    };
+    let tables = Tables::committed().map_err(|e| fail(Exit::Internal, e))?;
+    let prices = Prices::at(&tables, *hz, pick).map_err(|e| fail(Exit::Internal, e))?;
+    if prices.params != set {
+        return Err(usage(format!(
+            "not the {pick} set the measured tables compose (crates/recant-energy/src/calibrate.rs)"
+        )));
+    }
+    let burn = set
+        .costs
+        .iter()
+        .find(|c| c.class == "burn")
+        .cloned()
+        .ok_or_else(|| usage("the set prices no burn class".into()))?;
+    Ok(CoreSet { prices, file, burn })
+}
+
+impl CoreLedger {
+    pub(crate) fn rows(&self) -> Vec<Row> {
+        let p = &self.set.prices;
+        HOLDS
+            .iter()
+            .flat_map(|&(hold, text, h)| {
+                p.etas().iter().map(move |&eta| Row {
+                    hold,
+                    text,
+                    eta,
+                    ledger: Ledger::of(
+                        &self.run.events,
+                        &self.run.bits,
+                        p,
+                        eta,
+                        Gating::Clocked,
+                        h,
+                    ),
+                })
+            })
+            .collect()
+    }
+
+    pub(crate) fn erased_bits(&self) -> u64 {
+        self.burns * WORD_BITS
+    }
+
+    pub(crate) fn erased(&self, eta: f64) -> Pair {
+        let p = &self.set.prices;
+        let each = match self.set.burn.base {
+            Base::Cmos => p.cmos,
+            Base::Rev => p.pass_at(eta),
+        };
+        let k = &self.set.burn.k;
+        scale((k.lo * each.0, k.hi * each.1), self.burns as f64)
+    }
+
+    pub(crate) fn passes(&self) -> Vec<(&'static str, u64)> {
+        let e = &self.run.events;
+        let idle = (e.cycles * self.run.bits.lanes()).saturating_sub(e.data_passes());
+        let units = UNITS.iter().map(|&(u, name)| (name, e.passes[u.index()]));
+        units.chain([("idle", idle)]).collect()
+    }
+
+    pub(crate) fn by_class(&self, eta: f64) -> Vec<(&'static str, Pair)> {
+        let pass = self.set.prices.pass_at(eta);
+        let priced = |name: &str, n: u64| match name {
+            "control" => (0.0, 0.0),
+            _ => scale(pass, n as f64),
+        };
+        let passes = self.passes().into_iter();
+        passes.map(|(name, n)| (name, priced(name, n))).collect()
+    }
+}
+
+pub(crate) fn by_stage(l: &Ledger) -> [(&'static str, Pair); 4] {
+    let f = &l.front;
+    [
+        ("id", add(add(f.id, f.pc_add), f.control)),
+        ("rf", f.rf_ports),
+        ("ex", l.datapath),
+        ("held", l.hold_core),
+    ]
+}
+
+pub(crate) fn apart(c: &CoreLedger, r: &Row) -> [(&'static str, Pair); 5] {
+    let l = &r.ledger;
+    [
+        ("if", l.imem_reads),
+        ("mem", l.memory),
+        ("rom", l.rom_reads),
+        ("banks", l.hold_mem),
+        ("erased", c.erased(r.eta)),
+    ]
+}
+
+pub(crate) fn command(
+    (file, src): (&str, &str),
+    lift: Option<&str>,
+    manifest: Option<Option<Manifest>>,
+    o: &RunOpts,
+    (input, sets): (&[u32], &[Set]),
+    (opt, json, zero_burn): (bool, bool, bool),
+    set: CoreSet,
+) -> Result<Exit, Exit> {
+    let (i, store) = input_src(file, src, lift, None, manifest, o, opt, sets)?;
+    if zero_burn {
+        let place = lift.map_or_else(|| file.to_owned(), |f| format!("{file}: {f}"));
+        crate::zero_burn_gate::refuse(&place, &i.module)?;
+    }
+    let mut cache = None;
+    let (profile, exit) =
+        watched_input(file, lift, &i, (&store, input), &[], o, &mut (), &mut cache)?;
+    if let Some(s) = profile.pisa.stopped {
+        let why = format!(
+            "{file}: no core ledger: the PISA-T run stopped ({}): {}",
+            s.name(),
+            profile.pisa.outcome
+        );
+        return Err(fail(exit, why));
+    }
+    let Some((_, b)) = cache else {
+        return Err(fail(Exit::Internal, "no compiled program"));
+    };
+    let timing = Timing::at(set.prices.hz).map_err(|e| fail(Exit::Internal, e))?;
+    let mut m = b.load(&store, Dir::Forward);
+    m.input.extend(input);
+    let (run, _) = core_lockstep::forward(m, timing, o.steps)
+        .map_err(|e| fail(Exit::Internal, format!("{file}: the core: {e}")))?;
+    let c = CoreLedger {
+        burns: profile.pisa.get(Class::Burn),
+        profile,
+        set,
+        timing,
+        run,
+    };
+    let text = match json {
+        true => crate::profile_core_json::json(&c),
+        false => crate::profile_core_json::table(&c),
+    };
+    stages::say(&text)?;
+    Ok(exit)
+}

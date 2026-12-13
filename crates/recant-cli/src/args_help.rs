@@ -45,6 +45,7 @@ pub fn usage() -> String {
                       [--fuel N] [--budget N]
                       [--steps N] [--opt] [--json]
                       [--energy [--params PARAMS] [--cmos-ops N | --cmos-rv32 CRATE.rs]]
+                      [--core [--params PARAMS]]
                       [--zero-burn] [--stdin-filepath PATH] (input: FILE|-)
   recant analyze FILE [--lift FUNC [--opt]] [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...]
                       [--fuel N] [--budget N]
@@ -254,7 +255,12 @@ pub fn usage() -> String {
   --energy   profile: instead, the energy figure against CMOS from the counts, per eta, as
              low-high ranges, labelled by the parameter set, with the tags that carry it (crates/recant-energy
              states the model; src/profile_energy.rs the --json schema)
-  --params P --energy, analyze, cost, check --budgets or #[deny(thermodynamic_loss)]: the parameter set file (default {DEFAULT_PATH}: the stage-2
+  --core     profile: instead, the cycle-accurate Recant-Core ledger of the PISA-T run, run on
+             recant-core-model in lockstep with the emulator there and back: cycles, energy by
+             stage and by class at each eta with all contexts held and with idle contexts stopped
+             (#301), the tank and the erased bits, priced at the clock pick of the --params
+             stage-2 set (src/profile_core.rs states it; src/profile_core_json.rs the --json schema)
+  --params P --energy, --core, analyze, cost, check --budgets or #[deny(thermodynamic_loss)]: the parameter set file (default {DEFAULT_PATH}: the stage-2
              set at the 10 MHz pick, CALIBRATED with the gate closed; crates/recant-energy/params/stage2_1mhz.params
              is the 1 MHz pick, UNCALIBRATED with the gate open)
   --cmos-ops N --energy, analyze: the CMOS program's operation count (default: the forward count

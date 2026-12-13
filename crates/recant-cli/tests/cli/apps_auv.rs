@@ -62,8 +62,8 @@ fn tier2_auv_tick_runs_lifted_pid_on_the_core_against_native_and_baseline_a() {
     assert_eq!(tick.steps[0].input.1, 0);
     for s in &tick.steps {
         assert_eq!(s.u, native.step(s.input.0, s.input.1), "{:?}", s.input);
-        assert!(s.lockstep >= 2 * s.events.retired && s.events.retired > 0);
-        assert!(!s.trace.rows.is_empty());
+        assert!(s.core.lockstep >= 2 * s.core.events.retired && s.core.events.retired > 0);
+        assert!(!s.core.trace.rows.is_empty());
     }
     assert_eq!(tick.integ, native.integrator());
 

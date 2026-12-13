@@ -12,17 +12,8 @@ use recant_lift::{Contract, Lifted};
 use std::collections::HashSet;
 
 /// An array's layout: name, bytes, width, base, a table's words, a
-/// written array's shadow (#387) and history region (#2039), and whether
-/// it is a slice (#773).
-type Layout<'a> = (
-    &'a str,
-    u32,
-    u32,
-    u32,
-    Option<&'a [u32]>,
-    (Option<u32>, Option<u32>),
-    bool,
-);
+/// written array's shadow (#387), and whether it is a slice (#773).
+type Layout<'a> = (&'a str, u32, u32, u32, Option<&'a [u32]>, Option<u32>, bool);
 
 /// Verified inline wrapper shape extracted by [`rules`].
 pub(crate) enum Shape {
@@ -258,7 +249,7 @@ pub(crate) fn rules(f: &Func, l: &Lifted) -> Result<Shape, String> {
                 a.width,
                 a.base,
                 a.init.as_deref(),
-                (a.shadow, a.history),
+                a.shadow,
                 a.slice,
             )
         })
@@ -268,7 +259,7 @@ pub(crate) fn rules(f: &Func, l: &Lifted) -> Result<Shape, String> {
         .iter()
         .map(|a| {
             let init = a.init.as_deref();
-            let (n, sh, sl) = (a.name.as_str(), (a.shadow, a.history), a.slice);
+            let (n, sh, sl) = (a.name.as_str(), a.shadow, a.slice);
             (n, a.bytes, a.width, a.base, init, sh, sl)
         })
         .collect();
@@ -288,6 +279,13 @@ pub(crate) fn rules(f: &Func, l: &Lifted) -> Result<Shape, String> {
             "the lifter's layout {theirs:?} {their_words:?} (msize {:?}) is not the checker's {ours:?} {our_words:?} (msize {})",
             w.memory.checked_msize(),
             m.msize
+        ));
+    }
+    let their_history: Vec<Option<u32>> = w.memory.arrays.iter().map(|a| a.history).collect();
+    let our_history: Vec<Option<u32>> = m.arrays.iter().map(|a| a.history).collect();
+    if their_history != our_history {
+        return Err(format!(
+            "the lifter's history regions {their_history:?} are not the checker's {our_history:?}"
         ));
     }
     let body = |p: &recant_ast::ast::Program, n: &str| {

@@ -1,0 +1,58 @@
+procedure plink
+  if zh == 0 then
+    zh ^= sn
+  else
+    nx[zt] ^= sn
+  fi zh == sn;
+  burn zt;
+  zt ^= sn;
+  burn sn
+
+procedure pargs
+  call advance;
+  from zr == 0 do
+    call take_name;
+    call new_node;
+    nk[sn] ^= N_NAME;
+    nt[sn] ^= got;
+    burn got;
+    call plink;
+    zr += 1
+  loop
+    call advance
+  until cur != T_COMMA;
+  burn zr;
+  want ^= T_RP;
+  call expect;
+  burn want;
+  res ^= zh;
+  burn zh;
+  burn zt
+
+procedure pparams
+  zlp2 ^= pp;
+  call advance;
+  from zr == 0 do
+    if cur != C_NAME then
+      rt ^= zlp2;
+      call refuse_at
+    fi cur != C_NAME;
+    call new_node;
+    nk[sn] ^= N_NAME;
+    nt[sn] ^= pp;
+    call plink;
+    call advance;
+    zr += 1
+  loop
+    call advance
+  until cur != T_COMMA;
+  burn zr;
+  if cur != T_RP then
+    rt ^= zlp2;
+    call refuse_at
+  fi cur != T_RP;
+  call advance;
+  burn zlp2;
+  res ^= zh;
+  burn zh;
+  burn zt

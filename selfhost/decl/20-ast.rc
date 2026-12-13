@@ -35,6 +35,7 @@ const T_RB = 34
 const T_EQ = 35
 const T_NOT = 36
 const T_TILDE = 37
+const T_COMMA = 38
 const T_OROR = 40
 const T_ANDAND = 41
 const T_EQEQ = 42

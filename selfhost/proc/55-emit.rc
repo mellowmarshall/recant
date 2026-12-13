@@ -51,7 +51,7 @@ procedure ename
   else
     qs ^= Q_PN;
     call cputs;
-    env ^= nv[eg];
+    env ^= eno;
     call cnum
   fi egm;
   burn egm;
@@ -95,21 +95,26 @@ procedure eprocs
     egn += 1;
     egk ^= nk[eg];
     if egk == D_PROC then
-      call eone;
-      edir ^= 1;
-      call eone;
-      edir ^= 1
+      eno ^= nv[eg];
+      zx5 ^= pcnt[eno];
+      if zx5 == 0 then
+        call eboth
+      fi zx5 == 0;
+      burn zx5;
+      burn eno
     fi egk == D_PROC;
     burn egk;
     egx ^= nx[eg];
     burn eg;
     eg <=> egx
   until eg == 0;
-  burn egn
+  burn egn;
+  call especs
 
 procedure emit
   call init_ctext;
   call init_ops;
+  call sbuild;
   qs ^= Q_PRAGMA;
   call cputs;
   qs ^= Q_DEFN;

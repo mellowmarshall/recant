@@ -1,0 +1,19 @@
+const PBASE = SLOT_MAX
+const SPEC_MAX = 1000
+const SARG_MAX = 65536
+
+array pcnt[ID_MAX]
+array pfirst[ID_MAX]
+array pnode[ID_MAX]
+array prs[ID_MAX]
+array pre2[ID_MAX]
+array pmem[ID_MAX]
+array pwr[PAR_MAX]
+array prl[NODE_MAX]
+array arl[CS_MAX]
+array arp[CS_MAX]
+array spp[SPEC_MAX]
+array spb[SPEC_MAX]
+array sarg[SARG_MAX]
+
+npar nprl narl nspec nsarg rqn rqw rwr eno zh zt zr zlp zlp2 zpl zpf zpc zpx zp zn zk zx zv zid zkd zc zw ztok zix zg zd zj zo zbad zf zch zi za zb zt2 zn2 zv2 zg2 zx2 zx3 zrq zrf zn3 zk3 zg3 za3 zcur zsp zsb zsf zsi zse zsj zsq zsg zst zb1 zbp zbm zw1 zx5 zk5 za5 zfc zfl zfs zfi zfr zfm zfn zk4 za4 zt3 zv3 zmp zmb zmn zmk zma zmt zmbad zmx zp2 zea

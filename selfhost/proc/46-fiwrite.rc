@@ -88,6 +88,7 @@ procedure ystep
     call rpush
   fi yk2 == S_IF || yk2 == S_FROM || yk2 == S_LOCAL;
   if yk2 == S_CALL || yk2 == S_UNCALL then
+    call ycargs;
     call ycall
   fi yk2 == S_CALL || yk2 == S_UNCALL;
   burn yk2;
@@ -116,17 +117,7 @@ procedure yquery
   burn yq;
   burn ynr;
   burn ysg;
-  from yk3 == 0 do
-    skip
-  loop
-    yp ^= pvl[yk3];
-    pvl[yk3] ^= yp;
-    pvis[yp] ^= 1;
-    burn yp;
-    yk3 += 1
-  until yk3 == ypn;
-  burn yk3;
-  burn ypn;
+  call yclear;
   if yhit != 0 then
     yv ^= na[yk];
     rt ^= nt[yv];

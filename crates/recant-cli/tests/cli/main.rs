@@ -199,6 +199,7 @@ mod secret;
 mod self_and_slices;
 mod selfhost;
 mod selfhost_emit;
+mod selfhost_params;
 mod ship_select;
 mod short_stores;
 mod signed;

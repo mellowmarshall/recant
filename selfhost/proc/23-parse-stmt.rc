@@ -80,7 +80,14 @@ procedure psimple
     nk[sq] ^= S_CALL + (kc == T_UNCALL);
     call take_name;
     nt[sq] ^= got;
-    burn got
+    burn got;
+    zlp ^= cur == T_LP;
+    if zlp then
+      call pargs;
+      na[sq] ^= res;
+      burn res
+    fi zlp;
+    burn zlp
   fi kc == T_CALL || kc == T_UNCALL;
   if kc >= T_BURN && kc <= T_OUT then
     nk[sq] ^= S_BURN + kc - T_BURN;

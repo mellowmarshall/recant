@@ -158,6 +158,13 @@ procedure parse
     call take_name;
     nt[prn] ^= got;
     burn got;
+    zlp ^= cur == T_LP;
+    if zlp then
+      call pparams;
+      nb[prn] ^= res;
+      burn res
+    fi zlp;
+    burn zlp;
     call pbody;
     na[prn] ^= lh;
     burn lh;

@@ -16,6 +16,10 @@ procedure rexpr
     rv ^= ival[rid];
     nv[rnode] ^= rv;
     burn rv;
+    if rkd == K_VAR then
+      rqn ^= rnode;
+      call rnote
+    fi rkd == K_VAR;
     if rkd == K_CONST then
       nk[rnode] -= N_NAME - N_NUM
     fi rkd == K_CONST;
@@ -41,11 +45,15 @@ procedure rupd
     burn rs
   fi rpk2 == N_IDX;
   burn rpk2;
+  rwr ^= 1;
   call rplace;
+  rwr ^= 1;
   rpn ^= nb[rnode];
   rpk2 ^= nk[rpn];
   if rk == S_SWAP || rpk2 == N_IDX then
-    call rplace
+    rwr ^= rk == S_SWAP;
+    call rplace;
+    rwr ^= rk == S_SWAP
   else
     rwe ^= rpn;
     call rpush;
@@ -156,9 +164,14 @@ procedure rsimple
       call refuse_at
     fi rv == 0 || rid == mainid;
     nv[rnode] ^= rv - 1;
-    if ropen != 0 then
+    call rcargs;
+    zrq ^= nv[gid];
+    zrf ^= pcnt[zrq];
+    burn zrq;
+    if ropen != 0 || zrf != 0 then
       call fnote
-    fi ropen != 0;
+    fi ropen != 0 || zrf != 0;
+    burn zrf;
     burn rv;
     burn rid;
     burn rtok
@@ -168,7 +181,10 @@ procedure rsimple
     call rvar;
     nv[rnode] ^= rv;
     burn rv;
-    burn rtok
+    burn rtok;
+    rqn ^= rnode;
+    rqw ^= rk != S_OUT;
+    call rnote
   fi rk >= S_BURN && rk <= S_OUT;
   if rk == S_ASSERT then
     rwe ^= na[rnode];
@@ -234,6 +250,7 @@ procedure rprocs
     gn += 1;
     gk ^= nk[gid];
     if gk == D_PROC then
+      call pbind;
       rwe ^= na[gid];
       call rpush;
       from rn4 == 0 do
@@ -242,7 +259,8 @@ procedure rprocs
         rn4 += 1;
         call rstep
       until rsp == 0;
-      burn rn4
+      burn rn4;
+      call punbind
     fi gk == D_PROC;
     burn gk;
     gnx ^= nx[gid];
@@ -256,5 +274,7 @@ procedure resolve
   call rdecls;
   nslot ^= nvar;
   call rprocs;
+  call pwrites;
   call rfiwrites;
-  call rframes
+  call rframes;
+  call pchecks

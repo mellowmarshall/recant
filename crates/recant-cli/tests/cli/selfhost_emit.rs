@@ -14,7 +14,7 @@ const CFLAGS: [&str; 6] = [
     "-pedantic",
 ];
 
-fn emitted(file: &Path) -> Option<String> {
+pub(crate) fn emitted(file: &Path) -> Option<String> {
     let o = run(stage1(Main::Emit), file);
     if o.status.code() == Some(0) {
         assert!(
@@ -35,12 +35,12 @@ fn emitted(file: &Path) -> Option<String> {
     None
 }
 
-struct Native {
+pub(crate) struct Native {
     _c: Temp,
-    bin: Temp,
+    pub(crate) bin: Temp,
 }
 
-fn native(part: &str) -> Native {
+pub(crate) fn native(part: &str) -> Native {
     let dir = root().join("crates/recant-cgen/src");
     let read = |f: &str| std::fs::read_to_string(dir.join(f)).expect("read the runtime");
     let c = Temp::with(
@@ -63,7 +63,7 @@ fn native(part: &str) -> Native {
     Native { _c: c, bin }
 }
 
-fn exec(bin: &Path, args: &[&str]) -> (Option<i32>, String) {
+pub(crate) fn exec(bin: &Path, args: &[&str]) -> (Option<i32>, String) {
     let o = Command::new(bin)
         .args(args)
         .output()
@@ -447,7 +447,7 @@ fn tier2_stage1_c_matches_every_run_line_and_compiles_its_own_source() {
         check(f, &mut t);
     }
     assert!(
-        t.files >= 20 && t.forward >= 40 && t.backward >= 20,
+        t.files >= 24 && t.forward >= 46 && t.backward >= 31,
         "{t:?}"
     );
     let own = Temp::with("recantc-src.rc", &bundle(None));

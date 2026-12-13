@@ -87,6 +87,8 @@ procedure init_keywords
   kw0[36] ^= 0x21;
   kwl[37] ^= 1;
   kw0[37] ^= 0x7e;
+  kwl[38] ^= 1;
+  kw0[38] ^= 0x2c;
   kwl[40] ^= 2;
   kw0[40] ^= 0x7c7c;
   kwl[41] ^= 2;

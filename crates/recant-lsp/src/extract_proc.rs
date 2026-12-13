@@ -218,6 +218,7 @@ fn writes<'a>(surface: &Surface<'a>, node: &Cst, out: &mut BTreeSet<&'a str>) {
         | Rule::WakeStatement
         | Rule::BurnStatement
         | Rule::InExchStatement
+        | Rule::InEndStatement
         | Rule::OutCommitStatement => out.extend(places().take(1).map(root)),
         Rule::Swap | Rule::IndexedSwap | Rule::ArrayExchange | Rule::MemoryExchange => {
             out.extend(places().map(root));

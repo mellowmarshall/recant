@@ -30,8 +30,10 @@ pub fn flag(op: FlagOp) -> FlagOp {
         FlagOp::Burn => FlagOp::Unburn,
         FlagOp::Unburn => FlagOp::Burn,
         FlagOp::InExch => FlagOp::UnInExch,
+        FlagOp::InEnd => FlagOp::UnInEnd,
         FlagOp::OutCommit => FlagOp::UnOutCommit,
         FlagOp::UnInExch => FlagOp::InExch,
+        FlagOp::UnInEnd => FlagOp::InEnd,
         FlagOp::UnOutCommit => FlagOp::OutCommit,
     }
 }

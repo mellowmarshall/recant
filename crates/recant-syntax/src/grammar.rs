@@ -194,6 +194,10 @@ pub enum Rule {
     InExchStatement,
     /// `input exchange`
     InputExchange,
+    /// `in end statement`
+    InEndStatement,
+    /// `input end`
+    InputEnd,
     /// `out commit statement`
     OutCommitStatement,
     /// `output commit`
@@ -650,7 +654,7 @@ pub enum Rule {
 
 impl Rule {
     /// Every production, in the order of the grammar file.
-    pub const ALL: [Rule; 319] = [
+    pub const ALL: [Rule; 321] = [
         Rule::Program,
         Rule::ModuleHeader,
         Rule::EditionDeclaration,
@@ -744,6 +748,8 @@ impl Rule {
         Rule::BurnStatement,
         Rule::InExchStatement,
         Rule::InputExchange,
+        Rule::InEndStatement,
+        Rule::InputEnd,
         Rule::OutCommitStatement,
         Rule::OutputCommit,
         Rule::AssertStatement,
@@ -1068,6 +1074,8 @@ impl Rule {
             Rule::BurnStatement => "burn statement",
             Rule::InExchStatement => "in exch statement",
             Rule::InputExchange => "input exchange",
+            Rule::InEndStatement => "in end statement",
+            Rule::InputEnd => "input end",
             Rule::OutCommitStatement => "out commit statement",
             Rule::OutputCommit => "output commit",
             Rule::AssertStatement => "assert statement",
@@ -1393,6 +1401,8 @@ impl Rule {
             Rule::BurnStatement => &BODY_BURN_STATEMENT,
             Rule::InExchStatement => &BODY_IN_EXCH_STATEMENT,
             Rule::InputExchange => &BODY_INPUT_EXCHANGE,
+            Rule::InEndStatement => &BODY_IN_END_STATEMENT,
+            Rule::InputEnd => &BODY_INPUT_END,
             Rule::OutCommitStatement => &BODY_OUT_COMMIT_STATEMENT,
             Rule::OutputCommit => &BODY_OUTPUT_COMMIT,
             Rule::AssertStatement => &BODY_ASSERT_STATEMENT,
@@ -1657,6 +1667,7 @@ impl Rule {
             Rule::Wake => Some("wake"),
             Rule::WakeZero => Some("wakez"),
             Rule::InputExchange => Some("in_exch"),
+            Rule::InputEnd => Some("in_end"),
             Rule::OutputCommit => Some("out_commit"),
             Rule::NamespaceSeparator => Some("::"),
             Rule::Arrow => Some("=>"),
@@ -1767,7 +1778,7 @@ static BODY_CONTRACT_CONDITION: Node = Node::Alt(&[Node::Ref(Rule::Update), Node
 static BODY_CONTRACT_ASSIGNMENT: Node = Node::Seq(&[Node::Ref(Rule::Place), Node::Ref(Rule::Assign), Node::Ref(Rule::Expression)]);
 static BODY_STATEMENTS: Node = Node::Seq(&[Node::Ref(Rule::Statement), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Semicolon), Node::Ref(Rule::Statement)]))]);
 static BODY_SEMICOLON: Node = Node::Term(";");
-static BODY_STATEMENT: Node = Node::Alt(&[Node::Ref(Rule::SkipStatement), Node::Ref(Rule::MemoryExchange), Node::Ref(Rule::MemoryXor), Node::Ref(Rule::ArrayExchange), Node::Ref(Rule::ArrayXor), Node::Ref(Rule::ArrayUpdate), Node::Ref(Rule::Update), Node::Ref(Rule::Swap), Node::Ref(Rule::ParkStatement), Node::Ref(Rule::WakeStatement), Node::Ref(Rule::BurnStatement), Node::Ref(Rule::InExchStatement), Node::Ref(Rule::OutCommitStatement), Node::Ref(Rule::AssertStatement), Node::Ref(Rule::IfStatement), Node::Ref(Rule::MatchStatement), Node::Ref(Rule::CallStatement), Node::Ref(Rule::UncallStatement), Node::Ref(Rule::LoopStatement), Node::Ref(Rule::LocalStatement), Node::Ref(Rule::ForStatement), Node::Ref(Rule::WithStatement), Node::Ref(Rule::LetStatement)]);
+static BODY_STATEMENT: Node = Node::Alt(&[Node::Ref(Rule::SkipStatement), Node::Ref(Rule::MemoryExchange), Node::Ref(Rule::MemoryXor), Node::Ref(Rule::ArrayExchange), Node::Ref(Rule::ArrayXor), Node::Ref(Rule::ArrayUpdate), Node::Ref(Rule::Update), Node::Ref(Rule::Swap), Node::Ref(Rule::ParkStatement), Node::Ref(Rule::WakeStatement), Node::Ref(Rule::BurnStatement), Node::Ref(Rule::InExchStatement), Node::Ref(Rule::InEndStatement), Node::Ref(Rule::OutCommitStatement), Node::Ref(Rule::AssertStatement), Node::Ref(Rule::IfStatement), Node::Ref(Rule::MatchStatement), Node::Ref(Rule::CallStatement), Node::Ref(Rule::UncallStatement), Node::Ref(Rule::LoopStatement), Node::Ref(Rule::LocalStatement), Node::Ref(Rule::ForStatement), Node::Ref(Rule::WithStatement), Node::Ref(Rule::LetStatement)]);
 static BODY_SKIP_STATEMENT: Node = Node::Term("skip");
 static BODY_RECORD_FIELD_READ: Node = Node::Seq(&[Node::Special(Special::ModernEdition), Node::Ref(Rule::QualifiedName), Node::Ref(Rule::Dot), Node::Alt(&[Node::Ref(Rule::Identifier), Node::Ref(Rule::TupleIndex)]), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Dot), Node::Alt(&[Node::Ref(Rule::Identifier), Node::Ref(Rule::TupleIndex)])]))]);
 static BODY_PLACE: Node = Node::Seq(&[Node::Ref(Rule::QualifiedName), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Dot), Node::Alt(&[Node::Ref(Rule::Identifier), Node::Ref(Rule::TupleIndex)])]))]);
@@ -1802,6 +1813,8 @@ static BODY_WAKE_ZERO: Node = Node::Term("wakez");
 static BODY_BURN_STATEMENT: Node = Node::Seq(&[Node::Term("burn"), Node::Ref(Rule::Place)]);
 static BODY_IN_EXCH_STATEMENT: Node = Node::Seq(&[Node::Ref(Rule::InputExchange), Node::Ref(Rule::Place)]);
 static BODY_INPUT_EXCHANGE: Node = Node::Term("in_exch");
+static BODY_IN_END_STATEMENT: Node = Node::Seq(&[Node::Ref(Rule::InputEnd), Node::Ref(Rule::Place)]);
+static BODY_INPUT_END: Node = Node::Term("in_end");
 static BODY_OUT_COMMIT_STATEMENT: Node = Node::Seq(&[Node::Ref(Rule::OutputCommit), Node::Ref(Rule::Place)]);
 static BODY_OUTPUT_COMMIT: Node = Node::Term("out_commit");
 static BODY_ASSERT_STATEMENT: Node = Node::Seq(&[Node::Term("assert"), Node::Ref(Rule::Expression)]);
@@ -1973,7 +1986,7 @@ static BODY_MODERN_PARAMETER_LIST: Node = Node::Seq(&[Node::Ref(Rule::LeftParent
 static BODY_RECEIVER_PARAMETER: Node = Node::Seq(&[Node::Opt(&Node::Ref(Rule::SecretQualifier)), Node::Opt(&Node::Seq(&[Node::Ref(Rule::And), Node::Opt(&Node::Ref(Rule::MutableQualifier))])), Node::Opt(&Node::Ref(Rule::SecretQualifier)), Node::Term("self")]);
 static BODY_MODERN_PARAMETER: Node = Node::Alt(&[Node::Ref(Rule::ReceiverParameter), Node::Seq(&[Node::Opt(&Node::Ref(Rule::SecretQualifier)), Node::Ref(Rule::Identifier), Node::Ref(Rule::Colon), Node::Opt(&Node::Seq(&[Node::Ref(Rule::And), Node::Opt(&Node::Ref(Rule::MutableQualifier))])), Node::Ref(Rule::ModernType)]), Node::Ref(Rule::Parameter)]);
 static BODY_MODERN_BLOCK: Node = Node::Seq(&[Node::Ref(Rule::LeftBrace), Node::Opt(&Node::Seq(&[Node::Ref(Rule::ModernStatement), Node::Rep(&Node::Seq(&[Node::Ref(Rule::ModernBoundary), Node::Ref(Rule::ModernStatement)])), Node::Rep(&Node::Ref(Rule::Semicolon))])), Node::Ref(Rule::RightBrace)]);
-static BODY_MODERN_STATEMENT: Node = Node::Alt(&[Node::Ref(Rule::RetagStatement), Node::Ref(Rule::IndexedSwap), Node::Ref(Rule::SkipStatement), Node::Ref(Rule::MemoryExchange), Node::Ref(Rule::MemoryXor), Node::Ref(Rule::ArrayExchange), Node::Ref(Rule::ArrayXor), Node::Ref(Rule::ArrayUpdate), Node::Ref(Rule::Update), Node::Ref(Rule::Swap), Node::Ref(Rule::ParkStatement), Node::Ref(Rule::WakeStatement), Node::Ref(Rule::BurnStatement), Node::Ref(Rule::InExchStatement), Node::Ref(Rule::OutCommitStatement), Node::Ref(Rule::AssertStatement), Node::Ref(Rule::ModernIf), Node::Ref(Rule::ModernMatch), Node::Ref(Rule::ModernCall), Node::Ref(Rule::ModernUncall), Node::Ref(Rule::ModernLoop), Node::Ref(Rule::ModernLocal), Node::Ref(Rule::ModernFor), Node::Ref(Rule::ModernWith), Node::Ref(Rule::ModernLet)]);
+static BODY_MODERN_STATEMENT: Node = Node::Alt(&[Node::Ref(Rule::RetagStatement), Node::Ref(Rule::IndexedSwap), Node::Ref(Rule::SkipStatement), Node::Ref(Rule::MemoryExchange), Node::Ref(Rule::MemoryXor), Node::Ref(Rule::ArrayExchange), Node::Ref(Rule::ArrayXor), Node::Ref(Rule::ArrayUpdate), Node::Ref(Rule::Update), Node::Ref(Rule::Swap), Node::Ref(Rule::ParkStatement), Node::Ref(Rule::WakeStatement), Node::Ref(Rule::BurnStatement), Node::Ref(Rule::InExchStatement), Node::Ref(Rule::InEndStatement), Node::Ref(Rule::OutCommitStatement), Node::Ref(Rule::AssertStatement), Node::Ref(Rule::ModernIf), Node::Ref(Rule::ModernMatch), Node::Ref(Rule::ModernCall), Node::Ref(Rule::ModernUncall), Node::Ref(Rule::ModernLoop), Node::Ref(Rule::ModernLocal), Node::Ref(Rule::ModernFor), Node::Ref(Rule::ModernWith), Node::Ref(Rule::ModernLet)]);
 static BODY_RETAG_STATEMENT: Node = Node::Seq(&[Node::Term("retag"), Node::Alt(&[Node::Ref(Rule::ArrayElement), Node::Ref(Rule::Place)]), Node::Ref(Rule::Colon), Node::Ref(Rule::VariantTag), Node::Ref(Rule::ThinArrow), Node::Ref(Rule::VariantTag)]);
 static BODY_THIN_ARROW: Node = Node::Term("->");
 static BODY_METHOD_TARGET: Node = Node::Alt(&[Node::Seq(&[Node::Ref(Rule::Place), Node::Ref(Rule::LeftBracket), Node::Ref(Rule::Expression), Node::Ref(Rule::RightBracket), Node::Ref(Rule::Dot), Node::Ref(Rule::Identifier), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Dot), Node::Ref(Rule::Identifier)]))]), Node::Seq(&[Node::Ref(Rule::QualifiedName), Node::Ref(Rule::Dot), Node::Ref(Rule::Identifier), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Dot), Node::Ref(Rule::Identifier)]))])]);
@@ -2030,7 +2043,7 @@ static BODY_SCALAR_LIMIT: Node = Node::Seq(&[Node::Special(Special::ModernEditio
 static BODY_STEP_KEYWORD: Node = Node::Term("step_by");
 
 /// The terminals of the syntactic productions, longest first.
-pub static TERMINALS: [&str; 126] = [
+pub static TERMINALS: [&str; 127] = [
     "declassify",
     "out_commit",
     "decreases",
@@ -2045,6 +2058,7 @@ pub static TERMINALS: [&str; 126] = [
     "step_by",
     "assert",
     "import",
+    "in_end",
     "recant",
     "return",
     "secret",
@@ -2398,6 +2412,9 @@ pub const KW_IMPORT: &str = "import";
 
 /// The terminal `in`.
 pub const KW_IN: &str = "in";
+
+/// The terminal `in_end`.
+pub const INPUT_END: &str = "in_end";
 
 /// The terminal `in_exch`.
 pub const INPUT_EXCHANGE: &str = "in_exch";

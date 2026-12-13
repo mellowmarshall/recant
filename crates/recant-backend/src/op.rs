@@ -413,7 +413,8 @@ impl Op {
 
 /// The rule of a `Flag` operation. `Unburn` has none: no PISA-T
 /// instruction stops a forward run with `THorizon`, so the backend
-/// refuses it before selection (crate README, Burn).
+/// refuses it before selection (crate README, Burn). `in_end` has none
+/// either: PISA-T has no read of the input state.
 fn flag_rule(op: FlagOp) -> &'static str {
     match op {
         FlagOp::Park { z: false } => "park",
@@ -423,8 +424,10 @@ fn flag_rule(op: FlagOp) -> &'static str {
         FlagOp::Burn => "burn",
         FlagOp::Unburn => "unburn",
         FlagOp::InExch => "in_exch",
+        FlagOp::InEnd => "in_end",
         FlagOp::OutCommit => "out_commit",
         FlagOp::UnInExch => "un_in_exch",
+        FlagOp::UnInEnd => "un_in_end",
         FlagOp::UnOutCommit => "un_out_commit",
     }
 }

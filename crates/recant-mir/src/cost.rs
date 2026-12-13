@@ -45,9 +45,9 @@
 //!   jump, the conditional jumps of `if` and loops): `recant profile`'s
 //!   R-MIR `control` class.
 //! - `io`: each crossing of the I/O horizon (#3 §3.5, PISA-T `IN_EXCH`
-//!   and `OUT_COMMIT`): an `in_exch` or an `out_commit`, or its inverse,
-//!   which stops with `SHorizon` (`FlagOp::is_io`), the price table's
-//!   `io` class. It counts crossings, not words or bits: a horizon
+//!   and `OUT_COMMIT`): an `in_exch`, an `in_end` or an `out_commit`, or
+//!   its inverse, which stops with `SHorizon` (`FlagOp::is_io`), the price
+//!   table's `io` class. It counts crossings, not words or bits: a horizon
 //!   statement that takes no word is one crossing too.
 //!
 //! So `data + erased_bits / 32 + parks + memory + control + io` is the

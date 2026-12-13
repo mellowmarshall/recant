@@ -206,7 +206,11 @@ pub(crate) fn write_op_asm(op: Op, out: &mut String) {
             }
             FlagOp::InExch => one(out, "    IN_EXCH ", d),
             FlagOp::OutCommit => one(out, "    OUT_COMMIT ", d),
-            FlagOp::Unburn | FlagOp::UnInExch | FlagOp::UnOutCommit => {
+            FlagOp::Unburn
+            | FlagOp::InEnd
+            | FlagOp::UnInExch
+            | FlagOp::UnInEnd
+            | FlagOp::UnOutCommit => {
                 let ok = op.inst().write_text(out);
                 assert!(ok, "every operation is an instance of a rule of the table");
             }

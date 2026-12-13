@@ -115,8 +115,10 @@ pub(crate) fn stopped(
                             }
                             FlagOp::Wake { z } => (pd, *z),
                             FlagOp::InExch
+                            | FlagOp::InEnd
                             | FlagOp::OutCommit
                             | FlagOp::UnInExch
+                            | FlagOp::UnInEnd
                             | FlagOp::UnOutCommit => {
                                 return vec![(Cond::K(true), Replaced::Note(UNREACHED))];
                             }

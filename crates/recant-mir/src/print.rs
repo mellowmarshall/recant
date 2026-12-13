@@ -181,14 +181,16 @@ pub fn flag_op(op: FlagOp) -> &'static str {
         FlagOp::Burn => "burn",
         FlagOp::Unburn => "unburn",
         FlagOp::InExch => "in_exch",
+        FlagOp::InEnd => "in_end",
         FlagOp::OutCommit => "out_commit",
         FlagOp::UnInExch => "un_in_exch",
+        FlagOp::UnInEnd => "un_in_end",
         FlagOp::UnOutCommit => "un_out_commit",
     }
 }
 
 /// Every flag instruction, for the reader.
-pub const FLAG_OPS: [FlagOp; 10] = [
+pub const FLAG_OPS: [FlagOp; 12] = [
     FlagOp::Park { z: false },
     FlagOp::Park { z: true },
     FlagOp::Wake { z: false },
@@ -196,7 +198,9 @@ pub const FLAG_OPS: [FlagOp; 10] = [
     FlagOp::Burn,
     FlagOp::Unburn,
     FlagOp::InExch,
+    FlagOp::InEnd,
     FlagOp::OutCommit,
     FlagOp::UnInExch,
+    FlagOp::UnInEnd,
     FlagOp::UnOutCommit,
 ];

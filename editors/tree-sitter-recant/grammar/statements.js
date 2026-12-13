@@ -19,6 +19,7 @@ module.exports = {
     $.wake_statement,
     $.burn_statement,
     $.in_exch_statement,
+    $.in_end_statement,
     $.out_commit_statement,
     $.assert_statement,
     $.if_statement,
@@ -118,6 +119,7 @@ module.exports = {
   ),
 
   in_exch_statement: $ => seq('in_exch', field('target', $.place)),
+  in_end_statement: $ => seq('in_end', field('target', $.place)),
   out_commit_statement: $ => seq('out_commit', field('target', $.place)),
 
   burn_statement: $ => seq(

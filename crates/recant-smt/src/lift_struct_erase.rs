@@ -213,7 +213,8 @@ fn written(body: &[Stmt], out: &mut Vec<String>) {
             StmtKind::Park { x, .. }
             | StmtKind::Wake { x, .. }
             | StmtKind::Burn(x)
-            | StmtKind::InExch(x) => out.push(x.text.clone()),
+            | StmtKind::InExch(x)
+            | StmtKind::InEnd(x) => out.push(x.text.clone()),
             StmtKind::Swap(a, b) => out.extend([a.text.clone(), b.text.clone()]),
             StmtKind::If { t, f, .. } => {
                 written(t, out);

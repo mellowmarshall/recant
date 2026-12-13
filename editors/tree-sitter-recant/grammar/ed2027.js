@@ -111,7 +111,7 @@ module.exports = {
   _modern_statement: $ => choice(
     $.retag_statement, $.indexed_swap, $.skip_statement, $.memory_exchange, $.memory_xor, $.array_exchange, $.array_xor,
     $.array_update, $.update_statement, $.swap_statement, $.park_statement, $.wake_statement,
-    $.burn_statement, $.in_exch_statement, $.out_commit_statement, $.assert_statement,
+    $.burn_statement, $.in_exch_statement, $.in_end_statement, $.out_commit_statement, $.assert_statement,
     alias($.modern_let, $.let_statement), $.modern_if, $.modern_match, $.cant_statement, $.recant_statement,
     $.modern_loop, $.modern_local, $.range_for_statement, $.modern_with,
   ),

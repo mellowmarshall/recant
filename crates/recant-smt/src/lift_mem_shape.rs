@@ -51,6 +51,7 @@ fn has_mem(stmts: &[Stmt]) -> bool {
         | StmtKind::Wake { .. }
         | StmtKind::Burn(_)
         | StmtKind::InExch(_)
+        | StmtKind::InEnd(_)
         | StmtKind::OutCommit(_) => false,
     })
 }
@@ -74,6 +75,7 @@ fn has_mem_write(stmts: &[Stmt]) -> bool {
         | StmtKind::Wake { .. }
         | StmtKind::Burn(_)
         | StmtKind::InExch(_)
+        | StmtKind::InEnd(_)
         | StmtKind::OutCommit(_) => false,
     })
 }
@@ -100,6 +102,7 @@ fn mentions_any(stmts: &[Stmt], names: &HashSet<&str>) -> bool {
         | StmtKind::Wake { x, .. }
         | StmtKind::Burn(x)
         | StmtKind::InExch(x)
+        | StmtKind::InEnd(x)
         | StmtKind::OutCommit(x) => names.contains(x.text.as_str()),
         StmtKind::If { c, t, f, d } => {
             expr_mentions(c, names)

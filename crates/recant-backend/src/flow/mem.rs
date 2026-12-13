@@ -186,8 +186,8 @@ impl ProcCode<'_> {
     }
 
     /// The code of `dst := op src` at statement `j` of the block being
-    /// emitted. A park or wake of a variable in the frame, and an
-    /// `Unburn`, are refused ([`Error::Unsupported`]).
+    /// emitted. A park or wake of a variable in the frame, an `in_end`
+    /// and an `Unburn`, are refused ([`Error::Unsupported`]).
     pub(super) fn flag(
         &mut self,
         j: usize,
@@ -200,8 +200,13 @@ impl ProcCode<'_> {
             what,
         };
         match op {
-            // no PISA-T instruction stops a forward run with THorizon
-            FlagOp::Unburn | FlagOp::UnInExch | FlagOp::UnOutCommit => {
+            // no PISA-T instruction stops a forward run with THorizon or
+            // reads the input state
+            FlagOp::Unburn
+            | FlagOp::InEnd
+            | FlagOp::UnInExch
+            | FlagOp::UnInEnd
+            | FlagOp::UnOutCommit => {
                 return Err(refuse(recant_mir::print::flag_op(op)));
             }
             // a park flag belongs to a register: a parked word cannot go

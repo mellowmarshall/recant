@@ -91,8 +91,9 @@ pub enum Code {
     /// the required scalar or array element type, signedness, or bit width.
     TypeMismatch,
     /// A `with` whose setup cannot be uncomputed automatically (Law L6): the
-    /// setup burns, parks or wakes, directly or through a call, or the body
-    /// writes a word, field, array or memory the setup reads or writes.
+    /// setup burns, parks, wakes or crosses an I/O horizon, directly or
+    /// through a call, or the body writes a word, field, array or memory the
+    /// setup reads or writes.
     WithUncompute,
     #[doc = "Invalid enum definition."]
     EnumDefinition,

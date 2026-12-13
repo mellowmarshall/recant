@@ -59,7 +59,12 @@ pub(crate) fn forward(
                         machine::not_flag(&m.park[i.d as usize], &machine::flag(Some(*z))),
                         *z,
                     ),
-                    FlagOp::InExch | FlagOp::OutCommit | FlagOp::UnInExch | FlagOp::UnOutCommit => {
+                    FlagOp::InExch
+                    | FlagOp::InEnd
+                    | FlagOp::OutCommit
+                    | FlagOp::UnInExch
+                    | FlagOp::UnInEnd
+                    | FlagOp::UnOutCommit => {
                         return None;
                     }
                     FlagOp::Burn | FlagOp::Unburn => (pd, false),
@@ -158,7 +163,12 @@ pub(crate) fn backward(
                     ok.push(eq(f, &machine::live()));
                     ok.extend(z.then_some(zero));
                 }
-                FlagOp::InExch | FlagOp::OutCommit | FlagOp::UnInExch | FlagOp::UnOutCommit => {
+                FlagOp::InExch
+                | FlagOp::InEnd
+                | FlagOp::OutCommit
+                | FlagOp::UnInExch
+                | FlagOp::UnInEnd
+                | FlagOp::UnOutCommit => {
                     return None;
                 }
                 FlagOp::Burn | FlagOp::Unburn => {

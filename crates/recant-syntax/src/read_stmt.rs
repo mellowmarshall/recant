@@ -359,6 +359,18 @@ impl Reader<'_> {
                     span,
                 })
             }
+            (Rule::InEndStatement, [], [], [], [x]) => {
+                let (x, ty) = self.write_place(x)?;
+                if ty.is_some_and(ScalarType::is_wide) {
+                    let mut locals = self.locals.borrow_mut();
+                    let msg = "in_end requires a word of at most 32 bits".to_string();
+                    crate::typecheck::err(x.span, msg, &mut locals.errors);
+                }
+                RawStmt::Core(Stmt {
+                    kind: StmtKind::InEnd(x),
+                    span,
+                })
+            }
             (Rule::OutCommitStatement, [], [], [], [x]) => {
                 let path = self.place(x)?;
                 let mut locals = self.locals.borrow_mut();

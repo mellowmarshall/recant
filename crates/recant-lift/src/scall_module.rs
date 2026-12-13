@@ -232,6 +232,7 @@ fn stmts(body: &[Stmt], map: &HashMap<String, String>) -> Vec<Stmt> {
                 },
                 StmtKind::Burn(x) => StmtKind::Burn(name(x, map)),
                 StmtKind::InExch(x) => StmtKind::InExch(name(x, map)),
+                StmtKind::InEnd(x) => StmtKind::InEnd(name(x, map)),
                 StmtKind::OutCommit(x) => StmtKind::OutCommit(name(x, map)),
                 StmtKind::If { c, t, f, d } => StmtKind::If {
                     c: expr(c, map),

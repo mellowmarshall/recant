@@ -212,6 +212,7 @@ statement = skip statement
           | wake statement
           | burn statement
           | in exch statement
+          | in end statement
           | out commit statement
           | assert statement
           | if statement
@@ -294,6 +295,10 @@ wake zero = "wakez" ;
 burn statement = "burn", place ;
 in exch statement = input exchange, place ;
 input exchange = "in_exch" ;
+(* in_end x: x ^= 1 when no input word is left, else x ^= 0; it takes no
+   word. Its inverse stops with SHorizon and has no surface form. *)
+in end statement = input end, place ;
+input end = "in_end" ;
 out commit statement = output commit, place ;
 output commit = "out_commit" ;
 
@@ -670,7 +675,8 @@ modern block = left brace,
 
 modern statement = retag statement | indexed swap | skip statement | memory exchange | memory xor | array exchange | array xor
                  | array update | update | swap | park statement | wake statement
-                 | burn statement | in exch statement | out commit statement | assert statement
+                 | burn statement | in exch statement | in end statement | out commit statement
+                 | assert statement
                  | modern if | modern match | modern call | modern uncall | modern loop
                  | modern local | modern for | modern with | modern let ;
 

@@ -83,7 +83,10 @@ impl Analyzer<'_> {
                     self.record_read_write(Location::Place(self.place_path(place)), ctx, effects);
                 }
             }
-            Syntax::ParkStatement | Syntax::WakeStatement | Syntax::InExchStatement => {
+            Syntax::ParkStatement
+            | Syntax::WakeStatement
+            | Syntax::InExchStatement
+            | Syntax::InEndStatement => {
                 if let Some(place) = children(node, Syntax::Place).next() {
                     self.record_read_write(Location::Place(self.place_path(place)), ctx, effects);
                 }

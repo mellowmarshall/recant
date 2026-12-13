@@ -96,7 +96,7 @@ impl Terms<'_, '_> {
             StmtKind::Park { z, x } => format!("SPark{{{}, {}}}", flag(*z), self.var(&x.text)),
             StmtKind::Wake { z, x } => format!("SWake{{{}, {}}}", flag(*z), self.var(&x.text)),
             StmtKind::Burn(x) => format!("SBurn{{{}}}", self.var(&x.text)),
-            StmtKind::InExch(_) | StmtKind::OutCommit(_) => {
+            StmtKind::InExch(_) | StmtKind::InEnd(_) | StmtKind::OutCommit(_) => {
                 return Err(Diagnostic::new(
                     Code::Syntax,
                     s.span,

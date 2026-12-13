@@ -634,7 +634,7 @@ fn invert_stmt(s: &Stmt) -> Result<Stmt, String> {
         },
         // a memory access is its own inverse
         k @ (StmtKind::Skip | StmtKind::Swap(..) | StmtKind::Mem { .. }) => k.clone(),
-        StmtKind::InExch(_) | StmtKind::OutCommit(_) => {
+        StmtKind::InExch(_) | StmtKind::InEnd(_) | StmtKind::OutCommit(_) => {
             return Err("an I/O horizon has no inverse statement".into());
         }
         StmtKind::Burn(x) => {

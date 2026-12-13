@@ -22,6 +22,7 @@ fn examples() -> Vec<(String, PathBuf, String)> {
     .map(|e| e.expect("directory entry").path())
     .chain([
         dir.join("../io/stream.rc"),
+        dir.join("../io/until_end.rc"),
         dir.join("../arithmetic/words.rc"),
     ])
     .filter(|p| p.extension().is_some_and(|x| x == "rc"))

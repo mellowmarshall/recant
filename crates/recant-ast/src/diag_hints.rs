@@ -87,7 +87,7 @@ impl Code {
                 "match scalar and array element types, use `<$`/`>>$` for signed types (`i8`/`i16`/`i32`/`i64`) and `<`/`>>` for unsigned types (`u8`/`u16`/`u32`/`u64`), and keep literals and shifts within the type's width"
             }
             Code::WithUncompute => {
-                "keep the setup to reversible computation (no `burn`, `park` or `wake`), and have the body write only words the setup neither reads nor writes: copy a `let` temporary out with `out ^= t` instead of changing it"
+                "keep the setup to reversible computation (no `burn`, `park`, `wake` or I/O horizon), and have the body write only words the setup neither reads nor writes: copy a `let` temporary out with `out ^= t` instead of changing it"
             }
             Code::EnumDefinition => "declare at least one variant with a unique name",
             Code::MatchPattern => {

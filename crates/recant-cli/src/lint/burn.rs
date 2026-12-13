@@ -116,7 +116,9 @@ impl Scan<'_> {
                     put(facts, &x.text, right);
                     put(facts, &y.text, left);
                 }
-                StmtKind::Mem { x, .. } | StmtKind::InExch(x) => put(facts, &x.text, None),
+                StmtKind::Mem { x, .. } | StmtKind::InExch(x) | StmtKind::InEnd(x) => {
+                    put(facts, &x.text, None)
+                }
                 StmtKind::Park { z, x } | StmtKind::Wake { z, x } => {
                     if *z {
                         refine_word(facts, &x.text, 0);
@@ -205,6 +207,7 @@ fn forget_writes(facts: &mut Facts, body: &[Stmt]) {
                 | StmtKind::Mem { x, .. }
                 | StmtKind::Burn(x)
                 | StmtKind::InExch(x)
+                | StmtKind::InEnd(x)
                 | StmtKind::Park { x, .. }
                 | StmtKind::Wake { x, .. } => {
                     put(facts, &x.text, None);

@@ -69,6 +69,7 @@ pub(crate) fn keyword_detail(word: &str) -> &'static str {
         "assert" => "Checks a condition during execution.",
         "burn" => "Erases a public word.",
         "in_exch" => "Exchanges a zeroed public word with the next input stream word.",
+        "in_end" => "XORs 1 into a word when no input stream word is left, else 0.",
         "out_commit" => "Commits a public word to the output stream.",
         "skip" => "Leaves the store unchanged.",
         "m" => "Accesses a word in data memory.",

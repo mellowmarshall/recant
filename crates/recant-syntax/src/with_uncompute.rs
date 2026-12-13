@@ -339,6 +339,10 @@ impl<'a> Table<'a> {
                 e.read_write(&x.text);
                 e.irreversible(st.span, "in_exch", None);
             }
+            StmtKind::InEnd(x) => {
+                e.read_write(&x.text);
+                e.irreversible(st.span, "in_end", None);
+            }
             StmtKind::OutCommit(x) => {
                 e.reads.insert(&x.text);
                 e.irreversible(st.span, "out_commit", None);

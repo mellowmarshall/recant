@@ -138,6 +138,7 @@ fn invert_core(st: &Stmt) -> Stmt {
         | StmtKind::Mem { .. }
         | StmtKind::Burn(_)
         | StmtKind::InExch(_)
+        | StmtKind::InEnd(_)
         | StmtKind::OutCommit(_) => st.kind.clone(),
     };
     Stmt {

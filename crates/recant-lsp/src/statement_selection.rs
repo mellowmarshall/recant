@@ -112,10 +112,11 @@ pub(crate) fn holds(node: &Cst, rules: &[Rule]) -> bool {
     rules.contains(&node.rule) || node.kids.iter().any(|child| holds(child, rules))
 }
 
-pub(crate) const IRREVERSIBLE: [Rule; 5] = [
+pub(crate) const IRREVERSIBLE: [Rule; 6] = [
     Rule::BurnStatement,
     Rule::ParkStatement,
     Rule::WakeStatement,
     Rule::InExchStatement,
+    Rule::InEndStatement,
     Rule::OutCommitStatement,
 ];

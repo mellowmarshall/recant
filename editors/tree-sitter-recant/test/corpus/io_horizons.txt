@@ -4,6 +4,7 @@ I/O horizons on struct fields
 
 procedure main
   in_exch s.x;
+  in_end s.x;
   out_commit s.x
 
 ---
@@ -13,6 +14,10 @@ procedure main
     name: (identifier)
     body: (statements
       (in_exch_statement
+        target: (place
+          base: (identifier)
+          field: (identifier)))
+      (in_end_statement
         target: (place
           base: (identifier)
           field: (identifier)))

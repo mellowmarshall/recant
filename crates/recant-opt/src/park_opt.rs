@@ -128,8 +128,10 @@ impl ParkPrice {
             FlagOp::Burn
             | FlagOp::Unburn
             | FlagOp::InExch
+            | FlagOp::InEnd
             | FlagOp::OutCommit
             | FlagOp::UnInExch
+            | FlagOp::UnInEnd
             | FlagOp::UnOutCommit => None,
         }
     }

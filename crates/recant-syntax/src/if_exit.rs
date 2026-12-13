@@ -443,7 +443,8 @@ fn collect_core_writes(
         StmtKind::Update { x, .. }
         | StmtKind::Mem { x, .. }
         | StmtKind::Burn(x)
-        | StmtKind::InExch(x) => {
+        | StmtKind::InExch(x)
+        | StmtKind::InEnd(x) => {
             direct.insert(x.text.clone());
         }
         StmtKind::Swap(x, y) => {

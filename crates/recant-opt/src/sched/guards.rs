@@ -422,8 +422,10 @@ fn park_flags(members: &[Block], n: usize) -> (Vec<Option<bool>>, Vec<Option<boo
                 FlagOp::Burn
                 | FlagOp::Unburn
                 | FlagOp::InExch
+                | FlagOp::InEnd
                 | FlagOp::OutCommit
                 | FlagOp::UnInExch
+                | FlagOp::UnInEnd
                 | FlagOp::UnOutCommit => {}
             }
             seen[s] = true;

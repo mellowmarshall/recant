@@ -114,9 +114,12 @@ pub(crate) fn rmir_class(s: &Seen<'_>, after: bool) -> (&'static str, Class) {
         Ran::Instr(Oriented::Flag { op, .. }) => {
             let class = match op {
                 FlagOp::Burn | FlagOp::Unburn => Class::Burn,
-                FlagOp::InExch | FlagOp::OutCommit | FlagOp::UnInExch | FlagOp::UnOutCommit => {
-                    Class::Io
-                }
+                FlagOp::InExch
+                | FlagOp::InEnd
+                | FlagOp::OutCommit
+                | FlagOp::UnInExch
+                | FlagOp::UnInEnd
+                | FlagOp::UnOutCommit => Class::Io,
                 FlagOp::Park { .. } | FlagOp::Wake { .. } => Class::Park,
             };
             (recant_mir::print::flag_op(op), class)

@@ -59,7 +59,8 @@ fn write_targets(node: &Cst, writes: &mut BTreeSet<usize>) {
     let count = match node.rule {
         Swap | IndexedSwap | ArrayExchange => 2,
         Update | ArrayUpdate | ArrayXor | MemoryExchange | MemoryXor | ConstAssignment
-        | RetagStatement | InExchStatement | BurnStatement | ParkStatement | WakeStatement => 1,
+        | RetagStatement | InExchStatement | InEndStatement | BurnStatement | ParkStatement
+        | WakeStatement => 1,
         Argument if node.kids.iter().any(|k| k.rule == MutableQualifier) => 1,
         _ => 0,
     };

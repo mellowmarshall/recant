@@ -11,6 +11,7 @@ const URI: &str = "file:///keyword-docs.rc";
 const FALLBACK: &str = "Recant keyword.";
 const IMPL_DOC: &str = "Defines inherent methods on a struct or enum in this module.";
 const EXCHANGE: &str = "Exchanges a zeroed public word with the next input stream word.";
+const END: &str = "XORs 1 into a word when no input stream word is left, else 0.";
 const COMMIT: &str = "Commits a public word to the output stream.";
 const STRIDE: &str = "Steps a range or const array loop by a positive constant stride.";
 const TRUE_DOC: &str = "Boolean literal with value 1.";
@@ -37,7 +38,7 @@ const YES: bool = true
 const NO: bool = false
 fn main() {
   for i in (0..4).rev().step_by(2) { x += i }
-  in_exch x; out_commit x
+  in_exch x; in_end x; out_commit x
   impl += 1
 }
 ";
@@ -54,6 +55,7 @@ procedure main
   mut += 1
   while += 1
   in_exch x
+  in_end x
   out_commit x
 ";
 
@@ -135,9 +137,11 @@ fn underscored_keywords_have_hover_and_completion() {
     let mut s = Session::start();
     for (text, marker, word, doc) in [
         (MODERN, "in_exch x", "in_exch", EXCHANGE),
+        (MODERN, "in_end x", "in_end", END),
         (MODERN, "out_commit x", "out_commit", COMMIT),
         (MODERN, "step_by(2)", "step_by", STRIDE),
         (LEGACY, "in_exch x", "in_exch", EXCHANGE),
+        (LEGACY, "in_end x", "in_end", END),
         (LEGACY, "out_commit x", "out_commit", COMMIT),
     ] {
         let hover = s.hover(text, marker, 3);
@@ -145,10 +149,12 @@ fn underscored_keywords_have_hover_and_completion() {
     }
     let modern = s.complete(MODERN, "  impl += 1", "  impl += 1\n  ");
     assert_eq!(detail(&modern, "in_exch"), EXCHANGE);
+    assert_eq!(detail(&modern, "in_end"), END);
     assert_eq!(detail(&modern, "out_commit"), COMMIT);
     assert_eq!(detail(&modern, "step_by"), STRIDE);
     let legacy = s.complete(LEGACY, "  out_commit x", "  out_commit x\n  ");
     assert_eq!(detail(&legacy, "in_exch"), EXCHANGE);
+    assert_eq!(detail(&legacy, "in_end"), END);
     assert_eq!(detail(&legacy, "out_commit"), COMMIT);
     assert!(find(&legacy, "step_by").is_none(), "{legacy:?}");
     for (prefix, label) in [

@@ -30,7 +30,7 @@ pub(super) fn is_park(op: &str) -> bool {
 
 fn io_kind(op: &str) -> Option<&'static str> {
     match op {
-        "flag InExch" | "flag UnInExch" => Some("in"),
+        "flag InExch" | "flag UnInExch" | "flag InEnd" | "flag UnInEnd" => Some("in"),
         "flag OutCommit" | "flag UnOutCommit" => Some("out"),
         _ => None,
     }

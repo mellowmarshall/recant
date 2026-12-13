@@ -44,6 +44,12 @@ impl Input {
         })
     }
 
+    pub(crate) fn names_dir(file: &str) -> bool {
+        std::fs::canonicalize(file)
+            .and_then(std::fs::metadata)
+            .is_ok_and(|m| m.is_dir())
+    }
+
     pub(crate) fn read_file_cached(file: &str, cache: &mut CheckCache) -> Result<Self, Exit> {
         let (context, identity, identity_canonical) = pin(file, false, false);
         let src = cache

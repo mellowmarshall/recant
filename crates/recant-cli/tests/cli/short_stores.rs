@@ -92,7 +92,7 @@ fn a_store_without_every_variable_names_the_ones_it_leaves_out() {
         assert_eq!(r.code, Exit::Usage, "{engine}: {r:?}");
         assert!(
             r.err
-                .contains("--store has 1 words for 2 variables; it leaves out _arr"),
+                .contains("--store has 1 word for 2 variables; it leaves out _arr"),
             "{engine}: {r:?}"
         );
     }
@@ -108,7 +108,7 @@ fn a_store_without_every_variable_names_the_ones_it_leaves_out() {
     assert_eq!(r.code, Exit::Diagnostics, "{r:?}");
     assert!(
         r.out
-            .contains("start store has 1 words for 2 variables; it leaves out _arr"),
+            .contains("start store has 1 word for 2 variables; it leaves out _arr"),
         "{r:?}"
     );
 }
@@ -144,6 +144,78 @@ fn an_end_store_that_leaves_out_a_word_not_zero_at_the_end_fails() {
             "{engine}: {r:?}"
         );
     }
+}
+
+#[test]
+fn a_start_and_an_end_store_fill_to_one_length() {
+    let even = Temp::with(
+        "short-lines-even.rc",
+        &format!(
+            "// run: [5, 0] m [0, 0, 0, 0, 0] -> [5, 0] m [0, 5]\n// run: [5, 0] -> [5, 0] m [0, 5, 0, 0, 0]\n{ARRAY}"
+        ),
+    );
+    let odd = Temp::with(
+        "short-lines-odd.rc",
+        &format!(
+            "// run: [5, 0] m [0, 0, 0, 0, 7] -> [5, 0] m [0, 5]\n// run: [5, 0] -> [5, 0] m [0, 5, 0, 0, 3]\n{ARRAY}"
+        ),
+    );
+    for engine in ENGINES {
+        let r = test(engine, even.path());
+        assert_eq!(r.code, Exit::Ok, "{engine}: {r:?}");
+        assert!(r.out.contains("2/2 vectors"), "{engine}: {r:?}");
+        let r = test(engine, odd.path());
+        assert_eq!(r.code, Exit::Diagnostics, "{engine}: {r:?}");
+        assert!(r.out.contains("0/2 vectors"), "{engine}: {r:?}");
+    }
+}
+
+/// The vector count and the totals of `recant diff` of `file` with itself.
+fn diffed(file: &Path, args: &[&str]) -> Vec<String> {
+    let f = file.to_str().expect("path");
+    let mut all = vec!["diff", f, f];
+    all.extend(args);
+    let r = recant(&all);
+    assert_eq!(r.code, Exit::Ok, "{r:?}");
+    assert!(!r.err.contains("SMem"), "{r:?}");
+    (r.out.lines())
+        .filter(|l| l.starts_with("Vectors:") || l.starts_with("TOTAL"))
+        .map(String::from)
+        .collect()
+}
+
+#[test]
+fn diff_fills_short_run_lines_and_a_short_store() {
+    let short = Temp::with(
+        "short-diff.rc",
+        &format!("// run: [5, 0] -> [5, 0] m [0, 5]\n{ARRAY}"),
+    );
+    let full = Temp::with(
+        "full-diff.rc",
+        &format!("// run: [5, 0] m [0, 0, 0, 0] -> [5, 0] m [0, 5, 0, 0]\n{ARRAY}"),
+    );
+    let want = diffed(full.path(), &[]);
+    assert!(
+        want[0].ends_with("energy vectors completed on both sides: 1"),
+        "{want:?}"
+    );
+    assert!(
+        want.iter().any(|l| l.contains("rmir_energy_aj_hi")),
+        "{want:?}"
+    );
+    assert_eq!(diffed(short.path(), &[]), want);
+    let store = diffed(short.path(), &["--store", "5,0"]);
+    assert_eq!(store, diffed(full.path(), &["--store", "5,0 m 0,0,0,0"]));
+    assert_eq!(store, want);
+}
+
+#[test]
+fn lint_fix_verifies_a_safe_fix_on_short_run_lines() {
+    let src = "// run: [5, 0] -> [5, 0] m [0, 5]\nn\narray a[4]\n\nprocedure main\n  a[1] += n;\n  n += 0\n";
+    let t = Temp::with("short-lint.rc", src);
+    let r = recant(&["lint", t.path().to_str().expect("path"), "--diff"]);
+    assert!(r.out.contains("-  n += 0"), "{r:?}");
+    assert!(r.out.contains("+  a[1] += n\n"), "{r:?}");
 }
 
 #[test]
@@ -207,7 +279,7 @@ fn a_built_native_program_fills_a_short_store_with_zero() {
     let (code, _, err) = run(&["--store", "5"]);
     assert_eq!(code, Some(2), "{err}");
     assert!(
-        err.contains("--store has 1 words for 2 variables; it leaves out the last 1"),
+        err.contains("--store has 1 word for 2 variables; it leaves out the last 1"),
         "{err}"
     );
 }

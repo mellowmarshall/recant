@@ -166,13 +166,19 @@ pub struct ProgramBudgets {
     pub costed: Costed,
     #[doc = "In-source `#[budget(...)]` limits for `costed`."]
     pub budgets: Vec<Budget>,
+    #[doc = "The declared data memory a run line may leave out (#2012); 0 for a lifted program, which has no run lines."]
+    pub memory: usize,
 }
 
 /// The native program `file` (its id `id`), or `None` when the compiler
 /// refuses it.
 pub fn native(id: &str, file: &Path) -> Result<Option<Costed>, String> {
-    let mut cache = ProgramCache::default();
-    Ok(cache.load_native(id, file)?.map(|p| p.costed))
+    Ok(native_program(id, file)?.map(|p| p.costed))
+}
+
+/// [`native`] with its in-source budgets and declared data memory.
+pub fn native_program(id: &str, file: &Path) -> Result<Option<ProgramBudgets>, String> {
+    ProgramCache::default().load_native(id, file)
 }
 
 /// The examples under `root`, by id (the path from `root`), sorted.
@@ -320,6 +326,7 @@ pub fn all_with_budgets(root: &Path) -> Result<Vec<ProgramBudgets>, String> {
         out.push(ProgramBudgets {
             costed,
             budgets: Vec::new(),
+            memory: 0,
         });
     }
     Ok(out)

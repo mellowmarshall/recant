@@ -19,11 +19,7 @@ pub(super) struct Built {
 
 impl Built {
     pub(super) fn msize(&self) -> usize {
-        self.arrays
-            .iter()
-            .map(|a| (a.base + a.len) as usize)
-            .max()
-            .unwrap_or(0)
+        recant_ast::contracts::declared_words(&self.arrays).unwrap_or(0) as usize
     }
 }
 

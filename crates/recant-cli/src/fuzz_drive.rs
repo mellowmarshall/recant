@@ -50,12 +50,7 @@ fn memory(
     layout_err: Option<&str>,
     used: bool,
 ) -> Result<u32, String> {
-    let declared = sub
-        .arrays
-        .iter()
-        .map(|r| r.base.saturating_add(r.len))
-        .max();
-    if let Some(n) = declared {
+    if let Some(n) = recant_ast::contracts::declared_words(&sub.arrays) {
         return Ok(n);
     }
     let used = used || sub.clauses.iter().any(|c| reads_memory(&c.term));

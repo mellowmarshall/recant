@@ -145,10 +145,17 @@ fn verify_burn(src: &str, original: &Checked, fixed: &Module) -> bool {
 }
 
 fn verify_execution(src: &str, original: &Checked, fixed: &Module, burn: bool) -> bool {
-    let vectors = if original.library && crate::named_runs::has_named(src) {
+    let vectors: Result<Vec<Run>, String> = if original.library && crate::named_runs::has_named(src)
+    {
         Err(crate::named_runs::NO_MAIN.into())
     } else {
-        crate::named_runs::runs_prepared(src, &original.mir, original.layout.as_ref())
+        crate::named_runs::runs_prepared(src, &original.mir, original.layout.as_ref()).and_then(
+            |rs| {
+                (rs.iter())
+                    .map(|r| r.filled(&original.mir.vars, original.memory))
+                    .collect()
+            },
+        )
     };
     let (Ok(original), Ok(fixed), Ok(vectors)) =
         (wf::check(&original.mir), wf::check(fixed), vectors)

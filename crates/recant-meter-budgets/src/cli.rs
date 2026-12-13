@@ -8,10 +8,9 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_pisa_worst_cases_cover_the_core_on_every_example_run",
         &[
-            // 326_899 before #2012 parsed each memory program again for
-            // its declared arrays (349_837 spent × 1.25; 239_313 before
-            // #2000, 183_765 before #1471)
-            (Parse, 437_297),
+            // 239_313 before #2000 added scoped/sha2.rc and scoped/aes.rc
+            // (261_519 spent × 1.25; 183_765 before #1471)
+            (Parse, 326_899),
             // 86_563 before #2000 (236_706 spent × 1.25; 85_087 before #938)
             (Compile, 295_883),
             // 5_638_381 before #2000 (6_489_247 spent × 1.25; 4_409_745

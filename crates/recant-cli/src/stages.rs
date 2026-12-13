@@ -349,8 +349,9 @@ pub fn start(m: &Module, o: &RunOpts) -> Result<Vec<u32>, Exit> {
             match recant_ast::runs::filled(s, &m.vars, 0) {
                 Err(e) => format!("--store {e} {HINT}"),
                 Ok(_) => format!(
-                    "--store has {} words; the program has {n} variables ({}) and no data memory {HINT}",
-                    s.len(),
+                    "--store has {}; the program has {} ({}) and no data memory {HINT}",
+                    recant_ast::runs::count(s.len(), "word"),
+                    recant_ast::runs::count(n, "variable"),
                     m.vars.join(" ")
                 ),
             },

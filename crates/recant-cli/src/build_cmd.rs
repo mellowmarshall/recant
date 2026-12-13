@@ -175,7 +175,7 @@ fn locate(input: &Input, manifest: Option<&Manifest>) -> (String, Option<PathBuf
 }
 
 fn declared(arrays: &[Region]) -> Option<u32> {
-    Some(recant_ast::contracts::declared_words(arrays)).filter(|&n| n > 0)
+    recant_ast::contracts::declared_words(arrays).filter(|&n| n > 0)
 }
 
 fn gate_budgets(

@@ -310,7 +310,7 @@ impl Module {
     /// arrays: the memory is the words the store gives).
     pub fn declared_memory(&self, arrays: &[recant_ast::contracts::Region]) -> usize {
         match self.uses_memory() {
-            true => recant_ast::contracts::declared_words(arrays) as usize,
+            true => recant_ast::contracts::declared_words(arrays).unwrap_or(0) as usize,
             false => 0,
         }
     }

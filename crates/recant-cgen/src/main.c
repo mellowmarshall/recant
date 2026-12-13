@@ -195,7 +195,7 @@ int main(int argc, char **argv)
             return rc_usage(argv[0]);
         }
         if (n < rc_vars) {
-            fprintf(stderr, "--store has %lu words for %lu variables; it leaves out the last %lu\n", (unsigned long)n, (unsigned long)rc_vars, (unsigned long)(rc_vars - n));
+            fprintf(stderr, "--store has %lu word%s for %lu variable%s; it leaves out the last %lu\n", (unsigned long)n, n == 1 ? "" : "s", (unsigned long)rc_vars, rc_vars == 1 ? "" : "s", (unsigned long)(rc_vars - n));
             return 2;
         }
         if (n > rc_vars && !RC_MEMORY) {

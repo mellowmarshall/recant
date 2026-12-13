@@ -175,7 +175,7 @@ fn a_named_mismatch_prints_decoded_stores() {
     assert_eq!(r.code, Exit::Diagnostics, "{r:?}");
     assert!(
         r.out
-            .contains("end store has 1 words for 2 variables; it leaves out y"),
+            .contains("end store has 1 word for 2 variables; it leaves out y"),
         "{r:?}"
     );
 }

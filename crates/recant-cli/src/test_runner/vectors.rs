@@ -102,9 +102,9 @@ pub(super) fn vector(
         .and_then(|n| u32::try_from(n).ok())
     else {
         failures.push(format!(
-            "start store has {} words for {} variables",
-            r.start.len(),
-            m.vars.len()
+            "start store has {} for {} and no data memory",
+            recant_ast::runs::count(r.start.len(), "word"),
+            recant_ast::runs::count(m.vars.len(), "variable")
         ));
         return;
     };

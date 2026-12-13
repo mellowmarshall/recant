@@ -39,6 +39,8 @@ pub enum Engine {
     Mir,
     /// The compiled program on the emulator (no fuel, a step limit).
     Emu,
+    #[doc = "The program's C99 built with the host `cc` (no fuel, no step limit; `recant run` and `recant test` only)."]
+    Native,
 }
 
 /// How to run a program.
@@ -419,6 +421,10 @@ fn run_cmd<'a>(
     )?;
     let check = crate::run_check::mode(get)?;
     let run_val = |f: &str| val(f).filter(|_| !(check.both && f == "--engine"));
+    let opts = run_opts(&run_val, get("--backward").is_some(), check.both, true)?;
+    if opts.engine == Engine::Native && get("--json").is_some() {
+        return Err("--json requires --engine mir or emu".into());
+    }
     Ok(Cmd::Run {
         trace: crate::run_trace::parse_limit(
             get("--trace").is_some(),
@@ -429,7 +435,7 @@ fn run_cmd<'a>(
         file: files.pop().unwrap_or_default(),
         stdin,
         stdin_filepath: stdin_filepath.map(str::to_owned),
-        opts: run_opts(&run_val, get("--backward").is_some(), check.both)?,
+        opts,
         input: input_words(run_val("--input"))?,
         opt: get("--opt").is_some(),
         sets,
@@ -491,10 +497,12 @@ pub(crate) fn run_opts<'a>(
     val: &impl Fn(&str) -> Option<&'a str>,
     backward: bool,
     both: bool,
+    native: bool,
 ) -> Result<RunOpts, String> {
     let engine = match val("--engine") {
         None | Some("mir") => Engine::Mir,
         Some("emu") => Engine::Emu,
+        Some("native") if native => Engine::Native,
         Some(e) => return Err(format!("unknown engine `{e}`: mir, emu or both")),
     };
     let only = |f: &str, e: Engine, why: &str| match val(f) {
@@ -504,17 +512,17 @@ pub(crate) fn run_opts<'a>(
     only(
         "--fuel",
         Engine::Mir,
-        "mir: PISA-T has no fuel (recant-backend README, Stops)",
+        "mir: PISA-T and native programs have no fuel (recant-backend README, Stops)",
     )?;
     only(
         "--budget",
         Engine::Mir,
-        "mir: PISA-T has no iteration budget",
+        "mir: PISA-T and native programs have no iteration budget",
     )?;
     only(
         "--steps",
         Engine::Emu,
-        "emu: the R-MIR interpreter is bounded by fuel",
+        "emu: the R-MIR interpreter is bounded by fuel, and a native program by its stack",
     )?;
     let num = |f: &str, d: u32| val(f).map_or(Ok(d), |v| word(v).map_err(|e| format!("{f}: {e}")));
     // a step count is a word, as fuel and budget are (decimal or 0x hex)

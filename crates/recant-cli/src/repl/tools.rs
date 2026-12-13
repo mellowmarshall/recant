@@ -194,7 +194,7 @@ pub(super) fn fuzz(defs: &Defs, limits: Limits, rest: &str) -> Result<Reply, Str
         iterations,
         seed,
         engine: match limits.engine {
-            Engine::Mir => Engines::Mir,
+            Engine::Mir | Engine::Native => Engines::Mir,
             Engine::Emu => Engines::Emu,
         },
         max_steps: u32::try_from(limits.steps).unwrap_or(u32::MAX).max(1),

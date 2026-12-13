@@ -69,7 +69,7 @@ impl<'a, 'm> Bench<'a, 'm> {
         start: Vec<u32>,
     ) -> Result<Self, crate::exit::Exit> {
         let emu = match engine {
-            Engine::Mir => None,
+            Engine::Mir | Engine::Native => None,
             Engine::Emu => {
                 let msize = (start.len() - c.module().vars.len()) as u32;
                 Some(stages::build_mem(c, msize)?)

@@ -96,7 +96,7 @@ fn entry(i: usize, r: &Json) -> Result<Entry, String> {
     };
     let emu = |k: &str| match engine {
         Engine::Emu => count(k),
-        Engine::Mir => Ok(0),
+        Engine::Mir | Engine::Native => Ok(0),
     };
     let median_ns = field("timing")?
         .get("median_ns")

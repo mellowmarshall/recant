@@ -21,6 +21,7 @@ pub(super) fn name(e: Engine) -> &'static str {
     match e {
         Engine::Mir => "mir",
         Engine::Emu => "emu",
+        Engine::Native => "native",
     }
 }
 
@@ -34,7 +35,7 @@ pub(super) fn parse(text: &str) -> Option<Engine> {
 
 pub(super) fn unit(e: Engine) -> &'static str {
     match e {
-        Engine::Mir => "steps",
+        Engine::Mir | Engine::Native => "steps",
         Engine::Emu => "instructions",
     }
 }
@@ -56,7 +57,7 @@ impl<'a> Runner<'a> {
         limits: Limits,
     ) -> Result<Runner<'a>, String> {
         let compiled = match limits.engine {
-            Engine::Mir => None,
+            Engine::Mir | Engine::Native => None,
             Engine::Emu => Some(compile(checked, msize)?),
         };
         Ok(Runner {

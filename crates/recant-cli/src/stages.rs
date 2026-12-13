@@ -422,6 +422,11 @@ pub(crate) fn execute(m: &Module, o: &RunOpts, input: &[u32]) -> Result<Executed
             }
             Ok(emulated(&b, run, o.steps))
         }
+        Engine::Native => {
+            let ran = crate::native_run::execute(m, o.backward, &store, input)?;
+            (last, output) = (ran.2, ran.3);
+            Ok((ran.0, ran.1))
+        }
     })?;
     Ok((line, exit, last, output))
 }

@@ -1,6 +1,8 @@
 static int rc_usage(const char *argv0)
 {
-    fprintf(stderr, "usage: %s [--backward] [--store W,W,...] [--input W,W,...]\n"
+    fprintf(stderr, "usage: %s [--backward] [--store W,W,...] [--input W,W,... | --input-file F] [--output-bytes]\n"
+            "--input-file F: the input words are F's byte count, then one word per byte;\n"
+            "--output-bytes: each output word's low byte goes to stdout, and the run line to stderr;\n"
             "the words are decimal or 0x hexadecimal, separated by commas; --store is the\n"
             "variables then the data memory; the program has no fuel: a recursion that\n"
             "uses more than RC_MAX_STACK bytes of stack stops with SFuel\n", argv0);
@@ -8,6 +10,40 @@ static int rc_usage(const char *argv0)
 }
 
 static const size_t rc_vars = RC_NVARS;
+
+static int rc_file_words(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    size_t cap = 4096;
+    int c;
+    if (f == NULL) {
+        fprintf(stderr, "%s: cannot open\n", path);
+        return 0;
+    }
+    rc_in = (uint32_t *)malloc(cap * sizeof *rc_in);
+    rc_in_len = 1;
+    while (rc_in != NULL && (c = fgetc(f)) != EOF) {
+        if (rc_in_len == cap) {
+            uint32_t *grown = (uint32_t *)realloc(rc_in, 2 * cap * sizeof *rc_in);
+            if (grown == NULL) {
+                free(rc_in);
+            }
+            rc_in = grown;
+            cap *= 2;
+        }
+        if (rc_in != NULL) {
+            rc_in[rc_in_len++] = (uint32_t)c;
+        }
+    }
+    if (rc_in == NULL || ferror(f) || (uint64_t)(rc_in_len - 1) > 0xffffffffu) {
+        fclose(f);
+        fprintf(stderr, "%s: cannot read\n", path);
+        return 0;
+    }
+    fclose(f);
+    rc_in[0] = (uint32_t)(rc_in_len - 1);
+    return 1;
+}
 
 static int rc_words(const char *s, uint32_t **out, size_t *n)
 {
@@ -78,6 +114,7 @@ int main(int argc, char **argv)
     int back = 0;
     const char *store = NULL;
     const char *input = NULL;
+    const char *input_file = NULL;
     int i;
     size_t k;
     rc_stack_base = (uintptr_t)&back;
@@ -87,8 +124,12 @@ int main(int argc, char **argv)
             back = 1;
         } else if (strcmp(argv[i], "--store") == 0 && i + 1 < argc) {
             store = argv[++i];
-        } else if (strcmp(argv[i], "--input") == 0 && i + 1 < argc) {
+        } else if (strcmp(argv[i], "--input") == 0 && i + 1 < argc && input_file == NULL) {
             input = argv[++i];
+        } else if (strcmp(argv[i], "--input-file") == 0 && i + 1 < argc && input == NULL) {
+            input_file = argv[++i];
+        } else if (strcmp(argv[i], "--output-bytes") == 0) {
+            rc_bytes = 1;
         } else {
             return rc_usage(argv[0]);
         }
@@ -119,20 +160,23 @@ int main(int argc, char **argv)
     if (input != NULL && !rc_words(input, &rc_in, &rc_in_len)) {
         return rc_usage(argv[0]);
     }
+    if (input_file != NULL && !rc_file_words(input_file)) {
+        return 7;
+    }
     if (back) {
         rc_main_b(v);
     } else {
         rc_main_f(v);
     }
-    putchar('[');
+    fputc('[', rc_line());
     for (k = 0; k < rc_vars; k++) {
-        printf("%s%lu", k ? ", " : "", (unsigned long)v[k]);
+        fprintf(rc_line(), "%s%lu", k ? ", " : "", (unsigned long)v[k]);
     }
     for (k = 0; k < rc_msize; k++) {
-        printf("%s%lu", k + rc_vars ? ", " : "", (unsigned long)rc_m[k]);
+        fprintf(rc_line(), "%s%lu", k + rc_vars ? ", " : "", (unsigned long)rc_m[k]);
     }
-    putchar(']');
+    fputc(']', rc_line());
     rc_print_out();
-    putchar('\n');
+    fputc('\n', rc_line());
     return 0;
 }

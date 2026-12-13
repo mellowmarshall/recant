@@ -37,6 +37,7 @@ pub(crate) fn engine_name(e: Engine) -> &'static str {
     match e {
         Engine::Mir => "mir",
         Engine::Emu => "emu",
+        Engine::Native => "native",
     }
 }
 

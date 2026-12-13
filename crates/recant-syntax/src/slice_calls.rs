@@ -104,10 +104,15 @@ impl<'a> SliceCall<'a> {
                     let same = prev.name.text == arg.name.text;
                     if same && crate::slice_check::overlap((prev, other), (arg, param)).is_none() {
                         let [lo1, hi1] = prev.range.as_deref().cloned().expect("a range");
-                        if let (Some(left), Some(right)) =
-                            (lt(lo.clone(), hi1), lt(lo1, hi.clone()))
-                        {
-                            self.checks.push(none(bin(BinOp::And, left, right)));
+                        if let (Some(left), Some(right), Some(first), Some(second)) = (
+                            lt(lo.clone(), hi1.clone()),
+                            lt(lo1.clone(), hi.clone()),
+                            lt(lo1, hi1),
+                            lt(lo.clone(), hi.clone()),
+                        ) {
+                            let full = bin(BinOp::And, first, second);
+                            let meet = bin(BinOp::And, left, right);
+                            self.checks.push(none(bin(BinOp::And, meet, full)));
                         }
                     }
                 }

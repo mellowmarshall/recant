@@ -208,3 +208,34 @@ fn slices_refuse_constant_overlaps_and_written_bounds() {
         "{recursive}"
     );
 }
+
+#[test]
+fn slices_with_an_empty_range_never_overlap() {
+    let head =
+        "a b c d\narray g[8]\n\nprocedure nop(array x[], array y[])\n  skip\n\nprocedure main\n";
+    let constant = Temp::with(
+        "slice-empty-const.rc",
+        &format!("{head}  call nop(g[2..2], g[0..8])\n"),
+    );
+    let r = recant(&["check", constant.path().to_str().expect("path")]);
+    assert_eq!(r.code, Exit::Ok, "{r:?}");
+    let runtime = Temp::with(
+        "slice-empty-run.rc",
+        &format!("{head}  call nop(g[a..b], g[c..d])\n"),
+    );
+    let file = runtime.path().to_str().expect("path");
+    for engine in ["mir", "emu", "native"] {
+        let set = |a: &str, b: &str, c: &str, d: &str| {
+            let words = [("a", a), ("b", b), ("c", c), ("d", d)];
+            words.map(|(k, v)| format!("{k}={v}"))
+        };
+        let empty = set("2", "2", "0", "8");
+        let args: Vec<&str> = empty.iter().flat_map(|kv| ["--set", kv.as_str()]).collect();
+        let r = run(file, engine, &args);
+        assert_eq!(r.code, Exit::Ok, "{engine}: {r:?}");
+        let meet = set("2", "3", "0", "8");
+        let args: Vec<&str> = meet.iter().flat_map(|kv| ["--set", kv.as_str()]).collect();
+        let r = run(file, engine, &args);
+        assert_eq!(r.out.trim(), "stop SAssert", "{engine}: {r:?}");
+    }
+}

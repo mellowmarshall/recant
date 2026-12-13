@@ -109,7 +109,7 @@ pub(crate) fn overlap(a: (&Arg, &Param), b: (&Arg, &Param)) -> Option<bool> {
         }
     };
     let ((lo1, hi1), (lo2, hi2)) = (constant(a.0)?, constant(b.0)?);
-    Some(lo2 < hi1 && lo1 < hi2)
+    Some(lo1 < hi1 && lo2 < hi2 && lo2 < hi1 && lo1 < hi2)
 }
 
 /// The call-level rules of the slice arguments of one call of `callee`.

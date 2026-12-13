@@ -116,7 +116,7 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
             // new and raised budgets alone (whole `aes128::encrypt_block`);
             // #1179 raised Emu, Interp, Lift, LiftIr and SmtIr by its
             // new budgets alone (whole `aes128::decrypt_block`)
-            (Emu, 1_094_574_688),
+            (Emu, 1_132_574_688),
             // #53 raised Interp by its differential η report's budget
             // alone (2_800_000)
             // #25 raised Emu, Interp, Query, Egraph, Compile, Lift, Core and
@@ -131,11 +131,13 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
             // #2022 raised Emu, Parse, Compile and Core by the raises of its
             // example-run sweep (scoped/ekf_q16.rc), its native C sweep
             // (Parse) and its AUV tick (one EKF step on the core) alone
-            (Interp, 188_000_000),
+            // #2046 raised Emu, Interp, Parse, Compile and Child by its
+            // `spec/apps/grid_phasor.rc` frames' budget alone
+            (Interp, 191_500_000),
             (Query, 2_656_000_000),
             (Egraph, 3_315_000),
-            (Parse, 54_369_519),
-            (Compile, 662_703_983),
+            (Parse, 54_679_519),
+            (Compile, 663_803_983),
             (Lift, 800_100),
             (Deflate, 1_400_000),
             (Extern, 2_200_000),
@@ -147,7 +149,7 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
             (Bank, 1_200_000),
             (Deck, 150_000_000),
             (DeckScan, 45_000_000),
-            (Child, 770),
+            (Child, 782),
         ],
     ),
 ];

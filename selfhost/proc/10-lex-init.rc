@@ -65,7 +65,7 @@ procedure init_tables
 
 procedure read_source
   in_exch nsrc;
-  assert nsrc + 4 <= SRC_MAX;
+  assert nsrc + 6 <= SRC_MAX;
   from j == 0 do
     skip
   loop
@@ -90,6 +90,7 @@ procedure pack_bytes
   burn i
 
 procedure close_token
+  assert ntok + 1 < TOK_MAX;
   ts[ntok] ^= start;
   tl[ntok] ^= pos - start;
   tw[ntok] ^= pack;

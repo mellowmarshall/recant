@@ -128,6 +128,6 @@ fn a_recursion_budget_is_refused_exactly_over_the_worst_case() {
     let call = figures.iter().find(|(s, _)| *s == Site::Instr(2, 1));
     assert_eq!(
         call.map(|c| c.1.clone()),
-        Some(Ok(Events([0, 0, 0, 0, 0, (1 << 32) - 1])))
+        Some(Ok(Events([0, 0, 0, 0, 0, (1 << 32) - 1, 0])))
     );
 }

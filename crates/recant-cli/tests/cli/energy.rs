@@ -73,7 +73,8 @@ fn hand(l: &Level, p: &Params, eta: f64, hi: bool, n_cmos: f64) -> (f64, f64) {
         + priced(Class::Burn, "burn");
     let steps = priced(Class::Park, "park")
         + priced(Class::Memory, "memory")
-        + priced(Class::Control, "control");
+        + priced(Class::Control, "control")
+        + priced(Class::Io, "io");
     ((data + steps) / n_cmos, data / n_cmos)
 }
 
@@ -426,7 +427,7 @@ fn every_output_is_labelled_and_tagged() {
         format!("  carried by: {inputs}, class memory [SIM on I], class control [I]{tagged}\n");
     assert!(
         t.contains(&format!(
-            "counts: forward 4, uncompute 0, burn 0, park 0, memory 0, control 5\n{}",
+            "counts: forward 4, uncompute 0, burn 0, park 0, memory 0, control 5, io 0\n{}",
             ""
         )),
         "{t}"

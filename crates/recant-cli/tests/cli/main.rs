@@ -130,6 +130,7 @@ mod indexed_scalar_calls;
 mod init_manifest;
 mod init_v2;
 mod io;
+mod io_energy;
 mod lifted_opt;
 mod lifted_opt_mem;
 mod lifted_store_mixed;

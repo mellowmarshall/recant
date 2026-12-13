@@ -30,7 +30,7 @@ fn an_entry_point_over_its_budget_does_not_build() {
         &format!("# a budget\n{DOT} main data<=5 erased_bits<=0\n"),
     );
     assert_eq!(code, Exit::Diagnostics);
-    let worst = "the worst case is data=7 erased_bits=0 fanouts=13 parks=0 memory=0 control=5";
+    let worst = "the worst case is data=7 erased_bits=0 fanouts=13 parks=0 memory=0 control=5 io=0";
     let want = format!(
         "{DOT}:20: R-NRG-003 over-budget: `main` is over its budget data<=5 ({path}:2): this statement takes data to 7; {worst}\n"
     );
@@ -162,8 +162,8 @@ fn cost_blames_each_statement_and_its_events_add_up() {
         "{}",
         r.out
     );
-    assert!(r.out.contains("{\"name\":\"main\",\"worst\":{\"data\":7,\"erased_bits\":0,\"fanouts\":13,\"parks\":0,\"memory\":0,\"control\":5},\"unbounded\":null,\"aj\":{\"lo\":"), "{}", r.out);
-    let first = "{\"code\":\"R-NRG-001\",\"name\":\"statement-events\",\"severity\":\"note\",\"program\":\"spec/lang/examples/dot_product.rc\",\"procedure\":\"main\",\"line\":18,\"site\":\"block 0 statement 0\",\"text\":\"call dot;\",\"message\":\"data=3 erased_bits=0 fanouts=6 parks=0 memory=0 control=2\",\"events\":{\"data\":3,\"erased_bits\":0,\"fanouts\":6,\"parks\":0,\"memory\":0,\"control\":2}}";
+    assert!(r.out.contains("{\"name\":\"main\",\"worst\":{\"data\":7,\"erased_bits\":0,\"fanouts\":13,\"parks\":0,\"memory\":0,\"control\":5,\"io\":0},\"unbounded\":null,\"aj\":{\"lo\":"), "{}", r.out);
+    let first = "{\"code\":\"R-NRG-001\",\"name\":\"statement-events\",\"severity\":\"note\",\"program\":\"spec/lang/examples/dot_product.rc\",\"procedure\":\"main\",\"line\":18,\"site\":\"block 0 statement 0\",\"text\":\"call dot;\",\"message\":\"data=3 erased_bits=0 fanouts=6 parks=0 memory=0 control=2 io=0\",\"events\":{\"data\":3,\"erased_bits\":0,\"fanouts\":6,\"parks\":0,\"memory\":0,\"control\":2,\"io\":0}}";
     assert!(r.out.contains(first), "{}", r.out);
     assert!(
         r.out

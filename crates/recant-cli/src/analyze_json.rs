@@ -2,14 +2,15 @@
 //! rules): a table for people, and JSON (`--json`). Every figure is
 //! labelled by its parameter set (`recant_energy::label`) with the tags
 //! that carry it, as `recant profile --energy` does. This is the one
-//! statement of the JSON schema, `recant-analyze/6` (2: each site's `rust`
+//! statement of the JSON schema, `recant-analyze/7` (2: each site's `rust`
 //! line and `cmos`, #266; 3: the set's own calibration, `"set"`, `"gate"`
 //! and `"omitted"`, #23; 4: `"opt"`, #344; 5: real `"erasure_sites"` array
-//! and per-procedure `"eta_breakeven"`, #52; 6: `"deny"`, #1015):
+//! and per-procedure `"eta_breakeven"`, #52; 6: `"deny"`, #1015; 7: the
+//! `io` class, #483):
 //!
 //! ```text
 //! {
-//!   "schema": "recant-analyze/6",
+//!   "schema": "recant-analyze/7",
 //!   "calibration": "CALIBRATED" | "UNCALIBRATED", "set": STRING,   the set's calibration line
 //!   "gate": "open" | "closed", "omitted": STRING | null,             as in profile_energy's schema
 //!   "file": STRING, "lift": STRING | null,
@@ -56,7 +57,7 @@ use recant_energy::{Breakeven, Estimate, EtaBreakeven, Params, eta_breakeven_of}
 use recant_syntax::render::string;
 
 /// The schema's name and version.
-pub const SCHEMA: &str = "recant-analyze/6";
+pub const SCHEMA: &str = "recant-analyze/7";
 
 /// How many cost sites the table shows per procedure.
 const SHOWN: usize = 5;

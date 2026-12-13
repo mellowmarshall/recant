@@ -47,7 +47,11 @@ assert "energy/lock is configured but missing" in c["hint"], c
 assert c["hint"].endswith("Fix the energy lockfile that energy.lock names in recant.toml."), c
 "#,
     );
-    write(&dir, "energy/lock", "# one\nsrc/main.rc main 1 0 0 0 0 0\n");
+    write(
+        &dir,
+        "energy/lock",
+        "# one\nsrc/main.rc main 1 0 0 0 0 0 0\n",
+    );
     passing(
         &scratch,
         &dir,
@@ -61,9 +65,9 @@ assert c["hint"] == "Fix the energy lockfile that energy.lock names in recant.to
     write(
         &dir,
         "energy/lock",
-        "# three\n\nsrc/main.rc main 1 2 3 4 5 6\n\
+        "# three\n\nsrc/main.rc main 1 2 3 4 5 6 7\n\
          src/main.rc loop unbounded a loop with no bound\n\
-         src/main.rc lifted 1 2 3 4 5 6 contract 1 1 1 1 1 1\n",
+         src/main.rc lifted 1 2 3 4 5 6 7 contract 1 1 1 1 1 1 1\n",
     );
     passing(
         &scratch,
@@ -77,7 +81,7 @@ assert c["status"] == "ok" and c["version"] == "3 entries", c
         ("src/main.rc main 1 2 3\n", "energy.lock:1: not `PROGRAM"),
         ("src/main.rc main\n", "energy.lock:1: not `PROGRAM"),
         (
-            "src/main.rc main 1 0 0 0 0 0\nsrc/main.rc main 2 0 0 0 0 0\n",
+            "src/main.rc main 1 0 0 0 0 0 0\nsrc/main.rc main 2 0 0 0 0 0 0\n",
             "energy.lock:2: src/main.rc main twice",
         ),
     ] {
@@ -374,7 +378,7 @@ fn doctor_project_runs_all_configured_checks_in_order() {
     write(
         &dir,
         "energy/lock",
-        "src/main.rc main 1 0 0 0 0 0\nsrc/main.rc aux 2 0 0 0 0 0\n",
+        "src/main.rc main 1 0 0 0 0 0 0\nsrc/main.rc aux 2 0 0 0 0 0 0\n",
     );
     let path = dir.to_str().expect("UTF-8 path");
     let order = r#"

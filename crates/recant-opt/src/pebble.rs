@@ -36,8 +36,9 @@
 //! operation, with each call in `main` priced at its own `control` event
 //! and its callee's inferred worst case), `bit` per `erased_bits` (32 for
 //! each burn), `memory` per `memory` event and `control` per `control`
-//! event. `fanouts` has no price (`recant_mir::cost`), and `parks` is
-//! `crate::park_opt::ParkPrice`'s. The default weighs `data` and
+//! event. `fanouts` has no price (`recant_mir::cost`), nor has `io` (the
+//! pipeline leaves a module with I/O as it is, `Module::has_io`), and
+//! `parks` is `crate::park_opt::ParkPrice`'s. The default weighs `data` and
 //! `erased_bits` 1 and the rest 0, so a burn is 32 updates. [`calibrated`]
 //! derives every weight from a CALIBRATED stage-2 set (#1000).
 //!

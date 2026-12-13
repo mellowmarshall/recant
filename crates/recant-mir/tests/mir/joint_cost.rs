@@ -4,7 +4,7 @@
 //! single-loop caps respected when tighter, 0-pass loops and dead tails
 //! pruned, and invalid (shared or nested) counters safely ignored.
 
-use recant_mir::cost::{Events, Joint, Plan, Step, infer, statement, under, writes};
+use recant_mir::cost::{CLASS_COUNT, Events, Joint, Plan, Step, infer, statement, under, writes};
 use recant_mir::interp::{Ran, Site, State, run_seen};
 use recant_mir::ir::{Dir, Module};
 use recant_mir::lower::lower;
@@ -16,7 +16,7 @@ fn module(src: &str) -> Module {
     m
 }
 
-fn own_of(m: &Module) -> Vec<[u64; 6]> {
+fn own_of(m: &Module) -> Vec<[u64; CLASS_COUNT]> {
     let costs = infer(m);
     m.main
         .blocks

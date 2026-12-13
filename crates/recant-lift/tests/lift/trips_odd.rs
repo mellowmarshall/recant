@@ -16,14 +16,14 @@ use crate::suite;
 use recant_lift::Lifted;
 use recant_lift::relation::Header;
 use recant_lift::trips::{Count, Form, Sum, restate};
-use recant_mir::cost::{Events, Joint, Plan, Step, infer, statement, under, writes};
+use recant_mir::cost::{CLASS_COUNT, Events, Joint, Plan, Step, infer, statement, under, writes};
 use recant_mir::interp::{Ran, Site, State, Stop, run_seen};
 use recant_mir::ir::Dir;
 
 const GCD: &str = "suite::arith::gcd";
 
 /// `gcd`'s `main` under the contract: energy.lock's column.
-const UNDER: Events = Events([981, 0, 993, 0, 0, 649]);
+const UNDER: Events = Events([981, 0, 993, 0, 0, 649, 0]);
 
 fn lifted() -> Lifted {
     recant_lift::lift(suite::ir(), GCD).expect("gcd lifts")
@@ -383,7 +383,7 @@ fn runs_under_the_contract_stay_within_its_worst_case() {
         .collect();
     let u = under(&l.module, &costs, &caps, &joints).expect("bounded");
     assert_eq!(u, UNDER);
-    let own: Vec<[u64; 6]> = l
+    let own: Vec<[u64; CLASS_COUNT]> = l
         .module
         .main
         .blocks
@@ -407,7 +407,7 @@ fn runs_under_the_contract_stay_within_its_worst_case() {
         &joints,
     )
     .expect("plan");
-    for k in 0..6 {
+    for k in 0..CLASS_COUNT {
         let s: u64 = plan
             .heaviest(&own, k)
             .into_iter()

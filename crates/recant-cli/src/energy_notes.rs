@@ -8,7 +8,7 @@
 //! ```text
 //! {"code", "name", "severity": "note" | "error", "program", "procedure",
 //!  "line": N | null, "site", "text", "message",
-//!  "events": {"data", "erased_bits", "fanouts", "parks", "memory", "control"} | null}
+//!  "events": {"data", "erased_bits", "fanouts", "parks", "memory", "control", "io"} | null}
 //! ```
 //!
 //! `line` and `text` are the source line and its text (null and "" for a

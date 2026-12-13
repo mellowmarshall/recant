@@ -120,9 +120,8 @@ fn class(i: Instr, cond: bool, data: Class) -> Class {
         Instr::Park { .. } | Instr::Wake { .. } | Instr::Parkz { .. } | Instr::Wakez { .. } => {
             Class::Park
         }
-        Instr::Exch { .. } | Instr::Mxor { .. } | Instr::In { .. } | Instr::Out { .. } => {
-            Class::Memory
-        }
+        Instr::Exch { .. } | Instr::Mxor { .. } => Class::Memory,
+        Instr::In { .. } | Instr::Out { .. } => Class::Io,
         Instr::Halt
         | Instr::Bnz { .. }
         | Instr::Cbnz { .. }

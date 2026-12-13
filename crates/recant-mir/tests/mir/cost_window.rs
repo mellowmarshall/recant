@@ -1,4 +1,4 @@
-use recant_mir::cost::{Events, infer, worst_in};
+use recant_mir::cost::{Events, class, infer, worst_in};
 use recant_mir::interp::{Ran, State, Stop, run_seen};
 use recant_mir::ir::{BinOp, Dir, Expr, Link, Module, Region};
 use recant_mir::{lower, wf};
@@ -77,26 +77,48 @@ fn array_loop_bounds_count_at_most_nine_top_passes_in_each_direction() {
     }
 }
 
+fn named(counts: &[(&str, u64)]) -> Events {
+    let mut e = Events::default();
+    for (c, n) in counts {
+        e.0[class(c).unwrap()] = *n;
+    }
+    e
+}
+
 #[test]
 fn inferred_event_counts_for_loop_inductive() {
     let m = module(SOURCE);
     let costs = infer(&m);
     for (name, expected) in [
-        (XOR, Events([11, 0, 10, 0, 9, 60])),
-        (BAND, Events([38, 0, 19, 0, 18, 150])),
+        (
+            XOR,
+            named(&[
+                ("data", 11),
+                ("fanouts", 10),
+                ("memory", 9),
+                ("control", 60),
+            ]),
+        ),
+        (
+            BAND,
+            named(&[
+                ("data", 38),
+                ("fanouts", 19),
+                ("memory", 18),
+                ("control", 150),
+            ]),
+        ),
     ] {
         let idx = m.procs.iter().position(|proc| proc.name == name).unwrap();
         assert_eq!(costs.of(Some(idx)), &Ok(expected));
     }
     assert_eq!(
         costs.main,
-        Ok(Events([
-            55_834_574_900,
-            0,
-            8_589_934_624,
-            0,
-            27,
-            77_309_411_561
+        Ok(named(&[
+            ("data", 55_834_574_900),
+            ("fanouts", 8_589_934_624),
+            ("memory", 27),
+            ("control", 77_309_411_561),
         ]))
     );
 }
@@ -106,7 +128,7 @@ fn assert_exceeds_window(m: &Module, words: &[u32], expected_accesses: u64) {
     let mut input = words.to_vec();
     for dir in [Dir::Forward, Dir::Backward] {
         let (outcome, events, tests) = measure(m, dir, &input);
-        assert_eq!(events.0[4], expected_accesses);
+        assert_eq!(events.0[class("memory").unwrap()], expected_accesses);
         assert_eq!(tests, 11);
         let bound = worst_in(m, &costs, None, dir).unwrap();
         assert!(events.within(bound), "{dir:?}: {events:?} {bound:?}");

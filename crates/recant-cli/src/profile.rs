@@ -26,7 +26,7 @@
 //!   `FlagOp::Wake`); PISA-T `PARK`, `WAKE`, `PARKZ`, `WAKEZ`.
 //! - `memory`: R-MIR `<=> m[e]` and `^= m[e]` (`Instr::Mem`); PISA-T
 //!   `EXCH` and `MXOR` (data-memory accesses, spill moves and the saved
-//!   links of calls), `IN_EXCH` and `OUT_COMMIT`. Register-immediate
+//!   links of calls). Register-immediate
 //!   updates to the spill address register (`XORI r29`) are ALU
 //!   instructions (`forward`/`uncompute`, or `control` inside condition
 //!   code), matching `recant-core-model`.
@@ -36,6 +36,9 @@
 //!   link register (call linkage, `regs::stack`, `regs::link`); and the
 //!   code of a condition, its temporaries included (the backend's head and
 //!   tail pieces, `At::Head` and `At::Tail`), except its memory steps.
+//! - `io`: a crossing of the I/O horizon (#3 §3.5, #483). R-MIR
+//!   `in_exch` and `out_commit` (`FlagOp::is_io`); PISA-T `IN_EXCH` and
+//!   `OUT_COMMIT`.
 //!
 //! **u, the uncomputation overhead,** is uncompute / forward at each level
 //! (none when the run has no forward operation). A data operation is
@@ -148,17 +151,23 @@ pub enum Class {
     Memory,
     /// Calls, branches, block ends, linkage and condition code.
     Control,
+    /// A crossing of the I/O horizon.
+    Io,
 }
 
 /// Every class with its name, in the order of a [`Level`]'s counts.
-pub const CLASSES: [(Class, &str); 6] = [
+pub const CLASSES: [(Class, &str); 7] = [
     (Class::Forward, "forward"),
     (Class::Uncompute, "uncompute"),
     (Class::Burn, "burn"),
     (Class::Park, "park"),
     (Class::Memory, "memory"),
     (Class::Control, "control"),
+    (Class::Io, "io"),
 ];
+
+/// The number of classes: the length of [`CLASSES`] and of a [`Level`]'s counts.
+pub const CLASS_COUNT: usize = CLASSES.len();
 
 /// Why a level's run did not reach its end (module doc, Stopped runs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -213,10 +222,10 @@ pub struct Level {
     /// The engine's own step count (recant-meter).
     pub steps: u64,
     /// The steps of each class, in the order of [`CLASSES`].
-    pub classes: [u64; 6],
+    pub classes: [u64; CLASS_COUNT],
     /// The steps of each operation (an R-MIR statement kind, a PISA-T
     /// mnemonic), by class.
-    pub ops: BTreeMap<String, [u64; 6]>,
+    pub ops: BTreeMap<String, [u64; CLASS_COUNT]>,
 }
 
 impl Level {

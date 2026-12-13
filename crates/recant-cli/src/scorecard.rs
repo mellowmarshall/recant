@@ -220,7 +220,7 @@ pub(crate) fn level_report(
         Some(n) => Some(profitability_of(l, params, n)?),
         None => None,
     };
-    let mut counts = [0u64; 6];
+    let mut counts = [0u64; crate::profile::CLASS_COUNT];
     for (c, _) in CLASSES {
         counts[c as usize] = l.get(c);
     }

@@ -8,7 +8,7 @@ use super::loop_runs::{Choice, Query};
 use super::plan::{Loop, Node, Plan, Runs, Step};
 use super::preserves::{Known, loop_links, propagate_level, writes_self};
 use super::recur::{self, Chain};
-use super::{Refused, Unbounded};
+use super::{CLASS_COUNT, Refused, Unbounded};
 use crate::interp::Site;
 use crate::ir::{Dir, Link, Proc};
 
@@ -444,7 +444,7 @@ impl DirBound {
 
     pub(crate) fn steps_for_over(
         &self,
-        own: &[[u64; 6]],
+        own: &[[u64; CLASS_COUNT]],
         k: usize,
         emit_steps: EmitSteps<'_>,
     ) -> Option<Vec<(Site, u64)>> {

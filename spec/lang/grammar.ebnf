@@ -144,8 +144,8 @@ procedure = { attribute }, "procedure", qualified name, [ parameter list ],
    #[budget(CLASS <= N, ...)]; any other is R-SYN-001. A budget limit is
    tried first: its identifier is followed by "<=", which a lint name never
    is, so `deny(thermodynamic_loss)` falls back to the lone identifier.
-   Each CLASS is one of the six event classes of recant_mir::cost (data,
-   erased_bits, fanouts, parks, memory, control) and each N a const word.
+   Each CLASS is one of the seven event classes of recant_mir::cost (data,
+   erased_bits, fanouts, parks, memory, control, io) and each N a const word.
    Like a contract clause, an attribute is read and then erased before
    lowering: the core terms, R-MIR and PISA-T are those of the same program
    without it. recant analyze and recant check refuse a run in which a

@@ -14,7 +14,7 @@ use recant_cli::analyze::{Analysis, Counts, Tier, analyze, tier};
 use recant_cli::analyze_json::{SCHEMA, json, procs};
 use recant_cli::args::{EnergyOpts, RunOpts};
 use recant_cli::exit::Exit;
-use recant_cli::profile::{Class, profile};
+use recant_cli::profile::{CLASS_COUNT, Class, profile};
 use recant_energy::{DEFAULT_PATH, default_set};
 
 /// The default options: the default set, N_CMOS from the counts.
@@ -194,7 +194,7 @@ fn a_callee_owns_its_activations_steps() {
 fn a_recursive_procedure_counts_each_step_once() {
     let (a, _) = first_line("fibonacci.rc");
     let fib = a.names.iter().find(|(_, n)| n == "fib").expect("fib").0;
-    assert_eq!(a.rmir.inclusive[&fib], [14, 0, 0, 0, 0, 19]);
+    assert_eq!(a.rmir.inclusive[&fib], [14, 0, 0, 0, 0, 19, 0]);
     for (at, l) in [(&a.rmir, &a.profile.rmir), (&a.pisa, &a.profile.pisa)] {
         let main = at.own[&None];
         let rest: Vec<u64> = l.classes.iter().zip(&main).map(|(t, m)| t - m).collect();
@@ -218,7 +218,7 @@ fn attribution_adds_up_to_the_profile() {
                 &a.profile.rmir.classes, &p.rmir.classes,
                 "{what}: the same run"
             );
-            let sum = at.own.values().fold([0; 6], |mut s, c| {
+            let sum = at.own.values().fold([0; CLASS_COUNT], |mut s, c| {
                 s.iter_mut().zip(c).for_each(|(x, y)| *x += y);
                 s
             });
@@ -239,7 +239,7 @@ fn attribution_adds_up_to_the_profile() {
                 );
             }
             let lines = at.lines.iter().filter(|((q, _), _)| q.is_none());
-            let by_line = lines.fold([0; 6], |mut s, (_, c)| {
+            let by_line = lines.fold([0; CLASS_COUNT], |mut s, (_, c)| {
                 s.iter_mut().zip(c).for_each(|(x, y)| *x += y);
                 s
             });
@@ -317,7 +317,7 @@ fn json_schema() {
         "\"figure\":null,\"why_none\":\"N_CMOS is 0",
         "\"tier\":null",
         // control 126 before #770 defers the `until x0 == x2` return part
-        "\"pisa\":{\"totals\":{\"forward\":10,\"uncompute\":0,\"burn\":0,\"park\":0,\"memory\":0,\"control\":79}",
+        "\"pisa\":{\"totals\":{\"forward\":10,\"uncompute\":0,\"burn\":0,\"park\":0,\"memory\":0,\"control\":79,\"io\":0}",
         "\"tier\":\"B\"",
         "\"sites\":[{\"line\":",
         "\"text\":\"until x0 == x2\",\"rust\":null,\"kind\":\"loop control\",\"counts\":{",

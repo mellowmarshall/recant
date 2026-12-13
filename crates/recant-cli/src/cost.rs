@@ -8,9 +8,12 @@
 //! **Attojoules only here, in the report.** Each worst case is priced by
 //! the recant-energy parameter set (`--params`, default the stage-2 set)
 //! and labelled by it (`recant_energy::label`: CALIBRATED where the
-//! simulation gate, #23, is closed at the set's pick, else UNCALIBRATED). The counts map to the set's classes: `data` to
+//! simulation gate, #23, is closed at the set's pick, else UNCALIBRATED);
+//! the report's one label is [`report_label`]'s, over the procedures it
+//! shows, so it names every class any figure shown prices. The counts map to the set's classes: `data` to
 //! `forward` (the set prices `uncompute` the same), `erased_bits / 32`
-//! to `burn`, `parks` to `park`, `memory` and `control` to theirs;
+//! to `burn`, `parks` to `park`, `memory`, `control` and `io` to theirs
+//! ([`set_counts`]);
 //! `fanouts` has no class and no price (#417; crates/recant-mir/src/cost.rs
 //! states why no price per fanout can hold).
 //! recant-energy gives each figure
@@ -46,6 +49,7 @@ use crate::energy_budget::{self, Budget};
 use crate::energy_notes::{Note, blame};
 use crate::energy_programs::Costed;
 use crate::exit::Exit;
+use crate::profile::{CLASSES, Class};
 use crate::stages::{self, fail};
 use recant_ast::diag::Code;
 use recant_energy::{Params, Range, Reference, WORD_BITS, estimate, label};
@@ -53,17 +57,25 @@ use recant_mir::cost::Events;
 use recant_mir::lower::SourceMap;
 use std::path::{Path, PathBuf};
 
+/// The counts of `e` by the parameter set's classes, the classes of
+/// `recant profile` (module doc).
+pub fn set_counts(e: &Events) -> Vec<(&'static str, u64)> {
+    let [data, bits, _, parks, memory, control, io] = e.0;
+    let count = |c: Class| match c {
+        Class::Forward => data,
+        Class::Uncompute => 0,
+        Class::Burn => bits / WORD_BITS,
+        Class::Park => parks,
+        Class::Memory => memory,
+        Class::Control => control,
+        Class::Io => io,
+    };
+    CLASSES.iter().map(|(c, n)| (*n, count(*c))).collect()
+}
+
 /// The aJ range of `e` under `p`, and the figure's label.
 pub fn priced(p: &Params, e: &Events) -> Result<(Range, String), String> {
-    let [data, bits, _, parks, memory, control] = e.0;
-    let counts = [
-        ("forward", data),
-        ("uncompute", 0),
-        ("burn", bits / WORD_BITS),
-        ("park", parks),
-        ("memory", memory),
-        ("control", control),
-    ];
+    let counts = set_counts(e);
     let est = estimate(p, &counts, "forward", Some((1, Reference::Given)))?;
     let lo = est
         .at
@@ -78,6 +90,19 @@ pub fn priced(p: &Params, e: &Events) -> Result<(Range, String), String> {
         hi: hi * pj_hi * 1e6,
     };
     Ok((aj, label(p, &est)))
+}
+
+/// The one label of a report of the figures `es` under `p`: the label of
+/// the most events of each class over them, so it names every class any
+/// of them prices; `None` with no figure.
+pub fn report_label<'a>(
+    p: &Params,
+    es: impl IntoIterator<Item = &'a Events>,
+) -> Result<Option<String>, String> {
+    let most = es.into_iter().fold(None, |m: Option<Events>, e| {
+        Some(m.unwrap_or_default().max(*e))
+    });
+    most.map(|e| priced(p, &e).map(|(_, l)| l)).transpose()
 }
 
 /// The program `file` (`lift`: a function of LLVM IR `file`), with its
@@ -413,12 +438,10 @@ pub(crate) fn command_with_manifest(
         .filter(|n| picked(&n.proc))
         .collect();
     let mut rows: Vec<Row> = Vec::new();
-    let mut set_label = String::new();
     for (p, name) in c.procs() {
         let (worst, why, aj) = match c.costs.of(p) {
             Ok(e) => {
-                let (r, l) = priced(params, e).map_err(|e| fail(Exit::Usage, e))?;
-                set_label = l;
+                let (r, _) = priced(params, e).map_err(|e| fail(Exit::Usage, e))?;
                 (Some(*e), None, Some(r))
             }
             Err(u) => (
@@ -431,6 +454,10 @@ pub(crate) fn command_with_manifest(
             rows.push((name.to_string(), worst, why, aj, c.under_contract(p)));
         }
     }
+    let shown = rows.iter().filter_map(|r| r.1.as_ref());
+    let set_label = report_label(params, shown)
+        .map_err(|e| fail(Exit::Usage, e))?
+        .unwrap_or_default();
     let notes: Vec<Note> = blame(&c)
         .into_iter()
         .filter(|n| !(a.summary && n.code == Code::StatementEvents) && picked(&n.proc))

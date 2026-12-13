@@ -31,13 +31,14 @@ pub(crate) const STAGE2_1MHZ: &str =
 const SCORECARD_STEPS: &str = "| 4808 (2300/2036/158/314/0) | 0 |";
 const SCORECARD_M: &str = "| 6688 | Tier A | 11.54-19.98x |";
 /// Those class counts, by `CLASSES`' names.
-const LIFTED: [(&str, u64); 6] = [
+const LIFTED: [(&str, u64); 7] = [
     ("forward", 2300),
     ("uncompute", 2036),
     ("burn", 0),
     ("park", 0),
     ("memory", 158),
     ("control", 314),
+    ("io", 0),
 ];
 
 /// Baseline A's key and nonce (RFC 8439 §2.4.2) and its two counters.
@@ -180,13 +181,14 @@ pub(crate) fn eta_of(b: recant_energy::breakeven::Breakeven) -> f64 {
 /// The register-resident block's PISA-T classes, two blocks: every word
 /// in a register, r29 the constant adds' temporary (#1046; #1042's spilled
 /// layout: forward 2,102, memory 36).
-pub(crate) const REG: [(&str, u64); 6] = [
+pub(crate) const REG: [(&str, u64); 7] = [
     ("forward", 2072),
     ("uncompute", 0),
     ("burn", 0),
     ("park", 0),
     ("memory", 0),
     ("control", 2),
+    ("io", 0),
 ];
 /// By set: M at each η (register-resident low, high; lifted low, high),
 /// then η* (the same order).

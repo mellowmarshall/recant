@@ -24,7 +24,7 @@ use recant_mir::ir::Dir;
 const OPS: &str = "kernels::ops_loops";
 
 /// `ops_loops`' `main` under the contract: energy.lock's column.
-const UNDER: Events = Events([86973087869, 0, 38654705761, 0, 0, 9663676491]);
+const UNDER: Events = Events([86973087869, 0, 38654705761, 0, 0, 9663676491, 0]);
 
 fn lifted() -> Lifted {
     recant_lift::lift(ir::ir_host(), OPS).expect("ops_loops lifts")

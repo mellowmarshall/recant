@@ -7,13 +7,13 @@
 //! whether its model inputs come from our simulations, and the [I] inputs that carry it), with the tags that carry
 //! it, and with the set's omitted costs; a level that stopped has no figure
 //! (a part of a run is not a measurement). This is the one statement of
-//! the JSON schema, `recant-energy/4` (2: `"measured"`, #266; 3: the set's
+//! the JSON schema, `recant-energy/5` (2: `"measured"`, #266; 3: the set's
 //! own calibration, `"set"`, `"gate"`, `"omitted"`, `"assumptions"` and the
-//! figure's `"assumed"`, #23; 4: `"opt"`, #344):
+//! figure's `"assumed"`, #23; 4: `"opt"`, #344; 5: the `io` class, #483):
 //!
 //! ```text
 //! {
-//!   "schema": "recant-energy/4",
+//!   "schema": "recant-energy/5",
 //!   "calibration": CAL, "set": STRING,     the set's calibration line (word and name)
 //!   "gate": "open" | "closed",             the gate's state the set states
 //!   "omitted": STRING | null,              what no figure of the set includes
@@ -63,7 +63,7 @@ use recant_energy::{
 use recant_syntax::render::string;
 
 /// The schema's name and version.
-pub const SCHEMA: &str = "recant-energy/4";
+pub const SCHEMA: &str = "recant-energy/5";
 
 const _: () = assert!(recant_mir::cost::WORD_BITS == recant_energy::WORD_BITS);
 

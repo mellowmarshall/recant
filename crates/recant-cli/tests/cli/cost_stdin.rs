@@ -24,7 +24,7 @@ const PARAMS_1MHZ: &str = include_str!("../../../recant-energy/params/stage2_1mh
 const INVALID_UTF8: &[u8] = &[0xff, 0xfe, b'\n'];
 const HEAD: &str = "-: worst case per procedure (event counts; aJ ";
 const MD_ROW: &str = "| `main` | 1 | 0 | 0 | 0 | 0 | 1 | ";
-const ROW: &str = "  main  data=1 erased_bits=0 fanouts=0 parks=0 memory=0 control=1  aJ ";
+const ROW: &str = "  main  data=1 erased_bits=0 fanouts=0 parks=0 memory=0 control=1 io=0  aJ ";
 
 #[doc = "A scratch directory outside any checkout, removed with all that is in it when dropped."]
 struct Tree(PathBuf);

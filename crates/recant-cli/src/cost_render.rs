@@ -5,7 +5,7 @@
 use crate::args_cost::CostFormat;
 use crate::energy_notes::{Note, words};
 use recant_energy::Range;
-use recant_mir::cost::Events;
+use recant_mir::cost::{CLASSES, Events};
 use recant_syntax::render::string;
 
 /// One procedure's row: its name, worst case or reason, aJ range, and
@@ -45,7 +45,7 @@ pub fn render(format: CostFormat, r: &Report) -> String {
 
 /// The JSON object of `e`'s counts.
 pub fn counts(e: &Events) -> String {
-    let kv: Vec<String> = recant_mir::cost::CLASSES
+    let kv: Vec<String> = CLASSES
         .iter()
         .zip(e.0)
         .map(|(c, n)| format!("{}:{n}", string(c)))
@@ -130,23 +130,29 @@ fn markdown(r: &Report) -> String {
     if !r.label.is_empty() {
         o += &format!(" (aJ {})", cell(r.label));
     }
-    o += "\n\n| Procedure | Data | Erased bits | Fanouts | Parks | Memory | Control | aJ range |\n";
-    o += "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n";
+    let line = |first: String, classes: Vec<String>, last: String| {
+        format!("| {first} | {} | {last} |\n", classes.join(" | "))
+    };
+    let each = |s: &str| vec![s.to_string(); CLASSES.len()];
+    let title = |c: &&str| c[..1].to_uppercase() + &c[1..].replace('_', " ");
+    let titles = CLASSES.iter().map(title).collect();
+    o += "\n\n";
+    o += &line("Procedure".into(), titles, "aJ range".into());
+    o += &line("---".into(), each("---:"), "---:".into());
     let mut unbounded = Vec::new();
     let mut contract = Vec::new();
     for (name, worst, why, aj, under) in r.rows {
         let name = format!("`{}`", cell(name));
         match (worst, aj) {
             (Some(e), Some(a)) => {
-                let ns: Vec<String> = e.0.iter().map(u64::to_string).collect();
-                o += &format!(
-                    "| {name} | {} | {:.3e}..{:.3e} |\n",
-                    ns.join(" | "),
-                    a.lo,
-                    a.hi
-                );
+                let ns = e.0.iter().map(u64::to_string).collect();
+                o += &line(name.clone(), ns, format!("{:.3e}..{:.3e}", a.lo, a.hi));
             }
-            _ => o += &format!("| {name} | unbounded | — | — | — | — | — | — |\n"),
+            _ => {
+                let mut cs = each("—");
+                cs[0] = "unbounded".into();
+                o += &line(name.clone(), cs, "—".into());
+            }
         }
         if let Some(w) = why {
             unbounded.push(format!("- {name}: {}\n", cell(w)));

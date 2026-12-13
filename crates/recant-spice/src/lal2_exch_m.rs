@@ -74,7 +74,7 @@ impl Workload {
         self.steps.iter().sum()
     }
 
-    fn counts(&self) -> [(&'static str, u64); 6] {
+    fn counts(&self) -> [(&'static str, u64); 7] {
         let [f, u, m, c, b] = self.steps;
         [
             ("forward", f),
@@ -83,6 +83,7 @@ impl Workload {
             ("park", 0),
             ("memory", m),
             ("control", c),
+            ("io", 0),
         ]
     }
 

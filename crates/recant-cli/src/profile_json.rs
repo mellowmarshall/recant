@@ -1,12 +1,13 @@
 //! The two forms of a [`Profile`]: a table for people, and JSON
 //! (`--json`). [`crate::profile`] defines every measure; this is the one
-//! statement of the JSON schema, `recant-profile/4` (3: `"opt"`, #344;
-//! 4: measured R-MIR `burn`/`park`/`memory` classes, removed stale `"burn_reason"`, #52).
+//! statement of the JSON schema, `recant-profile/5` (3: `"opt"`, #344;
+//! 4: measured R-MIR `burn`/`park`/`memory` classes, removed stale `"burn_reason"`, #52;
+//! 5: the `io` class, its steps no longer in `memory`, #483).
 //! One object:
 //!
 //! ```text
 //! {
-//!   "schema": "recant-profile/4",
+//!   "schema": "recant-profile/5",
 //!   "file": STRING,
 //!   "lift": STRING | null,               the lifted function (--lift)
 //!   "opt": OPT | null,                   --lift with --opt (crate::profile_opt::json)
@@ -38,17 +39,17 @@
 //!         "rlimit": N | null, "why": STRING | null, "label": STRING }
 //! STOPPED = "fuel" | "assert" | "check" | "limit" | "trap"
 //! CLASSES = { "forward": N, "uncompute": N, "burn": N, "park": N,
-//!             "memory": N, "control": N }  (the names of profile::CLASSES)
+//!             "memory": N, "control": N, "io": N }  (the names of profile::CLASSES)
 //! ```
 
-use crate::profile::{CLASSES, Class, Level, MODEL_LEVEL, Profile};
+use crate::profile::{CLASS_COUNT, CLASSES, Class, Level, MODEL_LEVEL, Profile};
 use recant_syntax::render::string;
 
 /// The schema's name and version.
-pub const SCHEMA: &str = "recant-profile/4";
+pub const SCHEMA: &str = "recant-profile/5";
 
 /// The classes in `cs` as a JSON object; with `all`, the zero ones too.
-fn classes(cs: &[u64; 6], all: bool) -> String {
+fn classes(cs: &[u64; CLASS_COUNT], all: bool) -> String {
     let items: Vec<String> = CLASSES
         .iter()
         .zip(cs)

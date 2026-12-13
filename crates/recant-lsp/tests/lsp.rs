@@ -365,7 +365,7 @@ fn feistel_outline_hover_definition_and_completion() {
         span(&text, "call add_to(k, f)") + 5,
     );
     assert!(hover_text(&add).contains(
-        "Worst-case energy events: data: 1, erased_bits: 0, fanouts: 1, parks: 0, memory: 0, control: 1"
+        "Worst-case energy events: data: 1, erased_bits: 0, fanouts: 1, parks: 0, memory: 0, control: 1, io: 0"
     ));
     let definition = client.at("textDocument/definition", &uri, &text, call + 5);
     expect_definition(&definition, &uri, &text, start + 10, 5);

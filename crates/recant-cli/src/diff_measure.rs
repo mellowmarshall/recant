@@ -32,7 +32,7 @@ pub(super) fn measure(
                 .map(|(k, p)| (Some(k), p.name.clone())),
         )
         .collect();
-    let mut total = Some([0u64; 6]);
+    let mut total = Some([0u64; cost::CLASS_COUNT]);
     for (id, name) in &names {
         let metrics = side.procedures.entry(name.clone()).or_default();
         for class in CLASSES {
@@ -129,7 +129,7 @@ pub(super) fn dynamic(
     for level in ["rmir", "pisa"] {
         let mut steps = 0;
         let mut stopped = 0;
-        let mut total_counts = [0; 6];
+        let mut total_counts: Counts = [0; crate::profile::CLASS_COUNT];
         let mut own_steps: BTreeMap<String, u64> = BTreeMap::new();
         let mut counts: BTreeMap<String, Counts> = BTreeMap::new();
         for (run, include) in runs.iter().zip(eligible) {

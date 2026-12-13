@@ -21,14 +21,14 @@ const ROUNDS: &str = "crates/recant-lift-kernels/src/lib.rs@kernels::chacha20::r
 
 /// `rounds`' `main` under the contract (crates/recant-lift/tests/trips.rs
 /// meets it with runs).
-const UNDER: Events = Events([2008, 0, 1328, 0, 32, 41]);
+const UNDER: Events = Events([2008, 0, 1328, 0, 32, 41, 0]);
 
 const BLOCK: &str = "crates/recant-lift-kernels/src/lib.rs@kernels::chacha20::block";
 const BLOCK_WORDS: &str = "crates/recant-lift-kernels/src/lib.rs@kernels::chacha20::block_words";
 
 /// `block`'s and `block_words`' `main` under the contract (#766): `rounds`'
 /// loop inlined, with the initial state's addition after it.
-const BLOCK_UNDER: Events = Events([2008, 0, 1332, 0, 11, 41]);
+const BLOCK_UNDER: Events = Events([2008, 0, 1332, 0, 11, 41, 0]);
 
 const OPS: &str = "crates/recant-lift-kernels/src/lib.rs@kernels::ops_loops";
 
@@ -38,20 +38,20 @@ const OPS: &str = "crates/recant-lift-kernels/src/lib.rs@kernels::ops_loops";
 /// lift, which crates/recant-lift/tests/trips_rem.rs runs, has four
 /// remainder copies at 7 passes each; it was
 /// `[86973087873, 0, 38654705765, 0, 0, 9663676491]` here.)
-const OPS_UNDER: Events = Events([34359738451, 0, 8589934633, 0, 0, 17179869225]);
+const OPS_UNDER: Events = Events([34359738451, 0, 8589934633, 0, 0, 17179869225, 0]);
 
 const GCD: &str = "crates/recant-lift-suite/src/lib.rs@suite::arith::gcd";
 
 /// `gcd`'s `main` under the contract (crates/recant-lift/tests/
 /// trips_odd.rs runs within it).
-const GCD_UNDER: Events = Events([981, 0, 993, 0, 0, 649]);
+const GCD_UNDER: Events = Events([981, 0, 993, 0, 0, 649, 0]);
 
 const CRC32C: &str = "crates/recant-lift-suite/src/lib.rs@suite::checksum::crc32c_word";
 
 /// `crc32c_word`'s `main` under the contract (#749: its 32-pass reflected
 /// CRC loop lifts in place instead of unrolled; #762: a closed-form erase
 /// in place of the loop's mirror).
-const CRC32C_UNDER: Events = Events([199, 0, 103, 0, 0, 65]);
+const CRC32C_UNDER: Events = Events([199, 0, 103, 0, 0, 65, 0]);
 
 fn committed() -> String {
     std::fs::read_to_string(root().join("energy.lock")).expect("energy.lock")
@@ -133,9 +133,9 @@ fn recant_cost_shows_both_counts() {
     let file = ir.path().to_str().expect("UTF-8 path");
     let r = recant(&["cost", file, "--lift", "kernels::chacha20::rounds"]);
     assert_eq!(r.code, Exit::Ok, "{r:?}");
-    let general = "  main  data=841813590064 erased_bits=0 fanouts=549755813936 parks=0 memory=32 control=17179869185  aJ";
+    let general = "  main  data=841813590064 erased_bits=0 fanouts=549755813936 parks=0 memory=32 control=17179869185 io=0  aJ";
     assert!(r.out.contains(general), "{}", r.out);
-    let under = "  main  under the entry contract: data=2008 erased_bits=0 fanouts=1328 parks=0 memory=32 control=41\n";
+    let under = "  main  under the entry contract: data=2008 erased_bits=0 fanouts=1328 parks=0 memory=32 control=41 io=0\n";
     assert!(r.out.contains(under), "{}", r.out);
     let r = recant(&[
         "cost",
@@ -144,7 +144,7 @@ fn recant_cost_shows_both_counts() {
         "kernels::chacha20::rounds",
         "--json",
     ]);
-    let json = "\"contract\":{\"data\":2008,\"erased_bits\":0,\"fanouts\":1328,\"parks\":0,\"memory\":32,\"control\":41},\"contract_unbounded\":null}";
+    let json = "\"contract\":{\"data\":2008,\"erased_bits\":0,\"fanouts\":1328,\"parks\":0,\"memory\":32,\"control\":41,\"io\":0},\"contract_unbounded\":null}";
     assert!(r.out.contains(json), "{}", r.out);
     assert_eq!(
         r.out.matches("\"contract\":null").count(),

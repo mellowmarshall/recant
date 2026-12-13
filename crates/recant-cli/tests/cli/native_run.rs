@@ -202,7 +202,9 @@ fn run_native_passes_a_store_too_long_for_one_argument() {
 #[test]
 fn the_native_cache_is_private_and_rebuilds_a_bad_binary() {
     use std::os::unix::fs::PermissionsExt;
-    let dir = tmp("private");
+    let dir = tmp(&format!("private-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("a fresh directory");
     let file = spec("examples/memory/memory_xor.rc");
     let args = [
         "run",
@@ -248,6 +250,7 @@ fn the_native_cache_is_private_and_rebuilds_a_bad_binary() {
         open.err.contains("no one else can read or write"),
         "{open:?}"
     );
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

@@ -295,13 +295,16 @@ mod indexed_field_match_retag;
 mod runtime_match_guards;
 mod with_composite_locals;
 
+mod stdlib_aes;
 mod stdlib_checksum;
 mod stdlib_cipher;
 mod stdlib_filter;
+mod stdlib_fips;
 mod stdlib_galois;
 mod stdlib_number;
 mod stdlib_permute;
 mod stdlib_prng_ecc_transform;
+mod stdlib_sha2;
 mod stdlib_sort;
 mod stdlib_sponge;
 

@@ -80,9 +80,9 @@ fn fuzz_local_arrays_beside_tagged_enums_and_every_global_shape() {
 fn fuzz_local_arrays_in_imported_stdlib_procedures() {
     for (import, decls, call) in [
         (
-            "std/filter.rc",
-            "row: [u8; 4]\nprev: [u8; 4]",
-            "cant lib::png_sub(row); recant lib::png_sub(row); cant lib::png_paeth(row, prev); recant lib::png_paeth(row, prev)",
+            "std/galois.rc",
+            "col: [u8; 4]",
+            "cant lib::aes_mix_column(col); recant lib::aes_mix_column(col)",
         ),
         (
             "std/bignum.rc",

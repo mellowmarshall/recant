@@ -22,7 +22,7 @@
 //! (`crate::egraph` decides it from what it knows of each class).
 
 use recant_ast::ast::{NOT_OP, Spelled};
-use recant_mir::eval::eval;
+use recant_mir::eval::shift;
 use recant_mir::ir::{BinOp, Expr, ShiftOp};
 use std::fmt;
 
@@ -99,23 +99,13 @@ impl Pat {
 /// The word of a constant pattern, from the parameters' words; `None`
 /// when it reads a variable or an unbound parameter.
 pub fn konst(p: &Pat, params: &[Option<u32>]) -> Option<u32> {
-    let none = |_| None;
     Some(match p {
         Pat::Var(_) => return None,
         Pat::Param(i) => params.get(*i).copied().flatten()?,
         Pat::Lit(k) => *k,
-        Pat::Bin(op, a, b) => {
-            let (a, b) = (konst(a, params)?, konst(b, params)?);
-            eval(
-                &Expr::Bin(*op, Box::new(Expr::Lit(a)), Box::new(Expr::Lit(b))),
-                &none,
-            )?
-        }
-        Pat::Not(a) => eval(&Expr::Not(Box::new(Expr::Lit(konst(a, params)?))), &none)?,
-        Pat::Shift(op, a, k) => {
-            let (a, k) = (konst(a, params)?, konst(k, params)?);
-            eval(&Expr::Shift(*op, Box::new(Expr::Lit(a)), k), &none)?
-        }
+        Pat::Bin(op, a, b) => op.word(konst(a, params)?, konst(b, params)?)?,
+        Pat::Not(a) => u32::from(konst(a, params)? == 0),
+        Pat::Shift(op, a, k) => shift(*op, konst(a, params)?, konst(k, params)?),
         Pat::Ctz(a) => konst(a, params)?.trailing_zeros(),
     })
 }

@@ -31,8 +31,15 @@
 //! met. Two different words in one class are a *conflict* (a rule is
 //! wrong); the pass then keeps nothing from this e-graph.
 
+mod facts;
+mod index;
+mod node_hash;
+
+pub use facts::{Facts, Guard};
+pub use index::OpIndex;
+
 use crate::pattern::Build;
-use recant_mir::eval::eval;
+use node_hash::NodeHash;
 use recant_mir::ir::{BinOp, Expr, ShiftOp, Value};
 use std::collections::{HashMap, HashSet};
 
@@ -40,7 +47,7 @@ use std::collections::{HashMap, HashSet};
 pub type Id = usize;
 
 /// A node: an operator on classes.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Node {
     /// A literal.
     Lit(u32),
@@ -54,57 +61,47 @@ pub enum Node {
     Shift(ShiftOp, Id, u32),
 }
 
-/// The class `g` a word is 0 unless `g`'s word is in `keys`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Guard {
-    /// The class.
-    pub on: Id,
-    /// The words, ascending.
-    pub keys: Vec<u32>,
-}
-
-/// What is known of a class's word.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Facts {
-    /// The word, when it is known.
-    pub word: Option<u32>,
-    /// The bits it never sets.
-    pub zeros: u32,
-    /// Its guard.
-    pub guard: Option<Guard>,
-}
-
 /// The e-graph.
 #[derive(Clone, Debug, Default)]
 pub struct EGraph {
     parent: Vec<Id>,
     nodes: Vec<Vec<Node>>,
     facts: Vec<Facts>,
-    memo: HashMap<Node, Id>,
+    memo: HashMap<Node, Id, NodeHash>,
     size: usize,
     /// Two different words were found in one class.
     pub conflict: bool,
 }
 
-/// `n` low bits set.
-fn low(n: u32) -> u32 {
+fn find_in(parent: &[Id], mut a: Id) -> Id {
+    while parent[a] != a {
+        a = parent[a];
+    }
+    a
+}
+
+fn canon(parent: &[Id], n: Node) -> Node {
     match n {
-        0 => 0,
-        n => u32::MAX >> (32 - n.min(32)),
+        Node::Lit(_) | Node::Val(_) => n,
+        Node::Bin(op, a, b) => Node::Bin(op, find_in(parent, a), find_in(parent, b)),
+        Node::Not(a) => Node::Not(find_in(parent, a)),
+        Node::Shift(op, a, k) => Node::Shift(op, find_in(parent, a), k),
     }
 }
 
-/// The word of `op` on two words (`recant_mir::eval`).
-fn bin_word(op: BinOp, a: u32, b: u32) -> Option<u32> {
-    let e = Expr::Bin(op, Box::new(Expr::Lit(a)), Box::new(Expr::Lit(b)));
-    eval(&e, &|_| None)
-}
-
-/// The smaller of two guards (either is true).
-fn tighter(a: Option<Guard>, b: Option<Guard>) -> Option<Guard> {
-    match (a, b) {
-        (Some(x), Some(y)) => Some(if y.keys.len() < x.keys.len() { y } else { x }),
-        (x, y) => x.or(y),
+fn dedup(nodes: &mut Vec<Node>, seen: &mut HashSet<Node, NodeHash>) {
+    if nodes.len() <= 8 {
+        let mut kept = 0;
+        for i in 0..nodes.len() {
+            if !nodes[..kept].contains(&nodes[i]) {
+                nodes[kept] = nodes[i];
+                kept += 1;
+            }
+        }
+        nodes.truncate(kept);
+    } else {
+        seen.clear();
+        nodes.retain(|n| seen.insert(*n));
     }
 }
 
@@ -115,11 +112,16 @@ impl EGraph {
     }
 
     /// The class `a` is in now.
-    pub fn find(&self, mut a: Id) -> Id {
-        while self.parent[a] != a {
-            a = self.parent[a];
+    pub fn find(&self, a: Id) -> Id {
+        find_in(&self.parent, a)
+    }
+
+    fn find_mut(&mut self, mut a: Id) -> Id {
+        let root = self.find(a);
+        while self.parent[a] != root {
+            a = std::mem::replace(&mut self.parent[a], root);
         }
-        a
+        root
     }
 
     /// The nodes of the class of `a`.
@@ -134,9 +136,11 @@ impl EGraph {
 
     /// The classes, ascending.
     pub fn classes(&self) -> Vec<Id> {
-        (0..self.parent.len())
-            .filter(|a| self.parent[*a] == *a)
-            .collect()
+        self.roots().collect()
+    }
+
+    pub(crate) fn roots(&self) -> impl Iterator<Item = Id> + '_ {
+        (0..self.parent.len()).filter(|a| self.parent[*a] == *a)
     }
 
     pub(crate) fn class_slots(&self) -> usize {
@@ -148,145 +152,26 @@ impl EGraph {
         self.size
     }
 
-    fn canon(&self, n: &Node) -> Node {
-        match n {
-            Node::Lit(_) | Node::Val(_) => n.clone(),
-            Node::Bin(op, a, b) => Node::Bin(*op, self.find(*a), self.find(*b)),
-            Node::Not(a) => Node::Not(self.find(*a)),
-            Node::Shift(op, a, k) => Node::Shift(*op, self.find(*a), *k),
-        }
-    }
-
-    /// The facts node `n` gives, from its operands' facts.
-    fn make(&self, n: &Node) -> Facts {
-        let f = |a: &Id| self.facts(*a).clone();
-        let mut out = match n {
-            Node::Lit(k) => Facts {
-                word: Some(*k),
-                ..Facts::default()
-            },
-            Node::Val(_) => Facts::default(),
-            Node::Bin(op, a, b) => {
-                let (fa, fb) = (f(a), f(b));
-                let both = |g: &Option<Guard>, h: &Option<Guard>| match (g, h) {
-                    (Some(x), Some(y)) if self.find(x.on) == self.find(y.on) => {
-                        let mut keys = [x.keys.clone(), y.keys.clone()].concat();
-                        keys.sort_unstable();
-                        keys.dedup();
-                        Some(Guard { on: x.on, keys })
-                    }
-                    _ => None,
-                };
-                let ones = |z: u32| z.trailing_ones();
-                let (zeros, guard) = match op {
-                    BinOp::And => (fa.zeros | fb.zeros, tighter(fa.guard, fb.guard)),
-                    BinOp::Mul => (
-                        low(ones(fa.zeros) + ones(fb.zeros)),
-                        tighter(fa.guard, fb.guard),
-                    ),
-                    BinOp::Or | BinOp::Xor => (fa.zeros & fb.zeros, both(&fa.guard, &fb.guard)),
-                    BinOp::Add | BinOp::Sub => {
-                        (low(ones(fa.zeros & fb.zeros)), both(&fa.guard, &fb.guard))
-                    }
-                    BinOp::Eq => {
-                        let on = |g: &Id, k: u32| Guard {
-                            on: self.find(*g),
-                            keys: vec![k],
-                        };
-                        let g = match (fa.word, fb.word) {
-                            (_, Some(k)) => Some(on(a, k)),
-                            (Some(k), None) => Some(on(b, k)),
-                            (None, None) => None,
-                        };
-                        (!1, g)
-                    }
-                    BinOp::Lt => (!1, None),
-                    _ => (0, None),
-                };
-                Facts {
-                    word: fa.word.zip(fb.word).and_then(|(x, y)| bin_word(*op, x, y)),
-                    zeros,
-                    guard,
-                }
-            }
-            Node::Not(a) => Facts {
-                word: f(a).word.map(|w| u32::from(w == 0)),
-                zeros: !1,
-                guard: Some(Guard {
-                    on: self.find(*a),
-                    keys: vec![0],
-                }),
-            },
-            Node::Shift(op, a, k) => {
-                let fa = f(a);
-                let e = |w: u32| Expr::Shift(*op, Box::new(Expr::Lit(w)), *k);
-                let zeros = match (op, *k >= 32) {
-                    (_, true) => u32::MAX,
-                    (ShiftOp::Left, false) => (fa.zeros << k) | low(*k),
-                    (ShiftOp::Right, false) => (fa.zeros >> k) | !(u32::MAX >> k),
-                };
-                Facts {
-                    word: fa.word.and_then(|w| eval(&e(w), &|_| None)),
-                    zeros,
-                    guard: fa.guard,
-                }
-            }
-        };
-        if let Some(w) = out.word {
-            out.zeros = !w;
-            out.guard = None;
-        }
-        out
-    }
-
-    /// `a` joined with `b` (both true of one class); notes a conflict.
-    fn merge(&mut self, a: &Facts, b: &Facts) -> Facts {
-        if let (Some(x), Some(y)) = (a.word, b.word)
-            && x != y
-        {
-            self.conflict = true;
-        }
-        let guard = match (&a.guard, &b.guard) {
-            (Some(x), Some(y)) if self.find(x.on) == self.find(y.on) => {
-                let keys: Vec<u32> = x
-                    .keys
-                    .iter()
-                    .filter(|k| y.keys.contains(k))
-                    .copied()
-                    .collect();
-                Some(Guard {
-                    on: self.find(x.on),
-                    keys,
-                })
-            }
-            (x, y) => tighter(x.clone(), y.clone()),
-        };
-        Facts {
-            word: a.word.or(b.word),
-            zeros: a.zeros | b.zeros,
-            guard,
-        }
-    }
-
     /// The class of node `n` (added if new); a class whose word is known
     /// also holds its literal.
     pub fn add(&mut self, n: Node) -> Id {
-        let n = self.canon(&n);
-        if let Some(a) = self.memo.get(&n) {
-            return self.find(*a);
+        let n = canon(&self.parent, n);
+        if let Some(&a) = self.memo.get(&n) {
+            return self.find_mut(a);
         }
         let id = self.parent.len();
-        let facts = self.make(&n);
+        let facts = facts::make(&self.parent, &self.facts, &n);
+        let word = facts.word;
         self.parent.push(id);
-        self.nodes.push(vec![n.clone()]);
-        self.facts.push(facts.clone());
-        self.memo.insert(n.clone(), id);
+        self.nodes.push(vec![n]);
+        self.facts.push(facts);
+        self.memo.insert(n, id);
         self.size += 1;
-        match (facts.word, &n) {
-            (Some(w), n) if *n != Node::Lit(w) => {
+        match word {
+            Some(w) if n != Node::Lit(w) => {
                 let l = self.add(Node::Lit(w));
                 self.union(id, l);
-                self.find(id)
+                self.find_mut(id)
             }
             _ => id,
         }
@@ -309,7 +194,7 @@ impl EGraph {
 
     /// Join the classes of `a` and `b`; `false` if they were one.
     pub fn union(&mut self, a: Id, b: Id) -> bool {
-        let (mut a, mut b) = (self.find(a), self.find(b));
+        let (mut a, mut b) = (self.find_mut(a), self.find_mut(b));
         if a == b {
             return false;
         }
@@ -319,38 +204,58 @@ impl EGraph {
         self.parent[b] = a;
         let moved = std::mem::take(&mut self.nodes[b]);
         self.nodes[a].extend(moved);
-        let (fa, fb) = (self.facts[a].clone(), self.facts[b].clone());
-        self.facts[a] = self.merge(&fa, &fb);
+        let (into, from) = if a < b {
+            let (lo, hi) = self.facts.split_at_mut(b);
+            (&mut lo[a], &hi[0])
+        } else {
+            let (lo, hi) = self.facts.split_at_mut(a);
+            (&mut hi[0], &lo[b])
+        };
+        facts::merge(&self.parent, &mut self.conflict, into, from);
         true
     }
 
     /// Restore congruence and the facts after unions: repeated until
     /// nothing changes (facts only grow, so it ends).
     pub fn rebuild(&mut self) {
+        let (mut classes, mut seen, mut work) = (Vec::new(), HashSet::default(), Vec::new());
         loop {
             let mut changed = false;
-            self.memo.clear();
-            for a in self.classes() {
-                let mut seen = HashSet::new();
-                let ns: Vec<Node> = self.nodes[a].iter().map(|n| self.canon(n)).collect();
-                self.nodes[a] = ns.into_iter().filter(|n| seen.insert(n.clone())).collect();
+            for a in 0..self.parent.len() {
+                self.find_mut(a);
             }
-            for a in self.classes() {
-                for n in self.nodes[self.find(a)].clone() {
-                    let n = self.canon(&n);
-                    match self.memo.get(&n).copied() {
-                        Some(b) => changed |= self.union(a, b),
+            classes.clear();
+            classes.extend(self.roots());
+            self.memo.clear();
+            for &a in &classes {
+                let nodes = &mut self.nodes[a];
+                for n in nodes.iter_mut() {
+                    *n = canon(&self.parent, *n);
+                }
+                dedup(nodes, &mut seen);
+            }
+            for &a in &classes {
+                work.clear();
+                work.extend_from_slice(self.nodes(a));
+                for &n in &work {
+                    let n = canon(&self.parent, n);
+                    match self.memo.get(&n) {
+                        Some(&b) => changed |= self.union(a, b),
                         None => {
                             self.memo.insert(n, a);
                         }
                     }
                 }
             }
-            for a in self.classes() {
+            if changed {
+                classes.clear();
+                classes.extend(self.roots());
+            }
+            for &a in &classes {
                 let mut f = self.facts[a].clone();
-                for n in self.nodes[a].clone() {
-                    let m = self.make(&n);
-                    f = self.merge(&f, &m);
+                for n in &self.nodes[a] {
+                    let m = facts::make(&self.parent, &self.facts, n);
+                    facts::merge(&self.parent, &mut self.conflict, &mut f, &m);
                 }
                 if let Some(g) = &mut f.guard {
                     g.on = self.find(g.on);
@@ -374,16 +279,7 @@ impl EGraph {
 
     /// Do the words of `a` and `b` never both set one bit?
     pub fn disjoint(&self, a: Id, b: Id) -> bool {
-        let (fa, fb) = (self.facts(a), self.facts(b));
-        if fa.zeros | fb.zeros == u32::MAX {
-            return true;
-        }
-        match (&fa.guard, &fb.guard) {
-            (Some(x), Some(y)) => {
-                self.find(x.on) == self.find(y.on) && !x.keys.iter().any(|k| y.keys.contains(k))
-            }
-            _ => false,
-        }
+        facts::disjoint(&self.parent, &self.facts, a, b)
     }
 }
 

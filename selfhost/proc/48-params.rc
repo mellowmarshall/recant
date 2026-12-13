@@ -1,0 +1,339 @@
+procedure rparams
+  pnode[npr] ^= gid;
+  pfirst[npr] ^= npar;
+  zn ^= nb[gid];
+  from zk == 0 do
+    skip
+  loop
+    lim ^= npar + 1 >= PAR_MAX;
+    if lim then
+      rt ^= nt[zn];
+      call refuse_at
+    fi lim;
+    burn lim;
+    nv[zn] ^= PBASE + npar;
+    npar += 1;
+    zk += 1;
+    zx ^= nx[zn];
+    burn zn;
+    zn <=> zx
+  until zn == 0;
+  pcnt[npr] ^= zk;
+  burn zk
+
+procedure pbind1
+  rtok ^= nt[zn];
+  call rlook;
+  if rkd != 0 then
+    rt ^= rtok;
+    call refuse_at
+  fi rkd != 0;
+  burn rkd;
+  ikind[rid] ^= K_VAR;
+  zv ^= nv[zn];
+  ival[rid] ^= zv;
+  burn zv;
+  burn rid;
+  burn rtok
+
+procedure punbind1
+  rtok ^= nt[zn];
+  rid ^= tid[rtok];
+  ikind[rid] ^= K_VAR;
+  zv ^= nv[zn];
+  ival[rid] ^= zv;
+  burn zv;
+  burn rid;
+  burn rtok
+
+procedure pwalk
+  zn ^= nb[gid];
+  from zk == 0 do
+    skip
+  loop
+    if zp then
+      call pbind1
+    else
+      call punbind1
+    fi zp;
+    zk += 1;
+    zx ^= nx[zn];
+    burn zn;
+    zn <=> zx
+  until zn == 0;
+  burn zk
+
+procedure pbind
+  zv ^= nv[gid];
+  prs[zv] ^= nprl;
+  burn zv;
+  zp ^= 1;
+  call pwalk;
+  burn zp
+
+procedure punbind
+  call pwalk;
+  zv ^= nv[gid];
+  pre2[zv] ^= nprl;
+  burn zv
+
+procedure rnote
+  zv2 ^= nv[rqn];
+  if zv2 >= PBASE then
+    lim ^= nprl + 1 >= NODE_MAX;
+    if lim then
+      rt ^= ntok;
+      call refuse_at
+    fi lim;
+    burn lim;
+    prl[nprl] ^= rqn;
+    nd[rqn] ^= zv2 - PBASE;
+    nprl += 1;
+    if rqw then
+      zo ^= pwr[zv2 - PBASE];
+      pwr[zv2 - PBASE] += zo == 0;
+      burn zo
+    fi rqw
+  fi zv2 >= PBASE;
+  burn zv2;
+  burn rqw;
+  burn rqn
+
+procedure rcdup
+  zd ^= na[rnode];
+  from zj == 0 do
+    skip
+  loop
+    zt2 ^= nv[zd];
+    zbad += zt2 == zv;
+    burn zt2;
+    zj += 1;
+    zx2 ^= nx[zd];
+    burn zd;
+    zd <=> zx2
+  until zj == zk;
+  burn zd;
+  burn zj;
+  if zbad then
+    rt ^= ztok;
+    call refuse_at
+  fi zbad;
+  burn zbad
+
+procedure rcarg1
+  ztok ^= nt[zn];
+  zid ^= tid[ztok];
+  zkd ^= ikind[zid];
+  if zkd != K_VAR then
+    rt ^= ztok;
+    call refuse_at
+  fi zkd != K_VAR;
+  burn zkd;
+  zv ^= ival[zid];
+  nv[zn] ^= zv;
+  zix ^= iidx[zid];
+  nc[zn] ^= zix;
+  burn zix;
+  zg ^= pfirst[zc];
+  nw[zn] ^= zg + zk;
+  burn zg;
+  call rcdup;
+  lim ^= narl + 1 >= CS_MAX;
+  if lim then
+    rt ^= ztok;
+    call refuse_at
+  fi lim;
+  burn lim;
+  arl[narl] ^= zn;
+  arp[narl] ^= zc;
+  narl += 1;
+  rqn ^= zn;
+  call rnote;
+  burn zv;
+  burn zid;
+  burn ztok
+
+procedure rcargs
+  zc ^= nv[rnode];
+  zw ^= pcnt[zc];
+  zn ^= na[rnode];
+  from zk == 0 do
+    skip
+  loop
+    zk += 1;
+    zx ^= nx[zn];
+    burn zn;
+    zn <=> zx
+  until zn == 0;
+  if zk != zw then
+    rt ^= nt[rnode];
+    rt -= 1;
+    call refuse_at
+  fi zk != zw;
+  burn zk;
+  zn ^= na[rnode];
+  from zk == 0 do
+    skip
+  loop
+    call rcarg1;
+    zk += 1;
+    zx ^= nx[zn];
+    burn zn;
+    zn <=> zx
+  until zn == 0;
+  burn zk;
+  burn zw;
+  burn zc
+
+procedure pwpass
+  from zi == 0 do
+    skip
+  loop
+    zn2 ^= arl[zi];
+    zv3 ^= nv[zn2];
+    if zv3 >= PBASE then
+      zg2 ^= nw[zn2];
+      za ^= pwr[zg2];
+      zb ^= pwr[zv3 - PBASE];
+      zt3 ^= za && !zb;
+      pwr[zv3 - PBASE] += zt3;
+      zch += zt3;
+      burn zt3;
+      burn zb;
+      burn za;
+      burn zg2
+    fi zv3 >= PBASE;
+    burn zv3;
+    burn zn2;
+    zi += 1
+  until zi == narl;
+  burn zi
+
+procedure pwrites
+  from zf == 0 do
+    burn zch;
+    call pwpass;
+    zf += 1
+  loop
+    skip
+  until zch == 0;
+  burn zf
+
+procedure yclear
+  from yk3 == 0 do
+    skip
+  loop
+    yp ^= pvl[yk3];
+    pvl[yk3] ^= yp;
+    pvis[yp] ^= 1;
+    burn yp;
+    yk3 += 1
+  until yk3 == ypn;
+  burn yk3;
+  burn ypn
+
+procedure ycargs
+  zn3 ^= na[rnode];
+  from zk3 == 0 do
+    skip
+  loop
+    zg3 ^= nw[zn3];
+    za3 ^= pwr[zg3];
+    if za3 then
+      yv ^= nv[zn3];
+      call ytest
+    fi za3;
+    burn za3;
+    burn zg3;
+    zk3 += 1;
+    zx3 ^= nx[zn3];
+    burn zn3;
+    zn3 <=> zx3
+  until zn3 == 0;
+  burn zk3
+
+procedure gpush
+  if za4 != 0 then
+    rwe ^= za4;
+    call rpush
+  fi za4 != 0;
+  burn za4
+
+procedure gstep
+  call rpop;
+  za4 ^= nx[rnode];
+  call gpush;
+  zk4 ^= nk[rnode];
+  if zk4 == N_NAME || (zk4 >= S_BURN && zk4 <= S_OUT) then
+    yv ^= nv[rnode];
+    call ytest
+  fi zk4 == N_NAME || (zk4 >= S_BURN && zk4 <= S_OUT);
+  if zk4 == N_UN || zk4 == N_BIN || zk4 == N_IDX || zk4 == S_UPD || zk4 == S_SWAP || zk4 == S_IF || zk4 == S_FROM || zk4 == S_LOCAL || zk4 == S_ASSERT || zk4 == S_CALL || zk4 == S_UNCALL then
+    za4 ^= na[rnode];
+    call gpush;
+    za4 ^= nb[rnode];
+    call gpush
+  fi zk4 == N_UN || zk4 == N_BIN || zk4 == N_IDX || zk4 == S_UPD || zk4 == S_SWAP || zk4 == S_IF || zk4 == S_FROM || zk4 == S_LOCAL || zk4 == S_ASSERT || zk4 == S_CALL || zk4 == S_UNCALL;
+  if zk4 == S_IF || zk4 == S_FROM || zk4 == S_FOR then
+    za4 ^= nc[rnode];
+    call gpush
+  fi zk4 == S_IF || zk4 == S_FROM || zk4 == S_FOR;
+  if zk4 == S_IF || zk4 == S_FROM || zk4 == S_LOCAL then
+    za4 ^= nd[rnode];
+    call gpush
+  fi zk4 == S_IF || zk4 == S_FROM || zk4 == S_LOCAL;
+  if zk4 == S_CALL || zk4 == S_UNCALL then
+    call ycall
+  fi zk4 == S_CALL || zk4 == S_UNCALL;
+  burn zk4;
+  burn rph;
+  burn rnode
+
+procedure gquery
+  wmk[zv] += 1;
+  pvis[zc] ^= 1;
+  pvl[ypn] ^= zc;
+  ypn += 1;
+  rwe ^= pbody[zc];
+  call rpush;
+  from yn == 0 do
+    skip
+  loop
+    yn += 1;
+    call gstep
+  until rsp == 0;
+  burn yn;
+  call yclear;
+  wmk[zv] -= 1;
+  if yhit then
+    rt ^= nt[zn];
+    call refuse_at
+  fi yhit;
+  burn yhit
+
+procedure pchecks
+  from zi == 0 do
+    skip
+  loop
+    zn ^= arl[zi];
+    zc ^= arp[zi];
+    zx2 ^= nc[zn];
+    zg ^= nw[zn];
+    za ^= pwr[zg];
+    if zx2 && za then
+      rt ^= nt[zn];
+      call refuse_at
+    fi zx2 && za;
+    burn za;
+    burn zg;
+    burn zx2;
+    zv ^= nv[zn];
+    if zv < nvar then
+      call gquery
+    fi zv < nvar;
+    burn zv;
+    burn zc;
+    burn zn;
+    zi += 1
+  until zi == narl;
+  burn zi

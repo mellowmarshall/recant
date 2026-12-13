@@ -44,7 +44,10 @@ procedure rplace
   if rpk == N_NAME then
     call rvar;
     nv[rpn] ^= rv;
-    burn rv
+    burn rv;
+    rqn ^= rpn;
+    rqw ^= rwr;
+    call rnote
   else
     call rlook;
     if rkd != K_ARRAY then
@@ -59,7 +62,9 @@ procedure rplace
     burn rv;
     burn rkd;
     burn rid;
-    nmem += 1;
+    zrq ^= nv[gid];
+    pmem[zrq] += 1;
+    burn zrq;
     rwe ^= na[rpn];
     call rpush
   fi rpk == N_NAME;
@@ -160,6 +165,7 @@ procedure rproc
   gb ^= na[gid];
   pbody[npr] ^= gb;
   burn gb;
+  call rparams;
   npr += 1;
   at ^= ts[rtok];
   cnt ^= tl[rtok];
@@ -170,7 +176,13 @@ procedure rproc
   burn at;
   if gm then
     mainid ^= rid;
-    nw[gid] ^= 1
+    nw[gid] ^= 1;
+    zrq ^= nb[gid];
+    if zrq != 0 then
+      rt ^= rtok + 1;
+      call refuse_at
+    fi zrq != 0;
+    burn zrq
   fi gm;
   burn gm
 

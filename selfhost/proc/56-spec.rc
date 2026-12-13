@@ -1,0 +1,200 @@
+procedure psub1
+  zsq ^= prl[zsj];
+  zsg ^= nd[zsq];
+  zst ^= sarg[zsb + zsg - zsf];
+  nv[zsq] -= PBASE + zsg;
+  nv[zsq] += zst;
+  zst ^= sarg[zsb + zsg - zsf];
+  zsg ^= nd[zsq];
+  zsq ^= prl[zsj]
+
+procedure psubst
+  zsp ^= spp[zcur];
+  zsb ^= spb[zcur];
+  zsf ^= pfirst[zsp];
+  zsi ^= prs[zsp];
+  zse ^= pre2[zsp];
+  zsj ^= zsi;
+  from zsj == zsi do
+    skip
+  loop
+    call psub1;
+    zsj += 1
+  until zsj == zse;
+  zsj ^= zse;
+  zse ^= pre2[zsp];
+  zsi ^= prs[zsp];
+  zsf ^= pfirst[zsp];
+  zsb ^= spb[zcur];
+  zsp ^= spp[zcur]
+
+procedure smatch
+  zmp ^= spp[zfi];
+  if zmp == zfc then
+    zmb ^= spb[zfi];
+    zmn ^= zfl;
+    from zmk == 0 do
+      skip
+    loop
+      zma ^= nv[zmn];
+      zmt ^= sarg[zmb + zmk];
+      zmbad += zma != zmt;
+      burn zmt;
+      burn zma;
+      zmk += 1;
+      zmx ^= nx[zmn];
+      burn zmn;
+      zmn <=> zmx
+    until zmn == 0;
+    burn zmk;
+    burn zmb;
+    zfm ^= zmbad == 0;
+    burn zmbad
+  fi zmp == zfc;
+  burn zmp
+
+procedure sfind
+  from zfi == 0 do
+    skip
+  loop
+    call smatch;
+    zfr += zfm * (zfi + 1);
+    burn zfm;
+    zfi += 1
+  until zfi == nspec;
+  burn zfi;
+  zfs ^= (zfr != 0) * (zfr - 1) + (zfr == 0) * nspec;
+  burn zfr
+
+procedure screate
+  lim ^= nspec >= SPEC_MAX;
+  if lim then
+    rt ^= nt[rnode];
+    rt -= 1;
+    call refuse_at
+  fi lim;
+  burn lim;
+  spp[nspec] ^= zfc;
+  spb[nspec] ^= nsarg;
+  zmn ^= zfl;
+  from zmk == 0 do
+    skip
+  loop
+    lim ^= nsarg + 1 >= SARG_MAX;
+    if lim then
+      rt ^= nt[rnode];
+      rt -= 1;
+      call refuse_at
+    fi lim;
+    burn lim;
+    zma ^= nv[zmn];
+    sarg[nsarg] ^= zma;
+    burn zma;
+    nsarg += 1;
+    zmk += 1;
+    zmx ^= nx[zmn];
+    burn zmn;
+    zmn <=> zmx
+  until zmn == 0;
+  burn zmk;
+  nspec += 1
+
+procedure sneed
+  zfc ^= nv[rnode];
+  zfl ^= na[rnode];
+  call sfind;
+  zfn ^= zfs == nspec;
+  if zfn then
+    call screate
+  fi zfn;
+  burn zfn;
+  burn zfs;
+  burn zfl;
+  burn zfc
+
+procedure sstep
+  call rpop;
+  za4 ^= nx[rnode];
+  call gpush;
+  zk5 ^= nk[rnode];
+  if zk5 == S_IF || zk5 == S_FROM || zk5 == S_LOCAL then
+    za4 ^= nb[rnode];
+    call gpush
+  fi zk5 == S_IF || zk5 == S_FROM || zk5 == S_LOCAL;
+  if zk5 == S_IF || zk5 == S_FROM || zk5 == S_FOR then
+    za4 ^= nc[rnode];
+    call gpush
+  fi zk5 == S_IF || zk5 == S_FROM || zk5 == S_FOR;
+  if zk5 == S_CALL || zk5 == S_UNCALL then
+    za5 ^= na[rnode];
+    if za5 != 0 then
+      call sneed
+    fi za5 != 0;
+    burn za5
+  fi zk5 == S_CALL || zk5 == S_UNCALL;
+  burn zk5;
+  burn rph;
+  burn rnode
+
+procedure swalk
+  zbm ^= pmem[zbp];
+  nmem += zbm;
+  burn zbm;
+  rwe ^= pbody[zbp];
+  call rpush;
+  from zw1 == 0 do
+    skip
+  loop
+    zw1 += 1;
+    call sstep
+  until rsp == 0;
+  burn zw1
+
+procedure sbuild
+  from zb1 == 0 do
+    skip
+  loop
+    zbp ^= zb1;
+    zx5 ^= pcnt[zb1];
+    if zx5 == 0 then
+      call swalk
+    fi zx5 == 0;
+    burn zx5;
+    burn zbp;
+    zb1 += 1
+  until zb1 == npr;
+  burn zb1;
+  from zcur == 0 do
+    skip
+  loop
+    call psubst;
+    zbp ^= spp[zcur];
+    call swalk;
+    burn zbp;
+    uncall psubst;
+    zcur += 1
+  until zcur == nspec;
+  burn zcur
+
+procedure eboth
+  call eone;
+  edir ^= 1;
+  call eone;
+  edir ^= 1
+
+procedure especs
+  from zcur == 0 do
+    skip
+  loop
+    zp2 ^= spp[zcur];
+    eg ^= pnode[zp2];
+    eno ^= npr + zcur;
+    call psubst;
+    call eboth;
+    uncall psubst;
+    burn eno;
+    burn eg;
+    burn zp2;
+    zcur += 1
+  until zcur == nspec;
+  burn zcur

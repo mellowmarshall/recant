@@ -236,7 +236,19 @@ procedure esimple
   if rk == S_CALL || rk == S_UNCALL then
     qs ^= Q_PN;
     call cputs;
-    env ^= nv[rnode];
+    zea ^= na[rnode];
+    if zea != 0 then
+      zfc ^= nv[rnode];
+      zfl ^= zea;
+      call sfind;
+      env ^= npr + zfs;
+      burn zfs;
+      burn zfl;
+      burn zfc
+    else
+      env ^= nv[rnode]
+    fi zea != 0;
+    burn zea;
     call cnum;
     qs ^= Q_CF + ((rk == S_UNCALL) ^ edir);
     call cputs

@@ -157,6 +157,8 @@ procedure wdecl
     call putb
   fi wk == D_ARRAY && wph == 1;
   if wk == D_PROC && wph == 0 then
+    zpl ^= nb[wnode];
+    call wnames;
     ind += 1;
     call putnl
   fi wk == D_PROC && wph == 0;

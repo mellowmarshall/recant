@@ -3,6 +3,7 @@ const HASH_MASK = 65535
 const ID_MAX = 65536
 const CS_MAX = 65536
 const SLOT_MAX = 1048576
+const PAR_MAX = 65536
 const PACK_MAIN = 0x6d61696e
 const K_VAR = 1
 const K_CONST = 2

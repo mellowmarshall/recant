@@ -89,6 +89,10 @@ procedure wstmt
     pt ^= nt[wnode];
     call puttok
   fi wk >= S_CALL && wk <= S_OUT && wk != S_SKIP;
+  if wk == S_CALL || wk == S_UNCALL then
+    zpl ^= na[wnode];
+    call wnames
+  fi wk == S_CALL || wk == S_UNCALL;
   if wk == S_ASSERT then
     we ^= na[wnode];
     call wpush
@@ -96,3 +100,29 @@ procedure wstmt
   if wk >= S_IF && wk <= S_LOCAL then
     call wblock
   fi wk >= S_IF && wk <= S_LOCAL
+
+procedure wnames
+  zpf ^= zpl != 0;
+  if zpf then
+    ob ^= 40;
+    call putb;
+    zpc ^= zpl;
+    from zpc == zpl do
+      pt ^= nt[zpc];
+      call puttok;
+      zpx ^= nx[zpc];
+      if zpx != 0 then
+        ob ^= 44;
+        call putb;
+        call putsp
+      fi zpx != 0;
+      burn zpc;
+      zpc <=> zpx
+    loop
+      skip
+    until zpc == 0;
+    ob ^= 41;
+    call putb
+  fi zpf;
+  burn zpf;
+  burn zpl

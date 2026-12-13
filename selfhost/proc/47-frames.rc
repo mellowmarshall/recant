@@ -28,17 +28,7 @@ procedure fquery
   until rsp == 0;
   burn yn;
   fhit ^= pvis[fpr];
-  from yk3 == 0 do
-    skip
-  loop
-    yp ^= pvl[yk3];
-    pvl[yk3] ^= yp;
-    pvis[yp] ^= 1;
-    burn yp;
-    yk3 += 1
-  until yk3 == ypn;
-  burn yk3;
-  burn ypn;
+  call yclear;
   if fhit then
     rt ^= nt[fq];
     rt -= 1;

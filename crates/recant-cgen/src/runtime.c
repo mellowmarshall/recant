@@ -1,0 +1,160 @@
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define RC_SCHECK 0
+#define RC_SASSERT 1
+#define RC_SFUEL 2
+#define RC_SMEM 3
+#define RC_SPARKED 4
+#define RC_SNULL 5
+#define RC_SHORIZON 6
+#define RC_SIN 7
+
+#if defined(__GNUC__)
+#pragma GCC diagnostic ignored "-Wtautological-compare"
+#define RC_NORETURN __attribute__((noreturn))
+#define RC_UNUSED __attribute__((unused))
+#else
+#define RC_NORETURN
+#define RC_UNUSED
+#endif
+
+#ifdef RECANT_UNCHECKED
+#define RC_ASSERT(c) ((void)(0 && (c)))
+#define RC_REQUIRE(c, why) ((void)(0 && (c) && (why)))
+#else
+#define RC_ASSERT(c) do { if (!(c)) rc_stop(RC_SASSERT); } while (0)
+#define RC_REQUIRE(c, why) do { if (!(c)) rc_stop(why); } while (0)
+#endif
+
+static uint32_t *rc_m;
+static uint32_t rc_msize;
+static uint32_t *rc_in;
+static size_t rc_in_len;
+static size_t rc_in_pos;
+static uint32_t *rc_out;
+static size_t rc_out_len;
+static size_t rc_out_cap;
+
+static void rc_print_out(void)
+{
+    size_t i;
+    if (rc_out_len == 0) {
+        return;
+    }
+    fputs(" out [", stdout);
+    for (i = 0; i < rc_out_len; i++) {
+        printf("%s%lu", i ? ", " : "", (unsigned long)rc_out[i]);
+    }
+    fputs("]", stdout);
+}
+
+static RC_NORETURN void rc_stop(int why)
+{
+    static const char *const names[] = {
+        "SCheck", "SAssert", "SFuel", "SMem", "SParked", "SNull", "SHorizon", "SIn"
+    };
+    printf("stop %s", names[why]);
+    rc_print_out();
+    putchar('\n');
+    exit(3);
+}
+
+static inline RC_UNUSED uint32_t rc_in_word(void)
+{
+    if (rc_in_pos == rc_in_len) {
+        rc_stop(RC_SIN);
+    }
+    return rc_in[rc_in_pos++];
+}
+
+static inline RC_UNUSED void rc_out_word(uint32_t w)
+{
+    if (rc_out_len == rc_out_cap) {
+        size_t cap = rc_out_cap ? 2 * rc_out_cap : 16;
+        uint32_t *grown = (uint32_t *)realloc(rc_out, cap * sizeof *rc_out);
+        if (grown == NULL) {
+            fputs("recant: out of memory\n", stderr);
+            exit(8);
+        }
+        rc_out = grown;
+        rc_out_cap = cap;
+    }
+    rc_out[rc_out_len++] = w;
+}
+
+static inline RC_UNUSED uint32_t rc_addr(uint32_t a)
+{
+    if (a >= rc_msize) {
+        rc_stop(RC_SMEM);
+    }
+    return a;
+}
+
+static inline RC_UNUSED uint32_t rc_shl(uint32_t a, uint32_t b)
+{
+    return b < 32u ? (uint32_t)(a << b) : 0u;
+}
+
+static inline RC_UNUSED uint32_t rc_shr(uint32_t a, uint32_t b)
+{
+    return b < 32u ? a >> b : 0u;
+}
+
+static inline RC_UNUSED uint32_t rc_sar(uint32_t a, uint32_t b)
+{
+    uint32_t k = b < 31u ? b : 31u;
+    uint32_t fill = (a & 0x80000000u) ? ~(0xffffffffu >> k) : 0u;
+    return (a >> k) | fill;
+}
+
+static inline RC_UNUSED uint32_t rc_rotl(uint32_t h, uint32_t k)
+{
+    k &= 31u;
+    return (uint32_t)(h << k) | (h >> ((32u - k) & 31u));
+}
+
+static inline RC_UNUSED uint32_t rc_rotr(uint32_t h, uint32_t k)
+{
+    k &= 31u;
+    return (h >> k) | (uint32_t)(h << ((32u - k) & 31u));
+}
+
+static inline RC_UNUSED uint32_t rc_div(uint32_t a, uint32_t b)
+{
+    if (b == 0u) {
+        rc_stop(RC_SASSERT);
+    }
+    return a / b;
+}
+
+static inline RC_UNUSED uint32_t rc_rem(uint32_t a, uint32_t b)
+{
+    if (b == 0u) {
+        rc_stop(RC_SASSERT);
+    }
+    return a % b;
+}
+
+static inline RC_UNUSED int rc_sbad(uint32_t a, uint32_t b)
+{
+    return b == 0u || (a == 0x80000000u && b == 0xffffffffu);
+}
+
+static inline RC_UNUSED uint32_t rc_sdiv(uint32_t a, uint32_t b)
+{
+    if (rc_sbad(a, b)) {
+        rc_stop(RC_SASSERT);
+    }
+    return (uint32_t)((int32_t)a / (int32_t)b);
+}
+
+static inline RC_UNUSED uint32_t rc_srem(uint32_t a, uint32_t b)
+{
+    if (rc_sbad(a, b)) {
+        rc_stop(RC_SASSERT);
+    }
+    return (uint32_t)((int32_t)a % (int32_t)b);
+}

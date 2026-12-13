@@ -39,6 +39,7 @@ mod build_stdin;
 mod build_v2;
 mod bulk_composite_ops;
 mod cert_trust;
+mod cgen;
 mod chacha_reg;
 mod check_explain;
 mod check_gate;

@@ -1,0 +1,123 @@
+static int rc_usage(const char *argv0)
+{
+    fprintf(stderr, "usage: %s [--backward] [--store W,W,...] [--input W,W,...]\n", argv0);
+    return 2;
+}
+
+static int rc_words(const char *s, uint32_t **out, size_t *n)
+{
+    size_t cap = 0;
+    *out = NULL;
+    *n = 0;
+    while (*s != '\0') {
+        const char *p = s;
+        int hex;
+        int digits = 0;
+        uint64_t w = 0;
+        while (*p == ' ') {
+            p++;
+        }
+        if (*p == '\0') {
+            break;
+        }
+        hex = p[0] == '0' && (p[1] == 'x' || p[1] == 'X');
+        p += hex ? 2 : 0;
+        for (;; p++) {
+            int d;
+            if (*p >= '0' && *p <= '9') {
+                d = *p - '0';
+            } else if (hex && *p >= 'a' && *p <= 'f') {
+                d = *p - 'a' + 10;
+            } else if (hex && *p >= 'A' && *p <= 'F') {
+                d = *p - 'A' + 10;
+            } else {
+                break;
+            }
+            w = w * (hex ? 16u : 10u) + (uint64_t)d;
+            if (w > 0xffffffffu) {
+                return 0;
+            }
+            digits++;
+        }
+        if (digits == 0) {
+            return 0;
+        }
+        while (*p == ' ') {
+            p++;
+        }
+        if (*p == ',') {
+            p++;
+        } else if (*p != '\0') {
+            return 0;
+        }
+        if (*n == cap) {
+            uint32_t *grown;
+            cap = cap ? 2 * cap : 16;
+            grown = (uint32_t *)realloc(*out, cap * sizeof **out);
+            if (grown == NULL) {
+                return 0;
+            }
+            *out = grown;
+        }
+        (*out)[(*n)++] = (uint32_t)w;
+        s = p;
+    }
+    return 1;
+}
+
+int main(int argc, char **argv)
+{
+    uint32_t v[RC_NVARS + 1];
+    int back = 0;
+    const char *store = NULL;
+    const char *input = NULL;
+    int i;
+    size_t k;
+    memset(v, 0, sizeof v);
+    for (i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--backward") == 0) {
+            back = 1;
+        } else if (strcmp(argv[i], "--store") == 0 && i + 1 < argc) {
+            store = argv[++i];
+        } else if (strcmp(argv[i], "--input") == 0 && i + 1 < argc) {
+            input = argv[++i];
+        } else {
+            return rc_usage(argv[0]);
+        }
+    }
+    if (store != NULL) {
+        uint32_t *w;
+        size_t n;
+        if (!rc_words(store, &w, &n)) {
+            return rc_usage(argv[0]);
+        }
+        if (n < RC_NVARS || (n > RC_NVARS && !RC_MEMORY)) {
+            fprintf(stderr, "--store has %lu words; the program has %lu variables\n", (unsigned long)n, (unsigned long)RC_NVARS);
+            return 2;
+        }
+        if (n > 0) {
+            memcpy(v, w, RC_NVARS * sizeof *w);
+        }
+        rc_m = w + RC_NVARS;
+        rc_msize = (uint32_t)(n - RC_NVARS);
+    }
+    if (input != NULL && !rc_words(input, &rc_in, &rc_in_len)) {
+        return rc_usage(argv[0]);
+    }
+    if (back) {
+        rc_main_b(v);
+    } else {
+        rc_main_f(v);
+    }
+    putchar('[');
+    for (k = 0; k < RC_NVARS; k++) {
+        printf("%s%lu", k ? ", " : "", (unsigned long)v[k]);
+    }
+    for (k = 0; k < rc_msize; k++) {
+        printf("%s%lu", k + RC_NVARS ? ", " : "", (unsigned long)rc_m[k]);
+    }
+    putchar(']');
+    rc_print_out();
+    putchar('\n');
+    return 0;
+}

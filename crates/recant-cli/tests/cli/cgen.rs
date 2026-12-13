@@ -1,0 +1,169 @@
+use crate::support::{Ran, Temp, csv, recant};
+use recant_ast::runs::{IoRun, Outcome, runs_with_io};
+use recant_cli::exit::Exit;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const CFLAGS: [&str; 6] = [
+    "-O2",
+    "-std=c99",
+    "-Wall",
+    "-Wextra",
+    "-Werror",
+    "-pedantic",
+];
+
+fn spec() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../spec/lang")
+}
+
+fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
+    for e in std::fs::read_dir(dir).expect("read spec/lang") {
+        let p = e.expect("directory entry").path();
+        if p.is_dir() {
+            sources(&p, out);
+        } else if p.extension().is_some_and(|x| x == "rc") {
+            out.push(p);
+        }
+    }
+}
+
+fn line(want: &Outcome, output: &[u32]) -> String {
+    match output {
+        [] => want.to_string(),
+        out => format!("{want} out {out:?}"),
+    }
+}
+
+fn native(bin: &Path, args: &[&str]) -> (Option<i32>, String) {
+    let o = Command::new(bin)
+        .args(args)
+        .output()
+        .expect("run the native program");
+    let out = String::from_utf8(o.stdout).expect("utf-8 output");
+    (o.status.code(), out.trim_end().to_owned())
+}
+
+fn build(file: &Path, args: &[&str]) -> Ran {
+    let mut all = vec!["build", file.to_str().expect("utf-8 path")];
+    all.extend(args);
+    recant(&all)
+}
+
+fn check(file: &Path) -> usize {
+    let src = std::fs::read_to_string(file).expect("read the source");
+    let io = runs_with_io(&src).expect("run lines");
+    if io.is_empty() {
+        return 0;
+    }
+    let (c, bin) = (Temp::new("cgen.c"), Temp::new("cgen.bin"));
+    let r = build(
+        file,
+        &["--emit", "c", "-o", c.path().to_str().expect("path")],
+    );
+    if r.code == Exit::Diagnostics {
+        assert_eq!(
+            build(file, &[]).code,
+            Exit::Diagnostics,
+            "{}: {r:?}",
+            file.display()
+        );
+        return 0;
+    }
+    assert_eq!(r.code, Exit::Ok, "{}: {r:?}", file.display());
+    let cc = Command::new("cc")
+        .args(CFLAGS)
+        .arg(c.path())
+        .arg("-o")
+        .arg(bin.path())
+        .output()
+        .expect("run cc");
+    let why = String::from_utf8_lossy(&cc.stderr);
+    assert!(cc.status.success(), "{}: {why}", file.display());
+    let mut checked = 0;
+    for IoRun { run, input, output } in io {
+        if run.want == Outcome::Stop("SFuel".into()) {
+            continue;
+        }
+        let (start, words) = (csv(&run.start), csv(&input));
+        let mut args = Vec::new();
+        if !run.start.is_empty() {
+            args.extend(["--store", start.as_str()]);
+        }
+        if !input.is_empty() {
+            args.extend(["--input", words.as_str()]);
+        }
+        let code = Some(if matches!(run.want, Outcome::Ok(_)) {
+            0
+        } else {
+            3
+        });
+        let got = native(bin.path(), &args);
+        assert_eq!(
+            got,
+            (code, line(&run.want, &output)),
+            "{}: {args:?}",
+            file.display()
+        );
+        checked += 1;
+        let Outcome::Ok(end) = &run.want else {
+            continue;
+        };
+        if run.horizon || !input.is_empty() || !output.is_empty() {
+            continue;
+        }
+        let end = csv(end);
+        let mut back = vec!["--backward"];
+        if !end.is_empty() {
+            back.extend(["--store", end.as_str()]);
+        }
+        let want = Outcome::Ok(run.start.clone()).to_string();
+        assert_eq!(
+            native(bin.path(), &back),
+            (Some(0), want),
+            "{}: {back:?}",
+            file.display()
+        );
+    }
+    checked
+}
+
+#[test]
+fn native_c_matches_the_run_lines_of_each_kind_of_program() {
+    let kinds = [
+        "examples/called_loop.rc",
+        "examples/dot_product.rc",
+        "examples/memory/memory_xor.rc",
+        "examples/scoped/crc32_byte.rc",
+        "arithmetic/words.rc",
+        "io/stream.rc",
+    ];
+    for k in kinds {
+        assert!(check(&spec().join(k)) > 0, "{k}: no run line checked");
+    }
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_native_c_matches_every_run_line_of_spec_lang() {
+    let _budget = recant_meter_budgets::budget!();
+    let mut files = Vec::new();
+    sources(&spec(), &mut files);
+    files.sort();
+    let checked: usize = files.iter().map(|f| check(f)).sum();
+    assert!(checked >= 200, "only {checked} run lines checked");
+}
+
+#[test]
+fn emit_c_refuses_the_assembly_only_flags_and_an_unknown_form() {
+    let file = spec().join("examples/called_loop.rc");
+    for flag in ["--stats", "--json", "--zero-burn"] {
+        let r = build(&file, &["--emit", "c", flag]);
+        assert_eq!(r.code, Exit::Usage, "{flag}: {r:?}");
+        assert!(r.err.contains("cannot go with --emit c"), "{flag}: {r:?}");
+    }
+    let r = build(&file, &["--emit", "c", "--msize", "4"]);
+    assert_eq!(r.code, Exit::Usage, "{r:?}");
+    let r = build(&file, &["--emit", "wasm"]);
+    assert_eq!(r.code, Exit::Usage, "{r:?}");
+}

@@ -31,8 +31,8 @@ pub fn usage() -> String {
   recant bindgen FILE.rc --lang c|rust|python|py|cpp|c++|go|ts|typescript|js|javascript [--out FILE] [--name PREFIX]
                  [--opt] [--consts] [--check [--diff]] [--json] [--zero-burn]
                  [--stdin-filepath PATH] (input: FILE.rc|-)
-  recant build FILE.rc [-o OUT.s] [--opt] [--msize N] [--budgets FILE] [--stats] [--json]
-                   [--zero-burn] [--stdin-filepath PATH] (input: FILE.rc|-)
+  recant build FILE.rc [-o OUT.s] [--emit asm|c] [--opt] [--msize N] [--budgets FILE]
+                   [--stats] [--json] [--zero-burn] [--stdin-filepath PATH] (input: FILE.rc|-)
   recant run FILE.rc [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...] [--backward]
                      [--engine mir|emu|both] [--fuel N] [--budget N] [--steps N] [--opt]
                      [--trace [--trace-limit N]] [--round-trip] [--json] [--named] [--zero-burn]
@@ -134,6 +134,8 @@ pub fn usage() -> String {
              output (exit 1); - reads the one source from stdin, after -- it is a file
              named -; --stdin-filepath PATH names stdin in diagnostics, --stats and --json
              and resolves its imports and project from PATH's directory
+             --emit c: write native C99 instead (src/cgen_cmd.rs), whose main takes
+             --store, --input and --backward and prints the run line recant run prints
   --budgets F build, cost, check: the entry-point budgets (default config/energy.budgets at the program's
              repository root, the nearest directory above it that holds one; programs are named
              by their path from that root; src/energy_budget.rs states the format); an entry point over

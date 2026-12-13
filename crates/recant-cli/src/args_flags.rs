@@ -125,10 +125,11 @@ pub const COMMANDS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "build",
-        summary: "Compile a Recant program to PISA-T assembly",
+        summary: "Compile a Recant program to PISA-T assembly or native C99",
         choices: &[],
         flags: &[
             "-o=",
+            "--emit=",
             "--opt",
             "--msize=",
             "--budgets=",
@@ -313,6 +314,7 @@ pub fn flag_values(cmd: &str, flag: &str) -> &'static [&'static str] {
             "js",
             "javascript",
         ],
+        ("build", "--emit") => &["asm", "c"],
         ("init", "--edition") => &["2026", "2027"],
         ("init", "--template") => &crate::init_templates::Template::NAMES,
         ("run" | "test" | "fuzz" | "bench" | "doc", "--engine") => &["mir", "emu", "both"],
@@ -409,6 +411,7 @@ pub fn flag_summary(flag: &str) -> &'static str {
         "--invert" => {
             "Show the inverse R-MIR: main as run --backward runs it, or the --proc procedure as uncall runs it"
         }
+        "--emit" => "build: the output form, PISA-T assembly (asm, the default) or native C99 (c)",
         "--msize" => "Data memory size in 32-bit words",
         "--store" => "Initial store words (comma-separated)",
         "--set" => {

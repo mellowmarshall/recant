@@ -41,6 +41,7 @@ pub mod bindgen;
 pub mod build_cmd;
 pub mod build_stats;
 pub mod certify;
+mod cgen_cmd;
 mod check_batch;
 mod check_explain;
 pub mod check_gate;

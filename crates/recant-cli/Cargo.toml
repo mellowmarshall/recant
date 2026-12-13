@@ -37,6 +37,7 @@ path = "src/bin/recant-scorecard.rs"
 [dependencies]
 recant-ast = { path = "../recant-ast" }
 recant-backend = { path = "../recant-backend" }
+recant-cgen = { path = "../recant-cgen" }
 recant-emu = { path = "../recant-emu" }
 recant-baseline = { path = "../recant-baseline" }
 recant-core-model = { path = "../recant-core-model" }

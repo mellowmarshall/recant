@@ -237,3 +237,53 @@ fn native_c_stops_a_deep_recursion_with_large_frames_at_o0() {
     let deep = native(bin.path(), &["--store", "66000,100"]);
     assert_eq!(deep, (Some(3), "stop SFuel".to_owned()));
 }
+
+fn main_body(c: &Path, dir: char) -> String {
+    let text = std::fs::read_to_string(c).expect("read the C");
+    let head = format!("static RC_UNUSED void rc_main_{dir}(uint32_t *restrict v)\n{{");
+    let at = text.find(&head).expect("main's function");
+    let rest = &text[at..];
+    rest[..rest.find("\n}\n").expect("its end")].to_owned()
+}
+
+fn snapshot_case(tag: &str, src: &str, store: &str) -> (bool, bool) {
+    let file = Temp::with(tag, src);
+    let (c, bin) = compile(file.path()).expect("it builds");
+    for back in [false, true] {
+        let mut args = vec!["--store", store];
+        if back {
+            args.push("--backward");
+        }
+        let mut mir = args.clone();
+        mir.extend(["--fuel", "50", "--budget", "50"]);
+        assert_eq!(
+            native(bin.path(), &args),
+            interpreted(file.path(), &mir),
+            "{tag} {args:?}"
+        );
+    }
+    let (f, b) = (main_body(c.path(), 'f'), main_body(c.path(), 'b'));
+    let kept = |body: &str| body.contains("rc_p0_b(v);");
+    (kept(&f), kept(&b))
+}
+
+#[test]
+fn native_c_restores_a_snapshot_for_an_uncall_whose_footprint_is_untouched() {
+    let p = "x y acc\nprocedure p\n  x += 7;\n  x rotl= 3;\n  y ^= x\n";
+    let pure = format!("{p}procedure main\n  call p;\n  acc += y;\n  uncall p\n");
+    let (f, b) = snapshot_case("pure.rc", &pure, "1,2,0");
+    assert_eq!((f, b), (false, false), "the pair keeps a real uncall");
+    let written = format!("{p}procedure main\n  call p;\n  x += 1;\n  uncall p\n");
+    assert!(
+        snapshot_case("written.rc", &written, "1,2,0").0,
+        "x is in p's footprint"
+    );
+    let burn = "x y acc\nprocedure p\n  x += 7;\n  burn y\nprocedure main\n  call p;\n  acc += x;\n  uncall p\n";
+    assert!(snapshot_case("burn.rc", burn, "1,2,0").0, "p burns");
+    let memory =
+        "x y acc\nprocedure p\n  x <=> m[0]\nprocedure main\n  call p;\n  acc += x;\n  uncall p\n";
+    assert!(
+        snapshot_case("memory.rc", memory, "1,2,0,5").0,
+        "p touches memory"
+    );
+}

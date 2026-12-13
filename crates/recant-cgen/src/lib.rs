@@ -1,6 +1,7 @@
 #![doc = "Native C99 from R-MIR. Each procedure that `main` reaches in either direction becomes a C function over the store, with its `if` and loop regions as C `if` and `for`; `main` reads `--store` and `--input`, runs forward or `--backward`, and prints the run line `recant run` prints."]
 
 mod expr;
+mod footprint;
 mod shape;
 mod stmt;
 mod vars;
@@ -88,7 +89,7 @@ fn recursive(graph: &BTreeMap<Key, Vec<Key>>, key: Key) -> bool {
     false
 }
 
-fn function(m: &Module, key: Key, deep: bool) -> Result<String, Error> {
+fn function(m: &Module, facts: &footprint::Facts, key: Key, deep: bool) -> Result<String, Error> {
     let p = proc_of(m, key.0)?;
     let fail = |why: String| Error {
         proc: p.name.clone(),
@@ -101,11 +102,11 @@ fn function(m: &Module, key: Key, deep: bool) -> Result<String, Error> {
     };
     let vars = vars::Vars::of(&run, m.vars.len()).map_err(fail)?;
     let tree = shape::tree(&run).map_err(fail)?;
-    let mut body = stmt::Body::new(&vars);
+    let mut body = stmt::Body::new(&vars, facts);
     body.nodes(&tree).map_err(fail)?;
     let enter = if deep { "    RC_ENTER();\n" } else { "" };
     Ok(format!(
-        "static void {}(uint32_t *restrict v)\n{{\n    (void)v;\n{enter}{}}}\n\n",
+        "static RC_UNUSED void {}(uint32_t *restrict v)\n{{\n    (void)v;\n{enter}{}}}\n\n",
         stmt::function_name(key.0, dir(key.1)),
         body.text
     ))
@@ -114,6 +115,10 @@ fn function(m: &Module, key: Key, deep: bool) -> Result<String, Error> {
 #[doc = "The C99 translation unit of `m`: the runtime, every procedure `main` reaches forward or backward, and a `main` that runs the program and prints its run line. With no `--store`, the native program starts with `msize` zero memory words, the size of the declared arrays."]
 pub fn emit(m: &Module, msize: u32) -> Result<String, Error> {
     let graph = reached(m)?;
+    let facts = footprint::Facts::of(m).map_err(|why| Error {
+        proc: "(module)".into(),
+        why,
+    })?;
     let uses_memory = m.procs.iter().chain([&m.main]).any(|p| {
         p.blocks
             .iter()
@@ -126,13 +131,13 @@ pub fn emit(m: &Module, msize: u32) -> Result<String, Error> {
     );
     for key in graph.keys() {
         out += &format!(
-            "static void {}(uint32_t *restrict v);\n",
+            "static RC_UNUSED void {}(uint32_t *restrict v);\n",
             stmt::function_name(key.0, dir(key.1))
         );
     }
     out.push('\n');
     for key in graph.keys() {
-        out += &function(m, *key, recursive(&graph, *key))?;
+        out += &function(m, &facts, *key, recursive(&graph, *key))?;
     }
     out += MAIN;
     Ok(out)

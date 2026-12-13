@@ -160,7 +160,7 @@ def discover_binaries(packages: list[str] | None = None) -> list[dict[str, objec
     binaries = _compile_test_artifacts(cmd)
     # Pre-build `recant-cli --test cli` during Stage 1 when a scoped run omits
     # `recant-cli`, so Tier 1 runs `CLI_INVARIANT_FILTERS` directly from the
-    # manifest without compiling inside Tier 1's 300 s hang guard.
+    # manifest without compiling inside Tier 1's hang guard.
     if packages and "recant-cli" not in packages:
         inv_cmd = [
             "cargo",

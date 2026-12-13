@@ -115,6 +115,7 @@ spec/lang/examples/called_loop.rc count 4294967296 0 0 0 0 8589934593 0
 spec/lang/examples/called_loop.rc main 4294967296 0 0 0 0 8589934595 0
 spec/lang/examples/chacha_quarter_round.rc main 12 0 8 0 0 1 0
 spec/lang/examples/chacha_quarter_round_inverse.rc main 12 0 8 0 0 1 0
+spec/lang/examples/contract_main.rc main 2 0 2 0 0 1 0
 spec/lang/examples/dot_product.rc dot 3 0 6 0 0 1 0
 spec/lang/examples/dot_product.rc main 7 0 13 0 0 5 0
 spec/lang/examples/expressions.rc main 9 0 18 0 0 1 0
@@ -369,6 +370,22 @@ spec/lang/examples/scoped/q16_sat.rc mulhi_s__x_y_hi 4 0 23 0 0 5 0
 spec/lang/examples/scoped/q16_sat.rc q16_add__x_y_sum 2 0 8 0 0 3 0
 spec/lang/examples/scoped/q16_sat.rc q16_mul__x_y_prod 14 0 56 0 0 23 0
 spec/lang/examples/scoped/q16_sat.rc q16_sub__x_y_diff 2 0 7 0 0 3 0
+spec/lang/examples/scoped/recursive_fns.rc even___even_p__even_ev__even_od unbounded line 51: `odd___odd_r__odd_od__odd_ev` is in a cycle of calls (recursion)
+spec/lang/examples/scoped/recursive_fns.rc main unbounded line 77: it calls `tri___tri_k__tri_by__tri_a__tri_wide__lo__tri_wide__hi`, which has no worst case
+spec/lang/examples/scoped/recursive_fns.rc odd___odd_r__odd_od__odd_ev unbounded line 60: it calls `even___even_p__even_ev__even_od`, which has no worst case
+spec/lang/examples/scoped/recursive_fns.rc tri___tri_k__tri_by__tri_a__tri_wide__lo__tri_wide__hi unbounded line 41: its self call is unbounded: forward, no guard `k == L` (L a literal) that every self call passes by its false label
+spec/lang/examples/scoped/recursive_fns.rc walk___walk_k__walk_s unbounded line 71: its self call is unbounded: forward, no guard `k == L` (L a literal) that every self call passes by its false label
+spec/lang/examples/scoped/recursive_frames.rc main unbounded line 74: it calls `walk`, which has no worst case
+spec/lang/examples/scoped/recursive_frames.rc ping unbounded line 52: it calls `pong`, which has no worst case
+spec/lang/examples/scoped/recursive_frames.rc pong unbounded line 64: `ping` is in a cycle of calls (recursion)
+spec/lang/examples/scoped/recursive_frames.rc sum 30064771065 0 21474836475 0 8589934590 85899345903 0
+spec/lang/examples/scoped/recursive_frames.rc walk unbounded line 41: its self call is unbounded: forward, the counter of each guard does not step by the same odd literal at every self call
+spec/lang/examples/scoped/recursive_params.rc flip___flip_c__flip_u__flip_v 21474836475 0 4294967295 0 0 17179869183 0
+spec/lang/examples/scoped/recursive_params.rc main unbounded line 82: it calls `tri___tri_k__tri_a`, which has no worst case
+spec/lang/examples/scoped/recursive_params.rc ping___ping_p__ping_ev__ping_od unbounded line 45: `pong___pong_r__pong_od__pong_ev` is in a cycle of calls (recursion)
+spec/lang/examples/scoped/recursive_params.rc pong___pong_r__pong_od__pong_ev unbounded line 55: it calls `ping___ping_p__ping_ev__ping_od`, which has no worst case
+spec/lang/examples/scoped/recursive_params.rc tri___tri_k__tri_a unbounded line 35: its self call is unbounded: forward, the counter of each guard does not step by the same odd literal at every self call
+spec/lang/examples/scoped/recursive_params.rc walk___walk_k__walk_s 17179869180 0 8589934590 0 0 17179869183 0
 spec/lang/examples/scoped/secret_arx_mac.rc absorb__st_keys 77 0 48 0 8 101 0
 spec/lang/examples/scoped/secret_arx_mac.rc main 80 0 52 0 8 105 0
 spec/lang/examples/scoped/secret_arx_mac.rc release__st_tag 1 0 2 0 0 1 0
@@ -395,6 +412,14 @@ spec/lang/examples/scoped/siphash_round.rc arx_add__st__v2_st__v1 1 0 1 0 0 1 0
 spec/lang/examples/scoped/siphash_round.rc arx_add__st__v2_st__v3 1 0 1 0 0 1 0
 spec/lang/examples/scoped/siphash_round.rc main 75 0 46 0 0 57 0
 spec/lang/examples/scoped/siphash_round.rc sip_round__st 14 0 8 0 0 9 0
+spec/lang/examples/scoped/slice_fns.rc add___add_a_z 8589934594 0 21474836481 0 8589934592 42949672967 0
+spec/lang/examples/scoped/slice_fns.rc main unbounded line 72: it calls `rank___rank_a__rank_k__rank_c`, which has no worst case
+spec/lang/examples/scoped/slice_fns.rc rank___rank_a__rank_k__rank_c unbounded line 41: its self call is unbounded: forward, no guard `k == L` (L a literal) that every self call passes by its false label
+spec/lang/examples/scoped/slice_fns.rc sum___sum_a_total 17179869186 0 21474836481 0 8589934592 60129542151 0
+spec/lang/examples/scoped/slice_fns.rc tail__const_8_0__g_z 8589934602 0 21474836481 0 8589934592 42949672973 0
+spec/lang/examples/scoped/slice_params.rc main unbounded line 62: it calls `reverse___reverse_a`, which has no worst case
+spec/lang/examples/scoped/slice_params.rc reverse___reverse_a unbounded line 54: its self call is unbounded: forward, no guard `k == L` (L a literal) that every self call passes by its false label
+spec/lang/examples/scoped/slice_params.rc swap_blocks___swap_blocks_x__swap_blocks_y 12884901890 0 25769803777 0 12884901888 77309411337 0
 spec/lang/examples/scoped/tagged_state.rc main 8 0 6 0 0 11 0
 spec/lang/examples/scoped/typed_packet.rc apply_packet__pkt_out_seq_out_half_alert 26 0 10 0 4 61 0
 spec/lang/examples/scoped/typed_packet.rc main 26 0 10 0 4 63 0

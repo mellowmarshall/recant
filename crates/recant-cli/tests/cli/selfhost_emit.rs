@@ -218,7 +218,7 @@ procedure main
   uncall ops
 ";
 
-const STORES: [(&str, &[&str]); 2] = [
+const STORES: [(&str, &[&str]); 3] = [
     (
         ARRAYS,
         &[
@@ -240,6 +240,10 @@ const STORES: [(&str, &[&str]); 2] = [
             "123456789,3,0,0,0,0",
             "123456789,3,0,0,0,1",
         ],
+    ),
+    (
+        "x y\narray a[3]\nprocedure main\n  y ^= (x == 0) == 7\n",
+        &["", "5,0", "0,0", "5,0,1,2,3"],
     ),
 ];
 
@@ -276,6 +280,7 @@ fn stage1_refuses_bad_names_and_literals_as_the_rust_compiler_does() {
         "x\nprocedure main\n  y += 1\n",
         "x x\nprocedure main\n  skip\n",
         "x\nconst x = 1\nprocedure main\n  skip\n",
+        "x\nconst p = 1\nprocedure p\n  skip\nprocedure main\n  call p\n",
         "array a[2]\narray a[3]\nprocedure main\n  skip\n",
         "x\nprocedure p\n  skip\nprocedure p\n  skip\nprocedure main\n  call p\n",
         "x\nprocedure main\n  local x = 0 do skip delocal x = 0\n",

@@ -118,7 +118,7 @@ procedure emit
   call cnum;
   qs ^= Q_DEFM;
   call cputs;
-  env ^= narr != 0;
+  env ^= nmem != 0;
   call cnum;
   qs ^= Q_DEFS;
   call cputs;

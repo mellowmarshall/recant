@@ -53,6 +53,7 @@ procedure rplace
     burn rv;
     burn rkd;
     burn rid;
+    nmem += 1;
     rwe ^= na[rpn];
     call rpush
   fi rpk == N_NAME;
@@ -100,10 +101,10 @@ procedure rdecl1
   gk ^= nk[gid];
   rtok ^= nt[gid];
   call rlook;
-  if gk != D_PROC && rkd != 0 then
+  if (gk != D_PROC && rkd != 0) || (gk == D_PROC && rkd == K_CONST) then
     rt ^= rtok;
     call refuse_at
-  fi gk != D_PROC && rkd != 0;
+  fi (gk != D_PROC && rkd != 0) || (gk == D_PROC && rkd == K_CONST);
   if gk == D_VAR then
     ikind[rid] ^= K_VAR;
     ival[rid] ^= nvar;
@@ -128,8 +129,7 @@ procedure rdecl1
     ikind[rid] ^= K_ARRAY;
     ival[rid] ^= msize;
     ilen[rid] ^= cres;
-    msize += cres;
-    narr += 1
+    msize += cres
   fi gk == D_ARRAY;
   burn cres;
   if gk == D_PROC then

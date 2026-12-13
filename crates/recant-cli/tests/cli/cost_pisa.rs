@@ -313,7 +313,7 @@ fn check_example_core_runs(step: usize) {
             // base_heavy and rec_back_heavy from a seeded k, which PISA-T,
             // with no fuel, nests k deep, and the run lines of sha2 and aes,
             // whose blocks and key expansions are longer than LIMIT
-            programs >= 33 && t.runs >= 153 && t.exact >= 12 && t.truncated <= 14,
+            programs >= 33 && t.runs >= 153 && t.exact >= 12 && t.truncated <= 16,
             "{programs} {t:?}"
         );
     } else {

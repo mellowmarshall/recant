@@ -134,24 +134,24 @@ fn paeth_acc(pred: &mut u8, a: &u8, b: &u8, c: &u8) {
 /// left 0 at the first byte. Bytes must be below 256; `recant` reconstructs the row.
 #[budget(erased_bits <= 0)]
 fn png_sub<const N: u32>(row: &mut [u8; N]) {
-  local t: [u8; 1] {
+  local t: u8 = 0 {
     for i in (0..N).rev() {
-      t[0] <=> row[i]
+      t <=> row[i]
       with {
         let d: u8 = 0
         if i > 0 {
-          d += row[i - 1]
+          d ^= row[i - 1]
         }
       } do {
-        t[0] -= d
-        if t[0] > 255 {
-          t[0] += 255
-          t[0] += 1
-        } fi t[0] + d > 255
+        t -= d
+        if t > 255 {
+          t += 255
+          t += 1
+        } fi t + d > 255
       }
-      t[0] <=> row[i]
+      t <=> row[i]
     }
-  } delocal t
+  } delocal t = 0
 }
 
 /// PNG Up filter: each byte loses the byte above it in `prev`, modulo 256.
@@ -167,60 +167,59 @@ fn png_up<const N: u32>(row: &mut [u8; N], prev: &[u8; N]) {
   }
 }
 
-/// PNG Average filter: each byte loses `floor((left + up) / 2)`, modulo 256,
-/// with left 0 at the first byte. Bytes must be below 256; `recant`
-/// reconstructs the row from left to right.
+/// PNG Average filter: each byte loses `floor((left + up) / 2)`, modulo 256, with
+/// left 0 at the first byte. Bytes must be below 256; `recant` reconstructs left to right.
 #[budget(erased_bits <= 0)]
 fn png_avg<const N: u32>(row: &mut [u8; N], prev: &[u8; N]) {
-  local t: [u8; 1] {
+  local t: u8 = 0 {
     for i in (0..N).rev() {
-      t[0] <=> row[i]
+      t <=> row[i]
       with {
-        let left: u32 = 0
+        let left: u8 = 0
         if i > 0 {
-          left += row[i - 1] as u32
+          left ^= row[i - 1]
         }
-        let d: u8 = ((left + (prev[i] as u32)) >> 1) as u8
+        let up: u8 = 0
+        up ^= prev[i]
+        let d: u8 = (((left as u32) + (up as u32)) >> 1) as u8
       } do {
-        t[0] -= d
-        if t[0] > 255 {
-          t[0] += 255
-          t[0] += 1
-        } fi t[0] + d > 255
+        t -= d
+        if t > 255 {
+          t += 255
+          t += 1
+        } fi t + d > 255
       }
-      t[0] <=> row[i]
+      t <=> row[i]
     }
-  } delocal t
+  } delocal t = 0
 }
 
-/// PNG Paeth filter: each byte loses the Paeth predictor of its left, up and
-/// upper-left neighbours, modulo 256, with 0 outside the row. Bytes must be
-/// below 256; `recant` reconstructs the row from left to right.
+/// PNG Paeth filter: each byte loses the Paeth predictor of its left, up and upper-left
+/// neighbours, modulo 256, with 0 outside. Bytes must be below 256; `recant` reconstructs.
 #[budget(erased_bits <= 0)]
 fn png_paeth<const N: u32>(row: &mut [u8; N], prev: &[u8; N]) {
-  local t: [u8; 1] {
+  local t: u8 = 0 {
     for i in (0..N).rev() {
-      t[0] <=> row[i]
+      t <=> row[i]
       with {
         let a: u8 = 0
         let c: u8 = 0
         if i > 0 {
-          a += row[i - 1]
-          c += prev[i - 1]
+          a ^= row[i - 1]
+          c ^= prev[i - 1]
         }
-        let b: u8 = prev[i]
         let d: u8 = 0
-        cant paeth_acc(&mut d, &a, &b, &c)
+        cant paeth_acc(&mut d, &a, &prev[i], &c)
       } do {
-        t[0] -= d
-        if t[0] > 255 {
-          t[0] += 255
-          t[0] += 1
-        } fi t[0] + d > 255
+        t -= d
+        if t > 255 {
+          t += 255
+          t += 1
+        } fi t + d > 255
       }
-      t[0] <=> row[i]
+      t <=> row[i]
     }
-  } delocal t
+  } delocal t = 0
 }
 
 /// YCoCg-R lifting: `(r, g, b)` holding `(R, G, B)` becomes `(Y, Co, Cg)`.
@@ -239,12 +238,7 @@ fn ycocg_r_pixel(r: &mut i32, g: &mut i32, b: &mut i32) {
 #[budget(erased_bits <= 0)]
 fn ycocg_r_block<const N: u32>(r: &mut [i32; N], g: &mut [i32; N], b: &mut [i32; N]) {
   for i in 0..N {
-    r[i] -= b[i]
-    b[i] += r[i] >>$ 1
-    g[i] -= b[i]
-    b[i] += g[i] >>$ 1
-    r[i] <=> b[i]
-    g[i] <=> b[i]
+    cant ycocg_r_pixel(&mut r[i], &mut g[i], &mut b[i])
   }
 }
 
@@ -265,48 +259,41 @@ fn rct_pixel(r: &mut i32, g: &mut i32, b: &mut i32) {
 #[budget(erased_bits <= 0)]
 fn rct_block<const N: u32>(r: &mut [i32; N], g: &mut [i32; N], b: &mut [i32; N]) {
   for i in 0..N {
-    r[i] -= g[i]
-    b[i] -= g[i]
-    g[i] += (r[i] + b[i]) >>$ 2
-    r[i] <=> g[i]
-    g[i] <=> b[i]
+    cant rct_pixel(&mut r[i], &mut g[i], &mut b[i])
   }
 }
 
-/// Le Gall 5/3 integer lifting with symmetric extension, in place: odd
-/// indices become detail and even indices become approximation. Requires
-/// even `N >= 2`; both directions stop with SAssert otherwise. `recant`
-/// runs the exact 5/3 synthesis.
+/// Le Gall 5/3 integer lifting with symmetric extension, in place: odd indices hold
+/// detail and even indices hold approximation. Requires even `N >= 2` (SAssert otherwise
+/// in both directions); `recant` runs the exact 5/3 synthesis.
 #[budget(erased_bits <= 0)]
 fn legall53_lift<const N: u32>(buf: &mut [i32; N]) {
   assert len(buf) >= 2 && (len(buf) & 1) == 0
-  local s: [i32; 1] {
-    for k in 0..(N >> 1) {
-      if 2 * k + 2 < N {
-        s[0] += (buf[2 * k] + buf[2 * k + 2]) >>$ 1
-      } else {
-        s[0] += buf[2 * k]
+  local l: i32 = 0 {
+    local r: i32 = 0 {
+      for k in 0..(N >> 1) {
+        l ^= buf[2 * k]
+        if 2 * k + 2 < N {
+          r ^= buf[2 * k + 2]
+          buf[2 * k + 1] -= (l + r) >>$ 1
+          r ^= buf[2 * k + 2]
+        } else {
+          buf[2 * k + 1] -= l
+        }
+        l ^= buf[2 * k]
       }
-      buf[2 * k + 1] -= s[0]
-      if 2 * k + 2 < N {
-        s[0] -= (buf[2 * k] + buf[2 * k + 2]) >>$ 1
-      } else {
-        s[0] -= buf[2 * k]
+      for k in 0..(N >> 1) {
+        r ^= buf[2 * k + 1]
+        if k > 0 {
+          l ^= buf[2 * k - 1]
+          buf[2 * k] += (l + r + 2) >>$ 2
+          l ^= buf[2 * k - 1]
+        } else {
+          buf[2 * k] += (r + 1) >>$ 1
+        }
+        r ^= buf[2 * k + 1]
       }
-    }
-    for k in 0..(N >> 1) {
-      if k > 0 {
-        s[0] += (buf[2 * k - 1] + buf[2 * k + 1] + 2) >>$ 2
-      } else {
-        s[0] += (buf[1] + 1) >>$ 1
-      }
-      buf[2 * k] += s[0]
-      if k > 0 {
-        s[0] -= (buf[2 * k - 1] + buf[2 * k + 1] + 2) >>$ 2
-      } else {
-        s[0] -= (buf[1] + 1) >>$ 1
-      }
-    }
-  } delocal s
+    } delocal r = 0
+  } delocal l = 0
   assert len(buf) >= 2 && (len(buf) & 1) == 0
 }

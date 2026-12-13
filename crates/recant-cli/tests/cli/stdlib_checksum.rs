@@ -454,3 +454,51 @@ fn stdlib_checksum_byte_steps_fuzz_as_bijections_on_both_engines() {
         assert!(result.out.contains("\"checked\":256,"), "{result:?}");
     }
 }
+
+#[test]
+fn stdlib_checksum_inferred_dims_and_indexed_byte_borrows() {
+    let h = Harness::new(
+        &[
+            ("c8", "u8"),
+            ("c16", "u16"),
+            ("s1", "u32"),
+            ("s2", "u32"),
+            ("a", "u32"),
+            ("b", "u32"),
+            ("x8", "u8"),
+            ("l8", "u8"),
+            ("ib", "u8"),
+            ("n", "u32"),
+        ],
+        Some(("msg", 9)),
+        concat!(
+            "  cant lib::crc8_smbus_block::<_>(&mut c8, &msg, &n)\n",
+            "  cant lib::crc16_ccitt_block::<_>(&mut c16, &msg, &n)\n",
+            "  cant lib::fletcher16_block::<_>(&mut s1, &mut s2, &msg, &n)\n",
+            "  cant lib::adler32_block::<_>(&mut a, &mut b, &msg, &n)\n",
+            "  cant lib::xor8_block::<_>(&mut x8, &msg, &n)\n",
+            "  cant lib::lrc8_block::<_>(&mut l8, &msg, &n)\n",
+            "  for i in 0..n { cant lib::crc8_smbus_byte(&mut ib, &msg[i]) }",
+        ),
+    );
+    let cases: [(Vec<u32>, &[u8]); 3] = [
+        (vec![0, 0xFFFF, 0, 0, 1, 0, 0, 0, 0], DIGITS),
+        (vec![0x5A, 0x1D0F, 12, 34, 1, 0, 0xFF, 0x01, 0x5A], b"abcde"),
+        (vec![0, 0xFFFF, 0, 0, 1, 0, 0, 0, 0], &[]),
+    ];
+    run_cases(h, 9, &cases, |init, data| {
+        let (fs1, fs2) = sums(255, init[2], init[3], data);
+        let (aa, ab) = sums(65521, init[4], init[5], data);
+        vec![
+            crc8(init[0], data),
+            crc16(init[1], data),
+            fs1,
+            fs2,
+            aa,
+            ab,
+            xor8(init[6], data),
+            lrc8(init[7], data),
+            crc8(init[8], data),
+        ]
+    });
+}

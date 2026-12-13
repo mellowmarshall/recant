@@ -7,8 +7,8 @@ use crate::support::{Temp, examples_dir, recant};
 use recant_cli::exit::Exit;
 
 const FUEL: [&str; 4] = ["--fuel", "10000000", "--budget", "10000000"];
-/// Words after the arrays for hidden local-array memory (one per filter call).
-const HIDDEN: usize = 4;
+/// Words after the arrays for hidden local-array memory (`std/filter.rc` uses 0).
+const HIDDEN: usize = 0;
 
 fn paeth(a: u8, b: u8, c: u8) -> u8 {
     let p = i32::from(a) + i32::from(b) - i32::from(c);
@@ -139,6 +139,14 @@ impl Harness {
         let file = Temp::with("std-filter.rc", &source);
         let parsed = recant_syntax::contracts::parse_file(file.path(), &source)
             .unwrap_or_else(|d| panic!("{source}\n{d:?}"));
+        let declared: u32 = arrays.iter().map(|a| a.2 as u32).sum();
+        let mem = parsed
+            .arrays
+            .iter()
+            .map(|a| a.base + a.len)
+            .max()
+            .unwrap_or(0);
+        assert_eq!(mem, declared + HIDDEN as u32, "hidden words:\n{source}");
         Harness {
             file,
             scalars: arrays.iter().filter(|a| a.2 == 0).count(),
@@ -155,9 +163,6 @@ impl Harness {
         let mut all = words[..self.scalars].to_vec();
         all.resize(self.vars, 0);
         all.extend_from_slice(&words[self.scalars..]);
-        if words.len() > self.scalars {
-            all.resize(all.len() + HIDDEN, 0);
-        }
         all
     }
 
@@ -494,4 +499,43 @@ fn stdlib_filter_sources_are_canonical_lint_clean_and_documented() {
         assert!(docs.out.contains(&format!("\"{name}\"")), "{name} missing");
     }
     assert!(docs.out.matches("erased_bits").count() >= 10, "{docs:?}");
+}
+
+#[test]
+fn stdlib_filter_inferred_dims_and_indexed_pixel_borrows() {
+    let (row, prev, wave) = (
+        [255u8, 0, 130, 60],
+        [0u8, 255, 128, 64],
+        [10i32, 10, 90, 90],
+    );
+    let pixels = [(255, 0, 0), (10, 20, 30), (-5, 7, -100), (0, 255, 0)];
+    let mut before = words(&prev);
+    let mut after = words(&prev);
+    for kind in [Png::Sub, Png::Up, Png::Avg, Png::Paeth] {
+        before.extend(words(&row));
+        after.extend(words(&png(kind, &row, &prev)));
+    }
+    for f in [ycocg_r as fn(i32, i32, i32) -> [i32; 3], rct] {
+        let out: Vec<_> = pixels.iter().map(|&(r, g, b)| f(r, g, b)).collect();
+        for c in 0..3 {
+            before.extend(words(&pixels.map(|p| [p.0, p.1, p.2][c])));
+            after.extend(words(&out.iter().map(|o| o[c]).collect::<Vec<_>>()));
+        }
+    }
+    before.extend(words(&wave));
+    after.extend(words(&legall53(&wave)));
+    let decls: Vec<_> = ["prev", "s", "u", "a", "p"]
+        .into_iter()
+        .map(|n| (n, "u8", 4))
+        .chain(
+            ["yr", "yg", "yb", "jr", "jg", "jb", "w"]
+                .into_iter()
+                .map(|n| (n, "i32", 4)),
+        )
+        .collect();
+    Harness::new(
+        &decls,
+        "  cant lib::png_sub::<_>(&mut s)\n  cant lib::png_up::<_>(&mut u, &prev)\n  cant lib::png_avg::<_>(&mut a, &prev)\n  cant lib::png_paeth::<_>(&mut p, &prev)\n  for i in 0..4 { cant lib::ycocg_r_pixel(&mut yr[i], &mut yg[i], &mut yb[i]); cant lib::rct_pixel(&mut jr[i], &mut jg[i], &mut jb[i]) }\n  cant lib::legall53_lift::<_>(&mut w)",
+    )
+    .verify(&[(before, after)]);
 }

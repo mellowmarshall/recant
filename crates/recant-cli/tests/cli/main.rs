@@ -43,6 +43,7 @@ mod build_v2;
 mod bulk_composite_ops;
 mod cert_trust;
 mod cgen;
+mod cgen_undo;
 mod chacha_reg;
 mod check_explain;
 mod check_gate;

@@ -43,7 +43,7 @@ fn build(file: &Path, args: &[&str]) -> Ran {
     recant(&all)
 }
 
-fn compile(file: &Path) -> Option<(Temp, Temp)> {
+pub(crate) fn compile(file: &Path) -> Option<(Temp, Temp)> {
     compile_at(file, "-O2")
 }
 
@@ -111,7 +111,7 @@ fn check(file: &Path) -> usize {
     check_with(file, "cc", &["-O2"])
 }
 
-fn check_with(file: &Path, cc: &str, flags: &[&str]) -> usize {
+pub(crate) fn check_with(file: &Path, cc: &str, flags: &[&str]) -> usize {
     let src = std::fs::read_to_string(file).expect("read the source");
     let io = runs_with_io(&src).expect("run lines");
     if io.is_empty() {
@@ -328,7 +328,7 @@ fn native_c_stops_a_deep_recursion_with_large_frames_at_o0() {
     assert_eq!(deep, (Some(3), "stop SFuel".to_owned()));
 }
 
-fn main_body(c: &Path, dir: char) -> String {
+pub(crate) fn main_body(c: &Path, dir: char) -> String {
     let text = std::fs::read_to_string(c).expect("read the C");
     let head = format!("static RC_UNUSED void rc_main_{dir}(uint32_t *restrict v)\n{{");
     let at = text.find(&head).expect("main's function");
@@ -404,7 +404,7 @@ fn native_c_keeps_the_real_uncall_in_a_recursion_so_its_frames_stay_small() {
     assert_eq!(native(bin.path(), &["--store", &store]), want);
 }
 
-fn has(cc: &str) -> bool {
+pub(crate) fn has(cc: &str) -> bool {
     Command::new(cc)
         .arg("--version")
         .output()

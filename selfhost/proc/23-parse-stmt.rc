@@ -124,6 +124,9 @@ procedure pcompound
     call pexpr;
     na[sq] ^= res;
     burn res;
+    if kc == T_FROM then
+      call ploop
+    fi kc == T_FROM;
     want ^= T_THEN + (kc == T_FROM) * (T_DO - T_THEN);
     call expect;
     burn want

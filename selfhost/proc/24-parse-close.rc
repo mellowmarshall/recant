@@ -168,6 +168,7 @@ procedure pdecl1
 procedure parse
   call init_keywords;
   call classify;
+  call lexnums;
   nn += 1;
   cur ^= tc[0];
   zed ^= cur == T_EDITION;
@@ -206,6 +207,7 @@ procedure parse
       burn res
     fi zlp;
     burn zlp;
+    call pclauses;
     call pbody;
     na[prn] ^= lh;
     burn lh;
@@ -213,4 +215,9 @@ procedure parse
     sn <=> prn;
     call gappend
   until pp == ntok;
-  burn rn3
+  burn rn3;
+  if lxe != 0 then
+    burn pp;
+    pp ^= lxe - 1;
+    call refuse
+  fi lxe != 0

@@ -15,7 +15,13 @@ procedure tleft
   if tlp != 0 then
     rt ^= tlp - 1
   else
-    rt ^= nt[tlq]
+    tlx ^= nol[tlq];
+    if tlx != 0 then
+      rt ^= tlx - 1
+    else
+      rt ^= nt[tlq]
+    fi tlx != 0;
+    burn tlx
   fi tlp != 0;
   burn tlp;
   burn tlk;

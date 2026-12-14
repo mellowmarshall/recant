@@ -21,4 +21,4 @@ array tw[TOK_MAX]
 array sym2[65536]
 array starts[256]
 
-nsrc ntok pos c n1 n2 cls start flag pack kind i j b cnt w modern checked at qend esc e2 st d k hit quote
+nsrc ntok pos c n1 n2 cls start flag pack kind i j b cnt w modern checked at qend esc e2 st d k hit quote lxi lxk lxb lxe lxv

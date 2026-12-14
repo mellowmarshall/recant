@@ -70,6 +70,16 @@ procedure refuse
     burn pp;
     pp ^= vre - 1
   fi vre != 0;
+  qcr ^= qcm == 1 && qcp == 0;
+  if qcr then
+    burn pp;
+    pp ^= qcf
+  fi qcr;
+  lxv ^= lxe != 0 && lxe - 1 < pp;
+  if lxv then
+    burn pp;
+    pp ^= lxe - 1
+  fi lxv;
   pw ^= 0x72656675;
   pn ^= 4;
   call putw;

@@ -325,6 +325,7 @@ procedure rprocs
     gk ^= nk[gid];
     if gk == D_PROC then
       call pbind;
+      call kprocs;
       rwe ^= na[gid];
       call rpush;
       from rn4 == 0 do

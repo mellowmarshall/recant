@@ -5,6 +5,12 @@ procedure refuse_at
     rt ^= tmin - 1
   fi vlx;
   burn vlx;
+  qdx ^= qsv != 0 && qsv - 1 < rt;
+  if qdx then
+    burn rt;
+    rt ^= qsv - 1
+  fi qdx;
+  burn qdx;
   burn pp;
   pp ^= rt;
   call refuse
@@ -115,7 +121,7 @@ procedure intern
   until hti == ntok;
   burn hti
 
-procedure parse_num
+procedure num_scan
   up ^= ts[ut];
   ul ^= tl[ut];
   ub0 ^= src[up];
@@ -163,14 +169,17 @@ procedure parse_num
     uq += 1
   until uq == ul;
   ubad += uus;
-  if ubad then
-    rt ^= ut;
-    call refuse_at
-  fi ubad;
-  burn ubad;
   burn uq;
   burn us0;
   burn uus;
   burn ur;
   burn ul;
   burn up
+
+procedure parse_num
+  call num_scan;
+  if ubad then
+    rt ^= ut;
+    call refuse_at
+  fi ubad;
+  burn ubad

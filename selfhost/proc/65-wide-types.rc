@@ -91,6 +91,18 @@ procedure x7nar
   burn terr
 
 procedure x7die
+  qdx ^= qdm != 0 && qdm - 1 < rt;
+  if qdx then
+    burn rt;
+    rt ^= qdm - 1
+  fi qdx;
+  burn qdx;
+  qdx ^= qcin != 0 && tmin != 0 && tmin - 1 < rt;
+  if qdx then
+    burn rt;
+    rt ^= tmin - 1
+  fi qdx;
+  burn qdx;
   burn pp;
   pp ^= rt;
   call refuse

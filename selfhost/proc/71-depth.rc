@@ -1,0 +1,76 @@
+procedure tdepth
+  tdq ^= (ck3 == N_BIN) * ((tda > tdb) * tda + (tda <= tdb) * tdb) + (ck3 == N_UN && !x7p) * tda + 1;
+  tdx ^= (ck3 == N_BIN && !x7p) * (2 * (cop == T_OROR || cop == T_ANDAND || cop == 49 || cop == 51 || (cop == 57 && tb == TL)) + (cop == 43 || cop == 45 || cop == 47 || cop == 48 || cop == 50));
+  tdl ^= ck3 == N_BIN && tdq + tdx > DEPTH_MAX;
+  if tdl then
+    rt ^= ctk;
+    call x7die
+  fi tdl;
+  burn tdl;
+  tdq += tdx;
+  burn tdx
+
+procedure cdnode
+  call cpopv;
+  cb <=> cpv;
+  if ck3 == N_BIN then
+    call cpopv;
+    ca <=> cpv
+  else
+    ca <=> cb
+  fi ck3 == N_BIN;
+  cpv ^= (ca > cb) * ca + (ca <= cb) * cb + 1;
+  tdl ^= ck3 == N_BIN && cpv > DEPTH_MAX;
+  if tdl then
+    rt ^= ctk;
+    call x7die
+  fi tdl;
+  burn tdl;
+  burn ca;
+  burn cb;
+  call cpushv
+
+procedure cdstep
+  csp -= 1;
+  cit ^= ces[csp];
+  ces[csp] ^= cit;
+  cn ^= cit >> 1;
+  cph ^= cit & 1;
+  burn cit;
+  ck3 ^= nk[cn];
+  ctk ^= nt[cn];
+  if cph == 0 then
+    if ck3 == N_UN || ck3 == N_BIN then
+      cie ^= cn;
+      cip ^= 1;
+      call cpushi;
+      if ck3 == N_BIN then
+        cie ^= nb[cn];
+        call cpushi
+      fi ck3 == N_BIN;
+      cie ^= na[cn];
+      call cpushi
+    else
+      cpv ^= 1;
+      call cpushv
+    fi ck3 == N_UN || ck3 == N_BIN
+  else
+    call cdnode
+  fi cph == 0;
+  burn ctk;
+  burn ck3;
+  burn cph;
+  burn cn
+
+procedure cdeep
+  cie ^= cx;
+  call cpushi;
+  from cn2 == 0 do
+    skip
+  loop
+    cn2 += 1;
+    call cdstep
+  until csp == 0;
+  burn cn2;
+  call cpopv;
+  burn cpv

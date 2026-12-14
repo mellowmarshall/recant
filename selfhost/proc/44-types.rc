@@ -8,7 +8,9 @@ procedure tpush
   cvs[cvp] ^= tvl;
   ttg[cvp] ^= tg;
   cnl[cvp] ^= x7l;
+  cdq[cvp] ^= tdq;
   cvp += 1;
+  burn tdq;
   burn x7l;
   burn tvl;
   burn tg
@@ -20,7 +22,9 @@ procedure tpop
   tg ^= ttg[cvp];
   ttg[cvp] ^= tg;
   x7l ^= cnl[cvp];
-  cnl[cvp] ^= x7l
+  cnl[cvp] ^= x7l;
+  tdq ^= cdq[cvp];
+  cdq[cvp] ^= tdq
 
 procedure tcheck
   if terr then
@@ -39,28 +43,40 @@ procedure tleaf
     x7l ^= x7o == 0;
     burn x7o;
     call k6leaf;
+    tdq ^= 1;
     call tpush
   fi ck3 == N_NUM;
-  if ck3 == N_NAME then
+  if ck3 == N_NAME || ck3 == N_IDX then
     vb ^= ner[cn];
     if vb then
       tg ^= TE
     else
-      tw2 ^= nv[cn];
-      tsq ^= tw2 + 1 == tf && tsr == 0;
-      if tsq then
-        tsr ^= ctk + 1
-      fi tsq;
-      burn tsq;
-      tyk ^= vty[tw2];
+      if ck3 == N_IDX then
+        tyk ^= ny[cn]
+      else
+        tw2 ^= nv[cn];
+        tsq ^= tw2 + 1 == tf && tsr == 0;
+        if tsq then
+          tsr ^= ctk + 1
+        fi tsq;
+        burn tsq;
+        tyk ^= vty[tw2];
+        burn tw2
+      fi ck3 == N_IDX;
       tg ^= (tyk == 0) * TK + (tyk != 0) * (TY0 + tyk);
-      burn tyk;
-      burn tw2
+      burn tyk
     fi vb;
     burn vb;
     call k6leaf;
+    tw2 ^= na[cn];
+    tsq ^= ndp[tw2];
+    tlp ^= nol[cn];
+    tdq ^= 1 + (ck3 == N_IDX && tlp == 0) * tsq;
+    burn tlp;
+    burn tsq;
+    burn tw2;
     call tpush
-  fi ck3 == N_NAME;
+  fi ck3 == N_NAME || ck3 == N_IDX;
   if ck3 == N_UN || ck3 == N_BIN then
     call x7kids;
     cie ^= cn;
@@ -140,15 +156,18 @@ procedure tnode
   tb <=> tg;
   cb <=> tvl;
   x7b <=> x7l;
+  tdb <=> tdq;
   if ck3 == N_BIN then
     call tpop;
     ta <=> tg;
     ca <=> tvl;
-    x7a <=> x7l
+    x7a <=> x7l;
+    tda <=> tdq
   else
     ta <=> tb;
     ca <=> cb;
-    x7a <=> x7b
+    x7a <=> x7b;
+    tda <=> tdb
   fi ck3 == N_BIN;
   x7o ^= nq[cn];
   nq[cn] ^= x7o;
@@ -158,6 +177,7 @@ procedure tnode
   burn ctv;
   call tsigns;
   call x7pre;
+  call tdepth;
   tem ^= !x7p && ((cop <= 38 || cop == T_OROR || cop == T_ANDAND) * (ta == TE) + (cop >= T_EQEQ) * (ta == TE || tb == TE)) != 0;
   if x7p then
     call x7wide
@@ -190,6 +210,8 @@ procedure tnode
   burn x7wa;
   burn x7wb;
   call tpush;
+  burn tda;
+  burn tdb;
   burn x7a;
   burn x7b;
   burn ssg;
@@ -256,6 +278,8 @@ procedure tyeval
   until csp == 0;
   burn tn;
   call tpop;
+  ndp[tx] ^= tdq;
+  burn tdq;
   call k6drop;
   x7rl <=> x7l;
   burn tx

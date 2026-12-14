@@ -479,8 +479,8 @@ impl Reader<'_> {
                 locals.secret_control(&taint, "the validity check of this division");
             }
             let ty = typecheck::check_bin(op, a.ty, b.ty, span, &mut locals.errors);
-            let (kind, extra) = match (op, b.ty) {
-                (BinOp::Shl | BinOp::Shr, ExprType::Literal(k)) => {
+            let (kind, extra) = match (op, crate::shift_amount::literal(op, a.ty, b.ty, &b.lo)) {
+                (BinOp::Shl | BinOp::Shr, Some(k)) => {
                     let op = if op == BinOp::Shl {
                         ShiftOp::Left
                     } else {
@@ -488,7 +488,7 @@ impl Reader<'_> {
                     };
                     (ExprKind::Shift(op, Box::new(a.lo), k), 0)
                 }
-                (BinOp::Sar, ExprType::Literal(k)) => (signed::shift_right(a.lo, k, at).kind, 2),
+                (BinOp::Sar, Some(k)) => (signed::shift_right(a.lo, k, at).kind, 2),
                 _ => (ExprKind::Bin(op, Box::new(a.lo), Box::new(b.lo)), 0),
             };
             (kind, ty, extra)

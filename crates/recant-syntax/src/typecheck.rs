@@ -316,7 +316,7 @@ pub(crate) fn check_bin(
     }
 }
 
-fn check_shift(
+pub(crate) fn check_shift(
     op: BinOp,
     lhs: ExprType,
     rhs: ExprType,

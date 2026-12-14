@@ -7,6 +7,20 @@ use crate::read_decl::header_kids;
 use recant_ast::diag::Code;
 
 impl Expansion {
+    /// Put the unit's own const fns over the ones it imports, so a const
+    /// argument such as `(f(N))` folds in an imported module as in the root.
+    pub fn register_const_fns(&mut self, unit: usize) {
+        let u = &mut self.units[unit];
+        let reader = Reader::new(&u.tokens);
+        for declaration in header_kids(&u.tree, Declaration) {
+            if declaration.kids[0].rule == ConstFunction
+                && let Ok(crate::structs::TopDecl::ConstFunction(f)) = reader.top_decl(declaration)
+            {
+                u.layout.const_fns.insert(f.name.text.clone(), f);
+            }
+        }
+    }
+
     pub fn refresh_constants(&mut self, unit: usize) {
         let u = &mut self.units[unit];
         crate::assoc_consts::seed(&u.tree, &u.tokens, &mut u.layout);

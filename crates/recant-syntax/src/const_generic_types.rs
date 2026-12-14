@@ -119,9 +119,12 @@ impl Expansion {
             visible.sort_unstable();
             for j in visible {
                 base.consts.extend(self.units[j].layout.consts.clone());
+                base.const_fns
+                    .extend(self.units[j].layout.const_fns.clone());
             }
             base.bound_underscore = self.units[i].layout.bound_underscore;
             self.units[i].layout = base;
+            self.register_const_fns(i);
             self.refresh_constants(i);
             self.taken.extend(
                 self.units[i]

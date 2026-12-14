@@ -337,7 +337,7 @@ fn analyze_gated_src(
                 prelifted,
                 manifest,
                 o,
-                opt,
+                (opt.into(), None),
                 sets,
             )?;
             (

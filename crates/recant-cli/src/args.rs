@@ -111,8 +111,8 @@ pub enum Cmd {
         opts: RunOpts,
         #[doc = "Input words in stream order."]
         input: Vec<u32>,
-        /// Rewrite the linear regions first.
-        opt: bool,
+        #[doc = "The rewrites of `--opt` and `--opt-pebble`."]
+        opt: crate::opt_pebble::Opt,
         #[doc = "Maximum recorded events when tracing is enabled."]
         trace: Option<usize>,
         #[doc = "Emit a structured run result."]
@@ -437,7 +437,7 @@ fn run_cmd<'a>(
         stdin_filepath: stdin_filepath.map(str::to_owned),
         opts,
         input: input_words(run_val("--input"))?,
-        opt: get("--opt").is_some(),
+        opt: crate::opt_pebble::Opt::of(get)?,
         sets,
         named: get("--named").is_some(),
         check,

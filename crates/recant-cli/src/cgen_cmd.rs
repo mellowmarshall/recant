@@ -23,12 +23,13 @@ pub(crate) fn emit_flag<'a>(
     }
 }
 
-pub(crate) fn write(a: &BuildArgs, raw: Module, need: Option<u32>) -> Result<Exit, Exit> {
-    let m = if a.opt {
-        crate::certify::optimized(&raw)
-    } else {
-        raw
-    };
+pub(crate) fn write(
+    a: &BuildArgs,
+    raw: Module,
+    need: Option<u32>,
+    pebble: Option<&crate::opt_pebble::Pebble>,
+) -> Result<Exit, Exit> {
+    let m = crate::opt_pebble::optimized(a.opt, pebble, raw)?;
     stages::checked(&m, |_| Ok(()))?;
     let msize = need.filter(|_| m.uses_memory()).unwrap_or(0);
     let c = recant_cgen::emit(&m, msize)

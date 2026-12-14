@@ -18,8 +18,8 @@ pub struct ProfileArgs {
     pub opts: RunOpts,
     #[doc = "Input words in stream order."]
     pub input: Vec<u32>,
-    #[doc = "Rewrite the linear regions first."]
-    pub opt: bool,
+    #[doc = "The rewrites of `--opt` and `--opt-pebble`."]
+    pub opt: crate::opt_pebble::Opt,
     #[doc = "Emit the profile, energy report or core ledger as JSON."]
     pub json: bool,
     #[doc = "The energy figure instead of the profile (`--energy`)."]
@@ -90,6 +90,10 @@ pub(crate) fn parse<'a>(
     if !sets.is_empty() && get("--lift").is_some() {
         return Err("--set requires a Recant source file, not --lift".into());
     }
+    let opt = crate::opt_pebble::Opt::of(get)?;
+    if opt == crate::opt_pebble::Opt::Pebble && get("--lift").is_some() {
+        return Err(crate::opt_pebble::NOT_LIFTED.into());
+    }
     let core = get("--core").is_some();
     if core && get("--energy").is_some() {
         return Err(
@@ -115,7 +119,7 @@ pub(crate) fn parse<'a>(
         lift: val("--lift").map(String::from),
         opts: run_opts(val, false, true, false)?,
         input: input_words(val("--input"))?,
-        opt: get("--opt").is_some(),
+        opt,
         json: get("--json").is_some(),
         energy: energy_opts(&energy_val, get("--energy").is_some())?,
         sets,

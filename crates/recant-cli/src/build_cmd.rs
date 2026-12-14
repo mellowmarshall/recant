@@ -6,6 +6,7 @@ use crate::build_stats::{Report, Stats, json};
 use crate::check_snapshot::{self, Input};
 use crate::energy_programs::Costed;
 use crate::exit::Exit;
+use crate::opt_pebble::{self, Gate, Opt, Pebble};
 use crate::stages;
 use recant_ast::contracts::{Contracted, Region};
 use recant_ast::diag::{Code, Diagnostic};
@@ -17,7 +18,7 @@ use recant_mir::lower::SourceMap;
 use recant_syntax::manifest::Manifest;
 use std::path::{Path, PathBuf};
 
-/// `build FILE|- [-o OUT] [--opt] [--msize N] [--budgets FILE] [--stats] [--json] [--zero-burn] [--stdin-filepath PATH]`.
+/// `build FILE|- [-o OUT] [--opt [--opt-pebble]] [--msize N] [--budgets FILE] [--stats] [--json] [--zero-burn] [--stdin-filepath PATH]`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BuildArgs {
     /// The file; empty when the input is standard input.
@@ -26,8 +27,8 @@ pub struct BuildArgs {
     pub out: Option<String>,
     #[doc = "Write native C99 (`--emit c`) instead of PISA-T assembly."]
     pub emit_c: bool,
-    /// Rewrite the linear regions first.
-    pub opt: bool,
+    #[doc = "The rewrites of `--opt` and `--opt-pebble`."]
+    pub opt: Opt,
     /// The data memory's size; `None` takes the declared arrays' size.
     pub msize: Option<u32>,
     /// The budget file (`crate::energy_budget`).
@@ -96,7 +97,7 @@ pub(crate) fn parse<'a>(
         file: files.pop().unwrap_or_default(),
         out: val("-o").map(String::from),
         emit_c,
-        opt: get("--opt").is_some(),
+        opt: Opt::of(get)?,
         msize: val("--msize")
             .map(|v| word(v).map_err(|e| format!("--msize: {e}")))
             .transpose()?,
@@ -182,7 +183,7 @@ fn gate_budgets(
     input: Input,
     prepared: PreparedBuild,
     budgets_file: Option<&str>,
-) -> Result<(Module, Option<u32>), Exit> {
+) -> Result<(Module, Option<u32>, Gate), Exit> {
     let need = declared(&prepared.contracted.arrays);
     let (id, root) = locate(&input, prepared.manifest.as_ref());
     let path = crate::project::defaults(
@@ -195,7 +196,7 @@ fn gate_budgets(
     let has_external = bs.iter().any(|b| b.program == id);
     let has_source = !prepared.contracted.budgets.is_empty();
     if !has_external && !has_source {
-        return Ok((prepared.module, need));
+        return Ok((prepared.module, need, None));
     }
     let costed = Costed::new(id, prepared.module, Some((input.src, prepared.map)));
     if has_source {
@@ -214,7 +215,8 @@ fn gate_budgets(
     if !notes.is_empty() {
         return Err(Exit::Diagnostics);
     }
-    Ok((costed.module, need))
+    let gate = Some((costed.id.clone(), bs));
+    Ok((costed.module, need, gate))
 }
 
 fn msize(m: &Module, given: Option<u32>, need: Option<u32>) -> Result<u32, Exit> {
@@ -232,17 +234,20 @@ fn msize(m: &Module, given: Option<u32>, need: Option<u32>) -> Result<u32, Exit>
     }
 }
 
+fn pebble_of(a: &BuildArgs, input: &Input, prepared: &PreparedBuild) -> Option<Pebble> {
+    let parts = (input.src.as_str(), &prepared.contracted);
+    Pebble::new(a.opt, a.path(), None, parts, &prepared.module)
+}
+
 pub(crate) fn compile_prepared(
     a: &BuildArgs,
     input: Input,
     prepared: PreparedBuild,
 ) -> Result<(Compiled, u32), Exit> {
-    let (raw, need) = gate_budgets(input, prepared, a.budgets.as_deref())?;
-    let m = if a.opt {
-        crate::certify::optimized(&raw)
-    } else {
-        raw
-    };
+    let pebble = pebble_of(a, &input, &prepared);
+    let (raw, need, gate) = gate_budgets(input, prepared, a.budgets.as_deref())?;
+    let pebble = pebble.map(|p| p.gated(gate));
+    let m = opt_pebble::optimized(a.opt, pebble.as_ref(), raw)?;
     let msize = msize(&m, a.msize, need)?;
     let compiled = stages::checked(&m, |c| stages::build_mem(c, msize))?;
     Ok((compiled, msize))
@@ -254,8 +259,10 @@ pub fn command(a: &BuildArgs) -> Result<Exit, Exit> {
     let input = read_input(a)?;
     let prepared = prepare(&input)?;
     if a.emit_c {
-        let (raw, need) = gate_budgets(input, prepared, a.budgets.as_deref())?;
-        return crate::cgen_cmd::write(a, raw, need);
+        let pebble = pebble_of(a, &input, &prepared);
+        let (raw, need, gate) = gate_budgets(input, prepared, a.budgets.as_deref())?;
+        let pebble = pebble.map(|p| p.gated(gate));
+        return crate::cgen_cmd::write(a, raw, need, pebble.as_ref());
     }
     let (compiled, msize) = compile_prepared(a, input, prepared)?;
     let stats = Stats::of(&compiled);
@@ -270,7 +277,8 @@ pub fn command(a: &BuildArgs) -> Result<Exit, Exit> {
             ok: !refused,
             file: name,
             out: a.out.as_deref(),
-            opt: a.opt,
+            opt: a.opt.on(),
+            opt_pebble: a.opt == Opt::Pebble,
             msize,
             asm,
         };

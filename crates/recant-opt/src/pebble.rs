@@ -1,8 +1,9 @@
 //! Pass 2, slices 1–3 (issue #26): priced hybrid pebbling of `main`'s
 //! clean ancillas (`recant` vs. `burn` per ancilla or `call`/`uncall` pair)
 //! combined with break-even idle-register parking (`park`/`wake` and
-//! `parkz`/`wakez` via `crate::park_opt`). Opt-in: not part of
-//! `crate::pipeline` (`recant ... --opt` never burns).
+//! `parkz`/`wakez` via `crate::park_opt`). Opt-in: `recant ... --opt`
+//! never burns; `--opt --opt-pebble` runs [`pebble`] as
+//! `crate::pipeline::pebble_step` after the passes (#2008).
 //!
 //! **Update regions (slice 1).** `crate::ancilla`'s update chains: a variable
 //! that goes from a word known to be 0 back to that word through updates. The

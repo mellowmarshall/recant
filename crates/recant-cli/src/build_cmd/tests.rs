@@ -124,7 +124,7 @@ fn build_args(file: &str, budgets: Option<String>, opt: bool, msize: Option<u32>
         file: file.to_owned(),
         out: None,
         emit_c: false,
-        opt,
+        opt: opt.into(),
         msize,
         budgets,
         stats: false,

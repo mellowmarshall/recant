@@ -1,0 +1,95 @@
+//! Undo pairs over data memory (#2099): `fill` loops over `a` and `b`, so
+//! its call pairs save and restore the words of `a` it writes. The words
+//! between write only `acc` (a plain restore), put `k` back (a checked
+//! restore whose check passes), change `x` (the check fails, so the real
+//! inverse runs), exchange a word of `a` at a run-time index, directly or
+//! in a callee (the real inverse runs), or recurse. A `with` whose setup
+//! fills a local array, and a local array around a call pair, restore it.
+//! Each case is its own `if` region, so no pair spans two cases.
+edition "2027"
+
+on: u32
+n: u32
+k: u32
+x: u32
+y: u32
+acc: u32
+a: [u32; 8]
+b: [u32; 8]
+
+fn fill() {
+  for i in 0..8 {
+    x += b[i] + k
+    a[i] += x
+  }
+}
+
+fn poke() {
+  y <=> a[k & 7]
+}
+
+fn down() {
+  if n != 0 {
+    n -= 1
+    acc += k
+    cant down()
+    n += 1
+  } fi n != 0
+}
+
+fn layer(w: &mut [u32; 8]) {
+  for i in 0..8 {
+    w[i] += b[i] ^ k
+  }
+}
+
+fn main() {
+  if on == 0 {
+    cant fill()
+    acc += a[3]
+    recant fill()
+  }
+  if on == 0 {
+    cant fill()
+    k += 1
+    acc ^= k
+    k += 0xFFFFFFFF
+    recant fill()
+  }
+  if on == 0 {
+    cant fill()
+    x += 5
+    recant fill()
+  }
+  if on == 0 {
+    cant fill()
+    y <=> a[k & 7]
+    recant fill()
+  }
+  if on == 0 {
+    cant fill()
+    cant poke()
+    recant fill()
+  }
+  if on == 0 {
+    cant fill()
+    cant down()
+    recant fill()
+  }
+  with {
+    let w: [u32; 8];
+    cant layer(&mut w)
+  } do {
+    acc += w[2]
+  }
+  local v: [u32; 8] {
+    cant layer(&mut v)
+    acc ^= v[5]
+    recant layer(&mut v)
+  } delocal v
+}
+
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [0, 0, 0, 5, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [4294967291, 4294967291, 4294967291, 4294967291, 4294967291, 4294967291, 4294967291, 4294967291, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] with fuel 64 with budget 64
+// run: [0, 3, 2, 7, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [0, 3, 2, 12, 11, 65, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [4294967292, 4294967293, 4294967294, 4294967295, 0, 1, 2, 3, 9, 10, 11, 12, 13, 14, 15, 16, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] with fuel 64 with budget 64
+// run: [0, 1, 4294967295, 4294967295, 5, 100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [4000000000, 17, 0, 3, 99, 1, 2, 3, 3000000000, 1, 7, 8, 8, 2, 9, 123, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [0, 1, 4294967295, 4, 5, 1294967188, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [3999999995, 12, 4294967291, 4294967294, 94, 4294967292, 4294967293, 4294967294, 3000000000, 1, 7, 8, 8, 2, 9, 123, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] with fuel 64 with budget 64
+// run: [1, 2, 3, 4, 5, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [1, 2, 3, 4, 5, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] with fuel 64 with budget 64

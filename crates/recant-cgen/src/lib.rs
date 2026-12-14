@@ -2,6 +2,7 @@
 
 mod expr;
 mod footprint;
+mod memory;
 mod select;
 mod shape;
 mod stmt;
@@ -135,7 +136,7 @@ fn function(m: &Module, facts: &footprint::Facts, key: Key, deep: bool) -> Resul
 #[doc = "The C99 translation unit of `m`: the runtime, every procedure `main` reaches forward or backward, and a `main` that runs the program and prints its run line. With no `--store`, the native program starts with `msize` zero memory words, the size of the declared arrays."]
 pub fn emit(m: &Module, msize: u32) -> Result<String, Error> {
     let graph = reached(m)?;
-    let facts = footprint::Facts::of(m).map_err(|why| Error {
+    let facts = footprint::Facts::of(m, msize).map_err(|why| Error {
         proc: "(module)".into(),
         why,
     })?;

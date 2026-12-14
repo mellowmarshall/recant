@@ -10,7 +10,7 @@ pub(crate) struct Body<'v> {
     deep: bool,
     pub(crate) text: String,
     pub(crate) depth: usize,
-    fresh: usize,
+    pub(crate) fresh: usize,
 }
 
 pub(crate) fn function_name(proc: Option<usize>, dir: Dir) -> String {
@@ -59,7 +59,8 @@ impl<'v> Body<'v> {
             paired[u.at] = true;
             paired[u.end] = true;
         }
-        let mut restore: Vec<Option<(String, &[usize])>> = vec![None; ns.len()];
+        let mut restore: Vec<Option<(String, &crate::undo::Undo)>> =
+            (0..ns.len()).map(|_| None).collect();
         let mut fused = 0;
         for (k, n) in ns.iter().enumerate() {
             if fused > 0 {
@@ -80,24 +81,13 @@ impl<'v> Body<'v> {
                 fused = len - 1;
                 continue;
             }
-            if let Some((snap, vars)) = restore[k].take() {
-                for (slot, var) in vars.iter().enumerate() {
-                    self.line(&format!("v[{var}] = {snap}[{slot}];"));
-                }
+            if let Some((snap, u)) = restore[k].take() {
+                self.restore(&snap, u, n)?;
                 continue;
             }
             if let Some(u) = pairs.iter().find(|u| u.at == k) {
-                let snap = format!("rc_s{}", self.fresh);
-                self.fresh += 1;
-                if !u.vars.is_empty() {
-                    let words: Vec<String> = u.vars.iter().map(|v| format!("v[{v}]")).collect();
-                    self.line(&format!(
-                        "const uint32_t {snap}[{}] = {{ {} }};",
-                        u.vars.len(),
-                        words.join(", ")
-                    ));
-                }
-                restore[u.end] = Some((snap, &u.vars));
+                restore[u.end] = Some((self.save(u, n)?, u));
+                continue;
             }
             self.node(n)?;
         }
@@ -112,7 +102,7 @@ impl<'v> Body<'v> {
         Ok(())
     }
 
-    fn node(&mut self, n: &Node<'_>) -> Result<(), String> {
+    pub(crate) fn node(&mut self, n: &Node<'_>) -> Result<(), String> {
         match n {
             Node::Instr(i) => self.instr(i),
             Node::If {

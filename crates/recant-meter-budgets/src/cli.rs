@@ -172,6 +172,10 @@ pub(super) const ENTRIES: &[Entry] = &[
         ],
     ),
     (
+        "tier2_native_c_keeps_many_memory_pairs_off_the_stack",
+        &[(Interp, 150_000), (Parse, 19_000), (Child, 3)],
+    ),
+    (
         "tier2_native_c_matches_every_run_line_of_spec_lang",
         // Parse 605_977 before #2055 added scoped/poly1305.rc and
         // scoped/aead.rc (641_842 spent × 1.25; 390_000 before #2022 added

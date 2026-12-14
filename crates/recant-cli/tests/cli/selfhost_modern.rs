@@ -116,10 +116,20 @@ fn stage1_refuses_edition_2027_errors_where_the_rust_compiler_does() {
     let main = format!("{E}fn main() {{\n");
     let f = format!("{E}fn f(a: &u32) {{\n");
     let wide = "edition \"2027\"\nx: u8\ny: u32\nw: u64\nfn main() {\n";
+    let two = format!("{E}y: u32\nfn main() {{\n");
     let cases = [
         format!("{main}  if x == 0 {{\n    x += 1\n  @}}\n}}\n"),
         format!("{main}  if x == 0 {{\n    x += 1\n  }} else if x == 2 {{\n    skip\n  @}}\n}}\n"),
         format!("{main}  x += 1 @x += 2\n}}\n"),
+        format!(
+            "{two}  if y == 1 {{\n    if x == 2 {{\n      x += 1\n    @}}\n    y += 1\n  }}\n}}\n"
+        ),
+        format!(
+            "{two}  if y == 1 {{\n    if y == 2 {{\n      if x == 2 {{\n        x += 1\n      @}}\n      y += 3\n    }}\n    y += 1\n  }}\n}}\n"
+        ),
+        format!(
+            "{two}  if y == 1 {{\n    skip\n  }} else if x == 2 {{\n    if x == 3 {{\n      x += 1\n    @}}\n    y += 1\n  }} else {{\n    skip\n  }}\n}}\n"
+        ),
         format!("{main}  @local y: u32 = 0 {{ skip }} delocal y\n}}\n"),
         format!("{main}  @local y: u32 {{ y += 1 }} delocal y = 1\n}}\n"),
         format!("{main}  for i in @3..3 {{ x += i }}\n}}\n"),
@@ -156,6 +166,7 @@ fn stage1_refuses_the_edition_2026_offsets_that_check_reports() {
         "x z\nprocedure main\n  z += x as@\n",
         "x\nprocedure main\n  for i = @3 to 2 do\n    x += i\n  rof\n",
         "x\nprocedure main\n  if x == 0 then\n    x += 1\n  @fi\n",
+        "x y\nprocedure main\n  if y == 1 then\n    if x == 2 then\n      x += 1\n    @fi;\n    y += 1\n  fi\n",
         "x y\nprocedure f(&u32 a, &mut u32 b)\n  @a += b\nprocedure main\n  call f(&x, &mut y)\n",
     ];
     for case in cases {

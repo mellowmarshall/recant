@@ -131,6 +131,7 @@ mod scalar_match;
 mod scalar_match_condition;
 mod scoped;
 mod secret;
+mod shift_amount;
 mod signed;
 mod slice_calls;
 mod slice_check;

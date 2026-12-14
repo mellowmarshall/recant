@@ -281,6 +281,7 @@ mod const_fn_enums;
 mod const_fn_generics;
 mod const_fn_infer_holes;
 mod const_fn_records;
+mod const_fn_shift_fold;
 mod const_fn_while_control;
 mod const_from_bytes;
 mod const_if_while_let;

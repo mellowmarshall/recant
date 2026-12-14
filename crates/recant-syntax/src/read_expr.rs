@@ -79,7 +79,10 @@ fn operator(n: &Cst) -> Option<Rule> {
     let rule = leaf(n).rule;
     let known = crate::read_ops::from_rule::<BinOp>(rule).is_some()
         || Derived::from_rule(rule).is_some()
-        || matches!(rule, Rule::Not | Rule::Complement);
+        || matches!(
+            rule,
+            Rule::Not | Rule::Complement | Rule::HighTimes | Rule::SignedHighTimes
+        );
     known.then_some(rule)
 }
 

@@ -159,6 +159,17 @@ level, which a loop-free run needs exactly). `SCheck` cannot happen on a
 checked module (core law L3), so the encoder takes `wf::Checked` modules
 only. Loops and recursion have the simulation certificates below.
 
+**64-bit lanes** (#2087). A lane node of an update's operand is the
+lane of `bvudiv`, `bvurem`, `bvsdiv` or `bvsrem` on the joined 64-bit
+words (`concat hi lo`), or of the high half of the 128-bit `bvmul` of
+their zero or sign extensions (`rmir_word::Words::operand`). The update
+gets an `SAssert` stop event after its `SParked` one: a zero divisor, or
+the signed minimum divided by -1, of any division lane in the operand
+(`Words::stops`), the interpreter's order. Elsewhere (a condition, an
+address) a division lane is refused as the 32-bit `/` is
+(`EncodeError::Unencoded`, "arithmetic assertion"); a high product lane,
+which cannot stop, is encoded everywhere.
+
 **Segments** (`rmir_segment::segment`, for `lift-sim`): the blocks from a given
 block, entered with given words, up to a set of cut labels (never
 followed) or the procedure's `end`, in control-flow order as above. A

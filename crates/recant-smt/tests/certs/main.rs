@@ -232,6 +232,7 @@ mod two64_div;
 mod two64_mul;
 mod two64_whole;
 mod wide128;
+mod wide_lanes;
 mod word_shifts;
 mod word_shifts_spec;
 mod words;

@@ -1,15 +1,21 @@
 //! One iteration draws a predicted state and a range-bearing measurement
-//! from a seed, runs one `ekf_q16_update` of `std/ekf_q16.rc` (the
-//! covariance of one 1 s constant-velocity prediction, beacon at the
-//! origin), folds the new state, covariance and statuses into `acc`, burns
-//! the update's outputs and uncomputes the draw.
+//! from a seed, runs one range-bearing EKF update (the covariance of one
+//! 1 s constant-velocity prediction, beacon at the origin) bit for bit as
+//! `ekf_step.c`, folds the new state, covariance and statuses into `acc`,
+//! burns the update's outputs and uncomputes the draw. The update is
+//! written in 64-bit words (#2087): each matrix product sums its 128-bit
+//! products `a * b` and `a *^$ b` unrolled, each 128-by-64-bit quotient is
+//! a long division in two 32-bit digits with 64-bit `/`, and the angle
+//! wrap is a floor quotient with `/$` and `%$`. Its work is uncomputed, so
+//! it erases nothing.
 edition "2027"
-
-import "std/ekf_q16.rc" as ekf
 
 const P0: [i64; 16] = [21517786152, 0, 4294967296, 0, 0, 21517786152, 0, 4294967296, 4294967296, 0, 4337916968, 0, 0, 4294967296, 0, 4337916968]
 const R0: [i64; 4] = [1073741824, 0, 0, 4294967]
-const B0: [i32; 2] = [0, 0]
+const ID: [i64; 16] = [4294967296, 0, 0, 0, 0, 4294967296, 0, 0, 0, 0, 4294967296, 0, 0, 0, 0, 4294967296]
+const ATAN: [i64; 20] = [3373259426, 1991351318, 1052175346, 534100635, 268086748, 134174063, 67103403, 33553749, 16777131, 8388597, 4194303, 2097152, 1048576, 524288, 262144, 131072, 65536, 32768, 16384, 8192]
+const HALF_PI: i64 = 6746518852
+const INV_GAIN: i64 = 667681663044
 
 n: u32
 seed: u32
@@ -19,6 +25,9 @@ x: [i32; 4]
 z: [i32; 2]
 x2: [i32; 4]
 p2: [i64; 16]
+
+/// Work words of the update, part 0.
+struct W0 { p0: i64, p1: i64, p2: i64, p3: i64, p4: i64, p5: i64, p6: i64, p7: i64, p8: i64, p9: i64, p10: i64, p11: i64, p12: i64, p13: i64, p14: i64, p15: i64, x0: i32, x1: i32, mag: i64, ang: i32, rho: i64, rhoi: i32, r2: i64, n0l: u64, n0h: i64, n1l: u64, n1h: i64, nal: u64, nah: i64, nbl: u64, nbh: i64, ov: u32, tf: u32, h0: i64, h1: i64, ha: i64, hb: i64, z0: i32, z1: i32, y0r: i32, y1r: i32, y1w: i32, at: u32, bt0: i64, btl0: u64, bth0: i64, pl: u64, ph: i64, bt1: i64, btl1: u64, bth1: i64, bt2: i64, btl2: u64, bth2: i64, bt3: i64, btl3: u64, bth3: i64, bt4: i64, btl4: u64, bth4: i64, bt5: i64, btl5: u64, bth5: i64, bt6: i64, btl6: u64, bth6: i64, bt7: i64, btl7: u64, bth7: i64, ct0: i64, ctl0: u64, cth0: i64, ct1: i64, ctl1: u64, cth1: i64, ct2: i64, ctl2: u64, cth2: i64, ct3: i64, ctl3: u64, cth3: i64, sa0: i64, sa1: i64, sa2: i64, sa3: i64, m2: u32, hfa: i64, hfb: i64, bf0: i64, bfl0: u64, bfh0: i64, bf1: i64, bfl1: u64, bfh1: i64, bf2: i64, bfl2: u64, bfh2: i64, bf3: i64, bfl3: u64, bfh3: i64, bf4: i64, bfl4: u64, bfh4: i64, bf5: i64, bfl5: u64, bfh5: i64, bf6: i64, bfl6: u64, bfh6: i64, bf7: i64, bfl7: u64, bfh7: i64, cf0: i64, cfl0: u64, cfh0: i64, cf1: i64, cfl1: u64, cfh1: i64, cf2: i64, cfl2: u64, cfh2: i64, cf3: i64, cfl3: u64, cfh3: i64, s0: i64, s1: i64, s2: i64, s3: i64, yv0: i64, yv1: i64, v0l: u64, v0h: u64, l00: i64, s2l: u64, s2h: i64, l10: i64, o1: u32, ql: u64, qh: i64, qhu: u64, l11: i64, o2: u32, k0: i64, k1: i64, k2: i64, k3: i64, k4: i64, k5: i64, k6: i64, k7: i64, g00: i64, g10: i64, t00l: u64, t01l: u64, t02l: u64, t03l: u64, t00h: i64, t01h: i64, t02h: i64, t03h: i64, g01: i64, g11: i64, t10l: u64, t11l: u64, t12l: u64, t13l: u64, t10h: i64, t11h: i64, t12h: i64, t13h: i64, g02: i64, g12: i64, t20l: u64, t21l: u64, t22l: u64, t23l: u64, t20h: i64, t21h: i64, t22h: i64, t23h: i64, g03: i64, g13: i64, t30l: u64, t31l: u64, t32l: u64, t33l: u64, t30h: i64, t31h: i64, t32h: i64, t33h: i64, f: u32, dx0: i64, dxl0: u64, dxh0: i64, dx1: i64, dxl1: u64, dxh1: i64, dx2: i64, dxl2: u64, dxh2: i64, dx3: i64, dxl3: u64, dxh3: i64, xi0: i32, xn0: i32, xi1: i32, xn1: i32, xi2: i32, xn2: i32, xi3: i32, xn3: i32, kh0: i64, khl0: u64, khh0: i64, kh1: i64, khl1: u64, khh1: i64, kh2: i64, kh3: i64, kh4: i64, khl4: u64, khh4: i64, kh5: i64, khl5: u64, khh5: i64, kh6: i64, kh7: i64, kh8: i64, khl8: u64, khh8: i64, kh9: i64, khl9: u64, khh9: i64, kh10: i64, kh11: i64, kh12: i64, khl12: u64, khh12: i64, kh13: i64, khl13: u64, khh13: i64, kh14: i64, kh15: i64, a0: i64, a1: i64, a2: i64, a3: i64, a4: i64, a5: i64, a6: i64, a7: i64, a8: i64, a9: i64, a10: i64, a11: i64, a12: i64, a13: i64, a14: i64, a15: i64, ap0: i64, apl0: u64, aph0: i64, ap1: i64, apl1: u64, aph1: i64, ap2: i64, apl2: u64, aph2: i64, ap3: i64, apl3: u64, aph3: i64, ap4: i64, apl4: u64, aph4: i64, ap5: i64, apl5: u64, aph5: i64, ap6: i64, apl6: u64, aph6: i64, ap7: i64, apl7: u64, aph7: i64, ap8: i64, apl8: u64, aph8: i64, ap9: i64, apl9: u64, aph9: i64, ap10: i64, apl10: u64, aph10: i64, ap11: i64, apl11: u64, aph11: i64, ap12: i64, apl12: u64, aph12: i64, ap13: i64, apl13: u64, aph13: i64, ap14: i64, apl14: u64, aph14: i64, ap15: i64, apl15: u64, aph15: i64, jo0: i64, jol0: u64, joh0: i64, jo1: i64, jol1: u64, joh1: i64, jo2: i64, jol2: u64, joh2: i64, jo3: i64, jol3: u64, joh3: i64, jo4: i64, jol4: u64, joh4: i64, jo5: i64, jol5: u64, joh5: i64, jo6: i64, jol6: u64, joh6: i64, jo7: i64, jol7: u64, joh7: i64, jo8: i64, jol8: u64, joh8: i64, jo9: i64, jol9: u64, joh9: i64, jo10: i64, jol10: u64, joh10: i64, jo11: i64, jol11: u64, joh11: i64, jo12: i64, jol12: u64, joh12: i64, jo13: i64, jol13: u64, joh13: i64, jo14: i64, jol14: u64, joh14: i64, jo15: i64, jol15: u64, joh15: i64, kr0: i64, krl0: u64, krh0: i64, kr1: i64, krl1: u64, krh1: i64, kr2: i64, krl2: u64, krh2: i64, kr3: i64, krl3: u64, krh3: i64, kr4: i64, krl4: u64, krh4: i64, kr5: i64, krl5: u64, krh5: i64, kr6: i64, krl6: u64, krh6: i64, kr7: i64, krl7: u64, krh7: i64, kk0: i64, kkl0: u64, kkh0: i64, kk1: i64, kkl1: u64, kkh1: i64, kk2: i64, kkl2: u64, kkh2: i64, kk3: i64, kkl3: u64, kkh3: i64, kk4: i64, kkl4: u64, kkh4: i64, kk5: i64, kkl5: u64, kkh5: i64, kk6: i64, kkl6: u64, kkh6: i64, kk7: i64, kkl7: u64, kkh7: i64, kk8: i64, kkl8: u64, kkh8: i64, kk9: i64, kkl9: u64, kkh9: i64, kk10: i64, kkl10: u64, kkh10: i64, kk11: i64, kkl11: u64, kkh11: i64, kk12: i64, kkl12: u64, kkh12: i64, kk13: i64, kkl13: u64, kkh13: i64, kk14: i64, kkl14: u64, kkh14: i64, kk15: i64, kkl15: u64, kkh15: i64, pn0: i64, pn1: i64, pn2: i64, pn3: i64, pn4: i64, pn5: i64, pn6: i64, pn7: i64, pn8: i64, pn9: i64, pn10: i64, pn11: i64, pn12: i64, pn13: i64, pn14: i64, pn15: i64, code: u32, ok: u32 }
 
 /// XOR the draw of `s` into `px` and `pz`: a prior about 21.6 m from the
 /// beacon with a small velocity, and a range and bearing near it.
@@ -30,6 +39,2379 @@ fn draw(s: &u32, px: &mut [i32; 4], pz: &mut [i32; 2]) {
   px[3] ^= (((s ^ 0xC2B2AE3D) * 0x27D4EB2F) as i32) >>$ 15
   pz[0] ^= 1417800 + ((((s ^ 0x165667B1) * 0x9E3779B1) as i32) >>$ 14)
   pz[1] ^= 38535 + ((((s ^ 0x85EBCA77) * 0xC2B2AE3D) as i32) >>$ 18)
+}
+
+/// `q` (zero) gets `round_div(n, d)` for the 128-bit `n = nh:nl` and
+/// `d > 0`: the floor quotient, plus one when the remainder is at least
+/// half of `d`; `f` 1 when it is outside the 64-bit range. The magnitude
+/// of `n` is divided by long division in two 32-bit digits with 64-bit
+/// `/` (Hacker's Delight `divlu`), each digit estimate corrected at most
+/// twice.
+#[budget(erased_bits <= 0)]
+fn rdiv(q: &mut i64, f: &mut u32, nl: &u64, nh: &i64, d: &i64) {
+  with {
+    let neg: u64 = (nh >>$ 63) as u64
+    let ml: u64 = (nl ^ neg) - neg
+    let mh: u64 = ((nh as u64) ^ neg) + (neg & ((nl == 0) as u64))
+    let du: u64 = d as u64
+    let z1: u32 = (((du >> 32) == 0) as u32) << 5
+    let w1: u64 = du << z1
+    let z2: u32 = z1 + ((((w1 >> 48) == 0) as u32) << 4)
+    let w2: u64 = du << z2
+    let z3: u32 = z2 + ((((w2 >> 56) == 0) as u32) << 3)
+    let w3: u64 = du << z3
+    let z4: u32 = z3 + ((((w3 >> 60) == 0) as u32) << 2)
+    let w4: u64 = du << z4
+    let z5: u32 = z4 + ((((w4 >> 62) == 0) as u32) << 1)
+    let w5: u64 = du << z5
+    let s: u32 = z5 + (((w5 >> 63) == 0) as u32)
+    let v: u64 = du << s
+    let ms: u64 = mh << s
+    let mt: u64 = (ml >> (63 - s)) >> 1
+    let mu: u64 = ml << s
+    let vh: u64 = (v >> 32) | (((v >> 32) == 0) as u64)
+    let vl: u64 = v & 0xFFFFFFFF
+    let u32w: u64 = ms | mt
+    let u1: u64 = mu >> 32
+    let u0: u64 = mu & 0xFFFFFFFF
+    let qa: u64 = u32w / vh
+    let ra: u64 = u32w - qa * vh
+    let ca: u64 = (((qa >> 32) != 0) || ((qa * vl) > ((ra << 32) | u1))) as u64
+    let qb: u64 = qa - ca
+    let rb: u64 = ra + ca * vh
+    let cb: u64 = ((ca != 0) && ((rb >> 32) == 0) && (((qb >> 32) != 0) || ((qb * vl) > ((rb << 32) | u1)))) as u64
+    let q1: u64 = qb - cb
+    let u21: u64 = ((u32w << 32) | u1) - q1 * v
+    let qc: u64 = u21 / vh
+    let rc: u64 = u21 - qc * vh
+    let cc: u64 = (((qc >> 32) != 0) || ((qc * vl) > ((rc << 32) | u0))) as u64
+    let qd: u64 = qc - cc
+    let rd: u64 = rc + cc * vh
+    let cd: u64 = ((cc != 0) && ((rd >> 32) == 0) && (((qd >> 32) != 0) || ((qd * vl) > ((rd << 32) | u0)))) as u64
+    let q0: u64 = qd - cd
+    let qq: u64 = (q1 << 32) | q0
+    let rs: u64 = ((u21 << 32) | u0) - q0 * v
+    let rr: u64 = rs >> s
+    let half: u64 = (rr >= du - rr) as u64
+    let low: u64 = ((rr != 0) && ((du - rr) < rr)) as u64
+    let mg: u64 = qq + ((half & (neg ^ 0xFFFFFFFFFFFFFFFF)) | (low & neg))
+    let bad: u32 = ((mh >= du) || (mg < qq) || ((neg == 0) && (mg >= 0x8000000000000000)) || ((neg != 0) && (mg > 0x8000000000000000))) as u32
+  } do {
+    q ^= ((mg ^ neg) - neg) as i64
+    f += bad
+  }
+}
+
+/// `o` (zero) gets `sqrt_round(v)` of the 128-bit `v = vh:vl` below
+/// 2^96 (`S` positive: `v < 2^95`): the floor root by 48 bit trials from
+/// bit 47, plus one when `v - root^2 > root`.
+#[budget(erased_bits <= 0)]
+fn sroot(o: &mut i64, vl: &u64, vh: &u64) {
+  with {
+    let t0: u64 = 0
+    let t1: u64 = t0 | (140737488355328 & (0 - ((((t0 | 140737488355328) *^ (t0 | 140737488355328)) < vh) || ((((t0 | 140737488355328) *^ (t0 | 140737488355328)) == vh) && (((t0 | 140737488355328) * (t0 | 140737488355328)) <= vl))) as u64))
+    let t2: u64 = t1 | (70368744177664 & (0 - ((((t1 | 70368744177664) *^ (t1 | 70368744177664)) < vh) || ((((t1 | 70368744177664) *^ (t1 | 70368744177664)) == vh) && (((t1 | 70368744177664) * (t1 | 70368744177664)) <= vl))) as u64))
+    let t3: u64 = t2 | (35184372088832 & (0 - ((((t2 | 35184372088832) *^ (t2 | 35184372088832)) < vh) || ((((t2 | 35184372088832) *^ (t2 | 35184372088832)) == vh) && (((t2 | 35184372088832) * (t2 | 35184372088832)) <= vl))) as u64))
+    let t4: u64 = t3 | (17592186044416 & (0 - ((((t3 | 17592186044416) *^ (t3 | 17592186044416)) < vh) || ((((t3 | 17592186044416) *^ (t3 | 17592186044416)) == vh) && (((t3 | 17592186044416) * (t3 | 17592186044416)) <= vl))) as u64))
+    let t5: u64 = t4 | (8796093022208 & (0 - ((((t4 | 8796093022208) *^ (t4 | 8796093022208)) < vh) || ((((t4 | 8796093022208) *^ (t4 | 8796093022208)) == vh) && (((t4 | 8796093022208) * (t4 | 8796093022208)) <= vl))) as u64))
+    let t6: u64 = t5 | (4398046511104 & (0 - ((((t5 | 4398046511104) *^ (t5 | 4398046511104)) < vh) || ((((t5 | 4398046511104) *^ (t5 | 4398046511104)) == vh) && (((t5 | 4398046511104) * (t5 | 4398046511104)) <= vl))) as u64))
+    let t7: u64 = t6 | (2199023255552 & (0 - ((((t6 | 2199023255552) *^ (t6 | 2199023255552)) < vh) || ((((t6 | 2199023255552) *^ (t6 | 2199023255552)) == vh) && (((t6 | 2199023255552) * (t6 | 2199023255552)) <= vl))) as u64))
+    let t8: u64 = t7 | (1099511627776 & (0 - ((((t7 | 1099511627776) *^ (t7 | 1099511627776)) < vh) || ((((t7 | 1099511627776) *^ (t7 | 1099511627776)) == vh) && (((t7 | 1099511627776) * (t7 | 1099511627776)) <= vl))) as u64))
+    let t9: u64 = t8 | (549755813888 & (0 - ((((t8 | 549755813888) *^ (t8 | 549755813888)) < vh) || ((((t8 | 549755813888) *^ (t8 | 549755813888)) == vh) && (((t8 | 549755813888) * (t8 | 549755813888)) <= vl))) as u64))
+    let t10: u64 = t9 | (274877906944 & (0 - ((((t9 | 274877906944) *^ (t9 | 274877906944)) < vh) || ((((t9 | 274877906944) *^ (t9 | 274877906944)) == vh) && (((t9 | 274877906944) * (t9 | 274877906944)) <= vl))) as u64))
+    let t11: u64 = t10 | (137438953472 & (0 - ((((t10 | 137438953472) *^ (t10 | 137438953472)) < vh) || ((((t10 | 137438953472) *^ (t10 | 137438953472)) == vh) && (((t10 | 137438953472) * (t10 | 137438953472)) <= vl))) as u64))
+    let t12: u64 = t11 | (68719476736 & (0 - ((((t11 | 68719476736) *^ (t11 | 68719476736)) < vh) || ((((t11 | 68719476736) *^ (t11 | 68719476736)) == vh) && (((t11 | 68719476736) * (t11 | 68719476736)) <= vl))) as u64))
+    let t13: u64 = t12 | (34359738368 & (0 - ((((t12 | 34359738368) *^ (t12 | 34359738368)) < vh) || ((((t12 | 34359738368) *^ (t12 | 34359738368)) == vh) && (((t12 | 34359738368) * (t12 | 34359738368)) <= vl))) as u64))
+    let t14: u64 = t13 | (17179869184 & (0 - ((((t13 | 17179869184) *^ (t13 | 17179869184)) < vh) || ((((t13 | 17179869184) *^ (t13 | 17179869184)) == vh) && (((t13 | 17179869184) * (t13 | 17179869184)) <= vl))) as u64))
+    let t15: u64 = t14 | (8589934592 & (0 - ((((t14 | 8589934592) *^ (t14 | 8589934592)) < vh) || ((((t14 | 8589934592) *^ (t14 | 8589934592)) == vh) && (((t14 | 8589934592) * (t14 | 8589934592)) <= vl))) as u64))
+    let t16: u64 = t15 | (4294967296 & (0 - ((((t15 | 4294967296) *^ (t15 | 4294967296)) < vh) || ((((t15 | 4294967296) *^ (t15 | 4294967296)) == vh) && (((t15 | 4294967296) * (t15 | 4294967296)) <= vl))) as u64))
+    let t17: u64 = t16 | (2147483648 & (0 - ((((t16 | 2147483648) *^ (t16 | 2147483648)) < vh) || ((((t16 | 2147483648) *^ (t16 | 2147483648)) == vh) && (((t16 | 2147483648) * (t16 | 2147483648)) <= vl))) as u64))
+    let t18: u64 = t17 | (1073741824 & (0 - ((((t17 | 1073741824) *^ (t17 | 1073741824)) < vh) || ((((t17 | 1073741824) *^ (t17 | 1073741824)) == vh) && (((t17 | 1073741824) * (t17 | 1073741824)) <= vl))) as u64))
+    let t19: u64 = t18 | (536870912 & (0 - ((((t18 | 536870912) *^ (t18 | 536870912)) < vh) || ((((t18 | 536870912) *^ (t18 | 536870912)) == vh) && (((t18 | 536870912) * (t18 | 536870912)) <= vl))) as u64))
+    let t20: u64 = t19 | (268435456 & (0 - ((((t19 | 268435456) *^ (t19 | 268435456)) < vh) || ((((t19 | 268435456) *^ (t19 | 268435456)) == vh) && (((t19 | 268435456) * (t19 | 268435456)) <= vl))) as u64))
+    let t21: u64 = t20 | (134217728 & (0 - ((((t20 | 134217728) *^ (t20 | 134217728)) < vh) || ((((t20 | 134217728) *^ (t20 | 134217728)) == vh) && (((t20 | 134217728) * (t20 | 134217728)) <= vl))) as u64))
+    let t22: u64 = t21 | (67108864 & (0 - ((((t21 | 67108864) *^ (t21 | 67108864)) < vh) || ((((t21 | 67108864) *^ (t21 | 67108864)) == vh) && (((t21 | 67108864) * (t21 | 67108864)) <= vl))) as u64))
+    let t23: u64 = t22 | (33554432 & (0 - ((((t22 | 33554432) *^ (t22 | 33554432)) < vh) || ((((t22 | 33554432) *^ (t22 | 33554432)) == vh) && (((t22 | 33554432) * (t22 | 33554432)) <= vl))) as u64))
+    let t24: u64 = t23 | (16777216 & (0 - ((((t23 | 16777216) *^ (t23 | 16777216)) < vh) || ((((t23 | 16777216) *^ (t23 | 16777216)) == vh) && (((t23 | 16777216) * (t23 | 16777216)) <= vl))) as u64))
+    let t25: u64 = t24 | (8388608 & (0 - ((((t24 | 8388608) *^ (t24 | 8388608)) < vh) || ((((t24 | 8388608) *^ (t24 | 8388608)) == vh) && (((t24 | 8388608) * (t24 | 8388608)) <= vl))) as u64))
+    let t26: u64 = t25 | (4194304 & (0 - ((((t25 | 4194304) *^ (t25 | 4194304)) < vh) || ((((t25 | 4194304) *^ (t25 | 4194304)) == vh) && (((t25 | 4194304) * (t25 | 4194304)) <= vl))) as u64))
+    let t27: u64 = t26 | (2097152 & (0 - ((((t26 | 2097152) *^ (t26 | 2097152)) < vh) || ((((t26 | 2097152) *^ (t26 | 2097152)) == vh) && (((t26 | 2097152) * (t26 | 2097152)) <= vl))) as u64))
+    let t28: u64 = t27 | (1048576 & (0 - ((((t27 | 1048576) *^ (t27 | 1048576)) < vh) || ((((t27 | 1048576) *^ (t27 | 1048576)) == vh) && (((t27 | 1048576) * (t27 | 1048576)) <= vl))) as u64))
+    let t29: u64 = t28 | (524288 & (0 - ((((t28 | 524288) *^ (t28 | 524288)) < vh) || ((((t28 | 524288) *^ (t28 | 524288)) == vh) && (((t28 | 524288) * (t28 | 524288)) <= vl))) as u64))
+    let t30: u64 = t29 | (262144 & (0 - ((((t29 | 262144) *^ (t29 | 262144)) < vh) || ((((t29 | 262144) *^ (t29 | 262144)) == vh) && (((t29 | 262144) * (t29 | 262144)) <= vl))) as u64))
+    let t31: u64 = t30 | (131072 & (0 - ((((t30 | 131072) *^ (t30 | 131072)) < vh) || ((((t30 | 131072) *^ (t30 | 131072)) == vh) && (((t30 | 131072) * (t30 | 131072)) <= vl))) as u64))
+    let t32: u64 = t31 | (65536 & (0 - ((((t31 | 65536) *^ (t31 | 65536)) < vh) || ((((t31 | 65536) *^ (t31 | 65536)) == vh) && (((t31 | 65536) * (t31 | 65536)) <= vl))) as u64))
+    let t33: u64 = t32 | (32768 & (0 - ((((t32 | 32768) *^ (t32 | 32768)) < vh) || ((((t32 | 32768) *^ (t32 | 32768)) == vh) && (((t32 | 32768) * (t32 | 32768)) <= vl))) as u64))
+    let t34: u64 = t33 | (16384 & (0 - ((((t33 | 16384) *^ (t33 | 16384)) < vh) || ((((t33 | 16384) *^ (t33 | 16384)) == vh) && (((t33 | 16384) * (t33 | 16384)) <= vl))) as u64))
+    let t35: u64 = t34 | (8192 & (0 - ((((t34 | 8192) *^ (t34 | 8192)) < vh) || ((((t34 | 8192) *^ (t34 | 8192)) == vh) && (((t34 | 8192) * (t34 | 8192)) <= vl))) as u64))
+    let t36: u64 = t35 | (4096 & (0 - ((((t35 | 4096) *^ (t35 | 4096)) < vh) || ((((t35 | 4096) *^ (t35 | 4096)) == vh) && (((t35 | 4096) * (t35 | 4096)) <= vl))) as u64))
+    let t37: u64 = t36 | (2048 & (0 - ((((t36 | 2048) *^ (t36 | 2048)) < vh) || ((((t36 | 2048) *^ (t36 | 2048)) == vh) && (((t36 | 2048) * (t36 | 2048)) <= vl))) as u64))
+    let t38: u64 = t37 | (1024 & (0 - ((((t37 | 1024) *^ (t37 | 1024)) < vh) || ((((t37 | 1024) *^ (t37 | 1024)) == vh) && (((t37 | 1024) * (t37 | 1024)) <= vl))) as u64))
+    let t39: u64 = t38 | (512 & (0 - ((((t38 | 512) *^ (t38 | 512)) < vh) || ((((t38 | 512) *^ (t38 | 512)) == vh) && (((t38 | 512) * (t38 | 512)) <= vl))) as u64))
+    let t40: u64 = t39 | (256 & (0 - ((((t39 | 256) *^ (t39 | 256)) < vh) || ((((t39 | 256) *^ (t39 | 256)) == vh) && (((t39 | 256) * (t39 | 256)) <= vl))) as u64))
+    let t41: u64 = t40 | (128 & (0 - ((((t40 | 128) *^ (t40 | 128)) < vh) || ((((t40 | 128) *^ (t40 | 128)) == vh) && (((t40 | 128) * (t40 | 128)) <= vl))) as u64))
+    let t42: u64 = t41 | (64 & (0 - ((((t41 | 64) *^ (t41 | 64)) < vh) || ((((t41 | 64) *^ (t41 | 64)) == vh) && (((t41 | 64) * (t41 | 64)) <= vl))) as u64))
+    let t43: u64 = t42 | (32 & (0 - ((((t42 | 32) *^ (t42 | 32)) < vh) || ((((t42 | 32) *^ (t42 | 32)) == vh) && (((t42 | 32) * (t42 | 32)) <= vl))) as u64))
+    let t44: u64 = t43 | (16 & (0 - ((((t43 | 16) *^ (t43 | 16)) < vh) || ((((t43 | 16) *^ (t43 | 16)) == vh) && (((t43 | 16) * (t43 | 16)) <= vl))) as u64))
+    let t45: u64 = t44 | (8 & (0 - ((((t44 | 8) *^ (t44 | 8)) < vh) || ((((t44 | 8) *^ (t44 | 8)) == vh) && (((t44 | 8) * (t44 | 8)) <= vl))) as u64))
+    let t46: u64 = t45 | (4 & (0 - ((((t45 | 4) *^ (t45 | 4)) < vh) || ((((t45 | 4) *^ (t45 | 4)) == vh) && (((t45 | 4) * (t45 | 4)) <= vl))) as u64))
+    let t47: u64 = t46 | (2 & (0 - ((((t46 | 2) *^ (t46 | 2)) < vh) || ((((t46 | 2) *^ (t46 | 2)) == vh) && (((t46 | 2) * (t46 | 2)) <= vl))) as u64))
+    let t48: u64 = t47 | (1 & (0 - ((((t47 | 1) *^ (t47 | 1)) < vh) || ((((t47 | 1) *^ (t47 | 1)) == vh) && (((t47 | 1) * (t47 | 1)) <= vl))) as u64))
+    let sl: u64 = t48 * t48
+    let sh: u64 = t48 *^ t48
+  } do {
+    o ^= (t48 + ((((vh - sh - ((vl < sl) as u64)) != 0) || ((vl - sl) > t48)) as u64)) as i64
+  }
+}
+
+/// `o` (zero) gets `wrap_angle(a)`: `a` wrapped into `[-PI, PI)` with
+/// `PI = 205887` (Q16.16), by a floor quotient of `a + PI` by `2 PI`.
+#[budget(erased_bits <= 0)]
+fn wrap(o: &mut i32, a: &i32) {
+  o ^= ((a as i64) - 411774 * ((((a as i64) + 205887) /$ 411774) - (((((a as i64) + 205887) %$ 411774) <$ 0) as i64))) as i32
+}
+
+/// `u1`, `v1`, `w1` (zero) get CORDIC step `I` of `u`, `v`, `w`: a turn
+/// toward `v = 0` by `atan(2^-I)`.
+#[budget(erased_bits <= 0)]
+fn cstep<const I: u32>(u1: &mut i64, v1: &mut i64, w1: &mut i64, u: &i64, v: &i64, w: &i64) {
+  u1 ^= u + (((v >>$ I) ^ (v >>$ 63)) - (v >>$ 63))
+  v1 ^= v - (((u >>$ I) ^ (v >>$ 63)) - (v >>$ 63))
+  w1 ^= w + ((ATAN[I] ^ (v >>$ 63)) - (v >>$ 63))
+}
+
+/// `mag` and `ang` (zero) get the CORDIC magnitude (Q32.32 scaled back to
+/// Q16.16 with the inverse gain) and angle of `(dx, dy)` (Q16.16).
+#[budget(erased_bits <= 0)]
+fn polar(mag: &mut i64, ang: &mut i32, dx: &i32, dy: &i32) {
+  with {
+    let cx0: i64 = 0
+    let cy0: i64 = 0
+    let cz0: i64 = 0
+    if dx <$ 0 {
+      if dy >=$ 0 {
+        cx0 ^= (dy as i64) * 65536
+        cy0 ^= 0 - (dx as i64) * 65536
+        cz0 ^= HALF_PI
+      } else {
+        cx0 ^= 0 - (dy as i64) * 65536
+        cy0 ^= (dx as i64) * 65536
+        cz0 ^= 0 - HALF_PI
+      }
+    } else {
+      cx0 ^= (dx as i64) * 65536
+      cy0 ^= (dy as i64) * 65536
+    }
+    let cx1: i64 = 0
+    let cy1: i64 = 0
+    let cz1: i64 = 0
+    cant cstep::<0>(&mut cx1, &mut cy1, &mut cz1, &cx0, &cy0, &cz0)
+    let cx2: i64 = 0
+    let cy2: i64 = 0
+    let cz2: i64 = 0
+    cant cstep::<1>(&mut cx2, &mut cy2, &mut cz2, &cx1, &cy1, &cz1)
+    let cx3: i64 = 0
+    let cy3: i64 = 0
+    let cz3: i64 = 0
+    cant cstep::<2>(&mut cx3, &mut cy3, &mut cz3, &cx2, &cy2, &cz2)
+    let cx4: i64 = 0
+    let cy4: i64 = 0
+    let cz4: i64 = 0
+    cant cstep::<3>(&mut cx4, &mut cy4, &mut cz4, &cx3, &cy3, &cz3)
+    let cx5: i64 = 0
+    let cy5: i64 = 0
+    let cz5: i64 = 0
+    cant cstep::<4>(&mut cx5, &mut cy5, &mut cz5, &cx4, &cy4, &cz4)
+    let cx6: i64 = 0
+    let cy6: i64 = 0
+    let cz6: i64 = 0
+    cant cstep::<5>(&mut cx6, &mut cy6, &mut cz6, &cx5, &cy5, &cz5)
+    let cx7: i64 = 0
+    let cy7: i64 = 0
+    let cz7: i64 = 0
+    cant cstep::<6>(&mut cx7, &mut cy7, &mut cz7, &cx6, &cy6, &cz6)
+    let cx8: i64 = 0
+    let cy8: i64 = 0
+    let cz8: i64 = 0
+    cant cstep::<7>(&mut cx8, &mut cy8, &mut cz8, &cx7, &cy7, &cz7)
+    let cx9: i64 = 0
+    let cy9: i64 = 0
+    let cz9: i64 = 0
+    cant cstep::<8>(&mut cx9, &mut cy9, &mut cz9, &cx8, &cy8, &cz8)
+    let cx10: i64 = 0
+    let cy10: i64 = 0
+    let cz10: i64 = 0
+    cant cstep::<9>(&mut cx10, &mut cy10, &mut cz10, &cx9, &cy9, &cz9)
+    let cx11: i64 = 0
+    let cy11: i64 = 0
+    let cz11: i64 = 0
+    cant cstep::<10>(&mut cx11, &mut cy11, &mut cz11, &cx10, &cy10, &cz10)
+    let cx12: i64 = 0
+    let cy12: i64 = 0
+    let cz12: i64 = 0
+    cant cstep::<11>(&mut cx12, &mut cy12, &mut cz12, &cx11, &cy11, &cz11)
+    let cx13: i64 = 0
+    let cy13: i64 = 0
+    let cz13: i64 = 0
+    cant cstep::<12>(&mut cx13, &mut cy13, &mut cz13, &cx12, &cy12, &cz12)
+    let cx14: i64 = 0
+    let cy14: i64 = 0
+    let cz14: i64 = 0
+    cant cstep::<13>(&mut cx14, &mut cy14, &mut cz14, &cx13, &cy13, &cz13)
+    let cx15: i64 = 0
+    let cy15: i64 = 0
+    let cz15: i64 = 0
+    cant cstep::<14>(&mut cx15, &mut cy15, &mut cz15, &cx14, &cy14, &cz14)
+    let cx16: i64 = 0
+    let cy16: i64 = 0
+    let cz16: i64 = 0
+    cant cstep::<15>(&mut cx16, &mut cy16, &mut cz16, &cx15, &cy15, &cz15)
+    let cx17: i64 = 0
+    let cy17: i64 = 0
+    let cz17: i64 = 0
+    cant cstep::<16>(&mut cx17, &mut cy17, &mut cz17, &cx16, &cy16, &cz16)
+    let cx18: i64 = 0
+    let cy18: i64 = 0
+    let cz18: i64 = 0
+    cant cstep::<17>(&mut cx18, &mut cy18, &mut cz18, &cx17, &cy17, &cz17)
+    let cx19: i64 = 0
+    let cy19: i64 = 0
+    let cz19: i64 = 0
+    cant cstep::<18>(&mut cx19, &mut cy19, &mut cz19, &cx18, &cy18, &cz18)
+    let cx20: i64 = 0
+    let cy20: i64 = 0
+    let cz20: i64 = 0
+    cant cstep::<19>(&mut cx20, &mut cy20, &mut cz20, &cx19, &cy19, &cz19)
+    let za: i32 = ((cz20 >>$ 16) + ((cz20 >>$ 15) & 1)) as i32
+  } do {
+    cant wrap(ang, &za)
+    mag ^= (((((cx20 *^$ INV_GAIN) as u64) << 8) | (((cx20 as u64) * (INV_GAIN as u64)) >> 56)) + ((((cx20 as u64) * (INV_GAIN as u64)) >> 55) & 1)) as i64
+  }
+}
+
+/// `o` (zero) gets `a - b`, and `f` 1 when it is outside the 32-bit range.
+#[budget(erased_bits <= 0)]
+fn sub32(o: &mut i32, f: &mut u32, a: &i32, b: &i32) {
+  o ^= a - b
+  f += (((a ^ b) & (a ^ o)) <$ 0) as u32
+}
+
+/// The work of the update of `sx` (`sp`) with `sz`, each word written
+/// once, as `ekf_step.c`'s `update_rows`, `solve_spd` and `update`, its
+/// matrix products unrolled: each product `a * b` is the 128-bit `ph:pl`
+/// (`*` and `*^$`), added to its sum and uncomputed. Without the bearing
+/// row the second rows of `H`, `B` and `y` are zero and `S` is
+/// `[s, 0; 0, R0[3]]`, which gives the range row's gain and covariance.
+#[budget(erased_bits <= 0)]
+fn forward(w0: &mut W0, sx: &[i32; 4], sp: &[i64; 16], sz: &[i32; 2]) {
+  w0.p0 ^= sp[0]
+  w0.p1 ^= sp[1]
+  w0.p2 ^= sp[2]
+  w0.p3 ^= sp[3]
+  w0.p4 ^= sp[4]
+  w0.p5 ^= sp[5]
+  w0.p6 ^= sp[6]
+  w0.p7 ^= sp[7]
+  w0.p8 ^= sp[8]
+  w0.p9 ^= sp[9]
+  w0.p10 ^= sp[10]
+  w0.p11 ^= sp[11]
+  w0.p12 ^= sp[12]
+  w0.p13 ^= sp[13]
+  w0.p14 ^= sp[14]
+  w0.p15 ^= sp[15]
+  w0.x0 ^= sx[0]
+  w0.x1 ^= sx[1]
+  cant polar(&mut w0.mag, &mut w0.ang, &w0.x0, &w0.x1)
+  w0.rho ^= (w0.mag as i32) as i64
+  w0.rhoi ^= w0.mag as i32
+  w0.r2 ^= w0.rho * w0.rho
+  w0.n0l ^= (w0.x0 as u64) << 32
+  w0.n0h ^= (w0.x0 as i64) >>$ 32
+  w0.n1l ^= (w0.x1 as u64) << 32
+  w0.n1h ^= (w0.x1 as i64) >>$ 32
+  w0.nal ^= 0 - ((w0.x1 as u64) << 48)
+  w0.nah ^= 0 - (((w0.x1 as i64) >>$ 16) + ((((w0.x1 as u64) << 48) != 0) as i64))
+  w0.nbl ^= (w0.x0 as u64) << 48
+  w0.nbh ^= (w0.x0 as i64) >>$ 16
+  cant rdiv(&mut w0.h0, &mut w0.ov, &w0.n0l, &w0.n0h, &w0.rho)
+  cant rdiv(&mut w0.h1, &mut w0.ov, &w0.n1l, &w0.n1h, &w0.rho)
+  cant rdiv(&mut w0.ha, &mut w0.tf, &w0.nal, &w0.nah, &w0.r2)
+  cant rdiv(&mut w0.hb, &mut w0.tf, &w0.nbl, &w0.nbh, &w0.r2)
+  w0.z0 ^= sz[0]
+  w0.z1 ^= sz[1]
+  cant sub32(&mut w0.y0r, &mut w0.ov, &w0.z0, &w0.rhoi)
+  cant sub32(&mut w0.y1r, &mut w0.ov, &w0.z1, &w0.ang)
+  cant wrap(&mut w0.y1w, &w0.y1r)
+  w0.pl ^= (w0.h0 as u64) * (w0.p0 as u64)
+  w0.ph ^= w0.h0 *^$ w0.p0
+  w0.at += (((w0.bth0 ^ (w0.bth0 + w0.ph + (((w0.btl0 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.bth0 + w0.ph + (((w0.btl0 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.bth0 += w0.ph + (((w0.btl0 + w0.pl) < w0.pl) as i64)
+  w0.btl0 += w0.pl
+  w0.ph ^= w0.h0 *^$ w0.p0
+  w0.pl ^= (w0.h0 as u64) * (w0.p0 as u64)
+  w0.pl ^= (w0.h1 as u64) * (w0.p4 as u64)
+  w0.ph ^= w0.h1 *^$ w0.p4
+  w0.at += (((w0.bth0 ^ (w0.bth0 + w0.ph + (((w0.btl0 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.bth0 + w0.ph + (((w0.btl0 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.bth0 += w0.ph + (((w0.btl0 + w0.pl) < w0.pl) as i64)
+  w0.btl0 += w0.pl
+  w0.ph ^= w0.h1 *^$ w0.p4
+  w0.pl ^= (w0.h1 as u64) * (w0.p4 as u64)
+  w0.bt0 ^= ((((w0.bth0 as u64) << 32) | (w0.btl0 >> 32)) + ((w0.btl0 >> 31) & 1)) as i64
+  w0.at += (((w0.bth0 >>$ 32) + (((w0.bt0 as u64) < ((w0.btl0 >> 31) & 1)) as i64)) != (w0.bt0 >>$ 63)) as u32
+  w0.pl ^= (w0.h0 as u64) * (w0.p1 as u64)
+  w0.ph ^= w0.h0 *^$ w0.p1
+  w0.at += (((w0.bth1 ^ (w0.bth1 + w0.ph + (((w0.btl1 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.bth1 + w0.ph + (((w0.btl1 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.bth1 += w0.ph + (((w0.btl1 + w0.pl) < w0.pl) as i64)
+  w0.btl1 += w0.pl
+  w0.ph ^= w0.h0 *^$ w0.p1
+  w0.pl ^= (w0.h0 as u64) * (w0.p1 as u64)
+  w0.pl ^= (w0.h1 as u64) * (w0.p5 as u64)
+  w0.ph ^= w0.h1 *^$ w0.p5
+  w0.at += (((w0.bth1 ^ (w0.bth1 + w0.ph + (((w0.btl1 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.bth1 + w0.ph + (((w0.btl1 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.bth1 += w0.ph + (((w0.btl1 + w0.pl) < w0.pl) as i64)
+  w0.btl1 += w0.pl
+  w0.ph ^= w0.h1 *^$ w0.p5
+  w0.pl ^= (w0.h1 as u64) * (w0.p5 as u64)
+  w0.bt1 ^= ((((w0.bth1 as u64) << 32) | (w0.btl1 >> 32)) + ((w0.btl1 >> 31) & 1)) as i64
+  w0.at += (((w0.bth1 >>$ 32) + (((w0.bt1 as u64) < ((w0.btl1 >> 31) & 1)) as i64)) != (w0.bt1 >>$ 63)) as u32
+  w0.pl ^= (w0.h0 as u64) * (w0.p2 as u64)
+  w0.ph ^= w0.h0 *^$ w0.p2
+  w0.at += (((w0.bth2 ^ (w0.bth2 + w0.ph + (((w0.btl2 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.bth2 + w0.ph + (((w0.btl2 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.bth2 += w0.ph + (((w0.btl2 + w0.pl) < w0.pl) as i64)
+  w0.btl2 += w0.pl
+  w0.ph ^= w0.h0 *^$ w0.p2
+  w0.pl ^= (w0.h0 as u64) * (w0.p2 as u64)
+  w0.pl ^= (w0.h1 as u64) * (w0.p6 as u64)
+  w0.ph ^= w0.h1 *^$ w0.p6
+  w0.at += (((w0.bth2 ^ (w0.bth2 + w0.ph + (((w0.btl2 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.bth2 + w0.ph + (((w0.btl2 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.bth2 += w0.ph + (((w0.btl2 + w0.pl) < w0.pl) as i64)
+  w0.btl2 += w0.pl
+  w0.ph ^= w0.h1 *^$ w0.p6
+  w0.pl ^= (w0.h1 as u64) * (w0.p6 as u64)
+  w0.bt2 ^= ((((w0.bth2 as u64) << 32) | (w0.btl2 >> 32)) + ((w0.btl2 >> 31) & 1)) as i64
+  w0.at += (((w0.bth2 >>$ 32) + (((w0.bt2 as u64) < ((w0.btl2 >> 31) & 1)) as i64)) != (w0.bt2 >>$ 63)) as u32
+  w0.pl ^= (w0.h0 as u64) * (w0.p3 as u64)
+  w0.ph ^= w0.h0 *^$ w0.p3
+  w0.at += (((w0.bth3 ^ (w0.bth3 + w0.ph + (((w0.btl3 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.bth3 + w0.ph + (((w0.btl3 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.bth3 += w0.ph + (((w0.btl3 + w0.pl) < w0.pl) as i64)
+  w0.btl3 += w0.pl
+  w0.ph ^= w0.h0 *^$ w0.p3
+  w0.pl ^= (w0.h0 as u64) * (w0.p3 as u64)
+  w0.pl ^= (w0.h1 as u64) * (w0.p7 as u64)
+  w0.ph ^= w0.h1 *^$ w0.p7
+  w0.at += (((w0.bth3 ^ (w0.bth3 + w0.ph + (((w0.btl3 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.bth3 + w0.ph + (((w0.btl3 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.bth3 += w0.ph + (((w0.btl3 + w0.pl) < w0.pl) as i64)
+  w0.btl3 += w0.pl
+  w0.ph ^= w0.h1 *^$ w0.p7
+  w0.pl ^= (w0.h1 as u64) * (w0.p7 as u64)
+  w0.bt3 ^= ((((w0.bth3 as u64) << 32) | (w0.btl3 >> 32)) + ((w0.btl3 >> 31) & 1)) as i64
+  w0.at += (((w0.bth3 >>$ 32) + (((w0.bt3 as u64) < ((w0.btl3 >> 31) & 1)) as i64)) != (w0.bt3 >>$ 63)) as u32
+  w0.pl ^= (w0.ha as u64) * (w0.p0 as u64)
+  w0.ph ^= w0.ha *^$ w0.p0
+  w0.at += (((w0.bth4 ^ (w0.bth4 + w0.ph + (((w0.btl4 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.bth4 + w0.ph + (((w0.btl4 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.bth4 += w0.ph + (((w0.btl4 + w0.pl) < w0.pl) as i64)
+  w0.btl4 += w0.pl
+  w0.ph ^= w0.ha *^$ w0.p0
+  w0.pl ^= (w0.ha as u64) * (w0.p0 as u64)
+  w0.pl ^= (w0.hb as u64) * (w0.p4 as u64)
+  w0.ph ^= w0.hb *^$ w0.p4
+  w0.at += (((w0.bth4 ^ (w0.bth4 + w0.ph + (((w0.btl4 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.bth4 + w0.ph + (((w0.btl4 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.bth4 += w0.ph + (((w0.btl4 + w0.pl) < w0.pl) as i64)
+  w0.btl4 += w0.pl
+  w0.ph ^= w0.hb *^$ w0.p4
+  w0.pl ^= (w0.hb as u64) * (w0.p4 as u64)
+  w0.bt4 ^= ((((w0.bth4 as u64) << 32) | (w0.btl4 >> 32)) + ((w0.btl4 >> 31) & 1)) as i64
+  w0.at += (((w0.bth4 >>$ 32) + (((w0.bt4 as u64) < ((w0.btl4 >> 31) & 1)) as i64)) != (w0.bt4 >>$ 63)) as u32
+  w0.pl ^= (w0.ha as u64) * (w0.p1 as u64)
+  w0.ph ^= w0.ha *^$ w0.p1
+  w0.at += (((w0.bth5 ^ (w0.bth5 + w0.ph + (((w0.btl5 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.bth5 + w0.ph + (((w0.btl5 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.bth5 += w0.ph + (((w0.btl5 + w0.pl) < w0.pl) as i64)
+  w0.btl5 += w0.pl
+  w0.ph ^= w0.ha *^$ w0.p1
+  w0.pl ^= (w0.ha as u64) * (w0.p1 as u64)
+  w0.pl ^= (w0.hb as u64) * (w0.p5 as u64)
+  w0.ph ^= w0.hb *^$ w0.p5
+  w0.at += (((w0.bth5 ^ (w0.bth5 + w0.ph + (((w0.btl5 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.bth5 + w0.ph + (((w0.btl5 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.bth5 += w0.ph + (((w0.btl5 + w0.pl) < w0.pl) as i64)
+  w0.btl5 += w0.pl
+  w0.ph ^= w0.hb *^$ w0.p5
+  w0.pl ^= (w0.hb as u64) * (w0.p5 as u64)
+  w0.bt5 ^= ((((w0.bth5 as u64) << 32) | (w0.btl5 >> 32)) + ((w0.btl5 >> 31) & 1)) as i64
+  w0.at += (((w0.bth5 >>$ 32) + (((w0.bt5 as u64) < ((w0.btl5 >> 31) & 1)) as i64)) != (w0.bt5 >>$ 63)) as u32
+  w0.pl ^= (w0.ha as u64) * (w0.p2 as u64)
+  w0.ph ^= w0.ha *^$ w0.p2
+  w0.at += (((w0.bth6 ^ (w0.bth6 + w0.ph + (((w0.btl6 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.bth6 + w0.ph + (((w0.btl6 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.bth6 += w0.ph + (((w0.btl6 + w0.pl) < w0.pl) as i64)
+  w0.btl6 += w0.pl
+  w0.ph ^= w0.ha *^$ w0.p2
+  w0.pl ^= (w0.ha as u64) * (w0.p2 as u64)
+  w0.pl ^= (w0.hb as u64) * (w0.p6 as u64)
+  w0.ph ^= w0.hb *^$ w0.p6
+  w0.at += (((w0.bth6 ^ (w0.bth6 + w0.ph + (((w0.btl6 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.bth6 + w0.ph + (((w0.btl6 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.bth6 += w0.ph + (((w0.btl6 + w0.pl) < w0.pl) as i64)
+  w0.btl6 += w0.pl
+  w0.ph ^= w0.hb *^$ w0.p6
+  w0.pl ^= (w0.hb as u64) * (w0.p6 as u64)
+  w0.bt6 ^= ((((w0.bth6 as u64) << 32) | (w0.btl6 >> 32)) + ((w0.btl6 >> 31) & 1)) as i64
+  w0.at += (((w0.bth6 >>$ 32) + (((w0.bt6 as u64) < ((w0.btl6 >> 31) & 1)) as i64)) != (w0.bt6 >>$ 63)) as u32
+  w0.pl ^= (w0.ha as u64) * (w0.p3 as u64)
+  w0.ph ^= w0.ha *^$ w0.p3
+  w0.at += (((w0.bth7 ^ (w0.bth7 + w0.ph + (((w0.btl7 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.bth7 + w0.ph + (((w0.btl7 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.bth7 += w0.ph + (((w0.btl7 + w0.pl) < w0.pl) as i64)
+  w0.btl7 += w0.pl
+  w0.ph ^= w0.ha *^$ w0.p3
+  w0.pl ^= (w0.ha as u64) * (w0.p3 as u64)
+  w0.pl ^= (w0.hb as u64) * (w0.p7 as u64)
+  w0.ph ^= w0.hb *^$ w0.p7
+  w0.at += (((w0.bth7 ^ (w0.bth7 + w0.ph + (((w0.btl7 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.bth7 + w0.ph + (((w0.btl7 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.bth7 += w0.ph + (((w0.btl7 + w0.pl) < w0.pl) as i64)
+  w0.btl7 += w0.pl
+  w0.ph ^= w0.hb *^$ w0.p7
+  w0.pl ^= (w0.hb as u64) * (w0.p7 as u64)
+  w0.bt7 ^= ((((w0.bth7 as u64) << 32) | (w0.btl7 >> 32)) + ((w0.btl7 >> 31) & 1)) as i64
+  w0.at += (((w0.bth7 >>$ 32) + (((w0.bt7 as u64) < ((w0.btl7 >> 31) & 1)) as i64)) != (w0.bt7 >>$ 63)) as u32
+  w0.pl ^= (w0.bt0 as u64) * (w0.h0 as u64)
+  w0.ph ^= w0.bt0 *^$ w0.h0
+  w0.at += (((w0.cth0 ^ (w0.cth0 + w0.ph + (((w0.ctl0 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.cth0 + w0.ph + (((w0.ctl0 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.cth0 += w0.ph + (((w0.ctl0 + w0.pl) < w0.pl) as i64)
+  w0.ctl0 += w0.pl
+  w0.ph ^= w0.bt0 *^$ w0.h0
+  w0.pl ^= (w0.bt0 as u64) * (w0.h0 as u64)
+  w0.pl ^= (w0.bt1 as u64) * (w0.h1 as u64)
+  w0.ph ^= w0.bt1 *^$ w0.h1
+  w0.at += (((w0.cth0 ^ (w0.cth0 + w0.ph + (((w0.ctl0 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.cth0 + w0.ph + (((w0.ctl0 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.cth0 += w0.ph + (((w0.ctl0 + w0.pl) < w0.pl) as i64)
+  w0.ctl0 += w0.pl
+  w0.ph ^= w0.bt1 *^$ w0.h1
+  w0.pl ^= (w0.bt1 as u64) * (w0.h1 as u64)
+  w0.ct0 ^= ((((w0.cth0 as u64) << 32) | (w0.ctl0 >> 32)) + ((w0.ctl0 >> 31) & 1)) as i64
+  w0.at += (((w0.cth0 >>$ 32) + (((w0.ct0 as u64) < ((w0.ctl0 >> 31) & 1)) as i64)) != (w0.ct0 >>$ 63)) as u32
+  w0.pl ^= (w0.bt0 as u64) * (w0.ha as u64)
+  w0.ph ^= w0.bt0 *^$ w0.ha
+  w0.at += (((w0.cth1 ^ (w0.cth1 + w0.ph + (((w0.ctl1 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.cth1 + w0.ph + (((w0.ctl1 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.cth1 += w0.ph + (((w0.ctl1 + w0.pl) < w0.pl) as i64)
+  w0.ctl1 += w0.pl
+  w0.ph ^= w0.bt0 *^$ w0.ha
+  w0.pl ^= (w0.bt0 as u64) * (w0.ha as u64)
+  w0.pl ^= (w0.bt1 as u64) * (w0.hb as u64)
+  w0.ph ^= w0.bt1 *^$ w0.hb
+  w0.at += (((w0.cth1 ^ (w0.cth1 + w0.ph + (((w0.ctl1 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.cth1 + w0.ph + (((w0.ctl1 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.cth1 += w0.ph + (((w0.ctl1 + w0.pl) < w0.pl) as i64)
+  w0.ctl1 += w0.pl
+  w0.ph ^= w0.bt1 *^$ w0.hb
+  w0.pl ^= (w0.bt1 as u64) * (w0.hb as u64)
+  w0.ct1 ^= ((((w0.cth1 as u64) << 32) | (w0.ctl1 >> 32)) + ((w0.ctl1 >> 31) & 1)) as i64
+  w0.at += (((w0.cth1 >>$ 32) + (((w0.ct1 as u64) < ((w0.ctl1 >> 31) & 1)) as i64)) != (w0.ct1 >>$ 63)) as u32
+  w0.pl ^= (w0.bt4 as u64) * (w0.h0 as u64)
+  w0.ph ^= w0.bt4 *^$ w0.h0
+  w0.at += (((w0.cth2 ^ (w0.cth2 + w0.ph + (((w0.ctl2 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.cth2 + w0.ph + (((w0.ctl2 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.cth2 += w0.ph + (((w0.ctl2 + w0.pl) < w0.pl) as i64)
+  w0.ctl2 += w0.pl
+  w0.ph ^= w0.bt4 *^$ w0.h0
+  w0.pl ^= (w0.bt4 as u64) * (w0.h0 as u64)
+  w0.pl ^= (w0.bt5 as u64) * (w0.h1 as u64)
+  w0.ph ^= w0.bt5 *^$ w0.h1
+  w0.at += (((w0.cth2 ^ (w0.cth2 + w0.ph + (((w0.ctl2 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.cth2 + w0.ph + (((w0.ctl2 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.cth2 += w0.ph + (((w0.ctl2 + w0.pl) < w0.pl) as i64)
+  w0.ctl2 += w0.pl
+  w0.ph ^= w0.bt5 *^$ w0.h1
+  w0.pl ^= (w0.bt5 as u64) * (w0.h1 as u64)
+  w0.ct2 ^= ((((w0.cth2 as u64) << 32) | (w0.ctl2 >> 32)) + ((w0.ctl2 >> 31) & 1)) as i64
+  w0.at += (((w0.cth2 >>$ 32) + (((w0.ct2 as u64) < ((w0.ctl2 >> 31) & 1)) as i64)) != (w0.ct2 >>$ 63)) as u32
+  w0.pl ^= (w0.bt4 as u64) * (w0.ha as u64)
+  w0.ph ^= w0.bt4 *^$ w0.ha
+  w0.at += (((w0.cth3 ^ (w0.cth3 + w0.ph + (((w0.ctl3 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.cth3 + w0.ph + (((w0.ctl3 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.cth3 += w0.ph + (((w0.ctl3 + w0.pl) < w0.pl) as i64)
+  w0.ctl3 += w0.pl
+  w0.ph ^= w0.bt4 *^$ w0.ha
+  w0.pl ^= (w0.bt4 as u64) * (w0.ha as u64)
+  w0.pl ^= (w0.bt5 as u64) * (w0.hb as u64)
+  w0.ph ^= w0.bt5 *^$ w0.hb
+  w0.at += (((w0.cth3 ^ (w0.cth3 + w0.ph + (((w0.ctl3 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.cth3 + w0.ph + (((w0.ctl3 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.cth3 += w0.ph + (((w0.ctl3 + w0.pl) < w0.pl) as i64)
+  w0.ctl3 += w0.pl
+  w0.ph ^= w0.bt5 *^$ w0.hb
+  w0.pl ^= (w0.bt5 as u64) * (w0.hb as u64)
+  w0.ct3 ^= ((((w0.cth3 as u64) << 32) | (w0.ctl3 >> 32)) + ((w0.ctl3 >> 31) & 1)) as i64
+  w0.at += (((w0.cth3 >>$ 32) + (((w0.ct3 as u64) < ((w0.ctl3 >> 31) & 1)) as i64)) != (w0.ct3 >>$ 63)) as u32
+  w0.sa0 ^= w0.ct0 + 1073741824
+  w0.at += (((w0.ct0 ^ w0.sa0) & (1073741824 ^ w0.sa0)) <$ 0) as u32
+  w0.sa1 ^= w0.ct1 + 0
+  w0.at += (((w0.ct1 ^ w0.sa1) & (0 ^ w0.sa1)) <$ 0) as u32
+  w0.sa2 ^= w0.ct2 + 0
+  w0.at += (((w0.ct2 ^ w0.sa2) & (0 ^ w0.sa2)) <$ 0) as u32
+  w0.sa3 ^= w0.ct3 + 4294967
+  w0.at += (((w0.ct3 ^ w0.sa3) & (4294967 ^ w0.sa3)) <$ 0) as u32
+  w0.m2 ^= ((w0.rho >=$ 65536) && (w0.tf == 0) && (w0.at == 0)) as u32
+  w0.hfa ^= w0.ha * (w0.m2 as i64)
+  w0.hfb ^= w0.hb * (w0.m2 as i64)
+  w0.pl ^= (w0.h0 as u64) * (w0.p0 as u64)
+  w0.ph ^= w0.h0 *^$ w0.p0
+  w0.ov += (((w0.bfh0 ^ (w0.bfh0 + w0.ph + (((w0.bfl0 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.bfh0 + w0.ph + (((w0.bfl0 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.bfh0 += w0.ph + (((w0.bfl0 + w0.pl) < w0.pl) as i64)
+  w0.bfl0 += w0.pl
+  w0.ph ^= w0.h0 *^$ w0.p0
+  w0.pl ^= (w0.h0 as u64) * (w0.p0 as u64)
+  w0.pl ^= (w0.h1 as u64) * (w0.p4 as u64)
+  w0.ph ^= w0.h1 *^$ w0.p4
+  w0.ov += (((w0.bfh0 ^ (w0.bfh0 + w0.ph + (((w0.bfl0 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.bfh0 + w0.ph + (((w0.bfl0 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.bfh0 += w0.ph + (((w0.bfl0 + w0.pl) < w0.pl) as i64)
+  w0.bfl0 += w0.pl
+  w0.ph ^= w0.h1 *^$ w0.p4
+  w0.pl ^= (w0.h1 as u64) * (w0.p4 as u64)
+  w0.bf0 ^= ((((w0.bfh0 as u64) << 32) | (w0.bfl0 >> 32)) + ((w0.bfl0 >> 31) & 1)) as i64
+  w0.ov += (((w0.bfh0 >>$ 32) + (((w0.bf0 as u64) < ((w0.bfl0 >> 31) & 1)) as i64)) != (w0.bf0 >>$ 63)) as u32
+  w0.pl ^= (w0.h0 as u64) * (w0.p1 as u64)
+  w0.ph ^= w0.h0 *^$ w0.p1
+  w0.ov += (((w0.bfh1 ^ (w0.bfh1 + w0.ph + (((w0.bfl1 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.bfh1 + w0.ph + (((w0.bfl1 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.bfh1 += w0.ph + (((w0.bfl1 + w0.pl) < w0.pl) as i64)
+  w0.bfl1 += w0.pl
+  w0.ph ^= w0.h0 *^$ w0.p1
+  w0.pl ^= (w0.h0 as u64) * (w0.p1 as u64)
+  w0.pl ^= (w0.h1 as u64) * (w0.p5 as u64)
+  w0.ph ^= w0.h1 *^$ w0.p5
+  w0.ov += (((w0.bfh1 ^ (w0.bfh1 + w0.ph + (((w0.bfl1 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.bfh1 + w0.ph + (((w0.bfl1 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.bfh1 += w0.ph + (((w0.bfl1 + w0.pl) < w0.pl) as i64)
+  w0.bfl1 += w0.pl
+  w0.ph ^= w0.h1 *^$ w0.p5
+  w0.pl ^= (w0.h1 as u64) * (w0.p5 as u64)
+  w0.bf1 ^= ((((w0.bfh1 as u64) << 32) | (w0.bfl1 >> 32)) + ((w0.bfl1 >> 31) & 1)) as i64
+  w0.ov += (((w0.bfh1 >>$ 32) + (((w0.bf1 as u64) < ((w0.bfl1 >> 31) & 1)) as i64)) != (w0.bf1 >>$ 63)) as u32
+  w0.pl ^= (w0.h0 as u64) * (w0.p2 as u64)
+  w0.ph ^= w0.h0 *^$ w0.p2
+  w0.ov += (((w0.bfh2 ^ (w0.bfh2 + w0.ph + (((w0.bfl2 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.bfh2 + w0.ph + (((w0.bfl2 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.bfh2 += w0.ph + (((w0.bfl2 + w0.pl) < w0.pl) as i64)
+  w0.bfl2 += w0.pl
+  w0.ph ^= w0.h0 *^$ w0.p2
+  w0.pl ^= (w0.h0 as u64) * (w0.p2 as u64)
+  w0.pl ^= (w0.h1 as u64) * (w0.p6 as u64)
+  w0.ph ^= w0.h1 *^$ w0.p6
+  w0.ov += (((w0.bfh2 ^ (w0.bfh2 + w0.ph + (((w0.bfl2 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.bfh2 + w0.ph + (((w0.bfl2 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.bfh2 += w0.ph + (((w0.bfl2 + w0.pl) < w0.pl) as i64)
+  w0.bfl2 += w0.pl
+  w0.ph ^= w0.h1 *^$ w0.p6
+  w0.pl ^= (w0.h1 as u64) * (w0.p6 as u64)
+  w0.bf2 ^= ((((w0.bfh2 as u64) << 32) | (w0.bfl2 >> 32)) + ((w0.bfl2 >> 31) & 1)) as i64
+  w0.ov += (((w0.bfh2 >>$ 32) + (((w0.bf2 as u64) < ((w0.bfl2 >> 31) & 1)) as i64)) != (w0.bf2 >>$ 63)) as u32
+  w0.pl ^= (w0.h0 as u64) * (w0.p3 as u64)
+  w0.ph ^= w0.h0 *^$ w0.p3
+  w0.ov += (((w0.bfh3 ^ (w0.bfh3 + w0.ph + (((w0.bfl3 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.bfh3 + w0.ph + (((w0.bfl3 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.bfh3 += w0.ph + (((w0.bfl3 + w0.pl) < w0.pl) as i64)
+  w0.bfl3 += w0.pl
+  w0.ph ^= w0.h0 *^$ w0.p3
+  w0.pl ^= (w0.h0 as u64) * (w0.p3 as u64)
+  w0.pl ^= (w0.h1 as u64) * (w0.p7 as u64)
+  w0.ph ^= w0.h1 *^$ w0.p7
+  w0.ov += (((w0.bfh3 ^ (w0.bfh3 + w0.ph + (((w0.bfl3 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.bfh3 + w0.ph + (((w0.bfl3 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.bfh3 += w0.ph + (((w0.bfl3 + w0.pl) < w0.pl) as i64)
+  w0.bfl3 += w0.pl
+  w0.ph ^= w0.h1 *^$ w0.p7
+  w0.pl ^= (w0.h1 as u64) * (w0.p7 as u64)
+  w0.bf3 ^= ((((w0.bfh3 as u64) << 32) | (w0.bfl3 >> 32)) + ((w0.bfl3 >> 31) & 1)) as i64
+  w0.ov += (((w0.bfh3 >>$ 32) + (((w0.bf3 as u64) < ((w0.bfl3 >> 31) & 1)) as i64)) != (w0.bf3 >>$ 63)) as u32
+  w0.pl ^= (w0.hfa as u64) * (w0.p0 as u64)
+  w0.ph ^= w0.hfa *^$ w0.p0
+  w0.ov += (((w0.bfh4 ^ (w0.bfh4 + w0.ph + (((w0.bfl4 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.bfh4 + w0.ph + (((w0.bfl4 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.bfh4 += w0.ph + (((w0.bfl4 + w0.pl) < w0.pl) as i64)
+  w0.bfl4 += w0.pl
+  w0.ph ^= w0.hfa *^$ w0.p0
+  w0.pl ^= (w0.hfa as u64) * (w0.p0 as u64)
+  w0.pl ^= (w0.hfb as u64) * (w0.p4 as u64)
+  w0.ph ^= w0.hfb *^$ w0.p4
+  w0.ov += (((w0.bfh4 ^ (w0.bfh4 + w0.ph + (((w0.bfl4 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.bfh4 + w0.ph + (((w0.bfl4 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.bfh4 += w0.ph + (((w0.bfl4 + w0.pl) < w0.pl) as i64)
+  w0.bfl4 += w0.pl
+  w0.ph ^= w0.hfb *^$ w0.p4
+  w0.pl ^= (w0.hfb as u64) * (w0.p4 as u64)
+  w0.bf4 ^= ((((w0.bfh4 as u64) << 32) | (w0.bfl4 >> 32)) + ((w0.bfl4 >> 31) & 1)) as i64
+  w0.ov += (((w0.bfh4 >>$ 32) + (((w0.bf4 as u64) < ((w0.bfl4 >> 31) & 1)) as i64)) != (w0.bf4 >>$ 63)) as u32
+  w0.pl ^= (w0.hfa as u64) * (w0.p1 as u64)
+  w0.ph ^= w0.hfa *^$ w0.p1
+  w0.ov += (((w0.bfh5 ^ (w0.bfh5 + w0.ph + (((w0.bfl5 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.bfh5 + w0.ph + (((w0.bfl5 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.bfh5 += w0.ph + (((w0.bfl5 + w0.pl) < w0.pl) as i64)
+  w0.bfl5 += w0.pl
+  w0.ph ^= w0.hfa *^$ w0.p1
+  w0.pl ^= (w0.hfa as u64) * (w0.p1 as u64)
+  w0.pl ^= (w0.hfb as u64) * (w0.p5 as u64)
+  w0.ph ^= w0.hfb *^$ w0.p5
+  w0.ov += (((w0.bfh5 ^ (w0.bfh5 + w0.ph + (((w0.bfl5 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.bfh5 + w0.ph + (((w0.bfl5 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.bfh5 += w0.ph + (((w0.bfl5 + w0.pl) < w0.pl) as i64)
+  w0.bfl5 += w0.pl
+  w0.ph ^= w0.hfb *^$ w0.p5
+  w0.pl ^= (w0.hfb as u64) * (w0.p5 as u64)
+  w0.bf5 ^= ((((w0.bfh5 as u64) << 32) | (w0.bfl5 >> 32)) + ((w0.bfl5 >> 31) & 1)) as i64
+  w0.ov += (((w0.bfh5 >>$ 32) + (((w0.bf5 as u64) < ((w0.bfl5 >> 31) & 1)) as i64)) != (w0.bf5 >>$ 63)) as u32
+  w0.pl ^= (w0.hfa as u64) * (w0.p2 as u64)
+  w0.ph ^= w0.hfa *^$ w0.p2
+  w0.ov += (((w0.bfh6 ^ (w0.bfh6 + w0.ph + (((w0.bfl6 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.bfh6 + w0.ph + (((w0.bfl6 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.bfh6 += w0.ph + (((w0.bfl6 + w0.pl) < w0.pl) as i64)
+  w0.bfl6 += w0.pl
+  w0.ph ^= w0.hfa *^$ w0.p2
+  w0.pl ^= (w0.hfa as u64) * (w0.p2 as u64)
+  w0.pl ^= (w0.hfb as u64) * (w0.p6 as u64)
+  w0.ph ^= w0.hfb *^$ w0.p6
+  w0.ov += (((w0.bfh6 ^ (w0.bfh6 + w0.ph + (((w0.bfl6 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.bfh6 + w0.ph + (((w0.bfl6 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.bfh6 += w0.ph + (((w0.bfl6 + w0.pl) < w0.pl) as i64)
+  w0.bfl6 += w0.pl
+  w0.ph ^= w0.hfb *^$ w0.p6
+  w0.pl ^= (w0.hfb as u64) * (w0.p6 as u64)
+  w0.bf6 ^= ((((w0.bfh6 as u64) << 32) | (w0.bfl6 >> 32)) + ((w0.bfl6 >> 31) & 1)) as i64
+  w0.ov += (((w0.bfh6 >>$ 32) + (((w0.bf6 as u64) < ((w0.bfl6 >> 31) & 1)) as i64)) != (w0.bf6 >>$ 63)) as u32
+  w0.pl ^= (w0.hfa as u64) * (w0.p3 as u64)
+  w0.ph ^= w0.hfa *^$ w0.p3
+  w0.ov += (((w0.bfh7 ^ (w0.bfh7 + w0.ph + (((w0.bfl7 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.bfh7 + w0.ph + (((w0.bfl7 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.bfh7 += w0.ph + (((w0.bfl7 + w0.pl) < w0.pl) as i64)
+  w0.bfl7 += w0.pl
+  w0.ph ^= w0.hfa *^$ w0.p3
+  w0.pl ^= (w0.hfa as u64) * (w0.p3 as u64)
+  w0.pl ^= (w0.hfb as u64) * (w0.p7 as u64)
+  w0.ph ^= w0.hfb *^$ w0.p7
+  w0.ov += (((w0.bfh7 ^ (w0.bfh7 + w0.ph + (((w0.bfl7 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.bfh7 + w0.ph + (((w0.bfl7 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.bfh7 += w0.ph + (((w0.bfl7 + w0.pl) < w0.pl) as i64)
+  w0.bfl7 += w0.pl
+  w0.ph ^= w0.hfb *^$ w0.p7
+  w0.pl ^= (w0.hfb as u64) * (w0.p7 as u64)
+  w0.bf7 ^= ((((w0.bfh7 as u64) << 32) | (w0.bfl7 >> 32)) + ((w0.bfl7 >> 31) & 1)) as i64
+  w0.ov += (((w0.bfh7 >>$ 32) + (((w0.bf7 as u64) < ((w0.bfl7 >> 31) & 1)) as i64)) != (w0.bf7 >>$ 63)) as u32
+  w0.pl ^= (w0.bf0 as u64) * (w0.h0 as u64)
+  w0.ph ^= w0.bf0 *^$ w0.h0
+  w0.ov += (((w0.cfh0 ^ (w0.cfh0 + w0.ph + (((w0.cfl0 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.cfh0 + w0.ph + (((w0.cfl0 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.cfh0 += w0.ph + (((w0.cfl0 + w0.pl) < w0.pl) as i64)
+  w0.cfl0 += w0.pl
+  w0.ph ^= w0.bf0 *^$ w0.h0
+  w0.pl ^= (w0.bf0 as u64) * (w0.h0 as u64)
+  w0.pl ^= (w0.bf1 as u64) * (w0.h1 as u64)
+  w0.ph ^= w0.bf1 *^$ w0.h1
+  w0.ov += (((w0.cfh0 ^ (w0.cfh0 + w0.ph + (((w0.cfl0 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.cfh0 + w0.ph + (((w0.cfl0 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.cfh0 += w0.ph + (((w0.cfl0 + w0.pl) < w0.pl) as i64)
+  w0.cfl0 += w0.pl
+  w0.ph ^= w0.bf1 *^$ w0.h1
+  w0.pl ^= (w0.bf1 as u64) * (w0.h1 as u64)
+  w0.cf0 ^= ((((w0.cfh0 as u64) << 32) | (w0.cfl0 >> 32)) + ((w0.cfl0 >> 31) & 1)) as i64
+  w0.ov += (((w0.cfh0 >>$ 32) + (((w0.cf0 as u64) < ((w0.cfl0 >> 31) & 1)) as i64)) != (w0.cf0 >>$ 63)) as u32
+  w0.pl ^= (w0.bf0 as u64) * (w0.hfa as u64)
+  w0.ph ^= w0.bf0 *^$ w0.hfa
+  w0.ov += (((w0.cfh1 ^ (w0.cfh1 + w0.ph + (((w0.cfl1 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.cfh1 + w0.ph + (((w0.cfl1 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.cfh1 += w0.ph + (((w0.cfl1 + w0.pl) < w0.pl) as i64)
+  w0.cfl1 += w0.pl
+  w0.ph ^= w0.bf0 *^$ w0.hfa
+  w0.pl ^= (w0.bf0 as u64) * (w0.hfa as u64)
+  w0.pl ^= (w0.bf1 as u64) * (w0.hfb as u64)
+  w0.ph ^= w0.bf1 *^$ w0.hfb
+  w0.ov += (((w0.cfh1 ^ (w0.cfh1 + w0.ph + (((w0.cfl1 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.cfh1 + w0.ph + (((w0.cfl1 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.cfh1 += w0.ph + (((w0.cfl1 + w0.pl) < w0.pl) as i64)
+  w0.cfl1 += w0.pl
+  w0.ph ^= w0.bf1 *^$ w0.hfb
+  w0.pl ^= (w0.bf1 as u64) * (w0.hfb as u64)
+  w0.cf1 ^= ((((w0.cfh1 as u64) << 32) | (w0.cfl1 >> 32)) + ((w0.cfl1 >> 31) & 1)) as i64
+  w0.ov += (((w0.cfh1 >>$ 32) + (((w0.cf1 as u64) < ((w0.cfl1 >> 31) & 1)) as i64)) != (w0.cf1 >>$ 63)) as u32
+  w0.pl ^= (w0.bf4 as u64) * (w0.h0 as u64)
+  w0.ph ^= w0.bf4 *^$ w0.h0
+  w0.ov += (((w0.cfh2 ^ (w0.cfh2 + w0.ph + (((w0.cfl2 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.cfh2 + w0.ph + (((w0.cfl2 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.cfh2 += w0.ph + (((w0.cfl2 + w0.pl) < w0.pl) as i64)
+  w0.cfl2 += w0.pl
+  w0.ph ^= w0.bf4 *^$ w0.h0
+  w0.pl ^= (w0.bf4 as u64) * (w0.h0 as u64)
+  w0.pl ^= (w0.bf5 as u64) * (w0.h1 as u64)
+  w0.ph ^= w0.bf5 *^$ w0.h1
+  w0.ov += (((w0.cfh2 ^ (w0.cfh2 + w0.ph + (((w0.cfl2 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.cfh2 + w0.ph + (((w0.cfl2 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.cfh2 += w0.ph + (((w0.cfl2 + w0.pl) < w0.pl) as i64)
+  w0.cfl2 += w0.pl
+  w0.ph ^= w0.bf5 *^$ w0.h1
+  w0.pl ^= (w0.bf5 as u64) * (w0.h1 as u64)
+  w0.cf2 ^= ((((w0.cfh2 as u64) << 32) | (w0.cfl2 >> 32)) + ((w0.cfl2 >> 31) & 1)) as i64
+  w0.ov += (((w0.cfh2 >>$ 32) + (((w0.cf2 as u64) < ((w0.cfl2 >> 31) & 1)) as i64)) != (w0.cf2 >>$ 63)) as u32
+  w0.pl ^= (w0.bf4 as u64) * (w0.hfa as u64)
+  w0.ph ^= w0.bf4 *^$ w0.hfa
+  w0.ov += (((w0.cfh3 ^ (w0.cfh3 + w0.ph + (((w0.cfl3 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.cfh3 + w0.ph + (((w0.cfl3 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.cfh3 += w0.ph + (((w0.cfl3 + w0.pl) < w0.pl) as i64)
+  w0.cfl3 += w0.pl
+  w0.ph ^= w0.bf4 *^$ w0.hfa
+  w0.pl ^= (w0.bf4 as u64) * (w0.hfa as u64)
+  w0.pl ^= (w0.bf5 as u64) * (w0.hfb as u64)
+  w0.ph ^= w0.bf5 *^$ w0.hfb
+  w0.ov += (((w0.cfh3 ^ (w0.cfh3 + w0.ph + (((w0.cfl3 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.cfh3 + w0.ph + (((w0.cfl3 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.cfh3 += w0.ph + (((w0.cfl3 + w0.pl) < w0.pl) as i64)
+  w0.cfl3 += w0.pl
+  w0.ph ^= w0.bf5 *^$ w0.hfb
+  w0.pl ^= (w0.bf5 as u64) * (w0.hfb as u64)
+  w0.cf3 ^= ((((w0.cfh3 as u64) << 32) | (w0.cfl3 >> 32)) + ((w0.cfl3 >> 31) & 1)) as i64
+  w0.ov += (((w0.cfh3 >>$ 32) + (((w0.cf3 as u64) < ((w0.cfl3 >> 31) & 1)) as i64)) != (w0.cf3 >>$ 63)) as u32
+  w0.s0 ^= w0.cf0 + 1073741824
+  w0.ov += (((w0.cf0 ^ w0.s0) & (1073741824 ^ w0.s0)) <$ 0) as u32
+  w0.s1 ^= w0.cf1 + 0
+  w0.ov += (((w0.cf1 ^ w0.s1) & (0 ^ w0.s1)) <$ 0) as u32
+  w0.s2 ^= w0.cf2 + 0
+  w0.ov += (((w0.cf2 ^ w0.s2) & (0 ^ w0.s2)) <$ 0) as u32
+  w0.s3 ^= w0.cf3 + 4294967
+  w0.ov += (((w0.cf3 ^ w0.s3) & (4294967 ^ w0.s3)) <$ 0) as u32
+  w0.yv0 ^= w0.y0r as i64
+  w0.yv1 ^= w0.y1w as i64
+  w0.v0l ^= (w0.s0 as u64) << 32
+  w0.v0h ^= (w0.s0 >>$ 32) as u64
+  cant sroot(&mut w0.l00, &w0.v0l, &w0.v0h)
+  w0.s2l ^= (w0.s2 as u64) << 32
+  w0.s2h ^= w0.s2 >>$ 32
+  cant rdiv(&mut w0.l10, &mut w0.o1, &w0.s2l, &w0.s2h, &w0.l00)
+  w0.ql ^= ((w0.s3 as u64) << 32) - ((w0.l10 as u64) * (w0.l10 as u64))
+  w0.qh ^= (w0.s3 >>$ 32) - (w0.l10 *^$ w0.l10) - ((((w0.s3 as u64) << 32) < ((w0.l10 as u64) * (w0.l10 as u64))) as i64)
+  w0.qhu ^= w0.qh as u64
+  cant sroot(&mut w0.l11, &w0.ql, &w0.qhu)
+  w0.t00l ^= (w0.bf0 as u64) << 32
+  w0.t00h ^= w0.bf0 >>$ 32
+  cant rdiv(&mut w0.g00, &mut w0.o2, &w0.t00l, &w0.t00h, &w0.l00)
+  w0.t01l ^= ((w0.bf4 as u64) << 32) - ((w0.l10 as u64) * (w0.g00 as u64))
+  w0.t01h ^= (w0.bf4 >>$ 32) - (w0.l10 *^$ w0.g00) - ((((w0.bf4 as u64) << 32) < ((w0.l10 as u64) * (w0.g00 as u64))) as i64)
+  cant rdiv(&mut w0.g10, &mut w0.o2, &w0.t01l, &w0.t01h, &w0.l11)
+  w0.t02l ^= (w0.g10 as u64) << 32
+  w0.t02h ^= w0.g10 >>$ 32
+  cant rdiv(&mut w0.k4, &mut w0.o2, &w0.t02l, &w0.t02h, &w0.l11)
+  w0.t03l ^= ((w0.g00 as u64) << 32) - ((w0.l10 as u64) * (w0.k4 as u64))
+  w0.t03h ^= (w0.g00 >>$ 32) - (w0.l10 *^$ w0.k4) - ((((w0.g00 as u64) << 32) < ((w0.l10 as u64) * (w0.k4 as u64))) as i64)
+  cant rdiv(&mut w0.k0, &mut w0.o2, &w0.t03l, &w0.t03h, &w0.l00)
+  w0.t10l ^= (w0.bf1 as u64) << 32
+  w0.t10h ^= w0.bf1 >>$ 32
+  cant rdiv(&mut w0.g01, &mut w0.o2, &w0.t10l, &w0.t10h, &w0.l00)
+  w0.t11l ^= ((w0.bf5 as u64) << 32) - ((w0.l10 as u64) * (w0.g01 as u64))
+  w0.t11h ^= (w0.bf5 >>$ 32) - (w0.l10 *^$ w0.g01) - ((((w0.bf5 as u64) << 32) < ((w0.l10 as u64) * (w0.g01 as u64))) as i64)
+  cant rdiv(&mut w0.g11, &mut w0.o2, &w0.t11l, &w0.t11h, &w0.l11)
+  w0.t12l ^= (w0.g11 as u64) << 32
+  w0.t12h ^= w0.g11 >>$ 32
+  cant rdiv(&mut w0.k5, &mut w0.o2, &w0.t12l, &w0.t12h, &w0.l11)
+  w0.t13l ^= ((w0.g01 as u64) << 32) - ((w0.l10 as u64) * (w0.k5 as u64))
+  w0.t13h ^= (w0.g01 >>$ 32) - (w0.l10 *^$ w0.k5) - ((((w0.g01 as u64) << 32) < ((w0.l10 as u64) * (w0.k5 as u64))) as i64)
+  cant rdiv(&mut w0.k1, &mut w0.o2, &w0.t13l, &w0.t13h, &w0.l00)
+  w0.t20l ^= (w0.bf2 as u64) << 32
+  w0.t20h ^= w0.bf2 >>$ 32
+  cant rdiv(&mut w0.g02, &mut w0.o2, &w0.t20l, &w0.t20h, &w0.l00)
+  w0.t21l ^= ((w0.bf6 as u64) << 32) - ((w0.l10 as u64) * (w0.g02 as u64))
+  w0.t21h ^= (w0.bf6 >>$ 32) - (w0.l10 *^$ w0.g02) - ((((w0.bf6 as u64) << 32) < ((w0.l10 as u64) * (w0.g02 as u64))) as i64)
+  cant rdiv(&mut w0.g12, &mut w0.o2, &w0.t21l, &w0.t21h, &w0.l11)
+  w0.t22l ^= (w0.g12 as u64) << 32
+  w0.t22h ^= w0.g12 >>$ 32
+  cant rdiv(&mut w0.k6, &mut w0.o2, &w0.t22l, &w0.t22h, &w0.l11)
+  w0.t23l ^= ((w0.g02 as u64) << 32) - ((w0.l10 as u64) * (w0.k6 as u64))
+  w0.t23h ^= (w0.g02 >>$ 32) - (w0.l10 *^$ w0.k6) - ((((w0.g02 as u64) << 32) < ((w0.l10 as u64) * (w0.k6 as u64))) as i64)
+  cant rdiv(&mut w0.k2, &mut w0.o2, &w0.t23l, &w0.t23h, &w0.l00)
+  w0.t30l ^= (w0.bf3 as u64) << 32
+  w0.t30h ^= w0.bf3 >>$ 32
+  cant rdiv(&mut w0.g03, &mut w0.o2, &w0.t30l, &w0.t30h, &w0.l00)
+  w0.t31l ^= ((w0.bf7 as u64) << 32) - ((w0.l10 as u64) * (w0.g03 as u64))
+  w0.t31h ^= (w0.bf7 >>$ 32) - (w0.l10 *^$ w0.g03) - ((((w0.bf7 as u64) << 32) < ((w0.l10 as u64) * (w0.g03 as u64))) as i64)
+  cant rdiv(&mut w0.g13, &mut w0.o2, &w0.t31l, &w0.t31h, &w0.l11)
+  w0.t32l ^= (w0.g13 as u64) << 32
+  w0.t32h ^= w0.g13 >>$ 32
+  cant rdiv(&mut w0.k7, &mut w0.o2, &w0.t32l, &w0.t32h, &w0.l11)
+  w0.t33l ^= ((w0.g03 as u64) << 32) - ((w0.l10 as u64) * (w0.k7 as u64))
+  w0.t33h ^= (w0.g03 >>$ 32) - (w0.l10 *^$ w0.k7) - ((((w0.g03 as u64) << 32) < ((w0.l10 as u64) * (w0.k7 as u64))) as i64)
+  cant rdiv(&mut w0.k3, &mut w0.o2, &w0.t33l, &w0.t33h, &w0.l00)
+  w0.pl ^= (w0.k0 as u64) * (w0.yv0 as u64)
+  w0.ph ^= w0.k0 *^$ w0.yv0
+  w0.f += (((w0.dxh0 ^ (w0.dxh0 + w0.ph + (((w0.dxl0 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.dxh0 + w0.ph + (((w0.dxl0 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.dxh0 += w0.ph + (((w0.dxl0 + w0.pl) < w0.pl) as i64)
+  w0.dxl0 += w0.pl
+  w0.ph ^= w0.k0 *^$ w0.yv0
+  w0.pl ^= (w0.k0 as u64) * (w0.yv0 as u64)
+  w0.pl ^= (w0.k4 as u64) * (w0.yv1 as u64)
+  w0.ph ^= w0.k4 *^$ w0.yv1
+  w0.f += (((w0.dxh0 ^ (w0.dxh0 + w0.ph + (((w0.dxl0 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.dxh0 + w0.ph + (((w0.dxl0 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.dxh0 += w0.ph + (((w0.dxl0 + w0.pl) < w0.pl) as i64)
+  w0.dxl0 += w0.pl
+  w0.ph ^= w0.k4 *^$ w0.yv1
+  w0.pl ^= (w0.k4 as u64) * (w0.yv1 as u64)
+  w0.dx0 ^= ((((w0.dxh0 as u64) << 32) | (w0.dxl0 >> 32)) + ((w0.dxl0 >> 31) & 1)) as i64
+  w0.f += ((((w0.dxh0 >>$ 32) + (((w0.dx0 as u64) < ((w0.dxl0 >> 31) & 1)) as i64)) != (w0.dx0 >>$ 63)) || ((w0.dx0 >>$ 31) != (w0.dx0 >>$ 63))) as u32
+  w0.pl ^= (w0.k1 as u64) * (w0.yv0 as u64)
+  w0.ph ^= w0.k1 *^$ w0.yv0
+  w0.f += (((w0.dxh1 ^ (w0.dxh1 + w0.ph + (((w0.dxl1 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.dxh1 + w0.ph + (((w0.dxl1 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.dxh1 += w0.ph + (((w0.dxl1 + w0.pl) < w0.pl) as i64)
+  w0.dxl1 += w0.pl
+  w0.ph ^= w0.k1 *^$ w0.yv0
+  w0.pl ^= (w0.k1 as u64) * (w0.yv0 as u64)
+  w0.pl ^= (w0.k5 as u64) * (w0.yv1 as u64)
+  w0.ph ^= w0.k5 *^$ w0.yv1
+  w0.f += (((w0.dxh1 ^ (w0.dxh1 + w0.ph + (((w0.dxl1 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.dxh1 + w0.ph + (((w0.dxl1 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.dxh1 += w0.ph + (((w0.dxl1 + w0.pl) < w0.pl) as i64)
+  w0.dxl1 += w0.pl
+  w0.ph ^= w0.k5 *^$ w0.yv1
+  w0.pl ^= (w0.k5 as u64) * (w0.yv1 as u64)
+  w0.dx1 ^= ((((w0.dxh1 as u64) << 32) | (w0.dxl1 >> 32)) + ((w0.dxl1 >> 31) & 1)) as i64
+  w0.f += ((((w0.dxh1 >>$ 32) + (((w0.dx1 as u64) < ((w0.dxl1 >> 31) & 1)) as i64)) != (w0.dx1 >>$ 63)) || ((w0.dx1 >>$ 31) != (w0.dx1 >>$ 63))) as u32
+  w0.pl ^= (w0.k2 as u64) * (w0.yv0 as u64)
+  w0.ph ^= w0.k2 *^$ w0.yv0
+  w0.f += (((w0.dxh2 ^ (w0.dxh2 + w0.ph + (((w0.dxl2 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.dxh2 + w0.ph + (((w0.dxl2 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.dxh2 += w0.ph + (((w0.dxl2 + w0.pl) < w0.pl) as i64)
+  w0.dxl2 += w0.pl
+  w0.ph ^= w0.k2 *^$ w0.yv0
+  w0.pl ^= (w0.k2 as u64) * (w0.yv0 as u64)
+  w0.pl ^= (w0.k6 as u64) * (w0.yv1 as u64)
+  w0.ph ^= w0.k6 *^$ w0.yv1
+  w0.f += (((w0.dxh2 ^ (w0.dxh2 + w0.ph + (((w0.dxl2 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.dxh2 + w0.ph + (((w0.dxl2 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.dxh2 += w0.ph + (((w0.dxl2 + w0.pl) < w0.pl) as i64)
+  w0.dxl2 += w0.pl
+  w0.ph ^= w0.k6 *^$ w0.yv1
+  w0.pl ^= (w0.k6 as u64) * (w0.yv1 as u64)
+  w0.dx2 ^= ((((w0.dxh2 as u64) << 32) | (w0.dxl2 >> 32)) + ((w0.dxl2 >> 31) & 1)) as i64
+  w0.f += ((((w0.dxh2 >>$ 32) + (((w0.dx2 as u64) < ((w0.dxl2 >> 31) & 1)) as i64)) != (w0.dx2 >>$ 63)) || ((w0.dx2 >>$ 31) != (w0.dx2 >>$ 63))) as u32
+  w0.pl ^= (w0.k3 as u64) * (w0.yv0 as u64)
+  w0.ph ^= w0.k3 *^$ w0.yv0
+  w0.f += (((w0.dxh3 ^ (w0.dxh3 + w0.ph + (((w0.dxl3 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.dxh3 + w0.ph + (((w0.dxl3 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.dxh3 += w0.ph + (((w0.dxl3 + w0.pl) < w0.pl) as i64)
+  w0.dxl3 += w0.pl
+  w0.ph ^= w0.k3 *^$ w0.yv0
+  w0.pl ^= (w0.k3 as u64) * (w0.yv0 as u64)
+  w0.pl ^= (w0.k7 as u64) * (w0.yv1 as u64)
+  w0.ph ^= w0.k7 *^$ w0.yv1
+  w0.f += (((w0.dxh3 ^ (w0.dxh3 + w0.ph + (((w0.dxl3 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.dxh3 + w0.ph + (((w0.dxl3 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.dxh3 += w0.ph + (((w0.dxl3 + w0.pl) < w0.pl) as i64)
+  w0.dxl3 += w0.pl
+  w0.ph ^= w0.k7 *^$ w0.yv1
+  w0.pl ^= (w0.k7 as u64) * (w0.yv1 as u64)
+  w0.dx3 ^= ((((w0.dxh3 as u64) << 32) | (w0.dxl3 >> 32)) + ((w0.dxl3 >> 31) & 1)) as i64
+  w0.f += ((((w0.dxh3 >>$ 32) + (((w0.dx3 as u64) < ((w0.dxl3 >> 31) & 1)) as i64)) != (w0.dx3 >>$ 63)) || ((w0.dx3 >>$ 31) != (w0.dx3 >>$ 63))) as u32
+  w0.xi0 ^= sx[0]
+  w0.xn0 ^= ((w0.xi0 as i64) + w0.dx0) as i32
+  w0.f += ((((w0.xi0 as i64) + w0.dx0) >=$ 2147483648) || (((w0.xi0 as i64) + w0.dx0) <$ -2147483648)) as u32
+  w0.xi1 ^= sx[1]
+  w0.xn1 ^= ((w0.xi1 as i64) + w0.dx1) as i32
+  w0.f += ((((w0.xi1 as i64) + w0.dx1) >=$ 2147483648) || (((w0.xi1 as i64) + w0.dx1) <$ -2147483648)) as u32
+  w0.xi2 ^= sx[2]
+  w0.xn2 ^= ((w0.xi2 as i64) + w0.dx2) as i32
+  w0.f += ((((w0.xi2 as i64) + w0.dx2) >=$ 2147483648) || (((w0.xi2 as i64) + w0.dx2) <$ -2147483648)) as u32
+  w0.xi3 ^= sx[3]
+  w0.xn3 ^= ((w0.xi3 as i64) + w0.dx3) as i32
+  w0.f += ((((w0.xi3 as i64) + w0.dx3) >=$ 2147483648) || (((w0.xi3 as i64) + w0.dx3) <$ -2147483648)) as u32
+  w0.pl ^= (w0.k0 as u64) * (w0.h0 as u64)
+  w0.ph ^= w0.k0 *^$ w0.h0
+  w0.f += (((w0.khh0 ^ (w0.khh0 + w0.ph + (((w0.khl0 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.khh0 + w0.ph + (((w0.khl0 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.khh0 += w0.ph + (((w0.khl0 + w0.pl) < w0.pl) as i64)
+  w0.khl0 += w0.pl
+  w0.ph ^= w0.k0 *^$ w0.h0
+  w0.pl ^= (w0.k0 as u64) * (w0.h0 as u64)
+  w0.pl ^= (w0.k4 as u64) * (w0.hfa as u64)
+  w0.ph ^= w0.k4 *^$ w0.hfa
+  w0.f += (((w0.khh0 ^ (w0.khh0 + w0.ph + (((w0.khl0 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.khh0 + w0.ph + (((w0.khl0 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.khh0 += w0.ph + (((w0.khl0 + w0.pl) < w0.pl) as i64)
+  w0.khl0 += w0.pl
+  w0.ph ^= w0.k4 *^$ w0.hfa
+  w0.pl ^= (w0.k4 as u64) * (w0.hfa as u64)
+  w0.kh0 ^= ((((w0.khh0 as u64) << 32) | (w0.khl0 >> 32)) + ((w0.khl0 >> 31) & 1)) as i64
+  w0.f += (((w0.khh0 >>$ 32) + (((w0.kh0 as u64) < ((w0.khl0 >> 31) & 1)) as i64)) != (w0.kh0 >>$ 63)) as u32
+  w0.pl ^= (w0.k0 as u64) * (w0.h1 as u64)
+  w0.ph ^= w0.k0 *^$ w0.h1
+  w0.f += (((w0.khh1 ^ (w0.khh1 + w0.ph + (((w0.khl1 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.khh1 + w0.ph + (((w0.khl1 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.khh1 += w0.ph + (((w0.khl1 + w0.pl) < w0.pl) as i64)
+  w0.khl1 += w0.pl
+  w0.ph ^= w0.k0 *^$ w0.h1
+  w0.pl ^= (w0.k0 as u64) * (w0.h1 as u64)
+  w0.pl ^= (w0.k4 as u64) * (w0.hfb as u64)
+  w0.ph ^= w0.k4 *^$ w0.hfb
+  w0.f += (((w0.khh1 ^ (w0.khh1 + w0.ph + (((w0.khl1 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.khh1 + w0.ph + (((w0.khl1 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.khh1 += w0.ph + (((w0.khl1 + w0.pl) < w0.pl) as i64)
+  w0.khl1 += w0.pl
+  w0.ph ^= w0.k4 *^$ w0.hfb
+  w0.pl ^= (w0.k4 as u64) * (w0.hfb as u64)
+  w0.kh1 ^= ((((w0.khh1 as u64) << 32) | (w0.khl1 >> 32)) + ((w0.khl1 >> 31) & 1)) as i64
+  w0.f += (((w0.khh1 >>$ 32) + (((w0.kh1 as u64) < ((w0.khl1 >> 31) & 1)) as i64)) != (w0.kh1 >>$ 63)) as u32
+  w0.pl ^= (w0.k1 as u64) * (w0.h0 as u64)
+  w0.ph ^= w0.k1 *^$ w0.h0
+  w0.f += (((w0.khh4 ^ (w0.khh4 + w0.ph + (((w0.khl4 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.khh4 + w0.ph + (((w0.khl4 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.khh4 += w0.ph + (((w0.khl4 + w0.pl) < w0.pl) as i64)
+  w0.khl4 += w0.pl
+  w0.ph ^= w0.k1 *^$ w0.h0
+  w0.pl ^= (w0.k1 as u64) * (w0.h0 as u64)
+  w0.pl ^= (w0.k5 as u64) * (w0.hfa as u64)
+  w0.ph ^= w0.k5 *^$ w0.hfa
+  w0.f += (((w0.khh4 ^ (w0.khh4 + w0.ph + (((w0.khl4 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.khh4 + w0.ph + (((w0.khl4 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.khh4 += w0.ph + (((w0.khl4 + w0.pl) < w0.pl) as i64)
+  w0.khl4 += w0.pl
+  w0.ph ^= w0.k5 *^$ w0.hfa
+  w0.pl ^= (w0.k5 as u64) * (w0.hfa as u64)
+  w0.kh4 ^= ((((w0.khh4 as u64) << 32) | (w0.khl4 >> 32)) + ((w0.khl4 >> 31) & 1)) as i64
+  w0.f += (((w0.khh4 >>$ 32) + (((w0.kh4 as u64) < ((w0.khl4 >> 31) & 1)) as i64)) != (w0.kh4 >>$ 63)) as u32
+  w0.pl ^= (w0.k1 as u64) * (w0.h1 as u64)
+  w0.ph ^= w0.k1 *^$ w0.h1
+  w0.f += (((w0.khh5 ^ (w0.khh5 + w0.ph + (((w0.khl5 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.khh5 + w0.ph + (((w0.khl5 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.khh5 += w0.ph + (((w0.khl5 + w0.pl) < w0.pl) as i64)
+  w0.khl5 += w0.pl
+  w0.ph ^= w0.k1 *^$ w0.h1
+  w0.pl ^= (w0.k1 as u64) * (w0.h1 as u64)
+  w0.pl ^= (w0.k5 as u64) * (w0.hfb as u64)
+  w0.ph ^= w0.k5 *^$ w0.hfb
+  w0.f += (((w0.khh5 ^ (w0.khh5 + w0.ph + (((w0.khl5 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.khh5 + w0.ph + (((w0.khl5 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.khh5 += w0.ph + (((w0.khl5 + w0.pl) < w0.pl) as i64)
+  w0.khl5 += w0.pl
+  w0.ph ^= w0.k5 *^$ w0.hfb
+  w0.pl ^= (w0.k5 as u64) * (w0.hfb as u64)
+  w0.kh5 ^= ((((w0.khh5 as u64) << 32) | (w0.khl5 >> 32)) + ((w0.khl5 >> 31) & 1)) as i64
+  w0.f += (((w0.khh5 >>$ 32) + (((w0.kh5 as u64) < ((w0.khl5 >> 31) & 1)) as i64)) != (w0.kh5 >>$ 63)) as u32
+  w0.pl ^= (w0.k2 as u64) * (w0.h0 as u64)
+  w0.ph ^= w0.k2 *^$ w0.h0
+  w0.f += (((w0.khh8 ^ (w0.khh8 + w0.ph + (((w0.khl8 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.khh8 + w0.ph + (((w0.khl8 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.khh8 += w0.ph + (((w0.khl8 + w0.pl) < w0.pl) as i64)
+  w0.khl8 += w0.pl
+  w0.ph ^= w0.k2 *^$ w0.h0
+  w0.pl ^= (w0.k2 as u64) * (w0.h0 as u64)
+  w0.pl ^= (w0.k6 as u64) * (w0.hfa as u64)
+  w0.ph ^= w0.k6 *^$ w0.hfa
+  w0.f += (((w0.khh8 ^ (w0.khh8 + w0.ph + (((w0.khl8 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.khh8 + w0.ph + (((w0.khl8 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.khh8 += w0.ph + (((w0.khl8 + w0.pl) < w0.pl) as i64)
+  w0.khl8 += w0.pl
+  w0.ph ^= w0.k6 *^$ w0.hfa
+  w0.pl ^= (w0.k6 as u64) * (w0.hfa as u64)
+  w0.kh8 ^= ((((w0.khh8 as u64) << 32) | (w0.khl8 >> 32)) + ((w0.khl8 >> 31) & 1)) as i64
+  w0.f += (((w0.khh8 >>$ 32) + (((w0.kh8 as u64) < ((w0.khl8 >> 31) & 1)) as i64)) != (w0.kh8 >>$ 63)) as u32
+  w0.pl ^= (w0.k2 as u64) * (w0.h1 as u64)
+  w0.ph ^= w0.k2 *^$ w0.h1
+  w0.f += (((w0.khh9 ^ (w0.khh9 + w0.ph + (((w0.khl9 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.khh9 + w0.ph + (((w0.khl9 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.khh9 += w0.ph + (((w0.khl9 + w0.pl) < w0.pl) as i64)
+  w0.khl9 += w0.pl
+  w0.ph ^= w0.k2 *^$ w0.h1
+  w0.pl ^= (w0.k2 as u64) * (w0.h1 as u64)
+  w0.pl ^= (w0.k6 as u64) * (w0.hfb as u64)
+  w0.ph ^= w0.k6 *^$ w0.hfb
+  w0.f += (((w0.khh9 ^ (w0.khh9 + w0.ph + (((w0.khl9 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.khh9 + w0.ph + (((w0.khl9 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.khh9 += w0.ph + (((w0.khl9 + w0.pl) < w0.pl) as i64)
+  w0.khl9 += w0.pl
+  w0.ph ^= w0.k6 *^$ w0.hfb
+  w0.pl ^= (w0.k6 as u64) * (w0.hfb as u64)
+  w0.kh9 ^= ((((w0.khh9 as u64) << 32) | (w0.khl9 >> 32)) + ((w0.khl9 >> 31) & 1)) as i64
+  w0.f += (((w0.khh9 >>$ 32) + (((w0.kh9 as u64) < ((w0.khl9 >> 31) & 1)) as i64)) != (w0.kh9 >>$ 63)) as u32
+  w0.pl ^= (w0.k3 as u64) * (w0.h0 as u64)
+  w0.ph ^= w0.k3 *^$ w0.h0
+  w0.f += (((w0.khh12 ^ (w0.khh12 + w0.ph + (((w0.khl12 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.khh12 + w0.ph + (((w0.khl12 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.khh12 += w0.ph + (((w0.khl12 + w0.pl) < w0.pl) as i64)
+  w0.khl12 += w0.pl
+  w0.ph ^= w0.k3 *^$ w0.h0
+  w0.pl ^= (w0.k3 as u64) * (w0.h0 as u64)
+  w0.pl ^= (w0.k7 as u64) * (w0.hfa as u64)
+  w0.ph ^= w0.k7 *^$ w0.hfa
+  w0.f += (((w0.khh12 ^ (w0.khh12 + w0.ph + (((w0.khl12 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.khh12 + w0.ph + (((w0.khl12 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.khh12 += w0.ph + (((w0.khl12 + w0.pl) < w0.pl) as i64)
+  w0.khl12 += w0.pl
+  w0.ph ^= w0.k7 *^$ w0.hfa
+  w0.pl ^= (w0.k7 as u64) * (w0.hfa as u64)
+  w0.kh12 ^= ((((w0.khh12 as u64) << 32) | (w0.khl12 >> 32)) + ((w0.khl12 >> 31) & 1)) as i64
+  w0.f += (((w0.khh12 >>$ 32) + (((w0.kh12 as u64) < ((w0.khl12 >> 31) & 1)) as i64)) != (w0.kh12 >>$ 63)) as u32
+  w0.pl ^= (w0.k3 as u64) * (w0.h1 as u64)
+  w0.ph ^= w0.k3 *^$ w0.h1
+  w0.f += (((w0.khh13 ^ (w0.khh13 + w0.ph + (((w0.khl13 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.khh13 + w0.ph + (((w0.khl13 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.khh13 += w0.ph + (((w0.khl13 + w0.pl) < w0.pl) as i64)
+  w0.khl13 += w0.pl
+  w0.ph ^= w0.k3 *^$ w0.h1
+  w0.pl ^= (w0.k3 as u64) * (w0.h1 as u64)
+  w0.pl ^= (w0.k7 as u64) * (w0.hfb as u64)
+  w0.ph ^= w0.k7 *^$ w0.hfb
+  w0.f += (((w0.khh13 ^ (w0.khh13 + w0.ph + (((w0.khl13 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.khh13 + w0.ph + (((w0.khl13 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.khh13 += w0.ph + (((w0.khl13 + w0.pl) < w0.pl) as i64)
+  w0.khl13 += w0.pl
+  w0.ph ^= w0.k7 *^$ w0.hfb
+  w0.pl ^= (w0.k7 as u64) * (w0.hfb as u64)
+  w0.kh13 ^= ((((w0.khh13 as u64) << 32) | (w0.khl13 >> 32)) + ((w0.khl13 >> 31) & 1)) as i64
+  w0.f += (((w0.khh13 >>$ 32) + (((w0.kh13 as u64) < ((w0.khl13 >> 31) & 1)) as i64)) != (w0.kh13 >>$ 63)) as u32
+  w0.a0 ^= 4294967296 - w0.kh0
+  w0.f += (((4294967296 ^ w0.kh0) & (4294967296 ^ w0.a0)) <$ 0) as u32
+  w0.a1 ^= 0 - w0.kh1
+  w0.f += (((0 ^ w0.kh1) & (0 ^ w0.a1)) <$ 0) as u32
+  w0.a2 ^= 0 - w0.kh2
+  w0.f += (((0 ^ w0.kh2) & (0 ^ w0.a2)) <$ 0) as u32
+  w0.a3 ^= 0 - w0.kh3
+  w0.f += (((0 ^ w0.kh3) & (0 ^ w0.a3)) <$ 0) as u32
+  w0.a4 ^= 0 - w0.kh4
+  w0.f += (((0 ^ w0.kh4) & (0 ^ w0.a4)) <$ 0) as u32
+  w0.a5 ^= 4294967296 - w0.kh5
+  w0.f += (((4294967296 ^ w0.kh5) & (4294967296 ^ w0.a5)) <$ 0) as u32
+  w0.a6 ^= 0 - w0.kh6
+  w0.f += (((0 ^ w0.kh6) & (0 ^ w0.a6)) <$ 0) as u32
+  w0.a7 ^= 0 - w0.kh7
+  w0.f += (((0 ^ w0.kh7) & (0 ^ w0.a7)) <$ 0) as u32
+  w0.a8 ^= 0 - w0.kh8
+  w0.f += (((0 ^ w0.kh8) & (0 ^ w0.a8)) <$ 0) as u32
+  w0.a9 ^= 0 - w0.kh9
+  w0.f += (((0 ^ w0.kh9) & (0 ^ w0.a9)) <$ 0) as u32
+  w0.a10 ^= 4294967296 - w0.kh10
+  w0.f += (((4294967296 ^ w0.kh10) & (4294967296 ^ w0.a10)) <$ 0) as u32
+  w0.a11 ^= 0 - w0.kh11
+  w0.f += (((0 ^ w0.kh11) & (0 ^ w0.a11)) <$ 0) as u32
+  w0.a12 ^= 0 - w0.kh12
+  w0.f += (((0 ^ w0.kh12) & (0 ^ w0.a12)) <$ 0) as u32
+  w0.a13 ^= 0 - w0.kh13
+  w0.f += (((0 ^ w0.kh13) & (0 ^ w0.a13)) <$ 0) as u32
+  w0.a14 ^= 0 - w0.kh14
+  w0.f += (((0 ^ w0.kh14) & (0 ^ w0.a14)) <$ 0) as u32
+  w0.a15 ^= 4294967296 - w0.kh15
+  w0.f += (((4294967296 ^ w0.kh15) & (4294967296 ^ w0.a15)) <$ 0) as u32
+  w0.pl ^= (w0.a0 as u64) * (w0.p0 as u64)
+  w0.ph ^= w0.a0 *^$ w0.p0
+  w0.f += (((w0.aph0 ^ (w0.aph0 + w0.ph + (((w0.apl0 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph0 + w0.ph + (((w0.apl0 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph0 += w0.ph + (((w0.apl0 + w0.pl) < w0.pl) as i64)
+  w0.apl0 += w0.pl
+  w0.ph ^= w0.a0 *^$ w0.p0
+  w0.pl ^= (w0.a0 as u64) * (w0.p0 as u64)
+  w0.pl ^= (w0.a1 as u64) * (w0.p4 as u64)
+  w0.ph ^= w0.a1 *^$ w0.p4
+  w0.f += (((w0.aph0 ^ (w0.aph0 + w0.ph + (((w0.apl0 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph0 + w0.ph + (((w0.apl0 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph0 += w0.ph + (((w0.apl0 + w0.pl) < w0.pl) as i64)
+  w0.apl0 += w0.pl
+  w0.ph ^= w0.a1 *^$ w0.p4
+  w0.pl ^= (w0.a1 as u64) * (w0.p4 as u64)
+  w0.pl ^= (w0.a2 as u64) * (w0.p8 as u64)
+  w0.ph ^= w0.a2 *^$ w0.p8
+  w0.f += (((w0.aph0 ^ (w0.aph0 + w0.ph + (((w0.apl0 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph0 + w0.ph + (((w0.apl0 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph0 += w0.ph + (((w0.apl0 + w0.pl) < w0.pl) as i64)
+  w0.apl0 += w0.pl
+  w0.ph ^= w0.a2 *^$ w0.p8
+  w0.pl ^= (w0.a2 as u64) * (w0.p8 as u64)
+  w0.pl ^= (w0.a3 as u64) * (w0.p12 as u64)
+  w0.ph ^= w0.a3 *^$ w0.p12
+  w0.f += (((w0.aph0 ^ (w0.aph0 + w0.ph + (((w0.apl0 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph0 + w0.ph + (((w0.apl0 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph0 += w0.ph + (((w0.apl0 + w0.pl) < w0.pl) as i64)
+  w0.apl0 += w0.pl
+  w0.ph ^= w0.a3 *^$ w0.p12
+  w0.pl ^= (w0.a3 as u64) * (w0.p12 as u64)
+  w0.ap0 ^= ((((w0.aph0 as u64) << 32) | (w0.apl0 >> 32)) + ((w0.apl0 >> 31) & 1)) as i64
+  w0.f += (((w0.aph0 >>$ 32) + (((w0.ap0 as u64) < ((w0.apl0 >> 31) & 1)) as i64)) != (w0.ap0 >>$ 63)) as u32
+  w0.pl ^= (w0.a0 as u64) * (w0.p1 as u64)
+  w0.ph ^= w0.a0 *^$ w0.p1
+  w0.f += (((w0.aph1 ^ (w0.aph1 + w0.ph + (((w0.apl1 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph1 + w0.ph + (((w0.apl1 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph1 += w0.ph + (((w0.apl1 + w0.pl) < w0.pl) as i64)
+  w0.apl1 += w0.pl
+  w0.ph ^= w0.a0 *^$ w0.p1
+  w0.pl ^= (w0.a0 as u64) * (w0.p1 as u64)
+  w0.pl ^= (w0.a1 as u64) * (w0.p5 as u64)
+  w0.ph ^= w0.a1 *^$ w0.p5
+  w0.f += (((w0.aph1 ^ (w0.aph1 + w0.ph + (((w0.apl1 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph1 + w0.ph + (((w0.apl1 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph1 += w0.ph + (((w0.apl1 + w0.pl) < w0.pl) as i64)
+  w0.apl1 += w0.pl
+  w0.ph ^= w0.a1 *^$ w0.p5
+  w0.pl ^= (w0.a1 as u64) * (w0.p5 as u64)
+  w0.pl ^= (w0.a2 as u64) * (w0.p9 as u64)
+  w0.ph ^= w0.a2 *^$ w0.p9
+  w0.f += (((w0.aph1 ^ (w0.aph1 + w0.ph + (((w0.apl1 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph1 + w0.ph + (((w0.apl1 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph1 += w0.ph + (((w0.apl1 + w0.pl) < w0.pl) as i64)
+  w0.apl1 += w0.pl
+  w0.ph ^= w0.a2 *^$ w0.p9
+  w0.pl ^= (w0.a2 as u64) * (w0.p9 as u64)
+  w0.pl ^= (w0.a3 as u64) * (w0.p13 as u64)
+  w0.ph ^= w0.a3 *^$ w0.p13
+  w0.f += (((w0.aph1 ^ (w0.aph1 + w0.ph + (((w0.apl1 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph1 + w0.ph + (((w0.apl1 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph1 += w0.ph + (((w0.apl1 + w0.pl) < w0.pl) as i64)
+  w0.apl1 += w0.pl
+  w0.ph ^= w0.a3 *^$ w0.p13
+  w0.pl ^= (w0.a3 as u64) * (w0.p13 as u64)
+  w0.ap1 ^= ((((w0.aph1 as u64) << 32) | (w0.apl1 >> 32)) + ((w0.apl1 >> 31) & 1)) as i64
+  w0.f += (((w0.aph1 >>$ 32) + (((w0.ap1 as u64) < ((w0.apl1 >> 31) & 1)) as i64)) != (w0.ap1 >>$ 63)) as u32
+  w0.pl ^= (w0.a0 as u64) * (w0.p2 as u64)
+  w0.ph ^= w0.a0 *^$ w0.p2
+  w0.f += (((w0.aph2 ^ (w0.aph2 + w0.ph + (((w0.apl2 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph2 + w0.ph + (((w0.apl2 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph2 += w0.ph + (((w0.apl2 + w0.pl) < w0.pl) as i64)
+  w0.apl2 += w0.pl
+  w0.ph ^= w0.a0 *^$ w0.p2
+  w0.pl ^= (w0.a0 as u64) * (w0.p2 as u64)
+  w0.pl ^= (w0.a1 as u64) * (w0.p6 as u64)
+  w0.ph ^= w0.a1 *^$ w0.p6
+  w0.f += (((w0.aph2 ^ (w0.aph2 + w0.ph + (((w0.apl2 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph2 + w0.ph + (((w0.apl2 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph2 += w0.ph + (((w0.apl2 + w0.pl) < w0.pl) as i64)
+  w0.apl2 += w0.pl
+  w0.ph ^= w0.a1 *^$ w0.p6
+  w0.pl ^= (w0.a1 as u64) * (w0.p6 as u64)
+  w0.pl ^= (w0.a2 as u64) * (w0.p10 as u64)
+  w0.ph ^= w0.a2 *^$ w0.p10
+  w0.f += (((w0.aph2 ^ (w0.aph2 + w0.ph + (((w0.apl2 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph2 + w0.ph + (((w0.apl2 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph2 += w0.ph + (((w0.apl2 + w0.pl) < w0.pl) as i64)
+  w0.apl2 += w0.pl
+  w0.ph ^= w0.a2 *^$ w0.p10
+  w0.pl ^= (w0.a2 as u64) * (w0.p10 as u64)
+  w0.pl ^= (w0.a3 as u64) * (w0.p14 as u64)
+  w0.ph ^= w0.a3 *^$ w0.p14
+  w0.f += (((w0.aph2 ^ (w0.aph2 + w0.ph + (((w0.apl2 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph2 + w0.ph + (((w0.apl2 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph2 += w0.ph + (((w0.apl2 + w0.pl) < w0.pl) as i64)
+  w0.apl2 += w0.pl
+  w0.ph ^= w0.a3 *^$ w0.p14
+  w0.pl ^= (w0.a3 as u64) * (w0.p14 as u64)
+  w0.ap2 ^= ((((w0.aph2 as u64) << 32) | (w0.apl2 >> 32)) + ((w0.apl2 >> 31) & 1)) as i64
+  w0.f += (((w0.aph2 >>$ 32) + (((w0.ap2 as u64) < ((w0.apl2 >> 31) & 1)) as i64)) != (w0.ap2 >>$ 63)) as u32
+  w0.pl ^= (w0.a0 as u64) * (w0.p3 as u64)
+  w0.ph ^= w0.a0 *^$ w0.p3
+  w0.f += (((w0.aph3 ^ (w0.aph3 + w0.ph + (((w0.apl3 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph3 + w0.ph + (((w0.apl3 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph3 += w0.ph + (((w0.apl3 + w0.pl) < w0.pl) as i64)
+  w0.apl3 += w0.pl
+  w0.ph ^= w0.a0 *^$ w0.p3
+  w0.pl ^= (w0.a0 as u64) * (w0.p3 as u64)
+  w0.pl ^= (w0.a1 as u64) * (w0.p7 as u64)
+  w0.ph ^= w0.a1 *^$ w0.p7
+  w0.f += (((w0.aph3 ^ (w0.aph3 + w0.ph + (((w0.apl3 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph3 + w0.ph + (((w0.apl3 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph3 += w0.ph + (((w0.apl3 + w0.pl) < w0.pl) as i64)
+  w0.apl3 += w0.pl
+  w0.ph ^= w0.a1 *^$ w0.p7
+  w0.pl ^= (w0.a1 as u64) * (w0.p7 as u64)
+  w0.pl ^= (w0.a2 as u64) * (w0.p11 as u64)
+  w0.ph ^= w0.a2 *^$ w0.p11
+  w0.f += (((w0.aph3 ^ (w0.aph3 + w0.ph + (((w0.apl3 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph3 + w0.ph + (((w0.apl3 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph3 += w0.ph + (((w0.apl3 + w0.pl) < w0.pl) as i64)
+  w0.apl3 += w0.pl
+  w0.ph ^= w0.a2 *^$ w0.p11
+  w0.pl ^= (w0.a2 as u64) * (w0.p11 as u64)
+  w0.pl ^= (w0.a3 as u64) * (w0.p15 as u64)
+  w0.ph ^= w0.a3 *^$ w0.p15
+  w0.f += (((w0.aph3 ^ (w0.aph3 + w0.ph + (((w0.apl3 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph3 + w0.ph + (((w0.apl3 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph3 += w0.ph + (((w0.apl3 + w0.pl) < w0.pl) as i64)
+  w0.apl3 += w0.pl
+  w0.ph ^= w0.a3 *^$ w0.p15
+  w0.pl ^= (w0.a3 as u64) * (w0.p15 as u64)
+  w0.ap3 ^= ((((w0.aph3 as u64) << 32) | (w0.apl3 >> 32)) + ((w0.apl3 >> 31) & 1)) as i64
+  w0.f += (((w0.aph3 >>$ 32) + (((w0.ap3 as u64) < ((w0.apl3 >> 31) & 1)) as i64)) != (w0.ap3 >>$ 63)) as u32
+  w0.pl ^= (w0.a4 as u64) * (w0.p0 as u64)
+  w0.ph ^= w0.a4 *^$ w0.p0
+  w0.f += (((w0.aph4 ^ (w0.aph4 + w0.ph + (((w0.apl4 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph4 + w0.ph + (((w0.apl4 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph4 += w0.ph + (((w0.apl4 + w0.pl) < w0.pl) as i64)
+  w0.apl4 += w0.pl
+  w0.ph ^= w0.a4 *^$ w0.p0
+  w0.pl ^= (w0.a4 as u64) * (w0.p0 as u64)
+  w0.pl ^= (w0.a5 as u64) * (w0.p4 as u64)
+  w0.ph ^= w0.a5 *^$ w0.p4
+  w0.f += (((w0.aph4 ^ (w0.aph4 + w0.ph + (((w0.apl4 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph4 + w0.ph + (((w0.apl4 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph4 += w0.ph + (((w0.apl4 + w0.pl) < w0.pl) as i64)
+  w0.apl4 += w0.pl
+  w0.ph ^= w0.a5 *^$ w0.p4
+  w0.pl ^= (w0.a5 as u64) * (w0.p4 as u64)
+  w0.pl ^= (w0.a6 as u64) * (w0.p8 as u64)
+  w0.ph ^= w0.a6 *^$ w0.p8
+  w0.f += (((w0.aph4 ^ (w0.aph4 + w0.ph + (((w0.apl4 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph4 + w0.ph + (((w0.apl4 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph4 += w0.ph + (((w0.apl4 + w0.pl) < w0.pl) as i64)
+  w0.apl4 += w0.pl
+  w0.ph ^= w0.a6 *^$ w0.p8
+  w0.pl ^= (w0.a6 as u64) * (w0.p8 as u64)
+  w0.pl ^= (w0.a7 as u64) * (w0.p12 as u64)
+  w0.ph ^= w0.a7 *^$ w0.p12
+  w0.f += (((w0.aph4 ^ (w0.aph4 + w0.ph + (((w0.apl4 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph4 + w0.ph + (((w0.apl4 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph4 += w0.ph + (((w0.apl4 + w0.pl) < w0.pl) as i64)
+  w0.apl4 += w0.pl
+  w0.ph ^= w0.a7 *^$ w0.p12
+  w0.pl ^= (w0.a7 as u64) * (w0.p12 as u64)
+  w0.ap4 ^= ((((w0.aph4 as u64) << 32) | (w0.apl4 >> 32)) + ((w0.apl4 >> 31) & 1)) as i64
+  w0.f += (((w0.aph4 >>$ 32) + (((w0.ap4 as u64) < ((w0.apl4 >> 31) & 1)) as i64)) != (w0.ap4 >>$ 63)) as u32
+  w0.pl ^= (w0.a4 as u64) * (w0.p1 as u64)
+  w0.ph ^= w0.a4 *^$ w0.p1
+  w0.f += (((w0.aph5 ^ (w0.aph5 + w0.ph + (((w0.apl5 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph5 + w0.ph + (((w0.apl5 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph5 += w0.ph + (((w0.apl5 + w0.pl) < w0.pl) as i64)
+  w0.apl5 += w0.pl
+  w0.ph ^= w0.a4 *^$ w0.p1
+  w0.pl ^= (w0.a4 as u64) * (w0.p1 as u64)
+  w0.pl ^= (w0.a5 as u64) * (w0.p5 as u64)
+  w0.ph ^= w0.a5 *^$ w0.p5
+  w0.f += (((w0.aph5 ^ (w0.aph5 + w0.ph + (((w0.apl5 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph5 + w0.ph + (((w0.apl5 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph5 += w0.ph + (((w0.apl5 + w0.pl) < w0.pl) as i64)
+  w0.apl5 += w0.pl
+  w0.ph ^= w0.a5 *^$ w0.p5
+  w0.pl ^= (w0.a5 as u64) * (w0.p5 as u64)
+  w0.pl ^= (w0.a6 as u64) * (w0.p9 as u64)
+  w0.ph ^= w0.a6 *^$ w0.p9
+  w0.f += (((w0.aph5 ^ (w0.aph5 + w0.ph + (((w0.apl5 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph5 + w0.ph + (((w0.apl5 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph5 += w0.ph + (((w0.apl5 + w0.pl) < w0.pl) as i64)
+  w0.apl5 += w0.pl
+  w0.ph ^= w0.a6 *^$ w0.p9
+  w0.pl ^= (w0.a6 as u64) * (w0.p9 as u64)
+  w0.pl ^= (w0.a7 as u64) * (w0.p13 as u64)
+  w0.ph ^= w0.a7 *^$ w0.p13
+  w0.f += (((w0.aph5 ^ (w0.aph5 + w0.ph + (((w0.apl5 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph5 + w0.ph + (((w0.apl5 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph5 += w0.ph + (((w0.apl5 + w0.pl) < w0.pl) as i64)
+  w0.apl5 += w0.pl
+  w0.ph ^= w0.a7 *^$ w0.p13
+  w0.pl ^= (w0.a7 as u64) * (w0.p13 as u64)
+  w0.ap5 ^= ((((w0.aph5 as u64) << 32) | (w0.apl5 >> 32)) + ((w0.apl5 >> 31) & 1)) as i64
+  w0.f += (((w0.aph5 >>$ 32) + (((w0.ap5 as u64) < ((w0.apl5 >> 31) & 1)) as i64)) != (w0.ap5 >>$ 63)) as u32
+  w0.pl ^= (w0.a4 as u64) * (w0.p2 as u64)
+  w0.ph ^= w0.a4 *^$ w0.p2
+  w0.f += (((w0.aph6 ^ (w0.aph6 + w0.ph + (((w0.apl6 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph6 + w0.ph + (((w0.apl6 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph6 += w0.ph + (((w0.apl6 + w0.pl) < w0.pl) as i64)
+  w0.apl6 += w0.pl
+  w0.ph ^= w0.a4 *^$ w0.p2
+  w0.pl ^= (w0.a4 as u64) * (w0.p2 as u64)
+  w0.pl ^= (w0.a5 as u64) * (w0.p6 as u64)
+  w0.ph ^= w0.a5 *^$ w0.p6
+  w0.f += (((w0.aph6 ^ (w0.aph6 + w0.ph + (((w0.apl6 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph6 + w0.ph + (((w0.apl6 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph6 += w0.ph + (((w0.apl6 + w0.pl) < w0.pl) as i64)
+  w0.apl6 += w0.pl
+  w0.ph ^= w0.a5 *^$ w0.p6
+  w0.pl ^= (w0.a5 as u64) * (w0.p6 as u64)
+  w0.pl ^= (w0.a6 as u64) * (w0.p10 as u64)
+  w0.ph ^= w0.a6 *^$ w0.p10
+  w0.f += (((w0.aph6 ^ (w0.aph6 + w0.ph + (((w0.apl6 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph6 + w0.ph + (((w0.apl6 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph6 += w0.ph + (((w0.apl6 + w0.pl) < w0.pl) as i64)
+  w0.apl6 += w0.pl
+  w0.ph ^= w0.a6 *^$ w0.p10
+  w0.pl ^= (w0.a6 as u64) * (w0.p10 as u64)
+  w0.pl ^= (w0.a7 as u64) * (w0.p14 as u64)
+  w0.ph ^= w0.a7 *^$ w0.p14
+  w0.f += (((w0.aph6 ^ (w0.aph6 + w0.ph + (((w0.apl6 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph6 + w0.ph + (((w0.apl6 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph6 += w0.ph + (((w0.apl6 + w0.pl) < w0.pl) as i64)
+  w0.apl6 += w0.pl
+  w0.ph ^= w0.a7 *^$ w0.p14
+  w0.pl ^= (w0.a7 as u64) * (w0.p14 as u64)
+  w0.ap6 ^= ((((w0.aph6 as u64) << 32) | (w0.apl6 >> 32)) + ((w0.apl6 >> 31) & 1)) as i64
+  w0.f += (((w0.aph6 >>$ 32) + (((w0.ap6 as u64) < ((w0.apl6 >> 31) & 1)) as i64)) != (w0.ap6 >>$ 63)) as u32
+  w0.pl ^= (w0.a4 as u64) * (w0.p3 as u64)
+  w0.ph ^= w0.a4 *^$ w0.p3
+  w0.f += (((w0.aph7 ^ (w0.aph7 + w0.ph + (((w0.apl7 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph7 + w0.ph + (((w0.apl7 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph7 += w0.ph + (((w0.apl7 + w0.pl) < w0.pl) as i64)
+  w0.apl7 += w0.pl
+  w0.ph ^= w0.a4 *^$ w0.p3
+  w0.pl ^= (w0.a4 as u64) * (w0.p3 as u64)
+  w0.pl ^= (w0.a5 as u64) * (w0.p7 as u64)
+  w0.ph ^= w0.a5 *^$ w0.p7
+  w0.f += (((w0.aph7 ^ (w0.aph7 + w0.ph + (((w0.apl7 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph7 + w0.ph + (((w0.apl7 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph7 += w0.ph + (((w0.apl7 + w0.pl) < w0.pl) as i64)
+  w0.apl7 += w0.pl
+  w0.ph ^= w0.a5 *^$ w0.p7
+  w0.pl ^= (w0.a5 as u64) * (w0.p7 as u64)
+  w0.pl ^= (w0.a6 as u64) * (w0.p11 as u64)
+  w0.ph ^= w0.a6 *^$ w0.p11
+  w0.f += (((w0.aph7 ^ (w0.aph7 + w0.ph + (((w0.apl7 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph7 + w0.ph + (((w0.apl7 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph7 += w0.ph + (((w0.apl7 + w0.pl) < w0.pl) as i64)
+  w0.apl7 += w0.pl
+  w0.ph ^= w0.a6 *^$ w0.p11
+  w0.pl ^= (w0.a6 as u64) * (w0.p11 as u64)
+  w0.pl ^= (w0.a7 as u64) * (w0.p15 as u64)
+  w0.ph ^= w0.a7 *^$ w0.p15
+  w0.f += (((w0.aph7 ^ (w0.aph7 + w0.ph + (((w0.apl7 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph7 + w0.ph + (((w0.apl7 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph7 += w0.ph + (((w0.apl7 + w0.pl) < w0.pl) as i64)
+  w0.apl7 += w0.pl
+  w0.ph ^= w0.a7 *^$ w0.p15
+  w0.pl ^= (w0.a7 as u64) * (w0.p15 as u64)
+  w0.ap7 ^= ((((w0.aph7 as u64) << 32) | (w0.apl7 >> 32)) + ((w0.apl7 >> 31) & 1)) as i64
+  w0.f += (((w0.aph7 >>$ 32) + (((w0.ap7 as u64) < ((w0.apl7 >> 31) & 1)) as i64)) != (w0.ap7 >>$ 63)) as u32
+  w0.pl ^= (w0.a8 as u64) * (w0.p0 as u64)
+  w0.ph ^= w0.a8 *^$ w0.p0
+  w0.f += (((w0.aph8 ^ (w0.aph8 + w0.ph + (((w0.apl8 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph8 + w0.ph + (((w0.apl8 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph8 += w0.ph + (((w0.apl8 + w0.pl) < w0.pl) as i64)
+  w0.apl8 += w0.pl
+  w0.ph ^= w0.a8 *^$ w0.p0
+  w0.pl ^= (w0.a8 as u64) * (w0.p0 as u64)
+  w0.pl ^= (w0.a9 as u64) * (w0.p4 as u64)
+  w0.ph ^= w0.a9 *^$ w0.p4
+  w0.f += (((w0.aph8 ^ (w0.aph8 + w0.ph + (((w0.apl8 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph8 + w0.ph + (((w0.apl8 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph8 += w0.ph + (((w0.apl8 + w0.pl) < w0.pl) as i64)
+  w0.apl8 += w0.pl
+  w0.ph ^= w0.a9 *^$ w0.p4
+  w0.pl ^= (w0.a9 as u64) * (w0.p4 as u64)
+  w0.pl ^= (w0.a10 as u64) * (w0.p8 as u64)
+  w0.ph ^= w0.a10 *^$ w0.p8
+  w0.f += (((w0.aph8 ^ (w0.aph8 + w0.ph + (((w0.apl8 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph8 + w0.ph + (((w0.apl8 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph8 += w0.ph + (((w0.apl8 + w0.pl) < w0.pl) as i64)
+  w0.apl8 += w0.pl
+  w0.ph ^= w0.a10 *^$ w0.p8
+  w0.pl ^= (w0.a10 as u64) * (w0.p8 as u64)
+  w0.pl ^= (w0.a11 as u64) * (w0.p12 as u64)
+  w0.ph ^= w0.a11 *^$ w0.p12
+  w0.f += (((w0.aph8 ^ (w0.aph8 + w0.ph + (((w0.apl8 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph8 + w0.ph + (((w0.apl8 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph8 += w0.ph + (((w0.apl8 + w0.pl) < w0.pl) as i64)
+  w0.apl8 += w0.pl
+  w0.ph ^= w0.a11 *^$ w0.p12
+  w0.pl ^= (w0.a11 as u64) * (w0.p12 as u64)
+  w0.ap8 ^= ((((w0.aph8 as u64) << 32) | (w0.apl8 >> 32)) + ((w0.apl8 >> 31) & 1)) as i64
+  w0.f += (((w0.aph8 >>$ 32) + (((w0.ap8 as u64) < ((w0.apl8 >> 31) & 1)) as i64)) != (w0.ap8 >>$ 63)) as u32
+  w0.pl ^= (w0.a8 as u64) * (w0.p1 as u64)
+  w0.ph ^= w0.a8 *^$ w0.p1
+  w0.f += (((w0.aph9 ^ (w0.aph9 + w0.ph + (((w0.apl9 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph9 + w0.ph + (((w0.apl9 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph9 += w0.ph + (((w0.apl9 + w0.pl) < w0.pl) as i64)
+  w0.apl9 += w0.pl
+  w0.ph ^= w0.a8 *^$ w0.p1
+  w0.pl ^= (w0.a8 as u64) * (w0.p1 as u64)
+  w0.pl ^= (w0.a9 as u64) * (w0.p5 as u64)
+  w0.ph ^= w0.a9 *^$ w0.p5
+  w0.f += (((w0.aph9 ^ (w0.aph9 + w0.ph + (((w0.apl9 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph9 + w0.ph + (((w0.apl9 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph9 += w0.ph + (((w0.apl9 + w0.pl) < w0.pl) as i64)
+  w0.apl9 += w0.pl
+  w0.ph ^= w0.a9 *^$ w0.p5
+  w0.pl ^= (w0.a9 as u64) * (w0.p5 as u64)
+  w0.pl ^= (w0.a10 as u64) * (w0.p9 as u64)
+  w0.ph ^= w0.a10 *^$ w0.p9
+  w0.f += (((w0.aph9 ^ (w0.aph9 + w0.ph + (((w0.apl9 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph9 + w0.ph + (((w0.apl9 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph9 += w0.ph + (((w0.apl9 + w0.pl) < w0.pl) as i64)
+  w0.apl9 += w0.pl
+  w0.ph ^= w0.a10 *^$ w0.p9
+  w0.pl ^= (w0.a10 as u64) * (w0.p9 as u64)
+  w0.pl ^= (w0.a11 as u64) * (w0.p13 as u64)
+  w0.ph ^= w0.a11 *^$ w0.p13
+  w0.f += (((w0.aph9 ^ (w0.aph9 + w0.ph + (((w0.apl9 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph9 + w0.ph + (((w0.apl9 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph9 += w0.ph + (((w0.apl9 + w0.pl) < w0.pl) as i64)
+  w0.apl9 += w0.pl
+  w0.ph ^= w0.a11 *^$ w0.p13
+  w0.pl ^= (w0.a11 as u64) * (w0.p13 as u64)
+  w0.ap9 ^= ((((w0.aph9 as u64) << 32) | (w0.apl9 >> 32)) + ((w0.apl9 >> 31) & 1)) as i64
+  w0.f += (((w0.aph9 >>$ 32) + (((w0.ap9 as u64) < ((w0.apl9 >> 31) & 1)) as i64)) != (w0.ap9 >>$ 63)) as u32
+  w0.pl ^= (w0.a8 as u64) * (w0.p2 as u64)
+  w0.ph ^= w0.a8 *^$ w0.p2
+  w0.f += (((w0.aph10 ^ (w0.aph10 + w0.ph + (((w0.apl10 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph10 + w0.ph + (((w0.apl10 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph10 += w0.ph + (((w0.apl10 + w0.pl) < w0.pl) as i64)
+  w0.apl10 += w0.pl
+  w0.ph ^= w0.a8 *^$ w0.p2
+  w0.pl ^= (w0.a8 as u64) * (w0.p2 as u64)
+  w0.pl ^= (w0.a9 as u64) * (w0.p6 as u64)
+  w0.ph ^= w0.a9 *^$ w0.p6
+  w0.f += (((w0.aph10 ^ (w0.aph10 + w0.ph + (((w0.apl10 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph10 + w0.ph + (((w0.apl10 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph10 += w0.ph + (((w0.apl10 + w0.pl) < w0.pl) as i64)
+  w0.apl10 += w0.pl
+  w0.ph ^= w0.a9 *^$ w0.p6
+  w0.pl ^= (w0.a9 as u64) * (w0.p6 as u64)
+  w0.pl ^= (w0.a10 as u64) * (w0.p10 as u64)
+  w0.ph ^= w0.a10 *^$ w0.p10
+  w0.f += (((w0.aph10 ^ (w0.aph10 + w0.ph + (((w0.apl10 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph10 + w0.ph + (((w0.apl10 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph10 += w0.ph + (((w0.apl10 + w0.pl) < w0.pl) as i64)
+  w0.apl10 += w0.pl
+  w0.ph ^= w0.a10 *^$ w0.p10
+  w0.pl ^= (w0.a10 as u64) * (w0.p10 as u64)
+  w0.pl ^= (w0.a11 as u64) * (w0.p14 as u64)
+  w0.ph ^= w0.a11 *^$ w0.p14
+  w0.f += (((w0.aph10 ^ (w0.aph10 + w0.ph + (((w0.apl10 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph10 + w0.ph + (((w0.apl10 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph10 += w0.ph + (((w0.apl10 + w0.pl) < w0.pl) as i64)
+  w0.apl10 += w0.pl
+  w0.ph ^= w0.a11 *^$ w0.p14
+  w0.pl ^= (w0.a11 as u64) * (w0.p14 as u64)
+  w0.ap10 ^= ((((w0.aph10 as u64) << 32) | (w0.apl10 >> 32)) + ((w0.apl10 >> 31) & 1)) as i64
+  w0.f += (((w0.aph10 >>$ 32) + (((w0.ap10 as u64) < ((w0.apl10 >> 31) & 1)) as i64)) != (w0.ap10 >>$ 63)) as u32
+  w0.pl ^= (w0.a8 as u64) * (w0.p3 as u64)
+  w0.ph ^= w0.a8 *^$ w0.p3
+  w0.f += (((w0.aph11 ^ (w0.aph11 + w0.ph + (((w0.apl11 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph11 + w0.ph + (((w0.apl11 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph11 += w0.ph + (((w0.apl11 + w0.pl) < w0.pl) as i64)
+  w0.apl11 += w0.pl
+  w0.ph ^= w0.a8 *^$ w0.p3
+  w0.pl ^= (w0.a8 as u64) * (w0.p3 as u64)
+  w0.pl ^= (w0.a9 as u64) * (w0.p7 as u64)
+  w0.ph ^= w0.a9 *^$ w0.p7
+  w0.f += (((w0.aph11 ^ (w0.aph11 + w0.ph + (((w0.apl11 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph11 + w0.ph + (((w0.apl11 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph11 += w0.ph + (((w0.apl11 + w0.pl) < w0.pl) as i64)
+  w0.apl11 += w0.pl
+  w0.ph ^= w0.a9 *^$ w0.p7
+  w0.pl ^= (w0.a9 as u64) * (w0.p7 as u64)
+  w0.pl ^= (w0.a10 as u64) * (w0.p11 as u64)
+  w0.ph ^= w0.a10 *^$ w0.p11
+  w0.f += (((w0.aph11 ^ (w0.aph11 + w0.ph + (((w0.apl11 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph11 + w0.ph + (((w0.apl11 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph11 += w0.ph + (((w0.apl11 + w0.pl) < w0.pl) as i64)
+  w0.apl11 += w0.pl
+  w0.ph ^= w0.a10 *^$ w0.p11
+  w0.pl ^= (w0.a10 as u64) * (w0.p11 as u64)
+  w0.pl ^= (w0.a11 as u64) * (w0.p15 as u64)
+  w0.ph ^= w0.a11 *^$ w0.p15
+  w0.f += (((w0.aph11 ^ (w0.aph11 + w0.ph + (((w0.apl11 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph11 + w0.ph + (((w0.apl11 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph11 += w0.ph + (((w0.apl11 + w0.pl) < w0.pl) as i64)
+  w0.apl11 += w0.pl
+  w0.ph ^= w0.a11 *^$ w0.p15
+  w0.pl ^= (w0.a11 as u64) * (w0.p15 as u64)
+  w0.ap11 ^= ((((w0.aph11 as u64) << 32) | (w0.apl11 >> 32)) + ((w0.apl11 >> 31) & 1)) as i64
+  w0.f += (((w0.aph11 >>$ 32) + (((w0.ap11 as u64) < ((w0.apl11 >> 31) & 1)) as i64)) != (w0.ap11 >>$ 63)) as u32
+  w0.pl ^= (w0.a12 as u64) * (w0.p0 as u64)
+  w0.ph ^= w0.a12 *^$ w0.p0
+  w0.f += (((w0.aph12 ^ (w0.aph12 + w0.ph + (((w0.apl12 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph12 + w0.ph + (((w0.apl12 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph12 += w0.ph + (((w0.apl12 + w0.pl) < w0.pl) as i64)
+  w0.apl12 += w0.pl
+  w0.ph ^= w0.a12 *^$ w0.p0
+  w0.pl ^= (w0.a12 as u64) * (w0.p0 as u64)
+  w0.pl ^= (w0.a13 as u64) * (w0.p4 as u64)
+  w0.ph ^= w0.a13 *^$ w0.p4
+  w0.f += (((w0.aph12 ^ (w0.aph12 + w0.ph + (((w0.apl12 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph12 + w0.ph + (((w0.apl12 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph12 += w0.ph + (((w0.apl12 + w0.pl) < w0.pl) as i64)
+  w0.apl12 += w0.pl
+  w0.ph ^= w0.a13 *^$ w0.p4
+  w0.pl ^= (w0.a13 as u64) * (w0.p4 as u64)
+  w0.pl ^= (w0.a14 as u64) * (w0.p8 as u64)
+  w0.ph ^= w0.a14 *^$ w0.p8
+  w0.f += (((w0.aph12 ^ (w0.aph12 + w0.ph + (((w0.apl12 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph12 + w0.ph + (((w0.apl12 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph12 += w0.ph + (((w0.apl12 + w0.pl) < w0.pl) as i64)
+  w0.apl12 += w0.pl
+  w0.ph ^= w0.a14 *^$ w0.p8
+  w0.pl ^= (w0.a14 as u64) * (w0.p8 as u64)
+  w0.pl ^= (w0.a15 as u64) * (w0.p12 as u64)
+  w0.ph ^= w0.a15 *^$ w0.p12
+  w0.f += (((w0.aph12 ^ (w0.aph12 + w0.ph + (((w0.apl12 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph12 + w0.ph + (((w0.apl12 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph12 += w0.ph + (((w0.apl12 + w0.pl) < w0.pl) as i64)
+  w0.apl12 += w0.pl
+  w0.ph ^= w0.a15 *^$ w0.p12
+  w0.pl ^= (w0.a15 as u64) * (w0.p12 as u64)
+  w0.ap12 ^= ((((w0.aph12 as u64) << 32) | (w0.apl12 >> 32)) + ((w0.apl12 >> 31) & 1)) as i64
+  w0.f += (((w0.aph12 >>$ 32) + (((w0.ap12 as u64) < ((w0.apl12 >> 31) & 1)) as i64)) != (w0.ap12 >>$ 63)) as u32
+  w0.pl ^= (w0.a12 as u64) * (w0.p1 as u64)
+  w0.ph ^= w0.a12 *^$ w0.p1
+  w0.f += (((w0.aph13 ^ (w0.aph13 + w0.ph + (((w0.apl13 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph13 + w0.ph + (((w0.apl13 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph13 += w0.ph + (((w0.apl13 + w0.pl) < w0.pl) as i64)
+  w0.apl13 += w0.pl
+  w0.ph ^= w0.a12 *^$ w0.p1
+  w0.pl ^= (w0.a12 as u64) * (w0.p1 as u64)
+  w0.pl ^= (w0.a13 as u64) * (w0.p5 as u64)
+  w0.ph ^= w0.a13 *^$ w0.p5
+  w0.f += (((w0.aph13 ^ (w0.aph13 + w0.ph + (((w0.apl13 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph13 + w0.ph + (((w0.apl13 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph13 += w0.ph + (((w0.apl13 + w0.pl) < w0.pl) as i64)
+  w0.apl13 += w0.pl
+  w0.ph ^= w0.a13 *^$ w0.p5
+  w0.pl ^= (w0.a13 as u64) * (w0.p5 as u64)
+  w0.pl ^= (w0.a14 as u64) * (w0.p9 as u64)
+  w0.ph ^= w0.a14 *^$ w0.p9
+  w0.f += (((w0.aph13 ^ (w0.aph13 + w0.ph + (((w0.apl13 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph13 + w0.ph + (((w0.apl13 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph13 += w0.ph + (((w0.apl13 + w0.pl) < w0.pl) as i64)
+  w0.apl13 += w0.pl
+  w0.ph ^= w0.a14 *^$ w0.p9
+  w0.pl ^= (w0.a14 as u64) * (w0.p9 as u64)
+  w0.pl ^= (w0.a15 as u64) * (w0.p13 as u64)
+  w0.ph ^= w0.a15 *^$ w0.p13
+  w0.f += (((w0.aph13 ^ (w0.aph13 + w0.ph + (((w0.apl13 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph13 + w0.ph + (((w0.apl13 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph13 += w0.ph + (((w0.apl13 + w0.pl) < w0.pl) as i64)
+  w0.apl13 += w0.pl
+  w0.ph ^= w0.a15 *^$ w0.p13
+  w0.pl ^= (w0.a15 as u64) * (w0.p13 as u64)
+  w0.ap13 ^= ((((w0.aph13 as u64) << 32) | (w0.apl13 >> 32)) + ((w0.apl13 >> 31) & 1)) as i64
+  w0.f += (((w0.aph13 >>$ 32) + (((w0.ap13 as u64) < ((w0.apl13 >> 31) & 1)) as i64)) != (w0.ap13 >>$ 63)) as u32
+  w0.pl ^= (w0.a12 as u64) * (w0.p2 as u64)
+  w0.ph ^= w0.a12 *^$ w0.p2
+  w0.f += (((w0.aph14 ^ (w0.aph14 + w0.ph + (((w0.apl14 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph14 + w0.ph + (((w0.apl14 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph14 += w0.ph + (((w0.apl14 + w0.pl) < w0.pl) as i64)
+  w0.apl14 += w0.pl
+  w0.ph ^= w0.a12 *^$ w0.p2
+  w0.pl ^= (w0.a12 as u64) * (w0.p2 as u64)
+  w0.pl ^= (w0.a13 as u64) * (w0.p6 as u64)
+  w0.ph ^= w0.a13 *^$ w0.p6
+  w0.f += (((w0.aph14 ^ (w0.aph14 + w0.ph + (((w0.apl14 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph14 + w0.ph + (((w0.apl14 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph14 += w0.ph + (((w0.apl14 + w0.pl) < w0.pl) as i64)
+  w0.apl14 += w0.pl
+  w0.ph ^= w0.a13 *^$ w0.p6
+  w0.pl ^= (w0.a13 as u64) * (w0.p6 as u64)
+  w0.pl ^= (w0.a14 as u64) * (w0.p10 as u64)
+  w0.ph ^= w0.a14 *^$ w0.p10
+  w0.f += (((w0.aph14 ^ (w0.aph14 + w0.ph + (((w0.apl14 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph14 + w0.ph + (((w0.apl14 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph14 += w0.ph + (((w0.apl14 + w0.pl) < w0.pl) as i64)
+  w0.apl14 += w0.pl
+  w0.ph ^= w0.a14 *^$ w0.p10
+  w0.pl ^= (w0.a14 as u64) * (w0.p10 as u64)
+  w0.pl ^= (w0.a15 as u64) * (w0.p14 as u64)
+  w0.ph ^= w0.a15 *^$ w0.p14
+  w0.f += (((w0.aph14 ^ (w0.aph14 + w0.ph + (((w0.apl14 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph14 + w0.ph + (((w0.apl14 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph14 += w0.ph + (((w0.apl14 + w0.pl) < w0.pl) as i64)
+  w0.apl14 += w0.pl
+  w0.ph ^= w0.a15 *^$ w0.p14
+  w0.pl ^= (w0.a15 as u64) * (w0.p14 as u64)
+  w0.ap14 ^= ((((w0.aph14 as u64) << 32) | (w0.apl14 >> 32)) + ((w0.apl14 >> 31) & 1)) as i64
+  w0.f += (((w0.aph14 >>$ 32) + (((w0.ap14 as u64) < ((w0.apl14 >> 31) & 1)) as i64)) != (w0.ap14 >>$ 63)) as u32
+  w0.pl ^= (w0.a12 as u64) * (w0.p3 as u64)
+  w0.ph ^= w0.a12 *^$ w0.p3
+  w0.f += (((w0.aph15 ^ (w0.aph15 + w0.ph + (((w0.apl15 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph15 + w0.ph + (((w0.apl15 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph15 += w0.ph + (((w0.apl15 + w0.pl) < w0.pl) as i64)
+  w0.apl15 += w0.pl
+  w0.ph ^= w0.a12 *^$ w0.p3
+  w0.pl ^= (w0.a12 as u64) * (w0.p3 as u64)
+  w0.pl ^= (w0.a13 as u64) * (w0.p7 as u64)
+  w0.ph ^= w0.a13 *^$ w0.p7
+  w0.f += (((w0.aph15 ^ (w0.aph15 + w0.ph + (((w0.apl15 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph15 + w0.ph + (((w0.apl15 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph15 += w0.ph + (((w0.apl15 + w0.pl) < w0.pl) as i64)
+  w0.apl15 += w0.pl
+  w0.ph ^= w0.a13 *^$ w0.p7
+  w0.pl ^= (w0.a13 as u64) * (w0.p7 as u64)
+  w0.pl ^= (w0.a14 as u64) * (w0.p11 as u64)
+  w0.ph ^= w0.a14 *^$ w0.p11
+  w0.f += (((w0.aph15 ^ (w0.aph15 + w0.ph + (((w0.apl15 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph15 + w0.ph + (((w0.apl15 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph15 += w0.ph + (((w0.apl15 + w0.pl) < w0.pl) as i64)
+  w0.apl15 += w0.pl
+  w0.ph ^= w0.a14 *^$ w0.p11
+  w0.pl ^= (w0.a14 as u64) * (w0.p11 as u64)
+  w0.pl ^= (w0.a15 as u64) * (w0.p15 as u64)
+  w0.ph ^= w0.a15 *^$ w0.p15
+  w0.f += (((w0.aph15 ^ (w0.aph15 + w0.ph + (((w0.apl15 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.aph15 + w0.ph + (((w0.apl15 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.aph15 += w0.ph + (((w0.apl15 + w0.pl) < w0.pl) as i64)
+  w0.apl15 += w0.pl
+  w0.ph ^= w0.a15 *^$ w0.p15
+  w0.pl ^= (w0.a15 as u64) * (w0.p15 as u64)
+  w0.ap15 ^= ((((w0.aph15 as u64) << 32) | (w0.apl15 >> 32)) + ((w0.apl15 >> 31) & 1)) as i64
+  w0.f += (((w0.aph15 >>$ 32) + (((w0.ap15 as u64) < ((w0.apl15 >> 31) & 1)) as i64)) != (w0.ap15 >>$ 63)) as u32
+  w0.pl ^= (w0.ap0 as u64) * (w0.a0 as u64)
+  w0.ph ^= w0.ap0 *^$ w0.a0
+  w0.f += (((w0.joh0 ^ (w0.joh0 + w0.ph + (((w0.jol0 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh0 + w0.ph + (((w0.jol0 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh0 += w0.ph + (((w0.jol0 + w0.pl) < w0.pl) as i64)
+  w0.jol0 += w0.pl
+  w0.ph ^= w0.ap0 *^$ w0.a0
+  w0.pl ^= (w0.ap0 as u64) * (w0.a0 as u64)
+  w0.pl ^= (w0.ap1 as u64) * (w0.a1 as u64)
+  w0.ph ^= w0.ap1 *^$ w0.a1
+  w0.f += (((w0.joh0 ^ (w0.joh0 + w0.ph + (((w0.jol0 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh0 + w0.ph + (((w0.jol0 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh0 += w0.ph + (((w0.jol0 + w0.pl) < w0.pl) as i64)
+  w0.jol0 += w0.pl
+  w0.ph ^= w0.ap1 *^$ w0.a1
+  w0.pl ^= (w0.ap1 as u64) * (w0.a1 as u64)
+  w0.pl ^= (w0.ap2 as u64) * (w0.a2 as u64)
+  w0.ph ^= w0.ap2 *^$ w0.a2
+  w0.f += (((w0.joh0 ^ (w0.joh0 + w0.ph + (((w0.jol0 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh0 + w0.ph + (((w0.jol0 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh0 += w0.ph + (((w0.jol0 + w0.pl) < w0.pl) as i64)
+  w0.jol0 += w0.pl
+  w0.ph ^= w0.ap2 *^$ w0.a2
+  w0.pl ^= (w0.ap2 as u64) * (w0.a2 as u64)
+  w0.pl ^= (w0.ap3 as u64) * (w0.a3 as u64)
+  w0.ph ^= w0.ap3 *^$ w0.a3
+  w0.f += (((w0.joh0 ^ (w0.joh0 + w0.ph + (((w0.jol0 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh0 + w0.ph + (((w0.jol0 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh0 += w0.ph + (((w0.jol0 + w0.pl) < w0.pl) as i64)
+  w0.jol0 += w0.pl
+  w0.ph ^= w0.ap3 *^$ w0.a3
+  w0.pl ^= (w0.ap3 as u64) * (w0.a3 as u64)
+  w0.jo0 ^= ((((w0.joh0 as u64) << 32) | (w0.jol0 >> 32)) + ((w0.jol0 >> 31) & 1)) as i64
+  w0.f += (((w0.joh0 >>$ 32) + (((w0.jo0 as u64) < ((w0.jol0 >> 31) & 1)) as i64)) != (w0.jo0 >>$ 63)) as u32
+  w0.pl ^= (w0.ap0 as u64) * (w0.a4 as u64)
+  w0.ph ^= w0.ap0 *^$ w0.a4
+  w0.f += (((w0.joh1 ^ (w0.joh1 + w0.ph + (((w0.jol1 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh1 + w0.ph + (((w0.jol1 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh1 += w0.ph + (((w0.jol1 + w0.pl) < w0.pl) as i64)
+  w0.jol1 += w0.pl
+  w0.ph ^= w0.ap0 *^$ w0.a4
+  w0.pl ^= (w0.ap0 as u64) * (w0.a4 as u64)
+  w0.pl ^= (w0.ap1 as u64) * (w0.a5 as u64)
+  w0.ph ^= w0.ap1 *^$ w0.a5
+  w0.f += (((w0.joh1 ^ (w0.joh1 + w0.ph + (((w0.jol1 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh1 + w0.ph + (((w0.jol1 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh1 += w0.ph + (((w0.jol1 + w0.pl) < w0.pl) as i64)
+  w0.jol1 += w0.pl
+  w0.ph ^= w0.ap1 *^$ w0.a5
+  w0.pl ^= (w0.ap1 as u64) * (w0.a5 as u64)
+  w0.pl ^= (w0.ap2 as u64) * (w0.a6 as u64)
+  w0.ph ^= w0.ap2 *^$ w0.a6
+  w0.f += (((w0.joh1 ^ (w0.joh1 + w0.ph + (((w0.jol1 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh1 + w0.ph + (((w0.jol1 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh1 += w0.ph + (((w0.jol1 + w0.pl) < w0.pl) as i64)
+  w0.jol1 += w0.pl
+  w0.ph ^= w0.ap2 *^$ w0.a6
+  w0.pl ^= (w0.ap2 as u64) * (w0.a6 as u64)
+  w0.pl ^= (w0.ap3 as u64) * (w0.a7 as u64)
+  w0.ph ^= w0.ap3 *^$ w0.a7
+  w0.f += (((w0.joh1 ^ (w0.joh1 + w0.ph + (((w0.jol1 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh1 + w0.ph + (((w0.jol1 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh1 += w0.ph + (((w0.jol1 + w0.pl) < w0.pl) as i64)
+  w0.jol1 += w0.pl
+  w0.ph ^= w0.ap3 *^$ w0.a7
+  w0.pl ^= (w0.ap3 as u64) * (w0.a7 as u64)
+  w0.jo1 ^= ((((w0.joh1 as u64) << 32) | (w0.jol1 >> 32)) + ((w0.jol1 >> 31) & 1)) as i64
+  w0.f += (((w0.joh1 >>$ 32) + (((w0.jo1 as u64) < ((w0.jol1 >> 31) & 1)) as i64)) != (w0.jo1 >>$ 63)) as u32
+  w0.pl ^= (w0.ap0 as u64) * (w0.a8 as u64)
+  w0.ph ^= w0.ap0 *^$ w0.a8
+  w0.f += (((w0.joh2 ^ (w0.joh2 + w0.ph + (((w0.jol2 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh2 + w0.ph + (((w0.jol2 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh2 += w0.ph + (((w0.jol2 + w0.pl) < w0.pl) as i64)
+  w0.jol2 += w0.pl
+  w0.ph ^= w0.ap0 *^$ w0.a8
+  w0.pl ^= (w0.ap0 as u64) * (w0.a8 as u64)
+  w0.pl ^= (w0.ap1 as u64) * (w0.a9 as u64)
+  w0.ph ^= w0.ap1 *^$ w0.a9
+  w0.f += (((w0.joh2 ^ (w0.joh2 + w0.ph + (((w0.jol2 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh2 + w0.ph + (((w0.jol2 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh2 += w0.ph + (((w0.jol2 + w0.pl) < w0.pl) as i64)
+  w0.jol2 += w0.pl
+  w0.ph ^= w0.ap1 *^$ w0.a9
+  w0.pl ^= (w0.ap1 as u64) * (w0.a9 as u64)
+  w0.pl ^= (w0.ap2 as u64) * (w0.a10 as u64)
+  w0.ph ^= w0.ap2 *^$ w0.a10
+  w0.f += (((w0.joh2 ^ (w0.joh2 + w0.ph + (((w0.jol2 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh2 + w0.ph + (((w0.jol2 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh2 += w0.ph + (((w0.jol2 + w0.pl) < w0.pl) as i64)
+  w0.jol2 += w0.pl
+  w0.ph ^= w0.ap2 *^$ w0.a10
+  w0.pl ^= (w0.ap2 as u64) * (w0.a10 as u64)
+  w0.pl ^= (w0.ap3 as u64) * (w0.a11 as u64)
+  w0.ph ^= w0.ap3 *^$ w0.a11
+  w0.f += (((w0.joh2 ^ (w0.joh2 + w0.ph + (((w0.jol2 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh2 + w0.ph + (((w0.jol2 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh2 += w0.ph + (((w0.jol2 + w0.pl) < w0.pl) as i64)
+  w0.jol2 += w0.pl
+  w0.ph ^= w0.ap3 *^$ w0.a11
+  w0.pl ^= (w0.ap3 as u64) * (w0.a11 as u64)
+  w0.jo2 ^= ((((w0.joh2 as u64) << 32) | (w0.jol2 >> 32)) + ((w0.jol2 >> 31) & 1)) as i64
+  w0.f += (((w0.joh2 >>$ 32) + (((w0.jo2 as u64) < ((w0.jol2 >> 31) & 1)) as i64)) != (w0.jo2 >>$ 63)) as u32
+  w0.pl ^= (w0.ap0 as u64) * (w0.a12 as u64)
+  w0.ph ^= w0.ap0 *^$ w0.a12
+  w0.f += (((w0.joh3 ^ (w0.joh3 + w0.ph + (((w0.jol3 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh3 + w0.ph + (((w0.jol3 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh3 += w0.ph + (((w0.jol3 + w0.pl) < w0.pl) as i64)
+  w0.jol3 += w0.pl
+  w0.ph ^= w0.ap0 *^$ w0.a12
+  w0.pl ^= (w0.ap0 as u64) * (w0.a12 as u64)
+  w0.pl ^= (w0.ap1 as u64) * (w0.a13 as u64)
+  w0.ph ^= w0.ap1 *^$ w0.a13
+  w0.f += (((w0.joh3 ^ (w0.joh3 + w0.ph + (((w0.jol3 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh3 + w0.ph + (((w0.jol3 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh3 += w0.ph + (((w0.jol3 + w0.pl) < w0.pl) as i64)
+  w0.jol3 += w0.pl
+  w0.ph ^= w0.ap1 *^$ w0.a13
+  w0.pl ^= (w0.ap1 as u64) * (w0.a13 as u64)
+  w0.pl ^= (w0.ap2 as u64) * (w0.a14 as u64)
+  w0.ph ^= w0.ap2 *^$ w0.a14
+  w0.f += (((w0.joh3 ^ (w0.joh3 + w0.ph + (((w0.jol3 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh3 + w0.ph + (((w0.jol3 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh3 += w0.ph + (((w0.jol3 + w0.pl) < w0.pl) as i64)
+  w0.jol3 += w0.pl
+  w0.ph ^= w0.ap2 *^$ w0.a14
+  w0.pl ^= (w0.ap2 as u64) * (w0.a14 as u64)
+  w0.pl ^= (w0.ap3 as u64) * (w0.a15 as u64)
+  w0.ph ^= w0.ap3 *^$ w0.a15
+  w0.f += (((w0.joh3 ^ (w0.joh3 + w0.ph + (((w0.jol3 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh3 + w0.ph + (((w0.jol3 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh3 += w0.ph + (((w0.jol3 + w0.pl) < w0.pl) as i64)
+  w0.jol3 += w0.pl
+  w0.ph ^= w0.ap3 *^$ w0.a15
+  w0.pl ^= (w0.ap3 as u64) * (w0.a15 as u64)
+  w0.jo3 ^= ((((w0.joh3 as u64) << 32) | (w0.jol3 >> 32)) + ((w0.jol3 >> 31) & 1)) as i64
+  w0.f += (((w0.joh3 >>$ 32) + (((w0.jo3 as u64) < ((w0.jol3 >> 31) & 1)) as i64)) != (w0.jo3 >>$ 63)) as u32
+  w0.pl ^= (w0.ap4 as u64) * (w0.a0 as u64)
+  w0.ph ^= w0.ap4 *^$ w0.a0
+  w0.f += (((w0.joh4 ^ (w0.joh4 + w0.ph + (((w0.jol4 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh4 + w0.ph + (((w0.jol4 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh4 += w0.ph + (((w0.jol4 + w0.pl) < w0.pl) as i64)
+  w0.jol4 += w0.pl
+  w0.ph ^= w0.ap4 *^$ w0.a0
+  w0.pl ^= (w0.ap4 as u64) * (w0.a0 as u64)
+  w0.pl ^= (w0.ap5 as u64) * (w0.a1 as u64)
+  w0.ph ^= w0.ap5 *^$ w0.a1
+  w0.f += (((w0.joh4 ^ (w0.joh4 + w0.ph + (((w0.jol4 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh4 + w0.ph + (((w0.jol4 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh4 += w0.ph + (((w0.jol4 + w0.pl) < w0.pl) as i64)
+  w0.jol4 += w0.pl
+  w0.ph ^= w0.ap5 *^$ w0.a1
+  w0.pl ^= (w0.ap5 as u64) * (w0.a1 as u64)
+  w0.pl ^= (w0.ap6 as u64) * (w0.a2 as u64)
+  w0.ph ^= w0.ap6 *^$ w0.a2
+  w0.f += (((w0.joh4 ^ (w0.joh4 + w0.ph + (((w0.jol4 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh4 + w0.ph + (((w0.jol4 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh4 += w0.ph + (((w0.jol4 + w0.pl) < w0.pl) as i64)
+  w0.jol4 += w0.pl
+  w0.ph ^= w0.ap6 *^$ w0.a2
+  w0.pl ^= (w0.ap6 as u64) * (w0.a2 as u64)
+  w0.pl ^= (w0.ap7 as u64) * (w0.a3 as u64)
+  w0.ph ^= w0.ap7 *^$ w0.a3
+  w0.f += (((w0.joh4 ^ (w0.joh4 + w0.ph + (((w0.jol4 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh4 + w0.ph + (((w0.jol4 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh4 += w0.ph + (((w0.jol4 + w0.pl) < w0.pl) as i64)
+  w0.jol4 += w0.pl
+  w0.ph ^= w0.ap7 *^$ w0.a3
+  w0.pl ^= (w0.ap7 as u64) * (w0.a3 as u64)
+  w0.jo4 ^= ((((w0.joh4 as u64) << 32) | (w0.jol4 >> 32)) + ((w0.jol4 >> 31) & 1)) as i64
+  w0.f += (((w0.joh4 >>$ 32) + (((w0.jo4 as u64) < ((w0.jol4 >> 31) & 1)) as i64)) != (w0.jo4 >>$ 63)) as u32
+  w0.pl ^= (w0.ap4 as u64) * (w0.a4 as u64)
+  w0.ph ^= w0.ap4 *^$ w0.a4
+  w0.f += (((w0.joh5 ^ (w0.joh5 + w0.ph + (((w0.jol5 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh5 + w0.ph + (((w0.jol5 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh5 += w0.ph + (((w0.jol5 + w0.pl) < w0.pl) as i64)
+  w0.jol5 += w0.pl
+  w0.ph ^= w0.ap4 *^$ w0.a4
+  w0.pl ^= (w0.ap4 as u64) * (w0.a4 as u64)
+  w0.pl ^= (w0.ap5 as u64) * (w0.a5 as u64)
+  w0.ph ^= w0.ap5 *^$ w0.a5
+  w0.f += (((w0.joh5 ^ (w0.joh5 + w0.ph + (((w0.jol5 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh5 + w0.ph + (((w0.jol5 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh5 += w0.ph + (((w0.jol5 + w0.pl) < w0.pl) as i64)
+  w0.jol5 += w0.pl
+  w0.ph ^= w0.ap5 *^$ w0.a5
+  w0.pl ^= (w0.ap5 as u64) * (w0.a5 as u64)
+  w0.pl ^= (w0.ap6 as u64) * (w0.a6 as u64)
+  w0.ph ^= w0.ap6 *^$ w0.a6
+  w0.f += (((w0.joh5 ^ (w0.joh5 + w0.ph + (((w0.jol5 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh5 + w0.ph + (((w0.jol5 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh5 += w0.ph + (((w0.jol5 + w0.pl) < w0.pl) as i64)
+  w0.jol5 += w0.pl
+  w0.ph ^= w0.ap6 *^$ w0.a6
+  w0.pl ^= (w0.ap6 as u64) * (w0.a6 as u64)
+  w0.pl ^= (w0.ap7 as u64) * (w0.a7 as u64)
+  w0.ph ^= w0.ap7 *^$ w0.a7
+  w0.f += (((w0.joh5 ^ (w0.joh5 + w0.ph + (((w0.jol5 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh5 + w0.ph + (((w0.jol5 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh5 += w0.ph + (((w0.jol5 + w0.pl) < w0.pl) as i64)
+  w0.jol5 += w0.pl
+  w0.ph ^= w0.ap7 *^$ w0.a7
+  w0.pl ^= (w0.ap7 as u64) * (w0.a7 as u64)
+  w0.jo5 ^= ((((w0.joh5 as u64) << 32) | (w0.jol5 >> 32)) + ((w0.jol5 >> 31) & 1)) as i64
+  w0.f += (((w0.joh5 >>$ 32) + (((w0.jo5 as u64) < ((w0.jol5 >> 31) & 1)) as i64)) != (w0.jo5 >>$ 63)) as u32
+  w0.pl ^= (w0.ap4 as u64) * (w0.a8 as u64)
+  w0.ph ^= w0.ap4 *^$ w0.a8
+  w0.f += (((w0.joh6 ^ (w0.joh6 + w0.ph + (((w0.jol6 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh6 + w0.ph + (((w0.jol6 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh6 += w0.ph + (((w0.jol6 + w0.pl) < w0.pl) as i64)
+  w0.jol6 += w0.pl
+  w0.ph ^= w0.ap4 *^$ w0.a8
+  w0.pl ^= (w0.ap4 as u64) * (w0.a8 as u64)
+  w0.pl ^= (w0.ap5 as u64) * (w0.a9 as u64)
+  w0.ph ^= w0.ap5 *^$ w0.a9
+  w0.f += (((w0.joh6 ^ (w0.joh6 + w0.ph + (((w0.jol6 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh6 + w0.ph + (((w0.jol6 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh6 += w0.ph + (((w0.jol6 + w0.pl) < w0.pl) as i64)
+  w0.jol6 += w0.pl
+  w0.ph ^= w0.ap5 *^$ w0.a9
+  w0.pl ^= (w0.ap5 as u64) * (w0.a9 as u64)
+  w0.pl ^= (w0.ap6 as u64) * (w0.a10 as u64)
+  w0.ph ^= w0.ap6 *^$ w0.a10
+  w0.f += (((w0.joh6 ^ (w0.joh6 + w0.ph + (((w0.jol6 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh6 + w0.ph + (((w0.jol6 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh6 += w0.ph + (((w0.jol6 + w0.pl) < w0.pl) as i64)
+  w0.jol6 += w0.pl
+  w0.ph ^= w0.ap6 *^$ w0.a10
+  w0.pl ^= (w0.ap6 as u64) * (w0.a10 as u64)
+  w0.pl ^= (w0.ap7 as u64) * (w0.a11 as u64)
+  w0.ph ^= w0.ap7 *^$ w0.a11
+  w0.f += (((w0.joh6 ^ (w0.joh6 + w0.ph + (((w0.jol6 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh6 + w0.ph + (((w0.jol6 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh6 += w0.ph + (((w0.jol6 + w0.pl) < w0.pl) as i64)
+  w0.jol6 += w0.pl
+  w0.ph ^= w0.ap7 *^$ w0.a11
+  w0.pl ^= (w0.ap7 as u64) * (w0.a11 as u64)
+  w0.jo6 ^= ((((w0.joh6 as u64) << 32) | (w0.jol6 >> 32)) + ((w0.jol6 >> 31) & 1)) as i64
+  w0.f += (((w0.joh6 >>$ 32) + (((w0.jo6 as u64) < ((w0.jol6 >> 31) & 1)) as i64)) != (w0.jo6 >>$ 63)) as u32
+  w0.pl ^= (w0.ap4 as u64) * (w0.a12 as u64)
+  w0.ph ^= w0.ap4 *^$ w0.a12
+  w0.f += (((w0.joh7 ^ (w0.joh7 + w0.ph + (((w0.jol7 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh7 + w0.ph + (((w0.jol7 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh7 += w0.ph + (((w0.jol7 + w0.pl) < w0.pl) as i64)
+  w0.jol7 += w0.pl
+  w0.ph ^= w0.ap4 *^$ w0.a12
+  w0.pl ^= (w0.ap4 as u64) * (w0.a12 as u64)
+  w0.pl ^= (w0.ap5 as u64) * (w0.a13 as u64)
+  w0.ph ^= w0.ap5 *^$ w0.a13
+  w0.f += (((w0.joh7 ^ (w0.joh7 + w0.ph + (((w0.jol7 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh7 + w0.ph + (((w0.jol7 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh7 += w0.ph + (((w0.jol7 + w0.pl) < w0.pl) as i64)
+  w0.jol7 += w0.pl
+  w0.ph ^= w0.ap5 *^$ w0.a13
+  w0.pl ^= (w0.ap5 as u64) * (w0.a13 as u64)
+  w0.pl ^= (w0.ap6 as u64) * (w0.a14 as u64)
+  w0.ph ^= w0.ap6 *^$ w0.a14
+  w0.f += (((w0.joh7 ^ (w0.joh7 + w0.ph + (((w0.jol7 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh7 + w0.ph + (((w0.jol7 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh7 += w0.ph + (((w0.jol7 + w0.pl) < w0.pl) as i64)
+  w0.jol7 += w0.pl
+  w0.ph ^= w0.ap6 *^$ w0.a14
+  w0.pl ^= (w0.ap6 as u64) * (w0.a14 as u64)
+  w0.pl ^= (w0.ap7 as u64) * (w0.a15 as u64)
+  w0.ph ^= w0.ap7 *^$ w0.a15
+  w0.f += (((w0.joh7 ^ (w0.joh7 + w0.ph + (((w0.jol7 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh7 + w0.ph + (((w0.jol7 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh7 += w0.ph + (((w0.jol7 + w0.pl) < w0.pl) as i64)
+  w0.jol7 += w0.pl
+  w0.ph ^= w0.ap7 *^$ w0.a15
+  w0.pl ^= (w0.ap7 as u64) * (w0.a15 as u64)
+  w0.jo7 ^= ((((w0.joh7 as u64) << 32) | (w0.jol7 >> 32)) + ((w0.jol7 >> 31) & 1)) as i64
+  w0.f += (((w0.joh7 >>$ 32) + (((w0.jo7 as u64) < ((w0.jol7 >> 31) & 1)) as i64)) != (w0.jo7 >>$ 63)) as u32
+  w0.pl ^= (w0.ap8 as u64) * (w0.a0 as u64)
+  w0.ph ^= w0.ap8 *^$ w0.a0
+  w0.f += (((w0.joh8 ^ (w0.joh8 + w0.ph + (((w0.jol8 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh8 + w0.ph + (((w0.jol8 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh8 += w0.ph + (((w0.jol8 + w0.pl) < w0.pl) as i64)
+  w0.jol8 += w0.pl
+  w0.ph ^= w0.ap8 *^$ w0.a0
+  w0.pl ^= (w0.ap8 as u64) * (w0.a0 as u64)
+  w0.pl ^= (w0.ap9 as u64) * (w0.a1 as u64)
+  w0.ph ^= w0.ap9 *^$ w0.a1
+  w0.f += (((w0.joh8 ^ (w0.joh8 + w0.ph + (((w0.jol8 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh8 + w0.ph + (((w0.jol8 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh8 += w0.ph + (((w0.jol8 + w0.pl) < w0.pl) as i64)
+  w0.jol8 += w0.pl
+  w0.ph ^= w0.ap9 *^$ w0.a1
+  w0.pl ^= (w0.ap9 as u64) * (w0.a1 as u64)
+  w0.pl ^= (w0.ap10 as u64) * (w0.a2 as u64)
+  w0.ph ^= w0.ap10 *^$ w0.a2
+  w0.f += (((w0.joh8 ^ (w0.joh8 + w0.ph + (((w0.jol8 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh8 + w0.ph + (((w0.jol8 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh8 += w0.ph + (((w0.jol8 + w0.pl) < w0.pl) as i64)
+  w0.jol8 += w0.pl
+  w0.ph ^= w0.ap10 *^$ w0.a2
+  w0.pl ^= (w0.ap10 as u64) * (w0.a2 as u64)
+  w0.pl ^= (w0.ap11 as u64) * (w0.a3 as u64)
+  w0.ph ^= w0.ap11 *^$ w0.a3
+  w0.f += (((w0.joh8 ^ (w0.joh8 + w0.ph + (((w0.jol8 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh8 + w0.ph + (((w0.jol8 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh8 += w0.ph + (((w0.jol8 + w0.pl) < w0.pl) as i64)
+  w0.jol8 += w0.pl
+  w0.ph ^= w0.ap11 *^$ w0.a3
+  w0.pl ^= (w0.ap11 as u64) * (w0.a3 as u64)
+  w0.jo8 ^= ((((w0.joh8 as u64) << 32) | (w0.jol8 >> 32)) + ((w0.jol8 >> 31) & 1)) as i64
+  w0.f += (((w0.joh8 >>$ 32) + (((w0.jo8 as u64) < ((w0.jol8 >> 31) & 1)) as i64)) != (w0.jo8 >>$ 63)) as u32
+  w0.pl ^= (w0.ap8 as u64) * (w0.a4 as u64)
+  w0.ph ^= w0.ap8 *^$ w0.a4
+  w0.f += (((w0.joh9 ^ (w0.joh9 + w0.ph + (((w0.jol9 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh9 + w0.ph + (((w0.jol9 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh9 += w0.ph + (((w0.jol9 + w0.pl) < w0.pl) as i64)
+  w0.jol9 += w0.pl
+  w0.ph ^= w0.ap8 *^$ w0.a4
+  w0.pl ^= (w0.ap8 as u64) * (w0.a4 as u64)
+  w0.pl ^= (w0.ap9 as u64) * (w0.a5 as u64)
+  w0.ph ^= w0.ap9 *^$ w0.a5
+  w0.f += (((w0.joh9 ^ (w0.joh9 + w0.ph + (((w0.jol9 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh9 + w0.ph + (((w0.jol9 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh9 += w0.ph + (((w0.jol9 + w0.pl) < w0.pl) as i64)
+  w0.jol9 += w0.pl
+  w0.ph ^= w0.ap9 *^$ w0.a5
+  w0.pl ^= (w0.ap9 as u64) * (w0.a5 as u64)
+  w0.pl ^= (w0.ap10 as u64) * (w0.a6 as u64)
+  w0.ph ^= w0.ap10 *^$ w0.a6
+  w0.f += (((w0.joh9 ^ (w0.joh9 + w0.ph + (((w0.jol9 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh9 + w0.ph + (((w0.jol9 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh9 += w0.ph + (((w0.jol9 + w0.pl) < w0.pl) as i64)
+  w0.jol9 += w0.pl
+  w0.ph ^= w0.ap10 *^$ w0.a6
+  w0.pl ^= (w0.ap10 as u64) * (w0.a6 as u64)
+  w0.pl ^= (w0.ap11 as u64) * (w0.a7 as u64)
+  w0.ph ^= w0.ap11 *^$ w0.a7
+  w0.f += (((w0.joh9 ^ (w0.joh9 + w0.ph + (((w0.jol9 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh9 + w0.ph + (((w0.jol9 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh9 += w0.ph + (((w0.jol9 + w0.pl) < w0.pl) as i64)
+  w0.jol9 += w0.pl
+  w0.ph ^= w0.ap11 *^$ w0.a7
+  w0.pl ^= (w0.ap11 as u64) * (w0.a7 as u64)
+  w0.jo9 ^= ((((w0.joh9 as u64) << 32) | (w0.jol9 >> 32)) + ((w0.jol9 >> 31) & 1)) as i64
+  w0.f += (((w0.joh9 >>$ 32) + (((w0.jo9 as u64) < ((w0.jol9 >> 31) & 1)) as i64)) != (w0.jo9 >>$ 63)) as u32
+  w0.pl ^= (w0.ap8 as u64) * (w0.a8 as u64)
+  w0.ph ^= w0.ap8 *^$ w0.a8
+  w0.f += (((w0.joh10 ^ (w0.joh10 + w0.ph + (((w0.jol10 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh10 + w0.ph + (((w0.jol10 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh10 += w0.ph + (((w0.jol10 + w0.pl) < w0.pl) as i64)
+  w0.jol10 += w0.pl
+  w0.ph ^= w0.ap8 *^$ w0.a8
+  w0.pl ^= (w0.ap8 as u64) * (w0.a8 as u64)
+  w0.pl ^= (w0.ap9 as u64) * (w0.a9 as u64)
+  w0.ph ^= w0.ap9 *^$ w0.a9
+  w0.f += (((w0.joh10 ^ (w0.joh10 + w0.ph + (((w0.jol10 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh10 + w0.ph + (((w0.jol10 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh10 += w0.ph + (((w0.jol10 + w0.pl) < w0.pl) as i64)
+  w0.jol10 += w0.pl
+  w0.ph ^= w0.ap9 *^$ w0.a9
+  w0.pl ^= (w0.ap9 as u64) * (w0.a9 as u64)
+  w0.pl ^= (w0.ap10 as u64) * (w0.a10 as u64)
+  w0.ph ^= w0.ap10 *^$ w0.a10
+  w0.f += (((w0.joh10 ^ (w0.joh10 + w0.ph + (((w0.jol10 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh10 + w0.ph + (((w0.jol10 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh10 += w0.ph + (((w0.jol10 + w0.pl) < w0.pl) as i64)
+  w0.jol10 += w0.pl
+  w0.ph ^= w0.ap10 *^$ w0.a10
+  w0.pl ^= (w0.ap10 as u64) * (w0.a10 as u64)
+  w0.pl ^= (w0.ap11 as u64) * (w0.a11 as u64)
+  w0.ph ^= w0.ap11 *^$ w0.a11
+  w0.f += (((w0.joh10 ^ (w0.joh10 + w0.ph + (((w0.jol10 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh10 + w0.ph + (((w0.jol10 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh10 += w0.ph + (((w0.jol10 + w0.pl) < w0.pl) as i64)
+  w0.jol10 += w0.pl
+  w0.ph ^= w0.ap11 *^$ w0.a11
+  w0.pl ^= (w0.ap11 as u64) * (w0.a11 as u64)
+  w0.jo10 ^= ((((w0.joh10 as u64) << 32) | (w0.jol10 >> 32)) + ((w0.jol10 >> 31) & 1)) as i64
+  w0.f += (((w0.joh10 >>$ 32) + (((w0.jo10 as u64) < ((w0.jol10 >> 31) & 1)) as i64)) != (w0.jo10 >>$ 63)) as u32
+  w0.pl ^= (w0.ap8 as u64) * (w0.a12 as u64)
+  w0.ph ^= w0.ap8 *^$ w0.a12
+  w0.f += (((w0.joh11 ^ (w0.joh11 + w0.ph + (((w0.jol11 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh11 + w0.ph + (((w0.jol11 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh11 += w0.ph + (((w0.jol11 + w0.pl) < w0.pl) as i64)
+  w0.jol11 += w0.pl
+  w0.ph ^= w0.ap8 *^$ w0.a12
+  w0.pl ^= (w0.ap8 as u64) * (w0.a12 as u64)
+  w0.pl ^= (w0.ap9 as u64) * (w0.a13 as u64)
+  w0.ph ^= w0.ap9 *^$ w0.a13
+  w0.f += (((w0.joh11 ^ (w0.joh11 + w0.ph + (((w0.jol11 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh11 + w0.ph + (((w0.jol11 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh11 += w0.ph + (((w0.jol11 + w0.pl) < w0.pl) as i64)
+  w0.jol11 += w0.pl
+  w0.ph ^= w0.ap9 *^$ w0.a13
+  w0.pl ^= (w0.ap9 as u64) * (w0.a13 as u64)
+  w0.pl ^= (w0.ap10 as u64) * (w0.a14 as u64)
+  w0.ph ^= w0.ap10 *^$ w0.a14
+  w0.f += (((w0.joh11 ^ (w0.joh11 + w0.ph + (((w0.jol11 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh11 + w0.ph + (((w0.jol11 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh11 += w0.ph + (((w0.jol11 + w0.pl) < w0.pl) as i64)
+  w0.jol11 += w0.pl
+  w0.ph ^= w0.ap10 *^$ w0.a14
+  w0.pl ^= (w0.ap10 as u64) * (w0.a14 as u64)
+  w0.pl ^= (w0.ap11 as u64) * (w0.a15 as u64)
+  w0.ph ^= w0.ap11 *^$ w0.a15
+  w0.f += (((w0.joh11 ^ (w0.joh11 + w0.ph + (((w0.jol11 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh11 + w0.ph + (((w0.jol11 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh11 += w0.ph + (((w0.jol11 + w0.pl) < w0.pl) as i64)
+  w0.jol11 += w0.pl
+  w0.ph ^= w0.ap11 *^$ w0.a15
+  w0.pl ^= (w0.ap11 as u64) * (w0.a15 as u64)
+  w0.jo11 ^= ((((w0.joh11 as u64) << 32) | (w0.jol11 >> 32)) + ((w0.jol11 >> 31) & 1)) as i64
+  w0.f += (((w0.joh11 >>$ 32) + (((w0.jo11 as u64) < ((w0.jol11 >> 31) & 1)) as i64)) != (w0.jo11 >>$ 63)) as u32
+  w0.pl ^= (w0.ap12 as u64) * (w0.a0 as u64)
+  w0.ph ^= w0.ap12 *^$ w0.a0
+  w0.f += (((w0.joh12 ^ (w0.joh12 + w0.ph + (((w0.jol12 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh12 + w0.ph + (((w0.jol12 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh12 += w0.ph + (((w0.jol12 + w0.pl) < w0.pl) as i64)
+  w0.jol12 += w0.pl
+  w0.ph ^= w0.ap12 *^$ w0.a0
+  w0.pl ^= (w0.ap12 as u64) * (w0.a0 as u64)
+  w0.pl ^= (w0.ap13 as u64) * (w0.a1 as u64)
+  w0.ph ^= w0.ap13 *^$ w0.a1
+  w0.f += (((w0.joh12 ^ (w0.joh12 + w0.ph + (((w0.jol12 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh12 + w0.ph + (((w0.jol12 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh12 += w0.ph + (((w0.jol12 + w0.pl) < w0.pl) as i64)
+  w0.jol12 += w0.pl
+  w0.ph ^= w0.ap13 *^$ w0.a1
+  w0.pl ^= (w0.ap13 as u64) * (w0.a1 as u64)
+  w0.pl ^= (w0.ap14 as u64) * (w0.a2 as u64)
+  w0.ph ^= w0.ap14 *^$ w0.a2
+  w0.f += (((w0.joh12 ^ (w0.joh12 + w0.ph + (((w0.jol12 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh12 + w0.ph + (((w0.jol12 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh12 += w0.ph + (((w0.jol12 + w0.pl) < w0.pl) as i64)
+  w0.jol12 += w0.pl
+  w0.ph ^= w0.ap14 *^$ w0.a2
+  w0.pl ^= (w0.ap14 as u64) * (w0.a2 as u64)
+  w0.pl ^= (w0.ap15 as u64) * (w0.a3 as u64)
+  w0.ph ^= w0.ap15 *^$ w0.a3
+  w0.f += (((w0.joh12 ^ (w0.joh12 + w0.ph + (((w0.jol12 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh12 + w0.ph + (((w0.jol12 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh12 += w0.ph + (((w0.jol12 + w0.pl) < w0.pl) as i64)
+  w0.jol12 += w0.pl
+  w0.ph ^= w0.ap15 *^$ w0.a3
+  w0.pl ^= (w0.ap15 as u64) * (w0.a3 as u64)
+  w0.jo12 ^= ((((w0.joh12 as u64) << 32) | (w0.jol12 >> 32)) + ((w0.jol12 >> 31) & 1)) as i64
+  w0.f += (((w0.joh12 >>$ 32) + (((w0.jo12 as u64) < ((w0.jol12 >> 31) & 1)) as i64)) != (w0.jo12 >>$ 63)) as u32
+  w0.pl ^= (w0.ap12 as u64) * (w0.a4 as u64)
+  w0.ph ^= w0.ap12 *^$ w0.a4
+  w0.f += (((w0.joh13 ^ (w0.joh13 + w0.ph + (((w0.jol13 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh13 + w0.ph + (((w0.jol13 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh13 += w0.ph + (((w0.jol13 + w0.pl) < w0.pl) as i64)
+  w0.jol13 += w0.pl
+  w0.ph ^= w0.ap12 *^$ w0.a4
+  w0.pl ^= (w0.ap12 as u64) * (w0.a4 as u64)
+  w0.pl ^= (w0.ap13 as u64) * (w0.a5 as u64)
+  w0.ph ^= w0.ap13 *^$ w0.a5
+  w0.f += (((w0.joh13 ^ (w0.joh13 + w0.ph + (((w0.jol13 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh13 + w0.ph + (((w0.jol13 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh13 += w0.ph + (((w0.jol13 + w0.pl) < w0.pl) as i64)
+  w0.jol13 += w0.pl
+  w0.ph ^= w0.ap13 *^$ w0.a5
+  w0.pl ^= (w0.ap13 as u64) * (w0.a5 as u64)
+  w0.pl ^= (w0.ap14 as u64) * (w0.a6 as u64)
+  w0.ph ^= w0.ap14 *^$ w0.a6
+  w0.f += (((w0.joh13 ^ (w0.joh13 + w0.ph + (((w0.jol13 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh13 + w0.ph + (((w0.jol13 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh13 += w0.ph + (((w0.jol13 + w0.pl) < w0.pl) as i64)
+  w0.jol13 += w0.pl
+  w0.ph ^= w0.ap14 *^$ w0.a6
+  w0.pl ^= (w0.ap14 as u64) * (w0.a6 as u64)
+  w0.pl ^= (w0.ap15 as u64) * (w0.a7 as u64)
+  w0.ph ^= w0.ap15 *^$ w0.a7
+  w0.f += (((w0.joh13 ^ (w0.joh13 + w0.ph + (((w0.jol13 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh13 + w0.ph + (((w0.jol13 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh13 += w0.ph + (((w0.jol13 + w0.pl) < w0.pl) as i64)
+  w0.jol13 += w0.pl
+  w0.ph ^= w0.ap15 *^$ w0.a7
+  w0.pl ^= (w0.ap15 as u64) * (w0.a7 as u64)
+  w0.jo13 ^= ((((w0.joh13 as u64) << 32) | (w0.jol13 >> 32)) + ((w0.jol13 >> 31) & 1)) as i64
+  w0.f += (((w0.joh13 >>$ 32) + (((w0.jo13 as u64) < ((w0.jol13 >> 31) & 1)) as i64)) != (w0.jo13 >>$ 63)) as u32
+  w0.pl ^= (w0.ap12 as u64) * (w0.a8 as u64)
+  w0.ph ^= w0.ap12 *^$ w0.a8
+  w0.f += (((w0.joh14 ^ (w0.joh14 + w0.ph + (((w0.jol14 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh14 + w0.ph + (((w0.jol14 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh14 += w0.ph + (((w0.jol14 + w0.pl) < w0.pl) as i64)
+  w0.jol14 += w0.pl
+  w0.ph ^= w0.ap12 *^$ w0.a8
+  w0.pl ^= (w0.ap12 as u64) * (w0.a8 as u64)
+  w0.pl ^= (w0.ap13 as u64) * (w0.a9 as u64)
+  w0.ph ^= w0.ap13 *^$ w0.a9
+  w0.f += (((w0.joh14 ^ (w0.joh14 + w0.ph + (((w0.jol14 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh14 + w0.ph + (((w0.jol14 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh14 += w0.ph + (((w0.jol14 + w0.pl) < w0.pl) as i64)
+  w0.jol14 += w0.pl
+  w0.ph ^= w0.ap13 *^$ w0.a9
+  w0.pl ^= (w0.ap13 as u64) * (w0.a9 as u64)
+  w0.pl ^= (w0.ap14 as u64) * (w0.a10 as u64)
+  w0.ph ^= w0.ap14 *^$ w0.a10
+  w0.f += (((w0.joh14 ^ (w0.joh14 + w0.ph + (((w0.jol14 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh14 + w0.ph + (((w0.jol14 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh14 += w0.ph + (((w0.jol14 + w0.pl) < w0.pl) as i64)
+  w0.jol14 += w0.pl
+  w0.ph ^= w0.ap14 *^$ w0.a10
+  w0.pl ^= (w0.ap14 as u64) * (w0.a10 as u64)
+  w0.pl ^= (w0.ap15 as u64) * (w0.a11 as u64)
+  w0.ph ^= w0.ap15 *^$ w0.a11
+  w0.f += (((w0.joh14 ^ (w0.joh14 + w0.ph + (((w0.jol14 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh14 + w0.ph + (((w0.jol14 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh14 += w0.ph + (((w0.jol14 + w0.pl) < w0.pl) as i64)
+  w0.jol14 += w0.pl
+  w0.ph ^= w0.ap15 *^$ w0.a11
+  w0.pl ^= (w0.ap15 as u64) * (w0.a11 as u64)
+  w0.jo14 ^= ((((w0.joh14 as u64) << 32) | (w0.jol14 >> 32)) + ((w0.jol14 >> 31) & 1)) as i64
+  w0.f += (((w0.joh14 >>$ 32) + (((w0.jo14 as u64) < ((w0.jol14 >> 31) & 1)) as i64)) != (w0.jo14 >>$ 63)) as u32
+  w0.pl ^= (w0.ap12 as u64) * (w0.a12 as u64)
+  w0.ph ^= w0.ap12 *^$ w0.a12
+  w0.f += (((w0.joh15 ^ (w0.joh15 + w0.ph + (((w0.jol15 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh15 + w0.ph + (((w0.jol15 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh15 += w0.ph + (((w0.jol15 + w0.pl) < w0.pl) as i64)
+  w0.jol15 += w0.pl
+  w0.ph ^= w0.ap12 *^$ w0.a12
+  w0.pl ^= (w0.ap12 as u64) * (w0.a12 as u64)
+  w0.pl ^= (w0.ap13 as u64) * (w0.a13 as u64)
+  w0.ph ^= w0.ap13 *^$ w0.a13
+  w0.f += (((w0.joh15 ^ (w0.joh15 + w0.ph + (((w0.jol15 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh15 + w0.ph + (((w0.jol15 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh15 += w0.ph + (((w0.jol15 + w0.pl) < w0.pl) as i64)
+  w0.jol15 += w0.pl
+  w0.ph ^= w0.ap13 *^$ w0.a13
+  w0.pl ^= (w0.ap13 as u64) * (w0.a13 as u64)
+  w0.pl ^= (w0.ap14 as u64) * (w0.a14 as u64)
+  w0.ph ^= w0.ap14 *^$ w0.a14
+  w0.f += (((w0.joh15 ^ (w0.joh15 + w0.ph + (((w0.jol15 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh15 + w0.ph + (((w0.jol15 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh15 += w0.ph + (((w0.jol15 + w0.pl) < w0.pl) as i64)
+  w0.jol15 += w0.pl
+  w0.ph ^= w0.ap14 *^$ w0.a14
+  w0.pl ^= (w0.ap14 as u64) * (w0.a14 as u64)
+  w0.pl ^= (w0.ap15 as u64) * (w0.a15 as u64)
+  w0.ph ^= w0.ap15 *^$ w0.a15
+  w0.f += (((w0.joh15 ^ (w0.joh15 + w0.ph + (((w0.jol15 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.joh15 + w0.ph + (((w0.jol15 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.joh15 += w0.ph + (((w0.jol15 + w0.pl) < w0.pl) as i64)
+  w0.jol15 += w0.pl
+  w0.ph ^= w0.ap15 *^$ w0.a15
+  w0.pl ^= (w0.ap15 as u64) * (w0.a15 as u64)
+  w0.jo15 ^= ((((w0.joh15 as u64) << 32) | (w0.jol15 >> 32)) + ((w0.jol15 >> 31) & 1)) as i64
+  w0.f += (((w0.joh15 >>$ 32) + (((w0.jo15 as u64) < ((w0.jol15 >> 31) & 1)) as i64)) != (w0.jo15 >>$ 63)) as u32
+  w0.pl ^= (w0.k0 as u64) * (1073741824 as u64)
+  w0.ph ^= w0.k0 *^$ 1073741824
+  w0.f += (((w0.krh0 ^ (w0.krh0 + w0.ph + (((w0.krl0 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.krh0 + w0.ph + (((w0.krl0 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.krh0 += w0.ph + (((w0.krl0 + w0.pl) < w0.pl) as i64)
+  w0.krl0 += w0.pl
+  w0.ph ^= w0.k0 *^$ 1073741824
+  w0.pl ^= (w0.k0 as u64) * (1073741824 as u64)
+  w0.kr0 ^= ((((w0.krh0 as u64) << 32) | (w0.krl0 >> 32)) + ((w0.krl0 >> 31) & 1)) as i64
+  w0.f += (((w0.krh0 >>$ 32) + (((w0.kr0 as u64) < ((w0.krl0 >> 31) & 1)) as i64)) != (w0.kr0 >>$ 63)) as u32
+  w0.pl ^= (w0.k4 as u64) * (4294967 as u64)
+  w0.ph ^= w0.k4 *^$ 4294967
+  w0.f += (((w0.krh1 ^ (w0.krh1 + w0.ph + (((w0.krl1 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.krh1 + w0.ph + (((w0.krl1 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.krh1 += w0.ph + (((w0.krl1 + w0.pl) < w0.pl) as i64)
+  w0.krl1 += w0.pl
+  w0.ph ^= w0.k4 *^$ 4294967
+  w0.pl ^= (w0.k4 as u64) * (4294967 as u64)
+  w0.kr1 ^= ((((w0.krh1 as u64) << 32) | (w0.krl1 >> 32)) + ((w0.krl1 >> 31) & 1)) as i64
+  w0.f += (((w0.krh1 >>$ 32) + (((w0.kr1 as u64) < ((w0.krl1 >> 31) & 1)) as i64)) != (w0.kr1 >>$ 63)) as u32
+  w0.pl ^= (w0.k1 as u64) * (1073741824 as u64)
+  w0.ph ^= w0.k1 *^$ 1073741824
+  w0.f += (((w0.krh2 ^ (w0.krh2 + w0.ph + (((w0.krl2 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.krh2 + w0.ph + (((w0.krl2 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.krh2 += w0.ph + (((w0.krl2 + w0.pl) < w0.pl) as i64)
+  w0.krl2 += w0.pl
+  w0.ph ^= w0.k1 *^$ 1073741824
+  w0.pl ^= (w0.k1 as u64) * (1073741824 as u64)
+  w0.kr2 ^= ((((w0.krh2 as u64) << 32) | (w0.krl2 >> 32)) + ((w0.krl2 >> 31) & 1)) as i64
+  w0.f += (((w0.krh2 >>$ 32) + (((w0.kr2 as u64) < ((w0.krl2 >> 31) & 1)) as i64)) != (w0.kr2 >>$ 63)) as u32
+  w0.pl ^= (w0.k5 as u64) * (4294967 as u64)
+  w0.ph ^= w0.k5 *^$ 4294967
+  w0.f += (((w0.krh3 ^ (w0.krh3 + w0.ph + (((w0.krl3 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.krh3 + w0.ph + (((w0.krl3 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.krh3 += w0.ph + (((w0.krl3 + w0.pl) < w0.pl) as i64)
+  w0.krl3 += w0.pl
+  w0.ph ^= w0.k5 *^$ 4294967
+  w0.pl ^= (w0.k5 as u64) * (4294967 as u64)
+  w0.kr3 ^= ((((w0.krh3 as u64) << 32) | (w0.krl3 >> 32)) + ((w0.krl3 >> 31) & 1)) as i64
+  w0.f += (((w0.krh3 >>$ 32) + (((w0.kr3 as u64) < ((w0.krl3 >> 31) & 1)) as i64)) != (w0.kr3 >>$ 63)) as u32
+  w0.pl ^= (w0.k2 as u64) * (1073741824 as u64)
+  w0.ph ^= w0.k2 *^$ 1073741824
+  w0.f += (((w0.krh4 ^ (w0.krh4 + w0.ph + (((w0.krl4 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.krh4 + w0.ph + (((w0.krl4 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.krh4 += w0.ph + (((w0.krl4 + w0.pl) < w0.pl) as i64)
+  w0.krl4 += w0.pl
+  w0.ph ^= w0.k2 *^$ 1073741824
+  w0.pl ^= (w0.k2 as u64) * (1073741824 as u64)
+  w0.kr4 ^= ((((w0.krh4 as u64) << 32) | (w0.krl4 >> 32)) + ((w0.krl4 >> 31) & 1)) as i64
+  w0.f += (((w0.krh4 >>$ 32) + (((w0.kr4 as u64) < ((w0.krl4 >> 31) & 1)) as i64)) != (w0.kr4 >>$ 63)) as u32
+  w0.pl ^= (w0.k6 as u64) * (4294967 as u64)
+  w0.ph ^= w0.k6 *^$ 4294967
+  w0.f += (((w0.krh5 ^ (w0.krh5 + w0.ph + (((w0.krl5 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.krh5 + w0.ph + (((w0.krl5 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.krh5 += w0.ph + (((w0.krl5 + w0.pl) < w0.pl) as i64)
+  w0.krl5 += w0.pl
+  w0.ph ^= w0.k6 *^$ 4294967
+  w0.pl ^= (w0.k6 as u64) * (4294967 as u64)
+  w0.kr5 ^= ((((w0.krh5 as u64) << 32) | (w0.krl5 >> 32)) + ((w0.krl5 >> 31) & 1)) as i64
+  w0.f += (((w0.krh5 >>$ 32) + (((w0.kr5 as u64) < ((w0.krl5 >> 31) & 1)) as i64)) != (w0.kr5 >>$ 63)) as u32
+  w0.pl ^= (w0.k3 as u64) * (1073741824 as u64)
+  w0.ph ^= w0.k3 *^$ 1073741824
+  w0.f += (((w0.krh6 ^ (w0.krh6 + w0.ph + (((w0.krl6 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.krh6 + w0.ph + (((w0.krl6 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.krh6 += w0.ph + (((w0.krl6 + w0.pl) < w0.pl) as i64)
+  w0.krl6 += w0.pl
+  w0.ph ^= w0.k3 *^$ 1073741824
+  w0.pl ^= (w0.k3 as u64) * (1073741824 as u64)
+  w0.kr6 ^= ((((w0.krh6 as u64) << 32) | (w0.krl6 >> 32)) + ((w0.krl6 >> 31) & 1)) as i64
+  w0.f += (((w0.krh6 >>$ 32) + (((w0.kr6 as u64) < ((w0.krl6 >> 31) & 1)) as i64)) != (w0.kr6 >>$ 63)) as u32
+  w0.pl ^= (w0.k7 as u64) * (4294967 as u64)
+  w0.ph ^= w0.k7 *^$ 4294967
+  w0.f += (((w0.krh7 ^ (w0.krh7 + w0.ph + (((w0.krl7 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.krh7 + w0.ph + (((w0.krl7 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.krh7 += w0.ph + (((w0.krl7 + w0.pl) < w0.pl) as i64)
+  w0.krl7 += w0.pl
+  w0.ph ^= w0.k7 *^$ 4294967
+  w0.pl ^= (w0.k7 as u64) * (4294967 as u64)
+  w0.kr7 ^= ((((w0.krh7 as u64) << 32) | (w0.krl7 >> 32)) + ((w0.krl7 >> 31) & 1)) as i64
+  w0.f += (((w0.krh7 >>$ 32) + (((w0.kr7 as u64) < ((w0.krl7 >> 31) & 1)) as i64)) != (w0.kr7 >>$ 63)) as u32
+  w0.pl ^= (w0.kr0 as u64) * (w0.k0 as u64)
+  w0.ph ^= w0.kr0 *^$ w0.k0
+  w0.f += (((w0.kkh0 ^ (w0.kkh0 + w0.ph + (((w0.kkl0 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.kkh0 + w0.ph + (((w0.kkl0 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.kkh0 += w0.ph + (((w0.kkl0 + w0.pl) < w0.pl) as i64)
+  w0.kkl0 += w0.pl
+  w0.ph ^= w0.kr0 *^$ w0.k0
+  w0.pl ^= (w0.kr0 as u64) * (w0.k0 as u64)
+  w0.pl ^= (w0.kr1 as u64) * (w0.k4 as u64)
+  w0.ph ^= w0.kr1 *^$ w0.k4
+  w0.f += (((w0.kkh0 ^ (w0.kkh0 + w0.ph + (((w0.kkl0 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.kkh0 + w0.ph + (((w0.kkl0 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.kkh0 += w0.ph + (((w0.kkl0 + w0.pl) < w0.pl) as i64)
+  w0.kkl0 += w0.pl
+  w0.ph ^= w0.kr1 *^$ w0.k4
+  w0.pl ^= (w0.kr1 as u64) * (w0.k4 as u64)
+  w0.kk0 ^= ((((w0.kkh0 as u64) << 32) | (w0.kkl0 >> 32)) + ((w0.kkl0 >> 31) & 1)) as i64
+  w0.f += (((w0.kkh0 >>$ 32) + (((w0.kk0 as u64) < ((w0.kkl0 >> 31) & 1)) as i64)) != (w0.kk0 >>$ 63)) as u32
+  w0.pl ^= (w0.kr0 as u64) * (w0.k1 as u64)
+  w0.ph ^= w0.kr0 *^$ w0.k1
+  w0.f += (((w0.kkh1 ^ (w0.kkh1 + w0.ph + (((w0.kkl1 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.kkh1 + w0.ph + (((w0.kkl1 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.kkh1 += w0.ph + (((w0.kkl1 + w0.pl) < w0.pl) as i64)
+  w0.kkl1 += w0.pl
+  w0.ph ^= w0.kr0 *^$ w0.k1
+  w0.pl ^= (w0.kr0 as u64) * (w0.k1 as u64)
+  w0.pl ^= (w0.kr1 as u64) * (w0.k5 as u64)
+  w0.ph ^= w0.kr1 *^$ w0.k5
+  w0.f += (((w0.kkh1 ^ (w0.kkh1 + w0.ph + (((w0.kkl1 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.kkh1 + w0.ph + (((w0.kkl1 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.kkh1 += w0.ph + (((w0.kkl1 + w0.pl) < w0.pl) as i64)
+  w0.kkl1 += w0.pl
+  w0.ph ^= w0.kr1 *^$ w0.k5
+  w0.pl ^= (w0.kr1 as u64) * (w0.k5 as u64)
+  w0.kk1 ^= ((((w0.kkh1 as u64) << 32) | (w0.kkl1 >> 32)) + ((w0.kkl1 >> 31) & 1)) as i64
+  w0.f += (((w0.kkh1 >>$ 32) + (((w0.kk1 as u64) < ((w0.kkl1 >> 31) & 1)) as i64)) != (w0.kk1 >>$ 63)) as u32
+  w0.pl ^= (w0.kr0 as u64) * (w0.k2 as u64)
+  w0.ph ^= w0.kr0 *^$ w0.k2
+  w0.f += (((w0.kkh2 ^ (w0.kkh2 + w0.ph + (((w0.kkl2 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.kkh2 + w0.ph + (((w0.kkl2 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.kkh2 += w0.ph + (((w0.kkl2 + w0.pl) < w0.pl) as i64)
+  w0.kkl2 += w0.pl
+  w0.ph ^= w0.kr0 *^$ w0.k2
+  w0.pl ^= (w0.kr0 as u64) * (w0.k2 as u64)
+  w0.pl ^= (w0.kr1 as u64) * (w0.k6 as u64)
+  w0.ph ^= w0.kr1 *^$ w0.k6
+  w0.f += (((w0.kkh2 ^ (w0.kkh2 + w0.ph + (((w0.kkl2 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.kkh2 + w0.ph + (((w0.kkl2 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.kkh2 += w0.ph + (((w0.kkl2 + w0.pl) < w0.pl) as i64)
+  w0.kkl2 += w0.pl
+  w0.ph ^= w0.kr1 *^$ w0.k6
+  w0.pl ^= (w0.kr1 as u64) * (w0.k6 as u64)
+  w0.kk2 ^= ((((w0.kkh2 as u64) << 32) | (w0.kkl2 >> 32)) + ((w0.kkl2 >> 31) & 1)) as i64
+  w0.f += (((w0.kkh2 >>$ 32) + (((w0.kk2 as u64) < ((w0.kkl2 >> 31) & 1)) as i64)) != (w0.kk2 >>$ 63)) as u32
+  w0.pl ^= (w0.kr0 as u64) * (w0.k3 as u64)
+  w0.ph ^= w0.kr0 *^$ w0.k3
+  w0.f += (((w0.kkh3 ^ (w0.kkh3 + w0.ph + (((w0.kkl3 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.kkh3 + w0.ph + (((w0.kkl3 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.kkh3 += w0.ph + (((w0.kkl3 + w0.pl) < w0.pl) as i64)
+  w0.kkl3 += w0.pl
+  w0.ph ^= w0.kr0 *^$ w0.k3
+  w0.pl ^= (w0.kr0 as u64) * (w0.k3 as u64)
+  w0.pl ^= (w0.kr1 as u64) * (w0.k7 as u64)
+  w0.ph ^= w0.kr1 *^$ w0.k7
+  w0.f += (((w0.kkh3 ^ (w0.kkh3 + w0.ph + (((w0.kkl3 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.kkh3 + w0.ph + (((w0.kkl3 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.kkh3 += w0.ph + (((w0.kkl3 + w0.pl) < w0.pl) as i64)
+  w0.kkl3 += w0.pl
+  w0.ph ^= w0.kr1 *^$ w0.k7
+  w0.pl ^= (w0.kr1 as u64) * (w0.k7 as u64)
+  w0.kk3 ^= ((((w0.kkh3 as u64) << 32) | (w0.kkl3 >> 32)) + ((w0.kkl3 >> 31) & 1)) as i64
+  w0.f += (((w0.kkh3 >>$ 32) + (((w0.kk3 as u64) < ((w0.kkl3 >> 31) & 1)) as i64)) != (w0.kk3 >>$ 63)) as u32
+  w0.pl ^= (w0.kr2 as u64) * (w0.k0 as u64)
+  w0.ph ^= w0.kr2 *^$ w0.k0
+  w0.f += (((w0.kkh4 ^ (w0.kkh4 + w0.ph + (((w0.kkl4 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.kkh4 + w0.ph + (((w0.kkl4 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.kkh4 += w0.ph + (((w0.kkl4 + w0.pl) < w0.pl) as i64)
+  w0.kkl4 += w0.pl
+  w0.ph ^= w0.kr2 *^$ w0.k0
+  w0.pl ^= (w0.kr2 as u64) * (w0.k0 as u64)
+  w0.pl ^= (w0.kr3 as u64) * (w0.k4 as u64)
+  w0.ph ^= w0.kr3 *^$ w0.k4
+  w0.f += (((w0.kkh4 ^ (w0.kkh4 + w0.ph + (((w0.kkl4 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.kkh4 + w0.ph + (((w0.kkl4 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.kkh4 += w0.ph + (((w0.kkl4 + w0.pl) < w0.pl) as i64)
+  w0.kkl4 += w0.pl
+  w0.ph ^= w0.kr3 *^$ w0.k4
+  w0.pl ^= (w0.kr3 as u64) * (w0.k4 as u64)
+  w0.kk4 ^= ((((w0.kkh4 as u64) << 32) | (w0.kkl4 >> 32)) + ((w0.kkl4 >> 31) & 1)) as i64
+  w0.f += (((w0.kkh4 >>$ 32) + (((w0.kk4 as u64) < ((w0.kkl4 >> 31) & 1)) as i64)) != (w0.kk4 >>$ 63)) as u32
+  w0.pl ^= (w0.kr2 as u64) * (w0.k1 as u64)
+  w0.ph ^= w0.kr2 *^$ w0.k1
+  w0.f += (((w0.kkh5 ^ (w0.kkh5 + w0.ph + (((w0.kkl5 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.kkh5 + w0.ph + (((w0.kkl5 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.kkh5 += w0.ph + (((w0.kkl5 + w0.pl) < w0.pl) as i64)
+  w0.kkl5 += w0.pl
+  w0.ph ^= w0.kr2 *^$ w0.k1
+  w0.pl ^= (w0.kr2 as u64) * (w0.k1 as u64)
+  w0.pl ^= (w0.kr3 as u64) * (w0.k5 as u64)
+  w0.ph ^= w0.kr3 *^$ w0.k5
+  w0.f += (((w0.kkh5 ^ (w0.kkh5 + w0.ph + (((w0.kkl5 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.kkh5 + w0.ph + (((w0.kkl5 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.kkh5 += w0.ph + (((w0.kkl5 + w0.pl) < w0.pl) as i64)
+  w0.kkl5 += w0.pl
+  w0.ph ^= w0.kr3 *^$ w0.k5
+  w0.pl ^= (w0.kr3 as u64) * (w0.k5 as u64)
+  w0.kk5 ^= ((((w0.kkh5 as u64) << 32) | (w0.kkl5 >> 32)) + ((w0.kkl5 >> 31) & 1)) as i64
+  w0.f += (((w0.kkh5 >>$ 32) + (((w0.kk5 as u64) < ((w0.kkl5 >> 31) & 1)) as i64)) != (w0.kk5 >>$ 63)) as u32
+  w0.pl ^= (w0.kr2 as u64) * (w0.k2 as u64)
+  w0.ph ^= w0.kr2 *^$ w0.k2
+  w0.f += (((w0.kkh6 ^ (w0.kkh6 + w0.ph + (((w0.kkl6 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.kkh6 + w0.ph + (((w0.kkl6 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.kkh6 += w0.ph + (((w0.kkl6 + w0.pl) < w0.pl) as i64)
+  w0.kkl6 += w0.pl
+  w0.ph ^= w0.kr2 *^$ w0.k2
+  w0.pl ^= (w0.kr2 as u64) * (w0.k2 as u64)
+  w0.pl ^= (w0.kr3 as u64) * (w0.k6 as u64)
+  w0.ph ^= w0.kr3 *^$ w0.k6
+  w0.f += (((w0.kkh6 ^ (w0.kkh6 + w0.ph + (((w0.kkl6 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.kkh6 + w0.ph + (((w0.kkl6 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.kkh6 += w0.ph + (((w0.kkl6 + w0.pl) < w0.pl) as i64)
+  w0.kkl6 += w0.pl
+  w0.ph ^= w0.kr3 *^$ w0.k6
+  w0.pl ^= (w0.kr3 as u64) * (w0.k6 as u64)
+  w0.kk6 ^= ((((w0.kkh6 as u64) << 32) | (w0.kkl6 >> 32)) + ((w0.kkl6 >> 31) & 1)) as i64
+  w0.f += (((w0.kkh6 >>$ 32) + (((w0.kk6 as u64) < ((w0.kkl6 >> 31) & 1)) as i64)) != (w0.kk6 >>$ 63)) as u32
+  w0.pl ^= (w0.kr2 as u64) * (w0.k3 as u64)
+  w0.ph ^= w0.kr2 *^$ w0.k3
+  w0.f += (((w0.kkh7 ^ (w0.kkh7 + w0.ph + (((w0.kkl7 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.kkh7 + w0.ph + (((w0.kkl7 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.kkh7 += w0.ph + (((w0.kkl7 + w0.pl) < w0.pl) as i64)
+  w0.kkl7 += w0.pl
+  w0.ph ^= w0.kr2 *^$ w0.k3
+  w0.pl ^= (w0.kr2 as u64) * (w0.k3 as u64)
+  w0.pl ^= (w0.kr3 as u64) * (w0.k7 as u64)
+  w0.ph ^= w0.kr3 *^$ w0.k7
+  w0.f += (((w0.kkh7 ^ (w0.kkh7 + w0.ph + (((w0.kkl7 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.kkh7 + w0.ph + (((w0.kkl7 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.kkh7 += w0.ph + (((w0.kkl7 + w0.pl) < w0.pl) as i64)
+  w0.kkl7 += w0.pl
+  w0.ph ^= w0.kr3 *^$ w0.k7
+  w0.pl ^= (w0.kr3 as u64) * (w0.k7 as u64)
+  w0.kk7 ^= ((((w0.kkh7 as u64) << 32) | (w0.kkl7 >> 32)) + ((w0.kkl7 >> 31) & 1)) as i64
+  w0.f += (((w0.kkh7 >>$ 32) + (((w0.kk7 as u64) < ((w0.kkl7 >> 31) & 1)) as i64)) != (w0.kk7 >>$ 63)) as u32
+  w0.pl ^= (w0.kr4 as u64) * (w0.k0 as u64)
+  w0.ph ^= w0.kr4 *^$ w0.k0
+  w0.f += (((w0.kkh8 ^ (w0.kkh8 + w0.ph + (((w0.kkl8 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.kkh8 + w0.ph + (((w0.kkl8 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.kkh8 += w0.ph + (((w0.kkl8 + w0.pl) < w0.pl) as i64)
+  w0.kkl8 += w0.pl
+  w0.ph ^= w0.kr4 *^$ w0.k0
+  w0.pl ^= (w0.kr4 as u64) * (w0.k0 as u64)
+  w0.pl ^= (w0.kr5 as u64) * (w0.k4 as u64)
+  w0.ph ^= w0.kr5 *^$ w0.k4
+  w0.f += (((w0.kkh8 ^ (w0.kkh8 + w0.ph + (((w0.kkl8 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.kkh8 + w0.ph + (((w0.kkl8 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.kkh8 += w0.ph + (((w0.kkl8 + w0.pl) < w0.pl) as i64)
+  w0.kkl8 += w0.pl
+  w0.ph ^= w0.kr5 *^$ w0.k4
+  w0.pl ^= (w0.kr5 as u64) * (w0.k4 as u64)
+  w0.kk8 ^= ((((w0.kkh8 as u64) << 32) | (w0.kkl8 >> 32)) + ((w0.kkl8 >> 31) & 1)) as i64
+  w0.f += (((w0.kkh8 >>$ 32) + (((w0.kk8 as u64) < ((w0.kkl8 >> 31) & 1)) as i64)) != (w0.kk8 >>$ 63)) as u32
+  w0.pl ^= (w0.kr4 as u64) * (w0.k1 as u64)
+  w0.ph ^= w0.kr4 *^$ w0.k1
+  w0.f += (((w0.kkh9 ^ (w0.kkh9 + w0.ph + (((w0.kkl9 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.kkh9 + w0.ph + (((w0.kkl9 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.kkh9 += w0.ph + (((w0.kkl9 + w0.pl) < w0.pl) as i64)
+  w0.kkl9 += w0.pl
+  w0.ph ^= w0.kr4 *^$ w0.k1
+  w0.pl ^= (w0.kr4 as u64) * (w0.k1 as u64)
+  w0.pl ^= (w0.kr5 as u64) * (w0.k5 as u64)
+  w0.ph ^= w0.kr5 *^$ w0.k5
+  w0.f += (((w0.kkh9 ^ (w0.kkh9 + w0.ph + (((w0.kkl9 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.kkh9 + w0.ph + (((w0.kkl9 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.kkh9 += w0.ph + (((w0.kkl9 + w0.pl) < w0.pl) as i64)
+  w0.kkl9 += w0.pl
+  w0.ph ^= w0.kr5 *^$ w0.k5
+  w0.pl ^= (w0.kr5 as u64) * (w0.k5 as u64)
+  w0.kk9 ^= ((((w0.kkh9 as u64) << 32) | (w0.kkl9 >> 32)) + ((w0.kkl9 >> 31) & 1)) as i64
+  w0.f += (((w0.kkh9 >>$ 32) + (((w0.kk9 as u64) < ((w0.kkl9 >> 31) & 1)) as i64)) != (w0.kk9 >>$ 63)) as u32
+  w0.pl ^= (w0.kr4 as u64) * (w0.k2 as u64)
+  w0.ph ^= w0.kr4 *^$ w0.k2
+  w0.f += (((w0.kkh10 ^ (w0.kkh10 + w0.ph + (((w0.kkl10 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.kkh10 + w0.ph + (((w0.kkl10 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.kkh10 += w0.ph + (((w0.kkl10 + w0.pl) < w0.pl) as i64)
+  w0.kkl10 += w0.pl
+  w0.ph ^= w0.kr4 *^$ w0.k2
+  w0.pl ^= (w0.kr4 as u64) * (w0.k2 as u64)
+  w0.pl ^= (w0.kr5 as u64) * (w0.k6 as u64)
+  w0.ph ^= w0.kr5 *^$ w0.k6
+  w0.f += (((w0.kkh10 ^ (w0.kkh10 + w0.ph + (((w0.kkl10 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.kkh10 + w0.ph + (((w0.kkl10 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.kkh10 += w0.ph + (((w0.kkl10 + w0.pl) < w0.pl) as i64)
+  w0.kkl10 += w0.pl
+  w0.ph ^= w0.kr5 *^$ w0.k6
+  w0.pl ^= (w0.kr5 as u64) * (w0.k6 as u64)
+  w0.kk10 ^= ((((w0.kkh10 as u64) << 32) | (w0.kkl10 >> 32)) + ((w0.kkl10 >> 31) & 1)) as i64
+  w0.f += (((w0.kkh10 >>$ 32) + (((w0.kk10 as u64) < ((w0.kkl10 >> 31) & 1)) as i64)) != (w0.kk10 >>$ 63)) as u32
+  w0.pl ^= (w0.kr4 as u64) * (w0.k3 as u64)
+  w0.ph ^= w0.kr4 *^$ w0.k3
+  w0.f += (((w0.kkh11 ^ (w0.kkh11 + w0.ph + (((w0.kkl11 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.kkh11 + w0.ph + (((w0.kkl11 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.kkh11 += w0.ph + (((w0.kkl11 + w0.pl) < w0.pl) as i64)
+  w0.kkl11 += w0.pl
+  w0.ph ^= w0.kr4 *^$ w0.k3
+  w0.pl ^= (w0.kr4 as u64) * (w0.k3 as u64)
+  w0.pl ^= (w0.kr5 as u64) * (w0.k7 as u64)
+  w0.ph ^= w0.kr5 *^$ w0.k7
+  w0.f += (((w0.kkh11 ^ (w0.kkh11 + w0.ph + (((w0.kkl11 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.kkh11 + w0.ph + (((w0.kkl11 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.kkh11 += w0.ph + (((w0.kkl11 + w0.pl) < w0.pl) as i64)
+  w0.kkl11 += w0.pl
+  w0.ph ^= w0.kr5 *^$ w0.k7
+  w0.pl ^= (w0.kr5 as u64) * (w0.k7 as u64)
+  w0.kk11 ^= ((((w0.kkh11 as u64) << 32) | (w0.kkl11 >> 32)) + ((w0.kkl11 >> 31) & 1)) as i64
+  w0.f += (((w0.kkh11 >>$ 32) + (((w0.kk11 as u64) < ((w0.kkl11 >> 31) & 1)) as i64)) != (w0.kk11 >>$ 63)) as u32
+  w0.pl ^= (w0.kr6 as u64) * (w0.k0 as u64)
+  w0.ph ^= w0.kr6 *^$ w0.k0
+  w0.f += (((w0.kkh12 ^ (w0.kkh12 + w0.ph + (((w0.kkl12 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.kkh12 + w0.ph + (((w0.kkl12 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.kkh12 += w0.ph + (((w0.kkl12 + w0.pl) < w0.pl) as i64)
+  w0.kkl12 += w0.pl
+  w0.ph ^= w0.kr6 *^$ w0.k0
+  w0.pl ^= (w0.kr6 as u64) * (w0.k0 as u64)
+  w0.pl ^= (w0.kr7 as u64) * (w0.k4 as u64)
+  w0.ph ^= w0.kr7 *^$ w0.k4
+  w0.f += (((w0.kkh12 ^ (w0.kkh12 + w0.ph + (((w0.kkl12 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.kkh12 + w0.ph + (((w0.kkl12 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.kkh12 += w0.ph + (((w0.kkl12 + w0.pl) < w0.pl) as i64)
+  w0.kkl12 += w0.pl
+  w0.ph ^= w0.kr7 *^$ w0.k4
+  w0.pl ^= (w0.kr7 as u64) * (w0.k4 as u64)
+  w0.kk12 ^= ((((w0.kkh12 as u64) << 32) | (w0.kkl12 >> 32)) + ((w0.kkl12 >> 31) & 1)) as i64
+  w0.f += (((w0.kkh12 >>$ 32) + (((w0.kk12 as u64) < ((w0.kkl12 >> 31) & 1)) as i64)) != (w0.kk12 >>$ 63)) as u32
+  w0.pl ^= (w0.kr6 as u64) * (w0.k1 as u64)
+  w0.ph ^= w0.kr6 *^$ w0.k1
+  w0.f += (((w0.kkh13 ^ (w0.kkh13 + w0.ph + (((w0.kkl13 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.kkh13 + w0.ph + (((w0.kkl13 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.kkh13 += w0.ph + (((w0.kkl13 + w0.pl) < w0.pl) as i64)
+  w0.kkl13 += w0.pl
+  w0.ph ^= w0.kr6 *^$ w0.k1
+  w0.pl ^= (w0.kr6 as u64) * (w0.k1 as u64)
+  w0.pl ^= (w0.kr7 as u64) * (w0.k5 as u64)
+  w0.ph ^= w0.kr7 *^$ w0.k5
+  w0.f += (((w0.kkh13 ^ (w0.kkh13 + w0.ph + (((w0.kkl13 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.kkh13 + w0.ph + (((w0.kkl13 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.kkh13 += w0.ph + (((w0.kkl13 + w0.pl) < w0.pl) as i64)
+  w0.kkl13 += w0.pl
+  w0.ph ^= w0.kr7 *^$ w0.k5
+  w0.pl ^= (w0.kr7 as u64) * (w0.k5 as u64)
+  w0.kk13 ^= ((((w0.kkh13 as u64) << 32) | (w0.kkl13 >> 32)) + ((w0.kkl13 >> 31) & 1)) as i64
+  w0.f += (((w0.kkh13 >>$ 32) + (((w0.kk13 as u64) < ((w0.kkl13 >> 31) & 1)) as i64)) != (w0.kk13 >>$ 63)) as u32
+  w0.pl ^= (w0.kr6 as u64) * (w0.k2 as u64)
+  w0.ph ^= w0.kr6 *^$ w0.k2
+  w0.f += (((w0.kkh14 ^ (w0.kkh14 + w0.ph + (((w0.kkl14 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.kkh14 + w0.ph + (((w0.kkl14 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.kkh14 += w0.ph + (((w0.kkl14 + w0.pl) < w0.pl) as i64)
+  w0.kkl14 += w0.pl
+  w0.ph ^= w0.kr6 *^$ w0.k2
+  w0.pl ^= (w0.kr6 as u64) * (w0.k2 as u64)
+  w0.pl ^= (w0.kr7 as u64) * (w0.k6 as u64)
+  w0.ph ^= w0.kr7 *^$ w0.k6
+  w0.f += (((w0.kkh14 ^ (w0.kkh14 + w0.ph + (((w0.kkl14 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.kkh14 + w0.ph + (((w0.kkl14 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.kkh14 += w0.ph + (((w0.kkl14 + w0.pl) < w0.pl) as i64)
+  w0.kkl14 += w0.pl
+  w0.ph ^= w0.kr7 *^$ w0.k6
+  w0.pl ^= (w0.kr7 as u64) * (w0.k6 as u64)
+  w0.kk14 ^= ((((w0.kkh14 as u64) << 32) | (w0.kkl14 >> 32)) + ((w0.kkl14 >> 31) & 1)) as i64
+  w0.f += (((w0.kkh14 >>$ 32) + (((w0.kk14 as u64) < ((w0.kkl14 >> 31) & 1)) as i64)) != (w0.kk14 >>$ 63)) as u32
+  w0.pl ^= (w0.kr6 as u64) * (w0.k3 as u64)
+  w0.ph ^= w0.kr6 *^$ w0.k3
+  w0.f += (((w0.kkh15 ^ (w0.kkh15 + w0.ph + (((w0.kkl15 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.kkh15 + w0.ph + (((w0.kkl15 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.kkh15 += w0.ph + (((w0.kkl15 + w0.pl) < w0.pl) as i64)
+  w0.kkl15 += w0.pl
+  w0.ph ^= w0.kr6 *^$ w0.k3
+  w0.pl ^= (w0.kr6 as u64) * (w0.k3 as u64)
+  w0.pl ^= (w0.kr7 as u64) * (w0.k7 as u64)
+  w0.ph ^= w0.kr7 *^$ w0.k7
+  w0.f += (((w0.kkh15 ^ (w0.kkh15 + w0.ph + (((w0.kkl15 + w0.pl) < w0.pl) as i64))) & (w0.ph ^ (w0.kkh15 + w0.ph + (((w0.kkl15 + w0.pl) < w0.pl) as i64)))) <$ 0) as u32
+  w0.kkh15 += w0.ph + (((w0.kkl15 + w0.pl) < w0.pl) as i64)
+  w0.kkl15 += w0.pl
+  w0.ph ^= w0.kr7 *^$ w0.k7
+  w0.pl ^= (w0.kr7 as u64) * (w0.k7 as u64)
+  w0.kk15 ^= ((((w0.kkh15 as u64) << 32) | (w0.kkl15 >> 32)) + ((w0.kkl15 >> 31) & 1)) as i64
+  w0.f += (((w0.kkh15 >>$ 32) + (((w0.kk15 as u64) < ((w0.kkl15 >> 31) & 1)) as i64)) != (w0.kk15 >>$ 63)) as u32
+  w0.pn0 ^= w0.jo0 + w0.kk0
+  w0.f += (((w0.jo0 ^ w0.pn0) & (w0.kk0 ^ w0.pn0)) <$ 0) as u32
+  w0.pn1 ^= w0.jo1 + w0.kk1
+  w0.f += (((w0.jo1 ^ w0.pn1) & (w0.kk1 ^ w0.pn1)) <$ 0) as u32
+  w0.pn2 ^= w0.jo2 + w0.kk2
+  w0.f += (((w0.jo2 ^ w0.pn2) & (w0.kk2 ^ w0.pn2)) <$ 0) as u32
+  w0.pn3 ^= w0.jo3 + w0.kk3
+  w0.f += (((w0.jo3 ^ w0.pn3) & (w0.kk3 ^ w0.pn3)) <$ 0) as u32
+  w0.pn4 ^= w0.jo4 + w0.kk4
+  w0.f += (((w0.jo4 ^ w0.pn4) & (w0.kk4 ^ w0.pn4)) <$ 0) as u32
+  w0.pn5 ^= w0.jo5 + w0.kk5
+  w0.f += (((w0.jo5 ^ w0.pn5) & (w0.kk5 ^ w0.pn5)) <$ 0) as u32
+  w0.pn6 ^= w0.jo6 + w0.kk6
+  w0.f += (((w0.jo6 ^ w0.pn6) & (w0.kk6 ^ w0.pn6)) <$ 0) as u32
+  w0.pn7 ^= w0.jo7 + w0.kk7
+  w0.f += (((w0.jo7 ^ w0.pn7) & (w0.kk7 ^ w0.pn7)) <$ 0) as u32
+  w0.pn8 ^= w0.jo8 + w0.kk8
+  w0.f += (((w0.jo8 ^ w0.pn8) & (w0.kk8 ^ w0.pn8)) <$ 0) as u32
+  w0.pn9 ^= w0.jo9 + w0.kk9
+  w0.f += (((w0.jo9 ^ w0.pn9) & (w0.kk9 ^ w0.pn9)) <$ 0) as u32
+  w0.pn10 ^= w0.jo10 + w0.kk10
+  w0.f += (((w0.jo10 ^ w0.pn10) & (w0.kk10 ^ w0.pn10)) <$ 0) as u32
+  w0.pn11 ^= w0.jo11 + w0.kk11
+  w0.f += (((w0.jo11 ^ w0.pn11) & (w0.kk11 ^ w0.pn11)) <$ 0) as u32
+  w0.pn12 ^= w0.jo12 + w0.kk12
+  w0.f += (((w0.jo12 ^ w0.pn12) & (w0.kk12 ^ w0.pn12)) <$ 0) as u32
+  w0.pn13 ^= w0.jo13 + w0.kk13
+  w0.f += (((w0.jo13 ^ w0.pn13) & (w0.kk13 ^ w0.pn13)) <$ 0) as u32
+  w0.pn14 ^= w0.jo14 + w0.kk14
+  w0.f += (((w0.jo14 ^ w0.pn14) & (w0.kk14 ^ w0.pn14)) <$ 0) as u32
+  w0.pn15 ^= w0.jo15 + w0.kk15
+  w0.f += (((w0.jo15 ^ w0.pn15) & (w0.kk15 ^ w0.pn15)) <$ 0) as u32
+  w0.code ^= ((w0.mag >=$ 2147483648) || (w0.mag <$ -2147483648)) as u32 + ((w0.mag <$ 2147483648) && (w0.mag >=$ -2147483648) && (w0.rho != 0)) as u32 * ((w0.ov != 0) as u32 + (w0.ov == 0) as u32 * (3 * (w0.s0 <=$ 0) as u32 + (w0.s0 >$ 0) as u32 * ((w0.o1 != 0) as u32 + (w0.o1 == 0) as u32 * (3 * ((w0.qh <$ 0) || ((w0.qh == 0) && (w0.ql == 0))) as u32 + ((w0.qh >$ 0) || ((w0.qh == 0) && (w0.ql != 0))) as u32 * ((w0.o2 != 0) || (w0.f != 0)) as u32))))
+  w0.ok ^= ((w0.code == 0) && (w0.rho != 0)) as u32
+}
+
+/// `nx`, `np` (zero) get the updated state and covariance, `so` (zero) the
+/// status (0, 1 overflow or 3 not positive definite) and the rows used, as
+/// `ekf_step.c`'s `update` and its caller: the inputs when there is no
+/// update or it fails.
+#[budget(erased_bits <= 0)]
+fn update(nx: &mut [i32; 4], np: &mut [i64; 16], so: &mut [u32; 2], sx: &[i32; 4], sp: &[i64; 16], sz: &[i32; 2]) {
+  local w0: W0 {
+    cant settle(nx, np, so, sx, sp, sz, &mut w0)
+  } delocal w0
+}
+
+/// `update` with its work (zero): the work computed, the outputs
+/// written from it, and the work uncomputed.
+#[budget(erased_bits <= 0)]
+fn settle(nx: &mut [i32; 4], np: &mut [i64; 16], so: &mut [u32; 2], sx: &[i32; 4], sp: &[i64; 16], sz: &[i32; 2], w0: &mut W0) {
+  with {
+    cant forward(w0, sx, sp, sz)
+  } do {
+    if w0.ok != 0 {
+      nx[0] ^= w0.xn0
+      nx[1] ^= w0.xn1
+      nx[2] ^= w0.xn2
+      nx[3] ^= w0.xn3
+      np[0] ^= w0.pn0
+      np[1] ^= w0.pn1
+      np[2] ^= w0.pn2
+      np[3] ^= w0.pn3
+      np[4] ^= w0.pn4
+      np[5] ^= w0.pn5
+      np[6] ^= w0.pn6
+      np[7] ^= w0.pn7
+      np[8] ^= w0.pn8
+      np[9] ^= w0.pn9
+      np[10] ^= w0.pn10
+      np[11] ^= w0.pn11
+      np[12] ^= w0.pn12
+      np[13] ^= w0.pn13
+      np[14] ^= w0.pn14
+      np[15] ^= w0.pn15
+      so[1] ^= 1 + w0.m2
+    } else {
+      nx ^= sx
+      np ^= sp
+    }
+    so[0] ^= w0.code
+  }
 }
 
 /// Fold the state, the covariance words and the statuses into `a`.
@@ -54,13 +2436,11 @@ fn main() {
   in_exch n
   with {
     let p: [i64; 16] = P0
-    let r: [i64; 4] = R0
-    let b: [i32; 2] = B0
   } do {
     for i in 0..n {
       seed += 0x9E3779B9
       cant draw(&seed, &mut x, &mut z)
-      cant ekf::ekf_q16_update(&mut x2, &mut p2, &x, &p, &r, &b, &z, &mut st[0], &mut st[1])
+      cant update(&mut x2, &mut p2, &mut st, &x, &p, &z)
       cant fold(&mut acc, &x2, &p2, &st)
       for k in 0..4 {
         local t: i32 = 0 {
@@ -86,5 +2466,5 @@ fn main() {
   out_commit acc
 }
 
-// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] in [3] -> [3, 3668340011, 2913478055, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] out [2913478055] with fuel 4000000 with budget 4000000 with horizon
-// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] in [0] -> [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] out [0] with fuel 4000000 with budget 4000000 with horizon
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] in [3] -> [3, 3668340011, 2913478055, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] out [2913478055] with fuel 4000000 with budget 4000000 with horizon
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] in [0] -> [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] out [0] with fuel 4000000 with budget 4000000 with horizon

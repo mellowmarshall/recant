@@ -49,7 +49,7 @@ pub(crate) struct TargetModel {
     pub(crate) target: Target,
     pub(crate) blocks: Vec<Arc<BlockData>>,
     pub(super) src_blocks: Vec<Arc<Block>>,
-    pub(super) depths: Vec<u32>,
+    pub(super) loop_weights: Vec<u64>,
     pub(super) edges: Vec<(Target, u64)>,
     pub(crate) pw: u64,
 }
@@ -65,6 +65,12 @@ pub(crate) struct SpillModel {
     pub(super) ranked_top: [usize; MAX_RESIDENT],
     pub(super) forced: usize,
     pub(super) moves_total: [u64; K_COUNT],
+    /// The procedures' write sets (`weight_graph::module_writes`), and by
+    /// procedure (`main` last) the bits of them its loop weights read
+    /// (`weight_graph::loop_deps`) and its callees.
+    pub(super) writes: Option<Arc<Vec<Vec<bool>>>>,
+    pub(super) deps: Vec<Vec<(usize, usize)>>,
+    pub(super) callees: Vec<Vec<usize>>,
 }
 
 pub(super) type AnalyzedBlock = (Vec<(usize, u64)>, Vec<usize>, Vec<Vec<Piece>>);
@@ -195,19 +201,20 @@ impl SpillModel {
         if nvars <= MAX_RESIDENT {
             return None;
         }
-        let raw = weight_graph::target_models_raw(m);
+        let writes = weight_graph::module_writes(m);
+        let raw = weight_graph::target_models_raw(m, writes.as_deref().unwrap_or_default());
         let mut scores_total = vec![0u64; nvars];
         let mut parked_counts = vec![0u32; nvars];
         let mut raw_blocks = Vec::with_capacity(raw.len());
         let mut touched = Vec::with_capacity(16);
         let mut val_to_var: IdMap<Value, usize> = IdMap::default();
-        for (target, blocks, depths, edges, pw) in raw {
+        for (target, blocks, loop_weights, edges, pw) in raw {
             let src_blocks = match target {
                 Target::Proc(i, Dir::Backward) => m.procs[i].blocks.iter().rev().cloned().collect(),
                 _ => Vec::new(),
             };
             let mut bvec = Vec::with_capacity(blocks.len());
-            for (blk, &d) in blocks.into_iter().zip(&depths) {
+            for (blk, &d) in blocks.into_iter().zip(&loop_weights) {
                 let w = weight_graph::effective_weight(pw, d);
                 let (scores, parked, stretches) =
                     analyze_block(&blk, w, &mut touched, &mut val_to_var);
@@ -219,12 +226,12 @@ impl SpillModel {
                 }
                 bvec.push((blk, w, scores, parked, Arc::new(stretches)));
             }
-            raw_blocks.push((target, bvec, src_blocks, depths, edges, pw));
+            raw_blocks.push((target, bvec, src_blocks, loop_weights, edges, pw));
         }
         let (ranked_top, forced) = top_ranked(&scores_total, &parked_counts);
         let mut moves_total = [0u64; K_COUNT];
         let mut targets = Vec::with_capacity(raw_blocks.len());
-        for (target, bvec, src_blocks, depths, edges, pw) in raw_blocks {
+        for (target, bvec, src_blocks, loop_weights, edges, pw) in raw_blocks {
             let mut blocks = Vec::with_capacity(bvec.len());
             for (block, w, scores, parked, stretches) in bvec {
                 let moves_by_k = block_moves_for_top(&stretches, &ranked_top, nvars);
@@ -244,7 +251,7 @@ impl SpillModel {
                 target,
                 blocks,
                 src_blocks,
-                depths,
+                loop_weights,
                 edges,
                 pw,
             }));
@@ -257,6 +264,19 @@ impl SpillModel {
             ranked_top,
             forced,
             moves_total,
+            writes: writes.map(Arc::new),
+            deps: m
+                .procs
+                .iter()
+                .chain([&m.main])
+                .map(weight_graph::loop_deps)
+                .collect(),
+            callees: m
+                .procs
+                .iter()
+                .chain([&m.main])
+                .map(weight_graph::callees_of)
+                .collect(),
         })
     }
 
@@ -411,13 +431,11 @@ impl SpillModel {
     /// inversion.
     pub(crate) fn update_same_shape_resolved(
         &self,
-        nvars: usize,
+        m: &Module,
         proc: Option<usize>,
         resolved: &[ResolvedTarget<'_>],
     ) -> Result<SpillModel, ()> {
-        if nvars != self.nvars || resolved.len() != self.targets.len() {
-            return Err(());
-        }
+        let fresh = self.same_loops(m, proc, resolved)?;
         let mut diffs = Vec::new();
         for (ti, tm) in self.targets.iter().enumerate() {
             if !target_changed(tm.target, proc) {
@@ -449,7 +467,9 @@ impl SpillModel {
                 }
             }
         }
-        Ok(self.apply_same_shape_diffs(diffs))
+        let mut next = self.apply_same_shape_diffs(diffs);
+        (next.writes, next.deps, next.callees) = fresh;
+        Ok(next)
     }
 
     /// Incrementally update this model for module `m` differing only in

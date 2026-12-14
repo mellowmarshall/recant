@@ -535,6 +535,13 @@ impl<'a> ProcCode<'a> {
         Ok(())
     }
 
+    /// Does the access at statement `j` with the address `addr` leave out
+    /// its guard: proven below `msize`, or listed ([`mem`]'s module doc)?
+    fn unguarded(&self, j: usize, addr: &recant_mir::ir::Expr) -> bool {
+        mem::proven(addr, self.layout.msize())
+            || self.unmasked.binary_search(&(self.block, j)).is_ok()
+    }
+
     /// Emit one body instruction in a spilled layout, accumulating straight-line
     /// statements into `pending` and flushing at `Call`, `Flag`, and guarded
     /// `Mem` boundaries; `back` is the variable a cancel makes 0 again.
@@ -559,7 +566,7 @@ impl<'a> ProcCode<'a> {
                 self.slots[b] = dst.1;
                 pending.push((j, ops, vec![a, b], Vec::new()));
             }
-            Instr::Mem { op, dst, src, addr } if mem::proven(addr, self.layout.msize()) => {
+            Instr::Mem { op, dst, src, addr } if self.unguarded(j, addr) => {
                 let d = self.reg(*src);
                 let addr = crate::ranges::address(self.unmasked, (self.block, j), addr);
                 let ops = self.mem_vops(*op, d, &addr)?;

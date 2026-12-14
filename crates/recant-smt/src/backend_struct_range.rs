@@ -18,9 +18,10 @@
 //!   (`Span::below`), which the simulation certificates claim `T < 2^k`
 //!   of where it runs.
 //! - **An asserted access** (#921). With no partial mask (`bits`
-//!   empty), a listed access whose address is `Val(i)`, `Lit(b) + Val(i)`
-//!   or `Val(i) + Lit(b)` (an exchange or an exclusive or) needs no
-//!   contract and, in its block's facts, `Below(i, n)` by `i`'s
+//!   empty), a listed access (an exchange or an exclusive or) whose
+//!   address is `Val(i)` with closed terms added or subtracted, `b` their
+//!   sum (`Lit(b) + Val(i)`, `Lit(a) + (Val(i) + (256 >> 1))`, #2048),
+//!   needs no contract and, in its block's facts, `Below(i, n)` by `i`'s
 //!   position at the statement with `b + n <= msize` in 64 bits (so `b + i`
 //!   cannot wrap). Its address register holds the term of its R-MIR
 //!   address, which the unguarded instance takes with no proof; the span
@@ -169,19 +170,26 @@ fn verify_one(code: &Proc, c: &Called, n: usize) -> Result<(), String> {
 /// A listed access's bound and the address its code takes.
 pub(super) type Below = ((usize, u32, u32), Expr);
 
+/// The address `Val(i)` with closed terms (a literal, or one such as
+/// `256 >> 1` that reads no value, #2048) added or subtracted: `(i, b)`.
 fn linear(mut addr: &Expr) -> Option<(Value, u32)> {
+    let closed = |e: &Expr| recant_mir::eval::eval(e, &|_| None);
     let mut base = 0u32;
     loop {
         match addr {
             Expr::Val(v) => return Some((*v, base)),
-            Expr::Bin(op, a, b) => match (op, a.as_ref(), b.as_ref()) {
-                (BinOp::Add, Expr::Lit(n), x) | (BinOp::Add, x, Expr::Lit(n)) => {
-                    base = base.wrapping_add(*n);
-                    addr = x;
+            Expr::Bin(op, a, b) => match (op, closed(a), closed(b)) {
+                (BinOp::Add, Some(n), None) => {
+                    base = base.wrapping_add(n);
+                    addr = b;
                 }
-                (BinOp::Sub, x, Expr::Lit(n)) => {
-                    base = base.wrapping_sub(*n);
-                    addr = x;
+                (BinOp::Add, None, Some(n)) => {
+                    base = base.wrapping_add(n);
+                    addr = a;
+                }
+                (BinOp::Sub, None, Some(n)) => {
+                    base = base.wrapping_sub(n);
+                    addr = a;
                 }
                 _ => return None,
             },

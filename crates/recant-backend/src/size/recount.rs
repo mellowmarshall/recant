@@ -135,9 +135,9 @@ impl Sizes {
             let sm = match &self.spill {
                 Some(sm) => {
                     let upd = if all_same_shape {
-                        sm.update_same_shape_resolved(n, proc, &resolved)
+                        sm.update_same_shape_resolved(m, proc, &resolved)
                     } else {
-                        sm.update_shape_resolved(n, proc, &resolved)
+                        sm.update_shape_resolved(m, proc, &resolved)
                     };
                     match upd {
                         Ok(s) => s,

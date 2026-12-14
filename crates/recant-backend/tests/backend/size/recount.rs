@@ -560,3 +560,35 @@ fn whole_spill_resident_swap_with_stops_updates_threaded_blocks() {
     let (s1, _, _) = check_recount_step(&s0, &m1, Some(0), "stops swap forward");
     let _ = check_recount_step(&s1, &m0, Some(0), "stops swap back");
 }
+
+/// A loop's weight follows its counter's step and its callees' writes to
+/// the counter (#2048), so an edit of either with no change of shape
+/// recounts as `compile` lays out: `p`'s loop by 1 (41 trips) holds
+/// v25..v31 in registers over `main`'s loop of 31 trips, by 2 it weighs 16
+/// and they spill, and a callee `q` that writes the counter does the same.
+#[test]
+fn counter_step_and_callee_write_edits_recount_like_compile() {
+    let decl = vars_decl(32);
+    let hot: Vec<String> = (1..21).map(|i| format!("v{i} += 1")).collect();
+    let mk = |step: u32, q_body: &str| {
+        module(&format!(
+            "{decl}\n\
+             procedure p\n  from v25 == 0 do v25 += {step}; call q; v26 += v25; v27 += v25; v28 += v25; v29 += v25; v30 += v25 loop skip until v25 == 40;\n  v25 -= 40\n\
+             procedure q\n  {q_body}\n\
+             procedure main\n  from v0 == 0 do v0 += 1; {} loop skip until v0 == 30;\n  v0 -= 30;\n  call p\n",
+            hot.join("; ")
+        ))
+    };
+    let (m0, m1, m2) = (
+        mk(1, "v31 += v25"),
+        mk(2, "v31 += v25"),
+        mk(1, "v25 += v31"),
+    );
+    let layout = |m: &Module| compile(&wf::check(m).unwrap()).unwrap().layout;
+    assert_ne!(layout(&m0), layout(&m1), "the step moves the layout");
+    assert_ne!(layout(&m0), layout(&m2), "the callee's write moves it");
+    let s0 = sizes(&m0);
+    let (s1, _, _) = check_recount_step(&s0, &m1, Some(0), "step 1 -> 2");
+    let (s2, _, _) = check_recount_step(&s1, &m0, Some(0), "step 2 -> 1");
+    let _ = check_recount_step(&s2, &m2, Some(1), "callee writes the counter");
+}

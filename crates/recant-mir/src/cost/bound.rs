@@ -57,6 +57,19 @@ pub fn writes(m: &Module) -> Vec<Vec<bool>> {
     }
 }
 
+/// The store variables `p` may write, with `writes` the write sets of the
+/// procedures it calls ([`writes`] is the least fixpoint of this over a
+/// module).
+pub fn proc_writes(p: &Proc, n: usize, writes: &[Vec<bool>]) -> Vec<bool> {
+    let mut row = vec![false; n];
+    for blk in &p.blocks {
+        for (k, d) in deltas(blk, n, writes).into_iter().enumerate() {
+            row[k] |= d != Delta::Off(0);
+        }
+    }
+    row
+}
+
 /// What a forward pass of `blk` does to each of the `n` store variables,
 /// with `writes` the callees' write sets. A call writes what its callee
 /// writes; a memory access or a burn writes its variable; and a value

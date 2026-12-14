@@ -1,4 +1,4 @@
-//! Loop-depth-weighted variable access scoring for spilled register
+//! Loop-weighted variable access scoring for spilled register
 //! allocation (#624).
 //!
 //! When a module has more than [`super::MAX_RESIDENT`] variables and must
@@ -7,18 +7,18 @@
 //! `super::pressure`, #731) and cold setup/teardown or unused variables live
 //! in the spill frame. [`walk`] shows each piece of code to both.
 //!
-//! - Each block's loop nesting depth `d` is computed from `begin` using the
+//! - The loops around each block are found from `begin` using the
 //!   structured region rules (`recant_mir::regions`): entering a `Region::Loop`
-//!   head via its entry label (`labels[0]`) increments `d`, and exiting a
-//!   `Region::Loop` tail via its exit label (`labels[0]`) decrements `d`.
+//!   head via its entry label (`labels[0]`) enters the loop, and exiting a
+//!   `Region::Loop` tail via its exit label (`labels[0]`) leaves it.
 //!   A loop whose exit condition or entry assertion is a nonzero literal
 //!   (e.g. the lifter's one-iteration mark `from k == 0 do k += 1 loop skip
 //!   until 1` and its inverse, #743) runs its body once and never completes
-//!   a return to its top, so it adds no depth: its blocks weigh what the
+//!   a return to its top, so it weighs 1: its blocks weigh what the
 //!   code around it weighs (as `recant_mir::cost::graph` reads a literal
 //!   fork as one-way).
-//! - A block at loop depth `d` contributes weight
-//!   `LOOP_BASE^min(d, MAX_DEPTH)` (saturating arithmetic, clamped to
+//! - A block contributes the product of the trip weights of the loops
+//!   around it (`weight_graph`, #2048; saturating, clamped to
 //!   `MAX_WEIGHT`).
 //! - Reachable call targets (`Target::Main` and reachable `call`/`uncall`
 //!   callees) propagate call-site weights inter-procedurally from `main`;
@@ -34,7 +34,7 @@
 
 use super::MAX_BASE;
 use super::pressure::{self, Piece};
-use super::weight_graph::{MAX_WEIGHT, depth_weight, proc_weights, reachable};
+use super::weight_graph::{self, MAX_WEIGHT, proc_weights, reachable};
 use crate::flow::mem::expr_range;
 use recant_mir::ids::IdMap;
 use recant_mir::ir::{Block, Expr, FlagOp, Instr, Link, Module, Value};
@@ -270,17 +270,17 @@ pub(super) fn walk_block_with(
 /// Show `visit` every piece of code of every reachable block of `m` that has
 /// work, in order.
 pub(super) fn walk(m: &Module, visit: &mut dyn FnMut(Visit<'_>)) {
-    let procs = reachable(m);
+    let procs = reachable(m, &weight_graph::module_writes(m).unwrap_or_default());
     let pweights = proc_weights(&procs);
     let mut touched = Vec::with_capacity(16);
     let mut val_to_var: IdMap<Value, usize> = IdMap::default();
 
-    for ((_, code, depths), pw) in procs.iter().zip(pweights) {
+    for ((_, code, loop_weights), pw) in procs.iter().zip(pweights) {
         if pw == 0 {
             continue;
         }
         for (b, blk) in code.blocks.iter().enumerate() {
-            let w = pw.saturating_mul(depth_weight(depths[b])).min(MAX_WEIGHT);
+            let w = pw.saturating_mul(loop_weights[b]).min(MAX_WEIGHT);
             walk_block_with(blk, w, &mut touched, &mut val_to_var, visit);
         }
     }
@@ -326,7 +326,7 @@ pub(super) fn rank_and_stretches(m: &Module) -> (Vec<usize>, usize, Vec<Vec<Piec
     (ranked, forced, stretches)
 }
 
-/// Loop-depth-weighted access score and `park`/`wake` residency flag for every
+/// Loop-weighted access score and `park`/`wake` residency flag for every
 /// store variable `0..m.vars.len()`.
 fn score_module(m: &Module) -> (Vec<u64>, Vec<bool>) {
     let nvars = m.vars.len();
@@ -358,7 +358,7 @@ fn score_module(m: &Module) -> (Vec<u64>, Vec<bool>) {
     (scores, parked)
 }
 
-/// Loop-depth-weighted access score for every variable `0..m.vars.len()`.
+/// Loop-weighted access score for every variable `0..m.vars.len()`.
 pub fn weights(m: &Module) -> Vec<u64> {
     score_module(m).0
 }

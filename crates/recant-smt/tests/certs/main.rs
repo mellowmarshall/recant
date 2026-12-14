@@ -43,6 +43,7 @@ mod backend_memory_stop;
 mod backend_pow2_guard;
 mod backend_range;
 mod backend_range_called;
+mod backend_range_closed;
 mod backend_split;
 mod backend_zero;
 mod backend_zero_kernels;

@@ -50,7 +50,7 @@ recant profile spec/apps/grid_phasor.rc --core --params crates/recant-energy/par
 cargo test -p recant-cli --test cli -- --ignored tier2_app_grid_phasor
 ```
 
-Set the key and the nonce with `--set device_key[0]=...` and `--set link_nonce[0]=...`. One frame is 1,164,533 PISA-T instructions. This is more than the 1,000,000 steps of `recant test`, so the frames run in the Tier 2 test with `--steps`. The test runs eight frames: the four `harmonic::TEST_WAVEFORMS`, three waveforms that trip only bit 3, only bit 7 and only the THD bit, and one random full-range frame. Each packet must be equal to `recant_workloads::aead::seal` of the reference record. `--opt` does not change this program (its R-MIR and PISA-T are byte-identical), so only the random frame also runs with `--opt`. Then a receiver that calls `aead_open` opens the packets of the first and the random frame on both engines: each gives `ok = 1` and the record, and gives `ok = 0` and a zero record when one ciphertext bit or one tag bit is changed. The Tier 1 tests check format, lint, docs, the `#[budget]` limits, the erased bits of each procedure, and the Q15 range.
+Set the key and the nonce with `--set device_key[0]=...` and `--set link_nonce[0]=...`. One frame is 1,146,417 PISA-T instructions. This is more than the 1,000,000 steps of `recant test`, so the frames run in the Tier 2 test with `--steps`. The test runs eight frames: the four `harmonic::TEST_WAVEFORMS`, three waveforms that trip only bit 3, only bit 7 and only the THD bit, and one random full-range frame. Each packet must be equal to `recant_workloads::aead::seal` of the reference record. `--opt` does not change this program (its R-MIR and PISA-T are byte-identical), so only the random frame also runs with `--opt`. Then a receiver that calls `aead_open` opens the packets of the first and the random frame on both engines: each gives `ok = 1` and the record, and gives `ok = 0` and a zero record when one ciphertext bit or one tag bit is changed. The Tier 1 tests check format, lint, docs, the `#[budget]` limits, the erased bits of each procedure, and the Q15 range.
 
 ### Ledger of one frame
 
@@ -58,23 +58,23 @@ Set the key and the nonce with `--set device_key[0]=...` and `--set link_nonce[0
 
 | | 10 MHz (`stage2-10MHz`, CALIBRATED) | 1 MHz (`stage2-1MHz`, UNCALIBRATED) |
 |---|---|---|
-| Cycles | 5,822,671 | 5,822,671 |
-| Instructions retired | 1,164,533 | 1,164,533 |
-| Time per frame | 0.58 s | 5.82 s |
-| Frames per second, one context | 1.72 | 0.172 |
+| Cycles | 5,732,091 | 5,732,091 |
+| Instructions retired | 1,146,417 | 1,146,417 |
+| Time per frame | 0.57 s | 5.73 s |
+| Frames per second, one context | 1.74 | 0.174 |
 | η | 0.9455, 0.977, 0.9836 | 0.9624, 0.9768, 0.9826 |
-| Core, all contexts held | 42.5..46.2, 19.8..21.4, 15.0..16.2 | 25.2..27.1, 17.7..18.9, 14.7..15.6 |
-| Core, idle contexts stopped | 15.6..17.3, 7.2..8.0, 5.5..6.1 | 9.3..10.1, 6.6..7.1, 5.4..5.8 |
-| Restated core, all held | 52.7..60.3, 24.3..27.8, 18.4..21.0 | 31.2..34.8, 21.8..24.1, 18.0..19.8 |
+| Core, all contexts held | 41.8..45.5, 19.4..21.0, 14.7..15.9 | 24.8..26.7, 17.4..18.6, 14.5..15.3 |
+| Core, idle contexts stopped | 15.3..17.0, 7.1..7.9, 5.4..6.0 | 9.2..10.0, 6.5..7.0, 5.4..5.8 |
+| Restated core, all held | 51.8..59.3, 23.9..27.4, 18.1..20.7 | 30.7..34.3, 21.4..23.7, 17.7..19.5 |
 | Data-bank bits | 44,288 | 44,288 |
-| Data banks (apart) | 266.7..286.7, 124.1..132.5, 94.2..100.2 | 158.4..168.4, 111.4..117.5, 92.4..97.0 |
-| IF, MEM (apart) | 0.38..0.93, 0.08..0.19 | 20.1..58.9, 4.0..11.8 |
+| Data banks (apart) | 262.5..282.3, 122.1..130.5, 92.7..98.7 | 155.9..165.8, 109.6..115.7, 91.0..95.5 |
+| IF, MEM (apart) | 0.37..0.92, 0.07..0.18 | 19.8..58.0, 3.9..11.3 |
 | Erased bits | 1984 (62 words) | 1984 (62 words) |
 | Erasure energy (apart) | 0.00094..0.00243 | 0.00094..0.00243 |
 
 The AEAD seal, forward and undo, is 425,238 of the frame's PISA-T instructions (37 %): the frame minus the same frame without the seal. The CRC-32 and the ChaCha20 of format 1 were 425,019, and the whole frame is 0.24 % longer than in format 1 (1,161,785 instructions). The seal's state, MAC data and Poly1305 history add 9,728 data-bank bits (34,560 before), and the data banks are the largest energy term.
 
-**One core cannot keep up with a 50 Hz grid.** It does 1.72 frames per second at 10 MHz and 0.172 at 1 MHz, but the grid gives 50 cycles per second (60 at 60 Hz). Thus at 10 MHz one core examines one grid cycle in 29 (one in 35 at 60 Hz). The core has five contexts. One frame uses one context, and each context retires one instruction in five cycles. If each of the five contexts runs its own frame, the limit is about 8.6 frames per second at 10 MHz. That figure is an estimate; the profile measures one context.
+**One core cannot keep up with a 50 Hz grid.** It does 1.74 frames per second at 10 MHz and 0.174 at 1 MHz, but the grid gives 50 cycles per second (60 at 60 Hz). Thus at 10 MHz one core examines one grid cycle in 29 (one in 34 at 60 Hz). The core has five contexts. One frame uses one context, and each context retires one instruction in five cycles. If each of the five contexts runs its own frame, the limit is about 8.7 frames per second at 10 MHz. That figure is an estimate; the profile measures one context.
 
 ### Erased bits
 

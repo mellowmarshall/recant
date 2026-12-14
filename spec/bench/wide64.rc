@@ -1,0 +1,47 @@
+//! 64-bit add, subtract, multiply, shifts and rotations by constant and
+//! variable counts, and unsigned and signed compares, `n` rounds over a
+//! xorshift-style state; the output is the low and high word of `acc`.
+edition "2027"
+
+n: u32
+a: u64
+b: u64
+c: u64
+s: i64
+acc: u64
+lo: u32
+hi: u32
+
+fn main() {
+  in_exch n
+  a ^= 0x9E3779B97F4A7C15
+  b ^= 0xD1B54A32D192ED03
+  for i in 0..n {
+    a += b
+    b -= a >> 7
+    c ^= a * b
+    b rotl= 13
+    a ^= c << 9
+    c ^= b >> (i & 63)
+    a ^= b << ((i * 7) & 63)
+    b rotr= i & 63
+    s += (c as i64) >>$ (i & 31)
+    if a < b {
+      acc += c
+    } else {
+      acc ^= c
+    }
+    if s <$ (b as i64) {
+      acc rotl= 1
+    }
+    c ^= a * b
+    c ^= b >> (i & 63)
+  }
+  lo ^= acc as u32
+  hi ^= (acc >> 32) as u32
+  out_commit lo
+  out_commit hi
+}
+
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] in [3] -> [3, 4208470903, 1242608159, 3478409146, 3063515571, 3133909091, 4152778059, 2218097723, 684841242, 1476328564, 1262618606, 1476328564, 1262618606, 0] out [1476328564, 1262618606] with fuel 12 with budget 12 with horizon
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] in [0] -> [0, 2135587861, 2654435769, 3516067075, 3518319154, 0, 0, 0, 0, 0, 0, 0, 0, 0] out [0, 0] with fuel 12 with budget 12 with horizon

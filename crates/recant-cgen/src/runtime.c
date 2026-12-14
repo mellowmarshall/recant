@@ -169,6 +169,68 @@ static inline RC_UNUSED uint32_t rc_rotr(uint32_t h, uint32_t k)
     return (h >> k) | (uint32_t)(h << ((32u - k) & 31u));
 }
 
+#define RC_SIGN64 ((uint64_t)1 << 63)
+
+static inline RC_UNUSED uint64_t rc_w64(uint32_t lo, uint32_t hi)
+{
+    return (uint64_t)hi << 32 | lo;
+}
+
+#if defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+#define RC_LE64 1
+#else
+#define RC_LE64 0
+#endif
+
+static inline RC_UNUSED uint64_t rc_get64(const uint32_t *p)
+{
+    uint64_t x;
+    if (RC_LE64) {
+        memcpy(&x, p, sizeof x);
+        return x;
+    }
+    return rc_w64(p[0], p[1]);
+}
+
+static inline RC_UNUSED void rc_put64(uint32_t *p, uint64_t x)
+{
+    if (RC_LE64) {
+        memcpy(p, &x, sizeof x);
+        return;
+    }
+    p[0] = (uint32_t)x;
+    p[1] = (uint32_t)(x >> 32);
+}
+
+static inline RC_UNUSED uint64_t rc_shl64(uint64_t x, uint32_t k, uint32_t k_hi)
+{
+    return k_hi == 0u && k < 64u ? x << k : 0u;
+}
+
+static inline RC_UNUSED uint64_t rc_shr64(uint64_t x, uint32_t k, uint32_t k_hi)
+{
+    return k_hi == 0u && k < 64u ? x >> k : 0u;
+}
+
+static inline RC_UNUSED uint64_t rc_sar64(uint64_t x, uint32_t k, uint32_t k_hi)
+{
+    uint32_t j = k_hi == 0u && k < 63u ? k : 63u;
+    uint64_t fill = (x & RC_SIGN64) ? ~(~(uint64_t)0 >> j) : 0u;
+    return (x >> j) | fill;
+}
+
+static inline RC_UNUSED uint64_t rc_rotl64(uint64_t x, uint32_t k)
+{
+    k &= 63u;
+    return (x << k) | (x >> ((64u - k) & 63u));
+}
+
+static inline RC_UNUSED uint64_t rc_rotr64(uint64_t x, uint32_t k)
+{
+    k &= 63u;
+    return (x >> k) | (x << ((64u - k) & 63u));
+}
+
 static inline RC_UNUSED uint32_t rc_div(uint32_t a, uint32_t b)
 {
     if (b == 0u) {

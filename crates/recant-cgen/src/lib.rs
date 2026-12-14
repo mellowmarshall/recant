@@ -5,6 +5,9 @@ mod footprint;
 mod shape;
 mod stmt;
 mod vars;
+mod wide_forms;
+mod wide_fuse;
+mod wide_lift;
 
 use recant_mir::invert;
 use recant_mir::ir::{Dir, Instr, Module, Proc};

@@ -341,8 +341,24 @@ fn corner_set_core(params: &str, set: &str, name: &str, corner: (&str, &str)) ->
         let line = format!("  {name:<22} [I]  {source}\n");
         assert!(text.out.contains(&line), "{line}\n{}", text.out);
     }
+    let vt = "assume corner-sram-vt-tt";
+    let (_, source) = notes
+        .iter()
+        .find(|(n, _)| n == vt)
+        .unwrap_or_else(|| panic!("{vt}"));
+    assert!(
+        source.contains("SRAM Vt shift fitted at TT 25 °C"),
+        "{source}"
+    );
+    let note = format!("{{\"name\":{},\"source\":{}}}", string(vt), string(source));
+    assert!(out.contains(&note), "{note}\n{out}");
+    let line = format!("  {vt:<22} [I]  {source}\n");
+    assert!(text.out.contains(&line), "{line}\n{}", text.out);
     let omitted = set.omitted.as_deref().expect("omitted");
     assert!(omitted.contains("standing hold (TT value, no run at this corner: "));
+    assert!(
+        omitted.contains("the TT 25 °C fit in this corner's runs, [I], assume corner-sram-vt-tt")
+    );
     assert!(
         out.contains(&format!("\"omitted\":{},\"assumed\":[", string(omitted))),
         "{out}"

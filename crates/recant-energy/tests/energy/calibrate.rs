@@ -291,6 +291,22 @@ fn corner_set(file: &str, name: &str, corner: Corner) -> (Params, (f64, f64)) {
             && set.e_cell.source.contains("assume corner-cmos-tt")
     );
     assert!(set.d.source.contains("assume corner-r-tt"));
+    let sram = "SRAM Vt shift fitted at TT 25 °C";
+    for source in [&set.e_cell.source, &set.d.source] {
+        assert!(
+            source.contains(sram) && source.contains("assume corner-sram-vt-tt"),
+            "{source}"
+        );
+    }
+    let (_, vt) = set
+        .assumptions
+        .iter()
+        .find(|(n, _)| n == "corner-sram-vt-tt")
+        .expect("assume corner-sram-vt-tt");
+    assert!(
+        vt.contains(sram) && vt.contains("SRAM shift at TT only"),
+        "{vt}"
+    );
     assert_eq!((set.e_cell.tag, set.d.tag), (Tag::SimOnI, Tag::SimOnI));
     assert_eq!(set.eta.0, tt.eta.0);
     assert_eq!(set.eta.1.tag, Tag::I);
@@ -324,12 +340,15 @@ fn corner_set(file: &str, name: &str, corner: Corner) -> (Params, (f64, f64)) {
     assert!(
         omitted.contains(&format!("every corner but {c} {t} °C"))
             && omitted.contains("SS -40 °C, SS 125 °C and FF -40 °C only")
-            && omitted.contains("standing hold (TT value, no run at this corner: 477.6..1965.7 aJ"),
+            && omitted.contains("standing hold (TT value, no run at this corner: 477.6..1965.7 aJ")
+            && omitted
+                .contains("the TT 25 °C fit in this corner's runs, [I], assume corner-sram-vt-tt"),
         "{omitted}"
     );
     let tt_omitted = tt.omitted.as_deref().expect("omitted");
     assert!(
-        tt_omitted.contains("5.5..5.9x; the corner sets stage2-10MHz-SS125 and stage2-10MHz-FFm40"),
+        tt_omitted
+            .contains("5.50..5.86x; the corner sets stage2-10MHz-SS125 and stage2-10MHz-FFm40"),
         "{tt_omitted}"
     );
     let ratio = (set.e_cell.lo / tt.e_cell.lo, set.e_cell.hi / tt.e_cell.hi);

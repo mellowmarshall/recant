@@ -21,7 +21,7 @@ impl Reader<'_> {
         span: Span,
     ) -> Result<Vec<RawStmt>, Diagnostic> {
         let rotate = matches!(op, UpdateOp::Rotl | UpdateOp::Rotr);
-        let rhs = self.read_value(rhs, (!rotate).then_some(ty))?;
+        let rhs = crate::narrow_wrap::wrap(self.read_value(rhs, (!rotate).then_some(ty))?)?;
         let locals = &mut *self.locals.borrow_mut();
         locals.secret_update_wide(op, target, &rhs.taint);
         let pair = locals.wide_words(target);
@@ -43,7 +43,7 @@ impl Reader<'_> {
         span: Span,
     ) -> Result<Vec<RawStmt>, Diagnostic> {
         let rotate = matches!(op, UpdateOp::Rotl | UpdateOp::Rotr);
-        let rhs = self.read_value(rhs, (!rotate).then_some(ty))?;
+        let rhs = crate::narrow_wrap::wrap(self.read_value(rhs, (!rotate).then_some(ty))?)?;
         let locals = &mut *self.locals.borrow_mut();
         locals.secret_update(op, &array, &rhs.taint, true);
         let operand = if rotate {

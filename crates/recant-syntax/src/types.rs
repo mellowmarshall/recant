@@ -12,9 +12,10 @@ use crate::grammar::Rule;
 ///
 /// Types are checked statically for signedness, operator choice, shift widths,
 /// literal/`const` ranges, and exact by-reference matching, then erased to core
-/// 32-bit words with zero hidden masks or conversions (Law L4). Run-time
-/// arithmetic stays 32-bit modular; narrow-type and `bool` value ranges are
-/// enforced by contracts or explicit `assert`s rather than implicit wrapping.
+/// 32-bit words with zero hidden conversions (Law L4). Run-time arithmetic is
+/// 32-bit modular; a narrow result is wrapped to its width only before an
+/// operation reads its high bits ([`crate::narrow_wrap`]). Stored narrow-type
+/// and `bool` value ranges are enforced by contracts or explicit `assert`s.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) enum ScalarType {
     /// Untyped 32-bit word (default when no type annotation is written).

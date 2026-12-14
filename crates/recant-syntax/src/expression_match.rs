@@ -16,7 +16,8 @@ impl Reader<'_> {
         expression: &Cst,
     ) -> Result<Vec<RawStmt>, Diagnostic> {
         let span = self.span(node);
-        let (mut value, reads) = self.capture_reads(|| self.read_value(expression, None))?;
+        let (mut value, reads) =
+            self.capture_reads(|| crate::narrow_wrap::wrap(self.read_value(expression, None)?))?;
         value.ty = match value.ty {
             ExprType::Literal(_) | ExprType::UntypedInt(_) => ExprType::Known(ScalarType::Word),
             ExprType::Predicate => ExprType::Known(ScalarType::Bool),

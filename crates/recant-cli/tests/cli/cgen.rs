@@ -178,6 +178,7 @@ fn native_c_matches_the_run_lines_of_each_kind_of_program() {
         "examples/scoped/crc32_byte.rc",
         "arithmetic/words.rc",
         "io/stream.rc",
+        "ed2027/narrow_wrap.rc",
     ];
     for k in kinds {
         assert!(check(&spec().join(k)) > 0, "{k}: no run line checked");

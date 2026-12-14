@@ -121,7 +121,7 @@ impl Reader<'_> {
     }
 }
 
-fn normalized(lo: Expr, ty: ScalarType, span: Span) -> Expr {
+pub(crate) fn normalized(lo: Expr, ty: ScalarType, span: Span) -> Expr {
     match ty {
         ScalarType::Bool => nonzero(lo, span),
         ScalarType::U8 | ScalarType::U16 => {
@@ -162,11 +162,9 @@ fn depth(expr: &Expr) -> usize {
     }
 }
 
-pub(crate) fn convert(
-    mut value: Value,
-    target: ScalarType,
-    span: Span,
-) -> Result<Value, Diagnostic> {
+pub(crate) fn convert(value: Value, target: ScalarType, span: Span) -> Result<Value, Diagnostic> {
+    let wrapped = value.unwrapped;
+    let mut value = crate::narrow_wrap::wrap(value)?;
     let previous = value.depth;
     let source = match value.ty {
         ExprType::Known(ty) => ty,
@@ -194,7 +192,8 @@ pub(crate) fn convert(
                 target,
                 ScalarType::I8 | ScalarType::U8 | ScalarType::I16 | ScalarType::U16
             );
-            let lo = if narrow && source != ScalarType::Bool {
+            let widens = wrapped && source.width() < target.width();
+            let lo = if narrow && source != ScalarType::Bool || wrapped {
                 lo
             } else {
                 normalized(lo, source, span)
@@ -215,6 +214,8 @@ pub(crate) fn convert(
                     }
                 });
                 (lo, Some(hi))
+            } else if widens && !(source.is_signed() && target.is_unsigned()) {
+                (lo, None)
             } else {
                 (normalized(lo, target, span), None)
             }

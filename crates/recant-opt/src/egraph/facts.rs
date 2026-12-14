@@ -107,6 +107,12 @@ pub(super) fn make(parent: &[Id], facts: &[Facts], n: &Node) -> Facts {
                 }),
             },
         },
+        Node::Wide(lane, args) => match args.map(|a| of(a).word) {
+            [Some(a0), Some(a1), Some(b0), Some(b1)] => lane
+                .word([a0, a1, b0, b1])
+                .map_or_else(Facts::default, known),
+            _ => Facts::default(),
+        },
         Node::Shift(op, a, k) => {
             let fa = of(a);
             if let Some(w) = fa.word {

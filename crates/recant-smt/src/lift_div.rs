@@ -551,6 +551,7 @@ fn replaced(e: &Expr, from: &Expr, to: &Expr) -> Expr {
             **a = replaced(a, from, to);
             **b = replaced(b, from, to);
         }
+        ExprKind::Wide(_, args) => args.iter_mut().for_each(|a| *a = replaced(a, from, to)),
         ExprKind::Lit(_) | ExprKind::Var(_) => {}
     }
     out

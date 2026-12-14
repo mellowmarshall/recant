@@ -199,5 +199,6 @@ fn reanchor_expr(e: &mut Expr, span: Span) {
             reanchor_expr(b, span);
         }
         ExprKind::Not(a) | ExprKind::Shift(_, a, _) => reanchor_expr(a, span),
+        ExprKind::Wide(_, args) => args.iter_mut().for_each(|a| reanchor_expr(a, span)),
     }
 }

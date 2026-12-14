@@ -357,6 +357,23 @@ impl Locals {
 }
 
 impl Reader<'_> {
+    pub(crate) fn declassify_value(
+        &self,
+        n: &Cst,
+        wide: Option<crate::types::ScalarType>,
+        atoms: &impl Fn(&Cst) -> Option<crate::read_expr::Value>,
+        span: Span,
+    ) -> Result<crate::read_expr::Value, Diagnostic> {
+        let [inner] = crate::read::kids(n, crate::grammar::Rule::Expression)[..] else {
+            return Err(self.odd(n));
+        };
+        let mut value = self.read_value_atoms(inner, wide, atoms)?;
+        value.set_span(span);
+        value.taint = None;
+        value.depth += 1;
+        Ok(value)
+    }
+
     /// The taint of the place `n`, read as `e`: the place as written when
     /// its word is secret.
     pub(crate) fn place_taint(&self, n: &Cst, e: &Expr, wide: bool) -> Result<Taint, Diagnostic> {

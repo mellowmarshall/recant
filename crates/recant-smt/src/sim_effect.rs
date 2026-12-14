@@ -516,6 +516,7 @@ fn reads(e: &Expr, k: usize) -> bool {
         Expr::Val(v) => v.0 as usize == k,
         Expr::Bin(_, a, b) => reads(a, k) || reads(b, k),
         Expr::Not(a) | Expr::Shift(_, a, _) => reads(a, k),
+        Expr::Wide(_, args) => args.iter().any(|a| reads(a, k)),
     }
 }
 

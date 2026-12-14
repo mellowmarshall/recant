@@ -77,6 +77,7 @@ mod tests {
                     walk(b, v);
                 }
                 ExprKind::Shift(_, a, _) | ExprKind::Not(a) => walk(a, v),
+                ExprKind::Wide(_, args) => args.iter_mut().for_each(|a| walk(a, v)),
                 ExprKind::Lit(_) => {}
             }
         }

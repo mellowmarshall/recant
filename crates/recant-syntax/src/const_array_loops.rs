@@ -66,6 +66,10 @@ pub(crate) fn constant(expr: &Expr) -> Option<u32> {
             ShiftOp::Left => constant(a)?.checked_shl(*k).unwrap_or(0),
             ShiftOp::Right => constant(a)?.checked_shr(*k).unwrap_or(0),
         }),
+        ExprKind::Wide(lane, args) => {
+            let [a0, a1, b0, b1] = &**args;
+            lane.word([constant(a0)?, constant(a1)?, constant(b0)?, constant(b1)?])
+        }
         ExprKind::Var(_) => None,
     }
 }

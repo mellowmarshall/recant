@@ -145,6 +145,7 @@ fn value(e: &Expr, env: &HashMap<String, u32>) -> u32 {
         ExprKind::Lit(v) => *v,
         ExprKind::Var(n) => env.get(&n.text).copied().unwrap_or(0),
         ExprKind::Not(a) => u32::from(value(a, env) == 0),
+        ExprKind::Wide(lane, _) => panic!("no word for {lane:?}"),
         ExprKind::Shift(ShiftOp::Left, a, k) => value(a, env).checked_shl(*k).unwrap_or(0),
         ExprKind::Shift(ShiftOp::Right, a, k) => value(a, env).checked_shr(*k).unwrap_or(0),
         ExprKind::Bin(op, a, b) => {

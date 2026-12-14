@@ -39,6 +39,7 @@ fn observed(e: &Expr, out: &mut Vec<(usize, u32)>) {
             observed(b, out);
         }
         Expr::Not(a) | Expr::Shift(_, a, _) => observed(a, out),
+        Expr::Wide(_, args) => args.iter().for_each(|a| observed(a, out)),
     }
 }
 

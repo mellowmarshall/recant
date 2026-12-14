@@ -154,6 +154,7 @@ impl<'a> Direct<'a, '_> {
                 self.expr(b);
             }
             ExprKind::Not(a) | ExprKind::Shift(_, a, _) => self.expr(a),
+            ExprKind::Wide(_, args) => args.iter().for_each(|a| self.expr(a)),
         }
     }
 

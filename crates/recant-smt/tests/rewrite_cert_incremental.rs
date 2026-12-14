@@ -60,6 +60,7 @@ fn bump_first_lit_in_proc(p: &mut Proc) -> bool {
             }
             Expr::Bin(_, a, b) => bump(a) || bump(b),
             Expr::Not(a) | Expr::Shift(_, a, _) => bump(a),
+            Expr::Wide(_, args) => args.iter_mut().any(bump),
             Expr::Val(_) => false,
         }
     }

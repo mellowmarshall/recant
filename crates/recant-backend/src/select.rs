@@ -75,6 +75,7 @@
 
 mod arithmetic;
 mod patterns;
+mod wide;
 
 pub(crate) use patterns::{is_nonzero_eq, is_zero_eq, match_branch_ne};
 
@@ -516,6 +517,7 @@ impl<'a> Sel<'a> {
                 }
             }),
             Expr::Not(a) => self.xor_not(d, a),
+            Expr::Wide(lane, args) => self.wide(d, *lane, args),
             Expr::Shift(op, a, k) => {
                 if *k < 32 {
                     let (left, sh) = (*op == ShiftOp::Left, *k);

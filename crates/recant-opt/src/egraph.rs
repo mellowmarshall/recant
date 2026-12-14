@@ -40,7 +40,7 @@ pub use index::OpIndex;
 
 use crate::pattern::Build;
 use node_hash::NodeHash;
-use recant_mir::ir::{BinOp, Expr, ShiftOp, Value};
+use recant_mir::ir::{BinOp, Expr, Lane, ShiftOp, Value};
 use std::collections::{HashMap, HashSet};
 
 /// A class.
@@ -59,6 +59,8 @@ pub enum Node {
     Not(Id),
     /// A shift by a constant.
     Shift(ShiftOp, Id, u32),
+    #[doc = "One lane of a 64-bit operation on two lane pairs."]
+    Wide(Lane, [Id; 4]),
 }
 
 /// The e-graph.
@@ -86,6 +88,7 @@ fn canon(parent: &[Id], n: Node) -> Node {
         Node::Bin(op, a, b) => Node::Bin(op, find_in(parent, a), find_in(parent, b)),
         Node::Not(a) => Node::Not(find_in(parent, a)),
         Node::Shift(op, a, k) => Node::Shift(op, find_in(parent, a), k),
+        Node::Wide(lane, args) => Node::Wide(lane, args.map(|a| find_in(parent, a))),
     }
 }
 
@@ -188,6 +191,7 @@ impl EGraph {
             }
             Expr::Not(a) => Node::Not(self.add_expr(a)),
             Expr::Shift(op, a, k) => Node::Shift(*op, self.add_expr(a), *k),
+            Expr::Wide(lane, args) => Node::Wide(*lane, args.each_ref().map(|a| self.add_expr(a))),
         };
         self.add(n)
     }

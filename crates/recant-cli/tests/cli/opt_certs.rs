@@ -57,6 +57,7 @@ fn flip(e: &mut Expr) -> bool {
             }
             Expr::Bin(_, a, b) => lit(a) || lit(b),
             Expr::Not(a) | Expr::Shift(_, a, _) => lit(a),
+            Expr::Wide(_, args) => args.iter_mut().any(lit),
             Expr::Val(_) => false,
         }
     }
@@ -72,6 +73,7 @@ fn flip(e: &mut Expr) -> bool {
             },
             Expr::Bin(_, a, b) => shift(a) || shift(b),
             Expr::Not(a) => shift(a),
+            Expr::Wide(_, args) => args.iter_mut().any(shift),
             Expr::Lit(_) | Expr::Val(_) => false,
         }
     }

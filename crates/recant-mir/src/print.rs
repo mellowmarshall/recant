@@ -79,6 +79,17 @@ pub fn expr(e: &Expr) -> String {
         Expr::Bin(op, a, b) => format!("({} {} {})", expr(a), op.spelling(), expr(b)),
         Expr::Not(a) => format!("{}{}", NOT_OP, expr(a)),
         Expr::Shift(op, a, k) => format!("({} {} {k})", expr(a), op.spelling()),
+        Expr::Wide(lane, args) => {
+            let [a0, a1, b0, b1] = &**args;
+            format!(
+                "{}({}, {}, {}, {})",
+                lane.spelling(),
+                expr(a0),
+                expr(a1),
+                expr(b0),
+                expr(b1)
+            )
+        }
     }
 }
 

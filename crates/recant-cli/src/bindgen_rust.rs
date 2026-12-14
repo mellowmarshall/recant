@@ -137,6 +137,7 @@ fn expr(e: &Expr) -> String {
         Expr::Lit(v) => format!("{v}u32"),
         Expr::Val(v) => format!("v[{}]", v.0),
         Expr::Not(a) => format!("u32::from({} == 0)", expr(a)),
+        Expr::Wide(..) => unreachable!("host bindings refuse 64-bit lane operations"),
         Expr::Shift(op, a, n) => {
             let op = if *op == ShiftOp::Left {
                 "checked_shl"

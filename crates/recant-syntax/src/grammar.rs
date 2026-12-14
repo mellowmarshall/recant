@@ -326,6 +326,10 @@ pub enum Rule {
     ProductOperator,
     /// `times`
     Times,
+    /// `high times`
+    HighTimes,
+    /// `signed high times`
+    SignedHighTimes,
     /// `divide`
     Divide,
     /// `remainder`
@@ -348,6 +352,8 @@ pub enum Rule {
     OldValue,
     /// `declassify value`
     DeclassifyValue,
+    /// `lane operation`
+    LaneOperation,
     /// `memory read`
     MemoryRead,
     /// `array read`
@@ -660,7 +666,7 @@ pub enum Rule {
 
 impl Rule {
     /// Every production, in the order of the grammar file.
-    pub const ALL: [Rule; 324] = [
+    pub const ALL: [Rule; 327] = [
         Rule::Program,
         Rule::ModuleHeader,
         Rule::EditionDeclaration,
@@ -820,6 +826,8 @@ impl Rule {
         Rule::CastType,
         Rule::ProductOperator,
         Rule::Times,
+        Rule::HighTimes,
+        Rule::SignedHighTimes,
         Rule::Divide,
         Rule::Remainder,
         Rule::SignedDivide,
@@ -831,6 +839,7 @@ impl Rule {
         Rule::Primary,
         Rule::OldValue,
         Rule::DeclassifyValue,
+        Rule::LaneOperation,
         Rule::MemoryRead,
         Rule::ArrayRead,
         Rule::ByteLiteralRead,
@@ -1149,6 +1158,8 @@ impl Rule {
             Rule::CastType => "cast type",
             Rule::ProductOperator => "product operator",
             Rule::Times => "times",
+            Rule::HighTimes => "high times",
+            Rule::SignedHighTimes => "signed high times",
             Rule::Divide => "divide",
             Rule::Remainder => "remainder",
             Rule::SignedDivide => "signed divide",
@@ -1160,6 +1171,7 @@ impl Rule {
             Rule::Primary => "primary",
             Rule::OldValue => "old value",
             Rule::DeclassifyValue => "declassify value",
+            Rule::LaneOperation => "lane operation",
             Rule::MemoryRead => "memory read",
             Rule::ArrayRead => "array read",
             Rule::ByteLiteralRead => "byte literal read",
@@ -1479,6 +1491,8 @@ impl Rule {
             Rule::CastType => &BODY_CAST_TYPE,
             Rule::ProductOperator => &BODY_PRODUCT_OPERATOR,
             Rule::Times => &BODY_TIMES,
+            Rule::HighTimes => &BODY_HIGH_TIMES,
+            Rule::SignedHighTimes => &BODY_SIGNED_HIGH_TIMES,
             Rule::Divide => &BODY_DIVIDE,
             Rule::Remainder => &BODY_REMAINDER,
             Rule::SignedDivide => &BODY_SIGNED_DIVIDE,
@@ -1490,6 +1504,7 @@ impl Rule {
             Rule::Primary => &BODY_PRIMARY,
             Rule::OldValue => &BODY_OLD_VALUE,
             Rule::DeclassifyValue => &BODY_DECLASSIFY_VALUE,
+            Rule::LaneOperation => &BODY_LANE_OPERATION,
             Rule::MemoryRead => &BODY_MEMORY_READ,
             Rule::ArrayRead => &BODY_ARRAY_READ,
             Rule::ByteLiteralRead => &BODY_BYTE_LITERAL_READ,
@@ -1709,6 +1724,8 @@ impl Rule {
             Rule::Plus => Some("+"),
             Rule::Minus => Some("-"),
             Rule::Times => Some("*"),
+            Rule::HighTimes => Some("*^"),
+            Rule::SignedHighTimes => Some("*^$"),
             Rule::Divide => Some("/"),
             Rule::Remainder => Some("%"),
             Rule::SignedDivide => Some("/$"),
@@ -1892,8 +1909,10 @@ static BODY_MINUS: Node = Node::Term("-");
 static BODY_PRODUCT: Node = Node::Seq(&[Node::Ref(Rule::Cast), Node::Rep(&Node::Seq(&[Node::Ref(Rule::ProductOperator), Node::Ref(Rule::Cast)]))]);
 static BODY_CAST: Node = Node::Seq(&[Node::Ref(Rule::Unary), Node::Rep(&Node::Seq(&[Node::Term("as"), Node::Ref(Rule::CastType)]))]);
 static BODY_CAST_TYPE: Node = Node::Ref(Rule::ModernScalarType);
-static BODY_PRODUCT_OPERATOR: Node = Node::Alt(&[Node::Ref(Rule::Times), Node::Ref(Rule::Divide), Node::Ref(Rule::Remainder), Node::Ref(Rule::SignedDivide), Node::Ref(Rule::SignedRemainder)]);
+static BODY_PRODUCT_OPERATOR: Node = Node::Alt(&[Node::Ref(Rule::Times), Node::Seq(&[Node::Special(Special::ModernEdition), Node::Alt(&[Node::Ref(Rule::SignedHighTimes), Node::Ref(Rule::HighTimes)])]), Node::Ref(Rule::Divide), Node::Ref(Rule::Remainder), Node::Ref(Rule::SignedDivide), Node::Ref(Rule::SignedRemainder)]);
 static BODY_TIMES: Node = Node::Term("*");
+static BODY_HIGH_TIMES: Node = Node::Term("*^");
+static BODY_SIGNED_HIGH_TIMES: Node = Node::Term("*^$");
 static BODY_DIVIDE: Node = Node::Term("/");
 static BODY_REMAINDER: Node = Node::Term("%");
 static BODY_SIGNED_DIVIDE: Node = Node::Term("/$");
@@ -1902,9 +1921,10 @@ static BODY_UNARY: Node = Node::Alt(&[Node::Seq(&[Node::Ref(Rule::PrefixOperator
 static BODY_PREFIX_OPERATOR: Node = Node::Alt(&[Node::Ref(Rule::Not), Node::Ref(Rule::Complement), Node::Ref(Rule::Minus)]);
 static BODY_NOT: Node = Node::Term("!");
 static BODY_COMPLEMENT: Node = Node::Term("~");
-static BODY_PRIMARY: Node = Node::Alt(&[Node::Ref(Rule::ConstIfExpression), Node::Ref(Rule::ConstMatchExpression), Node::Seq(&[Node::Ref(Rule::Number), Node::Rep(&Node::Ref(Rule::ConstPostfixSuffix))]), Node::Ref(Rule::CharacterLiteral), Node::Seq(&[Node::Ref(Rule::ByteLiteralRead), Node::Rep(&Node::Ref(Rule::ConstPostfixSuffix))]), Node::Ref(Rule::ByteLength), Node::Seq(&[Node::Ref(Rule::ByteStringLiteral), Node::Rep(&Node::Ref(Rule::ConstPostfixSuffix))]), Node::Ref(Rule::OldValue), Node::Ref(Rule::DeclassifyValue), Node::Ref(Rule::MemoryRead), Node::Ref(Rule::ConstCall), Node::Seq(&[Node::Ref(Rule::ScalarLimit), Node::Rep(&Node::Ref(Rule::ConstPostfixSuffix))]), Node::Ref(Rule::ArrayRead), Node::Seq(&[Node::Ref(Rule::ConstExpressionArray), Node::Rep(&Node::Ref(Rule::ConstPostfixSuffix))]), Node::Seq(&[Node::Ref(Rule::ConstExpressionRecord), Node::Rep(&Node::Ref(Rule::ConstPostfixSuffix))]), Node::Seq(&[Node::Ref(Rule::ConstTupleLiteral), Node::Rep(&Node::Ref(Rule::ConstPostfixSuffix))]), Node::Ref(Rule::AssociatedTarget), Node::Ref(Rule::RecordFieldRead), Node::Ref(Rule::VariantTag), Node::Ref(Rule::Place), Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Expression), Node::Ref(Rule::RightParenthesis), Node::Rep(&Node::Ref(Rule::ConstPostfixSuffix))])]);
+static BODY_PRIMARY: Node = Node::Alt(&[Node::Ref(Rule::ConstIfExpression), Node::Ref(Rule::ConstMatchExpression), Node::Seq(&[Node::Ref(Rule::Number), Node::Rep(&Node::Ref(Rule::ConstPostfixSuffix))]), Node::Ref(Rule::CharacterLiteral), Node::Seq(&[Node::Ref(Rule::ByteLiteralRead), Node::Rep(&Node::Ref(Rule::ConstPostfixSuffix))]), Node::Ref(Rule::ByteLength), Node::Seq(&[Node::Ref(Rule::ByteStringLiteral), Node::Rep(&Node::Ref(Rule::ConstPostfixSuffix))]), Node::Ref(Rule::OldValue), Node::Ref(Rule::DeclassifyValue), Node::Ref(Rule::LaneOperation), Node::Ref(Rule::MemoryRead), Node::Ref(Rule::ConstCall), Node::Seq(&[Node::Ref(Rule::ScalarLimit), Node::Rep(&Node::Ref(Rule::ConstPostfixSuffix))]), Node::Ref(Rule::ArrayRead), Node::Seq(&[Node::Ref(Rule::ConstExpressionArray), Node::Rep(&Node::Ref(Rule::ConstPostfixSuffix))]), Node::Seq(&[Node::Ref(Rule::ConstExpressionRecord), Node::Rep(&Node::Ref(Rule::ConstPostfixSuffix))]), Node::Seq(&[Node::Ref(Rule::ConstTupleLiteral), Node::Rep(&Node::Ref(Rule::ConstPostfixSuffix))]), Node::Ref(Rule::AssociatedTarget), Node::Ref(Rule::RecordFieldRead), Node::Ref(Rule::VariantTag), Node::Ref(Rule::Place), Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Expression), Node::Ref(Rule::RightParenthesis), Node::Rep(&Node::Ref(Rule::ConstPostfixSuffix))])]);
 static BODY_OLD_VALUE: Node = Node::Seq(&[Node::Term("old"), Node::Ref(Rule::LeftParenthesis), Node::Alt(&[Node::Ref(Rule::ArrayElement), Node::Ref(Rule::Place)]), Node::Ref(Rule::RightParenthesis)]);
 static BODY_DECLASSIFY_VALUE: Node = Node::Seq(&[Node::Term("declassify"), Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Expression), Node::Ref(Rule::RightParenthesis)]);
+static BODY_LANE_OPERATION: Node = Node::Seq(&[Node::Term("lane"), Node::Ref(Rule::Identifier), Node::Ref(Rule::Dot), Node::Ref(Rule::Identifier), Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Expression), Node::Ref(Rule::Comma), Node::Ref(Rule::Expression), Node::Ref(Rule::Comma), Node::Ref(Rule::Expression), Node::Ref(Rule::Comma), Node::Ref(Rule::Expression), Node::Ref(Rule::RightParenthesis)]);
 static BODY_MEMORY_READ: Node = Node::Ref(Rule::MemoryWord);
 static BODY_ARRAY_READ: Node = Node::Ref(Rule::ArrayElement);
 static BODY_BYTE_LITERAL_READ: Node = Node::Seq(&[Node::Ref(Rule::ByteStringLiteral), Node::Except(&Node::Opt(&Node::Seq(&[Node::Special(Special::ModernEdition), Node::Special(Special::LineBoundary)])), &Node::Seq(&[Node::Special(Special::ModernEdition), Node::Special(Special::LineBoundary)])), Node::Ref(Rule::LeftBracket), Node::Ref(Rule::Expression), Node::Ref(Rule::RightBracket)]);
@@ -2061,7 +2081,7 @@ static BODY_SCALAR_LIMIT: Node = Node::Seq(&[Node::Special(Special::ModernEditio
 static BODY_STEP_KEYWORD: Node = Node::Term("step_by");
 
 /// The terminals of the syntactic productions, longest first.
-pub static TERMINALS: [&str; 127] = [
+pub static TERMINALS: [&str; 130] = [
     "declassify",
     "out_commit",
     "decreases",
@@ -2102,6 +2122,7 @@ pub static TERMINALS: [&str; 127] = [
     "enum",
     "from",
     "impl",
+    "lane",
     "loop",
     "park",
     "self",
@@ -2110,6 +2131,7 @@ pub static TERMINALS: [&str; 127] = [
     "type",
     "wake",
     "with",
+    "*^$",
     "..=",
     "<<=",
     "<=$",
@@ -2137,6 +2159,7 @@ pub static TERMINALS: [&str; 127] = [
     "&&",
     "&=",
     "*=",
+    "*^",
     "+=",
     "-=",
     "->",
@@ -2229,6 +2252,12 @@ pub const TIMES: &str = "*";
 
 /// The terminal `*=`.
 pub const MULTIPLY_ASSIGN: &str = "*=";
+
+/// The terminal `*^`.
+pub const HIGH_TIMES: &str = "*^";
+
+/// The terminal `*^$`.
+pub const SIGNED_HIGH_TIMES: &str = "*^$";
 
 /// The terminal `+`.
 pub const PLUS: &str = "+";
@@ -2439,6 +2468,9 @@ pub const INPUT_EXCHANGE: &str = "in_exch";
 
 /// The terminal `invariant`.
 pub const KW_INVARIANT: &str = "invariant";
+
+/// The terminal `lane`.
+pub const KW_LANE: &str = "lane";
 
 /// The terminal `len`.
 pub const KW_LEN: &str = "len";

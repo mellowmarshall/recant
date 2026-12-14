@@ -267,3 +267,59 @@ static inline RC_UNUSED uint32_t rc_srem(uint32_t a, uint32_t b)
     }
     return (uint32_t)((int32_t)a % (int32_t)b);
 }
+
+static inline RC_UNUSED uint64_t rc_udiv64(uint64_t a, uint64_t b)
+{
+    if (b == 0u) {
+        rc_stop(RC_SASSERT);
+    }
+    return a / b;
+}
+
+static inline RC_UNUSED uint64_t rc_urem64(uint64_t a, uint64_t b)
+{
+    if (b == 0u) {
+        rc_stop(RC_SASSERT);
+    }
+    return a % b;
+}
+
+static inline RC_UNUSED int rc_sbad64(uint64_t a, uint64_t b)
+{
+    return b == 0u || (a == UINT64_C(0x8000000000000000) && b == UINT64_MAX);
+}
+
+static inline RC_UNUSED uint64_t rc_sdiv64(uint64_t a, uint64_t b)
+{
+    if (rc_sbad64(a, b)) {
+        rc_stop(RC_SASSERT);
+    }
+    return (uint64_t)((int64_t)a / (int64_t)b);
+}
+
+static inline RC_UNUSED uint64_t rc_srem64(uint64_t a, uint64_t b)
+{
+    if (rc_sbad64(a, b)) {
+        rc_stop(RC_SASSERT);
+    }
+    return (uint64_t)((int64_t)a % (int64_t)b);
+}
+
+static inline RC_UNUSED uint64_t rc_umulhi64(uint64_t a, uint64_t b)
+{
+#if defined(__SIZEOF_INT128__)
+    __extension__ typedef unsigned __int128 rc_u128;
+    return (uint64_t)(((rc_u128)a * b) >> 64);
+#else
+    uint64_t lo = (a & 0xffffffffu) * (b & 0xffffffffu);
+    uint64_t ab = (a >> 32) * (b & 0xffffffffu);
+    uint64_t ba = (a & 0xffffffffu) * (b >> 32);
+    uint64_t mid = (lo >> 32) + (ab & 0xffffffffu) + (ba & 0xffffffffu);
+    return (a >> 32) * (b >> 32) + (ab >> 32) + (ba >> 32) + (mid >> 32);
+#endif
+}
+
+static inline RC_UNUSED uint64_t rc_smulhi64(uint64_t a, uint64_t b)
+{
+    return rc_umulhi64(a, b) - ((a >> 63) ? b : 0u) - ((b >> 63) ? a : 0u);
+}

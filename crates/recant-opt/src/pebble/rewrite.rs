@@ -21,6 +21,7 @@ fn subst_expr(e: &mut Expr, map: &HashMap<Value, Value>) {
             subst_expr(b, map);
         }
         Expr::Not(a) | Expr::Shift(_, a, _) => subst_expr(a, map),
+        Expr::Wide(_, args) => args.iter_mut().for_each(|a| subst_expr(a, map)),
     }
 }
 

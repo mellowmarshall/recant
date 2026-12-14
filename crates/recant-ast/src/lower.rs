@@ -161,6 +161,13 @@ impl Terms<'_, '_> {
                 };
                 format!("{c}{{{}, {k}n}}", self.expr(a)?)
             }
+            ExprKind::Wide(..) => {
+                return Err(Diagnostic::new(
+                    Code::Syntax,
+                    e.span,
+                    "the core.bend target does not support 64-bit lane operations",
+                ));
+            }
         })
     }
 }

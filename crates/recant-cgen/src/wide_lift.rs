@@ -18,7 +18,7 @@ pub(crate) fn load([lo, hi]: [usize; 2]) -> String {
     }
 }
 
-fn joined(lo: &Expr, hi: &Expr, vars: &Vars) -> Result<String, String> {
+pub(crate) fn joined(lo: &Expr, hi: &Expr, vars: &Vars) -> Result<String, String> {
     if let (Expr::Val(lo), Expr::Val(hi)) = (lo, hi) {
         return Ok(load([vars.get(*lo)?, vars.get(*hi)?]));
     }

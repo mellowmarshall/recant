@@ -13,7 +13,7 @@
 
 use crate::rmir::EncodeError;
 use crate::smtlib::{Script, Sort, app, eq, ite, lit, mul, not};
-use recant_mir::ir::{BinOp, Expr, Instr, ShiftOp, UpdateOp, Value};
+use recant_mir::ir::{BinOp, Expr, Instr, Lane, ShiftOp, UpdateOp, Value, WideOp};
 use std::collections::HashMap;
 
 /// The words a block's expressions read.
@@ -40,34 +40,127 @@ impl Words<'_> {
 
     /// The word of an expression.
     pub(crate) fn expr(&self, x: &Expr) -> Result<String, EncodeError> {
+        self.term(x, false)
+    }
+
+    #[doc = "The word of an update's operand: a 64-bit division lane is encoded too, as the update's `SAssert` event ([`Words::stops`]) covers its stops."]
+    pub(crate) fn operand(&self, x: &Expr) -> Result<String, EncodeError> {
+        self.term(x, true)
+    }
+
+    #[doc = "[`Words::flag`] of an update's operand ([`Words::operand`])."]
+    pub(crate) fn operand_flag(&self, x: &Expr) -> Result<Option<String>, EncodeError> {
+        self.flag_in(x, true)
+    }
+
+    #[doc = "A `Bool`: evaluating the operand `x` stops with `SAssert` (a zero divisor of a 64-bit lane, or the signed minimum divided by -1)."]
+    pub(crate) fn stops(&self, x: &Expr) -> Result<String, EncodeError> {
+        let mut out = Vec::new();
+        self.stops_in(x, &mut out)?;
+        Ok(crate::machine::any(&out))
+    }
+
+    fn stops_in(&self, x: &Expr, out: &mut Vec<String>) -> Result<(), EncodeError> {
+        match x {
+            Expr::Lit(_) | Expr::Val(_) => {}
+            Expr::Bin(_, a, b) => {
+                self.stops_in(a, out)?;
+                self.stops_in(b, out)?;
+            }
+            Expr::Not(a) | Expr::Shift(_, a, _) => self.stops_in(a, out)?,
+            Expr::Wide(lane, args) => {
+                for a in args.iter() {
+                    self.stops_in(a, out)?;
+                }
+                if lane.op.is_partial() {
+                    let (a, b) = self.pairs(args, true)?;
+                    let zero = eq(&b, &lit(64, 0));
+                    out.push(match lane.op.is_signed() {
+                        true => crate::smtlib::or(&[
+                            zero,
+                            crate::smtlib::and(&[
+                                eq(&a, &lit(64, 1 << 63)),
+                                eq(&b, &lit(64, u64::MAX)),
+                            ]),
+                        ]),
+                        false => zero,
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn pairs(&self, args: &[Expr; 4], stops: bool) -> Result<(String, String), EncodeError> {
+        let [a0, a1, b0, b1] = args;
+        let join = |lo: &Expr, hi: &Expr| -> Result<String, EncodeError> {
+            Ok(app(
+                "concat",
+                &[&self.term(hi, stops)?, &self.term(lo, stops)?],
+            ))
+        };
+        Ok((join(a0, a1)?, join(b0, b1)?))
+    }
+
+    fn wide(&self, lane: Lane, args: &[Expr; 4], stops: bool) -> Result<String, EncodeError> {
+        if lane.op.is_partial() && !stops {
+            return Err(EncodeError::Unencoded {
+                proc: self.proc.to_string(),
+                what: "arithmetic assertion",
+            });
+        }
+        let (a, b) = self.pairs(args, stops)?;
+        let wide = |ext: &str| {
+            let ext = format!("(_ {ext} 64)");
+            let product = app("bvmul", &[&app(&ext, &[&a]), &app(&ext, &[&b])]);
+            app("(_ extract 127 64)", &[&product])
+        };
+        let r = match lane.op {
+            WideOp::Div => app("bvudiv", &[&a, &b]),
+            WideOp::Rem => app("bvurem", &[&a, &b]),
+            WideOp::SDiv => app("bvsdiv", &[&a, &b]),
+            WideOp::SRem => app("bvsrem", &[&a, &b]),
+            WideOp::MulHi => wide("zero_extend"),
+            WideOp::SMulHi => wide("sign_extend"),
+        };
+        let at = if lane.hi {
+            "(_ extract 63 32)"
+        } else {
+            "(_ extract 31 0)"
+        };
+        Ok(app(at, &[&r]))
+    }
+
+    fn term(&self, x: &Expr, stops: bool) -> Result<String, EncodeError> {
         Ok(match x {
+            Expr::Wide(lane, args) => self.wide(*lane, args, stops)?,
             Expr::Lit(v) => lit(32, u64::from(*v)),
             Expr::Val(v) => self.read(*v)?,
             Expr::Bin(BinOp::Xor, xa, xb) => {
-                if let Some(t) = self.select_ite(xa, xb)? {
+                if let Some(t) = self.select_ite(xa, xb, stops)? {
                     return Ok(t);
                 }
-                if let Some(t) = self.select_ite(xb, xa)? {
+                if let Some(t) = self.select_ite(xb, xa, stops)? {
                     return Ok(t);
                 }
-                app("bvxor", &[&self.expr(xa)?, &self.expr(xb)?])
+                app("bvxor", &[&self.term(xa, stops)?, &self.term(xb, stops)?])
             }
             Expr::Bin(BinOp::Sub, xa, xb) => {
                 if matches!(xa.as_ref(), Expr::Lit(0))
-                    && let Some(f) = self.flag(xb)?
+                    && let Some(f) = self.flag_in(xb, stops)?
                 {
                     return Ok(ite(&f, &lit(32, u64::from(u32::MAX)), &lit(32, 0)));
                 }
-                app("bvsub", &[&self.expr(xa)?, &self.expr(xb)?])
+                app("bvsub", &[&self.term(xa, stops)?, &self.term(xb, stops)?])
             }
             Expr::Bin(op, xa, xb) => {
-                let (a, b) = (self.expr(xa)?, self.expr(xb)?);
+                let (a, b) = (self.term(xa, stops)?, self.term(xb, stops)?);
                 match op {
                     BinOp::Add => app("bvadd", &[&a, &b]),
                     BinOp::Sub | BinOp::Xor => unreachable!(),
                     BinOp::And => app("bvand", &[&a, &b]),
                     BinOp::Or => app("bvor", &[&a, &b]),
-                    BinOp::Mul => match (self.flag(xa)?, self.flag(xb)?) {
+                    BinOp::Mul => match (self.flag_in(xa, stops)?, self.flag_in(xb, stops)?) {
                         (Some(c), _) => ite(&c, &b, &lit(32, 0)),
                         (_, Some(c)) => ite(&c, &a, &lit(32, 0)),
                         _ => mul(32, &a, &b),
@@ -86,22 +179,22 @@ impl Words<'_> {
                 }
             }
             Expr::Not(a) => match a.as_ref() {
-                Expr::Not(_) => b2w(&self.flag(x)?.expect("Not always has a flag")),
-                _ => b2w(&eq(&self.expr(a)?, &lit(32, 0))),
+                Expr::Not(_) => b2w(&self.flag_in(x, stops)?.expect("Not always has a flag")),
+                _ => b2w(&eq(&self.term(a, stops)?, &lit(32, 0))),
             },
             Expr::Shift(op, a, k) => match (*k >= 32, op) {
                 (true, _) => {
                     if a.can_assert() {
-                        self.expr(a)?;
+                        self.term(a, stops)?;
                     }
                     lit(32, 0)
                 }
-                (false, ShiftOp::Left) => match self.flag(a)? {
+                (false, ShiftOp::Left) => match self.flag_in(a, stops)? {
                     Some(f) => ite(&f, &lit(32, u64::from(1u32 << *k)), &lit(32, 0)),
-                    None => app("bvshl", &[&self.expr(a)?, &lit(32, u64::from(*k))]),
+                    None => app("bvshl", &[&self.term(a, stops)?, &lit(32, u64::from(*k))]),
                 },
                 (false, ShiftOp::Right) => {
-                    app("bvlshr", &[&self.expr(a)?, &lit(32, u64::from(*k))])
+                    app("bvlshr", &[&self.term(a, stops)?, &lit(32, u64::from(*k))])
                 }
             },
         })
@@ -112,9 +205,14 @@ impl Words<'_> {
     /// ([`Self::flag_scaled`]): identically `ite(f, a, b)`, matching LLVM's
     /// `select` and `pisa_word`'s `CSWAP` without bit-blasting `bvxor`/`bvshl`
     /// around a flag.
-    fn select_ite(&self, b: &Expr, other: &Expr) -> Result<Option<String>, EncodeError> {
+    fn select_ite(
+        &self,
+        b: &Expr,
+        other: &Expr,
+        stops: bool,
+    ) -> Result<Option<String>, EncodeError> {
         if let Expr::Lit(kb) = b
-            && let Some((f, mask)) = self.flag_scaled(other)?
+            && let Some((f, mask)) = self.flag_scaled(other, stops)?
         {
             return Ok(Some(ite(
                 &f,
@@ -136,8 +234,8 @@ impl Words<'_> {
             } else {
                 continue;
             };
-            if let Some(f) = self.flag(cond)? {
-                return Ok(Some(ite(&f, &self.expr(a)?, &self.expr(b)?)));
+            if let Some(f) = self.flag_in(cond, stops)? {
+                return Ok(Some(ite(&f, &self.term(a, stops)?, &self.term(b, stops)?)));
             }
         }
         Ok(None)
@@ -146,32 +244,35 @@ impl Words<'_> {
     /// When `x` is identically `ite(f, mask, 0)` for a constant `mask`:
     /// a 0-or-1 flag (`mask = 1`), `0 - flag` (`mask = u32::MAX`), or
     /// `flag << k` for `k < 32` (`mask = 1 << k`).
-    fn flag_scaled(&self, x: &Expr) -> Result<Option<(String, u32)>, EncodeError> {
-        if let Some(f) = self.flag(x)? {
+    fn flag_scaled(&self, x: &Expr, stops: bool) -> Result<Option<(String, u32)>, EncodeError> {
+        if let Some(f) = self.flag_in(x, stops)? {
             return Ok(Some((f, 1)));
         }
         match x {
             Expr::Bin(BinOp::Sub, z, c) if matches!(z.as_ref(), Expr::Lit(0)) => {
-                Ok(self.flag(c)?.map(|f| (f, u32::MAX)))
+                Ok(self.flag_in(c, stops)?.map(|f| (f, u32::MAX)))
             }
             Expr::Shift(ShiftOp::Left, c, k) if *k < 32 => {
-                Ok(self.flag(c)?.map(|f| (f, 1u32 << *k)))
+                Ok(self.flag_in(c, stops)?.map(|f| (f, 1u32 << *k)))
             }
             _ => Ok(None),
         }
     }
 
     /// When `x` is 0 or 1: the `Bool` that it is 1.
-    pub(crate) fn flag(&self, x: &Expr) -> Result<Option<String>, EncodeError> {
+    fn flag_in(&self, x: &Expr, stops: bool) -> Result<Option<String>, EncodeError> {
         Ok(match x {
-            Expr::Bin(BinOp::Eq, a, b) => Some(eq(&self.expr(a)?, &self.expr(b)?)),
-            Expr::Bin(BinOp::Lt, a, b) => Some(app("bvult", &[&self.expr(a)?, &self.expr(b)?])),
+            Expr::Bin(BinOp::Eq, a, b) => Some(eq(&self.term(a, stops)?, &self.term(b, stops)?)),
+            Expr::Bin(BinOp::Lt, a, b) => Some(app(
+                "bvult",
+                &[&self.term(a, stops)?, &self.term(b, stops)?],
+            )),
             Expr::Not(a) => Some(match a.as_ref() {
-                Expr::Not(inner) => match self.flag(inner)? {
+                Expr::Not(inner) => match self.flag_in(inner, stops)? {
                     Some(f) => f,
-                    None => truth(&self.expr(inner)?),
+                    None => truth(&self.term(inner, stops)?),
                 },
-                _ => eq(&self.expr(a)?, &lit(32, 0)),
+                _ => eq(&self.term(a, stops)?, &lit(32, 0)),
             }),
             Expr::Val(v) => self.flags.get(&self.read(*v)?).cloned(),
             _ => None,
@@ -329,7 +430,7 @@ pub(crate) fn step(
 ) -> Result<(), EncodeError> {
     let read = |env: &HashMap<Value, String>, flags: &HashMap<String, String>, x: &Expr| {
         let words = Words { proc, env, flags };
-        Ok::<_, EncodeError>((words.expr(x)?, words.flag(x)?))
+        Ok::<_, EncodeError>((words.operand(x)?, words.operand_flag(x)?))
     };
     match i {
         Instr::Update { op, dst, src, e: x } => {

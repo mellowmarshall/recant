@@ -119,9 +119,11 @@ impl Side {
         match i {
             Instr::Update { src, e, .. } => {
                 let ev = machine::any(&[machine::parked(&self.park(*src)), self.reads_parked(e)]);
+                let flags = &known.flags;
+                let stops = Words { proc, env, flags }.stops(e)?;
                 self.take(&[*src]);
                 step(s, known, proc, env, i)?;
-                return Ok(vec![parked(ev)]);
+                return Ok(vec![parked(ev), (stops, Code::Assert.lit())]);
             }
             Instr::Swap { src, .. } => {
                 let [a, b] = [src.0, src.1].map(|v| machine::parked(&self.park(v)));

@@ -534,6 +534,11 @@ pub fn eval_with(e: &Expr, var: &impl Fn(&str) -> Option<u32>) -> Option<u32> {
                 _ => op.word(a, b)?,
             }
         }
+        ExprKind::Wide(lane, args) => {
+            let [a0, a1, b0, b1] = &**args;
+            let w = [a0, a1, b0, b1].map(|a| eval_with(a, var));
+            lane.word([w[0]?, w[1]?, w[2]?, w[3]?])?
+        }
     })
 }
 
@@ -549,6 +554,7 @@ pub fn size(e: &Expr) -> usize {
         ExprKind::Lit(_) | ExprKind::Var(_) => 1,
         ExprKind::Bin(_, a, b) => 1 + size(a) + size(b),
         ExprKind::Not(a) | ExprKind::Shift(_, a, _) => 1 + size(a),
+        ExprKind::Wide(_, args) => 1 + args.iter().map(size).sum::<usize>(),
     }
 }
 
@@ -559,6 +565,7 @@ pub fn reads(e: &Expr, x: &str) -> bool {
         ExprKind::Var(n) => n.text == x,
         ExprKind::Bin(_, a, b) => reads(a, x) || reads(b, x),
         ExprKind::Not(a) | ExprKind::Shift(_, a, _) => reads(a, x),
+        ExprKind::Wide(_, args) => args.iter().any(|a| reads(a, x)),
     }
 }
 

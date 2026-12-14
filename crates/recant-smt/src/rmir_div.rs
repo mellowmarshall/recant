@@ -412,6 +412,16 @@ pub(crate) fn mapped(e: &IExpr, at: &dyn Fn(Value) -> Option<Value>) -> Option<I
         IExpr::Bin(op, a, b) => IExpr::Bin(*op, Box::new(mapped(a, at)?), Box::new(mapped(b, at)?)),
         IExpr::Not(a) => IExpr::Not(Box::new(mapped(a, at)?)),
         IExpr::Shift(op, a, k) => IExpr::Shift(*op, Box::new(mapped(a, at)?), *k),
+        IExpr::Wide(lane, args) => {
+            let [a0, a1, b0, b1] = &**args;
+            let args = [
+                mapped(a0, at)?,
+                mapped(a1, at)?,
+                mapped(b0, at)?,
+                mapped(b1, at)?,
+            ];
+            IExpr::Wide(*lane, Box::new(args))
+        }
     })
 }
 

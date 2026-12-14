@@ -167,6 +167,11 @@ impl Kernel {
         if m.has_io() {
             return Err("I/O horizon instructions are not supported in host bindings".into());
         }
+        if m.any_expr(|e| e.any_wide(|_| true)) {
+            return Err(
+                "64-bit division and high products are not supported in host bindings".into(),
+            );
+        }
         let mut ty = prefix.to_string();
         ty[..1].make_ascii_uppercase();
         if js::language(lang) {

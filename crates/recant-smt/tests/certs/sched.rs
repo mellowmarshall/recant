@@ -140,6 +140,7 @@ fn rewrite_val(e: &mut Expr, from: Value, to: Value) {
             rewrite_val(b, from, to);
         }
         Expr::Not(a) | Expr::Shift(_, a, _) => rewrite_val(a, from, to),
+        Expr::Wide(_, args) => args.iter_mut().for_each(|a| rewrite_val(a, from, to)),
     }
 }
 

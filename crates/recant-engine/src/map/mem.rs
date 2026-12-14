@@ -42,6 +42,7 @@ fn possible_bits_known(e: &Expr, known: &[Option<u32>]) -> u32 {
             .checked_sub(1)
             .and_then(|i| known.get(i).copied().flatten())
             .unwrap_or(u32::MAX),
+        Expr::Wide(..) => u32::MAX,
         Expr::Not(_) | Expr::Bin(BinOp::Eq | BinOp::Lt, ..) => 1,
         Expr::Shift(_, _, k) if *k >= 32 => 0,
         Expr::Shift(ShiftOp::Left, a, k) => possible_bits_known(a, known) << *k,
@@ -84,7 +85,7 @@ pub(super) fn expr_range(e: &Expr, known: &[Option<u32>]) -> (u32, u32) {
     }
     match e {
         Expr::Lit(k) => (*k, *k),
-        Expr::Val(_) => (0, u32::MAX),
+        Expr::Val(_) | Expr::Wide(..) => (0, u32::MAX),
         Expr::Not(_) | Expr::Bin(BinOp::Eq | BinOp::Lt, ..) => (0, 1),
         Expr::Shift(_, _, k) if *k >= 32 => (0, 0),
         Expr::Shift(ShiftOp::Right, a, k) => {

@@ -67,7 +67,7 @@ impl Value {
         [self.lo, self.hi.unwrap_or_else(|| wide64::lit(0, span))]
     }
 
-    fn set_span(&mut self, span: Span) {
+    pub(crate) fn set_span(&mut self, span: Span) {
         self.lo.span = span;
         if let Some(hi) = &mut self.hi {
             hi.span = span;
@@ -180,15 +180,10 @@ impl Reader<'_> {
         if let Some(value) = self.atom(n, span)? {
             return Ok(value);
         }
-        if n.rule == Rule::DeclassifyValue {
-            let [inner] = kids(n, Rule::Expression)[..] else {
-                return Err(self.odd(n));
-            };
-            let mut value = self.read_value_atoms(inner, wide, atoms)?;
-            value.set_span(span);
-            value.taint = None;
-            value.depth += 1;
-            return Ok(value);
+        match n.rule {
+            Rule::LaneOperation => return self.lane_operation(n, atoms, span),
+            Rule::DeclassifyValue => return self.declassify_value(n, wide, atoms, span),
+            _ => {}
         }
         let parts = n
             .kids
@@ -455,12 +450,13 @@ impl Reader<'_> {
         }
         if a.hi.is_some()
             || b.hi.is_some()
+            || op.is_none() && crate::wide_lane::operation(rule, op).is_some()
             || hint.is_some()
                 && a.narrow_literal.is_some()
                 && (b.narrow_literal.is_some() || op.is_some_and(BinOp::is_shift))
                 && op.is_some_and(|op| !matches!(op, BinOp::Eq | BinOp::Lt) && !op.is_partial())
         {
-            let mut out = crate::wide_expr::binary(rule, op, a, b, hint, at.whole)?;
+            let mut out = self.wide_binary((rule, op), a, b, hint, at.whole)?;
             out.depth = depth;
             return Ok(out);
         }

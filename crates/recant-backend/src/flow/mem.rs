@@ -45,7 +45,7 @@ pub fn expr_range(e: &Expr) -> (u32, u32) {
 fn expr_bounds(e: &Expr) -> (u32, u32, u32) {
     let (lo, hi, s_bits) = match e {
         Expr::Lit(k) => (*k, *k, *k),
-        Expr::Val(_) => (0, u32::MAX, u32::MAX),
+        Expr::Val(_) | Expr::Wide(..) => (0, u32::MAX, u32::MAX),
         Expr::Not(_) | Expr::Bin(BinOp::Eq | BinOp::Lt, ..) => (0, 1, 1),
         Expr::Shift(_, _, 32..) => (0, 0, 0),
         Expr::Shift(ShiftOp::Right, a, k) => {

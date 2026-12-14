@@ -25,6 +25,9 @@ impl Compactor {
             Expr::Bin(op, a, b) => Expr::Bin(*op, Box::new(self.expr(a)), Box::new(self.expr(b))),
             Expr::Not(a) => Expr::Not(Box::new(self.expr(a))),
             Expr::Shift(op, a, n) => Expr::Shift(*op, Box::new(self.expr(a)), *n),
+            Expr::Wide(lane, args) => {
+                Expr::Wide(*lane, Box::new(args.each_ref().map(|a| self.expr(a))))
+            }
         }
     }
 

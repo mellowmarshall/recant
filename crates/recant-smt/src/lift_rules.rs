@@ -255,6 +255,10 @@ pub fn subst(e: &Expr, to: &dyn Fn(&str) -> Option<Expr>) -> Expr {
             kind: ExprKind::Shift(*op, Box::new(subst(a, to)), *k),
             span: e.span,
         },
+        ExprKind::Wide(lane, args) => Expr {
+            kind: ExprKind::Wide(*lane, Box::new(args.each_ref().map(|a| subst(a, to)))),
+            span: e.span,
+        },
     }
 }
 
@@ -272,6 +276,11 @@ fn mir(e: &Expr, val: &dyn Fn(&str) -> Result<Value, String>) -> Result<MExpr, S
             MExpr::Shift(op, Box::new(mir(a, val)?), *k)
         }
         ExprKind::Bin(op, a, b) => MExpr::Bin(*op, Box::new(mir(a, val)?), Box::new(mir(b, val)?)),
+        ExprKind::Wide(lane, args) => {
+            let [a0, a1, b0, b1] = &**args;
+            let args = [mir(a0, val)?, mir(a1, val)?, mir(b0, val)?, mir(b1, val)?];
+            MExpr::Wide(*lane, Box::new(args))
+        }
     })
 }
 

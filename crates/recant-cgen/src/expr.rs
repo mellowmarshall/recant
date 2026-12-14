@@ -1,6 +1,6 @@
 use crate::vars::Vars;
 use crate::wide_forms::SIGN;
-use crate::wide_lift::unbiased;
+use crate::wide_lift::{joined, unbiased};
 use recant_mir::ir::{BinOp, Expr, ShiftOp};
 
 fn signed(e: &Expr, vars: &Vars) -> Result<String, String> {
@@ -32,6 +32,15 @@ pub(crate) fn c(e: &Expr, vars: &Vars) -> Result<String, String> {
                 (_, k) if k >= 32 => format!("({a} & 0u)"),
                 (ShiftOp::Left, k) => format!("(uint32_t)({a} << {k})"),
                 (ShiftOp::Right, k) => format!("({a} >> {k})"),
+            }
+        }
+        Expr::Wide(lane, args) => {
+            let [a0, a1, b0, b1] = &**args;
+            let (a, b) = (joined(a0, a1, vars)?, joined(b0, b1, vars)?);
+            let x = format!("rc_{}({a}, {b})", lane.op.spelling());
+            match lane.hi {
+                true => format!("(uint32_t)({x} >> 32)"),
+                false => format!("(uint32_t){x}"),
             }
         }
         Expr::Bin(..) if let Some(word) = crate::wide_lift::word(e, vars)? => word,

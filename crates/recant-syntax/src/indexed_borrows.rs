@@ -123,6 +123,7 @@ fn index_reads(expr: &Expr, out: &mut Vec<String>) {
             index_reads(b, out);
         }
         ExprKind::Not(a) | ExprKind::Shift(_, a, _) => index_reads(a, out),
+        ExprKind::Wide(_, args) => args.iter().for_each(|a| index_reads(a, out)),
         ExprKind::Lit(_) => {}
     }
 }

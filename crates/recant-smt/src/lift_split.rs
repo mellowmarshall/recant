@@ -87,6 +87,7 @@ fn reads(e: &Expr, vs: &HashSet<Value>) -> bool {
         Expr::Val(v) => vs.contains(v),
         Expr::Bin(_, a, b) => reads(a, vs) || reads(b, vs),
         Expr::Not(a) | Expr::Shift(_, a, _) => reads(a, vs),
+        Expr::Wide(_, args) => args.iter().any(|a| reads(a, vs)),
     }
 }
 

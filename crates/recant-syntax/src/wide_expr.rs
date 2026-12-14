@@ -2,7 +2,7 @@ use crate::grammar::Rule;
 use crate::read_expr::Value;
 use crate::types::{ExprType, ScalarType};
 use crate::wide64::{self, Pair};
-use recant_ast::ast::BinOp;
+use recant_ast::ast::{BinOp, WideOp};
 use recant_ast::diag::{Code, Diagnostic};
 use recant_ast::span::Span;
 
@@ -80,17 +80,20 @@ pub(crate) fn prefix(
 }
 
 pub(crate) fn binary(
-    rule: Rule,
-    op: Option<BinOp>,
+    (rule, op): (Rule, Option<BinOp>),
     a: Value,
     b: Value,
-    hint: Option<ScalarType>,
+    (hint, modern): (Option<ScalarType>, bool),
     span: Span,
 ) -> Result<Value, Diagnostic> {
     ensure_budget(&a, Some(&b), span)?;
     let shift = op.is_some_and(BinOp::is_shift);
     let explicit = concrete(&a).or_else(|| (!shift).then(|| concrete(&b)).flatten());
-    let inferred = if wide64::signed_compare(rule) || op == Some(BinOp::Sar) {
+    let lane_op = crate::wide_lane::operation(rule, op);
+    let inferred = if wide64::signed_compare(rule)
+        || op == Some(BinOp::Sar)
+        || lane_op.is_some_and(WideOp::is_signed)
+    {
         ScalarType::I64
     } else {
         ScalarType::U64
@@ -105,6 +108,15 @@ pub(crate) fn binary(
         assign(b, ty, span)?
     };
     let words = match op {
+        _ if let Some(lane_op) = lane_op => {
+            if !modern {
+                return Err(mismatch(
+                    span,
+                    "64-bit division, remainder and high product need edition 2027",
+                ));
+            }
+            crate::wide_lane::lanes(lane_op, ty, a, b, span)?
+        }
         Some(BinOp::Add | BinOp::Sub) => wide64::add(a, b, op == Some(BinOp::Sub), span),
         Some(BinOp::Mul) => wide64::mul(a, b, span),
         Some(op @ (BinOp::And | BinOp::Or | BinOp::Xor)) => wide64::componentwise(op, a, b, span),

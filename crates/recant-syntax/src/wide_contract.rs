@@ -37,6 +37,7 @@ impl Atoms {
             ExprKind::Bin(op, a, b) => {
                 Term::Bin(op, Box::new(self.resolve(*a)?), Box::new(self.resolve(*b)?))
             }
+            ExprKind::Wide(..) => return None,
         })
     }
 }

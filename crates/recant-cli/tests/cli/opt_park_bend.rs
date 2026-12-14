@@ -39,6 +39,7 @@ fn core_expr(e: &Expr, slot: &HashMap<Value, usize>) -> String {
             format!("{c}{{{}, {}}}", core_expr(a, slot), core_expr(b, slot))
         }
         Expr::Not(a) => format!("ENot{{{}}}", core_expr(a, slot)),
+        Expr::Wide(lane, _) => panic!("unsupported core lane operation: {lane:?}"),
         Expr::Shift(op, a, k) => {
             let c = match op {
                 ShiftOp::Left => "EShl",

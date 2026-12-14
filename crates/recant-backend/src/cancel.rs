@@ -64,6 +64,7 @@ impl Cancel {
             Expr::Bin(op, a, b) => Expr::Bin(*op, at(a), at(b)),
             Expr::Not(a) => Expr::Not(at(a)),
             Expr::Shift(op, a, k) => Expr::Shift(*op, at(a), *k),
+            Expr::Wide(lane, args) => Expr::Wide(*lane, Box::new(args.each_ref().map(|a| *at(a)))),
         }
     }
 

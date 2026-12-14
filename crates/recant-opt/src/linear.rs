@@ -198,6 +198,11 @@ pub fn expr_under(
             eval(&lit, &|_| None).map(|k| Form::constant(n, k))
         }
         Expr::Shift(op, a, k) => Some(sub(a)?.shift(*op, *k)),
+        Expr::Wide(lane, args) => {
+            let [a0, a1, b0, b1] = args.each_ref().map(|a| sub(a).filter(Form::is_constant));
+            let words = [a0?.k, a1?.k, b0?.k, b1?.k];
+            Some(Form::constant(n, lane.word(words)?))
+        }
     }
 }
 

@@ -76,6 +76,9 @@ impl Subst<'_> {
             }
             ExprKind::Not(a) => ExprKind::Not(Box::new(self.expr(a))),
             ExprKind::Shift(op, a, k) => ExprKind::Shift(*op, Box::new(self.expr(a)), *k),
+            ExprKind::Wide(lane, args) => {
+                ExprKind::Wide(*lane, Box::new(args.each_ref().map(|a| self.expr(a))))
+            }
         };
         Expr { kind, span: e.span }
     }

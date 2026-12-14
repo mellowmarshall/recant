@@ -28,7 +28,7 @@ impl OpIndex {
                     Node::Bin(op, _, _) => &mut self.bin[*op as usize],
                     Node::Not(_) => &mut self.not,
                     Node::Shift(op, _, _) => &mut self.shift[*op as usize],
-                    Node::Lit(_) | Node::Val(_) => continue,
+                    Node::Lit(_) | Node::Val(_) | Node::Wide(..) => continue,
                 };
                 if list.last() != Some(&a) {
                     list.push(a);

@@ -361,6 +361,7 @@ fn collect_expr_reads(expr: &Expr, out: &mut Vec<String>) {
             collect_expr_reads(b, out);
         }
         ExprKind::Not(a) | ExprKind::Shift(_, a, _) => collect_expr_reads(a, out),
+        ExprKind::Wide(_, args) => args.iter().for_each(|a| collect_expr_reads(a, out)),
         ExprKind::Lit(_) => {}
     }
 }

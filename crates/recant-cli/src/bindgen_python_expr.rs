@@ -53,6 +53,7 @@ pub(super) fn expr(e: &Expr) -> String {
         Expr::Lit(v) => v.to_string(),
         Expr::Val(v) => format!("v[{}]", v.0),
         Expr::Not(a) => format!("int({} == 0)", expr(a)),
+        Expr::Wide(..) => unreachable!("host bindings refuse 64-bit lane operations"),
         Expr::Shift(op, a, n) => format!(
             "_recant_shift({}, {n}, {})",
             expr(a),

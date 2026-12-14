@@ -60,6 +60,7 @@ fn eval(e: &Expr, env: &[(&str, u32)]) -> u32 {
             .find_map(|&(k, v)| (k == n.text).then_some(v))
             .expect("every variable has a word"),
         ExprKind::Not(a) => u32::from(eval(a, env) == 0),
+        ExprKind::Wide(lane, _) => panic!("no word for {lane:?}"),
         ExprKind::Shift(op, a, k) => {
             let x = eval(a, env);
             match op {

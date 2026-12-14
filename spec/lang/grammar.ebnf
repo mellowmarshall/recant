@@ -478,9 +478,14 @@ product = cast, { product operator, cast } ;
 cast = unary, { "as", cast type } ;
 cast type = modern scalar type ;
 
-product operator = times | divide | remainder | signed divide | signed remainder ;
+(* a *^ b, a *^$ b: the high 64 bits of the 128-bit product of two u64 or
+   two i64 operands (edition 2027). *)
+product operator = times | ? modern edition ?, ( signed high times | high times )
+                 | divide | remainder | signed divide | signed remainder ;
 
 times = "*" ;
+high times = "*^" ;
+signed high times = "*^$" ;
 divide = "/" ;
 remainder = "%" ;
 signed divide = "/$" ;
@@ -508,6 +513,7 @@ primary = const if expression
         | byte string literal, { const postfix suffix }
         | old value
         | declassify value
+        | lane operation
         | memory read
         | const call
         | scalar limit, { const postfix suffix }
@@ -531,6 +537,15 @@ old value = "old", left parenthesis, ( array element | place ),
    auditable release of a secret into a public word. It lowers to e itself
    (no core form and no run-time cost) and keeps the scalar type of e. *)
 declassify value = "declassify", left parenthesis, expression, right parenthesis ;
+
+(* lane udiv64.lo(a0, a1, b0, b1): one 32-bit lane (lo or hi) of a 64-bit
+   operation on the lane pairs a1:a0 and b1:b0, the core form of 64-bit
+   division, remainder and high product: udiv64, urem64, sdiv64, srem64,
+   umulhi64 or smulhi64. A zero divisor, and sdiv64 or srem64 of the signed
+   minimum by -1, stop with SAssert. *)
+lane operation = "lane", identifier, dot, identifier, left parenthesis,
+                 expression, comma, expression, comma, expression, comma,
+                 expression, right parenthesis ;
 
 (* m[e]: data-memory word e as a value; only in a contract clause, as a
    statement moves a memory word with x <=> m[e] or x ^= m[e] (R-WF-024

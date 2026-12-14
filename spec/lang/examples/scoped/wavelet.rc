@@ -1,0 +1,181 @@
+//! Daubechies-4 (D4) integer lifting wavelet with zero erasure, bit-exact
+//! with `recant_workloads::wavelet`: the three lifting steps of Daubechies
+//! and Sweldens with Q16 constants and a periodic boundary, one level or `L`
+//! levels in place, coefficients interleaved. Each step adds to one channel a
+//! function of the other channel only, so it is a reversible update with no
+//! uncompute and no kept work, and `recant` runs the exact inverse.
+edition "2027"
+
+/// Q16 `round(sqrt(3) * 2^16)`, `K3` of `recant_workloads::wavelet`.
+const D4_K3: i32 = 113512
+/// Q16 `round(sqrt(3) / 4 * 2^16)`, `KA` of `recant_workloads::wavelet`.
+const D4_KA: i32 = 28378
+/// Q16 `round((sqrt(3) - 2) / 4 * 2^16)`, `KB` of `recant_workloads::wavelet`.
+const D4_KB: i32 = -4390
+
+/// Whether a length-`n` signal takes `l` levels: `1 <= l <= 30`, `n` a
+/// multiple of `2^l`, and `n >> (l - 1)`, the length of the last level, at
+/// least 4.
+const fn d4_levels_valid(n: u32, l: u32) -> bool {
+  l >= 1 && l <= 30 && (n >> (l & 31)) >= 2 && ((n >> (l & 31)) << (l & 31)) == n
+}
+
+/// Reference `P(v) = floor((v + 2^15) / 2^16)`, the rounding of a Q16 product.
+const fn d4_p16_ref(v: i64) -> i64 {
+  (v + 32768) >>$ 16
+}
+
+/// Reference lifting level on the samples `x[k * s]`, as
+/// `recant_workloads::wavelet::d4_forward_int_inplace` on them: each step over
+/// all pairs in turn, in `i64` and wrapped to `i32`.
+const fn d4_level_ref<const N: u32>(x: [i32; N], s: u32) -> [i32; N] {
+  let mut y: [i32; N] = x
+  let h: u32 = N / (2 * s)
+  for n in 0..h {
+    let e: u32 = 2 * s * n
+    y[e] = ((y[e] as i64) + d4_p16_ref((D4_K3 as i64) * (y[e + s] as i64))) as i32
+  }
+  for n in 0..h {
+    let e: u32 = 2 * s * n
+    let p: u32 = if n == 0 {
+      N - 2 * s
+    } else {
+      e - 2 * s
+    }
+    y[e + s] = ((y[e + s] as i64) - d4_p16_ref((D4_KA as i64) * (y[e] as i64) + (D4_KB as i64) * (y[p] as i64))) as i32
+  }
+  for n in 0..h {
+    let e: u32 = 2 * s * n
+    let q: u32 = if n + 1 == h {
+      s
+    } else {
+      e + 3 * s
+    }
+    y[e] = ((y[e] as i64) - (y[q] as i64)) as i32
+  }
+  y
+}
+
+/// Reference `L`-level transform: level `l` runs `d4_level_ref` with the
+/// stride `2^l`, on the approximation of the level before.
+const fn d4_forward_ref<const N: u32, const L: u32>(x: [i32; N]) -> [i32; N] {
+  let mut y: [i32; N] = x
+  for l in 0..L {
+    y = d4_level_ref::<N>(y, 1 << l)
+  }
+  y
+}
+
+/// The scratch words of `d4_level`, zero at entry and exit: the stride `s`,
+/// the pair step `t = 2s` and the pair count `h` of the level, the index `e`
+/// of the current even sample, the current pair `(a, b)` and the previous
+/// `s1` value `p`.
+struct D4Scratch { s: u32, t: u32, h: u32, e: u32, a: i32, b: i32, p: i32 }
+
+/// One lifting level in place on the samples `x[k * S]`, `S = 2^l`, with
+/// `H = N >> (l + 1)` pairs. The even sample `e[n] = x[2nS]` becomes the
+/// approximation `s2[n]` and the odd sample `o[n] = x[(2n + 1)S]` the detail
+/// `d1[n]`, indices mod `H`:
+/// `s1[n] = e[n] + P(K3 o[n])`, `d1[n] = o[n] - P(KA s1[n] + KB s1[n - 1])`,
+/// `s2[n] = s1[n] - d1[n + 1]`, all mod `2^32`. In 32 bits, `P(K3 v)` is
+/// `v + 47976 (v >> 16) + ((47976 (v & 0xFFFF) + 2^15) >> 16)`, as
+/// `K3 = 2^16 + 47976`, and `P(KA a + KB b)` is
+/// `KA (a >> 16) + KB (b >> 16) + ((KA (a & 0xFFFF) + KB (b & 0xFFFF) + 2^15) >> 16)`:
+/// each low part fits 32 bits, so every word is exact mod `2^32` for every
+/// `i32` input.
+///
+/// One pass: `s1[H - 1]` first, then pair 0 (`s1[0]`, `d1[0]`), then each
+/// pair `n` exchanges its two samples into `w`, gives `s1[n]`, `d1[n]` and
+/// `s2[n - 1]`, and exchanges `s2[n - 1]` and `d1[n]` back, `s1[n]` staying in
+/// `w.p` for the next pair; `s2[H - 1]` last. These are the updates of the
+/// three steps in another order, each from the same values, so each array word
+/// is exchanged out and back once. Requires `N` a multiple of `2^(l + 1)` and
+/// `N >> l` at least 4 (not checked here). `w` starts and ends zero.
+#[budget(erased_bits <= 0)]
+fn d4_level<const N: u32>(x: &mut [i32; N], l: &u32) {
+  local w: D4Scratch {
+    w.s ^= (1 as u32) << l
+    w.t ^= (2 as u32) << l
+    w.h ^= N >> (l + 1)
+    w.e += N - w.t
+    w.a <=> x[w.e]
+    w.b <=> x[w.e + w.s]
+    w.a += w.b + 47976 * (w.b >>$ 16) + (((((w.b as u32) & 0xFFFF) * 47976) + 0x8000) >> 16) as i32
+    w.b <=> x[w.e + w.s]
+    w.a <=> x[w.e]
+    w.e -= N - w.t
+    w.a <=> x[0]
+    w.b <=> x[w.s]
+    w.a += w.b + 47976 * (w.b >>$ 16) + (((((w.b as u32) & 0xFFFF) * 47976) + 0x8000) >> 16) as i32
+    w.p ^= x[N - w.t]
+    w.b -= D4_KA * (w.a >>$ 16) + D4_KB * (w.p >>$ 16) + ((D4_KA * (w.a & 0xFFFF) + D4_KB * (w.p & 0xFFFF) + 0x8000) >>$ 16)
+    w.p ^= x[N - w.t]
+    w.b <=> x[w.s]
+    w.p <=> w.a
+    w.e += w.t
+    for _ in 2..w.h {
+      w.a <=> x[w.e]
+      w.b <=> x[w.e + w.s]
+      w.a += w.b + 47976 * (w.b >>$ 16) + (((((w.b as u32) & 0xFFFF) * 47976) + 0x8000) >> 16) as i32
+      w.b -= D4_KA * (w.a >>$ 16) + D4_KB * (w.p >>$ 16) + ((D4_KA * (w.a & 0xFFFF) + D4_KB * (w.p & 0xFFFF) + 0x8000) >>$ 16)
+      w.p -= w.b
+      w.b <=> x[w.e + w.s]
+      w.p <=> x[w.e - w.t]
+      w.p <=> w.a
+      w.e += w.t
+    }
+    w.a <=> x[w.e]
+    w.b <=> x[w.e + w.s]
+    w.b -= D4_KA * (w.a >>$ 16) + D4_KB * (w.p >>$ 16) + ((D4_KA * (w.a & 0xFFFF) + D4_KB * (w.p & 0xFFFF) + 0x8000) >>$ 16)
+    w.p -= w.b
+    w.b <=> x[w.e + w.s]
+    w.p <=> x[w.e - w.t]
+    w.p <=> w.a
+    w.b <=> x[w.s]
+    w.p -= w.b
+    w.b <=> x[w.s]
+    w.p <=> x[w.e]
+    w.e -= N - w.t
+    w.h ^= N >> (l + 1)
+    w.t ^= (2 as u32) << l
+    w.s ^= (1 as u32) << l
+  } delocal w
+}
+
+/// One level of the integer D4 lifting in place, bit-exact with
+/// `recant_workloads::wavelet::d4_forward_int_inplace` for every `i32` input,
+/// and with `d4_forward_int` interleaved (`x[2n] = s2[n]`, `x[2n + 1] = d1[n]`)
+/// for `|x| <= 2^24`. Requires an even `N >= 4`; another length stops with
+/// SAssert in both directions. `recant` is the exact inverse, so on the
+/// coefficients of `d4_forward_int` it gives `d4_inverse_int`.
+#[budget(erased_bits <= 0)]
+fn d4_forward<const N: u32>(x: &mut [i32; N]) {
+  assert d4_levels_valid(N, 1)
+  with {
+    let l: u32 = 0
+  } do {
+    cant d4_level::<N>(x, &l)
+  }
+  assert d4_levels_valid(N, 1)
+}
+
+/// `L` levels of the integer D4 lifting in place: level `l` runs `d4_level`
+/// on the approximation of level `l - 1`, the samples `x[k 2^l]`, so the
+/// detail of level `l` is at the odd multiples of `2^l` and the last
+/// approximation at the multiples of `2^L`. Bit-exact with
+/// `recant_workloads::wavelet::d4_forward_int_inplace` applied again to each
+/// approximation. Requires `1 <= L <= 30`, `N` a multiple of `2^L` and
+/// `N >> (L - 1) >= 4`; `L = 0` does not build, and another shape stops with
+/// SAssert in both directions. `recant` is the exact inverse.
+#[budget(erased_bits <= 0)]
+fn d4_forward_levels<const N: u32, const L: u32>(x: &mut [i32; N]) {
+  assert d4_levels_valid(N, L)
+  for l in 0..L {
+    with {
+      let k: u32 = l as u32
+    } do {
+      cant d4_level::<N>(x, &k)
+    }
+  }
+  assert d4_levels_valid(N, L)
+}

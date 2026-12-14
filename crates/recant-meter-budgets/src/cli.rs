@@ -255,4 +255,16 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Child, 23),
         ],
     ),
+    (
+        "tier2_stdlib_wavelet_long_signals_match_recant_workloads_with_and_without_opt",
+        &[
+            (Emu, 51_000_000),
+            (Interp, 4_900_000),
+            (Query, 5_900_000),
+            (Egraph, 21_000),
+            (Parse, 380_000),
+            (Compile, 660_000),
+            (Child, 53),
+        ],
+    ),
 ];

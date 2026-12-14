@@ -211,16 +211,18 @@ procedure hocc
   hry ^= har[hgx];
   hgt ^= han[hgx];
   burn hgx;
-  if htp && hry != 0 then
+  hcz ^= hok == T_AS && hfd != 0;
+  if htp && hry != 0 && hcz == 0 then
     call hsub
   else
     mj ^= hoj;
     call mputat;
     burn mj
-  fi htp && hry != 0;
-  if htp == 0 then
+  fi htp && hry != 0 && hcz == 0;
+  if htp == 0 || hcz then
     call hname
-  fi htp == 0;
+  fi htp == 0 || hcz;
+  burn hcz;
   burn hgt;
   burn hry;
   burn htp;
@@ -245,6 +247,27 @@ procedure hone
   burn hfk;
   burn hoq
 
+procedure hbody
+  hfv ^= tc[hoj];
+  if hoj != 0 then
+    hfw ^= tc[hoj - 1]
+  fi hoj != 0;
+  hfx ^= (hfv == T_FN && hfw == T_CONST) + 2 * (hfv == T_LBR && (hfa != 0 || hfd != 0)) + 3 * (hfv == T_RBR && hfd != 0);
+  if hfx == 1 then
+    burn hfa;
+    hfa ^= 1
+  fi hfx == 1;
+  if hfx == 2 then
+    hfd += 1;
+    burn hfa
+  fi hfx == 2;
+  if hfx == 3 then
+    hfd -= 1
+  fi hfx == 3;
+  burn hfx;
+  burn hfw;
+  burn hfv
+
 procedure hemit
   from hoj == 0 do
     skip
@@ -255,6 +278,7 @@ procedure hemit
     hdq ^= hdi < hnd && hoj + 1 == hpw;
     burn hpw;
     burn hpv;
+    call hbody;
     if hpk == 0 then
       call hone
     fi hpk == 0;
@@ -264,7 +288,9 @@ procedure hemit
     hoj += 1
   until hoj >= ntok;
   burn hoj;
-  burn hdi
+  burn hdi;
+  burn hfa;
+  burn hfd
 
 procedure hswap
   from mn4 == 0 do

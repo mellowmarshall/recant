@@ -118,7 +118,7 @@ pub fn forward_equiv(
     let mem = if has_mem(a) || has_mem(b) {
         let size = s.declare("msize", Sort::Bv(32));
         inputs.push(size.clone());
-        let array = s.declare("m0", Sort::Mem);
+        let array = s.declare("mem_start", Sort::Mem);
         Some(Mem { array, size })
     } else {
         None
@@ -274,5 +274,52 @@ mod tests {
         assert!(cert.query.starts_with("(set-logic QF_BV)\n"));
         assert!(!cert.query.contains("QF_ABV"));
         assert_eq!(cert.query.matches("(check-sat)\n").count(), 2);
+    }
+
+    #[test]
+    fn a_memory_swap_before_the_call_pair_names_each_memory_once() {
+        let orig = checked_src(
+            "x0 x1 x2 h out
+             array a[4]
+             procedure p
+               h += x0 * x1;
+               h += x1 * x2;
+               h += x2 * x0
+             procedure main
+               x2 <=> a[1];
+               call p;
+               out ^= h;
+               uncall p;
+               x2 <=> a[1]",
+        );
+        let zero = [0, 0, 0, u32::MAX, 0];
+        let (peb, r) = pebble(
+            &orig,
+            &zero,
+            &PebbleCost {
+                op: 64,
+                bit: 1,
+                ..PebbleCost::default()
+            },
+        );
+        assert_eq!(r.burns, 1, "{r:?}");
+        let (ca, cb) = (wf::check(&orig).expect("wf"), wf::check(&peb).expect("wf"));
+        let cert = forward_equiv(&ca, &cb, &zero, "unit-mem").expect("cert");
+        assert!(cert.query.contains("QF_ABV"));
+        assert!(cert.query.contains("(declare-const mem_start "));
+        for part in cert.query.split("(reset)\n") {
+            let mut names: Vec<&str> = part
+                .lines()
+                .filter_map(|l| {
+                    l.strip_prefix("(declare-const ")
+                        .or_else(|| l.strip_prefix("(define-fun "))
+                })
+                .filter_map(|l| l.split_whitespace().next())
+                .collect();
+            let n = names.len();
+            names.sort_unstable();
+            names.dedup();
+            assert_eq!(names.len(), n, "a name is declared twice");
+        }
     }
 }

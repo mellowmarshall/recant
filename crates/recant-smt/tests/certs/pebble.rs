@@ -226,6 +226,20 @@ fn pebbled_crc_step_and_two_prove_forward_equiv_in_z3() {
     }
 }
 
+const MEMORY_SWAP: &str = "x0 x1 x2 h out
+     array a[4]
+     procedure p
+       h += x0 * x1;
+       h += x1 * x2;
+       h += x2 * x0
+     procedure main
+       x2 <=> a[1];
+       call p;
+       out ^= h;
+       uncall p;
+       x2 <=> a[1]";
+const MEMORY_SWAP_ZERO: [u32; 5] = [0, 0, 0, u32::MAX, 0];
+
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn pebbled_dot_product_and_nested_locals_prove_forward_equiv_in_z3() {
@@ -243,6 +257,17 @@ fn pebbled_dot_product_and_nested_locals_prove_forward_equiv_in_z3() {
             NESTED_LOCALS,
             &NESTED_LOCALS_ZERO[..],
             PebbleCost::burn_ratio(4),
+            1,
+        ),
+        (
+            "memory-swap-before-the-pair",
+            MEMORY_SWAP,
+            &MEMORY_SWAP_ZERO[..],
+            PebbleCost {
+                op: 64,
+                bit: 1,
+                ..PebbleCost::default()
+            },
             1,
         ),
     ] {

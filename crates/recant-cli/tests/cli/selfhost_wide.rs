@@ -381,14 +381,10 @@ fn stage1_accepts_the_64_bit_neighbours_the_rust_compiler_accepts() {
 
 #[test]
 fn stage1_refuses_the_64_bit_forms_it_does_not_compile_yet() {
-    for case in [
-        "struct T { u64 a, array @u64 d[2] }\nstruct T v\nprocedure main\n  v.a += 1\n",
-        "x\nconst K = @0x100000000\nprocedure main\n  x += 1\n",
-    ] {
-        let (src, at) = marked(case);
-        assert_eq!(first_diagnostic(&src), None, "{src}");
-        assert_eq!(refused_at(&src), Some(at), "{src}");
-    }
+    let (src, at) =
+        marked("struct T { u64 a, array @u64 d[2] }\nstruct T v\nprocedure main\n  v.a += 1\n");
+    assert_eq!(first_diagnostic(&src), None, "{src}");
+    assert_eq!(refused_at(&src), Some(at), "{src}");
 }
 
 #[test]

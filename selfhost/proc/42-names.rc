@@ -153,14 +153,13 @@ procedure rdecl1
     burn x6w;
     burn tyk
   fi gk == D_VAR;
-  if gk == D_CONST || gk == D_ARRAY then
+  if gk == D_ARRAY then
     cx ^= na[gid];
-    call ceval;
+    call cword;
     burn cx
-  fi gk == D_CONST || gk == D_ARRAY;
+  fi gk == D_ARRAY;
   if gk == D_CONST then
-    ikind[rid] ^= K_CONST;
-    ival[rid] ^= cres
+    call rconst
   fi gk == D_CONST;
   if gk == D_ARRAY then
     x6x ^= ny[gid];

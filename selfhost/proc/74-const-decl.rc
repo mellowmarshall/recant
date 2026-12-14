@@ -1,0 +1,167 @@
+procedure crange
+  czw ^= (tyk == 1) + 8 * (tyk == 2 || tyk == 6) + 16 * (tyk == 3 || tyk == 7) + 32 * (tyk == 4 || tyk == 8) + 64 * (tyk == 5 || tyk == 9);
+  czs ^= tyk >= 6;
+  czn ^= crk == CK_NEG;
+  czb ^= crk == CK_BIG || (!czs && czn) || (!czs && czw < 32 && (crh != 0 || cres >= (1 << czw))) || (!czs && czw == 32 && crh != 0);
+  czu ^= czs && czw < 64 && ((!czn && (crh != 0 || cres >= (1 << (czw - 1)))) || (czn && (crh != 0 || cres > (1 << (czw - 1)))));
+  czq ^= czs && czw == 64 && ((!czn && crh >= 0x80000000) || (czn && (crh > 0x80000000 || (crh == 0x80000000 && cres != 0))));
+  czf ^= czb || czq || czu;
+  if czf then
+    rt ^= crt;
+    rzero ^= crz;
+    call refuse_at
+  fi czf;
+  burn czf;
+  burn czu;
+  burn czq;
+  burn czb;
+  if czn then
+    czd ^= cres;
+    burn cres;
+    cres -= czd;
+    czv ^= crh;
+    burn crh;
+    crh ^= (czw == 64) * (~czv + (czd == 0));
+    burn czv;
+    burn czd
+  fi czn;
+  burn czn;
+  burn czs;
+  burn czw;
+  burn crk;
+  crk ^= tyk + 1
+
+procedure rconst
+  czi ^= nct[gid];
+  if czi == 2 then
+    call rcarr
+  else
+    call rcalias;
+    if cal == 0 then
+      call rcscalar
+    fi cal == 0;
+    burn cal
+  fi czi == 2;
+  burn czi
+
+procedure rcscalar
+  cx ^= na[gid];
+  cqv ^= nk[cx];
+  if cqv == N_ALIT then
+    if czi then
+      rt ^= nt[gid];
+      rt -= 1
+    else
+      rt ^= nt[cx]
+    fi czi;
+    call refuse_at
+  fi cqv == N_ALIT;
+  burn cqv;
+  czr ^= nct[gid];
+  call ceval;
+  burn czr;
+  burn cx;
+  tyk ^= ny[gid];
+  if czi then
+    crt ^= nt[gid];
+    crt -= 1;
+    call crange;
+    burn crt
+  fi czi;
+  burn tyk;
+  ikind[rid] ^= K_CONST;
+  ival[rid] ^= cres;
+  ivh[rid] ^= crh;
+  ict[rid] ^= crk;
+  burn crh;
+  burn crk
+
+procedure cwleaf
+  if ck3 == N_NUM then
+    ut ^= ctk;
+    call parse_num;
+    burn uv;
+    czq ^= x9h != 0;
+    burn x9h;
+    burn ut
+  fi ck3 == N_NUM;
+  if ck3 == N_NAME then
+    cid ^= tid[ctk];
+    cki ^= ikind[cid];
+    czk ^= ict[cid];
+    czq ^= cki == K_CONST && (czk == CK_WIDE || czk == 6 || czk == 10);
+    burn czk;
+    burn cki;
+    burn cid;
+    czf ^= czq;
+    if czf then
+      burn czr;
+      czr ^= ctk
+    fi czf;
+    burn czf
+  fi ck3 == N_NAME;
+  czf ^= czq && (czm == 0 || czr < czm - 1);
+  if czf then
+    burn czm;
+    czm ^= czr + 1
+  fi czf;
+  burn czf;
+  burn czq
+
+procedure cwstep
+  csp -= 1;
+  cit ^= ces[csp];
+  ces[csp] ^= cit;
+  cn ^= cit >> 1;
+  burn cit;
+  csp -= 1;
+  cit ^= ces[csp];
+  ces[csp] ^= cit;
+  czr ^= cit >> 1;
+  burn cit;
+  ck3 ^= nk[cn];
+  ctk ^= nt[cn];
+  if ck3 == N_UN || ck3 == N_BIN then
+    if ck3 == N_BIN then
+      cie ^= ctk;
+      call cpushi;
+      cie ^= nb[cn];
+      call cpushi
+    fi ck3 == N_BIN;
+    cie ^= ctk;
+    call cpushi;
+    cie ^= na[cn];
+    call cpushi
+  else
+    call cwleaf
+  fi ck3 == N_UN || ck3 == N_BIN;
+  burn czr;
+  burn ctk;
+  burn ck3;
+  burn cn
+
+procedure cword
+  cie ^= nfs[cx];
+  call cpushi;
+  cie ^= cx;
+  call cpushi;
+  from czj == 0 do
+    skip
+  loop
+    czj += 1;
+    call cwstep
+  until csp == 0;
+  burn czj;
+  if czm != 0 then
+    rt ^= czm - 1;
+    call refuse_at
+  fi czm != 0;
+  call ceval;
+  czq ^= crk == CK_WIDE || crk == 6 || crk == 10;
+  if czq then
+    rt ^= nfs[cx];
+    call refuse_at
+  fi czq;
+  burn czq;
+  burn crh;
+  burn crk

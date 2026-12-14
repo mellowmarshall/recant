@@ -1,0 +1,163 @@
+procedure cfscalar
+  cqv ^= nk[cqx];
+  if cqv == N_ALIT then
+    rt ^= nt[cqx];
+    call refuse_at
+  fi cqv == N_ALIT;
+  burn cqv;
+  cx ^= cqx;
+  czr ^= 1;
+  call ceval;
+  burn czr;
+  burn cx;
+  crz ^= 1;
+  call crange;
+  burn crz;
+  ctl[nct2] ^= cres;
+  cth[nct2] ^= crh;
+  nct2 += 1;
+  burn cres;
+  burn crh;
+  burn crk
+
+procedure cfcount
+  cqv ^= nb[cqx];
+  if cqv != 0 then
+    cx ^= cqv;
+    call ceval;
+    burn cx;
+    cqc ^= cres;
+    cqy ^= crk == CK_WIDE || crk == 6 || crk == 10;
+    if cqy then
+      rt ^= nt[cqx];
+      call refuse_at
+    fi cqy;
+    burn cqy;
+    burn cres;
+    burn crh;
+    burn crk
+  else
+    cqy ^= na[cqx];
+    if cqy != 0 then
+      from cqc == 0 do
+        cqc += 1;
+        cqz ^= nel[cqy];
+        burn cqy;
+        cqy <=> cqz
+      loop
+        skip
+      until cqy == 0
+    fi cqc != 0;
+    burn cqy
+  fi cqv != 0;
+  burn cqv
+
+procedure cfvisit
+  cqs2 ^= cqk == cqn;
+  if cqs2 then
+    call cfscalar
+  else
+    cqv ^= nk[cqx];
+    if cqv != N_ALIT then
+      rzero ^= 1;
+      call refuse_at
+    fi cqv != N_ALIT;
+    burn cqv;
+    call cfcount;
+    cqv ^= cqm[cqk];
+    if cqc != cqv then
+      rt ^= nt[cqx];
+      call refuse_at
+    fi cqc != cqv;
+    burn cqv;
+    cqa[cqk] ^= cqx;
+    cqv ^= na[cqx];
+    cqe[cqk] ^= cqv;
+    burn cqv;
+    cqr[cqk] ^= cqc;
+    burn cqc;
+    cqv ^= nb[cqx];
+    cqp[cqk] ^= cqv != 0;
+    burn cqv;
+    cqk += 1
+  fi cqs2;
+  burn cqs2
+
+procedure cfstep
+  cqv ^= cqr[cqk - 1];
+  cqs ^= cqv == 0;
+  burn cqv;
+  if cqs then
+    cqk -= 1;
+    cqv ^= cqa[cqk];
+    cqa[cqk] ^= cqv;
+    burn cqv;
+    cqv ^= cqe[cqk];
+    cqe[cqk] ^= cqv;
+    burn cqv;
+    cqv ^= cqp[cqk];
+    cqp[cqk] ^= cqv;
+    burn cqv
+  else
+    cqr[cqk - 1] -= 1;
+    cqx ^= cqe[cqk - 1];
+    cqv ^= cqp[cqk - 1];
+    if cqv == 0 then
+      cqz ^= nel[cqx];
+      cqe[cqk - 1] ^= cqx;
+      cqe[cqk - 1] ^= cqz;
+      burn cqz
+    fi cqv == 0;
+    burn cqv;
+    call cfvisit;
+    burn cqx
+  fi cqs;
+  burn cqs
+
+procedure rcidx
+  cqv ^= nct[rnode];
+  if cqv then
+    nct[rnode] ^= 1;
+    cx ^= rnode;
+    cqo ^= 1;
+    call ceval;
+    burn cqo;
+    burn cx;
+    nk[rnode] -= N_IDX - N_NUM;
+    nv[rnode] ^= cres;
+    nvh[rnode] ^= crh;
+    nct[rnode] ^= crk;
+    burn cres;
+    burn crh;
+    burn crk;
+    cqx ^= na[rnode];
+    na[rnode] ^= cqx;
+    burn cqx
+  fi cqv;
+  burn cqv
+
+procedure rcmark
+  cqs ^= rpk2 == N_IDX && rk != S_SWAP;
+  if cqs then
+    cqx ^= nt[rpn];
+    cqy ^= tid[cqx];
+    cqz ^= ikind[cqy];
+    burn cqy;
+    burn cqx;
+    cqv ^= nct[rpn];
+    cqy ^= nt[rnode];
+    cqx ^= tc[cqy];
+    cqc ^= cqz == K_CARR || (cqv != 0 && cqx != T_XOR);
+    if cqc then
+      nct[rpn] ^= cqv == 0;
+      rpk2 -= N_IDX
+    else
+      nct[rpn] ^= cqv
+    fi cqc;
+    burn cqc;
+    burn cqv;
+    burn cqz;
+    burn cqy;
+    burn cqx
+  fi cqs;
+  burn cqs

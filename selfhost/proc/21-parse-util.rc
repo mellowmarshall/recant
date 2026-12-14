@@ -111,6 +111,9 @@ procedure refuse
     dv ^= mbad - 1
   fi mrf;
   burn mrf;
+  if rzero != 0 then
+    burn dv
+  fi rzero != 0;
   from dn == 0 do
     dig[dn] ^= dv % 10;
     dv2 ^= dv / 10;

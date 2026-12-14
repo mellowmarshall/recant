@@ -234,6 +234,7 @@ procedure wstep
   burn wnode
 
 procedure print
+  call ptyped;
   we ^= gh;
   call wpush;
   from wn == 0 do

@@ -1,0 +1,98 @@
+procedure mctype
+  from mvd == 0 do
+    skip
+  loop
+    call mcopy;
+    mvd += 1
+  until mk != T_LB;
+  mtq2 ^= (mk >= T_BOOL && mk < T_BOOL + 9) || mk == C_NAME;
+  if mtq2 then
+    call mcopy
+  else
+    call mfail
+  fi mtq2;
+  burn mtq2;
+  if mvd != 0 then
+    from mvj == 0 do
+      skip
+    loop
+      mvj += 1;
+      mz ^= T_SEMI;
+      call mwant;
+      burn mz;
+      call mcopy;
+      call mexpr;
+      mz ^= T_RB;
+      call mwant;
+      burn mz;
+      call mcopy
+    until mvj == mvd || mi >= ntok
+  fi mvd != 0;
+  burn mvj;
+  burn mvd
+
+procedure mcafter
+  mvq ^= (mk == T_COMMA) + 2 * (mk == T_SEMI) + 3 * (mk == T_RB);
+  if mvq == 0 then
+    call mfail
+  fi mvq == 0;
+  if mvq == 1 then
+    call mcopy;
+    mvt ^= mk == T_RB;
+    if mvt then
+      call mcopy;
+      mvd -= 1
+    else
+      mvs ^= 1
+    fi mvt;
+    burn mvt
+  fi mvq == 1;
+  if mvq == 2 then
+    call mcopy;
+    call mexpr;
+    mz ^= T_RB;
+    call mwant;
+    burn mz;
+    call mcopy;
+    mvd -= 1
+  fi mvq == 2;
+  if mvq == 3 then
+    call mcopy;
+    mvd -= 1
+  fi mvq == 3;
+  burn mvq
+
+procedure mcneed
+  mvq ^= mk == T_LB;
+  if mvq then
+    call mcopy;
+    mvd += 1;
+    mvt ^= mk == T_RB;
+    if mvt then
+      call mcopy;
+      mvd -= 1;
+      mvs ^= 1
+    fi mvt;
+    burn mvt
+  else
+    call mexpr;
+    mvs ^= 1
+  fi mvq;
+  burn mvq
+
+procedure mcvalue
+  from mvn == 0 do
+    skip
+  loop
+    mvn += 1;
+    mvc ^= mvs == 0;
+    if mvc then
+      call mcneed
+    else
+      call mcafter
+    fi mvc;
+    burn mvc
+  until (mvs == 1 && mvd == 0) || mi >= ntok;
+  burn mvn;
+  burn mvs;
+  burn mvd

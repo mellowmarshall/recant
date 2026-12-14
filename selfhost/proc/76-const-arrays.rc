@@ -1,0 +1,165 @@
+procedure rcalias
+  cx ^= na[gid];
+  czk ^= nk[cx];
+  if czk == N_NAME then
+    ctk ^= nt[cx];
+    cid ^= tid[ctk];
+    cki ^= ikind[cid];
+    cal ^= cki == K_CARR;
+    if cal then
+      ikind[rid] ^= K_CARR;
+      czv ^= ival[cid];
+      ival[rid] ^= czv;
+      burn czv;
+      czv ^= ivh[cid];
+      ivh[rid] ^= czv;
+      burn czv;
+      czv ^= ict[cid];
+      ict[rid] ^= czv;
+      burn czv;
+      czv ^= ilen[cid];
+      ilen[rid] ^= czv;
+      burn czv;
+      czv ^= ilen2[cid];
+      ilen2[rid] ^= czv;
+      burn czv
+    fi cal;
+    burn cki;
+    burn cid;
+    burn ctk
+  fi czk == N_NAME;
+  burn czk;
+  burn cx
+
+procedure cidxpush
+  cie ^= cn * 2 + cex;
+  cip ^= 1;
+  call cpushi;
+  czk ^= na[cn];
+  cie ^= czk * 2;
+  burn czk;
+  call cpushi
+
+procedure cidx
+  call cpopv;
+  cid ^= tid[ctk];
+  cki ^= ikind[cid];
+  czv ^= ilen[cid];
+  czd ^= ivh[cid];
+  czb ^= cki != K_CARR || czd != 1;
+  if czb then
+    rt ^= ctk;
+    call refuse_at
+  fi czb;
+  burn czb;
+  burn czd;
+  czq ^= cpk == CK_WIDE || cpk == 6 || cpk == 10 || cph2 != 0 || cpv >= czv;
+  if czq then
+    if cqo then
+      czd ^= na[cn];
+      rt ^= nfs[czd]
+    else
+      rt ^= ctk
+    fi cqo;
+    call refuse_at
+  fi czq;
+  burn czq;
+  burn czv;
+  burn cph2;
+  burn cpk;
+  czv ^= ival[cid];
+  czv += cpv;
+  burn cpv;
+  cpv ^= ctl[czv];
+  cph2 ^= cth[czv];
+  burn czv;
+  cpk ^= ict[cid];
+  burn cki;
+  burn cid;
+  if cex then
+    call cexact
+  fi cex;
+  call cpushv
+
+procedure rcdims
+  cqd ^= ndm[gid];
+  from cqn == 0 do
+    skip
+  loop
+    lim ^= cqn >= 32;
+    if lim then
+      rt ^= nt[gid];
+      call refuse_at
+    fi lim;
+    burn lim;
+    cx ^= cqd;
+    call cword;
+    burn cx;
+    cqm[cqn] ^= cres;
+    cqv ^= (cqn == 0) * cres + (cqn != 0) * cqt * cres;
+    cqb += cres == 0 || cres > 1024 || cqt > 1024 || cqv > 1024;
+    burn cres;
+    burn cqt;
+    cqt <=> cqv;
+    cqn += 1;
+    cqv ^= nel[cqd];
+    burn cqd;
+    cqd <=> cqv
+  until cqd == 0;
+  if cqb != 0 then
+    rt ^= nt[gid];
+    rt -= 1;
+    call refuse_at
+  fi cqb != 0;
+  burn cqb
+
+procedure rcarr
+  cqx ^= na[gid];
+  cqv ^= nk[cqx];
+  if cqv != N_ALIT then
+    rt ^= nt[gid];
+    rt -= 1;
+    call refuse_at
+  fi cqv != N_ALIT;
+  burn cqv;
+  burn cqx;
+  call rcdims;
+  ikind[rid] ^= K_CARR;
+  ival[rid] ^= nct2;
+  ivh[rid] ^= cqn;
+  tyk ^= ny[gid];
+  ict[rid] ^= tyk + 1;
+  cqv ^= cqm[0];
+  ilen[rid] ^= cqv;
+  cqd ^= cqt / cqv;
+  ilen2[rid] ^= cqd;
+  burn cqd;
+  burn cqv;
+  lim ^= nct2 + cqt >= CT_MAX;
+  if lim then
+    rt ^= ntok;
+    call refuse_at
+  fi lim;
+  burn lim;
+  cqx ^= na[gid];
+  call cfvisit;
+  burn cqx;
+  from cqw == 0 do
+    cqw += 1;
+    call cfstep
+  loop
+    skip
+  until cqk == 0;
+  burn cqw;
+  burn tyk;
+  burn cqt;
+  from cqj == 0 do
+    skip
+  loop
+    cqj += 1;
+    cqv ^= cqm[cqn - cqj];
+    cqm[cqn - cqj] ^= cqv;
+    burn cqv
+  until cqj == cqn;
+  burn cqj;
+  burn cqn

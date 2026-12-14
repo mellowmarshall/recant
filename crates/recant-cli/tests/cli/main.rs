@@ -202,6 +202,7 @@ mod script_flag;
 mod secret;
 mod self_and_slices;
 mod selfhost;
+mod selfhost_consts;
 mod selfhost_contracts;
 mod selfhost_emit;
 mod selfhost_limits;

@@ -144,12 +144,26 @@ procedure pdecl1
       call ptype;
       vre ^= vtk + 1
     fi kc == T_ARRAY;
+    if kc == T_CONST then
+      call pcfn
+    fi kc == T_CONST;
     call take_name;
     nt[sq] ^= got;
     burn got;
+    if kc == T_CONST then
+      call pctype
+    fi kc == T_CONST;
     want ^= T_EQ - (kc == T_ARRAY) * 2;
     vcm ^= kc == T_ARRAY;
-    call pexpect_expr;
+    pvf ^= kc == T_CONST && modern;
+    if pvf then
+      call expect;
+      burn want;
+      call pcvalue
+    else
+      call pexpect_expr
+    fi pvf;
+    burn pvf;
     burn vcm;
     na[sq] ^= res;
     burn res

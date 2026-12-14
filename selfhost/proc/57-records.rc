@@ -25,7 +25,7 @@ procedure rfdup
 
 procedure rfarr
   cx ^= na[vf];
-  call ceval;
+  call cword;
   if cres == 0 then
     rt ^= nfs[cx];
     call refuse_at

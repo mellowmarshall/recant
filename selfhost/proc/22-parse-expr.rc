@@ -98,13 +98,14 @@ procedure xarg
       burn zph
     fi vn;
     burn vn;
-    if cur == T_LB && qcm == 0 then
+    if cur == T_LB && qcm == 0 && modern == 0 then
       rt ^= nt[sn];
       call refuse_at
-    fi cur == T_LB && qcm == 0;
+    fi cur == T_LB && qcm == 0 && modern == 0;
     qcv ^= nk[sn];
     qcb ^= cur == T_LB && qcv == N_NAME;
     burn qcv;
+    nct[sn] ^= qcb && qcm == 0;
     if qcb then
       os[osp] ^= pp * 2;
       osp += 1;

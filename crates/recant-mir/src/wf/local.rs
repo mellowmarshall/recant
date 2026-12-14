@@ -223,7 +223,7 @@ fn model(base: &Module, m: &Module, proc: Option<usize>) -> Result<Vec<usize>, W
 fn defining_blocks(info: &ProcInfo) -> HashMap<Value, usize> {
     let mut out = HashMap::with_capacity(info.values);
     for (b, ls) in info.lifetimes.iter().enumerate() {
-        out.extend(ls.keys().map(|v| (*v, b)));
+        out.extend(ls.keys().map(|v| (v, b)));
     }
     out
 }
@@ -239,13 +239,13 @@ fn moved(mut out: HashMap<Value, usize>, old: &ProcInfo, new: &ProcInfo) -> Hash
         .collect();
     for (k, a, _) in &differ {
         for v in a.keys() {
-            if out.get(v) == Some(k) {
-                out.remove(v);
+            if out.get(&v) == Some(k) {
+                out.remove(&v);
             }
         }
     }
     for (k, _, b) in &differ {
-        out.extend(b.keys().map(|v| (*v, *k)));
+        out.extend(b.keys().map(|v| (v, *k)));
     }
     out
 }

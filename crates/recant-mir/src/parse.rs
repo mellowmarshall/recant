@@ -6,7 +6,7 @@ use crate::ir::{
     BinOp, Block, Dir, Expr, Fork, Instr, Label, Link, MemOp, Module, Proc, Region, ShiftOp,
     UpdateOp, Value,
 };
-use crate::print::{FLAG_OPS, MEM, flag_op};
+use crate::print::{FLAG_OPS, MEM, RUN, flag_op};
 use recant_ast::ast::{NOT_OP, Spelled};
 use std::fmt;
 use std::sync::Arc;
@@ -55,6 +55,8 @@ struct Line<'t> {
     toks: Vec<&'t str>,
     at: usize,
     procs: &'t [String],
+    /// The number of store variables: no run of values is longer.
+    width: usize,
 }
 
 type R<T> = Result<T, String>;
@@ -114,7 +116,18 @@ impl<'t> Line<'t> {
             if !out.is_empty() {
                 self.eat(",")?;
             }
-            out.push(self.value()?);
+            let t = self.next()?;
+            match t.split_once("..") {
+                Some((a, b)) => {
+                    let (a, b) = (Self::num(a, "%", "a value")?, Self::num(b, "%", "a value")?);
+                    let len = b.checked_sub(a).map(|d| d as usize + 1);
+                    if !len.is_some_and(|n| (RUN..=self.width).contains(&n)) {
+                        return Err(format!("`{t}` is not a run of values of the store"));
+                    }
+                    out.extend((a..=b).map(Value));
+                }
+                None => out.push(Value(Self::num(t, "%", "a value")?)),
+            }
         }
         self.eat(")")?;
         Ok(out)
@@ -284,7 +297,7 @@ pub fn parse(src: &str) -> Result<Module, ParseError> {
     }
     // the table is every procedure but the last, which is main
     let procs = &names[..names.len().saturating_sub(1)];
-    let mut vars = None;
+    let mut vars: Option<Vec<String>> = None;
     let mut done: Vec<Proc> = Vec::new();
     let mut open: Option<(Link, Vec<Instr>)> = None;
     for &(n, text) in &lines {
@@ -320,7 +333,13 @@ pub fn parse(src: &str) -> Result<Module, ParseError> {
         let Some(proc) = done.last_mut() else {
             return Err(err("a block outside a procedure".into()));
         };
-        let mut line = Line { toks, at: 0, procs };
+        let width = vars.as_ref().map_or(0, Vec::len);
+        let mut line = Line {
+            toks,
+            at: 0,
+            procs,
+            width,
+        };
         let indented = text.starts_with(char::is_whitespace);
         let mut step = || -> R<()> {
             match (open.take(), indented) {

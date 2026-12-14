@@ -1,11 +1,15 @@
 use recant_mir::ir::{Instr, Link, Proc, Value};
-use std::collections::HashMap;
 
-pub(crate) struct Vars(HashMap<Value, usize>);
+/// The store variable each value holds, by value number (#2074): a
+/// procedure numbers its values from 0, so a list is a fraction of a map's
+/// size; [`NONE`] marks a number no value has.
+pub(crate) struct Vars(Vec<u32>);
+
+const NONE: u32 = u32::MAX;
 
 impl Vars {
     pub(crate) fn of(p: &Proc, n: usize) -> Result<Vars, String> {
-        let mut vars = Vars(HashMap::new());
+        let mut vars = Vars(Vec::new());
         for b in &p.blocks {
             for (i, v) in vars.link(&b.head, n)?.iter().enumerate() {
                 vars.define(*v, i)?;
@@ -21,10 +25,10 @@ impl Vars {
     }
 
     pub(crate) fn get(&self, v: Value) -> Result<usize, String> {
-        self.0
-            .get(&v)
-            .copied()
-            .ok_or_else(|| format!("%{} is not defined", v.0))
+        match self.0.get(v.0 as usize) {
+            Some(&k) if k != NONE => Ok(k as usize),
+            _ => Err(format!("%{} is not defined", v.0)),
+        }
     }
 
     fn link<'l>(&self, l: &'l Link, n: usize) -> Result<&'l [Value], String> {
@@ -40,9 +44,19 @@ impl Vars {
     }
 
     fn define(&mut self, v: Value, var: usize) -> Result<(), String> {
-        match self.0.insert(v, var) {
-            None => Ok(()),
-            Some(_) => Err(format!("%{} is defined twice", v.0)),
+        let at = v.0 as usize;
+        if at >= self.0.len() {
+            self.0.resize(at + 1, NONE);
+        }
+        match self.0[at] {
+            NONE => {
+                self.0[at] = u32::try_from(var)
+                    .ok()
+                    .filter(|k| *k != NONE)
+                    .ok_or_else(|| format!("variable {var} is out of range"))?;
+                Ok(())
+            }
+            _ => Err(format!("%{} is defined twice", v.0)),
         }
     }
 

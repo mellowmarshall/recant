@@ -19,7 +19,8 @@
 //! ```
 //!
 //! Heads start in the first column; instructions and tails are indented.
-//! `%N` is a value and `LN` a label of the procedure. Every binary
+//! `%N` is a value and `LN` a label of the procedure; in a value list,
+//! `%A..%B` stands for the eight or more values `%A` to `%B` in order. Every binary
 //! expression is in parentheses; `!` is logical not. Operators are spelled
 //! as in the surface syntax (the grammar's terminals).
 
@@ -45,9 +46,29 @@ pub fn print(m: &Module) -> String {
     out
 }
 
+/// The shortest run of consecutive values that prints as `%a..%b`.
+pub const RUN: usize = 8;
+
+/// A value list: each run of [`RUN`] or more consecutive values as
+/// `%a..%b` (#2074), so a link of a long store prints in a few words.
 fn values(vs: &[Value]) -> String {
-    let vs: Vec<String> = vs.iter().map(|v| format!("%{}", v.0)).collect();
-    format!("({})", vs.join(", "))
+    let mut parts = Vec::new();
+    let mut k = 0;
+    while k < vs.len() {
+        let run = vs[k..]
+            .iter()
+            .zip(vs[k].0..)
+            .take_while(|(v, n)| v.0 == *n)
+            .count();
+        if run >= RUN {
+            parts.push(format!("%{}..%{}", vs[k].0, vs[k + run - 1].0));
+            k += run;
+        } else {
+            parts.push(format!("%{}", vs[k].0));
+            k += 1;
+        }
+    }
+    format!("({})", parts.join(", "))
 }
 
 /// The text of an expression.

@@ -230,3 +230,20 @@ fn numbers_read_as_printed() {
     let e = parse(text).expect_err("refused");
     assert!(e.msg.contains("is not a value"), "{e}");
 }
+
+/// A run of values (#2074) reads as its values; a run that is backward,
+/// shorter than the printed form's or longer than the store is refused.
+#[test]
+fn runs_read_as_printed() {
+    let vars = "vars a b c d e f g h i\n\nproc main\n";
+    let text = format!("{vars}begin(%0..%7, %9)\n  %10 := %9 += 1\n  end(%0..%7, %10)\n");
+    let m = parse(&text).expect("reads");
+    assert_eq!(m.main.blocks[0].head.values().len(), 9);
+    assert!(wf::check(&m).is_ok());
+    assert_eq!(print(&m), text);
+    for bad in ["%7..%0", "%0..%6", "%0..%9"] {
+        let text = format!("{vars}begin({bad})\n  end({bad})\n");
+        let e = parse(&text).expect_err("refused");
+        assert!(e.msg.contains("is not a run of values"), "{bad}: {e}");
+    }
+}

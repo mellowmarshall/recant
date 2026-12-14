@@ -298,6 +298,10 @@ impl<'a> Table<'a> {
                                 MemOp::Xor => e.reads.insert(&array.text),
                             }
                         }
+                        ArrayAccessKind::Counted { x, .. } => {
+                            e.read_write(&x.text);
+                            e.reads.insert(&array.text);
+                        }
                         // the temporary slot is zero outside the statement
                         ArrayAccessKind::Update { rhs, .. } => {
                             e.expr(rhs);

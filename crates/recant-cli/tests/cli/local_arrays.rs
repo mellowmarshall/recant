@@ -193,3 +193,53 @@ fn local_arrays_showcase_and_host_abi_round_trip() {
         );
     }
 }
+
+#[test]
+fn local_array_zero_checks_stop_on_every_engine_both_ways() {
+    let clean = "edition \"2027\"\nout: u32\nfn step() { local a: [u32; 3] { local b: [u64; 2] { a[2] ^= 5; b[1] ^= 6; out ^= 1; b[1] ^= 6; a[2] ^= 5 } delocal b } delocal a }\nfn main() { cant step() }";
+    let body = "a[2] ^= 5; b[1] ^= 6; out ^= 1; b[1] ^= 6; a[2] ^= 5";
+    let dirty = clean.replace("b[1] ^= 6; a[2] ^= 5", "a[2] ^= 5");
+    let first_a = clean.replace(body, "a[0] ^= 5; out ^= 1");
+    let first_b = clean.replace(body, "b[0] ^= 6; out ^= 1");
+    let files = [
+        Temp::with("zero-check-clean.rc", clean),
+        Temp::with("zero-check-dirty.rc", &dirty),
+        Temp::with("zero-check-first-a.rc", &first_a),
+        Temp::with("zero-check-first-b.rc", &first_b),
+    ];
+    let path = |k: usize| files[k].path().to_str().unwrap().to_string();
+    let vars = recant_syntax::contracts::parse(clean).unwrap().program.vars;
+    let zeros = vec!["0"; vars.len()].join(",");
+    let memory = |word: usize, value: &str| {
+        let mut memory = ["0"; 7];
+        memory[word] = value;
+        format!("{zeros} m {}", memory.join(","))
+    };
+    for engine in ["mir", "emu", "native"] {
+        for back in [false, true] {
+            let mut cases = vec![(0, zeros.clone(), "out")];
+            cases.push((1, zeros.clone(), "stop SAssert"));
+            for word in 0..7 {
+                cases.push((0, memory(word, "9"), "stop SAssert"));
+            }
+            cases.push((2, zeros.clone(), "stop SAssert"));
+            cases.push((2, memory(0, "5"), "stop SAssert"));
+            cases.push((3, zeros.clone(), "stop SAssert"));
+            cases.push((3, memory(3, "6"), "stop SAssert"));
+            for (file, store, want) in cases {
+                let mut args = vec!["run".to_string(), path(file), "--engine".into()];
+                args.extend([engine.into(), "--store".into(), store.clone()]);
+                if back {
+                    args.push("--backward".into());
+                }
+                let result = recant(&args);
+                let got = result.out.lines().last().unwrap_or_default();
+                let ok = match want {
+                    "out" => result.code == Exit::Ok && got.starts_with("[1, "),
+                    _ => got.ends_with(want),
+                };
+                assert!(ok, "{engine} backward={back} {store}: {result:?}");
+            }
+        }
+    }
+}

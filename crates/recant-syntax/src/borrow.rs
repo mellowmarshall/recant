@@ -59,6 +59,7 @@ pub(crate) fn writes(stmt: &RawStmt) -> [Option<&Name>; 2] {
         RawStmt::ArrayAccess { kind, array, .. } => match kind {
             ArrayAccessKind::Mem { op, x, .. } => [Some(x), (*op == MemOp::Exch).then_some(array)],
             ArrayAccessKind::Update { .. } => [Some(array), None],
+            ArrayAccessKind::Counted { x, .. } => [Some(x), None],
         },
         _ => [None, None],
     }

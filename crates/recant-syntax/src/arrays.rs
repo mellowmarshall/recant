@@ -91,6 +91,10 @@ pub(crate) enum ArrayAccessKind {
     Mem { op: MemOp, x: Name, lane: u32 },
     /// `a[e] op= rhs`, lowered through the fresh zero-checked temp `slot`.
     Update { op: UpdateOp, slot: Name, rhs: Expr },
+    /// `x ^= a[i]`, where `i` is the counter of a loop over the indices of
+    /// the fixed array `a` (its zero check), so the access needs no bounds
+    /// pair.
+    Counted { x: Name, lane: u32 },
 }
 
 /// Check every `ArrayAccess` statement in `body` once before lowering.
@@ -129,7 +133,7 @@ pub(crate) fn check_access(
     errors: &mut Vec<Diagnostic>,
 ) {
     match kind {
-        ArrayAccessKind::Mem { x, .. } => {
+        ArrayAccessKind::Mem { x, .. } | ArrayAccessKind::Counted { x, .. } => {
             check_scalar_var(x, known_scalars, suppressed, errors);
             check_scalar_expr(index, known_scalars, suppressed, errors);
             if let Some(at) = expr_occurs(&x.text, index) {
@@ -315,7 +319,8 @@ fn lower_slice(kind: ArrayAccessKind, slice: &SliceInfo, index: Expr, span: Span
 }
 
 fn lower_forward(kind: ArrayAccessKind, info: ArrayInfo, index: Expr, span: Span) -> Vec<Stmt> {
-    let statically_in_bounds = matches!(index.kind, ExprKind::Lit(k) if k < info.len);
+    let statically_in_bounds = matches!(kind, ArrayAccessKind::Counted { .. })
+        || matches!(index.kind, ExprKind::Lit(k) if k < info.len);
     let addr = offset_addr(info.base, index.clone(), span);
     let mut out = Vec::with_capacity(7);
     let check = || bounds_assert(index.clone(), expr(ExprKind::Lit(info.len), span), span);
@@ -323,7 +328,9 @@ fn lower_forward(kind: ArrayAccessKind, info: ArrayInfo, index: Expr, span: Span
         out.push(check());
     }
     let addr = match kind {
-        ArrayAccessKind::Mem { lane, .. } if info.elem_ty.is_wide() => {
+        ArrayAccessKind::Mem { lane, .. } | ArrayAccessKind::Counted { lane, .. }
+            if info.elem_ty.is_wide() =>
+        {
             use crate::wide64::bin;
             let doubled = bin(BinOp::Add, index.clone(), index.clone(), span);
             offset_addr(info.base + lane, doubled, span)
@@ -344,6 +351,16 @@ fn access(kind: ArrayAccessKind, addr: Expr, span: Span) -> Vec<Stmt> {
         ArrayAccessKind::Mem { op, x, .. } => {
             out.push(Stmt {
                 kind: StmtKind::Mem { op, x, e: addr },
+                span,
+            });
+        }
+        ArrayAccessKind::Counted { x, .. } => {
+            out.push(Stmt {
+                kind: StmtKind::Mem {
+                    op: MemOp::Xor,
+                    x,
+                    e: addr,
+                },
                 span,
             });
         }

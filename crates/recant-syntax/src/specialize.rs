@@ -456,6 +456,10 @@ impl Specializer<'_> {
                         slot: slot.clone(),
                         rhs: sub.expr(rhs),
                     },
+                    ArrayAccessKind::Counted { x, lane } => ArrayAccessKind::Counted {
+                        x: sub.name(x),
+                        lane: *lane,
+                    },
                 };
                 arrays::lower_access(subst_kind, region, sub.expr(index), *inverted, *span)
             }

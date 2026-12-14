@@ -238,7 +238,7 @@ fn bitwise(lo: &Expr, hi: &Expr, vars: &Vars) -> Result<Option<String>, String> 
     }
 }
 
-fn unbiased(e: &Expr) -> Option<Expr> {
+pub(crate) fn unbiased(e: &Expr) -> Option<Expr> {
     match e {
         Expr::Lit(w) => Some(lit(w ^ forms::SIGN)),
         Expr::Bin(BinOp::Xor, a, k) if **k == lit(forms::SIGN) => Some((**a).clone()),
@@ -261,20 +261,17 @@ fn ordered(e: &Expr, vars: &Vars) -> Result<Option<String>, String> {
         return Ok(None);
     }
     let same_pair = |a: &Expr, b: &Expr| (**p == *a && **q == *b) || (**p == *b && **q == *a);
-    let (hi_x, hi_y, bias) = if same_pair(x1, y1) {
+    let (hi_x, hi_y, cast) = if same_pair(x1, y1) {
         ((**x1).clone(), (**y1).clone(), "")
     } else if let (Some(a), Some(b)) = (unbiased(x1), unbiased(y1))
         && same_pair(&a, &b)
     {
-        (a, b, " ^ RC_SIGN64")
+        (a, b, "(int64_t)")
     } else {
         return Ok(None);
     };
     let (x, y) = (pair(x0, &hi_x, vars)?, pair(y0, &hi_y, vars)?);
-    Ok(Some(format!(
-        "(uint32_t)(({}{bias}) < ({}{bias}))",
-        x.c, y.c
-    )))
+    Ok(Some(format!("(uint32_t)({cast}{} < {cast}{})", x.c, y.c)))
 }
 
 fn split(e: &Expr) -> Option<Expr> {

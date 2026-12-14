@@ -3,8 +3,6 @@ use crate::vars::Vars;
 use recant_mir::ir::{FlagOp, Instr, Link, Module, Proc};
 use std::collections::BTreeSet;
 
-const MOST: usize = 32;
-
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Footprint {
     pub(crate) reads: BTreeSet<usize>,
@@ -95,7 +93,7 @@ impl Facts {
         &self.0[p]
     }
 
-    fn writes_of(&self, vars: &Vars, n: &Node<'_>, out: &mut BTreeSet<usize>) {
+    pub(crate) fn writes_of(&self, vars: &Vars, n: &Node<'_>, out: &mut BTreeSet<usize>) {
         match n {
             Node::Instr(i) => match i {
                 Instr::Update { src, .. } | Instr::Mem { src, .. } | Instr::Flag { src, .. } => {
@@ -118,36 +116,5 @@ impl Facts {
                 }
             }
         }
-    }
-
-    pub(crate) fn pairs(&self, vars: &Vars, ns: &[Node<'_>]) -> Vec<(usize, usize)> {
-        let call = |n: &Node<'_>| match n {
-            Node::Instr(Instr::Call { dir, proc, .. }) => Some((*dir, *proc)),
-            _ => None,
-        };
-        let mut used = vec![false; ns.len()];
-        let mut out = Vec::new();
-        for i in 0..ns.len() {
-            let Some((dir, p)) = call(&ns[i]).filter(|_| !used[i]) else {
-                continue;
-            };
-            let f = self.get(p);
-            if !f.pure || f.writes.len() > MOST {
-                continue;
-            }
-            let mut between = BTreeSet::new();
-            for j in i + 1..ns.len() {
-                if !used[j] && call(&ns[j]) == Some((dir.flip(), p)) {
-                    if between.is_disjoint(&f.reads) && between.is_disjoint(&f.writes) {
-                        used[i] = true;
-                        used[j] = true;
-                        out.push((i, j));
-                    }
-                    break;
-                }
-                self.writes_of(vars, &ns[j], &mut between);
-            }
-        }
-        out
     }
 }

@@ -1,0 +1,31 @@
+const T_AS = 80
+const T_MUT = 81
+const T_FN = 102
+const T_CANT = 103
+const T_RECANT = 104
+const T_INK = 105
+const T_DOTDOT = 106
+const T_DOTEQ = 107
+const KW_OLD = 101
+const M_FN = 1
+const M_THEN = 2
+const M_ELSE = 3
+const M_CHAIN = 4
+const M_BODY = 5
+const M_LOOP = 6
+const M_FOR = 7
+const M_LOCAL = 8
+const M_SETUP = 9
+const M_WITH = 10
+
+array mok[TOK_MAX]
+array mos[TOK_MAX]
+array mol[TOK_MAX]
+array moc[TOK_MAX]
+array mfk[STK_MAX]
+array mfa[STK_MAX]
+array nbm[NODE_MAX]
+array nfx[NODE_MAX]
+array pbm[PAR_MAX]
+array nfi[NODE_MAX]
+ma1 ma2 maq mar mbad mbl mbq mbr mbs mce mcm mcn mcn2 mcn3 mcq mcq2 mct mcx mdk mdn mdq mdq2 mfc mfe mfl mfq mfq2 mfr mfz mi mj mk mka mkd mkt mkx mla mlb mlb2 mlc mle mlk mlq mls mlv mlx mlz mn mn2 mn4 mn5 mnm mnq mnt mo mopen mpar mpn mpn2 mpq mpq2 mpr mref msd msk msn msp msq mst mte mtf mtl mtop mtq mtq2 mty mup mv mvv mwq mxa mxb mxd mxn mxq mxs mxt mz mzc mzs mrf mfx mba mbb mbc mbn mbv mbk mbw mbx mby mbp mbz mbe mzb mxc mnz mhs mnk mnp mnc mnn mnw mwv mwn mwi mwd mwk mwz wfx

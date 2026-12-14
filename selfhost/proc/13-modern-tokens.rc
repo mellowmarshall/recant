@@ -1,0 +1,219 @@
+procedure mnext
+  mnz ^= mi < ntok;
+  if mnz then
+    mk ^= tc[mi];
+    mi += 1;
+    mk ^= tc[mi]
+  fi mnz;
+  burn mnz
+
+procedure mputat
+  if mbad == 0 then
+    assert mo + 1 < TOK_MAX;
+    mv ^= tk[mj];
+    mok[mo] ^= mv;
+    mv ^= mok[mo];
+    mv ^= ts[mj];
+    mos[mo] ^= mv;
+    mv ^= mos[mo];
+    mv ^= tl[mj];
+    mol[mo] ^= mv;
+    mv ^= mol[mo];
+    mv ^= tc[mj];
+    moc[mo] ^= mv;
+    mv ^= moc[mo];
+    mo += 1
+  fi mbad == 0
+
+procedure mcopy
+  mj ^= mi;
+  call mputat;
+  burn mj;
+  call mnext
+
+procedure memit
+  if mbad == 0 then
+    assert mo + 1 < TOK_MAX;
+    mok[mo] ^= K_WORD;
+    mv ^= ts[mj];
+    mos[mo] ^= mv;
+    mv ^= mos[mo];
+    mv ^= tl[mj];
+    mol[mo] ^= mv;
+    mv ^= mol[mo];
+    moc[mo] ^= mz;
+    mo += 1
+  fi mbad == 0
+
+procedure mswapin
+  mj ^= mi;
+  call memit;
+  burn mj;
+  call mnext
+
+procedure mfailat
+  mfz ^= mbad == 0;
+  if mfz then
+    mvv ^= ts[mj];
+    mbad ^= mvv + 1 + (mj >= ntok) * nsrc;
+    burn mvv
+  fi mfz;
+  burn mfz;
+  mk ^= tc[mi];
+  burn mi;
+  mi ^= ntok;
+  mk ^= tc[mi]
+
+procedure mfail
+  mj ^= mi;
+  call mfailat;
+  burn mj
+
+procedure mwant
+  mwq ^= mk != mz;
+  if mwq then
+    call mfail
+  fi mwq;
+  burn mwq
+
+procedure mline
+  mlz ^= ts[mi];
+  if mi != 0 then
+    mla ^= ts[mi - 1];
+    mlv ^= tl[mi - 1];
+    mla += mlv;
+    burn mlv
+  fi mi != 0;
+  mn5 ^= mla;
+  from mn5 == mla do
+    skip
+  loop
+    mv ^= src[mn5];
+    mlc += mv == 10 || mv == 13;
+    burn mv;
+    mn5 += 1
+  until mn5 >= mlz;
+  mlb ^= mlc != 0 || mi >= ntok;
+  burn mlc;
+  burn mn5;
+  burn mla;
+  burn mlz
+
+procedure mskipsemi
+  from msn == 0 do
+    skip
+  loop
+    msn += 1;
+    call mnext
+  until mk != T_SEMI;
+  burn msn
+
+procedure mbound
+  mbq ^= mk == T_SEMI;
+  if mbq then
+    call mskipsemi
+  else
+    call mline;
+    mbr ^= mlb == 0;
+    burn mlb;
+    if mbr then
+      call mfail
+    fi mbr;
+    burn mbr
+  fi mbq;
+  burn mbq
+
+procedure mpath
+  from mpn == 0 do
+    skip
+  loop
+    mpn += 1;
+    call mcopy;
+    mpq ^= mk == C_NAME;
+    if mpq then
+      call mcopy
+    else
+      call mfail
+    fi mpq;
+    burn mpq
+  until mk != T_DOT;
+  burn mpn
+
+procedure mxopnd
+  mxa ^= (mk == T_LP) + 2 * (mk == T_NOT || mk == T_TILDE || mk == T_MINUS || mk == T_OLD) + 3 * (mk == C_NAME || mk == T_M) + 4 * (mk == C_NUM);
+  if mxa == 0 then
+    mxt ^= 1
+  fi mxa == 0;
+  if mxa == 1 then
+    mxd += 1;
+    call mcopy
+  fi mxa == 1;
+  if mxa == 2 then
+    call mcopy
+  fi mxa == 2;
+  if mxa == 3 then
+    call mcopy;
+    call mpath;
+    mxs ^= 1
+  fi mxa == 3;
+  if mxa == 4 then
+    call mcopy;
+    mxs ^= 1
+  fi mxa == 4;
+  burn mxa
+
+procedure mxoper
+  mxa ^= (mk >= T_OROR && mk <= T_BIN_LAST) + 2 * ((mk == T_RP || mk == T_RB) && mxd != 0) + 3 * (mk == T_LB) + 4 * (mk == T_AS) + 5 * (mk == T_DOT);
+  if mxa == 0 then
+    mxt ^= 1
+  fi mxa == 0;
+  if mxa == 1 then
+    call mcopy;
+    mxs ^= 1
+  fi mxa == 1;
+  if mxa == 2 then
+    call mcopy;
+    mxd -= 1
+  fi mxa == 2;
+  if mxa == 3 then
+    call mcopy;
+    mxd += 1;
+    mxs ^= 1
+  fi mxa == 3;
+  if mxa == 4 then
+    call mcopy;
+    mxb ^= (mk >= T_BOOL && mk < T_BOOL + 9) || mk == C_NAME;
+    if mxb then
+      call mcopy
+    else
+      mxt ^= 1
+    fi mxb;
+    burn mxb
+  fi mxa == 4;
+  if mxa == 5 then
+    call mpath
+  fi mxa == 5;
+  burn mxa
+
+procedure mexpr
+  from mxn == 0 do
+    skip
+  loop
+    mxn += 1;
+    mxq ^= mxs;
+    if mxq == 0 then
+      call mxopnd
+    else
+      call mxoper
+    fi mxq == 0;
+    burn mxq
+  until mxt != 0;
+  burn mxn;
+  mxq ^= mxs == 0 || mxd != 0;
+  if mxq then
+    call mfail
+  fi mxq;
+  burn mxq;
+  burn mxt;
+  burn mxd;
+  burn mxs

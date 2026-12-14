@@ -173,6 +173,12 @@ procedure xclose
   burn qck
 
 procedure xop
+  mxc ^= cur == T_AS;
+  if mxc then
+    call advance;
+    call refuse
+  fi mxc;
+  burn mxc;
   te ^= os[osp - 1];
   qck ^= tc[te >> 1];
   burn te;

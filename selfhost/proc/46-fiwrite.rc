@@ -122,8 +122,7 @@ procedure yquery
     jzd ^= yk;
     call wctx;
     if jzc == 0 then
-      yv ^= na[yk];
-      rt ^= nt[yv];
+      rt ^= nfi[yk];
       call refuse_at
     fi jzc == 0;
     nbt[yk] ^= 1;

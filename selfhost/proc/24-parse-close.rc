@@ -21,6 +21,7 @@ procedure pfi
   burn lim;
   ifo[nifo] ^= fnode;
   ift[nifo] ^= pp;
+  nfi[fnode] ^= pp;
   nifo += 1;
   want ^= T_FI;
   call expect;
@@ -168,6 +169,9 @@ procedure pdecl1
 procedure parse
   call init_keywords;
   call classify;
+  if modern then
+    call mrewrite
+  fi modern;
   call lexnums;
   nn += 1;
   cur ^= tc[0];
@@ -220,4 +224,7 @@ procedure parse
     burn pp;
     pp ^= lxe - 1;
     call refuse
-  fi lxe != 0
+  fi lxe != 0;
+  if mbad != 0 then
+    call refuse
+  fi mbad != 0

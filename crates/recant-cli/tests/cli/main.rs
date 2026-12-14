@@ -204,6 +204,7 @@ mod selfhost;
 mod selfhost_contracts;
 mod selfhost_emit;
 mod selfhost_limits;
+mod selfhost_modern;
 mod selfhost_params;
 mod selfhost_records;
 mod selfhost_types;

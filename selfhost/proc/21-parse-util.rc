@@ -40,6 +40,11 @@ procedure class1
     burn q1;
     burn q2
   fi (ck == K_WORD || ck == K_SYMBOL) && cl <= 12;
+  mzb ^= hitc > KW_OLD && modern == 0;
+  if mzb then
+    burn hitc
+  fi mzb;
+  burn mzb;
   tc[ci] ^= hitc + (hitc == 0) * ((ck == K_WORD) * C_NAME + (ck == K_NUMBER) * C_NUM);
   burn hitc;
   burn cl;
@@ -66,11 +71,11 @@ procedure putw
   burn pi
 
 procedure refuse
-  if vre != 0 then
+  if vre != 0 && modern == 0 then
     burn pp;
     pp ^= vre - 1
-  fi vre != 0;
-  qcr ^= qcm == 1 && qcp == 0;
+  fi vre != 0 && modern == 0;
+  qcr ^= qcm == 1 && qcp == 0 && modern == 0;
   if qcr then
     burn pp;
     pp ^= qcf
@@ -89,14 +94,23 @@ procedure refuse
   burn pw;
   burn pn;
   dv ^= ts[pp];
-  if pp == ntok && ntok != 0 then
+  if pp == ntok && ntok != 0 && modern == 0 then
     vo ^= ts[pp - 1];
     dv += vo;
     burn vo;
     vo ^= tl[pp - 1];
     dv += vo;
     burn vo
-  fi pp == ntok && ntok != 0;
+  fi pp == ntok && ntok != 0 && modern == 0;
+  if pp == ntok && modern then
+    dv += nsrc
+  fi pp == ntok && modern;
+  mrf ^= mbad != 0 && mbad - 1 < dv;
+  if mrf then
+    burn dv;
+    dv ^= mbad - 1
+  fi mrf;
+  burn mrf;
   from dn == 0 do
     dig[dn] ^= dv % 10;
     dv2 ^= dv / 10;

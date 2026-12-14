@@ -3,13 +3,20 @@ procedure rcdup
   vqk ^= nk[vlz];
   vqx ^= nv[vlz];
   vqa ^= npa[vlz];
+  mbw ^= nw[vlz];
+  mbx ^= pbm[mbw];
+  burn mbw;
   from zj == 0 do
     skip
   loop
     zt2 ^= nv[zd];
     vqn ^= nk[zd];
     vqb ^= npa[zd];
-    zbad += zt2 == vqx && vqn == vqk && vqb == vqa;
+    mbw ^= nw[zd];
+    mby ^= pbm[mbw];
+    burn mbw;
+    zbad += zt2 == vqx && vqn == vqk && vqb == vqa && !(mbx == 1 && mby == 1);
+    burn mby;
     burn vqb;
     burn vqn;
     burn zt2;
@@ -18,6 +25,7 @@ procedure rcdup
     burn zd;
     zd <=> zx2
   until zj == vca;
+  burn mbx;
   burn vqa;
   burn vqx;
   burn vqk;
@@ -163,6 +171,7 @@ procedure rcarg1
   vpt ^= nw[vcs];
   vpx ^= nv[vcs];
   vpx -= PBASE;
+  call rbmode;
   if vpk == 0 then
     call rcscal
   fi vpk == 0;
@@ -219,3 +228,22 @@ procedure rcargs
   burn zk;
   burn zw;
   burn zc
+
+procedure rbmode
+  mbp ^= pbm[vpx];
+  mbx ^= nbm[zn];
+  mbz ^= vrs >= PBASE;
+  if mbz then
+    mbw ^= pbm[vrs - PBASE]
+  fi mbz;
+  mbe ^= (mbp != 1 && mbw == 1) || (mbx != 0 && (mbx == 1) != (mbp == 1));
+  if mbe then
+    rt ^= ztok;
+    call tnote
+  fi mbe;
+  burn mbe;
+  burn mbw;
+  burn mbz;
+  burn mbx;
+  burn mbp
+

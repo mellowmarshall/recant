@@ -1,0 +1,236 @@
+procedure mpush
+  assert msp + 1 < STK_MAX;
+  mfk[msp] ^= mka;
+  mfa[msp] ^= mlx;
+  msp += 1;
+  burn mopen;
+  mopen ^= 1
+
+procedure mopenb
+  mz ^= T_LBR;
+  call mwant;
+  burn mz;
+  mz <=> mzs;
+  call mswapin;
+  mz <=> mzs;
+  call mpush
+
+procedure mendif
+  mtop ^= mfk[msp - 1];
+  from mn2 == 0 do
+    skip
+  loop
+    mn2 += 1;
+    msp -= 1;
+    mkt ^= mfk[msp];
+    mfk[msp] ^= mkt;
+    burn mkt;
+    mkt ^= mfa[msp];
+    mfa[msp] ^= mkt;
+    burn mkt;
+    mz ^= T_FI;
+    mj ^= mref;
+    call memit;
+    burn mj;
+    burn mz;
+    burn mtop;
+    mtop ^= mfk[msp - 1]
+  until mtop != M_CHAIN;
+  burn mtop;
+  burn mn2;
+  mtf ^= mk == T_FI;
+  if mtf then
+    call mcopy;
+    call mexpr
+  else
+    mz ^= T_FI;
+    mj ^= mref;
+    call memit;
+    burn mj;
+    burn mz
+  fi mtf;
+  burn mtf;
+  mst ^= 1
+
+procedure mthen
+  mtl ^= mk == T_ELSE;
+  if mtl then
+    call mcopy;
+    mte ^= (mk == T_IF) + 2 * (mk == T_LBR);
+    if mte == 0 then
+      call mfail
+    fi mte == 0;
+    if mte == 1 then
+      mka ^= M_CHAIN;
+      call mpush;
+      burn mka;
+      call mif
+    fi mte == 1;
+    if mte == 2 then
+      call mnext;
+      mka ^= M_ELSE;
+      call mpush;
+      burn mka
+    fi mte == 2;
+    burn mte
+  else
+    call mendif
+  fi mtl;
+  burn mtl
+
+procedure mclose
+  mref ^= mi;
+  call mnext;
+  burn mopen;
+  burn mst;
+  msp -= 1;
+  mkd ^= mfk[msp];
+  mfk[msp] ^= mkd;
+  mkx ^= mfa[msp];
+  mfa[msp] ^= mkx;
+  if mkd == M_FN then
+    mst ^= 1
+  fi mkd == M_FN;
+  if mkd == M_THEN then
+    call mthen
+  fi mkd == M_THEN;
+  if mkd == M_ELSE then
+    call mendif
+  fi mkd == M_ELSE;
+  if mkd == M_BODY then
+    call mbody
+  fi mkd == M_BODY;
+  if mkd == M_LOOP then
+    call mtail
+  fi mkd == M_LOOP;
+  if mkd == M_LOCAL then
+    call mdeloc
+  fi mkd == M_LOCAL;
+  if mkd == M_SETUP then
+    call msetup
+  fi mkd == M_SETUP;
+  if mkd == M_FOR || mkd == M_WITH then
+    mz ^= T_ROF + (mkd == M_WITH) * (T_END - T_ROF);
+    mj ^= mref;
+    call memit;
+    burn mj;
+    burn mz;
+    mst ^= 1
+  fi mkd == M_FOR || mkd == M_WITH;
+  burn mkx;
+  burn mkd;
+  burn mref
+
+procedure mstart
+  msq ^= mk == T_RBR;
+  if msq then
+    mz ^= T_SKIP;
+    call memitat;
+    burn mz;
+    call mclose
+  else
+    burn mopen;
+    call mstmt
+  fi msq;
+  burn msq
+
+procedure mafter
+  call mline;
+  maq ^= (mk == T_RBR) + 2 * (mk == T_SEMI) + 3 * (mk != T_RBR && mk != T_SEMI && mlb != 0) + 4 * (mk != T_RBR && mk != T_SEMI && mlb == 0);
+  burn mlb;
+  if maq == 2 then
+    call mskipsemi
+  fi maq == 2;
+  mar ^= mk == T_RBR;
+  if maq == 1 || (maq == 2 && mar) then
+    call mclose
+  fi maq == 1 || (maq == 2 && mar);
+  if maq == 3 || (maq == 2 && !mar) then
+    mz ^= T_SEMI;
+    call memitat;
+    burn mz;
+    burn mst
+  fi maq == 3 || (maq == 2 && !mar);
+  burn mar;
+  if maq == 4 then
+    call mfail
+  fi maq == 4;
+  burn maq
+
+procedure mblock
+  from mn == 0 do
+    skip
+  loop
+    mn += 1;
+    mbs ^= mst;
+    if mbs == 0 then
+      call mstart
+    else
+      call mafter
+    fi mbs == 0;
+    burn mbs
+  until msp == 0 || mbad != 0;
+  burn mn;
+  burn mst;
+  burn mopen
+
+procedure mswap
+  from mn4 == 0 do
+    skip
+  loop
+    mv ^= tk[mn4];
+    tk[mn4] ^= mv;
+    burn mv;
+    mv ^= ts[mn4];
+    ts[mn4] ^= mv;
+    burn mv;
+    mv ^= tl[mn4];
+    tl[mn4] ^= mv;
+    burn mv;
+    mv ^= tc[mn4];
+    tc[mn4] ^= mv;
+    burn mv;
+    mn4 += 1
+  until mn4 >= ntok;
+  burn mn4;
+  from mn4 == 0 do
+    skip
+  loop
+    mv ^= mok[mn4];
+    tk[mn4] ^= mv;
+    burn mv;
+    mv ^= mos[mn4];
+    ts[mn4] ^= mv;
+    burn mv;
+    mv ^= mol[mn4];
+    tl[mn4] ^= mv;
+    burn mv;
+    mv ^= moc[mn4];
+    tc[mn4] ^= mv;
+    burn mv;
+    mn4 += 1
+  until mn4 >= mo;
+  burn mn4;
+  burn ntok;
+  ntok ^= mo;
+  burn mo
+
+procedure mrewrite
+  mk ^= tc[0];
+  call mheader;
+  from mn4 == 0 do
+    skip
+  loop
+    mn4 += 1;
+    mfq2 ^= mk == T_FN;
+    if mfq2 then
+      call mfn
+    else
+      call mfail
+    fi mfq2;
+    burn mfq2
+  until mi >= ntok;
+  burn mn4;
+  burn mk;
+  burn mi;
+  call mswap

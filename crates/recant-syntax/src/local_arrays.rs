@@ -39,6 +39,9 @@ impl Locals {
         array_fields(&self.structs, ty, &root.text, &mut fields);
         let mut names = Vec::new();
         for (text, len, ty, dims) in fields {
+            if len == 0 {
+                continue;
+            }
             self.structs.array_dims.insert(text.clone(), dims);
             let name = Name {
                 text,

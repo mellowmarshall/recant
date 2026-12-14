@@ -1,4 +1,4 @@
-#![doc = "64-bit C for the lane forms of `wide_forms`: a lane pair as one `uint64_t` expression, and the ordered comparison and high product words as one 64-bit operation. Each rule is an identity on every word its operands can hold, so the C gives the bits the lanes give."]
+#![doc = "64-bit C for the lane forms of `wide_forms`: a lane pair as one `uint64_t` expression, and the equality, ordered comparison, high product and high sum words as one 64-bit operation. Each rule is an identity on every word its operands can hold, so the C gives the bits the lanes give."]
 
 use crate::expr::c;
 use crate::vars::Vars;
@@ -327,9 +327,51 @@ fn high_product(e: &Expr, vars: &Vars) -> Result<Option<String>, String> {
     )))
 }
 
+fn high_sum(e: &Expr, vars: &Vars) -> Result<Option<String>, String> {
+    let Expr::Bin(op @ (BinOp::Add | BinOp::Sub), _, carry) = e else {
+        return Ok(None);
+    };
+    let Expr::Bin(BinOp::Lt, first, b0) = &**carry else {
+        return Ok(None);
+    };
+    let lo = match (op, &**first) {
+        (BinOp::Add, Expr::Bin(BinOp::Add, _, b)) if b == b0 => (**first).clone(),
+        (BinOp::Sub, _) => forms::bin(BinOp::Sub, (**first).clone(), (**b0).clone()),
+        _ => return Ok(None),
+    };
+    if e.can_assert() {
+        return Ok(None);
+    }
+    Ok(carried(&lo, e, vars)?.map(|sum| format!("(uint32_t)({sum} >> 32)")))
+}
+
+fn equal(e: &Expr, vars: &Vars) -> Result<Option<String>, String> {
+    let Expr::Bin(BinOp::And, same_hi, same_lo) = e else {
+        return Ok(None);
+    };
+    let (Expr::Bin(BinOp::Eq, a1, b1), Expr::Bin(BinOp::Eq, a0, b0)) = (&**same_hi, &**same_lo)
+    else {
+        return Ok(None);
+    };
+    if e.can_assert() {
+        return Ok(None);
+    }
+    let (a, b) = (pair(a0, a1, vars)?, pair(b0, b1, vars)?);
+    if !a.gain && !b.gain {
+        return Ok(None);
+    }
+    Ok(Some(format!("(uint32_t)({} == {})", a.c, b.c)))
+}
+
 pub(crate) fn word(e: &Expr, vars: &Vars) -> Result<Option<String>, String> {
+    if let Some(s) = equal(e, vars)? {
+        return Ok(Some(s));
+    }
     if let Some(s) = ordered(e, vars)? {
         return Ok(Some(s));
     }
-    high_product(e, vars)
+    if let Some(s) = high_product(e, vars)? {
+        return Ok(Some(s));
+    }
+    high_sum(e, vars)
 }

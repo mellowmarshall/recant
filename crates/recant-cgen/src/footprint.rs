@@ -28,6 +28,7 @@ impl Default for Footprint {
 
 pub(crate) struct Facts {
     procs: Vec<Footprint>,
+    pub(crate) work: Vec<u64>,
     pub(crate) msize: u64,
 }
 
@@ -125,6 +126,7 @@ impl Facts {
             if !changed {
                 return Ok(Facts {
                     procs: facts,
+                    work: crate::work::of(m),
                     msize: u64::from(msize),
                 });
             }

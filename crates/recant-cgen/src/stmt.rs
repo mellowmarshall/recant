@@ -54,10 +54,11 @@ impl<'v> Body<'v> {
         } else {
             crate::undo::pairs(self.facts, self.vars, ns)?
         };
-        let mut paired = vec![false; ns.len()];
+        let mut start: Vec<Option<&crate::undo::Undo>> = vec![None; ns.len()];
+        let mut end = vec![false; ns.len()];
         for u in &pairs {
-            paired[u.at] = true;
-            paired[u.end] = true;
+            start[u.at] = Some(u);
+            end[u.end] = true;
         }
         let mut restore: Vec<Option<(String, &crate::undo::Undo)>> =
             (0..ns.len()).map(|_| None).collect();
@@ -67,16 +68,51 @@ impl<'v> Body<'v> {
                 fused -= 1;
                 continue;
             }
+            let mut written: Option<Vec<usize>> = Some(Vec::new());
             let run: Vec<&Instr> = ns[k..]
                 .iter()
-                .zip(&paired[k..])
-                .map_while(|(n, p)| match n {
-                    Node::Instr(i) if !p => Some(*i),
-                    _ => None,
+                .zip(start[k..].iter().zip(&end[k..]))
+                .map_while(|(n, (s, e))| {
+                    let i = match n {
+                        Node::Instr(i @ Instr::Update { .. })
+                            if !e
+                                && s.is_none_or(|u| {
+                                    u.check.is_empty()
+                                        && u.mem.is_empty()
+                                        && written
+                                            .as_ref()
+                                            .is_some_and(|w| !u.vars.iter().any(|v| w.contains(v)))
+                                }) =>
+                        {
+                            *i
+                        }
+                        Node::Instr(i) if !e && s.is_none() => *i,
+                        _ => return None,
+                    };
+                    written = written.take().and_then(|mut w| {
+                        w.extend(writes(i, self.vars)?);
+                        Some(w)
+                    });
+                    Some(i)
                 })
                 .take(5)
                 .collect();
+            let free = ns[k..]
+                .iter()
+                .zip(start[k..].iter().zip(&end[k..]))
+                .take_while(|(_, (s, e))| s.is_none() && !**e)
+                .count();
+            if let Some((len, lines)) = crate::zero::run(&ns[k..k + free], self.vars)? {
+                for l in &lines {
+                    self.line(l);
+                }
+                fused = len - 1;
+                continue;
+            }
             if let Some((len, c)) = crate::wide_fuse::fuse(&run, self.vars)? {
+                for u in start[k..k + len].iter().flatten() {
+                    restore[u.end] = Some((self.snapshot(u), u));
+                }
                 self.line(&c);
                 fused = len - 1;
                 continue;
@@ -85,7 +121,7 @@ impl<'v> Body<'v> {
                 self.restore(&snap, u, n)?;
                 continue;
             }
-            if let Some(u) = pairs.iter().find(|u| u.at == k) {
+            if let Some(u) = start[k] {
                 restore[u.end] = Some((self.save(u, n)?, u));
                 continue;
             }
@@ -202,4 +238,13 @@ impl<'v> Body<'v> {
         }
         Ok(())
     }
+}
+
+fn writes(i: &Instr, vars: &Vars) -> Option<Vec<usize>> {
+    let vs = match i {
+        Instr::Update { src, .. } | Instr::Mem { src, .. } | Instr::Flag { src, .. } => vec![*src],
+        Instr::Swap { src, .. } => vec![src.0, src.1],
+        _ => return None,
+    };
+    vs.into_iter().map(|v| vars.get(v).ok()).collect()
 }

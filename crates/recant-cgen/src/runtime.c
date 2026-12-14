@@ -321,5 +321,10 @@ static inline RC_UNUSED uint64_t rc_umulhi64(uint64_t a, uint64_t b)
 
 static inline RC_UNUSED uint64_t rc_smulhi64(uint64_t a, uint64_t b)
 {
+#if defined(__SIZEOF_INT128__)
+    __extension__ typedef __int128 rc_i128;
+    return (uint64_t)(((rc_i128)(int64_t)a * (int64_t)b) >> 64);
+#else
     return rc_umulhi64(a, b) - ((a >> 63) ? b : 0u) - ((b >> 63) ? a : 0u);
+#endif
 }

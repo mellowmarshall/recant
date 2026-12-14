@@ -11,6 +11,8 @@ mod vars;
 mod wide_forms;
 mod wide_fuse;
 mod wide_lift;
+mod work;
+mod zero;
 
 use recant_mir::invert;
 use recant_mir::ir::{Dir, Instr, Module, Proc};

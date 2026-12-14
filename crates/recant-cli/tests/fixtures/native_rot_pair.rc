@@ -1,0 +1,23 @@
+//! A 64-bit rotation fused across the start of an undo pair: the pair's
+//! save must hold the words from just before its own step, not from before
+//! the fused run (#2107 review).
+lo hi out a b o
+
+procedure pl
+  lo rotl= 5; hi rotl= 5;
+  lo ^= hi & 31; hi ^= lo & 31; lo ^= hi & 31;
+  out ^= lo;
+  lo ^= hi & 31
+
+procedure pr
+  a ^= b & 31; b ^= a & 31; a ^= b & 31;
+  b rotr= 5; a rotr= 5;
+  o ^= b;
+  b rotl= 5
+
+procedure main
+  call pl;
+  call pr
+
+// run: [305419896, 2596069104, 0, 305419896, 2596069104, 0] -> [1183502097, 1469832706, 1183502099, 2157028019, 2596069112, 3302352631]
+// run: [4294967295, 1, 7, 2147483648, 4294967295, 9] -> [4294967295, 63, 4294967271, 4227858432, 4294967264, 134217718]

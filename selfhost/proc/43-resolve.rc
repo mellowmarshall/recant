@@ -135,7 +135,6 @@ procedure rfor
     call cword;
     fhi <=> cres;
     burn cx;
-    call cbfit;
     mfx ^= nfx[rnode];
     cfe ^= flo + mfx > fhi || flo + mfx < flo;
     if cfe && cft == 0 then

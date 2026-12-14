@@ -1,0 +1,264 @@
+procedure cgmin
+  cgv ^= cgm == 0 || cgy + 1 < cgm;
+  if cgv then
+    burn cgm;
+    cgm ^= cgy + 1
+  fi cgv;
+  burn cgv
+
+procedure cgnote
+  call tleft;
+  cgy <=> rt;
+  call cgmin;
+  burn cgy
+
+procedure cgleaf
+  if ck3 == N_NUM then
+    ut ^= ctk;
+    call parse_num;
+    cpv <=> uv;
+    cph2 <=> x9h;
+    cpk ^= 4 * (cph2 != 0);
+    burn ut
+  fi ck3 == N_NUM;
+  if ck3 == N_NAME || ck3 == N_IDX then
+    cid ^= tid[ctk];
+    cki ^= ikind[cid];
+    czk ^= ict[cid];
+    cgz ^= (cki == K_CONST || cki == K_CARR) && czk >= 2;
+    cpk ^= cgz + 3 * (cki != K_CONST && cki != K_CARR);
+    if cki == K_CONST && !cgz then
+      cpv ^= ival[cid];
+      cph2 ^= ivh[cid];
+      cpk ^= 4 * (czk == CK_WIDE)
+    fi cki == K_CONST && !cgz;
+    burn cgz;
+    burn czk;
+    burn cki;
+    burn cid
+  fi ck3 == N_NAME || ck3 == N_IDX
+
+procedure cgfold
+  cgz ^= cak == 4;
+  cak -= 3 * cgz;
+  burn cgz;
+  cgz ^= cbk == 4;
+  cbk -= 3 * cgz;
+  burn cgz;
+  cgz ^= cak == 1 || cbk == 1;
+  if cgz then
+    call cwide
+  else
+    call capply
+  fi cgz;
+  burn cgz;
+  cpv <=> cr;
+  cph2 <=> crh;
+  cpk ^= 4 * (crk == 1) + 2 * (cop == 36 || (cop >= 40 && cop <= 51));
+  burn crk
+
+procedure cgfits
+  cgz ^= (cak == 0 || cak == 4) && cbk == 1 && !(cop == 55 || cop == 56);
+  cgv ^= cgz * ca + (cgz == 0) * cb;
+  cgo ^= cgz * cah + (cgz == 0) * cbh;
+  cgw ^= (cgz && cak == 4) || (!cgz && cbk == 4) || cgo != 0;
+  cgw += (cop != 55 && cop != 56) && ((cft == 2 && cgv > 255) || (cft == 3 && cgv > 65535));
+  cgw += (cop == 55 || cop == 56) && cgv >= 8 << ((cft - 2) % 4);
+  burn cgo;
+  burn cgv;
+  burn cgz
+
+procedure cgbin
+  cga ^= cak == 3 || cbk == 3;
+  cgt ^= !cga && (cak == 1 || cbk == 1);
+  cgb ^= !cga && (cak == 2 || cbk == 2);
+  cgs ^= cop == 57 || cop == 63 || cop == 64 || (cop >= 48 && cop <= 51) || cop == 40 || cop == 41;
+  cgr ^= cop >= 40 && cop <= 51;
+  cgq ^= cgt && (cgs || cgb || ((cop == 55 || cop == 56) && cak != 1));
+  cgu ^= cgt && !cgq && !cgr && cak != cbk;
+  if cgu then
+    call cgfits;
+    cgq += cgw != 0;
+    burn cgw
+  fi cgu;
+  if cgq != 0 then
+    call cgnote
+  fi cgq != 0;
+  cgl ^= !cga && !cgt && !cgb;
+  if cgl then
+    call cgfold
+  else
+    cpk ^= (cga || cgq != 0) * 3 + (!cga && cgq == 0) * ((cgr || cgb) * 2 + (!cgr && !cgb) * cgt)
+  fi cgl;
+  burn cgl;
+  burn cgu;
+  burn cgq;
+  burn cgr;
+  burn cgs;
+  burn cgb;
+  burn cgt;
+  burn cga
+
+procedure cgunary
+  cak <=> cpk;
+  ca <=> cpv;
+  cah <=> cph2;
+  cgs ^= cak == 1 && !(cop == 37 && cft == 4);
+  if cgs then
+    call cgnote;
+    cpk ^= 3
+  fi cgs;
+  burn cgs;
+  cpk ^= cak == 1 && cop == 37 && cft == 4;
+  cgl ^= cak == 0 || cak == 4;
+  if cgl then
+    cb ^= 0;
+    call cgfold
+  fi cgl;
+  burn cgl;
+  cgv ^= cak == 2 || cak == 3;
+  if cgv then
+    cpk ^= cak
+  fi cgv;
+  burn cgv;
+  burn ca;
+  burn cah;
+  burn cak
+
+procedure cgstep
+  csp -= 1;
+  cit ^= ces[csp];
+  ces[csp] ^= cit;
+  cn ^= cit >> 1;
+  cph ^= cit & 1;
+  burn cit;
+  ck3 ^= nk[cn];
+  ctk ^= nt[cn];
+  if cph == 0 then
+    if ck3 == N_UN || ck3 == N_BIN then
+      cie ^= cn;
+      cip ^= 1;
+      call cpushi;
+      if ck3 == N_BIN then
+        cie ^= nb[cn];
+        call cpushi
+      fi ck3 == N_BIN;
+      cie ^= na[cn];
+      call cpushi
+    else
+      call cgleaf;
+      call cpushv
+    fi ck3 == N_UN || ck3 == N_BIN
+  else
+    ctv ^= tc[ctk];
+    cop ^= ctv - (ck3 == N_UN && ctv == T_MINUS) * 21;
+    burn ctv;
+    call cpopv;
+    if ck3 == N_BIN then
+      cbk <=> cpk;
+      cb <=> cpv;
+      cbh <=> cph2;
+      call cpopv;
+      cak <=> cpk;
+      ca <=> cpv;
+      cah <=> cph2;
+      call cgbin;
+      burn ca;
+      burn cah;
+      burn cak;
+      burn cb;
+      burn cbh;
+      burn cbk
+    else
+      call cgunary
+    fi ck3 == N_BIN;
+    burn cop;
+    call cpushv
+  fi cph == 0;
+  burn ctk;
+  burn ck3;
+  burn cph;
+  burn cn
+
+procedure cgbound
+  cie ^= cx;
+  call cpushi;
+  from cgj == 0 do
+    skip
+  loop
+    cgj += 1;
+    call cgstep
+  until csp == 0;
+  burn cgj;
+  call cpopv;
+  cgy ^= nfs[cx];
+  cgl ^= cpk == 2;
+  if cgl then
+    call cgmin;
+    cpk ^= 1
+  fi cgl;
+  burn cgl;
+  burn cgy
+
+procedure cgcheck
+  cx ^= na[rnode];
+  call cgbound;
+  cgf ^= cpk;
+  cgd ^= cpv;
+  cge ^= cph2;
+  burn cpv;
+  burn cph2;
+  burn cpk;
+  burn cx;
+  cx ^= nb[rnode];
+  call cgbound;
+  cgl ^= (cgf == 0 || cgf == 4) && cpk == 1;
+  if cgl then
+    cgw ^= cgf == 4 || cge != 0 || (cft == 2 && cgd > 255) || (cft == 3 && cgd > 65535);
+    if cgw then
+      cgx ^= na[rnode];
+      cgy ^= nfs[cgx];
+      call cgmin;
+      burn cgy;
+      burn cgx
+    fi cgw;
+    burn cgw
+  fi cgl;
+  burn cgl;
+  cgl ^= cgf == 1 && (cpk == 0 || cpk == 4);
+  if cgl then
+    cgw ^= cpk == 4 || cph2 != 0 || (cft == 2 && cpv > 255) || (cft == 3 && cpv > 65535);
+    if cgw then
+      cgy ^= nfs[cx];
+      call cgmin;
+      burn cgy
+    fi cgw;
+    burn cgw
+  fi cgl;
+  burn cgl;
+  burn cpv;
+  burn cph2;
+  burn cpk;
+  burn cx;
+  burn cgf;
+  burn cgd;
+  burn cge;
+  if cgm != 0 then
+    rt ^= cgm - 1;
+    call refuse_at
+  fi cgm != 0
+
+procedure cgroot
+  cgk ^= nk[cx];
+  cgx ^= nt[cx];
+  cgy ^= tc[cgx];
+  cgl ^= (cgk == N_BIN && cgy >= T_OROR && cgy <= T_CMP_LAST) || (cgk == N_UN && cgy == T_NOT);
+  if cgl then
+    burn rt;
+    rt ^= nfs[cx];
+    call refuse_at
+  fi cgl;
+  burn cgl;
+  burn cgy;
+  burn cgx;
+  burn cgk

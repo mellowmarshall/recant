@@ -157,3 +157,49 @@ fn stage1_accepts_the_const_forms_check_accepts() {
         assert!(emitted(f.path()).is_some(), "{src}");
     }
 }
+
+#[test]
+fn stage1_types_for_bounds_with_typed_consts_as_check_does() {
+    let cases = [
+        ("u8", "0..@K * 256"),
+        ("u8", "0..@K + 300"),
+        ("u8", "@300 - K..K"),
+        ("u16", "0..@K + 70000"),
+        ("u16", "0..@65536 - K"),
+        ("u8", "K..@K + 256"),
+        ("u8", "0..(@K + 1000) - 1000"),
+        ("u8", "0..@K - 300 + 300"),
+        ("u8", "0..@K + -1"),
+        ("u8", "0..@K << 8"),
+        ("u8", "0..@K + (1 == 1)"),
+        ("u8", "0..K + @-K"),
+        ("u16", "0..@~K"),
+        ("u32", "0..K + (@K >>$ 1)"),
+        ("u8", "0..(@K <$ 1)"),
+        ("u8", "300..@K * 256"),
+        ("u8", "0..@(K == 3)"),
+        ("u32", "0..@!0"),
+    ];
+    for (ty, bound) in cases {
+        let case = format!(
+            "{E}const K: {ty} = 3\nn: u32\nfn main() {{\n  for i in {bound} {{ n += 1 }}\n}}\n"
+        );
+        let (src, at) = marked(&case);
+        assert_eq!(first_diagnostic(&src), Some(at), "check: {src}");
+        assert_eq!(refused_at(&src), Some(at), "stage 1: {src}");
+    }
+    for bound in [
+        "0..K * 100",
+        "0..K + 1 - 1 + 254",
+        "0..(K + 1) * (K + 2)",
+        "0..K + (300 - 100)",
+    ] {
+        let src = format!(
+            "{E}const K: u8 = 3\nn: u32\nfn main() {{\n  for i in {bound} {{ n += 1 }}\n}}\n"
+        );
+        let f = Temp::with("accepted.rc", &src);
+        let checked = recant(&["check".as_ref(), f.path().as_os_str()]);
+        assert_eq!(checked.code, Exit::Ok, "{src}: {checked:?}");
+        assert!(emitted(f.path()).is_some(), "{src}");
+    }
+}

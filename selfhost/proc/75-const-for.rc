@@ -64,13 +64,11 @@ procedure cbounds
   cx ^= na[rnode];
   call cbscan;
   cft <=> czt;
-  cfl ^= cft == 0;
   czb ^= czw != 0;
   burn czw;
   burn cx;
   cx ^= nb[rnode];
   call cbscan;
-  cfh ^= czt == 0;
   czq ^= cft != 0 && czt != 0 && cft != czt;
   burn cx;
   czf ^= czq || czb;
@@ -92,7 +90,17 @@ procedure cbounds
     cft <=> czt
   fi czv;
   burn czv;
-  burn czt
+  burn czt;
+  if cft != 0 then
+    call cgcheck
+  else
+    cx ^= na[rnode];
+    call cgroot;
+    burn cx;
+    cx ^= nb[rnode];
+    call cgroot;
+    burn cx
+  fi cft != 0
 
 procedure cbtype
   rtok ^= nt[rnode];
@@ -103,25 +111,3 @@ procedure cbtype
   burn rs;
   burn rid;
   burn rtok
-
-procedure cbfit
-  czq ^= (cft == 2 && flo > 255) || (cft == 3 && flo > 65535);
-  czv ^= (cft == 2 && fhi > 255) || (cft == 3 && fhi > 65535);
-  czw ^= cfl && czq;
-  if czw then
-    fna ^= na[rnode];
-    rt ^= nfs[fna];
-    call refuse_at
-  fi czw;
-  burn czw;
-  czw ^= cfh && czv;
-  if czw then
-    fna ^= nb[rnode];
-    rt ^= nfs[fna];
-    call refuse_at
-  fi czw;
-  burn czw;
-  burn czv;
-  burn czq;
-  burn cfh;
-  burn cfl

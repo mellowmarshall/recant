@@ -246,4 +246,6 @@ fn runs_read_as_printed() {
         let e = parse(&text).expect_err("refused");
         assert!(e.msg.contains("is not a run of values"), "{bad}: {e}");
     }
+    let top = "vars a\n\nproc main\nbegin(%4294967295)\n  end(%4294967295)\n";
+    assert_eq!(print(&parse(top).expect("reads")), top);
 }

@@ -57,7 +57,7 @@ fn values(vs: &[Value]) -> String {
     while k < vs.len() {
         let run = vs[k..]
             .iter()
-            .zip(vs[k].0..)
+            .zip(vs[k].0..=u32::MAX)
             .take_while(|(v, n)| v.0 == *n)
             .count();
         if run >= RUN {

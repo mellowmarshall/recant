@@ -94,7 +94,8 @@ top-level `;` and newlines. Stdin reads a `{ ... }` block over many lines.
 file exits 7, an invalid one exits 1, and invalid flags exit 2.
 
 `recant mir FILE.rc [--opt] [--dot | --json]` retains the plain R-MIR text by
-default. DOT output starts with `digraph recant_mir`, puts each procedure in a
+default. In a value list, a run of 8 or more consecutive values prints as
+`%a..%b` (also in the `--json` and `--dot` heads and tails). DOT output starts with `digraph recant_mir`, puts each procedure in a
 cluster, labels CFG edges with branch conditions or jump labels, and uses dashed
 edges for calls and uncalls. Uncalls target the callee's exit block.
 JSON contains `vars`, `memory`, `summary`, `main`, and `procs`. Each procedure has

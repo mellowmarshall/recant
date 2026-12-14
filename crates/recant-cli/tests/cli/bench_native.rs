@@ -169,7 +169,7 @@ fn the_bench_corpus_passes_its_vectors_on_mir_and_native() {
         .map(|f| bench(&f))
         .collect();
     files.sort();
-    vectors(&files, "6 files (0 failed)");
+    vectors(&files, "7 files (0 failed)");
 }
 
 #[test]
@@ -184,6 +184,7 @@ fn tier2_native_bench_corpus_stays_near_c() {
         ("chacha20_uncall.rc", "chacha20.c", "300000", BOUND),
         ("bitonic8.rc", "bitonic8.c", "1000000", SERIAL_BOUND),
         ("fft256.rc", "fft256.c", "20000", UNDONE_BOUND),
+        ("wide64.rc", "wide64.c", "4000000", BOUND),
         (WIDE, "ekf_step.c", "30000", WIDE_BOUND),
     ] {
         let (rc, c) = (bench(rc), bench(c));

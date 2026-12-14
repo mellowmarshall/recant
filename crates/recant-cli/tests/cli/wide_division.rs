@@ -66,7 +66,10 @@ fn program(rng: &mut Rng) -> String {
         body.push(format!("  {target} {} {e}", rng.pick(&UPDATES)));
     }
     let vars = "a: u64\nb: u64\nc: u64\nx: i64\ny: i64\nu0: u64\ns1: i64\nu2: u64\ns3: i64\nu4: u64\ns5: i64\n";
-    format!("edition \"2027\"\n\n{vars}\nfn main() {{\n{}\n}}\n", body.join("\n"))
+    format!(
+        "edition \"2027\"\n\n{vars}\nfn main() {{\n{}\n}}\n",
+        body.join("\n")
+    )
 }
 
 fn store(rng: &mut Rng) -> String {
@@ -79,7 +82,11 @@ fn store(rng: &mut Rng) -> String {
         };
         words.extend([w as u32, (w >> 32) as u32]);
     }
-    words.iter().map(u32::to_string).collect::<Vec<_>>().join(",")
+    words
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 fn tmp() -> PathBuf {
@@ -122,10 +129,17 @@ fn random_wide_division_programs_agree_on_mir_and_native_both_ways() {
             };
             for engine in ["mir", "native"] {
                 let back = run(path, &end, engine, true);
-                assert_eq!(words(&back).as_deref(), Some(start.as_str()), "{engine} backward:\n{src}");
+                assert_eq!(
+                    words(&back).as_deref(),
+                    Some(start.as_str()),
+                    "{engine} backward:\n{src}"
+                );
             }
             finished += 1;
         }
     }
-    assert!(finished >= 30 && stopped >= 1, "{finished} finished, {stopped} stopped");
+    assert!(
+        finished >= 30 && stopped >= 1,
+        "{finished} finished, {stopped} stopped"
+    );
 }

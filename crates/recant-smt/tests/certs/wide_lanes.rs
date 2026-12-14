@@ -1,4 +1,4 @@
-#![doc = "The 64-bit lanes of R-MIR in QF_BV (#2087): the inverse of `wide_div_mul.rc` proves; an inverse with a wrong lane, a rewrite that drops a division's stop and a rewrite that swaps quotient and remainder are refuted; the high product's commuted operands prove."]
+#![doc = "The 64-bit lanes of R-MIR in QF_BV (#2087): the inverse of `wide_div_mul.rc` proves; an inverse with a wrong lane, a rewrite that drops a division's stop (a module that parks, whose rewrite query compares stops) and a rewrite that swaps quotient and remainder are refuted; the high product's commuted operands prove."]
 
 use crate::support::{prove, z3};
 use recant_mir::ir::{Expr, Instr, Lane, WideOp};
@@ -17,19 +17,24 @@ fn example() -> recant_mir::ir::Module {
 }
 
 fn decide(c: &Certificate) -> Outcome {
-    prove(&z3(), c).unwrap_or_else(|e| panic!("{}: {e}", c.name)).outcome
+    prove(&z3(), c)
+        .unwrap_or_else(|e| panic!("{}: {e}", c.name))
+        .outcome
 }
 
 fn rewritten(before: &str, after: &str, name: &str) -> Vec<Outcome> {
-    let (a, b) = (parse::parse(before), parse::parse(after));
-    let a = wf::check(&a.expect("before reads")).expect("before checks");
-    let b = wf::check(&b.expect("after reads")).expect("after checks");
+    let (a, b) = (
+        parse::parse(before).expect("before reads"),
+        parse::parse(after).expect("after reads"),
+    );
+    let a = wf::check(&a).expect("before checks");
+    let b = wf::check(&b).expect("after checks");
     let certs = rewrite(&a, &b, name).unwrap_or_else(|e| panic!("{name}: {e}"));
     assert!(!certs.is_empty(), "{name}: no certificate");
     certs.iter().map(decide).collect()
 }
 
-const VARS: &str = "vars a0 a1 b0 b1 x\n\nproc main\nbegin(%0..%4)\n";
+const VARS: &str = "vars a0 a1 b0 b1 x\n\nproc main\nbegin(%0, %1, %2, %3, %4)\n";
 
 fn module(update: &str) -> String {
     format!("{VARS}  %5 := %4 ^= {update}\n  end(%0, %1, %2, %3, %5)\n")
@@ -53,7 +58,11 @@ fn an_inverse_with_the_other_lane_is_refuted() {
     let p = &m.main;
     let mut q = invert::proc(p);
     let block = std::sync::Arc::make_mut(&mut q.blocks[0]);
-    let Some(Instr::Update { e: Expr::Wide(lane, _), .. }) = block.body.last_mut() else {
+    let Some(Instr::Update {
+        e: Expr::Wide(lane, _),
+        ..
+    }) = block.body.last_mut()
+    else {
         panic!("the inverse ends with a lane update");
     };
     *lane = Lane {
@@ -76,17 +85,29 @@ fn an_inverse_with_the_other_lane_is_refuted() {
     assert!(matches!(decide(&c), Outcome::Refuted(_)));
 }
 
+fn parked(update: &str) -> String {
+    let head = "vars a0 a1 b0 b1 x p\n\nproc main\nbegin(%0, %1, %2, %3, %4, %5)\n";
+    let flags = "  %7 := park %5\n  %8 := wake %7\n";
+    format!("{head}  %6 := %4 ^= {update}\n{flags}  end(%0, %1, %2, %3, %6, %8)\n")
+}
+
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn a_rewrite_that_drops_a_zero_divisor_stop_is_refuted() {
-    let before = module("(udiv64.lo(%0, %1, %2, %3) & 0)");
-    let after = module("0");
+    let before = parked("(udiv64.lo(%0, %1, %2, %3) & 0)");
+    let after = parked("0");
     let outcomes = rewritten(&before, &after, "near: dropped stop");
-    assert!(outcomes.iter().any(|o| matches!(o, Outcome::Refuted(_))), "{outcomes:?}");
-    let kept = module("(udiv64.lo(%0, %1, %2, %3) & 0)");
-    let same = module("(udiv64.hi(%0, %1, %2, %3) & 0)");
+    assert!(
+        outcomes.iter().any(|o| matches!(o, Outcome::Refuted(_))),
+        "{outcomes:?}"
+    );
+    let kept = parked("(sdiv64.lo(%0, %1, %2, %3) & 0)");
+    let same = parked("(srem64.hi(%0, %1, %2, %3) & 0)");
     let outcomes = rewritten(&kept, &same, "same stop, other lane");
-    assert!(outcomes.iter().all(|o| *o == Outcome::Proved), "{outcomes:?}");
+    assert!(
+        outcomes.iter().all(|o| *o == Outcome::Proved),
+        "{outcomes:?}"
+    );
 }
 
 #[test]
@@ -95,13 +116,19 @@ fn quotient_for_remainder_is_refuted_and_the_high_product_commutes() {
     let quotient = module("udiv64.lo(%0, %1, %2, %3)");
     let remainder = module("urem64.lo(%0, %1, %2, %3)");
     let outcomes = rewritten(&quotient, &remainder, "near: remainder for quotient");
-    assert!(outcomes.iter().any(|o| matches!(o, Outcome::Refuted(_))), "{outcomes:?}");
+    assert!(
+        outcomes.iter().any(|o| matches!(o, Outcome::Refuted(_))),
+        "{outcomes:?}"
+    );
     for op in ["umulhi64", "smulhi64"] {
         for half in ["lo", "hi"] {
             let ab = module(&format!("{op}.{half}(%0, %1, %2, %3)"));
             let ba = module(&format!("{op}.{half}(%2, %3, %0, %1)"));
             let outcomes = rewritten(&ab, &ba, &format!("{op}.{half} commutes"));
-            assert!(outcomes.iter().all(|o| *o == Outcome::Proved), "{op}.{half}: {outcomes:?}");
+            assert!(
+                outcomes.iter().all(|o| *o == Outcome::Proved),
+                "{op}.{half}: {outcomes:?}"
+            );
         }
     }
 }

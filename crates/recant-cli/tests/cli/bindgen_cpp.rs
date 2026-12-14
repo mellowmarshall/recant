@@ -424,22 +424,22 @@ fn bindgen_cpp_showcases_and_imported_records() {
 pub(crate) mod vectors;
 
 #[test]
-fn bindgen_cpp_keeps_wide_division_frontend_diagnostic() {
-    for (ty, ops) in [("u64", ["/", "%"]), ("i64", ["/$", "%$"])] {
+fn bindgen_cpp_refuses_wide_division_and_high_products() {
+    for (ty, ops) in [("u64", ["/", "%", "*^"]), ("i64", ["/$", "%$", "*^$"])] {
         for op in ops {
             let src = format!(
                 "edition \"2027\"\na: {ty}\nb: {ty}\nout: {ty}\nfn main() {{ out += a {op} b }}"
             );
             let file = Temp::with("cpp-wide-division.rc", &src);
             let checked = recant(&["check", file.path().to_str().unwrap()]);
-            assert_eq!(checked.code, Exit::Diagnostics, "{checked:?}");
+            assert_eq!(checked.code, Exit::Ok, "{checked:?}");
             let result = recant(&["bindgen", file.path().to_str().unwrap(), "--lang", "cpp"]);
-            assert_eq!(result.code, Exit::Diagnostics, "{result:?}");
+            assert_ne!(result.code, Exit::Ok, "{result:?}");
             assert!(result.out.is_empty());
             assert!(
-                result
-                    .err
-                    .contains("operator is unavailable on 64-bit operands"),
+                result.err.contains(
+                    "64-bit division and high products are not supported in host bindings"
+                ),
                 "{result:?}"
             );
         }

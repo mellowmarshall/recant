@@ -1,0 +1,229 @@
+procedure hteq
+  hcl ^= tl[hax];
+  hcm ^= tl[hay];
+  hcq ^= hcl == hcm;
+  if hcq then
+    hcs ^= ts[hax];
+    hct ^= ts[hay];
+    from hcn == 0 do
+      skip
+    loop
+      hcx ^= src[hcs];
+      hcy ^= src[hct];
+      hce += hcx != hcy;
+      burn hcy;
+      burn hcx;
+      hcs += 1;
+      hct += 1;
+      hcn += 1
+    until hcn == hcl;
+    burn hcn;
+    burn hct;
+    burn hcs
+  fi hcq;
+  haq ^= hcq && hce == 0;
+  burn hce;
+  burn hcq;
+  burn hcm;
+  burn hcl
+
+procedure hless
+  hcl ^= tl[hax];
+  hcm ^= tl[hay];
+  hcs ^= ts[hax];
+  hct ^= ts[hay];
+  hcq ^= (hcl < hcm) * hcl + (hcl >= hcm) * hcm;
+  from hcn == 0 do
+    skip
+  loop
+    hcx ^= src[hcs];
+    hcy ^= src[hct];
+    hab ^= hce == 0;
+    if hab then
+      hce ^= (hcx < hcy) + 2 * (hcx > hcy)
+    fi hab;
+    burn hab;
+    burn hcy;
+    burn hcx;
+    hcs += 1;
+    hct += 1;
+    hcn += 1
+  until hcn == hcq;
+  burn hcn;
+  haq ^= hce == 1 || (hce == 0 && hcl < hcm);
+  burn hce;
+  burn hcq;
+  burn hct;
+  burn hcs;
+  burn hcm;
+  burn hcl
+
+procedure hword4
+  ctk ^= hax;
+  call ctext4;
+  haw ^= (czl == 4 && czv == PACK_TYPE) + 2 * (czl == 4 && czv == PACK_WORD) + 3 * (czl == 4 && czv == PACK_ENUM);
+  call ctext4z;
+  burn ctk
+
+procedure hline
+  hax <=> mi;
+  call mline;
+  hax <=> mi
+
+procedure hfind
+  if hal != 0 then
+    from hfj == 0 do
+      skip
+    loop
+      hax ^= han[hfj];
+      call hteq;
+      hfq ^= haq && hfk == 0;
+      if hfq then
+        hfk ^= hfj + 1
+      fi hfq;
+      burn hfq;
+      burn haq;
+      burn hax;
+      hfj += 1
+    until hfj == hal;
+    burn hfj
+  fi hal != 0
+
+procedure hsfind
+  if hns != 0 then
+    from hfj == 0 do
+      skip
+    loop
+      hax ^= hsn[hfj];
+      call hteq;
+      hfz += haq;
+      burn haq;
+      burn hax;
+      hfj += 1
+    until hfj == hns;
+    burn hfj
+  fi hns != 0
+
+procedure hmin
+  hpq ^= hpe != 0 && (hpx == 0 || hpe < hpx);
+  if hpq then
+    burn hpx;
+    hpx ^= hpe
+  fi hpq;
+  burn hpq
+
+procedure hdecl
+  lim ^= hnd + 1 >= HA_MAX;
+  if lim then
+    rt ^= hoj;
+    call refuse_at
+  fi lim;
+  burn lim;
+  hds[hnd] ^= hoj;
+  hn1 ^= tc[hoj + 1];
+  hn2 ^= tc[hoj + 2];
+  hn3 ^= tc[hoj + 3];
+  hle ^= (hn1 != C_NAME) * (hoj + 2) + (hn1 == C_NAME && hn2 != T_EQ) * (hoj + 3) + (hn1 == C_NAME && hn2 == T_EQ && !((hn3 >= T_BOOL && hn3 < T_BOOL + 9) || hn3 == C_NAME)) * (hoj + 4);
+  burn hn3;
+  burn hn2;
+  burn hn1;
+  if hle == 0 then
+    hax ^= hoj + 4;
+    call hline;
+    hn1 ^= tc[hax];
+    hlx ^= (mlb == 0 && hn1 != T_SEMI) * (hoj + 5);
+    burn hn1;
+    burn mlb;
+    burn hax
+  fi hle == 0;
+  hle += hlx;
+  burn hlx;
+  if hle != 0 then
+    hn1 ^= hle - 1;
+    hpe ^= ts[hn1];
+    hpe += 1;
+    burn hn1;
+    hpx <=> hsyn;
+    call hmin;
+    hpx <=> hsyn;
+    burn hpe
+  else
+    call hadd
+  fi hle != 0;
+  burn hle;
+  hld ^= hoj;
+  from hld == hoj do
+    hld += 1;
+    hax ^= hld;
+    call hline;
+    hpv ^= tc[hld - 1];
+    hlw ^= mlb || hpv == T_SEMI;
+    burn hpv;
+    burn mlb;
+    burn hax
+  loop
+    burn hlw
+  until hlw;
+  burn hlw;
+  hde[hnd] ^= hld;
+  burn hld;
+  hnd += 1
+
+procedure hadd
+  hay ^= hoj + 1;
+  call hfind;
+  burn hay;
+  if hfk != 0 then
+    hn1 ^= hoj + 1;
+    hpe ^= ts[hn1];
+    hpe += 1;
+    burn hn1;
+    hpx <=> hp1;
+    call hmin;
+    hpx <=> hp1;
+    burn hpe
+  else
+    han[hal] ^= hoj + 1;
+    hat[hal] ^= hoj + 3;
+    hal += 1
+  fi hfk != 0;
+  burn hfk
+
+procedure hcollect
+  from hoj == 0 do
+    skip
+  loop
+    hoq ^= tc[hoj];
+    if hoj != 0 then
+      hok ^= tc[hoj - 1]
+    fi hoj != 0;
+    hop += hoq == T_FN && hok != T_CONST;
+    if hoq == C_NAME && hop == 0 && hoj != 0 then
+      hax ^= hoj - 1;
+      call hword4;
+      hoz ^= (hok == T_STRUCT || (hok == C_NAME && haw == 3)) && hns + 1 < HA_MAX;
+      burn haw;
+      burn hax;
+      if hoz then
+        hsn[hns] ^= hoj;
+        hns += 1
+      fi hoz;
+      burn hoz;
+      hax ^= hoj;
+      call hword4;
+      call hline;
+      hoz ^= haw == 1 && mlb;
+      burn mlb;
+      burn haw;
+      burn hax;
+      if hoz then
+        call hdecl
+      fi hoz;
+      burn hoz
+    fi hoq == C_NAME && hop == 0 && hoj != 0;
+    burn hok;
+    burn hoq;
+    hoj += 1
+  until hoj >= ntok;
+  burn hoj;
+  burn hop

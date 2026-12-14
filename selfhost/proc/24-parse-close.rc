@@ -195,7 +195,14 @@ procedure parse
   call init_keywords;
   call classify;
   if modern then
-    call mrewrite
+    call halias;
+    call mrewrite;
+    hlq ^= hsyn != 0 && (mbad == 0 || hsyn < mbad);
+    if hlq then
+      burn mbad;
+      mbad ^= hsyn
+    fi hlq;
+    burn hlq
   fi modern;
   call lexnums;
   nn += 1;
@@ -254,6 +261,10 @@ procedure parse
   if mbad != 0 then
     call refuse
   fi mbad != 0;
+  if hae != 0 then
+    mbad ^= hae;
+    call refuse
+  fi hae != 0;
   if orde != 0 then
     rt ^= orde - 1;
     call refuse_at

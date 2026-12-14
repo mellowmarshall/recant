@@ -1,0 +1,321 @@
+procedure hfirst
+  hpq ^= hp3 == 0;
+  if hpq then
+    hp3 ^= hpe
+  fi hpq;
+  burn hpq
+
+procedure hstep
+  hao[hrx] ^= hrk + 1;
+  hrt ^= hat[hrx];
+  hrd ^= tc[hrt];
+  hrw ^= hrd >= T_BOOL && hrd < T_BOOL + 9;
+  hax ^= hrt;
+  call hword4;
+  burn hax;
+  hay ^= hrt;
+  call hfind;
+  call hsfind;
+  burn hay;
+  if hfk != 0 then
+    hgx ^= hfk - 1;
+    hga ^= har[hgx];
+    hgm ^= hao[hgx];
+    hgt ^= hat[hgx];
+    burn hgx
+  fi hfk != 0;
+  hro ^= hrw + (hrw == 0 && hfk != 0) * (2 * (hga != 0) + 3 * (hga == 0 && hgm == hrk + 1) + 4 * (hga == 0 && hgm != hrk + 1)) + (hrw == 0 && hfk == 0) * ((hfz != 0 || haw == 2) + 5 * (hfz == 0 && haw != 2));
+  if hro == 1 then
+    hry ^= hrt + 1
+  fi hro == 1;
+  if hro == 2 then
+    hry ^= hga
+  fi hro == 2;
+  if hro == 3 then
+    hpe ^= ts[hgt];
+    hpe += 1;
+    call hfirst;
+    burn hpe
+  fi hro == 3;
+  if hro == 5 then
+    hpe ^= ts[hrt];
+    hpe += 1;
+    call hfirst;
+    burn hpe
+  fi hro == 5;
+  if hro == 4 then
+    burn hrx;
+    hrx ^= hfk - 1
+  fi hro == 4;
+  hrq ^= hro != 4;
+  burn hro;
+  burn hgt;
+  burn hgm;
+  burn hga;
+  burn hfz;
+  burn hfk;
+  burn haw;
+  burn hrw;
+  burn hrd;
+  burn hrt
+
+procedure hchain
+  hrx ^= hrk;
+  from hrs == 0 do
+    skip
+  loop
+    hrs += 1;
+    hgt ^= hao[hrx];
+    hao[hrx] ^= hgt;
+    burn hgt;
+    call hstep
+  until hrq;
+  burn hrq;
+  burn hrs;
+  if hry != 0 then
+    from hrc == 0 do
+      skip
+    loop
+      hga ^= har[hrc];
+      hgm ^= hao[hrc];
+      hgq ^= hga == 0 && hgm == hrk + 1;
+      if hgq then
+        har[hrc] ^= hry
+      fi hgq;
+      burn hgq;
+      burn hgm;
+      burn hga;
+      hrc += 1
+    until hrc == hal;
+    burn hrc
+  fi hry != 0;
+  burn hry;
+  burn hrx
+
+procedure hpick
+  hrv ^= hav[hrc];
+  if hrv == 0 then
+    hrz ^= hrk == HA_MAX;
+    if hrk != HA_MAX then
+      hax ^= han[hrc];
+      hay ^= han[hrk];
+      call hless;
+      hrz ^= haq;
+      burn haq;
+      burn hay;
+      burn hax
+    fi hrk != HA_MAX;
+    if hrz then
+      burn hrk;
+      hrk ^= hrc
+    fi hrz;
+    burn hrz
+  fi hrv == 0;
+  burn hrv
+
+procedure hresolve
+  if hal != 0 then
+    from hrn == 0 do
+      skip
+    loop
+      hrk ^= HA_MAX;
+      from hrc == 0 do
+        skip
+      loop
+        call hpick;
+        hrc += 1
+      until hrc == hal;
+      burn hrc;
+      hav[hrk] ^= 1;
+      call hchain;
+      burn hrk;
+      hrn += 1
+    until hrn == hal;
+    burn hrn
+  fi hal != 0
+
+procedure hput
+  assert mo + 1 < TOK_MAX;
+  mv ^= tk[hkk];
+  mok[mo] ^= mv;
+  mv ^= mok[mo];
+  mv ^= tc[hkk];
+  moc[mo] ^= mv;
+  mv ^= moc[mo];
+  mv ^= ts[hpp];
+  mos[mo] ^= mv;
+  mv ^= mos[mo];
+  mv ^= tl[hpp];
+  mol[mo] ^= mv;
+  mv ^= mol[mo];
+  mo += 1
+
+procedure hsub
+  hrt ^= hry - 1;
+  hrd ^= tc[hrt];
+  if hrd >= T_BOOL && hrd < T_BOOL + 9 then
+    hkk ^= hrt;
+    hpp ^= hoj;
+    call hput;
+    burn hpp;
+    burn hkk
+  else
+    mj ^= hrt;
+    call mputat;
+    burn mj
+  fi hrd >= T_BOOL && hrd < T_BOOL + 9;
+  burn hrd;
+  burn hrt
+
+procedure hname
+  hax ^= hoj - 1;
+  call hword4;
+  burn hax;
+  hrw ^= hok == T_STRUCT || (hok == C_NAME && haw == 3) || hok == T_CONST || (hok == T_FN && hox == T_CONST);
+  hrz ^= hok == T_FN && hox != T_CONST;
+  hpe ^= ts[hoj];
+  hpe += 1;
+  hpv ^= ts[hgt];
+  hpv += 1;
+  if hrw then
+    hpw ^= (hpe > hpv) * hpe + (hpe <= hpv) * hpv;
+    hpe <=> hpw;
+    hpx <=> hp1;
+    call hmin;
+    hpx <=> hp1;
+    hpe <=> hpw;
+    burn hpw
+  fi hrw;
+  if hrz then
+    hpx <=> hp2;
+    call hmin;
+    hpx <=> hp2
+  fi hrz;
+  if hrw == 0 && hrz == 0 then
+    hpx <=> hp4;
+    call hmin;
+    hpx <=> hp4
+  fi hrw == 0 && hrz == 0;
+  burn hpv;
+  burn hpe;
+  burn hrz;
+  burn hrw;
+  burn haw
+
+procedure hocc
+  hok ^= tc[hoj - 1];
+  hox ^= tc[hoj - 2];
+  hoy ^= tc[hoj + 1];
+  htp ^= hok == T_COLON || hok == T_ARROW || hok == T_AMP || hok == T_AS || (hok == T_MUT && hox == T_AMP) || (hok == T_LB && hoy == T_SEMI);
+  hgx ^= hfk - 1;
+  hry ^= har[hgx];
+  hgt ^= han[hgx];
+  burn hgx;
+  if htp && hry != 0 then
+    call hsub
+  else
+    mj ^= hoj;
+    call mputat;
+    burn mj
+  fi htp && hry != 0;
+  if htp == 0 then
+    call hname
+  fi htp == 0;
+  burn hgt;
+  burn hry;
+  burn htp;
+  burn hoy;
+  burn hox;
+  burn hok
+
+procedure hone
+  hoq ^= tc[hoj];
+  if hoq == C_NAME && hal != 0 then
+    hay ^= hoj;
+    call hfind;
+    burn hay
+  fi hoq == C_NAME && hal != 0;
+  if hfk == 0 then
+    mj ^= hoj;
+    call mputat;
+    burn mj
+  else
+    call hocc
+  fi hfk == 0;
+  burn hfk;
+  burn hoq
+
+procedure hemit
+  from hoj == 0 do
+    skip
+  loop
+    hpv ^= hds[hdi];
+    hpw ^= hde[hdi];
+    hpk ^= hdi < hnd && hoj >= hpv && hoj < hpw;
+    hdq ^= hdi < hnd && hoj + 1 == hpw;
+    burn hpw;
+    burn hpv;
+    if hpk == 0 then
+      call hone
+    fi hpk == 0;
+    hdi += hdq;
+    burn hdq;
+    burn hpk;
+    hoj += 1
+  until hoj >= ntok;
+  burn hoj;
+  burn hdi
+
+procedure hswap
+  from mn4 == 0 do
+    skip
+  loop
+    mv ^= tk[mn4];
+    tk[mn4] ^= mv;
+    burn mv;
+    mv ^= ts[mn4];
+    ts[mn4] ^= mv;
+    burn mv;
+    mv ^= tl[mn4];
+    tl[mn4] ^= mv;
+    burn mv;
+    mv ^= tc[mn4];
+    tc[mn4] ^= mv;
+    burn mv;
+    mn4 += 1
+  until mn4 >= ntok;
+  burn mn4;
+  from mn4 == 0 do
+    skip
+  loop
+    mv ^= mok[mn4];
+    mok[mn4] ^= mv;
+    tk[mn4] ^= mv;
+    burn mv;
+    mv ^= mos[mn4];
+    mos[mn4] ^= mv;
+    ts[mn4] ^= mv;
+    burn mv;
+    mv ^= mol[mn4];
+    mol[mn4] ^= mv;
+    tl[mn4] ^= mv;
+    burn mv;
+    mv ^= moc[mn4];
+    moc[mn4] ^= mv;
+    tc[mn4] ^= mv;
+    burn mv;
+    mn4 += 1
+  until mn4 >= mo;
+  burn mn4;
+  burn ntok;
+  ntok ^= mo;
+  burn mo
+
+procedure halias
+  call hcollect;
+  if hnd != 0 then
+    call hresolve;
+    call hemit;
+    call hswap
+  fi hnd != 0;
+  hae ^= hp1 + (hp1 == 0) * (hp2 + (hp2 == 0) * (hp3 + (hp3 == 0) * hp4))

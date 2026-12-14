@@ -1,5 +1,25 @@
 use crate::vars::Vars;
+use crate::wide_forms::SIGN;
+use crate::wide_lift::unbiased;
 use recant_mir::ir::{BinOp, Expr, ShiftOp};
+
+fn signed(e: &Expr, vars: &Vars) -> Result<String, String> {
+    match e {
+        Expr::Lit(w) if *w >= SIGN => Ok(format!("(-{}-1)", !*w)),
+        Expr::Lit(w) => Ok(format!("{w}")),
+        e => Ok(format!("(int32_t){}", c(e, vars)?)),
+    }
+}
+
+fn ordered(a: &Expr, b: &Expr, vars: &Vars) -> Result<Option<String>, String> {
+    if let (Some(x), Some(y)) = (unbiased(a), unbiased(b))
+        && !matches!((&x, &y), (Expr::Lit(_), Expr::Lit(_)))
+    {
+        let (x, y) = (signed(&x, vars)?, signed(&y, vars)?);
+        return Ok(Some(format!("(uint32_t)({x} < {y})")));
+    }
+    Ok(None)
+}
 
 pub(crate) fn c(e: &Expr, vars: &Vars) -> Result<String, String> {
     Ok(match e {
@@ -15,6 +35,7 @@ pub(crate) fn c(e: &Expr, vars: &Vars) -> Result<String, String> {
             }
         }
         Expr::Bin(..) if let Some(word) = crate::wide_lift::word(e, vars)? => word,
+        Expr::Bin(BinOp::Lt, a, b) if let Some(lt) = ordered(a, b, vars)? => lt,
         Expr::Bin(op, a, b) => {
             let (a, b) = (c(a, vars)?, c(b, vars)?);
             match op {

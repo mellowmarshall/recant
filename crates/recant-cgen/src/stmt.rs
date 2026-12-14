@@ -9,7 +9,7 @@ pub(crate) struct Body<'v> {
     facts: &'v Facts,
     deep: bool,
     pub(crate) text: String,
-    depth: usize,
+    pub(crate) depth: usize,
     fresh: usize,
 }
 
@@ -36,7 +36,7 @@ impl<'v> Body<'v> {
         }
     }
 
-    fn line(&mut self, s: &str) {
+    pub(crate) fn line(&mut self, s: &str) {
         for _ in 0..self.depth {
             self.text.push_str("    ");
         }
@@ -52,9 +52,14 @@ impl<'v> Body<'v> {
         let pairs = if self.deep {
             Vec::new()
         } else {
-            self.facts.pairs(self.vars, ns)
+            crate::undo::pairs(self.facts, self.vars, ns)?
         };
-        let mut restore: Vec<Option<(String, Vec<usize>)>> = vec![None; ns.len()];
+        let mut paired = vec![false; ns.len()];
+        for u in &pairs {
+            paired[u.at] = true;
+            paired[u.end] = true;
+        }
+        let mut restore: Vec<Option<(String, &[usize])>> = vec![None; ns.len()];
         let mut fused = 0;
         for (k, n) in ns.iter().enumerate() {
             if fused > 0 {
@@ -63,8 +68,9 @@ impl<'v> Body<'v> {
             }
             let run: Vec<&Instr> = ns[k..]
                 .iter()
-                .map_while(|n| match n {
-                    Node::Instr(i) => Some(*i),
+                .zip(&paired[k..])
+                .map_while(|(n, p)| match n {
+                    Node::Instr(i) if !p => Some(*i),
                     _ => None,
                 })
                 .take(5)
@@ -80,26 +86,25 @@ impl<'v> Body<'v> {
                 }
                 continue;
             }
-            if let Some(&(_, j)) = pairs.iter().find(|(i, _)| *i == k)
-                && let Node::Instr(Instr::Call { proc, .. }) = n
-            {
-                let vars: Vec<usize> = self.facts.get(*proc).writes.iter().copied().collect();
+            if let Some(u) = pairs.iter().find(|u| u.at == k) {
                 let snap = format!("rc_s{}", self.fresh);
                 self.fresh += 1;
-                if !vars.is_empty() {
-                    self.line(&format!("uint32_t {snap}[{}];", vars.len()));
-                    for (slot, var) in vars.iter().enumerate() {
-                        self.line(&format!("{snap}[{slot}] = v[{var}];"));
-                    }
+                if !u.vars.is_empty() {
+                    let words: Vec<String> = u.vars.iter().map(|v| format!("v[{v}]")).collect();
+                    self.line(&format!(
+                        "const uint32_t {snap}[{}] = {{ {} }};",
+                        u.vars.len(),
+                        words.join(", ")
+                    ));
                 }
-                restore[j] = Some((snap, vars));
+                restore[u.end] = Some((snap, &u.vars));
             }
             self.node(n)?;
         }
         Ok(())
     }
 
-    fn block(&mut self, open: &str, ns: &[Node<'_>]) -> Result<(), String> {
+    pub(crate) fn block(&mut self, open: &str, ns: &[Node<'_>]) -> Result<(), String> {
         self.line(open);
         self.depth += 1;
         self.nodes(ns)?;
@@ -118,11 +123,17 @@ impl<'v> Body<'v> {
             } => {
                 let t = format!("rc_t{}", self.fresh);
                 self.fresh += 1;
+                let words = crate::select::words(self.facts, self.vars, cond, [then, els]);
                 let (cond, join) = (c(cond, self.vars)?, c(join, self.vars)?);
                 self.line(&format!("{{ const int {t} = {cond} != 0u;"));
-                self.block(&format!("if ({t}) {{"), then)?;
-                self.block("} else {", els)?;
-                self.line("}");
+                match words {
+                    Some(words) => self.select(&t, &words, [then, els])?,
+                    None => {
+                        self.block(&format!("if ({t}) {{"), then)?;
+                        self.block("} else {", els)?;
+                        self.line("}");
+                    }
+                }
                 self.line(&format!("RC_ASSERT(({join} != 0u) == {t}); }}"));
                 Ok(())
             }

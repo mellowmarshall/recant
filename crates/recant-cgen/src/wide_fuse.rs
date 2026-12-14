@@ -1,4 +1,4 @@
-#![doc = "Runs of updates that are one 64-bit update on a lane pair: the carry pair of `+=` and `-=`, two `^=` whose operands lift to one 64-bit value, and the five updates of a rotation. Each is emitted as a `uint64_t` read of the pair, one operation and a write back. A run fuses only when its later updates do not read a lane the earlier ones define and no operand can stop."]
+#![doc = "Runs of updates that are one 64-bit update on a lane pair: the carry pair of `+=` and `-=`, two `^=` whose operands lift to one 64-bit value or are a lane pair, and the five updates of a rotation. Each is emitted as a `uint64_t` read of the pair, one operation and a write back. A run fuses only when its later updates do not read a lane the earlier ones define and no operand can stop."]
 
 use crate::vars::Vars;
 use crate::wide_forms::{self as forms, lit};
@@ -65,13 +65,20 @@ fn carry_pair(a: &Update, b: &Update, vars: &Vars) -> Result<Option<String>, Str
     )))
 }
 
+fn adjacent(lo: &Expr, hi: &Expr, vars: &Vars) -> Result<bool, String> {
+    Ok(match (lo, hi) {
+        (Expr::Val(lo), Expr::Val(hi)) => vars.get(*lo)? + 1 == vars.get(*hi)?,
+        _ => false,
+    })
+}
+
 fn xor_pair(a: &Update, b: &Update, vars: &Vars) -> Result<Option<String>, String> {
     if a.op != UpdateOp::Xor || b.op != UpdateOp::Xor || b.e.reads(a.dst) {
         return Ok(None);
     }
     for (lo, hi) in [(a, b), (b, a)] {
         let lifted = pair(lo.e, hi.e, vars)?;
-        if !lifted.gain {
+        if !lifted.gain && !adjacent(lo.e, hi.e, vars)? {
             continue;
         }
         let Some(lanes) = lanes(lo.src, hi.src, vars)? else {

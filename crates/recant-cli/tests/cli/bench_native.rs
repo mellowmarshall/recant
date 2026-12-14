@@ -3,8 +3,8 @@ use recant_cli::exit::Exit;
 use std::path::{Path, PathBuf};
 
 const BOUND: f64 = 3.0;
-const SERIAL_BOUND: f64 = 4.0;
-const UNDONE_BOUND: f64 = 6.0;
+const LANE_BOUND: f64 = 2.0;
+const UNDONE_BOUND: f64 = 4.0;
 const WIDE_BOUND: f64 = 45.0;
 const WIDE: &str = "ekf_step.rc";
 
@@ -182,9 +182,9 @@ fn tier2_native_bench_corpus_stays_near_c() {
         ("siphash.rc", "siphash.c", "8000000", BOUND),
         ("chacha20_burn.rc", "chacha20.c", "300000", BOUND),
         ("chacha20_uncall.rc", "chacha20.c", "300000", BOUND),
-        ("bitonic8.rc", "bitonic8.c", "1000000", SERIAL_BOUND),
+        ("bitonic8.rc", "bitonic8.c", "1000000", BOUND),
         ("fft256.rc", "fft256.c", "20000", UNDONE_BOUND),
-        ("wide64.rc", "wide64.c", "4000000", BOUND),
+        ("wide64.rc", "wide64.c", "4000000", LANE_BOUND),
         (WIDE, "ekf_step.c", "30000", WIDE_BOUND),
     ] {
         let (rc, c) = (bench(rc), bench(c));

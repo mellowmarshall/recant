@@ -2,8 +2,10 @@
 
 mod expr;
 mod footprint;
+mod select;
 mod shape;
 mod stmt;
+mod undo;
 mod vars;
 mod wide_forms;
 mod wide_fuse;

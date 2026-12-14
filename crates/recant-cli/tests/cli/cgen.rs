@@ -48,6 +48,10 @@ fn compile(file: &Path) -> Option<(Temp, Temp)> {
 }
 
 fn compile_at(file: &Path, opt: &str) -> Option<(Temp, Temp)> {
+    compile_with(file, "cc", &[opt])
+}
+
+fn compile_with(file: &Path, cc: &str, flags: &[&str]) -> Option<(Temp, Temp)> {
     let (c, bin) = (Temp::new("cgen.c"), Temp::new("cgen.bin"));
     let r = build(
         file,
@@ -63,9 +67,9 @@ fn compile_at(file: &Path, opt: &str) -> Option<(Temp, Temp)> {
         return None;
     }
     assert_eq!(r.code, Exit::Ok, "{}: {r:?}", file.display());
-    let cc = Command::new("cc")
+    let cc = Command::new(cc)
         .args(CFLAGS)
-        .arg(opt)
+        .args(flags)
         .arg(c.path())
         .arg("-o")
         .arg(bin.path())
@@ -104,12 +108,16 @@ fn padded(o: &Outcome, width: usize) -> Outcome {
 }
 
 fn check(file: &Path) -> usize {
+    check_with(file, "cc", &["-O2"])
+}
+
+fn check_with(file: &Path, cc: &str, flags: &[&str]) -> usize {
     let src = std::fs::read_to_string(file).expect("read the source");
     let io = runs_with_io(&src).expect("run lines");
     if io.is_empty() {
         return 0;
     }
-    let Some((c, bin)) = compile(file) else {
+    let Some((c, bin)) = compile_with(file, cc, flags) else {
         return 0;
     };
     let width = width(&std::fs::read_to_string(c.path()).expect("read the C"));
@@ -188,7 +196,7 @@ fn native_c_reads_64_bit_lane_pairs_as_uint64_t() {
         "rc_shl64(rc_get64",
         "rc_shr64(rc_get64",
         "rc_sar64(rc_get64",
-        "^ RC_SIGN64) <",
+        "(int64_t)rc_get64(",
         "(uint64_t)v[",
         ") * rc_get64(",
         "rc_put64(v + ",
@@ -394,4 +402,50 @@ fn native_c_keeps_the_real_uncall_in_a_recursion_so_its_frames_stay_small() {
     );
     assert_eq!(want.0, Some(0), "{want:?}");
     assert_eq!(native(bin.path(), &["--store", &store]), want);
+}
+
+fn has(cc: &str) -> bool {
+    Command::new(cc)
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.status.success())
+}
+
+#[test]
+fn native_c_selects_restores_and_signed_compares_match_the_run_lines() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/native_lowering.rc");
+    for cc in ["cc", "clang"].into_iter().filter(|cc| has(cc)) {
+        for flags in [&["-O2"][..], &["-O2", "-DRECANT_UNCHECKED"], &["-O0"]] {
+            assert_eq!(check_with(&file, cc, flags), 3, "{cc} {flags:?}");
+        }
+    }
+    let (c, _) = compile(&file).expect("the C of a valid program");
+    let main = main_body(c.path(), 'f');
+    for form in [
+        "(int32_t)v[4] < (int32_t)v[5]",
+        "(-4-1) < (int32_t)v[4]",
+        "(int64_t)rc_get64(v + 12) < (int64_t)rc_get64(v + 8)",
+        "v[14] = rc_t2 ? rc_t2n[1] : v[14];",
+        "rc_put64(v + 10, rc_t4 ? rc_get64(rc_t4n + 0) : rc_get64(v + 10));",
+        "const uint32_t rc_s6[1] = { v[1] };",
+        "v[3] = rc_s7[0];",
+        "const uint32_t rc_s9[2] = { v[1], v[5] };",
+        "v[1] = rc_s8[0];",
+        "rc_get64(v + 15) ^ rc_get64(v + 10)",
+        "v[3] += 1u;\n            rc_p1_b(v);",
+    ] {
+        assert!(main.contains(form), "no `{form}` in {main}");
+    }
+    assert!(!main.contains("rc_p0_b(v);"), "{main}");
+    assert!(!main.contains("v[1] -= "), "{main}");
+}
+
+#[test]
+fn native_c_runs_the_inverse_around_a_callee_that_exchanges_memory() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/native_mem_callee.rc");
+    for cc in ["cc", "clang"].into_iter().filter(|cc| has(cc)) {
+        for flags in [&["-O2"][..], &["-O2", "-DRECANT_UNCHECKED"], &["-O0"]] {
+            assert_eq!(check_with(&file, cc, flags), 2, "{cc} {flags:?}");
+        }
+    }
 }

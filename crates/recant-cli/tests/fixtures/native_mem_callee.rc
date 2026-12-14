@@ -1,0 +1,21 @@
+//! A callee that exchanges a word with data memory writes that word: an
+//! update pair and a call pair around a call to it must run their inverse
+//! step natively, not restore the saved words.
+x y a z
+
+procedure q
+  z += x
+
+procedure p
+  x <=> m[a]
+
+procedure main
+  y += x;
+  call p;
+  y -= x;
+  call q;
+  call p;
+  uncall q
+
+// run: [5, 0, 0, 0] m [9] -> [5, 4294967292, 0, 4] m [9]
+// run: [7, 3, 1, 2] m [4, 6] -> [7, 4, 1, 1] m [4, 6]

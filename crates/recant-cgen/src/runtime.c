@@ -17,9 +17,11 @@
 #define RC_NORETURN __attribute__((noreturn))
 #define RC_UNUSED __attribute__((unused))
 #define RC_INLINE inline __attribute__((always_inline, unused))
+#define RC_HINT(c) do { if (!(c)) __builtin_unreachable(); } while (0)
 #else
 #define RC_NORETURN
 #define RC_UNUSED
+#define RC_HINT(c) ((void)0)
 #define RC_INLINE inline
 #endif
 #if defined(__GNUC__) && !defined(__clang__)
@@ -41,11 +43,13 @@
 #define RC_REQUIRE(c, why) ((void)(0 && (c) && (why)))
 #define RC_ENTER() ((void)0)
 #define RC_LEAVE() ((void)0)
+#define RC_RANGE(x, lo, hi) ((void)0)
 #else
 #define RC_ASSERT(c) do { if (!(c)) rc_stop(RC_SASSERT); } while (0)
 #define RC_REQUIRE(c, why) do { if (!(c)) rc_stop(why); } while (0)
 #define RC_ENTER() rc_enter()
 #define RC_LEAVE() ((void)rc_depth--)
+#define RC_RANGE(x, lo, hi) RC_HINT((uint32_t)((x) - (lo)) <= (uint32_t)((hi) - (lo)))
 #endif
 
 static uint32_t *rc_m;

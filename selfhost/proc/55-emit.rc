@@ -121,6 +121,7 @@ procedure eprocs
 
 procedure emit
   call init_ctext;
+  call init_wtext;
   call init_ops;
   call sbuild;
   qs ^= Q_PRAGMA;
@@ -138,6 +139,8 @@ procedure emit
   env ^= msize;
   call cnum;
   qs ^= Q_DEFE;
+  call cputs;
+  qs ^= Q_HELP;
   call cputs;
   eproto ^= 1;
   call eprocs;

@@ -1,0 +1,205 @@
+procedure x6cmp
+  x6t ^= nt[x6d];
+  x6la ^= tl[rtok];
+  x6lb ^= tl[x6t];
+  x6m ^= (x6x == D_VAR || x6x == D_ARRAY || x6x == D_SVAR) && x6lb == x6la + 4;
+  if x6m then
+    x6pa ^= ts[rtok];
+    x6pb ^= ts[x6t];
+    from x6k == 0 do
+      skip
+    loop
+      x6ba ^= src[x6pa + x6k];
+      x6bb ^= src[x6pb + x6k];
+      x6e += x6ba != x6bb;
+      burn x6bb;
+      burn x6ba;
+      x6k += 1
+    until x6k == x6la;
+    burn x6k;
+    x6ba ^= src[x6pb + x6la];
+    x6bb ^= src[x6pb + x6la + 1];
+    x6c ^= (x6ba == 95) + (x6bb == 95);
+    burn x6bb;
+    burn x6ba;
+    x6ba ^= src[x6pb + x6la + 2];
+    x6bb ^= src[x6pb + x6la + 3];
+    x6c += (x6ba == 108 && x6bb == 111) || (x6ba == 104 && x6bb == 105);
+    burn x6bb;
+    burn x6ba;
+    x6bad += x6c == 3 && x6e == 0;
+    burn x6c;
+    burn x6e;
+    burn x6pb;
+    burn x6pa
+  fi x6m;
+  burn x6m;
+  burn x6lb;
+  burn x6la;
+  burn x6t
+
+procedure x6clash
+  x6d ^= gh;
+  from x6n == 0 do
+    skip
+  loop
+    x6n += 1;
+    x6x ^= nk[x6d];
+    call x6cmp;
+    if x6x == D_PROC then
+      call x6pscan
+    fi x6x == D_PROC;
+    burn x6x;
+    x6z ^= nx[x6d];
+    burn x6d;
+    x6d <=> x6z
+  until x6d == 0;
+  burn x6n;
+  if x6bad != 0 then
+    rt ^= rtok;
+    call refuse_at
+  fi x6bad != 0
+
+procedure x6argw
+  ztok ^= nt[zn];
+  zid ^= tid[ztok];
+  x6x ^= ikind[zid];
+  x6z ^= nph[zn];
+  x6y ^= zn != 0 && x6x == K_VAR && x6z == 0;
+  burn x6z;
+  burn x6x;
+  if x6y then
+    x6q ^= ival[zid];
+    x6x ^= vty[x6q];
+    x6ea += x6x == 5 || x6x == 9;
+    burn x6x;
+    burn x6q
+  fi x6y;
+  burn x6y;
+  x6z ^= nph[zn];
+  if zn != 0 && x6z != 0 then
+    vpn ^= zn;
+    call rpath;
+    burn vpn;
+    x6x ^= vty[vrs];
+    x6ea += vrc == 1 && (x6x == 5 || x6x == 9);
+    burn x6x;
+    call rpdone
+  fi zn != 0 && x6z != 0;
+  burn x6z;
+  burn zid;
+  burn ztok
+
+procedure x6parw
+  x6q ^= pnode[zc];
+  x6d ^= nb[x6q];
+  burn x6q;
+  x6y ^= x6d != 0;
+  if x6y then
+    from x6n == 0 do
+      skip
+    loop
+      x6n += 1;
+      x6x ^= ny[x6d];
+      x6ep += x6x == 5 || x6x == 9;
+      burn x6x;
+      x6z ^= nx[x6d];
+      burn x6d;
+      x6d <=> x6z
+    until x6d == 0;
+    burn x6n
+  fi x6y;
+  burn x6y;
+  burn x6d
+
+procedure x6suf
+  x6t ^= nt[x6d];
+  x6la ^= tl[x6t];
+  x6m ^= (x6x == D_VAR || x6x == D_ARRAY || x6x == D_SVAR) && x6la > 4;
+  if x6m then
+    x6pa ^= ts[x6t];
+    x6pa += x6la - 4;
+    x6ba ^= src[x6pa];
+    x6bb ^= src[x6pa + 1];
+    x6c ^= (x6ba == 95) + (x6bb == 95);
+    burn x6bb;
+    burn x6ba;
+    x6ba ^= src[x6pa + 2];
+    x6bb ^= src[x6pa + 3];
+    x6c += (x6ba == 108 && x6bb == 111) || (x6ba == 104 && x6bb == 105);
+    burn x6bb;
+    burn x6ba;
+    x6bad += x6c == 3;
+    burn x6c;
+    burn x6pa
+  fi x6m;
+  burn x6m;
+  burn x6la;
+  burn x6t
+
+procedure x6rclash
+  vh ^= rtsl[vt];
+  from vq == 0 do
+    skip
+  loop
+    vo ^= sct[vh + vq];
+    x6w += vo == 5 || vo == 9;
+    burn vo;
+    vq += 1
+  until vq == vns;
+  burn vq;
+  burn vh;
+  if x6w != 0 then
+    x6d ^= gh;
+    from x6n == 0 do
+      skip
+    loop
+      x6n += 1;
+      x6x ^= nk[x6d];
+      call x6suf;
+      if x6x == D_PROC then
+        x6pm ^= 1;
+        call x6pscan;
+        x6pm ^= 1
+      fi x6x == D_PROC;
+      burn x6x;
+      x6z ^= nx[x6d];
+      burn x6d;
+      x6d <=> x6z
+    until x6d == 0;
+    burn x6n
+  fi x6w != 0;
+  burn x6w;
+  if x6bad != 0 then
+    rt ^= rtok;
+    call refuse_at
+  fi x6bad != 0
+
+procedure x6pscan
+  x6pp ^= nb[x6d];
+  x6pq ^= x6pp != 0;
+  x6x ^= D_PROC ^ D_VAR;
+  if x6pq then
+    call x6ploop
+  fi x6pq;
+  burn x6pq;
+  burn x6pp;
+  x6x ^= D_PROC ^ D_VAR
+
+procedure x6ploop
+  from x6pk == 0 do
+    skip
+  loop
+    x6pk += 1;
+    x6d <=> x6pp;
+    if x6pm then
+      call x6suf
+    else
+      call x6cmp
+    fi x6pm;
+    x6d <=> x6pp;
+    x6pn ^= nx[x6pp];
+    burn x6pp;
+    x6pp <=> x6pn
+  until x6pp == 0;
+  burn x6pk

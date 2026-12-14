@@ -272,20 +272,6 @@ fn stage1_accepts_the_typed_neighbours_the_rust_compiler_accepts() {
 }
 
 #[test]
-fn stage1_refuses_64_bit_words_that_rust_lays_out_in_two_store_words() {
-    for case in [
-        "x\n@u64 w\nprocedure main\n  w += 1\n",
-        "x\narray @i64 a[2]\nprocedure main\n  x += 1\n",
-        "x\nprocedure main\n  local @u64 t = 0 do x += 1 delocal t = 0\n",
-        "x\nprocedure p(@u64 c)\n  c += 1\nprocedure main\n  x += 1\n",
-    ] {
-        let (src, at) = marked(case);
-        assert_eq!(refused_at(&src), Some(at), "{src}");
-        assert_eq!(first_diagnostic(&src), None, "{src}");
-    }
-}
-
-#[test]
 fn stage1_prints_typed_forms_that_read_back_to_the_same_rmir() {
     let src = "edition \"2026\"\nu8 x\nbool f\narray i16 b[2]\nprocedure p(u8 c, d)\n  local i16 t = 0 do\n    t <=> b[1]\n  delocal t = 0;\n  c += 1\nprocedure main\n  local g = 1 do\n    call p(x, g)\n  delocal g = 1\n";
     let file = Temp::with("typed.rc", src);

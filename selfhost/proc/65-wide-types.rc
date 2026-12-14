@@ -1,0 +1,103 @@
+procedure x7hint
+  x7q ^= nhn[cn];
+  if x7q >= 16 then
+    x7t ^= ttg[cvp - 1];
+    x7v ^= (x7t == TY0 + 5) * 5 + (x7t == TY0 + 9) * 9 + (x7t != TY0 + 5 && x7t != TY0 + 9) * (x7q - 16);
+    nhn[cn] ^= x7q;
+    nhn[cn] ^= x7v;
+    burn x7v;
+    burn x7t
+  fi x7q >= 16;
+  burn x7q
+
+procedure x7kids
+  x7q ^= nhn[cn];
+  x7t ^= na[cn];
+  x7o ^= nhn[x7t];
+  nhn[x7t] ^= x7o;
+  burn x7o;
+  nhn[x7t] ^= x7q;
+  burn x7t;
+  if ck3 == N_BIN then
+    x7t ^= nb[cn];
+    x7o ^= nhn[x7t];
+    nhn[x7t] ^= x7o;
+    burn x7o;
+    x7v ^= tc[ctk];
+    nhn[x7t] ^= (x7v < 55 || x7v > 57) * (16 + x7q);
+    burn x7v;
+    burn x7t
+  fi ck3 == N_BIN;
+  burn x7q
+
+procedure x7pre
+  x7h ^= nhn[cn];
+  x7wa ^= ta == TY0 + 5 || ta == TY0 + 9 || ta == TWU || ta == TWI;
+  x7wb ^= ck3 == N_BIN && (tb == TY0 + 5 || tb == TY0 + 9 || tb == TWU || tb == TWI);
+  x7p ^= x7wa || x7wb || (x7h != 0 && x7a && ((ck3 == N_UN && (cop == 37 || cop == 38)) || (ck3 == N_BIN && (x7b || (cop >= 55 && cop <= 57)) && cop >= 52 && cop <= 60)))
+
+procedure x7wide
+  call k6budget;
+  x7ca ^= (ta == TY0 + 5) * 5 + (ta == TY0 + 9) * 9;
+  x7cb ^= (tb == TY0 + 5) * 5 + (tb == TY0 + 9) * 9;
+  x7sh ^= ck3 == N_BIN && cop >= 55 && cop <= 57;
+  x7ex ^= x7ca + (x7ca == 0 && !x7sh) * x7cb;
+  x7in ^= 5 + 4 * ((cop >= 48 && cop <= 51) || cop == 57);
+  x7ty ^= x7ex + (x7ex == 0) * (x7h + (x7h == 0) * x7in);
+  x7ad ^= x7ex == 0 && x7h == 0;
+  x7sg ^= x7ty == 9;
+  x7ea ^= (x7wa && x7ca != 0 && x7ca != x7ty) || (!x7wa && !x7a && ta != TE);
+  x7eb ^= x7sh && !(tb == TE || tb == TL || tb == TU || tb == TU + 1 || tb == TK || (tb >= TY0 + 2 && tb <= TY0 + 5) || tb == TWU);
+  x7eb += ck3 == N_BIN && !x7sh && ((x7wb && x7cb != 0 && x7cb != x7ty) || (!x7wb && !x7b && tb != TE));
+  x7eo ^= ck3 == N_UN && (cop == 36 || (cop == 38 && x7ca == 5));
+  x7eo += ck3 == N_BIN && ((cop == 57 && !x7sg) || (cop == 56 && x7sg) || (cop == 44 && x7sg) || cop == 40 || cop == 41 || cop >= 61);
+  x7eo += ck3 == N_BIN && ((cop >= 45 && cop <= 47 && x7sg) || (cop >= 48 && cop <= 51 && !x7sg));
+  terr ^= x7ea || x7eb != 0 || x7eo != 0;
+  if terr then
+    call tleft;
+    call x7die
+  fi terr;
+  burn terr;
+  x7pr ^= ck3 == N_BIN && cop >= 40 && cop <= 51;
+  tg ^= x7pr * TP + !x7pr * (x7ad * (TWU + x7sg) + !x7ad * (TY0 + x7ty));
+  nq[cn] ^= 1 + x7pr;
+  burn x7pr;
+  burn x7eo;
+  burn x7eb;
+  burn x7ea;
+  burn x7sg;
+  burn x7ad;
+  burn x7ty;
+  burn x7in;
+  burn x7ex;
+  burn x7sh;
+  burn x7cb;
+  burn x7ca
+
+procedure x7asg
+  x7v ^= tg == TY0 + 5 || tg == TY0 + 9 || tg == TWU || tg == TWI;
+  terr ^= ((tg == TY0 + 5 || tg == TY0 + 9) && tg - TY0 != x7w) || (!x7v && !x7rl && tg != TE);
+  burn x7v
+
+procedure x7cnt
+  terr ^= !(tg == TE || tg == TL || tg == TU || tg == TU + 1 || tg == TK || (tg >= TY0 + 2 && tg <= TY0 + 5) || tg == TWU)
+
+procedure x7nar
+  terr ^= tg == TY0 + 5 || tg == TY0 + 9 || tg == TWU || tg == TWI;
+  if terr then
+    rt ^= x7rf;
+    call x7die
+  fi terr;
+  burn terr
+
+procedure x7die
+  burn pp;
+  pp ^= rt;
+  call refuse
+
+procedure x7fail
+  if terr then
+    rt ^= tyat;
+    call x7die
+  fi terr;
+  burn terr

@@ -112,9 +112,15 @@ procedure rcscal
   nv[zn] ^= vrs;
   tyk ^= vty[vrs];
   tyw ^= vty[PBASE + vpx];
-  if tyk != tyw then
+  x6w ^= (tyk == 5 || tyk == 9) != (tyw == 5 || tyw == 9);
+  if x6w then
     rt ^= ztok;
     call refuse_at
+  fi x6w;
+  burn x6w;
+  if tyk != tyw then
+    rt ^= ztok;
+    call tnote
   fi tyk != tyw;
   burn tyw;
   burn tyk;
@@ -177,16 +183,20 @@ procedure rcargs
   from zk == 0 do
     skip
   loop
+    call x6argw;
     zk += 1;
     zx ^= nx[zn];
     burn zn;
     zn <=> zx
   until zn == 0;
-  if zk != zw then
+  call x6parw;
+  if zk + x6ea != zw + x6ep then
     rt ^= nt[rnode];
     rt -= 1;
     call refuse_at
-  fi zk != zw;
+  fi zk + x6ea != zw + x6ep;
+  burn x6ep;
+  burn x6ea;
   burn zk;
   zn ^= na[rnode];
   vq ^= pnode[zc];

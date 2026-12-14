@@ -17,6 +17,10 @@ procedure rlet
     tyn ^= nv[rnode];
     vty[tyn] ^= tlt;
     burn tyn;
+    if tlt == 5 || tlt == 9 then
+      call rslot;
+      burn rs
+    fi tlt == 5 || tlt == 9;
     burn tlt
   fi rph == 0
 

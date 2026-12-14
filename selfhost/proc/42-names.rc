@@ -145,8 +145,13 @@ procedure rdecl1
     ival[rid] ^= nvar;
     tyk ^= ny[gid];
     vty[nvar] ^= tyk;
-    burn tyk;
-    nvar += 1
+    x6w ^= tyk == 5 || tyk == 9;
+    if x6w then
+      call x6clash
+    fi x6w;
+    nvar += 1 + x6w;
+    burn x6w;
+    burn tyk
   fi gk == D_VAR;
   if gk == D_CONST || gk == D_ARRAY then
     cx ^= na[gid];
@@ -158,7 +163,11 @@ procedure rdecl1
     ival[rid] ^= cres
   fi gk == D_CONST;
   if gk == D_ARRAY then
-    gbad ^= cres == 0 || msize + cres < msize;
+    x6x ^= ny[gid];
+    x6w ^= x6x == 5 || x6x == 9;
+    burn x6x;
+    x6s ^= cres << x6w;
+    gbad ^= cres == 0 || (x6w && cres >= 0x80000000) || msize + x6s < msize;
     if gbad then
       vq ^= na[gid];
       rt ^= nfs[vq];
@@ -171,7 +180,9 @@ procedure rdecl1
     ity[rid] ^= tyk;
     burn tyk;
     ilen[rid] ^= cres;
-    msize += cres
+    msize += x6s;
+    burn x6s;
+    burn x6w
   fi gk == D_ARRAY;
   burn cres;
   if gk == D_PROC then

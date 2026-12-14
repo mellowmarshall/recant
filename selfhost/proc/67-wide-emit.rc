@@ -1,0 +1,261 @@
+procedure x8mode
+  x8q ^= nq[rnode];
+  x8n ^= nwm[rnode];
+  x8y ^= x8q == 1 || (x8q == 0 && x8n) || (x8q == 2 && eop >= 48)
+
+procedure x8set
+  x8o ^= nwm[x8c];
+  nwm[x8c] ^= x8o;
+  burn x8o;
+  nwm[x8c] ^= x8k
+
+procedure x8kids
+  x8c ^= na[rnode];
+  x8k ^= x8q != 0 || x8n;
+  call x8set;
+  burn x8k;
+  burn x8c;
+  if rk == N_BIN then
+    x8c ^= nb[rnode];
+    x8k ^= (x8q != 0 || x8n) && !(x8q == 1 && eop >= 55 && eop <= 57);
+    call x8set;
+    burn x8k;
+    burn x8c
+  fi rk == N_BIN
+
+procedure x8wof
+  x8o ^= vty[x8c];
+  x8w ^= x8o == 5 || x8o == 9;
+  burn x8o
+
+procedure x8stw
+  if eak == N_NAME then
+    x8c ^= nv[ea];
+    call x8wof;
+    burn x8c
+  else
+    x8o ^= ny[ea];
+    x8w ^= x8o == 5 || x8o == 9;
+    burn x8o
+  fi eak == N_NAME
+
+procedure x8tail
+  if eop <= T_ROTL + 1 then
+    qs ^= Q_RCMA
+  else
+    qs ^= Q_RP;
+    call cputs;
+    qs ^= Q_OPA + eop - T_ROTL - 2
+  fi eop <= T_ROTL + 1;
+  call cputs
+
+procedure x8upd
+  if rph == 0 then
+    qs ^= Q_QSET;
+    call cputs;
+    env ^= nv[ea];
+    call cnum;
+    qs ^= Q_CMA;
+    call cputs;
+    if eop <= T_ROTL + 1 then
+      qs ^= Q_ROTL + eop - T_ROTL;
+      call cputs
+    fi eop <= T_ROTL + 1;
+    qs ^= Q_QV;
+    call cputs;
+    env ^= nv[ea];
+    call cnum;
+    call x8tail;
+    rwq ^= 1;
+    call eself;
+    rwe ^= eb2;
+    call rpush
+  else
+    qs ^= Q_QEND;
+    call cputs
+  fi rph == 0
+
+procedure x8arr
+  if rph == 0 then
+    eix ^= na[ea];
+    call earr0
+  fi rph == 0;
+  if rph == 1 then
+    qs ^= Q_SEMI;
+    call cputs;
+    exi ^= nv[rnode];
+    call x8zero;
+    burn exi;
+    ebn ^= nw[ea];
+    ebe ^= Q_UEND;
+    call ebline;
+    qs ^= Q_ADDR;
+    call cputs;
+    env ^= nv[ea];
+    call cnum;
+    qs ^= Q_AB;
+    call cputs;
+    call eopof;
+    if eop <= T_ROTL + 1 then
+      qs ^= Q_ROTL + eop - T_ROTL;
+      call cputs
+    fi eop <= T_ROTL + 1;
+    qs ^= Q_AQ;
+    call cputs;
+    if eop <= T_ROTL + 1 then
+      qs ^= Q_CMA
+    else
+      qs ^= Q_OPA + eop - T_ROTL - 2
+    fi eop <= T_ROTL + 1;
+    call cputs;
+    burn eop;
+    rwq ^= 2;
+    call eself;
+    rwe ^= eb2;
+    call rpush
+  fi rph == 1;
+  if rph == 2 then
+    qs ^= Q_AEND;
+    call cputs;
+    ebn ^= nw[ea];
+    ebe ^= Q_BEND;
+    call ebline
+  fi rph == 2
+
+procedure x8zero
+  call ezero;
+  exi += 1;
+  call ezero;
+  exi -= 1
+
+procedure x8exch
+  qs ^= Q_ADDR;
+  call cputs;
+  env ^= ebs;
+  call cnum;
+  qs ^= Q_A2 + x8k;
+  call cputs;
+  qs ^= Q_EX1;
+  call cputs;
+  env ^= exi;
+  call cnum;
+  qs ^= Q_SW2;
+  call cputs;
+  env ^= exi;
+  call cnum;
+  qs ^= Q_EX3;
+  call cputs
+
+procedure x8mxor
+  if rph == 0 then
+    eix ^= na[eb2];
+    call earr0
+  else
+    qs ^= Q_SEMI;
+    call cputs;
+    ebn ^= nw[eb2];
+    ebe ^= Q_UEND;
+    call ebline;
+    qs ^= Q_ADDR;
+    call cputs;
+    env ^= nv[eb2];
+    call cnum;
+    qs ^= Q_A2;
+    call cputs;
+    env ^= nv[ea];
+    call cvn;
+    qs ^= Q_MX1;
+    call cputs;
+    env ^= nv[ea];
+    env += 1;
+    call cvn;
+    qs ^= Q_MX2;
+    call cputs;
+    ebn ^= nw[eb2];
+    ebe ^= Q_BEND;
+    call ebline
+  fi rph == 0
+
+procedure x8swap
+  x8c ^= nv[ea];
+  call x8wof;
+  burn x8c;
+  from x8e == 0 do
+    qs ^= Q_SW1;
+    call cputs;
+    env ^= nv[ea];
+    env += x8e;
+    call cnum;
+    qs ^= Q_SW2;
+    call cputs;
+    env ^= nv[ea];
+    env += x8e;
+    call cnum;
+    qs ^= Q_SW3;
+    call cputs;
+    env ^= nv[eb2];
+    env += x8e;
+    call cnum;
+    qs ^= Q_SW2;
+    call cputs;
+    env ^= nv[eb2];
+    env += x8e;
+    call cnum;
+    qs ^= Q_SW4;
+    call cputs;
+    x8e += 1
+  loop
+    skip
+  until x8e == 1 + x8w;
+  burn x8e;
+  burn x8w
+
+procedure x8aswap
+  qs ^= Q_SEMI;
+  call cputs;
+  ebn ^= nw[eb2];
+  ebe ^= Q_UEND;
+  call ebline;
+  exi ^= nv[ea];
+  ebs ^= nv[eb2];
+  call x8exch;
+  exi += 1;
+  x8k ^= 1;
+  call x8exch;
+  x8k ^= 1;
+  exi -= 1;
+  burn ebs;
+  burn exi;
+  ebn ^= nw[eb2];
+  ebe ^= Q_BEND;
+  call ebline
+
+procedure x8zl
+  call ezero;
+  if x8w then
+    exi += 1;
+    call ezero;
+    exi -= 1
+  fi x8w
+
+procedure x8lpre
+  if x8w then
+    qs ^= Q_QSET;
+    call cputs;
+    env ^= exi;
+    call cnum;
+    qs ^= Q_CMA;
+    call cputs;
+    qs ^= Q_QV;
+    call cputs;
+    env ^= exi;
+    call cnum;
+    qs ^= Q_RP;
+    call cputs;
+    qs ^= Q_OPX
+  else
+    env ^= exi;
+    call cvn;
+    qs ^= Q_XOREQ
+  fi x8w;
+  call cputs

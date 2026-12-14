@@ -139,7 +139,17 @@ procedure rfield
     burn lim;
     sct[nsl] ^= vh;
     nsl += 1;
-    vns += 1
+    vns += 1;
+    if vh == 5 || vh == 9 then
+      lim ^= nsl + 1 >= LEAF_MAX;
+      if lim then
+        rt ^= vtk;
+        call refuse_at
+      fi lim;
+      burn lim;
+      nsl += 1;
+      vns += 1
+    fi vh == 5 || vh == 9
   fi vfk == 0;
   burn vh;
   if vfk == 1 then
@@ -223,6 +233,7 @@ procedure rsvar
     call refuse_at
   fi lim;
   burn lim;
+  call x6rclash;
   ikind[rid] ^= K_REC;
   ival[rid] ^= nvar;
   irt[rid] ^= vt;

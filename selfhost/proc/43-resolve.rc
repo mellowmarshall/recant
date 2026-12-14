@@ -4,6 +4,8 @@ procedure rexpr
     call parse_num;
     nv[rnode] ^= uv;
     burn uv;
+    nvh[rnode] ^= x9h;
+    burn x9h;
     burn ut
   fi rk == N_NUM;
   if rk == N_NAME then
@@ -61,6 +63,18 @@ procedure rupd
   rwr ^= 1;
   call rplace;
   rwr ^= 1;
+  x6q ^= na[rnode];
+  x6x ^= nk[x6q];
+  x6z ^= ny[x6q];
+  x6y ^= x6x == N_IDX && (x6z == 5 || x6z == 9);
+  burn x6z;
+  burn x6x;
+  if x6y then
+    call rslot;
+    burn rs
+  fi x6y;
+  burn x6y;
+  burn x6q;
   rpn ^= nb[rnode];
   rpk2 ^= nk[rpn];
   if rk == S_SWAP || rpk2 == N_IDX then
@@ -156,6 +170,10 @@ procedure rlocal
     tyn ^= nv[rnode];
     vty[tyn] ^= tlt;
     burn tyn;
+    if tlt == 5 || tlt == 9 then
+      call rslot;
+      burn rs
+    fi tlt == 5 || tlt == 9;
     burn tlt;
     rwe ^= nb[rnode];
     call rpush
@@ -214,11 +232,19 @@ procedure rsimple
     fi vb != 0;
     burn vb;
     nv[rnode] ^= rv;
+    if rk == S_OUT then
+      tyk ^= vty[rv];
+      if tyk == 5 || tyk == 9 then
+        rt ^= rtok - 1;
+        call x7die
+      fi tyk == 5 || tyk == 9;
+      burn tyk
+    fi rk == S_OUT;
     if rk == S_IN then
       tyk ^= vty[rv];
       if tyk != 0 && tyk != 4 && tyk != 8 then
         rt ^= rtok;
-        call refuse_at
+        call tnote
       fi tyk != 0 && tyk != 4 && tyk != 8;
       burn tyk
     fi rk == S_IN;
@@ -318,6 +344,7 @@ procedure rprocs
   burn gn
 
 procedure resolve
+  call init_kcode;
   call intern;
   call rdecls;
   nslot ^= nvar;

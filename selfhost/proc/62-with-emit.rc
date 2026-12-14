@@ -1,17 +1,20 @@
 procedure elet
+  exi ^= nv[rnode];
+  x8c ^= exi;
+  call x8wof;
+  burn x8c;
   if rph == 0 then
-    env ^= nv[rnode];
-    call cvn;
-    qs ^= Q_XOREQ;
-    call cputs;
+    call x8lpre;
     rwq ^= 1;
     call eself;
     rwe ^= na[rnode];
     call rpush
   else
-    qs ^= Q_SEMI;
+    qs ^= Q_SEMI + x8w * (Q_QEND - Q_SEMI);
     call cputs
-  fi rph == 0
+  fi rph == 0;
+  burn x8w;
+  burn exi
 
 procedure ewlets
   jxa ^= nb[rnode];
@@ -22,7 +25,11 @@ procedure ewlets
     jxc ^= nk[jxa];
     if jxc == S_LET then
       exi ^= nv[jxa];
-      call ezero;
+      x8c ^= exi;
+      call x8wof;
+      burn x8c;
+      call x8zl;
+      burn x8w;
       burn exi
     fi jxc == S_LET;
     burn jxc;

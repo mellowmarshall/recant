@@ -15,7 +15,8 @@ procedure tyfail
 procedure tindex
   tyat ^= nfs[tx];
   call tyeval;
-  terr ^= tg == TU + 2 || tg == TY0 + 1 || tg >= TY0 + 5;
+  call x7nar;
+  terr ^= tg == TU + 2 || tg == TY0 + 1 || tg >= TY0 + 5 || tg == TWU || tg == TWI;
   call tyfail;
   burn tyat;
   burn tvl;
@@ -24,24 +25,44 @@ procedure tindex
 procedure tcond
   tyat ^= nfs[tx];
   call tyeval;
-  terr ^= tg > TY0 + 1;
+  call x7nar;
+  terr ^= tg > TY0 + 1 || tg == TWU || tg == TWI;
   call tyfail;
   burn tyat;
   burn tvl;
   burn tg
 
 procedure tassign
+  x7w ^= (tye == 5 || tye == 9) * tye;
+  x7th ^= x7w;
   tyat ^= nfs[tx];
   call tyeval;
-  ka ^= tye;
-  kg ^= tg;
-  kv ^= tvl;
-  call tcompat;
-  terr ^= kerr;
-  uncall tcompat;
-  ka ^= tye;
-  kg ^= tg;
-  kv ^= tvl;
+  x7th ^= x7w;
+  if x7w != 0 then
+    call x7asg;
+    burn tyat;
+    x7o ^= nk[rnode];
+    if x7o == S_LET then
+      tyat ^= nc[rnode]
+    else
+      tyat ^= nt[rnode];
+      tyat -= 2
+    fi x7o == S_LET;
+    burn x7o;
+    call x7fail
+  else
+    call x7nar;
+    ka ^= tye;
+    kg ^= tg;
+    kv ^= tvl;
+    call tcompat;
+    terr ^= kerr;
+    uncall tcompat;
+    ka ^= tye;
+    kg ^= tg;
+    kv ^= tvl
+  fi x7w != 0;
+  burn x7w;
   call tyfail;
   burn tyat
 
@@ -51,21 +72,35 @@ procedure tlocal
   if tye != 0 then
     call tassign
   else
-    call tyeval
+    call tyeval;
+    call x7nar
   fi tye != 0;
   tlt ^= tye + (tye == 0) * ((tg > TY0) * (tg - TY0));
   burn tye;
   burn tvl;
-  burn tg;
-  call tflush
+  burn tg
 
 procedure tyrhs
   tyrot ^= top <= T_ROTL + 1;
+  x7w ^= (tyw == 5 || tyw == 9) * tyw;
+  if x7w != 0 then
+    if tyrot then
+      call x7cnt
+    else
+      call x7asg
+    fi tyrot;
+    call x7fail
+  else
+    call x7nar
+  fi x7w != 0;
   ka ^= tyw;
   kg ^= tg;
   kv ^= tvl;
   call tcompat;
-  terr ^= (tyrot && ((tg == TL && tyw != 0 && tvl >= 32) || tg == TU + 2 || (tg == TP && tyw != 0) || tg == TY0 + 1 || tg >= TY0 + 5)) || (!tyrot && kerr);
+  x7o ^= tg == TY0 + 5 || tg == TY0 + 9 || tg == TWU || tg == TWI;
+  terr ^= x7w == 0 && !x7o && ((tyrot && ((tg == TL && tyw != 0 && tvl >= 32) || tg == TU + 2 || (tg == TP && tyw != 0) || tg == TY0 + 1 || tg >= TY0 + 5)) || (!tyrot && kerr));
+  burn x7o;
+  burn x7w;
   uncall tcompat;
   ka ^= tyw;
   kg ^= tg;
@@ -94,7 +129,7 @@ procedure tupd
     tys2 ^= vty[tyn];
     burn tyn
   fi trk == N_NAME && rk == S_SWAP;
-  terr ^= (tyr && top <= T_ROTL + 1 && tyw != 0 && tyw != 4 && tyw != 8) || (tyr && top >= T_ROTL + 2 && top <= T_ROTL + 3 && tyw == 1) || (!tyr && tys2 != tyw);
+  terr ^= (tyr && top <= T_ROTL + 1 && tyw != 0 && tyw != 4 && tyw != 8 && tyw != 5 && tyw != 9) || (tyr && top >= T_ROTL + 2 && top <= T_ROTL + 3 && tyw == 1) || (!tyr && tys2 != tyw);
   burn tys2;
   tyat ^= nt[tpl];
   call tyfail;
@@ -116,15 +151,21 @@ procedure tupd
   fi trk == N_NAME && rk == S_SWAP;
   if tyr then
     tx ^= trh;
+    x7th ^= (tyw == 5 || tyw == 9) * (top > T_ROTL + 1) * tyw;
     call tyeval;
+    x7th ^= (tyw == 5 || tyw == 9) * (top > T_ROTL + 1) * tyw;
     tyat ^= nt[tpl];
     call tyrhs;
     burn tyat;
     burn tvl;
     burn tg
   fi tyr;
-  call tflush;
+  if tsr != 0 && (tyw == 5 || tyw == 9) then
+    rt ^= tsr - 1;
+    call x7die
+  fi tsr != 0 && (tyw == 5 || tyw == 9);
   if tsr != 0 then
+    call tflush;
     rt ^= tsr - 1;
     call refuse_at
   fi tsr != 0;
@@ -165,5 +206,4 @@ procedure tstmt
     burn tye;
     burn tyn
   fi rph == PH_TY && rk == S_LOCAL;
-  call tflush;
   burn rtok2

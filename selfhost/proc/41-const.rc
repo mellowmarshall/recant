@@ -47,6 +47,10 @@ procedure cleaf
   if ck3 == N_NUM then
     ut ^= ctk;
     call parse_num;
+    if x9h != 0 then
+      rt ^= ut;
+      call refuse_at
+    fi x9h != 0;
     burn ut;
     cpv <=> uv;
     call cpushv

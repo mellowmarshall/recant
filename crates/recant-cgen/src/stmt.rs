@@ -55,7 +55,25 @@ impl<'v> Body<'v> {
             self.facts.pairs(self.vars, ns)
         };
         let mut restore: Vec<Option<(String, Vec<usize>)>> = vec![None; ns.len()];
+        let mut fused = 0;
         for (k, n) in ns.iter().enumerate() {
+            if fused > 0 {
+                fused -= 1;
+                continue;
+            }
+            let run: Vec<&Instr> = ns[k..]
+                .iter()
+                .map_while(|n| match n {
+                    Node::Instr(i) => Some(*i),
+                    _ => None,
+                })
+                .take(5)
+                .collect();
+            if let Some((len, c)) = crate::wide_fuse::fuse(&run, self.vars)? {
+                self.line(&c);
+                fused = len - 1;
+                continue;
+            }
             if let Some((snap, vars)) = restore[k].take() {
                 for (slot, var) in vars.iter().enumerate() {
                     self.line(&format!("v[{var}] = {snap}[{slot}];"));

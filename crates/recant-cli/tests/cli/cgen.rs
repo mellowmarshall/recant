@@ -177,6 +177,31 @@ fn native_c_matches_the_run_lines_of_each_kind_of_program() {
 }
 
 #[test]
+fn native_c_reads_64_bit_lane_pairs_as_uint64_t() {
+    let file = spec().join("ed2027/wide_ops.rc");
+    assert_eq!(check(&file), 3);
+    let (c, _) = compile(&file).expect("the C of a valid program");
+    let c = std::fs::read_to_string(c.path()).expect("read the C");
+    for form in [
+        "rc_rotl64(rc_get64",
+        "rc_rotr64(rc_get64",
+        "rc_shl64(rc_get64",
+        "rc_shr64(rc_get64",
+        "rc_sar64(rc_get64",
+        "^ RC_SIGN64) <",
+        "(uint64_t)v[",
+        ") * rc_get64(",
+        "rc_put64(v + ",
+    ] {
+        assert!(
+            c.contains(form),
+            "no `{form}` in the C of {}",
+            file.display()
+        );
+    }
+}
+
+#[test]
 #[ignore = "tier2"]
 fn tier2_native_c_matches_every_run_line_of_spec_lang() {
     let _budget = recant_meter_budgets::budget!();

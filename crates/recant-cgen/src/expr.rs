@@ -14,6 +14,7 @@ pub(crate) fn c(e: &Expr, vars: &Vars) -> Result<String, String> {
                 (ShiftOp::Right, k) => format!("({a} >> {k})"),
             }
         }
+        Expr::Bin(..) if let Some(word) = crate::wide_lift::word(e, vars)? => word,
         Expr::Bin(op, a, b) => {
             let (a, b) = (c(a, vars)?, c(b, vars)?);
             match op {

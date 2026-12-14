@@ -1,0 +1,341 @@
+procedure oslist
+  ozv ^= ozn != 0;
+  if ozv then
+    own ^= nx[ozn];
+    owz ^= 6;
+    call opushw;
+    oxk ^= nk[ozn];
+    ozr ^= oxk == F_LET || oxk == F_SET || oxk == F_IF || oxk == F_FOR;
+    if ozr == 0 then
+      oet ^= nt[ozn]
+    fi ozr == 0;
+    call ostep;
+    burn oet;
+    burn ozr;
+    if oxk == F_SET then
+      call oset0
+    fi oxk == F_SET;
+    oxv ^= ny[ozn];
+    if oxk == F_LET && oxv != 0 then
+      oet ^= nt[ozn];
+      call ostep;
+      burn oet
+    fi oxk == F_LET && oxv != 0;
+    burn oxv;
+    if oxk == F_LET || oxk == F_IF || oxk == F_RET then
+      own ^= ozn;
+      owz ^= 8 * (oxk == F_LET) + 10 * (oxk == F_IF) + 15 * (oxk == F_RET);
+      call opushw;
+      opn2 ^= na[ozn];
+      call opex;
+      burn opn2
+    fi oxk == F_LET || oxk == F_IF || oxk == F_RET;
+    if oxk == F_WHILE then
+      own ^= ozn;
+      owz ^= 11;
+      call opushw
+    fi oxk == F_WHILE;
+    if oxk == F_FOR then
+      own ^= ozn;
+      owz ^= 13;
+      call opushw;
+      opn2 ^= nb[ozn];
+      call opex;
+      burn opn2;
+      opn2 ^= na[ozn];
+      call opex;
+      burn opn2
+    fi oxk == F_FOR;
+    obk2 ^= oxk == F_BRK || oxk == F_CONT;
+    if obk2 then
+      ocnt ^= oxk == F_CONT;
+      call obreak;
+      burn ocnt
+    fi obk2;
+    burn obk2;
+    burn oxk
+  fi ozv;
+  burn ozv
+
+procedure oset0
+  oet ^= nt[ozn];
+  oqi ^= tid[oet];
+  call olook;
+  if ofd != 0 then
+    oxv ^= olm[ofd - 1];
+    if oxv == 0 then
+      call ofail1
+    fi oxv == 0;
+    burn oxv;
+    own ^= ozn;
+    owz ^= 9;
+    owx ^= ofd;
+    call opushw;
+    opn2 ^= na[ozn];
+    call opex;
+    burn opn2
+  else
+    call ofail1
+  fi ofd != 0;
+  burn ofd;
+  burn oqi;
+  burn oet
+
+procedure ostmt2
+  if ozu == 8 then
+    call olet
+  fi ozu == 8;
+  if ozu == 9 then
+    call oassign
+  fi ozu == 9;
+  if ozu == 10 then
+    call oif
+  fi ozu == 10;
+  if ozu == 11 then
+    call owcheck
+  fi ozu == 11;
+  if ozu == 12 then
+    call owbody
+  fi ozu == 12;
+  if ozu == 13 then
+    call ofor0
+  fi ozu == 13;
+  if ozu == 14 then
+    call ofor1
+  fi ozu == 14;
+  if ozu == 15 then
+    call oret
+  fi ozu == 15
+
+procedure olet
+  call opopa;
+  oct ^= ny[ozn];
+  if oct != 0 then
+    oet ^= nt[ozn];
+    call ocoerce;
+    burn oet
+  fi oct != 0;
+  burn oct;
+  oxv ^= nt[ozn];
+  oqi ^= tid[oxv];
+  burn oxv;
+  oqm ^= nc[ozn];
+  call olpush
+
+procedure oassign
+  call opopb;
+  oak ^= olk[ozd - 1];
+  oal ^= oll[ozd - 1];
+  oah ^= olh[ozd - 1];
+  oet ^= nt[ozn];
+  oxv ^= nc[ozn];
+  oop ^= (oxv == 26) * 58 + (oxv == 27) * 59 + (oxv == 28) * 53 + (oxv == 117) * 60 + (oxv == 118) * 61 + (oxv == 119) * 62 + (oxv == 120) * 54 + (oxv == 121) * 52 + (oxv == 122) * 55 + (oxv == 123) * 56 + (oxv == 24) * 24 + (oxv == 25) * 25;
+  burn oxv;
+  oaty ^= (oak >= 2 && oak <= 10) * (oak - 1);
+  if oop != 0 then
+    call obinop
+  else
+    call oclra;
+    call oswapab;
+    ork <=> oak;
+    orl <=> oal;
+    orh <=> oah
+  fi oop != 0;
+  burn oop;
+  call orta;
+  if oaty != 0 then
+    oct ^= oaty;
+    call ocoerce;
+    burn oct
+  fi oaty != 0;
+  burn oaty;
+  burn oet;
+  oxv ^= olk[ozd - 1];
+  olk[ozd - 1] ^= oxv;
+  burn oxv;
+  oxv ^= oll[ozd - 1];
+  oll[ozd - 1] ^= oxv;
+  burn oxv;
+  oxv ^= olh[ozd - 1];
+  olh[ozd - 1] ^= oxv;
+  burn oxv;
+  olk[ozd - 1] ^= oak;
+  oll[ozd - 1] ^= oal;
+  olh[ozd - 1] ^= oah;
+  call oclra
+
+procedure oif
+  call opopa;
+  call oparta;
+  oet ^= nt[ozn];
+  if oat >= 2 then
+    call ofail1
+  fi oat >= 2;
+  burn oet;
+  oxv ^= oab != 0 || oac != 0;
+  burn oat;
+  burn oab;
+  burn oac;
+  call oclra;
+  owx ^= olp;
+  own ^= ozn;
+  owz ^= 7;
+  call opushw;
+  if oxv then
+    own ^= nb[ozn]
+  else
+    own ^= nc[ozn]
+  fi oxv;
+  burn oxv;
+  owz ^= 6;
+  call opushw
+
+procedure owcheck
+  oet ^= nt[ozn];
+  call ostep;
+  burn oet;
+  own ^= ozn;
+  owz ^= 12;
+  call opushw;
+  opn2 ^= na[ozn];
+  call opex;
+  burn opn2
+
+procedure owbody
+  call opopa;
+  call oparta;
+  oxv ^= oab != 0 || oac != 0;
+  burn oat;
+  burn oab;
+  burn oac;
+  call oclra;
+  if oxv then
+    own ^= ozn;
+    owz ^= 11;
+    call opushw;
+    owx ^= olp;
+    own ^= ozn;
+    owz ^= 7;
+    call opushw;
+    own ^= nb[ozn];
+    owz ^= 6;
+    call opushw
+  fi oxv;
+  burn oxv
+
+procedure ofor0
+  call opopb;
+  call opopa;
+  oet ^= nt[ozn];
+  otb ^= (oak >= 2 && oak <= 10) * (oak - 1);
+  ota ^= otb + (otb == 0) * (obk >= 2 && obk <= 10) * (obk - 1);
+  burn otb;
+  if ota != 0 then
+    oct ^= ota;
+    call ocoerce;
+    call oswapab;
+    call ocoerce;
+    call oswapab;
+    burn oct
+  fi ota != 0;
+  call ointa;
+  call oint96;
+  call ointz;
+  owx <=> o9l;
+  owy <=> o9h;
+  owq <=> o9x;
+  call oswapab;
+  call ointa;
+  call oint96;
+  call ointz;
+  call oswapab;
+  oxv ^= nd[ozn];
+  o9c ^= o9l;
+  o9l += oxv;
+  o9d ^= o9l < o9c;
+  burn o9c;
+  o9h += o9d;
+  o9c ^= o9d && o9h == 0;
+  o9x += o9c;
+  burn o9c;
+  burn o9d;
+  burn oxv;
+  call orem96;
+  own ^= ozn;
+  owz ^= 14;
+  owc2 ^= ota;
+  call opushw;
+  burn ota;
+  burn oet;
+  call oclra;
+  call oclrb
+
+procedure oint96
+  if ong then
+    o9l ^= -oml;
+    o9h ^= ~omh + (oml == 0);
+    o9x ^= ~0 + (oml == 0 && omh == 0)
+  else
+    o9l ^= oml;
+    o9h ^= omh
+  fi ong
+
+procedure orem96
+  o9c ^= o9l - owx;
+  o9d ^= o9l < owx;
+  o9e ^= o9h - owy - o9d;
+  o9f ^= o9h < owy || (o9h == owy && o9d);
+  o9g ^= o9x - owq - o9f;
+  owc1 ^= (o9g < 0x80000000 && (o9g != 0 || o9e != 0)) * 0xffffffff + (o9g == 0 && o9e == 0) * o9c;
+  burn o9g;
+  burn o9f;
+  burn o9e;
+  burn o9d;
+  burn o9c;
+  burn o9l;
+  burn o9h;
+  burn o9x
+
+procedure ofor1
+  if ozc1 != 0 then
+    oet ^= nt[ozn];
+    call ostep;
+    burn oet;
+    own ^= ozn;
+    owz ^= 14;
+    owx ^= ozd + 1;
+    owy ^= ozy + (ozd == 0xffffffff);
+    owq ^= ozq + (ozd == 0xffffffff && ozy == 0xffffffff);
+    owc1 ^= ozc1 - 1;
+    owc2 ^= ozc2;
+    call opushw;
+    owx ^= olp;
+    own ^= ozn;
+    owz ^= 7;
+    call opushw;
+    call oforv;
+    oxv ^= nt[ozn];
+    oqi ^= tid[oxv];
+    burn oxv;
+    call olpush;
+    own ^= nc[ozn];
+    owz ^= 6;
+    call opushw
+  fi ozc1 != 0
+
+procedure oforv
+  if ozc2 != 0 then
+    oak ^= ozc2 + 1;
+    oal ^= ozd;
+    oah ^= (ozc2 == 5 || ozc2 == 9) * ozy
+  else
+    if ozq != 0 then
+      oak ^= 12;
+      oal ^= -ozd;
+      oah ^= ~ozy + (ozd == 0)
+    else
+      oak ^= ozy != 0;
+      oal ^= ozd;
+      oah ^= ozy
+    fi ozq != 0
+  fi ozc2 != 0

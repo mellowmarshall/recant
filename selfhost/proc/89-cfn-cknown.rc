@@ -1,0 +1,232 @@
+procedure oyknown
+  ohs[0] ^= oyx0;
+  ohp += 1;
+  from ohn == 0 do
+    skip
+  loop
+    ohn += 1;
+    ohp -= 1;
+    oxv ^= ohs[ohp];
+    ohs[ohp] ^= oxv;
+    oxk2 ^= nk[oxv];
+    if oxk2 == N_NAME || oxk2 == N_IDX then
+      ohy ^= nt[oxv];
+      oqi ^= tid[ohy];
+      call oylook;
+      burn oqi;
+      burn ohy;
+      if oyf2 != 0 then
+        ohz ^= oyk1[oyf2 - 1];
+        oyunk += ohz == 0;
+        burn ohz
+      fi oyf2 != 0;
+      burn oyf2
+    fi oxk2 == N_NAME || oxk2 == N_IDX;
+    ohx ^= na[oxv];
+    if oxk2 == N_UN || oxk2 == N_BIN || oxk2 == N_IDX then
+      ohs[ohp] ^= ohx;
+      ohp += 1
+    fi oxk2 == N_UN || oxk2 == N_BIN || oxk2 == N_IDX;
+    if oxk2 == N_CALL then
+      call ohargs
+    fi oxk2 == N_CALL;
+    burn ohx;
+    ohx ^= nb[oxv];
+    if oxk2 == N_BIN then
+      ohs[ohp] ^= ohx;
+      ohp += 1
+    fi oxk2 == N_BIN;
+    burn ohx;
+    burn oxk2;
+    burn oxv
+  until ohp == 0;
+  burn ohn;
+  if oyunk == 0 then
+    call oyinject;
+    osoft ^= 1;
+    oxn ^= oyx0;
+    call oeval;
+    burn oxn;
+    osoft ^= 1;
+    oykf ^= ofail == 0;
+    burn ofail;
+    from ohn == 0 do
+      skip
+    loop
+      ohn += 1;
+      call olpop
+    until olp == 0;
+    burn ohn
+  fi oyunk == 0;
+  burn oyunk
+
+procedure oyinject
+  from ohn == 0 do
+    skip
+  loop
+    oxv ^= oyk1[ohn];
+    if oxv != 0 then
+      oqi ^= oyi[ohn];
+      oak ^= oykv[ohn];
+      oal ^= oykl[ohn];
+      oah ^= oykh[ohn];
+      call olpush
+    fi oxv != 0;
+    burn oxv;
+    ohn += 1
+  until ohn >= oyp;
+  burn ohn
+
+procedure oysnap
+  from ohn == 0 do
+    skip
+  loop
+    oxv ^= oyt[ohn];
+    oys0[oysp] ^= oxv;
+    burn oxv;
+    oxv ^= oyk1[ohn];
+    oys1[oysp] ^= oxv;
+    burn oxv;
+    oxv ^= oykv[ohn];
+    oys2[oysp] ^= oxv;
+    burn oxv;
+    oxv ^= oykl[ohn];
+    oys3[oysp] ^= oxv;
+    burn oxv;
+    oxv ^= oykh[ohn];
+    oys4[oysp] ^= oxv;
+    burn oxv;
+    oysp += 1;
+    ohn += 1
+  until ohn >= oyp;
+  burn ohn
+
+procedure oysdrop
+  oysp -= 1;
+  oxv ^= oys0[oysp];
+  oys0[oysp] ^= oxv;
+  burn oxv;
+  oxv ^= oys1[oysp];
+  oys1[oysp] ^= oxv;
+  burn oxv;
+  oxv ^= oys2[oysp];
+  oys2[oysp] ^= oxv;
+  burn oxv;
+  oxv ^= oys3[oysp];
+  oys3[oysp] ^= oxv;
+  burn oxv;
+  oxv ^= oys4[oysp];
+  oys4[oysp] ^= oxv;
+  burn oxv
+
+procedure oysrest
+  from ohn == 0 do
+    skip
+  loop
+    oxv ^= oyt[ohn];
+    oyt[ohn] ^= oxv;
+    burn oxv;
+    oyfi ^= ohn;
+    call oyforget;
+    burn oyfi;
+    ohm ^= oywd + ohn;
+    oxv ^= oys0[ohm];
+    oyt[ohn] ^= oxv;
+    burn oxv;
+    oxv ^= oys1[ohm];
+    oyk1[ohn] ^= oxv;
+    burn oxv;
+    oxv ^= oys2[ohm];
+    oykv[ohn] ^= oxv;
+    burn oxv;
+    oxv ^= oys3[ohm];
+    oykl[ohn] ^= oxv;
+    burn oxv;
+    oxv ^= oys4[ohm];
+    oykh[ohn] ^= oxv;
+    burn oxv;
+    burn ohm;
+    ohn += 1
+  until ohn >= oywe;
+  burn ohn
+
+procedure oyfmut
+  from ohn == 0 do
+    skip
+  loop
+    oxv ^= oym[ohn];
+    if oxv != 0 then
+      oyfi ^= ohn;
+      call oyforget;
+      burn oyfi
+    fi oxv != 0;
+    burn oxv;
+    ohn += 1
+  until ohn >= oyp;
+  burn ohn
+
+procedure oymg1
+  from ohn == 0 do
+    skip
+  loop
+    oxv ^= oym[ohn];
+    if oxv != 0 then
+      ohm ^= oymb + ohn;
+      oyb ^= oys0[ohm];
+      burn ohm;
+      oya ^= oyt[ohn];
+      if oya == 0 && oyb >= 2 then
+        oyt[ohn] ^= oyb
+      fi oya == 0 && oyb >= 2;
+      if oya >= 2 && oyb >= 2 && oya != oyb then
+        call oyerr
+      fi oya >= 2 && oyb >= 2 && oya != oyb;
+      burn oya;
+      burn oyb
+    fi oxv != 0;
+    burn oxv;
+    ohn += 1
+  until ohn >= oywe;
+  burn ohn
+
+procedure oymerge
+  if oywt == 4 then
+    call oysnap;
+    call oysrest;
+    oyw1 ^= oyws;
+    oyw2 ^= 5 + 2 * (oyrv != 0);
+    oyw3 ^= oywd;
+    oyw4 ^= oywe;
+    call oypushw;
+    oyb2 ^= nc[oyws];
+    oyl2 ^= oyil[oyfp - 1];
+    call oyblk
+  else
+    call oysnap;
+    call oysrest;
+    call oyfmut;
+    oye1 ^= nt[oyws];
+    oymb ^= oywd + oywe;
+    call oymg1;
+    if oywt != 6 then
+      oymb += oywe;
+      call oymg1;
+      oyz ^= oyrv != 0 && oywt == 7;
+      oyz2 ^= oyrf[oyfp - 1];
+      if oyz && oyz2 == 0 then
+        oyrf[oyfp - 1] ^= 1
+      fi oyz && oyz2 == 0;
+      burn oyz2;
+      burn oyz
+    fi oywt != 6;
+    burn oymb;
+    burn oye1;
+    from ohn == 0 do
+      skip
+    loop
+      ohn += 1;
+      call oysdrop
+    until oysp <= oywd;
+    burn ohn
+  fi oywt == 4;
+  burn oyrv

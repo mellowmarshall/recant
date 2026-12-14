@@ -1,0 +1,139 @@
+procedure oyerr
+  oyzz ^= oyer == 0;
+  if oyzz then
+    oyer ^= oye1 + 1
+  fi oyzz;
+  burn oyzz
+
+procedure oytbin
+  oyta ^= (oya >= 2) * (oya - 1);
+  oytb ^= (oyb >= 2) * (oyb - 1);
+  oypr ^= oyop >= 40 && oyop <= 51;
+  oyun ^= oya == 1 || oyb == 1;
+  oyrot ^= oyop == 24 || oyop == 25;
+  oysh ^= oyrot || (oyop >= 55 && oyop <= 57);
+  oyty ^= oysh * oyta + !oysh * (oyta + (oyta == 0) * oytb);
+  oyq ^= oysh && oytb == 1;
+  oyq += oyrot && ((oyta != 0 && oyta != 4 && oyta != 8 && oyta != 5 && oyta != 9) || (oytb != 0 && (oytb >= 6 || oytb == 1)));
+  oyq += oyta != 0 && oytb != 0 && oyta != oytb && !oysh;
+  oyq += oyty == 1 && oyop != 42 && oyop != 43 && oyop != 40 && oyop != 41 && oyop != 52 && oyop != 53 && oyop != 54;
+  oyq += (oyop == 63 || oyop == 64 || (oyop >= 48 && oyop <= 51) || oyop == 57) && oyty >= 1 && oyty <= 5;
+  oyq += (oyop == 61 || oyop == 62 || (oyop >= 44 && oyop <= 47) || oyop == 56) && oyty >= 6;
+  oyq += (oyop == 40 || oyop == 41) && oyty >= 2;
+  if oyq != 0 && oyun == 0 then
+    call oyerr
+  fi oyq != 0 && oyun == 0;
+  burn oyq;
+  oyc ^= oyun * (1 + oypr) + !oyun * (oypr * 2 + !oypr * (oyty + (oyty != 0)));
+  burn oyty;
+  burn oysh;
+  burn oyrot;
+  burn oyun;
+  burn oypr;
+  burn oyta;
+  burn oytb
+
+procedure oytun
+  oyta ^= (oya >= 2) * (oya - 1);
+  oyq ^= oyop == 36 && oyta >= 2;
+  oyq += oyop != 36 && oyta == 1;
+  oyq += oyop == 59 && oyta >= 2 && oyta <= 5;
+  oyq += oyop == 37 && (oyta == 2 || oyta == 3);
+  if oyq != 0 && oya != 1 then
+    call oyerr
+  fi oyq != 0 && oya != 1;
+  burn oyq;
+  oyc ^= (oyop == 36) * 2 + (oyop != 36) * oya;
+  burn oyta
+
+procedure oyexpect
+  oyq ^= oyb != 1 && ((oya >= 2 && oyb >= 2 && oya != oyb) || (oya == 0 && oyb == 2));
+  if oyq then
+    call oyerr
+  fi oyq;
+  burn oyq
+
+procedure oycond
+  if oya >= 3 then
+    call oyerr
+  fi oya >= 3
+
+procedure oyrange
+  oyq ^= oya >= 2 && oyb >= 2 && oya != oyb;
+  if oyq then
+    call oyerr
+  fi oyq;
+  burn oyq;
+  oyc ^= (oya == 1 || oyb == 1) + (oya != 1 && oyb != 1) * (oya + (oya == 0) * oyb)
+
+procedure oyname
+  oyx ^= tid[oye1];
+  oqi ^= oyx;
+  call oylook;
+  burn oqi;
+  if oyf2 != 0 then
+    oyc ^= oyt[oyf2 - 1]
+  else
+    oyk2 ^= ikind[oyx];
+    oyd2 ^= ocst[oyx];
+    ctk ^= oye1;
+    call ctext4;
+    oyq ^= (czl == 4 && czv == PACK_TRUE) || (czl == 5 && czv == PACK_FALS && czh == 101);
+    call ctext4z;
+    burn ctk;
+    if oyk2 == K_CONST then
+      oyz3 ^= ict[oyx];
+      oyc ^= (oyz3 >= 2) * oyz3;
+      burn oyz3
+    else
+      if oyd2 != 0 then
+        call oydecl
+      else
+        if oyq && oyk2 == 0 then
+          oyc ^= 2
+        else
+          call oyerr
+        fi oyq && oyk2 == 0
+      fi oyd2 != 0
+    fi oyk2 == K_CONST;
+    burn oyq;
+    burn oyd2;
+    burn oyk2
+  fi oyf2 != 0;
+  burn oyf2;
+  burn oyx
+
+procedure oydecl
+  oyz ^= nct[oyd2];
+  if oyz == 2 then
+    rt ^= oye1;
+    call refuse_at
+  fi oyz == 2;
+  if oyz == 1 then
+    oyc ^= ny[oyd2];
+    oyc += 1
+  else
+    oxn ^= na[oyd2];
+    call ohas;
+    burn oxn;
+    burn oopn;
+    oyc ^= ohc != 0;
+    burn ohc
+  fi oyz == 1;
+  burn oyz
+
+procedure oylook
+  oqj ^= oyp;
+  from oqj == oyp do
+    skip
+  loop
+    oqj -= 1;
+    oyv9 ^= oyi[oqj];
+    oqh ^= oyv9 == oqi && oyf2 == 0;
+    if oqh then
+      oyf2 ^= oqj + 1
+    fi oqh;
+    burn oqh;
+    burn oyv9
+  until oqj == 0;
+  burn oqj

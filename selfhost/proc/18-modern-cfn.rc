@@ -1,0 +1,43 @@
+procedure mcallx
+  ocl ^= mk == T_LP;
+  if ocl then
+    call mcopy;
+    oce ^= mk == T_RP;
+    if oce then
+      call mcopy;
+      mxs ^= 1
+    else
+      mxd += 1
+    fi oce;
+    burn oce
+  else
+    mxs ^= 1
+  fi ocl;
+  burn ocl
+
+procedure mcfcopy
+  call mcopy;
+  call mcopy;
+  from ocn == 0 do
+    skip
+  loop
+    ocn += 1;
+    call mcopy
+  until mk == T_LBR || mi >= ntok;
+  burn ocn;
+  if mi >= ntok then
+    call mfail
+  fi mi >= ntok;
+  from ocn == 0 do
+    ocn += 1;
+    ocd += mk == T_LBR;
+    ocd -= mk == T_RBR;
+    call mcopy
+  loop
+    skip
+  until ocd == 0 || mi >= ntok;
+  burn ocn;
+  if ocd != 0 then
+    call mfail
+  fi ocd != 0;
+  burn ocd

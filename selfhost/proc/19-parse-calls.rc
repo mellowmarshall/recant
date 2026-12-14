@@ -1,0 +1,56 @@
+procedure xcallo
+  ocv ^= nk[sn];
+  ocl ^= modern && cur == T_LP && ocv == N_NAME;
+  burn ocv;
+  if ocl then
+    if ocall1 == 0 then
+      ocall1 ^= pp
+    fi ocall1 == pp;
+    nk[sn] += N_CALL - N_NAME;
+    oce ^= tc[pp + 1];
+    oce ^= T_RP;
+    if oce == 0 then
+      call advance;
+      call advance
+    else
+      os[osp] ^= pp * 2;
+      osp += 1;
+      pdep += 1;
+      ocf[pdep] ^= 1;
+      wop ^= 1;
+      call advance
+    fi oce == 0;
+    burn oce
+  fi ocl;
+  burn ocl
+
+procedure xcallc
+  qcz ^= cur != T_RP;
+  if qcz then
+    call refuse
+  fi qcz;
+  burn qcz;
+  ock ^= oca[pdep];
+  ock += 1;
+  from oci == 0 do
+    skip
+  loop
+    oci += 1;
+    vsp -= 1;
+    ocv ^= vs[vsp];
+    vs[vsp] ^= ocv;
+    nx[ocv] ^= och;
+    och <=> ocv;
+    burn ocv
+  until oci == ock;
+  burn oci;
+  ocv ^= vs[vsp - 1];
+  na[ocv] ^= och;
+  nd[ocv] ^= ock;
+  burn ocv;
+  burn och;
+  burn ock;
+  ock ^= oca[pdep];
+  oca[pdep] ^= ock;
+  burn ock;
+  ocf[pdep] ^= 1

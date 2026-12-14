@@ -1,0 +1,291 @@
+procedure obinop
+  oex ^= (oak == 11 || oak == 12 || obk == 11 || obk == 12) && oak != 13 && obk != 13 && (oak <= 1 || oak >= 11) && (obk <= 1 || obk >= 11) && oop >= 58 && oop <= 60;
+  if oex then
+    call obexact
+  else
+    call obtyped
+  fi oex;
+  burn oex;
+  call oclra;
+  call oclrb
+
+procedure obexact
+  ca ^= oal;
+  cah ^= oah;
+  cak ^= 11 + (oak == 12);
+  cb ^= obl;
+  cbh ^= obh;
+  cbk ^= 11 + (obk == 12);
+  cop ^= oop;
+  call cxop;
+  burn cop;
+  burn ca;
+  burn cah;
+  burn cak;
+  burn cb;
+  burn cbh;
+  burn cbk;
+  if crk == 13 then
+    call ofail1
+  fi crk == 13;
+  ork <=> crk;
+  orl <=> cr;
+  orh <=> crh
+
+procedure obtyped
+  oat ^= (oak >= 2 && oak <= 10) * (oak - 1);
+  obt ^= (obk >= 2 && obk <= 10) * (obk - 1);
+  orot ^= oop == 24 || oop == 25;
+  oshf ^= orot || (oop >= 55 && oop <= 57);
+  ort ^= oshf * oat + !oshf * (oat + (oat == 0) * obt);
+  ofz1 ^= oshf && obt == 1;
+  ofz1 += orot && ((oat != 0 && oat != 4 && oat != 8 && oat != 5 && oat != 9) || (obt != 0 && (obt >= 6 || obt == 1)));
+  ofz1 += oat != 0 && obt != 0 && oat != obt && !oshf;
+  if ofz1 != 0 then
+    call ofail1
+  fi ofz1 != 0;
+  burn ofz1;
+  call owidea;
+  call owideb;
+  owr ^= (ort == 5 || ort == 9) + (ort == 0) * (owa || owb);
+  burn owa;
+  burn owb;
+  if ort != 0 && oat == 0 then
+    oct ^= ort;
+    call ocoerce;
+    burn oct
+  fi ort != 0 && oat == 0;
+  ocx ^= ort != 0 && obt == 0 && !oshf;
+  if ocx then
+    call oswapab;
+    oct ^= ort;
+    call ocoerce;
+    burn oct;
+    call oswapab
+  fi ocx;
+  burn ocx;
+  burn oat;
+  burn obt;
+  call ointb;
+  call oparta;
+  call opartb;
+  owd2 ^= (ort == 2 || ort == 6) * 8 + (ort == 3 || ort == 7) * 16 + (ort == 4 || ort == 8 || ort == 1) * 32 + (ort == 5 || ort == 9) * 64 + (ort == 0) * (32 + 32 * owr);
+  osah ^= owr * oac + !owr * (oab >= 0x80000000) * 0xffffffff;
+  osbh ^= owr * obc + !owr * (obb >= 0x80000000) * 0xffffffff;
+  osg ^= oop == 63 || oop == 64 || (oop >= 48 && oop <= 51) || oop == 57;
+  ofz1 ^= ort == 1 && oop != 42 && oop != 43 && oop != 40 && oop != 41 && oop != 52 && oop != 53 && oop != 54;
+  ofz1 += osg && ort >= 1 && ort <= 5;
+  ofz1 += (oop == 61 || oop == 62 || (oop >= 44 && oop <= 47) || oop == 56) && ort >= 6;
+  ofz1 += oshf && (obng || ((obc != 0 || obb >= owd2) && !(orot && ort == 0)));
+  ofz1 += (oop == 40 || oop == 41) && ort >= 2;
+  if ofz1 != 0 then
+    call ofail1
+  fi ofz1 != 0;
+  burn ofz1;
+  burn osg;
+  if oop >= 40 && oop <= 51 then
+    call obpred
+  else
+    call obarith
+  fi oop >= 40 && oop <= 51;
+  burn osah;
+  burn osbh;
+  burn owd2;
+  burn obng;
+  call opartz;
+  burn oshf;
+  burn orot;
+  burn owr;
+  burn ort
+
+procedure ointb
+  obng ^= obk == 12 || (obk == 10 && obh >= 0x80000000) || (obk >= 7 && obk <= 9 && obl >= 0x80000000)
+
+procedure obpred
+  oae ^= oac == obc && oab == obb;
+  oal2 ^= oac < obc || (oac == obc && oab < obb);
+  osl2 ^= (osah ^ 0x80000000) < (osbh ^ 0x80000000) || (osah == osbh && oab < obb);
+  oza ^= oab != 0 || oac != 0;
+  ozb ^= obb != 0 || obc != 0;
+  orb ^= (oop == 40) * (oza || ozb) + (oop == 41) * (oza && ozb) + (oop == 42) * oae + (oop == 43) * !oae + (oop == 44) * oal2 + (oop == 45) * (oal2 || oae) + (oop == 46) * (!oal2 && !oae) + (oop == 47) * !oal2;
+  orb += (oop == 48) * osl2 + (oop == 49) * (osl2 || oae) + (oop == 50) * (!osl2 && !oae) + (oop == 51) * !osl2;
+  burn ozb;
+  burn oza;
+  burn osl2;
+  burn oal2;
+  burn oae;
+  ork ^= 2;
+  orl <=> orb
+
+procedure obarith
+  o1l ^= oab;
+  o1h ^= oac;
+  o2l ^= obb;
+  o2h ^= obc;
+  if oop == 58 then
+    o3l ^= oab + obb;
+    o3h ^= oac + obc + (o3l < oab)
+  fi oop == 58;
+  if oop == 59 then
+    o3l ^= oab - obb;
+    o3h ^= oac - obc - (oab < obb)
+  fi oop == 59;
+  if oop == 60 then
+    call o64mul
+  fi oop == 60;
+  if oop >= 52 && oop <= 54 then
+    o3l ^= (oop == 52) * (oab | obb) + (oop == 53) * (oab ^ obb) + (oop == 54) * (oab & obb);
+    o3h ^= (oop == 52) * (oac | obc) + (oop == 53) * (oac ^ obc) + (oop == 54) * (oac & obc)
+  fi oop >= 52 && oop <= 54;
+  if oop == 24 || oop == 25 then
+    call o64rot
+  fi oop == 24 || oop == 25;
+  if oop == 55 then
+    call o64shl
+  fi oop == 55;
+  if oop == 56 then
+    call o64shr
+  fi oop == 56;
+  if oop == 57 then
+    burn o1h;
+    o1h ^= osah;
+    call o64sar
+  fi oop == 57;
+  if oop == 61 || oop == 62 then
+    call obudiv
+  fi oop == 61 || oop == 62;
+  if oop == 63 || oop == 64 then
+    call obsdiv
+  fi oop == 63 || oop == 64;
+  burn o1l;
+  burn o1h;
+  burn o2l;
+  burn o2h;
+  orb <=> o3l;
+  orc <=> o3h;
+  osi ^= ort == 0 && (oop == 63 || oop == 64 || oop == 57);
+  if osi then
+    call obint
+  else
+    call oresult
+  fi osi;
+  burn osi
+
+procedure obudiv
+  if o2l == 0 && o2h == 0 then
+    call ofail1
+  fi o2l == 0 && o2h == 0;
+  call o64div;
+  if oop == 62 then
+    o3l <=> o4l;
+    o3h <=> o4h
+  fi oop == 62;
+  burn o4l;
+  burn o4h
+
+procedure obsdiv
+  burn o1h;
+  o1h ^= osah;
+  burn o2h;
+  o2h ^= osbh;
+  ofz1 ^= o2l == 0 && o2h == 0;
+  ofz1 += o2l == 0xffffffff && o2h == 0xffffffff && ((owd2 == 64 && o1h == 0x80000000 && o1l == 0) || (owd2 < 64 && o1h == 0xffffffff && o1l == 0 - (1 << (owd2 - 1))));
+  if ofz1 != 0 then
+    call ofail1
+  fi ofz1 != 0;
+  burn ofz1;
+  on1 ^= o1h >= 0x80000000;
+  on2 ^= o2h >= 0x80000000;
+  if on1 then
+    o5t ^= o1l;
+    burn o1l;
+    o1l ^= -o5t;
+    o5u ^= o1h;
+    burn o1h;
+    o1h ^= ~o5u + (o5t == 0);
+    burn o5u;
+    burn o5t
+  fi on1;
+  if on2 then
+    o5t ^= o2l;
+    burn o2l;
+    o2l ^= -o5t;
+    o5u ^= o2h;
+    burn o2h;
+    o2h ^= ~o5u + (o5t == 0);
+    burn o5u;
+    burn o5t
+  fi on2;
+  call o64div;
+  if oop == 64 then
+    o3l <=> o4l;
+    o3h <=> o4h
+  fi oop == 64;
+  burn o4l;
+  burn o4h;
+  ong2 ^= (oop == 63 && on1 != on2) || (oop == 64 && on1);
+  if ong2 then
+    o5t ^= o3l;
+    burn o3l;
+    o3l ^= -o5t;
+    o5u ^= o3h;
+    burn o3h;
+    o3h ^= ~o5u + (o5t == 0);
+    burn o5u;
+    burn o5t
+  fi ong2;
+  burn ong2;
+  burn on1;
+  burn on2
+
+procedure obint
+  oneg ^= (owr && orc >= 0x80000000) || (!owr && orb >= 0x80000000);
+  if oneg then
+    ork ^= 12;
+    orl ^= -orb;
+    orh ^= owr * (~orc + (orb == 0))
+  else
+    ork ^= 11;
+    orl ^= orb;
+    orh ^= owr * orc
+  fi oneg;
+  burn oneg;
+  burn orb;
+  burn orc
+
+procedure ounop
+  oex ^= oop == 59 && (oak <= 1 || oak == 11 || oak == 12);
+  if oex then
+    ork ^= 11 + (oak != 12 && (oal != 0 || oah != 0));
+    orl ^= oal;
+    orh ^= oah
+  else
+    call oparta;
+    ofz1 ^= oop == 36 && oat >= 2;
+    ofz1 += oop != 36 && oat == 1;
+    ofz1 += oop == 59 && oat >= 2 && oat <= 5;
+    ofz1 += oop == 37 && (oat == 2 || oat == 3);
+    if ofz1 != 0 then
+      call ofail1
+    fi ofz1 != 0;
+    burn ofz1;
+    if oop == 36 then
+      ork ^= 2;
+      orl ^= oab == 0 && oac == 0
+    else
+      call owidea;
+      owr ^= oat == 5 || oat == 9 || owa;
+      burn owa;
+      orb ^= (oop == 59) * -oab + (oop == 37) * ~oab;
+      orc ^= (oop == 59) * (~oac + (oab == 0)) + (oop == 37) * ~oac;
+      ort ^= oat;
+      call oresult;
+      burn ort;
+      burn owr
+    fi oop == 36;
+    burn oat;
+    burn oab;
+    burn oac
+  fi oex;
+  burn oex;
+  call oclra

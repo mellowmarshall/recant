@@ -1,11 +1,15 @@
 procedure rexpr
   if rk == N_NUM then
     ut ^= nt[rnode];
-    call parse_num;
-    nv[rnode] ^= uv;
-    burn uv;
-    nvh[rnode] ^= x9h;
-    burn x9h;
+    ofv ^= tc[ut];
+    if ofv == C_NUM then
+      call parse_num;
+      nv[rnode] ^= uv;
+      burn uv;
+      nvh[rnode] ^= x9h;
+      burn x9h
+    fi ofv == C_NUM;
+    burn ofv;
     burn ut
   fi rk == N_NUM;
   if rk == N_NAME then
@@ -124,7 +128,14 @@ procedure rcond
 
 procedure rfor
   if rph == 0 then
+    otx ^= na[rnode];
+    call ofat;
+    burn otx;
+    otx ^= nb[rnode];
+    call ofat;
+    burn otx;
     if modern then
+      call obounds;
       call cbounds
     fi modern;
     cx ^= na[rnode];
@@ -147,9 +158,15 @@ procedure rfor
     fhi -= mfx;
     burn mfx;
     fna ^= na[rnode];
+    ofx ^= nv[fna];
+    nv[fna] ^= ofx;
+    burn ofx;
     nv[fna] ^= flo;
     burn fna;
     fna ^= nb[rnode];
+    ofx ^= nv[fna];
+    nv[fna] ^= ofx;
+    burn ofx;
     nv[fna] ^= fhi;
     burn fna;
     burn fhi;
@@ -328,11 +345,15 @@ procedure rkind
 procedure rstep
   call rpop;
   rk ^= nk[rnode];
-  if rk <= N_IDX then
-    call rexpr
+  if rk <= N_IDX || rk == N_CALL then
+    call rfold;
+    if ofld2 == 0 then
+      call rexpr
+    fi ofld2 == 0;
+    burn ofld2
   else
     call rstmt
-  fi rk <= N_IDX;
+  fi rk <= N_IDX || rk == N_CALL;
   burn rk;
   burn rph;
   burn rnode
@@ -368,9 +389,15 @@ procedure rprocs
 procedure resolve
   call init_kcode;
   call intern;
+  call ofnreg;
+  call ofncheck;
+  odef ^= 1;
   call rdecls;
+  odef ^= 1;
+  call ofncheck;
   nslot ^= nvar;
   call rprocs;
+  call ofnend;
   call wchecks;
   call pwrites;
   call rfiwrites;

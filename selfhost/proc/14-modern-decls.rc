@@ -124,9 +124,13 @@ procedure mconst
   mcq ^= mdk == T_FN;
   burn mdk;
   if mcq then
-    call mfail
+    call mcfcopy
+  else
+    call mcplain
   fi mcq;
-  burn mcq;
+  burn mcq
+
+procedure mcplain
   call mcopy;
   call mname;
   mcq ^= mk == T_COLON;

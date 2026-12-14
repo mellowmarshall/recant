@@ -98,6 +98,7 @@ procedure xarg
       burn zph
     fi vn;
     burn vn;
+    call xcallo;
     if cur == T_LB && qcm == 0 && modern == 0 then
       rt ^= nt[sn];
       call refuse_at
@@ -192,7 +193,11 @@ procedure xop
   bp ^= pr;
   burn pr;
   burn pc;
-  xb ^= (bp != 0) + 2 * (bp == 0 && (cur == T_RP || cur == T_RB) && pdep != 0) + 3 * (bp == 0 && ((cur != T_RP && cur != T_RB) || pdep == 0));
+  oc5 ^= ocf[pdep];
+  oc4 ^= bp == 0 && cur == T_COMMA && pdep != 0 && oc5 != 0;
+  burn oc5;
+  xb ^= (bp != 0) + 2 * (bp == 0 && (cur == T_RP || cur == T_RB) && pdep != 0) + 3 * (bp == 0 && ((cur != T_RP && cur != T_RB) || pdep == 0) && !oc4) + 4 * oc4;
+  burn oc4;
   if xb == 1 then
     call xreduce_to;
     if bp == 3 then
@@ -225,7 +230,13 @@ procedure xop
     osp -= 1;
     te ^= os[osp];
     os[osp] ^= te;
-    call xclose;
+    ocq ^= ocf[pdep];
+    if ocq then
+      call xcallc
+    else
+      call xclose
+    fi ocq;
+    burn ocq;
     burn te;
     tq ^= cf[pdep];
     cf[pdep] ^= tq;
@@ -243,6 +254,15 @@ procedure xop
     burn tq;
     xdone ^= 1
   fi xb == 3;
+  if xb == 4 then
+    call xreduce_to;
+    tq ^= cf[pdep];
+    cf[pdep] ^= tq;
+    burn tq;
+    oca[pdep] += 1;
+    wop ^= 1;
+    call advance
+  fi xb == 4;
   burn xb;
   burn bp
 

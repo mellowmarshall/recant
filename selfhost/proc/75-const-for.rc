@@ -1,11 +1,19 @@
 procedure cbleaf
   if ck3 == N_NUM then
-    ut ^= ctk;
-    call parse_num;
-    burn uv;
-    czw += x9h != 0;
-    burn x9h;
-    burn ut
+    ofv3 ^= tc[ctk];
+    if ofv3 == C_NUM then
+      ut ^= ctk;
+      call parse_num;
+      burn uv;
+      czw += x9h != 0;
+      burn x9h;
+      burn ut
+    else
+      czk ^= nct[cn];
+      call obleaf;
+      burn czk
+    fi ofv3 == C_NUM;
+    burn ofv3
   fi ck3 == N_NUM;
   if ck3 == N_NAME then
     cid ^= tid[ctk];

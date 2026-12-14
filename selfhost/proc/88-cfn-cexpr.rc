@@ -1,0 +1,196 @@
+procedure oyexpr
+  oyst ^= oye1;
+  burn oye1;
+  oxq[0] ^= oyx0 * 4;
+  oxqp += 1;
+  from oyn4 == 0 do
+    skip
+  loop
+    oyn4 += 1;
+    oxqp -= 1;
+    oyz4 ^= oxq[oxqp];
+    oxq[oxqp] ^= oyz4;
+    oyen ^= oyz4 >> 2;
+    oyph ^= oyz4 & 3;
+    burn oyz4;
+    oyek ^= nk[oyen];
+    oye1 ^= nt[oyen];
+    if oyph == 0 then
+      call oyeleaf
+    fi oyph == 0;
+    if oyph == 1 then
+      call oyenode
+    fi oyph == 1;
+    if oyph == 2 then
+      oyz4 ^= nx[oyen];
+      if oyz4 != 0 then
+        oxq[oxqp] ^= oyz4 * 4 + 2;
+        oxqp += 1
+      fi oyz4 != 0;
+      burn oyz4;
+      oxq[oxqp] ^= oyen * 4;
+      oxqp += 1
+    fi oyph == 2;
+    burn oye1;
+    burn oyek;
+    burn oyph;
+    burn oyen
+  until oxqp == 0 || oyer != 0;
+  burn oyn4;
+  from oyn4 == 0 do
+    skip
+  loop
+    oyn4 += 1;
+    oxqp -= 1;
+    oyz4 ^= oxq[oxqp];
+    oxq[oxqp] ^= oyz4;
+    burn oyz4
+  until oxqp == 0;
+  burn oyn4;
+  if oyer == 0 then
+    oxyp -= 1;
+    oyc ^= oxy[oxyp];
+    oxy[oxyp] ^= oyc
+  fi oyer == 0 || oyc != 0;
+  from oyn4 == 0 do
+    skip
+  loop
+    oyn4 += 1;
+    oxyp -= 1;
+    oyz4 ^= oxy[oxyp];
+    oxy[oxyp] ^= oyz4;
+    burn oyz4
+  until oxyp == 0;
+  burn oyn4;
+  oye1 ^= oyst;
+  burn oyst
+
+procedure oypusht
+  oxy[oxyp] ^= oyc;
+  oxyp += 1;
+  burn oyc
+
+procedure oypopt
+  oxyp -= 1;
+  oyc ^= oxy[oxyp];
+  oxy[oxyp] ^= oyc
+
+procedure oyeleaf
+  if oyek == N_NUM then
+    oyz4 ^= tc[oye1];
+    if oyz4 != C_NUM then
+      oyz5 ^= nct[oyen];
+      oyc ^= (oyz5 >= 2) * oyz5;
+      burn oyz5
+    fi oyz4 != C_NUM;
+    burn oyz4;
+    call oypusht
+  fi oyek == N_NUM;
+  if oyek == N_NAME then
+    call oyname;
+    call oypusht
+  fi oyek == N_NAME;
+  if oyek == N_UN || oyek == N_BIN || oyek == N_CALL then
+    oxq[oxqp] ^= oyen * 4 + 1;
+    oxqp += 1;
+    if oyek == N_BIN then
+      oyz4 ^= nb[oyen];
+      oxq[oxqp] ^= oyz4 * 4;
+      oxqp += 1;
+      burn oyz4
+    fi oyek == N_BIN;
+    oyz4 ^= na[oyen];
+    if oyek == N_CALL then
+      call oyecall
+    else
+      oxq[oxqp] ^= oyz4 * 4;
+      oxqp += 1
+    fi oyek == N_CALL;
+    burn oyz4
+  fi oyek == N_UN || oyek == N_BIN || oyek == N_CALL;
+  if oyek == N_IDX || oyek > N_CALL then
+    rt ^= oye1;
+    call refuse_at
+  fi oyek == N_IDX || oyek > N_CALL
+
+procedure oyecall
+  oyz5 ^= tid[oye1];
+  oyz6 ^= ikind[oyz5];
+  if oyz6 != K_CFN then
+    call oyerr
+  fi oyz6 != K_CFN;
+  burn oyz6;
+  burn oyz5;
+  if oyz4 != 0 then
+    oxq[oxqp] ^= oyz4 * 4 + 2;
+    oxqp += 1
+  fi oyz4 != 0
+
+procedure oyenode
+  oyop ^= tc[oye1];
+  if oyek == N_UN then
+    call oypopt;
+    oya <=> oyc;
+    call oytun;
+    burn oya;
+    call oypusht
+  fi oyek == N_UN;
+  if oyek == N_BIN then
+    call oypopt;
+    oyb <=> oyc;
+    call oypopt;
+    oya <=> oyc;
+    call oytbin;
+    burn oya;
+    burn oyb;
+    call oypusht
+  fi oyek == N_BIN;
+  burn oyop;
+  if oyek == N_CALL then
+    call oyecall2
+  fi oyek == N_CALL
+
+procedure oyecall2
+  oyz5 ^= tid[oye1];
+  ocf2 ^= ival[oyz5];
+  burn oyz5;
+  call oparams;
+  oyz5 ^= nd[oyen];
+  if opc2 != oyz5 then
+    call oyerr
+  else
+    oyz6 ^= na[ocf2];
+    oyz7 ^= oxyp - opc2;
+    from oyn5 == 0 do
+      skip
+    loop
+      oyn5 += 1;
+      oya ^= ny[oyz6];
+      oya += 1;
+      oyb ^= oxy[oyz7];
+      call oyexpect;
+      burn oya;
+      burn oyb;
+      oyz7 += 1;
+      oyz8 ^= nx[oyz6];
+      oyz6 <=> oyz8;
+      burn oyz8
+    until oyz6 == 0;
+    burn oyn5;
+    burn oyz7;
+    burn oyz6
+  fi opc2 != oyz5;
+  from oyn5 == 0 do
+    skip
+  loop
+    oyn5 += 1;
+    call oypopt;
+    burn oyc
+  until oyn5 >= oyz5;
+  burn oyn5;
+  burn oyz5;
+  burn opc2;
+  oyc ^= ny[ocf2];
+  oyc += 1;
+  burn ocf2;
+  call oypusht

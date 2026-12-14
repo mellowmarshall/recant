@@ -1,0 +1,310 @@
+procedure ohas
+  ohs[0] ^= oxn;
+  ohp += 1;
+  from ohn == 0 do
+    skip
+  loop
+    ohn += 1;
+    ohp -= 1;
+    oxv ^= ohs[ohp];
+    ohs[ohp] ^= oxv;
+    oxk2 ^= nk[oxv];
+    ohc += oxk2 == N_CALL;
+    if oxk2 == N_NAME || oxk2 == N_IDX then
+      call ohname
+    fi oxk2 == N_NAME || oxk2 == N_IDX;
+    ohx ^= na[oxv];
+    if oxk2 == N_UN || oxk2 == N_BIN || oxk2 == N_IDX then
+      ohs[ohp] ^= ohx;
+      ohp += 1
+    fi oxk2 == N_UN || oxk2 == N_BIN || oxk2 == N_IDX;
+    if oxk2 == N_CALL then
+      call ohargs
+    fi oxk2 == N_CALL;
+    burn ohx;
+    ohx ^= nb[oxv];
+    if oxk2 == N_BIN then
+      ohs[ohp] ^= ohx;
+      ohp += 1
+    fi oxk2 == N_BIN;
+    burn ohx;
+    burn oxk2;
+    burn oxv
+  until ohp == 0;
+  burn ohn
+
+procedure ohargs
+  from ohm == 0 do
+    skip
+  loop
+    ohm += 1;
+    ohs[ohp] ^= ohx;
+    ohp += 1;
+    ohy ^= nx[ohx];
+    ohx <=> ohy;
+    burn ohy
+  until ohx == 0;
+  burn ohm
+
+procedure ohname
+  ohy ^= nt[oxv];
+  ohi ^= tid[ohy];
+  ohk ^= ikind[ohi];
+  ohz ^= ocst[ohi];
+  ctk ^= ohy;
+  call ctext4;
+  ohq ^= (czl == 4 && czv == PACK_TRUE) || (czl == 5 && czv == PACK_FALS && czh == 101);
+  call ctext4z;
+  burn ctk;
+  oopn += ohk != K_CONST && ohk != K_CARR && ohz == 0 && !(ohq && oxk2 == N_NAME);
+  ohw ^= nph[oxv];
+  oopn += ohw != 0;
+  burn ohw;
+  burn ohq;
+  burn ohz;
+  burn ohk;
+  burn ohi;
+  burn ohy
+
+procedure ceval2
+  oxn ^= cx;
+  ostp ^= czr != 0;
+  call oeval;
+  burn oxn;
+  cres <=> oal;
+  crh <=> oah;
+  crk <=> oak
+
+procedure otyped
+  oak <=> crk;
+  oal <=> cres;
+  oah <=> crh;
+  oct ^= tyk;
+  oet ^= crt;
+  call ocoerce;
+  burn oet;
+  burn oct;
+  oak <=> crk;
+  oal <=> cres;
+  oah <=> crh
+
+procedure ofat
+  ofsv ^= rnode;
+  burn rnode;
+  rnode ^= otx;
+  call ofroot;
+  burn rnode;
+  rnode <=> ofsv
+
+procedure ofroot
+  ofst[0] ^= rnode;
+  ofsp += 1;
+  ofrr ^= rnode;
+  burn rnode;
+  from ofn5 == 0 do
+    skip
+  loop
+    ofn5 += 1;
+    ofsp -= 1;
+    rnode ^= ofst[ofsp];
+    ofst[ofsp] ^= rnode;
+    ofk4 ^= nk[rnode];
+    if ofk4 <= N_IDX || ofk4 == N_CALL then
+      call rfold;
+      if ofld2 == 0 then
+        call ofkids
+      fi ofld2 == 0;
+      burn ofld2
+    fi ofk4 <= N_IDX || ofk4 == N_CALL;
+    burn ofk4;
+    burn rnode
+  until ofsp == 0;
+  burn ofn5;
+  rnode <=> ofrr
+
+procedure ofkids
+  ofx5 ^= nb[rnode];
+  if ofk4 == N_BIN then
+    ofst[ofsp] ^= ofx5;
+    ofsp += 1
+  fi ofk4 == N_BIN;
+  burn ofx5;
+  ofx5 ^= na[rnode];
+  if ofk4 == N_UN || ofk4 == N_BIN || ofk4 == N_IDX then
+    ofst[ofsp] ^= ofx5;
+    ofsp += 1
+  fi ofk4 == N_UN || ofk4 == N_BIN || ofk4 == N_IDX;
+  burn ofx5
+
+procedure rfold
+  ofk2 ^= nk[rnode];
+  ofv1 ^= nfs[rnode];
+  ofv2 ^= nos[rnode];
+  ofq4 ^= ofk2 == N_CALL || (ofns != 0 && (ofv1 != 0 || ofv2 != 0));
+  if ofq4 then
+    oxn ^= rnode;
+    call ohas;
+    burn oxn;
+    ofld2 ^= ofk2 == N_CALL || (ohc != 0 && oopn == 0);
+    burn ohc;
+    burn oopn
+  fi ofq4;
+  burn ofq4;
+  burn ofv2;
+  burn ofv1;
+  if ofld2 then
+    oxn ^= rnode;
+    otfm ^= 1;
+    call oeval;
+    otfm ^= 1;
+    burn oxn;
+    nk[rnode] ^= ofk2 ^ N_NUM;
+    nv[rnode] ^= oal;
+    nvh[rnode] ^= oah;
+    nct[rnode] ^= oak;
+    call oclra
+  fi ofld2;
+  burn ofk2
+
+procedure ofnreg
+  oxv ^= gh;
+  from ohn == 0 do
+    skip
+  loop
+    ohn += 1;
+    oxk2 ^= nk[oxv];
+    ohy ^= nt[oxv];
+    ohi ^= tid[ohy];
+    ohk ^= osee[ohi];
+    if ohk != 0 && (ohk == 2 || oxk2 == D_CFN) then
+      rt ^= ohy;
+      call refuse_at
+    fi ohk != 0 && (ohk == 2 || oxk2 == D_CFN);
+    burn ohk;
+    osee[ohi] ^= 1 + (oxk2 == D_CFN);
+    if oxk2 == D_CFN then
+      ikind[ohi] ^= K_CFN;
+      ival[ohi] ^= oxv;
+      ofns += 1
+    fi oxk2 == D_CFN;
+    if oxk2 == D_CONST then
+      ohz ^= ocst[ohi];
+      if ohz == 0 then
+        ocst[ohi] ^= oxv
+      fi ohz == 0;
+      burn ohz
+    fi oxk2 == D_CONST;
+    burn ohi;
+    burn ohy;
+    ohy ^= nx[oxv];
+    oxv <=> ohy;
+    burn ohy;
+    burn oxk2
+  until oxv == 0;
+  burn ohn
+
+procedure ofnend
+  if ospd != 0 || ospz != 0 then
+    rt ^= ospd - (ospd != 0);
+    call refuse_at
+  fi ospd != 0 || ospz != 0
+
+procedure obleaf
+  czq ^= czk >= 2;
+  czw += czk == CK_WIDE;
+  if czq then
+    czd ^= czk - 1;
+    czw += czt != 0 && czt != czd;
+    czv ^= czt == 0;
+    if czv then
+      czt ^= czd
+    fi czv;
+    burn czv;
+    burn czd
+  fi czq;
+  burn czq
+
+procedure omwz
+  ofv4 ^= nv[cn];
+  ofv5 ^= nvh[cn];
+  mwz += ofv4 != 0 || ofv5 != 0;
+  burn ofv5;
+  burn ofv4
+
+procedure obres
+  ofst[0] ^= otx;
+  ofsp += 1;
+  from ofn5 == 0 do
+    skip
+  loop
+    ofn5 += 1;
+    ofsp -= 1;
+    ofx5 ^= ofst[ofsp];
+    ofst[ofsp] ^= ofx5;
+    ofk4 ^= nk[ofx5];
+    ofv6 ^= nt[ofx5];
+    if ofk4 == N_NUM || ofk4 == N_NAME then
+      call obleaf2
+    fi ofk4 == N_NUM || ofk4 == N_NAME;
+    if ofk4 == N_UN || ofk4 == N_BIN then
+      ofv7 ^= na[ofx5];
+      ofst[ofsp] ^= ofv7;
+      ofsp += 1;
+      burn ofv7
+    fi ofk4 == N_UN || ofk4 == N_BIN;
+    if ofk4 == N_BIN then
+      ofv7 ^= nb[ofx5];
+      ofst[ofsp] ^= ofv7;
+      ofsp += 1;
+      burn ofv7
+    fi ofk4 == N_BIN;
+    burn ofv6;
+    burn ofk4;
+    burn ofx5
+  until ofsp == 0;
+  burn ofn5
+
+procedure obleaf2
+  ofv7 ^= tc[ofv6];
+  if ofk4 == N_NUM && ofv7 == C_NUM then
+    ut ^= ofv6;
+    call parse_num;
+    nv[ofx5] ^= uv;
+    burn uv;
+    nvh[ofx5] ^= x9h;
+    burn x9h;
+    burn ut
+  fi ofk4 == N_NUM && ofv7 == C_NUM;
+  burn ofv7;
+  if ofk4 == N_NAME then
+    ofv7 ^= tid[ofv6];
+    ofv8 ^= ikind[ofv7];
+    ofv9 ^= nph[ofx5];
+    if ofv8 == K_CONST && ofv9 == 0 then
+      nk[ofx5] -= N_NAME - N_NUM;
+      ofw1 ^= ival[ofv7];
+      nv[ofx5] ^= ofw1;
+      burn ofw1;
+      ofw1 ^= ivh[ofv7];
+      nvh[ofx5] ^= ofw1;
+      burn ofw1;
+      ofw1 ^= ict[ofv7];
+      nct[ofx5] ^= ofw1;
+      burn ofw1
+    fi ofv8 == K_CONST && ofv9 == 0;
+    burn ofv9;
+    burn ofv8;
+    burn ofv7
+  fi ofk4 == N_NAME
+
+procedure obounds
+  otx ^= na[rnode];
+  call obres;
+  burn otx;
+  otx ^= nb[rnode];
+  call obres;
+  burn otx;
+  tx ^= na[rnode];
+  call tbound;
+  tx ^= nb[rnode];
+  call tbound

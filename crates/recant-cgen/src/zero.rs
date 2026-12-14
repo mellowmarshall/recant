@@ -4,8 +4,7 @@ use crate::shape::Node;
 use crate::vars::Vars;
 use recant_mir::ir::{BinOp, Expr, Instr, UpdateOp, Value};
 
-const RUN: usize = 4;
-const MANY: usize = 256;
+const CHUNK: usize = 64;
 
 fn zero(e: &Expr) -> Option<Value> {
     let x = match e {
@@ -50,8 +49,8 @@ fn part(n: &Node<'_>, vars: &Vars) -> Result<Option<Part>, String> {
     })
 }
 
-#[doc = "The run of zero checks at the start of `ns`: its length and the C of its one assertion, when it starts with a check and checks at least `MANY` words. Fewer checks stay one by one, so that the C compiler still knows each word is zero after the entry check."]
-pub(crate) fn run(ns: &[Node<'_>], vars: &Vars) -> Result<Option<(usize, String)>, String> {
+#[doc = "The run of zero checks at the start of `ns`, when it starts with a check and checks at least two words: its length and its assertions, each on the OR of at most `CHUNK` words."]
+pub(crate) fn run(ns: &[Node<'_>], vars: &Vars) -> Result<Option<(usize, Vec<String>)>, String> {
     let mut words = Vec::new();
     let mut len = 0;
     for n in ns {
@@ -62,24 +61,17 @@ pub(crate) fn run(ns: &[Node<'_>], vars: &Vars) -> Result<Option<(usize, String)
         }
         len += 1;
     }
-    if words.len() < MANY {
+    if words.len() < 2 {
         return Ok(None);
     }
     words.sort_unstable();
     words.dedup();
-    let mut terms: Vec<String> = Vec::new();
-    let mut k = 0;
-    while k < words.len() {
-        let mut end = k + 1;
-        while end < words.len() && words[end] == words[end - 1] + 1 {
-            end += 1;
-        }
-        if end - k >= RUN {
-            terms.push(format!("rc_or(v + {}, {})", words[k], end - k));
-        } else {
-            terms.extend(words[k..end].iter().map(|w| format!("v[{w}]")));
-        }
-        k = end;
-    }
-    Ok(Some((len, format!("RC_ASSERT(({}) == 0u);", terms.join(" | ")))))
+    let lines = words
+        .chunks(CHUNK)
+        .map(|c| {
+            let terms: Vec<String> = c.iter().map(|w| format!("v[{w}]")).collect();
+            format!("RC_ASSERT(({}) == 0u);", terms.join(" | "))
+        })
+        .collect();
+    Ok(Some((len, lines)))
 }

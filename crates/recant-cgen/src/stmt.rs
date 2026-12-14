@@ -87,8 +87,10 @@ impl<'v> Body<'v> {
                 .zip(start[k..].iter().zip(&end[k..]))
                 .take_while(|(_, (s, e))| s.is_none() && !**e)
                 .count();
-            if let Some((len, c)) = crate::zero::run(&ns[k..k + free], self.vars)? {
-                self.line(&c);
+            if let Some((len, lines)) = crate::zero::run(&ns[k..k + free], self.vars)? {
+                for l in &lines {
+                    self.line(l);
+                }
                 fused = len - 1;
                 continue;
             }

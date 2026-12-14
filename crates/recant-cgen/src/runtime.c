@@ -169,6 +169,16 @@ static inline RC_UNUSED uint32_t rc_rotr(uint32_t h, uint32_t k)
     return (h >> k) | (uint32_t)(h << ((32u - k) & 31u));
 }
 
+static inline RC_UNUSED uint32_t rc_or(const uint32_t *p, size_t n)
+{
+    uint32_t acc = 0u;
+    size_t i;
+    for (i = 0; i < n; i++) {
+        acc |= p[i];
+    }
+    return acc;
+}
+
 #define RC_SIGN64 ((uint64_t)1 << 63)
 
 static inline RC_UNUSED uint64_t rc_w64(uint32_t lo, uint32_t hi)
@@ -321,5 +331,10 @@ static inline RC_UNUSED uint64_t rc_umulhi64(uint64_t a, uint64_t b)
 
 static inline RC_UNUSED uint64_t rc_smulhi64(uint64_t a, uint64_t b)
 {
+#if defined(__SIZEOF_INT128__)
+    __extension__ typedef __int128 rc_i128;
+    return (uint64_t)(((rc_i128)(int64_t)a * (int64_t)b) >> 64);
+#else
     return rc_umulhi64(a, b) - ((a >> 63) ? b : 0u) - ((b >> 63) ? a : 0u);
+#endif
 }

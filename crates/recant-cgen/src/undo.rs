@@ -7,11 +7,12 @@ use crate::shape::Node;
 use crate::stmt::Body;
 use crate::vars::Vars;
 use recant_mir::invert;
-use recant_mir::ir::{Dir, Instr, UpdateOp};
+use recant_mir::ir::{Dir, Expr, Instr, UpdateOp};
 use std::collections::BTreeSet;
 
 const MOST: usize = 32;
 const LOOP_MOST: usize = 512;
+const BULK_MOST: usize = 4096;
 const MEM_MOST: u64 = 4096;
 
 #[derive(PartialEq, Eq)]
@@ -56,7 +57,9 @@ fn call(facts: &Facts, dir: Dir, proc: usize) -> Option<Step> {
         .iter()
         .all(|&(_, hi)| hi <= facts.msize);
     let most = if f.loops { LOOP_MOST } else { MOST };
-    (!f.io && f.writes.len() <= most && words <= MEM_MOST && inside).then(|| Step {
+    let n = f.writes.len();
+    let fits = n <= most || (n <= BULK_MOST && n as u64 <= facts.work[proc]);
+    (!f.io && fits && words <= MEM_MOST && inside).then(|| Step {
         key: Key::Call(dir, proc),
         reads: f.reads.clone(),
         writes: f.writes.clone(),
@@ -68,6 +71,7 @@ fn call(facts: &Facts, dir: Dir, proc: usize) -> Option<Step> {
 fn step(facts: &Facts, vars: &Vars, n: &Node<'_>) -> Result<Option<Step>, String> {
     Ok(match n {
         Node::Instr(Instr::Call { dir, proc, .. }) => call(facts, *dir, *proc),
+        Node::Instr(Instr::Update { e: Expr::Lit(0), .. }) => None,
         Node::Instr(Instr::Update { op, src, e, .. }) => {
             let var = vars.get(*src)?;
             let mut reads = BTreeSet::new();
@@ -148,12 +152,46 @@ pub(crate) fn pairs(facts: &Facts, vars: &Vars, ns: &[Node<'_>]) -> Result<Vec<U
     Ok(out)
 }
 
+#[doc = "The runs of consecutive variables in the ascending `vars`: the slot of each run's first word, its first variable and its length."]
+fn runs(vars: &[usize]) -> Vec<(usize, usize, usize)> {
+    let mut out: Vec<(usize, usize, usize)> = Vec::new();
+    for (slot, &var) in vars.iter().enumerate() {
+        match out.last_mut() {
+            Some((_, lo, len)) if *lo + *len == var => *len += 1,
+            _ => out.push((slot, var, 1)),
+        }
+    }
+    out
+}
+
 impl Body<'_> {
     #[doc = "Save what the pair `u` restores, run its step `n`, and save the words its inverse checks; the name of the saved words."]
     pub(crate) fn save(&mut self, u: &Undo, n: &Node<'_>) -> Result<String, String> {
+        let snap = self.snapshot(u);
+        self.node(n)?;
+        if !u.check.is_empty() {
+            let words: Vec<String> = u.check.iter().map(|v| format!("v[{v}]")).collect();
+            self.line(&format!(
+                "const uint32_t {snap}c[{}] = {{ {} }};",
+                u.check.len(),
+                words.join(", ")
+            ));
+        }
+        Ok(snap)
+    }
+
+    #[doc = "Save what the pair `u` restores, before its step; the name of the saved words."]
+    pub(crate) fn snapshot(&mut self, u: &Undo) -> String {
         let snap = format!("rc_s{}", self.fresh);
         self.fresh += 1;
-        if !u.vars.is_empty() {
+        if u.vars.len() > MOST {
+            self.line(&format!("static uint32_t {snap}[{}];", u.vars.len()));
+            for (at, lo, len) in runs(&u.vars) {
+                self.line(&format!(
+                    "memcpy({snap} + {at}, v + {lo}, (size_t){len} * sizeof *v);"
+                ));
+            }
+        } else if !u.vars.is_empty() {
             let words: Vec<String> = u.vars.iter().map(|v| format!("v[{v}]")).collect();
             self.line(&format!(
                 "const uint32_t {snap}[{}] = {{ {} }};",
@@ -173,16 +211,7 @@ impl Body<'_> {
                 at += hi - lo;
             }
         }
-        self.node(n)?;
-        if !u.check.is_empty() {
-            let words: Vec<String> = u.check.iter().map(|v| format!("v[{v}]")).collect();
-            self.line(&format!(
-                "const uint32_t {snap}c[{}] = {{ {} }};",
-                u.check.len(),
-                words.join(", ")
-            ));
-        }
-        Ok(snap)
+        snap
     }
 
     #[doc = "The inverse `n` of the pair `u`: put back the words saved in `snap`, when the checked words are as the step left them, else run `n`."]
@@ -198,8 +227,16 @@ impl Body<'_> {
             self.line(&format!("if ({}) {{", same.join(" && ")));
             self.depth += 1;
         }
-        for (slot, var) in u.vars.iter().enumerate() {
-            self.line(&format!("v[{var}] = {snap}[{slot}];"));
+        if u.vars.len() > MOST {
+            for (at, lo, len) in runs(&u.vars) {
+                self.line(&format!(
+                    "memcpy(v + {lo}, {snap} + {at}, (size_t){len} * sizeof *v);"
+                ));
+            }
+        } else {
+            for (slot, var) in u.vars.iter().enumerate() {
+                self.line(&format!("v[{var}] = {snap}[{slot}];"));
+            }
         }
         let mut at = 0;
         for (lo, hi) in &u.mem {

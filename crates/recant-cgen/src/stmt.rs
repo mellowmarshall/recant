@@ -54,10 +54,11 @@ impl<'v> Body<'v> {
         } else {
             crate::undo::pairs(self.facts, self.vars, ns)?
         };
-        let mut paired = vec![false; ns.len()];
+        let mut start: Vec<Option<&crate::undo::Undo>> = vec![None; ns.len()];
+        let mut end = vec![false; ns.len()];
         for u in &pairs {
-            paired[u.at] = true;
-            paired[u.end] = true;
+            start[u.at] = Some(u);
+            end[u.end] = true;
         }
         let mut restore: Vec<Option<(String, &crate::undo::Undo)>> =
             (0..ns.len()).map(|_| None).collect();
@@ -69,14 +70,32 @@ impl<'v> Body<'v> {
             }
             let run: Vec<&Instr> = ns[k..]
                 .iter()
-                .zip(&paired[k..])
-                .map_while(|(n, p)| match n {
-                    Node::Instr(i) if !p => Some(*i),
+                .zip(start[k..].iter().zip(&end[k..]))
+                .map_while(|(n, (s, e))| match n {
+                    Node::Instr(i @ Instr::Update { .. })
+                        if !e && s.is_none_or(|u| u.check.is_empty() && u.mem.is_empty()) =>
+                    {
+                        Some(*i)
+                    }
+                    Node::Instr(i) if !e && s.is_none() => Some(*i),
                     _ => None,
                 })
                 .take(5)
                 .collect();
+            let free = ns[k..]
+                .iter()
+                .zip(start[k..].iter().zip(&end[k..]))
+                .take_while(|(_, (s, e))| s.is_none() && !**e)
+                .count();
+            if let Some((len, c)) = crate::zero::run(&ns[k..k + free], self.vars)? {
+                self.line(&c);
+                fused = len - 1;
+                continue;
+            }
             if let Some((len, c)) = crate::wide_fuse::fuse(&run, self.vars)? {
+                for u in start[k..k + len].iter().flatten() {
+                    restore[u.end] = Some((self.snapshot(u), u));
+                }
                 self.line(&c);
                 fused = len - 1;
                 continue;
@@ -85,7 +104,7 @@ impl<'v> Body<'v> {
                 self.restore(&snap, u, n)?;
                 continue;
             }
-            if let Some(u) = pairs.iter().find(|u| u.at == k) {
+            if let Some(u) = start[k] {
                 restore[u.end] = Some((self.save(u, n)?, u));
                 continue;
             }

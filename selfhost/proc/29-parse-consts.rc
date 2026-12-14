@@ -49,7 +49,9 @@ procedure pcatype
     loop
       pvj += 1;
       want ^= T_SEMI;
+      pcw ^= 1;
       call pexpect_expr;
+      burn pcw;
       pvx ^= ndm[sq];
       nel[res] ^= pvx;
       ndm[sq] ^= pvx;

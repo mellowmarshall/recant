@@ -43,4 +43,4 @@ array nph[NODE_MAX]
 array ner[NODE_MAX]
 array npa[NODE_MAX]
 
-ntype nfld nsl nal ntot vsq zph zsd vt vf vk vd vn vw vx vy vz vq vp vl vm vsv vb vc vg vh vi vj vo va vr vu vtk vok vfk vfs vbig vdep vns vna vnm vsl vlo vrt vrs vrx vrp vrc vrl vry vrb vrk vre vlf vcs vca vpn vpx vpk vpt vpb vlp vls vlz vqk vqj vqn vqx vqb vqa yab wpn vcm vlx
+ntype nfld nsl nal ntot vsq zph zsd vt vf vk vd vn vw vx vy vz vq vp vl vm vsv vb vc vg vh vi vj vo va vr vu vtk vok vfk vfs vbig vdep vns vna vnm vsl vlo vrt vrs vrx vrp vrc vrl vry vrb vrk vre vlf vcs vca vpn vpx vpk vpt vpb vlp vls vlz vqk vqj vqn vqx vqb vqa yab wpn vcm vlx pcw pcz

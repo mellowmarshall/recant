@@ -69,9 +69,11 @@ procedure xarg
     call refuse
   fi qck == T_OLD && cur != C_NAME;
   burn qck;
-  if xa == 0 then
+  pcz ^= xa == 0 || (pcw != 0 && pdep == 0 && cur == T_NOT);
+  if pcz then
     call refuse
-  fi xa == 0;
+  fi pcz;
+  burn pcz;
   if xa == 1 then
     os[osp] ^= pp * 2;
     osp += 1;
@@ -193,6 +195,11 @@ procedure xop
   bp ^= pr;
   burn pr;
   burn pc;
+  pcz ^= pcw != 0 && pdep == 0 && bp != 0 && (cur < 52 || (cur > 54 && cur < 58) || cur > 62);
+  if pcz then
+    call refuse
+  fi pcz;
+  burn pcz;
   oc5 ^= ocf[pdep];
   oc4 ^= bp == 0 && cur == T_COMMA && pdep != 0 && oc5 != 0;
   burn oc5;

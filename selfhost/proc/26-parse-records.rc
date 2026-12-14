@@ -33,8 +33,10 @@ procedure pfield
   if vfk == 1 then
     want ^= T_LB;
     vcm ^= 1;
+    pcw ^= 1;
     call pexpect_expr;
     burn vcm;
+    burn pcw;
     na[sq] ^= res;
     burn res;
     want ^= T_RB;

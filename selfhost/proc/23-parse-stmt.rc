@@ -140,6 +140,7 @@ procedure pcompound
     nt[sq] ^= got;
     burn got;
     vcm ^= kc == T_FOR;
+    pcw ^= kc == T_FOR && modern == 0;
     want ^= T_EQ;
     call pexpect_expr;
     na[sq] ^= res;
@@ -153,7 +154,8 @@ procedure pcompound
     call pexpect_expr;
     nb[sq] ^= res;
     burn res;
-    burn vcm
+    burn vcm;
+    burn pcw
   fi kc == T_FOR;
   if kc == T_WITH then
     nk[sq] ^= S_WITH;

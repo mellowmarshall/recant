@@ -164,6 +164,7 @@ procedure pdecl1
     fi kc == T_CONST;
     want ^= T_EQ - (kc == T_ARRAY) * 2;
     vcm ^= kc == T_ARRAY;
+    pcw ^= kc == T_ARRAY;
     pvf ^= kc == T_CONST && modern;
     if pvf then
       call expect;
@@ -174,6 +175,7 @@ procedure pdecl1
     fi pvf;
     burn pvf;
     burn vcm;
+    burn pcw;
     na[sq] ^= res;
     burn res
   fi kc == T_CONST || kc == T_ARRAY;

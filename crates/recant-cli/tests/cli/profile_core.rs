@@ -19,6 +19,7 @@ use recant_emu::machine::{Dir, Trap};
 use recant_emu::step::DEFAULT_STEPS;
 use recant_energy::Base;
 use recant_energy::calibrate::TYPICAL;
+use recant_syntax::render::string;
 
 const STAGE2_10MHZ: &str = include_str!("../../../recant-energy/params/stage2_10mhz.params");
 const STAGE2_10MHZ_SS125: &str =
@@ -30,7 +31,7 @@ fn ledger_json(file: &str, extra: &[&str]) -> String {
     let r = recant(&args);
     assert_eq!(r.code, Exit::Ok, "{}", r.err);
     assert!(
-        r.out.starts_with("{\"schema\":\"recant-core-ledger/1\""),
+        r.out.starts_with("{\"schema\":\"recant-core-ledger/2\""),
         "{}",
         r.out
     );
@@ -281,9 +282,11 @@ fn profile_core_prices_at_the_params_pick_and_refuses_other_sets_and_reports() {
 /// The SS 125 °C set on the real binary: every ledger row is the core
 /// model's at that corner's prices; the core's own energy (the ledger at
 /// η = 1, no clock loss) rises over the TT set's by the corner's datapath
-/// pass and held-bit ratios; the label is UNCALIBRATED with the gate open;
-/// a corner with no datapath run (FF -40 °C) is refused, and a set renamed
-/// to another corner is not the one the tables compose there.
+/// pass and held-bit ratios; the label is UNCALIBRATED with the gate open,
+/// and both forms state the set's omitted line and its TT values [I]; a
+/// corner with no datapath run (FF -40 °C) is refused, and a set renamed to
+/// another corner, or with the TT E_cell low end or the TT D in its place,
+/// is not the one the tables compose there.
 #[test]
 fn profile_core_prices_chacha20_block_at_ss125_from_the_corner_runs() {
     let path = path("spec/lang/examples/scoped/chacha20_block.rc");
@@ -300,6 +303,49 @@ fn profile_core_prices_chacha20_block_at_ss125_from_the_corner_runs() {
         out.contains("\"set\":\"stage2-10MHz-SS125\",\"label\":\"UNCALIBRATED (stage2-10MHz-SS125, assumed inputs; gate open)\""),
         "{out}"
     );
+    let text = recant(&[
+        "profile", path, "--core", "--store", &store, "--budget", &budget, "--params", &params,
+    ]);
+    assert_eq!(text.code, Exit::Ok, "{}", text.err);
+    let set = recant_energy::parse(STAGE2_10MHZ_SS125).expect("the SS 125 set");
+    let notes = recant_energy::set_assumed(&set);
+    let tt_value = "TT value, no run at this corner";
+    for name in [
+        "eta",
+        "class memory",
+        "assume corner-r-tt",
+        "assume corner-cmos-tt",
+    ] {
+        let source = notes
+            .iter()
+            .find(|(n, _)| n == name)
+            .unwrap_or_else(|| panic!("{name}"))
+            .1;
+        assert!(source.contains(tt_value), "{name}: {source}");
+        let note = format!(
+            "{{\"name\":{},\"source\":{}}}",
+            string(name),
+            string(source)
+        );
+        assert!(out.contains(&note), "{note}\n{out}");
+        let line = format!("  {name:<22} [I]  {source}\n");
+        assert!(text.out.contains(&line), "{line}\n{}", text.out);
+    }
+    let omitted = set.omitted.as_deref().expect("omitted");
+    assert!(omitted.contains("standing hold (TT value, no run at this corner: "));
+    assert!(
+        out.contains(&format!("\"omitted\":{},\"assumed\":[", string(omitted))),
+        "{out}"
+    );
+    assert!(text.out.contains(&format!(
+        "omitted from every figure: {omitted}\n[I] inputs of the set:\n"
+    )));
+    let tt = ledger_json(path, &["--store", &store, "--budget", &budget]);
+    assert!(
+        tt.contains(",\"assumed\":[{\"name\":\"class forward\","),
+        "{tt}"
+    );
+    assert!(!tt.contains(tt_value) && !tt.contains("corner-"), "{tt}");
 
     let t = Tables::committed().expect("the committed tables");
     let ss = Prices::at(&t, 10e6, ("SS", "125"), "stage2-10MHz-SS125").expect("the SS 125 prices");
@@ -362,4 +408,28 @@ fn profile_core_prices_chacha20_block_at_ss125_from_the_corner_runs() {
         &STAGE2_10MHZ_SS125.replacen("stage2-10MHz-SS125", "stage2-10MHz-SSm40", 1),
         "not the stage2-10MHz-SSm40 set the measured tables compose",
     );
+    let value = |text: &'static str, name: &str| {
+        let line = text.lines().find(|l| l.starts_with(&format!("{name}  ")));
+        line.and_then(|l| l.split_whitespace().nth(1))
+            .unwrap_or_else(|| panic!("{name}"))
+    };
+    let composed = "not the stage2-10MHz-SS125 set the measured tables compose (crates/recant-energy/src/calibrate.rs)";
+    let (e_ss, e_tt) = (
+        value(STAGE2_10MHZ_SS125, "E_cell/E_CMOS"),
+        value(STAGE2_10MHZ, "E_cell/E_CMOS"),
+    );
+    let tt_low = format!(
+        "{}..{}",
+        e_tt.split("..").next().expect("low"),
+        e_ss.split("..").nth(1).expect("high")
+    );
+    let (d_ss, d_tt) = (
+        value(STAGE2_10MHZ_SS125, "D/E_CMOS"),
+        value(STAGE2_10MHZ, "D/E_CMOS"),
+    );
+    for (from, to) in [(e_ss, tt_low.as_str()), (d_ss, d_tt)] {
+        assert_ne!(from, to);
+        assert_eq!(STAGE2_10MHZ_SS125.matches(from).count(), 1, "{from}");
+        refused(&STAGE2_10MHZ_SS125.replacen(from, to, 1), composed);
+    }
 }

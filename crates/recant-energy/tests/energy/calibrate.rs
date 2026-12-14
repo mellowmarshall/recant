@@ -343,6 +343,7 @@ fn the_ss125_set_takes_its_corner_runs_and_tags_its_tt_values() {
     assert!(
         omitted.contains("every corner but SS 125 °C")
             && omitted.contains("SS -40 °C and SS 125 °C only")
+            && omitted.contains("standing hold (TT value, no run at this corner: 477.6..1965.7 aJ")
     );
     let tt_omitted = tt.omitted.as_deref().expect("omitted");
     assert!(tt_omitted.contains("5.5..5.9x: the set stage2-10MHz-SS125"));

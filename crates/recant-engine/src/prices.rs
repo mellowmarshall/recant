@@ -253,7 +253,8 @@ impl Prices {
     /// The set's [I] inputs (`recant_energy::set_assumed`), listed with
     /// every label.
     pub fn assumed(&self) -> Vec<String> {
-        recant_energy::set_assumed(&self.params)
+        let notes = recant_energy::set_assumed(&self.params).into_iter();
+        notes.map(|(name, _)| name).collect()
     }
 
     /// The η points of the set.

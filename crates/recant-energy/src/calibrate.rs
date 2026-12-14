@@ -434,9 +434,13 @@ fn corner_sets(hz: f64) -> Vec<String> {
 /// What no figure of the set at `p` (pick `hz`, `corner`) includes; `held`
 /// the corners of the pick's datapath runs ([`corners`]).
 pub fn omitted(p: &Pick, hz: f64, corner: Corner, held: &[(String, String)]) -> String {
+    let tt = match corner == TYPICAL {
+        true => "",
+        false => "TT value, no run at this corner: ",
+    };
     let memory = match &p.memory {
         Some(w) => format!(
-            "the data memory beyond one bank slice's word EXCH: the bank's standing hold ({:.1}..{:.1} aJ per held bit and cycle \
+            "the data memory beyond one bank slice's word EXCH: the bank's standing hold ({tt}{:.1}..{:.1} aJ per held bit and cycle \
              with its bank share at the memory class's ends, PR #745; a stopped sub-column pays only #301's stop and restart), \
              its bank select and the routing between slices",
             w.hold.0 * 1e18,

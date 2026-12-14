@@ -1,15 +1,21 @@
 //! The two forms of `recant profile --core` ([`crate::profile_core`]
 //! defines every part): a report for people, and JSON (`--json`). This is
-//! the one statement of the JSON schema, `recant-core-ledger/1`. Energies
-//! are joules and loads farads, in exponent form; a RANGE is the low and
-//! the high end.
+//! the one statement of the JSON schema, `recant-core-ledger/2` (2:
+//! `"omitted"` and `"assumed"`, #2061). Energies are joules and loads
+//! farads, in exponent form; a RANGE is the low and the high end. Both
+//! forms state the set's `omitted` line and every [I] input of the set
+//! with its source (`recant_energy::set_assumed`): at a corner set these
+//! say which inputs are TT 25 °C values.
 //!
 //! ```text
 //! {
-//!   "schema": "recant-core-ledger/1",
+//!   "schema": "recant-core-ledger/2",
 //!   "file": STRING, "lift": STRING | null, "opt": OPT | null,
 //!   "set": STRING, "label": STRING,      the stage-2 set and its label
 //!   "params": STRING, "hz": NUMBER,      the set's file and its clock pick
+//!   "omitted": STRING | null,            the set's omitted line
+//!   "assumed": [ { "name": STRING, "source": STRING }, ... ],
+//!                                        every [I] input of the set
 //!   "shape": { "ex": N, "mem": N, "threads": N, "depth": N },
 //!   "rmir": { "outcome": STRING,         the R-MIR run's, as `recant run` prints it
 //!             "stopped": STOPPED | null }, why it stopped (crate::profile_json's STOPPED)
@@ -47,7 +53,7 @@ use recant_energy::Base;
 use recant_energy::calibrate::Pair;
 use recant_syntax::render::string;
 
-pub(crate) const SCHEMA: &str = "recant-core-ledger/1";
+pub(crate) const SCHEMA: &str = "recant-core-ledger/2";
 
 const GRANULARITY: &str =
     "word: 32 bits a word erased, an upper bound when a word holds fewer live bits";
@@ -90,6 +96,20 @@ fn row(c: &CoreLedger, r: &Row) -> String {
     )
 }
 
+fn assumed(c: &CoreLedger) -> String {
+    let notes: Vec<String> = recant_energy::set_assumed(&c.set.prices.params)
+        .iter()
+        .map(|(name, source)| {
+            format!(
+                "{{\"name\":{},\"source\":{}}}",
+                string(name),
+                string(source)
+            )
+        })
+        .collect();
+    format!("[{}]", notes.join(","))
+}
+
 fn base(b: Base) -> &'static str {
     match b {
         Base::Rev => "rev",
@@ -105,7 +125,7 @@ pub(crate) fn json(c: &CoreLedger) -> String {
     let rows: Vec<String> = c.rows().iter().map(|r| row(c, r)).collect();
     let released: u64 = e.released_intervals().sum();
     format!(
-        "{{\"schema\":{},\"file\":{},\"lift\":{},\"opt\":{},\n\"set\":{},\"label\":{},\"params\":{},\"hz\":{},\n\"shape\":{{\"ex\":{},\"mem\":{},\"threads\":{},\"depth\":{}}},\n\"rmir\":{{\"outcome\":{},\"stopped\":{}}},\"pisa\":{{\"outcome\":{}}},\n\"cycles\":{},\"retired\":{},\"lockstep\":{},\n\"events\":{{\"fetches\":{},\"decodes\":{},\"mem_accesses\":{},\"rom_reads\":{},\"id_reads\":{},\"wb_uncomputes\":{},\"rf_writes\":{},\"live_contexts\":{},\"released\":{released}}},\n\"passes\":{},\n\"bits\":{{\"latches\":{},\"context\":{},\"contexts\":{},\"mem\":{},\"imem\":{}}},\n\"erased\":{{\"words\":{},\"bits\":{},\"granularity\":{},\"burns\":{},\"class\":{{\"base\":{},\"k\":[{},{}],\"tag\":{}}}}},\n\"tank\":{{\"label\":{},\"cycles\":{},\"peak_f\":{:e},\"mean_f\":{:e},\"peak_to_mean\":{},\"active_peak_f\":{:e},\"ballast_bits\":{},\"enable_j\":{:e}}},\n\"ledgers\":[\n{}]}}\n",
+        "{{\"schema\":{},\"file\":{},\"lift\":{},\"opt\":{},\n\"set\":{},\"label\":{},\"params\":{},\"hz\":{},\n\"omitted\":{},\"assumed\":{},\n\"shape\":{{\"ex\":{},\"mem\":{},\"threads\":{},\"depth\":{}}},\n\"rmir\":{{\"outcome\":{},\"stopped\":{}}},\"pisa\":{{\"outcome\":{}}},\n\"cycles\":{},\"retired\":{},\"lockstep\":{},\n\"events\":{{\"fetches\":{},\"decodes\":{},\"mem_accesses\":{},\"rom_reads\":{},\"id_reads\":{},\"wb_uncomputes\":{},\"rf_writes\":{},\"live_contexts\":{},\"released\":{released}}},\n\"passes\":{},\n\"bits\":{{\"latches\":{},\"context\":{},\"contexts\":{},\"mem\":{},\"imem\":{}}},\n\"erased\":{{\"words\":{},\"bits\":{},\"granularity\":{},\"burns\":{},\"class\":{{\"base\":{},\"k\":[{},{}],\"tag\":{}}}}},\n\"tank\":{{\"label\":{},\"cycles\":{},\"peak_f\":{:e},\"mean_f\":{:e},\"peak_to_mean\":{},\"active_peak_f\":{:e},\"ballast_bits\":{},\"enable_j\":{:e}}},\n\"ledgers\":[\n{}]}}\n",
         string(SCHEMA),
         string(&p.file),
         p.lift.as_deref().map_or("null".to_owned(), string),
@@ -114,6 +134,13 @@ pub(crate) fn json(c: &CoreLedger) -> String {
         string(&c.set.prices.label()),
         string(&c.set.file),
         c.set.prices.hz,
+        c.set
+            .prices
+            .params
+            .omitted
+            .as_deref()
+            .map_or("null".to_owned(), string),
+        assumed(c),
         s.ex,
         s.mem,
         s.threads,
@@ -187,6 +214,13 @@ pub(crate) fn table(c: &CoreLedger) -> String {
         s.threads,
         s.depth()
     );
+    if let Some(om) = &set.params.omitted {
+        o += &format!("omitted from every figure: {om}\n");
+    }
+    o += "[I] inputs of the set:\n";
+    for (name, source) in recant_energy::set_assumed(&set.params) {
+        o += &format!("  {name:<22} [I]  {source}\n");
+    }
     let (rmir, pisa) = (&c.profile.rmir, &c.profile.pisa);
     o += &format!("R-MIR outcome: {}", outcome(rmir));
     if let Some(s) = rmir.stopped {

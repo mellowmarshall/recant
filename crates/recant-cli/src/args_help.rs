@@ -265,8 +265,9 @@ pub fn usage() -> String {
              stop (raise --fuel or --budget) gives 3 with the ledger and a note on stderr
   --params P --energy, --core, analyze, cost, check --budgets or #[deny(thermodynamic_loss)]: the parameter set file (default {DEFAULT_PATH}: the stage-2
              set at the 10 MHz pick, CALIBRATED with the gate closed; crates/recant-energy/params/stage2_1mhz.params
-             is the 1 MHz pick, UNCALIBRATED with the gate open; stage2_10mhz_ss125.params is the 10 MHz
-             pick at SS 125 °C, UNCALIBRATED with the gate open, its eta, r, memory and E_CMOS TT values [I])
+             is the 1 MHz pick, UNCALIBRATED with the gate open; stage2_10mhz_ss125.params and
+             stage2_10mhz_ff_m40.params are the 10 MHz pick at SS 125 °C and at FF -40 °C, UNCALIBRATED
+             with the gate open, their eta, r, memory and E_CMOS TT values [I])
   --cmos-ops N --energy, analyze: the CMOS program's operation count (default: the forward count
              of each level; analyze: main's); with --lift, this or --cmos-rv32 is required:
              a lifted forward count is not the CMOS count

@@ -6,8 +6,8 @@
 //! to a loop kernel; a changed parameter; the [SIM]-only mark; the
 //! set's label (CALIBRATED for the default 10 MHz stage-2 set, UNCALIBRATED
 //! for the 1 MHz set and #142's stage-1 inputs) with its [I] inputs and the tags in both outputs;
-//! the SS 125 °C set (#2061) on chacha20_block against the TT set; and the
-//! usage errors.
+//! the SS 125 °C (#2061) and FF −40 °C (#2063) sets on chacha20_block
+//! against the TT set; and the usage errors.
 
 use crate::profile::{LIFT_BUDGET, opts, suite_ir};
 use crate::support::{Temp, csv, examples, examples_dir, recant};
@@ -684,14 +684,17 @@ fn forward_by_eta(out: &str) -> (Ends, Ends, Vec<(f64, Ends)>) {
     (value("E_cell/E_CMOS"), value("D/E_CMOS"), rows)
 }
 
-/// The SS 125 °C set (#2061) on the real binary: chacha20_block's forward
-/// operations, less their clock loss (1 − η)·D at each η, rise over the TT
-/// set's by the table's E_cell ratio (5.86 at the low end, 5.50 at the
-/// high end), and the forward figure rises at every η; the figure is
-/// UNCALIBRATED with the gate open, and its [I] TT values (η, r, E_CMOS)
-/// are reported in both outputs.
-#[test]
-fn profile_energy_prices_chacha20_block_at_ss125_from_the_corner_runs() {
+/// The forward ranges at each η of a corner set and of the TT set.
+type ByEta = Vec<(f64, Ends, Ends)>;
+
+/// The corner set `file` (`name`) on the real binary against the TT set:
+/// chacha20_block's forward operations, less their clock loss (1 − η)·D at
+/// each η, scale by one E_cell ratio at each end, the ratio of the sets'
+/// E_cell/E_CMOS (given back); the figure is UNCALIBRATED with the gate
+/// open, and its [I] TT values (η, r, E_CMOS) are reported in both outputs.
+/// Gives the ratio and each η with its forward range at the corner and at
+/// TT.
+fn corner_set_energy(file: &str, name: &str) -> (Ends, ByEta) {
     let ex = examples_dir().join("scoped/chacha20_block.rc");
     let f = ex.to_str().expect("UTF-8 path");
     let src = std::fs::read_to_string(f).expect("the example");
@@ -701,7 +704,7 @@ fn profile_energy_prices_chacha20_block_at_ss125_from_the_corner_runs() {
     let (store, budget) = (csv(&run.start), run.budget.to_string());
     let root = examples_dir().join("../../../crates/recant-energy/params");
     let set = |file: &str| root.join(file).to_str().expect("UTF-8 path").to_owned();
-    let (tt_file, ss_file) = (set("stage2_10mhz.params"), set("stage2_10mhz_ss125.params"));
+    let (tt_file, c_file) = (set("stage2_10mhz.params"), set(file));
     let energy = |params: &str, json: bool| {
         let mut args = vec![
             "profile", f, "--store", &store, "--budget", &budget, "--energy", "--params", params,
@@ -713,51 +716,71 @@ fn profile_energy_prices_chacha20_block_at_ss125_from_the_corner_runs() {
         assert_eq!(r.code, Exit::Ok, "{r:?}");
         r.out
     };
-    let (tt, ss) = (energy(&tt_file, true), energy(&ss_file, true));
-    assert!(
-        ss.contains(
-            "\"calibration\":\"UNCALIBRATED\",\"set\":\"stage2-10MHz-SS125\",\"gate\":\"open\""
-        ),
-        "{ss}"
-    );
+    let (tt, c) = (energy(&tt_file, true), energy(&c_file, true));
+    let label = format!("\"calibration\":\"UNCALIBRATED\",\"set\":\"{name}\",\"gate\":\"open\"");
+    assert!(c.contains(&label), "{c}");
     for i in [
         "\"assume corner-r-tt\"",
         "\"assume corner-cmos-tt\"",
         "{\"name\":\"eta\",\"tag\":\"I\"}",
     ] {
-        assert!(ss.contains(i), "{i}: {ss}");
+        assert!(c.contains(i), "{i}: {c}");
         assert!(!tt.contains(i), "{i}: {tt}");
     }
     let (e_tt, d_tt, rows_tt) = forward_by_eta(&tt);
-    let (e_ss, d_ss, rows_ss) = forward_by_eta(&ss);
-    let ratio = (e_ss.0 / e_tt.0, e_ss.1 / e_tt.1);
-    assert!(
-        (5.85..5.87).contains(&ratio.0) && (5.49..5.51).contains(&ratio.1),
-        "E_cell ratio {ratio:?}"
-    );
+    let (e_c, d_c, rows_c) = forward_by_eta(&c);
+    let ratio = (e_c.0 / e_tt.0, e_c.1 / e_tt.1);
     assert_eq!(rows_tt.len(), 6, "{tt}");
-    assert_eq!(rows_ss.len(), rows_tt.len(), "{ss}");
-    for ((eta, ft), (eta_ss, fs)) in rows_tt.iter().zip(&rows_ss) {
-        assert_eq!(eta, eta_ss);
+    assert_eq!(rows_c.len(), rows_tt.len(), "{c}");
+    let mut by_eta = Vec::new();
+    for ((eta, ft), (eta_c, fc)) in rows_tt.iter().zip(&rows_c) {
+        assert_eq!(eta, eta_c);
         let l = 1.0 - eta;
         let own = |f: f64, d: f64| f - l * d;
-        let lo = own(fs.0, d_ss.0) / own(ft.0, d_tt.0);
-        let hi = own(fs.1, d_ss.1) / own(ft.1, d_tt.1);
+        let lo = own(fc.0, d_c.0) / own(ft.0, d_tt.0);
+        let hi = own(fc.1, d_c.1) / own(ft.1, d_tt.1);
         assert!(
             (lo - ratio.0).abs() < 1e-9 && (hi - ratio.1).abs() < 1e-9,
             "eta {eta}: {lo} {hi} against {ratio:?}"
         );
-        assert!(fs.0 > ft.0 && fs.1 > ft.1, "eta {eta}: {fs:?} {ft:?}");
+        by_eta.push((*eta, *fc, *ft));
     }
-    let text = energy(&ss_file, false);
-    assert!(
-        text.contains(
-            "label: UNCALIBRATED (stage2-10MHz-SS125, assumed inputs; gate open); [I]: eta, "
-        ),
-        "{text}"
-    );
+    let text = energy(&c_file, false);
+    let label = format!("label: UNCALIBRATED ({name}, assumed inputs; gate open); [I]: eta, ");
+    assert!(text.contains(&label), "{text}");
     assert!(
         text.contains("assume corner-r-tt, assume corner-cmos-tt"),
         "{text}"
     );
+    (ratio, by_eta)
+}
+
+/// The SS 125 °C set (#2061): the E_cell ratio is the table's (5.86 at the
+/// low end, 5.50 at the high end), and the forward figure rises at every
+/// η.
+#[test]
+fn profile_energy_prices_chacha20_block_at_ss125_from_the_corner_runs() {
+    let (ratio, by_eta) = corner_set_energy("stage2_10mhz_ss125.params", "stage2-10MHz-SS125");
+    assert!(
+        (5.85..5.87).contains(&ratio.0) && (5.49..5.51).contains(&ratio.1),
+        "E_cell ratio {ratio:?}"
+    );
+    for (eta, fs, ft) in by_eta {
+        assert!(fs.0 > ft.0 && fs.1 > ft.1, "eta {eta}: {fs:?} {ft:?}");
+    }
+}
+
+/// The FF −40 °C set (#2063): the E_cell ratio is the table's at this
+/// corner (1.080 at the low end, 1.066 at the high end), and with D up
+/// too (1.06) the forward figure rises at every η.
+#[test]
+fn profile_energy_prices_chacha20_block_at_ff_m40_from_the_corner_runs() {
+    let (ratio, by_eta) = corner_set_energy("stage2_10mhz_ff_m40.params", "stage2-10MHz-FFm40");
+    assert!(
+        (1.075..1.085).contains(&ratio.0) && (1.061..1.071).contains(&ratio.1),
+        "E_cell ratio {ratio:?}"
+    );
+    for (eta, ff, ft) in by_eta {
+        assert!(ff.0 > ft.0 && ff.1 > ft.1, "eta {eta}: {ff:?} {ft:?}");
+    }
 }

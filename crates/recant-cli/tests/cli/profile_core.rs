@@ -3,9 +3,9 @@
 //! image `recant build` prints; the R-MIR stop of the issue's command; the
 //! erased words of real runs that burn against `profile --energy`'s R-MIR
 //! burn count, and none for a burn of a 0 word; the `--params` pick, both
-//! refusals of a set, and the usage errors; the SS 125 °C set (#2061) on
-//! chacha20_block, priced from that corner's runs, and a corner the
-//! measured tables do not hold refused.
+//! refusals of a set, and the usage errors; the SS 125 °C (#2061) and
+//! FF −40 °C (#2063) sets on chacha20_block, priced from that corner's
+//! runs, and a corner the measured tables do not hold refused.
 
 use crate::support::{Temp, csv, recant};
 use recant_ast::runs::runs;
@@ -24,6 +24,8 @@ use recant_syntax::render::string;
 const STAGE2_10MHZ: &str = include_str!("../../../recant-energy/params/stage2_10mhz.params");
 const STAGE2_10MHZ_SS125: &str =
     include_str!("../../../recant-energy/params/stage2_10mhz_ss125.params");
+const STAGE2_10MHZ_FF_M40: &str =
+    include_str!("../../../recant-energy/params/stage2_10mhz_ff_m40.params");
 
 fn ledger_json(file: &str, extra: &[&str]) -> String {
     let mut args = vec!["profile", file, "--core", "--json"];
@@ -279,35 +281,43 @@ fn profile_core_prices_at_the_params_pick_and_refuses_other_sets_and_reports() {
     );
 }
 
-/// The SS 125 °C set on the real binary: every ledger row is the core
-/// model's at that corner's prices; the core's own energy (the ledger at
-/// η = 1, no clock loss) rises over the TT set's by the corner's datapath
-/// pass and held-bit ratios; the label is UNCALIBRATED with the gate open,
-/// and both forms state the set's omitted line and its TT values [I]; a
-/// corner with no datapath run (FF -40 °C) is refused, and a set renamed to
-/// another corner, or with the TT E_cell low end or the TT D in its place,
-/// is not the one the tables compose there.
-#[test]
-fn profile_core_prices_chacha20_block_at_ss125_from_the_corner_runs() {
-    let path = path("spec/lang/examples/scoped/chacha20_block.rc");
+/// The example of the corner tests.
+const CHACHA20: &str = "spec/lang/examples/scoped/chacha20_block.rc";
+
+/// The core's own energy (the ledger at η = 1, no clock loss) at a corner
+/// set over the TT set's, and that corner's held-bit and datapath pass
+/// ratios.
+struct Own {
+    ratio: (f64, f64),
+    held: f64,
+    pass: (f64, f64),
+}
+
+/// The corner set `params` (its text `set`, `name` at 10 MHz and `corner`)
+/// on chacha20_block on the real binary: every ledger row is the core
+/// model's at that corner's prices, with the TT r, memory and η; the label
+/// is UNCALIBRATED with the gate open, and both forms state the set's
+/// omitted line and its TT values [I], which the TT set's output does not.
+fn corner_set_core(params: &str, set: &str, name: &str, corner: (&str, &str)) -> Own {
+    let path = path(CHACHA20);
     let path = path.as_str();
     let src = std::fs::read_to_string(path).expect("the example");
     let run = runs(&src).expect("run lines").swap_remove(0);
     let (store, budget) = (csv(&run.start), run.budget.to_string());
-    let params = self::path("crates/recant-energy/params/stage2_10mhz_ss125.params");
+    let params = self::path(params);
     let out = ledger_json(
         path,
         &["--store", &store, "--budget", &budget, "--params", &params],
     );
-    assert!(
-        out.contains("\"set\":\"stage2-10MHz-SS125\",\"label\":\"UNCALIBRATED (stage2-10MHz-SS125, assumed inputs; gate open)\""),
-        "{out}"
+    let label = format!(
+        "\"set\":\"{name}\",\"label\":\"UNCALIBRATED ({name}, assumed inputs; gate open)\""
     );
+    assert!(out.contains(&label), "{out}");
     let text = recant(&[
         "profile", path, "--core", "--store", &store, "--budget", &budget, "--params", &params,
     ]);
     assert_eq!(text.code, Exit::Ok, "{}", text.err);
-    let set = recant_energy::parse(STAGE2_10MHZ_SS125).expect("the SS 125 set");
+    let set = recant_energy::parse(set).expect("the corner set");
     let notes = recant_energy::set_assumed(&set);
     let tt_value = "TT value, no run at this corner";
     for name in [
@@ -348,13 +358,13 @@ fn profile_core_prices_chacha20_block_at_ss125_from_the_corner_runs() {
     assert!(!tt.contains(tt_value) && !tt.contains("corner-"), "{tt}");
 
     let t = Tables::committed().expect("the committed tables");
-    let ss = Prices::at(&t, 10e6, ("SS", "125"), "stage2-10MHz-SS125").expect("the SS 125 prices");
+    let c = Prices::at(&t, 10e6, corner, name).expect("the corner prices");
     let tt = ten_mhz();
-    assert_eq!(ss.r, tt.r);
-    assert_eq!(ss.memory, tt.memory);
-    assert_eq!(ss.etas(), tt.etas());
+    assert_eq!(c.r, tt.r);
+    assert_eq!(c.memory, tt.memory);
+    assert_eq!(c.etas(), tt.etas());
     let m = compiled(path).load(&run.start, Dir::Forward);
-    let timing = Timing::at(ss.hz).expect("the 10 MHz shape");
+    let timing = Timing::at(c.hz).expect("the 10 MHz shape");
     let mut core = Core::new(timing, UnFetch::Carried, vec![m.clone()]);
     core.run(DEFAULT_STEPS, |_, _| {}).expect("the core runs");
     let e = &core.events;
@@ -365,8 +375,8 @@ fn profile_core_prices_chacha20_block_at_ss125_from_the_corner_runs() {
         m.prog.len(),
     );
     for (name, hold) in [("all", Hold::All), ("stopped", Hold::Stopped)] {
-        for &eta in ss.etas() {
-            let l = Ledger::of(e, &bits, &ss, eta, Gating::Clocked, hold);
+        for &eta in c.etas() {
+            let l = Ledger::of(e, &bits, &c, eta, Gating::Clocked, hold);
             let row = format!(
                 "{{\"hold\":\"{name}\",\"eta\":{eta},\"core\":{},\"restated\":{},",
                 pair(l.core()),
@@ -376,17 +386,69 @@ fn profile_core_prices_chacha20_block_at_ss125_from_the_corner_runs() {
         }
     }
     let own = |p: &Prices| Ledger::of(e, &bits, p, 1.0, Gating::Clocked, Hold::All).core();
-    let (o_ss, o_tt) = (own(&ss), own(&tt));
-    let ratio = (o_ss.0 / o_tt.0, o_ss.1 / o_tt.1);
-    let held = ss.hold / tt.hold;
-    let pass = (ss.pass.0 / tt.pass.0, ss.pass.1 / tt.pass.1);
-    let within = |x: f64, a: f64, b: f64| x >= a.min(b) && x <= a.max(b);
-    assert!(
-        within(ratio.0, held, pass.0) && within(ratio.1, held, pass.1),
-        "own {ratio:?} against held {held} and pass {pass:?}"
-    );
-    assert!((5.80..5.81).contains(&held), "{held}");
+    let (o_c, o_tt) = (own(&c), own(&tt));
+    Own {
+        ratio: (o_c.0 / o_tt.0, o_c.1 / o_tt.1),
+        held: c.hold / tt.hold,
+        pass: (c.pass.0 / tt.pass.0, c.pass.1 / tt.pass.1),
+    }
+}
 
+/// `x` lies between `a` and `b`.
+fn within(x: f64, a: f64, b: f64) -> bool {
+    x >= a.min(b) && x <= a.max(b)
+}
+
+/// The FF −40 °C set (#2063, [`corner_set_core`]): the core's own energy
+/// over the TT set's lies between the corner's held-bit ratio (1.081) and
+/// its datapath pass ratios (1.077 at the median end, 0.984 at the p90 end).
+#[test]
+fn profile_core_prices_chacha20_block_at_ff_m40_from_the_corner_runs() {
+    let o = corner_set_core(
+        "crates/recant-energy/params/stage2_10mhz_ff_m40.params",
+        STAGE2_10MHZ_FF_M40,
+        "stage2-10MHz-FFm40",
+        ("FF", "-40"),
+    );
+    assert!(
+        within(o.ratio.0, o.held, o.pass.0) && within(o.ratio.1, o.held, o.pass.1),
+        "own {:?} against held {} and pass {:?}",
+        o.ratio,
+        o.held,
+        o.pass
+    );
+    assert!((1.080..1.082).contains(&o.held), "{}", o.held);
+    assert!(
+        (1.076..1.078).contains(&o.pass.0) && (0.983..0.985).contains(&o.pass.1),
+        "{:?}",
+        o.pass
+    );
+}
+
+/// The SS 125 °C set (#2061, [`corner_set_core`]): the core's own energy
+/// rises over the TT set's by the corner's datapath pass and held-bit
+/// ratios; a corner with no datapath run (FF 125 °C) is refused, and a set
+/// renamed to another corner, or with the TT E_cell low end or the TT D in
+/// its place, is not the one the tables compose there.
+#[test]
+fn profile_core_prices_chacha20_block_at_ss125_from_the_corner_runs() {
+    let o = corner_set_core(
+        "crates/recant-energy/params/stage2_10mhz_ss125.params",
+        STAGE2_10MHZ_SS125,
+        "stage2-10MHz-SS125",
+        ("SS", "125"),
+    );
+    assert!(
+        within(o.ratio.0, o.held, o.pass.0) && within(o.ratio.1, o.held, o.pass.1),
+        "own {:?} against held {} and pass {:?}",
+        o.ratio,
+        o.held,
+        o.pass
+    );
+    assert!((5.80..5.81).contains(&o.held), "{}", o.held);
+
+    let path = path(CHACHA20);
+    let path = path.as_str();
     let refused = |text: &str, why: &str| {
         let f = Temp::with("corner.params", text);
         let r = recant(&[
@@ -401,8 +463,8 @@ fn profile_core_prices_chacha20_block_at_ss125_from_the_corner_runs() {
         assert!(r.out.is_empty(), "{}", r.out);
     };
     refused(
-        &STAGE2_10MHZ_SS125.replacen("stage2-10MHz-SS125", "stage2-10MHz-FFm40", 1),
-        "`stage2-10MHz-FFm40`: the measured tables hold no FF -40 °C run at the stage2-10MHz pick (TT 25 °C, SS -40 °C, SS 125 °C)",
+        &STAGE2_10MHZ_SS125.replacen("stage2-10MHz-SS125", "stage2-10MHz-FF125", 1),
+        "`stage2-10MHz-FF125`: the measured tables hold no FF 125 °C run at the stage2-10MHz pick (TT 25 °C, SS -40 °C, SS 125 °C, FF -40 °C)",
     );
     refused(
         &STAGE2_10MHZ_SS125.replacen("stage2-10MHz-SS125", "stage2-10MHz-SSm40", 1),

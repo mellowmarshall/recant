@@ -157,7 +157,8 @@ the synopsis, the flags with their defaults and the exit codes
   with all contexts held and with idle contexts stopped (#301), the tank
   and the erased words, priced at the clock pick and corner of the
   stage-2 set `--params` gives (its name states both:
-  `stage2-10MHz-SS125` is the 10 MHz pick at SS 125 °C, #2061); it states
+  `stage2-10MHz-SS125` is the 10 MHz pick at SS 125 °C, #2061, and
+  `stage2-10MHz-FFm40` the 10 MHz pick at FF −40 °C, #2063); it states
   the set's `omitted` line and every [I] input of the set with its source,
   so a corner set says which inputs are TT 25 °C values. An erased word is a `BURN` of a register that holds a
   word other than 0 (the backend's second `BURN` of a `burn`, on a zero

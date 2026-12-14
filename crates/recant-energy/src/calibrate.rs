@@ -12,7 +12,7 @@
 //! CALIBRATED set keeps every [I] input of the composition: its `assume`
 //! lines and its [I] class costs stay [I], and every label names them.
 //!
-//! **Corners** (#2061). A set at a corner other than TT 25 °C
+//! **Corners** (#2061, #2063). A set at a corner other than TT 25 °C
 //! ([`CORNER_SETS`], named by [`set_name`]) takes E_cell, D and the held
 //! bits from that corner's datapath runs; η, r, the memory class and E_CMOS
 //! have no run at the corner, so they stay the TT 25 °C values, each [I]
@@ -73,8 +73,10 @@ pub const TYPICAL: Corner<'static> = ("TT", "25");
 
 /// The sets written at a corner other than TT 25 °C: clock (Hz), corner and
 /// file; [`set_name`] names each.
-pub const CORNER_SETS: [(f64, Corner<'static>, &str); 1] =
-    [(10e6, ("SS", "125"), "params/stage2_10mhz_ss125.params")];
+pub const CORNER_SETS: [(f64, Corner<'static>, &str); 2] = [
+    (10e6, ("SS", "125"), "params/stage2_10mhz_ss125.params"),
+    (10e6, ("FF", "-40"), "params/stage2_10mhz_ff_m40.params"),
+];
 
 /// The [I] inputs a set at a corner other than TT 25 °C adds: name and
 /// source.
@@ -278,6 +280,8 @@ pub struct Pick {
     pub cmos: Pair,
     /// E_cell at SS 125 °C over E_cell at TT 25 °C, low and high end.
     pub hot: Pair,
+    /// E_cell at this corner over E_cell at TT 25 °C, low and high end.
+    pub ratio: Pair,
     /// The η points (rounded to 4 places): lowest locked run, main low,
     /// main high.
     pub eta: [f64; 3],
@@ -414,6 +418,7 @@ pub fn pick(i: &Inputs, hz: f64, corner: Corner) -> Result<Pick, String> {
         d: (r.0 * dlv.0, r.1 * dlv.1),
         cmos: (pj.0 * 1e-12, pj.1 * 1e-12),
         hot: rising(hot.0 / tt.0, hot.1 / tt.1),
+        ratio: rising(e.0 / tt.0, e.1 / tt.1),
         eta,
         slice,
         memory: exch::word(i.exch, hz, ends, r)?,
@@ -429,6 +434,15 @@ fn corner_sets(hz: f64) -> Vec<String> {
         .filter(|s| s.0 == hz)
         .map(|s| set_name(pick, s.1))
         .collect()
+}
+
+/// `xs` as a list: `a`, `a and b`, `a, b and c`.
+fn listed(xs: &[String]) -> String {
+    match xs.split_last() {
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        None => String::new(),
+    }
 }
 
 /// What no figure of the set at `p` (pick `hz`, `corner`) includes; `held`
@@ -449,24 +463,27 @@ pub fn omitted(p: &Pick, hz: f64, corner: Corner, held: &[(String, String)]) -> 
         None => "the data memory beyond its [I] class cost".to_string(),
     };
     let runs: Vec<String> = held.iter().map(|(c, t)| format!("{c} {t} °C")).collect();
-    let runs = match runs.split_last() {
-        Some((last, [])) => last.clone(),
-        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
-        None => "no corner".to_string(),
+    let runs = match runs.is_empty() {
+        true => "no corner".to_string(),
+        false => listed(&runs),
     };
     let (lo, hi) = p.hot;
+    let (c, t) = corner;
     let corners = match (corner == TYPICAL, corner_sets(hz).as_slice()) {
         (true, []) => format!(
             "every corner but TT 25 °C (at SS 125 °C E_cell is {lo:.1}..{hi:.1}x; no set at this pick)"
         ),
+        (true, [set]) => format!(
+            "every corner but TT 25 °C (at SS 125 °C E_cell is {lo:.1}..{hi:.1}x: the set {set})"
+        ),
         (true, sets) => format!(
-            "every corner but TT 25 °C (at SS 125 °C E_cell is {lo:.1}..{hi:.1}x: the set {})",
-            sets.join(", ")
+            "every corner but TT 25 °C (at SS 125 °C E_cell is {lo:.1}..{hi:.1}x; the corner sets {})",
+            listed(sets)
         ),
         (false, _) => format!(
-            "every corner but {} {} °C, and this corner's effect on eta, r, the memory class and E_CMOS (TT 25 °C values here, [I]; \
-             at SS 125 °C E_cell is {lo:.1}..{hi:.1}x TT 25 °C's)",
-            corner.0, corner.1
+            "every corner but {c} {t} °C, and this corner's effect on eta, r, the memory class and E_CMOS (TT 25 °C values here, [I]; \
+             at {c} {t} °C E_cell is {:.2}..{:.2}x TT 25 °C's)",
+            p.ratio.0, p.ratio.1
         ),
     };
     format!(

@@ -10,7 +10,7 @@ D/E_CMOS  4.1521e-1..2.0991e0  [SIM on I]  the C_T·V² per step: clocks' delive
 
 eta  0.9624,0.9768,0.9826  [SIM on I]  the #18 bank at 1 MHz (PR #296, #142's basis): lowest locked run 0.9624 (Q models, alternating trace), main gcd runs 0.9768..0.9826 (class-cost ends, driver efficiency 0.5..0.8 [I])
 
-omitted  instruction fetch and decode and the control logic; the data memory beyond its [I] class cost; every corner but TT 25 °C (at SS 125 °C E_cell is 22.6..22.7x; no set at this pick); the datapath runs hold TT 25 °C, SS -40 °C and SS 125 °C only; the 100 MHz pick (no bank run, no p90 pick)
+omitted  instruction fetch and decode and the control logic; the data memory beyond its [I] class cost; every corner but TT 25 °C (at SS 125 °C E_cell is 22.6..22.7x; no set at this pick); the datapath runs hold TT 25 °C, SS -40 °C, SS 125 °C and FF -40 °C only; the 100 MHz pick (no bank run, no p90 pick)
 
 assume  levels-7/4  the 4-level #20 slice scaled by 7/4 to a 32-bit prefix tree's 7 levels, at both ends: a level count, not a bound
 assume  held-bits  992 held bits (r1-r31 x 32) to Baseline A's 1953 flops, a proxy for Recant-Core's pipeline and control state

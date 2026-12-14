@@ -1,0 +1,105 @@
+procedure pclause
+  call new_node;
+  qcq <=> sn;
+  nt[qcq] ^= pp;
+  qcf ^= pp;
+  qcm ^= qcl;
+  call advance;
+  call pexpr;
+  na[qcq] ^= res;
+  burn res;
+  tpn ^= na[qcq];
+  call xplace;
+  qck ^= nk[tpn];
+  qcx ^= qcz == 0 && qck == N_NAME && ((cur >= T_ROTL && cur <= T_SWAP) || cur == T_EQ);
+  burn qck;
+  burn qcz;
+  burn tpn;
+  if qcx then
+    nc[qcq] ^= 1;
+    qcw ^= cur;
+    burn qcf;
+    qcf ^= pp;
+    call advance;
+    call pexpr;
+    if qcw == T_SWAP then
+      call pswap
+    fi qcw == T_SWAP;
+    nb[qcq] ^= res;
+    burn res;
+    burn qcw
+  fi qcx;
+  burn qcx;
+  qcm ^= qcl;
+  burn qcf;
+  if qch == 0 then
+    qch ^= qcq
+  else
+    nx[qct] ^= qcq
+  fi qch == qcq;
+  burn qct;
+  qct <=> qcq
+
+procedure pswap
+  qcg ^= res;
+  qck ^= nk[qcg];
+  qcy ^= nos[qcg];
+  from qcg == res do
+    skip
+  loop
+    burn qcy;
+    qcv ^= na[qcg];
+    burn qcg;
+    qcg <=> qcv;
+    burn qck;
+    qck ^= nk[qcg];
+    qcy ^= nos[qcg]
+  until qck != N_BIN || qcy != 0;
+  tpn ^= qcg;
+  call xplace;
+  qcd ^= qcz == 0 && (qcg != res || qck == N_IDX);
+  if qcd then
+    qcb ^= nt[qcg];
+    qcv ^= nph[qcg];
+    burn pp;
+    pp ^= qcb + 2 * qcv + 1;
+    qcp ^= 1;
+    call refuse
+  fi qcd;
+  if qcz then
+    call refuse
+  fi qcz;
+  burn qcd;
+  burn qcz;
+  burn tpn;
+  burn qcy;
+  burn qck;
+  burn qcg
+
+procedure pclauses
+  qcl ^= 1;
+  from qcn == 0 do
+    skip
+  loop
+    qcn += 1;
+    call pclause
+  until cur != T_REQ && cur != T_ENS;
+  burn qcn;
+  qcl ^= 1;
+  ncl[prn] ^= qch;
+  burn qch;
+  burn qct
+
+procedure ploop
+  qcl ^= 2;
+  from qcn == 0 do
+    skip
+  loop
+    qcn += 1;
+    call pclause
+  until cur != T_INV && cur != T_DEC;
+  burn qcn;
+  qcl ^= 2;
+  ncl[sq] ^= qch;
+  burn qch;
+  burn qct

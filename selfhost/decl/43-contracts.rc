@@ -1,0 +1,12 @@
+const T_REQ = 78
+const T_ENS = 79
+const T_OLD = 82
+const T_INV = 100
+const T_DEC = 101
+const T_M = 94
+
+array ncl[NODE_MAX]
+array nol[NODE_MAX]
+array ndp[NODE_MAX]
+
+qcm qcl qdm qsv qcin qdx qpv qpg qpy qcf qcp qcr qcq qch qct qcn qcv qck qcx qcw qcg qcz qcb qcd qcpa qcs qcde qcy qcgl qcol qcbs qcn2 qcrm qce qcr0 qcr1 qcr2

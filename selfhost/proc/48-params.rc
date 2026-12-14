@@ -93,7 +93,7 @@ procedure punbind
 
 procedure rnote
   zv2 ^= nv[rqn];
-  if zv2 >= PBASE then
+  if zv2 >= PBASE && qcrm == 0 then
     lim ^= nprl + 1 >= NODE_MAX;
     if lim then
       rt ^= ntok;
@@ -108,7 +108,7 @@ procedure rnote
       pwr[zv2 - PBASE] += zo == 0;
       burn zo
     fi rqw
-  fi zv2 >= PBASE;
+  fi zv2 >= PBASE && qcrm == 0;
   burn zv2;
   burn rqw;
   burn rqn

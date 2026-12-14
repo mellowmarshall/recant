@@ -7,7 +7,7 @@ procedure xpeek
   tun ^= te & 1;
   pc ^= tcode;
   call prec_of;
-  go ^= tcode != 0 && tcode != T_LP && (tun || pr >= bp);
+  go ^= tcode != 0 && tcode != T_LP && tcode != T_LB && tcode != T_OLD && (tun || pr >= bp);
   burn pr;
   burn pc;
   burn tun;
@@ -56,12 +56,19 @@ procedure xreduce_to
   burn rn
 
 procedure xarg
-  xa ^= (cur == T_LP) + 2 * (cur == T_NOT || cur == T_TILDE || cur == T_MINUS) + 3 * (cur == C_NAME || cur == C_NUM);
+  xa ^= (cur == T_LP) + 2 * (cur == T_NOT || cur == T_TILDE || cur == T_MINUS) + 3 * (cur == C_NAME || cur == C_NUM || (cur == T_M && qcm != 0)) + 4 * (cur == T_OLD && qcm != 0);
   lim ^= !(osp + 1 < STK_MAX && vsp + 1 < STK_MAX);
   if lim then
     call refuse
   fi lim;
   burn lim;
+  te ^= os[osp - 1];
+  qck ^= tc[te >> 1];
+  burn te;
+  if qck == T_OLD && cur != C_NAME then
+    call refuse
+  fi qck == T_OLD && cur != C_NAME;
+  burn qck;
   if xa == 0 then
     call refuse
   fi xa == 0;
@@ -91,26 +98,100 @@ procedure xarg
       burn zph
     fi vn;
     burn vn;
-    if cur == T_LB then
+    if cur == T_LB && qcm == 0 then
       rt ^= nt[sn];
       call refuse_at
-    fi cur == T_LB;
+    fi cur == T_LB && qcm == 0;
+    qcv ^= nk[sn];
+    qcb ^= cur == T_LB && qcv == N_NAME;
+    burn qcv;
+    if qcb then
+      os[osp] ^= pp * 2;
+      osp += 1;
+      pdep += 1;
+      wop ^= 1;
+      call advance
+    fi qcb;
+    burn qcb;
     burn sn
   fi xa == 3;
+  if xa == 4 then
+    qcz ^= tc[pp + 1];
+    qcz ^= T_LP;
+    if qcz != 0 then
+      call refuse
+    fi qcz != 0;
+    burn qcz;
+    os[osp] ^= pp * 2;
+    osp += 1;
+    pdep += 1;
+    call advance;
+    call advance
+  fi xa == 4;
   burn xa
 
+procedure xplace
+  qpv ^= nk[tpn];
+  qpg ^= nos[tpn];
+  qpy ^= nol[tpn];
+  qcz ^= !((qpv == N_NAME || qpv == N_IDX) && qpg == 0 && qpy == 0);
+  burn qpy;
+  burn qpg;
+  burn qpv
+
+procedure xclose
+  qck ^= tc[te >> 1];
+  qcz ^= !((cur == T_RP && (qck == T_LP || qck == T_OLD)) || (cur == T_RB && qck == T_LB));
+  if qcz then
+    call refuse
+  fi qcz;
+  burn qcz;
+  tpn ^= vs[vsp - 1];
+  if qck == T_LP then
+    tpo ^= nos[tpn];
+    nos[tpn] ^= tpo ^ ((te >> 1) + 1);
+    burn tpo
+  fi qck == T_LP;
+  if qck == T_OLD then
+    call xplace;
+    if qcz then
+      call refuse
+    fi qcz;
+    burn qcz;
+    nol[tpn] ^= (te >> 1) + 1
+  fi qck == T_OLD;
+  if qck == T_LB then
+    vsp -= 1;
+    vs[vsp] ^= tpn;
+    qcv ^= vs[vsp - 1];
+    nk[qcv] += N_IDX - N_NAME;
+    na[qcv] ^= tpn;
+    nfs[tpn] ^= (te >> 1) + 1;
+    burn qcv
+  fi qck == T_LB;
+  burn tpn;
+  burn qck
+
 procedure xop
+  te ^= os[osp - 1];
+  qck ^= tc[te >> 1];
+  burn te;
+  if qck == T_OLD && cur != T_RP then
+    call refuse
+  fi qck == T_OLD && cur != T_RP;
+  burn qck;
   pc ^= cur;
   call prec_of;
   bp ^= pr;
   burn pr;
   burn pc;
-  xb ^= (bp != 0) + 2 * (bp == 0 && cur == T_RP && pdep != 0) + 3 * (bp == 0 && (cur != T_RP || pdep == 0));
+  xb ^= (bp != 0) + 2 * (bp == 0 && (cur == T_RP || cur == T_RB) && pdep != 0) + 3 * (bp == 0 && ((cur != T_RP && cur != T_RB) || pdep == 0));
   if xb == 1 then
     call xreduce_to;
     if bp == 3 then
       bad ^= cf[pdep];
       if bad then
+        qcp ^= pdep == 0;
         call refuse
       fi bad;
       burn bad;
@@ -121,6 +202,12 @@ procedure xop
       cf[pdep] ^= tq;
       burn tq
     fi bp <= 2;
+    qcd ^= qcm != 0 && pdep == 0;
+    if qcd then
+      burn qcf;
+      qcf ^= pp
+    fi qcd;
+    burn qcd;
     os[osp] ^= pp * 2;
     osp += 1;
     wop ^= 1;
@@ -131,11 +218,7 @@ procedure xop
     osp -= 1;
     te ^= os[osp];
     os[osp] ^= te;
-    tpn ^= vs[vsp - 1];
-    tpo ^= nos[tpn];
-    nos[tpn] ^= tpo ^ ((te >> 1) + 1);
-    burn tpo;
-    burn tpn;
+    call xclose;
     burn te;
     tq ^= cf[pdep];
     cf[pdep] ^= tq;

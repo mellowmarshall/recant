@@ -122,6 +122,7 @@ procedure cstep
   burn cn
 
 procedure ceval
+  call cdeep;
   cie ^= cx;
   call cpushi;
   from cn2 == 0 do

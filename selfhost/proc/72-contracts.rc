@@ -1,0 +1,221 @@
+procedure kname
+  rtok ^= nt[rnode];
+  call rlook;
+  qcy ^= ival[rid];
+  qcgl ^= ((rkd == K_VAR || rkd == K_REC) && qcy < nvar) || rkd == K_ARRAY;
+  burn qcy;
+  qcb ^= tc[rtok];
+  qcol ^= nol[rnode];
+  if qcol != 0 then
+    qcy ^= qcs == T_REQ || rkd == K_CONST;
+    if qcy then
+      rt ^= qcol - 1;
+      call tnote
+    fi qcy;
+    burn qcy
+  fi qcol != 0;
+  qcy ^= (qcgl && qcpa != 0) || rkd == 0 || qcb == T_M;
+  qcz ^= nph[rnode];
+  qcz += rkd == K_REC;
+  vb ^= nph[rnode];
+  vb += rkd == K_REC || rkd == K_ARRAY || rkd == K_STYPE;
+  burn rkd;
+  burn rid;
+  if qcy then
+    rt ^= rtok;
+    call tnote;
+    ner[rnode] ^= qcb != T_M
+  fi qcy;
+  if rk == N_IDX then
+    if qcy == 0 then
+      if qcz != 0 then
+        call kpath
+      else
+        call karray
+      fi qcz != 0
+    fi qcy == 0;
+    rwe ^= rnode;
+    rwq ^= 1;
+    call rpush;
+    rwe ^= na[rnode];
+    call rpush
+  else
+    if qcy == 0 then
+      if vb != 0 then
+        call rexpath
+      else
+        call rexname
+      fi vb != 0
+    fi qcy == 0
+  fi rk == N_IDX;
+  burn vb;
+  burn qcz;
+  burn qcy;
+  burn qcol;
+  burn qcb;
+  burn qcgl;
+  burn rtok
+
+procedure karray
+  call rlook;
+  if rkd != K_ARRAY then
+    rt ^= rtok;
+    call tnote;
+    ner[rnode] ^= 1
+  else
+    rv ^= ival[rid];
+    nv[rnode] ^= rv;
+    burn rv;
+    rv ^= ilen[rid];
+    nw[rnode] ^= rv;
+    burn rv;
+    tyk ^= ity[rid];
+    ny[rnode] ^= tyk;
+    burn tyk
+  fi rkd != K_ARRAY;
+  burn rkd;
+  burn rid
+
+procedure kpath
+  vpn ^= rnode;
+  call rpath;
+  burn vpn;
+  if vrc != 2 then
+    call rpat;
+    call tnote;
+    ner[rnode] ^= 1
+  else
+    nv[rnode] ^= vrs;
+    nw[rnode] ^= vrl;
+    ny[rnode] ^= vrt
+  fi vrc != 2;
+  call rpdone
+
+procedure kstep
+  call rpop;
+  rk ^= nk[rnode];
+  if rph == 1 then
+    tx ^= na[rnode];
+    call tindex
+  else
+    if rk == N_NUM then
+      call rexpr
+    fi rk == N_NUM;
+    if rk == N_NAME || rk == N_IDX then
+      call kname
+    fi rk == N_NAME || rk == N_IDX;
+    if rk == N_BIN then
+      rwe ^= nb[rnode];
+      call rpush
+    fi rk == N_BIN;
+    if rk == N_UN || rk == N_BIN then
+      rwe ^= na[rnode];
+      call rpush
+    fi rk == N_UN || rk == N_BIN
+  fi rph == 1;
+  burn rk;
+  burn rph;
+  burn rnode
+
+procedure kclause
+  qsv <=> tmin;
+  qcy ^= nt[qcq];
+  qcs ^= tc[qcy];
+  burn qcy;
+  qcin ^= qcs <= T_ENS;
+  if qcs == T_DEC then
+    if qcde != 0 then
+      rt ^= nt[qcq];
+      call tnote
+    fi qcde != 0;
+    qcde += 1
+  fi qcs == T_DEC;
+  qcx ^= nc[qcq];
+  if qcx != 0 then
+    qcy ^= na[qcq];
+    rt ^= nfs[qcy];
+    burn qcy;
+    call tnote
+  else
+    call kbody
+  fi qcx != 0;
+  burn qcx;
+  qcin ^= qcs <= T_ENS;
+  call kmerge;
+  burn qcs
+
+procedure kbody
+  qcbs ^= rsp;
+  rwe ^= na[qcq];
+  call rpush;
+  qcrm ^= 1;
+  from qcn2 == 0 do
+    skip
+  loop
+    qcn2 += 1;
+    call kstep
+  until rsp == qcbs;
+  qcrm ^= 1;
+  burn qcn2;
+  burn qcbs;
+  tx ^= na[qcq];
+  if qcs == T_DEC then
+    tyat ^= nfs[tx];
+    call tyeval;
+    call x7nar;
+    terr ^= tg == TY0 + 1;
+    call tyfail;
+    burn tyat;
+    burn tvl;
+    burn tg
+  else
+    call tcond
+  fi qcs == T_DEC
+
+procedure kmerge
+  qdx ^= qcs <= T_ENS && tmin != 0 && (qdm == 0 || tmin < qdm);
+  if qdx then
+    burn qdm;
+    qdm ^= tmin
+  fi qdx;
+  burn qdx;
+  qdx ^= qsv != 0 && (tmin == 0 || qsv < tmin);
+  if qdx then
+    burn tmin;
+    tmin ^= qsv
+  fi qdx;
+  burn qdx;
+  burn qsv
+
+procedure kclauses
+  qcpa ^= nb[gid];
+  qce ^= qcq != 0;
+  if qce then
+    from qcn == 0 do
+      skip
+    loop
+      qcn += 1;
+      call kclause;
+      qcy ^= nx[qcq];
+      burn qcq;
+      qcq <=> qcy
+    until qcq == 0;
+    burn qcn
+  fi qce;
+  burn qce;
+  burn qcde;
+  burn qcpa
+
+procedure kprocs
+  qcq ^= ncl[gid];
+  call kclauses
+
+procedure kloop
+  qcr0 <=> rnode;
+  qcr1 <=> rk;
+  qcr2 <=> rph;
+  qcq ^= ncl[qcr0];
+  call kclauses;
+  qcr0 <=> rnode;
+  qcr1 <=> rk;
+  qcr2 <=> rph

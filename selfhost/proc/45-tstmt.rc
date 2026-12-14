@@ -189,6 +189,9 @@ procedure tstmt
     fi rph == PH_C;
     call tcond
   fi rph != PH_TY;
+  if rph == PH_C && rk == S_FROM then
+    call kloop
+  fi rph == PH_C && rk == S_FROM;
   if rph == PH_TY && (rk == S_UPD || rk == S_SWAP) then
     call tupd
   fi rph == PH_TY && (rk == S_UPD || rk == S_SWAP);

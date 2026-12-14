@@ -1,17 +1,27 @@
-#![doc = "`recant bench --engine native [--against REF.c]` (#1984): wall-clock runs of a program's native build, and of a C reference given the same input words as decimal arguments, whose `out [...]` line must equal the program's output."]
+#![doc = "`recant bench --engine native [--against REF.c]` (#1984): runs of a program's native build, timed in CPU time (user plus system, #2122) and wall time, and of a C reference given the same input words as decimal arguments and run alternately with it, whose `out [...]` line must equal the program's output."]
 
 use super::args::{Args, Format};
 use super::stats::{Stats, stats};
+use crate::cpu_time::{Spent, Timer};
 use crate::exit::Exit;
 use crate::stages::{self, fail};
 use recant_mir::ir::Module;
 use recant_syntax::render::string;
 use std::process::Command;
-use std::time::Instant;
 
 struct Timed {
-    stats: Stats,
-    output: Vec<u32>,
+    cpu: Stats,
+    wall: Stats,
+}
+
+impl Timed {
+    fn of(spent: &[Spent]) -> Self {
+        let ns = |f: fn(&Spent) -> u64| stats(spent.iter().map(f).collect(), 0);
+        Timed {
+            cpu: ns(|s| s.cpu_ns),
+            wall: ns(|s| s.wall_ns),
+        }
+    }
 }
 
 struct Reference<'a> {
@@ -41,10 +51,11 @@ impl Reference<'_> {
             .collect()
     }
 
-    fn run(&self) -> Result<Vec<u32>, String> {
-        let o = Command::new(&self.bin)
-            .args(&self.argv)
-            .output()
+    fn run(&self, timer: &Timer) -> Result<(Vec<u32>, Spent), String> {
+        let mut cmd = Command::new(&self.bin);
+        cmd.args(&self.argv);
+        let (o, spent) = timer
+            .output(&cmd)
             .map_err(|e| format!("{}: {e}", self.path))?;
         if !o.status.success() {
             return Err(format!(
@@ -52,7 +63,7 @@ impl Reference<'_> {
                 self.path, o.status
             ));
         }
-        self.words(&o.stdout)
+        Ok((self.words(&o.stdout)?, spent))
     }
 }
 
@@ -64,19 +75,6 @@ fn reference<'a>(a: &Args, path: &'a str) -> Result<Reference<'a>, Exit> {
     Ok(Reference { path, bin, argv })
 }
 
-fn sample(
-    samples: &mut Vec<u64>,
-    keep: bool,
-    run: impl FnOnce() -> Result<Vec<u32>, String>,
-) -> Result<Vec<u32>, String> {
-    let t = Instant::now();
-    let out = run()?;
-    if keep {
-        samples.push(u64::try_from(t.elapsed().as_nanos()).unwrap_or(u64::MAX));
-    }
-    Ok(out)
-}
-
 fn ms(ns: u64) -> String {
     format!("{:.3} ms", ns as f64 / 1e6)
 }
@@ -85,53 +83,75 @@ fn ratio(n: u64, c: u64) -> f64 {
     n as f64 / c.max(1) as f64
 }
 
-fn json(a: &Args, name: &str, native: &Timed, reference: Option<&Timed>) -> String {
-    let timing = |t: &Timed| {
+fn pair(f: impl Fn(&Stats) -> String, t: &Timed) -> String {
+    format!("{{\"cpu\":{},\"wall\":{}}}", f(&t.cpu), f(&t.wall))
+}
+
+fn json(a: &Args, name: &str, output: &[u32], native: &Timed, reference: Option<&Timed>) -> String {
+    let timing = |s: &Stats| {
         format!(
             "{{\"min_ns\":{},\"median_ns\":{},\"mean_ns\":{},\"max_ns\":{}}}",
-            t.stats.min_ns, t.stats.median_ns, t.stats.mean_ns, t.stats.max_ns
+            s.min_ns, s.median_ns, s.mean_ns, s.max_ns
         )
     };
     let (against, refs, ratios) = match (a.against.as_deref(), reference) {
-        (Some(p), Some(r)) => (
-            string(p),
-            timing(r),
-            format!(
-                "{{\"min\":{:.4},\"median\":{:.4}}}",
-                ratio(native.stats.min_ns, r.stats.min_ns),
-                ratio(native.stats.median_ns, r.stats.median_ns)
-            ),
-        ),
+        (Some(p), Some(r)) => {
+            let of = |n: &Stats, c: &Stats| {
+                format!(
+                    "{{\"min\":{:.4},\"median\":{:.4}}}",
+                    ratio(n.min_ns, c.min_ns),
+                    ratio(n.median_ns, c.median_ns)
+                )
+            };
+            let ratios = format!(
+                "{{\"cpu\":{},\"wall\":{}}}",
+                of(&native.cpu, &r.cpu),
+                of(&native.wall, &r.wall)
+            );
+            (string(p), pair(timing, r), ratios)
+        }
         _ => ("null".into(), "null".into(), "null".into()),
     };
-    let out: Vec<String> = native.output.iter().map(u32::to_string).collect();
+    let out: Vec<String> = output.iter().map(u32::to_string).collect();
     format!(
-        "{{\"schema\":\"recant.bench.native.v1\",\"file\":{},\"against\":{against},\"iterations\":{},\"warmup\":{},\"native\":{},\"reference\":{refs},\"ratio\":{ratios},\"output\":[{}]}}\n",
+        "{{\"schema\":\"recant.bench.native.v2\",\"file\":{},\"against\":{against},\"iterations\":{},\"warmup\":{},\"native\":{},\"reference\":{refs},\"ratio\":{ratios},\"output\":[{}]}}\n",
         string(name),
         a.iterations,
         a.warmup,
-        timing(native),
+        pair(timing, native),
         out.join(",")
     )
 }
 
+fn line(t: &Timed) -> String {
+    format!(
+        "cpu min {}, median {}; wall min {}, median {}",
+        ms(t.cpu.min_ns),
+        ms(t.cpu.median_ns),
+        ms(t.wall.min_ns),
+        ms(t.wall.median_ns)
+    )
+}
+
 fn human(a: &Args, name: &str, native: &Timed, reference: Option<&Timed>) -> String {
-    let s = &native.stats;
     let mut o = format!(
-        "native {name}: min {}, median {} ({} runs after {} warmup)\n",
-        ms(s.min_ns),
-        ms(s.median_ns),
+        "native {name}: {} ({} runs after {} warmup)\n",
+        line(native),
         a.iterations,
         a.warmup
     );
     if let (Some(p), Some(r)) = (a.against.as_deref(), reference) {
-        let c = &r.stats;
-        o += &format!("C {p}: min {}, median {}\n", ms(c.min_ns), ms(c.median_ns));
-        o += &format!(
-            "native/C: min {:.3}, median {:.3}\n",
-            ratio(s.min_ns, c.min_ns),
-            ratio(s.median_ns, c.median_ns)
-        );
+        o += &format!("C {p}: {}\n", line(r));
+        for (k, n, c) in [
+            ("cpu", &native.cpu, &r.cpu),
+            ("wall", &native.wall, &r.wall),
+        ] {
+            o += &format!(
+                "native/C {k}: min {:.3}, median {:.3}\n",
+                ratio(n.min_ns, c.min_ns),
+                ratio(n.median_ns, c.median_ns)
+            );
+        }
     }
     o
 }
@@ -141,17 +161,18 @@ pub(super) fn command(a: &Args, name: &str, m: &Module, start: &[u32]) -> Result
     let msize = crate::native_run::store_memory(m, start);
     let mut program = crate::native_run::build(m, msize).map_err(|e| fail(Exit::Compile, e))?;
     let reference = a.against.as_deref().map(|p| reference(a, p)).transpose()?;
+    let timer = Timer::new().map_err(|e| fail(Exit::Compile, e))?;
     let diag = |e: String| fail(Exit::Diagnostics, format!("{name}: {e}"));
-    let native = |p: &mut crate::native_run::Native| -> Result<Vec<u32>, String> {
-        let (line, exit, _, out) = p.run(false, start, &a.input)?;
+    let mut native = || -> Result<(Vec<u32>, Spent), String> {
+        let ((line, exit, _, out), spent) = program.run_timed(&timer, start, &a.input)?;
         match exit {
-            Exit::Ok => Ok(out),
+            Exit::Ok => Ok((out, spent)),
             _ => Err(format!("the native run stopped: {line}")),
         }
     };
-    let want = native(&mut program).map_err(diag)?;
+    let (want, _) = native().map_err(diag)?;
     if let Some(r) = &reference {
-        let got = r.run().map_err(diag)?;
+        let (got, _) = r.run(&timer).map_err(diag)?;
         if got != want {
             return Err(diag(format!(
                 "the native output {want:?} differs from the reference output {got:?}"
@@ -160,23 +181,24 @@ pub(super) fn command(a: &Args, name: &str, m: &Module, start: &[u32]) -> Result
     }
     let (mut ns, mut cs) = (Vec::new(), Vec::new());
     for i in 0..a.warmup + a.iterations {
-        let keep = i >= a.warmup;
-        let out = sample(&mut ns, keep, || native(&mut program)).map_err(diag)?;
-        let reference_out = match &reference {
-            Some(r) => Some(sample(&mut cs, keep, || r.run()).map_err(diag)?),
-            None => None,
-        };
-        if out != want || reference_out.is_some_and(|o| o != want) {
+        let (out, n) = native().map_err(diag)?;
+        let c = reference
+            .as_ref()
+            .map(|r| r.run(&timer))
+            .transpose()
+            .map_err(diag)?;
+        if out != want || c.as_ref().is_some_and(|(o, _)| *o != want) {
             return Err(diag("a timed run gave a different output".into()));
         }
+        if i >= a.warmup {
+            ns.push(n);
+            cs.extend(c.map(|(_, s)| s));
+        }
     }
-    let timed = |samples: Vec<u64>| Timed {
-        stats: stats(samples, 0),
-        output: want.clone(),
-    };
-    let (native, reference) = (timed(ns), reference.map(|_| timed(cs)));
+    let native = Timed::of(&ns);
+    let reference = reference.map(|_| Timed::of(&cs));
     let text = match a.format {
-        Format::Json => json(a, name, &native, reference.as_ref()),
+        Format::Json => json(a, name, &want, &native, reference.as_ref()),
         _ => human(a, name, &native, reference.as_ref()),
     };
     stages::say(&text)?;

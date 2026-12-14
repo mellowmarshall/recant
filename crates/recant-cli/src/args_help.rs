@@ -187,11 +187,12 @@ pub fn usage() -> String {
              grows. Latency is never gated. - reads the one source from stdin, after -- it is
              a file named -; --stdin-filepath PATH names stdin in diagnostics, refusals,
              reports and JSON and resolves its imports and project from PATH's directory.
-             --engine native times the native build instead (wall clock, process start
-             included); --against REF.c also builds and times a C99 reference, run with the
-             input words as decimal arguments, alternating with the native runs, whose one
-             `out [w, ...]` line must equal the program's output; --json schema is
-             recant.bench.native.v1. A missing REF.c exits 7 and a REF.c cc refuses exits 6.
+             --engine native times the native build instead, in CPU time (user plus system of
+             the process) and wall time; --against REF.c also builds and times a C99
+             reference, run with the input words as decimal arguments, alternating with the
+             native runs, whose one `out [w, ...]` line must equal the program's output, and
+             reports native/C for both; --json schema is recant.bench.native.v2. A missing
+             REF.c exits 7 and a REF.c cc refuses exits 6.
   repl       edition 2027 scratchpad: evaluate constant expressions, add definitions (kept
              only when the session still checks), :set typed paths in the live store,
              :state, :run and :back statements on R-MIR, :mir, :cost, :load, :save,

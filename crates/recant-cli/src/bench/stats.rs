@@ -2,7 +2,7 @@ use super::run::{Bench, Counts};
 use std::hint::black_box;
 use std::time::Instant;
 
-#[doc = "Wall-clock statistics over the timed samples, in nanoseconds."]
+#[doc = "Statistics over the timed samples (wall or CPU time), in nanoseconds."]
 #[derive(Clone, Debug, PartialEq)]
 pub struct Stats {
     pub min_ns: u64,

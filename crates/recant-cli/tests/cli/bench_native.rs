@@ -2,10 +2,11 @@ use crate::support::{Ran, recant_native};
 use recant_cli::exit::Exit;
 use std::path::{Path, PathBuf};
 
-const BOUND: f64 = 3.0;
-const LANE_BOUND: f64 = 2.0;
-const UNDONE_BOUND: f64 = 2.0;
-const WIDE_BOUND: f64 = 8.0;
+const BOUND: f64 = 1.5;
+const SORT_BOUND: f64 = 2.6;
+const LANE_BOUND: f64 = 1.6;
+const UNDONE_BOUND: f64 = 1.9;
+const WIDE_BOUND: f64 = 7.0;
 const WIDE: &str = "ekf_step.rc";
 
 fn bench(name: &str) -> String {
@@ -34,12 +35,15 @@ fn field<'a>(json: &'a str, key: &str) -> &'a str {
     &rest[..end]
 }
 
-fn ratio_min(json: &str) -> f64 {
-    let (_, rest) = json
-        .split_once("\"ratio\":{\"min\":")
+fn ratio(json: &str, clock: &str, stat: &str) -> f64 {
+    let (_, ratios) = json
+        .split_once("\"ratio\":")
         .unwrap_or_else(|| panic!("no ratio in {json}"));
-    let end = rest.find(',').expect("the end of the ratio");
-    rest[..end].parse().expect("a ratio")
+    let (_, of) = ratios
+        .split_once(&format!("\"{clock}\":"))
+        .unwrap_or_else(|| panic!("no {clock} ratio in {json}"));
+    let of = &of[..of.find('}').expect("the end of the ratio")];
+    field(of, stat).parse().expect("a ratio")
 }
 
 #[test]
@@ -58,16 +62,24 @@ fn native_bench_times_a_program_against_its_c_reference() {
     let r = run(&[&args[..], &["--iterations", "2", "--warmup", "0", "--json"]].concat());
     assert_eq!(r.code, Exit::Ok, "{r:?}");
     assert!(
-        r.out.starts_with("{\"schema\":\"recant.bench.native.v1\""),
+        r.out.starts_with("{\"schema\":\"recant.bench.native.v2\""),
         "{r:?}"
     );
     assert_eq!(field(&r.out, "iterations"), "2");
     assert!(r.out.contains("\"output\":[2298615326]"), "{r:?}");
-    let min: f64 = ratio_min(&r.out);
-    assert!(min > 0.0, "{r:?}");
+    for (clock, stat) in [
+        ("cpu", "min"),
+        ("cpu", "median"),
+        ("wall", "min"),
+        ("wall", "median"),
+    ] {
+        assert!(ratio(&r.out, clock, stat) > 0.0, "{clock} {stat}: {r:?}");
+    }
+    assert!(r.out.contains("\"native\":{\"cpu\":{\"min_ns\":"), "{r:?}");
     let human = run(&[&args[..], &["--iterations", "1", "--warmup", "0"]].concat());
     assert_eq!(human.code, Exit::Ok, "{human:?}");
-    assert!(human.out.contains("native/C: min "), "{human:?}");
+    assert!(human.out.contains("native/C cpu: min "), "{human:?}");
+    assert!(human.out.contains("native/C wall: min "), "{human:?}");
 }
 
 #[test]
@@ -144,6 +156,32 @@ fn native_bench_refuses_a_different_output_and_the_count_only_flags() {
     );
 }
 
+#[test]
+fn native_bench_reports_how_a_timed_reference_ended() {
+    let sip = bench("siphash.rc");
+    for (name, body, want) in [
+        ("exits.c", "return 3;", "exit status: 3"),
+        ("aborts.c", "abort();", "signal: 6"),
+    ] {
+        let src = format!("#include <stdlib.h>\nint main(void) {{ {body} }}\n");
+        let c = crate::support::Temp::with(name, &src);
+        let path = c.path().to_str().expect("path");
+        let r = run(&[
+            "bench",
+            &sip,
+            "--engine",
+            "native",
+            "--against",
+            path,
+            "--input",
+            "10",
+        ]);
+        assert_eq!(r.code, Exit::Diagnostics, "{name}: {r:?}");
+        assert!(r.err.contains("the reference exited with"), "{name}: {r:?}");
+        assert!(r.err.contains(want), "{name}: {r:?}");
+    }
+}
+
 fn vectors(files: &[String], want: &str) {
     for engine in ["mir", "native"] {
         let mut args = vec!["test"];
@@ -182,7 +220,7 @@ fn tier2_native_bench_corpus_stays_near_c() {
         ("siphash.rc", "siphash.c", "8000000", BOUND),
         ("chacha20_burn.rc", "chacha20.c", "300000", BOUND),
         ("chacha20_uncall.rc", "chacha20.c", "300000", BOUND),
-        ("bitonic8.rc", "bitonic8.c", "1000000", BOUND),
+        ("bitonic8.rc", "bitonic8.c", "1000000", SORT_BOUND),
         ("fft256.rc", "fft256.c", "20000", UNDONE_BOUND),
         ("wide64.rc", "wide64.c", "4000000", LANE_BOUND),
         (WIDE, "ekf_step.c", "30000", WIDE_BOUND),
@@ -204,10 +242,10 @@ fn tier2_native_bench_corpus_stays_near_c() {
             "--json",
         ]);
         assert_eq!(r.code, Exit::Ok, "{rc}: {r:?}");
-        let min = ratio_min(&r.out);
+        let cpu = ratio(&r.out, "cpu", "min");
         assert!(
-            min <= bound,
-            "{rc}: native/C {min} is over {bound}: {}",
+            cpu <= bound,
+            "{rc}: native/C CPU time {cpu} is over {bound}: {}",
             r.out
         );
     }

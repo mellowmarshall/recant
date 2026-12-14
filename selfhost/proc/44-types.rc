@@ -263,6 +263,9 @@ procedure tstep
   burn cn
 
 procedure tyeval
+  otx ^= tx;
+  call ofat;
+  burn otx;
   burn x7rl;
   burn x7rf;
   x7rf ^= nfs[tx];

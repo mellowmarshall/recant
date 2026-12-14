@@ -22,6 +22,16 @@ procedure tindex
   burn tvl;
   burn tg
 
+procedure tbound
+  tyat ^= nfs[tx];
+  call tyeval;
+  call x7nar;
+  terr ^= tg == TP || tg == TU + 2 || tg == TY0 + 1 || tg >= TY0 + 5 || tg == TWU || tg == TWI;
+  call tyfail;
+  burn tyat;
+  burn tvl;
+  burn tg
+
 procedure tcond
   tyat ^= nfs[tx];
   call tyeval;
@@ -268,11 +278,17 @@ procedure mwalk
     mwv += ck3 == N_IDX;
     if ck3 == N_NUM then
       ut ^= nt[cn];
-      call num_scan;
-      mwz += uv != 0 || x9h != 0;
-      burn ubad;
-      burn uv;
-      burn x9h;
+      ofv3 ^= tc[ut];
+      if ofv3 == C_NUM then
+        call num_scan;
+        mwz += uv != 0 || x9h != 0;
+        burn ubad;
+        burn uv;
+        burn x9h
+      else
+        call omwz
+      fi ofv3 == C_NUM;
+      burn ofv3;
       burn ut
     fi ck3 == N_NUM;
     if ck3 == N_UN || ck3 == N_BIN then

@@ -145,14 +145,22 @@ procedure cname
 
 procedure cleaf
   if ck3 == N_NUM then
-    ut ^= ctk;
-    call parse_num;
-    if x9h != 0 then
-      cpk ^= CK_WIDE
-    fi x9h != 0;
-    burn ut;
-    cpv <=> uv;
-    cph2 <=> x9h;
+    ofv3 ^= tc[ctk];
+    if ofv3 == C_NUM then
+      ut ^= ctk;
+      call parse_num;
+      if x9h != 0 then
+        cpk ^= CK_WIDE
+      fi x9h != 0;
+      burn ut;
+      cpv <=> uv;
+      cph2 <=> x9h
+    else
+      cpv ^= nv[cn];
+      cph2 ^= nvh[cn];
+      cpk ^= nct[cn]
+    fi ofv3 == C_NUM;
+    burn ofv3;
     if cex then
       call cexact
     fi cex;
@@ -211,6 +219,18 @@ procedure cstep
 
 procedure ceval
   call cdeep;
+  oxn ^= cx;
+  call ohas;
+  burn oxn;
+  burn oopn;
+  if ohc != 0 then
+    call ceval2
+  else
+    call ceval1
+  fi ohc != 0;
+  burn ohc
+
+procedure ceval1
   cie ^= cx * 2 + czr;
   call cpushi;
   from cn2 == 0 do

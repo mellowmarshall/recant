@@ -1,0 +1,210 @@
+procedure pfpush
+  lim ^= ofp + 1 >= STK_MAX;
+  if lim then
+    call refuse
+  fi lim;
+  burn lim;
+  ofo[ofp] ^= opw;
+  ofq[ofp] ^= opz;
+  ofs[ofp] ^= onp;
+  ofp += 1;
+  burn opz;
+  burn opw
+
+procedure pfappend
+  oq ^= ofp - 1;
+  ov ^= ofh[oq];
+  if ov == 0 then
+    ofh[oq] ^= sn
+  else
+    ow ^= oft[oq];
+    nx[ow] ^= sn;
+    burn ow
+  fi ov == 0;
+  burn ov;
+  ov ^= oft[oq];
+  oft[oq] ^= ov;
+  burn ov;
+  oft[oq] ^= sn;
+  ov ^= ofe[oq];
+  oq3 ^= ov != 0 && ofx1 == 0;
+  if oq3 then
+    ofx1 ^= nt[ov];
+    ofx1 += 1
+  fi oq3;
+  burn oq3;
+  burn ov;
+  burn oq
+
+procedure pfbody
+  opw ^= sq;
+  opz ^= 1;
+  call pfpush;
+  from opb == 0 do
+    skip
+  loop
+    opb += 1;
+    ozz ^= ost;
+    if ozz == 0 then
+      call pfstart
+    else
+      call pfafter
+    fi ozz == 0;
+    burn ozz
+  until ofp == 0;
+  burn opb;
+  burn ost
+
+procedure pfstart
+  opr ^= cur == T_RBR;
+  if opr then
+    call pfclose
+  else
+    call pfstmt
+  fi opr;
+  burn opr
+
+procedure pfafter
+  opa ^= (cur == T_RBR) + 2 * (cur == T_SEMI);
+  if opa == 2 then
+    from opn == 0 do
+      skip
+    loop
+      opn += 1;
+      call advance
+    until cur != T_SEMI;
+    burn opn
+  fi opa == 2;
+  opr ^= cur == T_RBR;
+  if opr then
+    call pfclose
+  else
+    if opa == 0 then
+      call pfnl;
+      if onl == 0 then
+        call refuse
+      fi onl == 0;
+      burn onl
+    fi opa == 0;
+    burn ost
+  fi opr;
+  burn opr;
+  burn opa
+
+procedure pfclose
+  call advance;
+  ofp -= 1;
+  opw ^= ofo[ofp];
+  ofo[ofp] ^= opw;
+  opz ^= ofq[ofp];
+  ofq[ofp] ^= opz;
+  opy ^= ofh[ofp];
+  ofh[ofp] ^= opy;
+  ov ^= oft[ofp];
+  oft[ofp] ^= ov;
+  burn ov;
+  ov ^= ofe[ofp];
+  ofe[ofp] ^= ov;
+  burn ov;
+  ofs2 ^= ofs[ofp];
+  ofs[ofp] ^= ofs2;
+  call pfscope;
+  burn ofs2;
+  if opz == 1 || opz == 2 || opz == 4 then
+    nb[opw] ^= opy
+  else
+    nc[opw] ^= opy
+  fi opz == 1 || opz == 2 || opz == 4;
+  burn opy;
+  burn ost;
+  ost ^= opz != 2;
+  oq2 ^= opz == 2;
+  if oq2 then
+    call pfelse
+  fi oq2;
+  burn oq2;
+  burn opz;
+  burn opw
+
+procedure pfscope
+  from oni == 0 do
+    skip
+  loop
+    oni += 1;
+    onp -= 1;
+    oxa ^= onm[onp];
+    onm[onp] ^= oxa;
+    burn oxa
+  until onp == ofs2;
+  burn oni
+
+procedure pfelse
+  if cur == T_ELSE then
+    call advance;
+    ope ^= (cur == T_IF) + 2 * (cur == T_LBR);
+    if ope == 0 then
+      call refuse
+    fi ope == 0;
+    if ope == 1 then
+      call new_node;
+      nc[opw] ^= sn;
+      osn <=> sn;
+      burn opw;
+      burn opz;
+      call pfif;
+      burn osn
+    fi ope == 1;
+    if ope == 2 then
+      call advance;
+      opz ^= 1;
+      call pfpush
+    fi ope == 2;
+    burn ope
+  else
+    ost ^= 1
+  fi ost == 0
+
+procedure pfstmt
+  ov ^= tc[pp + 1];
+  oas ^= cur == C_NAME && (ov == T_EQ || (ov >= 24 && ov <= 28) || (ov >= 117 && ov <= 123));
+  burn ov;
+  okw ^= (cur == T_LET) + 2 * (cur == T_IF) + 3 * (cur == T_WHILE) + 4 * (cur == T_FOR) + 5 * (cur == T_RETURN) + 6 * (cur == T_BREAK || cur == T_CONT);
+  opk2 ^= okw + 7 * (okw == 0 && oas) + 8 * (okw == 0 && !oas);
+  burn okw;
+  burn oas;
+  call new_node;
+  call pfappend;
+  osn <=> sn;
+  if opk2 == 1 then
+    call pflet
+  fi opk2 == 1;
+  if opk2 == 2 then
+    call pfif;
+    opv ^= 1
+  fi opk2 == 2;
+  if opk2 == 3 then
+    call pfwhile;
+    opv ^= 1
+  fi opk2 == 3;
+  if opk2 == 4 then
+    call pffor;
+    opv ^= 1
+  fi opk2 == 4;
+  if opk2 == 5 then
+    call pfret
+  fi opk2 == 5;
+  if opk2 == 6 then
+    nk[osn] ^= F_BRK + (cur == T_CONT);
+    nt[osn] ^= pp;
+    call advance
+  fi opk2 == 6;
+  if opk2 == 7 then
+    call pfset
+  fi opk2 == 7;
+  if opk2 == 8 then
+    call pfexpr
+  fi opk2 == 8;
+  ost ^= opv == 0;
+  burn opv;
+  burn opk2;
+  burn osn

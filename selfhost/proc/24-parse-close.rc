@@ -116,17 +116,26 @@ procedure pclose
 
 procedure pdecl1
   kc ^= cur;
+  ozf ^= tc[pp + 1];
+  ozf ^= T_FN;
+  if kc == T_CONST && ozf == 0 && modern then
+    kc ^= T_CONST ^ T_FN
+  fi kc == T_FN;
+  burn ozf;
   wty ^= kc >= T_BOOL && kc < T_BOOL + 9;
   if kc == T_EDITION then
     rt ^= pp + 1;
     call refuse_at
   fi kc == T_EDITION;
-  if kc != T_CONST && kc != T_ARRAY && kc != C_NAME && kc != T_STRUCT && !wty then
+  if kc != T_CONST && kc != T_ARRAY && kc != C_NAME && kc != T_STRUCT && kc != T_FN && !wty then
     call refuse
-  fi kc != T_CONST && kc != T_ARRAY && kc != C_NAME && kc != T_STRUCT && !wty;
+  fi kc != T_CONST && kc != T_ARRAY && kc != C_NAME && kc != T_STRUCT && kc != T_FN && !wty;
   vtk ^= pp;
   call new_node;
   sq <=> sn;
+  if kc == T_FN then
+    call pfdecl
+  fi kc == T_FN;
   if kc == T_STRUCT then
     call pstruct
   fi kc == T_STRUCT;
@@ -205,6 +214,7 @@ procedure parse
     call pdecl1
   until cur == T_PROC;
   burn rn3;
+  oprn ^= nn;
   from rn3 == 0 do
     skip
   loop
@@ -241,4 +251,8 @@ procedure parse
   fi lxe != 0;
   if mbad != 0 then
     call refuse
-  fi mbad != 0
+  fi mbad != 0;
+  if orde != 0 then
+    rt ^= orde - 1;
+    call refuse_at
+  fi orde != 0

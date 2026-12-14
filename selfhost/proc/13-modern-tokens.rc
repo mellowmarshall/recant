@@ -154,7 +154,7 @@ procedure mxopnd
   if mxa == 3 then
     call mcopy;
     call mpath;
-    mxs ^= 1
+    call mcallx
   fi mxa == 3;
   if mxa == 4 then
     call mcopy;
@@ -163,7 +163,7 @@ procedure mxopnd
   burn mxa
 
 procedure mxoper
-  mxa ^= (mk >= T_OROR && mk <= T_BIN_LAST) + 2 * ((mk == T_RP || mk == T_RB) && mxd != 0) + 3 * (mk == T_LB) + 4 * (mk == T_AS) + 5 * (mk == T_DOT);
+  mxa ^= (mk >= T_OROR && mk <= T_BIN_LAST) + 2 * ((mk == T_RP || mk == T_RB) && mxd != 0) + 3 * (mk == T_LB) + 4 * (mk == T_AS) + 5 * (mk == T_DOT) + 6 * (mk == T_COMMA && mxd != 0);
   if mxa == 0 then
     mxt ^= 1
   fi mxa == 0;
@@ -193,6 +193,10 @@ procedure mxoper
   if mxa == 5 then
     call mpath
   fi mxa == 5;
+  if mxa == 6 then
+    call mcopy;
+    mxs ^= 1
+  fi mxa == 6;
   burn mxa
 
 procedure mexpr

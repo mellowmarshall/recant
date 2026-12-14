@@ -14,12 +14,24 @@ procedure cgnote
 
 procedure cgleaf
   if ck3 == N_NUM then
-    ut ^= ctk;
-    call parse_num;
-    cpv <=> uv;
-    cph2 <=> x9h;
-    cpk ^= 4 * (cph2 != 0);
-    burn ut
+    ofv3 ^= tc[ctk];
+    if ofv3 == C_NUM then
+      ut ^= ctk;
+      call parse_num;
+      cpv <=> uv;
+      cph2 <=> x9h;
+      cpk ^= 4 * (cph2 != 0);
+      burn ut
+    else
+      czk ^= nct[cn];
+      cpk ^= (czk >= 2) + 4 * (czk == CK_WIDE);
+      if czk < 2 then
+        cpv ^= nv[cn];
+        cph2 ^= nvh[cn]
+      fi czk < 2;
+      burn czk
+    fi ofv3 == C_NUM;
+    burn ofv3
   fi ck3 == N_NUM;
   if ck3 == N_NAME || ck3 == N_IDX then
     cid ^= tid[ctk];

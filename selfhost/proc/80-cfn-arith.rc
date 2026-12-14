@@ -1,0 +1,102 @@
+procedure o64mul
+  cma ^= o1l;
+  cmb ^= o2l;
+  call cmulhi;
+  burn cmb;
+  burn cma;
+  o3l ^= o1l * o2l;
+  o3h ^= czz + o1l * o2h + o1h * o2l;
+  burn czz
+
+procedure o64shl
+  if o2l < 32 then
+    o3l ^= o1l << o2l;
+    o3h ^= (o1h << o2l) | (o1l >> (32 - o2l))
+  else
+    o3h ^= o1l << (o2l - 32)
+  fi o2l < 32
+
+procedure o64shr
+  if o2l < 32 then
+    o3l ^= (o1l >> o2l) | (o1h << (32 - o2l));
+    o3h ^= o1h >> o2l
+  else
+    o3l ^= o1h >> (o2l - 32)
+  fi o2l < 32
+
+procedure o64sar
+  if o2l < 32 then
+    o3l ^= (o1l >> o2l) | (o1h << (32 - o2l));
+    o3h ^= o1h >>$ o2l
+  else
+    o3l ^= o1h >>$ (o2l - 32);
+    o3h ^= o1h >>$ 31
+  fi o2l < 32
+
+procedure o64div
+  from o5i == 0 do
+    skip
+  loop
+    o5i += 1;
+    o5c ^= o4h >> 31;
+    o5t ^= o4h;
+    burn o4h;
+    o4h ^= (o5t << 1) | (o4l >> 31);
+    burn o5t;
+    o5b ^= (64 - o5i >= 32) * ((o1h >> (32 - o5i)) & 1) + (64 - o5i < 32) * ((o1l >> (64 - o5i)) & 1);
+    o5t ^= o4l;
+    burn o4l;
+    o4l ^= (o5t << 1) | o5b;
+    burn o5t;
+    burn o5b;
+    o5g ^= o5c || o4h > o2h || (o4h == o2h && o4l >= o2l);
+    if o5g then
+      o5t ^= o4l;
+      burn o4l;
+      o4l ^= o5t - o2l;
+      o5u ^= o4h;
+      burn o4h;
+      o4h ^= o5u - o2h - (o5t < o2l);
+      burn o5u;
+      burn o5t;
+      o3h ^= (64 - o5i >= 32) * (1 << (32 - o5i));
+      o3l ^= (64 - o5i < 32) * (1 << (64 - o5i))
+    fi o5g;
+    burn o5g;
+    burn o5c
+  until o5i == 64;
+  burn o5i
+
+procedure o64rot
+  if owr then
+    o5t ^= o2l & 63;
+    o6l ^= o1l;
+    o6h ^= o1h;
+    if o5t >= 32 then
+      o6l <=> o6h
+    fi o5t >= 32;
+    o5u ^= o5t & 31;
+    o5v ^= oop == 25 && o5u != 0;
+    if o5v then
+      o5w ^= o5u;
+      burn o5u;
+      o5u ^= 32 - o5w;
+      burn o5w;
+      o6l <=> o6h
+    fi o5v;
+    burn o5v;
+    o3l ^= (o6l << o5u) | (o6h >> (32 - o5u));
+    o3h ^= (o6h << o5u) | (o6l >> (32 - o5u));
+    burn o5u;
+    burn o6l;
+    burn o6h;
+    burn o5t
+  else
+    o5t ^= o2l & 31;
+    if oop == 24 then
+      o3l ^= (o1l << o5t) | (o1l >> (32 - o5t))
+    else
+      o3l ^= (o1l >> o5t) | (o1l << (32 - o5t))
+    fi oop == 24;
+    burn o5t
+  fi owr

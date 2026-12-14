@@ -71,6 +71,17 @@ procedure putw
   burn pi
 
 procedure refuse
+  osx ^= ospd != 0 && ospd - 1 < pp;
+  if osx then
+    burn pp;
+    pp ^= ospd - 1
+  fi osx;
+  burn osx;
+  osx ^= ospz != 0 && rzero == 0;
+  if osx then
+    rzero ^= 1
+  fi osx;
+  burn osx;
   if vre != 0 && modern == 0 then
     burn pp;
     pp ^= vre - 1

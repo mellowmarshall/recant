@@ -49,7 +49,7 @@ procedure main
   for i = L to 2 do a[i] += i rof
 ";
 
-fn rust_run(path: &str, store: &str, backward: bool) -> String {
+pub(crate) fn rust_run(path: &str, store: &str, backward: bool) -> String {
     let mut args = vec!["run", path];
     if backward {
         args.push("--backward");

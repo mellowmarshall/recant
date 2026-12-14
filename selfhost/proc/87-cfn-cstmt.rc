@@ -1,0 +1,202 @@
+procedure oylet
+  oyx0 ^= na[oyws];
+  call oyexpr;
+  oyq5 ^= oyer == 0;
+  if oyq5 then
+    oyan ^= ny[oyws];
+    if oyan != 0 then
+      oya ^= oyan + 1;
+      oyb ^= oyc;
+      call oyexpect;
+      burn oya;
+      burn oyb;
+      burn oyc;
+      oyc ^= oyan + 1
+    fi oyan != 0;
+    call oyknown;
+    oqi ^= tid[oye1];
+    oqm ^= nc[oyws];
+    oybt ^= oyc;
+    call oypush;
+    if oykf then
+      oyq6 ^= oybt >= 2 && oyer == 0;
+      if oyq6 then
+        oct ^= oybt - 1;
+        osoft ^= 1;
+        call ocoerce;
+        osoft ^= 1;
+        burn oct;
+        if ofail then
+          call oyerr
+        fi ofail;
+        burn ofail
+      fi oyq6;
+      burn oyq6;
+      oyk1[oyp - 1] ^= 1;
+      oykv[oyp - 1] ^= oak;
+      oykl[oyp - 1] ^= oal;
+      oykh[oyp - 1] ^= oah;
+      call oclra
+    fi oykf;
+    burn oykf;
+    burn oybt;
+    burn oyan
+  fi oyq5;
+  burn oyq5;
+  burn oyc;
+  burn oyx0
+
+procedure oyset
+  oqi ^= tid[oye1];
+  call oylook;
+  burn oqi;
+  oysi <=> oyf2;
+  if oysi != 0 then
+    oyfi ^= oysi - 1;
+    call oyforget;
+    burn oyfi;
+    oyz ^= oym[oysi - 1]
+  fi oysi != 0;
+  if oyz == 0 then
+    call oyerr
+  else
+    oyx0 ^= na[oyws];
+    call oyexpr;
+    oyq5 ^= oyer == 0;
+    if oyq5 then
+      call oysetty
+    fi oyq5;
+    burn oyq5;
+    burn oyc;
+    burn oyx0
+  fi oyz == 0;
+  burn oyz;
+  burn oysi
+
+procedure oysetty
+  oya ^= oyt[oysi - 1];
+  oyz2 ^= nc[oyws];
+  oyop ^= (oyz2 == 26) * 58 + (oyz2 == 27) * 59 + (oyz2 == 28) * 53 + (oyz2 == 117) * 60 + (oyz2 == 118) * 61 + (oyz2 == 119) * 62 + (oyz2 == 120) * 54 + (oyz2 == 121) * 52 + (oyz2 == 122) * 55 + (oyz2 == 123) * 56 + (oyz2 == 24) * 24 + (oyz2 == 25) * 25;
+  burn oyz2;
+  oyb ^= oyc;
+  if oyop != 0 then
+    burn oyc;
+    call oytbin
+  fi oyop != 0;
+  burn oyop;
+  burn oyb;
+  oyb ^= oyc;
+  call oyexpect;
+  if oya == 0 && oyer == 0 then
+    oyt[oysi - 1] ^= oyb
+  fi oya == 0 && oyer == 0;
+  burn oyb;
+  burn oya
+
+procedure oyret
+  oyx0 ^= na[oyws];
+  call oyexpr;
+  oyq5 ^= oyer == 0;
+  if oyq5 then
+    oya ^= oyres;
+    oyb ^= oyc;
+    call oyexpect;
+    burn oya;
+    burn oyb;
+    oyz ^= oyrf[oyfp - 1];
+    if oyz == 0 then
+      oyrf[oyfp - 1] ^= 1
+    fi oyz == 0;
+    burn oyz
+  fi oyq5;
+  burn oyq5;
+  burn oyc;
+  burn oyx0
+
+procedure oyopen
+  if oysk != F_IF then
+    call oyfmut
+  fi oysk != F_IF;
+  oyx0 ^= na[oyws];
+  call oyexpr;
+  oya <=> oyc;
+  burn oyx0;
+  oyq5 ^= oysk == F_FOR && oyer == 0;
+  if oyq5 then
+    oyx0 ^= nb[oyws];
+    call oyexpr;
+    oyb <=> oyc;
+    burn oyx0;
+    oyq6 ^= oyer == 0;
+    if oyq6 then
+      call oyrange;
+      call oyfbound
+    fi oyq6;
+    burn oyq6;
+    burn oyb
+  fi oyq5;
+  burn oyq5;
+  oyq5 ^= oysk != F_FOR && oyer == 0;
+  if oyq5 then
+    call oycond
+  fi oyq5;
+  burn oyq5;
+  burn oya;
+  oyq5 ^= oyer == 0;
+  if oyq5 then
+    oyw3 ^= oysp;
+    oyw4 ^= oyp;
+    call oysnap;
+    oyw1 ^= oyws;
+    oyw2 ^= 4 + 2 * (oysk != F_IF);
+    call oypushw;
+    if oysk == F_FOR then
+      oyb2 ^= nc[oyws]
+    else
+      oyb2 ^= nb[oyws]
+    fi oysk == F_FOR;
+    oyl2 ^= oysk != F_IF;
+    if oysk == F_IF then
+      oyz ^= oyil[oyfp - 1];
+      oyl2 ^= oyz;
+      burn oyz
+    fi oysk == F_IF;
+    call oyblk;
+    if oysk == F_FOR then
+      oqi ^= tid[oye1];
+      oqm ^= 0;
+      call oypush
+    fi oysk == F_FOR
+  fi oyq5;
+  burn oyq5;
+  burn oyc
+
+procedure oyfbound
+  oyfb ^= na[oyws];
+  call oyfb1;
+  burn oyfb;
+  oyfb ^= nb[oyws];
+  call oyfb1;
+  burn oyfb
+
+procedure oyfb1
+  oyq7 ^= oyc >= 2 && oyer == 0;
+  if oyq7 then
+    oyx0 ^= oyfb;
+    call oyknown;
+    burn oyx0;
+    if oykf then
+      oct ^= oyc - 1;
+      osoft ^= 1;
+      call ocoerce;
+      osoft ^= 1;
+      burn oct;
+      if ofail then
+        call oyerr
+      fi ofail;
+      burn ofail;
+      call oclra
+    fi oykf;
+    burn oykf
+  fi oyq7;
+  burn oyq7

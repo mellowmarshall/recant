@@ -1,0 +1,255 @@
+procedure ofncheck
+  oyg ^= gh;
+  from oyn == 0 do
+    skip
+  loop
+    oyn += 1;
+    oyk ^= nk[oyg];
+    if oyk == D_CFN then
+      call oychk;
+      oyz ^= oyer != 0 && (ospd == 0 || oyer < ospd);
+      if oyz then
+        burn ospd;
+        ospd ^= oyer
+      fi oyz;
+      burn oyz;
+      burn oyer
+    fi oyk == D_CFN;
+    burn oyk;
+    oyx ^= nx[oyg];
+    oyg <=> oyx;
+    burn oyx
+  until oyg == 0;
+  burn oyn
+
+procedure oychk
+  oyx ^= na[oyg];
+  from oyn2 == 0 do
+    skip
+  loop
+    oyn2 += 1;
+    oyz ^= nt[oyx];
+    oqi ^= tid[oyz];
+    burn oyz;
+    oyc ^= ny[oyx];
+    oyc += 1;
+    oqm ^= nc[oyx];
+    call oypush;
+    oyz ^= nx[oyx];
+    oyx <=> oyz;
+    burn oyz
+  until oyx == 0;
+  burn oyn2;
+  oyres ^= ny[oyg];
+  oyres += 1;
+  oyw1 ^= oyg;
+  oyw2 ^= 3;
+  call oypushw;
+  oyb2 ^= nb[oyg];
+  call oyblk;
+  from oyn2 == 0 do
+    skip
+  loop
+    oyn2 += 1;
+    call oypopw;
+    call oystep;
+    burn oyws;
+    burn oywd;
+    burn oywt;
+    burn oywe
+  until oywp == 0 || oyer != 0;
+  burn oyn2;
+  call oydrain;
+  burn oyres
+
+procedure oydrain
+  from oyn2 == 0 do
+    skip
+  loop
+    oyn2 += 1;
+    call oypopw;
+    burn oyws;
+    burn oywd;
+    burn oywt;
+    burn oywe
+  until oywp == 0;
+  burn oyn2;
+  from oyn2 == 0 do
+    skip
+  loop
+    oyn2 += 1;
+    call oypop
+  until oyp == 0;
+  burn oyn2;
+  from oyn2 == 0 do
+    skip
+  loop
+    oyn2 += 1;
+    oyfp -= 1;
+    oyz ^= oyrf[oyfp];
+    oyrf[oyfp] ^= oyz;
+    burn oyz;
+    oyz ^= oyil[oyfp];
+    oyil[oyfp] ^= oyz;
+    burn oyz
+  until oyfp == 0;
+  burn oyn2;
+  from oyn2 == 0 do
+    skip
+  loop
+    oyn2 += 1;
+    call oysdrop
+  until oysp == 0;
+  burn oyn2;
+  burn oyrv
+
+procedure oypushw
+  lim ^= oywp + 1 >= CS_MAX;
+  if lim then
+    rt ^= ntok;
+    call refuse_at
+  fi lim;
+  burn lim;
+  oyw[oywp] ^= oyw1 * 16 + oyw2;
+  oyd[oywp] ^= oyw3;
+  oyde[oywp] ^= oyw4;
+  oywp += 1;
+  burn oyw1;
+  burn oyw2;
+  burn oyw3;
+  burn oyw4
+
+procedure oypopw
+  oywp -= 1;
+  oyz ^= oyw[oywp];
+  oyw[oywp] ^= oyz;
+  oyws ^= oyz >> 4;
+  oywt ^= oyz & 15;
+  burn oyz;
+  oywd ^= oyd[oywp];
+  oyd[oywp] ^= oywd;
+  oywe ^= oyde[oywp];
+  oyde[oywp] ^= oywe
+
+procedure oypush
+  lim ^= oyp + 1 >= CS_MAX;
+  if lim then
+    rt ^= ntok;
+    call refuse_at
+  fi lim;
+  burn lim;
+  oyi[oyp] ^= oqi;
+  oyt[oyp] ^= oyc;
+  oym[oyp] ^= oqm;
+  oyp += 1;
+  burn oqi;
+  burn oyc;
+  burn oqm
+
+procedure oypop
+  oyp -= 1;
+  oyz ^= oyi[oyp];
+  oyi[oyp] ^= oyz;
+  burn oyz;
+  oyz ^= oyt[oyp];
+  oyt[oyp] ^= oyz;
+  burn oyz;
+  oyz ^= oym[oyp];
+  oym[oyp] ^= oyz;
+  burn oyz;
+  oyfi ^= oyp;
+  call oyforget;
+  burn oyfi
+
+procedure oyforget
+  oyz9 ^= oyk1[oyfi];
+  oyk1[oyfi] ^= oyz9;
+  burn oyz9;
+  oyz9 ^= oykv[oyfi];
+  oykv[oyfi] ^= oyz9;
+  burn oyz9;
+  oyz9 ^= oykl[oyfi];
+  oykl[oyfi] ^= oyz9;
+  burn oyz9;
+  oyz9 ^= oykh[oyfi];
+  oykh[oyfi] ^= oyz9;
+  burn oyz9
+
+procedure oyblk
+  oyw2 ^= 2;
+  oyw3 ^= oyp;
+  call oypushw;
+  oyrf[oyfp] ^= 0;
+  oyil[oyfp] ^= oyl2;
+  oyfp += 1;
+  burn oyl2;
+  oyw1 <=> oyb2;
+  oyw2 ^= 1;
+  call oypushw
+
+procedure oystep
+  if oywt == 1 then
+    call oyslist
+  fi oywt == 1;
+  if oywt == 2 then
+    call oybend
+  fi oywt == 2;
+  if oywt == 3 then
+    oyz ^= oyrv == 0;
+    if oyz then
+      oye1 ^= nt[oyws];
+      call oyerr;
+      burn oye1
+    fi oyz;
+    burn oyz;
+    burn oyrv
+  fi oywt == 3;
+  if oywt >= 4 then
+    call oymerge
+  fi oywt >= 4
+
+procedure oybend
+  from oyn3 == 0 do
+    skip
+  loop
+    oyn3 += 1;
+    call oypop
+  until oyp <= oywd;
+  burn oyn3;
+  oyfp -= 1;
+  oyz ^= oyil[oyfp];
+  oyil[oyfp] ^= oyz;
+  burn oyz;
+  burn oyrv;
+  oyrv ^= oyrf[oyfp];
+  oyrf[oyfp] ^= oyrv
+
+procedure oyslist
+  if oyws != 0 then
+    oyw1 ^= nx[oyws];
+    oyw2 ^= 1;
+    call oypushw;
+    oysk ^= nk[oyws];
+    oye1 ^= nt[oyws];
+    if oysk == F_LET then
+      call oylet
+    fi oysk == F_LET;
+    if oysk == F_SET then
+      call oyset
+    fi oysk == F_SET;
+    if oysk == F_IF || oysk == F_WHILE || oysk == F_FOR then
+      call oyopen
+    fi oysk == F_IF || oysk == F_WHILE || oysk == F_FOR;
+    if oysk == F_RET then
+      call oyret
+    fi oysk == F_RET;
+    if oysk == F_BRK || oysk == F_CONT then
+      oyz ^= oyil[oyfp - 1];
+      if oyz == 0 then
+        call oyerr
+      fi oyz == 0;
+      burn oyz
+    fi oysk == F_BRK || oysk == F_CONT;
+    burn oye1;
+    burn oysk
+  fi oyws != 0

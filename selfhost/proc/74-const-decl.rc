@@ -60,14 +60,24 @@ procedure rcscalar
   czr ^= nct[gid];
   call ceval;
   burn czr;
+  oxn ^= cx;
+  call ohas;
+  burn oxn;
+  burn oopn;
   burn cx;
   tyk ^= ny[gid];
   if czi then
     crt ^= nt[gid];
     crt -= 1;
-    call crange;
+    if ohc != 0 then
+      call otyped;
+      burn ofail
+    else
+      call crange
+    fi ohc != 0;
     burn crt
   fi czi;
+  burn ohc;
   burn tyk;
   ikind[rid] ^= K_CONST;
   ival[rid] ^= cres;
@@ -78,12 +88,16 @@ procedure rcscalar
 
 procedure cwleaf
   if ck3 == N_NUM then
-    ut ^= ctk;
-    call parse_num;
-    burn uv;
-    czq ^= x9h != 0;
-    burn x9h;
-    burn ut
+    ofv3 ^= tc[ctk];
+    if ofv3 == C_NUM then
+      ut ^= ctk;
+      call parse_num;
+      burn uv;
+      czq ^= x9h != 0;
+      burn x9h;
+      burn ut
+    fi ofv3 == C_NUM;
+    burn ofv3
   fi ck3 == N_NUM;
   if ck3 == N_NAME then
     cid ^= tid[ctk];

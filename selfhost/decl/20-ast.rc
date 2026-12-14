@@ -1,6 +1,6 @@
 const NODE_MAX = 262144
 const STK_MAX = 65536
-const KW_LAST = 107
+const KW_LAST = 123
 const T_CONST = 1
 const T_ARRAY = 2
 const T_PROC = 3

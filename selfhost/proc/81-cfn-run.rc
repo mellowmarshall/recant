@@ -1,0 +1,286 @@
+procedure opushv
+  lim ^= ovp + 1 >= CS_MAX;
+  if lim then
+    rt ^= ntok;
+    call refuse_at
+  fi lim;
+  burn lim;
+  ovk[ovp] ^= ork;
+  ovl[ovp] ^= orl;
+  ovh[ovp] ^= orh;
+  ovp += 1;
+  burn ork;
+  burn orl;
+  burn orh
+
+procedure opopa
+  ovp -= 1;
+  oak ^= ovk[ovp];
+  ovk[ovp] ^= oak;
+  oal ^= ovl[ovp];
+  ovl[ovp] ^= oal;
+  oah ^= ovh[ovp];
+  ovh[ovp] ^= oah
+
+procedure opopb
+  call oswapab;
+  call opopa;
+  call oswapab
+
+procedure opushw
+  lim ^= owp + 1 >= CS_MAX;
+  if lim then
+    rt ^= ntok;
+    call refuse_at
+  fi lim;
+  burn lim;
+  owk[owp] ^= own * 32 + owz;
+  owd[owp] ^= owx;
+  owe[owp] ^= owy;
+  owt[owp] ^= owq;
+  owp += 1;
+  burn own;
+  burn owz;
+  burn owx;
+  burn owy;
+  burn owq
+
+procedure opopw
+  owp -= 1;
+  ozk ^= owk[owp];
+  owk[owp] ^= ozk;
+  ozd ^= owd[owp];
+  owd[owp] ^= ozd;
+  ozy ^= owe[owp];
+  owe[owp] ^= ozy;
+  ozq ^= owt[owp];
+  owt[owp] ^= ozq;
+  ozn ^= ozk >> 5;
+  ozt ^= ozk & 31;
+  burn ozk
+
+procedure opex
+  own ^= opn2;
+  owz ^= 1;
+  call opushw
+
+procedure ostep
+  ostp += 1;
+  if ostp > 100000 then
+    call ofail1
+  fi ostp > 100000
+
+procedure oeval
+  olz ^= olp;
+  opn2 ^= oxn;
+  call opex;
+  burn opn2;
+  from orn == 0 do
+    skip
+  loop
+    orn += 1;
+    call opopw;
+    ozu ^= ozt;
+    call odispatch;
+    burn ozu;
+    call opopz
+  until owp == 0 || ofail != 0;
+  burn orn;
+  burn ostp;
+  ofq9 ^= ofail;
+  if ofq9 then
+    call odrain;
+    if odef then
+      burn ofail
+    fi odef
+  else
+    call opopa;
+    if osoft == 0 then
+      call oend
+    fi osoft == 0
+  fi ofq9;
+  burn ofq9;
+  burn olz
+
+procedure oend
+  ozb2 ^= oak == 11 || oak == 12;
+  if ozb2 then
+    oxw ^= oah != 0 || (oak == 12 && oal > 0x80000000);
+    oxb2 ^= oak == 12 && (oah > 0x80000000 || (oah == 0x80000000 && oal != 0));
+    if oxb2 then
+      ozr ^= 1;
+      call ofail1;
+      burn ozr
+    fi oxb2;
+    burn oxb2;
+    if oak == 12 then
+      oal2 ^= oal;
+      burn oal;
+      oal ^= -oal2;
+      oah2 ^= oah;
+      burn oah;
+      oah ^= oxw * (~oah2 + (oal2 == 0));
+      burn oah2;
+      burn oal2
+    fi oak == 12;
+    burn oak;
+    oak ^= oxw;
+    burn oxw
+  fi ozb2;
+  burn ozb2
+
+procedure odrain
+  from orn == 0 do
+    skip
+  loop
+    orn += 1;
+    call opopw;
+    call opopz
+  until owp == 0;
+  burn orn;
+  from orn == 0 do
+    skip
+  loop
+    orn += 1;
+    call opopa;
+    call oclra
+  until ovp == 0;
+  burn orn;
+  from orn == 0 do
+    skip
+  loop
+    orn += 1;
+    call olpop
+  until olp == olz;
+  burn orn;
+  from orn == 0 do
+    skip
+  loop
+    orn += 1;
+    ofrp -= 1;
+    oxv ^= ofb[ofrp];
+    ofb[ofrp] ^= oxv;
+    burn oxv
+  until ofrp == 0;
+  burn orn
+
+procedure odispatch
+  if ozu == 1 then
+    call oexpr
+  fi ozu == 1;
+  if ozu == 2 then
+    call oapply
+  fi ozu == 2;
+  if ozu == 3 then
+    call oargs
+  fi ozu == 3;
+  if ozu == 4 then
+    call ocall
+  fi ozu == 4;
+  if ozu == 5 then
+    call ofend
+  fi ozu == 5;
+  if ozu == 6 then
+    call oslist
+  fi ozu == 6;
+  if ozu == 7 then
+    call oscope
+  fi ozu == 7;
+  if ozu >= 8 then
+    call ostmt2
+  fi ozu >= 8
+
+procedure oexpr
+  oxk ^= nk[ozn];
+  oxt ^= nt[ozn];
+  if oxk == N_NUM then
+    call onum
+  fi oxk == N_NUM;
+  if oxk == N_NAME then
+    call oname
+  fi oxk == N_NAME;
+  if oxk == N_UN || oxk == N_BIN then
+    own ^= ozn;
+    owz ^= 2;
+    call opushw;
+    if oxk == N_BIN then
+      opn2 ^= nb[ozn];
+      call opex;
+      burn opn2
+    fi oxk == N_BIN;
+    opn2 ^= na[ozn];
+    call opex;
+    burn opn2
+  fi oxk == N_UN || oxk == N_BIN;
+  if oxk == N_CALL then
+    call ocallx
+  fi oxk == N_CALL;
+  if oxk == N_IDX || oxk > N_CALL then
+    oet ^= oxt;
+    call ofail1;
+    burn oet
+  fi oxk == N_IDX || oxk > N_CALL;
+  burn oxt;
+  burn oxk
+
+procedure onum
+  oxc2 ^= tc[oxt];
+  if oxc2 == C_NUM then
+    ut ^= oxt;
+    call parse_num;
+    burn ut;
+    ork ^= x9h != 0;
+    orl <=> uv;
+    orh <=> x9h
+  else
+    ork ^= nct[ozn];
+    orl ^= nv[ozn];
+    orh ^= nvh[ozn]
+  fi oxc2 == C_NUM;
+  burn oxc2;
+  call opushv
+
+procedure oapply
+  oxk ^= nk[ozn];
+  oet ^= nt[ozn];
+  oop ^= tc[oet];
+  if oxk == N_UN then
+    call opopa;
+    call ounop
+  else
+    call opopb;
+    call opopa;
+    call obinop
+  fi oxk == N_UN;
+  call opushv;
+  burn oop;
+  burn oet;
+  burn oxk
+
+procedure oargs
+  oxv ^= nx[ozn];
+  if oxv != 0 then
+    own ^= oxv;
+    owz ^= 3;
+    call opushw
+  fi oxv != 0;
+  burn oxv;
+  opn2 ^= ozn;
+  call opex;
+  burn opn2
+
+procedure oscope
+  from orn2 == 0 do
+    skip
+  loop
+    orn2 += 1;
+    call olpop
+  until olp <= ozd;
+  burn orn2
+
+procedure opopz
+  burn ozn;
+  burn ozd;
+  burn ozt;
+  burn ozy;
+  burn ozq

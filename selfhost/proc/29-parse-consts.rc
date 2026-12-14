@@ -185,17 +185,22 @@ procedure pcvalue
   res <=> pvr
 
 procedure ptyped
+  if ocall1 != 0 then
+    rt ^= ocall1 - 1;
+    call refuse_at
+  fi ocall1 != 0;
   pvx ^= gh;
   from pvx == gh do
     skip
   loop
     pvy ^= nct[pvx];
     pvz ^= nk[pvx];
-    if pvy != 0 && pvz == D_CONST then
+    pvy += pvz == D_CFN;
+    if pvy != 0 && (pvz == D_CONST || pvz == D_CFN) then
       rt ^= nt[pvx];
       rt -= 1;
       call refuse_at
-    fi pvy != 0 && pvz == D_CONST;
+    fi pvy != 0 && (pvz == D_CONST || pvz == D_CFN);
     burn pvz;
     burn pvy;
     pvy ^= nx[pvx];

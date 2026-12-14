@@ -1,0 +1,191 @@
+procedure pfdecl
+  nk[sq] ^= D_CFN;
+  call advance;
+  call advance;
+  call take_name;
+  nt[sq] ^= got;
+  burn got;
+  if cur == 44 then
+    call refuse
+  fi cur == 44;
+  want ^= T_LP;
+  call expect;
+  burn want;
+  ofs1 ^= onp;
+  call pfparams;
+  want ^= T_ARROW;
+  call expect;
+  burn want;
+  call pftype;
+  ny[sq] ^= oty;
+  burn oty;
+  want ^= T_LBR;
+  call expect;
+  burn want;
+  call pfbody;
+  call pfnames;
+  burn ofs1;
+  if opk > 8 then
+    burn ofx1;
+    ofx1 ^= nt[sq];
+    ofx1 += 1
+  fi opk > 8;
+  burn opk;
+  ofz ^= ofx1 == 0;
+  if ofz then
+    ofx1 <=> ofx2
+  fi ofz;
+  burn ofz;
+  burn ofx2;
+  ofz ^= ofx1 != 0 && (orde == 0 || ofx1 < orde);
+  if ofz then
+    burn orde;
+    orde ^= ofx1
+  fi ofz;
+  burn ofz;
+  burn ofx1
+
+procedure pftype
+  oty ^= (cur >= T_BOOL && cur < T_BOOL + 9) * (cur - T_BOOL + 1);
+  if oty == 0 then
+    call refuse
+  fi oty == 0;
+  call advance
+
+procedure pfparams
+  from opn == 0 do
+    skip
+  loop
+    opn += 1;
+    call pfparam;
+    opq ^= cur == T_COMMA;
+    if opq then
+      call advance
+    else
+      if cur != T_RP then
+        call refuse
+      fi cur != T_RP
+    fi opq;
+    burn opq
+  until cur == T_RP;
+  burn opn;
+  call advance;
+  na[sq] ^= oph;
+  burn oph;
+  burn opt
+
+procedure pfparam
+  call new_node;
+  opar <=> sn;
+  nk[opar] ^= F_PAR;
+  omt ^= cur == T_MUT;
+  if omt then
+    call advance
+  fi omt;
+  nc[opar] ^= omt;
+  burn omt;
+  call take_name;
+  nt[opar] ^= got;
+  otk ^= got;
+  call pfbind;
+  burn otk;
+  burn got;
+  want ^= T_COLON;
+  call expect;
+  burn want;
+  call pftype;
+  ny[opar] ^= oty;
+  burn oty;
+  if oph == 0 then
+    oph ^= opar
+  else
+    nx[opt] ^= opar
+  fi oph == opar;
+  burn opt;
+  opt <=> opar;
+  opk += 1
+
+procedure ofirst
+  ofz ^= ofx2 == 0;
+  if ofz then
+    ofx2 ^= otk + 1
+  fi ofz;
+  burn ofz
+
+procedure pfbind
+  from oni == 0 do
+    skip
+  loop
+    oxa ^= onm[oni];
+    call otxeq;
+    if oeq then
+      call ofirst
+    fi oeq;
+    burn oeq;
+    burn oxa;
+    oni += 1
+  until oni >= onp;
+  burn oni;
+  onm[onp] ^= otk;
+  onp += 1
+
+procedure otxeq
+  oxl ^= tl[oxa];
+  oxm ^= tl[otk];
+  if oxl == oxm then
+    from oxi == 0 do
+      skip
+    loop
+      oxs ^= ts[oxa];
+      oxs += oxi;
+      oxb ^= src[oxs];
+      burn oxs;
+      oxs ^= ts[otk];
+      oxs += oxi;
+      oxc ^= src[oxs];
+      burn oxs;
+      oxd += oxb != oxc;
+      burn oxb;
+      burn oxc;
+      oxi += 1
+    until oxi >= oxl;
+    burn oxi
+  fi oxl == oxm;
+  oeq ^= oxl == oxm && oxd == 0;
+  burn oxd;
+  burn oxm;
+  burn oxl
+
+procedure pfnames
+  from oni == 0 do
+    skip
+  loop
+    oni += 1;
+    onp -= 1;
+    oxa ^= onm[onp];
+    onm[onp] ^= oxa;
+    burn oxa
+  until onp == ofs1;
+  burn oni
+
+procedure pfnl
+  oxs ^= ts[pp];
+  oxa ^= ts[pp - 1];
+  oxb ^= tl[pp - 1];
+  oxa += oxb;
+  burn oxb;
+  oxi ^= oxa;
+  from oxi == oxa do
+    skip
+  loop
+    oxb ^= src[oxi];
+    onl += oxb == 10 || oxb == 13;
+    burn oxb;
+    oxi += 1
+  until oxi >= oxs;
+  burn oxi;
+  burn oxa;
+  burn oxs;
+  oxb ^= onl != 0 || pp >= ntok;
+  burn onl;
+  onl <=> oxb

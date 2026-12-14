@@ -130,10 +130,10 @@ procedure rdecl1
   gk ^= nk[gid];
   rtok ^= nt[gid];
   call rlook;
-  if (gk != D_PROC && rkd != 0) || (gk == D_PROC && (rkd == K_CONST || rkd == K_STYPE)) then
+  if (gk != D_PROC && gk != D_CFN && rkd != 0) || (gk == D_PROC && (rkd == K_CONST || rkd == K_STYPE)) then
     rt ^= rtok;
     call refuse_at
-  fi (gk != D_PROC && rkd != 0) || (gk == D_PROC && (rkd == K_CONST || rkd == K_STYPE));
+  fi (gk != D_PROC && gk != D_CFN && rkd != 0) || (gk == D_PROC && (rkd == K_CONST || rkd == K_STYPE));
   if gk == D_SDEF then
     call rsdef
   fi gk == D_SDEF;

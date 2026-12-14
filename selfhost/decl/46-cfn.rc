@@ -1,0 +1,65 @@
+const N_CALL = 7
+const D_CFN = 36
+const F_LET = 40
+const F_SET = 41
+const F_IF = 42
+const F_WHILE = 43
+const F_FOR = 44
+const F_RET = 45
+const F_BRK = 46
+const F_CONT = 47
+const F_PAR = 48
+const K_CFN = 7
+const T_ARROW = 112
+const T_WHILE = 113
+const T_RETURN = 114
+const T_BREAK = 115
+const T_CONT = 116
+
+array ocf[STK_MAX]
+array oca[STK_MAX]
+array ofo[STK_MAX]
+array ofq[STK_MAX]
+array ofh[STK_MAX]
+array oft[STK_MAX]
+array ofe[STK_MAX]
+array ofs[STK_MAX]
+array onm[STK_MAX]
+array ovk[CS_MAX]
+array ovl[CS_MAX]
+array ovh[CS_MAX]
+array owk[CS_MAX]
+array owd[CS_MAX]
+array owe[CS_MAX]
+array owt[CS_MAX]
+array oli[CS_MAX]
+array olk[CS_MAX]
+array oll[CS_MAX]
+array olh[CS_MAX]
+array olm[CS_MAX]
+array ofb[128]
+array ocst[ID_MAX]
+array osee[ID_MAX]
+array ohs[CS_MAX]
+array ofst[CS_MAX]
+array oyw[CS_MAX]
+array oyd[CS_MAX]
+array oyde[CS_MAX]
+array oyi[CS_MAX]
+array oyt[CS_MAX]
+array oym[CS_MAX]
+array oyk1[CS_MAX]
+array oykv[CS_MAX]
+array oykl[CS_MAX]
+array oykh[CS_MAX]
+array oys0[CS_MAX]
+array oys1[CS_MAX]
+array oys2[CS_MAX]
+array oys3[CS_MAX]
+array oys4[CS_MAX]
+array oxq[CS_MAX]
+array oxy[CS_MAX]
+array oyrf[STK_MAX]
+array oyil[STK_MAX]
+
+o1h o1l o2h o2l o3h o3l o4h o4l o5b o5c o5g o5i o5t o5u o5v o5w o6h o6l oab oac oae oah oah2 oak oal oal2 oas oat oaty obb obc obh obk obk2 obl obng obs obt oc4 oc5 ocall1 ocb occ ocd ocd2 oce ocf2 och oci ock ocl ocl2 ocn ocnt ocq ocs oct ocv ocw ocx odd odef oeq oet oex ofail ofd ofg ofg2 ofk2 ofk4 ofld2 ofn2 ofn5 ofns ofp ofq4 ofq9 ofrp ofrr ofs1 ofs2 ofsp ofsv ofv ofv1 ofv2 ofv3 ofv4 ofv5 ofv6 ofv7 ofv8 ofv9 ofw1 ofx ofx1 ofx2 ofx5 ofz ofz1 ohc ohi ohk ohm ohn ohp ohq ohw ohx ohy ohz oki okw olc olp olz omh oml omt on1 on2 oneg ong ong2 oni onl onp oop oopn opa opar opb opc2 ope oph opk opk2 opn opn2 opq opr oprn opt opv opw opy opz oq oq2 oq3 oqb oqh oqi oqj oqm oqn oqp oqt oqv oqw orb orc orde orh ork orl orn orn2 orot ort osah osbh osg oshf osi osl2 osn osoft ospd ospz ost ostp osx ota otb otf otfm otk otx oty oun ov ovp ow owa owb owd2 own owp owq owr owx owy owz oxa oxb oxb2 oxc oxc2 oxd oxi oxk oxk2 oxl oxm oxn oxqp oxs oxt oxv oxw oxw2 oxyp oya oyan oyb oyb2 oybt oyc oyd2 oye1 oyek oyen oyer oyf2 oyfb oyfi oyfp oyg oyk oyk2 oykf oyl2 oymb oyn oyn2 oyn3 oyn4 oyn5 oyop oyp oyph oypr oyq oyq5 oyq6 oyq7 oyres oyrot oyrv oysh oysi oysk oysp oyst oyta oytb oyty oyun oyunk oyv9 oyw1 oyw2 oyw3 oyw4 oywd oywe oywp oyws oywt oyx oyx0 oyz oyz2 oyz3 oyz4 oyz5 oyz6 oyz7 oyz8 oyz9 oyzz oza ozb ozb2 ozd ozf ozk ozn ozq ozr ozt ozu ozv ozy ozz

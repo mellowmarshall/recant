@@ -1,7 +1,9 @@
 //! Radix-2 decimation-in-time Q15 FFT with zero erasure, bit-exact with
 //! `recant_workloads::fft::fft_q15`: the scaled butterfly, the bit-reversal
 //! permutation, constant twiddles, the transform for N = 8..=256 and the
-//! squared magnitudes of chosen bins.
+//! squared magnitudes of chosen bins. Each stage runs its butterflies once
+//! into a kept layer; `fft_q15` uncomputes the layers after the last stage,
+//! and `fft_q15_keep` leaves them to the caller's `with`.
 edition "2027"
 
 /// `round(32767 * cos(2 pi m / 256))` for `m` in `0..=64`, round half away
@@ -109,29 +111,111 @@ const assert fft_bitrev_ref::<16>(1) == 8 && fft_bitrev_ref::<16>(6) == 6 && fft
 const assert fft_q15_ref::<16>([32767, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0; 16]) == ([2048; 16], [0; 16])
 const assert fft_q15_ref::<16>([16384, 6270, -11585, -15137, 0, 15137, 11585, -6270, -16384, -6270, 11585, 15137, 0, -15137, -11585, 6270], [0; 16]) == ([0, 1, 0, 8191, 0, 0, 0, 1, 0, 1, 0, 0, 0, 8191, 0, 1], [0; 16])
 
+/// The words of one butterfly that a stage loop reads into zero words: the
+/// twiddle `(wr, wi)` with `kr` and `ki`, the biases of its two products (see
+/// `fft_lane`), the indices `a` of the first input and `o` and `b` of the top
+/// and bottom outputs, the bit-reversed index `r` of stage 0, and the inputs
+/// `p` and `q` as packed words, which stage 0 packs from its Q15 reads
+/// `er`, `ei`, `dr` and `di`.
+struct FftIn { wr: i32, wi: i32, kr: u32, ki: u32, a: u32, o: u32, b: u32, r: u32, p: u32, q: u32, er: i32, ei: i32, dr: i32, di: i32 }
+
+/// The words of one stage that its butterflies share: the offsets `sb` and
+/// `db` of its source and destination layers, the mask `lm` of the low
+/// `log2(N) - 1 - s` bits of a butterfly index and the mask `wm` of the bits
+/// above them, below `N / 2`.
+struct FftGeo { sb: u32, db: u32, lm: u32, wm: u32 }
+
+/// The scratch words of `fft_lane`: the biased product `u`, its negation `v`,
+/// the distances `dl` and `dh` of one output from its saturation bounds, and
+/// the packed top and bottom outputs `x` and `y`.
+struct FftAcc { u: u32, v: u32, dl: u32, dh: u32, x: u32, y: u32 }
+
+/// The work that `fft_layers` fills and keeps for a length-`N` transform: the
+/// forward twiddles `W_N^k`, `k` in `0..N / 2`, and the layers 0 to
+/// `log2(N) - 2`, layer `s` at `(s >> 1) * N` of `er` for even `s` and of `or`
+/// for odd `s`. A layer word packs one Q15 value: its real part plus `2^15`
+/// in the low half and its imaginary part plus `2^15` in the high half. For
+/// `N` in `4..=256` the even layers are `1 + [N >= 16] + [N >= 64] + [N >= 256]`
+/// blocks of `N` words and the odd ones `1 + [N >= 32] + [N >= 128]`:
+/// `log2(N) >> 1` and `(log2(N) - 1) >> 1`, at least one.
+struct FftWork<const N: u32> { twr: [i32; (N >> 1)], twi: [i32; (N >> 1)], er: [u32; ((1 + (N >= 16) + (N >= 64) + (N >= 256)) * N)], or: [u32; ((1 + (N >= 32) + (N >= 128)) * N)] }
+
 /// One scaled Q15 radix-2 butterfly of `recant_workloads::fft`: with the exact
 /// product `t = b * w`, adds `sat16(floor((a * 2^15 + t + 2^15) / 2^16))` to
 /// `(xr, xi)` and `sat16(floor((a * 2^15 - t + 2^15) / 2^16))` to `(yr, yi)`,
 /// per part. Requires Q15 values `a` and `b` and a twiddle with both parts in
 /// `-32767..=32767`, so `|t| <= 2^31 - 2^16`. In 32 unsigned bits, with
-/// `u = t + 2^31 + 2^15`, `h = ((u >> 15) + a + 2^16) >> 1` is the rounded
-/// top plus `2^16` (the bottom reads `2^16 - u`), and the sum clamps `h` to
-/// `0x8000..=0x17FFF` with two compares. Inputs are kept; `recant` subtracts
-/// the outputs again.
+/// `u = t + 2^31 + 2^15`, `l = (((u >> 15) + a + 2^15) >> 1) - 2^14` is the
+/// rounded top plus `2^15` (the bottom reads `-u` and adds `2^15 + 2`), and
+/// the sign bits of `l` and `2^16 - 1 - l` select the saturated value with
+/// masks, without a multiplication. Inputs are kept; `recant` subtracts the
+/// outputs again.
 #[budget(erased_bits <= 0)]
 fn fft_bfly_q15(ar: &i32, ai: &i32, br: &i32, bi: &i32, wr: &i32, wi: &i32, xr: &mut i32, xi: &mut i32, yr: &mut i32, yi: &mut i32) {
   with {
     let ur: u32 = ((br * wr - bi * wi) as u32) + 0x80008000
     let ui: u32 = ((br * wi + bi * wr) as u32) + 0x80008000
-    let hxr: u32 = ((ur >> 15) + (ar as u32) + 0x10000) >> 1
-    let hxi: u32 = ((ui >> 15) + (ai as u32) + 0x10000) >> 1
-    let hyr: u32 = (((0x10000 - ur) >> 15) + (ar as u32) + 0x10000) >> 1
-    let hyi: u32 = (((0x10000 - ui) >> 15) + (ai as u32) + 0x10000) >> 1
+    let lxr: u32 = (((ur >> 15) + (ar as u32) + 0x8000) >> 1) - 0x4000
+    let lxi: u32 = (((ui >> 15) + (ai as u32) + 0x8000) >> 1) - 0x4000
+    let lyr: u32 = ((((0 - ur) >> 15) + (ar as u32) + 0x8002) >> 1) - 0x4000
+    let lyi: u32 = ((((0 - ui) >> 15) + (ai as u32) + 0x8002) >> 1) - 0x4000
+    let hxr: u32 = 0xFFFF - lxr
+    let hxi: u32 = 0xFFFF - lxi
+    let hyr: u32 = 0xFFFF - lyr
+    let hyi: u32 = 0xFFFF - lyi
   } do {
-    xr += (hxr + ((hxr < 0x8000) as u32) * (0x8000 - hxr) + ((0x17FFF < hxr) as u32) * (0x17FFF - hxr) - 0x10000) as i32
-    xi += (hxi + ((hxi < 0x8000) as u32) * (0x8000 - hxi) + ((0x17FFF < hxi) as u32) * (0x17FFF - hxi) - 0x10000) as i32
-    yr += (hyr + ((hyr < 0x8000) as u32) * (0x8000 - hyr) + ((0x17FFF < hyr) as u32) * (0x17FFF - hyr) - 0x10000) as i32
-    yi += (hyi + ((hyi < 0x8000) as u32) * (0x8000 - hyi) + ((0x17FFF < hyi) as u32) * (0x17FFF - hyi) - 0x10000) as i32
+    xr += (lxr + (hxr & (0 - (hxr >> 31))) - (lxr & (0 - (lxr >> 31))) - 0x8000) as i32
+    xi += (lxi + (hxi & (0 - (hxi >> 31))) - (lxi & (0 - (lxi >> 31))) - 0x8000) as i32
+    yr += (lyr + (hyr & (0 - (hyr >> 31))) - (lyr & (0 - (lyr >> 31))) - 0x8000) as i32
+    yi += (lyi + (hyi & (0 - (hyi >> 31))) - (lyi & (0 - (lyi >> 31))) - 0x8000) as i32
+  }
+}
+
+/// The outputs of one butterfly from the twiddle and the packed inputs `p`
+/// and `q` in `t`, as `fft_bfly_q15`, packed like the layers: adds the top
+/// output to `c.x` and the bottom output to `c.y`. With
+/// `q = (qr + 2^15) + 2^16 (qi + 2^15)` the products are
+/// `u = (q & 0xFFFF) wr - (q >> 16) wi + kr` and
+/// `(q & 0xFFFF) wi + (q >> 16) wr + ki`, so
+/// `kr = 2^31 + 2^15 + 2^15 (wi - wr)` and `ki = 2^31 + 2^15 - 2^15 (wi + wr)`
+/// take the input bias away. Each output plus `2^15` is `dl` with the
+/// saturation masks of `fft_bfly_q15` added. The other words of `c` start and
+/// end zero.
+#[budget(erased_bits <= 0)]
+fn fft_lane(t: &FftIn, c: &mut FftAcc) {
+  with {
+    c.u += ((t.q & 0xFFFF) * (t.wr as u32)) - ((t.q >> 16) * (t.wi as u32)) + t.kr
+  } do {
+    with {
+      c.dl += (((c.u >> 15) + (t.p & 0xFFFF)) >> 1) - 0x4000
+      c.dh += 0xFFFF - c.dl
+    } do {
+      c.x += c.dl + (c.dh & (0 - (c.dh >> 31))) - (c.dl & (0 - (c.dl >> 31)))
+    }
+    with {
+      c.v -= c.u
+      c.dl += (((c.v >> 15) + (t.p & 0xFFFF) + 2) >> 1) - 0x4000
+      c.dh += 0xFFFF - c.dl
+    } do {
+      c.y += c.dl + (c.dh & (0 - (c.dh >> 31))) - (c.dl & (0 - (c.dl >> 31)))
+    }
+  }
+  with {
+    c.u += ((t.q & 0xFFFF) * (t.wi as u32)) + ((t.q >> 16) * (t.wr as u32)) + t.ki
+  } do {
+    with {
+      c.dl += (((c.u >> 15) + (t.p >> 16)) >> 1) - 0x4000
+      c.dh += 0xFFFF - c.dl
+    } do {
+      c.x += (c.dl + (c.dh & (0 - (c.dh >> 31))) - (c.dl & (0 - (c.dl >> 31)))) << 16
+    }
+    with {
+      c.v -= c.u
+      c.dl += (((c.v >> 15) + (t.p >> 16) + 2) >> 1) - 0x4000
+      c.dh += 0xFFFF - c.dl
+    } do {
+      c.y += (c.dl + (c.dh & (0 - (c.dh >> 31))) - (c.dl & (0 - (c.dl >> 31)))) << 16
+    }
   }
 }
 
@@ -170,126 +254,223 @@ fn fft_bitrev<const N: u32>(re: &mut [i32; N], im: &mut [i32; N]) {
   assert fft_len_valid(N)
 }
 
-/// Stage 0 of the length-`N` transform, with the bit reversal folded into its
-/// reads: butterfly `p` reads `x[rev(2p)]` and `x[rev(2p) + N / 2]` and adds
-/// to `b[p]` and `b[p + N / 2]`, with the twiddle `W_2^0 = (32767, 0)`.
-#[budget(erased_bits <= 0)]
-fn fft_stage0<const N: u32, const B: u32>(xr: &[i32; N], xi: &[i32; N], br: &mut [i32; B], bi: &mut [i32; B]) {
-  with {
-    let wr: i32 = 32767
-    let wi: i32 = 0
-  } do {
-    for p in 0..(N >> 1) {
-      with {
-        let k: u32 = 2 * (p as u32)
-        let r: u32 = 0
-        cant fft_bitrev_acc::<N>(&mut r, &k)
-      } do {
-        cant fft_bfly_q15(&xr[r], &xi[r], &xr[r + (N >> 1)], &xi[r + (N >> 1)], &wr, &wi, &mut br[p], &mut bi[p], &mut br[p + (N >> 1)], &mut bi[p + (N >> 1)])
-      }
-    }
-  }
-}
-
-/// Stage `s >= 1` of the length-`N` transform in constant geometry: the layer
-/// at `a[sb..sb + N]` gives the layer at `b[db..db + N]`. Butterfly `p` reads
-/// `a[sb + 2p]` and `a[sb + 2p + 1]` and adds to `b[db + p]` and
-/// `b[db + p + N / 2]`, with the twiddle `W_L^j`, `L = 2^(s + 1)` and
-/// `j = p >> (log2(N) - 1 - s)`, read from the table `W_N^k` at
-/// `k = j * (N / L) = p & hm`, `hm` clearing the low `log2(N) - 1 - s` bits,
-/// so the one shift by a run-time amount is `hm`'s.
-/// These are the butterflies of the in-place stage with block length `L`, in
-/// another order of the words.
-#[budget(erased_bits <= 0)]
-fn fft_stage<const N: u32, const A: u32, const B: u32>(ar: &[i32; A], ai: &[i32; A], sb: &u32, br: &mut [i32; B], bi: &mut [i32; B], db: &u32, twr: &[i32; (N >> 1)], twi: &[i32; (N >> 1)], s: &u32) {
-  with {
-    let hm: u32 = 0 - ((1 as u32) << (fft_log2(N) - 1 - s))
-  } do {
-    for p in 0..(N >> 1) {
-      with {
-        let e: u32 = (p as u32) & hm
-        let lo: u32 = sb + ((p as u32) << 1)
-        let hi: u32 = db + (p as u32)
-      } do {
-        cant fft_bfly_q15(&ar[lo], &ai[lo], &ar[lo + 1], &ai[lo + 1], &twr[e], &twi[e], &mut br[hi], &mut bi[hi], &mut br[hi + (N >> 1)], &mut bi[hi + (N >> 1)])
-      }
-    }
-  }
-}
-
 /// Add the forward twiddles `W_N^k`, `k` in `0..N / 2`, to `twr` and `twi`:
-/// the quarter wave `q[k] = FFT_QCOS[k * (256 / N)]`, `k` in `0..=N / 4`, is
-/// read once into a scratch table and placed by quarter-wave symmetry,
-/// `W_N^k = (q[k], -q[N / 4 - k])` up to `N / 4` and
-/// `(-q[N / 2 - k], -q[k - N / 4])` above. `recant` subtracts them.
+/// entry `k * (256 / N)` of `FFT_TW_RE` and `FFT_TW_IM`. The loop has a
+/// constant range, so each table read folds to a constant. `recant`
+/// subtracts them.
 #[budget(erased_bits <= 0)]
 fn fft_twiddles<const N: u32>(twr: &mut [i32; (N >> 1)], twi: &mut [i32; (N >> 1)]) {
-  with {
-    let q: [i32; (N >> 2) + 1]
-    for k in 0..((N >> 2) + 1) {
-      q[k] += FFT_QCOS[(k as u32) * (256 / N)]
+  for k in 0..(N >> 1) {
+    twr[k] += FFT_TW_RE[k * (256 / N)]
+    twi[k] += FFT_TW_IM[k * (256 / N)]
+  }
+}
+
+/// Put the twiddle `W^0 = (32767, 0)` and its product biases in the zero
+/// words of `t`; `recant` takes them away.
+#[budget(erased_bits <= 0)]
+fn fft_w0(t: &mut FftIn) {
+  t.wr ^= 32767
+  t.kr += 0x80008000 + (((t.wi - t.wr) as u32) << 15)
+  t.ki += 0x80008000 - (((t.wi + t.wr) as u32) << 15)
+}
+
+/// Stage 0 of the length-`N` transform, with the bit reversal folded into its
+/// reads: butterfly `p` reads `x[r]` and `x[r + N / 2]`, `r = rev(2p)`, the
+/// reversal of `p` in `log2(N) - 1` bits: `p` shifted up by `H = 9 - log2(N)`
+/// in `t.a`, whose bits 1 to 7 move to bits 6 to 0 of `t.r`. It puts its
+/// packed outputs in `b[p]` and `b[p + N / 2]`, which start zero, with the
+/// twiddle `W_2^0 = (32767, 0)`. Requires `N <= 256`. `t` and `c` start and
+/// end zero.
+#[budget(erased_bits <= 0)]
+fn fft_stage0<const N: u32, const B: u32, const H: u32>(xr: &[i32; N], xi: &[i32; N], b: &mut [u32; B], t: &mut FftIn, c: &mut FftAcc) {
+  cant fft_w0(t)
+  for p in 0..(N >> 1) {
+    with {
+      t.o += p as u32
+      t.b += (p as u32) + (N >> 1)
+      t.a += (p as u32) << H
+      t.r += ((t.a & 2) << 5) + ((t.a & 4) << 3) + ((t.a & 8) << 1) + ((t.a & 16) >> 1) + ((t.a & 32) >> 3) + ((t.a & 64) >> 5) + ((t.a & 128) >> 7)
+      t.er ^= xr[t.r]
+      t.ei ^= xi[t.r]
+      t.dr ^= xr[t.r + (N >> 1)]
+      t.di ^= xi[t.r + (N >> 1)]
+      t.p += ((t.er as u32) + 0x8000) + (((t.ei as u32) + 0x8000) << 16)
+      t.q += ((t.dr as u32) + 0x8000) + (((t.di as u32) + 0x8000) << 16)
+    } do {
+      cant fft_lane(t, c)
+      c.x <=> b[t.o]
+      c.y <=> b[t.b]
     }
-  } do {
-    for k in 0..(N >> 1) {
-      if (k as u32) <= (N >> 2) {
-        twr[k] += q[k]
-        twi[k] -= q[(N >> 2) - (k as u32)]
+  }
+  recant fft_w0(t)
+}
+
+/// A stage `s >= 1` of the length-`N` transform in constant geometry, with
+/// the words of `g`: the packed layer at `a[sb..sb + N]` gives the one at
+/// `b[db..db + N]`. Butterfly `p` reads `a[sb + 2p]` and `a[sb + 2p + 1]` and
+/// puts its outputs in `b[db + p]` and `b[db + p + N / 2]`, which start zero,
+/// with the twiddle `W_L^j`, `L = 2^(s + 1)` and `j = p >> h`,
+/// `h = log2(N) - 1 - s`: the table entry `W_N^e`, `e = p & wm`. The twiddle
+/// in `t` changes only after the last butterfly of each run of `2^h` that
+/// share it, and goes back to `W^0` after the last. These are the
+/// butterflies of the in-place stage with block length `L`, in another order
+/// of the words. `t` and `c` start and end zero.
+#[budget(erased_bits <= 0)]
+fn fft_stage<const N: u32, const A: u32, const B: u32>(a: &[u32; A], b: &mut [u32; B], twr: &[i32; (N >> 1)], twi: &[i32; (N >> 1)], g: &FftGeo, t: &mut FftIn, c: &mut FftAcc) {
+  cant fft_w0(t)
+  for p in 0..(N >> 1) {
+    with {
+      t.a += g.sb + ((p as u32) << 1)
+      t.o += g.db + (p as u32)
+      t.b += g.db + (p as u32) + (N >> 1)
+      t.p ^= a[t.a]
+      t.q ^= a[t.a + 1]
+    } do {
+      cant fft_lane(t, c)
+      c.x <=> b[t.o]
+      c.y <=> b[t.b]
+    }
+    if (((p as u32) + 1) & g.lm) == 0 {
+      t.kr -= ((t.wi - t.wr) as u32) << 15
+      t.ki += ((t.wi + t.wr) as u32) << 15
+      t.wr ^= twr[(p as u32) & g.wm]
+      t.wi ^= twi[(p as u32) & g.wm]
+      t.wr ^= twr[((p as u32) + 1) & g.wm]
+      t.wi ^= twi[((p as u32) + 1) & g.wm]
+      t.kr += ((t.wi - t.wr) as u32) << 15
+      t.ki -= ((t.wi + t.wr) as u32) << 15
+    }
+  }
+  recant fft_w0(t)
+}
+
+/// `fft_stage`, but adds the layer that it gives to `y`, unpacked to Q15 words,
+/// from offset 0. The outputs of each butterfly are uncomputed after the adds.
+#[budget(erased_bits <= 0)]
+fn fft_stage_add<const N: u32, const A: u32>(a: &[u32; A], yr: &mut [i32; N], yi: &mut [i32; N], twr: &[i32; (N >> 1)], twi: &[i32; (N >> 1)], g: &FftGeo, t: &mut FftIn, c: &mut FftAcc) {
+  cant fft_w0(t)
+  for p in 0..(N >> 1) {
+    with {
+      t.a += g.sb + ((p as u32) << 1)
+      t.o += g.db + (p as u32)
+      t.b += g.db + (p as u32) + (N >> 1)
+      t.p ^= a[t.a]
+      t.q ^= a[t.a + 1]
+    } do {
+      with {
+        cant fft_lane(t, c)
+      } do {
+        yr[t.o] += ((c.x & 0xFFFF) as i32) - 0x8000
+        yi[t.o] += ((c.x >> 16) as i32) - 0x8000
+        yr[t.b] += ((c.y & 0xFFFF) as i32) - 0x8000
+        yi[t.b] += ((c.y >> 16) as i32) - 0x8000
+      }
+    }
+    if (((p as u32) + 1) & g.lm) == 0 {
+      t.kr -= ((t.wi - t.wr) as u32) << 15
+      t.ki += ((t.wi + t.wr) as u32) << 15
+      t.wr ^= twr[(p as u32) & g.wm]
+      t.wi ^= twi[(p as u32) & g.wm]
+      t.wr ^= twr[((p as u32) + 1) & g.wm]
+      t.wi ^= twi[((p as u32) + 1) & g.wm]
+      t.kr += ((t.wi - t.wr) as u32) << 15
+      t.ki -= ((t.wi + t.wr) as u32) << 15
+    }
+  }
+  recant fft_w0(t)
+}
+
+/// Fill the zero work `w` of the length-`N` transform of `x` and keep it: the
+/// twiddles, then stages 0 to `log2(N) - 2`, each once. Requires a supported
+/// length (SAssert otherwise, in both directions). `g`, `t` and `c` start and
+/// end zero. `recant` empties `w`.
+#[budget(erased_bits <= 0)]
+fn fft_layers<const N: u32>(xr: &[i32; N], xi: &[i32; N], w: &mut FftWork<N>, g: &mut FftGeo, t: &mut FftIn, c: &mut FftAcc) {
+  assert fft_len_valid(N)
+  cant fft_twiddles::<N>(&mut w.twr, &mut w.twi)
+  cant fft_stage0::<N, ((1 + (N >= 16) + (N >= 64) + (N >= 256)) * N), (1 + (N <= 128) + (N <= 64) + (N <= 32) + (N <= 16) + (N <= 8) + (N <= 4))>(xr, xi, &mut w.er, t, c)
+  for s in 1..(fft_log2(N) - 1) {
+    with {
+      let st: u32 = s as u32
+      g.sb += ((st - 1) >> 1) * N
+      g.db += (st >> 1) * N
+      g.lm += ((1 as u32) << (fft_log2(N) - 1 - st)) - 1
+      g.wm += ((N >> 1) - 1) ^ g.lm
+    } do {
+      if (st & 1) == 1 {
+        cant fft_stage::<N, ((1 + (N >= 16) + (N >= 64) + (N >= 256)) * N), ((1 + (N >= 32) + (N >= 128)) * N)>(&w.er, &mut w.or, &w.twr, &w.twi, g, t, c)
       } else {
-        twr[k] -= q[(N >> 1) - (k as u32)]
-        twi[k] -= q[(k as u32) - (N >> 2)]
+        cant fft_stage::<N, ((1 + (N >= 32) + (N >= 128)) * N), ((1 + (N >= 16) + (N >= 64) + (N >= 256)) * N)>(&w.or, &mut w.er, &w.twr, &w.twi, g, t, c)
       }
     }
   }
+  assert fft_len_valid(N)
+}
+
+/// The last stage of the length-`N` transform: adds the transform that it
+/// gives from layer `log2(N) - 2` of `w` to `y`. `g`, `t` and `c` start and
+/// end zero.
+#[budget(erased_bits <= 0)]
+fn fft_last<const N: u32>(w: &FftWork<N>, yr: &mut [i32; N], yi: &mut [i32; N], g: &mut FftGeo, t: &mut FftIn, c: &mut FftAcc) {
+  with {
+    let st: u32 = fft_log2(N) - 1
+    g.sb += ((st - 1) >> 1) * N
+    g.lm += ((1 as u32) << (fft_log2(N) - 1 - st)) - 1
+    g.wm += ((N >> 1) - 1) ^ g.lm
+  } do {
+    if (st & 1) == 1 {
+      cant fft_stage_add::<N, ((1 + (N >= 16) + (N >= 64) + (N >= 256)) * N)>(&w.er, yr, yi, &w.twr, &w.twi, g, t, c)
+    } else {
+      cant fft_stage_add::<N, ((1 + (N >= 32) + (N >= 128)) * N)>(&w.or, yr, yi, &w.twr, &w.twi, g, t, c)
+    }
+  }
+}
+
+/// Scaled forward Q15 FFT that keeps its work: adds `X[k] / N` to
+/// `(yr[k], yi[k])` as `fft_q15` and fills the work `w`, so each stage
+/// runs once. The caller uncomputes both together, with `recant fft_q15_keep`
+/// or as the setup of a `with` whose body reads `y`, which runs each stage
+/// once more. Requires `w` all zero (not checked: a non-zero work gives a
+/// different `y`, still with no bit erased, and may stop with SAssert; a
+/// `let` work in a `with` is zero), N one of 8, 16, ..., 256 (another length
+/// up to 512 stops with SAssert in both directions; above 512 the program
+/// does not build) and Q15 inputs. The input is kept.
+#[budget(erased_bits <= 0)]
+fn fft_q15_keep<const N: u32>(xr: &[i32; N], xi: &[i32; N], w: &mut FftWork<N>, yr: &mut [i32; N], yi: &mut [i32; N]) {
+  local g: FftGeo {
+    local t: FftIn {
+      local c: FftAcc {
+        cant fft_layers::<N>(xr, xi, w, &mut g, &mut t, &mut c)
+        cant fft_last::<N>(w, yr, yi, &mut g, &mut t, &mut c)
+      } delocal c
+    } delocal t
+  } delocal g
 }
 
 /// Scaled forward Q15 FFT: adds `X[k] / N`, `X[k] = sum x[n] e^(-2 pi i nk / N)`,
 /// to `(yr[k], yi[k])`, bit-exact with `recant_workloads::fft::fft_q15`.
-/// Requires a supported length (SAssert otherwise, in both directions) and Q15
-/// inputs in `-32768..=32767`. The input is kept. A `with` setup builds the
-/// twiddles and runs the `log2(N)` stages into scratch layers (odd layers in
-/// `or`/`oi`, even layers in `er`/`ei`); the body adds the last layer to `y`,
-/// and the setup is uncomputed, so no bit is erased and no garbage is left.
-/// `recant` subtracts the transform again.
+/// Requires N one of 8, 16, ..., 256 (another length up to 512 stops with
+/// SAssert in both directions; above 512 the program does not build) and Q15
+/// inputs in `-32768..=32767`. The input is kept. It fills a zero work with
+/// `fft_layers` (stages 0 to `log2(N) - 2`), runs the last stage into `y`,
+/// and empties the work again with `recant fft_layers`, so no bit is erased
+/// and no garbage is left. `recant` subtracts the transform again. In a
+/// caller's `with` setup, `fft_q15_keep` runs each stage once instead.
 #[budget(erased_bits <= 0)]
 fn fft_q15<const N: u32>(xr: &[i32; N], xi: &[i32; N], yr: &mut [i32; N], yi: &mut [i32; N]) {
   assert fft_len_valid(N)
-  with {
-    let twr: [i32; (N >> 1)]
-    let twi: [i32; (N >> 1)]
-    cant fft_twiddles::<N>(&mut twr, &mut twi)
-    let or: [i32; ((fft_log2(N) + 1) >> 1) * N]
-    let oi: [i32; ((fft_log2(N) + 1) >> 1) * N]
-    let er: [i32; (fft_log2(N) >> 1) * N]
-    let ei: [i32; (fft_log2(N) >> 1) * N]
-    cant fft_stage0::<N, _>(xr, xi, &mut or, &mut oi)
-    for s in 1..fft_log2(N) {
-      with {
-        let st: u32 = s as u32
-        let ob: u32 = (st >> 1) * N
-      } do {
-        if (st & 1) == 1 {
-          cant fft_stage::<N, _, _>(&or, &oi, &ob, &mut er, &mut ei, &ob, &twr, &twi, &st)
-        } else {
-          with {
-            let eb: u32 = ob - N
-          } do {
-            cant fft_stage::<N, _, _>(&er, &ei, &eb, &mut or, &mut oi, &ob, &twr, &twi, &st)
-          }
-        }
-      }
-    }
-    let lb: u32 = (fft_log2(N) >> 1) * N - (1 - (fft_log2(N) & 1)) * N
-  } do {
-    for i in 0..N {
-      if (fft_log2(N) & 1) == 1 {
-        yr[i] += or[lb + (i as u32)]
-        yi[i] += oi[lb + (i as u32)]
-      } else {
-        yr[i] += er[lb + (i as u32)]
-        yi[i] += ei[lb + (i as u32)]
-      }
-    }
-  }
+  local g: FftGeo {
+    local t: FftIn {
+      local c: FftAcc {
+        local w: FftWork<N> {
+          cant fft_layers::<N>(xr, xi, &mut w, &mut g, &mut t, &mut c)
+          cant fft_last::<N>(&w, yr, yi, &mut g, &mut t, &mut c)
+          recant fft_layers::<N>(xr, xi, &mut w, &mut g, &mut t, &mut c)
+        } delocal w
+      } delocal c
+    } delocal t
+  } delocal g
   assert fft_len_valid(N)
 }
 

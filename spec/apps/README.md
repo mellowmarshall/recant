@@ -7,7 +7,7 @@ The Track 5 reference applications (#5 §5), written in Recant source. Each one 
 One run of `main` is one frame, one grid cycle:
 
 1. `in_exch` reads `N = 64` Q15 samples. Each word must be a sign-extended Q15 value (`0..=0x7FFF` or `0xFFFF8000..=0xFFFFFFFF`); another word stops the frame with SAssert. The sampling is locked to the grid (3200 samples per second at 50 Hz, 3840 at 60 Hz), so the fundamental is bin 1 and harmonic `h` is bin `h`.
-2. `std/fft.rc` `fft_q15::<64>` transforms them.
+2. `std/fft.rc` `fft_q15_keep::<64>` transforms them and keeps its stage layers in the setup's work record, so each stage runs once forward and once in the undo.
 3. `harmonic_mag2` gives the squared magnitudes `P1`, `P3`, `P5` and `P7`.
 4. `harmonic_flags` compares them with the IEEE 519-2014 limits for a bus at or below 1 kV (`recant_workloads::harmonic::IEEE519[0]`): bit 0 is set when THD over the 3rd, 5th and 7th harmonics is more than 8 %, and bit `h` is set when harmonic `h` is more than 5 %.
 5. `pack_record` writes the sixteen-word telemetry record (below).
@@ -39,7 +39,7 @@ recant profile spec/apps/grid_phasor.rc --core --params crates/recant-energy/par
 cargo test -p recant-cli --test cli -- --ignored tier2_app_grid_phasor
 ```
 
-Set the key and the nonce with `--set device_key[0]=...` and `--set link_nonce[0]=...`. One frame is 3,300,514 PISA-T instructions. This is more than the 1,000,000 steps of `recant test`, so the frames run in the Tier 2 test with `--steps`. The test runs eight frames: the four `harmonic::TEST_WAVEFORMS`, three waveforms that trip only bit 3, only bit 7 and only the THD bit, and one random full-range frame. `--opt` does not change this program (its R-MIR and PISA-T are byte-identical), so only the random frame also runs with `--opt`. The Tier 1 tests check format, lint, docs, the `#[budget]` limits, the erased bits of each procedure, and the Q15 range.
+Set the key and the nonce with `--set device_key[0]=...` and `--set link_nonce[0]=...`. One frame is 1,161,785 PISA-T instructions. This is more than the 1,000,000 steps of `recant test`, so the frames run in the Tier 2 test with `--steps`. The test runs eight frames: the four `harmonic::TEST_WAVEFORMS`, three waveforms that trip only bit 3, only bit 7 and only the THD bit, and one random full-range frame. `--opt` does not change this program (its R-MIR and PISA-T are byte-identical), so only the random frame also runs with `--opt`. The Tier 1 tests check format, lint, docs, the `#[budget]` limits, the erased bits of each procedure, and the Q15 range.
 
 ### Ledger of one frame
 
@@ -47,20 +47,20 @@ Set the key and the nonce with `--set device_key[0]=...` and `--set link_nonce[0
 
 | | 10 MHz (`stage2-10MHz`, CALIBRATED) | 1 MHz (`stage2-1MHz`, UNCALIBRATED) |
 |---|---|---|
-| Cycles | 16,502,576 | 16,502,576 |
-| Instructions retired | 3,300,514 | 3,300,514 |
-| Time per frame | 1.65 s | 16.5 s |
-| Frames per second, one context | 0.61 | 0.061 |
+| Cycles | 5,808,931 | 5,808,931 |
+| Instructions retired | 1,161,785 | 1,161,785 |
+| Time per frame | 0.58 s | 5.81 s |
+| Frames per second, one context | 1.72 | 0.172 |
 | η | 0.9455, 0.977, 0.9836 | 0.9624, 0.9768, 0.9826 |
-| Core, all contexts held | 120.5..131.1, 56.0..60.6, 42.5..45.8 | 71.5..76.7, 50.2..53.5, 41.7..44.1 |
-| Core, idle contexts stopped | 44.2..49.0, 20.5..22.7, 15.5..17.2 | 26.4..28.8, 18.6..20.1, 15.4..16.6 |
-| Restated core, all held | 149.2..170.9, 68.9..78.9, 52.1..59.6 | 88.3..98.8, 61.7..68.3, 51.0..56.1 |
-| Data banks (apart) | 831.7..894.3, 386.9..413.4, 293.8..312.6 | 494.0..525.2, 347.3..366.5, 288.2..302.6 |
-| IF, MEM (apart) | 1.07..2.64, 0.14..0.35 | 57.0..166.9, 7.5..22.0 |
+| Core, all contexts held | 42.4..46.1, 19.7..21.3, 14.9..16.1 | 25.2..27.0, 17.7..18.8, 14.7..15.5 |
+| Core, idle contexts stopped | 15.5..17.2, 7.2..8.0, 5.5..6.0 | 9.3..10.1, 6.5..7.1, 5.4..5.8 |
+| Restated core, all held | 52.5..60.1, 24.3..27.8, 18.3..21.0 | 31.1..34.8, 21.7..24.1, 18.0..19.7 |
+| Data banks (apart) | 207.6..223.2, 96.6..103.2, 73.3..78.0 | 123.3..131.1, 86.7..91.5, 71.9..75.5 |
+| IF, MEM (apart) | 0.38..0.93, 0.06..0.15 | 20.1..58.7, 3.1..9.2 |
 | Erased bits | 1984 (62 words) | 1984 (62 words) |
 | Erasure energy (apart) | 0.00094..0.00243 | 0.00094..0.00243 |
 
-**One core cannot keep up with a 50 Hz grid.** It does 0.61 frames per second at 10 MHz and 0.061 at 1 MHz, but the grid gives 50 cycles per second (60 at 60 Hz). Thus at 10 MHz one core examines one grid cycle in 83 (one in 99 at 60 Hz). The core has five contexts. One frame uses one context, and each context retires one instruction in five cycles. If each of the five contexts runs its own frame, the limit is about 3.0 frames per second at 10 MHz. That figure is an estimate; the profile measures one context.
+**One core cannot keep up with a 50 Hz grid.** It does 1.72 frames per second at 10 MHz and 0.172 at 1 MHz, but the grid gives 50 cycles per second (60 at 60 Hz). Thus at 10 MHz one core examines one grid cycle in 29 (one in 35 at 60 Hz). The core has five contexts. One frame uses one context, and each context retires one instruction in five cycles. If each of the five contexts runs its own frame, the limit is about 8.6 frames per second at 10 MHz. That figure is an estimate; the profile measures one context.
 
 ### Erased bits
 
@@ -77,8 +77,8 @@ Set the key and the nonce with `--set device_key[0]=...` and `--set link_nonce[0
 
 ### Uncompute or burn
 
-Everything between the two horizons is uncomputed, not burned. This doubles the work of the setup. One `fft_q15::<64>` is about 1.34 million instructions, so the undo of the FFT is about 40 % of the frame's cycles.
+Everything between the two horizons is uncomputed, not burned. This doubles the work of the setup. One `fft_q15_keep::<64>` is about 221,000 instructions, so the undo of the FFT is about 19 % of the frame's cycles.
 
-With these prices, the energy is almost all held state, paid for each cycle: the contexts, and the 48,736 data-bank bits of the samples, the FFT scratch, the record and the key stream. If the frame burned the 128 spectrum words instead of the undo of the FFT, it would erase 4096 more bits (about 2 to 5 nJ at the price above). It would also have about 40 % fewer cycles, and thus less held-state energy. With these prices, the burn costs less than the uncompute.
+With these prices, the energy is almost all held state, paid for each cycle: the contexts, and the 34,560 data-bank bits of the samples, the FFT work, the record and the key stream. If the frame burned the 128 spectrum words and the 384 words of the kept FFT work instead of the undo of the FFT, it would erase 16,384 more bits (about 8 to 20 nJ at the price above). It would also have about 19 % fewer cycles, and thus less held-state energy. With these prices, the burn costs less than the uncompute.
 
 This app keeps the uncompute. This is exactly the recant-or-burn choice that the pebbler of #2008 (`--opt-pebble`, not yet on main) is built to price, for each value.

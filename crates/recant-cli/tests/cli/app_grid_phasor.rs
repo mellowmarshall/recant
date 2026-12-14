@@ -6,7 +6,7 @@
 //! only bit 3, only bit 7 and only the THD bit, under the RFC 8439 section
 //! 2.4.2 key and nonce, and a full-range random frame under a random key at
 //! the last frame number. The optimizer leaves this program unchanged, so
-//! only the random frame also runs with `--opt`. One frame takes about 3.3
+//! only the random frame also runs with `--opt`. One frame takes about 1.2
 //! million PISA-T steps, more than the one million of `recant test`, so the
 //! frames run in Tier 2 through `recant run --steps`. Tier 1 checks format,
 //! lint, docs, the `#[budget]` limits (each refused one below), the erased

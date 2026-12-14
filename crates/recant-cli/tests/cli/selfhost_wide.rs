@@ -324,6 +324,11 @@ fn stage1_refuses_64_bit_programs_where_the_rust_compiler_does() {
         "u64 @w\nw__lo\nprocedure main\n  w += 1\n".into(),
         "w__hi\nu64 @w\nprocedure main\n  w += 1\n".into(),
         "struct T { u64 a }\nstruct T @v\nv__a__lo\nprocedure main\n  v.a += 1\n".into(),
+        "x\nu64 @w\nprocedure p(w__hi)\n  w__hi += 1\nprocedure main\n  call p(x);\n  w += 0xFFFFFFFF00000001\n".into(),
+        "x\nu64 @w\nprocedure p(w__lo)\n  w__lo += 1\nprocedure main\n  call p(x)\n".into(),
+        "u64 @d\nu64 e\nprocedure p(u64 d__lo)\n  d__lo += 1\nprocedure main\n  call p(e)\n".into(),
+        "struct T { u64 a }\nstruct T @v\nx\nprocedure p(v__a__lo)\n  v__a__lo += 1\nprocedure main\n  call p(x)\n".into(),
+        "x\nu64 @w\nprocedure p(w__hi)\n  w__hi += 1\nprocedure main\n  skip\n".into(),
         fold.into(),
         fold.replacen("(@(", "((@", 1)
             .replace("(1 == 31)", "(y == 31)"),

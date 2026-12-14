@@ -46,6 +46,9 @@ procedure x6clash
     x6n += 1;
     x6x ^= nk[x6d];
     call x6cmp;
+    if x6x == D_PROC then
+      call x6pscan
+    fi x6x == D_PROC;
     burn x6x;
     x6z ^= nx[x6d];
     burn x6d;
@@ -154,6 +157,11 @@ procedure x6rclash
       x6n += 1;
       x6x ^= nk[x6d];
       call x6suf;
+      if x6x == D_PROC then
+        x6pm ^= 1;
+        call x6pscan;
+        x6pm ^= 1
+      fi x6x == D_PROC;
       burn x6x;
       x6z ^= nx[x6d];
       burn x6d;
@@ -166,3 +174,32 @@ procedure x6rclash
     rt ^= rtok;
     call refuse_at
   fi x6bad != 0
+
+procedure x6pscan
+  x6pp ^= nb[x6d];
+  x6pq ^= x6pp != 0;
+  x6x ^= D_PROC ^ D_VAR;
+  if x6pq then
+    call x6ploop
+  fi x6pq;
+  burn x6pq;
+  burn x6pp;
+  x6x ^= D_PROC ^ D_VAR
+
+procedure x6ploop
+  from x6pk == 0 do
+    skip
+  loop
+    x6pk += 1;
+    x6d <=> x6pp;
+    if x6pm then
+      call x6suf
+    else
+      call x6cmp
+    fi x6pm;
+    x6d <=> x6pp;
+    x6pn ^= nx[x6pp];
+    burn x6pp;
+    x6pp <=> x6pn
+  until x6pp == 0;
+  burn x6pk

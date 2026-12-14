@@ -14,6 +14,7 @@ use std::fmt;
 
 const RUNTIME: &str = include_str!("runtime.c");
 const MAIN: &str = include_str!("main.c");
+const INLINE_MOST: usize = 64;
 
 #[doc = "Why a module has no C form: the procedure and what is wrong with it."]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -89,6 +90,15 @@ fn recursive(graph: &BTreeMap<Key, Vec<Key>>, key: Key) -> bool {
     false
 }
 
+#[doc = "The storage class of a procedure's C function: a leaf of at most `INLINE_MOST` instructions is inlined at each call, so its operands stay in registers across the call site."]
+fn storage(m: &Module, key: Key) -> Result<&'static str, Error> {
+    let p = proc_of(m, key.0)?;
+    let body = || p.blocks.iter().flat_map(|b| &b.body);
+    let leaf = !body().any(|i| matches!(i, Instr::Call { .. }));
+    let small = key.0.is_some() && leaf && body().count() <= INLINE_MOST;
+    Ok(if small { "RC_INLINE" } else { "RC_UNUSED" })
+}
+
 fn function(m: &Module, facts: &footprint::Facts, key: Key, deep: bool) -> Result<String, Error> {
     let p = proc_of(m, key.0)?;
     let fail = |why: String| Error {
@@ -110,7 +120,8 @@ fn function(m: &Module, facts: &footprint::Facts, key: Key, deep: bool) -> Resul
         ("", "")
     };
     Ok(format!(
-        "static RC_UNUSED void {}(uint32_t *restrict v)\n{{\n    (void)v;\n{enter}{}{leave}}}\n\n",
+        "static {} void {}(uint32_t *restrict v)\n{{\n    (void)v;\n{enter}{}{leave}}}\n\n",
+        storage(m, key)?,
         stmt::function_name(key.0, dir(key.1)),
         body.text
     ))
@@ -130,7 +141,8 @@ pub fn emit(m: &Module, msize: u32) -> Result<String, Error> {
     );
     for key in graph.keys() {
         out += &format!(
-            "static RC_UNUSED void {}(uint32_t *restrict v);\n",
+            "static {} void {}(uint32_t *restrict v);\n",
+            storage(m, *key)?,
             stmt::function_name(key.0, dir(key.1))
         );
     }

@@ -1,0 +1,56 @@
+//! Expressions made only of literals, and unsigned compares with a bound
+//! the C compiler folds to zero (#2109): native C folds `2 ^ 7` and
+//! `10 ^ 3` to their values and reads such a bound through `rc_opaque`, so
+//! gcc and clang build the program under -Wall -Wextra -Werror. A compare
+//! whose operand can stop still stops.
+edition "2027"
+
+n: u32
+k: u32
+z: u32
+s: i32
+x: u32
+y: u32
+w: u32
+a: u64
+b: u64
+c: u64
+
+fn main() {
+  x += 2 ^ 7
+  x += 10 ^ 3
+  x ^= (1 << 31) ^ 2
+  x += z << (2 ^ 7)
+  y += (z < 0) as u32
+  y += (z < (3 - 3)) as u32
+  y += (0 < z) as u32
+  y += (2 ^ 7 == 5) as u32
+  if z < 0 {
+    y += 1
+  } else {
+    y += 2
+  }
+  y += ((z / k) < 0) as u32
+  y += (x < (((z & 0) == 1) as u32)) as u32
+  y += (x < (((k - k) == 1) as u32)) as u32
+  w += (s <$ -2147483648) as u32
+  w += (-2147483648 <$ s) as u32
+  w += (2 ^ 7) / k
+  w += z / (2 ^ 7)
+  b += 2 ^ 7
+  b ^= a ^ (10 ^ 3)
+  c += (a < 0) as u64
+  c += a / (2 ^ 7)
+  c += a << 40
+  c -= (a * 18446744073709551615) + ((n < 0) as u64)
+  for i in 0..n {
+    w += (z < 0) as u32
+    w ^= 2 ^ 7
+  }
+}
+
+// run: [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [0, 1, 0, 0, 2147483660, 3, 6, 0, 0, 12, 0, 0, 0, 0] with fuel 64 with budget 64
+// run: [3, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [3, 1, 0, 0, 2147483660, 3, 3, 0, 0, 12, 0, 0, 0, 0] with fuel 64 with budget 64
+// run: [2, 7, 4294967295, 4294967295, 5, 9, 11, 4294967295, 4294967295, 2147483648, 3, 123456789, 987654321, 0] -> [2, 7, 4294967295, 4294967295, 2147483633, 13, 858993471, 4294967295, 4294967295, 2147483635, 4294967292, 982450247, 1846647524, 0] with fuel 64 with budget 64
+// run: [4, 3, 2147483648, 2147483647, 1, 2, 3, 4000000000, 17, 1, 2, 3, 4, 0] -> [4, 3, 2147483648, 2147483647, 2147483661, 6, 429496734, 4000000000, 17, 4000000015, 19, 2223019625, 1797783577, 0] with fuel 64 with budget 64
+// run: [1, 0, 9, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> stop SAssert with fuel 64 with budget 64

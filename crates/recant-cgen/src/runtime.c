@@ -173,6 +173,11 @@ static inline RC_UNUSED uint32_t rc_rotr(uint32_t h, uint32_t k)
     return (h >> k) | (uint32_t)(h << ((32u - k) & 31u));
 }
 
+static inline RC_UNUSED uint32_t rc_opaque(uint32_t w)
+{
+    return w;
+}
+
 #define RC_SIGN64 ((uint64_t)1 << 63)
 
 static inline RC_UNUSED uint64_t rc_w64(uint32_t lo, uint32_t hi)

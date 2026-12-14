@@ -561,3 +561,47 @@ fn the_next_base_is_the_checked_module() {
     let (checked, _) = k.recheck(&m, None);
     let _ = k.next(&checked.expect("passes"), c);
 }
+
+fn straight(n: usize) -> Module {
+    let mut src = String::from("u32 a\nu32 b\nprocedure main\n  skip");
+    for _ in 0..n {
+        src.push_str(";\n  a += b");
+    }
+    src.push('\n');
+    module(&src)
+}
+
+fn main_values(m: &Module) -> usize {
+    let c = wf::check(m).expect("well formed");
+    c.procs().last().expect("main").1.values
+}
+
+#[test]
+fn a_procedure_around_the_dense_value_cap_agrees() {
+    let v0 = main_values(&straight(0));
+    assert_eq!(main_values(&straight(1)), v0 + 1);
+    for want in [4095, 4096, 4097, 4098] {
+        let m = straight(want - v0);
+        assert_eq!(main_values(&m), want);
+        let k = kept(&m);
+        let b = longest(&m);
+        let mut vs: Vec<Value> = slots(&mut (*m.main.blocks[b]).clone())
+            .into_iter()
+            .map(|v| *v)
+            .collect();
+        vs.sort_unstable();
+        vs.dedup();
+        let max = *vs.last().expect("values");
+        let mid = vs[vs.len() / 2];
+        for (w, v) in [
+            (max, Value(max.0 + 1)),
+            (max, Value(1 << 20)),
+            (mid, Value(1 << 21)),
+        ] {
+            let mut c = m.clone();
+            rename(&mut c, b, w, v);
+            let what = format!("{want} values: {w:?} to {v:?}");
+            assert_eq!(agree(&k, &c, None, &what), (true, Path::Local(1)), "{what}");
+        }
+    }
+}

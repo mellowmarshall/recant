@@ -102,6 +102,15 @@ fn stage1_c_matches_recant_run_on_const_fn_programs_forward_and_backward() {
 fn stage1_refuses_const_fn_and_bound_errors_where_the_rust_compiler_does() {
     let cases = [
         format!(
+            "{E}const fn q(a: u64, b: u64) -> u64 {{\n  let mut t: u64 = 0\n  for @i in a..b {{\n    t += i\n  }}\n  t\n}}\nconst K = q(1, 4294967297)\nx: u64\nfn main() {{\n  x += K\n}}\n"
+        ),
+        format!(
+            "{E}const fn q(a: u64) -> u32 {{\n  let mut t: u32 = 0\n  for @i in 0..a {{\n    t += 1\n  }}\n  t\n}}\nx: u32\nfn main() {{\n  x += q(4294967298)\n}}\n"
+        ),
+        format!(
+            "{E}const fn q(a: u64) -> u32 {{\n  let mut t: u32 = 0\n  for @i in 0..a {{\n    t += 1\n  }}\n  t\n}}\na: [u32; q(4294967296)]\nfn main() {{\n  a[0] += 1\n}}\n"
+        ),
+        format!(
             "{E}const fn f(a: u8) -> u8 {{\n  let @b: u16 = a\n  a\n}}\nx: u32\nfn main() {{\n  x += 1\n}}\n"
         ),
         format!(
@@ -228,5 +237,110 @@ fn stage1_accepts_the_const_fn_forms_check_accepts() {
         let checked = recant(&["check".as_ref(), f.path().as_os_str()]);
         assert_eq!(checked.code, Exit::Ok, "{src}: {checked:?}");
         assert!(emitted(f.path()).is_some(), "{src}");
+    }
+}
+
+const RANGES: &str = "edition \"2027\"
+const fn q64(a: u64, b: u64) -> u64 {
+  let mut t: u64 = 0
+  for i in a..b {
+    t += i
+  }
+  t
+}
+const fn qmax() -> u32 {
+  let mut t: u32 = 0
+  for i in 4294967290..=4294967295 {
+    t += 1
+  }
+  t
+}
+const fn qs(a: i32, b: i32) -> i32 {
+  let mut t: i32 = 0
+  for i in a..b {
+    t += i
+  }
+  t
+}
+const fn q64max() -> u64 {
+  let mut t: u64 = 0
+  for i in 18446744073709551610..=18446744073709551615 {
+    t ^= i
+  }
+  t
+}
+const fn qneg() -> i64 {
+  let mut t: i64 = 0
+  for i in -3..2 {
+    t += i
+  }
+  t
+}
+const fn qunt() -> u32 {
+  let mut t: u32 = 0
+  for i in -3..2 {
+    t += 1
+  }
+  t
+}
+const fn qi8(a: i8, b: i8) -> i8 {
+  let mut t: i8 = 0
+  for i in a..=b {
+    t += 1
+  }
+  t
+}
+const fn qe(a: u16, b: u16) -> u16 {
+  let mut t: u16 = 0
+  for i in a..b {
+    t += 1
+  }
+  t
+}
+const fn qe64(a: i64, b: i64) -> i64 {
+  let mut t: i64 = 0
+  for i in a..=b {
+    t += 1
+  }
+  t
+}
+const K = q64(4294967295, 4294967297)
+w: u64
+v: u64
+u: u64
+x: u32
+s: i32
+n: i64
+b: i8
+h: u16
+z: i64
+fn main() {
+  w += K
+  v += q64(4294967296, 4294967299)
+  u ^= q64max()
+  x += qmax() + qunt()
+  s += qs(-3, 2)
+  n += qneg()
+  b += qi8(120, 127)
+  h += qe(9, 3)
+  z += qe64(5, -5)
+}
+";
+
+#[test]
+fn stage1_c_matches_recant_run_on_const_fn_ranges_at_the_type_limits() {
+    let file = Temp::with("ranges.rc", RANGES);
+    let part = emitted(file.path()).expect("stage 1 accepts the program");
+    let n = native(&part);
+    let path = file.path().to_str().expect("path");
+    for store in [
+        "0,0,0,0,0,0,0,0,0,0,0,0,0,0",
+        "1,2,3,4,5,6,7,8,9,10,11,12,13,14",
+    ] {
+        let got = exec(n.bin.path(), &["--store", store]);
+        assert_eq!(got, (Some(0), rust_run(path, store, false)), "{store}");
+        let end = got.1.trim_matches(['[', ']']).replace(", ", ",");
+        let back = exec(n.bin.path(), &["--backward", "--store", &end]);
+        assert_eq!(back, (Some(0), rust_run(path, &end, true)), "{end}");
     }
 }

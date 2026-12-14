@@ -239,47 +239,81 @@ procedure ofor0
     burn oct
   fi ota != 0;
   call ointa;
-  call oswapab;
-  oxv ^= nd[ozn];
-  oxw2 ^= ong || omh != 0 || (oxv && oml == 0xffffffff);
+  call oint96;
   call ointz;
+  owx <=> o9l;
+  owy <=> o9h;
+  owq <=> o9x;
   call oswapab;
   call ointa;
-  oxw2 += ong || omh != 0;
+  call oint96;
   call ointz;
-  if oxw2 != 0 then
-    call ofail1
-  fi oxw2 != 0;
-  burn oxw2;
+  call oswapab;
+  oxv ^= nd[ozn];
+  o9c ^= o9l;
+  o9l += oxv;
+  o9d ^= o9l < o9c;
+  burn o9c;
+  o9h += o9d;
+  o9c ^= o9d && o9h == 0;
+  o9x += o9c;
+  burn o9c;
+  burn o9d;
+  burn oxv;
+  call orem96;
   own ^= ozn;
   owz ^= 14;
-  owx ^= oal;
-  owy ^= obl + oxv;
-  owq ^= ota;
+  owc2 ^= ota;
   call opushw;
-  burn oxv;
   burn ota;
   burn oet;
   call oclra;
   call oclrb
 
+procedure oint96
+  if ong then
+    o9l ^= -oml;
+    o9h ^= ~omh + (oml == 0);
+    o9x ^= ~0 + (oml == 0 && omh == 0)
+  else
+    o9l ^= oml;
+    o9h ^= omh
+  fi ong
+
+procedure orem96
+  o9c ^= o9l - owx;
+  o9d ^= o9l < owx;
+  o9e ^= o9h - owy - o9d;
+  o9f ^= o9h < owy || (o9h == owy && o9d);
+  o9g ^= o9x - owq - o9f;
+  owc1 ^= (o9g < 0x80000000 && (o9g != 0 || o9e != 0)) * 0xffffffff + (o9g == 0 && o9e == 0) * o9c;
+  burn o9g;
+  burn o9f;
+  burn o9e;
+  burn o9d;
+  burn o9c;
+  burn o9l;
+  burn o9h;
+  burn o9x
+
 procedure ofor1
-  if ozd < ozy then
+  if ozc1 != 0 then
     oet ^= nt[ozn];
     call ostep;
     burn oet;
     own ^= ozn;
     owz ^= 14;
     owx ^= ozd + 1;
-    owy ^= ozy;
-    owq ^= ozq;
+    owy ^= ozy + (ozd == 0xffffffff);
+    owq ^= ozq + (ozd == 0xffffffff && ozy == 0xffffffff);
+    owc1 ^= ozc1 - 1;
+    owc2 ^= ozc2;
     call opushw;
     owx ^= olp;
     own ^= ozn;
     owz ^= 7;
     call opushw;
-    oak ^= ozq + (ozq != 0);
-    oal ^= ozd;
+    call oforv;
     oxv ^= nt[ozn];
     oqi ^= tid[oxv];
     burn oxv;
@@ -287,4 +321,21 @@ procedure ofor1
     own ^= nc[ozn];
     owz ^= 6;
     call opushw
-  fi ozd < ozy
+  fi ozc1 != 0
+
+procedure oforv
+  if ozc2 != 0 then
+    oak ^= ozc2 + 1;
+    oal ^= ozd;
+    oah ^= (ozc2 == 5 || ozc2 == 9) * ozy
+  else
+    if ozq != 0 then
+      oak ^= 12;
+      oal ^= -ozd;
+      oah ^= ~ozy + (ozd == 0)
+    else
+      oak ^= ozy != 0;
+      oal ^= ozd;
+      oah ^= ozy
+    fi ozq != 0
+  fi ozc2 != 0

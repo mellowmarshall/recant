@@ -266,6 +266,8 @@ procedure obreak
         owx ^= ozd;
         owy ^= ozy;
         owq ^= ozq;
+        owc1 ^= ozc1;
+        owc2 ^= ozc2;
         call opushw
       fi ocnt
     fi oqt == 11 || oqt == 14;

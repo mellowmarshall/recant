@@ -38,12 +38,16 @@ procedure opushw
   owd[owp] ^= owx;
   owe[owp] ^= owy;
   owt[owp] ^= owq;
+  owf[owp] ^= owc1;
+  owg[owp] ^= owc2;
   owp += 1;
   burn own;
   burn owz;
   burn owx;
   burn owy;
-  burn owq
+  burn owq;
+  burn owc1;
+  burn owc2
 
 procedure opopw
   owp -= 1;
@@ -55,6 +59,10 @@ procedure opopw
   owe[owp] ^= ozy;
   ozq ^= owt[owp];
   owt[owp] ^= ozq;
+  ozc1 ^= owf[owp];
+  owf[owp] ^= ozc1;
+  ozc2 ^= owg[owp];
+  owg[owp] ^= ozc2;
   ozn ^= ozk >> 5;
   ozt ^= ozk & 31;
   burn ozk
@@ -283,4 +291,6 @@ procedure opopz
   burn ozd;
   burn ozt;
   burn ozy;
-  burn ozq
+  burn ozq;
+  burn ozc1;
+  burn ozc2

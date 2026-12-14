@@ -168,7 +168,7 @@ procedure pfstmt
   ov ^= tc[pp + 1];
   oas ^= cur == C_NAME && (ov == T_EQ || (ov >= 24 && ov <= 28) || (ov >= 117 && ov <= 123));
   burn ov;
-  okw ^= (cur == T_LET) + 2 * (cur == T_IF) + 3 * (cur == T_WHILE) + 4 * (cur == T_FOR) + 5 * (cur == T_RETURN) + 6 * (cur == T_BREAK || cur == T_CONT);
+  okw ^= (cur == T_LET) + 2 * (cur == T_IF) + 3 * (cur == T_WHILE) + 4 * (cur == T_FOR) + 5 * (cur == T_RETURN) + 6 * (cur == T_BREAK || cur == T_CONT) + 9 * (cur == T_ASSERT);
   opk2 ^= okw + 7 * (okw == 0 && oas) + 8 * (okw == 0 && !oas);
   burn okw;
   burn oas;
@@ -204,6 +204,9 @@ procedure pfstmt
   if opk2 == 8 then
     call pfexpr
   fi opk2 == 8;
+  if opk2 == 9 then
+    call pfassert
+  fi opk2 == 9;
   ost ^= opv == 0;
   burn opv;
   burn opk2;

@@ -35,6 +35,14 @@ procedure oslist
       owz ^= 11;
       call opushw
     fi oxk == F_WHILE;
+    if oxk == F_ASSERT then
+      own ^= ozn;
+      owz ^= 16;
+      call opushw;
+      opn2 ^= na[ozn];
+      call opex;
+      burn opn2
+    fi oxk == F_ASSERT;
     if oxk == F_FOR then
       own ^= ozn;
       owz ^= 13;
@@ -105,7 +113,10 @@ procedure ostmt2
   fi ozu == 14;
   if ozu == 15 then
     call oret
-  fi ozu == 15
+  fi ozu == 15;
+  if ozu == 16 then
+    call oassert
+  fi ozu == 16
 
 procedure olet
   call opopa;

@@ -243,6 +243,9 @@ procedure oyslist
     if oysk == F_RET then
       call oyret
     fi oysk == F_RET;
+    if oysk == F_ASSERT then
+      call oyassert
+    fi oysk == F_ASSERT;
     if oysk == F_BRK || oysk == F_CONT then
       oyz ^= oyil[oyfp - 1];
       if oyz == 0 then

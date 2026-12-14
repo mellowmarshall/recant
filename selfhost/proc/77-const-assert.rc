@@ -111,3 +111,44 @@ procedure rasserts
     until cai == ncas;
     burn cai
   fi ncas != 0
+
+procedure pfassert
+  nk[osn] ^= F_ASSERT;
+  nt[osn] ^= pp;
+  call advance;
+  call pexpr;
+  na[osn] ^= res;
+  burn res;
+  pzs ^= cur == T_COMMA;
+  if pzs then
+    call advance;
+    pzk ^= tk[pp];
+    if pzk != K_STRING then
+      call refuse
+    fi pzk != K_STRING;
+    burn pzk;
+    call advance
+  fi pzs;
+  burn pzs
+
+procedure oyassert
+  oyx0 ^= na[oyws];
+  call oyexpr;
+  caz ^= oyer == 0 && oyc >= 3;
+  if caz then
+    call oyerr
+  fi caz;
+  burn caz;
+  burn oyc;
+  burn oyx0
+
+procedure oassert
+  call opopa;
+  caz ^= oal == 0 && oah == 0 && oak != 12;
+  if caz then
+    oet ^= nt[ozn];
+    call ofail1;
+    burn oet
+  fi caz;
+  burn caz;
+  call oclra

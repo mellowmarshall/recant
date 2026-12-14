@@ -229,6 +229,7 @@ run_tier3 -p recant-cli --test cli -- --ignored --exact \
   lifted_opt::lifted_tier_runs_under_the_contract \
   lifted_opt::with_the_solver_a_wrong_candidate_is_refused \
   lifted_opt_mem::with_the_solver_memory_wrappers_are_proved_and_near_misses_refused \
+  narrow_contracts::narrow_contract_terms_prove_what_the_body_runs \
   opt_certs_z3::every_opt_rewrite_and_its_program_prove_cold_in_z3_and_wrong_ones_are_refuted \
   opt_park_z3::with_the_solver_parked_programs_prove_cold_both_ways_and_mutants_are_refuted \
   opt_pebble::with_the_solver_a_burn_is_kept_only_when_its_certificate_proves \

@@ -8,18 +8,20 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_pisa_worst_cases_cover_the_core_on_every_example_run",
         &[
-            // 326_899 before #2022 added scoped/ekf_q16.rc (417_595 spent ×
-            // 1.25; 239_313 before #2000 added scoped/sha2.rc and
-            // scoped/aes.rc, 183_765 before #1471)
-            (Parse, 521_994),
-            // 499_432 before #2022 (644_336 spent × 1.25; 295_883 before
-            // #2005 added the aes.rc block run lines, 86_563 before #2000)
-            (Compile, 805_420),
-            // 13_111_575 before #2022 (11_368_706 spent × 1.25; 8_111_559
-            // before #2020 added scoped/recursive_params.rc and
-            // scoped/recursive_fns.rc, 5_638_381 before #2000, 4_409_745
-            // before #976)
-            (Core, 14_210_883),
+            // 521_994 before #2055 added scoped/poly1305.rc and
+            // scoped/aead.rc (574_656 spent × 1.25; 326_899 before #2022
+            // added scoped/ekf_q16.rc, 239_313 before #2000 added
+            // scoped/sha2.rc and scoped/aes.rc, 183_765 before #1471)
+            (Parse, 718_320),
+            // 805_420 before #2055 (2_004_282 spent × 1.25; 499_432 before
+            // #2022, 295_883 before #2005 added the aes.rc block run lines,
+            // 86_563 before #2000)
+            (Compile, 2_505_353),
+            // 14_210_883 before #2055 (23_433_884 spent × 1.25; 13_111_575
+            // before #2022, 8_111_559 before #2020 added
+            // scoped/recursive_params.rc and scoped/recursive_fns.rc,
+            // 5_638_381 before #2000, 4_409_745 before #976)
+            (Core, 29_292_355),
         ],
     ),
     (
@@ -171,9 +173,10 @@ pub(super) const ENTRIES: &[Entry] = &[
     ),
     (
         "tier2_native_c_matches_every_run_line_of_spec_lang",
-        // Parse 390_000 before #2022 added scoped/ekf_q16.rc (484_781 spent
-        // × 1.25)
-        &[(Parse, 605_977), (Child, 140)],
+        // Parse 605_977 before #2055 added scoped/poly1305.rc and
+        // scoped/aead.rc (641_842 spent × 1.25; 390_000 before #2022 added
+        // scoped/ekf_q16.rc)
+        &[(Parse, 802_303), (Child, 140)],
     ),
     (
         "tier2_native_bench_corpus_stays_near_c",
@@ -217,6 +220,22 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Parse, 130_000),
             (Compile, 530_000_000),
             (Child, 2),
+        ],
+    ),
+    (
+        "tier2_stdlib_poly1305_and_aead_match_recant_workloads_on_both_engines_with_and_without_opt",
+        &[
+            // #2055: the run lines of `std/poly1305.rc` and `std/aead.rc` on
+            // both engines with and without `--opt`, random vectors, the
+            // stops on both engines, lint and docs (spent × 1.25, two
+            // significant digits up). Compile and Egraph are the `--opt` run
+            // of `aead.rc`.
+            (Emu, 67_000_000),
+            (Interp, 11_000_000),
+            (Egraph, 3_100_000),
+            (Parse, 3_900_000),
+            (Compile, 540_000_000),
+            (Child, 45),
         ],
     ),
 ];

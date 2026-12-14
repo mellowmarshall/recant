@@ -78,11 +78,12 @@ check; recant treats the compile as setup, not as a tier (#171).
   `tier1_guard` by host cores, 900 s, 1500 s).
 - **Wall time is not the gate (#170, #173).** A wall-clock bound fails on a
   slow or loaded host and passes on a fast one. Each `timeout` is a hang
-  guard (Tier 1 300 s, Tier 2 900 s, Tier 3 1500 s: §15's 5 times each tier's
-  target — 60 s, 3 min, and 5 min; #678), never the tier's bound. Tier 1's
-  shard plan shrinks with the host (`cores / 2` test threads), so its guard
-  is `tier1_guard`: 300 s at 16 or more cores, `300 * 16 / cores` below, at
-  most 600 s (#2016). The solver's limits are Z3's deterministic `rlimit`
+  guard (Tier 2 900 s, Tier 3 1500 s: §15's 5 times each tier's target —
+  3 min and 5 min; #678), never the tier's bound. Tier 1's shard plan
+  shrinks with the host (`cores / 2` test threads), and a selection of almost
+  the whole workspace passes 300 s even at 16 or more cores, so its guard is
+  `tier1_guard`: `300 * 16 / cores`, at least 450 s and at most 600 s
+  (#2016). The solver's limits are Z3's deterministic `rlimit`
   (the recant-smt README, The solver), not seconds.
   The tiers are bounded by work instead (next section). PLAYBOOK §15 still
   states the tiers in seconds: an owner item on #1.

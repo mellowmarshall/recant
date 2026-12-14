@@ -58,10 +58,10 @@ const OPT_IN: &[(&str, &str)] = &[
 /// the tier (#170), never the tier's bound.
 const HANG_GUARD_SECS: u32 = 900;
 
-/// The Tier 1 step's `timeout` by host core count: a hang guard of 5 times
-/// the tier's 60 s target (§15, #379) at 16 or more cores, scaled up as
-/// `300 * 16 / cores` below that and capped at 600 s, since the shard plan
-/// shrinks with the host (#2016); never the tier's bound.
+/// The Tier 1 step's `timeout` by host core count: a hang guard of
+/// `300 * 16 / cores`, at least 450 s and at most 600 s, since the shard plan
+/// shrinks with the host and a near-whole-workspace selection passes 300 s
+/// even at 16 or more cores (#2016); never the tier's bound.
 const TIER1_HANG_GUARDS: &[(u32, u32)] = &[
     (1, 600),
     (2, 600),
@@ -69,10 +69,10 @@ const TIER1_HANG_GUARDS: &[(u32, u32)] = &[
     (6, 600),
     (8, 600),
     (10, 480),
-    (12, 400),
-    (16, 300),
-    (24, 300),
-    (64, 300),
+    (12, 450),
+    (16, 450),
+    (24, 450),
+    (64, 450),
 ];
 
 /// The Tier 3 solver step's `timeout`: a hang guard at §15's 1,500 s Tier 3

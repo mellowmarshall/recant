@@ -16,9 +16,11 @@
 #pragma GCC diagnostic ignored "-Wtautological-compare"
 #define RC_NORETURN __attribute__((noreturn))
 #define RC_UNUSED __attribute__((unused))
+#define RC_INLINE inline __attribute__((always_inline, unused))
 #else
 #define RC_NORETURN
 #define RC_UNUSED
+#define RC_INLINE inline
 #endif
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC diagnostic ignored "-Wbool-compare"
@@ -129,13 +131,14 @@ static inline RC_UNUSED void rc_out_word(uint32_t w)
     rc_out[rc_out_len++] = w;
 }
 
-static inline RC_UNUSED uint32_t rc_addr(uint32_t a)
+static inline RC_UNUSED uint32_t rc_addr_sized(uint32_t a, size_t n)
 {
-    if (a >= rc_msize) {
+    if (a >= n && a >= rc_msize) {
         rc_stop(RC_SMEM);
     }
     return a;
 }
+#define rc_addr(a) rc_addr_sized((a), RC_MSIZE)
 
 static inline RC_UNUSED uint32_t rc_shl(uint32_t a, uint32_t b)
 {

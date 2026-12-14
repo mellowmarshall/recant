@@ -364,8 +364,13 @@ pub(crate) fn test_source_at(
             }
         }
         let memory = checked.module().declared_memory(&contracted.arrays);
-        let mut targets = vec![vectors::Target::new(&checked, false)];
-        targets.extend(optimized.as_ref().map(|o| vectors::Target::new(o, true)));
+        let words = u32::try_from(memory).unwrap_or(u32::MAX);
+        let mut targets = vec![vectors::Target::new(&checked, false, words)];
+        targets.extend(
+            optimized
+                .as_ref()
+                .map(|o| vectors::Target::new(o, true, words)),
+        );
         let mut names: Option<Result<Names, String>> = None;
         for (line_no, line) in src
             .lines()

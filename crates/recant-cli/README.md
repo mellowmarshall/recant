@@ -155,8 +155,11 @@ the synopsis, the flags with their defaults and the exit codes
   and back and traced forward (`src/core_lockstep.rs`, App 2's path), and
   the ledger gives its cycles, its energy by stage and by class at each η
   with all contexts held and with idle contexts stopped (#301), the tank
-  and the erased words, priced at the clock pick of the stage-2 set
-  `--params` gives. An erased word is a `BURN` of a register that holds a
+  and the erased words, priced at the clock pick and corner of the
+  stage-2 set `--params` gives (its name states both:
+  `stage2-10MHz-SS125` is the 10 MHz pick at SS 125 °C, #2061); it states
+  the set's `omitted` line and every [I] input of the set with its source,
+  so a corner set says which inputs are TT 25 °C values. An erased word is a `BURN` of a register that holds a
   word other than 0 (the backend's second `BURN` of a `burn`, on a zero
   temporary, erases nothing), so the count is `profile --energy`'s R-MIR
   `burn` steps whenever each burned variable is not 0; it is

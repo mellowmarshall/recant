@@ -259,13 +259,14 @@ pub fn usage() -> String {
              recant-core-model in lockstep with the emulator there and back: cycles, energy by
              stage and by class at each eta with all contexts held and with idle contexts stopped
              (#301), the tank and the erased words (word-granular: 32 bits a nonzero word burned,
-             an upper bound), priced at the clock pick of the --params stage-2 set, with both
+             an upper bound), priced at the clock pick and corner of the --params stage-2 set, with both
              runs' outcomes (src/profile_core.rs states it; src/profile_core_json.rs the --json
              schema). It prints when the PISA-T run finishes; the exit is profile's, so an R-MIR
              stop (raise --fuel or --budget) gives 3 with the ledger and a note on stderr
   --params P --energy, --core, analyze, cost, check --budgets or #[deny(thermodynamic_loss)]: the parameter set file (default {DEFAULT_PATH}: the stage-2
              set at the 10 MHz pick, CALIBRATED with the gate closed; crates/recant-energy/params/stage2_1mhz.params
-             is the 1 MHz pick, UNCALIBRATED with the gate open)
+             is the 1 MHz pick, UNCALIBRATED with the gate open; stage2_10mhz_ss125.params is the 10 MHz
+             pick at SS 125 °C, UNCALIBRATED with the gate open, its eta, r, memory and E_CMOS TT values [I])
   --cmos-ops N --energy, analyze: the CMOS program's operation count (default: the forward count
              of each level; analyze: main's); with --lift, this or --cmos-rv32 is required:
              a lifted forward count is not the CMOS count

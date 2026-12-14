@@ -12,6 +12,14 @@
 //! CALIBRATED set keeps every [I] input of the composition: its `assume`
 //! lines and its [I] class costs stay [I], and every label names them.
 //!
+//! **Corners** (#2061). A set at a corner other than TT 25 °C
+//! ([`CORNER_SETS`], named by [`set_name`]) takes E_cell, D and the held
+//! bits from that corner's datapath runs; η, r, the memory class and E_CMOS
+//! have no run at the corner, so they stay the TT 25 °C values, each [I]
+//! ([`CORNER_ASSUMPTIONS`]). The gate is per pick and corner
+//! ([`gate_closed`]): closed at 10 MHz TT 25 °C only, so a corner set is
+//! UNCALIBRATED with `gate-open`.
+//!
 //! **The operation.** One data operation is one PISA-T step: one cycle of a
 //! Recant-Core datapath, against one retired RV32 instruction of Baseline A
 //! (N_CMOS is measured in RV32 instructions, `--cmos-rv32`). Its parts, at
@@ -56,8 +64,34 @@ pub const PICKS: [(f64, &str, &str); 2] = [
     (1e6, "stage2-1MHz", "params/stage2_1mhz.params"),
 ];
 
-/// The picks at which the simulation gate (#2 §2, #23) is closed (#994).
-pub const GATE_CLOSED_HZ: [f64; 1] = [10e6];
+/// A process corner and its temperature in °C, as the measured tables
+/// write them.
+pub type Corner<'a> = (&'a str, &'a str);
+
+/// TT 25 °C, the corner of every set of [`PICKS`].
+pub const TYPICAL: Corner<'static> = ("TT", "25");
+
+/// The sets written at a corner other than TT 25 °C: clock (Hz), corner and
+/// file; [`set_name`] names each.
+pub const CORNER_SETS: [(f64, Corner<'static>, &str); 1] =
+    [(10e6, ("SS", "125"), "params/stage2_10mhz_ss125.params")];
+
+/// The [I] inputs a set at a corner other than TT 25 °C adds: name and
+/// source.
+pub const CORNER_ASSUMPTIONS: [(&str, &str); 2] = [
+    (
+        "corner-r-tt",
+        "r (C_T·V² per delivered energy) of the #18 bank at TT 25 °C (model/bank_eta.tsv): TT value, no run at this corner",
+    ),
+    (
+        "corner-cmos-tt",
+        "E_CMOS of Baseline A at TT 25 °C (#22, the #960 run): TT value, no run at this corner",
+    ),
+];
+
+/// The picks and corners at which the simulation gate (#2 §2, #23) is
+/// closed (#994).
+pub const GATE_CLOSED: [(f64, Corner<'static>); 1] = [(10e6, TYPICAL)];
 
 /// The four criteria of #2 §2 and their passes at TT 25 °C / 10 MHz, the
 /// evidence of a `gate-closed` set's calibration line.
@@ -67,14 +101,57 @@ pub const CRITERIA: &str = "criterion 1, cells and wires (#15/#16/#17, PR #298);
     and 4x-real eta 0.98192/0.98717..0.98561/0.99085, 8/8 rails locked within 0.15 mV mean dV0 on all 7 windows, 36/36 units logic true \
     (#18/#774, PR #952); criterion 4, the 2LAL stop and restart at all 15 corners (#301, PR #303)";
 
-/// Whether the simulation gate is closed at pick `hz` ([`GATE_CLOSED_HZ`]).
-pub fn gate_closed(hz: f64) -> bool {
-    GATE_CLOSED_HZ.contains(&hz)
+/// Whether the simulation gate is closed at pick `hz` and `corner`
+/// ([`GATE_CLOSED`]).
+pub fn gate_closed(hz: f64, corner: Corner) -> bool {
+    GATE_CLOSED.iter().any(|(h, c)| *h == hz && *c == corner)
 }
 
-/// The calibration line of the set `name` at pick `hz`: its word, its gate
-/// state and why; `memory` when its memory class is measured.
-fn calibration(hz: f64, name: &str, memory: bool) -> String {
+/// The name of the set at the pick named `pick` and `corner`: the pick's
+/// name at TT 25 °C, else the pick's name, `-`, the corner and its
+/// temperature with a minus sign written `m` (`stage2-10MHz-SS125`).
+pub fn set_name(pick: &str, corner: Corner) -> String {
+    match corner == TYPICAL {
+        true => pick.to_string(),
+        false => format!("{pick}-{}{}", corner.0, corner.1.replace('-', "m")),
+    }
+}
+
+/// The pick (clock in Hz and the pick's name) and the corner of the set
+/// named `name` ([`set_name`]); `None` when it names no pick of [`PICKS`].
+pub fn set_pick(name: &str) -> Option<(f64, &'static str, (String, String))> {
+    PICKS.iter().find_map(|&(hz, pick, _)| {
+        let rest = name.strip_prefix(pick)?;
+        let corner = match rest.strip_prefix('-') {
+            None if rest.is_empty() => (TYPICAL.0.to_string(), TYPICAL.1.to_string()),
+            None => return None,
+            Some(c) => {
+                let k = c
+                    .find(|x: char| !x.is_ascii_uppercase())
+                    .filter(|k| *k > 0)?;
+                (c[..k].to_string(), c[k..].replacen('m', "-", 1))
+            }
+        };
+        (set_name(pick, (&corner.0, &corner.1)) == name).then_some((hz, pick, corner))
+    })
+}
+
+/// The corners of the datapath runs (`data/lal2_datapath.tsv`) at clock
+/// `hz`, in the table's order.
+pub fn corners(datapath: &Table, hz: f64) -> Result<Vec<(String, String)>, String> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for r in datapath.select(&[("unit", "prefix"), ("clock_hz", &format!("{hz}"))])? {
+        let c = (r.cell("corner")?.to_string(), r.cell("temp_c")?.to_string());
+        if !out.contains(&c) {
+            out.push(c);
+        }
+    }
+    Ok(out)
+}
+
+/// The calibration line of the set `name` at pick `hz` and `corner`: its
+/// word, its gate state and why; `memory` when its memory class is measured.
+fn calibration(hz: f64, corner: Corner, name: &str, memory: bool) -> String {
     let mhz = hz / 1e6;
     let stays = match memory {
         true => {
@@ -82,15 +159,27 @@ fn calibration(hz: f64, name: &str, memory: bool) -> String {
         }
         false => "every assume line and class cost below stays [I]",
     };
-    let head = format!(
-        "stage 2 of the simulation gate (#23) at the {mhz} MHz pick: E_cell, D and eta from our simulations"
-    );
-    match gate_closed(hz) {
+    let (c, t) = corner;
+    let head = match corner == TYPICAL {
         true => format!(
+            "stage 2 of the simulation gate (#23) at the {mhz} MHz pick: E_cell, D and eta from our simulations"
+        ),
+        false => format!(
+            "stage 2 of the simulation gate (#23) at the {mhz} MHz pick, {c} {t} °C: E_cell and D from our simulations \
+             at this corner; eta, r, the memory class and E_CMOS the TT 25 °C values [I], no run at this corner"
+        ),
+    };
+    match (gate_closed(hz, corner), gate_closed(hz, TYPICAL)) {
+        (true, _) => format!(
             "calibration  CALIBRATED  {name}  gate-closed  {head}; CALIBRATED as all four #2 §2 criteria pass \
              at TT 25 °C / {mhz} MHz: {CRITERIA}; {stays}"
         ),
-        false => format!(
+        (false, true) => format!(
+            "calibration  UNCALIBRATED  {name}  gate-open  {head}; UNCALIBRATED as criterion 3 is open at this corner: \
+             the c1536 power-clock lock (#774, PR #952) ran at TT 25 °C only (the bank's corners: #586); criterion 4 \
+             passes at {c} {t} °C too (#301, PR #303)"
+        ),
+        (false, false) => format!(
             "calibration  UNCALIBRATED  {name}  gate-open  {head}; UNCALIBRATED as criterion 3 is open at this pick: \
              the c1536 power-clock lock (#774, PR #952) ran at 10 MHz only; criterion 4 passes at {mhz} MHz too (#301, PR #303)"
         ),
@@ -293,10 +382,12 @@ pub(crate) fn corner_energy(
     ))
 }
 
-/// The composition at `hz`.
-pub fn pick(i: &Inputs, hz: f64) -> Result<Pick, String> {
+/// The composition at `hz` and `corner`: E_cell, D and the held bits from
+/// that corner's runs; r, η, E_CMOS and the memory class at TT 25 °C.
+pub fn pick(i: &Inputs, hz: f64, corner: Corner) -> Result<Pick, String> {
     let h = format!("{hz}");
-    let [e, dlv, e_dp, dlv_dp, slice] = parts(i, &h, ("TT", "25"))?;
+    let [e, dlv, e_dp, dlv_dp, slice] = parts(i, &h, corner)?;
+    let [tt, ..] = parts(i, &h, TYPICAL)?;
     let [hot, ..] = parts(i, &h, ("SS", "125"))?;
     let pj = span(i.baseline, "pj_per_instr", &[])?;
     let r = span(i.bank, "ct_per_delivered", &[("pick_hz", &h)])?;
@@ -315,25 +406,41 @@ pub fn pick(i: &Inputs, hz: f64) -> Result<Pick, String> {
         hz,
         e_cell: e,
         e_dp,
-        hold_bit: dp(i.datapath, "rf", &h, "median", ("TT", "25"))?.num("own_j")?,
+        hold_bit: dp(i.datapath, "rf", &h, "median", corner)?.num("own_j")?,
         bits: (REGISTERS * WORD_BITS as f64, i.baseline.named_num("flops")?),
         dlv,
         dlv_dp,
         r,
         d: (r.0 * dlv.0, r.1 * dlv.1),
         cmos: (pj.0 * 1e-12, pj.1 * 1e-12),
-        hot: rising(hot.0 / e.0, hot.1 / e.1),
+        hot: rising(hot.0 / tt.0, hot.1 / tt.1),
         eta,
         slice,
         memory: exch::word(i.exch, hz, ends, r)?,
     })
 }
 
-/// What no figure of the set at `p` includes.
-pub fn omitted(p: &Pick) -> String {
+/// The names of the sets written at pick `hz`'s corners other than TT
+/// 25 °C ([`CORNER_SETS`]).
+fn corner_sets(hz: f64) -> Vec<String> {
+    let pick = PICKS.iter().find(|p| p.0 == hz).map_or("", |p| p.1);
+    CORNER_SETS
+        .iter()
+        .filter(|s| s.0 == hz)
+        .map(|s| set_name(pick, s.1))
+        .collect()
+}
+
+/// What no figure of the set at `p` (pick `hz`, `corner`) includes; `held`
+/// the corners of the pick's datapath runs ([`corners`]).
+pub fn omitted(p: &Pick, hz: f64, corner: Corner, held: &[(String, String)]) -> String {
+    let tt = match corner == TYPICAL {
+        true => "",
+        false => "TT value, no run at this corner: ",
+    };
     let memory = match &p.memory {
         Some(w) => format!(
-            "the data memory beyond one bank slice's word EXCH: the bank's standing hold ({:.1}..{:.1} aJ per held bit and cycle \
+            "the data memory beyond one bank slice's word EXCH: the bank's standing hold ({tt}{:.1}..{:.1} aJ per held bit and cycle \
              with its bank share at the memory class's ends, PR #745; a stopped sub-column pays only #301's stop and restart), \
              its bank select and the routing between slices",
             w.hold.0 * 1e18,
@@ -341,17 +448,47 @@ pub fn omitted(p: &Pick) -> String {
         ),
         None => "the data memory beyond its [I] class cost".to_string(),
     };
+    let runs: Vec<String> = held.iter().map(|(c, t)| format!("{c} {t} °C")).collect();
+    let runs = match runs.split_last() {
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        None => "no corner".to_string(),
+    };
+    let (lo, hi) = p.hot;
+    let corners = match (corner == TYPICAL, corner_sets(hz).as_slice()) {
+        (true, []) => format!(
+            "every corner but TT 25 °C (at SS 125 °C E_cell is {lo:.1}..{hi:.1}x; no set at this pick)"
+        ),
+        (true, sets) => format!(
+            "every corner but TT 25 °C (at SS 125 °C E_cell is {lo:.1}..{hi:.1}x: the set {})",
+            sets.join(", ")
+        ),
+        (false, _) => format!(
+            "every corner but {} {} °C, and this corner's effect on eta, r, the memory class and E_CMOS (TT 25 °C values here, [I]; \
+             at SS 125 °C E_cell is {lo:.1}..{hi:.1}x TT 25 °C's)",
+            corner.0, corner.1
+        ),
+    };
     format!(
-        "instruction fetch and decode and the control logic; {memory}; \
-         every corner but TT 25 °C (at SS 125 °C E_cell is {:.1}..{:.1}x); the 100 MHz pick (no bank run, no p90 pick)",
-        p.hot.0, p.hot.1
+        "instruction fetch and decode and the control logic; {memory}; {corners}; the datapath runs hold {runs} only; \
+         the 100 MHz pick (no bank run, no p90 pick)"
     )
 }
 
-/// The text of the set `name` at `hz`.
-pub fn stage2(i: &Inputs, hz: f64, name: &str) -> Result<String, String> {
-    let p = pick(i, hz)?;
+/// The text of the set `name` at pick `hz` and `corner`.
+pub fn stage2(i: &Inputs, hz: f64, corner: Corner, name: &str) -> Result<String, String> {
+    let p = pick(i, hz, corner)?;
     let mhz = hz / 1e6;
+    let typical = corner == TYPICAL;
+    let (tt, cmos_tt, eta_tag, eta_tt) = match typical {
+        true => ("", "", "SIM on I", ""),
+        false => (
+            "; r: TT value, no run at this corner (assume corner-r-tt)",
+            "; TT value, no run at this corner (assume corner-cmos-tt)",
+            "I",
+            "TT value, no run at this corner: ",
+        ),
+    };
     let mut etas: Vec<String> = Vec::new();
     for x in p.eta {
         let s = format!("{x}");
@@ -363,9 +500,14 @@ pub fn stage2(i: &Inputs, hz: f64, name: &str) -> Result<String, String> {
         Some(_) => &exch::ASSUMPTIONS[..],
         None => &[],
     };
+    let at_corner = match typical {
+        true => &[][..],
+        false => &CORNER_ASSUMPTIONS[..],
+    };
     let assumes: String = ASSUMPTIONS
         .iter()
         .chain(measured)
+        .chain(at_corner)
         .map(|(a, s)| format!("assume  {a}  {s}\n"))
         .collect();
     let eta = (
@@ -375,7 +517,7 @@ pub fn stage2(i: &Inputs, hz: f64, name: &str) -> Result<String, String> {
     let memory = p
         .memory
         .as_ref()
-        .map(|w| exch::class_line(w, p.cmos, eta, p.r, mhz));
+        .map(|w| exch::class_line(w, p.cmos, eta, p.r, mhz, typical));
     let classes: Vec<&str> = i
         .assumed
         .lines()
@@ -385,21 +527,23 @@ pub fn stage2(i: &Inputs, hz: f64, name: &str) -> Result<String, String> {
             _ => l,
         })
         .collect();
+    let held = corners(i.datapath, hz)?;
+    let (c, t) = corner;
     Ok(format!(
         "# GENERATED from crates/recant-energy/data/lal2_datapath.tsv and crates/recant-energy/data/baseline_a.tsv and crates/recant-energy/model/bank_eta.tsv and crates/recant-energy/params/assumed.params and crates/recant-energy/data/lal2_exch_hier.tsv by crates/recant-energy (recant-calibrate); do not edit\n\
          # crates/recant-energy/src/calibrate.rs states the composition; scripts/generate/all.sh regenerates this file.\n\
          # The format: crates/recant-energy/src/params.rs.\n\n\
          {}\n\n\
-         E_cell/E_CMOS  {}..{}  [SIM on I]  one PISA-T step at {mhz} MHz, TT 25 °C: E_cell {} = slice {:.1} aJ (median wire) .. {:.1} aJ \
+         E_cell/E_CMOS  {}..{}  [SIM on I]  one PISA-T step at {mhz} MHz, {c} {t} °C: E_cell {} = slice {:.1} aJ (median wire) .. {:.1} aJ \
          (p90 wire; = median where the pick has none) per bit with copies x W {WORD_BITS} x L {WORD_LEVELS}/{SLICE_LEVELS} = {}; held bits {}..{} \
          x hold {:.1} aJ per bit per cycle = {} (#20 PR #294); over E_CMOS {:.2}..{:.2} pJ per RV32 instruction, the lowest and highest of \
-         Baseline A's {} workloads (gated PicoRV32 at 500 MHz, #22, the #960 run); the low end divides the low E_cell by the high E_CMOS\n\n\
+         Baseline A's {} workloads (gated PicoRV32 at 500 MHz, #22, the #960 run{cmos_tt}); the low end divides the low E_cell by the high E_CMOS\n\n\
          D/E_CMOS  {}..{}  [SIM on I]  the C_T·V² per step: clocks' delivered energy {} (#20 decks) x C_T·V² per delivered {:.3}..{:.3} \
-         (the #18 bank, PR #296, sized for 20 pF: assume bank-20pF) = {}; over the same E_CMOS\n\n\
-         eta  {}  [SIM on I]  the #18 bank at {mhz} MHz (PR #296, #142's basis): lowest locked run {} (Q models, alternating trace), \
+         (the #18 bank, PR #296, sized for 20 pF: assume bank-20pF{tt}) = {}; over the same E_CMOS\n\n\
+         eta  {}  [{eta_tag}]  {eta_tt}the #18 bank at {mhz} MHz (PR #296, #142's basis): lowest locked run {} (Q models, alternating trace), \
          main gcd runs {}..{} (class-cost ends, driver efficiency 0.5..0.8 [I])\n\n\
          omitted  {}\n\n{assumes}\n{}\n",
-        calibration(hz, name, p.memory.is_some()),
+        calibration(hz, corner, name, p.memory.is_some()),
         n(p.e_cell.0 / p.cmos.1),
         n(p.e_cell.1 / p.cmos.0),
         fj(p.e_cell),
@@ -423,7 +567,7 @@ pub fn stage2(i: &Inputs, hz: f64, name: &str) -> Result<String, String> {
         p.eta[0],
         p.eta[1],
         p.eta[2],
-        omitted(&p),
+        omitted(&p, hz, corner, &held),
         classes.join("\n\n"),
     ))
 }

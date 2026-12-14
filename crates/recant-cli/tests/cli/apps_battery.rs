@@ -591,9 +591,10 @@ fn battery_radio_verdict_keeps_app3_advantage_where_app1_frame_loses_it() {
 fn battery_hold_is_the_stage2_sets_omitted_standing_hold() {
     let t = Tables::committed().expect("tables");
     for p in prices() {
-        let m = recant_energy::calibrate::pick(&t.inputs(), p.hz)
-            .expect("pick")
-            .memory;
+        let m =
+            recant_energy::calibrate::pick(&t.inputs(), p.hz, recant_energy::calibrate::TYPICAL)
+                .expect("pick")
+                .memory;
         assert_eq!(p.memory, m, "{}", p.name);
         let omitted = p.params.omitted.as_deref().expect("omitted");
         match &p.memory {

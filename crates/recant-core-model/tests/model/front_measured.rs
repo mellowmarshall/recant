@@ -18,6 +18,7 @@ use recant_core_model::report::Workload;
 use recant_core_model::report_front::{
     MEASURED_FRONT_ASSUMPTIONS, measured_assumptions, measured_m, measured_markdown,
 };
+use recant_energy::calibrate::TYPICAL;
 use recant_energy::measured::Table;
 use support::{examples, groups, timing};
 
@@ -58,7 +59,7 @@ fn tables() -> Tables {
 }
 
 fn both(t: &Tables, hz: f64, name: &str) -> (Prices, FrontPrices) {
-    let p = Prices::at(t, hz, name).expect("prices");
+    let p = Prices::at(t, hz, TYPICAL, name).expect("prices");
     let fp = FrontPrices::at(t, &p).expect("front prices");
     (p, fp)
 }
@@ -127,7 +128,7 @@ fn no_median_only_unit_has_a_p90_row_and_one_is_refused() {
                 .is_empty()
         );
     }
-    let p = Prices::at(&t, 10e6, "stage2-10MHz").expect("prices");
+    let p = Prices::at(&t, 10e6, TYPICAL, "stage2-10MHz").expect("prices");
     let extra = "bl_read_a31\t10000000\tSRAM\t0.70\tp90\tTT\t25\t1e-16\t0e0\t1e-15\t1\t0\tread-bit\t1\tyes\tno\n";
     let mut u = tables();
     u.front = Table::parse(&format!("{}{extra}", recant_energy::FRONT_TSV), "unit").unwrap();

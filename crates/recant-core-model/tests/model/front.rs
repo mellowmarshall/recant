@@ -13,6 +13,7 @@ use recant_core_model::front::{Front, IdParts, Isa, Lines, READ_SE, port_decoder
 use recant_core_model::lockstep::there_and_back_on;
 use recant_core_model::report::{dual_verdict, pays_at};
 use recant_energy::WORD_BITS;
+use recant_energy::calibrate::TYPICAL;
 use support::{examples, groups, timing};
 
 /// `a` is `b` within one part in 10^9.
@@ -147,7 +148,7 @@ fn one_cycle() -> recant_core_model::events::Events {
 #[test]
 fn the_front_lines_are_counts_times_prices() {
     let t = Tables::committed().expect("the committed tables");
-    let p = Prices::at(&t, 10e6, "stage2-10MHz").expect("the 10 MHz prices");
+    let p = Prices::at(&t, 10e6, TYPICAL, "stage2-10MHz").expect("the 10 MHz prices");
     let named = examples();
     let (_, ms) = groups(&named, timing().threads).swap_remove(0);
     let nregs = ms[0].regs.len();
@@ -225,7 +226,7 @@ fn the_front_lines_are_counts_times_prices() {
 #[test]
 fn under_idle_stopped_the_front_end_stays_clocked() {
     let t = Tables::committed().expect("the committed tables");
-    let p = Prices::at(&t, 10e6, "stage2-10MHz").expect("the 10 MHz prices");
+    let p = Prices::at(&t, 10e6, TYPICAL, "stage2-10MHz").expect("the 10 MHz prices");
     let named = examples();
     // three machines on five contexts: two have no thread loaded, released
     let (_, ms) = groups(&named, 3).swap_remove(0);
@@ -359,7 +360,7 @@ fn the_second_lane_is_priced_the_first_lanes_way() {
     // one source: on a real run, #413's core is the core with the second
     // lane's line for #404's proxy, the restated core less the first lane's
     // front end; for single issue the core
-    let p = Prices::at(&t, 10e6, "stage2-10MHz").expect("the 10 MHz prices");
+    let p = Prices::at(&t, 10e6, TYPICAL, "stage2-10MHz").expect("the 10 MHz prices");
     let named = examples();
     let (_, ms) = groups(&named, timing().threads).swap_remove(0);
     let nregs = ms[0].regs.len();

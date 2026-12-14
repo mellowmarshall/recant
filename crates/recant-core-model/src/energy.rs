@@ -2,7 +2,10 @@
 //! made from the measured tables by the stage-2 composition
 //! (`recant_energy::calibrate`), never copied by hand, at each stage-2
 //! clock pick. Every figure's label is the stage-2 set's own: CALIBRATED
-//! at 10 MHz (#23's gate closed), UNCALIBRATED at 1 MHz (gate open).
+//! at 10 MHz (#23's gate closed), UNCALIBRATED at 1 MHz (gate open). At a
+//! corner set's corner (#2061, UNCALIBRATED) the datapath pass, the held
+//! bit and the stop and restart are that corner's runs; r, η, the memory
+//! class and E_CMOS stay the TT 25 °C values [I].
 //!
 //! **Per-event energies** (joules; low end median wire, high end p90 wire,
 //! as the stage-2 sets):
@@ -77,7 +80,7 @@
 //! banks, the [I] MEM, ROM and IMEM classes and an IMEM held as bits are
 //! stated apart, never compared.
 
-use recant_energy::calibrate::{Inputs, PICKS, Pair, pick, stage2};
+use recant_energy::calibrate::{Corner, Inputs, PICKS, Pair, TYPICAL, pick, stage2};
 use recant_energy::measured::Table;
 use recant_energy::{Base, Params, Tag};
 
@@ -179,35 +182,31 @@ impl Tables {
 }
 
 impl Prices {
-    /// The prices at every stage-2 pick.
+    /// The prices at every stage-2 pick, TT 25 °C.
     pub fn all(t: &Tables) -> Result<Vec<Prices>, String> {
         PICKS
             .iter()
-            .map(|(hz, name, _)| Prices::at(t, *hz, name))
+            .map(|(hz, name, _)| Prices::at(t, *hz, TYPICAL, name))
             .collect()
     }
 
-    /// The prices at pick `hz` (set `name`).
-    pub fn at(t: &Tables, hz: f64, name: &str) -> Result<Prices, String> {
+    /// The prices at pick `hz` and `corner` (set `name`): the datapath
+    /// pass, the held bit and the stop and restart from that corner's runs.
+    pub fn at(t: &Tables, hz: f64, corner: Corner, name: &str) -> Result<Prices, String> {
         let i = t.inputs();
-        let p = pick(&i, hz)?;
-        let params = recant_energy::parse(&stage2(&i, hz, name)?)?;
-        let rf = t.datapath.one(&[
-            ("unit", "rf"),
-            ("clock_hz", &format!("{hz}")),
-            ("wire", "median"),
-            ("corner", "TT"),
-            ("temp_c", "25"),
-        ])?;
-        let prefix = |wire: &str| {
+        let p = pick(&i, hz, corner)?;
+        let params = recant_energy::parse(&stage2(&i, hz, corner, name)?)?;
+        let row = |unit: &str, wire: &str| {
             t.datapath.one(&[
-                ("unit", "prefix"),
+                ("unit", unit),
                 ("clock_hz", &format!("{hz}")),
                 ("wire", wire),
-                ("corner", "TT"),
-                ("temp_c", "25"),
+                ("corner", corner.0),
+                ("temp_c", corner.1),
             ])
         };
+        let rf = row("rf", "median")?;
+        let prefix = |wire: &str| row("prefix", wire);
         let ends = [
             prefix("median")?,
             prefix("p90").or_else(|_| prefix("median"))?,
@@ -242,6 +241,7 @@ impl Prices {
             restart: Restart::at(
                 &t.restart,
                 hz,
+                corner,
                 rf.cell("flavor")?,
                 rf.cell("vdd_v")?,
                 rf.num("stages")?,

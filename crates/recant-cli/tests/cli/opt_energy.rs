@@ -33,6 +33,7 @@ use recant_core_model::pipeline::{Core, UnFetch};
 use recant_core_model::timing::Timing;
 use recant_emu::machine::{Dir as EmuDir, Res};
 use recant_emu::step::{DEFAULT_STEPS, run as emu_run};
+use recant_energy::calibrate::TYPICAL;
 use recant_energy::{Params, Reference, estimate, parse};
 use recant_mir::interp::{State, run, run_seen};
 use recant_mir::ir::{Dir, Module};
@@ -66,8 +67,8 @@ pub fn sets() -> [Params; 2] {
 pub fn prices() -> [Prices; 2] {
     let t = Tables::committed().expect("the committed tables");
     [
-        Prices::at(&t, 10e6, "stage2-10MHz").expect("10 MHz"),
-        Prices::at(&t, 1e6, "stage2-1MHz").expect("1 MHz"),
+        Prices::at(&t, 10e6, TYPICAL, "stage2-10MHz").expect("10 MHz"),
+        Prices::at(&t, 1e6, TYPICAL, "stage2-1MHz").expect("1 MHz"),
     ]
 }
 

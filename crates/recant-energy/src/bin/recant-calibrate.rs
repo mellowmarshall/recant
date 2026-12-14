@@ -1,6 +1,6 @@
 //! `recant-calibrate CRATE_DIR [--check | --headline | --scenarios]` (issues
-//! #23, #40): write the stage-2 parameter sets of
-//! `recant_energy::calibrate::PICKS` under CRATE_DIR (crates/recant-energy)
+//! #23, #40, #2061): write the stage-2 parameter sets of
+//! `recant_energy::calibrate::PICKS` and `CORNER_SETS` under CRATE_DIR (crates/recant-energy)
 //! from its measured tables (`data/*.tsv`, the EXCH-RAM bank slices of
 //! `data/lal2_exch_hier.tsv` among them), the generated bank table
 //! (`model/bank_eta.tsv`) and `params/assumed.params`. With `--check`, write
@@ -13,7 +13,7 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use recant_energy::calibrate::{Inputs, PICKS, stage2};
+use recant_energy::calibrate::{CORNER_SETS, Corner, Inputs, PICKS, TYPICAL, set_name, stage2};
 use recant_energy::measured::Table;
 
 fn read(dir: &Path, file: &str) -> Result<String, String> {
@@ -47,8 +47,19 @@ fn run(dir: &Path, mode: Option<&str>) -> Result<bool, String> {
     }
     let check = mode == Some("--check");
     let mut fresh = true;
-    for (hz, name, file) in PICKS {
-        let text = stage2(&i, hz, name)?;
+    let mut sets: Vec<(f64, Corner, String, &str)> = PICKS
+        .iter()
+        .map(|&(hz, name, file)| (hz, TYPICAL, name.to_string(), file))
+        .collect();
+    for (hz, corner, file) in CORNER_SETS {
+        let pick = PICKS
+            .iter()
+            .find(|p| p.0 == hz)
+            .ok_or(format!("{file}: no pick at {hz} Hz"))?;
+        sets.push((hz, corner, set_name(pick.1, corner), file));
+    }
+    for (hz, corner, name, file) in sets {
+        let text = stage2(&i, hz, corner, &name)?;
         recant_energy::parse(&text).map_err(|e| format!("{file} as generated: {e}"))?;
         let path = dir.join(file);
         if check {

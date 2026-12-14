@@ -327,22 +327,24 @@ pub fn assumed_inputs(e: &Estimate) -> Vec<&str> {
     i.map(|c| c.name.as_str()).collect()
 }
 
-/// Every [I] input of the set `p`, named as [`label`] names them: its
-/// model inputs that are [I], its [I] class costs, then its `assume` lines.
-pub fn set_assumed(p: &Params) -> Vec<String> {
+/// Every [I] input of the set `p` with its source, named as [`label`]
+/// names them: its model inputs that are [I], its [I] class costs, then
+/// its `assume` lines.
+pub fn set_assumed(p: &Params) -> Vec<(String, &str)> {
     let model = [
         (params::E_CELL, &p.e_cell),
         (params::D, &p.d),
         (params::ETA, &p.eta.1),
     ];
-    let mut v: Vec<String> = model
+    let mut v: Vec<(String, &str)> = model
         .iter()
         .filter(|(_, v)| v.tag == Tag::I)
-        .map(|(n, _)| n.to_string())
+        .map(|(n, v)| (n.to_string(), v.source.as_str()))
         .collect();
     let classes = p.costs.iter().filter(|c| c.k.tag == Tag::I);
-    v.extend(classes.map(|c| format!("class {}", c.class)));
-    v.extend(p.assumptions.iter().map(|(n, _)| format!("assume {n}")));
+    v.extend(classes.map(|c| (format!("class {}", c.class), c.k.source.as_str())));
+    let assumes = p.assumptions.iter();
+    v.extend(assumes.map(|(n, s)| (format!("assume {n}"), s.as_str())));
     v
 }
 

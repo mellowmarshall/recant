@@ -6,7 +6,8 @@
 //! to a loop kernel; a changed parameter; the [SIM]-only mark; the
 //! set's label (CALIBRATED for the default 10 MHz stage-2 set, UNCALIBRATED
 //! for the 1 MHz set and #142's stage-1 inputs) with its [I] inputs and the tags in both outputs;
-//! and the usage errors.
+//! the SS 125 °C set (#2061) on chacha20_block against the TT set; and the
+//! usage errors.
 
 use crate::profile::{LIFT_BUDGET, opts, suite_ir};
 use crate::support::{Temp, csv, examples, examples_dir, recant};
@@ -635,4 +636,128 @@ fn energy_usage_errors() {
         assert_eq!(r.code, Exit::Usage, "{why}: {r:?}");
         assert!(r.err.contains(why) && r.out.is_empty(), "{why}: {r:?}");
     }
+}
+
+/// The number after the first `key` in `text` at or after `from`.
+fn number_after(text: &str, from: usize, key: &str) -> f64 {
+    let at = text[from..]
+        .find(key)
+        .unwrap_or_else(|| panic!("{key}: {text}"))
+        + from
+        + key.len();
+    let n: String = text[at..]
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || "+-.e".contains(*c))
+        .collect();
+    n.parse()
+        .unwrap_or_else(|_| panic!("{key} at {at}: {text}"))
+}
+
+/// A low and a high end.
+type Ends = (f64, f64);
+
+/// The E_cell/E_CMOS and D/E_CMOS ends of a `--json` figure's set, and each
+/// η with its `forward` class range, both levels in order.
+fn forward_by_eta(out: &str) -> (Ends, Ends, Vec<(f64, Ends)>) {
+    let value = |name: &str| {
+        let key = format!("{{\"name\":\"{name}\",\"low\":");
+        let at = out.find(&key).unwrap_or_else(|| panic!("{name}: {out}"));
+        (
+            number_after(out, at, &key),
+            number_after(out, at, "\"high\":"),
+        )
+    };
+    let mut rows = Vec::new();
+    let mut from = 0;
+    while let Some(k) = out[from..].find("{\"eta\":") {
+        let at = from + k;
+        let fwd = out[at..].find("\"forward\":[").expect("forward") + at;
+        rows.push((
+            number_after(out, at, "{\"eta\":"),
+            (
+                number_after(out, fwd, "\"forward\":["),
+                number_after(out, fwd, ","),
+            ),
+        ));
+        from = fwd;
+    }
+    (value("E_cell/E_CMOS"), value("D/E_CMOS"), rows)
+}
+
+/// The SS 125 °C set (#2061) on the real binary: chacha20_block's forward
+/// operations, less their clock loss (1 − η)·D at each η, rise over the TT
+/// set's by the table's E_cell ratio (5.86 at the low end, 5.50 at the
+/// high end), and the forward figure rises at every η; the figure is
+/// UNCALIBRATED with the gate open, and its [I] TT values (η, r, E_CMOS)
+/// are reported in both outputs.
+#[test]
+fn profile_energy_prices_chacha20_block_at_ss125_from_the_corner_runs() {
+    let ex = examples_dir().join("scoped/chacha20_block.rc");
+    let f = ex.to_str().expect("UTF-8 path");
+    let src = std::fs::read_to_string(f).expect("the example");
+    let run = recant_ast::runs::runs(&src)
+        .expect("run lines")
+        .swap_remove(0);
+    let (store, budget) = (csv(&run.start), run.budget.to_string());
+    let root = examples_dir().join("../../../crates/recant-energy/params");
+    let set = |file: &str| root.join(file).to_str().expect("UTF-8 path").to_owned();
+    let (tt_file, ss_file) = (set("stage2_10mhz.params"), set("stage2_10mhz_ss125.params"));
+    let energy = |params: &str, json: bool| {
+        let mut args = vec![
+            "profile", f, "--store", &store, "--budget", &budget, "--energy", "--params", params,
+        ];
+        if json {
+            args.push("--json");
+        }
+        let r = recant(&args);
+        assert_eq!(r.code, Exit::Ok, "{r:?}");
+        r.out
+    };
+    let (tt, ss) = (energy(&tt_file, true), energy(&ss_file, true));
+    assert!(
+        ss.contains(
+            "\"calibration\":\"UNCALIBRATED\",\"set\":\"stage2-10MHz-SS125\",\"gate\":\"open\""
+        ),
+        "{ss}"
+    );
+    for i in [
+        "\"assume corner-r-tt\"",
+        "\"assume corner-cmos-tt\"",
+        "{\"name\":\"eta\",\"tag\":\"I\"}",
+    ] {
+        assert!(ss.contains(i), "{i}: {ss}");
+        assert!(!tt.contains(i), "{i}: {tt}");
+    }
+    let (e_tt, d_tt, rows_tt) = forward_by_eta(&tt);
+    let (e_ss, d_ss, rows_ss) = forward_by_eta(&ss);
+    let ratio = (e_ss.0 / e_tt.0, e_ss.1 / e_tt.1);
+    assert!(
+        (5.85..5.87).contains(&ratio.0) && (5.49..5.51).contains(&ratio.1),
+        "E_cell ratio {ratio:?}"
+    );
+    assert_eq!(rows_tt.len(), 6, "{tt}");
+    assert_eq!(rows_ss.len(), rows_tt.len(), "{ss}");
+    for ((eta, ft), (eta_ss, fs)) in rows_tt.iter().zip(&rows_ss) {
+        assert_eq!(eta, eta_ss);
+        let l = 1.0 - eta;
+        let own = |f: f64, d: f64| f - l * d;
+        let lo = own(fs.0, d_ss.0) / own(ft.0, d_tt.0);
+        let hi = own(fs.1, d_ss.1) / own(ft.1, d_tt.1);
+        assert!(
+            (lo - ratio.0).abs() < 1e-9 && (hi - ratio.1).abs() < 1e-9,
+            "eta {eta}: {lo} {hi} against {ratio:?}"
+        );
+        assert!(fs.0 > ft.0 && fs.1 > ft.1, "eta {eta}: {fs:?} {ft:?}");
+    }
+    let text = energy(&ss_file, false);
+    assert!(
+        text.contains(
+            "label: UNCALIBRATED (stage2-10MHz-SS125, assumed inputs; gate open); [I]: eta, "
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("assume corner-r-tt, assume corner-cmos-tt"),
+        "{text}"
+    );
 }

@@ -9,6 +9,7 @@ use recant_core_model::energy::{Gating, Hold, Ledger, Prices, Tables};
 use recant_core_model::events::{Bits, thread_bits};
 use recant_core_model::lockstep::there_and_back;
 use recant_core_model::pipeline::UnFetch;
+use recant_energy::calibrate::TYPICAL;
 use support::{examples, groups, timing};
 
 /// `a` is `b` within one part in 10^9.
@@ -35,7 +36,7 @@ fn the_core_holds_n_contexts_and_its_latches() {
 #[test]
 fn the_ledger_parts_add_up_from_events_prices_and_bits() {
     let t = Tables::committed().expect("the committed tables");
-    let p = Prices::at(&t, 10e6, "stage2-10MHz").expect("the 10 MHz prices");
+    let p = Prices::at(&t, 10e6, TYPICAL, "stage2-10MHz").expect("the 10 MHz prices");
     // the measured memory class (#996) and E_CMOS of the set, as literals:
     // 32 x 5552.6 aJ + 1.66 fJ + (1 − 0.9836) x 3.4504 x (32 x 75151.6 aJ
     // + 131.44 fJ) (median), 32 x 6748.8 aJ + 3.31 fJ + (1 − 0.9455) x
@@ -44,7 +45,7 @@ fn the_ledger_parts_add_up_from_events_prices_and_bits() {
     assert!(eq2(p.memory, word), "{:?}", p.memory);
     assert_eq!(p.memory_tag, recant_energy::Tag::SimOnI);
     // no EXCH-RAM bank at 1 MHz: the [I] class, K·E_CMOS
-    let p1 = Prices::at(&t, 1e6, "stage2-1MHz").expect("the 1 MHz prices");
+    let p1 = Prices::at(&t, 1e6, TYPICAL, "stage2-1MHz").expect("the 1 MHz prices");
     assert_eq!(p1.memory_tag, recant_energy::Tag::I);
     assert!(eq2(p1.memory, (1.14 * p1.cmos.0, 1.29 * p1.cmos.1)));
     assert!(eq2(p.cmos, (15.15e-12, 39.19e-12)), "{:?}", p.cmos);
@@ -101,7 +102,7 @@ fn the_ledger_parts_add_up_from_events_prices_and_bits() {
 #[test]
 fn the_second_lane_is_priced_as_held_bits_and_a_second_datapath() {
     let t = Tables::committed().expect("the committed tables");
-    let p = Prices::at(&t, 10e6, "stage2-10MHz").expect("the 10 MHz prices");
+    let p = Prices::at(&t, 10e6, TYPICAL, "stage2-10MHz").expect("the 10 MHz prices");
     let one = Bits::of(&timing(), 32, &[3], 100);
     let two = one.with_second_lane(&timing(), 32);
     assert_eq!((one.lane2, one.lanes()), (0, 1));

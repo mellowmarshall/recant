@@ -241,26 +241,29 @@ impl Compiled {
         self.run_observed(m, limit, seen, |_| {})
     }
 
-    fn arithmetic_assertion(&self, m: &Machine) -> bool {
-        let stop = step_pc(m);
-        let trap_offset = if m.dir == Dir::Forward { 2 } else { 0 };
-        self.steps.iter().any(|s| {
-            let label = s.target.step(s.block, s.at);
-            let Some(&start) = self.program.labels.get(&label) else {
-                return false;
+    /// The program indices of every `AssertZero` trap (the rule
+    /// `assert-zero`, `BNZ a, 2; BRA 1; CBRA 1`), found by position as
+    /// [`Compiled::stubs`]: forward its `CBRA`, backward its `BNZ`. A
+    /// `TCome` there is `SAssert` ([`Outcome::Assert`]).
+    pub fn assert_traps(&self, dir: Dir) -> HashSet<u32> {
+        let trap = if dir == Dir::Forward { 2 } else { 0 };
+        let mut out = HashSet::new();
+        for s in &self.steps {
+            let Some(&start) = self.program.labels.get(&s.target.step(s.block, s.at)) else {
+                continue;
             };
-            let mut pc = start;
+            let mut at = start;
             for i in &s.insts {
-                if i.rule == "assert-zero" && pc + trap_offset == stop {
-                    return true;
-                }
                 let Some(rule) = crate::rules::rule(&i.rule) else {
                     break;
                 };
-                pc += rule.code.iter().flat_map(|s| s.lines()).count() as u32;
+                if i.rule == "assert-zero" {
+                    out.insert(at + trap);
+                }
+                at += rule.code.iter().flat_map(|c| c.lines()).count() as u32;
             }
-            false
-        })
+        }
+        out
     }
 
     #[doc = "Run with callbacks before each step and on the final machine, including on a stop or limit."]
@@ -298,7 +301,9 @@ impl Compiled {
                 }
             }
             (true, _) => Outcome::Unclean(m),
-            (false, Trap::TCome) if check || self.arithmetic_assertion(&m) => Outcome::Assert(m),
+            (false, Trap::TCome) if check || self.assert_traps(m.dir).contains(&step_pc(&m)) => {
+                Outcome::Assert(m)
+            }
             _ => Outcome::Trap(trap, m),
         }
     }

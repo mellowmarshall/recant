@@ -1,7 +1,8 @@
 //! The prefix bit-slice runs of issue #20 ([`crate::lal2_prefix`]) at the
-//! picks of #290 with their wires, at TT 25 °C and the two corners that
-//! bind the pick rule (SS −40 °C and SS 125 °C), and their report: energy
-//! per operation per clock, the margins per stage.
+//! picks of #290 with their wires, at the datapath's conditions
+//! ([`DATAPATH_CONDS`]: TT 25 °C, the two corners that bind the pick rule,
+//! SS −40 °C and SS 125 °C, and FF −40 °C), and their report: energy per
+//! operation per clock, the margins per stage.
 
 use std::path::Path;
 
@@ -18,8 +19,9 @@ use crate::vdd_flavor::Cond;
 use crate::vdd_flavor_pick::MARGIN;
 use crate::vdd_flavor_runs::Log;
 
-/// The conditions of every run: typical and the two corners that bind the
-/// pick rule.
+/// Typical and the two corners that bind the pick rule: the conditions of
+/// the front-end runs ([`crate::lal2_front_report`]); the datapath runs
+/// take [`DATAPATH_CONDS`].
 pub const CONDS: [Cond; 3] = [
     Cond::TYPICAL,
     Cond {
@@ -29,6 +31,19 @@ pub const CONDS: [Cond; 3] = [
     Cond {
         corner: "SS",
         temp: 125.0,
+    },
+];
+
+/// The conditions of the datapath runs (the prefix slice and the
+/// register-file row, [`crate::lal2_rf_report`]): [`CONDS`] and FF −40 °C,
+/// the fast corner of a corner parameter set (#2063).
+pub const DATAPATH_CONDS: [Cond; 4] = [
+    CONDS[0],
+    CONDS[1],
+    CONDS[2],
+    Cond {
+        corner: "FF",
+        temp: -40.0,
     },
 ];
 
@@ -99,7 +114,7 @@ pub fn run_all(tools: &Path, cache: &mut Cache, log: Log) -> Result<Vec<Run>, St
         let mut what = Vec::new();
         for p in PICKS.iter().filter(|p| p.flavor == f) {
             for &q in p.wires {
-                for c in CONDS {
+                for c in DATAPATH_CONDS {
                     jobs.push(Job {
                         key: key(p, q, c),
                         chain: &chain,
@@ -216,7 +231,7 @@ and the fraction of the tolerances used. Energy per op is at TT 25 °C.\n\n"
 
 /// The runs planned: every pick's wires at every condition.
 pub fn planned() -> usize {
-    PICKS.iter().map(|p| p.wires.len()).sum::<usize>() * CONDS.len()
+    PICKS.iter().map(|p| p.wires.len()).sum::<usize>() * DATAPATH_CONDS.len()
 }
 
 /// The runs that failed the checks or the tools.

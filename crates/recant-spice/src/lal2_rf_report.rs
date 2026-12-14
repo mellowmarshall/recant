@@ -1,6 +1,6 @@
 //! The register-file row runs of issue #20 ([`crate::lal2_rf`]) at the
 //! three picks of #290 with the median wire, at the prefix slice's
-//! conditions ([`CONDS`]), and their report.
+//! conditions ([`DATAPATH_CONDS`]), and their report.
 
 use std::path::Path;
 
@@ -10,7 +10,7 @@ use crate::lal2_chain::Chain;
 use crate::lal2_chain_jobs::{self as cj, Job};
 use crate::lal2_chain_run::Outcome;
 use crate::lal2_prefix::{PICKS, Pick};
-use crate::lal2_prefix_report::CONDS;
+use crate::lal2_prefix_report::DATAPATH_CONDS;
 use crate::lal2_rf::{self as rf, BITS, GROUPS, Ops, READS, WRITES};
 use crate::lal2_ring::STAGES;
 use crate::lal2_wire::Quantile;
@@ -54,7 +54,7 @@ pub fn run_all(tools: &Path, cache: &mut Cache, log: Log) -> Result<Vec<Run>, St
     let mut jobs = Vec::new();
     let mut what = Vec::new();
     for (p, chain) in ps.iter().zip(&chains) {
-        for c in CONDS {
+        for c in DATAPATH_CONDS {
             jobs.push(Job {
                 key: format!(
                     "rf {} {} {} {} {:e} {}",
@@ -88,7 +88,7 @@ pub fn run_all(tools: &Path, cache: &mut Cache, log: Log) -> Result<Vec<Run>, St
     let at = |r: &Run| {
         (
             PICKS.iter().position(|p| *p == r.pick),
-            CONDS.iter().position(|c| *c == r.cond),
+            DATAPATH_CONDS.iter().position(|c| *c == r.cond),
         )
     };
     out.sort_by_key(at);
@@ -180,7 +180,7 @@ Wire: the {} stage wire on every ring stage and bit line.\n\n",
 
 /// The runs planned: every pick at every condition.
 pub fn planned() -> usize {
-    picks().len() * CONDS.len()
+    picks().len() * DATAPATH_CONDS.len()
 }
 
 /// The runs that failed a check.
@@ -196,6 +196,6 @@ mod tests {
     fn the_row_runs_at_every_pick_with_the_median_wire() {
         let hz: Vec<f64> = picks().iter().map(|p| p.hz).collect();
         assert_eq!(hz, [10e6, 1e6, 100e6]);
-        assert_eq!(planned(), 9);
+        assert_eq!(planned(), 12);
     }
 }

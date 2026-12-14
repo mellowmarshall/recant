@@ -8,13 +8,14 @@
 //! assumption,
 //! and their class costs are the assumed set's, [I], exactly, but for the
 //! 10 MHz `memory` class: the measured EXCH-RAM word (#996), [SIM on I],
-//! with its own assumptions. The SS 125 °C set (#2061) takes E_cell and D
-//! from that corner's rows and the TT 25 °C values of η, r, the memory
-//! class and E_CMOS, each [I], and is UNCALIBRATED with the gate open.
+//! with its own assumptions. The SS 125 °C (#2061) and FF −40 °C (#2063)
+//! sets take E_cell and D from that corner's rows and the TT 25 °C values
+//! of η, r, the memory class and E_CMOS, each [I], and are UNCALIBRATED
+//! with the gate open.
 
 use recant_energy::calibrate::{
-    ASSUMPTIONS, CORNER_ASSUMPTIONS, CORNER_SETS, Inputs, PICKS, REGISTERS, SLICE_LEVELS, TYPICAL,
-    WORD_LEVELS, gate_closed, pick, set_name, set_pick, stage2,
+    ASSUMPTIONS, CORNER_ASSUMPTIONS, CORNER_SETS, Corner, Inputs, PICKS, REGISTERS, SLICE_LEVELS,
+    TYPICAL, WORD_LEVELS, gate_closed, pick, set_name, set_pick, stage2,
 };
 use recant_energy::measured::Table;
 use recant_energy::{ASSUMED, Base, Params, Tag, WORD_BITS, assumed, exch, parse};
@@ -261,27 +262,21 @@ fn the_10mhz_row_by_literal_values() {
     assert!(pick(&i, 1e6, TYPICAL).expect("1 MHz").memory.is_none());
 }
 
-/// The SS 125 °C set: E_cell and D from the SS 125 °C rows over the TT
-/// E_CMOS, so E_cell/E_CMOS is the TT set's times the table's E_cell ratio
-/// (5.86 at the median end, 5.50 at the p90 end); η, the memory class and
-/// every other class cost are the TT set's, η and memory tagged [I] as TT
-/// values; UNCALIBRATED with the gate open, as criterion 3 ran at TT only.
-#[test]
-fn the_ss125_set_takes_its_corner_runs_and_tags_its_tt_values() {
-    let d = data();
-    let i = Inputs {
-        datapath: &d.datapath,
-        baseline: &d.baseline,
-        bank: &d.bank,
-        assumed: ASSUMED,
-        exch: &d.exch,
-    };
+/// The corner set `file` (`name`, at 10 MHz and `corner`) against the TT
+/// set: E_cell and D [SIM on I] from the corner's rows over the TT E_CMOS
+/// and with the TT r; η, the memory class and every other class cost are
+/// the TT set's, η and memory tagged [I] as TT values, with the corner's
+/// assume lines; UNCALIBRATED with the gate open, as criterion 3 ran at TT
+/// only; the `omitted` line names the corner. Gives the set and the E_cell
+/// ratio over the TT set at the median and the p90 end.
+fn corner_set(file: &str, name: &str, corner: Corner) -> (Params, (f64, f64)) {
     let tt = parse(&text("params/stage2_10mhz.params")).expect("TT");
-    let ss = parse(&text("params/stage2_10mhz_ss125.params")).expect("SS 125");
-    assert_eq!(ss.calibration.name, "stage2-10MHz-SS125");
-    assert!(!gate_closed(10e6, ("SS", "125")));
+    let set = parse(&text(file)).expect(file);
+    let (c, t) = corner;
+    assert_eq!(set.calibration.name, name);
+    assert!(!gate_closed(10e6, corner));
     assert_eq!(
-        (ss.calibration.calibrated, ss.calibration.gate_closed),
+        (set.calibration.calibrated, set.calibration.gate_closed),
         (false, false)
     );
     for w in [
@@ -289,37 +284,23 @@ fn the_ss125_set_takes_its_corner_runs_and_tags_its_tt_values() {
         "TT 25 °C only",
         "#586",
     ] {
-        assert!(ss.calibration.source.contains(w), "{w}");
+        assert!(set.calibration.source.contains(w), "{w}");
     }
-    let close = |x: f64, want: f64| (x - want).abs() <= 5e-4 * want;
-    let hot = pick(&i, 10e6, TYPICAL).expect("TT").hot;
-    let ratio = (ss.e_cell.lo / tt.e_cell.lo, ss.e_cell.hi / tt.e_cell.hi);
     assert!(
-        close(ratio.0, hot.1) && close(ratio.1, hot.0),
-        "{ratio:?} against {hot:?}"
+        set.e_cell.source.contains(&format!("{c} {t} °C"))
+            && set.e_cell.source.contains("assume corner-cmos-tt")
     );
-    assert!((5.85..5.87).contains(&ratio.0) && (5.49..5.51).contains(&ratio.1));
-    let corner = pick(&i, 10e6, ("SS", "125")).expect("SS 125");
+    assert!(set.d.source.contains("assume corner-r-tt"));
+    assert_eq!((set.e_cell.tag, set.d.tag), (Tag::SimOnI, Tag::SimOnI));
+    assert_eq!(set.eta.0, tt.eta.0);
+    assert_eq!(set.eta.1.tag, Tag::I);
     assert!(
-        close(corner.e_cell.0, 531.5e-15) && close(corner.e_cell.1, 978.4e-15),
-        "{:?}",
-        corner.e_cell
-    );
-    assert!(
-        ss.e_cell.source.contains("SS 125 °C")
-            && ss.e_cell.source.contains("assume corner-cmos-tt")
-    );
-    assert!(ss.d.source.contains("assume corner-r-tt"));
-    assert_eq!((ss.e_cell.tag, ss.d.tag), (Tag::SimOnI, Tag::SimOnI));
-    assert_eq!(ss.eta.0, tt.eta.0);
-    assert_eq!(ss.eta.1.tag, Tag::I);
-    assert!(
-        ss.eta
+        set.eta
             .1
             .source
             .starts_with("TT value, no run at this corner")
     );
-    for (got, want) in ss.costs.iter().zip(&tt.costs) {
+    for (got, want) in set.costs.iter().zip(&tt.costs) {
         match got.class.as_str() {
             "memory" => {
                 assert_eq!(
@@ -331,7 +312,7 @@ fn the_ss125_set_takes_its_corner_runs_and_tags_its_tt_values() {
             _ => assert_eq!(got, want),
         }
     }
-    let names: Vec<&str> = ss.assumptions.iter().map(|(n, _)| n.as_str()).collect();
+    let names: Vec<&str> = set.assumptions.iter().map(|(n, _)| n.as_str()).collect();
     let want: Vec<&str> = ASSUMPTIONS
         .iter()
         .chain(&exch::ASSUMPTIONS)
@@ -339,14 +320,106 @@ fn the_ss125_set_takes_its_corner_runs_and_tags_its_tt_values() {
         .map(|(n, _)| *n)
         .collect();
     assert_eq!(names, want);
-    let omitted = ss.omitted.as_deref().expect("omitted");
+    let omitted = set.omitted.as_deref().expect("omitted");
     assert!(
-        omitted.contains("every corner but SS 125 °C")
-            && omitted.contains("SS -40 °C and SS 125 °C only")
-            && omitted.contains("standing hold (TT value, no run at this corner: 477.6..1965.7 aJ")
+        omitted.contains(&format!("every corner but {c} {t} °C"))
+            && omitted.contains("SS -40 °C, SS 125 °C and FF -40 °C only")
+            && omitted.contains("standing hold (TT value, no run at this corner: 477.6..1965.7 aJ"),
+        "{omitted}"
     );
     let tt_omitted = tt.omitted.as_deref().expect("omitted");
-    assert!(tt_omitted.contains("5.5..5.9x: the set stage2-10MHz-SS125"));
+    assert!(
+        tt_omitted.contains("5.5..5.9x; the corner sets stage2-10MHz-SS125 and stage2-10MHz-FFm40"),
+        "{tt_omitted}"
+    );
+    let ratio = (set.e_cell.lo / tt.e_cell.lo, set.e_cell.hi / tt.e_cell.hi);
+    (set, ratio)
+}
+
+/// The SS 125 °C set ([`corner_set`]): E_cell/E_CMOS is the TT set's times
+/// the table's E_cell ratio (5.86 at the median end, 5.50 at the p90 end).
+#[test]
+fn the_ss125_set_takes_its_corner_runs_and_tags_its_tt_values() {
+    let d = data();
+    let i = Inputs {
+        datapath: &d.datapath,
+        baseline: &d.baseline,
+        bank: &d.bank,
+        assumed: ASSUMED,
+        exch: &d.exch,
+    };
+    let (ss, ratio) = corner_set(
+        "params/stage2_10mhz_ss125.params",
+        "stage2-10MHz-SS125",
+        ("SS", "125"),
+    );
+    let close = |x: f64, want: f64| (x - want).abs() <= 5e-4 * want;
+    let hot = pick(&i, 10e6, TYPICAL).expect("TT").hot;
+    assert!(
+        close(ratio.0, hot.1) && close(ratio.1, hot.0),
+        "{ratio:?} against {hot:?}"
+    );
+    assert!((5.85..5.87).contains(&ratio.0) && (5.49..5.51).contains(&ratio.1));
+    let corner = pick(&i, 10e6, ("SS", "125")).expect("SS 125");
+    assert_eq!(corner.ratio, hot);
+    assert!(
+        close(corner.e_cell.0, 531.5e-15) && close(corner.e_cell.1, 978.4e-15),
+        "{:?}",
+        corner.e_cell
+    );
+    let omitted = ss.omitted.as_deref().expect("omitted");
+    assert!(omitted.contains("at SS 125 °C E_cell is 5.50..5.86x TT 25 °C's"));
+}
+
+/// The FF −40 °C set ([`corner_set`], #2063): E_cell/E_CMOS is the TT
+/// set's times the table's E_cell ratio at this corner (1.080 at the median
+/// end, 1.066 at the p90 end), which its `omitted` line states, and
+/// D/E_CMOS the TT set's times the D ratio (1.058, 1.056).
+#[test]
+fn the_ff_m40_set_takes_its_corner_runs_and_tags_its_tt_values() {
+    let d = data();
+    let i = Inputs {
+        datapath: &d.datapath,
+        baseline: &d.baseline,
+        bank: &d.bank,
+        assumed: ASSUMED,
+        exch: &d.exch,
+    };
+    let (ff, ratio) = corner_set(
+        "params/stage2_10mhz_ff_m40.params",
+        "stage2-10MHz-FFm40",
+        ("FF", "-40"),
+    );
+    let close = |x: f64, want: f64| (x - want).abs() <= 5e-4 * want;
+    let corner = pick(&i, 10e6, ("FF", "-40")).expect("FF -40");
+    let tt = pick(&i, 10e6, TYPICAL).expect("TT");
+    let want = (corner.e_cell.0 / tt.e_cell.0, corner.e_cell.1 / tt.e_cell.1);
+    assert!(
+        close(ratio.0, want.0) && close(ratio.1, want.1),
+        "{ratio:?} against {want:?}"
+    );
+    assert!(
+        (1.075..1.085).contains(&ratio.0) && (1.061..1.071).contains(&ratio.1),
+        "{ratio:?}"
+    );
+    assert_eq!(corner.ratio, (want.1, want.0));
+    assert!(
+        close(corner.e_cell.0, 97.97e-15) && close(corner.e_cell.1, 189.72e-15),
+        "{:?}",
+        corner.e_cell
+    );
+    let tt_set = parse(&text("params/stage2_10mhz.params")).expect("TT");
+    let d_ratio = (ff.d.lo / tt_set.d.lo, ff.d.hi / tt_set.d.hi);
+    assert!(
+        close(d_ratio.0, corner.d.0 / tt.d.0) && close(d_ratio.1, corner.d.1 / tt.d.1),
+        "{d_ratio:?}"
+    );
+    assert!((1.05..1.07).contains(&d_ratio.0) && (1.05..1.07).contains(&d_ratio.1));
+    let omitted = ff.omitted.as_deref().expect("omitted");
+    assert!(
+        omitted.contains("at FF -40 °C E_cell is 1.07..1.08x TT 25 °C's"),
+        "{omitted}"
+    );
 }
 
 /// A set's name gives its pick and corner, and back.
@@ -364,6 +437,14 @@ fn a_set_name_states_its_pick_and_corner() {
     assert_eq!(
         set_pick("stage2-10MHz-SSm40"),
         Some((10e6, "stage2-10MHz", corner("SS", "-40")))
+    );
+    assert_eq!(
+        set_pick("stage2-10MHz-FFm40"),
+        Some((10e6, "stage2-10MHz", corner("FF", "-40")))
+    );
+    assert_eq!(
+        set_name("stage2-10MHz", ("FF", "-40")),
+        "stage2-10MHz-FFm40"
     );
     assert_eq!(
         set_name("stage2-10MHz", ("SS", "-40")),

@@ -215,6 +215,7 @@ mod multi_dim;
 mod casts;
 mod const_casts;
 mod const_operators;
+mod contract_wrap;
 mod narrow_wrap;
 
 mod const_assert;

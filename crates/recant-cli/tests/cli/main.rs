@@ -155,6 +155,7 @@ mod lint_v5;
 mod lint_v6;
 mod local_arrays;
 mod local_records;
+mod narrow_contracts;
 mod native_run;
 mod onnx;
 mod opt;

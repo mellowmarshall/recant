@@ -17,7 +17,7 @@ pub(crate) fn narrow(ty: ExprType) -> Option<ScalarType> {
     }
 }
 
-pub(crate) fn loose(value: &Value) -> bool {
+pub(crate) fn wide(value: &Value) -> bool {
     value.unwrapped || matches!(value.ty, ExprType::UntypedInt(_))
 }
 
@@ -31,7 +31,7 @@ pub(crate) fn wrap(value: Value) -> Result<Value, Diagnostic> {
 }
 
 pub(crate) fn wrap_as(mut value: Value, width: Option<ScalarType>) -> Result<Value, Diagnostic> {
-    let Some(ty) = width.filter(|_| value.hi.is_none() && loose(&value)) else {
+    let Some(ty) = width.filter(|_| value.hi.is_none() && value.unwrapped) else {
         return Ok(value);
     };
     let span = value.lo.span;
@@ -60,6 +60,8 @@ pub(crate) fn overflows(op: Option<BinOp>, ty: ExprType, [a, b]: [bool; 2]) -> b
     };
     match op {
         Some(BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Shl | BinOp::SDiv) => true,
+        Some(BinOp::Div) => a,
+        Some(BinOp::Rem | BinOp::SRem) => a && b,
         Some(BinOp::And) if ty.is_unsigned() => a && b,
         Some(BinOp::And | BinOp::Or | BinOp::Xor) => a || b,
         _ => false,

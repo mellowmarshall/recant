@@ -41,8 +41,8 @@ procedure twrap
   twsh ^= ck3 == N_BIN && cop >= 55 && cop <= 57;
   twhi ^= ck3 == N_BIN && ((cop >= 40 && cop <= T_CMP_LAST) || cop >= 61);
   twc ^= twna * (ta - TY0) + (!twna && twnb) * (tb - TY0);
-  twka ^= (twsh && cop >= 56 && twna && twa) * (ta - TY0) + (twhi && twla) * twc;
-  twkb ^= (twsh && twnb && twb) * (tb - TY0) + (twhi && twlb) * twc;
+  twka ^= (twsh && cop >= 56 && twna && twa) * (ta - TY0) + (twhi && twa) * twc;
+  twkb ^= (twsh && twnb && twb) * (tb - TY0) + (twhi && twb) * twc;
   if ck3 == N_UN || ck3 == N_BIN then
     twx ^= na[cn];
     twf ^= twka;
@@ -55,7 +55,7 @@ procedure twrap
   fi ck3 == N_BIN;
   twg ^= tg == TY0 + 2 || tg == TY0 + 3 || tg == TY0 + 6 || tg == TY0 + 7;
   twsg ^= tg == TY0 + 6 || tg == TY0 + 7;
-  tdt ^= twg && ((ck3 == N_UN && (cop == 38 || (cop == 37 && twa))) || (ck3 == N_BIN && (cop == 55 || cop == 58 || cop == 59 || cop == 60 || cop == 63 || ((cop == 52 || cop == 53) && (twla || twlb)) || (cop == 54 && ((twsg && (twla || twlb)) || (!twsg && twla && twlb))))));
+  tdt ^= twg && ((ck3 == N_UN && (cop == 38 || (cop == 37 && twa))) || (ck3 == N_BIN && (cop == 55 || cop == 58 || cop == 59 || cop == 60 || cop == 63 || ((cop == 52 || cop == 53) && (twla || twlb)) || (cop == 54 && ((twsg && (twla || twlb)) || (!twsg && twla && twlb))) || (cop == 61 && ta >= TU && ta <= TU + 2) || ((cop == 62 || cop == 64) && ta >= TU && ta <= TU + 2 && tb >= TU && tb <= TU + 2))));
   burn twsg;
   burn twg;
   burn twkb;

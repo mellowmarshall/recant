@@ -2,7 +2,7 @@ use crate::const_expr::ConstValue;
 use crate::derived_ops::{self, Derived};
 use crate::engine::MAX_DEPTH;
 use crate::grammar::Rule;
-use crate::narrow_wrap::{loose, narrow, overflows, reads_high, wrap, wrap_as};
+use crate::narrow_wrap::{narrow, overflows, reads_high, wide, wrap, wrap_as};
 use crate::read::{Reader, too_deep};
 use crate::read_expr::Value;
 use crate::signed::{self, At};
@@ -132,7 +132,7 @@ impl Reader<'_> {
         } else {
             None
         };
-        let loose = [loose(&a), loose(&b)];
+        let wide = [wide(&a), wide(&b)];
         let taint = a.taint.or(b.taint);
         let mut locals = self.locals.borrow_mut();
         let (kind, ty, extra) = if let Some(op) = op {
@@ -169,7 +169,7 @@ impl Reader<'_> {
         }
         let mut out = Value::word(Expr { kind, span }, ty, taint);
         out.narrow_literal = literal;
-        out.unwrapped = overflows(op, ty, loose);
+        out.unwrapped = overflows(op, ty, wide);
         out.depth = depth + extra;
         Ok(out)
     }

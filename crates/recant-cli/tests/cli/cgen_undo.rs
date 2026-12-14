@@ -37,9 +37,18 @@ fn native_c_restores_a_large_record_in_bulk_and_reads_64_bit_flags_as_one_operat
     }
     let (c, bin) = compile(&file).expect("the C of a valid program");
     let mut store = vec!["0"; 65];
-    store[..12].copy_from_slice(&["3", "10", "20", "30", "40", "50", "60", "70", "80", "0", "0", "1"]);
+    store[..12].copy_from_slice(&[
+        "3", "10", "20", "30", "40", "50", "60", "70", "80", "0", "0", "1",
+    ]);
     let store = store.join(",");
-    let left = ["--store", store.as_str(), "--fuel", "128", "--budget", "128"];
+    let left = [
+        "--store",
+        store.as_str(),
+        "--fuel",
+        "128",
+        "--budget",
+        "128",
+    ];
     assert_eq!(interpreted(&file, &left), (Some(3), "stop SAssert".into()));
     assert_eq!(
         native(bin.path(), &["--store", store.as_str()]),

@@ -1,4 +1,4 @@
-#![doc = "Undo pairs: a step and, later in the same region, its own inverse, where the nodes between them leave the step's reads and writes, in variables and in data memory, as the step left them. The inverse then puts back exactly the words the step changed, so the native code saves those words and memory ranges before the step and restores them at the inverse instead of running it. A step is an update of one variable, or a call of a procedure with no burn and no I/O that writes at most `MOST` variables, or `LOOP_MOST` when it loops, and a known memory range of at most `MEM_MOST` words. The nodes between must not write memory that the step touches. When they may write variables that a looping step reads or writes, at most `MOST` of them, the pair is checked: the native code saves those variables after the step too, and at the inverse restores only when they are as the step left them, else runs the inverse. A complete pair between them counts only the writes of its own between nodes, since it restores the rest; a checked one counts its step's writes too."]
+#![doc = "Undo pairs: a step and, later in the same region, its own inverse, where the nodes between them leave the step's reads and writes, in variables and in data memory, as the step left them. The inverse then puts back exactly the words the step changed, so the native code saves those words and memory ranges before the step and restores them at the inverse instead of running it. A step is an update of one variable by more than a literal 0, or a call of a procedure with no burn and no I/O that writes at most `MOST` variables, or `LOOP_MOST` when it loops, or `BULK_MOST` when that is no more than the instructions one call of it runs at least (`work`), and a known memory range of at most `MEM_MOST` words. More than `MOST` saved variables are copied in runs into a static buffer, since a function with pairs is not recursive. The nodes between must not write memory that the step touches. When they may write variables that a looping step reads or writes, at most `MOST` of them, the pair is checked: the native code saves those variables after the step too, and at the inverse restores only when they are as the step left them, else runs the inverse. A complete pair between them counts only the writes of its own between nodes, since it restores the rest; a checked one counts its step's writes too."]
 
 use crate::expr::c;
 use crate::footprint::Facts;
@@ -71,7 +71,9 @@ fn call(facts: &Facts, dir: Dir, proc: usize) -> Option<Step> {
 fn step(facts: &Facts, vars: &Vars, n: &Node<'_>) -> Result<Option<Step>, String> {
     Ok(match n {
         Node::Instr(Instr::Call { dir, proc, .. }) => call(facts, *dir, *proc),
-        Node::Instr(Instr::Update { e: Expr::Lit(0), .. }) => None,
+        Node::Instr(Instr::Update {
+            e: Expr::Lit(0), ..
+        }) => None,
         Node::Instr(Instr::Update { op, src, e, .. }) => {
             let var = vars.get(*src)?;
             let mut reads = BTreeSet::new();

@@ -22,8 +22,11 @@ procedure plink
 procedure pargs
   call advance;
   from zr == 0 do
+    call pborrow;
     call take_name;
     call new_node;
+    nbm[sn] ^= mbc;
+    burn mbc;
     nk[sn] ^= N_NAME;
     nt[sn] ^= got;
     burn got;
@@ -49,12 +52,15 @@ procedure pparams
   from zr == 0 do
     call new_node;
     sq <=> sn;
+    call pborrow;
+    nbm[sq] ^= mbc;
+    burn mbc;
     call ptype;
     vfk ^= cur == T_STRUCT;
     if vfk then
       call advance;
       if cur != C_NAME then
-        rt ^= zlp2;
+        rt ^= zlp2 + modern * (pp - zlp2);
         call refuse_at
       fi cur != C_NAME;
       nc[sq] ^= pp;
@@ -62,7 +68,7 @@ procedure pparams
     fi vfk;
     burn vfk;
     if cur != C_NAME then
-      rt ^= zlp2;
+      rt ^= zlp2 + modern * (pp - zlp2);
       call refuse_at
     fi cur != C_NAME;
     nk[sq] ^= N_NAME;
@@ -76,7 +82,7 @@ procedure pparams
   until cur != T_COMMA;
   burn zr;
   if cur != T_RP then
-    rt ^= zlp2;
+    rt ^= zlp2 + modern * (pp - zlp2);
     call refuse_at
   fi cur != T_RP;
   call advance;
@@ -84,3 +90,16 @@ procedure pparams
   res ^= zh;
   burn zh;
   burn zt
+
+procedure pborrow
+  mba ^= cur == T_AMP;
+  if mba then
+    call advance;
+    mbb ^= cur == T_MUT;
+    if mbb then
+      call advance
+    fi mbb;
+    mbc ^= 1 + mbb;
+    burn mbb
+  fi mba;
+  burn mba

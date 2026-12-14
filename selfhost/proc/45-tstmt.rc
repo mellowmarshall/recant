@@ -132,6 +132,7 @@ procedure tupd
   terr ^= (tyr && top <= T_ROTL + 1 && tyw != 0 && tyw != 4 && tyw != 8 && tyw != 5 && tyw != 9) || (tyr && top >= T_ROTL + 2 && top <= T_ROTL + 3 && tyw == 1) || (!tyr && tys2 != tyw);
   burn tys2;
   tyat ^= nt[tpl];
+  call mhard;
   call tyfail;
   burn tyat;
   if tpk == N_IDX then
@@ -146,6 +147,7 @@ procedure tupd
   if trk == N_NAME && rk == S_SWAP then
     tyn ^= nv[trh];
     terr ^= tyn == txs;
+    call mhard;
     call tsfail;
     burn tyn
   fi trk == N_NAME && rk == S_SWAP;
@@ -153,6 +155,7 @@ procedure tupd
     tx ^= trh;
     x7th ^= (tyw == 5 || tyw == 9) * (top > T_ROTL + 1) * tyw;
     call tyeval;
+    call mneg;
     x7th ^= (tyw == 5 || tyw == 9) * (top > T_ROTL + 1) * tyw;
     tyat ^= nt[tpl];
     call tyrhs;
@@ -210,3 +213,77 @@ procedure tstmt
     burn tyn
   fi rph == PH_TY && rk == S_LOCAL;
   burn rtok2
+
+procedure mhard
+  mhs ^= modern && rk == S_SWAP && terr;
+  if mhs then
+    rt ^= nt[tpl];
+    call x7die
+  fi mhs;
+  burn mhs
+
+procedure mneg
+  mnk ^= nk[trh];
+  mnp ^= nt[trh];
+  mnc ^= tc[mnp];
+  mnw ^= modern && tyw == 5 && mnk == N_UN && mnc == T_MINUS;
+  if mnw then
+    call mwalk
+  fi mnw;
+  mnn ^= modern && tpk == N_NAME && mnk == N_UN && mnc == T_MINUS && tyw >= 2 && tyw <= 5 && ((tyw != 5 && (tg == TL || tg == TK) && tvl != 0) || (tyw != 5 && tg == TWU) || (mnw && mwv == 0 && mwz != 0));
+  burn mwz;
+  burn mwv;
+  burn mnw;
+  if mnn then
+    rt ^= nfs[trh];
+    call x7die
+  fi mnn;
+  burn mnn;
+  burn mnc;
+  burn mnp;
+  burn mnk
+
+procedure mwalk
+  cie ^= na[trh];
+  call cpushi;
+  from mwn == 0 do
+    skip
+  loop
+    mwn += 1;
+    csp -= 1;
+    cit ^= ces[csp];
+    ces[csp] ^= cit;
+    cn ^= cit >> 1;
+    burn cit;
+    ck3 ^= nk[cn];
+    if ck3 == N_NAME then
+      mwi ^= nt[cn];
+      mwd ^= tid[mwi];
+      mwk ^= ikind[mwd];
+      mwv += mwk != K_CONST;
+      burn mwk;
+      burn mwd;
+      burn mwi
+    fi ck3 == N_NAME;
+    mwv += ck3 == N_IDX;
+    if ck3 == N_NUM then
+      ut ^= nt[cn];
+      call num_scan;
+      mwz += uv != 0 || x9h != 0;
+      burn ubad;
+      burn uv;
+      burn x9h;
+      burn ut
+    fi ck3 == N_NUM;
+    if ck3 == N_UN || ck3 == N_BIN then
+      cie ^= na[cn];
+      call cpushi
+    fi ck3 == N_UN || ck3 == N_BIN;
+    if ck3 == N_BIN then
+      cie ^= nb[cn];
+      call cpushi
+    fi ck3 == N_BIN;
+    burn ck3;
+    burn cn
+  until csp == 0;
+  burn mwn

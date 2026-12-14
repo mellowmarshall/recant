@@ -1,0 +1,333 @@
+procedure mname
+  mnq ^= mk == C_NAME;
+  if mnq then
+    call mcopy
+  else
+    call mfail
+  fi mnq;
+  burn mnq
+
+procedure mputname
+  mj ^= mnm;
+  call mputat;
+  burn mj
+
+procedure memitat
+  mj ^= mi;
+  call memit;
+  burn mj
+
+procedure mcomma
+  burn mfc;
+  mcm ^= mk == T_COMMA;
+  if mcm then
+    mdk ^= tc[mi + 1];
+    mct ^= mdk == mzc;
+    burn mdk;
+    if mct then
+      call mnext
+    else
+      call mcopy;
+      mfc ^= 1
+    fi mct;
+    burn mct
+  fi mcm;
+  burn mcm
+
+procedure marrtype
+  mlb2 ^= mi;
+  call mnext;
+  mtq2 ^= mk >= T_BOOL && mk < T_BOOL + 9;
+  if mtq2 == 0 then
+    call mfail
+  fi mtq2 == 0;
+  burn mtq2;
+  mty ^= mi;
+  call mnext;
+  mz ^= T_SEMI;
+  call mwant;
+  burn mz;
+  call mnext;
+  mz ^= T_ARRAY;
+  mj ^= mlb2;
+  call memit;
+  burn mj;
+  burn mz;
+  mj ^= mty;
+  call mputat;
+  burn mj;
+  call mputname;
+  mj ^= mlb2;
+  call mputat;
+  burn mj;
+  call mexpr;
+  mz ^= T_RB;
+  call mwant;
+  burn mz;
+  call mcopy;
+  burn mty;
+  burn mlb2
+
+procedure mtype
+  mtq ^= (mk >= T_BOOL && mk < T_BOOL + 9) + 2 * (mk == T_LB) + 3 * (mk == T_STRUCT) + 4 * (mk == C_NAME);
+  if mtq == 0 then
+    call mfail
+  fi mtq == 0;
+  if mtq == 1 then
+    call mcopy;
+    call mputname
+  fi mtq == 1;
+  if mtq == 2 then
+    call marrtype
+  fi mtq == 2;
+  if mtq == 3 then
+    call mcopy;
+    call mname;
+    call mputname
+  fi mtq == 3;
+  if mtq == 4 then
+    mz ^= T_STRUCT;
+    call memitat;
+    burn mz;
+    call mcopy;
+    call mputname
+  fi mtq == 4;
+  burn mtq
+
+procedure mtyped
+  mnm ^= mi;
+  call mnext;
+  call mnext;
+  call mtype;
+  burn mnm
+
+procedure marray
+  call mcopy;
+  mtq2 ^= mk >= T_BOOL && mk < T_BOOL + 9;
+  if mtq2 then
+    call mcopy
+  fi mtq2;
+  burn mtq2;
+  call mname;
+  mz ^= T_LB;
+  call mwant;
+  burn mz;
+  call mcopy;
+  call mexpr;
+  mz ^= T_RB;
+  call mwant;
+  burn mz;
+  call mcopy
+
+procedure mconst
+  mdk ^= tc[mi + 1];
+  mcq ^= mdk == T_FN;
+  burn mdk;
+  if mcq then
+    call mfail
+  fi mcq;
+  burn mcq;
+  call mcopy;
+  call mname;
+  mcq ^= mk == T_COLON;
+  if mcq then
+    call mfail
+  fi mcq;
+  burn mcq;
+  mz ^= T_EQ;
+  call mwant;
+  burn mz;
+  call mcopy;
+  call mexpr
+
+procedure mfield
+  mdk ^= tc[mi + 1];
+  mfq ^= (mk == C_NAME && mdk == T_COLON) + 2 * (mk == C_NAME && mdk != T_COLON) + 3 * (mk >= T_BOOL && mk < T_BOOL + 9) + 4 * (mk == T_ARRAY) + 5 * (mk == T_STRUCT);
+  burn mdk;
+  if mfq == 0 then
+    call mfail
+  fi mfq == 0;
+  if mfq == 1 then
+    call mtyped
+  fi mfq == 1;
+  if mfq == 2 then
+    call mcopy
+  fi mfq == 2;
+  if mfq == 3 then
+    call mcopy;
+    call mname
+  fi mfq == 3;
+  if mfq == 4 then
+    call marray
+  fi mfq == 4;
+  if mfq == 5 then
+    call mcopy;
+    call mname;
+    call mname
+  fi mfq == 5;
+  burn mfq
+
+procedure mstruct
+  call mcopy;
+  call mname;
+  msq ^= mk == T_LBR;
+  if msq then
+    call mcopy;
+    from mfl == 0 do
+      call mfield;
+      mfl += 1;
+      mzc ^= T_RBR;
+      call mcomma;
+      burn mzc
+    loop
+      skip
+    until mfc == 0;
+    burn mfl;
+    mz ^= T_RBR;
+    call mwant;
+    burn mz;
+    call mcopy
+  else
+    call mname
+  fi msq;
+  burn msq
+
+procedure mdecl
+  mdq ^= (mk == T_CONST) + 2 * (mk == C_NAME) + 3 * (mk >= T_BOOL && mk < T_BOOL + 9) + 4 * (mk == T_ARRAY) + 5 * (mk == T_STRUCT);
+  if mdq == 0 then
+    call mfail
+  fi mdq == 0;
+  if mdq == 1 then
+    call mconst
+  fi mdq == 1;
+  if mdq == 2 then
+    mdk ^= tc[mi + 1];
+    mnt ^= mdk == T_COLON;
+    burn mdk;
+    if mnt then
+      call mtyped
+    else
+      call mcopy
+    fi mnt;
+    burn mnt
+  fi mdq == 2;
+  if mdq == 3 then
+    call mcopy;
+    call mname
+  fi mdq == 3;
+  if mdq == 4 then
+    call marray
+  fi mdq == 4;
+  if mdq == 5 then
+    call mstruct
+  fi mdq == 5;
+  burn mdq
+
+procedure mheader
+  call mnext;
+  call mnext;
+  call mbound;
+  from mdn == 0 do
+    skip
+  loop
+    mdn += 1;
+    call mdecl;
+    call mbound
+  until mk == T_FN || mi >= ntok;
+  burn mdn
+
+procedure mamp
+  ma1 ^= mk == T_AMP;
+  if ma1 then
+    call mcopy;
+    ma2 ^= mk == T_MUT;
+    if ma2 then
+      call mcopy
+    fi ma2;
+    burn ma2
+  fi ma1;
+  burn ma1
+
+procedure mparam
+  mdk ^= tc[mi + 1];
+  mpq2 ^= mk == C_NAME && mdk == T_COLON;
+  burn mdk;
+  if mpq2 then
+    mnm ^= mi;
+    call mnext;
+    call mnext;
+    call mamp;
+    call mtype;
+    burn mnm
+  else
+    call mamp;
+    mpr ^= (mk >= T_BOOL && mk < T_BOOL + 9) + 2 * (mk == T_STRUCT);
+    if mpr == 1 then
+      call mcopy
+    fi mpr == 1;
+    if mpr == 2 then
+      call mcopy;
+      call mname
+    fi mpr == 2;
+    burn mpr;
+    call mname
+  fi mpq2;
+  burn mpq2
+
+procedure mclause
+  call mcopy;
+  call mexpr;
+  mcx ^= mk >= T_ROTL && mk <= T_SWAP || mk == T_EQ;
+  if mcx then
+    call mcopy;
+    call mexpr
+  fi mcx;
+  burn mcx
+
+procedure mfn
+  mz ^= T_PROC;
+  call mswapin;
+  burn mz;
+  call mname;
+  mz ^= T_LP;
+  call mwant;
+  burn mz;
+  mdk ^= tc[mi + 1];
+  mfe ^= mdk == T_RP;
+  burn mdk;
+  if mfe then
+    call mnext;
+    call mnext
+  else
+    call mcopy;
+    from mpn2 == 0 do
+      call mparam;
+      mpn2 += 1;
+      mzc ^= T_RP;
+      call mcomma;
+      burn mzc
+    loop
+      skip
+    until mfc == 0;
+    burn mpn2;
+    mz ^= T_RP;
+    call mwant;
+    burn mz;
+    call mcopy
+  fi mfe;
+  burn mfe;
+  from mcn == 0 do
+    skip
+  loop
+    mcn += 1;
+    call mclause
+  until mk != T_REQ && mk != T_ENS;
+  burn mcn;
+  mz ^= T_LBR;
+  call mwant;
+  burn mz;
+  call mnext;
+  mka ^= M_FN;
+  call mpush;
+  burn mka;
+  call mblock

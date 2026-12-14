@@ -122,9 +122,14 @@ procedure yquery
     jzd ^= yk;
     call wctx;
     if jzc == 0 then
-      yv ^= na[yk];
-      rt ^= nt[yv];
-      call refuse_at
+      ywt ^= nfi[yk];
+      ywb ^= yfm == 0 || ywt + 1 < yfm;
+      if ywb then
+        burn yfm;
+        yfm ^= ywt + 1
+      fi ywb;
+      burn ywb;
+      burn ywt
     fi jzc == 0;
     nbt[yk] ^= 1;
     burn jzc
@@ -140,4 +145,8 @@ procedure rfiwrites
     burn yk;
     yi += 1
   until yi == nif;
-  burn yi
+  burn yi;
+  if yfm != 0 then
+    rt ^= yfm - 1;
+    call refuse_at
+  fi yfm != 0

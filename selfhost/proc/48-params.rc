@@ -11,6 +11,7 @@ procedure rparams
       call refuse_at
     fi lim;
     burn lim;
+    mbn ^= npar;
     vb ^= nc[zn];
     if vb != 0 then
       call rspar
@@ -22,6 +23,7 @@ procedure rparams
       npar += 1
     fi vb != 0;
     burn vb;
+    call pbmark;
     zk += 1;
     zx ^= nx[zn];
     burn zn;
@@ -104,6 +106,12 @@ procedure rnote
     nd[rqn] ^= zv2 - PBASE;
     nprl += 1;
     if rqw then
+      mbv ^= pbm[zv2 - PBASE];
+      if mbv == 1 then
+        rt ^= nt[rqn];
+        call tnote
+      fi mbv == 1;
+      burn mbv;
       zo ^= pwr[zv2 - PBASE];
       pwr[zv2 - PBASE] += zo == 0;
       burn zo
@@ -287,3 +295,16 @@ procedure pchecks
     zi += 1
   until zi == narl;
   burn zi
+
+procedure pbmark
+  mbv ^= nbm[zn];
+  mbk ^= mbn;
+  from mbk == mbn do
+    skip
+  loop
+    pbm[mbk] ^= mbv;
+    mbk += 1
+  until mbk >= npar;
+  burn mbk;
+  burn mbv;
+  burn mbn

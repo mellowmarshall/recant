@@ -1,5 +1,16 @@
 procedure wblock
   bk ^= (wk - S_IF) * 4 + wph;
+  wfx ^= nfx[wnode];
+  if bk == 10 && wfx then
+    call putsp;
+    ob ^= 45;
+    call putb;
+    call putsp;
+    ob ^= 49;
+    call putb;
+    ob ^= 41;
+    call putb
+  fi bk == 10 && wfx;
   if bk == 2 || bk == 3 || bk == 6 || bk == 7 || bk == 11 || bk == 14 then
     ind -= 1;
     call putnl
@@ -15,6 +26,10 @@ procedure wblock
   if bk == 0 || (bk == 3 && dd != 0) || bk == 4 || bk == 7 || bk == 8 || bk == 9 || bk == 12 || bk == 14 then
     call putsp
   fi bk == 0 || (bk == 3 && dd != 0) || bk == 4 || bk == 7 || bk == 8 || bk == 9 || bk == 12 || bk == 14;
+  if bk == 9 && wfx then
+    ob ^= 40;
+    call putb
+  fi bk == 9 && wfx;
   if bk == 3 then
     dd ^= nd[wnode]
   fi bk == 3;
@@ -62,6 +77,7 @@ procedure wblock
     call wpush
   fi tq != 0;
   burn tq;
+  burn wfx;
   burn bk
 
 procedure wstmt

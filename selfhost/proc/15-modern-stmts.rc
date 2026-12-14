@@ -1,0 +1,309 @@
+procedure mif
+  call mcopy;
+  call mexpr;
+  mzs ^= T_THEN;
+  mka ^= M_THEN;
+  call mopenb;
+  burn mka;
+  burn mzs
+
+procedure mtail
+  mz ^= T_UNTIL;
+  call mwant;
+  burn mz;
+  call mcopy;
+  call mexpr;
+  mst ^= 1
+
+procedure mbody
+  mbl ^= mk == T_LOOP;
+  if mbl then
+    call mcopy;
+    mz ^= T_LBR;
+    call mwant;
+    call mnext;
+    burn mz;
+    mka ^= M_LOOP;
+    call mpush;
+    burn mka
+  else
+    call mtail
+  fi mbl;
+  burn mbl
+
+procedure mdeloc
+  mz ^= T_DELOCAL;
+  call mwant;
+  burn mz;
+  call mcopy;
+  call mname;
+  mdq2 ^= mk == T_EQ;
+  if mdq2 then
+    call mcopy;
+    call mexpr
+  else
+    mj ^= mkx;
+    call mfailat;
+    burn mj
+  fi mdq2;
+  burn mdq2;
+  mst ^= 1
+
+procedure msetup
+  msd ^= mk == T_DO;
+  if msd then
+    call mcopy
+  else
+    mz ^= T_DO;
+    call memitat;
+    burn mz
+  fi msd;
+  burn msd;
+  mz ^= T_LBR;
+  call mwant;
+  burn mz;
+  call mnext;
+  mka ^= M_WITH;
+  call mpush;
+  burn mka
+
+procedure mupd
+  call mcopy;
+  call mpath;
+  mup ^= mk == T_LB;
+  if mup then
+    call mcopy;
+    call mexpr;
+    mz ^= T_RB;
+    call mwant;
+    burn mz;
+    call mcopy;
+    call mpath
+  fi mup;
+  burn mup;
+  mup ^= mk >= T_ROTL && mk <= T_SWAP;
+  if mup then
+    call mcopy
+  else
+    call mfail
+  fi mup;
+  burn mup;
+  call mexpr;
+  mst ^= 1
+
+procedure mcall
+  mcq2 ^= mk == T_RECANT || mk == T_UNCALL;
+  mz ^= T_CALL + mcq2;
+  call mswapin;
+  burn mz;
+  burn mcq2;
+  call mname;
+  mz ^= T_LP;
+  call mwant;
+  burn mz;
+  mdk ^= tc[mi + 1];
+  mce ^= mdk == T_RP;
+  burn mdk;
+  if mce then
+    call mnext;
+    call mnext
+  else
+    call mcopy;
+    from mcn2 == 0 do
+      call mamp;
+      call mexpr;
+      mcn2 += 1;
+      mzc ^= T_RP;
+      call mcomma;
+      burn mzc
+    loop
+      skip
+    until mfc == 0;
+    burn mcn2;
+    mz ^= T_RP;
+    call mwant;
+    burn mz;
+    call mcopy
+  fi mce;
+  burn mce;
+  mst ^= 1
+
+procedure mfrom
+  call mcopy;
+  call mexpr;
+  from mcn3 == 0 do
+    skip
+  loop
+    mcn3 += 1;
+    call mclause
+  until mk != T_INV && mk != T_DEC;
+  burn mcn3;
+  mzs ^= T_DO;
+  mka ^= M_BODY;
+  call mopenb;
+  burn mka;
+  burn mzs
+
+procedure mfor
+  call mcopy;
+  call mname;
+  mz ^= T_INK;
+  call mwant;
+  burn mz;
+  mz ^= T_EQ;
+  call mswapin;
+  burn mz;
+  mpar ^= mk == T_LP;
+  if mpar then
+    call mnext
+  fi mpar;
+  call mexpr;
+  mfr ^= (mk == T_DOTDOT) + 2 * (mk == T_DOTEQ);
+  if mfr == 0 then
+    call mfail
+  fi mfr == 0;
+  if mfr == 1 then
+    call mcopy
+  fi mfr == 1;
+  if mfr == 2 then
+    mz ^= T_TO;
+    call mswapin;
+    burn mz
+  fi mfr == 2;
+  burn mfr;
+  call mexpr;
+  if mpar then
+    mz ^= T_RP;
+    call mwant;
+    burn mz;
+    call mnext;
+    call mfail
+  fi mpar;
+  burn mpar;
+  mzs ^= T_DO;
+  mka ^= M_FOR;
+  call mopenb;
+  burn mka;
+  burn mzs
+
+procedure mscalar
+  mls ^= mk >= T_BOOL && mk < T_BOOL + 9;
+  if mls then
+    call mcopy
+  else
+    call mfail
+  fi mls;
+  burn mls
+
+procedure mlocal
+  mlx ^= mi;
+  call mcopy;
+  mlq ^= (mk >= T_BOOL && mk < T_BOOL + 9) + 2 * (mk == C_NAME);
+  if mlq == 0 then
+    call mfail
+  fi mlq == 0;
+  if mlq == 1 then
+    call mcopy;
+    call mname
+  fi mlq == 1;
+  if mlq == 2 then
+    mnm ^= mi;
+    call mnext;
+    mlk ^= mk == T_COLON;
+    if mlk then
+      call mnext;
+      call mscalar
+    fi mlk;
+    burn mlk;
+    call mputname;
+    burn mnm
+  fi mlq == 2;
+  burn mlq;
+  mle ^= (mk == T_EQ) + 2 * (mk == T_LBR);
+  if mle == 0 then
+    call mfail
+  fi mle == 0;
+  if mle == 1 then
+    call mcopy;
+    call mexpr;
+    mzs ^= T_DO;
+    mka ^= M_LOCAL;
+    call mopenb;
+    burn mka;
+    burn mzs
+  fi mle == 1;
+  if mle == 2 then
+    mj ^= mlx;
+    call mfailat;
+    burn mj
+  fi mle == 2;
+  burn mle;
+  burn mlx
+
+procedure mlet
+  call mcopy;
+  mlk ^= mk >= T_BOOL && mk < T_BOOL + 9;
+  if mlk then
+    call mcopy
+  fi mlk;
+  burn mlk;
+  call mname;
+  mlk ^= mk == T_COLON;
+  if mlk then
+    call mcopy;
+    call mscalar
+  fi mlk;
+  burn mlk;
+  mz ^= T_EQ;
+  call mwant;
+  burn mz;
+  call mcopy;
+  call mexpr;
+  mst ^= 1
+
+procedure mstmt
+  msk ^= (mk == C_NAME) + 2 * (mk == T_SKIP) + 3 * (mk == T_BURN || mk == T_IN || mk == T_OUT || mk == T_ASSERT) + 4 * (mk == T_CANT || mk == T_CALL || mk == T_RECANT || mk == T_UNCALL) + 5 * (mk == T_IF) + 6 * (mk == T_FROM) + 7 * (mk == T_FOR) + 8 * (mk == T_LOCAL) + 9 * (mk == T_WITH) + 10 * (mk == T_LET);
+  if msk == 0 then
+    call mfail
+  fi msk == 0;
+  if msk == 1 then
+    call mupd
+  fi msk == 1;
+  if msk == 2 then
+    call mcopy;
+    mst ^= 1
+  fi msk == 2;
+  if msk == 3 then
+    call mcopy;
+    call mexpr;
+    mst ^= 1
+  fi msk == 3;
+  if msk == 4 then
+    call mcall
+  fi msk == 4;
+  if msk == 5 then
+    call mif
+  fi msk == 5;
+  if msk == 6 then
+    call mfrom
+  fi msk == 6;
+  if msk == 7 then
+    call mfor
+  fi msk == 7;
+  if msk == 8 then
+    call mlocal
+  fi msk == 8;
+  if msk == 9 then
+    call mcopy;
+    mz ^= T_LBR;
+    call mwant;
+    burn mz;
+    call mnext;
+    mka ^= M_SETUP;
+    call mpush;
+    burn mka
+  fi msk == 9;
+  if msk == 10 then
+    call mlet
+  fi msk == 10;
+  burn msk

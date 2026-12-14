@@ -122,10 +122,14 @@ procedure rfor
     call ceval;
     fhi <=> cres;
     burn cx;
-    if flo > fhi then
-      rt ^= nt[rnode];
+    mfx ^= nfx[rnode];
+    if flo + mfx > fhi then
+      fna ^= na[rnode];
+      rt ^= nfs[fna];
       call refuse_at
-    fi flo > fhi;
+    fi flo + mfx > fhi;
+    fhi -= mfx;
+    burn mfx;
     fna ^= na[rnode];
     nv[fna] ^= flo;
     burn fna;

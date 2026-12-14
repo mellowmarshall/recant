@@ -141,6 +141,11 @@ fn const_generics_rejections_and_spans() {
             "b",
         ),
         (
+            "struct W<const N: u32> { a: [u32; N] }\nx: u32\nfn f<const N: u32>(v: &mut u32) {\n  local w: W<N> {\n    v += 1\n    v -= 1\n  } delocal w\n}\nfn main() { cant f::<0>(&mut x) }",
+            Code::ArraySize,
+            "N",
+        ),
+        (
             "fn f<const N: u32>() { cant f::<N>() }\nfn main() { cant f::<4>() }",
             Code::InvalidConst,
             "f",

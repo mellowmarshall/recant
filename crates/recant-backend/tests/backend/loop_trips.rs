@@ -1,9 +1,10 @@
 //! Trip weights of counted loops (#2048): a loop `from v == a` to `until
 //! v == b` weighs `|a - b| + 1` in both directions; a loop with a
 //! variable bound, or whose entry and exit test different variables (a
-//! flag loop), weighs 16 as before, run forward or by `uncall` or
-//! `recant`. Each program's PISA-T steps are pinned at their values
-//! before #2048 (`recant profile`), forward and backward.
+//! flag loop), or whose counter steps by other than 1, weighs 16 as
+//! before, run forward or by `uncall` or `recant`. Each program's PISA-T
+//! steps are pinned at their values before #2048 (`recant profile`),
+//! forward and backward.
 
 use recant_backend::compile;
 use recant_backend::exec::Outcome;
@@ -73,6 +74,40 @@ fn hot(how: &str) -> String {
     )
 }
 
+/// A loop `from i == 0` by 100 until `i == 10000` (101 trips), then a loop
+/// from `k == 0` by 1 until `k == n` or, `flag`, until `f` is set at
+/// trip 2000; in `main` or, `uncall`, in procedures run by `call` and
+/// `uncall`; then 16 cold variables touched twice each.
+fn stride(kind: &str) -> String {
+    let vars: Vec<String> = ["a", "b"]
+        .iter()
+        .flat_map(|x| (0..16).map(move |k| format!("{x}{k}")))
+        .collect();
+    let by100 = format!(
+        "  from i == 0 do\n    i += 100;\n    {}\n  loop\n    skip\n  until i == 10000",
+        sixteen("a", "i", ";\n    ")
+    );
+    let (set, until) = match kind {
+        "flag" => (
+            "if k == 2000 then f += 1 else skip fi k == 2000;\n    ",
+            "f == 1",
+        ),
+        _ => ("", "k == n"),
+    };
+    let by1 = format!(
+        "  from k == 0 do\n    k += 1;\n    {set}{}\n  loop\n    skip\n  until {until}",
+        sixteen("b", "k", ";\n    ")
+    );
+    let cold = ["1", "2"].map(|by| sixteen("b", by, ";\n  ")).join(";\n  ");
+    let code = match kind {
+        "uncall" => format!(
+            "procedure s\n{by100}\nprocedure h\n{by1}\nprocedure main\n  call s;\n  call h;\n  uncall s;\n  uncall h;\n  {cold}\n"
+        ),
+        _ => format!("procedure main\n{by100};\n{by1};\n  {cold}\n"),
+    };
+    format!("n i j k f {}\n{code}", vars.join(" "))
+}
+
 /// The steps of `src` from the store with `set` (by name), forward and
 /// backward from its end.
 fn steps(src: &str, set: &[(&str, u32)]) -> (u64, u64) {
@@ -111,10 +146,11 @@ fn a_loop_and_its_inverse_weigh_the_same() {
     assert_eq!(w(&flag(), "a0"), 16, "a flag loop");
     assert_eq!(w(&flag(), "b0"), 11, "from k == 0 until k == 10");
     assert_eq!(w(&hot("cant"), "g0"), w(&hot("recant"), "g0"));
+    assert_eq!(w(&stride("main"), "a0"), 16, "a loop by 100");
 }
 
 #[test]
-fn backward_calls_and_flag_loops_keep_their_steps() {
+fn backward_calls_flag_and_strided_loops_keep_their_steps() {
     let n = [("n", 1000)];
     assert_eq!(steps(&hot("recant"), &n), (38_248, 38_248));
     assert_eq!(steps(&hot("cant"), &n), (29_255, 29_255));
@@ -123,4 +159,8 @@ fn backward_calls_and_flag_loops_keep_their_steps() {
         steps(&loopy("n", "uncall"), &[("n", 1000), ("i", 1000)]),
         (38_110, 38_110)
     );
+    let n = [("n", 2000)];
+    assert_eq!(steps(&stride("main"), &n), (56_829, 56_829));
+    assert_eq!(steps(&stride("uncall"), &n), (132_563, 132_563));
+    assert_eq!(steps(&stride("flag"), &n), (80_828, 80_828));
 }

@@ -9,11 +9,19 @@ use super::spill_cache::{
 use super::weight_graph;
 use crate::Target;
 use recant_mir::ids::IdMap;
-use recant_mir::ir::Value;
+use recant_mir::ir::{Module, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 type TargetMeta = (Vec<u64>, Vec<(Target, u64)>);
+
+/// A module's write sets, and by procedure the bits of them its loop
+/// weights read and its callees ([`SpillModel`]'s fields).
+pub(super) type Fresh = (
+    Option<Arc<Vec<Vec<bool>>>>,
+    Vec<Vec<(usize, usize)>>,
+    Vec<Vec<usize>>,
+);
 
 impl SpillModel {
     /// Incrementally update this model when `proc` may have changed its CFG
@@ -21,13 +29,23 @@ impl SpillModel {
     /// and order.
     pub(crate) fn update_shape_resolved(
         &self,
-        nvars: usize,
+        m: &Module,
         proc: Option<usize>,
         resolved: &[ResolvedTarget<'_>],
     ) -> Result<SpillModel, ()> {
-        if nvars != self.nvars || resolved.len() != self.targets.len() {
-            return Err(());
-        }
+        let fresh = self.fresh(m, proc, resolved)?;
+        let rows = fresh.0.as_deref().map_or(&[][..], Vec::as_slice);
+        let mut next = self.shape_update(proc, resolved, rows)?;
+        (next.writes, next.deps, next.callees) = fresh;
+        Ok(next)
+    }
+
+    fn shape_update(
+        &self,
+        proc: Option<usize>,
+        resolved: &[ResolvedTarget<'_>],
+        writes: &[Vec<bool>],
+    ) -> Result<SpillModel, ()> {
         let mut changed_meta: Vec<Option<TargetMeta>> = vec![None; self.targets.len()];
         let mut any_changed = false;
         let mut edges_changed = false;
@@ -37,7 +55,7 @@ impl SpillModel {
             }
             let (code, _) = resolved[ti].as_ref().ok_or(())?;
             any_changed = true;
-            let loop_weights = weight_graph::block_loops(code);
+            let loop_weights = weight_graph::block_loops(code, writes);
             let edges = weight_graph::call_edges(code, &loop_weights);
             if edges != tm.edges {
                 edges_changed = true;
@@ -171,4 +189,93 @@ impl SpillModel {
         next.finalize_ranking(&self.ranked_top, need_resum_scores, need_resum_moves);
         Ok(next)
     }
+}
+
+impl SpillModel {
+    /// The write sets, loop bits and callees of `m`, which differs from
+    /// this model's module only in `proc` (`None`: `main`), or `Err` unless
+    /// `m` keeps the variables, the targets and every loop bit, old and new.
+    /// With no loop bit, no write set is kept. Else the write sets stay
+    /// this model's when `proc`'s row, from its callees' rows, is the same
+    /// and no call cycle holds `proc`; else they are found again
+    /// (`recant_mir::cost::writes`). With no write set before, no unchanged
+    /// target read a loop bit.
+    fn fresh(
+        &self,
+        m: &Module,
+        proc: Option<usize>,
+        resolved: &[ResolvedTarget<'_>],
+    ) -> Result<Fresh, ()> {
+        let k = proc.unwrap_or(m.procs.len());
+        if m.vars.len() != self.nvars
+            || resolved.len() != self.targets.len()
+            || self.deps.len() != m.procs.len() + 1
+        {
+            return Err(());
+        }
+        let code = proc.map_or(&m.main, |i| &m.procs[i]);
+        let (mut deps, mut callees) = (self.deps.clone(), self.callees.clone());
+        deps[k] = weight_graph::loop_deps(code);
+        callees[k] = weight_graph::callees_of(code);
+        if deps.iter().all(Vec::is_empty) {
+            return Ok((None, deps, callees));
+        }
+        let kept = match (&self.writes, proc) {
+            (Some(_), None) => true,
+            (Some(w), Some(i)) => {
+                !on_cycle(&callees, i) && recant_mir::cost::proc_writes(code, self.nvars, w) == w[i]
+            }
+            (None, _) => false,
+        };
+        if kept {
+            return Ok((self.writes.clone(), deps, callees));
+        }
+        let writes = recant_mir::cost::writes(m);
+        if let Some(old) = &self.writes {
+            let same =
+                |&(c, x): &(usize, usize)| writes.get(c).map(|w| w[x]) == old.get(c).map(|w| w[x]);
+            if !self.deps.iter().chain(&deps).flatten().all(same) {
+                return Err(());
+            }
+        }
+        Ok((Some(Arc::new(writes)), deps, callees))
+    }
+
+    /// [`SpillModel::fresh`], and `Err` unless each changed target's code
+    /// keeps its loop weights ([`weight_graph::block_loops`], #2048: an
+    /// edit of a loop's counter changes its weight with no change of
+    /// shape).
+    pub(super) fn same_loops(
+        &self,
+        m: &Module,
+        proc: Option<usize>,
+        resolved: &[ResolvedTarget<'_>],
+    ) -> Result<Fresh, ()> {
+        let fresh = self.fresh(m, proc, resolved)?;
+        for (tm, r) in self.targets.iter().zip(resolved) {
+            if target_changed(tm.target, proc) {
+                let (code, _) = r.as_ref().ok_or(())?;
+                let rows = fresh.0.as_deref().map_or(&[][..], Vec::as_slice);
+                if weight_graph::block_loops(code, rows) != tm.loop_weights {
+                    return Err(());
+                }
+            }
+        }
+        Ok(fresh)
+    }
+}
+
+/// Whether a call path from procedure `i` comes back to `i`.
+fn on_cycle(callees: &[Vec<usize>], i: usize) -> bool {
+    let mut seen = vec![false; callees.len()];
+    let mut work = callees[i].clone();
+    while let Some(c) = work.pop() {
+        if c == i {
+            return true;
+        }
+        if c < seen.len() && !std::mem::replace(&mut seen[c], true) {
+            work.extend(&callees[c]);
+        }
+    }
+    false
 }

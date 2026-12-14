@@ -34,7 +34,7 @@
 
 use super::MAX_BASE;
 use super::pressure::{self, Piece};
-use super::weight_graph::{MAX_WEIGHT, proc_weights, reachable};
+use super::weight_graph::{self, MAX_WEIGHT, proc_weights, reachable};
 use crate::flow::mem::expr_range;
 use recant_mir::ids::IdMap;
 use recant_mir::ir::{Block, Expr, FlagOp, Instr, Link, Module, Value};
@@ -270,7 +270,7 @@ pub(super) fn walk_block_with(
 /// Show `visit` every piece of code of every reachable block of `m` that has
 /// work, in order.
 pub(super) fn walk(m: &Module, visit: &mut dyn FnMut(Visit<'_>)) {
-    let procs = reachable(m);
+    let procs = reachable(m, &weight_graph::module_writes(m).unwrap_or_default());
     let pweights = proc_weights(&procs);
     let mut touched = Vec::with_capacity(16);
     let mut val_to_var: IdMap<Value, usize> = IdMap::default();

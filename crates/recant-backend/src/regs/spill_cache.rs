@@ -65,6 +65,12 @@ pub(crate) struct SpillModel {
     pub(super) ranked_top: [usize; MAX_RESIDENT],
     pub(super) forced: usize,
     pub(super) moves_total: [u64; K_COUNT],
+    /// The procedures' write sets (`weight_graph::module_writes`), and by
+    /// procedure (`main` last) the bits of them its loop weights read
+    /// (`weight_graph::loop_deps`) and its callees.
+    pub(super) writes: Option<Arc<Vec<Vec<bool>>>>,
+    pub(super) deps: Vec<Vec<(usize, usize)>>,
+    pub(super) callees: Vec<Vec<usize>>,
 }
 
 pub(super) type AnalyzedBlock = (Vec<(usize, u64)>, Vec<usize>, Vec<Vec<Piece>>);
@@ -195,7 +201,8 @@ impl SpillModel {
         if nvars <= MAX_RESIDENT {
             return None;
         }
-        let raw = weight_graph::target_models_raw(m);
+        let writes = weight_graph::module_writes(m);
+        let raw = weight_graph::target_models_raw(m, writes.as_deref().unwrap_or_default());
         let mut scores_total = vec![0u64; nvars];
         let mut parked_counts = vec![0u32; nvars];
         let mut raw_blocks = Vec::with_capacity(raw.len());
@@ -257,6 +264,19 @@ impl SpillModel {
             ranked_top,
             forced,
             moves_total,
+            writes: writes.map(Arc::new),
+            deps: m
+                .procs
+                .iter()
+                .chain([&m.main])
+                .map(weight_graph::loop_deps)
+                .collect(),
+            callees: m
+                .procs
+                .iter()
+                .chain([&m.main])
+                .map(weight_graph::callees_of)
+                .collect(),
         })
     }
 
@@ -411,13 +431,11 @@ impl SpillModel {
     /// inversion.
     pub(crate) fn update_same_shape_resolved(
         &self,
-        nvars: usize,
+        m: &Module,
         proc: Option<usize>,
         resolved: &[ResolvedTarget<'_>],
     ) -> Result<SpillModel, ()> {
-        if nvars != self.nvars || resolved.len() != self.targets.len() {
-            return Err(());
-        }
+        let fresh = self.same_loops(m, proc, resolved)?;
         let mut diffs = Vec::new();
         for (ti, tm) in self.targets.iter().enumerate() {
             if !target_changed(tm.target, proc) {
@@ -449,7 +467,9 @@ impl SpillModel {
                 }
             }
         }
-        Ok(self.apply_same_shape_diffs(diffs))
+        let mut next = self.apply_same_shape_diffs(diffs);
+        (next.writes, next.deps, next.callees) = fresh;
+        Ok(next)
     }
 
     /// Incrementally update this model for module `m` differing only in

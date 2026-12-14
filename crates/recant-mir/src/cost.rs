@@ -220,7 +220,7 @@ use crate::interp::Site;
 use crate::invert::Oriented;
 use crate::ir::{Dir, FlagOp, Instr, Module, Proc};
 pub use blame::{over, statements};
-pub use bound::writes;
+pub use bound::{proc_writes, writes};
 pub use joint::Joint;
 pub use plan::{Plan, Step};
 

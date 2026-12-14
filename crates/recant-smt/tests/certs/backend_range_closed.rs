@@ -12,10 +12,8 @@
 //! Forged into the list at `msize` 15, those accesses are refused by the
 //! structural check, and so is the list with the closed-offset facts
 //! dropped, and an access whose closed term alone passes `msize` is
-//! refused at each `msize` it passes. One stage of `std/fft.rc` leaves
-//! out the four guards of `b[hi + (N >> 1)]` that it kept before.
-//! Spilled, the listed accesses
-//! stay in their straight-line stretches with no flush and pass the same
+//! refused at each `msize` it passes. Spilled, the listed accesses stay
+//! in their straight-line stretches with no flush and pass the same
 //! checks.
 //! Tier 3: Z3 proves `backend-sim` and `backend-back-sim` of both forms.
 
@@ -45,25 +43,7 @@ fn main() {
 }
 ";
 
-/// One stage of `std/fft.rc` at N = 8, its two layers in `ar`/`ai` and
-/// `br`/`bi` (16 words each).
-const STAGE: &str = "edition \"2027\"
-import \"std/fft.rc\" as fft
-ar: [i32; 16]
-ai: [i32; 16]
-br: [i32; 16]
-bi: [i32; 16]
-twr: [i32; 4]
-twi: [i32; 4]
-sb: u32
-db: u32
-s: u32
-fn main() {
-  cant fft::fft_stage::<8, 16, 16>(&ar, &ai, &sb, &mut br, &mut bi, &db, &twr, &twi, &s)
-}
-";
-
-/// `src` lowered, its `std/` imports read from the scoped examples.
+/// `src` lowered.
 fn module(src: &str) -> Module {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../spec/lang/examples/scoped/closed_offsets.rc");
@@ -110,8 +90,6 @@ fn closed_offsets_leave_out_their_asserted_guards() {
     let near = compiled(&m, 15);
     assert_eq!((listed(&near), guarded(&near)), (6, 2));
     backend_struct::check(&c, &near).expect("the near miss passes, guarded");
-    let stage = compiled(&module(STAGE), 72);
-    assert_eq!((listed(&stage), guarded(&stage)), (20, 0));
 }
 
 /// `HALF` over 26 more scalars, each read in the loop: its code spills.

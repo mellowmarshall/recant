@@ -1,9 +1,12 @@
 //! Loop weights and inter-procedural call-site weight propagation for
 //! spilled register allocation ([`super::weight`]).
 
+use crate::zeros::{step_slots, written};
 use crate::{Target, callees};
 use recant_mir::ids::IdMap;
-use recant_mir::ir::{BinOp, Block, Dir, Expr, Fork, Instr, Label, Link, Module, Proc, Region};
+use recant_mir::ir::{
+    BinOp, Block, Dir, Expr, Fork, Instr, Label, Link, Module, Proc, Region, UpdateOp,
+};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -34,16 +37,53 @@ fn counted(f: &Fork) -> Option<(usize, u32)> {
     Some((f.values.iter().position(|&x| x == v)?, n))
 }
 
-/// The weight of a loop with the entry assertion `entry` and the exit
-/// condition `exit` (#2048): a counted loop, `from v == a` to `until v ==
-/// b` with the same `v` (the `.rc` lowering of `for` with literal bounds),
-/// runs `|a - b| + 1` trips, the same in both directions; another loop
-/// weighs [`LOOP_BASE`].
-fn trips(entry: Option<&Fork>, exit: &Fork) -> u64 {
+/// The counter and trips of a loop with the entry assertion `entry` and
+/// the exit condition `exit` (#2048): `from v == a` to `until v == b` with
+/// the same `v` (the `.rc` lowering of `for` with literal bounds) runs
+/// `|a - b| + 1` trips, the same in both directions, when [`steps_by_one`].
+fn trips(entry: Option<&Fork>, exit: &Fork) -> Option<(usize, u64)> {
     match (entry.and_then(counted), counted(exit)) {
-        (Some((v, a)), Some((u, b))) if v == u && a != b => u64::from(a.abs_diff(b)) + 1,
-        _ => LOOP_BASE,
+        (Some((v, a)), Some((u, b))) if v == u && a != b => Some((v, u64::from(a.abs_diff(b)) + 1)),
+        _ => None,
     }
+}
+
+/// Whether the only write to position `x` in a loop's blocks (`(block,
+/// own)`, both its parts, `own` when no inner loop holds the block) is one
+/// `x += 1` or `x -= 1` in its own blocks; a call writes what its callee
+/// writes (`writes`, `recant_mir::cost::writes`).
+fn steps_by_one(
+    p: &Proc,
+    blocks: impl Iterator<Item = (usize, bool)>,
+    x: usize,
+    writes: &[Vec<bool>],
+) -> bool {
+    let mut steps = 0;
+    for (b, own) in blocks {
+        let mut slots = p.blocks[b].head.values().to_vec();
+        for i in &p.blocks[b].body {
+            match written(i, &slots) {
+                None if matches!(i, Instr::Call { proc, .. } if !writes[*proc][x]) => {}
+                Some(w) if !w.contains(&x) => {}
+                Some(_)
+                    if own
+                        && matches!(
+                            i,
+                            Instr::Update {
+                                op: UpdateOp::Add | UpdateOp::Sub,
+                                e: Expr::Lit(1),
+                                ..
+                            }
+                        ) =>
+                {
+                    steps += 1
+                }
+                _ => return false,
+            }
+            step_slots(i, &mut slots);
+        }
+    }
+    steps == 1
 }
 
 /// Whether `cond` is a nonzero literal: as a loop's exit condition it
@@ -53,89 +93,184 @@ pub(crate) fn single_trip(cond: &Expr) -> bool {
     matches!(cond, Expr::Lit(v) if *v != 0)
 }
 
-/// The loop weight of every block in `p`, walked from its `begin` block:
-/// the product of the [`trips`] of the loops around it (each named by its
-/// back label), less the loops whose exit is [`single_trip`].
-pub(super) fn block_loops(p: &Proc) -> Vec<u64> {
-    let n = p.blocks.len();
-    if n == 0 {
-        return Vec::new();
-    }
-    let mut heads: IdMap<Label, usize> = IdMap::default();
-    for (b, blk) in p.blocks.iter().enumerate() {
-        for &l in blk.head.labels() {
-            heads.insert(l, b);
+/// The loops of a procedure ([`Scan::of`]): the loops around each block
+/// (each named by its back label, innermost last), the fixed weights of
+/// the loops that run once, and the counter and trips of each counted loop
+/// ([`trips`]).
+struct Scan {
+    loops: Vec<Vec<Label>>,
+    weight: HashMap<Label, u64>,
+    counters: HashMap<Label, (usize, u64)>,
+}
+
+impl Scan {
+    /// The loops of `p`, walked from its `begin` block.
+    fn of(p: &Proc) -> Scan {
+        let n = p.blocks.len();
+        if n == 0 {
+            let (loops, weight, counters) = Default::default();
+            return Scan {
+                loops,
+                weight,
+                counters,
+            };
         }
-    }
-    let begin = p
-        .blocks
-        .iter()
-        .position(|b| matches!(b.head, Link::Ends(_)))
-        .unwrap_or(0);
-    let entry = |back: Label| {
-        heads.get(&back).and_then(|&t| match &p.blocks[t].head {
-            Link::Fork(g) if g.labels[1] == back => Some(g),
-            _ => None,
-        })
-    };
-    let mut loops: Vec<Option<Vec<Label>>> = vec![None; n];
-    let mut weight: HashMap<Label, u64> = HashMap::new();
-    let mut work: Vec<(usize, Option<Label>, Vec<Label>)> = vec![(begin, None, Vec::new())];
-    while let Some((b, via, mut inner)) = work.pop() {
-        if loops[b].is_some() {
-            continue;
-        }
-        let blk = &p.blocks[b];
-        if let (Link::Fork(f), Some(l)) = (&blk.head, via)
-            && f.region == Region::Loop
-            && l == f.labels[0]
-        {
-            inner.push(f.labels[1]);
-        }
-        let mut push = |l: Label, around: Vec<Label>| {
-            if let Some(&next) = heads.get(&l) {
-                work.push((next, Some(l), around));
+        let mut heads: IdMap<Label, usize> = IdMap::default();
+        for (b, blk) in p.blocks.iter().enumerate() {
+            for &l in blk.head.labels() {
+                heads.insert(l, b);
             }
-        };
-        match &blk.tail {
-            Link::Ends(_) => {}
-            Link::Jump(l, _) => push(*l, inner.clone()),
-            Link::Fork(f) => match f.region {
-                Region::If => {
-                    push(f.labels[0], inner.clone());
-                    push(f.labels[1], inner.clone());
-                }
-                Region::Loop => {
-                    if let Some(&back) = inner.last() {
-                        let top = entry(back);
-                        let once =
-                            single_trip(&f.cond) || top.is_some_and(|g| single_trip(&g.cond));
-                        weight.insert(back, if once { 1 } else { trips(top, f) });
-                    }
-                    let mut outer = inner.clone();
-                    outer.pop();
-                    push(f.labels[0], outer);
-                    push(f.labels[1], inner.clone());
-                }
-            },
         }
-        loops[b] = Some(inner);
+        let begin = p
+            .blocks
+            .iter()
+            .position(|b| matches!(b.head, Link::Ends(_)))
+            .unwrap_or(0);
+        let entry = |back: Label| {
+            heads.get(&back).and_then(|&t| match &p.blocks[t].head {
+                Link::Fork(g) if g.labels[1] == back => Some(g),
+                _ => None,
+            })
+        };
+        let mut loops: Vec<Option<Vec<Label>>> = vec![None; n];
+        let mut weight: HashMap<Label, u64> = HashMap::new();
+        let mut counters: HashMap<Label, (usize, u64)> = HashMap::new();
+        let mut work: Vec<(usize, Option<Label>, Vec<Label>)> = vec![(begin, None, Vec::new())];
+        while let Some((b, via, mut inner)) = work.pop() {
+            if loops[b].is_some() {
+                continue;
+            }
+            let blk = &p.blocks[b];
+            if let (Link::Fork(f), Some(l)) = (&blk.head, via)
+                && f.region == Region::Loop
+                && l == f.labels[0]
+            {
+                inner.push(f.labels[1]);
+            }
+            let mut push = |l: Label, around: Vec<Label>| {
+                if let Some(&next) = heads.get(&l) {
+                    work.push((next, Some(l), around));
+                }
+            };
+            match &blk.tail {
+                Link::Ends(_) => {}
+                Link::Jump(l, _) => push(*l, inner.clone()),
+                Link::Fork(f) => match f.region {
+                    Region::If => {
+                        push(f.labels[0], inner.clone());
+                        push(f.labels[1], inner.clone());
+                    }
+                    Region::Loop => {
+                        if let Some(&back) = inner.last() {
+                            let top = entry(back);
+                            let once =
+                                single_trip(&f.cond) || top.is_some_and(|g| single_trip(&g.cond));
+                            match trips(top, f) {
+                                _ if once => _ = weight.insert(back, 1),
+                                Some(c) => _ = counters.insert(back, c),
+                                None => {}
+                            }
+                        }
+                        let mut outer = inner.clone();
+                        outer.pop();
+                        push(f.labels[0], outer);
+                        push(f.labels[1], inner.clone());
+                    }
+                },
+            }
+            loops[b] = Some(inner);
+        }
+        let loops = loops.into_iter().map(Option::unwrap_or_default).collect();
+        Scan {
+            loops,
+            weight,
+            counters,
+        }
     }
-    loops
-        .into_iter()
+
+    /// The blocks inside the loop `back`, each with whether no inner loop
+    /// holds it.
+    fn inside(&self, back: Label) -> impl Iterator<Item = (usize, bool)> + '_ {
+        let around = self.loops.iter().enumerate();
+        around
+            .filter(move |(_, l)| l.contains(&back))
+            .map(move |(b, l)| (b, l.last() == Some(&back)))
+    }
+}
+
+/// The loop weight of every block in `p`: the product of the [`trips`] of
+/// the loops around it ([`LOOP_BASE`] when not counted), less the loops
+/// whose exit is [`single_trip`].
+pub(super) fn block_loops(p: &Proc, writes: &[Vec<bool>]) -> Vec<u64> {
+    let mut scan = Scan::of(p);
+    for (&back, &(x, t)) in &scan.counters {
+        if steps_by_one(p, scan.inside(back), x, writes) {
+            scan.weight.insert(back, t);
+        }
+    }
+    scan.loops
+        .iter()
         .map(|around| {
-            let around = around.unwrap_or_default();
             around.iter().fold(1u64, |w, l| {
-                let f = weight.get(l).copied().unwrap_or(LOOP_BASE);
+                let f = scan.weight.get(l).copied().unwrap_or(LOOP_BASE);
                 w.saturating_mul(f).min(MAX_WEIGHT)
             })
         })
         .collect()
 }
 
+/// The `(callee, counter)` pairs of the calls inside the counted loops of
+/// `p`: [`block_loops`] reads these bits of the write sets (an inverse has
+/// its procedure's pairs).
+pub(super) fn loop_deps(p: &Proc) -> Vec<(usize, usize)> {
+    let mut deps = Vec::new();
+    let scan = Scan::of(p);
+    for (&back, &(x, _)) in &scan.counters {
+        for (b, _) in scan.inside(back) {
+            for i in &p.blocks[b].body {
+                if let Instr::Call { proc, .. } = i {
+                    deps.push((*proc, x));
+                }
+            }
+        }
+    }
+    deps.sort_unstable();
+    deps.dedup();
+    deps
+}
+
+/// The write sets of `m`'s procedures (`recant_mir::cost::writes`) when
+/// a loop weight reads them ([`loop_deps`]); [`block_loops`] reads none
+/// otherwise.
+pub(super) fn module_writes(m: &Module) -> Option<Vec<Vec<bool>>> {
+    let any = m
+        .procs
+        .iter()
+        .chain([&m.main])
+        .any(|p| !loop_deps(p).is_empty());
+    any.then(|| recant_mir::cost::writes(m))
+}
+
+/// The procedures `p` calls, sorted.
+pub(super) fn callees_of(p: &Proc) -> Vec<usize> {
+    let mut out: Vec<usize> = (p.blocks.iter().flat_map(|b| &b.body))
+        .filter_map(|i| match i {
+            Instr::Call { proc, .. } => Some(*proc),
+            _ => None,
+        })
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
 /// Reachable targets from `Target::Main`, each with its code and the loop
-/// weight of each block ([`block_loops`]).
-pub(super) fn reachable<'a>(m: &'a Module) -> Vec<(Target, Cow<'a, Proc>, Vec<u64>)> {
+/// weight of each block ([`block_loops`], with `writes` the procedures'
+/// write sets).
+pub(super) fn reachable<'a>(
+    m: &'a Module,
+    writes: &[Vec<bool>],
+) -> Vec<(Target, Cow<'a, Proc>, Vec<u64>)> {
     let mut found = vec![Target::Main];
     let mut out = Vec::new();
     let mut k = 0;
@@ -149,7 +284,7 @@ pub(super) fn reachable<'a>(m: &'a Module) -> Vec<(Target, Cow<'a, Proc>, Vec<u6
                 found.push(c);
             }
         }
-        let loop_weights = block_loops(&code);
+        let loop_weights = block_loops(&code, writes);
         out.push((t, code, loop_weights));
     }
     out
@@ -250,8 +385,8 @@ pub(super) type RawTargetModel = (Target, Vec<Arc<Block>>, Vec<u64>, Vec<(Target
 
 /// Reachable targets of `m` with their blocks, block loop weights, outgoing weighted
 /// call edges, and inter-procedural call weight.
-pub(super) fn target_models_raw(m: &Module) -> Vec<RawTargetModel> {
-    let procs = reachable(m);
+pub(super) fn target_models_raw(m: &Module, writes: &[Vec<bool>]) -> Vec<RawTargetModel> {
+    let procs = reachable(m, writes);
     let targets: Vec<Target> = procs.iter().map(|(t, _, _)| *t).collect();
     let edges: Vec<Vec<(Target, u64)>> = procs
         .iter()

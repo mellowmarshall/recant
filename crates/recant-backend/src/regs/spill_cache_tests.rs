@@ -96,17 +96,13 @@ fn shape_update_matches_full_spilled_for_across_cfg_and_call_weight_shifts() {
             .collect()
     }
     let r1 = resolve_all(&sm0, &m1, Some(1));
-    let sm1 = sm0
-        .update_shape_resolved(m1.vars.len(), Some(1), &r1)
-        .expect("sm1");
+    let sm1 = sm0.update_shape_resolved(&m1, Some(1), &r1).expect("sm1");
     assert_eq!(
         sm1.layout(0, min_res).unwrap(),
         Layout::spilled_for(&m1, 0).unwrap()
     );
     let r2 = resolve_all(&sm1, &m2, Some(1));
-    let sm2 = sm1
-        .update_shape_resolved(m2.vars.len(), Some(1), &r2)
-        .expect("sm2");
+    let sm2 = sm1.update_shape_resolved(&m2, Some(1), &r2).expect("sm2");
     assert_eq!(
         sm2.layout(0, min_res).unwrap(),
         Layout::spilled_for(&m2, 0).unwrap()

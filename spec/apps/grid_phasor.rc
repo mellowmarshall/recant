@@ -5,11 +5,21 @@
 //! bin `h`. The samples arrive through `in_exch`; `std/fft.rc` transforms
 //! them; `harmonic_mag2` measures the fundamental and the 3rd, 5th and 7th
 //! harmonics; the flags compare them with the IEEE 519-2014 limits of a bus
-//! at or below 1 kV; a sixteen-word telemetry record holds the phasors, the
-//! powers and the flags with the IEEE CRC-32 of its first sixty bytes
-//! (`std/hash.rc`); ChaCha20 (RFC 8439) encrypts it with the secret key and
-//! the frame number as the block counter; and the sixteen ciphertext words
-//! leave through `out_commit`.
+//! at or below 1 kV; a fifteen-word telemetry record holds the phasors, the
+//! powers and the flags; `std/aead.rc` seals it with AEAD_CHACHA20_POLY1305
+//! (RFC 8439) under the secret key; and the fifteen ciphertext words and the
+//! four tag words leave through `out_commit`.
+//!
+//! The nonce of frame `s` is `link_nonce` with `s` XORed into word 2 (nonce
+//! bytes 8 to 11, little-endian), as TLS 1.3 XORs its record number into a
+//! fixed IV (RFC 8446 section 5.3).
+//! The additional data is empty. The receiver counts the frames too and
+//! opens frame `s` with the nonce of `s`, so a changed, replayed or
+//! reordered packet fails its tag. Two frame numbers give two nonces, so one
+//! key seals at most 2^32 frames: give the device a new key before
+//! `frame_seq` comes back to a number that the key sealed. The Poly1305 tag
+//! replaces the CRC-32 of record format 1: it also finds transmission
+//! errors, and an active attacker cannot forge it.
 //!
 //! The frame is reversible up to the horizon. Every step between `in_exch`
 //! and `out_commit` is in the setup of one `with`: each keeps its inputs, so
@@ -20,23 +30,23 @@
 //! This burn of `N` words is the only erasure of a frame.
 //!
 //! The key is `secret` (Law L8): no branch, address, erasure or public word
-//! depends on it, and only the ciphertext is released, with `declassify`, at
-//! the commit. `std/hash.rc`'s `chacha20_block` declares its key public, so
-//! the block here uses the secret quarter round of `std/crypto.rc`.
+//! depends on it. `aead_seal` releases only the ciphertext and the tag, each
+//! word through one `declassify`.
 //! `crates/recant-cli/tests/cli/app_grid_phasor.rs` checks each frame bit for
 //! bit against `recant_workloads`; `spec/apps/README.md` gives the ledger.
 edition "2027"
 
-import "std/crypto.rc" as crypto
+import "std/aead.rc" as aead
 import "std/fft.rc" as fft
-import "std/hash.rc" as hash
 
 /// Samples per frame: one grid cycle.
 const N: u32 = 64
+/// Words in the telemetry record.
+const REC: u32 = 15
+/// Record word 0: format 2 in the high half, `N` in the low half.
+const REC_TAG: u32 = 0x00020040
 /// The bins of the fundamental and the 3rd, 5th and 7th harmonics.
 const BINS: [u32; 4] = [1, 3, 5, 7]
-/// Record word 0: format 1 in the high half, `N` in the low half.
-const REC_TAG: u32 = 0x00010040
 /// THD limit of IEEE 519-2014 Table 1 at or below 1 kV, squared: 8 % is
 /// `4 / 625`.
 const THD_NUM: u64 = 4
@@ -47,12 +57,14 @@ const IND_NUM: u64 = 1
 /// The denominator of the squared individual limit.
 const IND_DEN: u64 = 400
 
-/// The ChaCha20 key, eight little-endian words.
+/// The AEAD key, eight little-endian words. It seals at most 2^32 frames
+/// (module docs).
 device_key: secret [u32; 8]
-/// The ChaCha20 nonce, three little-endian words.
+/// The fixed part of the AEAD nonce, three little-endian words: frame `s`
+/// uses it with `s` XORed into word 2.
 link_nonce: [u32; 3]
-/// The frame number: the record's sequence word and the ChaCha20 block
-/// counter. Give each key and nonce fewer than 2^32 frames.
+/// The frame number: the record's sequence word and the changing part of
+/// the nonce.
 frame_seq: u32
 /// The samples of the frame, Q15 as `i32`; zero between frames.
 samples: [i32; N]
@@ -73,9 +85,10 @@ fn harmonic_flags(mag2: &[u32; 4], flags: &mut u32) {
 /// XOR the telemetry record of one frame into the zero `rec`: word 0 the
 /// tag, word 1 the frame number, words 2 to 9 the real and imaginary parts
 /// of bins 1, 3, 5 and 7 as two's complement words, words 10 to 13 their
-/// powers, word 14 the flags. Word 15, for the CRC, stays zero.
+/// powers, word 14 the flags. The record is `secret`, the plaintext of the
+/// AEAD.
 #[budget(erased_bits <= 0)]
-fn pack_record(seq: &u32, yr: &[i32; N], yi: &[i32; N], mag2: &[u32; 4], flags: &u32, rec: &mut [u32; 16]) {
+fn pack_record(seq: &u32, yr: &[i32; N], yi: &[i32; N], mag2: &[u32; 4], flags: &u32, rec: &mut secret [u32; REC]) {
   rec[0] ^= REC_TAG
   rec[1] ^= seq
   for k in 0..4 {
@@ -86,91 +99,23 @@ fn pack_record(seq: &u32, yr: &[i32; N], yi: &[i32; N], mag2: &[u32; 4], flags: 
   rec[14] ^= flags
 }
 
-/// Put the IEEE CRC-32 of the first sixty bytes of `rec` (words 0 to 14,
-/// little-endian) in the zero `crc`, with `std/hash.rc`'s bitwise update
-/// and the initial value and final XOR `0xFFFFFFFF`. `rec` is kept.
+/// XOR the AEAD nonce of frame `seq` into the zero `nonce`: `link` with
+/// `seq` XORed into word 2 (module docs).
 #[budget(erased_bits <= 0)]
-fn record_crc(rec: &[u32; 16], crc: &mut u32) {
-  crc ^= 0xFFFFFFFF
-  for i in 0..15 {
-    for j in 0..4 {
-      with {
-        let b: u32 = (rec[i] >> (8 * (j as u32))) & 0xFF
-      } do {
-        cant hash::crc32_byte(&mut crc, &b)
-      }
-    }
-  }
-  crc ^= 0xFFFFFFFF
-}
-
-/// The RFC 8439 quarter round on words `A`, `B`, `C` and `D` of a secret
-/// state, through `std/crypto.rc`'s `ChaChaQuad`.
-#[budget(erased_bits <= 0)]
-fn chacha_quarter_ct<const A: u32, const B: u32, const C: u32, const D: u32>(work: &mut secret [u32; 16]) {
-  local q: crypto::ChaChaQuad {
-    q.a <=> work[A]
-    q.b <=> work[B]
-    q.c <=> work[C]
-    q.d <=> work[D]
-    cant q.quarter_round()
-    q.d <=> work[D]
-    q.c <=> work[C]
-    q.b <=> work[B]
-    q.a <=> work[A]
-  } delocal q
-}
-
-/// XOR the RFC 8439 initial state into `work`: the constants, the key, the
-/// block counter and the nonce.
-#[budget(erased_bits <= 0)]
-fn chacha_init_ct(key: &secret [u32; 8], counter: &u32, nonce: &[u32; 3], work: &mut secret [u32; 16]) {
-  for i in 0..4 {
-    work[i] ^= hash::CHACHA_SIGMA[i]
-  }
-  for i in 0..8 {
-    work[i + 4] ^= key[i]
-  }
-  work[12] ^= counter
+fn frame_nonce(link: &[u32; 3], seq: &u32, nonce: &mut [u32; 3]) {
   for i in 0..3 {
-    work[i + 13] ^= nonce[i]
+    nonce[i] ^= link[i]
   }
-}
-
-/// XOR the ChaCha20 block of `key`, `counter` and `nonce` into `ct`: twenty
-/// rounds on the initial state, plus the initial state. The rounds run in a
-/// `with` setup and are uncomputed, so the key stream leaves no trace.
-#[budget(erased_bits <= 0)]
-fn chacha20_xor_ct(key: &secret [u32; 8], counter: &u32, nonce: &[u32; 3], ct: &mut secret [u32; 16]) {
-  with {
-    let secret work: [u32; 16]
-    cant chacha_init_ct(key, counter, nonce, &mut work)
-    for round in 0..10 {
-      cant chacha_quarter_ct::<0, 4, 8, 12>(&mut work)
-      cant chacha_quarter_ct::<1, 5, 9, 13>(&mut work)
-      cant chacha_quarter_ct::<2, 6, 10, 14>(&mut work)
-      cant chacha_quarter_ct::<3, 7, 11, 15>(&mut work)
-      cant chacha_quarter_ct::<0, 5, 10, 15>(&mut work)
-      cant chacha_quarter_ct::<1, 6, 11, 12>(&mut work)
-      cant chacha_quarter_ct::<2, 7, 8, 13>(&mut work)
-      cant chacha_quarter_ct::<3, 4, 9, 14>(&mut work)
-    }
-    let secret init: [u32; 16]
-    cant chacha_init_ct(key, counter, nonce, &mut init)
-  } do {
-    for i in 0..16 {
-      ct[i] ^= work[i] + init[i]
-    }
-  }
+  nonce[2] ^= seq
 }
 
 /// One frame (module docs): read `N` samples into the zero `xr`, each a
 /// sign-extended Q15 word (SAssert otherwise), then transform, measure,
-/// pack, check and encrypt them in a `with` setup, and commit the sixteen
-/// ciphertext words. The setup is uncomputed after the commit, so the frame
-/// erases nothing and leaves the samples in `xr`.
-#[budget(erased_bits <= 0, io <= N + 16)]
-fn frame(key: &secret [u32; 8], nonce: &[u32; 3], seq: &u32, xr: &mut [i32; N]) {
+/// pack and seal them in a `with` setup, and commit the fifteen ciphertext
+/// words and the four tag words. The setup is uncomputed after the commit,
+/// so the frame erases nothing and leaves the samples in `xr`.
+#[budget(erased_bits <= 0, io <= N + REC + 4)]
+fn frame(key: &secret [u32; 8], link: &[u32; 3], seq: &u32, xr: &mut [i32; N]) {
   for i in 0..N {
     local s: i32 = 0 {
       in_exch s
@@ -189,22 +134,29 @@ fn frame(key: &secret [u32; 8], nonce: &[u32; 3], seq: &u32, xr: &mut [i32; N]) 
     cant fft::harmonic_mag2::<N, 4>(&yr, &yi, &bins, &mut mag2)
     let flags: u32 = 0
     cant harmonic_flags(&mag2, &mut flags)
-    let rec: [u32; 16]
+    let secret rec: [u32; REC]
     cant pack_record(seq, &yr, &yi, &mag2, &flags, &mut rec)
-    let crc: u32 = 0
-    cant record_crc(&rec, &mut crc)
-    crc <=> rec[15]
-    let secret ct: [u32; 16]
-    for i in 0..16 {
-      ct[i] ^= rec[i]
-    }
-    cant chacha20_xor_ct(key, seq, nonce, &mut ct)
+    let nonce: [u32; 3]
+    cant frame_nonce(link, seq, &mut nonce)
+    let aad: [u32; 1]
+    let aad_len: u32 = 0
+    let len: u32 = 4 * REC
+    let ct: [u32; REC]
+    let tag: [u32; 4]
+    cant aead::aead_seal::<1, REC>(key, &nonce, &aad, &aad_len, &rec, &len, &mut ct, &mut tag)
   } do {
-    for i in 0..16 {
+    for i in 0..REC {
       local w: u32 = 0 {
-        w ^= declassify(ct[i])
+        w ^= ct[i]
         out_commit w
-        w ^= declassify(ct[i])
+        w ^= ct[i]
+      } delocal w = 0
+    }
+    for k in 0..4 {
+      local w: u32 = 0 {
+        w ^= tag[k]
+        out_commit w
+        w ^= tag[k]
       } delocal w = 0
     }
   }
@@ -212,7 +164,7 @@ fn frame(key: &secret [u32; 8], nonce: &[u32; 3], seq: &u32, xr: &mut [i32; N]) 
 
 /// One frame, then the reset for the next: burn the `N` consumed samples
 /// (`N * 32` erased bits by the word count) and count the frame.
-#[budget(erased_bits <= N * 32, io <= N + 16)]
+#[budget(erased_bits <= N * 32, io <= N + REC + 4)]
 fn main() {
   cant frame(&device_key, &link_nonce, &frame_seq, &mut samples)
   for i in 0..N {

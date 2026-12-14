@@ -53,6 +53,7 @@ mod composite_swaps;
 mod const_array_loops;
 mod const_array_lut;
 mod const_arrays;
+mod const_division;
 mod const_enum_check;
 mod const_enum_eval;
 mod const_enum_match;

@@ -1,70 +1,85 @@
-use crate::ids::IdHasher;
 use crate::ir::Value;
-use std::collections::HashSet;
-use std::hash::BuildHasherDefault;
+use std::collections::BTreeMap;
 
+/// The values a check has seen defined, as disjoint runs (#2094): a range
+/// that values in order extend, and once one is out of order, each run's
+/// first value and the value after its last. A candidate's blocks take
+/// new value numbers, so after the optimizer's rewrites most values were
+/// outside one dense range, and a set of them grew with the values.
 #[derive(Default)]
 pub(super) struct DefinedSet {
     lo: u64,
     hi: u64,
-    rest: HashSet<Value, BuildHasherDefault<IdHasher>>,
+    runs: BTreeMap<u64, u64>,
+    count: usize,
 }
 
 impl DefinedSet {
     #[inline]
     pub(super) fn insert(&mut self, v: Value) -> bool {
         let x = u64::from(v.0);
-        if self.lo == self.hi {
-            self.lo = x;
-            self.hi = x + 1;
-            return true;
+        if self.runs.is_empty() {
+            if self.lo == self.hi {
+                (self.lo, self.hi) = (x, x + 1);
+                self.count += 1;
+                return true;
+            }
+            if (self.lo..self.hi).contains(&x) {
+                return false;
+            }
+            if x == self.hi {
+                self.hi += 1;
+                self.count += 1;
+                return true;
+            }
+            self.runs.insert(self.lo, self.hi);
         }
-        if x >= self.lo && x < self.hi {
+        self.insert_run(x)
+    }
+
+    fn insert_run(&mut self, x: u64) -> bool {
+        let left = self.runs.range(..=x).next_back().map(|(&a, &b)| (a, b));
+        if left.is_some_and(|(_, end)| end > x) {
             return false;
         }
-        if x == self.hi {
-            self.hi += 1;
-            if !self.rest.is_empty() {
-                while self.hi <= u64::from(u32::MAX) && self.rest.remove(&Value(self.hi as u32)) {
-                    self.hi += 1;
-                }
-            }
-            return true;
-        }
-        if x + 1 == self.lo {
-            self.lo = x;
-            if !self.rest.is_empty() {
-                while self.lo > 0 && self.rest.remove(&Value((self.lo - 1) as u32)) {
-                    self.lo -= 1;
-                }
-            }
-            return true;
-        }
-        self.rest.insert(v)
+        let right = self.runs.remove(&(x + 1));
+        let (start, end) = match left.filter(|(_, end)| *end == x) {
+            Some((a, _)) => (a, right.unwrap_or(x + 1)),
+            None => (x, right.unwrap_or(x + 1)),
+        };
+        self.runs.insert(start, end);
+        self.count += 1;
+        true
     }
 
     pub(super) fn len(&self) -> usize {
-        (self.hi - self.lo) as usize + self.rest.len()
+        self.count
     }
 
     pub(super) fn max_id(&self) -> Option<usize> {
-        if self.lo == self.hi {
-            return None;
+        match self.runs.last_key_value() {
+            Some((_, end)) => Some((end - 1) as usize),
+            None => (self.lo < self.hi).then(|| (self.hi - 1) as usize),
         }
-        let sparse_max = self.rest.iter().map(|v| v.0 as usize).max().unwrap_or(0);
-        Some(sparse_max.max((self.hi - 1) as usize))
     }
 
     pub(super) fn iter(&self) -> impl Iterator<Item = Value> + '_ {
-        (self.lo..self.hi)
+        let open = match self.runs.is_empty() {
+            true => self.lo..self.hi,
+            false => 0..0,
+        };
+        let runs = self.runs.iter().map(|(&a, &b)| a..b);
+        std::iter::once(open)
+            .chain(runs)
+            .flatten()
             .map(|x| Value(x as u32))
-            .chain(self.rest.iter().copied())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
 
     #[test]
     fn sequential_and_sparse_values_match_set_semantics() {
@@ -74,7 +89,7 @@ mod tests {
         for id in 0..1024u32 {
             assert!(s.insert(Value(id)));
         }
-        assert!(s.rest.is_empty());
+        assert!(s.runs.is_empty());
         assert_eq!(s.len(), 1024);
         assert_eq!(s.max_id(), Some(1023));
         assert!(!s.insert(Value(0)));
@@ -88,7 +103,11 @@ mod tests {
         assert!(sparse.insert(Value(u32::MAX - 3)));
         assert!(!sparse.insert(Value(u32::MAX - 3)));
         assert!(sparse.insert(Value(u32::MAX - 2)));
-        assert!(sparse.rest.is_empty());
+        assert_eq!(sparse.runs.len(), 1);
+        assert_eq!(
+            sparse.runs.get(&u64::from(u32::MAX - 3)),
+            Some(&(1u64 << 32))
+        );
         assert_eq!(sparse.len(), 4);
         assert_eq!(sparse.max_id(), Some(u32::MAX as usize));
         let mut all: Vec<u32> = sparse.iter().map(|v| v.0).collect();
@@ -112,5 +131,28 @@ mod tests {
         assert_eq!(s.max_id(), Some(1000));
         let got: HashSet<u32> = s.iter().map(|v| v.0).collect();
         assert_eq!(got, ref_set);
+    }
+
+    #[test]
+    fn mixed_runs_match_a_set() {
+        let mut s = DefinedSet::default();
+        let mut ref_set = HashSet::new();
+        let mut seed = 0x2094u64;
+        for k in 0..20_000u32 {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let id = match seed >> 62 {
+                0 => (seed >> 40) as u32 % 4096,
+                _ => k / 2,
+            };
+            assert_eq!(s.insert(Value(id)), ref_set.insert(id));
+        }
+        assert_eq!(s.len(), ref_set.len());
+        assert_eq!(s.max_id(), ref_set.iter().max().map(|v| *v as usize));
+        let got: Vec<u32> = s.iter().map(|v| v.0).collect();
+        let mut want: Vec<u32> = ref_set.into_iter().collect();
+        want.sort_unstable();
+        assert_eq!(got, want);
     }
 }

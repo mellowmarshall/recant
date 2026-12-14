@@ -259,8 +259,12 @@ fn inverse(d: u32) -> u32 {
 pub(crate) struct Rules<'a> {
     p: &'a Proc,
     dir: Dir,
-    /// Each block's pass in this direction, by store variable.
-    deltas: Vec<Vec<Delta>>,
+    /// The number of store variables.
+    n: usize,
+    /// Each block's pass in this direction: the store variables it does
+    /// not leave as they are, by variable (#2094: one entry per variable
+    /// of each block grew with blocks × store words).
+    deltas: Vec<Vec<(usize, Delta)>>,
     /// The counts stated under a lifted program's entry contract
     /// (`crate::cost::under`): `(k, n)`, the loop that tests the lifter's
     /// counter `k` runs at most `n` passes.
@@ -288,14 +292,14 @@ impl<'a> Rules<'a> {
             .blocks
             .iter()
             .map(|b| {
-                let d = deltas(b, n, writes);
+                let d = deltas(b, n, writes).into_iter().enumerate();
+                let d = d.filter(|(_, x)| *x != Delta::Off(0));
                 match dir {
-                    Dir::Forward => d,
+                    Dir::Forward => d.collect(),
                     Dir::Backward => d
-                        .into_iter()
-                        .map(|x| match x {
-                            Delta::Off(o) => Delta::Off(o.wrapping_neg()),
-                            Delta::Any => Delta::Any,
+                        .map(|(k, x)| match x {
+                            Delta::Off(o) => (k, Delta::Off(o.wrapping_neg())),
+                            Delta::Any => (k, Delta::Any),
                         })
                         .collect(),
                 }
@@ -304,6 +308,7 @@ impl<'a> Rules<'a> {
         Rules {
             p,
             dir,
+            n,
             deltas,
             caps: &[],
         }
@@ -316,12 +321,17 @@ impl<'a> Rules<'a> {
 
     /// What one pass of block `b` does to variable `k` in this direction.
     pub(crate) fn block_delta(&self, b: usize, k: usize) -> Delta {
-        self.deltas[b].get(k).copied().unwrap_or(Delta::Any)
+        if k >= self.n {
+            return Delta::Any;
+        }
+        let d = &self.deltas[b];
+        d.binary_search_by_key(&k, |e| e.0)
+            .map_or(Delta::Off(0), |i| d[i].1)
     }
 
     /// What one pass of `node` of `level` does to variable `k`.
     fn delta(&self, level: &Level, node: usize, k: usize) -> Delta {
-        let get = |b: usize| self.deltas[b].get(k).copied().unwrap_or(Delta::Any);
+        let get = |b: usize| self.block_delta(b, k);
         match &level.nodes[node] {
             Node::Block(b) => get(*b),
             Node::Loop(l) => match l.blocks.iter().all(|b| get(*b) == Delta::Off(0)) {

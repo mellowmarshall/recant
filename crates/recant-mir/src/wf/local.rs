@@ -51,9 +51,9 @@
 //! unchanged block.
 
 use super::{Checked, Full, ProcInfo, Walk, WfError, slots};
+use crate::charge::Lifetimes;
 use crate::ir::{Block, Link, Module, Proc, Value};
 use recant_meter::Once;
-use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -71,24 +71,60 @@ pub struct Kept {
     index: Vec<Arc<Index>>,
 }
 
-/// The block that defines each value of a procedure.
-type Defs = Arc<HashMap<Value, usize>>;
+/// The block that defines each value of a procedure, as runs of
+/// consecutive values (#2094): each run's first value, length and block,
+/// by first value. A block defines its head's values and one value per
+/// instruction result, which the lowering numbers in order, so the runs
+/// grow with the instructions, not with the values: a map of every value
+/// to its block took most of `build --opt`'s memory.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Defs(Vec<(u32, u32, usize)>);
+
+impl Defs {
+    /// The table of `runs`, which do not overlap (a well-formed procedure
+    /// defines each value once).
+    fn of(runs: impl IntoIterator<Item = (u32, u32, usize)>) -> Defs {
+        let mut all: Vec<_> = runs.into_iter().collect();
+        all.sort_unstable_by_key(|r| r.0);
+        let mut out: Vec<(u32, u32, usize)> = Vec::with_capacity(all.len());
+        for r in all {
+            match out.last_mut() {
+                Some(l) if l.2 == r.2 && l.0.checked_add(l.1) == Some(r.0) => l.1 += r.1,
+                _ => out.push(r),
+            }
+        }
+        out.shrink_to_fit();
+        Defs(out)
+    }
+
+    /// The block that defines `v`.
+    fn get(&self, v: Value) -> Option<usize> {
+        let k = self.0.partition_point(|r| r.0 <= v.0).checked_sub(1)?;
+        let r = &self.0[k];
+        (v.0 - r.0 < r.1).then_some(r.2)
+    }
+}
+
+/// The runs of values block `b` defines.
+fn spans(b: usize, ls: &Lifetimes) -> impl Iterator<Item = (u32, u32, usize)> + '_ {
+    ls.spans().map(move |(v, n)| (v, n, b))
+}
 
 /// The block that defines each value of a procedure (fact 2), built when
 /// first needed ([`Index::get`]).
 #[derive(Default)]
 struct Index {
-    built: Once<Defs>,
+    built: Once<Arc<Defs>>,
     /// The built index of the procedure of the base this one is the next
     /// base of, with that procedure's info, to update it from ([`moved`]);
     /// taken when this index is built.
-    from: Mutex<Option<(Defs, Arc<ProcInfo>)>>,
+    from: Mutex<Option<(Arc<Defs>, Arc<ProcInfo>)>>,
 }
 
 impl Index {
     /// The index of `info`'s procedure: updated from [`Index::from`], else
     /// built from its lifetimes.
-    fn get(&self, info: &ProcInfo) -> &HashMap<Value, usize> {
+    fn get(&self, info: &ProcInfo) -> &Defs {
         self.built.get_or_init(|| {
             let from = self
                 .from
@@ -220,34 +256,34 @@ fn model(base: &Module, m: &Module, proc: Option<usize>) -> Result<Vec<usize>, W
 
 /// The block that defines each value of a well-formed procedure, from its
 /// lifetimes (fact 2).
-fn defining_blocks(info: &ProcInfo) -> HashMap<Value, usize> {
-    let mut out = HashMap::with_capacity(info.values);
-    for (b, ls) in info.lifetimes.iter().enumerate() {
-        out.extend(ls.keys().map(|v| (v, b)));
-    }
-    out
+fn defining_blocks(info: &ProcInfo) -> Defs {
+    Defs::of(
+        info.lifetimes
+            .iter()
+            .enumerate()
+            .flat_map(|(b, ls)| spans(b, ls)),
+    )
 }
 
 /// [`defining_blocks`] of `new`, from `out`, that of `old`: the two are
 /// well formed, with as many blocks, and each block whose lifetimes are
-/// the same `Arc` in both defines the same values.
-fn moved(mut out: HashMap<Value, usize>, old: &ProcInfo, new: &ProcInfo) -> HashMap<Value, usize> {
-    let pairs = old.lifetimes.iter().zip(&new.lifetimes).enumerate();
-    let differ: Vec<(usize, _, _)> = pairs
-        .filter(|(_, (a, b))| !Arc::ptr_eq(a, b))
-        .map(|(k, (a, b))| (k, a, b))
+/// the same `Arc` in both defines the same values. The runs of `out` in a
+/// block that differs are exactly the values `old`'s block defines.
+fn moved(out: Defs, old: &ProcInfo, new: &ProcInfo) -> Defs {
+    let differ: Vec<bool> = old
+        .lifetimes
+        .iter()
+        .zip(&new.lifetimes)
+        .map(|(a, b)| !Arc::ptr_eq(a, b))
         .collect();
-    for (k, a, _) in &differ {
-        for v in a.keys() {
-            if out.get(&v) == Some(k) {
-                out.remove(&v);
-            }
-        }
-    }
-    for (k, _, b) in &differ {
-        out.extend(b.keys().map(|v| (v, *k)));
-    }
-    out
+    let kept = out.0.into_iter().filter(|r| !differ[r.2]);
+    let added = new
+        .lifetimes
+        .iter()
+        .enumerate()
+        .filter(|(k, _)| differ[*k])
+        .flat_map(|(k, ls)| spans(k, ls));
+    Defs::of(kept.chain(added))
 }
 
 impl Kept {
@@ -327,7 +363,7 @@ impl Kept {
         let mut twice: Vec<(Value, usize)> = w
             .defined
             .iter()
-            .filter_map(|v| index.get(&v).map(|b| (v, *b)))
+            .filter_map(|v| index.get(v).map(|b| (v, b)))
             .filter(|(_, b)| !changed.contains(b))
             .collect();
         twice.sort_unstable();

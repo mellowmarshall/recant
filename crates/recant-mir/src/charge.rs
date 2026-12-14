@@ -155,6 +155,12 @@ impl Lifetimes {
         self.run(v).is_some()
     }
 
+    /// The values as runs of consecutive values: each one's first value
+    /// and length, in order.
+    pub(crate) fn spans(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
+        self.runs.iter().map(|r| (r.0, r.1))
+    }
+
     /// The values, in order.
     pub fn keys(&self) -> impl Iterator<Item = Value> + '_ {
         self.runs

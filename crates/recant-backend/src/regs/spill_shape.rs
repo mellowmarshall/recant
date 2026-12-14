@@ -37,12 +37,12 @@ impl SpillModel {
             }
             let (code, _) = resolved[ti].as_ref().ok_or(())?;
             any_changed = true;
-            let depths = weight_graph::block_loops(code);
-            let edges = weight_graph::call_edges(code, &depths);
+            let loop_weights = weight_graph::block_loops(code);
+            let edges = weight_graph::call_edges(code, &loop_weights);
             if edges != tm.edges {
                 edges_changed = true;
             }
-            changed_meta[ti] = Some((depths, edges));
+            changed_meta[ti] = Some((loop_weights, edges));
         }
         if !any_changed {
             return Ok(self.clone());
@@ -107,10 +107,10 @@ impl SpillModel {
                 old_by_ptr.insert(Arc::as_ptr(&old_bd.block) as usize, old_bd);
             }
 
-            let (blocks_iter, src_blocks, depths, edges) = match meta {
-                Some((depths, edges)) => {
+            let (blocks_iter, src_blocks, loop_weights, edges) = match meta {
+                Some((loop_weights, edges)) => {
                     let (code, src_blocks) = resolved[ti].as_ref().ok_or(())?;
-                    (code.blocks.clone(), src_blocks.clone(), depths, edges)
+                    (code.blocks.clone(), src_blocks.clone(), loop_weights, edges)
                 }
                 None => (
                     old_tm
@@ -119,13 +119,13 @@ impl SpillModel {
                         .map(|bd| Arc::clone(&bd.block))
                         .collect(),
                     old_tm.src_blocks.clone(),
-                    old_tm.depths.clone(),
+                    old_tm.loop_weights.clone(),
                     old_tm.edges.clone(),
                 ),
             };
 
             let mut new_blocks = Vec::with_capacity(blocks_iter.len());
-            for (blk, &d) in blocks_iter.into_iter().zip(&depths) {
+            for (blk, &d) in blocks_iter.into_iter().zip(&loop_weights) {
                 let w = weight_graph::effective_weight(new_pw, d);
                 let bd_arc = match old_by_ptr.get(&(Arc::as_ptr(&blk) as usize)) {
                     Some(&old_bd) if old_bd.w == w => Arc::clone(old_bd),
@@ -162,7 +162,7 @@ impl SpillModel {
                 target: old_tm.target,
                 blocks: new_blocks,
                 src_blocks,
-                depths,
+                loop_weights,
                 edges,
                 pw: new_pw,
             });

@@ -3,7 +3,7 @@
 
 use crate::{Target, callees};
 use recant_mir::ids::IdMap;
-use recant_mir::ir::{BinOp, Block, Dir, Expr, Instr, Label, Link, Module, Proc, Region};
+use recant_mir::ir::{BinOp, Block, Dir, Expr, Fork, Instr, Label, Link, Module, Proc, Region};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -21,26 +21,27 @@ pub(super) fn effective_weight(pw: u64, loops: u64) -> u64 {
     }
 }
 
-/// The literal `n` of a counter test `v == n` (or `n == v`).
-fn counted(cond: &Expr) -> Option<u32> {
-    match cond {
-        Expr::Bin(BinOp::Eq, a, b) => match (a.as_ref(), b.as_ref()) {
-            (Expr::Val(_), Expr::Lit(n)) | (Expr::Lit(n), Expr::Val(_)) => Some(*n),
-            _ => None,
-        },
-        _ => None,
-    }
+/// The variable (its position in the fork's values) and the literal `n`
+/// of a counter test `v == n` (or `n == v`).
+fn counted(f: &Fork) -> Option<(usize, u32)> {
+    let Expr::Bin(BinOp::Eq, a, b) = &f.cond else {
+        return None;
+    };
+    let (v, n) = match (a.as_ref(), b.as_ref()) {
+        (Expr::Val(v), Expr::Lit(n)) | (Expr::Lit(n), Expr::Val(v)) => (*v, *n),
+        _ => return None,
+    };
+    Some((f.values.iter().position(|&x| x == v)?, n))
 }
 
 /// The weight of a loop with the entry assertion `entry` and the exit
 /// condition `exit` (#2048): a counted loop, `from v == a` to `until v ==
-/// b` (the `.rc` lowering of `for`, either way), runs `|a - b| + 1`
-/// trips, and one with no entry literal but an exit `v == n`, `n > 0`,
-/// `n + 1`; another loop weighs [`LOOP_BASE`].
-fn trips(entry: Option<&Expr>, exit: &Expr) -> u64 {
+/// b` with the same `v` (the `.rc` lowering of `for` with literal bounds),
+/// runs `|a - b| + 1` trips, the same in both directions; another loop
+/// weighs [`LOOP_BASE`].
+fn trips(entry: Option<&Fork>, exit: &Fork) -> u64 {
     match (entry.and_then(counted), counted(exit)) {
-        (Some(a), Some(b)) if a != b => u64::from(a.abs_diff(b)) + 1,
-        (None, Some(n)) if n > 0 => u64::from(n) + 1,
+        (Some((v, a)), Some((u, b))) if v == u && a != b => u64::from(a.abs_diff(b)) + 1,
         _ => LOOP_BASE,
     }
 }
@@ -73,7 +74,7 @@ pub(super) fn block_loops(p: &Proc) -> Vec<u64> {
         .unwrap_or(0);
     let entry = |back: Label| {
         heads.get(&back).and_then(|&t| match &p.blocks[t].head {
-            Link::Fork(g) if g.labels[1] == back => Some(&g.cond),
+            Link::Fork(g) if g.labels[1] == back => Some(g),
             _ => None,
         })
     };
@@ -107,8 +108,9 @@ pub(super) fn block_loops(p: &Proc) -> Vec<u64> {
                 Region::Loop => {
                     if let Some(&back) = inner.last() {
                         let top = entry(back);
-                        let once = single_trip(&f.cond) || top.is_some_and(single_trip);
-                        weight.insert(back, if once { 1 } else { trips(top, &f.cond) });
+                        let once =
+                            single_trip(&f.cond) || top.is_some_and(|g| single_trip(&g.cond));
+                        weight.insert(back, if once { 1 } else { trips(top, f) });
                     }
                     let mut outer = inner.clone();
                     outer.pop();
@@ -131,8 +133,8 @@ pub(super) fn block_loops(p: &Proc) -> Vec<u64> {
         .collect()
 }
 
-/// Reachable targets from `Target::Main`, each with its code and block loop
-/// depths.
+/// Reachable targets from `Target::Main`, each with its code and the loop
+/// weight of each block ([`block_loops`]).
 pub(super) fn reachable<'a>(m: &'a Module) -> Vec<(Target, Cow<'a, Proc>, Vec<u64>)> {
     let mut found = vec![Target::Main];
     let mut out = Vec::new();
@@ -147,8 +149,8 @@ pub(super) fn reachable<'a>(m: &'a Module) -> Vec<(Target, Cow<'a, Proc>, Vec<u6
                 found.push(c);
             }
         }
-        let depths = block_loops(&code);
-        out.push((t, code, depths));
+        let loop_weights = block_loops(&code);
+        out.push((t, code, loop_weights));
     }
     out
 }
@@ -161,10 +163,10 @@ fn target_sort_key(t: Target) -> (u8, usize, u8) {
     }
 }
 
-pub(super) fn call_edges(code: &Proc, depths: &[u64]) -> Vec<(Target, u64)> {
+pub(super) fn call_edges(code: &Proc, loop_weights: &[u64]) -> Vec<(Target, u64)> {
     let mut by_callee: HashMap<Target, u64> = HashMap::new();
     for (b, blk) in code.blocks.iter().enumerate() {
-        let bw = depths[b];
+        let bw = loop_weights[b];
         for instr in &blk.body {
             if let Instr::Call { dir, proc, .. } = instr {
                 let entry = by_callee.entry(Target::Proc(*proc, *dir)).or_insert(0);
@@ -237,27 +239,29 @@ pub(super) fn proc_weights(procs: &[(Target, Cow<'_, Proc>, Vec<u64>)]) -> Vec<u
     let targets: Vec<Target> = procs.iter().map(|(t, _, _)| *t).collect();
     let edges: Vec<Vec<(Target, u64)>> = procs
         .iter()
-        .map(|(_, code, depths)| call_edges(code, depths))
+        .map(|(_, code, loop_weights)| call_edges(code, loop_weights))
         .collect();
     proc_weights_from_edges(&targets, &edges)
 }
 
+/// A reachable target: its blocks, the loop weight of each block, its
+/// weighted call edges and its call weight.
 pub(super) type RawTargetModel = (Target, Vec<Arc<Block>>, Vec<u64>, Vec<(Target, u64)>, u64);
 
-/// Reachable targets of `m` with their blocks, loop depths, outgoing weighted
+/// Reachable targets of `m` with their blocks, block loop weights, outgoing weighted
 /// call edges, and inter-procedural call weight.
 pub(super) fn target_models_raw(m: &Module) -> Vec<RawTargetModel> {
     let procs = reachable(m);
     let targets: Vec<Target> = procs.iter().map(|(t, _, _)| *t).collect();
     let edges: Vec<Vec<(Target, u64)>> = procs
         .iter()
-        .map(|(_, code, depths)| call_edges(code, depths))
+        .map(|(_, code, loop_weights)| call_edges(code, loop_weights))
         .collect();
     let pweights = proc_weights_from_edges(&targets, &edges);
     procs
         .into_iter()
         .zip(edges)
         .zip(pweights)
-        .map(|(((t, code, depths), e), pw)| (t, code.blocks.clone(), depths, e, pw))
+        .map(|(((t, code, loop_weights), e), pw)| (t, code.blocks.clone(), loop_weights, e, pw))
         .collect()
 }

@@ -11,8 +11,10 @@
 //! so its two accesses keep theirs and the other six still leave them out.
 //! Forged into the list at `msize` 15, those accesses are refused by the
 //! structural check, and so is the list with the closed-offset facts
-//! dropped. One stage of `std/fft.rc` leaves out the four guards of
-//! `b[hi + (N >> 1)]` that it kept before. Spilled, the listed accesses
+//! dropped, and an access whose closed term alone passes `msize` is
+//! refused at each `msize` it passes. One stage of `std/fft.rc` leaves
+//! out the four guards of `b[hi + (N >> 1)]` that it kept before.
+//! Spilled, the listed accesses
 //! stay in their straight-line stretches with no flush and pass the same
 //! checks.
 //! Tier 3: Z3 proves `backend-sim` and `backend-back-sim` of both forms.
@@ -169,6 +171,37 @@ fn forged_closed_offsets_are_refused() {
         bare[k].facts[b].retain(|g| *g != f);
     }
     refused(16, bare, "exch: address");
+}
+
+/// One access, at a closed offset: `y[i + (8 >> 1)]` reaches word 15.
+const ONE: &str = "edition \"2027\"
+x: [i32; 8]
+y: [i32; 8]
+idx: u32
+fn one<const N: u32>(b: &mut [i32; N], a: &[i32; N], i: &u32) {
+  b[i + (N >> 1)] += a[3]
+}
+fn main() {
+  cant one::<8>(&mut y, &x, &idx)
+}
+";
+
+/// The closed term alone decides: listed at `msize` 16, its list forged at
+/// 15, 14 and 13 is refused (a base short of the whole `8 >> 1` passes
+/// some of them).
+#[test]
+fn a_closed_offset_alone_decides_the_forged_list() {
+    let m = module(ONE);
+    let c = wf::check(&m).expect("checked");
+    let p = compiled(&m, 16);
+    assert!(listed(&p) > 0 && !offsets(&p).is_empty(), "listed");
+    backend_struct::check(&c, &p).expect("the structural check passes");
+    for msize in [15, 14, 13] {
+        let none = (Vec::new(), Vec::new());
+        let q = ranges::forged(&c, msize, &[], none, p.called.clone()).expect("compiles");
+        let e = backend_struct::check(&c, &q).expect_err("refused");
+        assert!(e.contains("address"), "msize {msize}: {e}");
+    }
 }
 
 #[test]

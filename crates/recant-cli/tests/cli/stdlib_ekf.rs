@@ -220,23 +220,33 @@ fn updates() -> Vec<Upd> {
     ]
 }
 
+fn run_lines_pass(opt: Option<&str>) {
+    let path = module("ekf_q16.rc");
+    let mut args = vec!["test", &path, "--engine", "both"];
+    args.extend(opt);
+    let result = recant(&args);
+    assert_eq!(result.code, Exit::Ok, "{result:?}");
+    assert!(
+        result.out.contains("3/3 vectors passed (0 failed)"),
+        "{result:?}"
+    );
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_stdlib_ekf_run_lines_pass_with_opt_on_both_engines() {
+    let _budget = recant_meter_budgets::budget!();
+    run_lines_pass(Some("--opt"));
+}
+
 /// The module's run lines are its prediction on Baseline A's prior and two
-/// more, each `EkfQ16::predict`, on both engines without and with `--opt`.
+/// more, each `EkfQ16::predict`, on both engines.
 #[test]
 fn stdlib_ekf_run_lines_are_recant_workloads_predictions_on_both_engines() {
     let path = module("ekf_q16.rc");
     let result = recant(&["check", &path]);
     assert_eq!(result.code, Exit::Ok, "{result:?}");
-    for opt in [None, Some("--opt")] {
-        let mut args = vec!["test", &path, "--engine", "both"];
-        args.extend(opt);
-        let result = recant(&args);
-        assert_eq!(result.code, Exit::Ok, "{result:?}");
-        assert!(
-            result.out.contains("3/3 vectors passed (0 failed)"),
-            "{result:?}"
-        );
-    }
+    run_lines_pass(None);
     let vars = field(&recant(&["build", &path, "--stats", "--json"]).out, "vars");
     let lines = runs(&std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(lines.len(), 3);

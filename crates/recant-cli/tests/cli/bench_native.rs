@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 
 const BOUND: f64 = 3.0;
 const SERIAL_BOUND: f64 = 4.0;
+const UNDONE_BOUND: f64 = 6.0;
+const WIDE_BOUND: f64 = 45.0;
 
 fn bench(name: &str) -> String {
     let p = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -147,7 +149,7 @@ fn the_bench_corpus_passes_its_vectors_on_mir_and_native() {
     for engine in ["mir", "native"] {
         let r = run(&["test", &dir, "--engine", engine]);
         assert_eq!(r.code, Exit::Ok, "{engine}: {r:?}");
-        assert!(r.out.contains("5 files (0 failed)"), "{engine}: {r:?}");
+        assert!(r.out.contains("7 files (0 failed)"), "{engine}: {r:?}");
     }
 }
 
@@ -161,6 +163,8 @@ fn tier2_native_bench_corpus_stays_near_c() {
         ("chacha20_burn.rc", "chacha20.c", "300000", BOUND),
         ("chacha20_uncall.rc", "chacha20.c", "300000", BOUND),
         ("bitonic8.rc", "bitonic8.c", "1000000", SERIAL_BOUND),
+        ("fft256.rc", "fft256.c", "20000", UNDONE_BOUND),
+        ("ekf_step.rc", "ekf_step.c", "30000", WIDE_BOUND),
     ] {
         let (rc, c) = (bench(rc), bench(c));
         let r = run(&[

@@ -1,11 +1,11 @@
-#![doc = "The state at a 64-bit division's `SAssert` stop in the whole-run backend certificate (#2087): a near miss that adds 1 to the target before the division check and takes it away after the division is refuted with a zero divisor. Today the stop clauses count only condition-register `CBNZ` traps and the `AssertZero` trap is a `CBRA`, so the unchanged code is refuted at the same zero divisor too (#2110); once #2110 counts that trap, only the claim on the stop's state (`rmir_state::Side::needs_snap`) refutes this near miss."]
+#![doc = "The state at a 64-bit division's `SAssert` stop in the whole-run backend certificate (#2087, #2110). The division check is an `AssertZero`, whose trap is the `CBRA` after its `BNZ`; both stop clauses count it as `SAssert`, so the real code is proved at a zero divisor. A near miss that adds 1 to the target before the division's step and takes it away at the end stops at the same trap, so the stop clauses hold for it too: only the claim on the stop's state (`rmir_state::Side::needs_snap`) refutes it, at a zero divisor. (A 32-bit division is refused by the R-MIR encoding, `arithmetic assertion`, so no whole-run certificate meets its `AssertZero`.)"]
 
 use crate::backend_memory_near::{changed, outcome};
 use crate::backend_memory_sim_near::parsed;
 use recant_backend::compile;
 use recant_mir::wf;
 use recant_smt::backend_cert::backend;
-use recant_smt::cert::Outcome;
+use recant_smt::cert::{Certificate, Outcome};
 use recant_smt::model::Val;
 
 const SRC: &str =
@@ -14,8 +14,25 @@ const SRC: &str =
 fn around(asm: &str) -> String {
     let (start, end) = ("main_b0_s1:\n", "main_halt:");
     assert!(asm.contains(start) && asm.contains(end), "{asm}");
-    asm.replace(start, &format!("{start}    ADDI r5, 1\n"))
+    asm.replace(start, &format!("    ADDI r5, 1\n{start}"))
         .replace(end, &format!("    ADDI r5, -1\n{end}"))
+}
+
+fn at_zero_divisor(mut cert: Certificate) -> Certificate {
+    let at = cert.query.rfind("(check-sat)").expect("a claim check");
+    let zero = "(assert (= x2 (_ bv0 32)))\n(assert (= x3 (_ bv0 32)))\n";
+    cert.query.insert_str(at, zero);
+    cert
+}
+
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn the_real_code_is_proved_at_a_zero_divisor_by_the_whole_run_backend() {
+    let m = parsed(SRC);
+    let c = wf::check(&m).expect("checked");
+    let p = compile(&c).expect("compiles");
+    let cert = at_zero_divisor(backend(&c, &p, "a division stop").expect("built"));
+    assert_eq!(outcome(&cert), Outcome::Proved, "{}", cert.name);
 }
 
 #[test]

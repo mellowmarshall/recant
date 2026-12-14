@@ -15,7 +15,7 @@
 //!   condition's, the next block's entry), each with the state before its
 //!   statement or condition ([`crate::rmir_block::Snap`]). Where the R-MIR
 //!   run stops with code `c`, the PISA-T run must stop at a trap that
-//!   stands for `c` (`Compiled::core_stop`, [`crate::backend_machine::matches`])
+//!   stands for `c` (`Compiled::core_stop`, [`crate::backend_machine::Traps::matches`])
 //!   with that state ([`crate::backend_machine::at_stop`]): each variable's word and flag in its
 //!   register; each variable in the frame its word in its frame word, or that
 //!   word 0 and the word in a distinct pool register (no variable's home and
@@ -166,7 +166,7 @@ impl Query<'_> {
             crate::sim_backend::Mode::Inverse => Dir::Backward,
             _ => Dir::Forward,
         };
-        let how = (self.stubs.as_slice(), self.layout, dir);
+        let how = (&self.traps, dir);
         let mine: Vec<&Stop> = stops
             .iter()
             .filter(|t| at.is_none_or(|(a, b)| (a..b).contains(&t.m.next(dir))))

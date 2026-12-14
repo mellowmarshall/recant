@@ -7,7 +7,8 @@
 //! BR and every other data word 0 at the start and at the end; the end of a
 //! forward run is `main`'s `HALT` (the index `Compiled::load` starts a
 //! backward run at) and a false assertion is a `TCome` on a `CBNZ` on the
-//! condition register (`regs::Layout::cond`), as `recant_backend::exec`
+//! condition register (`regs::Layout::cond`) or on an `AssertZero`'s
+//! `CBRA` (`Compiled::assert_traps`, #2110), as `recant_backend::exec`
 //! reads them. Each claim is stated once, in [`backend`] and
 //! [`backend_back`]; the same text heads each query.
 
@@ -216,8 +217,9 @@ pub fn backend(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, Bac
     }
     let mut s = Script::new();
     s.comment(&format!(
-        "recant-smt backend certificate: {name}\nclaim: {}{}\nthe first check-sat (the R-MIR run can end) must be sat, the second unsat",
+        "recant-smt backend certificate: {name}\nclaim: {}{}{}\nthe first check-sat (the R-MIR run can end) must be sat, the second unsat",
         backend_claim!(),
+        bm::assert_zero_text(p),
         crate::sim_zero::claim_text(p)
     ));
     let x = declare(&mut s, p.layout.vars());
@@ -228,14 +230,10 @@ pub fn backend(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, Bac
     let mut w = Words::new(&mut s);
     let stops = forward(&mut w, p, &x, &None)?;
     let done = halted(p, &stops);
+    let traps = bm::Traps::of(p);
     let asserts: Vec<String> = stops
         .iter()
-        .filter(|t| t.why == Why::TCome && t.instr.name == "ICbnz")
-        .filter(|t| {
-            t.instr
-                .field("s")
-                .is_ok_and(|s| p.layout.is_cond_reg(Reg::from_bits(s)))
-        })
+        .filter(|t| traps.matches(t, Dir::Forward, machine::Code::Assert))
         .map(|t| t.guard.clone())
         .collect();
     let m = merged(&mut w, &done);
@@ -286,7 +284,8 @@ fn backend_memory(
         Dir::Backward => backend_backward_claim!(),
     };
     s.comment(&format!(
-        "recant-smt backend certificate: {name}\nclaim: {claim}{}\nthe first check-sat (the R-MIR run can end or stop) must be sat, the second unsat",
+        "recant-smt backend certificate: {name}\nclaim: {claim}{}{}\nthe first check-sat (the R-MIR run can end or stop) must be sat, the second unsat",
+        bm::assert_zero_text(p),
         crate::sim_zero::claim_text(p)
     ));
     let x = declare(&mut s, p.layout.vars());
@@ -439,8 +438,9 @@ pub fn backend_back(p: &Compiled, name: &str) -> Result<Certificate, BackendErro
 fn backend_back_memory(p: &Compiled, name: &str) -> Result<Certificate, BackendError> {
     let mut s = Script::new();
     s.comment(&format!(
-        "recant-smt backend-back certificate: {name}\nclaim: {}{}\nthe first check-sat (the forward run can halt or stop as a core stop) must be sat, the second unsat",
+        "recant-smt backend-back certificate: {name}\nclaim: {}{}{}\nthe first check-sat (the forward run can halt or stop as a core stop) must be sat, the second unsat",
         backend_back_memory_claim!(),
+        bm::assert_zero_text(p),
         crate::sim_zero::claim_text(p)
     ));
     let x = declare(&mut s, p.layout.vars());
@@ -451,11 +451,11 @@ fn backend_back_memory(p: &Compiled, name: &str) -> Result<Certificate, BackendE
     let mut w = Words::new(&mut s);
     let fwd = forward(&mut w, p, &x, &data)?;
     let starts = fwd.iter().map(|t| (t.guard.clone(), t.m.clone())).collect();
-    let stubs: Vec<u32> = p.stubs().into_iter().collect();
+    let traps = bm::Traps::of(p);
     let core = |t: &&Stop| {
         machine::Code::ALL
             .iter()
-            .any(|c| bm::matches(&stubs, p.layout, t, Dir::Forward, *c))
+            .any(|c| traps.matches(t, Dir::Forward, *c))
     };
     let mut can: Vec<String> = fwd.iter().filter(core).map(|t| t.guard.clone()).collect();
     can.push(merged(&mut w, &halted(p, &fwd)).any);
@@ -506,7 +506,7 @@ fn at_sites(
     (stops, dir): (&[Stop], Dir),
     sites: &[Site],
 ) -> Result<Vec<String>, BackendError> {
-    let (homes, stubs) = (homes(p), p.stubs().into_iter().collect::<Vec<u32>>());
+    let (homes, traps) = (homes(p), bm::Traps::of(p));
     let stops: Vec<&Stop> = stops.iter().collect();
     let mut none = "true".to_string();
     let mut out = Vec::new();
@@ -515,7 +515,7 @@ fn at_sites(
             "true" => site.when.clone(),
             _ => and(&[none.clone(), site.when.clone()]),
         };
-        let how = (stubs.as_slice(), p.layout, dir);
+        let how = (&traps, dir);
         let join = site.join.as_ref().map(|j| bm::come_froms(p, j, dir));
         let join = join.transpose()?;
         let at = (site.code.as_str(), &site.before);

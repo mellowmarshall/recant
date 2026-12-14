@@ -28,7 +28,7 @@
 //! ([`crate::backend_rules::flow_lemma`]).
 //!
 //! The stop is `SAssert`'s: a `TCome` on a `BNZ` on a branch condition
-//! register (`Layout::is_cond_reg`), backward ([`crate::backend_machine::matches`]). The backward
+//! register (`Layout::is_cond_reg`), backward ([`crate::backend_machine::Traps::matches`]). The backward
 //! form ([`crate::sim_undo`]) adds it as the outcome of the case no path
 //! ends with, so the end runs no word.
 

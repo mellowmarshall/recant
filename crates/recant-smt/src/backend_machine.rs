@@ -13,11 +13,12 @@
 //!   every flag live, as a run line's start has. A variable in the frame
 //!   has no flag (the backend refuses to park one), so its flag must stay
 //!   live.
-//! - **Stops** ([`matches`]): a core stop is a PISA-T trap as
+//! - **Stops** ([`Traps::matches`]): a core stop is a PISA-T trap as
 //!   `Compiled::core_stop` maps them, `SMem` by the trap stub's position
 //!   (`Compiled::stubs`), and `SAssert` as `TCome` on a `CBNZ` on the
-//!   condition register forward, on a `BNZ` on it backward (as
-//!   `Compiled::run` reads them).
+//!   condition register forward, on a `BNZ` on it backward, or on an
+//!   `AssertZero`'s `CBRA` forward, its `BNZ` backward, by position
+//!   (`Compiled::assert_traps`, #2110), as `Compiled::run` reads them.
 
 use crate::backend_cert::BackendError;
 use crate::machine::{self, Code};
@@ -26,11 +27,12 @@ use crate::pisa_merge::Merged;
 use crate::pisa_state::Data;
 use crate::rmir_block::{Join, Snap};
 use crate::smtlib::{Script, Sort, and, eq, or};
-use recant_backend::regs::Home;
+use recant_backend::regs::{Home, Layout};
 use recant_backend::{Compiled, Target};
 use recant_emu::encoding::decode;
 use recant_emu::isa::Instr;
 use recant_emu::isa::Reg;
+use recant_emu::machine::Dir as EmuDir;
 use recant_mir::ir::Dir;
 
 /// The start's program memory: a free array of `p`'s `msize` words, when
@@ -104,46 +106,77 @@ pub fn burns(p: &Compiled) -> std::collections::BTreeSet<u32> {
     out
 }
 
-/// Is the PISA-T stop `t` of a run in direction `dir` the core stop
-/// `code`? `layout` defines the valid branch condition registers
+/// The traps that stand for core stops in a run of a program: its trap
+/// stubs' `EXCH` indices (`Compiled::stubs`), its `AssertZero` traps of
+/// each direction (`Compiled::assert_traps`) and its layout, whose
+/// condition registers are the valid branch conditions
 /// (`Layout::is_cond_reg`, #692, #784).
-pub fn matches(
-    stubs: &[u32],
-    layout: recant_backend::regs::Layout,
-    t: &Stop,
-    dir: Dir,
-    code: Code,
-) -> bool {
-    let at = t.m.next(dir);
-    match code {
-        Code::Assert => {
-            let check = match dir {
-                Dir::Forward => "ICbnz",
-                Dir::Backward => "IBnz",
-            };
-            t.why == Why::TCome
-                && t.instr.name == check
-                && matches!(
-                    t.instr.field("s"),
-                    Ok(s) if layout.is_cond_reg(recant_emu::isa::Reg::from_bits(s))
-                )
+pub struct Traps {
+    stubs: Vec<u32>,
+    forward: Vec<u32>,
+    backward: Vec<u32>,
+    layout: Layout,
+}
+
+impl Traps {
+    /// The traps of `p`.
+    pub fn of(p: &Compiled) -> Traps {
+        let sorted = |h: std::collections::HashSet<u32>| {
+            let mut v: Vec<u32> = h.into_iter().collect();
+            v.sort_unstable();
+            v
+        };
+        Traps {
+            stubs: sorted(p.stubs()),
+            forward: sorted(p.assert_traps(EmuDir::Forward)),
+            backward: sorted(p.assert_traps(EmuDir::Backward)),
+            layout: p.layout,
         }
-        Code::Mem => t.why == Why::TMem && stubs.contains(&at),
-        Code::Parked => t.why == Why::TPark,
-        Code::Null => t.why == Why::TNull,
-        Code::Horizon => t.why == Why::THorizon,
-        Code::Fuel => false,
+    }
+
+    /// Is the PISA-T stop `t` of a run in direction `dir` the core stop
+    /// `code`?
+    pub fn matches(&self, t: &Stop, dir: Dir, code: Code) -> bool {
+        let at = t.m.next(dir);
+        match code {
+            Code::Assert => {
+                let (check, zero, zeros) = match dir {
+                    Dir::Forward => ("ICbnz", "ICbra", &self.forward),
+                    Dir::Backward => ("IBnz", "IBnz", &self.backward),
+                };
+                let cond = t.instr.name == check
+                    && matches!(t.instr.field("s"), Ok(s) if self.layout.is_cond_reg(Reg::from_bits(s)));
+                let assert_zero = t.instr.name == zero && zeros.binary_search(&at).is_ok();
+                t.why == Why::TCome && (cond || assert_zero)
+            }
+            Code::Mem => t.why == Why::TMem && self.stubs.binary_search(&at).is_ok(),
+            Code::Parked => t.why == Why::TPark,
+            Code::Null => t.why == Why::TNull,
+            Code::Horizon => t.why == Why::THorizon,
+            Code::Fuel => false,
+        }
+    }
+}
+
+/// The sentence a claim on `p`'s stops adds when `p` has an `AssertZero`
+/// (#2110): its trap is a `TCome` that stands for `SAssert` too.
+pub fn assert_zero_text(p: &Compiled) -> &'static str {
+    match p.assert_traps(EmuDir::Forward).is_empty() {
+        true => "",
+        false => {
+            " An AssertZero's trap (the rule assert-zero's code, BNZ a, 2; BRA 1; CBRA 1, by position: a TCome on its CBRA forward, on its BNZ backward) also stands for SAssert."
+        }
     }
 }
 
 /// The claim on a stopped R-MIR run (`stop` its code): for each code, the
 /// PISA-T run stops at one of the traps that stand for it.
 pub fn stopped(p: &Compiled, stops: &[Stop], dir: Dir, stop: &str) -> String {
-    let stubs: Vec<u32> = p.stubs().into_iter().collect();
+    let traps = Traps::of(p);
     let each = Code::ALL.iter().map(|c| {
         let guards: Vec<String> = stops
             .iter()
-            .filter(|t| matches(&stubs, p.layout, t, dir, *c))
+            .filter(|t| traps.matches(t, dir, *c))
             .map(|t| t.guard.clone())
             .collect();
         crate::smtlib::app("=>", &[&eq(stop, &c.lit()), &or(&guards)])
@@ -203,10 +236,9 @@ pub fn at_stop(
 }
 
 /// The claim on a stop with code `code` (a literal, or a term) and the
-/// state `snap` of a run in direction `how.2` (`how` the trap stubs and
-/// the condition register): for each core stop, the PISA-T run stops at
-/// one of the traps that stand for it ([`matches`]) with that state
-/// ([`at_stop`]).
+/// state `snap` of a run in direction `how.1` (`how.0` the program's
+/// traps): for each core stop, the PISA-T run stops at one of the traps
+/// that stand for it ([`Traps::matches`]) with that state ([`at_stop`]).
 ///
 /// `join`, for a join's assertion site: the indices of that join's own
 /// come-froms ([`come_froms`]); an `SAssert` is then a `TCome` at one of
@@ -214,18 +246,18 @@ pub fn at_stop(
 pub fn stops_as(
     s: &mut Script,
     homes: &[Home],
-    (stubs, layout, dir): (&[u32], recant_backend::regs::Layout, Dir),
+    (traps, dir): (&Traps, Dir),
     stops: &[&Stop],
     (code, snap): (&str, &Snap),
     join: Option<&[u32]>,
 ) -> Result<String, BackendError> {
-    let cond = layout.cond().bits();
+    let cond = traps.layout.cond().bits();
     let mut each = Vec::new();
     for c in Code::ALL {
         let own = |t: &&&Stop| c != Code::Assert || join.is_none_or(|j| j.contains(&t.m.next(dir)));
         let holds = stops
             .iter()
-            .filter(|t| matches(stubs, layout, t, dir, c))
+            .filter(|t| traps.matches(t, dir, c))
             .filter(own)
             .map(|t| Ok(and(&[t.guard.clone(), at_stop(s, homes, cond, t, snap)?])))
             .collect::<Result<Vec<String>, BackendError>>()?;

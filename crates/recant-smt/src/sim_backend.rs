@@ -526,7 +526,11 @@ fn build(
         ),
     };
     let mut s = Script::new();
-    let what = format!("{what}{}", crate::sim_zero::claim_text(p));
+    let what = format!(
+        "{what}{}{}",
+        crate::backend_machine::assert_zero_text(p),
+        crate::sim_zero::claim_text(p)
+    );
     s.comment(&format!(
         "recant-smt {kind} certificate (simulation): {name}\nclaim: {what}\nthe first check-sat (every segment can run) must be sat, the second unsat"
     ));
@@ -541,7 +545,7 @@ fn build(
         frame: p.layout.stack_start(),
         start: p.layout.stack_start(),
         msize: p.uses_memory().then(|| p.layout.msize()),
-        stubs: p.stubs().into_iter().collect(),
+        traps: crate::backend_machine::Traps::of(p),
         burns: crate::sim_back::burning(rel),
         burn_at: crate::backend_machine::burns(p),
         layout: p.layout,
@@ -624,8 +628,9 @@ pub(crate) struct Query<'r> {
     /// The program's memory size, when it uses the memory or park flags
     /// ([`crate::sim_state`]).
     pub(crate) msize: Option<u32>,
-    /// The trap stubs' `EXCH` indices (`Compiled::stubs`).
-    pub(crate) stubs: Vec<u32>,
+    /// The traps that stand for core stops
+    /// ([`crate::backend_machine::Traps`]).
+    pub(crate) traps: crate::backend_machine::Traps,
     /// The return `SWAPBR` of each code whose run may burn.
     pub(crate) burns: BTreeSet<u32>,
     /// The indices of the `BURN`s of `burn` statements' code

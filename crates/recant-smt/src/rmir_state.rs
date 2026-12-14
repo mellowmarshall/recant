@@ -100,9 +100,13 @@ impl Side {
     }
 
     /// True when instruction `i` can emit a non-`"false"` stop event that
-    /// needs a pre-instruction snapshot in [`crate::rmir`].
+    /// needs a pre-instruction snapshot in [`crate::rmir`]: a memory or
+    /// flag instruction, or an update whose operand can stop with
+    /// `SAssert` (a 64-bit division lane, #2087).
     pub(crate) fn needs_snap(&self, i: &Instr) -> bool {
-        !self.parks.is_empty() || matches!(i, Instr::Mem { .. } | Instr::Flag { .. })
+        !self.parks.is_empty()
+            || matches!(i, Instr::Mem { .. } | Instr::Flag { .. })
+            || matches!(i, Instr::Update { e, .. } if e.can_assert())
     }
 
     /// Run instruction `i` (not a call) of procedure `proc` on the live

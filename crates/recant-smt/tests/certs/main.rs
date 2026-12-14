@@ -45,6 +45,7 @@ mod backend_range;
 mod backend_range_called;
 mod backend_range_closed;
 mod backend_split;
+mod backend_wide_stop;
 mod backend_zero;
 mod backend_zero_kernels;
 mod beachhead_12;

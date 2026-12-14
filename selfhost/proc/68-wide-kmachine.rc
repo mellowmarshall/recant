@@ -1,0 +1,194 @@
+procedure k6push
+  lim ^= k6p + 1 >= K6_MAX;
+  if lim then
+    rt ^= ntok;
+    call refuse_at
+  fi lim;
+  burn lim;
+  k6s[k6p] ^= k6rs;
+  k6f[k6p] ^= k6rf;
+  k6v[k6p] ^= k6rv;
+  k6p += 1;
+  burn k6rs;
+  burn k6rf;
+  burn k6rv
+
+procedure k6pop
+  k6p -= 1;
+  k6rs ^= k6s[k6p];
+  k6s[k6p] ^= k6rs;
+  k6rf ^= k6f[k6p];
+  k6f[k6p] ^= k6rf;
+  k6rv ^= k6v[k6p];
+  k6v[k6p] ^= k6rv
+
+procedure k6lit
+  k6rs ^= 1;
+  k6rf ^= 1 + 2 * (k6rv <= 1);
+  call k6push
+
+procedure k6at
+  k6rs ^= k6s[k6e];
+  k6rf ^= k6f[k6e];
+  k6rv ^= k6v[k6e];
+  call k6push
+
+procedure k6bin
+  call k6pop;
+  k6bs <=> k6rs;
+  k6bf <=> k6rf;
+  k6bv <=> k6rv;
+  call k6pop;
+  k6as <=> k6rs;
+  k6af <=> k6rf;
+  k6av <=> k6rv;
+  k6la ^= k6af & 1;
+  k6lb ^= k6bf & 1;
+  k6w ^= (k6op == 1) * (k6av + k6bv) + (k6op == 2) * (k6av - k6bv) + (k6op == 3) * (k6av * k6bv) + (k6op == 4) * (k6av & k6bv) + (k6op == 5) * (k6av | k6bv) + (k6op == 6) * (k6av ^ k6bv) + (k6op == 7) * (k6av == k6bv) + (k6op == 8) * (k6av < k6bv) + (k6op == 9) * (k6av << k6bv) + (k6op == 10) * (k6av >> k6bv) + (k6op == 11) * (k6av >>$ k6bv);
+  k6m1 ^= k6la && k6lb;
+  k6m2 ^= !k6m1 && k6op == 8 && ((k6lb && k6bv == 0) || (k6la && k6av == 0xFFFFFFFF));
+  k6m3 ^= !k6m1 && !k6m2 && k6lb && (k6op == 9 || k6op == 10);
+  k6m4 ^= !k6m1 && !k6m2 && k6lb && k6op == 11;
+  k6m5 ^= !k6m1 && !k6m2 && !k6m3 && !k6m4;
+  k6rv ^= k6m1 * k6w;
+  k6rs ^= k6m1 + k6m2 + k6m3 * (1 + k6as) + k6m4 * (k6as + 5) + k6m5 * (1 + k6as + k6bs);
+  k6rf ^= k6m1 * (1 + 2 * (k6w <= 1)) + k6m2 * 3 + k6m5 * 2 * (k6op == 7 || k6op == 8 || ((k6op == 4 || k6op == 5) && (k6af & 2) != 0 && (k6bf & 2) != 0));
+  burn k6m5;
+  burn k6m4;
+  burn k6m3;
+  burn k6m2;
+  burn k6m1;
+  burn k6w;
+  burn k6lb;
+  burn k6la;
+  burn k6as;
+  burn k6af;
+  burn k6av;
+  burn k6bs;
+  burn k6bf;
+  burn k6bv;
+  call k6push
+
+procedure k6not
+  call k6pop;
+  k6la ^= k6rf & 1;
+  if k6la then
+    k6t ^= k6rv == 0;
+    burn k6rv;
+    k6rv <=> k6t;
+    burn k6rf;
+    k6rf ^= 3
+  else
+    k6t ^= (k6rf & 2) != 0;
+    burn k6rf;
+    k6rf ^= 2 + 4 * k6t;
+    burn k6t;
+    k6rs += 1
+  fi k6la;
+  burn k6la;
+  call k6push
+
+procedure k6s16
+  call k6pop;
+  k6la ^= k6rf & 1;
+  if k6la then
+    k6t ^= k6rv >> 16;
+    burn k6rv;
+    k6rv <=> k6t;
+    burn k6rf;
+    k6rf ^= 1 + 2 * (k6rv <= 1)
+  else
+    burn k6rf;
+    k6rs += 1
+  fi k6la;
+  burn k6la;
+  call k6push
+
+procedure k6slide
+  from k6i == 0 do
+    skip
+  loop
+    call k6pop;
+    k6hs[k6i] ^= k6rs;
+    k6hf[k6i] ^= k6rf;
+    k6hv[k6i] ^= k6rv;
+    burn k6rs;
+    burn k6rf;
+    burn k6rv;
+    k6i += 1
+  until k6i == k6tn;
+  burn k6i;
+  from k6i == 0 do
+    skip
+  loop
+    call k6pop;
+    burn k6rs;
+    burn k6rf;
+    burn k6rv;
+    k6i += 1
+  until k6i == k6g;
+  burn k6i;
+  k6i ^= k6tn;
+  from k6i == k6tn do
+    skip
+  loop
+    k6i -= 1;
+    k6rs ^= k6hs[k6i];
+    k6hs[k6i] ^= k6rs;
+    k6rf ^= k6hf[k6i];
+    k6hf[k6i] ^= k6rf;
+    k6rv ^= k6hv[k6i];
+    k6hv[k6i] ^= k6rv;
+    call k6push
+  until k6i == 0
+
+procedure k6step
+  k6w ^= kcd[k6c / 3];
+  k6i ^= (k6w >> (10 * (k6c % 3))) & 1023;
+  burn k6w;
+  k6o ^= k6i & 7;
+  k6g ^= k6i >> 3;
+  burn k6i;
+  if k6o == 0 then
+    k6e ^= k6p - 1 - k6g;
+    call k6at;
+    burn k6e
+  fi k6o == 0;
+  if k6o == 1 then
+    k6rv ^= kcv[k6g];
+    call k6lit
+  fi k6o == 1;
+  if k6o == 2 then
+    k6op ^= k6g;
+    call k6bin;
+    burn k6op
+  fi k6o == 2;
+  if k6o == 3 then
+    call k6not
+  fi k6o == 3;
+  if k6o == 4 then
+    call k6s16
+  fi k6o == 4;
+  if k6o == 5 then
+    call k6push
+  fi k6o == 5;
+  if k6o == 6 then
+    k6tn ^= 2;
+    call k6slide;
+    burn k6tn;
+    k6dn ^= 1
+  fi k6o == 6;
+  burn k6g;
+  burn k6o;
+  k6c += 1
+
+procedure k6exec
+  from k6n == 0 do
+    skip
+  loop
+    k6n += 1;
+    call k6step
+  until k6dn != 0;
+  burn k6n;
+  burn k6dn;
+  burn k6c

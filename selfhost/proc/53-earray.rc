@@ -113,7 +113,13 @@ procedure eupd
   eb2 ^= nb[rnode];
   eak ^= nk[ea];
   ebk ^= nk[eb2];
-  if eak == N_NAME && ebk != N_IDX then
+  call x8stw;
+  if eak == N_NAME && ebk != N_IDX && x8w then
+    call eopof;
+    call x8upd;
+    burn eop
+  fi eak == N_NAME && ebk != N_IDX && x8w;
+  if eak == N_NAME && ebk != N_IDX && !x8w then
     call eopof;
     if rph == 0 then
       ehi ^= nv[ea];
@@ -127,13 +133,22 @@ procedure eupd
       call etail
     fi rph == 0;
     burn eop
-  fi eak == N_NAME && ebk != N_IDX;
+  fi eak == N_NAME && ebk != N_IDX && !x8w;
   if eak == N_NAME && ebk == N_IDX then
-    call emxor
+    if x8w then
+      call x8mxor
+    else
+      call emxor
+    fi x8w
   fi eak == N_NAME && ebk == N_IDX;
   if eak == N_IDX then
-    call earrupd
+    if x8w then
+      call x8arr
+    else
+      call earrupd
+    fi x8w
   fi eak == N_IDX;
+  burn x8w;
   burn ebk;
   burn eak;
   burn eb2;
@@ -144,43 +159,34 @@ procedure eswap
   eb2 ^= nb[rnode];
   ebk ^= nk[eb2];
   if ebk == N_NAME then
-    qs ^= Q_SW1;
-    call cputs;
-    env ^= nv[ea];
-    call cnum;
-    qs ^= Q_SW2;
-    call cputs;
-    env ^= nv[ea];
-    call cnum;
-    qs ^= Q_SW3;
-    call cputs;
-    env ^= nv[eb2];
-    call cnum;
-    qs ^= Q_SW2;
-    call cputs;
-    env ^= nv[eb2];
-    call cnum;
-    qs ^= Q_SW4;
-    call cputs
+    call x8swap
   else
+    x8c ^= nv[ea];
+    call x8wof;
+    burn x8c;
     if rph == 0 then
       eix ^= na[eb2];
       call earr0
     else
-      qs ^= Q_SEMI;
-      call cputs;
-      ebn ^= nw[eb2];
-      ebe ^= Q_UEND;
-      call ebline;
-      exi ^= nv[ea];
-      ebs ^= nv[eb2];
-      call eexch;
-      burn ebs;
-      burn exi;
-      ebn ^= nw[eb2];
-      ebe ^= Q_BEND;
-      call ebline
-    fi rph == 0
+      if x8w then
+        call x8aswap
+      else
+        qs ^= Q_SEMI;
+        call cputs;
+        ebn ^= nw[eb2];
+        ebe ^= Q_UEND;
+        call ebline;
+        exi ^= nv[ea];
+        ebs ^= nv[eb2];
+        call eexch;
+        burn ebs;
+        burn exi;
+        ebn ^= nw[eb2];
+        ebe ^= Q_BEND;
+        call ebline
+      fi x8w
+    fi rph == 0;
+    burn x8w
   fi ebk == N_NAME;
   burn ebk;
   burn eb2;

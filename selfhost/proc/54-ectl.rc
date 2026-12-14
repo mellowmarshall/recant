@@ -119,21 +119,21 @@ procedure elocal
     ec <=> ed
   fi edir;
   exi ^= nv[rnode];
+  x8c ^= exi;
+  call x8wof;
+  burn x8c;
   if rph == 0 then
-    call ezero
+    call x8zl
   fi rph == 0;
   if rph == 0 || rph == 2 then
-    env ^= exi;
-    call cvn;
-    qs ^= Q_XOREQ;
-    call cputs;
+    call x8lpre;
     rwq ^= rph + 1;
     call eself;
     rwe ^= ec * (rph == 0) + ed * (rph == 2);
     call rpush
   fi rph == 0 || rph == 2;
   if rph == 1 || rph == 3 then
-    qs ^= Q_SEMI;
+    qs ^= Q_SEMI + x8w * (Q_QEND - Q_SEMI);
     call cputs
   fi rph == 1 || rph == 3;
   if rph == 1 then
@@ -143,8 +143,9 @@ procedure elocal
     call elist
   fi rph == 1;
   if rph == 3 then
-    call ezero
+    call x8zl
   fi rph == 3;
+  burn x8w;
   burn exi;
   burn ed;
   burn ec
@@ -261,7 +262,17 @@ procedure esimple
     env ^= nv[rnode];
     call cvn;
     qs ^= Q_BURN;
-    call cputs
+    call cputs;
+    x8c ^= nv[rnode];
+    call x8wof;
+    if x8w then
+      env ^= x8c + 1;
+      call cvn;
+      qs ^= Q_BURN;
+      call cputs
+    fi x8w;
+    burn x8w;
+    burn x8c
   fi rk == S_BURN && !edir;
   if rk == S_IN && !edir then
     qs ^= Q_REQ;

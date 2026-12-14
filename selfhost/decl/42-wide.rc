@@ -1,0 +1,81 @@
+const TWU = 10
+const K6_MAX = 262144
+const KC_MAX = 194
+const KP_ADD = 0
+const KP_SUB = 15
+const KP_MUL = 30
+const KP_AND = 92
+const KP_OR = 101
+const KP_XOR = 110
+const KP_SHL = 119
+const KP_SHR = 190
+const KP_SAR = 261
+const KP_EQ = 363
+const KP_NE = 376
+const KP_LT = 391
+const KP_LE = 410
+const KP_GT = 431
+const KP_GE = 450
+const KP_SLT = 471
+const KP_SLE = 497
+const KP_SGT = 525
+const KP_SGE = 551
+const Q_HELP = 108
+const Q_QV = 109
+const Q_QSET = 110
+const Q_OPA = 111
+const Q_OPS = 112
+const Q_OPX = 113
+const Q_ROTL = 114
+const Q_ROTR = 115
+const Q_RCMA = 116
+const Q_QEND = 117
+const Q_AB = 118
+const Q_AQ = 119
+const Q_AEND = 120
+const Q_A2 = 121
+const Q_A2H = 122
+const Q_MX1 = 123
+const Q_MX2 = 124
+const Q_Y64 = 125
+const Q_YCPL = 126
+const Q_YNEG = 127
+const Q_YRP = 128
+const Q_YOR = 129
+const Q_YXOR = 130
+const Q_YAND = 131
+const Q_YADD = 132
+const Q_YSUB = 133
+const Q_YMUL = 134
+const Q_YSHL = 135
+const Q_YSHR = 136
+const Q_YSAR = 137
+const Q_YCMA = 138
+const Q_YSC = 139
+const Q_YSLT = 140
+const Q_YSLE = 141
+const Q_YSGT = 142
+const Q_YSGE = 143
+const Q_QL1 = 144
+const Q_QL2 = 145
+const Q_QL3 = 146
+const TWI = 11
+
+array cnl[CS_MAX]
+array nhn[NODE_MAX]
+array nq[NODE_MAX]
+array nwm[NODE_MAX]
+array nvh[NODE_MAX]
+array k6s[K6_MAX]
+array k6f[K6_MAX]
+array k6v[K6_MAX]
+array k6hs[4]
+array k6hf[4]
+array k6hv[4]
+array kcd[KC_MAX]
+array kcv[16]
+array ypre[128]
+array ymid[128]
+array ysuf[128]
+
+x6no x6w x6s x6d x6n x6x x6t x6la x6lb x6m x6pa x6pb x6k x6ba x6bb x6e x6c x6bad x6q x6y x6ea x6ep x6z x7l x7a x7b x7h x7p x7rl x7rf x7th x7o x7q x7t x7v x7wa x7wb x7ca x7cb x7sh x7ex x7in x7ty x7ad x7ea x7eb x7eo x7sg x7pr x7w x8w x8q x8n x8y x8o x8c x8k x8e x9p x9q x9t x9n x9c x9h k6p k6rs k6rf k6rv k6e k6bs k6bf k6bv k6as k6af k6av k6la k6lb k6w k6m1 k6m2 k6m3 k6m4 k6m5 k6op k6t k6i k6tn k6g k6c k6o k6dn k6n k6x k6pw k6pn k6pc k6ac k6bc k6z k6q k6sh k6y

@@ -108,14 +108,34 @@ procedure elist
 
 procedure eexpr
   if rk == N_NUM then
+    x8w ^= nvh[rnode];
+    if x8w != 0 then
+      qs ^= Q_QL1;
+      call cputs;
+      env ^= x8w;
+      call cnumx;
+      qs ^= Q_QL2;
+      call cputs
+    fi x8w != 0;
     env ^= nv[rnode];
     call cnumx;
-    qs ^= Q_U;
-    call cputs
+    qs ^= Q_U + (x8w != 0) * (Q_QL3 - Q_U);
+    call cputs;
+    burn x8w
   fi rk == N_NUM;
   if rk == N_NAME then
     env ^= nv[rnode];
-    call cvar
+    x8w ^= vty[env];
+    if x8w == 5 || x8w == 9 then
+      qs ^= Q_QV;
+      call cputs;
+      call cnum;
+      qs ^= Q_RP;
+      call cputs
+    else
+      call cvar
+    fi x8w == 5 || x8w == 9;
+    burn x8w
   fi rk == N_NAME;
   if rk == N_UN || rk == N_BIN then
     etk ^= nt[rnode];
@@ -123,8 +143,14 @@ procedure eexpr
     eop ^= etv - (rk == N_UN && etv == T_MINUS) * 21;
     burn etv;
     burn etk;
+    call x8mode;
     if rph == 0 then
-      qs ^= xpre[eop];
+      call x8kids;
+      if x8y then
+        qs ^= ypre[eop]
+      else
+        qs ^= xpre[eop]
+      fi x8y;
       call cputs;
       rwq ^= 1;
       call eself;
@@ -132,7 +158,11 @@ procedure eexpr
       call rpush
     fi rph == 0;
     if rph == 1 && rk == N_BIN then
-      qs ^= xmid[eop];
+      if x8y then
+        qs ^= ymid[eop]
+      else
+        qs ^= xmid[eop]
+      fi x8y;
       call cputs;
       rwq ^= 2;
       call eself;
@@ -140,9 +170,16 @@ procedure eexpr
       call rpush
     fi rph == 1 && rk == N_BIN;
     if rph == 2 || (rph == 1 && rk == N_UN) then
-      qs ^= xsuf[eop];
+      if x8y then
+        qs ^= ysuf[eop]
+      else
+        qs ^= xsuf[eop]
+      fi x8y;
       call cputs
     fi rph == 2 || (rph == 1 && rk == N_UN);
+    burn x8y;
+    burn x8n;
+    burn x8q;
     burn eop
   fi rk == N_UN || rk == N_BIN
 

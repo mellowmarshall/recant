@@ -1,0 +1,405 @@
+use crate::selfhost::{Main, run, stage1};
+use crate::selfhost_emit::{emitted, exec, native};
+use crate::selfhost_params::{first_diagnostic, marked, refused_at};
+use crate::support::{Ran, Temp, recant};
+use recant_cli::exit::Exit;
+use std::path::Path;
+
+const CARRY: &str = "x
+u64 a
+u64 b
+i64 s
+i64 t
+u64 c
+
+procedure main
+  a += 0xFFFFFFFF;
+  a += 1;
+  b -= 1;
+  b += a * 0x1_0000_0001;
+  c ^= (a + b) * (b - 0x123456789);
+  s -= 0x7FFFFFFFFFFFFFFF;
+  t += -s * 3;
+  x += (a < b) + 2 * (s <$ t) + 4 * (s >=$ -1) + 8 * (c == 0xFFFFFFFFFFFFFFFF) + 16 * (-1 == b) + 32 * (a != (0x80000000 * 2));
+  c += ~a & (b | 0x8000_0000_0000_0000)
+";
+
+const SHIFTS: &str = "k
+u64 a
+u64 l
+u64 r
+i64 s
+i64 q
+u64 w
+
+procedure main
+  l ^= a << k;
+  r ^= a >> k;
+  q ^= s >>$ k;
+  w ^= (a << 0) ^ (a << 1) ^ (a << 31) ^ (a << 32) ^ (a << 33) ^ (a << 63) ^ (a << 64) ^ (a << 65);
+  w += (a >> 31) + (a >> 32) + (a >> 33) + (a >> 63) + (a >> 64) + (a >> 0x1_0000_0000);
+  q += (s >>$ 31) + (s >>$ 32) + (s >>$ 63) + (s >>$ 64) + (s >>$ 100);
+  w -= a << (a & 127)
+";
+
+const ROTATIONS: &str = "k
+u64 a
+i64 s
+u64 b
+
+procedure main
+  a rotl= k;
+  b rotr= k;
+  a rotl= 0;
+  a rotl= 1;
+  a rotl= 31;
+  a rotl= 32;
+  a rotl= 33;
+  a rotl= 63;
+  a rotl= 64;
+  a rotl= 65;
+  b rotr= 33;
+  s rotl= 40;
+  s rotr= k + 7
+";
+
+const ARRAYS: &str = "const N = 3
+u64 w
+i64 s
+u64 v
+n
+array u64 a[N]
+array i64 c[2]
+
+procedure add(u64 d, u64 e)
+  d += e;
+  e rotl= 7
+
+procedure neg(i64 f)
+  f ^= -1;
+  f += 1
+
+procedure main
+  call add(w, v);
+  call neg(s);
+  for i = 0 to N - 1 do
+    a[i] += w << (i * 20);
+    a[i] rotl= i + 30;
+    v ^= a[i]
+  rof;
+  c[1] -= s * 5;
+  s <=> c[0];
+  local u64 t = v + 1 do
+    w += t
+  delocal t = v + 1;
+  if w < 0x1000 then
+    n += 1
+  else
+    n += 2
+  fi n == 1;
+  uncall add(v, w)
+";
+
+const RECORDS: &str = "struct P { u64 lo, i64 hi, n }
+struct P p
+u64 g
+x
+
+procedure bump(struct P r, u64 e)
+  r.lo += e;
+  r.hi -= 1
+
+procedure main
+  with
+    let u64 t = g * 3 + 1;
+    let mm: i64 = -2
+  do
+    p.lo ^= t;
+    p.hi += mm;
+    x += (t == 1) + (mm <$ 0)
+  end;
+  call bump(p, g);
+  g <=> p.lo;
+  uncall bump(p, g)
+";
+
+const COUNTS: [u32; 10] = [0, 1, 31, 32, 33, 63, 64, 65, 127, u32::MAX];
+
+fn vars(file: &Path) -> Vec<String> {
+    let mir = recant(&["mir".as_ref(), file.as_os_str()]);
+    assert_eq!(mir.code, Exit::Ok, "{mir:?}");
+    let first = mir.out.lines().next().expect("a vars line");
+    first
+        .split_whitespace()
+        .skip(1)
+        .map(str::to_owned)
+        .collect()
+}
+
+fn rust_run(file: &Path, args: &[&str]) -> Ran {
+    let mut all = vec!["run", file.to_str().expect("path")];
+    all.extend(args);
+    all.extend(["--fuel", "100000", "--budget", "100000"]);
+    recant(&all)
+}
+
+#[test]
+fn stage1_lays_out_64_bit_words_as_the_rust_compiler_does() {
+    for (src, names) in [
+        (
+            CARRY,
+            &[
+                "x", "a__lo", "a__hi", "b__lo", "b__hi", "s__lo", "s__hi", "t__lo", "t__hi",
+                "c__lo", "c__hi",
+            ][..],
+        ),
+        (
+            ARRAYS,
+            &[
+                "w__lo",
+                "w__hi",
+                "s__lo",
+                "s__hi",
+                "v__lo",
+                "v__hi",
+                "n",
+                "i",
+                "$arr_lo",
+                "$arr_hi",
+                "$arr_lo_1",
+                "$arr_hi_1",
+                "$arr_lo_2",
+                "$arr_hi_2",
+                "t__lo",
+                "t__hi",
+            ][..],
+        ),
+        (
+            RECORDS,
+            &[
+                "p__lo__lo",
+                "p__lo__hi",
+                "p__hi__lo",
+                "p__hi__hi",
+                "p__n",
+                "g__lo",
+                "g__hi",
+                "x",
+                "t__lo",
+                "t__hi",
+                "mm__lo",
+                "mm__hi",
+            ][..],
+        ),
+    ] {
+        let file = Temp::with("wide.rc", src);
+        assert_eq!(vars(file.path()), names);
+        let part = emitted(file.path()).expect("stage 1 accepts the program");
+        assert!(
+            part.contains(&format!("#define RC_NVARS ((size_t){})", names.len())),
+            "{part}"
+        );
+    }
+    let file = Temp::with("wide.rc", ARRAYS);
+    let part = emitted(file.path()).expect("stage 1 accepts the program");
+    assert!(part.contains("#define RC_MSIZE ((size_t)10)"), "{part}");
+}
+
+#[test]
+fn stage1_c_matches_recant_run_on_64_bit_words_forward_and_backward() {
+    let mut runs = 0;
+    for (src, globals, memory) in [
+        (CARRY, 11, 0),
+        (SHIFTS, 13, 0),
+        (ROTATIONS, 7, 0),
+        (ARRAYS, 7, 10),
+        (RECORDS, 8, 0),
+    ] {
+        let file = Temp::with("wide.rc", src);
+        let part = emitted(file.path()).expect("stage 1 accepts the program");
+        let n = native(&part);
+        let total = vars(file.path()).len();
+        for (round, count) in COUNTS.iter().enumerate() {
+            let seed = (round as u32).wrapping_mul(0x9E37_79B9).wrapping_add(7);
+            let words: Vec<String> = (0..total)
+                .map(|i| match (i, i < globals) {
+                    (0, true) => count.to_string(),
+                    (_, true) => seed
+                        .wrapping_mul(i as u32 * 2 + 1)
+                        .rotate_left(i as u32)
+                        .to_string(),
+                    _ => "0".to_owned(),
+                })
+                .chain((0..memory).map(|i| (seed ^ (i as u32 * 0x1000_0001)).to_string()))
+                .collect();
+            let store = words.join(",");
+            let want = rust_run(file.path(), &["--store", &store]);
+            let got = exec(n.bin.path(), &["--store", &store]);
+            assert_eq!(got.1, want.out.trim_end(), "{src}\n{store}");
+            assert_eq!(got.0 == Some(0), want.code == Exit::Ok, "{store}: {want:?}");
+            if want.code != Exit::Ok {
+                continue;
+            }
+            runs += 1;
+            let end = got.1.trim_matches(['[', ']']).replace(" m [", ",");
+            let end = end.replace(']', "").replace(", ", ",");
+            let back = exec(n.bin.path(), &["--backward", "--store", &end]);
+            let rust = rust_run(file.path(), &["--backward", "--store", &end]);
+            assert_eq!(back.1, rust.out.trim_end(), "{src}");
+            assert_eq!(back.0, Some(0), "{src}");
+            let start = back.1.trim_matches(['[', ']']).replace(" m [", ",");
+            assert_eq!(start.replace(']', "").replace(", ", ","), store, "{src}");
+        }
+    }
+    assert!(runs >= 30, "only {runs} runs ended without a stop");
+}
+
+#[test]
+fn stage1_refuses_64_bit_programs_where_the_rust_compiler_does() {
+    let g = "x\nu8 b\nbool f\nu64 w\nu64 v\ni64 s\ni64 r\narray u64 a[3]\narray i64 c[3]\n";
+    let m = format!("{g}procedure main\n");
+    let rec = format!("struct T {{ u64 f, e }}\nstruct T rv\n{m}");
+    let p =
+        format!("{g}procedure p(u64 d)\n  d += 1\nprocedure q(d, e)\n  d += e\nprocedure main\n");
+    let long = vec!["v"; 20].join(" * ");
+    let fold = "u64 x\nu64 y\nu64 w\nu64 v\nu64 g\nprocedure main\n  x ^= (@(((v & (y << 33)) >> 7) + (((w >> 4294967295) + (y << 1)) * (((0 - 1) >> (v + 0x8000000000000000)) | (w << ((1 == 31) + 0x80000000))))) - ((((0xFFFFFFFFFFFFFFFF | 0x1_0000_0000) >> 255) >> ((w == v) + 3)) | ~(g)))\n";
+    let cases = [
+        format!("{m}  @w += x\n"),
+        format!("{m}  x += @w\n"),
+        format!("{m}  x += @(w) + 1\n"),
+        format!("{m}  w += @v / 2\n"),
+        format!("{m}  w += @!v\n"),
+        format!("{m}  w += @-v\n"),
+        format!("{m}  w += (@-v)\n"),
+        format!("{m}  x += @w <$ v\n"),
+        format!("{m}  x += @s < r\n"),
+        format!("{m}  x += @s >= r\n"),
+        format!("{m}  w += @v >>$ 1\n"),
+        format!("{m}  s += @r >> 1\n"),
+        format!("{m}  s += @1 >> 1\n"),
+        format!("{m}  w += @v << s\n"),
+        format!("{m}  @w rotl= s\n"),
+        format!("{m}  @w rotl= v == 1\n"),
+        format!("{m}  w += (@v + x)\n"),
+        format!("{m}  w += @v + 1 + x\n"),
+        format!("{m}  @w += 1 / 2\n"),
+        format!("{m}  x ^= @w && v\n"),
+        format!("{m}  x ^= @s || r\n"),
+        format!("{m}  x ^= ((@b + x) * (b + x)) == w\n"),
+        format!("{m}  if @w then skip fi w == 0\n"),
+        format!("{m}  assert @w\n"),
+        format!("{m}  a[@w] += 1\n"),
+        format!("{m}  @x ^= a[1]\n"),
+        format!("{m}  @w ^= c[0]\n"),
+        format!("{m}  @w <=> s\n"),
+        format!("{m}  @a[1] += x\n"),
+        format!("{m}  @c[1] += v\n"),
+        format!("{m}  in_exch @w\n"),
+        format!("{m}  @out_commit w\n"),
+        format!("{m}  local t = @w do skip delocal t = w\n"),
+        format!("{m}  local u8 t = @w do skip delocal t = 0\n"),
+        format!("{m}  @local u64 t = x do skip delocal t = x\n"),
+        format!("{m}  @local u64 t = 1 do skip delocal t = x\n"),
+        format!("{m}  w += v << @w\n"),
+        format!("{m}  w += @w * 2\n"),
+        format!("{m}  w += @{long}\n"),
+        format!("{m}  b += 300;\n  w += @v / 2\n"),
+        format!("{m}  b += 300;\n  @out_commit w\n"),
+        format!("{m}  b += 300;\n  w += @w + 1\n"),
+        format!("{m}  @b += 300;\n  in_exch w\n"),
+        format!("{m}  x += @0x100000000\n"),
+        format!("{m}  x += @1 << 0x100000000\n"),
+        format!("{m}  w += @99999999999999999999\n"),
+        format!("{m}  for i = @0x100000000 to 3 do skip rof\n"),
+        format!("{m}  with @let u64 t = x do skip end\n"),
+        format!("{m}  with @let t: u64 = x do skip end\n"),
+        format!("{m}  with let t = @w do skip end\n"),
+        format!("{m}  with let t: u64 = 5; let u64 q = @t / 2 do skip end\n"),
+        format!("{rec}  @rv.f += x\n"),
+        format!("{rec}  rv.e += @rv.f\n"),
+        format!("{p}  @call p(x)\n"),
+        format!("{p}  @call q(w, x)\n"),
+        format!("{p}  call p(@s)\n"),
+        format!("{p}  call q(@w)\n"),
+        "u64 @w\nw__lo\nprocedure main\n  w += 1\n".into(),
+        "w__hi\nu64 @w\nprocedure main\n  w += 1\n".into(),
+        "struct T { u64 a }\nstruct T @v\nv__a__lo\nprocedure main\n  v.a += 1\n".into(),
+        fold.into(),
+        fold.replacen("(@(", "((@", 1)
+            .replace("(1 == 31)", "(y == 31)"),
+    ];
+    for case in &cases {
+        let (src, at) = marked(case);
+        assert_eq!(first_diagnostic(&src), Some(at), "{src}");
+        assert_eq!(refused_at(&src), Some(at), "{src}");
+    }
+}
+
+#[test]
+fn stage1_accepts_the_64_bit_neighbours_the_rust_compiler_accepts() {
+    let g = "x\nu8 b\nbool f\nu64 w\nu64 v\ni64 s\ni64 r\narray u64 a[3]\narray i64 c[3]\n";
+    for body in [
+        "w += -1;\n  w += ~0;\n  s += -3 >>$ 1;\n  w += 1 << 63",
+        "x += -1 == w;\n  x += (0x80000000 * 2) == v;\n  x += 0x100000000 == w",
+        "w rotl= 64;\n  w rotr= x;\n  s rotl= v;\n  w += v << 64;\n  w += v >> w2",
+        "w += 0xFFFF_FFFF_FFFF_FFFF;\n  w -= 18446744073709551615;\n  s -= -0x7FFFFFFFFFFFFFFF",
+        "x += (w == 0) && (v == 0);\n  f ^= w > v;\n  f ^= s <=$ r",
+        "w ^= a[x];\n  v <=> a[1];\n  a[2] -= w * v;\n  c[0] rotl= 70;\n  s ^= c[1]",
+        "local u64 t = v do w += t delocal t = v;\n  local i64 u = -5 do s += u delocal u = -5",
+        "with let u64 t = v + 1; let q: i64 = r do w ^= t; s += q end",
+        "if w < 5 then x += 1 fi w < 5;\n  from v == 0 do v += 1 until v == 3",
+        "burn w;\n  w <=> v;\n  s <=> r",
+    ] {
+        let src = format!("{g}u64 w2\nprocedure main\n  {body}\n");
+        let f = Temp::with("accepted.rc", &src);
+        assert_eq!(
+            recant(&["check".as_ref(), f.path().as_os_str()]).code,
+            Exit::Ok,
+            "{src}"
+        );
+        assert!(emitted(f.path()).is_some(), "{src}");
+    }
+    for src in [
+        format!("{g}procedure p(u64 d, i64 e)\n  d += 1;\n  e -= 1\nprocedure main\n  call p(w, s);\n  uncall p(v, r)\n"),
+        format!("{g}procedure p(u64 d)\n  d += 1\nprocedure q(u64 e)\n  call p(e)\nprocedure main\n  call q(w)\n"),
+        "struct T { u64 a, b, i64 c }\nstruct T v\nu64 g\nprocedure p(struct T r, u64 e)\n  r.a += e;\n  r.c -= 1\nprocedure main\n  call p(v, g);\n  call p(v, v.a)\n".into(),
+    ] {
+        let f = Temp::with("accepted.rc", &src);
+        let check = recant(&["check".as_ref(), f.path().as_os_str()]);
+        assert_eq!(
+            check.code == Exit::Ok,
+            emitted(f.path()).is_some(),
+            "{src}\n{check:?}"
+        );
+    }
+}
+
+#[test]
+fn stage1_refuses_the_64_bit_forms_it_does_not_compile_yet() {
+    for case in [
+        "struct T { u64 a, array @u64 d[2] }\nstruct T v\nprocedure main\n  v.a += 1\n",
+        "x\nconst K = @0x100000000\nprocedure main\n  x += 1\n",
+    ] {
+        let (src, at) = marked(case);
+        assert_eq!(first_diagnostic(&src), None, "{src}");
+        assert_eq!(refused_at(&src), Some(at), "{src}");
+    }
+}
+
+#[test]
+fn stage1_prints_64_bit_forms_that_read_back_to_the_same_rmir() {
+    for src in [ARRAYS, RECORDS] {
+        let file = Temp::with("wide.rc", src);
+        let o = run(stage1(Main::Print), file.path());
+        assert_eq!(o.status.code(), Some(0), "{o:?}");
+        let text = String::from_utf8(o.stdout).expect("utf-8");
+        let out = Temp::with("printed.rc", &text);
+        let again = run(stage1(Main::Print), out.path());
+        assert_eq!(String::from_utf8_lossy(&again.stdout), text);
+        let (a, b) = (
+            recant(&["mir".as_ref(), file.path().as_os_str()]),
+            recant(&["mir".as_ref(), out.path().as_os_str()]),
+        );
+        assert_eq!((a.code, &a.out), (Exit::Ok, &b.out), "{a:?} {b:?}");
+    }
+}

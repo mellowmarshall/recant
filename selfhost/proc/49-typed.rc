@@ -37,7 +37,7 @@ procedure tflush
   fi tmin != 0
 
 procedure tcompat
-  kerr ^= (kg == TL && !(ka == 0 || ka == 4 || ka == 5 || ka == 8 || ka == 9 || (ka == 1 && kv <= 1) || (ka == 2 && kv <= 255) || (ka == 3 && kv <= 65535) || (ka == 6 && (kv <= 127 || kv >= 0xFFFFFF80)) || (ka == 7 && (kv <= 32767 || kv >= 0xFFFF8000)))) || (kg >= TU && kg <= TU + 2 && !(ka != 1 && (ka == 0 || kg == TU || (kg == TU + 2 && ka >= 6) || (kg == TU + 1 && ka >= 2 && ka <= 5)))) || (kg == TP && ka > 1) || (kg == TK && ka != 0) || (kg > TY0 && kg - TY0 != ka)
+  kerr ^= (kg == TL && !(ka == 0 || ka == 4 || ka == 5 || ka == 8 || ka == 9 || (ka == 1 && kv <= 1) || (ka == 2 && kv <= 255) || (ka == 3 && kv <= 65535) || (ka == 6 && (kv <= 127 || kv >= 0xFFFFFF80)) || (ka == 7 && (kv <= 32767 || kv >= 0xFFFF8000)))) || (kg >= TU && kg <= TU + 2 && !(ka != 1 && (ka == 0 || kg == TU || (kg == TU + 2 && ka >= 6) || (kg == TU + 1 && ka >= 2 && ka <= 5)))) || (kg == TP && ka > 1) || (kg == TK && ka != 0) || (kg > TY0 && kg - TY0 != ka) || kg == TWU || kg == TWI
 
 procedure tydec
   tka ^= ta == TK || ta > TY0;

@@ -1,0 +1,260 @@
+procedure k6none
+  call k6push
+
+procedure k6leaf
+  if ck3 == N_NUM then
+    k6rv ^= nv[cn];
+    call k6lit;
+    k6x ^= nvh[cn];
+    if k6x != 0 then
+      k6rv ^= k6x;
+      call k6lit;
+      call k6none;
+      call k6none
+    else
+      call k6none;
+      k6rv ^= nv[cn];
+      call k6lit;
+      call k6lit
+    fi k6x != 0;
+    burn k6x
+  else
+    k6x ^= tg == TE;
+    k6rs ^= 1;
+    k6rf ^= 3 * k6x;
+    call k6push;
+    k6rs ^= (tg == TY0 + 5 || tg == TY0 + 9);
+    call k6push;
+    burn k6x;
+    call k6none;
+    call k6none
+  fi ck3 == N_NUM
+
+procedure k6pair
+  if k6pw then
+    call k6at;
+    k6e += 1;
+    call k6at;
+    k6e -= 1
+  fi k6pw;
+  if !k6pw && k6pn then
+    k6e += 2;
+    call k6at;
+    k6e += 1;
+    call k6at;
+    k6e -= 3
+  fi !k6pw && k6pn;
+  if !k6pw && !k6pn then
+    if k6pc then
+      k6rv ^= k6v[k6e];
+      call k6lit
+    else
+      call k6at
+    fi k6pc;
+    call k6lit
+  fi !k6pw && !k6pn
+
+procedure k6run
+  k6c ^= (cop == 58 || cop == 38) * KP_ADD + (cop == 59) * KP_SUB + (cop == 60) * KP_MUL + (cop == 54) * KP_AND + (cop == 52) * KP_OR + (cop == 53 || cop == 37) * KP_XOR + (cop == 55) * KP_SHL + (cop == 56) * KP_SHR + (cop == 57) * KP_SAR;
+  k6c += (cop == 42) * KP_EQ + (cop == 43) * KP_NE + (cop == 44) * KP_LT + (cop == 45) * KP_LE + (cop == 46) * KP_GT + (cop == 47) * KP_GE + (cop == 48) * KP_SLT + (cop == 49) * KP_SLE + (cop == 50) * KP_SGT + (cop == 51) * KP_SGE;
+  k6c += (ck3 == N_UN && cop == 38) * (KP_SUB - KP_ADD);
+  call k6exec
+
+procedure k6budget
+  k6e ^= k6p - 4 - 4 * (ck3 == N_BIN);
+  k6x ^= k6s[k6e];
+  k6e += 1;
+  k6t ^= k6s[k6e];
+  k6x += k6t;
+  burn k6t;
+  k6e -= 1;
+  if ck3 == N_BIN then
+    k6e += 4;
+    k6t ^= k6s[k6e];
+    k6x += k6t;
+    burn k6t;
+    k6e += 1;
+    k6t ^= k6s[k6e];
+    k6x += k6t;
+    burn k6t;
+    k6e -= 5
+  fi ck3 == N_BIN;
+  burn k6e;
+  if k6x > 1024 then
+    call tleft;
+    call x7die
+  fi k6x > 1024;
+  burn k6x
+
+procedure k6wide
+  k6e ^= k6p - 4 - 4 * (ck3 == N_BIN);
+  if ck3 == N_UN && cop == 38 then
+    call k6lit;
+    call k6lit
+  fi ck3 == N_UN && cop == 38;
+  k6pw ^= x7wa;
+  k6pn ^= x7a;
+  call k6pair;
+  burn k6pn;
+  burn k6pw;
+  if ck3 == N_UN && cop == 37 then
+    k6rv ^= 0xFFFFFFFF;
+    call k6lit;
+    k6rv ^= 0xFFFFFFFF;
+    call k6lit
+  fi ck3 == N_UN && cop == 37;
+  if ck3 == N_BIN then
+    k6e += 4;
+    k6pw ^= x7wb;
+    k6pn ^= x7b && (cop < 55 || cop > 57);
+    k6x ^= k6f[k6e];
+    k6pc ^= cop >= 55 && cop <= 57 && !x7wb && (k6x & 9) != 0;
+    burn k6x;
+    call k6pair;
+    burn k6pc;
+    burn k6pn;
+    burn k6pw;
+    k6e -= 4
+  fi ck3 == N_BIN;
+  burn k6e;
+  call k6run;
+  call k6none;
+  call k6none
+
+procedure k6nl
+  k6e ^= k6p - 6 - 4 * (ck3 == N_BIN);
+  if ck3 == N_UN && cop == 38 then
+    call k6lit;
+    call k6lit
+  fi ck3 == N_UN && cop == 38;
+  k6pn ^= 1;
+  call k6pair;
+  if ck3 == N_UN && cop == 37 then
+    k6rv ^= 0xFFFFFFFF;
+    call k6lit;
+    k6rv ^= 0xFFFFFFFF;
+    call k6lit
+  fi ck3 == N_UN && cop == 37;
+  if ck3 == N_BIN then
+    k6e += 4;
+    call k6pair;
+    k6e -= 4
+  fi ck3 == N_BIN;
+  burn k6pn;
+  burn k6e;
+  call k6run
+
+procedure k6fin
+  k6tn ^= 4;
+  k6g ^= 4 + 4 * (ck3 == N_BIN);
+  call k6slide;
+  burn k6g;
+  burn k6tn
+
+procedure k6drop
+  from k6i == 0 do
+    skip
+  loop
+    call k6pop;
+    burn k6rs;
+    burn k6rf;
+    burn k6rv;
+    k6i += 1
+  until k6i == 4;
+  burn k6i
+
+procedure k6nar
+  k6e ^= k6p - 4 - 4 * (ck3 == N_BIN);
+  k6as ^= k6s[k6e];
+  k6af ^= k6f[k6e];
+  k6av ^= k6v[k6e];
+  if ck3 == N_BIN then
+    k6e += 4;
+    k6bs ^= k6s[k6e];
+    k6bf ^= k6f[k6e];
+    k6bv ^= k6v[k6e];
+    k6e -= 4
+  fi ck3 == N_BIN;
+  burn k6e;
+  k6la ^= k6af & 1;
+  k6lb ^= k6bf & 1;
+  k6m1 ^= (k6af & 2) != 0;
+  k6m2 ^= (k6bf & 2) != 0;
+  k6m3 ^= ck3 == N_BIN && (cop == 40 || cop == 41) && k6la && k6lb;
+  k6w ^= (cop == 40) * (k6av != 0 || k6bv != 0) + (cop == 41) * (k6av != 0 && k6bv != 0);
+  k6m4 ^= ck3 == N_UN && cop == 38 && k6la;
+  k6rv ^= k6m3 * k6w + k6m4 * (0 - k6av);
+  k6t ^= (k6la * 1 + !k6la * (k6as + 2)) + (k6lb * 1 + !k6lb * (k6bs + 2));
+  k6rs ^= (k6m3 || k6m4) + (ck3 == N_UN && cop == 36) * (1 + k6as) + (ck3 == N_UN && cop == 37) * (2 + k6as) + (ck3 == N_UN && cop == 38 && !k6la) * (2 + k6as);
+  k6rs += (ck3 == N_BIN && !k6m3 && (cop == 40 || cop == 41)) * ((k6m1 && k6m2) * (1 + k6as + k6bs) + (k6m1 != k6m2) * (1 + k6as + 2 * !k6m1 + k6bs + 2 * !k6m2) + (!k6m1 && !k6m2 && cop == 40) * (3 + k6as + k6bs) + (!k6m1 && !k6m2 && cop == 41) * (2 + (k6la * 1 + !k6la * (1 + k6as)) + (k6lb * 1 + !k6lb * (1 + k6bs))));
+  k6rs += (ck3 == N_BIN) * ((cop == 42 || cop == 44 || cop == 46 || cop == 52 || cop == 53 || cop == 54 || cop >= 58) * (1 + k6as + k6bs) + (cop == 43 || cop == 45 || cop == 47) * (2 + k6as + k6bs) + (cop == 48 || cop == 50) * (1 + k6t) + (cop == 49 || cop == 51) * (2 + k6t));
+  k6rs += (ck3 == N_BIN && (cop == 55 || cop == 56)) * ((tb == TL) * (1 + k6as) + (tb != TL) * (1 + k6as + k6bs));
+  k6rs += (ck3 == N_BIN && cop == 57) * ((tb == TL) * (k6la * 4 + !k6la * (k6as + 5)) + (tb != TL) * (1 + k6as + k6bs));
+  k6rf ^= (k6m3 || k6m4) * (1 + 2 * (k6rv <= 1)) + (ck3 == N_UN && cop == 36) * (2 + 4 * k6m1);
+  k6rf += (ck3 == N_BIN && !k6m3) * ((cop == 40 || cop == 41) * (2 + 4 * (!k6m1 && !k6m2)) + (cop >= 42 && cop <= 51) * 2 + (cop == 43 || cop == 45 || cop == 47 || cop == 49 || cop == 51) * 4 + (cop == 52 || cop == 54) * 2 * (k6m1 && k6m2));
+  call k6cst;
+  burn k6t;
+  burn k6m4;
+  burn k6w;
+  burn k6m3;
+  burn k6m2;
+  burn k6m1;
+  burn k6lb;
+  burn k6la;
+  burn k6as;
+  burn k6af;
+  burn k6av;
+  burn k6bs;
+  burn k6bf;
+  burn k6bv;
+  call k6push
+
+procedure k6node
+  if x7p then
+    call k6wide
+  else
+    call k6nar;
+    call k6none;
+    if x7l then
+      call k6nl
+    else
+      call k6none;
+      call k6none
+    fi x7l
+  fi x7p;
+  call k6fin
+
+procedure k6cst
+  k6ac ^= (k6af & 9) != 0;
+  k6bc ^= (k6bf & 9) != 0;
+  k6z ^= ck3 == N_BIN && cop >= 61 && (k6bv == 0 || (cop >= 63 && k6av == 0x80000000 && k6bv == 0xFFFFFFFF));
+  k6q ^= (k6rf & 1) == 0 && k6ac && (ck3 == N_UN || k6bc) && !k6z;
+  if k6q then
+    k6x ^= ck3 == N_BIN && cop >= 55 && cop <= 57 && tb == TL;
+    k6sh ^= k6x * cb + !k6x * k6bv;
+    burn k6x;
+    k6y ^= (ck3 == N_UN) * ((cop == 36) * (k6av == 0) + (cop == 38) * (0 - k6av) + (cop == 37) * (k6av ^ 0xFFFFFFFF));
+    k6y += (ck3 == N_BIN) * ((cop == 40) * (k6av != 0 || k6bv != 0) + (cop == 41) * (k6av != 0 && k6bv != 0) + (cop == 42) * (k6av == k6bv) + (cop == 43) * (k6av != k6bv) + (cop == 44) * (k6av < k6bv) + (cop == 45) * (k6av <= k6bv) + (cop == 46) * (k6av > k6bv) + (cop == 47) * (k6av >= k6bv));
+    k6y += (ck3 == N_BIN) * ((cop == 48) * (k6av <$ k6bv) + (cop == 49) * (k6av <=$ k6bv) + (cop == 50) * (k6av >$ k6bv) + (cop == 51) * (k6av >=$ k6bv) + (cop == 52) * (k6av | k6bv) + (cop == 53) * (k6av ^ k6bv) + (cop == 54) * (k6av & k6bv));
+    k6y += (ck3 == N_BIN) * ((cop == 55) * (k6av << k6sh) + (cop == 56) * (k6av >> k6sh) + (cop == 57) * (k6av >>$ k6sh) + (cop == 58) * (k6av + k6bv) + (cop == 59) * (k6av - k6bv) + (cop == 60) * (k6av * k6bv));
+    if ck3 == N_BIN && cop == 61 then
+      k6y += k6av / k6bv
+    fi ck3 == N_BIN && cop == 61;
+    if ck3 == N_BIN && cop == 62 then
+      k6y += k6av % k6bv
+    fi ck3 == N_BIN && cop == 62;
+    if ck3 == N_BIN && cop == 63 then
+      k6y += k6av /$ k6bv
+    fi ck3 == N_BIN && cop == 63;
+    if ck3 == N_BIN && cop == 64 then
+      k6y += k6av %$ k6bv
+    fi ck3 == N_BIN && cop == 64;
+    k6rv ^= k6y;
+    burn k6y;
+    burn k6sh;
+    k6rf += 8
+  fi k6q;
+  burn k6q;
+  burn k6z;
+  burn k6bc;
+  burn k6ac

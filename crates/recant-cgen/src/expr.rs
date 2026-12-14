@@ -1,7 +1,16 @@
 use crate::vars::Vars;
 use crate::wide_forms::SIGN;
 use crate::wide_lift::{joined, unbiased};
+use recant_mir::eval::eval;
 use recant_mir::ir::{BinOp, Expr, ShiftOp, WideOp};
+
+fn constant(e: &Expr) -> Option<u32> {
+    eval(e, &|_| None)
+}
+
+fn bare(e: &Expr) -> bool {
+    matches!(e, Expr::Val(_)) || constant(e).is_some_and(|w| w != 0)
+}
 
 fn signed(e: &Expr, vars: &Vars) -> Result<String, String> {
     match e {
@@ -24,6 +33,7 @@ fn ordered(a: &Expr, b: &Expr, vars: &Vars) -> Result<Option<String>, String> {
 pub(crate) fn c(e: &Expr, vars: &Vars) -> Result<String, String> {
     Ok(match e {
         Expr::Lit(w) => format!("{w}u"),
+        _ if let Some(w) = constant(e) => format!("{w}u"),
         Expr::Val(v) => format!("v[{}]", vars.get(*v)?),
         Expr::Not(a) => format!("(uint32_t)({} == 0u)", c(a, vars)?),
         Expr::Shift(op, a, k) => {
@@ -53,6 +63,9 @@ pub(crate) fn c(e: &Expr, vars: &Vars) -> Result<String, String> {
         }
         Expr::Bin(..) if let Some(word) = crate::wide_lift::word(e, vars)? => word,
         Expr::Bin(BinOp::Lt, a, b) if let Some(lt) = ordered(a, b, vars)? => lt,
+        Expr::Bin(BinOp::Lt, a, b) if !bare(b) => {
+            format!("(uint32_t)({} < rc_opaque({}))", c(a, vars)?, c(b, vars)?)
+        }
         Expr::Bin(op, a, b) => {
             let (a, b) = (c(a, vars)?, c(b, vars)?);
             match op {

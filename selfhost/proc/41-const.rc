@@ -243,4 +243,11 @@ procedure ceval1
   call cpopv;
   cres <=> cpv;
   crh <=> cph2;
-  crk <=> cpk
+  crk <=> cpk;
+  cnk ^= nk[cx];
+  cnw ^= (crk == 3 || crk == 4 || crk == 7 || crk == 8) && (cnk == N_UN || cnk == N_BIN);
+  burn cnk;
+  if cnw then
+    burn crk
+  fi cnw;
+  burn cnw

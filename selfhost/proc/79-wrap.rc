@@ -91,3 +91,24 @@ procedure ewclose
     call cputs
   fi ewr != 0;
   burn ewr
+
+procedure cnarrow
+  oak ^= cak;
+  oal ^= ca;
+  oah ^= cah;
+  oet ^= ctk;
+  oop ^= cop + (ck3 == N_UN && cop == 38) * 21;
+  if ck3 == N_BIN then
+    obk ^= cbk;
+    obl ^= cb;
+    obh ^= cbh;
+    call obinop
+  else
+    call ounop
+  fi ck3 == N_BIN;
+  burn oop;
+  burn oet;
+  cr <=> orl;
+  crh <=> orh;
+  crk ^= (ork != 2) * ork;
+  burn ork

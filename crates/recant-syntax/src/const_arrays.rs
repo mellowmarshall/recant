@@ -228,7 +228,7 @@ fn integer(expr: &ConstExpr, layout: &StructLayout, errors: &mut Vec<Diagnostic>
                 _ => a.checked_mul(b),
             }
         }
-        _ => match expr.eval(layout, errors)? {
+        _ => match crate::const_operators::operand(expr, layout, errors)? {
             ConstValue::Word(v) => Some(i128::from(v)),
             ConstValue::Wide(v) => Some(i128::from(v)),
             ConstValue::Scalar(ty, v) => Some(if ty.is_signed() {

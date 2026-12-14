@@ -217,14 +217,20 @@ procedure cnode
   if czf then
     call cxop
   else
-    call cnum2;
-    czwf ^= cak == CK_WIDE || cbk == CK_WIDE;
-    if czwf then
-      call cwide
+    cnw ^= cak == 3 || cak == 4 || cak == 7 || cak == 8 || cbk == 3 || cbk == 4 || cbk == 7 || cbk == 8;
+    if cnw then
+      call cnarrow
     else
-      call capply
-    fi czwf;
-    burn czwf
+      call cnum2;
+      czwf ^= cak == CK_WIDE || cbk == CK_WIDE;
+      if czwf then
+        call cwide
+      else
+        call capply
+      fi czwf;
+      burn czwf
+    fi cnw;
+    burn cnw
   fi czf;
   burn czf;
   burn cop;

@@ -136,7 +136,9 @@ fn reanchor_stmts(body: &mut [RawStmt], span: Span) {
                 array.span = span;
                 reanchor_expr(index, span);
                 match kind {
-                    ArrayAccessKind::Mem { x, .. } => x.span = span,
+                    ArrayAccessKind::Mem { x, .. } | ArrayAccessKind::Counted { x, .. } => {
+                        x.span = span
+                    }
                     ArrayAccessKind::Update { slot, rhs, .. } => {
                         slot.span = span;
                         reanchor_expr(rhs, span);

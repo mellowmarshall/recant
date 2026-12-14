@@ -58,6 +58,7 @@ mod const_array_combinators;
 mod const_array_param_patterns;
 mod const_arrays;
 mod cost;
+mod cost_bound_pair;
 mod cost_contract;
 mod cost_loops;
 mod cost_pisa;

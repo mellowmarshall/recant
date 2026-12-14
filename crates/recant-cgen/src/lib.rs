@@ -1,5 +1,6 @@
 #![doc = "Native C99 from R-MIR. Each procedure that `main` reaches in either direction becomes a C function over the store, with its `if` and loop regions as C `if` and `for`; `main` reads `--store` and `--input`, runs forward or `--backward`, and prints the run line `recant run` prints."]
 
+mod counted;
 mod expr;
 mod footprint;
 mod memory;

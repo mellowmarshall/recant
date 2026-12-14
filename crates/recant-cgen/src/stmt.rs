@@ -169,10 +169,15 @@ impl<'v> Body<'v> {
                 exit,
                 ret,
             } => {
+                let range = crate::counted::range(self.facts, self.vars, entry, body, exit, ret);
                 let (entry, exit) = (c(entry, self.vars)?, c(exit, self.vars)?);
                 self.line(&format!("RC_ASSERT({entry} != 0u);"));
-                self.block("for (;;) {", body)?;
+                self.line("for (;;) {");
                 self.depth += 1;
+                if let Some((x, lo, hi)) = range {
+                    self.line(&format!("RC_RANGE(v[{x}], {lo}u, {hi}u);"));
+                }
+                self.nodes(body)?;
                 self.line(&format!("if ({exit} != 0u) break;"));
                 self.nodes(ret)?;
                 self.line(&format!("RC_ASSERT({entry} == 0u);"));

@@ -369,7 +369,7 @@ fn collect_body_writes(
                 collect_body_writes(r, structs, by_name, procs, writes, direct, callee_globals);
             }
             RawStmt::ArrayAccess { kind, .. } => match kind {
-                ArrayAccessKind::Mem { x, .. } => {
+                ArrayAccessKind::Mem { x, .. } | ArrayAccessKind::Counted { x, .. } => {
                     direct.insert(x.text.clone());
                 }
                 ArrayAccessKind::Update { slot, .. } => {

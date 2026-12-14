@@ -6,7 +6,7 @@ use crate::read::{Reader, kids};
 use crate::scoped::{self, Locals, Open};
 use crate::structs::{FieldKind, StructLayout};
 use crate::types::ScalarType;
-use recant_ast::ast::{Expr, ExprKind, MemOp, Name};
+use recant_ast::ast::{Expr, ExprKind, Name};
 use recant_ast::diag::{Code, Diagnostic};
 use recant_ast::span::Span;
 
@@ -167,8 +167,7 @@ impl Reader<'_> {
             let mut body = Vec::new();
             for lane in 0..ty.words() {
                 let read = RawStmt::ArrayAccess {
-                    kind: ArrayAccessKind::Mem {
-                        op: MemOp::Xor,
+                    kind: ArrayAccessKind::Counted {
                         x: word.clone(),
                         lane,
                     },
@@ -180,14 +179,9 @@ impl Reader<'_> {
                     inverted: false,
                     span,
                 };
-                body.extend([
-                    scoped::zero(&word, span),
-                    read.clone(),
-                    scoped::zero(&word, span),
-                    read,
-                    scoped::zero(&word, span),
-                ]);
+                body.extend([read, scoped::zero(&word, span)]);
             }
+            out.push(scoped::zero(&word, span));
             out.extend(scoped::for_loop(&index, 0, len - 1, body, span, span));
         }
         out

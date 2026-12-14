@@ -488,7 +488,7 @@ impl Reader<'_> {
                     (ExprKind::Shift(op, Box::new(a.lo), k), 0)
                 }
                 (BinOp::Sar, Some(k)) => (signed::shift_right(a.lo, k, at).kind, 2),
-                _ => (ExprKind::Bin(op, Box::new(a.lo), Box::new(b.lo)), 0),
+                _ => (crate::const_division::kind(op, a.lo, b.lo), 0),
             };
             (kind, ty, extra)
         } else if let Some(Derived::Binary(d)) = Derived::from_rule(rule) {

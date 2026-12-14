@@ -92,7 +92,17 @@ impl Facts {
         let base: Vec<(Footprint, Vec<usize>)> = m
             .procs
             .iter()
-            .map(|p| own(p, n).unwrap_or_default())
+            .map(|p| {
+                own(p, n).unwrap_or_else(|_| {
+                    let all: BTreeSet<usize> = (0..n).collect();
+                    let f = Footprint {
+                        reads: all.clone(),
+                        writes: all,
+                        ..Footprint::default()
+                    };
+                    (f, Vec::new())
+                })
+            })
             .collect();
         let mut facts: Vec<Footprint> = base.iter().map(|(f, _)| f.clone()).collect();
         loop {

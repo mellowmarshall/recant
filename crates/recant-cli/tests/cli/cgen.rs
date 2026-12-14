@@ -28,7 +28,7 @@ fn line(want: &Outcome, output: &[u32]) -> String {
     }
 }
 
-fn native(bin: &Path, args: &[&str]) -> (Option<i32>, String) {
+pub(crate) fn native(bin: &Path, args: &[&str]) -> (Option<i32>, String) {
     let o = Command::new(bin)
         .args(args)
         .output()
@@ -234,7 +234,7 @@ fn emit_c_refuses_the_assembly_only_flags_and_an_unknown_form() {
     assert_eq!(r.code, Exit::Usage, "{r:?}");
 }
 
-fn interpreted(file: &Path, args: &[&str]) -> (Option<i32>, String) {
+pub(crate) fn interpreted(file: &Path, args: &[&str]) -> (Option<i32>, String) {
     let mut all = vec!["run", file.to_str().expect("utf-8 path")];
     all.extend(args);
     let r = recant(&all);

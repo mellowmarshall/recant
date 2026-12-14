@@ -163,7 +163,7 @@ impl Body<'_> {
         }
         let total: u64 = u.mem.iter().map(|(lo, hi)| hi - lo).sum();
         if total > 0 {
-            self.line(&format!("uint32_t {snap}m[{total}];"));
+            self.line(&format!("static uint32_t {snap}m[{total}];"));
             let mut at = 0;
             for (lo, hi) in &u.mem {
                 self.line(&format!(

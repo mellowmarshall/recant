@@ -20,10 +20,9 @@
 //! (`local`), with the same verdict. A diagnostic-only pass that reads only
 //! block links uses [`check_links`] and [`CheckedLinks`].
 
-use crate::charge::{Lifetime, Pos};
+use crate::charge::{Lifetimes, Pos};
 use crate::ids::IdMap;
 use crate::ir::{Instr, Label, Link, Module, Proc, Value};
-use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
@@ -72,7 +71,7 @@ pub struct ProcInfo {
     pub values: usize,
     /// Each value's lifetime, by the block it lives in (a value lives in
     /// the block that defines it).
-    pub lifetimes: Vec<Arc<HashMap<Value, Lifetime>>>,
+    pub lifetimes: Vec<Arc<Lifetimes>>,
     pub(crate) value_cap: Option<usize>,
     pub(crate) active_slots: Option<(Vec<usize>, Vec<bool>)>,
     pub(crate) block_touched: Vec<BlockTouched>,
@@ -251,6 +250,7 @@ trait Mode: Sized {
     fn new(blocks: usize) -> Self;
     fn live_pos(at: Pos) -> Self::Live;
     fn record(&mut self, block: usize, v: Value, def: Self::Live, last_use: Pos);
+    fn seal(&mut self, block: usize);
     fn finish(
         self,
         p: &Proc,
@@ -261,14 +261,14 @@ trait Mode: Sized {
     ) -> Self::Out;
 }
 
-struct Full(Vec<HashMap<Value, Lifetime>>);
+struct Full(Vec<Lifetimes>);
 
 impl Mode for Full {
     type Live = Pos;
     type Out = Arc<ProcInfo>;
 
     fn new(blocks: usize) -> Self {
-        Self(vec![HashMap::new(); blocks])
+        Self((0..blocks).map(Lifetimes::of).collect())
     }
 
     #[inline]
@@ -278,14 +278,12 @@ impl Mode for Full {
 
     #[inline]
     fn record(&mut self, block: usize, v: Value, def: Pos, last_use: Pos) {
-        self.0[block].insert(
-            v,
-            Lifetime {
-                block,
-                def,
-                last_use,
-            },
-        );
+        self.0[block].record(v, def, last_use);
+    }
+
+    fn seal(&mut self, block: usize) {
+        let ls = std::mem::take(&mut self.0[block]);
+        self.0[block] = ls.sorted();
     }
 
     fn finish(
@@ -333,6 +331,9 @@ impl Mode for LinksOnly {
 
     #[inline]
     fn record(&mut self, _block: usize, _v: Value, _def: (), _last_use: Pos) {}
+
+    #[inline]
+    fn seal(&mut self, _block: usize) {}
 
     fn finish(
         self,
@@ -569,6 +570,7 @@ impl<'a, M: Mode> Walk<'a, M> {
         for v in block.tail.values() {
             self.consume(*v, Pos::Tail);
         }
+        self.mode.seal(b);
         let mut left: Vec<u32> = self.live.keys().map(|v| v.0).collect();
         left.sort_unstable();
         for v in left {

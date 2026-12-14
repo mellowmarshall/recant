@@ -149,6 +149,7 @@ mod types;
 mod wide64;
 mod wide_contract;
 mod wide_expr;
+mod wide_lane;
 mod wide_places;
 mod wide_stmt;
 mod with_invert;

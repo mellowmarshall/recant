@@ -54,6 +54,7 @@ fn expr_slots<'a>(e: &'a mut Expr, out: &mut Vec<&'a mut Value>) {
             expr_slots(b, out);
         }
         Expr::Not(a) | Expr::Shift(_, a, _) => expr_slots(a, out),
+        Expr::Wide(_, args) => args.iter_mut().for_each(|a| expr_slots(a, out)),
     }
 }
 

@@ -92,6 +92,7 @@ impl Scope<'_> {
                 self.expr(b, out);
             }
             ExprKind::Not(a) | ExprKind::Shift(_, a, _) => self.expr(a, out),
+            ExprKind::Wide(_, args) => args.iter().for_each(|a| self.expr(a, out)),
         }
     }
 
@@ -187,5 +188,6 @@ fn occurrence(x: &str, e: &Expr) -> Option<Span> {
         ExprKind::Var(y) => (y.text == x).then_some(y.span),
         ExprKind::Bin(_, a, b) => occurrence(x, a).or_else(|| occurrence(x, b)),
         ExprKind::Not(a) | ExprKind::Shift(_, a, _) => occurrence(x, a),
+        ExprKind::Wide(_, args) => args.iter().find_map(|a| occurrence(x, a)),
     }
 }

@@ -107,6 +107,7 @@ fn expr_names<'a>(e: &'a Expr, words: &mut HashSet<&'a str>) {
             expr_names(b, words);
         }
         ExprKind::Not(a) | ExprKind::Shift(_, a, _) => expr_names(a, words),
+        ExprKind::Wide(_, args) => args.iter().for_each(|a| expr_names(a, words)),
     }
 }
 /// The number of loops of `body`.

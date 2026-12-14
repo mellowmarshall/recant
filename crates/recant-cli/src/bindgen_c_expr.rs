@@ -17,6 +17,7 @@ impl CExpr<'_> {
             Expr::Lit(v) => format!("UINT32_C({v})"),
             Expr::Val(v) => format!("v[{}]", v.0),
             Expr::Not(a) => format!("((uint32_t)({} == 0))", self.word(a)),
+            Expr::Wide(..) => unreachable!("host bindings refuse 64-bit lane operations"),
             Expr::Shift(op, a, n) => {
                 let a = self.word(a);
                 if *n >= 32 {

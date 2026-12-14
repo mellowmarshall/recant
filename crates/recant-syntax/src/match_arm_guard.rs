@@ -105,6 +105,7 @@ fn has_partial(expr: &Expr) -> bool {
         ExprKind::Lit(_) | ExprKind::Var(_) => false,
         ExprKind::Not(inner) | ExprKind::Shift(_, inner, _) => has_partial(inner),
         ExprKind::Bin(op, a, b) => op.is_partial() || has_partial(a) || has_partial(b),
+        ExprKind::Wide(lane, args) => lane.op.is_partial() || args.iter().any(has_partial),
     }
 }
 

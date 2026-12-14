@@ -86,6 +86,7 @@ fn pure_size(e: &Expr) -> usize {
         },
         ExprKind::Shift(_, a, _) => 1 + pure_size(a),
         ExprKind::Bin(_, a, b) => 1 + pure_size(a) + pure_size(b),
+        ExprKind::Wide(_, args) => 1 + args.iter().map(pure_size).sum::<usize>(),
     }
 }
 
@@ -113,6 +114,7 @@ fn expr_depth(e: &Expr) -> usize {
             _ => 1 + expr_depth(a),
         },
         ExprKind::Shift(_, a, _) => 1 + expr_depth(a),
+        ExprKind::Wide(_, args) => 1 + args.iter().map(expr_depth).max().unwrap_or(0),
     }
 }
 
@@ -130,6 +132,7 @@ fn collect_vars(e: &Expr, out: &mut Vec<String>) {
             collect_vars(b, out);
         }
         ExprKind::Not(a) | ExprKind::Shift(_, a, _) => collect_vars(a, out),
+        ExprKind::Wide(_, args) => args.iter().for_each(|a| collect_vars(a, out)),
     }
 }
 

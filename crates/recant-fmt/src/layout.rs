@@ -96,6 +96,10 @@ impl<'a> Layout<'a> {
                 self.at[node.start + 1].tight_left = true;
                 self.children(node, depth);
             }
+            Rule::LaneOperation => {
+                self.at[node.start + 3].tight_left = true;
+                self.children(node, depth);
+            }
             _ => self.children(node, depth),
         }
     }

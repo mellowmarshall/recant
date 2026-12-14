@@ -168,5 +168,6 @@ fn vars(e: &Expr, out: &mut Vec<String>) {
             vars(b, out);
         }
         ExprKind::Not(a) | ExprKind::Shift(_, a, _) => vars(a, out),
+        ExprKind::Wide(_, args) => args.iter().for_each(|a| vars(a, out)),
     }
 }

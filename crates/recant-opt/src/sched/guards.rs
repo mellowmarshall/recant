@@ -161,6 +161,7 @@ fn has_lit(e: &Expr) -> bool {
         Expr::Val(_) => false,
         Expr::Bin(_, a, b) => has_lit(a) || has_lit(b),
         Expr::Not(a) | Expr::Shift(_, a, _) => has_lit(a),
+        Expr::Wide(_, args) => args.iter().any(has_lit),
     }
 }
 

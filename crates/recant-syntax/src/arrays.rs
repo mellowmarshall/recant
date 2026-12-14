@@ -187,6 +187,11 @@ pub(crate) fn check_scalar_expr(
         ExprKind::Not(a) | ExprKind::Shift(_, a, _) => {
             check_scalar_expr(a, known_scalars, suppressed, errors)
         }
+        ExprKind::Wide(_, args) => {
+            for a in args.iter() {
+                check_scalar_expr(a, known_scalars, suppressed, errors);
+            }
+        }
     }
 }
 
@@ -197,6 +202,7 @@ pub(crate) fn expr_occurs(x: &str, e: &Expr) -> Option<Span> {
         ExprKind::Var(y) => (y.text == x).then_some(y.span),
         ExprKind::Bin(_, a, b) => expr_occurs(x, a).or_else(|| expr_occurs(x, b)),
         ExprKind::Not(a) | ExprKind::Shift(_, a, _) => expr_occurs(x, a),
+        ExprKind::Wide(_, args) => args.iter().find_map(|a| expr_occurs(x, a)),
     }
 }
 

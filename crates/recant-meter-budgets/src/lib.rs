@@ -138,10 +138,10 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
             // (scoped/poly1305.rc and scoped/aead.rc), and Emu, Interp,
             // Egraph, Parse, Compile and Child by its `std/poly1305.rc` and
             // `std/aead.rc` test's budget alone
-            (Interp, 210_190_000),
+            (Interp, 209_840_000),
             (Query, 2_638_000_000),
             (Egraph, 7_070_000),
-            (Parse, 80_807_171),
+            (Parse, 80_977_171),
             (Compile, 1_627_003_916),
             (Lift, 800_100),
             (Deflate, 1_400_000),

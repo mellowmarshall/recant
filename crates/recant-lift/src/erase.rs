@@ -170,6 +170,7 @@ fn bare(e: &Expr) -> Expr {
         ExprKind::Bin(op, a, b) => ExprKind::Bin(*op, Box::new(bare(a)), Box::new(bare(b))),
         ExprKind::Not(a) => ExprKind::Not(Box::new(bare(a))),
         ExprKind::Shift(op, a, k) => ExprKind::Shift(*op, Box::new(bare(a)), *k),
+        ExprKind::Wide(lane, args) => ExprKind::Wide(*lane, Box::new(args.each_ref().map(bare))),
     };
     Expr {
         kind,
@@ -187,6 +188,7 @@ fn vars(e: &Expr, out: &mut Vec<String>) {
             vars(b, out);
         }
         ExprKind::Not(a) | ExprKind::Shift(_, a, _) => vars(a, out),
+        ExprKind::Wide(_, args) => args.iter().for_each(|a| vars(a, out)),
     }
 }
 
@@ -238,6 +240,16 @@ fn subst(st: &State, e: &Expr) -> Option<Expr> {
         }
         ExprKind::Not(a) => ExprKind::Not(Box::new(subst(st, a)?)),
         ExprKind::Shift(op, a, k) => ExprKind::Shift(*op, Box::new(subst(st, a)?), *k),
+        ExprKind::Wide(lane, args) => {
+            let [a0, a1, b0, b1] = &**args;
+            let args = [
+                subst(st, a0)?,
+                subst(st, a1)?,
+                subst(st, b0)?,
+                subst(st, b1)?,
+            ];
+            ExprKind::Wide(*lane, Box::new(args))
+        }
     };
     Some(Expr {
         kind,

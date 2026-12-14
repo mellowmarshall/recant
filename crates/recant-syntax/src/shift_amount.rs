@@ -40,5 +40,9 @@ fn closed(e: &Expr) -> Option<u32> {
         ExprKind::Shift(ShiftOp::Left, a, k) => BinOp::Shl.word(closed(a)?, *k),
         ExprKind::Shift(ShiftOp::Right, a, k) => BinOp::Shr.word(closed(a)?, *k),
         ExprKind::Bin(op, a, b) => op.word(closed(a)?, closed(b)?),
+        ExprKind::Wide(lane, args) => {
+            let [a0, a1, b0, b1] = &**args;
+            lane.word([closed(a0)?, closed(a1)?, closed(b0)?, closed(b1)?])
+        }
     }
 }

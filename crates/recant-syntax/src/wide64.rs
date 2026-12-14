@@ -256,6 +256,7 @@ pub(crate) fn size(a: &Expr) -> usize {
     match &a.kind {
         ExprKind::Bin(_, a, b) => 1 + size(a) + size(b),
         ExprKind::Not(a) | ExprKind::Shift(_, a, _) => 1 + size(a),
+        ExprKind::Wide(_, args) => 1 + args.iter().map(size).sum::<usize>(),
         ExprKind::Var(_) | ExprKind::Lit(_) => 1,
     }
 }

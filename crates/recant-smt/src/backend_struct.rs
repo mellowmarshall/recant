@@ -245,6 +245,10 @@ fn by_position(e: &Expr, slots: &[Value]) -> Option<Expr> {
         Expr::Bin(op, a, b) => Expr::Bin(*op, at(a)?, at(b)?),
         Expr::Not(a) => Expr::Not(at(a)?),
         Expr::Shift(op, a, k) => Expr::Shift(*op, at(a)?, *k),
+        Expr::Wide(lane, args) => {
+            let [a0, a1, b0, b1] = &**args;
+            Expr::Wide(*lane, Box::new([*at(a0)?, *at(a1)?, *at(b0)?, *at(b1)?]))
+        }
     })
 }
 

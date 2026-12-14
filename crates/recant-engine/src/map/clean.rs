@@ -107,6 +107,9 @@ pub(super) fn on_regs(e: &Expr, reg: &impl Fn(Value) -> usize) -> Expr {
         Expr::Bin(op, a, b) => Expr::Bin(*op, Box::new(on_regs(a, reg)), Box::new(on_regs(b, reg))),
         Expr::Not(a) => Expr::Not(Box::new(on_regs(a, reg))),
         Expr::Shift(op, a, k) => Expr::Shift(*op, Box::new(on_regs(a, reg)), *k),
+        Expr::Wide(lane, args) => {
+            Expr::Wide(*lane, Box::new(args.each_ref().map(|a| on_regs(a, reg))))
+        }
     }
 }
 

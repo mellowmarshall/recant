@@ -156,6 +156,7 @@ pub(crate) fn rename_expr(map: &HashMap<Value, Value>, e: &mut Expr) {
             rename_expr(map, b);
         }
         Expr::Not(a) | Expr::Shift(_, a, _) => rename_expr(map, a),
+        Expr::Wide(_, args) => args.iter_mut().for_each(|a| rename_expr(map, a)),
     }
 }
 

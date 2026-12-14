@@ -119,6 +119,7 @@ fn expr_island(e: &Expr) -> Island {
             };
             own.heavier(expr_island(a)).heavier(expr_island(b))
         }
+        Expr::Wide(..) => Island::Barrier,
     }
 }
 

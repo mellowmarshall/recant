@@ -134,6 +134,7 @@ impl Expand<'_> {
                 shift(&self.expr(a)?, *op, *k)
             }
             Expr::Not(_) => return Err("logical not is not expanded".into()),
+            Expr::Wide(..) => return Err("a 64-bit lane operation is not expanded".into()),
         })
     }
 

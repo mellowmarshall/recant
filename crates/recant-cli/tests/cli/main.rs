@@ -231,6 +231,7 @@ mod usage;
 mod with_uncompute;
 mod zero_burn_parity;
 
+mod wide_division;
 mod wide_language;
 
 mod const_exprs;

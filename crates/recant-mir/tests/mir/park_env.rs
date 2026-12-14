@@ -14,6 +14,9 @@ fn remap_expr(e: &Expr, f: &mut impl FnMut(Value) -> Value) -> Expr {
         }
         Expr::Not(a) => Expr::Not(Box::new(remap_expr(a, f))),
         Expr::Shift(op, a, k) => Expr::Shift(*op, Box::new(remap_expr(a, f)), *k),
+        Expr::Wide(lane, args) => {
+            Expr::Wide(*lane, Box::new(args.each_ref().map(|a| remap_expr(a, f))))
+        }
     }
 }
 

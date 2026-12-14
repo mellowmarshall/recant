@@ -122,7 +122,7 @@ procedure scan_symbol
   n2 ^= src[pos + 2];
   flag ^= sym2[c * 256 + n1];
   pack ^= c * 65536 + n1 * 256 + n2;
-  w ^= pack == 3947812 || pack == 3947838 || pack == 4078884 || pack == 4079140;
+  w ^= pack == 3947812 || pack == 3947838 || pack == 4078884 || pack == 4079140 || pack == 2776612;
   w ^= modern && (pack == 3026493 || pack == 3947581 || pack == 4079165);
   pos += 1 + (flag == 1 || (flag == 2 && modern)) + w;
   burn w;

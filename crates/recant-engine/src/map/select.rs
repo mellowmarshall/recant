@@ -281,7 +281,9 @@ impl<'a> Sel<'a> {
             Expr::Bin(BinOp::Add | BinOp::Sub | BinOp::Mul, ..) => {
                 self.with_temp(e, |s, t| s.push(Op::Xor { d, s: t }))
             }
-            Expr::Bin(..) => Err(MapError::Unsupported(super::Unsupported::Arithmetic)),
+            Expr::Bin(..) | Expr::Wide(..) => {
+                Err(MapError::Unsupported(super::Unsupported::Arithmetic))
+            }
             Expr::Not(a) => {
                 let one = self.regs.konst(1);
                 self.operand(a, |s, a| s.push(Op::Sltux { d, a, b: one }))

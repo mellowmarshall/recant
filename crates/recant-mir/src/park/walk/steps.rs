@@ -38,6 +38,7 @@ impl Walk<'_> {
                 self.reads(b, what, site);
             }
             Expr::Not(a) | Expr::Shift(_, a, _) => self.reads(a, what, site),
+            Expr::Wide(_, args) => args.iter().for_each(|a| self.reads(a, what, site)),
         }
     }
 
@@ -62,6 +63,11 @@ impl Walk<'_> {
             }
             Expr::Not(a) | Expr::Shift(_, a, _) => {
                 self.reads_head(a, head_vals, flags, what, site);
+            }
+            Expr::Wide(_, args) => {
+                for a in args.iter() {
+                    self.reads_head(a, head_vals, flags, what, site);
+                }
             }
         }
     }

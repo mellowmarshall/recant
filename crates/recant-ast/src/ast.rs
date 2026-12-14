@@ -185,6 +185,32 @@ pub enum BinOp {
     SRem,
 }
 
+#[doc = "A 64-bit operation on two lane pairs: quotient, remainder or the high half of the full product."]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum WideOp {
+    #[doc = "Unsigned quotient."]
+    Div,
+    #[doc = "Unsigned remainder."]
+    Rem,
+    #[doc = "Signed quotient."]
+    SDiv,
+    #[doc = "Signed remainder."]
+    SRem,
+    #[doc = "High 64 bits of the unsigned 128-bit product."]
+    MulHi,
+    #[doc = "High 64 bits of the signed 128-bit product."]
+    SMulHi,
+}
+
+#[doc = "One 32-bit lane of a 64-bit operation: the low lane, or the high lane when `hi`."]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Lane {
+    #[doc = "The operation."]
+    pub op: WideOp,
+    #[doc = "Whether this is the high lane."]
+    pub hi: bool,
+}
+
 /// A constant shift: `EShl` or `EShr`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ShiftOp {
@@ -216,6 +242,8 @@ pub enum ExprKind {
     Not(Box<Expr>),
     /// `a << k`, `a >> k`: `EShl{a, k}`, `EShr{a, k}`
     Shift(ShiftOp, Box<Expr>, u32),
+    #[doc = "One lane of a 64-bit operation on the lane pairs `(a.lo, a.hi)` and `(b.lo, b.hi)`, in that order."]
+    Wide(Lane, Box<[Expr; 4]>),
 }
 
 #[doc = "The canonical text of a core operator."]
@@ -373,5 +401,6 @@ fn unspan_expr(e: &mut Expr) {
             unspan_expr(b);
         }
         ExprKind::Not(a) | ExprKind::Shift(_, a, _) => unspan_expr(a),
+        ExprKind::Wide(_, args) => args.iter_mut().for_each(unspan_expr),
     }
 }

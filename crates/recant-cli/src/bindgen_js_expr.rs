@@ -18,6 +18,7 @@ impl JsExpr<'_> {
             Expr::Lit(v) => v.to_string(),
             Expr::Val(v) => format!("v[{}]", v.0),
             Expr::Not(a) => format!("Number({} === 0)", self.word(a)),
+            Expr::Wide(..) => unreachable!("host bindings refuse 64-bit lane operations"),
             Expr::Shift(op, a, n) => format!(
                 "recant_shift({}, {n}, {})",
                 self.word(a),

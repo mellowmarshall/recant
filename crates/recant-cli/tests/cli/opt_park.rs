@@ -382,6 +382,7 @@ fn bump_last(e: &mut Expr) -> bool {
         }
         Expr::Bin(_, a, b) => bump_last(b) || bump_last(a),
         Expr::Not(a) | Expr::Shift(_, a, _) => bump_last(a),
+        Expr::Wide(_, args) => args.iter_mut().rev().any(bump_last),
         Expr::Val(_) => false,
     }
 }

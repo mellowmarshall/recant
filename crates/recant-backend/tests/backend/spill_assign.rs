@@ -46,6 +46,7 @@ fn by_slot(e: &Expr, slots: &[Value]) -> Expr {
         Expr::Bin(op, a, b) => Expr::Bin(*op, map(a), map(b)),
         Expr::Not(a) => Expr::Not(map(a)),
         Expr::Shift(op, a, k) => Expr::Shift(*op, map(a), *k),
+        Expr::Wide(lane, args) => Expr::Wide(*lane, Box::new(args.each_ref().map(|a| *map(a)))),
     }
 }
 

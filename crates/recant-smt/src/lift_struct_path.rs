@@ -142,6 +142,9 @@ fn subst_nodes(e: &Expr, sizes: &HashMap<String, usize>) -> usize {
         ExprKind::Bin(_, a, b) => 1usize
             .saturating_add(subst_nodes(a, sizes))
             .saturating_add(subst_nodes(b, sizes)),
+        ExprKind::Wide(_, args) => args
+            .iter()
+            .fold(1usize, |n, a| n.saturating_add(subst_nodes(a, sizes))),
     }
 }
 

@@ -336,6 +336,9 @@ impl<'s, 'a> Builder<'s, 'a> {
             }
             ast::ExprKind::Not(a) => Expr::Not(Box::new(self.expr(a))),
             ast::ExprKind::Shift(op, a, k) => Expr::Shift(*op, Box::new(self.expr(a)), *k),
+            ast::ExprKind::Wide(lane, args) => {
+                Expr::Wide(*lane, Box::new(args.each_ref().map(|a| self.expr(a))))
+            }
         }
     }
 

@@ -10,8 +10,8 @@
 use recant_ast::ast::{Expr, ExprKind, MemOp, Program, Spelled, Stmt};
 
 use crate::grammar::{
-    KW_BURN, KW_CALL, KW_DO, KW_ELSE, KW_FI, KW_FROM, KW_IF, KW_LOOP, KW_PROCEDURE, KW_THEN,
-    KW_UNCALL, KW_UNTIL, LEFT_BRACKET, LEFT_PARENTHESIS, MEMORY, NOT, PARK, PARK_ZERO,
+    COMMA, DOT, KW_BURN, KW_CALL, KW_DO, KW_ELSE, KW_FI, KW_FROM, KW_IF, KW_LOOP, KW_PROCEDURE,
+    KW_THEN, KW_UNCALL, KW_UNTIL, LEFT_BRACKET, LEFT_PARENTHESIS, MEMORY, NOT, PARK, PARK_ZERO,
     RIGHT_BRACKET, RIGHT_PARENTHESIS, SEMICOLON, SKIP_STATEMENT, SWAP_OPERATOR, WAKE, WAKE_ZERO,
     XOR_ASSIGN,
 };
@@ -204,7 +204,7 @@ fn table() -> &'static [Level] {
 /// for an atom.
 fn level(e: &Expr) -> Option<usize> {
     let op = match &e.kind {
-        ExprKind::Lit(_) | ExprKind::Var(_) => return None,
+        ExprKind::Lit(_) | ExprKind::Var(_) | ExprKind::Wide(..) => return None,
         ExprKind::Bin(op, ..) => op.spelling(),
         ExprKind::Shift(op, ..) => op.spelling(),
         ExprKind::Not(_) => return table().iter().position(|l| l.prefix),
@@ -243,5 +243,14 @@ fn expr(e: &Expr) -> String {
         }
         ExprKind::Not(a) => format!("{NOT}{}", operand(a, |l| l >= here)),
         ExprKind::Shift(op, a, k) => format!("{} {} {k}", operand(a, left), op.spelling()),
+        ExprKind::Wide(lane, args) => {
+            let args: Vec<String> = args.iter().map(expr).collect();
+            let half = if lane.hi { "hi" } else { "lo" };
+            format!(
+                "{}{DOT}{half}{LEFT_PARENTHESIS}{}{RIGHT_PARENTHESIS}",
+                lane.op.spelling(),
+                args.join(&format!("{COMMA} "))
+            )
+        }
     }
 }

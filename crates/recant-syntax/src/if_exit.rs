@@ -329,6 +329,7 @@ fn collect_expr_reads(e: &Expr, out: &mut Vec<String>, seen: &mut HashSet<String
             collect_expr_reads(b, out, seen);
         }
         ExprKind::Not(a) | ExprKind::Shift(_, a, _) => collect_expr_reads(a, out, seen),
+        ExprKind::Wide(_, args) => args.iter().for_each(|a| collect_expr_reads(a, out, seen)),
     }
 }
 

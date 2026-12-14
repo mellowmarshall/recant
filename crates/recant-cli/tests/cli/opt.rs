@@ -280,6 +280,7 @@ pub(crate) fn literal_off_by_one(m: &mut Module) -> bool {
             }
             Expr::Bin(_, a, b) => bump(a) || bump(b),
             Expr::Not(a) | Expr::Shift(_, a, _) => bump(a),
+            Expr::Wide(_, args) => args.iter_mut().any(bump),
             Expr::Val(_) => false,
         }
     }

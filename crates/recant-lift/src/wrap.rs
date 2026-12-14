@@ -168,9 +168,11 @@ fn bounded_addr_range(e: &Expr) -> Option<(u32, u32)> {
             },
             _ => None,
         },
-        ExprKind::Var(_) | ExprKind::Bin(_, _, _) | ExprKind::Not(_) | ExprKind::Shift(_, _, _) => {
-            None
-        }
+        ExprKind::Var(_)
+        | ExprKind::Bin(_, _, _)
+        | ExprKind::Not(_)
+        | ExprKind::Shift(_, _, _)
+        | ExprKind::Wide(..) => None,
     }
 }
 
@@ -181,6 +183,7 @@ fn expr_mentions(e: &Expr, var: &str) -> bool {
         ExprKind::Var(n) => n.text == var,
         ExprKind::Bin(_, a, b) => expr_mentions(a, var) || expr_mentions(b, var),
         ExprKind::Not(a) | ExprKind::Shift(_, a, _) => expr_mentions(a, var),
+        ExprKind::Wide(_, args) => args.iter().any(|a| expr_mentions(a, var)),
     }
 }
 

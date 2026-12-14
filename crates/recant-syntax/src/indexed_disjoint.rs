@@ -1,4 +1,4 @@
-use recant_ast::ast::{BinOp, Expr, ExprKind, ShiftOp};
+use recant_ast::ast::{BinOp, Expr, ExprKind, Lane, ShiftOp};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -55,6 +55,7 @@ enum Atom {
     Bin(OpKey, Box<Atom>, Box<Atom>),
     Not(Box<Atom>),
     Shift(ShiftKey, Box<Atom>, u32),
+    Wide(Lane, Box<[Atom; 4]>),
 }
 
 fn canonical(expr: &Expr) -> Atom {
@@ -67,6 +68,17 @@ fn canonical(expr: &Expr) -> Atom {
         },
         ExprKind::Shift(op, a, k) => canonical_shift(*op, canonical(a), *k),
         ExprKind::Bin(op, a, b) => canonical_bin(*op, canonical(a), canonical(b)),
+        ExprKind::Wide(lane, args) => {
+            let args = args.each_ref().map(canonical);
+            let words = args.each_ref().map(|a| match a {
+                Atom::Lit(v) => Some(*v),
+                _ => None,
+            });
+            match words.into_iter().collect::<Option<Vec<u32>>>() {
+                Some(w) if let Some(v) = lane.word([w[0], w[1], w[2], w[3]]) => Atom::Lit(v),
+                _ => Atom::Wide(*lane, Box::new(args)),
+            }
+        }
     }
 }
 
@@ -348,7 +360,7 @@ impl KnownBits {
     fn from_atom(atom: &Atom) -> Self {
         match atom {
             Atom::Lit(v) => Self::constant(*v),
-            Atom::Var(_) => Self::UNKNOWN,
+            Atom::Var(_) | Atom::Wide(..) => Self::UNKNOWN,
             Atom::Not(a) => Self::from_atom(a).logical_not(),
             Atom::Shift(ShiftKey(ShiftOp::Left), a, k) => Self::from_atom(a).shl(*k),
             Atom::Shift(ShiftKey(ShiftOp::Right), a, k) => Self::from_atom(a).shr(*k),

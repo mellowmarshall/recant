@@ -358,6 +358,11 @@ fn replaced(e: &Expr, hit: Hit, with: With) -> Option<Expr> {
         },
         Expr::Not(x) => replaced(x, hit, with).map(|x| Expr::Not(Box::new(x))),
         Expr::Shift(op, x, k) => replaced(x, hit, with).map(|x| Expr::Shift(*op, Box::new(x), *k)),
+        Expr::Wide(lane, args) => (0..4).find_map(|i| {
+            let mut args = args.clone();
+            args[i] = replaced(&args[i], hit, with)?;
+            Some(Expr::Wide(*lane, args))
+        }),
     }
 }
 

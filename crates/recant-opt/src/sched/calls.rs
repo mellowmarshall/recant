@@ -172,6 +172,7 @@ fn rename_expr(e: &mut Expr, f: &impl Fn(Value) -> Value) {
             rename_expr(b, f);
         }
         Expr::Not(a) | Expr::Shift(_, a, _) => rename_expr(a, f),
+        Expr::Wide(_, args) => args.iter_mut().for_each(|a| rename_expr(a, f)),
     }
 }
 

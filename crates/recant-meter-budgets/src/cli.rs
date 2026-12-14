@@ -184,7 +184,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     ),
     (
         "tier2_native_bench_corpus_stays_near_c",
-        &[(Interp, 540_000), (Parse, 500_000), (Child, 13)],
+        &[(Interp, 190_000), (Parse, 670_000), (Child, 13)],
     ),
     (
         "tier2_stage1_c_matches_every_run_line_and_compiles_its_own_source",

@@ -35,6 +35,7 @@ fn mir(e: &Expr) -> MExpr {
         ExprKind::Lit(v) => MExpr::Lit(*v),
         ExprKind::Var(n) => MExpr::Val(Value(if n.text == "x0" { 0 } else { 1 })),
         ExprKind::Not(a) => MExpr::Not(b(a)),
+        ExprKind::Wide(lane, args) => MExpr::Wide(*lane, Box::new(args.each_ref().map(mir))),
         ExprKind::Shift(op, a, k) => {
             let op = match op {
                 ShiftOp::Left => MShift::Left,

@@ -65,6 +65,7 @@ impl RefGraph {
             Node::Bin(op, a, b) => Node::Bin(*op, self.find(*a), self.find(*b)),
             Node::Not(a) => Node::Not(self.find(*a)),
             Node::Shift(op, a, k) => Node::Shift(*op, self.find(*a), *k),
+            Node::Wide(lane, args) => Node::Wide(*lane, args.map(|a| self.find(a))),
         }
     }
 
@@ -76,6 +77,17 @@ impl RefGraph {
                 ..Facts::default()
             },
             Node::Val(_) => Facts::default(),
+            Node::Wide(lane, args) => {
+                let e = |a: &Id| {
+                    f(a).word
+                        .map_or(Expr::Val(recant_mir::ir::Value(0)), Expr::Lit)
+                };
+                let e = Expr::Wide(*lane, Box::new(args.each_ref().map(e)));
+                Facts {
+                    word: eval(&e, &|_| None),
+                    ..Facts::default()
+                }
+            }
             Node::Bin(op, a, b) => {
                 let (fa, fb) = (f(a), f(b));
                 let both = |g: &Option<Guard>, h: &Option<Guard>| match (g, h) {
@@ -209,6 +221,7 @@ impl RefGraph {
             }
             Expr::Not(a) => Node::Not(self.add_expr(a)),
             Expr::Shift(op, a, k) => Node::Shift(*op, self.add_expr(a), *k),
+            Expr::Wide(lane, args) => Node::Wide(*lane, args.each_ref().map(|a| self.add_expr(a))),
         };
         self.add(n)
     }

@@ -47,7 +47,7 @@ fn three_mistakes_in_three_procedures() {
     assert_eq!(
         human_all(&ds, &src),
         "21:1: R-SYN-001 syntax: expected \"assert\", \"burn\", \"call\", \"for\", \"from\", \"if\", \"in_end\", \"in_exch\", \"let\", \"local\", \"match\", \"out_commit\", \"park\", \"parkz\", \"skip\", \"uncall\", \"wake\", \"wakez\", \"with\" or identifier, found `procedure`\n\
-         22:9: R-SYN-001 syntax: expected \"!\", \"(\", \"-\", \"declassify\", \"len\", \"m\", \"old\", \"~\", byte string literal, character literal, identifier or number, found `+=`\n\
+         22:9: R-SYN-001 syntax: expected \"!\", \"(\", \"-\", \"declassify\", \"len\", \"m\", \"old\", \"sdiv64\", \"smulhi64\", \"srem64\", \"udiv64\", \"umulhi64\", \"urem64\", \"~\", byte string literal, character literal, identifier or number, found `+=`\n\
          28:3: R-SYN-001 syntax: expected identifier, found `loop`\n"
     );
 }

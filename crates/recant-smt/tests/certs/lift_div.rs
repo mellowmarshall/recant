@@ -40,6 +40,7 @@ pub(crate) fn each_expr(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
             each_expr(a, f);
             each_expr(b, f);
         }
+        ExprKind::Wide(_, args) => args.iter_mut().for_each(|a| each_expr(a, f)),
         ExprKind::Lit(_) | ExprKind::Var(_) => {}
     }
 }

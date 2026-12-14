@@ -386,6 +386,7 @@ pub fn expr(e: &Expr, read: &dyn Fn(Value) -> Option<T>) -> Option<T> {
         Expr::Lit(k) => T::Const(*k),
         Expr::Val(v) => read(*v)?,
         Expr::Bin(op, _, _) if op.is_partial() => return None,
+        Expr::Wide(..) => return None,
         Expr::Bin(op, a, b) => bin(*op, &expr(a, read)?, &expr(b, read)?),
         Expr::Not(a) => not(&expr(a, read)?),
         Expr::Shift(op, a, k) => shift(*op, &expr(a, read)?, *k),

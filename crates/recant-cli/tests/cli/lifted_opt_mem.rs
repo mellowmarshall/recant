@@ -262,6 +262,7 @@ fn constant_off(m: &Module) -> Module {
             }
             Expr::Bin(_, a, b) => bump(a) || bump(b),
             Expr::Not(a) => bump(a),
+            Expr::Wide(_, args) => args.iter_mut().any(bump),
             Expr::Val(_) => false,
         }
     }

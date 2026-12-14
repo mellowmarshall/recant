@@ -202,6 +202,9 @@ fn expr(e: &Expr, map: &HashMap<String, String>) -> Expr {
         }
         ExprKind::Not(a) => ExprKind::Not(Box::new(expr(a, map))),
         ExprKind::Shift(op, a, k) => ExprKind::Shift(*op, Box::new(expr(a, map)), *k),
+        ExprKind::Wide(lane, args) => {
+            ExprKind::Wide(*lane, Box::new(args.each_ref().map(|a| expr(a, map))))
+        }
     };
     Expr { kind, span: e.span }
 }

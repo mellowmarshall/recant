@@ -3,7 +3,7 @@
 //! same lines and tokens reads the same.
 
 use crate::ir::{
-    BinOp, Block, Dir, Expr, Fork, Instr, Label, Link, MemOp, Module, Proc, Region, ShiftOp,
+    BinOp, Block, Dir, Expr, Fork, Instr, Label, Lane, Link, MemOp, Module, Proc, Region, ShiftOp,
     UpdateOp, Value,
 };
 use crate::print::{FLAG_OPS, MEM, RUN, flag_op};
@@ -144,6 +144,18 @@ impl<'t> Line<'t> {
         }
         if t.starts_with('%') {
             return Ok(Expr::Val(Value(Self::num(t, "%", "a value")?)));
+        }
+        if let Some(lane) = Lane::all().find(|l| l.spelling() == t) {
+            self.eat("(")?;
+            let a0 = self.expr()?;
+            self.eat(",")?;
+            let a1 = self.expr()?;
+            self.eat(",")?;
+            let b0 = self.expr()?;
+            self.eat(",")?;
+            let b1 = self.expr()?;
+            self.eat(")")?;
+            return Ok(Expr::Wide(lane, Box::new([a0, a1, b0, b1])));
         }
         if t != "(" {
             return Ok(Expr::Lit(Self::num(t, "", "an expression")?));

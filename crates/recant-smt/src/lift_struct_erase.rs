@@ -202,6 +202,7 @@ fn reads(e: &Expr, out: &mut Vec<String>) {
             reads(b, out);
         }
         ExprKind::Not(a) | ExprKind::Shift(_, a, _) => reads(a, out),
+        ExprKind::Wide(_, args) => args.iter().for_each(|a| reads(a, out)),
     }
 }
 
@@ -244,6 +245,7 @@ fn term(r: &Run, e: &Expr) -> Option<Expr> {
             kind: ExprKind::Shift(*op, Box::new(term(r, a)?), *k),
             span: Default::default(),
         },
+        ExprKind::Wide(..) => return None,
     })
     .filter(|t| ops::size(t) <= MAX_TERM)
 }

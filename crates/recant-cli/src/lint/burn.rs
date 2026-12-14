@@ -305,6 +305,9 @@ fn same_expr(a: &Expr, b: &Expr) -> bool {
             a == b && same_expr(al, bl) && same_expr(ar, br)
         }
         (ExprKind::Shift(a, x, n), ExprKind::Shift(b, y, k)) => a == b && n == k && same_expr(x, y),
+        (ExprKind::Wide(a, x), ExprKind::Wide(b, y)) => {
+            a == b && x.iter().zip(y.iter()).all(|(x, y)| same_expr(x, y))
+        }
         _ => false,
     }
 }
@@ -326,5 +329,11 @@ fn mir_expr(expr: &Expr, read: &mut impl FnMut(&str) -> Option<u32>) -> Option<M
             Box::new(mir_expr(b, read)?),
         ),
         ExprKind::Shift(op, x, n) => MirExpr::Shift(*op, Box::new(mir_expr(x, read)?), *n),
+        ExprKind::Wide(lane, args) => {
+            let [a0, a1, b0, b1] = &**args;
+            let args = [a0, a1, b0, b1].map(|a| mir_expr(a, read));
+            let [a0, a1, b0, b1] = args;
+            MirExpr::Wide(*lane, Box::new([a0?, a1?, b0?, b1?]))
+        }
     })
 }

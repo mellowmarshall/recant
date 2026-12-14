@@ -35,6 +35,7 @@ pub fn size(e: &Expr) -> usize {
         Expr::Lit(_) | Expr::Val(_) => 1,
         Expr::Bin(_, a, b) => 1 + size(a) + size(b),
         Expr::Not(a) | Expr::Shift(_, a, _) => 1 + size(a),
+        Expr::Wide(_, args) => 1 + args.iter().map(size).sum::<usize>(),
     }
 }
 
@@ -57,6 +58,10 @@ pub fn term(g: &EGraph, best: &Best, n: &Node) -> Option<Expr> {
         }
         Node::Not(a) => Expr::Not(of(a)?),
         Node::Shift(op, a, k) => Expr::Shift(*op, of(a)?, *k),
+        Node::Wide(lane, args) => {
+            let [a0, a1, b0, b1] = args;
+            Expr::Wide(*lane, Box::new([*of(a0)?, *of(a1)?, *of(b0)?, *of(b1)?]))
+        }
     })
 }
 
@@ -94,6 +99,13 @@ fn term_from_vec(
             let ba = best[g.find(*a)].as_ref()?;
             (Expr::Shift(*op, Box::new(ba.2.clone()), *k), 1 + ba.1)
         }
+        Node::Wide(lane, args) => {
+            let [a0, a1, b0, b1] = args.map(|a| best[g.find(a)].as_ref());
+            let (a0, a1, b0, b1) = (a0?, a1?, b0?, b1?);
+            let size = 1 + a0.1 + a1.1 + b0.1 + b1.1;
+            let args = [a0, a1, b0, b1].map(|b| b.2.clone());
+            (Expr::Wide(*lane, Box::new(args)), size)
+        }
     })
 }
 
@@ -130,6 +142,11 @@ fn cheapest_vec(g: &EGraph, cap: u32) -> Vec<Option<(u32, usize, Expr)>> {
                         Node::Not(x) | Node::Shift(_, x, _) => {
                             let cx = g.find(*x);
                             best[cx].is_some() && changed_at[cx] > last_seen
+                        }
+                        Node::Wide(_, args) => {
+                            let cs = args.map(|x| g.find(x));
+                            cs.iter().all(|c| best[*c].is_some())
+                                && cs.iter().any(|c| changed_at[*c] > last_seen)
                         }
                     };
                     if !dirty {

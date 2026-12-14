@@ -6,7 +6,7 @@
 //! [`ShiftOp`], [`MemOp`]), which are core.bend's `Op` and `Exp` constructors, so no
 //! operator list is restated here.
 
-pub use recant_ast::ast::{BinOp, MemOp, ShiftOp, UpdateOp};
+pub use recant_ast::ast::{BinOp, Lane, MemOp, ShiftOp, UpdateOp, WideOp};
 use std::sync::Arc;
 
 /// An SSA value of a procedure: defined once, consumed once.
@@ -51,6 +51,8 @@ pub enum Expr {
     Not(Box<Expr>),
     /// A shift by a constant.
     Shift(ShiftOp, Box<Expr>, u32),
+    #[doc = "One lane of a 64-bit operation on the lane pairs `(a.lo, a.hi)` and `(b.lo, b.hi)`, in that order."]
+    Wide(Lane, Box<[Expr; 4]>),
 }
 
 impl Expr {
@@ -64,6 +66,7 @@ impl Expr {
                 b.each_value(f);
             }
             Expr::Not(a) | Expr::Shift(_, a, _) => a.each_value(f),
+            Expr::Wide(_, args) => args.iter().for_each(|a| a.each_value(f)),
         }
     }
 
@@ -72,13 +75,24 @@ impl Expr {
         match self {
             Self::Bin(op, a, b) => matches(*op) || a.any_bin(matches) || b.any_bin(matches),
             Self::Not(a) | Self::Shift(_, a, _) => a.any_bin(matches),
+            Self::Wide(_, args) => args.iter().any(|a| a.any_bin(matches)),
+            Self::Lit(_) | Self::Val(_) => false,
+        }
+    }
+
+    #[doc = "Whether the expression contains a 64-bit lane operation that matches the predicate."]
+    pub fn any_wide(&self, matches: impl Fn(WideOp) -> bool + Copy) -> bool {
+        match self {
+            Self::Wide(lane, args) => matches(lane.op) || args.iter().any(|a| a.any_wide(matches)),
+            Self::Bin(_, a, b) => a.any_wide(matches) || b.any_wide(matches),
+            Self::Not(a) | Self::Shift(_, a, _) => a.any_wide(matches),
             Self::Lit(_) | Self::Val(_) => false,
         }
     }
 
     #[doc = "Whether evaluation can stop with an arithmetic assertion."]
     pub fn can_assert(&self) -> bool {
-        self.any_bin(BinOp::is_partial)
+        self.any_bin(BinOp::is_partial) || self.any_wide(WideOp::is_partial)
     }
 
     /// Does the expression read `v`?

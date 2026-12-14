@@ -90,7 +90,7 @@ fn rejected(src: &str, out: &Temp, diagnostic: Option<&str>) {
 }
 
 #[test]
-fn bindgen_go_preserves_raw_memory_and_wide_division_diagnostics() {
+fn bindgen_go_refuses_raw_memory_wide_division_and_high_products() {
     let out = Temp::with("go-rejected.go", "sentinel");
     for (src, diagnostic) in [
         (
@@ -104,18 +104,18 @@ fn bindgen_go_preserves_raw_memory_and_wide_division_diagnostics() {
     ] {
         rejected(src, &out, Some(diagnostic));
     }
-    for (ty, ops) in [("u64", ["/", "%"]), ("i64", ["/$", "%$"])] {
+    for (ty, ops) in [("u64", ["/", "%", "*^"]), ("i64", ["/$", "%$", "*^$"])] {
         for op in ops {
             let src = format!(
                 "edition \"2027\"\na: {ty}\nb: {ty}\nout: {ty}\nfn main() {{ out += a {op} b }}"
             );
             let file = Temp::with("go-wide-division.rc", &src);
             let result = recant(&["check", file.path().to_str().unwrap()]);
-            assert_eq!(result.code, Exit::Diagnostics, "{result:?}");
+            assert_eq!(result.code, Exit::Ok, "{result:?}");
             rejected(
                 &src,
                 &out,
-                Some("operator is unavailable on 64-bit operands"),
+                Some("64-bit division and high products are not supported in host bindings"),
             );
         }
     }

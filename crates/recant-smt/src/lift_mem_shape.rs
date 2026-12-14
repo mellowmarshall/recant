@@ -86,6 +86,7 @@ fn expr_mentions(e: &Expr, names: &HashSet<&str>) -> bool {
         ExprKind::Var(n) => names.contains(n.text.as_str()),
         ExprKind::Bin(_, a, b) => expr_mentions(a, names) || expr_mentions(b, names),
         ExprKind::Not(a) | ExprKind::Shift(_, a, _) => expr_mentions(a, names),
+        ExprKind::Wide(_, args) => args.iter().any(|a| expr_mentions(a, names)),
     }
 }
 

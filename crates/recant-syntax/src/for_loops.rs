@@ -339,6 +339,7 @@ pub(crate) fn expr_reads(expr: &Expr, reads: &mut HashSet<String>) {
             expr_reads(b, reads);
         }
         ExprKind::Not(a) | ExprKind::Shift(_, a, _) => expr_reads(a, reads),
+        ExprKind::Wide(_, args) => args.iter().for_each(|a| expr_reads(a, reads)),
         ExprKind::Lit(_) => {}
     }
 }

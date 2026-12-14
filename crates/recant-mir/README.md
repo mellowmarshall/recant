@@ -67,7 +67,18 @@ Differences from RSSA, chosen for Recant:
    fuel and loop budget, which count loop nesting and loop iterations.
 3. **Expressions are trees** over values and literals, as core `Exp`.
    RSSA's operands are simple; splitting an expression into steps needs
-   clean temporaries, which is a backend matter (#30).
+   clean temporaries, which is a backend matter (#30). One node has no
+   core `Exp` form: a **lane** `udiv64.lo(a0, a1, b0, b1)` (#2087) is one
+   32-bit lane (`lo` or `hi`) of a 64-bit operation on the lane pairs
+   `a1:a0` and `b1:b0`: `udiv64`, `urem64`, `sdiv64`, `srem64` or the high
+   64 bits of the 128-bit product, `umulhi64` and `smulhi64`
+   (`recant_ast::ast::Lane::word`). A zero divisor, and `sdiv64` or
+   `srem64` of the signed minimum by -1, stop with `SAssert`, as the 32-bit
+   `/`, `%`, `/$` and `%$` do. The interpreter and native code compute it
+   in one 64-bit operation; the SMT encoding reads it as `bvudiv`,
+   `bvurem`, `bvsdiv`, `bvsrem` or the high half of a 128-bit `bvmul` on
+   the joined words; PISA-T unrolls a 64-step restoring division, or
+   selects the 16-bit digit product tree of the high half.
 4. **One value list per fork.** Both labels of a fork pass the same values;
    RSSA writes a list for each label.
 

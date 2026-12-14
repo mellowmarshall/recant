@@ -56,6 +56,7 @@ fn literals(code: &[Instr]) -> Vec<u32> {
                 walk(b, out);
             }
             Expr::Not(a) | Expr::Shift(_, a, _) => walk(a, out),
+            Expr::Wide(_, args) => args.iter().for_each(|a| walk(a, out)),
         }
     }
     let mut out = Vec::new();

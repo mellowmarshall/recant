@@ -1,7 +1,7 @@
 use crate::vars::Vars;
 use crate::wide_forms::SIGN;
 use crate::wide_lift::{joined, unbiased};
-use recant_mir::ir::{BinOp, Expr, ShiftOp};
+use recant_mir::ir::{BinOp, Expr, ShiftOp, WideOp};
 
 fn signed(e: &Expr, vars: &Vars) -> Result<String, String> {
     match e {
@@ -37,7 +37,15 @@ pub(crate) fn c(e: &Expr, vars: &Vars) -> Result<String, String> {
         Expr::Wide(lane, args) => {
             let [a0, a1, b0, b1] = &**args;
             let (a, b) = (joined(a0, a1, vars)?, joined(b0, b1, vars)?);
-            let x = format!("rc_{}({a}, {b})", lane.op.spelling());
+            let f = match lane.op {
+                WideOp::Div => "rc_udiv64",
+                WideOp::Rem => "rc_urem64",
+                WideOp::SDiv => "rc_sdiv64",
+                WideOp::SRem => "rc_srem64",
+                WideOp::MulHi => "rc_umulhi64",
+                WideOp::SMulHi => "rc_smulhi64",
+            };
+            let x = format!("{f}({a}, {b})");
             match lane.hi {
                 true => format!("(uint32_t)({x} >> 32)"),
                 false => format!("(uint32_t){x}"),

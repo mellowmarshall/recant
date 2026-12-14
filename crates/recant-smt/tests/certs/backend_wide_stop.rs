@@ -29,7 +29,7 @@ fn a_target_changed_before_a_division_stop_is_refuted_by_the_whole_run_backend()
     let Outcome::Refuted(cex) = outcome(&cert) else {
         panic!("{}: not refuted", cert.name);
     };
-    let word = |id: &str| cex.iter().find(|(k, _)| k == id).map(|(_, v)| v.clone());
+    let word = |id: &str| cex.iter().find(|(k, _)| k == id).map(|(_, v)| *v);
     assert_eq!(word("x2"), Some(Val::Bv(0)), "a zero divisor: {cex:?}");
     assert_eq!(word("x3"), Some(Val::Bv(0)), "a zero divisor: {cex:?}");
 }

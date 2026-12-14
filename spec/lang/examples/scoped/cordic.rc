@@ -1,0 +1,396 @@
+//! Fixed-point CORDIC with zero erasure, bit-exact with
+//! `recant_workloads::cordic`: vectoring mode, the magnitude and angle of a
+//! Q16.16 vector (`cordic_vector`, as `cordic::vector`), and rotation mode,
+//! a Q16.16 vector turned by a Q16.16 angle (`cordic_rotate`, as
+//! `cordic::rotate`) and the cosine and sine of an angle (`cordic_cos_sin`,
+//! as `cordic::cos_sin`). Both modes run 20 steps on a vector with 16 guard
+//! bits (units of 2^-32) and an angle in units of 2^-32 rad, then multiply
+//! by the inverse gain once. A step adds a floor-shifted copy of each
+//! component to the other. With its direction bit and its copy of `x` kept,
+//! the step is a reversible update: `recant` restores `y` from the kept
+//! copy, then `x` from `y`. Each procedure fills a zero `CordicWork` with
+//! these and keeps it, so each step runs once: the caller uncomputes the
+//! work with `recant`, or as the setup of a `with` whose body reads the
+//! outputs, which runs each step once more.
+edition "2027"
+
+/// `round(atan(2^-i) * 2^32)` for the 20 steps, half up.
+const CORDIC_ATAN: [i64; 20] = [3373259426, 1991351318, 1052175346, 534100635, 268086748, 134174063, 67103403, 33553749, 16777131, 8388597, 4194303, 2097152, 1048576, 524288, 262144, 131072, 65536, 32768, 16384, 8192]
+/// `round(pi / 2 * 2^32)`, half up.
+const CORDIC_HALF_PI: i64 = 6746518852
+/// `round(2^40 / K)`, half up: the inverse of the gain `K` of the 20 steps.
+const CORDIC_INV_GAIN: i64 = 667681663044
+
+/// Reference `q16::wrap_angle`: `a` wrapped into `[-PI, PI)`, `PI = 205887`
+/// (Q16.16).
+const fn cordic_wrap_ref(a: i32) -> i32 {
+  ((a as i64) - 411774 * ((a as i64) + 205887).div_euclid(411774)) as i32
+}
+
+/// Reference `round_shift(v * INV_GAIN, 56)` of `q16`: the component `v`
+/// (units of 2^-32) times `1 / K`, rounded half up to Q16.16.
+const fn cordic_scale_ref(v: i64) -> i64 {
+  let w = (v as u64).widening_mul(CORDIC_INV_GAIN as u64)
+  let hi = w.1.wrapping_sub(((v <$ 0) as u64) * (CORDIC_INV_GAIN as u64))
+  (((hi << 8) | (w.0 >> 56)) + ((w.0 >> 55) & 1)) as i64
+}
+
+/// Reference `cordic::vector`: the magnitude and angle of `(x, y)` (Q16.16).
+const fn cordic_vector_ref(x: i32, y: i32) -> (i64, i32) {
+  let mut vx: i64 = (x as i64) << 16
+  let mut vy: i64 = (y as i64) << 16
+  let mut z: i64 = 0
+  if x <$ 0 {
+    let t = vx
+    if y >=$ 0 {
+      vx = vy
+      vy = 0 - t
+      z = CORDIC_HALF_PI
+    } else {
+      vx = 0 - vy
+      vy = t
+      z = 0 - CORDIC_HALF_PI
+    }
+  }
+  for i in 0..20 {
+    let dx = vy >>$ i
+    let dy = vx >>$ i
+    if vy >=$ 0 {
+      vx += dx
+      vy -= dy
+      z += CORDIC_ATAN[i]
+    } else {
+      vx -= dx
+      vy += dy
+      z -= CORDIC_ATAN[i]
+    }
+  }
+  if x == 0 && y == 0 {
+    (0, 0)
+  } else {
+    (cordic_scale_ref(vx), cordic_wrap_ref(((z >>$ 16) + ((z >>$ 15) & 1)) as i32))
+  }
+}
+
+/// Reference `cordic::rotate`: `(x, y)` turned by the angle `t` (Q16.16).
+const fn cordic_rotate_ref(x: i32, y: i32, t: i32) -> (i64, i64) {
+  let mut vx: i64 = (x as i64) << 16
+  let mut vy: i64 = (y as i64) << 16
+  let mut z: i64 = (cordic_wrap_ref(t) as i64) << 16
+  if z >$ CORDIC_HALF_PI {
+    let u = vx
+    vx = 0 - vy
+    vy = u
+    z -= CORDIC_HALF_PI
+  } else if z <$ 0 - CORDIC_HALF_PI {
+    let u = vx
+    vx = vy
+    vy = 0 - u
+    z += CORDIC_HALF_PI
+  }
+  for i in 0..20 {
+    let dx = vy >>$ i
+    let dy = vx >>$ i
+    if z >=$ 0 {
+      vx -= dx
+      vy += dy
+      z -= CORDIC_ATAN[i]
+    } else {
+      vx += dx
+      vy -= dy
+      z += CORDIC_ATAN[i]
+    }
+  }
+  (cordic_scale_ref(vx), cordic_scale_ref(vy))
+}
+
+const assert cordic_wrap_ref(2147483647) == 82237 && cordic_wrap_ref(-2147483648) == -82238 && cordic_wrap_ref(205887) == -205887
+const assert cordic_vector_ref(1310720, 655360) == (1465430, 30386) && cordic_vector_ref(-2147483648, -2147483648) == (3037000500, -154416)
+const assert cordic_vector_ref(0, 0) == (0, 0) && cordic_vector_ref(-65536, 0) == (65536, -205887)
+const assert cordic_rotate_ref(65536, 0, 0) == (65536, 0) && cordic_rotate_ref(65536, 0, 102944) == (0, 65536) && cordic_rotate_ref(65536, 0, 205887) == (-65536, 0)
+const assert CORDIC_INV_GAIN == 155 * 4294967296 + 29933 * 65536 + 43076
+const assert cordic_rotate_ref(2147483647, -2147483648, 51472) == (3037000499, 6611) && cordic_rotate_ref(65536, 0, 2147483647) == (20364, 62292)
+
+/// A 64-bit value as two words: the low word `lo` and the signed high word
+/// `hi`.
+struct CordicQ { lo: u32, hi: i32 }
+/// The CORDIC vector `x`, `y` (units of 2^-32) and angle `z` (2^-32 rad).
+struct CordicVec { x: CordicQ, y: CordicQ, z: CordicQ }
+/// The copies `x >> i` that the 20 steps keep: `ki` for step `i`.
+struct CordicKeep { k0: CordicQ, k1: CordicQ, k2: CordicQ, k3: CordicQ, k4: CordicQ, k5: CordicQ, k6: CordicQ, k7: CordicQ, k8: CordicQ, k9: CordicQ, k10: CordicQ, k11: CordicQ, k12: CordicQ, k13: CordicQ, k14: CordicQ, k15: CordicQ, k16: CordicQ, k17: CordicQ, k18: CordicQ, k19: CordicQ }
+/// The work of one CORDIC run: the vector `v`, the direction bits `d` (bit
+/// `i` set when step `i` turned the vector counterclockwise), the kept
+/// copies `k` and, in rotation mode, the wrapped angle `a` (Q16.16).
+struct CordicWork { v: CordicVec, d: u32, k: CordicKeep, a: i32 }
+
+/// The words of `cordic_round`: the sign `sg` of a component `v`,
+/// `|v| = uh * 2^32 + ul`, the partial sums `al`, `bl`, `cl`, `dl` (low
+/// words) and `sh` (high word), and the product parts `ew`, `fw` and `tw`.
+struct CordicRound { sg: u32, ul: u32, uh: u32, al: u32, bl: u32, ew: u32, fw: u32, tw: u32, cl: u32, dl: u32, sh: u32 }
+
+/// Step `I` with `A = round(atan(2^-I) * 2^32)` in the direction of bit `I`
+/// of `d`: when it is set, `(x, y)` becomes `(x - (y >> I), y + (x >> I))`
+/// and `z` loses `A`; else `(x + (y >> I), y - (x >> I))` and `z` gains `A`.
+/// `>>` is the arithmetic shift (floor). `k` (zero) keeps `x >> I`.
+#[budget(erased_bits <= 0)]
+fn cordic_turn<const I: u32, const A: u32>(v: &mut CordicVec, d: &u32, k: &mut CordicQ) {
+  k.lo ^= (v.x.lo >> I) | (((v.x.hi as u32) << 1) << (31 - I))
+  k.hi ^= v.x.hi >>$ I
+  if ((d >> I) & 1) != 0 {
+    v.x.hi -= (v.y.hi >>$ I) + ((v.x.lo < ((v.y.lo >> I) | (((v.y.hi as u32) << 1) << (31 - I)))) as i32)
+    v.x.lo -= ((v.y.lo >> I) | (((v.y.hi as u32) << 1) << (31 - I)))
+    v.y.hi += k.hi + (((v.y.lo + k.lo) < k.lo) as i32)
+    v.y.lo += k.lo
+    v.z.hi -= (v.z.lo < A) as i32
+    v.z.lo -= A
+  } else {
+    v.x.hi += (v.y.hi >>$ I) + (((v.x.lo + ((v.y.lo >> I) | (((v.y.hi as u32) << 1) << (31 - I)))) < ((v.y.lo >> I) | (((v.y.hi as u32) << 1) << (31 - I)))) as i32)
+    v.x.lo += ((v.y.lo >> I) | (((v.y.hi as u32) << 1) << (31 - I)))
+    v.y.hi -= k.hi + ((v.y.lo < k.lo) as i32)
+    v.y.lo -= k.lo
+    v.z.hi += ((v.z.lo + A) < A) as i32
+    v.z.lo += A
+  }
+}
+
+/// Vectoring step `I`: sets bit `I` of `d` when `y < 0`, then turns toward
+/// the x axis with `cordic_turn`.
+#[budget(erased_bits <= 0)]
+fn cordic_vstep<const I: u32, const A: u32>(v: &mut CordicVec, d: &mut u32, k: &mut CordicQ) {
+  d ^= ((v.y.hi as u32) >> 31) << I
+  cant cordic_turn::<I, A>(v, d, k)
+}
+
+/// Rotation step `I`: sets bit `I` of `d` when `z >= 0`, then turns toward
+/// `z = 0` with `cordic_turn`.
+#[budget(erased_bits <= 0)]
+fn cordic_rstep<const I: u32, const A: u32>(v: &mut CordicVec, d: &mut u32, k: &mut CordicQ) {
+  d ^= (~(v.z.hi as u32) >> 31) << I
+  cant cordic_turn::<I, A>(v, d, k)
+}
+
+/// The 20 vectoring steps of `cordic::vector` on the vector of `w`.
+#[budget(erased_bits <= 0)]
+fn cordic_vector_steps(w: &mut CordicWork) {
+  cant cordic_vstep::<0, (CORDIC_ATAN[0] as u32)>(&mut w.v, &mut w.d, &mut w.k.k0)
+  cant cordic_vstep::<1, (CORDIC_ATAN[1] as u32)>(&mut w.v, &mut w.d, &mut w.k.k1)
+  cant cordic_vstep::<2, (CORDIC_ATAN[2] as u32)>(&mut w.v, &mut w.d, &mut w.k.k2)
+  cant cordic_vstep::<3, (CORDIC_ATAN[3] as u32)>(&mut w.v, &mut w.d, &mut w.k.k3)
+  cant cordic_vstep::<4, (CORDIC_ATAN[4] as u32)>(&mut w.v, &mut w.d, &mut w.k.k4)
+  cant cordic_vstep::<5, (CORDIC_ATAN[5] as u32)>(&mut w.v, &mut w.d, &mut w.k.k5)
+  cant cordic_vstep::<6, (CORDIC_ATAN[6] as u32)>(&mut w.v, &mut w.d, &mut w.k.k6)
+  cant cordic_vstep::<7, (CORDIC_ATAN[7] as u32)>(&mut w.v, &mut w.d, &mut w.k.k7)
+  cant cordic_vstep::<8, (CORDIC_ATAN[8] as u32)>(&mut w.v, &mut w.d, &mut w.k.k8)
+  cant cordic_vstep::<9, (CORDIC_ATAN[9] as u32)>(&mut w.v, &mut w.d, &mut w.k.k9)
+  cant cordic_vstep::<10, (CORDIC_ATAN[10] as u32)>(&mut w.v, &mut w.d, &mut w.k.k10)
+  cant cordic_vstep::<11, (CORDIC_ATAN[11] as u32)>(&mut w.v, &mut w.d, &mut w.k.k11)
+  cant cordic_vstep::<12, (CORDIC_ATAN[12] as u32)>(&mut w.v, &mut w.d, &mut w.k.k12)
+  cant cordic_vstep::<13, (CORDIC_ATAN[13] as u32)>(&mut w.v, &mut w.d, &mut w.k.k13)
+  cant cordic_vstep::<14, (CORDIC_ATAN[14] as u32)>(&mut w.v, &mut w.d, &mut w.k.k14)
+  cant cordic_vstep::<15, (CORDIC_ATAN[15] as u32)>(&mut w.v, &mut w.d, &mut w.k.k15)
+  cant cordic_vstep::<16, (CORDIC_ATAN[16] as u32)>(&mut w.v, &mut w.d, &mut w.k.k16)
+  cant cordic_vstep::<17, (CORDIC_ATAN[17] as u32)>(&mut w.v, &mut w.d, &mut w.k.k17)
+  cant cordic_vstep::<18, (CORDIC_ATAN[18] as u32)>(&mut w.v, &mut w.d, &mut w.k.k18)
+  cant cordic_vstep::<19, (CORDIC_ATAN[19] as u32)>(&mut w.v, &mut w.d, &mut w.k.k19)
+}
+
+/// The 20 rotation steps of `cordic::rotate` on the vector of `w`.
+#[budget(erased_bits <= 0)]
+fn cordic_rotate_steps(w: &mut CordicWork) {
+  cant cordic_rstep::<0, (CORDIC_ATAN[0] as u32)>(&mut w.v, &mut w.d, &mut w.k.k0)
+  cant cordic_rstep::<1, (CORDIC_ATAN[1] as u32)>(&mut w.v, &mut w.d, &mut w.k.k1)
+  cant cordic_rstep::<2, (CORDIC_ATAN[2] as u32)>(&mut w.v, &mut w.d, &mut w.k.k2)
+  cant cordic_rstep::<3, (CORDIC_ATAN[3] as u32)>(&mut w.v, &mut w.d, &mut w.k.k3)
+  cant cordic_rstep::<4, (CORDIC_ATAN[4] as u32)>(&mut w.v, &mut w.d, &mut w.k.k4)
+  cant cordic_rstep::<5, (CORDIC_ATAN[5] as u32)>(&mut w.v, &mut w.d, &mut w.k.k5)
+  cant cordic_rstep::<6, (CORDIC_ATAN[6] as u32)>(&mut w.v, &mut w.d, &mut w.k.k6)
+  cant cordic_rstep::<7, (CORDIC_ATAN[7] as u32)>(&mut w.v, &mut w.d, &mut w.k.k7)
+  cant cordic_rstep::<8, (CORDIC_ATAN[8] as u32)>(&mut w.v, &mut w.d, &mut w.k.k8)
+  cant cordic_rstep::<9, (CORDIC_ATAN[9] as u32)>(&mut w.v, &mut w.d, &mut w.k.k9)
+  cant cordic_rstep::<10, (CORDIC_ATAN[10] as u32)>(&mut w.v, &mut w.d, &mut w.k.k10)
+  cant cordic_rstep::<11, (CORDIC_ATAN[11] as u32)>(&mut w.v, &mut w.d, &mut w.k.k11)
+  cant cordic_rstep::<12, (CORDIC_ATAN[12] as u32)>(&mut w.v, &mut w.d, &mut w.k.k12)
+  cant cordic_rstep::<13, (CORDIC_ATAN[13] as u32)>(&mut w.v, &mut w.d, &mut w.k.k13)
+  cant cordic_rstep::<14, (CORDIC_ATAN[14] as u32)>(&mut w.v, &mut w.d, &mut w.k.k14)
+  cant cordic_rstep::<15, (CORDIC_ATAN[15] as u32)>(&mut w.v, &mut w.d, &mut w.k.k15)
+  cant cordic_rstep::<16, (CORDIC_ATAN[16] as u32)>(&mut w.v, &mut w.d, &mut w.k.k16)
+  cant cordic_rstep::<17, (CORDIC_ATAN[17] as u32)>(&mut w.v, &mut w.d, &mut w.k.k17)
+  cant cordic_rstep::<18, (CORDIC_ATAN[18] as u32)>(&mut w.v, &mut w.d, &mut w.k.k18)
+  cant cordic_rstep::<19, (CORDIC_ATAN[19] as u32)>(&mut w.v, &mut w.d, &mut w.k.k19)
+}
+
+/// Fill the zero `r` with the words of `round_shift(v * INV_GAIN, 56)` of
+/// `q16`: the component `v` (units of 2^-32, `|v| < 2^48.3`) times `1 / K`,
+/// rounded half up to Q16.16, is `(r.sh << 8) | (r.dl >> 24)` with the sign
+/// `r.sg`. No product of a `v` in that range is a tie, so this is the
+/// rounded `|v| * INV_GAIN` with the sign of `v`. With `|v| = uh * 2^32 + ul`
+/// and `INV_GAIN = 155 * 2^32 + gl`, `gl = 29933 * 2^16 + 43076`, the
+/// rounded value is `(155 |v| + uh * gl + ((ul * gl) >> 32) + 2^23) >> 24`;
+/// each term is a 32-bit product or the high word of one, from 16-bit
+/// halves, and the sum below `2^56` takes the words `sh` and `dl`.
+#[budget(erased_bits <= 0)]
+fn cordic_round(v: &CordicQ, r: &mut CordicRound) {
+  r.sg ^= (v.hi as u32) >> 31
+  r.ul ^= (v.lo ^ (0 - r.sg)) + r.sg
+  r.uh ^= ((v.hi as u32) ^ (0 - r.sg)) + (r.sg & ((v.lo == 0) as u32))
+  r.al ^= r.ul * 155
+  r.bl ^= r.al + r.uh * 1961732164
+  r.ew ^= (r.ul >> 16) * 43076
+  r.fw ^= (r.ul & 0xFFFF) * 29933
+  r.tw ^= (r.ul >> 16) * 29933 + (r.ew >> 16) + (r.fw >> 16) + (((r.ew & 0xFFFF) + (r.fw & 0xFFFF) + (((r.ul & 0xFFFF) * 43076) >> 16)) >> 16)
+  r.cl ^= r.bl + r.tw
+  r.dl ^= r.cl + 0x800000
+  r.sh ^= r.uh * 155 + (((r.ul >> 8) * 155 + (((r.ul & 0xFF) * 155) >> 8)) >> 24) + ((r.uh * 29933 + ((r.uh * 43076) >> 16)) >> 16) + ((r.bl < r.al) as u32) + ((r.cl < r.tw) as u32) + ((r.dl < 0x800000) as u32)
+}
+
+/// Add the component `v` (units of 2^-32) times `1 / K`, rounded half up to
+/// Q16.16 by `cordic_round`, to `o`.
+#[budget(erased_bits <= 0)]
+fn cordic_scale(v: &CordicQ, o: &mut i64) {
+  with {
+    let r: CordicRound
+    cant cordic_round(v, &mut r)
+  } do {
+    if r.sg != 0 {
+      o -= ((r.sh << 8) | (r.dl >> 24)) as i64
+    } else {
+      o += ((r.sh << 8) | (r.dl >> 24)) as i64
+    }
+  }
+}
+
+/// `cordic_scale` into a 32-bit `o`, for a component of at most `2^31 - 1`
+/// in Q16.16.
+#[budget(erased_bits <= 0)]
+fn cordic_scale32(v: &CordicQ, o: &mut i32) {
+  with {
+    let r: CordicRound
+    cant cordic_round(v, &mut r)
+  } do {
+    if r.sg != 0 {
+      o -= ((r.sh << 8) | (r.dl >> 24)) as i32
+    } else {
+      o += ((r.sh << 8) | (r.dl >> 24)) as i32
+    }
+  }
+}
+
+/// `w.a` (zero) gets `wrap_angle(t)` of `q16`, and `w.v.z` (zero) the angle
+/// left after the pre-rotation of `cordic::rotate`: `w.a * 2^16`, less
+/// `HALF_PI` when `w.a > 102943` (above `HALF_PI`) and plus `HALF_PI` when
+/// `w.a < -102943`. With `u = t + 2^31`, `(u >> 16) * 10430 >> 16` is
+/// `floor(u / 411774)` or up to 2 below it, and `2^31 mod 411774 = 82238`,
+/// so `u` less that many turns plus `123649` is the wrapped angle plus `PI`,
+/// up to three turns above it.
+#[budget(erased_bits <= 0)]
+fn cordic_start(t: &i32, w: &mut CordicWork) {
+  with {
+    let uw: u32 = (t as u32) ^ 0x80000000
+    let rw: u32 = uw - (((uw >> 16) * 10430) >> 16) * 411774 + 123649
+    let sw: u32 = rw - ((rw >= 823548) as u32) * 823548
+  } do {
+    w.a ^= ((sw - ((sw >= 411774) as u32) * 411774) as i32) - 205887
+  }
+  w.v.z.lo ^= (w.a as u32) << 16
+  w.v.z.hi ^= w.a >>$ 16
+  if w.a >$ 102943 {
+    w.v.z.hi -= (CORDIC_HALF_PI >>$ 32) as i32 + ((w.v.z.lo < (CORDIC_HALF_PI as u32)) as i32)
+    w.v.z.lo -= CORDIC_HALF_PI as u32
+  } else if w.a <$ -102943 {
+    w.v.z.hi += (CORDIC_HALF_PI >>$ 32) as i32 + (((w.v.z.lo + (CORDIC_HALF_PI as u32)) < (CORDIC_HALF_PI as u32)) as i32)
+    w.v.z.lo += CORDIC_HALF_PI as u32
+  }
+}
+
+/// CORDIC vectoring mode that keeps its work, bit-exact with
+/// `recant_workloads::cordic::vector`: adds the magnitude of the Q16.16
+/// vector `(x, y)` (Q16.16, in an `i64`) to `mag` and its angle in
+/// `[-PI, PI)` (Q16.16 rad, `PI = 205887`) to `ang`; `(0, 0)` gives 0 and 0.
+/// It pre-rotates `(x, y)` into the right half plane by an exact
+/// quarter turn, runs the 20 steps toward the x axis, scales `x` by `1 / K`
+/// and rounds and wraps `z`. Requires `w` all zero (not checked: a non-zero
+/// work gives other outputs, still with no bit erased; a `let` work in a
+/// `with` is zero). The inputs are kept. The caller uncomputes `w` and the
+/// outputs together, with `recant cordic_vector` or as the setup of a `with`
+/// whose body reads the outputs.
+#[budget(erased_bits <= 0)]
+fn cordic_vector(x: &i32, y: &i32, w: &mut CordicWork, mag: &mut i64, ang: &mut i32) {
+  if x <$ 0 {
+    if y >=$ 0 {
+      w.v.x.lo ^= (y as u32) << 16
+      w.v.x.hi ^= y >>$ 16
+      w.v.y.lo ^= 0 - ((x as u32) << 16)
+      w.v.y.hi ^= (0 - (x >>$ 16)) - ((((x as u32) << 16) != 0) as i32)
+      w.v.z.lo ^= CORDIC_HALF_PI as u32
+      w.v.z.hi ^= (CORDIC_HALF_PI >>$ 32) as i32
+    } else {
+      w.v.x.lo ^= 0 - ((y as u32) << 16)
+      w.v.x.hi ^= (0 - (y >>$ 16)) - ((((y as u32) << 16) != 0) as i32)
+      w.v.y.lo ^= (x as u32) << 16
+      w.v.y.hi ^= x >>$ 16
+      w.v.z.lo ^= (0 - CORDIC_HALF_PI) as u32
+      w.v.z.hi ^= ((0 - CORDIC_HALF_PI) >>$ 32) as i32
+    }
+  } else {
+    w.v.x.lo ^= (x as u32) << 16
+    w.v.x.hi ^= x >>$ 16
+    w.v.y.lo ^= (y as u32) << 16
+    w.v.y.hi ^= y >>$ 16
+  }
+  cant cordic_vector_steps(w)
+  cant cordic_scale(&w.v.x, mag)
+  if (x | y) != 0 {
+    with {
+      let rw: i32 = ((((w.v.z.hi as u32) << 16) | (w.v.z.lo >> 16)) + ((w.v.z.lo >> 15) & 1)) as i32
+    } do {
+      ang += rw - ((rw >=$ 205887) as i32) * 411774 + ((rw <$ -205887) as i32) * 411774
+    }
+  }
+}
+
+/// CORDIC rotation mode that keeps its work, bit-exact with
+/// `recant_workloads::cordic::rotate`: adds the Q16.16 vector `(x, y)`
+/// turned by the Q16.16 angle `t` (any `i32`, wrapped into `[-PI, PI)`
+/// first) to `(rx, ry)`, Q16.16 in `i64`s. It turns `(x, y)` by an exact
+/// quarter turn when the wrapped angle is beyond `pi / 2`, runs the 20
+/// steps toward `z = 0` and scales both components by `1 / K`. Requires
+/// `w` all zero, as `cordic_vector` does. The inputs are kept. The caller
+/// uncomputes `w` and the outputs together.
+#[budget(erased_bits <= 0)]
+fn cordic_rotate(x: &i32, y: &i32, t: &i32, w: &mut CordicWork, rx: &mut i64, ry: &mut i64) {
+  cant cordic_start(t, w)
+  if w.a >$ 102943 {
+    w.v.x.lo ^= 0 - ((y as u32) << 16)
+    w.v.x.hi ^= (0 - (y >>$ 16)) - ((((y as u32) << 16) != 0) as i32)
+    w.v.y.lo ^= (x as u32) << 16
+    w.v.y.hi ^= x >>$ 16
+  } else if w.a <$ -102943 {
+    w.v.x.lo ^= (y as u32) << 16
+    w.v.x.hi ^= y >>$ 16
+    w.v.y.lo ^= 0 - ((x as u32) << 16)
+    w.v.y.hi ^= (0 - (x >>$ 16)) - ((((x as u32) << 16) != 0) as i32)
+  } else {
+    w.v.x.lo ^= (x as u32) << 16
+    w.v.x.hi ^= x >>$ 16
+    w.v.y.lo ^= (y as u32) << 16
+    w.v.y.hi ^= y >>$ 16
+  }
+  cant cordic_rotate_steps(w)
+  cant cordic_scale(&w.v.x, rx)
+  cant cordic_scale(&w.v.y, ry)
+}
+
+/// The cosine and sine of the Q16.16 angle `t` that keep their work,
+/// bit-exact with `recant_workloads::cordic::cos_sin`: `cordic_rotate` of
+/// `(1, 0)`, its components added to `c` and `s` (Q16.16). Requires `w` all
+/// zero, as `cordic_vector` does. The angle is kept. The caller uncomputes
+/// `w` and the outputs together.
+#[budget(erased_bits <= 0)]
+fn cordic_cos_sin(t: &i32, w: &mut CordicWork, c: &mut i32, s: &mut i32) {
+  cant cordic_start(t, w)
+  w.v.x.hi ^= ((w.a <=$ 102943) && (w.a >=$ -102943)) as i32
+  w.v.y.hi ^= ((w.a >$ 102943) as i32) - ((w.a <$ -102943) as i32)
+  cant cordic_rotate_steps(w)
+  cant cordic_scale32(&w.v.x, c)
+  cant cordic_scale32(&w.v.y, s)
+}

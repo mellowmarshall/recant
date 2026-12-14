@@ -203,6 +203,18 @@ pub(super) const ENTRIES: &[Entry] = &[
         ],
     ),
     (
+        "tier2_stdlib_cordic_matches_recant_workloads_on_random_inputs_with_and_without_opt",
+        &[
+            (Emu, 63_000_000),
+            (Interp, 5_900_000),
+            (Query, 47_000_000),
+            (Egraph, 52_000),
+            (Parse, 73_000),
+            (Compile, 21_000_000),
+            (Child, 4),
+        ],
+    ),
+    (
         "tier2_app_grid_phasor_matches_recant_workloads_on_both_engines_with_and_without_opt",
         &[
             // #2046, #2056: eight frames of `spec/apps/grid_phasor.rc` on

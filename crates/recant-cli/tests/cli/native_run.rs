@@ -254,6 +254,46 @@ fn the_native_cache_is_private_and_rebuilds_a_bad_binary() {
 }
 
 #[test]
+fn the_native_cache_keys_the_compiler_command_and_the_portable_high_product_matches_mir() {
+    let file = spec("ed2027/wide_div_mul.rc");
+    let words =
+        "4294967295,4294967295,4294967295,4294967295,0,0,0,2147483648,4294967293,4294967295";
+    let store = format!("{words},0,0,0,0,0,0,0,0,0,0,0,0");
+    let args = [
+        "run",
+        file.as_str(),
+        "--engine",
+        "native",
+        "--store",
+        store.as_str(),
+    ];
+    let dir = tmp("cc-key");
+    let _ = std::fs::remove_dir_all(&dir);
+    let dir = tmp("cc-key");
+    let mir = recant(&["run", file.as_str(), "--store", store.as_str()]);
+    assert_eq!(mir.code, Exit::Ok, "{mir:?}");
+    let mut seen = 0;
+    for cc in ["cc", "cc -U__SIZEOF_INT128__"] {
+        let r = recant_native(&args, &dir, Some(cc));
+        assert_eq!(r.code, Exit::Ok, "{cc}: {r:?}");
+        assert_eq!(r.out, mir.out, "{cc}");
+        let built = std::fs::read_dir(&dir)
+            .expect("the temporary directory")
+            .filter_map(Result::ok)
+            .filter(|e| e.path().is_dir())
+            .flat_map(|d| {
+                std::fs::read_dir(d.path())
+                    .expect("the cache")
+                    .filter_map(Result::ok)
+            })
+            .filter(|e| e.file_name().len() == 16)
+            .count();
+        assert_eq!(built, seen + 1, "{cc}: a binary of its own");
+        seen = built;
+    }
+}
+
+#[test]
 fn run_native_builds_with_cc_from_the_environment() {
     let file = spec("examples/called_loop.rc");
     let args = ["run", file.as_str(), "--engine", "native", "--store", "0,3"];

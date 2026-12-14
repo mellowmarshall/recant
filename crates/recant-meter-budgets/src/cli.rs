@@ -189,13 +189,13 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_stdlib_fft_q15_matches_recant_workloads_for_every_length_with_and_without_opt",
         &[
-            (Emu, 360_000_000),
-            (Interp, 34_000_000),
-            (Query, 39_000_000),
-            (Egraph, 15_000),
-            (Parse, 300_000),
-            (Compile, 350_000_000),
-            (Child, 23),
+            (Emu, 270_000_000),
+            (Interp, 25_000_000),
+            (Query, 21_000_000),
+            (Egraph, 110_000),
+            (Parse, 810_000),
+            (Compile, 240_000_000),
+            (Child, 38),
         ],
     ),
     (
@@ -204,10 +204,10 @@ pub(super) const ENTRIES: &[Entry] = &[
             // #2046: eight frames of `spec/apps/grid_phasor.rc` on both
             // engines, one of them also with `--opt` (spent × 1.25, two
             // significant digits up)
-            (Emu, 38_000_000),
-            (Interp, 3_500_000),
-            (Parse, 310_000),
-            (Compile, 1_100_000),
+            (Emu, 14_000_000),
+            (Interp, 1_200_000),
+            (Parse, 410_000),
+            (Compile, 870_000),
             (Child, 12),
         ],
     ),

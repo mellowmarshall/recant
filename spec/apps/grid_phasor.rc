@@ -182,7 +182,8 @@ fn frame(key: &secret [u32; 8], nonce: &[u32; 3], seq: &u32, xr: &mut [i32; N]) 
     let xi: [i32; N]
     let yr: [i32; N]
     let yi: [i32; N]
-    cant fft::fft_q15::<N>(&xr, &xi, &mut yr, &mut yi)
+    let work: fft::FftWork<N>
+    cant fft::fft_q15_keep::<N>(&xr, &xi, &mut work, &mut yr, &mut yi)
     let bins: [u32; 4] = BINS
     let mag2: [u32; 4]
     cant fft::harmonic_mag2::<N, 4>(&yr, &yi, &bins, &mut mag2)

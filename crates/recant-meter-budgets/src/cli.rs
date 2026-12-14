@@ -208,4 +208,15 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Child, 12),
         ],
     ),
+    (
+        "tier2_stdlib_ekf_run_lines_pass_with_opt_on_both_engines",
+        &[
+            (Emu, 4_000_000),
+            (Interp, 18_000_000),
+            (Egraph, 560_000),
+            (Parse, 130_000),
+            (Compile, 530_000_000),
+            (Child, 2),
+        ],
+    ),
 ];

@@ -346,6 +346,8 @@ impl Kept {
         }
         let max_id = if values == 0 {
             None
+        } else if values > slots::MAX_DENSE_CAP {
+            Some(values - 1)
         } else if let Some(old_max) = info.value_cap.and_then(|c| c.checked_sub(1))
             && changed
                 .iter()

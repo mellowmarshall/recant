@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 pub(crate) type BlockTouched = Option<Arc<Vec<(usize, usize)>>>;
 
-const MAX_DENSE_CAP: usize = 4096;
+pub(super) const MAX_DENSE_CAP: usize = 4096;
 
 pub(super) fn dense_cap(values: usize, max_id: Option<usize>) -> Option<usize> {
     match max_id {

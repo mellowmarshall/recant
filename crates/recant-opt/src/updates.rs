@@ -307,13 +307,58 @@ fn run(
     };
     // the module the candidates rewrite, shared with `before`'s check
     let mut cur = Arc::new(m.clone());
-    let vars = m.vars.len();
-    let mut shapes: HashMap<(UpdateOp, Expr), Found> = HashMap::new();
+    let mut sweep = Sweep {
+        vars: m.vars.len(),
+        shapes: HashMap::new(),
+        log: &mut log,
+        seen,
+        accept,
+    };
     for place in Place::all(m) {
-        for k in 0..place.of(m).blocks.len() {
-            for at in (0..place.of(&cur).blocks[k].body.len()).rev() {
+        let Some(g) = guard else {
+            sweep.place(place, None, &mut cur, &mut before);
+            continue;
+        };
+        let (cur0, before0, len0) = (Arc::clone(&cur), before.clone(), sweep.log.len());
+        let deferred = sweep.place(place, Some((g, true)), &mut cur, &mut before);
+        if deferred || cfg!(debug_assertions) {
+            let ok = before
+                .check(&cur, place)
+                .0
+                .is_ok_and(|chk| g.allows(&chk, place));
+            debug_assert!(deferred || ok);
+            if !ok {
+                (cur, before) = (cur0, before0);
+                sweep.log.truncate(len0);
+                sweep.place(place, Some((g, false)), &mut cur, &mut before);
+            }
+        }
+    }
+    drop(before);
+    (Arc::unwrap_or_clone(cur), log)
+}
+
+struct Sweep<'a> {
+    vars: usize,
+    shapes: HashMap<(UpdateOp, Expr), Found>,
+    log: &'a mut Vec<Saturated>,
+    seen: &'a mut dyn FnMut(&Module, &Module),
+    accept: &'a mut dyn FnMut(&Module, &Module) -> bool,
+}
+
+impl Sweep<'_> {
+    fn place(
+        &mut self,
+        place: Place,
+        guard: Option<(&pipeline::FlagGuard, bool)>,
+        cur: &mut Arc<Module>,
+        before: &mut Costed,
+    ) -> bool {
+        let mut deferred = false;
+        for k in 0..place.of(cur).blocks.len() {
+            for at in (0..place.of(cur).blocks[k].body.len()).rev() {
                 let Some(Instr::Update { op, e, .. }) =
-                    place.of(&cur).blocks[k].body.get(at).cloned()
+                    place.of(cur).blocks[k].body.get(at).cloned()
                 else {
                     continue;
                 };
@@ -321,13 +366,15 @@ fn run(
                     continue;
                 }
                 let shape = Shape::of(&e);
-                let found = shapes
+                let vars = self.vars;
+                let found = self
+                    .shapes
                     .entry((op, shape.expr.clone()))
                     .or_insert_with(|| saturated(op, &shape.expr, vars));
                 let (stop, nodes) = (found.stop, found.nodes);
                 let choice = found.choice.as_ref().map(|c| shape.back(c));
                 let mut entry = Saturated {
-                    proc: place.of(&cur).name.clone(),
+                    proc: place.of(cur).name.clone(),
                     block: k,
                     at,
                     old: e.clone(),
@@ -338,34 +385,35 @@ fn run(
                     after: None,
                     accepted: false,
                 };
-                let cand = choice.as_ref().and_then(|c| rewrite(&cur, place, k, at, c));
+                let cand = choice.as_ref().and_then(|c| rewrite(cur, place, k, at, c));
                 // costed once: `None` exactly where it is not well formed
                 if let Some(c) = cand
                     && let Some((after, chk)) = before.changed_checked(&c.module, c.place)
                 {
-                    seen(&cur, &c.module);
+                    (self.seen)(cur, &c.module);
                     let agrees = agrees_as(&shape, found, &c);
-                    let verdict = verdict(&before, agrees, Some(&after));
+                    let verdict = verdict(before, agrees, Some(&after));
                     entry.after = Some(after.cost);
+                    let mut defers = false;
                     let flags_ok = verdict.is_ok()
-                        && guard.is_none_or(|g| {
+                        && guard.is_none_or(|(g, defer)| {
                             let preserved = choice.as_ref().is_some_and(|ch| {
                                 reads_preserved(place, &c.old, ch, g.main_borrowed)
                             });
-                            debug_assert!(!preserved || g.allows(&chk, place));
-                            preserved || g.allows(&chk, place)
+                            defers = defer && !preserved;
+                            preserved || defer || g.allows(&chk, place)
                         });
                     drop(chk);
-                    entry.accepted = flags_ok && accept(&cur, &c.module);
+                    entry.accepted = flags_ok && (self.accept)(cur, &c.module);
                     if entry.accepted {
-                        cur = c.module;
-                        before = after;
+                        deferred |= defers;
+                        *cur = c.module;
+                        *before = after;
                     }
                 }
-                log.push(entry);
+                self.log.push(entry);
             }
         }
+        deferred
     }
-    drop(before);
-    (Arc::unwrap_or_clone(cur), log)
 }

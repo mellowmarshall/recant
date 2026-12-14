@@ -2,7 +2,7 @@ procedure pcfn
   ctk ^= pp;
   call ctext4;
   czn ^= tc[pp + 1];
-  czw ^= modern == 0 && czl == 2 && czv == 0x666e && czn == C_NAME;
+  czw ^= modern == 0 && ((czl == 2 && czv == 0x666e && czn == C_NAME) || cur == T_ASSERT);
   burn czn;
   call ctext4z;
   burn ctk;

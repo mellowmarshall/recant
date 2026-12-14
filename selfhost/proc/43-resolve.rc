@@ -397,6 +397,7 @@ procedure resolve
   call ofncheck;
   odef ^= 1;
   call rdecls;
+  call rasserts;
   odef ^= 1;
   call ofncheck;
   nslot ^= nvar;

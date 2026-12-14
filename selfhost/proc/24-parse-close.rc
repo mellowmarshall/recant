@@ -122,17 +122,25 @@ procedure pdecl1
     kc ^= T_CONST ^ T_FN
   fi kc == T_FN;
   burn ozf;
+  ozg ^= tc[pp + 1];
+  if kc == T_CONST && ozg == T_ASSERT && modern then
+    kc ^= T_CONST ^ T_ASSERT
+  fi kc == T_ASSERT;
+  burn ozg;
   wty ^= kc >= T_BOOL && kc < T_BOOL + 9;
   if kc == T_EDITION then
     rt ^= pp + 1;
     call refuse_at
   fi kc == T_EDITION;
-  if kc != T_CONST && kc != T_ARRAY && kc != C_NAME && kc != T_STRUCT && kc != T_FN && !wty then
+  if kc != T_CONST && kc != T_ARRAY && kc != C_NAME && kc != T_STRUCT && kc != T_FN && kc != T_ASSERT && !wty then
     call refuse
-  fi kc != T_CONST && kc != T_ARRAY && kc != C_NAME && kc != T_STRUCT && kc != T_FN && !wty;
+  fi kc != T_CONST && kc != T_ARRAY && kc != C_NAME && kc != T_STRUCT && kc != T_FN && kc != T_ASSERT && !wty;
   vtk ^= pp;
   call new_node;
   sq <=> sn;
+  if kc == T_ASSERT then
+    call pcassert
+  fi kc == T_ASSERT;
   if kc == T_FN then
     call pfdecl
   fi kc == T_FN;
@@ -187,9 +195,17 @@ procedure pdecl1
   fi kc == T_ARRAY;
   burn vtk;
   burn wty;
+  pzq ^= kc == T_ASSERT;
   burn kc;
   sn <=> sq;
-  call gappend
+  if pzq then
+    cas[ncas] ^= sn;
+    ncas += 1;
+    burn sn
+  else
+    call gappend
+  fi pzq;
+  burn pzq
 
 procedure parse
   call init_keywords;

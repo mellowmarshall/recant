@@ -58,12 +58,23 @@ pub struct Program {
 impl Program {
     /// `arrays` are `(name, element type, length)`; `body` is `main`'s.
     pub fn new(module: &str, arrays: &[(&str, &str, usize)], body: &str) -> Program {
-        let mut source = format!("edition \"2027\"\nimport \"std/{module}\" as lib\n");
+        let imports = format!("import \"std/{module}\" as lib\n");
+        Program::importing(module, &imports, arrays, body)
+    }
+
+    /// A program with the `imports` lines, in a file tagged `tag`.
+    pub fn importing(
+        tag: &str,
+        imports: &str,
+        arrays: &[(&str, &str, usize)],
+        body: &str,
+    ) -> Program {
+        let mut source = format!("edition \"2027\"\n{imports}");
         for (name, ty, len) in arrays {
             source += &format!("{name}: [{ty}; {len}]\n");
         }
         source += &format!("fn main() {{\n{body}\n}}\n");
-        let file = Temp::with(module, &source);
+        let file = Temp::with(tag, &source);
         let path = file.path().to_str().unwrap();
         let stats = recant(&["build", path, "--stats", "--json"]);
         assert_eq!(stats.code, Exit::Ok, "{source}\n{stats:?}");

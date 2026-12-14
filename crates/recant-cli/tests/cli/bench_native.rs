@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 const BOUND: f64 = 3.0;
 const LANE_BOUND: f64 = 2.0;
 const UNDONE_BOUND: f64 = 2.0;
-const WIDE_BOUND: f64 = 20.0;
+const WIDE_BOUND: f64 = 8.0;
 const WIDE: &str = "ekf_step.rc";
 
 fn bench(name: &str) -> String {

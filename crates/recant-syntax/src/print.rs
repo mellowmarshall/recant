@@ -10,10 +10,10 @@
 use recant_ast::ast::{Expr, ExprKind, MemOp, Program, Spelled, Stmt};
 
 use crate::grammar::{
-    COMMA, DOT, KW_BURN, KW_CALL, KW_DO, KW_ELSE, KW_FI, KW_FROM, KW_IF, KW_LANE, KW_LOOP,
-    KW_PROCEDURE, KW_THEN, KW_UNCALL, KW_UNTIL, LEFT_BRACKET, LEFT_PARENTHESIS, MEMORY, NOT, PARK,
-    PARK_ZERO, RIGHT_BRACKET, RIGHT_PARENTHESIS, SEMICOLON, SKIP_STATEMENT, SWAP_OPERATOR, WAKE,
-    WAKE_ZERO, XOR_ASSIGN,
+    COMMA, DOT, KW_BURN, KW_CALL, KW_DO, KW_ELSE, KW_FI, KW_FROM, KW_IF, KW_LOOP, KW_PROCEDURE,
+    KW_THEN, KW_UNCALL, KW_UNTIL, LEFT_BRACKET, LEFT_PARENTHESIS, MEMORY, NOT, PARK, PARK_ZERO,
+    RIGHT_BRACKET, RIGHT_PARENTHESIS, SEMICOLON, SKIP_STATEMENT, SWAP_OPERATOR, WAKE, WAKE_ZERO,
+    XOR_ASSIGN,
 };
 use crate::levels::{Level, levels};
 use recant_ast::ast::StmtKind;
@@ -247,7 +247,7 @@ fn expr(e: &Expr) -> String {
             let args: Vec<String> = args.iter().map(expr).collect();
             let half = if lane.hi { "hi" } else { "lo" };
             format!(
-                "{KW_LANE} {}{DOT}{half}{LEFT_PARENTHESIS}{}{RIGHT_PARENTHESIS}",
+                "{}{DOT}{half}{LEFT_PARENTHESIS}{}{RIGHT_PARENTHESIS}",
                 lane.op.spelling(),
                 args.join(&format!("{COMMA} "))
             )

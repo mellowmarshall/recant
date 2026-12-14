@@ -33,6 +33,9 @@ pub(crate) fn keyword_detail(word: &str) -> &'static str {
             "Marks data as secret. Secret data cannot control branches or memory addresses (L8)."
         }
         "declassify" => "Explicitly releases a secret expression as public data (L8).",
+        "udiv64" | "urem64" | "sdiv64" | "srem64" | "umulhi64" | "smulhi64" => {
+            "One 32-bit lane (lo or hi) of a 64-bit quotient, remainder or high product on two lane pairs. A zero divisor stops with SAssert."
+        }
         "with" | "end" => "Delimits reversible setup and automatic uncomputation (L6).",
         "let" => "Declares a temporary in the setup of a with block (L6).",
         "local" | "delocal" => "Declares or clears a local variable with a scoped lifetime.",

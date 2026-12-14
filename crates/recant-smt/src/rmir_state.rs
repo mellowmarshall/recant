@@ -123,7 +123,8 @@ impl Side {
                 let stops = Words { proc, env, flags }.stops(e)?;
                 self.take(&[*src]);
                 step(s, known, proc, env, i)?;
-                return Ok(vec![parked(ev), (stops, Code::Assert.lit())]);
+                let assert = (stops != "false").then(|| (stops, Code::Assert.lit()));
+                return Ok([parked(ev)].into_iter().chain(assert).collect());
             }
             Instr::Swap { src, .. } => {
                 let [a, b] = [src.0, src.1].map(|v| machine::parked(&self.park(v)));

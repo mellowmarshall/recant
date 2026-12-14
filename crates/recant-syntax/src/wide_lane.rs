@@ -1,4 +1,4 @@
-#![doc = "The 64-bit operations that R-MIR holds as lane nodes: `/`, `%`, `/$`, `%$`, `*^` and `*^$` on 64-bit operands, and their core form `lane op.half(a0, a1, b0, b1)`."]
+#![doc = "The 64-bit operations that R-MIR holds as lane nodes: `/`, `%`, `/$`, `%$`, `*^` and `*^$` on 64-bit operands, and their core form `op.half(a0, a1, b0, b1)`."]
 
 use crate::engine::Cst;
 use crate::grammar::Rule;
@@ -80,18 +80,19 @@ impl Reader<'_> {
         atoms: &impl Fn(&Cst) -> Option<Value>,
         span: Span,
     ) -> Result<Value, Diagnostic> {
-        let (names, exprs) = (kids(n, Rule::Identifier), kids(n, Rule::Expression));
-        let ([op, half], [_, _, _, _]) = (&names[..], &exprs[..]) else {
+        let (ops, names) = (kids(n, Rule::LaneName), kids(n, Rule::Identifier));
+        let exprs = kids(n, Rule::Expression);
+        let ([op], [half], [_, _, _, _]) = (&ops[..], &names[..], &exprs[..]) else {
             return Err(self.odd(n));
         };
         let unknown = |n: &Cst, what: &str| {
             Diagnostic::new(Code::Syntax, self.span(n), format!("unknown {what}"))
         };
-        let op_name = self.name(op)?.text;
+        let op_name = self.toks.get(op.start).map_or("", |t| t.text.as_str());
         let op = WideOp::ALL
             .into_iter()
             .find(|o| o.spelling() == op_name)
-            .ok_or_else(|| unknown(op, "lane operation"))?;
+            .ok_or_else(|| self.odd(op))?;
         let hi = match self.name(half)?.text.as_str() {
             "lo" => false,
             "hi" => true,

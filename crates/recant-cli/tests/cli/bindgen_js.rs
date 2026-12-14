@@ -363,7 +363,7 @@ fn bindgen_js_cli_names_and_rejections() {
         ] {
             rejected(src, lang, &out, Some(diagnostic));
         }
-        for (ty, ops) in [("u64", ["/", "%"]), ("i64", ["/$", "%$"])] {
+        for (ty, ops) in [("u64", ["/", "%", "*^"]), ("i64", ["/$", "%$", "*^$"])] {
             for op in ops {
                 rejected(
                     &format!(
@@ -371,7 +371,7 @@ fn bindgen_js_cli_names_and_rejections() {
                     ),
                     lang,
                     &out,
-                    Some("operator is unavailable on 64-bit operands"),
+                    Some("64-bit division and high products are not supported in host bindings"),
                 );
             }
         }

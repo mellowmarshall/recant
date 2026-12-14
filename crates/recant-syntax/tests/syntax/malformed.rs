@@ -56,7 +56,7 @@ fn missing_until_condition() {
         Code::Syntax,
         At::Edit(0, 0, 8),
         "",
-        "expected \"!\", \"(\", \"-\", \"declassify\", \"len\", \"m\", \"old\", \"~\", byte string literal, character literal, identifier or number, found the end of input",
+        "expected \"!\", \"(\", \"-\", \"declassify\", \"len\", \"m\", \"old\", \"sdiv64\", \"smulhi64\", \"srem64\", \"udiv64\", \"umulhi64\", \"urem64\", \"~\", byte string literal, character literal, identifier or number, found the end of input",
     );
 }
 

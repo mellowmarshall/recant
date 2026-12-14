@@ -97,7 +97,7 @@ impl<'a> Layout<'a> {
                 self.children(node, depth);
             }
             Rule::LaneOperation => {
-                self.at[node.start + 4].tight_left = true;
+                self.at[node.start + 3].tight_left = true;
                 self.children(node, depth);
             }
             _ => self.children(node, depth),

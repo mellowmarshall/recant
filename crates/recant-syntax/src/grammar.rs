@@ -354,6 +354,20 @@ pub enum Rule {
     DeclassifyValue,
     /// `lane operation`
     LaneOperation,
+    /// `lane name`
+    LaneName,
+    /// `lane udiv`
+    LaneUdiv,
+    /// `lane urem`
+    LaneUrem,
+    /// `lane sdiv`
+    LaneSdiv,
+    /// `lane srem`
+    LaneSrem,
+    /// `lane umulhi`
+    LaneUmulhi,
+    /// `lane smulhi`
+    LaneSmulhi,
     /// `memory read`
     MemoryRead,
     /// `array read`
@@ -666,7 +680,7 @@ pub enum Rule {
 
 impl Rule {
     /// Every production, in the order of the grammar file.
-    pub const ALL: [Rule; 327] = [
+    pub const ALL: [Rule; 334] = [
         Rule::Program,
         Rule::ModuleHeader,
         Rule::EditionDeclaration,
@@ -840,6 +854,13 @@ impl Rule {
         Rule::OldValue,
         Rule::DeclassifyValue,
         Rule::LaneOperation,
+        Rule::LaneName,
+        Rule::LaneUdiv,
+        Rule::LaneUrem,
+        Rule::LaneSdiv,
+        Rule::LaneSrem,
+        Rule::LaneUmulhi,
+        Rule::LaneSmulhi,
         Rule::MemoryRead,
         Rule::ArrayRead,
         Rule::ByteLiteralRead,
@@ -1172,6 +1193,13 @@ impl Rule {
             Rule::OldValue => "old value",
             Rule::DeclassifyValue => "declassify value",
             Rule::LaneOperation => "lane operation",
+            Rule::LaneName => "lane name",
+            Rule::LaneUdiv => "lane udiv",
+            Rule::LaneUrem => "lane urem",
+            Rule::LaneSdiv => "lane sdiv",
+            Rule::LaneSrem => "lane srem",
+            Rule::LaneUmulhi => "lane umulhi",
+            Rule::LaneSmulhi => "lane smulhi",
             Rule::MemoryRead => "memory read",
             Rule::ArrayRead => "array read",
             Rule::ByteLiteralRead => "byte literal read",
@@ -1505,6 +1533,13 @@ impl Rule {
             Rule::OldValue => &BODY_OLD_VALUE,
             Rule::DeclassifyValue => &BODY_DECLASSIFY_VALUE,
             Rule::LaneOperation => &BODY_LANE_OPERATION,
+            Rule::LaneName => &BODY_LANE_NAME,
+            Rule::LaneUdiv => &BODY_LANE_UDIV,
+            Rule::LaneUrem => &BODY_LANE_UREM,
+            Rule::LaneSdiv => &BODY_LANE_SDIV,
+            Rule::LaneSrem => &BODY_LANE_SREM,
+            Rule::LaneUmulhi => &BODY_LANE_UMULHI,
+            Rule::LaneSmulhi => &BODY_LANE_SMULHI,
             Rule::MemoryRead => &BODY_MEMORY_READ,
             Rule::ArrayRead => &BODY_ARRAY_READ,
             Rule::ByteLiteralRead => &BODY_BYTE_LITERAL_READ,
@@ -1732,6 +1767,12 @@ impl Rule {
             Rule::SignedRemainder => Some("%$"),
             Rule::Not => Some("!"),
             Rule::Complement => Some("~"),
+            Rule::LaneUdiv => Some("udiv64"),
+            Rule::LaneUrem => Some("urem64"),
+            Rule::LaneSdiv => Some("sdiv64"),
+            Rule::LaneSrem => Some("srem64"),
+            Rule::LaneUmulhi => Some("umulhi64"),
+            Rule::LaneSmulhi => Some("smulhi64"),
             Rule::LeftParenthesis => Some("("),
             Rule::RightParenthesis => Some(")"),
             Rule::MultiplyAssign => Some("*="),
@@ -1924,7 +1965,14 @@ static BODY_COMPLEMENT: Node = Node::Term("~");
 static BODY_PRIMARY: Node = Node::Alt(&[Node::Ref(Rule::ConstIfExpression), Node::Ref(Rule::ConstMatchExpression), Node::Seq(&[Node::Ref(Rule::Number), Node::Rep(&Node::Ref(Rule::ConstPostfixSuffix))]), Node::Ref(Rule::CharacterLiteral), Node::Seq(&[Node::Ref(Rule::ByteLiteralRead), Node::Rep(&Node::Ref(Rule::ConstPostfixSuffix))]), Node::Ref(Rule::ByteLength), Node::Seq(&[Node::Ref(Rule::ByteStringLiteral), Node::Rep(&Node::Ref(Rule::ConstPostfixSuffix))]), Node::Ref(Rule::OldValue), Node::Ref(Rule::DeclassifyValue), Node::Ref(Rule::LaneOperation), Node::Ref(Rule::MemoryRead), Node::Ref(Rule::ConstCall), Node::Seq(&[Node::Ref(Rule::ScalarLimit), Node::Rep(&Node::Ref(Rule::ConstPostfixSuffix))]), Node::Ref(Rule::ArrayRead), Node::Seq(&[Node::Ref(Rule::ConstExpressionArray), Node::Rep(&Node::Ref(Rule::ConstPostfixSuffix))]), Node::Seq(&[Node::Ref(Rule::ConstExpressionRecord), Node::Rep(&Node::Ref(Rule::ConstPostfixSuffix))]), Node::Seq(&[Node::Ref(Rule::ConstTupleLiteral), Node::Rep(&Node::Ref(Rule::ConstPostfixSuffix))]), Node::Ref(Rule::AssociatedTarget), Node::Ref(Rule::RecordFieldRead), Node::Ref(Rule::VariantTag), Node::Ref(Rule::Place), Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Expression), Node::Ref(Rule::RightParenthesis), Node::Rep(&Node::Ref(Rule::ConstPostfixSuffix))])]);
 static BODY_OLD_VALUE: Node = Node::Seq(&[Node::Term("old"), Node::Ref(Rule::LeftParenthesis), Node::Alt(&[Node::Ref(Rule::ArrayElement), Node::Ref(Rule::Place)]), Node::Ref(Rule::RightParenthesis)]);
 static BODY_DECLASSIFY_VALUE: Node = Node::Seq(&[Node::Term("declassify"), Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Expression), Node::Ref(Rule::RightParenthesis)]);
-static BODY_LANE_OPERATION: Node = Node::Seq(&[Node::Term("lane"), Node::Ref(Rule::Identifier), Node::Ref(Rule::Dot), Node::Ref(Rule::Identifier), Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Expression), Node::Ref(Rule::Comma), Node::Ref(Rule::Expression), Node::Ref(Rule::Comma), Node::Ref(Rule::Expression), Node::Ref(Rule::Comma), Node::Ref(Rule::Expression), Node::Ref(Rule::RightParenthesis)]);
+static BODY_LANE_OPERATION: Node = Node::Seq(&[Node::Ref(Rule::LaneName), Node::Ref(Rule::Dot), Node::Ref(Rule::Identifier), Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Expression), Node::Ref(Rule::Comma), Node::Ref(Rule::Expression), Node::Ref(Rule::Comma), Node::Ref(Rule::Expression), Node::Ref(Rule::Comma), Node::Ref(Rule::Expression), Node::Ref(Rule::RightParenthesis)]);
+static BODY_LANE_NAME: Node = Node::Alt(&[Node::Ref(Rule::LaneUdiv), Node::Ref(Rule::LaneUrem), Node::Ref(Rule::LaneSdiv), Node::Ref(Rule::LaneSrem), Node::Ref(Rule::LaneUmulhi), Node::Ref(Rule::LaneSmulhi)]);
+static BODY_LANE_UDIV: Node = Node::Term("udiv64");
+static BODY_LANE_UREM: Node = Node::Term("urem64");
+static BODY_LANE_SDIV: Node = Node::Term("sdiv64");
+static BODY_LANE_SREM: Node = Node::Term("srem64");
+static BODY_LANE_UMULHI: Node = Node::Term("umulhi64");
+static BODY_LANE_SMULHI: Node = Node::Term("smulhi64");
 static BODY_MEMORY_READ: Node = Node::Ref(Rule::MemoryWord);
 static BODY_ARRAY_READ: Node = Node::Ref(Rule::ArrayElement);
 static BODY_BYTE_LITERAL_READ: Node = Node::Seq(&[Node::Ref(Rule::ByteStringLiteral), Node::Except(&Node::Opt(&Node::Seq(&[Node::Special(Special::ModernEdition), Node::Special(Special::LineBoundary)])), &Node::Seq(&[Node::Special(Special::ModernEdition), Node::Special(Special::LineBoundary)])), Node::Ref(Rule::LeftBracket), Node::Ref(Rule::Expression), Node::Ref(Rule::RightBracket)]);
@@ -2081,7 +2129,7 @@ static BODY_SCALAR_LIMIT: Node = Node::Seq(&[Node::Special(Special::ModernEditio
 static BODY_STEP_KEYWORD: Node = Node::Term("step_by");
 
 /// The terminals of the syntactic productions, longest first.
-pub static TERMINALS: [&str; 130] = [
+pub static TERMINALS: [&str; 135] = [
     "declassify",
     "out_commit",
     "decreases",
@@ -2089,6 +2137,8 @@ pub static TERMINALS: [&str; 130] = [
     "procedure",
     "continue",
     "requires",
+    "smulhi64",
+    "umulhi64",
     "delocal",
     "edition",
     "ensures",
@@ -2099,9 +2149,13 @@ pub static TERMINALS: [&str; 130] = [
     "in_end",
     "recant",
     "return",
+    "sdiv64",
     "secret",
+    "srem64",
     "struct",
+    "udiv64",
     "uncall",
+    "urem64",
     "array",
     "break",
     "const",
@@ -2122,7 +2176,6 @@ pub static TERMINALS: [&str; 130] = [
     "enum",
     "from",
     "impl",
-    "lane",
     "loop",
     "park",
     "self",
@@ -2469,9 +2522,6 @@ pub const INPUT_EXCHANGE: &str = "in_exch";
 /// The terminal `invariant`.
 pub const KW_INVARIANT: &str = "invariant";
 
-/// The terminal `lane`.
-pub const KW_LANE: &str = "lane";
-
 /// The terminal `len`.
 pub const KW_LEN: &str = "len";
 
@@ -2532,6 +2582,9 @@ pub const ROTATE_LEFT_ASSIGN: &str = "rotl=";
 /// The terminal `rotr=`.
 pub const ROTATE_RIGHT_ASSIGN: &str = "rotr=";
 
+/// The terminal `sdiv64`.
+pub const LANE_SDIV: &str = "sdiv64";
+
 /// The terminal `secret`.
 pub const SECRET_QUALIFIER: &str = "secret";
 
@@ -2540,6 +2593,12 @@ pub const KW_SELF: &str = "self";
 
 /// The terminal `skip`.
 pub const SKIP_STATEMENT: &str = "skip";
+
+/// The terminal `smulhi64`.
+pub const LANE_SMULHI: &str = "smulhi64";
+
+/// The terminal `srem64`.
+pub const LANE_SREM: &str = "srem64";
 
 /// The terminal `step_by`.
 pub const STEP_KEYWORD: &str = "step_by";
@@ -2568,11 +2627,20 @@ pub const TYPE_U64: &str = "u64";
 /// The terminal `u8`.
 pub const TYPE_U8: &str = "u8";
 
+/// The terminal `udiv64`.
+pub const LANE_UDIV: &str = "udiv64";
+
+/// The terminal `umulhi64`.
+pub const LANE_UMULHI: &str = "umulhi64";
+
 /// The terminal `uncall`.
 pub const KW_UNCALL: &str = "uncall";
 
 /// The terminal `until`.
 pub const KW_UNTIL: &str = "until";
+
+/// The terminal `urem64`.
+pub const LANE_UREM: &str = "urem64";
 
 /// The terminal `wake`.
 pub const WAKE: &str = "wake";

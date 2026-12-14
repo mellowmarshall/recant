@@ -52,6 +52,7 @@ pub mod completions;
 pub mod core_lockstep;
 pub mod cost;
 pub mod cost_render;
+mod cpu_time;
 #[doc = "Interactive and scripted reversible trace debugging."]
 pub mod debug;
 pub mod diff;

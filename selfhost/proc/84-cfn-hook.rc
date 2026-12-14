@@ -19,7 +19,13 @@ procedure ohas
       ohp += 1
     fi oxk2 == N_UN || oxk2 == N_BIN || oxk2 == N_IDX;
     if oxk2 == N_CALL then
-      call ohargs
+      ctk ^= nt[oxv];
+      call olenq;
+      burn ctk;
+      if olq == 0 then
+        call ohargs
+      fi olq == 0;
+      burn olq
     fi oxk2 == N_CALL;
     burn ohx;
     ohx ^= nb[oxv];

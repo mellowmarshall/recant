@@ -98,23 +98,66 @@ procedure oname
   burn ofd;
   burn oqi
 
+procedure olenq
+  call ctext4;
+  olq ^= czl == 3 && czv == PACK_LEN;
+  call ctext4z
+
+procedure olenv
+  oln ^= nd[ozn];
+  olx ^= na[ozn];
+  olk2 ^= nk[olx];
+  olp2 ^= nph[olx];
+  olpo ^= nos[olx];
+  olt ^= nt[olx];
+  oqi ^= tid[olt];
+  call olook;
+  olki ^= ikind[oqi];
+  olg ^= oln == 1 && olk2 == N_NAME && olp2 == 0 && olpo == 0 && ofd == 0 && (olki == K_CARR || olki == K_ARRAY);
+  if olg then
+    orl ^= ilen[oqi]
+  else
+    oet ^= oxt + (oln == 1 && olk2 == N_IDX && olp2 == 0 && olpo == 0) * (olt - oxt);
+    call ofail1;
+    burn oet
+  fi olg;
+  call opushv;
+  burn olg;
+  burn olki;
+  burn ofd;
+  burn oqi;
+  burn olt;
+  burn olpo;
+  burn olp2;
+  burn olk2;
+  burn olx;
+  burn oln
+
 procedure ocallx
-  oet ^= oxt;
-  call ostep;
-  if ofrp >= 64 then
-    call ofail1
-  fi ofrp >= 64;
-  burn oet;
-  own ^= ozn;
-  owz ^= 4;
-  call opushw;
-  oxv ^= na[ozn];
-  if oxv != 0 then
-    own ^= oxv;
-    owz ^= 3;
-    call opushw
-  fi oxv != 0;
-  burn oxv
+  ctk ^= oxt;
+  call olenq;
+  burn ctk;
+  if olq then
+    call olenv
+  else
+    oet ^= oxt;
+    call ostep;
+    if ofrp >= 64 then
+      call ofail1
+    fi ofrp >= 64;
+    burn oet;
+    own ^= ozn;
+    owz ^= 4;
+    call opushw;
+    oxv ^= na[ozn];
+    if oxv != 0 then
+      own ^= oxv;
+      owz ^= 3;
+      call opushw
+    fi oxv != 0;
+    burn oxv
+  fi olq;
+  burn olq
 
 procedure ocall
   oet ^= nt[ozn];

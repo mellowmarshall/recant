@@ -68,17 +68,32 @@ impl<'v> Body<'v> {
                 fused -= 1;
                 continue;
             }
+            let mut written: Option<Vec<usize>> = Some(Vec::new());
             let run: Vec<&Instr> = ns[k..]
                 .iter()
                 .zip(start[k..].iter().zip(&end[k..]))
-                .map_while(|(n, (s, e))| match n {
-                    Node::Instr(i @ Instr::Update { .. })
-                        if !e && s.is_none_or(|u| u.check.is_empty() && u.mem.is_empty()) =>
-                    {
-                        Some(*i)
-                    }
-                    Node::Instr(i) if !e && s.is_none() => Some(*i),
-                    _ => None,
+                .map_while(|(n, (s, e))| {
+                    let i = match n {
+                        Node::Instr(i @ Instr::Update { .. })
+                            if !e
+                                && s.is_none_or(|u| {
+                                    u.check.is_empty()
+                                        && u.mem.is_empty()
+                                        && written
+                                            .as_ref()
+                                            .is_some_and(|w| !u.vars.iter().any(|v| w.contains(v)))
+                                }) =>
+                        {
+                            *i
+                        }
+                        Node::Instr(i) if !e && s.is_none() => *i,
+                        _ => return None,
+                    };
+                    written = written.take().and_then(|mut w| {
+                        w.extend(writes(i, self.vars)?);
+                        Some(w)
+                    });
+                    Some(i)
                 })
                 .take(5)
                 .collect();
@@ -223,4 +238,13 @@ impl<'v> Body<'v> {
         }
         Ok(())
     }
+}
+
+fn writes(i: &Instr, vars: &Vars) -> Option<Vec<usize>> {
+    let vs = match i {
+        Instr::Update { src, .. } | Instr::Mem { src, .. } | Instr::Flag { src, .. } => vec![*src],
+        Instr::Swap { src, .. } => vec![src.0, src.1],
+        _ => return None,
+    };
+    vs.into_iter().map(|v| vars.get(v).ok()).collect()
 }

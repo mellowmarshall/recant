@@ -100,3 +100,13 @@ fn tier2_native_c_keeps_many_memory_pairs_off_the_stack() {
     assert_eq!(text.matches("static uint32_t rc_s").count(), 1200);
     assert_eq!(native(bin.path(), &["--store", "1,0,0"]), want);
 }
+
+#[test]
+fn native_c_saves_a_pair_inside_a_fused_rotation_after_the_words_it_restores_are_written() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/native_rot_pair.rc");
+    for cc in ["cc", "clang"].into_iter().filter(|cc| has(cc)) {
+        for flags in [&["-O2"][..], &["-O2", "-DRECANT_UNCHECKED"], &["-O0"]] {
+            assert_eq!(check_with(&file, cc, flags), 2, "{cc} {flags:?}");
+        }
+    }
+}

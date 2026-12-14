@@ -1,0 +1,110 @@
+procedure cwpromote
+  cvp -= 1;
+  czkt ^= cvk[cvp];
+  cvk[cvp] ^= czkt;
+  cvk[cvp] ^= CK_WIDE;
+  burn czkt;
+  cvp += 1
+
+procedure cnode
+  czcw ^= ncw[cn];
+  ctv ^= tc[ctk];
+  czkt ^= cvk[cvp - 1];
+  if ck3 == N_BIN then
+    czca ^= cvk[cvp - 2];
+    czk ^= na[cn];
+    czq ^= ncw[czk];
+    burn czk;
+    czk ^= nb[cn];
+    czv ^= ncw[czk];
+    burn czk
+  fi ck3 == N_BIN;
+  czm2 ^= (ck3 == N_CAST) + 2 * (czcw == 1 && ck3 == N_UN && (ctv == T_MINUS || ctv == T_TILDE) && czkt <= 1) + 3 * (czcw == 1 && ck3 == N_UN && (ctv == T_MINUS || ctv == T_TILDE) && czkt > 1) + 4 * (czcw == 1 && ck3 == N_BIN && czca <= 1 && czkt <= 1 && ctv <= 60) + 5 * (czcw == 1 && ck3 == N_BIN && !(czca <= 1 && czkt <= 1 && ctv <= 60) && (czq == 1 || czv == 1));
+  burn czv;
+  burn czq;
+  burn czca;
+  burn czkt;
+  burn ctv;
+  burn czcw;
+  if czm2 == 1 then
+    call ccast
+  fi czm2 == 1;
+  if czm2 == 2 then
+    call cwpromote
+  fi czm2 == 2;
+  if czm2 == 3 then
+    call ccwun
+  fi czm2 == 3;
+  if czm2 == 4 then
+    call cwpromote;
+    cvp -= 1;
+    call cwpromote;
+    cvp += 1
+  fi czm2 == 4;
+  if czm2 == 5 then
+    rt ^= ctk;
+    call refuse_at
+  fi czm2 == 5;
+  if czm2 != 1 && czm2 != 3 then
+    call cnode2
+  fi czm2 != 1 && czm2 != 3;
+  burn czm2
+
+procedure ccwun
+  call cpopv;
+  ctv ^= tc[ctk];
+  czkt ^= cpk - 1;
+  czb ^= (ctv == T_MINUS && czkt <= 5) || (ctv == T_TILDE && (czkt == 1 || czkt == 2 || czkt == 3 || czkt == 5 || czkt == 9));
+  if czb then
+    rt ^= ctk;
+    call refuse_at
+  fi czb;
+  burn czb;
+  czw ^= czkt == 5 || czkt == 9;
+  cr ^= (ctv == T_MINUS) * -cpv + (ctv == T_TILDE) * ~cpv;
+  crh ^= czw * ((ctv == T_MINUS) * (~cph2 + (cpv == 0)) + (ctv == T_TILDE) * ~cph2);
+  crk ^= cpk;
+  burn czw;
+  burn czkt;
+  burn ctv;
+  burn cpv;
+  burn cph2;
+  burn cpk;
+  cpv <=> cr;
+  cph2 <=> crh;
+  cpk <=> crk;
+  call cpushv
+
+procedure ccast
+  call cpopv;
+  oct ^= ny[cn];
+  if cpk > 10 then
+    rt ^= ctk;
+    call refuse_at
+  fi cpk > 10;
+  ocsr ^= (cpk >= 2) * (cpk - 1) + (cpk == 0) * 4 + (cpk == 1) * 5;
+  ocwd ^= ocsr == 5 || ocsr == 9;
+  ocb1 ^= (ocsr == 1) * (cpv != 0) + (ocsr != 1) * cpv;
+  ocb2 ^= (ocsr != 1) * cph2;
+  ocn1 ^= (ocsr == 2) * (ocb1 & 255) + (ocsr == 3) * (ocb1 & 65535) + (ocsr == 6) * ((ocb1 & 255) + ((ocb1 & 128) != 0) * 0xFFFFFF00) + (ocsr == 7) * ((ocb1 & 65535) + ((ocb1 & 32768) != 0) * 0xFFFF0000) + (ocsr == 1 || ocsr == 4 || ocsr == 5 || ocsr == 8 || ocsr == 9) * ocb1;
+  ocn2 ^= (ocsr == 6) * ((ocb1 & 128) != 0) * 0xFFFFFFFF + (ocsr == 7) * ((ocb1 & 32768) != 0) * 0xFFFFFFFF + (ocsr == 8) * (ocb1 >= 0x80000000) * 0xFFFFFFFF + (ocsr == 5 || ocsr == 9) * ocb2;
+  cr ^= (oct == 1) * ((ocwd && (cpv != 0 || cph2 != 0)) || (!ocwd && cpv != 0)) + (oct == 2) * (ocb1 & 255) + (oct == 3) * (ocb1 & 65535) + (oct == 6) * ((ocb1 & 255) + ((ocb1 & 128) != 0) * 0xFFFFFF00) + (oct == 7) * ((ocb1 & 65535) + ((ocb1 & 32768) != 0) * 0xFFFF0000) + (oct == 4 || oct == 5 || oct == 8 || oct == 9) * ocn1;
+  crh ^= (oct == 5 || oct == 9) * ocn2;
+  crk ^= oct + 1;
+  burn ocn2;
+  burn ocn1;
+  burn ocb2;
+  burn ocb1;
+  burn ocwd;
+  burn ocsr;
+  burn oct;
+  burn cpv;
+  burn cph2;
+  burn cpk;
+  cpv <=> cr;
+  cph2 <=> crh;
+  cpk <=> crk;
+  if cex then
+    call cexact
+  fi cex;
+  call cpushv

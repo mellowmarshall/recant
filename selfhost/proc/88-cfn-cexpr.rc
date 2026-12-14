@@ -99,7 +99,7 @@ procedure oyeleaf
     call oylen;
     call oypusht
   fi olq;
-  if (oyek == N_UN || oyek == N_BIN || oyek == N_CALL) && olq == 0 then
+  if (oyek == N_UN || oyek == N_BIN || oyek == N_CALL || oyek == N_CAST) && olq == 0 then
     oxq[oxqp] ^= oyen * 4 + 1;
     oxqp += 1;
     if oyek == N_BIN then
@@ -116,12 +116,12 @@ procedure oyeleaf
       oxqp += 1
     fi oyek == N_CALL;
     burn oyz4
-  fi (oyek == N_UN || oyek == N_BIN || oyek == N_CALL) && olq == 0;
+  fi (oyek == N_UN || oyek == N_BIN || oyek == N_CALL || oyek == N_CAST) && olq == 0;
   burn olq;
-  if oyek == N_IDX || oyek > N_CALL then
+  if oyek == N_IDX || (oyek > N_CALL && oyek != N_CAST) then
     rt ^= oye1;
     call refuse_at
-  fi oyek == N_IDX || oyek > N_CALL
+  fi oyek == N_IDX || (oyek > N_CALL && oyek != N_CAST)
 
 procedure oylen
   oln ^= nd[oyen];
@@ -185,6 +185,13 @@ procedure oyenode
     call oypusht
   fi oyek == N_BIN;
   burn oyop;
+  if oyek == N_CAST then
+    call oypopt;
+    burn oyc;
+    oyc ^= ny[oyen];
+    oyc += 1;
+    call oypusht
+  fi oyek == N_CAST;
   if oyek == N_CALL then
     call oyecall2
   fi oyek == N_CALL

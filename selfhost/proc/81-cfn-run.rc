@@ -207,7 +207,7 @@ procedure oexpr
   if oxk == N_NAME then
     call oname
   fi oxk == N_NAME;
-  if oxk == N_UN || oxk == N_BIN then
+  if oxk == N_UN || oxk == N_BIN || oxk == N_CAST then
     own ^= ozn;
     owz ^= 2;
     call opushw;
@@ -219,15 +219,15 @@ procedure oexpr
     opn2 ^= na[ozn];
     call opex;
     burn opn2
-  fi oxk == N_UN || oxk == N_BIN;
+  fi oxk == N_UN || oxk == N_BIN || oxk == N_CAST;
   if oxk == N_CALL then
     call ocallx
   fi oxk == N_CALL;
-  if oxk == N_IDX || oxk > N_CALL then
+  if oxk == N_IDX || (oxk > N_CALL && oxk != N_CAST) then
     oet ^= oxt;
     call ofail1;
     burn oet
-  fi oxk == N_IDX || oxk > N_CALL;
+  fi oxk == N_IDX || (oxk > N_CALL && oxk != N_CAST);
   burn oxt;
   burn oxk
 
@@ -254,12 +254,19 @@ procedure oapply
   oop ^= tc[oet];
   if oxk == N_UN then
     call opopa;
+    call ocwa;
     call ounop
-  else
+  fi oxk == N_UN;
+  if oxk == N_BIN then
     call opopb;
     call opopa;
+    call ocwab;
     call obinop
-  fi oxk == N_UN;
+  fi oxk == N_BIN;
+  if oxk == N_CAST then
+    call opopa;
+    call ocast
+  fi oxk == N_CAST;
   call opushv;
   burn oop;
   burn oet;

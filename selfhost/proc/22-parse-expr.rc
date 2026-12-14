@@ -179,10 +179,13 @@ procedure xclose
 procedure xop
   mxc ^= cur == T_AS;
   if mxc then
-    call advance;
-    call refuse
+    call xcast
+  else
+    call xop2
   fi mxc;
-  burn mxc;
+  burn mxc
+
+procedure xop2
   te ^= os[osp - 1];
   qck ^= tc[te >> 1];
   burn te;

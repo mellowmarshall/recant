@@ -1,0 +1,62 @@
+procedure ocwide
+  if oak == 13 then
+    call ofail1
+  fi oak == 13;
+  call oparta;
+  burn oak;
+  burn oal;
+  burn oah;
+  oak ^= 1;
+  oal <=> oab;
+  oah <=> oac;
+  burn oat;
+  burn oab;
+  burn oac
+
+procedure ocwa
+  ocz ^= ncw[ozn];
+  ocu ^= ocz && (oak <= 1 || oak >= 11);
+  if ocu then
+    call ocwide
+  fi ocu;
+  burn ocu;
+  burn ocz
+
+procedure ocwab
+  ocz ^= ncw[ozn];
+  ocu ^= ocz && (oak <= 1 || oak >= 11) && (obk <= 1 || obk >= 11);
+  if ocu then
+    call ocwide;
+    call oswapab;
+    call ocwide;
+    call oswapab
+  fi ocu;
+  burn ocu;
+  burn ocz
+
+procedure ocast
+  oct ^= ny[ozn];
+  if oak > 12 then
+    call ofail1
+  fi oak > 12;
+  call oparta;
+  ocsr ^= oat + (oak == 0) * 4 + (oak == 1) * 5 + (oak == 11 || oak == 12) * 9;
+  ocwd ^= ocsr == 5 || ocsr == 9;
+  ocb1 ^= (ocsr == 1) * (oab != 0) + (ocsr != 1) * oab;
+  ocb2 ^= (ocsr != 1) * oac;
+  ocn1 ^= (ocsr == 2) * (ocb1 & 255) + (ocsr == 3) * (ocb1 & 65535) + (ocsr == 6) * ((ocb1 & 255) + ((ocb1 & 128) != 0) * 0xFFFFFF00) + (ocsr == 7) * ((ocb1 & 65535) + ((ocb1 & 32768) != 0) * 0xFFFF0000) + (ocsr == 1 || ocsr == 4 || ocsr == 5 || ocsr == 8 || ocsr == 9) * ocb1;
+  ocn2 ^= (ocsr == 6) * ((ocb1 & 128) != 0) * 0xFFFFFFFF + (ocsr == 7) * ((ocb1 & 32768) != 0) * 0xFFFFFFFF + (ocsr == 8) * (ocb1 >= 0x80000000) * 0xFFFFFFFF + (ocsr == 5 || ocsr == 9) * ocb2;
+  orl ^= (oct == 1) * ((ocwd && (oab != 0 || oac != 0)) || (!ocwd && oab != 0)) + (oct == 2) * (ocb1 & 255) + (oct == 3) * (ocb1 & 65535) + (oct == 6) * ((ocb1 & 255) + ((ocb1 & 128) != 0) * 0xFFFFFF00) + (oct == 7) * ((ocb1 & 65535) + ((ocb1 & 32768) != 0) * 0xFFFF0000) + (oct == 4 || oct == 5 || oct == 8 || oct == 9) * ocn1;
+  orh ^= (oct == 5 || oct == 9) * ocn2;
+  ork ^= oct + 1;
+  burn ocn2;
+  burn ocn1;
+  burn ocb2;
+  burn ocb1;
+  burn ocwd;
+  burn ocsr;
+  burn oat;
+  burn oab;
+  burn oac;
+  burn oct;
+  call oclra

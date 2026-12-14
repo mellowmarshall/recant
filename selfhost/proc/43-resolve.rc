@@ -345,6 +345,10 @@ procedure rkind
 procedure rstep
   call rpop;
   rk ^= nk[rnode];
+  if rk == N_CAST then
+    rt ^= nt[rnode];
+    call refuse_at
+  fi rk == N_CAST;
   if rk <= N_IDX || rk == N_CALL then
     call rfold;
     if ofld2 == 0 then

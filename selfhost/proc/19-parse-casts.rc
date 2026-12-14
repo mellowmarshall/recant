@@ -1,0 +1,68 @@
+procedure xcmark
+  ohs[0] ^= xcr * 2;
+  ohp += 1;
+  from xcn == 0 do
+    skip
+  loop
+    xcn += 1;
+    ohp -= 1;
+    xcz ^= ohs[ohp];
+    ohs[ohp] ^= xcz;
+    xcv ^= xcz >> 1;
+    xcd ^= xcz & 1;
+    burn xcz;
+    xck ^= nk[xcv];
+    if xck == N_UN || xck == N_BIN then
+      xcz ^= nt[xcv];
+      xco ^= tc[xcz];
+      burn xcz;
+      xcq ^= xcd == 0 && xck == N_UN && xco == T_NOT;
+      xcd += xcq;
+      burn xcq;
+      burn xco;
+      ncw[xcv] ^= 1 + xcd;
+      xcz ^= na[xcv];
+      ohs[ohp] ^= xcz * 2 + xcd;
+      ohp += 1;
+      burn xcz;
+      if xck == N_BIN then
+        xcz ^= nb[xcv];
+        ohs[ohp] ^= xcz * 2 + xcd;
+        ohp += 1;
+        burn xcz
+      fi xck == N_BIN
+    fi xck == N_UN || xck == N_BIN;
+    burn xck;
+    burn xcd;
+    burn xcv
+  until ohp == 0;
+  burn xcn
+
+procedure xcast
+  call advance;
+  xct ^= cur >= T_BOOL && cur < T_BOOL + 9 && modern && qcm == 0;
+  if xct == 0 then
+    call refuse
+  fi xct == 0;
+  bp ^= 99;
+  call xreduce_to;
+  burn bp;
+  call new_node;
+  nk[sn] ^= N_CAST;
+  nt[sn] ^= pp;
+  xcy ^= cur - T_BOOL + 1;
+  ny[sn] ^= xcy;
+  burn xcy;
+  vsp -= 1;
+  ra ^= vs[vsp];
+  vs[vsp] ^= ra;
+  na[sn] ^= ra;
+  xcr ^= ra;
+  call xcmark;
+  burn xcr;
+  burn ra;
+  vs[vsp] ^= sn;
+  vsp += 1;
+  burn sn;
+  burn xct;
+  call advance

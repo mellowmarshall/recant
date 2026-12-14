@@ -172,6 +172,15 @@ procedure cleaf
   if ck3 == N_IDX then
     call cidxpush
   fi ck3 == N_IDX;
+  if ck3 == N_CAST then
+    cie ^= cn * 2 + cex;
+    cip ^= 1;
+    call cpushi;
+    czk ^= na[cn];
+    cie ^= czk * 2;
+    burn czk;
+    call cpushi
+  fi ck3 == N_CAST;
   if ck3 == N_UN || ck3 == N_BIN then
     cie ^= cn * 2 + cex;
     cip ^= 1;
@@ -223,6 +232,7 @@ procedure ceval
   call ohas;
   burn oxn;
   burn oopn;
+  burn ohcs;
   if ohc != 0 then
     call ceval2
   else

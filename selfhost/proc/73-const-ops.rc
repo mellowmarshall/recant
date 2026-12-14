@@ -195,7 +195,7 @@ procedure cnum2
   burn czw;
   burn czq
 
-procedure cnode
+procedure cnode2
   call cpopv;
   cb <=> cpv;
   cbh <=> cph2;

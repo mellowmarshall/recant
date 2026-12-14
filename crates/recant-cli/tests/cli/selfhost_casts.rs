@@ -131,7 +131,9 @@ fn stage1_refuses_len_alias_cast_and_assert_errors_where_the_rust_compiler_does(
         format!("{E}struct T {{ a: u32 }}\ntype @T = u8\n{MAIN}"),
         format!("{E}type T = u8\n@T: u8\n{MAIN}"),
         format!("{E}type T = u8\nx: u32\nfn @T() {{\n  x += 1\n}}\nfn main() {{\n  x += 1\n}}\n"),
-        format!("{E}type T = u8\nx: u8\nfn f(@T: &u8) {{\n  x += 1\n}}\nfn main() {{\n  x += 1\n}}\n"),
+        format!(
+            "{E}type T = u8\nx: u8\nfn f(@T: &u8) {{\n  x += 1\n}}\nfn main() {{\n  x += 1\n}}\n"
+        ),
         format!("{E}type A = B\ntype B = @C\ntype C = B\n{MAIN}"),
         format!("{E}const K = 1 / 0\ntype T = @Q\n{MAIN}"),
         format!("{E}type T = \nx@: u32\nfn main() {{\n  x += 1\n}}\n"),
@@ -148,7 +150,9 @@ fn stage1_refuses_len_alias_cast_and_assert_errors_where_the_rust_compiler_does(
         format!("{E}@const assert K == 5\nconst K = 4\n{MAIN}"),
         format!("{E}const K: u8 = 3\n@const assert K\n{MAIN}"),
         format!("{E}const assert 1 == 1, @5\n{MAIN}"),
-        format!("{E}const fn f(a: u32) -> u32 {{\n  @assert a == 4\n  a\n}}\nconst K = f(3)\n{MAIN}"),
+        format!(
+            "{E}const fn f(a: u32) -> u32 {{\n  @assert a == 4\n  a\n}}\nconst K = f(3)\n{MAIN}"
+        ),
         format!("{E}const fn f(a: u32) -> u32 {{\n  @assert a\n  a\n}}\nconst K = f(3)\n{MAIN}"),
         format!("{E}const fn f(a: u32) -> u32 {{\n  assert a == 3,\n  @a\n}}\n{MAIN}"),
         "x\n@const assert 1 == 1\nprocedure main\n  x += 1\n".to_owned(),
@@ -176,17 +180,24 @@ fn stage1_accepts_the_len_alias_cast_and_assert_forms_check_accepts() {
         "type T = U\ntype U = u16\nx: T\nfn main() {\n  x += 1\n}\n".to_owned(),
         "x: T\ntype T = u64\nfn main() {\n  x += 1\n}\n".to_owned(),
         "struct P { a: u32 }\ntype T = P\nx: T\nfn main() {\n  x.a += 1\n}\n".to_owned(),
-        "type T = u8\nconst fn f(a: T) -> T {\n  a + 1\n}\nx: u8\nfn main() {\n  x += f(3)\n}\n".to_owned(),
+        "type T = u8\nconst fn f(a: T) -> T {\n  a + 1\n}\nx: u8\nfn main() {\n  x += f(3)\n}\n"
+            .to_owned(),
         "type T = u8; x: T\nfn main() {\n  x += 1\n}\n".to_owned(),
         format!("const K: u16 = 300 as u8\n{MAIN}"),
         format!("const K = 300 as u8 + 1\n{MAIN}"),
         format!("const K = (0xFFFF_FFFF + 1) as u64\n{MAIN}"),
         format!("const K = 65535 as i16 as i32 as u32\n{MAIN}"),
         format!("const K = (2 < 3) as u8 + 7 as bool as u8\n{MAIN}"),
-        format!("const fn g(a: u32) -> u64 {{\n  (a as u64) * (a as u64) % 7 as u64\n}}\nconst K = g(0xFFFF_FFFF)\n{MAIN}"),
+        format!(
+            "const fn g(a: u32) -> u64 {{\n  (a as u64) * (a as u64) % 7 as u64\n}}\nconst K = g(0xFFFF_FFFF)\n{MAIN}"
+        ),
         format!("const assert 3\nconst assert -1\nconst assert 0x1_0000_0000\n{MAIN}"),
-        format!("const fn f(a: u32) -> u32 {{\n  a * 2\n}}\nconst assert f(2) == 4 && f(3) == 6\n{MAIN}"),
-        format!("const fn f(a: u32) -> u32 {{\n  let b = a\n  assert b > 2, \"small\"\n  b\n}}\nconst K = f(3)\n{MAIN}"),
+        format!(
+            "const fn f(a: u32) -> u32 {{\n  a * 2\n}}\nconst assert f(2) == 4 && f(3) == 6\n{MAIN}"
+        ),
+        format!(
+            "const fn f(a: u32) -> u32 {{\n  let b = a\n  assert b > 2, \"small\"\n  b\n}}\nconst K = f(3)\n{MAIN}"
+        ),
     ] {
         let src = format!("{E}{body}");
         let f = Temp::with("accepted.rc", &src);

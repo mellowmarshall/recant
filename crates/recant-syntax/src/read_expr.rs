@@ -450,6 +450,9 @@ impl Reader<'_> {
         if depth > MAX_DEPTH {
             return Err(too_deep(at.op, false));
         }
+        if op.is_some_and(BinOp::is_shift) {
+            self.locals.borrow_mut().secret_shift(&b.taint);
+        }
         if a.hi.is_some()
             || b.hi.is_some()
             || hint.is_some()

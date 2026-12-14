@@ -268,11 +268,13 @@ right bracket = "]" ;
 (* Named fixed-length array statements (derived forms, README.md):
    x <=> a[e], x ^= a[e], and a[e] op= rhs lower to bounds-checked core
    m[base + e] operations. Each comes before update and swap, which share
-   its leading identifier. *)
+   its leading identifier. In edition 2027, x ^= a[e] followed by an
+   operator is the update x ^= (a[e] op ...), as the read is an operand. *)
 array exchange = place, swap operator, array element ;
 indexed swap = array element, swap operator, ( array element | place ) ;
 
-array xor = place, xor assign, array element ;
+array xor = place, xor assign, array element,
+            ( [ ? modern edition ?, const value continuation ] - ( ? modern edition ?, const value continuation ) ) ;
 
 array update = array element, update operator, expression ;
 

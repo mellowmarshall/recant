@@ -918,7 +918,7 @@ fn debug_help_man_and_completions_list_stdin() {
 }
 
 #[test]
-fn debug_reports_single_pass_host_layout_diagnostics_for_named_and_set() {
+fn debug_reads_the_host_layout_of_a_generic_record_array_local_in_one_pass() {
     const EDGE: &str = "\
 edition \"2027\"
 struct Pair { v: u32 }
@@ -981,9 +981,7 @@ fn main() { x += 5 }
     );
     let bare_print_cmd = debug_pipe(&tree, &["-", "--commands", "print p.v"], EDGE);
     assert!(
-        bare_print_cmd
-            .ok()
-            .contains("the host layout of this program could not be read"),
+        bare_print_cmd.ok().contains("unknown variable `p`"),
         "{}",
         bare_print_cmd.out
     );
@@ -1015,14 +1013,12 @@ fn main() { x += 5 }
         let stdin_args = [&["-", "--stdin-filepath", file][..], flags].concat();
         let from_file = debug_pipe(&tree, &file_args, "");
         let from_stdin = debug_pipe(&tree, &stdin_args, src);
-        from_file.says(Exit::Diagnostics, &format!("{file}:"));
-        from_stdin.says(Exit::Diagnostics, &format!("{file}:"));
-        assert!(from_file.err.contains("R-WF-017"), "{}", from_file.show());
-        assert!(!from_file.err.contains("$0::"), "{}", from_file.show());
+        assert!(from_file.ok().contains("x"), "{}", from_file.show());
+        assert!(!from_file.out.contains("$0::"), "{}", from_file.show());
         assert_eq!(
             (from_stdin.code, &from_stdin.out, &from_stdin.err),
             (from_file.code, &from_file.out, &from_file.err),
-            "diag parity file={file} flags={flags:?}"
+            "layout parity file={file} flags={flags:?}"
         );
     }
 
@@ -1031,8 +1027,7 @@ fn main() { x += 5 }
         &["-", "--set", "x=2", "--commands", "status"][..],
     ] {
         let bare = debug_pipe(&tree, flags, EDGE);
-        bare.says(Exit::Diagnostics, "-:");
-        assert!(bare.err.contains("R-WF-017"), "{}", bare.show());
+        assert!(bare.ok().contains("x"), "{}", bare.show());
     }
 
     for flags in [

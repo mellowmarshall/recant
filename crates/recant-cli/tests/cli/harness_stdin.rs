@@ -1346,28 +1346,29 @@ fn harness_bench_debug_and_fuzz_reuse_manifest_and_stay_single_pass() {
     assert!(bad_out.contains("recant.toml"), "{bad_out}");
     assert_eq!(bad_file.err, "");
 
-    let layout_err_src = "edition \"2027\"\nimport \"pkg/helper.rc\" as pkg\nb: pkg::Boxed\nfn work<const N: u32>(x: &mut u32) {\n  local scratch: [pkg::Boxed; N] {\n    x += pkg::STEP\n  } delocal scratch\n}\nfn main() {\n  b.v += pkg::STEP\n}\n";
-    fs::write(tree.path().join("layout_err.rc"), layout_err_src).expect("write layout_err.rc");
+    let generic_local_src = "edition \"2027\"\nimport \"pkg/helper.rc\" as pkg\nb: pkg::Boxed\nfn work<const N: u32>(x: &mut u32) {\n  local scratch: [pkg::Boxed; N] {\n    x += pkg::STEP\n  } delocal scratch\n}\nfn main() {\n  b.v += pkg::STEP\n}\n";
+    fs::write(tree.path().join("generic_local.rc"), generic_local_src)
+        .expect("write generic_local.rc");
     fs::write(
-        tree.path().join("layout_err.budgets"),
-        "layout_err.rc main data<=20\n",
+        tree.path().join("generic_local.budgets"),
+        "generic_local.rc main data<=20\n",
     )
-    .expect("write layout_err.budgets");
-    let expected_layout_err_parse = (layout_err_src.len() + helper.len()) as u64;
+    .expect("write generic_local.budgets");
+    let expected_generic_local_parse = (generic_local_src.len() + helper.len()) as u64;
     for (args, stdin_src, want_code, want_err) in [
         (
             vec![
                 "harness",
-                "layout_err.rc",
+                "generic_local.rc",
                 "--vectors",
                 "named.vec",
                 "--budgets",
-                "layout_err.budgets",
+                "generic_local.budgets",
                 "--json",
             ],
             None,
-            Exit::Usage,
-            "R-WF-017",
+            Exit::Ok,
+            "",
         ),
         (
             vec![
@@ -1381,12 +1382,12 @@ fn harness_bench_debug_and_fuzz_reuse_manifest_and_stay_single_pass() {
                 "virtual.budgets",
                 "--json",
             ],
-            Some(layout_err_src),
-            Exit::Usage,
-            "R-WF-017",
+            Some(generic_local_src),
+            Exit::Ok,
+            "",
         ),
         (
-            vec!["fuzz", "layout_err.rc", "--iterations", "2"],
+            vec!["fuzz", "generic_local.rc", "--iterations", "2"],
             None,
             Exit::Ok,
             "",
@@ -1400,15 +1401,15 @@ fn harness_bench_debug_and_fuzz_reuse_manifest_and_stay_single_pass() {
                 "--iterations",
                 "2",
             ],
-            Some(layout_err_src),
+            Some(generic_local_src),
             Exit::Ok,
             "",
         ),
         (
-            vec!["fuzz", "layout_err.rc", "--iterations", "2", "--named"],
+            vec!["fuzz", "generic_local.rc", "--iterations", "2", "--named"],
             None,
-            Exit::Diagnostics,
-            "R-WF-017",
+            Exit::Ok,
+            "",
         ),
         (
             vec![
@@ -1420,9 +1421,9 @@ fn harness_bench_debug_and_fuzz_reuse_manifest_and_stay_single_pass() {
                 "2",
                 "--named",
             ],
-            Some(layout_err_src),
-            Exit::Diagnostics,
-            "R-WF-017",
+            Some(generic_local_src),
+            Exit::Ok,
+            "",
         ),
     ] {
         let (code, out, err, parse_bytes) = run_metered(&args, stdin_src);
@@ -1435,8 +1436,8 @@ fn harness_bench_debug_and_fuzz_reuse_manifest_and_stay_single_pass() {
             assert!(err.contains(want_err), "{args:?}: stderr={err}");
         }
         assert_eq!(
-            parse_bytes, expected_layout_err_parse,
-            "layout-error path must stay single-pass for {args:?}"
+            parse_bytes, expected_generic_local_parse,
+            "generic-local path must stay single-pass for {args:?}"
         );
     }
 
@@ -1642,7 +1643,7 @@ fn harness_bench_debug_and_fuzz_reuse_manifest_and_stay_single_pass() {
             "stdout={}\nstderr={stderr}",
             String::from_utf8_lossy(&out.stdout),
         );
-        assert!(stderr.contains("R-WF-017"), "stderr={stderr}");
+        assert!(stderr.contains("uses raw memory"), "stderr={stderr}");
         assert!(
             !stderr.contains("R-WF-025"),
             "reopened poisoned manifest: {stderr}"

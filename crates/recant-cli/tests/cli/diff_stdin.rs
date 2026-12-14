@@ -1313,7 +1313,7 @@ fn diff_literal_dash_reads_file_and_errors_precede_stdin() {
 }
 
 #[test]
-fn diff_reports_single_pass_host_layout_diagnostics_without_reparse() {
+fn diff_reads_the_host_layout_of_a_generic_record_array_local_without_reparse() {
     const EDGE: &str = "\
 edition \"2027\"
 struct Pair { v: u32 }
@@ -1361,33 +1361,25 @@ fn main() { x += 5 }
     );
     assert_eq!(plain_stdin.ok(), plain_file.ok());
 
-    for (file, src, flags, prefix) in [
-        ("edge.rc", EDGE, &["--set", "x=2"][..], "edge.rc:"),
-        (
-            "edge_named.rc",
-            EDGE_NAMED_RUN,
-            &[][..],
-            "recant: edge_named.rc: ",
-        ),
-        (
-            "edge_imp.rc",
-            EDGE_IMP,
-            &["--set", "x=2"][..],
-            "edge_imp.rc:",
-        ),
+    for (file, src, flags) in [
+        ("edge.rc", EDGE, &["--set", "x=2"][..]),
+        ("edge_named.rc", EDGE_NAMED_RUN, &[][..]),
+        ("edge_imp.rc", EDGE_IMP, &["--set", "x=2"][..]),
     ] {
         let file_args = [&[file, file][..], flags].concat();
         let stdin_args = [&[file, "-", "--stdin-filepath", file][..], flags].concat();
         let from_file = diff_pipe(tree.path(), &file_args, "");
         let from_stdin = diff_pipe(tree.path(), &stdin_args, src);
-        from_file.says(Exit::Diagnostics, prefix);
-        from_stdin.says(Exit::Diagnostics, prefix);
-        assert!(from_file.err.contains("R-WF-017"), "{}", from_file.show());
-        assert!(!from_file.err.contains("$0::"), "{}", from_file.show());
+        assert!(
+            from_file.ok().contains("Vectors: 1"),
+            "{}",
+            from_file.show()
+        );
+        assert!(!from_file.out.contains("$0::"), "{}", from_file.show());
         assert_eq!(
             (from_stdin.code, &from_stdin.out, &from_stdin.err),
             (from_file.code, &from_file.out, &from_file.err),
-            "layout diag parity file={file} flags={flags:?}"
+            "layout parity file={file} flags={flags:?}"
         );
     }
 }

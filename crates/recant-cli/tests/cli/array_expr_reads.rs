@@ -1,5 +1,5 @@
 use crate::bindgen_native::{case, compile_with_c_flags};
-use crate::support::{Temp, recant};
+use crate::support::{Temp, recant, recant_native};
 use recant_ast::runs::Outcome;
 use recant_cli::exit::Exit;
 
@@ -252,6 +252,53 @@ fn array_expr_reads_signed_wide_and_each_matrix_axis() {
                 assert_eq!(result.code, Exit::Stop, "{result:?}");
                 assert!(result.out.contains("SAssert"), "{result:?}");
             }
+        }
+    }
+}
+
+#[test]
+fn array_xor_with_an_operator_after_the_read_is_an_update_on_every_engine() {
+    let header = "edition \"2027\"\nstruct R { a: [u32; 2] }\nmsg: [u32; 2]\nr: R\nw: u32\nat: u32\nmask: u32\nflag: bool\n";
+    let program = |body: &str| format!("{header}fn main() {{\n{body}\n}}\n");
+    let mir = |body: &str| {
+        let file = Temp::with("array-xor-operand.rc", &program(body));
+        let r = recant(&["mir", file.path().to_str().unwrap()]);
+        assert_eq!(r.code, Exit::Ok, "{body}: {r:?}");
+        r.out
+    };
+    for op in ["&", "+", "^", ">>"] {
+        let read = format!("w ^= msg[at] {op} mask");
+        assert_eq!(
+            mir(&read),
+            mir(&format!("w ^= (msg[at]) {op} mask")),
+            "{op}"
+        );
+    }
+    assert_eq!(
+        mir("flag ^= msg[at] > mask"),
+        mir("flag ^= (msg[at]) > mask")
+    );
+    assert_eq!(mir("w ^= r.a[at] & mask"), mir("w ^= (r.a[at]) & mask"));
+    assert_ne!(mir("w ^= msg[at]"), mir("w ^= (msg[at])"));
+    let tmp = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("native-array-xor");
+    std::fs::create_dir_all(&tmp).expect("a temporary directory");
+    for body in [
+        "w ^= msg[at] & mask\nw ^= msg[at] + mask\nw ^= msg[at] ^ mask\nw ^= msg[at] >> mask\nflag ^= msg[at] > mask\nw ^= r.a[at] & mask\nw ^= msg[at]",
+        "w ^= mask & msg[at]\nw ^= mask + msg[at]\nw ^= mask ^ msg[at]\nw ^= (msg[at]) >> mask\nflag ^= mask < msg[at]\nw ^= mask & r.a[at]\nw ^= msg[at]",
+    ] {
+        let source = vectors(
+            &program(body),
+            &[("at", 1), ("mask", 5)],
+            &[0, 61, 0, 7],
+            &[0, 61, 0, 7],
+            &[("w", 70), ("at", 1), ("mask", 5), ("flag", 1)],
+        );
+        let file = Temp::with("array-xor-operand-run.rc", &source);
+        for engine in ["both", "native"] {
+            let path = file.path().to_str().unwrap();
+            let r = recant_native(&["test", path, "--engine", engine], &tmp, None);
+            assert_eq!(r.code, Exit::Ok, "{engine} {body}: {r:?}");
+            assert!(r.out.contains("1/1 vectors"), "{engine}: {r:?}");
         }
     }
 }

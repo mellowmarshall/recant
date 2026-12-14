@@ -47,9 +47,15 @@ fn signal(_o: &Output) -> Option<i32> {
     None
 }
 
-#[doc = "Build `m`, or find its binary in the cache."]
-pub(crate) fn build(m: &Module) -> Result<Native, String> {
-    let c = recant_cgen::emit(m, 0).map_err(|e| e.to_string())?;
+#[doc = "The data memory words of the flat store `store` of `m`: its words past the variables."]
+pub(crate) fn store_memory(m: &Module, store: &[u32]) -> u32 {
+    let words = store.len().saturating_sub(m.vars.len());
+    u32::try_from(words).unwrap_or(u32::MAX)
+}
+
+#[doc = "Build `m` for a data memory of `msize` words, or find its binary in the cache."]
+pub(crate) fn build(m: &Module, msize: u32) -> Result<Native, String> {
+    let c = recant_cgen::emit(m, msize).map_err(|e| e.to_string())?;
     let bin = native_cache::binary(&c, false)?;
     let dir = native_cache::dir()?;
     let stamp = native_cache::stamp(&dir);
@@ -63,7 +69,8 @@ pub(crate) fn execute(
     store: &[u32],
     input: &[u32],
 ) -> Result<Ran, Exit> {
-    let mut native = build(m).map_err(|e| stages::fail(Exit::Compile, e))?;
+    let mut native =
+        build(m, store_memory(m, store)).map_err(|e| stages::fail(Exit::Compile, e))?;
     native
         .run(backward, store, input)
         .map_err(|e| stages::fail(Exit::Internal, e))

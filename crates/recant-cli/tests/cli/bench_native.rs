@@ -6,6 +6,7 @@ const BOUND: f64 = 3.0;
 const SERIAL_BOUND: f64 = 4.0;
 const UNDONE_BOUND: f64 = 6.0;
 const WIDE_BOUND: f64 = 45.0;
+const WIDE: &str = "ekf_step.rc";
 
 fn bench(name: &str) -> String {
     let p = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -143,20 +144,39 @@ fn native_bench_refuses_a_different_output_and_the_count_only_flags() {
     );
 }
 
+fn vectors(files: &[String], want: &str) {
+    for engine in ["mir", "native"] {
+        let mut args = vec!["test"];
+        args.extend(files.iter().map(String::as_str));
+        args.extend(["--engine", engine]);
+        let r = run(&args);
+        assert_eq!(r.code, Exit::Ok, "{engine}: {r:?}");
+        assert!(r.out.contains(want), "{engine}: {r:?}");
+    }
+}
+
 #[test]
 fn the_bench_corpus_passes_its_vectors_on_mir_and_native() {
-    let dir = bench("");
-    for engine in ["mir", "native"] {
-        let r = run(&["test", &dir, "--engine", engine]);
-        assert_eq!(r.code, Exit::Ok, "{engine}: {r:?}");
-        assert!(r.out.contains("7 files (0 failed)"), "{engine}: {r:?}");
-    }
+    let mut files: Vec<String> = std::fs::read_dir(bench(""))
+        .expect("spec/bench")
+        .map(|e| {
+            e.expect("an entry")
+                .file_name()
+                .into_string()
+                .expect("utf-8")
+        })
+        .filter(|f| f.ends_with(".rc") && f != WIDE)
+        .map(|f| bench(&f))
+        .collect();
+    files.sort();
+    vectors(&files, "6 files (0 failed)");
 }
 
 #[test]
 #[ignore = "tier2"]
 fn tier2_native_bench_corpus_stays_near_c() {
     let _budget = recant_meter_budgets::budget!();
+    vectors(&[bench(WIDE)], "1 files (0 failed)");
     for (rc, c, n, bound) in [
         ("crc32.rc", "crc32.c", "4000000", BOUND),
         ("siphash.rc", "siphash.c", "8000000", BOUND),
@@ -164,7 +184,7 @@ fn tier2_native_bench_corpus_stays_near_c() {
         ("chacha20_uncall.rc", "chacha20.c", "300000", BOUND),
         ("bitonic8.rc", "bitonic8.c", "1000000", SERIAL_BOUND),
         ("fft256.rc", "fft256.c", "20000", UNDONE_BOUND),
-        ("ekf_step.rc", "ekf_step.c", "30000", WIDE_BOUND),
+        (WIDE, "ekf_step.c", "30000", WIDE_BOUND),
     ] {
         let (rc, c) = (bench(rc), bench(c));
         let r = run(&[

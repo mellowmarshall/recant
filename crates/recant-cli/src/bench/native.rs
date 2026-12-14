@@ -138,7 +138,8 @@ fn human(a: &Args, name: &str, native: &Timed, reference: Option<&Timed>) -> Str
 
 pub(super) fn command(a: &Args, name: &str, m: &Module, start: &[u32]) -> Result<Exit, Exit> {
     stages::checked(m, |_| Ok(()))?;
-    let mut program = crate::native_run::build(m).map_err(|e| fail(Exit::Compile, e))?;
+    let msize = crate::native_run::store_memory(m, start);
+    let mut program = crate::native_run::build(m, msize).map_err(|e| fail(Exit::Compile, e))?;
     let reference = a.against.as_deref().map(|p| reference(a, p)).transpose()?;
     let diag = |e: String| fail(Exit::Diagnostics, format!("{name}: {e}"));
     let native = |p: &mut crate::native_run::Native| -> Result<Vec<u32>, String> {

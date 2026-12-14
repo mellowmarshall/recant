@@ -1,0 +1,505 @@
+//! X25519 (RFC 7748 section 5) in constant time on a `secret` scalar and
+//! with zero erasure, bit-exact with `recant_workloads::x25519`: the
+//! Montgomery ladder on the u-coordinate, with the scalar clamped and a
+//! masked conditional swap, then the inverse of `z2` as `z2^(p - 2)`. The
+//! field arithmetic is `std/x25519_field.rc`. Scalars and u-coordinates are
+//! 32 little-endian bytes in eight little-endian 32-bit words.
+//!
+//! A ladder step is not a bijection of its state, and a secret word cannot
+//! be burned (R-SEC-003), so `x25519_work` keeps every state: state `r + 1`
+//! is computed from state `r` into its own zero row of a history (Bennett),
+//! and each square and product of the inversion chain into its own zero
+//! row after it. PISA-T takes at most 32767 words of memory and frame
+//! together, so a state keeps only its four coordinates, and the products
+//! inside a step are the setup of a `with`, uncomputed when the step ends.
+//! `x25519_finish` reads the work and XORs the result into a zero output.
+//! A caller puts `x25519_work` in the setup of the `with` whose body
+//! releases the result, so the work is uncomputed: it costs memory and a
+//! second pass, and no erasure. `x25519` is that `with` for a secret result.
+//!
+//! The bit `t` of the clamped scalar selects the swap of step `254 - t`
+//! through the mask `0 - (bit t ^ bit t + 1)`, so the state is never
+//! swapped in place; bit 0 of a clamped scalar is 0, so the last swap of
+//! the RFC is none. No branch, table, index or shift amount reads a secret
+//! word (Law L8). One scalar multiplication is 255 steps of five products,
+//! four squares and a product by `a24`, then 254 squares and 11 products.
+edition "2027"
+
+import "std/x25519_field.rc" as field
+
+/// The ladder steps: one for each scalar bit from 254 down to 0.
+const X25519_STEPS: u32 = 255
+/// The words of one ladder state: four elements of 22 digits.
+const X25519_STATE: u32 = 88
+/// The first word of the inversion chain in the work: after the 256 ladder
+/// states, the one before step 0 and those after each step.
+const X25519_CHAIN: u32 = 256 * X25519_STATE
+/// The words of the work of one scalar multiplication: the ladder history,
+/// then the rows of the inversion chain, 22 words each.
+const X25519_WORK: u32 = X25519_CHAIN + 266 * 22
+
+/// The multiplications of the inversion chain, the addition chain of the
+/// ref10 implementation for `p - 2 = 2^255 - 21`: row
+/// `X25519_INV_MUL[s]` is row `X25519_INV_MUL[s] - 1` times row
+/// `X25519_INV_OF[s]`; every other row after row 0 squares the row before
+/// it, 254 squares in all.
+const X25519_INV_MUL: [u32; 11] = [4, 5, 7, 13, 24, 45, 56, 107, 208, 259, 265]
+/// The second factor of each multiplication of the inversion chain.
+const X25519_INV_OF: [u32; 11] = [0, 1, 4, 7, 13, 24, 13, 56, 107, 56, 5]
+/// The rows of the inversion chain: `z2`, 254 squares and 11 products.
+const X25519_INV_ROWS: u32 = 266
+/// The mark of a square in `X25519_INV_BY`.
+const X25519_INV_SQUARE: u32 = 0xFFFF
+
+/// The second factor of row `r` of the inversion chain, or
+/// `X25519_INV_SQUARE` when row `r` squares row `r - 1`.
+const fn x25519_inv_by(r: u32) -> u32 {
+  let mut by = X25519_INV_SQUARE
+  for s in 0..11 {
+    if X25519_INV_MUL[s] == r {
+      by = X25519_INV_OF[s]
+    }
+  }
+  by
+}
+
+/// The second factor of each row of the inversion chain (`x25519_inv_by`).
+const X25519_INV_BY: [u32; 266] = [x25519_inv_by(r) for r in 0..266]
+
+/// The ladder state `(x2, z2, x3, z3)` of RFC 7748 section 5.
+struct Ladder { x2: field::Fe, z2: field::Fe, x3: field::Fe, z3: field::Fe }
+
+/// XOR the field element of the 32 little-endian bytes `w` into the zero
+/// `out`, ignoring bit 255 (RFC 7748 section 5): digit `k` is bits `12k` to
+/// `12k + 11`. Values from `p` to `2^255 - 1` stay unreduced.
+#[budget(erased_bits <= 0)]
+fn x25519_decode(out: &mut field::Fe, w: &[u32; 8]) {
+  out.d0 ^= (w[0]) & field::FE_M12
+  out.d1 ^= (w[0] >> 12) & field::FE_M12
+  out.d2 ^= ((w[0] >> 24) | (w[1] << 8)) & field::FE_M12
+  out.d3 ^= (w[1] >> 4) & field::FE_M12
+  out.d4 ^= (w[1] >> 16) & field::FE_M12
+  out.d5 ^= ((w[1] >> 28) | (w[2] << 4)) & field::FE_M12
+  out.d6 ^= (w[2] >> 8) & field::FE_M12
+  out.d7 ^= (w[2] >> 20) & field::FE_M12
+  out.d8 ^= (w[3]) & field::FE_M12
+  out.d9 ^= (w[3] >> 12) & field::FE_M12
+  out.d10 ^= ((w[3] >> 24) | (w[4] << 8)) & field::FE_M12
+  out.d11 ^= (w[4] >> 4) & field::FE_M12
+  out.d12 ^= (w[4] >> 16) & field::FE_M12
+  out.d13 ^= ((w[4] >> 28) | (w[5] << 4)) & field::FE_M12
+  out.d14 ^= (w[5] >> 8) & field::FE_M12
+  out.d15 ^= (w[5] >> 20) & field::FE_M12
+  out.d16 ^= (w[6]) & field::FE_M12
+  out.d17 ^= (w[6] >> 12) & field::FE_M12
+  out.d18 ^= ((w[6] >> 24) | (w[7] << 8)) & field::FE_M12
+  out.d19 ^= (w[7] >> 4) & field::FE_M12
+  out.d20 ^= (w[7] >> 16) & field::FE_M12
+  out.d21 ^= (w[7] >> 28) & 7
+}
+
+/// XOR the 32 little-endian bytes of `f` fully reduced modulo `p` into the
+/// zero `out`. One carry pass brings the bits from 255 up back to digit 0
+/// times 19, which leaves a value `v` below `2p`; `v >= p` exactly when
+/// `v + 19` reaches `2^255`, and then `v + 19 - 2^255` is the result, else
+/// `v`: `q` is that bit, added as `19 q` with bit 255 dropped.
+#[budget(erased_bits <= 0)]
+fn x25519_encode(out: &mut secret [u32; 8], f: &field::Fe) {
+  with {
+    let secret a1: u32 = f.d1 + (f.d0 >> 12)
+    let secret a2: u32 = f.d2 + (a1 >> 12)
+    let secret a3: u32 = f.d3 + (a2 >> 12)
+    let secret a4: u32 = f.d4 + (a3 >> 12)
+    let secret a5: u32 = f.d5 + (a4 >> 12)
+    let secret a6: u32 = f.d6 + (a5 >> 12)
+    let secret a7: u32 = f.d7 + (a6 >> 12)
+    let secret a8: u32 = f.d8 + (a7 >> 12)
+    let secret a9: u32 = f.d9 + (a8 >> 12)
+    let secret a10: u32 = f.d10 + (a9 >> 12)
+    let secret a11: u32 = f.d11 + (a10 >> 12)
+    let secret a12: u32 = f.d12 + (a11 >> 12)
+    let secret a13: u32 = f.d13 + (a12 >> 12)
+    let secret a14: u32 = f.d14 + (a13 >> 12)
+    let secret a15: u32 = f.d15 + (a14 >> 12)
+    let secret a16: u32 = f.d16 + (a15 >> 12)
+    let secret a17: u32 = f.d17 + (a16 >> 12)
+    let secret a18: u32 = f.d18 + (a17 >> 12)
+    let secret a19: u32 = f.d19 + (a18 >> 12)
+    let secret a20: u32 = f.d20 + (a19 >> 12)
+    let secret a21: u32 = f.d21 + (a20 >> 12)
+    let secret b0: u32 = (f.d0 & field::FE_M12) + 19 * (a21 >> 3)
+    let secret g0: u32 = b0 + 19
+    let secret g1: u32 = (a1 & field::FE_M12) + (g0 >> 12)
+    let secret g2: u32 = (a2 & field::FE_M12) + (g1 >> 12)
+    let secret g3: u32 = (a3 & field::FE_M12) + (g2 >> 12)
+    let secret g4: u32 = (a4 & field::FE_M12) + (g3 >> 12)
+    let secret g5: u32 = (a5 & field::FE_M12) + (g4 >> 12)
+    let secret g6: u32 = (a6 & field::FE_M12) + (g5 >> 12)
+    let secret g7: u32 = (a7 & field::FE_M12) + (g6 >> 12)
+    let secret g8: u32 = (a8 & field::FE_M12) + (g7 >> 12)
+    let secret g9: u32 = (a9 & field::FE_M12) + (g8 >> 12)
+    let secret g10: u32 = (a10 & field::FE_M12) + (g9 >> 12)
+    let secret g11: u32 = (a11 & field::FE_M12) + (g10 >> 12)
+    let secret g12: u32 = (a12 & field::FE_M12) + (g11 >> 12)
+    let secret g13: u32 = (a13 & field::FE_M12) + (g12 >> 12)
+    let secret g14: u32 = (a14 & field::FE_M12) + (g13 >> 12)
+    let secret g15: u32 = (a15 & field::FE_M12) + (g14 >> 12)
+    let secret g16: u32 = (a16 & field::FE_M12) + (g15 >> 12)
+    let secret g17: u32 = (a17 & field::FE_M12) + (g16 >> 12)
+    let secret g18: u32 = (a18 & field::FE_M12) + (g17 >> 12)
+    let secret g19: u32 = (a19 & field::FE_M12) + (g18 >> 12)
+    let secret g20: u32 = (a20 & field::FE_M12) + (g19 >> 12)
+    let secret q: u32 = ((a21 & 7) + (g20 >> 12)) >> 3
+    let secret f0: u32 = b0 + 19 * q
+    let secret f1: u32 = (a1 & field::FE_M12) + (f0 >> 12)
+    let secret f2: u32 = (a2 & field::FE_M12) + (f1 >> 12)
+    let secret f3: u32 = (a3 & field::FE_M12) + (f2 >> 12)
+    let secret f4: u32 = (a4 & field::FE_M12) + (f3 >> 12)
+    let secret f5: u32 = (a5 & field::FE_M12) + (f4 >> 12)
+    let secret f6: u32 = (a6 & field::FE_M12) + (f5 >> 12)
+    let secret f7: u32 = (a7 & field::FE_M12) + (f6 >> 12)
+    let secret f8: u32 = (a8 & field::FE_M12) + (f7 >> 12)
+    let secret f9: u32 = (a9 & field::FE_M12) + (f8 >> 12)
+    let secret f10: u32 = (a10 & field::FE_M12) + (f9 >> 12)
+    let secret f11: u32 = (a11 & field::FE_M12) + (f10 >> 12)
+    let secret f12: u32 = (a12 & field::FE_M12) + (f11 >> 12)
+    let secret f13: u32 = (a13 & field::FE_M12) + (f12 >> 12)
+    let secret f14: u32 = (a14 & field::FE_M12) + (f13 >> 12)
+    let secret f15: u32 = (a15 & field::FE_M12) + (f14 >> 12)
+    let secret f16: u32 = (a16 & field::FE_M12) + (f15 >> 12)
+    let secret f17: u32 = (a17 & field::FE_M12) + (f16 >> 12)
+    let secret f18: u32 = (a18 & field::FE_M12) + (f17 >> 12)
+    let secret f19: u32 = (a19 & field::FE_M12) + (f18 >> 12)
+    let secret f20: u32 = (a20 & field::FE_M12) + (f19 >> 12)
+  } do {
+    out[0] ^= (f0 & field::FE_M12) | ((f1 & field::FE_M12) << 12) | ((f2 & field::FE_M12) << 24)
+    out[1] ^= ((f2 & field::FE_M12) >> 8) | ((f3 & field::FE_M12) << 4) | ((f4 & field::FE_M12) << 16) | ((f5 & field::FE_M12) << 28)
+    out[2] ^= ((f5 & field::FE_M12) >> 4) | ((f6 & field::FE_M12) << 8) | ((f7 & field::FE_M12) << 20)
+    out[3] ^= (f8 & field::FE_M12) | ((f9 & field::FE_M12) << 12) | ((f10 & field::FE_M12) << 24)
+    out[4] ^= ((f10 & field::FE_M12) >> 8) | ((f11 & field::FE_M12) << 4) | ((f12 & field::FE_M12) << 16) | ((f13 & field::FE_M12) << 28)
+    out[5] ^= ((f13 & field::FE_M12) >> 4) | ((f14 & field::FE_M12) << 8) | ((f15 & field::FE_M12) << 20)
+    out[6] ^= (f16 & field::FE_M12) | ((f17 & field::FE_M12) << 12) | ((f18 & field::FE_M12) << 24)
+    out[7] ^= ((f18 & field::FE_M12) >> 8) | ((f19 & field::FE_M12) << 4) | ((f20 & field::FE_M12) << 16) | ((((a21 & 7) + (f20 >> 12)) & 7) << 28)
+  }
+}
+
+/// Exchange the element `f` with the 22 words of `work` from word `at`.
+#[budget(erased_bits <= 0)]
+fn x25519_xchg_fe(f: &mut field::Fe, work: &mut secret [u32; X25519_WORK], at: &u32) {
+  f.d0 <=> work[at]
+  f.d1 <=> work[at + 1]
+  f.d2 <=> work[at + 2]
+  f.d3 <=> work[at + 3]
+  f.d4 <=> work[at + 4]
+  f.d5 <=> work[at + 5]
+  f.d6 <=> work[at + 6]
+  f.d7 <=> work[at + 7]
+  f.d8 <=> work[at + 8]
+  f.d9 <=> work[at + 9]
+  f.d10 <=> work[at + 10]
+  f.d11 <=> work[at + 11]
+  f.d12 <=> work[at + 12]
+  f.d13 <=> work[at + 13]
+  f.d14 <=> work[at + 14]
+  f.d15 <=> work[at + 15]
+  f.d16 <=> work[at + 16]
+  f.d17 <=> work[at + 17]
+  f.d18 <=> work[at + 18]
+  f.d19 <=> work[at + 19]
+  f.d20 <=> work[at + 20]
+  f.d21 <=> work[at + 21]
+}
+
+/// XOR the 22 words of `work` from word `at` into the element `f`.
+#[budget(erased_bits <= 0)]
+fn x25519_read_fe(f: &mut field::Fe, work: &secret [u32; X25519_WORK], at: &u32) {
+  f.d0 ^= work[at]
+  f.d1 ^= work[at + 1]
+  f.d2 ^= work[at + 2]
+  f.d3 ^= work[at + 3]
+  f.d4 ^= work[at + 4]
+  f.d5 ^= work[at + 5]
+  f.d6 ^= work[at + 6]
+  f.d7 ^= work[at + 7]
+  f.d8 ^= work[at + 8]
+  f.d9 ^= work[at + 9]
+  f.d10 ^= work[at + 10]
+  f.d11 ^= work[at + 11]
+  f.d12 ^= work[at + 12]
+  f.d13 ^= work[at + 13]
+  f.d14 ^= work[at + 14]
+  f.d15 ^= work[at + 15]
+  f.d16 ^= work[at + 16]
+  f.d17 ^= work[at + 17]
+  f.d18 ^= work[at + 18]
+  f.d19 ^= work[at + 19]
+  f.d20 ^= work[at + 20]
+  f.d21 ^= work[at + 21]
+}
+
+/// Exchange the ladder state `s` with the 88 words of `work` from word `at`.
+#[budget(erased_bits <= 0)]
+fn x25519_xchg_state(s: &mut Ladder, work: &mut secret [u32; X25519_WORK], at: &u32) {
+  with {
+    let a1: u32 = at + 22
+    let a2: u32 = at + 44
+    let a3: u32 = at + 66
+  } do {
+    cant x25519_xchg_fe(&mut s.x2, work, at)
+    cant x25519_xchg_fe(&mut s.z2, work, &a1)
+    cant x25519_xchg_fe(&mut s.x3, work, &a2)
+    cant x25519_xchg_fe(&mut s.z3, work, &a3)
+  }
+}
+
+/// XOR the scalar clamped as RFC 7748 section 5 `decodeScalar25519` into
+/// the zero `k`: bits 0 to 2 and 255 cleared, bit 254 set.
+#[budget(erased_bits <= 0)]
+fn x25519_clamp(k: &mut secret [u32; 8], scalar: &secret [u32; 8]) {
+  k[0] ^= scalar[0] & 0xFFFFFFF8
+  k[1] ^= scalar[1]
+  k[2] ^= scalar[2]
+  k[3] ^= scalar[3]
+  k[4] ^= scalar[4]
+  k[5] ^= scalar[5]
+  k[6] ^= scalar[6]
+  k[7] ^= (scalar[7] & 0x7FFFFFFF) | 0x40000000
+}
+
+/// Write `f * g` into the zero `out` with `field::fe_mul` on copies in
+/// locals, so the module compiles one `fe_mul` for all its products. A
+/// nonzero `out` stops with SAssert.
+#[budget(erased_bits <= 0)]
+fn x25519_mul(out: &mut field::Fe, f: &field::Fe, g: &field::Fe) {
+  local a: field::Fe {
+    a ^= f
+    local b: field::Fe {
+      b ^= g
+      local c: field::Fe {
+        cant field::fe_mul(&mut c, &a, &b)
+        c <=> out
+      } delocal c
+      b ^= g
+    } delocal b
+    a ^= f
+  } delocal a
+}
+
+/// Write `f * f` into the zero `out` with `field::fe_sq` on a copy, as
+/// `x25519_mul` does. A nonzero `out` stops with SAssert.
+#[budget(erased_bits <= 0)]
+fn x25519_sq(out: &mut field::Fe, f: &field::Fe) {
+  local a: field::Fe {
+    a ^= f
+    local c: field::Fe {
+      cant field::fe_sq(&mut c, &a)
+      c <=> out
+    } delocal c
+    a ^= f
+  } delocal a
+}
+
+/// XOR one ladder step (RFC 7748 section 5) from the state `cur` into the
+/// zero state `next`. When `mask` is all ones the step reads `x2` with `x3`
+/// and `z2` with `z3` exchanged, the swap before the step; `x1` is the
+/// u-coordinate of the input point.
+#[budget(erased_bits <= 0)]
+fn x25519_step(next: &mut Ladder, cur: &Ladder, x1: &field::Fe, mask: &secret u32) {
+  with {
+    let x2: field::Fe
+    cant field::fe_select(&mut x2, &cur.x2, &cur.x3, mask)
+    let z2: field::Fe
+    cant field::fe_select(&mut z2, &cur.z2, &cur.z3, mask)
+    let x3: field::Fe
+    cant field::fe_select(&mut x3, &cur.x3, &cur.x2, mask)
+    let z3: field::Fe
+    cant field::fe_select(&mut z3, &cur.z3, &cur.z2, mask)
+    let a: field::Fe
+    cant field::fe_add(&mut a, &x2, &z2)
+    let b: field::Fe
+    cant field::fe_sub(&mut b, &x2, &z2)
+    let c: field::Fe
+    cant field::fe_add(&mut c, &x3, &z3)
+    let d: field::Fe
+    cant field::fe_sub(&mut d, &x3, &z3)
+    let aa: field::Fe
+    cant x25519_sq(&mut aa, &a)
+    let bb: field::Fe
+    cant x25519_sq(&mut bb, &b)
+    let e: field::Fe
+    cant field::fe_sub(&mut e, &aa, &bb)
+    let da: field::Fe
+    cant x25519_mul(&mut da, &d, &a)
+    let cb: field::Fe
+    cant x25519_mul(&mut cb, &c, &b)
+    let s: field::Fe
+    cant field::fe_add(&mut s, &da, &cb)
+    let t: field::Fe
+    cant field::fe_sub(&mut t, &da, &cb)
+    let tt: field::Fe
+    cant x25519_sq(&mut tt, &t)
+    let g: field::Fe
+    cant field::fe_mul_a24(&mut g, &e)
+    let h: field::Fe
+    cant field::fe_add(&mut h, &aa, &g)
+  } do {
+    cant x25519_sq(&mut next.x3, &s)
+    cant x25519_mul(&mut next.z3, x1, &tt)
+    cant x25519_mul(&mut next.x2, &aa, &bb)
+    cant x25519_mul(&mut next.z2, &e, &h)
+  }
+}
+
+/// Write the ladder of `scalar`, clamped, on the u-coordinate `u` into the
+/// zero ladder history of `work`: state 0, words 0 to 87, is `(1, 0, u, 1)`,
+/// and state `r + 1` is step `r` from state `r`, for the scalar bit
+/// `254 - r`. A nonzero state row stops with SAssert when it is reached.
+#[budget(erased_bits <= 0)]
+fn x25519_ladder(work: &mut secret [u32; X25519_WORK], scalar: &secret [u32; 8], u: &[u32; 8]) {
+  with {
+    let x1: field::Fe
+    cant x25519_decode(&mut x1, u)
+    let secret k: [u32; 8]
+    cant x25519_clamp(&mut k, scalar)
+    let zero: u32 = 0
+  } do {
+    local s: Ladder {
+      s.x2.d0 ^= 1
+      s.x3 ^= x1
+      s.z3.d0 ^= 1
+      cant x25519_xchg_state(&mut s, work, &zero)
+    } delocal s
+    for r in 0..X25519_STEPS {
+      with {
+        let t: u32 = 254 - r
+        let secret mask: u32 = 0 - (((k[t >> 5] >> (t & 31)) ^ (k[(t + 1) >> 5] >> ((t + 1) & 31))) & 1)
+        let at: u32 = r * X25519_STATE
+        let nx: u32 = at + X25519_STATE
+      } do {
+        local cur: Ladder {
+          local nxt: Ladder {
+            cant x25519_xchg_state(&mut cur, work, &at)
+            cant x25519_step(&mut nxt, &cur, &x1, &mask)
+            cant x25519_xchg_state(&mut nxt, work, &nx)
+            cant x25519_xchg_state(&mut cur, work, &at)
+          } delocal nxt
+        } delocal cur
+      }
+    }
+  }
+}
+
+/// Write the square of row `row` of the inversion chain of `work` into the
+/// zero row `row + 1`.
+#[budget(erased_bits <= 0)]
+fn x25519_sq_row(work: &mut secret [u32; X25519_WORK], row: &u32) {
+  with {
+    let at: u32 = X25519_CHAIN + 22 * row
+    let nx: u32 = at + 22
+  } do {
+    local a: field::Fe {
+      local b: field::Fe {
+        cant x25519_xchg_fe(&mut a, work, &at)
+        cant x25519_sq(&mut b, &a)
+        cant x25519_xchg_fe(&mut b, work, &nx)
+        cant x25519_xchg_fe(&mut a, work, &at)
+      } delocal b
+    } delocal a
+  }
+}
+
+/// Write the product of rows `row` and `by` of the inversion chain of
+/// `work` into the zero row `row + 1`. Requires `by != row`.
+#[budget(erased_bits <= 0)]
+fn x25519_mul_row(work: &mut secret [u32; X25519_WORK], row: &u32, by: &u32) {
+  with {
+    let at: u32 = X25519_CHAIN + 22 * row
+    let bt: u32 = X25519_CHAIN + 22 * by
+    let nx: u32 = at + 22
+  } do {
+    local a: field::Fe {
+      local b: field::Fe {
+        local c: field::Fe {
+          cant x25519_xchg_fe(&mut a, work, &at)
+          cant x25519_xchg_fe(&mut b, work, &bt)
+          cant x25519_mul(&mut c, &a, &b)
+          cant x25519_xchg_fe(&mut c, work, &nx)
+          cant x25519_xchg_fe(&mut b, work, &bt)
+          cant x25519_xchg_fe(&mut a, work, &at)
+        } delocal c
+      } delocal b
+    } delocal a
+  }
+}
+
+/// Write the inversion chain of the `z2` of the last ladder state of
+/// `work` into its zero rows: row 0 is `z2`, and row 265 is `z2^(p - 2)`,
+/// the inverse of `z2` modulo `p` (0 when `z2` is 0).
+#[budget(erased_bits <= 0)]
+fn x25519_invert(work: &mut secret [u32; X25519_WORK]) {
+  with {
+    let zt: u32 = X25519_CHAIN - X25519_STATE + 22
+    let at: u32 = X25519_CHAIN
+  } do {
+    local z: field::Fe {
+      local c: field::Fe {
+        cant x25519_xchg_fe(&mut z, work, &zt)
+        c ^= z
+        cant x25519_xchg_fe(&mut c, work, &at)
+        cant x25519_xchg_fe(&mut z, work, &zt)
+      } delocal c
+    } delocal z
+  }
+  for r in 1..X25519_INV_ROWS {
+    with {
+      let prev: u32 = r - 1
+      let by: u32 = X25519_INV_BY[r]
+    } do {
+      if by == X25519_INV_SQUARE {
+        cant x25519_sq_row(work, &prev)
+      } else {
+        cant x25519_mul_row(work, &prev, &by)
+      }
+    }
+  }
+}
+
+/// Write the ladder history of `scalar` on `u` and the inversion chain of
+/// its `z2` into the zero `work`. A nonzero row of `work` stops with
+/// SAssert when it is reached, in both directions.
+#[budget(erased_bits <= 0)]
+fn x25519_work(work: &mut secret [u32; X25519_WORK], scalar: &secret [u32; 8], u: &[u32; 8]) {
+  cant x25519_ladder(work, scalar, u)
+  cant x25519_invert(work)
+}
+
+/// XOR X25519 of the `work` that `x25519_work` wrote, `x2 * z2^(p - 2)` of
+/// the last ladder state fully reduced, into the zero `out`.
+#[budget(erased_bits <= 0)]
+fn x25519_finish(out: &mut secret [u32; 8], work: &secret [u32; X25519_WORK]) {
+  with {
+    let xt: u32 = X25519_CHAIN - X25519_STATE
+    let zt: u32 = X25519_WORK - 22
+    let x2: field::Fe
+    cant x25519_read_fe(&mut x2, work, &xt)
+    let zi: field::Fe
+    cant x25519_read_fe(&mut zi, work, &zt)
+    let r: field::Fe
+    cant x25519_mul(&mut r, &x2, &zi)
+  } do {
+    cant x25519_encode(out, &r)
+  }
+}
+
+/// XOR X25519(`scalar`, `u`) (RFC 7748 section 5) into the zero `out`, with
+/// the work in a `with` setup. To release the result, put `x25519_work` in
+/// the setup of the `with` that releases it, and `x25519_finish` there too.
+#[budget(erased_bits <= 0)]
+fn x25519(out: &mut secret [u32; 8], scalar: &secret [u32; 8], u: &[u32; 8]) {
+  with {
+    let secret work: [u32; X25519_WORK]
+    cant x25519_work(&mut work, scalar, u)
+  } do {
+    cant x25519_finish(out, &work)
+  }
+}

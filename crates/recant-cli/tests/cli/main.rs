@@ -348,6 +348,7 @@ mod stdlib_sha2;
 mod stdlib_sort;
 mod stdlib_sponge;
 mod stdlib_wavelet;
+mod stdlib_x25519;
 mod stdlib_xcorr;
 
 mod strided_loops;

@@ -364,7 +364,7 @@ impl<'a> Runner<'a> {
         (head.len() == start.len()).then(|| Runner {
             proc: &main.name,
             body: &main.blocks[0].body,
-            env: head.iter().copied().zip(start.iter().cloned()).collect(),
+            env: head.iter().zip(start.iter().cloned()).collect(),
             side: Side::machine(head, &vec![machine::live(); head.len()], Some(mem)),
             known: Known::default(),
         })
@@ -390,9 +390,9 @@ impl<'a> Runner<'a> {
 
     pub(crate) fn zero_out(&mut self, src: Value, dst: Value) {
         self.env.remove(&src);
-        self.side.take(&[src]);
+        self.side.take([src]);
         self.env.insert(dst, lit(32, 0));
-        self.side.put(&[dst], &[machine::live()]);
+        self.side.put([dst], &[machine::live()]);
     }
 
     pub(crate) fn skip_brackets(

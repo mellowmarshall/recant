@@ -40,7 +40,7 @@ impl<'c, 'm> Act<'c, 'm> {
             loops: Vec::new(),
             block,
             pc: 0,
-            waiting: &[],
+            waiting: &NO_VALUES,
             waiting_slots: None,
             uncalled: false,
             proc: None,

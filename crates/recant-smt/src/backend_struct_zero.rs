@@ -63,8 +63,7 @@ pub(super) fn drop_written(zero: &mut Vec<usize>, i: &Instr, slots: &[Value]) {
 pub(super) fn post_block(p: &Proc, k: usize, zero_in: &[usize]) -> Vec<usize> {
     let b = &p.blocks[k];
     let slots = b.head.values();
-    let mut pos_of: HashMap<Value, usize> =
-        slots.iter().enumerate().map(|(i, &v)| (v, i)).collect();
+    let mut pos_of: HashMap<Value, usize> = slots.iter().enumerate().map(|(i, v)| (v, i)).collect();
     let mut is_zero = vec![false; slots.len()];
     for &i in zero_in {
         if i < is_zero.len() {
@@ -102,7 +101,7 @@ pub(super) fn post_block(p: &Proc, k: usize, zero_in: &[usize]) -> Vec<usize> {
                 cleared = true;
                 is_zero.fill(false);
                 pos_of.clear();
-                for (pos, &v) in results.iter().enumerate() {
+                for (pos, v) in results.iter().enumerate() {
                     pos_of.insert(v, pos);
                 }
             }

@@ -56,7 +56,7 @@ fn block_slots(b: &Block) -> HashMap<Value, usize> {
         .values()
         .iter()
         .enumerate()
-        .map(|(s, &v)| (v, s))
+        .map(|(s, v)| (v, s))
         .collect();
     for i in &b.body {
         match i {
@@ -70,7 +70,7 @@ fn block_slots(b: &Block) -> HashMap<Value, usize> {
                 slot.insert(dst.1, slot[&src.1]);
             }
             Instr::Call { results, .. } => {
-                slot.extend(results.iter().enumerate().map(|(s, &v)| (v, s)));
+                slot.extend(results.iter().enumerate().map(|(s, v)| (v, s)));
             }
         }
     }
@@ -161,7 +161,7 @@ fn core_proc(p: &Proc) -> String {
                     };
                     assert_eq!(e_out, Some(jf.labels[1]));
                     let jslot: HashMap<Value, usize> =
-                        jf.values.iter().enumerate().map(|(s, &v)| (v, s)).collect();
+                        jf.values.iter().enumerate().map(|(s, v)| (v, s)).collect();
                     let d = core_expr(&jf.cond, &jslot);
                     stmts.push(format!("SIf{{{c}, {t}, {e}, {d}}}"));
                     cur = join;

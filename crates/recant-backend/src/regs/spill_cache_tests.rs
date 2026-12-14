@@ -16,9 +16,9 @@ fn spilled_module(nvars: usize, hot_var: usize, hot_reps: usize) -> Module {
         live[hot_var] = dst;
     }
     let b0 = Arc::new(Block {
-        head: Link::Ends(head_vals),
+        head: Link::Ends(head_vals.into()),
         body,
-        tail: Link::Ends(live),
+        tail: Link::Ends(live.into()),
     });
     Module {
         vars: (0..nvars).map(|i| format!("v{i}")).collect(),

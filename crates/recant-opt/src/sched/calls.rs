@@ -189,7 +189,7 @@ fn rename_inputs(ins: &mut Instr, f: &impl Fn(Value) -> Value) {
         }
         Instr::Flag { src, .. } => *src = f(*src),
         Instr::Swap { src, .. } => *src = (f(src.0), f(src.1)),
-        Instr::Call { args, .. } => args.iter_mut().for_each(|v| *v = f(*v)),
+        Instr::Call { args, .. } => args.rename(f),
     }
 }
 
@@ -206,7 +206,7 @@ fn define(cur: &mut [Value], slot: &HashMap<Value, usize>, ins: &Instr) {
             set(dst.0);
             set(dst.1);
         }
-        Instr::Call { results, .. } => results.iter().for_each(|&v| set(v)),
+        Instr::Call { results, .. } => results.iter().for_each(set),
     }
 }
 
@@ -233,10 +233,10 @@ pub fn rethread(orig: &Block, order: &[usize]) -> Block {
     let live = |v: Value| slot.get(&v).map_or(v, |&s| cur[s]);
     let mut tail = orig.tail.clone();
     match &mut tail {
-        Link::Ends(vs) | Link::Jump(_, vs) => vs.iter_mut().for_each(|v| *v = live(*v)),
+        Link::Ends(vs) | Link::Jump(_, vs) => vs.rename(&live),
         Link::Fork(f) => {
             rename_expr(&mut f.cond, &live);
-            f.values.iter_mut().for_each(|v| *v = live(*v));
+            f.values.rename(&live);
         }
     }
     Block {

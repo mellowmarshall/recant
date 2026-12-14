@@ -161,8 +161,8 @@ fn in_block(k: usize, b: &Block, vars: usize, zero: &[u32]) -> Option<Vec<Region
             }
             Instr::Call { results, .. } => {
                 for (s, v) in results.iter().enumerate() {
-                    slot.insert(*v, s);
-                    live[s] = *v;
+                    slot.insert(v, s);
+                    live[s] = v;
                 }
             }
         }
@@ -170,7 +170,7 @@ fn in_block(k: usize, b: &Block, vars: usize, zero: &[u32]) -> Option<Vec<Region
     if let Some(run) = open {
         out.push(close(k, run, b.body.len(), &live));
     }
-    (b.tail.values() == live.as_slice()).then_some(out)
+    (*b.tail.values() == *live).then_some(out)
 }
 
 /// Read `ins` into the open region: `false` (and `run` unchanged) when it

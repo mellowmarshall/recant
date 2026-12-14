@@ -1,6 +1,6 @@
 use super::{Act, Cell, Stop};
 use crate::ids::IdMap;
-use crate::ir::Value;
+use crate::ir::{Value, Values};
 
 pub(super) enum Env {
     Dense {
@@ -115,13 +115,13 @@ impl<'c, 'm> Act<'c, 'm> {
                     Some((slots, _)) => slots[st_idx],
                     None => st_idx,
                 };
-                f(head[link_slot], cell);
+                f(head.at(link_slot), cell);
             }
         }
         self.env.for_each(f);
     }
 
-    pub(super) fn take_link(&mut self, vs: &[Value]) -> Result<(), Stop> {
+    pub(super) fn take_link(&mut self, vs: &Values) -> Result<(), Stop> {
         if let Some(pairs) = &self.info.block_touched[self.block] {
             let expected = match &self.info.active_slots {
                 Some((slots, is_active)) => {
@@ -135,8 +135,8 @@ impl<'c, 'm> Act<'c, 'm> {
             if self.scratch.len() != expected {
                 return Err(Stop::Check);
             }
-            for &(st_idx, link_slot) in pairs.iter() {
-                self.scratch[st_idx] = self.env.take(vs[link_slot])?;
+            for (&(st_idx, _), v) in pairs.iter().zip(vs.pick(pairs.iter().map(|p| p.1))) {
+                self.scratch[st_idx] = self.env.take(v)?;
             }
             return Ok(());
         }
@@ -147,13 +147,13 @@ impl<'c, 'm> Act<'c, 'm> {
                     return Err(Stop::Check);
                 }
                 self.scratch.reserve(slots.len());
-                for &s in slots {
-                    self.scratch.push(self.env.take(vs[s])?);
+                for v in vs.pick(slots.iter().copied()) {
+                    self.scratch.push(self.env.take(v)?);
                 }
             }
             None => {
                 self.scratch.reserve(vs.len());
-                for &v in vs {
+                for v in vs {
                     self.scratch.push(self.env.take(v)?);
                 }
             }
@@ -161,7 +161,7 @@ impl<'c, 'm> Act<'c, 'm> {
         Ok(())
     }
 
-    pub(super) fn put_link(&mut self, vs: &[Value]) -> Result<(), Stop> {
+    pub(super) fn put_link(&mut self, vs: &Values) -> Result<(), Stop> {
         if let Some(pairs) = &self.info.block_touched[self.block] {
             let expected = match &self.info.active_slots {
                 Some((slots, is_active)) => {
@@ -175,8 +175,8 @@ impl<'c, 'm> Act<'c, 'm> {
             if self.scratch.len() != expected {
                 return Err(Stop::Check);
             }
-            for &(st_idx, link_slot) in pairs.iter() {
-                self.env.put(vs[link_slot], self.scratch[st_idx])?;
+            for (&(st_idx, _), v) in pairs.iter().zip(vs.pick(pairs.iter().map(|p| p.1))) {
+                self.env.put(v, self.scratch[st_idx])?;
             }
             return Ok(());
         }
@@ -185,8 +185,8 @@ impl<'c, 'm> Act<'c, 'm> {
                 if vs.len() != is_active.len() || slots.len() != self.scratch.len() {
                     return Err(Stop::Check);
                 }
-                for (&s, w) in slots.iter().zip(self.scratch.drain(..)) {
-                    self.env.put(vs[s], w)?;
+                for (v, w) in vs.pick(slots.iter().copied()).zip(self.scratch.drain(..)) {
+                    self.env.put(v, w)?;
                 }
             }
             None => self.put_from_scratch(vs)?,
@@ -194,11 +194,11 @@ impl<'c, 'm> Act<'c, 'm> {
         Ok(())
     }
 
-    pub(super) fn put_from_scratch(&mut self, vs: &[Value]) -> Result<(), Stop> {
+    pub(super) fn put_from_scratch(&mut self, vs: &Values) -> Result<(), Stop> {
         if vs.len() != self.scratch.len() {
             return Err(Stop::Check);
         }
-        for (&v, w) in vs.iter().zip(self.scratch.drain(..)) {
+        for (v, w) in vs.iter().zip(self.scratch.drain(..)) {
             self.env.put(v, w)?;
         }
         Ok(())
@@ -206,7 +206,7 @@ impl<'c, 'm> Act<'c, 'm> {
 
     pub(super) fn put_selected(
         &mut self,
-        results: &[Value],
+        results: &Values,
         slots: &[usize],
         ws: Vec<Cell>,
     ) -> Result<(), Stop> {
@@ -214,7 +214,7 @@ impl<'c, 'm> Act<'c, 'm> {
             return Err(Stop::Check);
         }
         for (&s, w) in slots.iter().zip(ws) {
-            let v = *results.get(s).ok_or(Stop::Check)?;
+            let v = results.get(s).ok_or(Stop::Check)?;
             self.env.put(v, w)?;
         }
         Ok(())
@@ -223,14 +223,14 @@ impl<'c, 'm> Act<'c, 'm> {
     pub(super) fn prepare_call(
         &mut self,
         callee_active: &'c Option<(Vec<usize>, Vec<bool>)>,
-        args: &[Value],
-        results: &'m [Value],
+        args: &Values,
+        results: &'m Values,
     ) -> Result<Vec<Cell>, Stop> {
         match callee_active {
             None => {
                 self.scratch.clear();
                 self.scratch.reserve(args.len());
-                for &v in args {
+                for v in args {
                     self.scratch.push(self.env.take(v)?);
                 }
                 self.waiting = results;
@@ -244,7 +244,7 @@ impl<'c, 'm> Act<'c, 'm> {
                 let mut active_ws = Vec::with_capacity(slots.len());
                 self.scratch.clear();
                 self.scratch.reserve(args.len() - slots.len());
-                for (s, &v) in args.iter().enumerate() {
+                for (s, v) in args.iter().enumerate() {
                     let cell = self.env.take(v)?;
                     if is_active[s] {
                         active_ws.push(cell);
@@ -253,7 +253,7 @@ impl<'c, 'm> Act<'c, 'm> {
                     }
                 }
                 let mut pass = self.scratch.drain(..);
-                for (s, &r) in results.iter().enumerate() {
+                for (s, r) in results.iter().enumerate() {
                     if !is_active[s]
                         && let Some(cell) = pass.next()
                     {

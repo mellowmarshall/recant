@@ -219,23 +219,21 @@ fn plan_block(
     let raw_tail = classify_tail(p, &block.tail, resolve);
     let head = block.head.values();
     let tail = block.tail.values();
-    let mut in_w: Vec<Option<Value>> = head.iter().copied().map(Some).collect();
+    let mut in_w: Vec<Option<Value>> = head.iter().map(Some).collect();
     let mut call_pre: Vec<Vec<Transfer>> = Vec::new();
     for ins in &block.body {
         if let Instr::Call { args, results, .. } = ins {
             let pre: Vec<Transfer> = args
                 .iter()
-                .copied()
                 .enumerate()
                 .filter(|&(i, v)| in_w.get(i).copied().flatten() != Some(v))
                 .collect();
             call_pre.push(pre);
-            in_w = results.iter().copied().map(Some).collect();
+            in_w = results.iter().map(Some).collect();
         }
     }
     let exit_stores: Vec<Transfer> = tail
         .iter()
-        .copied()
         .enumerate()
         .filter(|&(i, v)| in_w.get(i).copied().flatten() != Some(v))
         .collect();
@@ -285,7 +283,6 @@ fn plan_block(
     let mut comp = Compactor::default();
     let loads: Vec<Transfer> = head
         .iter()
-        .copied()
         .enumerate()
         .filter(|&(_, v)| used_in_v.contains(&v))
         .map(|(i, v)| (i, comp.val(v)))
@@ -313,7 +310,6 @@ fn plan_block(
                 call_idx += 1;
                 let post_loads: Vec<Transfer> = results
                     .iter()
-                    .copied()
                     .enumerate()
                     .filter(|&(_, v)| used_in_v.contains(&v))
                     .map(|(i, v)| (i, comp.val(v)))
@@ -384,7 +380,7 @@ mod tests {
             name: "main".into(),
             borrowed: vec![],
             blocks: vec![Arc::new(Block {
-                head: Link::Ends(vec![Value(10), Value(20), Value(30)]),
+                head: Link::Ends(vec![Value(10), Value(20), Value(30)].into()),
                 body: vec![
                     Instr::Update {
                         op: UpdateOp::Add,
@@ -395,11 +391,11 @@ mod tests {
                     Instr::Call {
                         dir: Dir::Forward,
                         proc: 0,
-                        args: vec![Value(10), Value(40), Value(30)],
-                        results: vec![Value(50), Value(60), Value(70)],
+                        args: vec![Value(10), Value(40), Value(30)].into(),
+                        results: vec![Value(50), Value(60), Value(70)].into(),
                     },
                 ],
-                tail: Link::Ends(vec![Value(50), Value(60), Value(70)]),
+                tail: Link::Ends(vec![Value(50), Value(60), Value(70)].into()),
             })],
         };
         let plan = ProcPlan::of(&p);
@@ -424,34 +420,34 @@ mod tests {
             borrowed: vec![],
             blocks: vec![
                 Arc::new(Block {
-                    head: Link::Ends(vs.clone()),
+                    head: Link::Ends(vs.clone().into()),
                     body: vec![],
                     tail: Link::Fork(Fork {
                         region: Region::If,
                         cond: Expr::Lit(1),
                         labels: [Label(1), Label(2)],
-                        values: vs.clone(),
+                        values: vs.clone().into(),
                     }),
                 }),
                 Arc::new(Block {
-                    head: Link::Jump(Label(1), vs.clone()),
+                    head: Link::Jump(Label(1), vs.clone().into()),
                     body: vec![],
-                    tail: Link::Jump(Label(3), vs.clone()),
+                    tail: Link::Jump(Label(3), vs.clone().into()),
                 }),
                 Arc::new(Block {
-                    head: Link::Jump(Label(2), vs.clone()),
+                    head: Link::Jump(Label(2), vs.clone().into()),
                     body: vec![],
-                    tail: Link::Jump(Label(4), vs.clone()),
+                    tail: Link::Jump(Label(4), vs.clone().into()),
                 }),
                 Arc::new(Block {
                     head: Link::Fork(Fork {
                         region: Region::If,
                         cond: Expr::Val(Value(10)),
                         labels: [Label(3), Label(4)],
-                        values: vec![Value(10)],
+                        values: vec![Value(10)].into(),
                     }),
                     body: vec![],
-                    tail: Link::Ends(vec![Value(10)]),
+                    tail: Link::Ends(vec![Value(10)].into()),
                 }),
             ],
         };
@@ -477,13 +473,13 @@ mod tests {
             borrowed: vec![],
             blocks: vec![
                 Arc::new(Block {
-                    head: Link::Ends(vs.clone()),
+                    head: Link::Ends(vs.clone().into()),
                     body: vec![],
                     tail: Link::Fork(Fork {
                         region: Region::If,
                         cond: Expr::Val(Value(0)),
                         labels: [Label(1), Label(2)],
-                        values: vs.clone(),
+                        values: vs.clone().into(),
                     }),
                 }),
                 Arc::new(Block {
@@ -491,10 +487,10 @@ mod tests {
                         region: Region::If,
                         cond: Expr::Lit(1),
                         labels: [Label(1), Label(2)],
-                        values: vec![Value(10)],
+                        values: vec![Value(10)].into(),
                     }),
                     body: vec![],
-                    tail: Link::Ends(vec![Value(10)]),
+                    tail: Link::Ends(vec![Value(10)].into()),
                 }),
             ],
         };

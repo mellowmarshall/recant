@@ -175,7 +175,7 @@ pub fn encode_machine(
     dir: Dir,
     start: &Start,
 ) -> Result<Run, EncodeError> {
-    let side = Side::machine(&[], &[], Some(start.mem.clone()));
+    let side = Side::machine([], &[], Some(start.mem.clone()));
     let words = &start.words;
     run(
         s,
@@ -444,7 +444,7 @@ impl<'p> Body<'p> {
             let vals = block.tail.values();
             let words: Vec<_> = vals
                 .iter()
-                .map(|v| self.read(&env, *v))
+                .map(|v| self.read(&env, v))
                 .collect::<Result<_, _>>()?;
             if let Link::Fork(f) = &block.tail {
                 let before = (!side.parks.is_empty()).then(|| snap(&env, &side, &slots.vals));
@@ -558,7 +558,7 @@ impl<'p> Body<'p> {
         if vals.len() != a.words.len() || vals.len() != a.parks.len() {
             return Err(self.malformed("a link passes the wrong number of words"));
         }
-        let env: HashMap<Value, String> = vals.iter().copied().zip(a.words).collect();
+        let env: HashMap<Value, String> = vals.iter().zip(a.words).collect();
         let mut side = a.side;
         side.parks.clear();
         side.put(vals, &a.parks);
@@ -566,7 +566,7 @@ impl<'p> Body<'p> {
         if let (Link::Fork(f), Some(g0)) = (head, first) {
             // the join's assertion reads no parked value, and must be true
             // exactly after the true arm
-            let before = snap(&env, &side, vals);
+            let before = snap(&env, &side, &vals.to_vec());
             let ev = side.check(&f.cond);
             self.stop(e, &guard, ev, (Some(&before), None));
             let c = truth(&self.words(&env, &e.known.flags).expr(&f.cond)?);

@@ -37,7 +37,7 @@ use super::pressure::{self, Piece};
 use super::weight_graph::{self, MAX_WEIGHT, proc_weights, reachable};
 use crate::flow::mem::expr_range;
 use recant_mir::ids::IdMap;
-use recant_mir::ir::{Block, Expr, FlagOp, Instr, Link, Module, Value};
+use recant_mir::ir::{Block, Expr, FlagOp, Instr, Link, Module, Value, Values};
 use std::cmp::Reverse;
 
 fn push_unique(touched: &mut Vec<usize>, idx: usize) {
@@ -54,17 +54,17 @@ fn charge_expr(e: &Expr, val_to_var: &IdMap<Value, usize>, touched: &mut Vec<usi
     });
 }
 
-fn charge_expr_slice(e: &Expr, vals: &[Value], touched: &mut Vec<usize>) {
+fn charge_expr_slice(e: &Expr, vals: &Values, touched: &mut Vec<usize>) {
     e.each_value(&mut |v| {
-        if let Some(idx) = vals.iter().rposition(|w| *w == v) {
+        if let Some(idx) = vals.iter().rposition(|w| w == v) {
             push_unique(touched, idx);
         }
     });
 }
 
-fn fill_values(vals: &[Value], map: &mut IdMap<Value, usize>) {
+fn fill_values(vals: &Values, map: &mut IdMap<Value, usize>) {
     map.clear();
-    for (i, &v) in vals.iter().enumerate() {
+    for (i, v) in vals.iter().enumerate() {
         map.insert(v, i);
     }
 }
@@ -124,13 +124,13 @@ pub(super) fn walk_block_with(
         let mut base = blk.head.values();
         let mut ov = [(Value(0), 0usize); 8];
         let mut ov_len = 0usize;
-        let lookup = |v: Value, base: &[Value], ov: &[(Value, usize)], ov_len: usize| {
+        let lookup = |v: Value, base: &Values, ov: &[(Value, usize)], ov_len: usize| {
             for i in (0..ov_len).rev() {
                 if ov[i].0 == v {
                     return Some(ov[i].1);
                 }
             }
-            base.iter().rposition(|w| *w == v)
+            base.iter().rposition(|w| w == v)
         };
         for (j, instr) in blk.body.iter().enumerate() {
             touched.clear();

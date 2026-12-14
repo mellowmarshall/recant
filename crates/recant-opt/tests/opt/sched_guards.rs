@@ -6,7 +6,7 @@ fn first_def(ins: &Instr) -> Value {
     match ins {
         Instr::Update { dst, .. } | Instr::Mem { dst, .. } | Instr::Flag { dst, .. } => *dst,
         Instr::Swap { dst, .. } => dst.0,
-        Instr::Call { results, .. } => results[0],
+        Instr::Call { results, .. } => results.at(0),
     }
 }
 
@@ -264,9 +264,9 @@ fn chain_main(m: &Module, chain: &Chain) -> Module {
         .iter()
         .map(|&b| (*m.main.blocks[b]).clone())
         .collect();
-    blocks[0].head = Link::Ends(blocks[0].head.values().to_vec());
+    blocks[0].head = Link::Ends(blocks[0].head.values().clone());
     let last = blocks.last_mut().expect("members");
-    last.tail = Link::Ends(last.tail.values().to_vec());
+    last.tail = Link::Ends(last.tail.values().clone());
     blocks.extend(
         chain
             .arms
@@ -324,7 +324,7 @@ fn permuted_diamond_links_end_chains_and_keep_exact_stops() {
         panic!("block 13 ends with the `if 1` entry test");
     };
     assert_eq!(f.cond, Expr::Lit(1));
-    f.values.swap(i_slot, byte_slot);
+    f.values.edit(|l| l.swap(i_slot, byte_slot));
     let ca = wf::check(&crc).expect("a permuting link is well formed");
     park::check(&ca).expect("and park-clean");
 
@@ -398,7 +398,7 @@ fn permuted_diamond_links_end_chains_and_keep_exact_stops() {
     let Link::Fork(f) = &mut Arc::make_mut(&mut tail_perm.main.blocks[22]).tail else {
         panic!("block 22 ends with the loop exit test");
     };
-    f.values.swap(0, 2);
+    f.values.edit(|l| l.swap(0, 2));
     let ct = wf::check(&tail_perm).expect("a permuting loop tail is well formed");
     park::check(&ct).expect("and park-clean");
     let chain = guards::chains(&tail_perm.main)

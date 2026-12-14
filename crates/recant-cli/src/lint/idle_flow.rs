@@ -31,7 +31,7 @@ fn slot_table_len(proc: &Proc) -> usize {
     let mut max_v = 0usize;
     let mut see = |v: Value| max_v = max_v.max(v.0 as usize + 1);
     for b in &proc.blocks {
-        for &v in b.head.values() {
+        for v in b.head.values() {
             see(v);
         }
         for instr in &b.body {
@@ -44,7 +44,7 @@ fn slot_table_len(proc: &Proc) -> usize {
                     see(dst.1);
                 }
                 Instr::Call { results, .. } => {
-                    for &r in results {
+                    for r in results {
                         see(r);
                     }
                 }
@@ -62,7 +62,7 @@ struct BlockFlow<'a> {
 
 impl<'a> BlockFlow<'a> {
     fn new(b: &Block, slots: &'a mut [usize], words: Vec<Word>, sums: &'a Sums) -> Self {
-        for (s, &v) in b.head.values().iter().enumerate() {
+        for (s, v) in b.head.values().iter().enumerate() {
             slots[v.0 as usize] = s;
         }
         Self { slots, words, sums }
@@ -131,9 +131,9 @@ impl<'a> BlockFlow<'a> {
             } => {
                 let summary = self.sums.of(*dir, *proc);
                 call_in.clear();
-                call_in.extend(args.iter().map(|v| self.words[self.slot(*v)]));
+                call_in.extend(args.iter().map(|v| self.words[self.slot(v)]));
                 for (k, (v, r)) in args.iter().zip(results).enumerate() {
-                    let s = self.slot(*v);
+                    let s = self.slot(v);
                     let keeps =
                         summary.needs[k] == Need::Any && summary.gives[k] == Gives::Keeps(k);
                     touched[s] = !keeps;
@@ -247,7 +247,7 @@ fn entries(
             let next = info.heads[label];
             let target = &proc.blocks[next];
             if let Link::Fork(fork) = &target.head {
-                for (s, &v) in target.head.values().iter().enumerate() {
+                for (s, v) in target.head.values().iter().enumerate() {
                     in_slots[v.0 as usize] = s;
                 }
                 if !refine_words(&in_slots, &mut words, &fork.cond, fork.labels[0] == *label) {

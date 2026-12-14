@@ -1,6 +1,6 @@
 use crate::support::all_examples;
 use recant_ast::diag::Code;
-use recant_mir::ir::{Block, Dir, Expr, Fork, Instr, Link, Module, Proc, UpdateOp, Value};
+use recant_mir::ir::{Block, Dir, Expr, Fork, Instr, Link, Module, Proc, UpdateOp, Value, Values};
 use recant_mir::{invert, lower, park, parse, wf};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -22,13 +22,13 @@ fn remap_expr(e: &Expr, f: &mut impl FnMut(Value) -> Value) -> Expr {
 
 fn remap_link(l: &Link, f: &mut impl FnMut(Value) -> Value) -> Link {
     match l {
-        Link::Ends(vs) => Link::Ends(vs.iter().map(|&v| f(v)).collect()),
-        Link::Jump(lbl, vs) => Link::Jump(*lbl, vs.iter().map(|&v| f(v)).collect()),
+        Link::Ends(vs) => Link::Ends(vs.iter().map(&mut *f).collect()),
+        Link::Jump(lbl, vs) => Link::Jump(*lbl, vs.iter().map(&mut *f).collect()),
         Link::Fork(fork) => Link::Fork(Fork {
             region: fork.region,
             cond: remap_expr(&fork.cond, f),
             labels: fork.labels,
-            values: fork.values.iter().map(|&v| f(v)).collect(),
+            values: fork.values.iter().map(&mut *f).collect(),
         }),
     }
 }
@@ -57,8 +57,8 @@ fn remap_block(b: &Block, f: &mut impl FnMut(Value) -> Value) -> Block {
             } => Instr::Call {
                 dir: *dir,
                 proc: *proc,
-                args: args.iter().map(|&v| f(v)).collect(),
-                results: results.iter().map(|&v| f(v)).collect(),
+                args: args.iter().map(&mut *f).collect(),
+                results: results.iter().map(&mut *f).collect(),
             },
             Instr::Mem { op, dst, src, addr } => Instr::Mem {
                 op: *op,
@@ -320,9 +320,9 @@ L3 L4 (%9, %10) <- if (%9 == 0)
             borrowed: vec![],
             name: "main".into(),
             blocks: vec![Arc::new(Block {
-                head: Link::Ends(vec![]),
+                head: Link::Ends(Values::new()),
                 body: vec![],
-                tail: Link::Ends(vec![]),
+                tail: Link::Ends(Values::new()),
             })],
         },
     };
@@ -364,8 +364,8 @@ fn backward_head_differs_from_forward_head_across_updates_and_calls() {
                 Dir::Forward
             },
             proc: 0,
-            args: cur.clone(),
-            results: results.clone(),
+            args: cur.clone().into(),
+            results: results.clone().into(),
         });
         cur = results;
         let dst = Value(u32::MAX - 40 - step as u32);
@@ -378,9 +378,9 @@ fn backward_head_differs_from_forward_head_across_updates_and_calls() {
         cur[0] = dst;
     }
     main_blocks.push(Arc::new(Block {
-        head: Link::Ends(head0),
+        head: Link::Ends(head0.into()),
         body: body0,
-        tail: Link::Ends(cur),
+        tail: Link::Ends(cur.into()),
     }));
 
     let callee_head: Vec<Value> = (100..112).map(Value).collect();
@@ -388,7 +388,7 @@ fn backward_head_differs_from_forward_head_across_updates_and_calls() {
         borrowed: vec![11],
         name: "callee".into(),
         blocks: vec![Arc::new(Block {
-            head: Link::Ends(callee_head.clone()),
+            head: Link::Ends(callee_head.clone().into()),
             body: vec![Instr::Update {
                 op: UpdateOp::Add,
                 dst: Value(500),
@@ -398,7 +398,7 @@ fn backward_head_differs_from_forward_head_across_updates_and_calls() {
             tail: Link::Ends({
                 let mut t = callee_head;
                 t[0] = Value(500);
-                t
+                t.into()
             }),
         })],
     };

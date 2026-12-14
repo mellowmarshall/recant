@@ -71,7 +71,7 @@ pub fn step_slots(i: &Instr, slots: &mut Vec<Value>) {
                 slots[b] = dst.1;
             }
         }
-        Instr::Call { results, .. } => slots.clone_from(results),
+        Instr::Call { results, .. } => *slots = results.to_vec(),
     }
 }
 

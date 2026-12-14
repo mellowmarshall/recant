@@ -136,7 +136,7 @@ fn step_block(
         .values()
         .iter()
         .enumerate()
-        .map(|(i, v)| (*v, i))
+        .map(|(i, v)| (v, i))
         .collect();
     let indices: Vec<usize> = match dir {
         Dir::Forward => (0..blk.body.len()).collect(),
@@ -187,10 +187,10 @@ fn step_block(
                 results,
                 ..
             } => {
-                if args.get(k).and_then(|v| slot_of.get(v)) != Some(&k) {
+                if args.get(k).and_then(|v| slot_of.get(&v)) != Some(&k) {
                     st = Known::Unknown;
                 }
-                slot_of = results.iter().enumerate().map(|(i, v)| (*v, i)).collect();
+                slot_of = results.iter().enumerate().map(|(i, v)| (v, i)).collect();
                 if w_cur.get(proc).is_none_or(|w| w.get(k) != Some(&false)) {
                     st = Known::Unknown;
                 }
@@ -218,7 +218,7 @@ fn step_block(
             return Known::Unknown;
         }
     }
-    if out_link.values().get(k).and_then(|v| slot_of.get(v)) != Some(&k) {
+    if out_link.values().get(k).and_then(|v| slot_of.get(&v)) != Some(&k) {
         return Known::Unknown;
     }
     st

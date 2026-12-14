@@ -48,18 +48,18 @@ fn borrow_fault_pair() -> (Module, Module) {
             name: "p".into(),
             borrowed: vec![0],
             blocks: vec![Arc::new(Block {
-                head: Link::Ends(vec![Value(0), Value(1)]),
+                head: Link::Ends(vec![Value(0), Value(1)].into()),
                 body,
-                tail: Link::Ends(tail),
+                tail: Link::Ends(tail.into()),
             })],
         }],
         main: Proc {
             name: "main".into(),
             borrowed: vec![],
             blocks: vec![Arc::new(Block {
-                head: Link::Ends(vec![Value(0), Value(1)]),
+                head: Link::Ends(vec![Value(0), Value(1)].into()),
                 body: vec![],
-                tail: Link::Ends(vec![Value(0), Value(1)]),
+                tail: Link::Ends(vec![Value(0), Value(1)].into()),
             })],
         },
     };

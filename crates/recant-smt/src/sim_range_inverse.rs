@@ -49,8 +49,8 @@ pub(crate) fn claims(
         }
         let tag = format!("rev_range_{}_{}", code.target.prefix(), k);
         let free = |s: &mut Script, v: Value| s.declare(&format!("{tag}_{}", v.0), Sort::Bv(32));
-        let mut env: HashMap<_, _> = b.head.values().iter().map(|v| (*v, free(s, *v))).collect();
-        let entry: Vec<_> = b.head.values().iter().map(|v| env[v].clone()).collect();
+        let mut env: HashMap<_, _> = b.head.values().iter().map(|v| (v, free(s, v))).collect();
+        let entry: Vec<_> = b.head.values().iter().map(|v| env[&v].clone()).collect();
         let block_facts = |j: usize, ws: &[String]| {
             and(&inv_facts[j]
                 .iter()
@@ -92,7 +92,7 @@ pub(crate) fn claims(
                 }
                 Instr::Call { results, .. } => {
                     for v in results {
-                        env.insert(*v, free(s, *v));
+                        env.insert(v, free(s, v));
                     }
                 }
             }
@@ -102,7 +102,7 @@ pub(crate) fn claims(
             env: &env,
             flags: &flags,
         };
-        let passed: Vec<_> = b.tail.values().iter().map(|v| env[v].clone()).collect();
+        let passed: Vec<_> = b.tail.values().iter().map(|v| env[&v].clone()).collect();
         for (ti, label) in b.tail.labels().iter().enumerate() {
             let Some((j, hi)) = inverse.blocks.iter().enumerate().find_map(|(j, blk)| {
                 blk.head
@@ -119,12 +119,7 @@ pub(crate) fn claims(
                 continue;
             }
             let h = &inverse.blocks[j].head;
-            let head_env = h
-                .values()
-                .iter()
-                .copied()
-                .zip(passed.iter().cloned())
-                .collect();
+            let head_env = h.values().iter().zip(passed.iter().cloned()).collect();
             let head = Words {
                 proc: &inverse.name,
                 env: &head_env,

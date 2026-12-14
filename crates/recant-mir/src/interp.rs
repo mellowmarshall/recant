@@ -42,7 +42,7 @@
 use self::env::Env;
 use self::store::Effects;
 use crate::invert::{self, Oriented};
-use crate::ir::{Dir, Label, Link, Proc, Region, Value};
+use crate::ir::{Dir, Label, Link, Proc, Region, Values};
 use crate::wf::{Checked, ProcInfo};
 
 mod activation;
@@ -64,6 +64,8 @@ pub use before::Before;
 pub use bounded::{run_bounded, run_bounded_io};
 pub use stop::Stop;
 pub use store::{Cell, State, Streams};
+
+static NO_VALUES: Values = Values::new();
 
 /// Run `main` of `c` in direction `dir` (backward runs the inverse program,
 /// core.bend `exec(ps, fuel, inv(main), budget, True, ROk{store})`) on the
@@ -309,7 +311,7 @@ fn run_with(
                 }
                 match stack.last_mut() {
                     Some(caller) => {
-                        let results = std::mem::take(&mut caller.waiting);
+                        let results = std::mem::replace(&mut caller.waiting, &NO_VALUES);
                         let put = match caller.waiting_slots.take() {
                             None => {
                                 caller.scratch = ws;
@@ -377,7 +379,7 @@ struct Act<'c, 'm> {
     block: usize,
     pc: usize,
     /// The values a pending call's results go to.
-    waiting: &'m [Value],
+    waiting: &'m Values,
     waiting_slots: Option<&'c [usize]>,
     /// It runs under an inverted call ([`Seen::uncalled`]).
     uncalled: bool,

@@ -27,9 +27,9 @@ pub(super) fn prune_pair(a: &mut Module, b: &mut Module) {
     }
     let values: Vec<Value> = (0..a.vars.len()).map(|i| Value(i as u32)).collect();
     let identity = Arc::new(Block {
-        head: Link::Ends(values.clone()),
+        head: Link::Ends(values.as_slice().into()),
         body: Vec::new(),
-        tail: Link::Ends(values),
+        tail: Link::Ends(values.into()),
     });
     for (i, used) in reached.into_iter().enumerate() {
         if !used {

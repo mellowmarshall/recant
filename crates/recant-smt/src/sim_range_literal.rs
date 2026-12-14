@@ -10,7 +10,7 @@ fn excludes(link: &Link, arm: usize, slot: usize, base: u32, size: u32) -> bool 
         && let (Expr::Val(v), Expr::Lit(n)) = (&**a, &**b)
     {
         return arm == 0
-            && f.values.get(slot) == Some(v)
+            && f.values.get(slot) == Some(*v)
             && u64::from(base) + u64::from(*n) <= u64::from(size);
     }
     false
@@ -61,7 +61,7 @@ pub(super) fn protects(p: &Proc, sites: &[(usize, usize)], size: u32) -> bool {
         if b.body[start..].iter().any(|i| replaces(i, v)) || matches!(b.tail, Link::Ends(_)) {
             return false;
         }
-        let Some(slot) = b.tail.values().iter().position(|w| *w == v) else {
+        let Some(slot) = b.tail.values().iter().position(|w| w == v) else {
             return false;
         };
         for (i, l) in b.tail.labels().iter().enumerate() {
@@ -70,7 +70,7 @@ pub(super) fn protects(p: &Proc, sites: &[(usize, usize)], size: u32) -> bool {
             };
             let head = &p.blocks[j].head;
             if !excludes(&b.tail, i, slot, base, size) && !excludes(head, h, slot, base, size) {
-                todo.push((j, 0, head.values()[slot], base));
+                todo.push((j, 0, head.values().at(slot), base));
             }
         }
     }

@@ -8,7 +8,7 @@ use crate::rmir::{Arrival, Body, Enc, EncodeError};
 use crate::rmir_block::Site;
 use crate::rmir_state::Side;
 use crate::smtlib::{and, not};
-use recant_mir::ir::{Dir, Value};
+use recant_mir::ir::{Dir, Value, Values};
 use std::collections::HashMap;
 
 impl Body<'_> {
@@ -20,7 +20,7 @@ impl Body<'_> {
         guard: &str,
         (env, side): (&mut HashMap<Value, String>, &mut Side),
         (dir, proc): (Dir, usize),
-        (args, results): (&[Value], &[Value]),
+        (args, results): (&Values, &Values),
     ) -> Result<(), EncodeError> {
         let callee =
             e.m.procs
@@ -33,9 +33,9 @@ impl Body<'_> {
         }
         let words = args
             .iter()
-            .map(|v| self.read(env, *v))
+            .map(|v| self.read(env, v))
             .collect::<Result<Vec<_>, _>>()?;
-        args.iter().for_each(|v| drop(env.remove(v)));
+        args.iter().for_each(|v| drop(env.remove(&v)));
         let at = Arrival {
             guard: "true".to_string(),
             words,
@@ -55,7 +55,7 @@ impl Body<'_> {
             when: and(&[guard.to_string(), s.when]),
             ..s
         }));
-        env.extend(results.iter().copied().zip(run.store));
+        env.extend(results.iter().zip(run.store));
         side.put(results, &run.parks);
         if let (Some(m), Some(a)) = (&mut side.mem, run.mem) {
             m.array = a;

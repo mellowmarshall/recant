@@ -115,9 +115,9 @@ fn malformed_variants_of_lowered_programs_match_exact_error_order() {
     assert_wf_and_park_parity(&dup_same_block, None, "dup_same_block");
 
     let mut dup_cross_block = sum_loop.clone();
-    let v0 = dup_cross_block.main.blocks[0].head.values()[0];
+    let v0 = dup_cross_block.main.blocks[0].head.values().at(0);
     if let Link::Fork(f) = &mut Arc::make_mut(&mut dup_cross_block.main.blocks[1]).head {
-        f.values[0] = v0;
+        f.values.edit(|l| l[0] = v0);
     }
     assert_wf_and_park_parity(&dup_cross_block, None, "dup_cross_block");
 
@@ -161,14 +161,16 @@ fn malformed_variants_of_lowered_programs_match_exact_error_order() {
 
     let mut unconsumed_multi = chacha.clone();
     if let Link::Ends(vs) = &mut Arc::make_mut(&mut unconsumed_multi.main.blocks[0]).tail {
-        vs[0] = vs[3];
-        vs[1] = vs[3];
+        vs.edit(|l| {
+            l[0] = l[3];
+            l[1] = l[3];
+        });
     }
     assert_wf_and_park_parity(&unconsumed_multi, None, "unconsumed_multi");
 
     let mut bad_arity = chacha.clone();
     if let Link::Ends(vs) = &mut Arc::make_mut(&mut bad_arity.main.blocks[0]).head {
-        vs.pop();
+        vs.edit(|l| _ = l.pop());
     }
     assert_wf_and_park_parity(&bad_arity, None, "bad_arity");
 
@@ -177,7 +179,7 @@ fn malformed_variants_of_lowered_programs_match_exact_error_order() {
         &mut Arc::make_mut(&mut bad_call_target.main.blocks[0]).body[0]
     {
         *proc = 99;
-        results.pop();
+        results.edit(|l| _ = l.pop());
     }
     assert_wf_and_park_parity(&bad_call_target, None, "bad_call_target_and_arity");
 
@@ -192,7 +194,7 @@ fn malformed_variants_of_lowered_programs_match_exact_error_order() {
     }
     let last = bad_links.main.blocks.len() - 1;
     let vs = bad_links.main.blocks[last].head.values().to_vec();
-    Arc::make_mut(&mut bad_links.main.blocks[last]).head = Link::Ends(vs);
+    Arc::make_mut(&mut bad_links.main.blocks[last]).head = Link::Ends(vs.into());
     assert_wf_and_park_parity(&bad_links, None, "bad_links_and_two_begins");
 
     let mut bad_fork_to_fork = sum_loop.clone();
@@ -227,14 +229,14 @@ fn malformed_variants_of_lowered_programs_match_exact_error_order() {
             borrowed: vec![],
             name: "main".into(),
             blocks: vec![Arc::new(Block {
-                head: Link::Ends(vec![Value(u32::MAX - 2), Value(u32::MAX)]),
+                head: Link::Ends(vec![Value(u32::MAX - 2), Value(u32::MAX)].into()),
                 body: vec![Instr::Mem {
                     op: MemOp::Exch,
                     dst: Value(u32::MAX - 1),
                     src: Value(u32::MAX - 2),
                     addr: Expr::Val(Value(u32::MAX)),
                 }],
-                tail: Link::Ends(vec![Value(u32::MAX - 1), Value(u32::MAX)]),
+                tail: Link::Ends(vec![Value(u32::MAX - 1), Value(u32::MAX)].into()),
             })],
         },
     };

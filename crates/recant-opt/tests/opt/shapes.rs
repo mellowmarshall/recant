@@ -26,9 +26,9 @@ fn one_shape_under_two_operators_gets_each_operators_choice() {
             borrowed: Vec::new(),
             name: "main".to_string(),
             blocks: vec![Arc::new(Block {
-                head: Link::Ends(vec![Value(0), Value(1)]),
+                head: Link::Ends(vec![Value(0), Value(1)].into()),
                 body: vec![update(UpdateOp::Xor, 2, 0), update(UpdateOp::Rotl, 3, 1)],
-                tail: Link::Ends(vec![Value(2), Value(3)]),
+                tail: Link::Ends(vec![Value(2), Value(3)].into()),
             })],
         },
     };
@@ -65,9 +65,9 @@ fn one_form_with_other_literals_gets_its_own_choice() {
             borrowed: Vec::new(),
             name: "main".to_string(),
             blocks: vec![Arc::new(Block {
-                head: Link::Ends(vec![Value(0), Value(1)]),
+                head: Link::Ends(vec![Value(0), Value(1)].into()),
                 body: vec![update(sum(16, 16), 2, 0), update(sum(16, 17), 3, 1)],
-                tail: Link::Ends(vec![Value(2), Value(3)]),
+                tail: Link::Ends(vec![Value(2), Value(3)].into()),
             })],
         },
     };

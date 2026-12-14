@@ -44,7 +44,11 @@ impl Side {
 
     /// A run with flags and memory: the values `vals` with flags `parks`,
     /// and the memory `mem`.
-    pub(crate) fn machine(vals: &[Value], parks: &[String], mem: Option<Mem>) -> Side {
+    pub(crate) fn machine(
+        vals: impl IntoIterator<Item = Value>,
+        parks: &[String],
+        mem: Option<Mem>,
+    ) -> Side {
         let mut s = Side {
             machine: true,
             parks: HashMap::new(),
@@ -55,9 +59,9 @@ impl Side {
     }
 
     /// Give the values `vals` the flags `parks`.
-    pub(crate) fn put(&mut self, vals: &[Value], parks: &[String]) {
-        for (v, p) in vals.iter().zip(parks) {
-            self.set(*v, p.clone());
+    pub(crate) fn put(&mut self, vals: impl IntoIterator<Item = Value>, parks: &[String]) {
+        for (v, p) in vals.into_iter().zip(parks) {
+            self.set(v, p.clone());
         }
     }
 
@@ -74,9 +78,9 @@ impl Side {
     }
 
     /// The flags of `vs`, which leave (a link or a call consumes them).
-    pub(crate) fn take(&mut self, vs: &[Value]) -> Vec<String> {
-        vs.iter()
-            .map(|v| self.parks.remove(v).unwrap_or_else(machine::live))
+    pub(crate) fn take(&mut self, vs: impl IntoIterator<Item = Value>) -> Vec<String> {
+        vs.into_iter()
+            .map(|v| self.parks.remove(&v).unwrap_or_else(machine::live))
             .collect()
     }
 
@@ -125,14 +129,14 @@ impl Side {
                 let ev = machine::any(&[machine::parked(&self.park(*src)), self.reads_parked(e)]);
                 let flags = &known.flags;
                 let stops = Words { proc, env, flags }.stops(e)?;
-                self.take(&[*src]);
+                self.take([*src]);
                 step(s, known, proc, env, i)?;
                 let assert = (stops != "false").then(|| (stops, Code::Assert.lit()));
                 return Ok([parked(ev)].into_iter().chain(assert).collect());
             }
             Instr::Swap { src, .. } => {
                 let [a, b] = [src.0, src.1].map(|v| machine::parked(&self.park(v)));
-                self.take(&[src.0, src.1]);
+                self.take([src.0, src.1]);
                 step(s, known, proc, env, i)?;
                 return Ok(vec![parked(machine::any(&[a, b]))]);
             }
@@ -227,7 +231,7 @@ impl Side {
         };
         let x = words(env, &Expr::Val(src))?;
         env.remove(&src);
-        self.take(&[src]);
+        self.take([src]);
         let w = match word == x {
             true => word,
             false => s.define("w", Sort::Bv(32), &word),

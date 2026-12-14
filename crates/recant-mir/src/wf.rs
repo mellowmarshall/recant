@@ -511,7 +511,7 @@ impl<'a, M: Mode> Walk<'a, M> {
         self.live.clear();
         let block = &self.p.blocks[b];
         for v in block.head.values() {
-            self.define(*v, Pos::Head);
+            self.define(v, Pos::Head);
         }
         if let Link::Fork(f) = &block.head {
             self.read(&f.cond, None);
@@ -556,10 +556,10 @@ impl<'a, M: Mode> Walk<'a, M> {
                         self.err(format!("a call does not pass {} values", self.width));
                     }
                     for v in args {
-                        self.consume(*v, at);
+                        self.consume(v, at);
                     }
                     for v in results {
-                        self.define(*v, at);
+                        self.define(v, at);
                     }
                 }
             }
@@ -568,7 +568,7 @@ impl<'a, M: Mode> Walk<'a, M> {
             self.read(&f.cond, None);
         }
         for v in block.tail.values() {
-            self.consume(*v, Pos::Tail);
+            self.consume(v, Pos::Tail);
         }
         self.mode.seal(b);
         let mut left: Vec<u32> = self.live.keys().map(|v| v.0).collect();

@@ -49,7 +49,7 @@ fn slot_name(
 fn walk_slots(p: &Proc, mut visit: impl FnMut(&Instr, &HashMap<Value, usize>)) {
     for block in &p.blocks {
         let head = block.head.values().iter().enumerate();
-        let mut slot: HashMap<Value, usize> = head.map(|(i, v)| (*v, i)).collect();
+        let mut slot: HashMap<Value, usize> = head.map(|(i, v)| (v, i)).collect();
         for instr in &block.body {
             visit(instr, &slot);
             match instr {
@@ -63,7 +63,7 @@ fn walk_slots(p: &Proc, mut visit: impl FnMut(&Instr, &HashMap<Value, usize>)) {
                     carry(&mut slot, dst.1, src.1);
                 }
                 Instr::Call { results, .. } => {
-                    slot = results.iter().enumerate().map(|(i, v)| (*v, i)).collect();
+                    slot = results.iter().enumerate().map(|(i, v)| (v, i)).collect();
                 }
             }
         }

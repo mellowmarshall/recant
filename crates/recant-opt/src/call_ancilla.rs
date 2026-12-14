@@ -15,7 +15,7 @@
 //! bit-for-bit on every input (including any stop inside `call p`).
 
 use crate::ancilla;
-use recant_mir::ir::{BinOp, Block, Expr, Instr, Label, Link, Module, Proc, Region, Value};
+use recant_mir::ir::{BinOp, Block, Expr, Instr, Label, Link, Module, Proc, Region, Value, Values};
 use std::collections::{HashMap, HashSet};
 
 /// Static purity and footprint summary of one table procedure.
@@ -65,7 +65,7 @@ fn safe_slots(b: &Block, n_vars: usize) -> Option<HashMap<Value, usize>> {
         .values()
         .iter()
         .enumerate()
-        .map(|(s, v)| (*v, s))
+        .map(|(s, v)| (v, s))
         .collect();
     for i in &b.body {
         match i {
@@ -84,7 +84,7 @@ fn safe_slots(b: &Block, n_vars: usize) -> Option<HashMap<Value, usize>> {
                 if results.len() != n_vars {
                     return None;
                 }
-                slot.extend(results.iter().enumerate().map(|(s, v)| (*v, s)));
+                slot.extend(results.iter().enumerate().map(|(s, v)| (v, s)));
             }
         }
     }
@@ -100,12 +100,12 @@ fn mark_expr(e: &Expr, slot: &HashMap<Value, usize>, out: &mut [bool]) -> bool {
     ok
 }
 
-pub(crate) fn in_place(vals: &[Value], slot: &HashMap<Value, usize>, n_vars: usize) -> bool {
+pub(crate) fn in_place(vals: &Values, slot: &HashMap<Value, usize>, n_vars: usize) -> bool {
     vals.len() == n_vars
         && vals
             .iter()
             .enumerate()
-            .all(|(s, v)| slot.get(v) == Some(&s))
+            .all(|(s, v)| slot.get(&v) == Some(&s))
 }
 
 fn local_info(p: &Proc, n_vars: usize, n_procs: usize) -> LocalInfo {
@@ -198,8 +198,8 @@ struct LiveCfg {
     assert_zero: Vec<Option<usize>>,
 }
 
-fn zero_expr_slot(cond: &Expr, values: &[Value]) -> Option<usize> {
-    let val_slot = |v: Value| values.iter().position(|w| *w == v);
+fn zero_expr_slot(cond: &Expr, values: &Values) -> Option<usize> {
+    let val_slot = |v: Value| values.position(v);
     match cond {
         Expr::Bin(BinOp::Eq, a, b) => match (a.as_ref(), b.as_ref()) {
             (Expr::Val(v), Expr::Lit(0)) | (Expr::Lit(0), Expr::Val(v)) => val_slot(*v),

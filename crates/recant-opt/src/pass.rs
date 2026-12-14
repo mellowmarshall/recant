@@ -105,7 +105,7 @@ fn max_value(p: &Proc) -> u32 {
     let mut top = 0;
     let mut see = |v: Value| top = top.max(v.0);
     for b in &p.blocks {
-        b.head.values().iter().for_each(|v| see(*v));
+        b.head.values().iter().for_each(&mut see);
         for i in &b.body {
             match i {
                 Instr::Update { dst, .. } | Instr::Mem { dst, .. } | Instr::Flag { dst, .. } => {
@@ -115,7 +115,7 @@ fn max_value(p: &Proc) -> u32 {
                     see(dst.0);
                     see(dst.1);
                 }
-                Instr::Call { results, .. } => results.iter().for_each(|v| see(*v)),
+                Instr::Call { results, .. } => results.iter().for_each(&mut see),
             }
         }
     }

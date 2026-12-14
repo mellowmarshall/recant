@@ -106,9 +106,9 @@ fn alone(n: usize, inputs: &[Value], body: &[Instr], outputs: &[Value]) -> Modul
             borrowed: Vec::new(),
             name: "region".to_string(),
             blocks: vec![Arc::new(Block {
-                head: Link::Ends(inputs.to_vec()),
+                head: Link::Ends(inputs.into()),
                 body: body.to_vec(),
-                tail: Link::Ends(outputs.to_vec()),
+                tail: Link::Ends(outputs.into()),
             })],
         },
     }

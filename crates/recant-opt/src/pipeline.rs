@@ -287,35 +287,35 @@ mod tests {
             name: "leaf".into(),
             borrowed: vec![1],
             blocks: vec![Arc::new(Block {
-                head: Link::Ends(vec![Value(0), Value(1)]),
+                head: Link::Ends(vec![Value(0), Value(1)].into()),
                 body: vec![Instr::Update {
                     op: UpdateOp::Add,
                     dst: Value(2),
                     src: Value(0),
                     e: Expr::Val(Value(1)),
                 }],
-                tail: Link::Ends(vec![Value(2), Value(1)]),
+                tail: Link::Ends(vec![Value(2), Value(1)].into()),
             })],
         };
         let p_rec = Proc {
             name: "rec".into(),
             borrowed: vec![],
             blocks: vec![Arc::new(Block {
-                head: Link::Ends(vec![Value(0), Value(1)]),
+                head: Link::Ends(vec![Value(0), Value(1)].into()),
                 body: vec![Instr::Call {
                     dir: Dir::Forward,
                     proc: 1,
-                    args: vec![Value(0), Value(1)],
-                    results: vec![Value(2), Value(3)],
+                    args: vec![Value(0), Value(1)].into(),
+                    results: vec![Value(2), Value(3)].into(),
                 }],
-                tail: Link::Ends(vec![Value(2), Value(3)]),
+                tail: Link::Ends(vec![Value(2), Value(3)].into()),
             })],
         };
         let main = Proc {
             name: "main".into(),
             borrowed: vec![],
             blocks: vec![Arc::new(Block {
-                head: Link::Ends(vec![Value(0), Value(1)]),
+                head: Link::Ends(vec![Value(0), Value(1)].into()),
                 body: vec![
                     Instr::Flag {
                         op: FlagOp::Park { z: false },
@@ -330,8 +330,8 @@ mod tests {
                     Instr::Call {
                         dir: Dir::Forward,
                         proc: 0,
-                        args: vec![Value(3), Value(1)],
-                        results: vec![Value(4), Value(5)],
+                        args: vec![Value(3), Value(1)].into(),
+                        results: vec![Value(4), Value(5)].into(),
                     },
                     Instr::Update {
                         op: UpdateOp::Add,
@@ -340,7 +340,7 @@ mod tests {
                         e: Expr::Lit(1),
                     },
                 ],
-                tail: Link::Ends(vec![Value(6), Value(5)]),
+                tail: Link::Ends(vec![Value(6), Value(5)].into()),
             })],
         };
         let base = mk_module(&["x", "y"], vec![p_nonrec, p_rec], main);
@@ -376,8 +376,8 @@ mod tests {
         Arc::make_mut(&mut main_bad.main.blocks[0]).body[3] = Instr::Call {
             dir: Dir::Forward,
             proc: 0,
-            args: vec![Value(3), Value(7)],
-            results: vec![Value(4), Value(5)],
+            args: vec![Value(3), Value(7)].into(),
+            results: vec![Value(4), Value(5)].into(),
         };
         assert_eq!(
             guard.allows(&wf::check(&main_bad).unwrap(), Place::Main),
@@ -407,7 +407,8 @@ mod tests {
             src: Value(1),
             e: Expr::Val(Value(0)),
         };
-        Arc::make_mut(&mut proc_bad.procs[0].blocks[0]).tail = Link::Ends(vec![Value(0), Value(2)]);
+        Arc::make_mut(&mut proc_bad.procs[0].blocks[0]).tail =
+            Link::Ends(vec![Value(0), Value(2)].into());
         assert_eq!(
             guard.allows(&wf::check(&proc_bad).unwrap(), Place::Proc(0)),
             flags_kept(&base, &proc_bad)
@@ -424,7 +425,8 @@ mod tests {
                 src: Value(2),
                 e: Expr::Lit(1),
             });
-        Arc::make_mut(&mut rec_ok.procs[1].blocks[0]).tail = Link::Ends(vec![Value(4), Value(3)]);
+        Arc::make_mut(&mut rec_ok.procs[1].blocks[0]).tail =
+            Link::Ends(vec![Value(4), Value(3)].into());
         let _ = Label(0);
         assert_eq!(
             guard.allows(&wf::check(&rec_ok).unwrap(), Place::Proc(1)),

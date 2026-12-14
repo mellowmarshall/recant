@@ -1,7 +1,7 @@
 use super::{
     Access, ChargeState, Code, Dir, Expr, F, Gives, Link, Need, Oriented, Site, Value, Walk,
 };
-use crate::ir::{FlagOp, MemOp};
+use crate::ir::{FlagOp, MemOp, Values};
 
 pub(super) fn link_small(link: &Link) -> bool {
     match link {
@@ -14,13 +14,13 @@ pub(super) fn link_small(link: &Link) -> bool {
     }
 }
 
-fn head_slot(head_vals: &[Value], v: Value) -> Option<usize> {
+fn head_slot(head_vals: &Values, v: Value) -> Option<usize> {
     let base = head_vals.first()?.0;
     let off = v.0.wrapping_sub(base) as usize;
-    if head_vals.get(off) == Some(&v) {
+    if head_vals.get(off) == Some(v) {
         Some(off)
     } else {
-        head_vals.iter().position(|&x| x == v)
+        head_vals.position(v)
     }
 }
 
@@ -45,7 +45,7 @@ impl Walk<'_> {
     pub(super) fn reads_head(
         &mut self,
         e: &Expr,
-        head_vals: &[Value],
+        head_vals: &Values,
         flags: &[F],
         what: &str,
         site: Site,
@@ -238,9 +238,9 @@ impl Walk<'_> {
 
     /// A call in direction `dir`: the flags it passes against the callee's
     /// summary for that direction; its results get the summary's ends.
-    fn call(&mut self, dir: Dir, proc: usize, args: &[Value], results: &[Value], site: Site) {
+    fn call(&mut self, dir: Dir, proc: usize, args: &Values, results: &Values, site: Site) {
         let sum = self.sums.of(dir, proc);
-        let passed: Vec<(F, usize)> = args.iter().map(|v| self.take(*v)).collect();
+        let passed: Vec<(F, usize)> = args.iter().map(|v| self.take(v)).collect();
         let mut differ = Vec::new();
         let mut wrong = vec![false; results.len()];
         let callee = &self.module.procs[proc].name;
@@ -294,7 +294,7 @@ impl Walk<'_> {
                 Gives::Is(g) => F::Is(ChargeState::from(*g)),
                 Gives::Keeps(j) => passed.get(*j).map_or(F::Is(ChargeState::Live), |p| p.0),
             };
-            self.env.insert(*v, (f, k));
+            self.env.insert(v, (f, k));
         }
     }
 }
@@ -315,18 +315,18 @@ mod tests {
                 borrowed: vec![],
                 name: "empty".into(),
                 blocks: vec![Arc::new(Block {
-                    head: Link::Ends(vec![Value(u32::MAX - 3), Value(u32::MAX - 2)]),
+                    head: Link::Ends(vec![Value(u32::MAX - 3), Value(u32::MAX - 2)].into()),
                     body: vec![],
-                    tail: Link::Ends(vec![Value(u32::MAX - 3), Value(u32::MAX - 2)]),
+                    tail: Link::Ends(vec![Value(u32::MAX - 3), Value(u32::MAX - 2)].into()),
                 })],
             }],
             main: Proc {
                 borrowed: vec![],
                 name: "main".into(),
                 blocks: vec![Arc::new(Block {
-                    head: Link::Ends(vec![Value(0), Value(1)]),
+                    head: Link::Ends(vec![Value(0), Value(1)].into()),
                     body: vec![],
-                    tail: Link::Ends(vec![Value(0), Value(1)]),
+                    tail: Link::Ends(vec![Value(0), Value(1)].into()),
                 })],
             },
         };

@@ -184,9 +184,9 @@ fn every_region_agrees_with_the_interpreter() {
                         borrowed: Vec::new(),
                         name: "region".to_string(),
                         blocks: vec![Arc::new(Block {
-                            head: Link::Ends(r.inputs.clone()),
+                            head: Link::Ends(r.inputs.clone().into()),
                             body,
-                            tail: Link::Ends(r.outputs.clone()),
+                            tail: Link::Ends(r.outputs.clone().into()),
                         })],
                     },
                 };

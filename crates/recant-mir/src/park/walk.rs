@@ -353,7 +353,7 @@ impl Walk<'_> {
             }
         } else {
             self.env.prepare_block(head_vals, tail_vals);
-            for (k, (&v, &f)) in head_vals.iter().zip(&flags).enumerate() {
+            for (k, (v, &f)) in head_vals.iter().zip(&flags).enumerate() {
                 self.env.insert(v, (f, k));
             }
             if let Link::Fork(f) = head {
@@ -392,11 +392,10 @@ impl Walk<'_> {
                         }
                         Instr::Call { results, .. } => {
                             for (slot, v) in results.iter().enumerate() {
-                                cf[slot] =
-                                    self.env.get(*v).and_then(|(f, _)| match self.known(f) {
-                                        F::Is(g) => g.flag(),
-                                        _ => None,
-                                    });
+                                cf[slot] = self.env.get(v).and_then(|(f, _)| match self.known(f) {
+                                    F::Is(g) => g.flag(),
+                                    _ => None,
+                                });
                             }
                         }
                         Instr::Update { .. } | Instr::Swap { .. } | Instr::Mem { .. } => {}
@@ -424,7 +423,7 @@ impl Walk<'_> {
             }
             flags.clear();
             flags.reserve(tail_vals.len());
-            for (to, &v) in tail_vals.iter().enumerate() {
+            for (to, v) in tail_vals.iter().enumerate() {
                 let (f, from) = self.take(v);
                 self.keep_borrow(f, from, to, site);
                 flags.push(f);

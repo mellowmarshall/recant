@@ -273,7 +273,7 @@ fn rename_use(ins: &mut Instr, from: Value, to: Value) {
             sw(&mut src.0);
             sw(&mut src.1);
         }
-        Instr::Call { args, .. } => args.iter_mut().for_each(sw),
+        Instr::Call { args, .. } => args.edit(|l| l.iter_mut().for_each(sw)),
     }
 }
 
@@ -297,9 +297,10 @@ fn hoist_over_call(orig: &Module, proc: usize, call: usize, j: usize) -> Module 
     };
     let s = results
         .iter()
-        .position(|&r| r == src)
+        .position(|r| r == src)
         .expect("update consumes a call result");
-    let arg = std::mem::replace(&mut args[s], dst);
+    let arg = args.at(s);
+    args.edit(|l| l[s] = dst);
     if let Instr::Update { src: js, .. } = &mut blk.body[j] {
         *js = arg;
     }

@@ -15,7 +15,7 @@
 //! is not this shape ([`tree`] gives `None`; the walk refuses it with
 //! `MapError::Control`).
 
-use recant_mir::ir::{Block, Expr, Fork, Instr, Label, Link, Proc, Region, Value};
+use recant_mir::ir::{Block, Expr, Fork, Instr, Label, Link, Proc, Region, Values};
 use std::collections::HashMap;
 
 /// One step of a straight-line sequence.
@@ -26,9 +26,9 @@ pub(super) enum Item<'p> {
     /// defined again.
     Link {
         /// The values the jump passes.
-        out: &'p [Value],
+        out: &'p Values,
         /// The values the next block's head defines.
-        into: &'p [Value],
+        into: &'p Values,
     },
     /// A structured `if`.
     If(Box<If<'p>>),
@@ -40,21 +40,21 @@ pub(super) enum Item<'p> {
 /// return part and continuation head.
 pub(super) struct Loop<'p> {
     /// The values the entry jump passes.
-    pub(super) enter: &'p [Value],
+    pub(super) enter: &'p Values,
     /// The entry assertion, over `head`.
     pub(super) entry: &'p Expr,
     /// The values the loop top defines.
-    pub(super) head: &'p [Value],
+    pub(super) head: &'p Values,
     /// The body `b`.
     pub(super) body: Vec<Item<'p>>,
     /// The exit condition, over `exit`.
     pub(super) until: &'p Expr,
     /// The values the exit fork passes.
-    pub(super) exit: &'p [Value],
+    pub(super) exit: &'p Values,
     /// The return part `r`.
     pub(super) ret: Arm<'p>,
     /// The values the block after the loop defines.
-    pub(super) after: &'p [Value],
+    pub(super) after: &'p Values,
 }
 
 /// A structured `if`: a fork, two arms and their join.
@@ -62,49 +62,49 @@ pub(super) struct If<'p> {
     /// The fork's condition, over `out`.
     pub(super) cond: &'p Expr,
     /// The values the fork passes.
-    pub(super) out: &'p [Value],
+    pub(super) out: &'p Values,
     /// The true arm, then the false arm.
     pub(super) arms: [Arm<'p>; 2],
     /// The join's assertion, over `join`.
     pub(super) assert: &'p Expr,
     /// The values the join defines.
-    pub(super) join: &'p [Value],
+    pub(super) join: &'p Values,
 }
 
 /// One arm of an `if`.
 pub(super) struct Arm<'p> {
     /// The values its head defines.
-    pub(super) head: &'p [Value],
+    pub(super) head: &'p Values,
     /// Its code.
     pub(super) items: Vec<Item<'p>>,
     /// The values its jump to the join passes.
-    pub(super) tail: &'p [Value],
+    pub(super) tail: &'p Values,
 }
 
 /// A procedure as a tree.
 pub(super) struct Tree<'p> {
     /// The values `begin` defines.
-    pub(super) begin: &'p [Value],
+    pub(super) begin: &'p Values,
     /// The code.
     pub(super) items: Vec<Item<'p>>,
     /// The values `end` passes.
-    pub(super) end: &'p [Value],
+    pub(super) end: &'p Values,
 }
 
 /// How a sequence ends.
 enum Exit<'p> {
     /// At `end`.
-    End(&'p [Value]),
+    End(&'p Values),
     /// By a jump on `label` to the join block `block`.
     Join {
         label: Label,
         block: usize,
-        values: &'p [Value],
+        values: &'p Values,
     },
     /// At a loop exit fork.
     Until {
         cond: &'p Expr,
-        values: &'p [Value],
+        values: &'p Values,
         out: Label,
         ret: Label,
     },
@@ -112,7 +112,7 @@ enum Exit<'p> {
     LoopBack {
         label: Label,
         block: usize,
-        values: &'p [Value],
+        values: &'p Values,
     },
 }
 
@@ -249,7 +249,7 @@ impl<'p> Parse<'p> {
     /// its exit label.
     fn loop_region(
         &mut self,
-        enter: &'p [Value],
+        enter: &'p Values,
         top: usize,
         f: &'p Fork,
     ) -> Option<(Loop<'p>, &'p Block)> {

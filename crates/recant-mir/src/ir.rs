@@ -9,6 +9,9 @@
 pub use recant_ast::ast::{BinOp, Lane, MemOp, ShiftOp, UpdateOp, WideOp};
 use std::sync::Arc;
 
+mod values;
+pub use values::Values;
+
 /// An SSA value of a procedure: defined once, consumed once.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Value(pub u32);
@@ -135,9 +138,9 @@ pub enum Instr {
         /// The procedure's index in the table.
         proc: usize,
         /// The values consumed, in store order.
-        args: Vec<Value>,
+        args: Values,
         /// The values defined, in store order.
-        results: Vec<Value>,
+        results: Values,
     },
     /// `dst := src <=> m[addr]` or `dst := src ^ m[addr]`: consumes `src`,
     /// defines `dst`; `addr` is read and must not read `src` (core R-CHK).
@@ -238,7 +241,7 @@ pub struct Fork {
     /// The labels for true and for false.
     pub labels: [Label; 2],
     /// The values passed (a tail consumes them, a head defines them).
-    pub values: Vec<Value>,
+    pub values: Values,
 }
 
 /// How a block begins (as its head) or ends (as its tail). A head defines
@@ -246,16 +249,16 @@ pub struct Fork {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Link {
     /// The procedure's entry (`begin`, a head) or exit (`end`, a tail).
-    Ends(Vec<Value>),
+    Ends(Values),
     /// An unconditional entry from, or jump to, a label.
-    Jump(Label, Vec<Value>),
+    Jump(Label, Values),
     /// A conditional entry or jump.
     Fork(Fork),
 }
 
 impl Link {
     /// The values the link passes.
-    pub fn values(&self) -> &[Value] {
+    pub fn values(&self) -> &Values {
         match self {
             Link::Ends(v) | Link::Jump(_, v) => v,
             Link::Fork(f) => &f.values,

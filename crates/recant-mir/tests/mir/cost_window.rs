@@ -166,7 +166,7 @@ fn alternate_labels_and_non_affine_or_stationary_slots_do_not_cap_the_loop() {
                 }
                 Some(name) => {
                     let to_check = m.vars.iter().position(|v| v == name).unwrap();
-                    **left = Expr::Val(f.values[to_check]);
+                    **left = Expr::Val(f.values.at(to_check));
                     **right = Expr::Lit(1);
                 }
             }

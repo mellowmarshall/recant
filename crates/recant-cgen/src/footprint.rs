@@ -45,7 +45,11 @@ fn own(p: &Proc, n: usize) -> Result<(Footprint, Vec<usize>), String> {
                     f.writes.insert(vars.get(src.0)?);
                     f.writes.insert(vars.get(src.1)?);
                 }
-                Instr::Mem { .. } => f.pure = false,
+                Instr::Mem { src, addr, .. } => {
+                    f.writes.insert(vars.get(*src)?);
+                    read(&mut f, addr)?;
+                    f.pure = false;
+                }
                 Instr::Flag { op, src, .. } => {
                     f.writes.insert(vars.get(*src)?);
                     if matches!(op, FlagOp::Burn | FlagOp::Unburn) || op.is_io() {

@@ -439,3 +439,13 @@ fn native_c_selects_restores_and_signed_compares_match_the_run_lines() {
     assert!(!main.contains("rc_p0_b(v);"), "{main}");
     assert!(!main.contains("v[1] -= "), "{main}");
 }
+
+#[test]
+fn native_c_runs_the_inverse_around_a_callee_that_exchanges_memory() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/native_mem_callee.rc");
+    for cc in ["cc", "clang"].into_iter().filter(|cc| has(cc)) {
+        for flags in [&["-O2"][..], &["-O2", "-DRECANT_UNCHECKED"], &["-O0"]] {
+            assert_eq!(check_with(&file, cc, flags), 2, "{cc} {flags:?}");
+        }
+    }
+}

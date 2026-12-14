@@ -19,9 +19,11 @@ procedure estmt
   if rk == S_FROM then
     call efrom
   fi rk == S_FROM;
-  if rk == S_FOR then
+  cfe ^= nct[rnode];
+  if rk == S_FOR && cfe == 0 then
     call efor
-  fi rk == S_FOR;
+  fi rk == S_FOR && cfe == 0;
+  burn cfe;
   if rk == S_LOCAL then
     call elocal
   fi rk == S_LOCAL;

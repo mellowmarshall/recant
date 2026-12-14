@@ -18,13 +18,21 @@ procedure cpushv
   fi lim;
   burn lim;
   cvs[cvp] ^= cpv;
+  cvh[cvp] ^= cph2;
+  cvk[cvp] ^= cpk;
   cvp += 1;
-  burn cpv
+  burn cpv;
+  burn cph2;
+  burn cpk
 
 procedure cpopv
   cvp -= 1;
   cpv ^= cvs[cvp];
-  cvs[cvp] ^= cpv
+  cvs[cvp] ^= cpv;
+  cph2 ^= cvh[cvp];
+  cvh[cvp] ^= cph2;
+  cpk ^= cvk[cvp];
+  cvk[cvp] ^= cpk
 
 procedure capply
   cdz ^= cop >= 61 && cop <= 64 && (cb == 0 || (cop >= 63 && ca == 0x80000000 && cb == 0xffffffff));
@@ -43,87 +51,167 @@ procedure capply
   burn csv;
   burn cbu
 
+procedure cnumeric
+  czw ^= cpk >= 2 && cpk <= 10;
+  if czw then
+    czq ^= cpk == 6 || cpk == 10;
+    burn cpk;
+    cpk ^= czq;
+    burn czq
+  fi czw;
+  burn czw
+
+procedure cexact
+  czw ^= cpk == 7 || cpk == 8 || cpk == 9;
+  czq ^= czw && cpv >= 0x80000000;
+  if czq then
+    czn ^= cpv;
+    burn cpv;
+    cpv -= czn;
+    burn czn
+  fi czq;
+  burn czw;
+  czw ^= cpk == 10 && cph2 >= 0x80000000;
+  if czw then
+    czn ^= cpv;
+    burn cpv;
+    cpv -= czn;
+    czs ^= cph2;
+    burn cph2;
+    cph2 ^= ~czs + (czn == 0);
+    burn czs;
+    burn czn
+  fi czw;
+  czq += czw;
+  burn czw;
+  czw ^= cpk < CK_EXACT;
+  if czw then
+    burn cpk;
+    cpk ^= CK_EXACT + czq
+  fi czw;
+  burn czw;
+  burn czq
+
+procedure ctruth
+  call ctext4;
+  czw ^= modern && ((czl == 4 && czv == PACK_TRUE) || (czl == 5 && czv == PACK_FALS && czh == 101));
+  if czw then
+    cpv ^= czl == 4;
+    call cpushv
+  else
+    rt ^= ctk;
+    call refuse_at
+  fi czw;
+  burn czw;
+  call ctext4z
+
+procedure ctext4
+  at ^= ts[ctk];
+  czl ^= tl[ctk];
+  cnt ^= (czl > 4) * 4 + (czl <= 4) * czl;
+  call pack_bytes;
+  czv ^= w;
+  w ^= czv;
+  burn cnt;
+  czh ^= src[at + 4];
+  burn at
+
+procedure ctext4z
+  burn czh;
+  burn czv;
+  burn czl
+
+procedure cname
+  cid ^= tid[ctk];
+  cki ^= ikind[cid];
+  if cki == K_CONST then
+    cpv ^= ival[cid];
+    cph2 ^= ivh[cid];
+    cpk ^= ict[cid];
+    if cex then
+      call cexact
+    fi cex;
+    call cpushv
+  else
+    call ctruth;
+    if cex then
+      call cpopv;
+      call cexact;
+      call cpushv
+    fi cex
+  fi cki == K_CONST;
+  burn cki;
+  burn cid
+
 procedure cleaf
   if ck3 == N_NUM then
     ut ^= ctk;
     call parse_num;
     if x9h != 0 then
-      rt ^= ut;
-      call refuse_at
+      cpk ^= CK_WIDE
     fi x9h != 0;
     burn ut;
     cpv <=> uv;
+    cph2 <=> x9h;
+    if cex then
+      call cexact
+    fi cex;
     call cpushv
   fi ck3 == N_NUM;
   if ck3 == N_NAME then
-    cid ^= tid[ctk];
-    cki ^= ikind[cid];
-    if cki != K_CONST then
-      rt ^= ctk;
-      call refuse_at
-    fi cki != K_CONST;
-    cpv ^= ival[cid];
-    call cpushv;
-    burn cki;
-    burn cid
+    call cname
   fi ck3 == N_NAME;
   if ck3 == N_IDX then
-    rt ^= ctk;
-    call refuse_at
+    call cidxpush
   fi ck3 == N_IDX;
   if ck3 == N_UN || ck3 == N_BIN then
-    cie ^= cn;
+    cie ^= cn * 2 + cex;
     cip ^= 1;
     call cpushi;
     if ck3 == N_BIN then
-      cie ^= nb[cn];
+      czk ^= nb[cn];
+      cie ^= czk * 2 + (cex && czx);
+      burn czk;
       call cpushi
     fi ck3 == N_BIN;
-    cie ^= na[cn];
+    czk ^= na[cn];
+    cie ^= czk * 2 + (cex && czx);
+    burn czk;
     call cpushi
   fi ck3 == N_UN || ck3 == N_BIN
-
-procedure cnode
-  call cpopv;
-  cb <=> cpv;
-  if ck3 == N_BIN then
-    call cpopv;
-    ca <=> cpv
-  else
-    ca <=> cb
-  fi ck3 == N_BIN;
-  ctv ^= tc[ctk];
-  cop ^= ctv - (ck3 == N_UN && ctv == T_MINUS) * 21;
-  burn ctv;
-  call capply;
-  burn cop;
-  burn ca;
-  burn cb;
-  cpv <=> cr;
-  call cpushv
 
 procedure cstep
   csp -= 1;
   cit ^= ces[csp];
   ces[csp] ^= cit;
-  cn ^= cit >> 1;
+  cn ^= cit >> 2;
+  cex ^= (cit >> 1) & 1;
   cph ^= cit & 1;
   burn cit;
   ck3 ^= nk[cn];
   ctk ^= nt[cn];
+  ctv ^= tc[ctk];
+  czx ^= (ck3 == N_UN && ctv == T_MINUS) || (ck3 == N_BIN && ctv >= T_PLUS && ctv <= T_STAR);
+  burn ctv;
   if cph == 0 then
     call cleaf
   else
-    call cnode
+    if ck3 == N_IDX then
+      call cidx
+    else
+      call cnode
+    fi ck3 == N_IDX
   fi cph == 0;
+  burn czx;
   burn ctk;
   burn ck3;
   burn cph;
+  burn cex;
   burn cn
 
 procedure ceval
   call cdeep;
-  cie ^= cx;
+  cie ^= cx * 2 + czr;
   call cpushi;
   from cn2 == 0 do
     skip
@@ -133,4 +221,6 @@ procedure ceval
   until csp == 0;
   burn cn2;
   call cpopv;
-  cres <=> cpv
+  cres <=> cpv;
+  crh <=> cph2;
+  crk <=> cpk

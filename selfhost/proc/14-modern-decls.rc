@@ -131,14 +131,15 @@ procedure mconst
   call mname;
   mcq ^= mk == T_COLON;
   if mcq then
-    call mfail
+    call mcopy;
+    call mctype
   fi mcq;
   burn mcq;
   mz ^= T_EQ;
   call mwant;
   burn mz;
   call mcopy;
-  call mexpr
+  call mcvalue
 
 procedure mfield
   mdk ^= tc[mi + 1];

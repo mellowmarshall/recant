@@ -1,0 +1,245 @@
+procedure cmulhi
+  czp0 ^= (cma & 65535) * (cmb & 65535);
+  czp1 ^= (cma & 65535) * (cmb >> 16);
+  czp2 ^= (cma >> 16) * (cmb & 65535);
+  czp3 ^= (cma >> 16) * (cmb >> 16);
+  czmd ^= (czp0 >> 16) + (czp1 & 65535) + (czp2 & 65535);
+  czz ^= czp3 + (czp1 >> 16) + (czp2 >> 16) + (czmd >> 16);
+  burn czmd;
+  burn czp3;
+  burn czp2;
+  burn czp1;
+  burn czp0
+
+procedure cwshift
+  czs ^= (cbh != 0 || cb >= 64) * 64 + !(cbh != 0 || cb >= 64) * cb;
+  czlt ^= czs < 32;
+  if cop == 55 then
+    cr ^= czlt * (ca << czs);
+    crh ^= czlt * ((cah << czs) | (ca >> (32 - czs))) + (!czlt && czs < 64) * (ca << (czs - 32))
+  fi cop == 55;
+  if cop == 56 then
+    cr ^= czlt * ((ca >> czs) | (cah << (32 - czs))) + (!czlt && czs < 64) * (cah >> (czs - 32));
+    crh ^= czlt * (cah >> czs)
+  fi cop == 56;
+  burn czlt;
+  if cop == 57 then
+    czt ^= (czs > 63) * 63 + (czs <= 63) * czs;
+    czlt ^= czt < 32;
+    czsg ^= cah >>$ 31;
+    cr ^= czlt * ((ca >> czt) | (cah << (32 - czt))) + !czlt * (cah >>$ (czt - 32));
+    crh ^= czlt * (cah >>$ czt) + !czlt * czsg;
+    burn czsg;
+    burn czlt;
+    burn czt
+  fi cop == 57;
+  burn czs
+
+procedure cwide
+  if ck3 == N_UN then
+    cr ^= (cop == 36) * (ca == 0 && cah == 0) + (cop == 37) * ~ca + (cop == 38) * -ca;
+    crh ^= (cop == 37) * ~cah + (cop == 38) * (~cah + (ca == 0));
+    crk ^= cop != 36
+  else
+    if cop >= 61 then
+      rt ^= ctk;
+      call refuse_at
+    fi cop >= 61;
+    czge ^= cah > cbh || (cah == cbh && ca > cb);
+    czn ^= (cah ^ 0x80000000) > (cbh ^ 0x80000000) || (cah == cbh && ca > cb);
+    czq ^= ca == cb && cah == cbh;
+    czw ^= (ca != 0 || cah != 0);
+    czv ^= (cb != 0 || cbh != 0);
+    cr ^= (cop == 40) * (czw || czv) + (cop == 41) * (czw && czv) + (cop == 42) * czq + (cop == 43) * !czq + (cop == 44) * (!czge && !czq) + (cop == 45) * !czge + (cop == 46) * czge + (cop == 47) * (czge || czq);
+    cr += (cop == 48) * (!czn && !czq) + (cop == 49) * !czn + (cop == 50) * czn + (cop == 51) * (czn || czq);
+    burn czv;
+    burn czw;
+    burn czq;
+    burn czn;
+    burn czge;
+    crk ^= cop >= 52;
+    if cop == 52 || cop == 53 || cop == 54 then
+      cr ^= (cop == 52) * (ca | cb) + (cop == 53) * (ca ^ cb) + (cop == 54) * (ca & cb);
+      crh ^= (cop == 52) * (cah | cbh) + (cop == 53) * (cah ^ cbh) + (cop == 54) * (cah & cbh)
+    fi cop == 52 || cop == 53 || cop == 54;
+    if cop >= 55 && cop <= 57 then
+      call cwshift
+    fi cop >= 55 && cop <= 57;
+    if cop == 58 then
+      cr ^= ca + cb;
+      crh ^= cah + cbh + (cr < ca)
+    fi cop == 58;
+    if cop == 59 then
+      cr ^= ca - cb;
+      crh ^= cah - cbh - (ca < cb)
+    fi cop == 59;
+    if cop == 60 then
+      cma ^= ca;
+      cmb ^= cb;
+      call cmulhi;
+      burn cmb;
+      burn cma;
+      cr ^= ca * cb;
+      crh ^= czz + ca * cbh + cah * cb;
+      burn czz
+    fi cop == 60
+  fi ck3 == N_UN
+
+procedure cxsum
+  czb ^= cak == CK_BIG || cbk == CK_BIG;
+  czs ^= cak == CK_NEG;
+  czt ^= cbk == CK_NEG;
+  if czs == czt then
+    cr ^= ca + cb;
+    czc ^= cr < ca;
+    crh ^= cah + cbh + czc;
+    czv ^= crh < cah || (crh == cah && czc);
+    burn czc;
+    czo ^= czs
+  else
+    czge ^= cah > cbh || (cah == cbh && ca >= cb);
+    if czge then
+      cr ^= ca - cb;
+      crh ^= cah - cbh - (ca < cb);
+      czo ^= czs
+    else
+      cr ^= cb - ca;
+      crh ^= cbh - cah - (cb < ca);
+      czo ^= czt
+    fi czge;
+    burn czge
+  fi czs == czt;
+  czu ^= czb || czv;
+  crk ^= czu * CK_BIG + !czu * (CK_EXACT + (czo && (cr != 0 || crh != 0)));
+  burn czu;
+  burn czv;
+  burn czo;
+  burn czt;
+  burn czs;
+  burn czb
+
+procedure cxmul
+  czb ^= cak == CK_BIG || cbk == CK_BIG || (cah != 0 && cbh != 0);
+  cma ^= ca;
+  cmb ^= cb;
+  call cmulhi;
+  burn cmb;
+  burn cma;
+  czd ^= czz;
+  burn czz;
+  cma ^= cah;
+  cmb ^= cb;
+  call cmulhi;
+  burn cmb;
+  burn cma;
+  czv ^= czz;
+  burn czz;
+  cma ^= ca;
+  cmb ^= cbh;
+  call cmulhi;
+  burn cmb;
+  burn cma;
+  czv += czz;
+  burn czz;
+  cr ^= ca * cb;
+  crh ^= czd + cah * cb + ca * cbh;
+  czv += crh < czd;
+  burn czd;
+  czu ^= czb || czv != 0;
+  burn czv;
+  czs ^= (cak == CK_NEG) != (cbk == CK_NEG);
+  crk ^= czu * CK_BIG + !czu * (CK_EXACT + (czs && (cr != 0 || crh != 0)));
+  burn czu;
+  burn czs;
+  burn czb
+
+procedure cxflip
+  czw ^= cbk == CK_EXACT && (cb != 0 || cbh != 0);
+  czq ^= cbk == CK_NEG;
+  cbk += czw;
+  cbk -= czq;
+  burn czq;
+  burn czw
+
+procedure cxop
+  if cop == 38 then
+    cr ^= ca;
+    crh ^= cah;
+    crk ^= (cak == CK_BIG) * CK_BIG + (cak != CK_BIG) * (CK_EXACT + (cak == CK_EXACT && (ca != 0 || cah != 0)))
+  fi cop == 38;
+  if cop == 59 then
+    call cxflip
+  fi cop == 59;
+  if cop == 58 || cop == 59 then
+    call cxsum
+  fi cop == 58 || cop == 59;
+  if cop == 60 then
+    call cxmul
+  fi cop == 60
+
+procedure cnum2
+  czq ^= cak == 6 || cak == 10;
+  czw ^= cak >= 2 && cak <= 10;
+  if czw then
+    burn cak;
+    cak ^= czq
+  fi czw;
+  burn czw;
+  burn czq;
+  czq ^= cbk == 6 || cbk == 10;
+  czw ^= cbk >= 2 && cbk <= 10;
+  if czw then
+    burn cbk;
+    cbk ^= czq
+  fi czw;
+  burn czw;
+  burn czq
+
+procedure cnode
+  call cpopv;
+  cb <=> cpv;
+  cbh <=> cph2;
+  cbk <=> cpk;
+  if ck3 == N_BIN then
+    call cpopv;
+    ca <=> cpv;
+    cah <=> cph2;
+    cak <=> cpk
+  else
+    ca <=> cb;
+    cah <=> cbh;
+    cak <=> cbk
+  fi ck3 == N_BIN;
+  ctv ^= tc[ctk];
+  cop ^= ctv - (ck3 == N_UN && ctv == T_MINUS) * 21;
+  burn ctv;
+  czf ^= cex && czx;
+  if czf then
+    call cxop
+  else
+    call cnum2;
+    czwf ^= cak == CK_WIDE || cbk == CK_WIDE;
+    if czwf then
+      call cwide
+    else
+      call capply
+    fi czwf;
+    burn czwf
+  fi czf;
+  burn czf;
+  burn cop;
+  burn ca;
+  burn cah;
+  burn cak;
+  burn cb;
+  burn cbh;
+  burn cbk;
+  cpv <=> cr;
+  cph2 <=> crh;
+  cpk <=> crk;
+  czf ^= cex && !czx;
+  if czf then
+    call cexact
+  fi czf;
+  burn czf;
+  call cpushv

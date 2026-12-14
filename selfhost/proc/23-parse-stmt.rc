@@ -44,7 +44,7 @@ procedure pname_stmt
   if kc == 1 then
     nk[sq] ^= S_UPD;
     call plook;
-    arx ^= opc == T_XOR && tmp == N_NAME && cur == C_NAME && vo == T_LB;
+    arx ^= opc == T_XOR && tmp == N_NAME && cur == C_NAME && vo == T_LB && modern == 0;
     burn vo;
     if arx then
       call pplace

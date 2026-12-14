@@ -39,8 +39,10 @@ procedure tleaf
   if ck3 == N_NUM then
     tvl ^= nv[cn];
     x7o ^= nvh[cn];
-    tg ^= TL + (x7o != 0) * (TWU - TL);
-    x7l ^= x7o == 0;
+    tyk ^= nct[cn];
+    tg ^= (tyk == 0) * (TL + (x7o != 0) * (TWU - TL)) + (tyk == CK_WIDE) * TWU + (tyk > CK_WIDE) * (TY0 + tyk - 1);
+    x7l ^= x7o == 0 && tyk == 0;
+    burn tyk;
     burn x7o;
     call k6leaf;
     tdq ^= 1;

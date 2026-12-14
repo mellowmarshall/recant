@@ -1,0 +1,127 @@
+procedure cbleaf
+  if ck3 == N_NUM then
+    ut ^= ctk;
+    call parse_num;
+    burn uv;
+    czw += x9h != 0;
+    burn x9h;
+    burn ut
+  fi ck3 == N_NUM;
+  if ck3 == N_NAME then
+    cid ^= tid[ctk];
+    cki ^= ikind[cid];
+    czk ^= ict[cid];
+    czq ^= cki == K_CONST && czk >= 2;
+    czw += cki == K_CONST && czk == CK_WIDE;
+    if czq then
+      czd ^= czk - 1;
+      czw += czt != 0 && czt != czd;
+      czv ^= czt == 0;
+      if czv then
+        czt ^= czd
+      fi czv;
+      burn czv;
+      burn czd
+    fi czq;
+    burn czq;
+    burn czk;
+    burn cki;
+    burn cid
+  fi ck3 == N_NAME
+
+procedure cbscan
+  cie ^= cx;
+  call cpushi;
+  from czj == 0 do
+    skip
+  loop
+    czj += 1;
+    csp -= 1;
+    cit ^= ces[csp];
+    ces[csp] ^= cit;
+    cn ^= cit >> 1;
+    burn cit;
+    ck3 ^= nk[cn];
+    ctk ^= nt[cn];
+    if ck3 == N_UN || ck3 == N_BIN then
+      if ck3 == N_BIN then
+        cie ^= nb[cn];
+        call cpushi
+      fi ck3 == N_BIN;
+      cie ^= na[cn];
+      call cpushi
+    else
+      call cbleaf
+    fi ck3 == N_UN || ck3 == N_BIN;
+    burn ctk;
+    burn ck3;
+    burn cn
+  until csp == 0;
+  burn czj;
+  czw += czt == 1 || czt == 5 || czt >= 6
+
+procedure cbounds
+  cx ^= na[rnode];
+  call cbscan;
+  cft <=> czt;
+  cfl ^= cft == 0;
+  czb ^= czw != 0;
+  burn czw;
+  burn cx;
+  cx ^= nb[rnode];
+  call cbscan;
+  cfh ^= czt == 0;
+  czq ^= cft != 0 && czt != 0 && cft != czt;
+  burn cx;
+  czf ^= czq || czb;
+  if czf then
+    cx ^= na[rnode];
+    rt ^= nfs[cx];
+    call refuse_at
+  fi czf;
+  burn czf;
+  burn czq;
+  burn czb;
+  if czw != 0 then
+    cx ^= nb[rnode];
+    rt ^= nfs[cx];
+    call refuse_at
+  fi czw != 0;
+  czv ^= cft == 0;
+  if czv then
+    cft <=> czt
+  fi czv;
+  burn czv;
+  burn czt
+
+procedure cbtype
+  rtok ^= nt[rnode];
+  rid ^= tid[rtok];
+  rs ^= ival[rid];
+  vty[rs] ^= cft;
+  burn cft;
+  burn rs;
+  burn rid;
+  burn rtok
+
+procedure cbfit
+  czq ^= (cft == 2 && flo > 255) || (cft == 3 && flo > 65535);
+  czv ^= (cft == 2 && fhi > 255) || (cft == 3 && fhi > 65535);
+  czw ^= cfl && czq;
+  if czw then
+    fna ^= na[rnode];
+    rt ^= nfs[fna];
+    call refuse_at
+  fi czw;
+  burn czw;
+  czw ^= cfh && czv;
+  if czw then
+    fna ^= nb[rnode];
+    rt ^= nfs[fna];
+    call refuse_at
+  fi czw;
+  burn czw;
+  burn czv;
+  burn czq;
+  burn cfh;
+  burn cfl

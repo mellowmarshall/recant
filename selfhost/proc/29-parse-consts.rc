@@ -1,0 +1,205 @@
+procedure pcfn
+  ctk ^= pp;
+  call ctext4;
+  czn ^= tc[pp + 1];
+  czw ^= modern == 0 && czl == 2 && czv == 0x666e && czn == C_NAME;
+  burn czn;
+  call ctext4z;
+  burn ctk;
+  if czw then
+    rt ^= vtk;
+    call refuse_at
+  fi czw;
+  burn czw
+
+procedure pctype
+  czn ^= tc[pp + 1];
+  czw ^= modern == 0 && (cur == T_COLON || (cur == T_EQ && czn == T_LB));
+  burn czn;
+  if czw then
+    rt ^= vtk;
+    call refuse_at
+  fi czw;
+  burn czw;
+  czq ^= cur == T_COLON;
+  if czq then
+    call advance;
+    call pcatype
+  fi czq;
+  burn czq
+
+procedure pcatype
+  from pvd == 0 do
+    skip
+  loop
+    pvd += 1;
+    call advance
+  until cur != T_LB;
+  pty ^= (cur >= T_BOOL && cur < T_BOOL + 9) * (cur - T_BOOL + 1);
+  if pty == 0 then
+    call refuse
+  fi pty == 0;
+  ny[sq] ^= pty;
+  burn pty;
+  nct[sq] ^= 1 + (pvd != 0);
+  call advance;
+  if pvd != 0 then
+    from pvj == 0 do
+      skip
+    loop
+      pvj += 1;
+      want ^= T_SEMI;
+      call pexpect_expr;
+      pvx ^= ndm[sq];
+      nel[res] ^= pvx;
+      ndm[sq] ^= pvx;
+      ndm[sq] ^= res;
+      burn pvx;
+      burn res;
+      want ^= T_RB;
+      call expect;
+      burn want
+    until pvj == pvd
+  fi pvd != 0;
+  burn pvj;
+  burn pvd
+
+procedure pcattach
+  if pvd != 0 then
+    pvx ^= pvk[pvd - 1];
+    pvy ^= na[pvx];
+    if pvy == 0 then
+      na[pvx] ^= res
+    else
+      pvz ^= pvle[pvd - 1];
+      nel[pvz] ^= res;
+      burn pvz
+    fi pvy == 0;
+    burn pvy;
+    pvz ^= pvle[pvd - 1];
+    pvle[pvd - 1] ^= pvz;
+    burn pvz;
+    pvle[pvd - 1] ^= res;
+    burn pvx
+  fi pvd != 0;
+  pvz ^= pvr == 0;
+  if pvz then
+    pvr ^= res
+  fi pvz;
+  burn pvz
+
+procedure pcpop
+  pvd -= 1;
+  pvx ^= pvk[pvd];
+  pvk[pvd] ^= pvx;
+  burn pvx;
+  pvx ^= pvle[pvd];
+  pvle[pvd] ^= pvx;
+  burn pvx;
+  call advance
+
+procedure pcneed
+  pvq ^= cur == T_LB;
+  if pvq then
+    lim ^= pvd + 1 >= STK_MAX;
+    if lim then
+      call refuse
+    fi lim;
+    burn lim;
+    call new_node;
+    nk[sn] ^= N_ALIT;
+    nt[sn] ^= pp;
+    res <=> sn;
+    call pcattach;
+    pvk[pvd] ^= res;
+    pvd += 1;
+    burn res;
+    call advance;
+    pvt ^= cur == T_RB;
+    if pvt then
+      call pcpop;
+      pvs ^= 1
+    fi pvt;
+    burn pvt
+  else
+    call pexpr;
+    call pcattach;
+    burn res;
+    pvs ^= 1
+  fi pvq;
+  burn pvq
+
+procedure pcafter
+  pvq ^= (cur == T_COMMA) + 2 * (cur == T_SEMI) + 3 * (cur == T_RB);
+  if pvq == 0 then
+    call refuse
+  fi pvq == 0;
+  if pvq == 1 then
+    call advance;
+    pvt ^= cur == T_RB;
+    if pvt then
+      call pcpop
+    else
+      pvs ^= 1
+    fi pvt;
+    burn pvt
+  fi pvq == 1;
+  if pvq == 2 then
+    call advance;
+    call pexpr;
+    pvx ^= pvk[pvd - 1];
+    nb[pvx] ^= res;
+    burn pvx;
+    burn res;
+    want ^= T_RB;
+    call expect;
+    burn want;
+    pvd -= 1;
+    pvx ^= pvk[pvd];
+    pvk[pvd] ^= pvx;
+    burn pvx;
+    pvx ^= pvle[pvd];
+    pvle[pvd] ^= pvx;
+    burn pvx
+  fi pvq == 2;
+  if pvq == 3 then
+    call pcpop
+  fi pvq == 3;
+  burn pvq
+
+procedure pcvalue
+  from pvn == 0 do
+    skip
+  loop
+    pvn += 1;
+    pvc ^= pvs == 0;
+    if pvc then
+      call pcneed
+    else
+      call pcafter
+    fi pvc;
+    burn pvc
+  until pvs == 1 && pvd == 0;
+  burn pvn;
+  burn pvs;
+  res <=> pvr
+
+procedure ptyped
+  pvx ^= gh;
+  from pvx == gh do
+    skip
+  loop
+    pvy ^= nct[pvx];
+    pvz ^= nk[pvx];
+    if pvy != 0 && pvz == D_CONST then
+      rt ^= nt[pvx];
+      rt -= 1;
+      call refuse_at
+    fi pvy != 0 && pvz == D_CONST;
+    burn pvz;
+    burn pvy;
+    pvy ^= nx[pvx];
+    burn pvx;
+    pvx <=> pvy
+  until pvx == 0;
+  burn pvx

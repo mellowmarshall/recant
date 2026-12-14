@@ -1,0 +1,38 @@
+edition "2027"
+
+const N: u32 = 3
+const SHIFT = 0x1_0000_0000 >> 31
+const BIG: u64 = 0xFFFF_FFFF_0000_0001 * 1
+const NEG: i64 = -0x1_0000_0005
+const SMALL: i8 = -7
+const TABLE: [u16; 4] = [1, 0xFFFF, 300, 7]
+const REPEAT: [u32; 3] = [N * 2; 3]
+const ALIAS = TABLE
+const PICK = ALIAS[2] + TABLE[N]
+const NONE: u32 = 0
+
+total: u32
+wide: u64
+signed: i64
+small: i8
+half: u16
+word
+
+fn main() {
+  for i in 0..N {
+    total += i
+  }
+  for i in 2..NONE {
+    word += 1
+  }
+  wide += BIG
+  wide ^= SHIFT << 40
+  signed -= NEG
+  small += SMALL
+  half ^= TABLE[1]
+  word += PICK
+  total += REPEAT[2]
+}
+
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [9, 1, 4294966783, 5, 1, 4294967289, 65535, 307, 0, 0] with fuel 8 with budget 8
+// run: [5, 1, 2, 3, 4, 4294967290, 6, 7, 0, 0] -> [14, 2, 513, 8, 5, 4294967283, 65529, 314, 0, 0] with fuel 8 with budget 8

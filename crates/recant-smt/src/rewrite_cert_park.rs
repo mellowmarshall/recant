@@ -61,6 +61,13 @@ pub(crate) fn has_mem(b: &Block) -> bool {
     b.body.iter().any(|i| matches!(i, Instr::Mem { .. }))
 }
 
+#[doc = "Whether an update of `b` can stop with `SAssert` (a 64-bit division lane in its operand): its block is read with the stop events, as a module that parks is."]
+pub(crate) fn can_assert(b: &Block) -> bool {
+    b.body
+        .iter()
+        .any(|i| matches!(i, Instr::Update { e, .. } if e.can_assert()))
+}
+
 fn fault_error(m: &Module, which: &str, faults: &[park::Fault]) -> EncodeError {
     let first = faults.first().map(ToString::to_string).unwrap_or_default();
     EncodeError::Malformed {

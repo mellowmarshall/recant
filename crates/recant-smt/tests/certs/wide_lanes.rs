@@ -132,3 +132,23 @@ fn quotient_for_remainder_is_refuted_and_the_high_product_commutes() {
         }
     }
 }
+
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn a_rewrite_that_drops_a_division_stop_is_refuted_without_a_park() {
+    for lane in ["udiv64.lo", "sdiv64.hi"] {
+        let before = module(&format!("({lane}(%0, %1, %2, %3) & 0)"));
+        let outcomes = rewritten(&before, &module("0"), &format!("near: {lane} stop dropped"));
+        assert!(
+            outcomes.iter().any(|o| matches!(o, Outcome::Refuted(_))),
+            "{lane}: {outcomes:?}"
+        );
+    }
+    let kept = module("(udiv64.lo(%0, %1, %2, %3) & 0)");
+    let same = module("(urem64.hi(%0, %1, %2, %3) & 0)");
+    let outcomes = rewritten(&kept, &same, "same stop, no park");
+    assert!(
+        outcomes.iter().all(|o| *o == Outcome::Proved),
+        "{outcomes:?}"
+    );
+}

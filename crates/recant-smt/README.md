@@ -1924,6 +1924,11 @@ one update's operand, or removes an update that leaves its target as it
 is; the same certificate proves each of its candidates (Tests,
 `egraph_certs`).
 
+**A block that can stop with `SAssert`** (#2087): a block whose update
+reads a 64-bit division lane gets the queries of a module that parks
+below, whose claim holds the stops, since the words-alone query does
+not compare them.
+
 **A module that parks** (`rewrite_cert_park`, issue #1049). A block of a
 module with `park`, `wake` or `burn` may be entered with a parked value
 and may hold flag and memory instructions, which a run of words alone

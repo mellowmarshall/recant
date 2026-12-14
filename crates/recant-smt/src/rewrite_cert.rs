@@ -118,7 +118,8 @@ fn emit_block_certs(
         });
     }
     let at = format!("{name} {} b{k}", p.name);
-    if parks || park::has_mem(x) || park::has_mem(y) {
+    let stops = park::can_assert(x) || park::can_assert(y);
+    if parks || stops || park::has_mem(x) || park::has_mem(y) {
         ensure_park()?;
         out.extend(park::both(p, x, y, &at)?);
     } else {
@@ -133,7 +134,9 @@ fn emit_block_certs(
 /// module parks, wakes or burns, two per block that differs (forward,
 /// then `<name> <procedure> b<k> backward`), with park flags and memory
 /// (`crate::rewrite_cert_park`), and refused unless the park-flag check
-/// finds no fault in either module.
+/// finds no fault in either module. A block whose update can stop with
+/// `SAssert` (a 64-bit division lane) is read the same way, so its claim
+/// holds the stops too.
 pub fn rewrite(
     before: &Checked,
     after: &Checked,

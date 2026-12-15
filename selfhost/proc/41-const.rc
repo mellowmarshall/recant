@@ -35,7 +35,7 @@ procedure cpopv
   cvk[cvp] ^= cpk
 
 procedure capply
-  cdz ^= cop >= 61 && cop <= 64 && (cb == 0 || (cop >= 63 && ca == 0x80000000 && cb == 0xffffffff));
+  cdz ^= (cop >= 61 && cop <= 64 && (cb == 0 || (cop >= 63 && ca == 0x80000000 && cb == 0xffffffff))) || cop >= T_MULHI || (cop >= T_BOOL && cop < T_BOOL + 9);
   if cdz then
     rt ^= ctk;
     call refuse_at

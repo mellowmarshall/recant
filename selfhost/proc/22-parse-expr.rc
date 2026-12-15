@@ -1,5 +1,5 @@
 procedure prec_of
-  pr ^= (pc >= T_OROR && pc <= T_BIN_LAST) * (1 + (pc >= T_ANDAND) + (pc >= T_EQEQ) + (pc > T_CMP_LAST) + (pc >= 53) + (pc >= 54) + (pc >= 55) + (pc >= 58) + (pc >= 60))
+  pr ^= (pc >= T_OROR && pc <= T_BIN_LAST) * (1 + (pc >= T_ANDAND) + (pc >= T_EQEQ) + (pc > T_CMP_LAST) + (pc >= 53) + (pc >= 54) + (pc >= 55) + (pc >= 58) + (pc >= 60)) + (pc == T_MULHI || pc == T_SMULHI) * 9
 
 procedure xpeek
   te ^= os[osp - 1];
@@ -56,7 +56,7 @@ procedure xreduce_to
   burn rn
 
 procedure xarg
-  xa ^= (cur == T_LP) + 2 * (cur == T_NOT || cur == T_TILDE || cur == T_MINUS) + 3 * (cur == C_NAME || cur == C_NUM || (cur == T_M && qcm != 0)) + 4 * (cur == T_OLD && qcm != 0);
+  xa ^= (cur == T_LP) + 2 * (cur == T_NOT || cur == T_TILDE || cur == T_MINUS) + 3 * (cur == C_NAME || cur == C_NUM || (cur == T_M && qcm != 0)) + 4 * (cur == T_OLD && qcm != 0) + 5 * (cur >= T_LANE0 && cur < T_LANE0 + 6 && modern == 0);
   lim ^= !(osp + 1 < STK_MAX && vsp + 1 < STK_MAX);
   if lim then
     call refuse
@@ -144,6 +144,9 @@ procedure xarg
     call advance;
     call advance
   fi xa == 4;
+  if xa == 5 then
+    call xlane
+  fi xa == 5;
   burn xa
 
 procedure xplace
@@ -289,6 +292,7 @@ procedure xop2
     cf[pdep] ^= tq;
     burn tq;
     oca[pdep] += 1;
+    call xlcomma;
     wop ^= 1;
     call advance
   fi xb == 4;

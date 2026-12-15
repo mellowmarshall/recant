@@ -274,4 +274,8 @@ procedure init_keywords
   kwl[123] ^= 3;
   kw0[123] ^= 0x3e3e3d;
   kwl[124] ^= 2;
-  kw0[124] ^= 0x3a3a
+  kw0[124] ^= 0x3a3a;
+  kwl[125] ^= 2;
+  kw0[125] ^= 0x2a5e;
+  kwl[126] ^= 3;
+  kw0[126] ^= 0x2a5e24

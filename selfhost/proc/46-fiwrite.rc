@@ -90,8 +90,13 @@ procedure ystep
     call rpush
   fi yk2 == S_IF || yk2 == S_FROM || yk2 == S_LOCAL || yk2 == S_WITH;
   if yk2 == S_CALL || yk2 == S_UNCALL then
-    call ycargs;
-    call ycall
+    if yfor then
+      call yexcl
+    fi yfor;
+    if yfor != 2 then
+      call ycargs;
+      call ycall
+    fi yfor != 2
   fi yk2 == S_CALL || yk2 == S_UNCALL;
   burn yk2;
   burn rph;
@@ -160,6 +165,7 @@ procedure rfiwrites
     yi += 1
   until yi == nif;
   burn yi;
+  call rforwrites;
   if yfm != 0 then
     rt ^= yfm - 1;
     call refuse_at

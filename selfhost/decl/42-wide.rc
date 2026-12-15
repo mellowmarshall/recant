@@ -74,8 +74,8 @@ array k6hf[4]
 array k6hv[4]
 array kcd[KC_MAX]
 array kcv[16]
-array ypre[128]
-array ymid[128]
-array ysuf[128]
+array ypre[256]
+array ymid[256]
+array ysuf[256]
 
 x6no x6w x6s x6d x6n x6x x6t x6la x6lb x6m x6pa x6pb x6k x6ba x6bb x6e x6c x6bad x6q x6y x6ea x6ep x6z x7l x7a x7b x7h x7p x7rl x7rf x7th x7o x7q x7t x7v x7wa x7wb x7ca x7cb x7sh x7ex x7in x7ty x7ad x7ea x7eb x7eo x7sg x7pr x7w x8w x8q x8n x8y x8o x8c x8k x8e x9p x9q x9t x9n x9c x9h k6p k6rs k6rf k6rv k6e k6bs k6bf k6bv k6as k6af k6av k6la k6lb k6w k6m1 k6m2 k6m3 k6m4 k6m5 k6op k6t k6i k6tn k6g k6c k6o k6dn k6n k6x k6pw k6pn k6pc k6ac k6bc k6z k6q k6sh k6y x6pp x6pk x6pn x6pm x6pq

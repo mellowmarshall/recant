@@ -26,7 +26,7 @@ procedure pfi
   want ^= T_FI;
   call expect;
   burn want;
-  hasx ^= cur == C_NAME || cur == C_NUM || cur == T_LP || cur == T_NOT || cur == T_TILDE || cur == T_MINUS;
+  hasx ^= cur == C_NAME || cur == C_NUM || cur == T_LP || cur == T_NOT || cur == T_TILDE || cur == T_MINUS || (cur >= T_LANE0 && cur < T_LANE0 + 6);
   if hasx then
     call pexpr;
     nd[fnode] ^= res;
@@ -215,6 +215,7 @@ procedure pdecl1
 
 procedure parse
   call init_keywords;
+  call init_lanes;
   call classify;
   call bgstrip;
   if modern then

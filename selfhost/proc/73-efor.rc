@@ -1,0 +1,187 @@
+procedure init_efor
+  sw[783] ^= 0x2875696e;
+  sw[784] ^= 0x7433325f;
+  sw[785] ^= 0x74292128;
+  sw[786] ^= 0x2875696e;
+  sw[787] ^= 0x7433325f;
+  sw[788] ^= 0x74292800;
+  sw[789] ^= 0x29203c20;
+  sw[790] ^= 0x2875696e;
+  sw[791] ^= 0x7433325f;
+  sw[792] ^= 0x74292800;
+  sw[793] ^= 0x29206272;
+  sw[794] ^= 0x65616b3b;
+  sw[795] ^= 0x0a000000;
+  sl[166] ^= 23;
+  sl[167] ^= 15;
+  sl[168] ^= 9
+
+procedure efpush
+  rwq ^= rph + 1;
+  call eself;
+  rwe ^= fre;
+  call rpush;
+  burn fre
+
+procedure efcond
+  if frx then
+    qs ^= Q_LOG;
+    call cputs;
+    fre ^= frs
+  else
+    qs ^= Q_NOTLOG;
+    call cputs;
+    fre ^= frf
+  fi frx;
+  call efpush
+
+procedure efsep
+  qs ^= Q_LTSEP;
+  call cputs;
+  fre ^= frx * frf + !frx * frs;
+  call efpush
+
+procedure efvar
+  env ^= exi;
+  call cnum
+
+procedure efstep
+  call cvn;
+  qs ^= Q_INC + edir;
+  call cputs
+
+procedure eforr
+  exi ^= nv[rnode];
+  frx ^= nfx[rnode];
+  frs ^= na[rnode];
+  frf ^= nb[rnode];
+  frp ^= frs;
+  fry ^= frf;
+  if edir then
+    frp <=> fry
+  fi edir;
+  if rph == 0 || rph == 8 then
+    if rph == 0 then
+      qs ^= Q_IF1;
+      call cputs;
+      env ^= rnode;
+      call cnum;
+      qs ^= Q_IF2;
+      call cputs
+    else
+      qs ^= Q_SEMI;
+      call cputs;
+      call ezero;
+      eind -= 1;
+      qs ^= Q_IF5;
+      call cputs
+    fi rph == 0;
+    call efcond
+  fi rph == 0 || rph == 8;
+  if rph == 1 || rph == 9 then
+    call efsep
+  fi rph == 1 || rph == 9;
+  if rph == 2 then
+    qs ^= Q_YRP;
+    call cputs;
+    qs ^= Q_IF3;
+    call cputs;
+    env ^= rnode;
+    call cnum;
+    qs ^= Q_IF4;
+    call cputs;
+    eind += 1;
+    call ezero;
+    env ^= exi;
+    call cvn;
+    qs ^= Q_XOREQ;
+    call cputs;
+    fre ^= frp;
+    call efpush
+  fi rph == 2;
+  if rph == 3 then
+    qs ^= Q_SEMI;
+    call cputs;
+    qs ^= Q_ZERO;
+    call cputs;
+    call efvar;
+    qs ^= Q_EQ;
+    call cputs;
+    fre ^= frp;
+    call efpush
+  fi rph == 3;
+  if rph == 4 then
+    qs ^= Q_PSEMI;
+    call cputs;
+    qs ^= Q_FOR;
+    call cputs;
+    eind += 1;
+    if frx && edir then
+      env ^= exi;
+      call efstep
+    fi frx && edir;
+    rwq ^= 5;
+    call eself;
+    elh ^= nc[rnode];
+    call elist
+  fi rph == 4;
+  if rph == 5 then
+    if frx && !edir then
+      env ^= exi;
+      call efstep
+    fi frx && !edir;
+    qs ^= Q_IFV;
+    call cputs;
+    call efvar;
+    qs ^= Q_EQ;
+    call cputs;
+    fre ^= fry;
+    call efpush
+  fi rph == 5;
+  if rph == 6 then
+    qs ^= Q_RPBRK;
+    call cputs;
+    if !frx then
+      env ^= exi;
+      call efstep
+    fi !frx;
+    qs ^= Q_ZERO;
+    call cputs;
+    call efvar;
+    qs ^= Q_NE;
+    call cputs;
+    fre ^= frp;
+    call efpush
+  fi rph == 6;
+  if rph == 7 then
+    qs ^= Q_PSEMI;
+    call cputs;
+    eind -= 1;
+    qs ^= Q_RBR;
+    call cputs;
+    env ^= exi;
+    call cvn;
+    qs ^= Q_XOREQ;
+    call cputs;
+    fre ^= fry;
+    call efpush
+  fi rph == 7;
+  if rph == 10 then
+    qs ^= Q_YRP;
+    call cputs;
+    qs ^= Q_IF6;
+    call cputs;
+    env ^= rnode;
+    call cnum;
+    qs ^= Q_IF7;
+    call cputs
+  fi rph == 10;
+  if edir then
+    frp <=> fry
+  fi edir;
+  burn fry;
+  burn frp;
+  burn frf;
+  burn frs;
+  burn frx;
+  burn exi

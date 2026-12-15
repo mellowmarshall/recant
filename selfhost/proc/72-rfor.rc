@@ -1,0 +1,297 @@
+procedure frscan
+  cie ^= cx;
+  call cpushi;
+  from fsj == 0 do
+    skip
+  loop
+    fsj += 1;
+    csp -= 1;
+    cit ^= ces[csp];
+    ces[csp] ^= cit;
+    cn ^= cit >> 1;
+    burn cit;
+    ck3 ^= nk[cn];
+    if ck3 == N_UN || ck3 == N_BIN then
+      if ck3 == N_BIN then
+        cie ^= nb[cn];
+        call cpushi
+      fi ck3 == N_BIN;
+      cie ^= na[cn];
+      call cpushi
+    fi ck3 == N_UN || ck3 == N_BIN;
+    if ck3 == N_NAME then
+      ctk ^= nt[cn];
+      cid ^= tid[ctk];
+      cki ^= ikind[cid];
+      fsh ^= nph[cn];
+      fsr += cki == K_VAR;
+      fsu += fsh != 0 || (cki != K_VAR && cki != K_CONST);
+      burn fsh;
+      burn cki;
+      burn cid;
+      burn ctk
+    fi ck3 == N_NAME;
+    fsu += ck3 != N_UN && ck3 != N_BIN && ck3 != N_NAME && ck3 != N_NUM;
+    burn ck3;
+    burn cn
+  until csp == 0;
+  burn fsj
+
+procedure mfparen
+  mfd ^= 1;
+  mfj ^= mi;
+  from mfj == mi do
+    skip
+  loop
+    mfj += 1;
+    mfv ^= tc[mfj];
+    mfd += mfv == T_LP;
+    mfd -= mfv == T_RP;
+    mfw += mfd == 1 && (mfv == T_DOTDOT || mfv == T_DOTEQ);
+    burn mfv
+  until mfd == 0 || mfj + 1 >= ntok;
+  burn mfj;
+  burn mfd
+
+procedure frmark
+  if modern then
+    cx ^= na[rnode];
+    call frscan;
+    burn cx;
+    cx ^= nb[rnode];
+    call frscan;
+    burn cx;
+    nrt[rnode] ^= fsr != 0;
+    burn fsu;
+    burn fsr
+  fi modern
+
+procedure frshape
+  call frscan;
+  frf ^= nk[cx];
+  frp ^= nvh[cx];
+  fre ^= fsu != 0 || (fsr == 0 && !((frf == N_NUM && frp == 0) || frf == N_NAME));
+  if fre then
+    rt ^= nfs[cx];
+    call tnote
+  fi fre;
+  burn fre;
+  burn frp;
+  burn frf;
+  burn fsu;
+  burn fsr
+
+procedure tbound2
+  tyat ^= nfs[tx];
+  call tyeval;
+  terr ^= tg == TP || tg == TU + 2 || tg == TY0 + 1 || tg >= TY0 + 5 || tg == TWU || tg == TWI;
+  call tyfail;
+  burn tyat;
+  burn tvl;
+  ftg <=> tg
+
+procedure frtypes
+  tx ^= na[rnode];
+  call tbound2;
+  fta <=> ftg;
+  tx ^= nb[rnode];
+  call tbound2;
+  ftb <=> ftg;
+  frk ^= (fta == TK || fta > TY0 || fta == TWU || fta == TWI) && (ftb == TK || ftb > TY0 || ftb == TWU || ftb == TWI) && fta != ftb;
+  fru ^= frk || fta == TY0 + 2 || fta == TY0 + 3 || ftb == TY0 + 2 || ftb == TY0 + 3;
+  if fru then
+    frx ^= na[rnode];
+    rt ^= nfs[frx];
+    burn frx;
+    call tnote
+  fi fru;
+  burn fru;
+  frit ^= 4 * (!frk && (fta == TY0 + 4 || ftb == TY0 + 4));
+  burn frk;
+  burn fta;
+  burn ftb;
+  cx ^= na[rnode];
+  call frshape;
+  burn cx;
+  cx ^= nb[rnode];
+  call frshape;
+  burn cx
+
+procedure rforrt
+  if rph == 0 then
+    rwe ^= rnode;
+    rwq ^= 2;
+    call rpush;
+    rwe ^= nb[rnode];
+    call rpush;
+    rwe ^= na[rnode];
+    call rpush
+  fi rph == 0;
+  if rph == 2 then
+    call frtypes;
+    call rbind;
+    fry ^= nv[rnode];
+    vty[fry] ^= frit;
+    burn fry;
+    burn frit;
+    call rfidx;
+    krf += 1;
+    call rforbeg;
+    lim ^= nfr + 1 >= FRL_MAX;
+    if lim then
+      rt ^= ntok;
+      call refuse_at
+    fi lim;
+    burn lim;
+    frl[nfr] ^= rnode;
+    nfr += 1;
+    rwe ^= rnode;
+    rwq ^= 1;
+    call rpush;
+    rwe ^= nc[rnode];
+    call rpush
+  fi rph == 2;
+  if rph == 1 then
+    call rfornow;
+    call rforend;
+    krf -= 1;
+    call rfidx;
+    call runbind
+  fi rph == 1
+
+procedure yexcl
+  frx ^= na[rnode];
+  fyq ^= frx != 0;
+  if fyq then
+    call yexcl1
+  fi fyq;
+  burn fyq;
+  burn frx
+
+procedure yexcl1
+  from frs == 0 do
+    skip
+  loop
+    fry ^= nw[frx];
+    frf ^= pbm[fry];
+    if frf != 1 then
+      yv ^= nv[frx];
+      call ytest
+    fi frf != 1;
+    burn frf;
+    burn fry;
+    frs += 1;
+    fre ^= nx[frx];
+    burn frx;
+    frx <=> fre
+  until frx == 0;
+  burn frs
+
+procedure rfornow
+  yfa ^= na[rnode];
+  yfb ^= nb[rnode];
+  frc ^= nc[rnode];
+  frn <=> rnode;
+  frh <=> rph;
+  ysg ^= 1;
+  call yfmark;
+  yfor ^= 2;
+  frb ^= rsp;
+  rwe ^= frc;
+  call rpush;
+  from yn == 0 do
+    skip
+  loop
+    yn += 1;
+    call ystep
+  until rsp == frb;
+  burn yn;
+  burn frb;
+  burn yfor;
+  ysg -= 2;
+  call yfmark;
+  burn ynr;
+  burn ysg;
+  if yhit != 0 then
+    rt ^= nfs[yfa];
+    call refuse_at
+  fi yhit != 0;
+  burn yhit;
+  rph <=> frh;
+  rnode <=> frn;
+  burn frc;
+  burn yfb;
+  burn yfa
+
+procedure yfmark
+  yq ^= yfa;
+  call ymark;
+  burn yq;
+  yq ^= yfb;
+  call ymark;
+  burn yq
+
+procedure yforq
+  yfa ^= na[yk];
+  yfb ^= nb[yk];
+  ysg ^= 1;
+  call yfmark;
+  yfor ^= 1;
+  rwe ^= nc[yk];
+  call rpush;
+  from yn == 0 do
+    skip
+  loop
+    yn += 1;
+    call ystep
+  until rsp == 0;
+  burn yn;
+  burn yfor;
+  ysg -= 2;
+  call yfmark;
+  burn ynr;
+  burn ysg;
+  call yclear;
+  if yhit != 0 then
+    frp ^= nfs[yfa];
+    fre ^= yfm == 0 || frp + 1 < yfm;
+    if fre then
+      burn yfm;
+      yfm ^= frp + 1
+    fi fre;
+    burn fre;
+    burn frp
+  fi yhit != 0;
+  burn yhit;
+  burn yfb;
+  burn yfa
+
+procedure fwbounds
+  frq ^= nrt[rnode];
+  if frq then
+    fwa ^= na[rnode];
+    fwsite ^= nfs[fwa];
+    call fwexpr;
+    burn fwsite;
+    fwa ^= nb[rnode];
+    fwsite ^= nfs[fwa];
+    call fwexpr;
+    burn fwsite
+  fi frq;
+  burn frq
+
+procedure rforwrites
+  if nfr != 0 then
+    call rforw1
+  fi nfr != 0
+
+procedure rforw1
+  from yi == 0 do
+    skip
+  loop
+    yk ^= frl[yi];
+    call yforq;
+    burn yk;
+    yi += 1
+  until yi == nfr;
+  burn yi

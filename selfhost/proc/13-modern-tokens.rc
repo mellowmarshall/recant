@@ -163,7 +163,7 @@ procedure mxopnd
   burn mxa
 
 procedure mxoper
-  mxa ^= (mk >= T_OROR && mk <= T_BIN_LAST) + 2 * ((mk == T_RP || mk == T_RB) && mxd != 0) + 3 * (mk == T_LB) + 4 * (mk == T_AS) + 5 * (mk == T_DOT) + 6 * (mk == T_COMMA && mxd != 0);
+  mxa ^= ((mk >= T_OROR && mk <= T_BIN_LAST) || mk == T_MULHI || mk == T_SMULHI) + 2 * ((mk == T_RP || mk == T_RB) && mxd != 0) + 3 * (mk == T_LB) + 4 * (mk == T_AS) + 5 * (mk == T_DOT) + 6 * (mk == T_COMMA && mxd != 0);
   if mxa == 0 then
     mxt ^= 1
   fi mxa == 0;

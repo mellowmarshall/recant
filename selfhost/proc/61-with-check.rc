@@ -194,6 +194,14 @@ procedure wstmt1
     jwl ^= nc[rnode];
     call wpushl
   fi jwk == S_FOR;
+  frq ^= nrt[rnode];
+  if frq then
+    jwl ^= na[rnode];
+    call wpushx;
+    jwl ^= nb[rnode];
+    call wpushx
+  fi frq;
+  burn frq;
   if jwk == S_LOCAL then
     jwl ^= nb[rnode];
     call wpushl

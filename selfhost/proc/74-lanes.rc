@@ -1,0 +1,236 @@
+procedure init_lanes
+  kwl[128] ^= 6;
+  kw0[128] ^= 0x75646976;
+  kw1[128] ^= 0x3634;
+  kwl[129] ^= 6;
+  kw0[129] ^= 0x7572656d;
+  kw1[129] ^= 0x3634;
+  kwl[130] ^= 6;
+  kw0[130] ^= 0x73646976;
+  kw1[130] ^= 0x3634;
+  kwl[131] ^= 6;
+  kw0[131] ^= 0x7372656d;
+  kw1[131] ^= 0x3634;
+  kwl[132] ^= 8;
+  kw0[132] ^= 0x756d756c;
+  kw1[132] ^= 0x68693634;
+  kwl[133] ^= 8;
+  kw0[133] ^= 0x736d756c;
+  kw1[133] ^= 0x68693634
+
+procedure init_ltext2
+  sw[796] ^= 0x2875696e;
+  sw[797] ^= 0x7433325f;
+  sw[798] ^= 0x74292872;
+  sw[799] ^= 0x635f7564;
+  sw[800] ^= 0x69763634;
+  sw[801] ^= 0x28000000;
+  sw[802] ^= 0x2875696e;
+  sw[803] ^= 0x7433325f;
+  sw[804] ^= 0x74292872;
+  sw[805] ^= 0x635f7572;
+  sw[806] ^= 0x656d3634;
+  sw[807] ^= 0x28000000;
+  sw[808] ^= 0x2875696e;
+  sw[809] ^= 0x7433325f;
+  sw[810] ^= 0x74292872;
+  sw[811] ^= 0x635f7364;
+  sw[812] ^= 0x69763634;
+  sw[813] ^= 0x28000000;
+  sw[814] ^= 0x2875696e;
+  sw[815] ^= 0x7433325f;
+  sw[816] ^= 0x74292872;
+  sw[817] ^= 0x635f7372;
+  sw[818] ^= 0x656d3634;
+  sw[819] ^= 0x28000000;
+  sw[820] ^= 0x2875696e;
+  sw[821] ^= 0x7433325f;
+  sw[822] ^= 0x74292872;
+  sw[823] ^= 0x635f756d;
+  sw[824] ^= 0x756c6869;
+  sw[825] ^= 0x36342800;
+  sw[826] ^= 0x2875696e;
+  sw[827] ^= 0x7433325f;
+  sw[828] ^= 0x74292872;
+  sw[829] ^= 0x635f736d;
+  sw[830] ^= 0x756c6869;
+  sw[831] ^= 0x36342800;
+  sw[832] ^= 0x29203e3e;
+  sw[833] ^= 0x20333229;
+  sw[834] ^= 0x29203c3c;
+  sw[835] ^= 0x20333229;
+  sl[169] ^= 21;
+  sl[170] ^= 21;
+  sl[171] ^= 21;
+  sl[172] ^= 21;
+  sl[173] ^= 23;
+  sl[174] ^= 23;
+  sl[175] ^= 8;
+  sl[176] ^= 8;
+  from xla == 0 do
+    skip
+  loop
+    xpre[T_LANE0 + xla] ^= Q_LUDIV + xla;
+    xmid[T_LANE0 + xla] ^= Q_CMA;
+    xsuf[T_LANE0 + xla] ^= Q_YRP;
+    xpre[T_LANE0 + 6 + xla] ^= Q_LUDIV + xla;
+    xmid[T_LANE0 + 6 + xla] ^= Q_CMA;
+    xsuf[T_LANE0 + 6 + xla] ^= Q_LHI;
+    xla += 1
+  until xla == 6;
+  burn xla;
+  xpre[T_PAIR] ^= Q_Y64;
+  xmid[T_PAIR] ^= Q_YOR;
+  xsuf[T_PAIR] ^= Q_LPAIR
+
+procedure xlane
+  call new_node;
+  nk[sn] ^= N_LANEC;
+  nt[sn] ^= pp;
+  vs[vsp] ^= sn;
+  vsp += 1;
+  burn sn;
+  xlt ^= pp;
+  call advance;
+  if cur != T_DOT then
+    call refuse
+  fi cur != T_DOT;
+  call advance;
+  if cur != C_NAME then
+    call refuse
+  fi cur != C_NAME;
+  xla ^= ts[pp];
+  xlb ^= src[xla];
+  xla += 1;
+  xlc ^= src[xla];
+  xla -= 1;
+  xld ^= tl[pp];
+  xlh ^= (xld == 2 && xlb == 104 && xlc == 105) + 2 * (xld == 2 && xlb == 108 && xlc == 111);
+  if xlh == 0 then
+    call refuse
+  fi xlh == 0;
+  xlw ^= xlh == 1;
+  tc[xlt] += 6 * xlw;
+  burn xlw;
+  burn xlh;
+  burn xld;
+  burn xlc;
+  burn xlb;
+  burn xla;
+  burn xlt;
+  call advance;
+  if cur != T_LP then
+    call refuse
+  fi cur != T_LP;
+  xlz ^= pp - 1;
+  tc[xlz] ^= C_NAME ^ T_PAIR;
+  xlz -= 1;
+  tc[xlz] ^= T_DOT ^ T_PAIR;
+  burn xlz;
+  os[osp] ^= pp * 2;
+  osp += 1;
+  pdep += 1;
+  ocf[pdep] ^= 1;
+  olf[pdep] ^= 1;
+  call advance
+
+procedure xlcomma
+  xlq ^= olf[pdep];
+  xla ^= oca[pdep];
+  if xlq && xla == 4 then
+    call refuse
+  fi xlq && xla == 4;
+  burn xla;
+  burn xlq
+
+procedure xlconv
+  xla ^= vs[vsp - 1];
+  xlb ^= nd[xla];
+  if xlb != 4 then
+    call refuse
+  fi xlb != 4;
+  nd[xla] ^= xlb;
+  burn xlb;
+  xlc ^= na[xla];
+  xld ^= nx[xlc];
+  nx[xlc] ^= xld;
+  xle ^= nx[xld];
+  nx[xld] ^= xle;
+  xlz ^= nx[xle];
+  nx[xle] ^= xlz;
+  call new_node;
+  nk[sn] ^= N_BIN;
+  xlt ^= nt[xla];
+  xlt += 1;
+  nt[sn] ^= xlt;
+  na[sn] ^= xlc;
+  nb[sn] ^= xld;
+  na[xla] ^= xlc;
+  na[xla] ^= sn;
+  burn sn;
+  call new_node;
+  nk[sn] ^= N_BIN;
+  xlt += 1;
+  nt[sn] ^= xlt;
+  na[sn] ^= xle;
+  nb[sn] ^= xlz;
+  nb[xla] ^= sn;
+  burn sn;
+  nk[xla] ^= N_LANEC ^ N_BIN;
+  burn xlt;
+  burn xlz;
+  burn xle;
+  burn xld;
+  burn xlc;
+  burn xla
+
+procedure rnofold
+  rlz ^= nt[rnode];
+  rly ^= tc[rlz];
+  rlx ^= rk == N_BIN && (rly >= T_MULHI || (rly >= T_BOOL && rly < T_BOOL + 9));
+  burn rly;
+  burn rlz
+
+procedure tlwide
+  if xlw then
+    cn <=> xla;
+    call tleft;
+    cn <=> xla;
+    call x7die
+  fi xlw
+
+procedure tlane
+  if cop == T_PAIR then
+    xlw ^= ta == TY0 + 5 || ta == TY0 + 9 || ta == TWU || ta == TWI;
+    xla ^= na[cn];
+    call tlwide;
+    burn xla;
+    burn xlw;
+    xlw ^= tb == TY0 + 5 || tb == TY0 + 9 || tb == TWU || tb == TWI;
+    xla ^= nb[cn];
+    call tlwide;
+    burn xla;
+    burn xlw;
+    xlw ^= ta == TY0 + 2 || ta == TY0 + 3 || ta == TY0 + 6 || ta == TY0 + 7 || tb == TY0 + 2 || tb == TY0 + 3 || tb == TY0 + 6 || tb == TY0 + 7;
+    if xlw then
+      rt ^= ctk;
+      call tnote
+    fi xlw;
+    burn xlw
+  fi cop == T_PAIR;
+  tg ^= TK;
+  tdq ^= 1 + (cop == T_PAIR) * ((tda > tdb) * tda + (tda <= tdb) * tdb);
+  k6e ^= k6p - 8;
+  xlb ^= k6s[k6e];
+  k6e += 4;
+  xlc ^= k6s[k6e];
+  k6e -= 4;
+  burn k6e;
+  k6rs ^= xlb + xlc + (cop != T_PAIR);
+  burn xlc;
+  burn xlb;
+  call k6push;
+  call k6none;
+  call k6none;
+  call k6none;
+  call k6fin

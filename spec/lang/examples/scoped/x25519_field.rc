@@ -1,0 +1,475 @@
+//! Arithmetic modulo `p = 2^255 - 19` for `std/x25519.rc`, in constant time
+//! on `secret` digits and with zero erasure. A field element is 22 digits
+//! of 12 bits in 32-bit words, least significant first: its value is the
+//! sum of `d[k] * 2^(12k)`, up to 264 bits, and it is reduced modulo `p`
+//! only by `x25519_encode` (`std/x25519.rc`). A product of two digits and
+//! a column sum of 22 products each fit 32 bits, so every operation is
+//! 32-bit: PISA-T computes a 32-bit product in one `MAC`, and a 64-bit
+//! product in about 140 steps.
+//!
+//! The digits are bounded at each stage. `fe_mul`, `fe_sq` and
+//! `fe_mul_a24` give digits of at most 4160, as `std/x25519.rc` decodes
+//! them below 4096; `fe_add` of two such elements gives at most 8320, and
+//! `fe_sub` at most 12478. `fe_mul` and `fe_sq` take digits up to 12480:
+//! a column sum then stays below `0.84 * 2^32`. There is no table, branch
+//! or index on a secret word (Law L8).
+//!
+//! Each procedure XORs its result into a zero `out` and keeps its inputs,
+//! so `recant` clears `out` again. The products build each column with
+//! `+=` in the setup of a `with`, which uncomputes them after `out` is
+//! written: no bit is erased.
+edition "2027"
+
+/// Bits 0 to 11: one digit.
+const FE_M12: u32 = 0xFFF
+/// `a24 = (486662 - 2) / 4` (RFC 7748 section 5).
+const FE_A24: u32 = 121665
+
+/// An element of GF(2^255 - 19) as 22 secret digits of 12 bits, least
+/// significant first (see the module docs for their bounds).
+struct Fe { d0: secret u32, d1: secret u32, d2: secret u32, d3: secret u32, d4: secret u32, d5: secret u32, d6: secret u32, d7: secret u32, d8: secret u32, d9: secret u32, d10: secret u32, d11: secret u32, d12: secret u32, d13: secret u32, d14: secret u32, d15: secret u32, d16: secret u32, d17: secret u32, d18: secret u32, d19: secret u32, d20: secret u32, d21: secret u32 }
+
+/// XOR `f + g`, digit by digit, into the zero `out`.
+#[budget(erased_bits <= 0)]
+fn fe_add(out: &mut Fe, f: &Fe, g: &Fe) {
+  out.d0 ^= f.d0 + g.d0
+  out.d1 ^= f.d1 + g.d1
+  out.d2 ^= f.d2 + g.d2
+  out.d3 ^= f.d3 + g.d3
+  out.d4 ^= f.d4 + g.d4
+  out.d5 ^= f.d5 + g.d5
+  out.d6 ^= f.d6 + g.d6
+  out.d7 ^= f.d7 + g.d7
+  out.d8 ^= f.d8 + g.d8
+  out.d9 ^= f.d9 + g.d9
+  out.d10 ^= f.d10 + g.d10
+  out.d11 ^= f.d11 + g.d11
+  out.d12 ^= f.d12 + g.d12
+  out.d13 ^= f.d13 + g.d13
+  out.d14 ^= f.d14 + g.d14
+  out.d15 ^= f.d15 + g.d15
+  out.d16 ^= f.d16 + g.d16
+  out.d17 ^= f.d17 + g.d17
+  out.d18 ^= f.d18 + g.d18
+  out.d19 ^= f.d19 + g.d19
+  out.d20 ^= f.d20 + g.d20
+  out.d21 ^= f.d21 + g.d21
+}
+
+/// XOR `f - g + 1040 p` into the zero `out`: the digits of `1040 p` are 4816
+/// to 8318, so no digit wraps when `g` has digits of at most 4160, and each
+/// digit of `out` is at most 8318 more than that of `f`.
+#[budget(erased_bits <= 0)]
+fn fe_sub(out: &mut Fe, f: &Fe, g: &Fe) {
+  out.d0 ^= f.d0 + 4816 - g.d0
+  out.d1 ^= f.d1 + 8186 - g.d1
+  out.d2 ^= f.d2 + 8190 - g.d2
+  out.d3 ^= f.d3 + 8190 - g.d3
+  out.d4 ^= f.d4 + 8190 - g.d4
+  out.d5 ^= f.d5 + 8190 - g.d5
+  out.d6 ^= f.d6 + 8190 - g.d6
+  out.d7 ^= f.d7 + 8190 - g.d7
+  out.d8 ^= f.d8 + 8190 - g.d8
+  out.d9 ^= f.d9 + 8190 - g.d9
+  out.d10 ^= f.d10 + 8190 - g.d10
+  out.d11 ^= f.d11 + 8190 - g.d11
+  out.d12 ^= f.d12 + 8190 - g.d12
+  out.d13 ^= f.d13 + 8190 - g.d13
+  out.d14 ^= f.d14 + 8190 - g.d14
+  out.d15 ^= f.d15 + 8190 - g.d15
+  out.d16 ^= f.d16 + 8190 - g.d16
+  out.d17 ^= f.d17 + 8190 - g.d17
+  out.d18 ^= f.d18 + 8190 - g.d18
+  out.d19 ^= f.d19 + 8190 - g.d19
+  out.d20 ^= f.d20 + 8190 - g.d20
+  out.d21 ^= f.d21 + 8318 - g.d21
+}
+
+/// XOR `f` into the zero `out` when `mask` is 0, and `g` when `mask` is all ones:
+/// the constant-time conditional swap of RFC 7748 section 5, with a mask.
+#[budget(erased_bits <= 0)]
+fn fe_select(out: &mut Fe, f: &Fe, g: &Fe, mask: &secret u32) {
+  out.d0 ^= f.d0 ^ (mask & (f.d0 ^ g.d0))
+  out.d1 ^= f.d1 ^ (mask & (f.d1 ^ g.d1))
+  out.d2 ^= f.d2 ^ (mask & (f.d2 ^ g.d2))
+  out.d3 ^= f.d3 ^ (mask & (f.d3 ^ g.d3))
+  out.d4 ^= f.d4 ^ (mask & (f.d4 ^ g.d4))
+  out.d5 ^= f.d5 ^ (mask & (f.d5 ^ g.d5))
+  out.d6 ^= f.d6 ^ (mask & (f.d6 ^ g.d6))
+  out.d7 ^= f.d7 ^ (mask & (f.d7 ^ g.d7))
+  out.d8 ^= f.d8 ^ (mask & (f.d8 ^ g.d8))
+  out.d9 ^= f.d9 ^ (mask & (f.d9 ^ g.d9))
+  out.d10 ^= f.d10 ^ (mask & (f.d10 ^ g.d10))
+  out.d11 ^= f.d11 ^ (mask & (f.d11 ^ g.d11))
+  out.d12 ^= f.d12 ^ (mask & (f.d12 ^ g.d12))
+  out.d13 ^= f.d13 ^ (mask & (f.d13 ^ g.d13))
+  out.d14 ^= f.d14 ^ (mask & (f.d14 ^ g.d14))
+  out.d15 ^= f.d15 ^ (mask & (f.d15 ^ g.d15))
+  out.d16 ^= f.d16 ^ (mask & (f.d16 ^ g.d16))
+  out.d17 ^= f.d17 ^ (mask & (f.d17 ^ g.d17))
+  out.d18 ^= f.d18 ^ (mask & (f.d18 ^ g.d18))
+  out.d19 ^= f.d19 ^ (mask & (f.d19 ^ g.d19))
+  out.d20 ^= f.d20 ^ (mask & (f.d20 ^ g.d20))
+  out.d21 ^= f.d21 ^ (mask & (f.d21 ^ g.d21))
+}
+
+/// XOR `f * g` into the zero `out`, its digits at most 4160. Column `k` of
+/// the product, with the carry of column `k - 1`, is `tK`; digits 22 to 43
+/// come back to digits 0 to 21 times 9728 (`2^264 = 9728` modulo `p`) in
+/// `sK`, and the carry out of digit 21 comes back to digit 0 the same way.
+/// Requires `f` and `g` digits whose products and column sums fit 32 bits:
+/// 22 times the largest digit of `f` times that of `g`, at most 12480 each.
+#[budget(erased_bits <= 0)]
+fn fe_mul(out: &mut Fe, f: &Fe, g: &Fe) {
+  with {
+    let secret t0: u32 = f.d0 * g.d0
+    let secret t1: u32 = t0 >> 12
+    t1 += f.d0 * g.d1 + f.d1 * g.d0
+    let secret t2: u32 = t1 >> 12
+    t2 += f.d0 * g.d2 + f.d1 * g.d1 + f.d2 * g.d0
+    let secret t3: u32 = t2 >> 12
+    t3 += f.d0 * g.d3 + f.d1 * g.d2 + f.d2 * g.d1 + f.d3 * g.d0
+    let secret t4: u32 = t3 >> 12
+    t4 += f.d0 * g.d4 + f.d1 * g.d3 + f.d2 * g.d2 + f.d3 * g.d1 + f.d4 * g.d0
+    let secret t5: u32 = t4 >> 12
+    t5 += f.d0 * g.d5 + f.d1 * g.d4 + f.d2 * g.d3 + f.d3 * g.d2 + f.d4 * g.d1 + f.d5 * g.d0
+    let secret t6: u32 = t5 >> 12
+    t6 += f.d0 * g.d6 + f.d1 * g.d5 + f.d2 * g.d4 + f.d3 * g.d3 + f.d4 * g.d2 + f.d5 * g.d1 + f.d6 * g.d0
+    let secret t7: u32 = t6 >> 12
+    t7 += f.d0 * g.d7 + f.d1 * g.d6 + f.d2 * g.d5 + f.d3 * g.d4 + f.d4 * g.d3 + f.d5 * g.d2 + f.d6 * g.d1 + f.d7 * g.d0
+    let secret t8: u32 = t7 >> 12
+    t8 += f.d0 * g.d8 + f.d1 * g.d7 + f.d2 * g.d6 + f.d3 * g.d5 + f.d4 * g.d4 + f.d5 * g.d3 + f.d6 * g.d2 + f.d7 * g.d1 + f.d8 * g.d0
+    let secret t9: u32 = t8 >> 12
+    t9 += f.d0 * g.d9 + f.d1 * g.d8 + f.d2 * g.d7 + f.d3 * g.d6 + f.d4 * g.d5 + f.d5 * g.d4 + f.d6 * g.d3 + f.d7 * g.d2 + f.d8 * g.d1 + f.d9 * g.d0
+    let secret t10: u32 = t9 >> 12
+    t10 += f.d0 * g.d10 + f.d1 * g.d9 + f.d2 * g.d8 + f.d3 * g.d7 + f.d4 * g.d6 + f.d5 * g.d5 + f.d6 * g.d4 + f.d7 * g.d3 + f.d8 * g.d2 + f.d9 * g.d1 + f.d10 * g.d0
+    let secret t11: u32 = t10 >> 12
+    t11 += f.d0 * g.d11 + f.d1 * g.d10 + f.d2 * g.d9 + f.d3 * g.d8 + f.d4 * g.d7 + f.d5 * g.d6 + f.d6 * g.d5 + f.d7 * g.d4 + f.d8 * g.d3 + f.d9 * g.d2 + f.d10 * g.d1 + f.d11 * g.d0
+    let secret t12: u32 = t11 >> 12
+    t12 += f.d0 * g.d12 + f.d1 * g.d11 + f.d2 * g.d10 + f.d3 * g.d9 + f.d4 * g.d8 + f.d5 * g.d7 + f.d6 * g.d6 + f.d7 * g.d5 + f.d8 * g.d4 + f.d9 * g.d3 + f.d10 * g.d2 + f.d11 * g.d1 + f.d12 * g.d0
+    let secret t13: u32 = t12 >> 12
+    t13 += f.d0 * g.d13 + f.d1 * g.d12 + f.d2 * g.d11 + f.d3 * g.d10 + f.d4 * g.d9 + f.d5 * g.d8 + f.d6 * g.d7 + f.d7 * g.d6 + f.d8 * g.d5 + f.d9 * g.d4 + f.d10 * g.d3 + f.d11 * g.d2 + f.d12 * g.d1 + f.d13 * g.d0
+    let secret t14: u32 = t13 >> 12
+    t14 += f.d0 * g.d14 + f.d1 * g.d13 + f.d2 * g.d12 + f.d3 * g.d11 + f.d4 * g.d10 + f.d5 * g.d9 + f.d6 * g.d8 + f.d7 * g.d7 + f.d8 * g.d6 + f.d9 * g.d5 + f.d10 * g.d4 + f.d11 * g.d3 + f.d12 * g.d2 + f.d13 * g.d1 + f.d14 * g.d0
+    let secret t15: u32 = t14 >> 12
+    t15 += f.d0 * g.d15 + f.d1 * g.d14 + f.d2 * g.d13 + f.d3 * g.d12 + f.d4 * g.d11 + f.d5 * g.d10 + f.d6 * g.d9 + f.d7 * g.d8 + f.d8 * g.d7 + f.d9 * g.d6 + f.d10 * g.d5 + f.d11 * g.d4 + f.d12 * g.d3 + f.d13 * g.d2 + f.d14 * g.d1 + f.d15 * g.d0
+    let secret t16: u32 = t15 >> 12
+    t16 += f.d0 * g.d16 + f.d1 * g.d15 + f.d2 * g.d14 + f.d3 * g.d13 + f.d4 * g.d12 + f.d5 * g.d11 + f.d6 * g.d10 + f.d7 * g.d9 + f.d8 * g.d8 + f.d9 * g.d7 + f.d10 * g.d6 + f.d11 * g.d5 + f.d12 * g.d4 + f.d13 * g.d3 + f.d14 * g.d2 + f.d15 * g.d1 + f.d16 * g.d0
+    let secret t17: u32 = t16 >> 12
+    t17 += f.d0 * g.d17 + f.d1 * g.d16 + f.d2 * g.d15 + f.d3 * g.d14 + f.d4 * g.d13 + f.d5 * g.d12 + f.d6 * g.d11 + f.d7 * g.d10 + f.d8 * g.d9 + f.d9 * g.d8 + f.d10 * g.d7 + f.d11 * g.d6 + f.d12 * g.d5 + f.d13 * g.d4 + f.d14 * g.d3 + f.d15 * g.d2 + f.d16 * g.d1 + f.d17 * g.d0
+    let secret t18: u32 = t17 >> 12
+    t18 += f.d0 * g.d18 + f.d1 * g.d17 + f.d2 * g.d16 + f.d3 * g.d15 + f.d4 * g.d14 + f.d5 * g.d13 + f.d6 * g.d12 + f.d7 * g.d11 + f.d8 * g.d10 + f.d9 * g.d9 + f.d10 * g.d8 + f.d11 * g.d7 + f.d12 * g.d6 + f.d13 * g.d5 + f.d14 * g.d4 + f.d15 * g.d3 + f.d16 * g.d2 + f.d17 * g.d1 + f.d18 * g.d0
+    let secret t19: u32 = t18 >> 12
+    t19 += f.d0 * g.d19 + f.d1 * g.d18 + f.d2 * g.d17 + f.d3 * g.d16 + f.d4 * g.d15 + f.d5 * g.d14 + f.d6 * g.d13 + f.d7 * g.d12 + f.d8 * g.d11 + f.d9 * g.d10 + f.d10 * g.d9 + f.d11 * g.d8 + f.d12 * g.d7 + f.d13 * g.d6 + f.d14 * g.d5 + f.d15 * g.d4 + f.d16 * g.d3 + f.d17 * g.d2 + f.d18 * g.d1 + f.d19 * g.d0
+    let secret t20: u32 = t19 >> 12
+    t20 += f.d0 * g.d20 + f.d1 * g.d19 + f.d2 * g.d18 + f.d3 * g.d17 + f.d4 * g.d16 + f.d5 * g.d15 + f.d6 * g.d14 + f.d7 * g.d13 + f.d8 * g.d12 + f.d9 * g.d11 + f.d10 * g.d10 + f.d11 * g.d9 + f.d12 * g.d8 + f.d13 * g.d7 + f.d14 * g.d6 + f.d15 * g.d5 + f.d16 * g.d4 + f.d17 * g.d3 + f.d18 * g.d2 + f.d19 * g.d1 + f.d20 * g.d0
+    let secret t21: u32 = t20 >> 12
+    t21 += f.d0 * g.d21 + f.d1 * g.d20 + f.d2 * g.d19 + f.d3 * g.d18 + f.d4 * g.d17 + f.d5 * g.d16 + f.d6 * g.d15 + f.d7 * g.d14 + f.d8 * g.d13 + f.d9 * g.d12 + f.d10 * g.d11 + f.d11 * g.d10 + f.d12 * g.d9 + f.d13 * g.d8 + f.d14 * g.d7 + f.d15 * g.d6 + f.d16 * g.d5 + f.d17 * g.d4 + f.d18 * g.d3 + f.d19 * g.d2 + f.d20 * g.d1 + f.d21 * g.d0
+    let secret t22: u32 = t21 >> 12
+    t22 += f.d1 * g.d21 + f.d2 * g.d20 + f.d3 * g.d19 + f.d4 * g.d18 + f.d5 * g.d17 + f.d6 * g.d16 + f.d7 * g.d15 + f.d8 * g.d14 + f.d9 * g.d13 + f.d10 * g.d12 + f.d11 * g.d11 + f.d12 * g.d10 + f.d13 * g.d9 + f.d14 * g.d8 + f.d15 * g.d7 + f.d16 * g.d6 + f.d17 * g.d5 + f.d18 * g.d4 + f.d19 * g.d3 + f.d20 * g.d2 + f.d21 * g.d1
+    let secret t23: u32 = t22 >> 12
+    t23 += f.d2 * g.d21 + f.d3 * g.d20 + f.d4 * g.d19 + f.d5 * g.d18 + f.d6 * g.d17 + f.d7 * g.d16 + f.d8 * g.d15 + f.d9 * g.d14 + f.d10 * g.d13 + f.d11 * g.d12 + f.d12 * g.d11 + f.d13 * g.d10 + f.d14 * g.d9 + f.d15 * g.d8 + f.d16 * g.d7 + f.d17 * g.d6 + f.d18 * g.d5 + f.d19 * g.d4 + f.d20 * g.d3 + f.d21 * g.d2
+    let secret t24: u32 = t23 >> 12
+    t24 += f.d3 * g.d21 + f.d4 * g.d20 + f.d5 * g.d19 + f.d6 * g.d18 + f.d7 * g.d17 + f.d8 * g.d16 + f.d9 * g.d15 + f.d10 * g.d14 + f.d11 * g.d13 + f.d12 * g.d12 + f.d13 * g.d11 + f.d14 * g.d10 + f.d15 * g.d9 + f.d16 * g.d8 + f.d17 * g.d7 + f.d18 * g.d6 + f.d19 * g.d5 + f.d20 * g.d4 + f.d21 * g.d3
+    let secret t25: u32 = t24 >> 12
+    t25 += f.d4 * g.d21 + f.d5 * g.d20 + f.d6 * g.d19 + f.d7 * g.d18 + f.d8 * g.d17 + f.d9 * g.d16 + f.d10 * g.d15 + f.d11 * g.d14 + f.d12 * g.d13 + f.d13 * g.d12 + f.d14 * g.d11 + f.d15 * g.d10 + f.d16 * g.d9 + f.d17 * g.d8 + f.d18 * g.d7 + f.d19 * g.d6 + f.d20 * g.d5 + f.d21 * g.d4
+    let secret t26: u32 = t25 >> 12
+    t26 += f.d5 * g.d21 + f.d6 * g.d20 + f.d7 * g.d19 + f.d8 * g.d18 + f.d9 * g.d17 + f.d10 * g.d16 + f.d11 * g.d15 + f.d12 * g.d14 + f.d13 * g.d13 + f.d14 * g.d12 + f.d15 * g.d11 + f.d16 * g.d10 + f.d17 * g.d9 + f.d18 * g.d8 + f.d19 * g.d7 + f.d20 * g.d6 + f.d21 * g.d5
+    let secret t27: u32 = t26 >> 12
+    t27 += f.d6 * g.d21 + f.d7 * g.d20 + f.d8 * g.d19 + f.d9 * g.d18 + f.d10 * g.d17 + f.d11 * g.d16 + f.d12 * g.d15 + f.d13 * g.d14 + f.d14 * g.d13 + f.d15 * g.d12 + f.d16 * g.d11 + f.d17 * g.d10 + f.d18 * g.d9 + f.d19 * g.d8 + f.d20 * g.d7 + f.d21 * g.d6
+    let secret t28: u32 = t27 >> 12
+    t28 += f.d7 * g.d21 + f.d8 * g.d20 + f.d9 * g.d19 + f.d10 * g.d18 + f.d11 * g.d17 + f.d12 * g.d16 + f.d13 * g.d15 + f.d14 * g.d14 + f.d15 * g.d13 + f.d16 * g.d12 + f.d17 * g.d11 + f.d18 * g.d10 + f.d19 * g.d9 + f.d20 * g.d8 + f.d21 * g.d7
+    let secret t29: u32 = t28 >> 12
+    t29 += f.d8 * g.d21 + f.d9 * g.d20 + f.d10 * g.d19 + f.d11 * g.d18 + f.d12 * g.d17 + f.d13 * g.d16 + f.d14 * g.d15 + f.d15 * g.d14 + f.d16 * g.d13 + f.d17 * g.d12 + f.d18 * g.d11 + f.d19 * g.d10 + f.d20 * g.d9 + f.d21 * g.d8
+    let secret t30: u32 = t29 >> 12
+    t30 += f.d9 * g.d21 + f.d10 * g.d20 + f.d11 * g.d19 + f.d12 * g.d18 + f.d13 * g.d17 + f.d14 * g.d16 + f.d15 * g.d15 + f.d16 * g.d14 + f.d17 * g.d13 + f.d18 * g.d12 + f.d19 * g.d11 + f.d20 * g.d10 + f.d21 * g.d9
+    let secret t31: u32 = t30 >> 12
+    t31 += f.d10 * g.d21 + f.d11 * g.d20 + f.d12 * g.d19 + f.d13 * g.d18 + f.d14 * g.d17 + f.d15 * g.d16 + f.d16 * g.d15 + f.d17 * g.d14 + f.d18 * g.d13 + f.d19 * g.d12 + f.d20 * g.d11 + f.d21 * g.d10
+    let secret t32: u32 = t31 >> 12
+    t32 += f.d11 * g.d21 + f.d12 * g.d20 + f.d13 * g.d19 + f.d14 * g.d18 + f.d15 * g.d17 + f.d16 * g.d16 + f.d17 * g.d15 + f.d18 * g.d14 + f.d19 * g.d13 + f.d20 * g.d12 + f.d21 * g.d11
+    let secret t33: u32 = t32 >> 12
+    t33 += f.d12 * g.d21 + f.d13 * g.d20 + f.d14 * g.d19 + f.d15 * g.d18 + f.d16 * g.d17 + f.d17 * g.d16 + f.d18 * g.d15 + f.d19 * g.d14 + f.d20 * g.d13 + f.d21 * g.d12
+    let secret t34: u32 = t33 >> 12
+    t34 += f.d13 * g.d21 + f.d14 * g.d20 + f.d15 * g.d19 + f.d16 * g.d18 + f.d17 * g.d17 + f.d18 * g.d16 + f.d19 * g.d15 + f.d20 * g.d14 + f.d21 * g.d13
+    let secret t35: u32 = t34 >> 12
+    t35 += f.d14 * g.d21 + f.d15 * g.d20 + f.d16 * g.d19 + f.d17 * g.d18 + f.d18 * g.d17 + f.d19 * g.d16 + f.d20 * g.d15 + f.d21 * g.d14
+    let secret t36: u32 = t35 >> 12
+    t36 += f.d15 * g.d21 + f.d16 * g.d20 + f.d17 * g.d19 + f.d18 * g.d18 + f.d19 * g.d17 + f.d20 * g.d16 + f.d21 * g.d15
+    let secret t37: u32 = t36 >> 12
+    t37 += f.d16 * g.d21 + f.d17 * g.d20 + f.d18 * g.d19 + f.d19 * g.d18 + f.d20 * g.d17 + f.d21 * g.d16
+    let secret t38: u32 = t37 >> 12
+    t38 += f.d17 * g.d21 + f.d18 * g.d20 + f.d19 * g.d19 + f.d20 * g.d18 + f.d21 * g.d17
+    let secret t39: u32 = t38 >> 12
+    t39 += f.d18 * g.d21 + f.d19 * g.d20 + f.d20 * g.d19 + f.d21 * g.d18
+    let secret t40: u32 = t39 >> 12
+    t40 += f.d19 * g.d21 + f.d20 * g.d20 + f.d21 * g.d19
+    let secret t41: u32 = t40 >> 12
+    t41 += f.d20 * g.d21 + f.d21 * g.d20
+    let secret t42: u32 = t41 >> 12
+    t42 += f.d21 * g.d21
+    let secret s0: u32 = (t0 & FE_M12) + 9728 * (t22 & FE_M12)
+    let secret s1: u32 = (t1 & FE_M12) + 9728 * (t23 & FE_M12) + (s0 >> 12)
+    let secret s2: u32 = (t2 & FE_M12) + 9728 * (t24 & FE_M12) + (s1 >> 12)
+    let secret s3: u32 = (t3 & FE_M12) + 9728 * (t25 & FE_M12) + (s2 >> 12)
+    let secret s4: u32 = (t4 & FE_M12) + 9728 * (t26 & FE_M12) + (s3 >> 12)
+    let secret s5: u32 = (t5 & FE_M12) + 9728 * (t27 & FE_M12) + (s4 >> 12)
+    let secret s6: u32 = (t6 & FE_M12) + 9728 * (t28 & FE_M12) + (s5 >> 12)
+    let secret s7: u32 = (t7 & FE_M12) + 9728 * (t29 & FE_M12) + (s6 >> 12)
+    let secret s8: u32 = (t8 & FE_M12) + 9728 * (t30 & FE_M12) + (s7 >> 12)
+    let secret s9: u32 = (t9 & FE_M12) + 9728 * (t31 & FE_M12) + (s8 >> 12)
+    let secret s10: u32 = (t10 & FE_M12) + 9728 * (t32 & FE_M12) + (s9 >> 12)
+    let secret s11: u32 = (t11 & FE_M12) + 9728 * (t33 & FE_M12) + (s10 >> 12)
+    let secret s12: u32 = (t12 & FE_M12) + 9728 * (t34 & FE_M12) + (s11 >> 12)
+    let secret s13: u32 = (t13 & FE_M12) + 9728 * (t35 & FE_M12) + (s12 >> 12)
+    let secret s14: u32 = (t14 & FE_M12) + 9728 * (t36 & FE_M12) + (s13 >> 12)
+    let secret s15: u32 = (t15 & FE_M12) + 9728 * (t37 & FE_M12) + (s14 >> 12)
+    let secret s16: u32 = (t16 & FE_M12) + 9728 * (t38 & FE_M12) + (s15 >> 12)
+    let secret s17: u32 = (t17 & FE_M12) + 9728 * (t39 & FE_M12) + (s16 >> 12)
+    let secret s18: u32 = (t18 & FE_M12) + 9728 * (t40 & FE_M12) + (s17 >> 12)
+    let secret s19: u32 = (t19 & FE_M12) + 9728 * (t41 & FE_M12) + (s18 >> 12)
+    let secret s20: u32 = (t20 & FE_M12) + 9728 * (t42 & FE_M12) + (s19 >> 12)
+    let secret s21: u32 = (t21 & FE_M12) + 9728 * (t42 >> 12) + (s20 >> 12)
+    let secret o0: u32 = (s0 & FE_M12) + 9728 * (s21 >> 12)
+    let secret o1: u32 = (s1 & FE_M12) + (o0 >> 12)
+  } do {
+    out.d0 ^= o0 & FE_M12
+    out.d1 ^= o1 & FE_M12
+    out.d2 ^= (s2 & FE_M12) + (o1 >> 12)
+    out.d3 ^= s3 & FE_M12
+    out.d4 ^= s4 & FE_M12
+    out.d5 ^= s5 & FE_M12
+    out.d6 ^= s6 & FE_M12
+    out.d7 ^= s7 & FE_M12
+    out.d8 ^= s8 & FE_M12
+    out.d9 ^= s9 & FE_M12
+    out.d10 ^= s10 & FE_M12
+    out.d11 ^= s11 & FE_M12
+    out.d12 ^= s12 & FE_M12
+    out.d13 ^= s13 & FE_M12
+    out.d14 ^= s14 & FE_M12
+    out.d15 ^= s15 & FE_M12
+    out.d16 ^= s16 & FE_M12
+    out.d17 ^= s17 & FE_M12
+    out.d18 ^= s18 & FE_M12
+    out.d19 ^= s19 & FE_M12
+    out.d20 ^= s20 & FE_M12
+    out.d21 ^= s21 & FE_M12
+  }
+}
+
+/// XOR `f * f` into the zero `out` as `fe_mul` does, each product of two
+/// different digits once and doubled. Requires digits of at most 12480.
+#[budget(erased_bits <= 0)]
+fn fe_sq(out: &mut Fe, f: &Fe) {
+  with {
+    let secret e0: u32 = f.d0 << 1
+    let secret e1: u32 = f.d1 << 1
+    let secret e2: u32 = f.d2 << 1
+    let secret e3: u32 = f.d3 << 1
+    let secret e4: u32 = f.d4 << 1
+    let secret e5: u32 = f.d5 << 1
+    let secret e6: u32 = f.d6 << 1
+    let secret e7: u32 = f.d7 << 1
+    let secret e8: u32 = f.d8 << 1
+    let secret e9: u32 = f.d9 << 1
+    let secret e10: u32 = f.d10 << 1
+    let secret e11: u32 = f.d11 << 1
+    let secret e12: u32 = f.d12 << 1
+    let secret e13: u32 = f.d13 << 1
+    let secret e14: u32 = f.d14 << 1
+    let secret e15: u32 = f.d15 << 1
+    let secret e16: u32 = f.d16 << 1
+    let secret e17: u32 = f.d17 << 1
+    let secret e18: u32 = f.d18 << 1
+    let secret e19: u32 = f.d19 << 1
+    let secret e20: u32 = f.d20 << 1
+    let secret t0: u32 = f.d0 * f.d0
+    let secret t1: u32 = t0 >> 12
+    t1 += e0 * f.d1
+    let secret t2: u32 = t1 >> 12
+    t2 += e0 * f.d2 + f.d1 * f.d1
+    let secret t3: u32 = t2 >> 12
+    t3 += e0 * f.d3 + e1 * f.d2
+    let secret t4: u32 = t3 >> 12
+    t4 += e0 * f.d4 + e1 * f.d3 + f.d2 * f.d2
+    let secret t5: u32 = t4 >> 12
+    t5 += e0 * f.d5 + e1 * f.d4 + e2 * f.d3
+    let secret t6: u32 = t5 >> 12
+    t6 += e0 * f.d6 + e1 * f.d5 + e2 * f.d4 + f.d3 * f.d3
+    let secret t7: u32 = t6 >> 12
+    t7 += e0 * f.d7 + e1 * f.d6 + e2 * f.d5 + e3 * f.d4
+    let secret t8: u32 = t7 >> 12
+    t8 += e0 * f.d8 + e1 * f.d7 + e2 * f.d6 + e3 * f.d5 + f.d4 * f.d4
+    let secret t9: u32 = t8 >> 12
+    t9 += e0 * f.d9 + e1 * f.d8 + e2 * f.d7 + e3 * f.d6 + e4 * f.d5
+    let secret t10: u32 = t9 >> 12
+    t10 += e0 * f.d10 + e1 * f.d9 + e2 * f.d8 + e3 * f.d7 + e4 * f.d6 + f.d5 * f.d5
+    let secret t11: u32 = t10 >> 12
+    t11 += e0 * f.d11 + e1 * f.d10 + e2 * f.d9 + e3 * f.d8 + e4 * f.d7 + e5 * f.d6
+    let secret t12: u32 = t11 >> 12
+    t12 += e0 * f.d12 + e1 * f.d11 + e2 * f.d10 + e3 * f.d9 + e4 * f.d8 + e5 * f.d7 + f.d6 * f.d6
+    let secret t13: u32 = t12 >> 12
+    t13 += e0 * f.d13 + e1 * f.d12 + e2 * f.d11 + e3 * f.d10 + e4 * f.d9 + e5 * f.d8 + e6 * f.d7
+    let secret t14: u32 = t13 >> 12
+    t14 += e0 * f.d14 + e1 * f.d13 + e2 * f.d12 + e3 * f.d11 + e4 * f.d10 + e5 * f.d9 + e6 * f.d8 + f.d7 * f.d7
+    let secret t15: u32 = t14 >> 12
+    t15 += e0 * f.d15 + e1 * f.d14 + e2 * f.d13 + e3 * f.d12 + e4 * f.d11 + e5 * f.d10 + e6 * f.d9 + e7 * f.d8
+    let secret t16: u32 = t15 >> 12
+    t16 += e0 * f.d16 + e1 * f.d15 + e2 * f.d14 + e3 * f.d13 + e4 * f.d12 + e5 * f.d11 + e6 * f.d10 + e7 * f.d9 + f.d8 * f.d8
+    let secret t17: u32 = t16 >> 12
+    t17 += e0 * f.d17 + e1 * f.d16 + e2 * f.d15 + e3 * f.d14 + e4 * f.d13 + e5 * f.d12 + e6 * f.d11 + e7 * f.d10 + e8 * f.d9
+    let secret t18: u32 = t17 >> 12
+    t18 += e0 * f.d18 + e1 * f.d17 + e2 * f.d16 + e3 * f.d15 + e4 * f.d14 + e5 * f.d13 + e6 * f.d12 + e7 * f.d11 + e8 * f.d10 + f.d9 * f.d9
+    let secret t19: u32 = t18 >> 12
+    t19 += e0 * f.d19 + e1 * f.d18 + e2 * f.d17 + e3 * f.d16 + e4 * f.d15 + e5 * f.d14 + e6 * f.d13 + e7 * f.d12 + e8 * f.d11 + e9 * f.d10
+    let secret t20: u32 = t19 >> 12
+    t20 += e0 * f.d20 + e1 * f.d19 + e2 * f.d18 + e3 * f.d17 + e4 * f.d16 + e5 * f.d15 + e6 * f.d14 + e7 * f.d13 + e8 * f.d12 + e9 * f.d11 + f.d10 * f.d10
+    let secret t21: u32 = t20 >> 12
+    t21 += e0 * f.d21 + e1 * f.d20 + e2 * f.d19 + e3 * f.d18 + e4 * f.d17 + e5 * f.d16 + e6 * f.d15 + e7 * f.d14 + e8 * f.d13 + e9 * f.d12 + e10 * f.d11
+    let secret t22: u32 = t21 >> 12
+    t22 += e1 * f.d21 + e2 * f.d20 + e3 * f.d19 + e4 * f.d18 + e5 * f.d17 + e6 * f.d16 + e7 * f.d15 + e8 * f.d14 + e9 * f.d13 + e10 * f.d12 + f.d11 * f.d11
+    let secret t23: u32 = t22 >> 12
+    t23 += e2 * f.d21 + e3 * f.d20 + e4 * f.d19 + e5 * f.d18 + e6 * f.d17 + e7 * f.d16 + e8 * f.d15 + e9 * f.d14 + e10 * f.d13 + e11 * f.d12
+    let secret t24: u32 = t23 >> 12
+    t24 += e3 * f.d21 + e4 * f.d20 + e5 * f.d19 + e6 * f.d18 + e7 * f.d17 + e8 * f.d16 + e9 * f.d15 + e10 * f.d14 + e11 * f.d13 + f.d12 * f.d12
+    let secret t25: u32 = t24 >> 12
+    t25 += e4 * f.d21 + e5 * f.d20 + e6 * f.d19 + e7 * f.d18 + e8 * f.d17 + e9 * f.d16 + e10 * f.d15 + e11 * f.d14 + e12 * f.d13
+    let secret t26: u32 = t25 >> 12
+    t26 += e5 * f.d21 + e6 * f.d20 + e7 * f.d19 + e8 * f.d18 + e9 * f.d17 + e10 * f.d16 + e11 * f.d15 + e12 * f.d14 + f.d13 * f.d13
+    let secret t27: u32 = t26 >> 12
+    t27 += e6 * f.d21 + e7 * f.d20 + e8 * f.d19 + e9 * f.d18 + e10 * f.d17 + e11 * f.d16 + e12 * f.d15 + e13 * f.d14
+    let secret t28: u32 = t27 >> 12
+    t28 += e7 * f.d21 + e8 * f.d20 + e9 * f.d19 + e10 * f.d18 + e11 * f.d17 + e12 * f.d16 + e13 * f.d15 + f.d14 * f.d14
+    let secret t29: u32 = t28 >> 12
+    t29 += e8 * f.d21 + e9 * f.d20 + e10 * f.d19 + e11 * f.d18 + e12 * f.d17 + e13 * f.d16 + e14 * f.d15
+    let secret t30: u32 = t29 >> 12
+    t30 += e9 * f.d21 + e10 * f.d20 + e11 * f.d19 + e12 * f.d18 + e13 * f.d17 + e14 * f.d16 + f.d15 * f.d15
+    let secret t31: u32 = t30 >> 12
+    t31 += e10 * f.d21 + e11 * f.d20 + e12 * f.d19 + e13 * f.d18 + e14 * f.d17 + e15 * f.d16
+    let secret t32: u32 = t31 >> 12
+    t32 += e11 * f.d21 + e12 * f.d20 + e13 * f.d19 + e14 * f.d18 + e15 * f.d17 + f.d16 * f.d16
+    let secret t33: u32 = t32 >> 12
+    t33 += e12 * f.d21 + e13 * f.d20 + e14 * f.d19 + e15 * f.d18 + e16 * f.d17
+    let secret t34: u32 = t33 >> 12
+    t34 += e13 * f.d21 + e14 * f.d20 + e15 * f.d19 + e16 * f.d18 + f.d17 * f.d17
+    let secret t35: u32 = t34 >> 12
+    t35 += e14 * f.d21 + e15 * f.d20 + e16 * f.d19 + e17 * f.d18
+    let secret t36: u32 = t35 >> 12
+    t36 += e15 * f.d21 + e16 * f.d20 + e17 * f.d19 + f.d18 * f.d18
+    let secret t37: u32 = t36 >> 12
+    t37 += e16 * f.d21 + e17 * f.d20 + e18 * f.d19
+    let secret t38: u32 = t37 >> 12
+    t38 += e17 * f.d21 + e18 * f.d20 + f.d19 * f.d19
+    let secret t39: u32 = t38 >> 12
+    t39 += e18 * f.d21 + e19 * f.d20
+    let secret t40: u32 = t39 >> 12
+    t40 += e19 * f.d21 + f.d20 * f.d20
+    let secret t41: u32 = t40 >> 12
+    t41 += e20 * f.d21
+    let secret t42: u32 = t41 >> 12
+    t42 += f.d21 * f.d21
+    let secret s0: u32 = (t0 & FE_M12) + 9728 * (t22 & FE_M12)
+    let secret s1: u32 = (t1 & FE_M12) + 9728 * (t23 & FE_M12) + (s0 >> 12)
+    let secret s2: u32 = (t2 & FE_M12) + 9728 * (t24 & FE_M12) + (s1 >> 12)
+    let secret s3: u32 = (t3 & FE_M12) + 9728 * (t25 & FE_M12) + (s2 >> 12)
+    let secret s4: u32 = (t4 & FE_M12) + 9728 * (t26 & FE_M12) + (s3 >> 12)
+    let secret s5: u32 = (t5 & FE_M12) + 9728 * (t27 & FE_M12) + (s4 >> 12)
+    let secret s6: u32 = (t6 & FE_M12) + 9728 * (t28 & FE_M12) + (s5 >> 12)
+    let secret s7: u32 = (t7 & FE_M12) + 9728 * (t29 & FE_M12) + (s6 >> 12)
+    let secret s8: u32 = (t8 & FE_M12) + 9728 * (t30 & FE_M12) + (s7 >> 12)
+    let secret s9: u32 = (t9 & FE_M12) + 9728 * (t31 & FE_M12) + (s8 >> 12)
+    let secret s10: u32 = (t10 & FE_M12) + 9728 * (t32 & FE_M12) + (s9 >> 12)
+    let secret s11: u32 = (t11 & FE_M12) + 9728 * (t33 & FE_M12) + (s10 >> 12)
+    let secret s12: u32 = (t12 & FE_M12) + 9728 * (t34 & FE_M12) + (s11 >> 12)
+    let secret s13: u32 = (t13 & FE_M12) + 9728 * (t35 & FE_M12) + (s12 >> 12)
+    let secret s14: u32 = (t14 & FE_M12) + 9728 * (t36 & FE_M12) + (s13 >> 12)
+    let secret s15: u32 = (t15 & FE_M12) + 9728 * (t37 & FE_M12) + (s14 >> 12)
+    let secret s16: u32 = (t16 & FE_M12) + 9728 * (t38 & FE_M12) + (s15 >> 12)
+    let secret s17: u32 = (t17 & FE_M12) + 9728 * (t39 & FE_M12) + (s16 >> 12)
+    let secret s18: u32 = (t18 & FE_M12) + 9728 * (t40 & FE_M12) + (s17 >> 12)
+    let secret s19: u32 = (t19 & FE_M12) + 9728 * (t41 & FE_M12) + (s18 >> 12)
+    let secret s20: u32 = (t20 & FE_M12) + 9728 * (t42 & FE_M12) + (s19 >> 12)
+    let secret s21: u32 = (t21 & FE_M12) + 9728 * (t42 >> 12) + (s20 >> 12)
+    let secret o0: u32 = (s0 & FE_M12) + 9728 * (s21 >> 12)
+    let secret o1: u32 = (s1 & FE_M12) + (o0 >> 12)
+  } do {
+    out.d0 ^= o0 & FE_M12
+    out.d1 ^= o1 & FE_M12
+    out.d2 ^= (s2 & FE_M12) + (o1 >> 12)
+    out.d3 ^= s3 & FE_M12
+    out.d4 ^= s4 & FE_M12
+    out.d5 ^= s5 & FE_M12
+    out.d6 ^= s6 & FE_M12
+    out.d7 ^= s7 & FE_M12
+    out.d8 ^= s8 & FE_M12
+    out.d9 ^= s9 & FE_M12
+    out.d10 ^= s10 & FE_M12
+    out.d11 ^= s11 & FE_M12
+    out.d12 ^= s12 & FE_M12
+    out.d13 ^= s13 & FE_M12
+    out.d14 ^= s14 & FE_M12
+    out.d15 ^= s15 & FE_M12
+    out.d16 ^= s16 & FE_M12
+    out.d17 ^= s17 & FE_M12
+    out.d18 ^= s18 & FE_M12
+    out.d19 ^= s19 & FE_M12
+    out.d20 ^= s20 & FE_M12
+    out.d21 ^= s21 & FE_M12
+  }
+}
+
+/// XOR `121665 * f` (`a24`, RFC 7748 section 5) into the zero `out`, its
+/// digits at most 4160. Requires digits of at most 12480.
+#[budget(erased_bits <= 0)]
+fn fe_mul_a24(out: &mut Fe, f: &Fe) {
+  with {
+    let secret s0: u32 = f.d0 * FE_A24
+    let secret s1: u32 = f.d1 * FE_A24 + (s0 >> 12)
+    let secret s2: u32 = f.d2 * FE_A24 + (s1 >> 12)
+    let secret s3: u32 = f.d3 * FE_A24 + (s2 >> 12)
+    let secret s4: u32 = f.d4 * FE_A24 + (s3 >> 12)
+    let secret s5: u32 = f.d5 * FE_A24 + (s4 >> 12)
+    let secret s6: u32 = f.d6 * FE_A24 + (s5 >> 12)
+    let secret s7: u32 = f.d7 * FE_A24 + (s6 >> 12)
+    let secret s8: u32 = f.d8 * FE_A24 + (s7 >> 12)
+    let secret s9: u32 = f.d9 * FE_A24 + (s8 >> 12)
+    let secret s10: u32 = f.d10 * FE_A24 + (s9 >> 12)
+    let secret s11: u32 = f.d11 * FE_A24 + (s10 >> 12)
+    let secret s12: u32 = f.d12 * FE_A24 + (s11 >> 12)
+    let secret s13: u32 = f.d13 * FE_A24 + (s12 >> 12)
+    let secret s14: u32 = f.d14 * FE_A24 + (s13 >> 12)
+    let secret s15: u32 = f.d15 * FE_A24 + (s14 >> 12)
+    let secret s16: u32 = f.d16 * FE_A24 + (s15 >> 12)
+    let secret s17: u32 = f.d17 * FE_A24 + (s16 >> 12)
+    let secret s18: u32 = f.d18 * FE_A24 + (s17 >> 12)
+    let secret s19: u32 = f.d19 * FE_A24 + (s18 >> 12)
+    let secret s20: u32 = f.d20 * FE_A24 + (s19 >> 12)
+    let secret s21: u32 = f.d21 * FE_A24 + (s20 >> 12)
+    let secret o0: u32 = (s0 & FE_M12) + 9728 * (s21 >> 12)
+    let secret o1: u32 = (s1 & FE_M12) + (o0 >> 12)
+    let secret o2: u32 = (s2 & FE_M12) + (o1 >> 12)
+  } do {
+    out.d0 ^= o0 & FE_M12
+    out.d1 ^= o1 & FE_M12
+    out.d2 ^= o2 & FE_M12
+    out.d3 ^= (s3 & FE_M12) + (o2 >> 12)
+    out.d4 ^= s4 & FE_M12
+    out.d5 ^= s5 & FE_M12
+    out.d6 ^= s6 & FE_M12
+    out.d7 ^= s7 & FE_M12
+    out.d8 ^= s8 & FE_M12
+    out.d9 ^= s9 & FE_M12
+    out.d10 ^= s10 & FE_M12
+    out.d11 ^= s11 & FE_M12
+    out.d12 ^= s12 & FE_M12
+    out.d13 ^= s13 & FE_M12
+    out.d14 ^= s14 & FE_M12
+    out.d15 ^= s15 & FE_M12
+    out.d16 ^= s16 & FE_M12
+    out.d17 ^= s17 & FE_M12
+    out.d18 ^= s18 & FE_M12
+    out.d19 ^= s19 & FE_M12
+    out.d20 ^= s20 & FE_M12
+    out.d21 ^= s21 & FE_M12
+  }
+}

@@ -279,4 +279,16 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Child, 53),
         ],
     ),
+    (
+        "tier2_stdlib_x25519_matches_recant_workloads_on_both_engines_with_and_without_opt",
+        &[
+            (Emu, 650_000_000),
+            (Interp, 290_000_000),
+            (Query, 180_000_000),
+            (Egraph, 58_000),
+            (Parse, 610_000),
+            (Compile, 12_000_000),
+            (Child, 14),
+        ],
+    ),
 ];

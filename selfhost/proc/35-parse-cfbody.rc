@@ -100,25 +100,28 @@ procedure pfclose
   ofq[ofp] ^= opz;
   opy ^= ofh[ofp];
   ofh[ofp] ^= opy;
-  ov ^= oft[ofp];
-  oft[ofp] ^= ov;
-  burn ov;
+  olst ^= oft[ofp];
+  oft[ofp] ^= olst;
   ov ^= ofe[ofp];
   ofe[ofp] ^= ov;
+  if opz == 6 || opz == 7 then
+    call pfvtail
+  fi opz == 6 || opz == 7;
+  burn olst;
   burn ov;
   ofs2 ^= ofs[ofp];
   ofs[ofp] ^= ofs2;
   call pfscope;
   burn ofs2;
-  if opz == 1 || opz == 2 || opz == 4 then
+  if opz == 1 || opz == 2 || opz == 4 || opz == 6 then
     nb[opw] ^= opy
   else
     nc[opw] ^= opy
-  fi opz == 1 || opz == 2 || opz == 4;
+  fi opz == 1 || opz == 2 || opz == 4 || opz == 6;
   burn opy;
   burn ost;
-  ost ^= opz != 2;
-  oq2 ^= opz == 2;
+  ost ^= opz != 2 && opz != 6;
+  oq2 ^= opz == 2 || opz == 6;
   if oq2 then
     call pfelse
   fi oq2;
@@ -150,8 +153,14 @@ procedure pfelse
       nc[opw] ^= sn;
       osn <=> sn;
       burn opw;
+      ofvv ^= opz == 6;
       burn opz;
-      call pfif;
+      if ofvv then
+        call pfvif
+      else
+        call pfif
+      fi ofvv;
+      burn ofvv;
       burn osn
     fi ope == 1;
     if ope == 2 then
@@ -161,6 +170,9 @@ procedure pfelse
     fi ope == 2;
     burn ope
   else
+    if opz == 6 then
+      call refuse
+    fi opz == 6;
     ost ^= 1
   fi ost == 0
 

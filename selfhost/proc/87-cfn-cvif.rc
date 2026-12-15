@@ -1,0 +1,111 @@
+procedure oylet0
+  oyvi ^= na[oyws];
+  oyvk ^= nk[oyvi];
+  if oyvk == F_IF then
+    call oyvbeg
+  else
+    call oylet
+  fi oyvk == F_IF;
+  burn oyvk;
+  burn oyvi
+
+procedure oyvbeg
+  oyw1 ^= oyws;
+  oyw2 ^= 8;
+  call oypushw;
+  lim ^= oyvp + 1 >= CS_MAX;
+  if lim then
+    rt ^= ntok;
+    call refuse_at
+  fi lim;
+  burn lim;
+  oyvc ^= nt[oyvi];
+  oyvn[oyvp] ^= oyvc;
+  burn oyvc;
+  oyvp += 1;
+  oyws <=> oyvi;
+  oysk ^= F_LET ^ F_IF;
+  oye1 ^= nt[oyvi];
+  oyvc ^= nt[oyws];
+  oye1 ^= oyvc;
+  call oyopen;
+  oye1 ^= oyvc;
+  burn oyvc;
+  oyvc ^= nt[oyvi];
+  oye1 ^= oyvc;
+  burn oyvc;
+  oysk ^= F_LET ^ F_IF;
+  oyws <=> oyvi
+
+procedure oyvret
+  oyx0 ^= na[oyws];
+  call oyexpr;
+  oyq5 ^= oyer == 0;
+  if oyq5 then
+    oyva ^= oyvs[oyvp - 1];
+    if oyva == 0 then
+      oyvs[oyvp - 1] ^= oyc + 1
+    else
+      oyvb ^= oyva - 1;
+      oyq6 ^= (oyvb >= 2 && oyc >= 2 && oyvb != oyc) || (oyvb == 0 && oyc == 2) || (oyvb == 2 && oyc == 0);
+      if oyq6 then
+        oyvc ^= oye1;
+        burn oye1;
+        oye1 ^= oyvn[oyvp - 1];
+        call oyerr;
+        burn oye1;
+        oye1 <=> oyvc
+      fi oyq6;
+      burn oyq6;
+      oyvc ^= (oyvb == 1) * oyc + (oyvb != 1) * ((oyvb == 0 && oyc != 1) * oyc + (oyvb != 0 || oyc == 1) * oyvb);
+      oyvs[oyvp - 1] ^= oyva;
+      oyvs[oyvp - 1] ^= oyvc + 1;
+      burn oyvc;
+      burn oyvb
+    fi oyva == 0;
+    burn oyva
+  fi oyq5;
+  burn oyq5;
+  burn oyc;
+  burn oyx0
+
+procedure oyvlet
+  oyvp -= 1;
+  oyva ^= oyvs[oyvp];
+  oyvs[oyvp] ^= oyva;
+  oyvb ^= oyvn[oyvp];
+  oyvn[oyvp] ^= oyvb;
+  burn oyvb;
+  oyc ^= oyva - (oyva != 0);
+  burn oyva;
+  oye1 ^= nt[oyws];
+  oyan ^= ny[oyws];
+  if oyan != 0 then
+    oya ^= oyan + 1;
+    oyb ^= oyc;
+    call oyexpect;
+    burn oya;
+    burn oyb;
+    burn oyc;
+    oyc ^= oyan + 1
+  fi oyan != 0;
+  burn oyan;
+  oqi ^= tid[oye1];
+  oqm ^= nc[oyws];
+  call oypush;
+  burn oye1
+
+procedure oyvdrain
+  from oyn2 == 0 do
+    skip
+  loop
+    oyn2 += 1;
+    oyvp -= 1;
+    oyva ^= oyvs[oyvp];
+    oyvs[oyvp] ^= oyva;
+    burn oyva;
+    oyva ^= oyvn[oyvp];
+    oyvn[oyvp] ^= oyva;
+    burn oyva
+  until oyvp == 0;
+  burn oyn2

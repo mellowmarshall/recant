@@ -26,9 +26,15 @@ procedure pflet
   want ^= T_EQ;
   call expect;
   burn want;
-  call pexpr;
-  na[osn] ^= res;
-  burn res
+  ofvi ^= cur == T_IF;
+  if ofvi then
+    call pfvlet
+  else
+    call pexpr;
+    na[osn] ^= res;
+    burn res
+  fi ofvi;
+  burn ofvi
 
 procedure pfcond
   nt[osn] ^= pp;

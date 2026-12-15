@@ -22,14 +22,23 @@ procedure oslist
       burn oet
     fi oxk == F_LET && oxv != 0;
     burn oxv;
-    if oxk == F_LET || oxk == F_IF || oxk == F_RET then
+    oxv2 ^= nc[ozn];
+    ovt ^= oxk == F_RET && oxv2 == 2;
+    burn oxv2;
+    if (oxk == F_LET || oxk == F_IF || oxk == F_RET) && ovt == 0 then
       own ^= ozn;
       owz ^= 8 * (oxk == F_LET) + 10 * (oxk == F_IF) + 15 * (oxk == F_RET);
       call opushw;
       opn2 ^= na[ozn];
       call opex;
       burn opn2
-    fi oxk == F_LET || oxk == F_IF || oxk == F_RET;
+    fi (oxk == F_LET || oxk == F_IF || oxk == F_RET) && ovt == 0;
+    if ovt then
+      opn2 ^= na[ozn];
+      call opex;
+      burn opn2
+    fi ovt;
+    burn ovt;
     if oxk == F_WHILE then
       own ^= ozn;
       owz ^= 11;

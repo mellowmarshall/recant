@@ -101,6 +101,7 @@ procedure oydrain
     call oysdrop
   until oysp == 0;
   burn oyn2;
+  call oyvdrain;
   burn oyrv
 
 procedure oypushw
@@ -204,9 +205,12 @@ procedure oystep
     burn oyz;
     burn oyrv
   fi oywt == 3;
-  if oywt >= 4 then
+  if oywt >= 4 && oywt <= 7 then
     call oymerge
-  fi oywt >= 4
+  fi oywt >= 4 && oywt <= 7;
+  if oywt == 8 then
+    call oyvlet
+  fi oywt == 8
 
 procedure oybend
   from oyn3 == 0 do
@@ -232,7 +236,7 @@ procedure oyslist
     oysk ^= nk[oyws];
     oye1 ^= nt[oyws];
     if oysk == F_LET then
-      call oylet
+      call oylet0
     fi oysk == F_LET;
     if oysk == F_SET then
       call oyset
@@ -240,9 +244,14 @@ procedure oyslist
     if oysk == F_IF || oysk == F_WHILE || oysk == F_FOR then
       call oyopen
     fi oysk == F_IF || oysk == F_WHILE || oysk == F_FOR;
-    if oysk == F_RET then
+    oxv2 ^= nc[oyws];
+    if oysk == F_RET && oxv2 == 2 then
+      call oyvret
+    fi oysk == F_RET && oxv2 == 2;
+    if oysk == F_RET && oxv2 != 2 then
       call oyret
-    fi oysk == F_RET;
+    fi oysk == F_RET && oxv2 != 2;
+    burn oxv2;
     if oysk == F_ASSERT then
       call oyassert
     fi oysk == F_ASSERT;

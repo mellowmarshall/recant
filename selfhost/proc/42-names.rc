@@ -150,7 +150,7 @@ procedure rdecl1
   rtok ^= nt[gid];
   call rlook;
   kmhw ^= kmbr[rid];
-  kmq ^= kmhw != 0 && rtok < kmroot;
+  kmq ^= (kmhw == 1 || (kmhw == 2 && gk == D_PROC)) && rtok < kmroot;
   burn kmhw;
   if kmq then
     rt ^= rtok;

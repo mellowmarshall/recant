@@ -47,12 +47,6 @@ procedure kmod1
   kmo ^= ts[kmt];
   kmo += 1;
   burn kmt;
-  kmv ^= kmia[kmj];
-  if kmv != 0 then
-    rfo ^= kmo;
-    call refuse
-  fi kmv != 0;
-  burn kmv;
   call kfindrec;
   if kmf == 0 then
     rfo ^= kmo;
@@ -60,11 +54,15 @@ procedure kmod1
   fi kmf == 0;
   kmr ^= kmf - 1;
   burn kmf;
+  kmaz ^= kmia[kmj];
   kmv ^= kmld[kmr];
-  if kmv == 0 then
+  kmlo ^= kmaz != 0 || kmv == 0;
+  if kmlo then
     call kload
-  fi kmv == 0;
+  fi kmlo;
+  burn kmlo;
   burn kmv;
+  burn kmaz;
   burn kmr;
   burn kmo
 
@@ -76,7 +74,10 @@ procedure kload
   fi lim;
   burn lim;
   kmnu += 1;
-  kmld[kmr] ^= kmnu;
+  if kmaz == 0 then
+    kmld[kmr] ^= kmnu
+  fi kmaz == 0;
+  kmal[kmnu] ^= kmaz;
   kmur[kmnu] ^= kmr;
   kmuo[kmnu] ^= kmo;
   kmub[kmnu] ^= ntok;

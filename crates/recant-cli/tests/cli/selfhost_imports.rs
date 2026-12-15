@@ -88,16 +88,50 @@ fn stage1_refuses_import_and_module_errors_where_check_does() {
         (root_parse, &["procedure q(a)\n  b += 1\n"]),
         (ROOT, &["procedure q(a)\n  y += a\n"]),
         (ROOT, &["procedure q(a)\n  a += \n"]),
-        (ROOT, &["procedure q(a)\n  call main\nprocedure main\n  skip\n"]),
+        (
+            ROOT,
+            &["procedure q(a)\n  call main\nprocedure main\n  skip\n"],
+        ),
         (rootvar, &["procedure q\n  x += 1\n"]),
         (rootconst, &["procedure q(a)\n  a += K\n"]),
         (rootproc, &["procedure q(a)\n  call r(a)\n"]),
         (rootdup, &[Q]),
         (dup, &[Q, "procedure q(a)\n  a += 2\n"]),
-        (ROOT2, &["procedure q(a)\n  call r(a)\n", "procedure r(a)\n  a += 1\n"]),
-        (ROOT2, &["procedure q(a)\n  a += K\n", "const K = 2\nprocedure r(a)\n  a += 1\n"]),
+        (
+            ROOT2,
+            &[
+                "procedure q(a)\n  call r(a)\n",
+                "procedure r(a)\n  a += 1\n",
+            ],
+        ),
+        (
+            ROOT2,
+            &[
+                "procedure q(a)\n  a += K\n",
+                "const K = 2\nprocedure r(a)\n  a += 1\n",
+            ],
+        ),
         (cycle, &["import \"{r}\"\nprocedure q(a)\n  a += 1\n"]),
-        (cycle, &["import \"{1}\"\nprocedure q(a)\n  a += 1\n", "import \"{0}\"\n"]),
+        (
+            cycle,
+            &[
+                "import \"{1}\"\nprocedure q(a)\n  a += 1\n",
+                "import \"{0}\"\n",
+            ],
+        ),
+        (
+            "import \"{0}\" as al\nx\nprocedure main\n  call @q(x)\n",
+            &[Q],
+        ),
+        (
+            "import \"{0}\" as al\n@al\nprocedure main\n  al += 1\n",
+            &[Q],
+        ),
+        ("import \"{0}\" as @m\nx\nprocedure main\n  skip\n", &[Q]),
+        (
+            "@import \"{0}\" as al\nx\nprocedure main\n  skip\n",
+            &["procedure q(a)\n  a += \n"],
+        ),
         ("@procedure q(a)\n  a += 1\n", &[]),
         ("const N = 3\nstruct S { v, w }@\n", &[]),
     ]);
@@ -149,6 +183,8 @@ fn stage1_links_imported_modules_and_matches_runs_forward_and_backward() {
     let sized = "import \"{0}\"\nx\narray a[K]\nprocedure main\n  call q(x);\n  a[1] += x\n";
     let field = "import \"{0}\"\nval\nstruct S s\nprocedure main\n  s.val += val;\n  call q(val)\n";
     let both = "import \"{0}\"\nimport \"{1}\"\nx y\nprocedure main\n  call r(y);\n  call q(x);\n  y += x\n";
+    let aliased = "import \"{0}\" as al\nimport \"{1}\"\nx\nprocedure main\n  call q(x)\n";
+    let shadow = "import \"{0}\"\nq x\nprocedure main\n  call q(x);\n  q += x\n";
     let n = runs(&[
         (&root, &[Q]),
         (twice, &[Q]),
@@ -168,7 +204,10 @@ fn stage1_links_imported_modules_and_matches_runs_forward_and_backward() {
             &["const K = 3\nprocedure q(a, b)\n  b += a * K;\n  a <=> b\nprocedure r\n  skip\n"],
         ),
         (sized, &["const K = 2\nprocedure q(a)\n  a += K\n"]),
-        (field, &["struct S { val, ovf }\nprocedure q(a)\n  a += 1\n"]),
+        (
+            field,
+            &["struct S { val, ovf }\nprocedure q(a)\n  a += 1\n"],
+        ),
         (
             &root2,
             &[
@@ -180,6 +219,8 @@ fn stage1_links_imported_modules_and_matches_runs_forward_and_backward() {
             both,
             &["procedure q(a)\n  a += 9\n", "procedure r(a)\n  a ^= 3\n"],
         ),
+        (aliased, &[Q, "procedure q(a)\n  a ^= 6\n"]),
+        (shadow, &[Q]),
     ]);
-    assert!(n >= 12 * 16, "{n}");
+    assert!(n >= 14 * 16, "{n}");
 }

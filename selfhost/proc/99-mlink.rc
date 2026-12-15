@@ -30,9 +30,15 @@ procedure kbrlist
   burn kmn
 
 procedure kbr1
+  kmau ^= nt[kmg];
+  kmaa ^= kmsc[kmau];
+  burn kmau;
+  kmau ^= kmal[kmaa];
+  burn kmaa;
   kmk ^= nk[kmg];
-  kmy ^= kmk == D_CONST || kmk == D_SDEF || kmk == D_PROC;
+  kmy ^= kmau == 0 && (kmk == D_CONST || kmk == D_SDEF || kmk == D_PROC);
   burn kmk;
+  burn kmau;
   if kmy then
     hti ^= nt[kmg];
     call kfind1;
@@ -46,6 +52,11 @@ procedure kbr1
     hid ^= tid[hti];
     hv[hs] ^= hid;
     kmbr[hid] ^= 1;
+    kmk ^= nk[kmg];
+    if kmk == D_PROC then
+      kmbr[hid] += 1
+    fi kmk == D_PROC;
+    burn kmk;
     burn hid;
     burn hs;
     burn hti
@@ -173,7 +184,35 @@ procedure ksplice
     gh <=> kmdh
   fi kmdh != 0
 
+procedure kaliases
+  from kmaj == 0 do
+    skip
+  loop
+    kmab ^= kmia[kmaj];
+    if kmab != 0 then
+      call kalias1
+    fi kmab != 0;
+    burn kmab;
+    kmaj += 1
+  until kmaj >= kmni;
+  burn kmaj
+
+procedure kalias1
+  kmat ^= kmit[kmaj];
+  kmat += 3;
+  kmai ^= tid[kmat];
+  kmac ^= kmbr[kmai];
+  if kmac != 0 then
+    rt ^= kmat;
+    call refuse_at
+  fi kmac != 0;
+  burn kmac;
+  kmbr[kmai] ^= 1;
+  burn kmai;
+  burn kmat
+
 procedure klink
+  call kaliases;
   kmg ^= kmph;
   from kmn == 0 do
     skip

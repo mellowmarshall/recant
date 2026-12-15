@@ -16,3 +16,4 @@ mod sched;
 mod serial;
 mod shapes;
 mod shared;
+mod wide;

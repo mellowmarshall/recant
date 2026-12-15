@@ -142,8 +142,9 @@ fn order(map: &Affine, m: usize, est: Estimate) -> Option<Vec<Step>> {
         let Some((cs, _, _)) = best[s].as_ref().map(|&(c, p, _)| (c, p, ())) else {
             continue;
         };
-        state.load(map, &changed, s);
-        for (x, i) in changed.iter().enumerate().filter(|(x, _)| s >> x & 1 == 0) {
+        let done: Vec<bool> = (0..t).map(|x| s >> x & 1 == 1).collect();
+        state.load(map, &changed, &done);
+        for (x, i) in changed.iter().enumerate().filter(|(x, _)| !done[*x]) {
             let Some(steps) = state.write(map, *i, est) else {
                 continue;
             };
@@ -166,15 +167,15 @@ fn order(map: &Affine, m: usize, est: Estimate) -> Option<Vec<Step>> {
     Some(chain.into_iter().rev().flatten().collect())
 }
 
-/// The cheapest next slot each time.
+/// The cheapest next slot each time, for any number of changed slots.
 fn greedy(map: &Affine, changed: &[usize], est: Estimate) -> Option<Vec<Step>> {
-    let mut s = 0usize;
+    let mut done = vec![false; changed.len()];
     let mut out = Vec::new();
     let mut state = State::default();
     for _ in changed {
-        state.load(map, changed, s);
+        state.load(map, changed, &done);
         let mut best: Option<(Cost, usize, Vec<Step>)> = None;
-        for (x, i) in changed.iter().enumerate().filter(|(x, _)| s >> x & 1 == 0) {
+        for (x, i) in changed.iter().enumerate().filter(|(x, _)| !done[*x]) {
             let Some(st) = state.write(map, *i, est) else {
                 continue;
             };
@@ -184,7 +185,7 @@ fn greedy(map: &Affine, changed: &[usize], est: Estimate) -> Option<Vec<Step>> {
             }
         }
         let (_, x, steps) = best?;
-        s |= 1 << x;
+        done[x] = true;
         out.extend(steps);
     }
     Some(out)
@@ -203,7 +204,8 @@ struct State {
 }
 
 impl State {
-    fn load(&mut self, map: &Affine, changed: &[usize], s: usize) {
+    /// Load `Z` for the slots `changed[x]` with `done[x]` (written).
+    fn load(&mut self, map: &Affine, changed: &[usize], done: &[bool]) {
         let n = map.c.width();
         let words = n.div_ceil(64);
         self.words = words;
@@ -212,18 +214,16 @@ impl State {
         self.cz.clear();
         self.cz.resize(words, 0);
         let mut cz_nonzero = false;
-        for (x, &i) in changed.iter().enumerate() {
-            if (s >> x) & 1 == 1 {
-                self.active_slots.push(i);
-                for r in 0..32 {
-                    self.active_bits.push(32 * i + r);
-                }
-                let cw = map.c.word(i);
-                if cw != 0 {
-                    cz_nonzero = true;
-                    let sh = 32 * (i % 2);
-                    self.cz[i / 2] |= u64::from(cw) << sh;
-                }
+        for (&i, _) in changed.iter().zip(done).filter(|(_, d)| **d) {
+            self.active_slots.push(i);
+            for r in 0..32 {
+                self.active_bits.push(32 * i + r);
+            }
+            let cw = map.c.word(i);
+            if cw != 0 {
+                cz_nonzero = true;
+                let sh = 32 * (i % 2);
+                self.cz[i / 2] |= u64::from(cw) << sh;
             }
         }
         let k = self.active_bits.len();
@@ -393,9 +393,23 @@ impl State {
     }
 }
 
-/// Is `map` word-aligned (every block 0 or the identity)? Then its word
-/// matrix: bit `j` of row `i` is the block from slot `j` to slot `i`.
+/// Is `map` on `m` slots word-aligned (every block 0 or the identity)?
+pub fn aligned(map: &Affine, m: usize) -> bool {
+    let id = identity32();
+    (0..m).all(|i| {
+        (0..m).all(|j| {
+            let t = block32(&map.m, i, j);
+            t == id || t.iter().all(|r| *r == 0)
+        })
+    })
+}
+
+/// Is `map` word-aligned on at most 64 slots? Then its word matrix: bit
+/// `j` of row `i` is the block from slot `j` to slot `i`.
 pub fn word_matrix(map: &Affine, m: usize) -> Option<Vec<u64>> {
+    if m > 64 {
+        return None;
+    }
     let id = identity32();
     (0..m)
         .map(|i| {

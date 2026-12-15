@@ -1,0 +1,54 @@
+edition "2027"
+
+struct Frame { tag: u32, buf: [u32; 4] }
+
+acc: u32
+key: u32
+a: [u32; 4]
+b: [u32; 4]
+frame: Frame
+
+fn mix(dst: &mut [u32; 4], src: &[u32; 4], k: &u32) {
+  for i in 0..len(dst) {
+    local t: u32 = 0 {
+      t ^= src[i]
+      t ^= k
+      dst[i] += t
+      t ^= k
+      t ^= src[i]
+    } delocal t = 0
+  }
+}
+
+fn sum<const N: u32>(buf: &[u32; N], o: &mut u32) {
+  for i in 0..N {
+    local t: u32 = 0 {
+      t ^= buf[i]
+      o += t
+      t ^= buf[i]
+    } delocal t = 0
+  }
+}
+
+fn rot(dst: &mut [u32; 4], o: &mut u32) {
+  o <=> dst[0]
+  dst[3] ^= o
+  o <=> dst[0]
+}
+
+fn stir(dst: &mut [u32; 4], src: &[u32; 4], k: &u32, o: &mut u32) {
+  cant mix(dst, src, k)
+  cant sum::<4>(dst, o)
+  cant rot(dst, o)
+}
+
+fn main() {
+  cant stir(&mut a, &b, &key, &mut acc)
+  cant mix(&mut frame.buf, &a, &key)
+  cant sum::<4>(&frame.buf, &mut frame.tag)
+  recant mix(&mut b, &a, &key)
+}
+
+// run: [0, 3, 0, 0, 0, 0, 0, 0, 0] m [1, 2, 3, 4, 10, 20, 30, 40, 5, 6, 7, 8] -> [114, 3, 134, 0, 0, 0, 0, 0, 0] m [10, 25, 32, 37, 1, 4294967290, 4294967291, 2, 14, 32, 42, 46] with fuel 100 with budget 100
+// run: [100, 0x80000001, 9, 0, 0, 0, 0, 0, 0] m [0xFFFFFFFF, 0, 7, 1, 2, 3, 4, 5, 0x10, 0x20, 0x30, 0x40] -> [121, 2147483649, 2147483842, 0, 0, 0, 0, 0, 0] m [2147483650, 2147483650, 2147483660, 7, 4294967295, 0, 4294967287, 2147483647, 19, 35, 61, 2147483718] with fuel 100 with budget 100
+// run: [0, 3, 0, 1, 0, 0, 0, 0, 0] m [1, 2, 3, 4, 10, 20, 30, 40, 5, 6, 7, 8] -> stop SAssert with fuel 100 with budget 100

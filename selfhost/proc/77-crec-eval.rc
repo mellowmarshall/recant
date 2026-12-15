@@ -178,15 +178,36 @@ procedure grscal
   cx ^= gfv;
   czr ^= 1;
   call cdeep;
-  osoft ^= 1;
-  call ceval2;
-  osoft ^= 1;
-  tyk ^= fty[gfi];
-  crt ^= nt[gfx];
-  call otyped;
-  burn ofail;
-  burn crt;
-  burn tyk;
+  grf1 ^= odfn;
+  oyx0 ^= gfv;
+  call oyexpr;
+  burn oyx0;
+  burn oyc;
+  grf3 ^= oyer;
+  burn oyer;
+  if grf3 != 0 then
+    oet ^= grf3;
+    oet -= 1;
+    call odefer;
+    burn oet
+  fi grf3 != 0;
+  if grf3 == 0 then
+    osoft ^= 1;
+    call ceval2;
+    osoft ^= 1
+  fi grf3 == 0;
+  burn grf3;
+  grf2 ^= odfn != grf1;
+  burn grf1;
+  if grf2 == 0 then
+    tyk ^= fty[gfi];
+    crt ^= nt[gfx];
+    call otyped;
+    burn ofail;
+    burn crt;
+    burn tyk
+  fi grf2 == 0;
+  burn grf2;
   ctl[gfo] ^= cres;
   cth[gfo] ^= crh;
   burn cres;
@@ -282,7 +303,11 @@ procedure grstep
     burn gpa
   else
     grsk[grd - 1] += 1;
-    call grone
+    grf4 ^= odfn == grf0;
+    if grf4 then
+      call grone
+    fi grf4;
+    burn grf4
   fi gfq;
   burn gfq;
   burn gfc;
@@ -292,6 +317,7 @@ procedure grstep
   burn gfx
 
 procedure rcrecord
+  grf0 ^= odfn;
   grv ^= na[gid];
   grq ^= nk[grv];
   if czi == 3 then
@@ -358,4 +384,5 @@ procedure rcrecord
   burn grt;
   burn grat;
   burn grq;
-  burn grv
+  burn grv;
+  burn grf0

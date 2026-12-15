@@ -183,6 +183,17 @@ procedure oyrdecl
   burn gwi;
   burn gwk
 
+procedure cfrec
+  burn ohrc;
+  oxn ^= cqx;
+  call ohas;
+  burn oxn;
+  burn oopn;
+  burn ohcs;
+  burn ohc;
+  cfr ^= ohrc != 0;
+  burn ohrc
+
 procedure obrec
   gwn ^= ofx5;
   gwat ^= ofv6;

@@ -64,6 +64,8 @@ procedure ohname
   call ctext4z;
   burn ctk;
   oopn += ohk != K_CONST && ohk != K_CARR && ohz == 0 && !(ohq && oxk2 == N_NAME);
+  ohrc += ohk == K_CREC;
+  ohc += ohk == K_CREC;
   ohw ^= nph[oxv];
   oopn += ohw != 0;
   burn ohw;

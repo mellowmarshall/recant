@@ -68,6 +68,9 @@ procedure rcscalar
     call refuse_at
   fi cqv == N_ALIT;
   burn cqv;
+  cqx ^= cx;
+  call cfrec;
+  burn cqx;
   czr ^= nct[gid];
   call ceval;
   burn czr;
@@ -77,6 +80,8 @@ procedure rcscalar
   burn oopn;
   burn ohcs;
   burn cx;
+  ohc += cfr;
+  burn cfr;
   tyk ^= ny[gid];
   if czi then
     crt ^= nt[gid];

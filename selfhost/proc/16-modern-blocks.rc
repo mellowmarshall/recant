@@ -109,6 +109,9 @@ procedure mclose
   if mkd == M_SETUP then
     call msetup
   fi mkd == M_SETUP;
+  if mkd == M_ARM then
+    call wmnext
+  fi mkd == M_ARM;
   if mkd == M_FOR || mkd == M_WITH then
     mz ^= T_ROF + (mkd == M_WITH) * (T_END - T_ROF);
     mj ^= mref;

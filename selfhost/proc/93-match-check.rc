@@ -1,0 +1,352 @@
+procedure wmhook
+  wme ^= wmh - 1;
+  wmt ^= pes[wme];
+  wmv ^= wmt == 0;
+  burn wmt;
+  if wmv then
+    pes[wme] ^= 1;
+    wpq[nwq] ^= wme;
+    nwq += 1
+  fi wmv;
+  burn wmv;
+  wmk2 ^= pek[wme];
+  wmi ^= pem[wme];
+  wmt ^= mmty[wmi];
+  wmv ^= wmk2 == WK_DEP && wmt == 0;
+  burn wmt;
+  if wmv then
+    mmty[wmi] ^= ta
+  fi wmv;
+  burn wmv;
+  wmt ^= mmty[wmi];
+  wmu ^= tc[ctk];
+  wmv ^= (wmk2 == WK_GE || wmk2 == WK_LE || wmk2 == WK_LT) && wmt >= TY0 + 6 && wmt <= TY0 + 9 && wmu >= 44 && wmu <= 47;
+  if wmv then
+    tc[ctk] += 4
+  fi wmv;
+  burn wmv;
+  burn wmu;
+  burn wmt;
+  wmsup ^= wmk2 != WK_DEP && wmk2 != WK_UNS;
+  burn wmi;
+  burn wmk2;
+  burn wme
+
+procedure wmbad
+  tmin <=> wmj;
+  call refuse_at
+
+procedure wmdep
+  wvt ^= mmty[wmi];
+  wvx ^= wvt < TY0 + 1 || wvt > TY0 + 9;
+  if wvx then
+    rt ^= mmq[wmi];
+    rt += 2 * (wvt == TE);
+    call wmbad
+  fi wvx;
+  burn wvx;
+  burn wvt
+
+procedure wmval
+  wvk ^= mmty[wmi];
+  wvk -= TY0;
+  wvt ^= pat[wme];
+  wvx ^= tc[wvt];
+  wvn ^= wvx == T_MINUS;
+  burn wvx;
+  wvt += wvn;
+  wvx ^= tc[wvt];
+  if wvx == C_NUM then
+    ut ^= wvt;
+    call parse_num;
+    wvl <=> uv;
+    wvh <=> x9h;
+    burn ut;
+    wvok ^= 1
+  fi wvx == C_NUM;
+  if wvx == C_NAME then
+    wvi ^= tid[wvt];
+    wvc ^= ikind[wvi];
+    wvj ^= wvc == K_CONST;
+    burn wvc;
+    if wvj then
+      wvc ^= ict[wvi];
+      wvd ^= wvc < CK_EXACT;
+      if wvd then
+        wvl ^= ival[wvi];
+        wvh ^= ivh[wvi];
+        wvq ^= (wvc >= 2) * (wvc - 1);
+        wvok ^= 1
+      fi wvd;
+      burn wvd;
+      burn wvc
+    fi wvj;
+    burn wvj;
+    burn wvi
+  fi wvx == C_NAME;
+  wve ^= wvq != 0 && wvq != wvk;
+  if wve then
+    burn wvok
+  fi wve;
+  burn wve;
+  wvs ^= (wvq >= 6 && wvq <= 8 && wvl >= 0x80000000) || (wvq == 9 && wvh >= 0x80000000);
+  if wvs then
+    wvu ^= wvq == 9;
+    wvm ^= wvl;
+    burn wvl;
+    wvl -= wvm;
+    wvg ^= wvu * (~wvh + (wvm == 0));
+    burn wvh;
+    wvh <=> wvg;
+    burn wvm;
+    burn wvu
+  fi wvs;
+  wvs ^= wvn;
+  wvm ^= wvh != 0 || wvl != 0;
+  wvc ^= wvs && wvm;
+  wvbl ^= (wvk == 1) + (wvk == 2) * 255 + (wvk == 3) * 65535 + (wvk == 4 || wvk == 5 || wvk == 9) * 0xFFFFFFFF + (wvk == 6) * 127 + (wvk == 7) * 32767 + (wvk == 8) * 0x7FFFFFFF;
+  wvbh ^= (wvk == 5) * 0xFFFFFFFF + (wvk == 9) * 0x7FFFFFFF;
+  wvhl ^= (wvk == 6) * 128 + (wvk == 7) * 32768 + (wvk == 8) * 0x80000000;
+  wvhh ^= (wvk == 9) * 0x80000000;
+  wvg ^= wvk >= 6;
+  wvd ^= (wvc && wvg && (wvh < wvhh || (wvh == wvhh && wvl <= wvhl))) || (!wvc && (wvh < wvbh || (wvh == wvbh && wvl <= wvbl)));
+  if wvd == 0 then
+    burn wvok
+  fi wvd == 0;
+  if wvg then
+    if wvc then
+      wvkl ^= wvhl - wvl;
+      wvkh ^= wvhh - wvh - (wvhl < wvl)
+    else
+      wvkl ^= wvhl + wvl;
+      wvkh ^= wvhh + wvh + (wvkl < wvhl)
+    fi wvc
+  else
+    wvkl ^= wvl;
+    wvkh ^= wvh
+  fi wvg;
+  burn wvd;
+  burn wvg;
+  burn wvhh;
+  burn wvhl;
+  burn wvbh;
+  burn wvbl;
+  burn wvc;
+  burn wvm;
+  burn wvs;
+  burn wvq;
+  burn wvh;
+  burn wvl;
+  burn wvx;
+  burn wvn;
+  burn wvt;
+  burn wvk
+
+procedure wmint
+  from wvp == 0 do
+    skip
+  loop
+    call wmload;
+    wvc ^= wvc0 == wmi && (wia1 < wvc1 || (wia1 == wvc1 && wia0 <= wvc2)) && (wvc3 < wib1 || (wvc3 == wib1 && wvc4 <= wib0));
+    call wmload;
+    wvf += wvc;
+    burn wvc;
+    wvp += 1
+  until wvp >= nwi;
+  burn wvp;
+  if wvf != 0 then
+    rt ^= pea[wme];
+    call wmbad
+  fi wvf != 0;
+  wvc0 ^= peg[wme];
+  wvg ^= wvf == 0 && wvc0 == 0;
+  burn wvc0;
+  if wvg then
+    wil0[nwi] ^= wia0;
+    wil1[nwi] ^= wia1;
+    wih0[nwi] ^= wib0;
+    wih1[nwi] ^= wib1;
+    wim[nwi] ^= wmi;
+    nwi += 1
+  fi wvg;
+  burn wvg;
+  burn wvf
+
+procedure wmrange
+  wia0 ^= pkl[wme - 1];
+  wia1 ^= pkh[wme - 1];
+  wib0 ^= wvkl;
+  wib1 ^= wvkh;
+  wvd ^= wmk2 == WK_LT;
+  wve ^= wia1 > wib1 || (wia1 == wib1 && wia0 > wib0) || (wvd && wia1 == wib1 && wia0 == wib0);
+  if wve then
+    rt ^= pea[wme];
+    call wmbad
+  else
+    if wvd then
+      wvm ^= wib0 == 0;
+      wib0 -= 1;
+      wib1 -= wvm;
+      burn wvm
+    fi wvd;
+    call wmint
+  fi wve;
+  burn wve;
+  burn wvd;
+  burn wib1;
+  burn wib0;
+  burn wia1;
+  burn wia0
+
+procedure wmpat
+  call wmval;
+  wvx ^= wvok == 0;
+  if wvx then
+    rt ^= pat[wme];
+    call wmbad
+  fi wvx;
+  burn wvx;
+  wvx ^= wvok && wmk2 == WK_EQ;
+  if wvx then
+    wia0 ^= wvkl;
+    wia1 ^= wvkh;
+    wib0 ^= wvkl;
+    wib1 ^= wvkh;
+    call wmint;
+    burn wib1;
+    burn wib0;
+    burn wia1;
+    burn wia0
+  fi wvx;
+  burn wvx;
+  wvx ^= wvok && wmk2 == WK_GE;
+  if wvx then
+    pkl[wme] ^= wvkl;
+    pkh[wme] ^= wvkh
+  fi wvx;
+  burn wvx;
+  wvx ^= wvok && (wmk2 == WK_LE || wmk2 == WK_LT);
+  if wvx then
+    call wmrange
+  fi wvx;
+  burn wvx;
+  burn wvkh;
+  burn wvkl;
+  burn wvok
+
+procedure wmload
+  wvc0 ^= wim[wvp];
+  wvc1 ^= wih1[wvp];
+  wvc2 ^= wih0[wvp];
+  wvc3 ^= wil1[wvp];
+  wvc4 ^= wil0[wvp]
+
+procedure wmfind
+  from wvp == 0 do
+    skip
+  loop
+    call wmload;
+    wvc ^= wvf == 0 && wvc0 == wmi && wvc3 == wvy && wvc4 == wvz;
+    if wvc then
+      wvf ^= 1;
+      wvg ^= wvc1;
+      wvu ^= wvc2
+    fi wvc;
+    burn wvc;
+    call wmload;
+    wvp += 1
+  until wvp >= nwi;
+  burn wvp
+
+procedure wmexh
+  wvk ^= mmty[wmi];
+  wvk -= TY0;
+  wvbl ^= (wvk == 1) + (wvk == 2 || wvk == 6) * 255 + (wvk == 3 || wvk == 7) * 65535 + (wvk == 4 || wvk == 5 || wvk == 8 || wvk == 9) * 0xFFFFFFFF;
+  wvbh ^= (wvk == 5 || wvk == 9) * 0xFFFFFFFF;
+  from wxr == 0 do
+    skip
+  loop
+    wxr += 1;
+    call wmfind;
+    wvx ^= wvf && wvg == wvbh && wvu == wvbl;
+    wve ^= wvx;
+    wvd ^= wvf == 0 || wvx || wxr > nwi;
+    wvm ^= wvf && wvx == 0;
+    if wvm then
+      burn wvz;
+      burn wvy;
+      wvz ^= wvu + 1;
+      wvy ^= wvg + (wvz == 0)
+    fi wvm;
+    burn wvm;
+    burn wvx;
+    burn wvu;
+    burn wvg;
+    burn wvf
+  until wvd != 0;
+  burn wxr;
+  burn wvd;
+  burn wvy;
+  burn wvz;
+  if wve == 0 then
+    rt ^= mmq[wmi];
+    call wmbad
+  fi wve == 0;
+  burn wve;
+  burn wvbh;
+  burn wvbl;
+  burn wvk
+
+procedure wmentry
+  wmk2 ^= pek[wme];
+  wmi ^= pem[wme];
+  if wmk2 == WK_DEP then
+    call wmdep
+  fi wmk2 == WK_DEP;
+  if wmk2 == WK_WILD then
+    rt ^= pea[wme];
+    call wmbad
+  fi wmk2 == WK_WILD;
+  if wmk2 >= WK_EQ && wmk2 <= WK_LT then
+    call wmpat
+  fi wmk2 >= WK_EQ && wmk2 <= WK_LT;
+  if wmk2 == WK_UNS then
+    call wmuns
+  fi wmk2 == WK_UNS;
+  if wmk2 == WK_EXH then
+    wvq ^= mmu[wmi];
+    if wvq == 0 then
+      call wmexh
+    fi wvq == 0;
+    burn wvq
+  fi wmk2 == WK_EXH;
+  burn wmi;
+  burn wmk2
+
+procedure wmuns
+  wvz ^= mmu[wmi];
+  wvy ^= peg[wme];
+  wvx ^= wvz == 0 && wvy == 0;
+  burn wvy;
+  mmu[wmi] ^= wvx;
+  burn wvx;
+  burn wvz;
+  wvx ^= wmun == 0;
+  if wvx then
+    wvt ^= pea[wme];
+    wmun ^= wvt + 1;
+    burn wvt
+  fi wvx;
+  burn wvx
+
+procedure wmflush
+  from wfr == 0 do
+    skip
+  loop
+    wfr += 1;
+    wme ^= wpq[wqd];
+    call wmentry;
+    burn wme;
+    wqd += 1
+  until wqd >= nwq;
+  burn wfr

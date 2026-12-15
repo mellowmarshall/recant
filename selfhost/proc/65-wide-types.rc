@@ -53,6 +53,9 @@ procedure x7wide
   x7eo += ck3 == N_BIN && ((cop == 57 && !x7sg) || (cop == 56 && x7sg) || (cop == 44 && x7sg) || cop == 40 || cop == 41 || cop >= 61);
   x7eo += ck3 == N_BIN && ((cop >= 45 && cop <= 47 && x7sg) || (cop >= 48 && cop <= 51 && !x7sg));
   terr ^= x7ea || x7eb != 0 || x7eo != 0;
+  if wmsup then
+    burn terr
+  fi wmsup;
   if terr then
     call tleft;
     call x7die

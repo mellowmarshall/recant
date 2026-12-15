@@ -31,6 +31,9 @@ procedure tpop
   cdw[cvp] ^= tdt
 
 procedure tcheck
+  if wmsup then
+    burn terr
+  fi wmsup;
   if terr then
     call tleft;
     call tnote
@@ -178,6 +181,10 @@ procedure tnode
     tda <=> tdb;
     twa <=> twb
   fi ck3 == N_BIN;
+  wmh ^= tpm[ctk];
+  if wmh != 0 then
+    call wmhook
+  fi wmh != 0;
   x7o ^= nq[cn];
   nq[cn] ^= x7o;
   burn x7o;
@@ -219,6 +226,8 @@ procedure tnode
   burn x7wa;
   burn x7wb;
   call twrap;
+  burn wmsup;
+  burn wmh;
   call tpush;
   burn twa;
   burn twb;

@@ -442,6 +442,10 @@ procedure resolve
   call rframes;
   call pchecks;
   call tflush;
+  if wmun != 0 then
+    rt ^= wmun - 1;
+    call refuse_at
+  fi wmun != 0;
   if bgse != 0 then
     rfo ^= bgse;
     call refuse

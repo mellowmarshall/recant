@@ -247,6 +247,9 @@ procedure xop2
     osp -= 1;
     te ^= os[osp];
     os[osp] ^= te;
+    pxo ^= tc[te >> 1];
+    pix ^= pcw != 0 && modern != 0 && pdep == 1 && pxo == T_LB;
+    burn pxo;
     ocq ^= ocf[pdep];
     if ocq then
       call xcallc
@@ -259,7 +262,11 @@ procedure xop2
     cf[pdep] ^= tq;
     burn tq;
     pdep -= 1;
-    call advance
+    call advance;
+    if pix then
+      call pidxsz
+    fi pix;
+    burn pix
   fi xb == 2;
   if xb == 3 then
     if pdep != 0 then

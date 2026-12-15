@@ -205,6 +205,7 @@ mod secret;
 mod self_and_slices;
 mod selfhost;
 mod selfhost_casts;
+mod selfhost_cgen;
 mod selfhost_cfn;
 mod selfhost_consts;
 mod selfhost_contracts;

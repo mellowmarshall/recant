@@ -54,7 +54,7 @@ procedure jgcval
   if jgy8 != 0 then
     jgv13 ^= tc[jgy8];
     jgv14 ^= tc[jgy8 + 1];
-    jgy9 ^= jgv13 == C_NUM && !(jgv14 >= T_OROR && jgv14 <= T_BIN_LAST) && jgv14 != T_AS && jgv14 != T_LB && jgv14 != T_DOT && jgv14 != T_LP;
+    jgy9 ^= jgv13 == C_NUM && !(jgv14 >= T_OROR && jgv14 <= T_BIN_LAST) && jgv14 != T_MULHI && jgv14 != T_SMULHI && jgv14 != T_AS && jgv14 != T_LB && jgv14 != T_DOT && jgv14 != T_LP;
     burn jgv14;
     burn jgv13;
     if jgy9 then

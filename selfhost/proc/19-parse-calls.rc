@@ -53,4 +53,10 @@ procedure xcallc
   ock ^= oca[pdep];
   oca[pdep] ^= ock;
   burn ock;
+  xlq ^= olf[pdep];
+  olf[pdep] ^= xlq;
+  if xlq then
+    call xlconv
+  fi xlq;
+  burn xlq;
   ocf[pdep] ^= 1

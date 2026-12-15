@@ -34,7 +34,7 @@ procedure x7pre
   x7h ^= nhn[cn];
   x7wa ^= ta == TY0 + 5 || ta == TY0 + 9 || ta == TWU || ta == TWI;
   x7wb ^= ck3 == N_BIN && (tb == TY0 + 5 || tb == TY0 + 9 || tb == TWU || tb == TWI);
-  x7p ^= x7wa || x7wb || (x7h != 0 && x7a && ((ck3 == N_UN && (cop == 37 || cop == 38)) || (ck3 == N_BIN && (x7b || (cop >= 55 && cop <= 57)) && cop >= 52 && cop <= 60)))
+  x7p ^= x7wa || x7wb || (ck3 == N_BIN && cop >= T_MULHI) || (x7h != 0 && x7a && ((ck3 == N_UN && (cop == 37 || cop == 38)) || (ck3 == N_BIN && (x7b || (cop >= 55 && cop <= 57)) && cop >= 52 && cop <= 60)))
 
 procedure x7wide
   call k6budget;
@@ -42,7 +42,7 @@ procedure x7wide
   x7cb ^= (tb == TY0 + 5) * 5 + (tb == TY0 + 9) * 9;
   x7sh ^= ck3 == N_BIN && cop >= 55 && cop <= 57;
   x7ex ^= x7ca + (x7ca == 0 && !x7sh) * x7cb;
-  x7in ^= 5 + 4 * ((cop >= 48 && cop <= 51) || cop == 57);
+  x7in ^= 5 + 4 * ((cop >= 48 && cop <= 51) || cop == 57 || cop == 63 || cop == 64 || cop == T_SMULHI);
   x7ty ^= x7ex + (x7ex == 0) * (x7h + (x7h == 0) * x7in);
   x7ad ^= x7ex == 0 && x7h == 0;
   x7sg ^= x7ty == 9;
@@ -50,7 +50,8 @@ procedure x7wide
   x7eb ^= x7sh && !(tb == TE || tb == TL || tb == TU || tb == TU + 1 || tb == TK || (tb >= TY0 + 2 && tb <= TY0 + 5) || tb == TWU);
   x7eb += ck3 == N_BIN && !x7sh && ((x7wb && x7cb != 0 && x7cb != x7ty) || (!x7wb && !x7b && tb != TE));
   x7eo ^= ck3 == N_UN && (cop == 36 || (cop == 38 && x7ca == 5));
-  x7eo += ck3 == N_BIN && ((cop == 57 && !x7sg) || (cop == 56 && x7sg) || (cop == 44 && x7sg) || cop == 40 || cop == 41 || cop >= 61);
+  x7eo += ck3 == N_BIN && ((cop == 57 && !x7sg) || (cop == 56 && x7sg) || (cop == 44 && x7sg) || cop == 40 || cop == 41 || (cop >= 61 && !modern));
+  x7eo += ck3 == N_BIN && (((cop == 61 || cop == 62 || cop == T_MULHI) && x7sg) || ((cop == 63 || cop == 64 || cop == T_SMULHI) && !x7sg));
   x7eo += ck3 == N_BIN && ((cop >= 45 && cop <= 47 && x7sg) || (cop >= 48 && cop <= 51 && !x7sg));
   terr ^= x7ea || x7eb != 0 || x7eo != 0;
   if wmsup then

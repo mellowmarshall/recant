@@ -158,7 +158,13 @@ procedure mfor
   mz ^= T_EQ;
   call mswapin;
   burn mz;
-  mpar ^= mk == T_LP;
+  mfy ^= mk == T_LP;
+  if mfy then
+    call mfparen
+  fi mfy;
+  burn mfy;
+  mpar ^= mfw != 0;
+  burn mfw;
   if mpar then
     call mnext
   fi mpar;

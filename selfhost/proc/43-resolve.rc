@@ -150,6 +150,18 @@ procedure rcond
 
 procedure rfor
   if rph == 0 then
+    call frmark
+  fi rph == 0;
+  frq ^= nrt[rnode];
+  if frq then
+    call rforrt
+  else
+    call rforc
+  fi frq;
+  burn frq
+
+procedure rforc
+  if rph == 0 then
     otx ^= na[rnode];
     call ofat;
     burn otx;
@@ -173,7 +185,8 @@ procedure rfor
     if cfe && cft == 0 then
       fna ^= na[rnode];
       rt ^= nfs[fna];
-      call refuse_at
+      burn fna;
+      call tnote
     fi cfe && cft == 0;
     nct[rnode] ^= cfe;
     burn cfe;
@@ -384,11 +397,17 @@ procedure rstep
     call refuse_at
   fi rk == N_CAST;
   if rk <= N_IDX || rk == N_CALL then
-    call rfold;
-    if ofld2 == 0 then
+    call rnofold;
+    if rlx then
       call rexpr
-    fi ofld2 == 0;
-    burn ofld2
+    else
+      call rfold;
+      if ofld2 == 0 then
+        call rexpr
+      fi ofld2 == 0;
+      burn ofld2
+    fi rlx;
+    burn rlx
   else
     call rstmt
   fi rk <= N_IDX || rk == N_CALL;

@@ -32,9 +32,14 @@ procedure estmt
     call efrom
   fi rk == S_FROM;
   cfe ^= nct[rnode];
-  if rk == S_FOR && cfe == 0 then
+  frq ^= nrt[rnode];
+  if rk == S_FOR && cfe == 0 && !frq then
     call efor
-  fi rk == S_FOR && cfe == 0;
+  fi rk == S_FOR && cfe == 0 && !frq;
+  if rk == S_FOR && frq then
+    call eforr
+  fi rk == S_FOR && frq;
+  burn frq;
   burn cfe;
   if rk == S_LOCAL then
     call elocal
@@ -145,6 +150,10 @@ procedure emit
   call init_wrap_text;
   call init_cread_text;
   call init_mem_text;
+  call init_ltext;
+  call init_rcasts;
+  call init_efor;
+  call init_ltext2;
   call init_ops;
   call sbuild;
   call fwcheck;

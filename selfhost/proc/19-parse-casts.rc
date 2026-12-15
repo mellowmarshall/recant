@@ -61,6 +61,9 @@ procedure xcast
   call xcmark;
   burn xcr;
   burn ra;
+  if oprn != 0 then
+    call xcbin
+  fi oprn != 0;
   vs[vsp] ^= sn;
   vsp += 1;
   burn sn;

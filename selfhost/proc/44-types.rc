@@ -192,26 +192,36 @@ procedure tnode
   cop ^= ctv - (ck3 == N_UN && ctv == T_MINUS) * 21;
   burn ctv;
   call tsigns;
-  call x7pre;
-  call tdepth;
-  tem ^= !x7p && ((cop <= 38 || cop == T_OROR || cop == T_ANDAND) * (ta == TE) + (cop >= T_EQEQ) * (ta == TE || tb == TE)) != 0;
-  if x7p then
-    call x7wide
-  else
-    if tem then
-      tg ^= TE
+  xcq2 ^= (ck3 == N_BIN && cop >= T_BOOL && cop < T_BOOL + 9) + 2 * (ck3 == N_BIN && cop >= T_LANE0);
+  if xcq2 == 1 then
+    call tcast
+  fi xcq2 == 1;
+  if xcq2 == 2 then
+    call tlane
+  fi xcq2 == 2;
+  if xcq2 == 0 then
+    call x7pre;
+    call tdepth;
+    tem ^= !x7p && ((cop <= 38 || cop == T_OROR || cop == T_ANDAND) * (ta == TE) + (cop >= T_EQEQ) * (ta == TE || tb == TE)) != 0;
+    if x7p then
+      call x7wide
     else
-      tyx ^= ta > TY0 || (tb > TY0 && (cop < 55 || cop > 57 || tb == TY0 + 1));
-      if tyx then
-        call ttyped
+      if tem then
+        tg ^= TE
       else
-        call tuntyped
-      fi tyx;
-      burn tyx
-    fi tem
-  fi x7p;
-  x7l ^= !x7p && ((ck3 == N_UN && (cop == 37 || cop == 38) && x7a) || (ck3 == N_BIN && x7a && x7b && cop >= 52 && cop <= 60));
-  call k6node;
+        tyx ^= ta > TY0 || (tb > TY0 && (cop < 55 || cop > 57 || tb == TY0 + 1));
+        if tyx then
+          call ttyped
+        else
+          call tuntyped
+        fi tyx;
+        burn tyx
+      fi tem
+    fi x7p;
+    x7l ^= !x7p && ((ck3 == N_UN && (cop == 37 || cop == 38) && x7a) || (ck3 == N_BIN && x7a && x7b && cop >= 52 && cop <= 60));
+    call k6node
+  fi xcq2 == 0;
+  burn xcq2;
   tfe ^= tfl || (!x7p && (cop == T_OROR || cop == T_ANDAND) && tb == TE && !tem);
   if tfe then
     burn tg;

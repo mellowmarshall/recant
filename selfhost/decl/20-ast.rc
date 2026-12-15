@@ -1,6 +1,6 @@
 const NODE_MAX = 262144
 const STK_MAX = 65536
-const KW_LAST = 124
+const KW_LAST = 133
 const T_CONST = 1
 const T_ARRAY = 2
 const T_PROC = 3
@@ -69,10 +69,10 @@ const D_PROC = 33
 const PH_NEXT = 15
 
 array tc[TOK_MAX]
-array kwl[128]
-array kw0[128]
-array kw1[128]
-array kw2[128]
+array kwl[256]
+array kw0[256]
+array kw1[256]
+array kw2[256]
 array nk[NODE_MAX]
 array na[NODE_MAX]
 array nb[NODE_MAX]

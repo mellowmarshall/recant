@@ -11,7 +11,7 @@ procedure x8set
 
 procedure x8kids
   x8c ^= na[rnode];
-  x8k ^= x8q != 0 || x8n;
+  x8k ^= (x8q != 0 || x8n) && !(rk == N_BIN && eop >= T_BOOL && eop < T_BOOL + 9);
   call x8set;
   burn x8k;
   burn x8c;

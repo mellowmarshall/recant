@@ -200,6 +200,7 @@ procedure fwfrom
   fi rph == 2
 
 procedure fwfor
+  call fwbounds;
   if rph == 0 then
     call fwsave;
     rwe ^= rnode;

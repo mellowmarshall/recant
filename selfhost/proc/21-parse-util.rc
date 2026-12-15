@@ -40,7 +40,7 @@ procedure class1
     burn q1;
     burn q2
   fi (ck == K_WORD || ck == K_SYMBOL) && cl <= 12;
-  mzb ^= hitc > KW_OLD && modern == 0;
+  mzb ^= hitc > KW_OLD && hitc < T_LANE0 && modern == 0;
   if mzb then
     burn hitc
   fi mzb;

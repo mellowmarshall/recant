@@ -1,0 +1,15 @@
+const T_MULHI = 125
+const T_SMULHI = 126
+const Q_YUDIV = 159
+const Q_YSMH = 164
+const Q_YCAST = 165
+const T_LANE0 = 128
+const T_PAIR = 140
+const N_LANEC = 9
+const Q_LUDIV = 169
+const Q_LHI = 175
+const Q_LPAIR = 176
+
+array olf[STK_MAX]
+
+xcb xcq2 xct2 xcw xcs xck2 xcf xcg xlk xlt xlh xlw xlz xla xlb xlc xld xle xlq rlx rly rlz

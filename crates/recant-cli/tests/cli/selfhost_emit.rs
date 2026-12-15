@@ -151,6 +151,10 @@ fn stage1_c_matches_the_run_lines_of_each_kind_of_program() {
         "spec/lang/examples/memory/burn.rc",
         "spec/lang/examples/loop_stops.rc",
         "spec/lang/io/stream.rc",
+        "spec/bench/wide64.rc",
+        "spec/lang/ed2027/wide_ops.rc",
+        "spec/lang/ed2027/wide_div_mul.rc",
+        "spec/lang/arithmetic/wide_lanes.rc",
     ] {
         let mut t = Tally::default();
         check(&root().join(k), &mut t);
@@ -447,7 +451,7 @@ fn tier2_stage1_c_matches_every_run_line_and_compiles_its_own_source() {
         check(f, &mut t);
     }
     assert!(
-        t.files >= 61 && t.forward >= 152 && t.backward >= 115,
+        t.files >= 65 && t.forward >= 170 && t.backward >= 128,
         "{t:?}"
     );
     let own = Temp::with("recantc-src.rc", &bundle(None));

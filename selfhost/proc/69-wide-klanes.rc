@@ -117,9 +117,37 @@ procedure k6wide
     k6e -= 4
   fi ck3 == N_BIN;
   burn k6e;
-  call k6run;
+  if ck3 == N_BIN && cop >= 61 then
+    call k6lane
+  else
+    call k6run
+  fi ck3 == N_BIN && cop >= 61;
   call k6none;
   call k6none
+
+procedure k6lane
+  from k6i == 0 do
+    skip
+  loop
+    call k6pop;
+    k6x += k6rs;
+    k6t += k6rf & 1;
+    burn k6rs;
+    burn k6rf;
+    burn k6rv;
+    k6i += 1
+  until k6i == 4;
+  burn k6i;
+  if k6t == 4 then
+    call tleft;
+    call x7die
+  fi k6t == 4;
+  burn k6t;
+  k6rs ^= k6x + 1;
+  call k6push;
+  k6rs ^= k6x + 1;
+  call k6push;
+  burn k6x
 
 procedure k6nl
   k6e ^= k6p - 6 - 4 * (ck3 == N_BIN);

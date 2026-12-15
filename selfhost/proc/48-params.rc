@@ -237,6 +237,14 @@ procedure gstep
     za4 ^= nc[rnode];
     call gpush
   fi zk4 == S_IF || zk4 == S_FROM || zk4 == S_FOR || zk4 == S_WITH;
+  frq ^= nrt[rnode];
+  if frq then
+    za4 ^= na[rnode];
+    call gpush;
+    za4 ^= nb[rnode];
+    call gpush
+  fi frq;
+  burn frq;
   if zk4 == S_IF || zk4 == S_FROM || zk4 == S_LOCAL then
     za4 ^= nd[rnode];
     call gpush

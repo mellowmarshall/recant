@@ -105,14 +105,14 @@ const Q_M_ADD = 104
 const Q_M_SUB = 105
 const Q_M_MUL = 106
 const Q_LEAVE = 107
-const QW_MAX = 741
-const QS_MAX = 159
+const QW_MAX = 836
+const QS_MAX = 177
 
 array sw[QW_MAX]
 array so[QS_MAX]
 array sl[QS_MAX]
-array xpre[128]
-array xmid[128]
-array xsuf[128]
+array xpre[256]
+array xmid[256]
+array xsuf[256]
 
 ebf ebol eind eii esp eqo eql eqi eqw qs edn edv edq env ele eln elh elx etk etv eop ehi ea eb2 eak ebk eix ebn ebe ebs exi ec ed edd edir enx en4 eg egm egn egk egx eproto elo ehi2 qi2 qa2 qb3 ebase

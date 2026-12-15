@@ -42,6 +42,7 @@ procedure hash_tok
     hq += 1
   until hq == hl;
   burn hq;
+  hh += kmsx;
   hs ^= (hh ^ (hh >> 15)) & HASH_MASK;
   burn hh;
   burn hl;
@@ -79,31 +80,38 @@ procedure hprobe
   if hk2 != 0 then
     qa ^= hk2 - 1;
     call teq;
-    hdone ^= qe;
+    kmhw ^= kmhs[hs];
+    hdone ^= qe && kmhw == kmsx;
+    burn kmhw;
     burn qe;
     burn qa
   fi hk2 != 0;
   hdone ^= hk2 == 0;
   burn hk2
 
+procedure kfind1
+  call hash_tok;
+  qb ^= hti;
+  call hprobe;
+  from hr == 0 do
+    skip
+  loop
+    hr += 1;
+    burn hdone;
+    hs2 ^= (hs + 1) & HASH_MASK;
+    burn hs;
+    hs <=> hs2;
+    call hprobe
+  until hdone;
+  burn hr;
+  burn qb;
+  burn hdone
+
 procedure intern1
   hc ^= tc[hti];
   if hc == C_NAME then
-    call hash_tok;
-    qb ^= hti;
-    call hprobe;
-    from hr == 0 do
-      skip
-    loop
-      hr += 1;
-      burn hdone;
-      hs2 ^= (hs + 1) & HASH_MASK;
-      burn hs;
-      hs <=> hs2;
-      call hprobe
-    until hdone;
-    burn hr;
-    burn qb;
+    call kscope;
+    call kfind1;
     hkv ^= hk[hs];
     if hkv == 0 then
       lim ^= nid + 1 >= ID_MAX;
@@ -114,25 +122,37 @@ procedure intern1
       burn lim;
       hk[hs] ^= hti + 1;
       hv[hs] ^= nid;
+      kmhs[hs] ^= kmsx;
       nid += 1
     fi hkv == 0;
     burn hkv;
-    burn hdone;
     hid ^= hv[hs];
     tid[hti] ^= hid;
     burn hid;
-    burn hs
+    burn hs;
+    burn kmsx
   fi hc == C_NAME;
   burn hc
 
 procedure intern
   nid ^= 1;
+  hti ^= kmroot;
+  from hti == kmroot do
+    skip
+  loop
+    call intern1;
+    hti += 1
+  until hti >= ntok;
+  burn hti;
+  if kmnu != 0 then
+    call kbridge
+  fi kmnu != 0;
   from hti == 0 do
     skip
   loop
     call intern1;
     hti += 1
-  until hti == ntok;
+  until hti == kmroot;
   burn hti
 
 procedure num_scan

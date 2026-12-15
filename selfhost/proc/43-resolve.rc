@@ -429,6 +429,9 @@ procedure resolve
   bgse <=> bgsr;
   call init_kcode;
   call intern;
+  if kmnu != 0 then
+    call klink
+  fi kmnu != 0;
   call ofnreg;
   call ofncheck;
   odef ^= 1;

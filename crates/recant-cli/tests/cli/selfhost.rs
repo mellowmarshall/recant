@@ -115,11 +115,54 @@ fn build_stage1(main: Option<&str>) -> Stage1 {
     }
 }
 
+fn import_paths(src: &[u8]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for line in String::from_utf8_lossy(src).lines() {
+        let raw = line
+            .trim_start()
+            .strip_prefix("import")
+            .map(str::trim_start)
+            .and_then(|s| s.strip_prefix('"'))
+            .and_then(|s| s.split_once('"'))
+            .map(|(raw, _)| raw.to_owned());
+        if let Some(raw) = raw.filter(|r| !out.contains(r)) {
+            out.push(raw);
+        }
+    }
+    out
+}
+
+pub(crate) fn source_bundle(file: &Path) -> Option<Temp> {
+    let src = std::fs::read(file).expect("read the root source");
+    let paths = import_paths(&src);
+    if paths.is_empty() {
+        return None;
+    }
+    let mut records = Vec::new();
+    for raw in paths {
+        let Ok(path) = recant_syntax::resolve_import(file, &raw) else {
+            continue;
+        };
+        match std::fs::read(&path) {
+            Ok(body) if !body.contains(&0) => records.push([raw.into_bytes(), body].join(&0)),
+            _ => {}
+        }
+    }
+    let mut data = src;
+    data.extend_from_slice(b"\0import\0");
+    data.extend(records.join(&0));
+    let t = Temp::new("bundle.bin");
+    std::fs::write(t.path(), data).expect("write the bundle");
+    Some(t)
+}
+
 pub(crate) fn run(s: &Stage1, file: &Path) -> std::process::Output {
+    let bundle = source_bundle(file);
+    let input = bundle.as_ref().map_or(file, Temp::path);
     Command::new(s.bin.path())
         .args([
             "--input-file",
-            file.to_str().expect("path"),
+            input.to_str().expect("path"),
             "--output-bytes",
             "--quiet",
         ])

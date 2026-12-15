@@ -198,13 +198,19 @@ procedure pdecl1
   pzq ^= kc == T_ASSERT;
   burn kc;
   sn <=> sq;
+  call kisvar;
   if pzq then
     cas[ncas] ^= sn;
     ncas += 1;
     burn sn
   else
-    call gappend
+    if kmdz then
+      burn sn
+    else
+      call gappend
+    fi kmdz
   fi pzq;
+  burn kmdz;
   burn pzq
 
 procedure parse
@@ -250,6 +256,9 @@ procedure parse
     call advance
   fi zed;
   burn zed;
+  if modern == 0 then
+    call pimports
+  fi modern == 0;
   from rn3 == 0 do
     skip
   loop
@@ -262,35 +271,7 @@ procedure parse
     skip
   loop
     rn3 += 1;
-    jgdm ^= tdm[pp];
-    want ^= T_PROC;
-    call expect;
-    burn want;
-    call new_node;
-    prn <=> sn;
-    nk[prn] ^= D_PROC;
-    call take_name;
-    nt[prn] ^= got;
-    burn got;
-    zlp ^= cur == T_LP;
-    if zlp then
-      call pparams;
-      nb[prn] ^= res;
-      burn res
-    fi zlp;
-    burn zlp;
-    call pclauses;
-    call pbody;
-    na[prn] ^= lh;
-    burn lh;
-    burn lt;
-    sn <=> prn;
-    if jgdm then
-      burn sn
-    else
-      call gappend
-    fi jgdm;
-    burn jgdm
+    call pproc1
   until pp == ntok;
   burn rn3;
   if lxe != 0 then
@@ -312,4 +293,5 @@ procedure parse
   if jgval != 0 then
     rfo ^= jgval;
     call refuse
-  fi jgval != 0
+  fi jgval != 0;
+  kmroot ^= ntok

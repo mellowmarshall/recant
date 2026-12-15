@@ -1,0 +1,29 @@
+const KM_MAX = 512
+const KM_CAP = 256
+const PACK_IMPO = 0x696d706f
+const PACK_RT = 0x7274
+const T_IMPORT = 66
+
+array kmps[KM_MAX]
+array kmpl[KM_MAX]
+array kmss[KM_MAX]
+array kmsl[KM_MAX]
+array kmld[KM_MAX]
+array kmit[KM_MAX]
+array kmia[KM_MAX]
+array kmub[KM_MAX]
+array kmur[KM_MAX]
+array kmuo[KM_MAX]
+array kmal[KM_MAX]
+array kmsc[TOK_MAX]
+array kmfl[TOK_MAX]
+array kmhs[HASH_SIZE]
+array kmbr[ID_MAX]
+array kmpn[ID_MAX]
+array kmrc[NODE_MAX]
+array kmsn[NODE_MAX]
+array kmpa[NODE_MAX]
+array kmpb[NODE_MAX]
+
+kmhit kmbun kmbase kmroot kmnr kmni kmnu kmcur kmsx kmi kmb kmc kmp kme kmj kmo kmr kmf kmq kmy kmz kmx kmt kmn kmg kmh kmv kmk kmd kmdh kmdt kmph kmpt kmrh kmrt kmchg kmrd kmdz kmdm kmb0 kmsv kmhw kmid kml kmfz kmrw kmra kmrg kmrz kmry kmrf kmru
+kmaz kmlo kmau kmaa kmaj kmat kmai kmab kmac kmpv

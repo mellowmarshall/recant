@@ -1,0 +1,219 @@
+procedure pimports
+  from kmz == 0 do
+    skip
+  loop
+    call pimport1;
+    kmz += 1
+  until cur != T_IMPORT;
+  burn kmz
+
+procedure pimport1
+  lim ^= kmni >= KM_MAX;
+  if lim then
+    call refuse
+  fi lim;
+  burn lim;
+  kmit[kmni] ^= pp;
+  kmb ^= tk[pp + 1];
+  bad ^= kmb != K_STRING;
+  burn kmb;
+  if bad then
+    call refuse
+  fi bad;
+  burn bad;
+  call advance;
+  call advance;
+  kmy ^= cur == T_AS;
+  if kmy then
+    kmia[kmni] ^= 1;
+    call advance;
+    call take_name;
+    burn got
+  fi kmy;
+  burn kmy;
+  kmni += 1
+
+procedure modules
+  from kmj == 0 do
+    skip
+  loop
+    call kmod1;
+    kmj += 1
+  until kmj >= kmni;
+  burn kmj
+
+procedure kmod1
+  kmt ^= kmit[kmj];
+  kmo ^= ts[kmt];
+  kmo += 1;
+  burn kmt;
+  call kfindrec;
+  if kmf == 0 then
+    rfo ^= kmo;
+    call refuse
+  fi kmf == 0;
+  kmr ^= kmf - 1;
+  burn kmf;
+  kmaz ^= kmia[kmj];
+  kmv ^= kmld[kmr];
+  kmlo ^= kmaz != 0 || kmv == 0;
+  if kmlo then
+    call kload
+  fi kmlo;
+  burn kmlo;
+  burn kmv;
+  burn kmaz;
+  burn kmr;
+  burn kmo
+
+procedure kload
+  lim ^= kmnu >= KM_CAP;
+  if lim then
+    rfo ^= kmo;
+    call refuse
+  fi lim;
+  burn lim;
+  kmnu += 1;
+  if kmaz == 0 then
+    kmld[kmr] ^= kmnu
+  fi kmaz == 0;
+  kmal[kmnu] ^= kmaz;
+  kmur[kmnu] ^= kmr;
+  kmuo[kmnu] ^= kmo;
+  kmub[kmnu] ^= ntok;
+  call kmlex;
+  call kmclass;
+  call kmparse
+
+procedure kmlex
+  kmsv ^= nsrc;
+  burn nsrc;
+  kmb0 ^= kmss[kmr];
+  nsrc ^= kmb0;
+  kmc ^= kmsl[kmr];
+  nsrc += kmc;
+  burn kmc;
+  burn pos;
+  pos ^= kmb0;
+  from pos == kmb0 do
+    skip
+  loop
+    call step
+  until pos >= nsrc;
+  burn pos;
+  burn kmb0;
+  burn nsrc;
+  nsrc ^= kmsv;
+  burn kmsv
+
+procedure kmclass
+  kmb0 ^= kmub[kmnu];
+  ci ^= kmb0;
+  from ci == kmb0 do
+    skip
+  loop
+    kmsc[ci] ^= kmnu;
+    call class1;
+    ci += 1
+  until ci >= ntok;
+  burn ci;
+  lxi ^= kmb0;
+  from lxi == kmb0 do
+    skip
+  loop
+    call lexnum1;
+    lxi += 1
+  until lxi >= ntok;
+  burn lxi;
+  burn kmb0;
+  if lxe != 0 then
+    burn pp;
+    pp ^= lxe - 1;
+    call refuse
+  fi lxe != 0
+
+procedure kmparse
+  kmcur ^= kmnu;
+  cur ^= tc[pp];
+  kmq ^= cur == T_EDITION || cur == T_IMPORT;
+  if kmq then
+    rfo ^= kmo;
+    call refuse
+  fi kmq;
+  burn kmq;
+  gh <=> kmdh;
+  gt <=> kmdt;
+  from rn3 == 0 do
+    skip
+  loop
+    rn3 += 1;
+    call pdecl1
+  until cur == T_PROC || pp == ntok;
+  burn rn3;
+  gh <=> kmdh;
+  gt <=> kmdt;
+  gh <=> kmph;
+  gt <=> kmpt;
+  from rn3 == 0 do
+    skip
+  loop
+    rn3 += 1;
+    call pproc1
+  until pp == ntok;
+  burn rn3;
+  gh <=> kmph;
+  gt <=> kmpt;
+  burn kmcur
+
+procedure kisvar
+  kmk ^= nk[sn];
+  kmdz ^= kmcur != 0 && (kmk == D_VAR || kmk == D_ARRAY || kmk == D_SVAR);
+  burn kmk
+
+procedure kismain
+  kmt ^= nt[prn];
+  at ^= ts[kmt];
+  cnt ^= tl[kmt];
+  call pack_bytes;
+  kmdm ^= kmcur != 0 && cnt == 4 && w == PACK_MAIN;
+  burn w;
+  burn cnt;
+  burn at;
+  burn kmt
+
+procedure pproc1
+  jgdm ^= tdm[pp];
+  kmd ^= pp;
+  want ^= T_PROC;
+  call expect;
+  burn want;
+  call new_node;
+  prn <=> sn;
+  nk[prn] ^= D_PROC;
+  call take_name;
+  nt[prn] ^= got;
+  burn got;
+  zlp ^= cur == T_LP;
+  if zlp then
+    call pparams;
+    nb[prn] ^= res;
+    burn res
+  fi zlp;
+  burn zlp;
+  call pclauses;
+  call pbody;
+  na[prn] ^= lh;
+  burn lh;
+  burn lt;
+  kmpa[prn] ^= kmd;
+  burn kmd;
+  kmpb[prn] ^= pp;
+  call kismain;
+  sn <=> prn;
+  if jgdm || kmdm then
+    burn sn
+  else
+    call gappend
+  fi jgdm || kmdm;
+  burn kmdm;
+  burn jgdm

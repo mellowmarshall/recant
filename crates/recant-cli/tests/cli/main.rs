@@ -345,6 +345,7 @@ mod stdlib_prng_ecc_transform;
 mod stdlib_sha2;
 mod stdlib_sort;
 mod stdlib_sponge;
+mod stdlib_wavelet;
 mod stdlib_xcorr;
 
 mod strided_loops;

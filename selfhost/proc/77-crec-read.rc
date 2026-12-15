@@ -1,0 +1,191 @@
+procedure gwseg
+  gwg ^= gwtk + 2 * gww;
+  if gwf != 3 then
+    rt ^= gwg;
+    call refuse_at
+  fi gwf != 3;
+  vz ^= tid[gwg];
+  vrt ^= gwl;
+  call rsfind;
+  burn vrt;
+  burn vz;
+  if vf == 0 then
+    rt ^= gwg;
+    call refuse_at
+  fi vf == 0;
+  gwh ^= vf - 1;
+  burn vf;
+  gwe ^= fkd[gwh];
+  if gwe == 2 then
+    rt ^= gwg;
+    call refuse_at
+  fi gwe == 2;
+  gwa ^= fso[gwh];
+  gwo += gwa;
+  burn gwa;
+  burn gwl;
+  if gwe == 3 then
+    gwl ^= fsb[gwh]
+  else
+    gwl ^= fty[gwh]
+  fi gwe == 3;
+  burn gwf;
+  gwf <=> gwe;
+  burn gwh;
+  burn gwg
+
+procedure grwalk
+  gwtk ^= nt[gwn];
+  gwi ^= tid[gwtk];
+  gwo ^= ival[gwi];
+  gwl ^= irt[gwi];
+  burn gwi;
+  gwf ^= 3;
+  gwp ^= nph[gwn];
+  from gww == 0 do
+    skip
+  loop
+    gww += 1;
+    call gwseg
+  until gww == gwp;
+  burn gww;
+  burn gwp;
+  burn gwtk
+
+procedure crfold
+  call grwalk;
+  if gwf == 3 then
+    rt ^= gwat;
+    call refuse_at
+  fi gwf == 3;
+  gwa ^= ctl[gwo];
+  nv[gwn] ^= gwa;
+  burn gwa;
+  gwa ^= cth[gwo];
+  nvh[gwn] ^= gwa;
+  burn gwa;
+  gwa ^= nct[gwn];
+  nct[gwn] ^= gwa;
+  burn gwa;
+  nct[gwn] ^= gwl + 1;
+  nk[gwn] -= N_NAME - N_NUM;
+  gwa ^= nph[gwn];
+  nph[gwn] ^= gwa;
+  burn gwa;
+  burn gwf;
+  burn gwl;
+  burn gwo
+
+procedure gwkind
+  gwk ^= nk[gwn];
+  if gwk == N_NAME then
+    gwa ^= nt[gwn];
+    gwi ^= tid[gwa];
+    burn gwa;
+    gwq ^= ikind[gwi];
+    burn gwi
+  fi gwk == N_NAME;
+  gwr ^= gwk == N_NAME && gwq == K_CREC;
+  burn gwq;
+  burn gwk
+
+procedure rcrroot
+  gwn ^= nb[rnode];
+  call gwkind;
+  if gwr then
+    gwa ^= na[rnode];
+    gwat ^= nt[gwa];
+    burn gwa;
+    call crfold;
+    burn gwat
+  fi gwr;
+  burn gwr;
+  burn gwn
+
+procedure rcrzero
+  gwn ^= na[gid];
+  call gwkind;
+  gwk ^= nph[gwn];
+  if gwr && gwk == 0 && czi != 0 then
+    rzero ^= 1;
+    call refuse_at
+  fi gwr && gwk == 0 && czi != 0;
+  burn gwk;
+  burn gwr;
+  burn gwn
+
+procedure cpath
+  gwq ^= nph[cn];
+  if gwq != 0 && (cki == K_CONST || cki == K_CARR) then
+    rt ^= ctk;
+    rt += 2 * modern;
+    call refuse_at
+  fi gwq != 0 && (cki == K_CONST || cki == K_CARR);
+  burn gwq
+
+procedure cnrec
+  gwn ^= cn;
+  gwat ^= ctk;
+  call crfold;
+  burn gwat;
+  burn gwn;
+  cpv ^= nv[cn];
+  cph2 ^= nvh[cn];
+  cpk ^= nct[cn];
+  if cex then
+    call cexact
+  fi cex;
+  call cpushv
+
+procedure onrec
+  gwn ^= ozn;
+  gwat ^= oxt;
+  call crfold;
+  burn gwat;
+  burn gwn;
+  ork ^= nct[ozn];
+  orl ^= nv[ozn];
+  orh ^= nvh[ozn]
+
+procedure onpath
+  gwq ^= nph[ozn];
+  if gwq != 0 && (oki == K_CONST || oki == K_CARR) then
+    oet ^= oxt;
+    oet += 2;
+    call ofail1;
+    burn oet
+  fi gwq != 0 && (oki == K_CONST || oki == K_CARR);
+  burn gwq
+
+procedure oypath
+  if gwq != 0 then
+    oye1 += 2;
+    call oyerr;
+    oye1 -= 2
+  fi gwq != 0
+
+procedure oyrec
+  gwn ^= oyen;
+  gwat ^= oye1;
+  call crfold;
+  burn gwat;
+  burn gwn;
+  oyz3 ^= nct[oyen];
+  oyc ^= oyz3;
+  burn oyz3
+
+procedure oyrdecl
+  gwk ^= nct[oyd2];
+  gwa ^= na[oyd2];
+  gwi ^= nk[gwa];
+  burn gwa;
+  gwr ^= gwk == 3 || (gwk == 0 && gwi == N_RLIT);
+  burn gwi;
+  burn gwk
+
+procedure obrec
+  gwn ^= ofx5;
+  gwat ^= ofv6;
+  call crfold;
+  burn gwat;
+  burn gwn

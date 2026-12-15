@@ -1,0 +1,361 @@
+procedure gccopy
+  from gcj == 0 do
+    skip
+  loop
+    gcv ^= ctl[gcs + gcj];
+    ctl[gcd + gcj] ^= gcv;
+    burn gcv;
+    gcv ^= cth[gcs + gcj];
+    cth[gcd + gcj] ^= gcv;
+    burn gcv;
+    gcj += 1
+  until gcj == gck;
+  burn gcj
+
+procedure gcsrc
+  gwn ^= gcn;
+  call gwkind;
+  gce ^= nk[gcn];
+  if gwr then
+    call grwalk;
+    if gwf != 3 || gwl != gct then
+      rt ^= gca;
+      call refuse_at
+    fi gwf != 3 || gwl != gct;
+    burn gwf;
+    burn gwl;
+    gcs <=> gwo
+  fi gwr;
+  burn gwn;
+  if gwr == 0 then
+    if gce != N_ALIT then
+      cx ^= gcn;
+      czr ^= 1;
+      call ceval;
+      burn cres;
+      burn crh;
+      burn crk;
+      burn czr;
+      burn cx
+    fi gce != N_ALIT;
+    rt ^= gca;
+    call refuse_at
+  fi gwr == 0;
+  burn gce;
+  burn gwr
+
+procedure grcopy
+  call gcsrc;
+  gck ^= rts[gct];
+  call gccopy;
+  burn gck;
+  burn gcs
+
+procedure grmark
+  gph ^= na[gpx];
+  gpf ^= gph;
+  if gph != 0 then
+    from gpf == gph do
+      skip
+    loop
+      gpa ^= nt[gpf];
+      vz ^= tid[gpa];
+      vrt ^= gpt;
+      call rsfind;
+      burn vrt;
+      burn vz;
+      gpc ^= vf == 0;
+      if gpc then
+        rt ^= gpa;
+        call refuse_at
+      fi gpc;
+      burn gpc;
+      gpm ^= grmk[vf - 1];
+      gpd ^= gpm != gpw;
+      if gpd then
+        rt ^= gpa;
+        call refuse_at
+      fi gpd;
+      burn gpd;
+      burn gpm;
+      grmk[vf - 1] ^= 1;
+      burn vf;
+      burn gpa;
+      gpa ^= nx[gpf];
+      burn gpf;
+      gpf <=> gpa
+    until gpf == 0
+  fi gph != 0;
+  burn gph
+
+procedure grbase
+  gcn ^= nb[gpx];
+  if gcn != 0 then
+    gct ^= gpt;
+    gca ^= nt[gpx];
+    call gcsrc;
+    gcs += 1;
+    grsx[grd] ^= gcs;
+    burn gcs;
+    burn gca;
+    burn gct
+  fi gcn != 0;
+  burn gcn
+
+procedure grpush
+  lim ^= grd + 1 >= GR_MAX;
+  if lim then
+    rt ^= ntok;
+    call refuse_at
+  fi lim;
+  burn lim;
+  gpa ^= nt[gpx];
+  gpc ^= tid[gpa];
+  gpm ^= ikind[gpc];
+  gph ^= ival[gpc];
+  gpf ^= gpm != K_STYPE || gph != gpt;
+  if gpf then
+    rt ^= gpa;
+    call refuse_at
+  fi gpf;
+  burn gpf;
+  burn gph;
+  burn gpm;
+  burn gpc;
+  burn gpa;
+  call grmark;
+  gpw ^= 1;
+  call grmark;
+  gpw ^= 1;
+  call grbase;
+  grsr[grd] ^= gpx;
+  grst[grd] ^= gpt;
+  grsb[grd] ^= gpb;
+  grd += 1;
+  burn gpx;
+  burn gpt;
+  burn gpb
+
+procedure grfind
+  gph ^= na[gfx];
+  gfn ^= gph;
+  if gph != 0 then
+    from gfn == gph do
+      skip
+    loop
+      gpa ^= nt[gfn];
+      gpm ^= tid[gpa];
+      burn gpa;
+      gpc ^= gpm == gfd && gfm == 0;
+      if gpc then
+        gfm ^= gfn
+      fi gpc;
+      burn gpc;
+      burn gpm;
+      gpa ^= nx[gfn];
+      burn gfn;
+      gfn <=> gpa
+    until gfn == 0
+  fi gph != 0;
+  burn gph
+
+procedure grscal
+  gfw ^= nk[gfv];
+  if gfw == N_RLIT then
+    rt ^= nt[gfx];
+    call refuse_at
+  fi gfw == N_RLIT;
+  burn gfw;
+  gwn ^= gfv;
+  call gwkind;
+  if gwr then
+    gwat ^= nt[gfx];
+    call crfold;
+    burn gwat
+  fi gwr;
+  burn gwr;
+  burn gwn;
+  cx ^= gfv;
+  czr ^= 1;
+  call cdeep;
+  osoft ^= 1;
+  call ceval2;
+  osoft ^= 1;
+  tyk ^= fty[gfi];
+  crt ^= nt[gfx];
+  call otyped;
+  burn ofail;
+  burn crt;
+  burn tyk;
+  ctl[gfo] ^= cres;
+  cth[gfo] ^= crh;
+  burn cres;
+  burn crh;
+  burn crk;
+  burn czr;
+  burn cx
+
+procedure grval
+  gfv ^= na[gfm];
+  if gfe == 1 then
+    call grscal
+  fi gfe == 1;
+  if gfe == 3 then
+    gfw ^= nk[gfv];
+    if gfw == N_RLIT then
+      gpx ^= gfv;
+      gpt ^= fsb[gfi];
+      gpb ^= gfo;
+      call grpush
+    else
+      gcn ^= gfv;
+      gct ^= fsb[gfi];
+      gcd ^= gfo;
+      gca ^= nt[gfx];
+      call grcopy;
+      burn gca;
+      burn gcd;
+      burn gct;
+      burn gcn
+    fi gfw == N_RLIT;
+    burn gfw
+  fi gfe == 3;
+  burn gfv
+
+procedure grinherit
+  gcs ^= grsx[grd - 1];
+  if gcs == 0 then
+    rt ^= nt[gfx];
+    call refuse_at
+  fi gcs == 0;
+  gcs -= 1;
+  gpa ^= fso[gfi];
+  gcs += gpa;
+  burn gpa;
+  gcd ^= gfo;
+  if gfe == 3 then
+    gpa ^= fsb[gfi];
+    gck ^= rts[gpa];
+    burn gpa
+  else
+    gck ^= 1
+  fi gfe == 3;
+  call gccopy;
+  burn gck;
+  burn gcd;
+  burn gcs
+
+procedure grone
+  gfi ^= rtf[gft];
+  gfi += gfk;
+  gfd ^= fid[gfi];
+  call grfind;
+  gfo ^= fso[gfi];
+  gfo += gfb;
+  gfe ^= fkd[gfi];
+  if gfm != 0 then
+    call grval
+  else
+    call grinherit
+  fi gfm != 0;
+  burn gfe;
+  burn gfo;
+  burn gfm;
+  burn gfd;
+  burn gfi
+
+procedure grstep
+  gfx ^= grsr[grd - 1];
+  gft ^= grst[grd - 1];
+  gfb ^= grsb[grd - 1];
+  gfk ^= grsk[grd - 1];
+  gfc ^= rtn[gft];
+  gfq ^= gfk == gfc;
+  if gfq then
+    grd -= 1;
+    grsr[grd] ^= gfx;
+    grst[grd] ^= gft;
+    grsb[grd] ^= gfb;
+    grsk[grd] ^= gfk;
+    gpa ^= grsx[grd];
+    grsx[grd] ^= gpa;
+    burn gpa
+  else
+    grsk[grd - 1] += 1;
+    call grone
+  fi gfq;
+  burn gfq;
+  burn gfc;
+  burn gfk;
+  burn gfb;
+  burn gft;
+  burn gfx
+
+procedure rcrecord
+  grv ^= na[gid];
+  grq ^= nk[grv];
+  if czi == 3 then
+    grtk ^= ny[gid];
+    grat ^= nt[gid];
+    grat -= 1
+  else
+    grtk ^= nt[grv];
+    grat ^= nt[grv]
+  fi czi == 3;
+  gri ^= tid[grtk];
+  grc ^= ikind[gri];
+  if grc != K_STYPE then
+    rt ^= grat;
+    call refuse_at
+  fi grc != K_STYPE;
+  burn grc;
+  grt ^= ival[gri];
+  burn gri;
+  grf ^= rta[grt];
+  if grf != 0 then
+    rt ^= grat;
+    call refuse_at
+  fi grf != 0;
+  burn grf;
+  burn grtk;
+  grb ^= nct2;
+  grc ^= rts[grt];
+  lim ^= nct2 + grc >= CT_MAX;
+  if lim then
+    rt ^= ntok;
+    call refuse_at
+  fi lim;
+  burn lim;
+  nct2 += grc;
+  burn grc;
+  if grq == N_RLIT then
+    gpx ^= grv;
+    gpt ^= grt;
+    gpb ^= grb;
+    call grpush;
+    from grk == 0 do
+      skip
+    loop
+      grk += 1;
+      call grstep
+    until grd == 0;
+    burn grk
+  else
+    gcn ^= grv;
+    gct ^= grt;
+    gcd ^= grb;
+    gca ^= grat;
+    call grcopy;
+    burn gca;
+    burn gcd;
+    burn gct;
+    burn gcn
+  fi grq == N_RLIT;
+  ikind[rid] ^= K_CREC;
+  ival[rid] ^= grb;
+  irt[rid] ^= grt;
+  burn grb;
+  burn grt;
+  burn grat;
+  burn grq;
+  burn grv

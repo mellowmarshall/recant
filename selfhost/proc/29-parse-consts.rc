@@ -35,13 +35,15 @@ procedure pcatype
     pvd += 1;
     call advance
   until cur != T_LB;
+  lrq ^= pvd == 0 && cur == C_NAME;
   pty ^= (cur >= T_BOOL && cur < T_BOOL + 9) * (cur - T_BOOL + 1);
-  if pty == 0 then
+  if pty == 0 && lrq == 0 then
     call refuse
-  fi pty == 0;
-  ny[sq] ^= pty;
+  fi pty == 0 && lrq == 0;
+  ny[sq] ^= pty + lrq * pp;
   burn pty;
-  nct[sq] ^= 1 + (pvd != 0);
+  nct[sq] ^= 1 + (pvd != 0) + 2 * lrq;
+  burn lrq;
   call advance;
   if pvd != 0 then
     from pvj == 0 do
@@ -124,7 +126,15 @@ procedure pcneed
     fi pvt;
     burn pvt
   else
-    call pexpr;
+    lrt ^= tc[pp + 1];
+    lrq ^= pvd == 0 && cur == C_NAME && lrt == T_LBR;
+    burn lrt;
+    if lrq then
+      call prlit
+    else
+      call pexpr
+    fi lrq;
+    burn lrq;
     call pcattach;
     burn res;
     pvs ^= 1

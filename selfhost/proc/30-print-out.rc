@@ -239,10 +239,10 @@ procedure wcasts
   loop
     xcn += 1;
     xck ^= nk[xcn];
-    if xck == N_CAST then
+    if xck == N_CAST || xck == N_RLIT then
       rt ^= nt[xcn];
       call refuse_at
-    fi xck == N_CAST;
+    fi xck == N_CAST || xck == N_RLIT;
     burn xck
   until xcn + 1 >= nn;
   burn xcn

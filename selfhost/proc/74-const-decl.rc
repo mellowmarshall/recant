@@ -33,18 +33,29 @@ procedure crange
 
 procedure rconst
   czi ^= nct[gid];
+  grv ^= na[gid];
+  grq ^= nk[grv];
+  burn grv;
+  grw2 ^= czi == 3 || (czi == 0 && grq == N_RLIT);
+  burn grq;
   if czi == 2 then
     call rcarr
   else
-    call rcalias;
-    if cal == 0 then
-      call rcscalar
-    fi cal == 0;
-    burn cal
+    if grw2 then
+      call rcrecord
+    else
+      call rcalias;
+      if cal == 0 then
+        call rcscalar
+      fi cal == 0;
+      burn cal
+    fi grw2
   fi czi == 2;
+  burn grw2;
   burn czi
 
 procedure rcscalar
+  call rcrzero;
   cx ^= na[gid];
   cqv ^= nk[cx];
   if cqv == N_ALIT then

@@ -124,22 +124,27 @@ procedure ctext4z
 procedure cname
   cid ^= tid[ctk];
   cki ^= ikind[cid];
-  if cki == K_CONST then
-    cpv ^= ival[cid];
-    cph2 ^= ivh[cid];
-    cpk ^= ict[cid];
-    if cex then
-      call cexact
-    fi cex;
-    call cpushv
+  call cpath;
+  if cki == K_CREC then
+    call cnrec
   else
-    call ctruth;
-    if cex then
-      call cpopv;
-      call cexact;
+    if cki == K_CONST then
+      cpv ^= ival[cid];
+      cph2 ^= ivh[cid];
+      cpk ^= ict[cid];
+      if cex then
+        call cexact
+      fi cex;
       call cpushv
-    fi cex
-  fi cki == K_CONST;
+    else
+      call ctruth;
+      if cex then
+        call cpopv;
+        call cexact;
+        call cpushv
+      fi cex
+    fi cki == K_CONST
+  fi cki == K_CREC;
   burn cki;
   burn cid
 

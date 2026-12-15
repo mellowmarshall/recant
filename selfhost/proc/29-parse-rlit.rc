@@ -1,0 +1,142 @@
+procedure lrpush
+  lim ^= lrd + 1 >= STK_MAX;
+  if lim then
+    call refuse
+  fi lim;
+  burn lim;
+  call new_node;
+  nk[sn] ^= N_RLIT;
+  nt[sn] ^= pp;
+  lrn[lrd] ^= sn;
+  lrd += 1;
+  burn sn;
+  call advance;
+  call advance
+
+procedure lrclose
+  call advance;
+  lrd -= 1;
+  lrx ^= lrn[lrd];
+  lrn[lrd] ^= lrx;
+  lry ^= lrl[lrd];
+  lrl[lrd] ^= lry;
+  burn lry;
+  if lrd != 0 then
+    lry ^= lrl[lrd - 1];
+    na[lry] ^= lrx;
+    burn lry
+  else
+    lrr0 ^= lrx
+  fi lrd != 0;
+  burn lrx;
+  burn lrst;
+  lrst ^= lrd != 0
+
+procedure lrbase
+  call advance;
+  call pexpr;
+  lrx ^= lrn[lrd - 1];
+  nb[lrx] ^= res;
+  burn lrx;
+  burn res;
+  if cur != T_RBR then
+    call refuse
+  fi cur != T_RBR;
+  call lrclose
+
+procedure lrlink
+  call new_node;
+  nk[sn] ^= N_RFLD;
+  nt[sn] ^= pp;
+  lrx ^= lrl[lrd - 1];
+  if lrx == 0 then
+    lry ^= lrn[lrd - 1];
+    na[lry] ^= sn;
+    burn lry
+  else
+    nx[lrx] ^= sn
+  fi lrx == 0;
+  lrl[lrd - 1] ^= lrx;
+  burn lrx;
+  lrl[lrd - 1] ^= sn;
+  lrf <=> sn
+
+procedure lrfield
+  call lrlink;
+  call advance;
+  lrc ^= cur == T_COLON;
+  if lrc then
+    call advance;
+    lrt ^= tc[pp + 1];
+    lrr ^= cur == C_NAME && lrt == T_LBR;
+    burn lrt;
+    if lrr then
+      call lrpush
+    else
+      if cur == T_LB then
+        lrx ^= lrn[lrd - 1];
+        rt ^= nt[lrx];
+        call refuse_at
+      fi cur == T_LB;
+      call pexpr;
+      na[lrf] ^= res;
+      burn res;
+      lrst ^= 1
+    fi lrr;
+    burn lrr
+  else
+    call new_node;
+    nk[sn] ^= N_NAME;
+    lrt ^= nt[lrf];
+    nt[sn] ^= lrt;
+    burn lrt;
+    na[lrf] ^= sn;
+    burn sn;
+    lrst ^= 1
+  fi lrc;
+  burn lrc;
+  burn lrf
+
+procedure lrstep
+  lrw ^= lrst == 0;
+  if lrw then
+    lra ^= (cur == T_RBR) + 2 * (cur == T_DOTDOT) + 3 * (cur == C_NAME);
+    if lra == 0 then
+      call refuse
+    fi lra == 0;
+    if lra == 1 then
+      call lrclose
+    fi lra == 1;
+    if lra == 2 then
+      call lrbase
+    fi lra == 2;
+    if lra == 3 then
+      call lrfield
+    fi lra == 3;
+    burn lra
+  else
+    lra ^= (cur == T_COMMA) + 2 * (cur == T_RBR);
+    if lra == 0 then
+      call refuse
+    fi lra == 0;
+    if lra == 1 then
+      call advance;
+      lrst ^= 1
+    fi lra == 1;
+    if lra == 2 then
+      call lrclose
+    fi lra == 2;
+    burn lra
+  fi lrw;
+  burn lrw
+
+procedure prlit
+  call lrpush;
+  from lrk == 0 do
+    skip
+  loop
+    lrk += 1;
+    call lrstep
+  until lrd == 0;
+  burn lrk;
+  res <=> lrr0

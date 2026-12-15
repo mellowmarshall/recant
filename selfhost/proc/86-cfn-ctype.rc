@@ -72,7 +72,10 @@ procedure oyname
   call oylook;
   burn oqi;
   if oyf2 != 0 then
-    oyc ^= oyt[oyf2 - 1]
+    oyc ^= oyt[oyf2 - 1];
+    gwq ^= nph[oyen];
+    call oypath;
+    burn gwq
   else
     oyk2 ^= ikind[oyx];
     oyd2 ^= ocst[oyx];
@@ -81,11 +84,29 @@ procedure oyname
     oyq ^= (czl == 4 && czv == PACK_TRUE) || (czl == 5 && czv == PACK_FALS && czh == 101);
     call ctext4z;
     burn ctk;
+    if oyd2 != 0 && oyk2 != K_CREC then
+      call oyrdecl
+    fi oyd2 != 0 && oyk2 != K_CREC;
+    gwq ^= nph[oyen];
+    if oyk2 != K_CREC && gwr == 0 then
+      call oypath
+    fi oyk2 != K_CREC && gwr == 0;
+    if oyk2 == K_CREC then
+      call oyrec
+    fi oyk2 == K_CREC;
+    if gwr then
+      oyc ^= gwq != 0;
+      if gwq == 0 then
+        call oyerr
+      fi gwq == 0
+    fi gwr;
+    burn gwq;
     if oyk2 == K_CONST then
       oyz3 ^= ict[oyx];
       oyc ^= (oyz3 >= 2) * oyz3;
       burn oyz3
-    else
+    fi oyk2 == K_CONST;
+    if oyk2 != K_CONST && oyk2 != K_CREC && gwr == 0 then
       if oyd2 != 0 then
         call oydecl
       else
@@ -95,7 +116,8 @@ procedure oyname
           call oyerr
         fi oyq && oyk2 == 0
       fi oyd2 != 0
-    fi oyk2 == K_CONST;
+    fi oyk2 != K_CONST && oyk2 != K_CREC && gwr == 0;
+    burn gwr;
     burn oyq;
     burn oyd2;
     burn oyk2

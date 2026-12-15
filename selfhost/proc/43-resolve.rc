@@ -20,15 +20,25 @@ procedure rexpr
   if rk == N_NAME && krq == 0 then
     rtok ^= nt[rnode];
     call rlook;
+    gwr ^= rkd == K_CREC;
     vb ^= nph[rnode];
     vb += rkd == K_REC || rkd == K_ARRAY || rkd == K_STYPE;
     burn rkd;
     burn rid;
-    if vb != 0 then
-      call rexpath
+    if gwr then
+      gwn ^= rnode;
+      gwat ^= rtok;
+      call crfold;
+      burn gwat;
+      burn gwn
     else
-      call rexname
-    fi vb != 0;
+      if vb != 0 then
+        call rexpath
+      else
+        call rexname
+      fi vb != 0
+    fi gwr;
+    burn gwr;
     burn vb;
     burn rtok
   fi rk == N_NAME && krq == 0;
@@ -71,6 +81,9 @@ procedure rexname
   burn rid
 
 procedure rupd
+  if rk == S_UPD then
+    call rcrroot
+  fi rk == S_UPD;
   if rk == S_UPD && krf == 0 then
     call rcreads
   fi rk == S_UPD && krf == 0;

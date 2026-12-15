@@ -119,6 +119,10 @@ procedure refuse
     dv += vo;
     burn vo
   fi pp == ntok && ntok != 0 && modern == 0;
+  if pp == ntok && bgeof != 0 && modern == 0 then
+    burn dv;
+    dv ^= bgeof
+  fi pp == ntok && bgeof != 0 && modern == 0;
   if pp == ntok && modern then
     dv += nsrc
   fi pp == ntok && modern;
@@ -128,6 +132,13 @@ procedure refuse
     dv ^= mbad - 1
   fi mrf;
   burn mrf;
+  call bgfix;
+  bgmr ^= bgse != 0 && bgse - 1 < dv;
+  if bgmr then
+    burn dv;
+    dv ^= bgse - 1
+  fi bgmr;
+  burn bgmr;
   if rzero != 0 then
     burn dv
   fi rzero != 0;

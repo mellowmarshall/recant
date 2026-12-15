@@ -144,8 +144,10 @@ procedure emit
   call init_wtext;
   call init_wrap_text;
   call init_cread_text;
+  call init_mem_text;
   call init_ops;
   call sbuild;
+  call fwcheck;
   qs ^= Q_PRAGMA;
   call cputs;
   qs ^= Q_DEFN;

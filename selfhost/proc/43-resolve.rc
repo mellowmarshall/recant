@@ -283,6 +283,9 @@ procedure rsimple
     burn rtok
   fi rk == S_CALL || rk == S_UNCALL;
   if rk >= S_BURN && rk <= S_OUT then
+    mqq ^= nfk[rnode];
+    mqpk ^= rk == S_IN && mqq >= 2;
+    burn mqq;
     rtok ^= nt[rnode];
     call rlook;
     vb ^= nph[rnode];
@@ -306,17 +309,22 @@ procedure rsimple
     fi rk == S_OUT;
     if rk == S_IN then
       tyk ^= vty[rv];
-      if tyk != 0 && tyk != 4 && tyk != 8 then
+      mqq ^= nfk[rnode];
+      mqk ^= (mqq == 0 && tyk != 0 && tyk != 4 && tyk != 8) || (mqq == 1 && (tyk == 5 || tyk == 9));
+      if mqk then
         rt ^= rtok;
         call tnote
-      fi tyk != 0 && tyk != 4 && tyk != 8;
+      fi mqk;
+      burn mqk;
+      burn mqq;
       burn tyk
     fi rk == S_IN;
     burn rv;
     burn rtok;
     rqn ^= rnode;
     rqw ^= rk != S_OUT;
-    call rnote
+    call rnote;
+    burn mqpk
   fi rk >= S_BURN && rk <= S_OUT;
   if rk == S_ASSERT then
     rwe ^= na[rnode];
@@ -442,6 +450,10 @@ procedure resolve
   call rframes;
   call pchecks;
   call tflush;
+  if mqr != 0 then
+    rt ^= mqr - 1;
+    call refuse_at
+  fi mqr != 0;
   if wmun != 0 then
     rt ^= wmun - 1;
     call refuse_at

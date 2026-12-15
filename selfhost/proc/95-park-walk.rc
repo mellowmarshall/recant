@@ -1,0 +1,228 @@
+procedure fwknow
+  fwy ^= fwf[fwx];
+  fwz ^= fwy == 0;
+  if fwz then
+    fwy ^= fwn[fwx]
+  fi fwz;
+  burn fwz
+
+procedure fwneed
+  call fwknow;
+  fwe ^= fwy != fwt && fwy != 4 && fwy != 0;
+  fwz ^= fwy == 0;
+  if fwz then
+    fwn[fwx] ^= fwt
+  fi fwz;
+  burn fwz;
+  burn fwy
+
+procedure fwfault
+  fwz ^= fwm == 0 || fwsite + 1 < fwm;
+  if fwz then
+    burn fwm;
+    fwm ^= fwsite + 1
+  fi fwz;
+  burn fwz
+
+procedure fwread
+  fwo ^= fwk[fwx];
+  if fwo != 0 then
+    fwt ^= 1;
+    call fwneed;
+    burn fwt;
+    if fwe then
+      call fwfault
+    fi fwe;
+    burn fwe
+  fi fwo != 0;
+  burn fwo
+
+procedure fwnode
+  ck3 ^= nk[cn];
+  fwb ^= na[cn];
+  if ck3 == N_NAME && fwb == 0 then
+    fwx ^= nv[cn];
+    call fwread;
+    burn fwx
+  fi ck3 == N_NAME && fwb == 0;
+  fwbad += (ck3 == N_NAME && fwb != 0) || (ck3 != N_NAME && ck3 != N_NUM && ck3 != N_UN && ck3 != N_BIN && ck3 != N_IDX && ck3 != N_CAST);
+  if (ck3 == N_UN || ck3 == N_BIN || ck3 == N_IDX || ck3 == N_CAST) && fwb != 0 then
+    cie ^= fwb;
+    call cpushi
+  fi (ck3 == N_UN || ck3 == N_BIN || ck3 == N_IDX || ck3 == N_CAST) && fwb != 0;
+  burn fwb;
+  fwb ^= nb[cn];
+  if ck3 == N_BIN && fwb != 0 then
+    cie ^= fwb;
+    call cpushi
+  fi ck3 == N_BIN && fwb != 0;
+  burn fwb;
+  burn ck3
+
+procedure fwexpr
+  if fwa != 0 then
+    cie ^= fwa;
+    call cpushi;
+    from fwdn == 0 do
+      skip
+    loop
+      fwdn += 1;
+      csp -= 1;
+      cit ^= ces[csp];
+      ces[csp] ^= cit;
+      cn ^= cit >> 1;
+      burn cit;
+      call fwnode;
+      burn cn
+    until csp == 0;
+    burn fwdn
+  fi fwa != 0;
+  burn fwa
+
+procedure fwsimple
+  fwsite ^= nst[rnode];
+  fwx ^= nv[rnode];
+  fwq ^= nfk[rnode];
+  if rk != S_IN || fwq <= 1 then
+    call fwread
+  else
+    fwt ^= (fwq <= 3) + (fwq == 4) * 2 + (fwq == 5) * 3;
+    call fwneed;
+    burn fwt;
+    if fwe then
+      call fwfault
+    fi fwe;
+    burn fwe;
+    fwg ^= fwf[fwx];
+    fwf[fwx] ^= fwg;
+    burn fwg;
+    fwf[fwx] ^= (fwq == 2) * 2 + (fwq == 3) * 3 + (fwq >= 4)
+  fi rk != S_IN || fwq <= 1;
+  burn fwq;
+  burn fwx;
+  burn fwsite
+
+procedure fwupd
+  fwsite ^= nst[rnode];
+  fwa ^= na[rnode];
+  call fwexpr;
+  fwa ^= nb[rnode];
+  call fwexpr;
+  burn fwsite
+
+procedure fwcall1
+  fwx ^= fwl[fwi];
+  fwa ^= fsn[fwh * FK_MAX + fwi];
+  fwb ^= fsg[fwh * FK_MAX + fwi];
+  if fwu then
+    fwa <=> fwb
+  fi fwu;
+  if fwa != 0 then
+    fwt ^= fwa;
+    call fwneed;
+    burn fwt
+  fi fwa != 0;
+  fwv += fwe;
+  if fwe == 0 && fwb != 0 then
+    fwg ^= fwf[fwx];
+    fwf[fwx] ^= fwg;
+    burn fwg;
+    fwf[fwx] ^= fwb
+  fi fwe == 0 && fwb != 0;
+  burn fwe;
+  burn fwb;
+  burn fwa;
+  burn fwx
+
+procedure fwcall
+  fwsite ^= nst[rnode];
+  fwa ^= na[rnode];
+  if fwa != 0 then
+    zfc ^= nv[rnode];
+    zfl ^= fwa;
+    call sfind;
+    fwh ^= npr + zfs;
+    burn zfs;
+    burn zfl;
+    burn zfc
+  else
+    fwh ^= nv[rnode]
+  fi fwa != 0;
+  burn fwa;
+  fwu ^= rk == S_UNCALL;
+  from fwi == 0 do
+    skip
+  loop
+    call fwcall1;
+    fwi += 1
+  until fwi == fwc;
+  burn fwi;
+  if fwv != 0 then
+    call fwfault
+  fi fwv != 0;
+  burn fwv;
+  burn fwu;
+  burn fwh;
+  burn fwsite
+
+procedure fwlocal
+  fwsite ^= nst[rnode];
+  fwx ^= nv[rnode];
+  call fwread;
+  burn fwx;
+  if rph == 0 then
+    fwa ^= na[rnode];
+    call fwexpr;
+    rwe ^= rnode;
+    rwq ^= 1;
+    call rpush;
+    rwe ^= nb[rnode];
+    call rpush
+  else
+    fwa ^= nd[rnode];
+    call fwexpr
+  fi rph == 0;
+  burn fwsite
+
+procedure fwstep
+  call rpop;
+  rk ^= nk[rnode];
+  if rph == 0 then
+    fwb ^= nx[rnode];
+    if fwb != 0 then
+      rwe ^= fwb;
+      call rpush
+    fi fwb != 0;
+    burn fwb
+  fi rph == 0;
+  if rk == S_UPD || rk == S_SWAP then
+    call fwupd
+  fi rk == S_UPD || rk == S_SWAP;
+  if rk == S_IF then
+    call fwif
+  fi rk == S_IF;
+  if rk == S_FROM then
+    call fwfrom
+  fi rk == S_FROM;
+  if rk == S_FOR then
+    call fwfor
+  fi rk == S_FOR;
+  if rk == S_LOCAL then
+    call fwlocal
+  fi rk == S_LOCAL;
+  if rk == S_CALL || rk == S_UNCALL then
+    call fwcall
+  fi rk == S_CALL || rk == S_UNCALL;
+  if rk >= S_BURN && rk <= S_OUT then
+    call fwsimple
+  fi rk >= S_BURN && rk <= S_OUT;
+  if rk == S_ASSERT then
+    fwa ^= na[rnode];
+    fwsite ^= nfs[fwa];
+    call fwexpr;
+    burn fwsite
+  fi rk == S_ASSERT;
+  fwbad += rk < S_UPD || rk > S_ASSERT;
+  burn rk;
+  burn rph;
+  burn rnode

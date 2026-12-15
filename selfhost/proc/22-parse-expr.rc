@@ -100,7 +100,12 @@ procedure xarg
     vsp += 1;
     wop ^= 1;
     vn ^= cur == C_NAME && vcm == 0;
+    mqk ^= cur == T_M;
     call advance;
+    if mqk && cur != T_LB then
+      call refuse
+    fi mqk && cur != T_LB;
+    burn mqk;
     if vn then
       call pseg;
       nph[sn] ^= zph;

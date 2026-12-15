@@ -1,0 +1,14 @@
+const FK_MAX = 64
+const FS_MAX = 65536
+const FD_MAX = 8192
+
+array nst[NODE_MAX]
+array fwk[SLOT_MAX + PAR_MAX]
+array fwf[SLOT_MAX]
+array fwn[SLOT_MAX]
+array fwl[FK_MAX]
+array fsn[FS_MAX]
+array fsg[FS_MAX]
+array fws[FD_MAX]
+
+fwc fwd fwm fwp fwbad fwi fwj fwx fwy fwz fwq fwt fwe fwg fwh fwo fwv fwu fwr fwch fwmain fwinst fwsite fwn0 fwk0 fwa fwb fwlo fwcs fwdn fwsp fwlm fwpn fwkd fwpc fwbo

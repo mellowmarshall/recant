@@ -64,37 +64,48 @@ procedure rpname
     rqn ^= rpn;
     rqw ^= rwr;
     call rnote
-  else
-    call rlook;
-    if rkd != K_ARRAY then
-      rt ^= rtok;
-      call refuse_at
-    fi rkd != K_ARRAY;
-    rv ^= ival[rid];
-    nv[rpn] ^= rv;
-    apz ^= iap[rid];
-    burn rv;
-    rv ^= ilen[rid];
-    nw[rpn] ^= rv;
-    burn rv;
-    tyk ^= ity[rid];
-    ny[rpn] ^= tyk;
-    burn tyk;
-    burn rkd;
-    burn rid;
-    npa[rpn] ^= apz;
-    if apz then
-      rqn ^= rpn;
-      rqw ^= rwr;
-      call rnote
-    fi apz;
-    burn apz;
-    zrq ^= nv[gid];
-    pmem[zrq] += 1;
-    burn zrq;
-    rwe ^= na[rpn];
-    call rpush
-  fi rpk == N_NAME
+  fi rpk == N_NAME;
+  mqq ^= tc[rtok];
+  mqk ^= mqq == T_M;
+  burn mqq;
+  if rpk != N_NAME && mqk then
+    call rmem
+  fi rpk != N_NAME && mqk;
+  if rpk != N_NAME && !mqk then
+    call rpidx
+  fi rpk != N_NAME && !mqk;
+  burn mqk
+
+procedure rpidx
+  call rlook;
+  if rkd != K_ARRAY then
+    rt ^= rtok;
+    call refuse_at
+  fi rkd != K_ARRAY;
+  rv ^= ival[rid];
+  nv[rpn] ^= rv;
+  apz ^= iap[rid];
+  burn rv;
+  rv ^= ilen[rid];
+  nw[rpn] ^= rv;
+  burn rv;
+  tyk ^= ity[rid];
+  ny[rpn] ^= tyk;
+  burn tyk;
+  burn rkd;
+  burn rid;
+  npa[rpn] ^= apz;
+  if apz then
+    rqn ^= rpn;
+    rqw ^= rwr;
+    call rnote
+  fi apz;
+  burn apz;
+  zrq ^= nv[gid];
+  pmem[zrq] += 1;
+  burn zrq;
+  rwe ^= na[rpn];
+  call rpush
 
 procedure rslot
   lim ^= nslot + 1 >= SLOT_MAX;

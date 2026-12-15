@@ -22,6 +22,7 @@ procedure rapar
   apt ^= parr[npr];
   parr[npr] += apt == 0;
   burn apt;
+  marr += 1;
   npar += 1
 
 procedure rcaname

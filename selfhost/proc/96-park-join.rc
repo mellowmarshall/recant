@@ -1,0 +1,219 @@
+procedure fwsave
+  lim ^= (fwd + 1) * FK_MAX > FD_MAX;
+  if lim then
+    rt ^= fwp - 1;
+    call refuse_at
+  fi lim;
+  burn lim;
+  from fwi == 0 do
+    skip
+  loop
+    fwx ^= fwl[fwi];
+    fwg ^= fwf[fwx];
+    fws[fwd * FK_MAX + fwi] ^= fwg;
+    burn fwg;
+    burn fwx;
+    fwi += 1
+  until fwi == fwc;
+  burn fwi;
+  fwd += 1
+
+procedure fwload
+  from fwi == 0 do
+    skip
+  loop
+    fwx ^= fwl[fwi];
+    fwg ^= fwf[fwx];
+    fwf[fwx] ^= fwg;
+    burn fwg;
+    fwg ^= fws[fwlo * FK_MAX + fwi];
+    fwf[fwx] ^= fwg;
+    burn fwg;
+    burn fwx;
+    fwi += 1
+  until fwi == fwc;
+  burn fwi
+
+procedure fwdrop
+  fwd -= 1;
+  from fwi == 0 do
+    skip
+  loop
+    fwg ^= fws[fwd * FK_MAX + fwi];
+    fws[fwd * FK_MAX + fwi] ^= fwg;
+    burn fwg;
+    fwi += 1
+  until fwi == fwc;
+  burn fwi
+
+procedure fwsame1
+  fwx ^= fwl[fwi];
+  fwa ^= fws[fwlo * FK_MAX + fwi];
+  fwb ^= fwf[fwx];
+  fwk0 ^= fwa;
+  fwz ^= fwa == 0;
+  if fwz then
+    fwk0 ^= fwn[fwx]
+  fi fwz;
+  burn fwz;
+  fwn0 ^= fwb;
+  fwz ^= fwb == 0;
+  if fwz then
+    fwn0 ^= fwn[fwx]
+  fi fwz;
+  burn fwz;
+  fwe ^= !(fwa == fwb || fwk0 == fwn0 || fwk0 == 4 || fwn0 == 4 || fwk0 == 0 || fwn0 == 0);
+  fwz ^= fwa != fwb && fwk0 == 0 && fwn0 != 0 && fwn0 != 4;
+  if fwz then
+    fwn[fwx] ^= fwn0
+  fi fwz;
+  burn fwz;
+  fwz ^= fwa != fwb && fwn0 == 0 && fwk0 != 0 && fwk0 != 4;
+  if fwz then
+    fwn[fwx] ^= fwk0
+  fi fwz;
+  burn fwz;
+  fwv += fwe;
+  if fwe && fwlm then
+    fws[fwlo * FK_MAX + fwi] ^= fwa;
+    fws[fwlo * FK_MAX + fwi] ^= 4
+  fi fwe && fwlm;
+  burn fwe;
+  burn fwn0;
+  burn fwk0;
+  burn fwb;
+  burn fwa;
+  burn fwx
+
+procedure fwjoin
+  from fwi == 0 do
+    skip
+  loop
+    call fwsame1;
+    fwi += 1
+  until fwi == fwc;
+  burn fwi;
+  if fwv != 0 then
+    call fwfault
+  fi fwv != 0;
+  burn fwv
+
+procedure fwif
+  if rph == 0 then
+    fwa ^= na[rnode];
+    fwsite ^= nfs[fwa];
+    call fwexpr;
+    burn fwsite;
+    call fwsave;
+    rwe ^= rnode;
+    rwq ^= 1;
+    call rpush;
+    fwb ^= nc[rnode];
+    if fwb != 0 then
+      rwe ^= fwb;
+      call rpush
+    fi fwb != 0;
+    burn fwb
+  fi rph == 0;
+  if rph == 1 then
+    call fwsave;
+    fwlo ^= fwd - 2;
+    call fwload;
+    burn fwlo;
+    rwe ^= rnode;
+    rwq ^= 2;
+    call rpush;
+    rwe ^= nb[rnode];
+    call rpush
+  fi rph == 1;
+  if rph == 2 then
+    call fwexit;
+    fwsite ^= nfs[fwa];
+    burn fwa;
+    fwlo ^= fwd - 1;
+    fwlm ^= 1;
+    call fwjoin;
+    burn fwlm;
+    call fwload;
+    burn fwlo;
+    call fwdrop;
+    call fwdrop;
+    call fwexit;
+    call fwexpr;
+    burn fwsite
+  fi rph == 2
+
+procedure fwexit
+  fwa ^= nd[rnode];
+  fwz ^= fwa == 0;
+  if fwz then
+    fwa ^= na[rnode]
+  fi fwz;
+  burn fwz
+
+procedure fwfrom
+  if rph == 0 then
+    call fwsave;
+    fwa ^= na[rnode];
+    fwsite ^= nfs[fwa];
+    call fwexpr;
+    burn fwsite;
+    rwe ^= rnode;
+    rwq ^= 1;
+    call rpush;
+    fwb ^= nb[rnode];
+    if fwb != 0 then
+      rwe ^= fwb;
+      call rpush
+    fi fwb != 0;
+    burn fwb
+  fi rph == 0;
+  if rph == 1 then
+    fwa ^= nd[rnode];
+    fwsite ^= nfs[fwa];
+    call fwexpr;
+    burn fwsite;
+    call fwsave;
+    rwe ^= rnode;
+    rwq ^= 2;
+    call rpush;
+    fwb ^= nc[rnode];
+    if fwb != 0 then
+      rwe ^= fwb;
+      call rpush
+    fi fwb != 0;
+    burn fwb
+  fi rph == 1;
+  if rph == 2 then
+    fwa ^= na[rnode];
+    fwsite ^= nfs[fwa];
+    burn fwa;
+    fwlo ^= fwd - 2;
+    call fwjoin;
+    burn fwlo;
+    burn fwsite;
+    fwlo ^= fwd - 1;
+    call fwload;
+    burn fwlo;
+    call fwdrop;
+    call fwdrop
+  fi rph == 2
+
+procedure fwfor
+  if rph == 0 then
+    call fwsave;
+    rwe ^= rnode;
+    rwq ^= 1;
+    call rpush;
+    rwe ^= nc[rnode];
+    call rpush
+  else
+    fwa ^= na[rnode];
+    fwsite ^= nfs[fwa];
+    burn fwa;
+    fwlo ^= fwd - 1;
+    call fwjoin;
+    burn fwlo;
+    burn fwsite;
+    call fwdrop
+  fi rph == 0

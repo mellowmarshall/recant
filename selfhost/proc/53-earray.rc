@@ -52,9 +52,7 @@ procedure emxor
   else
     qs ^= Q_SEMI;
     call cputs;
-    ebn ^= nw[eb2];
-    ebe ^= Q_UEND;
-    call ebline;
+    call emlo;
     ebs ^= nv[eb2];
     call eaddr;
     burn ebs;
@@ -62,9 +60,7 @@ procedure emxor
     call cvn;
     qs ^= Q_MX;
     call cputs;
-    ebn ^= nw[eb2];
-    ebe ^= Q_BEND;
-    call ebline
+    call emhi
   fi rph == 0
 
 procedure earrupd
@@ -173,17 +169,13 @@ procedure eswap
       else
         qs ^= Q_SEMI;
         call cputs;
-        ebn ^= nw[eb2];
-        ebe ^= Q_UEND;
-        call ebline;
+        call emlo;
         exi ^= nv[ea];
         ebs ^= nv[eb2];
         call eexch;
         burn ebs;
         burn exi;
-        ebn ^= nw[eb2];
-        ebe ^= Q_BEND;
-        call ebline
+        call emhi
       fi x8w
     fi rph == 0;
     burn x8w

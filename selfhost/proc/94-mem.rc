@@ -1,0 +1,83 @@
+procedure rmem
+  if msize != 0 || marr != 0 then
+    rt ^= rtok;
+    call tnote
+  fi msize != 0 || marr != 0;
+  mqq ^= mqw != 0 && (mqr == 0 || rtok + 1 < mqr);
+  if mqq then
+    burn mqr;
+    mqr ^= rtok + 1
+  fi mqq;
+  burn mqq;
+  zrq ^= nv[gid];
+  pmem[zrq] += 1;
+  burn zrq;
+  rwe ^= na[rpn];
+  call rpush
+
+procedure emlo
+  mqq ^= nt[eb2];
+  mqk ^= tc[mqq];
+  burn mqq;
+  mqq ^= mqk;
+  burn mqk;
+  mqk ^= mqq == T_M;
+  burn mqq;
+  if !mqk then
+    ebn ^= nw[eb2];
+    ebe ^= Q_UEND;
+    call ebline
+  fi !mqk
+
+procedure emhi
+  if mqk then
+    qs ^= Q_RBR;
+    call cputs
+  else
+    ebn ^= nw[eb2];
+    ebe ^= Q_BEND;
+    call ebline
+  fi mqk;
+  burn mqk
+
+procedure eflag
+  mqq ^= nfk[rnode];
+  if mqq == 0 && !edir then
+    qs ^= Q_REQ;
+    call cputs;
+    env ^= nv[rnode];
+    call cnum;
+    qs ^= Q_REQ2;
+    call cputs;
+    env ^= nv[rnode];
+    call cvn;
+    qs ^= Q_IN;
+    call cputs
+  fi mqq == 0 && !edir;
+  if mqq == 1 && !edir then
+    env ^= nv[rnode];
+    call cvn;
+    qs ^= Q_IEND;
+    call cputs
+  fi mqq == 1 && !edir;
+  if mqq <= 1 && edir then
+    qs ^= Q_HOR;
+    call cputs
+  fi mqq <= 1 && edir;
+  if mqq == 3 || mqq == 5 then
+    qs ^= Q_REQ;
+    call cputs;
+    env ^= nv[rnode];
+    call cnum;
+    qs ^= Q_REQ2;
+    call cputs
+  fi mqq == 3 || mqq == 5;
+  burn mqq
+
+procedure init_mem_text
+  sl[158] ^= 18;
+  sw[736] ^= 0x5d205e3d;
+  sw[737] ^= 0x2072635f;
+  sw[738] ^= 0x696e5f65;
+  sw[739] ^= 0x6e642829;
+  sw[740] ^= 0x3b0a0000

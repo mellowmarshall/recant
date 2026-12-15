@@ -254,10 +254,10 @@ procedure esimple
     qs ^= Q_CF + ((rk == S_UNCALL) ^ edir);
     call cputs
   fi rk == S_CALL || rk == S_UNCALL;
-  if rk >= S_BURN && rk <= S_OUT && edir then
+  if rk >= S_BURN && rk <= S_OUT && rk != S_IN && edir then
     qs ^= Q_HOR;
     call cputs
-  fi rk >= S_BURN && rk <= S_OUT && edir;
+  fi rk >= S_BURN && rk <= S_OUT && rk != S_IN && edir;
   if rk == S_BURN && !edir then
     env ^= nv[rnode];
     call cvn;
@@ -274,18 +274,9 @@ procedure esimple
     burn x8w;
     burn x8c
   fi rk == S_BURN && !edir;
-  if rk == S_IN && !edir then
-    qs ^= Q_REQ;
-    call cputs;
-    env ^= nv[rnode];
-    call cnum;
-    qs ^= Q_REQ2;
-    call cputs;
-    env ^= nv[rnode];
-    call cvn;
-    qs ^= Q_IN;
-    call cputs
-  fi rk == S_IN && !edir;
+  if rk == S_IN then
+    call eflag
+  fi rk == S_IN;
   if rk == S_OUT && !edir then
     qs ^= Q_OUT;
     call cputs;

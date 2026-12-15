@@ -1,0 +1,47 @@
+edition "2027"
+
+type Byte = u8
+type Word32 = u32
+type Count = Word32
+
+const TABLE: [u32; 4] = [3, 5, 7, 11]
+const SHIFT = len(TABLE) * 2
+const NEG = -1 as u64
+const LOW = 0x1_0000_0005 as u32
+const SMALL = 200 as i8
+const SMALL_BITS: u32 = SMALL as i32 as u32
+
+const fn mix(a: Byte, b: Byte) -> Word32 {
+  let c = (a ^ b) as u32
+  assert c < 256, "one byte"
+  (c << SHIFT) | len(TABLE)
+}
+
+const fn fold(v: u64) -> Byte {
+  ((v >> 32) as u32 ^ v as u32) as u8
+}
+
+const MIXED: Count = mix(0x0F, 0xF0)
+const FOLDED: Byte = fold(0x1234_5678_9ABC_DEF0)
+const assert MIXED == 0xFF04, "mix packs the byte above the table length"
+const assert FOLDED == 0x88
+const assert len(TABLE) == 4 && SMALL_BITS == 0xFFFF_FFC8
+
+out: Word32
+small: Byte
+wide: u64
+count: Count
+grid: [Byte; len(TABLE)]
+
+fn main() {
+  out += MIXED + LOW + SMALL_BITS
+  small ^= FOLDED
+  wide ^= NEG
+  for i in 0..len(TABLE) {
+    count += 1
+  }
+  grid[1] += FOLDED
+}
+
+// run: [0, 0, 0, 0, 0, 0, 0] m [0, 0, 0, 0] -> [65233, 136, 4294967295, 4294967295, 4, 0, 0] m [0, 136, 0, 0] with fuel 8 with budget 8
+// run: [7, 1, 2, 3, 9, 0, 0] m [1, 2, 3, 4] -> [65240, 137, 4294967293, 4294967292, 13, 0, 0] m [1, 138, 3, 4] with fuel 8 with budget 8

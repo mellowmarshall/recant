@@ -10,16 +10,23 @@ procedure ohas
     ohs[ohp] ^= oxv;
     oxk2 ^= nk[oxv];
     ohc += oxk2 == N_CALL;
+    ohcs += oxk2 == N_CAST;
     if oxk2 == N_NAME || oxk2 == N_IDX then
       call ohname
     fi oxk2 == N_NAME || oxk2 == N_IDX;
     ohx ^= na[oxv];
-    if oxk2 == N_UN || oxk2 == N_BIN || oxk2 == N_IDX then
+    if oxk2 == N_UN || oxk2 == N_BIN || oxk2 == N_IDX || oxk2 == N_CAST then
       ohs[ohp] ^= ohx;
       ohp += 1
-    fi oxk2 == N_UN || oxk2 == N_BIN || oxk2 == N_IDX;
+    fi oxk2 == N_UN || oxk2 == N_BIN || oxk2 == N_IDX || oxk2 == N_CAST;
     if oxk2 == N_CALL then
-      call ohargs
+      ctk ^= nt[oxv];
+      call olenq;
+      burn ctk;
+      if olq == 0 then
+        call ohargs
+      fi olq == 0;
+      burn olq
     fi oxk2 == N_CALL;
     burn ohx;
     ohx ^= nb[oxv];
@@ -146,6 +153,7 @@ procedure rfold
     call ohas;
     burn oxn;
     ofld2 ^= ofk2 == N_CALL || (ohc != 0 && oopn == 0);
+    burn ohcs;
     burn ohc;
     burn oopn
   fi ofq4;

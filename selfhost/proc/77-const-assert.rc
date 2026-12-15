@@ -1,0 +1,154 @@
+procedure pcassert
+  lim ^= ncas + 1 >= CAS_MAX;
+  if lim then
+    call refuse
+  fi lim;
+  burn lim;
+  nk[sq] ^= D_CASSERT;
+  nt[sq] ^= pp;
+  call advance;
+  call advance;
+  call pexpr;
+  na[sq] ^= res;
+  burn res;
+  pzs ^= cur == T_COMMA;
+  if pzs then
+    call advance;
+    pzk ^= tk[pp];
+    if pzk != K_STRING then
+      call refuse
+    fi pzk != K_STRING;
+    burn pzk;
+    call advance
+  fi pzs;
+  burn pzs
+
+procedure mcassert
+  call mcopy;
+  call mcopy;
+  call mexpr;
+  mcs ^= mk == T_COMMA;
+  if mcs then
+    call mcopy;
+    mv ^= tk[mi];
+    if mv != K_STRING then
+      call mfail
+    fi mv != K_STRING;
+    burn mv;
+    call mcopy
+  fi mcs;
+  burn mcs
+
+procedure caseval
+  cav1 <=> ospd;
+  cav2 <=> ospz;
+  osoft ^= 1;
+  oxn ^= na[cax];
+  call oeval;
+  burn oxn;
+  osoft ^= 1;
+  cfl ^= ospd != 0 || ospz != 0;
+  if cfl == 0 then
+    caz ^= oal == 0 && oah == 0;
+    if caz then
+      oet ^= oye1;
+      call ofail1;
+      burn oet;
+      burn ofail
+    fi caz;
+    burn caz;
+    call oclra
+  fi cfl == 0;
+  burn cfl;
+  cam ^= cav1 != 0 && (ospd == 0 || cav1 < ospd);
+  if cam then
+    burn ospd;
+    ospd ^= cav1
+  fi cam;
+  burn cam;
+  burn cav1;
+  if cav2 then
+    burn ospz;
+    ospz ^= 1
+  fi cav2;
+  burn cav2
+
+procedure rcassert
+  oyx0 ^= na[cax];
+  oye1 ^= nt[cax];
+  call oyexpr;
+  burn oyx0;
+  caz ^= oyer == 0 && oyc >= 3;
+  if caz then
+    call oyerr
+  fi caz;
+  burn caz;
+  burn oyc;
+  cav ^= oyer == 0;
+  if cav then
+    call caseval
+  else
+    cam ^= ospd == 0 || oyer < ospd;
+    if cam then
+      burn ospd;
+      ospd ^= oyer
+    fi cam;
+    burn cam
+  fi cav;
+  burn cav;
+  burn oyer;
+  burn oye1
+
+procedure rasserts
+  if ncas != 0 then
+    from cai == 0 do
+      skip
+    loop
+      cax ^= cas[cai];
+      call rcassert;
+      burn cax;
+      cai += 1
+    until cai == ncas;
+    burn cai
+  fi ncas != 0
+
+procedure pfassert
+  nk[osn] ^= F_ASSERT;
+  nt[osn] ^= pp;
+  call advance;
+  call pexpr;
+  na[osn] ^= res;
+  burn res;
+  pzs ^= cur == T_COMMA;
+  if pzs then
+    call advance;
+    pzk ^= tk[pp];
+    if pzk != K_STRING then
+      call refuse
+    fi pzk != K_STRING;
+    burn pzk;
+    call advance
+  fi pzs;
+  burn pzs
+
+procedure oyassert
+  oyx0 ^= na[oyws];
+  call oyexpr;
+  caz ^= oyer == 0 && oyc >= 3;
+  if caz then
+    call oyerr
+  fi caz;
+  burn caz;
+  burn oyc;
+  burn oyx0
+
+procedure oassert
+  call opopa;
+  caz ^= oal == 0 && oah == 0 && oak != 12;
+  if caz then
+    oet ^= nt[ozn];
+    call ofail1;
+    burn oet
+  fi caz;
+  burn caz;
+  call oclra

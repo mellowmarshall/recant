@@ -64,6 +64,7 @@ procedure rcscalar
   call ohas;
   burn oxn;
   burn oopn;
+  burn ohcs;
   burn cx;
   tyk ^= ny[gid];
   if czi then

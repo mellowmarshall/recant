@@ -233,7 +233,26 @@ procedure wstep
   burn wph;
   burn wnode
 
+procedure wcasts
+  from xcn == 0 do
+    skip
+  loop
+    xcn += 1;
+    xck ^= nk[xcn];
+    if xck == N_CAST then
+      rt ^= nt[xcn];
+      call refuse_at
+    fi xck == N_CAST;
+    burn xck
+  until xcn + 1 >= nn;
+  burn xcn
+
 procedure print
+  if hnd != 0 || ncas != 0 then
+    rt ^= ntok;
+    call refuse_at
+  fi hnd != 0 || ncas != 0;
+  call wcasts;
   call ptyped;
   we ^= gh;
   call wpush;

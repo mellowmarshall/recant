@@ -90,7 +90,16 @@ procedure oyeleaf
     call oyname;
     call oypusht
   fi oyek == N_NAME;
-  if oyek == N_UN || oyek == N_BIN || oyek == N_CALL then
+  if oyek == N_CALL then
+    ctk ^= oye1;
+    call olenq;
+    burn ctk
+  fi oyek == N_CALL;
+  if olq then
+    call oylen;
+    call oypusht
+  fi olq;
+  if (oyek == N_UN || oyek == N_BIN || oyek == N_CALL || oyek == N_CAST) && olq == 0 then
     oxq[oxqp] ^= oyen * 4 + 1;
     oxqp += 1;
     if oyek == N_BIN then
@@ -107,11 +116,41 @@ procedure oyeleaf
       oxqp += 1
     fi oyek == N_CALL;
     burn oyz4
-  fi oyek == N_UN || oyek == N_BIN || oyek == N_CALL;
-  if oyek == N_IDX || oyek > N_CALL then
+  fi (oyek == N_UN || oyek == N_BIN || oyek == N_CALL || oyek == N_CAST) && olq == 0;
+  burn olq;
+  if oyek == N_IDX || (oyek > N_CALL && oyek != N_CAST) then
     rt ^= oye1;
     call refuse_at
-  fi oyek == N_IDX || oyek > N_CALL
+  fi oyek == N_IDX || (oyek > N_CALL && oyek != N_CAST)
+
+procedure oylen
+  oln ^= nd[oyen];
+  olx ^= na[oyen];
+  olk2 ^= nk[olx];
+  olp2 ^= nph[olx];
+  olpo ^= nos[olx];
+  olt ^= nt[olx];
+  oyx ^= tid[olt];
+  oqi ^= oyx;
+  call oylook;
+  burn oqi;
+  olki ^= ikind[oyx];
+  olse ^= osee[oyx];
+  olg ^= oln == 1 && olk2 == N_NAME && olp2 == 0 && olpo == 0 && oyf2 == 0 && (olki == K_CARR || olki == K_ARRAY || (olki == 0 && olse == 1));
+  burn olse;
+  if olg == 0 then
+    call oyerr
+  fi olg == 0;
+  burn olg;
+  burn olki;
+  burn oyf2;
+  burn oyx;
+  burn olt;
+  burn olpo;
+  burn olp2;
+  burn olk2;
+  burn olx;
+  burn oln
 
 procedure oyecall
   oyz5 ^= tid[oye1];
@@ -146,6 +185,13 @@ procedure oyenode
     call oypusht
   fi oyek == N_BIN;
   burn oyop;
+  if oyek == N_CAST then
+    call oypopt;
+    burn oyc;
+    oyc ^= ny[oyen];
+    oyc += 1;
+    call oypusht
+  fi oyek == N_CAST;
   if oyek == N_CALL then
     call oyecall2
   fi oyek == N_CALL

@@ -121,13 +121,17 @@ procedure marray
 
 procedure mconst
   mdk ^= tc[mi + 1];
-  mcq ^= mdk == T_FN;
+  mcq ^= (mdk == T_FN) + 2 * (mdk == T_ASSERT);
   burn mdk;
-  if mcq then
+  if mcq == 1 then
     call mcfcopy
-  else
+  fi mcq == 1;
+  if mcq == 2 then
+    call mcassert
+  fi mcq == 2;
+  if mcq == 0 then
     call mcplain
-  fi mcq;
+  fi mcq == 0;
   burn mcq
 
 procedure mcplain

@@ -41,6 +41,7 @@ procedure cidxpush
   call cpushi
 
 procedure cidx
+  krtb += 1;
   call cpopv;
   cid ^= tid[ctk];
   cki ^= ikind[cid];

@@ -7,9 +7,21 @@ procedure estmt
     fi enx != 0;
     burn enx
   fi rph == 0 && edir == 0;
-  if rk == S_UPD then
+  kra ^= ncr[rnode];
+  krq ^= rk == S_UPD && kra != 0 && rph == 0;
+  krz ^= rk == S_UPD && kra != 0 && rph == 15;
+  burn kra;
+  if krq then
+    call ecrpush
+  fi krq;
+  if krz then
+    rph ^= 15
+  fi krz;
+  if rk == S_UPD && !krq then
     call eupd
-  fi rk == S_UPD;
+  fi rk == S_UPD && !krq;
+  burn krz;
+  burn krq;
   if rk == S_SWAP then
     call eswap
   fi rk == S_SWAP;
@@ -40,11 +52,17 @@ procedure estmt
 procedure estep
   call rpop;
   rk ^= nk[rnode];
-  if rk <= N_IDX then
-    call eexpr
+  krg ^= rk == N_NAME && rph >= 8;
+  if krg then
+    call ecread
   else
-    call estmt
-  fi rk <= N_IDX;
+    if rk <= N_IDX then
+      call eexpr
+    else
+      call estmt
+    fi rk <= N_IDX
+  fi krg;
+  burn krg;
   burn rk;
   burn rph;
   burn rnode
@@ -125,6 +143,7 @@ procedure emit
   call init_ctext;
   call init_wtext;
   call init_wrap_text;
+  call init_cread_text;
   call init_ops;
   call sbuild;
   qs ^= Q_PRAGMA;

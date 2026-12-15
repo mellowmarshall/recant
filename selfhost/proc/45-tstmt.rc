@@ -156,6 +156,7 @@ procedure tupd
     tx ^= na[trh];
     call tindex
   fi trk == N_IDX;
+  call tcrself;
   if trk == N_NAME && rk == S_SWAP then
     tyn ^= nv[trh];
     terr ^= tyn == txs;

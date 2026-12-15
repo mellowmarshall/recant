@@ -12,7 +12,12 @@ procedure rexpr
     burn ofv;
     burn ut
   fi rk == N_NUM;
-  if rk == N_NAME then
+  krq ^= na[rnode];
+  if rk == N_NAME && krq != 0 then
+    rwe ^= krq;
+    call rpush
+  fi rk == N_NAME && krq != 0;
+  if rk == N_NAME && krq == 0 then
     rtok ^= nt[rnode];
     call rlook;
     vb ^= nph[rnode];
@@ -26,7 +31,8 @@ procedure rexpr
     fi vb != 0;
     burn vb;
     burn rtok
-  fi rk == N_NAME;
+  fi rk == N_NAME && krq == 0;
+  burn krq;
   if rk == N_IDX then
     call rcidx
   fi rk == N_IDX;
@@ -65,6 +71,9 @@ procedure rexname
   burn rid
 
 procedure rupd
+  if rk == S_UPD && krf == 0 then
+    call rcreads
+  fi rk == S_UPD && krf == 0;
   rpn ^= na[rnode];
   rpk2 ^= nk[rpn];
   if rpk2 == N_IDX then
@@ -174,12 +183,16 @@ procedure rfor
     call rbind;
     call cbtype;
     call rfidx;
+    krf += 1;
+    call rforbeg;
     rwe ^= rnode;
     rwq ^= 1;
     call rpush;
     rwe ^= nc[rnode];
     call rpush
   else
+    call rforend;
+    krf -= 1;
     call rfidx;
     call runbind
   fi rph == 0

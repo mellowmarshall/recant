@@ -2,6 +2,7 @@ use crate::selfhost_cgen::refuse_all;
 use crate::selfhost_emit::{emitted, exec, native};
 use crate::support::{Temp, recant};
 use recant_cli::exit::Exit;
+use std::path::Path;
 
 const H: &str = "a b c d\n";
 
@@ -21,11 +22,15 @@ fn rust(path: &str, args: &[&str]) -> (bool, String) {
 
 fn runs_match(src: &str) -> usize {
     let f = Temp::with("mempark.rc", src);
-    let checked = recant(&["check".as_ref(), f.path().as_os_str()]);
+    file_runs_match(f.path(), src)
+}
+
+pub(crate) fn file_runs_match(f: &Path, src: &str) -> usize {
+    let checked = recant(&["check".as_ref(), f.as_os_str()]);
     assert_eq!(checked.code, Exit::Ok, "{src}: {checked:?}");
-    let part = emitted(f.path()).unwrap_or_else(|| panic!("stage 1 refuses {src}"));
+    let part = emitted(f).unwrap_or_else(|| panic!("stage 1 refuses {src}"));
     let n = native(&part);
-    let path = f.path().to_str().expect("path");
+    let path = f.to_str().expect("path");
     let vars = recant(&["mir", path]).out;
     let width = vars.lines().next().expect("vars").split(' ').count() - 1;
     let mut compared = 0;

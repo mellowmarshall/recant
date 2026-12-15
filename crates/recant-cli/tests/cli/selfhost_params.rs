@@ -2,6 +2,7 @@ use crate::selfhost::{Main, run, stage1};
 use crate::selfhost_emit::{emitted, exec, native};
 use crate::support::{Temp, recant};
 use recant_cli::exit::Exit;
+use std::path::Path;
 
 const NESTED: &str = "x y z w
 
@@ -144,7 +145,11 @@ pub(crate) fn marked(src: &str) -> (String, usize) {
 
 pub(crate) fn refused_at(src: &str) -> Option<usize> {
     let f = Temp::with("refused.rc", src);
-    let o = run(stage1(Main::Emit), f.path());
+    file_refused_at(f.path())
+}
+
+pub(crate) fn file_refused_at(f: &Path) -> Option<usize> {
+    let o = run(stage1(Main::Emit), f);
     let out = String::from_utf8_lossy(&o.stdout);
     let at = out.strip_prefix("refused ")?.trim_end();
     Some(at.parse().expect("an offset"))
@@ -152,7 +157,11 @@ pub(crate) fn refused_at(src: &str) -> Option<usize> {
 
 pub(crate) fn first_diagnostic(src: &str) -> Option<usize> {
     let f = Temp::with("checked.rc", src);
-    let r = recant(&["check".as_ref(), f.path().as_os_str()]);
+    file_diagnostic(f.path(), src)
+}
+
+pub(crate) fn file_diagnostic(f: &Path, src: &str) -> Option<usize> {
+    let r = recant(&["check".as_ref(), f.as_os_str()]);
     if r.code == Exit::Ok {
         return None;
     }

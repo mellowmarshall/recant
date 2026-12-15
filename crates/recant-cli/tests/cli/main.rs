@@ -224,6 +224,7 @@ mod selfhost_params;
 mod selfhost_records;
 mod selfhost_types;
 mod selfhost_wide;
+mod selfhost_wide_loops;
 mod selfhost_with;
 mod ship_select;
 mod short_stores;

@@ -151,6 +151,10 @@ fn stage1_c_matches_the_run_lines_of_each_kind_of_program() {
         "spec/lang/examples/memory/burn.rc",
         "spec/lang/examples/loop_stops.rc",
         "spec/lang/io/stream.rc",
+        "spec/bench/wide64.rc",
+        "spec/lang/ed2027/wide_ops.rc",
+        "spec/lang/ed2027/wide_div_mul.rc",
+        "spec/lang/arithmetic/wide_lanes.rc",
     ] {
         let mut t = Tally::default();
         check(&root().join(k), &mut t);

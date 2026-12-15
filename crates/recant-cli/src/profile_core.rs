@@ -4,7 +4,14 @@
 //! compiled PISA-T program then runs from the same start store and input
 //! on the core model at the set's clock pick, in lockstep with the
 //! emulator there and back and traced forward to its `HALT`
-//! ([`crate::core_lockstep`], App 2's path).
+//! ([`crate::core_lockstep::summarized`], App 2's path with the tank
+//! summarized as the core runs).
+//!
+//! **Memory.** No figure keeps a row per cycle (#2137): the tank summary
+//! is made in two passes over the forward run
+//! (`recant_core_model::tank_stream`), and the lockstep check compares
+//! each instruction as it retires, so the run's memory does not grow with
+//! its length. `--steps` (default 1M instructions a leg) bounds its time.
 //!
 //! **Prices.** `recant_core_model::energy::Prices::at` the pick and corner
 //! of the stage-2 set that `--params` gives (default the 10 MHz set), read
@@ -43,13 +50,14 @@
 //! `--json` schema.
 
 use crate::args::RunOpts;
-use crate::core_lockstep::{self, CoreRun};
+use crate::core_lockstep::{self, Counted};
 use crate::exit::Exit;
 use crate::named_store::Set;
 use crate::profile::{Level, Profile, watched_input};
 use crate::profile_input::input_src;
 use crate::stages::{self, fail};
 use recant_core_model::energy::{Gating, Hold, Ledger, Prices, Tables};
+use recant_core_model::tank_stream::TankSummary;
 use recant_core_model::timing::Timing;
 use recant_core_model::uop::Class as Unit;
 use recant_emu::machine::Dir;
@@ -81,7 +89,8 @@ pub(crate) struct CoreLedger {
     pub(crate) profile: Profile,
     pub(crate) set: CoreSet,
     pub(crate) timing: Timing,
-    pub(crate) run: CoreRun,
+    pub(crate) run: Counted,
+    pub(crate) tank: TankSummary,
 }
 
 pub(crate) struct Row {
@@ -242,13 +251,14 @@ pub(crate) fn command(
     let timing = Timing::at(set.prices.hz).map_err(|e| fail(Exit::Internal, e))?;
     let mut m = b.load(&store, Dir::Forward);
     m.input.extend(input);
-    let (run, _) = core_lockstep::forward(m, timing, o.steps)
+    let (run, tank) = core_lockstep::summarized(m, timing, o.steps)
         .map_err(|e| fail(Exit::Internal, format!("{file}: the core: {e}")))?;
     let c = CoreLedger {
         profile,
         set,
         timing,
         run,
+        tank,
     };
     let text = match json {
         true => crate::profile_core_json::json(&c),

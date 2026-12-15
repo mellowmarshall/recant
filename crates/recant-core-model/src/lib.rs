@@ -63,5 +63,6 @@ pub mod report_front;
 pub mod sched;
 pub mod stop;
 pub mod tank;
+pub mod tank_stream;
 pub mod timing;
 pub mod uop;

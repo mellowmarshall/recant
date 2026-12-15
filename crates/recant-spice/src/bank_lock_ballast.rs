@@ -38,7 +38,55 @@ pub struct Planned {
     pub bits: u32,
 }
 
+/// A ballast plan made one cycle at a time: [`Ballast::plan`] for a
+/// stream of data loads whose highest load is known before the first.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Planner {
+    hi: f64,
+    lsb: f64,
+    step: f64,
+    c_gate: f64,
+    vdd: f64,
+    code: u64,
+    top: u64,
+}
+
+impl Planner {
+    /// The data load `c` of the next cycle: its loads and its enable
+    /// energy, J.
+    pub fn next(&mut self, c: f64) -> (Loads, f64) {
+        let next = ((self.hi - c) / self.lsb).round() as u64;
+        let toggled = (0..64)
+            .filter(|g| (self.code ^ next) >> g & 1 == 1)
+            .map(|g| (1u64 << g) as f64 * self.step)
+            .sum::<f64>();
+        let enable = toggled * 0.5 * self.c_gate * self.vdd * self.vdd;
+        self.top = self.top.max(next);
+        self.code = next;
+        ((c, next as f64 * self.lsb), enable)
+    }
+
+    /// Binary-weighted groups needed for the loads so far.
+    pub fn bits(&self) -> u32 {
+        64 - self.top.leading_zeros()
+    }
+}
+
 impl Ballast {
+    /// The planner of a stream of data loads whose highest is `hi`, with
+    /// stage `s` at swing `vdd`.
+    pub fn planner(self, hi: f64, s: &Stage, vdd: f64) -> Planner {
+        Planner {
+            hi,
+            lsb: f64::from(self.step) * s.c,
+            step: f64::from(self.step),
+            c_gate: s.c_gate,
+            vdd,
+            code: 0,
+            top: 0,
+        }
+    }
+
     /// The plan for the data loads `data` with stage `s` at swing `vdd`
     /// (`None`: no ballast).
     pub fn plan(b: Option<Ballast>, data: &[f64], s: &Stage, vdd: f64) -> Planned {
@@ -50,26 +98,12 @@ impl Ballast {
             };
         };
         let hi = data.iter().copied().fold(0.0, f64::max);
-        let lsb = f64::from(b.step) * s.c;
-        let mut code = 0u64;
-        let mut top = 0u64;
-        let mut loads = Vec::with_capacity(data.len());
-        let mut enable = Vec::with_capacity(data.len());
-        for &c in data {
-            let next = ((hi - c) / lsb).round() as u64;
-            let toggled = (0..64)
-                .filter(|g| (code ^ next) >> g & 1 == 1)
-                .map(|g| (1u64 << g) as f64 * f64::from(b.step))
-                .sum::<f64>();
-            enable.push(toggled * 0.5 * s.c_gate * vdd * vdd);
-            loads.push((c, next as f64 * lsb));
-            top = top.max(next);
-            code = next;
-        }
+        let mut p = b.planner(hi, s, vdd);
+        let (loads, enable) = data.iter().map(|&c| p.next(c)).unzip();
         Planned {
             loads,
             enable,
-            bits: 64 - top.leading_zeros(),
+            bits: p.bits(),
         }
     }
 }

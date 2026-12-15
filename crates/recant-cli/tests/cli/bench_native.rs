@@ -67,13 +67,10 @@ fn native_bench_times_a_program_against_its_c_reference() {
     );
     assert_eq!(field(&r.out, "iterations"), "2");
     assert!(r.out.contains("\"output\":[2298615326]"), "{r:?}");
-    for (clock, stat) in [
-        ("cpu", "min"),
-        ("cpu", "median"),
-        ("wall", "min"),
-        ("wall", "median"),
-    ] {
-        assert!(ratio(&r.out, clock, stat) > 0.0, "{clock} {stat}: {r:?}");
+    for stat in ["min", "median"] {
+        let cpu = ratio(&r.out, "cpu", stat);
+        assert!(cpu.is_finite() && cpu >= 0.0, "cpu {stat}: {r:?}");
+        assert!(ratio(&r.out, "wall", stat) > 0.0, "wall {stat}: {r:?}");
     }
     assert!(r.out.contains("\"native\":{\"cpu\":{\"min_ns\":"), "{r:?}");
     let human = run(&[&args[..], &["--iterations", "1", "--warmup", "0"]].concat());

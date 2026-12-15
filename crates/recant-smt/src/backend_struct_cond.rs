@@ -63,7 +63,7 @@ fn direct_var(cond: &Expr) -> Option<(Value, bool)> {
 /// step (`layout.is_cond_reg(r)`; in memory modules too, #784).
 fn direct_cond(layout: Layout, f: &Fork) -> Option<(Reg, bool)> {
     let (v, neg) = direct_var(&f.cond)?;
-    let idx = f.values.iter().position(|w| *w == v)?;
+    let idx = f.values.iter().position(|w| w == v)?;
     match layout.home(idx) {
         Home::Reg(r) if layout.is_cond_reg(r) => Some((r, neg)),
         _ => None,
@@ -106,12 +106,12 @@ impl<'a> Check<'a> {
         let read = |v: Value| {
             f.values
                 .iter()
-                .position(|w| *w == v)
+                .position(|w| w == v)
                 .map(|i| T::Atom(i as u32))
         };
         let x = expr(&f.cond, &read).ok_or("the condition reads a value that is not live")?;
         let nx = expr(&Expr::Not(Box::new(f.cond.clone())), &read).ok_or("not live")?;
-        let e = by_position(&f.cond, &f.values).ok_or("not live")?;
+        let e = by_position(&f.cond, &f.values.to_vec()).ok_or("not live")?;
         let ne = Expr::Not(Box::new(e.clone()));
         let mut cands = vec![
             (false, CondForm::Bool, x, e),
@@ -119,7 +119,7 @@ impl<'a> Check<'a> {
         ];
         if let Some((neg, d)) = xor_diff(&f.cond) {
             let t = expr(&d, &read).ok_or("not live")?;
-            let pd = by_position(&d, &f.values).ok_or("not live")?;
+            let pd = by_position(&d, &f.values.to_vec()).ok_or("not live")?;
             cands.push((neg, CondForm::XorDiff, t, pd));
         }
         for (neg, form, want, e) in cands {
@@ -132,7 +132,7 @@ impl<'a> Check<'a> {
             if got == self.start(to) {
                 let touched: Vec<usize> = crate::rmir_block::reads(&f.cond)
                     .into_iter()
-                    .filter_map(|v| f.values.iter().position(|w| *w == v))
+                    .filter_map(|v| f.values.iter().position(|w| w == v))
                     .collect();
                 let stops = self.stops(&touched, Cache::default(), &[])?;
                 if end > pc {

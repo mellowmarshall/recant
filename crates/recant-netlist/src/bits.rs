@@ -204,7 +204,7 @@ pub fn expand(
     let mut x = Expand {
         g,
         width,
-        words: head.iter().copied().zip(start).collect(),
+        words: head.iter().zip(start).collect(),
     };
     for i in &b.body {
         x.instr(i)?;
@@ -212,7 +212,7 @@ pub fn expand(
     tail.iter()
         .map(|v| {
             x.words
-                .remove(v)
+                .remove(&v)
                 .ok_or(format!("{v:?} not live at the end"))
         })
         .collect()

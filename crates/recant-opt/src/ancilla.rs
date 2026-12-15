@@ -104,7 +104,7 @@ pub(crate) fn slots(b: &Block) -> HashMap<Value, usize> {
         .values()
         .iter()
         .enumerate()
-        .map(|(s, v)| (*v, s))
+        .map(|(s, v)| (v, s))
         .collect();
     for i in &b.body {
         match i {
@@ -120,7 +120,7 @@ pub(crate) fn slots(b: &Block) -> HashMap<Value, usize> {
                 slot.insert(dst.1, c);
             }
             Instr::Call { results, .. } => {
-                slot.extend(results.iter().enumerate().map(|(s, v)| (*v, s)));
+                slot.extend(results.iter().enumerate().map(|(s, v)| (v, s)));
             }
         }
     }
@@ -159,7 +159,7 @@ impl<'b> ZeroTrack<'b> {
         if entry && matches!(b.head, Link::Ends(_)) {
             for (s, v) in b.head.values().iter().enumerate() {
                 if zero.get(s) == Some(&u32::MAX) {
-                    open.insert(s, Open::at(*v));
+                    open.insert(s, Open::at(v));
                     known_zero[s] = true;
                 }
             }
@@ -329,7 +329,7 @@ impl<'b> ZeroTrack<'b> {
                 }
                 self.open.clear();
                 if results.len() == n_vars {
-                    for (s, &v) in results.iter().enumerate() {
+                    for (s, v) in results.iter().enumerate() {
                         if self.known_zero[s] && !self.parked[s] {
                             self.open.insert(s, Open::at(v));
                         }

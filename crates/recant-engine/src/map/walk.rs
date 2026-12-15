@@ -52,7 +52,7 @@ use super::region::{self, Arm, If, Item};
 use super::regs::Regs;
 use super::state::{self, State, Writes};
 use crate::op::Reg;
-use recant_mir::ir::{Dir, Expr, Instr, Module, Proc, UpdateOp, Value};
+use recant_mir::ir::{Dir, Expr, Instr, Module, Proc, UpdateOp, Value, Values};
 use recant_mir::wf::Checked;
 use std::collections::HashMap;
 
@@ -493,15 +493,15 @@ impl Walk<'_> {
 }
 
 /// Define `values`, value `i` as store variable `i`.
-pub(super) fn define(values: &[Value], vals: &mut Vals) {
-    vals.extend(values.iter().enumerate().map(|(i, &v)| (v, i)));
+pub(super) fn define(values: &Values, vals: &mut Vals) {
+    vals.extend(values.iter().enumerate().map(|(i, v)| (v, i)));
 }
 
 /// Take `values` out of `vals`, refusing unless value `i` is store
 /// variable `i`.
-pub(super) fn in_order(p: &Proc, values: &[Value], vals: &mut Vals) -> Result<(), MapError> {
+pub(super) fn in_order(p: &Proc, values: &Values, vals: &mut Vals) -> Result<(), MapError> {
     for (i, v) in values.iter().enumerate() {
-        if vals.remove(v) != Some(i) {
+        if vals.remove(&v) != Some(i) {
             return Err(order(p));
         }
     }
@@ -520,7 +520,7 @@ fn cells(p: &Proc, e: &Expr, vals: &Vals) -> Result<Expr, MapError> {
 
 /// `e`, over the values of a link, on cells (value `i` of the link is
 /// store variable `i`).
-pub(super) fn on_link(p: &Proc, e: &Expr, values: &[Value]) -> Result<Expr, MapError> {
+pub(super) fn on_link(p: &Proc, e: &Expr, values: &Values) -> Result<Expr, MapError> {
     let mut at = Vals::new();
     define(values, &mut at);
     cells(p, e, &at)

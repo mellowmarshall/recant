@@ -101,7 +101,7 @@ fn block_index(b: &Block) -> (HashMap<Value, Use>, Vec<u32>) {
                 span.push(cur_span);
             }
             Instr::Call { args, .. } => {
-                args.iter().for_each(|v| record(*v, None));
+                args.iter().for_each(|v| record(v, None));
                 cur_span += 1;
                 span.push(cur_span);
             }
@@ -119,10 +119,10 @@ fn block_index(b: &Block) -> (HashMap<Value, Use>, Vec<u32>) {
         }
     }
     match &b.tail {
-        Link::Ends(vs) | Link::Jump(_, vs) => vs.iter().for_each(|v| record(*v, None)),
+        Link::Ends(vs) | Link::Jump(_, vs) => vs.iter().for_each(|v| record(v, None)),
         Link::Fork(f) => {
             f.cond.each_value(&mut |v| record(v, None));
-            f.values.iter().for_each(|v| record(*v, None));
+            f.values.iter().for_each(|v| record(v, None));
         }
     }
     (uses, span)

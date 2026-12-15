@@ -91,13 +91,7 @@ fn parked(m: &Module) -> Module {
         .main
         .blocks
         .iter()
-        .flat_map(|b| {
-            b.head
-                .values()
-                .iter()
-                .chain(b.tail.values().iter())
-                .copied()
-        })
+        .flat_map(|b| b.head.values().iter().chain(b.tail.values().iter()))
         .map(|v| v.0)
         .max()
         .expect("values");
@@ -112,8 +106,8 @@ fn parked(m: &Module) -> Module {
     let Link::Ends(vals) = &mut blk.tail else {
         unreachable!();
     };
-    let src = vals[0];
-    vals[0] = fresh;
+    let src = vals.at(0);
+    vals.edit(|l| l[0] = fresh);
     blk.body.push(Instr::Flag {
         op: FlagOp::Park { z: false },
         dst: fresh,

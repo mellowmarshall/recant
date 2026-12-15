@@ -7,7 +7,7 @@
 use super::graph::{Graph, ends};
 use super::plan::{Level, Node};
 use crate::ir::{
-    BinOp, Block, Dir, Expr, FlagOp, Instr, Label, Link, Module, Proc, UpdateOp, Value,
+    BinOp, Block, Dir, Expr, FlagOp, Instr, Label, Link, Module, Proc, UpdateOp, Value, Values,
 };
 use std::collections::HashMap;
 
@@ -95,7 +95,7 @@ pub(crate) fn span(
         .values()
         .iter()
         .enumerate()
-        .map(|(i, v)| (*v, i))
+        .map(|(i, v)| (v, i))
         .collect();
     let mut d = vec![Delta::Off(0); n];
     for (j, i) in blk.body.iter().enumerate() {
@@ -103,7 +103,7 @@ pub(crate) fn span(
             && let Instr::Call { args, .. } = i
         {
             for (s, v) in args.iter().enumerate() {
-                if at.get(v) != Some(&s) {
+                if at.get(&v) != Some(&s) {
                     any(&mut d, Some(s));
                 }
             }
@@ -116,7 +116,7 @@ pub(crate) fn span(
     // refuses a link out of order)
     if tail {
         for (i, v) in blk.tail.values().iter().enumerate() {
-            if at.get(v) != Some(&i) {
+            if at.get(&v) != Some(&i) {
                 any(&mut d, Some(i));
             }
         }
@@ -172,7 +172,7 @@ fn step(i: &Instr, at: &mut HashMap<Value, usize>, d: Option<&mut [Delta]>, writ
         } => {
             if let Some(d) = d {
                 for (i, v) in args.iter().enumerate() {
-                    if at.get(v) != Some(&i) {
+                    if at.get(&v) != Some(&i) {
                         any(d, Some(i));
                     }
                 }
@@ -183,7 +183,7 @@ fn step(i: &Instr, at: &mut HashMap<Value, usize>, d: Option<&mut [Delta]>, writ
                 }
             }
             at.clear();
-            at.extend(results.iter().enumerate().map(|(i, v)| (*v, i)));
+            at.extend(results.iter().enumerate().map(|(i, v)| (v, i)));
         }
         Instr::Mem { dst, src, .. } | Instr::Flag { dst, src, .. } => {
             let k = at.remove(src);
@@ -215,9 +215,9 @@ pub(crate) enum Side {
 
 /// The (counter, other side) readings of a condition `a == b` over a
 /// link's `values`: each side that is a variable, against the other.
-pub(crate) fn equalities(cond: &Expr, values: &[Value]) -> Vec<(usize, Side)> {
+pub(crate) fn equalities(cond: &Expr, values: &Values) -> Vec<(usize, Side)> {
     let pos = |e: &Expr| match e {
-        Expr::Val(v) => values.iter().position(|w| w == v),
+        Expr::Val(v) => values.position(*v),
         _ => None,
     };
     let side = |e: &Expr| match e {

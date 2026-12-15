@@ -34,7 +34,7 @@ pub fn passes(l: &Lifted, args: &[u32]) -> Option<Vec<(String, u64)>> {
                 e: Expr::Lit(1),
                 ..
             } = i
-                && let Some(var) = f.values.iter().position(|v| v == src)
+                && let Some(var) = f.values.position(*src)
             {
                 at.insert((b, k), var);
             }

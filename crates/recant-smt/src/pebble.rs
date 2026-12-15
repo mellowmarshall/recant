@@ -130,7 +130,7 @@ pub fn forward_equiv(
         orig,
         (Target::Main, Dir::Forward),
         &x,
-        (Side::machine(&[], &[], mem.clone()), live.clone()),
+        (Side::machine([], &[], mem.clone()), live.clone()),
         (None, None),
     )?;
     let r_peb = rmir::run(
@@ -138,7 +138,7 @@ pub fn forward_equiv(
         pebbled,
         (Target::Main, Dir::Forward),
         &x,
-        (Side::machine(&[], &[], mem), live),
+        (Side::machine([], &[], mem), live),
         (None, None),
     )?;
     let mut premises = s.clone();

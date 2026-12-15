@@ -1,5 +1,5 @@
 use super::assertion::{Edge, dead, labelled};
-use super::{Fact, indexed, pos};
+use super::{Fact, indexed};
 use crate::zeros::{step_slots, written};
 use recant_mir::ir::{BinOp, Expr, Instr, Link, Proc, Region, UpdateOp};
 use std::collections::{BTreeSet, VecDeque};
@@ -15,7 +15,7 @@ fn equal(link: &Link) -> Option<(usize, u32)> {
     let (Expr::Val(v), Expr::Lit(n)) = (&**a, &**b) else {
         return None;
     };
-    Some((pos(&f.values, *v)?, *n))
+    Some((f.values.position(*v)?, *n))
 }
 
 fn refine(r: Interval, link: &Link, arm: usize, x: usize) -> Option<Interval> {
@@ -52,7 +52,7 @@ fn post(p: &Proc, k: usize, x: usize, mut r: Interval) -> Interval {
         }
         step_slots(i, &mut slots);
     }
-    if slots[x] == b.tail.values()[x] {
+    if slots[x] == b.tail.values().at(x) {
         r
     } else {
         FULL
@@ -130,7 +130,7 @@ pub(super) fn extend(
                 changes |= written(i, &slots).is_none_or(|w| w.contains(&x));
                 step_slots(i, &mut slots);
             }
-            if changes || slots[x] != b.tail.values()[x] {
+            if changes || slots[x] != b.tail.values().at(x) {
                 sites.retain(|(b, _, _)| *b != k);
             }
         }

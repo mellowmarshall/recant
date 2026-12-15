@@ -105,7 +105,7 @@ pub(crate) fn is_private(
     };
     for blk in &module.main.blocks {
         let head_slots = blk.head.values();
-        if cond_uses(&blk.head, head_slots) {
+        if cond_uses(&blk.head, &head_slots.to_vec()) {
             return false;
         }
         let mut at = head_slots.to_vec();

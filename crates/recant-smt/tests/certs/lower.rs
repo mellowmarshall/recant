@@ -754,7 +754,7 @@ fn drop_between_calls(p: &mut Proc) -> bool {
                         swap(x);
                         swap(y);
                     }
-                    Instr::Call { args, .. } => args.iter_mut().for_each(swap),
+                    Instr::Call { args, .. } => args.edit(|l| l.iter_mut().for_each(swap)),
                     Instr::Mem { src: s, addr, .. } => {
                         swap(s);
                         rename_expr(addr, dst, src);
@@ -763,9 +763,9 @@ fn drop_between_calls(p: &mut Proc) -> bool {
                 }
             }
             match &mut blk.tail {
-                Link::Ends(vs) | Link::Jump(_, vs) => vs.iter_mut().for_each(swap),
+                Link::Ends(vs) | Link::Jump(_, vs) => vs.edit(|l| l.iter_mut().for_each(swap)),
                 Link::Fork(f) => {
-                    f.values.iter_mut().for_each(swap);
+                    f.values.edit(|l| l.iter_mut().for_each(swap));
                     rename_expr(&mut f.cond, dst, src);
                 }
             }

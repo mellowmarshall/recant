@@ -52,7 +52,7 @@ pub(crate) fn frozen(p: &Proc, dir: Dir, fixed: &[bool]) -> Vec<(usize, [Label; 
         let (mut reads, mut all) = (0, true);
         f.cond.each_value(&mut |v| {
             reads += 1;
-            let slot = f.values.iter().position(|w| *w == v);
+            let slot = f.values.position(v);
             all &= slot.is_some_and(|s| fixed.get(s) == Some(&true));
         });
         if reads > 0 && all {

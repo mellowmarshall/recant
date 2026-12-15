@@ -182,7 +182,7 @@ fn lowered(p: &Program, t: &str, (op, e): (UpdateOp, recant_ast::ast::Expr)) -> 
     let [i] = b.body.as_slice() else {
         return None;
     };
-    var_level(b.head.values(), i)
+    var_level(&b.head.values().to_vec(), i)
 }
 
 /// One block's sites in an encoder: the site at each instruction that
@@ -263,7 +263,7 @@ impl Block {
             });
         };
         let words = (args.iter())
-            .map(|v| env.get(v).cloned())
+            .map(|v| env.get(&v).cloned())
             .collect::<Option<Vec<_>>>()
             .ok_or_else(|| EncodeError::Malformed {
                 proc: "main".into(),
@@ -305,11 +305,11 @@ impl Block {
             }
         };
         let new = e.s.define("w", Sort::Bv(32), &new);
-        args.iter().for_each(|v| drop(env.remove(v)));
+        args.iter().for_each(|v| drop(env.remove(&v)));
         let parks = side.take(args);
         for (k, v) in results.iter().enumerate() {
             env.insert(
-                *v,
+                v,
                 if k == t {
                     new.clone()
                 } else {

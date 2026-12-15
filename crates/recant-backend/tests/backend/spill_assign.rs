@@ -210,7 +210,7 @@ fn verify_update_on_emu(
 
 fn check_link_cond(tag: &str, link: &Link, layout: Layout, counts: &mut [usize; 3]) {
     if let Link::Fork(fork) = link {
-        let e = by_slot(&fork.cond, &fork.values);
+        let e = by_slot(&fork.cond, &fork.values.to_vec());
         if let Some(vops) = select_cond(layout, &e, Mode::Keep)
             && has_temp(&vops)
         {
@@ -370,7 +370,7 @@ fn shipped_spilled_programs_match_under_sparse_temp_renumbering_and_emulator() {
                             slots[d] = *dst;
                         }
                         Instr::Call { results, .. } => {
-                            slots.clone_from(results);
+                            slots = results.to_vec();
                         }
                     }
                 }

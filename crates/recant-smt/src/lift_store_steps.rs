@@ -215,7 +215,7 @@ fn unstore_lemma(f: &Func, c: &Checked, plan: &Plan, k: usize, name: &str) -> Op
     run.range(&mut s, fbr.lo, fbr.hi + 1)?;
     let r_mid = run.side.mem.as_ref()?.array.clone();
     run.env.insert(fbr.dst, lit(32, 0));
-    run.side.put(&[fbr.dst], &[machine::live()]);
+    run.side.put([fbr.dst], &[machine::live()]);
     run.skip_brackets(&mut s, fbr.hi + 1, plan.copies_start, &plan.fwd[k + 1..])?;
     run.skip_copies(plan.copies_start, plan.copies_end)?;
     let j = plan.stores.len() - 1 - k;
@@ -286,7 +286,7 @@ fn lift_end(
     let tail_vals = c.module().main.blocks[0].tail.values();
     let store: Vec<String> = tail_vals
         .iter()
-        .map(|v| run.env.get(v).cloned())
+        .map(|v| run.env.get(&v).cloned())
         .collect::<Option<_>>()?;
     pre.extend(end_walk.pre);
     pre.extend(data.pre.clone());
@@ -338,7 +338,7 @@ fn sim_end(
     let comp_vals = plan.halves.compute.blocks[0].tail.values();
     let ws: Vec<String> = comp_vals
         .iter()
-        .map(|v| run.env.get(v).cloned())
+        .map(|v| run.env.get(&v).cloned())
         .collect::<Option<_>>()?;
     let (stops, _) = machine::first(&events);
     let assumed_term = and(&assumed);

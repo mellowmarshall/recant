@@ -202,7 +202,7 @@ fn an_out_of_order_link_is_an_error() {
     let mut m = module("x y\nprocedure main\n  x += y\n");
     let last = Arc::make_mut(m.main.blocks.last_mut().expect("a block"));
     if let Link::Ends(vs) = &mut last.tail {
-        vs.swap(0, 1);
+        vs.edit(|l| l.swap(0, 1));
     }
     let err = compile(&wf::check(&m).expect("still well formed")).unwrap_err();
     let main = Error::OutOfOrder {
@@ -218,7 +218,7 @@ fn an_out_of_order_link_is_an_error() {
         .flat_map(|b| &mut b.body)
     {
         if let MirInstr::Call { args, .. } = i {
-            args.swap(0, 1);
+            args.edit(|l| l.swap(0, 1));
         }
     }
     let err = compile(&wf::check(&m).expect("still well formed")).unwrap_err();

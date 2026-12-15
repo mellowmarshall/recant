@@ -171,7 +171,7 @@ pub fn rename_rest(b: &mut Block, from: usize, map: &HashMap<Value, Value>) {
                 rename_expr(map, e);
             }
             Instr::Swap { src, .. } => *src = (renamed(map, src.0), renamed(map, src.1)),
-            Instr::Call { args, .. } => args.iter_mut().for_each(|a| *a = renamed(map, *a)),
+            Instr::Call { args, .. } => args.rename(|a| renamed(map, a)),
             Instr::Mem { src, addr, .. } => {
                 *src = renamed(map, *src);
                 rename_expr(map, addr);
@@ -180,9 +180,9 @@ pub fn rename_rest(b: &mut Block, from: usize, map: &HashMap<Value, Value>) {
         }
     }
     match &mut b.tail {
-        Link::Ends(vs) | Link::Jump(_, vs) => vs.iter_mut().for_each(|v| *v = renamed(map, *v)),
+        Link::Ends(vs) | Link::Jump(_, vs) => vs.rename(|v| renamed(map, v)),
         Link::Fork(f) => {
-            f.values.iter_mut().for_each(|v| *v = renamed(map, *v));
+            f.values.rename(|v| renamed(map, v));
             rename_expr(map, &mut f.cond);
         }
     }

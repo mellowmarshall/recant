@@ -36,7 +36,7 @@
 //! word from one variable to another (`out`'s into an ancilla) without an
 //! instruction.
 
-use recant_mir::ir::{Block, Expr, Instr, Label, Link, MemOp, Proc, Value};
+use recant_mir::ir::{Block, Expr, Instr, Label, Link, MemOp, Proc, Value, Values};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -57,7 +57,7 @@ pub struct Halves {
 
 /// The value of each store variable after the first `n` instructions of
 /// block `b`.
-fn current(b: &Block, n: usize) -> Vec<Value> {
+fn current(b: &Block, n: usize) -> Values {
     let mut now = b.head.values().to_vec();
     let at = |now: &[Value], v: &Value| now.iter().position(|x| x == v);
     for i in &b.body[..n] {
@@ -74,10 +74,10 @@ fn current(b: &Block, n: usize) -> Vec<Value> {
                     (now[x], now[y]) = *dst;
                 }
             }
-            Instr::Call { results, .. } => now.clone_from(results),
+            Instr::Call { results, .. } => now = results.to_vec(),
         }
     }
-    now
+    now.into()
 }
 
 /// Does `e` read a value of `vs`?
@@ -95,7 +95,7 @@ fn reads(e: &Expr, vs: &HashSet<Value>) -> bool {
 /// place (see the module doc).
 fn in_place(main: &Proc) -> Result<(), String> {
     for (k, b) in main.blocks.iter().enumerate() {
-        if b.tail.values() != current(b, b.body.len()) {
+        if *b.tail.values() != current(b, b.body.len()) {
             return Err(format!(
                 "block {k}'s tail does not pass each variable's word in its own place"
             ));
@@ -135,10 +135,10 @@ pub(crate) fn split_sites(
         let outs: HashSet<Value> = (0..=b.body.len())
             .flat_map(|n| {
                 let now = current(b, n);
-                outputs.iter().filter_map(move |o| now.get(*o).copied())
+                outputs.iter().filter_map(move |o| now.get(*o))
             })
             .collect();
-        let calls = crate::rmir_scall::Block::new(sites, b.head.values(), &b.body);
+        let calls = crate::rmir_scall::Block::new(sites, &b.head.values().to_vec(), &b.body);
         for (i, ins) in b.body.iter().enumerate() {
             let copy = match ins {
                 Instr::Update { src, e, .. } => Some((src, e)),
@@ -157,7 +157,7 @@ pub(crate) fn split_sites(
                 && outs.contains(src)
                 && !reads(e, &outs)
             {
-                let var = current(b, i).iter().position(|v| v == src);
+                let var = current(b, i).position(*src);
                 if copies.iter().any(|(_, _, x)| *x == var) {
                     return Err("an output is changed twice".to_string());
                 }

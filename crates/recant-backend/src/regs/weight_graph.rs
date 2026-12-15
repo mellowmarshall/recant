@@ -34,7 +34,7 @@ fn counted(f: &Fork) -> Option<(usize, u32)> {
         (Expr::Val(v), Expr::Lit(n)) | (Expr::Lit(n), Expr::Val(v)) => (*v, *n),
         _ => return None,
     };
-    Some((f.values.iter().position(|&x| x == v)?, n))
+    Some((f.values.position(v)?, n))
 }
 
 /// The counter and trips of a loop with the entry assertion `entry` and

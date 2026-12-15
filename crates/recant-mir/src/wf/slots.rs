@@ -28,16 +28,18 @@ pub(super) fn block_touched_for(
     if b.body.iter().any(|i| matches!(i, Instr::Call { .. })) {
         return None;
     }
-    let head = b.head.values();
-    let tail = b.tail.values();
+    let mut links = b.head.values().iter().zip(b.tail.values()).enumerate();
     let mut touched = vec![false; store_len];
     let mut head_slot: IdMap<Value, usize> = IdMap::default();
     for (st_idx, flag) in touched.iter_mut().enumerate() {
         let s = active.as_ref().map_or(st_idx, |(slots, _)| slots[st_idx]);
-        if head[s] != tail[s] {
+        let (_, (h, t)) = links
+            .find(|(k, _)| *k == s)
+            .expect("an active slot is a slot of the store");
+        if h != t {
             *flag = true;
         } else {
-            head_slot.insert(head[s], st_idx);
+            head_slot.insert(h, st_idx);
         }
     }
     let mut mark = |v: Value| {
@@ -100,8 +102,13 @@ pub(super) fn active_slots(
     let mut head_slot: IdMap<Value, usize> = IdMap::default();
     for b in &p.blocks {
         head_slot.clear();
-        for (s, &v) in b.head.values().iter().enumerate() {
-            if b.tail.values()[s] != v {
+        let mut tail = b.tail.values().iter();
+        for (s, v) in b.head.values().iter().enumerate() {
+            if tail
+                .next()
+                .expect("a tail passes as many values as its head")
+                != v
+            {
                 active[s] = true;
             } else if !active[s] {
                 head_slot.insert(v, s);

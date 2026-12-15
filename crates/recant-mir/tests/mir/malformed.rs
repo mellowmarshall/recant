@@ -70,13 +70,13 @@ fn ssa_and_linearity() {
     // a value never consumed: the tail passes one value twice
     let mut m = base.clone();
     if let Link::Ends(vs) = &mut main_block(&mut m, 0).tail {
-        vs[0] = vs[1];
+        vs.edit(|l| l[0] = l[1]);
     }
     rejects(&m, "never consumed");
     // a link of the wrong width
     let mut m = base;
     if let Link::Ends(vs) = &mut main_block(&mut m, 0).head {
-        vs.pop();
+        vs.edit(|l| _ = l.pop());
     }
     rejects(&m, "passes 3 values, not 4");
 }
@@ -90,7 +90,7 @@ fn calls() {
     rejects(&m, "not in the table");
     let mut m = example("dot_product.rc");
     if let Instr::Call { results, .. } = &mut main_block(&mut m, 0).body[0] {
-        results.pop();
+        results.edit(|l| _ = l.pop());
     }
     rejects(&m, "a call does not pass 8 values");
 }
@@ -102,7 +102,7 @@ fn links() {
     let mut m = base.clone();
     let last = m.main.blocks.len() - 1;
     let vs = main_block(&mut m, last).head.values().to_vec();
-    main_block(&mut m, last).head = Link::Ends(vs);
+    main_block(&mut m, last).head = Link::Ends(vs.into());
     rejects(&m, "2 `begin` links, not one");
     // a jump to a label that lands nowhere
     let mut m = base.clone();
@@ -115,7 +115,7 @@ fn links() {
     let mut m = base.clone();
     let last = m.main.blocks.len() - 1;
     let vs = main_block(&mut m, last).head.values().to_vec();
-    main_block(&mut m, last).head = Link::Jump(Label(3), vs);
+    main_block(&mut m, last).head = Link::Jump(Label(3), vs.into());
     rejects(&m, "L3 is used twice on the same side");
     // the loop's exit jumps straight back to the top: a fork to a fork
     let mut m = base;
@@ -161,9 +161,9 @@ fn structure() {
     let mut m = example("shift_rotate.rc");
     let vs: Vec<Value> = (100..103).map(Value).collect();
     m.main.blocks.push(Arc::new(Block {
-        head: Link::Jump(Label(50), vs.clone()),
+        head: Link::Jump(Label(50), vs.clone().into()),
         body: Vec::new(),
-        tail: Link::Jump(Label(50), vs),
+        tail: Link::Jump(Label(50), vs.into()),
     }));
     rejects(&m, "not reached from `begin`");
 }

@@ -419,7 +419,7 @@ impl<'a> Check<'a> {
                     }
                     facts.calls.push((pc, Target::Proc(*proc, *dir)));
                     pc = *self.calls.get(&pc).ok_or("no call code at the call")?;
-                    slots.clone_from(results);
+                    slots = results.to_vec();
                     continue;
                 }
                 Instr::Update { .. }

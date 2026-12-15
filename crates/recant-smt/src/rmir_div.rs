@@ -559,7 +559,7 @@ pub fn encode_machine(
     start: &Start,
     (div, calls): (Option<&Chains>, Option<&crate::rmir_scall::Sites>),
 ) -> Result<Run, EncodeError> {
-    let side = Side::machine(&[], &[], Some(start.mem.clone()));
+    let side = Side::machine([], &[], Some(start.mem.clone()));
     let parks = start.parks.clone();
     crate::rmir::run(
         s,

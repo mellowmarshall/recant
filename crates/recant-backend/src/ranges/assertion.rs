@@ -70,7 +70,7 @@ fn asserts(link: &Link) -> Option<Bound> {
     };
     let Expr::Lit(limit) = **b else { return None };
     let (v, offset) = offset(a)?;
-    let slot = pos(&f.values, v)?;
+    let slot = f.values.position(v)?;
     (limit > 0).then_some(Bound {
         slot,
         offset,
@@ -124,7 +124,7 @@ fn written_from_ws(
                 .iter()
                 .zip(block.tail.values())
                 .enumerate()
-                .filter_map(|(i, (a, b))| (a != b).then_some(i)),
+                .filter_map(|(i, (a, b))| (*a != b).then_some(i)),
         );
     }
     dropped

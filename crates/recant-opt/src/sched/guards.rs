@@ -92,7 +92,7 @@ fn diamond(p: &Proc, at: &HashMap<Label, usize>, a: usize) -> Option<([usize; 2]
     if f.values
         .iter()
         .enumerate()
-        .any(|(s, v)| slot.get(v) != Some(&s))
+        .any(|(s, v)| slot.get(&v) != Some(&s))
     {
         return None;
     }
@@ -201,13 +201,7 @@ fn flatten(p: &Proc, chain: &Chain, calls: &Footprints) -> Superblock {
     let mut conds = Vec::new();
     for (k, &bi) in chain.members.iter().enumerate().skip(1) {
         let b = &p.blocks[bi];
-        let map: HashMap<Value, Value> = b
-            .head
-            .values()
-            .iter()
-            .copied()
-            .zip(flat.tail.values().iter().copied())
-            .collect();
+        let map: HashMap<Value, Value> = b.head.values().iter().zip(flat.tail.values()).collect();
         let mut cond = match &b.head {
             Link::Fork(f) => f.cond.clone(),
             _ => Expr::Lit(1),
@@ -358,7 +352,7 @@ fn emit(p: &Proc, chain: &Chain, sb: &Superblock, order: &[usize]) -> Option<Vec
             orig.tail.clone()
         };
         if !last && let Link::Fork(f) = &mut tail {
-            f.values = cur.clone();
+            f.values = cur.as_slice().into();
         }
         let mut b = Block {
             head: orig.head.clone(),
@@ -366,11 +360,8 @@ fn emit(p: &Proc, chain: &Chain, sb: &Superblock, order: &[usize]) -> Option<Vec
             tail,
         };
         if k > 0 {
-            let map: HashMap<Value, Value> = entry
-                .iter()
-                .copied()
-                .zip(orig.head.values().iter().copied())
-                .collect();
+            let map: HashMap<Value, Value> =
+                entry.iter().copied().zip(orig.head.values()).collect();
             rename_rest(&mut b, 0, &map);
         }
         entry = cur.clone();
@@ -385,11 +376,11 @@ fn chain_module(m: &Module, p: &Proc, chain: &Chain, members: &[Block], procs: b
     let mut blocks: Vec<Arc<Block>> = members.iter().cloned().map(Arc::new).collect();
     if let Some(first) = blocks.first_mut() {
         let b = Arc::make_mut(first);
-        b.head = Link::Ends(b.head.values().to_vec());
+        b.head = Link::Ends(b.head.values().clone());
     }
     if let Some(last) = blocks.last_mut() {
         let b = Arc::make_mut(last);
-        b.tail = Link::Ends(b.tail.values().to_vec());
+        b.tail = Link::Ends(b.tail.values().clone());
     }
     blocks.extend(chain.arms.iter().flatten().map(|&k| p.blocks[k].clone()));
     Module {

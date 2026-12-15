@@ -24,7 +24,7 @@
 //! expression is in parentheses; `!` is logical not. Operators are spelled
 //! as in the surface syntax (the grammar's terminals).
 
-use crate::ir::{Block, Dir, Expr, FlagOp, Fork, Instr, Link, Module, Region, Value};
+use crate::ir::{Block, Dir, Expr, FlagOp, Fork, Instr, Link, Module, Region, Values};
 use recant_ast::ast::{NOT_OP, Spelled};
 
 /// The text of a module.
@@ -51,21 +51,13 @@ pub const RUN: usize = 8;
 
 /// A value list: each run of [`RUN`] or more consecutive values as
 /// `%a..%b` (#2074), so a link of a long store prints in a few words.
-fn values(vs: &[Value]) -> String {
+fn values(vs: &Values) -> String {
     let mut parts = Vec::new();
-    let mut k = 0;
-    while k < vs.len() {
-        let run = vs[k..]
-            .iter()
-            .zip(vs[k].0..=u32::MAX)
-            .take_while(|(v, n)| v.0 == *n)
-            .count();
-        if run >= RUN {
-            parts.push(format!("%{}..%{}", vs[k].0, vs[k + run - 1].0));
-            k += run;
-        } else {
-            parts.push(format!("%{}", vs[k].0));
-            k += 1;
+    for (first, n) in vs.spans() {
+        let last = first.0 + (n - 1) as u32;
+        match n >= RUN {
+            true => parts.push(format!("%{}..%{last}", first.0)),
+            false => parts.extend((first.0..=last).map(|v| format!("%{v}"))),
         }
     }
     format!("({})", parts.join(", "))
@@ -152,9 +144,8 @@ pub fn instr(m: &Module, i: &Instr) -> String {
             format!("%{} := %{} {} {}", dst.0, src.0, op.spelling(), expr(e))
         }
         Instr::Swap { dst, src } => format!(
-            "{} := swap{}",
-            values(&[dst.0, dst.1]),
-            values(&[src.0, src.1])
+            "(%{}, %{}) := swap(%{}, %{})",
+            dst.0.0, dst.1.0, src.0.0, src.1.0
         ),
         Instr::Call {
             dir,

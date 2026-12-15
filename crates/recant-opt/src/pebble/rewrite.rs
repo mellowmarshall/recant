@@ -35,11 +35,7 @@ pub(crate) fn subst_instr(i: &mut Instr, map: &HashMap<Value, Value>) {
             src.0 = resolve(src.0, map);
             src.1 = resolve(src.1, map);
         }
-        Instr::Call { args, .. } => {
-            for v in args {
-                *v = resolve(*v, map);
-            }
-        }
+        Instr::Call { args, .. } => args.rename(|v| resolve(v, map)),
         Instr::Mem { src, addr, .. } => {
             *src = resolve(*src, map);
             subst_expr(addr, map);
@@ -52,16 +48,10 @@ pub(crate) fn subst_instr(i: &mut Instr, map: &HashMap<Value, Value>) {
 
 pub(crate) fn subst_link(l: &mut Link, map: &HashMap<Value, Value>) {
     match l {
-        Link::Ends(vs) | Link::Jump(_, vs) => {
-            for v in vs {
-                *v = resolve(*v, map);
-            }
-        }
+        Link::Ends(vs) | Link::Jump(_, vs) => vs.rename(|v| resolve(v, map)),
         Link::Fork(f) => {
             subst_expr(&mut f.cond, map);
-            for v in &mut f.values {
-                *v = resolve(*v, map);
-            }
+            f.values.rename(|v| resolve(v, map));
         }
     }
 }
@@ -95,11 +85,11 @@ pub(super) fn rewrite_block(
                         if pair.slots.contains(&s) {
                             replace[pair.uncall].push(Instr::Flag {
                                 op: FlagOp::Burn,
-                                dst: results[s],
-                                src: args[s],
+                                dst: results.at(s),
+                                src: args.at(s),
                             });
                         } else {
-                            subst.insert(results[s], args[s]);
+                            subst.insert(results.at(s), args.at(s));
                         }
                     }
                 }

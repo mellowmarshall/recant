@@ -212,11 +212,11 @@ fn ill_formed_and_lifetime_violating_rewrites_refused_identically() {
     let init = session.prepare(&base, &base, "--opt").expect("init");
     session.commit(init);
 
-    let block0_val = base.main.blocks[0].head.values()[0];
+    let block0_val = base.main.blocks[0].head.values().at(0);
     let mut dup_ssa = base.clone();
     let last = dup_ssa.main.blocks.len() - 1;
     let b = Arc::make_mut(&mut dup_ssa.main.blocks[last]);
-    let src = b.head.values()[2];
+    let src = b.head.values().at(2);
     b.body.insert(
         0,
         Instr::Update {
@@ -306,49 +306,49 @@ fn park_faulting_recursive_and_summary_changing_rewrites() {
         name: "leaf".into(),
         borrowed: vec![1],
         blocks: vec![Arc::new(Block {
-            head: Link::Ends(vec![Value(0), Value(1)]),
+            head: Link::Ends(vec![Value(0), Value(1)].into()),
             body: vec![Instr::Update {
                 op: UpdateOp::Add,
                 dst: Value(2),
                 src: Value(0),
                 e: Expr::Val(Value(1)),
             }],
-            tail: Link::Ends(vec![Value(2), Value(1)]),
+            tail: Link::Ends(vec![Value(2), Value(1)].into()),
         })],
     };
     let rec = Proc {
         name: "rec".into(),
         borrowed: vec![],
         blocks: vec![Arc::new(Block {
-            head: Link::Ends(vec![Value(0), Value(1)]),
+            head: Link::Ends(vec![Value(0), Value(1)].into()),
             body: vec![Instr::Call {
                 dir: Dir::Forward,
                 proc: 1,
-                args: vec![Value(0), Value(1)],
-                results: vec![Value(2), Value(3)],
+                args: vec![Value(0), Value(1)].into(),
+                results: vec![Value(2), Value(3)].into(),
             }],
-            tail: Link::Ends(vec![Value(2), Value(3)]),
+            tail: Link::Ends(vec![Value(2), Value(3)].into()),
         })],
     };
     let caller_of_rec = Proc {
         name: "calls_rec".into(),
         borrowed: vec![],
         blocks: vec![Arc::new(Block {
-            head: Link::Ends(vec![Value(0), Value(1)]),
+            head: Link::Ends(vec![Value(0), Value(1)].into()),
             body: vec![Instr::Call {
                 dir: Dir::Forward,
                 proc: 1,
-                args: vec![Value(0), Value(1)],
-                results: vec![Value(2), Value(3)],
+                args: vec![Value(0), Value(1)].into(),
+                results: vec![Value(2), Value(3)].into(),
             }],
-            tail: Link::Ends(vec![Value(2), Value(3)]),
+            tail: Link::Ends(vec![Value(2), Value(3)].into()),
         })],
     };
     let main = Proc {
         name: "main".into(),
         borrowed: vec![],
         blocks: vec![Arc::new(Block {
-            head: Link::Ends(vec![Value(0), Value(1)]),
+            head: Link::Ends(vec![Value(0), Value(1)].into()),
             body: vec![
                 Instr::Flag {
                     op: FlagOp::Park { z: false },
@@ -363,11 +363,11 @@ fn park_faulting_recursive_and_summary_changing_rewrites() {
                 Instr::Call {
                     dir: Dir::Forward,
                     proc: 0,
-                    args: vec![Value(3), Value(1)],
-                    results: vec![Value(4), Value(5)],
+                    args: vec![Value(3), Value(1)].into(),
+                    results: vec![Value(4), Value(5)].into(),
                 },
             ],
-            tail: Link::Ends(vec![Value(4), Value(5)]),
+            tail: Link::Ends(vec![Value(4), Value(5)].into()),
         })],
     };
     let prog = mk_module(&["x", "y"], vec![leaf, rec, caller_of_rec], main);
@@ -420,7 +420,7 @@ fn park_faulting_recursive_and_summary_changing_rewrites() {
 
     let mut caller_parked_base = drop_read.clone();
     caller_parked_base.main.blocks[0] = Arc::new(Block {
-        head: Link::Ends(vec![Value(0), Value(1)]),
+        head: Link::Ends(vec![Value(0), Value(1)].into()),
         body: vec![
             Instr::Flag {
                 op: FlagOp::Park { z: false },
@@ -430,8 +430,8 @@ fn park_faulting_recursive_and_summary_changing_rewrites() {
             Instr::Call {
                 dir: Dir::Forward,
                 proc: 0,
-                args: vec![Value(0), Value(2)],
-                results: vec![Value(3), Value(4)],
+                args: vec![Value(0), Value(2)].into(),
+                results: vec![Value(3), Value(4)].into(),
             },
             Instr::Flag {
                 op: FlagOp::Wake { z: false },
@@ -439,7 +439,7 @@ fn park_faulting_recursive_and_summary_changing_rewrites() {
                 src: Value(4),
             },
         ],
-        tail: Link::Ends(vec![Value(3), Value(5)]),
+        tail: Link::Ends(vec![Value(3), Value(5)].into()),
     });
     let mut caller_parked_break = caller_parked_base.clone();
     Arc::make_mut(&mut caller_parked_break.procs[0].blocks[0]).body[0] = Instr::Update {
@@ -476,7 +476,7 @@ fn park_faulting_recursive_and_summary_changing_rewrites() {
             src: Value(1),
             e: Expr::Val(Value(0)),
         };
-        b.tail = Link::Ends(vec![Value(0), Value(2)]);
+        b.tail = Link::Ends(vec![Value(0), Value(2)].into());
     }
     let full_borrow_err = full_rewrite(&prog, &leaf_borrow_bad, "--opt").expect_err("borrow fault");
     let inc_borrow_err = match ps.prepare(&prog, &leaf_borrow_bad, "--opt") {
@@ -494,7 +494,7 @@ fn park_faulting_recursive_and_summary_changing_rewrites() {
             src: Value(2),
             e: Expr::Lit(1),
         });
-        b.tail = Link::Ends(vec![Value(4), Value(3)]);
+        b.tail = Link::Ends(vec![Value(4), Value(3)].into());
         let step_rec = ps
             .prepare(&prog, &rec_edit, "--opt")
             .expect("recursive fallback");
@@ -513,24 +513,24 @@ fn park_faulting_recursive_and_summary_changing_rewrites() {
             borrowed: vec![0],
             blocks: vec![
                 Arc::new(Block {
-                    head: Link::Ends(vec![Value(0), Value(1)]),
+                    head: Link::Ends(vec![Value(0), Value(1)].into()),
                     body: vec![Instr::Mem {
                         op: MemOp::Xor,
                         dst: Value(2),
                         src: Value(1),
                         addr: Expr::Val(Value(0)),
                     }],
-                    tail: Link::Jump(recant_mir::ir::Label(0), vec![Value(0), Value(2)]),
+                    tail: Link::Jump(recant_mir::ir::Label(0), vec![Value(0), Value(2)].into()),
                 }),
                 Arc::new(Block {
-                    head: Link::Jump(recant_mir::ir::Label(0), vec![Value(3), Value(4)]),
+                    head: Link::Jump(recant_mir::ir::Label(0), vec![Value(3), Value(4)].into()),
                     body: vec![Instr::Update {
                         op: UpdateOp::Add,
                         dst: Value(5),
                         src: Value(4),
                         e: Expr::Lit(1),
                     }],
-                    tail: Link::Ends(vec![Value(3), Value(5)]),
+                    tail: Link::Ends(vec![Value(3), Value(5)].into()),
                 }),
             ],
         }],
@@ -538,9 +538,9 @@ fn park_faulting_recursive_and_summary_changing_rewrites() {
             name: "main".into(),
             borrowed: vec![],
             blocks: vec![Arc::new(Block {
-                head: Link::Ends(vec![Value(0), Value(1)]),
+                head: Link::Ends(vec![Value(0), Value(1)].into()),
                 body: vec![],
-                tail: Link::Ends(vec![Value(0), Value(1)]),
+                tail: Link::Ends(vec![Value(0), Value(1)].into()),
             })],
         },
     );
@@ -570,7 +570,7 @@ fn park_faulting_recursive_and_summary_changing_rewrites() {
             src: Value(3),
             e: Expr::Lit(1),
         };
-        b.tail = Link::Ends(vec![Value(5), Value(4)]);
+        b.tail = Link::Ends(vec![Value(5), Value(4)].into());
     }
     let s = dirty_sess
         .prepare(&mem_step1, &non_mem_bad_borrow, "--opt")

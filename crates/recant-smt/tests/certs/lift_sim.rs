@@ -17,7 +17,7 @@ use recant_lift::Lifted;
 use recant_lift::relation::Holds;
 use recant_lift_kernels as k;
 use recant_mir::interp::run;
-use recant_mir::ir::{BinOp, Dir, Expr, Instr, Link, UpdateOp, Value};
+use recant_mir::ir::{BinOp, Dir, Expr, Instr, Link, UpdateOp, Values};
 use recant_smt::cert::{self, Certificate, Outcome};
 use recant_smt::cert_cache::Cache;
 use recant_smt::cert_cache_entry;
@@ -300,8 +300,8 @@ fn wrong_lift_relations_are_refuted() {
 /// Swap places `i` and `j` of the words `link` passes.
 fn swap_words(link: &mut Link, i: usize, j: usize) {
     match link {
-        Link::Ends(v) | Link::Jump(_, v) => v.swap(i, j),
-        Link::Fork(f) => f.values.swap(i, j),
+        Link::Ends(v) | Link::Jump(_, v) => v.edit(|l| l.swap(i, j)),
+        Link::Fork(f) => f.values.edit(|l| l.swap(i, j)),
     }
 }
 
@@ -419,9 +419,9 @@ fn a_module_that_is_not_well_formed_sample_is_refused() {
 fn counter_steps(l: &Lifted, op: UpdateOp, by: u32) -> Lifted {
     let mut bad = l.clone();
     let counters: Vec<usize> = l.headers.iter().map(|h| h.counter).collect();
-    let is_k = |e: &Expr, vals: &[Value]| {
+    let is_k = |e: &Expr, vals: &Values| {
         matches!(e, Expr::Bin(BinOp::Eq, x, z)
-            if **z == Expr::Lit(0) && counters.iter().any(|c| **x == Expr::Val(vals[*c])))
+            if **z == Expr::Lit(0) && counters.iter().any(|c| **x == Expr::Val(vals.at(*c))))
     };
     for b in bad.module.main.blocks.iter_mut().map(Arc::make_mut) {
         let top = matches!(&b.head, Link::Fork(f) if is_k(&f.cond, &f.values));

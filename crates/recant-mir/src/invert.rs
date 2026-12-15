@@ -6,7 +6,9 @@
 //! [`instr`]), so the inverse program and the backward run have one
 //! definition.
 
-use crate::ir::{Block, Dir, Expr, FlagOp, Instr, Link, MemOp, Module, Proc, UpdateOp, Value};
+use crate::ir::{
+    Block, Dir, Expr, FlagOp, Instr, Link, MemOp, Module, Proc, UpdateOp, Value, Values,
+};
 use std::sync::Arc;
 
 /// The operator that undoes `op` (core.bend `op_inv`).
@@ -70,9 +72,9 @@ pub enum Oriented<'a> {
         /// The procedure's index in the table.
         proc: usize,
         /// The values it consumes, as it runs.
-        args: &'a [Value],
+        args: &'a Values,
         /// The values it defines, as it runs.
-        results: &'a [Value],
+        results: &'a Values,
     },
     /// `dst := src <=> m[addr]` or `^=` ([`Instr::Mem`]; its own inverse,
     /// with the values swapped).
@@ -194,8 +196,8 @@ impl<'a> Oriented<'a> {
             } => Instr::Call {
                 dir,
                 proc,
-                args: args.to_vec(),
-                results: results.to_vec(),
+                args: args.clone(),
+                results: results.clone(),
             },
             Oriented::Mem { op, dst, src, addr } => Instr::Mem {
                 op,

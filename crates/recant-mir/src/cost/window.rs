@@ -10,7 +10,7 @@ fn checked_slot(fork: &Fork) -> Option<(usize, u64)> {
     let (Expr::Val(value), Expr::Lit(limit)) = (a.as_ref(), b.as_ref()) else {
         return None;
     };
-    let slot = fork.values.iter().position(|v| v == value)?;
+    let slot = fork.values.position(*value)?;
     Some((slot, u64::from(*limit)))
 }
 

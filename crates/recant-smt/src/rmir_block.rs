@@ -18,7 +18,7 @@ use crate::rmir::EncodeError;
 use crate::rmir_state::Side;
 use crate::rmir_word::{Known, Words, truth};
 use crate::smtlib::{Script, Sort, eq, not};
-use recant_mir::ir::{Block, Dir, Expr, Instr, Label, Link, Region, Value};
+use recant_mir::ir::{Block, Dir, Expr, Instr, Label, Link, Region, Value, Values};
 use std::collections::HashMap;
 
 /// How a run enters a block.
@@ -201,8 +201,8 @@ pub(crate) struct Slots {
 }
 
 impl Slots {
-    pub(crate) fn new(vals: &[Value]) -> Self {
-        let pos = vals.iter().enumerate().map(|(k, &v)| (v, k)).collect();
+    pub(crate) fn new(vals: &Values) -> Self {
+        let pos = vals.iter().enumerate().map(|(k, v)| (v, k)).collect();
         Self {
             vals: vals.to_vec(),
             pos,
@@ -235,7 +235,7 @@ impl Slots {
                 let moved: Vec<(usize, Value)> = args
                     .iter()
                     .zip(results)
-                    .filter_map(|(a, r)| self.pos.remove(a).map(|k| (k, *r)))
+                    .filter_map(|(a, r)| self.pos.remove(&a).map(|k| (k, r)))
                     .collect();
                 for (k, r) in moved {
                     self.vals[k] = r;
@@ -261,9 +261,7 @@ pub(crate) fn advance(slots: &mut [Value], i: &Instr) {
             set(src.0, dst.0);
             set(src.1, dst.1);
         }
-        Instr::Call { args, results, .. } => {
-            args.iter().zip(results).for_each(|(a, r)| set(*a, *r))
-        }
+        Instr::Call { args, results, .. } => args.iter().zip(results).for_each(|(a, r)| set(a, r)),
     }
 }
 
@@ -383,7 +381,7 @@ impl Blocks {
                     results,
                 } => {
                     let ws = read_all(proc, &env, args)?;
-                    args.iter().for_each(|v| drop(env.remove(v)));
+                    args.iter().for_each(|v| drop(env.remove(&v)));
                     let parks = side.take(args);
                     let c = calls.call(s, *dir, *callee, (&ws, &parks, &side))?;
                     if c.results.len() != results.len() {
@@ -392,7 +390,7 @@ impl Blocks {
                             msg: "a call gives the wrong number of words".to_string(),
                         });
                     }
-                    env.extend(results.iter().copied().zip(c.results.iter().cloned()));
+                    env.extend(results.iter().zip(c.results.iter().cloned()));
                     let stop = match &c.machine {
                         Some(o) => {
                             side.put(results, &o.parks);
@@ -469,14 +467,14 @@ fn values(
             msg: format!("{} words for {} values", words.len(), vals.len()),
         });
     }
-    Ok(vals.iter().copied().zip(words.iter().cloned()).collect())
+    Ok(vals.iter().zip(words.iter().cloned()).collect())
 }
 
 /// The words of `vs`.
 fn read_all(
     proc: &str,
     env: &HashMap<Value, String>,
-    vs: &[Value],
+    vs: &Values,
 ) -> Result<Vec<String>, EncodeError> {
     let none = HashMap::new();
     let w = Words {
@@ -484,5 +482,5 @@ fn read_all(
         env,
         flags: &none,
     };
-    vs.iter().map(|v| w.read(*v)).collect()
+    vs.iter().map(|v| w.read(v)).collect()
 }

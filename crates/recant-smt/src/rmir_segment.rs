@@ -96,7 +96,7 @@ pub(crate) fn segment_with_calls(
         words: words.to_vec(),
         parks: vec![machine::live(); words.len()],
         side: match mem {
-            Some(m) => Side::machine(&[], &[], Some(m.clone())),
+            Some(m) => Side::machine([], &[], Some(m.clone())),
             None => Side::words(),
         },
     };

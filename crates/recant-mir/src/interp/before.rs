@@ -20,7 +20,7 @@
 
 use super::{Act, Cell, State};
 use crate::invert::Oriented;
-use crate::ir::{Expr, Instr, Link, Module, Proc, Value};
+use crate::ir::{Expr, Instr, Link, Module, Proc, Value, Values};
 use std::collections::{BTreeSet, HashMap};
 
 /// The variable of each value of `p` (module doc).
@@ -28,7 +28,7 @@ pub(super) fn variables(p: &Proc) -> HashMap<Value, usize> {
     let mut var = HashMap::new();
     for b in &p.blocks {
         for (i, v) in b.head.values().iter().enumerate() {
-            var.insert(*v, i);
+            var.insert(v, i);
         }
         for i in &b.body {
             let pairs: Vec<(Value, Value)> = match i {
@@ -36,9 +36,7 @@ pub(super) fn variables(p: &Proc) -> HashMap<Value, usize> {
                 | Instr::Mem { dst, src, .. }
                 | Instr::Flag { dst, src, .. } => vec![(*src, *dst)],
                 Instr::Swap { dst, src } => vec![(src.0, dst.0), (src.1, dst.1)],
-                Instr::Call { args, results, .. } => {
-                    args.iter().copied().zip(results.iter().copied()).collect()
-                }
+                Instr::Call { args, results, .. } => args.iter().zip(results).collect(),
             };
             for (s, d) in pairs {
                 if let Some(k) = var.get(&s).or_else(|| var.get(&d)).copied() {
@@ -115,7 +113,7 @@ fn footprints(m: &Module) -> Vec<Footprint> {
 enum View<'a> {
     One(Value, Option<&'a Expr>),
     Two(Value, Value),
-    Call(usize, &'a [Value]),
+    Call(usize, &'a Values),
 }
 
 fn view(i: &Instr) -> View<'_> {
@@ -163,7 +161,7 @@ fn instr(
             let q = callee(proc);
             let map = |s: &BTreeSet<usize>| -> BTreeSet<usize> {
                 s.iter()
-                    .filter_map(|j| args.get(*j).and_then(one))
+                    .filter_map(|j| args.get(*j).as_ref().and_then(one))
                     .collect()
             };
             f.reads = map(&q.reads);

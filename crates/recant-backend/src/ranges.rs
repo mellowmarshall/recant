@@ -148,7 +148,7 @@ fn shape(
     let (Expr::Val(rv), Expr::Lit(0)) = (rv.as_ref(), z.as_ref()) else {
         return None;
     };
-    let rem = pos(t.values.as_slice(), *rv)?;
+    let rem = t.values.position(*rv)?;
     let (wi, wr) = (writers(&ws, i), writers(&ws, rem));
     let ([u], [d]) = (wi.as_slice(), wr.as_slice()) else {
         return None;
@@ -237,7 +237,7 @@ fn flag_edge(p: &Proc, pre: usize, n: usize, zeros: &[Vec<usize>]) -> Option<usi
     if f.region != Region::If || !p.blocks[pre].head.labels().contains(&f.labels[1]) {
         return None;
     }
-    let fpos = pos(&f.values, *fv)?;
+    let fpos = f.values.position(*fv)?;
     let ws = writes(p, b0)?;
     let [j] = writers(&ws, fpos)[..] else {
         return None;

@@ -32,7 +32,7 @@ pub(crate) fn copy_of_nth(
 ) -> Result<(usize, usize, Value), String> {
     let mut found = Vec::new();
     for (k, b) in m.main.blocks.iter().enumerate() {
-        let Some(mut cur) = b.head.values().get(out).copied() else {
+        let Some(mut cur) = b.head.values().get(out) else {
             continue;
         };
         for (j, i) in b.body.iter().enumerate() {
@@ -44,7 +44,7 @@ pub(crate) fn copy_of_nth(
                     *dst
                 }
                 Instr::Swap { dst, src } => [dst.0, dst.1][usize::from(src.1 == cur)],
-                Instr::Call { results, .. } => results.get(out).copied().unwrap_or(cur),
+                Instr::Call { results, .. } => results.get(out).unwrap_or(cur),
             };
             if !matches!(
                 i,

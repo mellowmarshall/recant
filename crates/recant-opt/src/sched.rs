@@ -169,9 +169,9 @@ fn segment_module(
             borrowed: Vec::new(),
             name: "sched_seg".to_string(),
             blocks: vec![Arc::new(Block {
-                head: Link::Ends(inputs.to_vec()),
+                head: Link::Ends(inputs.into()),
                 body: body.to_vec(),
-                tail: Link::Ends(outputs.to_vec()),
+                tail: Link::Ends(outputs.into()),
             })],
         },
     }
@@ -238,7 +238,7 @@ fn advance_live(cur: &mut [Value], slot: &HashMap<Value, usize>, ins: &Instr) {
             }
         }
         Instr::Call { results, .. } => {
-            for (s, &v) in results.iter().enumerate() {
+            for (s, v) in results.iter().enumerate() {
                 if s < cur.len() {
                     cur[s] = v;
                 }

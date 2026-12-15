@@ -259,7 +259,7 @@ fn exact_call_footprints_fall_back_to_barriers_and_keep_uncall_and_ancilla_invar
     // for an exact callee (here `arx_add` with `v0`/`v1` arguments exchanged).
     let mut permuted = sip.procs[4].blocks[0].as_ref().clone();
     if let Instr::Call { args, .. } = &mut permuted.body[0] {
-        args.swap(0, 1);
+        args.edit(|l| l.swap(0, 1));
     }
     let perm_dag = Dag::build(&permuted, &fp);
     assert!(perm_dag.nodes[0].is_barrier() && !perm_dag.nodes[0].call_exact);

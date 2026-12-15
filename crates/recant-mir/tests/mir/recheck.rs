@@ -44,56 +44,81 @@ fn agree(k: &Kept, m: &Module, proc: Option<usize>, what: &str) -> (bool, Path) 
     (whole.is_ok(), path)
 }
 
-/// Every value slot of an expression.
-fn expr_slots<'a>(e: &'a mut Expr, out: &mut Vec<&'a mut Value>) {
+/// Every value slot of an expression, set to `f` of its value.
+fn map_expr(e: &mut Expr, f: &mut impl FnMut(Value) -> Value) {
     match e {
         Expr::Lit(_) => {}
-        Expr::Val(v) => out.push(v),
+        Expr::Val(v) => *v = f(*v),
         Expr::Bin(_, a, b) => {
-            expr_slots(a, out);
-            expr_slots(b, out);
+            map_expr(a, f);
+            map_expr(b, f);
         }
-        Expr::Not(a) | Expr::Shift(_, a, _) => expr_slots(a, out),
-        Expr::Wide(_, args) => args.iter_mut().for_each(|a| expr_slots(a, out)),
+        Expr::Not(a) | Expr::Shift(_, a, _) => map_expr(a, f),
+        Expr::Wide(_, args) => args.iter_mut().for_each(|a| map_expr(a, f)),
     }
 }
 
-fn link_slots<'a>(l: &'a mut Link, out: &mut Vec<&'a mut Value>) {
+fn map_link(l: &mut Link, f: &mut impl FnMut(Value) -> Value) {
     match l {
-        Link::Ends(vs) | Link::Jump(_, vs) => out.extend(vs.iter_mut()),
-        Link::Fork(f) => {
-            expr_slots(&mut f.cond, out);
-            out.extend(f.values.iter_mut());
+        Link::Ends(vs) | Link::Jump(_, vs) => vs.rename(f),
+        Link::Fork(fork) => {
+            map_expr(&mut fork.cond, f);
+            fork.values.rename(f);
         }
     }
 }
 
-/// Every value slot of a block: defined, consumed or read.
-fn slots(b: &mut Block) -> Vec<&mut Value> {
-    let mut out = Vec::new();
-    link_slots(&mut b.head, &mut out);
+/// Every value slot of a block, in order (defined, consumed or read), set
+/// to `f` of its place and value.
+fn map_slots(b: &mut Block, mut f: impl FnMut(usize, Value) -> Value) {
+    let mut j = 0;
+    let mut g = |v: Value| {
+        j += 1;
+        f(j - 1, v)
+    };
+    map_link(&mut b.head, &mut g);
     for i in &mut b.body {
         match i {
             Instr::Update { dst, src, e, .. }
             | Instr::Mem {
                 dst, src, addr: e, ..
             } => {
-                out.push(dst);
-                out.push(src);
-                expr_slots(e, &mut out);
+                *dst = g(*dst);
+                *src = g(*src);
+                map_expr(e, &mut g);
             }
-            Instr::Flag { dst, src, .. } => out.extend([dst, src]),
+            Instr::Flag { dst, src, .. } => {
+                *dst = g(*dst);
+                *src = g(*src);
+            }
             Instr::Swap { dst, src } => {
-                out.extend([&mut dst.0, &mut dst.1, &mut src.0, &mut src.1])
+                dst.0 = g(dst.0);
+                dst.1 = g(dst.1);
+                src.0 = g(src.0);
+                src.1 = g(src.1);
             }
             Instr::Call { args, results, .. } => {
-                out.extend(args.iter_mut());
-                out.extend(results.iter_mut());
+                args.rename(&mut g);
+                results.rename(&mut g);
             }
         }
     }
-    link_slots(&mut b.tail, &mut out);
+    map_link(&mut b.tail, &mut g);
+}
+
+/// Every value slot of a block, in order.
+fn slot_values(b: &Block) -> Vec<Value> {
+    let mut out = Vec::new();
+    map_slots(&mut b.clone(), |_, v| {
+        out.push(v);
+        v
+    });
     out
+}
+
+/// `w` renamed to `v` throughout block `b`.
+fn rename_in(b: &mut Block, w: Value, v: Value) {
+    map_slots(b, |_, s| if s == w { v } else { s });
 }
 
 /// The single-block changes of block `k` of the procedure at `proc`: each
@@ -105,36 +130,38 @@ fn changes(m: &Module, proc: Option<usize>, k: usize) -> Vec<Module> {
     let mut out = Vec::new();
     let mut base = m.clone();
     let p = place(&mut base, proc);
-    let n = slots(Arc::make_mut(&mut p.blocks[k])).len();
+    let n = slot_values(&p.blocks[k]).len();
     let len = p.blocks.len();
-    let other = (len > 1).then(|| *slots(Arc::make_mut(&mut p.blocks[(k + 1) % len]))[0]);
-    let own = *slots(Arc::make_mut(&mut p.blocks[k]))[0];
+    let other = (len > 1).then(|| slot_values(&p.blocks[(k + 1) % len])[0]);
+    let own = slot_values(&p.blocks[k])[0];
     for j in 0..n {
         for v in [other, Some(own), Some(Value(9999))].into_iter().flatten() {
             let mut c = m.clone();
-            let s = &mut slots(Arc::make_mut(&mut place(&mut c, proc).blocks[k]))[j];
-            if **s != v {
-                **s = v;
+            let mut changed = false;
+            map_slots(
+                Arc::make_mut(&mut place(&mut c, proc).blocks[k]),
+                |i, s| match i == j && s != v {
+                    true => {
+                        changed = true;
+                        v
+                    }
+                    false => s,
+                },
+            );
+            if changed {
                 out.push(c);
             }
         }
     }
     // each value of the block renamed throughout it: to a fresh value,
     // and to another block's
-    let mut values: Vec<Value> = slots(Arc::make_mut(&mut p.blocks[k]))
-        .into_iter()
-        .map(|v| *v)
-        .collect();
+    let mut values = slot_values(&p.blocks[k]);
     values.sort_unstable();
     values.dedup();
     for w in values {
         for v in [Some(Value(9000 + w.0)), other].into_iter().flatten() {
             let mut c = m.clone();
-            for s in slots(Arc::make_mut(&mut place(&mut c, proc).blocks[k])) {
-                if *s == w {
-                    *s = v;
-                }
-            }
+            rename_in(Arc::make_mut(&mut place(&mut c, proc).blocks[k]), w, v);
             out.push(c);
         }
     }
@@ -161,8 +188,8 @@ fn changes(m: &Module, proc: Option<usize>, k: usize) -> Vec<Module> {
                 match what {
                     0 => *q = procs,
                     1 => *q = (*q + 1) % procs.max(1),
-                    2 => drop(args.pop()),
-                    _ => drop(results.pop()),
+                    2 => args.edit(|l| _ = l.pop()),
+                    _ => results.edit(|l| _ = l.pop()),
                 }
                 out.push(c);
             }
@@ -173,8 +200,8 @@ fn changes(m: &Module, proc: Option<usize>, k: usize) -> Vec<Module> {
         let b = Arc::make_mut(&mut place(&mut c, proc).blocks[k]);
         let l = if tail { &mut b.tail } else { &mut b.head };
         match l {
-            Link::Ends(vs) | Link::Jump(_, vs) => drop(vs.pop()),
-            Link::Fork(f) => drop(f.values.pop()),
+            Link::Ends(vs) | Link::Jump(_, vs) => vs.edit(|l| _ = l.pop()),
+            Link::Fork(f) => f.values.edit(|l| _ = l.pop()),
         }
         out.push(c);
     }
@@ -247,11 +274,7 @@ fn a_renamed_value_is_local_and_passes() {
     let Some(Instr::Update { dst, .. }) = c.main.blocks[b].body.first().cloned() else {
         panic!("an update first")
     };
-    for s in slots(Arc::make_mut(&mut c.main.blocks[b])) {
-        if *s == dst {
-            *s = Value(500);
-        }
-    }
+    rename_in(Arc::make_mut(&mut c.main.blocks[b]), dst, Value(500));
     assert_eq!(agree(&k, &c, None, "renamed"), (true, Path::Local(1)));
     // unchanged: local, no block rechecked
     assert_eq!(agree(&k, &m, None, "same"), (true, Path::Local(0)));
@@ -263,16 +286,12 @@ fn a_value_defined_in_another_block_is_refused_locally() {
     let k = kept(&m);
     let b = longest(&m);
     let other = (b + 1) % m.main.blocks.len();
-    let theirs = m.main.blocks[other].head.values()[0];
+    let theirs = m.main.blocks[other].head.values().at(0);
     let mut c = m.clone();
     let Some(Instr::Update { dst, .. }) = c.main.blocks[b].body.first().cloned() else {
         panic!("an update first")
     };
-    for s in slots(Arc::make_mut(&mut c.main.blocks[b])) {
-        if *s == dst {
-            *s = theirs;
-        }
-    }
+    rename_in(Arc::make_mut(&mut c.main.blocks[b]), dst, theirs);
     assert_eq!(agree(&k, &c, None, "twice"), (false, Path::Local(1)));
 }
 
@@ -313,11 +332,7 @@ fn a_removed_definition_leaves_the_kept_values() {
         panic!("an update first")
     };
     // the rest of the block reads the value from before it
-    for s in slots(blk) {
-        if *s == dst {
-            *s = src;
-        }
-    }
+    rename_in(blk, dst, src);
     assert_eq!(agree(&k, &c, None, "removed"), (true, Path::Local(1)));
     let (Ok(l), _) = k.recheck(&c, None) else {
         panic!("passes")
@@ -390,16 +405,12 @@ fn each_whole_reason() {
 
 /// The first value block `b` of `main` defines, by its head.
 fn head_value(m: &Module, b: usize) -> Value {
-    m.main.blocks[b].head.values()[0]
+    m.main.blocks[b].head.values().at(0)
 }
 
 /// `w` renamed to `v` throughout block `b` of `main`.
 fn rename(m: &mut Module, b: usize, w: Value, v: Value) {
-    for s in slots(Arc::make_mut(&mut m.main.blocks[b])) {
-        if *s == w {
-            *s = v;
-        }
-    }
+    rename_in(Arc::make_mut(&mut m.main.blocks[b]), w, v);
 }
 
 #[test]
@@ -453,7 +464,7 @@ fn chain(m: &Module, what: &str, steps: usize) {
     let n = m.main.blocks.len();
     for step in 0..steps {
         let b = step % n;
-        let Some(&old) = cur.main.blocks[b].head.values().first() else {
+        let Some(old) = cur.main.blocks[b].head.values().first() else {
             continue;
         };
         let new = Value(20_000 + step as u32);
@@ -463,7 +474,7 @@ fn chain(m: &Module, what: &str, steps: usize) {
         // value moved between two changed blocks
         let next = (b + 1) % n;
         let moves = step % 2 == 1 && n > 1;
-        let theirs = cur.main.blocks[next].head.values().first().copied();
+        let theirs = cur.main.blocks[next].head.values().first();
         if let (true, Some(t)) = (moves, theirs) {
             rename(&mut c, next, t, old);
         }
@@ -479,7 +490,7 @@ fn chain(m: &Module, what: &str, steps: usize) {
         assert_eq!(agree(&k, &cur, None, &what), (true, Path::Local(0)));
         if n > 1
             && !moves
-            && let Some(&theirs) = cur.main.blocks[next].head.values().first()
+            && let Some(theirs) = cur.main.blocks[next].head.values().first()
         {
             for (name, ok) in [(old, true), (new, false)] {
                 let mut p = (*cur).clone();
@@ -515,12 +526,8 @@ fn the_next_base_after_a_whole_check_agrees() {
     agree(&k, &m, None, "the index built");
     let mut c = m.clone();
     rename(&mut c, b, head_value(&m, b), Value(8200));
-    let first = c.procs[0].blocks[0].head.values()[0];
-    for s in slots(Arc::make_mut(&mut c.procs[0].blocks[0])) {
-        if *s == first {
-            *s = Value(8300);
-        }
-    }
+    let first = c.procs[0].blocks[0].head.values().at(0);
+    rename_in(Arc::make_mut(&mut c.procs[0].blocks[0]), first, Value(8300));
     let c = std::sync::Arc::new(c);
     let (checked, path) = k.recheck(&c, None);
     assert_eq!(path, Path::Whole(Whole::Others));
@@ -586,10 +593,7 @@ fn a_procedure_around_the_dense_value_cap_agrees() {
         assert_eq!(main_values(&m), want);
         let k = kept(&m);
         let b = longest(&m);
-        let mut vs: Vec<Value> = slots(&mut (*m.main.blocks[b]).clone())
-            .into_iter()
-            .map(|v| *v)
-            .collect();
+        let mut vs = slot_values(&m.main.blocks[b]);
         vs.sort_unstable();
         vs.dedup();
         let max = *vs.last().expect("values");

@@ -207,7 +207,7 @@ fn wrong_call_words_jumps_and_false_entries_are_refuted() {
         let Link::Fork(f) = &b.head else {
             unreachable!("found by its head")
         };
-        let (x, y) = (f.values[0], f.values[1]);
+        let (x, y) = (f.values.at(0), f.values.at(1));
         // y ^= x ^ 12: no change exactly when x == 12, the true entry's assertion
         let fresh = Value(1000);
         b.body.push(Instr::Update {
@@ -217,7 +217,7 @@ fn wrong_call_words_jumps_and_false_entries_are_refuted() {
             e: Expr::Bin(BinOp::Xor, Box::new(Expr::Val(x)), Box::new(Expr::Lit(12))),
         });
         if let Link::Ends(vs) = &mut b.tail {
-            vs[1] = fresh;
+            vs.edit(|l| l[1] = fresh);
         }
     });
     for (what, o) in [
@@ -341,7 +341,7 @@ fn a_rewrite_that_changes_a_head_is_refused() {
     let mut wrong = o.clone();
     let b = Arc::make_mut(&mut wrong.main.blocks[0]);
     if let recant_mir::ir::Link::Ends(vs) = &mut b.head {
-        vs.swap(0, 1);
+        vs.edit(|l| l.swap(0, 1));
     }
     let (a, c) = (
         wf::check(&p.module).expect("checked"),

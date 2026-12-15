@@ -1,70 +1,106 @@
-use recant_mir::ir::{Instr, Link, Proc, Value};
+use recant_mir::ir::{Instr, Link, Proc, Value, Values};
+use std::collections::BTreeMap;
 
-/// The store variable each value holds, by value number (#2074): a
-/// procedure numbers its values from 0, so a list is a fraction of a map's
-/// size; [`NONE`] marks a number no value has.
-pub(crate) struct Vars(Vec<u32>);
-
-const NONE: u32 = u32::MAX;
+/// The store variable each value holds (#2074, #2121), as runs of
+/// consecutive values that hold consecutive variables: each run's first
+/// value, with its length and first variable. A head defines one value
+/// per store word, so a table by value number grew with blocks times store
+/// words; the runs grow with the links and instructions.
+pub(crate) struct Vars(BTreeMap<u32, (u32, u32)>);
 
 impl Vars {
     pub(crate) fn of(p: &Proc, n: usize) -> Result<Vars, String> {
-        let mut vars = Vars(Vec::new());
+        let mut vars = Vars(BTreeMap::new());
         for b in &p.blocks {
-            for (i, v) in vars.link(&b.head, n)?.iter().enumerate() {
-                vars.define(*v, i)?;
-            }
+            vars.define_list(vars_of(&b.head, n)?)?;
             for i in &b.body {
                 vars.instr(i, n)?;
             }
-            for (i, v) in vars.link(&b.tail, n)?.iter().enumerate() {
-                vars.expect(*v, i)?;
-            }
+            vars.expect_list(vars_of(&b.tail, n)?)?;
         }
         Ok(vars)
     }
 
     pub(crate) fn get(&self, v: Value) -> Result<usize, String> {
-        match self.0.get(v.0 as usize) {
-            Some(&k) if k != NONE => Ok(k as usize),
-            _ => Err(format!("%{} is not defined", v.0)),
+        match self.run_at(v.0) {
+            Some((first, (_, var))) => Ok((var + (v.0 - first)) as usize),
+            None => Err(format!("%{} is not defined", v.0)),
         }
     }
 
-    fn link<'l>(&self, l: &'l Link, n: usize) -> Result<&'l [Value], String> {
-        let vs = l.values();
-        if vs.len() == n {
-            Ok(vs)
-        } else {
-            Err(format!(
-                "a link passes {} values for {n} variables",
-                vs.len()
-            ))
-        }
+    fn run_at(&self, v: u32) -> Option<(u32, (u32, u32))> {
+        let (&first, &run) = self.0.range(..=v).next_back()?;
+        (u64::from(v) < u64::from(first) + u64::from(run.0)).then_some((first, run))
     }
 
-    fn define(&mut self, v: Value, var: usize) -> Result<(), String> {
-        let at = v.0 as usize;
-        if at >= self.0.len() {
-            self.0.resize(at + 1, NONE);
+    fn define_list(&mut self, vs: &Values) -> Result<(), String> {
+        let mut var = 0;
+        for (first, len) in vs.spans() {
+            self.define(first, var, len)?;
+            var += len;
         }
-        match self.0[at] {
-            NONE => {
-                self.0[at] = u32::try_from(var)
-                    .ok()
-                    .filter(|k| *k != NONE)
-                    .ok_or_else(|| format!("variable {var} is out of range"))?;
-                Ok(())
+        Ok(())
+    }
+
+    fn expect_list(&self, vs: &Values) -> Result<(), String> {
+        let mut var = 0;
+        for (first, len) in vs.spans() {
+            self.expect(first, var, len)?;
+            var += len;
+        }
+        Ok(())
+    }
+
+    /// Values `first` on, `len` of them, hold variables `var` on.
+    fn define(&mut self, first: Value, var: usize, len: usize) -> Result<(), String> {
+        let end = u64::from(first.0) + len as u64;
+        let taken = match self.run_at(first.0) {
+            Some(_) => Some(first.0),
+            None => self
+                .0
+                .range(first.0..)
+                .next()
+                .map(|(&v, _)| v)
+                .filter(|&v| u64::from(v) < end),
+        };
+        let free = taken.map_or(len, |v| (v - first.0) as usize);
+        if var + free > u32::MAX as usize {
+            return Err(format!(
+                "variable {} is out of range",
+                var.max(u32::MAX as usize)
+            ));
+        }
+        if let Some(v) = taken {
+            return Err(format!("%{v} is defined twice"));
+        }
+        let (var, len) = (var as u32, len as u32);
+        let before = first.0.checked_sub(1).and_then(|v| self.run_at(v));
+        match before {
+            Some((at, (n, k))) if k + n == var => {
+                self.0.insert(at, (n + len, k));
             }
-            _ => Err(format!("%{} is defined twice", v.0)),
+            _ => {
+                self.0.insert(first.0, (len, var));
+            }
         }
+        Ok(())
     }
 
-    fn expect(&self, v: Value, var: usize) -> Result<(), String> {
-        match self.get(v)? {
-            got if got == var => Ok(()),
-            got => Err(format!("%{} holds variable {got}, not {var}", v.0)),
+    /// Values `first` on, `len` of them, hold variables `var` on.
+    fn expect(&self, first: Value, var: usize, len: usize) -> Result<(), String> {
+        let (mut v, mut want, mut left) = (first.0, var, len);
+        while left > 0 {
+            let Some((at, (n, k))) = self.run_at(v) else {
+                return Err(format!("%{v} is not defined"));
+            };
+            let got = (k + (v - at)) as usize;
+            if got != want {
+                return Err(format!("%{v} holds variable {got}, not {want}"));
+            }
+            let take = left.min((u64::from(at) + u64::from(n) - u64::from(v)) as usize);
+            (v, want, left) = (v.wrapping_add(take as u32), want + take, left - take);
         }
+        Ok(())
     }
 
     fn instr(&mut self, i: &Instr, n: usize) -> Result<(), String> {
@@ -73,12 +109,12 @@ impl Vars {
             | Instr::Mem { dst, src, .. }
             | Instr::Flag { dst, src, .. } => {
                 let var = self.get(*src)?;
-                self.define(*dst, var)
+                self.define(*dst, var, 1)
             }
             Instr::Swap { dst, src } => {
                 let (a, b) = (self.get(src.0)?, self.get(src.1)?);
-                self.define(dst.0, a)?;
-                self.define(dst.1, b)
+                self.define(dst.0, a, 1)?;
+                self.define(dst.1, b, 1)
             }
             Instr::Call { args, results, .. } => {
                 if args.len() != n || results.len() != n {
@@ -87,12 +123,21 @@ impl Vars {
                         args.len()
                     ));
                 }
-                for (k, (a, r)) in args.iter().zip(results).enumerate() {
-                    self.expect(*a, k)?;
-                    self.define(*r, k)?;
-                }
-                Ok(())
+                self.expect_list(args)?;
+                self.define_list(results)
             }
         }
+    }
+}
+
+fn vars_of(l: &Link, n: usize) -> Result<&Values, String> {
+    let vs = l.values();
+    if vs.len() == n {
+        Ok(vs)
+    } else {
+        Err(format!(
+            "a link passes {} values for {n} variables",
+            vs.len()
+        ))
     }
 }

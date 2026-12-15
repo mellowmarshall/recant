@@ -4,7 +4,7 @@
 
 use crate::ir::{
     BinOp, Block, Dir, Expr, Fork, Instr, Label, Lane, Link, MemOp, Module, Proc, Region, ShiftOp,
-    UpdateOp, Value,
+    UpdateOp, Value, Values,
 };
 use crate::print::{FLAG_OPS, MEM, RUN, flag_op};
 use recant_ast::ast::{NOT_OP, Spelled};
@@ -109,9 +109,9 @@ impl<'t> Line<'t> {
         Ok(Label(Self::num(self.next()?, "L", "a label")?))
     }
 
-    fn values(&mut self) -> R<Vec<Value>> {
+    fn values(&mut self) -> R<Values> {
         self.eat("(")?;
-        let mut out = Vec::new();
+        let mut out = Values::new();
         while self.peek() != Some(")") {
             if !out.is_empty() {
                 self.eat(",")?;
@@ -241,10 +241,10 @@ impl<'t> Line<'t> {
             let dst = self.values()?;
             self.eat(":=")?;
             return match self.next()? {
-                "swap" => match (dst.as_slice(), self.values()?.as_slice()) {
-                    (&[d0, d1], &[s0, s1]) => Ok(Instr::Swap {
-                        dst: (d0, d1),
-                        src: (s0, s1),
+                "swap" => match (dst, self.values()?) {
+                    (d, s) if d.len() == 2 && s.len() == 2 => Ok(Instr::Swap {
+                        dst: (d.at(0), d.at(1)),
+                        src: (s.at(0), s.at(1)),
                     }),
                     _ => Err("a swap takes two values and gives two".into()),
                 },

@@ -55,7 +55,7 @@ use crate::spill::{V, assign_stretch};
 use crate::{At, BlockCode, Error, Step, Target};
 use out::Out;
 use recant_mir::ids::IdMap;
-use recant_mir::ir::{Block, Instr, Label, Proc, Value};
+use recant_mir::ir::{Block, Instr, Label, Proc, Value, Values};
 use std::borrow::Cow;
 mod link;
 pub mod mem;
@@ -467,8 +467,8 @@ impl<'a> ProcCode<'a> {
     }
 
     /// The values must be in their variable registers, in store order.
-    fn in_order(&self, vs: &[Value]) -> Result<(), Error> {
-        match self.slots == vs {
+    fn in_order(&self, vs: &Values) -> Result<(), Error> {
+        match self.slots.iter().copied().eq(vs) {
             true => Ok(()),
             false => Err(Error::OutOfOrder {
                 proc: self.prefix.clone(),
@@ -505,7 +505,7 @@ impl<'a> ProcCode<'a> {
                 let labels = [callee.entry(), callee.exit(), site];
                 self.flow(long::inst(lk, &labels, k), 0)?;
                 self.calls_out.push(labels);
-                self.slots.clone_from(results);
+                self.slots = results.to_vec();
             }
             Instr::Mem { op, dst, src, addr } => self.mem(j, *op, (*dst, *src), addr)?,
             Instr::Flag { op, dst, src } => self.flag(j, *op, (*dst, *src))?,

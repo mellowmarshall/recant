@@ -59,7 +59,7 @@ impl<'a> ProcCode<'a> {
     /// `negate`), if any (#692; in memory modules too, #784).
     pub(super) fn direct_cond(&self, f: &Fork, negate: bool) -> Option<Reg> {
         let v = direct_var(&f.cond, negate)?;
-        let idx = f.values.iter().position(|w| *w == v)?;
+        let idx = f.values.position(v)?;
         match self.layout.home(idx) {
             Home::Reg(r) if self.layout.is_cond_reg(r) => Some(r),
             _ => None,
@@ -165,8 +165,8 @@ impl<'a> ProcCode<'a> {
             (true, c) => Expr::Not(Box::new(c.clone())),
             (false, c) => c.clone(),
         };
-        let vals = f.values.as_slice();
-        let reg = move |v: Value| V::Var(vals.iter().position(|w| *w == v).unwrap_or(0));
+        let vals = &f.values;
+        let reg = move |v: Value| V::Var(vals.position(v).unwrap_or(0));
         let layout = self.layout;
         let vops = self.select_vops(&reg, |s| {
             s.names(layout, None, &x);

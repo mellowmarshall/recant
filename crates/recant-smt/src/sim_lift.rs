@@ -252,7 +252,7 @@ fn top(c: &Proc, h: &Header) -> Option<usize> {
     let mut at = c.blocks.iter().enumerate().filter(|(_, b)| match &b.head {
         Link::Fork(f) => match (&f.cond, f.values.get(h.counter)) {
             (Expr::Bin(BinOp::Eq, x, z), Some(k)) => {
-                **x == Expr::Val(*k)
+                **x == Expr::Val(k)
                     && **z == Expr::Lit(0)
                     && f.region == recant_mir::ir::Region::Loop
             }

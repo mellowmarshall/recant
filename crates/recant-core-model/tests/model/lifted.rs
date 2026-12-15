@@ -61,7 +61,7 @@ struct Split {
 /// copy out (the update of `out`'s head value).
 fn split(l: &Lifted, c: &Compiled) -> Split {
     let b = &l.module.main.blocks[0];
-    let out = b.head.values()[l.out()];
+    let out = b.head.values().at(l.out());
     let copy = b
         .body
         .iter()

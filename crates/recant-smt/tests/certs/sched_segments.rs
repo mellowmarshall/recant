@@ -11,9 +11,9 @@ pub(super) fn block_module(m: &Module, b: &Block) -> Module {
             borrowed: Vec::new(),
             name: "pass3_block".to_string(),
             blocks: vec![Arc::new(Block {
-                head: Link::Ends(b.head.values().to_vec()),
+                head: Link::Ends(b.head.values().clone()),
                 body: b.body.clone(),
-                tail: Link::Ends(b.tail.values().to_vec()),
+                tail: Link::Ends(b.tail.values().clone()),
             })],
         },
     }
@@ -74,7 +74,7 @@ pub(super) fn inlined_cert(
 fn slots_of<'a>(blocks: impl IntoIterator<Item = &'a Block>) -> HashMap<Value, usize> {
     let mut slot = HashMap::new();
     for b in blocks {
-        slot.extend(b.head.values().iter().enumerate().map(|(s, &v)| (v, s)));
+        slot.extend(b.head.values().iter().enumerate().map(|(s, v)| (v, s)));
         for i in &b.body {
             match i {
                 Instr::Update { dst, src, .. }
@@ -89,7 +89,7 @@ fn slots_of<'a>(blocks: impl IntoIterator<Item = &'a Block>) -> HashMap<Value, u
                     slot.insert(dst.1, c);
                 }
                 Instr::Call { results, .. } => {
-                    slot.extend(results.iter().enumerate().map(|(s, &v)| (v, s)));
+                    slot.extend(results.iter().enumerate().map(|(s, v)| (v, s)));
                 }
             }
         }
@@ -104,7 +104,7 @@ fn slots_of<'a>(blocks: impl IntoIterator<Item = &'a Block>) -> HashMap<Value, u
 fn chain_pieces(p: &Proc, chain: &Chain, cut: bool) -> Vec<Vec<Block>> {
     let (mut out, mut cur, mut arms) = (Vec::new(), Vec::new(), Vec::new());
     let first = &p.blocks[chain.members[0]];
-    let mut head = Link::Ends(first.head.values().to_vec());
+    let mut head = Link::Ends(first.head.values().clone());
     for (k, &bi) in chain.members.iter().enumerate() {
         let b = &p.blocks[bi];
         if k > 0 {
@@ -128,11 +128,11 @@ fn chain_pieces(p: &Proc, chain: &Chain, cut: bool) -> Vec<Vec<Block>> {
             }
         }
         let tail = if k + 1 == chain.members.len() {
-            Link::Ends(b.tail.values().to_vec())
+            Link::Ends(b.tail.values().clone())
         } else {
             b.tail.clone()
         };
-        let h = std::mem::replace(&mut head, Link::Ends(Vec::new()));
+        let h = std::mem::replace(&mut head, Link::Ends(recant_mir::ir::Values::new()));
         cur.push(Block {
             head: h,
             body,
@@ -291,23 +291,18 @@ fn sink_across_guard(orig: &Module, a: usize, j: usize) -> Module {
     let Link::Fork(f) = &mut blk.tail else {
         panic!("expected the `if 1` tail of block {a}");
     };
-    let s = f.values.iter().position(|&v| v == dst).expect("passed on");
-    f.values[s] = src;
+    let s = f.values.iter().position(|v| v == dst).expect("passed on");
+    f.values.edit(|l| l[s] = src);
     let jb = Arc::make_mut(&mut bad.main.blocks[j]);
-    let h = jb.head.values()[s];
+    let h = jb.head.values().at(s);
     for ins in &mut jb.body {
         rename_use(ins, h, dst);
     }
     match &mut jb.tail {
-        Link::Ends(vs) | Link::Jump(_, vs) => {
-            vs.iter_mut().filter(|v| **v == h).for_each(|v| *v = dst)
-        }
+        Link::Ends(vs) | Link::Jump(_, vs) => vs.rename(|v| if v == h { dst } else { v }),
         Link::Fork(f) => {
             rewrite_val(&mut f.cond, h, dst);
-            f.values
-                .iter_mut()
-                .filter(|v| **v == h)
-                .for_each(|v| *v = dst);
+            f.values.rename(|v| if v == h { dst } else { v });
         }
     }
     jb.body.insert(0, Instr::Update { op, dst, src: h, e });

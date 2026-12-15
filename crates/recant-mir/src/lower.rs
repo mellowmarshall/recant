@@ -32,7 +32,9 @@
 //! A procedure's first head and last tail come from its name.
 
 use crate::interp::Site;
-use crate::ir::{Block, Dir, Expr, FlagOp, Fork, Instr, Label, Link, Module, Proc, Region, Value};
+use crate::ir::{
+    Block, Dir, Expr, FlagOp, Fork, Instr, Label, Link, Module, Proc, Region, Value, Values,
+};
 use recant_ast::ast;
 use recant_ast::ast::{Program, Stmt, StmtKind};
 use recant_ast::check::{MAIN, Scope, check};
@@ -257,7 +259,7 @@ impl<'s, 'a> Builder<'s, 'a> {
             values: 0,
             forms: 0,
             blocks: Vec::new(),
-            head: Link::Ends(Vec::new()),
+            head: Link::Ends(Values::new()),
             body: Vec::new(),
             env: Vec::new(),
             src: Vec::new(),
@@ -265,9 +267,9 @@ impl<'s, 'a> Builder<'s, 'a> {
             body_src: Vec::new(),
         };
         b.env = b.fresh_all(n);
-        b.head = Link::Ends(b.env.clone());
+        b.head = Link::Ends(b.passed());
         b.stmts(body);
-        let tail = Link::Ends(b.env.clone());
+        let tail = Link::Ends(b.passed());
         b.close(tail, named);
         let p = Proc {
             borrowed: Vec::new(),
@@ -294,7 +296,7 @@ impl<'s, 'a> Builder<'s, 'a> {
 
     /// End the open block with `tail`, which comes from `at`.
     fn close(&mut self, tail: Link, at: Src) {
-        let head = std::mem::replace(&mut self.head, Link::Ends(Vec::new()));
+        let head = std::mem::replace(&mut self.head, Link::Ends(Values::new()));
         let body = std::mem::take(&mut self.body);
         self.blocks.push(Arc::new(Block { head, body, tail }));
         self.src.push(BlockSrc {
@@ -306,10 +308,15 @@ impl<'s, 'a> Builder<'s, 'a> {
 
     /// Open a block whose head, from `at`, defines new values for every
     /// variable.
-    fn open(&mut self, head: impl FnOnce(Vec<Value>) -> Link, at: Src) {
+    fn open(&mut self, head: impl FnOnce(Values) -> Link, at: Src) {
         self.env = self.fresh_all(self.env.len());
-        self.head = head(self.env.clone());
+        self.head = head(self.passed());
         self.head_src = at;
+    }
+
+    /// The values of every variable, as a link passes them.
+    fn passed(&self) -> Values {
+        self.env.as_slice().into()
     }
 
     /// Push instruction `i`, from `at`.
@@ -347,7 +354,7 @@ impl<'s, 'a> Builder<'s, 'a> {
             region,
             cond: self.expr(cond),
             labels,
-            values: self.env.clone(),
+            values: self.passed(),
         })
     }
 
@@ -364,14 +371,13 @@ impl<'s, 'a> Builder<'s, 'a> {
             .get(p.text.as_str())
             .copied()
             .unwrap_or_default();
-        let args = std::mem::take(&mut self.env);
-        let results = self.fresh_all(args.len());
-        self.env.clone_from(&results);
+        let args = self.passed();
+        self.env = self.fresh_all(args.len());
         let call = Instr::Call {
             dir,
             proc,
             args,
-            results,
+            results: self.passed(),
         };
         self.push(call, at);
     }
@@ -441,10 +447,10 @@ impl<'s, 'a> Builder<'s, 'a> {
                 for (entry, arm, exit) in [(t_in, t, t_out), (f_in, f, f_out)] {
                     self.open(|v| Link::Jump(entry, v), at_c);
                     self.stmts(arm);
-                    let tail = Link::Jump(exit, self.env.clone());
+                    let tail = Link::Jump(exit, self.passed());
                     self.close(tail, at_d);
                 }
-                self.open(|_| Link::Ends(Vec::new()), at_d);
+                self.open(|_| Link::Ends(Values::new()), at_d);
                 self.head = self.fork(Region::If, d, [t_out, f_out]);
             }
             StmtKind::Loop { a, b, r, c } => {
@@ -455,16 +461,16 @@ impl<'s, 'a> Builder<'s, 'a> {
                     ret: l_r,
                 } = loop_labels(self.form());
                 let (at_a, at_c) = (of(a.span, Form::Loop), of(c.span, Form::Loop));
-                let tail = Link::Jump(l_in, self.env.clone());
+                let tail = Link::Jump(l_in, self.passed());
                 self.close(tail, at_a);
-                self.open(|_| Link::Ends(Vec::new()), at_a);
+                self.open(|_| Link::Ends(Values::new()), at_a);
                 self.head = self.fork(Region::Loop, a, [l_in, back]);
                 self.stmts(b);
                 let tail = self.fork(Region::Loop, c, [out, l_r]);
                 self.close(tail, at_c);
                 self.open(|v| Link::Jump(l_r, v), at_c);
                 self.stmts(r);
-                let tail = Link::Jump(back, self.env.clone());
+                let tail = Link::Jump(back, self.passed());
                 self.close(tail, at_a);
                 self.open(|v| Link::Jump(out, v), at_c);
             }

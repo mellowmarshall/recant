@@ -208,6 +208,7 @@ mod selfhost_casts;
 mod selfhost_cfn;
 mod selfhost_consts;
 mod selfhost_contracts;
+mod selfhost_crec;
 mod selfhost_emit;
 mod selfhost_limits;
 mod selfhost_modern;

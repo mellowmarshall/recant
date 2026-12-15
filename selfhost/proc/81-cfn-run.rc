@@ -223,11 +223,19 @@ procedure oexpr
   if oxk == N_CALL then
     call ocallx
   fi oxk == N_CALL;
-  if oxk == N_IDX || (oxk > N_CALL && oxk != N_CAST) then
+  if oxk == F_IF then
+    own ^= ozn;
+    owz ^= 10;
+    call opushw;
+    opn2 ^= na[ozn];
+    call opex;
+    burn opn2
+  fi oxk == F_IF;
+  if oxk == N_IDX || (oxk > N_CALL && oxk != N_CAST && oxk != F_IF) then
     oet ^= oxt;
     call ofail1;
     burn oet
-  fi oxk == N_IDX || (oxk > N_CALL && oxk != N_CAST);
+  fi oxk == N_IDX || (oxk > N_CALL && oxk != N_CAST && oxk != F_IF);
   burn oxt;
   burn oxk
 

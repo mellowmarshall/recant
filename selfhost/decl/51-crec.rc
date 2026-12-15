@@ -1,0 +1,15 @@
+const N_RLIT = 26
+const N_RFLD = 27
+const K_CREC = 8
+const GR_MAX = 64
+
+array lrn[STK_MAX]
+array lrl[STK_MAX]
+array grsr[GR_MAX]
+array grst[GR_MAX]
+array grsb[GR_MAX]
+array grsk[GR_MAX]
+array grsx[GR_MAX]
+array grmk[FLD_MAX]
+
+lra lrc lrd lrf lrk lrq lrr lrr0 lrst lrt lrw lrx lry mrc mrd mrn grb grc grd grf gri grk grq grt grv grat grtk gca gcd gce gcj gck gcn gcs gct gcv gpa gpb gpc gpd gpf gph gpm gpt gpw gpx gfb gfc gfd gfe gfi gfk gfm gfn gfo gfq gft gfv gfw gfx gwa gwat gwe gwf gwg gwh gwi gwk gwl gwn gwo gwp gwq gwr gwtk gww grw2 ohrc cfr crfl odfn grf0 grf1 grf2 grf3 grf4 pwz pwq pwk ohix gwd

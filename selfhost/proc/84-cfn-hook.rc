@@ -11,6 +11,7 @@ procedure ohas
     oxk2 ^= nk[oxv];
     ohc += oxk2 == N_CALL;
     ohcs += oxk2 == N_CAST;
+    ohix += oxk2 == N_IDX;
     if oxk2 == N_NAME || oxk2 == N_IDX then
       call ohname
     fi oxk2 == N_NAME || oxk2 == N_IDX;
@@ -64,6 +65,8 @@ procedure ohname
   call ctext4z;
   burn ctk;
   oopn += ohk != K_CONST && ohk != K_CARR && ohz == 0 && !(ohq && oxk2 == N_NAME);
+  ohrc += ohk == K_CREC;
+  ohc += ohk == K_CREC;
   ohw ^= nph[oxv];
   oopn += ohw != 0;
   burn ohw;
@@ -288,6 +291,9 @@ procedure obleaf2
     ofv7 ^= tid[ofv6];
     ofv8 ^= ikind[ofv7];
     ofv9 ^= nph[ofx5];
+    if ofv8 == K_CREC then
+      call obrec
+    fi ofv8 == K_CREC;
     if ofv8 == K_CONST && ofv9 == 0 then
       nk[ofx5] -= N_NAME - N_NUM;
       ofw1 ^= ival[ofv7];

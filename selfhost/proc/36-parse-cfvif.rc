@@ -1,0 +1,27 @@
+procedure pfvif
+  nk[osn] ^= F_IF;
+  nd[osn] ^= 1;
+  opz ^= 6;
+  call pfcond
+
+procedure pfvlet
+  call new_node;
+  na[osn] ^= sn;
+  osn <=> sn;
+  ofvl <=> sn;
+  call pfvif;
+  ofvl <=> sn;
+  osn <=> sn;
+  burn sn;
+  opv ^= 1
+
+procedure pfvtail
+  if ov == 0 then
+    if olst != 0 then
+      rt ^= nt[olst]
+    else
+      rt ^= pp - 1
+    fi olst != 0;
+    call refuse_at
+  fi ov == 0;
+  nc[ov] ^= 3

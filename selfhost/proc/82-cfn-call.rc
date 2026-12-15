@@ -70,16 +70,21 @@ procedure oname
     call opushv
   else
     oki ^= ikind[oqi];
+    call onpath;
     ctk ^= oxt;
     call ctext4;
     otf ^= (czl == 4 && czv == PACK_TRUE) + 2 * (czl == 5 && czv == PACK_FALS && czh == 101);
     call ctext4z;
     burn ctk;
+    if oki == K_CREC then
+      call onrec
+    fi oki == K_CREC;
     if oki == K_CONST then
       ork ^= ict[oqi];
       orl ^= ival[oqi];
       orh ^= ivh[oqi]
-    else
+    fi oki == K_CONST;
+    if oki != K_CONST && oki != K_CREC then
       oxv ^= ocst[oqi];
       if otf != 0 && oxv == 0 && oki == 0 then
         ork ^= 2;
@@ -90,7 +95,7 @@ procedure oname
         burn oet
       fi otf != 0 && oxv == 0 && oki == 0;
       burn oxv
-    fi oki == K_CONST;
+    fi oki != K_CONST && oki != K_CREC;
     call opushv;
     burn otf;
     burn oki

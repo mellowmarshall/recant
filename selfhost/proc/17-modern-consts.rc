@@ -75,10 +75,40 @@ procedure mcneed
     fi mvt;
     burn mvt
   else
-    call mexpr;
+    mrd ^= tc[mi + 1];
+    mrn ^= mvd == 0 && mk == C_NAME && mrd == T_LBR;
+    burn mrd;
+    if mrn then
+      call mcrec;
+      mrd ^= mk == T_AS;
+      if mrd then
+        call mcopy;
+        call mfail
+      fi mrd;
+      burn mrd
+    else
+      call mexpr
+    fi mrn;
+    burn mrn;
     mvs ^= 1
   fi mvq;
   burn mvq
+
+procedure mcrec
+  call mcopy;
+  from mrc == 0 do
+    mrc += 1;
+    mrd += mk == T_LBR;
+    mrd -= mk == T_RBR;
+    call mcopy
+  loop
+    skip
+  until mrd == 0 || mi >= ntok;
+  burn mrc;
+  if mrd != 0 then
+    call mfail
+  fi mrd != 0;
+  burn mrd
 
 procedure mcvalue
   from mvn == 0 do

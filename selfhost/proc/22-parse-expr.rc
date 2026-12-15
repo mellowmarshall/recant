@@ -86,6 +86,13 @@ procedure xarg
     call advance
   fi xa == 2;
   if xa == 3 then
+    pwz ^= tc[pp + 1];
+    pwq ^= pcw != 0 && modern != 0 && cur == C_NAME && pwz == T_DOT;
+    burn pwz;
+    if pwq then
+      call ppathsz
+    fi pwq;
+    burn pwq;
     call new_node;
     nk[sn] ^= N_NAME - (cur == C_NUM);
     nt[sn] ^= pp;

@@ -5,14 +5,30 @@ procedure cfscalar
     call refuse_at
   fi cqv == N_ALIT;
   burn cqv;
+  call cfrec;
+  grf1 ^= odfn;
   cx ^= cqx;
   czr ^= 1;
   call ceval;
   burn czr;
   burn cx;
-  crz ^= 1;
-  call crange;
-  burn crz;
+  grf2 ^= odfn != grf1;
+  burn grf1;
+  if cfr && grf2 == 0 then
+    crfl ^= cqa[cqk - 1];
+    crt ^= nt[crfl];
+    burn crfl;
+    call otyped;
+    burn ofail;
+    burn crt
+  fi cfr && grf2 == 0;
+  if cfr == 0 then
+    crz ^= 1;
+    call crange;
+    burn crz
+  fi cfr == 0;
+  burn grf2;
+  burn cfr;
   ctl[nct2] ^= cres;
   cth[nct2] ^= crh;
   nct2 += 1;

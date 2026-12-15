@@ -1,0 +1,336 @@
+procedure krpush
+  krg ^= krp + 2 < STK_MAX;
+  if krg && kra != 0 then
+    krs[krp] ^= kra;
+    krp += 1
+  fi krg && kra != 0;
+  burn krg;
+  burn kra
+
+procedure krvar
+  if krk2 == N_NAME then
+    krpe ^= nt[kri2];
+    krc ^= tid[krpe];
+    burn krpe;
+    krd ^= ikind[krc];
+    burn krc;
+    krt += krd == K_VAR || krd == K_REC;
+    burn krd
+  fi krk2 == N_NAME;
+  kru += krk2 == N_IDX || krk2 == N_CALL || krk2 == N_CAST
+
+procedure krrun
+  kri2 ^= na[krv];
+  kri[0] ^= kri2;
+  burn kri2;
+  krj2 += 1;
+  from krm2 == 0 do
+    skip
+  loop
+    krm2 += 1;
+    krj2 -= 1;
+    kri2 ^= kri[krj2];
+    kri[krj2] ^= kri2;
+    krk2 ^= nk[kri2];
+    call krvar;
+    krg ^= krj2 + 2 < STK_MAX;
+    if krg && (krk2 == N_UN || krk2 == N_BIN) then
+      kra ^= na[kri2];
+      kri[krj2] ^= kra;
+      burn kra;
+      krj2 += 1
+    fi krg && (krk2 == N_UN || krk2 == N_BIN);
+    if krg && krk2 == N_BIN then
+      kra ^= nb[kri2];
+      kri[krj2] ^= kra;
+      burn kra;
+      krj2 += 1
+    fi krg && krk2 == N_BIN;
+    burn krg;
+    burn krk2;
+    burn kri2
+  until krj2 == 0;
+  burn krm2
+
+procedure krmake
+  call rslot;
+  nv[krv] ^= rs;
+  kre ^= ict[krb];
+  kre -= 1;
+  vty[rs] ^= kre;
+  if kre == 5 || kre == 9 then
+    burn rs;
+    call rslot
+  fi kre == 5 || kre == 9;
+  burn rs;
+  burn kre;
+  nk[krv] -= N_IDX - N_NAME;
+  if krl == 0 then
+    ncr[rnode] ^= krv
+  else
+    nrn[krl] ^= krv
+  fi krl == 0;
+  burn krl;
+  krl ^= krv
+
+procedure krone
+  kra ^= nt[krv];
+  krb ^= tid[kra];
+  burn kra;
+  krc ^= ikind[krb];
+  krd ^= ivh[krb];
+  krq ^= krc == K_CARR && krd == 1;
+  burn krd;
+  burn krc;
+  if krq then
+    call krrun;
+    krz ^= krt != 0 && kru == 0;
+    burn kru;
+    burn krt;
+    if krz then
+      call krmake
+    fi krz;
+    burn krz
+  fi krq;
+  burn krq;
+  burn krb
+
+procedure rcreads
+  kra ^= nb[rnode];
+  call krpush;
+  from krn == 0 do
+    skip
+  loop
+    krn += 1;
+    krp -= 1;
+    krv ^= krs[krp];
+    krs[krp] ^= krv;
+    krk ^= nk[krv];
+    if krk == N_BIN then
+      kra ^= nb[krv];
+      call krpush
+    fi krk == N_BIN;
+    if krk == N_UN || krk == N_BIN then
+      kra ^= na[krv];
+      call krpush
+    fi krk == N_UN || krk == N_BIN;
+    if krk == N_IDX then
+      call krone
+    fi krk == N_IDX;
+    burn krk;
+    burn krv
+  until krp == 0;
+  burn krn;
+  burn krl
+
+procedure tcreads
+  krv ^= ncr[rnode];
+  krh ^= krv;
+  if krh != 0 then
+    from krv == krh do
+      skip
+    loop
+      tx ^= na[krv];
+      call tindex;
+      kra ^= nrn[krv];
+      burn krv;
+      krv <=> kra
+    until krv == 0
+  fi krh != 0;
+  burn krh
+
+procedure tcrself
+  krw ^= tsr == 0;
+  call tcreads;
+  krx ^= krw && tsr != 0;
+  if krx then
+    burn tsr;
+    tsr ^= nt[tpl];
+    tsr += 1
+  fi krx;
+  burn krx;
+  burn krw
+
+procedure ecrpush
+  krh ^= ncr[rnode];
+  krv ^= krh;
+  from krv == krh do
+    skip
+  loop
+    rwe ^= krv;
+    rwq ^= 10;
+    call rpush;
+    kra ^= nrn[krv];
+    burn krv;
+    krv <=> kra
+  until krv == 0;
+  rwq ^= 15;
+  call eself;
+  krv ^= krh;
+  from krv == krh do
+    skip
+  loop
+    rwe ^= krv;
+    rwq ^= 8;
+    call rpush;
+    kra ^= nrn[krv];
+    burn krv;
+    krv <=> kra
+  until krv == 0;
+  burn krh
+
+procedure ecrzero
+  exi ^= krt;
+  call ezero;
+  burn exi;
+  if krw then
+    exi ^= krt;
+    exi += 1;
+    call ezero;
+    burn exi
+  fi krw
+
+procedure ecrvals
+  from krj == 0 do
+    skip
+  loop
+    if krj != 0 then
+      qs ^= Q_CMA;
+      call cputs
+    fi krj != 0;
+    if krhi then
+      env ^= cth[krof + krj]
+    else
+      env ^= ctl[krof + krj]
+    fi krhi;
+    call cnumx;
+    qs ^= Q_U;
+    call cputs;
+    krj += 1
+  until krj == krn2;
+  burn krj
+
+procedure ecrtab
+  qs ^= Q_SEMI;
+  call cputs;
+  kra ^= nt[rnode];
+  krb ^= tid[kra];
+  burn kra;
+  krn2 ^= ilen[krb];
+  krof ^= ival[krb];
+  burn krb;
+  ebn ^= krn2;
+  ebe ^= Q_UEND;
+  call ebline;
+  qs ^= Q_KT1;
+  call cputs;
+  call ecrvals;
+  qs ^= Q_KT2;
+  call cputs;
+  if krw then
+    qs ^= Q_KH1;
+    call cputs;
+    krhi ^= 1;
+    call ecrvals;
+    krhi ^= 1;
+    qs ^= Q_KT2;
+    call cputs
+  fi krw;
+  env ^= krt;
+  call cvn;
+  qs ^= Q_KX;
+  call cputs;
+  if krw then
+    env ^= krt;
+    env += 1;
+    call cvn;
+    qs ^= Q_KHX;
+    call cputs
+  fi krw;
+  qs ^= Q_RBR;
+  call cputs;
+  burn krof;
+  burn krn2
+
+procedure ecread
+  krt ^= nv[rnode];
+  kre ^= vty[krt];
+  krw ^= kre == 5 || kre == 9;
+  if rph == 8 then
+    call ecrzero
+  fi rph == 8;
+  if rph == 8 || rph == 10 then
+    qs ^= Q_AR1;
+    call cputs;
+    rwq ^= rph + 1;
+    call eself;
+    rwe ^= na[rnode];
+    call rpush
+  fi rph == 8 || rph == 10;
+  if rph == 9 || rph == 11 then
+    call ecrtab
+  fi rph == 9 || rph == 11;
+  if rph == 11 then
+    call ecrzero
+  fi rph == 11;
+  burn krw;
+  burn kre;
+  burn krt
+
+procedure rforbeg
+  lim ^= krf >= STK_MAX;
+  if lim then
+    rt ^= ntok;
+    call refuse_at
+  fi lim;
+  burn lim;
+  kfs[krf] ^= nslot;
+  kft[krf] ^= krtb
+
+procedure rforend
+  krfx ^= kfs[krf];
+  kfs[krf] ^= krfx;
+  krfy ^= kft[krf];
+  kft[krf] ^= krfy;
+  krfq ^= krfx != nslot && krfy != krtb;
+  if krfq then
+    rt ^= nt[rnode];
+    call refuse_at
+  fi krfq;
+  burn krfq;
+  burn krfy;
+  burn krfx
+
+procedure init_cread_text
+  sl[153] ^= 32;
+  sw[709] ^= 0x73746174;
+  sw[710] ^= 0x69632063;
+  sw[711] ^= 0x6f6e7374;
+  sw[712] ^= 0x2075696e;
+  sw[713] ^= 0x7433325f;
+  sw[714] ^= 0x74207263;
+  sw[715] ^= 0x5f6b5b5d;
+  sw[716] ^= 0x203d207b;
+  sl[154] ^= 3;
+  sw[717] ^= 0x7d3b0a00;
+  sl[155] ^= 17;
+  sw[718] ^= 0x5d205e3d;
+  sw[719] ^= 0x2072635f;
+  sw[720] ^= 0x6b5b7263;
+  sw[721] ^= 0x5f695d3b;
+  sw[722] ^= 0x0a000000;
+  sl[156] ^= 32;
+  sw[723] ^= 0x73746174;
+  sw[724] ^= 0x69632063;
+  sw[725] ^= 0x6f6e7374;
+  sw[726] ^= 0x2075696e;
+  sw[727] ^= 0x7433325f;
+  sw[728] ^= 0x74207263;
+  sw[729] ^= 0x5f685b5d;
+  sw[730] ^= 0x203d207b;
+  sl[157] ^= 17;
+  sw[731] ^= 0x5d205e3d;
+  sw[732] ^= 0x2072635f;
+  sw[733] ^= 0x685b7263;
+  sw[734] ^= 0x5f695d3b;
+  sw[735] ^= 0x0a000000

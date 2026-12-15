@@ -1,0 +1,14 @@
+const Q_KT1 = 153
+const Q_KT2 = 154
+const Q_KX = 155
+const Q_KH1 = 156
+const Q_KHX = 157
+
+array ncr[NODE_MAX]
+array nrn[NODE_MAX]
+array krs[STK_MAX]
+array kri[STK_MAX]
+array kfs[STK_MAX]
+array kft[STK_MAX]
+
+kra krb krc krd kre krg krh krj krk krl krn krp krq krt kru krv krw krx krz kri2 krj2 krk2 krm2 krn2 krof krhi krpe krf krtb krfx krfy krfq

@@ -16,6 +16,7 @@ procedure ofail1
   fi osoft || odef
 
 procedure odefer
+  odfn += 1;
   if ozr then
     burn ospz;
     ospz ^= 1

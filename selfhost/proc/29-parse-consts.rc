@@ -130,7 +130,11 @@ procedure pcneed
     lrq ^= pvd == 0 && cur == C_NAME && lrt == T_LBR;
     burn lrt;
     if lrq then
-      call prlit
+      call prlit;
+      if cur == T_AS then
+        call advance;
+        call refuse
+      fi cur == T_AS
     else
       call pexpr
     fi lrq;

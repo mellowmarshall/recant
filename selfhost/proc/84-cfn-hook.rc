@@ -11,6 +11,7 @@ procedure ohas
     oxk2 ^= nk[oxv];
     ohc += oxk2 == N_CALL;
     ohcs += oxk2 == N_CAST;
+    ohix += oxk2 == N_IDX;
     if oxk2 == N_NAME || oxk2 == N_IDX then
       call ohname
     fi oxk2 == N_NAME || oxk2 == N_IDX;

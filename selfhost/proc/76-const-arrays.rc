@@ -24,19 +24,23 @@ procedure rcalias
       ilen2[rid] ^= czv;
       burn czv
     fi cal;
-    gwq ^= nph[cx];
-    gwr ^= cki == K_CREC && czi == 0 && gwq == 0;
-    burn gwq;
+    gwr ^= cki == K_CREC && czi == 0;
     if gwr then
-      ikind[rid] ^= K_CREC;
-      czv ^= ival[cid];
-      ival[rid] ^= czv;
-      burn czv;
-      czv ^= irt[cid];
-      irt[rid] ^= czv;
-      burn czv
+      gwn ^= cx;
+      call grwalk;
+      burn gwn;
+      gwq ^= gwf == 3;
+      if gwq then
+        ikind[rid] ^= K_CREC;
+        ival[rid] ^= gwo;
+        irt[rid] ^= gwl
+      fi gwq;
+      cal += gwq;
+      burn gwq;
+      burn gwf;
+      burn gwl;
+      burn gwo
     fi gwr;
-    cal += gwr;
     burn gwr;
     burn cki;
     burn cid;

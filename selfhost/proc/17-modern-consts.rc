@@ -79,7 +79,13 @@ procedure mcneed
     mrn ^= mvd == 0 && mk == C_NAME && mrd == T_LBR;
     burn mrd;
     if mrn then
-      call mcrec
+      call mcrec;
+      mrd ^= mk == T_AS;
+      if mrd then
+        call mcopy;
+        call mfail
+      fi mrd;
+      burn mrd
     else
       call mexpr
     fi mrn;

@@ -97,10 +97,42 @@ procedure rcrroot
     gwat ^= nt[gwa];
     burn gwa;
     call crfold;
+    call rcrwide;
     burn gwat
   fi gwr;
   burn gwr;
   burn gwn
+
+procedure rcrwide
+  gwa ^= na[rnode];
+  gwk ^= nk[gwa];
+  gwq ^= nph[gwa];
+  gwi ^= nt[gwa];
+  burn gwa;
+  gwe ^= tid[gwi];
+  gwh ^= ikind[gwe];
+  gwl ^= ival[gwe];
+  burn gwe;
+  gwd ^= gwk == N_NAME && gwq == 0 && gwh == K_VAR;
+  if gwd then
+    gwg ^= vty[gwl]
+  fi gwd;
+  burn gwd;
+  burn gwl;
+  burn gwh;
+  burn gwq;
+  burn gwk;
+  gwp ^= nct[gwn];
+  gwp -= 1;
+  gwd ^= gwg != 0 && gwp != gwg && (gwp == 5 || gwp == 9 || gwg == 5 || gwg == 9);
+  if gwd then
+    rt ^= gwi;
+    call refuse_at
+  fi gwd;
+  burn gwd;
+  burn gwp;
+  burn gwg;
+  burn gwi
 
 procedure rcrzero
   gwn ^= na[gid];

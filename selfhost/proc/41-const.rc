@@ -233,11 +233,16 @@ procedure cstep
 
 procedure ceval
   call cdeep;
+  burn ohrc;
+  burn ohix;
   oxn ^= cx;
   call ohas;
   burn oxn;
   burn oopn;
   burn ohcs;
+  ohc -= (ohix != 0) * ohrc;
+  burn ohrc;
+  burn ohix;
   if ohc != 0 then
     call ceval2
   else

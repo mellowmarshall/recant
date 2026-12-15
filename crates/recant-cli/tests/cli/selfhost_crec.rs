@@ -110,6 +110,18 @@ fn stage1_refuses_record_const_and_table_read_errors_where_the_rust_compiler_doe
         format!("{E}{S}{O}const K = O.@z\n{main}"),
         format!("{E}{S}{O}const K = 3\nconst J = K.@x\n{main}"),
         format!("{E}{S}{O}const fn g(n: u32) -> u32 {{\n  n + O.@q\n}}\n{main}"),
+        format!("{E}{S}{O}const R: [u32; O.x@] = [1, 2, 3]\n{main}"),
+        format!("{E}{S}{O}const R: [u32; O.x @+ 0] = [1, 2, 3]\n{main}"),
+        format!("{E}{S}{O}const R: [u32; (@O.x)] = [1, 2, 3]\n{main}"),
+        format!("{E}{S}{O}a: [u32; O.x@]\n{main}"),
+        format!("{E}{S}{O}a: [u32; O.x @+ 1]\n{main}"),
+        format!("{E}{S}{O}struct V {{ v: [u32; O.y@] }}\n{main}"),
+        format!("{E}{S}{O}const Q: Point = Point {{ x: 1, y: 2 }} as @u32\n{main}"),
+        format!(
+            "{E}{S}struct M {{ b: u64 }}\nconst Q: M = M {{ b: 1 }}\n{}",
+            m("  @out += Q.b")
+        ),
+        format!("{E}{S}{O}{T}{}", m("  out += A[@O.x + 3]")),
         format!("{E}{T}{}", m("  out += A[@w]")),
         format!("{E}{T}{}", m("  out += A[@f]")),
         format!("{E}{T}{}", m("  out += A[@c]")),
@@ -139,6 +151,11 @@ fn stage1_accepts_the_record_const_and_table_read_forms_check_accepts() {
     let l = "const L: Line = Line { a: O, b: Point { x: 3, y: 4 } }\n";
     for src in [
         format!("{S}{O}{l}{}", m("  out += O.x + L.b.y\n  out -= L.a.x")),
+        format!("{S}{O}{l}const Q = L.a\n{}", m("  out += Q.y")),
+        format!(
+            "{S}const O: Point = Point {{ x: 1, y: 3 }}\n{T}const K = A[O.y]\n{}",
+            m("  out += K + A[O.y] + A[i]")
+        ),
         format!(
             "{S}const U = Point {{ y: 2, x: 1, }}\n{}",
             m("  out += U.x")

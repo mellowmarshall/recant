@@ -140,3 +140,21 @@ procedure prlit
   until lrd == 0;
   burn lrk;
   res <=> lrr0
+
+procedure ppathsz
+  if pdep != 0 then
+    call refuse
+  fi pdep != 0;
+  call advance;
+  from pwk == 0 do
+    skip
+  loop
+    pwk += 1;
+    call advance;
+    if cur != C_NAME then
+      call refuse
+    fi cur != C_NAME;
+    call advance
+  until cur != T_DOT;
+  burn pwk;
+  call refuse

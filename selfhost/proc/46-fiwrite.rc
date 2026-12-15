@@ -124,12 +124,18 @@ procedure yquery
     if jzc == 0 then
       ywt ^= nfi[yk];
       wfm ^= wfk[ywt];
+      wfs ^= wfmi[ywt];
+      if wfs != 0 then
+        wfz ^= mmk[wfs - 1]
+      fi wfs != 0;
+      burn wfs;
       if wfm != 0 then
         burn ywt;
         ywt ^= wfm - 1
       fi wfm != 0;
       burn wfm;
-      ywb ^= yfm == 0 || ywt + 1 < yfm;
+      ywb ^= wfz == 0 && (yfm == 0 || ywt + 1 < yfm);
+      burn wfz;
       if ywb then
         burn yfm;
         yfm ^= ywt + 1

@@ -7,6 +7,7 @@ procedure wmfi
   wef ^= mmq[wmi];
   tkey[mo] ^= wef + 1;
   wfk[mo] ^= wef + 1;
+  wfmi[mo] ^= wmi + 1;
   burn wef;
   mz ^= T_FI;
   call wmtok;
@@ -185,6 +186,10 @@ procedure wmend
   burn mz;
   call wmfi;
   burn wmx;
+  wmdp -= 1;
+  wee ^= wmstk[wmdp];
+  wmstk[wmdp] ^= wee;
+  burn wee;
   call mnext;
   mst ^= 1
 
@@ -224,6 +229,13 @@ procedure wmatch
   fi wmn + 1 >= MM_MAX;
   wmn += 1;
   mmt[wmi] ^= mi;
+  if wmdp != 0 then
+    wha ^= wmstk[wmdp - 1];
+    mmp[wmi] ^= wha + 1;
+    burn wha
+  fi wmdp != 0;
+  wmstk[wmdp] ^= wmi;
+  wmdp += 1;
   wha ^= ts[mi];
   if wmo2 == 0 then
     wmo2 ^= wha + 1

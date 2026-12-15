@@ -74,6 +74,11 @@ fn stage1_refuses_scalar_match_errors_where_check_does() {
         m("  match y {\n    1 if z / 2 == 1 => {},\n    @300..=2 => {},\n    _ => {},\n  }"),
         m("  match y {\n    1 => {},\n    _ => {},\n  }\n  match y {\n    @9..=N => {},\n    _ => {},\n  }"),
         m("  @match y {\n  }"),
+        m("  match @K {\n    3 => {},\n    _ => {},\n  }"),
+        m("  match @K {\n    300 => {},\n  }"),
+        m(
+            "  @match y {\n    1 if z > 4 => {\n      match y {\n        2 if z > 2 => {},\n        3 => {\n          z += 1\n        },\n        _ => {},\n      }\n    },\n    _ => {},\n  }",
+        ),
     ]);
 }
 

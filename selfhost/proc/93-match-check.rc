@@ -37,14 +37,43 @@ procedure wmbad
   call refuse_at
 
 procedure wmdep
+  wvi ^= mmp[wmi];
+  if wvi != 0 then
+    wvj ^= mmk[wvi - 1];
+    mmk[wmi] ^= wvj;
+    burn wvj
+  fi wvi != 0;
+  burn wvi;
+  wvz ^= mmk[wmi];
+  if wvz == 0 then
+    call wmplace
+  fi wvz == 0;
+  burn wvz
+
+procedure wmplace
+  wvi ^= mmq[wmi];
+  wvi += 2;
+  wvj ^= tid[wvi];
+  wvc ^= ikind[wvj];
+  burn wvj;
+  burn wvi;
+  wvy ^= wvc == K_CONST || wvc == K_CARR || wvc == K_CFN || wvc == K_CREC;
+  burn wvc;
   wvt ^= mmty[wmi];
-  wvx ^= wvt < TY0 + 1 || wvt > TY0 + 9;
+  wvx ^= wvy == 0 && (wvt < TY0 + 1 || wvt > TY0 + 9);
+  if wvy then
+    rt ^= mmq[wmi];
+    rt += 2;
+    call tnote;
+    mmk[wmi] ^= 1
+  fi wvy;
   if wvx then
     rt ^= mmq[wmi];
     rt += 2;
     call wmbad
   fi wvx;
   burn wvx;
+  burn wvy;
   burn wvt
 
 procedure wmval
@@ -300,26 +329,30 @@ procedure wmexh
 procedure wmentry
   wmk2 ^= pek[wme];
   wmi ^= pem[wme];
-  if wmk2 == WK_DEP then
-    call wmdep
-  fi wmk2 == WK_DEP;
-  if wmk2 == WK_WILD then
-    rt ^= pea[wme];
-    call wmbad
-  fi wmk2 == WK_WILD;
-  if wmk2 >= WK_EQ && wmk2 <= WK_LT then
-    call wmpat
-  fi wmk2 >= WK_EQ && wmk2 <= WK_LT;
-  if wmk2 == WK_UNS then
-    call wmuns
-  fi wmk2 == WK_UNS;
-  if wmk2 == WK_EXH then
-    wvq ^= mmu[wmi];
-    if wvq == 0 then
-      call wmexh
-    fi wvq == 0;
-    burn wvq
-  fi wmk2 == WK_EXH;
+  wmb ^= mmk[wmi];
+  if wmb == 0 then
+    if wmk2 == WK_DEP then
+      call wmdep
+    fi wmk2 == WK_DEP;
+    if wmk2 == WK_WILD then
+      rt ^= pea[wme];
+      call wmbad
+    fi wmk2 == WK_WILD;
+    if wmk2 >= WK_EQ && wmk2 <= WK_LT then
+      call wmpat
+    fi wmk2 >= WK_EQ && wmk2 <= WK_LT;
+    if wmk2 == WK_UNS then
+      call wmuns
+    fi wmk2 == WK_UNS;
+    if wmk2 == WK_EXH then
+      wvq ^= mmu[wmi];
+      if wvq == 0 then
+        call wmexh
+      fi wvq == 0;
+      burn wvq
+    fi wmk2 == WK_EXH
+  fi wmb == 0;
+  burn wmb;
   burn wmi;
   burn wmk2
 

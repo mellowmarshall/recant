@@ -5,14 +5,18 @@ use recant_cli::exit::Exit;
 
 const E: &str = "edition \"2027\"\nconst K: u8 = 3\nconst N = 7\nx: u8\ny: u32\nz: u32\nk: bool\nw: u64\ns: i32\nh: i64\n";
 
-const WORDS: [u32; 12] = [0, 1, 2, 3, 7, 16, 200, 255, 2147483648, 4294967286, 4294967295, 64];
+const WORDS: [u32; 12] = [
+    0, 1, 2, 3, 7, 16, 200, 255, 2147483648, 4294967286, 4294967295, 64,
+];
 
 fn m(body: &str) -> String {
     format!("{E}fn main() {{\n{body}\n}}\n")
 }
 
 fn rust(path: &str, store: &str, backward: bool) -> (bool, String) {
-    let mut args = vec!["run", path, "--store", store, "--fuel", "100000", "--budget", "100000"];
+    let mut args = vec![
+        "run", path, "--store", store, "--fuel", "100000", "--budget", "100000",
+    ];
     if backward {
         args.push("--backward");
     }
@@ -72,7 +76,9 @@ fn stage1_refuses_scalar_match_errors_where_check_does() {
         ),
         m("  match y {\n    @Color::Red => {},\n    _ => {},\n  }"),
         m("  match y {\n    1 if z / 2 == 1 => {},\n    @300..=2 => {},\n    _ => {},\n  }"),
-        m("  match y {\n    1 => {},\n    _ => {},\n  }\n  match y {\n    @9..=N => {},\n    _ => {},\n  }"),
+        m(
+            "  match y {\n    1 => {},\n    _ => {},\n  }\n  match y {\n    @9..=N => {},\n    _ => {},\n  }",
+        ),
         m("  @match y {\n  }"),
         m("  match @K {\n    3 => {},\n    _ => {},\n  }"),
         m("  match @K {\n    300 => {},\n  }"),

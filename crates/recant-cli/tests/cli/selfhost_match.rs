@@ -5,6 +5,8 @@ use recant_cli::exit::Exit;
 
 const E: &str = "edition \"2027\"\nconst K: u8 = 3\nconst N = 7\nx: u8\ny: u32\nz: u32\nk: bool\nw: u64\ns: i32\nh: i64\n";
 
+const WORDS: [u32; 12] = [0, 1, 2, 3, 7, 16, 200, 255, 2147483648, 4294967286, 4294967295, 64];
+
 fn m(body: &str) -> String {
     format!("{E}fn main() {{\n{body}\n}}\n")
 }
@@ -18,8 +20,6 @@ fn rust(path: &str, store: &str, backward: bool) -> (bool, String) {
     (r.code == Exit::Ok, r.out.trim_end().to_owned())
 }
 
-const WORDS: [u32; 12] = [0, 1, 2, 3, 7, 16, 200, 255, 2147483648, 4294967286, 4294967295, 64];
-
 fn runs_match(src: &str) {
     let f = Temp::with("matched.rc", src);
     let checked = recant(&["check".as_ref(), f.path().as_os_str()]);
@@ -30,15 +30,17 @@ fn runs_match(src: &str) {
     let vars = recant(&["mir", path]).out;
     let width = vars.lines().next().expect("vars").split(' ').count() - 1;
     for seed in 0..12 {
-        let word = |i: usize| if i < 9 { WORDS[(i * 5 + seed) % WORDS.len()] } else { 0 };
-        let store = (0..width).map(|i| word(i).to_string()).collect::<Vec<_>>().join(",");
-        let store = store.as_str();
-        let (code, out) = exec(n.bin.path(), &["--store", store]);
-        assert_eq!((code == Some(0), out.clone()), rust(path, store, false), "{src}\n{store}");
+        let word = |i: usize| WORDS[(i * 5 + seed) % WORDS.len()] * u32::from(i < 9);
+        let words = (0..width).map(|i| word(i).to_string());
+        let store = words.collect::<Vec<_>>().join(",");
+        let (code, out) = exec(n.bin.path(), &["--store", &store]);
+        let want = rust(path, &store, false);
+        assert_eq!((code == Some(0), out.clone()), want, "{src}\n{store}");
         if code == Some(0) && out.starts_with('[') {
             let end = out.replace(['[', ']', ' '], "").replace('m', ",");
             let (code, back) = exec(n.bin.path(), &["--backward", "--store", &end]);
-            assert_eq!((code == Some(0), back), rust(path, &end, true), "{src}\n{end}");
+            let want = rust(path, &end, true);
+            assert_eq!((code == Some(0), back), want, "{src}\n{end}");
         }
     }
 }
@@ -65,8 +67,11 @@ fn stage1_refuses_scalar_match_errors_where_check_does() {
         m("  match x {\n    @256 => {},\n    _ => {},\n  }"),
         m("  match w {\n    @18446744073709551616 => {},\n    _ => {},\n  }"),
         m("  @match k {\n    0 => {},\n  }"),
-        m("  match k {\n    1 => {\n      match k {\n        1 => {},\n        @1 => {},\n        _ => {},\n      }\n    },\n  }"),
+        m(
+            "  match k {\n    1 => {\n      match k {\n        1 => {},\n        @1 => {},\n        _ => {},\n      }\n    },\n  }",
+        ),
         m("  match y {\n    @Color::Red => {},\n    _ => {},\n  }"),
+        m("  match y {\n    1 if z / 2 == 1 => {},\n    @300..=2 => {},\n    _ => {},\n  }"),
         m("  match y {\n    1 => {},\n    _ => {},\n  }\n  match y {\n    @9..=N => {},\n    _ => {},\n  }"),
         m("  @match y {\n  }"),
     ]);

@@ -123,6 +123,12 @@ procedure yquery
     call wctx;
     if jzc == 0 then
       ywt ^= nfi[yk];
+      wfm ^= wfk[ywt];
+      if wfm != 0 then
+        burn ywt;
+        ywt ^= wfm - 1
+      fi wfm != 0;
+      burn wfm;
       ywb ^= yfm == 0 || ywt + 1 < yfm;
       if ywb then
         burn yfm;

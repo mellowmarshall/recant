@@ -15,6 +15,7 @@ const WK_WILD = 7
 const WK_UNS = 8
 
 array tpm[TOK_MAX]
+array wfk[TOK_MAX]
 array mmt[MM_MAX]
 array mms[MM_MAX]
 array mml[MM_MAX]
@@ -41,7 +42,7 @@ array wak[STK_MAX]
 array wa1[STK_MAX]
 array wa2[STK_MAX]
 
-wmn wpe nwi nwq wmc wmi wmq wmk2 wmw wmw0 wmg wmx wma wmaf wmax wmb wmd wme wmf wmh wmsup wmt wmv wmu wmo2 wmj wmjg wmun
+wmn wpe nwi nwq wmc wmi wmq wmk2 wmw wmw0 wmg wmx wma wmaf wmax wmb wmd wme wmf wmh wmsup wmt wmv wmu wmo2 wmj wmjg wmun wfm
 wsa wsb wsc woa wob woc wca wcb wcc wta wtb wtc wtd wte wtg wtu wla wlb wlc wld wle wlf wlg wlh wli wna wga wgb wgc wgd wka wkb
 wec wed wee wef wfa wfb wfc wfe wha whb whc
 wqd wfr wxr wia0 wia1 wib0 wib1 wvc0 wvc1 wvc2 wvc3 wvc4

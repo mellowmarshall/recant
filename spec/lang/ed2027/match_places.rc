@@ -1,0 +1,109 @@
+edition "2027"
+
+const OP_ADD = 1
+const OP_XOR = 3
+const LIMIT: u8 = 200
+
+struct Cell { kind: u8, level: i32 }
+
+op: u8
+delta: i32
+flag: bool
+wide: u64
+signed_value: i64
+cell: Cell
+out: u32
+steps: u32
+
+fn classify(kind: &mut u8, acc: &mut u32) {
+  match kind {
+    0 => {
+      acc += 1
+    },
+    1..=9 | LIMIT => {
+      acc += 10
+    },
+    10..LIMIT => {
+      acc += 100
+    },
+    _ => {
+      acc ^= 0x8000
+    },
+  }
+}
+
+#[budget(erased_bits <= 0)]
+fn main() {
+  match op {
+    OP_ADD => {
+      out += 1
+    },
+    2 | OP_XOR => {
+      out += 2
+    },
+    0x10..=0x1F if steps < 4 => {
+      out += 4
+    },
+    _ => {},
+  }
+  match delta {
+    -2147483648..=-11 => {
+      out += 8
+    },
+    -10..=-1 => {
+      out += 16
+    },
+    0 => {
+      out += 32
+    },
+    1..=2147483647 => {
+      out += 64
+    },
+  }
+  match flag {
+    0 => {
+      out += 128
+    },
+    1 => {
+      match wide {
+        0x1_0000_0000..=0x1_0000_000F => {
+          out += 256
+        },
+        18446744073709551615 => {
+          out += 512
+        },
+        _ => {},
+      }
+    },
+  }
+  match signed_value {
+    -9223372036854775808..=-11 => {
+      out += 1024
+    },
+    _ if steps == 3 => {
+      out += 2048
+    },
+    _ => {},
+  }
+  match cell.level {
+    -5..5 => {
+      out += 4096
+    },
+    _ => {},
+  }
+  for i in 0..3 {
+    match steps {
+      0 | 2 => {
+        out += 8192
+      },
+      _ => {},
+    }
+    steps += 1
+  }
+  cant classify(&mut cell.kind, &mut out)
+}
+
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [0, 0, 0, 0, 0, 0, 0, 0, 0, 20641, 3, 0] with fuel 4096 with budget 4096
+// run: [1, 4294967291, 1, 5, 1, 4294967276, 4294967295, 200, 7, 0, 0, 0] -> [1, 4294967291, 1, 5, 1, 4294967276, 4294967295, 200, 7, 17691, 3, 0] with fuel 4096 with budget 4096
+// run: [0x15, 0x80000000, 1, 0xFFFFFFFF, 0xFFFFFFFF, 0, 0, 50, 4294967291, 0, 3, 0] -> [21, 2147483648, 1, 4294967295, 4294967295, 0, 0, 50, 4294967291, 6768, 6, 0] with fuel 4096 with budget 4096
+// run: [0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> stop SAssert with fuel 4096 with budget 4096

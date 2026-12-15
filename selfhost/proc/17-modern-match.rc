@@ -6,6 +6,7 @@ procedure wmtka
 procedure wmfi
   wef ^= mmq[wmi];
   tkey[mo] ^= wef + 1;
+  wfk[mo] ^= wef + 1;
   burn wef;
   mz ^= T_FI;
   call wmtok;

@@ -41,7 +41,7 @@ procedure wmdep
   wvx ^= wvt < TY0 + 1 || wvt > TY0 + 9;
   if wvx then
     rt ^= mmq[wmi];
-    rt += 2 * (wvt == TE);
+    rt += 2;
     call wmbad
   fi wvx;
   burn wvx;

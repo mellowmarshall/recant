@@ -1,0 +1,53 @@
+const T_MATCH = 77
+const T_FATARR = 108
+const T_NEQ = 43
+const T_GEQ = 47
+const M_ARM = 11
+const MM_MAX = 4096
+const PE_MAX = 65536
+const WK_EQ = 1
+const WK_GE = 2
+const WK_LE = 3
+const WK_LT = 4
+const WK_DEP = 5
+const WK_EXH = 6
+const WK_WILD = 7
+const WK_UNS = 8
+
+array tpm[TOK_MAX]
+array wfk[TOK_MAX]
+array wfmi[TOK_MAX]
+array mmk[MM_MAX]
+array mmp[MM_MAX]
+array wmstk[MM_MAX]
+array mmt[MM_MAX]
+array mms[MM_MAX]
+array mml[MM_MAX]
+array mmn[MM_MAX]
+array mmw[MM_MAX]
+array mmq[MM_MAX]
+array mmty[MM_MAX]
+array mmu[MM_MAX]
+array pek[PE_MAX]
+array pem[PE_MAX]
+array pat[PE_MAX]
+array pea[PE_MAX]
+array peg[PE_MAX]
+array pes[PE_MAX]
+array pkl[PE_MAX]
+array pkh[PE_MAX]
+array wil0[PE_MAX]
+array wil1[PE_MAX]
+array wih0[PE_MAX]
+array wih1[PE_MAX]
+array wim[PE_MAX]
+array wpq[PE_MAX]
+array wak[STK_MAX]
+array wa1[STK_MAX]
+array wa2[STK_MAX]
+
+wmn wpe nwi nwq wmc wmi wmq wmk2 wmw wmw0 wmg wmx wma wmaf wmax wmb wmd wme wmf wmh wmsup wmt wmv wmu wmo2 wmj wmjg wmun wfm wfs wfz wmdp
+wsa wsb wsc woa wob woc wca wcb wcc wta wtb wtc wtd wte wtg wtu wla wlb wlc wld wle wlf wlg wlh wli wna wga wgb wgc wgd wka wkb
+wec wed wee wef wfa wfb wfc wfe wha whb whc
+wqd wfr wxr wia0 wia1 wib0 wib1 wvc0 wvc1 wvc2 wvc3 wvc4
+wvk wvn wvt wvh wvl wvs wvok wvx wvbh wvbl wvhh wvhl wvkh wvkl wvq wvc wvd wve wvf wvg wvi wvj wvm wvp wvu wvy wvz

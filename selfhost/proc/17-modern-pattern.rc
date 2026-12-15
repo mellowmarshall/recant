@@ -1,0 +1,269 @@
+procedure wmsubj
+  wsa ^= mms[wmi];
+  wsb ^= mml[wmi];
+  from wsc == 0 do
+    skip
+  loop
+    mj ^= wsa + wsc;
+    call mputat;
+    mj ^= wsa + wsc;
+    wsc += 1
+  until wsc == wsb;
+  burn wsc;
+  burn wsb;
+  burn wsa
+
+procedure wmtok
+  mj ^= wmx;
+  call memit;
+  mj ^= wmx
+
+procedure wmop
+  woa ^= wpe;
+  if wpe + 1 >= PE_MAX then
+    call mfail
+  fi wpe + 1 >= PE_MAX;
+  pek[woa] ^= wvk;
+  pem[woa] ^= wmi;
+  pat[woa] ^= mo + 1;
+  peg[woa] ^= wmg;
+  wob ^= wvk == WK_LE || wvk == WK_LT;
+  if wob then
+    woc ^= pat[woa - 1];
+    pea[woa] ^= woc;
+    burn woc
+  else
+    pea[woa] ^= mo + (wvk == WK_EQ || wvk == WK_GE)
+  fi wob;
+  burn wob;
+  tpm[mo] ^= woa + 1;
+  wpe += 1;
+  burn woa;
+  call wmtok
+
+procedure wmcmp
+  mz ^= T_LP;
+  call wmtok;
+  burn mz;
+  call wmsubj;
+  mz ^= T_EQEQ * (wvk == WK_EQ || wvk == WK_WILD || wvk == WK_UNS || wvk == WK_DEP) + T_GEQ * (wvk == WK_GE) + T_LE * (wvk == WK_LE) + T_LT * (wvk == WK_LT) + T_NEQ * (wvk == WK_EXH);
+  call wmop;
+  burn mz;
+  wca ^= wvk == WK_WILD || wvk == WK_UNS || wvk == WK_DEP || wvk == WK_EXH;
+  if wca then
+    call wmsubj
+  else
+    mj ^= wmx;
+    call mputat;
+    burn mj;
+    wcc ^= tc[wmx];
+    wcb ^= wcc == T_MINUS;
+    burn wcc;
+    if wcb then
+      mj ^= wmx + 1;
+      call mputat;
+      burn mj
+    fi wcb;
+    burn wcb
+  fi wca;
+  burn wca;
+  mz ^= T_RP;
+  call wmtok;
+  burn mz
+
+procedure wmparen
+  from wtg == 0 do
+    wtg += 1;
+    wte ^= (mk == T_LP) + 2 * (mk == T_RP);
+    if wte == 1 then
+      wtd += 1
+    fi wte == 1;
+    if wte == 2 then
+      wtd -= 1
+    fi wte == 2;
+    burn wte;
+    call mnext
+  loop
+    skip
+  until wtd == 0 || mi >= ntok;
+  burn wtd;
+  burn wtg
+
+procedure wmatom
+  wmx ^= mi;
+  wta ^= mk == T_MINUS;
+  if wta then
+    call mnext;
+    wtb ^= mk != C_NUM;
+    if wtb then
+      call mfail
+    fi wtb;
+    burn wtb
+  fi wta;
+  burn wta;
+  wtb ^= tc[mi + 1];
+  wte ^= tk[mi];
+  wtc ^= (mk == C_NUM) + 2 * (mk == C_NAME && wtb != T_COLCOL && wtb != T_LP) + 3 * ((mk == C_NAME || (mk >= T_BOOL && mk < T_BOOL + 9)) && wtb == T_COLCOL) + 4 * (mk == C_NAME && wtb == T_LP) + 5 * (mk == 0 && wte == K_CHAR);
+  burn wte;
+  burn wtb;
+  wtu ^= wtc >= 3;
+  if wtc == 0 then
+    call mfail
+  fi wtc == 0;
+  if wtc == 1 then
+    ut ^= mi;
+    call num_scan;
+    wte ^= ubad != 0;
+    burn ubad;
+    burn uv;
+    burn x9h;
+    burn ut;
+    if wte then
+      call mfail
+    fi wte;
+    burn wte
+  fi wtc == 1;
+  if wtc == 1 || wtc == 2 || wtc == 5 then
+    call mnext
+  fi wtc == 1 || wtc == 2 || wtc == 5;
+  if wtc == 3 then
+    call mnext;
+    from wtd == 0 do
+      skip
+    loop
+      wtd += 1;
+      call mnext;
+      wte ^= mk == C_NAME;
+      if wte then
+        call mnext
+      else
+        call mfail
+      fi wte;
+      burn wte
+    until mk != T_COLCOL;
+    burn wtd
+  fi wtc == 3;
+  if wtc == 4 then
+    call mnext;
+    call wmparen
+  fi wtc == 4;
+  burn wtc
+
+procedure wmalt
+  wla ^= ts[mi];
+  wlb ^= tl[mi];
+  wlc ^= src[wla];
+  wld ^= mk == C_NAME && wlb == 1 && wlc == 95;
+  burn wlc;
+  burn wlb;
+  burn wla;
+  if wld then
+    wak[wmc] ^= WK_WILD;
+    wa1[wmc] ^= mi;
+    call mnext
+  else
+    call wmatom;
+    wlh ^= wmx;
+    burn wmx;
+    wlf ^= wtu;
+    burn wtu;
+    wle ^= (mk == T_DOTEQ) + 2 * (mk == T_DOTDOT);
+    if wle != 0 then
+      call mnext;
+      call wmatom;
+      wli ^= wmx;
+      burn wmx;
+      wlg ^= wtu;
+      burn wtu
+    fi wle != 0;
+    wak[wmc] ^= (wlf || wlg) * WK_UNS + !(wlf || wlg) * (WK_EQ + (wle != 0) + (wle == 2));
+    wa1[wmc] ^= (wlf || !wlg) * wlh + (!wlf && wlg) * wli;
+    wa2[wmc] ^= wli;
+    burn wlg;
+    burn wlf;
+    burn wli;
+    burn wlh;
+    burn wle
+  fi wld;
+  burn wld
+
+procedure wmone
+  wna ^= wak[wmq];
+  wmx ^= wa1[wmq];
+  if wna == WK_WILD || wna == WK_UNS then
+    wvk ^= wna;
+    call wmcmp;
+    burn wvk
+  fi wna == WK_WILD || wna == WK_UNS;
+  if wna == WK_EQ then
+    wvk ^= WK_EQ;
+    call wmcmp;
+    burn wvk
+  fi wna == WK_EQ;
+  if wna == WK_GE || wna == WK_LE then
+    mz ^= T_LP;
+    call wmtok;
+    burn mz;
+    wvk ^= WK_GE;
+    call wmcmp;
+    burn wvk;
+    mz ^= T_ANDAND;
+    call wmtok;
+    burn mz;
+    burn wmx;
+    wmx ^= wa2[wmq];
+    wvk ^= WK_LE + (wna == WK_LE);
+    call wmcmp;
+    burn wvk;
+    burn wmx;
+    wmx ^= wa1[wmq];
+    mz ^= T_RP;
+    call wmtok;
+    burn mz
+  fi wna == WK_GE || wna == WK_LE;
+  burn wmx;
+  burn wna
+
+procedure wmguard
+  call mnext;
+  wmx ^= mi;
+  mz ^= T_LP;
+  call wmtok;
+  burn mz;
+  burn wmx;
+  wga ^= mo;
+  call mexpr;
+  from wgb == 0 do
+    skip
+  loop
+    wgc ^= moc[wga + wgb];
+    wgd ^= mbad == 0 && wgc == T_LB;
+    if wgd then
+      call mfail
+    fi wgd;
+    burn wgd;
+    wgd ^= wmw == 0 && wgc >= 61 && wgc <= 64 && wpe + 1 < PE_MAX;
+    if wgd then
+      pek[wpe] ^= WK_UNS;
+      pem[wpe] ^= wmi;
+      peg[wpe] ^= 1;
+      pea[wpe] ^= wga + wgb;
+      tpm[wga + wgb] ^= wpe + 1;
+      wpe += 1
+    fi wgd;
+    burn wgd;
+    burn wgc;
+    wgb += 1
+  until wga + wgb >= mo;
+  burn wgb;
+  burn wga;
+  wmx ^= mi;
+  mz ^= T_RP;
+  call wmtok;
+  burn mz;
+  if wmw == 0 then
+    mz ^= T_ANDAND;
+    call wmtok;
+    burn mz
+  fi wmw == 0;
+  burn wmx

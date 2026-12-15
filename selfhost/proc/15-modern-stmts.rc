@@ -267,7 +267,7 @@ procedure mlet
   mst ^= 1
 
 procedure mstmt
-  msk ^= (mk == C_NAME) + 2 * (mk == T_SKIP) + 3 * (mk == T_BURN || mk == T_IN || mk == T_OUT || mk == T_ASSERT) + 4 * (mk == T_CANT || mk == T_CALL || mk == T_RECANT || mk == T_UNCALL) + 5 * (mk == T_IF) + 6 * (mk == T_FROM) + 7 * (mk == T_FOR) + 8 * (mk == T_LOCAL) + 9 * (mk == T_WITH) + 10 * (mk == T_LET);
+  msk ^= (mk == C_NAME) + 2 * (mk == T_SKIP) + 3 * (mk == T_BURN || mk == T_IN || mk == T_OUT || mk == T_ASSERT) + 4 * (mk == T_CANT || mk == T_CALL || mk == T_RECANT || mk == T_UNCALL) + 5 * (mk == T_IF) + 6 * (mk == T_FROM) + 7 * (mk == T_FOR) + 8 * (mk == T_LOCAL) + 9 * (mk == T_WITH) + 10 * (mk == T_LET) + 11 * (mk == T_MATCH);
   if msk == 0 then
     call mfail
   fi msk == 0;
@@ -311,4 +311,7 @@ procedure mstmt
   if msk == 10 then
     call mlet
   fi msk == 10;
+  if msk == 11 then
+    call wmatch
+  fi msk == 11;
   burn msk

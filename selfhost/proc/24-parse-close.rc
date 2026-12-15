@@ -233,6 +233,12 @@ procedure parse
     call jgexpand
   fi jgy27;
   burn jgy27;
+  wmjg ^= jgany != 0 && wmo2 != 0;
+  if wmjg then
+    rfo ^= wmo2;
+    call refuse
+  fi wmjg;
+  burn wmjg;
   nn += 1;
   cur ^= tc[0];
   zed ^= cur == T_EDITION;

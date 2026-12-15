@@ -42,7 +42,8 @@ procedure tcond
   call tyfail;
   burn tyat;
   burn tvl;
-  burn tg
+  burn tg;
+  call wmflush
 
 procedure tassign
   x7w ^= (tye == 5 || tye == 9) * tye;

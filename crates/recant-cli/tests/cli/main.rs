@@ -215,6 +215,7 @@ mod selfhost_contracts;
 mod selfhost_crec;
 mod selfhost_emit;
 mod selfhost_limits;
+mod selfhost_match;
 mod selfhost_modern;
 mod selfhost_params;
 mod selfhost_records;

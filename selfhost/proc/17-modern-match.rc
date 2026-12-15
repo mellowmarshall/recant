@@ -1,0 +1,295 @@
+procedure wmtka
+  wmx <=> wma;
+  call wmtok;
+  wmx <=> wma
+
+procedure wmfi
+  wef ^= mmq[wmi];
+  tkey[mo] ^= wef + 1;
+  wfk[mo] ^= wef + 1;
+  wfmi[mo] ^= wmi + 1;
+  burn wef;
+  mz ^= T_FI;
+  call wmtok;
+  burn mz
+
+procedure wmarm
+  wma ^= mi;
+  from wmc == 0 do
+    skip
+  loop
+    call wmalt;
+    wmc += 1;
+    wmd ^= mk != T_BAR || mbad != 0;
+    if wmd == 0 then
+      call mnext
+    fi wmd == 0
+  until wmd;
+  burn wmd;
+  wmg ^= mk == T_IF;
+  wmf ^= wak[0];
+  wmw ^= wmc == 1 && wmf == WK_WILD;
+  burn wmf;
+  wmaf ^= mmw[wmi];
+  if wmaf then
+    call wmafter
+  else
+    call wmchain
+  fi wmaf;
+  call wmclear;
+  burn wmw;
+  burn wmg;
+  burn wma;
+  mz ^= T_FATARR;
+  call mwant;
+  burn mz;
+  call mnext;
+  mz ^= T_LBR;
+  call mwant;
+  burn mz;
+  call mnext;
+  wmax ^= wmi + wmaf * MM_MAX;
+  mlx <=> wmax;
+  mka ^= M_ARM;
+  call mpush;
+  burn mka;
+  mlx <=> wmax;
+  burn wmax;
+  burn wmaf
+
+procedure wmafter
+  mz ^= T_SEMI;
+  call wmtka;
+  burn mz;
+  mz ^= T_IF;
+  call wmtka;
+  burn mz;
+  if wmg then
+    wmw <=> wmw0;
+    call wmguard;
+    wmw <=> wmw0
+  fi wmg;
+  wmx <=> wma;
+  wvk ^= WK_WILD;
+  call wmcmp;
+  burn wvk;
+  wmx <=> wma;
+  if wmw == 0 then
+    mz ^= T_ANDAND;
+    call wmtka;
+    burn mz;
+    call wmalts
+  fi wmw == 0;
+  mz ^= T_THEN;
+  call wmtka;
+  burn mz
+
+procedure wmalts
+  mz ^= T_LP;
+  call wmtka;
+  burn mz;
+  from wmq == 0 do
+    skip
+  loop
+    if wmq != 0 then
+      mz ^= T_OROR;
+      call wmtka;
+      burn mz
+    fi wmq != 0;
+    call wmone;
+    wmq += 1
+  until wmq == wmc;
+  burn wmq;
+  mz ^= T_RP;
+  call wmtka;
+  burn mz
+
+procedure wmchain
+  wmf ^= mmn[wmi];
+  wmb ^= wmf != 0;
+  burn wmf;
+  if wmb then
+    mz ^= T_ELSE;
+    call wmtka;
+    burn mz
+  fi wmb;
+  burn wmb;
+  wmb ^= wmw && wmg == 0;
+  if wmb then
+    mmw[wmi] ^= 1
+  else
+    mz ^= T_IF;
+    call wmtka;
+    burn mz;
+    if wmg then
+      call wmguard
+    fi wmg;
+    if wmw == 0 then
+      call wmalts
+    fi wmw == 0;
+    mz ^= T_THEN;
+    call wmtka;
+    burn mz;
+    mmn[wmi] += 1
+  fi wmb;
+  burn wmb
+
+procedure wmclear
+  from wka == 0 do
+    skip
+  loop
+    wka += 1;
+    wmc -= 1;
+    wkb ^= wak[wmc];
+    wak[wmc] ^= wkb;
+    burn wkb;
+    wkb ^= wa1[wmc];
+    wa1[wmc] ^= wkb;
+    burn wkb;
+    wkb ^= wa2[wmc];
+    wa2[wmc] ^= wkb;
+    burn wkb
+  until wmc == 0;
+  burn wka
+
+procedure wmend
+  wmx ^= mmt[wmi];
+  wec ^= mmw[wmi];
+  wed ^= mmn[wmi];
+  if wec == 0 then
+    if wed != 0 then
+      mz ^= T_ELSE;
+      call wmtok;
+      burn mz
+    fi wed != 0;
+    mz ^= T_ASSERT;
+    call wmtok;
+    burn mz;
+    wvk ^= WK_EXH;
+    call wmcmp;
+    burn wvk
+  fi wec == 0;
+  burn wec;
+  from wee == 0 do
+    skip
+  loop
+    call wmfi;
+    wee += 1
+  until wee >= wed;
+  burn wee;
+  burn wed;
+  mz ^= T_ELSE;
+  call wmtok;
+  burn mz;
+  mz ^= T_SKIP;
+  call wmtok;
+  burn mz;
+  call wmfi;
+  burn wmx;
+  wmdp -= 1;
+  wee ^= wmstk[wmdp];
+  wmstk[wmdp] ^= wee;
+  burn wee;
+  call mnext;
+  mst ^= 1
+
+procedure wmnext
+  wfe ^= mkx >= MM_MAX;
+  wmi ^= mkx - wfe * MM_MAX;
+  if wfe then
+    wmx ^= mmt[wmi];
+    call wmfi;
+    burn wmx
+  fi wfe;
+  burn wfe;
+  wfa ^= (mk == T_COMMA) + 2 * (mk == T_RBR);
+  if wfa == 0 then
+    call mfail
+  fi wfa == 0;
+  if wfa == 1 then
+    call mnext
+  fi wfa == 1;
+  burn wfa;
+  wfb ^= mk == T_RBR && mbad == 0;
+  wfc ^= mk != T_RBR && mbad == 0;
+  if wfb then
+    call wmend
+  fi wfb;
+  if wfc then
+    call wmarm
+  fi wfc;
+  burn wfc;
+  burn wfb;
+  burn wmi
+
+procedure wmatch
+  wmi ^= wmn;
+  if wmn + 1 >= MM_MAX then
+    call mfail
+  fi wmn + 1 >= MM_MAX;
+  wmn += 1;
+  mmt[wmi] ^= mi;
+  if wmdp != 0 then
+    wha ^= wmstk[wmdp - 1];
+    mmp[wmi] ^= wha + 1;
+    burn wha
+  fi wmdp != 0;
+  wmstk[wmdp] ^= wmi;
+  wmdp += 1;
+  wha ^= ts[mi];
+  if wmo2 == 0 then
+    wmo2 ^= wha + 1
+  fi wmo2 == wha + 1;
+  burn wha;
+  call mnext;
+  mms[wmi] ^= mi;
+  wha ^= mk == C_NAME;
+  if wha then
+    call mnext;
+    from whb == 0 do
+      skip
+    loop
+      whb += 1;
+      call mnext;
+      whc ^= mk == C_NAME;
+      if whc then
+        call mnext
+      else
+        call mfail
+      fi whc;
+      burn whc
+    until mk != T_DOT;
+    burn whb
+  fi wha;
+  burn wha;
+  wha ^= mms[wmi];
+  mml[wmi] ^= mi - wha;
+  burn wha;
+  wha ^= mk != T_LBR && mbad == 0;
+  if wha then
+    mj ^= mmt[wmi];
+    call mfailat;
+    burn mj
+  fi wha;
+  burn wha;
+  call mnext;
+  wmx ^= mmt[wmi];
+  mz ^= T_IF;
+  call wmtok;
+  burn mz;
+  mmq[wmi] ^= mo - 1;
+  wvk ^= WK_DEP;
+  call wmcmp;
+  burn wvk;
+  mz ^= T_THEN;
+  call wmtok;
+  burn mz;
+  burn wmx;
+  wha ^= mk == T_RBR;
+  if wha then
+    call wmend
+  else
+    call wmarm
+  fi wha;
+  burn wha;
+  burn wmi

@@ -1,0 +1,202 @@
+procedure bgis
+  bgv ^= ts[bgix];
+  bgu10 ^= tk[bgix];
+  bgu11 ^= tl[bgix];
+  bgu12 ^= src[bgv];
+  bghit ^= bgix < ntok && bgu10 == K_SYMBOL && bgu11 == 1 && bgu12 == 35;
+  burn bgu12;
+  burn bgu11;
+  burn bgu10;
+  burn bgv
+
+procedure bgput
+  assert mo + 1 < TOK_MAX;
+  mv ^= tk[bgi];
+  mok[mo] ^= mv;
+  burn mv;
+  mv ^= ts[bgi];
+  mos[mo] ^= mv;
+  burn mv;
+  mv ^= tl[bgi];
+  mol[mo] ^= mv;
+  burn mv;
+  mv ^= tc[bgi];
+  moc[mo] ^= mv;
+  burn mv;
+  mo += 1
+
+procedure bgname
+  bgu13 ^= ts[bgi + 1];
+  bgk4 ^= bgpend;
+  from bgk4 == bgpend do
+    skip
+  loop
+    bgp[bgk4] ^= bgu13;
+    bgk4 += 1
+  until bgk4 >= bgn;
+  burn bgu13;
+  burn bgk4;
+  burn bgpend;
+  bgpend ^= bgn
+
+procedure bgrec
+  bgu15 ^= ts[bgi];
+  bgfa[bgnf] ^= bgu15;
+  burn bgu15;
+  bgfb[bgnf] ^= bgga - 1;
+  bgnf += 1;
+  burn bgga
+
+procedure bgfix
+  from bgfk == 0 do
+    skip
+  loop
+    bgfo ^= bgfa[bgfk];
+    bgfq ^= bgfo == dv;
+    burn bgfo;
+    if bgfq then
+      burn dv;
+      dv ^= bgfb[bgfk]
+    fi bgfq;
+    burn bgfq;
+    bgfk += 1
+  until bgfk >= bgnf;
+  burn bgfk
+
+procedure bgkeep
+  bgo9 ^= bgga != 0;
+  if bgo9 then
+    call bgrec
+  fi bgo9;
+  burn bgo9;
+  call bgput;
+  bgu13 ^= tc[bgi];
+  bgdep += bgu13 == T_LBR;
+  bgv ^= bgu13 == T_RBR && bgdep != 0;
+  bgdep -= bgv;
+  burn bgv;
+  bgo6 ^= bgu13 == bgpk2 && bgpend < bgn;
+  burn bgu13;
+  if bgo6 then
+    call bgname
+  fi bgo6;
+  burn bgo6;
+  bgi += 1
+
+procedure bgsyn
+  bgsk ^= bgf - 1;
+  if bgsk < ntok then
+    bgv ^= ts[bgsk]
+  fi bgsk < ntok;
+  if bgsk >= ntok && modern then
+    bgv ^= nsrc
+  fi bgsk >= ntok && modern;
+  if bgsk >= ntok && modern == 0 && ntok != 0 then
+    bgu13 ^= ts[ntok - 1];
+    bgv += bgu13;
+    burn bgu13;
+    bgu13 ^= tl[ntok - 1];
+    bgv += bgu13;
+    burn bgu13
+  fi bgsk >= ntok && modern == 0 && ntok != 0;
+  bgo6 ^= bgsy == 0;
+  if bgo6 then
+    bgsy ^= bgv + 1
+  fi bgo6;
+  burn bgo6;
+  burn bgv;
+  burn bgsk
+
+procedure bgdrop
+  bga2 ^= bgi;
+  call bgattr;
+  bgend ^= (bgf == 0) * bgj + (bgf != 0) * (bgf - 1);
+  if bgf != 0 then
+    call bgsyn;
+    burn bgga
+  fi bgf != 0;
+  bgo9 ^= bgf == 0 && bgga == 0;
+  if bgo9 then
+    bgga ^= ts[bga2];
+    bgga += 1
+  fi bgo9;
+  burn bgo9;
+  burn bgf;
+  burn bgj;
+  bgi += bgend - bga2;
+  burn bgend;
+  burn bga2
+
+procedure bgtok
+  bgix ^= bgi;
+  call bgis;
+  burn bgix;
+  if bgi != 0 then
+    bgu13 ^= tc[bgi - 1]
+  fi bgi != 0;
+  if bgi > 1 then
+    bgu15 ^= tc[bgi - 2]
+  fi bgi > 1;
+  bgsh ^= bghit && bgdep == 0 && (modern || !(bgu13 == T_SEMI || bgu13 == T_THEN || bgu13 == T_ELSE || bgu13 == T_DO || bgu13 == T_LOOP || bgu13 == T_PROC || bgu15 == T_PROC));
+  burn bgu15;
+  burn bgu13;
+  burn bghit;
+  if bgsh then
+    call bgdrop
+  else
+    call bgkeep
+  fi bgsh;
+  burn bgsh
+
+procedure bgclear
+  from bgi == 0 do
+    skip
+  loop
+    mv ^= tk[bgi];
+    mok[bgi] ^= mv;
+    burn mv;
+    mv ^= ts[bgi];
+    mos[bgi] ^= mv;
+    burn mv;
+    mv ^= tl[bgi];
+    mol[bgi] ^= mv;
+    burn mv;
+    mv ^= tc[bgi];
+    moc[bgi] ^= mv;
+    burn mv;
+    bgi += 1
+  until bgi >= ntok;
+  burn bgi
+
+procedure bgstrip
+  from bgi == 0 do
+    skip
+  loop
+    bgix ^= bgi;
+    call bgis;
+    burn bgix;
+    bghas += bghit;
+    burn bghit;
+    bgi += 1
+  until bgi >= ntok;
+  burn bgi;
+  if bghas != 0 then
+    bgeof ^= ts[ntok - 1];
+    bgu15 ^= tl[ntok - 1];
+    bgeof += bgu15;
+    burn bgu15;
+    bgpk2 ^= modern * T_FN + (modern == 0) * T_PROC;
+    from bgi == 0 do
+      skip
+    loop
+      call bgtok
+    until bgi >= ntok;
+    burn bgi;
+    burn bgpk2;
+    burn bgdep;
+    burn bgpend;
+    burn bgga;
+    call mswap;
+    call bgclear
+  fi bghas != 0;
+  burn bghas

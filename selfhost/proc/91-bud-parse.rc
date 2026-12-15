@@ -1,0 +1,190 @@
+procedure bgfailat
+  bgo ^= bgf == 0;
+  if bgo then
+    bgf ^= bgj + 1
+  fi bgo;
+  burn bgo
+
+procedure bgwant
+  bgu1 ^= tc[bgj];
+  bgo2 ^= bgf == 0 && (bgj >= ntok || bgu1 != bgz);
+  burn bgu1;
+  if bgo2 then
+    call bgfailat
+  fi bgo2;
+  burn bgo2;
+  bgj += bgf == 0
+
+procedure bgnamed
+  bgu1 ^= tc[bgj];
+  bgo2 ^= bgf == 0 && (bgj >= ntok || bgu1 != C_NAME);
+  burn bgu1;
+  if bgo2 then
+    call bgfailat
+  fi bgo2;
+  burn bgo2
+
+procedure bgpk
+  cnt ^= (bgr4 > 4) * 4 + (bgr4 <= 4) * bgr4;
+  call pack_bytes;
+  at += 4;
+  bgr4 -= cnt;
+  burn cnt
+
+procedure bgpack
+  bglen ^= tl[bgj];
+  bgr4 ^= bglen;
+  at ^= ts[bgj];
+  call bgpk;
+  bgw0 <=> w;
+  call bgpk;
+  bgw1 <=> w;
+  call bgpk;
+  bgw2 <=> w;
+  call bgpk;
+  bgw3 <=> w;
+  call bgpk;
+  bgw4 <=> w;
+  burn at;
+  burn bgr4
+
+procedure bgunpack
+  burn bgw0;
+  burn bgw1;
+  burn bgw2;
+  burn bgw3;
+  burn bgw4;
+  burn bglen
+
+procedure bgclass
+  call bgpack;
+  bgcls ^= (bglen == 4 && bgw0 == 0x64617461) + 2 * (bglen == 11 && bgw0 == 0x65726173 && bgw1 == 0x65645f62 && bgw2 == 0x697473) + 3 * (bglen == 7 && bgw0 == 0x66616e6f && bgw1 == 0x757473) + 4 * (bglen == 5 && bgw0 == 0x7061726b && bgw1 == 0x73) + 5 * (bglen == 6 && bgw0 == 0x6d656d6f && bgw1 == 0x7279) + 6 * (bglen == 7 && bgw0 == 0x636f6e74 && bgw1 == 0x726f6c) + 7 * (bglen == 2 && bgw0 == 0x696f);
+  call bgunpack
+
+procedure bgsem
+  bgu2 ^= ts[bgat];
+  bgu2 += 1;
+  bgo2 ^= bgsr == 0 || bgsr > bgu2;
+  if bgo2 then
+    burn bgsr;
+    bgsr ^= bgu2
+  fi bgo2;
+  burn bgo2;
+  burn bgu2
+
+procedure bgcscan
+  bgu3 ^= tc[bgj];
+  from bgq3 == 0 do
+    skip
+  loop
+    bgq3 += 1;
+    bgpd += bgu3 == T_LP;
+    bgpd -= bgu3 == T_RP;
+    burn bgu14;
+    bgu14 <=> bgu3;
+    bgj += 1;
+    bgu3 ^= tc[bgj];
+    bgadj ^= (bgu14 == C_NAME || bgu14 == C_NUM || bgu14 == T_RP) && (bgu3 == C_NAME || bgu3 == C_NUM)
+  until bgj >= ntok || bgadj || (bgpd == 0 && (bgu3 == T_COMMA || bgu3 == T_RP)) || bgu3 == T_RB || bgu3 == T_PROC || bgu3 == T_FN;
+  burn bgq3;
+  burn bgu14;
+  burn bgu3
+
+procedure bgcomplex
+  bgo2 ^= bgun == 0;
+  bgun ^= bgo2;
+  burn bgo2;
+  call bgcscan;
+  bgu1 ^= tc[bgj];
+  bgo2 ^= bgadj || bgpd != 0 || bgj >= ntok || bgu1 == T_RB || bgu1 == T_PROC || bgu1 == T_FN;
+  burn bgu1;
+  burn bgadj;
+  if bgo2 then
+    call bgfailat
+  fi bgo2;
+  burn bgo2;
+  burn bgpd
+
+procedure bgnum
+  ut ^= bgj;
+  call num_scan;
+  bgo3 ^= ubad != 0 || x9h != 0;
+  burn ubad;
+  burn uv;
+  burn x9h;
+  burn ut;
+  if bgo3 then
+    bgat ^= bgj;
+    call bgsem;
+    burn bgat
+  fi bgo3;
+  burn bgo3
+
+procedure bgvalue
+  bgvt ^= tc[bgj];
+  bgvn ^= tc[bgj + 1];
+  bgsimp ^= (bgvt == C_NUM || bgvt == C_NAME) && (bgvn == T_COMMA || bgvn == T_RP);
+  bgo3 ^= bgj >= ntok || bgvt == T_RP || bgvt == T_COMMA || bgvt == T_RB || bgvt == T_PROC || bgvt == T_FN;
+  if bgo3 then
+    call bgfailat
+  fi bgo3;
+  burn bgo3;
+  if bgf == 0 && bgsimp && bgvt == C_NUM then
+    call bgnum
+  fi bgf == 0 && bgsimp && bgvt == C_NUM;
+  if bgf == 0 && bgsimp && bgvt == C_NAME then
+    call bglname
+  fi bgf == 0 && bgsimp && bgvt == C_NAME;
+  bgo3 ^= bgf == 0 && bgsimp;
+  bgj += bgo3;
+  burn bgo3;
+  bgo3 ^= bgf == 0 && !bgsimp;
+  if bgo3 then
+    call bgcomplex
+  fi bgo3;
+  burn bgo3;
+  burn bgsimp;
+  burn bgvn;
+  burn bgvt
+
+procedure bglimit1
+  call bgnamed;
+  bgct ^= (bgf == 0) * (bgj + 1);
+  if bgct != 0 then
+    call bgclass;
+    bgj += 1
+  fi bgct != 0;
+  bgz ^= T_LE;
+  call bgwant;
+  burn bgz;
+  bgo4 ^= bgf == 0;
+  if bgo4 then
+    call bgvalue
+  fi bgo4;
+  burn bgo4;
+  bgo4 ^= bgct != 0 && bgcls == 0;
+  if bgo4 then
+    bgat ^= bgct - 1;
+    call bgsem;
+    burn bgat
+  fi bgo4;
+  burn bgo4;
+  bgo4 ^= bgct != 0 && bgcls != 2 && bgun == 0;
+  if bgo4 then
+    bgun ^= 1
+  fi bgo4;
+  burn bgo4;
+  burn bgcls;
+  burn bgct
+
+procedure bglimits
+  from bgl == 0 do
+    call bglimit1;
+    bgu4 ^= tc[bgj]
+  loop
+    burn bgu4;
+    bgl += 1;
+    bgj += 1
+  until bgf != 0 || bgu4 != T_COMMA;
+  burn bgu4;
+  burn bgl

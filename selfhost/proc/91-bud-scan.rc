@@ -1,0 +1,186 @@
+procedure bgmatch
+  qa ^= bgk4 + 1;
+  qb ^= bgj;
+  call teq;
+  burn qb;
+  burn qa;
+  bgo8 ^= qe && bgfd == 0;
+  burn qe;
+  if bgo8 then
+    bgu5 ^= tc[bgk4 + 2];
+    bgu6 ^= tc[bgk4 + 3];
+    bgfd ^= 1 + (bgu5 == T_COLON && bgu6 != T_U32) + (bgu5 == T_COLON && (bgu6 == T_BOOL + 4 || bgu6 == T_BOOL + 8));
+    burn bgu6;
+    burn bgu5
+  fi bgo8;
+  burn bgo8
+
+procedure bgconsts
+  from bgk4 == 0 do
+    skip
+  loop
+    bgu7 ^= tc[bgk4];
+    bgu8 ^= tc[bgk4 + 1];
+    bgo7 ^= bgu7 == T_CONST && bgu8 == C_NAME && bgu9 != T_LT && bgu9 != T_COMMA;
+    burn bgu8;
+    if bgo7 then
+      call bgmatch
+    fi bgo7;
+    burn bgo7;
+    burn bgu9;
+    bgu9 <=> bgu7;
+    bgk4 += 1
+  until bgk4 >= bga2;
+  burn bgu9;
+  burn bgk4
+
+procedure bggen
+  bgk4 += 3;
+  bgu7 ^= tc[bgk4];
+  from bgk6 == 0 do
+    skip
+  loop
+    bgk6 += 1;
+    bgu8 ^= tc[bgk4 + 1];
+    bgo7 ^= bgu7 == T_CONST && bgu8 == C_NAME;
+    burn bgu8;
+    if bgo7 then
+      call bgmatch
+    fi bgo7;
+    burn bgo7;
+    bgk4 += 1;
+    burn bgu7;
+    bgu7 ^= tc[bgk4]
+  until bgk4 >= ntok || bgu7 == T_GT || bgu7 == T_LP;
+  burn bgu7;
+  burn bgk6
+
+procedure bgparams
+  bgk4 ^= bgj;
+  bgu7 ^= tc[bgk4];
+  from bgk4 == bgj do
+    skip
+  loop
+    bgk4 += 1;
+    burn bgu7;
+    bgu7 ^= tc[bgk4]
+  until bgk4 >= ntok || bgu7 == T_FN || bgu7 == T_PROC;
+  burn bgu7;
+  bgu7 ^= tc[bgk4 + 2];
+  bgk5 ^= bgk4 + 2 < ntok && bgu7 == T_LT;
+  burn bgu7;
+  if bgk5 then
+    call bggen
+  fi bgk5;
+  burn bgk5;
+  burn bgk4
+
+procedure bglname
+  call bgconsts;
+  call bgparams;
+  if bgfd == 0 || bgfd == 3 then
+    bgat ^= bgj;
+    call bgsem;
+    burn bgat
+  fi bgfd == 0 || bgfd == 3;
+  bgo7 ^= bgfd == 2 && bgun == 0;
+  if bgo7 then
+    bgun ^= 1
+  fi bgo7;
+  burn bgo7;
+  burn bgfd
+
+procedure bgkind
+  call bgpack;
+  bgkd ^= (bglen == 6 && bgw0 == 0x62756467 && bgw1 == 0x6574) + 2 * (bglen == 4 && bgw0 == 0x64656e79);
+  call bgunpack;
+  bgj += 1
+
+procedure bglint
+  call bgpack;
+  bglt ^= bglen == 18 && bgw0 == 0x74686572 && bgw1 == 0x6d6f6479 && bgw2 == 0x6e616d69 && bgw3 == 0x635f6c6f && bgw4 == 0x7373;
+  call bgunpack;
+  bgj += 1
+
+procedure bgargs
+  bgu5 ^= tc[bgj];
+  bgu6 ^= tc[bgj + 1];
+  bgarg ^= (bgu5 == C_NAME) * (1 + (bgu6 != T_LE));
+  burn bgu6;
+  burn bgu5;
+  if bgarg == 0 then
+    call bgfailat
+  fi bgarg == 0;
+  if bgarg == 1 then
+    call bglimits
+  fi bgarg == 1;
+  if bgarg == 2 then
+    call bglint
+  fi bgarg == 2
+
+procedure bgentry
+  if bgn + 1 >= BG_MAX then
+    call refuse
+  fi bgn + 1 >= BG_MAX;
+  bgu5 ^= ts[bga2];
+  bgh[bgn] ^= bgu5;
+  burn bgu5;
+  bgu[bgn] ^= bgun != 0 || bgkd == 2;
+  bgn += 1
+
+procedure bgresult
+  bgok ^= bgkd == 1 && bgarg == 1;
+  bgok += 2 * (bgkd == 2 && bgarg == 2 && bglt);
+  if bgok != 0 then
+    call bgentry
+  else
+    bgat ^= bga2;
+    call bgsem;
+    burn bgat
+  fi bgok != 0;
+  burn bgok
+
+procedure bgtail
+  bgix ^= bgj;
+  call bgis;
+  burn bgix;
+  bgu5 ^= tc[bgj];
+  bgo6 ^= bgf == 0 && !(bgj < ntok && bgu5 == bgpk2) && !bghit;
+  burn bgu5;
+  burn bghit;
+  if bgo6 then
+    call bgfailat
+  fi bgo6;
+  burn bgo6
+
+procedure bgattr
+  bgj ^= bga2 + 1;
+  bgz ^= T_LB;
+  call bgwant;
+  burn bgz;
+  call bgnamed;
+  if bgf == 0 then
+    call bgkind
+  fi bgf == 0;
+  bgz ^= T_LP;
+  call bgwant;
+  burn bgz;
+  bgo6 ^= bgf == 0;
+  if bgo6 then
+    call bgargs
+  fi bgo6;
+  burn bgo6;
+  bgz ^= T_RP;
+  call bgwant;
+  burn bgz;
+  bgz ^= T_RB;
+  call bgwant;
+  burn bgz;
+  call bgtail;
+  if bgf == 0 then
+    call bgresult
+  fi bgf == 0;
+  burn bgarg;
+  burn bglt;
+  burn bgkd;
+  burn bgun

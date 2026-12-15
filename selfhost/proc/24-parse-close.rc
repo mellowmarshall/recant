@@ -210,6 +210,7 @@ procedure pdecl1
 procedure parse
   call init_keywords;
   call classify;
+  call bgstrip;
   if modern then
     call halias;
     call mrewrite;
@@ -220,6 +221,12 @@ procedure parse
     fi hlq;
     burn hlq
   fi modern;
+  bgq4 ^= bgsy != 0 && (mbad == 0 || bgsy < mbad);
+  if bgq4 then
+    burn mbad;
+    mbad ^= bgsy
+  fi bgq4;
+  burn bgq4;
   call lexnums;
   jgy27 ^= jgany != 0;
   if jgy27 then

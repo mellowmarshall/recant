@@ -20,6 +20,11 @@ procedure refuse_at
     rt ^= qsv - 1
   fi qdx;
   burn qdx;
+  bgo10 ^= bgse != 0 && tmin == 0 && rfo == 0;
+  if bgo10 then
+    rfo ^= bgse
+  fi bgo10;
+  burn bgo10;
   burn pp;
   pp ^= rt;
   call refuse

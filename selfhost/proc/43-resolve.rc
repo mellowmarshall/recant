@@ -417,6 +417,8 @@ procedure rprocs
   burn gn
 
 procedure resolve
+  burn bgnf;
+  bgse <=> bgsr;
   call init_kcode;
   call intern;
   call ofnreg;
@@ -440,7 +442,12 @@ procedure resolve
   call rframes;
   call pchecks;
   call tflush;
+  if bgse != 0 then
+    rfo ^= bgse;
+    call refuse
+  fi bgse != 0;
   if jgunu != 0 then
     rfo ^= jgunu;
     call refuse
-  fi jgunu != 0
+  fi jgunu != 0;
+  call bgjudge

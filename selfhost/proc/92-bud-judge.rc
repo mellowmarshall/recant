@@ -1,0 +1,250 @@
+procedure bgmark
+  bgo ^= bgx == 0;
+  if bgo then
+    bgx ^= bgy
+  fi bgo;
+  burn bgo
+
+procedure bgbad
+  bgy ^= 2;
+  call bgmark;
+  burn bgy
+
+procedure bgadd
+  bgo2 ^= bgm > BG_CAP / (bgc + (bgc == 0));
+  if bgo2 then
+    call bgbad
+  else
+    bgwt += bgm * bgc
+  fi bgo2;
+  burn bgo2;
+  bgo2 ^= bgwt > BG_CAP;
+  if bgo2 then
+    call bgbad
+  fi bgo2;
+  burn bgo2
+
+procedure bgpush
+  bgo2 ^= bge != 0 && bgsp + 1 < STK_MAX;
+  if bgo2 then
+    bgsn[bgsp] ^= bge;
+    bgsm[bgsp] ^= bgm2;
+    bgsp += 1
+  fi bgo2;
+  burn bgo2;
+  bgo2 ^= bgsp + 1 >= STK_MAX;
+  if bgo2 then
+    call bgbad
+  fi bgo2;
+  burn bgo2;
+  burn bgm2;
+  burn bge
+
+procedure bgfor
+  bga ^= nb[bgn1];
+  bgtr ^= nv[bga];
+  burn bga;
+  bga ^= na[bgn1];
+  bgu1 ^= nv[bga];
+  bgtr -= bgu1;
+  burn bgu1;
+  burn bga;
+  bgtr += 1;
+  bgu1 ^= nct[bgn1];
+  bgo2 ^= bgtr == 0 || bgtr > BG_CAP || bgu1 != 0;
+  burn bgu1;
+  if bgo2 then
+    call bgbad
+  fi bgo2;
+  burn bgo2;
+  bgc ^= bgtr;
+  call bgadd;
+  burn bgc;
+  bgo6 ^= bgx == 0;
+  if bgo6 then
+    bge ^= nc[bgn1];
+    bgm2 ^= bgm * bgtr;
+    call bgpush
+  fi bgo6;
+  burn bgo6;
+  burn bgtr
+
+procedure bgcall
+  bgq2 ^= nv[bgn1];
+  bgs ^= bgd[bgq2];
+  if bgs == 0 then
+    bgy ^= 1;
+    call bgmark;
+    burn bgy
+  fi bgs == 0;
+  if bgs == 2 then
+    call bgbad
+  fi bgs == 2;
+  if bgs == 1 then
+    bgc ^= bgw[bgq2];
+    bgc += 1;
+    call bgadd;
+    burn bgc
+  fi bgs == 1;
+  burn bgs;
+  burn bgq2
+
+procedure bgnode
+  bge ^= nx[bgn1];
+  bgm2 ^= bgm;
+  call bgpush;
+  bgk2 ^= nk[bgn1];
+  if bgk2 == S_BURN || bgk2 == S_FROM then
+    call bgbad
+  fi bgk2 == S_BURN || bgk2 == S_FROM;
+  bgc ^= 1;
+  call bgadd;
+  burn bgc;
+  if bgk2 == S_IF || bgk2 == S_LOCAL || bgk2 == S_WITH then
+    bge ^= nb[bgn1];
+    bgm2 ^= bgm * (1 + (bgk2 == S_WITH));
+    call bgpush
+  fi bgk2 == S_IF || bgk2 == S_LOCAL || bgk2 == S_WITH;
+  if bgk2 == S_IF || bgk2 == S_WITH then
+    bge ^= nc[bgn1];
+    bgm2 ^= bgm;
+    call bgpush
+  fi bgk2 == S_IF || bgk2 == S_WITH;
+  if bgk2 == S_FOR then
+    call bgfor
+  fi bgk2 == S_FOR;
+  if bgk2 == S_CALL || bgk2 == S_UNCALL then
+    call bgcall
+  fi bgk2 == S_CALL || bgk2 == S_UNCALL;
+  burn bgk2
+
+procedure bgstep
+  bgsp -= 1;
+  bgn1 ^= bgsn[bgsp];
+  bgsn[bgsp] ^= bgn1;
+  bgm ^= bgsm[bgsp];
+  bgsm[bgsp] ^= bgm;
+  bgo3 ^= bgx == 0;
+  if bgo3 then
+    call bgnode
+  fi bgo3;
+  burn bgo3;
+  burn bgm;
+  burn bgn1
+
+procedure bgwalk
+  bgq ^= nv[bgg];
+  bge ^= na[bgg];
+  bgm2 ^= 1;
+  call bgpush;
+  from bgk == 0 do
+    skip
+  loop
+    bgk += 1;
+    call bgstep
+  until bgsp == 0;
+  burn bgk;
+  if bgx != 1 then
+    bgd[bgq] ^= 1 + (bgx == 2);
+    bgw[bgq] ^= bgwt;
+    bgprog += 1
+  fi bgx != 1;
+  burn bgx;
+  burn bgwt;
+  burn bgq
+
+procedure bground
+  bgg ^= gh;
+  from bgi2 == 0 do
+    skip
+  loop
+    bgi2 += 1;
+    bgk3 ^= nk[bgg];
+    if bgk3 == D_PROC then
+      bgq ^= nv[bgg];
+      bgu2 ^= bgd[bgq];
+      burn bgq;
+      if bgu2 == 0 then
+        call bgwalk
+      fi bgu2 == 0;
+      burn bgu2
+    fi bgk3 == D_PROC;
+    burn bgk3;
+    bgnx ^= nx[bgg];
+    burn bgg;
+    bgg <=> bgnx
+  until bgg == 0;
+  burn bgi2
+
+procedure bgorigin
+  bgt2 ^= nt[bgg];
+  bgo5 ^= tsx[bgt2];
+  if bgo5 != 0 then
+    bgoff ^= bgo5 - 1
+  else
+    bgoff ^= ts[bgt2]
+  fi bgo5 != 0;
+  burn bgo5;
+  burn bgt2
+
+procedure bgmine
+  call bgorigin;
+  bgu3 ^= bgp[bgb];
+  bgo4 ^= bgoff == bgu3;
+  burn bgu3;
+  burn bgoff;
+  if bgo4 then
+    bgq ^= nv[bgg];
+    bgu3 ^= bgd[bgq];
+    bgmt += 1;
+    bgfail += bgu3 != 1;
+    burn bgu3;
+    burn bgq
+  fi bgo4;
+  burn bgo4
+
+procedure bgone
+  bgfail ^= bgu[bgb];
+  bgg ^= gh;
+  from bgi2 == 0 do
+    skip
+  loop
+    bgi2 += 1;
+    bgk3 ^= nk[bgg];
+    if bgk3 == D_PROC then
+      call bgmine
+    fi bgk3 == D_PROC;
+    burn bgk3;
+    bgnx ^= nx[bgg];
+    burn bgg;
+    bgg <=> bgnx
+  until bgg == 0;
+  burn bgi2;
+  if bgfail != 0 || bgmt == 0 then
+    rfo ^= bgh[bgb];
+    rfo += 1;
+    call refuse
+  fi bgfail != 0 || bgmt == 0;
+  burn bgmt;
+  burn bgfail
+
+procedure bgall
+  from bgr == 0 do
+    call bground
+  loop
+    bgr += 1;
+    burn bgprog
+  until bgprog == 0;
+  burn bgr;
+  from bgb == 0 do
+    skip
+  loop
+    call bgone;
+    bgb += 1
+  until bgb >= bgn;
+  burn bgb
+
+procedure bgjudge
+  if bgn != 0 then
+    call bgall
+  fi bgn != 0

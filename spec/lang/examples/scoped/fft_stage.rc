@@ -1,0 +1,190 @@
+//! The butterfly stages of the radix-2 Q15 FFT of `std/fft.rc`, in constant
+//! geometry on packed layer words and with zero erasure: the scaled
+//! butterfly lane `fft_lane`, stage 0 with the bit reversal folded into its
+//! reads, the later stages, and the last stage, which adds its layer to the
+//! output unpacked. A stage reads its twiddles from the arrays that
+//! `std/fft.rc` fills, so the same stages give the forward and the inverse
+//! transform.
+edition "2027"
+
+/// The words of one butterfly that a stage loop reads into zero words: the
+/// twiddle `(wr, wi)` with `kr` and `ki`, the biases of its two products (see
+/// `fft_lane`), the indices `a` of the first input and `o` and `b` of the top
+/// and bottom outputs, the bit-reversed index `r` of stage 0, and the inputs
+/// `p` and `q` as packed words, which stage 0 packs from its Q15 reads
+/// `er`, `ei`, `dr` and `di`.
+struct FftIn { wr: i32, wi: i32, kr: u32, ki: u32, a: u32, o: u32, b: u32, r: u32, p: u32, q: u32, er: i32, ei: i32, dr: i32, di: i32 }
+
+/// The words of one stage that its butterflies share: the offsets `sb` and
+/// `db` of its source and destination layers, the mask `lm` of the low
+/// `log2(N) - 1 - s` bits of a butterfly index and the mask `wm` of the bits
+/// above them, below `N / 2`.
+struct FftGeo { sb: u32, db: u32, lm: u32, wm: u32 }
+
+/// The scratch words of `fft_lane`: the biased product `u`, its negation `v`,
+/// the distances `dl` and `dh` of one output from its saturation bounds, and
+/// the packed top and bottom outputs `x` and `y`.
+struct FftAcc { u: u32, v: u32, dl: u32, dh: u32, x: u32, y: u32 }
+
+/// The outputs of one butterfly from the twiddle and the packed inputs `p`
+/// and `q` in `t`, as `fft_bfly_q15` of `std/fft.rc`, packed like the layers:
+/// adds the top output to `c.x` and the bottom output to `c.y`. With
+/// `q = (qr + 2^15) + 2^16 (qi + 2^15)` the products are
+/// `u = (q & 0xFFFF) wr - (q >> 16) wi + kr` and
+/// `(q & 0xFFFF) wi + (q >> 16) wr + ki`, so
+/// `kr = 2^31 + 2^15 + 2^15 (wi - wr)` and `ki = 2^31 + 2^15 - 2^15 (wi + wr)`
+/// take the input bias away. Each output plus `2^15` is `dl` with the
+/// saturation masks of `fft_bfly_q15` added. The other words of `c` start and
+/// end zero.
+#[budget(erased_bits <= 0)]
+fn fft_lane(t: &FftIn, c: &mut FftAcc) {
+  with {
+    c.u += ((t.q & 0xFFFF) * (t.wr as u32)) - ((t.q >> 16) * (t.wi as u32)) + t.kr
+  } do {
+    with {
+      c.dl += (((c.u >> 15) + (t.p & 0xFFFF)) >> 1) - 0x4000
+      c.dh += 0xFFFF - c.dl
+    } do {
+      c.x += c.dl + (c.dh & (0 - (c.dh >> 31))) - (c.dl & (0 - (c.dl >> 31)))
+    }
+    with {
+      c.v -= c.u
+      c.dl += (((c.v >> 15) + (t.p & 0xFFFF) + 2) >> 1) - 0x4000
+      c.dh += 0xFFFF - c.dl
+    } do {
+      c.y += c.dl + (c.dh & (0 - (c.dh >> 31))) - (c.dl & (0 - (c.dl >> 31)))
+    }
+  }
+  with {
+    c.u += ((t.q & 0xFFFF) * (t.wi as u32)) + ((t.q >> 16) * (t.wr as u32)) + t.ki
+  } do {
+    with {
+      c.dl += (((c.u >> 15) + (t.p >> 16)) >> 1) - 0x4000
+      c.dh += 0xFFFF - c.dl
+    } do {
+      c.x += (c.dl + (c.dh & (0 - (c.dh >> 31))) - (c.dl & (0 - (c.dl >> 31)))) << 16
+    }
+    with {
+      c.v -= c.u
+      c.dl += (((c.v >> 15) + (t.p >> 16) + 2) >> 1) - 0x4000
+      c.dh += 0xFFFF - c.dl
+    } do {
+      c.y += (c.dl + (c.dh & (0 - (c.dh >> 31))) - (c.dl & (0 - (c.dl >> 31)))) << 16
+    }
+  }
+}
+
+/// Put the twiddle `W^0 = (32767, 0)` and its product biases in the zero
+/// words of `t`; `recant` takes them away.
+#[budget(erased_bits <= 0)]
+fn fft_w0(t: &mut FftIn) {
+  t.wr ^= 32767
+  t.kr += 0x80008000 + (((t.wi - t.wr) as u32) << 15)
+  t.ki += 0x80008000 - (((t.wi + t.wr) as u32) << 15)
+}
+
+/// Stage 0 of the length-`N` transform, with the bit reversal folded into its
+/// reads: butterfly `p` reads `x[r]` and `x[r + N / 2]`, `r = rev(2p)`, the
+/// reversal of `p` in `log2(N) - 1` bits: `p` shifted up by `H = 9 - log2(N)`
+/// in `t.a`, whose bits 1 to 7 move to bits 6 to 0 of `t.r`. It puts its
+/// packed outputs in `b[p]` and `b[p + N / 2]`, which start zero, with the
+/// twiddle `W_2^0 = (32767, 0)`, the same in both directions. Requires
+/// `N <= 256`. `t` and `c` start and end zero.
+#[budget(erased_bits <= 0)]
+fn fft_stage0<const N: u32, const B: u32, const H: u32>(xr: &[i32; N], xi: &[i32; N], b: &mut [u32; B], t: &mut FftIn, c: &mut FftAcc) {
+  cant fft_w0(t)
+  for p in 0..(N >> 1) {
+    with {
+      t.o += p as u32
+      t.b += (p as u32) + (N >> 1)
+      t.a += (p as u32) << H
+      t.r += ((t.a & 2) << 5) + ((t.a & 4) << 3) + ((t.a & 8) << 1) + ((t.a & 16) >> 1) + ((t.a & 32) >> 3) + ((t.a & 64) >> 5) + ((t.a & 128) >> 7)
+      t.er ^= xr[t.r]
+      t.ei ^= xi[t.r]
+      t.dr ^= xr[t.r + (N >> 1)]
+      t.di ^= xi[t.r + (N >> 1)]
+      t.p += ((t.er as u32) + 0x8000) + (((t.ei as u32) + 0x8000) << 16)
+      t.q += ((t.dr as u32) + 0x8000) + (((t.di as u32) + 0x8000) << 16)
+    } do {
+      cant fft_lane(t, c)
+      c.x <=> b[t.o]
+      c.y <=> b[t.b]
+    }
+  }
+  recant fft_w0(t)
+}
+
+/// A stage `s >= 1` of the length-`N` transform in constant geometry, with
+/// the words of `g`: the packed layer at `a[sb..sb + N]` gives the one at
+/// `b[db..db + N]`. Butterfly `p` reads `a[sb + 2p]` and `a[sb + 2p + 1]` and
+/// puts its outputs in `b[db + p]` and `b[db + p + N / 2]`, which start zero,
+/// with the twiddle `W_L^j`, `L = 2^(s + 1)` and `j = p >> h`,
+/// `h = log2(N) - 1 - s`: the table entry `W_N^e`, `e = p & wm`, of `twr`
+/// and `twi`. The twiddle in `t` changes only after the last butterfly of
+/// each run of `2^h` that share it, and goes back to `W^0` after the last.
+/// These are the butterflies of the in-place stage with block length `L`, in
+/// another order of the words. `t` and `c` start and end zero.
+#[budget(erased_bits <= 0)]
+fn fft_stage<const N: u32, const A: u32, const B: u32>(a: &[u32; A], b: &mut [u32; B], twr: &[i32; (N >> 1)], twi: &[i32; (N >> 1)], g: &FftGeo, t: &mut FftIn, c: &mut FftAcc) {
+  cant fft_w0(t)
+  for p in 0..(N >> 1) {
+    with {
+      t.a += g.sb + ((p as u32) << 1)
+      t.o += g.db + (p as u32)
+      t.b += g.db + (p as u32) + (N >> 1)
+      t.p ^= a[t.a]
+      t.q ^= a[t.a + 1]
+    } do {
+      cant fft_lane(t, c)
+      c.x <=> b[t.o]
+      c.y <=> b[t.b]
+    }
+    if (((p as u32) + 1) & g.lm) == 0 {
+      t.kr -= ((t.wi - t.wr) as u32) << 15
+      t.ki += ((t.wi + t.wr) as u32) << 15
+      t.wr ^= twr[(p as u32) & g.wm]
+      t.wi ^= twi[(p as u32) & g.wm]
+      t.wr ^= twr[((p as u32) + 1) & g.wm]
+      t.wi ^= twi[((p as u32) + 1) & g.wm]
+      t.kr += ((t.wi - t.wr) as u32) << 15
+      t.ki -= ((t.wi + t.wr) as u32) << 15
+    }
+  }
+  recant fft_w0(t)
+}
+
+/// `fft_stage`, but adds the layer that it gives to `y`, unpacked to Q15 words,
+/// from offset 0. The outputs of each butterfly are uncomputed after the adds.
+#[budget(erased_bits <= 0)]
+fn fft_stage_add<const N: u32, const A: u32>(a: &[u32; A], yr: &mut [i32; N], yi: &mut [i32; N], twr: &[i32; (N >> 1)], twi: &[i32; (N >> 1)], g: &FftGeo, t: &mut FftIn, c: &mut FftAcc) {
+  cant fft_w0(t)
+  for p in 0..(N >> 1) {
+    with {
+      t.a += g.sb + ((p as u32) << 1)
+      t.o += g.db + (p as u32)
+      t.b += g.db + (p as u32) + (N >> 1)
+      t.p ^= a[t.a]
+      t.q ^= a[t.a + 1]
+    } do {
+      with {
+        cant fft_lane(t, c)
+      } do {
+        yr[t.o] += ((c.x & 0xFFFF) as i32) - 0x8000
+        yi[t.o] += ((c.x >> 16) as i32) - 0x8000
+        yr[t.b] += ((c.y & 0xFFFF) as i32) - 0x8000
+        yi[t.b] += ((c.y >> 16) as i32) - 0x8000
+      }
+    }
+    if (((p as u32) + 1) & g.lm) == 0 {
+      t.kr -= ((t.wi - t.wr) as u32) << 15
+      t.ki += ((t.wi + t.wr) as u32) << 15
+      t.wr ^= twr[(p as u32) & g.wm]
+      t.wi ^= twi[(p as u32) & g.wm]
+      t.wr ^= twr[((p as u32) + 1) & g.wm]
+      t.wi ^= twi[((p as u32) + 1) & g.wm]
+      t.kr += ((t.wi - t.wr) as u32) << 15
+      t.ki -= ((t.wi + t.wr) as u32) << 15
+    }
+  }
+  recant fft_w0(t)
+}

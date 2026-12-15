@@ -9,9 +9,13 @@
 //! product of two Q15 values is exact in 32 bits and each sum in 64 bits,
 //! so there is no scaling, rounding or saturation. `xcorr_peak_keep` leaves
 //! the correlation and the peak search in a work record for the caller's
-//! `with`; `xcorr_peak` uncomputes them itself. The FFT form
-//! `recant_workloads::xcorr::via_fft` is not in this module.
+//! `with`; `xcorr_peak` uncomputes them itself. `xcorr_via_fft` is the FFT
+//! form `recant_workloads::xcorr::via_fft` through `std/fft.rc`: a Q15
+//! result scaled by `1 / (M^2 2^S)`, with the FFT length `M` and the shift
+//! `S`, and `xcorr_via_fft_keep` keeps its work.
 edition "2027"
+
+import "std/fft.rc" as fft
 
 /// Reference correlation of `recant_workloads::xcorr::direct`: entry
 /// `l + NY - 1` is `r[l]`, exact for Q15 inputs.
@@ -29,7 +33,7 @@ const fn xcorr_ref<const NX: u32, const NY: u32>(x: [i32; NX], y: [i32; NY]) -> 
 /// the lag of the largest entry of `r`, the smallest lag on a tie.
 const fn xcorr_peak_ref<const NX: u32, const NY: u32>(r: [i64; (NX + NY - 1)]) -> i32 {
   let mut best: u32 = 0
-  for k in 1..(NX + NY - 1) {
+  for k in 0..(NX + NY - 1) {
     if r[k] >$ r[best] {
       best = k
     }
@@ -37,15 +41,72 @@ const fn xcorr_peak_ref<const NX: u32, const NY: u32>(r: [i64; (NX + NY - 1)]) -
   (best as i32) - ((NY - 1) as i32)
 }
 
+/// The FFT length of `xcorr_via_fft`, as `recant_workloads::xcorr::fft_len`:
+/// the smallest power of two `>= nx + ny - 1`.
+const fn xcorr_fft_len(nx: u32, ny: u32) -> u32 {
+  (nx + ny - 1).next_power_of_two()
+}
+
+/// Reference `shift_round_sat` of `recant_workloads::xcorr`:
+/// `floor((v + 2^(S - 1)) / 2^S)`, `v` for `S = 0`, saturated to 16 bits.
+const fn xcorr_round_sat_ref<const S: u32>(v: i64) -> i32 {
+  let h = (v + (((1 as i64) << S) >>$ 1)) >>$ S
+  if h <$ -32768 {
+    -32768
+  } else if h >$ 32767 {
+    32767
+  } else {
+    h as i32
+  }
+}
+
+/// Reference FFT form `recant_workloads::xcorr::via_fft(x, y, S)` with the
+/// FFT length `M = xcorr_fft_len(NX, NY)`: entry `l + NY - 1` is the value
+/// for lag `l`.
+const fn xcorr_via_fft_ref<const NX: u32, const NY: u32, const M: u32, const S: u32>(x: [i32; NX], y: [i32; NY]) -> [i32; (NX + NY - 1)] {
+  let mut xp: [i32; M] = [0; M]
+  let mut yp: [i32; M] = [0; M]
+  for i in 0..NX {
+    xp[i] = x[i]
+  }
+  for j in 0..NY {
+    yp[j] = y[j]
+  }
+  let (ar, ai) = fft::fft_q15_ref::<M, 0>(xp, [0; M])
+  let (br, bi) = fft::fft_q15_ref::<M, 0>(yp, [0; M])
+  let mut cr: [i32; M] = [0; M]
+  let mut ci: [i32; M] = [0; M]
+  for k in 0..M {
+    cr[k] = xcorr_round_sat_ref::<S>(((ar[k] * br[k]) as i64) + ((ai[k] * bi[k]) as i64))
+    ci[k] = xcorr_round_sat_ref::<S>(((ai[k] * br[k]) as i64) - ((ar[k] * bi[k]) as i64))
+  }
+  let (zr, _) = fft::fft_q15_ref::<M, 1>(cr, ci)
+  let mut r: [i32; (NX + NY - 1)] = [0; (NX + NY - 1)]
+  for k in 0..(NX + NY - 1) {
+    r[k] = zr[(k + M + 1 - NY) & (M - 1)]
+  }
+  r
+}
+
 const assert xcorr_ref::<3, 2>([1, 2, 3], [1, 1]) == [1, 3, 5, 3]
 const assert xcorr_peak_ref::<3, 2>([1, 3, 5, 3]) == 1
+const assert xcorr_peak_ref::<1, 1>([-5]) == 0
 const assert xcorr_ref::<2, 3>([-32768, -32768], [-32768, -32768, -32768]) == [1073741824, 2147483648, 2147483648, 1073741824]
 const assert xcorr_peak_ref::<2, 3>([1073741824, 2147483648, 2147483648, 1073741824]) == -1
+const assert xcorr_round_sat_ref::<0>(2147483648) == 32767 && xcorr_round_sat_ref::<1>(-3) == -1 && xcorr_round_sat_ref::<2>(-6) == -1
 
 /// The work that `xcorr_fill` fills for sequences of lengths `NX` and `NY`:
 /// the correlation `r` of `xcorr_direct`, and the peak index `best` and its
 /// history `hist` of `xcorr_argmax`.
 struct XcorrWork<const NX: u32, const NY: u32> { r: [i64; (NX + NY - 1)], hist: [u32; (NX + NY - 1)], best: u32 }
+
+/// The work that `xcorr_fft_fill` fills for sequences of lengths `NX` and
+/// `NY`, all of length `M = xcorr_fft_len(NX, NY)`: the zero-padded inputs
+/// `xp` and `yp`, the zero imaginary part `zero` of both, their spectra
+/// `(ar, ai)` and `(br, bi)` with the works `wa` and `wb` of
+/// `fft_q15_keep`, the cross spectrum `(cr, ci)`, and the circular
+/// correlation `(zr, zi)` with the work `wz` of `ifft_q15_keep`.
+struct XcorrFftWork<const NX: u32, const NY: u32> { xp: [i32; (xcorr_fft_len(NX, NY))], yp: [i32; (xcorr_fft_len(NX, NY))], zero: [i32; (xcorr_fft_len(NX, NY))], ar: [i32; (xcorr_fft_len(NX, NY))], ai: [i32; (xcorr_fft_len(NX, NY))], br: [i32; (xcorr_fft_len(NX, NY))], bi: [i32; (xcorr_fft_len(NX, NY))], cr: [i32; (xcorr_fft_len(NX, NY))], ci: [i32; (xcorr_fft_len(NX, NY))], zr: [i32; (xcorr_fft_len(NX, NY))], zi: [i32; (xcorr_fft_len(NX, NY))], wa: fft::FftWork<(xcorr_fft_len(NX, NY))>, wb: fft::FftWork<(xcorr_fft_len(NX, NY))>, wz: fft::FftWork<(xcorr_fft_len(NX, NY))> }
 
 /// Add the cross-correlation of `x` and `y` to `r`, `r[l]` to entry
 /// `l + NY - 1` for every lag, bit-exact with
@@ -83,14 +144,15 @@ fn xcorr_direct<const NX: u32, const NY: u32>(x: &[i32; NX], y: &[i32; NY], r: &
 
 /// The first index of the largest entry of `r`, as the scan of
 /// `recant_workloads::xcorr::Correlation::peak_lag`: XORs it into `best`,
-/// and the index before step `k` into `hist[k]` for `k` in `1..L`, so a
-/// later equal entry does not move it. Requires `L >= 1` and `best` and
-/// `hist` zero (not checked: other values give another index, still with
-/// no bit erased, and may stop with SAssert on an index out of `r`).
-/// `recant` clears both.
+/// and the index before step `k` into `hist[k]` for `k` in `0..L`, so a
+/// later equal entry does not move it. Step 0 compares `r[0]` with itself
+/// and leaves `best` at 0, so `L = 1` gives index 0. Requires `L >= 1` and
+/// `best` and `hist` zero (not checked: other values give another index,
+/// still with no bit erased, and may stop with SAssert on an index out of
+/// `r`). `recant` clears both.
 #[budget(erased_bits <= 0)]
 fn xcorr_argmax<const L: u32>(r: &[i64; L], best: &mut u32, hist: &mut [u32; L]) {
-  for k in 1..L {
+  for k in 0..L {
     hist[k] ^= best
     with {
       let p: u32 = hist[k]
@@ -156,5 +218,128 @@ fn xcorr_peak<const NX: u32, const NY: u32>(x: &[i32; NX], y: &[i32; NY], peak: 
     cant xcorr_fill::<NX, NY>(x, y, &mut w)
   } do {
     peak += (w.best as i32) - ((NY - 1) as i32)
+  }
+}
+
+/// Add `shift_round_sat(p + q, S)` of `recant_workloads::xcorr` to `o`:
+/// `floor((p + q + 2^(S - 1)) / 2^S)`, `p + q` for `S = 0`, saturated to
+/// `-32768..=32767`. Requires `p` and `q` in `-2^30..=2^30`, the
+/// products of two Q15 values, so `v = p + q` fits 33 bits. In 32 unsigned
+/// bits, `u = floor(v / 2) + 2^30` from `p + 2^30` and `q + 2^30`, and the
+/// low bit `e` of `v`; `l` is the rounded value plus `2^15`. For `S` in
+/// `1..=31` it is `floor((u + c) / 2^(S - 1)) + 2^15 - 2^(31 - S)`, with
+/// `c = e` for `S = 1` and `2^(S - 2)` above. For `S = 0`, `floor(v / 2)` is
+/// clamped to `-2^16..=2^16` first, as `g = floor(v / 2) + 2^16` clamped to
+/// `0..=2^17` with the sign bits of `g` and `d = 2^17 - g`, which saturates
+/// the same. For `S = 32`
+/// the value is 1 only at `v = 2^31`, and for `S >= 33` it is 0. The sign
+/// bits of `l` and `2^16 - 1 - l` select the saturated value with masks, as
+/// in `fft_bfly_q15`. `S` is a constant, so one branch runs. `recant`
+/// subtracts it.
+#[budget(erased_bits <= 0)]
+fn xcorr_round_sat<const S: u32>(p: &i32, q: &i32, o: &mut i32) {
+  with {
+    let pp: u32 = (p as u32) + 0x40000000
+    let qq: u32 = (q as u32) + 0x40000000
+    let u: u32 = (pp >> 1) + (qq >> 1) + (pp & qq & 1)
+    let g: u32 = u - 0x3FFF0000
+    let d: u32 = 0x20000 - g
+    let l: u32 = 0
+    if S == 0 {
+      l += ((g + (d & (0 - (d >> 31))) - (g & (0 - (g >> 31)))) << 1) + ((pp ^ qq) & 1) - 0x18000
+    } else if S <= 31 {
+      l += ((u + ((pp ^ qq) & 1 & (2 >> S.min(31))) + ((1 << S.min(31)) >> 2)) >> (S.max(1).min(31) - 1)) + 0x8000 - (0x40000000 >> (S.max(1).min(31) - 1))
+    } else if S == 32 {
+      l += (u >> 31) + 0x8000
+    } else {
+      l += 0x8000
+    }
+    let dh: u32 = 0xFFFF - l
+  } do {
+    o += (l + (dh & (0 - (dh >> 31))) - (l & (0 - (l >> 31))) - 0x8000) as i32
+  }
+}
+
+/// Add the cross spectrum of `via_fft` to `(cr, ci)`: per bin,
+/// `shift_round_sat(ar br + ai bi, S)` and `shift_round_sat(ai br - ar bi, S)`.
+/// Each product of two Q15 values is exact in 32 bits. `recant` subtracts it.
+#[budget(erased_bits <= 0)]
+fn xcorr_cross<const M: u32, const S: u32>(ar: &[i32; M], ai: &[i32; M], br: &[i32; M], bi: &[i32; M], cr: &mut [i32; M], ci: &mut [i32; M]) {
+  for k in 0..M {
+    with {
+      let a: i32 = ar[k]
+      let b: i32 = ai[k]
+      let c: i32 = br[k]
+      let d: i32 = bi[k]
+      let pr: i32 = a * c
+      let qr: i32 = b * d
+      let pi: i32 = b * c
+      let qi: i32 = 0 - a * d
+    } do {
+      cant xcorr_round_sat::<S>(&pr, &qr, &mut cr[k])
+      cant xcorr_round_sat::<S>(&pi, &qi, &mut ci[k])
+    }
+  }
+}
+
+/// Fill the zero work `w` for `x` and `y` and keep it, as
+/// `recant_workloads::xcorr::via_fft(x, y, S)`: zero-pad both inputs to
+/// `M = xcorr_fft_len(NX, NY)`, transform both with `fft_q15_keep`, form
+/// the cross spectrum with `xcorr_cross` and transform it back with
+/// `ifft_q15_keep`. Requires `M` in `8..=256`, that is `NX + NY - 1` in
+/// `5..=256`, and `S < 48` (SAssert otherwise, in both directions), and the
+/// inputs of `xcorr_direct`. `recant` empties `w`.
+#[budget(erased_bits <= 0)]
+fn xcorr_fft_fill<const NX: u32, const NY: u32, const S: u32>(x: &[i32; NX], y: &[i32; NY], w: &mut XcorrFftWork<NX, NY>) {
+  assert fft::fft_len_valid(xcorr_fft_len(NX, NY)) && S < 48
+  for i in 0..NX {
+    w.xp[i] += x[i]
+  }
+  for j in 0..NY {
+    w.yp[j] += y[j]
+  }
+  cant fft::fft_q15_keep::<(xcorr_fft_len(NX, NY))>(&w.xp, &w.zero, &mut w.wa, &mut w.ar, &mut w.ai)
+  cant fft::fft_q15_keep::<(xcorr_fft_len(NX, NY))>(&w.yp, &w.zero, &mut w.wb, &mut w.br, &mut w.bi)
+  cant xcorr_cross::<(xcorr_fft_len(NX, NY)), S>(&w.ar, &w.ai, &w.br, &w.bi, &mut w.cr, &mut w.ci)
+  cant fft::ifft_q15_keep::<(xcorr_fft_len(NX, NY))>(&w.cr, &w.ci, &mut w.wz, &mut w.zr, &mut w.zi)
+  assert fft::fft_len_valid(xcorr_fft_len(NX, NY)) && S < 48
+}
+
+/// FFT cross-correlation that keeps its work: fills the work `w` with
+/// `xcorr_fft_fill` and adds the result of `xcorr_via_fft` to `r`, so each
+/// transform runs once. The caller uncomputes `w` and `r` together, with
+/// `recant xcorr_via_fft_keep` or as the setup of a `with` whose body reads
+/// `r`, which runs each once more. Requires `w` all zero (not checked: a
+/// non-zero work gives a different result, still with no bit erased, and
+/// may stop with SAssert) and the inputs of `xcorr_fft_fill`. The inputs
+/// are kept.
+#[budget(erased_bits <= 0)]
+fn xcorr_via_fft_keep<const NX: u32, const NY: u32, const S: u32>(x: &[i32; NX], y: &[i32; NY], w: &mut XcorrFftWork<NX, NY>, r: &mut [i32; (NX + NY - 1)]) {
+  cant xcorr_fft_fill::<NX, NY, S>(x, y, w)
+  for k in 0..(NX + NY - 1) {
+    r[k] += w.zr[((k as u32) + xcorr_fft_len(NX, NY) + 1 - NY) & (xcorr_fft_len(NX, NY) - 1)]
+  }
+}
+
+/// Add the FFT cross-correlation of `x` and `y` with the cross-spectrum
+/// shift `S` to `r`, bit-exact with `recant_workloads::xcorr::via_fft`:
+/// entry `l + NY - 1` gets the real part of entry `l mod M` of the inverse
+/// transform, a Q15 value for `r[l] / (M^2 2^S)`. Requires `NX + NY - 1` in
+/// `5..=256`, so `M = xcorr_fft_len(NX, NY)` is a length of `fft_q15`, and
+/// `S < 48` (SAssert otherwise, in both directions), and the inputs of
+/// `xcorr_direct`. It fills a zero work with `xcorr_fft_fill` in a `with`
+/// setup, adds the result and empties the work again, so no bit is erased
+/// and no garbage is left. The inputs are kept; `recant` subtracts the
+/// result. In a caller's `with` setup, `xcorr_via_fft_keep` runs each
+/// transform once instead of twice.
+#[budget(erased_bits <= 0)]
+fn xcorr_via_fft<const NX: u32, const NY: u32, const S: u32>(x: &[i32; NX], y: &[i32; NY], r: &mut [i32; (NX + NY - 1)]) {
+  with {
+    let w: XcorrFftWork<NX, NY>
+    cant xcorr_fft_fill::<NX, NY, S>(x, y, &mut w)
+  } do {
+    for k in 0..(NX + NY - 1) {
+      r[k] += w.zr[((k as u32) + xcorr_fft_len(NX, NY) + 1 - NY) & (xcorr_fft_len(NX, NY) - 1)]
+    }
   }
 }

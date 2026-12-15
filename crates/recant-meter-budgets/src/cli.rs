@@ -8,11 +8,12 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_pisa_worst_cases_cover_the_core_on_every_example_run",
         &[
-            // 521_994 before #2055 added scoped/poly1305.rc and
-            // scoped/aead.rc (574_656 spent × 1.25; 326_899 before #2022
+            // 718_320 before #2132 made scoped/xcorr.rc import std/fft.rc
+            // (736_504 spent × 1.25, rounded up; 521_994 before #2055 added
+            // scoped/poly1305.rc and scoped/aead.rc, 326_899 before #2022
             // added scoped/ekf_q16.rc, 239_313 before #2000 added
             // scoped/sha2.rc and scoped/aes.rc, 183_765 before #1471)
-            (Parse, 718_320),
+            (Parse, 930_000),
             // 805_420 before #2055 (2_004_282 spent × 1.25; 499_432 before
             // #2022, 295_883 before #2005 added the aes.rc block run lines,
             // 86_563 before #2000)
@@ -203,6 +204,18 @@ pub(super) const ENTRIES: &[Entry] = &[
         ],
     ),
     (
+        "tier2_stdlib_fft_ifft_q15_matches_recant_workloads_for_every_length_with_and_without_opt",
+        &[
+            (Emu, 210_000_000),
+            (Interp, 21_000_000),
+            (Query, 20_000_000),
+            (Egraph, 110_000),
+            (Parse, 960_000),
+            (Compile, 230_000_000),
+            (Child, 38),
+        ],
+    ),
+    (
         "tier2_stdlib_cordic_matches_recant_workloads_on_random_inputs_with_and_without_opt",
         &[
             (Emu, 63_000_000),
@@ -262,9 +275,21 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Interp, 12_000_000),
             (Query, 5_300_000),
             (Egraph, 1_600),
-            (Parse, 180_000),
+            (Parse, 930_000),
             (Compile, 700_000),
             (Child, 23),
+        ],
+    ),
+    (
+        "tier2_stdlib_xcorr_via_fft_matches_recant_workloads_with_and_without_opt",
+        &[
+            (Emu, 300_000_000),
+            (Interp, 28_000_000),
+            (Query, 9_700_000),
+            (Egraph, 570_000),
+            (Parse, 630_000),
+            (Compile, 130_000_000),
+            (Child, 15),
         ],
     ),
     (

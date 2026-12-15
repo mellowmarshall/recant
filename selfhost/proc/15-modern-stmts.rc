@@ -98,6 +98,11 @@ procedure mcall
   burn mz;
   burn mcq2;
   call mname;
+  zqg ^= mk == T_COLCOL;
+  if zqg then
+    call zqargs
+  fi zqg;
+  burn zqg;
   mz ^= T_LP;
   call mwant;
   burn mz;

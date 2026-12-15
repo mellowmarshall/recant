@@ -1,0 +1,104 @@
+procedure zqparams
+  call mcopy;
+  from zqn == 0 do
+    zqn += 1;
+    mz ^= T_CONST;
+    call mwant;
+    burn mz;
+    call mcopy;
+    call mname;
+    mz ^= T_COLON;
+    call mwant;
+    burn mz;
+    call mcopy;
+    mz ^= T_U32;
+    call mwant;
+    burn mz;
+    call mcopy
+  loop
+    call mcopy
+  until mk != T_COMMA;
+  burn zqn;
+  mz ^= T_GT;
+  call mwant;
+  burn mz;
+  call mcopy;
+  jgany += 1
+
+procedure zqskip
+  zqd ^= 1;
+  call mnext;
+  from zqe == 0 do
+    skip
+  loop
+    zqe += 1;
+    if mi >= ntok then
+      call mfail
+    fi mi >= ntok;
+    zqd += mk == T_LB;
+    zqd -= mk == T_RB;
+    call mnext
+  until zqd == 0 || mbad != 0;
+  burn zqe;
+  burn zqd
+
+procedure zqpath
+  from zqn2 == 0 do
+    zqn2 += 1;
+    zqb ^= (mk == T_LB) + 2 * (mk == T_DOT);
+    if zqb == 0 then
+      call mfail
+    fi zqb == 0;
+    if zqb == 1 then
+      call zqskip
+    fi zqb == 1;
+    if zqb == 2 then
+      call mnext;
+      zqc ^= mk == C_NAME;
+      if zqc then
+        call mnext
+      else
+        call mfail
+      fi zqc;
+      burn zqc
+    fi zqb == 2;
+    burn zqb
+  loop
+    skip
+  until mbad != 0;
+  burn zqn2
+
+procedure zqargs
+  call mcopy;
+  mz ^= T_LT;
+  call mwant;
+  burn mz;
+  call mcopy;
+  from zqn == 0 do
+    zqn += 1;
+    zqm ^= mk == T_MINUS;
+    if zqm then
+      call mcopy
+    fi zqm;
+    burn zqm;
+    zqa ^= mk == C_NUM || mk == C_NAME;
+    if zqa then
+      call mcopy
+    else
+      call mfail
+    fi zqa;
+    burn zqa;
+    zqa ^= mk == T_LB;
+    if zqa then
+      call zqpath
+    fi zqa;
+    burn zqa
+  loop
+    call mcopy
+  until mk != T_COMMA;
+  burn zqn;
+  mz ^= T_GT;
+  call mwant;
+  burn mz;
+  call mcopy;
+  jgany += 1

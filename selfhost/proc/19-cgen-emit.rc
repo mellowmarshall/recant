@@ -1,0 +1,218 @@
+procedure jgcopy
+  jgsk ^= tk[jgct];
+  jgss ^= ts[jgct];
+  jgsl ^= tl[jgct];
+  jgsc ^= tc[jgct];
+  call jgsyn;
+  burn jgsc;
+  burn jgsl;
+  burn jgss;
+  burn jgsk
+
+procedure jgsyn
+  if mo + 2 >= TOK_MAX then
+    call refuse
+  fi mo + 2 >= TOK_MAX;
+  mok[mo] ^= jgsk;
+  mos[mo] ^= jgss;
+  mol[mo] ^= jgsl;
+  moc[mo] ^= jgsc;
+  tsx[mo] ^= jgso;
+  mo += 1
+
+procedure jgsub
+  jgsk ^= K_NUMBER;
+  jgsc ^= C_NUM;
+  jgso ^= ts[jgj2];
+  jgso += 1;
+  if jgem == 1 then
+    jgy17 ^= jgiv[jgei];
+    jgy17 += jgpk - 1;
+    jgss ^= jgxs[jgy17];
+    jgsl ^= jgxl[jgy17];
+    burn jgy17
+  else
+    jgss ^= jg1s;
+    jgsl ^= 1
+  fi jgem == 1;
+  call jgsyn;
+  burn jgsl;
+  burn jgss;
+  burn jgso;
+  burn jgsc;
+  burn jgsk
+
+procedure jgedot
+  jgv20 ^= tc[jgj2 + 1];
+  jgy17 ^= jgpk != 0 && jgv20 == T_DOT;
+  burn jgv20;
+  if jgy17 then
+    jgat ^= jgj2;
+    call jgvset;
+    burn jgat;
+    burn jgpk
+  fi jgy17;
+  burn jgy17
+
+procedure jgename
+  jgv20 ^= tc[jgj2 - 1];
+  jgy16 ^= jgv20 != T_DOT;
+  burn jgv20;
+  if jgy16 then
+    jgb ^= jgj2;
+    jgy17 ^= jgtq[jget];
+    jgv20 ^= jgtn[jget];
+    from jgk10 == 0 do
+      skip
+    loop
+      jga ^= jgpl[jgy17 + jgk10];
+      call jgeq;
+      burn jga;
+      jgz10 ^= jgq && jgpk == 0;
+      if jgz10 then
+        jgpk ^= jgk10 + 1
+      fi jgz10;
+      burn jgz10;
+      burn jgq;
+      jgk10 += 1
+    until jgk10 >= jgv20;
+    burn jgk10;
+    burn jgv20;
+    burn jgy17;
+    burn jgb
+  fi jgy16;
+  burn jgy16;
+  call jgedot;
+  if jgpk != 0 then
+    call jgsub
+  else
+    jgct ^= jgj2;
+    call jgcopy;
+    burn jgct
+  fi jgpk != 0;
+  burn jgpk;
+  jgj2 += 1
+
+procedure jgerename
+  jgcc ^= jgj2;
+  jgb ^= jgj2 + 1;
+  call jglook;
+  burn jgb;
+  if jgtf != 0 then
+    call jgcount;
+    jgv20 ^= jgtn[jgtf - 1];
+    if jgan == jgv20 then
+      call jgargs;
+      jgt ^= jgtf - 1;
+      call jgfind;
+      burn jgt;
+      call jgavclr
+    fi jgan == jgv20;
+    burn jgv20;
+    burn jgan
+  fi jgtf != 0;
+  burn jgtf;
+  burn jgcc
+
+procedure jgecall
+  jgct ^= jgj2;
+  call jgcopy;
+  burn jgct;
+  jgv21 ^= tc[jgj2 + 2];
+  jgha2 ^= jgv21 == T_COLCOL;
+  burn jgv21;
+  jgy18 ^= jgha2 && jgem != 2 && jgexp == 0;
+  if jgy18 then
+    call jgerename
+  fi jgy18;
+  burn jgy18;
+  if jgid != 0 then
+    jgsk ^= K_WORD;
+    jgss ^= jgis[jgid - 1];
+    jgsl ^= jgil[jgid - 1];
+    jgsc ^= C_NAME;
+    jgso ^= ts[jgj2 + 1];
+    jgso += 1;
+    call jgsyn;
+    burn jgso;
+    burn jgsc;
+    burn jgsl;
+    burn jgss;
+    burn jgsk
+  else
+    jgct ^= jgj2 + 1;
+    call jgcopy;
+    burn jgct
+  fi jgid != 0;
+  burn jgid;
+  jgj2 += 2;
+  if jgha2 then
+    from jgw6 == 0 do
+      jgw6 += 1;
+      burn jgv21;
+      jgv21 ^= tc[jgj2];
+      jgj2 += 1
+    loop
+      skip
+    until jgv21 == T_GT || jgj2 >= ntok;
+    burn jgv21;
+    burn jgw6
+  fi jgha2;
+  burn jgha2
+
+procedure jgetok
+  jgk9 ^= tc[jgj2];
+  jgy15 ^= tc[jgj2 + 1];
+  jgec ^= ((jgk9 == T_CALL || jgk9 == T_UNCALL) && jgy15 == C_NAME) + 2 * (jgk9 == C_NAME && jgem != 0);
+  burn jgy15;
+  burn jgk9;
+  if jgec == 1 then
+    call jgecall
+  fi jgec == 1;
+  if jgec == 2 then
+    call jgename
+  fi jgec == 2;
+  if jgec == 0 then
+    jgct ^= jgj2;
+    call jgcopy;
+    burn jgct;
+    jgj2 += 1
+  fi jgec == 0;
+  burn jgec
+
+procedure jgemit
+  if jgem == 2 then
+    tdm[mo] ^= 1
+  fi jgem == 2;
+  jgct ^= jgep;
+  call jgcopy;
+  burn jgct;
+  if jgem == 1 then
+    jgsk ^= K_WORD;
+    jgss ^= jgis[jgei];
+    jgsl ^= jgil[jgei];
+    jgsc ^= C_NAME;
+    jgso ^= ts[jgep + 1];
+    jgso += 1;
+    call jgsyn;
+    burn jgso;
+    burn jgsc;
+    burn jgsl;
+    burn jgss;
+    burn jgsk
+  else
+    jgct ^= jgep + 1;
+    call jgcopy;
+    burn jgct
+  fi jgem == 1;
+  jgv20 ^= jgtn[jget];
+  jgj2 ^= jgep + 2 + (jgem != 0) * (1 + 5 * jgv20);
+  burn jgv20;
+  from jgw5 == 0 do
+    skip
+  loop
+    jgw5 += 1;
+    call jgetok
+  until jgj2 >= jgee;
+  burn jgw5;
+  burn jgj2

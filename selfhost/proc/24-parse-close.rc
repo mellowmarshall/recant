@@ -221,6 +221,11 @@ procedure parse
     burn hlq
   fi modern;
   call lexnums;
+  jgy27 ^= jgany != 0;
+  if jgy27 then
+    call jgexpand
+  fi jgy27;
+  burn jgy27;
   nn += 1;
   cur ^= tc[0];
   zed ^= cur == T_EDITION;
@@ -244,6 +249,7 @@ procedure parse
     skip
   loop
     rn3 += 1;
+    jgdm ^= tdm[pp];
     want ^= T_PROC;
     call expect;
     burn want;
@@ -266,7 +272,12 @@ procedure parse
     burn lh;
     burn lt;
     sn <=> prn;
-    call gappend
+    if jgdm then
+      burn sn
+    else
+      call gappend
+    fi jgdm;
+    burn jgdm
   until pp == ntok;
   burn rn3;
   if lxe != 0 then
@@ -284,4 +295,8 @@ procedure parse
   if orde != 0 then
     rt ^= orde - 1;
     call refuse_at
-  fi orde != 0
+  fi orde != 0;
+  if jgval != 0 then
+    rfo ^= jgval;
+    call refuse
+  fi jgval != 0

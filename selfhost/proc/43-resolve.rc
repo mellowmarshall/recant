@@ -426,6 +426,10 @@ procedure resolve
   call rasserts;
   odef ^= 1;
   call ofncheck;
+  if jgexp != 0 then
+    rfo ^= jgexp;
+    call refuse
+  fi jgexp != 0;
   nslot ^= nvar;
   call rprocs;
   call ofnend;

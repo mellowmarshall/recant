@@ -1,0 +1,269 @@
+procedure jgclear
+  from jgi == 0 do
+    skip
+  loop
+    jgv ^= mok[jgi];
+    mok[jgi] ^= jgv;
+    burn jgv;
+    jgv ^= mos[jgi];
+    mos[jgi] ^= jgv;
+    burn jgv;
+    jgv ^= mol[jgi];
+    mol[jgi] ^= jgv;
+    burn jgv;
+    jgv ^= moc[jgi];
+    moc[jgi] ^= jgv;
+    burn jgv;
+    jgi += 1
+  until jgi >= ntok;
+  burn jgi
+
+procedure jgproc
+  if jgnp + 1 >= JG_PR || jgnt + 1 >= JG_T then
+    call refuse
+  fi jgnp + 1 >= JG_PR || jgnt + 1 >= JG_T;
+  jgps[jgnp] ^= jgi;
+  jgv ^= tc[jgi + 2];
+  if jgv == T_LT then
+    jgpt[jgnp] ^= jgnt + 1;
+    jgtp[jgnt] ^= jgi;
+    jgtq[jgnt] ^= jgnpl;
+    jgtx[jgnt] ^= jgnp;
+    jgv5 ^= T_CONST;
+    from jgk == 0 do
+      skip
+    loop
+      if jgnpl + 1 >= JG_P then
+        call refuse
+      fi jgnpl + 1 >= JG_P;
+      jgpl[jgnpl] ^= jgi + 4 + 5 * jgk;
+      jgnpl += 1;
+      jgk += 1;
+      burn jgv5;
+      jgv5 ^= tc[jgi + 3 + 5 * jgk]
+    until jgv5 != T_CONST;
+    burn jgv5;
+    jgtn[jgnt] ^= jgk;
+    burn jgk;
+    jgnt += 1
+  fi jgv == T_LT;
+  burn jgv;
+  jgnp += 1
+
+procedure jgends
+  if jgnp != 0 then
+    jghe ^= jgps[0]
+  else
+    jghe ^= ntok
+  fi jgnp != 0;
+  from jgq2 == 0 do
+    skip
+  loop
+    if jgq2 + 1 < jgnp then
+      jgv ^= jgps[jgq2 + 1];
+      jgpe[jgq2] ^= jgv;
+      burn jgv
+    else
+      jgpe[jgq2] ^= ntok
+    fi jgq2 + 1 < jgnp;
+    jgq2 += 1
+  until jgq2 >= jgnp;
+  burn jgq2
+
+procedure jgscan
+  from jgi == 0 do
+    skip
+  loop
+    jgv2 ^= tc[jgi];
+    jgv3 ^= jgv2 == T_PROC;
+    if jgv3 then
+      call jgproc
+    fi jgv3;
+    burn jgv3;
+    burn jgv2;
+    jgi += 1
+  until jgi >= ntok;
+  burn jgi;
+  call jgends
+
+procedure jgeq
+  oxa ^= jga;
+  otk ^= jgb;
+  call otxeq;
+  jgq ^= oeq;
+  burn oeq;
+  burn otk;
+  burn oxa
+
+procedure jglook
+  from jgli == 0 do
+    skip
+  loop
+    jga ^= jgtp[jgli];
+    jga += 1;
+    call jgeq;
+    burn jga;
+    jgz2 ^= jgq && jgtf == 0;
+    if jgz2 then
+      jgtf ^= jgli + 1
+    fi jgz2;
+    burn jgz2;
+    burn jgq;
+    jgli += 1
+  until jgli >= jgnt;
+  burn jgli
+
+procedure jghdr
+  from jgli == 0 do
+    skip
+  loop
+    jgv6 ^= tc[jgli];
+    jgz2 ^= jgv6 == C_NAME;
+    burn jgv6;
+    if jgz2 then
+      jga ^= jgli;
+      call jgeq;
+      burn jga;
+      jgh += jgq;
+      burn jgq
+    fi jgz2;
+    burn jgz2;
+    jgli += 1
+  until jgli >= jghe;
+  burn jgli
+
+procedure jgpnm
+  from jgli == 0 do
+    skip
+  loop
+    jga ^= jgps[jgli];
+    jga += 1;
+    call jgeq;
+    burn jga;
+    jgh += jgq;
+    burn jgq;
+    jgli += 1
+  until jgli >= jgpq;
+  burn jgli
+
+procedure jgvset
+  jgz3 ^= jgval == 0;
+  if jgz3 then
+    jgval ^= ts[jgat];
+    jgval += 1
+  fi jgz3;
+  burn jgz3
+
+procedure jgxset
+  jgz3 ^= jgexp == 0;
+  if jgz3 then
+    jgexp ^= ts[jgat];
+    jgexp += 1
+  fi jgz3;
+  burn jgz3
+
+procedure jgflag
+  if jgh != 0 then
+    jgat ^= jgb;
+    call jgvset;
+    burn jgat
+  fi jgh != 0;
+  burn jgh
+
+procedure jgmain
+  jgv4 ^= ts[jgb];
+  jgm0 ^= tl[jgb];
+  jgm1 ^= src[jgv4];
+  jgm2 ^= src[jgv4 + 1];
+  jgm3 ^= src[jgv4 + 2];
+  jgm4 ^= src[jgv4 + 3];
+  jgh += jgm0 == 4 && jgm1 == 109 && jgm2 == 97 && jgm3 == 105 && jgm4 == 110;
+  burn jgm4;
+  burn jgm3;
+  burn jgm2;
+  burn jgm1;
+  burn jgm0;
+  burn jgv4
+
+procedure jgparam
+  jgv4 ^= jgtq[jgt2];
+  jgb ^= jgpl[jgv4 + jgk2];
+  call jghdr;
+  jgpq ^= jgnp;
+  call jgpnm;
+  burn jgpq;
+  from jgk3 == 0 do
+    skip
+  loop
+    jga ^= jgpl[jgv4 + jgk3];
+    call jgeq;
+    burn jga;
+    jgh += jgq;
+    burn jgq;
+    jgk3 += 1
+  until jgk3 >= jgk2;
+  burn jgk3;
+  burn jgv4;
+  call jgflag;
+  burn jgb
+
+procedure jgcheck1
+  jgb ^= jgtp[jgt2];
+  jgb += 1;
+  call jghdr;
+  call jgflag;
+  call jgmain;
+  call jgflag;
+  burn jgb;
+  jgv7 ^= jgtn[jgt2];
+  from jgk2 == 0 do
+    skip
+  loop
+    call jgparam;
+    jgk2 += 1
+  until jgk2 >= jgv7;
+  burn jgk2;
+  burn jgv7
+
+procedure jgdups
+  from jgq2 == 0 do
+    skip
+  loop
+    jgb ^= jgps[jgq2];
+    jgb += 1;
+    jgv8 ^= jgpt[jgq2];
+    from jgli == 0 do
+      skip
+    loop
+      jga ^= jgps[jgli];
+      jga += 1;
+      call jgeq;
+      burn jga;
+      jgv9 ^= jgpt[jgli];
+      jgh += jgq && (jgv8 != 0 || jgv9 != 0);
+      burn jgv9;
+      burn jgq;
+      jgli += 1
+    until jgli >= jgq2;
+    burn jgli;
+    burn jgv8;
+    if jgh != 0 then
+      jgat ^= jgb;
+      call jgxset;
+      burn jgat
+    fi jgh != 0;
+    burn jgh;
+    burn jgb;
+    jgq2 += 1
+  until jgq2 >= jgnp;
+  burn jgq2
+
+procedure jgcheck
+  from jgt2 == 0 do
+    skip
+  loop
+    call jgcheck1;
+    jgt2 += 1
+  until jgt2 >= jgnt;
+  burn jgt2;
+  call jgdups

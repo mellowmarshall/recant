@@ -270,4 +270,6 @@ procedure init_keywords
   kwl[122] ^= 3;
   kw0[122] ^= 0x3c3c3d;
   kwl[123] ^= 3;
-  kw0[123] ^= 0x3e3e3d
+  kw0[123] ^= 0x3e3e3d;
+  kwl[124] ^= 2;
+  kw0[124] ^= 0x3a3a

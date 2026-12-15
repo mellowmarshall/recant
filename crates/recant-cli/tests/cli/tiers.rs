@@ -58,9 +58,22 @@ const OPT_IN: &[(&str, &str)] = &[
 /// the tier (#170), never the tier's bound.
 const HANG_GUARD_SECS: u32 = 900;
 
-/// The Tier 1 step's `timeout`: a hang guard of 5 times the tier's 60 s
-/// target (§15, #379), never the tier's bound.
-const TIER1_HANG_GUARD_SECS: u32 = 300;
+/// The Tier 1 step's `timeout` by host core count: a hang guard of
+/// `300 * 16 / cores`, at least 450 s and at most 600 s, since the shard plan
+/// shrinks with the host and a near-whole-workspace selection passes 300 s
+/// even at 16 or more cores (#2016); never the tier's bound.
+const TIER1_HANG_GUARDS: &[(u32, u32)] = &[
+    (1, 600),
+    (2, 600),
+    (4, 600),
+    (6, 600),
+    (8, 600),
+    (10, 480),
+    (12, 450),
+    (16, 450),
+    (24, 450),
+    (64, 450),
+];
 
 /// The Tier 3 solver step's `timeout`: a hang guard at §15's 1,500 s Tier 3
 /// ceiling (#678; ~5 min warm on the persistent host certificate cache since
@@ -82,6 +95,7 @@ pub(crate) fn root() -> PathBuf {
 /// seconds, from the `--name tier2 ` line of `ci()` in ship-steps.sh.
 pub(crate) fn tier2_step() -> (String, u32) {
     let (lines, secs) = named_step_guard("tier2");
+    let secs = secs.parse().expect("numeric timeout");
     for line in lines.lines() {
         let words: Vec<&str> = line.split_whitespace().collect();
         let at = words.iter().position(|w| *w == "--ignored");
@@ -90,7 +104,7 @@ pub(crate) fn tier2_step() -> (String, u32) {
     ("tier2_".to_string(), secs)
 }
 
-fn named_step_guard(step: &str) -> (String, u32) {
+fn named_step_guard(step: &str) -> (String, String) {
     let path = root().join("scripts/ship/ship-steps.sh");
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path:?}: {e}"));
     let mut lines = Vec::new();
@@ -110,16 +124,30 @@ fn named_step_guard(step: &str) -> (String, u32) {
         assert!(line.contains(runner), "{step}-{shard} must run {runner}");
         let words: Vec<&str> = line.split_whitespace().collect();
         let at = words.iter().position(|w| *w == "timeout");
-        let secs: u32 = at
-            .and_then(|i| words.get(i + 1))
-            .expect("timeout seconds")
-            .parse()
-            .expect("numeric timeout");
-        guards.push(secs);
+        let secs = at.and_then(|i| words.get(i + 1)).expect("timeout seconds");
+        guards.push(secs.to_string());
         lines.push(line);
     }
     assert_eq!(guards[0], guards[1], "both {step} shard hang guards");
-    (lines.join("\n"), guards[0])
+    (lines.join("\n"), guards[0].clone())
+}
+
+fn tier1_guard(cores: u32) -> u32 {
+    let script = root().join("scripts/ship/ship-steps.sh");
+    let out = std::process::Command::new("bash")
+        .arg("-c")
+        .arg("source \"$1\" && tier1_guard \"$2\"")
+        .arg("tier1_guard")
+        .arg(&script)
+        .arg(cores.to_string())
+        .output()
+        .expect("run bash");
+    assert!(out.status.success(), "tier1_guard {cores}: {out:?}");
+    String::from_utf8(out.stdout)
+        .expect("utf-8")
+        .trim()
+        .parse()
+        .expect("numeric guard")
 }
 
 /// A `#[test]` function: where it is, its name, and its ignore reason
@@ -411,10 +439,27 @@ fn every_ignored_test_has_a_tier() {
     assert_eq!(secs, HANG_GUARD_SECS, "the Tier 2 hang guard");
     assert_eq!(
         named_step_guard("tier1").1,
-        TIER1_HANG_GUARD_SECS,
+        "\"$t1_guard\"",
         "the Tier 1 hang guard"
     );
+    let steps = std::fs::read_to_string(root().join("scripts/ship/ship-steps.sh")).expect("read");
+    assert_eq!(
+        steps
+            .lines()
+            .filter(|l| l.trim() == "t1_guard=$(tier1_guard \"$cores\")")
+            .count(),
+        1,
+        "ci() sets t1_guard from the host's cores"
+    );
+    for &(cores, secs) in TIER1_HANG_GUARDS {
+        assert_eq!(
+            tier1_guard(cores),
+            secs,
+            "the Tier 1 hang guard at {cores} cores"
+        );
+    }
     let (tier3_line, tier3_secs) = named_step_guard("tier3");
+    let tier3_secs: u32 = tier3_secs.parse().expect("numeric timeout");
     assert_eq!(tier3_secs, TIER3_HANG_GUARD_SECS, "the Tier 3 hang guard");
     assert!(
         tier3_line.contains("scripts/ship/tier3-solver.sh"),

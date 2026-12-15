@@ -43,7 +43,7 @@ check; recant treats the compile as setup, not as a tier (#171).
 | Tier | What | Command (in `ci()`) | Bound |
 |------|------|---------------------|-------|
 | build | compile every selected `--lib --test '*' --bin workloads` binary and write its manifest (setup, not a tier; skipped when no test tier is selected) | `python3 scripts/ship/par-test.py --write-manifest <file>` (with `--packages` when scoped, overlapped with `scripts/smt/setup.sh` when Tier 3 is selected) | not timed against §15 |
-| 1 | every test that is not `#[ignore]`: the unit tests and a representative real-program check of each kind | `runlog --ci-suite tier1-K -- runlog --name tier1-K -- timeout 300 python3 scripts/ship/par-test.py --manifest <file> --shard K/2` | its work limits (below); under 60 s is §15's, for information |
+| 1 | every test that is not `#[ignore]`: the unit tests and a representative real-program check of each kind | `runlog --ci-suite tier1-K -- runlog --name tier1-K -- timeout "$t1_guard" python3 scripts/ship/par-test.py --manifest <file> --shard K/2` | its work limits (below); under 60 s is §15's, for information |
 | 2 | the heavy real-program checks: the tests named `tier2_*`, each `#[ignore = "tier2"]` | `runlog --ci-suite tier2-K -- runlog --name tier2-K -- timeout 900 python3 scripts/ship/par-test.py --manifest <file> --shard K/2 -- --ignored tier2_` | its work limits (below); under 3 minutes is §15's, for information |
 | 3 | the Z3 solver certificate suite (`#[ignore = "needs Z3..."]`, #557): `recant-smt --test certs`, CLI solver tests, and `recant-core-model --test model` solver tests, run concurrently with host-wide `SolverGate` (`flock` slots under `RECANT_TOOLS/z3-slots`) capping live Z3 processes on x86-64 CI hosts (`ship_ci_arch=x86_64`) | `runlog --ci-suite tier3-K -- runlog --name tier3-K -- timeout 1500 env RECANT_TOOLS="$tools" bash scripts/ship/tier3-solver.sh --manifest <file> --shard K/2` (with pinned Z3 from `scripts/smt/z3.pin` bootstrapped into `$SHIP_QUEUE_DATA_ROOT/recant-tools`) | Z3's deterministic `rlimit` per query (capped host-wide at <= 6 live Z3 processes on cache misses) |
 | playbook | repo playbook gates (`ci.always: ["playbook"]`, always runs) | `runlog --ci-suite playbook -- playbook check --ship` | PLAYBOOK §15 |
@@ -74,14 +74,17 @@ check; recant treats the compile as setup, not as a tier (#171).
   ignored test is in neither Tier 2, Tier 3, nor the opt-in set, when a
   `tier2_` test is not ignored as Tier 2, when any `needs Z3` test is
   missed (or any non-Z3 ignored test selected) by `tier3-solver.sh`, or
-  when any tier's `timeout` is not its declared hang guard (300 s, 900 s,
-  1500 s).
+  when any tier's `timeout` is not its declared hang guard (Tier 1's
+  `tier1_guard` by host cores, 900 s, 1500 s).
 - **Wall time is not the gate (#170, #173).** A wall-clock bound fails on a
   slow or loaded host and passes on a fast one. Each `timeout` is a hang
-  guard (Tier 1 300 s, Tier 2 900 s, Tier 3 1500 s: §15's 5 times each tier's
-  target — 60 s, 3 min, and 5 min; #678), never the tier's bound; the solver's
-  limits are Z3's deterministic `rlimit` (the recant-smt README, The solver),
-  not seconds.
+  guard (Tier 2 900 s, Tier 3 1500 s: §15's 5 times each tier's target —
+  3 min and 5 min; #678), never the tier's bound. Tier 1's shard plan
+  shrinks with the host (`cores / 2` test threads), and a selection of almost
+  the whole workspace passes 300 s even at 16 or more cores, so its guard is
+  `tier1_guard`: `300 * 16 / cores`, at least 450 s and at most 600 s
+  (#2016). The solver's limits are Z3's deterministic `rlimit`
+  (the recant-smt README, The solver), not seconds.
   The tiers are bounded by work instead (next section). PLAYBOOK §15 still
   states the tiers in seconds: an owner item on #1.
 - To move a test to Tier 2: rename it `tier2_<name>` and add

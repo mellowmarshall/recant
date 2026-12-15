@@ -23,9 +23,16 @@ body() { # BODYFILE
   [ -z "$merged" ] || { echo "PR #$merged already merged $SHIP_QUEUE_BRANCH: start a new branch for new work"; return 1; }
 }
 
+tier1_guard() { # CORES
+  local secs=$((300 * 16 / ${1:?usage: tier1_guard CORES}))
+  [ "$secs" -lt 450 ] && secs=450
+  [ "$secs" -gt 600 ] && secs=600
+  echo "$secs"
+}
+
 ci() (
   local rc=0 ci_data_root tools work manifest cores
-  local shard_budget shard_workers shard_threads t1_helpers ci_target=""
+  local shard_budget shard_workers shard_threads t1_helpers t1_guard ci_target=""
   local sel_json sel_suites sel_packages suite need_t1=0 need_t2=0 need_t3=0
   local setup_log
   local setup_pid="" shard0_pid="" shard1_pid=""
@@ -111,6 +118,7 @@ if isinstance(pkgs, list) and pkgs:
   shard_threads=$((shard_budget / shard_workers))
   [ "$shard_threads" -lt 1 ] && shard_threads=1
   t1_helpers=$((cores >= 8 ? 3 : 2))
+  t1_guard=$(tier1_guard "$cores")
 
   # Stage 1 (when at least one test tier is selected): overlap Z3 setup (only
   # if Tier 3 is selected) with scoped test-binary compilation.
@@ -193,9 +201,9 @@ for p in meta.get("packages", []):
   }
 
   if [ "$need_t1" -eq 1 ]; then
-    runlog --ci-suite tier1-0 -- runlog --name tier1-0 -- timeout 300 env RECANT_CERT_HELPERS="$t1_helpers" python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$shard_workers" --test-threads "$shard_threads" --shard 0/2 "${pkg_args[@]}" &
+    runlog --ci-suite tier1-0 -- runlog --name tier1-0 -- timeout "$t1_guard" env RECANT_CERT_HELPERS="$t1_helpers" python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$shard_workers" --test-threads "$shard_threads" --shard 0/2 "${pkg_args[@]}" &
     shard0_pid=$!
-    runlog --ci-suite tier1-1 -- runlog --name tier1-1 -- timeout 300 env RECANT_CERT_HELPERS="$t1_helpers" python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$shard_workers" --test-threads "$shard_threads" --shard 1/2 "${pkg_args[@]}" &
+    runlog --ci-suite tier1-1 -- runlog --name tier1-1 -- timeout "$t1_guard" env RECANT_CERT_HELPERS="$t1_helpers" python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$shard_workers" --test-threads "$shard_threads" --shard 1/2 "${pkg_args[@]}" &
     shard1_pid=$!
     wait_shards || return $?
   fi

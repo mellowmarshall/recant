@@ -4,9 +4,11 @@ use crate::selfhost_consts::rust_run;
 use crate::selfhost_emit::{emitted, exec, native};
 use crate::support::recant;
 
-const E: &str = "edition \"2027\"\nx: u32\ny: u32\na: [u32; 4]\nb: [u32; 4]\nc: [u32; 3]\nd8: [u8; 4]\n";
+const E: &str =
+    "edition \"2027\"\nx: u32\ny: u32\na: [u32; 4]\nb: [u32; 4]\nc: [u32; 3]\nd8: [u8; 4]\n";
 const L: &str = "x y\narray a[4]\narray b[4]\narray c[3]\narray u8 d8[4]\n";
-const F: &str = "fn f(d: &mut [u32; 4], s: &[u32; 4]) {\n  x ^= s[2]\n  d[1] += x\n  x ^= s[2]\n}\n";
+const F: &str =
+    "fn f(d: &mut [u32; 4], s: &[u32; 4]) {\n  x ^= s[2]\n  d[1] += x\n  x ^= s[2]\n}\n";
 const P: &str = "procedure f(array d[4], array s[4])\n  y ^= s[2];\n  d[1] += y;\n  y ^= s[2]\n";
 const REC: &str = "  if x < 3 then\n    x += 1;\n    call @h(s)\n  fi x < 4\n";
 
@@ -21,7 +23,9 @@ fn stage1_refuses_array_parameter_errors_where_check_does() {
         m("  cant f(&mut a, &mut @b)"),
         m("  cant f(&mut a, &@d8)"),
         format!("{E}fn f(d: &[u32; 4]) {{\n  @d[0] += 1\n}}\nfn main() {{\n  cant f(&a)\n}}\n"),
-        format!("{E}fn f(d: &mut [u32; 4]) {{\n  d[0] += 1\n}}\nfn main() {{\n  cant f(&mut @x)\n}}\n"),
+        format!(
+            "{E}fn f(d: &mut [u32; 4]) {{\n  d[0] += 1\n}}\nfn main() {{\n  cant f(&mut @x)\n}}\n"
+        ),
         format!("{E}fn f(d: &mut u32) {{\n  d += 1\n}}\nfn main() {{\n  cant f(&mut @a)\n}}\n"),
         format!(
             "{E}fn f(d: &mut [u32; 4], o: &mut u32) {{\n  d[1] += o\n  o <=> a[2]\n}}\nfn main() {{\n  cant f(&mut @a, &mut x)\n}}\n"
@@ -38,9 +42,13 @@ fn stage1_refuses_array_parameter_errors_where_check_does() {
         l("  call f(a, @d8)"),
         format!("{L}procedure f(array d[@0])\n  x += 1\nprocedure main\n  call f(a)\n"),
         format!("{L}procedure f(array @a[4])\n  a[0] += 1\nprocedure main\n  call f(a)\n"),
-        format!("{L}procedure f(array d[4], array @d[4])\n  x += 1\nprocedure main\n  call f(a, b)\n"),
+        format!(
+            "{L}procedure f(array d[4], array @d[4])\n  x += 1\nprocedure main\n  call f(a, b)\n"
+        ),
         format!("{L}procedure f(array d[4])\n  x <=> a[1]\nprocedure main\n  call f(@a)\n"),
-        format!("{L}procedure g(array s[4])\n{REC}procedure h(array s[4])\n  call g(s)\nprocedure main\n  call g(a)\n"),
+        format!(
+            "{L}procedure g(array s[4])\n{REC}procedure h(array s[4])\n  call g(s)\nprocedure main\n  call g(a)\n"
+        ),
         format!(
             "{L}struct R {{ y, array f[4] }}\nstruct R r\nprocedure h(struct R s)\n  if x < 3 then\n    x += 1;\n    call @h(s)\n  fi x < 4\nprocedure main\n  call h(r)\n"
         ),
@@ -56,7 +64,13 @@ fn stage1_compiles_array_parameters_and_matches_their_runs() {
     let vars = recant(&["mir", path]).out;
     let width = vars.lines().next().expect("vars").split(' ').count() - 1;
     for seed in [0u32, 7, 4294967295] {
-        let head = |i: usize| if i < 3 { seed.wrapping_mul(i as u32 + 3) } else { 0 };
+        let head = |i: usize| {
+            if i < 3 {
+                seed.wrapping_mul(i as u32 + 3)
+            } else {
+                0
+            }
+        };
         let words = (0..width).map(|i| head(i).to_string());
         let mem = (0..12u32).map(|i| (seed ^ (i * 5)).to_string());
         let store = words.chain(mem).collect::<Vec<_>>().join(",");

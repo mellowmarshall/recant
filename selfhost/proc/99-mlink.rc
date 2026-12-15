@@ -1,0 +1,207 @@
+procedure kscope
+  kmsx ^= kmsc[hti];
+  kmfz ^= kmfl[hti];
+  if hti > 0 then
+    kmk ^= tc[hti - 1]
+  fi hti > 0;
+  kmfz += kmk == T_DOT;
+  burn kmk;
+  if kmfz != 0 then
+    burn kmsx
+  fi kmfz != 0;
+  burn kmfz
+
+procedure kbridge
+  kmg ^= kmdh;
+  call kbrlist;
+  kmg ^= kmph;
+  call kbrlist
+
+procedure kbrlist
+  from kmn == 0 do
+    skip
+  loop
+    kmn += 1;
+    call kbr1;
+    kmh ^= nx[kmg];
+    burn kmg;
+    kmg <=> kmh
+  until kmg == 0;
+  burn kmn
+
+procedure kbr1
+  kmk ^= nk[kmg];
+  kmy ^= kmk == D_CONST || kmk == D_SDEF || kmk == D_PROC;
+  burn kmk;
+  if kmy then
+    hti ^= nt[kmg];
+    call kfind1;
+    hkv ^= hk[hs];
+    if hkv != 0 then
+      rt ^= hti;
+      call refuse_at
+    fi hkv != 0;
+    burn hkv;
+    hk[hs] ^= hti + 1;
+    hid ^= tid[hti];
+    hv[hs] ^= hid;
+    kmbr[hid] ^= 1;
+    burn hid;
+    burn hs;
+    burn hti
+  fi kmy;
+  burn kmy
+
+procedure kcall1
+  kmk ^= tc[kmx];
+  kmy ^= kmk == T_CALL || kmk == T_UNCALL;
+  burn kmk;
+  if kmy then
+    kmt ^= tid[kmx + 1];
+    kmv ^= kmpn[kmt];
+    if kmv == 0 && kmz != 0 then
+      rt ^= kmx + 1;
+      call refuse_at
+    fi kmv == 0 && kmz != 0;
+    if kmv != 0 then
+      kmh ^= kmrc[kmv - 1];
+      if kmh == 0 then
+        kmrc[kmv - 1] ^= 1
+      fi kmh == 0;
+      burn kmh
+    fi kmv != 0;
+    burn kmv;
+    burn kmt
+  fi kmy;
+  burn kmy
+
+procedure kscanp
+  kmz ^= 1;
+  kmb0 ^= kmpa[kmg];
+  kme ^= kmpb[kmg];
+  kmx ^= kmb0;
+  from kmx == kmb0 do
+    skip
+  loop
+    call kcall1;
+    kmx += 1
+  until kmx >= kme;
+  burn kmx;
+  burn kme;
+  burn kmb0;
+  burn kmz
+
+procedure kpass
+  kmg ^= kmph;
+  from kmn == 0 do
+    skip
+  loop
+    kmn += 1;
+    kmy ^= kmrc[kmg];
+    kmv ^= kmsn[kmg];
+    kmq ^= kmy != 0 && kmv == 0;
+    burn kmv;
+    burn kmy;
+    if kmq then
+      kmsn[kmg] ^= 1;
+      kmchg += 1;
+      call kscanp
+    fi kmq;
+    burn kmq;
+    kmh ^= nx[kmg];
+    burn kmg;
+    kmg <=> kmh
+  until kmg == 0;
+  burn kmn
+
+procedure kkeep
+  kmg ^= kmph;
+  burn kmph;
+  burn kmpt;
+  gh <=> kmrh;
+  gt <=> kmrt;
+  from kmn == 0 do
+    skip
+  loop
+    kmn += 1;
+    kmh ^= nx[kmg];
+    nx[kmg] ^= kmh;
+    kmq ^= kmrc[kmg];
+    if kmq != 0 then
+      sn ^= kmg;
+      call gappend
+    fi kmq != 0;
+    burn kmq;
+    burn kmg;
+    kmg <=> kmh
+  until kmg == 0;
+  burn kmn;
+  gh <=> kmrh;
+  gt <=> kmrt
+
+procedure ksplice
+  kmg ^= gh;
+  kmk ^= nk[kmg];
+  from kmn == 0 do
+    skip
+  loop
+    kmn += 1;
+    burn kmk;
+    burn kml;
+    kml ^= kmg;
+    kmh ^= nx[kmg];
+    burn kmg;
+    kmg <=> kmh;
+    kmk ^= nk[kmg]
+  until kmk == D_PROC;
+  burn kmk;
+  burn kmn;
+  if kmrh != 0 then
+    if kml != 0 then
+      nx[kml] ^= kmg;
+      nx[kml] ^= kmrh
+    else
+      gh ^= kmg;
+      gh ^= kmrh
+    fi kml != 0;
+    nx[kmrt] ^= kmg
+  fi kmrh != 0;
+  burn kml;
+  burn kmg;
+  if kmdh != 0 then
+    nx[kmdt] ^= gh;
+    gh <=> kmdh
+  fi kmdh != 0
+
+procedure klink
+  kmg ^= kmph;
+  from kmn == 0 do
+    skip
+  loop
+    kmn += 1;
+    kmt ^= nt[kmg];
+    kmid ^= tid[kmt];
+    kmpn[kmid] ^= kmg + 1;
+    burn kmid;
+    burn kmt;
+    kmh ^= nx[kmg];
+    burn kmg;
+    kmg <=> kmh
+  until kmg == 0;
+  burn kmn;
+  from kmx == 0 do
+    skip
+  loop
+    call kcall1;
+    kmx += 1
+  until kmx >= kmroot;
+  burn kmx;
+  from kmrd == 0 do
+    call kpass
+  loop
+    burn kmchg;
+    kmrd += 1
+  until kmchg == 0;
+  burn kmrd;
+  call kkeep;
+  call ksplice

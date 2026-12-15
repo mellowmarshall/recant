@@ -146,6 +146,11 @@ procedure refuse
     burn dv;
     dv ^= rfo - 1
   fi rfo != 0;
+  kmrw ^= dv >= kmbase && kmnu != 0;
+  if kmrw then
+    call kremap
+  fi kmrw;
+  burn kmrw;
   from dn == 0 do
     dig[dn] ^= dv % 10;
     dv2 ^= dv / 10;

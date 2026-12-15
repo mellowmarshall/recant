@@ -28,6 +28,7 @@ procedure pfield
   fi vfk == 2;
   call take_name;
   nt[sq] ^= got;
+  kmfl[got] ^= 1;
   burn got;
   nk[sq] ^= F_VAR + vfk;
   if vfk == 1 then

@@ -149,6 +149,14 @@ procedure rdecl1
   gk ^= nk[gid];
   rtok ^= nt[gid];
   call rlook;
+  kmhw ^= kmbr[rid];
+  kmq ^= kmhw != 0 && rtok < kmroot;
+  burn kmhw;
+  if kmq then
+    rt ^= rtok;
+    call refuse_at
+  fi kmq;
+  burn kmq;
   if (gk != D_PROC && gk != D_CFN && rkd != 0) || (gk == D_PROC && (rkd == K_CONST || rkd == K_STYPE)) then
     rt ^= rtok;
     call refuse_at
@@ -257,6 +265,6 @@ procedure rdecls
   until gid == 0;
   burn gn;
   if mainid == 0 then
-    rt ^= ntok;
-    call refuse_at
+    rfo ^= 1;
+    call refuse
   fi mainid == 0

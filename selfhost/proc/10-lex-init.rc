@@ -75,7 +75,8 @@ procedure read_source
     b ^= src[j];
     j += 1
   until j == nsrc;
-  burn j
+  burn j;
+  call ksplit
 
 procedure pack_bytes
   i ^= at;

@@ -104,24 +104,27 @@ procedure lexnums
   from lxi == 0 do
     skip
   loop
-    lxk ^= tk[lxi];
-    if lxk == K_NUMBER then
-      ut ^= lxi;
-      call num_scan;
-      lxb ^= ubad != 0 && lxe == 0;
-      if lxb then
-        lxe ^= lxi + 1
-      fi lxb;
-      burn lxb;
-      burn ubad;
-      burn uv;
-      burn x9h;
-      burn ut
-    fi lxk == K_NUMBER;
-    burn lxk;
+    call lexnum1;
     lxi += 1
   until lxi >= ntok;
   burn lxi
+
+procedure lexnum1
+  lxk ^= tk[lxi];
+  if lxk == K_NUMBER then
+    ut ^= lxi;
+    call num_scan;
+    lxb ^= ubad != 0 && lxe == 0;
+    if lxb then
+      lxe ^= lxi + 1
+    fi lxb;
+    burn lxb;
+    burn ubad;
+    burn uv;
+    burn x9h;
+    burn ut
+  fi lxk == K_NUMBER;
+  burn lxk
 
 procedure dump_one
   start ^= ts[j];

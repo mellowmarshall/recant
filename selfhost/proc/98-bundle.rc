@@ -1,0 +1,149 @@
+procedure ksplit
+  from kmi == 0 do
+    skip
+  loop
+    kmb ^= src[kmi];
+    kmq ^= kmb == 0 && kmhit == 0 && kmi + 7 < nsrc;
+    burn kmb;
+    if kmq then
+      call kmagic
+    fi kmq;
+    burn kmq;
+    kmi += 1
+  until kmi >= nsrc;
+  burn kmi;
+  kmbase ^= nsrc;
+  if kmhit != 0 then
+    kmbun ^= nsrc;
+    burn nsrc;
+    nsrc ^= kmhit - 1;
+    burn kmbase;
+    kmbase ^= nsrc;
+    call krecords
+  fi kmhit != 0
+
+procedure kmagic
+  kmb ^= src[kmi + 7];
+  at ^= kmi + 1;
+  cnt ^= 4;
+  call pack_bytes;
+  kmc ^= w == PACK_IMPO;
+  burn w;
+  at += 4;
+  cnt -= 2;
+  call pack_bytes;
+  kmc += w == PACK_RT && kmb == 0;
+  burn w;
+  burn cnt;
+  burn at;
+  burn kmb;
+  if kmc == 2 then
+    kmhit ^= kmi + 1
+  fi kmc == 2;
+  burn kmc
+
+procedure kscan
+  kme ^= kmp;
+  kmb ^= src[kme];
+  from kme == kmp do
+    skip
+  loop
+    burn kmb;
+    kme += 1;
+    kmb ^= src[kme]
+  until kmb == 0 || kme >= kmbun;
+  burn kmb
+
+procedure krec1
+  call kscan;
+  kmps[kmnr] ^= kmp;
+  kmpl[kmnr] ^= kme - kmp;
+  burn kmp;
+  kmp ^= kme + 1;
+  burn kme;
+  call kscan;
+  kmss[kmnr] ^= kmp;
+  kmsl[kmnr] ^= kme - kmp;
+  burn kmp;
+  kmp ^= kme + 1;
+  burn kme;
+  kmnr += 1
+
+procedure krecords
+  kmp ^= kmhit + 7;
+  from kmnr == 0 do
+    skip
+  loop
+    call krec1
+  until kmp >= kmbun || kmnr >= KM_MAX;
+  burn kmp
+
+procedure kmatch
+  kmt ^= kmit[kmj];
+  kmt += 1;
+  kmx ^= ts[kmt];
+  kmn ^= tl[kmt];
+  kmg ^= kmps[kmr];
+  kmh ^= kmpl[kmr];
+  kmy ^= kmn == kmh + 2;
+  if kmy then
+    from kmk == 0 do
+      skip
+    loop
+      kmb ^= src[kmx + 1 + kmk];
+      kmc ^= src[kmg + kmk];
+      kmd += kmb != kmc;
+      burn kmb;
+      burn kmc;
+      kmk += 1
+    until kmk == kmh;
+    burn kmk
+  fi kmy;
+  kmq ^= kmy && kmd == 0;
+  burn kmd;
+  burn kmy;
+  burn kmh;
+  burn kmg;
+  burn kmn;
+  burn kmx;
+  burn kmt
+
+procedure kfindrec
+  from kmr == 0 do
+    skip
+  loop
+    if kmf == 0 then
+      call kmatch;
+      if kmq then
+        kmf ^= kmr + 1
+      fi kmq;
+      burn kmq
+    fi kmf == 0 || kmf == kmr + 1;
+    kmr += 1
+  until kmr >= kmnr;
+  burn kmr
+
+procedure kremap
+  from kmru == 0 do
+    skip
+  loop
+    kmru += 1;
+    kmra ^= kmur[kmru];
+    kmrg ^= kmss[kmra];
+    kmrz ^= kmsl[kmra];
+    kmry ^= kmrf == 0 && dv >= kmrg && dv <= kmrg + kmrz;
+    if kmry then
+      kmrf ^= kmru
+    fi kmry;
+    burn kmry;
+    burn kmrz;
+    burn kmrg;
+    burn kmra
+  until kmru >= kmnu;
+  burn kmru;
+  if kmrf != 0 then
+    burn dv;
+    dv ^= kmuo[kmrf];
+    dv -= 1
+  fi kmrf != 0;
+  burn kmrf

@@ -1,0 +1,43 @@
+edition "2027"
+
+const T = 3
+const B: u8 = 2
+
+out: u32
+acc: u32
+small: u8
+
+fn scale<const N: u32, const K: u32>(o: &mut u32) {
+  o += N * K
+  local t: u32 = N {
+    o ^= t
+  } delocal t = N
+}
+
+fn count<const N: u32>(o: &mut u32) {
+  for i in 0..N {
+    o += 1
+  }
+}
+
+fn wrap<const M: u32>(o: &mut u32, s: &mut u8) {
+  cant scale::<M, 2>(o)
+  cant count::<M>(o)
+  s ^= B
+  o -= M
+}
+
+fn twice(o: &mut u32) {
+  cant scale::<T, -1>(o)
+  recant count::<2>(o)
+}
+
+fn main() {
+  cant wrap::<T>(&mut out, &mut small)
+  cant twice(&mut acc)
+  recant wrap::<4>(&mut acc, &mut small)
+  cant count::<B>(&mut out)
+}
+
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0] -> [7, 4294967280, 0, 0, 0, 0, 0, 0, 0] with fuel 8 with budget 8
+// run: [7, 1, 250, 0, 0, 0, 0, 0, 0] -> [16, 4294967287, 250, 0, 0, 0, 0, 0, 0] with fuel 8 with budget 8

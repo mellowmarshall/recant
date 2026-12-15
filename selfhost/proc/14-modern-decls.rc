@@ -298,6 +298,11 @@ procedure mfn
   call mswapin;
   burn mz;
   call mname;
+  zqg ^= mk == T_LT;
+  if zqg then
+    call zqparams
+  fi zqg;
+  burn zqg;
   mz ^= T_LP;
   call mwant;
   burn mz;

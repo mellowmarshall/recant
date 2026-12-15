@@ -1,0 +1,214 @@
+procedure jgcount
+  jgj ^= jgcc + 4;
+  jgan ^= 1;
+  jgv10 ^= tc[jgj];
+  from jgj == jgcc + 4 do
+    skip
+  loop
+    jgan += jgv10 == T_COMMA;
+    jgj += 1;
+    burn jgv10;
+    jgv10 ^= tc[jgj]
+  until jgv10 == T_GT || jgj >= ntok;
+  burn jgv10;
+  burn jgj
+
+procedure jgenv
+  jgy5 ^= jgft[jgd - 1];
+  if jgy5 != 0 then
+    jgb ^= jgj;
+    jgy29 ^= jgtq[jgy5 - 1];
+    jgy30 ^= jgfi[jgd - 1];
+    jgy28 ^= jgiv[jgy30];
+    jgv11 ^= jgtn[jgy5 - 1];
+    from jgk5 == 0 do
+      skip
+    loop
+      jga ^= jgpl[jgy29 + jgk5];
+      call jgeq;
+      burn jga;
+      jgz4 ^= jgq && jgfd == 0;
+      if jgz4 then
+        jgvv ^= jgvp[jgy28 + jgk5];
+        jgfd ^= 1
+      fi jgz4;
+      burn jgz4;
+      burn jgq;
+      jgk5 += 1
+    until jgk5 >= jgv11;
+    burn jgk5;
+    burn jgv11;
+    burn jgy28;
+    burn jgy30;
+    burn jgy29;
+    burn jgb
+  fi jgy5 != 0;
+  burn jgy5
+
+procedure jgcval
+  jgy6 ^= tc[jgli + 2];
+  jgy7 ^= tc[jgli + 3];
+  jgv12 ^= tc[jgli + 4];
+  jgy8 ^= (jgy6 == T_EQ) * (jgli + 3) + (jgy6 == T_COLON && jgy7 > T_BOOL && jgy7 <= T_U32 && jgv12 == T_EQ) * (jgli + 5);
+  burn jgv12;
+  if jgy8 != 0 then
+    jgv13 ^= tc[jgy8];
+    jgv14 ^= tc[jgy8 + 1];
+    jgy9 ^= jgv13 == C_NUM && !(jgv14 >= T_OROR && jgv14 <= T_BIN_LAST) && jgv14 != T_AS && jgv14 != T_LB && jgv14 != T_DOT && jgv14 != T_LP;
+    burn jgv14;
+    burn jgv13;
+    if jgy9 then
+      ut ^= jgy8;
+      call num_scan;
+      jgz6 ^= x9h == 0 && ubad == 0;
+      if jgz6 then
+        jgvv ^= uv
+      fi jgz6;
+      jgfc2 ^= 2 - jgz6;
+      burn jgz6;
+      burn uv;
+      burn x9h;
+      burn ubad;
+      burn ut
+    else
+      jgfc2 ^= 2
+    fi jgy9;
+    burn jgy9
+  else
+    jgfc2 ^= 2
+  fi jgy8 != 0;
+  burn jgy8;
+  burn jgy7;
+  burn jgy6
+
+procedure jgconst
+  jgb ^= jgj;
+  from jgli == 0 do
+    skip
+  loop
+    jgv13 ^= tc[jgli];
+    jgv14 ^= tc[jgli + 1];
+    jgz5 ^= jgv13 == T_CONST && jgv14 == C_NAME && jgfc2 == 0;
+    burn jgv14;
+    burn jgv13;
+    if jgz5 then
+      jga ^= jgli + 1;
+      call jgeq;
+      burn jga;
+      if jgq then
+        call jgcval
+      fi jgq;
+      burn jgq
+    fi jgz5;
+    burn jgz5;
+    jgli += 1
+  until jgli >= jghe;
+  burn jgli;
+  burn jgb
+
+procedure jgval1
+  jgv13 ^= tc[jgj];
+  jgy3 ^= jgv13 == C_NUM;
+  burn jgv13;
+  if jgy3 then
+    ut ^= jgj;
+    call num_scan;
+    jgy4 ^= x9h != 0 || ubad != 0;
+    if jgy4 then
+      jgat ^= jgj;
+      call jgxset;
+      burn jgat
+    fi jgy4;
+    burn jgy4;
+    jgvv ^= uv;
+    burn uv;
+    burn x9h;
+    burn ubad;
+    burn ut
+  else
+    call jgenv;
+    jgy4 ^= jgfd == 0;
+    if jgy4 then
+      call jgconst;
+      if jgfc2 != 1 then
+        jgat ^= jgj;
+        call jgxset;
+        burn jgat
+      fi jgfc2 != 1;
+      burn jgfc2
+    fi jgy4;
+    burn jgy4;
+    burn jgfd
+  fi jgy3;
+  burn jgy3
+
+procedure jgargs
+  jgj ^= jgcc + 4;
+  from jgk4 == 0 do
+    skip
+  loop
+    jgv13 ^= tc[jgj];
+    jgng ^= jgv13 == T_MINUS;
+    burn jgv13;
+    jgj += jgng;
+    call jgval1;
+    if jgng then
+      jgvv2 ^= 0 - jgvv;
+      burn jgvv;
+      jgvv <=> jgvv2
+    fi jgng;
+    jgav[jgk4] ^= jgvv;
+    burn jgvv;
+    burn jgng;
+    jgj += 2;
+    jgk4 += 1
+  until jgk4 >= jgan;
+  burn jgk4;
+  burn jgj
+
+procedure jgsame
+  jgy10 ^= jgiv[jgli];
+  from jgk6 == 0 do
+    skip
+  loop
+    jgv15 ^= jgvp[jgy10 + jgk6];
+    jgv16 ^= jgav[jgk6];
+    jgd2 += jgv15 != jgv16;
+    burn jgv16;
+    burn jgv15;
+    jgk6 += 1
+  until jgk6 >= jgan;
+  burn jgk6;
+  jgq ^= jgd2 == 0;
+  burn jgd2;
+  burn jgy10
+
+procedure jgfind
+  from jgli == 0 do
+    skip
+  loop
+    jgv15 ^= jgit[jgli];
+    jgz7 ^= jgv15 == jgt + 1 && jgid == 0;
+    burn jgv15;
+    if jgz7 then
+      call jgsame;
+      if jgq then
+        jgid ^= jgli + 1
+      fi jgq;
+      burn jgq
+    fi jgz7;
+    burn jgz7;
+    jgli += 1
+  until jgli >= jgni;
+  burn jgli
+
+procedure jgavclr
+  from jgk11 == 0 do
+    skip
+  loop
+    jgy23 ^= jgav[jgk11];
+    jgav[jgk11] ^= jgy23;
+    burn jgy23;
+    jgk11 += 1
+  until jgk11 >= 16;
+  burn jgk11

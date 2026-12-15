@@ -105,6 +105,12 @@ procedure refuse
   burn pw;
   burn pn;
   dv ^= ts[pp];
+  rsx ^= tsx[pp];
+  if rsx != 0 then
+    burn dv;
+    dv ^= rsx - 1
+  fi rsx != 0;
+  burn rsx;
   if pp == ntok && ntok != 0 && modern == 0 then
     vo ^= ts[pp - 1];
     dv += vo;
@@ -125,6 +131,10 @@ procedure refuse
   if rzero != 0 then
     burn dv
   fi rzero != 0;
+  if rfo != 0 then
+    burn dv;
+    dv ^= rfo - 1
+  fi rfo != 0;
   from dn == 0 do
     dig[dn] ^= dv % 10;
     dv2 ^= dv / 10;

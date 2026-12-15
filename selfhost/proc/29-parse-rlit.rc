@@ -158,3 +158,41 @@ procedure ppathsz
   until cur != T_DOT;
   burn pwk;
   call refuse
+
+procedure pskipb
+  pwd ^= 1;
+  call advance;
+  from pwe == 0 do
+    skip
+  loop
+    pwe += 1;
+    if pp >= ntok then
+      call refuse
+    fi pp >= ntok;
+    pwd += cur == T_LB;
+    pwd -= cur == T_RB;
+    call advance
+  until pwd == 0;
+  burn pwe
+
+procedure pidxsz
+  from pwk == 0 do
+    pwk += 1;
+    pwj ^= (cur == T_LB) + 2 * (cur == T_DOT);
+    if pwj == 0 then
+      call refuse
+    fi pwj == 0;
+    if pwj == 1 then
+      call pskipb
+    fi pwj == 1;
+    if pwj == 2 then
+      call advance;
+      if cur != C_NAME then
+        call refuse
+      fi cur != C_NAME;
+      call advance
+    fi pwj == 2;
+    burn pwj
+  loop
+    skip
+  until pwk == 0

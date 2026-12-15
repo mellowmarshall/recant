@@ -1,0 +1,49 @@
+const T_LT = 44
+const T_GT = 46
+const T_U32 = 88
+const T_COLCOL = 124
+const JG_PR = 4096
+const JG_T = 1024
+const JG_P = 4096
+const JG_I = 1100
+const JG_V = 8192
+const JG_D = 80
+
+array tsx[TOK_MAX]
+array tdm[TOK_MAX]
+array tkey[TOK_MAX]
+array jgds[JG_T]
+array jgos[JG_I]
+array jgol[JG_I]
+array jgps[JG_PR]
+array jgpe[JG_PR]
+array jgpt[JG_PR]
+array jgtp[JG_T]
+array jgtq[JG_T]
+array jgtn[JG_T]
+array jgtx[JG_T]
+array jgac[JG_T]
+array jgtu[JG_T]
+array jgpl[JG_P]
+array jgit[JG_I]
+array jgiv[JG_I]
+array jgis[JG_I]
+array jgil[JG_I]
+array jgvp[JG_V]
+array jgxs[JG_V]
+array jgxl[JG_V]
+array jgav[16]
+array jgdg[16]
+array jgft[JG_D]
+array jgfi[JG_D]
+array jgfp[JG_D]
+array jgfe[JG_D]
+array jgfc[JG_D]
+
+pix pxo pwj pwd pwe zqn zqm zqa zqg zqb zqc zqd zqe zqn2 rfo rsx rky jgdm jgunu
+jgany jgval jgexp jgi jgv jgv2 jgk jgnp jgnt jgnpl jghe jgq2 jga jgb jgq jgli jgtf jgz2 jgh jgpq jgat jgz3 jgv4 jgt2 jgk2 jgk3
+jgcc jgj jgan jgk4 jgng jgvv jgvv2 jgy3 jgy4 jgfd jgy5 jgk5 jgz4 jgfc2 jgz5 jgy6 jgy7 jgy8 jgy9 jgz6 jgid jgz7 jgt jgy10 jgk6 jgd2
+jgsp jgcb jgdv jgdn jgdw jgdl jgnm2 jgy11 jgk7 jgpw jgk12 jgy12 jgy13 jgy14 jgk8 jgd3 jgz8 jgz9 jgnv jgni jgd jgct
+jgsk jgss jgsl jgsc jgso jgep jgee jgem jget jgei jgj2 jgw5 jgk9 jgy15 jgec jgpk jgy16 jgk10 jgz10 jgy17 jgha2 jgy18 jgw6
+jgnm jgha jgcs jgy19 jgy20 jgy21 jgy22 jgk11 jgy23 jgy24 jgq3 jgw7 jgy25 jgcall jgw jgc jge jgy26 jgy27 jg1s jgy28 jgy29 jgy30
+jgv3 jgv5 jgv6 jgv7 jgv8 jgv9 jgv10 jgv11 jgv12 jgv13 jgv14 jgv15 jgv16 jgv17 jgv18 jgv19 jgv20 jgv21 jgv22 jgm0 jgm1 jgm2 jgm3 jgm4

@@ -28,6 +28,7 @@ procedure tleft
   burn tlq
 
 procedure tnote
+  call rkeyed;
   tbt ^= tmin == 0 || rt + 1 < tmin;
   if tbt then
     burn tmin;

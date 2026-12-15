@@ -1,0 +1,180 @@
+procedure jgchr
+  if jgsp + 2 >= SRC_MAX then
+    call refuse
+  fi jgsp + 2 >= SRC_MAX;
+  src[jgsp] ^= jgcb;
+  jgsp += 1
+
+procedure jgdig
+  from jgdn == 0 do
+    jgdg[jgdn] ^= jgdv % 10;
+    jgdw ^= jgdv / 10;
+    burn jgdv;
+    jgdv <=> jgdw;
+    jgdn += 1
+  loop
+    skip
+  until jgdv == 0;
+  from jgdl == 0 do
+    skip
+  loop
+    jgdl += 1;
+    jgdn -= 1;
+    jgcb ^= jgdg[jgdn];
+    jgcb += 48;
+    call jgchr;
+    jgcb -= 48;
+    jgdg[jgdn] ^= jgcb;
+    burn jgcb
+  until jgdn == 0
+
+procedure jgw4
+  from jgk12 == 0 do
+    skip
+  loop
+    jgcb ^= (jgpw >> (24 - 8 * jgk12)) & 255;
+    call jgchr;
+    burn jgcb;
+    jgk12 += 1
+  until jgk12 >= 4;
+  burn jgk12
+
+procedure jgname
+  jgis[jgni] ^= jgsp;
+  jgnm2 ^= jgtp[jgt];
+  jgnm2 += 1;
+  jgy11 ^= ts[jgnm2];
+  jgv17 ^= tl[jgnm2];
+  from jgk7 == 0 do
+    skip
+  loop
+    jgcb ^= src[jgy11 + jgk7];
+    call jgchr;
+    burn jgcb;
+    jgk7 += 1
+  until jgk7 >= jgv17;
+  burn jgk7;
+  burn jgv17;
+  burn jgy11;
+  burn jgnm2;
+  jgpw ^= 0x5f5f636f;
+  call jgw4;
+  burn jgpw;
+  jgpw ^= 0x6e73745f;
+  call jgw4;
+  burn jgpw;
+  from jgk7 == 0 do
+    skip
+  loop
+    jgdv ^= jgav[jgk7];
+    call jgdig;
+    burn jgdl;
+    jgcb ^= 95;
+    call jgchr;
+    burn jgcb;
+    jgk7 += 1
+  until jgk7 >= jgan;
+  burn jgk7;
+  jgcb ^= 48;
+  call jgchr;
+  burn jgcb;
+  jgv18 ^= jgis[jgni];
+  jgil[jgni] ^= jgsp - jgv18;
+  burn jgv18
+
+procedure jgcol
+  jgy12 ^= jgis[jgni];
+  jgy13 ^= jgil[jgni];
+  from jgli == 0 do
+    skip
+  loop
+    jgv13 ^= tc[jgli];
+    jgv14 ^= tl[jgli];
+    jgz8 ^= jgv13 == C_NAME && jgv14 == jgy13;
+    burn jgv14;
+    burn jgv13;
+    if jgz8 then
+      jgy14 ^= ts[jgli];
+      from jgk8 == 0 do
+        skip
+      loop
+        jgv15 ^= src[jgy14 + jgk8];
+        jgv16 ^= src[jgy12 + jgk8];
+        jgd3 += jgv15 != jgv16;
+        burn jgv16;
+        burn jgv15;
+        jgk8 += 1
+      until jgk8 >= jgy13;
+      burn jgk8;
+      jgh += jgd3 == 0;
+      burn jgd3;
+      burn jgy14
+    fi jgz8;
+    burn jgz8;
+    jgli += 1
+  until jgli >= ntok;
+  burn jgli;
+  burn jgy13;
+  burn jgy12
+
+procedure jgvals
+  from jgk7 == 0 do
+    skip
+  loop
+    jgy12 ^= jgnv + jgk7;
+    jgv19 ^= jgav[jgk7];
+    jgvp[jgy12] ^= jgv19;
+    jgxs[jgy12] ^= jgsp;
+    jgdv ^= jgv19;
+    burn jgv19;
+    call jgdig;
+    jgxl[jgy12] ^= jgdl;
+    burn jgdl;
+    burn jgy12;
+    jgk7 += 1
+  until jgk7 >= jgan;
+  burn jgk7
+
+procedure jgpush
+  jgit[jgni] ^= jgt + 1;
+  jgiv[jgni] ^= jgnv;
+  call jgvals;
+  jgnv += jgan;
+  jgft[jgd] ^= jgt + 1;
+  jgfi[jgd] ^= jgni;
+  jgv19 ^= jgtp[jgt];
+  jgfp[jgd] ^= jgv19;
+  jgfc[jgd] ^= jgv19;
+  burn jgv19;
+  jgy28 ^= jgtx[jgt];
+  jgv19 ^= jgpe[jgy28];
+  jgfe[jgd] ^= jgv19;
+  burn jgv19;
+  burn jgy28;
+  jgac[jgt] ^= 1;
+  jgtu[jgt] += 1;
+  jgd += 1;
+  jgni += 1
+
+procedure jgnew
+  jgz9 ^= jgni >= 1024 || jgd > 64;
+  if jgz9 then
+    jgat ^= jgnm;
+    call jgxset;
+    burn jgat
+  else
+    if jgni + 1 >= JG_I || jgnv + jgan >= JG_V || jgd + 1 >= JG_D then
+      call refuse
+    fi jgni + 1 >= JG_I || jgnv + jgan >= JG_V || jgd + 1 >= JG_D;
+    call jgname;
+    call jgcol;
+    if jgh != 0 then
+      jgat ^= jgnm;
+      call jgxset;
+      burn jgat
+    else
+      call jgpush
+    fi jgh != 0;
+    burn jgh
+  fi jgz9;
+  burn jgz9

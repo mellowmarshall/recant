@@ -1,4 +1,13 @@
+procedure rkeyed
+  rky ^= tkey[rt];
+  if rky != 0 then
+    burn rt;
+    rt ^= rky - 1
+  fi rky != 0;
+  burn rky
+
 procedure refuse_at
+  call rkeyed;
   vlx ^= tmin != 0 && tmin - 1 < rt;
   if vlx then
     burn rt;

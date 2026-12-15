@@ -1,21 +1,22 @@
-//! `std/fft.rc` (#2009, #2076): the radix-2 Q15 FFT against
-//! `recant_workloads::fft::fft_q15` bit for bit on R-MIR and PISA-T, forward
-//! and backward, on a single tone, 50 Hz and 60 Hz fundamentals with
-//! harmonics 3, 5 and 7, an impulse and random inputs; `harmonic_mag2` and
-//! `fft_bitrev` in the same runs. Each program runs `fft_q15`, or
-//! `fft_q15_keep` in the setup of a `with` that adds its spectrum to `y`.
-//! N = 8, 16 and 32 run as `// run:` lines; Tier 2 runs every N on all five
-//! inputs at once through `recant run --steps`, `fft_q15` with and without
-//! `--opt` and `fft_q15_keep`, whose stages `fft_q15` shares, without.
-//! The scaled butterfly `fft_bfly_q15` runs on its own against the rounding
-//! and saturation of `recant_workloads::fft`. The const references, the
-//! twiddle table, the preconditions, docs, lint, format and zero erasure are
+//! `std/fft.rc` and `std/fft_stage.rc` (#2009, #2076, #2132): the radix-2
+//! Q15 FFT and inverse FFT against `recant_workloads::fft::fft_q15` and
+//! `ifft_q15` bit for bit on R-MIR and PISA-T, forward and backward, on a
+//! single tone, 50 Hz and 60 Hz fundamentals with harmonics 3, 5 and 7, an
+//! impulse and random inputs; `harmonic_mag2` and `fft_bitrev` in the same
+//! runs. Each program runs `fft_q15` or `ifft_q15`, or the kept form in the
+//! setup of a `with` that adds its transform to `y`. N = 8, 16 and 32 run
+//! as `// run:` lines; Tier 2 runs every N on all five inputs at once
+//! through `recant run --steps`, the plain form with and without `--opt`
+//! and the kept form, whose stages the plain form shares, without. The
+//! scaled butterfly `fft_bfly_q15` runs on its own against the rounding and
+//! saturation of `recant_workloads::fft`. The const references, the twiddle
+//! tables, the preconditions, docs, lint, format and zero erasure are
 //! checked too.
 
 use crate::stdlib_fips::{Case, Program, erased, module};
 use crate::support::{Temp, recant};
 use recant_cli::exit::Exit;
-use recant_workloads::fft::{Cq15, fft_q15, quarter_cos_q15, twiddle_q15};
+use recant_workloads::fft::{Cq15, fft_q15, ifft_q15, quarter_cos_q15, twiddle_q15};
 
 const RUN_LINE_LENGTHS: [usize; 3] = [8, 16, 32];
 const STEPS_LENGTHS: [usize; 3] = [64, 128, 256];
@@ -98,10 +99,11 @@ fn words(xs: &[Cq15]) -> [Vec<u32>; 2] {
 }
 
 /// What one input becomes: its bit-reversed order (`fft_bitrev`), the
-/// transform (`fft_q15`) and the squared magnitudes of `bins` (`harmonic_mag2`).
-fn expect(x: &[Cq15]) -> (Vec<Cq15>, Vec<Cq15>, Vec<u32>) {
+/// transform (`fft_q15`, or `ifft_q15` with `inverse`) and the squared
+/// magnitudes of `bins` (`harmonic_mag2`).
+fn expect(x: &[Cq15], inverse: bool) -> (Vec<Cq15>, Vec<Cq15>, Vec<u32>) {
     let n = x.len();
-    let y = fft_q15(x);
+    let y = if inverse { ifft_q15(x) } else { fft_q15(x) };
     let mag2 = bins(n)
         .iter()
         .map(|&b| {
@@ -117,19 +119,20 @@ fn expect(x: &[Cq15]) -> (Vec<Cq15>, Vec<Cq15>, Vec<u32>) {
 
 /// `main` on the inputs `t` in `0..count`, one after another: each input is
 /// swapped from `xsr`/`xsi` into the work arrays with its zero result arrays
-/// from `ysr`/`ysi`/`mags`, transformed (by `fft_q15`, or with `keep` by
-/// `fft_q15_keep` in a `with` setup whose body adds the spectrum to `y`),
-/// measured and bit-reversed, and swapped back.
-fn program(n: usize, count: usize, keep: bool) -> Program {
+/// from `ysr`/`ysi`/`mags`, transformed (by `fft_q15`, or `ifft_q15` with
+/// `inverse`; with `keep` by the kept form in a `with` setup whose body adds
+/// the transform to `y`), measured and bit-reversed, and swapped back.
+fn program(n: usize, count: usize, keep: bool, inverse: bool) -> Program {
     let swap = format!(
         "      for i in 0..{n} {{\n        xr[i] <=> xsr[u * {n} + (i as u32)]\n        xi[i] <=> xsi[u * {n} + (i as u32)]\n        yr[i] <=> ysr[u * {n} + (i as u32)]\n        yi[i] <=> ysi[u * {n} + (i as u32)]\n      }}\n      for k in 0..4 {{\n        mag2[k] <=> mags[u * 4 + (k as u32)]\n      }}\n"
     );
+    let name = if inverse { "ifft_q15" } else { "fft_q15" };
     let fft = if keep {
         format!(
-            "      with {{\n        let w: lib::FftWork<{n}>\n        let kr: [i32; {n}]\n        let ki: [i32; {n}]\n        cant lib::fft_q15_keep::<{n}>(&xr, &xi, &mut w, &mut kr, &mut ki)\n      }} do {{\n        yr += kr\n        yi += ki\n      }}\n"
+            "      with {{\n        let w: lib::FftWork<{n}>\n        let kr: [i32; {n}]\n        let ki: [i32; {n}]\n        cant lib::{name}_keep::<{n}>(&xr, &xi, &mut w, &mut kr, &mut ki)\n      }} do {{\n        yr += kr\n        yi += ki\n      }}\n"
         )
     } else {
-        format!("      cant lib::fft_q15::<{n}>(&xr, &xi, &mut yr, &mut yi)\n")
+        format!("      cant lib::{name}::<{n}>(&xr, &xi, &mut yr, &mut yi)\n")
     };
     let body = format!(
         "  for t in 0..{count} {{\n    with {{\n      let u: u32 = t as u32\n    }} do {{\n{swap}{fft}      cant lib::harmonic_mag2::<{n}, 4>(&yr, &yi, &bins, &mut mag2)\n      cant lib::fft_bitrev::<{n}>(&mut xr, &mut xi)\n{swap}    }}\n  }}"
@@ -154,11 +157,12 @@ fn program(n: usize, count: usize, keep: bool) -> Program {
     )
 }
 
-/// The arrays of `program(n, inputs.len())` before and after `main`.
-fn case(n: usize, inputs: &[Vec<Cq15>]) -> Case {
+/// The arrays of `program(n, inputs.len(), _, inverse)` before and after
+/// `main`.
+fn case(n: usize, inputs: &[Vec<Cq15>], inverse: bool) -> Case {
     let (mut before, mut after) = (vec![Vec::new(); 11], vec![Vec::new(); 11]);
     for x in inputs {
-        let (rev, y, mag2) = expect(x);
+        let (rev, y, mag2) = expect(x, inverse);
         let zero = vec![Cq15::default(); n];
         for (i, w) in [words(x), words(&zero)].concat().into_iter().enumerate() {
             before[i].extend(w);
@@ -182,18 +186,19 @@ fn case(n: usize, inputs: &[Vec<Cq15>]) -> Case {
 #[test]
 fn stdlib_fft_q15_run_lines_match_recant_workloads_on_both_engines() {
     for n in RUN_LINE_LENGTHS {
-        for keep in [false, true] {
-            let mut program = program(n, 1, keep);
+        for (keep, inverse) in [(false, false), (true, false), (false, true), (true, true)] {
+            let mut program = program(n, 1, keep, inverse);
             let cases: Vec<Case> = inputs(n)
                 .iter()
-                .map(|x| case(n, std::slice::from_ref(x)))
+                .map(|x| case(n, std::slice::from_ref(x), inverse))
                 .collect();
             program.expect(&cases);
             let result = recant(&["test", program.path(), "--engine", "both"]);
-            assert_eq!(result.code, Exit::Ok, "N = {n}, keep {keep}: {result:?}");
+            let at = format!("N = {n}, keep {keep}, inverse {inverse}");
+            assert_eq!(result.code, Exit::Ok, "{at}: {result:?}");
             assert!(
                 result.out.contains("5/5 vectors passed (0 failed)"),
-                "N = {n}, keep {keep}: {result:?}"
+                "{at}: {result:?}"
             );
         }
     }
@@ -263,15 +268,15 @@ fn stdlib_fft_bfly_q15_matches_the_scaled_butterfly_with_saturation() {
     );
 }
 
-#[test]
-#[ignore = "tier2"]
-fn tier2_stdlib_fft_q15_matches_recant_workloads_for_every_length_with_and_without_opt() {
-    let _budget = recant_meter_budgets::budget!();
+/// Every length on all five inputs at once, the plain form with and without
+/// `--opt` and the kept form without, forward or with `inverse`, with round
+/// trips on both engines.
+fn sweep(inverse: bool) {
     for n in RUN_LINE_LENGTHS.into_iter().chain(STEPS_LENGTHS) {
         let inputs = inputs(n);
         for keep in [false, true] {
-            let program = program(n, inputs.len(), keep);
-            let (before, after) = case(n, &inputs);
+            let program = program(n, inputs.len(), keep, inverse);
+            let (before, after) = case(n, &inputs, inverse);
             let after = format!("{:?}", program.store(&after));
             let opts: &[Option<&str>] = if keep {
                 &[None]
@@ -282,7 +287,7 @@ fn tier2_stdlib_fft_q15_matches_recant_workloads_for_every_length_with_and_witho
                 let mut extra = vec!["--round-trip"];
                 extra.extend(opt);
                 let result = program.run(&before, &extra);
-                let at = format!("N = {n}, keep {keep}, {opt:?}");
+                let at = format!("N = {n}, keep {keep}, inverse {inverse}, {opt:?}");
                 assert_eq!(result.code, Exit::Ok, "{at}: {}", result.err);
                 for engine in ["mir", "emu"] {
                     let line = format!("{engine}: {after}");
@@ -296,6 +301,20 @@ fn tier2_stdlib_fft_q15_matches_recant_workloads_for_every_length_with_and_witho
 }
 
 #[test]
+#[ignore = "tier2"]
+fn tier2_stdlib_fft_q15_matches_recant_workloads_for_every_length_with_and_without_opt() {
+    let _budget = recant_meter_budgets::budget!();
+    sweep(false);
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_stdlib_fft_ifft_q15_matches_recant_workloads_for_every_length_with_and_without_opt() {
+    let _budget = recant_meter_budgets::budget!();
+    sweep(true);
+}
+
+#[test]
 fn stdlib_fft_const_references_and_twiddles_match_recant_workloads() {
     let mut source = "edition \"2027\"\nimport \"std/fft.rc\" as fft\n".to_owned();
     for m in 0..=64 {
@@ -305,24 +324,27 @@ fn stdlib_fft_const_references_and_twiddles_match_recant_workloads() {
     for k in 0..128 {
         let (c, s) = twiddle_q15(16 * k);
         source += &format!(
-            "const assert fft::FFT_TW_RE[{k}] == {c} && fft::FFT_TW_IM[{k}] == {}\n",
-            -s
+            "const assert fft::FFT_TW_RE[{k}] == {c} && fft::FFT_TW_IM[{k}] == {} && fft::FFT_TW_IMD[{k}] == {} && fft::FFT_TW_IMD[{}] == {s}\n",
+            -s,
+            -s,
+            128 + k
         );
     }
     for n in RUN_LINE_LENGTHS.into_iter().chain(STEPS_LENGTHS) {
         let x = &inputs(n)[4];
-        let y = fft_q15(x);
         let part = |v: &[Cq15], re: bool| {
             let w: Vec<i16> = v.iter().map(|c| if re { c.re } else { c.im }).collect();
             format!("{w:?}")
         };
-        source += &format!(
-            "const assert fft::fft_q15_ref::<{n}>({}, {}) == ({}, {})\n",
-            part(x, true),
-            part(x, false),
-            part(&y, true),
-            part(&y, false),
-        );
+        for (d, y) in [(0, fft_q15(x)), (1, ifft_q15(x))] {
+            source += &format!(
+                "const assert fft::fft_q15_ref::<{n}, {d}>({}, {}) == ({}, {})\n",
+                part(x, true),
+                part(x, false),
+                part(&y, true),
+                part(&y, false),
+            );
+        }
     }
     source += "x: u32\nfn main() {\n  x ^= 1\n}\n";
     let file = Temp::with("std-fft-consts.rc", &source);
@@ -362,9 +384,35 @@ fn stdlib_fft_preconditions_stop_with_sassert_in_both_directions() {
         ],
         "  with {\n    let w: lib::FftWork<4>\n    cant lib::fft_q15_keep::<4>(&xr, &xi, &mut w, &mut yr, &mut yi)\n  } do {}",
     );
+    let inverse = Program::new(
+        "fft.rc",
+        &[
+            ("xr", "i32", 4),
+            ("xi", "i32", 4),
+            ("yr", "i32", 4),
+            ("yi", "i32", 4),
+        ],
+        "  cant lib::ifft_q15::<4>(&xr, &xi, &mut yr, &mut yi)",
+    );
+    let inverse_keep = Program::new(
+        "fft.rc",
+        &[
+            ("xr", "i32", 4),
+            ("xi", "i32", 4),
+            ("yr", "i32", 4),
+            ("yi", "i32", 4),
+        ],
+        "  with {\n    let w: lib::FftWork<4>\n    cant lib::ifft_q15_keep::<4>(&xr, &xi, &mut w, &mut yr, &mut yi)\n  } do {}",
+    );
     let zero4 = vec![vec![0; 4]; 4];
     let bin8 = vec![vec![0; 8], vec![0; 8], vec![8], vec![0]];
-    for (program, start) in [(&length, &zero4), (&keep, &zero4), (&bin, &bin8)] {
+    for (program, start) in [
+        (&length, &zero4),
+        (&keep, &zero4),
+        (&inverse, &zero4),
+        (&inverse_keep, &zero4),
+        (&bin, &bin8),
+    ] {
         for extra in [&[][..], &["--backward"]] {
             program.stops(start, extra, "SAssert");
         }
@@ -373,14 +421,15 @@ fn stdlib_fft_preconditions_stop_with_sassert_in_both_directions() {
 
 #[test]
 fn stdlib_fft_is_canonical_lint_clean_documented_and_erases_nothing() {
-    let path = module("fft.rc");
-    for args in [
-        vec!["doc", &path, "--json"],
-        vec!["lint", &path, "--json"],
-        vec!["fmt", "--check", &path],
-    ] {
-        let result = recant(&args);
-        assert_eq!(result.code, Exit::Ok, "{result:?}");
+    for path in [module("fft.rc"), module("fft_stage.rc")] {
+        for args in [
+            vec!["doc", &path, "--check", "--deny-missing-docs"],
+            vec!["lint", &path, "--json"],
+            vec!["fmt", "--check", &path],
+        ] {
+            let result = recant(&args);
+            assert_eq!(result.code, Exit::Ok, "{args:?}: {result:?}");
+        }
     }
     let bfly = Temp::with(
         "std-fft-bfly.rc",
@@ -388,14 +437,21 @@ fn stdlib_fft_is_canonical_lint_clean_documented_and_erases_nothing() {
     );
     let mut procedures = erased(bfly.path().to_str().unwrap());
     for keep in [false, true] {
-        procedures.extend(erased(program(16, 1, keep).path()));
+        for inverse in [false, true] {
+            procedures.extend(erased(program(16, 1, keep, inverse).path()));
+        }
     }
     for name in [
         "fft_q15",
         "fft_q15_keep",
+        "ifft_q15",
+        "ifft_q15_keep",
         "fft_layers",
         "fft_last",
+        "fft_stage0",
         "fft_stage",
+        "fft_stage_add",
+        "fft_w0",
         "fft_lane",
         "fft_bfly_q15",
         "fft_bitrev",

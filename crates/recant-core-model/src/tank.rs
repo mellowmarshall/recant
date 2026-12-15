@@ -30,6 +30,7 @@ use crate::events::Bits;
 use crate::front::READ_SE;
 use crate::invariants::Violation;
 use crate::pipeline::{Core, CycleSnap};
+use crate::tank_stream::TankSummary;
 use crate::timing::{EX_LEVELS, TICKS};
 use crate::uop::Class;
 
@@ -165,6 +166,20 @@ impl TankTrace {
         self.rows.iter().map(|r| r.enable_j).sum()
     }
 
+    /// The run's summary, the figures [`crate::tank_stream::TankStream`]
+    /// gives without the rows.
+    pub fn summary(&self) -> TankSummary {
+        TankSummary {
+            label: self.label,
+            cycles: self.rows.len() as u64,
+            peak_f: self.peak_f(),
+            mean_f: self.mean_f(),
+            active_peak_f: self.active_peak_f(),
+            bits: self.bits,
+            enable_j: self.enable_j(),
+        }
+    }
+
     /// Render the trace as TSV ([`tank_trace_header`], then one row per cycle).
     pub fn tsv(&self) -> String {
         let mut s = tank_trace_header() + "\n";
@@ -228,13 +243,27 @@ pub fn cycle_op_stages(snap: &CycleSnap) -> [f64; PHASES] {
     phases
 }
 
+/// One cycle's peak active and peak total data loads, F, over the 8
+/// phases of its operation stages `op`, with `hold_stages` held-bit ring
+/// stages on every phase, each rounded up to whole stages of capacitance
+/// `c`.
+pub fn cycle_loads(op: &[f64; PHASES], hold_stages: u64, c: f64) -> (f64, f64) {
+    let whole = |x: f64| (x - 1e-9).ceil().max(0.0);
+    let active = op.iter().map(|&x| whole(x)).fold(0.0, f64::max) * c;
+    let data = op
+        .iter()
+        .map(|&x| whole(x + hold_stages as f64))
+        .fold(0.0, f64::max)
+        * c;
+    (active, data)
+}
+
 /// Build an 8-phase [`TankTrace`] from recorded [`CycleSnap`]s and a per-phase
 /// held-bit ring floor `hold_stages`, reusing [`Stage::of_data`] and
 /// [`Ballast::plan`].
 pub fn analyze_snaps(snaps: &[CycleSnap], hold_stages: u64) -> Result<TankTrace, String> {
     let stage = Stage::of_data()?;
     let vdd = PICKS[0].vdd;
-    let whole = |x: f64| (x - 1e-9).ceil().max(0.0);
 
     let mut ops = Vec::with_capacity(snaps.len());
     let mut active_caps = Vec::with_capacity(snaps.len());
@@ -242,12 +271,7 @@ pub fn analyze_snaps(snaps: &[CycleSnap], hold_stages: u64) -> Result<TankTrace,
 
     for snap in snaps {
         let op = cycle_op_stages(snap);
-        let active_max = op.iter().map(|&x| whole(x)).fold(0.0, f64::max) * stage.c;
-        let data_max = op
-            .iter()
-            .map(|&x| whole(x + hold_stages as f64))
-            .fold(0.0, f64::max)
-            * stage.c;
+        let (active_max, data_max) = cycle_loads(&op, hold_stages, stage.c);
         ops.push(op);
         active_caps.push(active_max);
         data_caps.push(data_max);

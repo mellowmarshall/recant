@@ -40,7 +40,7 @@ fn ledger_json(file: &str, extra: &[&str]) -> String {
     r.out
 }
 
-fn compiled(path: &str) -> Compiled {
+pub(crate) fn compiled(path: &str) -> Compiled {
     let src = std::fs::read_to_string(path).expect("the example");
     let p = recant_syntax::parse_checked(&src).expect("parses and checks");
     let m = recant_mir::lower::lower(&p).expect("lowers");
@@ -57,7 +57,7 @@ fn pair(x: (f64, f64)) -> String {
     format!("[{:e},{:e}]", x.0, x.1)
 }
 
-fn path(rel: &str) -> String {
+pub(crate) fn path(rel: &str) -> String {
     let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .join(rel);

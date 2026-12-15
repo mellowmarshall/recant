@@ -175,6 +175,7 @@ mod proc_infer_holes;
 mod profile;
 mod profile_analyze_zero_burn;
 mod profile_core;
+mod profile_core_stream;
 mod record_arrays;
 mod recursive_frames;
 mod recursive_params;

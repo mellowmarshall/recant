@@ -3,15 +3,19 @@
 //! (`recant_core_model::lockstep`), then traced forward on a fresh core
 //! to its `HALT`, each cycle into the tank trace
 //! (`recant_core_model::tank::analyze_snaps`) and each retired `BURN`
-//! counted. App 2 ([`crate::apps_auv`]) and `recant profile --core`
-//! ([`crate::profile_core`]) price the traced run; App 2's EKF
-//! ([`crate::apps_auv_ekf`]), millions of cycles a step, prices the
-//! counted run ([`counted`]), the same run with no tank trace.
+//! counted. App 2 ([`crate::apps_auv`]) prices the traced run, whose
+//! rows it reads; `recant profile --core` ([`crate::profile_core`]) prices
+//! the summarized run ([`summarized`]), the same run with only the tank
+//! summary (`recant_core_model::tank_stream`), so its memory does not grow
+//! with the run's length (#2137); App 2's EKF ([`crate::apps_auv_ekf`]),
+//! millions of cycles a step, prices the counted run ([`counted`]), the
+//! same run with no tank trace.
 
 use recant_core_model::events::{Bits, Events};
 use recant_core_model::lockstep::there_and_back;
 use recant_core_model::pipeline::{Core, CycleSnap, UnFetch};
 use recant_core_model::tank::{self, TankTrace};
+use recant_core_model::tank_stream::{TankPeak, TankSummary};
 use recant_core_model::timing::Timing;
 use recant_emu::encoding::decode;
 use recant_emu::isa::Instr;
@@ -74,6 +78,24 @@ pub fn forward(m: Machine, t: Timing, limit: u64) -> Result<(CoreRun, Core), Str
 /// [`forward`] with no tank trace: the run, and the core it ends in.
 pub fn counted(m: Machine, t: Timing, limit: u64) -> Result<(Counted, Core), String> {
     checked(m, t, limit, |_| {})
+}
+
+/// [`forward`] with the tank summary in place of the tank trace, in memory
+/// that does not grow with the run: the run, and its summary. The forward
+/// run is traced twice on fresh cores, checked for its highest load
+/// ([`TankPeak`]), then again for the rest.
+pub fn summarized(m: Machine, t: Timing, limit: u64) -> Result<(Counted, TankSummary), String> {
+    let hold = Bits::of(&t, m.regs.len(), &[0], m.prog.len()).core();
+    let mut peak = TankPeak::new(hold)?;
+    let (c, _) = checked(m.clone(), t, limit, |s| peak.push(s))?;
+    if c.bits.core() != hold {
+        return Err("the core's held bits change over the run".into());
+    }
+    let mut stream = peak.stream();
+    Core::new(t, UnFetch::Carried, vec![m])
+        .run_observed(limit, |_, _| {}, |s| stream.push(s))
+        .map_err(|v| v.to_string())?;
+    Ok((c, stream.finish()?))
 }
 
 /// `m` there and back in lockstep, then forward on a fresh core to its

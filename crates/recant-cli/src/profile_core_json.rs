@@ -118,7 +118,7 @@ fn base(b: Base) -> &'static str {
 }
 
 pub(crate) fn json(c: &CoreLedger) -> String {
-    let (p, e, b, t) = (&c.profile, &c.run.events, &c.run.bits, &c.run.trace);
+    let (p, e, b, t) = (&c.profile, &c.run.events, &c.run.bits, &c.tank);
     let s = &c.timing;
     let passes = c.passes();
     let k = &c.set.burn.k;
@@ -176,13 +176,13 @@ pub(crate) fn json(c: &CoreLedger) -> String {
         k.hi,
         string(k.tag.name()),
         string(t.label),
-        t.rows.len(),
-        t.peak_f(),
-        t.mean_f(),
+        t.cycles,
+        t.peak_f,
+        t.mean_f,
         t.peak_to_mean(),
-        t.active_peak_f(),
+        t.active_peak_f,
         t.bits,
-        t.enable_j(),
+        t.enable_j,
         rows.join(",\n"),
     )
 }
@@ -200,7 +200,7 @@ fn line(items: &[(&str, Pair)]) -> String {
 }
 
 pub(crate) fn table(c: &CoreLedger) -> String {
-    let (e, b, t, s) = (&c.run.events, &c.run.bits, &c.run.trace, &c.timing);
+    let (e, b, t, s) = (&c.run.events, &c.run.bits, &c.tank, &c.timing);
     let set = &c.set.prices;
     let mut o = format!(
         "core ledger of {}: {}\nset: {} at {} Hz ({}); core: EX {}, MEM {}, {} threads, depth {}\n",
@@ -254,12 +254,12 @@ pub(crate) fn table(c: &CoreLedger) -> String {
     o += &format!(
         "tank ({}): {} cycles, peak {:.3} pF, mean {:.3} pF, peak/mean {:.3}, ballast {} bits, enables {:.3} pJ\n",
         t.label,
-        t.rows.len(),
-        t.peak_f() * 1e12,
-        t.mean_f() * 1e12,
+        t.cycles,
+        t.peak_f * 1e12,
+        t.mean_f * 1e12,
         t.peak_to_mean(),
         t.bits,
-        t.enable_j() * 1e12
+        t.enable_j * 1e12
     );
     o += "energy in pJ, low..high:\n";
     for r in c.rows() {

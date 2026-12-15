@@ -73,10 +73,14 @@ fn stage1_refuses_record_const_and_table_read_errors_where_the_rust_compiler_doe
         format!("{E}{S}const O: Point = Point {{ x: 1, @x: 2 }}\n{main}"),
         format!("{E}{S}const O: Point = @Point {{ x: 1 }}\n{main}"),
         format!("{E}{S}const O: Point = @Point {{}}\n{main}"),
-        format!("{E}{S}const O: Point = @Line {{ a: Point {{ x: 1, y: 2 }}, b: Point {{ x: 1, y: 2 }} }}\n{main}"),
+        format!(
+            "{E}{S}const O: Point = @Line {{ a: Point {{ x: 1, y: 2 }}, b: Point {{ x: 1, y: 2 }} }}\n{main}"
+        ),
         format!("{E}{S}@const O: Point = 3\n{main}"),
         format!("{E}{S}@const O: Q = Q {{ x: 1 }}\n{main}"),
-        format!("{E}{S}const L: Line = Line {{ a: @Point {{ x: 1 }}, b: Point {{ x: 1, y: 2 }} }}\n{main}"),
+        format!(
+            "{E}{S}const L: Line = Line {{ a: @Point {{ x: 1 }}, b: Point {{ x: 1, y: 2 }} }}\n{main}"
+        ),
         format!("{E}{S}const O: Point = Point {{ x: 1 @/ 0, y: 2 }}\n{main}"),
         format!("{E}{S}const O: Point = Point {{ x: 1, y: 2 }} @+ 1\n{main}"),
         format!("{E}{S}const O: Point = Point {{ x @1, y: 2 }}\n{main}"),
@@ -88,8 +92,12 @@ fn stage1_refuses_record_const_and_table_read_errors_where_the_rust_compiler_doe
         format!("{E}{S}const O2: Point = Point {{ @x, y: 2 }}\n{main}"),
         format!("{E}{S}{O}const Q: Line = @Line {{ a: 1, b: O }}\n{main}"),
         format!("{E}{S}{O}const Q: Point = @Point {{ x: O, y: 1 }}\n{main}"),
-        format!("{E}{S}{O}const Q: Line = Line {{ a: @Point {{ x: 300 as u8, y: 1 }}, b: O }}\n{main}"),
-        format!("{E}{S}struct B {{ a: u8, b: u64 }}\nconst C: B = @B {{ a: 255 + 1, b: 0 }}\n{main}"),
+        format!(
+            "{E}{S}{O}const Q: Line = Line {{ a: @Point {{ x: 300 as u8, y: 1 }}, b: O }}\n{main}"
+        ),
+        format!(
+            "{E}{S}struct B {{ a: u8, b: u64 }}\nconst C: B = @B {{ a: 255 + 1, b: 0 }}\n{main}"
+        ),
         format!("{E}{S}struct B {{ a: u8, b: u64 }}\nconst C: B = @B {{ a: 1, b: -1 }}\n{main}"),
         format!("{E}{S}struct B {{ f: bool }}\nconst C: B = @B {{ f: 2 }}\n{main}"),
         format!("{E}{S}{O}const @O: Point = Point {{ x: 1, y: 2 }}\n{main}"),
@@ -110,7 +118,9 @@ fn stage1_refuses_record_const_and_table_read_errors_where_the_rust_compiler_doe
         format!("{E}{T}{}", m("  out += @W[i]")),
         format!("{E}{T}{}", m("  out <=> @A[i]")),
         format!("{E}{T}{}", m("  @A[i] += 1")),
-        format!("{E}{T}out: u32\ni: u32\nfn g(o: &mut u32) {{\n  o += A[i]\n}}\nfn main() {{\n  cant g(&mut @i)\n}}\n"),
+        format!(
+            "{E}{T}out: u32\ni: u32\nfn g(o: &mut u32) {{\n  o += A[i]\n}}\nfn main() {{\n  cant g(&mut @i)\n}}\n"
+        ),
     ];
     let mut bad = Vec::new();
     for case in &cases {
@@ -129,21 +139,53 @@ fn stage1_accepts_the_record_const_and_table_read_forms_check_accepts() {
     let l = "const L: Line = Line { a: O, b: Point { x: 3, y: 4 } }\n";
     for src in [
         format!("{S}{O}{l}{}", m("  out += O.x + L.b.y\n  out -= L.a.x")),
-        format!("{S}const U = Point {{ y: 2, x: 1, }}\n{}", m("  out += U.x")),
-        format!("{S}{O}const K = O\nconst Q: Point = K\n{}", m("  out += Q.y")),
-        format!("{S}{O}{l}const Q: Point = L.a\nconst R: Point = Point {{ x: 9, ..L.b }}\n{}", m("  out += Q.y + R.y")),
-        format!("{S}const x = 5\nconst O2: Point = Point {{ x, y: 2 }}\n{}", m("  out += O2.x")),
-        format!("{S}{O}const K = O.x + 1\nconst assert O.x == 1 && K == 2\n{}", m("  out += K")),
-        format!("{S}{O}const fn g(n: u32) -> u32 {{\n  n + O.x\n}}\nconst K = g(2)\n{}", m("  out += K")),
-        format!("{S}{O}const A: [u32; 2] = [O.x, O.y]\n{}", m("  out += A[1]")),
-        format!("{S}struct M {{ a: u8, b: u64, c: i8, f: bool }}\nconst C: M = M {{ a: 255, b: 0x1_0000_0000, c: -128, f: 1 == 1 }}\n{}", m("  b += C.a\n  w += C.b\n  c += C.c\n  f ^= C.f")),
+        format!(
+            "{S}const U = Point {{ y: 2, x: 1, }}\n{}",
+            m("  out += U.x")
+        ),
+        format!(
+            "{S}{O}const K = O\nconst Q: Point = K\n{}",
+            m("  out += Q.y")
+        ),
+        format!(
+            "{S}{O}{l}const Q: Point = L.a\nconst R: Point = Point {{ x: 9, ..L.b }}\n{}",
+            m("  out += Q.y + R.y")
+        ),
+        format!(
+            "{S}const x = 5\nconst O2: Point = Point {{ x, y: 2 }}\n{}",
+            m("  out += O2.x")
+        ),
+        format!(
+            "{S}{O}const K = O.x + 1\nconst assert O.x == 1 && K == 2\n{}",
+            m("  out += K")
+        ),
+        format!(
+            "{S}{O}const fn g(n: u32) -> u32 {{\n  n + O.x\n}}\nconst K = g(2)\n{}",
+            m("  out += K")
+        ),
+        format!(
+            "{S}{O}const A: [u32; 2] = [O.x, O.y]\n{}",
+            m("  out += A[1]")
+        ),
+        format!(
+            "{S}struct M {{ a: u8, b: u64, c: i8, f: bool }}\nconst C: M = M {{ a: 255, b: 0x1_0000_0000, c: -128, f: 1 == 1 }}\n{}",
+            m("  b += C.a\n  w += C.b\n  c += C.c\n  f ^= C.f")
+        ),
         format!("{S}{O}{}", m("  if O.x == 1 {\n    out += 1\n  }")),
-        format!("{T}{}", m("  out += A[i] + A[j]\n  out ^= A[i + 1]\n  w += W[j]")),
+        format!(
+            "{T}{}",
+            m("  out += A[i] + A[j]\n  out ^= A[i + 1]\n  w += W[j]")
+        ),
         format!("{T}{}", m("  out += A[b] * 2\n  out -= A[i] / A[j]")),
-        format!("{T}{}", m("  with {\n    let q = i + 1\n  } do {\n    out += A[q]\n  }")),
+        format!(
+            "{T}{}",
+            m("  with {\n    let q = i + 1\n  } do {\n    out += A[q]\n  }")
+        ),
         format!("{T}a: [u32; 4]\n{}", m("  a[i] += A[i]")),
         format!("{T}{S}p: Point\n{}", m("  p.x += A[p.y]")),
-        format!("{T}out: u32\ni: u32\nj: u32\nfn g(k: &u32, o: &mut u32) {{\n  o += A[k]\n}}\nfn main() {{\n  cant g(&i, &mut out)\n  cant g(&j, &mut out)\n}}\n"),
+        format!(
+            "{T}out: u32\ni: u32\nj: u32\nfn g(k: &u32, o: &mut u32) {{\n  o += A[k]\n}}\nfn main() {{\n  cant g(&i, &mut out)\n  cant g(&j, &mut out)\n}}\n"
+        ),
     ] {
         let src = format!("{E}{src}");
         let f = Temp::with("accepted.rc", &src);

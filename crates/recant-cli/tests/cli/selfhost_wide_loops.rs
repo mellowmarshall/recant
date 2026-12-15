@@ -104,7 +104,9 @@ fn stage1_refuses_runtime_for_errors_where_check_does() {
 fn stage1_refuses_budget_procedures_with_runtime_loops() {
     for budget in ["control <= 64", "data <= 64", "erased_bits <= 0"] {
         let src = ef(
-            &format!("#[budget({budget})]\nfn f(c: &u32) {{\n  for i in 0..c {{\n    x += i\n  }}\n}}"),
+            &format!(
+                "#[budget({budget})]\nfn f(c: &u32) {{\n  for i in 0..c {{\n    x += i\n  }}\n}}"
+            ),
             "cant f(&n)",
         );
         assert!(refused_at(&src).is_some(), "{src}");
@@ -170,7 +172,9 @@ fn stage1_compiles_runtime_for_loops_and_matches_runs_forward_and_backward() {
             "fn rd(v: &u32) {\n  y += v\n}\nfn bump(v: &mut u32) {\n  v += 1\n}",
             "for i in 0..(n & 7) {\n    cant rd(&k);\n    cant bump(&mut x)\n  }",
         ),
-        e("for i in 0..(n & 7) {\n    q += (i as u64) *^ b;\n    s += (a as i64) >>$ (i & 31)\n  }"),
+        e(
+            "for i in 0..(n & 7) {\n    q += (i as u64) *^ b;\n    s += (a as i64) >>$ (i & 31)\n  }",
+        ),
     ];
     let compared: usize = programs.iter().map(|p| runs_match(p)).sum();
     assert!(compared >= 250, "only {compared} runs compared");
@@ -186,9 +190,15 @@ fn stage1_compiles_wide_division_casts_and_lanes_and_matches_runs_forward_and_ba
         e("x += ((a *^ b) >> 32) as u32;\n  t -= (a as i64) /$ 3"),
         l("q ^= udiv64.lo(a0, a1, b0, b1);\n  r ^= udiv64.hi(a0, a1, b0, b1)"),
         l("q ^= urem64.lo(a0 + 1, a1, b0, b1 ^ 1) + sdiv64.hi(a0, a1, b0, b1)"),
-        l("q ^= srem64.lo(a0, a1, b0 | 1, b1);\n  r += umulhi64.hi(a0, a1, b0, b1) ^ smulhi64.lo(b0, b1, a0, a1)"),
-        l("if udiv64.lo(a0, a1, b0 | 1, b1) == 0 then\n    q += 1\n  else\n    r += 1\n  fi udiv64.lo(a0, a1, b0 | 1, b1) == 0"),
-        format!("{L}\nprocedure p(v)\n  v ^= smulhi64.hi(a0, a1, b0, b1)\nprocedure main\n  call p(q);\n  uncall p(r)\n"),
+        l(
+            "q ^= srem64.lo(a0, a1, b0 | 1, b1);\n  r += umulhi64.hi(a0, a1, b0, b1) ^ smulhi64.lo(b0, b1, a0, a1)",
+        ),
+        l(
+            "if udiv64.lo(a0, a1, b0 | 1, b1) == 0 then\n    q += 1\n  else\n    r += 1\n  fi udiv64.lo(a0, a1, b0 | 1, b1) == 0",
+        ),
+        format!(
+            "{L}\nprocedure p(v)\n  v ^= smulhi64.hi(a0, a1, b0, b1)\nprocedure main\n  call p(q);\n  uncall p(r)\n"
+        ),
     ];
     let compared: usize = programs.iter().map(|p| runs_match(p)).sum();
     assert!(compared >= 250, "only {compared} runs compared");

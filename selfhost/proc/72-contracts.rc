@@ -16,7 +16,8 @@ procedure kname
     fi qcy;
     burn qcy
   fi qcol != 0;
-  qcy ^= (qcgl && qcpa != 0) || rkd == 0 || qcb == T_M;
+  mqk ^= qcb == T_M && rk == N_IDX && msize == 0 && marr == 0;
+  qcy ^= ((qcgl && qcpa != 0) || rkd == 0 || qcb == T_M) && !mqk;
   qcz ^= nph[rnode];
   qcz += rkd == K_REC;
   vb ^= nph[rnode];
@@ -29,13 +30,13 @@ procedure kname
     ner[rnode] ^= qcb != T_M
   fi qcy;
   if rk == N_IDX then
-    if qcy == 0 then
+    if qcy == 0 && !mqk then
       if qcz != 0 then
         call kpath
       else
         call karray
       fi qcz != 0
-    fi qcy == 0;
+    fi qcy == 0 && !mqk;
     rwe ^= rnode;
     rwq ^= 1;
     call rpush;
@@ -53,6 +54,7 @@ procedure kname
   burn vb;
   burn qcz;
   burn qcy;
+  burn mqk;
   burn qcol;
   burn qcb;
   burn qcgl;

@@ -273,6 +273,7 @@ procedure rspar
     apt ^= parr[npr];
     parr[npr] += apt == 0 && vna != 0;
     burn apt;
+    marr += vna != 0;
     lim ^= npar + vns + vna + 1 >= PAR_MAX;
     if lim then
       rt ^= nt[zn];

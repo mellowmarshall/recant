@@ -1,0 +1,249 @@
+procedure fwadd
+  fwx ^= nv[rnode];
+  fwz ^= nst[rnode];
+  fwy ^= fwp == 0 || fwz + 1 < fwp;
+  if fwy then
+    burn fwp;
+    fwp ^= fwz + 1
+  fi fwy;
+  burn fwy;
+  burn fwz;
+  fwo ^= fwk[fwx];
+  fwz ^= fwo == 0 && fwc < FK_MAX;
+  if fwz then
+    fwk[fwx] ^= fwc + 1;
+    fwl[fwc] ^= fwx;
+    fwc += 1
+  fi fwz;
+  fwbad += fwo == 0 && !fwz;
+  burn fwz;
+  burn fwo;
+  fwo ^= vty[fwx];
+  fwbad += fwo == 5 || fwo == 9;
+  burn fwo;
+  burn fwx
+
+procedure fwcol1
+  call rpop;
+  rk ^= nk[rnode];
+  fwb ^= nx[rnode];
+  if fwb != 0 then
+    rwe ^= fwb;
+    call rpush
+  fi fwb != 0;
+  burn fwb;
+  fwq ^= nfk[rnode];
+  if rk == S_IN && fwq >= 2 then
+    call fwadd
+  fi rk == S_IN && fwq >= 2;
+  burn fwq;
+  fwcs += rk == S_WITH || rk == S_LET;
+  if rk == S_IF || rk == S_FROM || rk == S_LOCAL || rk == S_WITH then
+    fwb ^= nb[rnode];
+    if fwb != 0 then
+      rwe ^= fwb;
+      call rpush
+    fi fwb != 0;
+    burn fwb
+  fi rk == S_IF || rk == S_FROM || rk == S_LOCAL || rk == S_WITH;
+  if rk == S_IF || rk == S_FROM || rk == S_FOR || rk == S_WITH then
+    fwb ^= nc[rnode];
+    if fwb != 0 then
+      rwe ^= fwb;
+      call rpush
+    fi fwb != 0;
+    burn fwb
+  fi rk == S_IF || rk == S_FROM || rk == S_FOR || rk == S_WITH;
+  burn rk;
+  burn rph;
+  burn rnode
+
+procedure fwinit
+  from fwi == 0 do
+    skip
+  loop
+    fwx ^= fwl[fwi];
+    fwg ^= fwf[fwx];
+    fwf[fwx] ^= fwg;
+    burn fwg;
+    fwg ^= fwn[fwx];
+    fwn[fwx] ^= fwg;
+    burn fwg;
+    fwf[fwx] ^= fwmain;
+    burn fwx;
+    fwi += 1
+  until fwi == fwc;
+  burn fwi
+
+procedure fwend1
+  fwx ^= fwl[fwi];
+  call fwknow;
+  if fwmain then
+    fwv += fwy != 1 && fwy != 4
+  else
+    fwa ^= fwn[fwx];
+    fwb ^= (fwy == 4) + (fwy != 4) * fwy;
+    fwg ^= fsn[fwinst * FK_MAX + fwi];
+    fwch += fwg != fwa;
+    fsn[fwinst * FK_MAX + fwi] ^= fwg;
+    fsn[fwinst * FK_MAX + fwi] ^= fwa;
+    burn fwg;
+    fwg ^= fsg[fwinst * FK_MAX + fwi];
+    fwch += fwg != fwb;
+    fsg[fwinst * FK_MAX + fwi] ^= fwg;
+    fsg[fwinst * FK_MAX + fwi] ^= fwb;
+    burn fwg;
+    burn fwb;
+    burn fwa
+  fi fwmain;
+  burn fwy;
+  burn fwx
+
+procedure fwproc
+  call fwinit;
+  fwbo ^= fwa != 0;
+  rwe ^= fwa;
+  burn fwa;
+  if fwbo then
+    call rpush;
+    from fwsp == 0 do
+      skip
+    loop
+      fwsp += 1;
+      call fwstep
+    until rsp == 0;
+    burn fwsp
+  fi fwbo;
+  burn fwbo;
+  from fwi == 0 do
+    skip
+  loop
+    call fwend1;
+    fwi += 1
+  until fwi == fwc;
+  burn fwi;
+  if fwv != 0 then
+    fwg ^= pnode[fwinst];
+    fwsite ^= nt[fwg];
+    burn fwg;
+    call fwfault;
+    burn fwsite
+  fi fwv != 0;
+  burn fwv
+
+procedure fwone
+  fwpn ^= pnode[fwj];
+  fwkd ^= nk[fwpn];
+  fwpc ^= pcnt[fwj];
+  if fwkd == D_PROC && fwpc == 0 then
+    fwmain ^= nw[fwpn];
+    fwinst ^= fwj;
+    fwa ^= pbody[fwj];
+    if fwr == 0 then
+      call fwcolb
+    else
+      call fwproc
+    fi fwr == 0;
+    burn fwinst;
+    burn fwmain
+  fi fwkd == D_PROC && fwpc == 0;
+  burn fwpc;
+  burn fwkd;
+  burn fwpn
+
+procedure fwcolb
+  if fwa != 0 then
+    rwe ^= fwa;
+    call rpush;
+    from fwsp == 0 do
+      skip
+    loop
+      fwsp += 1;
+      call fwcol1
+    until rsp == 0;
+    burn fwsp
+  fi fwa != 0;
+  burn fwa
+
+procedure fwall
+  from fwj == 0 do
+    skip
+  loop
+    call fwone;
+    fwj += 1
+  until fwj == npr;
+  burn fwj;
+  if nspec != 0 then
+    from zcur == 0 do
+      skip
+    loop
+      call psubst;
+      fwinst ^= npr + zcur;
+      fwg ^= spp[zcur];
+      fwa ^= pbody[fwg];
+      burn fwg;
+      if fwr == 0 then
+        call fwcolb
+      else
+        call fwproc
+      fi fwr == 0;
+      burn fwinst;
+      uncall psubst;
+      zcur += 1
+    until zcur == nspec;
+    burn zcur
+  fi nspec != 0
+
+procedure fwcyc1
+  fwa ^= pbody[fwj];
+  if fwa != 0 then
+    rwe ^= fwa;
+    call rpush;
+    from yn == 0 do
+      skip
+    loop
+      yn += 1;
+      call ystep
+    until rsp == 0;
+    burn yn;
+    fwz ^= pvis[fwj];
+    fwbad += fwz;
+    burn fwz;
+    burn yhit;
+    call yclear
+  fi fwa != 0;
+  burn fwa
+
+procedure fwcheck
+  call fwall;
+  if fwc != 0 then
+    from fwj == 0 do
+      skip
+    loop
+      call fwcyc1;
+      fwj += 1
+    until fwj == npr;
+    burn fwj;
+    fwbad += fwcs != 0 || (npr + nspec) * FK_MAX > FS_MAX;
+    if fwbad then
+      rt ^= fwp - 1;
+      call refuse_at
+    fi fwbad;
+    from fwr == 0 do
+      fwr += 1;
+      burn fwch;
+      burn fwm;
+      call fwall
+    loop
+      skip
+    until fwch == 0 || fwr > npr + nspec + 8;
+    if fwch != 0 || fwbad then
+      rt ^= fwp - 1;
+      call refuse_at
+    fi fwch != 0 || fwbad;
+    if fwm != 0 then
+      rt ^= fwm - 1;
+      call refuse_at
+    fi fwm != 0;
+    burn fwr
+  fi fwc != 0

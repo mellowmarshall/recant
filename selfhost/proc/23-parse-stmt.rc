@@ -39,6 +39,9 @@ procedure pname_stmt
   sq <=> sn;
   na[sq] ^= place;
   nt[sq] ^= pp;
+  mqq ^= nt[place];
+  nst[sq] ^= mqq;
+  burn mqq;
   tmp ^= nk[place];
   call advance;
   if kc == 1 then
@@ -46,11 +49,17 @@ procedure pname_stmt
     call plook;
     arx ^= opc == T_XOR && tmp == N_NAME && cur == C_NAME && vo == T_LB && modern == 0;
     burn vo;
+    mqx ^= opc == T_XOR && tmp == N_NAME && cur == T_M && modern == 0;
     if arx then
       call pplace
-    else
-      call pexpr
     fi arx;
+    if mqx then
+      call pmplace
+    fi mqx;
+    if !arx && !mqx then
+      call pexpr
+    fi !arx && !mqx;
+    burn mqx;
     burn arx
   fi kc == 1;
   if kc == 2 then
@@ -58,7 +67,13 @@ procedure pname_stmt
       call refuse
     fi tmp != N_NAME;
     nk[sq] ^= S_SWAP;
-    call pplace
+    mqx ^= cur == T_M && modern == 0;
+    if mqx then
+      call pmplace
+    else
+      call pplace
+    fi mqx;
+    burn mqx
   fi kc == 2;
   nb[sq] ^= res;
   burn res;
@@ -73,6 +88,7 @@ procedure psimple
   call new_node;
   sq <=> sn;
   kc ^= cur;
+  nst[sq] ^= pp;
   call advance;
   if kc == T_SKIP then
     nk[sq] ^= S_SKIP
@@ -99,6 +115,17 @@ procedure psimple
     nph[sq] ^= zph;
     burn zph
   fi kc >= T_BURN && kc <= T_OUT;
+  if kc == T_INEND || (kc >= T_PARK && kc <= T_WAKEZ) then
+    nk[sq] ^= S_IN;
+    nfk[sq] ^= (kc == T_INEND) + (kc >= T_PARK && kc <= T_WAKEZ) * (kc - T_PARK + 2);
+    npw += 1;
+    call take_name;
+    nt[sq] ^= got;
+    burn got;
+    call pseg;
+    nph[sq] ^= zph;
+    burn zph
+  fi kc == T_INEND || (kc >= T_PARK && kc <= T_WAKEZ);
   if kc == T_ASSERT then
     nk[sq] ^= S_ASSERT;
     call pexpr;
@@ -118,6 +145,7 @@ procedure pcompound
   call new_node;
   sq <=> sn;
   kc ^= cur;
+  nst[sq] ^= pp;
   call advance;
   if kc == T_IF || kc == T_FROM then
     nk[sq] ^= S_IF + (kc == T_FROM);
@@ -182,7 +210,7 @@ procedure pcompound
   fsp += 1
 
 procedure pstart
-  sk ^= (cur == C_NAME) + 2 * (cur == T_SKIP || cur == T_CALL || cur == T_UNCALL || (cur >= T_BURN && cur <= T_ASSERT)) + 3 * (cur == T_IF || cur == T_FROM || cur == T_FOR || cur == T_LOCAL || cur == T_WITH) + 4 * (cur == T_LET);
+  sk ^= (cur == C_NAME) + 2 * (cur == T_SKIP || cur == T_CALL || cur == T_UNCALL || (cur >= T_BURN && cur <= T_ASSERT) || (modern == 0 && (cur == T_INEND || (cur >= T_PARK && cur <= T_WAKEZ)))) + 3 * (cur == T_IF || cur == T_FROM || cur == T_FOR || cur == T_LOCAL || cur == T_WITH) + 4 * (cur == T_LET);
   if sk == 0 then
     call refuse
   fi sk == 0;

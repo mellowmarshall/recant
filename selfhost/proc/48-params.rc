@@ -120,6 +120,9 @@ procedure rnote
       burn mbv;
       zo ^= pwr[zv2 - PBASE];
       pwr[zv2 - PBASE] += zo == 0;
+      burn zo;
+      zo ^= pfw[zv2 - PBASE];
+      pfw[zv2 - PBASE] += zo == 0 && mqpk == 0;
       burn zo
     fi rqw
   fi zv2 >= PBASE && qcrm == 0;
@@ -144,6 +147,14 @@ procedure pwpass
       burn zt3;
       burn zb;
       burn za;
+      mqq ^= pfw[zg2];
+      mqk ^= pfw[zv3 - PBASE];
+      zt3 ^= mqq && !mqk;
+      pfw[zv3 - PBASE] += zt3;
+      zch += zt3;
+      burn zt3;
+      burn mqk;
+      burn mqq;
       burn zg2
     fi zv3 >= PBASE && vh == N_NAME;
     burn vh;
@@ -182,7 +193,7 @@ procedure ycargs
     skip
   loop
     zg3 ^= nw[zn3];
-    za3 ^= pwr[zg3];
+    za3 ^= pfw[zg3];
     if za3 then
       yv ^= nv[zn3];
       call ytest

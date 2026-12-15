@@ -1,0 +1,17 @@
+procedure pmplace
+  call new_node;
+  pq <=> sn;
+  nt[pq] ^= pp;
+  nk[pq] ^= N_IDX;
+  npw += 1;
+  call advance;
+  want ^= T_LB;
+  call expect;
+  burn want;
+  call pexpr;
+  na[pq] ^= res;
+  burn res;
+  want ^= T_RB;
+  call expect;
+  burn want;
+  res <=> pq

@@ -75,10 +75,12 @@ procedure ystep
     ypl ^= nb[rnode];
     call yplace
   fi yk2 == S_SWAP;
-  if yk2 == S_FOR || yk2 == S_LOCAL || yk2 == S_LET || yk2 == S_BURN || yk2 == S_IN then
+  mqq ^= nfk[rnode];
+  if yk2 == S_FOR || yk2 == S_LOCAL || yk2 == S_LET || yk2 == S_BURN || (yk2 == S_IN && mqq <= 1) then
     yv ^= nv[rnode];
     call ytest
-  fi yk2 == S_FOR || yk2 == S_LOCAL || yk2 == S_LET || yk2 == S_BURN || yk2 == S_IN;
+  fi yk2 == S_FOR || yk2 == S_LOCAL || yk2 == S_LET || yk2 == S_BURN || (yk2 == S_IN && mqq <= 1);
+  burn mqq;
   if yk2 == S_IF || yk2 == S_FROM || yk2 == S_FOR || yk2 == S_WITH then
     rwe ^= nc[rnode];
     call rpush

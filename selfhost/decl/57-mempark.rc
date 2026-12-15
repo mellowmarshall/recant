@@ -1,0 +1,9 @@
+const T_PARK = 73
+const T_WAKEZ = 76
+const T_INEND = 95
+const Q_IEND = 158
+
+array nfk[NODE_MAX]
+array pfw[PAR_MAX]
+
+npw mqx mqq marr mqk mqw mqr mqpk

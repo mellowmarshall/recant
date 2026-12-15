@@ -82,7 +82,6 @@ procedure kload
   kmuo[kmnu] ^= kmo;
   kmub[kmnu] ^= ntok;
   call kmlex;
-  kmue[kmnu] ^= ntok;
   call kmclass;
   call kmparse
 

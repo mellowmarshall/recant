@@ -202,12 +202,12 @@ procedure kalias1
   kmat += 3;
   kmai ^= tid[kmat];
   kmac ^= kmbr[kmai];
-  if kmac != 0 then
+  if (kmac & 4) != 0 then
     rt ^= kmat;
     call refuse_at
-  fi kmac != 0;
+  fi (kmac & 4) != 0;
   burn kmac;
-  kmbr[kmai] ^= 1;
+  kmbr[kmai] += 4;
   burn kmai;
   burn kmat
 
@@ -220,6 +220,12 @@ procedure klink
     kmn += 1;
     kmt ^= nt[kmg];
     kmid ^= tid[kmt];
+    kmpv ^= kmpn[kmid];
+    if kmpv != 0 then
+      rt ^= kmt;
+      call refuse_at
+    fi kmpv != 0;
+    burn kmpv;
     kmpn[kmid] ^= kmg + 1;
     burn kmid;
     burn kmt;

@@ -62,6 +62,22 @@ fn refuse_sets(cases: &[(&str, &[&str])]) {
 const ROOT: &str = "@import \"{0}\"\nx\nprocedure main\n  call q(x)\n";
 const ROOT2: &str = "@import \"{0}\"\nimport \"{1}\"\nx\nprocedure main\n  call q(x)\n";
 const Q: &str = "procedure q(a)\n  a += 1\n";
+const F: &str = "procedure f(a)\n  a += 1\n";
+const DUP: &str = "procedure g(a)\n  a += 1\nprocedure g(a)\n  a += 3\n";
+
+#[test]
+fn stage1_refuses_a_procedure_declared_twice_in_an_aliased_module_where_check_does() {
+    let one = "@import \"{0}\" as a\nx\nprocedure main\n  x += 1\n";
+    let flat = "@import \"{0}\" as a\nimport \"{1}\"\nx\nprocedure main\n  call f(x)\n";
+    let two = "import \"{1}\"\n@import \"{0}\" as a\nimport \"{0}\" as b\nx\nprocedure main\n  call f(x)\n";
+    let with_main = format!("{DUP}procedure main\n  skip\n");
+    refuse_sets(&[
+        (one, &[DUP]),
+        (flat, &[with_main.as_str(), F]),
+        (two, &[DUP, F]),
+        ("@import \"{0}\"\nx\nprocedure main\n  call g(x)\n", &[DUP]),
+    ]);
+}
 
 #[test]
 fn stage1_refuses_import_and_module_errors_where_check_does() {
@@ -185,6 +201,8 @@ fn stage1_links_imported_modules_and_matches_runs_forward_and_backward() {
     let both = "import \"{0}\"\nimport \"{1}\"\nx y\nprocedure main\n  call r(y);\n  call q(x);\n  y += x\n";
     let aliased = "import \"{0}\" as al\nimport \"{1}\"\nx\nprocedure main\n  call q(x)\n";
     let shadow = "import \"{0}\"\nq x\nprocedure main\n  call q(x);\n  q += x\n";
+    let alias_const = "import \"{0}\"\nimport \"{1}\" as K\nx\nprocedure main\n  x += K\n";
+    let alias_proc = "import \"{0}\"\nimport \"{1}\" as g\nx\nprocedure main\n  call g(x)\n";
     let n = runs(&[
         (&root, &[Q]),
         (twice, &[Q]),
@@ -221,6 +239,8 @@ fn stage1_links_imported_modules_and_matches_runs_forward_and_backward() {
         ),
         (aliased, &[Q, "procedure q(a)\n  a ^= 6\n"]),
         (shadow, &[Q]),
+        (alias_const, &["const K = 3\n", F]),
+        (alias_proc, &["procedure g(a)\n  a += 5\n", F]),
     ]);
-    assert!(n >= 14 * 16, "{n}");
+    assert!(n >= 16 * 16, "{n}");
 }

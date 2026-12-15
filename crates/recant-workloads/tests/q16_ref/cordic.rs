@@ -50,3 +50,24 @@ pub fn polar(x: i128, y: i128) -> (i128, i128) {
     let angle = wrap(rnd(z, 1 << 16).unwrap());
     (rnd(re * inv_k, 1 << 56).unwrap(), angle)
 }
+
+/// The Q16.16 vector (x, y) turned by the Q16.16 angle `angle` in rotation
+/// mode, each component Q16.16 and not range-checked.
+pub fn turned(x: i128, y: i128, angle: i128) -> (i128, i128) {
+    let (table, half_pi, inv_k) = cordic_constants(20);
+    let (mut re, mut im) = (x * 65536, y * 65536);
+    let mut z = wrap(angle) * 65536;
+    let s = (z > half_pi) as i128 - (z < -half_pi) as i128;
+    (re, im) = (re - s * s * re - s * im, im - s * s * im + s * re);
+    z -= s * half_pi;
+    for (i, a) in table.iter().enumerate() {
+        let p = 1i128 << i;
+        let s = if z >= 0 { 1 } else { -1 };
+        (re, im) = (re - s * im.div_euclid(p), im + s * re.div_euclid(p));
+        z -= s * a;
+    }
+    (
+        rnd(re * inv_k, 1 << 56).unwrap(),
+        rnd(im * inv_k, 1 << 56).unwrap(),
+    )
+}

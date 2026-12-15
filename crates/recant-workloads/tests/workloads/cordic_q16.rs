@@ -16,15 +16,21 @@
 //!   sides of the branch cut, every vector in [−16, 16]², the i32 corners
 //!   and 10⁵ pseudo-random vectors;
 //! - every angle is in [−π, π) (Q16.16 π); `hypot` is an overflow error
-//!   exactly when the magnitude leaves the i32 range.
+//!   exactly when the magnitude leaves the i32 range;
+//! - the rotation mode (`rotate`, `cos_sin`) is bit-exact against the
+//!   reference's `turned` and within the bound of the module docs of the
+//!   exact turn by the wrapped angle, on test vectors turned by edge,
+//!   grid and pseudo-random angles.
 
 use crate::cordic_ref;
 
-use cordic_ref::{cordic_constants, polar, quantize};
+use cordic_ref::{cordic_constants, polar, quantize, turned};
 use core::f64::consts::{FRAC_PI_2, PI as PI64};
-use recant_workloads::cordic::{ATAN_TABLE, HALF_PI, INV_GAIN, ITERATIONS, atan2, hypot, vector};
+use recant_workloads::cordic::{
+    ATAN_TABLE, HALF_PI, INV_GAIN, ITERATIONS, atan2, cos_sin, hypot, rotate, vector,
+};
 use recant_workloads::ekf_nav::wrap_angle as wrap64;
-use recant_workloads::q16::{PI, Q16Error};
+use recant_workloads::q16::{PI, Q16Error, wrap_angle};
 
 /// Distance of x·2^bits from the nearest rounding tie (k + ½).
 fn tie_distance(x: f64, bits: i32) -> f64 {
@@ -167,4 +173,65 @@ fn branch_cut_and_quadrants() {
         assert!((a - want).abs() * 65536.0 <= 0.63, "atan2({y}, {x}) = {a}");
     }
     assert_eq!(quantize(PI64, 16), i128::from(PI));
+}
+
+/// The rotation test angles (raw Q16.16): the edges 0, ±π/2 and ±π with
+/// their neighbours, a grid over [−2π, 2π] and the i32 extremes.
+fn angles() -> Vec<i32> {
+    let mut a = vec![0, 1, -1, i32::MAX, i32::MIN];
+    for e in [102_944, 205_887, 411_774] {
+        for d in [-1, 0, 1] {
+            a.extend([e + d, -e + d]);
+        }
+    }
+    a.extend((-512..=512).map(|k| k * 823));
+    a
+}
+
+#[test]
+fn rotation_bit_exact_and_within_derived_bounds_of_f64() {
+    let n = ITERATIONS as f64;
+    let mut s = 2131u32;
+    let mut next = || {
+        s = s.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        s as i32
+    };
+    let angles = angles();
+    let mut cases: Vec<(i32, i32, i32)> = Vec::new();
+    for &t in &angles {
+        cases.extend([(65536, 0, t), (0, 65536, t), (i32::MAX, i32::MIN, t)]);
+    }
+    for (k, (x, y)) in vectors().into_iter().enumerate().step_by(7) {
+        cases.push((x, y, angles[k % angles.len()]));
+        cases.push((x, y, next()));
+    }
+    let mut worst = 0.0f64;
+    for (x, y, t) in cases {
+        let (rx, ry) = rotate(x, y, t);
+        let want = turned(i128::from(x), i128::from(y), i128::from(t));
+        assert_eq!((i128::from(rx), i128::from(ry)), want, "({x}, {y}) by {t}");
+        let w = f64::from(wrap_angle(t)) / 65536.0;
+        let (xf, yf) = (f64::from(x), f64::from(y));
+        let (ex, ey) = (xf * w.cos() - yf * w.sin(), xf * w.sin() + yf * w.cos());
+        let len = xf.hypot(yf);
+        let bound = 0.5
+            + len * (2f64.powi(-19) + 10.5 * 2f64.powi(-32) + 1e-12)
+            + n * 2f64.sqrt() / 65536.0
+            + 1e-6;
+        let err = (rx as f64 - ex).abs().max((ry as f64 - ey).abs());
+        assert!(err <= bound, "({x}, {y}) by {t}: {err} LSB > {bound}");
+        if (x, y) == (65536, 0) {
+            assert_eq!(cos_sin(t), (rx as i32, ry as i32));
+            worst = worst.max(err);
+        }
+    }
+    eprintln!("worst cos_sin error {worst:.4} LSB");
+    assert!(worst <= 0.63, "{worst}");
+    assert_eq!(cos_sin(0), (65536, 0));
+    let last = ATAN_TABLE[ITERATIONS - 1];
+    for i in 0..ITERATIONS {
+        let rest: i64 = ATAN_TABLE[i + 1..].iter().sum();
+        assert!(ATAN_TABLE[i] <= rest + last, "α_{i}");
+    }
+    assert!(HALF_PI <= ATAN_TABLE.iter().sum::<i64>() + last);
 }

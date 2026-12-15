@@ -1,5 +1,7 @@
 //! CORDIC in vectoring mode for the integer EKF ([`ekf_q16`](crate::ekf_q16)): atan2 and
-//! hypot of a Q16.16 vector with shifts, adds and one final multiply.
+//! hypot of a Q16.16 vector with shifts, adds and one final multiply; and
+//! in rotation mode ([`rotate`], [`cos_sin`]) with the same formats, table
+//! and gain.
 //!
 //! # Algorithm
 //!
@@ -24,6 +26,35 @@
 //! Every intermediate fits: the pre-rotation keeps |x|, |y| ≤ 2^47, the
 //! iterations grow the length by at most K ≈ 1.647, so |x|, |y| < 2^48.3;
 //! |z| < 2^35; x·INV_GAIN < 2^89 in `i128`.
+//!
+//! # Rotation mode
+//!
+//! [`rotate`] turns a Q16.16 vector (x, y) by the Q16.16 angle θ:
+//!
+//! 1. w = [`wrap_angle`](θ), in [−π, π); z = w·2^16 (units 2^−32 rad).
+//!    Widen x and y as in step 1 above.
+//! 2. Pre-rotate exactly: if z > [`HALF_PI`], (x, y) ← (−y, x) and
+//!    z −= HALF_PI; if z < −HALF_PI, (x, y) ← (y, −x) and z += HALF_PI.
+//!    Then |z| ≤ HALF_PI, below Σ α_i ≈ 1.743 rad.
+//! 3. For i = 0, 1, …, N − 1, rotate toward z = 0: if z ≥ 0,
+//!    (x, y) ← (x − (y ≫ i), y + (x ≫ i)) and z −= α_i; else
+//!    (x, y) ← (x + (y ≫ i), y − (x ≫ i)) and z += α_i.
+//! 4. Each component is round_shift(v·INV_GAIN, 56), Q16.16 in an `i64`.
+//!
+//! The bounds of the vectoring mode hold: |x|, |y| < 2^48.3 and
+//! v·INV_GAIN < 2^89. The vector turns by w·2^−16 rad less the residual
+//! z_N, |z_N| ≤ α_{N−1} = 2^−19 rad, and the table and HALF_PI roundings
+//! (½ unit each, at most 10.5·2^−32 rad). With |v|_raw the input length in
+//! LSB, each component is within, in LSB, of the exact turn by
+//! w·2^−16 rad:
+//!
+//! ```text
+//! 0.5 (output rounding) + |v|_raw·(2^−19 + 10.5·2^−32 + 10⁻¹²)
+//!     + N·√2·2^−16 (the shift errors)
+//! ```
+//!
+//! i.e. ≈ 0.63 LSB for [`cos_sin`] (|v|_raw = 2^16). The wrap moves θ by a
+//! multiple of 2·PI, which is 0.833 LSB short of 2π per turn.
 //!
 //! # Constants
 //!
@@ -59,7 +90,7 @@
 //! errors, divided by K after the gain K) + |v|_raw·3·10⁻¹² (the residual
 //! angle's cosine and the rounding of 1/K).
 
-use crate::q16::{FRAC_BITS, Q16Error, narrow, round_shift, wrap_angle};
+use crate::q16::{FRAC_BITS, ONE, Q16Error, narrow, round_shift, wrap_angle};
 
 /// Number of micro-rotations N.
 pub const ITERATIONS: usize = 20;
@@ -157,4 +188,38 @@ pub fn atan2(y: i32, x: i32) -> i32 {
 /// √(x² + y²) in Q16.16, or overflow above the `i32` range.
 pub fn hypot(x: i32, y: i32) -> Result<i32, Q16Error> {
     narrow(i128::from(vector(x, y).magnitude))
+}
+
+/// The CORDIC rotation of the Q16.16 vector (x, y) by the Q16.16 angle
+/// `angle` (module docs, rotation mode): the turned vector, each component
+/// Q16.16 in an `i64` (it can exceed the `i32` range).
+pub fn rotate(x: i32, y: i32, angle: i32) -> (i64, i64) {
+    let (mut x, mut y) = (i64::from(x) << GUARD_BITS, i64::from(y) << GUARD_BITS);
+    let mut z = i64::from(wrap_angle(angle)) << (ANGLE_BITS - FRAC_BITS);
+    if z > HALF_PI {
+        (x, y, z) = (-y, x, z - HALF_PI);
+    } else if z < -HALF_PI {
+        (x, y, z) = (y, -x, z + HALF_PI);
+    }
+    for (i, &a) in ATAN_TABLE.iter().enumerate() {
+        let (dx, dy) = (y >> i, x >> i);
+        if z >= 0 {
+            x -= dx;
+            y += dy;
+            z -= a;
+        } else {
+            x += dx;
+            y -= dy;
+            z += a;
+        }
+    }
+    let shift = GUARD_BITS + INV_GAIN_BITS;
+    let scale = |v: i64| round_shift(i128::from(v) * i128::from(INV_GAIN), shift) as i64;
+    (scale(x), scale(y))
+}
+
+/// (cos θ, sin θ) in Q16.16 of the Q16.16 angle θ: [`rotate`] of (1, 0).
+pub fn cos_sin(angle: i32) -> (i32, i32) {
+    let (c, s) = rotate(ONE, 0, angle);
+    (c as i32, s as i32)
 }

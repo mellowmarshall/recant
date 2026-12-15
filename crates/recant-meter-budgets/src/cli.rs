@@ -316,4 +316,26 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Child, 14),
         ],
     ),
+    (
+        "tier2_stdlib_huffman_19_and_30_symbols_match_recant_workloads_with_and_without_opt",
+        &[
+            (Emu, 240_000_000),
+            (Interp, 23_000_000),
+            (Query, 35_000_000),
+            (Egraph, 8_400),
+            (Parse, 580_000),
+            (Compile, 3_300_000),
+            (Child, 40),
+        ],
+    ),
+    (
+        "tier2_stdlib_huffman_literal_alphabet_matches_recant_workloads",
+        &[
+            (Emu, 460_000_000),
+            (Interp, 50_000_000),
+            (Parse, 36_000),
+            (Compile, 110_000),
+            (Child, 3),
+        ],
+    ),
 ];

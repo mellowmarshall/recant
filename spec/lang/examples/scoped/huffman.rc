@@ -1,0 +1,346 @@
+//! Huffman codes for a DEFLATE encoder with zero erasure, bit-exact with
+//! `recant_workloads::huffman`: `count_lengths` counts 16 code lengths,
+//! `canonical_codes` gives the canonical codes of RFC 1951 section 3.2.2,
+//! and `limited_lengths` gives code lengths of at most `L` bits by
+//! package-merge, with the fixed rules of the reference. The leaves are the
+//! used symbols in the order of (frequency, symbol). List 1 is the leaves,
+//! and list `k + 1` is the stable merge of the leaves with the packages of
+//! list `k`: its pairs of items 0 and 1, 2 and 3 and so on, an odd last item
+//! dropped, each with the sum of the two weights. On equal weight a leaf
+//! comes first. With `n` used symbols, the first `2n - 2` items of list `L`
+//! are selected, and the length of a symbol is the number of selected items
+//! that contain it. With fewer than two used symbols, the lowest-numbered
+//! unused symbols are added until two are used, and each gets length 1.
+//! The weights are 32-bit words: the sum of the frequencies times
+//! `max(L - 1, 1)` must be below 2^32, far above the symbols of a DEFLATE
+//! block (SAssert otherwise). Each merge step keeps a flag of its choice, so
+//! no bit is erased. `limited_lengths_keep` keeps the lists in a work record
+//! for the caller's `with`; `limited_lengths` uncomputes them itself.
+edition "2027"
+
+/// The words of one list in `HuffmanWork`: at most `2n - 1` items for `n`
+/// used symbols, and one more zero word, which the merge reads when the
+/// packages of the list before are used up.
+const fn huffman_stride(n: u32) -> u32 {
+  2 * n + 1
+}
+
+/// True when `N` symbols and the length limit `L` are valid for
+/// `limited_lengths`: `N >= 2` and `L` in `1..=15`.
+const fn huffman_valid(n: u32, l: u32) -> bool {
+  n >= 2 && l >= 1 && l <= 15
+}
+
+/// The factor `max(L - 1, 1)`: no weight of the lists of `limited_lengths`
+/// is above the sum of the frequencies times it.
+const fn huffman_scale(l: u32) -> u32 {
+  l.max(2) - 1
+}
+
+const assert huffman_stride(286) == 573 && huffman_scale(15) == 14 && huffman_scale(1) == 1
+const assert huffman_valid(19, 7) && huffman_valid(286, 15) && !huffman_valid(1, 7) && !huffman_valid(30, 16)
+
+/// The work of `limited_lengths` for `N` symbols and the limit `L`: the
+/// number `n` of used symbols; the place `rank[s]` of each used symbol `s`
+/// in the order of (frequency, symbol); for each list `k` (list `k + 1` of
+/// the module docs), its length `len[k]`, and from word
+/// `k * huffman_stride(N)` its item weights in `wt` (list 0 is the leaves)
+/// and its package flags in `pkg` (1 for a package, 0 for a leaf); the
+/// selected items `sel[k]` of list `k`, the packages `npk[k]` among them and
+/// the leaves `nleaf[k] = sel[k] - npk[k]`.
+struct HuffmanWork<const N: u32, const L: u32> { n: u32, rank: [u32; N], len: [u32; L], wt: [u32; (L * huffman_stride(N))], pkg: [u32; (L * huffman_stride(N))], sel: [u32; L], npk: [u32; L], nleaf: [u32; L] }
+
+/// Count 16 code lengths into `counts`, bit-exact with
+/// `recant_workloads::huffman::count_lengths`: for each length `l`, add 1
+/// modulo 2^16 to `counts[l & 15]`. The lengths are kept; `recant`
+/// subtracts the counts.
+#[budget(erased_bits <= 0)]
+fn count_lengths(lengths: &[u8; 16], counts: &mut [u16; 16]) {
+  for i in 0..16 {
+    with {
+      let l: u32 = (lengths[i] & 15) as u32
+    } do {
+      if counts[l] == 0xFFFF {
+        counts[l] -= 0xFFFF
+      } else {
+        counts[l] += 1
+      } fi counts[l] == 0
+    }
+  }
+}
+
+/// Add the canonical codes of the code lengths `lengths` to `codes`,
+/// bit-exact with `recant_workloads::huffman::canonical_codes`
+/// (RFC 1951 section 3.2.2): the codes of one length are consecutive in
+/// symbol order, and the first code of length `b` is
+/// `(first(b - 1) + count(b - 1)) << 1` modulo 2^16, from 0. A symbol of
+/// length 0 gets code 0. The setup counts the lengths and the first codes;
+/// the body counts the symbols of each length seen so far and removes the
+/// counts again. Requires each length in `0..=15` (SAssert otherwise, in
+/// both directions). The lengths are kept; `recant` subtracts the codes.
+#[budget(erased_bits <= 0)]
+fn canonical_codes<const N: u32>(lengths: &[u8; N], codes: &mut [u16; N]) {
+  with {
+    let count: [u32; 16]
+    for s in 0..N {
+      count[lengths[s]] += 1
+    }
+    let first: [u32; 16]
+    for b in 1..16 {
+      for l in 1..b {
+        first[b] += count[l] << (b - l)
+      }
+    }
+  } do {
+    local seen: [u32; 16] {
+      for s in 0..N {
+        with {
+          let l: u32 = lengths[s] as u32
+        } do {
+          if l != 0 {
+            codes[s] += ((first[l] + seen[l]) & 0xFFFF) as u16
+            seen[l] += 1
+          }
+        }
+      }
+      for l in 1..16 {
+        seen[l] -= count[l]
+      }
+    } delocal seen
+  }
+}
+
+/// Stop with SAssert unless `N >= 2`, `L` is in `1..=15` and the sum of
+/// `freqs` times `huffman_scale(L)` is below 2^32, so that each weight of
+/// the lists fits 32 bits. A package of list `k` weighs at most the sum of
+/// list `k - 1`, and the sum of list `k` is at most `k` times the sum of the
+/// frequencies.
+#[budget(erased_bits <= 0)]
+fn huffman_check<const N: u32, const L: u32>(freqs: &[u32; N]) {
+  assert huffman_valid(N, L)
+  with {
+    let total: u64 = 0
+    for s in 0..N {
+      total += freqs[s] as u64
+    }
+  } do {
+    assert total * (huffman_scale(L) as u64) <= 0xFFFFFFFF
+  }
+}
+
+/// Fill `h.n`, `h.rank` and the leaves of the zero work `h`: the number of
+/// used symbols (frequency above 0), the place of each used symbol `s`, the
+/// number of used symbols `t` with `(freqs[t], t) < (freqs[s], s)`, and the
+/// frequency of the symbol at each place as the leaf weights of list 0. For
+/// `t < s` the test is `freqs[t] - 1 < freqs[s]` and for `t >= s` it is
+/// `freqs[t] - 1 < freqs[s] - 1`, in 32 unsigned bits, so an unused `t`
+/// counts for no place. The places take `N * N` steps. `recant` empties
+/// them.
+#[budget(erased_bits <= 0)]
+fn huffman_leaves<const N: u32, const L: u32>(freqs: &[u32; N], h: &mut HuffmanWork<N, L>) {
+  for s in 0..N {
+    with {
+      let fs: u32 = freqs[s]
+    } do {
+      h.n += (fs != 0) as u32
+      if fs != 0 {
+        local r: u32 = 0 {
+          for t in 0..N {
+            local ft: u32 = 0 {
+              ft ^= freqs[t]
+              r += ((ft - 1) < fs - (((t as u32) >= (s as u32)) as u32)) as u32
+              ft ^= freqs[t]
+            } delocal ft = 0
+          }
+          h.wt[r] += fs
+          r <=> h.rank[s]
+        } delocal r = 0
+      }
+    }
+  }
+  h.len[0] += h.n
+}
+
+/// Fill lists 1 to `L - 1` of `h` from its leaves: list `k` is the stable
+/// merge of the leaves with the packages of list `k - 1`, a leaf first on
+/// equal weight. The weights `lw` of the next leaf `i` and `pa`, `pb` of the
+/// next package `j` stay in registers. Step `t` puts the flag `b` of its
+/// choice, then moves the chosen weight into item `t`, steps `i` or `j` with
+/// its registers and keeps `b` as flag `t` of the list: the flag makes the
+/// step reversible. The counts end at the number of leaves and of packages.
+/// `recant` empties the lists.
+#[budget(erased_bits <= 0)]
+fn huffman_lists<const N: u32, const L: u32>(h: &mut HuffmanWork<N, L>) {
+  with {
+    let lim: u32 = L
+  } do {
+    for k in 1..lim {
+      local v: u32 = 0 {
+        v += h.n + (h.len[k - 1] >> 1)
+        v <=> h.len[k]
+      } delocal v = 0
+    }
+    for k in 1..lim {
+      with {
+        let n: u32 = h.n
+        let q: u32 = h.len[k - 1] >> 1
+        let items: u32 = h.len[k]
+        let prev: u32 = ((k as u32) - 1) * huffman_stride(N)
+        let cur: u32 = (k as u32) * huffman_stride(N)
+      } do {
+        local i: u32 = 0 {
+          local j: u32 = 0 {
+            local lw: u32 = 0 {
+              local pa: u32 = 0 {
+                local pb: u32 = 0 {
+                  lw ^= h.wt[0]
+                  pa ^= h.wt[prev]
+                  pb ^= h.wt[prev + 1]
+                  for t in 0..items {
+                    local b: u32 = 0 {
+                      b += ((i >= n) || ((j < q) && (pa + pb < lw))) as u32
+                      local v: u32 = 0 {
+                        if b == 1 {
+                          v += pa + pb
+                        } else {
+                          v += lw
+                        }
+                        v <=> h.wt[cur + (t as u32)]
+                      } delocal v = 0
+                      if b == 1 {
+                        pa ^= h.wt[prev + 2 * j]
+                        pb ^= h.wt[prev + 2 * j + 1]
+                        j += 1
+                        pa ^= h.wt[prev + 2 * j]
+                        pb ^= h.wt[prev + 2 * j + 1]
+                      } else {
+                        lw ^= h.wt[i]
+                        i += 1
+                        lw ^= h.wt[i]
+                      }
+                      b <=> h.pkg[cur + (t as u32)]
+                    } delocal b = 0
+                  }
+                  pb ^= h.wt[prev + 2 * q + 1]
+                  pa ^= h.wt[prev + 2 * q]
+                  lw ^= h.wt[n]
+                } delocal pb = 0
+              } delocal pa = 0
+            } delocal lw = 0
+          } delocal j = q
+        } delocal i = n
+      }
+    }
+  }
+}
+
+/// Select the first `2n - 2` items of list `L - 1` of `h` and count them
+/// down the lists: `sel[k]` items of list `k` hold `npk[k]` packages, which
+/// are the pairs of the first `2 npk[k]` items of list `k - 1`, and
+/// `nleaf[k]` leaves, the first `nleaf[k]` in leaf order. With fewer than two
+/// used symbols nothing is selected. `recant` empties the counts.
+#[budget(erased_bits <= 0)]
+fn huffman_select<const N: u32, const L: u32>(h: &mut HuffmanWork<N, L>) {
+  if h.n >= 2 {
+    h.sel[L - 1] += 2 * h.n - 2
+  }
+  for k in (0..L).rev() {
+    with {
+      let base: u32 = (k as u32) * huffman_stride(N)
+    } do {
+      local c: u32 = 0 {
+        for t in 0..h.sel[k] {
+          c += h.pkg[base + (t as u32)]
+        }
+        c <=> h.npk[k]
+      } delocal c = 0
+    }
+    h.nleaf[k] += h.sel[k] - h.npk[k]
+    if k > 0 {
+      h.sel[k - 1] += 2 * h.npk[k]
+    }
+  }
+}
+
+/// Fill the zero work `h` for `freqs`: the leaves, the lists and the
+/// selection. Requires the inputs of `huffman_check` and at most `2^L` used
+/// symbols (SAssert otherwise, in both directions). `recant` empties `h`.
+#[budget(erased_bits <= 0)]
+fn huffman_fill<const N: u32, const L: u32>(freqs: &[u32; N], h: &mut HuffmanWork<N, L>) {
+  cant huffman_check::<N, L>(freqs)
+  cant huffman_leaves::<N, L>(freqs, h)
+  assert h.n <= (1 << L)
+  cant huffman_lists::<N, L>(h)
+  cant huffman_select::<N, L>(h)
+  assert h.n <= (1 << L)
+  cant huffman_check::<N, L>(freqs)
+}
+
+/// Add the code lengths of the filled work `h` to `lengths`. With two or
+/// more used symbols, the length of used symbol `s` is the number of lists
+/// `k` with `rank[s] < nleaf[k]`. With fewer, a symbol gets length 1 when it
+/// is used or when it is one of the first `2 - n` unused symbols, which the
+/// count `c` of used symbols before it finds: `s < 2 - n + c`. `recant`
+/// subtracts the lengths.
+#[budget(erased_bits <= 0)]
+fn huffman_lengths_acc<const N: u32, const L: u32>(freqs: &[u32; N], h: &HuffmanWork<N, L>, lengths: &mut [u8; N]) {
+  if h.n < 2 {
+    local c: u32 = 0 {
+      for s in 0..N {
+        lengths[s] += ((freqs[s] != 0) || ((s as u32) < 2 - h.n + c)) as u8
+        c += (freqs[s] != 0) as u32
+      }
+    } delocal c = h.n
+  } else {
+    for s in 0..N {
+      if freqs[s] != 0 {
+        with {
+          let r: u32 = h.rank[s]
+          let len: u32 = 0
+          for k in 0..L {
+            len += (r < h.nleaf[k]) as u32
+          }
+        } do {
+          lengths[s] += len as u8
+        }
+      }
+    }
+  }
+}
+
+/// Code lengths that keep their work: fills the work `h` with
+/// `huffman_fill` and adds the code lengths to `lengths`, as
+/// `limited_lengths`, so the lists are built once. The caller uncomputes
+/// `h` and `lengths` together, with `recant limited_lengths_keep` or as the
+/// setup of a `with` whose body reads them, which builds the lists once
+/// more. Requires `h` all zero (not checked: a non-zero work gives other
+/// lengths, still with no bit erased, and may stop with SAssert; a `let`
+/// work in a `with` is zero) and the inputs of `huffman_fill`. The
+/// frequencies are kept.
+#[budget(erased_bits <= 0)]
+fn limited_lengths_keep<const N: u32, const L: u32>(freqs: &[u32; N], h: &mut HuffmanWork<N, L>, lengths: &mut [u8; N]) {
+  cant huffman_fill::<N, L>(freqs, h)
+  cant huffman_lengths_acc::<N, L>(freqs, h, lengths)
+}
+
+/// Add the code lengths of the frequencies `freqs` with the limit `L` to
+/// `lengths`, bit-exact with `recant_workloads::huffman::limited_lengths`:
+/// the lengths that make the sum of `freqs[s] * len[s]` smallest with each
+/// length at most `L`, 0 for an unused symbol, by package-merge with the
+/// rules of the module docs. Requires `N >= 2`, `L` in `1..=15`, at most
+/// `2^L` used symbols and the sum of `freqs` times `max(L - 1, 1)` below
+/// 2^32, so that the weights fit 32 bits (SAssert otherwise, in both
+/// directions). It fills a zero work with `huffman_fill` in a `with` setup,
+/// adds the lengths and empties the work again, so no bit is erased and no
+/// garbage is left. The frequencies are kept; `recant` subtracts the
+/// lengths. In a caller's `with` setup, `limited_lengths_keep` builds the
+/// lists once instead of twice.
+#[budget(erased_bits <= 0)]
+fn limited_lengths<const N: u32, const L: u32>(freqs: &[u32; N], lengths: &mut [u8; N]) {
+  with {
+    let h: HuffmanWork<N, L>
+    cant huffman_fill::<N, L>(freqs, &mut h)
+  } do {
+    cant huffman_lengths_acc::<N, L>(freqs, &h, lengths)
+  }
+}

@@ -341,6 +341,7 @@ mod stdlib_fft;
 mod stdlib_filter;
 mod stdlib_fips;
 mod stdlib_galois;
+mod stdlib_huffman;
 mod stdlib_number;
 mod stdlib_permute;
 mod stdlib_poly1305;

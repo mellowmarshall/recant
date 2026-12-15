@@ -371,7 +371,7 @@ fn run(
             };
             log.push(Rewrite {
                 proc: place.of(&cur).name.clone(),
-                aligned: synth::word_matrix(&r.map, r.slots.len()).is_some(),
+                aligned: synth::aligned(&r.map, r.slots.len()),
                 region: r,
                 before,
                 best: picked.as_ref().map(|(idx, k)| (all[*idx].method, k.cost)),

@@ -1,0 +1,160 @@
+//! Fixed-point cross-correlation with zero erasure, bit-exact with
+//! `recant_workloads::xcorr::direct` and its `peak_lag`: for Q15 sequences
+//! `x` of length `NX` and `y` of length `NY`, the sums
+//! `r[l] = sum x[n + l] * y[n]` over every `n` with `0 <= n < NY` and
+//! `0 <= n + l < NX`, for every lag `l` in `-(NY - 1)..=NX - 1`, and the lag
+//! of the largest sum. In leak detection that lag is the delay between two
+//! sensors: if `x` is `y` delayed by `D` samples, the peak is at `l = D`.
+//! Lag `l` is entry `l + NY - 1` of an `[i64; NX + NY - 1]` result. Each
+//! product of two Q15 values is exact in 32 bits and each sum in 64 bits,
+//! so there is no scaling, rounding or saturation. `xcorr_peak_keep` leaves
+//! the correlation and the peak search in a work record for the caller's
+//! `with`; `xcorr_peak` uncomputes them itself. The FFT form
+//! `recant_workloads::xcorr::via_fft` is not in this module.
+edition "2027"
+
+/// Reference correlation of `recant_workloads::xcorr::direct`: entry
+/// `l + NY - 1` is `r[l]`, exact for Q15 inputs.
+const fn xcorr_ref<const NX: u32, const NY: u32>(x: [i32; NX], y: [i32; NY]) -> [i64; (NX + NY - 1)] {
+  let mut r: [i64; (NX + NY - 1)] = [0; (NX + NY - 1)]
+  for i in 0..NX {
+    for j in 0..NY {
+      r[i + NY - 1 - j] = r[i + NY - 1 - j] + ((x[i] * y[j]) as i64)
+    }
+  }
+  r
+}
+
+/// Reference peak lag of `recant_workloads::xcorr::Correlation::peak_lag`:
+/// the lag of the largest entry of `r`, the smallest lag on a tie.
+const fn xcorr_peak_ref<const NX: u32, const NY: u32>(r: [i64; (NX + NY - 1)]) -> i32 {
+  let mut best: u32 = 0
+  for k in 1..(NX + NY - 1) {
+    if r[k] >$ r[best] {
+      best = k
+    }
+  }
+  (best as i32) - ((NY - 1) as i32)
+}
+
+const assert xcorr_ref::<3, 2>([1, 2, 3], [1, 1]) == [1, 3, 5, 3]
+const assert xcorr_peak_ref::<3, 2>([1, 3, 5, 3]) == 1
+const assert xcorr_ref::<2, 3>([-32768, -32768], [-32768, -32768, -32768]) == [1073741824, 2147483648, 2147483648, 1073741824]
+const assert xcorr_peak_ref::<2, 3>([1073741824, 2147483648, 2147483648, 1073741824]) == -1
+
+/// The work that `xcorr_fill` fills for sequences of lengths `NX` and `NY`:
+/// the correlation `r` of `xcorr_direct`, and the peak index `best` and its
+/// history `hist` of `xcorr_argmax`.
+struct XcorrWork<const NX: u32, const NY: u32> { r: [i64; (NX + NY - 1)], hist: [u32; (NX + NY - 1)], best: u32 }
+
+/// Add the cross-correlation of `x` and `y` to `r`, `r[l]` to entry
+/// `l + NY - 1` for every lag, bit-exact with
+/// `recant_workloads::xcorr::direct`. Entry `k` is swapped into a register,
+/// gets the products `x[n + s] * y[n]`, `s = k - (NY - 1)`, for `n` in
+/// `lo..hi`, the `n` with both indices in range, and is swapped back.
+/// Requires Q15 inputs in `-32768..=32767`, so that each product is exact
+/// in 32 bits (an input out of that range gives a different sum, still with
+/// no bit erased); an empty sequence does not build. The inputs are kept;
+/// `recant` subtracts the correlation.
+#[budget(erased_bits <= 0)]
+fn xcorr_direct<const NX: u32, const NY: u32>(x: &[i32; NX], y: &[i32; NY], r: &mut [i64; (NX + NY - 1)]) {
+  for k in 0..(NX + NY - 1) {
+    with {
+      let s: u32 = (k as u32) - (NY - 1)
+      let lo: u32 = 0
+      let hi: u32 = NY
+      if (k as u32) < NY - 1 {
+        lo -= s
+      }
+      if (k as u32) > NX - 1 {
+        hi -= (k as u32) - (NX - 1)
+      }
+    } do {
+      local acc: i64 = 0 {
+        acc <=> r[k]
+        for n in lo..hi {
+          acc += (x[n + s] * y[n]) as i64
+        }
+        acc <=> r[k]
+      } delocal acc = 0
+    }
+  }
+}
+
+/// The first index of the largest entry of `r`, as the scan of
+/// `recant_workloads::xcorr::Correlation::peak_lag`: XORs it into `best`,
+/// and the index before step `k` into `hist[k]` for `k` in `1..L`, so a
+/// later equal entry does not move it. Requires `L >= 1` and `best` and
+/// `hist` zero (not checked: other values give another index, still with
+/// no bit erased, and may stop with SAssert on an index out of `r`).
+/// `recant` clears both.
+#[budget(erased_bits <= 0)]
+fn xcorr_argmax<const L: u32>(r: &[i64; L], best: &mut u32, hist: &mut [u32; L]) {
+  for k in 1..L {
+    hist[k] ^= best
+    with {
+      let p: u32 = hist[k]
+      let up: bool = r[k] >$ r[p]
+    } do {
+      if up {
+        best ^= p ^ (k as u32)
+      }
+    }
+  }
+}
+
+/// Add the peak lag of the correlation `r` of `xcorr_direct` to `peak`: the
+/// lag of its largest entry, the smallest such lag on a tie, bit-exact with
+/// `recant_workloads::xcorr::Correlation::peak_lag`. The scan runs in a
+/// `with` setup and is uncomputed. `r` is kept; `recant` subtracts the lag.
+#[budget(erased_bits <= 0)]
+fn xcorr_peak_lag<const NX: u32, const NY: u32>(r: &[i64; (NX + NY - 1)], peak: &mut i32) {
+  with {
+    let best: u32 = 0
+    let hist: [u32; (NX + NY - 1)]
+    cant xcorr_argmax::<(NX + NY - 1)>(r, &mut best, &mut hist)
+  } do {
+    peak += (best as i32) - ((NY - 1) as i32)
+  }
+}
+
+/// Fill the zero work `w` for `x` and `y` and keep it: the correlation of
+/// `xcorr_direct` in `w.r`, then the peak search of `xcorr_argmax` on it.
+/// Requires the inputs of `xcorr_direct`. `recant` empties `w`.
+#[budget(erased_bits <= 0)]
+fn xcorr_fill<const NX: u32, const NY: u32>(x: &[i32; NX], y: &[i32; NY], w: &mut XcorrWork<NX, NY>) {
+  cant xcorr_direct::<NX, NY>(x, y, &mut w.r)
+  cant xcorr_argmax::<(NX + NY - 1)>(&w.r, &mut w.best, &mut w.hist)
+}
+
+/// Cross-correlation and peak lag that keep their work: fills the work `w`
+/// with `xcorr_fill` and adds the peak lag to `peak`, as `xcorr_peak`, so
+/// the correlation and the scan each run once. The caller reads the
+/// correlation in `w.r` and uncomputes `w` and `peak` together, with
+/// `recant xcorr_peak_keep` or as the setup of a `with` whose body reads
+/// them, which runs each once more. Requires `w` all zero (not checked: a
+/// non-zero work gives a different correlation and lag, still with no bit
+/// erased, and may stop with SAssert; a `let` work in a `with` is zero) and
+/// the inputs of `xcorr_direct`. The inputs are kept.
+#[budget(erased_bits <= 0)]
+fn xcorr_peak_keep<const NX: u32, const NY: u32>(x: &[i32; NX], y: &[i32; NY], w: &mut XcorrWork<NX, NY>, peak: &mut i32) {
+  cant xcorr_fill::<NX, NY>(x, y, w)
+  peak += (w.best as i32) - ((NY - 1) as i32)
+}
+
+/// Add the peak lag of the cross-correlation of `x` and `y` to `peak`,
+/// bit-exact with `recant_workloads::xcorr::direct(x, y).peak_lag()`.
+/// Requires the inputs of `xcorr_direct`. It fills a zero work with
+/// `xcorr_fill` in a `with` setup, adds the lag and empties the work again,
+/// so no bit is erased and no garbage is left. The inputs are kept;
+/// `recant` subtracts the lag. In a caller's `with` setup,
+/// `xcorr_peak_keep` runs the correlation once instead of twice.
+#[budget(erased_bits <= 0)]
+fn xcorr_peak<const NX: u32, const NY: u32>(x: &[i32; NX], y: &[i32; NY], peak: &mut i32) {
+  with {
+    let w: XcorrWork<NX, NY>
+    cant xcorr_fill::<NX, NY>(x, y, &mut w)
+  } do {
+    peak += (w.best as i32) - ((NY - 1) as i32)
+  }
+}

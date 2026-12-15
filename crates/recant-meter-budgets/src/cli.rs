@@ -243,4 +243,16 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Child, 45),
         ],
     ),
+    (
+        "tier2_stdlib_xcorr_matches_recant_workloads_with_and_without_opt",
+        &[
+            (Emu, 87_000_000),
+            (Interp, 12_000_000),
+            (Query, 5_300_000),
+            (Egraph, 1_600),
+            (Parse, 180_000),
+            (Compile, 700_000),
+            (Child, 23),
+        ],
+    ),
 ];

@@ -149,7 +149,11 @@ procedure rcarg1
   zkd ^= ikind[zid];
   vb ^= nph[zn];
   vb += zkd == K_REC || zkd == K_ARRAY || zkd == K_STYPE;
-  if vb != 0 then
+  apw ^= zkd == K_ARRAY;
+  if apw then
+    call rcaname
+  fi apw;
+  if vb != 0 && apw == 0 then
     vpn ^= zn;
     call rpath;
     burn vpn;
@@ -157,14 +161,16 @@ procedure rcarg1
       rt ^= vrk - 1;
       call refuse_at
     fi vrc == 0
-  else
+  fi vb != 0 && apw == 0;
+  burn apw;
+  if vb == 0 then
     if zkd != K_VAR then
       rt ^= ztok;
       call refuse_at
     fi zkd != K_VAR;
     vrc ^= 1;
     vrs ^= ival[zid]
-  fi vb != 0;
+  fi vb == 0;
   burn vb;
   burn zkd;
   vpk ^= nc[vcs];
@@ -172,9 +178,14 @@ procedure rcarg1
   vpx ^= nv[vcs];
   vpx -= PBASE;
   call rbmode;
-  if vpk == 0 then
+  apl ^= nk[vcs];
+  if vpk == 0 && apl != N_IDX then
     call rcscal
-  fi vpk == 0;
+  fi vpk == 0 && apl != N_IDX;
+  if apl == N_IDX then
+    call aparg
+  fi apl == N_IDX;
+  burn apl;
   if vpk != 0 && vpt != 0 then
     call rcrec
   fi vpk != 0 && vpt != 0;

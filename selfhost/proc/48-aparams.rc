@@ -1,0 +1,72 @@
+procedure rapar
+  cx ^= na[zn];
+  call cword;
+  burn cx;
+  x6x ^= ny[zn];
+  x6w ^= x6x == 5 || x6x == 9;
+  burn x6x;
+  gbad ^= cres == 0 || (x6w && cres >= 0x80000000);
+  burn x6w;
+  if gbad then
+    vq ^= na[zn];
+    rt ^= nfs[vq];
+    call refuse_at
+  fi gbad;
+  burn gbad;
+  nw[zn] ^= cres;
+  burn cres;
+  nv[zn] ^= PBASE + npar;
+  tyk ^= ny[zn];
+  vty[PBASE + npar] ^= tyk;
+  burn tyk;
+  apt ^= parr[npr];
+  parr[npr] += apt == 0;
+  burn apt;
+  npar += 1
+
+procedure rcaname
+  apt ^= nph[zn];
+  if apt != 0 then
+    rt ^= ztok;
+    call refuse_at
+  fi apt != 0;
+  burn apt;
+  vrc ^= 2;
+  vrs ^= ival[zid];
+  vrl ^= ilen[zid];
+  vrt ^= ity[zid];
+  vrp ^= iap[zid];
+  if vrs >= PBASE && vrp == 0 then
+    rt ^= ztok;
+    call refuse_at
+  fi vrs >= PBASE && vrp == 0
+
+procedure aparg
+  if vrc != 2 then
+    rt ^= ztok;
+    call refuse_at
+  fi vrc != 2;
+  ape ^= nw[vcs];
+  if vrl != ape then
+    rt ^= ztok;
+    call refuse_at
+  fi vrl != ape;
+  burn ape;
+  tyk ^= ny[vcs];
+  if vrt != tyk then
+    rt ^= ztok;
+    call tnote
+  fi vrt != tyk;
+  burn tyk;
+  nk[zn] ^= N_NAME ^ N_IDX;
+  nv[zn] ^= vrs;
+  npa[zn] ^= vrp;
+  nw[zn] ^= vpx;
+  vlz ^= zn;
+  call rcnote;
+  burn vlz;
+  vca += 1;
+  if vrp then
+    rqn ^= zn;
+    call rnote
+  fi vrp

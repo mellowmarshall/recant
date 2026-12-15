@@ -2,7 +2,9 @@ procedure kname
   rtok ^= nt[rnode];
   call rlook;
   qcy ^= ival[rid];
-  qcgl ^= ((rkd == K_VAR || rkd == K_REC) && qcy < nvar) || rkd == K_ARRAY;
+  apk ^= iap[rid];
+  qcgl ^= ((rkd == K_VAR || rkd == K_REC) && qcy < nvar) || (rkd == K_ARRAY && apk == 0);
+  burn apk;
   burn qcy;
   qcb ^= tc[rtok];
   qcol ^= nol[rnode];

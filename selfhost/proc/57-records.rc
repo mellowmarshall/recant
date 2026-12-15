@@ -270,6 +270,9 @@ procedure rspar
     nv[zn] ^= PBASE + npar;
     vns ^= rts[vt];
     vna ^= rta[vt];
+    apt ^= parr[npr];
+    parr[npr] += apt == 0 && vna != 0;
+    burn apt;
     lim ^= npar + vns + vna + 1 >= PAR_MAX;
     if lim then
       rt ^= nt[zn];
@@ -301,8 +304,19 @@ procedure pbset
   vb ^= nc[zn];
   vt ^= nw[zn];
   zv ^= nv[zn];
-  ikind[rid] ^= K_VAR + (vb != 0) * (K_REC - K_VAR);
+  apk ^= nk[zn];
+  apq ^= apk == N_IDX;
+  burn apk;
+  ikind[rid] ^= K_VAR + (vb != 0) * (K_REC - K_VAR) + apq * (K_ARRAY - K_VAR);
   ival[rid] ^= zv;
+  iap[rid] ^= apq;
+  if apq then
+    ilen[rid] ^= vt;
+    tyk ^= ny[zn];
+    ity[rid] ^= tyk;
+    burn tyk
+  fi apq;
+  burn apq;
   if vb != 0 then
     irt[rid] ^= vt;
     vh ^= rts[vt];

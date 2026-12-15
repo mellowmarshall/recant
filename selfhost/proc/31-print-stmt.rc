@@ -123,6 +123,29 @@ procedure wstmt
     call wblock
   fi wk >= S_IF && wk <= S_LOCAL
 
+procedure wapsz
+  ob ^= 91;
+  call putb;
+  apt ^= nt[zpc];
+  apt += 2;
+  apl ^= 1;
+  from apw == 0 do
+    pt ^= apt;
+    call puttok;
+    apt += 1;
+    ape ^= tc[apt];
+    apl += ape == T_LB;
+    apl -= ape == T_RB;
+    burn ape;
+    apw += 1
+  loop
+    skip
+  until apl == 0;
+  burn apw;
+  burn apt;
+  ob ^= 93;
+  call putb
+
 procedure wnames
   zpf ^= zpl != 0;
   if zpf then
@@ -130,6 +153,12 @@ procedure wnames
     call putb;
     zpc ^= zpl;
     from zpc == zpl do
+      apk ^= nk[zpc];
+      if apk == N_IDX then
+        pk ^= T_ARRAY;
+        call putkw;
+        call putsp
+      fi apk == N_IDX;
       wtn ^= zpc;
       call wtyp;
       wtn ^= zpc;
@@ -146,6 +175,10 @@ procedure wnames
       wpn ^= zpc;
       call wpath;
       wpn ^= zpc;
+      if apk == N_IDX then
+        call wapsz
+      fi apk == N_IDX;
+      burn apk;
       zpx ^= nx[zpc];
       if zpx != 0 then
         ob ^= 44;

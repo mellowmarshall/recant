@@ -72,6 +72,7 @@ procedure rpname
     fi rkd != K_ARRAY;
     rv ^= ival[rid];
     nv[rpn] ^= rv;
+    apz ^= iap[rid];
     burn rv;
     rv ^= ilen[rid];
     nw[rpn] ^= rv;
@@ -81,6 +82,13 @@ procedure rpname
     burn tyk;
     burn rkd;
     burn rid;
+    npa[rpn] ^= apz;
+    if apz then
+      rqn ^= rpn;
+      rqw ^= rwr;
+      call rnote
+    fi apz;
+    burn apz;
     zrq ^= nv[gid];
     pmem[zrq] += 1;
     burn zrq;

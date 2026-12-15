@@ -13,15 +13,21 @@ procedure rparams
     burn lim;
     mbn ^= npar;
     vb ^= nc[zn];
-    if vb != 0 then
-      call rspar
+    apk ^= nk[zn];
+    if apk == N_IDX then
+      call rapar
     else
-      nv[zn] ^= PBASE + npar;
-      tyk ^= ny[zn];
-      vty[PBASE + npar] ^= tyk;
-      burn tyk;
-      npar += 1
-    fi vb != 0;
+      if vb != 0 then
+        call rspar
+      else
+        nv[zn] ^= PBASE + npar;
+        tyk ^= ny[zn];
+        vty[PBASE + npar] ^= tyk;
+        burn tyk;
+        npar += 1
+      fi vb != 0
+    fi apk == N_IDX;
+    burn apk;
     burn vb;
     call pbmark;
     zk += 1;

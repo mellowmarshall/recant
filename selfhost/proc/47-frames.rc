@@ -30,8 +30,9 @@ procedure fquery
   fhit ^= pvis[fpr];
   call yclear;
   if fhit then
+    apt ^= parr[fpr];
     rt ^= nt[fq];
-    rt -= 1;
+    rt -= apt == 0;
     call refuse_at
   fi fhit;
   burn fhit;

@@ -1,3 +1,4 @@
+use crate::cgen::{padded, width};
 use crate::selfhost::{Main, bundle, root, run, sources, stage1};
 use crate::support::{Temp, csv, recant};
 use recant_ast::runs::{IoRun, Outcome, runs_with_io};
@@ -96,6 +97,7 @@ fn check(file: &Path, t: &mut Tally) {
         return;
     };
     let n = native(&part);
+    let width = width(&part);
     t.files += 1;
     for IoRun { run, input, output } in io {
         if run.want == Outcome::Stop("SFuel".into()) {
@@ -116,7 +118,7 @@ fn check(file: &Path, t: &mut Tally) {
         });
         assert_eq!(
             exec(n.bin.path(), &args),
-            (code, line(&run.want, &output)),
+            (code, line(&padded(&run.want, width), &output)),
             "{}: {args:?}",
             file.display()
         );
@@ -132,7 +134,7 @@ fn check(file: &Path, t: &mut Tally) {
         if !end.is_empty() {
             back.extend(["--store", end.as_str()]);
         }
-        let want = Outcome::Ok(run.start.clone()).to_string();
+        let want = padded(&Outcome::Ok(run.start.clone()), width).to_string();
         assert_eq!(
             exec(n.bin.path(), &back),
             (Some(0), want),
@@ -391,50 +393,6 @@ fn stage1_refuses_and_accepts_the_programs_the_rust_compiler_does() {
             Exit::Ok,
             "{src:?}"
         );
-    }
-}
-
-#[test]
-fn stage1_refuses_the_recursive_calls_that_need_a_frame_and_rust_accepts() {
-    let rec = "procedure r\n  if n == 0 then\n    skip\n  else\n";
-    let fi = "  fi n == 0\n";
-    let main = "procedure main\n  call r\n";
-    let local = format!(
-        "n a\n{rec}    local k = n do\n      n -= 1;\n      call r;\n      n += 1;\n      a += k\n    delocal k = n\n{fi}{main}"
-    );
-    let index = format!(
-        "n a\n{rec}    n -= 1;\n    for i = 1 to 2 do\n      a += i;\n      uncall r\n    rof;\n    n += 1\n{fi}{main}"
-    );
-    let cycle = format!(
-        "n a\n{rec}    local k = n do\n      n -= 1;\n      call q;\n      n += 1;\n      a += k\n    delocal k = n\n{fi}procedure q\n  call r\n{main}"
-    );
-    for src in [&local, &index, &cycle] {
-        let f = Temp::with("frame.rc", src);
-        let o = run(stage1(Main::Emit), f.path());
-        let at = src
-            .find("call r;")
-            .or(src.find("uncall r"))
-            .or(src.find("call q"));
-        let want = format!("refused {}", at.expect("a call"));
-        assert!(
-            String::from_utf8_lossy(&o.stdout).starts_with(&want),
-            "{src}\n{want}: {o:?}"
-        );
-        let checked = recant(&["check".as_ref(), f.path().as_os_str()]);
-        assert_eq!(checked.code, Exit::Ok, "{src}: {checked:?}");
-    }
-    let outside =
-        format!("n a\n{rec}    n -= 1;\n    call r;\n    n += 1;\n    a += 1\n{fi}{main}");
-    let leaf = "n a\nprocedure q\n  a += n\nprocedure p\n  local k = n do\n    call q\n  delocal k = n\nprocedure main\n  call p\n";
-    for (src, store) in [(outside.as_str(), "3,0"), (leaf, "3,0,0")] {
-        let f = Temp::with("noframe.rc", src);
-        let part = emitted(f.path()).expect("stage 1 accepts the program");
-        let n = native(&part);
-        let path = f.path().to_str().expect("path");
-        let want = recant(&["run", path, "--store", store, "--fuel", "10"]);
-        assert_eq!(want.code, Exit::Ok, "{src}: {want:?}");
-        let got = exec(n.bin.path(), &["--store", store]);
-        assert_eq!(got, (Some(0), want.out.trim_end().to_owned()), "{src}");
     }
 }
 

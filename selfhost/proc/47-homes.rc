@@ -1,0 +1,221 @@
+procedure hvbad
+  hvh ^= pfirst[fpr];
+  hvw ^= plf[fpr];
+  from hvj == 0 do
+    skip
+  loop
+    hvx ^= vty[PBASE + hvh + hvj];
+    hvg += hvx == 5 || hvx == 9;
+    burn hvx;
+    hvx ^= pbm[hvh + hvj];
+    hvg += hvx != 0;
+    burn hvx;
+    hvj += 1
+  until hvj == hvw;
+  burn hvj;
+  hvg += hvw >= 2048;
+  burn hvw;
+  burn hvh
+
+procedure hvmark
+  if hvp != 0 then
+    hvt ^= hvm[fpr];
+    hvm[fpr] += hvt == 0;
+    burn hvt
+  fi hvp != 0;
+  hvw ^= hxc[fk];
+  if hvw != 0 then
+    call hxmark
+  fi hvw != 0;
+  burn hvw
+
+procedure hvalloc
+  hvs[hvi] ^= nslot + 1;
+  hvh ^= pfirst[hvi];
+  hvw ^= plf[hvi];
+  from hvj == 0 do
+    skip
+  loop
+    call rslot;
+    hvx ^= vty[PBASE + hvh + hvj];
+    vty[rs] ^= hvx;
+    burn hvx;
+    burn rs;
+    hvj += 1
+  until hvj == hvw;
+  burn hvj;
+  burn hvw;
+  burn hvh
+
+procedure hvspec
+  lim ^= nspec + 1 >= SPEC_MAX || nsarg + 2048 >= SARG_MAX;
+  if lim then
+    rt ^= nt[rnode];
+    rt -= 1;
+    call refuse_at
+  fi lim;
+  burn lim;
+  spp[nspec] ^= hvq;
+  spb[nspec] ^= nsarg;
+  hvh ^= hvs[hvq];
+  hvh -= 1;
+  hvw ^= plf[hvq];
+  from hvj == 0 do
+    skip
+  loop
+    sarg[nsarg] ^= hvh + hvj;
+    nsarg += 1;
+    hvj += 1
+  until hvj == hvw;
+  burn hvj;
+  burn hvw;
+  burn hvh;
+  hvd[hvq] ^= nspec + 1;
+  nspec += 1
+
+procedure hvhomes
+  from hvi == 0 do
+    skip
+  loop
+    hvt ^= hvm[hvi];
+    if hvt != 0 then
+      call hvalloc
+    fi hvt != 0;
+    burn hvt;
+    hvi += 1
+  until hvi == npr;
+  burn hvi
+
+procedure hvadd
+  from hvi == 0 do
+    skip
+  loop
+    hvy ^= hvl[hvi];
+    hvg += hvy == hvx;
+    burn hvy;
+    hvi += 1
+  until hvi == hvn;
+  burn hvi;
+  if hvg == 0 then
+    hvl[hvn] ^= hvx;
+    hvo[hvn] ^= hvx;
+    hvn += 1
+  fi hvg == 0;
+  burn hvg
+
+procedure hvswap
+  qs ^= Q_SW1;
+  call cputs;
+  env ^= hvx;
+  call cnum;
+  qs ^= Q_SW2;
+  call cputs;
+  env ^= hvx;
+  call cnum;
+  qs ^= Q_SW3;
+  call cputs;
+  env ^= hvy;
+  call cnum;
+  qs ^= Q_SW2;
+  call cputs;
+  env ^= hvy;
+  call cnum;
+  qs ^= Q_SW4;
+  call cputs
+
+procedure hvfind
+  from hvi == 0 do
+    skip
+  loop
+    hvy ^= hvo[hvi];
+    hvk += (hvy == hvx) * hvi;
+    burn hvy;
+    hvy ^= hvl[hvi];
+    hvz += (hvy == hvr) * hvi;
+    burn hvy;
+    hvi += 1
+  until hvi == hvn;
+  burn hvi
+
+procedure hvmove
+  hve ^= hvl[hvk];
+  hva[hvc] ^= hve;
+  hvb[hvc] ^= hvr;
+  hvc += 1;
+  hvx <=> hve;
+  hvy ^= hvr;
+  call hvswap;
+  burn hvy;
+  hvx <=> hve;
+  burn hve;
+  hvy ^= hvo[hvk];
+  hve ^= hvo[hvz];
+  hvo[hvk] ^= hvy;
+  hvo[hvk] ^= hve;
+  hvo[hvz] ^= hve;
+  hvo[hvz] ^= hvy;
+  burn hve;
+  burn hvy
+
+procedure hvpair
+  call hvadd;
+  hvx <=> hvr;
+  call hvadd;
+  hvx <=> hvr;
+  call hvfind;
+  if hvk != hvz then
+    call hvmove
+  fi hvk != hvz;
+  burn hvk;
+  burn hvz;
+  burn hvx;
+  burn hvr
+
+procedure hvpre
+  hvp ^= spb[hvt - 1];
+  hvw ^= na[rnode];
+  from hvj == 0 do
+    skip
+  loop
+    hvx ^= nv[hvw];
+    hvr ^= sarg[hvp + hvj];
+    call hvpair;
+    hvj += 1;
+    hvh ^= nx[hvw];
+    burn hvw;
+    hvw <=> hvh
+  until hvw == 0;
+  burn hvj;
+  burn hvp
+
+procedure hvclear
+  hvy ^= hvl[hvi];
+  hvl[hvi] ^= hvy;
+  burn hvy;
+  hvy ^= hvo[hvi];
+  hvo[hvi] ^= hvy;
+  burn hvy
+
+procedure hvpost
+  hvj ^= hvc;
+  from hvj == hvc do
+    skip
+  loop
+    hvj -= 1;
+    hvx ^= hva[hvj];
+    hva[hvj] ^= hvx;
+    hvy ^= hvb[hvj];
+    hvb[hvj] ^= hvy;
+    call hvswap;
+    burn hvy;
+    burn hvx
+  until hvj == 0;
+  burn hvc;
+  from hvi == 0 do
+    skip
+  loop
+    call hvclear;
+    hvi += 1
+  until hvi == hvn;
+  burn hvi;
+  burn hvn

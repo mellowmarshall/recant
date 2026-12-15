@@ -126,7 +126,20 @@ procedure sstep
     call gpush
   fi zk5 == S_IF || zk5 == S_FROM || zk5 == S_FOR || zk5 == S_WITH;
   if zk5 == S_CALL || zk5 == S_UNCALL then
-    za5 ^= na[rnode];
+    hvq ^= nv[rnode];
+    hvt ^= hvs[hvq];
+    if hvt == 0 then
+      za5 ^= na[rnode]
+    fi hvt == 0;
+    burn hvt;
+    hvt ^= hvs[hvq];
+    hvp ^= hvd[hvq];
+    if hvt != 0 && hvp == 0 then
+      call hvspec
+    fi hvt != 0 && hvp == 0;
+    burn hvp;
+    burn hvt;
+    burn hvq;
     if za5 != 0 then
       call sneed
     fi za5 != 0;

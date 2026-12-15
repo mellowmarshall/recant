@@ -235,9 +235,22 @@ procedure efor
 
 procedure esimple
   if rk == S_CALL || rk == S_UNCALL then
+    hvq ^= nv[rnode];
+    hvt ^= hvd[hvq];
+    if hvt != 0 then
+      call hvpre
+    fi hvt != 0;
+    hxu ^= hxf[rnode];
+    hxg ^= hxu != 0;
+    burn hxu;
+    if hxg then
+      call hxpre
+    fi hxg;
     qs ^= Q_PN;
     call cputs;
-    zea ^= na[rnode];
+    if hvt == 0 then
+      zea ^= na[rnode]
+    fi hvt == 0;
     if zea != 0 then
       zfc ^= nv[rnode];
       zfl ^= zea;
@@ -247,12 +260,25 @@ procedure esimple
       burn zfl;
       burn zfc
     else
-      env ^= nv[rnode]
+      if hvt != 0 then
+        env ^= npr + hvt - 1
+      else
+        env ^= nv[rnode]
+      fi hvt != 0
     fi zea != 0;
     burn zea;
     call cnum;
     qs ^= Q_CF + ((rk == S_UNCALL) ^ edir);
-    call cputs
+    call cputs;
+    if hxg then
+      call hxpost
+    fi hxg;
+    burn hxg;
+    if hvt != 0 then
+      call hvpost
+    fi hvt != 0;
+    burn hvt;
+    burn hvq
   fi rk == S_CALL || rk == S_UNCALL;
   if rk >= S_BURN && rk <= S_OUT && rk != S_IN && edir then
     qs ^= Q_HOR;

@@ -1,0 +1,23 @@
+const HX_MAX = 4096
+const HXL_MAX = 262144
+
+array hxs[HX_MAX]
+array hxl[HXL_MAX]
+array hxa[CS_MAX]
+array hxc[CS_MAX]
+array hxb[CS_MAX]
+array hxf[NODE_MAX]
+
+hxn hxo hxm hxp hxbs hxnf hxmr hxi hxe hxr hxy hxt hxg hxk hxw hxu
+
+const HV_MAX = 4096
+
+array hvm[ID_MAX]
+array hvs[ID_MAX]
+array hvd[ID_MAX]
+array hvl[HV_MAX]
+array hvo[HV_MAX]
+array hva[HV_MAX]
+array hvb[HV_MAX]
+
+hvn hvc hvi hvj hvk hvx hvy hvz hvw hvh hvp hvq hvt hve hvg hvr

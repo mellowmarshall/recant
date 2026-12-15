@@ -9,6 +9,7 @@ procedure rmem
     mqr ^= rtok + 1
   fi mqq;
   burn mqq;
+  hxmr += 1;
   zrq ^= nv[gid];
   pmem[zrq] += 1;
   burn zrq;

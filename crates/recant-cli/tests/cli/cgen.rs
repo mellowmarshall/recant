@@ -82,7 +82,7 @@ fn compile_with(file: &Path, cc: &str, flags: &[&str]) -> Option<(Temp, Temp)> {
 
 /// The width of the store the native program prints: its variables and,
 /// when it uses the memory, the declared memory (#2012).
-fn width(c: &str) -> usize {
+pub(crate) fn width(c: &str) -> usize {
     let define = |name: &str| {
         let line = c
             .lines()
@@ -96,7 +96,7 @@ fn width(c: &str) -> usize {
 }
 
 /// `o` with a store's left-out trailing words as 0, to `width` words.
-fn padded(o: &Outcome, width: usize) -> Outcome {
+pub(crate) fn padded(o: &Outcome, width: usize) -> Outcome {
     match o {
         Outcome::Ok(ws) => {
             let mut ws = ws.clone();

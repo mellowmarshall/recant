@@ -132,7 +132,7 @@ pub(crate) fn unary(op: Rule, value: ConstValue, span: Span) -> Result<ConstValu
 fn result(ty: Option<ScalarType>, bits: u64, wide: bool) -> ConstValue {
     let bits = if wide { bits } else { bits as u32 as u64 };
     match ty {
-        Some(t) => ConstValue::Scalar(t, bits),
+        Some(t) => ConstValue::Scalar(t, crate::const_operators::wrapped(t, bits)),
         None if wide => ConstValue::Wide(bits),
         None => ConstValue::Word(bits as u32),
     }

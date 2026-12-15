@@ -146,6 +146,7 @@ procedure eexpr
     call x8mode;
     if rph == 0 then
       call x8kids;
+      call ewopen;
       if x8y then
         qs ^= ypre[eop]
       else
@@ -175,7 +176,8 @@ procedure eexpr
       else
         qs ^= xsuf[eop]
       fi x8y;
-      call cputs
+      call cputs;
+      call ewclose
     fi rph == 2 || (rph == 1 && rk == N_UN);
     burn x8y;
     burn x8n;

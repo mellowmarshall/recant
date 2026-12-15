@@ -14,7 +14,9 @@ procedure tyfail
 
 procedure tindex
   tyat ^= nfs[tx];
+  twe ^= 1;
   call tyeval;
+  twe ^= 1;
   call x7nar;
   terr ^= tg == TU + 2 || tg == TY0 + 1 || tg >= TY0 + 5 || tg == TWU || tg == TWI;
   call tyfail;
@@ -164,7 +166,9 @@ procedure tupd
   if tyr then
     tx ^= trh;
     x7th ^= (tyw == 5 || tyw == 9) * (top > T_ROTL + 1) * tyw;
+    twe ^= top <= T_ROTL + 1;
     call tyeval;
+    twe ^= top <= T_ROTL + 1;
     call mneg;
     x7th ^= (tyw == 5 || tyw == 9) * (top > T_ROTL + 1) * tyw;
     tyat ^= nt[tpl];

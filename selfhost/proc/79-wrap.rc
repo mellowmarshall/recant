@@ -1,0 +1,114 @@
+procedure init_wrap_text
+  sl[147] ^= 2;
+  sw[690] ^= 0x28280000;
+  sl[148] ^= 4;
+  sw[691] ^= 0x28282828;
+  sl[149] ^= 7;
+  sw[692] ^= 0x29263235;
+  sw[693] ^= 0x35752900;
+  sl[150] ^= 9;
+  sw[694] ^= 0x29263635;
+  sw[695] ^= 0x35333575;
+  sw[696] ^= 0x29000000;
+  sl[151] ^= 19;
+  sw[697] ^= 0x29263235;
+  sw[698] ^= 0x3575295e;
+  sw[699] ^= 0x31323875;
+  sw[700] ^= 0x292d3132;
+  sw[701] ^= 0x38752900;
+  sl[152] ^= 25;
+  sw[702] ^= 0x29263635;
+  sw[703] ^= 0x35333575;
+  sw[704] ^= 0x295e3332;
+  sw[705] ^= 0x37363875;
+  sw[706] ^= 0x292d3332;
+  sw[707] ^= 0x37363875;
+  sw[708] ^= 0x29000000
+
+procedure twset
+  twy ^= nwr[twx];
+  nwr[twx] ^= twy;
+  burn twy;
+  nwr[twx] ^= twf;
+  burn twf;
+  burn twx
+
+procedure twrap
+  twna ^= ta == TY0 + 2 || ta == TY0 + 3 || ta == TY0 + 6 || ta == TY0 + 7;
+  twnb ^= ck3 == N_BIN && (tb == TY0 + 2 || tb == TY0 + 3 || tb == TY0 + 6 || tb == TY0 + 7);
+  twla ^= twa || (ta >= TU && ta <= TU + 2);
+  twlb ^= ck3 == N_BIN && (twb || (tb >= TU && tb <= TU + 2));
+  twsh ^= ck3 == N_BIN && cop >= 55 && cop <= 57;
+  twhi ^= ck3 == N_BIN && ((cop >= 40 && cop <= T_CMP_LAST) || cop >= 61);
+  twc ^= twna * (ta - TY0) + (!twna && twnb) * (tb - TY0);
+  twka ^= (twsh && cop >= 56 && twna && twa) * (ta - TY0) + (twhi && twa) * twc;
+  twkb ^= (twsh && twnb && twb) * (tb - TY0) + (twhi && twb) * twc;
+  if ck3 == N_UN || ck3 == N_BIN then
+    twx ^= na[cn];
+    twf ^= twka;
+    call twset
+  fi ck3 == N_UN || ck3 == N_BIN;
+  if ck3 == N_BIN then
+    twx ^= nb[cn];
+    twf ^= twkb;
+    call twset
+  fi ck3 == N_BIN;
+  twg ^= tg == TY0 + 2 || tg == TY0 + 3 || tg == TY0 + 6 || tg == TY0 + 7;
+  twsg ^= tg == TY0 + 6 || tg == TY0 + 7;
+  tdt ^= twg && ((ck3 == N_UN && (cop == 38 || (cop == 37 && twa))) || (ck3 == N_BIN && (cop == 55 || cop == 58 || cop == 59 || cop == 60 || cop == 63 || ((cop == 52 || cop == 53) && (twla || twlb)) || (cop == 54 && ((twsg && (twla || twlb)) || (!twsg && twla && twlb))) || (cop == 61 && ta >= TU && ta <= TU + 2) || ((cop == 62 || cop == 64) && ta >= TU && ta <= TU + 2 && tb >= TU && tb <= TU + 2))));
+  burn twsg;
+  burn twg;
+  burn twkb;
+  burn twka;
+  burn twc;
+  burn twhi;
+  burn twsh;
+  burn twlb;
+  burn twla;
+  burn twnb;
+  burn twna
+
+procedure twroot
+  twg ^= tg == TY0 + 2 || tg == TY0 + 3 || tg == TY0 + 6 || tg == TY0 + 7;
+  twx ^= tx;
+  twf ^= (twe && tdt && twg) * (tg - TY0);
+  call twset;
+  burn twg;
+  burn tdt
+
+procedure ewopen
+  ewr ^= nwr[rnode];
+  if ewr != 0 then
+    qs ^= Q_WP2 + (ewr >= 6);
+    call cputs
+  fi ewr != 0;
+  burn ewr
+
+procedure ewclose
+  ewr ^= nwr[rnode];
+  if ewr != 0 then
+    qs ^= Q_WU8 + (ewr == 3) + 2 * (ewr == 6) + 3 * (ewr == 7);
+    call cputs
+  fi ewr != 0;
+  burn ewr
+
+procedure cnarrow
+  oak ^= cak;
+  oal ^= ca;
+  oah ^= cah;
+  oet ^= ctk;
+  oop ^= cop + (ck3 == N_UN && cop == 38) * 21;
+  if ck3 == N_BIN then
+    obk ^= cbk;
+    obl ^= cb;
+    obh ^= cbh;
+    call obinop
+  else
+    call ounop
+  fi ck3 == N_BIN;
+  burn oop;
+  burn oet;
+  cr <=> orl;
+  crh <=> orh;
+  crk ^= (ork != 2) * ork;
+  burn ork

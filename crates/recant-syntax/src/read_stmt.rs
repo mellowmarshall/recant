@@ -107,7 +107,7 @@ impl Reader<'_> {
                 }
                 let init_first = self.locals.borrow().slot_count();
                 let ((e, init_ty, e_taint), init_reads) =
-                    self.capture_reads(|| self.expr_typed(e_cst))?;
+                    self.capture_reads(|| self.expr_stored(e_cst))?;
                 let (x, y) = (self.name(x)?, self.name(y)?);
                 let ty = typecheck_stmt::check_local_init(
                     explicit,
@@ -129,7 +129,7 @@ impl Reader<'_> {
                 self.locals.borrow_mut().delocal(&x, &y);
                 let delocal_first = self.locals.borrow().slot_count();
                 let ((d, delocal_ty, d_taint), delocal_reads) =
-                    self.capture_reads(|| self.expr_typed(d_cst))?;
+                    self.capture_reads(|| self.expr_stored(d_cst))?;
                 let mut locals = self.locals.borrow_mut();
                 typecheck_stmt::check_assign(ty, delocal_ty, self.span(d_cst), &mut locals.errors);
                 locals.secret_init(&slot, "this `local`", [&e_taint, &d_taint]);
@@ -206,7 +206,11 @@ impl Reader<'_> {
                 if let Some(ty) = tx.filter(|ty| ty.is_wide()) {
                     return self.wide_update(op, &x, ty, e_cst, span);
                 }
-                let (e, te, taint) = self.expr_typed(e_cst)?;
+                let (e, te, taint) = if matches!(op, UpdateOp::Rotl | UpdateOp::Rotr) {
+                    self.expr_typed(e_cst)?
+                } else {
+                    self.expr_stored(e_cst)?
+                };
                 let mut locals = self.locals.borrow_mut();
                 if let Some(tx) = tx {
                     typecheck_stmt::check_update(op, tx, te, span, &mut locals.errors);
@@ -314,7 +318,11 @@ impl Reader<'_> {
                 if let Some(ty) = elem_ty.filter(|ty| ty.is_wide()) {
                     return self.wide_array_update(op, array, index, ty, rhs_cst, span);
                 }
-                let (rhs, rhs_ty, taint) = self.expr_typed(rhs_cst)?;
+                let (rhs, rhs_ty, taint) = if matches!(op, UpdateOp::Rotl | UpdateOp::Rotr) {
+                    self.expr_typed(rhs_cst)?
+                } else {
+                    self.expr_stored(rhs_cst)?
+                };
                 let mut locals = self.locals.borrow_mut();
                 if let Some(et) = elem_ty {
                     typecheck_stmt::check_update(op, et, rhs_ty, span, &mut locals.errors);

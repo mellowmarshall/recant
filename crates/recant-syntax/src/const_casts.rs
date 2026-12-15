@@ -53,14 +53,10 @@ fn operand(
                 };
                 return Some(ConstValue::Scalar(
                     ty,
-                    if ty.is_wide() {
-                        bits
-                    } else {
-                        bits as u32 as u64
-                    },
+                    crate::const_operators::wrapped(ty, bits),
                 ));
             }
-            _ => return expr.eval(layout, errors),
+            _ => return crate::const_operators::operand(expr, layout, errors),
         };
         return Some(ConstValue::Wide(if *op == Rule::Minus {
             bits.wrapping_neg()
@@ -82,7 +78,7 @@ fn operand(
             return Some(value);
         }
     }
-    expr.eval(layout, errors)
+    crate::const_operators::operand(expr, layout, errors)
 }
 
 pub(crate) fn negative(

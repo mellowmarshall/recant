@@ -121,6 +121,7 @@ mod read;
 mod read_bytes;
 mod read_decl;
 mod read_expr;
+mod read_operators;
 mod read_stmt;
 mod read_with;
 pub mod render;
@@ -213,6 +214,9 @@ mod multi_dim;
 
 mod casts;
 mod const_casts;
+mod const_operators;
+mod contract_wrap;
+mod narrow_wrap;
 
 mod const_assert;
 mod const_assignment_ops;

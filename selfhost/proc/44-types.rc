@@ -9,7 +9,9 @@ procedure tpush
   ttg[cvp] ^= tg;
   cnl[cvp] ^= x7l;
   cdq[cvp] ^= tdq;
+  cdw[cvp] ^= tdt;
   cvp += 1;
+  burn tdt;
   burn tdq;
   burn x7l;
   burn tvl;
@@ -24,7 +26,9 @@ procedure tpop
   x7l ^= cnl[cvp];
   cnl[cvp] ^= x7l;
   tdq ^= cdq[cvp];
-  cdq[cvp] ^= tdq
+  cdq[cvp] ^= tdq;
+  tdt ^= cdw[cvp];
+  cdw[cvp] ^= tdt
 
 procedure tcheck
   if terr then
@@ -159,17 +163,20 @@ procedure tnode
   cb <=> tvl;
   x7b <=> x7l;
   tdb <=> tdq;
+  twb <=> tdt;
   if ck3 == N_BIN then
     call tpop;
     ta <=> tg;
     ca <=> tvl;
     x7a <=> x7l;
-    tda <=> tdq
+    tda <=> tdq;
+    twa <=> tdt
   else
     ta <=> tb;
     ca <=> cb;
     x7a <=> x7b;
-    tda <=> tdb
+    tda <=> tdb;
+    twa <=> twb
   fi ck3 == N_BIN;
   x7o ^= nq[cn];
   nq[cn] ^= x7o;
@@ -211,7 +218,10 @@ procedure tnode
   burn x7h;
   burn x7wa;
   burn x7wb;
+  call twrap;
   call tpush;
+  burn twa;
+  burn twb;
   burn tda;
   burn tdb;
   burn x7a;
@@ -285,6 +295,7 @@ procedure tyeval
   call tpop;
   ndp[tx] ^= tdq;
   burn tdq;
+  call twroot;
   call k6drop;
   x7rl <=> x7l;
   burn tx

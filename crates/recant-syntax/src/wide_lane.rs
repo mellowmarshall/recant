@@ -101,7 +101,7 @@ impl Reader<'_> {
         let mut taint = None;
         let mut args = Vec::with_capacity(4);
         for e in exprs {
-            let value = self.read_value_atoms(e, None, atoms)?;
+            let value = crate::narrow_wrap::wrap(self.read_value_atoms(e, None, atoms)?)?;
             if value.hi.is_some() {
                 return Err(mismatch(self.span(e), "a lane operand is one 32-bit word"));
             }

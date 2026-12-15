@@ -241,7 +241,7 @@ fn lrc8_block<const N: u32>(acc: &mut u8, data: &[u8; N], n: &u32) {
       if acc > 255 {
         acc += 255
         acc += 1
-      } fi acc + byte > 255
+      } fi acc > (255 ^ byte)
       byte ^= data[i]
     }
   } delocal byte = 0

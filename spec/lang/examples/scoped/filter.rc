@@ -147,7 +147,7 @@ fn png_sub<const N: u32>(row: &mut [u8; N]) {
         if t > 255 {
           t += 255
           t += 1
-        } fi t + d > 255
+        } fi t > (255 ^ d)
       }
       t <=> row[i]
     }
@@ -163,7 +163,7 @@ fn png_up<const N: u32>(row: &mut [u8; N], prev: &[u8; N]) {
     if row[i] > 255 {
       row[i] += 255
       row[i] += 1
-    } fi row[i] + prev[i] > 255
+    } fi row[i] > (255 ^ prev[i])
   }
 }
 
@@ -187,7 +187,7 @@ fn png_avg<const N: u32>(row: &mut [u8; N], prev: &[u8; N]) {
         if t > 255 {
           t += 255
           t += 1
-        } fi t + d > 255
+        } fi t > (255 ^ d)
       }
       t <=> row[i]
     }
@@ -215,7 +215,7 @@ fn png_paeth<const N: u32>(row: &mut [u8; N], prev: &[u8; N]) {
         if t > 255 {
           t += 255
           t += 1
-        } fi t + d > 255
+        } fi t > (255 ^ d)
       }
       t <=> row[i]
     }

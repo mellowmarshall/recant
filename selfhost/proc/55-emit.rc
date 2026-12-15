@@ -124,6 +124,7 @@ procedure eprocs
 procedure emit
   call init_ctext;
   call init_wtext;
+  call init_wrap_text;
   call init_ops;
   call sbuild;
   qs ^= Q_PRAGMA;

@@ -129,7 +129,7 @@ procedure oresult
   else
     ork ^= owr
   fi ort != 0;
-  orl ^= orb;
+  orl ^= (ort == 2) * (orb & 255) + (ort == 3) * (orb & 65535) + (ort == 6) * (((orb & 255) ^ 128) - 128) + (ort == 7) * (((orb & 65535) ^ 32768) - 32768) + (ort != 2 && ort != 3 && ort != 6 && ort != 7) * orb;
   orh ^= owr * orc;
   burn orb;
   burn orc

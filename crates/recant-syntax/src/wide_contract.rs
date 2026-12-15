@@ -147,7 +147,7 @@ impl Reader<'_> {
                 return Ok(());
             }
         }
-        let (term, ty, enum_type, depth) = self.term_operand(n, side, errors)?;
+        let (term, ty, enum_type, depth, _) = self.term_operand(n, side, errors)?;
         let span = self.span(n);
         let mut value = if let ExprType::Known(ty) = ty
             && ty.is_wide()

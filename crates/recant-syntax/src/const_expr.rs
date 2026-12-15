@@ -98,12 +98,12 @@ fn op_rule(n: &Cst) -> Option<Rule> {
     known.then_some(r)
 }
 
-fn bit(b: bool) -> u32 {
+pub(crate) fn bit(b: bool) -> u32 {
     u32::from(b)
 }
 
 /// The word of the prefix operator `op` on `a`.
-fn unary(op: Rule, a: u32) -> Option<u32> {
+pub(crate) fn unary(op: Rule, a: u32) -> Option<u32> {
     Some(match op {
         Rule::Not => bit(a == 0),
         Rule::Complement => !a,
@@ -113,7 +113,7 @@ fn unary(op: Rule, a: u32) -> Option<u32> {
 }
 
 /// The word of the binary operator `op` on `a` and `b`.
-fn binary(op: Rule, a: u32, b: u32) -> Option<u32> {
+pub(crate) fn binary(op: Rule, a: u32, b: u32) -> Option<u32> {
     if let Some(op) = crate::read_ops::from_rule::<BinOp>(op) {
         return op.word(a, b);
     }
@@ -301,69 +301,20 @@ impl ConstExpr {
                 invalid(errors, *span, "len requires a byte string".into())
             }
             Self::Unary(op, span, a) => {
-                (match crate::const_arrays::numeric(a.eval(layout, errors)?) {
-                    ConstValue::Word(a) => unary(*op, a).map(ConstValue::Word),
-                    ConstValue::Wide(a) => match op {
-                        Rule::Not => Some(ConstValue::Word(bit(a == 0))),
-                        Rule::Complement => Some(ConstValue::Wide(!a)),
-                        Rule::Minus => Some(ConstValue::Wide(a.wrapping_neg())),
-                        _ => None,
-                    },
-                    ConstValue::SymbolicArray(..)
-                    | ConstValue::Record(..)
-                    | ConstValue::RecordArray(..)
-                    | ConstValue::Integer(_)
-                    | ConstValue::Bytes(_)
-                    | ConstValue::Array(..)
-                    | ConstValue::Tag(..)
-                    | ConstValue::Scalar(..) => None,
-                })
-                .or_else(|| invalid(errors, *span, "invalid constant operand".into()))
+                crate::const_operators::unary(*op, *span, a, layout, errors, false)
             }
             Self::Bin(op, span, a, b) => {
-                let (a, b) = (a.eval(layout, errors), b.eval(layout, errors));
-                let composite = |v: &Option<ConstValue>| {
-                    matches!(
-                        v,
-                        Some(
-                            ConstValue::Record(..)
-                                | ConstValue::RecordArray(_)
-                                | ConstValue::Array(..)
-                                | ConstValue::Bytes(_)
-                        )
-                    )
-                };
-                if composite(&a) || composite(&b) {
-                    return crate::const_fn::evaluate(self, layout, errors);
-                }
-                let value = match (
-                    crate::const_arrays::numeric(a?),
-                    crate::const_arrays::numeric(b?),
-                ) {
-                    (ConstValue::Word(a), ConstValue::Word(b)) => {
-                        binary(*op, a, b).map(ConstValue::Word)
-                    }
-                    (ConstValue::Wide(a), ConstValue::Word(b)) => wide_binary(*op, a, u64::from(b)),
-                    (ConstValue::Word(a), ConstValue::Wide(b)) => wide_binary(*op, u64::from(a), b),
-                    (ConstValue::Wide(a), ConstValue::Wide(b)) => wide_binary(*op, a, b),
-                    _ => None,
-                };
-                value.or_else(|| {
-                    invalid(
-                        errors,
-                        *span,
-                        format!(
-                            "invalid constant operands to '{}'",
-                            op.terminal().unwrap_or_default()
-                        ),
-                    )
-                })
+                crate::const_operators::binary(self, (*op, *span, a, b), layout, errors, false)
             }
         }
     }
 }
 
-fn invalid(errors: &mut Vec<Diagnostic>, span: Span, message: String) -> Option<ConstValue> {
+pub(crate) fn invalid(
+    errors: &mut Vec<Diagnostic>,
+    span: Span,
+    message: String,
+) -> Option<ConstValue> {
     errors.push(Diagnostic::new(Code::InvalidConst, span, message));
     None
 }

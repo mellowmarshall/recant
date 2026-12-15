@@ -79,6 +79,64 @@ fn main() {
 }
 ";
 
+const NARROW: &str = "edition \"2027\"
+const fn h(a: u8, b: u8) -> u8 {
+  (a + b) / 2
+}
+const fn sh(a: i8, b: i8) -> i8 {
+  (a + b) /$ 2
+}
+const fn shl(a: u8) -> u8 {
+  (a << 4) >> 4
+}
+const fn lt(a: u8, b: u8) -> bool {
+  (a + b) < a
+}
+const fn neg(a: i16) -> i16 {
+  -a >>$ 15
+}
+const fn keep(a: u8, b: u8) -> u8 {
+  let mut t: u8 = a
+  t += b
+  t / 2
+}
+const A: u8 = 250
+const B: u8 = 10
+const I: i8 = 120
+const K: u8 = h(250, 10)
+const S: i8 = sh(120, 10)
+const L: u8 = shl(200)
+const C: bool = lt(250, 10)
+const N: i16 = neg(-32768)
+const T: u8 = keep(250, 10)
+const KA: u8 = (A + B) / 2
+const SI: i8 = (I + 10) /$ 2
+const P = (A + B) / 2
+const Q: bool = (A + B) < A
+x: u8
+y: i8
+z: u8
+k: bool
+n: i16
+t: u8
+ka: u8
+si: i8
+p: u32
+q: bool
+fn main() {
+  x += K
+  y += S
+  z += L
+  k ^= C
+  n += N
+  t += T
+  ka += KA
+  si += SI
+  p += P
+  q ^= Q
+}
+";
+
 #[test]
 fn stage1_c_matches_recant_run_on_const_fn_programs_forward_and_backward() {
     let file = Temp::with("const_fn.rc", PROGRAM);
@@ -90,6 +148,27 @@ fn stage1_c_matches_recant_run_on_const_fn_programs_forward_and_backward() {
         "5,4294967295,65535,1,2,0",
         "17,3,9,4294967295,7,0",
     ] {
+        let got = exec(n.bin.path(), &["--store", store]);
+        assert_eq!(got, (Some(0), rust_run(path, store, false)), "{store}");
+        let end = got.1.trim_matches(['[', ']']).replace(", ", ",");
+        let back = exec(n.bin.path(), &["--backward", "--store", &end]);
+        assert_eq!(back, (Some(0), rust_run(path, &end, true)), "{end}");
+    }
+}
+
+#[test]
+fn stage1_c_wraps_narrow_const_fn_and_typed_const_results_as_recant_run_does() {
+    let file = Temp::with("narrow_const.rc", NARROW);
+    let part = emitted(file.path()).expect("stage 1 accepts the program");
+    let n = native(&part);
+    let path = file.path().to_str().expect("path");
+    let zero = "0,0,0,0,0,0,0,0,0,0";
+    let want = rust_run(path, zero, false);
+    assert_eq!(
+        want,
+        "[2, 4294967233, 8, 1, 4294967295, 2, 2, 4294967233, 2, 1]"
+    );
+    for store in [zero, "1,2,3,0,4,5,6,7,8,0"] {
         let got = exec(n.bin.path(), &["--store", store]);
         assert_eq!(got, (Some(0), rust_run(path, store, false)), "{store}");
         let end = got.1.trim_matches(['[', ']']).replace(", ", ",");
@@ -214,6 +293,11 @@ fn stage1_refuses_const_fn_and_bound_errors_where_the_rust_compiler_does() {
         format!("{E}y\nfn main() {{\n  for i in 0..(@1 << (2 < 3)) {{ y += 1 }}\n}}\n"),
         format!("{E}y\nfn main() {{\n  for i in 0..(@4 / (2 < 3)) {{ y += 1 }}\n}}\n"),
         format!("{E}y\nfn main() {{\n  for i in 0..(@(2 < 3) / 1) {{ y += 1 }}\n}}\n"),
+        format!("{E}const A: u8 = 250\nconst K = A @+ 1000\nx: u32\nfn main() {{\n  x += K\n}}\n"),
+        format!(
+            "{E}const A: i8 = -128\nconst B: i8 = -1\nconst K = A @/$ B\nx: u32\nfn main() {{\n  x += K\n}}\n"
+        ),
+        format!("{E}const A: u8 = 1\nconst K = A @<< 8\nx: u32\nfn main() {{\n  x += K\n}}\n"),
     ];
     for case in &cases {
         let (src, at) = marked(case);

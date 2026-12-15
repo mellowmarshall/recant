@@ -30,8 +30,8 @@ impl Reader<'_> {
             return self.legacy_for(s, body, index, span);
         };
         let (lo, hi, constant, bounds, index_ty) = {
-            let lower = self.read_value(low, None)?;
-            let upper = self.read_value(high, None)?;
+            let lower = crate::narrow_wrap::wrap(self.read_value(low, None)?)?;
+            let upper = crate::narrow_wrap::wrap(self.read_value(high, None)?)?;
             let constant = if modifiers.stride.is_some() && lower.hi.is_none() && upper.hi.is_none()
             {
                 crate::const_array_loops::constant(&lower.lo)

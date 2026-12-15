@@ -16,7 +16,8 @@
 //! ([`CORNER_SETS`], named by [`set_name`]) takes E_cell, D and the held
 //! bits from that corner's datapath runs; η, r, the memory class and E_CMOS
 //! have no run at the corner, so they stay the TT 25 °C values, each [I]
-//! ([`CORNER_ASSUMPTIONS`]). The gate is per pick and corner
+//! ([`CORNER_ASSUMPTIONS`]). Those runs use the corner device card with the
+//! SRAM Vt shift fitted at TT 25 °C, also [I] (#2098). The gate is per pick and corner
 //! ([`gate_closed`]): closed at 10 MHz TT 25 °C only, so a corner set is
 //! UNCALIBRATED with `gate-open`.
 //!
@@ -80,7 +81,7 @@ pub const CORNER_SETS: [(f64, Corner<'static>, &str); 2] = [
 
 /// The [I] inputs a set at a corner other than TT 25 °C adds: name and
 /// source.
-pub const CORNER_ASSUMPTIONS: [(&str, &str); 2] = [
+pub const CORNER_ASSUMPTIONS: [(&str, &str); 3] = [
     (
         "corner-r-tt",
         "r (C_T·V² per delivered energy) of the #18 bank at TT 25 °C (model/bank_eta.tsv): TT value, no run at this corner",
@@ -88,6 +89,10 @@ pub const CORNER_ASSUMPTIONS: [(&str, &str); 2] = [
     (
         "corner-cmos-tt",
         "E_CMOS of Baseline A at TT 25 °C (#22, the #960 run): TT value, no run at this corner",
+    ),
+    (
+        "corner-sram-vt-tt",
+        "the datapath runs at this corner use the corner device card with the SRAM Vt shift fitted at TT 25 °C: the run cache has an SRAM shift at TT only (LVT at TT, SS and FF), so E_cell and D are not a full corner characterisation (#2098)",
     ),
 ];
 
@@ -471,18 +476,19 @@ pub fn omitted(p: &Pick, hz: f64, corner: Corner, held: &[(String, String)]) -> 
     let (c, t) = corner;
     let corners = match (corner == TYPICAL, corner_sets(hz).as_slice()) {
         (true, []) => format!(
-            "every corner but TT 25 °C (at SS 125 °C E_cell is {lo:.1}..{hi:.1}x; no set at this pick)"
+            "every corner but TT 25 °C (at SS 125 °C E_cell is {lo:.2}..{hi:.2}x; no set at this pick)"
         ),
         (true, [set]) => format!(
-            "every corner but TT 25 °C (at SS 125 °C E_cell is {lo:.1}..{hi:.1}x: the set {set})"
+            "every corner but TT 25 °C (at SS 125 °C E_cell is {lo:.2}..{hi:.2}x: the set {set})"
         ),
         (true, sets) => format!(
-            "every corner but TT 25 °C (at SS 125 °C E_cell is {lo:.1}..{hi:.1}x; the corner sets {})",
+            "every corner but TT 25 °C (at SS 125 °C E_cell is {lo:.2}..{hi:.2}x; the corner sets {})",
             listed(sets)
         ),
         (false, _) => format!(
             "every corner but {c} {t} °C, and this corner's effect on eta, r, the memory class and E_CMOS (TT 25 °C values here, [I]; \
-             at {c} {t} °C E_cell is {:.2}..{:.2}x TT 25 °C's)",
+             at {c} {t} °C E_cell is {:.2}..{:.2}x TT 25 °C's) and on the SRAM Vt shift (the TT 25 °C fit in this corner's runs, \
+             [I], assume corner-sram-vt-tt)",
             p.ratio.0, p.ratio.1
         ),
     };
@@ -497,9 +503,11 @@ pub fn stage2(i: &Inputs, hz: f64, corner: Corner, name: &str) -> Result<String,
     let p = pick(i, hz, corner)?;
     let mhz = hz / 1e6;
     let typical = corner == TYPICAL;
-    let (tt, cmos_tt, eta_tag, eta_tt) = match typical {
-        true => ("", "", "SIM on I", ""),
+    let (sram, sram_d, tt, cmos_tt, eta_tag, eta_tt) = match typical {
+        true => ("", "", "", "", "SIM on I", ""),
         false => (
+            " with the SRAM Vt shift fitted at TT 25 °C (assume corner-sram-vt-tt)",
+            "; SRAM Vt shift fitted at TT 25 °C: assume corner-sram-vt-tt",
             "; r: TT value, no run at this corner (assume corner-r-tt)",
             "; TT value, no run at this corner (assume corner-cmos-tt)",
             "I",
@@ -551,11 +559,11 @@ pub fn stage2(i: &Inputs, hz: f64, corner: Corner, name: &str) -> Result<String,
          # crates/recant-energy/src/calibrate.rs states the composition; scripts/generate/all.sh regenerates this file.\n\
          # The format: crates/recant-energy/src/params.rs.\n\n\
          {}\n\n\
-         E_cell/E_CMOS  {}..{}  [SIM on I]  one PISA-T step at {mhz} MHz, {c} {t} °C: E_cell {} = slice {:.1} aJ (median wire) .. {:.1} aJ \
+         E_cell/E_CMOS  {}..{}  [SIM on I]  one PISA-T step at {mhz} MHz, {c} {t} °C{sram}: E_cell {} = slice {:.1} aJ (median wire) .. {:.1} aJ \
          (p90 wire; = median where the pick has none) per bit with copies x W {WORD_BITS} x L {WORD_LEVELS}/{SLICE_LEVELS} = {}; held bits {}..{} \
          x hold {:.1} aJ per bit per cycle = {} (#20 PR #294); over E_CMOS {:.2}..{:.2} pJ per RV32 instruction, the lowest and highest of \
          Baseline A's {} workloads (gated PicoRV32 at 500 MHz, #22, the #960 run{cmos_tt}); the low end divides the low E_cell by the high E_CMOS\n\n\
-         D/E_CMOS  {}..{}  [SIM on I]  the C_T·V² per step: clocks' delivered energy {} (#20 decks) x C_T·V² per delivered {:.3}..{:.3} \
+         D/E_CMOS  {}..{}  [SIM on I]  the C_T·V² per step: clocks' delivered energy {} (#20 decks{sram_d}) x C_T·V² per delivered {:.3}..{:.3} \
          (the #18 bank, PR #296, sized for 20 pF: assume bank-20pF{tt}) = {}; over the same E_CMOS\n\n\
          eta  {}  [{eta_tag}]  {eta_tt}the #18 bank at {mhz} MHz (PR #296, #142's basis): lowest locked run {} (Q models, alternating trace), \
          main gcd runs {}..{} (class-cost ends, driver efficiency 0.5..0.8 [I])\n\n\

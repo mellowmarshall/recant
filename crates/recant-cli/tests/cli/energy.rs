@@ -722,6 +722,7 @@ fn corner_set_energy(file: &str, name: &str) -> (Ends, ByEta) {
     for i in [
         "\"assume corner-r-tt\"",
         "\"assume corner-cmos-tt\"",
+        "\"assume corner-sram-vt-tt\"",
         "{\"name\":\"eta\",\"tag\":\"I\"}",
     ] {
         assert!(c.contains(i), "{i}: {c}");
@@ -749,7 +750,7 @@ fn corner_set_energy(file: &str, name: &str) -> (Ends, ByEta) {
     let label = format!("label: UNCALIBRATED ({name}, assumed inputs; gate open); [I]: eta, ");
     assert!(text.contains(&label), "{text}");
     assert!(
-        text.contains("assume corner-r-tt, assume corner-cmos-tt"),
+        text.contains("assume corner-r-tt, assume corner-cmos-tt, assume corner-sram-vt-tt"),
         "{text}"
     );
     (ratio, by_eta)

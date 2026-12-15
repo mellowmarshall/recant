@@ -104,12 +104,16 @@ fn stage1_runs_recursion_through_parameter_homes_like_recant_run() {
     let flip = "n x y\nprocedure flip(c, u, v)\n  if c == 0 then\n    skip\n  else\n    u += c;\n    c -= 1;\n    call flip(c, v, u);\n    c += 1\n  fi c == 0\nprocedure main\n  call flip(n, x, y)\n";
     let pair = "n w\nstruct Pair { a, b }\nstruct Pair g\nprocedure walk(k, struct Pair s)\n  if k == 0 then\n    skip\n  else\n    s.a += k;\n    s.b += s.a;\n    k -= 1;\n    call walk(k, s);\n    k += 1\n  fi k == 0\nprocedure main\n  call walk(n, g);\n  w += g.b\n";
     let pingpong = "n e o\nprocedure ping(p, ev, od)\n  if p == 0 then\n    skip\n  else\n    p -= 1;\n    call pong(p, od, ev);\n    p += 1;\n    ev += p\n  fi p == 0\nprocedure pong(r, od, ev)\n  if r == 0 then\n    skip\n  else\n    r -= 1;\n    call ping(r, ev, od);\n    r += 1;\n    od += 2 * r\n  fi r == 0\nprocedure outer(t, u, v)\n  uncall ping(t, u, v)\nprocedure main\n  call ping(n, e, o);\n  call outer(n, o, e)\n";
+    let down = "n a\nprocedure down(k)\n  if k == 0 then\n    skip\n  else\n    k -= 1;\n    call down(k);\n    k += 1;\n    a += 1\n  fi k == 0\nprocedure main\n  call down(n)\n";
+    let mutual = "n a\nprocedure q(k)\n  if k == 0 then\n    skip\n  else\n    k -= 1;\n    a += 1;\n    call s(k);\n    k += 1\n  fi k == 0\nprocedure s(d)\n  call q(d)\nprocedure main\n  call q(n)\n";
     let unreached = "n a b\nstruct Pair { u, w }\nstruct Pair g\nprocedure p0(struct Pair s)\n  if n == 0 then\n    skip\n  else\n    n -= 1;\n    local k = n do\n      call p0(s)\n    delocal k = n;\n    n += 1\n  fi n == 0\nprocedure p1(x)\n  x += n\nprocedure main\n  call p1(a);\n  b += a\n";
     for (src, globals) in [
         (tri, 3),
         (flip, 3),
         (pair, 4),
         (pingpong, 3),
+        (down, 2),
+        (mutual, 2),
         (unreached, 5),
     ] {
         let (forward, backward) = runs_match(src, globals);

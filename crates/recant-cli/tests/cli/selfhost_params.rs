@@ -263,19 +263,3 @@ fn stage1_accepts_the_parameter_neighbours_the_rust_compiler_accepts() {
         );
     }
 }
-
-#[test]
-fn stage1_refuses_recursion_through_parameters_that_rust_gives_homes() {
-    let fi = "  fi k == 0\n";
-    let down = format!(
-        "n a\nprocedure down(k)\n  if k == 0 then\n    skip\n  else\n    k -= 1;\n    @call down(k);\n    k += 1;\n    a += 1\n{fi}procedure main\n  call down(n)\n"
-    );
-    let mutual = format!(
-        "n a\nprocedure q(k)\n  if k == 0 then\n    skip\n  else\n    k -= 1;\n    a += 1;\n    @call s(k);\n    k += 1\n{fi}procedure s(d)\n  call q(d)\nprocedure main\n  call q(n)\n"
-    );
-    for case in [&down, &mutual] {
-        let (src, at) = marked(case);
-        assert_eq!(refused_at(&src), Some(at), "{src}");
-        assert_eq!(first_diagnostic(&src), None, "{src}");
-    }
-}

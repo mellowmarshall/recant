@@ -7,7 +7,7 @@ const E: &str = "edition \"2027\"\n";
 const A: &str = "const A: [u32; 4] = [3, 5, 7, 11]\nconst N = 2\nstruct P { x: u32, y: u32 }\n";
 const MAIN: &str = "out: u32\nfn main() {\n  out += 1\n}\n";
 
-fn refuse_all(cases: &[String]) {
+pub(crate) fn refuse_all(cases: &[String]) {
     let mut bad = Vec::new();
     for case in cases {
         let (src, at) = marked(case);
@@ -19,7 +19,7 @@ fn refuse_all(cases: &[String]) {
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
-fn accept_all(cases: &[String]) {
+pub(crate) fn accept_all(cases: &[String]) {
     for src in cases {
         let f = Temp::with("accepted.rc", src);
         let checked = recant(&["check".as_ref(), f.path().as_os_str()]);

@@ -55,8 +55,16 @@ procedure pparams
     call pborrow;
     nbm[sq] ^= mbc;
     burn mbc;
+    pqa ^= cur == T_ARRAY;
+    if pqa then
+      call advance
+    fi pqa;
     call ptype;
     vfk ^= cur == T_STRUCT;
+    if vfk && pqa then
+      rt ^= zlp2 + modern * (pp - zlp2);
+      call refuse_at
+    fi vfk && pqa;
     if vfk then
       call advance;
       if cur != C_NAME then
@@ -73,9 +81,13 @@ procedure pparams
     fi cur != C_NAME;
     nk[sq] ^= N_NAME;
     nt[sq] ^= pp;
+    call advance;
+    if pqa then
+      call parrsz
+    fi pqa;
+    burn pqa;
     sn <=> sq;
     call plink;
-    call advance;
     zr += 1
   loop
     call advance
@@ -90,6 +102,22 @@ procedure pparams
   res ^= zh;
   burn zh;
   burn zt
+
+procedure parrsz
+  nk[sq] ^= N_NAME ^ N_IDX;
+  vre ^= zlp2 + 1;
+  want ^= T_LB;
+  vcm ^= 1;
+  pcw ^= 1;
+  call pexpect_expr;
+  burn vcm;
+  burn pcw;
+  na[sq] ^= res;
+  burn res;
+  want ^= T_RB;
+  call expect;
+  burn want;
+  burn vre
 
 procedure pborrow
   mba ^= cur == T_AMP;

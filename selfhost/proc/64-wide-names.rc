@@ -101,7 +101,9 @@ procedure x6parw
     loop
       x6n += 1;
       x6x ^= ny[x6d];
-      x6ep += x6x == 5 || x6x == 9;
+      apk ^= nk[x6d];
+      x6ep += (x6x == 5 || x6x == 9) && apk != N_IDX;
+      burn apk;
       burn x6x;
       x6z ^= nx[x6d];
       burn x6d;

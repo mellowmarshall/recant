@@ -439,4 +439,8 @@ procedure resolve
   call wtokens;
   call rframes;
   call pchecks;
-  call tflush
+  call tflush;
+  if jgunu != 0 then
+    rfo ^= jgunu;
+    call refuse
+  fi jgunu != 0

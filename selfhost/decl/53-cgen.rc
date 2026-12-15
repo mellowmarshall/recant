@@ -11,6 +11,10 @@ const JG_D = 80
 
 array tsx[TOK_MAX]
 array tdm[TOK_MAX]
+array tkey[TOK_MAX]
+array jgds[JG_T]
+array jgos[JG_I]
+array jgol[JG_I]
 array jgps[JG_PR]
 array jgpe[JG_PR]
 array jgpt[JG_PR]
@@ -36,7 +40,7 @@ array jgfp[JG_D]
 array jgfe[JG_D]
 array jgfc[JG_D]
 
-pix pxo pwj pwd pwe zqn zqm zqa zqg zqb zqc zqd zqe zqn2 rfo rsx jgdm
+pix pxo pwj pwd pwe zqn zqm zqa zqg zqb zqc zqd zqe zqn2 rfo rsx rky jgdm jgunu
 jgany jgval jgexp jgi jgv jgv2 jgk jgnp jgnt jgnpl jghe jgq2 jga jgb jgq jgli jgtf jgz2 jgh jgpq jgat jgz3 jgv4 jgt2 jgk2 jgk3
 jgcc jgj jgan jgk4 jgng jgvv jgvv2 jgy3 jgy4 jgfd jgy5 jgk5 jgz4 jgfc2 jgz5 jgy6 jgy7 jgy8 jgy9 jgz6 jgid jgz7 jgt jgy10 jgk6 jgd2
 jgsp jgcb jgdv jgdn jgdw jgdl jgnm2 jgy11 jgk7 jgpw jgk12 jgy12 jgy13 jgy14 jgk8 jgd3 jgz8 jgz9 jgnv jgni jgd jgct

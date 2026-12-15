@@ -64,7 +64,7 @@ procedure jgsite3
   burn jgcc
 
 procedure jgsite
-  jgy19 ^= jgexp == 0;
+  jgy19 ^= jgexp == 0 && mbad == 0;
   if jgy19 then
     jgnm ^= jgcall + 1;
     jgv22 ^= tc[jgcall + 2];
@@ -124,9 +124,15 @@ procedure jgpop
   jget ^= (jgy24 != 0) * (jgy24 - 1);
   jgem ^= jgy24 != 0;
   jgei ^= jgfi[jgd - 1];
+  if jgy24 != 0 then
+    jgos[jgei] ^= mo
+  fi jgy24 != 0;
   call jgemit;
   if jgy24 != 0 then
-    jgac[jgy24 - 1] ^= 1
+    jgac[jgy24 - 1] ^= 1;
+    jgv ^= jgos[jgei];
+    jgol[jgei] ^= mo - jgv;
+    burn jgv
   fi jgy24 != 0;
   call jgfclr;
   jgd -= 1;
@@ -171,6 +177,7 @@ procedure jgdummy
   jget ^= jgpt[jgq3];
   jget -= 1;
   jgem ^= 2;
+  jgds[jget] ^= mo + 1;
   call jgemit;
   burn jgem;
   burn jget;
@@ -208,16 +215,46 @@ procedure jgunused
     skip
   loop
     jgv22 ^= jgtu[jgt2];
-    if jgv22 == 0 then
+    jgz3 ^= jgv22 == 0 && jgunu == 0;
+    if jgz3 then
       jgat ^= jgtp[jgt2];
       jgat += 1;
-      call jgvset;
+      jgunu ^= ts[jgat];
+      jgunu += 1;
       burn jgat
-    fi jgv22 == 0;
+    fi jgz3;
+    burn jgz3;
     burn jgv22;
     jgt2 += 1
   until jgt2 >= jgnt;
   burn jgt2
+
+procedure jgkey1
+  jgv22 ^= jgit[jgq3];
+  jgv22 -= 1;
+  jgv ^= jgds[jgv22];
+  burn jgv22;
+  jgv22 ^= jgos[jgq3];
+  jgv2 ^= jgol[jgq3];
+  from jgk == 0 do
+    skip
+  loop
+    tkey[jgv22 + jgk] ^= jgv + jgk;
+    jgk += 1
+  until jgk >= jgv2;
+  burn jgk;
+  burn jgv2;
+  burn jgv22;
+  burn jgv
+
+procedure jgkeys
+  from jgq3 == 0 do
+    skip
+  loop
+    call jgkey1;
+    jgq3 += 1
+  until jgq3 >= jgni;
+  burn jgq3
 
 procedure jgexpand
   jg1s ^= nsrc + 8;
@@ -227,6 +264,7 @@ procedure jgexpand
   call jgscan;
   call jgcheck;
   call jgall;
+  call jgkeys;
   if jgexp == 0 then
     call jgunused
   fi jgexp == 0;

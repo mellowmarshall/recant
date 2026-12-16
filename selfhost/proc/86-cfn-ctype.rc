@@ -73,6 +73,10 @@ procedure oyname
   burn oqi;
   if oyf2 != 0 then
     oyc ^= oyt[oyf2 - 1];
+    if oyc >= 16 then
+      rt ^= oye1;
+      call refuse_at
+    fi oyc >= 16;
     gwq ^= nph[oyen];
     call oypath;
     burn gwq

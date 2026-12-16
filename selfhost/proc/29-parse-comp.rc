@@ -22,9 +22,10 @@ procedure pccomp
   call pexpr;
   nc[ugx] ^= res;
   burn res;
-  if cur != T_DOTDOT then
+  if cur != T_DOTDOT && cur != T_DOTEQ then
     call refuse
-  fi cur != T_DOTDOT;
+  fi cur != T_DOTDOT && cur != T_DOTEQ;
+  nb[ugx] ^= cur == T_DOTEQ;
   call advance;
   call pexpr;
   nd[ugx] ^= res;

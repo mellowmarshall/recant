@@ -93,7 +93,18 @@ procedure pfparam
   want ^= T_COLON;
   call expect;
   burn want;
-  call pftype;
+  uxa ^= cur == T_LB;
+  if uxa then
+    uxb ^= nc[opar];
+    if uxb != 0 then
+      call refuse
+    fi uxb != 0;
+    burn uxb;
+    call pfatype
+  else
+    call pftype
+  fi uxa;
+  burn uxa;
   ny[opar] ^= oty;
   burn oty;
   if oph == 0 then

@@ -33,6 +33,9 @@ procedure oychk
     burn oyz;
     oyc ^= ny[oyx];
     oyc += 1;
+    uxd ^= nd[oyx];
+    oyc += 16 * (uxd != 0);
+    burn uxd;
     oqm ^= nc[oyx];
     call oypush;
     oyz ^= nx[oyx];

@@ -56,7 +56,11 @@ procedure xreduce_to
   burn rn
 
 procedure xarg
-  xa ^= (cur == T_LP) + 2 * (cur == T_NOT || cur == T_TILDE || cur == T_MINUS) + 3 * (cur == C_NAME || cur == C_NUM || (cur == T_M && qcm != 0)) + 4 * (cur == T_OLD && qcm != 0) + 5 * (cur >= T_LANE0 && cur < T_LANE0 + 6 && modern == 0);
+  uxf ^= ocf[pdep];
+  uxp ^= tc[pp - (pp != 0)];
+  xa ^= (cur == T_LP) + 2 * (cur == T_NOT || cur == T_TILDE || cur == T_MINUS) + 3 * (cur == C_NAME || cur == C_NUM || (cur == T_M && qcm != 0)) + 4 * (cur == T_OLD && qcm != 0) + 5 * (cur >= T_LANE0 && cur < T_LANE0 + 6 && modern == 0) + 6 * (cur == T_LB && modern != 0 && pdep != 0 && uxf != 0 && (uxp == T_LP || uxp == T_COMMA));
+  burn uxp;
+  burn uxf;
   lim ^= !(osp + 1 < STK_MAX && vsp + 1 < STK_MAX);
   if lim then
     call refuse
@@ -152,6 +156,9 @@ procedure xarg
   if xa == 5 then
     call xlane
   fi xa == 5;
+  if xa == 6 then
+    call xalit
+  fi xa == 6;
   burn xa
 
 procedure xplace

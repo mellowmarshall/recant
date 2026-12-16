@@ -458,6 +458,7 @@ procedure resolve
     call klink
   fi kmnu != 0;
   call ofnreg;
+  call r2calls;
   call ofncheck;
   odef ^= 1;
   call rdecls;

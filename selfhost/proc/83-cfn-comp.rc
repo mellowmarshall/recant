@@ -13,9 +13,27 @@ procedure ocmpx
     call opex;
     burn opn2
   else
-    oet ^= oxt;
-    call ofail1;
-    burn oet
+    agc ^= nw[ozn];
+    if agc == 0 then
+      agx ^= na[ozn];
+      from agn == 0 do
+        skip
+      loop
+        agn += 1;
+        opn2 ^= agx;
+        call opex;
+        burn opn2;
+        agk ^= nel[agx];
+        burn agx;
+        agx <=> agk
+      until agx == 0;
+      burn agn
+    else
+      oet ^= oxt;
+      call ofail1;
+      burn oet
+    fi agc == 0;
+    burn agc
   fi agy != 0;
   burn agy
 
@@ -45,6 +63,17 @@ procedure ocmp0
   call oint96;
   call ointz;
   call oswapab;
+  oxv ^= nb[ozn];
+  o9c ^= o9l;
+  o9l += oxv;
+  o9d ^= o9l < o9c;
+  burn o9c;
+  o9h += o9d;
+  o9c ^= o9d && o9h == 0;
+  o9x += o9c;
+  burn o9c;
+  burn o9d;
+  burn oxv;
   call orem96;
   agc ^= ny[ozn];
   agw ^= cqm[agc - 1];
@@ -88,7 +117,9 @@ procedure ocmp1
     agy ^= na[ozn];
     agk ^= nk[agy];
     agc ^= ny[ozn];
-    agb ^= agk == N_ALIT && agc >= cqn;
+    agw ^= nw[agy];
+    agb ^= agk == N_ALIT && (agc >= cqn || agw == 0);
+    burn agw;
     if agb then
       call ofail1
     fi agb;

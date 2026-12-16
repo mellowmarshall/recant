@@ -6,7 +6,11 @@ procedure oidx0
   agk ^= ikind[agi];
   agd ^= ivh[agi];
   agp ^= nph[ozn];
-  agg ^= ofd == 0 && agk == K_CARR && agd == 1 && agp == 0 && agi != rid;
+  agw ^= ofd - (ofd != 0);
+  agl ^= oln2[agw];
+  burn agw;
+  agg ^= (ofd == 0 && agk == K_CARR && agd == 1 && agp == 0 && agi != rid) || (ofd != 0 && agl != 0 && agp == 0);
+  burn agl;
   if agg then
     own ^= ozn;
     owz ^= 2;
@@ -28,7 +32,21 @@ procedure oidx0
 
 procedure oidx1
   agi ^= tid[oet];
+  oqi ^= agi;
+  call olook;
+  burn oqi;
   call ointa;
+  if ofd != 0 then
+    call oidxl
+  else
+    call oidxt
+  fi ofd != 0;
+  burn ofd;
+  call ointz;
+  call oclra;
+  burn agi
+
+procedure oidxt
   agn ^= ilen[agi];
   agb ^= oak == 2 || ong || omh != 0 || oml >= agn;
   if agb then
@@ -41,10 +59,22 @@ procedure oidx1
   orh ^= cth[agx];
   burn agx;
   burn agb;
-  burn agn;
-  call ointz;
-  call oclra;
-  burn agi
+  burn agn
+
+procedure oidxl
+  agn ^= oln2[ofd - 1];
+  agb ^= oak == 2 || ong || omh != 0 || oml >= agn;
+  if agb then
+    call ofail1
+  fi agb;
+  agx ^= ofd - 1;
+  agx += (agb == 0) * oml;
+  ork ^= olk[agx];
+  orl ^= oll[agx];
+  orh ^= olh[agx];
+  burn agx;
+  burn agb;
+  burn agn
 
 procedure oyidx
   uix ^= tid[oye1];
@@ -58,7 +88,11 @@ procedure oyidx
   uid ^= nct[uik];
   uip ^= nph[oyen];
   uiz ^= ny[uik];
-  uig ^= oyf2 == 0 && uik != 0 && uid == 2 && uib == 0 && uip == 0 && uiz != 0;
+  uiw ^= oyf2 - (oyf2 != 0);
+  uiy ^= oyt[uiw];
+  burn uiw;
+  uig ^= (oyf2 == 0 && uik != 0 && uid == 2 && uib == 0 && uip == 0 && uiz != 0) || (oyf2 != 0 && uiy >= 16 && uip == 0);
+  burn uiy;
   burn uiz;
   burn uib;
   if uig then
@@ -88,9 +122,18 @@ procedure oyidx1
   fi uib;
   burn uib;
   uix ^= tid[oye1];
-  uik ^= ocst[uix];
-  oyc ^= ny[uik];
-  oyc += 1;
-  burn uik;
+  oqi ^= uix;
+  call oylook;
+  burn oqi;
+  if oyf2 != 0 then
+    oyc ^= oyt[oyf2 - 1];
+    oyc -= 16
+  else
+    uik ^= ocst[uix];
+    oyc ^= ny[uik];
+    oyc += 1;
+    burn uik
+  fi oyf2 != 0;
+  burn oyf2;
   burn uix;
   call oypusht

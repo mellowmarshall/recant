@@ -1,0 +1,60 @@
+procedure ocshape
+  uap ^= na[ocf2];
+  uaa ^= na[ozn];
+  from uan == 0 do
+    skip
+  loop
+    uan += 1;
+    uad ^= nd[uap];
+    uak ^= nk[uaa];
+    uaw ^= nw[uaa];
+    uac ^= nd[uaa];
+    uab ^= (uad != 0 && (uak != N_ALIT || uaw != 0 || uac != uad)) || (uad == 0 && uak == N_ALIT);
+    uag ^= uab && uae == 0;
+    if uag then
+      uaz ^= nt[uaa];
+      uae ^= uaz + 1;
+      burn uaz
+    fi uag;
+    burn uag;
+    uat += uad + (uad == 0);
+    burn uab;
+    burn uac;
+    burn uaw;
+    burn uak;
+    burn uad;
+    uaz ^= nx[uap];
+    burn uap;
+    uap <=> uaz;
+    uaz ^= nx[uaa];
+    burn uaa;
+    uaa <=> uaz
+  until uap == 0;
+  burn uan;
+  burn uaa
+
+procedure obarr
+  from uam == 0 do
+    skip
+  loop
+    uax ^= oqv + uad - 1 - uam;
+    oak ^= ovk[uax];
+    oal ^= ovl[uax];
+    oah ^= ovh[uax];
+    burn uax;
+    oct ^= ny[oqp];
+    call ocoerce;
+    burn oct;
+    if uam == 0 then
+      oxv ^= nt[oqp];
+      oqi ^= tid[oxv];
+      burn oxv
+    fi uam == 0;
+    call olpush;
+    if uam == 0 then
+      oln2[olp - 1] ^= uad
+    fi uam == 0;
+    uam += 1
+  until uam == uad;
+  burn uam;
+  oqv += uad

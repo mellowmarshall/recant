@@ -121,6 +121,12 @@ procedure oyeleaf
   if oyek == N_IDX then
     call oyidx
   fi oyek == N_IDX;
+  if oyek == N_ALIT then
+    uxd ^= nd[oyen];
+    oyc ^= 1000 + uxd;
+    burn uxd;
+    call oypusht
+  fi oyek == N_ALIT;
   if oyek > N_CALL && oyek != N_CAST then
     rt ^= oye1;
     call refuse_at
@@ -220,7 +226,16 @@ procedure oyecall2
       oya ^= ny[oyz6];
       oya += 1;
       oyb ^= oxy[oyz7];
-      call oyexpect;
+      uxd ^= nd[oyz6];
+      uxq ^= (uxd != 0 && oyb != 1000 + uxd) || (uxd == 0 && oyb >= 1000);
+      if uxq then
+        call oyerr
+      fi uxq;
+      burn uxq;
+      if uxd == 0 then
+        call oyexpect
+      fi uxd == 0;
+      burn uxd;
       burn oya;
       burn oyb;
       oyz7 += 1;

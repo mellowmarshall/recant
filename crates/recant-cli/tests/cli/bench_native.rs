@@ -239,10 +239,10 @@ fn tier2_native_bench_corpus_stays_near_c() {
             "--json",
         ]);
         assert_eq!(r.code, Exit::Ok, "{rc}: {r:?}");
-        let cpu = ratio(&r.out, "cpu", "min");
+        let cpu = ratio(&r.out, "cpu", "median");
         assert!(
             cpu <= bound,
-            "{rc}: native/C CPU time {cpu} is over {bound}: {}",
+            "{rc}: native/C median CPU time {cpu} is over {bound}: {}",
             r.out
         );
     }

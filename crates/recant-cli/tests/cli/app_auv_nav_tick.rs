@@ -9,7 +9,7 @@
 //! saturate), then four ticks from set states: a prediction overflow with
 //! no measurement update (at 9 and -9 m/s, so both velocity signals
 //! saturate), a range-only update, an update with `S` not positive
-//! definite and an update overflow. One tick takes about 0.78
+//! definite and an update overflow. One tick takes about 0.77
 //! million PISA-T steps, so the runs are in Tier 2 through `recant run
 //! --steps`; a second Tier 2 test runs one tick with `--opt`. Each `recant
 //! check`, `doc`, `lint`, `cost` or `run` of the app analyses all of
@@ -41,6 +41,19 @@ const LIMITS: [&str; 6] = [
 ];
 /// The work records of the filter (`PrdW`, `UpdW`, `UpdP`) and their words.
 const WORK: [(&str, usize); 3] = [("pred_work", 467), ("upd_work", 968), ("upd_post", 608)];
+/// The other places that are zero between ticks and the values that
+/// `recant run --named` prints for each (a 64-bit value prints as one).
+const SCRATCH: [(&str, usize); 9] = [
+    ("fix", 2),
+    ("goal", 2),
+    ("pred_x", 4),
+    ("pred_p", 16),
+    ("pred_st", 1),
+    ("next_x", 4),
+    ("next_p", 16),
+    ("next_ctl", 12),
+    ("upd", 2),
+];
 /// The bits that `main` erases by the word count (64-bit values count two
 /// words): `nav_x`, `nav_p`, `ctl`, `fix`, `goal`, `upd`, `pred_x`,
 /// `pred_p`, `pred_st` and the `WORK` records.
@@ -272,14 +285,9 @@ fn tick(
     for engine in ["mir", "emu"] {
         assert_eq!(committed(&out, engine), sent(want), "{opt:?}, {engine}");
     }
-    for name in [
-        "fix", "goal", "pred_x", "pred_p", "pred_st", "next_x", "next_p", "next_ctl", "upd",
-    ] {
-        assert!(ints(&out, name).iter().all(|&v| v == 0), "{name}: {out}");
-    }
-    for (name, words) in WORK {
+    for (name, words) in SCRATCH.into_iter().chain(WORK) {
         let v = ints(&out, name);
-        assert_eq!(v.len(), words, "{name}");
+        assert_eq!(v.len(), words, "{name}: {out}");
         assert!(v.iter().all(|&v| v == 0), "{name} is not zero");
     }
     State {
@@ -430,13 +438,8 @@ fn tier2_app_auv_nav_tick_is_canonical_documented_and_erases_only_the_replaced_s
         "{procedures:?}"
     );
     for (name, bits) in &procedures {
-        if name == "main" {
-            assert_eq!(*bits, BURN);
-        } else if name.starts_with("burn_") {
-            assert!(*bits > 0 && bits % 32 == 0, "{name}: {bits}");
-        } else {
-            assert_eq!(*bits, 0, "{name}");
-        }
+        let want = if name == "main" { BURN } else { 0 };
+        assert_eq!(*bits, want, "{name}");
     }
     let cost = recant(&["cost", app, "--json"]);
     let crossings = |io: &str| {

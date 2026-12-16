@@ -46,6 +46,7 @@ mod build_snapshot;
 mod build_stdin;
 mod build_v2;
 mod bulk_composite_ops;
+mod burn_composite;
 mod cert_trust;
 mod cgen;
 mod cgen_literal;

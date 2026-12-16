@@ -1,12 +1,13 @@
 use super::{Checked, Finding, Rule, idle_flow};
 use crate::exit::Exit;
 use crate::stages::fail;
+use recant_ast::ast::{MemOp, Stmt, StmtKind};
 use recant_ast::span::Span;
 use recant_energy::{Params, WORD_BITS, calibrate::PICKS};
 use recant_engine::ledger::null_stop_decision;
 use recant_engine::prices::{Prices, Tables};
 use recant_mir::{park, wf};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct Price {
     set: String,
@@ -47,6 +48,38 @@ fn price(p: &Params) -> Result<Option<Price>, String> {
     }))
 }
 
+/// The words that the composite `burn` statements of a body erase, and the
+/// spans of those statements. A statement is composite when it burns more
+/// than two words or burns through an exchange with data memory.
+fn composite_burns(body: &[Stmt]) -> (BTreeSet<&str>, BTreeSet<Span>) {
+    let mut sites: BTreeMap<Span, (BTreeSet<&str>, bool)> = BTreeMap::new();
+    let mut stack = vec![body];
+    while let Some(body) = stack.pop() {
+        for stmt in body {
+            match &stmt.kind {
+                StmtKind::Burn(x) => {
+                    sites.entry(stmt.span).or_default().0.insert(&x.text);
+                }
+                StmtKind::Mem {
+                    op: MemOp::Exch, ..
+                } => sites.entry(stmt.span).or_default().1 = true,
+                StmtKind::If { t, f, .. } => stack.extend([t.as_slice(), f.as_slice()]),
+                StmtKind::Loop { b, r, .. } => stack.extend([b.as_slice(), r.as_slice()]),
+                _ => {}
+            }
+        }
+    }
+    let mut erased = BTreeSet::new();
+    let mut erasures = BTreeSet::new();
+    for (span, (words, exchange)) in sites {
+        if words.len() > 2 || exchange && !words.is_empty() {
+            erasures.insert(span);
+            erased.extend(words);
+        }
+    }
+    (erased, erasures)
+}
+
 pub(super) fn find(checked: &Checked, price: &Price) -> Vec<Finding> {
     let Ok(mir) = wf::check(&checked.mir) else {
         return Vec::new();
@@ -63,16 +96,21 @@ pub(super) fn find(checked: &Checked, price: &Price) -> Vec<Finding> {
             continue;
         }
         let index = (i < checked.mir.procs.len()).then_some(i);
+        let ast = checked.ast.procs.iter().find(|p| p.name.text == proc.name);
+        let (erased, erasures) = ast.map(|p| composite_burns(&p.body)).unwrap_or_default();
         for idle in idle_flow::spans(proc, info, &sums, index, price.threshold) {
-            let block = &map[idle.block];
+            let body = &map[idle.block].body[idle.first..=idle.last];
             let mut start = usize::MAX;
             let mut end = 0usize;
-            for src in &block.body[idle.first..=idle.last] {
+            for src in body {
                 start = start.min(src.span.start);
                 end = end.max(src.span.end);
             }
             let span = Span::new(start, end);
             let var = &checked.mir.vars[idle.slot];
+            if erased.contains(var.as_str()) && body.iter().all(|s| erasures.contains(&s.span)) {
+                continue;
+            }
             if var.starts_with('$') || !seen.insert((span, var, idle.steps)) {
                 continue;
             }

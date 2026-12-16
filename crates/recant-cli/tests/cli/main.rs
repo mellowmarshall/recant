@@ -136,6 +136,7 @@ mod harness;
 mod harness_zero_burn;
 mod if_exit_payloads;
 mod impl_methods;
+mod import_identity;
 mod in_end;
 mod indexed_scalar_calls;
 mod init_manifest;

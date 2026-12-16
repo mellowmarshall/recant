@@ -329,9 +329,14 @@ fn transitive_alias_and_foreign_length_do_not_hint_invalid_types() {
         "{HEAD}import \"mid.rc\" as mid\nimport \"leaf.rc\" as lf\nconst MT = mid::FWD_T\nconst fn probe(v: u32) -> u32 {{\n  let ft = mid::FWD_T\n  let direct = lf::TA\n  v\n}}\n{TAIL}"
     );
     assert!(compiles(&text));
-    assert!(!compiles(&text.replacen(
+    assert!(compiles(&text.replacen(
         "let ft = mid::FWD_T",
         "let ft: (lf::Point, bool) = mid::FWD_T",
+        1,
+    )));
+    assert!(!compiles(&text.replacen(
+        "let ft = mid::FWD_T",
+        "let ft: (mid::leaf::Point, bool) = mid::FWD_T",
         1,
     )));
     let mut c = imported(&text);

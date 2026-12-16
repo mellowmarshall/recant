@@ -1,0 +1,6 @@
+const Q_CNZ = 177
+const Q_SEXT = 178
+
+array ncs[NODE_MAX]
+
+ncsk ncw2 ncsn nctn ncsx ncd nca nclt ncx ncy nck ncg ncz ecs ecr

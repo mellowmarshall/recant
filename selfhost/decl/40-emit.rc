@@ -105,8 +105,8 @@ const Q_M_ADD = 104
 const Q_M_SUB = 105
 const Q_M_MUL = 106
 const Q_LEAVE = 107
-const QW_MAX = 836
-const QS_MAX = 177
+const QW_MAX = 843
+const QS_MAX = 179
 
 array sw[QW_MAX]
 array so[QS_MAX]

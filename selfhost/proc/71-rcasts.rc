@@ -9,10 +9,11 @@ procedure xcbin
   sn <=> xcb
 
 procedure tcast
-  tdq ^= tda + 1;
   xct2 ^= ny[cn];
   xcw ^= xct2 == 5 || xct2 == 9;
-  xcs ^= ((ta == TY0 + 5 || ta == TY0 + 9) && (xcw || xct2 == 4 || xct2 == 8)) || (ta == TY0 + 4 && xcw);
+  call ncsrc;
+  tdq ^= tda + ncd;
+  xcs ^= ((ta == TY0 + 5 || ta == TY0 + 9) && (xcw || xct2 == 4 || xct2 == 8)) || ncsk != 0;
   k6e ^= k6p - 8;
   xck2 ^= k6s[k6e];
   k6e += 1;
@@ -36,7 +37,9 @@ procedure tcast
   burn xck2;
   tg ^= (ta == TE) * TE + (ta != TE) * (TY0 + xct2);
   nq[cn] ^= ta != TE && xcw;
+  call ncmark;
   call k6cast;
+  call ncdone;
   burn xcs;
   burn xcw;
   burn xct2
@@ -44,14 +47,23 @@ procedure tcast
 procedure k6cast
   k6e ^= k6p - 8;
   call k6at;
+  ncg ^= 6 * (ncw2 + (ncsn != 0) + (nctn != 0));
+  if ncg != 0 then
+    call k6grow
+  fi ncg != 0;
+  burn ncg;
   if xcw then
-    if ta == TY0 + 4 then
+    if ncsk != 0 && !ncsx then
       call k6lit
     else
-      k6e += 1;
-      call k6at;
-      k6e -= 1
-    fi ta == TY0 + 4
+      if ncsx then
+        call k6sext
+      else
+        k6e += 1;
+        call k6at;
+        k6e -= 1
+      fi ncsx
+    fi ncsk != 0 && !ncsx
   else
     call k6none
   fi xcw;
@@ -85,4 +97,5 @@ procedure init_rcasts
   ysuf[T_BOOL + 4] ^= Q_YRP;
   ypre[T_BOOL + 8] ^= Q_Y64;
   ymid[T_BOOL + 8] ^= Q_YADD;
-  ysuf[T_BOOL + 8] ^= Q_YRP
+  ysuf[T_BOOL + 8] ^= Q_YRP;
+  call init_ncasts

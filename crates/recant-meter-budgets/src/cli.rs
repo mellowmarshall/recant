@@ -360,4 +360,26 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Child, 13),
         ],
     ),
+    (
+        "tier2_stdlib_fir_q15_matches_recant_workloads_with_and_without_opt",
+        &[
+            (Emu, 84_000_000),
+            (Interp, 9_700_000),
+            (Query, 2_800_000),
+            (Egraph, 1_100_000),
+            (Parse, 97_000),
+            (Compile, 490_000),
+            (Child, 15),
+        ],
+    ),
+    (
+        "tier2_app_leak_locator_matches_recant_workloads_on_both_engines_with_and_without_opt",
+        &[
+            (Emu, 22_000_000),
+            (Interp, 2_500_000),
+            (Parse, 2_100_000),
+            (Compile, 2_100_000),
+            (Child, 14),
+        ],
+    ),
 ];

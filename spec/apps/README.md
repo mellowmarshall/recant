@@ -96,3 +96,97 @@ Everything between the two horizons is uncomputed, not burned. This doubles the 
 With these prices, the energy is almost all held state, paid for each cycle: the contexts, and the 44,288 data-bank bits of the samples, the FFT work, the record and the AEAD's state, MAC data and Poly1305 history. If the frame burned the 128 spectrum words and the 384 words of the kept FFT work instead of the undo of the FFT, it would erase 16,384 more bits (about 8 to 20 nJ at the price above). It would also have about 19 % fewer cycles, and thus less held-state energy. With these prices, the burn costs less than the uncompute.
 
 This app keeps the uncompute. This is exactly the recant-or-burn choice that the pebbler of #2008 (`--opt-pebble`) is built to price, for each value.
+
+## `leak_locator.rc`: acoustic leak locator (#2171)
+
+Two sensors sit on a buried water main, one at each side of a leak. The leak noise reaches the nearer sensor first, and the delay between the two signals gives the place of the leak. One run of `main` is one frame, a window of `N = 32` samples from each sensor, taken at the same instants:
+
+1. `in_exch` reads the 32 Q15 samples of sensor A, then the 32 of sensor B (`read_window`, once for each window). Each word must be a sign-extended Q15 value (`0..=0x7FFF` or `0xFFFF8000..=0xFFFFFFFF`); another word stops the frame with SAssert.
+2. `std/fir_q15.rc` `fir_q15_keep::<32, 13>` filters each window with the same band-pass FIR, bit-exact with `recant_workloads::fir::filter`. The 13 taps are a Hamming-window design from 0.05 to 0.25 of the sample rate (for example 200 Hz to 1 kHz at 4 kHz), scaled to gain 1 at 0.15: -7.1 dB at 0, -13 dB at 0.3, and below -45 dB from 0.4. The taps are symmetric, so both windows get the same delay of 6 samples and the lag does not change.
+3. `std/xcorr.rc` `xcorr_peak_keep::<32, 32>` correlates the filtered windows `a` and `b` in the direct form, bit-exact with `recant_workloads::xcorr::direct`, and gives the lag of the peak (`peak_lag`, the smallest lag on a tie). The lags are -31 to 31. A lag `D > 0` means that the noise reaches A `D` samples after B; `D < 0` means that it reaches A first. The #2132 ledger shows that the FFT form costs more at every size that `std/fft.rc` supports.
+4. `window_energy` gives the energy of each filtered window. `pack_record` writes the nine-word telemetry record (below).
+5. `frame_nonce` makes the nonce of the frame: `link_nonce` with `frame_seq` XORed into word 2.
+6. `std/aead.rc` `aead_seal::<1, 9>` seals the record with AEAD_CHACHA20_POLY1305 (RFC 8439). The additional data is empty.
+7. `out_commit` sends the nine ciphertext words, then the four tag words.
+
+Then `main` burns the 64 samples and adds 1 to `frame_seq`. At the end of a frame, the store is the start store with `frame_seq + 1`, so the next frame can start.
+
+| Record word | Contents |
+|---|---|
+| 0 | tag `0x00010020`: format 1, `N = 32` |
+| 1 | `frame_seq` |
+| 2 | peak lag, as a two's complement word |
+| 3, 4 | peak value `r[lag]`, the largest sum `sum a[n + lag] b[n]`, as a 64-bit two's complement value, low word first |
+| 5, 6 | energy of window A, `sum a[n]^2`, as a 64-bit unsigned value, low word first |
+| 7, 8 | energy of window B, `sum b[n]^2`, as a 64-bit unsigned value, low word first |
+
+Here `a` and `b` are the filtered windows. Each sum is exact: a product of two Q15 values is at most 2^30 in magnitude, so a sum of 32 products fits 36 bits. The receiver can thus compute the normalized correlation `r[lag] / sqrt(E_A E_B)`, which is 1 for two equal windows. The packet of a frame is thirteen words: the ciphertext of record words 0 to 8 (36 bytes), then the 16-byte tag as four little-endian words.
+
+A lag of `D` samples is a delay of `D / fs` at the sample rate `fs`. The place of the leak follows from it, the distance between the sensors and the speed of sound in the pipe; the receiver computes it, not the app. A window of 32 samples sees only delays of at most 31 samples. One frame correlates one window; a receiver can sum the correlation of many frames, but the record carries only the peak of one.
+
+### Key, nonce and tag
+
+These are as in `grid_phasor.rc` above. The key `device_key` is `secret` (Law L8), and `aead_seal` releases only the ciphertext and the tag, each word through one `declassify`. The nonce of frame `s` is `link_nonce` with `s` XORed into word 2, and the receiver opens frame `s` with the nonce of `s` (`std/aead.rc` `aead_open`), so a changed, replayed or reordered packet fails its tag. **One key seals at most 2^32 frames**: give the device a new key before `frame_seq` comes back to a number that the key sealed (at its wrap from 0xFFFFFFFF to 0, and at a restart, unless `frame_seq` survives it). `frame_seq` is only in the encrypted record, so a receiver that misses one packet must try the next few numbers, or the link must send `frame_seq` in clear as the additional data.
+
+### Run it
+
+```sh
+FRAME=$(python3 -c "import math; b = [round(16384 * math.sin(0.3 * math.pi * n)) if 8 <= n < 24 else 0 for n in range(32)]; a = [0] * 5 + b[:27]; print(','.join(str(v & 0xFFFFFFFF) for v in a + b))")
+LIMITS="--fuel 10000000 --budget 10000000 --steps 10000000"
+recant run spec/apps/leak_locator.rc --engine both --input "$FRAME" --set frame_seq=1 --named $LIMITS
+recant profile spec/apps/leak_locator.rc --core --input "$FRAME" --set frame_seq=1 $LIMITS
+recant profile spec/apps/leak_locator.rc --core --params crates/recant-energy/params/stage2_1mhz.params --input "$FRAME" --set frame_seq=1 $LIMITS
+cargo test -p recant-cli --test cli -- --ignored tier2_app_leak_locator
+```
+
+The frame is a burst of 16 samples of a tone at 0.15 of the sample rate on sensor B, and the same burst 5 samples later on sensor A, so the peak lag is 5. Set the key and the nonce with `--set device_key[0]=...` and `--set link_nonce[0]=...`. One frame is 1,995,974 PISA-T instructions. This is more than the 1,000,000 steps of `recant test`, so the frames run in the Tier 2 test with `--steps`. The test runs seven frames: a noise burst and its copy delayed by 6, -5 and 0 samples, a delayed copy with added noise, two windows with no common signal, a full-range random frame, and a delayed copy under a random key at frame number 0xFFFFFFFF. It checks the intended peak lag of each delayed frame in the reference, and each packet must be equal to `recant_workloads::aead::seal` of the reference record. Only the random frame also runs with `--opt`. Then a receiver that calls `aead_open` opens the packets of the first and the last frame on both engines: each gives `ok = 1` and the record, and gives `ok = 0` and a zero record when one ciphertext bit or one tag bit is changed. The Tier 1 tests check format, lint, docs, the `#[budget]` limits, the erased bits and I/O crossings of each procedure, and the Q15 range of the words of both windows.
+
+### Ledger of one frame
+
+`recant profile --core`, on the frame above. Energy is per frame, in µJ (low..high), at the three η of each set.
+
+| | 10 MHz (`stage2-10MHz`, CALIBRATED) | 1 MHz (`stage2-1MHz`, UNCALIBRATED) |
+|---|---|---|
+| Cycles | 9,979,876 | 9,979,876 |
+| Instructions retired | 1,995,974 | 1,995,974 |
+| Time per frame | 1.00 s | 9.98 s |
+| Frames per second, one context | 1.00 | 0.100 |
+| η | 0.9455, 0.977, 0.9836 | 0.9624, 0.9768, 0.9826 |
+| Core, all contexts held | 72.9..79.3, 33.9..36.6, 25.7..27.7 | 43.2..46.4, 30.4..32.3, 25.2..26.7 |
+| Core, idle contexts stopped | 26.7..29.6, 12.4..13.7, 9.4..10.4 | 16.0..17.4, 11.2..12.1, 9.3..10.0 |
+| Restated core, all held | 90.2..103.3, 41.7..47.7, 31.5..36.1 | 53.4..59.7, 37.3..41.3, 30.9..33.9 |
+| Data-bank bits | 31,680 | 31,680 |
+| Data banks (apart) | 326.9..351.5, 152.1..162.5, 115.5..122.9 | 194.2..206.5, 136.5..144.1, 113.3..119.0 |
+| IF, MEM (apart) | 0.64..1.60, 0.087..0.215 | 34.5..100.9, 4.6..13.6 |
+| Erased bits | 896 (28 words) | 896 (28 words) |
+| Erasure energy (apart) | 0.00042..0.00110 | 0.00042..0.00110 |
+
+Measured alone, in a program that runs only that step in the setup of a `with` (forward and undo): one window of `fir_q15_keep::<32, 13>` is 352,508 PISA-T instructions, so the two windows are about 35 % of the frame, and `xcorr_peak_keep::<32, 32>` is 791,470 (about 40 %). The rest, about 25 %, is the AEAD seal, the energies, the record, the I/O and the burn.
+
+**One core does about one frame per second at 10 MHz.** At a sample rate of 4 kHz, a window of 32 samples is 8 ms, so one core examines one window in 125. This is sufficient only if the leak noise does not change between the frames. The core has five contexts; if each runs its own frame, the limit is about five frames per second at 10 MHz. That figure is an estimate; the profile measures one context.
+
+The block FIR alone, `fir_q15::<N, K>` on random Q15 taps and samples (`recant profile` and `recant profile --core`, 10 MHz set):
+
+| `N`, `K` | R-MIR steps | PISA-T instructions | Core cycles |
+|---|---|---|---|
+| 16, 15 | 16,048 | 140,762 | 703,811 |
+| 5, 9 | 3,372 | 31,383 | 156,916 |
+| 8, 1 | 3,148 | 29,873 | 149,366 |
+| 16, 4 | 9,494 | 85,400 | 427,001 |
+| 32, 13 | 35,742 | 307,291 | 1,536,456 |
+| 32, 32 | 51,278 | 387,032 | 1,935,161 |
+
+`fir_q15` runs its sums forward and back in its own `with`, so each is two passes over the products. In a caller's `with`, `fir_q15_keep` does the same work with one pass in the setup and one in the undo.
+
+### Erased bits
+
+| Step | Procedure | Erased bits |
+|---|---|---|
+| Read the samples | `read_window`, `in_exch` | 0 |
+| FIR, correlation, energies, record, nonce, AEAD seal | the `with` setup of `frame` | 0 |
+| Commit thirteen words | `frame`, `out_commit` | 0 |
+| Undo the setup | `frame` | 0 |
+| Burn the samples | `main` | 2048 by the word count (`#[budget(erased_bits <= 2 * N * 32)]`); 896 measured |
+| Next frame number | `main` | 0 |
+
+`recant cost` gives 0 erased bits for every procedure except `main`. The only burn is in `main`: it erases the 64 samples after the commit, as in `grid_phasor.rc`. The core counts 32 bits for each word that it erases, and a word that holds 0 erases nothing: the frame above has 36 zero samples, so it erases 28 words. Everything between the two horizons is uncomputed, not burned.

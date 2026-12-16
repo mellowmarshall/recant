@@ -1,0 +1,120 @@
+procedure ncsrc
+  ncx ^= na[cn];
+  ncy ^= nk[ncx];
+  nck ^= nvh[ncx];
+  nclt ^= ta == TL && ncy == N_NUM && nck == 0;
+  burn nck;
+  burn ncy;
+  burn ncx;
+  ncsk ^= (ta == TP) + (ta >= TU && ta <= TU + 2) * 4 + (ta > TY0 && ta < TY0 + 9 && ta != TY0 + 5) * (ta - TY0) + nclt * 10;
+  burn nclt;
+  ncw2 ^= twa && (ncsk == 2 || ncsk == 3 || ncsk == 6 || ncsk == 7);
+  ncy ^= (ncsk == 1) + (ncsk == 2 || ncsk == 3 || ncsk == 6 || ncsk == 7) * ncsk;
+  nck ^= ncw2 && ((ncsk == 2 && (xct2 == 3 || xct2 == 7)) || (ncsk == 6 && xct2 == 7));
+  ncsn ^= (xct2 != 1 && !ncw2 && (xct2 == 4 || xct2 == 8 || xcw)) * ncy + (xct2 != 1 && !xcw && xct2 != 4 && xct2 != 8) * (ncsk == 1);
+  nctn ^= (ncsk != 0 && (xct2 == 1 || ((xct2 == 2 || xct2 == 3 || xct2 == 6 || xct2 == 7) && !nck))) * xct2;
+  ncsx ^= xcw && (ncsk == 6 || ncsk == 7 || ncsk == 8);
+  burn nck;
+  burn ncy;
+  nca ^= (ncsk != 10) * ((ncsn == 1) * 2 + (ncsn == 2 || ncsn == 3) + (ncsn == 6 || ncsn == 7) * 4 + (nctn == 1) * 2 + (nctn == 2 || nctn == 3) + (nctn == 6 || nctn == 7) * 4 + ncsx * 3);
+  ncd ^= (nca == 0) + nca + ncw2 * ((ncsk == 2 || ncsk == 3) + (ncsk == 6 || ncsk == 7) * 4);
+  burn nca
+
+procedure ncmark
+  ncz ^= ncs[cn];
+  ncs[cn] ^= ncz;
+  burn ncz;
+  ncs[cn] ^= (ta != TE) * (ncsn + 8 * nctn + 64 * ncsx)
+
+procedure ncdone
+  burn ncd;
+  burn ncsx;
+  burn nctn;
+  burn ncsn;
+  burn ncw2;
+  burn ncsk
+
+procedure k6grow
+  call k6pop;
+  k6rs += ncg;
+  burn k6rf;
+  burn k6rv;
+  call k6push
+
+procedure k6sext
+  ncz ^= k6p - 1;
+  k6rs ^= k6s[ncz];
+  burn ncz;
+  k6rs += 5;
+  call k6push
+
+procedure ecload
+  if rk == N_BIN && eop >= T_BOOL && eop < T_BOOL + 9 then
+    ecs ^= ncs[rnode]
+  fi rk == N_BIN && eop >= T_BOOL && eop < T_BOOL + 9
+
+procedure ecopen
+  call ecload;
+  if ecs >= 64 then
+    qs ^= Q_SEXT;
+    call cputs
+  fi ecs >= 64;
+  ecr ^= (ecs >> 3) & 7;
+  if ecr != 0 then
+    qs ^= Q_WP2 + (ecr >= 6);
+    call cputs
+  fi ecr != 0;
+  burn ecr;
+  ecr ^= ecs & 7;
+  if ecr != 0 then
+    qs ^= Q_WP2 + (ecr >= 6);
+    call cputs
+  fi ecr != 0;
+  burn ecr;
+  burn ecs
+
+procedure ecshut
+  if ecr != 0 then
+    qs ^= (ecr == 1) * Q_CNZ +(ecr != 1) * (Q_WU8 + (ecr == 3) + 2 * (ecr == 6) + 3 * (ecr == 7));
+    call cputs
+  fi ecr != 0;
+  burn ecr
+
+procedure ecclose
+  call ecload;
+  ecr ^= ecs & 7;
+  call ecshut;
+  ecr ^= (ecs >> 3) & 7;
+  call ecshut;
+  if ecs >= 64 then
+    qs ^= Q_RP;
+    call cputs
+  fi ecs >= 64;
+  burn ecs
+
+procedure init_ncasts
+  sl[177] ^= 6;
+  sw[836] ^= 0x29213d30;
+  sw[837] ^= 0x75290000;
+  sl[178] ^= 19;
+  sw[838] ^= 0x28696e74;
+  sw[839] ^= 0x36345f74;
+  sw[840] ^= 0x2928696e;
+  sw[841] ^= 0x7433325f;
+  sw[842] ^= 0x74292800;
+  ncx ^= T_BOOL;
+  call ncxtab;
+  ncx ^= T_BOOL + 1;
+  call ncxtab;
+  ncx ^= T_BOOL + 2;
+  call ncxtab;
+  ncx ^= T_BOOL + 5;
+  call ncxtab;
+  ncx ^= T_BOOL + 6;
+  call ncxtab
+
+procedure ncxtab
+  xpre[ncx] ^= Q_CAST;
+  xmid[ncx] ^= Q_M_ADD;
+  xsuf[ncx] ^= Q_RP;
+  burn ncx

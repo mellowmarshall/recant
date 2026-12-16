@@ -153,12 +153,14 @@ procedure eexpr
         qs ^= xpre[eop]
       fi x8y;
       call cputs;
+      call ecopen;
       rwq ^= 1;
       call eself;
       rwe ^= na[rnode];
       call rpush
     fi rph == 0;
     if rph == 1 && rk == N_BIN then
+      call ecclose;
       if x8y then
         qs ^= ymid[eop]
       else

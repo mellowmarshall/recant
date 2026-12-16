@@ -185,6 +185,52 @@ fn stage1_refuses_const_aggregate_errors_where_check_does() {
 }
 
 #[test]
+fn stage1_refuses_constant_out_of_bounds_indexes_and_shadowed_bindings_where_check_does() {
+    let main = "out: u32\nfn main() {\n  out += 1\n}\n";
+    let t = |body: &str| {
+        format!(
+            "{E}const T: [u32; 2] = [1, 2]\nconst K: u32 = 2\nconst fn s(i: u32) -> u32 {{\n{body}\n}}\n{main}"
+        )
+    };
+    let a =
+        |body: &str| format!("{E}const fn s(i: u32, a: [u32; 2]) -> u32 {{\n{body}\n}}\n{main}");
+    let dead = |read: &str| format!("  if i == 99 {{\n    return {read}\n  }}\n  7");
+    refuse_all(&[
+        t("  @T[2]"),
+        t("  @T[K]"),
+        t("  @T[1 + 1]"),
+        t("  @T[-1]"),
+        t("  @T[5 - 6]"),
+        t("  @T[(3 as u8)]"),
+        t("  let j: u32 = 5\n  @T[j]"),
+        t(&dead("@T[2]")),
+        t(
+            "  let mut x: u32 = 0\n  match i {\n    0 => {\n      x += @T[3]\n    },\n    _ => {\n      x += 1\n    },\n  }\n  x",
+        ),
+        a("  @a[2]"),
+        a("  @a[4294967296]"),
+        a(&dead("@a[2]")),
+        format!("{E}const M: [[u32; 2]; 2] = [[i for @i in 0..2] for i in 0..2]\n{main}"),
+        format!("{E}const M: [[u32; 2]; 2] = [[i * 10 for @i in 0..2] for i in 0..2]\n{main}"),
+        format!("{E}const M: [[u32; 2]; 2] = [[c for @r in 0..2] for r in 0..2]\n{main}"),
+    ]);
+    accept_all(&[
+        format!(
+            "{E}const T: [u32; 2] = [1, 2]\nconst K: u32 = 1\nconst fn s(i: u32) -> u32 {{\n  if i == 99 {{\n    return T[1] + T[K] + T[1 + 0] + T[(1 as u8)]\n  }}\n  T[0] + T[K - 1]\n}}\nconst X: u32 = s(0)\nout: u32\nfn main() {{\n  out += X\n}}\n"
+        ),
+        format!(
+            "{E}const fn s(i: u32, a: [u32; 3]) -> u32 {{\n  if i == 99 {{\n    return a[2]\n  }}\n  a[0] + a[1]\n}}\nconst X: u32 = s(0, [1, 2, 3])\nout: u32\nfn main() {{\n  out += X\n}}\n"
+        ),
+        format!(
+            "{E}const T: [u32; 3] = [1, 2, 3]\nconst fn s() -> u32 {{\n  let mut j: u32 = 0\n  let mut t: u32 = 0\n  while j < 3 {{\n    t += T[j]\n    j += 1\n  }}\n  t\n}}\nconst X: u32 = s()\nout: u32\nfn main() {{\n  out += X\n}}\n"
+        ),
+        format!(
+            "{E}const c: u32 = 7\nconst M: [[u32; 2]; 2] = [[c for c in 0..2] for r in 0..2]\nconst A: [u32; 2] = [r for r in 0..2]\nout: u32\nfn main() {{\n  out += M[1][1] + A[1]\n}}\n"
+        ),
+    ]);
+}
+
+#[test]
 fn stage1_keeps_accepting_the_const_aggregate_forms_it_builds() {
     let main = "out: u32\nfn main() {\n  out += X\n}\n";
     let c = |decls: &str| format!("{E}{decls}{main}");
@@ -262,6 +308,9 @@ fn stage1_refuses_valid_const_aggregate_forms_it_does_not_build() {
         ),
         format!(
             "{E}struct Point {{ x: u32, y: u32 }}\nconst fn point(x: u32, y: u32) -> @Point {{\n  Point {{ x, y }}\n}}\nconst P: Point = point(1, 2)\n{main}"
+        ),
+        format!(
+            "{E}const T: [u32; 2] = [1, 2]\nconst fn s(x: u32) -> u32 {{\n  let v: u32 = if x == 99 {{\n    @T[2]\n  }} else {{\n    1\n  }}\n  v\n}}\nconst X: u32 = s(0)\n{main}"
         ),
     ] {
         let (src, at) = marked(&case);

@@ -120,20 +120,48 @@ procedure oyidx1
   if uib then
     call oyerr
   fi uib;
-  burn uib;
   uix ^= tid[oye1];
   oqi ^= uix;
   call oylook;
   burn oqi;
   if oyf2 != 0 then
     oyc ^= oyt[oyf2 - 1];
-    oyc -= 16
+    uil ^= oyc >> 5;
+    oyc -= 16 + 32 * uil
   else
     uik ^= ocst[uix];
     oyc ^= ny[uik];
     oyc += 1;
+    burn uik;
+    uik ^= ikind[uix];
+    if uik == K_CARR then
+      uil ^= ilen[uix]
+    fi uik == K_CARR;
     burn uik
   fi oyf2 != 0;
   burn oyf2;
+  if uib == 0 then
+    call oyibnd
+  fi uib == 0;
+  burn uib;
+  burn uil;
   burn uix;
   call oypusht
+
+procedure oyibnd
+  uis <=> oyx0;
+  oyx0 ^= na[oyen];
+  call oyknown;
+  burn oyx0;
+  uis <=> oyx0;
+  if oykf then
+    call ointa;
+    uiv ^= ong || omh != 0 || (uil != 0 && oml >= uil);
+    if uiv then
+      call oyerr
+    fi uiv;
+    burn uiv;
+    call ointz;
+    call oclra
+  fi oykf;
+  burn oykf

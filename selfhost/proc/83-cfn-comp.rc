@@ -98,6 +98,19 @@ procedure ocmp0
 
 procedure ocmp1
   if ozc1 != 0 then
+    agh ^= nw[ozn];
+    oqi ^= tid[agh];
+    call olook;
+    burn oqi;
+    agb ^= ofd != 0;
+    burn ofd;
+    if agb then
+      oet <=> agh;
+      call ofail1;
+      oet <=> agh
+    fi agb;
+    burn agb;
+    burn agh;
     oet ^= nt[ozn];
     call ostep;
     own ^= ozn;

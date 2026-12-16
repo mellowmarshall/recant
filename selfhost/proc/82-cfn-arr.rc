@@ -34,9 +34,11 @@ procedure ocshape
   burn uaa
 
 procedure obarr
+  call ostep;
   from uam == 0 do
     skip
   loop
+    call ostep;
     uax ^= oqv + uad - 1 - uam;
     oak ^= ovk[uax];
     oal ^= ovl[uax];

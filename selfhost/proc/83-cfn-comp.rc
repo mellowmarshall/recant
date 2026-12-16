@@ -16,10 +16,12 @@ procedure ocmpx
     agc ^= nw[ozn];
     if agc == 0 then
       agx ^= na[ozn];
+      oet ^= oxt;
       from agn == 0 do
         skip
       loop
         agn += 1;
+        call ostep;
         opn2 ^= agx;
         call opex;
         burn opn2;
@@ -27,7 +29,8 @@ procedure ocmpx
         burn agx;
         agx <=> agk
       until agx == 0;
-      burn agn
+      burn agn;
+      burn oet
     else
       oet ^= oxt;
       call ofail1;

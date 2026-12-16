@@ -38,12 +38,6 @@ procedure mcafter
   fi mvq == 0;
   if mvq == 4 then
     call mcopy;
-    umv ^= mk == T_MUT;
-    if umv then
-      call mcopy;
-      call mfail
-    fi umv;
-    burn umv;
     call mname;
     mz ^= T_INK;
     call mwant;

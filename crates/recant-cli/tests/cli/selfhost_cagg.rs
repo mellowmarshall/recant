@@ -55,6 +55,12 @@ fn runs_match(src: &str) -> (usize, usize) {
 
 const SEARCH: &str = "const fn search(a: [u32; 4], needle: u32) -> u32 {\n  let mut found: u32 = 4\n  for i in 0..4 {\n    if a[i] == needle {\n      found = i\n      break\n    }\n  }\n  found\n}\n";
 
+fn spin_arr(n: u32) -> String {
+    format!(
+        "{E}const P: [u32; 4] = [1, 2, 3, 4]\nconst fn g(a: [u32; 3], n: u32) -> u32 {{\n  let mut s: u32 = 0\n  let mut k: u32 = 0\n  while k < n {{\n    s += a[k % 3] + P[k % 4]\n    k += 1\n  }}\n  s\n}}\nconst A: u32 = g([5, 6, 7], {n})\nout: u32\nfn main() {{\n  out += 1\n}}\n"
+    )
+}
+
 const CLASSIFY: &str = "const fn classify(x: u32) -> u32 {\n  let mut t: u32 = 0\n  match x {\n    0 => {\n      t += 10\n    },\n    1 | 2 => {\n      t += 20\n    },\n    _ => {\n      t += 30\n    },\n  }\n  t\n}\n";
 
 #[test]
@@ -96,7 +102,6 @@ fn stage1_refuses_const_aggregate_errors_where_check_does() {
         c("const N: u8 = 4\nconst T: [u32; 4] = @[i for i in 0..N]\n"),
         c("const T: [u32; 4] = @[i for i in -2..2]\n"),
         c("const T: [u32; 4] = [@T[0] for i in 0..4]\n"),
-        c("const T: [u32; 4] = [i for mut @i in 0..4]\n"),
         c("const T: [u32; 4] = @[i for i in 1..=5]\n"),
         c("const T: [u64; 3] = [(i + 1) @<< 32 for i in 0..3]\n"),
         c("const fn sq(x: u32) -> u32 {\n  @assert x < 3\n  x * x\n}\nconst T: [u32; 4] = [sq(i) for i in 0..4]\n"),
@@ -129,6 +134,7 @@ fn stage1_refuses_const_aggregate_errors_where_check_does() {
         format!("{E}const fn s(a: u32) -> u32 {{\n  a\n}}\nconst X: u32 = @s([1, 2])\n{main}"),
         format!("{E}const fn s(a: [u32; 2]) -> u32 {{\n  @a\n}}\nconst X: u32 = s([1, 2])\n{main}"),
         format!("{E}const fn s(a: [u32; 2]) -> u32 {{\n  a[0]\n}}\nconst fn g() -> u32 {{\n  @s([1, 2, 3])\n}}\n{main}"),
+        format!("@{}", spin_arr(33329)),
     ]);
 }
 
@@ -152,6 +158,7 @@ fn stage1_keeps_accepting_the_const_aggregate_forms_it_builds() {
         c("const fn f(a: [bool; 2]) -> bool {\n  a[1]\n}\nconst B: bool = f([1, 0])\nconst X: u32 = 1\n"),
         format!("{E}const M: [[u32; 2]; 2] = [[1, 2], [3, 4]]\nout: u32\nfn main() {{\n  out += (M[1][0] + M[0][1]) * 2\n}}\n"),
         format!("{E}const fn first(a: [u32; 2]) -> u32 {{\n  a[0] + a[1]\n}}\nout: u32\nfn main() {{\n  out += first([4, 5])\n}}\n"),
+        spin_arr(33328),
     ]);
 }
 

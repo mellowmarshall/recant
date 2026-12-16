@@ -469,11 +469,13 @@ One SHA-256 compression, `std/sha2.rc` `sha256_compress_ct`, is about 114,500 PI
 An autonomous underwater vehicle (or a drone) must know where it is and drive its thrusters to a setpoint. A beacon at a known position gives the range and the bearing to the vehicle. An extended Kalman filter (EKF) merges each fix with a constant-velocity model, and a cascaded PID controller for each axis changes the position error into a thrust command. One run of `main` is one control tick, bit-exact with `recant_workloads::auv_tick::AuvTick::tick`:
 
 1. `in_exch` reads four words: the range and the bearing into `fix`, and the position setpoint into `goal` (`read_tick`).
-2. `std/ekf_q16.rc` `ekf_q16_predict` predicts the filter state `nav_x` and the covariance `nav_p` with the transition `model_f` and the process noise `model_q`. Then `ekf_q16_update` merges the fix with the measurement noise `model_r` and the beacon position `beacon`. An error leaves the state unchanged, and the tick goes on.
+2. `std/ekf_q16.rc` `ekf_q16_predict_work` predicts the filter state `nav_x` and the covariance `nav_p` with the transition `model_f` and the process noise `model_q` into `pred_x`, `pred_p` and the status `pred_st`. Then `ekf_q16_update_work` merges the fix with the measurement noise `model_r` and the beacon position `beacon`. The two calls keep their forward work in `pred_work`, `upd_work` and `upd_post` and do not uncompute it (see below). An error leaves the state unchanged, and the tick goes on.
 3. For each axis (`axis::<0>`, `axis::<1>`), the position loop (`pos_cfg`) changes the setpoint and the position into a velocity setpoint, and the velocity loop (`vel_cfg`) changes that setpoint and the velocity into the thrust command. Each loop is one `std/pid_q15.rc` `pid_q15_step`, bit-exact with `recant_workloads::pid::PidQ15::step`.
 4. `out_commit` sends five words: the two thrust commands and three status words.
 
-Then `main` burns the previous filter and controller states, the input and the status words, and swaps the next states into place. At the end of a run, the store has the zero buffers again, so the next tick can start.
+Then `main` burns the previous filter and controller states, the input and the status words, the prediction outputs and the forward work of the filter, and swaps the next states into place. At the end of a run, the store has the zero buffers and the zero work records again, so the next tick can start.
+
+**Forward work and burns (#2190).** `ekf_q16_predict` and `ekf_q16_update` erase nothing, because each puts its forward work in the setup of a `with`: the arithmetic runs forward and then backward. The tick uses the forward-work forms `ekf_q16_predict_work` and `ekf_q16_update_work`. They do the same arithmetic one time (the same procedures `prd_fwd` and `upd_fwd`) and keep the forward work in records that the caller gives: `pred_work` (467 words), `upd_work` (968 words) and `upd_post` (608 words; a record has at most 1024 leaf fields). `tick` still erases nothing. After the commit, `main` burns these records and the prediction outputs. On Recant-Core a burned word costs about the energy of one to a few steps, and the uncompute runs cost about 1,060,000 steps. Thus one tick is 778,195 PISA-T steps, 58 % fewer than the 1,841,678 steps with the zero-erasure forms. The burns add 4,276 PISA-T steps and 0.014..0.036 µJ.
 
 | Input word | Contents |
 |---|---|
@@ -509,9 +511,9 @@ recant profile spec/apps/auv_nav_tick.rc --core --params crates/recant-energy/pa
 cargo test -p recant-cli --test cli -- --ignored tier2_app_auv_nav_tick
 ```
 
-The vehicle is at (18, 12) m at rest with `P = diag(4, 4, 1, 1)`. The model has a 1 s step, `Q = diag(0.01)`, `R = diag(0.25, 0.0001)`, and the beacon at the origin. The fix is the range and bearing of (20, 10) m from `recant_workloads::cordic::vector`, and the setpoint is (20, 10) m. The tick sends the thrust commands -13,496 and 11,824 (0xFFFFCB48 and 0x00002E30) with the status words 0, 0 and 2. One tick is 1,841,678 PISA-T steps with the final `HALT` (1,841,677 instructions retired, without it). This is less than the 2,000,000 steps of a `recant profile --core` run, and more than the 1,000,000 steps of `recant test`, so the runs are in the Tier 2 test through `recant run --steps`.
+The vehicle is at (18, 12) m at rest with `P = diag(4, 4, 1, 1)`. The model has a 1 s step, `Q = diag(0.01)`, `R = diag(0.25, 0.0001)`, and the beacon at the origin. The fix is the range and bearing of (20, 10) m from `recant_workloads::cordic::vector`, and the setpoint is (20, 10) m. The tick sends the thrust commands -13,496 and 11,824 (0xFFFFCB48 and 0x00002E30) with the status words 0, 0 and 2. One tick is 778,195 PISA-T steps with the final `HALT` (778,194 instructions retired, without it). The store is 2,696 words (2,491 variables and 205 words of local memory), well below the 32,767 words of PISA-T. Each `recant` call on the app analyses all of `std/ekf_q16.rc` and takes more than 10 s, so the runs are in the Tier 2 test through `recant run --steps`.
 
-The first Tier 2 test runs seven ticks on both engines. Three ticks are chained from the start above: each starts from the store that the previous Recant run left, and the third has the setpoint (200, -200) m, so both thrust commands saturate (32,767 and -32,768). Four more ticks reach each status: a prediction overflow (status 1, 0, 0) at 9 and -9 m/s, so both velocity signals saturate, an update with the range alone (0, 0, 1), an update whose `S` is not positive definite (0, 3, 0), and an update overflow (0, 1, 0). Each output and each next state must be equal to `AuvTick::tick`. A second Tier 2 test runs the first tick with `--opt`. Two more Tier 2 tests check lint, docs, the `#[budget]` limits, the erased bits and I/O crossings of each procedure, the stop on a nonzero `fix` or `goal` word before a tick (SAssert), and the stop on an input of fewer than four words (SIn). Each `recant` call on the app analyses all of `std/ekf_q16.rc` and takes more than 10 s, so the Tier 1 test checks only the format, the `BURN` constant, and that the source states each `#[budget]` limit one time.
+The first Tier 2 test runs seven ticks on both engines. Three ticks are chained from the start above: each starts from the store that the previous Recant run left, and the third has the setpoint (200, -200) m, so both thrust commands saturate (32,767 and -32,768). Four more ticks reach each status: a prediction overflow (status 1, 0, 0) at 9 and -9 m/s, so both velocity signals saturate, an update with the range alone (0, 0, 1), an update whose `S` is not positive definite (0, 3, 0), and an update overflow (0, 1, 0). Each output and each next state must be equal to `AuvTick::tick`, and after each tick every scratch word and every word of the work records must be zero. A second Tier 2 test runs the first tick with `--opt`. Two more Tier 2 tests check lint, docs, the `#[budget]` limits, the erased bits and I/O crossings of each procedure, the stop on a nonzero `fix` or `goal` word before a tick (SAssert), and the stop on an input of fewer than four words (SIn). Each `recant` call on the app analyses all of `std/ekf_q16.rc` and takes more than 10 s, so the Tier 1 test checks only the format, the `BURN` constant, and that the source states each `#[budget]` limit one time.
 
 ### Ledger of one tick
 
@@ -519,33 +521,37 @@ The first Tier 2 test runs seven ticks on both engines. Three ticks are chained 
 
 | | 10 MHz (`stage2-10MHz`, CALIBRATED) | 1 MHz (`stage2-1MHz`, UNCALIBRATED) |
 |---|---|---|
-| Cycles | 9,208,391 | 9,208,391 |
-| Instructions retired | 1,841,677 | 1,841,677 |
-| Time per tick | 0.92 s | 9.21 s |
-| Ticks per second, one context | 1.09 | 0.109 |
+| Cycles | 3,890,976 | 3,890,976 |
+| Instructions retired | 778,194 | 778,194 |
+| Time per tick | 0.39 s | 3.89 s |
+| Ticks per second, one context | 2.57 | 0.257 |
 | η | 0.9455, 0.977, 0.9836 | 0.9624, 0.9768, 0.9826 |
-| Core, all contexts held | 67.2..73.1, 31.2..33.8, 23.7..25.6 | 39.9..42.8, 28.0..29.8, 23.2..24.6 |
-| Core, idle contexts stopped | 24.6..27.3, 11.4..12.6, 8.7..9.6 | 14.7..16.0, 10.4..11.2, 8.6..9.2 |
-| Restated core, all held | 83.3..95.4, 38.5..44.0, 29.1..33.3 | 49.3..55.1, 34.5..38.1, 28.5..31.3 |
+| Core, all contexts held | 28.4..30.9, 13.2..14.3, 10.0..10.8 | 16.9..18.1, 11.8..12.6, 9.8..10.4 |
+| Core, idle contexts stopped | 10.4..11.6, 4.8..5.3, 3.7..4.0 | 6.2..6.8, 4.4..4.7, 3.6..3.9 |
+| Restated core, all held | 35.2..40.3, 16.3..18.6, 12.3..14.1 | 20.8..23.3, 14.6..16.1, 12.0..13.2 |
 | Data-bank bits | 88,320 | 88,320 |
-| Data banks (apart) | 841.0..904.3, 391.3..418.0, 297.0..316.1 | 499.6..531.1, 351.2..370.6, 291.4..306.0 |
-| IF, MEM (apart) | 0.59..1.47, 0.098..0.243 | 31.8..93.1, 5.2..15.4 |
-| Erased bits | 352 (11 words) | 352 (11 words) |
-| Erasure energy (apart) | 0.00017..0.00043 | 0.00017..0.00043 |
+| Data banks (apart) | 355.4..382.1, 165.3..176.6, 125.5..133.6 | 211.1..224.4, 148.4..156.6, 123.1..129.3 |
+| IF, MEM (apart) | 0.25..0.62, 0.041..0.102 | 13.4..39.3, 2.2..6.4 |
+| Erased bits | 29,312 (916 words) | 29,312 (916 words) |
+| Erasure energy (apart) | 0.014..0.036 | 0.014..0.036 |
 
-**One core does about one tick per second at 10 MHz.** This is sufficient for the 1 s model step above: a slow survey vehicle can use it, a fast drone cannot. At 1 MHz a tick takes about 9 s. The core has five contexts; if each runs its own vehicle, the limit is about five ticks per second at 10 MHz. That figure is an estimate; the profile measures one context.
+Before the forward-work forms, the tick was 9,208,391 cycles: 0.92 s at 10 MHz, 67.2..73.1 µJ for the core with all contexts held at η 0.9455, and 352 erased bits. Now the core energy of a tick is about 58 % less, and the erasure energy rises from 0.0002..0.0004 µJ to 0.014..0.036 µJ.
+
+**One core does about 2.6 ticks per second at 10 MHz.** This is sufficient for the 1 s model step above: a slow survey vehicle can use it, a fast drone cannot. At 1 MHz a tick takes about 3.9 s. The core has five contexts; if each runs its own vehicle, the limit is about 13 ticks per second at 10 MHz. That figure is an estimate; the profile measures one context.
 
 ### Erased bits
 
 | Step | Procedure | Erased bits |
 |---|---|---|
 | Read the fix and the setpoint | `read_tick`, `in_exch` | 0 |
-| Predict | the `with` setup of `tick` | 0 |
-| Update | `tick` | 0 |
+| Predict, keep the forward work | `tick`, `ekf_q16_predict_work` | 0 |
+| Update, keep the forward work | `tick`, `ekf_q16_update_work` | 0 |
 | Two cascades, two commands | `axis`, `out_commit` | 0 |
 | Commit three status words | `tick`, `out_commit` | 0 |
-| Undo the prediction | `tick` | 0 |
-| Burn the previous states, the input and the status | `main` | 1856 by the word count (`#[budget(erased_bits <= BURN)]`); 352 measured |
+| Burn the previous states, the input and the status | `main` | 1,856 by the word count |
+| Burn the prediction outputs | `main` | 1,184 by the word count |
+| Burn the forward work | `main`, the `burn_` procedures | 65,376 by the word count |
+| All burns | `main` | 68,416 by the word count (`#[budget(erased_bits <= BURN)]`); 29,312 measured |
 | Swap the next states into place | `main` | 0 |
 
-`recant cost` gives 0 erased bits for every procedure except `main`. The only burns are in `main`, after the commit: the previous filter state (4 words), the previous covariance (16 values of 64 bits), the four previous controller states (4 values of 128 bits), the input (4 words) and the update status and kind (2 words), 58 words of 32 bits in all. A new state cannot compute the previous state again, so the previous state must go. The core counts 32 bits for each word that it erases, and a word that holds 0 erases nothing: in the tick above, 11 words are not zero (the two position words of `nav_x`, the upper words of the four diagonal values of `nav_p`, the four input words and the update kind; the controller states of a first tick are zero). A later tick erases more, up to the 1856 bits of `BURN`: its controller states are not zero, and more words of the filter state and the covariance are not zero. The next tick needs zero `fix`, `goal`, `next_x`, `next_p`, `next_ctl` and `upd`: if a `fix` or `goal` word is not zero, the tick stops with SAssert at `delocal w = 0` in `read_tick`, where it reads that word. Everything between the two horizons is uncomputed, not burned.
+`recant cost` gives 0 erased bits for every procedure except `main` and the `burn_` procedures that it calls. A `burn` takes one word, so the app has one `burn_` procedure for each record type of `std/ekf_q16.rc`, and `main` calls them after `tick`. All burns come after the commit: the previous filter state (4 words), the previous covariance (16 values of 64 bits), the four previous controller states (4 values of 128 bits), the input (4 words), the update status and kind (2 words), the predicted state, covariance and status (37 words) and the forward work (2,043 words: `pred_work` 467, `upd_work` 968, `upd_post` 608), 2,138 words of 32 bits in all. A new state cannot compute the previous state again, so the previous state must go. The forward work can be uncomputed, but its burn costs less than its uncompute run. The core counts 32 bits for each word that it erases, and a word that holds 0 erases nothing: in the tick above, 916 words are not zero (29,312 bits), most of them in the forward work. A later tick erases more, up to the 68,416 bits of `BURN`: its controller states are not zero, and more words of the filter state, the covariance and the forward work are not zero. The next tick needs zero `fix`, `goal`, `pred_x`, `pred_p`, `pred_st`, `pred_work`, `upd_work`, `upd_post`, `next_x`, `next_p`, `next_ctl` and `upd`: if a `fix` or `goal` word is not zero, the tick stops with SAssert at `delocal w = 0` in `read_tick`, where it reads that word. Everything between the two horizons erases nothing.

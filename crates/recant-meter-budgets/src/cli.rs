@@ -253,6 +253,16 @@ pub(super) const ENTRIES: &[Entry] = &[
         ],
     ),
     (
+        "tier2_stdlib_ekf_work_forms_match_and_return_to_zero_on_both_engines",
+        &[
+            (Emu, 60_000_000),
+            (Interp, 7_300_000),
+            (Parse, 610_000),
+            (Compile, 2_600_000),
+            (Child, 5),
+        ],
+    ),
+    (
         "tier2_stdlib_poly1305_and_aead_match_recant_workloads_on_both_engines_with_and_without_opt",
         &[
             // #2055: the run lines of `std/poly1305.rc` and `std/aead.rc` on
@@ -449,20 +459,20 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_app_auv_nav_tick_matches_recant_workloads_on_both_engines",
         &[
-            (Emu, 17_000_000),
-            (Interp, 2_000_000),
+            (Emu, 6_800_000),
+            (Interp, 820_000),
             (Parse, 1_100_000),
-            (Compile, 4_000_000),
+            (Compile, 1_900_000),
             (Child, 9),
         ],
     ),
     (
         "tier2_app_auv_nav_tick_matches_recant_workloads_with_opt",
         &[
-            (Emu, 2_400_000),
-            (Interp, 280_000),
+            (Emu, 980_000),
+            (Interp, 120_000),
             (Parse, 150_000),
-            (Compile, 560_000),
+            (Compile, 260_000),
             (Child, 2),
         ],
     ),
@@ -476,7 +486,7 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Emu, 1_700),
             (Interp, 210),
             (Parse, 430_000),
-            (Compile, 1_700_000),
+            (Compile, 780_000),
             (Child, 4),
         ],
     ),

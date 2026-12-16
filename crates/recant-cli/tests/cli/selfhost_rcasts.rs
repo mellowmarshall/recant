@@ -49,7 +49,10 @@ fn runs_match(src: &str, hidden: &[usize]) -> (usize, usize) {
         let store = store.join(",");
         let args = ["--store", store.as_str()];
         let want = rust(path, &args).expect("a forward run within fuel");
-        assert!(want.1.starts_with('[') || want.1.starts_with("stop"), "{src}\n{want:?}");
+        assert!(
+            want.1.starts_with('[') || want.1.starts_with("stop"),
+            "{src}\n{want:?}"
+        );
         let (code, out) = exec(n.bin.path(), &args);
         assert_eq!((code == Some(0), out.clone()), want, "{src}\n{args:?}");
         forward += 1;
@@ -99,14 +102,22 @@ fn stage1_refuses_cast_errors_where_check_does() {
         m("x: u32\n", "x += (@x < 3) as u32"),
         m("x: u32\no: u32\n", "o ^= x as @u128"),
         m("fl: bool\no: u32\n", "@o ^= (fl as u32) as bool"),
-        m("e8: i8\no: u32\n", "if @(e8 as i8) < (0 as i8) {\n    o += 1\n  }"),
+        m(
+            "e8: i8\no: u32\n",
+            "if @(e8 as i8) < (0 as i8) {\n    o += 1\n  }",
+        ),
         m("x: u32\no: u32\nw: [u32; 4]\n", "o ^= w[@x as u64]"),
-        m("q: u64\no: u32\n", "for i in 0..@(q as u64) {\n    o += i\n  }"),
+        m(
+            "q: u64\no: u32\n",
+            "for i in 0..@(q as u64) {\n    o += i\n  }",
+        ),
         m("a8: u8\n", "@a8 ^= 3 as u16"),
         m("a8: u8\ne8: i8\no: u32\n", "o ^= (@a8 < e8) as u32"),
         m("c16: u16\na8: u8\n", "@c16 += a8 as u8"),
         m("j: i32\nq: u64\n", "@q ^= j as i64"),
-        format!("{E}x: u32\no: u32\nfn f(v: &u8, out: &mut u32) {{\n  out += v as u32\n}}\nfn main() {{\n  cant f(&@x, &mut o)\n}}\n"),
+        format!(
+            "{E}x: u32\no: u32\nfn f(v: &u8, out: &mut u32) {{\n  out += v as u32\n}}\nfn main() {{\n  cant f(&@x, &mut o)\n}}\n"
+        ),
         "x\no\nprocedure main\n  o ^= x as @u32\n".to_string(),
     ]);
 }
@@ -124,7 +135,10 @@ fn stage1_keeps_accepting_the_casts_it_builds() {
         m("j: i32\nq: u64\n", "q ^= j as i64 as u64"),
         m("o: u32\n", "o ^= (65535 as u16) as u32"),
         m("k: u32\no: u32\n", "o ^= (1 << k) as u8 as u32"),
-        m("x: u32\no: u32\nw: [u32; 4]\n", "o ^= w[(x as u8 as u32) & 3]"),
+        m(
+            "x: u32\no: u32\nw: [u32; 4]\n",
+            "o ^= w[(x as u8 as u32) & 3]",
+        ),
     ]);
 }
 
@@ -136,7 +150,9 @@ fn stage1_refuses_valid_cast_and_secret_forms_it_does_not_build() {
         format!("{E}x: u32\no: u32\nfn main() {{\n  o ^= (-(x == 1) as @i16) as u32\n}}\n"),
         format!("{E}@secret k: u32\no: u32\nfn main() {{\n  o ^= declassify(k)\n}}\n"),
         format!("{E}x: u32\no: u32\nfn main() {{\n  o ^= @declassify(x)\n}}\n"),
-        format!("{E}type Key = @secret u32\nk: Key\no: u32\nfn main() {{\n  o += declassify(k)\n}}\n"),
+        format!(
+            "{E}type Key = @secret u32\nk: Key\no: u32\nfn main() {{\n  o += declassify(k)\n}}\n"
+        ),
         "@secret k\no\nprocedure main\n  o ^= declassify(k)\n".to_string(),
     ] {
         let (src, at) = marked(&case);

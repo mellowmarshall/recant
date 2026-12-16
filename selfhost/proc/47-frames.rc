@@ -1,3 +1,45 @@
+procedure hxadd
+  lim ^= hxm + 1 >= HXL_MAX;
+  if lim then
+    rt ^= nt[rnode];
+    call refuse_at
+  fi lim;
+  burn lim;
+  hxl[hxm] ^= hxe;
+  hxm += 1
+
+procedure hxopen
+  lim ^= hxn + 1 >= HX_MAX;
+  if lim then
+    rt ^= nt[rnode];
+    call refuse_at
+  fi lim;
+  burn lim;
+  hxo ^= nv[rnode];
+  hxs[hxn] ^= hxo;
+  burn hxo;
+  hxn += 1
+
+procedure hxclose
+  hxn -= 1;
+  hxo ^= hxs[hxn];
+  hxs[hxn] ^= hxo;
+  burn hxo
+
+procedure hxword
+  hxe ^= hxs[hxi];
+  call hxadd;
+  x8c ^= hxe;
+  call x8wof;
+  burn x8c;
+  if x8w then
+    hxe += 1;
+    call hxadd;
+    hxe -= 1
+  fi x8w;
+  burn x8w;
+  burn hxe
+
 procedure fnote
   lim ^= nfc + 1 >= CS_MAX;
   if lim then
@@ -9,7 +51,37 @@ procedure fnote
   fpr ^= nv[gid];
   fcp[nfc] ^= fpr;
   burn fpr;
+  hxa[nfc] ^= hxm;
+  hxb[nfc] ^= mqw != 0 || modern;
+  from hxi == 0 do
+    skip
+  loop
+    call hxword;
+    hxi += 1
+  until hxi == hxn;
+  burn hxi;
+  hxe ^= hxa[nfc];
+  hxc[nfc] ^= hxm - hxe;
+  burn hxe;
   nfc += 1
+
+procedure hxmark
+  hxf[fq] ^= fk + 1;
+  hxnf += 1;
+  pmem[fpr] += 1;
+  hxe ^= nt[fq];
+  hxe -= 1;
+  if hxmr != 0 then
+    rt ^= hxe;
+    call tnote
+  fi hxmr != 0;
+  hxu ^= hxt == 0 || hxe + 1 < hxt;
+  if hxu then
+    burn hxt;
+    hxt ^= hxe + 1
+  fi hxu;
+  burn hxu;
+  burn hxe
 
 procedure fquery
   fq ^= fcn[fk];
@@ -29,16 +101,44 @@ procedure fquery
   burn yn;
   fhit ^= pvis[fpr];
   call yclear;
-  if fhit then
+  hvp ^= pcnt[fpr];
+  hxr ^= hxb[fk];
+  hvq ^= parr[fpr];
+  if hvp != 0 then
+    call hvbad
+  fi hvp != 0;
+  hxg ^= fhit && hxr == 0 && hvq == 0 && hvg == 0;
+  burn hvg;
+  burn hvq;
+  burn hxr;
+  if fhit && !hxg then
     apt ^= parr[fpr];
     rt ^= nt[fq];
     rt -= apt == 0;
     call refuse_at
-  fi fhit;
+  fi fhit && !hxg;
+  if hxg then
+    call hvmark
+  fi hxg;
+  burn hxg;
+  burn hvp;
   burn fhit;
   burn fcl;
   burn fpr;
   burn fq
+
+procedure hxstack
+  call rslot;
+  hxp ^= rs;
+  burn rs;
+  lim ^= msize + 64 < msize;
+  if lim then
+    rt ^= hxt - 1;
+    call tnote
+  fi lim;
+  burn lim;
+  hxbs ^= msize;
+  msize += 64
 
 procedure rframes
   from fk == 0 do
@@ -47,4 +147,90 @@ procedure rframes
     call fquery;
     fk += 1
   until fk == nfc;
-  burn fk
+  burn fk;
+  call hvhomes;
+  if hxnf != 0 then
+    call hxstack
+  fi hxnf != 0
+
+procedure hxroom
+  qs ^= Q_ZERO;
+  call cputs;
+  env ^= hxp;
+  call cnum;
+  qs ^= Q_RB;
+  call cputs;
+  qs ^= Q_M_LT;
+  call cputs;
+  env ^= (hxw <= 65) * (65 - hxw);
+  call cnum;
+  qs ^= Q_UEND;
+  call cputs
+
+procedure hxexch
+  qs ^= Q_ADDR;
+  call cputs;
+  env ^= hxbs;
+  call cnum;
+  qs ^= Q_U;
+  call cputs;
+  qs ^= Q_M_ADD;
+  call cputs;
+  env ^= hxp;
+  call cvar;
+  qs ^= Q_PSEMI;
+  call cputs;
+  qs ^= Q_EX1;
+  call cputs;
+  env ^= hxe;
+  call cnum;
+  qs ^= Q_SW2;
+  call cputs;
+  env ^= hxe;
+  call cnum;
+  qs ^= Q_EX3;
+  call cputs
+
+procedure hxstep
+  env ^= hxp;
+  call cvn;
+  qs ^= Q_INC + hxy;
+  call cputs
+
+procedure hxload
+  hxk ^= hxf[rnode];
+  hxk -= 1;
+  hxr ^= hxa[hxk];
+  hxw ^= hxc[hxk]
+
+procedure hxpre
+  call hxload;
+  call hxroom;
+  from hxi == 0 do
+    skip
+  loop
+    hxe ^= hxl[hxr + hxi];
+    call hxexch;
+    burn hxe;
+    call hxstep;
+    hxi += 1
+  until hxi == hxw;
+  burn hxi;
+  uncall hxload
+
+procedure hxpost
+  call hxload;
+  hxy ^= 1;
+  hxi ^= hxw;
+  from hxi == hxw do
+    skip
+  loop
+    hxi -= 1;
+    call hxstep;
+    hxe ^= hxl[hxr + hxi];
+    call hxexch;
+    burn hxe
+  until hxi == 0;
+  hxy ^= 1;
+  call hxroom;
+  uncall hxload

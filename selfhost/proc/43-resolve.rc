@@ -207,6 +207,7 @@ procedure rforc
     burn fhi;
     burn flo;
     call rbind;
+    call hxopen;
     call cbtype;
     call rfidx;
     krf += 1;
@@ -220,6 +221,7 @@ procedure rforc
     call rforend;
     krf -= 1;
     call rfidx;
+    call hxclose;
     call runbind
   fi rph == 0
 
@@ -252,10 +254,12 @@ procedure rlocal
       burn rs
     fi tlt == 5 || tlt == 9;
     burn tlt;
+    call hxopen;
     rwe ^= nb[rnode];
     call rpush
   fi rph == 1;
   if rph == 2 then
+    call hxclose;
     call runbind;
     rtok ^= nc[rnode];
     rid ^= tid[rtok];

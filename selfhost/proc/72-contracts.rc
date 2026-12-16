@@ -17,6 +17,7 @@ procedure kname
     burn qcy
   fi qcol != 0;
   mqk ^= qcb == T_M && rk == N_IDX && msize == 0 && marr == 0;
+  hxmr += mqk;
   qcy ^= ((qcgl && qcpa != 0) || rkd == 0 || qcb == T_M) && !mqk;
   qcz ^= nph[rnode];
   qcz += rkd == K_REC;

@@ -59,7 +59,7 @@ procedure sxshape
   fi sxu == N_NAME && sxo == 0;
   if sxg != 0 then
     rt ^= nt[sxz];
-    call refuse_at
+    call tnote
   fi sxg != 0;
   burn sxg;
   burn sxo;

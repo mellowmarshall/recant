@@ -27,7 +27,8 @@
 //! fixed-point counterpart [`ekf_q16`] (Q16.16 state, Q32.32 covariance,
 //! a range-only fallback within 1 m of the beacon) for the integer Recant-Core
 //! (on [`q16`] scalars, [`qmatrix`] matrices and [`cordic`] atan2 and
-//! hypot); and the
+//! hypot), composed with [`pid`] in [`auv_tick`] (one AUV control tick:
+//! the EKF and a cascaded PID for each axis); and the
 //! TinyML kernels [`quant`] (TFLite INT8 affine quantization and the
 //! gemmlowp fixed-point requantization), [`qgemm`] (INT8 GEMM), [`qconv`]
 //! (INT8 conv2d, direct and im2col, and max pooling) and the fixed INT8
@@ -64,6 +65,7 @@ extern crate std;
 pub mod adler32;
 pub mod aead;
 pub mod aes128;
+pub mod auv_tick;
 pub mod beamform;
 pub mod chacha20;
 pub mod cordic;

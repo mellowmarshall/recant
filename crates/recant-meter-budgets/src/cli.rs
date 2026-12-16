@@ -446,4 +446,38 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Child, 14),
         ],
     ),
+    (
+        "tier2_app_auv_nav_tick_matches_recant_workloads_on_both_engines",
+        &[
+            (Emu, 17_000_000),
+            (Interp, 2_000_000),
+            (Parse, 1_100_000),
+            (Compile, 4_000_000),
+            (Child, 9),
+        ],
+    ),
+    (
+        "tier2_app_auv_nav_tick_matches_recant_workloads_with_opt",
+        &[
+            (Emu, 2_400_000),
+            (Interp, 280_000),
+            (Parse, 150_000),
+            (Compile, 560_000),
+            (Child, 2),
+        ],
+    ),
+    (
+        "tier2_app_auv_nav_tick_is_canonical_documented_and_erases_only_the_replaced_state",
+        &[(Parse, 1_500_000), (Child, 13)],
+    ),
+    (
+        "tier2_app_auv_nav_tick_stops_on_a_short_input_or_a_stale_input_word",
+        &[
+            (Emu, 1_700),
+            (Interp, 210),
+            (Parse, 430_000),
+            (Compile, 1_700_000),
+            (Child, 4),
+        ],
+    ),
 ];

@@ -19,6 +19,7 @@ mod round;
 #[path = "../q16_ref/scalar.rs"]
 mod scalar;
 
+mod auv_tick;
 mod cordic_q16;
 mod deflate_fixtures;
 mod deflate_huffman;

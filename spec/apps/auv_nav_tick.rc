@@ -1,0 +1,239 @@
+//! AUV navigation and control tick, a reference application in Recant for
+//! the AUV and drone app (#46, #2187). One run of `main` is one control
+//! tick, bit-exact with `recant_workloads::auv_tick::AuvTick::tick`:
+//!
+//! 1. `in_exch` reads `IN = 4` words: the range and the bearing of the
+//!    beacon (Q16.16 m and rad) into `fix`, and the position setpoint
+//!    `(x, y)` (Q16.16 m) into `goal`.
+//! 2. `std/ekf_q16.rc` `ekf_q16_predict` on `nav_x`, `nav_p` with
+//!    `model_f`, `model_q`, then `ekf_q16_update` with `model_r`, `beacon`
+//!    and `fix`. An error leaves the state unchanged, and the tick goes on.
+//! 3. For each axis, a cascade of two `std/pid_q15.rc` steps on the filter
+//!    state after the update: the position loop (`pos_cfg`) gives the
+//!    velocity setpoint, and the velocity loop (`vel_cfg`) gives the thrust
+//!    command.
+//! 4. `out_commit` sends `OUT = 5` words: the thrust commands of x and y
+//!    (Q15, sign-extended), the status of the prediction (0, or 1 on
+//!    overflow), the status of the update (0, 1 on overflow, 3 when `S` is
+//!    not positive definite) and the kind of the update (0 none, 1 the
+//!    range alone, 2 the range and the bearing).
+//!
+//! A controller signal is Q15. `q15_of` gives the signal of a Q16.16
+//! value: `floor((v + 2^(S - 1)) / 2^S)`, saturated (not wrapped) to
+//! `-32768..=32767`. A position uses `S = POS_SHIFT = 8` (full scale
+//! 128 m), a velocity `S = VEL_SHIFT = 4` (full scale 8 m/s). The velocity
+//! setpoint is in the units of the velocity signal.
+//!
+//! Every step between `in_exch` and `out_commit` erases nothing: the
+//! prediction is the setup of a `with` and is uncomputed after the update,
+//! and the controller steps of each axis are the setup of a `with` whose
+//! body copies the next controller states and sends the command. Then
+//! `main` burns the previous filter state (`nav_x`, `nav_p`), the previous
+//! controller states (`ctl`), the consumed input (`fix`, `goal`) and the
+//! update status and kind (`upd`), and moves the next states into place.
+//! By the word count this is `BURN = 1856` bits; the core erases only the
+//! words that are not zero. The next tick needs zero `fix`, `goal`,
+//! `next_x`, `next_p`, `next_ctl` and `upd`. `spec/apps/README.md` gives
+//! the ledger.
+edition "2027"
+
+import "std/ekf_q16.rc" as ekf
+import "std/pid_q15.rc" as pid
+
+/// Words that one tick reads: the range, the bearing and the two setpoint
+/// coordinates.
+const IN: u32 = 4
+/// Words that one tick sends: two thrust commands and three status words.
+const OUT: u32 = 5
+/// The shift from a Q16.16 position (m) to its Q15 signal.
+const POS_SHIFT: u32 = 8
+/// The shift from a Q16.16 velocity (m/s) to its Q15 signal.
+const VEL_SHIFT: u32 = 4
+/// The bits that one tick erases, by the word count.
+const BURN: u32 = 1856
+
+/// The filter state `[p_x, p_y, v_x, v_y]` (Q16.16).
+nav_x: [i32; 4]
+/// The filter covariance (Q32.32, row-major).
+nav_p: [i64; 16]
+/// The transition matrix `F` (Q16.16, row-major).
+model_f: [i32; 16]
+/// The process noise `Q` (Q32.32, row-major).
+model_q: [i64; 16]
+/// The measurement noise `R` (Q32.32, row-major).
+model_r: [i64; 4]
+/// The beacon position (Q16.16).
+beacon: [i32; 2]
+/// The gains and range of the two position loops.
+pos_cfg: pid::PidQ15Cfg
+/// The gains and range of the two velocity loops.
+vel_cfg: pid::PidQ15Cfg
+/// The controller states: position x, position y, velocity x, velocity y.
+ctl: [pid::PidQ15State; 4]
+/// The range and bearing of the tick (Q16.16); zero between ticks.
+fix: [i32; 2]
+/// The position setpoint of the tick (Q16.16); zero between ticks.
+goal: [i32; 2]
+/// The next filter state; zero between ticks.
+next_x: [i32; 4]
+/// The next filter covariance; zero between ticks.
+next_p: [i64; 16]
+/// The next controller states; zero between ticks.
+next_ctl: [pid::PidQ15State; 4]
+/// The update status and kind of the tick; zero between ticks.
+upd: [u32; 2]
+
+/// Add the Q15 signal of the Q16.16 value `v` to `o`:
+/// `floor((v + 2^(S - 1)) / 2^S)`, computed as `(v >> S)` plus bit
+/// `S - 1` of `v` (no 32-bit overflow), then saturated to
+/// `-32768..=32767`.
+#[budget(erased_bits <= 0)]
+fn q15_of<const S: u32>(v: &i32, o: &mut i32) {
+  with {
+    let h: i32 = (v >>$ S) + ((v >>$ (S - 1)) & 1)
+  } do {
+    if h <$ -32768 {
+      o -= 32768
+    } else if h >$ 32767 {
+      o += 32767
+    } else {
+      o += h
+    }
+  }
+}
+
+/// Read the range, the bearing and the setpoint into the zero `z` and `g`.
+#[budget(erased_bits <= 0, io <= IN)]
+fn read_tick(z: &mut [i32; 2], g: &mut [i32; 2]) {
+  for i in 0..2 {
+    local w: i32 = 0 {
+      in_exch w
+      w <=> z[i]
+    } delocal w = 0
+  }
+  for i in 0..2 {
+    local w: i32 = 0 {
+      in_exch w
+      w <=> g[i]
+    } delocal w = 0
+  }
+}
+
+/// The cascade of axis `A` (0 is x, 1 is y) on the filter state `x` and
+/// the setpoint `g`: XOR the next states of its position loop (state
+/// `A`) and its velocity loop (state `2 + A`) into the zero `nc`, and send
+/// its thrust command. The loop steps are the setup of a `with`, so they
+/// are uncomputed after the send.
+#[budget(erased_bits <= 0, io <= 1)]
+fn axis<const A: u32>(pc: &pid::PidQ15Cfg, vc: &pid::PidQ15Cfg, c: &[pid::PidQ15State; 4], x: &[i32; 4], g: &[i32; 2], nc: &mut [pid::PidQ15State; 4]) {
+  with {
+    let sp: i32 = 0
+    cant q15_of::<POS_SHIFT>(&g[A], &mut sp)
+    let pos: i32 = 0
+    cant q15_of::<POS_SHIFT>(&x[A], &mut pos)
+    let vel: i32 = 0
+    cant q15_of::<VEL_SHIFT>(&x[2 + A], &mut vel)
+    let os: pid::PidQ15State
+    let vsp: i32 = 0
+    cant pid::pid_q15_step(pc, &c[A], &sp, &pos, &mut os, &mut vsp)
+    let vs: pid::PidQ15State
+    let t: i32 = 0
+    cant pid::pid_q15_step(vc, &c[2 + A], &vsp, &vel, &mut vs, &mut t)
+  } do {
+    nc[A].integ ^= os.integ
+    nc[A].prev ^= os.prev
+    nc[A].seen ^= os.seen
+    nc[2 + A].integ ^= vs.integ
+    nc[2 + A].prev ^= vs.prev
+    nc[2 + A].seen ^= vs.seen
+    with {
+      let v: u32 = t as u32
+    } do {
+      out_commit v
+    }
+  }
+}
+
+/// One tick (module docs) into the zero `fix`, `goal`, `next_x`,
+/// `next_p`, `next_ctl` and `upd`: read the input, predict in the setup of
+/// a `with`, update, run the two cascades and send the five words. It
+/// erases nothing and keeps the previous state.
+#[budget(erased_bits <= 0, io <= IN + OUT)]
+fn tick() {
+  cant read_tick(&mut fix, &mut goal)
+  with {
+    let mx: [i32; 4]
+    let mp: [i64; 16]
+    let pst: u32 = 0
+    cant ekf::ekf_q16_predict(&mut mx, &mut mp, &nav_x, &nav_p, &model_f, &model_q, &mut pst)
+  } do {
+    cant ekf::ekf_q16_update(&mut next_x, &mut next_p, &mx, &mp, &model_r, &beacon, &fix, &mut upd[0], &mut upd[1])
+    cant axis::<0>(&pos_cfg, &vel_cfg, &ctl, &next_x, &goal, &mut next_ctl)
+    cant axis::<1>(&pos_cfg, &vel_cfg, &ctl, &next_x, &goal, &mut next_ctl)
+    with {
+      let v: u32 = pst
+    } do {
+      out_commit v
+    }
+    for k in 0..2 {
+      local v: u32 = 0 {
+        v ^= upd[k]
+        out_commit v
+        v ^= upd[k]
+      } delocal v = 0
+    }
+  }
+}
+
+/// One tick, then the replacement of the state: burn the previous filter
+/// and controller states, the input and the update words (`BURN` bits by
+/// the word count), and swap the next states into place.
+#[budget(erased_bits <= BURN, io <= IN + OUT)]
+fn main() {
+  cant tick()
+  for i in 0..4 {
+    local w: i32 = 0 {
+      w <=> nav_x[i]
+      burn w
+    } delocal w = 0
+    nav_x[i] <=> next_x[i]
+  }
+  for i in 0..16 {
+    local w: i64 = 0 {
+      w <=> nav_p[i]
+      burn w
+    } delocal w = 0
+    nav_p[i] <=> next_p[i]
+  }
+  for k in 0..4 {
+    local w: i64 = 0 {
+      w <=> ctl[k].integ
+      burn w
+    } delocal w = 0
+    local w: i32 = 0 {
+      w <=> ctl[k].prev
+      burn w
+    } delocal w = 0
+    local w: u32 = 0 {
+      w <=> ctl[k].seen
+      burn w
+    } delocal w = 0
+    ctl[k].integ <=> next_ctl[k].integ
+    ctl[k].prev <=> next_ctl[k].prev
+    ctl[k].seen <=> next_ctl[k].seen
+  }
+  for i in 0..2 {
+    local w: i32 = 0 {
+      w <=> fix[i]
+      burn w
+    } delocal w = 0
+    local w: i32 = 0 {
+      w <=> goal[i]
+      burn w
+    } delocal w = 0
+    local w: u32 = 0 {
+      w <=> upd[i]
+      burn w
+    } delocal w = 0
+  }
+}

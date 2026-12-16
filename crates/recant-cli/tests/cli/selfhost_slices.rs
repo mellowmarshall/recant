@@ -7,7 +7,8 @@ use recant_cli::exit::Exit;
 const SMALL: [u32; 6] = [0, 1, 2, 3, 5, 7];
 const MEM: [u32; 7] = [0, 1, 7, 200, 255, 256, 4294967295];
 const HEAD: &str = "n a b lo hi\narray g[6]\narray h[4]\n";
-const PAIR: &str = "n a b\narray g[4]\narray h[4]\nprocedure f(array x[], array y[])\n  x[0] += 1;\n  y[0] += 1\n";
+const PAIR: &str =
+    "n a b\narray g[4]\narray h[4]\nprocedure f(array x[], array y[])\n  x[0] += 1;\n  y[0] += 1\n";
 
 fn rust(path: &str, args: &[&str]) -> Option<(bool, String)> {
     let mut all = vec!["run", path];
@@ -20,7 +21,10 @@ fn rust(path: &str, args: &[&str]) -> Option<(bool, String)> {
 
 fn memory(part: &str) -> usize {
     let at = part.find("RC_MSIZE ((size_t)").expect("a memory size") + 18;
-    let digits: String = part[at..].chars().take_while(char::is_ascii_digit).collect();
+    let digits: String = part[at..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
     digits.parse().expect("a number")
 }
 
@@ -93,9 +97,8 @@ fn stage1_runs_slice_arguments_like_recant_run() {
 
 #[test]
 fn stage1_refuses_slice_errors_where_check_does() {
-    let modern = |body: &str| {
-        format!("edition \"2027\"\n\na: u32\ng: [u32; 4]\nb: [u8; 4]\n\n{body}")
-    };
+    let modern =
+        |body: &str| format!("edition \"2027\"\n\na: u32\ng: [u32; 4]\nb: [u8; 4]\n\n{body}");
     refuse_all(&[
         format!("{PAIR}procedure main\n  call f(g[0..2], @g[1..3])\n"),
         format!("{PAIR}procedure main\n  call f(g, @g)\n"),

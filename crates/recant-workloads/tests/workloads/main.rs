@@ -25,6 +25,7 @@ mod deflate_huffman;
 mod deflate_malformed_header;
 mod deflate_malformed_stream;
 mod deflate_roundtrip;
+mod dsp_beamform;
 mod dsp_fft;
 mod dsp_fir;
 mod dsp_harmonic;

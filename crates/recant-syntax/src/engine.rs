@@ -9,7 +9,9 @@
 
 use crate::grammar::Rule;
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
+mod memo;
 mod recover;
 pub use recover::{Recovered, Rules, SyntaxError, run_recovering};
 
@@ -66,6 +68,42 @@ pub struct Cst {
     pub end: usize,
     /// The productions applied inside it, in order (terminals are not kept).
     pub kids: Vec<Cst>,
+}
+
+/// A tree while the engine runs. Its nodes are shared, so a kept result
+/// (`memo.rs`) is used again without a copy; a parse gives a [`Cst`].
+#[derive(Debug)]
+pub(super) struct Tree {
+    rule: Rule,
+    start: usize,
+    end: usize,
+    kids: Vec<Rc<Tree>>,
+}
+
+impl Tree {
+    fn leaf(rule: Rule, start: usize, end: usize) -> Rc<Self> {
+        Rc::new(Tree {
+            rule,
+            start,
+            end,
+            kids: Vec::new(),
+        })
+    }
+
+    /// The concrete tree. A node that nothing else holds moves into it; a
+    /// node that is still shared is copied.
+    fn into_cst(self: Rc<Self>) -> Cst {
+        let tree = Rc::try_unwrap(self).unwrap_or_else(|shared| Tree {
+            kids: shared.kids.clone(),
+            ..*shared
+        });
+        Cst {
+            rule: tree.rule,
+            start: tree.start,
+            end: tree.end,
+            kids: tree.kids.into_iter().map(Tree::into_cst).collect(),
+        }
+    }
 }
 
 /// What the engine reads: characters (the lexical level) or tokens (the
@@ -129,6 +167,10 @@ struct Engine<'a, S: Stream> {
     tree: bool,
     /// The recovery state, when the parse recovers from errors.
     rec: Option<recover::State>,
+    /// The deepest nesting reached (for the kept results).
+    peak: usize,
+    /// The kept results (`memo.rs`).
+    memo: memo::Table,
 }
 
 impl<'a, S: Stream> Engine<'a, S> {
@@ -140,6 +182,8 @@ impl<'a, S: Stream> Engine<'a, S> {
             track,
             tree: true,
             rec: None,
+            peak: 0,
+            memo: memo::Table::new(),
         }
     }
 
@@ -155,8 +199,10 @@ impl<'a, S: Stream> Engine<'a, S> {
 pub fn run<S: Stream>(input: &S, r: Rule, i: usize) -> Result<Cst, Failure> {
     let mut e = Engine::new(input, false);
     let mut kids = Vec::new();
-    match e.node(&Node::Ref(r), i, &mut kids) {
-        Some(_) => kids.pop().ok_or(e.fail),
+    let end = e.node(&Node::Ref(r), i, &mut kids);
+    e.memo.clear();
+    match end {
+        Some(_) => kids.pop().map(Tree::into_cst).ok_or(e.fail),
         None => Err(e.fail),
     }
 }
@@ -170,8 +216,12 @@ pub(crate) fn run_end<S: Stream>(input: &S, r: Rule, i: usize) -> Result<usize, 
 pub(crate) fn run_complete<S: Stream>(input: &S, r: Rule) -> Result<Cst, Failure> {
     let mut e = Engine::new(input, true);
     let mut kids = Vec::new();
-    match e.node(&Node::Ref(r), 0, &mut kids) {
-        Some(end) if end == input.size() && !e.halted() => kids.pop().ok_or(e.fail),
+    let end = e.node(&Node::Ref(r), 0, &mut kids);
+    e.memo.clear();
+    match end {
+        Some(end) if end == input.size() && !e.halted() => {
+            kids.pop().map(Tree::into_cst).ok_or(e.fail)
+        }
         Some(end) => {
             e.expect(end, Expected::End);
             Err(e.fail)
@@ -196,7 +246,7 @@ impl<S: Stream> Engine<'_, S> {
 
     /// Match `n` at `i`, appending the trees of the productions it applies
     /// to `kids`; on failure `kids` is left as it was.
-    fn node(&mut self, n: &Node, i: usize, kids: &mut Vec<Cst>) -> Option<usize> {
+    fn node(&mut self, n: &Node, i: usize, kids: &mut Vec<Rc<Tree>>) -> Option<usize> {
         if self.halted() {
             return None;
         }
@@ -208,7 +258,7 @@ impl<S: Stream> Engine<'_, S> {
         end
     }
 
-    fn node_inner(&mut self, n: &Node, i: usize, kids: &mut Vec<Cst>) -> Option<usize> {
+    fn node_inner(&mut self, n: &Node, i: usize, kids: &mut Vec<Rc<Tree>>) -> Option<usize> {
         match n {
             Node::Seq(parts) => parts.iter().try_fold(i, |at, p| self.node(p, at, kids)),
             Node::Alt(alts) => alts.iter().find_map(|a| self.node(a, i, kids)),
@@ -237,7 +287,7 @@ impl<S: Stream> Engine<'_, S> {
     }
 
     /// `{ a }` at `i`: the end of the repetition.
-    fn repeat(&mut self, a: &Node, i: usize, kids: &mut Vec<Cst>) -> usize {
+    fn repeat(&mut self, a: &Node, i: usize, kids: &mut Vec<Rc<Tree>>) -> usize {
         let mut at = i;
         loop {
             let mark = kids.len();
@@ -257,22 +307,24 @@ impl<S: Stream> Engine<'_, S> {
         }
     }
 
-    fn rule(&mut self, r: Rule, i: usize, kids: &mut Vec<Cst>) -> Option<usize> {
+    fn rule(&mut self, r: Rule, i: usize, kids: &mut Vec<Rc<Tree>>) -> Option<usize> {
         if let Some(is) = self.input.class(i, r) {
             if !is {
                 self.expect(i, Expected::Class(r));
                 return None;
             }
             if self.tree {
-                kids.push(Cst {
-                    rule: r,
-                    start: i,
-                    end: i + 1,
-                    kids: Vec::new(),
-                });
+                kids.push(Tree::leaf(r, i, i + 1));
             }
             return Some(i + 1);
         }
+        if self.kept(r) {
+            return self.rule_kept(r, i, kids);
+        }
+        self.rule_body(r, i, kids)
+    }
+
+    fn rule_body(&mut self, r: Rule, i: usize, kids: &mut Vec<Rc<Tree>>) -> Option<usize> {
         if self.depth >= MAX_DEPTH {
             self.fail.too_deep = Some(i);
             return None;
@@ -280,16 +332,17 @@ impl<S: Stream> Engine<'_, S> {
         let mut inner = Vec::new();
         let cost = usize::from(!matches!(r, Rule::Cast | Rule::ConstCast));
         self.depth += cost;
+        self.peak = self.peak.max(self.depth);
         let end = self.node(r.body(), i, &mut inner);
         self.depth -= cost;
         let end = end?;
         if self.tree {
-            kids.push(Cst {
+            kids.push(Rc::new(Tree {
                 rule: r,
                 start: i,
                 end,
                 kids: inner,
-            });
+            }));
         }
         Some(end)
     }

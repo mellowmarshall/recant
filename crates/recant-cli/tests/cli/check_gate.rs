@@ -336,55 +336,8 @@ fn write_fifo_bounded(
 }
 
 #[cfg(unix)]
-fn wait_output_bounded(mut child: std::process::Child) -> Result<std::process::Output, String> {
-    use std::io::Read;
-    use std::time::{Duration, Instant};
-
-    let stdout_pipe = child.stdout.take().expect("piped stdout");
-    let stderr_pipe = child.stderr.take().expect("piped stderr");
-    let out_reader = std::thread::spawn(recant_meter::carry(move || {
-        let mut buf = Vec::new();
-        let mut pipe = stdout_pipe;
-        let _ = pipe.read_to_end(&mut buf);
-        buf
-    }));
-    let err_reader = std::thread::spawn(recant_meter::carry(move || {
-        let mut buf = Vec::new();
-        let mut pipe = stderr_pipe;
-        let _ = pipe.read_to_end(&mut buf);
-        buf
-    }));
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                let stdout = out_reader.join().unwrap_or_default();
-                let stderr = err_reader.join().unwrap_or_default();
-                return Ok(std::process::Output {
-                    status,
-                    stdout,
-                    stderr,
-                });
-            }
-            Ok(None) if Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            Ok(None) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = out_reader.join();
-                let _ = err_reader.join();
-                return Err("timed out waiting for child process".into());
-            }
-            Err(e) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = out_reader.join();
-                let _ = err_reader.join();
-                return Err(format!("wait failed: {e}"));
-            }
-        }
-    }
+fn wait_output_bounded(child: std::process::Child) -> Result<std::process::Output, String> {
+    crate::support::wait_bounded(child, std::time::Duration::from_secs(5))
 }
 
 #[test]

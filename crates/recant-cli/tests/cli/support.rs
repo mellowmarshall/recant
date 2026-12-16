@@ -4,7 +4,8 @@
 use recant_ast::runs::{Run, runs};
 use recant_cli::exit::{EXITS, Exit};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 /// What a run of the binary gave.
 #[derive(Debug, PartialEq, Eq)]
@@ -29,7 +30,16 @@ fn exit(code: Option<i32>) -> Exit {
 
 /// Run `recant` with `args`.
 pub fn recant<S: AsRef<std::ffi::OsStr>>(args: &[S]) -> Ran {
-    ran(Command::new(env!("CARGO_BIN_EXE_recant")).args(args))
+    ran(Command::new(env!("CARGO_BIN_EXE_recant")).args(args), None)
+}
+
+/// Run `recant` with `args`; a run still going after `limit` is stopped
+/// and fails the test, so a hang fails at the limit (#2181).
+pub fn recant_within<S: AsRef<std::ffi::OsStr>>(args: &[S], limit: Duration) -> Ran {
+    ran(
+        Command::new(env!("CARGO_BIN_EXE_recant")).args(args),
+        Some(limit),
+    )
 }
 
 /// A tools directory with no Z3 in it (`RECANT_TOOLS` for the runs that
@@ -42,9 +52,12 @@ pub fn no_tools() -> PathBuf {
 
 /// Run `recant` with `args` and `RECANT_TOOLS` set to `tools`.
 pub fn recant_tools<S: AsRef<std::ffi::OsStr>>(args: &[S], tools: &Path) -> Ran {
-    ran(Command::new(env!("CARGO_BIN_EXE_recant"))
-        .args(args)
-        .env("RECANT_TOOLS", tools))
+    ran(
+        Command::new(env!("CARGO_BIN_EXE_recant"))
+            .args(args)
+            .env("RECANT_TOOLS", tools),
+        None,
+    )
 }
 
 #[doc = "Run `recant` with `args`, `TMPDIR` set to `tmp` and `CC` to `cc` when given (the native engine's cache and compiler, #1981)."]
@@ -54,15 +67,18 @@ pub fn recant_native<S: AsRef<std::ffi::OsStr>>(args: &[S], tmp: &Path, cc: Opti
     if let Some(cc) = cc {
         c.env("CC", cc);
     }
-    ran(&mut c)
+    ran(&mut c, None)
 }
 
 /// Run `recant` with `args` in the working directory `dir` (relative
 /// paths in `args` are read from there).
 pub fn recant_in<S: AsRef<std::ffi::OsStr>>(dir: &Path, args: &[S]) -> Ran {
-    ran(Command::new(env!("CARGO_BIN_EXE_recant"))
-        .args(args)
-        .current_dir(dir))
+    ran(
+        Command::new(env!("CARGO_BIN_EXE_recant"))
+            .args(args)
+            .current_dir(dir),
+        None,
+    )
 }
 
 /// Run `recant-scorecard` with `args` in the working directory `dir`.
@@ -74,19 +90,32 @@ pub fn recant_scorecard_in<S: AsRef<std::ffi::OsStr>>(
         Command::new(env!("CARGO_BIN_EXE_recant-scorecard"))
             .args(args)
             .current_dir(dir),
+        None,
     )
 }
 
-/// Run `c`; when the calling test has a budget account, charges one `Child`
-/// and forwards the child's own work via `RECANT_METER_OUT`.
-fn run_metered(c: &mut Command) -> std::process::Output {
+/// Run `c`, stopped after `limit` when there is one; when the calling test
+/// has a budget account, charges one `Child` and forwards the child's own
+/// work via `RECANT_METER_OUT`.
+fn run_metered(c: &mut Command, limit: Option<Duration>) -> Output {
     let metered = recant_meter::active();
     let meter = metered.then(|| Temp::new("meter.txt"));
     if let Some(m) = &meter {
         recant_meter::charge(recant_meter::Unit::Child, 1);
         c.env("RECANT_METER_OUT", m.path());
     }
-    let o = c.output().expect("the binary runs");
+    let o = match limit {
+        None => c.output().expect("the binary runs"),
+        Some(limit) => {
+            let child = c
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("the binary runs");
+            wait_bounded(child, limit).unwrap_or_else(|e| panic!("after {limit:?}: {e}"))
+        }
+    };
     if let Some(m) = &meter {
         let raw = std::fs::read_to_string(m.path())
             .unwrap_or_else(|e| panic!("reading RECANT_METER_OUT {:?}: {e}", m.path()));
@@ -100,13 +129,66 @@ fn run_metered(c: &mut Command) -> std::process::Output {
 /// What the command gave; when the calling test has a budget account,
 /// charges one `Child` and forwards the child's own work via
 /// `RECANT_METER_OUT`.
-fn ran(c: &mut Command) -> Ran {
-    let o = run_metered(c);
+fn ran(c: &mut Command, limit: Option<Duration>) -> Ran {
+    let o = run_metered(c, limit);
     let text = |b: Vec<u8>| String::from_utf8(b).expect("UTF-8");
     Ran {
         code: exit(o.status.code()),
         out: text(o.stdout),
         err: text(o.stderr),
+    }
+}
+
+/// The output of `child` (with piped standard output and error), read
+/// while it runs; a child still running after `limit` is stopped and
+/// gives an error.
+pub fn wait_bounded(mut child: Child, limit: Duration) -> Result<Output, String> {
+    use std::io::Read;
+
+    let stdout_pipe = child.stdout.take().expect("piped stdout");
+    let stderr_pipe = child.stderr.take().expect("piped stderr");
+    let out_reader = std::thread::spawn(recant_meter::carry(move || {
+        let mut buf = Vec::new();
+        let mut pipe = stdout_pipe;
+        let _ = pipe.read_to_end(&mut buf);
+        buf
+    }));
+    let err_reader = std::thread::spawn(recant_meter::carry(move || {
+        let mut buf = Vec::new();
+        let mut pipe = stderr_pipe;
+        let _ = pipe.read_to_end(&mut buf);
+        buf
+    }));
+    let deadline = Instant::now() + limit;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let stdout = out_reader.join().unwrap_or_default();
+                let stderr = err_reader.join().unwrap_or_default();
+                return Ok(Output {
+                    status,
+                    stdout,
+                    stderr,
+                });
+            }
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = out_reader.join();
+                let _ = err_reader.join();
+                return Err("timed out waiting for child process".into());
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = out_reader.join();
+                let _ = err_reader.join();
+                return Err(format!("wait failed: {e}"));
+            }
+        }
     }
 }
 

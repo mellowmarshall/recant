@@ -1,0 +1,196 @@
+//! Acoustic leak locator, a Track 5 reference application in Recant for
+//! buried water mains (#2171). Two sensors sit on the pipe, one at each
+//! side of a leak. The leak noise reaches the nearer sensor first, so the
+//! delay between the two signals gives the place of the leak. One run of
+//! `main` is one frame: a window of `N = 32` Q15 samples from each sensor,
+//! taken at the same instants. The samples arrive through `in_exch`;
+//! `std/fir_q15.rc` filters each window with the same band-pass FIR;
+//! `std/xcorr.rc` correlates the two filtered windows in the direct form
+//! and finds the lag of the peak; a nine-word telemetry record holds the
+//! lag, the peak value and the energy of each filtered window;
+//! `std/aead.rc` seals it with AEAD_CHACHA20_POLY1305 (RFC 8439) under the
+//! secret key; and the nine ciphertext words and the four tag words leave
+//! through `out_commit`.
+//!
+//! The lag is in samples: with `a` the filtered window of sensor A and `b`
+//! that of sensor B, a lag `D > 0` means that the noise reaches A `D`
+//! samples after B, and `D < 0` that it reaches A first. The direct form is
+//! used: the #2132 ledger shows that the FFT form costs more at every size
+//! that `std/fft.rc` supports.
+//!
+//! The nonce of frame `s` is `link_nonce` with `s` XORed into word 2 (nonce
+//! bytes 8 to 11, little-endian), as in `grid_phasor.rc`. The additional
+//! data is empty. The receiver counts the frames too and opens frame `s`
+//! with the nonce of `s`, so a changed, replayed or reordered packet fails
+//! its tag. One key seals at most 2^32 frames: give the device a new key
+//! before `frame_seq` comes back to a number that the key sealed.
+//!
+//! The frame is reversible up to the horizon. Every step between `in_exch`
+//! and `out_commit` is in the setup of one `with`, so after the commit the
+//! setup is uncomputed and `frame` erases no bit. Then `main` burns the
+//! consumed samples: they came in through the input horizon, nothing that
+//! the program keeps can compute them again, and the next frame needs zero
+//! sample words (else its `delocal s = 0` stops with SAssert). This burn of
+//! `2 N` words is the only erasure of a frame.
+//!
+//! The key is `secret` (Law L8): no branch, address, erasure or public word
+//! depends on it. `aead_seal` releases only the ciphertext and the tag, each
+//! word through one `declassify`.
+//! `crates/recant-cli/tests/cli/app_leak_locator.rs` checks each frame bit
+//! for bit against `recant_workloads`; `spec/apps/README.md` gives the
+//! ledger.
+edition "2027"
+
+import "std/aead.rc" as aead
+import "std/fir_q15.rc" as fir
+import "std/xcorr.rc" as xc
+
+/// Samples per window, for each sensor.
+const N: u32 = 32
+/// Taps of the band-pass FIR.
+const K: u32 = 13
+/// Words in the telemetry record.
+const REC: u32 = 9
+/// Record word 0: format 1 in the high half, `N` in the low half.
+const REC_TAG: u32 = 0x00010020
+/// The band-pass FIR, Q15: a Hamming-window design from 0.05 to 0.25 of the
+/// sample rate (for example 200 Hz to 1 kHz at 4 kHz), scaled to gain 1 at
+/// 0.15 (-7.1 dB at 0, -13 dB at 0.3, below -45 dB from 0.4). It is
+/// symmetric, so both windows get the same delay of 6 samples and the lag
+/// does not change.
+const TAPS: [i32; K] = [-144, 0, -840, -3709, -2578, 7385, 14313, 7385, -2578, -3709, -840, 0, -144]
+
+/// The AEAD key, eight little-endian words. It seals at most 2^32 frames
+/// (module docs).
+device_key: secret [u32; 8]
+/// The fixed part of the AEAD nonce, three little-endian words: frame `s`
+/// uses it with `s` XORed into word 2.
+link_nonce: [u32; 3]
+/// The frame number: the record's sequence word and the changing part of
+/// the nonce.
+frame_seq: u32
+/// The window of sensor A, Q15 as `i32`; zero between frames.
+samples_a: [i32; N]
+/// The window of sensor B, Q15 as `i32`; zero between frames.
+samples_b: [i32; N]
+
+/// Read `N` samples into the zero `x`, each a sign-extended Q15 word
+/// (SAssert otherwise).
+#[budget(erased_bits <= 0, io <= N)]
+fn read_window(x: &mut [i32; N]) {
+  for i in 0..N {
+    local s: i32 = 0 {
+      in_exch s
+      assert s >=$ -32768 && s <=$ 32767
+      s <=> x[i]
+    } delocal s = 0
+  }
+}
+
+/// Add the energy of the filtered window `f`, the sum of `f[n]^2`, to `e`.
+/// Each square is at most 2^30, so the sum is exact in `u64`.
+#[budget(erased_bits <= 0)]
+fn window_energy(f: &[i32; N], e: &mut u64) {
+  for n in 0..N {
+    e += (f[n] * f[n]) as u64
+  }
+}
+
+/// XOR the telemetry record of one frame into the zero `rec`: word 0 the
+/// tag, word 1 the frame number, word 2 the peak lag as a two's complement
+/// word, words 3 and 4 the peak value of the correlation `w.r[w.best]`
+/// (low word first, two's complement), words 5 and 6 the energy of window
+/// A and words 7 and 8 that of window B (low word first). The record is
+/// `secret`, the plaintext of the AEAD.
+#[budget(erased_bits <= 0)]
+fn pack_record(seq: &u32, peak: &i32, w: &xc::XcorrWork<N, N>, ea: &u64, eb: &u64, rec: &mut secret [u32; REC]) {
+  rec[0] ^= REC_TAG
+  rec[1] ^= seq
+  rec[2] ^= peak as u32
+  rec[3] ^= w.r[w.best] as u32
+  rec[4] ^= (w.r[w.best] >>$ 32) as u32
+  rec[5] ^= ea as u32
+  rec[6] ^= (ea >> 32) as u32
+  rec[7] ^= eb as u32
+  rec[8] ^= (eb >> 32) as u32
+}
+
+/// XOR the AEAD nonce of frame `seq` into the zero `nonce`: `link` with
+/// `seq` XORed into word 2 (module docs).
+#[budget(erased_bits <= 0)]
+fn frame_nonce(link: &[u32; 3], seq: &u32, nonce: &mut [u32; 3]) {
+  for i in 0..3 {
+    nonce[i] ^= link[i]
+  }
+  nonce[2] ^= seq
+}
+
+/// One frame (module docs): read the windows of sensors A and B into the
+/// zero `xa` and `xb`, then filter, correlate, measure, pack and seal them
+/// in a `with` setup, and commit the nine ciphertext words and the four tag
+/// words. The setup is uncomputed after the commit, so the frame erases
+/// nothing and leaves the samples in `xa` and `xb`.
+#[budget(erased_bits <= 0, io <= 2 * N + REC + 4)]
+fn frame(key: &secret [u32; 8], link: &[u32; 3], seq: &u32, xa: &mut [i32; N], xb: &mut [i32; N]) {
+  cant read_window(&mut xa)
+  cant read_window(&mut xb)
+  with {
+    let taps: [i32; K] = TAPS
+    let wa: fir::FirWork<N>
+    let fa: [i32; N]
+    cant fir::fir_q15_keep::<N, K>(&taps, &xa, &mut wa, &mut fa)
+    let wb: fir::FirWork<N>
+    let fb: [i32; N]
+    cant fir::fir_q15_keep::<N, K>(&taps, &xb, &mut wb, &mut fb)
+    let wx: xc::XcorrWork<N, N>
+    let peak: i32 = 0
+    cant xc::xcorr_peak_keep::<N, N>(&fa, &fb, &mut wx, &mut peak)
+    let ea: u64 = 0
+    cant window_energy(&fa, &mut ea)
+    let eb: u64 = 0
+    cant window_energy(&fb, &mut eb)
+    let secret rec: [u32; REC]
+    cant pack_record(seq, &peak, &wx, &ea, &eb, &mut rec)
+    let nonce: [u32; 3]
+    cant frame_nonce(link, seq, &mut nonce)
+    let aad: [u32; 1]
+    let aad_len: u32 = 0
+    let len: u32 = 4 * REC
+    let ct: [u32; REC]
+    let tag: [u32; 4]
+    cant aead::aead_seal::<1, REC>(key, &nonce, &aad, &aad_len, &rec, &len, &mut ct, &mut tag)
+  } do {
+    for i in 0..REC {
+      local w: u32 = 0 {
+        w ^= ct[i]
+        out_commit w
+        w ^= ct[i]
+      } delocal w = 0
+    }
+    for k in 0..4 {
+      local w: u32 = 0 {
+        w ^= tag[k]
+        out_commit w
+        w ^= tag[k]
+      } delocal w = 0
+    }
+  }
+}
+
+/// One frame, then the reset for the next: burn the `2 N` consumed samples
+/// (`2 N * 32` erased bits by the word count) and count the frame.
+#[budget(erased_bits <= 2 * N * 32, io <= 2 * N + REC + 4)]
+fn main() {
+  cant frame(&device_key, &link_nonce, &frame_seq, &mut samples_a, &mut samples_b)
+  for i in 0..N {
+    local s: i32 = 0 {
+      s <=> samples_a[i]
+      burn s
+    } delocal s = 0
+    local s: i32 = 0 {
+      s <=> samples_b[i]
+      burn s
+    } delocal s = 0
+  }
+  frame_seq += 1
+}

@@ -1,0 +1,152 @@
+//! Block Q15 FIR filter with zero erasure, bit-exact with
+//! `recant_workloads::fir::filter` and `filter_into`: for `K` Q15 taps `h`
+//! and `N` Q15 samples `x`, from rest, output `n` is
+//! `round_sat_q15(sum h[k] x[n - k])` over `k < min(K, n + 1)`, with
+//! `round_sat_q15(acc) = clamp(floor((acc + 2^14) / 2^15), -32768, 32767)`:
+//! round half up to Q15, then saturate, once for each output. Taps and
+//! samples are `i32` words that hold sign-extended Q15 values
+//! (`-32768..=32767`). Each product of two such values is exact in 32 bits,
+//! and each sum is exact in 64 bits: its magnitude is at most `K 2^30`,
+//! less than `2^62` for every length that an array can have. Thus there is
+//! no other rounding or saturation, as in the reference. `fir_q15_keep`
+//! leaves the exact sums in a `FirWork` record for the caller's `with`;
+//! `fir_q15` uncomputes them itself.
+edition "2027"
+
+/// Reference `recant_workloads::fir::round_sat_q15`:
+/// `floor((acc + 2^14) / 2^15)`, saturated to `-32768..=32767`.
+const fn fir_round_sat_q15_ref(acc: i64) -> i32 {
+  let h = (acc + 16384) >>$ 15
+  if h <$ -32768 {
+    -32768
+  } else if h >$ 32767 {
+    32767
+  } else {
+    h as i32
+  }
+}
+
+/// Reference block filter `recant_workloads::fir::filter(taps, x)` from
+/// rest, for Q15 taps and samples.
+const fn fir_q15_ref<const N: u32, const K: u32>(taps: [i32; K], x: [i32; N]) -> [i32; N] {
+  let mut y: [i32; N] = [0; N]
+  for n in 0..N {
+    let mut acc: i64 = 0
+    for k in 0..K {
+      if k <= n {
+        acc = acc + ((taps[k] * x[n - k]) as i64)
+      }
+    }
+    y[n] = fir_round_sat_q15_ref(acc)
+  }
+  y
+}
+
+const assert fir_round_sat_q15_ref(16383) == 0 && fir_round_sat_q15_ref(16384) == 1
+const assert fir_round_sat_q15_ref(-16384) == 0 && fir_round_sat_q15_ref(-16385) == -1
+const assert fir_round_sat_q15_ref(1073741824) == 32767 && fir_round_sat_q15_ref(-1073741824) == -32768
+const assert fir_q15_ref::<3, 2>([16384, 16384], [32767, 32767, -32768]) == [16384, 32767, 0]
+const assert fir_q15_ref::<2, 3>([32767, 32767, 32767], [32767, 32767]) == [32766, 32767]
+
+/// The work that `fir_q15_keep` fills for `N` samples: the exact sum of
+/// products `acc[n]` of each output.
+struct FirWork<const N: u32> { acc: [i64; N] }
+
+/// Stop with SAssert unless every word of `v` is a sign-extended Q15 value
+/// (`-32768..=32767`). It changes nothing, so it runs the same in both
+/// directions.
+#[budget(erased_bits <= 0)]
+fn fir_q15_check<const L: u32>(v: &[i32; L]) {
+  for i in 0..L {
+    assert v[i] >=$ -32768 && v[i] <=$ 32767
+  }
+}
+
+/// Add the exact sum of output `n`, `sum h[k] x[n - k]` over
+/// `k < min(K, n + 1)`, to `acc[n]` for every `n`. Output `n` is swapped
+/// into a register, gets its products, and is swapped back. Requires every
+/// tap and sample to be a sign-extended Q15 value (SAssert otherwise, in
+/// both directions: `fir_q15_check` runs before the sums forward and after
+/// them backward). The inputs are kept; `recant` subtracts the sums.
+#[budget(erased_bits <= 0)]
+fn fir_q15_acc<const N: u32, const K: u32>(taps: &[i32; K], x: &[i32; N], acc: &mut [i64; N]) {
+  cant fir_q15_check::<K>(taps)
+  cant fir_q15_check::<N>(x)
+  for n in 0..N {
+    with {
+      let hi: u32 = K
+      if (n as u32) < K - 1 {
+        hi -= K - 1 - (n as u32)
+      }
+    } do {
+      local a: i64 = 0 {
+        a <=> acc[n]
+        for k in 0..hi {
+          a += (taps[k] * x[(n as u32) - k]) as i64
+        }
+        a <=> acc[n]
+      } delocal a = 0
+    }
+  }
+}
+
+/// Add `round_sat_q15(acc)` of `recant_workloads::fir` to `o`:
+/// `floor((acc + 2^14) / 2^15)`, saturated to `-32768..=32767`. Requires
+/// `acc` below `2^63 - 2^14`, which every sum of `fir_q15_acc` is. `recant`
+/// subtracts it.
+#[budget(erased_bits <= 0)]
+fn fir_round_sat_q15(acc: &i64, o: &mut i32) {
+  with {
+    let h: i64 = (acc + 16384) >>$ 15
+    let lo: bool = h <$ -32768
+    let hi: bool = h >$ 32767
+  } do {
+    if lo {
+      o -= 32768
+    } else if hi {
+      o += 32767
+    } else {
+      o += h as i32
+    }
+  }
+}
+
+/// Add `round_sat_q15(acc[n])` to `y[n]` for every `n`. `recant` subtracts
+/// them.
+#[budget(erased_bits <= 0)]
+fn fir_q15_round<const N: u32>(acc: &[i64; N], y: &mut [i32; N]) {
+  for n in 0..N {
+    cant fir_round_sat_q15(&acc[n], &mut y[n])
+  }
+}
+
+/// Block FIR that keeps its work: adds the exact sums of `fir_q15_acc` to
+/// `w.acc` and the filtered samples to `y`, as `fir_q15`, so the sums run
+/// once. The caller uncomputes `w` and `y` together, with
+/// `recant fir_q15_keep` or as the setup of a `with` whose body reads `y`,
+/// which runs the sums once more. Requires `w` all zero (not checked: a
+/// non-zero work gives other outputs, still with no bit erased; a `let` work
+/// in a `with` is zero) and the inputs of `fir_q15_acc`. The inputs are
+/// kept.
+#[budget(erased_bits <= 0)]
+fn fir_q15_keep<const N: u32, const K: u32>(taps: &[i32; K], x: &[i32; N], w: &mut FirWork<N>, y: &mut [i32; N]) {
+  cant fir_q15_acc::<N, K>(taps, x, &mut w.acc)
+  cant fir_q15_round::<N>(&w.acc, y)
+}
+
+/// Add the block FIR of `x` with the taps `taps`, from rest, to `y`,
+/// bit-exact with `recant_workloads::fir::filter(taps, x)`. Requires the
+/// inputs of `fir_q15_acc`. It fills a zero work with `fir_q15_acc` in a
+/// `with` setup, adds the rounded outputs and empties the work again, so no
+/// bit is erased and no garbage is left. The inputs are kept; `recant`
+/// subtracts the outputs. In a caller's `with` setup, `fir_q15_keep` runs
+/// the sums once instead of twice.
+#[budget(erased_bits <= 0)]
+fn fir_q15<const N: u32, const K: u32>(taps: &[i32; K], x: &[i32; N], y: &mut [i32; N]) {
+  with {
+    let w: FirWork<N>
+    cant fir_q15_acc::<N, K>(taps, x, &mut w.acc)
+  } do {
+    cant fir_q15_round::<N>(&w.acc, y)
+  }
+}

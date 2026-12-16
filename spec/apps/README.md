@@ -377,3 +377,89 @@ Measured alone with `recant profile` on the frame above, in a program that runs 
 | Next frame number | `main` | 0 |
 
 `recant cost` gives 0 erased bits for every procedure except `main`. The only burn is in `main`: it erases the 128 samples after the commit, as in `grid_phasor.rc`. The core counts 32 bits for each word that it erases, and a word that holds 0 erases nothing: the frame above has no zero sample, so it erases all 128 words. Everything between the two horizons is uncomputed, not burned.
+
+## `authenticator.rc`: challenge-response edge authenticator (#2183)
+
+A sensor, a tag or a lock must prove to a verifier that it is the device that it claims to be. The device and the verifier share a secret key. The verifier sends a new random challenge, and the device sends back a tag that only a holder of the key can compute. The key never leaves the device. One run of `main` is one authentication:
+
+1. `in_exch` reads the challenge of the verifier, eight words (256 bits), into `challenge` (`read_challenge`).
+2. `pack_message` makes the message: the public device identifier `device_id`, the counter `counter` and the challenge.
+3. `std/hmac.rc` `hmac_sha256_keep::<11>` computes the HMAC-SHA-256 tag (RFC 2104, FIPS 198-1) of the 44-byte message under the secret key `device_key`, bit-exact with `recant_workloads::hmac::hmac_sha256`. It uses four SHA-256 compressions: the inner key block, the inner data block, the outer key block and the outer data block.
+4. `release_tag` releases the eight tag words, each through one `declassify`.
+5. `out_commit` sends the counter, then the eight tag words.
+
+Then `main` burns the challenge and adds 1 to `counter`. At the end of a run, the store is the start store with `counter + 1`, so the next run can start.
+
+| Message word | Contents |
+|---|---|
+| 0, 1 | `device_id`, 64 bits |
+| 2 | `counter` |
+| 3 to 10 | the challenge |
+
+| Response word | Contents |
+|---|---|
+| 0 | `counter` |
+| 1 to 8 | the HMAC-SHA-256 tag |
+
+All words are big-endian, as SHA-256 reads them: the message is the 44 bytes of words 0 to 10 in order, and the tag is the 32 bytes of words 1 to 8 in order.
+
+**Why HMAC and not X25519.** `std/x25519.rc` exists (#2127), but one scalar multiplication is about 130 million PISA-T steps, far above the 2,000,000 steps of one `recant profile --core` run, so an application built on it cannot have a measured ledger. A symmetric challenge-response authenticator serves the same market and fits the limit: the device proves that it holds a key, and the key never leaves it.
+
+### Key, counter and verifier
+
+The key is `secret` (Law L8): no branch, address, erasure or public word depends on it, and only the tag leaves, each word through one `declassify`. `device_key` is the RFC 2104 key block `K0`, sixteen big-endian words: a key of 0 to 64 bytes, followed by zero bytes. `std/hmac.rc` does not support a key longer than 64 bytes (RFC 2104 hashes such a key first). Use a random key of 32 bytes or more, one for each device.
+
+The verifier keeps the key, the identifier and the last counter that it accepted from each device. It sends a new random challenge for each authentication, computes the HMAC-SHA-256 tag of the identifier, the received counter and its challenge again (`std/hmac.rc` `hmac_sha256_verify` releases only whether the tags are equal), and accepts the response only when all eight tag words are equal and the received counter is more than the last counter that it accepted. A response with one changed tag bit or a changed counter fails the tag. The challenge makes each response new: a recorded response does not answer a new challenge. The counter is a second check: the verifier refuses a response whose counter is not more than the last accepted one, also when a challenge repeats.
+
+`counter` is a 32-bit word, and it wraps from 0xFFFFFFFF to 0 (the program does not stop there). After the wrap, a verifier that requires a larger counter refuses every response. Thus **one key signs at most 2^32 responses**: give the device a new key before `counter` wraps, and at a restart unless `counter` survives it.
+
+### Run it
+
+```sh
+KEY="--set device_key[0]=0x00010203 --set device_key[1]=0x04050607 --set device_key[2]=0x08090A0B --set device_key[3]=0x0C0D0E0F --set device_key[4]=0x10111213 --set device_key[5]=0x14151617 --set device_key[6]=0x18191A1B --set device_key[7]=0x1C1D1E1F"
+ID="--set device_id[0]=0x00112233 --set device_id[1]=0x44556677 --set counter=1"
+LIMITS="--fuel 10000000 --budget 10000000 --steps 10000000"
+recant run spec/apps/authenticator.rc --engine both --input 1,2,3,4,5,6,7,8 $KEY $ID --named $LIMITS
+recant profile spec/apps/authenticator.rc --core --input 1,2,3,4,5,6,7,8 $KEY $ID $LIMITS
+recant profile spec/apps/authenticator.rc --core --params crates/recant-energy/params/stage2_1mhz.params --input 1,2,3,4,5,6,7,8 $KEY $ID $LIMITS
+cargo test -p recant-cli --test cli -- --ignored tier2_app_authenticator
+```
+
+The key is the 32 bytes 0x00 to 0x1F, the challenge is the words 1 to 8, and the counter is 1. One run is 980,278 PISA-T steps with the final `HALT` (980,277 instructions retired, without it). This is less than the 2,000,000 steps of a `recant profile --core` run, and near the 1,000,000 steps of `recant test`, so the runs are in the Tier 2 test through `recant run --steps`. The test runs seven authentications: the run above; a random key of exactly 64 bytes; the 4-byte key `Jefe`; an empty key with a zero identifier and a zero challenge; the counter at 0xFFFFFFFF (the next counter is 0) and the next run with the same challenge at counter 0, whose tags differ; and a random key, identifier, counter and challenge. Each response must be equal, word by word, to the counter and `recant_workloads::hmac::hmac_sha256` of the message. Only the random run also runs with `--opt`. Then a verifier that calls `hmac_sha256_verify` checks the responses of the first run and of the run at 0xFFFFFFFF on both engines: each gives `ok = 1`, and `ok = 0` with one tag bit changed or with the counter changed by 1. The Tier 1 tests check format, lint, docs, the `#[budget]` limits, the erased bits and I/O crossings of each procedure, the stop on a nonzero challenge word before a run (SAssert), and the stop on an input of fewer than eight words (SIn).
+
+### Ledger of one run
+
+`recant profile --core`, on the run above. Energy is per run, in µJ (low..high), at the three η of each set.
+
+| | 10 MHz (`stage2-10MHz`, CALIBRATED) | 1 MHz (`stage2-1MHz`, UNCALIBRATED) |
+|---|---|---|
+| Cycles | 4,901,391 | 4,901,391 |
+| Instructions retired | 980,277 | 980,277 |
+| Time per run | 0.49 s | 4.90 s |
+| Runs per second, one context | 2.04 | 0.204 |
+| η | 0.9455, 0.977, 0.9836 | 0.9624, 0.9768, 0.9826 |
+| Core, all contexts held | 35.8..38.9, 16.6..18.0, 12.6..13.6 | 21.2..22.8, 14.9..15.9, 12.4..13.1 |
+| Core, idle contexts stopped | 13.1..14.6, 6.1..6.7, 4.6..5.1 | 7.8..8.5, 5.5..6.0, 4.6..4.9 |
+| Restated core, all held | 44.3..50.7, 20.5..23.4, 15.5..17.7 | 26.2..29.3, 18.3..20.3, 15.2..16.7 |
+| Data-bank bits | 11,328 | 11,328 |
+| Data banks (apart) | 57.4..61.7, 26.7..28.5, 20.3..21.6 | 34.1..36.3, 24.0..25.3, 19.9..20.9 |
+| IF, MEM (apart) | 0.32..0.79, 0.017..0.041 | 16.9..49.6, 0.9..2.6 |
+| Erased bits | 256 (8 words) | 256 (8 words) |
+| Erasure energy (apart) | 0.00012..0.00031 | 0.00012..0.00031 |
+
+One SHA-256 compression, `std/sha2.rc` `sha256_compress_ct`, is about 114,500 PISA-T steps, about 12 % of the run: the difference between a program that calls it twice and a program that calls it once. The run makes eight passes of it, four forward in the setup and four in the undo, so the compressions are about 93 % of the run. The rest, about 7 %, is the I/O, the message, the key blocks, the padding, the release of the tag and the burn.
+
+**One core does about two authentications per second at 10 MHz.** This is sufficient for a lock, a meter or a sensor that authenticates at each connection or every few seconds. The core has five contexts; if each runs its own authentication, the limit is about ten per second at 10 MHz. That figure is an estimate; the profile measures one context. The two chaining values after the inner and the outer key block depend only on the key, so a device can keep them and make two compressions per run, not four. This app does not, so the key is the only secret that it stores.
+
+### Erased bits
+
+| Step | Procedure | Erased bits |
+|---|---|---|
+| Read the challenge | `read_challenge`, `in_exch` | 0 |
+| Message, HMAC-SHA-256, release of the tag | the `with` setup of `authenticate` | 0 |
+| Commit nine words | `authenticate`, `out_commit` | 0 |
+| Undo the setup | `authenticate` | 0 |
+| Burn the challenge | `main` | 256 by the word count (`#[budget(erased_bits <= CH * 32)]`); 256 measured |
+| Next counter | `main` | 0 |
+
+`recant cost` gives 0 erased bits for every procedure except `main`. The only burn is in `main`: it erases the eight challenge words after the commit. The challenge comes in through the input horizon, and nothing that the program keeps can compute it again. The next run needs zero challenge words: if a challenge word is not zero, the run stops with SAssert at `delocal c = 0`, where it reads that word. The core counts 32 bits for each word that it erases, and a word that holds 0 erases nothing: the challenge above has no zero word, so it erases all 8 words. Everything between the two horizons is uncomputed, not burned.

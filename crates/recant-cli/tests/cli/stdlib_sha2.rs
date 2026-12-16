@@ -1,7 +1,8 @@
 //! `std/sha2.rc` (#2000): the FIPS 180-4 run lines of the module and
 //! generated compressions against `recant_workloads::sha256` on R-MIR and
-//! PISA-T, without and with `--opt`, with round trips; the zero `next`
-//! guard; the in-place update, its 256-bit burn and its SHorizon.
+//! PISA-T, without and with `--opt`, with round trips; the same for
+//! `sha256_compress_ct` on `secret` words (#2183); the zero `next` guard;
+//! the in-place update, its 256-bit burn and its SHorizon.
 
 use crate::stdlib_fips::{LIMITS, Program, erased, module, named};
 use crate::support::{csv, recant};
@@ -108,6 +109,42 @@ fn stdlib_sha2_compress_matches_recant_workloads_on_both_engines() {
     assert_eq!(cases.len(), 11);
     program.expect(&cases);
     program.verify();
+}
+
+/// `sha256_compress_ct` on `secret` arrays gives the same chaining values,
+/// one compression for each run line, with and without `--opt`, and a
+/// nonzero `next` stops it in both directions.
+#[test]
+fn stdlib_sha2_compress_ct_matches_recant_workloads_on_both_engines() {
+    let arrays = [
+        ("secret prev", "u32", 8),
+        ("secret block", "u32", 16),
+        ("secret next", "u32", 8),
+    ];
+    let body = "  cant lib::sha256_compress_ct(&mut next, &prev, &block)";
+    let mut program = Program::new("sha2.rc", &arrays, body);
+    let mut cases = Vec::new();
+    for len in [0usize, 55, 56, 119] {
+        let msg: Vec<u8> = (0..len).map(|i| (i * 53 + 5) as u8).collect();
+        for (prev, block, next) in chain(&msg) {
+            let before = vec![prev.clone(), block.clone(), vec![0; 8]];
+            cases.push((before, vec![prev, block, next]));
+        }
+    }
+    assert_eq!(cases.len(), 6);
+    program.expect(&cases);
+    program.verify();
+    let stops = Program::new("sha2.rc", &arrays, body);
+    let (prev, block, _) = chain(ABC).remove(0);
+    let mut next = vec![0; 8];
+    next[0] = 1;
+    for extra in [&[][..], &["--backward"]] {
+        stops.stops(
+            &[prev.clone(), block.clone(), next.clone()],
+            extra,
+            "SAssert",
+        );
+    }
 }
 
 #[test]

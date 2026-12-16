@@ -571,8 +571,8 @@ spec/lang/examples/scoped/secret_arx_mac.rc release__st_tag 1 0 2 0 0 1 0
 spec/lang/examples/scoped/secret_arx_mac.rc round__st_kw 14 0 10 0 0 9 0
 spec/lang/examples/scoped/sha2.rc main 7303 0 14248 0 5856 34839 0
 spec/lang/examples/scoped/sha2.rc sha256_compress__digest2_mid_second 2423 0 4744 0 1936 11565 0
-spec/lang/examples/scoped/sha2.rc sha256_compress__digest_$local_array_2_one 2423 0 4744 0 1936 11565 0
-spec/lang/examples/scoped/sha2.rc sha256_compress__mid_$local_array_2_first 2423 0 4744 0 1936 11565 0
+spec/lang/examples/scoped/sha2.rc sha256_compress__digest_$local_array_3_one 2423 0 4744 0 1936 11565 0
+spec/lang/examples/scoped/sha2.rc sha256_compress__mid_$local_array_3_first 2423 0 4744 0 1936 11565 0
 spec/lang/examples/scoped/sha2.rc sha256_round__$local_record.0_$local_record.1_$local_record.2_$local_record.3_$local_record.4_$local_record.5_$local_record.6_$local_record.7_$indexed_scalar 3 0 24 0 0 1 0
 spec/lang/examples/scoped/sha2.rc sha256_round__$local_record.1_$local_record.2_$local_record.3_$local_record.4_$local_record.5_$local_record.6_$local_record.7_$local_record.0_$indexed_scalar_7 3 0 24 0 0 1 0
 spec/lang/examples/scoped/sha2.rc sha256_round__$local_record.2_$local_record.3_$local_record.4_$local_record.5_$local_record.6_$local_record.7_$local_record.0_$local_record.1_$indexed_scalar_6 3 0 24 0 0 1 0

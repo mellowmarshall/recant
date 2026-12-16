@@ -42,6 +42,7 @@ mod q16_scalar;
 mod qcnn;
 mod qgemm_conv;
 mod quant_tflite;
+mod rfc4231_vectors;
 mod rfc7748_vectors;
 mod rfc8439_vectors;
 mod standard_vectors;

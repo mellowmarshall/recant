@@ -1,0 +1,135 @@
+//! Challenge-response edge authenticator, a Track 5 reference application
+//! in Recant for cryptographic edge authenticators (#2183). The device
+//! proves that it holds its key, and the key never leaves it. One run of
+//! `main` is one authentication: `in_exch` reads the `CH = 8` words of the
+//! challenge of the verifier; the message is the `ID = 2` words of the
+//! public device identifier, the counter and the challenge, `MSG = 11`
+//! big-endian words (44 bytes); `std/hmac.rc` computes its HMAC-SHA-256
+//! (RFC 2104) tag under the secret device key in four SHA-256
+//! compressions; and the counter and the eight tag words leave through
+//! `out_commit`. Then `main` burns the challenge and adds 1 to the counter.
+//!
+//! The verifier knows the key, the identifier and the challenge it sent. It
+//! computes the tag of the identifier, the received counter and the
+//! challenge again, and accepts the response only when all eight words are
+//! equal and the counter is more than the last counter it accepted from
+//! this device. The counter wraps from 0xFFFFFFFF to 0 (the program does not
+//! stop there): give the device a new key before the wrap, so one key signs
+//! at most 2^32 responses.
+//!
+//! The run is reversible up to the horizon. Every step between `in_exch`
+//! and `out_commit` is in the setup of one `with`, so after the commit the
+//! setup is uncomputed and `authenticate` erases no bit. Then `main` burns
+//! the consumed challenge: it came in through the input horizon, nothing
+//! that the program keeps can compute it again, and the next run needs zero
+//! challenge words (else its `delocal c = 0` stops with SAssert). This burn
+//! of `CH` words is the only erasure of a run.
+//!
+//! The key is `secret` (Law L8): no branch, address, erasure or public word
+//! depends on it. Only the tag leaves the secret side, each word through one
+//! `declassify`. `crates/recant-cli/tests/cli/app_authenticator.rs` checks
+//! each response bit for bit against `recant_workloads::hmac`;
+//! `spec/apps/README.md` gives the ledger.
+edition "2027"
+
+import "std/hmac.rc" as hmac
+
+/// Words of the challenge.
+const CH: u32 = 8
+/// Words of the device identifier.
+const ID: u32 = 2
+/// Words of the message: the identifier, the counter and the challenge.
+const MSG: u32 = ID + 1 + CH
+/// Bytes of the message.
+const MSG_LEN: u32 = 4 * MSG
+
+/// The device key as the RFC 2104 key block `K0`, sixteen big-endian words:
+/// a key of at most 64 bytes, then zero bytes.
+device_key: secret [u32; 16]
+/// The public device identifier, 64 bits as two big-endian words.
+device_id: [u32; ID]
+/// The counter: the number of runs since the key was set, modulo 2^32.
+counter: u32
+/// The challenge of the run; zero between runs.
+challenge: [u32; CH]
+
+/// Read the `CH` challenge words into the zero `ch`; a nonzero word of
+/// `ch` stops at its `delocal` (SAssert).
+#[budget(erased_bits <= 0, io <= CH)]
+fn read_challenge(ch: &mut [u32; CH]) {
+  for i in 0..CH {
+    local c: u32 = 0 {
+      in_exch c
+      c <=> ch[i]
+    } delocal c = 0
+  }
+}
+
+/// XOR the message into the zero `msg`: words 0 and 1 the identifier,
+/// word 2 the counter, words 3 to 10 the challenge.
+#[budget(erased_bits <= 0)]
+fn pack_message(id: &[u32; ID], ctr: &u32, ch: &[u32; CH], msg: &mut [u32; MSG]) {
+  for i in 0..ID {
+    msg[i] ^= id[i]
+  }
+  msg[ID] ^= ctr
+  for i in 0..CH {
+    msg[ID + 1 + (i as u32)] ^= ch[i]
+  }
+}
+
+/// XOR the tag in the work `w` into the zero `tag`, each word through one
+/// `declassify`.
+#[budget(erased_bits <= 0)]
+fn release_tag(w: &secret hmac::HmacWork, tag: &mut [u32; 8]) {
+  for k in 0..8 {
+    tag[k] ^= declassify(w.t[k])
+  }
+}
+
+/// One authentication (module docs): read the challenge into the zero
+/// `ch`, then pack the message, compute and release its tag in a `with`
+/// setup, and commit the counter and the eight tag words. The setup is
+/// uncomputed after the commit, so the run erases nothing and leaves the
+/// challenge in `ch`.
+#[budget(erased_bits <= 0, io <= CH + 9)]
+fn authenticate(key: &secret [u32; 16], id: &[u32; ID], ctr: &u32, ch: &mut [u32; CH]) {
+  cant read_challenge(&mut ch)
+  with {
+    let msg: [u32; MSG]
+    cant pack_message(id, ctr, &ch, &mut msg)
+    let len: u32 = MSG_LEN
+    let secret w: hmac::HmacWork
+    cant hmac::hmac_sha256_keep::<MSG>(key, &msg, &len, &mut w)
+    let tag: [u32; 8]
+    cant release_tag(&w, &mut tag)
+  } do {
+    with {
+      let v: u32 = ctr
+    } do {
+      out_commit v
+    }
+    for k in 0..8 {
+      local v: u32 = 0 {
+        v ^= tag[k]
+        out_commit v
+        v ^= tag[k]
+      } delocal v = 0
+    }
+  }
+}
+
+/// One authentication, then the reset for the next: burn the `CH` consumed
+/// challenge words (`CH 32` erased bits by the word count) and count the
+/// run.
+#[budget(erased_bits <= CH * 32, io <= CH + 9)]
+fn main() {
+  cant authenticate(&device_key, &device_id, &counter, &mut challenge)
+  for i in 0..CH {
+    local c: u32 = 0 {
+      c <=> challenge[i]
+      burn c
+    } delocal c = 0
+  }
+  counter += 1
+}

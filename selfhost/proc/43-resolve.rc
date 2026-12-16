@@ -464,6 +464,7 @@ procedure resolve
   call rasserts;
   odef ^= 1;
   call ofncheck;
+  call r2check;
   if jgexp != 0 then
     rfo ^= jgexp;
     call refuse

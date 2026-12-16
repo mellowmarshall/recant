@@ -1,0 +1,188 @@
+procedure p2idx
+  ugv ^= vs[vsp - 1];
+  ugk ^= nk[ugv];
+  ugz ^= n2i[ugv];
+  ugq ^= cur == T_LB && oprn != 0 && modern != 0 && qcm == 0 && ugk == N_IDX && ugz != 0;
+  if ugq then
+    rt ^= nt[ugv];
+    call refuse_at
+  fi ugq;
+  burn ugq;
+  ugr ^= cur == T_LB && oprn != 0 && modern != 0 && qcm == 0 && ugk == N_IDX && ugz == 0 && osp + 1 < STK_MAX;
+  burn ugz;
+  burn ugk;
+  burn ugv;
+  if ugr then
+    os[osp] ^= pp * 2;
+    osp += 1;
+    pdep += 1;
+    wop ^= 1;
+    call advance
+  fi ugr;
+  burn ugr
+
+procedure r2mark
+  uhv ^= nb[ugn];
+  n2s[0] ^= uhv;
+  burn uhv;
+  ugp += 1;
+  from ugm == 0 do
+    skip
+  loop
+    ugm += 1;
+    ugp -= 1;
+    uhv ^= n2s[ugp];
+    n2s[ugp] ^= uhv;
+    uhk ^= nk[uhv];
+    uhz ^= n2i[uhv];
+    if uhk == N_IDX && uhz != 0 then
+      n2m[uhv] ^= 1
+    fi uhk == N_IDX && uhz != 0;
+    burn uhz;
+    uhq ^= (uhk == N_UN || uhk == N_BIN) && ugp + 2 < STK_MAX;
+    if uhq then
+      uhz ^= na[uhv];
+      n2s[ugp] ^= uhz;
+      burn uhz;
+      ugp += 1
+    fi uhq;
+    if uhq && uhk == N_BIN then
+      uhz ^= nb[uhv];
+      n2s[ugp] ^= uhz;
+      burn uhz;
+      ugp += 1
+    fi uhq && uhk == N_BIN;
+    burn uhq;
+    burn uhk;
+    burn uhv
+  until ugp == 0;
+  burn ugm
+
+procedure r2check
+  if oprn < nn then
+    ugn ^= oprn;
+    from ugn == oprn do
+      skip
+    loop
+      ugk ^= nk[ugn];
+      ugz ^= nb[ugn];
+      if ugk == S_UPD && ugz != 0 then
+        call r2mark
+      fi ugk == S_UPD && ugz != 0;
+      burn ugz;
+      burn ugk;
+      ugn += 1
+    until ugn >= nn;
+    burn ugn;
+    ugn ^= oprn;
+    from ugn == oprn do
+      skip
+    loop
+      ugz ^= n2i[ugn];
+      if ugz != 0 then
+        ugv ^= nt[ugn];
+        ugi ^= tid[ugv];
+        ugk ^= ikind[ugi];
+        ugd ^= ivh[ugi];
+        ugy ^= n2m[ugn];
+        ugr ^= ugk != K_CARR || ugd != 2 || ugy == 0;
+        if ugr then
+          rt ^= ugv;
+          call refuse_at
+        fi ugr;
+        burn ugr;
+        burn ugy;
+        burn ugd;
+        burn ugk;
+        burn ugi;
+        burn ugv
+      fi ugz != 0;
+      burn ugz;
+      ugn += 1
+    until ugn >= nn;
+    burn ugn
+  fi oprn < nn
+
+procedure r2lit
+  ugv ^= nt[rnode];
+  ugi ^= tid[ugv];
+  ugx ^= na[rnode];
+  ugy ^= n2i[rnode];
+  ugk ^= nk[ugx];
+  ugd ^= nk[ugy];
+  ugt ^= nt[ugx];
+  ugu ^= nt[ugy];
+  uga ^= tc[ugt];
+  ugb ^= tc[ugu];
+  ugr ^= ugk != N_NUM || ugd != N_NUM || uga != C_NUM || ugb != C_NUM;
+  if ugr then
+    rt ^= ugt;
+    call refuse_at
+  fi ugr;
+  burn ugr;
+  burn ugb;
+  burn uga;
+  burn ugd;
+  burn ugk;
+  ut ^= ugt;
+  call parse_num;
+  burn ut;
+  ugr ^= uv;
+  ugk ^= x9h;
+  burn uv;
+  burn x9h;
+  ut ^= ugu;
+  call parse_num;
+  burn ut;
+  ugc ^= uv;
+  ugd ^= x9h;
+  burn uv;
+  burn x9h;
+  uga ^= ilen[ugi];
+  ugb ^= ilen2[ugi];
+  ugq ^= ugk != 0 || ugr >= uga;
+  if ugq then
+    rt ^= ugt;
+    call refuse_at
+  fi ugq;
+  burn ugq;
+  ugq ^= ugd != 0 || ugc >= ugb;
+  if ugq then
+    rt ^= ugu;
+    call refuse_at
+  fi ugq;
+  burn ugq;
+  burn ugk;
+  burn ugd;
+  ugk ^= ival[ugi];
+  ugk += ugr * ugb + ugc;
+  burn uga;
+  burn ugb;
+  burn ugr;
+  burn ugc;
+  ugd ^= nct[rnode];
+  nct[rnode] ^= ugd;
+  burn ugd;
+  nk[rnode] -= N_IDX - N_NUM;
+  ugd ^= ctl[ugk];
+  nv[rnode] ^= ugd;
+  burn ugd;
+  ugd ^= cth[ugk];
+  nvh[rnode] ^= ugd;
+  burn ugd;
+  ugd ^= ict[ugi];
+  nct[rnode] ^= ugd;
+  burn ugd;
+  burn ugk;
+  krtb += 1;
+  na[rnode] ^= ugx;
+  n2i[rnode] ^= ugy;
+  ugd ^= n2m[rnode];
+  n2m[rnode] ^= ugd;
+  burn ugd;
+  burn ugx;
+  burn ugy;
+  burn ugt;
+  burn ugu;
+  burn ugi;
+  burn ugv

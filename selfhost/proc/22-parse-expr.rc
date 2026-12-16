@@ -188,8 +188,14 @@ procedure xclose
     vsp -= 1;
     vs[vsp] ^= tpn;
     qcv ^= vs[vsp - 1];
-    nk[qcv] += N_IDX - N_NAME;
-    na[qcv] ^= tpn;
+    ugw ^= nk[qcv];
+    if ugw == N_IDX then
+      n2i[qcv] ^= tpn
+    else
+      nk[qcv] += N_IDX - N_NAME;
+      na[qcv] ^= tpn
+    fi ugw == N_IDX;
+    burn ugw;
     nfs[tpn] ^= (te >> 1) + 1;
     burn qcv
   fi qck == T_LB;
@@ -262,6 +268,7 @@ procedure xop2
     os[osp] ^= te;
     pxo ^= tc[te >> 1];
     pix ^= pcw != 0 && modern != 0 && pdep == 1 && pxo == T_LB;
+    ugd ^= pxo == T_LB;
     burn pxo;
     ocq ^= ocf[pdep];
     if ocq then
@@ -279,7 +286,11 @@ procedure xop2
     if pix then
       call pidxsz
     fi pix;
-    burn pix
+    burn pix;
+    if ugd then
+      call p2idx
+    fi ugd;
+    burn ugd
   fi xb == 2;
   if xb == 3 then
     if pdep != 0 then

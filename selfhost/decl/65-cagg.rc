@@ -1,3 +1,7 @@
 agi agk agd agp agg agn agb agx agy agc agw agq agr agf
 uix uik uid uip uig uiz uib
-ugx ugy ugz ugq
+array n2i[NODE_MAX]
+array n2m[NODE_MAX]
+array n2s[STK_MAX]
+
+ugx ugy ugz ugq ugw ugd ugv ugk ugr ugn ugi ugt ugu uga ugb ugc ugp ugm uhv uhk uhz uhq

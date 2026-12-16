@@ -76,7 +76,10 @@ fn stage1_runs_const_tables_comprehensions_match_and_array_params_like_recant_ru
     );
     for src in [&tables, &control, &scalars] {
         let (forward, backward) = runs_match(src);
-        assert!(forward == 12 && backward == 12, "{src}: {forward} {backward}");
+        assert!(
+            forward == 12 && backward == 12,
+            "{src}: {forward} {backward}"
+        );
     }
 }
 
@@ -85,14 +88,22 @@ fn stage1_refuses_const_aggregate_errors_where_check_does() {
     let main = "out: u32\nfn main() {\n  out += 1\n}\n";
     let c = |decls: &str| format!("{E}{decls}{main}");
     let f = |body: &str, call: &str| {
-        format!("{E}const T: [u32; 4] = [5, 6, 7, 8]\nconst fn f(i: u32) -> u32 {{\n  {body}\n}}\nconst X: u32 = {call}\n{main}")
+        format!(
+            "{E}const T: [u32; 4] = [5, 6, 7, 8]\nconst fn f(i: u32) -> u32 {{\n  {body}\n}}\nconst X: u32 = {call}\n{main}"
+        )
     };
     let arm = |ty: &str, arms: &str| {
-        format!("{E}const fn f(x: {ty}) -> u32 {{\n  let mut t: u32 = 0\n  match x {{\n{arms}  }}\n  t\n}}\n{main}")
+        format!(
+            "{E}const fn f(x: {ty}) -> u32 {{\n  let mut t: u32 = 0\n  match x {{\n{arms}  }}\n  t\n}}\n{main}"
+        )
     };
-    let one = |p: &str| format!("    {p} => {{\n      t += 1\n    }},\n    _ => {{\n      t += 2\n    }},\n");
+    let one = |p: &str| {
+        format!("    {p} => {{\n      t += 1\n    }},\n    _ => {{\n      t += 2\n    }},\n")
+    };
     let arr = |call: &str| {
-        format!("{E}const fn s(a: [u8; 3], i: u32) -> u32 {{\n  a[i] as u32\n}}\nconst X: u32 = {call}\n{main}")
+        format!(
+            "{E}const fn s(a: [u8; 3], i: u32) -> u32 {{\n  a[i] as u32\n}}\nconst X: u32 = {call}\n{main}"
+        )
     };
     refuse_all(&[
         c("const T: [u32; 4] = @[i for i in 0..3]\n"),
@@ -104,36 +115,71 @@ fn stage1_refuses_const_aggregate_errors_where_check_does() {
         c("const T: [u32; 4] = [@T[0] for i in 0..4]\n"),
         c("const T: [u32; 4] = @[i for i in 1..=5]\n"),
         c("const T: [u64; 3] = [(i + 1) @<< 32 for i in 0..3]\n"),
-        c("const fn sq(x: u32) -> u32 {\n  @assert x < 3\n  x * x\n}\nconst T: [u32; 4] = [sq(i) for i in 0..4]\n"),
-        format!("@{E}const fn spin(x: u32) -> u32 {{\n  let mut k: u32 = 0\n  while k < 30000 {{\n    k += 1\n  }}\n  k + x\n}}\nconst T: [u32; 4] = [spin(i) for i in 0..4]\n{main}"),
+        c(
+            "const fn sq(x: u32) -> u32 {\n  @assert x < 3\n  x * x\n}\nconst T: [u32; 4] = [sq(i) for i in 0..4]\n",
+        ),
+        format!(
+            "@{E}const fn spin(x: u32) -> u32 {{\n  let mut k: u32 = 0\n  while k < 30000 {{\n    k += 1\n  }}\n  k + x\n}}\nconst T: [u32; 4] = [spin(i) for i in 0..4]\n{main}"
+        ),
         f("@T[i]", "f(5)"),
         c("const T: [u32; 4] = [5, 6, 7, 8]\nconst assert @T[4] == 8\n"),
         c("const C: u32 = 3\nconst fn f(i: u32) -> u32 {\n  @C[i]\n}\nconst X: u32 = f(1)\n"),
-        format!("{E}const T: [u32; 4] = [5, 6, 7, 8]\nconst fn f(i: bool) -> u32 {{\n  @T[i]\n}}\nconst X: u32 = f(true)\n{main}"),
-        format!("{E}const T: [u8; 4] = [5, 6, 7, 8]\nconst fn f(i: u32) -> u32 {{\n  @T[i]\n}}\nconst X: u32 = f(1)\n{main}"),
-        format!("{E}const M: [[u32; 4]; 2] = [[1, 2, 3, 4], [5, 6, 7, 8]]\nout: u32\nfn main() {{\n  out += M[@2][0]\n}}\n"),
-        format!("{E}const M: [[u32; 4]; 2] = [[1, 2, 3, 4], [5, 6, 7, 8]]\nout: u32\nfn main() {{\n  out += M[0][@4]\n}}\n"),
-        format!("{E}const M: [[u32; 4]; 2] = [[1, 2, 3, 4], [5, 6, 7, 8]]\nout: u32\nfn main() {{\n  out += @M[1]\n}}\n"),
-        format!("{E}const T: [u32; 4] = [1, 2, 3, 4]\nout: u32\nfn main() {{\n  out += @T[1][0]\n}}\n"),
+        format!(
+            "{E}const T: [u32; 4] = [5, 6, 7, 8]\nconst fn f(i: bool) -> u32 {{\n  @T[i]\n}}\nconst X: u32 = f(true)\n{main}"
+        ),
+        format!(
+            "{E}const T: [u8; 4] = [5, 6, 7, 8]\nconst fn f(i: u32) -> u32 {{\n  @T[i]\n}}\nconst X: u32 = f(1)\n{main}"
+        ),
+        format!(
+            "{E}const M: [[u32; 4]; 2] = [[1, 2, 3, 4], [5, 6, 7, 8]]\nout: u32\nfn main() {{\n  out += M[@2][0]\n}}\n"
+        ),
+        format!(
+            "{E}const M: [[u32; 4]; 2] = [[1, 2, 3, 4], [5, 6, 7, 8]]\nout: u32\nfn main() {{\n  out += M[0][@4]\n}}\n"
+        ),
+        format!(
+            "{E}const M: [[u32; 4]; 2] = [[1, 2, 3, 4], [5, 6, 7, 8]]\nout: u32\nfn main() {{\n  out += @M[1]\n}}\n"
+        ),
+        format!(
+            "{E}const T: [u32; 4] = [1, 2, 3, 4]\nout: u32\nfn main() {{\n  out += @T[1][0]\n}}\n"
+        ),
         format!("{E}w: [u32; 4]\nout: u32\nfn main() {{\n  out += @w[1][0]\n}}\n"),
-        format!("{E}const M: [[u32; 2]; 2] = [[1, 2], [3, 4]]\nout: u32\nfn main() {{\n  out += @M[1][1][0]\n}}\n"),
-        arm("u32", "    0 => {\n      t += 1\n    },\n    1 => {\n      t += 2\n    },\n").replacen("  match", "  @match", 1),
-        arm("u32", "    0 => {\n      t += 1\n    },\n    @1 | 0 => {\n      t += 2\n    },\n    _ => {\n      t += 3\n    },\n"),
-        arm("u32", "    _ => {\n      t += 1\n    },\n    @1 => {\n      t += 2\n    },\n"),
+        format!(
+            "{E}const M: [[u32; 2]; 2] = [[1, 2], [3, 4]]\nout: u32\nfn main() {{\n  out += @M[1][1][0]\n}}\n"
+        ),
+        arm(
+            "u32",
+            "    0 => {\n      t += 1\n    },\n    1 => {\n      t += 2\n    },\n",
+        )
+        .replacen("  match", "  @match", 1),
+        arm(
+            "u32",
+            "    0 => {\n      t += 1\n    },\n    @1 | 0 => {\n      t += 2\n    },\n    _ => {\n      t += 3\n    },\n",
+        ),
+        arm(
+            "u32",
+            "    _ => {\n      t += 1\n    },\n    @1 => {\n      t += 2\n    },\n",
+        ),
         arm("u8", &one("@300")),
         arm("u32", &one("@-1")),
         arm("i8", &one("@-129")),
         arm("u32", &one("@true")),
         arm("u32", "    @1 | _ => {\n      t += 1\n    },\n"),
-        arm("u32", "    0 => {\n      t += 1\n    }\n    @_ => {\n      t += 2\n    }\n"),
-        format!("{E}const fn f() -> u32 {{\n  let mut t: u32 = 0\n  let mut j: u32 = 0\n  while j < 24990 {{\n    j += 1\n    @match j {{\n      1 => {{\n        t += 1\n      }},\n      _ => {{\n        t += 2\n      }},\n    }}\n  }}\n  t\n}}\nconst A: u32 = f()\n{main}"),
+        arm(
+            "u32",
+            "    0 => {\n      t += 1\n    }\n    @_ => {\n      t += 2\n    }\n",
+        ),
+        format!(
+            "{E}const fn f() -> u32 {{\n  let mut t: u32 = 0\n  let mut j: u32 = 0\n  while j < 24990 {{\n    j += 1\n    @match j {{\n      1 => {{\n        t += 1\n      }},\n      _ => {{\n        t += 2\n      }},\n    }}\n  }}\n  t\n}}\nconst A: u32 = f()\n{main}"
+        ),
         arr("@s([1, 2], 0)"),
         arr("@s(5, 0)"),
         arr("@s([1, 300, 2], 0)"),
         arr("s([1, 2, 3], 3)").replacen("  a[i]", "  @a[i]", 1),
         format!("{E}const fn s(a: u32) -> u32 {{\n  a\n}}\nconst X: u32 = @s([1, 2])\n{main}"),
         format!("{E}const fn s(a: [u32; 2]) -> u32 {{\n  @a\n}}\nconst X: u32 = s([1, 2])\n{main}"),
-        format!("{E}const fn s(a: [u32; 2]) -> u32 {{\n  a[0]\n}}\nconst fn g() -> u32 {{\n  @s([1, 2, 3])\n}}\n{main}"),
+        format!(
+            "{E}const fn s(a: [u32; 2]) -> u32 {{\n  a[0]\n}}\nconst fn g() -> u32 {{\n  @s([1, 2, 3])\n}}\n{main}"
+        ),
         format!("@{}", spin_arr(33329)),
     ]);
 }
@@ -148,16 +194,28 @@ fn stage1_keeps_accepting_the_const_aggregate_forms_it_builds() {
         c("const T: [u32; 8] = [i * 1000000000 for i in 0..8]\nconst X: u32 = T[5]\n"),
         c("const N: u8 = 5\nconst T: [u8; 5] = [i * 64 for i in 0..N]\nconst X: u32 = 1\n"),
         c("const S: u32 = 9\nconst T: [u32; 4] = [S + 1 for S in 0..4]\nconst X: u32 = T[1]\n"),
-        c("const P: [u32; 4] = [3, 1, 2, 0]\nconst T: [u32; 4] = [P[i] * 2 for i in 0..4]\nconst X: u32 = T[1]\n"),
-        c("const T: [u32; 4] = [5, 6, 7, 8]\nconst fn f(i: u64) -> u32 {\n  T[i]\n}\nconst X: u32 = f(1)\n"),
-        c("const T: [u32; 4] = [5, 6, 7, 8]\nconst fn f(i: u32) -> u32 {\n  T[i]\n}\nconst X: u32 = 1\n"),
+        c(
+            "const P: [u32; 4] = [3, 1, 2, 0]\nconst T: [u32; 4] = [P[i] * 2 for i in 0..4]\nconst X: u32 = T[1]\n",
+        ),
+        c(
+            "const T: [u32; 4] = [5, 6, 7, 8]\nconst fn f(i: u64) -> u32 {\n  T[i]\n}\nconst X: u32 = f(1)\n",
+        ),
+        c(
+            "const T: [u32; 4] = [5, 6, 7, 8]\nconst fn f(i: u32) -> u32 {\n  T[i]\n}\nconst X: u32 = 1\n",
+        ),
         c("const T: [u32; 4] = [5, 6, 7, 8]\nconst assert T[3] == 8\nconst X: u32 = T[1]\n"),
         c("const M: [[u32; 4]; 3] = [[r * 4 + c for c in 0..4] for r in 0..3]\nconst X: u32 = 1\n"),
         c(&format!("{CLASSIFY}const X: u32 = classify(1)\n")),
         c(&format!("{SEARCH}const X: u32 = search([1, 2, 3, 4], 3)\n")),
-        c("const fn f(a: [bool; 2]) -> bool {\n  a[1]\n}\nconst B: bool = f([1, 0])\nconst X: u32 = 1\n"),
-        format!("{E}const M: [[u32; 2]; 2] = [[1, 2], [3, 4]]\nout: u32\nfn main() {{\n  out += (M[1][0] + M[0][1]) * 2\n}}\n"),
-        format!("{E}const fn first(a: [u32; 2]) -> u32 {{\n  a[0] + a[1]\n}}\nout: u32\nfn main() {{\n  out += first([4, 5])\n}}\n"),
+        c(
+            "const fn f(a: [bool; 2]) -> bool {\n  a[1]\n}\nconst B: bool = f([1, 0])\nconst X: u32 = 1\n",
+        ),
+        format!(
+            "{E}const M: [[u32; 2]; 2] = [[1, 2], [3, 4]]\nout: u32\nfn main() {{\n  out += (M[1][0] + M[0][1]) * 2\n}}\n"
+        ),
+        format!(
+            "{E}const fn first(a: [u32; 2]) -> u32 {{\n  a[0] + a[1]\n}}\nout: u32\nfn main() {{\n  out += first([4, 5])\n}}\n"
+        ),
         spin_arr(33328),
     ]);
 }
@@ -166,21 +224,45 @@ fn stage1_keeps_accepting_the_const_aggregate_forms_it_builds() {
 fn stage1_refuses_valid_const_aggregate_forms_it_does_not_build() {
     let main = "out: u32\nfn main() {\n  out += 1\n}\n";
     let arm = |arms: &str| {
-        format!("{E}const fn f(x: u32) -> u32 {{\n  let mut t: u32 = 0\n  match x {{\n{arms}  }}\n  t\n}}\n{main}")
+        format!(
+            "{E}const fn f(x: u32) -> u32 {{\n  let mut t: u32 = 0\n  match x {{\n{arms}  }}\n  t\n}}\n{main}"
+        )
     };
     for case in [
-        format!("{E}const M: [[u32; 2]; 2] = [[r, r] for r in 0..2]\n{main}").replacen("= [[r, r]", "= @[[r, r]", 1),
+        format!("{E}const M: [[u32; 2]; 2] = [[r, r] for r in 0..2]\n{main}").replacen(
+            "= [[r, r]",
+            "= @[[r, r]",
+            1,
+        ),
         arm("    1 @if t == 0 => {\n      t += 1\n    },\n    _ => {\n      t += 2\n    },\n"),
         arm("    0@..=3 => {\n      t += 1\n    },\n    _ => {\n      t += 2\n    },\n"),
-        format!("{E}const fn f(x: u32) -> u32 {{\n  match x {{\n    0 => {{\n      @5\n    }},\n    _ => {{\n      7\n    }},\n  }}\n}}\n{main}"),
-        format!("{E}const fn f() -> u32 {{\n  let mut t: u32 = 0\n  @match 3 {{\n    3 => {{\n      t += 1\n    }},\n    _ => {{\n      t += 2\n    }},\n  }}\n  t\n}}\n{main}"),
-        format!("{E}const T: [u32; 2] = [1, 2]\nconst fn first(a: [u32; 2]) -> u32 {{\n  a[0]\n}}\nconst X: u32 = first(@T)\n{main}"),
-        format!("{E}const fn n(a: [u32; 3]) -> u32 {{\n  @len(a)\n}}\nconst X: u32 = n([1, 2, 3])\n{main}"),
-        format!("{E}const fn s(mut a: @[u32; 2]) -> u32 {{\n  a[0] += 5\n  a[0]\n}}\nconst X: u32 = s([1, 2])\n{main}"),
-        format!("{E}const M: [[u32; 2]; 2] = [[1, 2], [3, 4]]\nout: u32\ni: u32\nfn main() {{\n  out += M[@i][1]\n}}\n"),
-        format!("{E}const M: [[u32; 2]; 2] = [[1, 2], [3, 4]]\nout: u32\nfn main() {{\n  if @M[1][0] == 3 {{\n    out += 1\n  }}\n}}\n"),
-        format!("{E}const M: [[u32; 2]; 2] = [[1, 2], [3, 4]]\nconst fn f(i: u32) -> u32 {{\n  M[i]@[1]\n}}\nout: u32\nfn main() {{\n  out += f(1)\n}}\n"),
-        format!("{E}struct Point {{ x: u32, y: u32 }}\nconst fn point(x: u32, y: u32) -> @Point {{\n  Point {{ x, y }}\n}}\nconst P: Point = point(1, 2)\n{main}"),
+        format!(
+            "{E}const fn f(x: u32) -> u32 {{\n  match x {{\n    0 => {{\n      @5\n    }},\n    _ => {{\n      7\n    }},\n  }}\n}}\n{main}"
+        ),
+        format!(
+            "{E}const fn f() -> u32 {{\n  let mut t: u32 = 0\n  @match 3 {{\n    3 => {{\n      t += 1\n    }},\n    _ => {{\n      t += 2\n    }},\n  }}\n  t\n}}\n{main}"
+        ),
+        format!(
+            "{E}const T: [u32; 2] = [1, 2]\nconst fn first(a: [u32; 2]) -> u32 {{\n  a[0]\n}}\nconst X: u32 = first(@T)\n{main}"
+        ),
+        format!(
+            "{E}const fn n(a: [u32; 3]) -> u32 {{\n  @len(a)\n}}\nconst X: u32 = n([1, 2, 3])\n{main}"
+        ),
+        format!(
+            "{E}const fn s(mut a: @[u32; 2]) -> u32 {{\n  a[0] += 5\n  a[0]\n}}\nconst X: u32 = s([1, 2])\n{main}"
+        ),
+        format!(
+            "{E}const M: [[u32; 2]; 2] = [[1, 2], [3, 4]]\nout: u32\ni: u32\nfn main() {{\n  out += M[@i][1]\n}}\n"
+        ),
+        format!(
+            "{E}const M: [[u32; 2]; 2] = [[1, 2], [3, 4]]\nout: u32\nfn main() {{\n  if @M[1][0] == 3 {{\n    out += 1\n  }}\n}}\n"
+        ),
+        format!(
+            "{E}const M: [[u32; 2]; 2] = [[1, 2], [3, 4]]\nconst fn f(i: u32) -> u32 {{\n  M[i]@[1]\n}}\nout: u32\nfn main() {{\n  out += f(1)\n}}\n"
+        ),
+        format!(
+            "{E}struct Point {{ x: u32, y: u32 }}\nconst fn point(x: u32, y: u32) -> @Point {{\n  Point {{ x, y }}\n}}\nconst P: Point = point(1, 2)\n{main}"
+        ),
     ] {
         let (src, at) = marked(&case);
         let f = Temp::with("cagg-limit.rc", &src);

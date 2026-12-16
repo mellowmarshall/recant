@@ -72,7 +72,9 @@ procedure tleaf
         tyk ^= vty[tw2];
         burn tw2
       fi ck3 == N_IDX;
-      tg ^= (tyk == 0) * TK + (tyk != 0) * (TY0 + tyk);
+      sk54 ^= nslk[cn];
+      tg ^= (sk54 == 3) * TL + (sk54 != 3) * ((tyk == 0) * TK + (tyk != 0) * (TY0 + tyk));
+      burn sk54;
       burn tyk
     fi vb;
     burn vb;

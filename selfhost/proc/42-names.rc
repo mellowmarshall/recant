@@ -92,6 +92,13 @@ procedure rpidx
   tyk ^= ity[rid];
   ny[rpn] ^= tyk;
   burn tyk;
+  sxz ^= isl[rid];
+  if sxz && mqw != 0 then
+    rt ^= rtok;
+    call refuse_at
+  fi sxz && mqw != 0;
+  nslk[rpn] ^= sxz;
+  burn sxz;
   burn rkd;
   burn rid;
   npa[rpn] ^= apz;

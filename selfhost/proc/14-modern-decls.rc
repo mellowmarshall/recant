@@ -44,10 +44,13 @@ procedure marrtype
   burn mtq2;
   mty ^= mi;
   call mnext;
-  mz ^= T_SEMI;
-  call mwant;
-  burn mz;
-  call mnext;
+  sxq ^= mk == T_RB;
+  if sxq == 0 then
+    mz ^= T_SEMI;
+    call mwant;
+    burn mz;
+    call mnext
+  fi sxq == 0;
   mz ^= T_ARRAY;
   mj ^= mlb2;
   call memit;
@@ -60,10 +63,13 @@ procedure marrtype
   mj ^= mlb2;
   call mputat;
   burn mj;
-  call mexpr;
-  mz ^= T_RB;
-  call mwant;
-  burn mz;
+  if sxq == 0 then
+    call mexpr;
+    mz ^= T_RB;
+    call mwant;
+    burn mz
+  fi sxq == 0;
+  burn sxq;
   call mcopy;
   burn mty;
   burn mlb2

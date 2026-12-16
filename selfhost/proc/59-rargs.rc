@@ -6,6 +6,7 @@ procedure rcdup
   mbw ^= nw[vlz];
   mbx ^= pbm[mbw];
   burn mbw;
+  sk8 ^= nsa[vlz];
   from zj == 0 do
     skip
   loop
@@ -15,7 +16,9 @@ procedure rcdup
     mbw ^= nw[zd];
     mby ^= pbm[mbw];
     burn mbw;
-    zbad += zt2 == vqx && vqn == vqk && vqb == vqa && !(mbx == 1 && mby == 1);
+    sk9 ^= nsa[zd];
+    zbad += zt2 == vqx && vqn == vqk && vqb == vqa && !(mbx == 1 && mby == 1) && !(sk9 == 2 && sk8 == 2);
+    burn sk9;
     burn mby;
     burn vqb;
     burn vqn;
@@ -25,6 +28,7 @@ procedure rcdup
     burn zd;
     zd <=> zx2
   until zj == vca;
+  burn sk8;
   burn mbx;
   burn vqa;
   burn vqx;
@@ -179,12 +183,17 @@ procedure rcarg1
   vpx -= PBASE;
   call rbmode;
   apl ^= nk[vcs];
+  call sxkind;
   if vpk == 0 && apl != N_IDX then
     call rcscal
   fi vpk == 0 && apl != N_IDX;
-  if apl == N_IDX then
+  if apl == N_IDX && sxy == 0 then
     call aparg
-  fi apl == N_IDX;
+  fi apl == N_IDX && sxy == 0;
+  if sxy then
+    call sparg
+  fi sxy;
+  burn sxy;
   burn apl;
   if vpk != 0 && vpt != 0 then
     call rcrec

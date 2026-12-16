@@ -1,0 +1,303 @@
+procedure sqput
+  from sqi == 0 do
+    skip
+  loop
+    ob ^= (sqw >> (24 - 8 * sqi)) & 255;
+    call cbyte;
+    sqi += 1
+  until sqi == sqn;
+  burn sqi;
+  burn sqn;
+  burn sqw
+
+procedure sqtext
+  sqw ^= sqt;
+  sqn ^= sqd;
+  call sqput;
+  burn sqd;
+  burn sqt
+
+procedure squ
+  sqt ^= 0x75000000;
+  sqd ^= 1;
+  call sqtext
+
+procedure sqlt
+  sqt ^= 0x203c2000;
+  sqd ^= 3;
+  call sqtext
+
+procedure sqand
+  sqt ^= 0x20262620;
+  sqd ^= 4;
+  call sqtext
+
+procedure sqsemi
+  sqt ^= 0x3b200000;
+  sqd ^= 2;
+  call sqtext
+
+procedure sqxeq
+  sqt ^= 0x205e3d20;
+  sqd ^= 4;
+  call sqtext
+
+procedure sqopen
+  sqt ^= 0x52435f41;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x53534552;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x54282128;
+  sqd ^= 4;
+  call sqtext
+
+procedure sqclose
+  sqt ^= 0x29293b20;
+  sqd ^= 4;
+  call sqtext
+
+procedure sxword
+  if esl then
+    call cvar;
+    sqt ^= 0x202b2030;
+    sqd ^= 4;
+    call sqtext
+  else
+    call cnum
+  fi esl
+
+procedure sqatom
+  env ^= nv[sqe];
+  sk37 ^= nk[sqe];
+  if sk37 == N_NUM then
+    call cnum;
+    call squ
+  else
+    call cvar
+  fi sk37 == N_NUM;
+  burn sk37
+
+procedure sqbase
+  env ^= nv[sqz];
+  sk37 ^= nslk[sqz];
+  if sk37 then
+    call cvar
+  else
+    call cnum;
+    call squ
+  fi sk37;
+  burn sk37
+
+procedure sqlen
+  sk37 ^= nslk[sqz];
+  if sk37 then
+    env ^= nv[sqz];
+    env += 1;
+    call cvar
+  else
+    env ^= sxl[sqr];
+    call cnum;
+    call squ
+  fi sk37;
+  burn sk37
+
+procedure sqlt2
+  sqe <=> sqa;
+  call sqatom;
+  sqe <=> sqa;
+  call sqlt;
+  sqe <=> sqh;
+  call sqatom;
+  sqe <=> sqh
+
+procedure sqlt3
+  call sqlt2;
+  burn sqh;
+  burn sqa
+
+procedure sqrange
+  sqa ^= nb[sqz];
+  sqh ^= na[sqz];
+  call sqopen;
+  call sqlt2;
+  sqt ^= 0x207c7c20;
+  sqd ^= 4;
+  call sqtext;
+  call sqlen;
+  call sqlt;
+  sqe <=> sqa;
+  call sqatom;
+  sqe <=> sqa;
+  call sqclose;
+  burn sqh;
+  burn sqa
+
+procedure sqover
+  call sqopen;
+  sqa ^= na[sqz];
+  sqh ^= nb[sqy];
+  call sqlt3;
+  call sqand;
+  sqa ^= na[sqy];
+  sqh ^= nb[sqz];
+  call sqlt3;
+  call sqand;
+  sqa ^= na[sqy];
+  sqh ^= nb[sqy];
+  call sqlt3;
+  call sqand;
+  sqa ^= na[sqz];
+  sqh ^= nb[sqz];
+  call sqlt3;
+  call sqclose
+
+procedure sqpair
+  sqy ^= sxa[sqm];
+  sqf ^= sxw[sqm];
+  sqg ^= sxw[sqr];
+  sk38 ^= nsa[sqy];
+  sk39 ^= nv[sqy];
+  sk40 ^= nv[sqz];
+  sk41 ^= npa[sqy];
+  sk42 ^= npa[sqz];
+  sk43 ^= nslk[sqy];
+  sk44 ^= nslk[sqz];
+  sk45 ^= pbm[sqf];
+  sk46 ^= pbm[sqg];
+  sqo ^= sk38 == 2 && sk39 == sk40 && sk41 == sk42 && sk43 == sk44 && !(sk45 == 1 && sk46 == 1);
+  burn sk46;
+  burn sk45;
+  burn sk44;
+  burn sk43;
+  burn sk42;
+  burn sk41;
+  burn sk40;
+  burn sk39;
+  burn sk38;
+  if sqo then
+    call sqover
+  fi sqo;
+  burn sqo;
+  burn sqg;
+  burn sqf;
+  burn sqy
+
+procedure sqchecks
+  from sqj == 0 do
+    skip
+  loop
+    sqr ^= sqb - 1 + sqj;
+    sqz ^= sxa[sqr];
+    sk47 ^= nsa[sqz];
+    if sk47 == 2 then
+      call sqrange;
+      sqm ^= sqb - 1;
+      from sqm == sqb - 1 do
+        skip
+      loop
+        call sqpair;
+        sqm += 1
+      until sqm == sqr;
+      burn sqm
+    fi sk47 == 2;
+    burn sk47;
+    burn sqz;
+    burn sqr;
+    sqj += 1
+  until sqj == sqk;
+  burn sqj
+
+procedure sqcomp
+  sqv ^= sxt[sqr];
+  sk47 ^= nsa[sqz];
+  env ^= sqv;
+  call cvar;
+  call sqxeq;
+  call sqbase;
+  if sk47 == 2 then
+    sqt ^= 0x202b2000;
+    sqd ^= 3;
+    call sqtext;
+    sqe ^= na[sqz];
+    call sqatom;
+    burn sqe
+  fi sk47 == 2;
+  call sqsemi;
+  env ^= sqv;
+  env += 1;
+  call cvar;
+  call sqxeq;
+  if sk47 == 2 then
+    sqe ^= nb[sqz];
+    call sqatom;
+    burn sqe;
+    sqt ^= 0x202d2000;
+    sqd ^= 3;
+    call sqtext;
+    sqe ^= na[sqz];
+    call sqatom;
+    burn sqe
+  else
+    call sqlen
+  fi sk47 == 2;
+  call sqsemi;
+  burn sk47;
+  burn sqv
+
+procedure sqswap
+  hvx ^= sxt[sqr];
+  sqv ^= sxw[sqr];
+  hvy ^= phs[sqv];
+  call hvswap;
+  burn hvy;
+  hvy ^= phs[sqv + 1];
+  hvx += 1;
+  call hvswap;
+  burn hvy;
+  burn hvx;
+  burn sqv
+
+procedure sqeach
+  from sqj == 0 do
+    skip
+  loop
+    sqr ^= sqb - 1 + sqj;
+    sqz ^= sxa[sqr];
+    if sqp == 0 then
+      call sqcomp
+    else
+      call sqswap
+    fi sqp == 0;
+    burn sqz;
+    burn sqr;
+    sqj += 1
+  until sqj == sqk;
+  burn sqj
+
+procedure sxpre
+  sqb ^= nsx[rnode];
+  sqk ^= nsn[rnode];
+  if sqk != 0 then
+    call sqchecks;
+    call sqeach;
+    sqp ^= 1;
+    call sqeach;
+    burn sqp
+  fi sqk != 0;
+  burn sqk;
+  burn sqb
+
+procedure sxpost
+  sqb ^= nsx[rnode];
+  sqk ^= nsn[rnode];
+  if sqk != 0 then
+    sqp ^= 1;
+    call sqeach;
+    burn sqp;
+    call sqeach;
+    call sqchecks
+  fi sqk != 0;
+  burn sqk;
+  burn sqb

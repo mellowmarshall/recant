@@ -311,6 +311,9 @@ procedure pbset
   ikind[rid] ^= K_VAR + (vb != 0) * (K_REC - K_VAR) + apq * (K_ARRAY - K_VAR);
   ival[rid] ^= zv;
   iap[rid] ^= apq;
+  sxz ^= nslk[zn];
+  isl[rid] ^= sxz;
+  burn sxz;
   if apq then
     ilen[rid] ^= vt;
     tyk ^= ny[zn];

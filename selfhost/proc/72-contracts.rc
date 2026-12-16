@@ -63,6 +63,12 @@ procedure kname
 
 procedure karray
   call rlook;
+  sk12 ^= isl[rid];
+  if sk12 then
+    rt ^= rtok;
+    call refuse_at
+  fi sk12;
+  burn sk12;
   if rkd != K_ARRAY then
     rt ^= rtok;
     call tnote;

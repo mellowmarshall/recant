@@ -118,7 +118,9 @@ procedure olenv
   oqi ^= tid[olt];
   call olook;
   olki ^= ikind[oqi];
-  olg ^= oln == 1 && olk2 == N_NAME && olp2 == 0 && olpo == 0 && ofd == 0 && (olki == K_CARR || olki == K_ARRAY);
+  sk13 ^= isl[oqi];
+  olg ^= oln == 1 && olk2 == N_NAME && olp2 == 0 && olpo == 0 && ofd == 0 && (olki == K_CARR || olki == K_ARRAY) && sk13 == 0;
+  burn sk13;
   if olg then
     orl ^= ilen[oqi]
   else

@@ -11,7 +11,7 @@ procedure ebline
   qs ^= Q_BND;
   call cputs;
   env ^= ebn;
-  call cnum;
+  call sxword;
   qs <=> ebe;
   call cputs;
   burn ebn
@@ -20,7 +20,7 @@ procedure eaddr
   qs ^= Q_ADDR;
   call cputs;
   env ^= ebs;
-  call cnum;
+  call sxword;
   qs ^= Q_PLUS;
   call cputs
 
@@ -71,7 +71,8 @@ procedure earrupd
   if rph == 1 then
     qs ^= Q_SEMI;
     call cputs;
-    ebn ^= nw[ea];
+    sqe ^= ea;
+    call sxbn;
     ebe ^= Q_UEND;
     call ebline;
     exi ^= nv[rnode];
@@ -99,7 +100,8 @@ procedure earrupd
     burn ebs;
     call ezero;
     burn exi;
-    ebn ^= nw[ea];
+    sqe ^= ea;
+    call sxbn;
     ebe ^= Q_BEND;
     call ebline
   fi rph == 2
@@ -109,6 +111,11 @@ procedure eupd
   eb2 ^= nb[rnode];
   eak ^= nk[ea];
   ebk ^= nk[eb2];
+  sk14 ^= nslk[ea];
+  sk15 ^= nslk[eb2];
+  esl ^= (eak == N_IDX) * sk14 + (ebk == N_IDX) * sk15;
+  burn sk15;
+  burn sk14;
   call x8stw;
   if eak == N_NAME && ebk != N_IDX && x8w then
     call eopof;
@@ -144,6 +151,7 @@ procedure eupd
       call earrupd
     fi x8w
   fi eak == N_IDX;
+  burn esl;
   burn x8w;
   burn ebk;
   burn eak;
@@ -154,6 +162,9 @@ procedure eswap
   ea ^= na[rnode];
   eb2 ^= nb[rnode];
   ebk ^= nk[eb2];
+  sk15 ^= nslk[eb2];
+  esl ^= (ebk == N_IDX) * sk15;
+  burn sk15;
   if ebk == N_NAME then
     call x8swap
   else
@@ -180,6 +191,7 @@ procedure eswap
     fi rph == 0;
     burn x8w
   fi ebk == N_NAME;
+  burn esl;
   burn ebk;
   burn eb2;
   burn ea

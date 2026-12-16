@@ -60,6 +60,7 @@ procedure fnote
     hxi += 1
   until hxi == hxn;
   burn hxi;
+  call sxframe;
   hxe ^= hxa[nfc];
   hxc[nfc] ^= hxm - hxe;
   burn hxe;
@@ -149,6 +150,7 @@ procedure rframes
   until fk == nfc;
   burn fk;
   call hvhomes;
+  call sxtemps;
   if hxnf != 0 then
     call hxstack
   fi hxnf != 0

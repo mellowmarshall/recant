@@ -1,0 +1,275 @@
+procedure rspl
+  lim ^= npar + 2 >= PAR_MAX;
+  if lim then
+    rt ^= nt[zn];
+    call refuse_at
+  fi lim;
+  burn lim;
+  tyk ^= ny[zn];
+  if tyk == 5 || tyk == 9 then
+    rt ^= nt[zn];
+    call refuse_at
+  fi tyk == 5 || tyk == 9;
+  vty[PBASE + npar] ^= tyk;
+  burn tyk;
+  nv[zn] ^= PBASE + npar;
+  psl[npar] ^= 1;
+  psl[npar + 1] ^= 2;
+  marr += 1;
+  npar += 2
+
+procedure sxkind
+  sk16 ^= psl[vpx];
+  sxy ^= sk16 == 1;
+  burn sk16;
+  sk16 ^= nsa[zn];
+  sk17 ^= isl[zid];
+  sxz ^= (sk16 == 2 || sk17 != 0) && sxy == 0;
+  burn sk17;
+  burn sk16;
+  if sxz then
+    rt ^= ztok;
+    call refuse_at
+  fi sxz;
+  burn sxz
+
+procedure sparg
+  if vrc != 2 || mqw != 0 then
+    rt ^= ztok;
+    call refuse_at
+  fi vrc != 2 || mqw != 0;
+  tyk ^= ny[vcs];
+  if vrt != tyk then
+    rt ^= ztok;
+    call tnote
+  fi vrt != tyk;
+  burn tyk;
+  lim ^= sxn + 1 >= SX_MAX;
+  if lim then
+    rt ^= ztok;
+    call refuse_at
+  fi lim;
+  burn lim;
+  sk16 ^= nsn[rnode];
+  if sk16 == 0 then
+    nsx[rnode] ^= sxn + 1
+  fi sk16 == 0;
+  burn sk16;
+  nsn[rnode] += 1;
+  sxa[sxn] ^= zn;
+  sxc[sxn] ^= rnode;
+  sxw[sxn] ^= vpx;
+  sxl[sxn] ^= vrl;
+  sk16 ^= nsa[zn];
+  sxz ^= sk16 == 0;
+  burn sk16;
+  nsa[zn] += sxz;
+  burn sxz;
+  nk[zn] ^= N_NAME ^ N_IDX;
+  nv[zn] ^= vrs;
+  npa[zn] ^= vrp;
+  nw[zn] ^= vpx;
+  sxz ^= isl[zid];
+  nslk[zn] ^= sxz;
+  burn sxz;
+  vlz ^= zn;
+  call rcnote;
+  burn vlz;
+  if vrp then
+    rqn ^= zn;
+    call rnote
+  fi vrp;
+  sk16 ^= nsa[zn];
+  if sk16 == 2 then
+    rwe ^= nb[zn];
+    call rpush;
+    rwe ^= na[zn];
+    call rpush
+  fi sk16 == 2;
+  burn sk16;
+  sxn += 1;
+  vca += 2;
+  call sxlnode
+
+procedure sxlnode
+  call new_node;
+  nk[sn] ^= N_NUM;
+  nt[sn] ^= ztok;
+  nsa[sn] ^= 3;
+  nw[sn] ^= vpx + 1;
+  sxv ^= nx[zn];
+  nx[zn] ^= sxv;
+  nx[sn] ^= sxv;
+  burn sxv;
+  nx[zn] ^= sn;
+  zn <=> sn;
+  burn sn
+
+procedure sxframe
+  sxb ^= nsx[rnode];
+  sxk ^= nsn[rnode];
+  from sxj == 0 do
+    skip
+  loop
+    sxf[sxb - 1 + sxj] ^= hxm + 1;
+    call hxadd;
+    call hxadd;
+    sxj += 1
+  until sxj == sxk;
+  burn sxj;
+  burn sxk;
+  burn sxb
+
+procedure sxhomes
+  hvh ^= pfirst[hvi];
+  hvw ^= plf[hvi];
+  from hvj == 0 do
+    skip
+  loop
+    sk16 ^= psl[hvh + hvj];
+    if sk16 != 0 then
+      call rslot;
+      phs[hvh + hvj] ^= rs;
+      burn rs
+    fi sk16 != 0;
+    burn sk16;
+    hvj += 1
+  until hvj == hvw;
+  burn hvj;
+  burn hvw;
+  burn hvh
+
+procedure sxtemps
+  from sxi == 0 do
+    skip
+  loop
+    call rslot;
+    sxt[sxi] ^= rs;
+    burn rs;
+    call rslot;
+    burn rs;
+    sxe ^= sxf[sxi];
+    if sxe != 0 then
+      sxv ^= sxt[sxi];
+      hxl[sxe - 1] ^= sxv;
+      hxl[sxe] ^= sxv + 1;
+      burn sxv
+    fi sxe != 0;
+    burn sxe;
+    sxi += 1
+  until sxi == sxn;
+  burn sxi
+
+procedure sxval
+  zma ^= nv[zmn];
+  sk18 ^= nsa[zmn];
+  if sk18 != 0 then
+    zma ^= nv[zmn];
+    sxw2 ^= nw[zmn];
+    zma ^= phs[sxw2];
+    burn sxw2
+  fi sk18 != 0;
+  burn sk18
+
+procedure sxnode
+  if rk == N_CALL then
+    call slenfix
+  fi rk == N_CALL;
+  sk19 ^= nk[rnode];
+  sk20 ^= nslk[rnode];
+  sxm ^= sk19 == N_NAME && sk20 == 3;
+  burn sk20;
+  burn sk19;
+  if sxm then
+    call rslen;
+    sxx ^= rk == N_NAME;
+    if sxx then
+      rk ^= N_NAME ^ N_CALL
+    fi sxx;
+    burn sxx
+  fi sxm;
+  burn sxm
+
+procedure slenfix
+  ctk ^= nt[rnode];
+  call olenq;
+  burn ctk;
+  sxh ^= na[rnode];
+  sxk ^= nk[sxh];
+  sxo ^= nph[sxh];
+  sxd ^= nos[sxh];
+  sxv ^= nt[sxh];
+  sxe ^= tid[sxv];
+  sk19 ^= nd[rnode];
+  sk20 ^= isl[sxe];
+  sxg ^= olq && sk19 == 1 && sxk == N_NAME && sxo == 0 && sxd == 0 && sk20 != 0;
+  burn sk20;
+  burn sk19;
+  burn olq;
+  burn sxe;
+  burn sxd;
+  burn sxo;
+  burn sxk;
+  if sxg then
+    nk[rnode] ^= N_CALL ^ N_NAME;
+    nslk[rnode] ^= 3;
+    nd[rnode] ^= 1;
+    na[rnode] ^= sxh;
+    sxu ^= nt[rnode];
+    nt[rnode] ^= sxu;
+    burn sxu;
+    nt[rnode] ^= sxv
+  fi sxg;
+  burn sxg;
+  burn sxv;
+  burn sxh
+
+procedure rslen
+  rtok ^= nt[rnode];
+  call rlook;
+  if rkd != K_ARRAY then
+    rt ^= rtok;
+    call refuse_at
+  fi rkd != K_ARRAY;
+  sxz ^= isl[rid];
+  if sxz then
+    sxv ^= ival[rid];
+    nv[rnode] ^= sxv + 1;
+    burn sxv;
+    rqn ^= rnode;
+    call rnote
+  else
+    nk[rnode] ^= N_NAME ^ N_NUM;
+    sxv ^= ilen[rid];
+    nv[rnode] ^= sxv;
+    burn sxv;
+    nslk[rnode] ^= 3
+  fi sxz;
+  burn sxz;
+  burn rkd;
+  burn rid;
+  burn rtok
+
+procedure sxohas
+  if olq then
+    sxh ^= na[oxv];
+    sxv ^= nt[sxh];
+    sxe ^= tid[sxv];
+    sk21 ^= isl[sxe];
+    oopn += sk21;
+    burn sk21;
+    burn sxe;
+    burn sxv;
+    burn sxh
+  fi olq
+
+procedure sxbn
+  sk22 ^= nslk[sqe];
+  if sk22 then
+    ebn ^= nv[sqe];
+    ebn += 1
+  else
+    ebn ^= nw[sqe]
+  fi sk22;
+  burn sk22;
+  burn sqe

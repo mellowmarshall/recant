@@ -235,6 +235,7 @@ procedure efor
 
 procedure esimple
   if rk == S_CALL || rk == S_UNCALL then
+    call sxpre;
     hvq ^= nv[rnode];
     hvt ^= hvd[hvq];
     if hvt != 0 then
@@ -278,7 +279,8 @@ procedure esimple
       call hvpost
     fi hvt != 0;
     burn hvt;
-    burn hvq
+    burn hvq;
+    call sxpost
   fi rk == S_CALL || rk == S_UNCALL;
   if rk >= S_BURN && rk <= S_OUT && rk != S_IN && edir then
     qs ^= Q_HOR;

@@ -36,7 +36,7 @@ procedure smatch
     from zmk == 0 do
       skip
     loop
-      zma ^= nv[zmn];
+      call sxval;
       zmt ^= sarg[zmb + zmk];
       zmbad += zma != zmt;
       burn zmt;
@@ -87,7 +87,7 @@ procedure screate
       call refuse_at
     fi lim;
     burn lim;
-    zma ^= nv[zmn];
+    call sxval;
     sarg[nsarg] ^= zma;
     burn zma;
     nsarg += 1;

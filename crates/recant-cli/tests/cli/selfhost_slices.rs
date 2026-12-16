@@ -118,8 +118,31 @@ fn stage1_refuses_slice_errors_where_check_does() {
 }
 
 #[test]
+fn stage1_refuses_edition_2027_slice_swaps_and_self_updates_where_check_does() {
+    let head = "edition \"2027\"\n\na: u32\nlo: u32\ng: [u32; 4]\nh: [u32; 4]\n\n";
+    let slice = |body: &str| {
+        format!(
+            "{head}fn f(s: &mut [u32]) {{\n  {body}\n}}\n\nfn main() {{\n  cant f(&mut g)\n}}\n"
+        )
+    };
+    let main = |body: &str| format!("{head}fn main() {{\n  {body}\n}}\n");
+    refuse_all(&[
+        slice("a <=> @s[1]"),
+        slice("a <=> @s[lo]"),
+        slice("@s[1] <=> a"),
+        slice("@s[0] <=> s[1]"),
+        main("@g[1] ^= g[0]"),
+        main("@g[lo] -= g[lo]"),
+        slice("@s[1] ^= s[0]"),
+        slice("@s[1] += s[0]"),
+        slice("@s[0] ^= s[lo] + 1"),
+    ]);
+}
+
+#[test]
 fn stage1_refuses_valid_slice_forms_it_does_not_build() {
     for case in [
+        "edition \"2027\"\n\na: u32\ng: [u32; 4]\nh: [u32; 4]\n\nfn main() {\n  g[0] ^= @h[a & 1]\n}\n".to_string(),
         format!("{PAIR}procedure main\n  with let t = a do\n    call f(@g[0..1], h)\n  end\n"),
         "n a\narray g[4]\nprocedure f(array x[])\n  with let t = a do\n    @x[0] += t\n  end\nprocedure main\n  call f(g)\n".to_string(),
         "n a\narray g[4]\nprocedure f(array x[])\n  x[0] += 1\nprocedure main\n  call f(@g[0..a + 1])\n".to_string(),

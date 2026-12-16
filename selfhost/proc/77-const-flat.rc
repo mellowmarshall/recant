@@ -153,6 +153,7 @@ procedure rcidx
   burn cqv
 
 procedure rcmark
+  call sxself;
   cqs ^= rpk2 == N_IDX && rk != S_SWAP;
   if cqs then
     cqx ^= nt[rpn];

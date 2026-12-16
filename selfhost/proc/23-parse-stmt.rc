@@ -63,9 +63,9 @@ procedure pname_stmt
     burn arx
   fi kc == 1;
   if kc == 2 then
-    if tmp != N_NAME then
+    if tmp != N_NAME && modern == 0 then
       call refuse
-    fi tmp != N_NAME;
+    fi tmp != N_NAME && modern == 0;
     nk[sq] ^= S_SWAP;
     mqx ^= cur == T_M && modern == 0;
     if mqx then

@@ -97,6 +97,10 @@ procedure rpidx
     rt ^= rtok;
     call refuse_at
   fi sxz && mqw != 0;
+  if sxz && modern && rk == S_SWAP then
+    rt ^= rtok;
+    call refuse_at
+  fi sxz && modern && rk == S_SWAP;
   nslk[rpn] ^= sxz;
   burn sxz;
   burn rkd;

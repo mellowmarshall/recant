@@ -33,6 +33,11 @@ procedure pargs
     call pseg;
     nph[sn] ^= zph;
     burn zph;
+    sk6 ^= cur == T_LB;
+    if sk6 then
+      call psarg
+    fi sk6;
+    burn sk6;
     call plink;
     zr += 1
   loop
@@ -107,13 +112,20 @@ procedure parrsz
   nk[sq] ^= N_NAME ^ N_IDX;
   vre ^= zlp2 + 1;
   want ^= T_LB;
-  vcm ^= 1;
-  pcw ^= 1;
-  call pexpect_expr;
-  burn vcm;
-  burn pcw;
-  na[sq] ^= res;
-  burn res;
+  call expect;
+  burn want;
+  sk5 ^= cur == T_RB;
+  nslk[sq] ^= sk5;
+  if sk5 == 0 then
+    vcm ^= 1;
+    pcw ^= 1;
+    call pexpr;
+    burn vcm;
+    burn pcw;
+    na[sq] ^= res;
+    burn res
+  fi sk5 == 0;
+  burn sk5;
   want ^= T_RB;
   call expect;
   burn want;

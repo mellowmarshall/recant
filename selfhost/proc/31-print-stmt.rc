@@ -175,9 +175,22 @@ procedure wnames
       wpn ^= zpc;
       call wpath;
       wpn ^= zpc;
-      if apk == N_IDX then
+      sk55 ^= nslk[zpc];
+      if apk == N_IDX && sk55 == 0 then
         call wapsz
-      fi apk == N_IDX;
+      fi apk == N_IDX && sk55 == 0;
+      if apk == N_IDX && sk55 != 0 then
+        ob ^= 91;
+        call putb;
+        ob ^= 93;
+        call putb
+      fi apk == N_IDX && sk55 != 0;
+      burn sk55;
+      sk55 ^= nsa[zpc];
+      if sk55 == 2 then
+        call wrange
+      fi sk55 == 2;
+      burn sk55;
       burn apk;
       zpx ^= nx[zpc];
       if zpx != 0 then

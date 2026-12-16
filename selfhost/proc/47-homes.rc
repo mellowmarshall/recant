@@ -40,6 +40,7 @@ procedure hvalloc
     hvx ^= vty[PBASE + hvh + hvj];
     vty[rs] ^= hvx;
     burn hvx;
+    phs[hvh + hvj] ^= rs;
     burn rs;
     hvj += 1
   until hvj == hvw;
@@ -80,6 +81,8 @@ procedure hvhomes
     hvt ^= hvm[hvi];
     if hvt != 0 then
       call hvalloc
+    else
+      call sxhomes
     fi hvt != 0;
     burn hvt;
     hvi += 1
@@ -177,9 +180,13 @@ procedure hvpre
   from hvj == 0 do
     skip
   loop
-    hvx ^= nv[hvw];
-    hvr ^= sarg[hvp + hvj];
-    call hvpair;
+    sk10 ^= nsa[hvw];
+    if sk10 == 0 then
+      hvx ^= nv[hvw];
+      hvr ^= sarg[hvp + hvj];
+      call hvpair
+    fi sk10 == 0;
+    burn sk10;
     hvj += 1;
     hvh ^= nx[hvw];
     burn hvw;

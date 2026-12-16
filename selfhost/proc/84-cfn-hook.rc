@@ -27,6 +27,7 @@ procedure ohas
       if olq == 0 then
         call ohargs
       fi olq == 0;
+      call sxohas;
       burn olq
     fi oxk2 == N_CALL;
     burn ohx;

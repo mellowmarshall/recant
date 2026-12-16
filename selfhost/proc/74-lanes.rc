@@ -189,7 +189,8 @@ procedure rnofold
   rly ^= tc[rlz];
   rlx ^= rk == N_BIN && (rly >= T_MULHI || (rly >= T_BOOL && rly < T_BOOL + 9));
   burn rly;
-  burn rlz
+  burn rlz;
+  call sxnode
 
 procedure tlwide
   if xlw then

@@ -291,9 +291,11 @@ procedure rsimple
     zrq ^= nv[gid];
     zrf ^= pcnt[zrq];
     burn zrq;
-    if ropen != 0 || zrf != 0 then
+    sk11 ^= nsn[rnode];
+    if ropen != 0 || zrf != 0 || sk11 != 0 then
       call fnote
-    fi ropen != 0 || zrf != 0;
+    fi ropen != 0 || zrf != 0 || sk11 != 0;
+    burn sk11;
     burn zrf;
     burn rv;
     burn rid;
@@ -474,6 +476,7 @@ procedure resolve
   call rfiwrites;
   call wtokens;
   call rframes;
+  call schecks;
   call pchecks;
   call tflush;
   if mqr != 0 then

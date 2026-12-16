@@ -113,6 +113,11 @@ procedure xarg
     fi vn;
     burn vn;
     call xcallo;
+    sk7 ^= cur == T_LP && modern == 0 && qcm == 0;
+    if sk7 then
+      call xlen2
+    fi sk7;
+    burn sk7;
     if cur == T_LB && qcm == 0 && modern == 0 then
       rt ^= nt[sn];
       call refuse_at

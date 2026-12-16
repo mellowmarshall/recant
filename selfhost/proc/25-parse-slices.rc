@@ -1,0 +1,64 @@
+procedure psarg
+  sxs <=> sn;
+  nsa[sxs] ^= 2;
+  call advance;
+  call pexpr;
+  na[sxs] ^= res;
+  burn res;
+  sk48 ^= cur == 0 && modern == 0;
+  if sk48 then
+    call pdotdot
+  else
+    want ^= T_DOTDOT;
+    call expect;
+    burn want
+  fi sk48;
+  burn sk48;
+  call pexpr;
+  nb[sxs] ^= res;
+  burn res;
+  want ^= T_RB;
+  call expect;
+  burn want;
+  sxs <=> sn
+
+procedure pdotdot
+  sk49 ^= ts[pp];
+  sk50 ^= tl[pp];
+  sk51 ^= src[sk49];
+  sk52 ^= src[sk49 + 1];
+  sk53 ^= sk50 == 2 && sk51 == 46 && sk52 == 46;
+  burn sk52;
+  burn sk51;
+  burn sk50;
+  burn sk49;
+  if sk53 == 0 then
+    call refuse
+  fi sk53 == 0;
+  burn sk53;
+  call advance
+
+procedure xlen2
+  ctk ^= nt[sn];
+  call ctext4;
+  sxz ^= czl == 3 && czv == PACK_LEN;
+  call ctext4z;
+  burn ctk;
+  if sxz == 0 then
+    call refuse
+  fi sxz == 0;
+  burn sxz;
+  call advance;
+  if cur != C_NAME then
+    call refuse
+  fi cur != C_NAME;
+  sxv ^= nt[sn];
+  nt[sn] ^= sxv;
+  burn sxv;
+  nt[sn] ^= pp;
+  nslk[sn] ^= 3;
+  call advance;
+  if cur != T_RP then
+    call refuse
+  fi cur != T_RP;
+  call advance

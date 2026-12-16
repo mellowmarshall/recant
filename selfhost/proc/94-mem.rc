@@ -25,7 +25,8 @@ procedure emlo
   mqk ^= mqq == T_M;
   burn mqq;
   if !mqk then
-    ebn ^= nw[eb2];
+    sqe ^= eb2;
+    call sxbn;
     ebe ^= Q_UEND;
     call ebline
   fi !mqk
@@ -35,7 +36,8 @@ procedure emhi
     qs ^= Q_RBR;
     call cputs
   else
-    ebn ^= nw[eb2];
+    sqe ^= eb2;
+    call sxbn;
     ebe ^= Q_BEND;
     call ebline
   fi mqk;

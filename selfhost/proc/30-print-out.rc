@@ -101,9 +101,18 @@ procedure wnext
 
 procedure wexpr
   if wk <= N_NAME || (wk == N_IDX && wph == 0) then
+    sk56 ^= nslk[wnode];
+    if sk56 == 3 then
+      call wlen1
+    fi sk56 == 3;
     wpn ^= wnode;
     call wpath;
-    wpn ^= wnode
+    wpn ^= wnode;
+    if sk56 == 3 then
+      ob ^= 41;
+      call putb
+    fi sk56 == 3;
+    burn sk56
   fi wk <= N_NAME || (wk == N_IDX && wph == 0);
   if wk == N_UN then
     pt ^= nt[wnode];

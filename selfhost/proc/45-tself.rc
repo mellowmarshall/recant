@@ -1,0 +1,94 @@
+procedure sxself
+  sk57 ^= na[rnode];
+  sk58 ^= nk[sk57];
+  if modern && rk == S_SWAP && sk58 == N_IDX then
+    rt ^= nt[rpn];
+    call refuse_at
+  fi modern && rk == S_SWAP && sk58 == N_IDX;
+  sk59 ^= modern && rk == S_UPD && sk58 == N_IDX;
+  if sk59 then
+    call sxswalk;
+    if sk60 != 0 then
+      rt ^= nt[sk57];
+      call refuse_at
+    fi sk60 != 0;
+    burn sk60;
+    sk73 ^= nk[rpn];
+    sk74 ^= nt[rpn];
+    sk75 ^= tid[sk74];
+    sk76 ^= ikind[sk75];
+    if sk73 == N_IDX && sk76 != K_CARR then
+      rt ^= nt[rpn];
+      call refuse_at
+    fi sk73 == N_IDX && sk76 != K_CARR;
+    burn sk76;
+    burn sk75;
+    burn sk74;
+    burn sk73
+  fi sk59;
+  burn sk59;
+  burn sk58;
+  burn sk57
+
+procedure sxswalk
+  cie ^= rpn;
+  call cpushi;
+  from sk61 == 0 do
+    skip
+  loop
+    sk61 += 1;
+    csp -= 1;
+    cit ^= ces[csp];
+    ces[csp] ^= cit;
+    cn ^= cit >> 1;
+    burn cit;
+    ck3 ^= nk[cn];
+    if ck3 == N_IDX then
+      call sxsame
+    fi ck3 == N_IDX;
+    if ck3 == N_UN || ck3 == N_BIN || ck3 == N_IDX || ck3 == N_CAST then
+      cie ^= na[cn];
+      call cpushi
+    fi ck3 == N_UN || ck3 == N_BIN || ck3 == N_IDX || ck3 == N_CAST;
+    if ck3 == N_BIN then
+      cie ^= nb[cn];
+      call cpushi
+    fi ck3 == N_BIN;
+    burn ck3;
+    burn cn
+  until csp == 0;
+  burn sk61
+
+procedure sxsame
+  sk62 ^= nt[sk57];
+  sk63 ^= nt[cn];
+  sk64 ^= tid[sk62];
+  sk65 ^= tid[sk63];
+  sk66 ^= nph[sk57];
+  sk67 ^= nph[cn];
+  sk68 ^= sk64 == sk65 && sk66 == sk67;
+  burn sk67;
+  burn sk65;
+  burn sk64;
+  if sk68 && sk66 != 0 then
+    call sxsegs
+  fi sk68 && sk66 != 0;
+  sk60 += sk68 && sk72 == 0;
+  burn sk72;
+  burn sk68;
+  burn sk66;
+  burn sk63;
+  burn sk62
+
+procedure sxsegs
+  from sk69 == 0 do
+    skip
+  loop
+    sk69 += 1;
+    sk70 ^= tid[sk62 + 2 * sk69];
+    sk71 ^= tid[sk63 + 2 * sk69];
+    sk72 += sk70 != sk71;
+    burn sk71;
+    burn sk70
+  until sk69 == sk66;
+  burn sk69

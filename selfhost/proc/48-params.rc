@@ -15,7 +15,13 @@ procedure rparams
     vb ^= nc[zn];
     apk ^= nk[zn];
     if apk == N_IDX then
-      call rapar
+      sk4 ^= nslk[zn];
+      if sk4 then
+        call rspl
+      else
+        call rapar
+      fi sk4;
+      burn sk4
     else
       if vb != 0 then
         call rspar
@@ -193,7 +199,13 @@ procedure ycargs
     skip
   loop
     zg3 ^= nw[zn3];
-    za3 ^= pfw[zg3];
+    sk1 ^= pfw[zg3];
+    sk2 ^= nk[zn3];
+    sk3 ^= nsa[zn3];
+    za3 ^= sk1 && sk2 != N_IDX && sk3 == 0;
+    burn sk3;
+    burn sk2;
+    burn sk1;
     if za3 then
       yv ^= nv[zn3];
       call ytest

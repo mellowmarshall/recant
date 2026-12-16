@@ -1,0 +1,204 @@
+procedure schecks
+  if sxn != 0 && (npw != 0 || kmnu != 0) then
+    sxz ^= sxa[0];
+    rt ^= nt[sxz];
+    call refuse_at
+  fi sxn != 0 && (npw != 0 || kmnu != 0);
+  from sxi == 0 do
+    skip
+  loop
+    sxz ^= sxa[sxi];
+    sk23 ^= nsa[sxz];
+    if sk23 == 2 then
+      call sxchk
+    fi sk23 == 2;
+    burn sk23;
+    burn sxz;
+    sxi += 1
+  until sxi == sxn;
+  burn sxi
+
+procedure sxchk
+  sxe ^= na[sxz];
+  call sxshape;
+  call sxbw;
+  burn sxe;
+  sxe ^= nb[sxz];
+  call sxshape;
+  call sxbw;
+  burn sxe;
+  sxc2 ^= sxc[sxi];
+  sxb ^= nsx[sxc2];
+  sxb -= 1;
+  sxj ^= sxb;
+  from sxj == sxb do
+    skip
+  loop
+    call sxpair;
+    sxj += 1
+  until sxj == sxi;
+  burn sxj;
+  burn sxb;
+  burn sxc2
+
+procedure sxshape
+  sxu ^= nk[sxe];
+  sxo ^= nslk[sxe];
+  sxg ^= sxu != N_NUM && sxu != N_NAME;
+  if sxu == N_NUM then
+    sxh ^= nvh[sxe];
+    sxg += sxh != 0;
+    burn sxh
+  fi sxu == N_NUM;
+  if sxu == N_NAME && sxo == 0 then
+    sxh ^= nv[sxe];
+    sxd ^= vty[sxh];
+    sxg += sxd != 0 && sxd != 4;
+    burn sxd;
+    burn sxh
+  fi sxu == N_NAME && sxo == 0;
+  if sxg != 0 then
+    rt ^= nt[sxz];
+    call tnote
+  fi sxg != 0;
+  burn sxg;
+  burn sxo;
+  burn sxu
+
+procedure sxload
+  sk24 ^= nsa[sxa2];
+  sk25 ^= nv[sxa2];
+  sk26 ^= nv[sxz];
+  sk27 ^= npa[sxa2];
+  sk28 ^= npa[sxz];
+  sk29 ^= nslk[sxa2];
+  sk30 ^= nslk[sxz];
+  sk31 ^= pbm[sxw2];
+  sk32 ^= pbm[sxv];
+  sk33 ^= nk[sxe2];
+  sk34 ^= nk[sxf2];
+  sk35 ^= nk[sxb2];
+  sk36 ^= nk[sxr];
+  sxg ^= sk24 == 2 && sk25 == sk26 && sk27 == sk28 && sk29 == sk30 && !(sk31 == 1 && sk32 == 1) && sk33 == N_NUM && sk34 == N_NUM && sk35 == N_NUM && sk36 == N_NUM;
+  burn sk36;
+  burn sk35;
+  burn sk34;
+  burn sk33;
+  burn sk32;
+  burn sk31;
+  burn sk30;
+  burn sk29;
+  burn sk28;
+  burn sk27;
+  burn sk26;
+  burn sk25;
+  burn sk24
+
+procedure sxover
+  sk24 ^= nv[sxe2];
+  sk25 ^= nv[sxf2];
+  sk26 ^= nv[sxb2];
+  sk27 ^= nv[sxr];
+  sxd ^= sk24 < sk25 && sk26 < sk27 && sk26 < sk25 && sk24 < sk27;
+  burn sk27;
+  burn sk26;
+  burn sk25;
+  burn sk24;
+  if sxd then
+    rt ^= nt[sxz];
+    call tnote
+  fi sxd;
+  burn sxd
+
+procedure sxpair
+  sxa2 ^= sxa[sxj];
+  sxw2 ^= sxw[sxj];
+  sxv ^= sxw[sxi];
+  sxe2 ^= na[sxa2];
+  sxf2 ^= nb[sxa2];
+  sxb2 ^= na[sxz];
+  sxr ^= nb[sxz];
+  call sxload;
+  if sxg then
+    call sxover
+  fi sxg;
+  burn sxg;
+  burn sxr;
+  burn sxb2;
+  burn sxf2;
+  burn sxe2;
+  burn sxv;
+  burn sxw2;
+  burn sxa2
+
+procedure sxbw
+  sxu ^= nk[sxe];
+  sxo ^= nslk[sxe];
+  if sxu == N_NAME && sxo == 0 then
+    sxh ^= nv[sxe];
+    call sxbwa;
+    if sxh < nvar then
+      call sxbwb
+    fi sxh < nvar;
+    burn sxh
+  fi sxu == N_NAME && sxo == 0;
+  burn sxo;
+  burn sxu
+
+procedure sxbwa
+  sxp ^= sxc[sxi];
+  sxx ^= na[sxp];
+  from sxk == 0 do
+    skip
+  loop
+    sxk += 1;
+    sk24 ^= nk[sxx];
+    sk25 ^= nsa[sxx];
+    sk26 ^= nv[sxx];
+    sxg ^= sk24 == N_NAME && sk25 == 0 && sk26 == sxh;
+    burn sk26;
+    burn sk25;
+    burn sk24;
+    if sxg then
+      sxd ^= nw[sxx];
+      sk24 ^= pwr[sxd];
+      if sk24 != 0 then
+        rt ^= nt[sxz];
+        call tnote
+      fi sk24 != 0;
+      burn sk24;
+      burn sxd
+    fi sxg;
+    burn sxg;
+    sxy ^= nx[sxx];
+    burn sxx;
+    sxx <=> sxy
+  until sxx == 0;
+  burn sxk;
+  burn sxp
+
+procedure sxbwb
+  wmk[sxh] += 1;
+  sxp ^= sxc[sxi];
+  sxd ^= nv[sxp];
+  pvis[sxd] ^= 1;
+  pvl[ypn] ^= sxd;
+  ypn += 1;
+  rwe ^= pbody[sxd];
+  call rpush;
+  burn sxd;
+  burn sxp;
+  from yn == 0 do
+    skip
+  loop
+    yn += 1;
+    call ystep
+  until rsp == 0;
+  burn yn;
+  call yclear;
+  wmk[sxh] -= 1;
+  if yhit != 0 then
+    rt ^= nt[sxz];
+    call tnote
+  fi yhit != 0;
+  burn yhit

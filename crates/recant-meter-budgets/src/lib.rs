@@ -116,7 +116,7 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
             // new and raised budgets alone (whole `aes128::encrypt_block`);
             // #1179 raised Emu, Interp, Lift, LiftIr and SmtIr by its
             // new budgets alone (whole `aes128::decrypt_block`)
-            (Emu, 4_970_574_688),
+            (Emu, 5_037_574_688),
             // #53 raised Interp by its differential η report's budget
             // alone (2_800_000)
             // #25 raised Emu, Interp, Query, Egraph, Compile, Lift, Core and
@@ -138,11 +138,11 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
             // (scoped/poly1305.rc and scoped/aead.rc), and Emu, Interp,
             // Egraph, Parse, Compile and Child by its `std/poly1305.rc` and
             // `std/aead.rc` test's budget alone
-            (Interp, 810_640_000),
+            (Interp, 819_640_000),
             (Query, 2_996_600_000),
             (Egraph, 9_008_700),
-            (Parse, 129_094_851),
-            (Compile, 2_038_783_916),
+            (Parse, 130_254_851),
+            (Compile, 2_046_483_916),
             (Lift, 800_100),
             (Deflate, 1_400_000),
             (Extern, 2_200_000),
@@ -154,7 +154,7 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
             (Bank, 1_200_000),
             (Deck, 150_000_000),
             (DeckScan, 45_000_000),
-            (Child, 1_198),
+            (Child, 1_241),
         ],
     ),
 ];

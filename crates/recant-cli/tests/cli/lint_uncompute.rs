@@ -122,7 +122,7 @@ fn lint_001_scoped_transform_and_stdlib_have_no_broken_fixes() {
     assert!(preview.err.is_empty(), "{preview:?}");
     json(
         &preview,
-        "assert s['files'] == 74 and len(s['lints']) == 4 and all(i['file'].endswith('slice.rc') and i['code'] == 'LINT-001' and i['fixable'] for i in s['lints'])",
+        "assert s['files'] == 75 and len(s['lints']) == 4 and all(i['file'].endswith('slice.rc') and i['code'] == 'LINT-001' and i['fixable'] for i in s['lints'])",
     );
 
     let workspace = TempDir::new("lint-001-stdlib-copy");
@@ -147,7 +147,7 @@ fn lint_001_scoped_transform_and_stdlib_have_no_broken_fixes() {
     assert_eq!(fixed.code, Exit::Ok, "{fixed:?}");
     json(
         &fixed,
-        "assert s['ok'] and s['files'] == 74 and s['fixed_count'] == 4 and all(i['file'].endswith('slice.rc') and i['fixed'] for i in s['lints'])",
+        "assert s['ok'] and s['files'] == 75 and s['fixed_count'] == 4 and all(i['file'].endswith('slice.rc') and i['fixed'] for i in s['lints'])",
     );
 
     let after = lint_l1(&stdlib_copy, &["--json"]);

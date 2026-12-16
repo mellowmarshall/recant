@@ -1,0 +1,165 @@
+//! HMAC-SHA-256 (RFC 2104, FIPS 198-1) with zero erasure, in constant time
+//! on a `secret` key, bit-exact with `recant_workloads::hmac`. It is built
+//! on `std/sha2.rc` `sha256_compress_ct` and uses exactly four compressions:
+//! the inner key block, the inner data block, the outer key block and the
+//! outer data block.
+//!
+//! The key is the 64-byte key block `K0` of RFC 2104 as sixteen big-endian
+//! words: a key of 0 to 64 bytes, followed by zero bytes. A key longer than
+//! 64 bytes is not supported (RFC 2104 hashes it first). The message is
+//! `len` bytes of `msg`, big-endian, four bytes in each word; bytes at and
+//! past `len` are read as zero. The supported lengths are `1 <= len <= 55`
+//! and `len <= 4 N`: then the message, the byte 0x80 and the 64-bit bit
+//! length `8 (64 + len)` fit in one data block (FIPS 180-4 padding, the key
+//! block counted). Another `len` stops `hmac_sha256` and
+//! `hmac_sha256_verify` with SAssert, in both directions, before they
+//! change any word; `N = 0` is refused by `recant check` (R-WF-014).
+//!
+//! `hmac_sha256_keep` leaves the chaining values and the blocks in a secret
+//! `HmacWork` record for the caller's `with`. `hmac_sha256` releases the
+//! eight tag words, each through one `declassify`, and `hmac_sha256_verify`
+//! releases only one bit: whether a received tag is the tag. No branch,
+//! address or erasure depends on a secret (Law L8).
+edition "2027"
+
+import "std/sha2.rc" as sha
+
+/// The inner pad byte 0x36, in each byte of a word.
+const HMAC_IPAD: u32 = 0x36363636
+/// The outer pad byte 0x5C, in each byte of a word.
+const HMAC_OPAD: u32 = 0x5C5C5C5C
+/// The longest supported message in bytes.
+const HMAC_MAX_LEN: u32 = 55
+
+/// Reference data block of the inner hash: bytes `0..len` of `msg`, the
+/// byte 0x80 at `len`, zeros, and `8 (64 + len)` in word 15.
+const fn hmac_data_block_ref<const N: u32>(msg: [u32; N], len: u32) -> [u32; 16] {
+  let mut b: [u32; 16] = [0; 16]
+  for i in 0..N {
+    if 4 * i + 4 <= len {
+      b[i] = msg[i]
+    }
+    if 4 * i < len && 4 * i + 4 > len {
+      b[i] = msg[i] & ~(0xFFFFFFFF >> (8 * (len & 3)))
+    }
+  }
+  b[len >> 2] = b[len >> 2] | (0x80000000 >> (8 * (len & 3)))
+  b[15] = 8 * (64 + len)
+  b
+}
+
+/// Reference HMAC-SHA-256 of `len` bytes of `msg` under the key block `k0`.
+const fn hmac_sha256_ref<const N: u32>(k0: [u32; 16], msg: [u32; N], len: u32) -> [u32; 8] {
+  let ib: [u32; 16] = [k0[i] ^ HMAC_IPAD for i in 0..16]
+  let xb: [u32; 16] = [k0[i] ^ HMAC_OPAD for i in 0..16]
+  let ih = sha::sha256_compress_ref(sha::sha256_compress_ref(sha::SHA256_IV, ib), hmac_data_block_ref::<N>(msg, len))
+  let ob: [u32; 16] = [ih[0], ih[1], ih[2], ih[3], ih[4], ih[5], ih[6], ih[7], 0x80000000, 0, 0, 0, 0, 0, 0, 768]
+  sha::sha256_compress_ref(sha::sha256_compress_ref(sha::SHA256_IV, xb), ob)
+}
+
+/// RFC 4231 test case 1: twenty bytes 0x0B as a key block.
+const RFC4231_K0_1: [u32; 16] = [0x0B0B0B0B, 0x0B0B0B0B, 0x0B0B0B0B, 0x0B0B0B0B, 0x0B0B0B0B, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+/// RFC 4231 test case 2: the four bytes `Jefe` as a key block.
+const RFC4231_K0_2: [u32; 16] = [0x4A656665, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+/// RFC 4231 test case 3: twenty bytes 0xAA as a key block.
+const RFC4231_K0_3: [u32; 16] = [0xAAAAAAAA, 0xAAAAAAAA, 0xAAAAAAAA, 0xAAAAAAAA, 0xAAAAAAAA, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+const assert hmac_data_block_ref::<2>([0x48692054, 0x68657265], 8) == [0x48692054, 0x68657265, 0x80000000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 576]
+const assert hmac_data_block_ref::<1>([0xFFFFFFFF], 1) == [0xFF800000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 520]
+const assert hmac_sha256_ref::<2>(RFC4231_K0_1, [0x48692054, 0x68657265], 8) == [0xB0344C61, 0xD8DB3853, 0x5CA8AFCE, 0xAF0BF12B, 0x881DC200, 0xC9833DA7, 0x26E9376C, 0x2E32CFF7]
+const assert hmac_sha256_ref::<7>(RFC4231_K0_2, [0x77686174, 0x20646F20, 0x79612077, 0x616E7420, 0x666F7220, 0x6E6F7468, 0x696E673F], 28) == [0x5BDCC146, 0xBF60754E, 0x6A042426, 0x089575C7, 0x5A003F08, 0x9D273983, 0x9DEC58B9, 0x64EC3843]
+const assert hmac_sha256_ref::<13>(RFC4231_K0_3, [0xDDDDDDDD; 13], 50) == [0x773EA91E, 0x36800E46, 0x854DB8EB, 0xD09181A7, 0x2959098B, 0x3EF8C122, 0xD9635514, 0xCED565FE]
+
+/// The work of `hmac_sha256_keep`, all `secret`: the SHA-256 initial value
+/// `iv`; the key block XOR the inner pad, then XOR the outer pad, `kb`; the
+/// chaining value `h1` after the inner key block; the inner data block
+/// `blk`; the inner hash `ih`; the chaining value `h2` after the outer key
+/// block; the outer data block `ob`; and the tag `t`.
+struct HmacWork { iv: [u32; 8], kb: [u32; 16], h1: [u32; 8], blk: [u32; 16], ih: [u32; 8], h2: [u32; 8], ob: [u32; 16], t: [u32; 8] }
+
+/// XOR the data block of the inner hash into the zero `blk`: bytes
+/// `0..len` of `msg`, the byte 0x80 at byte `len`, zeros, and the bit
+/// length `8 (64 + len)` in word 15 (word 14, the high half, is zero).
+/// Stops with SAssert unless `1 <= len <= 55` and `len <= 4 N`, in both
+/// directions before any other step: the check is its first and its last
+/// statement. `recant` clears `blk`.
+#[budget(erased_bits <= 0)]
+fn hmac_data_block<const N: u32>(msg: &[u32; N], len: &u32, blk: &mut secret [u32; 16]) {
+  assert len >= 1 && len <= HMAC_MAX_LEN && len <= N << 2
+  for i in 0..N {
+    if ((i as u32) << 2) + 4 <= len {
+      blk[i] ^= msg[i]
+    }
+    if ((i as u32) << 2) < len && ((i as u32) << 2) + 4 > len {
+      blk[i] ^= msg[i] & ~(0xFFFFFFFF >> ((len & 3) << 3))
+    }
+  }
+  blk[len >> 2] ^= 0x80000000 >> ((len & 3) << 3)
+  blk[15] ^= (len + 64) << 3
+  assert len >= 1 && len <= HMAC_MAX_LEN && len <= N << 2
+}
+
+/// HMAC-SHA-256 that keeps its work: fill the zero work `w` (`HmacWork`)
+/// with the four compressions of the tag of `len` bytes of `msg` under the
+/// key block `key`, the tag in `w.t`. Stops with SAssert on an unsupported
+/// `len` (module docs): forward before any other step, backward at its last
+/// step. Requires `w` all zero (a
+/// `let` work in a `with` is zero); a nonzero chaining value or tag stops
+/// at the `delocal` of `sha256_compress_ct`. The caller uncomputes `w` as
+/// the setup of a `with` whose body reads `w.t`.
+#[budget(erased_bits <= 0)]
+fn hmac_sha256_keep<const N: u32>(key: &secret [u32; 16], msg: &[u32; N], len: &u32, w: &mut secret HmacWork) {
+  cant hmac_data_block::<N>(msg, len, &mut w.blk)
+  w.iv ^= sha::SHA256_IV
+  for i in 0..16 {
+    w.kb[i] ^= key[i] ^ HMAC_IPAD
+  }
+  cant sha::sha256_compress_ct(&mut w.h1, &w.iv, &w.kb)
+  cant sha::sha256_compress_ct(&mut w.ih, &w.h1, &w.blk)
+  for i in 0..16 {
+    w.kb[i] ^= HMAC_IPAD ^ HMAC_OPAD
+  }
+  cant sha::sha256_compress_ct(&mut w.h2, &w.iv, &w.kb)
+  for i in 0..8 {
+    w.ob[i] ^= w.ih[i]
+  }
+  w.ob[8] ^= 0x80000000
+  w.ob[15] ^= 768
+  cant sha::sha256_compress_ct(&mut w.t, &w.h2, &w.ob)
+}
+
+/// HMAC-SHA-256: XOR the tag of `len` bytes of `msg` under the key block
+/// `key` into the zero `tag`, eight big-endian words, each through one
+/// `declassify`. Requires a supported `len` (module docs) and a zero `tag`;
+/// both directions stop with SAssert otherwise. `recant` clears `tag`.
+#[budget(erased_bits <= 0)]
+fn hmac_sha256<const N: u32>(key: &secret [u32; 16], msg: &[u32; N], len: &u32, tag: &mut [u32; 8]) {
+  for k in 0..8 {
+    assert tag[k] == 0
+  }
+  with {
+    let secret w: HmacWork
+    cant hmac_sha256_keep::<N>(key, msg, len, &mut w)
+  } do {
+    for k in 0..8 {
+      tag[k] ^= declassify(w.t[k])
+    }
+  }
+}
+
+/// HMAC-SHA-256 check: XOR 1 into the zero `ok` when `tag` is the tag of
+/// `len` bytes of `msg` under the key block `key`, else leave it 0. Only
+/// this bit is released; the computed tag stays secret and is uncomputed.
+/// Requires a supported `len` (module docs) and a zero `ok`; both
+/// directions stop with SAssert otherwise.
+#[budget(erased_bits <= 0)]
+fn hmac_sha256_verify<const N: u32>(key: &secret [u32; 16], msg: &[u32; N], len: &u32, tag: &[u32; 8], ok: &mut u32) {
+  assert ok == 0
+  with {
+    let secret w: HmacWork
+    cant hmac_sha256_keep::<N>(key, msg, len, &mut w)
+    let secret diff: u32 = (w.t[0] ^ tag[0]) | (w.t[1] ^ tag[1]) | (w.t[2] ^ tag[2]) | (w.t[3] ^ tag[3]) | (w.t[4] ^ tag[4]) | (w.t[5] ^ tag[5]) | (w.t[6] ^ tag[6]) | (w.t[7] ^ tag[7])
+  } do {
+    ok ^= declassify((diff == 0) as u32)
+  }
+}

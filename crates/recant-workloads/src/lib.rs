@@ -8,7 +8,8 @@
 //!
 //! Kernels: [`crc32`], [`sha256`], [`aes128`], [`chacha20`], and the
 //! authenticator and key-agreement kernels [`poly1305`], [`aead`]
-//! (ChaCha20-Poly1305) and [`x25519`]; the sensor DSP kernels [`fft`]
+//! (ChaCha20-Poly1305), [`hmac`] (HMAC-SHA-256 for a key of at most one
+//! block) and [`x25519`]; the sensor DSP kernels [`fft`]
 //! (radix-2 FFT/IFFT, Q15 and f64) with the IEEE 519 [`harmonic`] detector
 //! on its Q15 spectrum, [`fir`] (Q15 FIR), [`iir`] (Q14 biquad
 //! cascade), [`xcorr`] (cross-correlation, direct and via the FFT, with the
@@ -77,6 +78,7 @@ pub mod fft;
 pub mod fir;
 pub mod gzip;
 pub mod harmonic;
+pub mod hmac;
 pub mod huffman;
 pub mod iir;
 pub mod inflate;

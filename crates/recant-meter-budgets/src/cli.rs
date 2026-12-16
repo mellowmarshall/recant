@@ -426,4 +426,24 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Child, 20),
         ],
     ),
+    (
+        "tier2_stdlib_hmac_matches_recant_workloads_on_both_engines",
+        &[
+            (Emu, 49_000_000),
+            (Interp, 6_600_000),
+            (Parse, 750_000),
+            (Compile, 6_000_000),
+            (Child, 29),
+        ],
+    ),
+    (
+        "tier2_app_authenticator_matches_recant_workloads_on_both_engines_with_and_without_opt",
+        &[
+            (Emu, 18_000_000),
+            (Interp, 2_400_000),
+            (Parse, 410_000),
+            (Compile, 1_700_000),
+            (Child, 14),
+        ],
+    ),
 ];

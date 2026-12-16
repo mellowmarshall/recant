@@ -141,7 +141,15 @@ procedure oyidx1
   fi oyf2 != 0;
   burn oyf2;
   if uib == 0 then
-    call oyibnd
+    call oyclosed;
+    if uic then
+      if mainid != 0 then
+        call oyceval
+      fi mainid != 0
+    else
+      call oyibnd
+    fi uic;
+    burn uic
   fi uib == 0;
   burn uib;
   burn uil;

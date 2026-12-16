@@ -212,7 +212,7 @@ fn stage1_refuses_constant_out_of_bounds_indexes_and_shadowed_bindings_where_che
         a(&dead("@a[2]")),
         format!("{E}const M: [[u32; 2]; 2] = [[i for @i in 0..2] for i in 0..2]\n{main}"),
         format!("{E}const M: [[u32; 2]; 2] = [[i * 10 for @i in 0..2] for i in 0..2]\n{main}"),
-        format!("{E}const M: [[u32; 2]; 2] = [[c for @r in 0..2] for r in 0..2]\n{main}"),
+        format!("{E}const M: [[u32; 2]; 2] = [[r * 2 for @r in 0..2] for r in 0..2]\n{main}"),
     ]);
     accept_all(&[
         format!(
@@ -228,6 +228,48 @@ fn stage1_refuses_constant_out_of_bounds_indexes_and_shadowed_bindings_where_che
             "{E}const c: u32 = 7\nconst M: [[u32; 2]; 2] = [[c for c in 0..2] for r in 0..2]\nconst A: [u32; 2] = [r for r in 0..2]\nout: u32\nfn main() {{\n  out += M[1][1] + A[1]\n}}\n"
         ),
     ]);
+}
+
+#[test]
+fn stage1_refuses_failing_closed_index_reads_where_check_does() {
+    let main = "out: u32\nfn main() {\n  out += 1\n}\n";
+    let t = |decls: &str, body: &str| {
+        format!(
+            "{E}const T: [u32; 2] = [1, 2]\nconst U: [u32; 2] = [0, 1]\n{decls}const fn s(i: u32) -> u32 {{\n{body}\n}}\n{main}"
+        )
+    };
+    refuse_all(&[
+        t("", "  T[1 @/ 0]"),
+        t("", "  T[3 @% 0]"),
+        t("", "  T[1 @<< 32]"),
+        t("", "  if i == 9 {\n    return T[1 @/ 0]\n  }\n  1"),
+        t(
+            "",
+            "  match i {\n    0 => {\n      return T[1 @% 0]\n    },\n    _ => {\n      return 1\n    },\n  }",
+        ),
+        t("", "  T[U[1 @/ 0]]"),
+        t("const fn g() -> u32 {\n  1 @/ 0\n}\n", "  T[g()]"),
+        t("const fn g(x: u32) -> u32 {\n  @U[x]\n}\n", "  T[g(5)]"),
+        t(
+            "const fn g() -> u32 {\n  let mut k: u32 = 0\n  @while k < 100000000 {\n    k += 1\n  }\n  0\n}\n",
+            "  T[g()]",
+        ),
+        t(
+            "const fn g() -> u32 {\n  @assert false\n  1\n}\n",
+            "  T[g()]",
+        ),
+        t(
+            "",
+            "  let mut x: u32 = 0\n  match T[1 @/ 0] {\n    0 => {\n      x += 1\n    },\n    _ => {\n      x += 2\n    },\n  }\n  x",
+        ),
+        t("", "  assert T[1 @/ 0] == 1\n  i"),
+        format!(
+            "{E}const T: [u32; 2] = [1, 2]\nconst fn s(i: u32, a: [u32; 2]) -> u32 {{\n  a[0] + T[2 @/ 0]\n}}\n{main}"
+        ),
+    ]);
+    accept_all(&[format!(
+        "{E}const T: [u32; 3] = [1, 2, 3]\nconst U: [u32; 2] = [0, 1]\nconst K: u32 = 2\nconst fn g(x: u32) -> u32 {{\n  x + 1\n}}\nconst fn s(i: u32) -> u32 {{\n  T[1] + T[K] + T[g(1)] + T[U[1]] + T[2 / 1] + T[(1 << 1) - 1] + T[i / 3] + len(T)\n}}\nconst X: u32 = s(0)\nout: u32\nfn main() {{\n  out += X\n}}\n"
+    )]);
 }
 
 #[test]
@@ -311,6 +353,15 @@ fn stage1_refuses_valid_const_aggregate_forms_it_does_not_build() {
         ),
         format!(
             "{E}const T: [u32; 2] = [1, 2]\nconst fn s(x: u32) -> u32 {{\n  let v: u32 = if x == 99 {{\n    @T[2]\n  }} else {{\n    1\n  }}\n  v\n}}\nconst X: u32 = s(0)\n{main}"
+        ),
+        format!(
+            "{E}const T: [u32; 2] = [1, 2]\nconst fn s(x: u32) -> u32 {{\n  let v: u32 = if x == 99 {{\n    T[1 @/ 0]\n  }} else {{\n    1\n  }}\n  v\n}}\nconst X: u32 = s(0)\n{main}"
+        ),
+        format!(
+            "{E}const N: u32 = 2\nconst fn s(i: u32, a: [u32; @N]) -> u32 {{\n  a[1]\n}}\nconst X: u32 = s(0, [4, 5])\n{main}"
+        ),
+        format!(
+            "{E}const T: [u32; 2] = [1, 2]\nconst fn s(i: u32) -> u32 {{\n  @T[true]\n}}\n{main}"
         ),
     ] {
         let (src, at) = marked(&case);

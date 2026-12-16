@@ -1,0 +1,89 @@
+procedure oyclosed
+  ucv ^= oyen;
+  n2s[0] ^= ucv;
+  burn ucv;
+  ucp += 1;
+  from ucn == 0 do
+    skip
+  loop
+    ucn += 1;
+    ucp -= 1;
+    ucv ^= n2s[ucp];
+    n2s[ucp] ^= ucv;
+    uck ^= nk[ucv];
+    if uck == N_NAME || uck == N_IDX then
+      call oyclname
+    fi uck == N_NAME || uck == N_IDX;
+    ucb += uck == N_ALIT || uck == F_IF || (uck > N_CALL && uck != N_CAST);
+    ucw ^= uck == N_UN || uck == N_CAST || uck == N_IDX || uck == N_BIN;
+    if ucw then
+      ucx ^= na[ucv];
+      call oyclpush
+    fi ucw;
+    if ucw && uck == N_BIN then
+      ucx ^= nb[ucv];
+      call oyclpush
+    fi ucw && uck == N_BIN;
+    burn ucw;
+    if uck == N_CALL then
+      call oyclargs
+    fi uck == N_CALL;
+    burn uck;
+    burn ucv
+  until ucp == 0;
+  burn ucn;
+  uic ^= ucb == 0;
+  burn ucb
+
+procedure oyclpush
+  ucg ^= ucx != 0 && ucp + 3 < STK_MAX;
+  ucb += ucp + 3 >= STK_MAX;
+  if ucg then
+    n2s[ucp] ^= ucx;
+    ucp += 1
+  fi ucg;
+  burn ucg;
+  burn ucx
+
+procedure oyclargs
+  ucy ^= na[ucv];
+  from ucm == 0 do
+    skip
+  loop
+    ucm += 1;
+    ucx ^= ucy;
+    call oyclpush;
+    ucx ^= nx[ucy];
+    burn ucy;
+    ucy <=> ucx
+  until ucy == 0;
+  burn ucm
+
+procedure oyclname
+  ucy ^= nt[ucv];
+  uci ^= tid[ucy];
+  oqi ^= uci;
+  call oylook;
+  burn oqi;
+  ucz ^= ocst[uci];
+  ctk ^= ucy;
+  call ctext4;
+  uct ^= (czl == 4 && czv == PACK_TRUE) || (czl == 5 && czv == PACK_FALS && czh == 101);
+  call ctext4z;
+  burn ctk;
+  ucb += oyf2 != 0 || (ucz == 0 && !(uct && uck == N_NAME));
+  burn uct;
+  burn ucz;
+  burn oyf2;
+  burn uci;
+  burn ucy
+
+procedure oyceval
+  ucd ^= odef == 0;
+  odef += ucd;
+  oxn ^= oyen;
+  call oeval;
+  burn oxn;
+  call oclra;
+  odef -= ucd;
+  burn ucd

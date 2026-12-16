@@ -125,7 +125,16 @@ procedure ostmt2
   fi ozu == 15;
   if ozu == 16 then
     call oassert
-  fi ozu == 16
+  fi ozu == 16;
+  if ozu == 17 then
+    call ocmp0
+  fi ozu == 17;
+  if ozu == 18 then
+    call ocmp1
+  fi ozu == 18;
+  if ozu == 19 then
+    call ocmpe
+  fi ozu == 19
 
 procedure olet
   call opopa;

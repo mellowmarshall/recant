@@ -1,0 +1,36 @@
+procedure pccomp
+  ugx ^= pvk[pvd - 1];
+  ugy ^= na[ugx];
+  ugz ^= nel[ugy];
+  ugq ^= modern == 0 || ugz != 0;
+  if ugq then
+    call refuse
+  fi ugq;
+  burn ugq;
+  burn ugz;
+  burn ugy;
+  ny[ugx] ^= pvd;
+  call advance;
+  if cur != C_NAME then
+    call refuse
+  fi cur != C_NAME;
+  nw[ugx] ^= pp;
+  call advance;
+  want ^= T_INK;
+  call expect;
+  burn want;
+  call pexpr;
+  nc[ugx] ^= res;
+  burn res;
+  if cur != T_DOTDOT then
+    call refuse
+  fi cur != T_DOTDOT;
+  call advance;
+  call pexpr;
+  nd[ugx] ^= res;
+  burn res;
+  burn ugx;
+  if cur != T_RB then
+    call refuse
+  fi cur != T_RB;
+  call pcpop

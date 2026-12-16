@@ -79,6 +79,12 @@ procedure cfvisit
       call refuse_at
     fi cqv != N_ALIT;
     burn cqv;
+    cqv ^= nw[cqx];
+    if cqv != 0 then
+      rt ^= nt[cqx];
+      call refuse_at
+    fi cqv != 0;
+    burn cqv;
     call cfcount;
     cqv ^= cqm[cqk];
     if cqc != cqv then

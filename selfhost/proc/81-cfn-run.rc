@@ -234,6 +234,9 @@ procedure oexpr
   if oxk == N_IDX then
     call oidx0
   fi oxk == N_IDX;
+  if oxk == N_ALIT then
+    call ocmpx
+  fi oxk == N_ALIT;
   if oxk > N_CALL && oxk != N_CAST && oxk != F_IF then
     oet ^= oxt;
     call ofail1;

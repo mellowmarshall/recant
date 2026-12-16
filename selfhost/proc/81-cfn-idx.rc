@@ -6,7 +6,7 @@ procedure oidx0
   agk ^= ikind[agi];
   agd ^= ivh[agi];
   agp ^= nph[ozn];
-  agg ^= ofd == 0 && agk == K_CARR && agd == 1 && agp == 0;
+  agg ^= ofd == 0 && agk == K_CARR && agd == 1 && agp == 0 && agi != rid;
   if agg then
     own ^= ozn;
     owz ^= 2;

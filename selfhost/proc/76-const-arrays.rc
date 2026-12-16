@@ -161,15 +161,25 @@ procedure rcarr
   fi lim;
   burn lim;
   cqx ^= na[gid];
-  call cfvisit;
+  agq ^= nw[cqx];
+  if agq != 0 then
+    agr ^= 1;
+    call ocrun;
+    agr ^= 1
+  else
+    call cfvisit
+  fi agq != 0;
   burn cqx;
-  from cqw == 0 do
-    cqw += 1;
-    call cfstep
-  loop
-    skip
-  until cqk == 0;
-  burn cqw;
+  if agq == 0 then
+    from cqw == 0 do
+      cqw += 1;
+      call cfstep
+    loop
+      skip
+    until cqk == 0;
+    burn cqw
+  fi agq == 0;
+  burn agq;
   burn tyk;
   burn cqt;
   from cqj == 0 do

@@ -146,10 +146,13 @@ procedure pcneed
   burn pvq
 
 procedure pcafter
-  pvq ^= (cur == T_COMMA) + 2 * (cur == T_SEMI) + 3 * (cur == T_RB);
+  pvq ^= (cur == T_COMMA) + 2 * (cur == T_SEMI) + 3 * (cur == T_RB) + 4 * (cur == T_FOR);
   if pvq == 0 then
     call refuse
   fi pvq == 0;
+  if pvq == 4 then
+    call pccomp
+  fi pvq == 4;
   if pvq == 1 then
     call advance;
     pvt ^= cur == T_RB;

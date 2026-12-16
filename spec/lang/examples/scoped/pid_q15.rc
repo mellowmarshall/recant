@@ -1,0 +1,164 @@
+//! One step of the fixed-point PID controller of
+//! `recant_workloads::pid::PidQ15::step`, bit for bit, with zero erasure.
+//! For the setpoint `r`, the measurement `y` and `e = r - y`:
+//! `u = round_sat(Kp e + I - Kd (y - y_prev))` and
+//! `I_next = clamp(I + Ki e)`. The derivative acts on the measurement, and
+//! the first sample takes `y_prev = y` (no derivative kick).
+//!
+//! Signals are Q15 values (`-32768..=32767`) in sign-extended `i32` words:
+//! `r`, `y`, `u` and the output limits `out_min <= out_max`. The gains
+//! `kp`, `ki` and `kd` are Q16.16 `i32` words. The integrator `I` is an
+//! `i64` in units of 2^-31. Each sum is exact in 64 bits.
+//! `round_sat(acc) = clamp(floor((acc + 2^15) / 2^16), out_min, out_max)`:
+//! round half up, then saturate. `clamp` limits the integrator to
+//! `[min(out_min, 0) 2^16, max(out_max, 0) 2^16]`, a range that always
+//! holds 0, also for an output range that excludes 0.
+//!
+//! The state is a `PidQ15State`: the integrator, the previous measurement
+//! and `seen`, 0 before the first sample and 1 after it. The all-zero state
+//! is the new controller of `PidQ15::new`. `pid_q15_step` keeps its inputs
+//! and writes the next state and the output into zero outputs, so it erases
+//! nothing; `recant` returns the outputs to zero. A caller that replaces the
+//! state in place must burn the previous state.
+edition "2027"
+
+/// Reference `recant_workloads::pid::round_sat`:
+/// `floor((acc + 2^15) / 2^16)`, saturated to `lo..=hi`.
+const fn pid_q15_round_sat_ref(acc: i64, lo: i32, hi: i32) -> i32 {
+  let h = (acc + 32768) >>$ 16
+  if h <$ (lo as i64) {
+    lo
+  } else if h >$ (hi as i64) {
+    hi
+  } else {
+    h as i32
+  }
+}
+
+/// Reference `PidQ15::step` with `c = [kp, ki, kd, out_min, out_max]`,
+/// the state `integ`, `prev`, `seen` and the inputs `r`, `y`: the output,
+/// the next integrator and the next previous measurement.
+const fn pid_q15_step_ref(c: [i32; 5], integ: i64, prev: i32, seen: u32, r: i32, y: i32) -> (i32, i64, i32) {
+  let e = (r as i64) - (y as i64)
+  let mut dy: i64 = 0
+  if seen == 1 {
+    dy = (y as i64) - (prev as i64)
+  }
+  let u = pid_q15_round_sat_ref((c[0] as i64) * e + integ - (c[2] as i64) * dy, c[3], c[4])
+  let mut imin: i64 = 0
+  if c[3] <$ 0 {
+    imin = (c[3] as i64) << 16
+  }
+  let mut imax: i64 = 0
+  if c[4] >$ 0 {
+    imax = (c[4] as i64) << 16
+  }
+  let mut t = integ + (c[1] as i64) * e
+  if t <$ imin {
+    t = imin
+  }
+  if t >$ imax {
+    t = imax
+  }
+  (u, t, y)
+}
+
+const assert pid_q15_round_sat_ref(32768, -32768, 32767) == 1 && pid_q15_round_sat_ref(-32768, -32768, 32767) == 0
+const assert pid_q15_round_sat_ref(32767, -32768, 32767) == 0 && pid_q15_round_sat_ref(-32769, -32768, 32767) == -1
+const assert pid_q15_step_ref([65536, 0, 0, -32768, 32767], 0, 0, 0, 16384, 0) == (16384, 0, 0)
+const assert pid_q15_step_ref([262144, 65536, 0, -32768, 32767], 0, 0, 0, 32767, -32768) == (32767, 2147418112, -32768)
+const assert pid_q15_step_ref([262144, 65536, 0, -32768, 32767], 0, 0, 0, -32768, 32767) == (-32768, -2147483648, 32767)
+const assert pid_q15_step_ref([0, 0, 65536, -32768, 32767], 0, 1000, 0, 0, 0) == (0, 0, 0)
+const assert pid_q15_step_ref([0, 0, 65536, -32768, 32767], 0, 1000, 1, 0, 0) == (1000, 0, 0)
+const assert pid_q15_step_ref([0, 65536, 0, 1000, 3000], 0, 0, 0, 100, 0) == (1000, 6553600, 0)
+const assert pid_q15_step_ref([0, 65536, 0, 1000, 3000], 0, 0, 0, -100, 0) == (1000, 0, 0)
+
+/// The gains and the output range of one controller: `kp`, `ki` and `kd`
+/// are Q16.16, per sample; `out_min <= out_max` are Q15.
+struct PidQ15Cfg { kp: i32, ki: i32, kd: i32, out_min: i32, out_max: i32 }
+
+/// The state of one controller: the integrator `integ` in units of 2^-31,
+/// the previous measurement `prev` (Q15) and `seen`, 0 before the first
+/// sample (then `prev` is 0) and 1 after it.
+struct PidQ15State { integ: i64, prev: i32, seen: u32 }
+
+/// Stop with SAssert unless the inputs are in the domain of
+/// `PidQ15::step`: Q15 limits with `out_min <= out_max`, Q15 `r`, `y` and
+/// `s.prev`, `s.seen` 0 (with `s.prev` 0) or 1, and
+/// `-2^31 <= s.integ < 2^31`, a range that holds every integrator that
+/// `PidQ15::step` makes. A Q15 word `v` is one with
+/// `(v + 2^15) as u32 < 2^16`. It changes nothing, so it runs the same
+/// in both directions.
+#[budget(erased_bits <= 0)]
+fn pid_q15_check(c: &PidQ15Cfg, s: &PidQ15State, r: &i32, y: &i32) {
+  assert (((c.out_min + 32768) as u32) | ((c.out_max + 32768) as u32) | ((r + 32768) as u32) | ((y + 32768) as u32) | ((s.prev + 32768) as u32)) < 65536
+  assert c.out_min <=$ c.out_max
+  assert ((s.seen >> 1) | ((s.seen ^ 1) * (s.prev as u32))) == 0
+  assert ((s.integ as i32) as i64) == s.integ
+}
+
+/// One step of `PidQ15::step` (module docs) for the setpoint `r` and the
+/// measurement `y` from the state `s` with the gains and range `c`: XOR
+/// the next state into `ns` and add the output to `u`, both zero before
+/// it (not checked: other values give other outputs, still with no bit
+/// erased). Stops with SAssert on an input outside the domain of
+/// `pid_q15_check`, in both directions before it changes a word. Every
+/// input is kept; `recant` returns `ns` and `u` to zero.
+///
+/// With `a = Kp e + I - Kd dy + 2^15` and `w = floor(a / 2^47)`, the
+/// output is `out_min` for `w < -1`, `out_max` for `w > 0`, and else
+/// `floor(a / 2^16)` (then an `i32`) saturated. The integrator
+/// `t = I + Ki e` is in `[-2^47, 2^47)`, because `|Ki e| <= 2^47 - 2^31`
+/// (equal only for `Ki = -2^31`) and the check gives
+/// `-2^31 <= I < 2^31`, so `floor(t / 2^16)` is an `i32`. It is tested
+/// against the clamp limits `ilo 2^16` and `ihi 2^16`, with
+/// `ilo = min(out_min, 0)` and `ihi = max(out_max, 0)`: `t > ihi 2^16`
+/// when `floor(t / 2^16) > ihi`, or when it is `ihi` and the low 16 bits
+/// of `t` are not zero.
+#[budget(erased_bits <= 0)]
+fn pid_q15_step(c: &PidQ15Cfg, s: &PidQ15State, r: &i32, y: &i32, ns: &mut PidQ15State, u: &mut i32) {
+  cant pid_q15_check(c, s, r, y)
+  with {
+    let e: i32 = r - y
+    let dy: i32 = 0
+    if s.seen == 1 {
+      dy += y - s.prev
+    }
+    let a: i64 = (c.kp as i64) * (e as i64) + s.integ - (c.kd as i64) * (dy as i64) + 32768
+    let aw: i32 = ((a >>$ 32) as i32) >>$ 15
+    let aq: i32 = (a >>$ 16) as i32
+    let t: i64 = s.integ + (c.ki as i64) * (e as i64)
+    let tq: i32 = (t >>$ 16) as i32
+    let tl: u32 = (t as u32) & 0xFFFF
+    let ilo: i32 = 0
+    if c.out_min <$ 0 {
+      ilo += c.out_min
+    }
+    let ihi: i32 = 0
+    if c.out_max >$ 0 {
+      ihi += c.out_max
+    }
+  } do {
+    if aw <$ -1 {
+      u += c.out_min
+    } else if aw >$ 0 {
+      u += c.out_max
+    } else if aq <$ c.out_min {
+      u += c.out_min
+    } else if aq >$ c.out_max {
+      u += c.out_max
+    } else {
+      u += aq
+    }
+    if tq <$ ilo {
+      ns.integ += (ilo as i64) << 16
+    } else if tq >$ ihi || (tq == ihi && tl != 0) {
+      ns.integ += (ihi as i64) << 16
+    } else {
+      ns.integ += t
+    }
+    ns.prev ^= y
+    ns.seen ^= 1
+  }
+  cant pid_q15_check(c, s, r, y)
+}

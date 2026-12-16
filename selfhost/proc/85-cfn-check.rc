@@ -244,6 +244,9 @@ procedure oyslist
     if oysk == F_IF || oysk == F_WHILE || oysk == F_FOR then
       call oyopen
     fi oysk == F_IF || oysk == F_WHILE || oysk == F_FOR;
+    if oysk == F_MATCH then
+      call oymatch
+    fi oysk == F_MATCH;
     oxv2 ^= nc[oyws];
     if oysk == F_RET && oxv2 == 2 then
       call oyvret

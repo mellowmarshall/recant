@@ -5,7 +5,7 @@ procedure oslist
     owz ^= 6;
     call opushw;
     oxk ^= nk[ozn];
-    ozr ^= oxk == F_LET || oxk == F_SET || oxk == F_IF || oxk == F_FOR;
+    ozr ^= oxk == F_LET || oxk == F_SET || oxk == F_IF || oxk == F_FOR || oxk == F_MATCH;
     if ozr == 0 then
       oet ^= nt[ozn]
     fi ozr == 0;
@@ -63,6 +63,9 @@ procedure oslist
       call opex;
       burn opn2
     fi oxk == F_FOR;
+    if oxk == F_MATCH then
+      call omatch0
+    fi oxk == F_MATCH;
     obk2 ^= oxk == F_BRK || oxk == F_CONT;
     if obk2 then
       ocnt ^= oxk == F_CONT;
@@ -134,7 +137,10 @@ procedure ostmt2
   fi ozu == 18;
   if ozu == 19 then
     call ocmpe
-  fi ozu == 19
+  fi ozu == 19;
+  if ozu == 20 then
+    call omatch
+  fi ozu == 20
 
 procedure olet
   call opopa;

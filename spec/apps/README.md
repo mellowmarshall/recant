@@ -190,3 +190,93 @@ The block FIR alone, `fir_q15::<N, K>` on random Q15 taps and samples (`recant p
 | Next frame number | `main` | 0 |
 
 `recant cost` gives 0 erased bits for every procedure except `main`. The only burn is in `main`: it erases the 64 samples after the commit, as in `grid_phasor.rc`. The core counts 32 bits for each word that it erases, and a word that holds 0 erases nothing: the frame above has 36 zero samples, so it erases 28 words. Everything between the two horizons is uncomputed, not burned.
+
+## `beamformer.rc`: multi-channel acoustic beamformer (#2176)
+
+A line of `M = 4` hydrophones or geophones at equal spacing `d` listens for a source, for example on a glider or another long-horizon vehicle. A plane wave from the bearing `θ` (0 is broadside) reaches each sensor `s = d sin(θ) fs / c` samples after the sensor before it, at the sample rate `fs` and the speed of sound `c`. A delay-and-sum beamformer delays each channel to undo this and adds the channels: the beam that matches the wave adds it in phase and has the most power. One run of `main` is one frame, a window of `N = 32` samples from each sensor, taken at the same instants:
+
+1. `in_exch` reads the 32 Q15 samples of sensor 0, then those of sensors 1, 2 and 3 (`read_samples`). Each word must be a sign-extended Q15 value (`0..=0x7FFF` or `0xFFFF8000..=0xFFFFFFFF`); another word stops the frame with SAssert.
+2. `std/beamform.rc` `beamform_keep::<4, 32, 9>` makes `B = 9` beams with the steering table below, the power of each beam and the peak beam, bit-exact with `recant_workloads::beamform` (`beams`, `powers` and `peak`).
+3. `pack_record` writes the 23-word telemetry record (below).
+4. `frame_nonce` makes the nonce of the frame: `link_nonce` with `frame_seq` XORed into word 2.
+5. `std/aead.rc` `aead_seal::<1, 23>` seals the record with AEAD_CHACHA20_POLY1305 (RFC 8439). The additional data is empty.
+6. `out_commit` sends the 23 ciphertext words, then the four tag words.
+
+Then `main` burns the 128 samples and adds 1 to `frame_seq`. At the end of a frame, the store is the start store with `frame_seq + 1`, so the next frame can start.
+
+Beam `b` is the delay `s = b - 4` between neighbors, from -4 (beam 0) to 4 (beam 8); beam 4 is broadside. For `s >= 0` sensor `m` is delayed by `(3 - m) s` samples, and for `s < 0` by `m |s|` (`recant_workloads::beamform::steering(4, 4)`):
+
+| Beam `b` | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|---|---|---|---|---|
+| `s` | -4 | -3 | -2 | -1 | 0 | 1 | 2 | 3 | 4 |
+| Delays of sensors 0 to 3 | 0, 4, 8, 12 | 0, 3, 6, 9 | 0, 2, 4, 6 | 0, 1, 2, 3 | 0, 0, 0, 0 | 3, 2, 1, 0 | 6, 4, 2, 0 | 9, 6, 3, 0 | 12, 8, 4, 0 |
+
+Beam `b` is `y_b[n] = sum x_m[n - d]` over the sensors `m` with `n >= d`, `d` the delay of sensor `m` (samples before the window are zero), and its power is `P_b = sum y_b[n]^2` over the 32 samples. The peak beam is the beam with the largest power; on a tie, the smallest beam number. Each sum is exact. A sample is at most `2^15` in magnitude, so `|y_b[n]| <= 4 * 2^15 = 2^17` (an `i32`) and `P_b <= 32 * 2^34 = 2^39` (a `u64`). With every sample at -32768, beam 4 reaches both bounds. There is no rounding and no saturation.
+
+If `d fs / c = 4`, beam `b` looks at `sin θ = (b - 4) / 4`: 0°, ±14.5°, ±30°, ±48.6° and ±90° (the two ends of the line). For example, in water (`c` about 1500 m/s) at `fs = 8` kHz the spacing is 0.75 m. A frequency above `c / (2 d)` (1 kHz here) gives grating lobes, so filter the samples to the band first, or use a smaller `d` and fewer beams.
+
+| Record word | Contents |
+|---|---|
+| 0 | tag `0x00014920`: format 1 in bits 16 to 31, `M = 4` in bits 12 to 15, `B = 9` in bits 8 to 11, `N = 32` in bits 0 to 7 |
+| 1 | `frame_seq` |
+| 2 | peak beam, 0 to 8 |
+| 3, 4 | power of the peak beam, as a 64-bit unsigned value, low word first |
+| `5 + 2 b`, `6 + 2 b` | power of beam `b`, for `b` from 0 to 8, as a 64-bit unsigned value, low word first |
+
+The packet of a frame is 27 words: the ciphertext of record words 0 to 22 (92 bytes), then the 16-byte tag as four little-endian words.
+
+The parameters: four sensors and 32 samples give 128 input words, and the nine beams are every integer delay from -4 to 4, which covers the half plane when `d fs / c = 4`. The largest delay is 12 samples, so every beam has at least 20 samples with all four sensors. The beam sums cost about `B M N` additions; more sensors, samples or beams make the frame larger than 2,000,000 PISA-T instructions, the limit of a `recant profile --core` run.
+
+### Key, nonce and tag
+
+These are as in `grid_phasor.rc` above. The key `device_key` is `secret` (Law L8), and `aead_seal` releases only the ciphertext and the tag, each word through one `declassify`. The nonce of frame `s` is `link_nonce` with `s` XORed into word 2, and the receiver opens frame `s` with the nonce of `s` (`std/aead.rc` `aead_open`), so a changed, replayed or reordered packet fails its tag. **One key seals at most 2^32 frames**: give the device a new key before `frame_seq` comes back to a number that the key sealed (at its wrap from 0xFFFFFFFF to 0, and at a restart, unless `frame_seq` survives it). `frame_seq` is only in the encrypted record, so a receiver that misses one packet must try the next few numbers, or the link must send `frame_seq` in clear as the additional data.
+
+### Run it
+
+```sh
+FRAME=$(python3 -c "s = [((n * 2654435761 >> 8) & 0xFFFF) - 32768 >> 2 for n in range(48)]; print(','.join(str(s[6 + n - 2 * m] & 0xFFFFFFFF) for m in range(4) for n in range(32)))")
+LIMITS="--fuel 10000000 --budget 10000000 --steps 10000000"
+recant run spec/apps/beamformer.rc --engine both --input "$FRAME" --set frame_seq=1 --named $LIMITS
+recant profile spec/apps/beamformer.rc --core --input "$FRAME" --set frame_seq=1 $LIMITS
+recant profile spec/apps/beamformer.rc --core --params crates/recant-energy/params/stage2_1mhz.params --input "$FRAME" --set frame_seq=1 $LIMITS
+cargo test -p recant-cli --test cli -- --ignored tier2_app_beamformer
+```
+
+The frame is hashed noise at a quarter of full scale that reaches each sensor 2 samples after the one before it, so the peak beam is 6. Set the key and the nonce with `--set device_key[0]=...` and `--set link_nonce[0]=...`. One frame is 1,726,011 PISA-T instructions. This is more than the 1,000,000 steps of `recant test`, so the frames run in the Tier 2 test with `--steps`. The test runs nine frames: the frame above, a noise wave at each end beam (0 and 8) and at broadside (4), a wave plus the same windows in the reverse sensor order (beams 3 and 5 are equal and the largest, so the peak is 3), a full-range random frame, zero input (all powers 0, so the peak is 0), full scale of 32767, and full scale of -32768 (each sum of beam 4 at its bound) under a random key at frame number 0xFFFFFFFF. It checks the intended peak of each frame in the reference, and each packet must be equal to `recant_workloads::aead::seal` of the reference record. Only the random frame also runs with `--opt`. Then a receiver that calls `aead_open` opens the packets of the first and the last frame on both engines: each gives `ok = 1` and the record, and gives `ok = 0` and a zero record when one ciphertext bit or one tag bit is changed. The Tier 1 tests check format, lint, docs, the `#[budget]` limits, the erased bits and I/O crossings of each procedure, and the Q15 range of the words of the first and the last window.
+
+### Ledger of one frame
+
+`recant profile --core`, on the frame above. Energy is per frame, in µJ (low..high), at the three η of each set.
+
+| | 10 MHz (`stage2-10MHz`, CALIBRATED) | 1 MHz (`stage2-1MHz`, UNCALIBRATED) |
+|---|---|---|
+| Cycles | 8,630,061 | 8,630,061 |
+| Instructions retired | 1,726,011 | 1,726,011 |
+| Time per frame | 0.86 s | 8.63 s |
+| Frames per second, one context | 1.16 | 0.116 |
+| η | 0.9455, 0.977, 0.9836 | 0.9624, 0.9768, 0.9826 |
+| Core, all contexts held | 63.0..68.5, 29.3..31.7, 22.2..23.9 | 37.4..40.1, 26.3..28.0, 21.8..23.1 |
+| Core, idle contexts stopped | 23.1..25.6, 10.7..11.9, 8.1..9.0 | 13.8..15.0, 9.7..10.5, 8.1..8.7 |
+| Restated core, all held | 78.0..89.4, 36.0..41.3, 27.2..31.2 | 46.2..51.6, 32.3..35.7, 26.7..29.3 |
+| Data-bank bits | 34,304 | 34,304 |
+| Data banks (apart) | 306.1..329.2, 142.4..152.2, 108.1..115.1 | 181.8..193.3, 127.8..134.9, 106.1..111.4 |
+| IF, MEM (apart) | 0.56..1.38, 0.091..0.225 | 29.8..87.3, 4.9..14.2 |
+| Erased bits | 4096 (128 words) | 4096 (128 words) |
+| Erasure energy (apart) | 0.00194..0.00502 | 0.00194..0.00502 |
+
+Measured alone, in a program that runs only that step in the setup of a `with` (forward and undo), with the final `HALT` counted: `beamform_keep::<4, 32, 9>` is 881,639 PISA-T steps (about 51 % of the frame), and of these the beam sums with their range check (`beam_sum`) are 591,027. `aead_seal::<1, 23>` is about 28 % of the frame. The rest, about 21 %, is the I/O, the record, the nonce and the burn.
+
+**One core does about one frame per second at 10 MHz.** At 8 kHz, a window of 32 samples is 4 ms, so one core examines one window in 216. This is sufficient for a slow source, such as a vessel or a whale call that lasts many windows. The core has five contexts; if each runs its own frame, the limit is about 5.8 frames per second at 10 MHz. That figure is an estimate; the profile measures one context.
+
+### Erased bits
+
+| Step | Procedure | Erased bits |
+|---|---|---|
+| Read the samples | `read_samples`, `in_exch` | 0 |
+| Beams, powers, peak, record, nonce, AEAD seal | the `with` setup of `frame` | 0 |
+| Commit 27 words | `frame`, `out_commit` | 0 |
+| Undo the setup | `frame` | 0 |
+| Burn the samples | `main` | 4096 by the word count (`#[budget(erased_bits <= M * N * 32)]`); 4096 measured |
+| Next frame number | `main` | 0 |
+
+`recant cost` gives 0 erased bits for every procedure except `main`. The only burn is in `main`: it erases the 128 samples after the commit, as in `grid_phasor.rc`. The core counts 32 bits for each word that it erases, and a word that holds 0 erases nothing: the frame above has no zero sample, so it erases all 128 words. Everything between the two horizons is uncomputed, not burned.

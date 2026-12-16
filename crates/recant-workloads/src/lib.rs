@@ -12,7 +12,8 @@
 //! (radix-2 FFT/IFFT, Q15 and f64) with the IEEE 519 [`harmonic`] detector
 //! on its Q15 spectrum, [`fir`] (Q15 FIR), [`iir`] (Q14 biquad
 //! cascade), [`xcorr`] (cross-correlation, direct and via the FFT, with the
-//! peak lag) and [`wavelet`] (Haar and D4, integer lifting and f64 filter
+//! peak lag), [`beamform`] (delay-and-sum beams of a line array, their
+//! powers and the peak beam) and [`wavelet`] (Haar and D4, integer lifting and f64 filter
 //! banks); the compression kernels [`inflate`] and [`deflate`] (RFC 1951,
 //! with the [`lz77`] match finder and [`huffman`] code construction) and
 //! their containers [`gzip`] (RFC 1952) and [`zlib`] (RFC 1950, with
@@ -60,6 +61,7 @@ extern crate std;
 pub mod adler32;
 pub mod aead;
 pub mod aes128;
+pub mod beamform;
 pub mod chacha20;
 pub mod cordic;
 pub mod crc32;

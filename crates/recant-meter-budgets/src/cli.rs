@@ -382,4 +382,26 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Child, 14),
         ],
     ),
+    (
+        "tier2_stdlib_beamform_matches_recant_workloads_with_and_without_opt",
+        &[
+            (Emu, 220_000_000),
+            (Interp, 24_000_000),
+            (Query, 6_200_000),
+            (Egraph, 2_600),
+            (Parse, 130_000),
+            (Compile, 730_000),
+            (Child, 15),
+        ],
+    ),
+    (
+        "tier2_app_beamformer_matches_recant_workloads_on_both_engines_with_and_without_opt",
+        &[
+            (Emu, 24_000_000),
+            (Interp, 2_400_000),
+            (Parse, 2_000_000),
+            (Compile, 2_500_000),
+            (Child, 17),
+        ],
+    ),
 ];

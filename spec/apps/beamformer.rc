@@ -1,0 +1,170 @@
+//! Multi-channel acoustic beamformer, a Track 5 reference application in
+//! Recant for hydrophone and seismic arrays (#2176). `M = 4` sensors sit on
+//! a line at equal spacing. A plane wave from the bearing `theta` reaches
+//! each sensor `s = d sin(theta) fs / c` samples after the one before it
+//! (spacing `d`, sample rate `fs`, speed of sound `c`). One run of `main` is
+//! one frame: a window of `N = 32` Q15 samples from each sensor, taken at
+//! the same instants. The samples arrive through `in_exch`;
+//! `std/beamform.rc` steers the array to `B = 9` directions, the integer
+//! delays `s` from -4 to 4, and gives the power of each beam and the peak
+//! beam; a 23-word telemetry record holds the frame number, the peak beam,
+//! its power and the power of each beam; `std/aead.rc` seals it with
+//! AEAD_CHACHA20_POLY1305 (RFC 8439) under the secret key; and the 23
+//! ciphertext words and the four tag words leave through `out_commit`.
+//!
+//! Beam `b` is the delay `s = b - 4`: beam 4 is broadside (`s = 0`), and
+//! beams 0 and 8 are the two ends. For `s >= 0` the steering table delays
+//! sensor `m` by `(M - 1 - m) s` samples, and for `s < 0` by `m |s|`
+//! (`recant_workloads::beamform::steering(4, 4)`), so a wave that reaches
+//! sensor `m` `m s` samples after sensor 0 adds in phase in beam `b`.
+//!
+//! The nonce of frame `f` is `link_nonce` with `f` XORed into word 2 (nonce
+//! bytes 8 to 11, little-endian), as in `grid_phasor.rc`. The additional
+//! data is empty. The receiver counts the frames too and opens frame `f`
+//! with the nonce of `f`, so a changed, replayed or reordered packet fails
+//! its tag. One key seals at most 2^32 frames: give the device a new key
+//! before `frame_seq` comes back to a number that the key sealed.
+//!
+//! The frame is reversible up to the horizon. Every step between `in_exch`
+//! and `out_commit` is in the setup of one `with`, so after the commit the
+//! setup is uncomputed and `frame` erases no bit. Then `main` burns the
+//! consumed samples: they came in through the input horizon, nothing that
+//! the program keeps can compute them again, and the next frame needs zero
+//! sample words (else its `delocal s = 0` stops with SAssert). This burn of
+//! `M N` words is the only erasure of a frame.
+//!
+//! The key is `secret` (Law L8): no branch, address, erasure or public word
+//! depends on it. `aead_seal` releases only the ciphertext and the tag, each
+//! word through one `declassify`.
+//! `crates/recant-cli/tests/cli/app_beamformer.rs` checks each frame bit for
+//! bit against `recant_workloads`; `spec/apps/README.md` gives the ledger.
+edition "2027"
+
+import "std/aead.rc" as aead
+import "std/beamform.rc" as bf
+
+/// Sensors of the line array.
+const M: u32 = 4
+/// Samples per window, for each sensor.
+const N: u32 = 32
+/// Steering directions (beams).
+const B: u32 = 9
+/// Words in the telemetry record.
+const REC: u32 = 5 + 2 * B
+/// Record word 0: format 1 in the high half, then `M` in bits 12 to 15, `B`
+/// in bits 8 to 11 and `N` in bits 0 to 7.
+const REC_TAG: u32 = 0x00014920
+/// The steering table, row `b` for the delay `s = b - 4`: sensor `m` is
+/// delayed by `(M - 1 - m) s` samples for `s >= 0` and by `m |s|` for
+/// `s < 0`. The largest delay is 12, below `N`.
+const DELAYS: [u32; (B * M)] = [0, 4, 8, 12, 0, 3, 6, 9, 0, 2, 4, 6, 0, 1, 2, 3, 0, 0, 0, 0, 3, 2, 1, 0, 6, 4, 2, 0, 9, 6, 3, 0, 12, 8, 4, 0]
+
+/// The AEAD key, eight little-endian words. It seals at most 2^32 frames
+/// (module docs).
+device_key: secret [u32; 8]
+/// The fixed part of the AEAD nonce, three little-endian words: frame `f`
+/// uses it with `f` XORed into word 2.
+link_nonce: [u32; 3]
+/// The frame number: the record's sequence word and the changing part of
+/// the nonce.
+frame_seq: u32
+/// The windows of the `M` sensors, sensor `m` in words `m N` to
+/// `m N + N - 1`, Q15 as `i32`; zero between frames.
+samples: [i32; (M * N)]
+
+/// Read the `M N` samples into the zero `x`, sensor 0 first, each a
+/// sign-extended Q15 word (SAssert otherwise).
+#[budget(erased_bits <= 0, io <= M * N)]
+fn read_samples(x: &mut [i32; (M * N)]) {
+  for c in 0..M {
+    for n in 0..N {
+      local s: i32 = 0 {
+        in_exch s
+        assert s >=$ -32768 && s <=$ 32767
+        s <=> x[(c as u32) * N + (n as u32)]
+      } delocal s = 0
+    }
+  }
+}
+
+/// XOR the telemetry record of one frame into the zero `rec`: word 0 the
+/// tag, word 1 the frame number, word 2 the peak beam, words 3 and 4 its
+/// power, and words `5 + 2 b` and `6 + 2 b` the power of beam `b` (each
+/// power low word first). The record is `secret`, the plaintext of the AEAD.
+#[budget(erased_bits <= 0)]
+fn pack_record(seq: &u32, w: &bf::BeamWork<N, B>, rec: &mut secret [u32; REC]) {
+  rec[0] ^= REC_TAG
+  rec[1] ^= seq
+  rec[2] ^= w.best
+  rec[3] ^= w.p[w.best] as u32
+  rec[4] ^= (w.p[w.best] >> 32) as u32
+  for b in 0..B {
+    rec[5 + 2 * (b as u32)] ^= w.p[b] as u32
+    rec[6 + 2 * (b as u32)] ^= (w.p[b] >> 32) as u32
+  }
+}
+
+/// XOR the AEAD nonce of frame `seq` into the zero `nonce`: `link` with
+/// `seq` XORed into word 2 (module docs).
+#[budget(erased_bits <= 0)]
+fn frame_nonce(link: &[u32; 3], seq: &u32, nonce: &mut [u32; 3]) {
+  for i in 0..3 {
+    nonce[i] ^= link[i]
+  }
+  nonce[2] ^= seq
+}
+
+/// One frame (module docs): read the windows into the zero `x`, then beam,
+/// measure, pack and seal them in a `with` setup, and commit the 23
+/// ciphertext words and the four tag words. The setup is uncomputed after
+/// the commit, so the frame erases nothing and leaves the samples in `x`.
+#[budget(erased_bits <= 0, io <= M * N + REC + 4)]
+fn frame(key: &secret [u32; 8], link: &[u32; 3], seq: &u32, x: &mut [i32; (M * N)]) {
+  cant read_samples(&mut x)
+  with {
+    let delays: [u32; (B * M)] = DELAYS
+    let w: bf::BeamWork<N, B>
+    cant bf::beamform_keep::<M, N, B>(&delays, &x, &mut w)
+    let secret rec: [u32; REC]
+    cant pack_record(seq, &w, &mut rec)
+    let nonce: [u32; 3]
+    cant frame_nonce(link, seq, &mut nonce)
+    let aad: [u32; 1]
+    let aad_len: u32 = 0
+    let len: u32 = 4 * REC
+    let ct: [u32; REC]
+    let tag: [u32; 4]
+    cant aead::aead_seal::<1, REC>(key, &nonce, &aad, &aad_len, &rec, &len, &mut ct, &mut tag)
+  } do {
+    for i in 0..REC {
+      local v: u32 = 0 {
+        v ^= ct[i]
+        out_commit v
+        v ^= ct[i]
+      } delocal v = 0
+    }
+    for k in 0..4 {
+      local v: u32 = 0 {
+        v ^= tag[k]
+        out_commit v
+        v ^= tag[k]
+      } delocal v = 0
+    }
+  }
+}
+
+/// One frame, then the reset for the next: burn the `M N` consumed samples
+/// (`M N 32` erased bits by the word count) and count the frame.
+#[budget(erased_bits <= M * N * 32, io <= M * N + REC + 4)]
+fn main() {
+  cant frame(&device_key, &link_nonce, &frame_seq, &mut samples)
+  for c in 0..M {
+    for n in 0..N {
+      local s: i32 = 0 {
+        s <=> samples[(c as u32) * N + (n as u32)]
+        burn s
+      } delocal s = 0
+    }
+  }
+  frame_seq += 1
+}

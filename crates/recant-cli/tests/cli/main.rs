@@ -9,6 +9,7 @@ mod analyze;
 mod analyze_diff_parity;
 mod analyze_lifted;
 mod analyze_stdin;
+mod app_beamformer;
 mod app_grid_phasor;
 mod app_leak_locator;
 mod apps_auv;
@@ -336,6 +337,7 @@ mod runtime_match_guards;
 mod with_composite_locals;
 
 mod stdlib_aes;
+mod stdlib_beamform;
 mod stdlib_checksum;
 mod stdlib_cipher;
 mod stdlib_cordic;

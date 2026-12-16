@@ -1,0 +1,185 @@
+//! Delay-and-sum beamformer with zero erasure, bit-exact with
+//! `recant_workloads::beamform`: for `M` windows of `N` Q15 samples, one for
+//! each sensor of a line array, and a steering table of `B` rows of `M`
+//! integer sample delays, beam `b` is
+//! `y[b][n] = sum x[m][n - delays[b][m]]` over every `m` with
+//! `n >= delays[b][m]` (samples before the first one are zero), its power is
+//! `p[b] = sum y[b][n]^2` over `n < N`, and the peak beam is the index of the
+//! largest power, the smallest such index on a tie. Window `m` is words
+//! `m N` to `m N + N - 1` of `x`, row `b` of the table is words `b M` to
+//! `b M + M - 1` of `delays`, and beam `b` is words `b N` to `b N + N - 1` of
+//! `y`.
+//!
+//! Each sum is exact; there is no rounding or saturation. A sample is at most
+//! `2^15` in magnitude, so `|y[b][n]| <= M 2^15` and `p[b] <= N M^2 2^30`
+//! (`2^17` and `2^39` for `M = 4` and `N = 32`). PISA-T holds at most 32767
+//! words of memory and frame together, so the `M N` samples give
+//! `M N < 2^15`: then `M 2^15 < 2^30` fits the `i32` of a beam and
+//! `N M^2 2^30 < 2^60` the `u64` of a power. `beamform_keep` leaves
+//! the beams, the powers and the peak search in a `BeamWork` record for the
+//! caller's `with`; `beamform` uncomputes them itself.
+edition "2027"
+
+/// Reference powers of `recant_workloads::beamform::beams` and `powers`:
+/// entry `b` is `p[b]` of the module docs.
+const fn beam_powers_ref<const M: u32, const N: u32, const B: u32>(x: [i32; (M * N)], delays: [u32; (B * M)]) -> [u64; B] {
+  let mut p: [u64; B] = [0; B]
+  for b in 0..B {
+    for n in 0..N {
+      let mut y: i32 = 0
+      for c in 0..M {
+        if n >= delays[b * M + c] {
+          y = y + x[c * N + n - delays[b * M + c]]
+        }
+      }
+      p[b] = p[b] + (((y as i64) * (y as i64)) as u64)
+    }
+  }
+  p
+}
+
+/// Reference peak beam of `recant_workloads::beamform::peak`: the index of
+/// the largest power, the smallest such index on a tie.
+const fn beam_peak_ref<const B: u32>(p: [u64; B]) -> u32 {
+  let mut best: u32 = 0
+  for k in 0..B {
+    if p[k] > p[best] {
+      best = k
+    }
+  }
+  best
+}
+
+const assert beam_powers_ref::<2, 3, 2>([1, 2, 3, 4, 5, 6], [0, 0, 0, 1]) == [155, 101]
+const assert beam_peak_ref::<2>([155, 101]) == 0 && beam_peak_ref::<3>([3, 7, 7]) == 1
+const assert beam_powers_ref::<4, 1, 1>([-32768, -32768, -32768, -32768], [0, 0, 0, 0]) == [17179869184]
+const assert beam_powers_ref::<2, 2, 1>([5, 6, 7, 8], [1, 1]) == [144]
+
+/// The work that `beamform_keep` fills for `B` beams of `N` samples: the
+/// beams `y`, their powers `p`, and the peak beam `best` with its history
+/// `hist` of `beam_argmax`.
+struct BeamWork<const N: u32, const B: u32> { y: [i32; (B * N)], p: [u64; B], hist: [u32; B], best: u32 }
+
+/// Stop with SAssert unless every word of `x` is a sign-extended Q15 value
+/// (`-32768..=32767`) and every delay is below `N`. It changes nothing, so
+/// it runs the same in both directions.
+#[budget(erased_bits <= 0)]
+fn beam_check<const M: u32, const N: u32, const B: u32>(x: &[i32; (M * N)], delays: &[u32; (B * M)]) {
+  for i in 0..(M * N) {
+    assert (x[i] as u32) + 32768 < 65536
+  }
+  for i in 0..(B * M) {
+    assert delays[i] < N
+  }
+}
+
+/// Add each beam `y[b][n]` of the module docs to `y`. For each beam and
+/// sensor, the window is added from sample `d`, the delay, on. Requires every
+/// sample to be a sign-extended Q15 value and every delay below `N` (SAssert
+/// otherwise, in both directions: `beam_check` runs before the sums forward
+/// and after them backward, and a delay above `N` adds nothing). The inputs
+/// are kept; `recant` subtracts the beams.
+#[budget(erased_bits <= 0)]
+fn beam_sum<const M: u32, const N: u32, const B: u32>(delays: &[u32; (B * M)], x: &[i32; (M * N)], y: &mut [i32; (B * N)]) {
+  cant beam_check::<M, N, B>(x, delays)
+  for b in 0..B {
+    for c in 0..M {
+      with {
+        let d: u32 = delays[(b as u32) * M + (c as u32)]
+        let lo: u32 = d
+        if d > N {
+          lo ^= d ^ N
+        }
+        let src: u32 = (c as u32) * N - d
+        let dst: u32 = (b as u32) * N
+      } do {
+        for n in lo..N {
+          y[dst + n] += x[src + n]
+        }
+      }
+    }
+  }
+}
+
+/// Add the power of each beam, `sum y[b][n]^2` over `n < N`, to `p[b]`. Each
+/// square is exact in 64 bits, and so is the sum (module docs). Power `b` is
+/// swapped into a register, gets its squares, and is swapped back. `recant`
+/// subtracts the powers.
+#[budget(erased_bits <= 0)]
+fn beam_power<const N: u32, const B: u32>(y: &[i32; (B * N)], p: &mut [u64; B]) {
+  for b in 0..B {
+    with {
+      let base: u32 = (b as u32) * N
+    } do {
+      local a: u64 = 0 {
+        a <=> p[b]
+        for n in 0..N {
+          with {
+            let v: i64 = y[base + (n as u32)] as i64
+          } do {
+            a += (v * v) as u64
+          }
+        }
+        a <=> p[b]
+      } delocal a = 0
+    }
+  }
+}
+
+/// The first index of the largest power of `p`, as the scan of
+/// `recant_workloads::beamform::peak`: XORs it into `best`, and the index
+/// before step `k` into `hist[k]` for `k` in `0..B`, so a later equal power
+/// does not move it. Step 0 compares `p[0]` with itself and leaves `best` at
+/// 0, so `B = 1` gives index 0. Requires `best` and `hist` zero (not checked:
+/// other values give another index, still with no bit erased, and may stop
+/// with SAssert on an index out of `p`). `recant` clears both.
+#[budget(erased_bits <= 0)]
+fn beam_argmax<const B: u32>(p: &[u64; B], best: &mut u32, hist: &mut [u32; B]) {
+  for k in 0..B {
+    hist[k] ^= best
+    with {
+      let q: u32 = hist[k]
+      let up: bool = p[k] > p[q]
+    } do {
+      if up {
+        best ^= q ^ (k as u32)
+      }
+    }
+  }
+}
+
+/// Delay-and-sum that keeps its work: fills the zero work `w` with the beams
+/// of `beam_sum`, their powers of `beam_power` and the peak search of
+/// `beam_argmax`, so each runs once. The caller reads the powers in `w.p`
+/// and the peak beam in `w.best`, and uncomputes `w` with
+/// `recant beamform_keep` or as the setup of a `with` whose body reads it,
+/// which runs each once more. Requires `w` all zero (not checked: a non-zero
+/// work gives other powers and another peak, still with no bit erased, and
+/// may stop with SAssert; a `let` work in a `with` is zero) and the inputs of
+/// `beam_sum`. The inputs are kept.
+#[budget(erased_bits <= 0)]
+fn beamform_keep<const M: u32, const N: u32, const B: u32>(delays: &[u32; (B * M)], x: &[i32; (M * N)], w: &mut BeamWork<N, B>) {
+  cant beam_sum::<M, N, B>(delays, x, &mut w.y)
+  cant beam_power::<N, B>(&w.y, &mut w.p)
+  cant beam_argmax::<B>(&w.p, &mut w.best, &mut w.hist)
+}
+
+/// Add the power of each beam to `p` and the peak beam to `peak`, bit-exact
+/// with `recant_workloads::beamform::powers` of `beams(x, delays)` and its
+/// `peak`. Requires the inputs of `beam_sum`. It fills a zero work with
+/// `beamform_keep` in a `with` setup, adds the results and empties the work
+/// again, so no bit is erased and no garbage is left. The inputs are kept;
+/// `recant` subtracts the results. In a caller's `with` setup,
+/// `beamform_keep` runs the sums once instead of twice.
+#[budget(erased_bits <= 0)]
+fn beamform<const M: u32, const N: u32, const B: u32>(delays: &[u32; (B * M)], x: &[i32; (M * N)], p: &mut [u64; B], peak: &mut u32) {
+  with {
+    let w: BeamWork<N, B>
+    cant beamform_keep::<M, N, B>(delays, x, &mut w)
+  } do {
+    for b in 0..B {
+      p[b] += w.p[b]
+    }
+    peak += w.best
+  }
+}

@@ -89,6 +89,10 @@ impl Composite {
                 "composite operand types differ",
             ));
         }
+        self.check_size(span)
+    }
+
+    pub(crate) fn check_size(&self, span: Span) -> Result<(), Diagnostic> {
         let words = self.leaves.iter().fold(0u64, |n, l| {
             n.saturating_add(u64::from(l.len.unwrap_or(1)) * u64::from(l.ty.words()))
         });

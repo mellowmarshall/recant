@@ -396,6 +396,9 @@ impl Reader<'_> {
                 })
             }
             (Rule::BurnStatement, [], [], [], [x]) => {
+                if let Some(out) = self.bulk_burn(x, span)? {
+                    return Ok(out);
+                }
                 let (x, ty) = self.write_place(x)?;
                 let mut locals = self.locals.borrow_mut();
                 let words = locals.callable_words(&x, ty.unwrap_or_default());

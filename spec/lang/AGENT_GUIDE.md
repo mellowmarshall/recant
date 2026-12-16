@@ -463,7 +463,7 @@ fn main() {
 // run: [0] in [7] -> [8] out [8] with horizon
 ```
 
-`in_exch` consumes a 32-bit word into a zero target (`SNull` if nonzero, `SIn` if input is empty). `in_end x` sets `x ^= 1` when no input word is left, else `x ^= 0`, and takes no word; PISA-T refuses it. `out_commit` appends a public word and retains its value. All three stop at `SHorizon` when reversed. `burn x` erases a public word at an energy cost and also stops when reversed. None can be undone in a `with` setup.
+`in_exch` consumes a 32-bit word into a zero target (`SNull` if nonzero, `SIn` if input is empty). `in_end x` sets `x ^= 1` when no input word is left, else `x ^= 0`, and takes no word; PISA-T refuses it. `out_commit` appends a public word and retains its value. All three stop at `SHorizon` when reversed. `burn x` erases a public word at an energy cost and also stops when reversed. In edition 2027, `burn r` of a global or `&mut` parameter record, record array or array burns each leaf word in declaration order, and its static erased bits are the leaf words times 32. A record that holds an enum, a local record or local array, and a `&` place are refused. None can be undone in a `with` setup.
 
 ## Contracts and energy budgets
 

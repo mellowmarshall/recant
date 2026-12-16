@@ -297,7 +297,11 @@ wake = "wake" ;
 wake zero = "wakez" ;
 
 (* burn x: core SBurn{x}, the priced erasure x := 0, a horizon (PISA-T
-   BURN). Its inverse stops with SHorizon and has no surface form. *)
+   BURN). Its inverse stops with SHorizon and has no surface form. In
+   edition 2027, a global or parameter record or array place burns each
+   leaf word in declaration order (an array element through a zero
+   scratch word). A record that holds an enum, a local record or array
+   and a shared (&) place are refused. *)
 burn statement = "burn", place ;
 in exch statement = input exchange, place ;
 input exchange = "in_exch" ;

@@ -49,7 +49,8 @@ pub(super) fn scan(path: &Path, src: &str, checked: &Checked) -> Candidates {
                 candidates.findings.extend(found);
             }
             Syntax::Statements => {
-                source.burns(node, &mut candidates);
+                let checks = |edit: &Edit| checked.recheck(path, &edit.apply(src), false).is_ok();
+                source.burns(node, &mut candidates, &checks);
                 algebraic::scan(&source, node, &mut candidates.findings);
             }
             _ => {}
@@ -408,7 +409,7 @@ impl Surface<'_> {
                 .all(|(a, b)| self.inverse(a, b))
     }
 
-    fn burns(&self, body: &Cst, candidates: &mut Candidates) {
+    fn burns(&self, body: &Cst, candidates: &mut Candidates, checks: &impl Fn(&Edit) -> bool) {
         let stmts: Vec<_> = children(body, Syntax::Statement).collect();
         for (index, stmt) in stmts.iter().enumerate() {
             let node = &stmt.kids[0];
@@ -440,15 +441,19 @@ impl Surface<'_> {
                         "Remove the burn",
                     )
                 };
+            let edit = Edit {
+                span: edit_span,
+                replacement,
+            };
+            if proof.source_operand().is_some() && !checks(&edit) {
+                continue;
+            }
             candidates.findings.push(Finding {
                 rule: Rule::AvoidableBurn,
                 span,
                 message,
                 suggestion: suggestion.into(),
-                edit: Some(Edit {
-                    span: edit_span,
-                    replacement,
-                }),
+                edit: Some(edit),
             });
         }
     }

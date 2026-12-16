@@ -129,6 +129,60 @@ impl Reader<'_> {
         Ok(Some(out))
     }
 
+    pub(crate) fn bulk_burn(
+        &self,
+        place: &Cst,
+        span: Span,
+    ) -> Result<Option<Vec<RawStmt>>, Diagnostic> {
+        if !crate::edition::is_modern(self.toks) {
+            return Ok(None);
+        }
+        let base = self.place(place)?.swap_remove(0).text;
+        let locals = self.locals.borrow();
+        let structs = &locals.structs;
+        let constant = structs.consts.contains_key(&base) || structs.bad_consts.contains(&base);
+        let present =
+            locals.open.iter().any(|o| o.source == base) || (constant && !locals.is_param(&base));
+        drop(locals);
+        if present {
+            return Ok(None);
+        }
+        let Some(value) = self.whole_composite(place)? else {
+            return Ok(None);
+        };
+        if value.has_enum {
+            return Err(Diagnostic::new(
+                Code::StructKind,
+                span,
+                "burn cannot erase enums or records containing enums",
+            ));
+        }
+        value.check_size(span)?;
+        let burn = |words: &[Name]| -> Vec<RawStmt> {
+            words
+                .iter()
+                .map(|x| crate::wide_stmt::core(StmtKind::Burn(x.clone()), span))
+                .collect()
+        };
+        let mut out = Vec::new();
+        for leaf in &value.leaves {
+            self.locals.borrow_mut().secret_burn(&leaf.words[0]);
+            let Some(len) = leaf.len else {
+                out.extend(burn(&leaf.words));
+                continue;
+            };
+            let scratch = self.bulk_scratch(leaf, span);
+            let zero: Vec<_> = scratch.iter().map(|n| scoped::zero(n, span)).collect();
+            out.extend(zero.clone());
+            for k in 0..len {
+                out.extend(access(MemOp::Exch, &scratch, leaf, lit(k, span), span)?);
+                out.extend(burn(&scratch));
+            }
+            out.extend(zero);
+        }
+        Ok(Some(out))
+    }
+
     pub(crate) fn bulk_scratch(&self, leaf: &Leaf, span: Span) -> Vec<Name> {
         let mut locals = self.locals.borrow_mut();
         (0..leaf.ty.words())

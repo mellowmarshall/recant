@@ -1,0 +1,243 @@
+//! Multi-channel neural spike sorter with a wavelet seizure flag, a Track 5
+//! reference application in Recant for implantable and cortical neural
+//! interfaces (#2180). One run of `main` is one frame: a window of `N = 32`
+//! Q15 samples from each of `C = 4` electrode channels, taken at the same
+//! instants. The samples arrive through `in_exch`; `std/spike.rc` finds the
+//! spike of each channel (the first sample of samples 2 to 26 below `THR`,
+//! then the smallest of the `S = 4` samples from it on, cut at sample 26)
+//! and sorts its snippet of `W = 8` samples, `P = 2` of them before the
+//! smallest one, against `K = 3` templates; `std/wavelet.rc` runs
+//! `LEVELS = 3` levels of the integer D4 lifting on channel 0, and an
+//! energy of the details of levels 1 and 2 (counted from 0) above `LIMIT`
+//! sets the seizure flag; a 25-word telemetry record holds the frame
+//! number, the spike flag,
+//! alignment point, class and distance of each channel, the seizure energy
+//! and the seizure flag; `std/aead.rc` seals it with AEAD_CHACHA20_POLY1305
+//! (RFC 8439) under the secret key; and the 25 ciphertext words and the
+//! four tag words leave through `out_commit`.
+//!
+//! The nonce of frame `f` is `link_nonce` with `f` XORed into word 2 (nonce
+//! bytes 8 to 11, little-endian), as in `beamformer.rc`. The additional
+//! data is empty. The receiver counts the frames too and opens frame `f`
+//! with the nonce of `f`, so a changed, replayed or reordered packet fails
+//! its tag. One key seals at most 2^32 frames: give the device a new key
+//! before `frame_seq` comes back to a number that the key sealed.
+//!
+//! The frame is reversible up to the horizon. Every step between `in_exch`
+//! and `out_commit` is in the setup of one `with`, so after the commit the
+//! setup is uncomputed and `frame` erases no bit. Then `main` burns the
+//! consumed samples: they came in through the input horizon, nothing that
+//! the program keeps can compute them again, and the next frame needs zero
+//! sample words (else its `delocal s = 0` stops with SAssert). This burn of
+//! `C N` words is the only erasure of a frame.
+//!
+//! The key is `secret` (Law L8): no branch, address, erasure or public word
+//! depends on it. `aead_seal` releases only the ciphertext and the tag, each
+//! word through one `declassify`. The templates, the threshold and the
+//! limit are public constants.
+//! `crates/recant-cli/tests/cli/app_spike_sorter.rs` checks each frame bit
+//! for bit against `recant_workloads`; `spec/apps/README.md` gives the
+//! ledger.
+edition "2027"
+
+import "std/aead.rc" as aead
+import "std/spike.rc" as sp
+import "std/wavelet.rc" as wv
+
+/// Electrode channels.
+const C: u32 = 4
+/// Samples per window, for each channel.
+const N: u32 = 32
+/// Samples in a snippet.
+const W: u32 = 8
+/// Samples of a snippet before its alignment point.
+const P: u32 = 2
+/// Samples of the search for the alignment point, from the crossing on.
+const S: u32 = 4
+/// Templates (classes).
+const K: u32 = 3
+/// The detection threshold: a crossing is a sample strictly below it.
+const THR: i32 = -8000
+/// The levels of the D4 lifting of the seizure detector.
+const LEVELS: u32 = 3
+/// The first level (from 0) whose details count in the seizure energy.
+const BAND: u32 = 1
+/// The seizure limit: an energy above it sets the seizure flag.
+const LIMIT: u64 = 1000000000
+/// Words in the telemetry record.
+const REC: u32 = 5 * C + 5
+/// Record word 0: format 1 in bits 24 to 31, then `W` in bits 16 to 23, `C`
+/// in bits 12 to 15, `K` in bits 8 to 11 and `N` in bits 0 to 7.
+const REC_TAG: u32 = 0x01084320
+/// The templates, Q15, template `k` in words `k W` to `k W + W - 1`, each
+/// with its trough at sample `P`: class 0 a narrow large spike, class 1 a
+/// small spike, class 2 a wide spike with a large after-potential.
+const TEMPLATES: [i32; (K * W)] = [-1500, -7000, -20000, -9000, 4000, 7000, 4000, 1000, -500, -3500, -11000, -8000, -3000, 1500, 2500, 1000, -3000, -9000, -14000, -12000, -6000, 5000, 10000, 6000]
+
+/// The AEAD key, eight little-endian words. It seals at most 2^32 frames
+/// (module docs).
+device_key: secret [u32; 8]
+/// The fixed part of the AEAD nonce, three little-endian words: frame `f`
+/// uses it with `f` XORed into word 2.
+link_nonce: [u32; 3]
+/// The frame number: the record's sequence word and the changing part of
+/// the nonce.
+frame_seq: u32
+/// The windows of the `C` channels, channel `c` in words `c N` to
+/// `c N + N - 1`, Q15 as `i32`; zero between frames.
+samples: [i32; (C * N)]
+
+/// Read the `C N` samples into the zero `x`, channel 0 first, each a
+/// sign-extended Q15 word (SAssert otherwise).
+#[budget(erased_bits <= 0, io <= C * N)]
+fn read_samples(x: &mut [i32; (C * N)]) {
+  for c in 0..C {
+    for n in 0..N {
+      local s: i32 = 0 {
+        in_exch s
+        assert s >=$ -32768 && s <=$ 32767
+        s <=> x[(c as u32) * N + (n as u32)]
+      } delocal s = 0
+    }
+  }
+}
+
+/// Add the seizure energy of the transformed window `y` to `e`: the sum of
+/// the squares of the details of the levels `BAND..LEVELS`, the detail of
+/// level `l` at the odd multiples of `2^l`. Each coefficient is below 2^24
+/// in magnitude (the docs of `recant_workloads::spike`), so each square is
+/// exact in `i64` and the sum of 12 squares is below 2^52, exact in `u64`.
+#[budget(erased_bits <= 0)]
+fn detail_energy(y: &[i32; N], e: &mut u64) {
+  for l in BAND..LEVELS {
+    with {
+      let s: u32 = (1 as u32) << (l as u32)
+      let h: u32 = N >> ((l as u32) + 1)
+    } do {
+      for k in 0..h {
+        with {
+          let v: i64 = y[s * (2 * (k as u32) + 1)] as i64
+        } do {
+          e += (v * v) as u64
+        }
+      }
+    }
+  }
+}
+
+/// The seizure detector that keeps its work: XOR channel 0 of `x` into the
+/// zero `y`, run `LEVELS` levels of the D4 lifting on it, add its
+/// `detail_energy` to the zero `e`, and XOR 1 into the zero `fit` when `e`
+/// is more than `LIMIT`. The caller uncomputes the work as the setup of a
+/// `with`.
+#[budget(erased_bits <= 0)]
+fn seizure_keep(x: &[i32; (C * N)], y: &mut [i32; N], e: &mut u64, fit: &mut u32) {
+  for n in 0..N {
+    y[n] ^= x[n]
+  }
+  cant wv::d4_forward_levels::<N, LEVELS>(&mut y)
+  cant detail_energy(&y, &mut e)
+  if e > LIMIT {
+    fit ^= 1
+  }
+}
+
+/// XOR the telemetry record of one frame into the zero `rec`: word 0 the
+/// tag, word 1 the frame number, then for each channel `c` five words from
+/// word `2 + 5 c`: the spike flag (1 for a spike, 0 for none), the
+/// alignment point, the class and the distance to that class (low word
+/// first); a channel with no spike has all five zero. Words `REC - 3` and
+/// `REC - 2` are the seizure energy (low word first) and word `REC - 1` the
+/// seizure flag. The record is `secret`, the plaintext of the AEAD.
+#[budget(erased_bits <= 0)]
+fn pack_record(seq: &u32, w: &sp::SpikeWork<C, K, S>, e: &u64, fit: &u32, rec: &mut secret [u32; REC]) {
+  rec[0] ^= REC_TAG
+  rec[1] ^= seq
+  for c in 0..C {
+    with {
+      let r: u32 = 2 + 5 * (c as u32)
+      let dk: u32 = (c as u32) * K + w.class[c]
+    } do {
+      if w.cross[c] != 0 {
+        rec[r] ^= 1
+      }
+      rec[r + 1] ^= w.align[c]
+      rec[r + 2] ^= w.class[c]
+      rec[r + 3] ^= w.d[dk] as u32
+      rec[r + 4] ^= (w.d[dk] >> 32) as u32
+    }
+  }
+  rec[REC - 3] ^= e as u32
+  rec[REC - 2] ^= (e >> 32) as u32
+  rec[REC - 1] ^= fit
+}
+
+/// XOR the AEAD nonce of frame `seq` into the zero `nonce`: `link` with
+/// `seq` XORed into word 2 (module docs).
+#[budget(erased_bits <= 0)]
+fn frame_nonce(link: &[u32; 3], seq: &u32, nonce: &mut [u32; 3]) {
+  for i in 0..3 {
+    nonce[i] ^= link[i]
+  }
+  nonce[2] ^= seq
+}
+
+/// One frame (module docs): read the windows into the zero `x`, then detect,
+/// sort, measure, pack and seal them in a `with` setup, and commit the 25
+/// ciphertext words and the four tag words. The setup is uncomputed after
+/// the commit, so the frame erases nothing and leaves the samples in `x`.
+#[budget(erased_bits <= 0, io <= C * N + REC + 4)]
+fn frame(key: &secret [u32; 8], link: &[u32; 3], seq: &u32, x: &mut [i32; (C * N)]) {
+  cant read_samples(&mut x)
+  with {
+    let thr: i32 = THR
+    let tmpl: [i32; (K * W)] = TEMPLATES
+    let w: sp::SpikeWork<C, K, S>
+    cant sp::spike_sort_keep::<C, N, W, K, P, S>(&x, &thr, &tmpl, &mut w)
+    let y: [i32; N]
+    let e: u64 = 0
+    let fit: u32 = 0
+    cant seizure_keep(&x, &mut y, &mut e, &mut fit)
+    let secret rec: [u32; REC]
+    cant pack_record(seq, &w, &e, &fit, &mut rec)
+    let nonce: [u32; 3]
+    cant frame_nonce(link, seq, &mut nonce)
+    let aad: [u32; 1]
+    let aad_len: u32 = 0
+    let len: u32 = 4 * REC
+    let ct: [u32; REC]
+    let tag: [u32; 4]
+    cant aead::aead_seal::<1, REC>(key, &nonce, &aad, &aad_len, &rec, &len, &mut ct, &mut tag)
+  } do {
+    for i in 0..REC {
+      local v: u32 = 0 {
+        v ^= ct[i]
+        out_commit v
+        v ^= ct[i]
+      } delocal v = 0
+    }
+    for k in 0..4 {
+      local v: u32 = 0 {
+        v ^= tag[k]
+        out_commit v
+        v ^= tag[k]
+      } delocal v = 0
+    }
+  }
+}
+
+/// One frame, then the reset for the next: burn the `C N` consumed samples
+/// (`C N 32` erased bits by the word count) and count the frame.
+#[budget(erased_bits <= C * N * 32, io <= C * N + REC + 4)]
+fn main() {
+  cant frame(&device_key, &link_nonce, &frame_seq, &mut samples)
+  for c in 0..C {
+    for n in 0..N {
+      local s: i32 = 0 {
+        s <=> samples[(c as u32) * N + (n as u32)]
+        burn s
+      } delocal s = 0
+    }
+  }
+  frame_seq += 1
+}

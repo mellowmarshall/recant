@@ -13,7 +13,9 @@
 //! on its Q15 spectrum, [`fir`] (Q15 FIR), [`iir`] (Q14 biquad
 //! cascade), [`xcorr`] (cross-correlation, direct and via the FFT, with the
 //! peak lag), [`beamform`] (delay-and-sum beams of a line array, their
-//! powers and the peak beam) and [`wavelet`] (Haar and D4, integer lifting and f64 filter
+//! powers and the peak beam), [`spike`] (neural spike detection, template
+//! sorting and the wavelet band energy of a seizure detector) and
+//! [`wavelet`] (Haar and D4, integer lifting and f64 filter
 //! banks); the compression kernels [`inflate`] and [`deflate`] (RFC 1951,
 //! with the [`lz77`] match finder and [`huffman`] code construction) and
 //! their containers [`gzip`] (RFC 1952) and [`zlib`] (RFC 1950, with
@@ -90,6 +92,7 @@ pub mod qgemm;
 pub mod qmatrix;
 pub mod quant;
 pub mod sha256;
+pub mod spike;
 pub mod wavelet;
 pub mod x25519;
 pub mod xcorr;

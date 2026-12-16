@@ -1,0 +1,279 @@
+//! Neural spike detection and template sorting with zero erasure, bit-exact
+//! with `recant_workloads::spike`, on `M` windows of `N` Q15 samples, window
+//! `m` in words `m N` to `m N + N - 1` of `x`. A snippet is the `W` samples
+//! `x[a - P]` to `x[a - P + W - 1]` around the alignment point `a`, so it
+//! fits in the window exactly when `P <= a <= N - W + P`, the alignment
+//! range. In each window, the crossing is the first sample of the alignment
+//! range strictly below the threshold `thr`, and the alignment point is the
+//! index of the smallest sample of the `S` samples from the crossing on, cut
+//! at the end of the alignment range (the first such index on a tie). A
+//! sample outside the alignment range is never a crossing or an alignment
+//! point, so a snippet always fits; a window with no crossing has no spike.
+//! The distance of a snippet to template `k`, words `k W` to `k W + W - 1`
+//! of `tmpl`, is `D_k = sum (s[t] - T_k[t])^2`, and the class is the `k` of
+//! the smallest distance, the smallest such `k` on a tie.
+//!
+//! Each sum is exact; there is no rounding or saturation. A difference of
+//! two Q15 values is at most 65535 in magnitude, so `D_k <= W 65535^2`,
+//! reached when each difference is -65535 (sample -32768, template 32767)
+//! or 65535 (sample 32767, template -32768). Each square is computed in
+//! `i64` and the sum is a `u64`; PISA-T holds at most 32767 words, so
+//! `W < 2^15` and the sum is below `2^47`. `spike_sort_keep` leaves the
+//! search in a `SpikeWork` record for the caller's `with`; `spike_sort`
+//! uncomputes it itself.
+edition "2027"
+
+/// Reference crossing of `recant_workloads::spike::crossing`: the index of
+/// the first sample of the alignment range `P..=N - W + P` below `thr`, plus
+/// 1, or 0 when there is none.
+const fn spike_cross_ref<const N: u32, const W: u32, const P: u32>(x: [i32; N], thr: i32) -> u32 {
+  let mut c: u32 = 0
+  for i in P..(N - W + P + 1) {
+    if c == 0 {
+      if x[i] <$ thr {
+        c = i + 1
+      }
+    }
+  }
+  c
+}
+
+/// Reference alignment point of `recant_workloads::spike::align` for the
+/// crossing `cross` (index plus 1, not 0): the first index of the smallest
+/// sample in the `S` samples from the crossing on, cut at `N - W + P`.
+const fn spike_align_ref<const N: u32, const W: u32, const P: u32, const S: u32>(x: [i32; N], cross: u32) -> u32 {
+  let mut best: u32 = cross - 1
+  for j in 0..S {
+    let i: u32 = cross - 1 + j
+    if i <= N - W + P {
+      if x[i] <$ x[best] {
+        best = i
+      }
+    }
+  }
+  best
+}
+
+/// Reference distances of `recant_workloads::spike::distances`: entry `k`
+/// is `D_k` of the module docs for the snippet `s`.
+const fn spike_dist_ref<const W: u32, const K: u32>(s: [i32; W], tmpl: [i32; (K * W)]) -> [u64; K] {
+  let mut d: [u64; K] = [0; K]
+  for k in 0..K {
+    for t in 0..W {
+      let v: i64 = (s[t] as i64) - (tmpl[k * W + t] as i64)
+      d[k] = d[k] + ((v * v) as u64)
+    }
+  }
+  d
+}
+
+/// Reference class of `recant_workloads::spike::nearest`: the index of the
+/// smallest distance, the smallest such index on a tie.
+const fn spike_class_ref<const K: u32>(d: [u64; K]) -> u32 {
+  let mut best: u32 = 0
+  for k in 0..K {
+    if d[k] < d[best] {
+      best = k
+    }
+  }
+  best
+}
+
+const assert spike_cross_ref::<6, 3, 1>([0, -9, 0, -5, -7, 0], -4) == 2 && spike_cross_ref::<6, 3, 1>([-9, 0, 0, 0, 0, -9], -4) == 0
+const assert spike_cross_ref::<6, 3, 1>([0, -4, -3, -5, 0, 0], -4) == 4 && spike_align_ref::<6, 3, 1, 3>([0, -9, 0, -5, -7, 0], 2) == 1
+const assert spike_align_ref::<6, 3, 1, 3>([0, 0, 0, -5, -6, -7], 4) == 4 && spike_align_ref::<6, 3, 1, 4>([0, -5, -6, -6, -1, 0], 2) == 2
+const assert spike_dist_ref::<2, 2>([1, 2], [1, 2, 3, 4]) == [0, 8] && spike_class_ref::<2>([0, 8]) == 0
+const assert spike_dist_ref::<1, 2>([-32768], [32767, -32768]) == [4294836225, 0] && spike_class_ref::<3>([5, 3, 3]) == 1
+
+/// The work that `spike_sort_keep` fills for `M` windows, `K` templates and
+/// a span of `S`: for each window, the crossing `cross` (index plus 1, 0 for
+/// none), the alignment point `align` with its history `ahist` of
+/// `spike_align`, the distances `d` (`K` for each window) and the class
+/// `class` with its history `khist` of `spike_argmin`.
+struct SpikeWork<const M: u32, const K: u32, const S: u32> { cross: [u32; M], ahist: [u32; (M * S)], align: [u32; M], d: [u64; (M * K)], khist: [u32; (M * K)], class: [u32; M] }
+
+/// Stop with SAssert unless `1 <= W <= N`, `P < W` and `S >= 1`, and every
+/// word of `x` and `tmpl` is a sign-extended Q15 value (`-32768..=32767`).
+/// It changes nothing, so it runs the same in both directions.
+#[budget(erased_bits <= 0)]
+fn spike_check<const M: u32, const N: u32, const W: u32, const K: u32, const P: u32, const S: u32>(x: &[i32; (M * N)], tmpl: &[i32; (K * W)]) {
+  assert W >= 1 && W <= N && P < W && S >= 1
+  for i in 0..(M * N) {
+    assert (x[i] as u32) + 32768 < 65536
+  }
+  for i in 0..(K * W) {
+    assert (tmpl[i] as u32) + 32768 < 65536
+  }
+}
+
+/// XOR the crossing of each window (module docs), its index plus 1, into the
+/// zero `cross[m]`; a window with no crossing leaves 0. A nonzero entry
+/// word stops it with SAssert or gives another crossing, still with no bit
+/// erased. `recant` clears the crossings.
+#[budget(erased_bits <= 0)]
+fn spike_cross<const M: u32, const N: u32, const W: u32, const P: u32>(x: &[i32; (M * N)], thr: &i32, cross: &mut [u32; M]) {
+  for c in 0..M {
+    with {
+      let base: u32 = (c as u32) * N
+    } do {
+      for i in P..(N - W + P + 1) {
+        if cross[c] == 0 && x[base + (i as u32)] <$ thr {
+          cross[c] ^= (i as u32) + 1
+        } fi cross[c] == (i as u32) + 1
+      }
+    }
+  }
+}
+
+/// Add the alignment point of each window with a crossing to the zero
+/// `align[m]`, as the scan of `recant_workloads::spike::align`: from the
+/// crossing, each of the `S` steps XORs the index before it into its zero
+/// word of `hist` (words `m S` to `m S + S - 1`), so a later equal sample
+/// does not move it. A step past `N - W + P` compares that last sample
+/// again and changes nothing. A window with no crossing is left at 0.
+/// Requires `align` and `hist` zero (not checked: other values give another
+/// index, still with no bit erased, and may stop with SAssert on an index
+/// out of `x`). `recant` clears both.
+#[budget(erased_bits <= 0)]
+fn spike_align<const M: u32, const N: u32, const W: u32, const P: u32, const S: u32>(x: &[i32; (M * N)], cross: &[u32; M], align: &mut [u32; M], hist: &mut [u32; (M * S)]) {
+  for c in 0..M {
+    if cross[c] != 0 {
+      with {
+        let base: u32 = (c as u32) * N
+        let h: u32 = (c as u32) * S
+        let i0: u32 = cross[c] - 1
+      } do {
+        align[c] += i0
+        for j in 0..S {
+          hist[h + (j as u32)] ^= align[c]
+          with {
+            let q: u32 = hist[h + (j as u32)]
+            let e: u32 = i0 + (j as u32)
+            let i: u32 = e
+            if e > N - W + P {
+              i ^= e ^ (N - W + P)
+            }
+            let up: bool = x[base + i] <$ x[base + q]
+          } do {
+            if up {
+              align[c] ^= q ^ i
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+/// Add the distance of the snippet of each window with a crossing to each
+/// template, `D_k` of the module docs, to `d[m K + k]`. Each square is
+/// exact in 64 bits, and so is the sum. A window with no crossing adds
+/// nothing. Requires the alignment point of each window with a crossing in
+/// `P..=N - W + P`, as `spike_align` gives it (not checked: another point
+/// reads other samples, still with no bit erased, or stops with SAssert on
+/// an index out of `x`). `recant` subtracts the distances.
+#[budget(erased_bits <= 0)]
+fn spike_dist<const M: u32, const N: u32, const W: u32, const K: u32, const P: u32>(x: &[i32; (M * N)], cross: &[u32; M], align: &[u32; M], tmpl: &[i32; (K * W)], d: &mut [u64; (M * K)]) {
+  for c in 0..M {
+    if cross[c] != 0 {
+      with {
+        let at: u32 = (c as u32) * N + align[c] - P
+      } do {
+        for k in 0..K {
+          with {
+            let base: u32 = (k as u32) * W
+            let dk: u32 = (c as u32) * K + (k as u32)
+          } do {
+            local a: u64 = 0 {
+              a <=> d[dk]
+              for t in 0..W {
+                with {
+                  let v: i64 = (x[at + (t as u32)] - tmpl[base + (t as u32)]) as i64
+                } do {
+                  a += (v * v) as u64
+                }
+              }
+              a <=> d[dk]
+            } delocal a = 0
+          }
+        }
+      }
+    }
+  }
+}
+
+/// XOR the class of each window, the first index of the smallest of its
+/// `K` distances `d[m K + k]`, into the zero `class[m]`, as the scan of
+/// `recant_workloads::spike::nearest`: step `k` XORs the class before it
+/// into the zero `hist[m K + k]`, so a later equal distance does not move
+/// it. A window with no crossing has `K` zero distances and gets class 0.
+/// Requires `class` and `hist` zero (not checked: other values give another
+/// class, still with no bit erased, and may stop with SAssert on an index
+/// out of `d`). `recant` clears both.
+#[budget(erased_bits <= 0)]
+fn spike_argmin<const M: u32, const K: u32>(d: &[u64; (M * K)], class: &mut [u32; M], hist: &mut [u32; (M * K)]) {
+  for c in 0..M {
+    with {
+      let base: u32 = (c as u32) * K
+    } do {
+      for k in 0..K {
+        hist[base + (k as u32)] ^= class[c]
+        with {
+          let q: u32 = hist[base + (k as u32)]
+          let down: bool = d[base + (k as u32)] < d[base + q]
+        } do {
+          if down {
+            class[c] ^= q ^ (k as u32)
+          }
+        }
+      }
+    }
+  }
+}
+
+/// Detect and sort that keeps its work: fills the zero work `w` with the
+/// crossings, the alignment points, the distances and the classes of the
+/// `M` windows, so each search runs once. The caller reads, for window `m`,
+/// the spike flag `w.cross[m] != 0`, the alignment point `w.align[m]`, the
+/// class `w.class[m]` and its distance `w.d[m K + w.class[m]]`, and
+/// uncomputes `w` with `recant spike_sort_keep` or as the setup of a `with`
+/// whose body reads it. A window with no crossing has all four zero.
+/// Requires `w` all zero (not checked: a non-zero work gives other results,
+/// still with no bit erased, and may stop with SAssert; a `let` work in a
+/// `with` is zero), and the shape and the Q15 words of `spike_check`: a
+/// sample or template word outside Q15 stops it with SAssert in both
+/// directions, and `P >= W` stops it with SAssert before any other step.
+/// The inputs are kept.
+#[budget(erased_bits <= 0)]
+fn spike_sort_keep<const M: u32, const N: u32, const W: u32, const K: u32, const P: u32, const S: u32>(x: &[i32; (M * N)], thr: &i32, tmpl: &[i32; (K * W)], w: &mut SpikeWork<M, K, S>) {
+  cant spike_check::<M, N, W, K, P, S>(x, tmpl)
+  cant spike_cross::<M, N, W, P>(x, thr, &mut w.cross)
+  cant spike_align::<M, N, W, P, S>(x, &w.cross, &mut w.align, &mut w.ahist)
+  cant spike_dist::<M, N, W, K, P>(x, &w.cross, &w.align, tmpl, &mut w.d)
+  cant spike_argmin::<M, K>(&w.d, &mut w.class, &mut w.khist)
+}
+
+/// Detect and sort the spike of each window, bit-exact with
+/// `recant_workloads::spike::sort`: add 1 to `flag[m]` when window `m` has a
+/// crossing, and add its alignment point to `align[m]`, its class to
+/// `class[m]` and the distance to that class to `dist[m]`; a window with no
+/// crossing adds 0 to all four. Requires the inputs of `spike_sort_keep`.
+/// It fills a zero work with `spike_sort_keep` in a `with` setup, adds the
+/// results and empties the work again, so no bit is erased and no garbage
+/// is left. The inputs are kept; `recant` subtracts the results.
+#[budget(erased_bits <= 0)]
+fn spike_sort<const M: u32, const N: u32, const W: u32, const K: u32, const P: u32, const S: u32>(x: &[i32; (M * N)], thr: &i32, tmpl: &[i32; (K * W)], flag: &mut [u32; M], align: &mut [u32; M], class: &mut [u32; M], dist: &mut [u64; M]) {
+  with {
+    let w: SpikeWork<M, K, S>
+    cant spike_sort_keep::<M, N, W, K, P, S>(x, thr, tmpl, &mut w)
+  } do {
+    for c in 0..M {
+      if w.cross[c] != 0 {
+        flag[c] += 1
+      }
+      align[c] += w.align[c]
+      class[c] += w.class[c]
+      dist[c] += w.d[(c as u32) * K + w.class[c]]
+    }
+  }
+}

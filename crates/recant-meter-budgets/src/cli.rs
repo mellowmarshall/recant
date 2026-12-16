@@ -404,4 +404,26 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Child, 17),
         ],
     ),
+    (
+        "tier2_stdlib_spike_matches_recant_workloads_with_and_without_opt",
+        &[
+            (Emu, 48_000_000),
+            (Interp, 5_300_000),
+            (Query, 7_700_000),
+            (Egraph, 2_100),
+            (Parse, 100_000),
+            (Compile, 700_000),
+            (Child, 8),
+        ],
+    ),
+    (
+        "tier2_app_spike_sorter_matches_recant_workloads_on_both_engines_with_and_without_opt",
+        &[
+            (Emu, 21_000_000),
+            (Interp, 2_100_000),
+            (Parse, 2_700_000),
+            (Compile, 3_400_000),
+            (Child, 20),
+        ],
+    ),
 ];

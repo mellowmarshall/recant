@@ -280,3 +280,100 @@ Measured alone, in a program that runs only that step in the setup of a `with` (
 | Next frame number | `main` | 0 |
 
 `recant cost` gives 0 erased bits for every procedure except `main`. The only burn is in `main`: it erases the 128 samples after the commit, as in `grid_phasor.rc`. The core counts 32 bits for each word that it erases, and a word that holds 0 erases nothing: the frame above has no zero sample, so it erases all 128 words. Everything between the two horizons is uncomputed, not burned.
+
+## `spike_sorter.rc`: multi-channel neural spike sorter with a seizure flag (#2180)
+
+An implanted or cortical neural interface records `C = 4` electrode channels. It must send few bits over its radio link, so it detects the action potentials (spikes) on the implant, sorts each one to a stored template (a neuron), and sends only the result. It also watches one channel for the rhythm of a seizure. One run of `main` is one frame, a window of `N = 32` samples from each channel, taken at the same instants:
+
+1. `in_exch` reads the 32 Q15 samples of channel 0, then those of channels 1, 2 and 3 (`read_samples`). Each word must be a sign-extended Q15 value (`0..=0x7FFF` or `0xFFFF8000..=0xFFFFFFFF`); another word stops the frame with SAssert.
+2. `std/spike.rc` `spike_sort_keep::<4, 32, 8, 3, 2, 4>` detects and sorts the spike of each channel (below), bit-exact with `recant_workloads::spike::sort`.
+3. `seizure_keep` copies channel 0, runs `std/wavelet.rc` `d4_forward_levels::<32, 3>` on the copy, adds the seizure energy (below) and sets the seizure flag when the energy is more than `LIMIT = 1000000000`. The energy is bit-exact with `recant_workloads::spike::detail_energy`, which runs `recant_workloads::wavelet::d4_forward_int_inplace` on each level.
+4. `pack_record` writes the 25-word telemetry record (below).
+5. `frame_nonce` makes the nonce of the frame: `link_nonce` with `frame_seq` XORed into word 2.
+6. `std/aead.rc` `aead_seal::<1, 25>` seals the record with AEAD_CHACHA20_POLY1305 (RFC 8439). The additional data is empty.
+7. `out_commit` sends the 25 ciphertext words, then the four tag words.
+
+Then `main` burns the 128 samples and adds 1 to `frame_seq`. At the end of a frame, the store is the start store with `frame_seq + 1`, so the next frame can start.
+
+**Detector.** A snippet is `W = 8` samples, `P = 2` before the alignment point and 5 after it. A full snippet fits in the window exactly when the alignment point is in samples 2 to 26 (`P` to `N - W + P`), the alignment range, so the detector looks only at these samples. The crossing is the first sample of the alignment range that is strictly below the threshold `THR = -8000`; a sample of -8000 is not a crossing, and -8001 is. The alignment point is the smallest of the `S = 4` samples from the crossing on, cut at sample 26; on a tie, the first. A channel with no crossing in the alignment range has no spike. A crossing before sample 2 or after sample 26 is not a spike in this frame, so a snippet never needs a sample outside the window.
+
+**Classifier.** The distance of the snippet `s` to template `k` is `D_k = sum (s[t] - T_k[t])^2` over its 8 samples, exact. The class is the template with the smallest distance; on a tie, the smallest class number. The three templates are public constants, each with its trough at snippet sample 2:
+
+| Class | Template, Q15 | Shape |
+|---|---|---|
+| 0 | -1500, -7000, -20000, -9000, 4000, 7000, 4000, 1000 | narrow, large |
+| 1 | -500, -3500, -11000, -8000, -3000, 1500, 2500, 1000 | small |
+| 2 | -3000, -9000, -14000, -12000, -6000, 5000, 10000, 6000 | wide, with a large after-potential |
+
+**Seizure energy.** Three levels of the integer D4 lifting on channel 0 put the detail of level `l` (counted from 0) at the odd multiples of `2^l`. The energy is the sum of the squares of the details of levels 1 and 2: samples 2, 6, ..., 30 and 4, 12, 20, 28 of the transform, 12 coefficients. At 8 kHz these levels cover about 0.5 to 2 kHz (the D4 bands overlap). A window of 4 ms cannot show the slow rhythms of a seizure (below about 100 Hz): a real detector counts the flag over many frames or uses a longer, decimated window. The flag shows the method and its cost.
+
+**Word sizes.** Each sum is exact; there is no rounding and no saturation. A difference of two Q15 values is at most 65535 in magnitude, so a distance is at most `8 * 65535^2 = 34358689800`, below `2^35`, and the record holds it in two words. The bound is reached only when each difference is -65535 (sample -32768, template 32767) or 65535 (sample 32767, template -32768): the `std/spike.rc` tests reach it with each sign, with one template at full scale and the threshold 32768. The app's templates are not at full scale, so its distances stay below the bound. With every sample at -32768, each channel is class 1 and its distance needs the high word. A level of the lifting keeps its outputs below 8 times the bound of its inputs (the docs of `recant_workloads::spike`), so after three levels every coefficient is below `2^24` in magnitude, each square is below `2^48`, and the energy is below `12 * 2^48 < 2^52`. These two are upper bounds, not reached values. The record holds the energy in two words.
+
+| Record word | Contents |
+|---|---|
+| 0 | tag `0x01084320`: format 1 in bits 24 to 31, `W = 8` in bits 16 to 23, `C = 4` in bits 12 to 15, `K = 3` in bits 8 to 11, `N = 32` in bits 0 to 7 |
+| 1 | `frame_seq` |
+| `2 + 5 c` | spike flag of channel `c`: 1 for a spike, 0 for none |
+| `3 + 5 c` | alignment point, 2 to 26 (0 for no spike) |
+| `4 + 5 c` | class, 0 to 2 (0 for no spike) |
+| `5 + 5 c`, `6 + 5 c` | distance to that class, as a 64-bit unsigned value, low word first (0 for no spike) |
+| 22, 23 | seizure energy, as a 64-bit unsigned value, low word first |
+| 24 | seizure flag: 1 when the energy is more than 1000000000, else 0 |
+
+The packet of a frame is 29 words: the ciphertext of record words 0 to 24 (100 bytes), then the 16-byte tag as four little-endian words.
+
+The parameters: at 8 kHz, a window of 32 samples is 4 ms and a snippet of 8 samples is 1 ms, about the width of the trough and the repolarization of a spike. Four channels and 32 samples give 128 input words, as in `beamformer.rc`. Three templates (units) for each electrode is a small sorter. The search span of 4 samples (0.5 ms) lets the alignment move from the crossing to the trough. A real implant sets the threshold from the noise, for example 4 to 5 times its standard deviation; -8000 is about a quarter of full scale. Three levels keep every coefficient below `2^24` (above), and `recant_workloads::spike::detail_energy` takes at most three. A crossing at samples 0, 1 or 27 to 31 of a window gives no spike, because a full snippet does not fit there. These are 7 of the 32 positions (about 22 %). This app does not overlap its windows, so the next window does not find such a spike. With an overlap of 7 samples, every position is in the search range (samples 2 to 26) of one window. The detector and the sorter cost little (below); the AEAD seal costs most of the frame. More channels, samples, templates or levels make the frame larger, up to the limit of 2,000,000 PISA-T instructions of a `recant profile --core` run.
+
+### Key, nonce and tag
+
+These are as in `beamformer.rc` above. The key `device_key` is `secret` (Law L8), and `aead_seal` releases only the ciphertext and the tag, each word through one `declassify`. The templates, the threshold and the limit are public constants. The nonce of frame `s` is `link_nonce` with `s` XORed into word 2, and the receiver opens frame `s` with the nonce of `s` (`std/aead.rc` `aead_open`), so a changed, replayed or reordered packet fails its tag. **One key seals at most 2^32 frames**: give the device a new key before `frame_seq` comes back to a number that the key sealed.
+
+### Run it
+
+```sh
+FRAME=$(python3 -c "T = [[-1500, -7000, -20000, -9000, 4000, 7000, 4000, 1000], [-500, -3500, -11000, -8000, -3000, 1500, 2500, 1000], [-3000, -9000, -14000, -12000, -6000, 5000, 10000, 6000]]; x = [(((n * 2654435761 >> 8) & 0xFFFF) - 32768) >> 6 for n in range(128)]; [x.__setitem__(32 * c + 4 + 7 * c + t, x[32 * c + 4 + 7 * c + t] + T[c][t]) for c in range(3) for t in range(8)]; print(','.join(str(v & 0xFFFFFFFF) for v in x))")
+LIMITS="--fuel 10000000 --budget 10000000 --steps 10000000"
+recant run spec/apps/spike_sorter.rc --engine both --input "$FRAME" --set frame_seq=1 --named $LIMITS
+recant profile spec/apps/spike_sorter.rc --core --input "$FRAME" --set frame_seq=1 $LIMITS
+recant profile spec/apps/spike_sorter.rc --core --params crates/recant-energy/params/stage2_1mhz.params --input "$FRAME" --set frame_seq=1 $LIMITS
+cargo test -p recant-cli --test cli -- --ignored tier2_app_spike_sorter
+```
+
+The frame is hashed noise below 2^9 in magnitude on every channel, with template `c` added on channel `c` for `c` from 0 to 2, its trough at sample `6 + 7 c`. So channels 0, 1 and 2 have a spike of class 0, 1 and 2 at samples 6, 13 and 20, channel 3 has no spike, and the seizure flag is 0. Set the key and the nonce with `--set device_key[0]=...` and `--set link_nonce[0]=...`. One frame is 1,181,472 PISA-T steps with the final `HALT` (1,181,471 instructions retired, without it). This is more than the 1,000,000 steps of `recant test`, so the frames run in the Tier 2 test with `--steps`. The test runs twelve frames and checks in the reference that each reaches its case: the frame above; quiet noise (no spike on any channel); a spike at each end of the alignment range (samples 2 and 26), a channel with crossings only outside it, and a span cut at sample 26; a tie of templates 0 and 1 (class 0), a sample at -8000 (no spike) and one at -8001 (a spike); a seizure energy of 999999999, 1000000000 and 1000000001 (flag 0, 0 and 1), each window made from chosen wavelet coefficients by the exact inverse lifting; an oscillation of period 8 samples (flag 1); a full-range random frame; zero input; full scale of 32767 (no spike); and full scale of -32768 under a random key at frame number 0xFFFFFFFF. Each packet must be equal to `recant_workloads::aead::seal` of the reference record. Only the random frame also runs with `--opt`. Then a receiver that calls `aead_open` opens the packets of the first and the last frame on both engines: each gives `ok = 1` and the record, and gives `ok = 0` and a zero record when one ciphertext bit or one tag bit is changed. The Tier 1 tests check format, lint, docs, the `#[budget]` limits, the erased bits and I/O crossings of each procedure, and the Q15 range of the words of the first and the last window.
+
+### Ledger of one frame
+
+`recant profile --core`, on the frame above. Energy is per frame, in µJ (low..high), at the three η of each set.
+
+| | 10 MHz (`stage2-10MHz`, CALIBRATED) | 1 MHz (`stage2-1MHz`, UNCALIBRATED) |
+|---|---|---|
+| Cycles | 5,907,361 | 5,907,361 |
+| Instructions retired | 1,181,471 | 1,181,471 |
+| Time per frame | 0.59 s | 5.91 s |
+| Frames per second, one context | 1.69 | 0.169 |
+| η | 0.9455, 0.977, 0.9836 | 0.9624, 0.9768, 0.9826 |
+| Core, all contexts held | 43.1..46.9, 20.0..21.7, 15.2..16.4 | 25.6..27.5, 18.0..19.1, 14.9..15.8 |
+| Core, idle contexts stopped | 15.8..17.5, 7.3..8.1, 5.6..6.1 | 9.4..10.3, 6.7..7.2, 5.5..5.9 |
+| Restated core, all held | 53.4..61.2, 24.7..28.2, 18.6..21.3 | 31.6..35.4, 22.1..24.5, 18.3..20.1 |
+| Data-bank bits | 29,024 | 29,024 |
+| Data banks (apart) | 177.3..190.6, 82.5..88.1, 62.6..66.6 | 105.3..112.0, 74.0..78.1, 61.4..64.5 |
+| IF, MEM (apart) | 0.38..0.95, 0.081..0.202 | 20.4..59.7, 4.4..12.7 |
+| Erased bits | 4096 (128 words) | 4096 (128 words) |
+| Erasure energy (apart) | 0.00194..0.00502 | 0.00194..0.00502 |
+
+Measured alone with `recant profile` on the frame above, in a program that runs only that step in the setup of a `with` (forward and undo), with the final `HALT` of that program counted: `spike_sort_keep::<4, 32, 8, 3, 2, 4>` with its threshold and template `let`s is 305,116 PISA-T steps (about 26 % of the frame), `seizure_keep` (the copy, the three wavelet levels, the energy and the flag) is 67,542 (about 6 %). `aead_seal::<1, 25>` is about 45 % of the frame. The rest, about 24 %, is the I/O, the record, the nonce, the commits and the burn.
+
+**One core does about 1.7 frames per second at 10 MHz.** At 8 kHz, a window of 32 samples is 4 ms, so one core examines one window in about 148. This is sufficient to count the spikes of a few active units at a low duty cycle, not to sort every spike of a busy channel. The core has five contexts; if each runs its own frame, the limit is about 8.5 frames per second at 10 MHz. That figure is an estimate; the profile measures one context.
+
+### Erased bits
+
+| Step | Procedure | Erased bits |
+|---|---|---|
+| Read the samples | `read_samples`, `in_exch` | 0 |
+| Detect, sort, seizure energy, record, nonce, AEAD seal | the `with` setup of `frame` | 0 |
+| Commit 29 words | `frame`, `out_commit` | 0 |
+| Undo the setup | `frame` | 0 |
+| Burn the samples | `main` | 4096 by the word count (`#[budget(erased_bits <= C * N * 32)]`); 4096 measured |
+| Next frame number | `main` | 0 |
+
+`recant cost` gives 0 erased bits for every procedure except `main`. The only burn is in `main`: it erases the 128 samples after the commit, as in `grid_phasor.rc`. The core counts 32 bits for each word that it erases, and a word that holds 0 erases nothing: the frame above has no zero sample, so it erases all 128 words. Everything between the two horizons is uncomputed, not burned.

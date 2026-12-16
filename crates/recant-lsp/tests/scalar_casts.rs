@@ -4,8 +4,9 @@
 mod json;
 
 use json::Json;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 #[test]
 fn scalar_cast_alias_navigation_and_semantic_tokens() {
@@ -92,4 +93,89 @@ fn scalar_cast_alias_navigation_and_semantic_tokens() {
         }
     }
     assert_eq!(found, [("as", 0), ("Byte", 1), ("as", 0), ("u32", 1)]);
+}
+
+#[test]
+fn deep_cast_chains_get_symbols_and_diagnostics() {
+    let chain = (0..24).fold("x".to_string(), |e, _| format!("(({e} as i8) as i16)"));
+    let modern = |tail: &str| {
+        format!("edition \"2027\"\nx: u32\no: u32\nfn main() {{\n  o ^= {chain} as u32{tail}\n}}\n")
+    };
+    let legacy = format!(
+        "x o\n\nprocedure main\n  o ^= {}x{}\n",
+        "(".repeat(48),
+        ")".repeat(47)
+    );
+    let docs = [
+        ("file:///deep-casts/valid.rc", modern(""), "main", None),
+        (
+            "file:///deep-casts/broken.rc",
+            modern(" +"),
+            "main",
+            Some(5),
+        ),
+        ("file:///deep-casts/legacy.rc", legacy, "o", Some(3)),
+    ];
+    let mut child = Command::new(env!("CARGO_BIN_EXE_recant-lsp"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut send = |message: String| {
+        write!(input, "Content-Length: {}\r\n\r\n{message}", message.len()).unwrap();
+    };
+    send(r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}"#.into());
+    for (id, (uri, text, _, _)) in docs.iter().enumerate() {
+        send(format!(
+            r#"{{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{{"textDocument":{{"uri":"{uri}","languageId":"recant","version":1,"text":{}}}}}}}"#,
+            recant_syntax::render::string(text)
+        ));
+        send(format!(
+            r#"{{"jsonrpc":"2.0","id":{},"method":"textDocument/documentSymbol","params":{{"textDocument":{{"uri":"{uri}"}}}}}}"#,
+            id + 1
+        ));
+    }
+    send(r#"{"jsonrpc":"2.0","id":99,"method":"shutdown"}"#.into());
+    send(r#"{"jsonrpc":"2.0","method":"exit"}"#.into());
+    drop(input);
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() >= deadline {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("recant-lsp did not end in 15 s");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let mut output = String::new();
+    let mut stdout = child.stdout.take().unwrap();
+    stdout.read_to_string(&mut output).unwrap();
+    let messages: Vec<_> = output
+        .split("Content-Length: ")
+        .filter_map(|f| f.split_once("\r\n\r\n"))
+        .map(|(_, body)| json::parse(body.as_bytes()).unwrap())
+        .collect();
+    for (id, (uri, _, symbol, line)) in docs.iter().enumerate() {
+        let reply = messages
+            .iter()
+            .find(|m| m.get("id").and_then(Json::integer) == Some(id + 1))
+            .unwrap();
+        let symbols = reply.get("result").unwrap().encode();
+        assert!(symbols.contains(&format!("\"{symbol}\"")), "{symbols}");
+        let published = messages
+            .iter()
+            .filter_map(|m| m.get("params"))
+            .rfind(|p| p.get("uri").and_then(Json::str) == Some(*uri))
+            .unwrap();
+        let found = published.get("diagnostics").unwrap().encode();
+        match line {
+            None => assert_eq!(found, "[]"),
+            Some(line) => {
+                assert_eq!(found.matches("\"message\"").count(), 1, "{found}");
+                assert!(found.contains("R-SYN-001"), "{found}");
+                assert!(found.contains(&format!("\"line\":{line}")), "{found}");
+            }
+        }
+    }
 }

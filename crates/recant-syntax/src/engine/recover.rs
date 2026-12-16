@@ -25,9 +25,10 @@
 //! goes on only when it read something, and recursion is bounded by
 //! [`super::MAX_DEPTH`], so the parse ends.
 
-use super::{Cst, Engine, Expected, Failure, Node, Stream};
+use super::{Cst, Engine, Expected, Failure, Node, Stream, Tree};
 use crate::grammar::Rule;
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 /// The productions and terminals recovery works with.
 #[derive(Debug)]
@@ -109,8 +110,9 @@ pub fn run_recovering<S: Stream>(input: &S, r: Rule, rules: &'static Rules) -> R
     });
     let mut kids = Vec::new();
     let end = e.node(&Node::Ref(r), 0, &mut kids);
+    e.memo.clear();
     let tree = match (end, kids.pop()) {
-        (Some(end), Some(cst)) if end == input.size() => Some(cst),
+        (Some(end), Some(tree)) if end == input.size() => Some(tree.into_cst()),
         (Some(end), _) if !e.halted() => {
             e.expect(end, Expected::End);
             let f = std::mem::take(&mut e.fail);
@@ -138,7 +140,7 @@ impl<S: Stream> Engine<'_, S> {
         &mut self,
         r: Rule,
         i: usize,
-        kids: &mut Vec<Cst>,
+        kids: &mut Vec<Rc<Tree>>,
         optional: bool,
     ) -> Option<usize> {
         let Some(rules) = self.rec.as_ref().map(|s| s.rules) else {
@@ -168,12 +170,7 @@ impl<S: Stream> Engine<'_, S> {
         self.report(i, at, expected, resume);
         self.fail = Failure::default();
         kids.truncate(mark);
-        kids.push(Cst {
-            rule: r,
-            start: i,
-            end: resume,
-            kids: Vec::new(),
-        });
+        kids.push(Tree::leaf(r, i, resume));
         (!self.halted()).then_some(resume)
     }
 
@@ -181,7 +178,7 @@ impl<S: Stream> Engine<'_, S> {
     /// text after a statement that cannot follow it is reported and
     /// skipped to the next separator, and the list goes on there; in a
     /// block, the statement holding the block reports it.
-    pub(super) fn list(&mut self, a: &Node, i: usize, kids: &mut Vec<Cst>) -> Option<usize> {
+    pub(super) fn list(&mut self, a: &Node, i: usize, kids: &mut Vec<Rc<Tree>>) -> Option<usize> {
         let rules = self.rec.as_ref().map(|s| s.rules)?;
         let mut at = i;
         loop {
@@ -234,7 +231,7 @@ impl<S: Stream> Engine<'_, S> {
     }
 
     /// Keep the furthest failure of `f` and the current one.
-    fn merge(&mut self, f: Failure) {
+    pub(super) fn merge(&mut self, f: Failure) {
         if f.at > self.fail.at {
             self.fail.at = f.at;
             self.fail.expected = f.expected;

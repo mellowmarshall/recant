@@ -95,6 +95,7 @@ mod debug_v8;
 mod debug_v9;
 mod debug_zero_burn;
 mod declared_memory;
+mod deep_cast_chains;
 mod deny;
 mod derived_ops;
 mod diagnostics;

@@ -1,0 +1,303 @@
+//! The LZ77 parse of a DEFLATE encoder with zero erasure, bit-exact with
+//! `recant_workloads::lz77::parse(&mut Matcher::new(data), 0, N, params)`
+//! for one block, the whole input `data[0..N]`. The hash of position `p` is
+//! `((d[p] << 10) ^ (d[p + 1] << 5) ^ d[p + 2]) & 0x7FFF`; the positions
+//! `p` with `p + 3 <= N` are hashed. The chain of `p` holds the hashed
+//! positions below `p` with the hash of `p`, most recent first: the search at
+//! `p` visits at most `C` of them and stops at the first one more than
+//! 32768 bytes back. A candidate's length is the number of equal bytes from
+//! it and from `p`, at most 258 and at most `N - p`; the longest wins, the
+//! first visited (the nearest) on equal length, and the walk stops when a
+//! candidate reaches the length limit. A length below 3 is no match. The
+//! greedy parse takes the match at `p`, or the literal `d[p]` when there is
+//! none; with `LAZY` nonzero, a match of length `L < 258` is taken only if
+//! the search at `p + 1` finds no longer match, else the literal is taken.
+//! A token is one word: the literal byte, or `(len << 16) | dist` for a
+//! match. A head table of 2^15 words does not fit the memory of PISA-T, so
+//! the head table has 1024 buckets of hashes, and the chain of a position
+//! is the first position of equal hash in its bucket chain. Each link has
+//! its inverse link, so a step along a chain is reversible with no history.
+//! Each search keeps its visits in the work and is the setup of a `with`,
+//! so it is uncomputed with no bit erased. `lz77_parse_keep` keeps the work
+//! for the caller's `with`; `lz77_parse` uncomputes it itself. Input across
+//! more than one block (a matcher shared over `start..end`) is not
+//! supported. The work `Lz77Work<N, C>` takes `7 * N + 3 * C + 1025` words
+//! beside the data and the tokens, so the memory of PISA-T limits `N`; the
+//! tests go to `N = 1024`.
+edition "2027"
+
+/// The shortest match that DEFLATE codes.
+const LZ77_MIN_MATCH: u32 = 3
+
+/// The longest match that DEFLATE codes.
+const LZ77_MAX_MATCH: u32 = 258
+
+/// The DEFLATE window: no match is more than this many bytes back.
+const LZ77_WINDOW: u32 = 32768
+
+/// The number of hash buckets of the head table.
+const LZ77_BUCKETS: u32 = 1024
+
+/// The number of hashed positions of a block of `n` bytes: the positions
+/// `p` with `p + 3 <= n`.
+const fn lz77_hashed(n: u32) -> u32 {
+  if n >= LZ77_MIN_MATCH {
+    n - 2
+  } else {
+    0
+  }
+}
+
+/// The token of a match of length `len` at distance `dist`.
+const fn lz77_match(len: u32, dist: u32) -> u32 {
+  (len << 16) | dist
+}
+
+/// The 15-bit hash of the three bytes `a`, `b` and `c`.
+const fn lz77_hash(a: u32, b: u32, c: u32) -> u32 {
+  ((a << 10) ^ (b << 5) ^ c) & 0x7FFF
+}
+
+/// The bucket of the hash `h`: its low 10 bits with its top 5 bits added
+/// by XOR, so each hash bit counts.
+const fn lz77_bucket(h: u32) -> u32 {
+  (h ^ (h >> 10)) & (LZ77_BUCKETS - 1)
+}
+
+const assert lz77_hashed(1) == 0 && lz77_hashed(2) == 0 && lz77_hashed(3) == 1 && lz77_hashed(64) == 62
+const assert lz77_match(258, 32768) == 0x01028000 && lz77_match(3, 1) == 0x30001
+const assert lz77_hash('A', 'b', 'c') == lz77_hash('a', 'b', 'c') && lz77_hash(255, 255, 255) == 0x631F
+const assert lz77_bucket(0x7FFF) == 0x3E0 && lz77_bucket(0x0400) == 0x0001 && lz77_bucket(0x03FF) == 0x03FF
+
+/// The work of the parse of `N` bytes with the chain limit `C`. A link is a
+/// position plus 1, and 0 is no position. For each hashed position `q`: its
+/// hash `hash[q]`; the previous position of its bucket `bp[q]` and the next
+/// one `bn[q]`; the previous position of equal hash `prev[q]` and the next
+/// one `next[q]`. `head` holds the last position of each bucket. For each
+/// position `p`: the best match `len[p]` and `dist[p]`, 0 for no match
+/// (`len[N]` is 0 too, so the lazy rule can read `len[p + 1]` at the last
+/// position). `cl`, `bl` and `bd` hold the visits of one search; they are
+/// zero between searches.
+struct Lz77Work<const N: u32, const C: u32> { hash: [u32; N], bp: [u32; N], bn: [u32; N], head: [u32; LZ77_BUCKETS], prev: [u32; N], next: [u32; N], len: [u32; (N + 1)], dist: [u32; N], cl: [u32; C], bl: [u32; C], bd: [u32; C] }
+
+/// Add the hash of each hashed position of `data` to `w.hash`. `recant`
+/// subtracts the hashes.
+#[budget(erased_bits <= 0)]
+fn lz77_hashes<const N: u32, const C: u32>(data: &[u8; N], w: &mut Lz77Work<N, C>) {
+  with {
+    let hm: u32 = lz77_hashed(N)
+  } do {
+    for q in 0..hm {
+      w.hash[q] += (((data[q] as u32) << 10) ^ ((data[q + 1] as u32) << 5) ^ (data[q + 2] as u32)) & 0x7FFF
+    }
+  }
+}
+
+/// Fill the bucket links of the zero `w.bp`, `w.bn` and `w.head` from
+/// `w.hash`. The insertion of `q` swaps the head of its bucket into `bp[q]`
+/// and adds `q + 1` to the head, so it is reversible; then each link of
+/// `bp` adds its inverse link to `bn`. `head` keeps the last position of
+/// each bucket. `recant` empties the links.
+#[budget(erased_bits <= 0)]
+fn lz77_buckets<const N: u32, const C: u32>(w: &mut Lz77Work<N, C>) {
+  with {
+    let hm: u32 = lz77_hashed(N)
+  } do {
+    for q in 0..hm {
+      with {
+        let b: u32 = (w.hash[q] ^ (w.hash[q] >> 10)) & (LZ77_BUCKETS - 1)
+      } do {
+        w.bp[q] <=> w.head[b]
+        w.head[b] += q + 1
+      }
+    }
+    for q in 0..hm {
+      if w.bp[q] != 0 {
+        w.bn[w.bp[q] - 1] += q + 1
+      }
+    }
+  }
+}
+
+/// Fill the chain links of the zero `w.prev` and `w.next` from the bucket
+/// links. The walk from `q` steps back along its bucket chain to the first
+/// position of equal hash or to the end of the chain: a step from `y` to
+/// `y2 = bp[y - 1]` clears `y` as `bn[y2 - 1]`, so it is reversible, and
+/// the step count `k` bounds the loop for the worst case. The walk is the
+/// setup of a `with` whose body adds the position found to
+/// `prev[q]`; then each link of `prev` adds its inverse link to `next`.
+/// `recant` empties the links.
+#[budget(erased_bits <= 0)]
+fn lz77_chains<const N: u32, const C: u32>(w: &mut Lz77Work<N, C>) {
+  with {
+    let hm: u32 = lz77_hashed(N)
+  } do {
+    for q in 0..hm {
+      with {
+        let y: u32 = q + 1
+        let y2: u32 = 0
+        let k: u32 = 0
+        let st: u32 = 0
+        from k == 0 {
+          y2 += w.bp[y - 1]
+          st ^= (y2 == 0 || (k != 0 && w.hash[y - 1] == w.hash[q])) as u32
+        } loop {
+          y -= w.bn[y2 - 1]
+          y <=> y2
+          k += 1
+        } until st != 0
+      } do {
+        if k != 0 && w.hash[y - 1] == w.hash[q] {
+          w.prev[q] += y
+        }
+      }
+    }
+    for q in 0..hm {
+      if w.prev[q] != 0 {
+        w.next[w.prev[q] - 1] += q + 1
+      }
+    }
+  }
+}
+
+/// Add the best match at each hashed position `p` to the zero `w.len` and
+/// `w.dist`, from `data` and the chain links. The walk keeps the link `x`
+/// of the candidate, the visits `v`, a flag `hit` for a match at the length
+/// limit `lim`, and the best length `rb` and distance `rd`. Visit `v`
+/// counts the equal bytes into `cl[v]` and swaps the best before it into
+/// `bl[v]` and `bd[v]`; a step from `x` to `prev[x - 1]` clears `x` as
+/// `next`, as in `lz77_chains`. The walk is the setup of a `with` whose body
+/// adds `rb` and `rd` when `rb >= 3`, so the visits are zero again after
+/// each search. The index of the byte compare is clamped below `lim`,
+/// because `||` reads both sides. `recant` empties the matches.
+#[budget(erased_bits <= 0)]
+fn lz77_matches<const N: u32, const C: u32>(data: &[u8; N], w: &mut Lz77Work<N, C>) {
+  with {
+    let hm: u32 = lz77_hashed(N)
+  } do {
+    for p in 0..hm {
+      if w.prev[p] != 0 && p + 1 - w.prev[p] <= LZ77_WINDOW {
+        with {
+          let lim: u32 = (N - p) - ((N - p > LZ77_MAX_MATCH) as u32) * (N - p - LZ77_MAX_MATCH)
+          let x: u32 = w.prev[p]
+          let x2: u32 = 0
+          let v: u32 = 0
+          let hit: u32 = 0
+          let rb: u32 = 0
+          let rd: u32 = 0
+          let st: u32 = 0
+          from v == 0 {
+            local ln: u32 = 0 {
+              local s: u32 = 0 {
+                from ln == 0 {
+                  s ^= (ln == lim || data[x - 1 + ln - ((ln == lim) as u32)] != data[p + ln - ((ln == lim) as u32)]) as u32
+                } loop {
+                  ln += 1
+                } until s != 0
+                s ^= (ln == lim || data[x - 1 + ln - ((ln == lim) as u32)] != data[p + ln - ((ln == lim) as u32)]) as u32
+              } delocal s = 0
+              hit += (ln == lim) as u32
+              rb <=> w.bl[v]
+              rd <=> w.bd[v]
+              if ln > w.bl[v] {
+                rb += ln
+                rd += p + 1 - x
+              } else {
+                rb += w.bl[v]
+                rd += w.bd[v]
+              }
+              ln <=> w.cl[v]
+            } delocal ln = 0
+            v += 1
+            x2 += w.prev[x - 1]
+            st ^= (v == C || hit != 0 || x2 == 0 || p + 1 - x2 > LZ77_WINDOW) as u32
+          } loop {
+            x -= w.next[x2 - 1]
+            x <=> x2
+          } until st != 0
+        } do {
+          if rb >= LZ77_MIN_MATCH {
+            w.len[p] += rb
+            w.dist[p] += rd
+          }
+        }
+      }
+    }
+  }
+}
+
+/// Fill the zero work `w` for `data` with the chain limit `C`: the hashes,
+/// the bucket and chain links, and the best match at each position.
+/// Requires `w` all zero (not checked: a nonzero work gives other matches,
+/// still with no bit erased, and may stop with SAssert; a `let` work in a
+/// `with` is zero) and `C >= 1` (a zero `C` gives empty arrays, which do
+/// not compile). `recant` empties `w`.
+#[budget(erased_bits <= 0)]
+fn lz77_fill<const N: u32, const C: u32>(data: &[u8; N], w: &mut Lz77Work<N, C>) {
+  cant lz77_hashes::<N, C>(data, w)
+  cant lz77_buckets::<N, C>(w)
+  cant lz77_chains::<N, C>(w)
+  cant lz77_matches::<N, C>(data, w)
+}
+
+/// Add the tokens of the parse of `data` to `toks` and their number to
+/// `count`, from the matches of the filled work `w`. At `p`, the token is
+/// the match `(w.len[p], w.dist[p])` when `w.len[p] >= 3` and, with `LAZY`
+/// nonzero, not `w.len[p] < 258 && w.len[p + 1] > w.len[p]`; else it is the
+/// literal `data[p]`. Then `p` steps by the length that the token holds, 1
+/// for a literal, so `recant` steps back the same way. Requires `count`
+/// zero and each token slot that the parse writes zero (SAssert otherwise,
+/// in both directions). `recant` subtracts the tokens and the count.
+#[budget(erased_bits <= 0)]
+fn lz77_tokens<const N: u32, const C: u32, const LAZY: u32>(data: &[u8; N], w: &Lz77Work<N, C>, toks: &mut [u32; N], count: &mut u32) {
+  assert count == 0
+  local p: u32 = 0 {
+    from p == 0 {
+      assert toks[count] == 0
+      with {
+        let ln: u32 = w.len[p]
+        let take: bool = ln >= LZ77_MIN_MATCH && !((LAZY != 0) && ln < LZ77_MAX_MATCH && w.len[p + 1] > ln)
+      } do {
+        if take {
+          toks[count] += (ln << 16) | w.dist[p]
+        } else {
+          toks[count] += data[p] as u32
+        }
+      }
+      p += (toks[count] >> 16) + ((toks[count] < 0x10000) as u32)
+      count += 1
+    } until p == N
+  } delocal p = N
+}
+
+/// The parse that keeps its work: fills the work `w` with `lz77_fill` and
+/// adds the tokens to `toks` and `count`, as `lz77_parse`, so the searches
+/// run once. The caller uncomputes `w`, `toks` and `count` together, with
+/// `recant lz77_parse_keep` or as the setup of a `with` whose body reads
+/// them, which runs the searches once more. Requires `w` all zero and the
+/// inputs of `lz77_tokens`. The data is kept.
+#[budget(erased_bits <= 0)]
+fn lz77_parse_keep<const N: u32, const C: u32, const LAZY: u32>(data: &[u8; N], w: &mut Lz77Work<N, C>, toks: &mut [u32; N], count: &mut u32) {
+  cant lz77_fill::<N, C>(data, w)
+  cant lz77_tokens::<N, C, LAZY>(data, w, toks, count)
+}
+
+/// Add the LZ77 tokens of the block `data` to `toks` and their number to
+/// `count`, bit-exact with `recant_workloads::lz77::parse` from a new
+/// matcher over `data`, from 0 to `N`, with `max_chain` `C` and `lazy`
+/// `LAZY != 0` (module docs). Requires `C >= 1`, `count` zero and the token
+/// slots that the parse writes zero (SAssert otherwise, in both directions).
+/// It fills a zero work with `lz77_fill` in a `with` setup, adds the tokens
+/// and empties the work again, so no bit is erased and no garbage is left.
+/// The data is kept; `recant` subtracts the tokens and the count. In a
+/// caller's `with` setup, `lz77_parse_keep` runs the searches once instead
+/// of twice.
+#[budget(erased_bits <= 0)]
+fn lz77_parse<const N: u32, const C: u32, const LAZY: u32>(data: &[u8; N], toks: &mut [u32; N], count: &mut u32) {
+  with {
+    let w: Lz77Work<N, C>
+    cant lz77_fill::<N, C>(data, &mut w)
+  } do {
+    cant lz77_tokens::<N, C, LAZY>(data, &w, toks, count)
+  }
+}

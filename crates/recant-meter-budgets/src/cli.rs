@@ -338,4 +338,26 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Child, 3),
         ],
     ),
+    (
+        "tier2_stdlib_lz77_64_byte_blocks_match_recant_workloads_with_and_without_opt",
+        &[
+            (Emu, 590_000_000),
+            (Interp, 53_000_000),
+            (Query, 39_000_000),
+            (Egraph, 13_000),
+            (Parse, 410_000),
+            (Compile, 3_400_000),
+            (Child, 30),
+        ],
+    ),
+    (
+        "tier2_stdlib_lz77_large_blocks_match_recant_workloads",
+        &[
+            (Emu, 810_000_000),
+            (Interp, 67_000_000),
+            (Parse, 170_000),
+            (Compile, 690_000),
+            (Child, 13),
+        ],
+    ),
 ];

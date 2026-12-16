@@ -118,10 +118,13 @@ procedure oyeleaf
     burn oyz4
   fi (oyek == N_UN || oyek == N_BIN || oyek == N_CALL || oyek == N_CAST) && olq == 0;
   burn olq;
-  if oyek == N_IDX || (oyek > N_CALL && oyek != N_CAST) then
+  if oyek == N_IDX then
+    call oyidx
+  fi oyek == N_IDX;
+  if oyek > N_CALL && oyek != N_CAST then
     rt ^= oye1;
     call refuse_at
-  fi oyek == N_IDX || (oyek > N_CALL && oyek != N_CAST)
+  fi oyek > N_CALL && oyek != N_CAST
 
 procedure oylen
   oln ^= nd[oyen];
@@ -194,7 +197,10 @@ procedure oyenode
   fi oyek == N_CAST;
   if oyek == N_CALL then
     call oyecall2
-  fi oyek == N_CALL
+  fi oyek == N_CALL;
+  if oyek == N_IDX then
+    call oyidx1
+  fi oyek == N_IDX
 
 procedure oyecall2
   oyz5 ^= tid[oye1];

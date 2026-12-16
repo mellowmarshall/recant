@@ -12,6 +12,15 @@
 //! CORDIC and square-root work are uncomputed, not burned. A caller that
 //! replaces the state in place must burn the 1152 bits of the previous `x`
 //! and `P`.
+//! `ekf_q16_predict_work` and `ekf_q16_update_work` do the same arithmetic
+//! one time and keep the forward work in zero records that the caller
+//! gives (`PrdW`, 467 words; `UpdW` and `UpdP`, 968 and 608 words). They
+//! erase nothing, and `recant` of a call returns the outputs and the
+//! records to zero. A caller that does not uncompute the call must burn
+//! the records and the outputs: on Recant-Core this costs less than the
+//! uncompute run.
+//! `ekf_q16_predict` and `ekf_q16_update` put the same forward procedures
+//! (`prd_fwd`, `upd_fwd`) in the setup of a `with`.
 //! The run lines run `ekf_q16_predict`. One update takes about 1.25 million
 //! PISA-T steps, above the run-line limit; `stdlib_ekf.rs` of the CLI tests
 //! checks it.
@@ -165,6 +174,14 @@ struct UpdA { mag: Cols, h0: Ud, h1: Ud, h2: Ud, h3: Ud, l10: Ud, b0: C4, b1: C4
 struct UpdP { dx: C4, kh: C16, ap: C16, j: C16, kr: C8, krk: C16 }
 /// The forward work of one update that the result is read from.
 struct UpdS { pm: M44, rm: M22, mz: Meas, cs: Cs, cg: Cg, j: Jac, rw: Rows, us: Used, gn: Gain, po: Post, st: u32 }
+/// The forward work of one prediction (467 words): the matrices `F`, `P`,
+/// `Q` and the state `x` as Q32.32, `F x`, `F P`, `(F P) F^T + Q`, their
+/// column sums and their counts of entries out of range.
+struct PrdW { fm: M44, pm: M44, qm: M44, xv: V4, cx: V4, gx: C4, fx: u32, fp: M44, g1: C16, f1: u32, cp: M44, g2: C16, f2: u32 }
+/// The forward work of one update without the state update (968 words;
+/// `UpdP` keeps the rest): the records that `ekf_q16_update_work` keeps
+/// for its caller. A record has at most 1024 leaf fields.
+struct UpdW { s: UpdS, a: UpdA, c0: SolG, c1: SolG, c2: SolG, c3: SolG }
 
 /// The state before the prediction (Q16.16).
 prior_x: [i32; 4]
@@ -974,57 +991,73 @@ fn wrap(a: &i32, o: &mut i32) {
   }
 }
 
+/// The forward work of the prediction into the zero `w`: `w.cx` gets
+/// `F x`, `w.cp` gets `(F P) F^T + Q`, and `w.fx`, `w.f1`, `w.f2` count
+/// the entries out of range. It keeps its inputs and erases nothing.
+#[budget(erased_bits <= 0)]
+fn prd_fwd(w: &mut PrdW, x: &[i32; 4], p: &[i64; 16], f: &[i32; 16], q: &[i64; 16]) {
+  local u: Dot {
+    cant load44s(&mut w.fm, f)
+    cant load44(&mut w.pm, p)
+    cant load44(&mut w.qm, q)
+    w.xv.e0.lo ^= (x[0] as u32)
+    w.xv.e0.hi ^= (x[0] >>$ 31)
+    w.xv.e1.lo ^= (x[1] as u32)
+    w.xv.e1.hi ^= (x[1] >>$ 31)
+    w.xv.e2.lo ^= (x[2] as u32)
+    w.xv.e2.hi ^= (x[2] >>$ 31)
+    w.xv.e3.lo ^= (x[3] as u32)
+    w.xv.e3.hi ^= (x[3] >>$ 31)
+    cant mul4v(&mut u, &w.fm, &w.xv, &mut w.cx, &mut w.gx, &mut w.fx)
+    cant mul44(&mut u, &w.fm, &w.pm, &mut w.fp, &mut w.g1, &mut w.f1)
+    cant mul44t(&mut u, &w.fp, &w.fm, &mut w.cp, &mut w.g2, &mut w.f2)
+    cant add44(&mut w.cp, &w.qm, &mut w.f2)
+  } delocal u
+}
+
+/// The outputs of the prediction from its forward work `w`: `status` gets
+/// 0, and `nx`, `np` get the new state; on overflow `status` gets 1 and
+/// `nx`, `np` get `x` and `p`.
+#[budget(erased_bits <= 0)]
+fn prd_out(nx: &mut [i32; 4], np: &mut [i64; 16], x: &[i32; 4], p: &[i64; 16], status: &mut u32, w: &PrdW) {
+  status ^= ((w.fx + w.f1 + w.f2) != 0) as u32
+  if (w.fx + w.f1 + w.f2) == 0 {
+    nx[0] ^= w.cx.e0.lo as i32
+    nx[1] ^= w.cx.e1.lo as i32
+    nx[2] ^= w.cx.e2.lo as i32
+    nx[3] ^= w.cx.e3.lo as i32
+    cant store44(np, &w.cp)
+  } else {
+    nx ^= x
+    np ^= p
+  }
+}
+
 /// The prediction `x' = F x` (Q16.16), `P' = (F P) F^T + Q` (Q32.32) of
 /// `EkfQ16::predict`. `nx`, `np` and `status` must be zero. On success
 /// `status` is 0 and `nx`, `np` get the new state; on overflow `status` is
 /// 1 and they get `x` and `p`, the state unchanged. `F` is Q16.16 and `p`,
 /// `q` are Q32.32, all row-major. Every input is kept, so `recant`
-/// returns the outputs to zero, with zero erasure.
+/// returns the outputs to zero, with zero erasure. The forward work is
+/// the setup of a `with`, so it is uncomputed after the outputs.
 #[budget(erased_bits <= 0)]
 fn ekf_q16_predict(nx: &mut [i32; 4], np: &mut [i64; 16], x: &[i32; 4], p: &[i64; 16], f: &[i32; 16], q: &[i64; 16], status: &mut u32) {
   with {
-    let u: Dot
-    let fm: M44
-    let pm: M44
-    let qm: M44
-    let xv: V4
-    cant load44s(&mut fm, f)
-    cant load44(&mut pm, p)
-    cant load44(&mut qm, q)
-    xv.e0.lo ^= (x[0] as u32)
-    xv.e0.hi ^= (x[0] >>$ 31)
-    xv.e1.lo ^= (x[1] as u32)
-    xv.e1.hi ^= (x[1] >>$ 31)
-    xv.e2.lo ^= (x[2] as u32)
-    xv.e2.hi ^= (x[2] >>$ 31)
-    xv.e3.lo ^= (x[3] as u32)
-    xv.e3.hi ^= (x[3] >>$ 31)
-    let cx: V4
-    let gx: C4
-    let fx: u32 = 0
-    cant mul4v(&mut u, &fm, &xv, &mut cx, &mut gx, &mut fx)
-    let fp: M44
-    let g1: C16
-    let f1: u32 = 0
-    cant mul44(&mut u, &fm, &pm, &mut fp, &mut g1, &mut f1)
-    let cp: M44
-    let g2: C16
-    let f2: u32 = 0
-    cant mul44t(&mut u, &fp, &fm, &mut cp, &mut g2, &mut f2)
-    cant add44(&mut cp, &qm, &mut f2)
+    let w: PrdW
+    cant prd_fwd(&mut w, x, p, f, q)
   } do {
-    status ^= ((fx + f1 + f2) != 0) as u32
-    if (fx + f1 + f2) == 0 {
-      nx[0] ^= cx.e0.lo as i32
-      nx[1] ^= cx.e1.lo as i32
-      nx[2] ^= cx.e2.lo as i32
-      nx[3] ^= cx.e3.lo as i32
-      cant store44(np, &cp)
-    } else {
-      nx ^= x
-      np ^= p
-    }
+    cant prd_out(nx, np, x, p, status, &w)
   }
+}
+
+/// `ekf_q16_predict` that keeps its forward work in `w` (zero, 467 words)
+/// and does not uncompute it: the arithmetic runs one time. It erases
+/// nothing, and `recant` returns the outputs and `w` to zero. A caller
+/// that does not uncompute the call must burn `w` and the outputs.
+#[budget(erased_bits <= 0)]
+fn ekf_q16_predict_work(nx: &mut [i32; 4], np: &mut [i64; 16], x: &[i32; 4], p: &[i64; 16], f: &[i32; 16], q: &[i64; 16], status: &mut u32, w: &mut PrdW) {
+  cant prd_fwd(w, x, p, f, q)
+  cant prd_out(nx, np, x, p, status, w)
 }
 
 /// One column of `solve_spd` with the factor `l00, l10, l11`: forward then
@@ -1074,192 +1107,217 @@ fn upd_b(nx: &mut [i32; 4], np: &mut [i64; 16], x: &[i32; 4], p: &[i64; 16], r: 
   } delocal g
 }
 
-/// `upd_b` with the work record of the state update.
+/// `upd_b` with the work record of the state update: the forward work is
+/// the setup of a `with`, so it is uncomputed after the outputs.
 #[budget(erased_bits <= 0)]
 fn upd_c(nx: &mut [i32; 4], np: &mut [i64; 16], x: &[i32; 4], p: &[i64; 16], r: &[i64; 4], beacon: &[i32; 2], z: &[i32; 2], status: &mut u32, used: &mut u32, s: &mut UpdS, g: &mut UpdA, gc0: &mut SolG, gc1: &mut SolG, gc2: &mut SolG, gc3: &mut SolG) {
   local gp: UpdP {
-    cant upd_d(nx, np, x, p, r, beacon, z, status, used, s, g, &mut gp, gc0, gc1, gc2, gc3)
+    with {
+      cant upd_fwd(s, g, &mut gp, gc0, gc1, gc2, gc3, x, p, r, beacon, z)
+    } do {
+      cant upd_out(nx, np, x, p, status, used, s)
+    }
   } delocal gp
 }
 
-/// The forward work of the update into the zero work records, the
-/// outputs, and the forward work undone.
+/// The forward work of the update into the zero records `s`, `g`, `gp`
+/// and `gc0` to `gc3`: the Jacobian, the factor, the gain and the new
+/// state, and `s.st` gets the status. It keeps its inputs and erases
+/// nothing.
 #[budget(erased_bits <= 0)]
-fn upd_d(nx: &mut [i32; 4], np: &mut [i64; 16], x: &[i32; 4], p: &[i64; 16], r: &[i64; 4], beacon: &[i32; 2], z: &[i32; 2], status: &mut u32, used: &mut u32, s: &mut UpdS, g: &mut UpdA, gp: &mut UpdP, gc0: &mut SolG, gc1: &mut SolG, gc2: &mut SolG, gc3: &mut SolG) {
-  with {
-    let u: Dot
-    let dv: Div
-    let sq: Sq
-    cant load44(&mut s.pm, p)
-    s.rm.e00.lo ^= (r[0] as u32)
-    s.rm.e00.hi ^= (((r[0] as u64) >> 32) as u32) as i32
-    s.rm.e01.lo ^= (r[1] as u32)
-    s.rm.e01.hi ^= (((r[1] as u64) >> 32) as u32) as i32
-    s.rm.e10.lo ^= (r[2] as u32)
-    s.rm.e10.hi ^= (((r[2] as u64) >> 32) as u32) as i32
-    s.rm.e11.lo ^= (r[3] as u32)
-    s.rm.e11.hi ^= (((r[3] as u64) >> 32) as u32) as i32
-    s.mz.dx ^= (x[0] - beacon[0])
-    s.mz.dy ^= (x[1] - beacon[1])
-    s.mz.ov += (((((x[0] ^ beacon[0]) & (x[0] ^ s.mz.dx)) >>$ 31) & 1) + ((((x[1] ^ beacon[1]) & (x[1] ^ s.mz.dy)) >>$ 31) & 1)) as u32
-    cant polar(&mut s.cs, &mut s.cg, &s.mz.dx, &s.mz.dy)
-    s.mz.gain.lo ^= INV_GAIN as u32
-    s.mz.gain.hi ^= (INV_GAIN >>$ 32) as i32
-    u.a ^= s.cs.x
-    u.b ^= s.mz.gain
-    cant term(&mut u)
-    u.a ^= s.cs.x
-    u.b ^= s.mz.gain
-    u.c.c3 += 128
-    cant chain::<0>(&u.c, &mut u.n)
-    s.mz.rho ^= ((((u.n.t3 as u32) & 0xFFFF) >> 8) | (((u.n.t4 as u32) & 0xFFFF) << 8) | ((u.n.t5 as u32) << 24)) as i32
-    s.mz.ov += (((((u.n.t5 as u32) & 0xFFFF) >> 7) != 0) || ((u.n.t6 & 0xFFFF) != 0) || (u.n.t7 != 0)) as u32
-    recant chain::<0>(&u.c, &mut u.n)
-    u.c.c3 -= 128
-    u.c <=> g.mag
-    s.mz.araw ^= (((s.cs.z.lo + 0x8000) >> 16) | (((s.cs.z.hi as u32) + (((s.cs.z.lo + 0x8000) < 0x8000) as u32)) << 16)) as i32
-    cant wrap(&s.mz.araw, &mut s.mz.ang)
-    s.mz.zero ^= (s.mz.rho == 0) as u32
-    s.mz.qdx.lo ^= s.mz.dx as u32
-    s.mz.qdx.hi ^= s.mz.dx >>$ 31
-    s.mz.qdy.lo ^= s.mz.dy as u32
-    s.mz.qdy.hi ^= s.mz.dy >>$ 31
-    s.mz.qndy.lo ^= 0 - (s.mz.dy as u32)
-    s.mz.qndy.hi ^= 0 - ((s.mz.dy >$ 0) as i32)
-    s.j.dr.lo ^= s.mz.rho as u32
-    s.j.dr2.lo ^= (((s.mz.rho as u32) as u64) * ((s.mz.rho as u32) as u64)) as u32
-    s.j.dr2.hi ^= (((((s.mz.rho as u32) as u64) * ((s.mz.rho as u32) as u64)) >> 32) as u32) as i32
-    cant shl32(&mut s.j.n0, &s.mz.qdx)
-    cant shl32(&mut s.j.n1, &s.mz.qdy)
-    cant rdiv(&mut dv, &mut s.j.hr.e0, &mut g.h0, &s.j.n0, &s.j.dr)
-    cant rdiv(&mut dv, &mut s.j.hr.e1, &mut g.h1, &s.j.n1, &s.j.dr)
-    dv.bad <=> s.j.ovh
-    cant shl48(&mut s.j.n2, &s.mz.qndy)
-    cant shl48(&mut s.j.n3, &s.mz.qdx)
-    cant rdiv(&mut dv, &mut s.j.ht.e0, &mut g.h2, &s.j.n2, &s.j.dr2)
-    cant rdiv(&mut dv, &mut s.j.ht.e1, &mut g.h3, &s.j.n3, &s.j.dr2)
-    dv.bad <=> s.j.ovt
-    s.j.cand ^= ((s.mz.rho >=$ 65536) && (s.j.ovt == 0)) as u32
-    if s.j.cand != 0 {
-      s.j.hb.e0 ^= s.j.ht.e0
-      s.j.hb.e1 ^= s.j.ht.e1
-    }
-    s.mz.y0 ^= (z[0] - s.mz.rho)
-    s.mz.ovy += ((((z[0] ^ s.mz.rho) & (z[0] ^ s.mz.y0)) >>$ 31) & 1) as u32
-    s.mz.a1 ^= (z[1] - s.mz.ang)
-    s.mz.ovy += ((((z[1] ^ s.mz.ang) & (z[1] ^ s.mz.a1)) >>$ 31) & 1) as u32
-    cant wrap(&s.mz.a1, &mut s.mz.y1)
-    cant mul_row(&mut u, &s.j.hr, &s.pm, &mut s.rw.b0, &mut g.b0, &mut s.rw.fb0)
-    cant mul_row(&mut u, &s.j.hb, &s.pm, &mut s.rw.b1, &mut g.b1, &mut s.rw.fb1)
-    cant mul_rr(&mut u, &s.rw.b0, &s.j.hr, &mut s.rw.s.e00, &mut g.s00, &mut s.rw.f00)
-    cant add_q(&mut s.rw.s.e00, &s.rm.e00, &mut s.rw.f00)
-    cant mul_rr(&mut u, &s.rw.b0, &s.j.hb, &mut s.rw.s.e01, &mut g.s01, &mut s.rw.f01)
-    cant add_q(&mut s.rw.s.e01, &s.rm.e01, &mut s.rw.f01)
-    cant mul_rr(&mut u, &s.rw.b1, &s.j.hr, &mut s.rw.s.e10, &mut g.s10, &mut s.rw.f10)
-    cant add_q(&mut s.rw.s.e10, &s.rm.e10, &mut s.rw.f10)
-    cant mul_rr(&mut u, &s.rw.b1, &s.j.hb, &mut s.rw.s.e11, &mut g.s11, &mut s.rw.f11)
-    cant add_q(&mut s.rw.s.e11, &s.rm.e11, &mut s.rw.f11)
-    s.rw.bear ^= ((s.j.cand != 0) && (s.rw.fb1 == 0) && (s.rw.f01 == 0) && (s.rw.f10 == 0) && (s.rw.f11 == 0)) as u32
-    s.us.h.e00 ^= s.j.hr.e0
-    s.us.h.e01 ^= s.j.hr.e1
-    s.us.b.e00 ^= s.rw.b0.e0
-    s.us.b.e01 ^= s.rw.b0.e1
-    s.us.b.e02 ^= s.rw.b0.e2
-    s.us.b.e03 ^= s.rw.b0.e3
-    s.us.s.e00 ^= s.rw.s.e00
-    s.us.r.e00 ^= s.rm.e00
-    s.us.y.e0.lo ^= s.mz.y0 as u32
-    s.us.y.e0.hi ^= s.mz.y0 >>$ 31
-    if s.rw.bear != 0 {
-      s.us.h.e10 ^= s.j.hb.e0
-      s.us.h.e11 ^= s.j.hb.e1
-      s.us.b.e10 ^= s.rw.b1.e0
-      s.us.b.e11 ^= s.rw.b1.e1
-      s.us.b.e12 ^= s.rw.b1.e2
-      s.us.b.e13 ^= s.rw.b1.e3
-      s.us.s.e01 ^= s.rw.s.e01
-      s.us.s.e10 ^= s.rw.s.e10
-      s.us.s.e11 ^= s.rw.s.e11
-      s.us.r.e01 ^= s.rm.e01
-      s.us.r.e10 ^= s.rm.e10
-      s.us.r.e11 ^= s.rm.e11
-      s.us.y.e1.lo ^= s.mz.y1 as u32
-      s.us.y.e1.hi ^= s.mz.y1 >>$ 31
-    } else {
-      s.us.s.e11.hi ^= 1
-      s.us.r.e11.hi ^= 1
-    }
-    s.gn.sv2 ^= s.us.s.e00.hi as u32
-    cant sroot(&mut sq, &mut s.gn.l00, &mut g.q0, &s.gn.sv2, &s.us.s.e00.lo, &s.gn.zero)
-    s.gn.npd0 ^= ((s.us.s.e00.hi <$ 0) || ((s.us.s.e00.hi == 0) && (s.us.s.e00.lo == 0))) as u32
-    cant shl32(&mut s.gn.nl10, &s.us.s.e10)
-    cant rdiv(&mut dv, &mut s.gn.l10, &mut g.l10, &s.gn.nl10, &s.gn.l00)
-    dv.bad <=> s.gn.fl10
-    cant numer(&mut u, &mut s.gn.nd1, &mut g.d1, &s.us.s.e11, &s.gn.l10, &s.gn.l10)
-    s.gn.npd1 ^= (((s.gn.nd1.w3 as i32) <$ 0) || ((s.gn.nd1.w3 | s.gn.nd1.w2 | s.gn.nd1.w1 | s.gn.nd1.w0) == 0)) as u32
-    cant sroot(&mut sq, &mut s.gn.l11, &mut g.q1, &s.gn.nd1.w2, &s.gn.nd1.w1, &s.gn.nd1.w0)
-    cant solve(&mut u, &mut dv, &mut gc0, &s.us.b.e00, &s.us.b.e10, &s.gn.l00, &s.gn.l10, &s.gn.l11, &mut s.gn.k.e00, &mut s.gn.k.e01)
-    cant solve(&mut u, &mut dv, &mut gc1, &s.us.b.e01, &s.us.b.e11, &s.gn.l00, &s.gn.l10, &s.gn.l11, &mut s.gn.k.e10, &mut s.gn.k.e11)
-    cant solve(&mut u, &mut dv, &mut gc2, &s.us.b.e02, &s.us.b.e12, &s.gn.l00, &s.gn.l10, &s.gn.l11, &mut s.gn.k.e20, &mut s.gn.k.e21)
-    cant solve(&mut u, &mut dv, &mut gc3, &s.us.b.e03, &s.us.b.e13, &s.gn.l00, &s.gn.l10, &s.gn.l11, &mut s.gn.k.e30, &mut s.gn.k.e31)
-    dv.bad <=> s.gn.fsol
-    cant mul42v(&mut u, &s.gn.k, &s.us.y, &mut s.po.dxv, &mut gp.dx, &mut s.po.fx)
-    s.po.xn0 ^= (x[0] + (s.po.dxv.e0.lo as i32))
-    s.po.fx += ((((x[0] ^ s.po.xn0) & ((s.po.dxv.e0.lo as i32) ^ s.po.xn0)) >>$ 31) & 1) as u32
-    s.po.xn1 ^= (x[1] + (s.po.dxv.e1.lo as i32))
-    s.po.fx += ((((x[1] ^ s.po.xn1) & ((s.po.dxv.e1.lo as i32) ^ s.po.xn1)) >>$ 31) & 1) as u32
-    s.po.xn2 ^= (x[2] + (s.po.dxv.e2.lo as i32))
-    s.po.fx += ((((x[2] ^ s.po.xn2) & ((s.po.dxv.e2.lo as i32) ^ s.po.xn2)) >>$ 31) & 1) as u32
-    s.po.xn3 ^= (x[3] + (s.po.dxv.e3.lo as i32))
-    s.po.fx += ((((x[3] ^ s.po.xn3) & ((s.po.dxv.e3.lo as i32) ^ s.po.xn3)) >>$ 31) & 1) as u32
-    cant mul42_24(&mut u, &s.gn.k, &s.us.h, &mut s.po.kh, &mut gp.kh, &mut s.po.f1)
-    s.po.a.e00.hi ^= 1
-    s.po.a.e11.hi ^= 1
-    s.po.a.e22.hi ^= 1
-    s.po.a.e33.hi ^= 1
-    cant sub44(&mut s.po.a, &s.po.kh, &mut s.po.f1)
-    cant mul44(&mut u, &s.po.a, &s.pm, &mut s.po.ap, &mut gp.ap, &mut s.po.f2)
-    cant mul44t(&mut u, &s.po.ap, &s.po.a, &mut s.po.j, &mut gp.j, &mut s.po.f3)
-    cant mul42_22(&mut u, &s.gn.k, &s.us.r, &mut s.po.kr, &mut gp.kr, &mut s.po.f4)
-    cant mul42t(&mut u, &s.po.kr, &s.gn.k, &mut s.po.krk, &mut gp.krk, &mut s.po.f5)
-    cant add44(&mut s.po.j, &s.po.krk, &mut s.po.f5)
-    if s.mz.ov != 0 {
-      s.st += 1
-    } else {
-      if s.mz.zero == 0 {
-        if (s.j.ovh + s.mz.ovy + s.rw.fb0 + s.rw.f00) != 0 {
+fn upd_fwd(s: &mut UpdS, g: &mut UpdA, gp: &mut UpdP, gc0: &mut SolG, gc1: &mut SolG, gc2: &mut SolG, gc3: &mut SolG, x: &[i32; 4], p: &[i64; 16], r: &[i64; 4], beacon: &[i32; 2], z: &[i32; 2]) {
+  local u: Dot {
+    local dv: Div {
+      local sq: Sq {
+        cant load44(&mut s.pm, p)
+        s.rm.e00.lo ^= (r[0] as u32)
+        s.rm.e00.hi ^= (((r[0] as u64) >> 32) as u32) as i32
+        s.rm.e01.lo ^= (r[1] as u32)
+        s.rm.e01.hi ^= (((r[1] as u64) >> 32) as u32) as i32
+        s.rm.e10.lo ^= (r[2] as u32)
+        s.rm.e10.hi ^= (((r[2] as u64) >> 32) as u32) as i32
+        s.rm.e11.lo ^= (r[3] as u32)
+        s.rm.e11.hi ^= (((r[3] as u64) >> 32) as u32) as i32
+        s.mz.dx ^= (x[0] - beacon[0])
+        s.mz.dy ^= (x[1] - beacon[1])
+        s.mz.ov += (((((x[0] ^ beacon[0]) & (x[0] ^ s.mz.dx)) >>$ 31) & 1) + ((((x[1] ^ beacon[1]) & (x[1] ^ s.mz.dy)) >>$ 31) & 1)) as u32
+        cant polar(&mut s.cs, &mut s.cg, &s.mz.dx, &s.mz.dy)
+        s.mz.gain.lo ^= INV_GAIN as u32
+        s.mz.gain.hi ^= (INV_GAIN >>$ 32) as i32
+        u.a ^= s.cs.x
+        u.b ^= s.mz.gain
+        cant term(&mut u)
+        u.a ^= s.cs.x
+        u.b ^= s.mz.gain
+        u.c.c3 += 128
+        cant chain::<0>(&u.c, &mut u.n)
+        s.mz.rho ^= ((((u.n.t3 as u32) & 0xFFFF) >> 8) | (((u.n.t4 as u32) & 0xFFFF) << 8) | ((u.n.t5 as u32) << 24)) as i32
+        s.mz.ov += (((((u.n.t5 as u32) & 0xFFFF) >> 7) != 0) || ((u.n.t6 & 0xFFFF) != 0) || (u.n.t7 != 0)) as u32
+        recant chain::<0>(&u.c, &mut u.n)
+        u.c.c3 -= 128
+        u.c <=> g.mag
+        s.mz.araw ^= (((s.cs.z.lo + 0x8000) >> 16) | (((s.cs.z.hi as u32) + (((s.cs.z.lo + 0x8000) < 0x8000) as u32)) << 16)) as i32
+        cant wrap(&s.mz.araw, &mut s.mz.ang)
+        s.mz.zero ^= (s.mz.rho == 0) as u32
+        s.mz.qdx.lo ^= s.mz.dx as u32
+        s.mz.qdx.hi ^= s.mz.dx >>$ 31
+        s.mz.qdy.lo ^= s.mz.dy as u32
+        s.mz.qdy.hi ^= s.mz.dy >>$ 31
+        s.mz.qndy.lo ^= 0 - (s.mz.dy as u32)
+        s.mz.qndy.hi ^= 0 - ((s.mz.dy >$ 0) as i32)
+        s.j.dr.lo ^= s.mz.rho as u32
+        s.j.dr2.lo ^= (((s.mz.rho as u32) as u64) * ((s.mz.rho as u32) as u64)) as u32
+        s.j.dr2.hi ^= (((((s.mz.rho as u32) as u64) * ((s.mz.rho as u32) as u64)) >> 32) as u32) as i32
+        cant shl32(&mut s.j.n0, &s.mz.qdx)
+        cant shl32(&mut s.j.n1, &s.mz.qdy)
+        cant rdiv(&mut dv, &mut s.j.hr.e0, &mut g.h0, &s.j.n0, &s.j.dr)
+        cant rdiv(&mut dv, &mut s.j.hr.e1, &mut g.h1, &s.j.n1, &s.j.dr)
+        dv.bad <=> s.j.ovh
+        cant shl48(&mut s.j.n2, &s.mz.qndy)
+        cant shl48(&mut s.j.n3, &s.mz.qdx)
+        cant rdiv(&mut dv, &mut s.j.ht.e0, &mut g.h2, &s.j.n2, &s.j.dr2)
+        cant rdiv(&mut dv, &mut s.j.ht.e1, &mut g.h3, &s.j.n3, &s.j.dr2)
+        dv.bad <=> s.j.ovt
+        s.j.cand ^= ((s.mz.rho >=$ 65536) && (s.j.ovt == 0)) as u32
+        if s.j.cand != 0 {
+          s.j.hb.e0 ^= s.j.ht.e0
+          s.j.hb.e1 ^= s.j.ht.e1
+        }
+        s.mz.y0 ^= (z[0] - s.mz.rho)
+        s.mz.ovy += ((((z[0] ^ s.mz.rho) & (z[0] ^ s.mz.y0)) >>$ 31) & 1) as u32
+        s.mz.a1 ^= (z[1] - s.mz.ang)
+        s.mz.ovy += ((((z[1] ^ s.mz.ang) & (z[1] ^ s.mz.a1)) >>$ 31) & 1) as u32
+        cant wrap(&s.mz.a1, &mut s.mz.y1)
+        cant mul_row(&mut u, &s.j.hr, &s.pm, &mut s.rw.b0, &mut g.b0, &mut s.rw.fb0)
+        cant mul_row(&mut u, &s.j.hb, &s.pm, &mut s.rw.b1, &mut g.b1, &mut s.rw.fb1)
+        cant mul_rr(&mut u, &s.rw.b0, &s.j.hr, &mut s.rw.s.e00, &mut g.s00, &mut s.rw.f00)
+        cant add_q(&mut s.rw.s.e00, &s.rm.e00, &mut s.rw.f00)
+        cant mul_rr(&mut u, &s.rw.b0, &s.j.hb, &mut s.rw.s.e01, &mut g.s01, &mut s.rw.f01)
+        cant add_q(&mut s.rw.s.e01, &s.rm.e01, &mut s.rw.f01)
+        cant mul_rr(&mut u, &s.rw.b1, &s.j.hr, &mut s.rw.s.e10, &mut g.s10, &mut s.rw.f10)
+        cant add_q(&mut s.rw.s.e10, &s.rm.e10, &mut s.rw.f10)
+        cant mul_rr(&mut u, &s.rw.b1, &s.j.hb, &mut s.rw.s.e11, &mut g.s11, &mut s.rw.f11)
+        cant add_q(&mut s.rw.s.e11, &s.rm.e11, &mut s.rw.f11)
+        s.rw.bear ^= ((s.j.cand != 0) && (s.rw.fb1 == 0) && (s.rw.f01 == 0) && (s.rw.f10 == 0) && (s.rw.f11 == 0)) as u32
+        s.us.h.e00 ^= s.j.hr.e0
+        s.us.h.e01 ^= s.j.hr.e1
+        s.us.b.e00 ^= s.rw.b0.e0
+        s.us.b.e01 ^= s.rw.b0.e1
+        s.us.b.e02 ^= s.rw.b0.e2
+        s.us.b.e03 ^= s.rw.b0.e3
+        s.us.s.e00 ^= s.rw.s.e00
+        s.us.r.e00 ^= s.rm.e00
+        s.us.y.e0.lo ^= s.mz.y0 as u32
+        s.us.y.e0.hi ^= s.mz.y0 >>$ 31
+        if s.rw.bear != 0 {
+          s.us.h.e10 ^= s.j.hb.e0
+          s.us.h.e11 ^= s.j.hb.e1
+          s.us.b.e10 ^= s.rw.b1.e0
+          s.us.b.e11 ^= s.rw.b1.e1
+          s.us.b.e12 ^= s.rw.b1.e2
+          s.us.b.e13 ^= s.rw.b1.e3
+          s.us.s.e01 ^= s.rw.s.e01
+          s.us.s.e10 ^= s.rw.s.e10
+          s.us.s.e11 ^= s.rw.s.e11
+          s.us.r.e01 ^= s.rm.e01
+          s.us.r.e10 ^= s.rm.e10
+          s.us.r.e11 ^= s.rm.e11
+          s.us.y.e1.lo ^= s.mz.y1 as u32
+          s.us.y.e1.hi ^= s.mz.y1 >>$ 31
+        } else {
+          s.us.s.e11.hi ^= 1
+          s.us.r.e11.hi ^= 1
+        }
+        s.gn.sv2 ^= s.us.s.e00.hi as u32
+        cant sroot(&mut sq, &mut s.gn.l00, &mut g.q0, &s.gn.sv2, &s.us.s.e00.lo, &s.gn.zero)
+        s.gn.npd0 ^= ((s.us.s.e00.hi <$ 0) || ((s.us.s.e00.hi == 0) && (s.us.s.e00.lo == 0))) as u32
+        cant shl32(&mut s.gn.nl10, &s.us.s.e10)
+        cant rdiv(&mut dv, &mut s.gn.l10, &mut g.l10, &s.gn.nl10, &s.gn.l00)
+        dv.bad <=> s.gn.fl10
+        cant numer(&mut u, &mut s.gn.nd1, &mut g.d1, &s.us.s.e11, &s.gn.l10, &s.gn.l10)
+        s.gn.npd1 ^= (((s.gn.nd1.w3 as i32) <$ 0) || ((s.gn.nd1.w3 | s.gn.nd1.w2 | s.gn.nd1.w1 | s.gn.nd1.w0) == 0)) as u32
+        cant sroot(&mut sq, &mut s.gn.l11, &mut g.q1, &s.gn.nd1.w2, &s.gn.nd1.w1, &s.gn.nd1.w0)
+        cant solve(&mut u, &mut dv, &mut gc0, &s.us.b.e00, &s.us.b.e10, &s.gn.l00, &s.gn.l10, &s.gn.l11, &mut s.gn.k.e00, &mut s.gn.k.e01)
+        cant solve(&mut u, &mut dv, &mut gc1, &s.us.b.e01, &s.us.b.e11, &s.gn.l00, &s.gn.l10, &s.gn.l11, &mut s.gn.k.e10, &mut s.gn.k.e11)
+        cant solve(&mut u, &mut dv, &mut gc2, &s.us.b.e02, &s.us.b.e12, &s.gn.l00, &s.gn.l10, &s.gn.l11, &mut s.gn.k.e20, &mut s.gn.k.e21)
+        cant solve(&mut u, &mut dv, &mut gc3, &s.us.b.e03, &s.us.b.e13, &s.gn.l00, &s.gn.l10, &s.gn.l11, &mut s.gn.k.e30, &mut s.gn.k.e31)
+        dv.bad <=> s.gn.fsol
+        cant mul42v(&mut u, &s.gn.k, &s.us.y, &mut s.po.dxv, &mut gp.dx, &mut s.po.fx)
+        s.po.xn0 ^= (x[0] + (s.po.dxv.e0.lo as i32))
+        s.po.fx += ((((x[0] ^ s.po.xn0) & ((s.po.dxv.e0.lo as i32) ^ s.po.xn0)) >>$ 31) & 1) as u32
+        s.po.xn1 ^= (x[1] + (s.po.dxv.e1.lo as i32))
+        s.po.fx += ((((x[1] ^ s.po.xn1) & ((s.po.dxv.e1.lo as i32) ^ s.po.xn1)) >>$ 31) & 1) as u32
+        s.po.xn2 ^= (x[2] + (s.po.dxv.e2.lo as i32))
+        s.po.fx += ((((x[2] ^ s.po.xn2) & ((s.po.dxv.e2.lo as i32) ^ s.po.xn2)) >>$ 31) & 1) as u32
+        s.po.xn3 ^= (x[3] + (s.po.dxv.e3.lo as i32))
+        s.po.fx += ((((x[3] ^ s.po.xn3) & ((s.po.dxv.e3.lo as i32) ^ s.po.xn3)) >>$ 31) & 1) as u32
+        cant mul42_24(&mut u, &s.gn.k, &s.us.h, &mut s.po.kh, &mut gp.kh, &mut s.po.f1)
+        s.po.a.e00.hi ^= 1
+        s.po.a.e11.hi ^= 1
+        s.po.a.e22.hi ^= 1
+        s.po.a.e33.hi ^= 1
+        cant sub44(&mut s.po.a, &s.po.kh, &mut s.po.f1)
+        cant mul44(&mut u, &s.po.a, &s.pm, &mut s.po.ap, &mut gp.ap, &mut s.po.f2)
+        cant mul44t(&mut u, &s.po.ap, &s.po.a, &mut s.po.j, &mut gp.j, &mut s.po.f3)
+        cant mul42_22(&mut u, &s.gn.k, &s.us.r, &mut s.po.kr, &mut gp.kr, &mut s.po.f4)
+        cant mul42t(&mut u, &s.po.kr, &s.gn.k, &mut s.po.krk, &mut gp.krk, &mut s.po.f5)
+        cant add44(&mut s.po.j, &s.po.krk, &mut s.po.f5)
+        if s.mz.ov != 0 {
           s.st += 1
         } else {
-          if s.gn.npd0 != 0 {
-            s.st += 3
-          } else {
-            if s.gn.fl10 != 0 {
+          if s.mz.zero == 0 {
+            if (s.j.ovh + s.mz.ovy + s.rw.fb0 + s.rw.f00) != 0 {
               s.st += 1
             } else {
-              if s.gn.npd1 != 0 {
+              if s.gn.npd0 != 0 {
                 s.st += 3
               } else {
-                s.st += ((s.gn.fsol + s.po.fx + s.po.f1 + s.po.f2 + s.po.f3 + s.po.f4 + s.po.f5) != 0) as u32
+                if s.gn.fl10 != 0 {
+                  s.st += 1
+                } else {
+                  if s.gn.npd1 != 0 {
+                    s.st += 3
+                  } else {
+                    s.st += ((s.gn.fsol + s.po.fx + s.po.f1 + s.po.f2 + s.po.f3 + s.po.f4 + s.po.f5) != 0) as u32
+                  }
+                }
               }
             }
           }
         }
-      }
-    }
-  } do {
-    status ^= s.st
-    if (s.st == 0) && (s.mz.zero == 0) {
-      nx[0] ^= s.po.xn0
-      nx[1] ^= s.po.xn1
-      nx[2] ^= s.po.xn2
-      nx[3] ^= s.po.xn3
-      cant store44(np, &s.po.j)
-      used ^= 1 + s.rw.bear
-    } else {
-      nx ^= x
-      np ^= p
-    }
+      } delocal sq
+    } delocal dv
+  } delocal u
+}
+
+/// The outputs of the update from its forward work `s`: `status` gets
+/// `s.st`. On success with a measurement, `nx`, `np` get the new state and
+/// `used` gets the kind; else `nx`, `np` get `x` and `p`.
+#[budget(erased_bits <= 0)]
+fn upd_out(nx: &mut [i32; 4], np: &mut [i64; 16], x: &[i32; 4], p: &[i64; 16], status: &mut u32, used: &mut u32, s: &UpdS) {
+  status ^= s.st
+  if (s.st == 0) && (s.mz.zero == 0) {
+    nx[0] ^= s.po.xn0
+    nx[1] ^= s.po.xn1
+    nx[2] ^= s.po.xn2
+    nx[3] ^= s.po.xn3
+    cant store44(np, &s.po.j)
+    used ^= 1 + s.rw.bear
+  } else {
+    nx ^= x
+    np ^= p
   }
+}
+
+/// `ekf_q16_update` that keeps its forward work in `w` and `wp` (zero,
+/// 968 and 608 words) and does not uncompute it: the arithmetic runs one
+/// time. It erases nothing, and `recant` returns the outputs, `w` and `wp`
+/// to zero. A caller that does not uncompute the call must burn `w`, `wp`
+/// and the outputs.
+#[budget(erased_bits <= 0)]
+fn ekf_q16_update_work(nx: &mut [i32; 4], np: &mut [i64; 16], x: &[i32; 4], p: &[i64; 16], r: &[i64; 4], beacon: &[i32; 2], z: &[i32; 2], status: &mut u32, used: &mut u32, w: &mut UpdW, wp: &mut UpdP) {
+  cant upd_fwd(&mut w.s, &mut w.a, wp, &mut w.c0, &mut w.c1, &mut w.c2, &mut w.c3, x, p, r, beacon, z)
+  cant upd_out(nx, np, x, p, status, used, &w.s)
 }
 
 /// Predicts `next_x`, `next_p` and `next_status` from the prior, with zero

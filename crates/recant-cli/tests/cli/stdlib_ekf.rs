@@ -4,9 +4,12 @@
 //! (`recant test`), and updates by `recant run --steps` with round trips,
 //! as one update takes about 1.25 million PISA-T steps, above the run-line
 //! limit; random and edge inputs, every status and every update kind; zero
-//! erasure.
+//! erasure. Tier 2 also checks the forward-work forms
+//! `ekf_q16_predict_work` and `ekf_q16_update_work` (#2190) on the same
+//! vectors: their outputs are those of the zero-erasure forms, and
+//! `recant` of a call returns the outputs and the work records to zero.
 
-use crate::stdlib_fips::{Program, erased, field, module};
+use crate::stdlib_fips::{Case, Program, erased, field, module};
 use crate::support::recant;
 use recant_ast::runs::{Outcome, runs};
 use recant_cli::exit::Exit;
@@ -22,6 +25,16 @@ const Q32: i64 = 1 << 32;
 const CV: [i32; 16] = [ONE, 0, ONE, 0, 0, ONE, 0, ONE, 0, 0, ONE, 0, 0, 0, 0, ONE];
 /// The update cases of one program run.
 const CASES: usize = 8;
+/// The lines of a program loop that XOR case `k`'s update inputs into
+/// `x`, `r`, `p`, `b` and `z`.
+const COPY: &str = "    for i in 0..4 {\n      x[i] ^= xs[(k << 2) + i]\n      r[i] ^= rs[(k << 2) + i]\n    }\n    for i in 0..16 {\n      p[i] ^= ps[(k << 4) + i]\n    }\n    for i in 0..2 {\n      b[i] ^= bs[(k << 1) + i]\n      z[i] ^= zs[(k << 1) + i]\n    }\n";
+/// `ekf_q16_predict_work` into `nx`, `np`, `st` and the zero record `w`,
+/// the outputs copied into `wx`, `wp`, `wst`, the call uncomputed (the
+/// `delocal` stops with SAssert unless `w` is zero again), then
+/// `ekf_q16_predict` into `nx`, `np`, `st`.
+const PREDICT_WORK: &str = "  local w: lib::PrdW {\n    cant lib::ekf_q16_predict_work(&mut nx, &mut np, &x, &p, &f, &q, &mut st[0], &mut w)\n    for i in 0..4 {\n      wx[i] ^= nx[i]\n    }\n    for i in 0..16 {\n      wp[i] ^= np[i]\n    }\n    wst[0] ^= st[0]\n    recant lib::ekf_q16_predict_work(&mut nx, &mut np, &x, &p, &f, &q, &mut st[0], &mut w)\n  } delocal w\n  cant lib::ekf_q16_predict(&mut nx, &mut np, &x, &p, &f, &q, &mut st[0])";
+/// The call of the update's forward-work form on the zero records `w`, `wq`.
+const UPDATE_WORK: &str = "lib::ekf_q16_update_work(&mut nx, &mut np, &x, &p, &r, &b, &z, &mut st[0], &mut st[1], &mut w, &mut wq)";
 
 /// A prediction's inputs.
 struct Pred {
@@ -239,6 +252,111 @@ fn tier2_stdlib_ekf_run_lines_pass_with_opt_on_both_engines() {
     run_lines_pass(Some("--opt"));
 }
 
+/// The forward-work forms on the vectors of the zero-erasure tests: the
+/// eight predictions as `recant test` run lines (forward and backward),
+/// the eight updates by `recant run --steps` with a round trip, on both
+/// engines. Each gives the outputs of the zero-erasure form and of
+/// `recant_workloads`, and `recant` of the call returns the outputs and the
+/// work records to zero. The zero-erasure tests run the same forward
+/// procedures (`prd_fwd`, `upd_fwd`) with `--opt`.
+#[test]
+#[ignore = "tier2"]
+fn tier2_stdlib_ekf_work_forms_match_and_return_to_zero_on_both_engines() {
+    let _budget = recant_meter_budgets::budget!();
+    let arrays = [
+        ("x", "i32", 4),
+        ("p", "i64", 16),
+        ("f", "i32", 16),
+        ("q", "i64", 16),
+        ("nx", "i32", 4),
+        ("np", "i64", 16),
+        ("st", "u32", 1),
+        ("wx", "i32", 4),
+        ("wp", "i64", 16),
+        ("wst", "u32", 1),
+    ];
+    let mut program = Program::new("ekf_q16.rc", &arrays, PREDICT_WORK);
+    let cases: Vec<Case> = predictions()
+        .iter()
+        .map(|c| {
+            let (x, p, status) = predict(c);
+            let inputs = vec![w32(&c.x), w64(&c.p), w32(&c.f), w64(&c.q)];
+            let out = [w32(&x), w64(&p), vec![status]];
+            let mut before = inputs.clone();
+            before.extend([vec![0; 4], vec![0; 32], vec![0]]);
+            before.extend([vec![0; 4], vec![0; 32], vec![0]]);
+            let mut after = inputs;
+            after.extend(out.clone());
+            after.extend(out);
+            (before, after)
+        })
+        .collect();
+    program.expect(&cases);
+    let result = recant(&["test", program.path(), "--engine", "both"]);
+    assert_eq!(result.code, Exit::Ok, "{result:?}");
+    let passed = format!("{n}/{n} vectors passed (0 failed)", n = cases.len());
+    assert!(result.out.contains(&passed), "{result:?}");
+    run_update_work(&updates());
+}
+
+/// `cases` in one program: each by `ekf_q16_update_work` on zero `UpdW`
+/// and `UpdP` records, its outputs copied into `rx`, `rp`, `rst` and the
+/// call uncomputed (each `delocal` stops with SAssert unless its record is
+/// zero again), then by `ekf_q16_update` into `ex`, `ep`, `est`. Both must
+/// be `EkfQ16::update`, on both engines, with a round trip.
+fn run_update_work(cases: &[Upd]) {
+    let n = cases.len();
+    let arrays = [
+        ("xs", "i32", 4 * n),
+        ("ps", "i64", 16 * n),
+        ("rs", "i64", 4 * n),
+        ("bs", "i32", 2 * n),
+        ("zs", "i32", 2 * n),
+        ("rx", "i32", 4 * n),
+        ("rp", "i64", 16 * n),
+        ("rst", "u32", 2 * n),
+        ("ex", "i32", 4 * n),
+        ("ep", "i64", 16 * n),
+        ("est", "u32", 2 * n),
+        ("x", "i32", 4),
+        ("p", "i64", 16),
+        ("r", "i64", 4),
+        ("b", "i32", 2),
+        ("z", "i32", 2),
+        ("nx", "i32", 4),
+        ("np", "i64", 16),
+        ("st", "u32", 2),
+    ];
+    let body = format!(
+        "  for k in 0..{n} {{\n{COPY}    local w: lib::UpdW {{\n      local wq: lib::UpdP {{\n        cant {UPDATE_WORK}\n        for i in 0..4 {{\n          rx[(k << 2) + i] ^= nx[i]\n        }}\n        for i in 0..16 {{\n          rp[(k << 4) + i] ^= np[i]\n        }}\n        rst[k << 1] ^= st[0]\n        rst[(k << 1) + 1] ^= st[1]\n        recant {UPDATE_WORK}\n      }} delocal wq\n    }} delocal w\n    cant lib::ekf_q16_update(&mut nx, &mut np, &x, &p, &r, &b, &z, &mut st[0], &mut st[1])\n    for i in 0..4 {{\n      nx[i] <=> ex[(k << 2) + i]\n    }}\n    for i in 0..16 {{\n      np[i] <=> ep[(k << 4) + i]\n    }}\n    st[0] <=> est[k << 1]\n    st[1] <=> est[(k << 1) + 1]\n{COPY}  }}"
+    );
+    let program = Program::new("ekf_q16.rc", &arrays, &body);
+    let mut start = vec![Vec::new(); 5];
+    let mut want = vec![Vec::new(); 3];
+    for c in cases {
+        start[0].extend(w32(&c.x));
+        start[1].extend(w64(&c.p));
+        start[2].extend(w64(&c.r));
+        start[3].extend(w32(&c.b));
+        start[4].extend(w32(&c.z));
+        let (x, p, out) = update(c);
+        want[0].extend(w32(&x));
+        want[1].extend(w64(&p));
+        want[2].extend(out);
+    }
+    let mut store = start.clone();
+    for _ in 0..2 {
+        store.extend([vec![0; 4 * n], vec![0; 32 * n], vec![0; 2 * n]]);
+    }
+    store.extend([vec![0; 4], vec![0; 32], vec![0; 8], vec![0; 2], vec![0; 2]]);
+    store.extend([vec![0; 4], vec![0; 32], vec![0; 2]]);
+    let end = program.arrays(&program.round_trip(&store, &[]));
+    assert_eq!(end[..5], start[..], "inputs kept");
+    assert_eq!(end[5..8], want[..], "forward-work form");
+    assert_eq!(end[8..11], want[..], "zero-erasure form");
+    assert!(end[11..].iter().flatten().all(|&w| w == 0));
+}
+
 /// The module's run lines are its prediction on Baseline A's prior and two
 /// more, each `EkfQ16::predict`, on both engines.
 #[test]
@@ -340,9 +458,8 @@ fn run_updates(cases: &[Upd]) -> Vec<[u32; 2]> {
         ("np", "i64", 16),
         ("st", "u32", 2),
     ];
-    let copy = "    for i in 0..4 {\n      x[i] ^= xs[(k << 2) + i]\n      r[i] ^= rs[(k << 2) + i]\n    }\n    for i in 0..16 {\n      p[i] ^= ps[(k << 4) + i]\n    }\n    for i in 0..2 {\n      b[i] ^= bs[(k << 1) + i]\n      z[i] ^= zs[(k << 1) + i]\n    }\n";
     let body = format!(
-        "  for k in 0..{n} {{\n{copy}    cant lib::ekf_q16_update(&mut nx, &mut np, &x, &p, &r, &b, &z, &mut st[0], &mut st[1])\n    for i in 0..4 {{\n      nx[i] <=> rx[(k << 2) + i]\n    }}\n    for i in 0..16 {{\n      np[i] <=> rp[(k << 4) + i]\n    }}\n    st[0] <=> rst[k << 1]\n    st[1] <=> rst[(k << 1) + 1]\n{copy}  }}"
+        "  for k in 0..{n} {{\n{COPY}    cant lib::ekf_q16_update(&mut nx, &mut np, &x, &p, &r, &b, &z, &mut st[0], &mut st[1])\n    for i in 0..4 {{\n      nx[i] <=> rx[(k << 2) + i]\n    }}\n    for i in 0..16 {{\n      np[i] <=> rp[(k << 4) + i]\n    }}\n    st[0] <=> rst[k << 1]\n    st[1] <=> rst[(k << 1) + 1]\n{COPY}  }}"
     );
     let program = Program::new("ekf_q16.rc", &arrays, &body);
     let mut start = vec![Vec::new(); 5];

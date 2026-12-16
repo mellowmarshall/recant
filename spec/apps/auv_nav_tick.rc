@@ -5,9 +5,10 @@
 //! 1. `in_exch` reads `IN = 4` words: the range and the bearing of the
 //!    beacon (Q16.16 m and rad) into `fix`, and the position setpoint
 //!    `(x, y)` (Q16.16 m) into `goal`.
-//! 2. `std/ekf_q16.rc` `ekf_q16_predict` on `nav_x`, `nav_p` with
-//!    `model_f`, `model_q`, then `ekf_q16_update` with `model_r`, `beacon`
-//!    and `fix`. An error leaves the state unchanged, and the tick goes on.
+//! 2. `std/ekf_q16.rc` `ekf_q16_predict_work` on `nav_x`, `nav_p` with
+//!    `model_f`, `model_q` into `pred_x`, `pred_p` and `pred_st`, then
+//!    `ekf_q16_update_work` with `model_r`, `beacon` and `fix`. An error
+//!    leaves the state unchanged, and the tick goes on.
 //! 3. For each axis, a cascade of two `std/pid_q15.rc` steps on the filter
 //!    state after the update: the position loop (`pos_cfg`) gives the
 //!    velocity setpoint, and the velocity loop (`vel_cfg`) gives the thrust
@@ -25,16 +26,21 @@
 //! setpoint is in the units of the velocity signal.
 //!
 //! Every step between `in_exch` and `out_commit` erases nothing: the
-//! prediction is the setup of a `with` and is uncomputed after the update,
-//! and the controller steps of each axis are the setup of a `with` whose
-//! body copies the next controller states and sends the command. Then
-//! `main` burns the previous filter state (`nav_x`, `nav_p`), the previous
-//! controller states (`ctl`), the consumed input (`fix`, `goal`) and the
-//! update status and kind (`upd`), and moves the next states into place.
-//! By the word count this is `BURN = 1856` bits; the core erases only the
-//! words that are not zero. The next tick needs zero `fix`, `goal`,
-//! `next_x`, `next_p`, `next_ctl` and `upd`. `spec/apps/README.md` gives
-//! the ledger.
+//! prediction and the update are the forward-work forms of
+//! `std/ekf_q16.rc`, which keep their forward work in `pred_work`,
+//! `upd_work` and `upd_post` and do not uncompute it, and the controller
+//! steps of each axis are the setup of a `with` whose body copies the next
+//! controller states and sends the command. Then `main` burns the previous
+//! filter state (`nav_x`, `nav_p`), the previous controller states (`ctl`),
+//! the consumed input (`fix`, `goal`), the update status and kind (`upd`),
+//! the prediction outputs (`pred_x`, `pred_p`, `pred_st`) and the forward
+//! work of the filter, and moves the next states into place. A burn takes
+//! one word, so each record type has a `burn_` procedure. By the word
+//! count this is `BURN = 68416` bits (2138 words); the core erases only the
+//! words that are not zero. The burn costs less than the uncompute run of
+//! the forward work. The next tick needs zero `fix`, `goal`, `pred_x`,
+//! `pred_p`, `pred_st`, `pred_work`, `upd_work`, `upd_post`, `next_x`,
+//! `next_p`, `next_ctl` and `upd`. `spec/apps/README.md` gives the ledger.
 edition "2027"
 
 import "std/ekf_q16.rc" as ekf
@@ -50,7 +56,7 @@ const POS_SHIFT: u32 = 8
 /// The shift from a Q16.16 velocity (m/s) to its Q15 signal.
 const VEL_SHIFT: u32 = 4
 /// The bits that one tick erases, by the word count.
-const BURN: u32 = 1856
+const BURN: u32 = 68416
 
 /// The filter state `[p_x, p_y, v_x, v_y]` (Q16.16).
 nav_x: [i32; 4]
@@ -74,6 +80,18 @@ ctl: [pid::PidQ15State; 4]
 fix: [i32; 2]
 /// The position setpoint of the tick (Q16.16); zero between ticks.
 goal: [i32; 2]
+/// The predicted filter state of the tick; zero between ticks.
+pred_x: [i32; 4]
+/// The predicted filter covariance of the tick; zero between ticks.
+pred_p: [i64; 16]
+/// The status of the prediction of the tick; zero between ticks.
+pred_st: [u32; 1]
+/// The forward work of the prediction (467 words); zero between ticks.
+pred_work: ekf::PrdW
+/// The forward work of the update (968 words); zero between ticks.
+upd_work: ekf::UpdW
+/// The forward work of the state update (608 words); zero between ticks.
+upd_post: ekf::UpdP
 /// The next filter state; zero between ticks.
 next_x: [i32; 4]
 /// The next filter covariance; zero between ticks.
@@ -154,40 +172,444 @@ fn axis<const A: u32>(pc: &pid::PidQ15Cfg, vc: &pid::PidQ15Cfg, c: &[pid::PidQ15
   }
 }
 
-/// One tick (module docs) into the zero `fix`, `goal`, `next_x`,
-/// `next_p`, `next_ctl` and `upd`: read the input, predict in the setup of
-/// a `with`, update, run the two cascades and send the five words. It
+/// One tick (module docs) into the zero `fix`, `goal`, `pred_x`, `pred_p`,
+/// `pred_st`, `pred_work`, `upd_work`, `upd_post`, `next_x`, `next_p`,
+/// `next_ctl` and `upd`: read the input, predict and update with the
+/// forward-work forms, run the two cascades and send the five words. It
 /// erases nothing and keeps the previous state.
 #[budget(erased_bits <= 0, io <= IN + OUT)]
 fn tick() {
   cant read_tick(&mut fix, &mut goal)
+  cant ekf::ekf_q16_predict_work(&mut pred_x, &mut pred_p, &nav_x, &nav_p, &model_f, &model_q, &mut pred_st[0], &mut pred_work)
+  cant ekf::ekf_q16_update_work(&mut next_x, &mut next_p, &pred_x, &pred_p, &model_r, &beacon, &fix, &mut upd[0], &mut upd[1], &mut upd_work, &mut upd_post)
+  cant axis::<0>(&pos_cfg, &vel_cfg, &ctl, &next_x, &goal, &mut next_ctl)
+  cant axis::<1>(&pos_cfg, &vel_cfg, &ctl, &next_x, &goal, &mut next_ctl)
   with {
-    let mx: [i32; 4]
-    let mp: [i64; 16]
-    let pst: u32 = 0
-    cant ekf::ekf_q16_predict(&mut mx, &mut mp, &nav_x, &nav_p, &model_f, &model_q, &mut pst)
+    let v: u32 = pred_st[0]
   } do {
-    cant ekf::ekf_q16_update(&mut next_x, &mut next_p, &mx, &mp, &model_r, &beacon, &fix, &mut upd[0], &mut upd[1])
-    cant axis::<0>(&pos_cfg, &vel_cfg, &ctl, &next_x, &goal, &mut next_ctl)
-    cant axis::<1>(&pos_cfg, &vel_cfg, &ctl, &next_x, &goal, &mut next_ctl)
-    with {
-      let v: u32 = pst
-    } do {
+    out_commit v
+  }
+  for k in 0..2 {
+    local v: u32 = 0 {
+      v ^= upd[k]
       out_commit v
-    }
-    for k in 0..2 {
-      local v: u32 = 0 {
-        v ^= upd[k]
-        out_commit v
-        v ^= upd[k]
-      } delocal v = 0
-    }
+      v ^= upd[k]
+    } delocal v = 0
   }
 }
 
+/// Burn the 2 words of `q`.
+#[budget(erased_bits <= 2 * 32)]
+fn burn_q(q: &mut ekf::Q) {
+  burn q.lo
+  burn q.hi
+}
+
+/// Burn the 4 words of `n`.
+#[budget(erased_bits <= 4 * 32)]
+fn burn_n4(n: &mut ekf::N4) {
+  burn n.w0
+  burn n.w1
+  burn n.w2
+  burn n.w3
+}
+
+/// Burn the 8 words of `c`.
+#[budget(erased_bits <= 8 * 32)]
+fn burn_cols(c: &mut ekf::Cols) {
+  burn c.c0
+  burn c.c1
+  burn c.c2
+  burn c.c3
+  burn c.c4
+  burn c.c5
+  burn c.c6
+  burn c.c7
+}
+
+/// Burn the 8 words of `d`.
+#[budget(erased_bits <= 8 * 32)]
+fn burn_ud(d: &mut ekf::Ud) {
+  burn d.r1
+  burn d.r0
+  burn d.a1
+  burn d.a0
+  burn d.c
+  burn d.d1
+  burn d.d0
+  burn d.msk
+}
+
+/// Burn the 9 words of `g`.
+#[budget(erased_bits <= 9 * 32)]
+fn burn_sqg(g: &mut ekf::SqG) {
+  burn g.r2
+  burn g.r1
+  burn g.r0
+  burn g.t2
+  burn g.t1
+  burn g.t0
+  burn g.b2
+  burn g.b1
+  burn g.b0
+}
+
+/// Burn the 5 words of `k`.
+#[budget(erased_bits <= 5 * 32)]
+fn burn_kp(k: &mut ekf::Kp) {
+  burn k.xl
+  burn k.xh
+  burn k.yl
+  burn k.yh
+  burn k.dir
+}
+
+/// Burn the 4 words of `v`.
+#[budget(erased_bits <= 4 * 32)]
+fn burn_v2(v: &mut ekf::V2) {
+  cant burn_q(&mut v.e0)
+  cant burn_q(&mut v.e1)
+}
+
+/// Burn the 8 words of `v`.
+#[budget(erased_bits <= 8 * 32)]
+fn burn_v4(v: &mut ekf::V4) {
+  cant burn_q(&mut v.e0)
+  cant burn_q(&mut v.e1)
+  cant burn_q(&mut v.e2)
+  cant burn_q(&mut v.e3)
+}
+
+/// Burn the 8 words of `t`.
+#[budget(erased_bits <= 8 * 32)]
+fn burn_m22(t: &mut ekf::M22) {
+  cant burn_q(&mut t.e00)
+  cant burn_q(&mut t.e01)
+  cant burn_q(&mut t.e10)
+  cant burn_q(&mut t.e11)
+}
+
+/// Burn the 16 words of `t`.
+#[budget(erased_bits <= 16 * 32)]
+fn burn_m24(t: &mut ekf::M24) {
+  cant burn_q(&mut t.e00)
+  cant burn_q(&mut t.e01)
+  cant burn_q(&mut t.e02)
+  cant burn_q(&mut t.e03)
+  cant burn_q(&mut t.e10)
+  cant burn_q(&mut t.e11)
+  cant burn_q(&mut t.e12)
+  cant burn_q(&mut t.e13)
+}
+
+/// Burn the 16 words of `t`.
+#[budget(erased_bits <= 16 * 32)]
+fn burn_m42(t: &mut ekf::M42) {
+  cant burn_q(&mut t.e00)
+  cant burn_q(&mut t.e01)
+  cant burn_q(&mut t.e10)
+  cant burn_q(&mut t.e11)
+  cant burn_q(&mut t.e20)
+  cant burn_q(&mut t.e21)
+  cant burn_q(&mut t.e30)
+  cant burn_q(&mut t.e31)
+}
+
+/// Burn the 32 words of `t`.
+#[budget(erased_bits <= 32 * 32)]
+fn burn_m44(t: &mut ekf::M44) {
+  cant burn_q(&mut t.e00)
+  cant burn_q(&mut t.e01)
+  cant burn_q(&mut t.e02)
+  cant burn_q(&mut t.e03)
+  cant burn_q(&mut t.e10)
+  cant burn_q(&mut t.e11)
+  cant burn_q(&mut t.e12)
+  cant burn_q(&mut t.e13)
+  cant burn_q(&mut t.e20)
+  cant burn_q(&mut t.e21)
+  cant burn_q(&mut t.e22)
+  cant burn_q(&mut t.e23)
+  cant burn_q(&mut t.e30)
+  cant burn_q(&mut t.e31)
+  cant burn_q(&mut t.e32)
+  cant burn_q(&mut t.e33)
+}
+
+/// Burn the 32 words of `c`.
+#[budget(erased_bits <= 32 * 32)]
+fn burn_c4(c: &mut ekf::C4) {
+  cant burn_cols(&mut c.g0)
+  cant burn_cols(&mut c.g1)
+  cant burn_cols(&mut c.g2)
+  cant burn_cols(&mut c.g3)
+}
+
+/// Burn the 64 words of `c`.
+#[budget(erased_bits <= 64 * 32)]
+fn burn_c8(c: &mut ekf::C8) {
+  cant burn_cols(&mut c.g0)
+  cant burn_cols(&mut c.g1)
+  cant burn_cols(&mut c.g2)
+  cant burn_cols(&mut c.g3)
+  cant burn_cols(&mut c.g4)
+  cant burn_cols(&mut c.g5)
+  cant burn_cols(&mut c.g6)
+  cant burn_cols(&mut c.g7)
+}
+
+/// Burn the 128 words of `c`.
+#[budget(erased_bits <= 128 * 32)]
+fn burn_c16(c: &mut ekf::C16) {
+  cant burn_cols(&mut c.g0)
+  cant burn_cols(&mut c.g1)
+  cant burn_cols(&mut c.g2)
+  cant burn_cols(&mut c.g3)
+  cant burn_cols(&mut c.g4)
+  cant burn_cols(&mut c.g5)
+  cant burn_cols(&mut c.g6)
+  cant burn_cols(&mut c.g7)
+  cant burn_cols(&mut c.g8)
+  cant burn_cols(&mut c.g9)
+  cant burn_cols(&mut c.g10)
+  cant burn_cols(&mut c.g11)
+  cant burn_cols(&mut c.g12)
+  cant burn_cols(&mut c.g13)
+  cant burn_cols(&mut c.g14)
+  cant burn_cols(&mut c.g15)
+}
+
+/// Burn the 19 words of `t`.
+#[budget(erased_bits <= 19 * 32)]
+fn burn_meas(t: &mut ekf::Meas) {
+  cant burn_q(&mut t.gain)
+  burn t.dx
+  burn t.dy
+  cant burn_q(&mut t.qdx)
+  cant burn_q(&mut t.qdy)
+  cant burn_q(&mut t.qndy)
+  burn t.rho
+  burn t.araw
+  burn t.ang
+  burn t.ov
+  burn t.zero
+  burn t.a1
+  burn t.y0
+  burn t.y1
+  burn t.ovy
+}
+
+/// Burn the 6 words of `c`.
+#[budget(erased_bits <= 6 * 32)]
+fn burn_cs(c: &mut ekf::Cs) {
+  cant burn_q(&mut c.x)
+  cant burn_q(&mut c.y)
+  cant burn_q(&mut c.z)
+}
+
+/// Burn the 100 words of `c`.
+#[budget(erased_bits <= 100 * 32)]
+fn burn_cg(c: &mut ekf::Cg) {
+  cant burn_kp(&mut c.k0)
+  cant burn_kp(&mut c.k1)
+  cant burn_kp(&mut c.k2)
+  cant burn_kp(&mut c.k3)
+  cant burn_kp(&mut c.k4)
+  cant burn_kp(&mut c.k5)
+  cant burn_kp(&mut c.k6)
+  cant burn_kp(&mut c.k7)
+  cant burn_kp(&mut c.k8)
+  cant burn_kp(&mut c.k9)
+  cant burn_kp(&mut c.k10)
+  cant burn_kp(&mut c.k11)
+  cant burn_kp(&mut c.k12)
+  cant burn_kp(&mut c.k13)
+  cant burn_kp(&mut c.k14)
+  cant burn_kp(&mut c.k15)
+  cant burn_kp(&mut c.k16)
+  cant burn_kp(&mut c.k17)
+  cant burn_kp(&mut c.k18)
+  cant burn_kp(&mut c.k19)
+}
+
+/// Burn the 47 words of `j`.
+#[budget(erased_bits <= 47 * 32)]
+fn burn_jac(j: &mut ekf::Jac) {
+  cant burn_q(&mut j.dr)
+  cant burn_q(&mut j.dr2)
+  cant burn_n4(&mut j.n0)
+  cant burn_n4(&mut j.n1)
+  cant burn_n4(&mut j.n2)
+  cant burn_n4(&mut j.n3)
+  cant burn_v4(&mut j.hr)
+  cant burn_v4(&mut j.ht)
+  cant burn_v4(&mut j.hb)
+  burn j.ovh
+  burn j.ovt
+  burn j.cand
+}
+
+/// Burn the 31 words of `r`.
+#[budget(erased_bits <= 31 * 32)]
+fn burn_rows(r: &mut ekf::Rows) {
+  cant burn_v4(&mut r.b0)
+  cant burn_v4(&mut r.b1)
+  burn r.fb0
+  burn r.fb1
+  cant burn_m22(&mut r.s)
+  burn r.f00
+  burn r.f01
+  burn r.f10
+  burn r.f11
+  burn r.bear
+}
+
+/// Burn the 52 words of `u`.
+#[budget(erased_bits <= 52 * 32)]
+fn burn_used(u: &mut ekf::Used) {
+  cant burn_m24(&mut u.h)
+  cant burn_m24(&mut u.b)
+  cant burn_m22(&mut u.s)
+  cant burn_m22(&mut u.r)
+  cant burn_v2(&mut u.y)
+}
+
+/// Burn the 36 words of `g`.
+#[budget(erased_bits <= 36 * 32)]
+fn burn_gain(g: &mut ekf::Gain) {
+  burn g.sv2
+  burn g.zero
+  cant burn_q(&mut g.l00)
+  cant burn_q(&mut g.l10)
+  cant burn_q(&mut g.l11)
+  cant burn_n4(&mut g.nl10)
+  cant burn_n4(&mut g.nd1)
+  burn g.npd0
+  burn g.fl10
+  burn g.npd1
+  burn g.fsol
+  cant burn_m42(&mut g.k)
+}
+
+/// Burn the 194 words of `p`.
+#[budget(erased_bits <= 194 * 32)]
+fn burn_post(p: &mut ekf::Post) {
+  cant burn_v4(&mut p.dxv)
+  burn p.xn0
+  burn p.xn1
+  burn p.xn2
+  burn p.xn3
+  burn p.fx
+  cant burn_m44(&mut p.kh)
+  cant burn_m44(&mut p.a)
+  cant burn_m44(&mut p.ap)
+  cant burn_m44(&mut p.j)
+  cant burn_m42(&mut p.kr)
+  cant burn_m44(&mut p.krk)
+  burn p.f1
+  burn p.f2
+  burn p.f3
+  burn p.f4
+  burn p.f5
+}
+
+/// Burn the 526 words of `s`.
+#[budget(erased_bits <= 526 * 32)]
+fn burn_upds(s: &mut ekf::UpdS) {
+  cant burn_m44(&mut s.pm)
+  cant burn_m22(&mut s.rm)
+  cant burn_meas(&mut s.mz)
+  cant burn_cs(&mut s.cs)
+  cant burn_cg(&mut s.cg)
+  cant burn_jac(&mut s.j)
+  cant burn_rows(&mut s.rw)
+  cant burn_used(&mut s.us)
+  cant burn_gain(&mut s.gn)
+  cant burn_post(&mut s.po)
+  burn s.st
+}
+
+/// Burn the 170 words of `a`.
+#[budget(erased_bits <= 170 * 32)]
+fn burn_upda(a: &mut ekf::UpdA) {
+  cant burn_cols(&mut a.mag)
+  cant burn_ud(&mut a.h0)
+  cant burn_ud(&mut a.h1)
+  cant burn_ud(&mut a.h2)
+  cant burn_ud(&mut a.h3)
+  cant burn_ud(&mut a.l10)
+  cant burn_c4(&mut a.b0)
+  cant burn_c4(&mut a.b1)
+  cant burn_cols(&mut a.s00)
+  cant burn_cols(&mut a.s01)
+  cant burn_cols(&mut a.s10)
+  cant burn_cols(&mut a.s11)
+  cant burn_sqg(&mut a.q0)
+  cant burn_sqg(&mut a.q1)
+  cant burn_cols(&mut a.d1)
+}
+
+/// Burn the 68 words of `g`.
+#[budget(erased_bits <= 68 * 32)]
+fn burn_solg(g: &mut ekf::SolG) {
+  cant burn_n4(&mut g.ny0)
+  cant burn_q(&mut g.y0)
+  cant burn_n4(&mut g.ny1)
+  cant burn_q(&mut g.y1)
+  cant burn_n4(&mut g.nx1)
+  cant burn_n4(&mut g.nx0)
+  cant burn_ud(&mut g.d0)
+  cant burn_ud(&mut g.d1)
+  cant burn_ud(&mut g.d2)
+  cant burn_ud(&mut g.d3)
+  cant burn_cols(&mut g.c0)
+  cant burn_cols(&mut g.c1)
+}
+
+/// Burn the 467 words of `w`.
+#[budget(erased_bits <= 467 * 32)]
+fn burn_prdw(w: &mut ekf::PrdW) {
+  cant burn_m44(&mut w.fm)
+  cant burn_m44(&mut w.pm)
+  cant burn_m44(&mut w.qm)
+  cant burn_v4(&mut w.xv)
+  cant burn_v4(&mut w.cx)
+  cant burn_c4(&mut w.gx)
+  burn w.fx
+  cant burn_m44(&mut w.fp)
+  cant burn_c16(&mut w.g1)
+  burn w.f1
+  cant burn_m44(&mut w.cp)
+  cant burn_c16(&mut w.g2)
+  burn w.f2
+}
+
+/// Burn the 968 words of `w`.
+#[budget(erased_bits <= 968 * 32)]
+fn burn_updw(w: &mut ekf::UpdW) {
+  cant burn_upds(&mut w.s)
+  cant burn_upda(&mut w.a)
+  cant burn_solg(&mut w.c0)
+  cant burn_solg(&mut w.c1)
+  cant burn_solg(&mut w.c2)
+  cant burn_solg(&mut w.c3)
+}
+
+/// Burn the 608 words of `p`.
+#[budget(erased_bits <= 608 * 32)]
+fn burn_updp(p: &mut ekf::UpdP) {
+  cant burn_c4(&mut p.dx)
+  cant burn_c16(&mut p.kh)
+  cant burn_c16(&mut p.ap)
+  cant burn_c16(&mut p.j)
+  cant burn_c8(&mut p.kr)
+  cant burn_c16(&mut p.krk)
+}
+
 /// One tick, then the replacement of the state: burn the previous filter
-/// and controller states, the input and the update words (`BURN` bits by
-/// the word count), and swap the next states into place.
+/// and controller states, the input, the update words, the prediction
+/// outputs and the forward work of the filter (`BURN` bits by the word
+/// count), and swap the next states into place.
 #[budget(erased_bits <= BURN, io <= IN + OUT)]
 fn main() {
   cant tick()
@@ -197,6 +619,10 @@ fn main() {
       burn w
     } delocal w = 0
     nav_x[i] <=> next_x[i]
+    local w: i32 = 0 {
+      w <=> pred_x[i]
+      burn w
+    } delocal w = 0
   }
   for i in 0..16 {
     local w: i64 = 0 {
@@ -204,6 +630,10 @@ fn main() {
       burn w
     } delocal w = 0
     nav_p[i] <=> next_p[i]
+    local w: i64 = 0 {
+      w <=> pred_p[i]
+      burn w
+    } delocal w = 0
   }
   for k in 0..4 {
     local w: i64 = 0 {
@@ -236,4 +666,11 @@ fn main() {
       burn w
     } delocal w = 0
   }
+  local w: u32 = 0 {
+    w <=> pred_st[0]
+    burn w
+  } delocal w = 0
+  cant burn_prdw(&mut pred_work)
+  cant burn_updw(&mut upd_work)
+  cant burn_updp(&mut upd_post)
 }

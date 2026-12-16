@@ -2,13 +2,14 @@
 //! `recant` binary. Each tick is compared word by word with
 //! `recant_workloads::auv_tick::AuvTick::tick` on R-MIR and PISA-T: the
 //! five words it sends, the filter and controller states after it, and the
-//! zero scratch. Tier 2 runs three ticks of the run of `spec/apps/README.md`
+//! zero scratch and work records (#2190). Tier 2 runs three ticks of the
+//! run of `spec/apps/README.md`
 //! in sequence, each from the state that the previous run of the app left
 //! (the third with a setpoint past the full scale, so both thrust commands
 //! saturate), then four ticks from set states: a prediction overflow with
 //! no measurement update (at 9 and -9 m/s, so both velocity signals
 //! saturate), a range-only update, an update with `S` not positive
-//! definite and an update overflow. One tick takes about 1.84
+//! definite and an update overflow. One tick takes about 0.78
 //! million PISA-T steps, so the runs are in Tier 2 through `recant run
 //! --steps`; a second Tier 2 test runs one tick with `--opt`. Each `recant
 //! check`, `doc`, `lint`, `cost` or `run` of the app analyses all of
@@ -38,8 +39,12 @@ const LIMITS: [&str; 6] = [
     "--budget",
     "100000000",
 ];
-/// The bits that `main` erases by the word count.
-const BURN: usize = 4 * 32 + 16 * 64 + 4 * (64 + 32 + 32) + 2 * 32 + 2 * 32 + 2 * 32;
+/// The work records of the filter (`PrdW`, `UpdW`, `UpdP`) and their words.
+const WORK: [(&str, usize); 3] = [("pred_work", 467), ("upd_work", 968), ("upd_post", 608)];
+/// The bits that `main` erases by the word count (64-bit values count two
+/// words): `nav_x`, `nav_p`, `ctl`, `fix`, `goal`, `upd`, `pred_x`,
+/// `pred_p`, `pred_st` and the `WORK` records.
+const BURN: usize = 32 * (4 + 2 * 16 + 4 * 4 + 2 + 2 + 2 + 4 + 2 * 16 + 1 + 467 + 968 + 608);
 /// Each `#[budget]` limit of the app and the limit one below it.
 const TIGHTER: [(&str, &str); 5] = [
     (
@@ -204,15 +209,14 @@ fn sets(s: &Setup, st: &State) -> Vec<String> {
 }
 
 /// The signed numbers of the line `name = ...` that `recant run --named`
-/// printed, in order.
+/// printed, in order (record field names such as `e00:` are not numbers).
 fn ints(out: &str, name: &str) -> Vec<i64> {
     let line = out
         .lines()
         .find_map(|l| l.strip_prefix(&format!("{name} = ")))
         .unwrap_or_else(|| panic!("{name} in {out}"));
-    line.split(|c: char| c != '-' && !c.is_ascii_digit())
-        .filter(|w| !w.is_empty())
-        .map(|w| w.parse().expect("a number"))
+    line.split(|c: char| c.is_whitespace() || ",[]{}".contains(c))
+        .filter_map(|w| w.parse().ok())
         .collect()
 }
 
@@ -268,8 +272,15 @@ fn tick(
     for engine in ["mir", "emu"] {
         assert_eq!(committed(&out, engine), sent(want), "{opt:?}, {engine}");
     }
-    for name in ["fix", "goal", "next_x", "next_p", "next_ctl", "upd"] {
+    for name in [
+        "fix", "goal", "pred_x", "pred_p", "pred_st", "next_x", "next_p", "next_ctl", "upd",
+    ] {
         assert!(ints(&out, name).iter().all(|&v| v == 0), "{name}: {out}");
+    }
+    for (name, words) in WORK {
+        let v = ints(&out, name);
+        assert_eq!(v.len(), words, "{name}");
+        assert!(v.iter().all(|&v| v == 0), "{name} is not zero");
     }
     State {
         x: ints(&out, "nav_x"),
@@ -419,8 +430,13 @@ fn tier2_app_auv_nav_tick_is_canonical_documented_and_erases_only_the_replaced_s
         "{procedures:?}"
     );
     for (name, bits) in &procedures {
-        let want = if name == "main" { BURN } else { 0 };
-        assert_eq!(*bits, want, "{name}");
+        if name == "main" {
+            assert_eq!(*bits, BURN);
+        } else if name.starts_with("burn_") {
+            assert!(*bits > 0 && bits % 32 == 0, "{name}: {bits}");
+        } else {
+            assert_eq!(*bits, 0, "{name}");
+        }
     }
     let cost = recant(&["cost", app, "--json"]);
     let crossings = |io: &str| {

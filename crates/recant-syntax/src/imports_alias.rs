@@ -123,6 +123,56 @@ fn bind(node: &Cst, tokens: &[Token], bound: &mut HashSet<String>) {
     }
 }
 
+/// Rewrite the tag `alias::NAME` of a private alias whose module exports
+/// `NAME`. A module in a namespace gives `namespace::NAME`; a module in the
+/// root namespace gives the plain name `NAME`, which is a pattern atom under
+/// a pattern and a place in an expression.
+fn alias_tag(
+    node: &mut Cst,
+    tokens: &mut Vec<Token>,
+    private_aliases: &PrivateAliases,
+    parent: crate::grammar::Rule,
+) -> bool {
+    let ids: Vec<usize> = node
+        .kids
+        .iter()
+        .enumerate()
+        .filter_map(|(i, k)| (k.rule == Identifier).then_some(i))
+        .collect();
+    let [first, second] = ids[..] else {
+        return false;
+    };
+    let reader = Reader::new(tokens);
+    let (Ok(head), Ok(tail)) = (
+        reader.name(&node.kids[first]),
+        reader.name(&node.kids[second]),
+    ) else {
+        return false;
+    };
+    let Some((target_prefix, target_exports)) = private_aliases.get(&head.text) else {
+        return false;
+    };
+    if head.text.contains("::") || !target_exports.contains(&tail.text) {
+        return false;
+    }
+    if !target_prefix.is_empty() {
+        let namespace = target_prefix.trim_end_matches("::").to_owned();
+        replace_name(&mut node.kids[first], tokens, namespace);
+        return true;
+    }
+    let name = node.kids.swap_remove(second);
+    if matches!(
+        parent,
+        MatchPattern | ModernPatternAlternative | ScalarPatternAtom
+    ) {
+        *node = name;
+    } else {
+        (node.rule, node.start, node.end) = (Place, name.start, name.end);
+        node.kids = vec![name];
+    }
+    true
+}
+
 fn visit(
     node: &mut Cst,
     tokens: &mut Vec<Token>,
@@ -196,30 +246,6 @@ fn visit(
             bind(pattern, tokens, &mut local);
         }
     }
-    if node.rule == VariantTag {
-        let ids: Vec<usize> = node
-            .kids
-            .iter()
-            .enumerate()
-            .filter_map(|(i, k)| (k.rule == Identifier).then_some(i))
-            .collect();
-        if let [first, second] = ids.as_slice()
-            && let (Ok(head), Ok(tail)) = (
-                Reader::new(tokens).name(&node.kids[*first]),
-                Reader::new(tokens).name(&node.kids[*second]),
-            )
-            && !head.text.contains("::")
-            && let Some((target_prefix, target_exports)) = private_aliases.get(&head.text)
-            && target_exports.contains(&tail.text)
-        {
-            replace_name(
-                &mut node.kids[*first],
-                tokens,
-                target_prefix.trim_end_matches("::").to_owned(),
-            );
-            return;
-        }
-    }
     let parent = node.rule;
     let indexed_method = parent == MethodTarget && !kids(node, Place).is_empty();
     let mut id_index = 0;
@@ -275,6 +301,8 @@ fn visit(
                 }
             }
             id_index += 1;
+        } else if child.rule == VariantTag && alias_tag(child, tokens, private_aliases, parent) {
+            continue;
         } else {
             let mut child_scope = scope.clone();
             if child.rule == Statements

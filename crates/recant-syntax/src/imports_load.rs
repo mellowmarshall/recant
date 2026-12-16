@@ -5,9 +5,8 @@ use crate::engine::Cst;
 use crate::file_context::{FileContext, ManifestState};
 use crate::grammar::Rule;
 use crate::imports_exports::merge_exports;
-use crate::imports_path::{
-    ImportKey, directory, resolve_import_key, resolve_root_key, resolve_with,
-};
+use crate::imports_identity::{Identity, Shared, Target, resolve};
+use crate::imports_path::{ImportKey, directory, resolve_root_key};
 use crate::imports_span::anchor;
 use crate::lexer::Token;
 use crate::parse::{Parsed, parse_tokens};
@@ -17,7 +16,7 @@ use crate::structs::{self, StructDef, StructLayout, TopDecl};
 use recant_ast::diag::{Code, Diagnostic};
 use recant_ast::span::Span;
 use std::collections::{HashMap, HashSet};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 /// Maximum distinct imported modules per compilation unit.
 const MAX_MODULES: usize = 256;
@@ -45,42 +44,6 @@ pub(crate) struct LoadedModule {
     pub(crate) visible_layout: StructLayout,
 }
 
-/// Format `target` as a clean normalized display path relative to `root_dir`
-/// (with `/` separators) so files with the same basename in different
-/// directories and multi-hop cycle chains stay unambiguous.
-fn display_rel(root_dir: &Path, target: &Path, fallback: &str) -> String {
-    let norm = |p: &Path| -> PathBuf {
-        let mut out = PathBuf::new();
-        for comp in p.components() {
-            match comp {
-                Component::CurDir => {}
-                Component::ParentDir => {
-                    if !matches!(
-                        out.components().next_back(),
-                        None | Some(Component::ParentDir)
-                    ) {
-                        out.pop();
-                    } else {
-                        out.push(comp.as_os_str());
-                    }
-                }
-                other => out.push(other.as_os_str()),
-            }
-        }
-        out
-    };
-    let rel = target
-        .strip_prefix(root_dir)
-        .map(norm)
-        .unwrap_or_else(|_| norm(target));
-    let s = rel.to_string_lossy().replace('\\', "/");
-    if s.is_empty() {
-        fallback.to_string()
-    } else {
-        s
-    }
-}
-
 /// Load the transitive import graph starting from `root_path` and
 /// `root_imports`, returning loaded modules in topological post-order and any
 /// load/parse/cycle errors.
@@ -101,7 +64,7 @@ pub(crate) fn load_graph_snapshot(
     crate::contracts::ImportSnapshot,
 ) {
     let from_dir = directory(file.path);
-    let mut loader = Loader::new(file, from_dir);
+    let mut loader = Loader::new(file, from_dir, root_imports);
     loader.load_many(file, root_imports, None, "", None);
     let snapshot = crate::contracts::ImportSnapshot::from_loaded_with_sources(
         &loader.manifests.known,
@@ -116,6 +79,7 @@ struct Loader {
     root_dir: PathBuf,
     modules: Vec<LoadedModule>,
     by_key: HashMap<(ImportKey, String), usize>,
+    identity: Identity,
     sources: HashMap<ImportKey, Result<String, String>>,
     parsed: HashMap<ImportKey, Result<Parsed, Vec<Diagnostic>>>,
     manifests: ManifestState,
@@ -125,7 +89,11 @@ struct Loader {
 }
 
 impl Loader {
-    fn new(file: &FileContext<'_>, root_dir: &Path) -> Self {
+    fn new(
+        file: &FileContext<'_>,
+        root_dir: &Path,
+        root_imports: &[crate::imports_alias::Import],
+    ) -> Self {
         let root_key = resolve_root_key(file.path);
         let root_label = file
             .path
@@ -136,6 +104,7 @@ impl Loader {
             root_dir: root_dir.to_path_buf(),
             modules: Vec::new(),
             by_key: HashMap::new(),
+            identity: Identity::new(file, root_dir, root_imports),
             sources: HashMap::new(),
             parsed: HashMap::new(),
             manifests: file.manifest_state(),
@@ -152,8 +121,9 @@ impl Loader {
         anchor_override: Option<Span>,
         prefix: &str,
         scope_id: Option<usize>,
-    ) -> (Vec<usize>, crate::imports_alias::PrivateAliases) {
+    ) -> (Vec<usize>, Vec<usize>, crate::imports_alias::PrivateAliases) {
         let mut deps = Vec::new();
+        let mut flat = Vec::new();
         let mut private_aliases = HashMap::new();
         for (raw, span, alias) in imports {
             let namespace = match (alias, scope_id) {
@@ -162,19 +132,24 @@ impl Loader {
                 (None, _) => prefix.to_owned(),
             };
             let root_span = anchor_override.unwrap_or(*span);
-            if let Some(id) = self.load_one(file, raw, root_span, &namespace) {
+            let shared = alias.is_some() && scope_id.is_some();
+            if let Some(id) = self.load_one(file, raw, root_span, &namespace, shared) {
                 if !deps.contains(&id) {
                     deps.push(id);
                 }
-                if let (Some(a), Some(_)) = (alias, scope_id) {
+                if alias.is_none() && !flat.contains(&id) {
+                    flat.push(id);
+                }
+                if let (Some(a), true) = (alias, shared) {
+                    let module = &self.modules[id];
                     private_aliases.insert(
                         a.text.clone(),
-                        (namespace, self.modules[id].exports.clone()),
+                        (module.prefix.clone(), module.exports.clone()),
                     );
                 }
             }
         }
-        (deps, private_aliases)
+        (deps, flat, private_aliases)
     }
 
     fn load_one(
@@ -183,23 +158,20 @@ impl Loader {
         raw: &str,
         root_span: Span,
         prefix: &str,
+        shared: bool,
     ) -> Option<usize> {
-        let from_dir = directory(file.path);
-        let has_virtual = |p: &Path| file.has_virtual.is_some_and(|check| check(p));
-        let target = match resolve_with(from_dir, file.manifest.as_ref(), raw, &has_virtual) {
-            Ok(path) => path,
+        let Target {
+            path: target,
+            display,
+            key,
+        } = match resolve(file, &self.root_dir, raw) {
+            Ok(target) => target,
             Err(e) => {
                 self.errors
                     .push(Diagnostic::new(Code::Import, root_span, e));
                 return None;
             }
         };
-        let display = if target == from_dir.join(raw) {
-            display_rel(&self.root_dir, &target, raw)
-        } else {
-            raw.to_owned()
-        };
-        let key = resolve_import_key(&target);
         if let Some(pos) = self.visiting.iter().position(|(k, _)| k == &key) {
             let mut chain: Vec<&str> = self.visiting[pos..]
                 .iter()
@@ -213,6 +185,12 @@ impl Loader {
             ));
             return None;
         }
+        let namespace = match shared.then(|| self.identity.shared(&key)).flatten() {
+            Some(Shared::Module(id)) => return Some(id),
+            Some(Shared::Namespace(namespace)) => namespace,
+            None => prefix.to_owned(),
+        };
+        let prefix = namespace.as_str();
         if let Some(&id) = self.by_key.get(&(key.clone(), prefix.to_owned())) {
             return Some(id);
         }
@@ -311,7 +289,7 @@ impl Loader {
         self.visiting.push((key.clone(), display.clone()));
         let scope_id = self.next_scope;
         self.next_scope += 1;
-        let (deps, private_aliases) = self.load_many(
+        let (deps, flat, private_aliases) = self.load_many(
             &child,
             &sub_imports,
             Some(root_span),
@@ -322,10 +300,8 @@ impl Loader {
 
         let id = self.modules.len();
         let mut exports = crate::imports_alias::exports(&cst, &tokens);
-        for dep in &deps {
-            if self.modules[*dep].prefix == prefix {
-                exports.extend(self.modules[*dep].exports.iter().cloned());
-            }
+        for dep in &flat {
+            exports.extend(self.modules[*dep].exports.iter().cloned());
         }
         if let Err(d) = crate::const_generics_check::export_collisions(&cst, &tokens, &exports) {
             self.errors.push(anchor(d, &display, &src, root_span));
@@ -334,6 +310,9 @@ impl Loader {
         crate::imports_alias::qualify(&mut cst, &mut tokens, prefix, &exports, &private_aliases);
         let manifest = child.manifest;
         self.by_key.insert((key.clone(), prefix.to_owned()), id);
+        if shared {
+            self.identity.record(key.clone(), id);
+        }
         self.modules.push(LoadedModule {
             path: target,
             key,

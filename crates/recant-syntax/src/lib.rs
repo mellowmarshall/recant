@@ -93,6 +93,7 @@ pub mod host_layout;
 mod host_layout_records;
 mod if_exit;
 mod imports;
+mod imports_identity;
 mod imports_load;
 mod imports_path;
 mod imports_payloads;

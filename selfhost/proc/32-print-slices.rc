@@ -1,0 +1,37 @@
+procedure wlen1
+  ob ^= 108;
+  call putb;
+  ob ^= 101;
+  call putb;
+  ob ^= 110;
+  call putb;
+  ob ^= 40;
+  call putb
+
+procedure wrange
+  apt ^= nt[zpc];
+  ape ^= tc[apt];
+  from apw == 0 do
+    skip
+  loop
+    burn ape;
+    apt += 1;
+    ape ^= tc[apt];
+    apw += 1
+  until ape == T_LB;
+  burn ape;
+  burn apw;
+  from apw == 0 do
+    ape ^= tc[apt];
+    apl += ape == T_LB;
+    apl -= ape == T_RB;
+    burn ape;
+    pt ^= apt;
+    call puttok;
+    apt += 1;
+    apw += 1
+  loop
+    skip
+  until apl == 0;
+  burn apw;
+  burn apt

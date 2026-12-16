@@ -224,6 +224,7 @@ mod selfhost_modern;
 mod selfhost_params;
 mod selfhost_records;
 mod selfhost_recursion;
+mod selfhost_slices;
 mod selfhost_types;
 mod selfhost_wide;
 mod selfhost_wide_loops;

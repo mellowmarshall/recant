@@ -1,0 +1,333 @@
+//! INT8 quantized matrix multiply (GEMM) with TFLite's fixed-point
+//! requantization and zero erasure, bit-exact with `recant_workloads::quant`
+//! and `recant_workloads::qgemm`. A is `M x K` (activations, zero point
+//! `Z_a`), W is `N x K` (one row per output channel, zero point `Z_w`), the
+//! bias has `N` int32 entries, and the output C is `M x N`, all row-major:
+//! `acc[i][j] = bias[j] + sum (A[i][k] - Z_a) (W[j][k] - Z_w)` over `k < K`,
+//! exact, and `C[i][j] = clamp(MBQM(acc[i][j], m_j, shift_j) + Z_out,
+//! act_min, act_max)`. MBQM is TFLite's `MultiplyByQuantizedMultiplier`:
+//! `RoundingDivideByPOT(SaturatingRoundingDoublingHighMul(x 2^l, m), r)`
+//! with `l = max(shift, 0)` and `r = max(-shift, 0)`, two roundings as in
+//! the reference.
+//!
+//! Every int8 value (an element of A, W or C, a zero point and an
+//! activation limit) is a sign-extended `i32` word in `-128..=127`, as the
+//! `i8` of the reference widened; an input word outside it stops with
+//! SAssert. The
+//! multiplier `m` (a Q31 significand) and the shift of each channel are
+//! integer inputs: `recant_workloads::quant::quantize_multiplier` makes them
+//! from a real multiplier on `f64` with `frexp`, and stays in Rust, because
+//! Recant has no floating point.
+//!
+//! The high multiply has no division: with `ab = a b` exact in 64 bits, the
+//! reference is `(ab + 2^30) / 2^31` truncated toward zero for `ab >= 0` and
+//! `(ab + 1 - 2^30) / 2^31` truncated toward zero for `ab < 0`. For
+//! `ab < 0` the dividend is negative, so the truncation is the ceiling, and
+//! `ceil(n / 2^31) = floor((n + 2^31 - 1) / 2^31)` gives
+//! `floor((ab + 2^30) / 2^31)` again. Thus both are `(ab + 2^30) >>$ 31`,
+//! for every pair but `a = b = -2^31`, which saturates to `2^31 - 1`.
+//!
+//! The contract stops of the reference are SAssert stops, in both
+//! directions: a shift outside `-31..=31`, `act_min > act_max` and an int8
+//! word outside `-128..=127` stop before a word changes; `x 2^l` outside
+//! `i32` and an accumulator outside `i32` stop at that element, after the
+//! elements before it. Each procedure keeps its inputs and adds its result
+//! into a zero output, so it erases nothing; `recant` returns the output to
+//! zero. `qgemm` is per-channel requantization (one multiplier and shift
+//! for each output column); `qgemm_per_tensor` is one for all columns.
+edition "2027"
+
+/// Reference `quant::saturating_rounding_doubling_high_mul` as the
+/// reference writes it, with a signed division that truncates toward zero.
+const fn qgemm_srdhm_ref(a: i32, b: i32) -> i32 {
+  if a == i32::MIN && b == i32::MIN {
+    i32::MAX
+  } else {
+    let ab = (a as i64) * (b as i64)
+    let mut nudge: i64 = 1073741824
+    if ab <$ 0 {
+      nudge = (1 as i64) - 1073741824
+    }
+    ((ab + nudge) /$ 2147483648) as i32
+  }
+}
+
+/// Reference `quant::rounding_divide_by_pot`: `x / 2^e`, ties away from
+/// zero, for `0 <= e <= 31`.
+const fn qgemm_rdbp_ref(x: i32, e: i32) -> i32 {
+  assert e >=$ 0 && e <=$ 31, "exponent out of range"
+  let mask = (((1 as i64) << (e as u32)) - 1) as i32
+  let rem = x & mask
+  let mut thr = mask >>$ 1
+  if x <$ 0 {
+    thr = thr + 1
+  }
+  let mut q = x >>$ (e as u32)
+  if rem >$ thr {
+    q = q + 1
+  }
+  q
+}
+
+/// Reference `quant::multiply_by_quantized_multiplier`.
+const fn qgemm_mbqm_ref(x: i32, mult: i32, shift: i32) -> i32 {
+  assert shift >=$ -31 && shift <=$ 31, "shift out of range"
+  let left = shift.max(0)
+  let right = (0 - shift).max(0)
+  let s = (x as i64) << (left as u32)
+  assert ((s as i32) as i64) == s, "x 2^shift overflows i32"
+  qgemm_rdbp_ref(qgemm_srdhm_ref(s as i32, mult), right)
+}
+
+/// Reference `quant::requantize` with the output zero point `zout` and the
+/// activation clamp `lo..=hi`.
+const fn qgemm_requantize_ref(acc: i32, mult: i32, shift: i32, zout: i32, lo: i32, hi: i32) -> i32 {
+  assert lo <=$ hi, "act_min > act_max"
+  let v = (qgemm_mbqm_ref(acc, mult, shift) as i64) + (zout as i64)
+  if v <$ (lo as i64) {
+    lo
+  } else if v >$ (hi as i64) {
+    hi
+  } else {
+    v as i32
+  }
+}
+
+/// Reference `qgemm::qgemm` with per-channel multipliers `mult` and shifts
+/// `sh`, and `z = [Z_a, Z_w, Z_out, act_min, act_max]`.
+const fn qgemm_ref<const M: u32, const K: u32, const N: u32>(a: [i32; (M * K)], w: [i32; (N * K)], bias: [i32; N], mult: [i32; N], sh: [i32; N], z: [i32; 5]) -> [i32; (M * N)] {
+  let mut c: [i32; (M * N)] = [0; (M * N)]
+  for i in 0..M {
+    for j in 0..N {
+      let mut acc: i64 = bias[j] as i64
+      for k in 0..K {
+        acc = acc + (((a[i * K + k] - z[0]) * (w[j * K + k] - z[1])) as i64)
+      }
+      assert ((acc as i32) as i64) == acc, "accumulator overflows int32"
+      c[i * N + j] = qgemm_requantize_ref(acc as i32, mult[j], sh[j], z[2], z[3], z[4])
+    }
+  }
+  c
+}
+
+const assert qgemm_srdhm_ref(i32::MIN, i32::MIN) == i32::MAX
+const assert qgemm_srdhm_ref(1073741824, 1) == 1 && qgemm_srdhm_ref(-1073741824, 1) == 0
+const assert qgemm_srdhm_ref(-1073741825, 1) == -1 && qgemm_srdhm_ref(2147483647, -1) == -1
+const assert qgemm_rdbp_ref(5, 1) == 3 && qgemm_rdbp_ref(-5, 1) == -3 && qgemm_rdbp_ref(-4, 1) == -2
+const assert qgemm_rdbp_ref(i32::MIN, 31) == -1 && qgemm_rdbp_ref(i32::MAX, 31) == 1
+const assert qgemm_mbqm_ref(1000, 1073741824, 0) == 500 && qgemm_mbqm_ref(1000, 1073741824, -3) == 63
+const assert qgemm_mbqm_ref(3, 1073741824, 2) == 6
+const assert qgemm_requantize_ref(1000, 1073741824, -3, 10, 10, 127) == 73
+const assert qgemm_requantize_ref(-100000, 1073741824, 0, 0, -128, 127) == -128
+const assert qgemm_ref::<1, 2, 1>([3, -4], [2, 5], [7], [1073741824], [0], [1, 0, 0, -128, 127]) == [-7]
+
+/// The zero points and the activation clamp of one layer: `za` of A, `zw` of
+/// W, `zout` of C, and `act_min <= act_max`. Each is an int8 word.
+struct QgemmParams { za: i32, zw: i32, zout: i32, act_min: i32, act_max: i32 }
+
+/// Stop with SAssert unless every word of `v` is an int8 value
+/// (`-128..=127`). It changes nothing, so it runs the same in both
+/// directions.
+#[budget(erased_bits <= 0)]
+fn qgemm_check_i8<const L: u32>(v: &[i32; L]) {
+  for i in 0..L {
+    assert ((v[i] + 128) as u32) < 256
+  }
+}
+
+/// Stop with SAssert unless every word of `p` is an int8 value and
+/// `p.act_min <= p.act_max`. It changes nothing.
+#[budget(erased_bits <= 0)]
+fn qgemm_check_params(p: &QgemmParams) {
+  assert (((p.za + 128) as u32) | ((p.zw + 128) as u32) | ((p.zout + 128) as u32) | ((p.act_min + 128) as u32) | ((p.act_max + 128) as u32)) < 256
+  assert p.act_min <=$ p.act_max
+}
+
+/// Stop with SAssert unless `-31 <= shift <= 31` and `x 2^max(shift, 0)` is
+/// an `i32`, the contract of `multiply_by_quantized_multiplier`. It changes
+/// nothing; the overflow test uses a left shift of 0 when the shift is out
+/// of range, so the two tests can run in either order.
+#[budget(erased_bits <= 0)]
+fn qgemm_check_shift(x: &i32, shift: &i32) {
+  with {
+    let left: u32 = 0
+    if shift >$ 0 && shift <=$ 31 {
+      left += shift as u32
+    }
+    let s: i64 = (x as i64) << left
+  } do {
+    assert ((shift + 31) as u32) <= 62
+    assert ((s as i32) as i64) == s
+  }
+}
+
+/// Add `SaturatingRoundingDoublingHighMul(a, b)` to `r`: `(a b + 2^30) >>$
+/// 31` with `a b` exact in 64 bits, and `2^31 - 1` for `a = b = -2^31`
+/// (module docs), with no division. `recant` subtracts it.
+#[budget(erased_bits <= 0)]
+fn qgemm_srdhm(a: &i32, b: &i32, r: &mut i32) {
+  with {
+    let p: i64 = (a as i64) * (b as i64) + 1073741824
+    let sat: bool = (a as u32) == 0x80000000 && (b as u32) == 0x80000000
+  } do {
+    if sat {
+      r += 2147483647
+    } else {
+      r += (p >>$ 31) as i32
+    }
+  }
+}
+
+/// Add `RoundingDivideByPOT(x, e)` to `r`: `x / 2^e` rounded to nearest,
+/// ties away from zero, as `(x >>$ e) + [x & mask > (mask >>$ 1) + [x <
+/// 0]]` with `mask = 2^e - 1`. Requires `0 <= e <= 31` (SAssert otherwise,
+/// in both directions). `recant` subtracts it.
+#[budget(erased_bits <= 0)]
+fn qgemm_rdbp(x: &i32, e: &i32, r: &mut i32) {
+  assert (e as u32) <= 31
+  with {
+    let mask: i32 = ((1 << (e as u32)) - 1) as i32
+    let rem: i32 = x & mask
+    let thr: i32 = mask >>$ 1
+    if x <$ 0 {
+      thr += 1
+    }
+    let q: i32 = x >>$ (e as u32)
+  } do {
+    if rem >$ thr {
+      r += q + 1
+    } else {
+      r += q
+    }
+  }
+  assert (e as u32) <= 31
+}
+
+/// Add `MultiplyByQuantizedMultiplier(x, mult, shift)` to `r`: the high
+/// multiply of `x 2^l` by `mult`, then the rounding right shift
+/// (module docs). Requires the contract of `qgemm_check_shift` (SAssert
+/// otherwise, in both directions). `recant` subtracts it.
+#[budget(erased_bits <= 0)]
+fn qgemm_mbqm(x: &i32, mult: &i32, shift: &i32, r: &mut i32) {
+  cant qgemm_check_shift(x, shift)
+  with {
+    let left: u32 = 0
+    let right: i32 = 0
+    if shift >$ 0 {
+      left += shift as u32
+    } else {
+      right -= shift
+    }
+    let s: i32 = x << left
+    let h: i32 = 0
+    cant qgemm_srdhm(&s, mult, &mut h)
+  } do {
+    cant qgemm_rdbp(&h, &right, r)
+  }
+  cant qgemm_check_shift(x, shift)
+}
+
+/// Add `requantize(acc)` to `out`: `MBQM(acc, mult, shift) + zout` in 64
+/// bits, clamped to `act_min..=act_max`. Requires the contract of
+/// `qgemm_check_shift` and of `qgemm_check_params` (SAssert otherwise, in
+/// both directions). `recant` subtracts it.
+#[budget(erased_bits <= 0)]
+fn qgemm_requantize(acc: &i32, mult: &i32, shift: &i32, p: &QgemmParams, out: &mut i32) {
+  cant qgemm_check_params(p)
+  with {
+    let v: i32 = 0
+    cant qgemm_mbqm(acc, mult, shift, &mut v)
+    let s: i64 = (v as i64) + (p.zout as i64)
+    let lo: bool = s <$ (p.act_min as i64)
+    let hi: bool = s >$ (p.act_max as i64)
+  } do {
+    if lo {
+      out += p.act_min
+    } else if hi {
+      out += p.act_max
+    } else {
+      out += s as i32
+    }
+  }
+  cant qgemm_check_params(p)
+}
+
+/// Add the exact accumulators of `qgemm::accumulate` to `acc`:
+/// `acc[i N + j] += bias[j] + sum (a[i K + k] - za) (w[j K + k] - zw)` over
+/// `k < K`, each sum exact in 64 bits. Requires every element of `a` and `w`
+/// and the words of `p` to be int8 values with `act_min <= act_max` (SAssert
+/// otherwise, in both directions before a word changes), and every sum to
+/// be an `i32` (SAssert otherwise, in both directions, at that sum). The
+/// inputs are kept; `recant` subtracts the sums.
+#[budget(erased_bits <= 0)]
+fn qgemm_accumulate<const M: u32, const K: u32, const N: u32>(a: &[i32; (M * K)], w: &[i32; (N * K)], bias: &[i32; N], p: &QgemmParams, acc: &mut [i32; (M * N)]) {
+  cant qgemm_check_params(p)
+  cant qgemm_check_i8::<(M * K)>(a)
+  cant qgemm_check_i8::<(N * K)>(w)
+  for i in 0..M {
+    for j in 0..N {
+      with {
+        let s: i64 = bias[j] as i64
+        for k in 0..K {
+          s += ((a[(i as u32) * K + (k as u32)] - p.za) * (w[(j as u32) * K + (k as u32)] - p.zw)) as i64
+        }
+        assert ((s as i32) as i64) == s
+      } do {
+        acc[(i as u32) * N + (j as u32)] += s as i32
+      }
+    }
+  }
+  cant qgemm_check_i8::<(N * K)>(w)
+  cant qgemm_check_i8::<(M * K)>(a)
+  cant qgemm_check_params(p)
+}
+
+/// Stop with SAssert unless every shift of `shift` is in `-31..=31`. It
+/// changes nothing.
+#[budget(erased_bits <= 0)]
+fn qgemm_check_shifts<const N: u32>(shift: &[i32; N]) {
+  for j in 0..N {
+    assert ((shift[j] + 31) as u32) <= 62
+  }
+}
+
+/// Add `qgemm::qgemm` with per-channel requantization to `c`: output column
+/// `j` uses the multiplier `mult[j]` and the shift `shift[j]`. The accumulators
+/// of `qgemm_accumulate` are made in a zero work array in a `with` setup,
+/// requantized into `c` and emptied again, so no bit is erased. Requires the
+/// contracts of `qgemm_accumulate` and of `qgemm_check_shift` for each
+/// accumulator (SAssert otherwise, in both directions). The inputs are kept;
+/// `recant` subtracts the output.
+#[budget(erased_bits <= 0)]
+fn qgemm<const M: u32, const K: u32, const N: u32>(a: &[i32; (M * K)], w: &[i32; (N * K)], bias: &[i32; N], mult: &[i32; N], shift: &[i32; N], p: &QgemmParams, c: &mut [i32; (M * N)]) {
+  cant qgemm_check_shifts::<N>(shift)
+  with {
+    let acc: [i32; (M * N)]
+    cant qgemm_accumulate::<M, K, N>(a, w, bias, p, &mut acc)
+  } do {
+    for i in 0..M {
+      for j in 0..N {
+        cant qgemm_requantize(&acc[(i as u32) * N + (j as u32)], &mult[j], &shift[j], p, &mut c[(i as u32) * N + (j as u32)])
+      }
+    }
+  }
+  cant qgemm_check_shifts::<N>(shift)
+}
+
+/// Add `qgemm::qgemm` with per-tensor requantization to `c`: every column
+/// uses the multiplier `mult` and the shift `shift`. It copies them into
+/// zero per-channel arrays in a `with` setup and runs `qgemm`, with its
+/// requirements. The inputs are kept; `recant` subtracts the output.
+#[budget(erased_bits <= 0)]
+fn qgemm_per_tensor<const M: u32, const K: u32, const N: u32>(a: &[i32; (M * K)], w: &[i32; (N * K)], bias: &[i32; N], mult: &i32, shift: &i32, p: &QgemmParams, c: &mut [i32; (M * N)]) {
+  with {
+    let ms: [i32; N]
+    let ss: [i32; N]
+    for j in 0..N {
+      ms[j] += mult
+      ss[j] += shift
+    }
+  } do {
+    cant qgemm::<M, K, N>(a, w, bias, &ms, &ss, p, c)
+  }
+}

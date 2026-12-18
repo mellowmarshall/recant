@@ -1,21 +1,25 @@
 //! The two forms of `recant profile --core` ([`crate::profile_core`]
 //! defines every part): a report for people, and JSON (`--json`). This is
-//! the one statement of the JSON schema, `recant-core-ledger/2` (2:
-//! `"omitted"` and `"assumed"`, #2061). Energies are joules and loads
-//! farads, in exponent form; a RANGE is the low and the high end. Both
-//! forms state the set's `omitted` line and every [I] input of the set
-//! with its source (`recant_energy::set_assumed`): at a corner set these
-//! say which inputs are TT 25 °C values.
+//! the one statement of the JSON schema, `recant-core-ledger/3` (2:
+//! `"omitted"` and `"assumed"`, #2061; 3: `"measured_front_assumed"` and
+//! per-row `"measured"` for the #419 SPICE-measured front end on TT 25 °C
+//! picks, #2235). Energies are joules and loads farads, in exponent form;
+//! a RANGE is the low and the high end. Both forms state the set's
+//! `omitted` line and every [I] input of the set with its source
+//! (`recant_energy::set_assumed`): at a corner set these say which inputs
+//! are TT 25 °C values.
 //!
 //! ```text
 //! {
-//!   "schema": "recant-core-ledger/2",
+//!   "schema": "recant-core-ledger/3",
 //!   "file": STRING, "lift": STRING | null, "opt": OPT | null,
 //!   "set": STRING, "label": STRING,      the stage-2 set and its label
 //!   "params": STRING, "hz": NUMBER,      the set's file and its clock pick
 //!   "omitted": STRING | null,            the set's omitted line
 //!   "assumed": [ { "name": STRING, "source": STRING }, ... ],
 //!                                        every [I] input of the set
+//!   "measured_front_assumed": [ { "name": STRING, "source": STRING }, ... ],
+//!                                        #419 front-end assumptions on TT 25 °C picks; [] on corner sets
 //!   "shape": { "ex": N, "mem": N, "threads": N, "depth": N },
 //!   "rmir": { "outcome": STRING,         the R-MIR run's, as `recant run` prints it
 //!             "stopped": STOPPED | null }, why it stopped (crate::profile_json's STOPPED)
@@ -43,17 +47,24 @@
 //!         "by_class": { UNIT: RANGE, ..., "idle": RANGE },
 //!         "apart": { "if": RANGE, "mem": RANGE, "rom": RANGE, "banks": RANGE,
 //!                    "erased": RANGE },
-//!         "stopped": { "stops": RANGE, "cycles": RANGE, "breakeven": RANGE } | null }
+//!         "stopped": { "stops": RANGE, "cycles": RANGE, "breakeven": RANGE } | null,
+//!         "measured": { "core": RANGE, "added": RANGE,
+//!                       "lines": { "id": RANGE, "eq": RANGE, "pc_add": RANGE,
+//!                                  "decoders": RANGE, "thread_select": RANGE,
+//!                                  "columns": RANGE, "reads": RANGE, "sense": RANGE,
+//!                                  "ring_delta": RANGE, "control": RANGE,
+//!                                  "lane2": RANGE, "lane2_proxy": RANGE } } | null }
 //! UNIT = "add" | "logic" | "shift" | "mul" | "move" | "control"
 //! OPT, STOPPED = crate::profile_json's; TAG = crate::profile_energy's
 //! ```
 
-use crate::profile_core::{CoreLedger, Row, apart, by_stage, outcome};
+use crate::profile_core::{CoreLedger, Row, apart, by_stage, measured_lines, outcome};
+use recant_core_model::report_front::MEASURED_FRONT_ASSUMPTIONS;
 use recant_energy::Base;
 use recant_energy::calibrate::Pair;
 use recant_syntax::render::string;
 
-pub(crate) const SCHEMA: &str = "recant-core-ledger/2";
+pub(crate) const SCHEMA: &str = "recant-core-ledger/3";
 
 const GRANULARITY: &str =
     "word: 32 bits a word erased, an upper bound when a word holds fewer live bits";
@@ -84,8 +95,16 @@ fn row(c: &CoreLedger, r: &Row) -> String {
             hi.breakeven
         )
     });
+    let measured = r.measured.as_ref().map_or("null".to_owned(), |m| {
+        format!(
+            "{{\"core\":{},\"added\":{},\"lines\":{}}}",
+            range(m.core()),
+            range(m.front.added()),
+            object(&measured_lines(&m.front), |x| range(*x)),
+        )
+    });
     format!(
-        "{{\"hold\":{},\"eta\":{},\"core\":{},\"restated\":{},\"by_stage\":{},\"by_class\":{},\"apart\":{},\"stopped\":{stopped}}}",
+        "{{\"hold\":{},\"eta\":{},\"core\":{},\"restated\":{},\"by_stage\":{},\"by_class\":{},\"apart\":{},\"stopped\":{stopped},\"measured\":{measured}}}",
         string(r.hold),
         r.eta,
         range(l.core()),
@@ -110,6 +129,23 @@ fn assumed(c: &CoreLedger) -> String {
     format!("[{}]", notes.join(","))
 }
 
+fn measured_front_assumed(c: &CoreLedger) -> String {
+    if c.set.front.is_none() {
+        return "[]".to_owned();
+    }
+    let notes: Vec<String> = MEASURED_FRONT_ASSUMPTIONS
+        .iter()
+        .map(|(name, source)| {
+            format!(
+                "{{\"name\":{},\"source\":{}}}",
+                string(name),
+                string(source)
+            )
+        })
+        .collect();
+    format!("[{}]", notes.join(","))
+}
+
 fn base(b: Base) -> &'static str {
     match b {
         Base::Rev => "rev",
@@ -117,15 +153,15 @@ fn base(b: Base) -> &'static str {
     }
 }
 
-pub(crate) fn json(c: &CoreLedger) -> String {
+pub(crate) fn json(c: &CoreLedger, rows: &[Row]) -> String {
     let (p, e, b, t) = (&c.profile, &c.run.events, &c.run.bits, &c.tank);
     let s = &c.timing;
     let passes = c.passes();
     let k = &c.set.burn.k;
-    let rows: Vec<String> = c.rows().iter().map(|r| row(c, r)).collect();
+    let rows: Vec<String> = rows.iter().map(|r| row(c, r)).collect();
     let released: u64 = e.released_intervals().sum();
     format!(
-        "{{\"schema\":{},\"file\":{},\"lift\":{},\"opt\":{},\n\"set\":{},\"label\":{},\"params\":{},\"hz\":{},\n\"omitted\":{},\"assumed\":{},\n\"shape\":{{\"ex\":{},\"mem\":{},\"threads\":{},\"depth\":{}}},\n\"rmir\":{{\"outcome\":{},\"stopped\":{}}},\"pisa\":{{\"outcome\":{}}},\n\"cycles\":{},\"retired\":{},\"lockstep\":{},\n\"events\":{{\"fetches\":{},\"decodes\":{},\"mem_accesses\":{},\"rom_reads\":{},\"id_reads\":{},\"wb_uncomputes\":{},\"rf_writes\":{},\"live_contexts\":{},\"released\":{released}}},\n\"passes\":{},\n\"bits\":{{\"latches\":{},\"context\":{},\"contexts\":{},\"mem\":{},\"imem\":{}}},\n\"erased\":{{\"words\":{},\"bits\":{},\"granularity\":{},\"burns\":{},\"class\":{{\"base\":{},\"k\":[{},{}],\"tag\":{}}}}},\n\"tank\":{{\"label\":{},\"cycles\":{},\"peak_f\":{:e},\"mean_f\":{:e},\"peak_to_mean\":{},\"active_peak_f\":{:e},\"ballast_bits\":{},\"enable_j\":{:e}}},\n\"ledgers\":[\n{}]}}\n",
+        "{{\"schema\":{},\"file\":{},\"lift\":{},\"opt\":{},\n\"set\":{},\"label\":{},\"params\":{},\"hz\":{},\n\"omitted\":{},\"assumed\":{},\"measured_front_assumed\":{},\n\"shape\":{{\"ex\":{},\"mem\":{},\"threads\":{},\"depth\":{}}},\n\"rmir\":{{\"outcome\":{},\"stopped\":{}}},\"pisa\":{{\"outcome\":{}}},\n\"cycles\":{},\"retired\":{},\"lockstep\":{},\n\"events\":{{\"fetches\":{},\"decodes\":{},\"mem_accesses\":{},\"rom_reads\":{},\"id_reads\":{},\"wb_uncomputes\":{},\"rf_writes\":{},\"live_contexts\":{},\"released\":{released}}},\n\"passes\":{},\n\"bits\":{{\"latches\":{},\"context\":{},\"contexts\":{},\"mem\":{},\"imem\":{}}},\n\"erased\":{{\"words\":{},\"bits\":{},\"granularity\":{},\"burns\":{},\"class\":{{\"base\":{},\"k\":[{},{}],\"tag\":{}}}}},\n\"tank\":{{\"label\":{},\"cycles\":{},\"peak_f\":{:e},\"mean_f\":{:e},\"peak_to_mean\":{},\"active_peak_f\":{:e},\"ballast_bits\":{},\"enable_j\":{:e}}},\n\"ledgers\":[\n{}]}}\n",
         string(SCHEMA),
         string(&p.file),
         p.lift.as_deref().map_or("null".to_owned(), string),
@@ -141,6 +177,7 @@ pub(crate) fn json(c: &CoreLedger) -> String {
             .as_deref()
             .map_or("null".to_owned(), string),
         assumed(c),
+        measured_front_assumed(c),
         s.ex,
         s.mem,
         s.threads,
@@ -199,7 +236,7 @@ fn line(items: &[(&str, Pair)]) -> String {
     parts.join(", ")
 }
 
-pub(crate) fn table(c: &CoreLedger) -> String {
+pub(crate) fn table(c: &CoreLedger, rows: &[Row]) -> String {
     let (e, b, t, s) = (&c.run.events, &c.run.bits, &c.tank, &c.timing);
     let set = &c.set.prices;
     let mut o = format!(
@@ -220,6 +257,14 @@ pub(crate) fn table(c: &CoreLedger) -> String {
     o += "[I] inputs of the set:\n";
     for (name, source) in recant_energy::set_assumed(&set.params) {
         o += &format!("  {name:<22} [I]  {source}\n");
+    }
+    if c.set.front.is_some() {
+        o += "measured front end (#419, TT 25 °C) assumptions:\n";
+        for (name, source) in MEASURED_FRONT_ASSUMPTIONS {
+            o += &format!("  {name:<22} {source}\n");
+        }
+    } else {
+        o += "measured front end (#419): unavailable at this corner (lal2_front.tsv covers TT 25 °C only)\n";
     }
     let (rmir, pisa) = (&c.profile.rmir, &c.profile.pisa);
     o += &format!("R-MIR outcome: {}", outcome(rmir));
@@ -262,19 +307,40 @@ pub(crate) fn table(c: &CoreLedger) -> String {
         t.enable_j * 1e12
     );
     o += "energy in pJ, low..high:\n";
-    for r in c.rows() {
+    for r in rows {
         let l = &r.ledger;
         let classes = c.by_class(r.eta);
+        let head = match &r.measured {
+            Some(m) => format!(
+                "{}, eta {}: core {}, restated {}, measured #419 {}\n",
+                r.text,
+                r.eta,
+                pj(l.core()),
+                pj(l.core_restated()),
+                pj(m.core()),
+            ),
+            None => format!(
+                "{}, eta {}: core {}, restated {}\n",
+                r.text,
+                r.eta,
+                pj(l.core()),
+                pj(l.core_restated()),
+            ),
+        };
+        o += &head;
         o += &format!(
-            "{}, eta {}: core {}, restated {}\n  by stage: {}\n  by class: {}\n  apart: {}\n",
-            r.text,
-            r.eta,
-            pj(l.core()),
-            pj(l.core_restated()),
+            "  by stage: {}\n  by class: {}\n  apart: {}\n",
             line(&by_stage(l)),
             line(&classes),
-            line(&apart(c, &r)),
+            line(&apart(c, r)),
         );
+        if let Some(m) = &r.measured {
+            o += &format!(
+                "  measured front (#419): added {}, {}\n",
+                pj(m.front.added()),
+                line(&measured_lines(&m.front)),
+            );
+        }
         if let Some((lo, hi)) = l.stopped {
             o += &format!(
                 "  stopped: {}..{} intervals, {}..{} context-cycles, break-even {:.0}..{:.0} cycles\n",

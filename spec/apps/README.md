@@ -555,3 +555,92 @@ Before the forward-work forms, the tick was 9,208,391 cycles: 0.92 s at 10 MHz, 
 | Swap the next states into place | `main` | 0 |
 
 `recant cost` gives 0 erased bits for every procedure except `main`. A `burn` of a record place burns each word of the record in declaration order (#2192), so `main` burns `pred_work`, `upd_work` and `upd_post` directly after `tick`. All burns come after the commit: the previous filter state (4 words), the previous covariance (16 values of 64 bits), the four previous controller states (4 values of 128 bits), the input (4 words), the update status and kind (2 words), the predicted state, covariance and status (37 words) and the forward work (2,043 words: `pred_work` 467, `upd_work` 968, `upd_post` 608), 2,138 words of 32 bits in all. A new state cannot compute the previous state again, so the previous state must go. The forward work can be uncomputed, but its burn costs less than its uncompute run. The core counts 32 bits for each word that it erases, and a word that holds 0 erases nothing: in the tick above, 916 words are not zero (29,312 bits), most of them in the forward work. A later tick erases more, up to the 68,416 bits of `BURN`: its controller states are not zero, and more words of the filter state, the covariance and the forward work are not zero. The next tick needs zero `fix`, `goal`, `pred_x`, `pred_p`, `pred_st`, `pred_work`, `upd_work`, `upd_post`, `next_x`, `next_p`, `next_ctl` and `upd`: if a `fix` or `goal` word is not zero, the tick stops with SAssert at `delocal w = 0` in `read_tick`, where it reads that word. Everything between the two horizons erases nothing.
+
+## `vibration_monitor.rc`: structural vibration monitor, App 3 (#48, #2201)
+
+App 3 (`infra_vibration_anomaly`) was a Rust engine report only (`crates/recant-engine/src/apps_vib.rs`). This is the same inference in Recant: a Q15 FIR front end on a window of vibration samples, and the fixed INT8 anomaly classifier `recant_workloads::qcnn::Cnn::fixed()` on a 16 x 16 x 1 input. As in the report, the FIR does not feed the classifier. One run of `main` is one inference:
+
+1. `read_input` reads `NS = 64` Q15 samples, then the `PIX = 256` int8 pixels of the input in NHWC order, through `in_exch`. A sample outside `-32768..=32767`, a pixel outside `-128..=127` or a nonzero target word stops the inference with SAssert.
+2. `front` filters the samples with `std/fir_q15.rc` `fir_q15::<64, 16>` and the 16 taps of the report (Baseline A's symmetric low-pass) into `filtered`, bit-exact with `recant_workloads::fir::filter`.
+3. The classifier runs its layers in order, each one its own procedure, and keeps each output in the store, as `Cnn::trace` does:
+
+| Layer | Procedure | Output | Zero point | Work |
+|---|---|---|---|---|
+| conv1 | `conv1` | 16 x 16 x 4 (`conv1_out`) | -20 | 4 filters of 3 x 3 x 1, stride 1, padding 1 on each side, ReLU; 32 blocks of `R1 = 8` positions |
+| pool1 | `pool1` | 8 x 8 x 4 (`pool1_out`) | -20 | 2 x 2 max pooling |
+| conv2 | `conv2` | 4 x 4 x 8 (`conv2_out`) | -15 | 8 filters of 3 x 3 x 4, stride 2, padding 1 at the bottom and the right, ReLU; 8 blocks of `R2 = 2` positions |
+| pool2 | `pool2` | 2 x 2 x 8 (`pool2_out`) | -15 | 2 x 2 max pooling |
+| fc | `fc` | 4 logits (`logits`) | 3 | the 32 words of `pool2_out` in NHWC order are the one row of A; 4 x 32 weights, one multiplier for all, no activation |
+
+4. `send` commits the 4 logits, each a sign-extended int8 word, through `out_commit`.
+
+A convolution is `std/qconv.rc` im2col with the input zero point as the pad value, then `std/qgemm.rc` `qgemm` with per-channel requantization. ReLU is the clamp from the output zero point to 127. Each convolution pads its input once (`conv1_pad`, `conv2_pad`, in the setup of a `with`), then runs blocks of positions of one output row (`conv1_block`, `conv2_block`): `qconv_im2col_rows` copies the rows of the block, and `qgemm` adds the block's outputs to a zero local array that holds the block's output words of the layer, swapped in before and swapped back after. A block is less than 2 million PISA-T steps. The weights and biases are `const` tables from the integer formulas of `qcnn` (`w_L[i] = ((37 i + 11 L) mod 251) - 125`, `b_L[o] = (((97 o + 13 L) mod 201) - 100) 20`). The multipliers and shifts are the values that `quant::Requant::per_channel` gives from the float scales of `qcnn`, as constants, because Recant has no floating point.
+
+| Input word | Contents |
+|---|---|
+| 0 to 63 | samples, Q15, sign-extended |
+| 64 to 319 | pixels, int8, sign-extended, NHWC (row-major) |
+
+| Output word | Contents |
+|---|---|
+| 0 to 3 | logits, int8, sign-extended |
+
+Every procedure erases nothing, and `main` does not uncompute the inference: that would run it again. After a run, the store holds the input, the filtered window and each layer's output. The next inference needs these words zero: a nonzero input word stops `read_input` with SAssert.
+
+### Run it
+
+One inference is about 42 million PISA-T steps, so the tests do not run it whole. Each test runs one layer, one block of a convolution, the FIR or one I/O procedure, in a program that is the app's source with `main` replaced by that one call, with `--steps 2000000`. The input of each layer is the output of the layer before it in `Cnn::trace` (the first one's is `qcnn::input()`), and its output must equal the trace's, word for word, on R-MIR and PISA-T, forward and back. The blocks of a convolution are those of its layer procedure, and together they cover each output position once. `main` calls the layers in order on the globals that the tests check. Thus the inference equals `Cnn::fixed().forward`.
+
+```sh
+cargo test -p recant-cli --test cli -- app_vibration_monitor stdlib_qconv
+cargo test -p recant-cli --test cli -- --ignored tier2_app_vibration_monitor
+```
+
+Each `recant` call that compiles the app takes about a second or more, so the Tier 1 test checks the seams and the geometry of the calls in Rust and the format. The first Tier 2 test runs the 32 conv1 blocks, the 8 conv2 blocks, pool1, pool2 and fc, and fc again with `--opt` (about 30 s; a convolution block with `--opt` takes minutes, so it does not run). The second runs the FIR on the report's signal, `read_input` and `send`, and the stops of `read_input`. The third checks the weights, biases, multipliers, shifts, zero points and taps against `Cnn::fixed()` and the report, then docs, lint and the erased bits.
+
+### Ledger of one inference
+
+The ledger is the sum of 48 `recant profile --core` runs, each of 2 million PISA-T steps or less, on the data of the trace (10 MHz set, `stage2-10MHz`, CALIBRATED). Each part runs in a program that is the app's source with `main` changed to `if whole { <the app's main> } else { <the part> }`, with `whole` false. Thus the compiler lays out the variables and gives the registers for the whole app, as for one inference. This matters: the PISA-T steps of a procedure change with the program around it. Conv1 block `(4, 8)` takes 808,658 instructions in a program that runs only that block, and 934,855 in the app's program; the FIR takes 749,741 and 940,069. Each block is the run of the padding and the block less the run of the padding alone (the padding runs once in a layer). Every block was measured: the conv1 blocks take 934,815 to 934,909 instructions (a spread of 94), the conv2 blocks 1,072,409 to 1,072,477 (a spread of 68). So the ledger is an estimate of about ±1 %: a part's steps change with the code around its call. A conv2 block with its padding takes 1,512,189 instructions when `conv2` runs it in its loop, and 1,522,598 on the ledger's path, 0.7 % more. The loops of `conv1` and `conv2` around their blocks are not in a part.
+
+| Part | Runs | Instructions retired | Cycles |
+|---|---|---|---|
+| `read_input` (320 `in_exch`) | 1 | 69,590 | 347,956 |
+| FIR, `fir_q15::<64, 16>` | 1 | 940,069 | 4,700,351 |
+| conv1 padding and its undo | 1 | 489,425 | 2,447,131 |
+| conv1 blocks | 32 | 29,915,438 | 149,577,190 |
+| pool1 | 1 | 867,094 | 4,335,476 |
+| conv2 padding and its undo | 1 | 492,409 | 2,462,051 |
+| conv2 blocks | 8 | 8,579,520 | 42,897,600 |
+| pool2 | 1 | 127,045 | 635,231 |
+| fc, `qgemm_per_tensor::<1, 32, 4>` | 1 | 312,798 | 1,563,996 |
+| `send` (4 `out_commit`) | 1 | 1,614 | 8,076 |
+| **One inference** | 48 | **41,795,002** | **208,975,058** |
+
+| | 10 MHz | 1 MHz |
+|---|---|---|
+| PISA-T steps (with the final `HALT`) | 41,795,003 | 41,795,003 |
+| Cycles | 208,975,058 | 208,975,058 |
+| Time per inference | 20.9 s | 209 s |
+| Inferences per second, one context | 0.048 | 0.0048 |
+| η (`stage2-10MHz`) | 0.9455, 0.977, 0.9836 | not measured |
+| Core, all contexts held (µJ) | 1525.6..1659.6, 708.9..767.0, 537.7..579.9 | not measured |
+| Core, idle contexts stopped (µJ) | 559.2..620.4, 259.7..287.0, 196.9..217.2 | not measured |
+| Erased bits | 0 | 0 |
+
+The conv1 blocks are 72 % of the inference. The #2201 measurement estimated about 28 to 30 million steps from the kernel tiles alone; the measured sum is about 41.8 million (±1 %). A conv1 block of 8 positions costs 934,855 instructions, against 682,474 for two `qgemm::<4, 9, 4>` tiles in their own program: the block adds the im2col copy of its rows, the swaps of its outputs, the copies of the constant tables, and the larger program. The two poolings are about 1.0 million (estimated 0.39 million), and the larger program adds to the FIR and the padding.
+
+**One core does one inference in about 21 s at 10 MHz (about 3 per minute), and in about 3.5 minutes at 1 MHz.** This is not sufficient for the report's rate of one classification per second (`apps_vib::INFERENCE_HZ`, [I]): it is about 21 times too slow at 10 MHz. It is sufficient for a slow structural monitor that classifies once a minute or less often. The core has five contexts; if each runs its own inference, the limit is about 0.24 inferences per second at 10 MHz. That figure is an estimate; the profile measures one context.
+
+### Erased bits
+
+| Step | Procedure | Erased bits |
+|---|---|---|
+| Read the samples and the input | `read_input`, `in_exch` | 0 |
+| FIR | `front` | 0 |
+| Pad, blocks, undo the padding | `conv1`, `conv2` | 0 |
+| Pooling | `pool1`, `pool2` | 0 |
+| fc | `fc` | 0 |
+| Commit the logits | `send`, `out_commit` | 0 |
+| One inference | `main` | 0 |
+
+`recant cost` gives 0 erased bits for every procedure, `main` included, and every part of the ledger erases 0 words. The inference keeps every layer's output and the input in the store. To start the next inference, the device must clear these 1,828 words (64 + 256 input words, 64 filtered words, 1,024 + 256 + 128 + 32 layer words, 4 logits); a burn of them is at most 58,496 bits by the word count, and it is not in the ledger above.

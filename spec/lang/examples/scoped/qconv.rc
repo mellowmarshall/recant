@@ -1,0 +1,203 @@
+//! INT8 im2col with zero-point padding and 2 x 2 max pooling with zero
+//! erasure, bit-exact with `recant_workloads::qconv::im2col` and
+//! `recant_workloads::qconv::max_pool_2x2`. Tensors are NHWC: element
+//! `(b, y, x, c)` of a `B x H x W x C` tensor is word
+//! `((b H + y) W + x) C + c`. Every int8 value (an element and a zero
+//! point) is a sign-extended `i32` word in `-128..=127`, as the `i8` of the
+//! reference widened.
+//!
+//! The convolution geometry is `KH x KW` kernels, the strides `SH` and
+//! `SW`, and the padding `PT` (top), `PB` (bottom), `PL` (left) and `PR`
+//! (right). The padded input X~ is `B x PH x PW x C` with
+//! `PH = H + PT + PB` and `PW = W + PL + PR`: the input zero point `z`
+//! everywhere, the image copied in at `(PT, PL)`, so a padded tap is the
+//! real value 0. The output is `HO x WO` with `HO = (PH - KH) / SH + 1` and
+//! `WO = (PW - KW) / SW + 1`. The im2col matrix has one row for each output
+//! position `(b, y, x)` in NHWC order, `p = (b HO + y) WO + x`, and row `p`
+//! holds the `KH KW C` values `X~[b][y SH + i][x SW + j][c]` in `(i, j, c)`
+//! order: kernel row `i` is one contiguous slice of `KW C` words of X~.
+//! That row times the flattened OHWI filter row of a channel is the
+//! convolution sum, so `std/qgemm.rc` on the matrix gives the convolution.
+//!
+//! `qconv_pad` writes X~. `qconv_im2col` writes every row of the matrix
+//! from the input, with X~ in a `with` setup, as the reference does.
+//! `qconv_im2col_rows` writes `R` consecutive rows of one output row from
+//! X~, the positions `(b, oy, ox)` to `(b, oy, ox + R - 1)`: a caller that
+//! takes the matrix in blocks pads once and calls it for each block. The
+//! positions are given as coordinates, so no procedure divides.
+//!
+//! The contract stops are SAssert stops, in both directions, before a word
+//! changes: an int8 word of the input or the zero point out of range
+//! (`qconv_pad`, `qconv_im2col`, `qconv_max_pool_2x2`), and in
+//! `qconv_im2col_rows` a zero stride or a kernel larger than the padded
+//! input (the panics of the reference) and positions outside the output.
+//! In `qconv_im2col` the output length has these terms, so such a geometry
+//! is refused when the program is compiled. `qconv_im2col_rows` copies
+//! words of X~ and does not check their range: `qconv_pad` checked them,
+//! and `std/qgemm.rc` checks each word of its matrix again. Each procedure
+//! keeps its inputs and adds its result into a zero output, so it erases
+//! nothing; `recant` returns the output to zero.
+edition "2027"
+
+/// Stop with SAssert unless every word of `v` is an int8 value
+/// (`-128..=127`). It changes nothing, so it runs the same in both
+/// directions.
+#[budget(erased_bits <= 0)]
+fn qconv_check_i8<const L: u32>(v: &[i32; L]) {
+  for i in 0..L {
+    assert ((v[i] + 128) as u32) < 256
+  }
+}
+
+/// Stop with SAssert unless every word of `x` and the zero point `z` are
+/// int8 values. It changes nothing.
+#[budget(erased_bits <= 0)]
+fn qconv_check_input<const L: u32>(x: &[i32; L], z: &i32) {
+  assert ((z + 128) as u32) < 256
+  cant qconv_check_i8::<L>(x)
+}
+
+/// Add the padded input X~ of the `B x H x W x C` tensor `x` with the zero
+/// point `z` to the zero `pad` (module docs): `z` to every word, then
+/// `x - z` to the words of the image, so a padded position holds `z` and
+/// the others hold `x`. Requires every word of `x` and `z` to be an int8
+/// value (SAssert otherwise, in both directions, before a word changes).
+/// The inputs are kept; `recant` subtracts X~.
+#[budget(erased_bits <= 0)]
+fn qconv_pad<const B: u32, const H: u32, const W: u32, const C: u32, const PT: u32, const PB: u32, const PL: u32, const PR: u32>(x: &[i32; (B * H * W * C)], z: &i32, pad: &mut [i32; (B * (H + PT + PB) * (W + PL + PR) * C)]) {
+  cant qconv_check_input::<(B * H * W * C)>(x, z)
+  for k in 0..(B * (H + PT + PB) * (W + PL + PR) * C) {
+    pad[k] += z
+  }
+  for b in 0..B {
+    for y in 0..H {
+      with {
+        let at: u32 = (((b as u32) * (H + PT + PB) + (y as u32) + PT) * (W + PL + PR) + PL) * C
+        let src: u32 = ((b as u32) * H + (y as u32)) * (W * C)
+      } do {
+        for k in 0..(W * C) {
+          pad[at + (k as u32)] += x[src + (k as u32)] - z
+        }
+      }
+    }
+  }
+  cant qconv_check_input::<(B * H * W * C)>(x, z)
+}
+
+/// Add the im2col matrix of the `B x H x W x C` tensor `x` with the zero
+/// point `z` to the zero `cols`, bit-exact with `qconv::im2col`: X~ is made
+/// by `qconv_pad` in a `with` setup, and each row is copied from it, one
+/// contiguous kernel row of X~ at a time. Requires the contract of
+/// `qconv_pad` (SAssert otherwise, in both directions, before a word
+/// changes). The inputs are kept; `recant` subtracts the matrix.
+#[budget(erased_bits <= 0)]
+fn qconv_im2col<const B: u32, const H: u32, const W: u32, const C: u32, const KH: u32, const KW: u32, const SH: u32, const SW: u32, const PT: u32, const PB: u32, const PL: u32, const PR: u32>(x: &[i32; (B * H * W * C)], z: &i32, cols: &mut [i32; (B * ((H + PT + PB - KH) / SH + 1) * ((W + PL + PR - KW) / SW + 1) * KH * KW * C)]) {
+  with {
+    let pad: [i32; (B * (H + PT + PB) * (W + PL + PR) * C)]
+    cant qconv_pad::<B, H, W, C, PT, PB, PL, PR>(x, z, &mut pad)
+  } do {
+    for b in 0..B {
+      for oy in 0..((H + PT + PB - KH) / SH + 1) {
+        for ox in 0..((W + PL + PR - KW) / SW + 1) {
+          for i in 0..KH {
+            with {
+              let src: u32 = ((b as u32) * (H + PT + PB) + (oy as u32) * SH + (i as u32)) * ((W + PL + PR) * C) + (ox as u32) * (SW * C)
+              let dst: u32 = ((((b as u32) * ((H + PT + PB - KH) / SH + 1) + (oy as u32)) * ((W + PL + PR - KW) / SW + 1) + (ox as u32)) * KH + (i as u32)) * (KW * C)
+            } do {
+              for jc in 0..(KW * C) {
+                cols[dst + (jc as u32)] += pad[src + (jc as u32)]
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+/// Stop with SAssert unless the strides are positive, the `KH x KW` kernel
+/// fits the padded input (the panics of `Conv2dParams::output_size`), and
+/// `(b, oy, ox)` to `(b, oy, ox + R - 1)` are output positions. It changes
+/// nothing.
+#[budget(erased_bits <= 0)]
+fn qconv_check_rows<const B: u32, const H: u32, const W: u32, const KH: u32, const KW: u32, const SH: u32, const SW: u32, const PT: u32, const PB: u32, const PL: u32, const PR: u32, const R: u32>(b: &u32, oy: &u32, ox: &u32) {
+  assert SH >= 1 && SW >= 1
+  assert H + PT + PB >= KH && W + PL + PR >= KW
+  assert b < B && oy < (H + PT + PB - KH) / SH + 1
+  assert R <= (W + PL + PR - KW) / SW + 1 && ox <= (W + PL + PR - KW) / SW + 1 - R
+}
+
+/// Add rows of the im2col matrix to the zero `cols`, from the padded input
+/// `pad` that `qconv_pad` makes: row `r` of `cols` is the row of output
+/// position `(b, oy, ox + r)` (module docs), for `r < R`. Requires
+/// positive strides, a kernel that fits the padded input and positions
+/// inside the output (SAssert otherwise, in both directions, before a word
+/// changes). The inputs are kept; `recant` subtracts the rows.
+#[budget(erased_bits <= 0)]
+fn qconv_im2col_rows<const B: u32, const H: u32, const W: u32, const C: u32, const KH: u32, const KW: u32, const SH: u32, const SW: u32, const PT: u32, const PB: u32, const PL: u32, const PR: u32, const R: u32>(pad: &[i32; (B * (H + PT + PB) * (W + PL + PR) * C)], b: &u32, oy: &u32, ox: &u32, cols: &mut [i32; (R * KH * KW * C)]) {
+  cant qconv_check_rows::<B, H, W, KH, KW, SH, SW, PT, PB, PL, PR, R>(b, oy, ox)
+  for r in 0..R {
+    for i in 0..KH {
+      with {
+        let src: u32 = (b * (H + PT + PB) + oy * SH + (i as u32)) * ((W + PL + PR) * C) + (ox + (r as u32)) * (SW * C)
+        let dst: u32 = ((r as u32) * KH + (i as u32)) * (KW * C)
+      } do {
+        for jc in 0..(KW * C) {
+          cols[dst + (jc as u32)] += pad[src + (jc as u32)]
+        }
+      }
+    }
+  }
+  cant qconv_check_rows::<B, H, W, KH, KW, SH, SW, PT, PB, PL, PR, R>(b, oy, ox)
+}
+
+/// Add the 2 x 2 max pooling of the `B x H x W x C` tensor `x` to the zero
+/// `y`, bit-exact with `qconv::max_pool_2x2`: output `(b, y, x, c)` of the
+/// `B x H/2 x W/2 x C` result is the int8 maximum of the window from
+/// `(b, 2 y, 2 x, c)`, stride 2 and no padding, so an odd last row or
+/// column is dropped. The output keeps the input's zero point. Requires
+/// every word of `x` to be an int8 value (SAssert otherwise, in both
+/// directions, before a word changes). The input is kept; `recant`
+/// subtracts the output.
+#[budget(erased_bits <= 0)]
+fn qconv_max_pool_2x2<const B: u32, const H: u32, const W: u32, const C: u32>(x: &[i32; (B * H * W * C)], y: &mut [i32; (B * (H / 2) * (W / 2) * C)]) {
+  cant qconv_check_i8::<(B * H * W * C)>(x)
+  for b in 0..B {
+    for oy in 0..(H / 2) {
+      for ox in 0..(W / 2) {
+        with {
+          let at: u32 = (((b as u32) * H + 2 * (oy as u32)) * W + 2 * (ox as u32)) * C
+          let o: u32 = (((b as u32) * (H / 2) + (oy as u32)) * (W / 2) + (ox as u32)) * C
+        } do {
+          for c in 0..C {
+            with {
+              let t0: i32 = x[at + (c as u32)]
+              let t1: i32 = x[at + C + (c as u32)]
+              let t2: i32 = x[at + W * C + (c as u32)]
+              let t3: i32 = x[at + W * C + C + (c as u32)]
+              let top: i32 = 0
+              if t1 >$ t0 {
+                top += t1
+              } else {
+                top += t0
+              }
+              let low: i32 = 0
+              if t3 >$ t2 {
+                low += t3
+              } else {
+                low += t2
+              }
+            } do {
+              if low >$ top {
+                y[o + (c as u32)] += low
+              } else {
+                y[o + (c as u32)] += top
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  cant qconv_check_i8::<(B * H * W * C)>(x)
+}

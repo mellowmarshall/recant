@@ -153,6 +153,7 @@ mod lint;
 mod lint_algebraic;
 mod lint_diff_walk;
 mod lint_doc_ed2027;
+mod lint_idle_scope;
 mod lint_options;
 mod lint_stdin;
 mod lint_uncompute;

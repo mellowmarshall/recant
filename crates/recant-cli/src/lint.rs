@@ -9,6 +9,7 @@ pub(crate) mod files;
 mod fix;
 mod idle;
 mod idle_flow;
+mod idle_scope;
 mod modern;
 mod render;
 mod rules;
@@ -84,6 +85,8 @@ struct Checked {
     ast: Program,
     mir: Module,
     map: SourceMap,
+    /// The declared store words: `ast.vars[..declared]`; the slots follow.
+    declared: usize,
     /// The declared data memory a run line may leave out (#2012).
     memory: usize,
     library: bool,
@@ -140,6 +143,7 @@ impl Checked {
         };
         Ok(Self {
             memory: mir.declared_memory(&contracted.arrays),
+            declared: contracted.declared,
             ast: contracted.program,
             mir,
             map,

@@ -1,18 +1,23 @@
 //! The deck record of the measured ngspice tables (issue #438):
 //! `lal2_front.tsv`, `lal2_datapath.tsv` and `lal2_restart.tsv` in
-//! crates/recant-energy/data. Each run's cache key carries the
-//! [`fingerprint`] of its deck's text, so a changed deck is a new run; each
-//! table records, in `# decks:` lines, the fingerprint of every deck its
-//! rows were read from (`LABEL=HASH`, 16 hex digits). A test
-//! (crates/recant-spice/tests/deck_record.rs) computes the current decks'
-//! fingerprints and compares them with the record: a deck change makes the
-//! table a stale measurement until it is measured again.
+//! crates/recant-energy/data. Each run's cache key carries both the
+//! [`fingerprint`] of its deck's text and the fingerprint of its calibrated
+//! model text ([`crate::lal2_chain_jobs::run_key`],
+//! [`crate::bank_card_key::model_text`]), so a changed deck, corner card,
+//! `dvtshift`, or `bsimcmg.osdi` is a new run. Each table records, in
+//! `# decks:` lines, the topology-only fingerprint of every deck its rows
+//! were read from (`LABEL=HASH`, 16 hex digits). A test
+//! (crates/recant-spice/tests/spice/deck_record.rs) computes the current
+//! decks' fingerprints without ngspice tools and compares them with the
+//! record: a deck change makes the table a stale measurement until it is
+//! measured again.
 //!
 //! A deck's text depends on its chain, its clocks, its wires and the
 //! devices of the bench ([`crate::vdd_flavor::bench`]); it does not depend
-//! on the corner or the temperature (the model cards and `.temp` are in the
-//! deck's head, outside the fingerprint). So a label names the deck and
-//! its pick, not the condition:
+//! on the corner, temperature, model cards, or `dvtshift` (those sit in the
+//! deck's head, outside the `# decks:` fingerprint and inside the cache
+//! key's `model` fingerprint). So a label names the deck and its pick, not
+//! the condition:
 //! - front: `DECK/FLAVOR/VDD/RAMP/WIRE/partK` ([`front`]);
 //! - datapath: `prefix|rf/FLAVOR/VDD/RAMP/WIRE` ([`pick`]);
 //! - restart: `PLAN/FLAVOR/VDD/RAMP` ([`restart`]), with the plan's label

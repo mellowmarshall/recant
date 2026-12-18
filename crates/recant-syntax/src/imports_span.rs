@@ -4,22 +4,142 @@
 //! onto the root `import` directive once imported-module checks finish.
 
 use crate::arrays::{ArrayAccessKind, ParamKind};
+use crate::imports_load::LoadedModule;
 use crate::params::{Arg, RawProc, RawStmt};
 use recant_ast::ast::{Expr, ExprKind, Stmt, StmtKind};
 use recant_ast::diag::Diagnostic;
 use recant_ast::span::{Lines, Span};
+use std::collections::{HashMap, HashSet};
 
 /// Anchor diagnostic `d` (originating in imported `src` at `display`) onto
 /// `root_span` in the root file, preserving the imported `line:column` in its
-/// message.
+/// message. Two names that would print the same keep their private scope
+/// until [`Origins::name`] names their files.
 pub(crate) fn anchor(mut d: Diagnostic, display: &str, src: &str, root_span: Span) -> Diagnostic {
     let pos = Lines::new(src).pos(d.span.start);
-    d.message = format!(
-        "in imported file `{display}` ({pos}): {}",
-        strip_private_scope(&d.message)
-    );
+    let message = rename_equal(&d.message, |raw, _| raw.to_owned());
+    d.message = format!("in imported file `{display}` ({pos}): {message}");
     d.span = root_span;
     d
+}
+
+/// The namespace prefix, display path and own type names of each loaded
+/// module, to name the file of a type in a message.
+#[derive(Default)]
+pub(crate) struct Origins(Vec<(String, String, HashSet<String>)>);
+
+impl Origins {
+    pub(crate) fn of(modules: &[LoadedModule]) -> Self {
+        Origins(
+            modules
+                .iter()
+                .map(|m| {
+                    let own = m.own_types.iter().map(|(n, _, _)| n.clone()).collect();
+                    (m.prefix.clone(), m.display.clone(), own)
+                })
+                .collect(),
+        )
+    }
+
+    /// Run `build` with the origins it records, then [`Origins::name_all`]
+    /// its errors.
+    pub(crate) fn around<T>(
+        build: impl FnOnce(&mut Origins) -> Result<T, Vec<Diagnostic>>,
+    ) -> Result<T, Vec<Diagnostic>> {
+        let mut origins = Origins::default();
+        build(&mut origins).map_err(|mut ds| {
+            origins.name_all(&mut ds);
+            ds
+        })
+    }
+
+    /// Give each message of `ds` through [`Origins::name`].
+    pub(crate) fn name_all(&self, ds: &mut [Diagnostic]) {
+        for d in ds {
+            d.message = self.name(&d.message);
+        }
+    }
+
+    /// `msg` with no private scope. Two different names that would print
+    /// the same text are each followed by the file that defines the name,
+    /// and by the module whose namespace holds it when that is another file.
+    fn name(&self, msg: &str) -> String {
+        rename_equal(msg, |raw, plain| match self.file(raw) {
+            Some(file) => format!("{plain} ({file})"),
+            None => plain,
+        })
+    }
+
+    fn file(&self, raw: &str) -> Option<String> {
+        let holds = |prefix: &str| raw.starts_with(prefix);
+        let longest = self
+            .0
+            .iter()
+            .filter(|m| holds(&m.0))
+            .map(|m| m.0.len())
+            .max()?;
+        let same: Vec<_> = self
+            .0
+            .iter()
+            .filter(|m| m.0.len() == longest && holds(&m.0))
+            .collect();
+        let owner = &same.last()?.1;
+        let file = same
+            .iter()
+            .find(|m| m.2.contains(raw))
+            .map_or(owner, |m| &m.1);
+        Some(if file == owner {
+            file.clone()
+        } else {
+            format!("{file} via {owner}")
+        })
+    }
+}
+
+/// `msg` with each `$<id>::` taken out of its names. Two different names
+/// that print the same text go through `name(raw, plain)`.
+fn rename_equal(msg: &str, name: impl Fn(&str, String) -> String) -> String {
+    let is_name = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '$' || c == ':';
+    let mut runs = Vec::new();
+    let mut start = None;
+    for (i, c) in msg.char_indices().chain([(msg.len(), ' ')]) {
+        match (start, is_name(c)) {
+            (None, true) => start = Some(i),
+            (Some(s), false) => {
+                runs.push((s, i));
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    let mut prints: HashMap<String, HashSet<&str>> = HashMap::new();
+    for &(s, e) in &runs {
+        if msg[s..e].contains("::") {
+            let raw = &msg[s..e];
+            prints
+                .entry(strip_private_scope(raw))
+                .or_default()
+                .insert(raw);
+        }
+    }
+    if prints.values().all(|raws| raws.len() < 2) {
+        return strip_private_scope(msg);
+    }
+    let mut out = String::with_capacity(msg.len());
+    let mut last = 0;
+    for (s, e) in runs {
+        let raw = &msg[s..e];
+        let plain = strip_private_scope(raw);
+        out.push_str(&msg[last..s]);
+        if prints.get(&plain).is_some_and(|raws| raws.len() > 1) {
+            out.push_str(&name(raw, plain));
+        } else {
+            out.push_str(&plain);
+        }
+        last = e;
+    }
+    out.push_str(&msg[last..]);
+    out
 }
 
 pub(crate) fn strip_private_scope(msg: &str) -> String {

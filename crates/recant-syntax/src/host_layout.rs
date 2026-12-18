@@ -118,64 +118,67 @@ fn read_with(
     tagged_enums: bool,
     cpp: bool,
 ) -> Result<Layout, Vec<Diagnostic>> {
-    let (mut tokens, mut tree) = crate::parse::concrete(src)?;
-    let imports = Reader::new(&tokens)
-        .import_decls(&tree)
-        .map_err(|d| vec![d])?;
-    let mut initial = structs::StructLayout::default();
-    let mut borrowed_imports = HashSet::new();
-    if let Some((_, span, _)) = imports.first() {
-        let Some(file) = file else {
-            return Err(vec![Diagnostic::new(
-                Code::Import,
-                *span,
-                "imported host layouts require a source file path",
-            )]);
-        };
-        let (mut modules, mut errors) = crate::imports_load::load_graph(file, &imports);
-        crate::const_generic_types::prepare(&mut tree, &mut tokens, &mut modules)?;
-        crate::const_generic_impls::lower_modules(&mut tree, &mut tokens, &mut modules)?;
-        initial = crate::imports_load::resolve_module_decls(&mut modules, &mut errors);
-        for module in &modules {
-            borrowed_imports.extend(borrowed_records(
-                &kids(&module.cst, Rule::Procedure),
-                &module.tokens,
-                &module.visible_layout,
-            ));
+    crate::imports_span::Origins::around(|origins| {
+        let (mut tokens, mut tree) = crate::parse::concrete(src)?;
+        let imports = Reader::new(&tokens)
+            .import_decls(&tree)
+            .map_err(|d| vec![d])?;
+        let mut initial = structs::StructLayout::default();
+        let mut borrowed_imports = HashSet::new();
+        if let Some((_, span, _)) = imports.first() {
+            let Some(file) = file else {
+                return Err(vec![Diagnostic::new(
+                    Code::Import,
+                    *span,
+                    "imported host layouts require a source file path",
+                )]);
+            };
+            let (mut modules, mut errors) = crate::imports_load::load_graph(file, &imports);
+            crate::const_generic_types::prepare(&mut tree, &mut tokens, &mut modules)?;
+            crate::const_generic_impls::lower_modules(&mut tree, &mut tokens, &mut modules)?;
+            initial = crate::imports_load::resolve_module_decls(&mut modules, &mut errors);
+            *origins = crate::imports_span::Origins::of(&modules);
+            for module in &modules {
+                borrowed_imports.extend(borrowed_records(
+                    &kids(&module.cst, Rule::Procedure),
+                    &module.tokens,
+                    &module.visible_layout,
+                ));
+            }
+            if !errors.is_empty() {
+                return Err(errors);
+            }
+        } else {
+            crate::const_generic_types::prepare(&mut tree, &mut tokens, &mut [])?;
+            crate::impl_methods::definitions(&mut tree, &mut tokens).map_err(|d| vec![d])?;
         }
-        if !errors.is_empty() {
-            return Err(errors);
+        initial.aliases = crate::type_alias::prepare(&mut tree, &mut tokens, &mut initial)
+            .map_err(|d| vec![d])?;
+        let import_span = imports.first().map(|(_, s, _)| *s).unwrap_or_default();
+        let (mut out, _) = from_prepared(
+            &tokens,
+            &tree,
+            initial,
+            borrowed_imports,
+            import_span,
+            LayoutFlags {
+                tagged_enums,
+                cpp,
+                capture_consts: false,
+            },
+        )?;
+        let parsed = match file {
+            Some(file) => crate::contracts::parse_file_with(file.path, src, file.read),
+            None => crate::contracts::parse(src),
+        }?;
+        for region in parsed.arrays {
+            if !out.arrays.iter().any(|(name, _, _)| name == &region.name) {
+                out.arrays.push((region.name, region.base, region.len));
+            }
         }
-    } else {
-        crate::const_generic_types::prepare(&mut tree, &mut tokens, &mut [])?;
-        crate::impl_methods::definitions(&mut tree, &mut tokens).map_err(|d| vec![d])?;
-    }
-    initial.aliases =
-        crate::type_alias::prepare(&mut tree, &mut tokens, &mut initial).map_err(|d| vec![d])?;
-    let import_span = imports.first().map(|(_, s, _)| *s).unwrap_or_default();
-    let (mut out, _) = from_prepared(
-        &tokens,
-        &tree,
-        initial,
-        borrowed_imports,
-        import_span,
-        LayoutFlags {
-            tagged_enums,
-            cpp,
-            capture_consts: false,
-        },
-    )?;
-    let parsed = match file {
-        Some(file) => crate::contracts::parse_file_with(file.path, src, file.read),
-        None => crate::contracts::parse(src),
-    }?;
-    for region in parsed.arrays {
-        if !out.arrays.iter().any(|(name, _, _)| name == &region.name) {
-            out.arrays.push((region.name, region.base, region.len));
-        }
-    }
-    out.arrays.sort_by_key(|a| a.1);
-    Ok(out)
+        out.arrays.sort_by_key(|a| a.1);
+        Ok(out)
+    })
 }
 
 #[doc = "Capture a tagged host layout and optional root constants from an already-parsed CST and imported module set without re-parsing."]
@@ -218,9 +221,7 @@ pub(crate) fn capture(
             typed_consts,
         }),
         Err(mut ds) => {
-            for d in &mut ds {
-                d.message = crate::imports_span::strip_private_scope(&d.message);
-            }
+            crate::imports_span::Origins::of(modules).name_all(&mut ds);
             Some(crate::contracts::CapturedHost {
                 layout: Err(ds),
                 typed_consts: Vec::new(),

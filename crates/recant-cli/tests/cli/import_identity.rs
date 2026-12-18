@@ -225,10 +225,119 @@ fn import_identity_two_files_with_equal_struct_names_stay_two_types() {
         ],
     );
     let main = dir.main("edition \"2027\"\nimport \"a.rc\" as a\nimport \"b.rc\" as b\np: a::P\nout: u32\nfn main() {\n  cant b::sum(&mut out, &p)\n}\n");
-    refused(
+    mismatch(
         &main,
-        "R-WF-020",
-        "argument `p` has type `struct a::P`, expected `struct a::P`",
+        "7:26",
+        "argument `p` has type `struct a::P (a.rc)`, expected `struct a::P (x.rc)` for parameter `p` of `b::sum`",
+    );
+}
+
+const TYPES: &str = "edition \"2027\"\nstruct P { x: u32, y: u32 }\nenum Mode { Idle, Add(u32) }\n";
+
+const TAKES: &str = "edition \"2027\"
+import \"y.rc\" as lib
+fn sum(out: &mut u32, p: &lib::P) { out += p.x + p.y }
+fn mode(out: &mut u32, md: &lib::Mode) { match md { lib::Mode::Idle => {}, lib::Mode::Add(v) => { out += v } } }
+fn pts(out: &mut u32, ps: &[lib::P; 2]) { out += ps[1].x }
+";
+
+/// `recant check` refuses `main` with exactly this R-WF-020 `message` at
+/// `at`, and no private scope shows in the output.
+fn mismatch(main: &Path, at: &str, message: &str) {
+    let check = recant(&["check", main.to_str().unwrap()]);
+    assert_eq!(check.code, Exit::Diagnostics, "{check:?}");
+    let text = format!("{}{}", check.out, check.err);
+    let line = format!("{}:{at}: R-WF-020 struct-kind: {message}\n", main.display());
+    assert!(text.contains(&line), "{line}{check:?}");
+    assert!(!text.contains('$'), "{check:?}");
+}
+
+/// Two modules import two files under one alias `lib`: a struct, an enum
+/// and an array of records of the two files print with the file of each.
+/// A module's import with no alias of one file under two such aliases
+/// names the module that holds each copy.
+#[test]
+fn import_identity_equal_names_from_two_modules_name_their_files() {
+    let alias = "edition \"2027\"\nimport \"x.rc\" as lib\ntype Pt = lib::P\ntype Md = lib::Mode\n";
+    let dir = Dir::new(
+        "import-identity-equal-names",
+        &[
+            ("x.rc", TYPES),
+            ("y.rc", TYPES),
+            ("a.rc", alias),
+            ("b.rc", TAKES),
+            ("z.rc", "edition \"2027\"\nstruct Z { v: u32 }\n"),
+            ("xz.rc", "edition \"2027\"\nimport \"z.rc\"\n"),
+            ("yz.rc", "edition \"2027\"\nimport \"z.rc\"\n"),
+            (
+                "d.rc",
+                "edition \"2027\"\nimport \"xz.rc\" as lib\ntype Zt = lib::Z\n",
+            ),
+            (
+                "e.rc",
+                "edition \"2027\"\nimport \"yz.rc\" as lib\nfn take(out: &mut u32, z: &lib::Z) { out += z.v }\n",
+            ),
+        ],
+    );
+    let head = "edition \"2027\"\nimport \"a.rc\" as a\nimport \"b.rc\" as b\n";
+    for (decl, call, at, message) in [
+        (
+            "p: a::Pt",
+            "b::sum(&mut out, &p)",
+            "7:26",
+            "argument `p` has type `struct lib::P (x.rc)`, expected `struct lib::P (y.rc)` for parameter `p` of `b::sum`",
+        ),
+        (
+            "md: a::Md",
+            "b::mode(&mut out, &md)",
+            "7:27",
+            "argument `md` has type `struct enum lib::Mode (x.rc)`, expected `struct enum lib::Mode (y.rc)` for parameter `md` of `b::mode`",
+        ),
+        (
+            "ps: [a::Pt; 2]",
+            "b::pts(&mut out, &ps)",
+            "7:26",
+            "argument `ps` has type `struct [lib::P (x.rc);2]`, expected `struct [lib::P (y.rc);2]` for parameter `ps` of `b::pts`",
+        ),
+    ] {
+        let main = dir.main(&format!(
+            "{head}{decl}\nout: u32\nfn main() {{\n  cant {call}\n}}\n"
+        ));
+        mismatch(&main, at, message);
+    }
+    let main = dir.main("edition \"2027\"\nimport \"d.rc\" as d\nimport \"e.rc\" as e\nz: d::Zt\nout: u32\nfn main() {\n  cant e::take(&mut out, &z)\n}\n");
+    mismatch(
+        &main,
+        "7:27",
+        "argument `z` has type `struct lib::Z (z.rc via xz.rc)`, expected `struct lib::Z (z.rc via yz.rc)` for parameter `z` of `e::take`",
+    );
+}
+
+/// The root and a module import two files under one alias `lib`, and two
+/// such types meet inside an imported module: each prints with its file.
+#[test]
+fn import_identity_equal_names_from_the_root_and_inside_a_module_name_their_files() {
+    let inner = "edition \"2027\"\nimport \"x.rc\" as lib\nimport \"b.rc\" as b\ntype Pt = lib::P\nfn go(out: &mut u32, p: &lib::P) { cant b::sum(&mut out, &p) }\n";
+    let dir = Dir::new(
+        "import-identity-equal-root",
+        &[
+            ("x.rc", TYPES),
+            ("y.rc", TYPES),
+            ("b.rc", TAKES),
+            ("c.rc", inner),
+        ],
+    );
+    let main = dir.main("edition \"2027\"\nimport \"x.rc\" as lib\nimport \"b.rc\" as b\np: lib::P\nout: u32\nfn main() {\n  cant b::sum(&mut out, &p)\n}\n");
+    mismatch(
+        &main,
+        "7:26",
+        "argument `p` has type `struct lib::P (x.rc)`, expected `struct lib::P (y.rc)` for parameter `p` of `b::sum`",
+    );
+    let main = dir.main("edition \"2027\"\nimport \"c.rc\" as c\np: c::Pt\nout: u32\nfn main() {\n  cant c::go(&mut out, &p)\n}\n");
+    mismatch(
+        &main,
+        "2:1",
+        "in imported file `c.rc` (5:59): argument `p` has type `struct lib::P (x.rc)`, expected `struct lib::P (y.rc)` for parameter `p` of `b::sum`",
     );
 }
 

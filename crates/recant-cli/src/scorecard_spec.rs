@@ -109,6 +109,9 @@ pub(crate) enum EntryProfileSpec {
     /// One `fir::filter_into` call, its sample loop lifted as a loop
     /// (#2039).
     FirFilter,
+    /// `iir::CascadeQ14::push` lifted at 2 sections and called once per
+    /// Baseline A sample, chaining state (#2225).
+    IirCascade,
     /// One `xcorr::direct_into` call, its lag loop lifted as a loop (#2223).
     XcorrDirect,
 }
@@ -361,8 +364,19 @@ pub(crate) const BEACHHEAD: [WorkloadSpec; 12] = [
         name: "iir",
         domain: "DSP",
         baseline_rows: &[("iir", false)],
-        entry: EntryTarget::Path("recant_workloads::iir::filter_q14"),
-        entry_profile: None,
+        entry: EntryTarget::Method(
+            "recant_workloads::iir::CascadeQ14::push",
+            "3iir",
+            "10CascadeQ14",
+            "4push",
+        ),
+        entry_profile: Some(EntryProfileCheck {
+            profile: EntryProfileSpec::IirCascade,
+            baseline_rows: &[EntryBaselineRow {
+                row: "iir",
+                reads_as: "upper bound on own `N_CMOS`: the row runs `filter_q14` (its `Vec` allocations and sample loop) and harness work around `CascadeQ14::push`",
+            }],
+        }),
         kernels: &[KernelSpec {
             target: EntryTarget::Path("recant_workloads::iir::round_sat_q14"),
             whole_baseline_row: None,

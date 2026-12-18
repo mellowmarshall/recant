@@ -499,8 +499,7 @@ fn json_string_after<'a>(json: &'a str, needle: &str) -> &'a str {
 
 #[test]
 fn deny_thermodynamic_loss_on_declared_arrays_with_and_without_run_lines() {
-    let single =
-        "edition \"2027\"\na: [u32; 4]\n#[deny(thermodynamic_loss)]\nfn main() { a[2] += 9 }\n";
+    let single = "edition \"2027\"\na: [u32; 4]\nfn touch(arr: &mut [u32; 4]) { arr[2] += 9 }\n#[deny(thermodynamic_loss)]\nfn main() { cant touch(&mut a) }\n";
     let helper = "edition \"2027\"\nfn bump(arr: &mut [u32; 4], out: &mut u32) {\n  local tmp: [u32; 2] {\n    tmp[1] += 3\n    arr[3] += tmp[1]\n    out += arr[3]\n    tmp[1] -= 3\n  } delocal tmp\n}\n";
     let multi_imp = "edition \"2027\"\nimport \"helper.rc\" as helper\nstruct Pair { x: u32, y: u32 }\na: [u32; 4]\nb: [Pair; 2]\ntotal: u32\n#[deny(thermodynamic_loss)]\nfn main() {\n  b[1].y += 4\n  cant helper::bump(&mut a, &mut total)\n}\n";
     let imp_denied = "edition \"2027\"\n#[deny(thermodynamic_loss)]\nfn touch(arr: &mut [u32; 4]) {\n  arr[2] += 9\n}\n";

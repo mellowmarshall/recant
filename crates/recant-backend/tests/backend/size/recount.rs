@@ -592,3 +592,54 @@ fn counter_step_and_callee_write_edits_recount_like_compile() {
     let (s2, _, _) = check_recount_step(&s1, &m0, Some(0), "step 2 -> 1");
     let _ = check_recount_step(&s2, &m2, Some(1), "callee writes the counter");
 }
+
+#[test]
+fn single_trip_if_entry_edit_triggers_whole_shape_and_matches_compile() {
+    let big_q = fill(200);
+    for join in ["v2 == 0", "!v2"] {
+        let mk_main = |entry: &str| {
+            module(&format!(
+                "v0 v1 v2\nprocedure main\n  if {entry} then v1 += 1 else v1 += 2 fi {join}\n"
+            ))
+        };
+        let m_lit = mk_main("1");
+        let m_lit2 = mk_main("2");
+        let m_var = mk_main("v0");
+        let s_lit = sizes(&m_lit);
+        assert_eq!(s_lit.local(&m_var, None).unwrap_err(), Whole::Shape);
+        let (s_var, _, _) = check_recount_step(&s_lit, &m_var, None, &format!("main 1->v0 {join}"));
+        assert_eq!(s_var.local(&m_lit, None).unwrap_err(), Whole::Shape);
+        let (s_back, _, _) =
+            check_recount_step(&s_var, &m_lit, None, &format!("main v0->1 {join}"));
+        assert_eq!(
+            s_back.local(&m_lit2, None).expect("both single_trip").len(),
+            whole(&m_lit2).expect("compiles")
+        );
+
+        let mk_proc = |entry: &str| {
+            program(
+                3,
+                &format!("if {entry} then v1 += 1 else v1 += 2 fi {join}"),
+                &big_q,
+                "call p;\n  call q",
+            )
+        };
+        let p_lit = mk_proc("1");
+        let p_var = mk_proc("v0");
+        let sp_lit = sizes(&p_lit);
+        assert_eq!(sp_lit.local(&p_var, Some(0)).unwrap_err(), Whole::Shape);
+        let (sp_var, w1, full1) =
+            check_recount_step(&sp_lit, &p_var, Some(0), &format!("proc 1->v0 {join}"));
+        assert!(
+            w1 < full1,
+            "recount should skip untouched q: {w1} vs {full1}"
+        );
+        assert_eq!(sp_var.local(&p_lit, Some(0)).unwrap_err(), Whole::Shape);
+        let (_, w2, full2) =
+            check_recount_step(&sp_var, &p_lit, Some(0), &format!("proc v0->1 {join}"));
+        assert!(
+            w2 < full2,
+            "recount should skip untouched q: {w2} vs {full2}"
+        );
+    }
+}

@@ -129,9 +129,9 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_pid_round_sat_and_fft_quarter_cos_q15_full_sweep",
         &[
-            (Emu, 12_500),
+            (Emu, 8_600),
             (Interp, 12_500),
-            (Compile, 290),
+            (Compile, 190),
             (Lift, 50),
             (LiftIr, 1_200_000),
         ],
@@ -151,7 +151,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         &[
             (Emu, 93_000),
             (Interp, 16_000),
-            (Compile, 5_000),
+            (Compile, 3_500),
             (Lift, 460),
             (LiftIr, 160_000),
         ],

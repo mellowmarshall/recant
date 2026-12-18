@@ -93,7 +93,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     ),
     (
         "tier2_at_most_max_vars_compile",
-        &[(Emu, 40), (Interp, 14), (Parse, 550_000), (Compile, 95)],
+        &[(Emu, 40), (Interp, 14), (Parse, 550_000), (Compile, 63)],
     ),
     (
         "tier2_far_labels_beside_a_stub_run_and_assert_as_r_mir",
@@ -107,7 +107,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_generated_programs_with_spilled_variables_agree_with_r_mir",
         &[
-            (Emu, 88_000),
+            (Emu, 56_000),
             (Interp, 15_000),
             (Parse, 140_000),
             // 140_000 before #770's deferred `until a == b` returns

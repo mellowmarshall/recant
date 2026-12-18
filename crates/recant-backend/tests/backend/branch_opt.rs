@@ -403,3 +403,127 @@ fn zero_eq_loop_exits_defer_in_memory_modules_only() {
         );
     }
 }
+
+#[test]
+fn forward_single_trip_if_defers_else_only_when_join_prefers_negate() {
+    let line_of = |asm: &str, needle: &str| {
+        asm.lines()
+            .position(|l| l.contains(needle))
+            .unwrap_or_else(|| panic!("missing `{needle}`:\n{asm}"))
+    };
+    let (_, empty_assert) = build(
+        "x\nprocedure main\n  if 1 then skip else skip fi x == 0\n",
+        0,
+    );
+    assert!(
+        has_instr(&empty_assert.asm, "CBNZ r1,")
+            && !empty_assert.asm.contains("SLTUX")
+            && !empty_assert.asm.contains("XORI"),
+        "empty assert x == 0 must branch directly:\n{}",
+        empty_assert.asm
+    );
+    assert_all_cond_steps_empty(&empty_assert, "empty assert x == 0");
+    let mut steps = 0u64;
+    assert_eq!(
+        empty_assert.run_seen(empty_assert.load(&[0], Dir::Forward), 100, |_| steps += 1),
+        Outcome::Done(vec![0])
+    );
+    assert_eq!(steps, 3, "BNZ + CBNZ + HALT:\n{}", empty_assert.asm);
+    assert!(matches!(
+        empty_assert.run(empty_assert.load(&[5], Dir::Forward), 100),
+        Outcome::Assert(_)
+    ));
+    assert!(matches!(
+        empty_assert.run(empty_assert.load(&[5], Dir::Backward), 100),
+        Outcome::Assert(_)
+    ));
+
+    for (label, join) in [("x == 0", "x == 0"), ("0 == x", "0 == x"), ("!x", "!x")] {
+        let (_, c) = build(
+            &format!("x y\nprocedure main\n  if 1 then y += 1 else y += 7 fi {join}\n"),
+            0,
+        );
+        assert!(
+            has_instr(&c.asm, "CBNZ r1,")
+                && !c.asm.contains("SLTUX")
+                && !c.asm.contains("XORI")
+                && !c.asm.contains("XOR "),
+            "{label}: expected inline then and direct CBNZ r1:\n{}",
+            c.asm
+        );
+        assert_all_cond_steps_empty(&c, label);
+        assert!(
+            line_of(&c.asm, "ADDI r2, 1") < line_of(&c.asm, "ADDI r2, 7"),
+            "{label}: then arm must precede deferred else arm:\n{}",
+            c.asm
+        );
+        assert_eq!(
+            c.run(c.load(&[0, 10], Dir::Forward), 1000),
+            Outcome::Done(vec![0, 11]),
+            "{label} forward"
+        );
+        assert_eq!(
+            c.run(c.load(&[0, 11], Dir::Backward), 1000),
+            Outcome::Done(vec![0, 10]),
+            "{label} backward"
+        );
+        assert!(matches!(
+            c.run(c.load(&[5, 10], Dir::Forward), 1000),
+            Outcome::Assert(_)
+        ));
+        assert!(matches!(
+            c.run(c.load(&[5, 10], Dir::Backward), 1000),
+            Outcome::Assert(_)
+        ));
+    }
+
+    let (_, stop_lit) = build(
+        "x y\nprocedure main\n  if 1 then y += 1 else y += 7 fi 0\n",
+        0,
+    );
+    assert!(
+        line_of(&stop_lit.asm, "ADDI r2, 7") < line_of(&stop_lit.asm, "ADDI r2, 1"),
+        "fi 0 must keep else inline and then deferred:\n{}",
+        stop_lit.asm
+    );
+    assert!(
+        stop_lit.asm.contains("XORI"),
+        "fi 0 keeps entry literal compute:\n{}",
+        stop_lit.asm
+    );
+    assert!(matches!(
+        stop_lit.run(stop_lit.load(&[0, 10], Dir::Forward), 1000),
+        Outcome::Assert(_)
+    ));
+    assert!(matches!(
+        stop_lit.run(stop_lit.load(&[0, 10], Dir::Backward), 1000),
+        Outcome::Assert(_)
+    ));
+
+    let (_, cmp_join) = build(
+        "x y z\nprocedure main\n  if 1 then z += 1 else z += 7 fi x < y\n",
+        0,
+    );
+    assert!(
+        line_of(&cmp_join.asm, "ADDI r3, 7") < line_of(&cmp_join.asm, "ADDI r3, 1"),
+        "fi x < y must keep else inline and then deferred:\n{}",
+        cmp_join.asm
+    );
+    assert!(
+        cmp_join.asm.contains("XORI") && cmp_join.asm.contains("SLTUX"),
+        "fi x < y keeps existing cond compute:\n{}",
+        cmp_join.asm
+    );
+    assert_eq!(
+        cmp_join.run(cmp_join.load(&[1, 2, 10], Dir::Forward), 1000),
+        Outcome::Done(vec![1, 2, 11])
+    );
+    assert_eq!(
+        cmp_join.run(cmp_join.load(&[1, 2, 11], Dir::Backward), 1000),
+        Outcome::Done(vec![1, 2, 10])
+    );
+    assert!(matches!(
+        cmp_join.run(cmp_join.load(&[2, 1, 10], Dir::Forward), 1000),
+        Outcome::Assert(_)
+    ));
+}

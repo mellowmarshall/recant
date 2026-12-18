@@ -12,15 +12,19 @@
 //! score the pairs they lose on the dual-issue core.
 //!
 //! **Assertion guards.** An assertion-only diamond (`crate::sched::guards`)
-//! lowers to `XORI r7, 1; BNZ` (the `if 1` entry test), the arm landing, the
-//! exit assertion's compute, `CBNZ`, and clear code. The leading `XORI r7, 1`
-//! writes only the condition register, so it pairs with the pending lane-0
-//! slot; the branches and come-froms issue alone; and the last clear op stays
-//! pending ([`Open::Trail`]). For an assertion with a literal operand that op
-//! rewrites a backend scratch temporary (`XORI r8, k`), so it pairs with the
-//! next instruction only when that one uses no temporary; otherwise it reads
-//! the asserted variables and pairs only with an instruction that writes none
-//! of them (UNCALIBRATED model of `recant-backend::flow`).
+//! lowers according to its exit condition (`recant-backend::flow::order`,
+//! `#2211`): when `guard_lead` holds (`!prefers_negate`), the `if 1` entry
+//! emits a leading `XORI r7, 1` that pairs with the pending lane-0 slot;
+//! otherwise (`prefers_negate`), `if 1` lowers with `negate = true` to bare
+//! `BNZ` and closes any pending slot alone. Branches and come-froms issue
+//! alone. When `guard_trail` holds (the join condition is not a direct
+//! register test under its polarity), the last clear op stays pending
+//! ([`Open::Trail`]): for an assertion with a literal operand that op rewrites
+//! a backend scratch temporary (`XORI r8, k`), so it pairs with the next
+//! instruction only when that one uses no temporary; otherwise it reads the
+//! asserted variables and pairs only with an instruction that writes none of
+//! them. Direct-zero guards (`v == 0`, `0 == v`, `!v`) have neither lead nor
+//! trail op (`BNZ` + `CBNZ`, UNCALIBRATED model of `recant-backend::flow`).
 //!
 //! **Procedure exits** (issue #941). The last block of a procedure other
 //! than `main` falls into its return epilogue, whose first op can share a

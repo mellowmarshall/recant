@@ -43,11 +43,12 @@ pub struct ScheduleScore {
 
 impl ScheduleScore {
     /// Rank key where smaller tuples are strictly better, against the
-    /// original order's ID-read peak `bound`: only reads above `bound` count,
-    /// so a schedule may raise the read peak only to gain pairs and never
-    /// wins on reads alone.
-    pub(crate) fn rank_key(self, bound: u32) -> BeamRank {
+    /// original order's ID-read peak `bound` and optional hard cap `read_cap`
+    /// (used on guard superblocks so hoisting across an assertion never
+    /// creates a 4-read ID peak above `bound.max(3)`, `#941`).
+    pub(crate) fn rank_key(self, bound: u32, read_cap: Option<u32>) -> BeamRank {
         (
+            read_cap.map_or(0, |c| self.peak_reads.saturating_sub(c)),
             Reverse(self.clean_pairs),
             Reverse(self.pairs),
             self.peak_reads.saturating_sub(bound),
@@ -60,7 +61,7 @@ impl ScheduleScore {
     /// True when `self` is strictly better than the original order's score
     /// `orig` ([`Self::rank_key`] against `orig`'s read peak).
     pub fn is_better_than(self, orig: ScheduleScore) -> bool {
-        self.rank_key(orig.peak_reads) < orig.rank_key(orig.peak_reads)
+        self.rank_key(orig.peak_reads, None) < orig.rank_key(orig.peak_reads, None)
     }
 
     /// Evaluate the greedy left-to-right dual-issue score of `order` on `dag`.
@@ -105,16 +106,24 @@ impl ScheduleScore {
     ) -> (Option<Open>, Option<Island>) {
         let ig = node_op(dag, g);
         if dag.nodes[g].is_guard {
-            // `XORI r7, 1` with the pending slot, then the branches alone.
-            let prev = match open {
-                Some(Open::Instr(u)) if !links_with(dag, u) => {
-                    let p = self.close(dag, Open::Instr(u), prev_heavy);
-                    self.record_one(GUARD, p)
+            let prev = if dag.nodes[g].guard_lead {
+                // `XORI r7, 1` with the pending slot, then the branches alone.
+                match open {
+                    Some(Open::Instr(u)) if !links_with(dag, u) => {
+                        let p = self.close(dag, Open::Instr(u), prev_heavy);
+                        self.record_one(GUARD, p)
+                    }
+                    Some(o) => self.record_bundle(open_op(dag, o), GUARD, true, prev_heavy),
+                    None => self.record_one(GUARD, prev_heavy),
                 }
-                Some(o) => self.record_bundle(open_op(dag, o), GUARD, true, prev_heavy),
-                None => self.record_one(GUARD, prev_heavy),
+            } else {
+                match open {
+                    Some(o) => self.close(dag, o, prev_heavy),
+                    None => prev_heavy,
+                }
             };
-            return (Some(Open::Trail(g)), self.record_one(ig, prev));
+            let next_open = dag.nodes[g].guard_trail.then_some(Open::Trail(g));
+            return (next_open, self.record_one(ig, prev));
         }
         if dag.nodes[g].is_call {
             // `ADDI r31` before the call, then `SWAPBR r31` alone.
@@ -215,7 +224,7 @@ struct BeamState {
     score: ScheduleScore,
 }
 
-type BeamRank = (Reverse<usize>, Reverse<usize>, u32, u32, usize, u64);
+type BeamRank = (u32, Reverse<usize>, Reverse<usize>, u32, u32, usize, u64);
 
 impl BeamState {
     fn closed_score(&self, dag: &Dag) -> ScheduleScore {
@@ -235,7 +244,7 @@ impl BeamState {
     /// remaining unscheduled instructions (and any open lane-0 slot),
     /// preventing the beam from deferring heavy sub-islands (`Mul`, `Mem`)
     /// to the end of a segment.
-    fn beam_rank(&self, dag: &Dag, lo: usize, bound: u32) -> BeamRank {
+    fn beam_rank(&self, dag: &Dag, lo: usize, bound: u32, read_cap: Option<u32>) -> BeamRank {
         let s = self.closed_score(dag);
         let mut rem: Vec<u32> = self
             .done
@@ -272,6 +281,7 @@ impl BeamState {
             .map(|l| dag.nodes[lo + l].rf_reads)
             .fold(s.peak_reads, u32::max);
         (
+            read_cap.map_or(0, |c| est_reads.saturating_sub(c)),
             Reverse(s.clean_pairs),
             Reverse(s.pairs),
             est_reads.saturating_sub(bound),
@@ -391,9 +401,12 @@ fn schedule_segment(dag: &Dag, range: Range<usize>, cfg: &SchedConfig) -> Vec<us
         }
     }
 
-    // The original order's ID-read peak: the beam may exceed it only to gain pairs.
+    // The original order's ID-read peak: on guard superblocks, never exceed
+    // `bound.max(3)` (hoisting across a guard into a 4-read bundle raises the
+    // unstaggered tank peak on multiply-heavy kernels, #941).
     let orig_score = ScheduleScore::of_order(dag, &orig);
     let bound = orig_score.peak_reads;
+    let read_cap = dag.nodes.iter().any(|n| n.is_guard).then_some(bound.max(3));
     let width = if m <= cfg.max_beam_segment {
         cfg.beam_width.max(1)
     } else {
@@ -425,7 +438,7 @@ fn schedule_segment(dag: &Dag, range: Range<usize>, cfg: &SchedConfig) -> Vec<us
         let mut dedup: Vec<(BeamRank, BeamState)> = Vec::with_capacity(next.len());
         for cand in next {
             let key = (cand.done.clone(), cand.open);
-            let rank = cand.beam_rank(dag, lo, bound);
+            let rank = cand.beam_rank(dag, lo, bound, read_cap);
             match best_by_key.get(&key).copied() {
                 Some(idx) => {
                     if (rank, &cand.order) < (dedup[idx].0, &dedup[idx].1.order) {
@@ -448,15 +461,15 @@ fn schedule_segment(dag: &Dag, range: Range<usize>, cfg: &SchedConfig) -> Vec<us
         .into_iter()
         .min_by(|a, b| {
             ScheduleScore::of_order(dag, &a.order)
-                .rank_key(bound)
-                .cmp(&ScheduleScore::of_order(dag, &b.order).rank_key(bound))
+                .rank_key(bound, read_cap)
+                .cmp(&ScheduleScore::of_order(dag, &b.order).rank_key(bound, read_cap))
                 .then_with(|| a.order.cmp(&b.order))
         })
         .map(|s| s.order)
         .unwrap_or_else(|| orig.clone());
 
     let best_score = ScheduleScore::of_order(dag, &best);
-    if best_score.is_better_than(orig_score) {
+    if best_score.rank_key(bound, read_cap) < orig_score.rank_key(bound, read_cap) {
         best
     } else {
         orig
@@ -505,7 +518,12 @@ pub fn schedule_dag(dag: &Dag, cfg: &SchedConfig) -> (Vec<usize>, ScheduleScore,
         return (orig, before, before);
     }
     let after = ScheduleScore::of_order(dag, &order);
-    if after.is_better_than(before) {
+    let read_cap = dag
+        .nodes
+        .iter()
+        .any(|n| n.is_guard)
+        .then_some(before.peak_reads.max(3));
+    if after.rank_key(before.peak_reads, read_cap) < before.rank_key(before.peak_reads, read_cap) {
         (order, before, after)
     } else {
         (orig, before, before)

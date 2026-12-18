@@ -1,5 +1,5 @@
 use crate::bindgen_native::compile_with_c_flags;
-use crate::support::{Temp, recant};
+use crate::support::{Temp, no_tools, recant, recant_tools};
 use recant_cli::exit::Exit;
 
 fn run_source(source: &str, expected: Option<u32>, dirty: Option<usize>) {
@@ -239,6 +239,138 @@ fn local_array_zero_checks_stop_on_every_engine_both_ways() {
                     _ => got.ends_with(want),
                 };
                 assert!(ok, "{engine} backward={back} {store}: {result:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn forward_assert_zero_dirty_sassert_store_parity_and_opt_round_trip() {
+    let no_z3 = no_tools();
+    let store_at_stop = |json: &str| {
+        json.split_once("\"store_at_stop\":")
+            .unwrap_or_else(|| panic!("missing store_at_stop: {json}"))
+            .1
+            .trim()
+            .to_owned()
+    };
+    let dirty_local = "edition \"2027\"\ng: [u32; 8]\nx: u32\nfn main() {\n  local buf: [u32; 16] {\n    buf[5] += g[0]\n    x += 1\n  } delocal buf\n}\n";
+    let parsed = recant_syntax::contracts::parse(dirty_local).expect("parses");
+    let nvars = parsed.program.vars.len();
+    let x_pos = parsed
+        .program
+        .vars
+        .iter()
+        .position(|v| v.text == "x")
+        .expect("x var");
+    let words = parsed
+        .arrays
+        .iter()
+        .map(|a| a.base + a.len)
+        .max()
+        .expect("array words") as usize;
+    let zero_vars = vec!["0"; nvars].join(",");
+    let mut bwd_vars = vec!["0"; nvars];
+    bwd_vars[x_pos] = "1";
+    let bwd_vars = bwd_vars.join(",");
+    let zero_mem = vec!["0"; words].join(",");
+    let mut dirty_mem = vec!["0"; words];
+    dirty_mem[0] = "5";
+    let dirty_mem = dirty_mem.join(",");
+
+    let dirty_assert =
+        "edition \"2027\"\nw: u32\ny: u32\nfn main() {\n  y += 1\n  assert w == 0\n  y += 2\n}\n";
+    let dirty_if1 = "w y\nprocedure main\n  if 1 then y += 1 else y += 7 fi w == 0\n";
+
+    let cases = [
+        (
+            "dirty-local-16.rc",
+            dirty_local,
+            format!("{zero_vars} m {zero_mem}"),
+            format!("{zero_vars} m {dirty_mem}"),
+            format!("{bwd_vars} m {dirty_mem}"),
+            None,
+            None,
+        ),
+        (
+            "dirty-assert.rc",
+            dirty_assert,
+            "0,0".to_owned(),
+            "5,0".to_owned(),
+            "5,3".to_owned(),
+            Some("\"w\":5,\"y\":1"),
+            Some("\"w\":5,\"y\":1"),
+        ),
+        (
+            "dirty-if1-nonempty.rc",
+            dirty_if1,
+            "0,10".to_owned(),
+            "5,10".to_owned(),
+            "5,10".to_owned(),
+            Some("\"w\":5,\"y\":11"),
+            Some("\"w\":5,\"y\":3"),
+        ),
+    ];
+
+    for (name, src, clean_store, fwd_dirty, bwd_dirty, want_fwd, want_bwd) in cases {
+        let file = Temp::with(name, src);
+        let p = file.path().to_str().expect("UTF-8");
+        for opt in [false, true] {
+            let mut args = vec![
+                "run",
+                p,
+                "--engine",
+                "both",
+                "--store",
+                &clean_store,
+                "--fuel",
+                "4096",
+                "--budget",
+                "4096",
+                "--steps",
+                "200000",
+                "--round-trip",
+            ];
+            if opt {
+                args.push("--opt");
+            }
+            let r = if opt {
+                recant_tools(&args, &no_z3)
+            } else {
+                recant(&args)
+            };
+            assert_eq!(r.code, Exit::Ok, "{name} opt={opt}: {r:?}");
+            assert!(
+                r.out.contains("roundtrip: ok") && r.out.contains("engines: match"),
+                "{name} opt={opt}: {r:?}"
+            );
+        }
+
+        for (back, store, want) in [(false, &fwd_dirty, want_fwd), (true, &bwd_dirty, want_bwd)] {
+            let mut mir_args = vec![
+                "run", p, "--engine", "mir", "--store", store, "--fuel", "4096", "--budget",
+                "4096", "--json",
+            ];
+            let mut emu_args = vec![
+                "run", p, "--engine", "emu", "--store", store, "--steps", "200000", "--json",
+            ];
+            if back {
+                mir_args.push("--backward");
+                emu_args.push("--backward");
+            }
+            let mr = recant(&mir_args);
+            let er = recant(&emu_args);
+            assert_eq!(mr.code, Exit::Stop, "{name} mir back={back}: {mr:?}");
+            assert_eq!(er.code, Exit::Stop, "{name} emu back={back}: {er:?}");
+            assert!(
+                mr.out.contains("\"stop\":\"SAssert\"") && er.out.contains("\"stop\":\"SAssert\""),
+                "{name} back={back}: mir={mr:?} emu={er:?}"
+            );
+            let ms = store_at_stop(&mr.out);
+            let es = store_at_stop(&er.out);
+            assert_eq!(ms, es, "{name} back={back} store_at_stop mismatch");
+            if let Some(needle) = want {
+                assert!(ms.contains(needle), "{name} back={back}: {ms}");
             }
         }
     }

@@ -67,11 +67,12 @@ impl Index {
 /// The R-MIR index of each block of `p` in emission order: the `begin`
 /// block first, then the others in R-MIR order, except that canonical lowered
 /// `if` diamonds (forward or inverted) defer one arm out-of-line to the end of
-/// the procedure (`then` when `!prefers_negate`, so `else` falls through with
-/// `negate = false`; `else` when `prefers_negate`, so `then` falls through
-/// with `negate = true`, #692), and a loop's return part is deferred
-/// out-of-line when it runs once or exits on a nonzero equality, or, in a
-/// memory module (`stops`), on a zero equality (`defer_return`, #743,
+/// the procedure (`else` when `prefers_negate` — or, for a forward `if`, when
+/// the entry is a nonzero literal (`single_trip`) and the join `prefers_negate`
+/// — so `then` falls through with `negate = true`; `then` otherwise, so `else`
+/// falls through with `negate = false`, #692, #2211), and a loop's return part
+/// is deferred out-of-line when it runs once or exits on a nonzero equality,
+/// or, in a memory module (`stops`), on a zero equality (`defer_return`, #743,
 /// #770, #784). The call sites of a target are numbered in this order
 /// ([`crate::Target::site`]).
 pub fn emission_order(p: &Proc, stops: bool) -> Vec<usize> {
@@ -110,9 +111,10 @@ pub fn emission_order(p: &Proc, stops: bool) -> Vec<usize> {
 }
 
 /// Lay out `base[lo..hi]` of block indices into `out`, deferring one arm of each
-/// canonical `if` diamond to `deferred` (`then` when `!prefers_negate`,
-/// `else` when `prefers_negate`, preserving `slice[0]` first and
-/// `slice[len - 1]` last in `out`); `stops` as [`emission_order`].
+/// canonical `if` diamond to `deferred` (`else` when `prefers_negate` — or,
+/// for a forward `if`, when `single_trip(&f.cond) && prefers_negate(&g.cond)`
+/// — and `then` otherwise, preserving `slice[0]` first and `slice[len - 1]`
+/// last in `out`); `stops` as [`emission_order`].
 fn order_slice(
     blocks: &[Arc<Block>],
     base: &[usize],
@@ -151,7 +153,9 @@ fn order_slice(
                 && let Link::Fork(g) = &blocks[base[j_pos]].head
                 && tail_jump(base[j_pos - 1], g.labels[1])
             {
-                if prefers_negate(&f.cond) {
+                if prefers_negate(&f.cond)
+                    || (crate::regs::single_trip(&f.cond) && prefers_negate(&g.cond))
+                {
                     order_slice(blocks, base, (i + 1, e_pos), idx, out, deferred, stops);
                     deferred.push_back((e_pos, j_pos));
                     i = j_pos;

@@ -282,6 +282,10 @@ pub struct Node {
     /// True for an assertion-only diamond's exit assertion
     /// ([`crate::sched::guards`]): reads only, may stop with `SAssert`.
     pub is_guard: bool,
+    /// True when the guard's `if 1` entry emits a leading `XORI r7, 1`.
+    pub guard_lead: bool,
+    /// True when the guard's exit assertion emits trailing clear code.
+    pub guard_trail: bool,
     /// True if backend selection is likely to use a scratch temporary.
     pub uses_temp: bool,
     /// Register-file operands its issuing op reads in ID ([`issue_reads`]).
@@ -372,6 +376,8 @@ impl Node {
             is_call: matches!(ins, Instr::Call { .. }),
             call_exact,
             is_guard: false,
+            guard_lead: false,
+            guard_trail: false,
             uses_temp: likely_uses_temp(ins),
             rf_reads: issue_reads(ins),
             preds: Vec::new(),

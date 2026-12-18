@@ -40,7 +40,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         &[
             (Emu, 26_000),
             (Parse, 4_400),
-            (Compile, 7_500),
+            (Compile, 5_000),
             (Lift, 1_100),
             (Core, 65_000),
             (LiftIr, 9_800_000),
@@ -84,10 +84,10 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_crc32_table_block_on_core_against_baseline_a",
         &[
-            (Emu, 2_400),
-            (Compile, 400),
+            (Emu, 1_500),
+            (Compile, 250),
             (Lift, 52),
-            (Core, 10_000),
+            (Core, 6_300),
             (LiftIr, 1_400_000),
         ],
     ),

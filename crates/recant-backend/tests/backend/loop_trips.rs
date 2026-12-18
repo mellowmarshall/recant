@@ -153,7 +153,7 @@ fn a_loop_and_its_inverse_weigh_the_same() {
 fn backward_calls_flag_and_strided_loops_keep_their_steps() {
     let n = [("n", 1000)];
     assert_eq!(steps(&hot("recant"), &n), (38_248, 38_248));
-    assert_eq!(steps(&hot("cant"), &n), (29_255, 29_255));
+    assert_eq!(steps(&hot("cant"), &n), (29_235, 29_235));
     assert_eq!(steps(&flag(), &[]), (37_676, 37_676));
     assert_eq!(
         steps(&loopy("n", "uncall"), &[("n", 1000), ("i", 1000)]),

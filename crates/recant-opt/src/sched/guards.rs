@@ -50,7 +50,9 @@ use crate::sched::beam::{ScheduleScore, schedule_dag};
 use crate::sched::calls::{Footprints, rethread};
 use crate::sched::dag::{Dag, Exit, Island, Node};
 use recant_mir::interp::{Cell, State, run_state};
-use recant_mir::ir::{Block, Dir, Expr, FlagOp, Instr, Label, Link, Module, Proc, Region, Value};
+use recant_mir::ir::{
+    BinOp, Block, Dir, Expr, FlagOp, Instr, Label, Link, Module, Proc, Region, Value,
+};
 use recant_mir::wf;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -165,8 +167,38 @@ fn has_lit(e: &Expr) -> bool {
     }
 }
 
+fn prefers_negate(e: &Expr) -> bool {
+    match e {
+        Expr::Bin(BinOp::Eq, ..) => true,
+        Expr::Not(inner) => !matches!(inner.as_ref(), Expr::Not(_) | Expr::Bin(BinOp::Eq, ..)),
+        _ => false,
+    }
+}
+
+fn is_direct_var(cond: &Expr, negate: bool) -> bool {
+    let eq_zero = |a: &Expr, b: &Expr| {
+        matches!(
+            (a, b),
+            (Expr::Val(_), Expr::Lit(0)) | (Expr::Lit(0), Expr::Val(_))
+        )
+    };
+    match (negate, cond) {
+        (false, Expr::Val(_)) => true,
+        (false, Expr::Not(inner)) => match inner.as_ref() {
+            Expr::Not(v) => matches!(v.as_ref(), Expr::Val(_)),
+            Expr::Bin(BinOp::Eq, a, b) => eq_zero(a, b),
+            _ => false,
+        },
+        (true, Expr::Not(inner)) => matches!(inner.as_ref(), Expr::Val(_)),
+        (true, Expr::Bin(BinOp::Eq, a, b)) => eq_zero(a, b),
+        _ => false,
+    }
+}
+
 /// The guard node of an exit assertion `cond` (over flat values), at `idx`;
-/// `uses_temp` marks an assertion whose last clear op rewrites a temporary.
+/// `guard_lead` tracks whether the `if 1` entry emits `XORI r7, 1`,
+/// `guard_trail` tracks whether the join emits trailing clear code, and
+/// `uses_temp` marks a trailing clear op that rewrites a temporary.
 fn guard_node(idx: usize, cond: &Expr, slot: &HashMap<Value, usize>) -> Node {
     let mut reads = Vec::new();
     cond.each_value(&mut |v| {
@@ -176,6 +208,9 @@ fn guard_node(idx: usize, cond: &Expr, slot: &HashMap<Value, usize>) -> Node {
     });
     reads.sort_unstable();
     reads.dedup();
+    let negate = prefers_negate(cond);
+    let guard_lead = !negate;
+    let guard_trail = !is_direct_var(cond, negate);
     Node {
         idx,
         reads,
@@ -186,7 +221,9 @@ fn guard_node(idx: usize, cond: &Expr, slot: &HashMap<Value, usize>) -> Node {
         is_call: false,
         call_exact: false,
         is_guard: true,
-        uses_temp: has_lit(cond),
+        guard_lead,
+        guard_trail,
+        uses_temp: guard_trail && has_lit(cond),
         // The `BNZ`/`CBNZ` branches each read the condition register.
         rf_reads: 1,
         preds: Vec::new(),
@@ -276,9 +313,9 @@ fn reports(
             .into_iter()
             .map(|st| {
                 let s = ScheduleScore::of_stretch(&sb.dag, entry, &st);
-                let guard = st.last().copied().filter(|&g| sb.dag.nodes[g].is_guard);
-                entry = guard;
-                (st.len() - usize::from(guard.is_some()), s)
+                let has_guard = st.last().copied().filter(|&g| sb.dag.nodes[g].is_guard);
+                entry = has_guard.filter(|&g| sb.dag.nodes[g].guard_trail);
+                (st.len() - usize::from(has_guard.is_some()), s)
             })
             .collect()
     };

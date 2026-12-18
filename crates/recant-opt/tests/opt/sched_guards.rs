@@ -90,9 +90,9 @@ fn chain_blocks_changed(m: &Module, rep: &recant_opt::sched::SchedReport) -> usi
 
 /// Pass 3 slice 3 (#920): every #44 stdlib kernel's assertion-only diamonds
 /// (native array bounds checks, `local`/`delocal` zero checks) form chains
-/// that Pass 3 schedules as guarded superblocks. `crc32_byte`, `pid_struct`
-/// and `fir_array` gain modelled pairs by moving updates next to the guards'
-/// entry tests and clear ops; `popcount` cannot (its only chained updates
+/// that Pass 3 schedules as guarded superblocks. `crc32_byte`, `siphash_round`,
+/// `pid_struct`, and `fir_array` gain modelled pairs across bounds-check and
+/// bare zero-check guards (#2211); `popcount` cannot (its only chained updates
 /// sit alone between guards). Forward and backward R-MIR and `recant-emu`
 /// runs stay bit-exact.
 #[test]
@@ -134,7 +134,10 @@ fn assertion_diamond_chains_schedule_as_guarded_superblocks_with_parity() {
         }
         assert_rmir_and_emu_bijection(name, &orig, &out, msize, fuel, &ok_starts(name, src));
     }
-    assert_eq!(gained, ["crc32_byte", "pid_struct", "fir_array"]);
+    assert_eq!(
+        gained,
+        ["crc32_byte", "siphash_round", "pid_struct", "fir_array"]
+    );
 }
 
 /// The chain of `p` whose last member ends the procedure.
@@ -179,12 +182,14 @@ fn guard_nodes_refuse_moving_guarded_writes_and_memory_across_assertions() {
     );
     dag.verify_order(&[1, 0, 2])
         .expect("st.reg crosses the guard");
-    // In source order `st.reg ^= byte & 0xFF` pairs with the guard's
-    // `XORI r7, 1` entry test and `b ^= 0` with its `XORI r8, 1` clear op;
-    // sinking `st.reg` after the guard puts its temporary next to that clear
-    // op and keeps only one pair, so Pass 3 leaves this chain.
-    assert!(g.uses_temp, "a literal assertion clears a temporary last");
-    assert_eq!(ScheduleScore::of_order(&dag, &[0, 1, 2]).pairs, 2);
+    // `b == 0` is a bare direct-zero guard (#2211): no leading `XORI` and no
+    // trailing clear op, so source order has 0 pairs while sinking `st.reg`
+    // below the guard pairs `st.reg ^= byte & 0xFF` with `b ^= 0` (1 pair, 3 reads).
+    assert!(
+        !g.guard_lead && !g.guard_trail && !g.uses_temp,
+        "direct-zero guard emits bare BNZ + CBNZ"
+    );
+    assert_eq!(ScheduleScore::of_order(&dag, &[0, 1, 2]).pairs, 0);
     assert_eq!(ScheduleScore::of_order(&dag, &[1, 0, 2]).pairs, 1);
 
     // `main`: `i ^= LAST_BYTE` | assert `i == 0` | `out ^= ~ctx.reg`.
@@ -212,6 +217,10 @@ fn guard_nodes_refuse_moving_guarded_writes_and_memory_across_assertions() {
         .expect("memory access");
     let guard = mem - 1;
     assert!(dag.nodes[guard].is_guard && dag.nodes[guard].reads == [i_slot]);
+    assert!(
+        dag.nodes[guard].guard_lead && dag.nodes[guard].guard_trail && dag.nodes[guard].uses_temp,
+        "bounds check i < 4 emits leading XORI and trailing clear op"
+    );
     assert_eq!(dag.hazard_between(guard, mem), Some(HazardKind::GuardOrder));
     let mut order: Vec<usize> = (0..dag.nodes.len()).collect();
     order.swap(guard, mem);
@@ -231,29 +240,17 @@ fn guard_nodes_refuse_moving_guarded_writes_and_memory_across_assertions() {
         assert!(n.preds.iter().all(|&q| q < u) && n.succs.iter().all(|&q| q > u));
     }
 
-    // The scheduled kernel keeps both end chains and sinks `byte ^= 0` below
-    // the next bounds check in each half of the loop body (no stop moves).
+    // With bare direct-zero guards (#2211), the scheduled kernel pairs across
+    // both `proc[0]` and `main`'s end chain while leaving the already-optimal
+    // loop-body chain unchanged (no stop moves).
     let (out, _) = schedule(&crc);
-    assert_eq!(out.procs[0], crc.procs[0]);
-    for &bi in &tail.members {
+    assert_eq!(out.procs[0].blocks[0].body.len(), 0);
+    assert_eq!(out.procs[0].blocks[3].body.len(), 2);
+    assert_eq!(out.main.blocks[tail.members[0]].body.len(), 2);
+    assert_eq!(out.main.blocks[tail.members[1]].body.len(), 0);
+    for &bi in &body.members {
         assert_eq!(out.main.blocks[bi], crc.main.blocks[bi]);
     }
-    let sizes = |p: &Proc| -> Vec<usize> {
-        body.members
-            .iter()
-            .map(|&b| p.blocks[b].body.len())
-            .collect()
-    };
-    let (old, new) = (sizes(&crc.main), sizes(&out.main));
-    let moved: Vec<(usize, usize)> = (0..old.len())
-        .filter(|&k| old[k] != new[k])
-        .map(|k| (old[k], new[k]))
-        .collect();
-    assert_eq!(
-        moved,
-        [(1, 0), (1, 2), (1, 2), (1, 0)],
-        "{old:?} -> {new:?}"
-    );
 }
 
 /// `chain`'s blocks of `m`'s `main` (and their diamonds' arms) as a
@@ -391,21 +388,29 @@ fn permuted_diamond_links_end_chains_and_keep_exact_stops() {
         assert_same_runs("permuted chain", &xa, &xb, (64, budget), &starts);
     }
 
-    // A permutation on a chain's last tail (block 22's loop exit test, not a
+    // A permutation on a chain's last tail (fir_array's loop exit test, not a
     // diamond link) leaves the chain whole; re-emission renames each value
-    // to the live value of its own slot, so the permutation is kept.
-    let mut tail_perm = clean.clone();
-    let Link::Fork(f) = &mut Arc::make_mut(&mut tail_perm.main.blocks[22]).tail else {
-        panic!("block 22 ends with the loop exit test");
+    // to the live value of its own slot, so the chain schedules and keeps the
+    // permutation with exact runs.
+    let fir = lowered(FIR_ARRAY);
+    let fir_wide = guards::chains(&fir.main)
+        .into_iter()
+        .max_by_key(|c| c.members.len())
+        .expect("fir_array loop-body chain");
+    let last_bi = *fir_wide.members.last().expect("last member");
+    let mut tail_perm = fir.clone();
+    let Link::Fork(f) = &mut Arc::make_mut(&mut tail_perm.main.blocks[last_bi]).tail else {
+        panic!("last chain block ends with the loop exit test");
     };
     f.values.edit(|l| l.swap(0, 2));
     let ct = wf::check(&tail_perm).expect("a permuting loop tail is well formed");
     park::check(&ct).expect("and park-clean");
+    let fir_calls = Footprints::of(&tail_perm);
     let chain = guards::chains(&tail_perm.main)
         .into_iter()
-        .find(|c| c.members.contains(&13))
-        .expect("loop-body chain");
-    assert_eq!(chain.members, wide.members);
+        .find(|c| c.members.contains(&last_bi))
+        .expect("fir_array loop-body chain");
+    assert_eq!(chain.members, fir_wide.members);
     let (tout, trep) = schedule(&tail_perm);
     assert!(
         chain
@@ -416,20 +421,21 @@ fn permuted_diamond_links_end_chains_and_keep_exact_stops() {
         trep.blocks_changed
     );
     assert_chains_hazard_free(
-        "tail-permuted crc32_byte",
+        "tail-permuted fir_array",
         &tail_perm.main,
         &tout.main,
-        &calls,
+        &fir_calls,
     );
+    let fir_starts = ok_starts("fir_array", FIR_ARRAY);
     assert_same_runs(
-        "tail-permuted crc32_byte",
+        "tail-permuted fir_array",
         &tail_perm,
         &tout,
         (16, 16),
-        &starts,
+        &fir_starts,
     );
     let (ya, yb) = (chain_main(&tail_perm, &chain), chain_main(&tout, &chain));
-    assert_same_runs("tail-permuted chain", &ya, &yb, (64, 0), &starts);
+    assert_same_runs("tail-permuted chain", &ya, &yb, (64, 0), &fir_starts);
 }
 
 /// #941: in `pid_step`'s exit chain of `signed_pid_loop.rc`, moving
@@ -469,15 +475,17 @@ fn signed_pid_loop_exit_chain_never_raises_the_id_read_peak() {
         at(&order, zero) < at(&order, swap),
         "swap stays after the check"
     );
-    // The move: blind to the epilogue, it keeps the pairs and lowers the
-    // island peak, so only the read bound refuses it; with the epilogue, it
-    // also loses `XOR r5, r10 | ADDI r31` (the trailing update's pair).
+    // With bare `delocal err` (#2211), moving `old_prev <=> s.prev` ahead of
+    // the zero check would gain a pair (`SUB r17, r11 | SWAP r13, r5`) at 4
+    // ID reads, both with and without the epilogue; the guard-superblock read
+    // cap (`bound.max(3)`) refuses the 4-read spike in both cases (#941).
+    assert!(!dag.nodes[zero].guard_lead && !dag.nodes[zero].guard_trail);
     let mut moved: Vec<usize> = (0..dag.nodes.len()).collect();
     moved.swap(zero, swap);
     dag.verify_order(&moved)
         .expect("the swap may cross the check");
     let bad = ScheduleScore::of_order(&dag, &moved);
-    assert_eq!((bad.pairs, bad.peak_reads), (before.pairs - 1, 4));
+    assert_eq!((bad.pairs, bad.peak_reads), (before.pairs + 1, 4));
     let mut blind = dag.clone();
     blind.exit = Exit::Opaque;
     let ident: Vec<usize> = (0..dag.nodes.len()).collect();
@@ -485,12 +493,15 @@ fn signed_pid_loop_exit_chain_never_raises_the_id_read_peak() {
         ScheduleScore::of_order(&blind, &ident),
         ScheduleScore::of_order(&blind, &moved),
     );
-    assert_eq!((b1.pairs, b0.peak_reads, b1.peak_reads), (b0.pairs, 3, 4));
-    assert!(
-        b1.peak_load < b0.peak_load,
-        "island weights favour the move"
+    assert_eq!(
+        (b1.pairs, b0.peak_reads, b1.peak_reads),
+        (b0.pairs + 1, 2, 4)
     );
-    assert!(!b1.is_better_than(b0), "{name}: reads rise without pairs");
+    let (bo, _, ba) = schedule_dag(&blind, &SchedConfig::default());
+    assert!(
+        at(&bo, zero) < at(&bo, swap) && ba.peak_reads <= 3,
+        "{name}: guard read cap keeps swap after check even without epilogue"
+    );
 
     // Its run lines hold, and Pass 3 keeps forward and backward parity.
     let ca = wf::check(&orig).expect("wf");
@@ -517,4 +528,56 @@ fn signed_pid_loop_exit_chain_never_raises_the_id_read_peak() {
         fuel,
         &ok_starts(name, SIGNED_PID_LOOP),
     );
+}
+
+#[test]
+fn guard_lead_and_trail_match_backend_diamond_layout() {
+    let cases = [
+        ("v == 0", false, false, false, 0usize),
+        ("0 == v", false, false, false, 0),
+        ("!v", false, false, false, 0),
+        ("v == 5", false, true, true, 1),
+        ("v == w", false, true, false, 1),
+        ("!(v < w)", false, true, false, 1),
+        ("v", true, false, false, 1),
+        ("!!v", true, false, false, 1),
+        ("!(v == 0)", true, false, false, 1),
+        ("!(0 == v)", true, false, false, 1),
+        ("v < 4", true, true, true, 2),
+        ("v < w", true, true, false, 2),
+    ];
+    for (cond, want_lead, want_trail, want_temp, want_pairs) in cases {
+        let src = format!(
+            "a b v w\nprocedure main\n  a += 1;\n  if 1 then skip else skip fi {cond};\n  b += 1\n"
+        );
+        let m = lowered(&src);
+        let calls = Footprints::of(&m);
+        let chains = guards::chains(&m.main);
+        assert_eq!(chains.len(), 1, "{cond}: one assertion chain");
+        let dag = guards::dag(&m.main, &chains[0], &calls);
+        assert_eq!(dag.nodes.len(), 3, "{cond}: a, guard, b");
+        let g = &dag.nodes[1];
+        assert!(g.is_guard, "{cond}");
+        assert_eq!(
+            (g.guard_lead, g.guard_trail, g.uses_temp),
+            (want_lead, want_trail, want_temp),
+            "{cond}: guard flags"
+        );
+        let score = ScheduleScore::of_order(&dag, &[0, 1, 2]);
+        assert_eq!(score.pairs, want_pairs, "{cond}: source-order pairs");
+        let (out, rep) = schedule(&m);
+        for r in &rep.blocks {
+            assert_eq!(
+                r.instrs,
+                out.main.blocks[r.block].body.len(),
+                "{cond}: BlockReport.instrs matches block body len (excludes guard)"
+            );
+        }
+        if !want_lead && !want_trail {
+            let moved = ScheduleScore::of_order(&dag, &[1, 0, 2]);
+            assert_eq!(moved.pairs, 1, "{cond}: crossing bare guard pairs a and b");
+            assert_eq!(rep.pairs_before, 0, "{cond}: no phantom Trail in report");
+            assert_eq!(rep.pairs_after, 1, "{cond}: scheduled report gains 1 pair");
+        }
+    }
 }

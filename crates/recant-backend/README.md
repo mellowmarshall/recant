@@ -208,7 +208,9 @@ structural check. In short:
   defer one arm out-of-line to the end of the procedure (`then` when
   `!prefers_negate`, so `else` falls through with `negate = false`; `else`
   when `prefers_negate` — i.e., `a == b` or `!e` other than `!!e` and
-  `!(a == b)` — so `then` falls through with `negate = true`, #692), and
+  `!(a == b)` — or on a forward `if` whose entry is a nonzero literal
+  (`regs::single_trip`) and whose join `prefers_negate` (#2211), so `then`
+  falls through with `negate = true`, #692), and
   a loop that runs once (its exit condition or its top's entry assertion
   a nonzero literal, as in recant-lift's one-iteration mark and its
   inverse) defers its return part, whose back edge never completes, so

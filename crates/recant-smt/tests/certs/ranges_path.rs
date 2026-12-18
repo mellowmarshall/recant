@@ -16,28 +16,28 @@ const NATIVE: [(&str, &str, u32, usize, usize); 4] = [
         include_str!("../../../../spec/lang/examples/scoped/fir.rc"),
         4,
         2,
-        115,
+        67,
     ),
     (
         "pid_struct",
         include_str!("../../../../spec/lang/examples/scoped/pid_struct.rc"),
         161,
         2,
-        967,
+        727,
     ),
     (
         "ekf_1d_q16",
         include_str!("../../../../spec/lang/examples/scoped/ekf_1d_q16.rc"),
         50,
         2,
-        802,
+        658,
     ),
     (
         "iir_biquad_q14",
         include_str!("../../../../spec/lang/examples/scoped/iir_biquad_q14.rc"),
         12,
         8,
-        1399,
+        1183,
     ),
 ];
 

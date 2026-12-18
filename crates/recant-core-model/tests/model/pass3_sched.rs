@@ -488,10 +488,10 @@ fn stdlib_stores(name: &str, src: &str) -> Vec<Vec<u32>> {
 /// changes the assertion-diamond chains of `crc32_byte`, `pid_struct`, and
 /// `fir_array`.
 const SLICE2_KERNELS: [(&str, &str, u32, bool, usize); 6] = [
-    ("crc32_byte", CRC32_BYTE, 4, true, 4),
-    ("siphash_round", SIPHASH_ROUND, 0, true, 1),
-    ("pid_struct", PID_STRUCT, 161, true, 19),
-    ("fir_array", FIR_ARRAY, 8, false, 9),
+    ("crc32_byte", CRC32_BYTE, 4, true, 8),
+    ("siphash_round", SIPHASH_ROUND, 0, true, 7),
+    ("pid_struct", PID_STRUCT, 161, true, 6),
+    ("fir_array", FIR_ARRAY, 8, false, 2),
     ("popcount", POPCOUNT, 0, false, 0),
     ("multi_call_arx", MULTI_CALL_ARX, 0, true, 1),
 ];
@@ -771,7 +771,7 @@ fn pass3_slice3_schedules_across_assertion_guards_alone_and_best_staggered() {
 #[test]
 fn pass3_keeps_unstaggered_peak_and_staggered_cuts_it_on_signed_closed_loop_pid() {
     let name = "signed_pid_loop";
-    let m = measure_slice2(name, SIGNED_PID_LOOP, 161, 19);
+    let m = measure_slice2(name, SIGNED_PID_LOOP, 161, 6);
     let (n, p, best) = (&m.naive_flat, &m.sched_flat, &m.combined.scheduled);
     println!(
         "pass3 #941 {name} (UNCALIBRATED [I]):\n  naive: {}\n  pass3: {}\n  \

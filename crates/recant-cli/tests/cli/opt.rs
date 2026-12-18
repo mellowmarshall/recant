@@ -154,7 +154,7 @@ fn with_the_solver_every_kept_rewrite_is_proved() {
         (Exit::Ok, ""),
         "{built:?}"
     );
-    assert!(built.out.contains("82 instructions"), "{built:?}");
+    assert!(built.out.contains("34 instructions"), "{built:?}");
     for (args, code, want) in [
         (
             &[
@@ -370,8 +370,8 @@ fn fir_and_runtime_for_loops_opt_preserve_runs_stops_and_memory_certs() {
     );
     assert_eq!(b0.code, Exit::Ok, "{b0:?}");
     assert_eq!(b1.code, Exit::Ok, "{b1:?}");
-    assert!(b0.out.contains("87 instructions"), "{b0:?}");
-    assert!(b1.out.contains("82 instructions"), "{b1:?}");
+    assert!(b0.out.contains("39 instructions"), "{b0:?}");
+    assert!(b1.out.contains("34 instructions"), "{b1:?}");
 
     for (store, extra, code, want) in [
         (

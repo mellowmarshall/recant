@@ -23,7 +23,7 @@ pub(super) fn changed(
                 Some((
                     f.region,
                     crate::flow::order::prefers_negate(&f.cond),
-                    looped && crate::regs::single_trip(&f.cond),
+                    crate::regs::single_trip(&f.cond),
                     looped && crate::select::is_nonzero_eq(&f.cond),
                     looped && stops && crate::select::is_zero_eq(&f.cond),
                 ))

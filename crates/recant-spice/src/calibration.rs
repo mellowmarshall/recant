@@ -10,13 +10,19 @@
 //!
 //! - LVT TT delays and transitions: within 3.1% (uncalibrated: the output
 //!   fall delay was off by up to 41%, mean 8.8%).
-//! - The same shifts on SLVT, RVT and SRAM at TT, and on SLVT, LVT and RVT at
-//!   FF (0.77 V, 0 °C) and SS (0.63 V, 100 °C): delays within 4.5% (mean
-//!   absolute error 1.4–2.6%), leakage within 7.2% except RVT FF with the
-//!   input high (−13.6%).
-//! - Each case's own fit lands near the same values (NMOS −15.0 to
-//!   −17.9 mV, PMOS −5.8 to −9.7 mV), except the SRAM NMOS, whose card needs
-//!   no shift (+0.3 mV).
+//! - The same shifts on SLVT, RVT and SRAM at TT, on SLVT, LVT, RVT and SRAM
+//!   at SS (0.63 V, 100 °C), and on SLVT, LVT and RVT at FF (0.77 V, 0 °C):
+//!   delays within 4.5% (mean absolute error 1.4–2.6%), leakage within 7.2%
+//!   except RVT FF with the input high (−13.6%). On SRAM FF (0.77 V, 0 °C),
+//!   the same shifts keep delays within 3.3% (mean absolute error 1.3%), with
+//!   leakage +5.4% input-low and −37.0% input-high (uncalibrated +4% / −52%).
+//! - Each case's own fit lands near the same values (NMOS −15.0 to −17.9 mV,
+//!   PMOS −4.8 to −9.7 mV, including SRAM SS at −16.9 / −4.8 mV, #2098),
+//!   except SRAM TT NMOS (+0.3 mV) and SRAM FF (0.77 V, 0 °C), where
+//!   PMOS input-high leakage is responsive (−52% uncalibrated, −37.0% with
+//!   LVT-TT) but BSIM-CMG 111's non-subthreshold NMOS-off floor sits above
+//!   Liberty's 18.3236 pW target (+4% uncalibrated, +5.4% at −16.1 mV) so
+//!   `fit` cannot converge.
 
 /// A threshold-voltage shift for one model card.
 #[derive(Debug, Clone, Copy, PartialEq)]

@@ -10,7 +10,7 @@ D/E_CMOS  5.7379e-1..2.9037e0  [SIM on I]  the C_T·V² per step: clocks' delive
 
 eta  0.9455,0.977,0.9836  [SIM on I]  the #18 bank at 10 MHz (PR #296, #142's basis): lowest locked run 0.9455 (Q models, alternating trace), main gcd runs 0.977..0.9836 (class-cost ends, driver efficiency 0.5..0.8 [I])
 
-omitted  instruction fetch and decode and the control logic; the data memory beyond one bank slice's word EXCH: the bank's standing hold (477.6..1965.7 aJ per held bit and cycle with its bank share at the memory class's ends, PR #745; a stopped sub-column pays only #301's stop and restart), its bank select and the routing between slices; every corner but TT 25 °C (at SS 125 °C E_cell is 5.50..5.86x; the corner sets stage2-10MHz-SS125 and stage2-10MHz-FFm40); the datapath runs hold TT 25 °C, SS -40 °C, SS 125 °C and FF -40 °C only; the 100 MHz pick (no bank run, no p90 pick)
+omitted  instruction fetch and decode and the control logic; the data memory beyond one bank slice's word EXCH: the bank's standing hold (477.6..1965.7 aJ per held bit and cycle with its bank share at the memory class's ends, PR #745; a stopped sub-column pays only #301's stop and restart), its bank select and the routing between slices; every corner but TT 25 °C (at SS 125 °C E_cell is 5.58..5.95x; the corner sets stage2-10MHz-SS125 and stage2-10MHz-FFm40); the datapath runs hold TT 25 °C, SS -40 °C, SS 125 °C and FF -40 °C only; the 100 MHz pick (no bank run, no p90 pick)
 
 assume  levels-7/4  the 4-level #20 slice scaled by 7/4 to a 32-bit prefix tree's 7 levels, at both ends: a level count, not a bound
 assume  held-bits  992 held bits (r1-r31 x 32) to Baseline A's 1953 flops, a proxy for Recant-Core's pipeline and control state

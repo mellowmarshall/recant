@@ -117,8 +117,9 @@ fn chain_lag_grows_with_depth_and_fanout() {
 }
 
 /// Each corner of a flavor with a Liberty file there runs with the shift
-/// fitted at that corner (LVT SS differs from LVT TT); SRAM, with only a
-/// TT file, runs its SS cards with the TT shift.
+/// fitted at that corner (LVT SS and SRAM SS differ from TT); SRAM FF,
+/// whose Liberty file is omitted (#2098), runs its FF cards with the TT
+/// shift.
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools (scripts/spice/setup.sh)"]
 fn each_corner_has_its_own_fitted_shift() {
@@ -127,7 +128,8 @@ fn each_corner_has_its_own_fitted_shift() {
     let b =
         |cache: &mut Cache, f, corner| vdd_flavor::bench(&t, cache, f, cond(corner, 25.0)).unwrap();
     assert_eq!(vdd_flavor::fit_corner(&t, Flavor::Lvt, "SS"), "SS");
-    assert_eq!(vdd_flavor::fit_corner(&t, Flavor::Sram, "SS"), "TT");
+    assert_eq!(vdd_flavor::fit_corner(&t, Flavor::Sram, "SS"), "SS");
+    assert_eq!(vdd_flavor::fit_corner(&t, Flavor::Sram, "FF"), "TT");
     let (lvt_tt, lvt_ss) = (
         b(&mut cache, Flavor::Lvt, "TT"),
         b(&mut cache, Flavor::Lvt, "SS"),
@@ -138,12 +140,19 @@ fn each_corner_has_its_own_fitted_shift() {
     );
     assert_ne!(lvt_tt.tg.shift, lvt_ss.tg.shift);
     assert_eq!(lvt_ss.tg.case.corner(), "SS");
-    let (sram_tt, sram_ss) = (
+    let (sram_tt, sram_ss, sram_ff) = (
         b(&mut cache, Flavor::Sram, "TT"),
         b(&mut cache, Flavor::Sram, "SS"),
+        b(&mut cache, Flavor::Sram, "FF"),
     );
-    assert_eq!(sram_tt.tg.shift, sram_ss.tg.shift);
+    eprintln!(
+        "SRAM shifts: TT {:?}, SS {:?}, FF {:?}",
+        sram_tt.tg.shift, sram_ss.tg.shift, sram_ff.tg.shift
+    );
+    assert_ne!(sram_tt.tg.shift, sram_ss.tg.shift);
     assert_eq!(sram_ss.tg.case.corner(), "SS");
+    assert_eq!(sram_tt.tg.shift, sram_ff.tg.shift);
+    assert_eq!(sram_ff.tg.case.corner(), "FF");
     ngspice::assert_budget_kept();
 }
 

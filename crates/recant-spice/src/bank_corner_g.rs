@@ -15,9 +15,13 @@
 //! loop.
 //!
 //! **Corner model calibration note (`vdd_flavor::fit_corner`).** ASAP7 `SRAM`
-//! ships a Liberty file only at `TT 25 °C`; `SS` and `FF` runs therefore load
-//! the PDK `7nm_SS_160803.pm` and `7nm_FF_160803.pm` BSIM-CMG cards with the
-//! `dvtshift` pair fitted at `TT` (`Case::load_with`).
+//! now fetches Liberty files at `TT 25 °C` and `SS 100 °C` (#2098), so `SS`
+//! runs fit their own `dvtshift` at `SS` and only `FF` runs keep the
+//! `dvtshift` pair fitted at `TT` (`Case::load_with`). The pinned `#1435` /
+//! `#1537` / `#1489` / `#1826` SS tables (`bank_corner_margins_pins.rs`,
+//! `bank_corner_real_trap_586.rs`, `bank_corner_frontend_586.rs`) were
+//! recorded under the prior TT-fitted shift; re-pinning them is follow-up
+//! work.
 //!
 //! **Exact `Re Z_act` decomposition.** In [`act_series_r_parts`], every branch
 //! of `act_y` across node `tp` to ground (`C_base`, bypass switch, ON-array

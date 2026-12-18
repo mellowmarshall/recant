@@ -342,23 +342,30 @@ fn corner_set_core(params: &str, set: &str, name: &str, corner: (&str, &str)) ->
         assert!(text.out.contains(&line), "{line}\n{}", text.out);
     }
     let vt = "assume corner-sram-vt-tt";
-    let (_, source) = notes
-        .iter()
-        .find(|(n, _)| n == vt)
-        .unwrap_or_else(|| panic!("{vt}"));
-    assert!(
-        source.contains("SRAM Vt shift fitted at TT 25 °C"),
-        "{source}"
-    );
-    let note = format!("{{\"name\":{},\"source\":{}}}", string(vt), string(source));
-    assert!(out.contains(&note), "{note}\n{out}");
-    let line = format!("  {vt:<22} [I]  {source}\n");
-    assert!(text.out.contains(&line), "{line}\n{}", text.out);
+    let sram_tt = recant_energy::calibrate::sram_vt_from_tt(corner);
+    let found_vt = notes.iter().find(|(n, _)| n == vt);
     let omitted = set.omitted.as_deref().expect("omitted");
     assert!(omitted.contains("standing hold (TT value, no run at this corner: "));
-    assert!(
-        omitted.contains("the TT 25 °C fit in this corner's runs, [I], assume corner-sram-vt-tt")
-    );
+    if sram_tt {
+        let (_, source) = found_vt.unwrap_or_else(|| panic!("{vt}"));
+        assert!(
+            source.contains("SRAM Vt shift fitted at TT 25 °C"),
+            "{source}"
+        );
+        let note = format!("{{\"name\":{},\"source\":{}}}", string(vt), string(source));
+        assert!(out.contains(&note), "{note}\n{out}");
+        let line = format!("  {vt:<22} [I]  {source}\n");
+        assert!(text.out.contains(&line), "{line}\n{}", text.out);
+        assert!(
+            omitted
+                .contains("the TT 25 °C fit in this corner's runs, [I], assume corner-sram-vt-tt")
+        );
+    } else {
+        assert!(found_vt.is_none(), "unexpected {vt}: {found_vt:?}");
+        assert!(!out.contains(vt), "{out}");
+        assert!(!text.out.contains(vt), "{}", text.out);
+        assert!(!omitted.contains("corner-sram-vt-tt"), "{omitted}");
+    }
     assert!(
         out.contains(&format!("\"omitted\":{},\"assumed\":[", string(omitted))),
         "{out}"
@@ -461,7 +468,7 @@ fn profile_core_prices_chacha20_block_at_ss125_from_the_corner_runs() {
         o.held,
         o.pass
     );
-    assert!((5.80..5.81).contains(&o.held), "{}", o.held);
+    assert!((5.89..5.90).contains(&o.held), "{}", o.held);
 
     let path = path(CHACHA20);
     let path = path.as_str();

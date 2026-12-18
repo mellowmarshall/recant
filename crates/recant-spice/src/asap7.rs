@@ -153,8 +153,9 @@ impl Case {
     }
 
     /// Load `flavor` with the Liberty file of `lib_corner` and the cards of
-    /// `corner`: for a flavor with no Liberty file at `corner` (SRAM has
-    /// only TT; issue #16), whose shifts are then fitted at `lib_corner`.
+    /// `corner`: for a corner whose Liberty file is omitted (SRAM FF, where
+    /// BSIM-CMG 111's 0 °C NMOS-off floor sits above Liberty's 18.3236 pW
+    /// target; #16, #2098), whose shifts are then fitted at `lib_corner`.
     pub fn load_with(
         t: &Path,
         flavor: Flavor,

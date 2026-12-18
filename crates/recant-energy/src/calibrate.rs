@@ -12,14 +12,15 @@
 //! CALIBRATED set keeps every [I] input of the composition: its `assume`
 //! lines and its [I] class costs stay [I], and every label names them.
 //!
-//! **Corners** (#2061, #2063). A set at a corner other than TT 25 °C
+//! **Corners** (#2061, #2063, #2098). A set at a corner other than TT 25 °C
 //! ([`CORNER_SETS`], named by [`set_name`]) takes E_cell, D and the held
 //! bits from that corner's datapath runs; η, r, the memory class and E_CMOS
 //! have no run at the corner, so they stay the TT 25 °C values, each [I]
-//! ([`CORNER_ASSUMPTIONS`]). Those runs use the corner device card with the
-//! SRAM Vt shift fitted at TT 25 °C, also [I] (#2098). The gate is per pick and corner
-//! ([`gate_closed`]): closed at 10 MHz TT 25 °C only, so a corner set is
-//! UNCALIBRATED with `gate-open`.
+//! ([`CORNER_ASSUMPTIONS`]). SS uses its own fitted SRAM Vt shift; corners
+//! without a converged corner fit (FF, [`sram_vt_from_tt`]) keep the TT
+//! 25 °C SRAM Vt shift as an explicit [I] input ([`CORNER_SRAM_VT_TT`]). The
+//! gate is per pick and corner ([`gate_closed`]): closed at 10 MHz TT 25 °C
+//! only, so a corner set is UNCALIBRATED with `gate-open`.
 //!
 //! **The operation.** One data operation is one PISA-T step: one cycle of a
 //! Recant-Core datapath, against one retired RV32 instruction of Baseline A
@@ -79,9 +80,9 @@ pub const CORNER_SETS: [(f64, Corner<'static>, &str); 2] = [
     (10e6, ("FF", "-40"), "params/stage2_10mhz_ff_m40.params"),
 ];
 
-/// The [I] inputs a set at a corner other than TT 25 °C adds: name and
+/// The [I] inputs every set at a corner other than TT 25 °C adds: name and
 /// source.
-pub const CORNER_ASSUMPTIONS: [(&str, &str); 3] = [
+pub const CORNER_ASSUMPTIONS: [(&str, &str); 2] = [
     (
         "corner-r-tt",
         "r (C_T·V² per delivered energy) of the #18 bank at TT 25 °C (model/bank_eta.tsv): TT value, no run at this corner",
@@ -90,11 +91,20 @@ pub const CORNER_ASSUMPTIONS: [(&str, &str); 3] = [
         "corner-cmos-tt",
         "E_CMOS of Baseline A at TT 25 °C (#22, the #960 run): TT value, no run at this corner",
     ),
-    (
-        "corner-sram-vt-tt",
-        "the datapath runs at this corner use the corner device card with the SRAM Vt shift fitted at TT 25 °C: the run cache has an SRAM shift at TT only (LVT at TT, SS and FF), so E_cell and D are not a full corner characterisation (#2098)",
-    ),
 ];
+
+/// The [I] input added when a corner's SRAM datapath runs keep the TT-fitted
+/// Vt shift (every corner except TT and SS; #2098).
+pub const CORNER_SRAM_VT_TT: (&str, &str) = (
+    "corner-sram-vt-tt",
+    "the datapath runs at this corner use the corner device card with the SRAM Vt shift fitted at TT 25 °C: at SRAM FF (0.77 V, 0 °C) BSIM-CMG 111's non-subthreshold NMOS-off floor sits above Liberty's 18.3236 pW target so a corner fit cannot converge (SS uses its own fitted shift), so E_cell and D are not a full corner characterisation (#2098)",
+);
+
+/// Whether `corner`'s SRAM datapath runs keep the TT-fitted Vt shift
+/// (fail-closed for every corner except TT and SS; #2098).
+pub fn sram_vt_from_tt(corner: Corner) -> bool {
+    !matches!(corner.0, "TT" | "SS")
+}
 
 /// The picks and corners at which the simulation gate (#2 §2, #23) is
 /// closed (#994).
@@ -485,12 +495,19 @@ pub fn omitted(p: &Pick, hz: f64, corner: Corner, held: &[(String, String)]) -> 
             "every corner but TT 25 °C (at SS 125 °C E_cell is {lo:.2}..{hi:.2}x; the corner sets {})",
             listed(sets)
         ),
-        (false, _) => format!(
-            "every corner but {c} {t} °C, and this corner's effect on eta, r, the memory class and E_CMOS (TT 25 °C values here, [I]; \
-             at {c} {t} °C E_cell is {:.2}..{:.2}x TT 25 °C's) and on the SRAM Vt shift (the TT 25 °C fit in this corner's runs, \
-             [I], assume corner-sram-vt-tt)",
-            p.ratio.0, p.ratio.1
-        ),
+        (false, _) => {
+            let sram_vt = match sram_vt_from_tt(corner) {
+                true => {
+                    " and on the SRAM Vt shift (the TT 25 °C fit in this corner's runs, [I], assume corner-sram-vt-tt)"
+                }
+                false => "",
+            };
+            format!(
+                "every corner but {c} {t} °C, and this corner's effect on eta, r, the memory class and E_CMOS (TT 25 °C values here, [I]; \
+                 at {c} {t} °C E_cell is {:.2}..{:.2}x TT 25 °C's){sram_vt}",
+                p.ratio.0, p.ratio.1
+            )
+        }
     };
     format!(
         "instruction fetch and decode and the control logic; {memory}; {corners}; the datapath runs hold {runs} only; \
@@ -503,11 +520,17 @@ pub fn stage2(i: &Inputs, hz: f64, corner: Corner, name: &str) -> Result<String,
     let p = pick(i, hz, corner)?;
     let mhz = hz / 1e6;
     let typical = corner == TYPICAL;
-    let (sram, sram_d, tt, cmos_tt, eta_tag, eta_tt) = match typical {
-        true => ("", "", "", "", "SIM on I", ""),
-        false => (
+    let sram_tt = sram_vt_from_tt(corner);
+    let (sram, sram_d) = match sram_tt {
+        true => (
             " with the SRAM Vt shift fitted at TT 25 °C (assume corner-sram-vt-tt)",
             "; SRAM Vt shift fitted at TT 25 °C: assume corner-sram-vt-tt",
+        ),
+        false => ("", ""),
+    };
+    let (tt, cmos_tt, eta_tag, eta_tt) = match typical {
+        true => ("", "", "SIM on I", ""),
+        false => (
             "; r: TT value, no run at this corner (assume corner-r-tt)",
             "; TT value, no run at this corner (assume corner-cmos-tt)",
             "I",
@@ -529,10 +552,15 @@ pub fn stage2(i: &Inputs, hz: f64, corner: Corner, name: &str) -> Result<String,
         true => &[][..],
         false => &CORNER_ASSUMPTIONS[..],
     };
+    let sram_assume = match sram_tt {
+        true => std::slice::from_ref(&CORNER_SRAM_VT_TT),
+        false => &[][..],
+    };
     let assumes: String = ASSUMPTIONS
         .iter()
         .chain(measured)
         .chain(at_corner)
+        .chain(sram_assume)
         .map(|(a, s)| format!("assume  {a}  {s}\n"))
         .collect();
     let eta = (

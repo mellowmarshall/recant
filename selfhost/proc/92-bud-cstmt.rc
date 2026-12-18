@@ -65,6 +65,20 @@ procedure bxswap
   burn bxx;
   bxf += !((bxa == N_NAME || bxa == N_IDX) && (bxb == N_NAME || bxb == N_IDX) && (bxa == N_NAME || bxb == N_NAME))
 
+procedure bxpwr
+  bxt ^= (bxk == S_UPD || bxk == S_SWAP) && bxa == N_NAME;
+  if bxt then
+    bxy5 ^= nv[bxp1];
+    call bxwbit
+  fi bxt;
+  burn bxt;
+  bxt ^= bxk == S_SWAP && bxb == N_NAME;
+  if bxt then
+    bxy5 ^= nv[bxp2];
+    call bxwbit
+  fi bxt;
+  burn bxt
+
 procedure bxtwo
   bxe2 ^= nb[bxn];
   call bxlist;
@@ -81,6 +95,21 @@ procedure bxif
   if bxx then
     bxfe ^= bxfp
   fi bxx;
+  bxu ^= nbt[bxn];
+  bxf += bxu != 0;
+  bxx += bxu != 0;
+  burn bxu;
+  bxt ^= nb[bxn];
+  bxy7 ^= bxnw[bxt];
+  burn bxt;
+  bxt ^= nc[bxn];
+  bxy8 ^= bxnw[bxt];
+  burn bxt;
+  bxy9 ^= bxnm[bxp1];
+  bxf += bxx && bxws != 0 && (bxy9 & (bxy7 | bxy8)) != 0;
+  burn bxy9;
+  burn bxy8;
+  burn bxy7;
   burn bxx;
   bxf += (bxfp & 3) != 1 || (bxfe & 3) != 1;
   call bxtwo;
@@ -184,11 +213,16 @@ procedure bxarg
   bxf += bxt != N_NAME || bxu != 0;
   burn bxu;
   burn bxt;
+  bxy5 ^= nv[bxg2];
+  call bxwbit;
   bxnx2 ^= nx[bxg2];
   burn bxg2;
   bxg2 <=> bxnx2
 
 procedure bxcall
+  bxy6 ^= bxow | 65536;
+  burn bxow;
+  bxow <=> bxy6;
   bxg2 ^= na[bxn];
   from bxj2 == 0 do
     skip
@@ -234,6 +268,7 @@ procedure bxstmt
     bxp2 ^= nb[bxn]
   fi bxx;
   burn bxx;
+  call bxpwr;
   if bxk == S_UPD then
     call bxupd
   fi bxk == S_UPD;

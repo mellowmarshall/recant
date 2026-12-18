@@ -50,7 +50,71 @@ procedure bxexpr
   burn bxt;
   bxnd[bxn] ^= bxw;
   burn bxw;
-  burn bxu
+  burn bxu;
+  call bxreads
+
+procedure bxrkid
+  if bxe2 != 0 then
+    bxv ^= bxnm[bxe2]
+  fi bxe2 != 0;
+  bxy ^= bxrm | bxv;
+  burn bxv;
+  burn bxrm;
+  bxrm <=> bxy;
+  burn bxe2
+
+procedure bxreads
+  if bxk == N_NAME then
+    bxt ^= nv[bxn];
+    bxrm ^= (1 << (bxt & 15)) | (bxt < nvar || bxt >= PBASE) * 65536;
+    burn bxt
+  fi bxk == N_NAME;
+  bxt ^= na[bxn];
+  bxe2 ^= (bxk == N_UN || bxk == N_BIN || bxk == N_IDX) * bxt;
+  burn bxt;
+  call bxrkid;
+  bxt ^= nb[bxn];
+  bxe2 ^= (bxk == N_BIN) * bxt;
+  burn bxt;
+  call bxrkid;
+  bxt ^= bxnm[bxn];
+  bxnm[bxn] ^= bxt;
+  burn bxt;
+  bxnm[bxn] ^= bxrm;
+  burn bxrm
+
+procedure bxwor
+  if bxe2 != 0 then
+    bxy1 ^= bxnw[bxe2]
+  fi bxe2 != 0;
+  bxy2 ^= bxow | bxy1;
+  burn bxy1;
+  burn bxow;
+  bxow <=> bxy2;
+  burn bxe2
+
+procedure bxwbit
+  bxy6 ^= bxow | (1 << (bxy5 & 15));
+  burn bxy5;
+  burn bxow;
+  bxow <=> bxy6
+
+procedure bxmask
+  bxe2 ^= nx[bxn];
+  call bxwor;
+  bxt ^= nb[bxn];
+  bxe2 ^= (bxk == S_IF || bxk == S_LOCAL || bxk == S_WITH) * bxt;
+  burn bxt;
+  call bxwor;
+  bxt ^= nc[bxn];
+  bxe2 ^= (bxk == S_IF || bxk == S_FOR || bxk == S_WITH) * bxt;
+  burn bxt;
+  call bxwor;
+  bxt ^= bxnw[bxn];
+  bxnw[bxn] ^= bxt;
+  burn bxt;
+  bxnw[bxn] ^= bxow;
+  burn bxow
 
 procedure bxeval
   bxk ^= nk[bxn];
@@ -147,4 +211,5 @@ procedure bxkeep
   burn bxt;
   burn bxld;
   burn bxlm;
-  burn bxlc
+  burn bxlc;
+  call bxmask

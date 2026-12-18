@@ -1,7 +1,7 @@
 procedure bxpush
   bxo ^= bxe != 0 && bxsp + 1 < STK_MAX;
   if bxo then
-    bxsk[bxsp] ^= bxe * 2 + bxph2;
+    bxsk[bxsp] ^= bxe * 4 + (bxws != 0 || bxwf != 0) * 2 + bxph2;
     bxsp += 1
   fi bxo;
   burn bxo;
@@ -12,9 +12,11 @@ procedure bxpush
 procedure bxkids
   bxe ^= nb[bxn];
   bxa ^= bxk == S_UPD || bxk == S_SWAP || bxk == S_IF || bxk == S_LOCAL || bxk == S_WITH || bxk == N_BIN;
+  bxwf ^= bxk == S_WITH;
   if bxa then
     call bxpush
   fi bxa;
+  bxwf ^= bxk == S_WITH;
   burn bxa;
   burn bxe;
   bxe ^= nc[bxn];
@@ -57,7 +59,8 @@ procedure bxstep
   bxsp -= 1;
   bxv ^= bxsk[bxsp];
   bxsk[bxsp] ^= bxv;
-  bxn ^= bxv >> 1;
+  bxn ^= bxv >> 2;
+  bxws ^= (bxv >> 1) & 1;
   bxph ^= bxv & 1;
   burn bxv;
   if bxph == 0 then
@@ -66,6 +69,7 @@ procedure bxstep
     call bxeval
   fi bxph == 0;
   burn bxph;
+  burn bxws;
   burn bxn
 
 procedure bxsat

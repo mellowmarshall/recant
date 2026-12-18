@@ -169,3 +169,67 @@ fn stage1_accepts_deny_on_a_straight_line_main_and_its_runs_match() {
     let modern = "edition \"2027\"\nx: u32\ny: u32\n// run: [5, 7] -> [12, 7]\n#[deny(thermodynamic_loss)]\n#[budget(data <= 2, control <= 1)]\nfn main() {\n  x += y\n  y ^= x << 1\n}\n";
     runs_match(modern, 0, &[&[5, 7], &[0, 0], &[4294967295, 1]]);
 }
+
+const TE: &str = "edition \"2027\"\nx: u32\ny: u32\nz: u32\nb: u8\nc: u8\nfn g(o: &mut u32) {\n  o += 1\n}\nfn h() {\n  y += 1\n}\n";
+
+fn token(setup: &str, d: u32, c: u32) -> String {
+    let body = if setup.contains("u8") {
+        "c ^= t"
+    } else {
+        "x ^= t"
+    };
+    format!(
+        "{TE}#[budget(data <= {d}, control <= {c})]\nfn f() {{\n  with {{\n{setup}  }} {{\n    {body}\n  }}\n}}\nfn main() {{\n  cant f()\n}}\n"
+    )
+}
+
+#[test]
+fn stage1_refuses_with_setup_ifs_whose_branches_write_the_condition_at_the_attribute() {
+    let t = "    let t: u32 = y\n";
+    let mut cases = vec![
+        "x y\n#[budget(data <= 9, control <= 9)]\nprocedure f\n  with\n    let t = y;\n    if t == 0 then\n      t += 1\n    fi\n  do\n    x ^= t\n  end\nprocedure main\n  call f\n".to_string(),
+        token(&format!("{t}    if t == 0 {{\n      t += 1\n    }}\n"), 9, 9),
+    ];
+    for (setup, d, c) in [
+        ("    if t == 0 {\n      t += 1\n    }\n", 10, 12),
+        (
+            "    if t == 0 {\n      z += 1\n    } else {\n      t += 1\n    }\n",
+            10,
+            12,
+        ),
+        (
+            "    for i in 0..2 {\n      if t == 0 {\n        t += 1\n      }\n    }\n",
+            20,
+            32,
+        ),
+        (
+            "    if t == 0 {\n      if z == 0 {\n        t += 1\n      }\n    }\n",
+            10,
+            16,
+        ),
+        (
+            "    if t == 0 {\n      t += 1\n    }\n    if t == 1 {\n      t += 2\n    }\n",
+            14,
+            16,
+        ),
+        ("    if t == 0 {\n      cant g(&mut t)\n    }\n", 10, 16),
+        (
+            "    let u: u32 = z\n    if t == u {\n      u += 1\n    }\n",
+            14,
+            16,
+        ),
+    ] {
+        cases.push(token(&format!("{t}{setup}"), d, c));
+    }
+    cases.push(token(
+        "    let t: u8 = b\n    if t == 0 {\n      t += 1\n    }\n",
+        10,
+        12,
+    ));
+    cases.push(token(
+        "    let t: u32 = z\n    if y == 0 {\n      cant h()\n    }\n",
+        10,
+        16,
+    ));
+    refused_at_hash(&cases, Exit::Diagnostics);
+}

@@ -14,57 +14,61 @@ pub(crate) fn read(
     src: &str,
     read: &ReadImport<'_>,
 ) -> Result<BTreeMap<Span, String>, Vec<Diagnostic>> {
-    let parsed = crate::parse::parse_tokens(src, true)?;
-    let original_tree = parsed.tree.clone();
-    let original_tokens = parsed.tokens.clone();
-    let (mut tokens, mut tree) = (parsed.tokens, parsed.tree);
-    let imports = Reader::new(&tokens)
-        .import_decls(&tree)
-        .map_err(|d| vec![d])?;
-    let mut errors = Vec::new();
-    let mut modules = if let Some(path) = path {
-        let file = FileContext::new(path, read).map_err(|d| vec![d])?;
-        let (modules, found) = crate::imports_load::load_graph(&file, &imports);
-        errors.extend(found);
-        modules
-    } else {
-        Vec::new()
-    };
-    if !errors.is_empty() {
-        return Err(errors);
-    }
-    crate::const_generic_types::prepare(&mut tree, &mut tokens, &mut modules)?;
-    let mut initial = if imports.is_empty() {
-        crate::impl_methods::definitions(&mut tree, &mut tokens).map_err(|d| vec![d])?;
-        StructLayout::default()
-    } else {
-        crate::const_generic_impls::lower_modules(&mut tree, &mut tokens, &mut modules)?;
-        crate::imports_load::resolve_module_decls(&mut modules, &mut errors)
-    };
-    initial.aliases =
-        crate::type_alias::prepare(&mut tree, &mut tokens, &mut initial).map_err(|d| vec![d])?;
-    let reader = Reader::new(&tokens);
-    let decls = crate::read_decl::header_kids(&tree, Rule::Declaration)
-        .into_iter()
-        .map(|d| reader.top_decl(d))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|d| vec![d])?;
-    let (_, _, layout) = structs::build_decls(&decls, &HashSet::new(), initial, &mut errors);
-    if !errors.is_empty() {
-        return Err(errors);
-    }
-    let mut values = BTreeMap::new();
-    let mut steps = 0;
-    collect(
-        &original_tree,
-        &original_tokens,
-        &layout,
-        &layout,
-        None,
-        &mut steps,
-        &mut values,
-    );
-    Ok(values)
+    crate::imports_span::Origins::around(|origins| {
+        let parsed = crate::parse::parse_tokens(src, true)?;
+        let original_tree = parsed.tree.clone();
+        let original_tokens = parsed.tokens.clone();
+        let (mut tokens, mut tree) = (parsed.tokens, parsed.tree);
+        let imports = Reader::new(&tokens)
+            .import_decls(&tree)
+            .map_err(|d| vec![d])?;
+        let mut errors = Vec::new();
+        let mut modules = if let Some(path) = path {
+            let file = FileContext::new(path, read).map_err(|d| vec![d])?;
+            let (modules, found) = crate::imports_load::load_graph(&file, &imports);
+            errors.extend(found);
+            modules
+        } else {
+            Vec::new()
+        };
+        if !errors.is_empty() {
+            return Err(errors);
+        }
+        crate::const_generic_types::prepare(&mut tree, &mut tokens, &mut modules)?;
+        let mut initial = if imports.is_empty() {
+            crate::impl_methods::definitions(&mut tree, &mut tokens).map_err(|d| vec![d])?;
+            StructLayout::default()
+        } else {
+            crate::const_generic_impls::lower_modules(&mut tree, &mut tokens, &mut modules)?;
+            let layout = crate::imports_load::resolve_module_decls(&mut modules, &mut errors);
+            *origins = crate::imports_span::Origins::of(&modules);
+            layout
+        };
+        initial.aliases = crate::type_alias::prepare(&mut tree, &mut tokens, &mut initial)
+            .map_err(|d| vec![d])?;
+        let reader = Reader::new(&tokens);
+        let decls = crate::read_decl::header_kids(&tree, Rule::Declaration)
+            .into_iter()
+            .map(|d| reader.top_decl(d))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|d| vec![d])?;
+        let (_, _, layout) = structs::build_decls(&decls, &HashSet::new(), initial, &mut errors);
+        if !errors.is_empty() {
+            return Err(errors);
+        }
+        let mut values = BTreeMap::new();
+        let mut steps = 0;
+        collect(
+            &original_tree,
+            &original_tokens,
+            &layout,
+            &layout,
+            None,
+            &mut steps,
+            &mut values,
+        );
+        Ok(values)
+    })
 }
 
 fn collect(

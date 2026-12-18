@@ -13,7 +13,7 @@ use crate::engine::Cst;
 use crate::file_context::FileContext;
 use crate::grammar::Rule;
 use crate::imports_load::{LoadedModule, load_graph_snapshot, resolve_module_decls};
-use crate::imports_span::{anchor, reanchor_proc};
+use crate::imports_span::{Origins, anchor, reanchor_proc};
 use crate::lexer::Token;
 use crate::params::{self, RawProc};
 use crate::read::{Reader, kids};
@@ -56,12 +56,7 @@ pub(crate) fn build_program(
     root_imports: &[crate::imports_alias::Import],
     file: &FileContext<'_>,
 ) -> Result<Program, Vec<Diagnostic>> {
-    build_program_inner(root, root_cst, root_imports, file).map_err(|mut ds| {
-        for d in &mut ds {
-            d.message = crate::imports_span::strip_private_scope(&d.message);
-        }
-        ds
-    })
+    Origins::around(|origins| build_program_inner(root, root_cst, root_imports, file, origins))
 }
 
 fn build_program_inner(
@@ -69,6 +64,7 @@ fn build_program_inner(
     root_cst: &Cst,
     root_imports: &[crate::imports_alias::Import],
     file: &FileContext<'_>,
+    origins: &mut Origins,
 ) -> Result<Program, Vec<Diagnostic>> {
     crate::imports_alias::check(root_cst, root.toks, root_imports).map_err(|d| vec![d])?;
     let (mut modules, mut errors, snap) = load_graph_snapshot(file, root_imports);
@@ -82,6 +78,7 @@ fn build_program_inner(
     crate::const_generic_types::prepare(&mut tree, &mut tokens, &mut modules)?;
     crate::const_generic_impls::lower_modules(&mut tree, &mut tokens, &mut modules)?;
     let mut initial_layout = resolve_module_decls(&mut modules, &mut errors);
+    *origins = Origins::of(&modules);
     initial_layout.aliases =
         crate::type_alias::prepare(&mut tree, &mut tokens, &mut initial_layout)
             .map_err(|d| vec![d])?;

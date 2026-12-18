@@ -377,7 +377,7 @@ fn run_help_man_and_completions_list_stdin() {
     let help = recant_in(tree.path(), &["--help"]);
     assert_eq!(help.code, Exit::Ok, "{help:?}");
     for want in [
-        "  recant run FILE.rc [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...] [--backward]\n                     [--engine mir|emu|both|native] [--fuel N] [--budget N] [--steps N] [--opt [--opt-pebble]]\n                     [--trace [--trace-limit N]] [--round-trip] [--json] [--named] [--zero-burn]\n                     [--stdin-filepath PATH] (input: FILE.rc|-)\n",
+        "  recant run FILE.rc [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...] [--backward]\n                     [--engine mir|emu|both|native] [--fuel N] [--budget N] [--steps N] [--opt [--opt-pebble]] [--opt-sched]\n                     [--trace [--trace-limit N]] [--round-trip] [--json] [--named] [--zero-burn]\n                     [--stdin-filepath PATH] (input: FILE.rc|-)\n",
         "module with a burn or unburn before it runs. - reads the one source from stdin,\n             after -- it is a file named -; --stdin-filepath PATH names stdin in diagnostics\n             and refusals and resolves its imports from PATH's directory.\n",
     ] {
         assert!(help.out.contains(want), "{want}: {}", help.out);
@@ -394,7 +394,7 @@ fn run_help_man_and_completions_list_stdin() {
     for (shell, want) in [
         (
             "bash",
-            "\"--opt --opt-pebble --trace --trace-limit --json --named --store --set --input --backward --round-trip --engine --fuel --budget --steps --zero-burn --stdin-filepath\"",
+            "\"--opt --opt-pebble --opt-sched --trace --trace-limit --json --named --store --set --input --backward --round-trip --engine --fuel --budget --steps --zero-burn --stdin-filepath\"",
         ),
         (
             "fish",

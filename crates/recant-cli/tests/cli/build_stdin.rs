@@ -488,7 +488,7 @@ fn build_help_man_and_completions_list_stdin() {
     let help = recant_in(tree.path(), &["--help"]);
     assert_eq!(help.code, Exit::Ok, "{help:?}");
     for want in [
-        "  recant build FILE.rc [-o OUT] [--emit asm|c] [--opt [--opt-pebble]] [--msize N] [--budgets FILE]\n                   [--stats] [--json] [--zero-burn] [--stdin-filepath PATH] (input: FILE.rc|-)\n",
+        "  recant build FILE.rc [-o OUT] [--emit asm|c] [--opt [--opt-pebble]] [--opt-sched] [--msize N] [--budgets FILE]\n                   [--stats] [--json] [--zero-burn] [--stdin-filepath PATH] (input: FILE.rc|-)\n",
         "output (exit 1); - reads the one source from stdin, after -- it is a file\n             named -; --stdin-filepath PATH names stdin in diagnostics, --stats and --json\n             and resolves its imports and project from PATH's directory\n",
     ] {
         assert!(help.out.contains(want), "{want}: {}", help.out);
@@ -505,7 +505,7 @@ fn build_help_man_and_completions_list_stdin() {
     for (shell, want) in [
         (
             "bash",
-            "\"-o --emit --opt --opt-pebble --msize --budgets --stats --json --zero-burn --stdin-filepath\"",
+            "\"-o --emit --opt --opt-pebble --opt-sched --msize --budgets --stats --json --zero-burn --stdin-filepath\"",
         ),
         (
             "fish",

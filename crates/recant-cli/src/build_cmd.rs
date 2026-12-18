@@ -27,7 +27,7 @@ pub struct BuildArgs {
     pub out: Option<String>,
     #[doc = "Write native C99 (`--emit c`) instead of PISA-T assembly."]
     pub emit_c: bool,
-    #[doc = "The rewrites of `--opt` and `--opt-pebble`."]
+    #[doc = "The rewrites of `--opt`, `--opt-pebble` and `--opt-sched`."]
     pub opt: Opt,
     /// The data memory's size; `None` takes the declared arrays' size.
     pub msize: Option<u32>,
@@ -278,7 +278,8 @@ pub fn command(a: &BuildArgs) -> Result<Exit, Exit> {
             file: name,
             out: a.out.as_deref(),
             opt: a.opt.on(),
-            opt_pebble: a.opt == Opt::Pebble,
+            opt_pebble: a.opt.pebble,
+            opt_sched: a.opt.sched,
             msize,
             asm,
         };

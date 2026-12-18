@@ -95,7 +95,8 @@ pub(crate) fn input_src(
         )?;
         let parts = (src, &compiled.contracted);
         let pebble = Pebble::new(opt, file, params, parts, &compiled.module);
-        let (module, burned) = crate::opt_pebble::stepped(pebble.as_ref(), compiled.module)?;
+        let (module, burned) =
+            crate::opt_pebble::stepped(pebble.as_ref(), opt.sched, compiled.module)?;
         let named = crate::named_store::resolve_prepared(
             file,
             src,
@@ -119,6 +120,12 @@ pub(crate) fn input_src(
         };
         return Ok((p, store));
     };
+    if opt.pebble {
+        return Err(fail(Exit::Usage, crate::opt_pebble::NOT_LIFTED));
+    }
+    if opt.sched {
+        return Err(fail(Exit::Usage, crate::opt_sched::NOT_LIFTED));
+    }
     let owned;
     let l = match prelifted {
         Some(l) => l,

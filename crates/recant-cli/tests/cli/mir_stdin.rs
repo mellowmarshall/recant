@@ -359,7 +359,7 @@ fn mir_help_man_and_completions_list_stdin() {
     let help = recant_in(tree.path(), &["--help"]);
     assert_eq!(help.code, Exit::Ok, "{help:?}");
     for want in [
-        "  recant mir FILE.rc [--opt [--opt-pebble]] [--opt-sched] [--dot | --json] [--proc NAME] [--stats | --callgraph]\n                 [--invert] [--zero-burn] [-o OUT]\n                 [--stdin-filepath PATH] (input: FILE.rc|-)\n",
+        "  recant mir FILE.rc [--opt [--opt-pebble]] [--opt-park] [--opt-sched] [--dot | --json] [--proc NAME] [--stats | --callgraph]\n                 [--invert] [--zero-burn] [-o OUT]\n                 [--stdin-filepath PATH] (input: FILE.rc|-)\n",
         "-o OUT writes the output to OUT.\n             - reads the one source from stdin, after -- it is a file named -;\n             --stdin-filepath PATH names stdin in diagnostics and refusals and resolves\n             its imports from PATH's directory\n",
     ] {
         assert!(help.out.contains(want), "{want}: {}", help.out);
@@ -376,7 +376,7 @@ fn mir_help_man_and_completions_list_stdin() {
     for (shell, want) in [
         (
             "bash",
-            "\"--opt --opt-pebble --opt-sched --dot --json --proc --stats --callgraph --invert --zero-burn -o --stdin-filepath\"",
+            "\"--opt --opt-pebble --opt-park --opt-sched --dot --json --proc --stats --callgraph --invert --zero-burn -o --stdin-filepath\"",
         ),
         ("zsh", "'--stdin-filepath[Name stdin (-)"),
         (

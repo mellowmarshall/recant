@@ -104,6 +104,7 @@ mod onnx_fields;
 pub mod onnx_json;
 mod onnx_record;
 pub mod onnx_verify;
+pub mod opt_park;
 pub mod opt_pebble;
 pub mod opt_sched;
 pub mod profile;
@@ -240,8 +241,9 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
             )?;
             let parts = (src.as_str(), &compiled.contracted);
             let pebble = opt_pebble::Pebble::new(opt, name, None, parts, &compiled.module);
-            let (module, burned) =
-                opt_pebble::stepped(pebble.as_ref(), opt.sched, compiled.module)?;
+            let park = opt_park::Park::new(opt, name, parts, &compiled.module);
+            let (module, step_out) =
+                opt_pebble::stepped(pebble.as_ref(), park.as_ref(), opt.sched, compiled.module)?;
             let m = &module;
             if zero_burn {
                 zero_burn_gate::refuse(name, m)?;
@@ -269,16 +271,22 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
                     )),
                 })
                 .transpose()?;
-            if let Some(p) = pebble.as_ref().filter(|_| burned && !opts.backward) {
-                p.admits(&m.vars, &stages::start(m, &opts)?)?;
+            if !opts.backward {
+                if let Some(p) = pebble.as_ref().filter(|_| step_out.burned) {
+                    p.admits(&m.vars, &stages::start(m, &opts)?)?;
+                } else if let Some(pk) = park.as_ref().filter(|_| step_out.zero_parked) {
+                    pk.admits(&m.vars, &stages::start(m, &opts)?)?;
+                }
             }
             let pebbled = opt.pebble;
+            let parked = opt.park;
             let scheduled = opt.sched;
             if check.round_trip || check.both {
                 let flags = run_trace::Flags {
                     trace,
                     json,
                     pebbled,
+                    parked,
                     scheduled,
                 };
                 run_check::command(m, &opts, &input, opt.on(), layout.as_ref(), (check, flags))
@@ -288,6 +296,7 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
                     trace,
                     json,
                     pebbled,
+                    parked,
                     scheduled,
                 };
                 run_trace::command(&src, (m, map), &opts, &input, layout.as_ref(), flags)

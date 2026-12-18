@@ -96,6 +96,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         flags: &[
             "--opt",
             "--opt-pebble",
+            "--opt-park",
             "--opt-sched",
             "--dot",
             "--json",
@@ -134,6 +135,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             "--emit=",
             "--opt",
             "--opt-pebble",
+            "--opt-park",
             "--opt-sched",
             "--msize=",
             "--budgets=",
@@ -150,6 +152,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         flags: &[
             "--opt",
             "--opt-pebble",
+            "--opt-park",
             "--opt-sched",
             "--trace",
             "--trace-limit=",
@@ -182,6 +185,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             "--steps=",
             "--opt",
             "--opt-pebble",
+            "--opt-park",
             "--opt-sched",
             "--json",
             "--energy",
@@ -423,8 +427,11 @@ pub fn flag_summary(flag: &str) -> &'static str {
         "--opt-pebble" => {
             "mir, build, run, profile: after --opt, burn a clean ancilla of main in place of its uncompute when the calibrated price picks it and Z3 proves it"
         }
+        "--opt-park" => {
+            "mir, build, run, profile: apply Pass 2 idle-register parking with UNCALIBRATED [I] defaults when budgets hold and Z3 proves it"
+        }
         "--opt-sched" => {
-            "mir, build, run, profile: apply the Pass 3 reversible R-MIR DAG scheduler (standalone or after --opt / --opt-pebble)"
+            "mir, build, run, profile: apply the Pass 3 reversible R-MIR DAG scheduler (standalone or after --opt / --opt-pebble / --opt-park)"
         }
         "--consts" => "Export evaluated top-level scalar and 1D array constants in bindings",
         "-o" => "Write the output to a file (build: PISA-T assembly; mir: the selected R-MIR form)",

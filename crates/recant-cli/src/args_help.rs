@@ -25,16 +25,16 @@ pub fn usage() -> String {
   recant laws [--json]
   recant editions [--json]
   recant doctor [--json] [--project DIR] [--strict]
-  recant mir FILE.rc [--opt [--opt-pebble]] [--opt-sched] [--dot | --json] [--proc NAME] [--stats | --callgraph]
+  recant mir FILE.rc [--opt [--opt-pebble]] [--opt-park] [--opt-sched] [--dot | --json] [--proc NAME] [--stats | --callgraph]
                  [--invert] [--zero-burn] [-o OUT]
                  [--stdin-filepath PATH] (input: FILE.rc|-)
   recant bindgen FILE.rc --lang c|rust|python|py|cpp|c++|go|ts|typescript|js|javascript [--out FILE] [--name PREFIX]
                  [--opt] [--consts] [--check [--diff]] [--json] [--zero-burn]
                  [--stdin-filepath PATH] (input: FILE.rc|-)
-  recant build FILE.rc [-o OUT] [--emit asm|c] [--opt [--opt-pebble]] [--opt-sched] [--msize N] [--budgets FILE]
+  recant build FILE.rc [-o OUT] [--emit asm|c] [--opt [--opt-pebble]] [--opt-park] [--opt-sched] [--msize N] [--budgets FILE]
                    [--stats] [--json] [--zero-burn] [--stdin-filepath PATH] (input: FILE.rc|-)
   recant run FILE.rc [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...] [--backward]
-                     [--engine mir|emu|both|native] [--fuel N] [--budget N] [--steps N] [--opt [--opt-pebble]] [--opt-sched]
+                     [--engine mir|emu|both|native] [--fuel N] [--budget N] [--steps N] [--opt [--opt-pebble]] [--opt-park] [--opt-sched]
                      [--trace [--trace-limit N]] [--round-trip] [--json] [--named] [--zero-burn]
                      [--stdin-filepath PATH] (input: FILE.rc|-)
   recant debug FILE.rc [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...] [--backward]
@@ -43,7 +43,7 @@ pub fn usage() -> String {
                        [--stdin-filepath PATH] (input: FILE.rc|-)
   recant profile FILE [--lift FUNC] [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...]
                       [--fuel N] [--budget N]
-                      [--steps N] [--opt [--opt-pebble]] [--opt-sched] [--json]
+                      [--steps N] [--opt [--opt-pebble]] [--opt-park] [--opt-sched] [--json]
                       [--energy [--params PARAMS] [--cmos-ops N | --cmos-rv32 CRATE.rs]]
                       [--core [--params PARAMS]]
                       [--zero-burn] [--stdin-filepath PATH] (input: FILE|-)
@@ -319,7 +319,17 @@ pub fn usage() -> String {
              run and profile refuse a start store that breaks it (exit 2), and a program that
              build writes is right only from starts that meet it. It trades the backward run
              for energy: a burned program's --backward and --round-trip stop with SHorizon
-  --opt-sched mir, build, run, profile (standalone or after --opt / --opt-pebble; profile: not with --lift):
+  --opt-park mir, build, run, profile (standalone or after --opt / --opt-pebble; profile: not with --lift):
+             apply the opt-in Pass 2 break-even idle-register parking pass (recant-opt) over
+             idle spans in main using ParkPrice::default() (UNCALIBRATED [I], peak > 8 steps,
+             NullZero > 4 steps; pending #19 per-register switch calibration). Kept only when
+             every declared budget (including parks) still holds and the pinned Z3 proves its
+             pebble forward-equivalence certificate within a bounded resource limit; without Z3
+             or on loops, faults or budget breaches, emits a warning on stderr and leaves the
+             module unchanged. Peak park/wake keeps forward and backward runs exact; NullZero
+             parkz/wakez assumes main's entry contract on forward runs (run and profile refuse
+             breaking starts, exit 2) and can stop with SNull on arbitrary --backward states
+  --opt-sched mir, build, run, profile (standalone or after --opt / --opt-pebble / --opt-park; profile: not with --lift):
              apply the opt-in Pass 3 reversible R-MIR DAG scheduler (recant-opt) over barrier-free
              segments (respecting I/O and burn flags, exact callee footprints, and assertion-only
              guard diamonds) for Invariant-9 dual-issue pairing and tank capacitance spreading.

@@ -178,6 +178,8 @@ mod opt_energy_lifted;
 mod opt_energy_pins;
 mod opt_park;
 mod opt_park_bend;
+mod opt_park_cli;
+mod opt_park_cli_z3;
 mod opt_park_z3;
 mod opt_pebble;
 mod opt_sched;

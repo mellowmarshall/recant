@@ -28,8 +28,9 @@ pub(crate) fn write(
     raw: Module,
     need: Option<u32>,
     pebble: Option<&crate::opt_pebble::Pebble>,
+    park: Option<&crate::opt_park::Park>,
 ) -> Result<Exit, Exit> {
-    let m = crate::opt_pebble::optimized(a.opt, pebble, raw)?;
+    let m = crate::opt_pebble::optimized(a.opt, pebble, park, raw)?;
     stages::checked(&m, |_| Ok(()))?;
     let msize = need.filter(|_| m.uses_memory()).unwrap_or(0);
     let c = recant_cgen::emit(&m, msize)

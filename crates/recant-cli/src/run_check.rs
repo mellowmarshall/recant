@@ -226,6 +226,7 @@ pub(crate) fn command(
         Flags {
             json,
             pebbled,
+            parked,
             scheduled,
             ..
         },
@@ -246,13 +247,17 @@ pub(crate) fn command(
         .collect::<Result<Vec<_>, Exit>>()?;
     let direction = if opts.backward { "backward" } else { "forward" };
     let head = format!(
-        "{{\"schema\":\"recant.run.v1\",\"engine\":{},\"direction\":\"{direction}\",\"opt\":{opt},{}{}\"start\":{start:?}",
+        "{{\"schema\":\"recant.run.v1\",\"engine\":{},\"direction\":\"{direction}\",\"opt\":{opt},{}{}{}\"start\":{start:?}",
         string(match mode.both {
             true => "both",
             false => reports[0].engine,
         }),
         match pebbled {
             true => "\"opt_pebble\":true,",
+            false => "",
+        },
+        match parked {
+            true => "\"opt_park\":true,",
             false => "",
         },
         match scheduled {

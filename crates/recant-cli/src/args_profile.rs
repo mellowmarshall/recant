@@ -18,7 +18,7 @@ pub struct ProfileArgs {
     pub opts: RunOpts,
     #[doc = "Input words in stream order."]
     pub input: Vec<u32>,
-    #[doc = "The rewrites of `--opt`, `--opt-pebble` and `--opt-sched`."]
+    #[doc = "The rewrites of `--opt`, `--opt-pebble`, `--opt-park` and `--opt-sched`."]
     pub opt: crate::opt_pebble::Opt,
     #[doc = "Emit the profile, energy report or core ledger as JSON."]
     pub json: bool,
@@ -94,6 +94,9 @@ pub(crate) fn parse<'a>(
     if get("--lift").is_some() {
         if opt.pebble {
             return Err(crate::opt_pebble::NOT_LIFTED.into());
+        }
+        if opt.park {
+            return Err(crate::opt_park::NOT_LIFTED.into());
         }
         if opt.sched {
             return Err(crate::opt_sched::NOT_LIFTED.into());

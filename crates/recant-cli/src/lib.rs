@@ -130,6 +130,7 @@ mod scorecard_entry;
 mod scorecard_entry_aes;
 mod scorecard_entry_chacha;
 mod scorecard_entry_fir;
+mod scorecard_entry_iir;
 mod scorecard_entry_md;
 mod scorecard_entry_pid;
 mod scorecard_entry_poly;

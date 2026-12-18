@@ -122,6 +122,15 @@ pub(crate) fn build_entry(
                 Err(e) => return refuse(e),
             }
         }
+        EntryProfileSpec::IirCascade => {
+            use crate::scorecard_entry_iir::{discover_layout, profile_iir};
+            let layout = discover_layout(ctx.ir_text, &sym)?;
+            let slices = layout.slices();
+            match recant_lift::lift_with_gated(ctx.gated, &sym, &slices) {
+                Ok(l) => profile_iir(&layout, &mut call(&l))?,
+                Err(e) => return refuse(e),
+            }
+        }
         EntryProfileSpec::XcorrDirect => {
             use crate::scorecard_entry_xcorr::{SLICES, profile_xcorr};
             match recant_lift::lift_with_gated(ctx.gated, &sym, &SLICES) {
@@ -438,7 +447,7 @@ mod tests {
             .iter()
             .filter(|w| w.entry_profile.is_some())
             .count();
-        assert_eq!(profiled, 9);
+        assert_eq!(profiled, 10);
         assert_eq!(
             input_store(b"123456789", 12).expect("within capacity"),
             [9, 49, 50, 51, 52, 53, 54, 55, 56, 57, 0, 0, 0]

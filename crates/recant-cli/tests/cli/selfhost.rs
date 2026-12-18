@@ -1,3 +1,4 @@
+use crate::selfhost_cache::{CC, CFLAGS, stage1_binary};
 use crate::support::{Temp, recant};
 use recant_cli::exit::Exit;
 use std::path::{Path, PathBuf};
@@ -57,9 +58,7 @@ pub(crate) fn bundle(main: Option<&str>) -> String {
 }
 
 pub(crate) struct Stage1 {
-    _rc: Temp,
-    _c: Temp,
-    bin: Temp,
+    bin: PathBuf,
 }
 
 pub(crate) fn stage1(main: Main) -> &'static Stage1 {
@@ -75,11 +74,13 @@ pub(crate) fn stage1(main: Main) -> &'static Stage1 {
 }
 
 fn build_stage1(main: Option<&str>) -> Stage1 {
-    let (rc, c, bin) = (
-        Temp::with("recantc.rc", &bundle(main)),
-        Temp::new("recantc.c"),
-        Temp::new("recantc.bin"),
-    );
+    let source = bundle(main);
+    let bin = stage1_binary(&source, |out| compile_stage1(&source, out));
+    Stage1 { bin }
+}
+
+fn compile_stage1(source: &str, bin: &Path) {
+    let (rc, c) = (Temp::with("recantc.rc", source), Temp::new("recantc.c"));
     let r = recant(&[
         "build",
         rc.path().to_str().expect("path"),
@@ -89,18 +90,11 @@ fn build_stage1(main: Option<&str>) -> Stage1 {
         c.path().to_str().expect("path"),
     ]);
     assert_eq!(r.code, Exit::Ok, "{r:?}");
-    let cc = Command::new("cc")
-        .args([
-            "-O2",
-            "-std=c99",
-            "-Wall",
-            "-Wextra",
-            "-Werror",
-            "-pedantic",
-        ])
+    let cc = Command::new(CC)
+        .args(CFLAGS)
         .arg(c.path())
         .arg("-o")
-        .arg(bin.path())
+        .arg(bin)
         .output()
         .expect("run cc");
     assert!(
@@ -108,11 +102,6 @@ fn build_stage1(main: Option<&str>) -> Stage1 {
         "{}",
         String::from_utf8_lossy(&cc.stderr)
     );
-    Stage1 {
-        _rc: rc,
-        _c: c,
-        bin,
-    }
 }
 
 fn import_paths(src: &[u8]) -> Vec<String> {
@@ -159,7 +148,7 @@ pub(crate) fn source_bundle(file: &Path) -> Option<Temp> {
 pub(crate) fn run(s: &Stage1, file: &Path) -> std::process::Output {
     let bundle = source_bundle(file);
     let input = bundle.as_ref().map_or(file, Temp::path);
-    Command::new(s.bin.path())
+    Command::new(&s.bin)
         .args([
             "--input-file",
             input.to_str().expect("path"),

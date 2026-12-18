@@ -215,6 +215,7 @@ mod self_and_slices;
 mod selfhost;
 mod selfhost_aparams;
 mod selfhost_budget;
+mod selfhost_cache;
 mod selfhost_casts;
 mod selfhost_cfn;
 mod selfhost_cgen;

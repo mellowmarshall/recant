@@ -25,11 +25,14 @@
 use std::path::Path;
 
 use crate::asap7::Flavor;
+use crate::bank_card_key::model_text;
 use crate::clocks::{Shape, Timing};
 use crate::harmonic::Bank;
+use crate::lal2_chain_jobs::run_key;
 use crate::s2lal::Cell;
 use crate::s2lal_cache::Cache;
 use crate::s2lal_leakage;
+use crate::s2lal_sweep::Bench;
 use crate::vdd_flavor::{self as vf, Cond, FLAVORS, LATCH_RAMP};
 use crate::vdd_flavor_pick::{self as pick, Pick};
 use crate::vdd_flavor_results::Results;
@@ -196,6 +199,15 @@ fn candidates(
     Ok(pick::best(r, shape, cells, ramp))
 }
 
+/// The cache key of DC leakage for `cell` on bench `b` (`f` at `vdd`),
+/// fingerprinting the portable leakage deck and calibrated model text.
+pub fn leak_key(b: &Bench, cell: Cell, f: Flavor, vdd: f64) -> Result<String, String> {
+    let base = format!("vf leak {} {} {}", cell.name(), f.lib(), vdd);
+    let deck = s2lal_leakage::key_deck(b.tools(), &b.setup, cell, vdd);
+    let model = model_text(b.tools())?;
+    Ok(run_key(&base, &deck, &model))
+}
+
 /// The leakage of `cell` at the pick `p`, TT 25 °C, into `r`.
 fn leak(
     tools: &Path,
@@ -211,7 +223,7 @@ fn leak(
         return Ok(());
     }
     let b = vf::bench(tools, cache, p.flavor, Cond::TYPICAL)?;
-    let k = format!("vf leak {} {} {}", cell.name(), p.flavor.lib(), p.vdd);
+    let k = leak_key(&b, cell, p.flavor, p.vdd)?;
     let l = cache.leak(&k, || s2lal_leakage::cell(b.tools(), &b.setup, cell, p.vdd))?;
     r.leak.push((cell, p.flavor, p.vdd, l));
     Ok(())

@@ -1,0 +1,23 @@
+const BX_CAP = 16777216
+const BGL_MAX = 8192
+
+array bxnd[NODE_MAX]
+array bxnm[NODE_MAX]
+array bxnc[NODE_MAX]
+array bxs[ID_MAX]
+array bxpd[ID_MAX]
+array bxpm[ID_MAX]
+array bxpc[ID_MAX]
+array bxpl[ID_MAX]
+array bxsk[STK_MAX]
+array bglk[BGL_MAX]
+array bglc[BGL_MAX]
+array bglo[BGL_MAX]
+array bglv[BGL_MAX]
+array bglb[BGL_MAX]
+array bgdn[BG_MAX]
+
+bxsp bxn bxph bxph2 bxv bxe bxg bxq bxf bxpn bxk bxo bxa bxb bxw bxt bxu bxh bxi bxj bxr bxprog bxins bxdl bxk2 bxq2 bxu2 bxnx
+bxod bxom bxoc bxtd bxtm bxtc bxld bxlm bxlc bxp1 bxp2 bxfp bxfe bxok bxdy bxst bxx bxy bxz bxm1 bxm2 bxlo bxhi bxtr
+bxl bxs2 bxd2 bxe2 bxc2 bxv2 bxcl bxbad bxdn bxrok bxri bxrs bxrw bxrn bxrc bxrv bxrd bxre bxrq bxrz bxcm bxsh
+bgln bgnv bgco bgcg bggm bxg2 bxj2 bxnx2 bxy1 bxy2 bxy3 bxy4 bxy5 bxy6 bxy7 bxy8 bxy9

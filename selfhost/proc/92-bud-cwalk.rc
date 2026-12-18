@@ -1,0 +1,165 @@
+procedure bxpush
+  bxo ^= bxe != 0 && bxsp + 1 < STK_MAX;
+  if bxo then
+    bxsk[bxsp] ^= bxe * 2 + bxph2;
+    bxsp += 1
+  fi bxo;
+  burn bxo;
+  bxf += bxe != 0 && bxsp + 1 >= STK_MAX;
+  burn bxph2;
+  burn bxe
+
+procedure bxkids
+  bxe ^= nb[bxn];
+  bxa ^= bxk == S_UPD || bxk == S_SWAP || bxk == S_IF || bxk == S_LOCAL || bxk == S_WITH || bxk == N_BIN;
+  if bxa then
+    call bxpush
+  fi bxa;
+  burn bxa;
+  burn bxe;
+  bxe ^= nc[bxn];
+  bxa ^= bxk == S_IF || bxk == S_FOR || bxk == S_WITH;
+  if bxa then
+    call bxpush
+  fi bxa;
+  burn bxa;
+  burn bxe;
+  bxe ^= na[bxn];
+  bxa ^= bxk == S_UPD || bxk == S_SWAP || bxk == S_IF || bxk == S_LOCAL || bxk == S_LET || bxk == S_ASSERT || bxk == N_UN || bxk == N_BIN || bxk == N_IDX;
+  if bxa then
+    call bxpush
+  fi bxa;
+  burn bxa;
+  burn bxe;
+  bxe ^= nd[bxn];
+  bxa ^= bxk == S_IF || bxk == S_LOCAL;
+  if bxa then
+    call bxpush
+  fi bxa;
+  burn bxa;
+  burn bxe
+
+procedure bxopen
+  bxk ^= nk[bxn];
+  bxe ^= bxn;
+  bxph2 ^= 1;
+  call bxpush;
+  bxst ^= bxk >= S_UPD && bxk <= S_LET;
+  if bxst then
+    bxe ^= nx[bxn];
+    call bxpush
+  fi bxst;
+  burn bxst;
+  call bxkids;
+  burn bxk
+
+procedure bxstep
+  bxsp -= 1;
+  bxv ^= bxsk[bxsp];
+  bxsk[bxsp] ^= bxv;
+  bxn ^= bxv >> 1;
+  bxph ^= bxv & 1;
+  burn bxv;
+  if bxph == 0 then
+    call bxopen
+  else
+    call bxeval
+  fi bxph == 0;
+  burn bxph;
+  burn bxn
+
+procedure bxsat
+  bxo ^= bxt > BX_CAP;
+  if bxo then
+    burn bxt;
+    bxt ^= BX_CAP + 1
+  fi bxo;
+  burn bxo
+
+procedure bxmul
+  bxo ^= bxw > BX_CAP / (bxu + (bxu == 0));
+  if bxo then
+    bxt ^= BX_CAP + 1
+  else
+    bxt ^= bxw * bxu
+  fi bxo;
+  burn bxo;
+  call bxsat
+
+procedure bxresult
+  bxs[bxq] ^= 1 + (bxf != 0);
+  if bxh != 0 then
+    bxt ^= bxnd[bxh];
+    bxpd[bxq] ^= bxt;
+    burn bxt;
+    bxt ^= bxnm[bxh];
+    bxpm[bxq] ^= bxt;
+    burn bxt;
+    bxt ^= bxnc[bxh]
+  fi bxh != 0;
+  bxt += 1;
+  call bxsat;
+  bxpc[bxq] ^= bxt;
+  burn bxt;
+  bxpl[bxq] ^= bxdl;
+  bxprog += 1
+
+procedure bxwalk
+  bxq ^= nv[bxg];
+  bxf ^= wmn != 0;
+  bxt ^= nt[bxg];
+  bxu ^= tsx[bxt];
+  bxins ^= bxu != 0;
+  burn bxu;
+  burn bxt;
+  bxe ^= na[bxg];
+  bxh ^= bxe;
+  call bxpush;
+  from bxi == 0 do
+    skip
+  loop
+    bxi += 1;
+    call bxstep
+  until bxsp == 0;
+  burn bxi;
+  if bxpn == 0 then
+    call bxresult
+  fi bxpn == 0;
+  burn bxpn;
+  burn bxf;
+  burn bxdl;
+  burn bxh;
+  burn bxins;
+  burn bxq
+
+procedure bxround
+  bxg ^= gh;
+  from bxj == 0 do
+    skip
+  loop
+    bxj += 1;
+    bxk2 ^= nk[bxg];
+    if bxk2 == D_PROC then
+      bxq2 ^= nv[bxg];
+      bxu2 ^= bxs[bxq2];
+      burn bxq2;
+      if bxu2 == 0 then
+        call bxwalk
+      fi bxu2 == 0;
+      burn bxu2
+    fi bxk2 == D_PROC;
+    burn bxk2;
+    bxnx ^= nx[bxg];
+    burn bxg;
+    bxg <=> bxnx
+  until bxg == 0;
+  burn bxj
+
+procedure bxall
+  from bxr == 0 do
+    call bxround
+  loop
+    bxr += 1;
+    burn bxprog
+  until bxprog == 0;
+  burn bxr

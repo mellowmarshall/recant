@@ -18,7 +18,7 @@ fn check_code(src: &str) -> Exit {
     recant(&["check".as_ref(), f.path().as_os_str()]).code
 }
 
-fn refused_at_hash(cases: &[String], check: Exit) {
+pub(crate) fn refused_at_hash(cases: &[String], check: Exit) {
     let mut bad = Vec::new();
     for src in cases {
         let at = src.find('#').expect("an attribute");
@@ -149,8 +149,7 @@ fn stage1_refuses_valid_budgets_it_cannot_prove_at_their_attribute() {
     let rec = "procedure f\n  if x == 0 then\n    skip\n  else\n    x -= 1;\n    call f;\n    x += 1\n  fi x == 0\n";
     refused_at_hash(
         &[
-            format!("{E}#[budget(data <= 1)]\n{F}{MAIN}"),
-            format!("{E}#[budget(erased_bits <= 0, parks <= 0)]\n{F}{MAIN}"),
+            format!("{E}#[budget(fanouts <= 1)]\n{F}{MAIN}"),
             format!("{E}#[budget(erased_bits <= C * 2)]\n{F}{MAIN}"),
             format!("{E}#[budget(erased_bits <= (1))]\n{F}{MAIN}"),
             format!("{E}#[budget(erased_bits <= -1)]\n{F}{MAIN}"),

@@ -201,12 +201,14 @@ procedure bgmine
     bgmt += 1;
     bgfail += bgu3 != 1;
     burn bgu3;
+    call bxlim;
     burn bgq
   fi bgo4;
   burn bgo4
 
 procedure bgone
   bgfail ^= bgu[bgb];
+  bxdn ^= bgdn[bgb];
   bgg ^= gh;
   from bgi2 == 0 do
     skip
@@ -227,6 +229,7 @@ procedure bgone
     rfo += 1;
     call refuse
   fi bgfail != 0 || bgmt == 0;
+  burn bxdn;
   burn bgmt;
   burn bgfail
 
@@ -238,6 +241,9 @@ procedure bgall
     burn bgprog
   until bgprog == 0;
   burn bgr;
+  call bxall;
+  call bxres;
+  call bxruns;
   from bgb == 0 do
     skip
   loop

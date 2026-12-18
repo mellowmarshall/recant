@@ -5,8 +5,11 @@ procedure bgmatch
   burn qb;
   burn qa;
   bgo8 ^= qe && bgfd == 0;
+  bgcg += qe && bggm != 0;
   burn qe;
   if bgo8 then
+    bgco ^= ts[bgk4 + 1];
+    bgco += 1;
     bgu5 ^= tc[bgk4 + 2];
     bgu6 ^= tc[bgk4 + 3];
     bgfd ^= 1 + (bgu5 == T_COLON && bgu6 != T_U32) + (bgu5 == T_COLON && (bgu6 == T_BOOL + 4 || bgu6 == T_BOOL + 8));
@@ -35,6 +38,7 @@ procedure bgconsts
   burn bgk4
 
 procedure bggen
+  bggm ^= 1;
   bgk4 += 3;
   bgu7 ^= tc[bgk4];
   from bgk6 == 0 do
@@ -53,7 +57,8 @@ procedure bggen
     bgu7 ^= tc[bgk4]
   until bgk4 >= ntok || bgu7 == T_GT || bgu7 == T_LP;
   burn bgu7;
-  burn bgk6
+  burn bgk6;
+  bggm ^= 1
 
 procedure bgparams
   bgk4 ^= bgj;
@@ -125,7 +130,8 @@ procedure bgentry
   bgu5 ^= ts[bga2];
   bgh[bgn] ^= bgu5;
   burn bgu5;
-  bgu[bgn] ^= bgun != 0 || bgkd == 2;
+  bgu[bgn] ^= bgun != 0;
+  bgdn[bgn] ^= bgkd == 2;
   bgn += 1
 
 procedure bgresult

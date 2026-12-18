@@ -1,0 +1,92 @@
+procedure bxfind1
+  bxk2 ^= nk[bxg];
+  if bxk2 == D_CONST then
+    bxt ^= nt[bxg];
+    bxu ^= ts[bxt];
+    bxa ^= bxu + 1 == bxv2;
+    burn bxu;
+    if bxa then
+      bxu ^= tid[bxt];
+      bxw ^= ikind[bxu];
+      bxb ^= ivh[bxu];
+      bglb[bxl] ^= bxw != K_CONST || bxb != 0;
+      burn bxb;
+      burn bxw;
+      bxw ^= ival[bxu];
+      bglv[bxl] ^= bxw;
+      burn bxw;
+      burn bxu;
+      bxok += 1
+    fi bxa;
+    burn bxa;
+    burn bxt
+  fi bxk2 == D_CONST;
+  burn bxk2;
+  bxnx ^= nx[bxg];
+  burn bxg;
+  bxg <=> bxnx
+
+procedure bxfind
+  bxg ^= gh;
+  from bxj == 0 do
+    skip
+  loop
+    bxj += 1;
+    call bxfind1
+  until bxg == 0;
+  burn bxj;
+  bglb[bxl] ^= bxok != 1;
+  burn bxok
+
+procedure bxres
+  from bxl == 0 do
+    skip
+  loop
+    bxv2 ^= bglo[bxl];
+    if bxv2 != 0 then
+      call bxfind
+    fi bxv2 != 0;
+    burn bxv2;
+    bxl += 1
+  until bxl >= bgln;
+  burn bxl
+
+procedure bxone
+  bxcl ^= bglc[bxl];
+  bxy1 ^= bglv[bxl];
+  bxbad ^= bglb[bxl];
+  bgfail += bxcl != 2 && (bxbad != 0 || bxs2 != 1);
+  bgfail += bxcl == 1 && (bxd2 > bxy1 || bxd2 > BX_CAP);
+  bgfail += bxcl == 5 && (bxcm > bxy1 || bxcm > BX_CAP);
+  bgfail += bxcl == 6 && (bxc2 > bxy1 || bxc2 > BX_CAP);
+  burn bxbad;
+  burn bxy1;
+  burn bxcl
+
+procedure bxlim
+  bxs2 ^= bxs[bgq];
+  bxd2 ^= bxpd[bgq];
+  bxcm ^= bxpm[bgq];
+  bxc2 ^= bxpc[bgq];
+  bxt ^= bxpl[bgq];
+  bxu ^= nt[bgg];
+  bxw ^= tid[bxu];
+  burn bxu;
+  bgfail += bxdn && (bxs2 != 1 || bxt != 0 || bxw != mainid || nmem != 0 || bxrok == 0);
+  burn bxw;
+  burn bxt;
+  from bxl == 0 do
+    skip
+  loop
+    bxv2 ^= bglk[bxl];
+    if bxv2 == bgb + 1 then
+      call bxone
+    fi bxv2 == bgb + 1;
+    burn bxv2;
+    bxl += 1
+  until bxl >= bgln;
+  burn bxl;
+  burn bxc2;
+  burn bxcm;
+  burn bxd2;
+  burn bxs2

@@ -6,7 +6,9 @@
 //! exact half ties, negative products) and on random pairs, on both
 //! engines, forward and backward, without and with `--opt`, and its R-MIR
 //! has no division. The other helpers run in Tier 2
-//! (`stdlib_qgemm::tier2_stdlib_qgemm_matches_recant_workloads_with_and_without_opt`).
+//! (`stdlib_qgemm::tier2_stdlib_qgemm_matches_recant_workloads_with_and_without_opt`),
+//! `qgemm_mbqm` and `qgemm_requantize` also on both edges of the 32-bit
+//! overflow test for every left shift from 0 to 31.
 
 use crate::stdlib_fips::{Case, Program};
 use crate::stdlib_qgemm::verify;
@@ -143,6 +145,54 @@ pub fn rdbp_lanes() -> Vec<Lane> {
 /// `x 2^max(shift, 0)` is an `i32` and the shift is in `-31..=31`.
 fn in_contract(x: i32, shift: i32) -> bool {
     (-31..=31).contains(&shift) && i32::try_from(i64::from(x) << shift.max(0)).is_ok()
+}
+
+/// For each left shift `l` in `0..=31`, the largest `x` and the smallest
+/// `x` whose `x 2^l` is an `i32` (`2^(31 - l) - 1` and `-2^(31 - l)`), as
+/// `(x, l)`: the words one past them leave the contract.
+pub fn shift_edges() -> Vec<(i32, i32)> {
+    let mut edges = Vec::new();
+    for l in 0..=31 {
+        let hi = i64::from(i32::MAX) >> l;
+        let lo = i64::from(i32::MIN) >> l;
+        for x in [hi, lo] {
+            assert!(in_contract(x as i32, l), "{x} {l}");
+            edges.push((x as i32, l));
+        }
+        if l > 0 {
+            assert!(!in_contract((hi + 1) as i32, l) && !in_contract((lo - 1) as i32, l));
+        }
+    }
+    edges
+}
+
+/// `multiply_by_quantized_multiplier` lanes on every edge of
+/// [`shift_edges`].
+pub fn mbqm_edge_lanes() -> Vec<Lane> {
+    shift_edges()
+        .into_iter()
+        .map(|(x, s)| {
+            let m = 1_209_462_784;
+            (
+                vec![x, m, s],
+                quant::multiply_by_quantized_multiplier(x, m, s),
+            )
+        })
+        .collect()
+}
+
+/// `requantize` lanes on every edge of [`shift_edges`].
+pub fn requantize_edge_lanes() -> Vec<Lane> {
+    shift_edges()
+        .into_iter()
+        .map(|(acc, shift)| {
+            let rq = Requant {
+                multiplier: i32::MAX,
+                shift,
+            };
+            requantize_lane(acc, rq, 3, Activation::NONE)
+        })
+        .collect()
 }
 
 const XS: [i32; 9] = [i32::MIN, -65_536, -1000, -1, 0, 1, 1000, 65_535, i32::MAX];

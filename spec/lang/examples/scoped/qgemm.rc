@@ -27,6 +27,18 @@
 //! `floor((ab + 2^30) / 2^31)` again. Thus both are `(ab + 2^30) >>$ 31`,
 //! for every pair but `a = b = -2^31`, which saturates to `2^31 - 1`.
 //!
+//! The overflow test of `x 2^l` has no 64-bit shift either. For
+//! `0 <= l <= 31`, `x 2^l` is an `i32` exactly when
+//! `-2^31 <= x 2^l <= 2^31 - 1`, that is, as `x` is an integer, when
+//! `-2^(31 - l) <= x <= 2^(31 - l) - 1`, that is when
+//! `t = floor(x / 2^(31 - l)) = x >>$ (31 - l)` is `-1` or `0` (the top
+//! `l + 1` bits of `x` are equal). Thus the test is
+//! `((t + 1) as u32) <= 1`, with `t + 1` in 32 bits: `t` is `-1` or `0`
+//! exactly when `t + 1` is `0` or `1`, and `t + 1` wraps only for
+//! `t = 2^31 - 1`, to `-2^31`, which fails the test as it must. For `l = 0`,
+//! `t = x >>$ 31` is `-1` or `0`, and every `x` passes; for the largest
+//! `l = 31`, `t = x`, and only `x = -1` and `x = 0` pass.
+//!
 //! The contract stops of the reference are SAssert stops, in both
 //! directions: a shift outside `-31..=31`, `act_min > act_max` and an int8
 //! word outside `-128..=127` stop before a word changes; `x 2^l` outside
@@ -35,6 +47,8 @@
 //! into a zero output, so it erases nothing; `recant` returns the output to
 //! zero. `qgemm` is per-channel requantization (one multiplier and shift
 //! for each output column); `qgemm_per_tensor` is one for all columns.
+//! `qgemm` runs the domain checks once before and once after its work, and
+//! each product of the sums once forward and once to empty the work.
 edition "2027"
 
 /// Reference `quant::saturating_rounding_doubling_high_mul` as the
@@ -145,8 +159,9 @@ fn qgemm_check_params(p: &QgemmParams) {
 
 /// Stop with SAssert unless `-31 <= shift <= 31` and `x 2^max(shift, 0)` is
 /// an `i32`, the contract of `multiply_by_quantized_multiplier`. It changes
-/// nothing; the overflow test uses a left shift of 0 when the shift is out
-/// of range, so the two tests can run in either order.
+/// nothing. The overflow test is `x >>$ (31 - l)` in `-1..=0` in 32 bits
+/// (module docs); it uses a left shift of 0 when the shift is out of range,
+/// so the two tests can run in either order.
 #[budget(erased_bits <= 0)]
 fn qgemm_check_shift(x: &i32, shift: &i32) {
   with {
@@ -154,10 +169,10 @@ fn qgemm_check_shift(x: &i32, shift: &i32) {
     if shift >$ 0 && shift <=$ 31 {
       left += shift as u32
     }
-    let s: i64 = (x as i64) << left
+    let t: i32 = x >>$ (31 - left)
   } do {
     assert ((shift + 31) as u32) <= 62
-    assert ((s as i32) as i64) == s
+    assert ((t + 1) as u32) <= 1
   }
 }
 
@@ -228,15 +243,28 @@ fn qgemm_mbqm(x: &i32, mult: &i32, shift: &i32, r: &mut i32) {
 }
 
 /// Add `requantize(acc)` to `out`: `MBQM(acc, mult, shift) + zout` in 64
-/// bits, clamped to `act_min..=act_max`. Requires the contract of
-/// `qgemm_check_shift` and of `qgemm_check_params` (SAssert otherwise, in
-/// both directions). `recant` subtracts it.
+/// bits, clamped to `act_min..=act_max`. The steps of `qgemm_mbqm` are in
+/// its one `with` setup, so the high multiply and the rounding shift run
+/// once to make the result and once to empty the work. Requires the
+/// contract of `qgemm_check_shift` and of `qgemm_check_params` (SAssert
+/// otherwise, in both directions). `recant` subtracts it.
 #[budget(erased_bits <= 0)]
 fn qgemm_requantize(acc: &i32, mult: &i32, shift: &i32, p: &QgemmParams, out: &mut i32) {
   cant qgemm_check_params(p)
+  cant qgemm_check_shift(acc, shift)
   with {
+    let left: u32 = 0
+    let right: i32 = 0
+    if shift >$ 0 {
+      left += shift as u32
+    } else {
+      right -= shift
+    }
+    let x: i32 = acc << left
+    let h: i32 = 0
+    cant qgemm_srdhm(&x, mult, &mut h)
     let v: i32 = 0
-    cant qgemm_mbqm(acc, mult, shift, &mut v)
+    cant qgemm_rdbp(&h, &right, &mut v)
     let s: i64 = (v as i64) + (p.zout as i64)
     let lo: bool = s <$ (p.act_min as i64)
     let hi: bool = s >$ (p.act_max as i64)
@@ -249,6 +277,7 @@ fn qgemm_requantize(acc: &i32, mult: &i32, shift: &i32, p: &QgemmParams, out: &m
       out += s as i32
     }
   }
+  cant qgemm_check_shift(acc, shift)
   cant qgemm_check_params(p)
 }
 
@@ -282,6 +311,29 @@ fn qgemm_accumulate<const M: u32, const K: u32, const N: u32>(a: &[i32; (M * K)]
   cant qgemm_check_params(p)
 }
 
+/// The sums of `qgemm_accumulate` into a zero `acc`, one pass over the
+/// products: each sum is made in a register from `bias[j]`, checked, and
+/// added to its accumulator, and the register is emptied by the delocal
+/// test against that accumulator. It checks no domain: `qgemm` checks the
+/// int8 words before and after it. Requires every accumulator to be zero
+/// (else the delocal test stops) and every sum to be an `i32` (SAssert
+/// otherwise, in both directions, at that sum). The inputs are kept;
+/// `recant` subtracts the sums.
+#[budget(erased_bits <= 0)]
+fn qgemm_sums<const M: u32, const K: u32, const N: u32>(a: &[i32; (M * K)], w: &[i32; (N * K)], bias: &[i32; N], p: &QgemmParams, acc: &mut [i32; (M * N)]) {
+  for i in 0..M {
+    for j in 0..N {
+      local s: i64 = bias[j] as i64 {
+        for k in 0..K {
+          s += ((a[(i as u32) * K + (k as u32)] - p.za) * (w[(j as u32) * K + (k as u32)] - p.zw)) as i64
+        }
+        assert ((s as i32) as i64) == s
+        acc[(i as u32) * N + (j as u32)] += s as i32
+      } delocal s = acc[(i as u32) * N + (j as u32)] as i64
+    }
+  }
+}
+
 /// Stop with SAssert unless every shift of `shift` is in `-31..=31`. It
 /// changes nothing.
 #[budget(erased_bits <= 0)]
@@ -293,17 +345,22 @@ fn qgemm_check_shifts<const N: u32>(shift: &[i32; N]) {
 
 /// Add `qgemm::qgemm` with per-channel requantization to `c`: output column
 /// `j` uses the multiplier `mult[j]` and the shift `shift[j]`. The accumulators
-/// of `qgemm_accumulate` are made in a zero work array in a `with` setup,
-/// requantized into `c` and emptied again, so no bit is erased. Requires the
-/// contracts of `qgemm_accumulate` and of `qgemm_check_shift` for each
-/// accumulator (SAssert otherwise, in both directions). The inputs are kept;
+/// of `qgemm_accumulate` are made by `qgemm_sums` in a zero work array in a
+/// `with` setup, requantized into `c` and emptied again, so no bit is erased.
+/// Requires the contracts of `qgemm_accumulate` and of `qgemm_check_shift`
+/// for each accumulator (SAssert otherwise, in both directions). The shifts,
+/// the params and the int8 words of `a` and `w` are checked before and after
+/// the `with`, so a bad one stops before a word changes. The inputs are kept;
 /// `recant` subtracts the output.
 #[budget(erased_bits <= 0)]
 fn qgemm<const M: u32, const K: u32, const N: u32>(a: &[i32; (M * K)], w: &[i32; (N * K)], bias: &[i32; N], mult: &[i32; N], shift: &[i32; N], p: &QgemmParams, c: &mut [i32; (M * N)]) {
   cant qgemm_check_shifts::<N>(shift)
+  cant qgemm_check_params(p)
+  cant qgemm_check_i8::<(M * K)>(a)
+  cant qgemm_check_i8::<(N * K)>(w)
   with {
     let acc: [i32; (M * N)]
-    cant qgemm_accumulate::<M, K, N>(a, w, bias, p, &mut acc)
+    cant qgemm_sums::<M, K, N>(a, w, bias, p, &mut acc)
   } do {
     for i in 0..M {
       for j in 0..N {
@@ -311,6 +368,9 @@ fn qgemm<const M: u32, const K: u32, const N: u32>(a: &[i32; (M * K)], w: &[i32;
       }
     }
   }
+  cant qgemm_check_i8::<(N * K)>(w)
+  cant qgemm_check_i8::<(M * K)>(a)
+  cant qgemm_check_params(p)
   cant qgemm_check_shifts::<N>(shift)
 }
 

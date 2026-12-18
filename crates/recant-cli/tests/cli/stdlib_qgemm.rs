@@ -7,19 +7,20 @@
 //! negative shifts, a zero and a negative multiplier, biases near the `i32`
 //! limits and smaller shapes. Every contract stop of the reference is an
 //! SAssert stop in both directions on both engines, and the reference
-//! panics on each one it can express. The const references, docs, lint,
-//! format and zero erasure are checked too. Tier 1 runs the tile, one
-//! saturating instance and three contract stops; Tier 2 runs every
-//! instance, every lane of the fixed-point helpers (`stdlib_qgemm_fixed`)
-//! and every stop, then seeded instances with `K = 64` through
+//! panics on each one it can express; a domain stop comes before a word
+//! changes. The const references, docs, lint, format and zero erasure are
+//! checked too. Tier 1 runs the tile, one saturating instance and three
+//! contract stops; Tier 2 runs every instance, every lane of the
+//! fixed-point helpers (`stdlib_qgemm_fixed`), the edges of the overflow
+//! test and every stop, then seeded instances with `K = 64` through
 //! `recant run`.
 
-use crate::stdlib_fips::{Case, Program, erased, module};
+use crate::stdlib_fips::{Case, LIMITS, Program, erased, module};
 use crate::stdlib_qgemm_fixed::{
-    Lane, lane_cases, mbqm_lanes, mbqm_program, rdbp_lanes, rdbp_program, requantize_lane,
-    requantize_lanes, requantize_program, srdhm_lanes,
+    Lane, lane_cases, mbqm_edge_lanes, mbqm_lanes, mbqm_program, rdbp_lanes, rdbp_program,
+    requantize_edge_lanes, requantize_lane, requantize_lanes, requantize_program, srdhm_lanes,
 };
-use crate::support::{Temp, recant};
+use crate::support::{Temp, csv, recant};
 use recant_cli::exit::Exit;
 use recant_workloads::qgemm::{self, GemmInput, Lcg, OutputQuant, QMatrix};
 use recant_workloads::quant::{self, Activation, Requant};
@@ -190,8 +191,29 @@ fn program((m, k, n): Shape, entry: Entry) -> Program {
             format!("qgemm_accumulate::<{m}, {k}, {n}>(&a, &w, &bias"),
         ),
     };
+    gemm_main((m, k, n), r, &format!("cant lib::{call}, &p, &mut c)"))
+}
+
+/// `main` on a `(1, 1, 1)` instance that calls each entry point,
+/// `qgemm_requantize` and `qgemm_mbqm`.
+fn every_entry_program() -> Program {
+    let calls = [
+        "qgemm::<1, 1, 1>(&a, &w, &bias, &mu, &sh, &p, &mut c)",
+        "qgemm_per_tensor::<1, 1, 1>(&a, &w, &bias, &mu[0], &sh[0], &p, &mut c)",
+        "qgemm_accumulate::<1, 1, 1>(&a, &w, &bias, &p, &mut c)",
+        "qgemm_requantize(&a[0], &mu[0], &sh[0], &p, &mut c[0])",
+        "qgemm_mbqm(&a[0], &mu[0], &sh[0], &mut c[0])",
+    ];
+    let calls: Vec<String> = calls.iter().map(|c| format!("cant lib::{c}")).collect();
+    gemm_main((1, 1, 1), 1, &calls.join("\n    "))
+}
+
+/// `main` on the arrays of an instance of shape `(m, k, n)` with `r`
+/// multipliers and shifts: the params record is built from `q` in a `with`
+/// setup, and `calls` run in its body.
+fn gemm_main((m, k, n): Shape, r: usize, calls: &str) -> Program {
     let body = format!(
-        "  with {{\n    let p: lib::QgemmParams\n    p.za ^= q[0]\n    p.zw ^= q[1]\n    p.zout ^= q[2]\n    p.act_min ^= q[3]\n    p.act_max ^= q[4]\n  }} do {{\n    cant lib::{call}, &p, &mut c)\n  }}"
+        "  with {{\n    let p: lib::QgemmParams\n    p.za ^= q[0]\n    p.zw ^= q[1]\n    p.zout ^= q[2]\n    p.act_min ^= q[3]\n    p.act_max ^= q[4]\n  }} do {{\n    {calls}\n  }}"
     );
     Program::new(
         "qgemm.rc",
@@ -328,7 +350,9 @@ fn check_run(program: &Program, (before, after): &Case, extra: &[&str], at: &str
 }
 
 /// Every instance of each entry point and every lane of the rounding
-/// shift, the multiplier and `requantize` as run lines; then seeded
+/// shift, the multiplier and `requantize` as run lines, the multiplier and
+/// `requantize` also on both edges of the overflow test for each left shift
+/// from 0 to 31; then seeded
 /// `GemmInput::random` instances with `K = 64` (with and without ReLU, zero
 /// and nonzero weight zero points) through `recant run`. All without and
 /// with `--opt`.
@@ -340,6 +364,8 @@ fn tier2_stdlib_qgemm_matches_recant_workloads_with_and_without_opt() {
     verify(rdbp_program(), &lane_cases(&rdbp_lanes()));
     verify(mbqm_program(), &lane_cases(&mbqm_lanes()));
     verify(requantize_program(), &lane_cases(&requantize_lanes()));
+    verify(mbqm_program(), &lane_cases(&mbqm_edge_lanes()));
+    verify(requantize_program(), &lane_cases(&requantize_edge_lanes()));
     let program = program((4, 64, 4), Entry::PerChannel);
     let draws = [(0, true), (3, false), (-9, true), (1, false)];
     for (&(zw, relu), seed) in draws.iter().zip(2299..) {
@@ -363,6 +389,44 @@ fn with_word(case: &Case, array: usize, index: usize, word: u32) -> Case {
 fn stops_both_ways(program: &Program, (before, after): &Case) {
     program.stops(before, &[], "SAssert");
     program.stops(after, &["--backward"], "SAssert");
+}
+
+/// Both directions of `qgemm` stop on R-MIR with SAssert in a domain check
+/// that `qgemm` calls itself, before its sums, and every array of the store
+/// at the stop is the array it started with.
+fn stops_before_a_word_changes(program: &Program, (before, after): &Case) {
+    for (start, extra) in [(before, None), (after, Some("--backward"))] {
+        let store = csv(&program.store(start));
+        let mut args = vec!["run", program.path(), "--store", &store, "--engine", "mir"];
+        args.extend(&LIMITS[..4]);
+        args.extend(["--trace", "--trace-limit", "1"]);
+        args.extend(extra);
+        let result = recant(&args);
+        assert_ne!(result.code, Exit::Ok, "{result:?}");
+        assert!(result.out.contains("stop SAssert"), "{result:?}");
+        let backtrace: Vec<&str> = result
+            .out
+            .lines()
+            .skip_while(|l| *l != "backtrace:")
+            .skip(1)
+            .take_while(|l| l.starts_with("  "))
+            .collect();
+        let at = backtrace.last().expect("a backtrace").trim_start();
+        assert!(
+            at.starts_with("lib::qgemm_check_") && at.contains(" depth=2 "),
+            "{backtrace:?}"
+        );
+        assert!(backtrace[1].trim_start().starts_with("lib::qgemm__"));
+        let stop = result
+            .out
+            .lines()
+            .find_map(|l| l.strip_prefix("store_at_stop ["))
+            .expect("a store at the stop");
+        let store = stop.split(']').next().unwrap_or_default();
+        let set: Vec<&str> = store.split(", ").take_while(|w| *w != "None").collect();
+        let arrays = program.arrays(&format!("mir: [{}]", set.join(", ")));
+        assert_eq!(&arrays, start, "{extra:?}");
+    }
 }
 
 /// The tile's case with one contract broken: first those the reference
@@ -404,31 +468,52 @@ fn tile_stops() -> Vec<Case> {
     bad
 }
 
-/// A shift of 32, `act_min > act_max` and an accumulator past `i32::MAX`
-/// stop `qgemm` with SAssert in both directions, and the tile round-trips;
-/// Tier 2 runs every contract.
+/// A shift of 32 and `act_min > act_max` stop `qgemm` with SAssert in
+/// both directions; the tile test runs the tile both ways, and Tier 2 runs
+/// every contract, the accumulator past `i32::MAX` among them.
 #[test]
 fn stdlib_qgemm_stops_on_a_contract_in_both_directions() {
     let program = program(TILE_SHAPE, Entry::PerChannel);
-    let good = Gemm::from_input(&GemmInput::tile()).case();
-    program.round_trip(&good.0, &[]);
     let bad = tile_stops();
-    for i in [0, 3, 4] {
+    for i in [0, 3] {
         stops_both_ways(&program, &bad[i]);
     }
 }
 
-/// Each contract stop of the reference stops `qgemm`, `qgemm_rdbp` (an
-/// exponent of 32 or -1) and `qgemm_mbqm` (two left shifts that overflow,
-/// shifts of 32 and -32) with SAssert in both directions on both engines,
-/// and the reference panics on each one it can express.
+/// The words one past the overflow edge at left shifts 1, 2, 16, 30 and
+/// 31, `i32::MIN` and `i32::MAX` at left shifts 1 and 31, and shifts of 32
+/// and -32, as `(x, shift)`.
+fn shift_stops() -> Vec<(i32, i32)> {
+    let mut out = Vec::new();
+    for l in [1, 2, 16, 30, 31] {
+        out.push(((i32::MAX >> l) + 1, l));
+        out.push(((i32::MIN >> l) - 1, l));
+    }
+    for l in [1, 31] {
+        out.extend([(i32::MIN, l), (i32::MAX, l)]);
+    }
+    out.extend([(i32::MIN, 32), (i32::MAX, 32), (0, 32), (i32::MAX, -32)]);
+    out
+}
+
+/// Each contract stop of the reference stops `qgemm` (the domain checks
+/// before a word changes), `qgemm_rdbp` (an exponent of 32 or -1),
+/// `qgemm_mbqm` (left shifts that overflow, among them each of
+/// `shift_stops`, and shifts of 32 and -32) and `qgemm_requantize` (an
+/// overflow at the largest left shift, `i32::MAX` there, `i32::MIN` at a
+/// left shift of 1, shifts of 32 and -32) with SAssert in both directions
+/// on both engines, and the reference panics on each one it can express.
 #[test]
 #[ignore = "tier2"]
 fn tier2_stdlib_qgemm_stops_on_every_contract_in_both_directions() {
     let _budget = recant_meter_budgets::budget!();
     let program = program(TILE_SHAPE, Entry::PerChannel);
-    for case in &tile_stops() {
+    let stops = tile_stops();
+    for case in &stops {
         stops_both_ways(&program, case);
+    }
+    for i in [0, 1, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13] {
+        stops_before_a_word_changes(&program, &stops[i]);
     }
     let rdbp = rdbp_program();
     let base = lane_cases(&rdbp_lanes()).remove(0);
@@ -438,10 +523,29 @@ fn tier2_stdlib_qgemm_stops_on_every_contract_in_both_directions() {
     }
     let mbqm = mbqm_program();
     let base = lane_cases(&mbqm_lanes()).remove(0);
-    for (x, s) in [(2, 31), (1 << 20, 12), (1, 32), (1, -32)] {
+    let mut cases = vec![(2, 31), (1 << 20, 12), (1, 32), (1, -32)];
+    cases.extend(shift_stops());
+    for (x, s) in cases {
         assert!(catch_unwind(|| quant::multiply_by_quantized_multiplier(x, 1 << 30, s)).is_err());
         let b = with_word(&with_word(&base, 0, 9, x as u32), 2, 9, s as u32);
         stops_both_ways(&mbqm, &b);
+    }
+    let requantize = requantize_program();
+    let base = lane_cases(&requantize_lanes()).remove(0);
+    for (x, shift) in [
+        (1, 31),
+        (i32::MAX, 31),
+        (i32::MIN, 1),
+        (0, 32),
+        (i32::MAX, -32),
+    ] {
+        let rq = Requant {
+            multiplier: 1 << 30,
+            shift,
+        };
+        assert!(catch_unwind(|| quant::requantize(x, rq, 0, Activation::NONE)).is_err());
+        let b = with_word(&with_word(&base, 0, 9, x as u32), 2, 9, shift as u32);
+        stops_both_ways(&requantize, &b);
     }
 }
 
@@ -560,11 +664,7 @@ fn stdlib_qgemm_is_canonical_lint_clean_documented_and_erases_nothing() {
     }
     let source = std::fs::read_to_string(&path).unwrap();
     assert!(!source.contains("fn main") && !source.contains("// run:"));
-    let mut procedures = Vec::new();
-    for entry in [Entry::PerChannel, Entry::PerTensor] {
-        procedures.extend(erased(program((1, 1, 1), entry).path()));
-    }
-    procedures.extend(erased(requantize_program().path()));
+    let procedures = erased(every_entry_program().path());
     for name in [
         "qgemm_check_i8",
         "qgemm_check_params",
@@ -575,6 +675,7 @@ fn stdlib_qgemm_is_canonical_lint_clean_documented_and_erases_nothing() {
         "qgemm_mbqm",
         "qgemm_requantize",
         "qgemm_accumulate",
+        "qgemm_sums",
         "qgemm_per_tensor",
     ] {
         assert!(procedures.iter().any(|(p, _)| p.contains(name)), "{name}");

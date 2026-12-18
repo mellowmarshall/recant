@@ -72,6 +72,7 @@ fn pair(name: &str, p: &str, after: Option<&str>, target: Target) -> Option<Slic
         h if h == top => Some(1),
         h if h == top / 2 => Some(2),
         h if h == top / 4 => Some(4),
+        h if h == top / 8 => Some(8),
         _ => None,
     };
     Some(SliceParam {
@@ -100,7 +101,7 @@ pub(crate) fn read_param(
             sp.len
         ));
     };
-    if !sp.readonly && (target.bits() != 32 || !matches!(sp.elem_bytes, Some(2 | 4))) {
+    if !sp.readonly && (target.bits() != 32 || !matches!(sp.elem_bytes, Some(2 | 4 | 8))) {
         return Err(format!(
             "mutable slice parameter `%{name}` (`&mut [T]`): only read-only `&[T]` slices are placed with a capacity"
         ));
@@ -110,7 +111,7 @@ pub(crate) fn read_param(
             "slice capacity 0 for `%{name}`: capacity must be at least 1"
         ));
     }
-    let Some(eb) = sp.elem_bytes else {
+    let Some(eb) = sp.elem_bytes.filter(|b| !sp.readonly || *b <= 4) else {
         return Err(format!(
             "slice parameter `%{name}` whose element size is not 1, 2 or 4 bytes"
         ));

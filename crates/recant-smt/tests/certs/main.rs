@@ -238,4 +238,7 @@ mod word_shifts;
 mod word_shifts_spec;
 mod words;
 mod x25519;
+mod xcorr_direct;
+#[path = "../../../recant-lift/tests/support/xcorr_direct_ir.rs"]
+mod xcorr_direct_ir;
 mod xcorr_fft_len;

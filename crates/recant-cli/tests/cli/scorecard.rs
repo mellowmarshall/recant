@@ -270,7 +270,7 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
         "{md}"
     );
     assert!(
-        md.contains("**Whole-entry coverage**: 8/12 beachhead top-level entries"),
+        md.contains("**Whole-entry coverage**: 9/12 beachhead top-level entries"),
         "{md}"
     );
     assert!(
@@ -283,6 +283,14 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     );
     assert!(
         md.contains("| `fir::filter_into` (cap 64) | `fir` | upper bound on own `N_CMOS`: the row runs `filter` (its `Vec`), output and harness work around `filter_into` | 15796 | Tier B | 0.12-0.18x |"),
+        "{md}"
+    );
+    assert!(
+        md.contains("| xcorr | `xcorr::direct_into` | lifted at cap 47 | 32 + 16 | 1 | 69531 (27630/27630/5130/9141/0) | 651574 (220196/219929/157384/54065/0) | 0 |"),
+        "{md}"
+    );
+    assert!(
+        md.contains("| `xcorr::direct_into` (cap 47) | `xcorr` | upper bound on own `N_CMOS`: the row runs `direct` (its `Vec`), `peak_lag`, output and harness work around `direct_into` | 11372 | Tier B | 0.13-0.21x |"),
         "{md}"
     );
 
@@ -383,6 +391,10 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     );
     assert!(
         json.contains("\"name\":\"recant_workloads::fir::filter_into\",\"lifted\":true,\"reason\":null,\"whole\":{\"capacity\":64,\"input_lens\":[16,64],\"calls\":1,\"erasure_sites\":0,\"rmir\":{\"steps\":117225,"),
+        "{json}"
+    );
+    assert!(
+        json.contains("\"name\":\"recant_workloads::xcorr::direct_into\",\"lifted\":true,\"reason\":null,\"whole\":{\"capacity\":47,\"input_lens\":[32,16],\"calls\":1,\"erasure_sites\":0,\"rmir\":{\"steps\":69531,"),
         "{json}"
     );
     assert!(

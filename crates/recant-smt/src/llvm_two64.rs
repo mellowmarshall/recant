@@ -108,14 +108,29 @@ pub fn expand(f: &Func) -> Result<Func, String> {
 pub(crate) fn expand_with(f: &Func, wide: bool, sliced: bool) -> Result<Func, String> {
     let refuse = |what: String| format!("{REFUSED}{what} ({FORM})");
     let sliced = sliced && !f.slices.is_empty();
+    let wide_slice = |array: usize| {
+        f.memory.as_ref().is_some_and(|m| {
+            let a = &m.arrays[array];
+            a.slice
+                && a.shadow.is_some()
+                && a.width == 32
+                && f.slices
+                    .iter()
+                    .find(|s| s.ptr == a.name)
+                    .is_some_and(|s| s.capacity.checked_mul(2) == Some(a.len()))
+        })
+    };
     let narrow = f
         .blocks
         .iter()
         .flat_map(|b| &b.insts)
         .all(|i| match i.kind {
             Kind::Load { .. } => i.width <= 32,
-            Kind::Store { array, .. } => {
-                i.width <= 32 && f.memory.as_ref().is_some_and(|m| m.arrays[array].slice)
+            Kind::Store {
+                array, off, from, ..
+            } => {
+                (i.width <= 32 || (i.width == 64 && off == 0 && from == 32 && wide_slice(array)))
+                    && f.memory.as_ref().is_some_and(|m| m.arrays[array].slice)
             }
             _ => true,
         });
@@ -185,6 +200,7 @@ pub(crate) fn expand_with(f: &Func, wide: bool, sliced: bool) -> Result<Func, St
     }
     let word_counts = word_shift_counts(f);
     let (mut blocks, mut groups) = (Vec::new(), Vec::new());
+    let mut wide_stores = 0usize;
     for b in &f.blocks {
         let mut phis = Vec::with_capacity(b.phis.len());
         for p in &b.phis {
@@ -201,6 +217,67 @@ pub(crate) fn expand_with(f: &Func, wide: bool, sliced: bool) -> Result<Func, St
         for i in &b.insts {
             if !is_wide(i) {
                 insts.push(i.clone());
+                continue;
+            }
+            if sliced
+                && i.width == 64
+                && let Kind::Store {
+                    array,
+                    off: 0,
+                    base,
+                    len,
+                    idx,
+                    from: 32,
+                    val,
+                } = &i.kind
+                && wide_slice(*array)
+                && *len >= 2
+            {
+                let (lo, hi) = crate::llvm_two64_groups::words(val).ok_or_else(|| {
+                    refuse("a 64-bit slice store value outside the two-word form".into())
+                })?;
+                let aname = f
+                    .memory
+                    .as_ref()
+                    .map_or("", |m| m.arrays[*array].name.as_str());
+                let idx2 = format!("{aname}.idx.{wide_stores}");
+                wide_stores += 1;
+                insts.push(Ins {
+                    name: Some(idx2.clone()),
+                    width: 32,
+                    kind: Kind::Bin {
+                        op: "shl".into(),
+                        flags: vec!["nuw".into()],
+                        a: idx.clone(),
+                        b: Arg::Int(1),
+                    },
+                });
+                insts.push(Ins {
+                    name: None,
+                    width: 32,
+                    kind: Kind::Store {
+                        array: *array,
+                        off: 0,
+                        base: *base,
+                        len: *len,
+                        idx: Arg::Local(idx2.clone()),
+                        from: 32,
+                        val: lo,
+                    },
+                });
+                insts.push(Ins {
+                    name: None,
+                    width: 32,
+                    kind: Kind::Store {
+                        array: *array,
+                        off: 1,
+                        base: *base + 1,
+                        len: *len - 1,
+                        idx: Arg::Local(idx2),
+                        from: 32,
+                        val: hi,
+                    },
+                });
                 continue;
             }
             let byte = matches!(&i.kind, Kind::Cast { op, from: 8, .. } if op == "zext");

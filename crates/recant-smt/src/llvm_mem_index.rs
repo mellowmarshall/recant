@@ -116,9 +116,13 @@ impl<'a> Reader<'a> {
             ix.filter(|_| self.is_slice(at.0))
                 .map(|k| (Arg::Local(k.to_string()), bits))
         });
-        // a step of one word of 8, 16 or 32 bits, from any byte
-        if let (Some((x, w)), Some(s @ (1 | 2 | 4)), 3, Some(n)) = (dynamic, stride, ps.len(), name)
-        {
+        let stride_ok = if self.wide_slices.contains(&at.0) {
+            stride == Some(8) && self.allow_64
+        } else {
+            matches!(stride, Some(1 | 2 | 4))
+        };
+        if let (Some((x, w)), true, 3, Some(n)) = (dynamic, stride_ok, ps.len(), name) {
+            let s = stride.expect("checked stride");
             self.at_index.insert(n.to_string(), (at.0, at.1, s, x, w));
             return Ok(true);
         }

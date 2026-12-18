@@ -70,6 +70,7 @@ mod local_region;
 mod local_word;
 pub mod low64;
 pub mod memory;
+mod memory_access;
 mod memory_index;
 mod memory_layout;
 pub mod ops;

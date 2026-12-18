@@ -109,6 +109,8 @@ pub(crate) enum EntryProfileSpec {
     /// One `fir::filter_into` call, its sample loop lifted as a loop
     /// (#2039).
     FirFilter,
+    /// One `xcorr::direct_into` call, its lag loop lifted as a loop (#2223).
+    XcorrDirect,
 }
 
 /// A whole entry profiled on Baseline A's exact inputs and checked against
@@ -381,8 +383,14 @@ pub(crate) const BEACHHEAD: [WorkloadSpec; 12] = [
         name: "xcorr",
         domain: "DSP",
         baseline_rows: &[("xcorr", false)],
-        entry: EntryTarget::Path("recant_workloads::xcorr::direct"),
-        entry_profile: None,
+        entry: EntryTarget::Path("recant_workloads::xcorr::direct_into"),
+        entry_profile: Some(EntryProfileCheck {
+            profile: EntryProfileSpec::XcorrDirect,
+            baseline_rows: &[EntryBaselineRow {
+                row: "xcorr",
+                reads_as: "upper bound on own `N_CMOS`: the row runs `direct` (its `Vec`), `peak_lag`, output and harness work around `direct_into`",
+            }],
+        }),
         kernels: &[KernelSpec {
             target: EntryTarget::Path("recant_workloads::xcorr::fft_len"),
             whole_baseline_row: None,

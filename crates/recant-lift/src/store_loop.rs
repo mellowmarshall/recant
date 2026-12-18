@@ -51,7 +51,7 @@ pub(crate) struct Counter {
     pub(crate) next: String,
 }
 
-/// A store of a store loop: into word `k + counter + plus` of `array`.
+/// A store of a store loop: into word `k + scale * (counter + plus)` of `array`.
 #[derive(Clone, Debug)]
 pub(crate) struct Stored {
     pub(crate) name: String,
@@ -60,6 +60,7 @@ pub(crate) struct Stored {
     pub(crate) k: u32,
     pub(crate) counter: usize,
     pub(crate) plus: u32,
+    pub(crate) scale: u32,
     pub(crate) value: Operand,
 }
 
@@ -129,6 +130,7 @@ fn place(f: &mut Function, sl: &StoreLoop) -> Result<(), Error> {
         .ok_or_else(|| Error::Internal(format!("@{name}: a store loop with no memory")))?;
     let mut stored: Vec<usize> = sl.stores.iter().map(|s| s.array).collect();
     stored.sort_unstable();
+    stored.dedup();
     for a in stored {
         let base = m.checked_msize().ok_or_else(|| Error::Unstructured {
             func: name.clone(),
@@ -298,12 +300,43 @@ fn stores(
                     if !m.arrays[*a].slice || m.arrays[*a].shadow.is_none() {
                         return Err(format!("stores into `%{p}`, which is no placed slice"));
                     }
-                    if out.iter().any(|s| s.array == *a) {
-                        return Err(format!("stores into `%{p}` twice"));
-                    }
-                    let (counter, plus) = index(f, lp, counters, x).ok_or_else(|| {
-                        format!("stores into `%{p}` at an index that is no counter plus a constant")
+                    let wpe = slice_wpe(f, &m.arrays[*a]).ok_or_else(|| {
+                        format!("stores into `%{p}`, whose element word width is unsupported")
                     })?;
+                    let (counter, plus, scale) = match wpe {
+                        1 => {
+                            if out.iter().any(|s| s.array == *a) {
+                                return Err(format!("stores into `%{p}` twice"));
+                            }
+                            let (c, pl) = index(f, lp, counters, x).ok_or_else(|| {
+                                format!(
+                                    "stores into `%{p}` at an index that is no counter plus a constant"
+                                )
+                            })?;
+                            (c, pl, 1)
+                        }
+                        2 => {
+                            if *k > 1 {
+                                return Err(format!(
+                                    "stores into 8-byte slice `%{p}` at bad word offset {k}"
+                                ));
+                            }
+                            if out.iter().any(|s| s.array == *a && s.k == *k) {
+                                return Err(format!("stores into `%{p}` twice"));
+                            }
+                            let (c, pl) = scaled_index(f, lp, counters, x).ok_or_else(|| {
+                                format!(
+                                    "stores into 8-byte slice `%{p}` at an index that is not `shl (counter + constant), 1`"
+                                )
+                            })?;
+                            (c, pl, 2)
+                        }
+                        _ => {
+                            return Err(format!(
+                                "stores into `%{p}`, whose element word width is {wpe}"
+                            ));
+                        }
+                    };
                     out.push(Stored {
                         name: i.name.clone(),
                         line: i.line,
@@ -311,11 +344,31 @@ fn stores(
                         k: *k,
                         counter,
                         plus,
+                        scale,
                         value: v.clone(),
                     });
                 }
                 _ => {}
             }
+        }
+    }
+    for s in &out {
+        if s.scale != 2 {
+            continue;
+        }
+        let other = 1 - s.k;
+        let paired = out.iter().any(|o| {
+            o.array == s.array
+                && o.k == other
+                && o.scale == 2
+                && o.counter == s.counter
+                && o.plus == s.plus
+        });
+        if !paired {
+            return Err(format!(
+                "stores into 8-byte slice `%{}` without a matching lo/hi word pair",
+                m.arrays[s.array].param
+            ));
         }
     }
     for (b, i) in f
@@ -327,10 +380,11 @@ fn stores(
         let (Op::Load(a, ..) | Op::Store(a, ..)) = &i.op else {
             continue;
         };
-        let Some(s) = out.iter().find(|s| s.array == *a) else {
+        if !out.iter().any(|s| s.array == *a) {
             continue;
-        };
-        if matches!(i.op, Op::Load(..)) || !lp.blocks.contains(&b) || i.name != s.name {
+        }
+        let ours = lp.blocks.contains(&b) && out.iter().any(|s| s.array == *a && s.name == i.name);
+        if matches!(i.op, Op::Load(..)) || !ours {
             return Err(format!(
                 "stores into `%{}`, which the function also loads or stores elsewhere",
                 m.arrays[*a].param
@@ -352,6 +406,25 @@ fn index(f: &Function, lp: &Loop, counters: &[Counter], x: &Operand) -> Option<(
         Op::Bin(Bin::Add, Operand::Local(p), Operand::Const(k)) => Some((phi(p)?, *k)),
         _ => None,
     }
+}
+
+fn scaled_index(
+    f: &Function,
+    lp: &Loop,
+    counters: &[Counter],
+    x: &Operand,
+) -> Option<(usize, u32)> {
+    let Operand::Local(n) = x else { return None };
+    match def(f, &lp.blocks, n)? {
+        Op::Bin(Bin::Shl, inner, Operand::Const(1)) => index(f, lp, counters, inner),
+        _ => None,
+    }
+}
+
+fn slice_wpe(f: &Function, a: &crate::memory::Array) -> Option<u32> {
+    let sl = f.slices.iter().find(|s| s.ptr == a.param)?;
+    let wpe = a.len().checked_div(sl.capacity)?;
+    (sl.capacity.checked_mul(wpe) == Some(a.len())).then_some(wpe)
 }
 
 /// No value of loop `lp` is read outside it.

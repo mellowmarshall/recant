@@ -84,7 +84,7 @@ pub(crate) fn pair(name: &str, p: &str, next: Option<&str>, t: Target) -> Option
     }
     // the length is below `2^(bits - 1)` bytes: `HI` names the element size
     let hi = range_zero_hi(next, t)?;
-    let elem_bytes = [1u32, 2, 4]
+    let elem_bytes = [1u32, 2, 4, 8]
         .into_iter()
         .find(|b| hi == (1u64 << (t.index_bits() - 1)) / u64::from(*b));
     Some(SliceParam {
@@ -130,7 +130,7 @@ pub(crate) fn place(
     sp: SliceParam,
     cap: u32,
 ) -> Result<(Slice, u32, u32), Error> {
-    if !sp.readonly && (r.target.index_bits() != 32 || !matches!(sp.elem_bytes, Some(2 | 4))) {
+    if !sp.readonly && (r.target.index_bits() != 32 || !matches!(sp.elem_bytes, Some(2 | 4 | 8))) {
         return Err(r.unsupported(
             line,
             format!(
@@ -144,7 +144,7 @@ pub(crate) fn place(
             format!("slice capacity 0 for `%{name}`: capacity must be at least 1"),
         ));
     }
-    let Some(elem_bytes) = sp.elem_bytes else {
+    let Some(elem_bytes) = sp.elem_bytes.filter(|b| !sp.readonly || *b <= 4) else {
         return Err(r.unsupported(
             line,
             format!("a slice parameter `%{name}` whose element size is not 1, 2 or 4 bytes"),

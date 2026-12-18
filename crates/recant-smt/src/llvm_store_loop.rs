@@ -37,13 +37,14 @@ pub(crate) struct Counter {
     pub(crate) next: String,
 }
 
-/// A store of the latch: its instruction, array, counter and constant.
+/// A store of the latch: its instruction, array, counter, constant, and word scale.
 #[derive(Clone, Debug)]
 pub(crate) struct Stored {
     pub(crate) at: usize,
     pub(crate) array: usize,
     pub(crate) counter: usize,
     pub(crate) plus: u64,
+    pub(crate) scale: u32,
 }
 
 /// A loop in the form (module documentation).
@@ -296,44 +297,133 @@ fn stores(
             if let Kind::Call(g, _) = &ins.kind {
                 return Err(format!("it calls `@{g}`"));
             }
-            let Kind::Store { array, idx, .. } = &ins.kind else {
+            let Kind::Store {
+                array, off, idx, ..
+            } = &ins.kind
+            else {
                 continue;
             };
             let a = &m.arrays[*array];
             if b != latch {
                 return Err(format!("it stores into `%{}` outside its latch", a.name));
             }
-            let sliced = f.slices.iter().any(|s| s.ptr == a.name);
-            if !sliced || a.shadow.is_none() {
+            let Some(sl) = f.slices.iter().find(|s| s.ptr == a.name) else {
+                return Err(format!("it stores into `%{}`, no placed slice", a.name));
+            };
+            if a.shadow.is_none() {
                 return Err(format!("it stores into `%{}`, no placed slice", a.name));
             }
-            if out.iter().any(|s| s.array == *array) {
-                return Err(format!("it stores into `%{}` twice", a.name));
-            }
-            let phi = |n: &str| counters.iter().position(|c| c.phi == n);
-            let (counter, plus) = match idx {
-                Arg::Local(n) if phi(n).is_some() => (phi(n), 0),
-                Arg::Local(n) => match def(f, blocks, n) {
-                    Some(Kind::Bin {
-                        op,
-                        a: Arg::Local(p),
-                        b: Arg::Int(k),
-                        ..
-                    }) if op == "add" => (phi(p), *k),
-                    _ => (None, 0),
-                },
-                _ => (None, 0),
+            let wpe = a
+                .len()
+                .checked_div(sl.capacity)
+                .filter(|w| sl.capacity.checked_mul(*w) == Some(a.len()))
+                .ok_or_else(|| format!("it stores into `%{}`, bad element word width", a.name))?;
+            let read_idx = |arg: &Arg| -> Option<(usize, u64)> {
+                let phi = |n: &str| counters.iter().position(|c| c.phi == n);
+                match arg {
+                    Arg::Local(n) if phi(n).is_some() => Some((phi(n)?, 0)),
+                    Arg::Local(n) => match def(f, blocks, n) {
+                        Some(Kind::Bin {
+                            op,
+                            a: Arg::Local(p),
+                            b: Arg::Int(k),
+                            ..
+                        }) if op == "add" => Some((phi(p)?, *k)),
+                        _ => None,
+                    },
+                    _ => None,
+                }
             };
-            let counter = counter.ok_or(format!(
-                "it stores into `%{}` at an index that is no counter plus an integer",
-                a.name
-            ))?;
+            let (counter, plus, scale) = match wpe {
+                1 => {
+                    if out.iter().any(|s| s.array == *array) {
+                        return Err(format!("it stores into `%{}` twice", a.name));
+                    }
+                    let (c, pl) = read_idx(idx).ok_or_else(|| {
+                        format!(
+                            "it stores into `%{}` at an index that is no counter plus an integer",
+                            a.name
+                        )
+                    })?;
+                    (c, pl, 1)
+                }
+                2 => {
+                    if *off > 1 {
+                        return Err(format!(
+                            "it stores into 8-byte slice `%{}` at bad word offset {off}",
+                            a.name
+                        ));
+                    }
+                    if out.iter().any(|s| {
+                        s.array == *array
+                            && matches!(
+                                &f.blocks[latch].insts[s.at].kind,
+                                Kind::Store { off: o, .. } if o == off
+                            )
+                    }) {
+                        return Err(format!("it stores into `%{}` twice", a.name));
+                    }
+                    let scaled = match idx {
+                        Arg::Local(n) => match def(f, blocks, n) {
+                            Some(Kind::Bin {
+                                op,
+                                flags,
+                                a: inner,
+                                b: Arg::Int(1),
+                            }) if op == "shl" && flags.iter().any(|fl| fl == "nuw") => {
+                                read_idx(inner)
+                            }
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    let (c, pl) = scaled.ok_or_else(|| {
+                        format!(
+                            "it stores into 8-byte slice `%{}` at an index that is not `shl nuw (counter + integer), 1`",
+                            a.name
+                        )
+                    })?;
+                    (c, pl, 2)
+                }
+                _ => {
+                    return Err(format!(
+                        "it stores into `%{}`, whose element word width is {wpe}",
+                        a.name
+                    ));
+                }
+            };
             out.push(Stored {
                 at: i,
                 array: *array,
                 counter,
                 plus,
+                scale,
             });
+        }
+    }
+    for s in &out {
+        if s.scale != 2 {
+            continue;
+        }
+        let Kind::Store { off, .. } = &f.blocks[latch].insts[s.at].kind else {
+            continue;
+        };
+        let other = 1 - *off;
+        let paired = out.iter().any(|o| {
+            o.array == s.array
+                && o.scale == 2
+                && o.counter == s.counter
+                && o.plus == s.plus
+                && matches!(
+                    &f.blocks[latch].insts[o.at].kind,
+                    Kind::Store { off: oo, .. } if *oo == other
+                )
+        });
+        if !paired {
+            return Err(format!(
+                "it stores into 8-byte slice `%{}` without a matching lo/hi word pair",
+                m.arrays[s.array].name
+            ));
         }
     }
     for (b, blk) in f.blocks.iter().enumerate() {
@@ -366,6 +456,7 @@ pub(crate) fn placed(f: &Func) -> Result<Func, String> {
         .flat_map(|l| l.stores.iter().map(|s| s.array))
         .collect();
     stored.sort_unstable();
+    stored.dedup();
     for a in stored {
         let n = m.arrays[a].len();
         m.arrays[a].history = Some(m.msize);

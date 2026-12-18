@@ -83,20 +83,38 @@ fn check(x: &[i16], y: &[i16]) {
 pub fn direct(x: &[i16], y: &[i16]) -> Correlation<i64> {
     check(x, y);
     let first_lag = -(y.len() as isize - 1);
-    let values = (first_lag..x.len() as isize)
-        .map(|l| {
-            let (xs, ys) = if l < 0 {
-                (x, &y[l.unsigned_abs()..])
-            } else {
-                (&x[l as usize..], y)
-            };
-            xs.iter()
-                .zip(ys)
-                .map(|(&a, &b)| i64::from(a) * i64::from(b))
-                .sum()
-        })
-        .collect();
+    let mut values = vec![0i64; x.len() + y.len() - 1];
+    direct_into(x, y, &mut values);
     Correlation { first_lag, values }
+}
+
+/// The exact cross-correlation without allocation: writes `r[l]` for
+/// lags `-(y.len() - 1) .. x.len()` into `out` up to `out.len()`.
+/// Other words of `out` keep their values; empty `x` or `y` writes nothing.
+pub fn direct_into(x: &[i16], y: &[i16], out: &mut [i64]) {
+    if x.is_empty() || y.is_empty() {
+        return;
+    }
+    let y_last = y.len() - 1;
+    let max_terms = x.len().min(y.len());
+    let len = (x.len() + y_last).min(out.len());
+    let mut idx = 0;
+    while idx < len {
+        let (x0, y0, terms) = if idx < y_last {
+            (0, y_last - idx, max_terms.min(idx + 1))
+        } else {
+            let x0 = idx - y_last;
+            (x0, 0, (x.len() - x0).min(max_terms))
+        };
+        let mut acc: i64 = 0;
+        let mut k = 0;
+        while k < terms {
+            acc += i64::from(x[x0 + k]) * i64::from(y[y0 + k]);
+            k += 1;
+        }
+        out[idx] = acc;
+        idx += 1;
+    }
 }
 
 /// floor((v + 2^(s−1))/2^s) (plain v when s = 0), saturated to `i16`.

@@ -77,6 +77,27 @@ const MID: &str = "gdmid";
 /// The edge of [`gate_cap`]'s ideal ramp, seconds.
 pub const CAP_EDGE: f64 = 100e-12;
 
+/// The deck body of [`gate_cap`] for `fins` fins at `vdd`.
+pub fn gate_cap_body(sim: &Sim, vdd: f64, fins: u32) -> String {
+    let [gn, gp] = transfer_gates(MAIN);
+    let (t1, e) = (0.5e-9, CAP_EDGE);
+    let t2 = t1 + e + 0.5e-9;
+    let ramp = |from: f64, to: f64| {
+        format!(
+            "PWL(0 {from} {t1:e} {from} {:e} {to} {t2:e} {to} {:e} {from})",
+            t1 + e,
+            t2 + e
+        )
+    };
+    format!(
+        "Vgdd {GDD} 0 {vdd}\nV{MID} {MID} 0 {}\nV{gn} {gn} 0 {}\nV{gp} {gp} 0 {}\n{}",
+        0.5 * vdd,
+        ramp(0.0, vdd),
+        ramp(vdd, 0.0),
+        load(sim, fins),
+    )
+}
+
 /// The gate capacitance per gate (the mean of the NMOS and the PMOS) of a
 /// transfer gate of `fins` fins at `vdd`, source and drain at `vdd / 2`:
 /// `C = 2 E / V²` from the energy `E` an ideal ramp of [`CAP_EDGE`]
@@ -85,20 +106,7 @@ pub fn gate_cap(sim: &Sim, vdd: f64, fins: u32) -> Result<f64, String> {
     let [gn, gp] = transfer_gates(MAIN);
     let (t1, e) = (0.5e-9, CAP_EDGE);
     let (t2, end) = (t1 + e + 0.5e-9, t1 + 2.0 * e + 1e-9);
-    let ramp = |from: f64, to: f64| {
-        format!(
-            "PWL(0 {from} {t1:e} {from} {:e} {to} {t2:e} {to} {:e} {from})",
-            t1 + e,
-            t2 + e
-        )
-    };
-    let body = format!(
-        "Vgdd {GDD} 0 {vdd}\nV{MID} {MID} 0 {}\nV{gn} {gn} 0 {}\nV{gp} {gp} 0 {}\n{}",
-        0.5 * vdd,
-        ramp(0.0, vdd),
-        ramp(vdd, 0.0),
-        load(sim, fins),
-    );
+    let body = gate_cap_body(sim, vdd, fins);
     let vectors = [
         format!("v({gn})"),
         format!("i(v{gn})"),
@@ -324,6 +332,29 @@ fn measure_tank(
     })
 }
 
+fn isolated_deck(
+    sim: &Sim,
+    t: &Timing,
+    tank: &GateTank,
+    fins: u32,
+    edge: f64,
+) -> (String, Vec<Gate>, Vec<f64>) {
+    let (cell, gates, starts) = tank_cell(sim, t, tank, t.ramp, edge);
+    let [gn, gp] = transfer_gates(MAIN);
+    let body = format!(
+        ".options reltol={GEN_RELTOL:e}\nVgdd {GDD} 0 {v}\nV{MID} {MID} 0 {}\n{}{cell}.nodeset v({gn})=0 v({gp})={v}\n",
+        0.5 * t.vdd,
+        load(sim, fins),
+        v = t.vdd
+    );
+    (body, gates, starts)
+}
+
+/// The deck body of [`isolated`] for `tank` on a `fins`-fin transfer gate.
+pub fn isolated_body(sim: &Sim, t: &Timing, tank: &GateTank, fins: u32, edge: f64) -> String {
+    isolated_deck(sim, t, tank, fins, edge).0
+}
+
 /// Run the tank `tank` alone on a transfer gate of `fins` fins (source and
 /// drain at `Vdd / 2`) for a clock transfer time of one ramp.
 pub fn isolated(
@@ -333,14 +364,7 @@ pub fn isolated(
     fins: u32,
     edge: f64,
 ) -> Result<TankRun, String> {
-    let (cell, gates, starts) = tank_cell(sim, t, tank, t.ramp, edge);
-    let [gn, gp] = transfer_gates(MAIN);
-    let body = format!(
-        ".options reltol={GEN_RELTOL:e}\nVgdd {GDD} 0 {v}\nV{MID} {MID} 0 {}\n{}{cell}.nodeset v({gn})=0 v({gp})={v}\n",
-        0.5 * t.vdd,
-        load(sim, fins),
-        v = t.vdd
-    );
+    let (body, gates, starts) = isolated_deck(sim, t, tank, fins, edge);
     let mut vectors = tank_vectors();
     for g in &gates {
         vectors.extend([
@@ -403,18 +427,13 @@ pub struct Resonant {
 /// The clamps of the clock generator in [`in_situ`]: four gates.
 pub const MAIN_CLAMPS: usize = 4;
 
-/// Run the clock generator `g` (its `t_on` the tank's turn-off move) with
-/// its transfer gate driven by `tank`, on a linear load of `c_load` per
-/// rail; its clamps take the rails back once the tank has swung the gates
-/// (its on time and one edge after the turn-off move).
-pub fn in_situ(
+fn in_situ_net(
     sim: &Sim,
     t: &Timing,
     g: &Inductor,
     tank: &GateTank,
-    c_load: f64,
     edge: f64,
-) -> Result<Resonant, String> {
+) -> (Net, Vec<Gate>, Vec<f64>, f64) {
     let rails = [crate::clocks::hat(PHASE), crate::clocks::cup(PHASE)];
     let [a, b] = [rails[0].as_str(), rails[1].as_str()];
     let (rise, fall) = swaps(t, PHASE, CYCLES);
@@ -439,6 +458,35 @@ pub fn in_situ(
         inductor: true,
         extra: tank_vectors(),
     };
+    (net, tank_gates, starts, hold)
+}
+
+/// The deck body of [`in_situ`] for generator `g` driven by `tank` on `c_load`.
+pub fn in_situ_body(
+    sim: &Sim,
+    t: &Timing,
+    g: &Inductor,
+    tank: &GateTank,
+    c_load: f64,
+    edge: f64,
+) -> String {
+    let (net, _, _, _) = in_situ_net(sim, t, g, tank, edge);
+    format!("load {c_load:e} vdd {}\n{}", t.vdd, net.text)
+}
+
+/// Run the clock generator `g` (its `t_on` the tank's turn-off move) with
+/// its transfer gate driven by `tank`, on a linear load of `c_load` per
+/// rail; its clamps take the rails back once the tank has swung the gates
+/// (its on time and one edge after the turn-off move).
+pub fn in_situ(
+    sim: &Sim,
+    t: &Timing,
+    g: &Inductor,
+    tank: &GateTank,
+    c_load: f64,
+    edge: f64,
+) -> Result<Resonant, String> {
+    let (net, tank_gates, starts, hold) = in_situ_net(sim, t, g, tank, edge);
     let marked = Inductor { t_on: hold, ..*g };
     let (run, tab) = clockgen_run::on_load(sim, t, &net, c_load, Some(&marked))?;
     let tank = measure_tank(&tab, t, tank, &tank_gates, &starts)?;

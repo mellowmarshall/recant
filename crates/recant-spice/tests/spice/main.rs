@@ -123,6 +123,8 @@ mod steady_lvt;
 mod steady_margins;
 mod steady_picks;
 mod steady_recentre;
+mod sweep_cache_keys;
+mod sweep_cache_replay;
 mod tgate;
 mod vdd_flavor;
 mod vdd_flavor_wire;

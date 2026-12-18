@@ -37,6 +37,22 @@ pub const CMOS_EDGE: f64 = 10e-12;
 /// Flat time of the RC check in units of `τ`.
 pub const RC_SETTLE: f64 = 20.0;
 
+/// The RC check deck body at `vdd`, `r` (Ω), `c` (F) and `ramp` (s).
+pub fn rc_body(vdd: f64, r: f64, c: f64, ramp: f64) -> String {
+    let t = Timing {
+        vdd,
+        ramp,
+        flat: RC_SETTLE * r * c,
+        shape: Shape::Trapezoid,
+    };
+    let knots = t.knots(2);
+    format!(
+        "Vph0 ph0 0 {}\nR1 ph0 x {r:e}\nC1 x 0 {c:e}\n{}",
+        clocks::pwl(&knots, |x| t.hat_at(0, x)),
+        clocks::settle_source(&knots)
+    )
+}
+
 /// The RC check at `ramp`: `(measured flow over one cycle, closed-form loss
 /// per ramp)`, joules.
 pub fn rc(tools: &Tools, vdd: f64, r: f64, c: f64, ramp: f64) -> Result<(Flow, f64), String> {
@@ -47,12 +63,7 @@ pub fn rc(tools: &Tools, vdd: f64, r: f64, c: f64, ramp: f64) -> Result<(Flow, f
         flat: RC_SETTLE * tau,
         shape: Shape::Trapezoid,
     };
-    let knots = t.knots(2);
-    let body = format!(
-        "Vph0 ph0 0 {}\nR1 ph0 x {r:e}\nC1 x 0 {c:e}\n{}",
-        clocks::pwl(&knots, |x| t.hat_at(0, x)),
-        clocks::settle_source(&knots)
-    );
+    let body = rc_body(vdd, r, c, ramp);
     let vectors = ["v(ph0)", "i(vph0)", "v(x)"].map(String::from);
     let tab = s2lal_tran::transient(
         tools,
@@ -125,16 +136,9 @@ impl Cmos {
     }
 }
 
-/// The conventional inverter of the devices `p` at `vdd`, `temp` °C, load
-/// `load` (F), input period `period` (s): warm-up one period, measure two.
-pub fn cmos(
-    tools: &Tools,
-    p: &Pair,
-    temp: f64,
-    vdd: f64,
-    load: f64,
-    period: f64,
-) -> Result<Cmos, String> {
+/// The conventional inverter deck body for `p` at `vdd`, load `load` (F),
+/// and input period `period` (s).
+pub fn cmos_body(p: &Pair, vdd: f64, load: f64, period: f64) -> String {
     let (e, half) = (CMOS_EDGE, period / 2.0);
     let mut pts = Vec::new();
     for k in 0..3 {
@@ -149,15 +153,28 @@ pub fn cmos(
     pts.push((3.0 * period, 0.0));
     let pwl: Vec<String> = pts.iter().map(|(t, v)| format!("{t:.6e} {v}")).collect();
     let corners: Vec<f64> = pts.iter().map(|p| p.0).collect();
-    let body = format!(
+    format!(
         "Vin a 0 PWL({})\n{}{}{}Cy y 0 {load:e}\n.nodeset v(y)={vdd}\n",
         pwl.join(" "),
         clocks::settle_source(&corners),
         p.nmos.instance("0", "y", "a", "0", "0"),
         p.pmos.instance("1", "y", "a", "vdd", "vdd"),
-    );
+    )
+}
+
+/// The conventional inverter of the devices `p` at `vdd`, `temp` °C, load
+/// `load` (F), input period `period` (s): warm-up one period, measure two.
+pub fn cmos(
+    tools: &Tools,
+    p: &Pair,
+    temp: f64,
+    vdd: f64,
+    load: f64,
+    period: f64,
+) -> Result<Cmos, String> {
+    let body = cmos_body(p, vdd, load, period);
     let vectors = ["v(vdd)", "i(vdd)", "v(a)", "i(vin)", "v(y)"].map(String::from);
-    let tmax = (e / 10.0).max(period / 4000.0);
+    let tmax = (CMOS_EDGE / 10.0).max(period / 4000.0);
     let tab = s2lal_tran::transient(
         tools,
         "conventional inverter",

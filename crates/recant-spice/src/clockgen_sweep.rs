@@ -40,6 +40,7 @@ use crate::s2lal_leakage;
 use crate::s2lal_load::Fanout;
 use crate::s2lal_reference::RANDOM_ALPHA;
 use crate::s2lal_sweep::Bench;
+use crate::sweep_cache_key;
 
 /// Supply, volts.
 pub const VDD: f64 = 0.7;
@@ -104,7 +105,7 @@ fn outcome(
 /// ones; `log` gets a line per run.
 pub fn run_all(tools_dir: &Path, cache: &mut Cache, log: impl Fn(&str)) -> Result<Results, String> {
     let b = Bench::load(tools_dir, FLAVOR)?;
-    let s = b.setup.clone();
+    let s = b.setup.with_fanout(Fanout::Buffer);
     let sim = Sim {
         tools: b.tools(),
         pair: &s.pair,
@@ -114,17 +115,22 @@ pub fn run_all(tools_dir: &Path, cache: &mut Cache, log: impl Fn(&str)) -> Resul
     let mut r = Results::default();
     let cell = Cell::Buffer;
     let cycles = 2 * crate::s2lal::pattern(cell, false).len();
+    let base_deck = s2lal_bench::deck(&s, cell, &t, false, false);
+    let base_key = sweep_cache_key::cell_deck_key("cell baseline", b.tools(), &s, &t, &base_deck)?;
     let base = outcome(
         cache,
-        "cell baseline",
-        || b.run(cell, &t, Fanout::Buffer, false, false),
+        &base_key,
+        || s2lal_bench::run_deck(b.tools(), &s, cell, &t, &base_deck),
         &log,
     )?;
     r.c_cell = clockgen_results::c_cell(&base, VDD);
     r.cells = (LOAD / r.c_cell).round();
     r.baseline = Some(base);
-    let cm = cache.cmos("cmos fo1", || b.cmos(VDD, RAMP, 2))?;
-    let leak = cache.numbers("cmos leak", || {
+    let cm_key = sweep_cache_key::cmos_key("cmos fo1", &b, VDD, RAMP, 2)?;
+    let cm = cache.cmos(&cm_key, || b.cmos(VDD, RAMP, 2))?;
+    let leak_key =
+        sweep_cache_key::inverter_leak_key("cmos leak", b.tools(), &s.pair, s.temp, VDD)?;
+    let leak = cache.numbers(&leak_key, || {
         Ok(vec![s2lal_leakage::inverter(
             b.tools(),
             &s.pair,
@@ -138,15 +144,20 @@ pub fn run_all(tools_dir: &Path, cache: &mut Cache, log: impl Fn(&str)) -> Resul
     for kind in Kind::ALL {
         for dv in OFFSETS {
             let p = kind.perturb(dv);
+            let d = s2lal_bench::deck_with(&s, cell, &t, false, false, &knots, &|i, x| {
+                clockgen_wave::perturbed(&t, &p, i, x)
+            });
+            let fk = sweep_cache_key::cell_deck_key(
+                &format!("flat {kind:?} {dv:e}"),
+                b.tools(),
+                &s,
+                &t,
+                &d,
+            )?;
             let o = outcome(
                 cache,
-                &format!("flat {kind:?} {dv:e}"),
-                || {
-                    let d = s2lal_bench::deck_with(&s, cell, &t, false, false, &knots, &|i, x| {
-                        clockgen_wave::perturbed(&t, &p, i, x)
-                    });
-                    s2lal_bench::run_deck(b.tools(), &s, cell, &t, &d)
-                },
+                &fk,
+                || s2lal_bench::run_deck(b.tools(), &s, cell, &t, &d),
                 &log,
             )?;
             r.flat.push((kind, dv, o));
@@ -155,23 +166,36 @@ pub fn run_all(tools_dir: &Path, cache: &mut Cache, log: impl Fn(&str)) -> Resul
     // 2. ramp shape
     for ramp in SHAPE_RAMPS {
         let tr = Timing::new(VDD, ramp);
+        let d_lin = s2lal_bench::deck(&s, cell, &tr, false, false);
+        let k_lin = sweep_cache_key::cell_deck_key(
+            &format!("shape linear {ramp:e}"),
+            b.tools(),
+            &s,
+            &tr,
+            &d_lin,
+        )?;
         let lin = outcome(
             cache,
-            &format!("shape linear {ramp:e}"),
-            || b.run(cell, &tr, Fanout::Buffer, false, false),
+            &k_lin,
+            || s2lal_bench::run_deck(b.tools(), &s, cell, &tr, &d_lin),
             &log,
         )?;
         let k = clockgen_wave::dense_knots(&tr, cycles);
+        let mut d_half = s2lal_bench::deck_with(&s, cell, &tr, false, false, &k, &|i, x| {
+            clockgen_wave::shaped(&tr, i, x)
+        });
+        d_half.ideal_clocks = true;
+        let k_half = sweep_cache_key::cell_deck_key(
+            &format!("shape half-sine {ramp:e}"),
+            b.tools(),
+            &s,
+            &tr,
+            &d_half,
+        )?;
         let half = outcome(
             cache,
-            &format!("shape half-sine {ramp:e}"),
-            || {
-                let mut d = s2lal_bench::deck_with(&s, cell, &tr, false, false, &k, &|i, x| {
-                    clockgen_wave::shaped(&tr, i, x)
-                });
-                d.ideal_clocks = true;
-                s2lal_bench::run_deck(b.tools(), &s, cell, &tr, &d)
-            },
+            &k_half,
+            || s2lal_bench::run_deck(b.tools(), &s, cell, &tr, &d_half),
             &log,
         )?;
         r.shape.push((ramp, lin, half));
@@ -187,7 +211,9 @@ pub fn run_all(tools_dir: &Path, cache: &mut Cache, log: impl Fn(&str)) -> Resul
     sizes.dedup();
     for &fins in &sizes {
         for pmos in [false, true] {
-            let x = cache.numbers(&format!("chain {fins} {pmos}"), || {
+            let ck =
+                sweep_cache_key::chain_key(&format!("chain {fins} {pmos}"), &sim, VDD, fins, pmos)?;
+            let x = cache.numbers(&ck, || {
                 let c = clockgen_run::chain(&sim, VDD, fins, pmos)?;
                 Ok(vec![c.e_pulse, c.p_leak, c.edge])
             })?;
@@ -214,25 +240,35 @@ pub fn run_all(tools_dir: &Path, cache: &mut Cache, log: impl Fn(&str)) -> Resul
                  cal: bool,
                  r: &Results|
      -> Result<GenPoint, String> {
-        let key = format!("gen {g:?} {load:e} {edge:e}");
-        let (generator, run) = match g {
+        let base = format!("gen {g:?} {load:e} {edge:e}");
+        let (key, generator, run) = match g {
             Generator::Inductor(ind) if cal => {
-                let x = cache.numbers(&format!("cal {key}"), || {
+                let k = sweep_cache_key::calibrate_key(
+                    &format!("cal {base}"),
+                    &sim,
+                    &t,
+                    ind,
+                    load,
+                    edge,
+                )?;
+                let x = cache.numbers(&k, || {
                     let (cal, run) = clockgen_run::calibrate(&sim, &t, ind, load, edge)?;
                     Ok([vec![cal.t_on], run.numbers()].concat())
                 })?;
                 (
+                    k,
                     Generator::Inductor(Inductor { t_on: x[0], ..ind }),
                     GenRun::from_numbers(&x[1..])?,
                 )
             }
             _ => {
-                let x = cache.numbers(&key, || {
+                let k = sweep_cache_key::standalone_key(&base, &sim, &t, &g, load, edge)?;
+                let x = cache.numbers(&k, || {
                     Ok(clockgen_run::standalone(&sim, &t, &g, load, edge)?
                         .run
                         .numbers())
                 })?;
-                (g, GenRun::from_numbers(&x)?)
+                (k, g, GenRun::from_numbers(&x)?)
             }
         };
         let gate_real = gate_real(&run.pulses, &r.chains, t.cycle())?;
@@ -327,8 +363,16 @@ pub fn run_all(tools_dir: &Path, cache: &mut Cache, log: impl Fn(&str)) -> Resul
             .clone(),
     );
     for p in picks {
-        let key = format!("driven {:?} {edge:e} {}", p.generator, r.cells);
-        let st = start(cache, &sim, &t, &p.generator, edge, &key)?;
+        let base = format!("driven {:?} {edge:e} {}", p.generator, r.cells);
+        let st = start(cache, &sim, &t, &p.generator, edge, &base)?;
+        let key = sweep_cache_key::driven_key(
+            &base,
+            &b,
+            &t,
+            &p.generator,
+            (LOAD, r.cells, edge),
+            Some(&st),
+        )?;
         let drive = || clockgen_run::bench(b.tools(), &s, &t, &p.generator, r.cells, &st, edge);
         let mut run = None;
         let o = outcome(
@@ -361,7 +405,7 @@ pub fn run_all(tools_dir: &Path, cache: &mut Cache, log: impl Fn(&str)) -> Resul
 }
 
 /// The final state of a standalone run of `g` on the nominal load, which
-/// starts the driven run `key` (cached as the number of tanks, their
+/// starts the driven run `base` (cached as the number of tanks, their
 /// voltages and the record).
 fn start(
     cache: &mut Cache,
@@ -369,9 +413,10 @@ fn start(
     t: &Timing,
     g: &Generator,
     edge: f64,
-    key: &str,
+    base: &str,
 ) -> Result<Start, String> {
-    let v = cache.numbers(&format!("start {key}"), || {
+    let k = sweep_cache_key::standalone_key(&format!("start {base}"), sim, t, g, LOAD, edge)?;
+    let v = cache.numbers(&k, || {
         let st = clockgen_run::standalone(sim, t, g, LOAD, edge)?.start;
         Ok([vec![st.tanks.len() as f64], st.tanks, st.rec.values].concat())
     })?;

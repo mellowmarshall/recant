@@ -19,11 +19,13 @@ use crate::clockgen_run::{self, Chain, Sim};
 use crate::clockgen_sweep::{FLAVOR, LOAD};
 use crate::clocks::Timing;
 use crate::s2lal::Cell;
+use crate::s2lal_bench;
 use crate::s2lal_cache::Cache;
 use crate::s2lal_leakage;
 use crate::s2lal_load::Fanout;
 use crate::s2lal_reference::RANDOM_ALPHA;
 use crate::s2lal_sweep::Bench;
+use crate::sweep_cache_key;
 
 /// Everything the report shows.
 #[derive(Debug, Default)]
@@ -88,7 +90,14 @@ fn at_supply(
     sizes.dedup();
     for &fins in &sizes {
         for pmos in [false, true] {
-            let x = cache.numbers(&format!("be chain {vdd} {fins} {pmos}"), || {
+            let ck = sweep_cache_key::chain_key(
+                &format!("be chain {vdd} {fins} {pmos}"),
+                &sim,
+                vdd,
+                fins,
+                pmos,
+            )?;
+            let x = cache.numbers(&ck, || {
                 let c = clockgen_run::chain(&sim, vdd, fins, pmos)?;
                 Ok(vec![c.e_pulse, c.p_leak, c.edge])
             })?;
@@ -106,7 +115,14 @@ fn at_supply(
         .fold(0.0, f64::max);
     log(&format!("{vdd} V: gate edge {:.1} ps", edge * 1e12));
     r.edges.push((vdd, edge));
-    let leak = cache.numbers(&format!("be cmos leak {vdd}"), || {
+    let lk = sweep_cache_key::inverter_leak_key(
+        &format!("be cmos leak {vdd}"),
+        b.tools(),
+        sim.pair,
+        sim.temp,
+        vdd,
+    )?;
+    let leak = cache.numbers(&lk, || {
         Ok(vec![s2lal_leakage::inverter(
             b.tools(),
             sim.pair,
@@ -129,10 +145,20 @@ fn site(
     log: &impl Fn(&str),
 ) -> Result<usize, String> {
     let t = Timing::new(vdd, ramp);
-    let cell = cache.outcome(&format!("be cell {vdd} {ramp:e}"), || {
-        b.run(Cell::Buffer, &t, Fanout::Buffer, false, false)
+    let setup = b.setup.with_fanout(Fanout::Buffer);
+    let deck = s2lal_bench::deck(&setup, Cell::Buffer, &t, false, false);
+    let cell_key = sweep_cache_key::cell_deck_key(
+        &format!("be cell {vdd} {ramp:e}"),
+        b.tools(),
+        &setup,
+        &t,
+        &deck,
+    )?;
+    let cell = cache.outcome(&cell_key, || {
+        s2lal_bench::run_deck(b.tools(), &setup, Cell::Buffer, &t, &deck)
     })?;
-    let cm = cache.cmos(&format!("be cmos {vdd} {ramp:e}"), || b.cmos(vdd, ramp, 2))?;
+    let cmos_key = sweep_cache_key::cmos_key(&format!("be cmos {vdd} {ramp:e}"), b, vdd, ramp, 2)?;
+    let cm = cache.cmos(&cmos_key, || b.cmos(vdd, ramp, 2))?;
     let s = Site {
         vdd,
         ramp,
@@ -269,7 +295,14 @@ fn pwl(
     log: &impl Fn(&str),
 ) -> Result<Point, String> {
     let g = inductor(q, fins, clamps, t.ramp);
-    let key = format!("be cal {} {:e} {q} {fins} {clamps} {edge:e}", t.vdd, t.ramp);
+    let key = sweep_cache_key::calibrate_key(
+        &format!("be cal {} {:e} {q} {fins} {clamps} {edge:e}", t.vdd, t.ramp),
+        sim,
+        t,
+        g,
+        LOAD,
+        edge,
+    )?;
     let x = cache.numbers(&key, || {
         let (cal, run) = clockgen_run::calibrate(sim, t, g, LOAD, edge)?;
         Ok([vec![cal.t_on], run.numbers()].concat())
@@ -318,7 +351,9 @@ pub(crate) fn resonant(
     log: &impl Fn(&str),
 ) -> Result<Tank, String> {
     let (vdd, ramp) = (t.vdd, t.ramp);
-    let c_gate = cache.numbers(&format!("be cgate {vdd} {}", p.fins), || {
+    let cg_key =
+        sweep_cache_key::cgate_key(&format!("be cgate {vdd} {}", p.fins), sim, vdd, p.fins)?;
+    let c_gate = cache.numbers(&cg_key, || {
         Ok(vec![breakeven_gate::gate_cap(sim, vdd, p.fins)?])
     })?[0];
     // the tank's own switches: the sizes with the lower isolated loss
@@ -334,10 +369,17 @@ pub(crate) fn resonant(
             },
             half,
         };
-        let key = format!(
-            "be tank {vdd} {ramp:e} {} {tf} {tc} {half:e} {edge:e}",
-            p.fins
-        );
+        let key = sweep_cache_key::tank_cal_key(
+            &format!(
+                "be tank {vdd} {ramp:e} {} {tf} {tc} {half:e} {edge:e}",
+                p.fins
+            ),
+            sim,
+            t,
+            tank,
+            p.fins,
+            edge,
+        )?;
         let x = cache.numbers(&key, || {
             let (cal, run) = breakeven_gate::calibrate_isolated(sim, t, tank, p.fins, edge)?;
             Ok([vec![cal.cell.t_on], run.numbers()].concat())
@@ -361,10 +403,16 @@ pub(crate) fn resonant(
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .ok_or("no tank")?;
     let g = inductor(p.q, p.fins, p.clamps, ramp);
-    let key = format!(
-        "be res {vdd} {ramp:e} {} {} {} {} {} {half:e} {:e} {edge:e}",
-        p.q, p.fins, p.clamps, tank.cell.fins_t, tank.cell.fins_c, tank.cell.t_on
-    );
+    let key = sweep_cache_key::in_situ_cal_key(
+        &format!(
+            "be res {vdd} {ramp:e} {} {} {} {} {} {half:e} {:e} {edge:e}",
+            p.q, p.fins, p.clamps, tank.cell.fins_t, tank.cell.fins_c, tank.cell.t_on
+        ),
+        sim,
+        t,
+        (g, &tank),
+        (LOAD, edge),
+    )?;
     let x = cache.numbers(&key, || {
         let (cal, tank, res) = breakeven_gate::calibrate_in_situ(sim, t, g, &tank, LOAD, edge)?;
         let main = res.run.numbers();

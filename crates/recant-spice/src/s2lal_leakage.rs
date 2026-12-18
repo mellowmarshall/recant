@@ -91,6 +91,21 @@ fn deck(tools: &Tools, s: &Setup, cell: Cell, t: &Timing, x: f64) -> (String, Le
     (text, srcs, outs)
 }
 
+/// The portable DC leakage specification for `cell` on `s` at `vdd`: the
+/// stripped reference operating-point deck at the first measurement sample
+/// plus the sampling parameters (`RAMP`, [`RAMP_SAMPLES`], [`SWING_TOL`],
+/// and pattern length).
+pub fn key_deck(tools: &Tools, s: &Setup, cell: Cell, vdd: f64) -> String {
+    let t = Timing::new(vdd, RAMP);
+    let n = s2lal::pattern(cell, false).len();
+    let x = n as f64 * t.cycle() + 0.5 / RAMP_SAMPLES as f64 * t.ramp;
+    let (text, _, _) = deck(tools, s, cell, &t, x);
+    format!(
+        "{}\n* ramp={RAMP:e} samples={RAMP_SAMPLES} swing_tol={SWING_TOL:e} pat={n}",
+        crate::bank_trap_feol::portable_deck(&text)
+    )
+}
+
 /// Measure the leakage of `cell` at supply `vdd` (see the module notes).
 pub fn cell(tools: &Tools, s: &Setup, cell: Cell, vdd: f64) -> Result<Leak, String> {
     let t = Timing::new(vdd, RAMP);

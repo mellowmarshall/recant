@@ -42,16 +42,20 @@
 use std::path::Path;
 
 use crate::asap7::{self, Case, Flavor};
+use crate::bank_card_key::{fingerprint_bytes, model_text};
+use crate::bank_trap_feol::portable_deck;
 use crate::clocks::Timing;
 use crate::devices::{self, Tg};
 use crate::lal2::Family;
+use crate::lal2_chain_jobs::{fingerprint, run_key};
 use crate::s2lal::Cell;
-use crate::s2lal_bench::Setup;
+use crate::s2lal_bench::{self, Setup};
 use crate::s2lal_cache::Cache;
 use crate::s2lal_load::{self, Fanout};
 use crate::s2lal_sweep::Bench;
-use crate::tgate::Sweep;
+use crate::tgate::{self, Sweep};
 use crate::tgate_sweep::{self, CORNERS, TEMPS, VDDS};
+use crate::threshold;
 use crate::vdd_flavor_chain::{self as chain, Arrival, Chain};
 use crate::vdd_flavor_results::{ChainRun, Results, Tgate};
 use crate::vdd_flavor_runs::{self as runs, Job, Log, run_jobs};
@@ -139,16 +143,80 @@ pub fn fit_corner(t: &Path, f: Flavor, corner: &'static str) -> &'static str {
     }
 }
 
+/// The cache key of the fitted `dvtshift` pair for flavor `f` at corner `fit`,
+/// fingerprinting the Liberty file, PEX netlist, converted BSIM-CMG cards
+/// (`bsimcmg_parameters.include` and `7nm_<fit>_160803.pm`), and `bsimcmg.osdi`
+/// binary bytes.
+pub fn shift_key(t: &Path, f: Flavor, fit: &str) -> Result<String, String> {
+    let read =
+        |p: std::path::PathBuf| std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()));
+    let lib = read(asap7::liberty_path(t, f, fit))?;
+    let pex = read(t.join(format!("asap7-lib/pex_{}.sp", f.suffix())))?;
+    let cards = asap7::cards(t, fit)?;
+    let osdi = read(t.join("src/va/bsimcmg.osdi"))?;
+    Ok(format!(
+        "vf shift {} {fit} lib {:016x} pex {:016x} cards {:016x} osdi {:016x}:{}",
+        f.lib(),
+        fingerprint_bytes(&lib),
+        fingerprint_bytes(&pex),
+        fingerprint(&cards),
+        fingerprint_bytes(&osdi),
+        osdi.len()
+    ))
+}
+
+/// The cache key of [`thresholds`] on bench `b` for flavor `f` at `c`,
+/// fingerprinting the portable threshold deck and calibrated model text.
+pub fn vt_key(b: &Bench, f: Flavor, c: Cond) -> Result<String, String> {
+    let base = format!("vf vt {} {}", f.lib(), c.label());
+    let deck = portable_deck(&threshold::deck(b.tools(), &b.tg.cell, c.temp));
+    let model = model_text(b.tools())?;
+    Ok(run_key(&base, &deck, &model))
+}
+
+/// The cache key of [`tgate_figures`] on bench `b` for flavor `f` at `c`
+/// and `vdd`, fingerprinting the portable T-gate deck and calibrated model
+/// text.
+pub fn tg_key(b: &Bench, f: Flavor, c: Cond, vdd: f64) -> Result<String, String> {
+    let base = format!("vf tg {} {} {vdd}", f.lib(), c.label());
+    let deck = portable_deck(&tgate::deck(b.tools(), &b.tg.tg, &Sweep::new(vdd, c.temp)));
+    let model = model_text(b.tools())?;
+    Ok(run_key(&base, &deck, &model))
+}
+
+/// The cache key of [`chain_arrival`] on bench `b` for flavor `f` at `c`,
+/// chain `ch` and clocks `t`, fingerprinting the chain deck body and
+/// calibrated model text.
+pub fn chain_key(b: &Bench, f: Flavor, c: Cond, ch: Chain, t: &Timing) -> Result<String, String> {
+    let base = format!(
+        "vf chain {} {} {} {:e} {} {}{}",
+        f.lib(),
+        c.label(),
+        t.vdd,
+        t.ramp,
+        ch.depth,
+        ch.fanout,
+        s2lal_bench::flat_suffix(t)
+    );
+    let (body, _) = chain::deck(&b.setup.pair, b.setup.gate_cap, ch, t);
+    let model = model_text(b.tools())?;
+    Ok(run_key(&base, &body, &model))
+}
+
 /// The 2LAL bench of flavor `f` at `c` (see the module notes).
 pub fn bench(t: &Path, cache: &mut Cache, f: Flavor, c: Cond) -> Result<Bench, String> {
     let fit = fit_corner(t, f, c.corner);
-    let s = cache.numbers(&format!("vf shift {} {fit}", f.lib()), || {
+    let sk = shift_key(t, f, fit)?;
+    let s = cache.numbers(&sk, || {
         let (n, p) = Case::load(t, f, fit)?.fit()?;
         Ok(vec![n, p])
     })?;
+    let [dn, dp]: [f64; 2] = s
+        .try_into()
+        .map_err(|_| format!("{sk}: expected 2 shift values"))?;
     let case = Case::load_with(t, f, fit, c.corner)?;
     let cell = devices::from_extract(case.extract()).ok_or("no devices in the INVx1 extract")?;
-    let tg = tgate_sweep::Bench::new(case, (s[0], s[1]), Tg::bare(&cell.with_nfin(1)))?;
+    let tg = tgate_sweep::Bench::new(case, (dn, dp), Tg::bare(&cell.with_nfin(1)))?;
     let setup = Setup {
         pair: cell.with_nfin(1),
         temp: c.temp,
@@ -225,10 +293,10 @@ pub fn run_grid(
     }
     r.runs.extend(run_jobs(cache, &jobs, log)?);
     for (b, &c) in bs.iter().zip(&conds) {
-        let tag = format!("{} {}", f.lib(), c.label());
-        let vt = runs::numbers(cache, &format!("vf vt {tag}"), log, || thresholds(b, c))?;
+        let vk = vt_key(b, f, c)?;
+        let vt = runs::numbers(cache, &vk, log, || thresholds(b, c))?;
         for vdd in VDDS {
-            let tk = format!("vf tg {tag} {vdd}");
+            let tk = tg_key(b, f, c, vdd)?;
             let g = runs::numbers(cache, &tk, log, || tgate_figures(b, c, vdd))?;
             if let Some(vt) = &vt {
                 r.tgate.push(Tgate {
@@ -246,7 +314,7 @@ pub fn run_grid(
             for ramp in CHAIN_RAMPS {
                 let t = Timing::new(vdd, ramp);
                 for ch in chain::configurations() {
-                    let ck = format!("vf chain {tag} {vdd} {ramp:e} {} {}", ch.depth, ch.fanout);
+                    let ck = chain_key(b, f, c, ch, &t)?;
                     let a = runs::numbers(cache, &ck, log, || {
                         chain_arrival(b, c, ch, &t).map(|a| vec![a.loss, a.lag])
                     })?;

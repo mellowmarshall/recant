@@ -5,11 +5,15 @@ use std::fmt::Write;
 use std::path::Path;
 
 use crate::asap7::Flavor;
+use crate::bank_card_key::model_text;
 use crate::clocks::{Shape, Timing};
+use crate::lal2_chain_jobs;
 use crate::lal2_clampgen::{self as clampgen, FINS, Generator, SHARE, STAGES};
 use crate::lal2_report::{aj, header};
 use crate::s2lal::Cell;
+use crate::s2lal_bench;
 use crate::s2lal_cache::Cache;
+use crate::s2lal_sweep::Bench;
 use crate::vdd_flavor::{self as vf, Cond, LATCH_RAMP};
 use crate::vdd_flavor_candidates::harmonic_banks;
 use crate::vdd_flavor_pick::{self as pick, DATAPATH_CELLS, PICK_RAMPS, Pick};
@@ -61,8 +65,22 @@ pub fn points(r: &Results) -> Vec<(f64, Pick, Shape)> {
     v
 }
 
-fn key(f: Flavor, vdd: f64, ramp: f64, fins: u32) -> String {
-    format!("gen {} TT 25 {vdd} {ramp:e} {SHARE} {fins}", f.lib())
+/// The cache key of a helper-clamp generator run at TT 25 °C on bench `b`
+/// for flavor `f`, clocks `t`, and `fins`-fin generator devices,
+/// fingerprinting the generator deck body and calibrated model text.
+pub fn run_key(b: &Bench, f: Flavor, t: &Timing, fins: u32) -> Result<String, String> {
+    let base = format!(
+        "gen {} TT 25 {} {:e} {SHARE} {fins}{}",
+        f.lib(),
+        t.vdd,
+        t.ramp,
+        s2lal_bench::flat_suffix(t)
+    );
+    let (pair, cap) = (&b.setup.pair, b.setup.gate_cap);
+    let load = (SHARE * clampgen::clamp_gates(pair)) as f64 * cap;
+    let body = clampgen::deck(&pair.with_nfin(fins), t, load, 1 + clampgen::HOLD);
+    let model = model_text(b.tools())?;
+    Ok(lal2_chain_jobs::run_key(&base, &body, &model))
 }
 
 /// Run the generator at every point of [`points`], with each of [`FINS`],
@@ -73,7 +91,7 @@ pub fn run_all(tools: &Path, r: &Results, cache: &mut Cache, log: Log) -> Result
         let b = vf::bench(tools, cache, p.flavor, Cond::TYPICAL)?;
         let t = Timing::new(p.vdd, ramp);
         for fins in FINS {
-            let k = key(p.flavor, p.vdd, ramp, fins);
+            let k = run_key(&b, p.flavor, &t, fins)?;
             let v = numbers(cache, &k, log, || {
                 let (pair, cap) = (&b.setup.pair, b.setup.gate_cap);
                 let g = clampgen::run(b.tools(), pair, 25.0, cap, &t, fins, SHARE)?;

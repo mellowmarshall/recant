@@ -21,15 +21,18 @@
 use std::sync::mpsc;
 
 use crate::asap7::Flavor;
+use crate::bank_card_key::model_text;
 use crate::clocks::{self, TICKS, Timing};
 use crate::deck::Tools;
 use crate::devices::Pair;
 use crate::energy::{self, Flow, Table};
+use crate::lal2_chain_jobs;
 use crate::lal2_chain_run;
 use crate::lal2_ring::{self as ring, HOLD_CYCLES, VALUES};
-use crate::s2lal_bench::{STEPS_PER_RAMP, SWING_TOL, TRACK_TOL};
+use crate::s2lal_bench::{self, STEPS_PER_RAMP, SWING_TOL, TRACK_TOL};
 use crate::s2lal_cache::Cache;
 use crate::s2lal_checks::{self, TRACK_SAMPLES};
+use crate::s2lal_sweep::Bench;
 use crate::s2lal_tran::{col, source_flow, transient};
 use crate::vdd_flavor::{self as vf, Cond};
 use crate::vdd_flavor_runs::{Log, WORKERS};
@@ -288,11 +291,13 @@ pub fn run_deck(
     })
 }
 
-/// The cache key of a ring run.
+/// The base cache key of a ring run (before appending the deck and calibrated
+/// model fingerprints via [`job_key`]).
 pub fn key(f: Flavor, c: Cond, t: &Timing, stages: usize, hold: usize, settle: bool) -> String {
     let s = if settle { " settle" } else { "" };
+    let flat = s2lal_bench::flat_suffix(t);
     format!(
-        "ring {} {} {} {} {:e} {stages} {hold}{s}",
+        "ring {} {} {} {} {:e}{flat} {stages} {hold}{s}",
         f.lib(),
         c.corner,
         c.temp,
@@ -304,8 +309,20 @@ pub fn key(f: Flavor, c: Cond, t: &Timing, stages: usize, hold: usize, settle: b
 /// One ring run to do: condition, clocks, stages, hold cycles, settle.
 pub type Job = (Cond, Timing, usize, usize, bool);
 
+/// The cache key of ring job `j` of flavor `f` on bench `b`, fingerprinting
+/// the ring deck body and calibrated model text.
+pub fn job_key(b: &Bench, f: Flavor, j: &Job) -> Result<String, String> {
+    let (c, t, stages, hold, settle) = *j;
+    let base = key(f, c, &t, stages, hold, settle);
+    let body = deck(&b.setup.pair, &t, stages, 1 + hold, settle);
+    let model = model_text(b.tools())?;
+    Ok(lal2_chain_jobs::run_key(&base, &body, &model))
+}
+
 /// Run `jobs` of flavor `f` through the cache, [`WORKERS`] at a time; a
-/// run that cannot finish is recorded with its reason and left out.
+/// run that cannot finish is recorded with its reason and left out. Each
+/// job's cache key carries the deck and calibrated model fingerprints
+/// ([`job_key`]).
 pub fn run_jobs(
     tools: &std::path::Path,
     cache: &mut Cache,
@@ -315,14 +332,26 @@ pub fn run_jobs(
 ) -> Result<Vec<(Job, RingOutcome)>, String> {
     let mut out = Vec::new();
     let mut todo = Vec::new();
+    let mut benches: Vec<(Cond, Bench, String)> = Vec::new();
     for &j in jobs {
-        let k = key(f, j.0, &j.1, j.2, j.3, j.4);
+        let bi = match benches.iter().position(|x| x.0 == j.0) {
+            Some(i) => i,
+            None => {
+                let b = vf::bench(tools, cache, f, j.0)?;
+                let m = model_text(b.tools())?;
+                benches.push((j.0, b, m));
+                benches.len() - 1
+            }
+        };
+        let (_, b, model) = &benches[bi];
+        let body = deck(&b.setup.pair, &j.1, j.2, 1 + j.3, j.4);
+        let k = lal2_chain_jobs::run_key(&key(f, j.0, &j.1, j.2, j.3, j.4), &body, model);
         if cache.error(&k).is_some() {
             continue;
         }
         match cache.numbers(&k, || Err(String::new())) {
             Ok(v) => out.extend(RingOutcome::from_numbers(&v).map(|o| (j, o))),
-            Err(_) if !cache.frozen() => todo.push((j, vf::bench(tools, cache, f, j.0)?)),
+            Err(_) if !cache.frozen() => todo.push((j, k, bi, body)),
             Err(_) => {}
         }
     }
@@ -330,22 +359,24 @@ pub fn run_jobs(
     let (tx, rx) = mpsc::channel();
     std::thread::scope(|s| -> Result<(), String> {
         for _ in 0..WORKERS {
-            let (tx, next, todo) = (tx.clone(), &next, &todo);
+            let (tx, next, todo, benches) = (tx.clone(), &next, &todo, &benches);
             s.spawn(recant_meter::carry(move || {
                 loop {
                     let n = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let Some((j, b)) = todo.get(n) else { break };
-                    let (c, t, stages, hold, settle) = *j;
-                    let r = run(b.tools(), &b.setup.pair, c.temp, &t, stages, hold, settle);
-                    if tx.send((*j, r)).is_err() {
+                    let Some((j, _, bi, body)) = todo.get(n) else {
+                        break;
+                    };
+                    let (c, t, stages, hold, _) = *j;
+                    let r = run_deck(benches[*bi].1.tools(), c.temp, &t, stages, hold, body);
+                    if tx.send((n, r)).is_err() {
                         break;
                     }
                 }
             }));
         }
         drop(tx);
-        for (j, r) in rx {
-            let k = key(f, j.0, &j.1, j.2, j.3, j.4);
+        for (n, r) in rx {
+            let (j, k, _, _) = &todo[n];
             match r {
                 Ok(o) => {
                     log(&format!(
@@ -356,12 +387,12 @@ pub fn run_jobs(
                         o.start,
                         o.points
                     ));
-                    cache.numbers(&k, || Ok(o.to_numbers()))?;
-                    out.push((j, o));
+                    cache.numbers(k, || Ok(o.to_numbers()))?;
+                    out.push((*j, o));
                 }
                 Err(e) => {
                     log(&format!("{k}: ERROR {}", e.lines().next().unwrap_or("")));
-                    cache.put_error(&k, &e)?;
+                    cache.put_error(k, &e)?;
                 }
             }
         }

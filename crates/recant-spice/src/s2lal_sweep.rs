@@ -20,6 +20,7 @@ use crate::s2lal_cache::Cache;
 use crate::s2lal_leakage::{self, Leak};
 use crate::s2lal_load::{self, Fanout};
 use crate::s2lal_reference::{self, Cmos};
+use crate::sweep_cache_key;
 use crate::tgate_sweep;
 
 /// Ramp times, seconds: the 1/T range, the minimum (0.2–0.9 ns) and the
@@ -300,7 +301,9 @@ pub fn run_all(t: &Path, cache: &mut Cache, log: impl Fn(&str)) -> Result<Result
         ));
     }
     for ramp in RC.2 {
-        let x = cache.numbers(&format!("rc {ramp:e}"), || {
+        let rk =
+            sweep_cache_key::rc_key(&format!("rc {ramp:e}"), b0.tools(), 0.7, (RC.0, RC.1), ramp)?;
+        let x = cache.numbers(&rk, || {
             let (f, e) = s2lal_reference::rc(b0.tools(), 0.7, RC.0, RC.1, ramp)?;
             Ok(vec![f.delivered, f.returned, e])
         })?;
@@ -314,9 +317,16 @@ pub fn run_all(t: &Path, cache: &mut Cache, log: impl Fn(&str)) -> Result<Result
         r.gate_cap.push((*f, b.setup.gate_cap));
         let cell_run =
             |cache: &mut Cache, cell: Cell, t: &Timing, l: Fanout, meter: bool, null: bool| {
-                let o = cache.outcome(&key(cell, *f, l, t, meter, null), || {
-                    b.run(cell, t, l, meter, null)
-                })?;
+                let s = b.setup.with_fanout(l);
+                let d = s2lal_bench::deck(&s, cell, t, meter, null);
+                let k = sweep_cache_key::cell_deck_key(
+                    &key(cell, *f, l, t, meter, null),
+                    b.tools(),
+                    &s,
+                    t,
+                    &d,
+                )?;
+                let o = cache.outcome(&k, || s2lal_bench::run_deck(b.tools(), &s, cell, t, &d))?;
                 log(&format!(
                     "{} {} {} {} {:e}{}{}: {:.4} aJ, swing {:.4}",
                     f.lib(),
@@ -343,7 +353,14 @@ pub fn run_all(t: &Path, cache: &mut Cache, log: impl Fn(&str)) -> Result<Result
             r.cons.push((*f, cell, ramp, o));
         }
         for vdd in VDDS {
-            let p = cache.numbers(&format!("cmos-leak {} {vdd}", f.lib()), || {
+            let ilk = sweep_cache_key::inverter_leak_key(
+                &format!("cmos-leak {} {vdd}", f.lib()),
+                b.tools(),
+                &b.setup.pair,
+                b.setup.temp,
+                vdd,
+            )?;
+            let p = cache.numbers(&ilk, || {
                 Ok(vec![s2lal_leakage::inverter(
                     b.tools(),
                     &b.setup.pair,
@@ -353,10 +370,14 @@ pub fn run_all(t: &Path, cache: &mut Cache, log: impl Fn(&str)) -> Result<Result
             })?;
             r.cmos_leak.push((*f, vdd, p[0]));
             for cell in Cell::ALL {
-                let leak = cache
-                    .leak(&format!("leak {} {} {vdd}", cell.name(), f.lib()), || {
-                        s2lal_leakage::cell(b.tools(), &b.setup, cell, vdd)
-                    })?;
+                let lk = sweep_cache_key::cell_leak_key(
+                    &format!("leak {} {} {vdd}", cell.name(), f.lib()),
+                    b,
+                    cell,
+                    vdd,
+                )?;
+                let leak =
+                    cache.leak(&lk, || s2lal_leakage::cell(b.tools(), &b.setup, cell, vdd))?;
                 r.leak.push((cell, *f, vdd, leak));
                 let timing = Timing::new(vdd, FUNCTIONAL_RAMP);
                 let outcome = cell_run(cache, cell, &timing, Fanout::Buffer, false, true)?;
@@ -389,10 +410,14 @@ pub fn run_all(t: &Path, cache: &mut Cache, log: impl Fn(&str)) -> Result<Result
                     if !SWEEP_VDDS.contains(&vdd) {
                         break;
                     }
-                    let cmos = cache
-                        .cmos(&format!("cmos {} {vdd} {ramp:e} {gates}", f.lib()), || {
-                            b.cmos(vdd, ramp, gates)
-                        })?;
+                    let ck = sweep_cache_key::cmos_key(
+                        &format!("cmos {} {vdd} {ramp:e} {gates}", f.lib()),
+                        b,
+                        vdd,
+                        ramp,
+                        gates,
+                    )?;
+                    let cmos = cache.cmos(&ck, || b.cmos(vdd, ramp, gates))?;
                     r.cmos.push(CmosPoint {
                         flavor: *f,
                         vdd,
@@ -406,16 +431,24 @@ pub fn run_all(t: &Path, cache: &mut Cache, log: impl Fn(&str)) -> Result<Result
     }
     for ramp in RAMPS {
         let timing = Timing::new(0.7, ramp).with_shape(Shape::FlatTopSine);
-        let k = key(
-            Cell::Buffer,
-            Flavor::Lvt,
-            Fanout::Buffer,
+        let s = b0.setup.with_fanout(Fanout::Buffer);
+        let d = s2lal_bench::deck(&s, Cell::Buffer, &timing, false, false);
+        let k = sweep_cache_key::cell_deck_key(
+            &key(
+                Cell::Buffer,
+                Flavor::Lvt,
+                Fanout::Buffer,
+                &timing,
+                false,
+                false,
+            ),
+            b0.tools(),
+            &s,
             &timing,
-            false,
-            false,
-        );
+            &d,
+        )?;
         let o = cache.outcome(&k, || {
-            b0.run(Cell::Buffer, &timing, Fanout::Buffer, false, false)
+            s2lal_bench::run_deck(b0.tools(), &s, Cell::Buffer, &timing, &d)
         })?;
         r.sine.push((ramp, o));
     }

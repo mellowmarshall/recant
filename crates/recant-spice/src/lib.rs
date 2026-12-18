@@ -318,6 +318,7 @@ pub mod steady_key;
 pub mod steady_lvt;
 pub mod steady_margins;
 pub mod steady_picks;
+pub mod sweep_cache_key;
 pub mod tank_schema;
 pub mod tgate;
 pub mod tgate_cap;

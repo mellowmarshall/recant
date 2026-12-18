@@ -17,6 +17,7 @@ use crate::clocks::Timing;
 use crate::s2lal_bench::Outcome;
 use crate::s2lal_cache::Cache;
 use crate::s2lal_sweep::Bench;
+use crate::sweep_cache_key;
 
 /// The gate overshoot of one point's tank (a rerun of its calibrated
 /// generator with the tank, [`breakeven_gate::Resonant::overshoot`]).
@@ -147,13 +148,20 @@ pub fn overshoots(
             },
             half,
         };
-        let key = format!(
-            "be overshoot {} {:e} {} {} {} {half:e} {:e} {:e} {edge:e}",
-            s.vdd, s.ramp, p.q, p.fins, p.clamps, tk.main_t_on, tk.t_on
-        );
+        let s_sim = sim(b);
+        let key = sweep_cache_key::in_situ_key(
+            &format!(
+                "be overshoot {} {:e} {} {} {} {half:e} {:e} {:e} {edge:e}",
+                s.vdd, s.ramp, p.q, p.fins, p.clamps, tk.main_t_on, tk.t_on
+            ),
+            &s_sim,
+            &t,
+            (&g, &gt),
+            (LOAD, edge),
+        )?;
         let v = cache.numbers(&key, || {
             Ok(vec![
-                breakeven_gate::in_situ(&sim(b), &t, &g, &gt, LOAD, edge)?.overshoot,
+                breakeven_gate::in_situ(&s_sim, &t, &g, &gt, LOAD, edge)?.overshoot,
             ])
         })?[0];
         log(&format!("{key}: {:.0} mV", v * 1e3));
@@ -184,10 +192,11 @@ pub fn driven(
         ..inductor(p.q, p.fins, p.clamps, s.ramp)
     });
     let cells = s.buffers();
-    let key = format!(
+    let base = format!(
         "be driven {} {:e} {} {} {} {:e} {edge:e}",
         s.vdd, s.ramp, p.q, p.fins, p.clamps, p.t_on
     );
+    let key = sweep_cache_key::driven_key(&base, b, &t, &g, (LOAD, cells, edge), None)?;
     let run_bench = || -> Result<(Outcome, GenRun), String> {
         let st = clockgen_run::standalone(&sim(b), &t, &g, LOAD, edge)?.start;
         let (o, run, _) = clockgen_run::bench(b.tools(), &b.setup, &t, &g, cells, &st, edge)?;

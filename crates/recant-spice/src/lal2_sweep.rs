@@ -21,11 +21,12 @@ use crate::clocks::{Shape, Timing};
 use crate::harmonic::{self, Bank};
 use crate::lal2::Family;
 use crate::s2lal::Cell;
-use crate::s2lal_bench::Outcome;
+use crate::s2lal_bench::{self, Outcome};
 use crate::s2lal_cache::Cache;
 use crate::s2lal_leakage::{self, Leak};
 use crate::s2lal_load::Fanout;
 use crate::s2lal_sweep::Bench;
+use crate::sweep_cache_key;
 
 /// Ramp times of the energy sweep, seconds: 100 ps and 1 ns (the #88
 /// range) and 10–100 ns, the reference design's cycles of 100 ns–1 µs
@@ -127,16 +128,17 @@ impl Results {
     }
 }
 
-/// The cache key of a run.
+/// The base cache key of a run (before appending deck and model fingerprints).
 fn key(fam: Family, cell: Cell, f: Flavor, t: &Timing) -> String {
     format!(
-        "slice2 {} {} {} {} {:e} {:?}",
+        "slice2 {} {} {} {} {:e} {:?}{}",
         fam.name(),
         cell.name(),
         f.lib(),
         t.vdd,
         t.ramp,
-        t.shape
+        t.shape,
+        s2lal_bench::flat_suffix(t)
     )
 }
 
@@ -146,9 +148,10 @@ pub fn run_all(tools: &Path, cache: &mut Cache, log: impl Fn(&str)) -> Result<Re
     let mut r = Results::default();
     let one = |cache: &mut Cache, b: &Bench, cell: Cell, f: Flavor, t: Timing| {
         let fam = b.setup.family;
-        let o = cache.outcome(&key(fam, cell, f, &t), || {
-            b.run(cell, &t, Fanout::Buffer, false, false)
-        })?;
+        let s = b.setup.with_fanout(Fanout::Buffer);
+        let d = s2lal_bench::deck(&s, cell, &t, false, false);
+        let k = sweep_cache_key::cell_deck_key(&key(fam, cell, f, &t), b.tools(), &s, &t, &d)?;
+        let o = cache.outcome(&k, || s2lal_bench::run_deck(b.tools(), &s, cell, &t, &d))?;
         log(&format!(
             "{} {} {} {} {:e} {}: {:.4} aJ, swing {:.4}",
             fam.name(),
@@ -177,10 +180,13 @@ pub fn run_all(tools: &Path, cache: &mut Cache, log: impl Fn(&str)) -> Result<Re
     }
     for fam in Family::ALL {
         let b = Bench::load(tools, FLAVOR)?.of_family(fam);
-        let leak = cache.leak(
+        let lk = sweep_cache_key::cell_leak_key(
             &format!("slice2 leak {} {} {VDD}", fam.name(), CELL.name()),
-            || s2lal_leakage::cell(b.tools(), &b.setup, CELL, VDD),
+            &b,
+            CELL,
+            VDD,
         )?;
+        let leak = cache.leak(&lk, || s2lal_leakage::cell(b.tools(), &b.setup, CELL, VDD))?;
         r.leak.push((fam, leak));
         for ramp in RAMPS {
             for shape in shapes() {

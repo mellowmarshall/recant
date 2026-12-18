@@ -278,6 +278,9 @@ pub(super) struct IdleSpan {
     pub(super) first: usize,
     pub(super) last: usize,
     pub(super) steps: usize,
+    /// True when an instruction of the block touches the word after the
+    /// span; false when the word stays idle to the exit of the block.
+    pub(super) reused: bool,
 }
 
 pub(super) fn spans(
@@ -309,13 +312,13 @@ pub(super) fn spans(
             flow.step(instr, &mut touched, &mut call_in);
             for (s, (start, hit)) in idle.iter_mut().zip(&touched).enumerate() {
                 if *hit && let Some(first) = start.take() {
-                    push(&mut found, b, s, first, i, threshold);
+                    push(&mut found, b, s, first, i, true, threshold);
                 }
             }
         }
         for (s, first) in idle.into_iter().enumerate() {
             if let Some(first) = first {
-                push(&mut found, b, s, first, block.body.len(), threshold);
+                push(&mut found, b, s, first, block.body.len(), false, threshold);
             }
         }
     }
@@ -328,6 +331,7 @@ fn push(
     slot: usize,
     first: usize,
     end: usize,
+    reused: bool,
     threshold: f64,
 ) {
     let steps = end - first;
@@ -338,6 +342,7 @@ fn push(
             first,
             last: end - 1,
             steps,
+            reused,
         });
     }
 }

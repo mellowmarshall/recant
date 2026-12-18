@@ -10,6 +10,8 @@
 use crate::stdlib_fips::erased;
 use crate::support::{Temp, recant};
 use recant_cli::exit::Exit;
+use recant_energy::{WORD_BITS, calibrate::PICKS};
+use recant_engine::prices::{Prices, Tables};
 
 const TYPES: &str = "edition \"2027\"\nstruct In { a: u32, b: u64 }\nstruct Out { p: u32, i: In, v: [u32; 3], w: [i64; 2] }\n";
 
@@ -351,14 +353,66 @@ fn burn_composite_is_never_an_avoidable_burn_and_the_zero_burn_scan_finds_it() {
     );
 }
 
+/// The exact LINT-003 message for `word` idle for `steps` steps under the
+/// default parameter set.
+fn idle_message(word: &str, steps: usize) -> String {
+    let params = recant_energy::default_set();
+    let name = &params.calibration.name;
+    let &(hz, _, _) = PICKS.iter().find(|(_, pick, _)| pick == name).unwrap();
+    let p = Prices::at(&Tables::committed().unwrap(), hz, name).unwrap();
+    let eta = params.eta.1.hi;
+    let hold = p.at_eta(p.hold, eta);
+    let per_cycle = hold.0.min(hold.1) - p.restart.stopped;
+    let pair = p.restart.restart + p.restart.switches;
+    let threshold = pair / per_cycle;
+    let saving = WORD_BITS as f64 * (steps as f64 * per_cycle - pair) / 1e-18;
+    format!(
+        "{word} holds zero and is idle for {steps} R-MIR steps (break-even {threshold:.6} cycles, estimated saving {saving:.3} aJ per word, {} {name}, eta {eta})",
+        recant_cli::profile_energy::word(&params)
+    )
+}
+
+/// A LINT-003 finding: its message and its line, column, end line and end
+/// column.
+type Idle = (String, [usize; 4]);
+
+/// The sorted LINT-003 findings of a `lint --json` run on `body`.
+fn idle_findings(body: &str) -> (Exit, Vec<Idle>) {
+    let file = source("burn-composite-park.rc", body);
+    let result = recant(&["lint", path(&file), "--json"]);
+    let number = |lint: &str, key: &str| -> usize {
+        let at = lint.find(key).unwrap() + key.len();
+        lint[at..].split(',').next().unwrap().parse().unwrap()
+    };
+    let mut found: Vec<Idle> = result
+        .out
+        .split("{\"file\":")
+        .filter(|lint| lint.contains("\"code\":\"LINT-003\""))
+        .map(|lint| {
+            let at = lint.find("\"message\":\"").unwrap() + "\"message\":\"".len();
+            let place = ["\"line\":", "\"col\":", "\"end_line\":", "\"end_col\":"]
+                .map(|key| number(lint, key));
+            (lint[at..].split('"').next().unwrap().to_owned(), place)
+        })
+        .collect();
+    found.sort();
+    (result.code, found)
+}
+
+/// `Big`, a record of 60 `u32` words: its composite `burn` is 60 R-MIR steps.
+fn big() -> String {
+    let fields: Vec<String> = (0..60).map(|k| format!("f{k}: u32")).collect();
+    format!("struct Big {{ {} }}\n", fields.join(", "))
+}
+
 /// `idle-park` (LINT-003) does not report a word that a composite `burn`
 /// erased while only composite burns run, and it still reports a scalar
-/// that is zero and idle across scalar burns or across a composite burn.
+/// that is zero and idle across scalar burns or across a composite burn
+/// (across a record, exactly that scalar).
 #[test]
 fn burn_composite_words_are_not_idle_park_findings_and_scalars_still_are() {
     let idle = "x0 holds zero and is idle for";
-    let fields: Vec<String> = (0..60).map(|k| format!("f{k}: u32")).collect();
-    let big = format!("struct Big {{ {} }}\n", fields.join(", "));
+    let big = big();
     let wides: Vec<String> = (0..25).map(|k| format!("y{k}: u64\n")).collect();
     let burns: Vec<String> = (0..25).map(|k| format!("  burn y{k}\n")).collect();
     let scalars = format!(
@@ -385,5 +439,62 @@ fn burn_composite_words_are_not_idle_park_findings_and_scalars_still_are() {
             assert_eq!(result.code, Exit::Ok, "{tag}: {result:?}");
             assert!(!result.out.contains("LINT-003"), "{tag}: {result:?}");
         }
+    }
+    let (_, found) = idle_findings(&across);
+    assert_eq!(found, [(idle_message("x0", 60), [9, 3, 9, 9])]);
+}
+
+/// For a word that a composite `burn` erased, LINT-003 counts only the
+/// steps that can be parked (#2215): a word used again leaves out its own
+/// record burn and keeps the steps across another one; a word idle to the
+/// end of the block leaves out every composite burn. A program with no
+/// composite `burn` keeps its finding.
+#[test]
+fn burn_composite_idle_park_counts_only_the_parkable_steps() {
+    let big = big();
+    let y = "  y += 1\n".repeat(50);
+    let at = |k: usize, steps: usize, place: [usize; 4]| {
+        (idle_message(&format!("a__f{k}"), steps), place)
+    };
+    let mut reused: Vec<Idle> = (1..60).map(|k| at(k, 51, [9, 3, 59, 12])).collect();
+    reused.push(at(0, 50, [9, 3, 58, 9]));
+    reused.sort();
+    let mut dead: Vec<Idle> = (0..60).map(|k| at(k, 50, [9, 3, 58, 9])).collect();
+    dead.sort();
+    for (tag, body, expected) in [
+        (
+            "own record reused",
+            format!("{big}big: Big\nfn main() {{\n  burn big\n  big.f0 += 1\n}}\n"),
+            vec![],
+        ),
+        (
+            "record across a record",
+            format!("{big}a: Big\nb: Big\nfn main() {{\n  burn a\n  burn b\n  a.f0 += 1\n}}\n"),
+            vec![at(0, 60, [9, 3, 9, 9])],
+        ),
+        (
+            "record across steps",
+            format!("{big}a: Big\ny: u32\nfn main() {{\n  burn a\n{y}  a.f0 += 1\n}}\n"),
+            reused,
+        ),
+        (
+            "record idle to the end",
+            format!("{big}a: Big\ny: u32\nfn main() {{\n  burn a\n{y}}}\n"),
+            dead,
+        ),
+        (
+            "no composite burn",
+            format!("x0: u32\ny: u32\nfn main() {{\n  burn x0\n{y}  x0 += 1\n}}\n"),
+            vec![(idle_message("x0", 50), [8, 3, 57, 9])],
+        ),
+    ] {
+        let (code, found) = idle_findings(&body);
+        let clean = if expected.is_empty() {
+            Exit::Ok
+        } else {
+            Exit::Diagnostics
+        };
+        assert_eq!(code, clean, "{tag}");
+        assert_eq!(found, expected, "{tag}");
     }
 }

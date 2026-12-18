@@ -458,12 +458,14 @@ procedure resolve
     call klink
   fi kmnu != 0;
   call ofnreg;
+  call r2calls;
   call ofncheck;
   odef ^= 1;
   call rdecls;
   call rasserts;
   odef ^= 1;
   call ofncheck;
+  call r2check;
   if jgexp != 0 then
     rfo ^= jgexp;
     call refuse

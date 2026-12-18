@@ -231,11 +231,17 @@ procedure oexpr
     call opex;
     burn opn2
   fi oxk == F_IF;
-  if oxk == N_IDX || (oxk > N_CALL && oxk != N_CAST && oxk != F_IF) then
+  if oxk == N_IDX then
+    call oidx0
+  fi oxk == N_IDX;
+  if oxk == N_ALIT then
+    call ocmpx
+  fi oxk == N_ALIT;
+  if oxk > N_CALL && oxk != N_CAST && oxk != F_IF then
     oet ^= oxt;
     call ofail1;
     burn oet
-  fi oxk == N_IDX || (oxk > N_CALL && oxk != N_CAST && oxk != F_IF);
+  fi oxk > N_CALL && oxk != N_CAST && oxk != F_IF;
   burn oxt;
   burn oxk
 
@@ -275,6 +281,10 @@ procedure oapply
     call opopa;
     call ocast
   fi oxk == N_CAST;
+  if oxk == N_IDX then
+    call opopa;
+    call oidx1
+  fi oxk == N_IDX;
   call opushv;
   burn oop;
   burn oet;

@@ -1,0 +1,175 @@
+procedure oidx0
+  agi ^= tid[oxt];
+  oqi ^= agi;
+  call olook;
+  burn oqi;
+  agk ^= ikind[agi];
+  agd ^= ivh[agi];
+  agp ^= nph[ozn];
+  agw ^= ofd - (ofd != 0);
+  agl ^= oln2[agw];
+  burn agw;
+  agg ^= (ofd == 0 && agk == K_CARR && agd == 1 && agp == 0 && agi != rid) || (ofd != 0 && agl != 0 && agp == 0);
+  burn agl;
+  if agg then
+    own ^= ozn;
+    owz ^= 2;
+    call opushw;
+    opn2 ^= na[ozn];
+    call opex;
+    burn opn2
+  else
+    oet ^= oxt;
+    call ofail1;
+    burn oet
+  fi agg;
+  burn agg;
+  burn agp;
+  burn agd;
+  burn agk;
+  burn ofd;
+  burn agi
+
+procedure oidx1
+  agi ^= tid[oet];
+  oqi ^= agi;
+  call olook;
+  burn oqi;
+  call ointa;
+  if ofd != 0 then
+    call oidxl
+  else
+    call oidxt
+  fi ofd != 0;
+  burn ofd;
+  call ointz;
+  call oclra;
+  burn agi
+
+procedure oidxt
+  agn ^= ilen[agi];
+  agb ^= oak == 2 || ong || omh != 0 || oml >= agn;
+  if agb then
+    call ofail1
+  fi agb;
+  agx ^= ival[agi];
+  agx += (agb == 0) * oml;
+  ork ^= ict[agi];
+  orl ^= ctl[agx];
+  orh ^= cth[agx];
+  burn agx;
+  burn agb;
+  burn agn
+
+procedure oidxl
+  agn ^= oln2[ofd - 1];
+  agb ^= oak == 2 || ong || omh != 0 || oml >= agn;
+  if agb then
+    call ofail1
+  fi agb;
+  agx ^= ofd - 1;
+  agx += (agb == 0) * oml;
+  ork ^= olk[agx];
+  orl ^= oll[agx];
+  orh ^= olh[agx];
+  burn agx;
+  burn agb;
+  burn agn
+
+procedure oyidx
+  uix ^= tid[oye1];
+  oqi ^= uix;
+  call oylook;
+  burn oqi;
+  uik ^= ocst[uix];
+  uid ^= ndm[uik];
+  uib ^= nel[uid];
+  burn uid;
+  uid ^= nct[uik];
+  uip ^= nph[oyen];
+  uiz ^= ny[uik];
+  uiw ^= oyf2 - (oyf2 != 0);
+  uiy ^= oyt[uiw];
+  burn uiw;
+  uig ^= (oyf2 == 0 && uik != 0 && uid == 2 && uib == 0 && uip == 0 && uiz != 0) || (oyf2 != 0 && uiy >= 16 && uip == 0);
+  burn uiy;
+  burn uiz;
+  burn uib;
+  if uig then
+    oxq[oxqp] ^= oyen * 4 + 1;
+    oxqp += 1;
+    uiz ^= na[oyen];
+    oxq[oxqp] ^= uiz * 4;
+    oxqp += 1;
+    burn uiz
+  else
+    rt ^= oye1;
+    call refuse_at
+  fi uig;
+  burn uig;
+  burn uip;
+  burn uid;
+  burn uik;
+  burn oyf2;
+  burn uix
+
+procedure oyidx1
+  call oypopt;
+  uib ^= oyc == 2;
+  burn oyc;
+  if uib then
+    call oyerr
+  fi uib;
+  uix ^= tid[oye1];
+  oqi ^= uix;
+  call oylook;
+  burn oqi;
+  if oyf2 != 0 then
+    oyc ^= oyt[oyf2 - 1];
+    uil ^= oyc >> 5;
+    oyc -= 16 + 32 * uil
+  else
+    uik ^= ocst[uix];
+    oyc ^= ny[uik];
+    oyc += 1;
+    burn uik;
+    uik ^= ikind[uix];
+    if uik == K_CARR then
+      uil ^= ilen[uix]
+    fi uik == K_CARR;
+    burn uik
+  fi oyf2 != 0;
+  burn oyf2;
+  if uib == 0 then
+    call oyclosed;
+    if uic then
+      if mainid != 0 then
+        call oyceval
+      fi mainid != 0
+    else
+      call oyibnd
+    fi uic;
+    burn uic
+  fi uib == 0;
+  burn uib;
+  burn uil;
+  burn uix;
+  call oypusht
+
+procedure oyibnd
+  uis <=> oyx0;
+  oyx0 ^= na[oyen];
+  call oyknown;
+  burn oyx0;
+  uis <=> oyx0;
+  if oykf then
+    call ointa;
+    uiv ^= ong || omh != 0 || (uil != 0 && oml >= uil);
+    if uiv then
+      call oyerr
+    fi uiv;
+    burn uiv;
+    call ointz;
+    call oclra
+  fi oykf;
+  burn oykf

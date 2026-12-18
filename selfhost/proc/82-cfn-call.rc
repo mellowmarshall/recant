@@ -17,6 +17,9 @@ procedure olpush
 
 procedure olpop
   olp -= 1;
+  oxv ^= oln2[olp];
+  oln2[olp] ^= oxv;
+  burn oxv;
   oxv ^= oli[olp];
   oli[olp] ^= oxv;
   burn oxv;
@@ -65,6 +68,13 @@ procedure oname
   oqi ^= tid[oxt];
   call olook;
   if ofd != 0 then
+    uaq ^= oln2[ofd - 1];
+    if uaq != 0 then
+      oet ^= oxt;
+      call ofail1;
+      burn oet
+    fi uaq != 0;
+    burn uaq;
     call olget;
     call orta;
     call opushv
@@ -178,7 +188,14 @@ procedure ocall
     if opc2 != oqn then
       call ofail1
     else
-      call obind
+      call ocshape;
+      if uae != 0 then
+        call ofail1
+      else
+        call obind
+      fi uae != 0;
+      burn uae;
+      burn uat
     fi opc2 != oqn;
     burn oqn;
     burn opc2
@@ -204,23 +221,33 @@ procedure oparams
 procedure obind
   oqb ^= olp;
   oqp ^= na[ocf2];
-  oqv ^= ovp - opc2;
+  oqv ^= ovp - uat;
+  uaa ^= na[ozn];
   from oqw == 0 do
     skip
   loop
     oqw += 1;
-    oak ^= ovk[oqv];
-    oal ^= ovl[oqv];
-    oah ^= ovh[oqv];
-    oct ^= ny[oqp];
-    call ocoerce;
-    burn oct;
-    oxv ^= nt[oqp];
-    oqi ^= tid[oxv];
-    burn oxv;
-    oqm ^= nc[oqp];
-    call olpush;
-    oqv += 1;
+    uad ^= nd[oqp];
+    if uad != 0 then
+      call obarr
+    else
+      oak ^= ovk[oqv];
+      oal ^= ovl[oqv];
+      oah ^= ovh[oqv];
+      oct ^= ny[oqp];
+      call ocoerce;
+      burn oct;
+      oxv ^= nt[oqp];
+      oqi ^= tid[oxv];
+      burn oxv;
+      oqm ^= nc[oqp];
+      call olpush;
+      oqv += 1
+    fi uad != 0;
+    burn uad;
+    oxv ^= nx[uaa];
+    burn uaa;
+    uaa <=> oxv;
     oxv ^= nx[oqp];
     oqp <=> oxv;
     burn oxv
@@ -233,7 +260,7 @@ procedure obind
     oqw += 1;
     call opopa;
     call oclra
-  until oqw == opc2;
+  until oqw == uat;
   burn oqw;
   ofb[ofrp] ^= oqb;
   ofrp += 1;

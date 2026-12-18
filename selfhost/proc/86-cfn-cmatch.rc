@@ -1,0 +1,126 @@
+procedure oymatch
+  oyx0 ^= na[oyws];
+  call oyexpr;
+  burn oyx0;
+  uyt ^= oyc;
+  burn oyc;
+  uyg ^= oyer == 0 && uyt < 2;
+  if uyg then
+    rt ^= oye1;
+    call refuse_at
+  fi uyg;
+  burn uyg;
+  uyg ^= oyer == 0;
+  if uyg then
+    call oympat
+  fi uyg;
+  burn uyg;
+  burn uyt;
+  uyh ^= nc[oyws];
+  oyws <=> uyh;
+  oysk ^= F_MATCH ^ F_IF;
+  call oyopen;
+  oysk ^= F_MATCH ^ F_IF;
+  oyws <=> uyh;
+  burn uyh
+
+procedure oympat
+  uyw ^= (uyt == 2) + 8 * (uyt == 3 || uyt == 7) + 16 * (uyt == 4 || uyt == 8) + 32 * (uyt == 5 || uyt == 9) + 64 * (uyt == 6 || uyt == 10);
+  uys ^= uyt >= 7;
+  uyi ^= nb[oyws];
+  from uyl == 0 do
+    skip
+  loop
+    uyl += 1;
+    uyv ^= nc[uyi];
+    uyf += uyv != 0;
+    burn uyv;
+    uyp ^= na[uyi];
+    from uyo == 0 do
+      skip
+    loop
+      uyo += 1;
+      call oympat1;
+      uyn += 1;
+      uyv ^= nel[uyp];
+      burn uyp;
+      uyp <=> uyv
+    until uyp == 0;
+    burn uyo;
+    uyv ^= nx[uyi];
+    burn uyi;
+    uyi <=> uyv
+  until uyi == 0;
+  burn uyl;
+  uyq ^= uyf == 0 && !((uyt == 2 && uyn == 2) || ((uyt == 3 || uyt == 7) && uyn == 256));
+  if uyq then
+    call oyerr
+  fi uyq;
+  burn uyq;
+  burn uyf;
+  burn uyn;
+  burn uys;
+  burn uyw
+
+procedure oympat1
+  uyk ^= nk[uyp];
+  uyy ^= nc[uyp];
+  uyb ^= nv[uyp];
+  uyc ^= nvh[uyp];
+  uyq ^= uyk == N_NAME && uyt != 2;
+  uyq += uyt == 2 && (uyy || uyc != 0 || uyb > 1);
+  uyq += uyt >= 3 && uyt <= 6 && (uyy || (uyw < 32 && (uyc != 0 || uyb >= (1 << uyw))) || (uyw == 32 && uyc != 0));
+  uyq += uys && uyw < 64 && !uyy && (uyc != 0 || uyb >= (1 << (uyw - 1)));
+  uyq += uys && uyw < 64 && uyy && (uyc != 0 || uyb > (1 << (uyw - 1)));
+  uyq += uys && uyw == 64 && !uyy && uyc >= 0x80000000;
+  uyq += uys && uyw == 64 && uyy && (uyc > 0x80000000 || (uyc == 0x80000000 && uyb != 0));
+  uyv2 ^= uyq == 0;
+  if uyv2 then
+    call oymover
+  fi uyv2;
+  burn uyv2;
+  uyq += uyr != 0;
+  burn uyr;
+  if uyq != 0 then
+    uyz ^= nt[uyi];
+    oye1 <=> uyz;
+    call oyerr;
+    oye1 <=> uyz;
+    burn uyz
+  fi uyq != 0;
+  burn uyq;
+  burn uyc;
+  burn uyb;
+  burn uyy;
+  burn uyk
+
+procedure oymover
+  uya ^= nb[oyws];
+  from uym == 0 do
+    skip
+  loop
+    uym += 1;
+    uyd ^= na[uya];
+    from uyj == 0 do
+      skip
+    loop
+      uyj += 1;
+      uye += uyd == uyp;
+      uyx ^= nc[uyd];
+      uyu ^= nv[uyd];
+      uyz ^= nvh[uyd];
+      uyr += uye == 0 && uyx == uyy && uyu == uyb && uyz == uyc;
+      burn uyz;
+      burn uyu;
+      burn uyx;
+      uyx ^= nel[uyd];
+      burn uyd;
+      uyd <=> uyx
+    until uyd == 0;
+    burn uyj;
+    uyx ^= nx[uya];
+    burn uya;
+    uya <=> uyx
+  until uya == 0;
+  burn uym;
+  burn uye

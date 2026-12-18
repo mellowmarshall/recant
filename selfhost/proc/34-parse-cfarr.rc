@@ -1,0 +1,128 @@
+procedure pfatype
+  call advance;
+  call pftype;
+  want ^= T_SEMI;
+  call expect;
+  burn want;
+  if cur != C_NUM then
+    call refuse
+  fi cur != C_NUM;
+  ut ^= pp;
+  call parse_num;
+  burn ut;
+  uxq ^= x9h != 0 || uv == 0 || uv > 1024;
+  if uxq then
+    call refuse
+  fi uxq;
+  burn uxq;
+  nd[opar] ^= uv;
+  burn uv;
+  burn x9h;
+  call advance;
+  want ^= T_RB;
+  call expect;
+  burn want
+
+procedure xalit
+  call new_node;
+  uxn <=> sn;
+  nk[uxn] ^= N_ALIT;
+  nt[uxn] ^= pp;
+  call advance;
+  from uxc == 0 do
+    uxc += 1;
+    uxg ^= cur == T_MINUS;
+    if uxg then
+      call new_node;
+      uxe <=> sn;
+      nk[uxe] ^= N_UN;
+      nt[uxe] ^= pp;
+      call advance
+    fi uxg;
+    if cur != C_NUM then
+      call refuse
+    fi cur != C_NUM;
+    call new_node;
+    uxm <=> sn;
+    nk[uxm] ^= N_NUM;
+    nt[uxm] ^= pp;
+    if uxg then
+      na[uxe] ^= uxm;
+      burn uxm
+    else
+      uxe <=> uxm
+    fi uxg;
+    burn uxg;
+    if uxl == 0 then
+      na[uxn] ^= uxe
+    else
+      nel[uxl] ^= uxe
+    fi uxl == 0;
+    burn uxl;
+    uxl <=> uxe;
+    nd[uxn] += 1;
+    call advance;
+    if cur != T_COMMA && cur != T_RB then
+      call refuse
+    fi cur != T_COMMA && cur != T_RB;
+    uxq ^= cur == T_COMMA;
+    if uxq then
+      call advance;
+      if cur == T_RB then
+        call refuse
+      fi cur == T_RB
+    fi uxq;
+    burn uxq
+  loop
+    skip
+  until cur == T_RB || uxc > 1024;
+  burn uxc;
+  burn uxl;
+  if cur != T_RB then
+    call refuse
+  fi cur != T_RB;
+  call advance;
+  if cur != T_COMMA && cur != T_RP then
+    call refuse
+  fi cur != T_COMMA && cur != T_RP;
+  vs[vsp] ^= uxn;
+  vsp += 1;
+  wop ^= 1;
+  burn uxn
+
+procedure r2calls
+  ugn ^= 1;
+  from ugn == 1 do
+    skip
+  loop
+    ugk ^= nk[ugn];
+    if ugk == N_CALL then
+      ugv ^= nt[ugn];
+      ugi ^= tid[ugv];
+      ugd ^= ikind[ugi];
+      ugx ^= na[ugn];
+      from ugm == 0 do
+        skip
+      loop
+        ugm += 1;
+        ugy ^= nk[ugx];
+        ugz ^= nw[ugx];
+        if ugy == N_ALIT && (ugz != 0 || ugd != K_CFN) then
+          rt ^= nt[ugx];
+          call refuse_at
+        fi ugy == N_ALIT && (ugz != 0 || ugd != K_CFN);
+        burn ugz;
+        burn ugy;
+        ugy ^= nx[ugx];
+        burn ugx;
+        ugx <=> ugy
+      until ugx == 0;
+      burn ugm;
+      burn ugd;
+      burn ugi;
+      burn ugv
+    fi ugk == N_CALL;
+    burn ugk;
+    ugn += 1
+  until ugn >= nn;
+  burn ugn

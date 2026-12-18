@@ -140,7 +140,7 @@ procedure mpath
   burn mpn
 
 procedure mxopnd
-  mxa ^= (mk == T_LP) + 2 * (mk == T_NOT || mk == T_TILDE || mk == T_MINUS || mk == T_OLD) + 3 * (mk == C_NAME || mk == T_M) + 4 * (mk == C_NUM);
+  mxa ^= (mk == T_LP || mk == T_LB) + 2 * (mk == T_NOT || mk == T_TILDE || mk == T_MINUS || mk == T_OLD) + 3 * (mk == C_NAME || mk == T_M) + 4 * (mk == C_NUM);
   if mxa == 0 then
     mxt ^= 1
   fi mxa == 0;

@@ -79,6 +79,12 @@ procedure cfvisit
       call refuse_at
     fi cqv != N_ALIT;
     burn cqv;
+    cqv ^= nw[cqx];
+    if cqv != 0 then
+      rt ^= nt[cqx];
+      call refuse_at
+    fi cqv != 0;
+    burn cqv;
     call cfcount;
     cqv ^= cqm[cqk];
     if cqc != cqv then
@@ -131,6 +137,15 @@ procedure cfstep
   burn cqs
 
 procedure rcidx
+  ugz ^= n2i[rnode];
+  if ugz != 0 then
+    call r2lit
+  else
+    call rcidx1
+  fi ugz != 0;
+  burn ugz
+
+procedure rcidx1
   cqv ^= nct[rnode];
   if cqv then
     nct[rnode] ^= 1;

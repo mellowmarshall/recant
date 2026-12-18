@@ -56,7 +56,11 @@ procedure xreduce_to
   burn rn
 
 procedure xarg
-  xa ^= (cur == T_LP) + 2 * (cur == T_NOT || cur == T_TILDE || cur == T_MINUS) + 3 * (cur == C_NAME || cur == C_NUM || (cur == T_M && qcm != 0)) + 4 * (cur == T_OLD && qcm != 0) + 5 * (cur >= T_LANE0 && cur < T_LANE0 + 6 && modern == 0);
+  uxf ^= ocf[pdep];
+  uxp ^= tc[pp - (pp != 0)];
+  xa ^= (cur == T_LP) + 2 * (cur == T_NOT || cur == T_TILDE || cur == T_MINUS) + 3 * (cur == C_NAME || cur == C_NUM || (cur == T_M && qcm != 0)) + 4 * (cur == T_OLD && qcm != 0) + 5 * (cur >= T_LANE0 && cur < T_LANE0 + 6 && modern == 0) + 6 * (cur == T_LB && modern != 0 && pdep != 0 && uxf != 0 && (uxp == T_LP || uxp == T_COMMA));
+  burn uxp;
+  burn uxf;
   lim ^= !(osp + 1 < STK_MAX && vsp + 1 < STK_MAX);
   if lim then
     call refuse
@@ -152,6 +156,9 @@ procedure xarg
   if xa == 5 then
     call xlane
   fi xa == 5;
+  if xa == 6 then
+    call xalit
+  fi xa == 6;
   burn xa
 
 procedure xplace
@@ -188,8 +195,14 @@ procedure xclose
     vsp -= 1;
     vs[vsp] ^= tpn;
     qcv ^= vs[vsp - 1];
-    nk[qcv] += N_IDX - N_NAME;
-    na[qcv] ^= tpn;
+    ugw ^= nk[qcv];
+    if ugw == N_IDX then
+      n2i[qcv] ^= tpn
+    else
+      nk[qcv] += N_IDX - N_NAME;
+      na[qcv] ^= tpn
+    fi ugw == N_IDX;
+    burn ugw;
     nfs[tpn] ^= (te >> 1) + 1;
     burn qcv
   fi qck == T_LB;
@@ -262,6 +275,7 @@ procedure xop2
     os[osp] ^= te;
     pxo ^= tc[te >> 1];
     pix ^= pcw != 0 && modern != 0 && pdep == 1 && pxo == T_LB;
+    ugd ^= pxo == T_LB;
     burn pxo;
     ocq ^= ocf[pdep];
     if ocq then
@@ -279,7 +293,11 @@ procedure xop2
     if pix then
       call pidxsz
     fi pix;
-    burn pix
+    burn pix;
+    if ugd then
+      call p2idx
+    fi ugd;
+    burn ugd
   fi xb == 2;
   if xb == 3 then
     if pdep != 0 then

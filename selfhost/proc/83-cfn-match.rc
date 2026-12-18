@@ -1,0 +1,61 @@
+procedure omatch0
+  own ^= ozn;
+  owz ^= 20;
+  call opushw;
+  opn2 ^= na[ozn];
+  call opex;
+  burn opn2
+
+procedure omatch
+  call opopa;
+  call ointa;
+  uzi ^= nb[ozn];
+  oet ^= nt[ozn];
+  from uzl == 0 do
+    uzl += 1;
+    call ostep;
+    uzw ^= nc[uzi];
+    uzm ^= uzw != 0;
+    burn uzw;
+    uzp ^= na[uzi];
+    from uzj == 0 do
+      skip
+    loop
+      uzj += 1;
+      uzx ^= nc[uzp];
+      uzu ^= nv[uzp];
+      uzz ^= nvh[uzp];
+      uzm += uzx == ong && uzu == oml && uzz == omh;
+      burn uzz;
+      burn uzu;
+      burn uzx;
+      uzx ^= nel[uzp];
+      burn uzp;
+      uzp <=> uzx
+    until uzp == 0;
+    burn uzj;
+    if uzm != 0 && ofail == 0 then
+      uzf ^= uzi
+    fi uzm != 0 && ofail == 0;
+    burn uzm;
+    uzx ^= nx[uzi];
+    burn uzi;
+    uzi <=> uzx
+  loop
+    skip
+  until uzf != 0 || uzi == 0 || ofail != 0;
+  burn uzl;
+  burn uzi;
+  if uzf != 0 then
+    owx ^= olp;
+    own ^= ozn;
+    owz ^= 7;
+    call opushw;
+    own ^= nb[uzf];
+    owz ^= 6;
+    call opushw
+  fi uzf != 0;
+  burn uzf;
+  burn oet;
+  call ointz;
+  call oclra

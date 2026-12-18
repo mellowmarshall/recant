@@ -1,0 +1,189 @@
+procedure pfmatch
+  nk[osn] ^= F_MATCH;
+  nt[osn] ^= pp;
+  call advance;
+  call pexpr;
+  na[osn] ^= res;
+  burn res;
+  want ^= T_LBR;
+  call expect;
+  burn want;
+  if cur == T_RBR then
+    rt ^= nt[osn];
+    call refuse_at
+  fi cur == T_RBR;
+  umm ^= osn;
+  call pfarm;
+  burn umm
+
+procedure pfarm
+  call new_node;
+  uma <=> sn;
+  nk[uma] ^= F_ARM;
+  nt[uma] ^= pp;
+  ny[uma] ^= umm;
+  if ump == 0 then
+    nb[umm] ^= uma
+  else
+    nx[ump] ^= uma
+  fi ump == 0;
+  from umn == 0 do
+    umn += 1;
+    call pfpat;
+    umq ^= cur == T_BAR;
+    if umq then
+      call advance
+    fi umq
+  loop
+    burn umq
+  until umq == 0;
+  burn umn;
+  burn ume;
+  umw ^= nc[uma];
+  umd ^= nd[uma];
+  umz ^= umw != 0 && umd != 1;
+  if umz then
+    rt ^= nt[uma];
+    call refuse_at
+  fi umz;
+  burn umz;
+  burn umd;
+  burn umw;
+  if cur == T_IF then
+    call refuse
+  fi cur == T_IF;
+  want ^= T_FATARR;
+  call expect;
+  burn want;
+  want ^= T_LBR;
+  call expect;
+  burn want;
+  opw ^= uma;
+  opz ^= 8;
+  call pfpush;
+  burn uma
+
+procedure pfpat
+  ctk ^= pp;
+  call ctext4;
+  umk ^= (cur == C_NAME) * ((czl == 1 && czv == 0x5f) + 2 * (czl == 4 && czv == PACK_TRUE) + 3 * (czl == 5 && czv == PACK_FALS && czh == 101)) + 4 * (cur == T_MINUS) + 5 * (cur == C_NUM);
+  call ctext4z;
+  burn ctk;
+  if umk == 0 then
+    call refuse
+  fi umk == 0;
+  nd[uma] += 1;
+  if umk == 1 then
+    nc[uma] += 1;
+    call advance
+  fi umk == 1;
+  if umk >= 2 then
+    call new_node;
+    umc <=> sn;
+    nk[umc] ^= N_NUM + (umk <= 3);
+    if umk == 4 then
+      call advance;
+      if cur != C_NUM then
+        call refuse
+      fi cur != C_NUM
+    fi umk == 4;
+    nt[umc] ^= pp;
+    if umk >= 4 then
+      ut ^= pp;
+      call parse_num;
+      burn ut;
+      nv[umc] ^= uv;
+      nvh[umc] ^= x9h;
+      nc[umc] ^= umk == 4 && (uv != 0 || x9h != 0);
+      burn uv;
+      burn x9h
+    else
+      nv[umc] ^= umk == 2
+    fi umk >= 4;
+    call advance;
+    if cur == T_DOTDOT || cur == T_DOTEQ then
+      call refuse
+    fi cur == T_DOTDOT || cur == T_DOTEQ;
+    if ume == 0 then
+      na[uma] ^= umc
+    else
+      nel[ume] ^= umc
+    fi ume == 0;
+    burn ume;
+    ume <=> umc
+  fi umk >= 2;
+  burn umk
+
+procedure pfanext
+  ump ^= opw;
+  burn opw;
+  burn opz;
+  umm ^= ny[ump];
+  umy ^= cur == T_COMMA;
+  if umy then
+    call advance
+  fi umy;
+  umq ^= cur == T_RBR;
+  if umq then
+    call advance;
+    call pfchain
+  else
+    if umy == 0 then
+      call refuse
+    fi umy == 0;
+    umw ^= nc[ump];
+    if umw != 0 then
+      call refuse
+    fi umw != 0;
+    burn umw;
+    ost ^= 1;
+    call pfarm
+  fi umq;
+  burn umq;
+  burn umy;
+  burn umm;
+  burn ump
+
+procedure pfchain
+  umi ^= nb[umm];
+  umj ^= nx[umi];
+  if umj == 0 then
+    rt ^= nt[umm];
+    call refuse_at
+  fi umj == 0;
+  burn umj;
+  from umn == 0 do
+    skip
+  loop
+    umn += 1;
+    umj ^= nx[umi];
+    if umj != 0 then
+      call new_node;
+      umc <=> sn;
+      nk[umc] ^= F_IF;
+      umd ^= nt[umm];
+      nt[umc] ^= umd;
+      burn umd;
+      umd ^= na[umi];
+      na[umc] ^= umd;
+      burn umd;
+      umd ^= nb[umi];
+      nb[umc] ^= umd;
+      burn umd;
+      if umr == 0 then
+        nc[umm] ^= umc
+      else
+        nc[umr] ^= umc
+      fi umr == 0;
+      burn umr;
+      umr <=> umc
+    else
+      umd ^= nb[umi];
+      nc[umr] ^= umd;
+      burn umd
+    fi umj != 0;
+    burn umi;
+    umi <=> umj
+  until umi == 0;
+  burn umn;
+  burn umr

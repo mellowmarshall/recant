@@ -32,10 +32,33 @@ procedure mctype
   burn mvd
 
 procedure mcafter
-  mvq ^= (mk == T_COMMA) + 2 * (mk == T_SEMI) + 3 * (mk == T_RB);
+  mvq ^= (mk == T_COMMA) + 2 * (mk == T_SEMI) + 3 * (mk == T_RB) + 4 * (mk == T_FOR);
   if mvq == 0 then
     call mfail
   fi mvq == 0;
+  if mvq == 4 then
+    call mcopy;
+    call mname;
+    mz ^= T_INK;
+    call mwant;
+    burn mz;
+    call mcopy;
+    call mexpr;
+    umv ^= mk == T_DOTEQ;
+    if umv == 0 then
+      mz ^= T_DOTDOT;
+      call mwant;
+      burn mz
+    fi umv == 0;
+    burn umv;
+    call mcopy;
+    call mexpr;
+    mz ^= T_RB;
+    call mwant;
+    burn mz;
+    call mcopy;
+    mvd -= 1
+  fi mvq == 4;
   if mvq == 1 then
     call mcopy;
     mvt ^= mk == T_RB;

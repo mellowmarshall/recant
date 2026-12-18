@@ -107,17 +107,21 @@ procedure pfclose
   if opz == 6 || opz == 7 then
     call pfvtail
   fi opz == 6 || opz == 7;
+  if opz == 8 && ov != 0 then
+    rt ^= nt[ov];
+    call refuse_at
+  fi opz == 8 && ov != 0;
   burn olst;
   burn ov;
   ofs2 ^= ofs[ofp];
   ofs[ofp] ^= ofs2;
   call pfscope;
   burn ofs2;
-  if opz == 1 || opz == 2 || opz == 4 || opz == 6 then
+  if opz == 1 || opz == 2 || opz == 4 || opz == 6 || opz == 8 then
     nb[opw] ^= opy
   else
     nc[opw] ^= opy
-  fi opz == 1 || opz == 2 || opz == 4 || opz == 6;
+  fi opz == 1 || opz == 2 || opz == 4 || opz == 6 || opz == 8;
   burn opy;
   burn ost;
   ost ^= opz != 2 && opz != 6;
@@ -126,6 +130,11 @@ procedure pfclose
     call pfelse
   fi oq2;
   burn oq2;
+  umx ^= opz == 8;
+  if umx then
+    call pfanext
+  fi umx;
+  burn umx;
   burn opz;
   burn opw
 
@@ -180,7 +189,7 @@ procedure pfstmt
   ov ^= tc[pp + 1];
   oas ^= cur == C_NAME && (ov == T_EQ || (ov >= 24 && ov <= 28) || (ov >= 117 && ov <= 123));
   burn ov;
-  okw ^= (cur == T_LET) + 2 * (cur == T_IF) + 3 * (cur == T_WHILE) + 4 * (cur == T_FOR) + 5 * (cur == T_RETURN) + 6 * (cur == T_BREAK || cur == T_CONT) + 9 * (cur == T_ASSERT);
+  okw ^= (cur == T_LET) + 2 * (cur == T_IF) + 3 * (cur == T_WHILE) + 4 * (cur == T_FOR) + 5 * (cur == T_RETURN) + 6 * (cur == T_BREAK || cur == T_CONT) + 9 * (cur == T_ASSERT) + 10 * (cur == T_MATCH);
   opk2 ^= okw + 7 * (okw == 0 && oas) + 8 * (okw == 0 && !oas);
   burn okw;
   burn oas;
@@ -219,6 +228,10 @@ procedure pfstmt
   if opk2 == 9 then
     call pfassert
   fi opk2 == 9;
+  if opk2 == 10 then
+    call pfmatch;
+    opv ^= 1
+  fi opk2 == 10;
   ost ^= opv == 0;
   burn opv;
   burn opk2;

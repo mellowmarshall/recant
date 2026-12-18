@@ -1,0 +1,357 @@
+//! Structural vibration monitor, App 3 (`infra_vibration_anomaly`, #48), a
+//! Track 5 reference application in Recant (#2201). One run of `main` is
+//! one inference, bit-exact with the Rust report `apps_vib.rs` and with
+//! `recant_workloads`: a Q15 FIR front end on a window of vibration
+//! samples and the fixed INT8 anomaly classifier
+//! `recant_workloads::qcnn::Cnn::fixed()` on a 16 x 16 x 1 input. The two
+//! are separate kernels, as in the report: the FIR does not feed the
+//! classifier.
+//!
+//! `in_exch` reads `NS = 64` Q15 samples, then the `PIX = 256` int8 pixels
+//! of the input in NHWC order (zero point `Z0`). `std/fir_q15.rc` filters
+//! the samples with the 16 taps of the report into `filtered`. The
+//! classifier runs its layers in order, each one its own procedure:
+//!
+//! - `conv1`: 4 filters of 3 x 3 x 1, stride 1, padding 1 on each side,
+//!   ReLU, to 16 x 16 x 4 (`Z1`);
+//! - `pool1`: 2 x 2 max pooling to 8 x 8 x 4;
+//! - `conv2`: 8 filters of 3 x 3 x 4, stride 2, padding 1 at the bottom and
+//!   the right, ReLU, to 4 x 4 x 8 (`Z2`);
+//! - `pool2`: 2 x 2 max pooling to 2 x 2 x 8;
+//! - `fc`: the 32 words of `pool2` in NHWC order are the one row of A, and
+//!   4 x 32 weights give the 4 logits (`Z3`), with no activation.
+//!
+//! A convolution is `std/qconv.rc` im2col with the input zero point as the
+//! pad value, then `std/qgemm.rc` `qgemm` with per-channel requantization;
+//! ReLU is the clamp from the output zero point to 127. Each convolution
+//! pads its input once, then runs in blocks of `R1` (conv1) or `R2`
+//! (conv2) output positions of one output row (`conv1_block`,
+//! `conv2_block`), so that one block is less than 2 million PISA-T steps.
+//! A block swaps its output words into a zero local array, adds the `qgemm`
+//! result to it, and swaps them back, so `qgemm` writes the layer output in
+//! place.
+//! `out_commit` sends the 4 logits.
+//!
+//! The weights and biases are the integer formulas of `qcnn`, and the
+//! requantization multipliers and shifts are the values that
+//! `quant::Requant::per_channel` gives from the float scales of `qcnn`
+//! (Recant has no floating point). Every procedure erases nothing. `main`
+//! keeps each layer's output in the store, as `Cnn::trace` does, and does
+//! not uncompute the inference: that would run it again. The next inference
+//! needs zero input, output and layer words (else `read_input` stops with
+//! SAssert at a nonzero input word).
+//! `crates/recant-cli/tests/cli/app_vibration_monitor.rs` checks each layer
+//! and the FIR bit for bit against `recant_workloads`; `spec/apps/README.md`
+//! gives the ledger.
+edition "2027"
+
+import "std/fir_q15.rc" as fir
+import "std/qconv.rc" as qc
+import "std/qgemm.rc" as qg
+
+/// Samples in the FIR window.
+const NS: u32 = 64
+/// Taps of the FIR.
+const NT: u32 = 16
+/// Pixels of the classifier input, 16 x 16 x 1.
+const PIX: u32 = 256
+/// The FIR taps of the report, Q15: Baseline A's symmetric 16-tap low-pass.
+const TAPS: [i32; NT] = [-300, -200, 0, 500, 1300, 2300, 3200, 3700, 3700, 3200, 2300, 1300, 500, 0, -200, -300]
+/// The input zero point.
+const Z0: i32 = -10
+/// The zero point of conv1 and pool1.
+const Z1: i32 = -20
+/// The zero point of conv2 and pool2.
+const Z2: i32 = -15
+/// The zero point of the logits.
+const Z3: i32 = 3
+/// Output positions in a block of conv1, in one output row of 16.
+const R1: u32 = 8
+/// Output positions in a block of conv2, in one output row of 4.
+const R2: u32 = 2
+
+/// The weight at flat index `i` of layer `L`'s OHWI (conv) or out x in (fc)
+/// array, `((37 i + 11 L) mod 251) - 125`, for `N` weights.
+const fn weights<const L: u32, const N: u32>() -> [i32; N] {
+  let mut t: [i32; N] = [0; N]
+  for i in 0..N {
+    t[i] = (((37 * i + 11 * L) % 251) as i32) - 125
+  }
+  t
+}
+
+/// The bias of output channel `o` of layer `L`,
+/// `(((97 o + 13 L) mod 201) - 100) 20`, for `N` channels.
+const fn biases<const L: u32, const N: u32>() -> [i32; N] {
+  let mut t: [i32; N] = [0; N]
+  for o in 0..N {
+    t[o] = ((((97 * o + 13 * L) % 201) as i32) - 100) * 20
+  }
+  t
+}
+
+/// conv1 weights, OHWI 4 x 3 x 3 x 1.
+const W1: [i32; 36] = weights::<1, 36>()
+/// conv1 biases.
+const B1: [i32; 4] = biases::<1, 4>()
+/// conv1 multipliers, per output channel.
+const M1: [i32; 4] = [1374389504, 1717986944, 2061584256, 1202590848]
+/// conv1 shifts, per output channel.
+const S1: [i32; 4] = [-8, -8, -8, -7]
+/// conv2 weights, OHWI 8 x 3 x 3 x 4.
+const W2: [i32; 288] = weights::<2, 288>()
+/// conv2 biases.
+const B2: [i32; 8] = biases::<2, 8>()
+/// conv2 multipliers, per output channel.
+const M2: [i32; 8] = [1099511680, 1236950528, 1374389504, 1511828480, 1649267456, 1786706432, 1924145408, 2061584256]
+/// conv2 shifts, per output channel.
+const S2: [i32; 8] = [-8, -8, -8, -8, -8, -8, -8, -8]
+/// fc weights, 4 x 32.
+const W3: [i32; 128] = weights::<3, 128>()
+/// fc biases.
+const B3: [i32; 4] = biases::<3, 4>()
+/// fc multiplier, one for all outputs.
+const M3: i32 = 1649267456
+/// fc shift, one for all outputs.
+const S3: i32 = -8
+
+const assert W1[0] == -114 && W1[35] == -74 && W2[0] == -103 && W2[287] == -26 && W3[0] == -92 && W3[127] == 89
+const assert B1 == [-1740, 200, -1880, 60] && B3 == [-1220, 720, -1360, 580]
+const assert B2[0] == -1480 && B2[7] == 40
+const assert 16 % R1 == 0 && 4 % R2 == 0
+
+/// The FIR window, Q15 as `i32`; zero between inferences.
+samples: [i32; NS]
+/// The classifier input, int8 as `i32`, NHWC; zero between inferences.
+image: [i32; PIX]
+/// The filtered window, Q15 as `i32`.
+filtered: [i32; NS]
+/// conv1 output, 16 x 16 x 4, NHWC.
+conv1_out: [i32; 1024]
+/// pool1 output, 8 x 8 x 4, NHWC.
+pool1_out: [i32; 256]
+/// conv2 output, 4 x 4 x 8, NHWC.
+conv2_out: [i32; 128]
+/// pool2 output, 2 x 2 x 8, NHWC: the row of the fc layer.
+pool2_out: [i32; 32]
+/// The logits, int8 as `i32`.
+logits: [i32; 4]
+
+/// Read `NS` samples into the zero `x`, each a sign-extended Q15 word, then
+/// `PIX` pixels into the zero `img`, each a sign-extended int8 word
+/// (SAssert otherwise, or at a nonzero target word).
+#[budget(erased_bits <= 0, io <= NS + PIX)]
+fn read_input(x: &mut [i32; NS], img: &mut [i32; PIX]) {
+  for i in 0..NS {
+    local s: i32 = 0 {
+      in_exch s
+      assert s >=$ -32768 && s <=$ 32767
+      s <=> x[i]
+    } delocal s = 0
+  }
+  for i in 0..PIX {
+    local s: i32 = 0 {
+      in_exch s
+      assert ((s + 128) as u32) < 256
+      s <=> img[i]
+    } delocal s = 0
+  }
+}
+
+/// Add the FIR of `x` with `TAPS`, from rest, to `y`
+/// (`recant_workloads::fir::filter`).
+#[budget(erased_bits <= 0)]
+fn front(x: &[i32; NS], y: &mut [i32; NS]) {
+  with {
+    let taps: [i32; NT] = TAPS
+  } do {
+    cant fir::fir_q15::<NS, NT>(&taps, x, y)
+  }
+}
+
+/// Add the padded conv1 input of `x` (zero point `Z0`, padding 1 on each
+/// side) to the zero `pad`.
+#[budget(erased_bits <= 0)]
+fn conv1_pad(x: &[i32; PIX], pad: &mut [i32; 324]) {
+  with {
+    let z: i32 = Z0
+  } do {
+    cant qc::qconv_pad::<1, 16, 16, 1, 1, 1, 1, 1>(x, &z, pad)
+  }
+}
+
+/// Add a block of conv1 to `y`: the output positions `(oy, ox)` to
+/// `(oy, ox + R1 - 1)` of all 4 channels, from the padded input `pad`.
+/// Requires them to be output positions (SAssert otherwise).
+#[budget(erased_bits <= 0)]
+fn conv1_block(pad: &[i32; 324], oy: &u32, ox: &u32, y: &mut [i32; 1024]) {
+  with {
+    let b: u32 = 0
+    let cols: [i32; (R1 * 9)]
+    cant qc::qconv_im2col_rows::<1, 16, 16, 1, 3, 3, 1, 1, 1, 1, 1, 1, R1>(pad, &b, oy, ox, &mut cols)
+    let first: u32 = oy * 16 + ox
+    let w: [i32; 36] = W1
+    let bias: [i32; 4] = B1
+    let mu: [i32; 4] = M1
+    let sh: [i32; 4] = S1
+    let p: qg::QgemmParams
+    p.za += Z0
+    p.zout += Z1
+    p.act_min += Z1
+    p.act_max += 127
+  } do {
+    local c: [i32; (R1 * 4)] {
+      for k in 0..(R1 * 4) {
+        c[k] <=> y[first * 4 + (k as u32)]
+      }
+      cant qg::qgemm::<R1, 9, 4>(&cols, &w, &bias, &mu, &sh, &p, &mut c)
+      for k in 0..(R1 * 4) {
+        c[k] <=> y[first * 4 + (k as u32)]
+      }
+    } delocal c
+  }
+}
+
+/// Add conv1 of the input `x` to `y`: pad once, then every block, in
+/// output order.
+#[budget(erased_bits <= 0)]
+fn conv1(x: &[i32; PIX], y: &mut [i32; 1024]) {
+  with {
+    let pad: [i32; 324]
+    cant conv1_pad(x, &mut pad)
+  } do {
+    for r in 0..16 {
+      for h in 0..(16 / R1) {
+        with {
+          let oy: u32 = r as u32
+          let ox: u32 = (h as u32) * R1
+        } do {
+          cant conv1_block(&pad, &oy, &ox, y)
+        }
+      }
+    }
+  }
+}
+
+/// Add pool1 of the conv1 output `x` to `y`.
+#[budget(erased_bits <= 0)]
+fn pool1(x: &[i32; 1024], y: &mut [i32; 256]) {
+  cant qc::qconv_max_pool_2x2::<1, 16, 16, 4>(x, y)
+}
+
+/// Add the padded conv2 input of `x` (zero point `Z1`, padding 1 at the
+/// bottom and the right) to the zero `pad`.
+#[budget(erased_bits <= 0)]
+fn conv2_pad(x: &[i32; 256], pad: &mut [i32; 324]) {
+  with {
+    let z: i32 = Z1
+  } do {
+    cant qc::qconv_pad::<1, 8, 8, 4, 0, 1, 0, 1>(x, &z, pad)
+  }
+}
+
+/// Add a block of conv2 to `y`: the output positions `(oy, ox)` to
+/// `(oy, ox + R2 - 1)` of all 8 channels, from the padded input `pad`.
+/// Requires them to be output positions (SAssert otherwise).
+#[budget(erased_bits <= 0)]
+fn conv2_block(pad: &[i32; 324], oy: &u32, ox: &u32, y: &mut [i32; 128]) {
+  with {
+    let b: u32 = 0
+    let cols: [i32; (R2 * 36)]
+    cant qc::qconv_im2col_rows::<1, 8, 8, 4, 3, 3, 2, 2, 0, 1, 0, 1, R2>(pad, &b, oy, ox, &mut cols)
+    let first: u32 = oy * 4 + ox
+    let w: [i32; 288] = W2
+    let bias: [i32; 8] = B2
+    let mu: [i32; 8] = M2
+    let sh: [i32; 8] = S2
+    let p: qg::QgemmParams
+    p.za += Z1
+    p.zout += Z2
+    p.act_min += Z2
+    p.act_max += 127
+  } do {
+    local c: [i32; (R2 * 8)] {
+      for k in 0..(R2 * 8) {
+        c[k] <=> y[first * 8 + (k as u32)]
+      }
+      cant qg::qgemm::<R2, 36, 8>(&cols, &w, &bias, &mu, &sh, &p, &mut c)
+      for k in 0..(R2 * 8) {
+        c[k] <=> y[first * 8 + (k as u32)]
+      }
+    } delocal c
+  }
+}
+
+/// Add conv2 of the pool1 output `x` to `y`: pad once, then every block,
+/// in output order.
+#[budget(erased_bits <= 0)]
+fn conv2(x: &[i32; 256], y: &mut [i32; 128]) {
+  with {
+    let pad: [i32; 324]
+    cant conv2_pad(x, &mut pad)
+  } do {
+    for r in 0..4 {
+      for h in 0..(4 / R2) {
+        with {
+          let oy: u32 = r as u32
+          let ox: u32 = (h as u32) * R2
+        } do {
+          cant conv2_block(&pad, &oy, &ox, y)
+        }
+      }
+    }
+  }
+}
+
+/// Add pool2 of the conv2 output `x` to `y`.
+#[budget(erased_bits <= 0)]
+fn pool2(x: &[i32; 128], y: &mut [i32; 32]) {
+  cant qc::qconv_max_pool_2x2::<1, 4, 4, 8>(x, y)
+}
+
+/// Add the logits of the fc layer to `y`: `a`, the pool2 output in NHWC
+/// order, is its one row, with per-tensor requantization and no
+/// activation.
+#[budget(erased_bits <= 0)]
+fn fc(a: &[i32; 32], y: &mut [i32; 4]) {
+  with {
+    let w: [i32; 128] = W3
+    let bias: [i32; 4] = B3
+    let mu: i32 = M3
+    let sh: i32 = S3
+    let p: qg::QgemmParams
+    p.za += Z2
+    p.zout += Z3
+    p.act_min -= 128
+    p.act_max += 127
+  } do {
+    cant qg::qgemm_per_tensor::<1, 32, 4>(a, &w, &bias, &mu, &sh, &p, y)
+  }
+}
+
+/// Commit the 4 logits, each a sign-extended int8 word.
+#[budget(erased_bits <= 0, io <= 4)]
+fn send(l: &[i32; 4]) {
+  for k in 0..4 {
+    local w: u32 = 0 {
+      w ^= l[k] as u32
+      out_commit w
+      w ^= l[k] as u32
+    } delocal w = 0
+  }
+}
+
+/// One inference (module docs): read the samples and the input, filter
+/// the samples, run the classifier layer by layer, keeping each output,
+/// and commit the logits.
+#[budget(erased_bits <= 0, io <= NS + PIX + 4)]
+fn main() {
+  cant read_input(&mut samples, &mut image)
+  cant front(&samples, &mut filtered)
+  cant conv1(&image, &mut conv1_out)
+  cant pool1(&conv1_out, &mut pool1_out)
+  cant conv2(&pool1_out, &mut conv2_out)
+  cant pool2(&conv2_out, &mut pool2_out)
+  cant fc(&pool2_out, &mut logits)
+  cant send(&logits)
+}

@@ -491,6 +491,53 @@ pub(super) const ENTRIES: &[Entry] = &[
         ],
     ),
     (
+        "tier2_app_vibration_monitor_constants_docs_and_erasure",
+        &[(Parse, 240_000), (Child, 5)],
+    ),
+    (
+        "tier2_app_vibration_monitor_every_layer_matches_cnn_trace",
+        &[
+            (Emu, 140_000_000),
+            (Interp, 12_000_000),
+            (Query, 26_000_000),
+            (Egraph, 4_000),
+            (Parse, 2_400_000),
+            (Compile, 4_900_000),
+            (Child, 55),
+        ],
+    ),
+    (
+        "tier2_app_vibration_monitor_front_end_and_io_match",
+        &[
+            (Emu, 2_100_000),
+            (Interp, 250_000),
+            (Parse, 430_000),
+            (Compile, 27_000),
+            (Child, 10),
+        ],
+    ),
+    (
+        "tier2_stdlib_qconv_matches_recant_workloads_on_every_geometry",
+        &[
+            (Emu, 17_000_000),
+            (Interp, 2_200_000),
+            (Egraph, 1_300_000),
+            (Parse, 250_000),
+            (Compile, 580_000),
+            (Child, 15),
+        ],
+    ),
+    (
+        "tier2_stdlib_qconv_stops_on_every_contract_in_both_directions",
+        &[
+            (Emu, 870_000),
+            (Interp, 120_000),
+            (Parse, 320_000),
+            (Compile, 310_000),
+            (Child, 32),
+        ],
+    ),
+    (
         "tier2_stdlib_qgemm_matches_recant_workloads_with_and_without_opt",
         &[
             (Emu, 120_000_000),

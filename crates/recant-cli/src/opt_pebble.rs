@@ -25,39 +25,49 @@ pub const NOT_LIFTED: &str = "--opt-pebble takes a Recant source file, not --lif
 #[doc = "The resource limit of one attempt of a `pebble` certificate: an undecided one fails closed in seconds."]
 pub const RLIMIT: u64 = 5_000_000;
 
-#[doc = "How `--opt` and `--opt-pebble` rewrite a program."]
+#[doc = "How `--opt`, `--opt-pebble` and `--opt-sched` rewrite a program."]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Opt {
-    #[doc = "As lowered."]
-    #[default]
-    Off,
+pub struct Opt {
     #[doc = "The passes of `--opt`."]
-    Passes,
-    #[doc = "The passes of `--opt`, then the pebble step of `--opt-pebble`."]
-    Pebble,
+    pub passes: bool,
+    #[doc = "The pebble step of `--opt-pebble` (requires `--opt`)."]
+    pub pebble: bool,
+    #[doc = "The Pass 3 reversible DAG scheduler of `--opt-sched`."]
+    pub sched: bool,
 }
 
 impl Opt {
     pub(crate) fn of<'a>(get: &impl Fn(&str) -> Option<Option<&'a str>>) -> Result<Opt, String> {
-        match (get("--opt").is_some(), get("--opt-pebble").is_some()) {
-            (false, true) => Err(NEEDS_OPT.into()),
-            (false, false) => Ok(Opt::Off),
-            (true, false) => Ok(Opt::Passes),
-            (true, true) => Ok(Opt::Pebble),
+        let passes = get("--opt").is_some();
+        let pebble = get("--opt-pebble").is_some();
+        let sched = get("--opt-sched").is_some();
+        if pebble && !passes {
+            return Err(NEEDS_OPT.into());
         }
+        Ok(Opt {
+            passes,
+            pebble,
+            sched,
+        })
     }
 
     #[doc = "Do the passes of `--opt` run?"]
     pub fn on(self) -> bool {
-        self != Opt::Off
+        self.passes
+    }
+
+    #[doc = "Does any rewrite pass (`--opt`, `--opt-pebble`, or `--opt-sched`) run?"]
+    pub fn any(self) -> bool {
+        self.passes || self.pebble || self.sched
     }
 }
 
 impl From<bool> for Opt {
-    fn from(on: bool) -> Opt {
-        match on {
-            true => Opt::Passes,
-            false => Opt::Off,
+    fn from(passes: bool) -> Opt {
+        Opt {
+            passes,
+            pebble: false,
+            sched: false,
         }
     }
 }
@@ -90,7 +100,7 @@ impl Pebble {
         (src, c): (&str, &Contracted),
         m: &Module,
     ) -> Option<Pebble> {
-        if opt != Opt::Pebble {
+        if !opt.pebble {
             return None;
         }
         let s = c.main_subject();
@@ -223,11 +233,16 @@ fn proves(z3: &Z3, before: &Module, after: &Module, zero: &[u32]) -> Result<(), 
     }
 }
 
-pub(crate) fn stepped(pebble: Option<&Pebble>, m: Module) -> Result<(Module, bool), Exit> {
-    match pebble {
-        Some(p) => p.step(m),
-        None => Ok((m, false)),
-    }
+pub(crate) fn stepped(
+    pebble: Option<&Pebble>,
+    sched: bool,
+    m: Module,
+) -> Result<(Module, bool), Exit> {
+    let (m, burned) = match pebble {
+        Some(p) => p.step(m)?,
+        None => (m, false),
+    };
+    Ok((crate::opt_sched::apply(sched, m), burned))
 }
 
 pub(crate) fn optimized(opt: Opt, pebble: Option<&Pebble>, raw: Module) -> Result<Module, Exit> {
@@ -235,5 +250,5 @@ pub(crate) fn optimized(opt: Opt, pebble: Option<&Pebble>, raw: Module) -> Resul
         true => crate::certify::optimized(&raw),
         false => raw,
     };
-    Ok(stepped(pebble, m)?.0)
+    Ok(stepped(pebble, opt.sched, m)?.0)
 }

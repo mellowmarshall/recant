@@ -11,7 +11,7 @@ use std::path::Path;
 pub struct Args {
     #[doc = "The file; empty when the input is standard input."]
     pub file: String,
-    #[doc = "The rewrites of `--opt` and `--opt-pebble`."]
+    #[doc = "The rewrites of `--opt`, `--opt-pebble` and `--opt-sched`."]
     pub opt: crate::opt_pebble::Opt,
     #[doc = "Emit Graphviz."]
     pub dot: bool,

@@ -111,7 +111,7 @@ pub enum Cmd {
         opts: RunOpts,
         #[doc = "Input words in stream order."]
         input: Vec<u32>,
-        #[doc = "The rewrites of `--opt` and `--opt-pebble`."]
+        #[doc = "The rewrites of `--opt`, `--opt-pebble` and `--opt-sched`."]
         opt: crate::opt_pebble::Opt,
         #[doc = "Maximum recorded events when tracing is enabled."]
         trace: Option<usize>,

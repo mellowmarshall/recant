@@ -57,6 +57,7 @@ pub(crate) struct Flags {
     pub trace: Option<usize>,
     pub json: bool,
     pub pebbled: bool,
+    pub scheduled: bool,
 }
 
 pub(crate) fn command(
@@ -69,6 +70,7 @@ pub(crate) fn command(
         trace,
         json,
         pebbled,
+        scheduled,
     }: Flags,
 ) -> Result<Exit, Exit> {
     let store = stages::start(m, opts)?;
@@ -119,6 +121,10 @@ pub(crate) fn command(
     })?;
     let text = match text.strip_suffix("}\n").filter(|_| json && pebbled) {
         Some(body) => format!("{body},\"opt_pebble\":true}}\n"),
+        None => text,
+    };
+    let text = match text.strip_suffix("}\n").filter(|_| json && scheduled) {
+        Some(body) => format!("{body},\"opt_sched\":true}}\n"),
         None => text,
     };
     let text = match layout {

@@ -25,16 +25,16 @@ pub fn usage() -> String {
   recant laws [--json]
   recant editions [--json]
   recant doctor [--json] [--project DIR] [--strict]
-  recant mir FILE.rc [--opt [--opt-pebble]] [--dot | --json] [--proc NAME] [--stats | --callgraph]
+  recant mir FILE.rc [--opt [--opt-pebble]] [--opt-sched] [--dot | --json] [--proc NAME] [--stats | --callgraph]
                  [--invert] [--zero-burn] [-o OUT]
                  [--stdin-filepath PATH] (input: FILE.rc|-)
   recant bindgen FILE.rc --lang c|rust|python|py|cpp|c++|go|ts|typescript|js|javascript [--out FILE] [--name PREFIX]
                  [--opt] [--consts] [--check [--diff]] [--json] [--zero-burn]
                  [--stdin-filepath PATH] (input: FILE.rc|-)
-  recant build FILE.rc [-o OUT] [--emit asm|c] [--opt [--opt-pebble]] [--msize N] [--budgets FILE]
+  recant build FILE.rc [-o OUT] [--emit asm|c] [--opt [--opt-pebble]] [--opt-sched] [--msize N] [--budgets FILE]
                    [--stats] [--json] [--zero-burn] [--stdin-filepath PATH] (input: FILE.rc|-)
   recant run FILE.rc [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...] [--backward]
-                     [--engine mir|emu|both|native] [--fuel N] [--budget N] [--steps N] [--opt [--opt-pebble]]
+                     [--engine mir|emu|both|native] [--fuel N] [--budget N] [--steps N] [--opt [--opt-pebble]] [--opt-sched]
                      [--trace [--trace-limit N]] [--round-trip] [--json] [--named] [--zero-burn]
                      [--stdin-filepath PATH] (input: FILE.rc|-)
   recant debug FILE.rc [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...] [--backward]
@@ -43,7 +43,7 @@ pub fn usage() -> String {
                        [--stdin-filepath PATH] (input: FILE.rc|-)
   recant profile FILE [--lift FUNC] [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...]
                       [--fuel N] [--budget N]
-                      [--steps N] [--opt [--opt-pebble]] [--json]
+                      [--steps N] [--opt [--opt-pebble]] [--opt-sched] [--json]
                       [--energy [--params PARAMS] [--cmos-ops N | --cmos-rv32 CRATE.rs]]
                       [--core [--params PARAMS]]
                       [--zero-burn] [--stdin-filepath PATH] (input: FILE|-)
@@ -319,6 +319,13 @@ pub fn usage() -> String {
              run and profile refuse a start store that breaks it (exit 2), and a program that
              build writes is right only from starts that meet it. It trades the backward run
              for energy: a burned program's --backward and --round-trip stop with SHorizon
+  --opt-sched mir, build, run, profile (standalone or after --opt / --opt-pebble; profile: not with --lift):
+             apply the opt-in Pass 3 reversible R-MIR DAG scheduler (recant-opt) over barrier-free
+             segments (respecting I/O and burn flags, exact callee footprints, and assertion-only
+             guard diamonds) for Invariant-9 dual-issue pairing and tank capacitance spreading.
+             Needs no Z3 and keeps forward and backward runs exact; emits a warning on stderr and
+             leaves the module unchanged when an expression can assert (division/remainder) or when
+             well-formedness or park checking fails
 "
     )
 }

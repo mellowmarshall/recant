@@ -180,6 +180,7 @@ mod opt_park;
 mod opt_park_bend;
 mod opt_park_z3;
 mod opt_pebble;
+mod opt_sched;
 mod opt_skip;
 mod pattern_matching;
 mod proc_infer_holes;

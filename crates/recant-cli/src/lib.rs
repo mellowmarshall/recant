@@ -105,6 +105,7 @@ pub mod onnx_json;
 mod onnx_record;
 pub mod onnx_verify;
 pub mod opt_pebble;
+pub mod opt_sched;
 pub mod profile;
 pub mod profile_cmos;
 mod profile_core;
@@ -239,7 +240,8 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
             )?;
             let parts = (src.as_str(), &compiled.contracted);
             let pebble = opt_pebble::Pebble::new(opt, name, None, parts, &compiled.module);
-            let (module, burned) = opt_pebble::stepped(pebble.as_ref(), compiled.module)?;
+            let (module, burned) =
+                opt_pebble::stepped(pebble.as_ref(), opt.sched, compiled.module)?;
             let m = &module;
             if zero_burn {
                 zero_burn_gate::refuse(name, m)?;
@@ -270,20 +272,23 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
             if let Some(p) = pebble.as_ref().filter(|_| burned && !opts.backward) {
                 p.admits(&m.vars, &stages::start(m, &opts)?)?;
             }
-            let pebbled = opt == opt_pebble::Opt::Pebble;
+            let pebbled = opt.pebble;
+            let scheduled = opt.sched;
             if check.round_trip || check.both {
                 let flags = run_trace::Flags {
                     trace,
                     json,
                     pebbled,
+                    scheduled,
                 };
                 run_check::command(m, &opts, &input, opt.on(), layout.as_ref(), (check, flags))
             } else if trace.is_some() || json {
-                let map = (!opt.on()).then_some(&compiled.map);
+                let map = (!opt.any()).then_some(&compiled.map);
                 let flags = run_trace::Flags {
                     trace,
                     json,
                     pebbled,
+                    scheduled,
                 };
                 run_trace::command(&src, (m, map), &opts, &input, layout.as_ref(), flags)
             } else {

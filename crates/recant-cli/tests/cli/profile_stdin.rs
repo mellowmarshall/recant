@@ -436,7 +436,7 @@ fn profile_help_man_and_completions_list_stdin() {
     let help = recant_in(tree.path(), &["--help"]);
     assert_eq!(help.code, Exit::Ok, "{help:?}");
     for want in [
-        "  recant profile FILE [--lift FUNC] [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...]\n                      [--fuel N] [--budget N]\n                      [--steps N] [--opt [--opt-pebble]] [--json]\n                      [--energy [--params PARAMS] [--cmos-ops N | --cmos-rv32 CRATE.rs]]\n                      [--core [--params PARAMS]]\n                      [--zero-burn] [--stdin-filepath PATH] (input: FILE|-)\n",
+        "  recant profile FILE [--lift FUNC] [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...]\n                      [--fuel N] [--budget N]\n                      [--steps N] [--opt [--opt-pebble]] [--opt-sched] [--json]\n                      [--energy [--params PARAMS] [--cmos-ops N | --cmos-rv32 CRATE.rs]]\n                      [--core [--params PARAMS]]\n                      [--zero-burn] [--stdin-filepath PATH] (input: FILE|-)\n",
         "lifted program with a burn or unburn before either run (exit 1, no output).\n             - reads the one source from stdin, after -- it is a file named -;\n             --stdin-filepath PATH names stdin in diagnostics, refusals, tables and --json\n             and resolves its imports and project from PATH's directory\n",
     ] {
         assert!(help.out.contains(want), "{want}: {}", help.out);
@@ -453,7 +453,7 @@ fn profile_help_man_and_completions_list_stdin() {
     for (shell, want) in [
         (
             "bash",
-            "\"--lift --store --set --input --fuel --budget --steps --opt --opt-pebble --json --energy --core --params --cmos-ops --cmos-rv32 --zero-burn --stdin-filepath\"",
+            "\"--lift --store --set --input --fuel --budget --steps --opt --opt-pebble --opt-sched --json --energy --core --params --cmos-ops --cmos-rv32 --zero-burn --stdin-filepath\"",
         ),
         (
             "fish",

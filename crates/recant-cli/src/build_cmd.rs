@@ -6,6 +6,7 @@ use crate::build_stats::{Report, Stats, json};
 use crate::check_snapshot::{self, Input};
 use crate::energy_programs::Costed;
 use crate::exit::Exit;
+use crate::opt_park::Park;
 use crate::opt_pebble::{self, Gate, Opt, Pebble};
 use crate::stages;
 use recant_ast::contracts::{Contracted, Region};
@@ -27,7 +28,7 @@ pub struct BuildArgs {
     pub out: Option<String>,
     #[doc = "Write native C99 (`--emit c`) instead of PISA-T assembly."]
     pub emit_c: bool,
-    #[doc = "The rewrites of `--opt`, `--opt-pebble` and `--opt-sched`."]
+    #[doc = "The rewrites of `--opt`, `--opt-pebble`, `--opt-park` and `--opt-sched`."]
     pub opt: Opt,
     /// The data memory's size; `None` takes the declared arrays' size.
     pub msize: Option<u32>,
@@ -239,15 +240,22 @@ fn pebble_of(a: &BuildArgs, input: &Input, prepared: &PreparedBuild) -> Option<P
     Pebble::new(a.opt, a.path(), None, parts, &prepared.module)
 }
 
+fn park_of(a: &BuildArgs, input: &Input, prepared: &PreparedBuild) -> Option<Park> {
+    let parts = (input.src.as_str(), &prepared.contracted);
+    Park::new(a.opt, a.path(), parts, &prepared.module)
+}
+
 pub(crate) fn compile_prepared(
     a: &BuildArgs,
     input: Input,
     prepared: PreparedBuild,
 ) -> Result<(Compiled, u32), Exit> {
     let pebble = pebble_of(a, &input, &prepared);
+    let park = park_of(a, &input, &prepared);
     let (raw, need, gate) = gate_budgets(input, prepared, a.budgets.as_deref())?;
-    let pebble = pebble.map(|p| p.gated(gate));
-    let m = opt_pebble::optimized(a.opt, pebble.as_ref(), raw)?;
+    let pebble = pebble.map(|p| p.gated(gate.clone()));
+    let park = park.map(|p| p.gated(gate));
+    let m = opt_pebble::optimized(a.opt, pebble.as_ref(), park.as_ref(), raw)?;
     let msize = msize(&m, a.msize, need)?;
     let compiled = stages::checked(&m, |c| stages::build_mem(c, msize))?;
     Ok((compiled, msize))
@@ -260,9 +268,11 @@ pub fn command(a: &BuildArgs) -> Result<Exit, Exit> {
     let prepared = prepare(&input)?;
     if a.emit_c {
         let pebble = pebble_of(a, &input, &prepared);
+        let park = park_of(a, &input, &prepared);
         let (raw, need, gate) = gate_budgets(input, prepared, a.budgets.as_deref())?;
-        let pebble = pebble.map(|p| p.gated(gate));
-        return crate::cgen_cmd::write(a, raw, need, pebble.as_ref());
+        let pebble = pebble.map(|p| p.gated(gate.clone()));
+        let park = park.map(|p| p.gated(gate));
+        return crate::cgen_cmd::write(a, raw, need, pebble.as_ref(), park.as_ref());
     }
     let (compiled, msize) = compile_prepared(a, input, prepared)?;
     let stats = Stats::of(&compiled);
@@ -279,6 +289,7 @@ pub fn command(a: &BuildArgs) -> Result<Exit, Exit> {
             out: a.out.as_deref(),
             opt: a.opt.on(),
             opt_pebble: a.opt.pebble,
+            opt_park: a.opt.park,
             opt_sched: a.opt.sched,
             msize,
             asm,

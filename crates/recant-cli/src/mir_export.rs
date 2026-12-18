@@ -11,7 +11,7 @@ use std::path::Path;
 pub struct Args {
     #[doc = "The file; empty when the input is standard input."]
     pub file: String,
-    #[doc = "The rewrites of `--opt`, `--opt-pebble` and `--opt-sched`."]
+    #[doc = "The rewrites of `--opt`, `--opt-pebble`, `--opt-park` and `--opt-sched`."]
     pub opt: crate::opt_pebble::Opt,
     #[doc = "Emit Graphviz."]
     pub dot: bool,
@@ -233,8 +233,10 @@ fn lower_once(
         stages::report(file, &ds, src);
         Exit::Diagnostics
     })?;
-    let pebble = crate::opt_pebble::Pebble::new(opt, file, None, (src, &contracted), &module);
-    let module = crate::opt_pebble::optimized(opt, pebble.as_ref(), module)?;
+    let parts = (src, &contracted);
+    let pebble = crate::opt_pebble::Pebble::new(opt, file, None, parts, &module);
+    let park = crate::opt_park::Park::new(opt, file, parts, &module);
+    let module = crate::opt_pebble::optimized(opt, pebble.as_ref(), park.as_ref(), module)?;
     Ok((module, declared, layout))
 }
 

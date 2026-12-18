@@ -4,6 +4,7 @@
 
 use crate::args::RunOpts;
 use crate::exit::Exit;
+use crate::opt_park::Park;
 use crate::opt_pebble::{Opt, Pebble};
 use crate::profile_opt::{self, Proof};
 use crate::profile_phase::copy_of_nth;
@@ -95,8 +96,9 @@ pub(crate) fn input_src(
         )?;
         let parts = (src, &compiled.contracted);
         let pebble = Pebble::new(opt, file, params, parts, &compiled.module);
-        let (module, burned) =
-            crate::opt_pebble::stepped(pebble.as_ref(), opt.sched, compiled.module)?;
+        let park = Park::new(opt, file, parts, &compiled.module);
+        let (module, step_out) =
+            crate::opt_pebble::stepped(pebble.as_ref(), park.as_ref(), opt.sched, compiled.module)?;
         let named = crate::named_store::resolve_prepared(
             file,
             src,
@@ -108,8 +110,10 @@ pub(crate) fn input_src(
             &|p| compiled.imports.read(p),
         )?;
         let store = stages::start(&module, &named)?;
-        if let Some(p) = pebble.as_ref().filter(|_| burned) {
+        if let Some(p) = pebble.as_ref().filter(|_| step_out.burned) {
             p.admits(&module.vars, &store)?;
+        } else if let Some(pk) = park.as_ref().filter(|_| step_out.zero_parked) {
+            pk.admits(&module.vars, &store)?;
         }
         let p = Prepared {
             module,
@@ -122,6 +126,9 @@ pub(crate) fn input_src(
     };
     if opt.pebble {
         return Err(fail(Exit::Usage, crate::opt_pebble::NOT_LIFTED));
+    }
+    if opt.park {
+        return Err(fail(Exit::Usage, crate::opt_park::NOT_LIFTED));
     }
     if opt.sched {
         return Err(fail(Exit::Usage, crate::opt_sched::NOT_LIFTED));

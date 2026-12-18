@@ -57,6 +57,7 @@ pub(crate) struct Flags {
     pub trace: Option<usize>,
     pub json: bool,
     pub pebbled: bool,
+    pub parked: bool,
     pub scheduled: bool,
 }
 
@@ -70,6 +71,7 @@ pub(crate) fn command(
         trace,
         json,
         pebbled,
+        parked,
         scheduled,
     }: Flags,
 ) -> Result<Exit, Exit> {
@@ -121,6 +123,10 @@ pub(crate) fn command(
     })?;
     let text = match text.strip_suffix("}\n").filter(|_| json && pebbled) {
         Some(body) => format!("{body},\"opt_pebble\":true}}\n"),
+        None => text,
+    };
+    let text = match text.strip_suffix("}\n").filter(|_| json && parked) {
+        Some(body) => format!("{body},\"opt_park\":true}}\n"),
         None => text,
     };
     let text = match text.strip_suffix("}\n").filter(|_| json && scheduled) {

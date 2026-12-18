@@ -25,13 +25,15 @@ pub const NOT_LIFTED: &str = "--opt-pebble takes a Recant source file, not --lif
 #[doc = "The resource limit of one attempt of a `pebble` certificate: an undecided one fails closed in seconds."]
 pub const RLIMIT: u64 = 5_000_000;
 
-#[doc = "How `--opt`, `--opt-pebble` and `--opt-sched` rewrite a program."]
+#[doc = "How `--opt`, `--opt-pebble`, `--opt-park` and `--opt-sched` rewrite a program."]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Opt {
     #[doc = "The passes of `--opt`."]
     pub passes: bool,
     #[doc = "The pebble step of `--opt-pebble` (requires `--opt`)."]
     pub pebble: bool,
+    #[doc = "The Pass 2 idle-register parking pass of `--opt-park`."]
+    pub park: bool,
     #[doc = "The Pass 3 reversible DAG scheduler of `--opt-sched`."]
     pub sched: bool,
 }
@@ -40,6 +42,7 @@ impl Opt {
     pub(crate) fn of<'a>(get: &impl Fn(&str) -> Option<Option<&'a str>>) -> Result<Opt, String> {
         let passes = get("--opt").is_some();
         let pebble = get("--opt-pebble").is_some();
+        let park = get("--opt-park").is_some();
         let sched = get("--opt-sched").is_some();
         if pebble && !passes {
             return Err(NEEDS_OPT.into());
@@ -47,6 +50,7 @@ impl Opt {
         Ok(Opt {
             passes,
             pebble,
+            park,
             sched,
         })
     }
@@ -56,9 +60,9 @@ impl Opt {
         self.passes
     }
 
-    #[doc = "Does any rewrite pass (`--opt`, `--opt-pebble`, or `--opt-sched`) run?"]
+    #[doc = "Does any rewrite pass (`--opt`, `--opt-pebble`, `--opt-park`, or `--opt-sched`) run?"]
     pub fn any(self) -> bool {
-        self.passes || self.pebble || self.sched
+        self.passes || self.pebble || self.park || self.sched
     }
 }
 
@@ -67,6 +71,7 @@ impl From<bool> for Opt {
         Opt {
             passes,
             pebble: false,
+            park: false,
             sched: false,
         }
     }
@@ -92,6 +97,67 @@ fn zero_word(t: &Term) -> Option<&str> {
     }
 }
 
+pub(crate) fn extract_zero(c: &Contracted, m: &Module) -> Vec<u32> {
+    let s = c.main_subject();
+    let words: Vec<&str> = (s.clauses.iter())
+        .filter(|cl| cl.side == Side::Requires)
+        .filter_map(|cl| zero_word(&cl.term))
+        .collect();
+    (m.vars.iter().enumerate())
+        .map(
+            |(i, v)| match s.zero.contains(&i) || words.contains(&v.as_str()) {
+                true => u32::MAX,
+                false => 0,
+            },
+        )
+        .collect()
+}
+
+pub(crate) fn extract_budgets(file: &str, src: &str, c: &Contracted, m: &Module) -> Vec<Budget> {
+    match c.budgets.is_empty() {
+        true => Vec::new(),
+        false => {
+            let costed = Costed::new(file.to_owned(), m.clone(), None);
+            crate::source_budget::read_contracted(file, src, c, &costed)
+        }
+    }
+}
+
+pub(crate) fn check_budgets(id: &str, budgets: &[Budget], m: &Module) -> Result<(), String> {
+    if budgets.is_empty() {
+        return Ok(());
+    }
+    let costed = Costed::new(id.to_owned(), m.clone(), None);
+    let notes = energy_budget::check(&costed, budgets)?;
+    match notes.iter().find(|n| n.error) {
+        Some(n) => Err(format!("it breaks a declared budget: {}", n.human())),
+        None => Ok(()),
+    }
+}
+
+pub(crate) fn check_admits(
+    zero: &[u32],
+    vars: &[String],
+    store: &[u32],
+    flag: &str,
+    assumed: &str,
+) -> Result<(), Exit> {
+    let broken: Vec<String> = (zero.iter().zip(store).zip(vars))
+        .filter(|((z, w), _)| *z & *w != 0)
+        .map(|((_, w), v)| format!("`{v}` is {w}"))
+        .collect();
+    match broken.is_empty() {
+        true => Ok(()),
+        false => Err(fail(
+            Exit::Usage,
+            format!(
+                "{flag}: the start store breaks main's entry contract, which {assumed} assume ({}); start those words at 0, or run without {flag}",
+                broken.join(", ")
+            ),
+        )),
+    }
+}
+
 impl Pebble {
     pub(crate) fn new(
         opt: Opt,
@@ -103,32 +169,12 @@ impl Pebble {
         if !opt.pebble {
             return None;
         }
-        let s = c.main_subject();
-        let words: Vec<&str> = (s.clauses.iter())
-            .filter(|cl| cl.side == Side::Requires)
-            .filter_map(|cl| zero_word(&cl.term))
-            .collect();
-        let zero = (m.vars.iter().enumerate())
-            .map(
-                |(i, v)| match s.zero.contains(&i) || words.contains(&v.as_str()) {
-                    true => u32::MAX,
-                    false => 0,
-                },
-            )
-            .collect();
-        let budgets = match c.budgets.is_empty() {
-            true => Vec::new(),
-            false => {
-                let costed = Costed::new(file.to_owned(), m.clone(), None);
-                crate::source_budget::read_contracted(file, src, c, &costed)
-            }
-        };
         Some(Pebble {
             file: file.to_owned(),
             params: params.map(str::to_owned),
-            zero,
+            zero: extract_zero(c, m),
             id: file.to_owned(),
-            budgets,
+            budgets: extract_budgets(file, src, c, m),
         })
     }
 
@@ -144,15 +190,7 @@ impl Pebble {
     }
 
     fn within_budgets(&self, m: &Module) -> Result<(), String> {
-        if self.budgets.is_empty() {
-            return Ok(());
-        }
-        let costed = Costed::new(self.id.clone(), m.clone(), None);
-        let notes = energy_budget::check(&costed, &self.budgets)?;
-        match notes.iter().find(|n| n.error) {
-            Some(n) => Err(format!("it breaks a declared budget: {}", n.human())),
-            None => Ok(()),
-        }
+        check_budgets(&self.id, &self.budgets, m)
     }
 
     fn prices(&self) -> Result<Vec<PebbleCost>, Exit> {
@@ -179,7 +217,7 @@ impl Pebble {
         let z3 = Z3::from_env();
         let out = pebble_step(&m, &self.zero, &prices, &mut |before, after| {
             let kept = self.within_budgets(after).and_then(|()| match &z3 {
-                Ok(z3) => proves(z3, before, after, &self.zero),
+                Ok(z3) => proves(z3, before, after, &self.zero, "--opt-pebble"),
                 Err(why) => Err(format!(
                     "a burn needs its certificate, and there is no Z3 ({why})"
                 )),
@@ -194,20 +232,7 @@ impl Pebble {
     }
 
     pub(crate) fn admits(&self, vars: &[String], store: &[u32]) -> Result<(), Exit> {
-        let broken: Vec<String> = (self.zero.iter().zip(store).zip(vars))
-            .filter(|((z, w), _)| *z & *w != 0)
-            .map(|((_, w), v)| format!("`{v}` is {w}"))
-            .collect();
-        match broken.is_empty() {
-            true => Ok(()),
-            false => Err(fail(
-                Exit::Usage,
-                format!(
-                    "--opt-pebble: the start store breaks main's entry contract, which the burns assume ({}); start those words at 0, or run without --opt-pebble",
-                    broken.join(", ")
-                ),
-            )),
-        }
+        check_admits(&self.zero, vars, store, "--opt-pebble", "the burns")
     }
 }
 
@@ -216,10 +241,16 @@ fn plain(es: &[wf::WfError]) -> String {
     es.join("; ")
 }
 
-fn proves(z3: &Z3, before: &Module, after: &Module, zero: &[u32]) -> Result<(), String> {
+pub(crate) fn proves(
+    z3: &Z3,
+    before: &Module,
+    after: &Module,
+    zero: &[u32],
+    label: &str,
+) -> Result<(), String> {
     let a = wf::check(before).map_err(|e| plain(&e))?;
     let b = wf::check(after).map_err(|e| plain(&e))?;
-    let c = forward_equiv(&a, &b, zero, "--opt-pebble").map_err(|e| e.to_string())?;
+    let c = forward_equiv(&a, &b, zero, label).map_err(|e| e.to_string())?;
     match cert::prove_in(z3, &Cache::standard(), &c, RLIMIT)?.outcome {
         Outcome::Proved => Ok(()),
         Outcome::Refuted(_) => Err(
@@ -233,22 +264,43 @@ fn proves(z3: &Z3, before: &Module, after: &Module, zero: &[u32]) -> Result<(), 
     }
 }
 
+pub(crate) struct StepOutcome {
+    pub(crate) burned: bool,
+    pub(crate) zero_parked: bool,
+}
+
 pub(crate) fn stepped(
     pebble: Option<&Pebble>,
+    park: Option<&crate::opt_park::Park>,
     sched: bool,
     m: Module,
-) -> Result<(Module, bool), Exit> {
+) -> Result<(Module, StepOutcome), Exit> {
     let (m, burned) = match pebble {
         Some(p) => p.step(m)?,
         None => (m, false),
     };
-    Ok((crate::opt_sched::apply(sched, m), burned))
+    let (m, zero_parked) = match park {
+        Some(pk) => pk.step(m),
+        None => (m, false),
+    };
+    Ok((
+        crate::opt_sched::apply(sched, m),
+        StepOutcome {
+            burned,
+            zero_parked,
+        },
+    ))
 }
 
-pub(crate) fn optimized(opt: Opt, pebble: Option<&Pebble>, raw: Module) -> Result<Module, Exit> {
+pub(crate) fn optimized(
+    opt: Opt,
+    pebble: Option<&Pebble>,
+    park: Option<&crate::opt_park::Park>,
+    raw: Module,
+) -> Result<Module, Exit> {
     let m = match opt.on() {
         true => crate::certify::optimized(&raw),
         false => raw,
     };
-    Ok(stepped(pebble, opt.sched, m)?.0)
+    Ok(stepped(pebble, park, opt.sched, m)?.0)
 }

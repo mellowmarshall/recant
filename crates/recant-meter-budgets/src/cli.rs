@@ -490,4 +490,26 @@ pub(super) const ENTRIES: &[Entry] = &[
             (Child, 4),
         ],
     ),
+    (
+        "tier2_stdlib_qgemm_matches_recant_workloads_with_and_without_opt",
+        &[
+            (Emu, 200_000_000),
+            (Interp, 12_000_000),
+            (Query, 11_000_000),
+            (Egraph, 46_000),
+            (Parse, 820_000),
+            (Compile, 3_700_000),
+            (Child, 42),
+        ],
+    ),
+    (
+        "tier2_stdlib_qgemm_stops_on_every_contract_in_both_directions",
+        &[
+            (Emu, 2_000_000),
+            (Interp, 140_000),
+            (Parse, 720_000),
+            (Compile, 970_000),
+            (Child, 54),
+        ],
+    ),
 ];

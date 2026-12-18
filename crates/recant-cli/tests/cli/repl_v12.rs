@@ -1,6 +1,6 @@
 #![doc = "`recant repl` v12 (#1772): `:clear marks|m | history|h | all`, and the `:parks` and `:ios` lists of park/wake and I/O sites, through the real binary."]
 
-use crate::repl_v2::{json, repl};
+use crate::repl_v2::{json, repl, repl_skipped};
 
 const COUNTER: &str = "x: u32; fn main() { x += 1 }; ";
 const COUNTER_OUT: &str = "defined x\ndefined main\n";
@@ -19,7 +19,12 @@ const ITEMS: &str = "declarations:\n  x: u32\nitems:\n  fn main() { x += 1 }\n";
 
 #[doc = "The output of `commands` after `setup`, whose own output must be `setup_out`."]
 fn after(setup: &str, setup_out: &str, commands: &str) -> String {
-    let out = repl(&[], &format!("{setup}{commands}"));
+    after_skipped(setup, setup_out, commands, 0)
+}
+
+#[doc = "[`after`] with `warned` I/O skip warnings of `:opt on` on stderr (`repl_skipped`)."]
+fn after_skipped(setup: &str, setup_out: &str, commands: &str, warned: usize) -> String {
+    let out = repl_skipped(&[], &format!("{setup}{commands}"), warned);
     out.strip_prefix(setup_out)
         .unwrap_or_else(|| panic!("the setup output is not at the start of {out}"))
         .to_owned()
@@ -29,8 +34,8 @@ fn counter(commands: &str) -> String {
     after(COUNTER, COUNTER_OUT, commands)
 }
 
-fn sites(commands: &str) -> String {
-    after(SITES, SITES_OUT, commands)
+fn sites(commands: &str, warned: usize) -> String {
+    after_skipped(SITES, SITES_OUT, commands, warned)
 }
 
 #[test]
@@ -195,7 +200,10 @@ fn repl_v12_parks_lists_each_site_by_procedure() {
          no park/wake sites\n"
     );
     assert_eq!(
-        sites(":parks; :opt on; :parks; :opt off; :parks; :parks x; :parks  a b"),
+        sites(
+            ":parks; :opt on; :parks; :opt off; :parks; :parks x; :parks  a b",
+            1
+        ),
         format!(
             "{PARKS}opt is on\n{PARKS}opt is off\n{PARKS}error: :parks takes no argument\n\
              error: :parks takes no argument\n"
@@ -218,7 +226,7 @@ fn repl_v12_ios_lists_each_site_by_procedure() {
          dropped helper\nno I/O sites\n"
     );
     assert_eq!(
-        sites(":ios; :opt on; :ios; :opt off; :ios; :ios x; :ios  a b"),
+        sites(":ios; :opt on; :ios; :opt off; :ios; :ios x; :ios  a b", 1),
         format!(
             "{IOS}opt is on\n{IOS}opt is off\n{IOS}error: :ios takes no argument\n\
              error: :ios takes no argument\n"
@@ -269,12 +277,13 @@ fn repl_v12_parks_and_ios_change_nothing() {
 #[test]
 fn repl_v12_json_parks_and_ios_fields() {
     json(
-        &repl(
+        &repl_skipped(
             &["--json"],
             &format!(
                 ":parks; :ios; {SITES}:parks; :ios; :opt on; :parks; :ios; :opt off; \
                  :parks x; :ios x; :drop main; :parks; :ios"
             ),
+            2,
         ),
         "p=[j for j in r if j.get('kind')=='parks']\n\
          i=[j for j in r if j.get('kind')=='ios']\n\

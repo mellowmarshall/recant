@@ -2,6 +2,7 @@
 //! `:opt` and `:lint`, through the real binary.
 
 use crate::support::{Temp, recant};
+use recant_cli::certify::SKIP_IO;
 use recant_cli::exit::Exit;
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -26,9 +27,14 @@ arr = [0, 0]
 ";
 
 pub(crate) fn repl(flags: &[&str], commands: &str) -> String {
+    repl_skipped(flags, commands, 0)
+}
+
+#[doc = "[`repl`] of a session with I/O that `:opt on` leaves unchanged (#2208): stderr is the I/O skip warning, once for each of the `warned` session builds under `:opt on`, and nothing else."]
+pub(crate) fn repl_skipped(flags: &[&str], commands: &str, warned: usize) -> String {
     let r = recant(&[vec!["repl", "--commands", commands], flags.to_vec()].concat());
     assert_eq!(r.code, Exit::Ok, "{r:?}");
-    assert!(r.err.is_empty(), "{r:?}");
+    assert_eq!(r.err, format!("{SKIP_IO}\n").repeat(warned), "{r:?}");
     r.out
 }
 

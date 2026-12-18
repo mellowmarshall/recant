@@ -53,6 +53,21 @@ pub struct Report {
     pub folds: usize,
     /// The linear-region pass, per region.
     pub regions: Vec<Rewrite>,
+    /// Why the passes gave the whole module back as it is (`None`: they ran).
+    pub skipped: Option<Skip>,
+}
+
+/// Why the passes give a whole module back as it is (#2208).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Skip {
+    /// An expression can assert: a division or remainder
+    /// ([`Expr::can_assert`]).
+    CanAssert,
+    /// The module tracks charge and has I/O ([`Module::has_io`]).
+    Io,
+    /// The module tracks charge, and it is not well formed or the
+    /// park-flag check finds a fault in it.
+    ParkCheck,
 }
 
 /// Both passes, keeping a rewrite only when `accept` takes it (given the
@@ -84,12 +99,23 @@ fn both(
     zero: &[u32],
     accept: &mut dyn FnMut(&Module, &Module) -> bool,
 ) -> (Module, Report) {
+    let skip = |why| {
+        let report = Report {
+            skipped: Some(why),
+            ..Report::default()
+        };
+        (m.clone(), report)
+    };
     if m.any_expr(Expr::can_assert) {
-        return (m.clone(), Report::default());
+        return skip(Skip::CanAssert);
     }
     let guard = if tracks_charge(m) {
         let Some(g) = FlagGuard::new(m) else {
-            return (m.clone(), Report::default());
+            return skip(if m.has_io() {
+                Skip::Io
+            } else {
+                Skip::ParkCheck
+            });
         };
         Some(g)
     } else {
@@ -106,6 +132,7 @@ fn both(
             updates,
             folds,
             regions,
+            skipped: None,
         },
     )
 }
@@ -270,7 +297,7 @@ pub fn pebble_step(
 mod tests {
     use super::*;
     use crate::pass::Place;
-    use recant_mir::ir::{Block, Dir, Expr, FlagOp, Label, Link, Proc, UpdateOp, Value};
+    use recant_mir::ir::{BinOp, Block, Dir, Expr, FlagOp, Label, Link, Proc, UpdateOp, Value};
     use std::sync::Arc;
 
     fn mk_module(vars: &[&str], procs: Vec<Proc>, main: Proc) -> Module {
@@ -278,6 +305,52 @@ mod tests {
             vars: vars.iter().map(|s| (*s).to_owned()).collect(),
             procs,
             main,
+        }
+    }
+
+    #[test]
+    fn the_report_names_why_a_whole_module_is_skipped() {
+        let main = |ins: Instr| Proc {
+            name: "main".into(),
+            borrowed: vec![],
+            blocks: vec![Arc::new(Block {
+                head: Link::Ends(vec![Value(0), Value(1)].into()),
+                body: vec![ins],
+                tail: Link::Ends(vec![Value(2), Value(1)].into()),
+            })],
+        };
+        let div = Instr::Update {
+            op: UpdateOp::Add,
+            dst: Value(2),
+            src: Value(0),
+            e: Expr::Bin(
+                BinOp::Div,
+                Box::new(Expr::Val(Value(1))),
+                Box::new(Expr::Lit(3)),
+            ),
+        };
+        let out = Instr::Flag {
+            op: FlagOp::OutCommit,
+            dst: Value(2),
+            src: Value(0),
+        };
+        let add = Instr::Update {
+            op: UpdateOp::Add,
+            dst: Value(2),
+            src: Value(0),
+            e: Expr::Val(Value(1)),
+        };
+        for (ins, want) in [
+            (div, Some(Skip::CanAssert)),
+            (out, Some(Skip::Io)),
+            (add, None),
+        ] {
+            let m = mk_module(&["x", "y"], vec![], main(ins));
+            let (kept, report) = optimize(&m);
+            assert_eq!(report.skipped, want);
+            if want.is_some() {
+                assert_eq!(kept, m);
+            }
         }
     }
 

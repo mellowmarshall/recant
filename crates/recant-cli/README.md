@@ -289,7 +289,11 @@ When the pinned Z3 is there (`recant_smt::solver::Z3::from_env`: under
 be proved by the `rewrite` certificate; one that does not prove is
 refused, with a line on stderr. Without Z3 the rewrites have only the
 passes' sampled check, and stderr says that they are not certified
-(`certify::NO_Z3`); the exit code is the same. `--opt` is off by
+(`certify::NO_Z3`); the exit code is the same. When the passes leave the
+whole module unchanged (a division or remainder that can assert, I/O in a
+module that tracks charge, or a module that is not well formed or whose
+park-flag check finds a fault), one more line on stderr names the reason
+(`certify::SKIP_ASSERT`, `SKIP_IO`, `SKIP_PARK`). `--opt` is off by
 default, so the default output stays the program the other certificates
 are about (`crates/recant-opt/README.md`, Integration).
 

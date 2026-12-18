@@ -1,6 +1,6 @@
 #![doc = "`recant repl` v17 (#1888): `:ins [PROC]` and `:outs [PROC]` static R-MIR I/O audits, through the real binary."]
 
-use crate::repl_v2::{json, repl};
+use crate::repl_v2::{json, repl, repl_skipped};
 
 const DEFS: &str = "struct Pt { x: u32, y: u32 }; p: Pt; x: u32; y: u32; \
     fn helper() { in_exch p.x; burn p.x; out_commit p.y }; \
@@ -13,7 +13,12 @@ const OUTS: &str = "outs (2):\n  main: out_commit y\n  helper: out_commit p.y\n"
 const LIMITS: &str = "limits: engine=mir opt=off fuel=4 budget=0 steps=1000000\n";
 
 fn session(commands: &str) -> String {
-    let out = repl(&[], &format!("{DEFS}{commands}"));
+    session_skipped(commands, 0)
+}
+
+#[doc = "[`session`] with `warned` I/O skip warnings of `:opt on` on stderr (`repl_skipped`)."]
+fn session_skipped(commands: &str, warned: usize) -> String {
+    let out = repl_skipped(&[], &format!("{DEFS}{commands}"), warned);
     out.strip_prefix(DEFS_OUT)
         .unwrap_or_else(|| panic!("the setup output is not at the start of {out}"))
         .to_owned()
@@ -63,10 +68,11 @@ fn repl_v17_ins_and_outs_list_sites_filter_by_proc_and_track_drops() {
 fn repl_v17_opt_and_validation_leave_session_state_intact() {
     let status = "items: 7, vars: 4, arrays: 0, runs: 0, undo: 8, redo: 1, marks: 1\n";
     assert_eq!(
-        session(
+        session_skipped(
             ":set x 7; :mark m0; :set x 11; :undo; :status; :ins; :outs; :opt on; :ins; :outs; \
              :opt off; :ins a b; :ins ghost; :outs a b; :outs ghost; :status; :limits; \
-             :p x; :redo; :p x; :restore @m0; :p x"
+             :p x; :redo; :p x; :restore @m0; :p x",
+            2
         ),
         format!(
             "x = 7 (0x00000007)\nmarked m0 (7 items)\nx = 11 (0x0000000b)\nundone\n\
@@ -85,12 +91,13 @@ fn repl_v17_opt_and_validation_leave_session_state_intact() {
 #[test]
 fn repl_v17_json_emits_full_ins_and_outs_schema() {
     json(
-        &repl(
+        &repl_skipped(
             &["--json"],
             &format!(
                 "{DEFS}:ins; :ins helper; :ins quiet; :opt on; :ins main; :ins a b; :ins ghost; \
                  :opt off; :outs; :outs helper; :outs quiet; :opt on; :outs main; :outs a b; :outs ghost"
             ),
+            4,
         ),
         r#"
 ins = [j for j in r if j.get('kind') == 'ins']
@@ -149,9 +156,10 @@ fn repl_v17_preserves_local_names_nested_records_and_wide_labels() {
         "local `__`, nested record, and wide `.hi` labels failed in :outs: {out}"
     );
     json(
-        &repl(
+        &repl_skipped(
             &["--json"],
             &format!("{setup}:ins; :outs; :opt on; :ins; :outs"),
+            2,
         ),
         r#"
 ins = [j for j in r if j.get('kind') == 'ins']

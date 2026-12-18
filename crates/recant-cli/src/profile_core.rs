@@ -31,7 +31,11 @@
 //!   (bubbles, and control instructions, which pass EX with no operation);
 //! - apart, in neither figure: IF's IMEM reads, MEM's data-bank accesses
 //!   and ROM reads at the set's memory class, the data banks' held words
-//!   and the erased bits.
+//!   and the erased bits;
+//! - beside the restated core on TT 25 °C picks only: the #419 SPICE-measured
+//!   front end (`recant_core_model::front_measured::{FrontPrices, MeasuredLedger}`,
+//!   `lal2_front.tsv`), omitted (`null` in JSON) on non-TT corner sets because
+//!   `lal2_front.tsv` covers TT 25 °C only.
 //!
 //! **Erased words** are the `BURN`s the traced run retired on a register
 //! that held a word other than 0 just before it retired. A `BURN` of a 0
@@ -57,11 +61,12 @@ use crate::profile::{Level, Profile, watched_input};
 use crate::profile_input::input_src;
 use crate::stages::{self, fail};
 use recant_core_model::energy::{Gating, Hold, Ledger, Prices, Tables};
+use recant_core_model::front_measured::{FrontPrices, MeasuredLedger, MeasuredLines};
 use recant_core_model::tank_stream::TankSummary;
 use recant_core_model::timing::Timing;
 use recant_core_model::uop::Class as Unit;
 use recant_emu::machine::Dir;
-use recant_energy::calibrate::{self, PICKS, Pair};
+use recant_energy::calibrate::{self, PICKS, Pair, TYPICAL};
 use recant_energy::{Base, Cost, DEFAULT, DEFAULT_PATH, WORD_BITS};
 use recant_syntax::manifest::Manifest;
 
@@ -81,6 +86,7 @@ pub(crate) const UNITS: [(Unit, &str); 6] = [
 
 pub(crate) struct CoreSet {
     pub(crate) prices: Prices,
+    pub(crate) front: Option<FrontPrices>,
     pub(crate) file: String,
     pub(crate) burn: Cost,
 }
@@ -98,6 +104,7 @@ pub(crate) struct Row {
     pub(crate) text: &'static str,
     pub(crate) eta: f64,
     pub(crate) ledger: Ledger,
+    pub(crate) measured: Option<MeasuredLedger>,
 }
 
 fn add(a: Pair, b: Pair) -> Pair {
@@ -139,32 +146,54 @@ pub(crate) fn prices(params: Option<&str>) -> Result<CoreSet, Exit> {
             "not the {name} set the measured tables compose (crates/recant-energy/src/calibrate.rs)"
         )));
     }
+    let front = if (c.as_str(), t.as_str()) == TYPICAL {
+        Some(FrontPrices::at(&tables, &prices).map_err(internal)?)
+    } else {
+        None
+    };
     let burn = set.costs.into_iter().find(|c| c.class == "burn");
     let burn = burn.ok_or_else(|| internal(format!("{pick}: no burn class")))?;
-    Ok(CoreSet { prices, file, burn })
+    Ok(CoreSet {
+        prices,
+        front,
+        file,
+        burn,
+    })
 }
 
 impl CoreLedger {
-    pub(crate) fn rows(&self) -> Vec<Row> {
+    pub(crate) fn rows(&self) -> Result<Vec<Row>, String> {
         let p = &self.set.prices;
-        HOLDS
-            .iter()
-            .flat_map(|&(hold, text, h)| {
-                p.etas().iter().map(move |&eta| Row {
+        let mut out = Vec::with_capacity(HOLDS.len() * p.etas().len());
+        for &(hold, text, h) in &HOLDS {
+            for &eta in p.etas() {
+                let (ledger, measured) = match &self.set.front {
+                    Some(fp) => {
+                        let m = MeasuredLedger::of(
+                            &self.run.events,
+                            &self.run.bits,
+                            (p, fp),
+                            eta,
+                            Gating::Clocked,
+                            h,
+                        )?;
+                        (m.base, Some(m))
+                    }
+                    None => (
+                        Ledger::of(&self.run.events, &self.run.bits, p, eta, Gating::Clocked, h),
+                        None,
+                    ),
+                };
+                out.push(Row {
                     hold,
                     text,
                     eta,
-                    ledger: Ledger::of(
-                        &self.run.events,
-                        &self.run.bits,
-                        p,
-                        eta,
-                        Gating::Clocked,
-                        h,
-                    ),
-                })
-            })
-            .collect()
+                    ledger,
+                    measured,
+                });
+            }
+        }
+        Ok(out)
     }
 
     pub(crate) fn erased_bits(&self) -> u64 {
@@ -220,6 +249,23 @@ pub(crate) fn apart(c: &CoreLedger, r: &Row) -> [(&'static str, Pair); 5] {
     ]
 }
 
+pub(crate) fn measured_lines(f: &MeasuredLines) -> [(&'static str, Pair); 12] {
+    [
+        ("id", f.id),
+        ("eq", f.eq),
+        ("pc_add", f.pc_add),
+        ("decoders", f.decoders),
+        ("thread_select", f.thread_select),
+        ("columns", f.columns),
+        ("reads", f.reads),
+        ("sense", f.sense),
+        ("ring_delta", f.ring_delta),
+        ("control", f.control),
+        ("lane2", f.lane2),
+        ("lane2_proxy", f.lane2_proxy),
+    ]
+}
+
 pub(crate) fn command(
     (file, src): (&str, &str),
     lift: Option<&str>,
@@ -260,9 +306,12 @@ pub(crate) fn command(
         run,
         tank,
     };
+    let rows = c
+        .rows()
+        .map_err(|e| fail(Exit::Internal, format!("{file}: measured front: {e}")))?;
     let text = match json {
-        true => crate::profile_core_json::json(&c),
-        false => crate::profile_core_json::table(&c),
+        true => crate::profile_core_json::json(&c, &rows),
+        false => crate::profile_core_json::table(&c, &rows),
     };
     stages::say(&text)?;
     if exit == Exit::Ok {

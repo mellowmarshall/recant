@@ -33,7 +33,7 @@ fn ledger_json(file: &str, extra: &[&str]) -> String {
     let r = recant(&args);
     assert_eq!(r.code, Exit::Ok, "{}", r.err);
     assert!(
-        r.out.starts_with("{\"schema\":\"recant-core-ledger/2\""),
+        r.out.starts_with("{\"schema\":\"recant-core-ledger/3\""),
         "{}",
         r.out
     );

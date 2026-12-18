@@ -95,6 +95,11 @@ impl Walk<'_> {
                 0 => ops::var(&carried[s.counter]),
                 n => ops::bin(BinOp::Add, ops::var(&carried[s.counter]), ops::lit(n)),
             };
+            let x = match s.scale {
+                1 => x,
+                2 => ops::bin(BinOp::Shl, x, ops::lit(1)),
+                _ => return Err(Error::Internal(format!("bad store scale {}", s.scale))),
+            };
             let len = a.len() - s.k;
             let hist = a
                 .history

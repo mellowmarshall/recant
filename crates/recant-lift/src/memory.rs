@@ -318,6 +318,8 @@ pub(crate) struct Reading<'a> {
     /// Placed read-only slice parameters.
     pub(super) slices: Vec<crate::slice::Slice>,
     pub(super) writable_slices: Vec<usize>,
+    pub(super) wide_slices: Vec<usize>,
+    pub(super) wide_stores: usize,
     /// Pointer-load SSA names bound to virtual read-only field slices (#1458).
     pub(super) field_ptr_loads: Vec<String>,
 }
@@ -343,48 +345,18 @@ impl<'a> Reading<'a> {
             .iter()
             .filter_map(|s| {
                 let a = self.arrays.iter().position(|ar| ar.0 == s.ptr)?;
-                Some((s.ptr.clone(), a, self.arrays[a].2.unwrap_or(8) / 8))
+                let eb = if self.wide_slices.contains(&a) {
+                    8
+                } else {
+                    self.arrays[a].2.unwrap_or(8) / 8
+                };
+                Some((s.ptr.clone(), a, eb))
             })
             .collect()
     }
 
-    pub(crate) fn record_slice_load(
-        &mut self,
-        r: &Reader,
-        line: usize,
-        a: usize,
-        w: u32,
-    ) -> Result<(), Error> {
-        self.element(r, line, (a, 0), w)?;
-        self.read_at.push((a, line));
-        Ok(())
-    }
-
-    pub(crate) fn record_slice_store(
-        &mut self,
-        r: &Reader,
-        line: usize,
-        a: usize,
-        w: u32,
-    ) -> Result<(), Error> {
-        if !self.writable_slices.contains(&a) {
-            return Err(self.store_slice(r, line, a));
-        }
-        self.element(r, line, (a, 0), w)?;
-        self.written.push((a, line));
-        Ok(())
-    }
-
     pub(super) fn is_slice(&self, a: usize) -> bool {
         self.slices.iter().any(|s| s.ptr == self.arrays[a].0)
-    }
-
-    pub(crate) fn store_slice(&self, r: &Reader, line: usize, a: usize) -> Error {
-        let msg = format!(
-            "a store into slice `%{}`: only read-only `&[T]` slices are placed with a capacity",
-            self.arrays[a].0
-        );
-        r.unsupported(line, msg)
     }
 
     /// Parameter `p` (its text) as an array: `None` when it is no pointer.
@@ -414,8 +386,11 @@ impl<'a> Reading<'a> {
                     if !p.split_whitespace().any(|a| a == "readonly") {
                         self.writable_slices.push(self.arrays.len());
                     }
+                    if w == 64 {
+                        self.wide_slices.push(self.arrays.len());
+                    }
                     self.ptrs.insert(name.clone(), (self.arrays.len(), 0));
-                    self.arrays.push((name, bytes, Some(w), None));
+                    self.arrays.push((name, bytes, Some(w.min(32)), None));
                     self.slices.push(sl);
                 }
                 Err(e) => drop(self.refused.get_or_insert(e)),
@@ -457,89 +432,6 @@ impl<'a> Reading<'a> {
             return Ok(None);
         };
         Ok(self.ptrs.get(q.trim_matches('"')).copied())
-    }
-
-    /// The element of a uniform-width access of width `w` at `(a, off)`
-    /// (run-time indexed arrays, slices, and constant global tables): the bound
-    /// proven on constants (the module documentation), and the array's
-    /// one width.
-    pub(super) fn element(
-        &mut self,
-        r: &Reader,
-        line: usize,
-        (a, off): (usize, u32),
-        w: u32,
-    ) -> Result<u32, Error> {
-        let (name, bytes, width, _) = &mut self.arrays[a];
-        if !(8..=32).contains(&w) {
-            return Err(r.unsupported(line, format!("an `i{w}` access to `%{name}`")));
-        }
-        if self
-            .spans
-            .get(&a)
-            .is_some_and(|ss| ss.iter().any(|&(_, pw)| pw != w))
-            || *width.get_or_insert(w) != w
-        {
-            return Err(r.unsupported(line, format!("accesses of two widths to `%{name}`")));
-        }
-        let size = w / 8;
-        if !off.is_multiple_of(size) || off.checked_add(size).is_none_or(|end| end > *bytes) {
-            return Err(r.unsupported(
-                line,
-                format!("an `i{w}` access at byte {off} of `%{name}` ({bytes} bytes): misaligned or past the array"),
-            ));
-        }
-        Ok(off / size)
-    }
-
-    /// Check a constant-offset access of width `w` at `(a, off)` on a non-slice
-    /// array: allows mixed-width non-overlapping aligned fields (and `i64` in
-    /// two-word mode) on fixed-offset pointer parameters, while keeping
-    /// single-width uniformity on constant globals and run-time indexed arrays.
-    fn fixed_access(
-        &mut self,
-        r: &Reader,
-        line: usize,
-        (a, off): (usize, u32),
-        w: u32,
-    ) -> Result<(), Error> {
-        let uniform = self.arrays[a].3.is_some()
-            || self.read_at.iter().any(|(b, _)| *b == a)
-            || self.written.iter().any(|(b, _)| *b == a);
-        if uniform {
-            self.element(r, line, (a, off), w)?;
-            return Ok(());
-        }
-        let (name, bytes, width, _) = &mut self.arrays[a];
-        if !matches!(w, 8 | 16 | 32) && !(w == 64 && r.two64) {
-            return Err(r.unsupported(line, format!("an `i{w}` access to `%{name}`")));
-        }
-        let size = w / 8;
-        if !off.is_multiple_of(size) || off.checked_add(size).is_none_or(|end| end > *bytes) {
-            return Err(r.unsupported(
-                line,
-                format!("an `i{w}` access at byte {off} of `%{name}` ({bytes} bytes): misaligned or past the array"),
-            ));
-        }
-        let spans = self.spans.entry(a).or_default();
-        for &(poff, pw) in spans.iter() {
-            if (poff, pw) == (off, w) {
-                return Ok(());
-            }
-            let psize = pw / 8;
-            if off < poff + psize && poff < off + size {
-                return Err(r.unsupported(
-                    line,
-                    format!(
-                        "overlapping accesses at byte {off} (`i{w}`) and byte {poff} (`i{pw}`) of `%{name}`"
-                    ),
-                ));
-            }
-        }
-        spans.push((off, w));
-        let unit = w.min(32);
-        *width = Some(width.map_or(unit, |prev| prev.min(unit)));
-        Ok(())
     }
 
     /// Instruction `s` of the block of `stores` and `insts` as a pointer
@@ -596,6 +488,12 @@ impl<'a> Reading<'a> {
                     return Ok(false);
                 };
                 if self.is_slice(at.0) {
+                    if self.wide_slices.contains(&at.0) {
+                        return Err(r.unsupported(
+                            line,
+                            format!("a load of 8-byte slice `%{}`", self.arrays[at.0].0),
+                        ));
+                    }
                     let w = r.ty(line, Some(ty))?;
                     let op = Op::Load(at.0, self.element(r, line, at, w)?, Operand::Const(0));
                     self.read_at.push((at.0, line));
@@ -649,6 +547,10 @@ impl<'a> Reading<'a> {
                     if self.is_slice(at.array) && !self.writable_slices.contains(&at.array) {
                         return Err(self.store_slice(r, line, at.array));
                     }
+                    if self.wide_slices.contains(&at.array) {
+                        self.wide_slice_store(r, line, v, at, insts)?;
+                        return Ok(true);
+                    }
                     let (w, v) = r.typed(line, v)?;
                     let (k, left) = self.indexed(r, line, &at, w)?;
                     if self.arrays[at.array].3.is_some() {
@@ -685,19 +587,7 @@ impl<'a> Reading<'a> {
                 }
                 if r.two64 && v.trim_start().starts_with("i64 ") {
                     self.fixed_access(r, line, at, 64)?;
-                    let tok = v.split_whitespace().last().unwrap_or_default();
-                    let (lo, hi) = if let Some(n) = tok.strip_prefix('%') {
-                        let n = n.trim_matches('"');
-                        (
-                            Operand::Local(format!("{n}.lo")),
-                            Operand::Local(format!("{n}.hi")),
-                        )
-                    } else if let Ok(k) = tok.parse::<i64>() {
-                        let u = k as u64;
-                        (Operand::Const(u as u32), Operand::Const((u >> 32) as u32))
-                    } else {
-                        return Err(r.unsupported(line, format!("64-bit store operand `{v}`")));
-                    };
+                    let (lo, hi) = self.wide_store_words(r, line, v)?;
                     self.fixed.push((at.0, line));
                     stores.push((at.0, at.1, 32, lo, line));
                     stores.push((at.0, at.1 + 4, 32, hi, line));

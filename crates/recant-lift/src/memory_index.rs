@@ -142,13 +142,19 @@ impl<'a> Reading<'a> {
         let Some((a, off)) = self.ptr(r, line, base)? else {
             return Ok(false);
         };
+        let stride_ok = if self.wide_slices.contains(&a) {
+            stride == Some(8) && r.two64
+        } else {
+            matches!(stride, Some(1 | 2 | 4))
+        };
         if let Some(ix) = r
             .target
             .after_index(k)
             .and_then(|k| k.strip_prefix('%'))
             .map(|k| k.trim_matches('"'))
-            && let Some(stride @ (1 | 2 | 4)) = stride
+            && stride_ok
         {
+            let stride = stride.expect("checked stride");
             let is_table = self.arrays[a].3.is_some();
             if let Some((x, from, max)) = self.index(&name, ix, r, past_entry, is_table) {
                 self.dynamic.insert(

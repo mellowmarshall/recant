@@ -76,7 +76,7 @@
 //! `sext` index are refused. A store at a run-time index is [`crate::llvm_store`]'s
 //! (#387).
 
-use crate::llvm_ir::{Arg, Blk, Ins, Kind, Param, arg, split_top, width, width_with};
+use crate::llvm_ir::{Arg, Blk, Ins, Kind, Param, arg, split_top};
 use crate::llvm_target::Target;
 use crate::smtlib::{Script, Sort, app, eq, lit};
 
@@ -307,12 +307,13 @@ pub(crate) struct Reader<'a> {
     /// Accessed constant-offset field spans `(offset, width)` per array.
     pub(super) spans: HashMap<usize, Vec<(u32, u32)>>,
     /// Whether 64-bit constant-offset struct fields are read (for `llvm_two64`).
-    allow_64: bool,
+    pub(super) allow_64: bool,
     /// External slice capacities `(ptr, capacity)`.
     slice_opts: &'a [(&'a str, u32)],
     /// Placed read-only slice parameters.
     pub(super) slices: Vec<crate::llvm_slice::Slice>,
     pub(super) mutable_slices: Vec<usize>,
+    pub(super) wide_slices: Vec<usize>,
     /// Pointer-load SSA names bound to virtual read-only field slices (#1458).
     pub(super) field_ptr_loads: Vec<String>,
     /// The module's target (#511): the type of an index.
@@ -348,15 +349,14 @@ impl<'a> Reader<'a> {
             .iter()
             .filter_map(|s| {
                 let a = self.arrays.iter().position(|ar| ar.0 == s.ptr)?;
-                Some((s.ptr.clone(), a, self.arrays[a].2.unwrap_or(8) / 8))
+                let eb = if self.wide_slices.contains(&a) {
+                    8
+                } else {
+                    self.arrays[a].2.unwrap_or(8) / 8
+                };
+                Some((s.ptr.clone(), a, eb))
             })
             .collect()
-    }
-
-    pub(crate) fn record_slice_load(&mut self, a: usize, ty: &str) -> Result<u32, String> {
-        let w = self.access((a, 0), ty)?;
-        self.indexed.push(a);
-        Ok(w)
     }
 
     pub(super) fn is_slice(&self, a: usize) -> bool {
@@ -397,8 +397,11 @@ impl<'a> Reader<'a> {
                 if !toks.contains(&"readonly") {
                     self.mutable_slices.push(self.arrays.len());
                 }
+                if w == 64 {
+                    self.wide_slices.push(self.arrays.len());
+                }
                 self.ptrs.insert(name.clone(), (self.arrays.len(), 0));
-                self.arrays.push((name, b, Some(w), None));
+                self.arrays.push((name, b, Some(w.min(32)), None));
                 self.slices.push(sl);
                 Ok(true)
             }
@@ -417,73 +420,6 @@ impl<'a> Reader<'a> {
             return Ok(None);
         };
         Ok(self.ptrs.get(n.trim_matches('"')).copied())
-    }
-
-    /// The width of a uniform-width access to word `at` of `iN` (run-time
-    /// indexed arrays, slices, and constant global tables): one per array,
-    /// aligned, inside it.
-    pub(super) fn access(&mut self, at: (usize, u32), ty: &str) -> Result<u32, String> {
-        let w = width(ty)?;
-        let (name, bytes, had, _) = &mut self.arrays[at.0];
-        let size = w / 8;
-        if w < 8
-            || self
-                .spans
-                .get(&at.0)
-                .is_some_and(|ss| ss.iter().any(|&(_, pw)| pw != w))
-            || *had.get_or_insert(w) != w
-        {
-            return Err(format!("an `{ty}` access to `%{name}` of another width"));
-        }
-        if !at.1.is_multiple_of(size) || at.1.checked_add(size).is_none_or(|e| e > *bytes) {
-            return Err(format!(
-                "an `{ty}` access at byte {} of `%{name}` ({bytes} bytes)",
-                at.1
-            ));
-        }
-        Ok(w)
-    }
-
-    /// Check a constant-offset access of `ty` at `at` on a non-slice array:
-    /// allows mixed-width non-overlapping aligned fields (and `i64` when
-    /// `allow_64`) on fixed-offset pointer parameters, while keeping
-    /// single-width uniformity on constant globals and run-time indexed arrays.
-    fn fixed_access(&mut self, at: (usize, u32), ty: &str) -> Result<u32, String> {
-        let uniform = self.arrays[at.0].3.is_some()
-            || self.indexed.contains(&at.0)
-            || self.written.contains(&at.0);
-        if uniform {
-            return self.access(at, ty);
-        }
-        let w = width_with(ty, self.allow_64)?;
-        let (name, bytes, had, _) = &mut self.arrays[at.0];
-        if w < 8 {
-            return Err(format!("an `{ty}` access to `%{name}` of another width"));
-        }
-        let size = w / 8;
-        if !at.1.is_multiple_of(size) || at.1.checked_add(size).is_none_or(|e| e > *bytes) {
-            return Err(format!(
-                "an `{ty}` access at byte {} of `%{name}` ({bytes} bytes)",
-                at.1
-            ));
-        }
-        let spans = self.spans.entry(at.0).or_default();
-        for &(poff, pw) in spans.iter() {
-            if (poff, pw) == (at.1, w) {
-                return Ok(w);
-            }
-            let psize = pw / 8;
-            if at.1 < poff + psize && poff < at.1 + size {
-                return Err(format!(
-                    "overlapping accesses at byte {} (`{ty}`) and byte {poff} (`i{pw}`) of `%{name}`",
-                    at.1
-                ));
-            }
-        }
-        spans.push((at.1, w));
-        let unit = w.min(32);
-        *had = Some(had.map_or(unit, |prev| prev.min(unit)));
-        Ok(w)
     }
 
     /// Line `name = op tail` as a pointer or an access (`true`).
@@ -506,6 +442,9 @@ impl<'a> Reader<'a> {
                     .and_then(|p| p.trim().strip_prefix("ptr %"))
                     .and_then(|p| self.at_index.get(p.trim_matches('"')).cloned());
                 if let Some((a, at, step, idx, from)) = indexed {
+                    if self.wide_slices.contains(&a) {
+                        return Err(format!("a load from 8-byte slice `%{}`", self.arrays[a].0));
+                    }
                     let w = self.access((a, at), ps[0].trim())?;
                     if w != step * 8 {
                         return Err(format!(
@@ -537,6 +476,12 @@ impl<'a> Reader<'a> {
                 };
                 let n = name.ok_or("a load of no value")?;
                 if self.is_slice(at.0) {
+                    if self.wide_slices.contains(&at.0) {
+                        return Err(format!(
+                            "a load from 8-byte slice `%{}`",
+                            self.arrays[at.0].0
+                        ));
+                    }
                     let w = self.access(at, ps[0].trim())?;
                     self.indexed.push(at.0);
                     let from = self.target.map_or(64, Target::bits);
@@ -589,27 +534,6 @@ impl<'a> Reader<'a> {
             }
             _ => Ok(false),
         }
-    }
-
-    /// A store `v` (`iN %v`) through pointer `at` at a run-time index
-    /// (#387, [`crate::llvm_store`]): one width per array and steps of it,
-    /// never into a constant global.
-    fn store_at(&mut self, v: &str, at: (usize, u32, u32, Arg, u32)) -> Result<bool, String> {
-        let a = at.0;
-        if self.is_slice(a) && !self.mutable_slices.contains(&a) {
-            return Err(format!("a store into slice `%{}`", self.arrays[a].0));
-        }
-        if self.arrays[a].3.is_some() {
-            return Err(format!("a store into constant global {}", self.arrays[a].0));
-        }
-        let (ty, v) = v.trim().split_once(' ').ok_or("store operand")?;
-        let w = self.access((a, at.1), ty)?;
-        self.access = Some(crate::llvm_store::ins(at, ty, w, v)?);
-        self.indexed.push(a);
-        if !self.written.contains(&a) {
-            self.written.push(a);
-        }
-        Ok(true)
     }
 
     /// Does the current block store?

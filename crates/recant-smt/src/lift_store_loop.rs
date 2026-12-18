@@ -237,6 +237,11 @@ impl St<'_> {
                     ops::lit(n as u32),
                 ),
             };
+            let x = match st.scale {
+                1 => x,
+                2 => ops::bin(BinOp::Shl, x, ops::lit(1)),
+                _ => return Err(err("bad store scale")),
+            };
             let hist = base
                 .checked_sub(s0)
                 .ok_or(err("a store below its shadow"))?

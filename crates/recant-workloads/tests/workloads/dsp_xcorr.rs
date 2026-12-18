@@ -310,3 +310,43 @@ fn direct_asymmetric_lengths_match_definition() {
         assert_eq!(got.values, want, "Nx={nx} Ny={ny}");
     }
 }
+
+/// `direct_into` matches `direct`, leaves unwritten tail elements untouched,
+/// does nothing on empty inputs, and accumulates sums wider than 32 bits.
+#[test]
+fn direct_into_matches_direct_preserves_tail_and_handles_wide_i64() {
+    let mut g = Lcg(91);
+    let x: Vec<i16> = (0..32).map(|_| g.next_i16()).collect();
+    let y: Vec<i16> = (0..16).map(|_| g.next_i16()).collect();
+    let want = xcorr::direct(&x, &y).values;
+
+    let mut full = [0x55AA_55AA_55AA_55AAu64 as i64; 60];
+    xcorr::direct_into(&x, &y, &mut full);
+    assert_eq!(&full[..47], &want[..]);
+    assert!(
+        full[47..]
+            .iter()
+            .all(|&v| v == 0x55AA_55AA_55AA_55AAu64 as i64)
+    );
+
+    let mut short = [-123456789i64; 20];
+    xcorr::direct_into(&x, &y, &mut short[..11]);
+    assert_eq!(&short[..11], &want[..11]);
+    assert!(short[11..].iter().all(|&v| v == -123456789));
+
+    let mut untouched = [99i64; 8];
+    xcorr::direct_into(&[], &y, &mut untouched);
+    xcorr::direct_into(&x, &[], &mut untouched);
+    assert!(untouched.iter().all(|&v| v == 99));
+
+    let lo = [i16::MIN; 32];
+    let hi = [i16::MAX; 16];
+    let mut pos = [0i64; 47];
+    xcorr::direct_into(&lo, &lo[..16], &mut pos);
+    assert_eq!(pos[15], 16i64 * 32768 * 32768);
+    assert!(pos[15] > i64::from(u32::MAX));
+    let mut neg = [0i64; 47];
+    xcorr::direct_into(&lo, &hi, &mut neg);
+    assert_eq!(neg[15], 16i64 * -32768 * 32767);
+    assert!(neg[15] < i64::from(i32::MIN));
+}

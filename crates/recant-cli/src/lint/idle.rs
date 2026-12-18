@@ -1,4 +1,4 @@
-use super::{Checked, Finding, Rule, idle_flow};
+use super::{Checked, Finding, Rule, idle_flow, idle_scope};
 use crate::exit::Exit;
 use crate::stages::fail;
 use recant_ast::ast::{MemOp, Stmt, StmtKind};
@@ -98,6 +98,8 @@ pub(super) fn find(checked: &Checked, price: &Price) -> Vec<Finding> {
         let index = (i < checked.mir.procs.len()).then_some(i);
         let ast = checked.ast.procs.iter().find(|p| p.name.text == proc.name);
         let (erased, erasures) = ast.map(|p| composite_burns(&p.body)).unwrap_or_default();
+        let scopes =
+            ast.map(|p| idle_scope::Scopes::new(checked.declared, &checked.ast.vars, &p.body));
         for idle in idle_flow::spans(proc, info, &sums, index, price.threshold) {
             let body = &map[idle.block].body[idle.first..=idle.last];
             let mut start = usize::MAX;
@@ -108,6 +110,9 @@ pub(super) fn find(checked: &Checked, price: &Price) -> Vec<Finding> {
             }
             let span = Span::new(start, end);
             let var = &checked.mir.vars[idle.slot];
+            if scopes.as_ref().is_some_and(|s| !s.open(idle.slot, span)) {
+                continue;
+            }
             if erased.contains(var.as_str()) && body.iter().all(|s| erasures.contains(&s.span)) {
                 continue;
             }

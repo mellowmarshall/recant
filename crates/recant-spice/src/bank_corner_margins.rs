@@ -3,8 +3,12 @@
 //! (`SS`/`FF` × `{−40, 125 °C}`) and both picks (`10 MHz SRAM 0.70 V`,
 //! `1 MHz SRAM 0.60 V`).
 //!
-//! Uses `vdd_flavor::bench` (`SRAM` cards with TT-fitted `dvtshift`, because
-//! ASAP7 `SRAM` ships Liberty only at `TT 25 °C`), `steady_margins::measure`
+//! Uses `vdd_flavor::bench` (`SRAM` now fits `dvtshift` at both `TT 25 °C`
+//! and `SS 100 °C` via `vdd_flavor::fit_corner` (#2098), while `SRAM FF`
+//! keeps the TT-fitted shift; the pinned `#1537` / `#1489` / `#1826` SS
+//! tables in `bank_corner_margins_pins.rs`, `bank_corner_real_trap_586.rs`,
+//! and `bank_corner_frontend_586.rs` were recorded under the prior TT-fitted
+//! shift — re-pinning them is follow-up work), `steady_margins::measure`
 //! for `tick/400` screening, and `cell_steady::measure` under
 //! `ngspice::sized(FINE_CELL_BYTES, ...)` for metered `tick/3200` runs with
 //! conservation and drift checks. Store keys come from `steady_key` (which

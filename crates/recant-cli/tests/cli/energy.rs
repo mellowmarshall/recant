@@ -694,7 +694,7 @@ type ByEta = Vec<(f64, Ends, Ends)>;
 /// open, and its [I] TT values (η, r, E_CMOS) are reported in both outputs.
 /// Gives the ratio and each η with its forward range at the corner and at
 /// TT.
-fn corner_set_energy(file: &str, name: &str) -> (Ends, ByEta) {
+fn corner_set_energy(file: &str, name: &str, sram_vt_tt: bool) -> (Ends, ByEta) {
     let ex = examples_dir().join("scoped/chacha20_block.rc");
     let f = ex.to_str().expect("UTF-8 path");
     let src = std::fs::read_to_string(f).expect("the example");
@@ -722,12 +722,17 @@ fn corner_set_energy(file: &str, name: &str) -> (Ends, ByEta) {
     for i in [
         "\"assume corner-r-tt\"",
         "\"assume corner-cmos-tt\"",
-        "\"assume corner-sram-vt-tt\"",
         "{\"name\":\"eta\",\"tag\":\"I\"}",
     ] {
         assert!(c.contains(i), "{i}: {c}");
         assert!(!tt.contains(i), "{i}: {tt}");
     }
+    assert_eq!(
+        c.contains("\"assume corner-sram-vt-tt\""),
+        sram_vt_tt,
+        "{c}"
+    );
+    assert!(!tt.contains("\"assume corner-sram-vt-tt\""), "{tt}");
     let (e_tt, d_tt, rows_tt) = forward_by_eta(&tt);
     let (e_c, d_c, rows_c) = forward_by_eta(&c);
     let ratio = (e_c.0 / e_tt.0, e_c.1 / e_tt.1);
@@ -749,21 +754,30 @@ fn corner_set_energy(file: &str, name: &str) -> (Ends, ByEta) {
     let text = energy(&c_file, false);
     let label = format!("label: UNCALIBRATED ({name}, assumed inputs; gate open); [I]: eta, ");
     assert!(text.contains(&label), "{text}");
-    assert!(
-        text.contains("assume corner-r-tt, assume corner-cmos-tt, assume corner-sram-vt-tt"),
-        "{text}"
-    );
+    if sram_vt_tt {
+        assert!(
+            text.contains("assume corner-r-tt, assume corner-cmos-tt, assume corner-sram-vt-tt"),
+            "{text}"
+        );
+    } else {
+        assert!(
+            text.contains("assume corner-r-tt, assume corner-cmos-tt")
+                && !text.contains("assume corner-sram-vt-tt"),
+            "{text}"
+        );
+    }
     (ratio, by_eta)
 }
 
-/// The SS 125 °C set (#2061): the E_cell ratio is the table's (5.86 at the
-/// low end, 5.50 at the high end), and the forward figure rises at every
+/// The SS 125 °C set (#2061, #2098): the E_cell ratio is the table's (5.95 at
+/// the low end, 5.58 at the high end), and the forward figure rises at every
 /// η.
 #[test]
 fn profile_energy_prices_chacha20_block_at_ss125_from_the_corner_runs() {
-    let (ratio, by_eta) = corner_set_energy("stage2_10mhz_ss125.params", "stage2-10MHz-SS125");
+    let (ratio, by_eta) =
+        corner_set_energy("stage2_10mhz_ss125.params", "stage2-10MHz-SS125", false);
     assert!(
-        (5.85..5.87).contains(&ratio.0) && (5.49..5.51).contains(&ratio.1),
+        (5.94..5.96).contains(&ratio.0) && (5.57..5.59).contains(&ratio.1),
         "E_cell ratio {ratio:?}"
     );
     for (eta, fs, ft) in by_eta {
@@ -776,7 +790,8 @@ fn profile_energy_prices_chacha20_block_at_ss125_from_the_corner_runs() {
 /// too (1.06) the forward figure rises at every η.
 #[test]
 fn profile_energy_prices_chacha20_block_at_ff_m40_from_the_corner_runs() {
-    let (ratio, by_eta) = corner_set_energy("stage2_10mhz_ff_m40.params", "stage2-10MHz-FFm40");
+    let (ratio, by_eta) =
+        corner_set_energy("stage2_10mhz_ff_m40.params", "stage2-10MHz-FFm40", true);
     assert!(
         (1.075..1.085).contains(&ratio.0) && (1.061..1.071).contains(&ratio.1),
         "E_cell ratio {ratio:?}"

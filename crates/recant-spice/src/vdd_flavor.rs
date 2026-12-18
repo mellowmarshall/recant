@@ -9,11 +9,13 @@
 //! **Bench.** The cell bench of #88/#269 ([`Bench`], [`Family::Lal2`],
 //! buffer load, trapezoid clocks) with one change of parameters: each
 //! flavor and corner gets its own cards, its own fitted `dvtshift` pair
-//! ([`Case::fit`], #94) and the swept temperature. SRAM has a Liberty file
-//! only at TT ([`fit_corner`]), so its SS and FF runs use the PDK's SS and
-//! FF cards with the shift fitted at TT ([`Case::load_with`]); there is no
-//! SRAM SS/FF Liberty file to check them against. The 1-fin gate load is
-//! from the TT Liberty file, as in #88.
+//! ([`Case::fit`], #94) and the swept temperature. SRAM fits its own shifts
+//! at TT and SS (#2098); `scripts/spice/setup.sh` omits SRAM FF because at
+//! 0.77 V, 0 °C BSIM-CMG 111's non-subthreshold NMOS-off floor sits above
+//! Liberty's 18.3236 pW target (`Case::fit` cannot converge), so SRAM FF
+//! runs use the PDK's FF cards with the shift fitted at TT
+//! ([`fit_corner`], [`Case::load_with`]). The 1-fin gate load is from the
+//! TT Liberty file, as in #88.
 //!
 //! **Grid** (every flavor × [`VDDS`] × [`CORNERS`] × [`GRID_TEMPS`]): the
 //! buffer at [`GRID_RAMPS`] (and at [`SPLIT_RAMP`] at TT 25 °C, for the

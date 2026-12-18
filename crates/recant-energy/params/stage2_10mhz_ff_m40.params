@@ -26,7 +26,7 @@ assume  exch-ideal-periphery  the EXCH-RAM decks' ideal sources: the decoded sel
 assume  exch-wire-pitch  the global bit lines S·N row pitches long, without each sub-column's local periphery (about 20% more length)
 assume  corner-r-tt  r (C_T·V² per delivered energy) of the #18 bank at TT 25 °C (model/bank_eta.tsv): TT value, no run at this corner
 assume  corner-cmos-tt  E_CMOS of Baseline A at TT 25 °C (#22, the #960 run): TT value, no run at this corner
-assume  corner-sram-vt-tt  the datapath runs at this corner use the corner device card with the SRAM Vt shift fitted at TT 25 °C: the run cache has an SRAM shift at TT only (LVT at TT, SS and FF), so E_cell and D are not a full corner characterisation (#2098)
+assume  corner-sram-vt-tt  the datapath runs at this corner use the corner device card with the SRAM Vt shift fitted at TT 25 °C: at SRAM FF (0.77 V, 0 °C) BSIM-CMG 111's non-subthreshold NMOS-off floor sits above Liberty's 18.3236 pW target so a corner fit cannot converge (SS uses its own fitted shift), so E_cell and D are not a full corner characterisation (#2098)
 
 class forward  data rev 1  [I]  the definition of E_rev: one data operation (#142 comment 6620056161, Updated results 2)
 

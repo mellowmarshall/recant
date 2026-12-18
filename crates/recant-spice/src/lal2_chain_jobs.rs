@@ -1,12 +1,13 @@
 //! The runs of multi-stage 2LAL decks through the cache (issue #20): the
-//! jobs, the cache key with the deck's fingerprint, the numbers stored,
-//! and the #17 wire model of a chain.
+//! jobs, the cache key with the deck and calibrated model fingerprints
+//! ([`run_key`]), the numbers stored, and the #17 wire model of a chain.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 
 use crate::asap7::Flavor;
+use crate::bank_card_key::model_text;
 use crate::clocks::Timing;
 use crate::energy::Flow;
 use crate::lal2_chain::{Chain, Wiring};
@@ -27,6 +28,18 @@ pub fn fingerprint(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| {
         (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
     })
+}
+
+/// The cache key of a run with base `base`, deck `body`, and calibrated model
+/// text `model` (from [`model_text`]): hashing both keeps `# decks:` hashes
+/// topology-only while preventing cache reuse across model-card, `dvtshift`,
+/// or `bsimcmg.osdi` changes.
+pub fn run_key(base: &str, body: &str, model: &str) -> String {
+    format!(
+        "{base} deck {:016x} model {:016x}",
+        fingerprint(body),
+        fingerprint(model)
+    )
 }
 
 /// Numbers per cycle of [`CycleEnergy`].
@@ -107,7 +120,7 @@ pub fn from_numbers(v: &[f64], names: &[String]) -> Option<Outcome> {
 /// One chain run to do: its cache key, chain, condition, clocks and wires.
 #[derive(Clone)]
 pub struct Job<'a> {
-    /// The cache key.
+    /// The cache key base (the deck and calibrated model fingerprints are appended).
     pub key: String,
     /// The chain.
     pub chain: &'a Chain,
@@ -121,8 +134,9 @@ pub struct Job<'a> {
 
 /// Run `jobs` of flavor `f` through the cache, [`WORKERS`] at a time; a
 /// run that cannot finish is recorded with its reason and left out. Each
-/// job's cache key carries the [`fingerprint`] of its deck. The outcomes
-/// come back with their job's index.
+/// job's cache key carries the [`fingerprint`] of its deck and of its
+/// calibrated model text ([`run_key`], [`model_text`]). The outcomes come
+/// back with their job's index.
 pub fn run_jobs(
     tools: &Path,
     cache: &mut Cache,
@@ -136,7 +150,8 @@ pub fn run_jobs(
     for (i, j) in jobs.iter().enumerate() {
         let b = vf::bench(tools, cache, f, j.cond)?;
         let body = deck(j.chain, &b.setup.pair, &j.t, j.wiring.as_ref());
-        let key = format!("{} deck {:016x}", j.key, fingerprint(&body));
+        let model = model_text(b.tools())?;
+        let key = run_key(&j.key, &body, &model);
         keys.push(key.clone());
         if cache.error(&key).is_some() {
             continue;
@@ -267,5 +282,104 @@ mod tests {
             fingerprint("N0 a b d 0 nmos")
         );
         assert_eq!(fingerprint(""), 0xcbf2_9ce4_8422_2325);
+    }
+
+    #[test]
+    fn run_key_tracks_model_shift_card_osdi_and_cache_misses() {
+        use crate::bank_card_key::sample_tools;
+        use crate::calibration::{self, Shift};
+
+        let dir = std::env::temp_dir().join(format!(
+            "recant-chain-run-key-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        let base_card = ".model nmos_sram bsimcmg_va type=1\n+ toxg=1.80e-9\n+ dvtshift=0\n.model pmos_sram bsimcmg_va type=-1\n+ toxg=1.80e-9\n+ dvtshift=0\n";
+        let tt_card = calibration::apply(
+            base_card,
+            &[
+                Shift {
+                    model: "nmos_sram",
+                    dvtshift: 0.00028,
+                },
+                Shift {
+                    model: "pmos_sram",
+                    dvtshift: -0.00813,
+                },
+            ],
+        )
+        .expect("apply tt shift");
+        let ss_card = calibration::apply(
+            base_card,
+            &[
+                Shift {
+                    model: "nmos_sram",
+                    dvtshift: -0.01690,
+                },
+                Shift {
+                    model: "pmos_sram",
+                    dvtshift: -0.00483,
+                },
+            ],
+        )
+        .expect("apply ss shift");
+        let alt_card = ss_card.replace("toxg=1.80e-9", "toxg=1.85e-9");
+
+        let t_tt = sample_tools(&dir, "tt", &tt_card, b"osdi-a");
+        let t_tt_same = sample_tools(&dir, "tt_same", &tt_card, b"osdi-a");
+        let t_ss = sample_tools(&dir, "ss", &ss_card, b"osdi-a");
+        let t_alt = sample_tools(&dir, "alt", &alt_card, b"osdi-a");
+        let t_osdi = sample_tools(&dir, "osdi", &ss_card, b"osdi-b");
+
+        let m_tt = model_text(&t_tt).expect("tt model_text");
+        let m_tt_same = model_text(&t_tt_same).expect("tt_same model_text");
+        let m_ss = model_text(&t_ss).expect("ss model_text");
+        let m_alt = model_text(&t_alt).expect("alt model_text");
+        let m_osdi = model_text(&t_osdi).expect("osdi model_text");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let base = "prefix SRAM 0.50 100p p50 SS -40";
+        let body = "N0 a b c 0 nmos_sram";
+        let k_tt = run_key(base, body, &m_tt);
+        let k_tt_same = run_key(base, body, &m_tt_same);
+        let k_ss = run_key(base, body, &m_ss);
+        let k_alt = run_key(base, body, &m_alt);
+        let k_osdi = run_key(base, body, &m_osdi);
+        let k_body = run_key(base, "N0 a b d 0 nmos_sram", &m_ss);
+        let k_legacy = format!("{base} deck {:016x}", fingerprint(body));
+
+        assert_eq!(k_tt, k_tt_same);
+        assert_eq!(
+            k_tt,
+            format!(
+                "{base} deck {:016x} model {:016x}",
+                fingerprint(body),
+                fingerprint(&m_tt)
+            )
+        );
+        let deck_prefix = format!("{base} deck {:016x} model ", fingerprint(body));
+        assert!(k_ss.starts_with(&deck_prefix));
+        assert_ne!(k_tt, k_ss);
+        assert_ne!(k_ss, k_alt);
+        assert_ne!(k_ss, k_osdi);
+        assert_ne!(k_body, k_ss);
+        assert!(k_body.ends_with(&format!(" model {:016x}", fingerprint(&m_ss))));
+
+        let mut cache = Cache::open(None).expect("memory cache");
+        cache
+            .numbers(&k_legacy, || Ok(vec![0.0]))
+            .expect("store legacy entry");
+        cache
+            .numbers(&k_tt, || Ok(vec![1.0, 2.0]))
+            .expect("store tt entry");
+        cache.freeze();
+        assert_eq!(
+            cache.numbers(&k_tt, || Err("miss".into())).expect("tt hit"),
+            vec![1.0, 2.0]
+        );
+        assert!(cache.numbers(&k_ss, || Err("miss".into())).is_err());
     }
 }

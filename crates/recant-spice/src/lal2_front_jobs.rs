@@ -1,7 +1,7 @@
 //! The runs of issue #419's decks through the cache: a [`crate::lal2_chain`]
 //! run as #20's ([`crate::lal2_chain_jobs`]: its checks, its outcome, the
-//! deck's fingerprint in the key), and each unit's share of the energy the
-//! clocks deliver.
+//! deck and calibrated model fingerprints in the key), and each unit's share
+//! of the energy the clocks deliver.
 //!
 //! **Delivered per unit.** #20's outcome has the clocks' delivered energy
 //! only as a total over the sources. The front-end decks need it per block
@@ -18,11 +18,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 
 use crate::asap7::Flavor;
+use crate::bank_card_key::model_text;
 use crate::clocks::{self, TICKS, Timing};
 use crate::devices::Pair;
 use crate::energy::{self, Table};
 use crate::lal2_chain::{Built, Chain, Kind, Wave, Wiring, load_out};
-use crate::lal2_chain_jobs::{fingerprint, from_numbers, to_numbers};
+use crate::lal2_chain_jobs::{from_numbers, run_key, to_numbers};
 use crate::lal2_chain_run::{self as cr, Outcome, unit_names};
 use crate::ngspice;
 use crate::s2lal_cache::Cache;
@@ -34,7 +35,7 @@ use crate::vdd_flavor_runs::Log;
 /// One run to do.
 #[derive(Clone)]
 pub struct Job<'a> {
-    /// The cache key (the deck's fingerprint is appended).
+    /// The cache key base (the deck and calibrated model fingerprints are appended).
     pub key: String,
     /// The chain.
     pub chain: &'a Chain,
@@ -154,8 +155,10 @@ pub fn simulate(
 
 /// Run `jobs` through `cache`, `workers` at a time, at most `limit` that
 /// are not in the cache (a batch: the rest wait for the next call); a run
-/// that cannot finish is recorded with its reason and left out. The runs
-/// come back with their job's index.
+/// that cannot finish is recorded with its reason and left out. Each job's
+/// primary key and `{key} dlv` sidecar carry the deck and calibrated model
+/// fingerprints ([`run_key`], [`model_text`]). The runs come back with their
+/// job's index.
 pub fn run_jobs(
     tools: &Path,
     cache: &mut Cache,
@@ -170,7 +173,8 @@ pub fn run_jobs(
     for (i, j) in jobs.iter().enumerate() {
         let b = vf::bench(tools, cache, j.flavor, j.cond)?;
         let body = cr::deck(j.chain, &b.setup.pair, &j.t, Some(&j.wiring));
-        let key = format!("{} deck {:016x}", j.key, fingerprint(&body));
+        let model = model_text(b.tools())?;
+        let key = run_key(&j.key, &body, &model);
         keys.push(key.clone());
         if cache.error(&key).is_some() {
             continue;
@@ -294,5 +298,92 @@ mod tests {
         assert_eq!(clock_rails(&c)[8], "rd1");
         assert_eq!(units_with(&c, &["q"]), ["q_", "q_d"]);
         assert!(is_stage(&c, "q_") && !is_stage(&c, "a_"));
+    }
+
+    #[test]
+    fn front_keys_and_dlv_sidecar_track_model_changes() {
+        use crate::bank_card_key::sample_tools;
+        use crate::calibration::{self, Shift};
+
+        let dir = std::env::temp_dir().join(format!(
+            "recant-front-run-key-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        let base_card = ".model nmos_sram bsimcmg_va type=1\n+ toxg=1.80e-9\n+ dvtshift=0\n.model pmos_sram bsimcmg_va type=-1\n+ toxg=1.80e-9\n+ dvtshift=0\n";
+        let tt_card = calibration::apply(
+            base_card,
+            &[
+                Shift {
+                    model: "nmos_sram",
+                    dvtshift: 0.00028,
+                },
+                Shift {
+                    model: "pmos_sram",
+                    dvtshift: -0.00813,
+                },
+            ],
+        )
+        .expect("apply tt shift");
+        let ss_card = calibration::apply(
+            base_card,
+            &[
+                Shift {
+                    model: "nmos_sram",
+                    dvtshift: -0.01690,
+                },
+                Shift {
+                    model: "pmos_sram",
+                    dvtshift: -0.00483,
+                },
+            ],
+        )
+        .expect("apply ss shift");
+
+        let t_tt = sample_tools(&dir, "tt", &tt_card, b"osdi-a");
+        let t_ss = sample_tools(&dir, "ss", &ss_card, b"osdi-a");
+        let t_osdi = sample_tools(&dir, "osdi", &ss_card, b"osdi-b");
+        let m_tt = model_text(&t_tt).expect("tt model_text");
+        let m_ss = model_text(&t_ss).expect("ss model_text");
+        let m_osdi = model_text(&t_osdi).expect("osdi model_text");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let base = "front core SRAM 0.50 100p p50 SS -40 part0";
+        let body = "N0 a b c 0 nmos_sram";
+        let k_tt = run_key(base, body, &m_tt);
+        let k_ss = run_key(base, body, &m_ss);
+        let k_osdi = run_key(base, body, &m_osdi);
+        let dlv_tt = format!("{k_tt} dlv");
+        let dlv_ss = format!("{k_ss} dlv");
+        let dlv_osdi = format!("{k_osdi} dlv");
+
+        assert_ne!(k_tt, k_ss);
+        assert_ne!(k_ss, k_osdi);
+        assert_ne!(dlv_tt, dlv_ss);
+        assert_ne!(dlv_ss, dlv_osdi);
+
+        let mut cache = Cache::open(None).expect("memory cache");
+        cache
+            .numbers(&k_tt, || Ok(vec![1.0]))
+            .expect("store tt outcome");
+        cache
+            .numbers(&dlv_tt, || Ok(vec![2.0]))
+            .expect("store tt dlv");
+        cache.freeze();
+        assert_eq!(
+            cache.numbers(&k_tt, || Err("miss".into())).expect("tt hit"),
+            vec![1.0]
+        );
+        assert_eq!(
+            cache
+                .numbers(&dlv_tt, || Err("miss".into()))
+                .expect("tt dlv hit"),
+            vec![2.0]
+        );
+        assert!(cache.numbers(&k_ss, || Err("miss".into())).is_err());
+        assert!(cache.numbers(&dlv_ss, || Err("miss".into())).is_err());
     }
 }

@@ -137,10 +137,12 @@ or swaps two.
   (up to `synth::MAX_EXACT` changed slots, greedy above), on the backend's
   own estimate of each step (`cost::estimate`, which runs
   `recant_backend::select`). When no order exists, one swap first is
-  tried. A word map is written as shifted, masked copies, one per
-  diagonal (`emit::term`): a rotation by `k` is `(x << k) ^ (x >> (32 -
-  k))`, two PISA-T instructions (`SLLX`, `SRLX`) where the `|` form needs
-  five.
+  tried, up to `synth::MAX_SWAP` (16) changed slots: the swaps of all
+  pairs cost about t²/2 orders, so a wider region with no order is left
+  to the other methods. A word map is written as shifted, masked
+  copies, one per diagonal (`emit::term`): a rotation by `k` is
+  `(x << k) ^ (x >> (32 - k))`, two PISA-T instructions (`SLLX`,
+  `SRLX`) where the `|` form needs five.
 - **Patel–Markov–Hayes** (`synth::pmh`, word-aligned regions): the word
   matrix is synthesized into `x_t ^= x_c` steps (K. N. Patel,
   I. L. Markov, J. P. Hayes, "Optimal synthesis of linear reversible

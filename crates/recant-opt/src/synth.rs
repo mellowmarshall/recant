@@ -11,7 +11,8 @@
 //! rotation (the identity included): then `y_i = R z_i ⊕ Q(z_others) ⊕ c`.
 //! The order is chosen by exact dynamic programming over the sets `S` (up
 //! to [`MAX_EXACT`] slots; greedily above), on the estimate the caller
-//! gives. When no order works, one swap first is tried.
+//! gives. When no order works, one swap first is tried (up to
+//! [`MAX_SWAP`] changed slots).
 //!
 //! **Patel–Markov–Hayes** ([`pmh`]) for a word-aligned region (every
 //! 32 × 32 block of the map is 0 or the identity): the map is an `n × n`
@@ -76,6 +77,13 @@ pub type Estimate<'a> = &'a dyn Fn(&Step) -> u32;
 /// order is greedy.
 pub const MAX_EXACT: usize = 10;
 
+/// The most changed slots (16) for which one swap first is tried when
+/// no order is found. That fallback tries one swap of each pair of
+/// changed slots, about t²/2 orders for t changed slots; above the cap,
+/// by slots gives `None` at once, and the region keeps its other
+/// candidates or stays as it is.
+pub const MAX_SWAP: usize = 16;
+
 /// A cost: the estimate, then the number of steps.
 type Cost = (u32, u32);
 
@@ -90,13 +98,17 @@ fn unchanged(map: &Affine, i: usize) -> bool {
 }
 
 /// The steps by slots for `map` on `m` slots (module documentation), or
-/// `None` when neither an order nor one swap then an order is found.
+/// `None` when neither an order nor one swap then an order is found; the
+/// swap is not tried above [`MAX_SWAP`] changed slots.
 pub fn by_slots(map: &Affine, m: usize, est: Estimate) -> Option<Vec<Step>> {
     let direct = order(map, m, est);
     if direct.is_some() {
         return direct;
     }
     let changed: Vec<usize> = (0..m).filter(|i| !unchanged(map, *i)).collect();
+    if changed.len() > MAX_SWAP {
+        return None;
+    }
     let mut best: Option<(Cost, Vec<Step>)> = None;
     for (x, a) in changed.iter().enumerate() {
         for b in &changed[x + 1..] {

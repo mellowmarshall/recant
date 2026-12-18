@@ -16,4 +16,5 @@ mod sched;
 mod serial;
 mod shapes;
 mod shared;
+mod swap_cap;
 mod wide;

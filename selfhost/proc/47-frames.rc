@@ -52,7 +52,7 @@ procedure fnote
   fcp[nfc] ^= fpr;
   burn fpr;
   hxa[nfc] ^= hxm;
-  hxb[nfc] ^= mqw != 0 || modern;
+  hxb[nfc] ^= mqw != 0;
   from hxi == 0 do
     skip
   loop

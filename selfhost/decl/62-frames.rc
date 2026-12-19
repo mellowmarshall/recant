@@ -7,6 +7,9 @@ array hxa[CS_MAX]
 array hxc[CS_MAX]
 array hxb[CS_MAX]
 array hxf[NODE_MAX]
+array hcyc[NODE_MAX]
+array pwi[PAR_MAX]
+array arc[CS_MAX]
 
 hxn hxo hxm hxp hxbs hxnf hxmr hxi hxe hxr hxy hxt hxg hxk hxw hxu
 
@@ -20,4 +23,5 @@ array hvo[HV_MAX]
 array hva[HV_MAX]
 array hvb[HV_MAX]
 
-hvn hvc hvi hvj hvk hvx hvy hvz hvw hvh hvp hvq hvt hve hvg hvr
+hvn hvc hvi hvj hvk hvx hvy hvz hvw hvh hvp hvq hvt hve hvg hvr hvf hvu
+cm_i cm_n cm_c cm_d cm_o cm_o2 cm_ok cm_k cm_s1 cm_s2 cm_t1 cm_t2 cm_a1 cm_a2 cm_p1 cm_p2 cm_m cm_w cm_f cm_g cm_r

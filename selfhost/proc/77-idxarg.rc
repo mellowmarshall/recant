@@ -419,10 +419,12 @@ procedure ix_checks
     ix_call ^= ixc[ix_i];
     ix_h ^= nv[ix_call];
     ix_t ^= hvd[ix_h];
-    if ix_t != 0 then
+    ix_t2 ^= hcyc[ix_call];
+    if ix_t != 0 && ix_t2 != 0 then
       rt ^= nt[ix_zn];
       call refuse_at
-    fi ix_t != 0;
+    fi ix_t != 0 && ix_t2 != 0;
+    burn ix_t2;
     burn ix_t;
     burn ix_h;
     ix_an ^= ixan[ix_i];

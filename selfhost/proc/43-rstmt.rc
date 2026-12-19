@@ -68,9 +68,11 @@ procedure rsimple
     zrf ^= pcnt[zrq];
     burn zrq;
     sk11 ^= nsn[rnode];
-    if ropen != 0 || zrf != 0 || sk11 != 0 then
+    ix_t ^= ixn[rnode];
+    if ropen != 0 || zrf != 0 || sk11 != 0 || ix_t != 0 then
       call fnote
-    fi ropen != 0 || zrf != 0 || sk11 != 0;
+    fi ropen != 0 || zrf != 0 || sk11 != 0 || ix_t != 0;
+    burn ix_t;
     burn sk11;
     burn zrf;
     burn rv;

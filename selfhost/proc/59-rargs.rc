@@ -51,6 +51,7 @@ procedure rcnote
   burn lim;
   arl[narl] ^= vlz;
   arp[narl] ^= zc;
+  arc[narl] ^= rnode;
   narl += 1
 
 procedure rcleaf

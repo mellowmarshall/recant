@@ -7,4 +7,4 @@ components = ["clippy", "rustfmt"]
 # The lifter's IR targets, both listed so that rustup installs their `rust-std` on every host:
 # x86-64 (#528): every place that compiles IR for the readers names it (`recant_lift::llvm::RUSTC_TARGET`);
 # RV32IM (#511): `scripts/generate/all.sh` compiles the fixture crates for it (`recant-ir32`).
-targets = ["x86_64-unknown-linux-gnu", "riscv32im-unknown-none-elf"]
+targets = ["x86_64-unknown-linux-gnu", "riscv32im-unknown-none-elf", "thumbv7em-none-eabihf", "thumbv7em-none-eabi", "aarch64-unknown-linux-gnu"]

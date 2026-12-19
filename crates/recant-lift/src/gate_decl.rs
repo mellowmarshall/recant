@@ -1,28 +1,10 @@
-//! Declaration (`declare`) and attribute-group (`attributes #N`) productions
-//! and cross-line checks (#509, #583).
+//! Declaration (`declare`) production and cross-line checks for declarations
+//! and attribute groups (#509, #583).
 
 use crate::gate::{Cur, Gated, Production, matched};
+use crate::gate_decl_attr::{argmem_allows_write, panic_group_allows};
 use crate::lex::Tok;
 use crate::target::Target;
-
-const GROUP_WORDS: [&str; 16] = [
-    "cold",
-    "inlinehint",
-    "minsize",
-    "mustprogress",
-    "nocallback",
-    "nocreateundeforpoison",
-    "nofree",
-    "noinline",
-    "norecurse",
-    "noreturn",
-    "nosync",
-    "nounwind",
-    "nonlazybind",
-    "optsize",
-    "speculatable",
-    "willreturn",
-];
 
 /// A panic `declare` parameter (`crate::gate_module`).
 fn declared(c: &mut Cur) -> bool {
@@ -207,13 +189,21 @@ fn intrinsic_declare(c: &mut Cur) -> bool {
 }
 
 /// `declare ...` for an `@llvm.*` intrinsic, `@rust_eh_personality` (x86-64
-/// only), or a panic callee (`dso_local` on RV32IM, #511, #583).
+/// only), or a panic callee (`dso_local` on RV32IM and Thumbv7em, #511, #583, #2249).
 pub(crate) fn declare(c: &mut Cur) -> bool {
     let group = |c: &mut Cur| c.next(|t| matches!(t, Tok::Group(_)));
+    let allow_personality = match c.target {
+        Target::X86_64 => true,
+        Target::Riscv32 | Target::Thumbv7em => false,
+    };
+    let require_dso_local = match c.target {
+        Target::X86_64 => false,
+        Target::Riscv32 | Target::Thumbv7em => true,
+    };
     c.w("declare")
         && (c.attempt(intrinsic_declare)
             || c.attempt(|c| {
-                c.target == Target::X86_64
+                allow_personality
                     && (c.attempt(|c| {
                         c.w("i32")
                             && c.global_is("rust_eh_personality")
@@ -244,7 +234,7 @@ pub(crate) fn declare(c: &mut Cur) -> bool {
                     && group(c)
             })
             || {
-                let params = (c.target != Target::Riscv32 || c.w("dso_local"))
+                let params = (!require_dso_local || c.w("dso_local"))
                     && c.w("void")
                     && c.next(|t| {
                         matches!(t, Tok::Global(n) if !n.starts_with("llvm.") && n != "rust_eh_personality")
@@ -259,99 +249,6 @@ pub(crate) fn declare(c: &mut Cur) -> bool {
                     });
                 params && c.w("unnamed_addr") && group(c)
             })
-}
-
-fn memory_clause(c: &mut Cur) -> bool {
-    let any_mode = |c: &mut Cur| {
-        ["none", "read", "write", "readwrite"]
-            .iter()
-            .any(|m| c.w(m))
-    };
-    if !(c.w("memory") && c.p('(')) {
-        return false;
-    }
-    if c.attempt(|c| c.w("none") && c.p(')')) {
-        return true;
-    }
-    let mut any = ["read", "write", "readwrite"].iter().any(|m| c.w(m));
-    for loc in ["argmem", "inaccessiblemem", "target_mem"] {
-        if c.attempt(|c| (!any || c.p(',')) && c.w(loc) && c.p(':') && any_mode(c)) {
-            any = true;
-        }
-    }
-    any && c.p(')')
-}
-
-fn group_strings(target: Target) -> [(&'static str, &'static str); 2] {
-    match target {
-        Target::X86_64 => [("probe-stack", "inline-asm"), ("target-cpu", "x86-64")],
-        Target::Riscv32 => [
-            ("target-cpu", "generic-rv32"),
-            ("target-features", "+m,+zmmul,+forced-atomics"),
-        ],
-    }
-}
-
-/// `attributes #N = { <non-empty ordered attributes> }` (#583).
-pub(crate) fn attributes(c: &mut Cur) -> bool {
-    let head = c.w("attributes") && c.next(|t| matches!(t, Tok::Group(_))) && c.p('=') && c.p('{');
-    if !head {
-        return false;
-    }
-    let mark = c.i;
-    for w in GROUP_WORDS {
-        if w == "nonlazybind" && c.target != Target::X86_64 {
-            continue;
-        }
-        c.opt(w);
-    }
-    c.attempt(memory_clause);
-    if c.target == Target::X86_64 {
-        c.opt("uwtable");
-    }
-    for (k, v) in group_strings(c.target) {
-        c.attempt(|c| {
-            c.next(|t| matches!(t, Tok::Str(s) if s == k))
-                && c.p('=')
-                && c.next(|t| matches!(t, Tok::Str(s) if s == v))
-        });
-    }
-    c.i > mark && c.p('}')
-}
-
-fn panic_word(w: &str, target: Target) -> bool {
-    matches!(w, "cold" | "minsize" | "noinline" | "noreturn" | "optsize")
-        || (target == Target::X86_64 && matches!(w, "nonlazybind" | "uwtable"))
-        || (target == Target::Riscv32 && w == "nounwind")
-}
-
-fn panic_group_allows(toks: &[Tok], target: Target) -> bool {
-    toks[4..toks.len() - 1].iter().all(|t| match t {
-        Tok::Word(w) => panic_word(w, target),
-        _ => true,
-    })
-}
-
-fn argmem_allows_write(toks: &[Tok]) -> bool {
-    let Some(mi) = toks
-        .iter()
-        .position(|t| matches!(t, Tok::Word(w) if w == "memory"))
-    else {
-        return true;
-    };
-    let rest = &toks[mi + 2..];
-    let end = rest
-        .iter()
-        .position(|t| *t == Tok::Punct(')'))
-        .unwrap_or(rest.len());
-    let inner = &rest[..end];
-    if let Some(aj) = inner
-        .iter()
-        .position(|t| matches!(t, Tok::Word(w) if w == "argmem"))
-    {
-        return matches!(inner.get(aj + 2), Some(Tok::Word(m)) if m == "write" || m == "readwrite");
-    }
-    matches!(inner.first(), Some(Tok::Word(m)) if m == "write" || m == "readwrite")
 }
 
 /// Check the declaration and attribute group of each intrinsic the panic

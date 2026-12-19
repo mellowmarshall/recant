@@ -48,7 +48,9 @@ fn define(s: &str, target: Target) -> bool {
             "define void @ ( ",
             " ) unnamed_addr # personality ptr @rust_eh_personality !guid !N {",
         ),
-        Target::Riscv32 => ("define dso_local void @ ( ", " ) unnamed_addr # !guid !N {"),
+        Target::Riscv32 | Target::Thumbv7em => {
+            ("define dso_local void @ ( ", " ) unnamed_addr # !guid !N {")
+        }
     };
     let Some(mid) = s.strip_prefix(head).and_then(|m| m.strip_suffix(frame)) else {
         return false;

@@ -217,8 +217,11 @@ fn define(target: Target, w: &[&str]) -> String {
     let mut words = &head[..open];
     if words.starts_with(&["internal", "fastcc"]) {
         words = &words[2..];
-    } else if target == Target::Riscv32 && words.first() == Some(&"dso_local") {
-        // RV32IM's `dso_local` (#511)
+    } else if match target {
+        Target::X86_64 => false,
+        Target::Riscv32 | Target::Thumbv7em => true,
+    } && words.first() == Some(&"dso_local")
+    {
         words = &words[1..];
     }
     while let Some((&first, rest)) = words.split_first() {
@@ -321,7 +324,14 @@ fn param(p: &[&str], target: Target) -> Option<String> {
         k += match attrs[k] {
             "noundef" => 1,
             "zeroext" if ty == "i1" => 1,
-            "zeroext" | "signext" if target == Target::Riscv32 && matches!(ty, "i8" | "i16") => 1,
+            "zeroext" | "signext"
+                if match target {
+                    Target::X86_64 | Target::Thumbv7em => false,
+                    Target::Riscv32 => true,
+                } && matches!(ty, "i8" | "i16") =>
+            {
+                1
+            }
             "range" => 1 + span(&attrs[k + 1..]),
             other => return Some(format!("an `{ty}` parameter with `{other}`")),
         };

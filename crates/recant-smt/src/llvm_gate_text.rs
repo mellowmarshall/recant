@@ -365,8 +365,16 @@ fn check(ir: &str) -> Result<Target, String> {
     };
     match triples.as_slice() {
         [] => Ok(target),
-        [(_, s)] if unquoted(s).as_deref() == Some(target.triple()) => Ok(target),
-        [(n, _)] => Err(format!("line {n}: {TRIPLE}: not `{}`", target.triple())),
+        [(_, s)] if unquoted(s).is_some_and(|u| target.triples().contains(&u.as_str())) => {
+            Ok(target)
+        }
+        [(n, _)] => {
+            let want = match target.triples() {
+                [one] => format!("`{one}`"),
+                many => format!("one of {}", many.join(", ")),
+            };
+            Err(format!("line {n}: {TRIPLE}: not {want}"))
+        }
         _ => Err(format!("line 0: {TRIPLE}: {} lines", triples.len())),
     }
 }

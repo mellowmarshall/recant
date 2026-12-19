@@ -129,7 +129,11 @@ pub(crate) fn declare(t: &[&str], target: Target) -> bool {
         if let Some(rest) = intrinsic_after_declare(after_kw, target) {
             return Some(rest);
         }
-        if target == Target::X86_64
+        let allow_personality = match target {
+            Target::X86_64 => true,
+            Target::Riscv32 | Target::Thumbv7em => false,
+        };
+        if allow_personality
             && let Some(pt) = lit(after_kw, "i32 @rust_eh_personality ( ... ) unnamed_addr")
                 .or_else(|| {
                     lit(
@@ -142,7 +146,7 @@ pub(crate) fn declare(t: &[&str], target: Target) -> bool {
         }
         let after_loc = match target {
             Target::X86_64 => after_kw,
-            Target::Riscv32 => lit(after_kw, "dso_local")?,
+            Target::Riscv32 | Target::Thumbv7em => lit(after_kw, "dso_local")?,
         };
         let vt = lit(after_loc, "void")?;
         let mut pt = lit(

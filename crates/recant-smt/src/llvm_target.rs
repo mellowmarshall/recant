@@ -1,13 +1,13 @@
-//! The checker's targets (#511), written apart from the lifter's
+//! The checker's targets (#511, #1129), written apart from the lifter's
 //! (`recant_lift::target`). Trusted code. A module is of exactly one
 //! target: the one whose data layout string is its one `target
 //! datalayout` line (`crate::llvm_gate_text`); a `target triple` line,
-//! when there is one, must be that target's. From the target, never from
-//! an assumption, the reading takes the type of a `usize` (a slice's
+//! when there is one, must be one of that target's. From the target, never
+//! from an assumption, the reading takes the type of a `usize` (a slice's
 //! length, a panic's index), of a `getelementptr` index and of a copy's
-//! length, and the copy intrinsic's name. Both targets are little-endian:
+//! length, and the copy intrinsic's name. All targets are little-endian:
 //! each layout's first spec is `e` (the test below), so a table's bytes
-//! make its words the same way on both (`crate::llvm_table`).
+//! make its words the same way on each (`crate::llvm_table`).
 
 /// The targets whose rustc output the checker reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,17 +17,32 @@ pub enum Target {
     /// `riscv32im-unknown-none-elf`, LLVM triple `riscv32` (32-bit
     /// pointers).
     Riscv32,
+    /// `thumbv7em-none-eabihf` / `thumbv7em-none-eabi` (32-bit pointers,
+    /// shared data layout, #2249).
+    Thumbv7em,
 }
 
-/// Each target's data layout and triple, as rustc 1.99.1 (LLVM 23.1.1)
+/// Each target's data layout and triples, as rustc 1.100.0 (LLVM 23.1.5)
 /// writes them.
-const TARGETS: [(Target, &str, &str); 2] = [
+const TARGETS: [(Target, &str, &[&str]); 3] = [
     (
         Target::X86_64,
         "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128",
-        "x86_64-unknown-linux-gnu",
+        &["x86_64-unknown-linux-gnu"],
     ),
-    (Target::Riscv32, "e-m:e-p:32:32-i64:64-n32-S128", "riscv32"),
+    (
+        Target::Riscv32,
+        "e-m:e-p:32:32-i64:64-n32-S128",
+        &["riscv32"],
+    ),
+    (
+        Target::Thumbv7em,
+        "e-m:e-p:32:32-Fi8-i64:64-v128:64:128-a:0:32-n32-S64",
+        &[
+            "thumbv7em-unknown-none-eabihf",
+            "thumbv7em-unknown-none-eabi",
+        ],
+    ),
 ];
 
 impl Target {
@@ -41,9 +56,14 @@ impl Target {
         TARGETS.iter().find(|x| x.0 == self).map_or("", |x| x.1)
     }
 
-    /// The triple.
+    /// All accepted triple strings for this target's data layout.
+    pub fn triples(self) -> &'static [&'static str] {
+        TARGETS.iter().find(|x| x.0 == self).map_or(&[], |x| x.2)
+    }
+
+    /// The primary triple string.
     pub fn triple(self) -> &'static str {
-        TARGETS.iter().find(|x| x.0 == self).map_or("", |x| x.2)
+        self.triples().first().copied().unwrap_or("")
     }
 
     /// The pointer's width in bits: the width of a `usize`, a
@@ -51,7 +71,7 @@ impl Target {
     pub fn bits(self) -> u32 {
         match self {
             Target::X86_64 => 64,
-            Target::Riscv32 => 32,
+            Target::Riscv32 | Target::Thumbv7em => 32,
         }
     }
 
@@ -89,9 +109,10 @@ mod tests {
 
     #[test]
     fn both_targets_are_little_endian_and_read_back() {
-        for (t, layout, _) in TARGETS {
+        for (t, layout, triples) in TARGETS {
             assert!(layout.starts_with("e-"), "{t:?} is not little-endian");
             assert_eq!(Target::of(layout), Some(t));
+            assert_eq!(t.triples(), triples);
         }
         assert_eq!(Target::of("E-m:e-p:32:32-i64:64-n32-S128"), None);
     }

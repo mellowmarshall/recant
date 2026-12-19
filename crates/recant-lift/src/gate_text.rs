@@ -402,8 +402,14 @@ fn text(ir: &str) -> Result<Target, (usize, String)> {
     };
     match triples.as_slice() {
         [] => Ok(target),
-        [(_, s)] if matches_quoted(*s, target.triple()) => Ok(target),
-        [(n, _)] => Err((*n, format!("{TRIPLE}: not `{}`", target.triple()))),
+        [(_, s)] if target.triples().iter().any(|tr| matches_quoted(*s, tr)) => Ok(target),
+        [(n, _)] => {
+            let want = match target.triples() {
+                [one] => format!("`{one}`"),
+                many => format!("one of {}", many.join(", ")),
+            };
+            Err((*n, format!("{TRIPLE}: not {want}")))
+        }
         _ => Err((0, format!("{TRIPLE}: {} lines", triples.len()))),
     }
 }

@@ -1,30 +1,32 @@
 //! The bit-level expansion of R-MIR word updates into a [`Graph`]: a
-//! straight-line procedure (one block, `begin … end`) of updates and swaps.
+//! straight-line procedure (one block, `begin … end`) of updates, swaps, and
+//! acyclic procedure calls (`call` / `uncall`).
 //!
 //! - `x ^= e`: one XOR per bit.
-//! - `x += e`: a ripple-carry adder, bit `i`: `p = x_i ⊕ e_i`,
-//!   `s_i = p ⊕ c_i`, `c_{i+1} = p ? c_i : x_i` (when `p` is 0, `x_i = e_i`
-//!   is the carry); bit 0 takes `c_1 = x_0 ∧ e_0`, and the carry out of the
-//!   top bit is not built (words wrap).
-//! - `x -= e`: `x + ¬e + 1` on the same adder (the complement is free; bit
-//!   0 takes `c_1 = x_0 ∨ ¬e_0`).
+//! - `x += e`: a ripple-carry adder for `width <= 4` and a Kogge-Stone
+//!   parallel-prefix adder for `width > 4` ([`crate::prefix::add`]); the carry
+//!   out of the top bit is not built (words wrap).
+//! - `x -= e`: `x + ¬e + 1` on the same adder (the complement is free).
 //! - `x rotl= k`, `x rotr= k` with a literal `k`, and `e << k`, `e >> k`:
 //!   wiring, no gates.
-//! - Expressions: literals (constant bits, folded), values, `+ - ^ & |`
-//!   and constant shifts.
+//! - Expressions: literals (constant bits, folded), values, `+ - ^ & |`,
+//!   logical `!` (`a == 0`), `==`, unsigned `<`, and constant shifts.
 //!
-//! **Width.** The netlist computes the low `width` bits of every word.
-//! For `+ - ^ & |` and `<<` these are exactly the low bits of R-MIR's
-//! 32-bit results; a rotation or a right shift moves high bits down, so it
-//! needs `width` = 32 ([`expand`] refuses it otherwise), but for a right
-//! shift of a word whose bits from `width` up are 0 (`narrow`: an AND
-//! with a literal below `2^width`, as `(x & 15) >> 3` at 4 bits, #1086).
+//! **Width.** The netlist computes the low `width` bits of every word
+//! (`1..=32`). For `+ - ^ & |` and `<<` these are exactly the low bits of
+//! R-MIR's 32-bit results; a rotation, right shift, `!`, `==`, or `<` inspects
+//! high bits, so it needs `width` = 32 ([`expand_with`] refuses it otherwise),
+//! except when its operand(s) satisfy `narrow` (every bit from `width` up is 0
+//! in R-MIR, e.g. a literal `< 2^width`, an AND with one, a right shift of
+//! one, or a Boolean `!`/`==`/`<` result).
 
 use std::collections::HashMap;
 
-use recant_mir::ir::{BinOp, Expr, Instr, Link, Proc, ShiftOp, UpdateOp, Value};
+use recant_mir::invert;
+use recant_mir::ir::{BinOp, Dir, Expr, Instr, Link, Proc, ShiftOp, UpdateOp, Value};
 
 use crate::gates::{Bit, Graph};
+use crate::prefix;
 
 /// A word: its low bits, bit 0 first.
 pub type Word = Vec<Bit>;
@@ -58,12 +60,14 @@ pub fn rotl(x: &[Bit], k: usize) -> Word {
 }
 
 /// Whether every bit of `e` from `width` up is 0 in R-MIR: a literal
-/// below `2^width`, an AND with such a word, or its right shift.
+/// below `2^width`, an AND with such a word, its right shift, or a 1-bit
+/// Boolean (`!`, `==`, `<`) result.
 fn narrow(e: &Expr, width: usize) -> bool {
     match e {
         Expr::Lit(v) => width >= 32 || v >> width == 0,
         Expr::Bin(BinOp::And, a, b) => narrow(a, width) || narrow(b, width),
         Expr::Shift(ShiftOp::Right, a, _) => narrow(a, width),
+        Expr::Not(_) | Expr::Bin(BinOp::Eq | BinOp::Lt, _, _) => width >= 1,
         _ => false,
     }
 }
@@ -82,6 +86,8 @@ fn shift(x: &[Bit], op: ShiftOp, k: u32) -> Word {
 
 struct Expand<'a> {
     g: &'a mut Graph,
+    procs: &'a [Proc],
+    stack: &'a mut Vec<usize>,
     width: usize,
     words: HashMap<Value, Word>,
 }
@@ -91,7 +97,7 @@ impl Expand<'_> {
         if self.width == 32 {
             Ok(())
         } else {
-            Err(format!("{what} moves high bits down: it needs width 32"))
+            Err(format!("{what} inspects high bits: it needs width 32"))
         }
     }
 
@@ -101,21 +107,32 @@ impl Expand<'_> {
                 .map(|i| Bit::Const(v >> i & 1 == 1))
                 .collect(),
             Expr::Val(v) => self.words.get(v).ok_or(format!("{v:?} not live"))?.clone(),
-            Expr::Bin(op, a, b) => {
-                let (a, b) = (self.expr(a)?, self.expr(b)?);
+            Expr::Bin(op, a_expr, b_expr) => {
+                if matches!(op, BinOp::Eq | BinOp::Lt)
+                    && !(narrow(a_expr, self.width) && narrow(b_expr, self.width))
+                {
+                    let what = match op {
+                        BinOp::Eq => "equality",
+                        _ => "unsigned less-than",
+                    };
+                    self.full(what)?;
+                }
+                let (a, b) = (self.expr(a_expr)?, self.expr(b_expr)?);
                 let g = &mut *self.g;
                 let each = |g: &mut Graph, f: fn(&mut Graph, Bit, Bit) -> Bit| -> Word {
                     a.iter().zip(&b).map(|(x, y)| f(g, *x, *y)).collect()
                 };
                 match op {
-                    BinOp::Add => ripple(g, &a, &b, false),
-                    BinOp::Sub => ripple(g, &a, &b.iter().map(|x| !*x).collect::<Word>(), true),
+                    BinOp::Add => prefix::add(g, &a, &b, false),
+                    BinOp::Sub => {
+                        prefix::add(g, &a, &b.iter().map(|x| !*x).collect::<Word>(), true)
+                    }
                     BinOp::Xor => each(g, Graph::xor),
                     BinOp::And => each(g, Graph::and),
                     BinOp::Or => each(g, Graph::or),
-                    BinOp::Eq
-                    | BinOp::Lt
-                    | BinOp::Mul
+                    BinOp::Eq => prefix::equal(g, &a, &b),
+                    BinOp::Lt => prefix::less_than(g, &a, &b),
+                    BinOp::Mul
                     | BinOp::Shl
                     | BinOp::Shr
                     | BinOp::Sar
@@ -133,7 +150,13 @@ impl Expand<'_> {
                 }
                 shift(&self.expr(a)?, *op, *k)
             }
-            Expr::Not(_) => return Err("logical not is not expanded".into()),
+            Expr::Not(a) => {
+                if !narrow(a, self.width) {
+                    self.full("logical not")?;
+                }
+                let bits = self.expr(a)?;
+                prefix::is_zero(self.g, &bits)
+            }
             Expr::Wide(..) => return Err("a 64-bit lane operation is not expanded".into()),
         })
     }
@@ -146,10 +169,10 @@ impl Expand<'_> {
                     UpdateOp::Add | UpdateOp::Sub | UpdateOp::Xor => {
                         let k = self.expr(e)?;
                         match op {
-                            UpdateOp::Add => ripple(self.g, &h, &k, false),
+                            UpdateOp::Add => prefix::add(self.g, &h, &k, false),
                             UpdateOp::Sub => {
                                 let nk: Word = k.iter().map(|x| !*x).collect();
-                                ripple(self.g, &h, &nk, true)
+                                prefix::add(self.g, &h, &nk, true)
                             }
                             _ => h.iter().zip(&k).map(|(x, y)| self.g.xor(*x, *y)).collect(),
                         }
@@ -171,7 +194,54 @@ impl Expand<'_> {
                 self.words.insert(dst.0, b);
                 self.words.insert(dst.1, a);
             }
-            Instr::Call { .. } => return Err("calls are not expanded".into()),
+            Instr::Call {
+                dir,
+                proc,
+                args,
+                results,
+            } => {
+                let callee = self
+                    .procs
+                    .get(*proc)
+                    .ok_or_else(|| format!("unknown procedure index {proc}"))?;
+                if self.stack.contains(proc) {
+                    return Err(format!(
+                        "recursive call to `{}` is not expanded",
+                        callee.name
+                    ));
+                }
+                let mut arg_words = Vec::with_capacity(args.len());
+                for v in args.iter() {
+                    let w = self
+                        .words
+                        .remove(&v)
+                        .ok_or_else(|| format!("{v:?} not live at call to `{}`", callee.name))?;
+                    arg_words.push(w);
+                }
+                self.stack.push(*proc);
+                let out = match dir {
+                    Dir::Forward => expand_inner(
+                        self.g, callee, self.procs, self.stack, self.width, arg_words,
+                    ),
+                    Dir::Backward => {
+                        let inv = invert::proc(callee);
+                        expand_inner(self.g, &inv, self.procs, self.stack, self.width, arg_words)
+                    }
+                };
+                self.stack.pop();
+                let out = out?;
+                if out.len() != results.len() {
+                    return Err(format!(
+                        "{}: {} results for {} values",
+                        callee.name,
+                        out.len(),
+                        results.len()
+                    ));
+                }
+                for (dst, w) in results.iter().zip(out) {
+                    self.words.insert(dst, w);
+                }
+            }
             Instr::Mem { .. } => return Err("memory accesses are not expanded".into()),
             Instr::Flag { .. } => return Err("park flags are not expanded".into()),
         }
@@ -179,14 +249,17 @@ impl Expand<'_> {
     }
 }
 
-/// Expand `p` (one block, `begin(…) … end(…)`) at `width` bits on the
-/// words `start` (one per store variable); the words at its end.
-pub fn expand(
+fn expand_inner(
     g: &mut Graph,
     p: &Proc,
+    procs: &[Proc],
+    stack: &mut Vec<usize>,
     width: usize,
     start: Vec<Word>,
 ) -> Result<Vec<Word>, String> {
+    if width == 0 || width > 32 {
+        return Err(format!("width {width} is out of range 1..=32"));
+    }
     let [b] = p.blocks.as_slice() else {
         return Err(format!("{}: {} blocks, not one", p.name, p.blocks.len()));
     };
@@ -203,6 +276,8 @@ pub fn expand(
     }
     let mut x = Expand {
         g,
+        procs,
+        stack,
         width,
         words: head.iter().zip(start).collect(),
     };
@@ -216,6 +291,31 @@ pub fn expand(
                 .ok_or(format!("{v:?} not live at the end"))
         })
         .collect()
+}
+
+/// Expand `p` (one block, `begin(…) … end(…)`) at `width` bits on the
+/// words `start` (one per store variable) with no procedure table; the words
+/// at its end.
+pub fn expand(
+    g: &mut Graph,
+    p: &Proc,
+    width: usize,
+    start: Vec<Word>,
+) -> Result<Vec<Word>, String> {
+    expand_with(g, p, &[], width, start)
+}
+
+/// Expand `p` at `width` bits (`1..=32`) on `start`, resolving acyclic
+/// `call` and `uncall` instructions against `procs`.
+pub fn expand_with(
+    g: &mut Graph,
+    p: &Proc,
+    procs: &[Proc],
+    width: usize,
+    start: Vec<Word>,
+) -> Result<Vec<Word>, String> {
+    let mut stack = Vec::new();
+    expand_inner(g, p, procs, &mut stack, width, start)
 }
 
 #[cfg(test)]

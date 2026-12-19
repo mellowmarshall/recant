@@ -23,6 +23,8 @@
 //! A signal of level `k` carries wave −2 at `t = 0` when `k > 10`, which a
 //! chain cannot state, so the deepest level is at most [`MAX_DEPTH`].
 
+use std::collections::{HashMap, HashSet};
+
 use recant_spice::clocks::TICKS;
 use recant_spice::lal2_chain::{Chain, Kind, Load, Op, Signal};
 
@@ -109,22 +111,21 @@ pub fn schedule(net: &Netlist) -> Schedule {
     let nodes = &net.graph.nodes;
     let live = net.graph.live(&net.outputs());
     let mut level = vec![0isize; nodes.len()];
+    let mut first: Vec<Option<isize>> = vec![None; nodes.len()];
     let mut last: Vec<Option<isize>> = vec![None; nodes.len()];
     for n in (0..nodes.len()).filter(|&n| live[n]) {
         if let Gate::Op { .. } = nodes[n].gate {
-            level[n] = 1 + reads(net, n).iter().map(|&i| level[i]).max().unwrap_or(0);
-            for i in reads(net, n) {
+            let rs = reads(net, n);
+            level[n] = 1 + rs.iter().map(|&i| level[i]).max().unwrap_or(0);
+            for i in rs {
+                first[i] = Some(first[i].map_or(level[n], |f| f.min(level[n])));
                 last[i] = Some(last[i].map_or(level[n], |m| m.max(level[n])));
             }
         }
     }
     for n in (0..nodes.len()).filter(|&n| live[n]) {
         if let Gate::Input { .. } = nodes[n].gate {
-            let first = (0..nodes.len())
-                .filter(|&r| live[r] && reads(net, r).contains(&n))
-                .map(|r| level[r])
-                .min();
-            level[n] = first.map_or(0, |f| f - 1);
+            level[n] = first[n].map_or(0, |f| f - 1);
         }
     }
     Schedule { live, level, last }
@@ -149,25 +150,23 @@ pub fn halves(net: &Netlist, s: &Schedule) -> Vec<(String, Half)> {
 
 /// The signals of the gate outputs among `bits` (each node once).
 pub fn output_names(net: &Netlist, s: &Schedule, bits: &[Bit]) -> Vec<String> {
+    let mut seen = HashSet::new();
     let mut v: Vec<String> = Vec::new();
     for b in bits {
         if let Bit::Node { id, .. } = *b
             && matches!(net.graph.nodes[id].gate, Gate::Op { .. })
+            && seen.insert(id)
         {
-            let x = name(net, s, id, s.level[id]);
-            if !v.contains(&x) {
-                v.push(x);
-            }
+            v.push(name(net, s, id, s.level[id]));
         }
     }
     v
 }
 
-/// The chain of `net` over the waves `waves` (one store each, wave −1
-/// first), every output loaded.
-pub fn chain(net: &Netlist, s: &Schedule, waves: &[Vec<u32>]) -> Chain {
-    let vals: Vec<Vec<bool>> = waves.iter().map(|x| net.values(x)).collect();
-    let values = |n: usize| -> Vec<Option<bool>> { vals.iter().map(|v| Some(v[n])).collect() };
+fn build_chain(net: &Netlist, s: &Schedule, waves: Option<&[Vec<u32>]>) -> Chain {
+    let vals: Vec<Vec<bool>> = waves
+        .map(|ws| ws.iter().map(|x| net.values(x)).collect())
+        .unwrap_or_default();
     let mut signals = Vec::new();
     for n in (0..net.graph.nodes.len()).filter(|&n| s.live[n]) {
         let l = s.level[n];
@@ -185,7 +184,7 @@ pub fn chain(net: &Netlist, s: &Schedule, waves: &[Vec<u32>]) -> Chain {
                 name: name(net, s, n, j),
                 level: j,
                 kind,
-                values: values(n),
+                values: vals.iter().map(|v| Some(v[n])).collect(),
             });
         };
         push(l, kind);
@@ -204,13 +203,11 @@ pub fn chain(net: &Netlist, s: &Schedule, waves: &[Vec<u32>]) -> Chain {
         }
     }
     signals.sort_by_key(|x| x.level);
+    let levels: HashMap<&str, isize> = signals.iter().map(|x| (x.name.as_str(), x.level)).collect();
     let loads = output_names(net, s, &net.outputs())
         .into_iter()
         .map(|from| {
-            let lv = signals
-                .iter()
-                .find(|x| x.name == from)
-                .map_or(0, |x| x.level);
+            let lv = levels.get(from.as_str()).copied().unwrap_or(0);
             Load {
                 from,
                 ph: (lv + 1).rem_euclid(TICKS as isize) as usize,
@@ -221,11 +218,23 @@ pub fn chain(net: &Netlist, s: &Schedule, waves: &[Vec<u32>]) -> Chain {
         signals,
         loads,
         extras: Vec::new(),
-        cycles: waves.len() - 1,
+        cycles: waves.map_or(0, |w| w.len().saturating_sub(1)),
         domain: String::new(),
         balanced: false,
         symtree: false,
     }
+}
+
+/// The chain of `net` over the waves `waves` (one store each, wave −1
+/// first), every output loaded.
+pub fn chain(net: &Netlist, s: &Schedule, waves: &[Vec<u32>]) -> Chain {
+    build_chain(net, s, Some(waves))
+}
+
+/// The wave-free structural chain of `net` at arbitrary depth (no SPICE wave
+/// evaluation and no [`MAX_DEPTH`] cap).
+pub fn structural_chain(net: &Netlist, s: &Schedule) -> Chain {
+    build_chain(net, s, None)
 }
 
 #[cfg(test)]

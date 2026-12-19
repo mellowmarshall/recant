@@ -75,7 +75,7 @@ procedure marrtype
   burn mlb2
 
 procedure mtype
-  mtq ^= (mk >= T_BOOL && mk < T_BOOL + 9) + 2 * (mk == T_LB) + 3 * (mk == T_STRUCT) + 4 * (mk == C_NAME);
+  mtq ^= (mk >= T_BOOL && mk < T_BOOL + 9) + 2 * (mk == T_LB) + 3 * (mk == T_STRUCT) + 4 * (mk == C_NAME) + 5 * (jk_mf != 0 && mk == T_LP);
   if mtq == 0 then
     call mfail
   fi mtq == 0;
@@ -98,6 +98,10 @@ procedure mtype
     call mcopy;
     call mputname
   fi mtq == 4;
+  if mtq == 5 then
+    call jq_m_tup_ty;
+    call mputname
+  fi mtq == 5;
   burn mtq
 
 procedure mtyped
@@ -163,7 +167,9 @@ procedure mfield
     call mfail
   fi mfq == 0;
   if mfq == 1 then
-    call mtyped
+    jk_mf ^= 1;
+    call mtyped;
+    jk_mf ^= 1
   fi mfq == 1;
   if mfq == 2 then
     call mcopy

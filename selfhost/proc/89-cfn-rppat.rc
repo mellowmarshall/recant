@@ -1,0 +1,333 @@
+procedure jq_pat_attach
+  if jqf == 0 then
+    jq_pr ^= sn
+  else
+    jqs ^= jsa[jqf - 1];
+    jqt ^= jsb[jqf - 1];
+    jqu ^= jsc[jqf - 1];
+    if jqt == 1 then
+      if jqu == 0 then
+        na[jqs] ^= sn
+      else
+        nx[jqu] ^= sn
+      fi jqu == 0;
+      jsc[jqf - 1] ^= jqu ^ sn;
+      jse[jqf - 1] += 1
+    else
+      na[jqu] ^= sn;
+      if jqt == 3 then
+        jsb[jqf - 1] ^= 3 ^ 2
+      fi jqt == 3
+    fi jqt == 1;
+    burn jqu;
+    burn jqt;
+    burn jqs
+  fi jqf == 0
+
+procedure jq_parse_pat
+  from jqg == 0 do
+    jqg += 1;
+    if jqf == 0 then
+      jqr ^= 1
+    else
+      jqs ^= jsd[jqf - 1];
+      jqr ^= jqs == 0;
+      burn jqs
+    fi jqf == 0;
+    if jqr then
+      call jq_pat_item
+    else
+      call jq_pat_after
+    fi jqr;
+    burn jqr
+  loop
+    skip
+  until jqf == 0;
+  burn jqg;
+  nb[osn] ^= jq_pr;
+  burn jq_pr
+
+procedure jq_pat_item
+  if jqf != 0 then
+    jqs ^= jsb[jqf - 1];
+    jqw ^= jqs == 2;
+    burn jqs
+  fi jqf != 0;
+  if jqw then
+    burn jqw;
+    call jq_pat_rfield;
+    jqw ^= 1
+  else
+    jqa ^= (cur == T_LP) + 2 * (cur == T_MUT) + 3 * (cur == C_NAME);
+    if jqa == 0 then
+      call refuse
+    fi jqa == 0;
+    if jqa == 1 then
+      lim ^= jqf + 1 >= MAX_DEPTH;
+      if lim then
+        call refuse
+      fi lim;
+      burn lim;
+      call new_node;
+      nk[sn] ^= F_PTUP;
+      nt[sn] ^= pp;
+      call jq_pat_attach;
+      jsa[jqf] ^= sn;
+      jsb[jqf] ^= 1;
+      jsc[jqf] ^= 0;
+      jsd[jqf] ^= 0;
+      jse[jqf] ^= 0;
+      burn sn;
+      jqf += 1;
+      call advance;
+      if cur == T_RP then
+        call refuse
+      fi cur == T_RP
+    fi jqa == 1;
+    if jqa == 2 then
+      call advance;
+      if cur != C_NAME then
+        call refuse
+      fi cur != C_NAME;
+      jqx ^= pp;
+      call jq_is_wild;
+      burn jqx;
+      jqv ^= jqz != 0;
+      if jqv then
+        burn jqz;
+        call refuse
+      fi jqv;
+      burn jqv;
+      call new_node;
+      nk[sn] ^= F_PBIND;
+      nt[sn] ^= pp;
+      nc[sn] ^= 1;
+      otk ^= pp;
+      call pfbind;
+      burn otk;
+      call jq_pat_attach;
+      burn sn;
+      call advance;
+      if jqf != 0 then
+        jsd[jqf - 1] ^= 1
+      fi jqf != 0
+    fi jqa == 2;
+    if jqa == 3 then
+      jqx ^= pp;
+      call jq_is_wild;
+      burn jqx;
+      jqb ^= jqz;
+      burn jqz;
+      jqs ^= tc[pp + 1];
+      jqc ^= jqs == T_LBR;
+      burn jqs;
+      if jqb then
+        call new_node;
+        nk[sn] ^= F_PWILD;
+        nt[sn] ^= pp;
+        call jq_pat_attach;
+        burn sn;
+        call advance;
+        if jqf != 0 then
+          jsd[jqf - 1] ^= 1
+        fi jqf != 0
+      else
+        if jqc then
+          lim ^= jqf + 1 >= MAX_DEPTH;
+          if lim then
+            call refuse
+          fi lim;
+          burn lim;
+          call new_node;
+          nk[sn] ^= F_PREC;
+          nt[sn] ^= pp;
+          call jq_pat_attach;
+          jsa[jqf] ^= sn;
+          jsb[jqf] ^= 2;
+          jsc[jqf] ^= 0;
+          jsd[jqf] ^= 0;
+          jse[jqf] ^= 0;
+          burn sn;
+          jqf += 1;
+          call advance;
+          call advance
+        else
+          call new_node;
+          nk[sn] ^= F_PBIND;
+          nt[sn] ^= pp;
+          otk ^= pp;
+          call pfbind;
+          burn otk;
+          call jq_pat_attach;
+          burn sn;
+          call advance;
+          if jqf != 0 then
+            jsd[jqf - 1] ^= 1
+          fi jqf != 0
+        fi jqc
+      fi jqb;
+      burn jqc;
+      burn jqb
+    fi jqa == 3;
+    burn jqa
+  fi jqw;
+  burn jqw
+
+procedure jq_pat_rfield
+  jqh ^= (cur == T_RBR) + 2 * (cur == T_DOTDOT) + 3 * (cur == T_MUT) + 4 * (cur == C_NAME);
+  if jqh == 0 then
+    call refuse
+  fi jqh == 0;
+  if jqh == 1 then
+    call jq_pat_rclose
+  fi jqh == 1;
+  if jqh == 2 then
+    jqb ^= jsa[jqf - 1];
+    nd[jqb] ^= 1;
+    burn jqb;
+    call advance;
+    if cur != T_RBR then
+      call refuse
+    fi cur != T_RBR;
+    call jq_pat_rclose
+  fi jqh == 2;
+  if jqh == 3 || jqh == 4 then
+    jqd ^= jqh == 3;
+    if jqd then
+      call advance
+    fi jqd;
+    if cur != C_NAME then
+      call refuse
+    fi cur != C_NAME;
+    jqx ^= pp;
+    call jq_is_wild;
+    burn jqx;
+    jqv ^= jqz != 0;
+    if jqv then
+      burn jqz;
+      call refuse
+    fi jqv;
+    burn jqv;
+    call new_node;
+    nk[sn] ^= N_RFLD;
+    nt[sn] ^= pp;
+    jqb ^= jsa[jqf - 1];
+    jqc ^= jsc[jqf - 1];
+    if jqc == 0 then
+      na[jqb] ^= sn
+    else
+      nx[jqc] ^= sn
+    fi jqc == 0;
+    jsc[jqf - 1] ^= jqc ^ sn;
+    burn jqc;
+    burn jqb;
+    jqe ^= sn;
+    burn sn;
+    call advance;
+    jqa ^= jqd == 0 && cur == T_COLON;
+    if jqa then
+      call advance;
+      jsb[jqf - 1] ^= 2 ^ 3;
+      burn jqe
+    else
+      call new_node;
+      nk[sn] ^= F_PBIND;
+      jqs ^= nt[jqe];
+      nt[sn] ^= jqs;
+      nc[sn] ^= jqd;
+      otk ^= jqs;
+      burn jqs;
+      call pfbind;
+      burn otk;
+      na[jqe] ^= sn;
+      burn sn;
+      burn jqe;
+      jsd[jqf - 1] ^= 1
+    fi jqa;
+    burn jqa;
+    burn jqd
+  fi jqh == 3 || jqh == 4;
+  burn jqh
+
+procedure jq_pat_rclose
+  call advance;
+  jqf -= 1;
+  jqa ^= jsa[jqf];
+  jsa[jqf] ^= jqa;
+  burn jqa;
+  jqa ^= jsb[jqf];
+  jsb[jqf] ^= jqa;
+  burn jqa;
+  jqa ^= jsc[jqf];
+  jsc[jqf] ^= jqa;
+  burn jqa;
+  jqa ^= jsd[jqf];
+  jsd[jqf] ^= jqa;
+  burn jqa;
+  jqa ^= jse[jqf];
+  jse[jqf] ^= jqa;
+  burn jqa;
+  if jqf != 0 then
+    jsd[jqf - 1] ^= 1
+  fi jqf != 0
+
+procedure jq_pat_after
+  jqa ^= jsb[jqf - 1];
+  if jqa == 1 then
+    jqb ^= (cur == T_COMMA) + 2 * (cur == T_RP);
+    if jqb == 0 then
+      call refuse
+    fi jqb == 0;
+    if jqb == 1 then
+      call advance;
+      if cur == T_RP then
+        call refuse
+      fi cur == T_RP;
+      jsd[jqf - 1] ^= 1
+    fi jqb == 1;
+    if jqb == 2 then
+      call advance;
+      jqf -= 1;
+      jqc ^= jsa[jqf];
+      jsa[jqf] ^= jqc;
+      jqd ^= jse[jqf];
+      jse[jqf] ^= jqd;
+      if jqd < 2 then
+        call refuse
+      fi jqd < 2;
+      nd[jqc] ^= jqd;
+      burn jqd;
+      burn jqc;
+      jqc ^= jsb[jqf];
+      jsb[jqf] ^= jqc;
+      burn jqc;
+      jqc ^= jsc[jqf];
+      jsc[jqf] ^= jqc;
+      burn jqc;
+      jqc ^= jsd[jqf];
+      jsd[jqf] ^= jqc;
+      burn jqc;
+      if jqf != 0 then
+        jsd[jqf - 1] ^= 1
+      fi jqf != 0
+    fi jqb == 2;
+    burn jqb
+  else
+    jqb ^= (cur == T_COMMA) + 2 * (cur == T_RBR);
+    if jqb == 0 then
+      call refuse
+    fi jqb == 0;
+    if jqb == 1 then
+      call advance;
+      jsd[jqf - 1] ^= 1
+    fi jqb == 1;
+    if jqb == 2 then
+      jq_fx ^= jqa;
+      burn jqa;
+      call jq_pat_rclose;
+      jqa ^= jq_fx;
+      burn jq_fx
+    fi jqb == 2;
+    burn jqb
+  fi jqa == 1;
+  burn jqa

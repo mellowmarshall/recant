@@ -349,9 +349,6 @@ fn stage1_refuses_valid_const_aggregate_forms_it_does_not_build() {
             "{E}const M: [[u32; 2]; 2] = [[1, 2], [3, 4]]\nconst fn f(i: u32) -> u32 {{\n  M[i]@[1]\n}}\nout: u32\nfn main() {{\n  out += f(1)\n}}\n"
         ),
         format!(
-            "{E}struct Point {{ x: u32, y: u32 }}\nconst fn point(x: u32, y: u32) -> @Point {{\n  Point {{ x, y }}\n}}\nconst P: Point = point(1, 2)\n{main}"
-        ),
-        format!(
             "{E}const T: [u32; 2] = [1, 2]\nconst fn s(x: u32) -> u32 {{\n  let v: u32 = if x == 99 {{\n    @T[2]\n  }} else {{\n    1\n  }}\n  v\n}}\nconst X: u32 = s(0)\n{main}"
         ),
         format!(

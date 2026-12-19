@@ -1,77 +1,8 @@
 procedure oylet
-  oyx0 ^= na[oyws];
-  call oyexpr;
-  oyq5 ^= oyer == 0;
-  if oyq5 then
-    oyan ^= ny[oyws];
-    if oyan != 0 then
-      oya ^= oyan + 1;
-      oyb ^= oyc;
-      call oyexpect;
-      burn oya;
-      burn oyb;
-      burn oyc;
-      oyc ^= oyan + 1
-    fi oyan != 0;
-    call oyknown;
-    oqi ^= tid[oye1];
-    oqm ^= nc[oyws];
-    oybt ^= oyc;
-    call oypush;
-    if oykf then
-      oyq6 ^= oybt >= 2 && oyer == 0;
-      if oyq6 then
-        oct ^= oybt - 1;
-        osoft ^= 1;
-        call ocoerce;
-        osoft ^= 1;
-        burn oct;
-        if ofail then
-          call oyerr
-        fi ofail;
-        burn ofail
-      fi oyq6;
-      burn oyq6;
-      oyk1[oyp - 1] ^= 1;
-      oykv[oyp - 1] ^= oak;
-      oykl[oyp - 1] ^= oal;
-      oykh[oyp - 1] ^= oah;
-      call oclra
-    fi oykf;
-    burn oykf;
-    burn oybt;
-    burn oyan
-  fi oyq5;
-  burn oyq5;
-  burn oyc;
-  burn oyx0
+  call jq_oy_let
 
 procedure oyset
-  oqi ^= tid[oye1];
-  call oylook;
-  burn oqi;
-  oysi <=> oyf2;
-  if oysi != 0 then
-    oyfi ^= oysi - 1;
-    call oyforget;
-    burn oyfi;
-    oyz ^= oym[oysi - 1]
-  fi oysi != 0;
-  if oyz == 0 then
-    call oyerr
-  else
-    oyx0 ^= na[oyws];
-    call oyexpr;
-    oyq5 ^= oyer == 0;
-    if oyq5 then
-      call oysetty
-    fi oyq5;
-    burn oyq5;
-    burn oyc;
-    burn oyx0
-  fi oyz == 0;
-  burn oyz;
-  burn oysi
+  call jq_oy_set
 
 procedure oysetty
   oya ^= oyt[oysi - 1];

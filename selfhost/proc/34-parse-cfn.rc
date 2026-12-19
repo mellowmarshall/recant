@@ -22,7 +22,9 @@ procedure pfdecl
   want ^= T_LBR;
   call expect;
   burn want;
+  ocfnm ^= 1;
   call pfbody;
+  ocfnm ^= 1;
   call pfnames;
   burn ofs1;
   if opk > 8 then
@@ -46,11 +48,7 @@ procedure pfdecl
   burn ofx1
 
 procedure pftype
-  oty ^= (cur >= T_BOOL && cur < T_BOOL + 9) * (cur - T_BOOL + 1);
-  if oty == 0 then
-    call refuse
-  fi oty == 0;
-  call advance
+  call jq_pftype
 
 procedure pfparams
   from opn == 0 do

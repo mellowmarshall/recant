@@ -9,7 +9,8 @@ procedure ohas
     oxv ^= ohs[ohp];
     ohs[ohp] ^= oxv;
     oxk2 ^= nk[oxv];
-    ohc += oxk2 == N_CALL;
+    ohc += oxk2 == N_CALL || oxk2 == N_RLIT || oxk2 == N_TUP;
+    ohrc += oxk2 == N_RLIT || oxk2 == N_TUP;
     ohcs += oxk2 == N_CAST;
     ohix += oxk2 == N_IDX;
     if oxk2 == N_NAME || oxk2 == N_IDX then
@@ -20,6 +21,36 @@ procedure ohas
       ohs[ohp] ^= ohx;
       ohp += 1
     fi oxk2 == N_UN || oxk2 == N_BIN || oxk2 == N_IDX || oxk2 == N_CAST;
+    if oxk2 == N_TUP && ohx != 0 then
+      call ohargs
+    fi oxk2 == N_TUP && ohx != 0;
+    if oxk2 == N_RLIT then
+      jq_fb ^= nb[oxv];
+      if jq_fb != 0 then
+        ohs[ohp] ^= jq_fb;
+        ohp += 1
+      fi jq_fb != 0;
+      burn jq_fb;
+      jq_fi ^= ohx;
+      jq_fd ^= jq_fi != 0;
+      if jq_fd then
+        from jq_fg == 0 do
+          skip
+        loop
+          jq_fg += 1;
+          jqr ^= na[jq_fi];
+          ohs[ohp] ^= jqr;
+          burn jqr;
+          ohp += 1;
+          jq_fb ^= nx[jq_fi];
+          jq_fi <=> jq_fb;
+          burn jq_fb
+        until jq_fi == 0;
+        burn jq_fg
+      fi jq_fd;
+      burn jq_fd;
+      burn jq_fi
+    fi oxk2 == N_RLIT;
     if oxk2 == N_CALL then
       ctk ^= nt[oxv];
       call olenq;

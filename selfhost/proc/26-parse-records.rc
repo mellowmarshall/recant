@@ -11,6 +11,10 @@ procedure pseg
 procedure pfield
   call new_node;
   sq <=> sn;
+  jqa ^= cur == T_LP;
+  if jqa then
+    call jq_p_tup_field
+  else
   vfk ^= (cur == T_ARRAY) + 2 * (cur == T_STRUCT);
   if vfk != 0 then
     call advance
@@ -47,6 +51,8 @@ procedure pfield
   burn vfk;
   sn <=> sq;
   call plink
+  fi jqa;
+  burn jqa
 
 procedure pfields
   vsq <=> sq;

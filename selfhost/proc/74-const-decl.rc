@@ -82,6 +82,10 @@ procedure rcscalar
   burn cx;
   ohc += cfr;
   burn cfr;
+  if crk >= CTY_REC then
+    rt ^= nt[gid];
+    call refuse_at
+  fi crk >= CTY_REC;
   tyk ^= ny[gid];
   if czi then
     crt ^= nt[gid];

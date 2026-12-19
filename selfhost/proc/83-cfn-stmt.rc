@@ -1,4 +1,15 @@
 procedure oslist
+  jq_fx ^= ovp == 0 && jtp != 0;
+  if jq_fx then
+    if ofrp == 0 then
+      jq_bs ^= 0
+    else
+      jq_bs ^= jtf[ofrp - 1]
+    fi ofrp == 0;
+    call jq_tmp_zero;
+    burn jq_bs
+  fi jq_fx;
+  burn jq_fx;
   ozv ^= ozn != 0;
   if ozv then
     own ^= nx[ozn];
@@ -147,17 +158,33 @@ procedure olet
   oct ^= ny[ozn];
   if oct != 0 then
     oet ^= nt[ozn];
-    call ocoerce;
+    call jq_o_coerce_val;
     burn oet
   fi oct != 0;
   burn oct;
-  oxv ^= nt[ozn];
-  oqi ^= tid[oxv];
-  burn oxv;
-  oqm ^= nc[ozn];
-  call olpush
+  jqr ^= nb[ozn];
+  if jqr != 0 then
+    burn jqr;
+    call jq_o_pat_let;
+    jqr ^= 1
+  else
+    oxv ^= nt[ozn];
+    oqi ^= tid[oxv];
+    burn oxv;
+    oqm ^= nc[ozn];
+    call olpush
+  fi jqr != 0;
+  burn jqr
 
 procedure oassign
+  jqr ^= nph[ozn];
+  jqs ^= olk[ozd - 1];
+  jqt ^= jqr != 0 || jqs >= CTY_REC;
+  burn jqs;
+  burn jqr;
+  if jqt then
+    call jq_o_fset
+  else
   call opopb;
   oak ^= olk[ozd - 1];
   oal ^= oll[ozd - 1];
@@ -198,6 +225,8 @@ procedure oassign
   oll[ozd - 1] ^= oal;
   olh[ozd - 1] ^= oah;
   call oclra
+  fi jqt;
+  burn jqt
 
 procedure oif
   call opopa;

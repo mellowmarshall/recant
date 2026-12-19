@@ -1,0 +1,328 @@
+procedure jq_pexpr
+  lim ^= jpp + 1 >= JSTK_MAX || jpoff + pdep + 1 >= JSTK_MAX;
+  if lim then
+    call refuse
+  fi lim;
+  burn lim;
+  jps_p[jpp] ^= pdep;
+  jps_w[jpp] ^= wop;
+  jps_x[jpp] ^= xdone;
+  jps_n[jpp] ^= xn;
+  jps_s[jpp] ^= pxs;
+  jps_f[jpp] ^= xf;
+  burn wop;
+  burn xdone;
+  burn xn;
+  burn pxs;
+  burn xf;
+  from jqc == 0 do
+    jqa ^= cf[jqc];
+    jps_c[jpoff + jqc] ^= jqa;
+    cf[jqc] ^= jqa;
+    burn jqa;
+    jqa ^= ocf[jqc];
+    jps_o[jpoff + jqc] ^= jqa;
+    ocf[jqc] ^= jqa;
+    burn jqa;
+    jqa ^= oca[jqc];
+    jps_a[jpoff + jqc] ^= jqa;
+    oca[jqc] ^= jqa;
+    burn jqa;
+    jqa ^= olf[jqc];
+    jps_l[jpoff + jqc] ^= jqa;
+    olf[jqc] ^= jqa;
+    burn jqa;
+    jqa ^= otup[jqc];
+    jps_t[jpoff + jqc] ^= jqa;
+    otup[jqc] ^= jqa;
+    burn jqa;
+    jqa ^= otuh[jqc];
+    jps_h[jpoff + jqc] ^= jqa;
+    otuh[jqc] ^= jqa;
+    burn jqa;
+    jqa ^= otut[jqc];
+    jps_u[jpoff + jqc] ^= jqa;
+    otut[jqc] ^= jqa;
+    burn jqa;
+    jqc += 1
+  loop
+    skip
+  until jqc > pdep;
+  burn jqc;
+  jpoff += pdep + 1;
+  burn pdep;
+  jpp += 1;
+  call pexpr;
+  jpp -= 1;
+  pdep ^= jps_p[jpp];
+  jps_p[jpp] ^= pdep;
+  wop ^= jps_w[jpp];
+  jps_w[jpp] ^= wop;
+  xdone ^= jps_x[jpp];
+  jps_x[jpp] ^= xdone;
+  xn ^= jps_n[jpp];
+  jps_n[jpp] ^= xn;
+  pxs ^= jps_s[jpp];
+  jps_s[jpp] ^= pxs;
+  xf ^= jps_f[jpp];
+  jps_f[jpp] ^= xf;
+  jpoff -= pdep + 1;
+  from jqc == 0 do
+    jqa ^= jps_c[jpoff + jqc];
+    cf[jqc] ^= jqa;
+    jps_c[jpoff + jqc] ^= jqa;
+    burn jqa;
+    jqa ^= jps_o[jpoff + jqc];
+    ocf[jqc] ^= jqa;
+    jps_o[jpoff + jqc] ^= jqa;
+    burn jqa;
+    jqa ^= jps_a[jpoff + jqc];
+    oca[jqc] ^= jqa;
+    jps_a[jpoff + jqc] ^= jqa;
+    burn jqa;
+    jqa ^= jps_l[jpoff + jqc];
+    olf[jqc] ^= jqa;
+    jps_l[jpoff + jqc] ^= jqa;
+    burn jqa;
+    jqa ^= jps_t[jpoff + jqc];
+    otup[jqc] ^= jqa;
+    jps_t[jpoff + jqc] ^= jqa;
+    burn jqa;
+    jqa ^= jps_h[jpoff + jqc];
+    otuh[jqc] ^= jqa;
+    jps_h[jpoff + jqc] ^= jqa;
+    burn jqa;
+    jqa ^= jps_u[jpoff + jqc];
+    otut[jqc] ^= jqa;
+    jps_u[jpoff + jqc] ^= jqa;
+    burn jqa;
+    jqc += 1
+  loop
+    skip
+  until jqc > pdep;
+  burn jqc
+
+procedure jq_prlit
+  lim ^= jkrp + 1 >= JSTK_MAX || jlroff + lrd >= JSTK_MAX;
+  if lim then
+    call refuse
+  fi lim;
+  burn lim;
+  jlr_d[jkrp] ^= lrd;
+  jlr_s[jkrp] ^= lrst;
+  jlr_r[jkrp] ^= lrr0;
+  jlr_k[jkrp] ^= lrk;
+  jlr_f[jkrp] ^= lrf;
+  jlr_c[jkrp] ^= lrc;
+  jlr_q[jkrp] ^= lrr;
+  jlr_w[jkrp] ^= lrw;
+  jlr_a[jkrp] ^= lra;
+  burn lrst;
+  burn lrr0;
+  burn lrk;
+  burn lrf;
+  burn lrc;
+  burn lrr;
+  burn lrw;
+  burn lra;
+  jqv ^= lrd != 0;
+  if jqv then
+    from jqc == 0 do
+      jqa ^= lrn[jqc];
+      jlr_n[jlroff + jqc] ^= jqa;
+      lrn[jqc] ^= jqa;
+      burn jqa;
+      jqa ^= lrl[jqc];
+      jlr_l[jlroff + jqc] ^= jqa;
+      lrl[jqc] ^= jqa;
+      burn jqa;
+      jqc += 1
+    loop
+      skip
+    until jqc == lrd;
+    burn jqc;
+    jlroff += lrd;
+    burn lrd
+  fi jqv;
+  burn jqv;
+  jkrp += 1;
+  call prlit;
+  jkrp -= 1;
+  lrd ^= jlr_d[jkrp];
+  jlr_d[jkrp] ^= lrd;
+  lrst ^= jlr_s[jkrp];
+  jlr_s[jkrp] ^= lrst;
+  lrr0 ^= jlr_r[jkrp];
+  jlr_r[jkrp] ^= lrr0;
+  lrk ^= jlr_k[jkrp];
+  jlr_k[jkrp] ^= lrk;
+  lrf ^= jlr_f[jkrp];
+  jlr_f[jkrp] ^= lrf;
+  lrc ^= jlr_c[jkrp];
+  jlr_c[jkrp] ^= lrc;
+  lrr ^= jlr_q[jkrp];
+  jlr_q[jkrp] ^= lrr;
+  lrw ^= jlr_w[jkrp];
+  jlr_w[jkrp] ^= lrw;
+  lra ^= jlr_a[jkrp];
+  jlr_a[jkrp] ^= lra;
+  jqv ^= lrd != 0;
+  if jqv then
+    jlroff -= lrd;
+    from jqc == 0 do
+      jqa ^= jlr_n[jlroff + jqc];
+      lrn[jqc] ^= jqa;
+      jlr_n[jlroff + jqc] ^= jqa;
+      burn jqa;
+      jqa ^= jlr_l[jlroff + jqc];
+      lrl[jqc] ^= jqa;
+      jlr_l[jlroff + jqc] ^= jqa;
+      burn jqa;
+      jqc += 1
+    loop
+      skip
+    until jqc == lrd;
+    burn jqc
+  fi jqv;
+  burn jqv;
+  vs[vsp] ^= res;
+  vsp += 1;
+  burn res;
+  wop ^= 1
+
+procedure jq_xtup_comma
+  call xreduce_to;
+  tq ^= cf[pdep];
+  cf[pdep] ^= tq;
+  burn tq;
+  vsp -= 1;
+  jqa ^= vs[vsp];
+  vs[vsp] ^= jqa;
+  jqb ^= otup[pdep];
+  if jqb == 0 then
+    otuh[pdep] ^= jqa
+  else
+    jqc ^= otut[pdep];
+    nx[jqc] ^= jqa;
+    otut[pdep] ^= jqc;
+    burn jqc
+  fi jqb == 0;
+  burn jqb;
+  otut[pdep] ^= jqa;
+  otup[pdep] += 1;
+  burn jqa;
+  wop ^= 1;
+  call advance;
+  if cur == T_RP then
+    call refuse
+  fi cur == T_RP
+
+procedure jq_xtup_close
+  vsp -= 1;
+  jqa ^= vs[vsp];
+  vs[vsp] ^= jqa;
+  jqb ^= otut[pdep];
+  nx[jqb] ^= jqa;
+  otut[pdep] ^= jqb;
+  burn jqb;
+  burn jqa;
+  call new_node;
+  nk[sn] ^= N_TUP;
+  nt[sn] ^= te >> 1;
+  jqa ^= otuh[pdep];
+  otuh[pdep] ^= jqa;
+  na[sn] ^= jqa;
+  burn jqa;
+  jqa ^= otut[pdep];
+  otut[pdep] ^= jqa;
+  burn jqa;
+  jqa ^= otup[pdep];
+  otup[pdep] ^= jqa;
+  nd[sn] ^= jqa + 1;
+  burn jqa;
+  vs[vsp] ^= sn;
+  vsp += 1;
+  burn sn
+
+procedure jq_is_fset
+  jqa ^= pp + 1;
+  from jqb == 0 do
+    jqb += 1;
+    jqe ^= jqa < ntok;
+    if jqe then
+      jqg ^= tc[jqa];
+      jqh ^= jqg == T_DOT;
+      burn jqg
+    fi jqe;
+    burn jqe;
+    if jqh then
+      jqa += 1;
+      jqf ^= jqa < ntok;
+      if jqf then
+        jqg ^= tc[jqa];
+        jqi ^= jqg == C_NAME;
+        burn jqg
+      fi jqf;
+      burn jqf;
+      if jqi then
+        jqa += 1
+      else
+        jqc ^= 1
+      fi jqi;
+      burn jqi
+    else
+      jqc ^= 2
+    fi jqh;
+    burn jqh
+  loop
+    skip
+  until jqc != 0;
+  jqe ^= jqc == 2 && jqa < ntok;
+  if jqe then
+    jqd ^= tc[jqa];
+    oas ^= jqd == T_EQ || (jqd >= 24 && jqd <= 28) || (jqd >= 117 && jqd <= 123);
+    burn jqd
+  fi jqe;
+  burn jqe;
+  burn jqc;
+  burn jqb;
+  burn jqa
+
+procedure jq_pfset
+  nt[osn] ^= pp;
+  call advance;
+  jqv ^= cur == T_DOT;
+  if jqv then
+    from jqb == 0 do
+      jqb += 1;
+      call advance;
+      if cur != C_NAME then
+        call refuse
+      fi cur != C_NAME;
+      call advance;
+      nph[osn] += 1;
+      jqa ^= cur != T_DOT
+    loop
+      skip
+    until jqa != 0;
+    burn jqa;
+    burn jqb
+  fi jqv;
+  burn jqv;
+  nc[osn] ^= cur;
+  call advance;
+  call pexpr;
+  na[osn] ^= res;
+  burn res
+
+procedure jq_p_tup_field
+  call jq_p_tup_ty;
+  ny[sq] ^= jqz - CTY_TUP;
+  burn jqz;
+  call take_name;
+  nt[sq] ^= got;
+  kmfl[got] ^= 1;
+  burn got;
+  nk[sq] ^= F_TUP;
+  sn <=> sq;
+  call plink

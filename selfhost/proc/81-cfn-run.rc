@@ -168,9 +168,15 @@ procedure odrain
     ofrp -= 1;
     oxv ^= ofb[ofrp];
     ofb[ofrp] ^= oxv;
+    burn oxv;
+    oxv ^= jtf[ofrp];
+    jtf[ofrp] ^= oxv;
     burn oxv
   until ofrp == 0;
-  burn orn
+  burn orn;
+  jq_bs ^= 0;
+  call jq_tmp_zero;
+  burn jq_bs
 
 procedure odispatch
   if ozu == 1 then
@@ -237,11 +243,17 @@ procedure oexpr
   if oxk == N_ALIT then
     call ocmpx
   fi oxk == N_ALIT;
-  if oxk > N_CALL && oxk != N_CAST && oxk != F_IF then
+  if oxk == N_RLIT then
+    call jq_o_rlit_push
+  fi oxk == N_RLIT;
+  if oxk == N_TUP then
+    call jq_o_tup_push
+  fi oxk == N_TUP;
+  if oxk > N_CALL && oxk != N_CAST && oxk != F_IF && oxk != N_RLIT && oxk != N_TUP then
     oet ^= oxt;
     call ofail1;
     burn oet
-  fi oxk > N_CALL && oxk != N_CAST && oxk != F_IF;
+  fi oxk > N_CALL && oxk != N_CAST && oxk != F_IF && oxk != N_RLIT && oxk != N_TUP;
   burn oxt;
   burn oxk
 
@@ -285,6 +297,12 @@ procedure oapply
     call opopa;
     call oidx1
   fi oxk == N_IDX;
+  if oxk == N_RLIT then
+    call jq_o_rlit_pop
+  fi oxk == N_RLIT;
+  if oxk == N_TUP then
+    call jq_o_tup_pop
+  fi oxk == N_TUP;
   call opushv;
   burn oop;
   burn oet;

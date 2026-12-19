@@ -2,7 +2,9 @@ procedure pfmatch
   nk[osn] ^= F_MATCH;
   nt[osn] ^= pp;
   call advance;
+  ocfnm ^= 1;
   call pexpr;
+  ocfnm ^= 1;
   na[osn] ^= res;
   burn res;
   want ^= T_LBR;

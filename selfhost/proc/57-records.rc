@@ -124,6 +124,13 @@ procedure rfield
   call rfdup;
   vfk ^= nk[vf];
   vfk -= F_VAR;
+  if vfk == F_TUP - F_VAR then
+    fkd[nfld] ^= 4;
+    fso[nfld] ^= vns;
+    fao[nfld] ^= vna;
+    fmo[nfld] ^= vnm;
+    call jq_r_tup_field
+  else
   fkd[nfld] ^= vfk + 1;
   fso[nfld] ^= vns;
   fao[nfld] ^= vna;
@@ -157,7 +164,8 @@ procedure rfield
   fi vfk == 1;
   if vfk == 2 then
     call rfrec
-  fi vfk == 2;
+  fi vfk == 2
+  fi vfk == F_TUP - F_VAR;
   burn vfk;
   burn vtk;
   nfld += 1
@@ -216,6 +224,12 @@ procedure rsvar
     call refuse_at
   fi vc != K_STYPE;
   vt ^= ival[vz];
+  jqr ^= rth[vt];
+  if jqr != 0 then
+    rt ^= rtok;
+    call refuse_at
+  fi jqr != 0;
+  burn jqr;
   vns ^= rts[vt];
   vna ^= rta[vt];
   vnm ^= rtm[vt];
@@ -266,6 +280,12 @@ procedure rspar
   vok ^= vc == K_STYPE;
   if vok then
     vt ^= ival[vy];
+    jqr ^= rth[vt];
+    if jqr != 0 then
+      rt ^= nt[zn];
+      call refuse_at
+    fi jqr != 0;
+    burn jqr;
     nw[zn] ^= vt;
     nv[zn] ^= PBASE + npar;
     vns ^= rts[vt];

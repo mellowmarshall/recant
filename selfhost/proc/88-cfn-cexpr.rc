@@ -127,10 +127,16 @@ procedure oyeleaf
     burn uxd;
     call oypusht
   fi oyek == N_ALIT;
-  if oyek > N_CALL && oyek != N_CAST then
+  if oyek == N_RLIT then
+    call jq_oy_rlit_push
+  fi oyek == N_RLIT;
+  if oyek == N_TUP then
+    call jq_oy_tup_push
+  fi oyek == N_TUP;
+  if oyek > N_CALL && oyek != N_CAST && oyek != N_RLIT && oyek != N_TUP then
     rt ^= oye1;
     call refuse_at
-  fi oyek > N_CALL && oyek != N_CAST
+  fi oyek > N_CALL && oyek != N_CAST && oyek != N_RLIT && oyek != N_TUP
 
 procedure oylen
   oln ^= nd[oyen];
@@ -206,7 +212,13 @@ procedure oyenode
   fi oyek == N_CALL;
   if oyek == N_IDX then
     call oyidx1
-  fi oyek == N_IDX
+  fi oyek == N_IDX;
+  if oyek == N_RLIT then
+    call jq_oy_rlit_pop
+  fi oyek == N_RLIT;
+  if oyek == N_TUP then
+    call jq_oy_tup_pop
+  fi oyek == N_TUP
 
 procedure oyecall2
   oyz5 ^= tid[oye1];
@@ -223,11 +235,28 @@ procedure oyecall2
       skip
     loop
       oyn5 += 1;
-      oya ^= ny[oyz6];
-      oya += 1;
-      oyb ^= oxy[oyz7];
       uxd ^= nd[oyz6];
-      uxq ^= (uxd != 0 && oyb != 1000 + uxd) || (uxd == 0 && oyb >= 1000);
+      if uxd != 0 then
+        oya ^= ny[oyz6];
+        oya += 1
+      else
+        jqx ^= ny[oyz6];
+        call jq_res_ty;
+        burn jqx;
+        jq_fd ^= jk_er != 0;
+        if jq_fd then
+          burn jk_er;
+          burn jk_ty;
+          call oyerr
+        else
+          burn jk_er;
+          oya ^= jk_ty;
+          burn jk_ty
+        fi jq_fd;
+        burn jq_fd
+      fi uxd != 0;
+      oyb ^= oxy[oyz7];
+      uxq ^= (uxd != 0 && oyb != 1000 + uxd) || (uxd == 0 && oyb >= 1000 && oyb < CTY_REC);
       if uxq then
         call oyerr
       fi uxq;
@@ -257,7 +286,19 @@ procedure oyecall2
   burn oyn5;
   burn oyz5;
   burn opc2;
-  oyc ^= ny[ocf2];
-  oyc += 1;
+  jqx ^= ny[ocf2];
+  call jq_res_ty;
+  burn jqx;
+  jq_fd ^= jk_er != 0;
+  if jq_fd then
+    burn jk_er;
+    burn jk_ty;
+    call oyerr
+  else
+    burn jk_er;
+    oyc ^= jk_ty;
+    burn jk_ty
+  fi jq_fd;
+  burn jq_fd;
   burn ocf2;
   call oypusht

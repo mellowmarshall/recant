@@ -229,6 +229,7 @@ mod selfhost_cache;
 mod selfhost_cagg;
 mod selfhost_casts;
 mod selfhost_cfn;
+mod selfhost_cfn_rec;
 mod selfhost_cgen;
 mod selfhost_cgen_fn;
 mod selfhost_consts;

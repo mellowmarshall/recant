@@ -1,0 +1,361 @@
+procedure jq_is_wild
+  jqs ^= tc[jqx];
+  jqt ^= tl[jqx];
+  jqv ^= jqs == C_NAME && jqt == 1;
+  burn jqt;
+  burn jqs;
+  if jqv then
+    jqw ^= ts[jqx];
+    jqs ^= src[jqw];
+    jqy ^= jqs == 95;
+    burn jqs;
+    burn jqw
+  fi jqv;
+  jqz ^= jqy;
+  burn jqy;
+  burn jqv
+
+procedure jq_p_tup_ty
+  jsa[0] ^= 0;
+  jsb[0] ^= 0;
+  jqf ^= 1;
+  call advance;
+  if cur == T_RP then
+    call refuse
+  fi cur == T_RP;
+  from jqg == 0 do
+    jqg += 1;
+    jqv ^= jqe == 0;
+    if jqv then
+      jqh ^= (cur >= T_BOOL && cur < T_BOOL + 9) + 2 * (cur == C_NAME) + 3 * (cur == T_LP);
+      if jqh == 0 then
+        call refuse
+      fi jqh == 0;
+      if jqh == 1 || jqh == 2 then
+        lim ^= jqd + 1 >= JSTK_MAX;
+        if lim then
+          call refuse
+        fi lim;
+        burn lim;
+        jqi ^= (jqh == 1) * (cur - T_BOOL + 1) + (jqh == 2) * (CTY_NAME + pp);
+        jse[jqd] ^= jqi;
+        burn jqi;
+        jqd += 1;
+        jsb[jqf - 1] += 1;
+        call advance;
+        jqe ^= 1
+      fi jqh == 1 || jqh == 2;
+      if jqh == 3 then
+        lim ^= jqf + 1 >= MAX_DEPTH;
+        if lim then
+          call refuse
+        fi lim;
+        burn lim;
+        jsa[jqf] ^= jqd;
+        jsb[jqf] ^= 0;
+        jqf += 1;
+        call advance;
+        if cur == T_RP then
+          call refuse
+        fi cur == T_RP
+      fi jqh == 3;
+      burn jqh
+    else
+      jqh ^= (cur == T_COMMA) + 2 * (cur == T_RP);
+      if jqh == 0 then
+        call refuse
+      fi jqh == 0;
+      if jqh == 1 then
+        call advance;
+        if cur == T_RP then
+          call refuse
+        fi cur == T_RP;
+        jqe ^= 1
+      fi jqh == 1;
+      if jqh == 2 then
+        call advance;
+        jqf -= 1;
+        jqi ^= jsa[jqf];
+        jsa[jqf] ^= jqi;
+        jqj ^= jsb[jqf];
+        jsb[jqf] ^= jqj;
+        if jqj < 2 then
+          call refuse
+        fi jqj < 2;
+        lim ^= njt + 1 >= TU_MAX || nje + jqj >= TU_EL_MAX;
+        if lim then
+          rt ^= ntok;
+          call refuse_at
+        fi lim;
+        burn lim;
+        jqk ^= njt;
+        jto[jqk] ^= nje;
+        jtn[jqk] ^= jqj;
+        njt += 1;
+        from jql == 0 do
+          skip
+        loop
+          jqm ^= jse[jqi + jql];
+          jse[jqi + jql] ^= jqm;
+          jte[nje] ^= jqm;
+          burn jqm;
+          nje += 1;
+          jql += 1
+        until jql == jqj;
+        burn jql;
+        burn jqj;
+        burn jqd;
+        jqd ^= jqi;
+        burn jqi;
+        if jqf == 0 then
+          jqz ^= CTY_TUP + jqk
+        else
+          jse[jqd] ^= CTY_TUP + jqk;
+          jqd += 1;
+          jsb[jqf - 1] += 1
+        fi jqf == 0;
+        burn jqk
+      fi jqh == 2;
+      burn jqh
+    fi jqv;
+    burn jqv
+  loop
+    skip
+  until jqf == 0;
+  burn jqg;
+  burn jqd;
+  burn jqe
+
+procedure jq_pftype
+  jqa ^= (cur >= T_BOOL && cur < T_BOOL + 9) + 2 * (cur == C_NAME) + 3 * (cur == T_LP);
+  if jqa == 0 then
+    call refuse
+  fi jqa == 0;
+  if jqa == 1 then
+    oty ^= cur - T_BOOL + 1;
+    call advance
+  fi jqa == 1;
+  if jqa == 2 then
+    oty ^= CTY_NAME + pp;
+    call advance
+  fi jqa == 2;
+  if jqa == 3 then
+    call jq_p_tup_ty;
+    oty <=> jqz
+  fi jqa == 3;
+  burn jqa
+
+procedure jq_struct_ok
+  burn jk_er;
+  if jqx == 0 then
+    jk_er ^= 1
+  else
+    jsa[0] ^= jqx;
+    jsb[0] ^= 0;
+    jqf ^= 1;
+    from jqg == 0 do
+      skip
+    loop
+      jqg += 1;
+      jqf -= 1;
+      jqh ^= jsa[jqf];
+      jsa[jqf] ^= jqh;
+      jqi ^= jsb[jqf];
+      jsb[jqf] ^= jqi;
+      if jqh >= CTY_TUP then
+        jqj ^= jqh - CTY_TUP;
+        if jqj >= njt then
+          jk_er ^= 1
+        else
+          jqk ^= jtn[jqj];
+          if jqi < jqk then
+            jsa[jqf] ^= jqh;
+            jsb[jqf] ^= jqi + 1;
+            jqf += 1;
+            jql ^= jto[jqj];
+            jqm ^= jte[jql + jqi];
+            burn jql;
+            if jqm >= CTY_TUP && jqm < CTY_NAME then
+              lim ^= jqf >= MAX_DEPTH;
+              if lim then
+                jk_er ^= 1
+              else
+                jsa[jqf] ^= jqm;
+                jsb[jqf] ^= 0;
+                jqf += 1
+              fi lim;
+              burn lim
+            else
+              if jqm >= CTY_NAME && jqm < CTY_END then
+                jqn ^= tid[jqm - CTY_NAME];
+                jqo ^= ikind[jqn];
+                if jqo == K_STYPE then
+                  jqp ^= ival[jqn];
+                  jqr ^= rta[jqp];
+                  lim ^= jqp == 0 || jqr != 0 || jqf >= MAX_DEPTH;
+                  burn jqr;
+                  if lim then
+                    jk_er ^= 1
+                  else
+                    jsa[jqf] ^= jqp;
+                    jsb[jqf] ^= 0;
+                    jqf += 1
+                  fi lim;
+                  burn lim;
+                  burn jqp
+                else
+                  jk_er ^= 1
+                fi jqo == K_STYPE;
+                burn jqo;
+                burn jqn
+              else
+                if jqm >= CTY_REC && jqm < CTY_TUP then
+                  jqp ^= jqm - CTY_REC;
+                  jqr ^= rta[jqp];
+                  lim ^= jqp == 0 || jqr != 0 || jqf >= MAX_DEPTH;
+                  burn jqr;
+                  if lim then
+                    jk_er ^= 1
+                  else
+                    jsa[jqf] ^= jqp;
+                    jsb[jqf] ^= 0;
+                    jqf += 1
+                  fi lim;
+                  burn lim;
+                  burn jqp
+                else
+                  if jqm == 0 || jqm >= 10 || jqm == 5 || jqm == 9 then
+                    jk_er ^= 1
+                  fi jqm == 0 || jqm >= 10 || jqm == 5 || jqm == 9
+                fi jqm >= CTY_REC && jqm < CTY_TUP
+              fi jqm >= CTY_NAME && jqm < CTY_END
+            fi jqm >= CTY_TUP && jqm < CTY_NAME;
+            burn jqm
+          fi jqi < jqk;
+          burn jqk
+        fi jqj >= njt;
+        burn jqj
+      else
+        jqr ^= rta[jqh];
+        if jqr != 0 then
+          jk_er ^= 1
+        else
+          jqk ^= rtn[jqh];
+          if jqi < jqk then
+            jsa[jqf] ^= jqh;
+            jsb[jqf] ^= jqi + 1;
+            jqf += 1;
+            jql ^= rtf[jqh];
+            jql += jqi;
+            jqm ^= fkd[jql];
+            if jqm == 1 then
+              jqn ^= fty[jql];
+              if jqn == 5 || jqn == 9 || jqn == 0 || jqn >= 10 then
+                jk_er ^= 1
+              fi jqn == 5 || jqn == 9 || jqn == 0 || jqn >= 10;
+              burn jqn
+            fi jqm == 1;
+            if jqm == 2 then
+              jk_er ^= 1
+            fi jqm == 2;
+            if jqm == 3 || jqm == 4 then
+              jqn ^= fsb[jql];
+              lim ^= jqf >= MAX_DEPTH;
+              if lim then
+                jk_er ^= 1
+              else
+                jqs ^= (jqm == 4) * CTY_TUP + jqn;
+                jsa[jqf] ^= jqs;
+                burn jqs;
+                jsb[jqf] ^= 0;
+                jqf += 1
+              fi lim;
+              burn lim;
+              burn jqn
+            fi jqm == 3 || jqm == 4;
+            burn jqm;
+            burn jql
+          fi jqi < jqk;
+          burn jqk
+        fi jqr != 0;
+        burn jqr
+      fi jqh >= CTY_TUP;
+      burn jqi;
+      burn jqh
+    until jqf == 0 || jk_er != 0;
+    burn jqg;
+    jqv ^= jqf != 0;
+    if jqv then
+      from jqg == 0 do
+        skip
+      loop
+        jqg += 1;
+        jqf -= 1;
+        jqh ^= jsa[jqf];
+        jsa[jqf] ^= jqh;
+        burn jqh;
+        jqh ^= jsb[jqf];
+        jsb[jqf] ^= jqh;
+        burn jqh
+      until jqf == 0;
+      burn jqg
+    fi jqv;
+    burn jqv
+  fi jqx == 0
+
+procedure jq_res_ty
+  burn jk_er;
+  burn jk_ty;
+  if jqx == 0 then
+    jk_er ^= 1
+  else
+    if jqx < 10 then
+      jk_ty ^= jqx + 1
+    else
+      if jqx < CTY_REC then
+        jk_ty ^= jqx
+      else
+        if jqx >= CTY_REC && jqx < CTY_TUP then
+          jqx -= CTY_REC;
+          call jq_struct_ok;
+          jqx += CTY_REC;
+          if jk_er == 0 then
+            jk_ty ^= jqx
+          fi jk_er == 0
+        else
+          if jqx >= CTY_NAME && jqx < CTY_END then
+            jqr ^= tid[jqx - CTY_NAME];
+            jqs ^= ikind[jqr];
+            jqt ^= ival[jqr];
+            burn jqr;
+            if jqs == K_STYPE then
+              burn jqs;
+              jqu ^= jqx;
+              burn jqx;
+              jqx ^= jqt;
+              call jq_struct_ok;
+              burn jqx;
+              jqx <=> jqu;
+              if jk_er == 0 then
+                jk_ty ^= CTY_REC + jqt
+              fi jk_er == 0;
+              jqs ^= K_STYPE
+            else
+              jk_er ^= 1
+            fi jqs == K_STYPE;
+            burn jqt;
+            burn jqs
+          else
+            if jqx >= CTY_TUP && jqx < CTY_NAME then
+              call jq_struct_ok;
+              if jk_er == 0 then
+                jk_ty ^= jqx
+              fi jk_er == 0
+            else
+              jk_er ^= 1
+            fi jqx >= CTY_TUP && jqx < CTY_NAME
+          fi jqx >= CTY_NAME && jqx < CTY_END
+        fi jqx >= CTY_REC && jqx < CTY_TUP
+      fi jqx < CTY_REC
+    fi jqx < 10
+  fi jqx == 0

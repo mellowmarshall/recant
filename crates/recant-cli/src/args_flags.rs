@@ -1,6 +1,6 @@
 //! Shared CLI subcommand and flag registry for parsing, completions, and man pages.
 
-use crate::{args_check, args_cost, args_harness, args_lint, args_onnx, args_test};
+use crate::{args_check, args_cost, args_harness, args_lint, args_netlist, args_onnx, args_test};
 
 /// Metadata for one `recant` subcommand.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -247,6 +247,12 @@ pub const COMMANDS: &[CommandSpec] = &[
         flags: args_cost::FLAGS,
     },
     CommandSpec {
+        name: "netlist",
+        summary: "Emit tool-free scheduled 2LAL structural Verilog from a Recant program",
+        choices: &[],
+        flags: args_netlist::FLAGS,
+    },
+    CommandSpec {
         name: "onnx",
         summary: "Import and verify a QDQ-quantized ONNX model as reversible R-MIR",
         choices: &[],
@@ -465,6 +471,10 @@ pub fn flag_summary(flag: &str) -> &'static str {
         "--cmos-rv32" => "Measure CMOS ops on RV32IM from crate root",
         "--deny-thermodynamic-loss" => "Refuse Tier B procedures with R-NRG-004",
         "--emit-rc" => "Write emitted reversible .rc source to path",
+        "--width" => "Netlist word width in bits (1..=32, default 32)",
+        "--zero" => "Comma-separated ancilla variables fixed to 0 at start",
+        "--top" => "Override top-level Verilog module name",
+        "--verify" => "Verify forward and reverse netlist outputs against // run: vectors",
         "--verify-ort" => "Verify model outputs against ONNX Runtime TSV",
         "--row" => "Select ONNX Runtime TSV row index",
         "--out" => "Write generated output to file or directory",

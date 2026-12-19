@@ -3,6 +3,7 @@
 use crate::args_check::USAGE as CHECK_USAGE;
 use crate::args_harness::USAGE as HARNESS_USAGE;
 use crate::args_lint::USAGE as LINT_USAGE;
+use crate::args_netlist::USAGE as NETLIST_USAGE;
 use crate::args_test::USAGE as TEST_USAGE;
 use crate::bench::args::USAGE as BENCH_USAGE;
 use crate::completions::USAGE as COMPLETIONS_USAGE;
@@ -59,7 +60,7 @@ pub fn usage() -> String {
   recant cost FILE [--lift FUNC] [--json | --markdown] [--budgets FILE] [--params PARAMS]
                    [--opt] [--proc NAME] [--summary] [--zero-burn]
                    [--stdin-filepath PATH] (input: FILE|-)
-  recant onnx FILE.onnx [--json] [--emit-rc OUT.rc] [--verify-ort RECORD.tsv [--row N]]
+{NETLIST_USAGE}  recant onnx FILE.onnx [--json] [--emit-rc OUT.rc] [--verify-ort RECORD.tsv [--row N]]
   recant fuzz FILE.rc [--iterations N] [--seed S] [--engine mir|emu|both] [--max-steps K] [--opt]
                      [--set PATH=VALUE ... | --replay W,W,... | --replay '{{ PATH = VALUE, ... }}']
                      [--corpus DIR] [--no-shrink] [--max-attempts N] [--named] [--json] [--zero-burn]

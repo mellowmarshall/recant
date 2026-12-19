@@ -33,6 +33,7 @@ pub mod args_harness;
 pub mod args_help;
 #[doc = "Arguments for the thermodynamic linter."]
 pub mod args_lint;
+mod args_netlist;
 pub mod args_onnx;
 pub(crate) mod args_path;
 pub mod args_profile;
@@ -99,6 +100,7 @@ mod named_store;
 mod named_store_render;
 mod native_cache;
 mod native_run;
+pub mod netlist_cmd;
 pub mod onnx;
 mod onnx_fields;
 pub mod onnx_json;
@@ -400,6 +402,7 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
                 (a.deny, a.zero_burn),
             )
         }
+        Cmd::Netlist(c) => netlist_cmd::command(&c),
         Cmd::Onnx(c) => onnx::command(&c),
         Cmd::Harness(c) => harness::command(&c),
         Cmd::Test(c) => test_runner::command(&c),

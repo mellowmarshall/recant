@@ -30,11 +30,13 @@
 //! `std/ekf_q16.rc`, which keep their forward work in `pred_work`,
 //! `upd_work` and `upd_post` and do not uncompute it, and the controller
 //! steps of each axis are the setup of a `with` whose body copies the next
-//! controller states and sends the command. Then `main` burns the previous
-//! filter state (`nav_x`, `nav_p`), the previous controller states (`ctl`),
-//! the consumed input (`fix`, `goal`), the update status and kind (`upd`),
-//! the prediction outputs (`pred_x`, `pred_p`, `pred_st`) and the forward
-//! work of the filter, and moves the next states into place. A `burn` of a
+//! controller states and sends the command. Then `main` burns the forward
+//! work of the filter (`pred_work`, `upd_work`, `upd_post`), the previous
+//! filter state (`nav_x`) and predicted state (`pred_x`) while swapping in
+//! `next_x`, the previous and predicted covariance (`nav_p`, `pred_p`) while
+//! swapping in `next_p`, the previous controller states (`ctl`) while
+//! swapping in `next_ctl`, the consumed input (`fix`, `goal`), the update
+//! status and kind (`upd`) and prediction status (`pred_st`). A `burn` of a
 //! record place burns each word of the record, so `main` burns the forward
 //! work records directly. By the word count this is `BURN = 68416` bits
 //! (2138 words); the core erases only the words that are not zero. The

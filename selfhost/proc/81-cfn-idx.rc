@@ -96,10 +96,18 @@ procedure oyidx
   burn uiz;
   burn uib;
   if uig then
+    lim ^= oxqp + 2 >= CS_MAX;
+    if lim then
+      rt ^= ntok;
+      call refuse_at
+    fi lim;
+    burn lim;
     oxq[oxqp] ^= oyen * 4 + 1;
+    oxdp[oxqp] ^= gd_od;
     oxqp += 1;
     uiz ^= na[oyen];
     oxq[oxqp] ^= uiz * 4;
+    oxdp[oxqp] ^= gd_od + 1;
     oxqp += 1;
     burn uiz
   else

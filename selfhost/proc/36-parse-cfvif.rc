@@ -9,6 +9,7 @@ procedure pfvlet
   na[osn] ^= sn;
   osn <=> sn;
   ofvl <=> sn;
+  gd_ef ^= gd_cur + 15;
   call pfvif;
   ofvl <=> sn;
   osn <=> sn;

@@ -238,6 +238,7 @@ mod selfhost_crec;
 mod selfhost_emit;
 mod selfhost_imports;
 mod selfhost_limits;
+mod selfhost_limits_parity;
 mod selfhost_match;
 mod selfhost_mempark;
 mod selfhost_modern;

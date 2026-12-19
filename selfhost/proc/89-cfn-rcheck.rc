@@ -216,6 +216,7 @@ procedure jq_oy_rlit_push
       fi lim;
       burn lim;
       oxq[oxqp] ^= oyen * 4 + 1;
+      oxdp[oxqp] ^= gd_od;
       oxqp += 1;
       jq_fb ^= nb[oyen];
       if jq_fb != 0 then
@@ -226,6 +227,7 @@ procedure jq_oy_rlit_push
         fi lim;
         burn lim;
         oxq[oxqp] ^= jq_fb * 4;
+        oxdp[oxqp] ^= gd_od + 1;
         oxqp += 1
       fi jq_fb != 0;
       burn jq_fb;
@@ -247,6 +249,7 @@ procedure jq_oy_rlit_push
           burn jqr;
           oxq[oxqp] ^= jqs;
           burn jqs;
+          oxdp[oxqp] ^= gd_od + 1;
           oxqp += 1;
           jq_fb ^= nx[jq_fi];
           jq_fi <=> jq_fb;
@@ -342,6 +345,7 @@ procedure jq_oy_tup_push
     fi lim;
     burn lim;
     oxq[oxqp] ^= oyen * 4 + 1;
+    oxdp[oxqp] ^= gd_od;
     oxqp += 1;
     jqs ^= na[oyen];
     jqt ^= jqs << 2;
@@ -349,6 +353,7 @@ procedure jq_oy_tup_push
     jqt += 2;
     oxq[oxqp] ^= jqt;
     burn jqt;
+    oxdp[oxqp] ^= gd_od;
     oxqp += 1
   fi jqr < 2;
   burn jqr

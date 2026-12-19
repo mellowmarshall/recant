@@ -3,7 +3,10 @@ procedure pfmatch
   nt[osn] ^= pp;
   call advance;
   ocfnm ^= 1;
+  gd_d ^= 1;
+  call gd_push;
   call pexpr;
+  call gd_pop;
   ocfnm ^= 1;
   na[osn] ^= res;
   burn res;

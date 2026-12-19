@@ -52,7 +52,10 @@ procedure pcatype
       pvj += 1;
       want ^= T_SEMI;
       pcw ^= 1;
+      gd_d ^= 3 + (pvd - pvj + 1);
+      call gd_push;
       call pexpect_expr;
+      call gd_pop;
       burn pcw;
       pvx ^= ndm[sq];
       nel[res] ^= pvx;
@@ -94,6 +97,7 @@ procedure pcattach
 
 procedure pcpop
   pvd -= 1;
+  call gd_pop;
   pvx ^= pvk[pvd];
   pvk[pvd] ^= pvx;
   burn pvx;
@@ -117,6 +121,8 @@ procedure pcneed
     call pcattach;
     pvk[pvd] ^= res;
     pvd += 1;
+    gd_d ^= 3;
+    call gd_push;
     burn res;
     call advance;
     pvt ^= cur == T_RB;
@@ -174,6 +180,7 @@ procedure pcafter
     call expect;
     burn want;
     pvd -= 1;
+    call gd_pop;
     pvx ^= pvk[pvd];
     pvk[pvd] ^= pvx;
     burn pvx;

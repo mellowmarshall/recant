@@ -5,7 +5,14 @@ procedure pclause
   qcf ^= pp;
   qcm ^= qcl;
   call advance;
+  if modern != 0 && qcl == 1 then
+    gd_d ^= 1;
+    call gd_push
+  fi modern != 0 && qcl == 1;
   call pexpr;
+  if modern != 0 && qcl == 1 then
+    call gd_pop
+  fi modern != 0 && qcl == 1;
   na[qcq] ^= res;
   burn res;
   tpn ^= na[qcq];
@@ -21,7 +28,14 @@ procedure pclause
     burn qcf;
     qcf ^= pp;
     call advance;
+    if modern != 0 && qcl == 1 then
+      gd_d ^= 1;
+      call gd_push
+    fi modern != 0 && qcl == 1;
     call pexpr;
+    if modern != 0 && qcl == 1 then
+      call gd_pop
+    fi modern != 0 && qcl == 1;
     if qcw == T_SWAP then
       call pswap
     fi qcw == T_SWAP;
@@ -91,6 +105,8 @@ procedure pclauses
   burn qct
 
 procedure ploop
+  gd_d ^= 3;
+  call gd_push;
   qcl ^= 2;
   from qcn == 0 do
     skip
@@ -100,6 +116,7 @@ procedure ploop
   until cur != T_INV && cur != T_DEC;
   burn qcn;
   qcl ^= 2;
+  call gd_pop;
   ncl[sq] ^= qch;
   burn qch;
   burn qct

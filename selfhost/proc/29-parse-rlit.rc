@@ -9,6 +9,8 @@ procedure lrpush
   nt[sn] ^= pp;
   lrn[lrd] ^= sn;
   lrd += 1;
+  gd_d += 3 + 2 * (ocfnm == 0 || lrd > 1);
+  call gd_push;
   burn sn;
   call advance;
   call advance
@@ -16,6 +18,7 @@ procedure lrpush
 procedure lrclose
   call advance;
   lrd -= 1;
+  call gd_pop;
   lrx ^= lrn[lrd];
   lrn[lrd] ^= lrx;
   lry ^= lrl[lrd];
@@ -66,6 +69,9 @@ procedure lrlink
   lrf <=> sn
 
 procedure lrfield
+  gd_t ^= lrl[lrd - 1];
+  gd_d ^= (gd_t != 0) * (1 + (ocfnm != 0 && lrd == 1));
+  burn gd_t;
   call lrlink;
   call advance;
   lrc ^= cur == T_COLON;
@@ -82,17 +88,20 @@ procedure lrfield
         rt ^= nt[lrx];
         call refuse_at
       fi cur == T_LB;
+      call gd_push;
       if ocfnm != 0 then
         call jq_pexpr
       else
         call pexpr
       fi ocfnm != 0;
+      call gd_pop;
       na[lrf] ^= res;
       burn res;
       lrst ^= 1
     fi lrr;
     burn lrr
   else
+    burn gd_d;
     call new_node;
     nk[sn] ^= N_NAME;
     lrt ^= nt[lrf];

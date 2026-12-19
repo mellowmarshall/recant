@@ -26,7 +26,8 @@ procedure xreduce
   nt[sn] ^= te >> 1;
   if tun then
     nk[sn] ^= N_UN;
-    na[sn] ^= rb
+    na[sn] ^= rb;
+    call gd_pop
   else
     vsp -= 1;
     ra ^= vs[vsp];
@@ -93,14 +94,25 @@ procedure xarg
     os[osp] ^= pp * 2;
     osp += 1;
     pdep += 1;
+    gd_d ^= 11 + 2 * (modern != 0 && (pcw == 0 || pdep != 1));
+    call gd_push;
     call advance
   fi xa == 1;
   if xa == 2 then
     os[osp] ^= pp * 2 + 1;
     osp += 1;
+    gd_d ^= 1;
+    call gd_push;
     call advance
   fi xa == 2;
   if xa == 3 then
+    if cur == C_NAME then
+      gd_bad ^= gd_cur + 2 + 2 * (modern == 0) >= DEPTH_MAX;
+      if gd_bad then
+        call refuse
+      fi gd_bad;
+      burn gd_bad
+    fi cur == C_NAME;
     pwz ^= tc[pp + 1];
     pwq ^= pcw != 0 && modern != 0 && cur == C_NAME && pwz == T_DOT;
     burn pwz;
@@ -145,6 +157,8 @@ procedure xarg
       os[osp] ^= pp * 2;
       osp += 1;
       pdep += 1;
+      gd_d ^= 1 + (12 + (modern != 0)) * (gd_ax == 0 || pdep != 1 || xn != 1);
+      call gd_push;
       wop ^= 1;
       call advance
     fi qcb;
@@ -161,6 +175,8 @@ procedure xarg
     os[osp] ^= pp * 2;
     osp += 1;
     pdep += 1;
+    gd_d ^= 14;
+    call gd_push;
     call advance;
     call advance
   fi xa == 4;
@@ -333,6 +349,7 @@ procedure xop2
     cf[pdep] ^= tq;
     burn tq;
     pdep -= 1;
+    call gd_pop;
     call advance;
     if pix then
       call pidxsz
@@ -370,6 +387,8 @@ procedure xop2
   burn bp
 
 procedure pexpr
+  gd_d ^= 11;
+  call gd_push;
   pxs ^= pp;
   os[osp] ^= ntok * 2;
   osp += 1;
@@ -396,4 +415,5 @@ procedure pexpr
   res ^= vs[vsp];
   vs[vsp] ^= res;
   nfs[res] ^= pxs;
-  burn pxs
+  burn pxs;
+  call gd_pop

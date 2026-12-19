@@ -23,7 +23,10 @@ procedure pfdecl
   call expect;
   burn want;
   ocfnm ^= 1;
+  gd_d ^= 8;
+  call gd_push;
   call pfbody;
+  call gd_pop;
   ocfnm ^= 1;
   call pfnames;
   burn ofs1;

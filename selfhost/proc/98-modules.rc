@@ -200,8 +200,11 @@ procedure pproc1
     burn res
   fi zlp;
   burn zlp;
+  gd_d ^= 5 + 3 * (modern != 0);
+  call gd_push;
   call pclauses;
   call pbody;
+  call gd_pop;
   na[prn] ^= lh;
   burn lh;
   burn lt;

@@ -17,6 +17,8 @@ procedure xcallo
       osp += 1;
       pdep += 1;
       ocf[pdep] ^= 1;
+      gd_d ^= 12;
+      call gd_push;
       wop ^= 1;
       call advance
     fi oce == 0;

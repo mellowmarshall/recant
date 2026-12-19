@@ -15,7 +15,10 @@ procedure pplace
   if isidx then
     nk[pq] ^= N_IDX;
     call advance;
+    gd_d ^= 1;
+    call gd_push;
     call pexpr;
+    call gd_pop;
     na[pq] ^= res;
     burn res;
     want ^= T_RB;
@@ -48,6 +51,7 @@ procedure pname_stmt
     nk[sq] ^= S_UPD;
     call plook;
     arx ^= opc == T_XOR && tmp == N_NAME && cur == C_NAME && vo == T_LB && modern == 0;
+    gd_ax ^= opc == T_XOR && tmp == N_NAME && cur == C_NAME && vo == T_LB && modern != 0;
     burn vo;
     mqx ^= opc == T_XOR && tmp == N_NAME && cur == T_M && modern == 0;
     if arx then
@@ -59,6 +63,7 @@ procedure pname_stmt
     if !arx && !mqx then
       call pexpr
     fi !arx && !mqx;
+    burn gd_ax;
     burn mqx;
     burn arx
   fi kc == 1;
@@ -149,7 +154,25 @@ procedure pcompound
   call advance;
   if kc == T_IF || kc == T_FROM then
     nk[sq] ^= S_IF + (kc == T_FROM);
+    if kc == T_IF && modern != 0 then
+      gd_ti ^= pp - 1;
+      gd_ef ^= tchi[gd_ti];
+      if gd_ef != 0 then
+        gd_cur -= 2
+      else
+        gd_cur += 1;
+        call gd_chk
+      fi gd_ef != 0
+    fi kc == T_IF && modern != 0;
     call pexpr;
+    if kc == T_IF && modern != 0 then
+      if gd_ef != 0 then
+        gd_cur += 2
+      else
+        gd_cur -= 1
+      fi gd_ef != 0;
+      burn gd_ef
+    fi kc == T_IF && modern != 0;
     na[sq] ^= res;
     burn res;
     if kc == T_FROM then
@@ -169,8 +192,18 @@ procedure pcompound
     burn got;
     vcm ^= kc == T_FOR;
     pcw ^= kc == T_FOR && modern == 0;
+    if pcw != 0 then
+      gd_cur -= 4
+    fi pcw != 0;
     want ^= T_EQ;
+    if kc == T_LOCAL && modern != 0 then
+      gd_d ^= 1;
+      call gd_push
+    fi kc == T_LOCAL && modern != 0;
     call pexpect_expr;
+    if kc == T_LOCAL && modern != 0 then
+      call gd_pop
+    fi kc == T_LOCAL && modern != 0;
     na[sq] ^= res;
     burn res
   fi kc == T_FOR || kc == T_LOCAL;
@@ -182,6 +215,10 @@ procedure pcompound
     call pexpect_expr;
     nb[sq] ^= res;
     burn res;
+    if pcw != 0 then
+      gd_cur += 4;
+      call gd_chk
+    fi pcw != 0;
     burn vcm;
     burn pcw
   fi kc == T_FOR;
@@ -194,12 +231,19 @@ procedure pcompound
     call expect;
     burn want
   fi kc == T_FOR || kc == T_LOCAL;
+  gd_d ^= 3;
+  if kc == T_IF && modern != 0 then
+    gd_ef ^= tchi[gd_ti];
+    if gd_ef != 0 then
+      gd_d -= 2
+    else
+      gd_d += 1
+    fi gd_ef != 0;
+    burn gd_ef
+  fi kc == T_IF && modern != 0;
+  burn gd_ti;
   burn kc;
-  lim ^= !(fsp + 1 < STK_MAX);
-  if lim then
-    call refuse
-  fi lim;
-  burn lim;
+  call gd_enter_f;
   fnd[fsp] ^= sq;
   fph[fsp] ^= 1;
   fh[fsp] ^= lh;

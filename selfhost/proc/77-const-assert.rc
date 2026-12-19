@@ -8,7 +8,10 @@ procedure pcassert
   nt[sq] ^= pp;
   call advance;
   call advance;
+  gd_d ^= 6;
+  call gd_push;
   call pexpr;
+  call gd_pop;
   na[sq] ^= res;
   burn res;
   pzs ^= cur == T_COMMA;
@@ -116,7 +119,10 @@ procedure pfassert
   nk[osn] ^= F_ASSERT;
   nt[osn] ^= pp;
   call advance;
+  gd_d ^= 1;
+  call gd_push;
   call pexpr;
+  call gd_pop;
   na[osn] ^= res;
   burn res;
   pzs ^= cur == T_COMMA;

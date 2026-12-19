@@ -64,6 +64,7 @@ procedure mthen
       mka ^= M_CHAIN;
       call mpush;
       burn mka;
+      tchi[mo] ^= 1;
       call mif
     fi mte == 1;
     if mte == 2 then

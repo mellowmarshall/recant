@@ -28,9 +28,7 @@ procedure pfield
     burn got
   else
     vsv <=> vre;
-    x6no ^= vfk == 1;
     call ptype;
-    x6no ^= vfk == 1;
     vsv <=> vre
   fi vfk == 2;
   call take_name;

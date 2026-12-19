@@ -25,20 +25,7 @@ fn c_nvars(c: &str) -> usize {
         .expect("nvars usize")
 }
 
-fn mem_size(c: &str) -> usize {
-    let line = c
-        .lines()
-        .find(|l| l.starts_with("#define RC_MSIZE "))
-        .expect("RC_MSIZE");
-    line.strip_prefix("#define RC_MSIZE ((size_t)")
-        .expect("RC_MSIZE format")
-        .strip_suffix(')')
-        .expect("RC_MSIZE end")
-        .parse()
-        .expect("msize usize")
-}
-
-fn check_ok_runs(src: &str, stores: &[(&[u32], &[u32])]) {
+fn check_ok_runs(src: &str, stores: &[(&[u32], &[u32])]) -> Vec<(Option<i32>, String)> {
     let f = Temp::with("slice_bnd_ok.rc", src);
     let chk = recant(&["check".as_ref(), f.path().as_os_str()]);
     assert_eq!(chk.code, Exit::Ok, "{src}\n{}", chk.err);
@@ -50,15 +37,17 @@ fn check_ok_runs(src: &str, stores: &[(&[u32], &[u32])]) {
         "RC_NVARS mismatch:\n{src}\n{part}"
     );
     let n = native(&part);
-    let w = width(&part);
-    let m = mem_size(&part);
+    let m = width(&part) - want_nvars;
     let path = f.path().to_str().expect("path");
+    let mut results = Vec::new();
     for (ws, mem) in stores {
         let mut s = ws.to_vec();
-        s.resize(w, 0);
-        let mut mm = mem.to_vec();
-        mm.resize(m, 0);
-        s.extend(mm);
+        s.resize(want_nvars, 0);
+        if m > 0 {
+            let mut mm = mem.to_vec();
+            mm.resize(m, 0);
+            s.extend(mm);
+        }
         let c = csv(&s);
         let r = recant(&[
             "run", path, "--fuel", "2000", "--budget", "2000", "--store", &c,
@@ -89,7 +78,9 @@ fn check_ok_runs(src: &str, stores: &[(&[u32], &[u32])]) {
                 "{src}\nback={end}"
             );
         }
+        results.push((code, got));
     }
+    results
 }
 
 fn assert_refused_cleanly(path: &std::path::Path, src: &str) {
@@ -126,7 +117,7 @@ fn stage1_runs_slice_fns_with_turbofish_and_compound_slice_bounds() {
         .expect("read slice_fns.rc")
         .replace("cant tail(&mut g, &z)", "cant tail::<8>(&mut g, &z)");
     let mem = [1, 3, 5, 7, 9, 11, 13, 15];
-    check_ok_runs(
+    let slice_runs = check_ok_runs(
         &slice_fns,
         &[
             (&[8, 0, 0, 0, 8], &mem),
@@ -137,6 +128,26 @@ fn stage1_runs_slice_fns_with_turbofish_and_compound_slice_bounds() {
             (&[3, 0, 0, 5, 3], &mem),
         ],
     );
+    assert_eq!(slice_runs[0].0, Some(0), "{:?}", slice_runs[0]);
+    assert!(
+        slice_runs[0].1.starts_with(
+            "[8, 0, 4, 0, 8, 64, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 7, 9, 11, 13, 15, 17, 19,"
+        ),
+        "unexpected slice_fns run line 1: {}",
+        slice_runs[0].1
+    );
+    assert_eq!(
+        slice_runs
+            .iter()
+            .filter(|(code, _)| *code == Some(0))
+            .count(),
+        4,
+        "{slice_runs:?}"
+    );
+    assert_ne!(slice_runs[4].0, Some(0), "{:?}", slice_runs[4]);
+    assert_eq!(slice_runs[4].1, "stop SAssert");
+    assert_ne!(slice_runs[5].0, Some(0), "{:?}", slice_runs[5]);
+    assert_eq!(slice_runs[5].1, "stop SAssert");
 
     let len_loops = "\
 edition \"2027\";
@@ -327,8 +338,8 @@ fn stage1_refuses_invalid_for_len_and_compound_slice_bounds() {
             None,
         ),
         (
-            "edition \"2027\";\ng: [u32; 4];\nacc: u32;\n#[budget(time <= 100)]\nfn f(s: &[u32]) {\n  for i in 0..len(s) {\n    acc += i\n  }\n}\nfn main() {\n  cant f(&g)\n}\n",
-            None,
+            "edition \"2027\";\ng: [u32; 4];\nacc: u32;\n#[budget(control <= 100)]\nfn f(s: &[u32]) {\n  for i in 0..len(s) {\n    acc += 1\n  }\n}\nfn main() {\n  cant f(&g)\n}\n",
+            Some("R-NRG-003"),
         ),
     ];
     for (src, code) in both {

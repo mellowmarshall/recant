@@ -1,0 +1,116 @@
+procedure ix_zero_all
+  ix_k0 ^= ixb[rnode];
+  ix_k0 -= 1;
+  ix_n0 ^= ixn[rnode];
+  from ix_j == 0 do
+    skip
+  loop
+    ix_z ^= ixnd[ix_k0 + ix_j];
+    exi ^= nv[ix_z];
+    x8w ^= ixw[ix_k0 + ix_j];
+    call x8zl;
+    burn x8w;
+    burn exi;
+    burn ix_z;
+    ix_j += 1
+  until ix_j == ix_n0;
+  burn ix_j;
+  burn ix_n0;
+  burn ix_k0
+
+procedure ix_ar0
+  ix_k1 ^= ixb[rnode];
+  ix_k1 -= 1;
+  ix_k1 += ix_ci;
+  ix_z ^= ixnd[ix_k1];
+  eix ^= na[ix_z];
+  qs ^= Q_AR1;
+  call cputs;
+  rwq ^= 1 + ix_rev;
+  call eself;
+  rwe ^= eix;
+  call rpush;
+  burn eix;
+  burn ix_z;
+  burn ix_k1
+
+procedure ix_em_wlane
+  if ix_x == 0 then
+    call x8exch
+  else
+    qs ^= Q_ADDR;
+    call cputs;
+    env ^= ebs;
+    call cnum;
+    qs ^= Q_A2 + x8k;
+    call cputs;
+    env ^= exi;
+    call cvn;
+    qs ^= Q_MX;
+    call cputs
+  fi ix_x == 0
+
+procedure ix_em_one
+  ix_k1 ^= ixb[rnode];
+  ix_k1 -= 1;
+  ix_k1 += ix_ci;
+  ix_z ^= ixnd[ix_k1];
+  ix_an ^= ixan[ix_k1];
+  esl ^= ixs[ix_k1];
+  if esl then
+    ebn ^= nv[ix_an];
+    ebn += 1
+  else
+    ebn ^= ixl[ix_k1]
+  fi esl;
+  qs ^= Q_SEMI;
+  call cputs;
+  ebe ^= Q_UEND;
+  call ebline;
+  exi ^= nv[ix_z];
+  ebs ^= nv[ix_an];
+  ix_w ^= ixw[ix_k1];
+  ix_x ^= ixx[ix_k1];
+  if ix_w == 0 then
+    if ix_x == 0 then
+      call eexch
+    else
+      call eaddr;
+      env ^= exi;
+      call cvn;
+      qs ^= Q_MX;
+      call cputs
+    fi ix_x == 0
+  else
+    if ix_rev == 0 then
+      call ix_em_wlane;
+      exi += 1;
+      x8k ^= 1;
+      call ix_em_wlane;
+      x8k ^= 1;
+      exi -= 1
+    else
+      exi += 1;
+      x8k ^= 1;
+      call ix_em_wlane;
+      x8k ^= 1;
+      exi -= 1;
+      call ix_em_wlane
+    fi ix_rev == 0
+  fi ix_w == 0;
+  burn ix_x;
+  burn ix_w;
+  burn ebs;
+  burn exi;
+  if esl then
+    ebn ^= nv[ix_an];
+    ebn += 1
+  else
+    ebn ^= ixl[ix_k1]
+  fi esl;
+  ebe ^= Q_BEND;
+  call ebline;
+  burn esl;
+  burn ix_an;
+  burn ix_z;
+  burn ix_k1

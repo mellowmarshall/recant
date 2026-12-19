@@ -152,6 +152,11 @@ procedure pwpass
     zn2 ^= arl[zi];
     zv3 ^= nv[zn2];
     vh ^= nk[zn2];
+    ix_p1 ^= nix[zn2];
+    if ix_p1 != 0 then
+      call ix_pw
+    fi ix_p1 != 0;
+    burn ix_p1;
     if zv3 >= PBASE && vh == N_NAME then
       zg2 ^= nw[zn2];
       za ^= pwr[zg2];
@@ -207,6 +212,11 @@ procedure ycargs
   from zk3 == 0 do
     skip
   loop
+    ix_y1 ^= nix[zn3];
+    if ix_y1 != 0 then
+      call ix_ycarg
+    fi ix_y1 != 0;
+    burn ix_y1;
     zg3 ^= nw[zn3];
     sk1 ^= pfw[zg3];
     sk2 ^= nk[zn3];
@@ -271,7 +281,12 @@ procedure gstep
     call gpush
   fi zk4 == S_IF || zk4 == S_FROM || zk4 == S_LOCAL;
   if zk4 == S_CALL || zk4 == S_UNCALL then
-    call ycall
+    call ycall;
+    ix_g2 ^= ixn[rnode];
+    if ix_g2 != 0 then
+      call ix_gcall
+    fi ix_g2 != 0;
+    burn ix_g2
   fi zk4 == S_CALL || zk4 == S_UNCALL;
   cl_k ^= nkl[rnode];
   if zk4 == N_IDX && cl_k == 0 then

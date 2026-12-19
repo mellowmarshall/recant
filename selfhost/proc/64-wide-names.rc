@@ -65,19 +65,25 @@ procedure x6argw
   zid ^= tid[ztok];
   x6x ^= ikind[zid];
   x6z ^= nph[zn];
-  x6y ^= zn != 0 && x6x == K_VAR && x6z == 0;
-  burn x6z;
-  burn x6x;
+  ix_f ^= nsa[zn];
+  x6y ^= zn != 0 && x6x == K_VAR && x6z == 0 && ix_f != 4;
   if x6y then
+    burn x6x;
     x6q ^= ival[zid];
     x6x ^= vty[x6q];
     x6ea += x6x == 5 || x6x == 9;
     burn x6x;
+    x6x ^= ikind[zid];
     burn x6q
   fi x6y;
   burn x6y;
-  x6z ^= nph[zn];
-  if zn != 0 && x6z != 0 then
+  if zn != 0 && x6z == 0 && ix_f == 4 && x6x == K_ARRAY then
+    x6q ^= ity[zid];
+    x6ea += x6q == 5 || x6q == 9;
+    burn x6q
+  fi zn != 0 && x6z == 0 && ix_f == 4 && x6x == K_ARRAY;
+  burn x6x;
+  if zn != 0 && x6z != 0 && ix_f != 4 then
     vpn ^= zn;
     call rpath;
     burn vpn;
@@ -85,7 +91,8 @@ procedure x6argw
     x6ea += vrc == 1 && (x6x == 5 || x6x == 9);
     burn x6x;
     call rpdone
-  fi zn != 0 && x6z != 0;
+  fi zn != 0 && x6z != 0 && ix_f != 4;
+  burn ix_f;
   burn x6z;
   burn zid;
   burn ztok

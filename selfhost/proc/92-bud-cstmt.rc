@@ -213,6 +213,9 @@ procedure bxarg
   bxf += bxt != N_NAME || bxu != 0;
   burn bxu;
   burn bxt;
+  bxu ^= nix[bxg2];
+  bxf += bxu != 0;
+  burn bxu;
   bxy5 ^= nv[bxg2];
   call bxwbit;
   bxnx2 ^= nx[bxg2];

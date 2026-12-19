@@ -187,9 +187,9 @@ procedure wnames
       fi apk == N_IDX && sk55 != 0;
       burn sk55;
       sk55 ^= nsa[zpc];
-      if sk55 == 2 then
+      if sk55 == 2 || sk55 == 4 then
         call wrange
-      fi sk55 == 2;
+      fi sk55 == 2 || sk55 == 4;
       burn sk55;
       burn apk;
       zpx ^= nx[zpc];

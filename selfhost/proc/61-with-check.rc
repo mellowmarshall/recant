@@ -108,16 +108,22 @@ procedure wargs
     jxh ^= nw[jxf];
     jxi ^= qtr[jxh];
     jxj ^= qtw[jxh];
-    if jxi || jxj then
-      jwm ^= nk[jxf];
-      jwo ^= nv[jxf];
-      jxe ^= npa[jxf];
-      jwp ^= jwm == N_IDX && jxe == 0;
-      burn jxe;
-      burn jwm;
-      jwq ^= jxj;
-      call wref
-    fi jxi || jxj;
+    ix_w1 ^= nix[jxf];
+    if ix_w1 != 0 then
+      call ix_warg
+    else
+      if jxi || jxj then
+        jwm ^= nk[jxf];
+        jwo ^= nv[jxf];
+        jxe ^= npa[jxf];
+        jwp ^= jwm == N_IDX && jxe == 0;
+        burn jxe;
+        burn jwm;
+        jwq ^= jxj;
+        call wref
+      fi jxi || jxj
+    fi ix_w1 != 0;
+    burn ix_w1;
     burn jxj;
     burn jxi;
     burn jxh;

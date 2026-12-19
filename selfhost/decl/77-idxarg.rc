@@ -1,0 +1,13 @@
+array nix[NODE_MAX]
+array ixb[NODE_MAX]
+array ixn[NODE_MAX]
+array ixnd[CS_MAX]
+array ixc[CS_MAX]
+array ixan[CS_MAX]
+array ixl[CS_MAX]
+array ixp[CS_MAX]
+array ixs[CS_MAX]
+array ixw[CS_MAX]
+array ixx[CS_MAX]
+
+ix_cnt ix_ci ix_more ix_rev ix_sl ix_f ix_t ix_p ix_d ix_t2 ix_t3 ix_t4 ix_t5 ix_t6 ix_k ix_k0 ix_k1 ix_n0 ix_z ix_an ix_w ix_x ix_i ix_j ix_zn ix_call ix_av ix_ap ix_sh ix_h ix_o ix_o2 ix_ok ix_iv ix_m ix_m2 ix_m3 ix_s1 ix_s2 ix_s3 ix_s4 ix_g1 ix_g2 ix_g3 ix_g4 ix_g5 ix_g6 ix_g7 ix_y1 ix_y2 ix_y3 ix_y4 ix_y5 ix_p1 ix_p2 ix_p3 ix_p4 ix_p5 ix_p6 ix_w1 ix_w2 ix_w3 ix_w4 ix_w5 ix_a1 ix_a2 ix_b1 ix_b2 ix_q ix_v

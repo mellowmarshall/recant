@@ -153,6 +153,10 @@ procedure rcarg1
   ztok ^= nt[zn];
   zid ^= tid[ztok];
   zkd ^= ikind[zid];
+  ix_f ^= nsa[zn];
+  if ix_f == 4 then
+    call ix_rcarg
+  else
   vb ^= nph[zn];
   vb += zkd == K_REC || zkd == K_ARRAY || zkd == K_STYPE;
   apw ^= zkd == K_ARRAY;
@@ -203,7 +207,9 @@ procedure rcarg1
   burn vpx;
   burn vpt;
   burn vpk;
-  call rpdone;
+  call rpdone
+  fi ix_f == 4;
+  burn ix_f;
   burn zid;
   burn ztok
 

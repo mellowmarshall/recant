@@ -32,7 +32,7 @@ procedure pargs
     burn zph;
     sk6 ^= cur == T_LB;
     if sk6 then
-      call psarg
+      call ix_parg
     fi sk6;
     burn sk6;
     call plink;

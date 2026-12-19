@@ -202,7 +202,8 @@ pub fn emit_rc(opts: &EmitOpts) -> Result<EmitOutput, String> {
                 opts.path.display()
             ));
         }
-        let mut vectors = Vec::with_capacity(rs.len());
+        let mask = net.mask();
+        let mut ok_runs: Vec<(Vec<u32>, Vec<u32>)> = Vec::with_capacity(rs.len());
         for r in &rs {
             if r.horizon {
                 return Err(format!(
@@ -210,13 +211,7 @@ pub fn emit_rc(opts: &EmitOpts) -> Result<EmitOutput, String> {
                     opts.path.display()
                 ));
             }
-            let Outcome::Ok(want) = &r.want else {
-                return Err(format!(
-                    "{}: --verify cannot check a stopping // run: vector",
-                    opts.path.display()
-                ));
-            };
-            if r.start.len() != m.vars.len() || want.len() != m.vars.len() {
+            if r.start.len() != m.vars.len() {
                 return Err(format!(
                     "{}: --verify vector length {} does not match {} store variables",
                     opts.path.display(),
@@ -224,25 +219,57 @@ pub fn emit_rc(opts: &EmitOpts) -> Result<EmitOutput, String> {
                     m.vars.len()
                 ));
             }
-            vectors.push(r.start.clone());
-        }
-        net.verify(&m, &vectors)?;
-        let mask = net.mask();
-        for r in &rs {
-            if let Outcome::Ok(want) = &r.want {
-                let vals = net.values(&r.start);
-                let got = net.words(&net.mid, &vals);
-                let masked: Vec<u32> = want.iter().map(|w| w & mask).collect();
-                if got != masked {
+            match &r.want {
+                Outcome::Ok(want) => {
+                    if want.len() != m.vars.len() {
+                        return Err(format!(
+                            "{}: --verify result length {} does not match {} store variables",
+                            opts.path.display(),
+                            want.len(),
+                            m.vars.len()
+                        ));
+                    }
+                    ok_runs.push((r.start.clone(), want.clone()));
+                }
+                Outcome::Stop(why) if why == "SFuel" => continue,
+                Outcome::Stop(why) if why == "SAssert" => {
+                    let outside_zero = zero_idx.iter().any(|&idx| (r.start[idx] & mask) != 0);
+                    if outside_zero {
+                        continue;
+                    }
                     return Err(format!(
-                        "{}: {:?}: forward half {got:?} disagrees with // run: result {masked:?}",
-                        opts.path.display(),
-                        r.start
+                        "{}: --verify cannot check an in-precondition stopping // run: vector (stop SAssert)",
+                        opts.path.display()
+                    ));
+                }
+                Outcome::Stop(why) => {
+                    return Err(format!(
+                        "{}: --verify cannot check a stopping // run: vector (stop {why})",
+                        opts.path.display()
                     ));
                 }
             }
         }
-        verified_vectors = vectors.len();
+        if ok_runs.is_empty() {
+            return Err(format!(
+                "{}: --verify requires at least one non-stopping // run: vector",
+                opts.path.display()
+            ));
+        }
+        let vectors: Vec<Vec<u32>> = ok_runs.iter().map(|(s, _)| s.clone()).collect();
+        net.verify(&m, &vectors)?;
+        for (start, want) in &ok_runs {
+            let vals = net.values(start);
+            let got = net.words(&net.mid, &vals);
+            let masked: Vec<u32> = want.iter().map(|w| w & mask).collect();
+            if got != masked {
+                return Err(format!(
+                    "{}: {start:?}: forward half {got:?} disagrees with // run: result {masked:?}",
+                    opts.path.display()
+                ));
+            }
+        }
+        verified_vectors = ok_runs.len();
     }
     let sched = schedule(&net);
     let (verilog, stats) = from_schedule(&net, &sched, &top)?;

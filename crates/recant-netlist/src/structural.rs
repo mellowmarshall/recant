@@ -17,6 +17,31 @@ use crate::netlist::Netlist;
 use crate::schedule::Schedule;
 use crate::verilog::is_verilog_ident;
 
+/// Maximum 2LAL latch-pair stages allowed when materializing a structural chain
+/// or Verilog module (fail-closed guard against oversized unrolled schedules).
+pub const MAX_STAGES: usize = 250_000;
+
+/// Exact stage count (compute gates plus Bennett pipeline-copy buffers) of a
+/// scheduled netlist, computed without allocating signal strings.
+pub fn stage_count(net: &Netlist, sched: &Schedule) -> usize {
+    let mut total = 0usize;
+    for (n, node) in net.graph.nodes.iter().enumerate() {
+        if !sched.live[n] {
+            continue;
+        }
+        if matches!(node.gate, Gate::Op { .. }) {
+            total = total.saturating_add(1);
+        }
+        if let Some(m) = sched.last[n] {
+            let l = sched.level[n];
+            if m >= l + 2 {
+                total = total.saturating_add((m - l) as usize);
+            }
+        }
+    }
+    total
+}
+
 /// Exact structural counts of a scheduled 2LAL netlist.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Stats {

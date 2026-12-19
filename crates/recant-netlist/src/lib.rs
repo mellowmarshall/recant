@@ -19,6 +19,7 @@
 //! (`recant-spice`); neither depends on the other.
 
 pub mod bits;
+pub mod control;
 pub mod emit_rc;
 pub mod gates;
 pub mod kernels;

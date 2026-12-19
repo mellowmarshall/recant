@@ -15,7 +15,36 @@
 //! (¬s ∧ y)`, is the mux `s ? x : y` (issue #1055), one gate where the
 //! ANDs it reads are left unread (not live).
 
+use std::collections::HashMap;
+
 use recant_spice::lal2_chain::Op;
+
+/// Maximum gate-graph nodes allowed during netlist expansion (fail-closed guard
+/// against oversized unrolled circuits).
+pub const MAX_NODES: usize = 100_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum OpKey {
+    Buf,
+    And,
+    Xor,
+    Mux,
+    Select(usize),
+}
+
+impl OpKey {
+    fn from_op(op: Op) -> Self {
+        match op {
+            Op::Buf => OpKey::Buf,
+            Op::And => OpKey::And,
+            Op::Xor => OpKey::Xor,
+            Op::Mux => OpKey::Mux,
+            Op::Select(r) => OpKey::Select(r),
+        }
+    }
+}
+
+type GateKey = (OpKey, u8, [Bit; 3]);
 
 /// A bit of a word: a constant, or a node's output, possibly complemented.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -91,12 +120,19 @@ pub struct Node {
 }
 
 /// A gate graph; new gates go to the half [`Graph::half`].
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Graph {
     /// The nodes, each after its inputs.
     pub nodes: Vec<Node>,
     /// The half new nodes join.
     pub half: Half,
+    index: HashMap<GateKey, usize>,
+}
+
+impl PartialEq for Graph {
+    fn eq(&self, other: &Self) -> bool {
+        self.nodes == other.nodes && self.half == other.half
+    }
 }
 
 impl Default for Graph {
@@ -104,14 +140,43 @@ impl Default for Graph {
         Graph {
             nodes: Vec::new(),
             half: Half::Forward,
+            index: HashMap::new(),
         }
     }
 }
 
 impl Graph {
+    fn gate_key(gate: &Gate) -> Option<GateKey> {
+        let Gate::Op { op, ins } = gate else {
+            return None;
+        };
+        if ins.len() > 3 {
+            return None;
+        }
+        let mut arr = [Bit::Const(false); 3];
+        for (slot, &b) in arr.iter_mut().zip(ins) {
+            *slot = b;
+        }
+        Some((OpKey::from_op(*op), ins.len() as u8, arr))
+    }
+
     /// A new node of `gate`, or the earlier node of the same gate
     /// (module notes).
     fn push(&mut self, gate: Gate) -> Bit {
+        if let Some(key) = Self::gate_key(&gate) {
+            if let Some(&id) = self.index.get(&key)
+                && self.nodes.get(id).is_some_and(|n| n.gate == gate)
+            {
+                return Bit::Node { id, inv: false };
+            }
+            let id = self.nodes.len();
+            self.nodes.push(Node {
+                gate,
+                half: self.half,
+            });
+            self.index.insert(key, id);
+            return Bit::Node { id, inv: false };
+        }
         if let Gate::Op { .. } = gate
             && let Some(id) = self.nodes.iter().position(|n| n.gate == gate)
         {
@@ -234,6 +299,10 @@ impl Graph {
             (_, Bit::Const(false), _) => self.and(!s, y),
             (_, _, Bit::Const(true)) => self.or(!s, x),
             (_, _, Bit::Const(false)) => self.and(s, x),
+            _ if x == s => self.or(s, y),
+            _ if x == !s => self.and(!s, y),
+            _ if y == s => self.and(s, x),
+            _ if y == !s => self.or(!s, x),
             _ => self.push(Gate::Op {
                 op: Op::Mux,
                 ins: vec![s, x, y],

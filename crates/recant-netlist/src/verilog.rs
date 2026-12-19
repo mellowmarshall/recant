@@ -12,7 +12,7 @@ use recant_spice::clocks::TICKS;
 use recant_spice::lal2_chain::{Chain, Kind, Op, polarity};
 
 use crate::netlist::Netlist;
-use crate::schedule::{Schedule, output_names, structural_chain};
+use crate::schedule::{Schedule, output_names, try_structural_chain};
 use crate::structural::{self, Stats};
 
 const VERILOG_KEYWORDS: &[&str] = &[
@@ -261,7 +261,7 @@ pub fn from_schedule(
     if !is_top_module_name(top) {
         return Err(format!("invalid Verilog top module name {top:?}"));
     }
-    let ch = structural_chain(net, sched);
+    let ch = try_structural_chain(net, sched)?;
     let outs = output_names(net, sched, &net.outputs());
     structural::check_chain(&ch, &outs)?;
     let st = structural::stats(net, sched, &ch, outs.len());

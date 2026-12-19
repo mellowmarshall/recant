@@ -282,8 +282,20 @@ fn acyclic_calls_expand_and_cycles_or_unsupported_callees_fail_closed() {
         "a b\n\nprocedure f\n  if a then b += 1 else skip fi a\n\n\
          procedure main\n  uncall f\n",
     );
-    let err = generate(&branch_callee, 32, &[]).unwrap_err();
-    assert!(err.contains("blocks, not one"), "{err}");
+    let branch_net = generate(&branch_callee, 32, &[]).unwrap();
+    branch_net
+        .verify(
+            &branch_callee,
+            &[vec![0, 5], vec![1, 5], vec![0x8000_0000, 0]],
+        )
+        .unwrap();
+
+    let partial_branch_callee = module_from_src(
+        "a b\n\nprocedure f\n  if a then b += 1 else skip fi b == 1\n\n\
+         procedure main\n  uncall f\n",
+    );
+    let err = generate(&partial_branch_callee, 32, &[]).unwrap_err();
+    assert!(err.contains("exit assertion"), "{err}");
 
     let mem_callee = module_from_src(
         "a\n\nprocedure f\n  a <=> m[0]\n\n\

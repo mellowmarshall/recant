@@ -184,4 +184,139 @@ fn emit_rc_refuses_invalid_arguments_and_unsupported_programs() {
     assert!(String::from_utf8_lossy(&res.stderr).contains("--top NAME"));
     let _ = std::fs::remove_file(&bad_stem);
     let _ = std::fs::remove_dir(bad_stem.parent().unwrap());
+
+    let in_precond_assert = temp_file("in_precond_assert.rc");
+    std::fs::write(
+        &in_precond_assert,
+        "// run: [1, 2] -> [1, 3]\n// run: [0, 0] -> stop SAssert\na b\n\nprocedure main\n  b += a\n",
+    )
+    .unwrap();
+    let res = run_bin(&["--emit-rc", in_precond_assert.to_str().unwrap(), "--verify"]);
+    assert!(!res.status.success());
+    assert!(
+        String::from_utf8_lossy(&res.stderr).contains("in-precondition"),
+        "{}",
+        String::from_utf8_lossy(&res.stderr)
+    );
+    let _ = std::fs::remove_file(&in_precond_assert);
+    let _ = std::fs::remove_dir(in_precond_assert.parent().unwrap());
+
+    let only_sfuel = temp_file("only_sfuel.rc");
+    std::fs::write(
+        &only_sfuel,
+        "// run: [1, 2] -> stop SFuel with fuel 0\na b\n\nprocedure main\n  b += a\n",
+    )
+    .unwrap();
+    let res = run_bin(&["--emit-rc", only_sfuel.to_str().unwrap(), "--verify"]);
+    assert!(!res.status.success());
+    assert!(
+        String::from_utf8_lossy(&res.stderr).contains("at least one non-stopping"),
+        "{}",
+        String::from_utf8_lossy(&res.stderr)
+    );
+    let _ = std::fs::remove_file(&only_sfuel);
+    let _ = std::fs::remove_dir(only_sfuel.parent().unwrap());
+}
+
+#[test]
+fn emit_rc_verifies_all_seven_control_flow_programs_and_refuses_caps() {
+    let root = repo_root();
+    let ok_cases: &[(&str, Option<&str>, &str, usize)] = &[
+        ("spec/lang/examples/call_swap.rc", None, "call_swap", 1),
+        (
+            "spec/lang/examples/scoped/bitonic8.rc",
+            Some("hist"),
+            "bitonic8",
+            5,
+        ),
+        (
+            "spec/lang/examples/scoped/siphash_round.rc",
+            Some("r,r_1"),
+            "siphash_round",
+            2,
+        ),
+        (
+            "spec/lang/examples/scoped/param_swap_rot.rc",
+            Some("t,r,w"),
+            "param_swap_rot",
+            2,
+        ),
+        (
+            "spec/lang/examples/scoped/popcount.rc",
+            Some("i"),
+            "popcount",
+            2,
+        ),
+        (
+            "spec/lang/ed2027/range_totals.rc",
+            Some("i,j"),
+            "range_totals",
+            2,
+        ),
+        (
+            "spec/lang/ed2027/static_budgets.rc",
+            Some("r,k,i,i_1"),
+            "static_budgets",
+            2,
+        ),
+    ];
+    for &(rel, zeros, top, want_v) in ok_cases {
+        let rc = root.join(rel);
+        let out_v = temp_file(&format!("{top}.v"));
+        let mut args = vec!["--emit-rc", rc.to_str().unwrap()];
+        if let Some(z) = zeros {
+            args.push("--zero");
+            args.push(z);
+        }
+        args.push("--verify");
+        args.push("-o");
+        args.push(out_v.to_str().unwrap());
+        let res = run_bin(&args);
+        assert!(
+            res.status.success(),
+            "{rel}: stderr={}",
+            String::from_utf8_lossy(&res.stderr)
+        );
+        let stdout = String::from_utf8(res.stdout).unwrap();
+        assert!(
+            stdout.contains(&format!("module {top}:")),
+            "{rel}: {stdout}"
+        );
+        assert!(
+            stdout.contains(&format!("verified={want_v}")),
+            "{rel}: {stdout}"
+        );
+        let v = std::fs::read_to_string(&out_v).unwrap();
+        assert!(v.contains(&format!("module {top} (")), "{rel}");
+        assert!(v.ends_with("endmodule\n"), "{rel}");
+        let _ = std::fs::remove_file(&out_v);
+        let _ = std::fs::remove_dir(out_v.parent().unwrap());
+    }
+
+    let fail_cases: &[(&str, Option<&str>, &str)] = &[
+        ("spec/lang/examples/assert_call.rc", None, "exit assertion"),
+        (
+            "spec/lang/examples/scoped/clamp_if.rc",
+            Some("s__excess,s__clipped,out"),
+            "exit assertion",
+        ),
+        ("spec/lang/examples/fibonacci.rc", None, "recursive"),
+        (
+            "spec/lang/examples/scoped/chacha20_block.rc",
+            Some("r"),
+            "gate nodes",
+        ),
+    ];
+    for &(rel, zeros, needle) in fail_cases {
+        let rc = root.join(rel);
+        let mut args = vec!["--emit-rc", rc.to_str().unwrap()];
+        if let Some(z) = zeros {
+            args.push("--zero");
+            args.push(z);
+        }
+        let res = run_bin(&args);
+        assert!(!res.status.success(), "expected refusal for {rel}");
+        let stderr = String::from_utf8_lossy(&res.stderr);
+        assert!(stderr.contains(needle), "{rel}: stderr={stderr}");
+    }
 }

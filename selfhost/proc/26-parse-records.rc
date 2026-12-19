@@ -39,7 +39,10 @@ procedure pfield
     want ^= T_LB;
     vcm ^= 1;
     pcw ^= 1;
+    gd_d ^= 1;
+    call gd_push;
     call pexpect_expr;
+    call gd_pop;
     burn vcm;
     burn pcw;
     na[sq] ^= res;

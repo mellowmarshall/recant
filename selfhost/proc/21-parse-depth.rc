@@ -1,0 +1,41 @@
+procedure gd_chk
+  gd_bad ^= gd_cur >= DEPTH_MAX;
+  if gd_bad then
+    call refuse
+  fi gd_bad;
+  burn gd_bad
+
+procedure gd_push
+  lim ^= !(gd_sp + 1 < STK_MAX);
+  if lim then
+    call refuse
+  fi lim;
+  burn lim;
+  gd_stk[gd_sp] ^= gd_d;
+  gd_sp += 1;
+  gd_cur += gd_d;
+  burn gd_d;
+  call gd_chk
+
+procedure gd_pop
+  gd_sp -= 1;
+  gd_d ^= gd_stk[gd_sp];
+  gd_stk[gd_sp] ^= gd_d;
+  gd_cur -= gd_d;
+  burn gd_d
+
+procedure gd_enter_f
+  lim ^= !(fsp + 1 < STK_MAX);
+  if lim then
+    call refuse
+  fi lim;
+  burn lim;
+  fgd[fsp] ^= gd_cur;
+  gd_cur += gd_d;
+  burn gd_d;
+  call gd_chk
+
+procedure gd_leave_f
+  burn gd_cur;
+  gd_cur ^= fgd[fsp];
+  fgd[fsp] ^= gd_cur

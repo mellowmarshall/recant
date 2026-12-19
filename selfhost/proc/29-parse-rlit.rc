@@ -9,6 +9,8 @@ procedure lrpush
   nt[sn] ^= pp;
   lrn[lrd] ^= sn;
   lrd += 1;
+  gd_d ^= 3;
+  call gd_push;
   burn sn;
   call advance;
   call advance
@@ -16,6 +18,7 @@ procedure lrpush
 procedure lrclose
   call advance;
   lrd -= 1;
+  call gd_pop;
   lrx ^= lrn[lrd];
   lrn[lrd] ^= lrx;
   lry ^= lrl[lrd];

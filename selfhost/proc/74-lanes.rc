@@ -132,6 +132,8 @@ procedure xlane
   pdep += 1;
   ocf[pdep] ^= 1;
   olf[pdep] ^= 1;
+  gd_d ^= 12;
+  call gd_push;
   call advance
 
 procedure xlcomma

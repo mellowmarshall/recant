@@ -91,6 +91,8 @@ procedure pclauses
   burn qct
 
 procedure ploop
+  gd_d ^= 3;
+  call gd_push;
   qcl ^= 2;
   from qcn == 0 do
     skip
@@ -100,6 +102,7 @@ procedure ploop
   until cur != T_INV && cur != T_DEC;
   burn qcn;
   qcl ^= 2;
+  call gd_pop;
   ncl[sq] ^= qch;
   burn qch;
   burn qct

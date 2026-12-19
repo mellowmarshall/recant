@@ -57,7 +57,10 @@ procedure pflet
   if ofvi then
     call pfvlet
   else
+    gd_d ^= 1;
+    call gd_push;
     call pexpr;
+    call gd_pop;
     na[osn] ^= res;
     burn res
   fi ofvi;
@@ -69,9 +72,16 @@ procedure pfcond
   if cur == T_LET then
     call refuse
   fi cur == T_LET;
+  if gd_ef != 0 then
+    gd_d ^= gd_ef - gd_cur - 2
+  else
+    gd_d ^= 1
+  fi gd_ef != 0;
+  call gd_push;
   ocfnm ^= 1;
   call pexpr;
   ocfnm ^= 1;
+  call gd_pop;
   na[osn] ^= res;
   burn res;
   want ^= T_LBR;
@@ -131,13 +141,19 @@ procedure pfret
   nk[osn] ^= F_RET;
   nt[osn] ^= pp;
   call advance;
+  gd_d ^= 1;
+  call gd_push;
   call pexpr;
+  call gd_pop;
   na[osn] ^= res;
   burn res
 
 procedure pfset
   nk[osn] ^= F_SET;
-  call jq_pfset
+  gd_d ^= 1;
+  call gd_push;
+  call jq_pfset;
+  call gd_pop
 
 procedure pfexpr
   nk[osn] ^= F_RET;

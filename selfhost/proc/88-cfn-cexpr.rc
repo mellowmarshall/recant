@@ -10,11 +10,17 @@ procedure oyexpr
     oxqp -= 1;
     oyz4 ^= oxq[oxqp];
     oxq[oxqp] ^= oyz4;
+    gd_od ^= oxdp[oxqp];
+    oxdp[oxqp] ^= gd_od;
     oyen ^= oyz4 >> 2;
     oyph ^= oyz4 & 3;
     burn oyz4;
     oyek ^= nk[oyen];
     oye1 ^= nt[oyen];
+    if gd_od >= DEPTH_MAX then
+      rt ^= oye1;
+      call refuse_at
+    fi gd_od >= DEPTH_MAX;
     if oyph == 0 then
       call oyeleaf
     fi oyph == 0;
@@ -22,15 +28,24 @@ procedure oyexpr
       call oyenode
     fi oyph == 1;
     if oyph == 2 then
+      lim ^= oxqp + 2 >= CS_MAX;
+      if lim then
+        rt ^= ntok;
+        call refuse_at
+      fi lim;
+      burn lim;
       oyz4 ^= nx[oyen];
       if oyz4 != 0 then
         oxq[oxqp] ^= oyz4 * 4 + 2;
+        oxdp[oxqp] ^= gd_od;
         oxqp += 1
       fi oyz4 != 0;
       burn oyz4;
       oxq[oxqp] ^= oyen * 4;
+      oxdp[oxqp] ^= gd_od + 1;
       oxqp += 1
     fi oyph == 2;
+    burn gd_od;
     burn oye1;
     burn oyek;
     burn oyph;
@@ -44,7 +59,10 @@ procedure oyexpr
     oxqp -= 1;
     oyz4 ^= oxq[oxqp];
     oxq[oxqp] ^= oyz4;
-    burn oyz4
+    burn oyz4;
+    gd_od ^= oxdp[oxqp];
+    oxdp[oxqp] ^= gd_od;
+    burn gd_od
   until oxqp == 0;
   burn oyn4;
   if oyer == 0 then
@@ -100,11 +118,19 @@ procedure oyeleaf
     call oypusht
   fi olq;
   if (oyek == N_UN || oyek == N_BIN || oyek == N_CALL || oyek == N_CAST) && olq == 0 then
+    lim ^= oxqp + 3 >= CS_MAX;
+    if lim then
+      rt ^= ntok;
+      call refuse_at
+    fi lim;
+    burn lim;
     oxq[oxqp] ^= oyen * 4 + 1;
+    oxdp[oxqp] ^= gd_od;
     oxqp += 1;
     if oyek == N_BIN then
       oyz4 ^= nb[oyen];
       oxq[oxqp] ^= oyz4 * 4;
+      oxdp[oxqp] ^= gd_od + 1;
       oxqp += 1;
       burn oyz4
     fi oyek == N_BIN;
@@ -113,6 +139,7 @@ procedure oyeleaf
       call oyecall
     else
       oxq[oxqp] ^= oyz4 * 4;
+      oxdp[oxqp] ^= gd_od + 1;
       oxqp += 1
     fi oyek == N_CALL;
     burn oyz4
@@ -177,6 +204,7 @@ procedure oyecall
   burn oyz5;
   if oyz4 != 0 then
     oxq[oxqp] ^= oyz4 * 4 + 2;
+    oxdp[oxqp] ^= gd_od;
     oxqp += 1
   fi oyz4 != 0
 

@@ -7,6 +7,18 @@ procedure pfpush
   ofo[ofp] ^= opw;
   ofq[ofp] ^= opz;
   ofs[ofp] ^= onp;
+  ofgd[ofp] ^= gd_cur;
+  gd_e2 ^= gd_ef;
+  burn gd_ef;
+  if gd_e2 == 0 then
+    gd_cur += 3 + (opz == 8)
+  fi gd_e2 == 0;
+  if gd_e2 > 1 then
+    burn gd_cur;
+    gd_cur ^= gd_e2
+  fi gd_e2 > 1;
+  burn gd_e2;
+  call gd_chk;
   ofp += 1;
   burn opz;
   burn opw
@@ -39,6 +51,7 @@ procedure pfappend
 procedure pfbody
   opw ^= sq;
   opz ^= 1;
+  gd_ef ^= 1;
   call pfpush;
   from opb == 0 do
     skip
@@ -94,6 +107,10 @@ procedure pfafter
 procedure pfclose
   call advance;
   ofp -= 1;
+  gd_sv ^= gd_cur;
+  burn gd_cur;
+  gd_cur ^= ofgd[ofp];
+  ofgd[ofp] ^= gd_cur;
   opw ^= ofo[ofp];
   ofo[ofp] ^= opw;
   opz ^= ofq[ofp];
@@ -128,6 +145,8 @@ procedure pfclose
   oq2 ^= opz == 2 || opz == 6;
   if oq2 then
     call pfelse
+  else
+    burn gd_sv
   fi oq2;
   burn oq2;
   umx ^= opz == 8;
@@ -158,6 +177,8 @@ procedure pfelse
       call refuse
     fi ope == 0;
     if ope == 1 then
+      gd_ef ^= gd_sv + 1;
+      burn gd_sv;
       call new_node;
       nc[opw] ^= sn;
       osn <=> sn;
@@ -173,12 +194,14 @@ procedure pfelse
       burn osn
     fi ope == 1;
     if ope == 2 then
+      burn gd_sv;
       call advance;
       opz ^= 1;
       call pfpush
     fi ope == 2;
     burn ope
   else
+    burn gd_sv;
     if opz == 6 then
       call refuse
     fi opz == 6;

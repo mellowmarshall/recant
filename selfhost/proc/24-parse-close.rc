@@ -1,5 +1,6 @@
 procedure ppop
   fsp -= 1;
+  call gd_leave_f;
   tmp ^= fnd[fsp];
   fnd[fsp] ^= tmp;
   burn tmp;
@@ -28,7 +29,9 @@ procedure pfi
   burn want;
   hasx ^= cur == C_NAME || cur == C_NUM || cur == T_LP || cur == T_NOT || cur == T_TILDE || cur == T_MINUS || (cur >= T_LANE0 && cur < T_LANE0 + 6);
   if hasx then
+    gd_cur -= 3;
     call pexpr;
+    gd_cur += 3;
     nd[fnode] ^= res;
     burn res
   fi hasx;
@@ -37,7 +40,9 @@ procedure pfi
 
 procedure puntil
   want ^= T_UNTIL;
+  gd_cur -= 3;
   call pexpect_expr;
+  gd_cur += 3;
   nd[fnode] ^= res;
   burn res;
   call ppop
@@ -50,7 +55,9 @@ procedure pdelocal
   nc[fnode] ^= got;
   burn got;
   want ^= T_EQ;
+  gd_cur -= 3;
   call pexpect_expr;
+  gd_cur += 3;
   nd[fnode] ^= res;
   burn res;
   call ppop
@@ -174,6 +181,8 @@ procedure pdecl1
     vcm ^= kc == T_ARRAY;
     pcw ^= kc == T_ARRAY;
     pvf ^= kc == T_CONST && modern;
+    gd_d ^= (kc == T_ARRAY) + (kc == T_CONST) * (4 + 3 * (modern != 0));
+    call gd_push;
     if pvf then
       call expect;
       burn want;
@@ -181,6 +190,7 @@ procedure pdecl1
     else
       call pexpect_expr
     fi pvf;
+    call gd_pop;
     burn pvf;
     burn vcm;
     burn pcw;

@@ -1,0 +1,7 @@
+array tchi[TOK_MAX]
+array oxdp[CS_MAX]
+array gd_stk[STK_MAX]
+array fgd[STK_MAX]
+array ofgd[STK_MAX]
+
+gd_cur gd_sp gd_d gd_sv gd_bad gd_od gd_ef gd_ti gd_e2

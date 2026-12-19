@@ -16,6 +16,8 @@ procedure p2idx
     os[osp] ^= pp * 2;
     osp += 1;
     pdep += 1;
+    gd_d ^= 11;
+    call gd_push;
     wop ^= 1;
     call advance
   fi ugr;

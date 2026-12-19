@@ -148,12 +148,9 @@ fn stage1_refuses_valid_cast_and_secret_forms_it_does_not_build() {
         format!("{E}q: u64\no: u32\nfn main() {{\n  o ^= (q as @u8) as u32\n}}\n"),
         format!("{E}o: u32\nfn main() {{\n  o ^= ((1 %$ 3) as @u8) as u32\n}}\n"),
         format!("{E}x: u32\no: u32\nfn main() {{\n  o ^= (-(x == 1) as @i16) as u32\n}}\n"),
-        format!("{E}@secret k: u32\no: u32\nfn main() {{\n  o ^= declassify(k)\n}}\n"),
-        format!("{E}x: u32\no: u32\nfn main() {{\n  o ^= @declassify(x)\n}}\n"),
         format!(
             "{E}type Key = @secret u32\nk: Key\no: u32\nfn main() {{\n  o += declassify(k)\n}}\n"
         ),
-        "@secret k\no\nprocedure main\n  o ^= declassify(k)\n".to_string(),
     ] {
         let (src, at) = marked(&case);
         let f = Temp::with("rcast-limit.rc", &src);

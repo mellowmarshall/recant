@@ -194,6 +194,9 @@ procedure pfelse
       burn osn
     fi ope == 1;
     if ope == 2 then
+      if opz == 6 then
+        gd_ef ^= gd_sv
+      fi opz == 6;
       burn gd_sv;
       call advance;
       opz ^= 1;

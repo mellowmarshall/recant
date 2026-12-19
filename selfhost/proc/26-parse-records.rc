@@ -16,6 +16,9 @@ procedure pfield
     call jq_p_tup_field
   else
   vfk ^= (cur == T_ARRAY) + 2 * (cur == T_STRUCT);
+  if vfk == 1 then
+    gd_ti ^= tchi[pp]
+  fi vfk == 1;
   if vfk != 0 then
     call advance
   fi vfk != 0;
@@ -39,10 +42,11 @@ procedure pfield
     want ^= T_LB;
     vcm ^= 1;
     pcw ^= 1;
-    gd_d ^= 1;
+    gd_d ^= 3 + 3 * (modern != 0) + (gd_ti != 0);
     call gd_push;
     call pexpect_expr;
     call gd_pop;
+    burn gd_ti;
     burn vcm;
     burn pcw;
     na[sq] ^= res;

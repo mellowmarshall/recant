@@ -1,4 +1,10 @@
 procedure gd_chk
+  gd_t ^= gd_ax == 1 && gd_cur > gd_mx;
+  if gd_t then
+    burn gd_mx;
+    gd_mx ^= gd_cur
+  fi gd_t;
+  burn gd_t;
   gd_bad ^= gd_cur >= DEPTH_MAX;
   if gd_bad then
     call refuse

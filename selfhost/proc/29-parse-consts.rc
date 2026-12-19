@@ -52,7 +52,7 @@ procedure pcatype
       pvj += 1;
       want ^= T_SEMI;
       pcw ^= 1;
-      gd_d ^= 1;
+      gd_d ^= 3 + (pvd - pvj + 1);
       call gd_push;
       call pexpect_expr;
       call gd_pop;
@@ -121,7 +121,7 @@ procedure pcneed
     call pcattach;
     pvk[pvd] ^= res;
     pvd += 1;
-    gd_d ^= 4;
+    gd_d ^= 3;
     call gd_push;
     burn res;
     call advance;

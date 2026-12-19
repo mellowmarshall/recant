@@ -29,9 +29,9 @@ procedure pfi
   burn want;
   hasx ^= cur == C_NAME || cur == C_NUM || cur == T_LP || cur == T_NOT || cur == T_TILDE || cur == T_MINUS || (cur >= T_LANE0 && cur < T_LANE0 + 6);
   if hasx then
-    gd_cur -= 3;
+    gd_cur -= 3 + (modern != 0);
     call pexpr;
-    gd_cur += 3;
+    gd_cur += 3 + (modern != 0);
     nd[fnode] ^= res;
     burn res
   fi hasx;
@@ -55,9 +55,9 @@ procedure pdelocal
   nc[fnode] ^= got;
   burn got;
   want ^= T_EQ;
-  gd_cur -= 3;
+  gd_cur -= 3 - (modern != 0);
   call pexpect_expr;
-  gd_cur += 3;
+  gd_cur += 3 - (modern != 0);
   nd[fnode] ^= res;
   burn res;
   call ppop
@@ -181,7 +181,9 @@ procedure pdecl1
     vcm ^= kc == T_ARRAY;
     pcw ^= kc == T_ARRAY;
     pvf ^= kc == T_CONST && modern;
-    gd_d ^= (kc == T_ARRAY) + (kc == T_CONST) * (4 + 3 * (modern != 0));
+    gd_t ^= tchi[vtk];
+    gd_d ^= (kc == T_ARRAY) * 2 * ((modern != 0) + (gd_t != 0)) + (kc == T_CONST) * (4 + 3 * (modern != 0));
+    burn gd_t;
     call gd_push;
     if pvf then
       call expect;

@@ -112,7 +112,10 @@ procedure pffor
   want ^= T_INK;
   call expect;
   burn want;
+  gd_d ^= 3;
+  call gd_push;
   call pexpr;
+  call gd_pop;
   na[osn] ^= res;
   burn res;
   odd ^= (cur == T_DOTDOT) + 2 * (cur == T_DOTEQ);
@@ -123,7 +126,10 @@ procedure pffor
   burn odd;
   call advance;
   ocfnm ^= 1;
+  gd_d ^= 3;
+  call gd_push;
   call pexpr;
+  call gd_pop;
   ocfnm ^= 1;
   nb[osn] ^= res;
   burn res;

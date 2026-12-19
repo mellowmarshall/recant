@@ -9,7 +9,7 @@ procedure lrpush
   nt[sn] ^= pp;
   lrn[lrd] ^= sn;
   lrd += 1;
-  gd_d ^= 3;
+  gd_d ^= 3 + 2 * (ocfnm == 0);
   call gd_push;
   burn sn;
   call advance;

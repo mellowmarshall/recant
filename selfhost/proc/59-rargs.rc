@@ -104,6 +104,7 @@ procedure rcrec
   fi vns == 0;
   vlz ^= zn;
   from vlp == 0 do
+    call s_chk_rec_leaf;
     call rcleaf;
     vlp += 1
   loop
@@ -136,6 +137,7 @@ procedure rcscal
   fi tyk != tyw;
   burn tyw;
   burn tyk;
+  call s_chk_call_scal;
   zix ^= iidx[zid];
   nc[zn] ^= zix;
   burn zix;
@@ -243,6 +245,7 @@ procedure rcargs
     burn vcs;
     vcs <=> vq
   until zn == 0;
+  burn s_c;
   burn vcs;
   burn vca;
   burn zk;

@@ -12,6 +12,9 @@ procedure rspl
   fi tyk == 5 || tyk == 9;
   vty[PBASE + npar] ^= tyk;
   burn tyk;
+  s_a ^= nsec[zn];
+  vsec[PBASE + npar] ^= s_a;
+  burn s_a;
   nv[zn] ^= PBASE + npar;
   psl[npar] ^= 1;
   psl[npar + 1] ^= 2;
@@ -44,6 +47,7 @@ procedure sparg
     call tnote
   fi vrt != tyk;
   burn tyk;
+  call s_chk_call_arr;
   lim ^= sxn + 1 >= SX_MAX;
   if lim then
     rt ^= ztok;
@@ -81,6 +85,12 @@ procedure sparg
   fi vrp;
   sk16 ^= nsa[zn];
   if sk16 == 2 then
+    if s_c == 0 then
+      rwe ^= rnode;
+      rwq ^= 1;
+      call rpush
+    fi s_c == 0;
+    s_c += 1;
     rwe ^= nb[zn];
     call rpush;
     rwe ^= na[zn];

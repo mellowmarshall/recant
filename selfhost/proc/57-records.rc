@@ -42,6 +42,9 @@ procedure rfarr
   burn x6x;
   x6s ^= cres << x6w;
   fln[nfld] ^= cres;
+  s_a ^= nsec[vf];
+  alsec[nal] ^= s_a;
+  burn s_a;
   alo[nal] ^= vnm;
   nal += 1;
   vna += 1;
@@ -71,6 +74,11 @@ procedure rfcopy
   loop
     vo ^= sct[vh + vq];
     sct[nsl] ^= vo;
+    s_k ^= slsec[vh + vq];
+    s_f ^= nsec[vf];
+    slsec[nsl] ^= s_k != 0 || s_f != 0;
+    burn s_f;
+    burn s_k;
     burn vo;
     nsl += 1;
     vq += 1
@@ -85,6 +93,11 @@ procedure rfcopy
   loop
     vo ^= alo[vh + vq];
     alo[nal] ^= vo + vnm;
+    s_k ^= alsec[vh + vq];
+    s_f ^= nsec[vf];
+    alsec[nal] ^= s_k != 0 || s_f != 0;
+    burn s_f;
+    burn s_k;
     burn vo;
     nal += 1;
     vq += 1
@@ -144,6 +157,8 @@ procedure rfield
   fmo[nfld] ^= vnm;
   vh ^= ny[vf];
   fty[nfld] ^= vh;
+  s_a ^= nsec[vf];
+  fsec[nfld] ^= s_a;
   if vfk == 0 then
     lim ^= nsl + 1 >= LEAF_MAX;
     if lim then
@@ -152,6 +167,7 @@ procedure rfield
     fi lim;
     burn lim;
     sct[nsl] ^= vh;
+    slsec[nsl] ^= s_a;
     nsl += 1;
     vns += 1;
     if vh == 5 || vh == 9 then
@@ -161,10 +177,12 @@ procedure rfield
         call refuse_at
       fi lim;
       burn lim;
+      slsec[nsl] ^= s_a;
       nsl += 1;
       vns += 1
     fi vh == 5 || vh == 9
   fi vfk == 0;
+  burn s_a;
   burn vh;
   if vfk == 1 then
     call rfarr
@@ -259,6 +277,8 @@ procedure rsvar
   ival[rid] ^= nvar;
   irt[rid] ^= vt;
   irm[rid] ^= msize;
+  call s_rsvar_sec;
+  nvar -= vns;
   vh ^= rtsl[vt];
   from vq == 0 do
     skip
@@ -307,6 +327,8 @@ procedure rspar
       call refuse_at
     fi lim;
     burn lim;
+    call s_rspar_sec;
+    npar -= vns;
     vh ^= rtsl[vt];
     from vq == 0 do
       skip

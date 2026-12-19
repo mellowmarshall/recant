@@ -40,7 +40,7 @@ procedure bxexpr
   if bxk == N_BIN then
     call bxbin
   fi bxk == N_BIN;
-  bxx ^= (bxk == N_IDX) * 6 + (bxk == N_UN && bxu != T_NOT && bxu != T_TILDE && bxu != T_MINUS) * 6 + (bxk != N_NUM && bxk != N_NAME && bxk != N_UN && bxk != N_BIN && bxk != N_IDX) * 7;
+  bxx ^= (bxk == N_IDX) * 6 + (bxk == N_UN && bxu != T_NOT && bxu != T_TILDE && bxu != T_MINUS && bxu != T_DECLASS) * 6 + (bxk != N_NUM && bxk != N_NAME && bxk != N_UN && bxk != N_BIN && bxk != N_IDX) * 7;
   bxy ^= bxw | bxx;
   burn bxx;
   burn bxw;

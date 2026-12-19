@@ -203,6 +203,9 @@ procedure tlwide
   fi xlw
 
 procedure tlane
+  if ((cop >= T_LANE0 && cop <= T_LANE0 + 3) || (cop >= T_LANE0 + 6 && cop <= T_LANE0 + 9)) && (s_ta != 0 || s_tb != 0) then
+    call s_fail
+  fi ((cop >= T_LANE0 && cop <= T_LANE0 + 3) || (cop >= T_LANE0 + 6 && cop <= T_LANE0 + 9)) && (s_ta != 0 || s_tb != 0);
   if cop == T_PAIR then
     xlw ^= ta == TY0 + 5 || ta == TY0 + 9 || ta == TWU || ta == TWI;
     xla ^= na[cn];

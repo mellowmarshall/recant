@@ -27,7 +27,7 @@ procedure pfi
   want ^= T_FI;
   call expect;
   burn want;
-  hasx ^= cur == C_NAME || cur == C_NUM || cur == T_LP || cur == T_NOT || cur == T_TILDE || cur == T_MINUS || (cur >= T_LANE0 && cur < T_LANE0 + 6);
+  hasx ^= cur == C_NAME || cur == C_NUM || cur == T_LP || cur == T_NOT || cur == T_TILDE || cur == T_MINUS || cur == T_DECLASS || (cur >= T_LANE0 && cur < T_LANE0 + 6);
   if hasx then
     gd_cur -= 3 + (modern != 0);
     call pexpr;
@@ -122,6 +122,10 @@ procedure pclose
   burn fnode
 
 procedure pdecl1
+  s_a ^= cur == T_SECRET;
+  if s_a then
+    call advance
+  fi s_a;
   kc ^= cur;
   ozf ^= tc[pp + 1];
   ozf ^= T_FN;
@@ -142,9 +146,14 @@ procedure pdecl1
   if kc != T_CONST && kc != T_ARRAY && kc != C_NAME && kc != T_STRUCT && kc != T_FN && kc != T_ASSERT && !wty then
     call refuse
   fi kc != T_CONST && kc != T_ARRAY && kc != C_NAME && kc != T_STRUCT && kc != T_FN && kc != T_ASSERT && !wty;
+  if s_a != 0 && (kc == T_CONST || kc == T_FN || kc == T_ASSERT) then
+    call refuse
+  fi s_a != 0 && (kc == T_CONST || kc == T_FN || kc == T_ASSERT);
   vtk ^= pp;
   call new_node;
   sq <=> sn;
+  nsec[sq] ^= s_a;
+  burn s_a;
   if kc == T_ASSERT then
     call pcassert
   fi kc == T_ASSERT;

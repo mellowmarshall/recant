@@ -11,6 +11,15 @@ procedure pseg
 procedure pfield
   call new_node;
   sq <=> sn;
+  s_a ^= cur == T_SECRET;
+  if s_a then
+    call advance
+  fi s_a;
+  if cur == T_SECRET then
+    call refuse
+  fi cur == T_SECRET;
+  nsec[sq] ^= s_a;
+  burn s_a;
   jqa ^= cur == T_LP;
   if jqa then
     call jq_p_tup_field
@@ -83,6 +92,11 @@ procedure pstruct
   call take_name;
   zsd ^= cur == T_LBR;
   if zsd then
+    s_a ^= nsec[sq];
+    if s_a != 0 then
+      call refuse
+    fi s_a != 0;
+    burn s_a;
     nk[sq] ^= D_SDEF;
     nt[sq] ^= got;
     burn got;

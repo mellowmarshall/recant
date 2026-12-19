@@ -40,7 +40,14 @@ procedure rsstep
   if vm == 1 then
     burn vrc;
     vrc ^= 1
-  fi vm == 1
+  fi vm == 1;
+  s_a ^= fsec[vo];
+  s_b ^= vrsec == 0 && s_a != 0;
+  if s_b then
+    vrsec ^= 1
+  fi s_b;
+  burn s_b;
+  burn s_a
 
 procedure rseg
   vy ^= vtk + 2 * vi;
@@ -77,6 +84,7 @@ procedure rpath
     vrs ^= ival[vd];
     vrx ^= irm[vd];
     vrp ^= irp[vd];
+    vrsec ^= isec[vd];
     vrc ^= 3;
     from vi == 0 do
       skip
@@ -98,7 +106,8 @@ procedure rpdone
   burn vrx;
   burn vrt;
   burn vrl;
-  burn vrp
+  burn vrp;
+  burn vrsec
 
 procedure rpat
   rt ^= vrk - 1 + (vrk == 0) * (rtok + 1)
@@ -136,6 +145,7 @@ procedure rpplace
   else
     nw[rpn] ^= vrl;
     ny[rpn] ^= vrt;
+    nsec[rpn] ^= vrsec;
     npa[rpn] ^= vrp;
     if vrp then
       rqn ^= rpn;

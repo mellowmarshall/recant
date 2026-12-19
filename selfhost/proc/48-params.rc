@@ -30,6 +30,9 @@ procedure rparams
         tyk ^= ny[zn];
         vty[PBASE + npar] ^= tyk;
         burn tyk;
+        s_a ^= nsec[zn];
+        vsec[PBASE + npar] ^= s_a;
+        burn s_a;
         npar += 1
       fi vb != 0
     fi apk == N_IDX;
@@ -64,6 +67,9 @@ procedure pbind1
   fi rkd != 0;
   burn rkd;
   call pbset;
+  s_a ^= nsec[zn];
+  isec[rid] ^= s_a;
+  burn s_a;
   burn rid;
   burn rtok
 
@@ -71,6 +77,9 @@ procedure punbind1
   rtok ^= nt[zn];
   rid ^= tid[rtok];
   call pbset;
+  s_a ^= nsec[zn];
+  isec[rid] ^= s_a;
+  burn s_a;
   burn rid;
   burn rtok
 

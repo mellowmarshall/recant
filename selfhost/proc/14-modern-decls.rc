@@ -45,6 +45,9 @@ procedure marrtype
   mty ^= mi;
   call mnext;
   sxq ^= mk == T_RB;
+  if sxq != 0 && s_t != 0 then
+    call mfail
+  fi sxq != 0 && s_t != 0;
   if sxq == 0 then
     mz ^= T_SEMI;
     call mwant;
@@ -78,6 +81,7 @@ procedure marrtype
   burn mlb2
 
 procedure mtype
+  call s_mtype_sec;
   mtq ^= (mk >= T_BOOL && mk < T_BOOL + 9) + 2 * (mk == T_LB) + 3 * (mk == T_STRUCT) + 4 * (mk == C_NAME) + 5 * (jk_mf != 0 && mk == T_LP);
   if mtq == 0 then
     call mfail
@@ -105,6 +109,7 @@ procedure mtype
     call jq_m_tup_ty;
     call mputname
   fi mtq == 5;
+  burn s_t;
   burn mtq
 
 procedure mtyped
@@ -163,6 +168,7 @@ procedure mcplain
   call mcvalue
 
 procedure mfield
+  call s_mopt;
   mdk ^= tc[mi + 1];
   mfq ^= (mk == C_NAME && mdk == T_COLON) + 2 * (mk == C_NAME && mdk != T_COLON) + 3 * (mk >= T_BOOL && mk < T_BOOL + 9) + 4 * (mk == T_ARRAY) + 5 * (mk == T_STRUCT);
   burn mdk;
@@ -189,12 +195,16 @@ procedure mfield
     call mname;
     call mname
   fi mfq == 5;
-  burn mfq
+  burn mfq;
+  burn s_m
 
 procedure mstruct
   call mcopy;
   call mname;
   msq ^= mk == T_LBR;
+  if msq && s_m != 0 then
+    call mfail
+  fi msq && s_m != 0;
   if msq then
     call mcopy;
     from mfl == 0 do
@@ -217,7 +227,8 @@ procedure mstruct
   burn msq
 
 procedure mdecl
-  mdq ^= (mk == T_CONST) + 2 * (mk == C_NAME) + 3 * (mk >= T_BOOL && mk < T_BOOL + 9) + 4 * (mk == T_ARRAY) + 5 * (mk == T_STRUCT);
+  call s_mopt;
+  mdq ^= (mk == T_CONST && s_m == 0) + 2 * (mk == C_NAME) + 3 * (mk >= T_BOOL && mk < T_BOOL + 9) + 4 * (mk == T_ARRAY) + 5 * (mk == T_STRUCT);
   if mdq == 0 then
     call mfail
   fi mdq == 0;
@@ -245,7 +256,8 @@ procedure mdecl
   if mdq == 5 then
     call mstruct
   fi mdq == 5;
-  burn mdq
+  burn mdq;
+  burn s_m
 
 procedure mheader
   call mnext;
@@ -273,6 +285,7 @@ procedure mamp
   burn ma1
 
 procedure mparam
+  call s_mopt;
   mdk ^= tc[mi + 1];
   mpq2 ^= mk == C_NAME && mdk == T_COLON;
   burn mdk;
@@ -285,7 +298,8 @@ procedure mparam
     burn mnm
   else
     call mamp;
-    mpr ^= (mk >= T_BOOL && mk < T_BOOL + 9) + 2 * (mk == T_STRUCT);
+    call s_mtype_sec;
+    mpr ^= (mk >= T_BOOL && mk < T_BOOL + 9) + 2 * (mk == T_STRUCT) + 3 * (mk == T_ARRAY);
     if mpr == 1 then
       call mcopy
     fi mpr == 1;
@@ -293,10 +307,16 @@ procedure mparam
       call mcopy;
       call mname
     fi mpr == 2;
-    burn mpr;
-    call mname
+    if mpr == 3 then
+      call marray
+    else
+      call mname
+    fi mpr == 3;
+    burn s_t;
+    burn mpr
   fi mpq2;
-  burn mpq2
+  burn mpq2;
+  burn s_m
 
 procedure mclause
   call mcopy;

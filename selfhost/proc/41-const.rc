@@ -213,6 +213,10 @@ procedure cstep
   ck3 ^= nk[cn];
   ctk ^= nt[cn];
   ctv ^= tc[ctk];
+  if ck3 == N_UN && ctv == T_DECLASS then
+    rt ^= ctk;
+    call refuse_at
+  fi ck3 == N_UN && ctv == T_DECLASS;
   czx ^= (ck3 == N_UN && ctv == T_MINUS) || (ck3 == N_BIN && ctv >= T_PLUS && ctv <= T_STAR);
   burn ctv;
   if cph == 0 then

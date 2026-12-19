@@ -17,7 +17,8 @@ procedure schecks
     sxi += 1
   until sxi == sxn;
   burn sxi;
-  call ix_checks
+  call ix_checks;
+  call hv_chk_moved
 
 procedure sxchk
   sxe ^= na[sxz];

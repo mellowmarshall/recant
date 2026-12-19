@@ -1,23 +1,24 @@
-procedure hvbad
+procedure hvwords
   hvh ^= pfirst[fpr];
   hvw ^= plf[fpr];
-  from hvj == 0 do
-    skip
-  loop
-    hvx ^= vty[PBASE + hvh + hvj];
-    hvg += hvx == 5 || hvx == 9;
-    burn hvx;
-    hvx ^= pbm[hvh + hvj];
-    hvg += hvx != 0;
-    burn hvx;
-    hvj += 1
-  until hvj == hvw;
-  burn hvj;
-  hvg += hvw >= 2048;
-  burn hvw;
-  burn hvh
+  if hvw != 0 then
+    from hvj == 0 do
+      skip
+    loop
+      hvx ^= pwi[hvh + hvj];
+      hve += 1 + hvx;
+      hvx ^= pwi[hvh + hvj];
+      hvj += 1
+    until hvj == hvw
+  fi hvw != 0
+
+procedure hvbad
+  call hvwords;
+  hvg += hve >= 2048;
+  uncall hvwords
 
 procedure hvmark
+  hcyc[fq] ^= 1;
   if hvp != 0 then
     hvt ^= hvm[fpr];
     hvm[fpr] += hvt == 0;
@@ -40,7 +41,17 @@ procedure hvalloc
     hvx ^= vty[PBASE + hvh + hvj];
     vty[rs] ^= hvx;
     burn hvx;
+    hvx ^= vsec[PBASE + hvh + hvj];
+    vsec[rs] ^= hvx;
     phs[hvh + hvj] ^= rs;
+    hve ^= pwi[hvh + hvj];
+    if hve != 0 then
+      burn rs;
+      call rslot;
+      vsec[rs] ^= hvx
+    fi hve != 0;
+    burn hve;
+    burn hvx;
     burn rs;
     hvj += 1
   until hvj == hvw;
@@ -58,13 +69,14 @@ procedure hvspec
   burn lim;
   spp[nspec] ^= hvq;
   spb[nspec] ^= nsarg;
-  hvh ^= hvs[hvq];
-  hvh -= 1;
+  hvh ^= pfirst[hvq];
   hvw ^= plf[hvq];
   from hvj == 0 do
     skip
   loop
-    sarg[nsarg] ^= hvh + hvj;
+    hvx ^= phs[hvh + hvj];
+    sarg[nsarg] ^= hvx;
+    burn hvx;
     nsarg += 1;
     hvj += 1
   until hvj == hvw;
@@ -175,17 +187,31 @@ procedure hvpair
   burn hvr
 
 procedure hvpre
+  hvf ^= pfirst[hvq];
   hvp ^= spb[hvt - 1];
   hvw ^= na[rnode];
   from hvj == 0 do
     skip
   loop
     sk10 ^= nsa[hvw];
-    if sk10 == 0 then
+    if sk10 == 0 || sk10 == 4 then
       hvx ^= nv[hvw];
       hvr ^= sarg[hvp + hvj];
-      call hvpair
-    fi sk10 == 0;
+      call hvpair;
+      hvf += hvj;
+      hvp += hvj;
+      hvu ^= pwi[hvf];
+      if hvu != 0 then
+        hvx ^= nv[hvw];
+        hvx += 1;
+        hvr ^= sarg[hvp];
+        hvr += 1;
+        call hvpair
+      fi hvu != 0;
+      burn hvu;
+      hvp -= hvj;
+      hvf -= hvj
+    fi sk10 == 0 || sk10 == 4;
     burn sk10;
     hvj += 1;
     hvh ^= nx[hvw];
@@ -193,7 +219,8 @@ procedure hvpre
     hvw <=> hvh
   until hvw == 0;
   burn hvj;
-  burn hvp
+  burn hvp;
+  burn hvf
 
 procedure hvclear
   hvy ^= hvl[hvi];
@@ -226,3 +253,96 @@ procedure hvpost
   until hvi == hvn;
   burn hvi;
   burn hvn
+
+procedure hv_chk_moved
+  if narl != 0 then
+    from cm_i == 0 do
+      skip
+    loop
+      cm_c ^= arp[cm_i];
+      cm_t1 ^= hvm[cm_c];
+      cm_n ^= arl[cm_i];
+      cm_s1 ^= nw[cm_n];
+      cm_s2 ^= pbm[cm_s1];
+      if cm_t1 != 0 && cm_s2 == 1 then
+        cm_d ^= arc[cm_i];
+        cm_t2 ^= nix[cm_n];
+        if cm_t2 != 0 then
+          cm_k ^= 1;
+          cm_ok ^= ixan[cm_t2 - 1];
+          cm_a1 ^= nv[cm_ok];
+          burn cm_ok;
+          cm_p1 ^= ixp[cm_t2 - 1]
+        else
+          cm_m ^= nk[cm_n];
+          cm_k ^= cm_m == N_IDX;
+          burn cm_m;
+          cm_a1 ^= nv[cm_n];
+          cm_p1 ^= npa[cm_n]
+        fi cm_t2 != 0;
+        burn cm_t2;
+        cm_o ^= na[cm_d];
+        cm_f ^= cm_o != cm_n;
+        if cm_f then
+          from cm_m == 0 do
+            skip
+          loop
+            cm_m += 1;
+            cm_w ^= nk[cm_o];
+            cm_g ^= cm_w != N_NUM;
+            burn cm_w;
+            if cm_g then
+              cm_ok ^= nw[cm_o];
+              cm_w ^= pbm[cm_ok];
+              burn cm_ok;
+              cm_r ^= cm_w == 1;
+              burn cm_w;
+              if cm_r then
+                cm_t2 ^= nix[cm_o];
+                if cm_t2 != 0 then
+                  cm_ok ^= 1;
+                  cm_w ^= ixan[cm_t2 - 1];
+                  cm_a2 ^= nv[cm_w];
+                  burn cm_w;
+                  cm_p2 ^= ixp[cm_t2 - 1]
+                else
+                  cm_w ^= nk[cm_o];
+                  cm_ok ^= cm_w == N_IDX;
+                  burn cm_w;
+                  cm_a2 ^= nv[cm_o];
+                  cm_p2 ^= npa[cm_o]
+                fi cm_t2 != 0;
+                burn cm_t2;
+                if cm_ok == cm_k && cm_a2 == cm_a1 && cm_p2 == cm_p1 then
+                  rt ^= nt[cm_n];
+                  call refuse_at
+                fi cm_ok == cm_k && cm_a2 == cm_a1 && cm_p2 == cm_p1;
+                burn cm_p2;
+                burn cm_a2;
+                burn cm_ok
+              fi cm_r;
+              burn cm_r
+            fi cm_g;
+            burn cm_g;
+            cm_o2 ^= nx[cm_o];
+            burn cm_o;
+            cm_o <=> cm_o2
+          until cm_o == cm_n;
+          burn cm_m
+        fi cm_f;
+        burn cm_f;
+        burn cm_o;
+        burn cm_p1;
+        burn cm_a1;
+        burn cm_k;
+        burn cm_d
+      fi cm_t1 != 0 && cm_s2 == 1;
+      burn cm_s2;
+      burn cm_s1;
+      burn cm_n;
+      burn cm_t1;
+      burn cm_c;
+      cm_i += 1
+    until cm_i == narl;
+    burn cm_i
+  fi narl != 0

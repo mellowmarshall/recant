@@ -246,6 +246,7 @@ mod selfhost_mempark;
 mod selfhost_modern;
 mod selfhost_params;
 mod selfhost_rcasts;
+mod selfhost_rec_ed27;
 mod selfhost_records;
 mod selfhost_recursion;
 mod selfhost_secret;

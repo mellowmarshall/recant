@@ -5,6 +5,7 @@ procedure olpush
     call refuse_at
   fi lim;
   burn lim;
+  call jq_loc_push;
   oli[olp] ^= oqi;
   olk[olp] ^= oak;
   oll[olp] ^= oal;
@@ -17,6 +18,7 @@ procedure olpush
 
 procedure olpop
   olp -= 1;
+  call jq_loc_pop;
   oxv ^= oln2[olp];
   oln2[olp] ^= oxv;
   burn oxv;
@@ -62,7 +64,12 @@ procedure olook
 procedure olget
   oak ^= olk[ofd - 1];
   oal ^= oll[ofd - 1];
-  oah ^= olh[ofd - 1]
+  oah ^= olh[ofd - 1];
+  if oak >= CTY_REC then
+    burn oal;
+    oal ^= jlb[ofd - 1];
+    call jq_tmp_from_loc
+  fi oak >= CTY_REC
 
 procedure oname
   oqi ^= tid[oxt];
@@ -75,9 +82,18 @@ procedure oname
       burn oet
     fi uaq != 0;
     burn uaq;
-    call olget;
-    call orta;
-    call opushv
+    jqr ^= nph[ozn];
+    if jqr != 0 then
+      burn jqr;
+      call jq_o_fget;
+      call opushv;
+      jqr ^= 1
+    else
+      call olget;
+      call orta;
+      call opushv
+    fi jqr != 0;
+    burn jqr
   else
     oki ^= ikind[oqi];
     call onpath;
@@ -87,7 +103,7 @@ procedure oname
     call ctext4z;
     burn ctk;
     if oki == K_CREC then
-      call onrec
+      call jq_o_crec
     fi oki == K_CREC;
     if oki == K_CONST then
       ork ^= ict[oqi];
@@ -235,7 +251,7 @@ procedure obind
       oal ^= ovl[oqv];
       oah ^= ovh[oqv];
       oct ^= ny[oqp];
-      call ocoerce;
+      call jq_o_coerce_val;
       burn oct;
       oxv ^= nt[oqp];
       oqi ^= tid[oxv];
@@ -263,6 +279,7 @@ procedure obind
   until oqw == uat;
   burn oqw;
   ofb[ofrp] ^= oqb;
+  jtf[ofrp] ^= jtp;
   ofrp += 1;
   burn oqb;
   own ^= ocf2;
@@ -303,7 +320,7 @@ procedure oret
   call ounret;
   oet ^= nt[ocl2];
   oct ^= ny[ofn2];
-  call ocoerce;
+  call jq_o_coerce_val;
   burn oct;
   burn oet;
   ofrp -= 1;
@@ -319,6 +336,7 @@ procedure oret
   burn oqb;
   burn ofn2;
   burn ocl2;
+  call jq_o_ret_down;
   call orta;
   call opushv
 

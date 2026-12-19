@@ -1,20 +1,47 @@
 procedure pflet
   nk[osn] ^= F_LET;
   call advance;
-  omt ^= cur == T_MUT;
-  if omt then
+  jqa ^= cur == T_LP;
+  if cur == C_NAME then
+    jqx ^= pp;
+    call jq_is_wild;
+    burn jqx;
+    jqb ^= tc[pp + 1];
+    jqa += jqz != 0 || jqb == T_LBR;
+    burn jqb;
+    burn jqz
+  fi cur == C_NAME;
+  if jqa != 0 then
+    burn jqa;
+    nt[osn] ^= pp;
+    call jq_parse_pat;
+    jqa ^= 1
+  else
+    omt ^= cur == T_MUT;
+    if omt then
+      call advance
+    fi omt;
+    nc[osn] ^= omt;
+    burn omt;
+    if cur != C_NAME then
+      call refuse
+    fi cur != C_NAME;
+    jqx ^= pp;
+    call jq_is_wild;
+    burn jqx;
+    jqv ^= jqz != 0;
+    if jqv then
+      burn jqz;
+      call refuse
+    fi jqv;
+    burn jqv;
+    nt[osn] ^= pp;
+    otk ^= pp;
+    call pfbind;
+    burn otk;
     call advance
-  fi omt;
-  nc[osn] ^= omt;
-  burn omt;
-  if cur != C_NAME then
-    call refuse
-  fi cur != C_NAME;
-  nt[osn] ^= pp;
-  otk ^= pp;
-  call pfbind;
-  burn otk;
-  call advance;
+  fi jqa != 0;
+  burn jqa;
   olc ^= cur == T_COLON;
   if olc then
     call advance;
@@ -42,7 +69,9 @@ procedure pfcond
   if cur == T_LET then
     call refuse
   fi cur == T_LET;
+  ocfnm ^= 1;
   call pexpr;
+  ocfnm ^= 1;
   na[osn] ^= res;
   burn res;
   want ^= T_LBR;
@@ -83,7 +112,9 @@ procedure pffor
   nd[osn] ^= odd - 1;
   burn odd;
   call advance;
+  ocfnm ^= 1;
   call pexpr;
+  ocfnm ^= 1;
   nb[osn] ^= res;
   burn res;
   want ^= T_LBR;
@@ -106,13 +137,7 @@ procedure pfret
 
 procedure pfset
   nk[osn] ^= F_SET;
-  nt[osn] ^= pp;
-  call advance;
-  nc[osn] ^= cur;
-  call advance;
-  call pexpr;
-  na[osn] ^= res;
-  burn res
+  call jq_pfset
 
 procedure pfexpr
   nk[osn] ^= F_RET;

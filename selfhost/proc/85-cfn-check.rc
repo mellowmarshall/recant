@@ -6,21 +6,32 @@ procedure ofncheck
     oyn += 1;
     oyk ^= nk[oyg];
     if oyk == D_CFN then
-      call oychk;
-      oyz ^= oyer != 0 && (ospd == 0 || oyer < ospd);
-      if oyz then
-        burn ospd;
-        ospd ^= oyer
-      fi oyz;
-      burn oyz;
-      burn oyer
+      if jk_pass == 0 then
+        call jq_cfn_has_comp
+      fi jk_pass == 0;
+      if jk_pass != 0 || jkhc == 0 then
+        call oychk;
+        oyz ^= oyer != 0 && (ospd == 0 || oyer < ospd);
+        if oyz then
+          burn ospd;
+          ospd ^= oyer
+        fi oyz;
+        burn oyz;
+        burn oyer
+      fi jk_pass != 0 || jkhc == 0;
+      burn jkhc
     fi oyk == D_CFN;
     burn oyk;
     oyx ^= nx[oyg];
     oyg <=> oyx;
     burn oyx
   until oyg == 0;
-  burn oyn
+  burn oyn;
+  jqv ^= jk_pass == 0;
+  if jqv then
+    jk_pass ^= 1
+  fi jqv;
+  burn jqv
 
 procedure oychk
   oyx ^= na[oyg];
@@ -30,11 +41,29 @@ procedure oychk
     oyn2 += 1;
     oyz ^= nt[oyx];
     oqi ^= tid[oyz];
-    burn oyz;
-    oyc ^= ny[oyx];
-    oyc += 1;
     uxd ^= nd[oyx];
-    oyc += 16 * (uxd != 0) + 32 * uxd;
+    if uxd != 0 then
+      oyc ^= ny[oyx];
+      oyc += 1 + 16 + 32 * uxd
+    else
+      jqx ^= ny[oyx];
+      call jq_res_ty;
+      burn jqx;
+      jq_fd ^= jk_er != 0;
+      if jq_fd then
+        burn jk_er;
+        burn jk_ty;
+        oye1 ^= oyz;
+        call oyerr;
+        burn oye1
+      else
+        burn jk_er;
+        oyc ^= jk_ty;
+        burn jk_ty
+      fi jq_fd;
+      burn jq_fd
+    fi uxd != 0;
+    burn oyz;
     burn uxd;
     oqm ^= nc[oyx];
     call oypush;
@@ -43,8 +72,22 @@ procedure oychk
     burn oyz
   until oyx == 0;
   burn oyn2;
-  oyres ^= ny[oyg];
-  oyres += 1;
+  jqx ^= ny[oyg];
+  call jq_res_ty;
+  burn jqx;
+  jq_fd ^= jk_er != 0;
+  if jq_fd then
+    burn jk_er;
+    burn jk_ty;
+    oye1 ^= nt[oyg];
+    call oyerr;
+    burn oye1
+  else
+    burn jk_er;
+    oyres ^= jk_ty;
+    burn jk_ty
+  fi jq_fd;
+  burn jq_fd;
   oyw1 ^= oyg;
   oyw2 ^= 3;
   call oypushw;

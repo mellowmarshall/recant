@@ -83,7 +83,7 @@ procedure owideb
   owb ^= obk == 1 || (obk == 11 && obh != 0) || (obk == 12 && (obh != 0 || obl > 0x80000000))
 
 procedure ocoerce
-  occ ^= oak >= 2 && oak <= 10;
+  occ ^= (oak >= 2 && oak <= 10) || oak >= CTY_REC;
   if occ then
     ocd2 ^= oak != oct + 1;
     if ocd2 then

@@ -1,0 +1,73 @@
+const N_TUP = 28
+const F_PBIND = 52
+const F_PWILD = 53
+const F_PTUP = 54
+const F_PREC = 55
+const F_TUP = 56
+const CTY_REC = 1000000
+const CTY_TUP = 2000000
+const CTY_NAME = 3000000
+const CTY_END = 4000000
+const TU_MAX = 2048
+const TU_EL_MAX = 8192
+const JLOC_MAX = 16384
+const JTMP_MAX = 16384
+const JSTK_MAX = 1024
+const JPAT_MAX = 256
+const JF_MAX = 64
+
+array jto[TU_MAX]
+array jtn[TU_MAX]
+array jte[TU_EL_MAX]
+array rth[TY_MAX]
+array jlk[JLOC_MAX]
+array jll[JLOC_MAX]
+array jlh[JLOC_MAX]
+array jlb[CS_MAX]
+array jtk[JTMP_MAX]
+array jtl[JTMP_MAX]
+array jth[JTMP_MAX]
+array jtf[64]
+array otup[STK_MAX]
+array otuh[STK_MAX]
+array otut[STK_MAX]
+array jps_p[JSTK_MAX]
+array jps_w[JSTK_MAX]
+array jps_x[JSTK_MAX]
+array jps_c[JSTK_MAX]
+array jps_o[JSTK_MAX]
+array jps_a[JSTK_MAX]
+array jps_l[JSTK_MAX]
+array jps_n[JSTK_MAX]
+array jps_s[JSTK_MAX]
+array jps_f[JSTK_MAX]
+array jps_t[JSTK_MAX]
+array jps_h[JSTK_MAX]
+array jps_u[JSTK_MAX]
+array jlr_d[JSTK_MAX]
+array jlr_s[JSTK_MAX]
+array jlr_r[JSTK_MAX]
+array jlr_k[JSTK_MAX]
+array jlr_f[JSTK_MAX]
+array jlr_c[JSTK_MAX]
+array jlr_q[JSTK_MAX]
+array jlr_w[JSTK_MAX]
+array jlr_a[JSTK_MAX]
+array jlr_n[JSTK_MAX]
+array jlr_l[JSTK_MAX]
+array jsa[JSTK_MAX]
+array jtz_s[JSTK_MAX]
+array jsb[JSTK_MAX]
+array jsc[JSTK_MAX]
+array jsd[JSTK_MAX]
+array jse[JSTK_MAX]
+array jsf[JSTK_MAX]
+array jpa[JSTK_MAX]
+array jpb[JSTK_MAX]
+array jpc[JSTK_MAX]
+array jpd[JSTK_MAX]
+array jbn[JPAT_MAX]
+array jrm[FLD_MAX]
+array jqft[JSTK_MAX]
+
+njt nje jlp jtp jpp jpoff jlroff jlpp ocfnm jk_pass jk_mf jkrp jkhc jkat jkb jk_er jk_st jk_sz jk_eq jk_of jk_lt jk_lb jk_lm jk_ty jk_bs jk_nd jk_fv jk_fh jk_fl jk_fk jk_tmp jk_nm jq_fa jq_fb jq_fc jq_fd jq_fe jq_ff jq_fg jq_fi jq_fj jq_fn jq_fo jq_fp jq_fq jq_fr jq_fs jq_ft jq_fu jq_fw jq_fx jq_fy jq_fz jq_er jq_st jq_rn jq_sz_sv jq_dst jq_fd2 jq_fk jq_off jq_n jq_k jq_m jq_ty jq_fm jq_bs jq_pr jpf jpg jqa jqb jqc jqd jqe jqf jqg jqh jqi jqj jqk jql jqm jqn jqo jqp jqq jqr jqs jqt jqu jqv jqw jqx jqy jqz jtz_a jtz_f jtz_g jtz_h jtz_i jtz_j jtz_k jtz_l jtz_m jtz_n jtz_o jtz_r jtz_v jq_osl jq_yl1 jq_yl2

@@ -1,0 +1,453 @@
+procedure jq_o_rlit_push
+  own ^= ozn;
+  owz ^= 2;
+  owc1 ^= jtp;
+  call opushw;
+  jq_fb ^= nb[ozn];
+  if jq_fb != 0 then
+    own ^= jq_fb;
+    owz ^= 1;
+    call opushw
+  fi jq_fb != 0;
+  burn jq_fb;
+  jq_fi ^= na[ozn];
+  jq_fd ^= jq_fi != 0;
+  if jq_fd then
+    from jq_fg == 0 do
+      skip
+    loop
+      jq_fg += 1;
+      own ^= na[jq_fi];
+      owz ^= 1;
+      call opushw;
+      jq_fb ^= nx[jq_fi];
+      jq_fi <=> jq_fb;
+      burn jq_fb
+    until jq_fi == 0;
+    burn jq_fg
+  fi jq_fd;
+  burn jq_fd;
+  burn jq_fi
+
+procedure jq_zero_tmp_at
+  if jq_fn != 0 then
+    from jq_fc == 0 do
+      skip
+    loop
+      jq_fa ^= jtk[jq_fd + jq_fc];
+      jtk[jq_fd + jq_fc] ^= jq_fa;
+      burn jq_fa;
+      jq_fa ^= jtl[jq_fd + jq_fc];
+      jtl[jq_fd + jq_fc] ^= jq_fa;
+      burn jq_fa;
+      jq_fa ^= jth[jq_fd + jq_fc];
+      jth[jq_fd + jq_fc] ^= jq_fa;
+      burn jq_fa;
+      jq_fc += 1
+    until jq_fc == jq_fn;
+    burn jq_fc
+  fi jq_fn != 0
+
+procedure jq_zero_loc_at
+  if jq_fn != 0 then
+    from jq_fc == 0 do
+      skip
+    loop
+      jq_fa ^= jlk[jq_fd + jq_fc];
+      jlk[jq_fd + jq_fc] ^= jq_fa;
+      burn jq_fa;
+      jq_fa ^= jll[jq_fd + jq_fc];
+      jll[jq_fd + jq_fc] ^= jq_fa;
+      burn jq_fa;
+      jq_fa ^= jlh[jq_fd + jq_fc];
+      jlh[jq_fd + jq_fc] ^= jq_fa;
+      burn jq_fa;
+      jq_fc += 1
+    until jq_fc == jq_fn;
+    burn jq_fc
+  fi jq_fn != 0
+
+procedure jq_o_rlit_pop
+  jqx ^= CTY_NAME + oet;
+  call jq_res_ty;
+  burn jqx;
+  jq_fd ^= jk_er != 0;
+  if jq_fd then
+    burn jk_er;
+    burn jk_ty;
+    call ofail1
+  else
+    burn jk_er;
+    jq_st ^= jk_ty - CTY_REC;
+    burn jk_ty;
+    jq_sz_sv ^= rts[jq_st];
+    lim ^= jtp + jq_sz_sv >= JTMP_MAX;
+    if lim then
+      burn jq_sz_sv;
+      burn jq_st;
+      rt ^= ntok;
+      call refuse_at
+    fi lim;
+    burn lim;
+    jq_dst ^= jtp;
+    jtp += jq_sz_sv;
+    jq_fr ^= nb[ozn];
+    if jq_fr != 0 then
+      call opopa;
+      jq_fe ^= oak != CTY_REC + jq_st;
+      if jq_fe then
+        call oclra;
+        call ofail1
+      else
+        jq_fs ^= oal;
+        jq_fd2 ^= jq_dst;
+        if jq_sz_sv != 0 then
+          from jq_fc == 0 do
+            skip
+          loop
+            jq_fa ^= jtk[jq_fs + jq_fc];
+            jtk[jq_fd2 + jq_fc] ^= jq_fa;
+            burn jq_fa;
+            jq_fa ^= jtl[jq_fs + jq_fc];
+            jtl[jq_fd2 + jq_fc] ^= jq_fa;
+            burn jq_fa;
+            jq_fa ^= jth[jq_fs + jq_fc];
+            jth[jq_fd2 + jq_fc] ^= jq_fa;
+            burn jq_fa;
+            jq_fc += 1
+          until jq_fc == jq_sz_sv;
+          burn jq_fc
+        fi jq_sz_sv != 0;
+        burn jq_fd2;
+        burn jq_fs;
+        call oclra
+      fi jq_fe;
+      burn jq_fe
+    fi jq_fr != 0;
+    burn jq_fr;
+    jq_fx ^= ofail == 0;
+    if jq_fx then
+      call jq_o_rlit_fields
+    fi jq_fx;
+    burn jq_fx;
+    if ofail == 0 then
+      jq_bs ^= ozc1;
+      jq_fd ^= jq_dst;
+      jq_fn ^= jq_sz_sv;
+      call jq_tmp_down;
+      burn jq_fn;
+      burn jq_fd;
+      burn jq_bs;
+      ork ^= CTY_REC + jq_st;
+      orl ^= ozc1
+    fi ofail == 0;
+    burn jq_dst;
+    burn jq_sz_sv;
+    burn jq_st
+  fi jq_fd;
+  burn jq_fd
+
+procedure jq_o_rlit_fields
+  jq_fi ^= na[ozn];
+  jq_fe ^= jq_fi != 0;
+  if jq_fe then
+    burn jq_fe;
+    from jq_fg == 0 do
+      skip
+    loop
+      jq_fg += 1;
+      call opopa;
+      jq_ft ^= nt[jq_fi];
+      vz ^= tid[jq_ft];
+      vrt ^= jq_st;
+      call rsfind;
+      burn vrt;
+      burn vz;
+      burn jq_ft;
+      jq_fa ^= vf == 0;
+      if jq_fa then
+        burn vf;
+        call oclra;
+        oet ^= nt[jq_fi];
+        call ofail1;
+        burn oet
+      else
+        jq_ff ^= vf - 1;
+        burn vf;
+        jq_fk ^= fkd[jq_ff];
+        jq_off ^= fso[jq_ff];
+        jq_off += jq_dst;
+        if jq_fk == 1 then
+          oct ^= fty[jq_ff];
+          burn jq_ff;
+          call ocoerce;
+          burn oct;
+          jq_fn ^= 1;
+          jq_fd ^= jq_off;
+          call jq_zero_tmp_at;
+          burn jq_fd;
+          burn jq_fn;
+          jtk[jq_off] ^= oak;
+          jtl[jq_off] ^= oal;
+          jth[jq_off] ^= oah;
+          call oclra
+        else
+          jq_ty ^= fsb[jq_ff];
+          burn jq_ff;
+          jq_ty += (jq_fk == 4) * CTY_TUP + (jq_fk == 3) * CTY_REC;
+          jqa ^= oak;
+          jqb ^= jq_ty;
+          call jq_ty_eq;
+          burn jqb;
+          burn jqa;
+          jq_fd ^= jk_eq == 0;
+          if jq_fd then
+            burn jk_eq;
+            burn jq_ty;
+            call oclra;
+            call ofail1
+          else
+            burn jk_eq;
+            jqx ^= jq_ty;
+            call jq_ty_size;
+            burn jqx;
+            burn jk_er;
+            jq_fn ^= jk_sz;
+            burn jk_sz;
+            jq_fd2 ^= jq_off;
+            jq_fd2 <=> jq_fd;
+            call jq_zero_tmp_at;
+            jq_fs ^= oal;
+            jq_fm ^= 0;
+            call jq_coerce_copy;
+            burn jq_fm;
+            burn jq_fs;
+            jq_fd2 <=> jq_fd;
+            burn jq_fd2;
+            burn jq_fn;
+            burn jq_ty;
+            call oclra
+          fi jq_fd;
+          burn jq_fd
+        fi jq_fk == 1;
+        burn jq_off;
+        burn jq_fk
+      fi jq_fa;
+      burn jq_fa;
+      jq_fb ^= nx[jq_fi];
+      jq_fi <=> jq_fb;
+      burn jq_fb
+    until jq_fi == 0 || ofail != 0;
+    burn jq_fg;
+    jq_fe ^= 1
+  fi jq_fe;
+  burn jq_fe;
+  burn jq_fi
+
+procedure jq_o_tup_push
+  own ^= ozn;
+  owz ^= 2;
+  owc1 ^= jtp;
+  call opushw;
+  own ^= na[ozn];
+  owz ^= 3;
+  call opushw
+
+procedure jq_o_tup_pop
+  jq_n ^= nd[ozn];
+  jq_ty ^= nw[ozn];
+  jqv ^= jq_ty == 0;
+  if jqv then
+    lim ^= njt + 1 >= TU_MAX || nje + jq_n >= TU_EL_MAX;
+    if lim then
+      burn jq_n;
+      rt ^= ntok;
+      call refuse_at
+    fi lim;
+    burn lim;
+    jq_ty ^= CTY_TUP + njt;
+    jto[njt] ^= nje;
+    jtn[njt] ^= jq_n;
+    njt += 1;
+    from jq_fc == 0 do
+      skip
+    loop
+      jq_fa ^= ovk[ovp - jq_n + jq_fc];
+      if jq_fa == 0 || jq_fa == 1 then
+        jte[nje] ^= jq_fa + 10
+      fi jq_fa == 0 || jq_fa == 1;
+      if jq_fa >= 2 && jq_fa <= 10 then
+        jte[nje] ^= jq_fa - 1
+      fi jq_fa >= 2 && jq_fa <= 10;
+      if jq_fa >= CTY_REC then
+        jte[nje] ^= jq_fa
+      fi jq_fa >= CTY_REC;
+      burn jq_fa;
+      nje += 1;
+      jq_fc += 1
+    until jq_fc == jq_n;
+    burn jq_fc;
+    nw[ozn] ^= jq_ty
+  fi jqv;
+  burn jqv;
+  jq_sz_sv ^= 0;
+  from jq_fc == 0 do
+    skip
+  loop
+    jqx ^= ovk[ovp - jq_n + jq_fc];
+    call jq_ty_size;
+    burn jqx;
+    burn jk_er;
+    jq_sz_sv += jk_sz;
+    burn jk_sz;
+    jq_fc += 1
+  until jq_fc == jq_n;
+  burn jq_fc;
+  lim ^= jtp + jq_sz_sv >= JTMP_MAX;
+  if lim then
+    burn jq_sz_sv;
+    burn jq_ty;
+    burn jq_n;
+    rt ^= ntok;
+    call refuse_at
+  fi lim;
+  burn lim;
+  jq_dst ^= jtp;
+  jtp += jq_sz_sv;
+  jq_off ^= 0;
+  from jq_fc == 0 do
+    skip
+  loop
+    jq_fa ^= ovk[ovp - jq_n + jq_fc];
+    jq_fb ^= ovl[ovp - jq_n + jq_fc];
+    jq_fe ^= ovh[ovp - jq_n + jq_fc];
+    if jq_fa < CTY_REC then
+      jtk[jq_dst + jq_off] ^= jq_fa;
+      jtl[jq_dst + jq_off] ^= jq_fb;
+      jth[jq_dst + jq_off] ^= jq_fe;
+      jq_off += 1
+    else
+      jqx ^= jq_fa;
+      call jq_ty_size;
+      burn jqx;
+      burn jk_er;
+      if jk_sz != 0 then
+        from jq_k == 0 do
+          skip
+        loop
+          jq_m ^= jtk[jq_fb + jq_k];
+          jtk[jq_dst + jq_off + jq_k] ^= jq_m;
+          burn jq_m;
+          jq_m ^= jtl[jq_fb + jq_k];
+          jtl[jq_dst + jq_off + jq_k] ^= jq_m;
+          burn jq_m;
+          jq_m ^= jth[jq_fb + jq_k];
+          jth[jq_dst + jq_off + jq_k] ^= jq_m;
+          burn jq_m;
+          jq_k += 1
+        until jq_k == jk_sz;
+        burn jq_k
+      fi jk_sz != 0;
+      jq_off += jk_sz;
+      burn jk_sz
+    fi jq_fa < CTY_REC;
+    burn jq_fe;
+    burn jq_fb;
+    burn jq_fa;
+    jq_fc += 1
+  until jq_fc == jq_n;
+  burn jq_fc;
+  burn jq_off;
+  from jq_fc == 0 do
+    skip
+  loop
+    call opopa;
+    call oclra;
+    jq_fc += 1
+  until jq_fc == jq_n;
+  burn jq_fc;
+  burn jq_n;
+  jq_bs ^= ozc1;
+  jq_fd ^= jq_dst;
+  jq_fn ^= jq_sz_sv;
+  call jq_tmp_down;
+  burn jq_fn;
+  burn jq_fd;
+  burn jq_bs;
+  burn jq_dst;
+  burn jq_sz_sv;
+  ork ^= jq_ty;
+  orl ^= ozc1;
+  burn jq_ty
+
+procedure jq_o_fget
+  jqx ^= olk[ofd - 1];
+  jqa ^= oxt;
+  jqb ^= nph[ozn];
+  call jq_path_res;
+  burn jqb;
+  burn jqa;
+  burn jqx;
+  jq_fd ^= jk_er != 0;
+  if jq_fd then
+    burn jk_er;
+    burn jk_of;
+    burn jk_ty;
+    call ofail1
+  else
+    burn jk_er;
+    jq_fa ^= jlb[ofd - 1];
+    jq_fa += jk_of;
+    burn jk_of;
+    if jk_ty < CTY_REC then
+      ork ^= jlk[jq_fa];
+      orl ^= jll[jq_fa];
+      orh ^= jlh[jq_fa];
+      burn jq_fa
+    else
+      oak ^= jk_ty;
+      oal ^= jq_fa;
+      burn jq_fa;
+      call jq_tmp_from_loc;
+      ork <=> oak;
+      orl <=> oal
+    fi jk_ty < CTY_REC;
+    burn jk_ty
+  fi jq_fd;
+  burn jq_fd
+
+procedure jq_o_rconst
+  cx ^= grv;
+  czr ^= 1;
+  call ceval2;
+  burn czr;
+  burn cx;
+  if crk != CTY_REC + grt then
+    burn crk;
+    burn cres;
+    burn crh;
+    rt ^= grat;
+    call refuse_at
+  fi crk != CTY_REC + grt;
+  jq_fn ^= rts[grt];
+  if jq_fn != 0 then
+    from jq_fc == 0 do
+      skip
+    loop
+      jq_fa ^= jtl[cres + jq_fc];
+      ctl[grb + jq_fc] ^= jq_fa;
+      burn jq_fa;
+      jq_fa ^= jth[cres + jq_fc];
+      cth[grb + jq_fc] ^= jq_fa;
+      burn jq_fa;
+      jq_fc += 1
+    until jq_fc == jq_fn;
+    burn jq_fc
+  fi jq_fn != 0;
+  burn jq_fn;
+  burn crk;
+  burn cres;
+  burn crh;
+  jq_bs ^= 0;
+  call jq_tmp_zero;
+  burn jq_bs

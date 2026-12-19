@@ -34,7 +34,11 @@ procedure lrclose
 
 procedure lrbase
   call advance;
-  call pexpr;
+  if ocfnm != 0 then
+    call jq_pexpr
+  else
+    call pexpr
+  fi ocfnm != 0;
   lrx ^= lrn[lrd - 1];
   nb[lrx] ^= res;
   burn lrx;
@@ -78,7 +82,11 @@ procedure lrfield
         rt ^= nt[lrx];
         call refuse_at
       fi cur == T_LB;
-      call pexpr;
+      if ocfnm != 0 then
+        call jq_pexpr
+      else
+        call pexpr
+      fi ocfnm != 0;
       na[lrf] ^= res;
       burn res;
       lrst ^= 1

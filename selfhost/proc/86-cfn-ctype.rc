@@ -6,6 +6,9 @@ procedure oyerr
   burn oyzz
 
 procedure oytbin
+  if oya >= CTY_REC || oyb >= CTY_REC then
+    call oyerr
+  else
   oyta ^= (oya >= 2) * (oya - 1);
   oytb ^= (oyb >= 2) * (oyb - 1);
   oypr ^= oyop >= 40 && oyop <= 51;
@@ -32,8 +35,12 @@ procedure oytbin
   burn oypr;
   burn oyta;
   burn oytb
+  fi oya >= CTY_REC || oyb >= CTY_REC
 
 procedure oytun
+  if oya >= CTY_REC then
+    call oyerr
+  else
   oyta ^= (oya >= 2) * (oya - 1);
   oyq ^= oyop == 36 && oyta >= 2;
   oyq += oyop != 36 && oyta == 1;
@@ -45,13 +52,26 @@ procedure oytun
   burn oyq;
   oyc ^= (oyop == 36) * 2 + (oyop != 36) * oya;
   burn oyta
+  fi oya >= CTY_REC
 
 procedure oyexpect
+  if oya >= CTY_REC || oyb >= CTY_REC then
+    jqa ^= oya;
+    jqb ^= oyb;
+    call jq_ty_eq;
+    burn jqb;
+    burn jqa;
+    if jk_eq == 0 then
+      call oyerr
+    fi jk_eq == 0;
+    burn jk_eq
+  else
   oyq ^= oyb != 1 && ((oya >= 2 && oyb >= 2 && oya != oyb) || (oya == 0 && oyb == 2));
   if oyq then
     call oyerr
   fi oyq;
   burn oyq
+  fi oya >= CTY_REC || oyb >= CTY_REC
 
 procedure oycond
   if oya >= 3 then
@@ -73,12 +93,34 @@ procedure oyname
   burn oqi;
   if oyf2 != 0 then
     oyc ^= oyt[oyf2 - 1];
-    if oyc >= 16 then
+    if oyc >= 16 && oyc < CTY_REC then
       rt ^= oye1;
       call refuse_at
-    fi oyc >= 16;
+    fi oyc >= 16 && oyc < CTY_REC;
     gwq ^= nph[oyen];
-    call oypath;
+    if gwq != 0 then
+      jqx ^= oyc;
+      burn oyc;
+      jqa ^= oye1;
+      jqb ^= gwq;
+      call jq_path_res;
+      burn jqb;
+      burn jqa;
+      burn jqx;
+      jq_fd ^= jk_er != 0;
+      if jq_fd then
+        burn jk_er;
+        burn jk_of;
+        burn jk_ty;
+        call oyerr
+      else
+        burn jk_er;
+        burn jk_of;
+        oyc ^= jk_ty;
+        burn jk_ty
+      fi jq_fd;
+      burn jq_fd
+    fi gwq != 0;
     burn gwq
   else
     oyk2 ^= ikind[oyx];
@@ -96,7 +138,7 @@ procedure oyname
       call oypath
     fi oyk2 != K_CREC && gwr == 0;
     if oyk2 == K_CREC then
-      call oyrec
+      call jq_oy_crec
     fi oyk2 == K_CREC;
     if gwr then
       oyc ^= gwq != 0;

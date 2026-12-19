@@ -58,7 +58,18 @@ procedure xreduce_to
 procedure xarg
   uxf ^= ocf[pdep];
   uxp ^= tc[pp - (pp != 0)];
+  jqa ^= 0;
+  if ocfnm != 0 && cur == C_NAME then
+    jqb ^= tc[pp + 1];
+    jqa ^= jqb == T_LBR;
+    burn jqb
+  fi ocfnm != 0 && cur == C_NAME;
   xa ^= (cur == T_LP) + 2 * (cur == T_NOT || cur == T_TILDE || cur == T_MINUS) + 3 * (cur == C_NAME || cur == C_NUM || (cur == T_M && qcm != 0)) + 4 * (cur == T_OLD && qcm != 0) + 5 * (cur >= T_LANE0 && cur < T_LANE0 + 6 && modern == 0) + 6 * (cur == T_LB && modern != 0 && pdep != 0 && uxf != 0 && (uxp == T_LP || uxp == T_COMMA));
+  if jqa then
+    burn xa;
+    xa ^= 7
+  fi jqa;
+  burn jqa;
   burn uxp;
   burn uxf;
   lim ^= !(osp + 1 < STK_MAX && vsp + 1 < STK_MAX);
@@ -159,6 +170,11 @@ procedure xarg
   if xa == 6 then
     call xalit
   fi xa == 6;
+  if xa == 7 then
+    burn xa;
+    call jq_prlit;
+    xa ^= 7
+  fi xa == 7;
   burn xa
 
 procedure xplace
@@ -179,9 +195,15 @@ procedure xclose
   burn qcz;
   tpn ^= vs[vsp - 1];
   if qck == T_LP then
-    tpo ^= nos[tpn];
-    nos[tpn] ^= tpo ^ ((te >> 1) + 1);
-    burn tpo
+    jqv ^= otup[pdep];
+    if jqv != 0 then
+      call jq_xtup_close
+    else
+      tpo ^= nos[tpn];
+      nos[tpn] ^= tpo ^ ((te >> 1) + 1);
+      burn tpo
+    fi jqv != 0;
+    burn jqv
   fi qck == T_LP;
   if qck == T_OLD then
     call xplace;
@@ -238,8 +260,30 @@ procedure xop2
   burn pcz;
   oc5 ^= ocf[pdep];
   oc4 ^= bp == 0 && cur == T_COMMA && pdep != 0 && oc5 != 0;
+  jqa ^= 0;
+  if ocfnm != 0 && bp == 0 && cur == T_COMMA && pdep != 0 && oc5 == 0 then
+    jqb ^= osp;
+    from jqg == 0 do
+      jqg += 1;
+      jqb -= 1;
+      jqc ^= os[jqb];
+      jqe ^= tc[jqc >> 1];
+      burn jqc;
+      jqd ^= jqe == 0 || jqe == T_LP || jqe == T_LB || jqe == T_OLD;
+      if jqd != 0 && jqe == T_LP then
+        jqa ^= 1
+      fi jqd != 0 && jqe == T_LP;
+      burn jqe
+    loop
+      skip
+    until jqd != 0;
+    burn jqd;
+    burn jqg;
+    burn jqb
+  fi ocfnm != 0 && bp == 0 && cur == T_COMMA && pdep != 0 && oc5 == 0;
   burn oc5;
-  xb ^= (bp != 0) + 2 * (bp == 0 && (cur == T_RP || cur == T_RB) && pdep != 0) + 3 * (bp == 0 && ((cur != T_RP && cur != T_RB) || pdep == 0) && !oc4) + 4 * oc4;
+  xb ^= (bp != 0) + 2 * (bp == 0 && (cur == T_RP || cur == T_RB) && pdep != 0) + 3 * (bp == 0 && ((cur != T_RP && cur != T_RB) || pdep == 0) && !oc4 && !jqa) + 4 * oc4 + 5 * jqa;
+  burn jqa;
   burn oc4;
   if xb == 1 then
     call xreduce_to;
@@ -319,6 +363,9 @@ procedure xop2
     wop ^= 1;
     call advance
   fi xb == 4;
+  if xb == 5 then
+    call jq_xtup_comma
+  fi xb == 5;
   burn xb;
   burn bp
 

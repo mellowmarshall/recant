@@ -338,6 +338,9 @@ procedure rcrecord
   grt ^= ival[gri];
   burn gri;
   grf ^= rta[grt];
+  grc ^= rth[grt];
+  grf += grc;
+  burn grc;
   if grf != 0 then
     rt ^= grat;
     call refuse_at
@@ -367,15 +370,19 @@ procedure rcrecord
     until grd == 0;
     burn grk
   else
-    gcn ^= grv;
-    gct ^= grt;
-    gcd ^= grb;
-    gca ^= grat;
-    call grcopy;
-    burn gca;
-    burn gcd;
-    burn gct;
-    burn gcn
+    if grq == N_NAME then
+      gcn ^= grv;
+      gct ^= grt;
+      gcd ^= grb;
+      gca ^= grat;
+      call grcopy;
+      burn gca;
+      burn gcd;
+      burn gct;
+      burn gcn
+    else
+      call jq_o_rconst
+    fi grq == N_NAME
   fi grq == N_RLIT;
   ikind[rid] ^= K_CREC;
   ival[rid] ^= grb;

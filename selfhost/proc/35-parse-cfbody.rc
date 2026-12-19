@@ -188,6 +188,13 @@ procedure pfelse
 procedure pfstmt
   ov ^= tc[pp + 1];
   oas ^= cur == C_NAME && (ov == T_EQ || (ov >= 24 && ov <= 28) || (ov >= 117 && ov <= 123));
+  jqa ^= oas == 0 && cur == C_NAME && ov == T_DOT;
+  if jqa then
+    burn jqa;
+    call jq_is_fset;
+    jqa ^= 1
+  fi jqa;
+  burn jqa;
   burn ov;
   okw ^= (cur == T_LET) + 2 * (cur == T_IF) + 3 * (cur == T_WHILE) + 4 * (cur == T_FOR) + 5 * (cur == T_RETURN) + 6 * (cur == T_BREAK || cur == T_CONT) + 9 * (cur == T_ASSERT) + 10 * (cur == T_MATCH);
   opk2 ^= okw + 7 * (okw == 0 && oas) + 8 * (okw == 0 && !oas);

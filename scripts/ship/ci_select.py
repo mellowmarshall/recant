@@ -60,7 +60,9 @@ SPEC_SEEDS: dict[str, tuple[str, ...]] = {
     ),
     "spec/mir/": ("crates/recant-mir",),
     "spec/engine/": ("crates/recant-engine", "crates/recant-cli", "crates/recant-viz"),
+    "spec/apps/": ("crates/recant-cli",),
 }
+SELFHOST_SEEDS: tuple[str, ...] = ("crates/recant-cli",)
 TIER3_SOLVER_SEEDS: tuple[str, ...] = (
     "crates/recant-smt",
     "crates/recant-cli",
@@ -329,6 +331,8 @@ def select_paths(
             spec_prefix := next((sp for sp in SPEC_SEEDS if p.startswith(sp)), None)
         ) is not None:
             select_seeds_or_all(SPEC_SEEDS[spec_prefix], spec_prefix.rstrip("/"))
+        elif p.startswith("selfhost/"):
+            select_seeds_or_all(SELFHOST_SEEDS, "selfhost")
         elif p.startswith("crates/"):
             if has_workspace_dep:
                 select_all("workspace-dep-fallback")

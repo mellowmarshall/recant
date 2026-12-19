@@ -347,6 +347,30 @@ class CiSelectPureTests(unittest.TestCase):
         self.assertIsNone(steps["packages"])
         self.assertEqual(steps["suites"], ["tier1-0", "tier1-1", "tier2-0", "tier2-1", "tier3-0", "tier3-1"])
 
+        for path in (
+            "spec/apps/grid_phasor.rc",
+            "selfhost/decl/67-budx.rc",
+        ):
+            sel = ci_select.select_paths([path], manifests, rs)
+            self.assertFalse(sel["full"], path)
+            self.assertEqual(sel["packages"], ["recant-cli"], path)
+            self.assertEqual(sel["suites"], ["tier1-0", "tier1-1", "tier2-0", "tier2-1", "tier3-0", "tier3-1"], path)
+
+        for md_path in ("spec/apps/README.md", "selfhost/README.md"):
+            alone = ci_select.select_paths([md_path], manifests, rs)
+            self.assertFalse(alone["full"], md_path)
+            self.assertEqual(alone["suites"], [], md_path)
+            self.assertEqual(alone["packages"], [], md_path)
+            mixed = ci_select.select_paths([md_path, "scripts/lint/size.py"], manifests, rs)
+            self.assertFalse(mixed["full"], md_path)
+            self.assertEqual(mixed["packages"], ["recant-cli"], md_path)
+
+        no_cli = {k: v for k, v in self.manifests.items() if k != "crates/recant-cli"}
+        for path in ("spec/apps/grid_phasor.rc", "selfhost/decl/67-budx.rc"):
+            sel = ci_select.select_paths([path], no_cli, self.rs_sources)
+            self.assertIsNone(sel["packages"], path)
+            self.assertEqual(sel["suites"], ["tier1-0", "tier1-1", "tier2-0", "tier2-1", "tier3-0", "tier3-1"], path)
+
 
 class CiSelectRepoTests(unittest.TestCase):
     def test_self_diff_against_head_is_empty(self) -> None:
@@ -431,9 +455,15 @@ class CiSelectRepoTests(unittest.TestCase):
         }
         self.assertTrue(t3_pkgs.issubset(t3_seed_pkgs), f"missing tier3 seeds: {t3_pkgs - t3_seed_pkgs}")
 
-        # Every Rust file with a non-comment reference to spec/<area>/ must lie in
-        # the reverse-dependency closure of SPEC_SEEDS["spec/<area>/"].
-        for prefix, seeds in ci_select.SPEC_SEEDS.items():
+        # Every Rust file with a non-comment reference to spec/<area>/ or selfhost
+        # must lie in the reverse-dependency closure of its seed crates.
+        seed_checks = [
+            (prefix, seeds, re.compile(re.escape(prefix)))
+            for prefix, seeds in ci_select.SPEC_SEEDS.items()
+        ] + [
+            ("selfhost/", ci_select.SELFHOST_SEEDS, re.compile(r'"selfhost(?:/|")|selfhost/'))
+        ]
+        for label, seeds, pattern in seed_checks:
             covered = ci_select._closure_dirs(list(seeds), rev_deps, dev_rev_deps)
             for path, text in rs_sources.items():
                 owner = ci_select._longest_manifest(path, manifest_dirs)
@@ -443,10 +473,8 @@ class CiSelectRepoTests(unittest.TestCase):
                     stripped = line.lstrip()
                     if stripped.startswith("//"):
                         continue
-                    if prefix in stripped:
-                        self.fail(
-                            f"{path} references {prefix!r} outside SPEC_SEEDS[{prefix!r}] closure"
-                        )
+                    if pattern.search(stripped):
+                        self.fail(f"{path} references {label!r} outside {seeds!r} closure")
 
 
 if __name__ == "__main__":

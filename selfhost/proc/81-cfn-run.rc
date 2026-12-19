@@ -211,7 +211,11 @@ procedure odispatch
 procedure oexpr
   oxk ^= nk[ozn];
   oxt ^= nt[ozn];
-  oexq ^= oexd >= DEPTH_MAX;
+  if oxk == N_NAME || oxk == N_NUM then
+    oexh ^= nph[ozn]
+  fi oxk == N_NAME || oxk == N_NUM;
+  oexq ^= oexd + oexh >= DEPTH_MAX;
+  burn oexh;
   if oexq then
     oet ^= oxt;
     call ofail1;

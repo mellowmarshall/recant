@@ -99,6 +99,10 @@ procedure oyname
     fi oyc >= 16 && oyc < CTY_REC;
     gwq ^= nph[oyen];
     if gwq != 0 then
+      if gd_od + gwq >= DEPTH_MAX then
+        rt ^= oye1;
+        call refuse_at
+      fi gd_od + gwq >= DEPTH_MAX;
       jqx ^= oyc;
       burn oyc;
       jqa ^= oye1;
@@ -134,6 +138,12 @@ procedure oyname
       call oyrdecl
     fi oyd2 != 0 && oyk2 != K_CREC;
     gwq ^= nph[oyen];
+    if (oyk2 == K_CREC || gwr != 0) && gwq != 0 then
+      if gwq >= DEPTH_MAX || (oyvp + oybd != 0 && gd_od + gwq >= DEPTH_MAX) then
+        rt ^= oye1;
+        call refuse_at
+      fi gwq >= DEPTH_MAX || (oyvp + oybd != 0 && gd_od + gwq >= DEPTH_MAX)
+    fi (oyk2 == K_CREC || gwr != 0) && gwq != 0;
     if oyk2 != K_CREC && gwr == 0 then
       call oypath
     fi oyk2 != K_CREC && gwr == 0;

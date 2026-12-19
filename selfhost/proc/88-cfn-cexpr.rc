@@ -96,6 +96,12 @@ procedure oypopt
 
 procedure oyeleaf
   if oyek == N_NUM then
+    oyz4 ^= nph[oyen];
+    if oyz4 >= DEPTH_MAX || (oyz4 != 0 && oyvp + oybd != 0 && gd_od + oyz4 >= DEPTH_MAX) then
+      rt ^= oye1;
+      call refuse_at
+    fi oyz4 >= DEPTH_MAX || (oyz4 != 0 && oyvp + oybd != 0 && gd_od + oyz4 >= DEPTH_MAX);
+    burn oyz4;
     oyz4 ^= tc[oye1];
     if oyz4 != C_NUM then
       oyz5 ^= nct[oyen];

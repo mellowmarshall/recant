@@ -57,11 +57,11 @@ fn string_bytes(s: &str) -> Option<usize> {
 }
 
 /// `@g = private unnamed_addr|local_unnamed_addr constant [N x i8]
-/// c"...", align N`, the string `N` bytes as LLVM prints them (on RV32IM
-/// `dso_local local_unnamed_addr` for the second, #511).
+/// c"...", align N`, the string `N` bytes as LLVM prints them (on RV32IM and
+/// Thumbv7em `dso_local local_unnamed_addr` for the second, #511, #2249).
 fn global(t: &[&str], target: Target) -> bool {
     let exported = match target {
-        Target::X86_64 => "local_unnamed_addr",
+        Target::X86_64 | Target::Aarch64 => "local_unnamed_addr",
         Target::Riscv32 | Target::Thumbv7em => "dso_local local_unnamed_addr",
     };
     let read = || {
@@ -109,7 +109,7 @@ fn panic_location(t: &[&str], _target: Target) -> bool {
 fn panic_vtable(t: &[&str], target: Target) -> bool {
     let read = || {
         match target {
-            Target::X86_64 => return None,
+            Target::X86_64 | Target::Aarch64 => return None,
             Target::Riscv32 | Target::Thumbv7em => {}
         }
         let t = one(t, |s| s.strip_prefix("@vtable.").is_some_and(nat))?;

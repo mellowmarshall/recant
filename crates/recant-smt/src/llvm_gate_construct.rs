@@ -218,7 +218,7 @@ fn define(target: Target, w: &[&str]) -> String {
     if words.starts_with(&["internal", "fastcc"]) {
         words = &words[2..];
     } else if match target {
-        Target::X86_64 => false,
+        Target::X86_64 | Target::Aarch64 => false,
         Target::Riscv32 | Target::Thumbv7em => true,
     } && words.first() == Some(&"dso_local")
     {
@@ -326,7 +326,7 @@ fn param(p: &[&str], target: Target) -> Option<String> {
             "zeroext" if ty == "i1" => 1,
             "zeroext" | "signext"
                 if match target {
-                    Target::X86_64 | Target::Thumbv7em => false,
+                    Target::X86_64 | Target::Thumbv7em | Target::Aarch64 => false,
                     Target::Riscv32 => true,
                 } && matches!(ty, "i8" | "i16") =>
             {

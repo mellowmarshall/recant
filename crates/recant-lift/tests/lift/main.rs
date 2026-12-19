@@ -6,6 +6,8 @@ extern crate alloc;
 mod support;
 use support::ir;
 
+#[path = "../support/aarch64_ir.rs"]
+mod aarch64_ir;
 #[path = "../support/aimed_decl_ir.rs"]
 mod aimed_decl_ir;
 #[path = "../support/aimed_ir.rs"]
@@ -132,6 +134,7 @@ mod xcorr_direct_ir;
 #[path = "../support/xcorr_ir.rs"]
 mod xcorr_ir;
 
+mod aarch64;
 mod aes_call;
 mod aes_decrypt;
 mod aes_encrypt;

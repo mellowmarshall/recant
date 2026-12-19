@@ -5,16 +5,18 @@
 //! `define` LINKAGE RESULT `@f(` [P (`, ` P)*] `)`
 //! [`unnamed_addr`] [`#N`] [`personality ptr @rust_eh_personality`]
 //! [`!dbg !N`] [`!guid !N`] `{`, where
-//! - LINKAGE is [`internal fastcc`] on x86-64, and `internal fastcc` or
-//!   `dso_local` on RV32IM (#511: rustc's static relocation model there
-//!   marks every other function `dso_local`);
+//! - LINKAGE is [`internal fastcc`] on x86-64 and AArch64, and
+//!   `internal fastcc` or `dso_local` on RV32IM and Thumbv7em (#511, #1129,
+//!   #2249: rustc's static relocation model there marks every other function
+//!   `dso_local`);
 //! - RESULT is `void`, `{ i8, i8 }`, `{ i16, i16 }`, `{ i32, i32 }`,
 //!   [`noundef`] `zeroext i1` (#1229: a `bool`), [`noundef`] `i64`
 //!   (two-word `i64` return, no `range`), or [`noundef`] [`range(iK lo, hi)`]
 //!   `iK` with `K` 8, 16 or 32 (the range's type the result's);
 //! - P is an integer parameter `iK` [`noundef`] [`zeroext` for `i1`,
-//!   `signext` for `i8` and `i16`, or `zeroext` for those widths on
-//!   RV32IM] [`range(iK lo, hi)`] `%v`, `K`
+//!   `signext` for `i8` and `i16` on x86-64, or `zeroext`/`signext` for
+//!   those widths on RV32IM; none for `i8`/`i16` on Thumbv7em or AArch64]
+//!   [`range(iK lo, hi)`] `%v`, `K`
 //!   1, 8, 16, 32 or 64, or `i128 noundef %v` (#1011,
 //!   `crate::gate_wide128::param`), or a pointer
 //!   parameter `ptr`, then the attributes of [`PTR_ATTRIBUTES`] in that
@@ -99,7 +101,7 @@ fn param(c: &mut Cur) -> bool {
                 c.opt("signext");
             }
         }
-        (8 | 16, Target::Thumbv7em) => {}
+        (8 | 16, Target::Thumbv7em | Target::Aarch64) => {}
         _ => {}
     }
     // a malformed `range` stays, and `%v` is then not next
@@ -134,7 +136,7 @@ fn result(c: &mut Cur) -> bool {
 /// The function's LINKAGE (module doc).
 fn linkage(c: &mut Cur) -> bool {
     match c.target {
-        Target::X86_64 => c.opt("internal fastcc"),
+        Target::X86_64 | Target::Aarch64 => c.opt("internal fastcc"),
         Target::Riscv32 | Target::Thumbv7em => {
             c.attempt(|c| c.w("internal fastcc")) || c.w("dso_local")
         }

@@ -189,15 +189,16 @@ fn intrinsic_declare(c: &mut Cur) -> bool {
 }
 
 /// `declare ...` for an `@llvm.*` intrinsic, `@rust_eh_personality` (x86-64
-/// only), or a panic callee (`dso_local` on RV32IM and Thumbv7em, #511, #583, #2249).
+/// and AArch64), or a panic callee (`dso_local` on RV32IM and Thumbv7em, #511,
+/// #583, #1129, #2249).
 pub(crate) fn declare(c: &mut Cur) -> bool {
     let group = |c: &mut Cur| c.next(|t| matches!(t, Tok::Group(_)));
     let allow_personality = match c.target {
-        Target::X86_64 => true,
+        Target::X86_64 | Target::Aarch64 => true,
         Target::Riscv32 | Target::Thumbv7em => false,
     };
     let require_dso_local = match c.target {
-        Target::X86_64 => false,
+        Target::X86_64 | Target::Aarch64 => false,
         Target::Riscv32 | Target::Thumbv7em => true,
     };
     c.w("declare")

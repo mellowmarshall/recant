@@ -1,7 +1,8 @@
 //! The targets whose modules the lifter reads (#511, #1129): rustc's x86-64
 //! host output, its RV32IM output (`riscv32im-unknown-none-elf`, the CMOS
-//! baseline's target, #22), and its Cortex-M4F/M4 output
-//! (`thumbv7em-none-eabihf` and `thumbv7em-none-eabi`, #2249). A module is
+//! baseline's target, #22), its Cortex-M4F/M4 output
+//! (`thumbv7em-none-eabihf` and `thumbv7em-none-eabi`, #2249), and its
+//! 64-bit ARM Linux output (`aarch64-unknown-linux-gnu`, #1129). A module is
 //! one target: its one data layout line names it (`crate::gate_text`), and
 //! its triple, when it has one, is one of that target's. Every width that
 //! follows from the pointer is read from the target, never assumed: a
@@ -23,11 +24,18 @@ pub enum Target {
     /// `thumbv7em-unknown-none-eabihf` / `thumbv7em-unknown-none-eabi`):
     /// 32-bit pointers, shared data layout.
     Thumbv7em,
+    /// `aarch64-unknown-linux-gnu`: 64-bit pointers.
+    Aarch64,
 }
 
 impl Target {
     /// Every target, in the order the readers try their layouts.
-    pub const ALL: [Target; 3] = [Target::X86_64, Target::Riscv32, Target::Thumbv7em];
+    pub const ALL: [Target; 4] = [
+        Target::X86_64,
+        Target::Riscv32,
+        Target::Thumbv7em,
+        Target::Aarch64,
+    ];
 
     /// The data layout string rustc 1.100.0 (LLVM 23.1.5) writes.
     pub fn layout(self) -> &'static str {
@@ -37,6 +45,9 @@ impl Target {
             }
             Target::Riscv32 => "e-m:e-p:32:32-i64:64-n32-S128",
             Target::Thumbv7em => "e-m:e-p:32:32-Fi8-i64:64-v128:64:128-a:0:32-n32-S64",
+            Target::Aarch64 => {
+                "e-m:e-p270:32:32-p271:32:32-p272:64:64-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128-Fn32"
+            }
         }
     }
 
@@ -48,6 +59,7 @@ impl Target {
             Target::X86_64 => "x86_64-unknown-linux-gnu",
             Target::Riscv32 => "riscv32im-unknown-none-elf",
             Target::Thumbv7em => "thumbv7em-none-eabihf",
+            Target::Aarch64 => "aarch64-unknown-linux-gnu",
         }
     }
 
@@ -57,6 +69,7 @@ impl Target {
             "x86_64-unknown-linux-gnu" => Some(Target::X86_64),
             "riscv32im-unknown-none-elf" => Some(Target::Riscv32),
             "thumbv7em-none-eabihf" | "thumbv7em-none-eabi" => Some(Target::Thumbv7em),
+            "aarch64-unknown-linux-gnu" => Some(Target::Aarch64),
             _ => None,
         }
     }
@@ -70,6 +83,7 @@ impl Target {
                 "thumbv7em-unknown-none-eabihf",
                 "thumbv7em-unknown-none-eabi",
             ],
+            Target::Aarch64 => &["aarch64-unknown-linux-gnu"],
         }
     }
 
@@ -87,7 +101,7 @@ impl Target {
     /// `llvm.memcpy`'s length.
     pub fn index(self) -> &'static str {
         match self {
-            Target::X86_64 => "i64",
+            Target::X86_64 | Target::Aarch64 => "i64",
             Target::Riscv32 | Target::Thumbv7em => "i32",
         }
     }
@@ -95,7 +109,7 @@ impl Target {
     /// The width of [`Target::index`].
     pub fn index_bits(self) -> u32 {
         match self {
-            Target::X86_64 => 64,
+            Target::X86_64 | Target::Aarch64 => 64,
             Target::Riscv32 | Target::Thumbv7em => 32,
         }
     }
@@ -103,7 +117,7 @@ impl Target {
     /// The copy intrinsic rustc calls (its length of type [`Target::index`]).
     pub fn memcpy(self) -> &'static str {
         match self {
-            Target::X86_64 => "llvm.memcpy.p0.p0.i64",
+            Target::X86_64 | Target::Aarch64 => "llvm.memcpy.p0.p0.i64",
             Target::Riscv32 | Target::Thumbv7em => "llvm.memcpy.p0.p0.i32",
         }
     }
@@ -111,7 +125,7 @@ impl Target {
     /// The fill intrinsic rustc calls (its length of type [`Target::index`]).
     pub fn memset(self) -> &'static str {
         match self {
-            Target::X86_64 => "llvm.memset.p0.i64",
+            Target::X86_64 | Target::Aarch64 => "llvm.memset.p0.i64",
             Target::Riscv32 | Target::Thumbv7em => "llvm.memset.p0.i32",
         }
     }
@@ -132,8 +146,8 @@ impl Target {
 mod tests {
     use super::Target;
 
-    /// Both targets are little-endian (a layout's first spec is `e`), so
-    /// `crate::table` reads a word's bytes low byte first on both.
+    /// Every target is little-endian (a layout's first spec is `e`), so
+    /// `crate::table` reads a word's bytes low byte first on each.
     #[test]
     fn every_target_is_little_endian() {
         for t in Target::ALL {

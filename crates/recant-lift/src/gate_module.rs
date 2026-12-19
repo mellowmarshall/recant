@@ -59,10 +59,10 @@ fn printed_bytes(s: &str) -> Option<usize> {
 
 /// `@g = private unnamed_addr|local_unnamed_addr constant [N x i8]
 /// c"...", align N`: rustc's constant table, its `N` bytes as LLVM prints
-/// them (`dso_local local_unnamed_addr` on RV32IM, #511).
+/// them (`dso_local local_unnamed_addr` on RV32IM and Thumbv7em, #511, #2249).
 fn global(c: &mut Cur) -> bool {
     let exported = match c.target {
-        Target::X86_64 => "local_unnamed_addr",
+        Target::X86_64 | Target::Aarch64 => "local_unnamed_addr",
         Target::Riscv32 | Target::Thumbv7em => "dso_local local_unnamed_addr",
     };
     let head = c.global()
@@ -129,7 +129,7 @@ fn panic_location(c: &mut Cur) -> bool {
 
 fn panic_vtable(c: &mut Cur) -> bool {
     let allow_vtable = match c.target {
-        Target::X86_64 => false,
+        Target::X86_64 | Target::Aarch64 => false,
         Target::Riscv32 | Target::Thumbv7em => true,
     };
     allow_vtable

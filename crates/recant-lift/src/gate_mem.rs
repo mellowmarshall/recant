@@ -119,7 +119,7 @@ pub(crate) fn memset(c: &mut Cur) -> bool {
             && c.p(')')
     });
     let allow_tail_memset = match c.target {
-        crate::target::Target::X86_64 => false,
+        crate::target::Target::X86_64 | crate::target::Target::Aarch64 => false,
         crate::target::Target::Riscv32 | crate::target::Target::Thumbv7em => true,
     };
     fixed

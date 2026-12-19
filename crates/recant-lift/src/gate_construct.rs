@@ -230,7 +230,7 @@ fn define(target: Target, t: &[Tok]) -> String {
     {
         k = 2;
     } else if match target {
-        Target::X86_64 => false,
+        Target::X86_64 | Target::Aarch64 => false,
         Target::Riscv32 | Target::Thumbv7em => true,
     } && head.first().map(Tok::show).as_deref() == Some("dso_local")
     {
@@ -352,7 +352,7 @@ fn parameter(p: &[Tok], target: Target) -> Option<String> {
             "zeroext" if first == "i1" => k += 1,
             "zeroext" | "signext"
                 if match target {
-                    Target::X86_64 | Target::Thumbv7em => false,
+                    Target::X86_64 | Target::Thumbv7em | Target::Aarch64 => false,
                     Target::Riscv32 => true,
                 } && ["i8", "i16"].contains(&first.as_str()) =>
             {

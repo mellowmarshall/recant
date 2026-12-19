@@ -40,11 +40,11 @@ const SHAPES: [(&str, &str); 7] = [
 ];
 
 /// Does the define line's shape `s` hold rustc's parameters and frame? On
-/// RV32IM (#511) the line is `define dso_local void` and has no
-/// personality: its panics abort.
+/// RV32IM and Thumbv7em (#511, #2249) the line is `define dso_local void` and
+/// has no personality: its panics abort.
 fn define(s: &str, target: Target) -> bool {
     let (head, frame) = match target {
-        Target::X86_64 => (
+        Target::X86_64 | Target::Aarch64 => (
             "define void @ ( ",
             " ) unnamed_addr # personality ptr @rust_eh_personality !guid !N {",
         ),

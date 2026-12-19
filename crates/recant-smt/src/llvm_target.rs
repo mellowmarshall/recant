@@ -20,11 +20,13 @@ pub enum Target {
     /// `thumbv7em-none-eabihf` / `thumbv7em-none-eabi` (32-bit pointers,
     /// shared data layout, #2249).
     Thumbv7em,
+    /// `aarch64-unknown-linux-gnu` (64-bit pointers, #1129).
+    Aarch64,
 }
 
 /// Each target's data layout and triples, as rustc 1.100.0 (LLVM 23.1.5)
 /// writes them.
-const TARGETS: [(Target, &str, &[&str]); 3] = [
+const TARGETS: [(Target, &str, &[&str]); 4] = [
     (
         Target::X86_64,
         "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128",
@@ -42,6 +44,11 @@ const TARGETS: [(Target, &str, &[&str]); 3] = [
             "thumbv7em-unknown-none-eabihf",
             "thumbv7em-unknown-none-eabi",
         ],
+    ),
+    (
+        Target::Aarch64,
+        "e-m:e-p270:32:32-p271:32:32-p272:64:64-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128-Fn32",
+        &["aarch64-unknown-linux-gnu"],
     ),
 ];
 
@@ -70,7 +77,7 @@ impl Target {
     /// `getelementptr` index and a copy's length.
     pub fn bits(self) -> u32 {
         match self {
-            Target::X86_64 => 64,
+            Target::X86_64 | Target::Aarch64 => 64,
             Target::Riscv32 | Target::Thumbv7em => 32,
         }
     }

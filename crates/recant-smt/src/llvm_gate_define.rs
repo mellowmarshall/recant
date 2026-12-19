@@ -3,13 +3,15 @@
 //!
 //! `define` LINKAGE RESULT `@f(` [P (`, ` P)*] `)`
 //! [`unnamed_addr`] [`#N`] [`personality ptr @rust_eh_personality`]
-//! [`!dbg !N`] [`!guid !N`] `{`. LINKAGE: [`internal fastcc`] on x86-64;
-//! `internal fastcc` or `dso_local` on RV32IM (#511). RESULT: `void`,
+//! [`!dbg !N`] [`!guid !N`] `{`. LINKAGE: [`internal fastcc`] on x86-64 and
+//! AArch64; `internal fastcc` or `dso_local` on RV32IM and Thumbv7em (#511,
+//! #1129, #2249). RESULT: `void`,
 //! `{ i8, i8 }`, `{ i16, i16 }`, `{ i32, i32 }`, [`noundef`] `zeroext i1`
 //! (#1229: a `bool`), [`noundef`] `i64` (no `range`), or [`noundef`]
 //! [`range(iK lo, hi)`] `iK`, `K` 8, 16 or 32, the range's type the
 //! result's. P: `iK` [`noundef`] [`zeroext` for `i1`, `signext` for
-//! `i8` and `i16`, or `zeroext` for those widths on RV32IM]
+//! `i8` and `i16` on x86-64, or `zeroext`/`signext` for those widths on
+//! RV32IM; none for `i8`/`i16` on Thumbv7em or AArch64]
 //! [`range(iK lo, hi)`] `%v` (`K` 1 to 64), or `i128 noundef %v` (#1011,
 //! `crate::llvm_gate_wide128::param`), or `ptr`, then each attribute of
 //! [`POINTER`] at most once in that order (`readonly` and `writeonly` not
@@ -80,7 +82,7 @@ fn param<'a, 'b>(t: &'a [&'b str], target: Target) -> Option<&'a [&'b str]> {
         (1, _) => opt(t, "zeroext"),
         (8 | 16, Target::Riscv32) => lit(t, "zeroext").or_else(|| lit(t, "signext")).unwrap_or(t),
         (8 | 16, Target::X86_64) => opt(t, "signext"),
-        (8 | 16, Target::Thumbv7em) => t,
+        (8 | 16, Target::Thumbv7em | Target::Aarch64) => t,
         _ => t,
     };
     let t = match range(t) {
@@ -124,7 +126,7 @@ pub(crate) fn define(t: &[&str], target: Target) -> bool {
     let read = || {
         let t = lit(t, "define")?;
         let t = match target {
-            Target::X86_64 => opt(t, "internal fastcc"),
+            Target::X86_64 | Target::Aarch64 => opt(t, "internal fastcc"),
             Target::Riscv32 | Target::Thumbv7em => {
                 lit(t, "internal fastcc").or_else(|| lit(t, "dso_local"))?
             }

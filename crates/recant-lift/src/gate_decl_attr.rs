@@ -38,6 +38,13 @@ const THUMBV7EM_GROUP_STRINGS: [(&str, &str); 3] = [
     ("target-features", "+vfp4d16sp"),
 ];
 
+const AARCH64_GROUP_STRINGS: [(&str, &str); 4] = [
+    ("frame-pointer", "non-leaf"),
+    ("probe-stack", "inline-asm"),
+    ("target-cpu", "generic"),
+    ("target-features", "+v8a,+outline-atomics"),
+];
+
 fn memory_clause(c: &mut Cur) -> bool {
     let any_mode = |c: &mut Cur| {
         ["none", "read", "write", "readwrite"]
@@ -64,6 +71,7 @@ fn group_strings(target: Target) -> &'static [(&'static str, &'static str)] {
         Target::X86_64 => &X86_GROUP_STRINGS,
         Target::Riscv32 => &RV32_GROUP_STRINGS,
         Target::Thumbv7em => &THUMBV7EM_GROUP_STRINGS,
+        Target::Aarch64 => &AARCH64_GROUP_STRINGS,
     }
 }
 
@@ -76,7 +84,7 @@ pub(crate) fn attributes(c: &mut Cur) -> bool {
     let mark = c.i;
     let allow_nonlazybind = match c.target {
         Target::X86_64 => true,
-        Target::Riscv32 | Target::Thumbv7em => false,
+        Target::Riscv32 | Target::Thumbv7em | Target::Aarch64 => false,
     };
     for w in GROUP_WORDS {
         if w == "nonlazybind" && !allow_nonlazybind {
@@ -86,7 +94,7 @@ pub(crate) fn attributes(c: &mut Cur) -> bool {
     }
     c.attempt(memory_clause);
     match c.target {
-        Target::X86_64 => {
+        Target::X86_64 | Target::Aarch64 => {
             c.opt("uwtable");
         }
         Target::Riscv32 | Target::Thumbv7em => {}
@@ -105,6 +113,7 @@ fn panic_word(w: &str, target: Target) -> bool {
     matches!(w, "cold" | "minsize" | "noinline" | "noreturn" | "optsize")
         || match target {
             Target::X86_64 => matches!(w, "nonlazybind" | "uwtable"),
+            Target::Aarch64 => w == "uwtable",
             Target::Riscv32 | Target::Thumbv7em => w == "nounwind",
         }
 }

@@ -122,7 +122,8 @@ fn intrinsic_after_declare<'a, 'b>(t: &'a [&'b str], target: Target) -> Option<&
 }
 
 /// `declare ...` for an `@llvm.*` intrinsic, `@rust_eh_personality` (x86-64
-/// only), or a panic callee (`dso_local` on RV32IM, #509, #583).
+/// and AArch64), or a panic callee (`dso_local` on RV32IM and Thumbv7em, #509,
+/// #583, #1129, #2249).
 pub(crate) fn declare(t: &[&str], target: Target) -> bool {
     let read = || {
         let after_kw = lit(t, "declare")?;
@@ -130,7 +131,7 @@ pub(crate) fn declare(t: &[&str], target: Target) -> bool {
             return Some(rest);
         }
         let allow_personality = match target {
-            Target::X86_64 => true,
+            Target::X86_64 | Target::Aarch64 => true,
             Target::Riscv32 | Target::Thumbv7em => false,
         };
         if allow_personality
@@ -145,7 +146,7 @@ pub(crate) fn declare(t: &[&str], target: Target) -> bool {
             return one(pt, group);
         }
         let after_loc = match target {
-            Target::X86_64 => after_kw,
+            Target::X86_64 | Target::Aarch64 => after_kw,
             Target::Riscv32 | Target::Thumbv7em => lit(after_kw, "dso_local")?,
         };
         let vt = lit(after_loc, "void")?;

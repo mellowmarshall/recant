@@ -76,11 +76,11 @@ pub(crate) fn touched(p: &str, toks: &[Tok], target: Target) -> bool {
     let c = &mut c;
     let shape = match p {
         "define" => {
-            let x86 = match target {
-                Target::X86_64 => true,
+            let unwinds = match target {
+                Target::X86_64 | Target::Aarch64 => true,
                 Target::Riscv32 | Target::Thumbv7em => false,
             };
-            let head = if x86 {
+            let head = if unwinds {
                 "define void"
             } else {
                 "define dso_local void"
@@ -92,7 +92,7 @@ pub(crate) fn touched(p: &str, toks: &[Tok], target: Target) -> bool {
             ok && c.p(')')
                 && c.w("unnamed_addr")
                 && c.next(|t| matches!(t, Tok::Group(_)))
-                && (!x86 || (c.w("personality ptr") && c.global_is("rust_eh_personality")))
+                && (!unwinds || (c.w("personality ptr") && c.global_is("rust_eh_personality")))
                 && c.next(|t| *t == Tok::Meta("guid".into()))
                 && c.next(|t| matches!(t, Tok::Meta(n) if n.chars().all(|d| d.is_ascii_digit())))
                 && c.p('{')

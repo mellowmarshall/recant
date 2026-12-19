@@ -1,5 +1,5 @@
 use crate::cgen::{padded, width};
-use crate::selfhost::{Main, bundle, root, run, sources, stage1};
+use crate::selfhost::{Main, Stage1, bundle, root, run, sources, stage1};
 use crate::support::{Temp, csv, recant};
 use recant_ast::runs::{IoRun, Outcome, runs_with_io};
 use recant_cli::exit::Exit;
@@ -16,7 +16,11 @@ const CFLAGS: [&str; 6] = [
 ];
 
 pub(crate) fn emitted(file: &Path) -> Option<String> {
-    let o = run(stage1(Main::Emit), file);
+    emitted_with(stage1(Main::Emit), file)
+}
+
+fn emitted_with(s1: &Stage1, file: &Path) -> Option<String> {
+    let o = run(s1, file);
     if o.status.code() == Some(0) {
         assert!(
             o.stderr.is_empty(),
@@ -87,13 +91,13 @@ struct Tally {
     backward: usize,
 }
 
-fn check(file: &Path, t: &mut Tally) {
+fn check(s1: &Stage1, file: &Path, t: &mut Tally) {
     let src = std::fs::read_to_string(file).expect("read the source");
     let io = runs_with_io(&src).expect("run lines");
     if io.is_empty() {
         return;
     }
-    let Some(part) = emitted(file) else {
+    let Some(part) = emitted_with(s1, file) else {
         return;
     };
     let n = native(&part);
@@ -147,6 +151,7 @@ fn check(file: &Path, t: &mut Tally) {
 
 #[test]
 fn stage1_c_matches_the_run_lines_of_each_kind_of_program() {
+    let s1 = stage1(Main::Emit);
     for k in [
         "spec/lang/examples/scoped/nested_locals.rc",
         "spec/lang/examples/fibonacci.rc",
@@ -159,7 +164,7 @@ fn stage1_c_matches_the_run_lines_of_each_kind_of_program() {
         "spec/lang/arithmetic/wide_lanes.rc",
     ] {
         let mut t = Tally::default();
-        check(&root().join(k), &mut t);
+        check(s1, &root().join(k), &mut t);
         assert!(t.forward > 0, "{k}: {t:?}");
     }
 }
@@ -404,16 +409,17 @@ fn tier2_stage1_c_matches_every_run_line_and_compiles_its_own_source() {
     sources(&root().join("spec"), &mut files);
     sources(&root().join("selfhost"), &mut files);
     files.sort();
+    let s1 = stage1(Main::Emit);
     let mut t = Tally::default();
     for f in &files {
-        check(f, &mut t);
+        check(s1, f, &mut t);
     }
     assert!(
         t.files >= 79 && t.forward >= 216 && t.backward >= 168,
         "{t:?}"
     );
     let own = Temp::with("recantc-src.rc", &bundle(None));
-    let part = emitted(own.path()).expect("stage 1 compiles its own source");
+    let part = emitted_with(s1, own.path()).expect("stage 1 compiles its own source");
     let stage2 = native(&part);
     let o = Command::new(stage2.bin.path())
         .args(["--input-file", own.path().to_str().expect("path")])

@@ -191,7 +191,7 @@ const CORE: &[Entry] = &[
     ),
     (
         "tier2_stage1_c_matches_every_run_line_and_compiles_its_own_source",
-        &[(Parse, 93_000_000), (Child, 160)],
+        &[(Parse, 840_000), (Child, 2)],
     ),
 ];
 

@@ -135,6 +135,13 @@ procedure tupd
   fi tpk == N_NAME;
   trh ^= nb[rnode];
   trk ^= nk[trh];
+  cl_k ^= nkl[trh];
+  cl_c ^= rk == S_UPD && trk == N_IDX && cl_k != 0;
+  burn cl_k;
+  if cl_c then
+    burn trk
+  fi cl_c;
+  burn cl_c;
   top ^= tc[rtok2];
   tyr ^= rk == S_UPD && trk != N_IDX;
   if trk == N_IDX then

@@ -273,13 +273,15 @@ procedure gstep
   if zk4 == S_CALL || zk4 == S_UNCALL then
     call ycall
   fi zk4 == S_CALL || zk4 == S_UNCALL;
-  if zk4 == N_IDX then
+  cl_k ^= nkl[rnode];
+  if zk4 == N_IDX && cl_k == 0 then
     vqa ^= npa[rnode];
     vqb ^= nv[rnode];
     yhit += yab != 0 && vqa == 0 && vqb + 1 == yab;
     burn vqb;
     burn vqa
-  fi zk4 == N_IDX;
+  fi zk4 == N_IDX && cl_k == 0;
+  burn cl_k;
   burn zk4;
   burn rph;
   burn rnode

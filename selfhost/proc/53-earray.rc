@@ -111,6 +111,13 @@ procedure eupd
   eb2 ^= nb[rnode];
   eak ^= nk[ea];
   ebk ^= nk[eb2];
+  cl_k ^= nkl[eb2];
+  cl_c ^= ebk == N_IDX && cl_k != 0;
+  burn cl_k;
+  if cl_c then
+    burn ebk
+  fi cl_c;
+  burn cl_c;
   sk14 ^= nslk[ea];
   sk15 ^= nslk[eb2];
   esl ^= (eak == N_IDX) * sk14 + (ebk == N_IDX) * sk15;

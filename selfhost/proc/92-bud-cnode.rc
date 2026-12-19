@@ -140,7 +140,9 @@ procedure bxelem
   bxy3 ^= n2i[bxe2];
   bxy4 ^= ny[bxe2];
   bxy5 ^= nph[bxe2];
-  bxok ^= bxy1 != T_M && bxy2 == 0 && bxy3 == 0 && bxy4 != 5 && bxy4 != 9 && bxy5 == 0;
+  cl_k ^= nkl[bxe2];
+  bxok ^= bxy1 != T_M && bxy2 == 0 && bxy3 == 0 && bxy4 != 5 && bxy4 != 9 && bxy5 == 0 && cl_k == 0;
+  burn cl_k;
   burn bxy5;
   burn bxy4;
   burn bxy3;

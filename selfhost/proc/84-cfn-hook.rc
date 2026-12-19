@@ -97,6 +97,7 @@ procedure ohname
   call ctext4z;
   burn ctk;
   oopn += ohk != K_CONST && ohk != K_CARR && ohz == 0 && !(ohq && oxk2 == N_NAME);
+  krtb += oxk2 == N_IDX && ohk == K_CARR;
   ohrc += ohk == K_CREC;
   ohc += ohk == K_CREC;
   ohw ^= nph[oxv];
@@ -183,7 +184,9 @@ procedure rfold
   ofk2 ^= nk[rnode];
   ofv1 ^= nfs[rnode];
   ofv2 ^= nos[rnode];
-  ofq4 ^= ofk2 == N_CALL || (ofns != 0 && (ofv1 != 0 || ofv2 != 0));
+  cl_k ^= nkl[rnode];
+  ofq4 ^= !(ofk2 == N_IDX && cl_k != 0) && (ofk2 == N_CALL || (ofns != 0 && (ofv1 != 0 || ofv2 != 0)));
+  burn cl_k;
   if ofq4 then
     oxn ^= rnode;
     call ohas;

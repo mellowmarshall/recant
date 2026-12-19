@@ -137,6 +137,11 @@ procedure eexpr
     fi x8w == 5 || x8w == 9;
     burn x8w
   fi rk == N_NAME;
+  cl_k ^= nkl[rnode];
+  if rk == N_IDX && cl_k != 0 then
+    call cl_emit
+  fi rk == N_IDX && cl_k != 0;
+  burn cl_k;
   if rk == N_UN || rk == N_BIN then
     etk ^= nt[rnode];
     etv ^= tc[etk];

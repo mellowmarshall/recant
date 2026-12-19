@@ -83,14 +83,18 @@ procedure krone
   burn krd;
   burn krc;
   if krq then
-    call krrun;
-    krz ^= krt != 0 && kru == 0;
-    burn kru;
-    burn krt;
-    if krz then
-      call krmake
-    fi krz;
-    burn krz
+    if krf == 0 then
+      call krrun;
+      krz ^= krt != 0 && kru == 0;
+      burn kru;
+      burn krt;
+      if krz then
+        call krmake
+      fi krz;
+      burn krz
+    else
+      call cl_one
+    fi krf == 0
   fi krq;
   burn krq;
   burn krb
@@ -110,10 +114,10 @@ procedure rcreads
       kra ^= nb[krv];
       call krpush
     fi krk == N_BIN;
-    if krk == N_UN || krk == N_BIN then
+    if krk == N_UN || krk == N_BIN || krk == N_CAST then
       kra ^= na[krv];
       call krpush
-    fi krk == N_UN || krk == N_BIN;
+    fi krk == N_UN || krk == N_BIN || krk == N_CAST;
     if krk == N_IDX then
       call krone
     fi krk == N_IDX;

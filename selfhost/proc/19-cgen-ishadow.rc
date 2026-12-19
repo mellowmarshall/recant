@@ -1,0 +1,267 @@
+procedure qiskip_bal
+  qin_bd ^= 1;
+  qin_p += 1;
+  from qin_z == 0 do
+    skip
+  loop
+    qin_z += 1;
+    ql_qiskip_bal_1 ^= qin_p < ntok;
+    if ql_qiskip_bal_1 then
+      qin_x ^= tc[qin_p];
+      qin_bd += qin_x == qin_op;
+      qin_bd -= qin_x == qin_cl;
+      burn qin_x;
+      qin_p += 1
+    fi ql_qiskip_bal_1;
+    burn ql_qiskip_bal_1
+  until qin_bd == 0 || qin_p >= ntok;
+  burn qin_z;
+  burn qin_bd
+
+procedure qish_pop
+  from qin_u == 0 do
+    skip
+  loop
+    qin_u += 1;
+    qin_q ^= qin_u > 1;
+    if qin_sp != 0 then
+      qin_y ^= jgsd[qin_sp - 1];
+      qin_q ^= qin_y == qin_d;
+      burn qin_y
+    fi qin_sp != 0;
+    if qin_q then
+      qin_sp -= 1;
+      qin_y ^= jgsn[qin_sp];
+      jgsn[qin_sp] ^= qin_y;
+      burn qin_y;
+      qin_y ^= jgsd[qin_sp];
+      jgsd[qin_sp] ^= qin_y;
+      burn qin_y
+    fi qin_q
+  until qin_u != 0 && qin_q == 0;
+  burn qin_q;
+  burn qin_u
+
+procedure qish_clr
+  from qin_u == 0 do
+    skip
+  loop
+    qin_u += 1;
+    ql_qish_clr_1 ^= qin_sp != 0;
+    if ql_qish_clr_1 then
+      qin_sp -= 1;
+      qin_y ^= jgsn[qin_sp];
+      jgsn[qin_sp] ^= qin_y;
+      burn qin_y;
+      qin_y ^= jgsd[qin_sp];
+      jgsd[qin_sp] ^= qin_y;
+      burn qin_y
+    fi ql_qish_clr_1;
+    burn ql_qish_clr_1
+  until qin_sp == 0;
+  burn qin_u
+
+procedure qish_push
+  if qin_sp >= JG_S then
+    call refuse
+  fi qin_sp >= JG_S;
+  jgsn[qin_sp] ^= qin_c;
+  jgsd[qin_sp] ^= qin_d;
+  qin_sp += 1
+
+procedure qish_build
+  qin_p ^= qin_he;
+  ql_qish_build_0 ^= qin_p < jgib;
+  if ql_qish_build_0 then
+    qin_w ^= tc[qin_p];
+    qin_y ^= qin_w == T_LP;
+    burn qin_w;
+    if qin_y then
+      qin_op ^= T_LP;
+      qin_cl ^= T_RP;
+      call qiskip_bal;
+      burn qin_cl;
+      burn qin_op
+    fi qin_y;
+    burn qin_y
+  fi ql_qish_build_0;
+  burn ql_qish_build_0;
+  from qin_r == 0 do
+    skip
+  loop
+    qin_r += 1;
+    ql_qish_build_1 ^= qin_p < jgib;
+    if ql_qish_build_1 then
+      qin_t ^= tc[qin_p];
+      qin_x ^= qin_t == T_IF || qin_t == T_FROM || qin_t == T_WITH;
+      if qin_x then
+        qin_d += 1
+      fi qin_x;
+      burn qin_x;
+      qin_x ^= qin_t == T_ELSE;
+      if qin_x then
+        call qish_pop
+      fi qin_x;
+      burn qin_x;
+      qin_x ^= qin_t == T_FI || qin_t == T_UNTIL || qin_t == T_END || qin_t == T_ROF || qin_t == T_DELOCAL;
+      if qin_x then
+        call qish_pop;
+        ql_qish_build_2 ^= qin_d != 0;
+        if ql_qish_build_2 then
+          qin_d -= 1
+        fi ql_qish_build_2;
+        burn ql_qish_build_2
+      fi qin_x;
+      burn qin_x;
+      qin_x ^= qin_t == T_FOR;
+      if qin_x then
+        qin_d += 1;
+        qin_c ^= qin_p + 1;
+        if qin_c < jgib then
+          qin_w ^= tc[qin_c];
+          qin_y ^= qin_w == C_NAME;
+          burn qin_w;
+          if qin_y then
+            call qish_push
+          fi qin_y;
+          burn qin_y
+        fi qin_c < jgib;
+        burn qin_c
+      fi qin_x;
+      burn qin_x;
+      qin_x ^= qin_t == T_LOCAL || qin_t == T_LET;
+      if qin_x then
+        if qin_t == T_LOCAL then
+          qin_d += 1
+        fi qin_t == T_LOCAL;
+        qin_c ^= qin_p + 1;
+        ql_qish_build_3 ^= qin_c < jgib;
+        if ql_qish_build_3 then
+          qin_w ^= tc[qin_c];
+          qin_y ^= qin_w == T_SECRET;
+          burn qin_w;
+          qin_c += qin_y;
+          burn qin_y
+        fi ql_qish_build_3;
+        burn ql_qish_build_3;
+        ql_qish_build_4 ^= qin_c < jgib;
+        if ql_qish_build_4 then
+          qin_y ^= tc[qin_c];
+          qin_k ^= qin_y >= T_BOOL && qin_y < T_BOOL + 9;
+          qin_c += qin_k;
+          burn qin_k;
+          burn qin_y
+        fi ql_qish_build_4;
+        burn ql_qish_build_4;
+        if qin_c < jgib then
+          qin_y ^= tc[qin_c];
+          if qin_y == C_NAME then
+            call qish_push
+          fi qin_y == C_NAME;
+          burn qin_y
+        fi qin_c < jgib;
+        burn qin_c
+      fi qin_x;
+      burn qin_x;
+      burn qin_t;
+      qin_p += 1
+    fi ql_qish_build_1;
+    burn ql_qish_build_1
+  until qin_p >= jgib;
+  burn qin_r;
+  burn qin_d;
+  burn qin_p
+
+procedure qish_find
+  from qin_l == 0 do
+    skip
+  loop
+    ql_qish_find_1 ^= qin_l < qin_sp && qin_g == 0;
+    if ql_qish_find_1 then
+      qin_x ^= jgsn[qin_l];
+      jga ^= qin_x;
+      jgb ^= qin_rt;
+      call jgeq;
+      burn jgb;
+      burn jga;
+      burn qin_x;
+      qin_g ^= jgq;
+      burn jgq
+    fi ql_qish_find_1;
+    burn ql_qish_find_1;
+    qin_l += 1
+  until qin_l >= qin_sp || qin_g != 0;
+  burn qin_l
+
+procedure qie_env
+  if jgitm != 0 then
+    qin_s ^= jgtq[jgitm - 1];
+    qin_b ^= jgiv[jgiin];
+    qin_j ^= jgtn[jgitm - 1];
+    from qin_i == 0 do
+      skip
+    loop
+      ql_qie_env_1 ^= qin_ok == 0;
+      if ql_qie_env_1 then
+        jga ^= jgpl[qin_s + qin_i];
+        jgb ^= qin_sz;
+        call jgeq;
+        burn jgb;
+        burn jga;
+        if jgq then
+          qin_v ^= jgvp[qin_b + qin_i];
+          qin_ok ^= 1
+        fi jgq;
+        burn jgq
+      fi ql_qie_env_1;
+      burn ql_qie_env_1;
+      qin_i += 1
+    until qin_i >= qin_j || qin_ok != 0;
+    burn qin_i;
+    burn qin_j;
+    burn qin_b;
+    burn qin_s
+  fi jgitm != 0
+
+procedure qie_val
+  if qin_sz + 1 < ntok then
+    qin_x ^= tc[qin_sz + 1];
+    qin_y ^= qin_x == T_RB;
+    burn qin_x;
+    if qin_y then
+      qin_x ^= tc[qin_sz];
+      if qin_x == C_NUM then
+        ut ^= qin_sz;
+        call num_scan;
+        if x9h == 0 && ubad == 0 then
+          qin_v ^= uv;
+          qin_ok ^= 1
+        fi x9h == 0 && ubad == 0;
+        burn uv;
+        burn x9h;
+        burn ubad;
+        burn ut
+      fi qin_x == C_NUM;
+      if qin_x == C_NAME then
+        call qie_env;
+        ql_qie_val_1 ^= qin_ok == 0;
+        if ql_qie_val_1 then
+          qin_j <=> jgj;
+          jgj ^= qin_sz;
+          call jgconst;
+          burn jgj;
+          qin_j <=> jgj;
+          if jgfc2 == 1 then
+            qin_v ^= jgvv;
+            burn jgvv;
+            qin_ok ^= 1
+          fi jgfc2 == 1;
+          burn jgfc2
+        fi ql_qie_val_1;
+        burn ql_qie_val_1
+      fi qin_x == C_NAME;
+      burn qin_x
+    fi qin_y;
+    burn qin_y
+  fi qin_sz + 1 < ntok
+

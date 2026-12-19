@@ -8,6 +8,7 @@ const JG_P = 4096
 const JG_I = 1100
 const JG_V = 8192
 const JG_D = 80
+const JG_S = 128
 
 array tsx[TOK_MAX]
 array tdm[TOK_MAX]
@@ -33,7 +34,10 @@ array jgvp[JG_V]
 array jgxs[JG_V]
 array jgxl[JG_V]
 array jgav[16]
+array jgaf[16]
 array jgdg[16]
+array jgsn[JG_S]
+array jgsd[JG_S]
 array jgft[JG_D]
 array jgfi[JG_D]
 array jgfp[JG_D]
@@ -47,3 +51,13 @@ jgsp jgcb jgdv jgdn jgdw jgdl jgnm2 jgy11 jgk7 jgpw jgk12 jgy12 jgy13 jgy14 jgk8
 jgsk jgss jgsl jgsc jgso jgep jgee jgem jget jgei jgj2 jgw5 jgk9 jgy15 jgec jgpk jgy16 jgk10 jgz10 jgy17 jgha2 jgy18 jgw6
 jgnm jgha jgcs jgy19 jgy20 jgy21 jgy22 jgk11 jgy23 jgy24 jgq3 jgw7 jgy25 jgcall jgw jgc jge jgy26 jgy27 jg1s jgy28 jgy29 jgy30
 jgv3 jgv5 jgv6 jgv7 jgv8 jgv9 jgv10 jgv11 jgv12 jgv13 jgv14 jgv15 jgv16 jgv17 jgv18 jgv19 jgv20 jgv21 jgv22 jgm0 jgm1 jgm2 jgm3 jgm4
+ql_qish_build_0 ql_hw_q ql_al_y ql_al_q ql_al_hk ql_al_g ql_in_q
+jgia jgib jgitm jgiin
+qin_sp qin_d qin_p qin_c qin_op qin_cl qin_bd qin_w qin_k qin_t qin_ok qin_v qin_hk qin_sz qin_ty qin_ty2 qin_tyt
+qin_rt qin_fn qin_nm qin_he qin_f qin_a qin_a0 qin_fsz qin_z qin_m qin_x qin_y qin_u qin_s qin_e qin_i qin_j qin_b qin_n qin_hp qin_nh qin_l qin_r qin_g qin_q qin_q2 qin_w2
+array qinh[16]
+ql_jginfer_1 ql_jginfer_2 ql_jginfer_3 ql_jginfer_4 ql_jginfer_5 ql_qiarg_len_1 ql_qiarg_len_2 ql_qiarg_len_3 ql_qiarg_len_4 ql_qiarg_len_5
+ql_qie_env_1 ql_qie_val_1 ql_qifld_body_1 ql_qifld_body_2 ql_qifld_body_3 ql_qifld_body_4 ql_qifld_find_1 ql_qifld_find_2 ql_qiform_next_1 ql_qiform_next_2
+ql_qiform_next_3 ql_qiform_next_4 ql_qiform_next_5 ql_qiform_next_6 ql_qiform_next_7 ql_qiform_next_8 ql_qiglb_arr_1 ql_qiglb_arr_2 ql_qiglb_find_1 ql_qiglb_find_2
+ql_qiglb_find_3 ql_qihdr_arr_1 ql_qihdr_arr_2 ql_qihdr_find_1 ql_qihdr_find_2 ql_qihop_walk_1 ql_qish_build_1 ql_qish_build_2 ql_qish_build_3 ql_qish_build_4
+ql_qish_clr_1 ql_qish_find_1 ql_qiskip_arg_1 ql_qiskip_bal_1

@@ -1,0 +1,396 @@
+procedure qiskip_arg
+  from qin_u == 0 do
+    skip
+  loop
+    qin_u += 1;
+    burn qin_x;
+    ql_qiskip_arg_1 ^= qin_a < ntok;
+    if ql_qiskip_arg_1 then
+      qin_t ^= tc[qin_a];
+      qin_x ^= qin_bd == 0 && (qin_t == T_COMMA || qin_t == T_RP);
+      if qin_x == 0 then
+        qin_bd += qin_t == T_LP || qin_t == T_LB;
+        qin_bd -= qin_t == T_RP || qin_t == T_RB;
+        qin_a += 1
+      fi qin_x == 0;
+      burn qin_t
+    fi ql_qiskip_arg_1;
+    burn ql_qiskip_arg_1
+  until qin_a >= ntok || qin_x != 0;
+  burn qin_x;
+  burn qin_bd;
+  burn qin_u
+
+procedure qihop_walk
+  from qin_hp == 0 do
+    skip
+  loop
+    ql_hw_q ^= qin_hk == 3;
+    if ql_hw_q then
+      qin_fn ^= qinh[qin_hp];
+      qin_hk ^= 3;
+      call qifld_find;
+      burn qin_fn;
+      if qin_hk == 3 then
+        burn qin_ty;
+        qin_ty <=> qin_ty2
+      else
+        burn qin_ty
+      fi qin_hk == 3
+    else
+      ql_qihop_walk_1 ^= qin_hk == 2;
+      if ql_qihop_walk_1 then
+        burn qin_sz;
+        qin_hk ^= 2
+      fi ql_qihop_walk_1;
+      burn ql_qihop_walk_1
+    fi ql_hw_q;
+    burn ql_hw_q;
+    qin_hp += 1
+  until qin_hp >= qin_nh || qin_hk != 3;
+  burn qin_hp
+
+procedure qiarg_len
+  qin_c ^= qin_a;
+  ql_qiarg_len_1 ^= qin_c < ntok;
+  if ql_qiarg_len_1 then
+    qin_w ^= tc[qin_c];
+    qin_y ^= qin_w == T_AMP;
+    burn qin_w;
+    qin_c += qin_y;
+    burn qin_y
+  fi ql_qiarg_len_1;
+  burn ql_qiarg_len_1;
+  ql_qiarg_len_2 ^= qin_c < ntok;
+  if ql_qiarg_len_2 then
+    qin_w ^= tc[qin_c];
+    qin_y ^= qin_w == T_MUT;
+    burn qin_w;
+    qin_c += qin_y;
+    burn qin_y
+  fi ql_qiarg_len_2;
+  burn ql_qiarg_len_2;
+  ql_qiarg_len_3 ^= qin_c < ntok;
+  if ql_qiarg_len_3 then
+    qin_w ^= tc[qin_c];
+    ql_al_y ^= qin_w == C_NAME;
+    burn qin_w;
+    if ql_al_y then
+      qin_rt ^= qin_c;
+      qin_c += 1;
+      from qin_r == 0 do
+        skip
+      loop
+        qin_r += 1;
+        qin_q ^= qin_r > 1;
+        if qin_c + 1 < ntok then
+          qin_w ^= tc[qin_c];
+          qin_w2 ^= tc[qin_c + 1];
+          qin_q ^= qin_w == T_DOT && qin_w2 == C_NAME;
+          burn qin_w2;
+          burn qin_w
+        fi qin_c + 1 < ntok;
+        if qin_q then
+          ql_qiarg_len_4 ^= qin_nh < 16;
+          if ql_qiarg_len_4 then
+            qinh[qin_nh] ^= qin_c + 1;
+            qin_nh += 1;
+            qin_c += 2
+          else
+            qin_q2 ^= 1
+          fi ql_qiarg_len_4;
+          burn ql_qiarg_len_4
+        fi qin_q
+      until qin_r != 0 && (qin_q == 0 || qin_q2 != 0);
+      if qin_q2 != 0 then
+        qin_q ^= 1
+      fi qin_q2 != 0;
+      burn qin_q2;
+      burn qin_q;
+      burn qin_r;
+      if qin_c < ntok then
+        qin_t ^= tc[qin_c];
+        ql_al_q ^= qin_t == T_COMMA || qin_t == T_RP;
+        burn qin_t
+      fi qin_c < ntok;
+      if ql_al_q then
+        call qish_find;
+        ql_al_g ^= qin_g == 0;
+        if ql_al_g then
+          call qihdr_find;
+          ql_al_hk ^= qin_hk == 0;
+          if ql_al_hk then
+            call qiglb_find
+          fi ql_al_hk;
+          burn ql_al_hk;
+          if qin_nh != 0 then
+            call qihop_walk
+          fi qin_nh != 0;
+          if qin_hk == 2 then
+            call qie_val;
+            burn qin_sz
+          fi qin_hk == 2;
+          if qin_hk == 3 then
+            burn qin_ty
+          fi qin_hk == 3;
+          burn qin_hk
+        fi ql_al_g;
+        burn ql_al_g;
+        burn qin_g
+      fi ql_al_q;
+      burn ql_al_q;
+      from qin_r == 0 do
+        skip
+      loop
+        qin_r += 1;
+        ql_qiarg_len_5 ^= qin_nh != 0;
+        if ql_qiarg_len_5 then
+          qin_nh -= 1;
+          qin_x ^= qinh[qin_nh];
+          qinh[qin_nh] ^= qin_x;
+          burn qin_x
+        fi ql_qiarg_len_5;
+        burn ql_qiarg_len_5
+      until qin_nh == 0;
+      burn qin_r;
+      burn qin_rt
+    fi ql_al_y;
+    burn ql_al_y
+  fi ql_qiarg_len_3;
+  burn ql_qiarg_len_3;
+  burn qin_c
+
+procedure qiform_next
+  ql_qiform_next_1 ^= qin_f < ntok;
+  if ql_qiform_next_1 then
+    qin_w ^= tc[qin_f];
+    qin_y ^= qin_w == T_AMP;
+    burn qin_w;
+    qin_f += qin_y;
+    burn qin_y
+  fi ql_qiform_next_1;
+  burn ql_qiform_next_1;
+  ql_qiform_next_2 ^= qin_f < ntok;
+  if ql_qiform_next_2 then
+    qin_w ^= tc[qin_f];
+    qin_y ^= qin_w == T_MUT;
+    burn qin_w;
+    qin_f += qin_y;
+    burn qin_y
+  fi ql_qiform_next_2;
+  burn ql_qiform_next_2;
+  ql_qiform_next_3 ^= qin_f < ntok;
+  if ql_qiform_next_3 then
+    qin_w ^= tc[qin_f];
+    qin_y ^= qin_w == T_SECRET;
+    burn qin_w;
+    qin_f += qin_y;
+    burn qin_y
+  fi ql_qiform_next_3;
+  burn ql_qiform_next_3;
+  ql_qiform_next_4 ^= qin_f < ntok;
+  if ql_qiform_next_4 then
+    qin_t ^= tc[qin_f];
+    if qin_t == T_ARRAY then
+      qin_f += 1;
+      ql_qiform_next_5 ^= qin_f < ntok;
+      if ql_qiform_next_5 then
+        qin_y ^= tc[qin_f];
+        qin_f += qin_y >= T_BOOL && qin_y < T_BOOL + 9;
+        burn qin_y
+      fi ql_qiform_next_5;
+      burn ql_qiform_next_5;
+      ql_qiform_next_6 ^= qin_f < ntok;
+      if ql_qiform_next_6 then
+        qin_w ^= tc[qin_f];
+        qin_f += qin_w == C_NAME;
+        burn qin_w
+      fi ql_qiform_next_6;
+      burn ql_qiform_next_6;
+      ql_qiform_next_7 ^= qin_f < ntok;
+      if ql_qiform_next_7 then
+        qin_w ^= tc[qin_f];
+        qin_y ^= qin_w == T_LB;
+        burn qin_w;
+        if qin_y then
+          if qin_f + 2 < ntok then
+            qin_w ^= tc[qin_f + 1];
+            qin_w2 ^= tc[qin_f + 2];
+            qin_q ^= qin_w == C_NAME && qin_w2 == T_RB;
+            burn qin_w2;
+            burn qin_w
+          fi qin_f + 2 < ntok;
+          if qin_q then
+            qin_fsz ^= qin_f + 1
+          fi qin_q;
+          burn qin_q;
+          qin_p ^= qin_f;
+          qin_op ^= T_LB;
+          qin_cl ^= T_RB;
+          call qiskip_bal;
+          burn qin_cl;
+          burn qin_op;
+          qin_f <=> qin_p;
+          burn qin_p
+        fi qin_y;
+        burn qin_y
+      fi ql_qiform_next_7;
+      burn ql_qiform_next_7
+    else
+      from qin_u == 0 do
+        skip
+      loop
+        qin_u += 1;
+        burn qin_y;
+        ql_qiform_next_8 ^= qin_f < ntok;
+        if ql_qiform_next_8 then
+          qin_x ^= tc[qin_f];
+          qin_y ^= qin_x == T_COMMA || qin_x == T_RP;
+          burn qin_x;
+          if qin_y == 0 then
+            qin_f += 1
+          fi qin_y == 0
+        fi ql_qiform_next_8;
+        burn ql_qiform_next_8
+      until qin_f >= ntok || qin_y != 0;
+      burn qin_y;
+      burn qin_u
+    fi qin_t == T_ARRAY;
+    burn qin_t
+  fi ql_qiform_next_4;
+  burn ql_qiform_next_4
+
+procedure jginf_bind
+  qin_s ^= jgtq[jgt];
+  from qin_k == 0 do
+    skip
+  loop
+    jga ^= jgpl[qin_s + qin_k];
+    jgb ^= qin_fsz;
+    call jgeq;
+    burn jgb;
+    burn jga;
+    qin_z ^= jgq && jgexp == 0;
+    if qin_z then
+      qin_x ^= jgaf[qin_k];
+      if qin_x != 0 then
+        qin_y ^= jgav[qin_k];
+        if qin_y != qin_v then
+          jgat ^= qin_a0;
+          call jgxset;
+          burn jgat
+        fi qin_y != qin_v;
+        burn qin_y
+      else
+        jgaf[qin_k] ^= 1;
+        jgav[qin_k] ^= qin_v
+      fi qin_x != 0;
+      burn qin_x
+    fi qin_z;
+    burn qin_z;
+    burn jgq;
+    qin_k += 1
+  until qin_k >= jgan;
+  burn qin_k;
+  burn qin_s
+
+procedure jginfer
+  qin_he ^= jgia + 2;
+  ql_jginfer_1 ^= qin_he < jgib;
+  if ql_jginfer_1 then
+    qin_w ^= tc[qin_he];
+    qin_x ^= qin_w == T_LT;
+    burn qin_w;
+    if qin_x then
+      from qin_u == 0 do
+        skip
+      loop
+        qin_u += 1;
+        burn qin_y;
+        qin_he += 1;
+        if qin_he < jgib then
+          qin_w ^= tc[qin_he];
+          qin_y ^= qin_w == T_GT;
+          burn qin_w
+        fi qin_he < jgib
+      until qin_he >= jgib || qin_y != 0;
+      qin_he += qin_y;
+      burn qin_y;
+      burn qin_u
+    fi qin_x;
+    burn qin_x
+  fi ql_jginfer_1;
+  burn ql_jginfer_1;
+  call qish_build;
+  qin_f ^= jgtp[jgt];
+  qin_f += 4 + 5 * jgan;
+  qin_a ^= jgcc + 3;
+  from qin_m == 0 do
+    skip
+  loop
+    qin_m += 1;
+    ql_in_q ^= qin_m > 1;
+    if qin_f < ntok && qin_a < ntok && jgexp == 0 then
+      qin_w ^= tc[qin_f];
+      qin_w2 ^= tc[qin_a];
+      ql_in_q ^= qin_w != T_RP && qin_w2 != T_RP;
+      burn qin_w2;
+      burn qin_w
+    fi qin_f < ntok && qin_a < ntok && jgexp == 0;
+    if ql_in_q then
+      qin_a0 ^= qin_a;
+      call qiform_next;
+      if qin_fsz != 0 then
+        call qiarg_len;
+        ql_jginfer_2 ^= qin_ok != 0;
+        if ql_jginfer_2 then
+          call jginf_bind;
+          burn qin_v;
+          qin_ok ^= 1
+        fi ql_jginfer_2;
+        burn ql_jginfer_2
+      fi qin_fsz != 0;
+      burn qin_fsz;
+      call qiskip_arg;
+      ql_jginfer_3 ^= qin_f < ntok;
+      if ql_jginfer_3 then
+        qin_w ^= tc[qin_f];
+        qin_f += qin_w == T_COMMA;
+        burn qin_w
+      fi ql_jginfer_3;
+      burn ql_jginfer_3;
+      ql_jginfer_4 ^= qin_a < ntok;
+      if ql_jginfer_4 then
+        qin_w ^= tc[qin_a];
+        qin_a += qin_w == T_COMMA;
+        burn qin_w
+      fi ql_jginfer_4;
+      burn ql_jginfer_4;
+      burn qin_a0
+    fi ql_in_q
+  until qin_m != 0 && ql_in_q == 0;
+  burn ql_in_q;
+  burn qin_m;
+  burn qin_a;
+  burn qin_f;
+  call qish_clr;
+  burn qin_he;
+  ql_jginfer_5 ^= jgexp == 0;
+  if ql_jginfer_5 then
+    from qin_k == 0 do
+      skip
+    loop
+      qin_x ^= jgaf[qin_k];
+      qin_y ^= qin_x == 0 && jgexp == 0;
+      if qin_y then
+        jgat ^= jgcc;
+        call jgxset;
+        burn jgat
+      fi qin_y;
+      burn qin_y;
+      burn qin_x;
+      qin_k += 1
+    until qin_k >= jgan;
+    burn qin_k
+  fi ql_jginfer_5;
+  burn ql_jginfer_5

@@ -44,28 +44,52 @@ procedure sxchk
   burn sxc2
 
 procedure sxshape
-  sxu ^= nk[sxe];
-  sxo ^= nslk[sxe];
-  sxg ^= sxu != N_NUM && sxu != N_NAME;
-  if sxu == N_NUM then
-    sxh ^= nvh[sxe];
-    sxg += sxh != 0;
-    burn sxh
-  fi sxu == N_NUM;
-  if sxu == N_NAME && sxo == 0 then
-    sxh ^= nv[sxe];
-    sxd ^= vty[sxh];
-    sxg += sxd != 0 && sxd != 4;
-    burn sxd;
-    burn sxh
-  fi sxu == N_NAME && sxo == 0;
+  cie ^= sxe;
+  call cpushi;
+  from sxbm == 0 do
+    skip
+  loop
+    sxbm += 1;
+    csp -= 1;
+    cit ^= ces[csp];
+    ces[csp] ^= cit;
+    cn ^= cit >> 1;
+    burn cit;
+    ck3 ^= nk[cn];
+    if ck3 == N_UN || ck3 == N_BIN then
+      if ck3 == N_BIN then
+        cie ^= nb[cn];
+        call cpushi
+      fi ck3 == N_BIN;
+      cie ^= na[cn];
+      call cpushi
+    fi ck3 == N_UN || ck3 == N_BIN;
+    if ck3 == N_NUM then
+      sxh ^= nvh[cn];
+      sxg += sxh != 0;
+      burn sxh
+    fi ck3 == N_NUM;
+    if ck3 == N_NAME then
+      sxo ^= nslk[cn];
+      if sxo == 0 then
+        sxh ^= nv[cn];
+        sxd ^= vty[sxh];
+        sxg += sxd != 0 && sxd != 4;
+        burn sxd;
+        burn sxh
+      fi sxo == 0;
+      burn sxo
+    fi ck3 == N_NAME;
+    sxg += ck3 != N_NUM && ck3 != N_NAME && ck3 != N_UN && ck3 != N_BIN;
+    burn ck3;
+    burn cn
+  until csp == 0;
+  burn sxbm;
   if sxg != 0 then
     rt ^= nt[sxz];
     call tnote
   fi sxg != 0;
-  burn sxg;
-  burn sxo;
-  burn sxu
+  burn sxg
 
 procedure sxload
   sk24 ^= nsa[sxa2];
@@ -134,18 +158,42 @@ procedure sxpair
   burn sxa2
 
 procedure sxbw
-  sxu ^= nk[sxe];
-  sxo ^= nslk[sxe];
-  if sxu == N_NAME && sxo == 0 then
-    sxh ^= nv[sxe];
-    call sxbwa;
-    if sxh < nvar then
-      call sxbwb
-    fi sxh < nvar;
-    burn sxh
-  fi sxu == N_NAME && sxo == 0;
-  burn sxo;
-  burn sxu
+  cie ^= sxe;
+  call cpushi;
+  from sxbq == 0 do
+    skip
+  loop
+    sxbq += 1;
+    csp -= 1;
+    cit ^= ces[csp];
+    ces[csp] ^= cit;
+    cn ^= cit >> 1;
+    burn cit;
+    ck3 ^= nk[cn];
+    if ck3 == N_UN || ck3 == N_BIN then
+      if ck3 == N_BIN then
+        cie ^= nb[cn];
+        call cpushi
+      fi ck3 == N_BIN;
+      cie ^= na[cn];
+      call cpushi
+    fi ck3 == N_UN || ck3 == N_BIN;
+    if ck3 == N_NAME then
+      sxo ^= nslk[cn];
+      if sxo == 0 then
+        sxh ^= nv[cn];
+        call sxbwa;
+        if sxh < nvar then
+          call sxbwb
+        fi sxh < nvar;
+        burn sxh
+      fi sxo == 0;
+      burn sxo
+    fi ck3 == N_NAME;
+    burn ck3;
+    burn cn
+  until csp == 0;
+  burn sxbq
 
 procedure sxbwa
   sxp ^= sxc[sxi];

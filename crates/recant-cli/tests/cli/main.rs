@@ -250,6 +250,7 @@ mod selfhost_rec_ed27;
 mod selfhost_records;
 mod selfhost_recursion;
 mod selfhost_secret;
+mod selfhost_slice_bounds;
 mod selfhost_slices;
 mod selfhost_swaps;
 mod selfhost_types;

@@ -20,18 +20,50 @@ procedure frscan
       call cpushi
     fi ck3 == N_UN || ck3 == N_BIN;
     if ck3 == N_NAME then
+      sk57 ^= nslk[cn];
       ctk ^= nt[cn];
       cid ^= tid[ctk];
       cki ^= ikind[cid];
       fsh ^= nph[cn];
-      fsr += cki == K_VAR;
-      fsu += fsh != 0 || (cki != K_VAR && cki != K_CONST);
+      fsr += cki == K_VAR || (sk57 == 3 && cki == K_ARRAY);
+      fsu += fsh != 0 || (cki != K_VAR && cki != K_CONST && !(sk57 == 3 && cki == K_ARRAY));
       burn fsh;
       burn cki;
       burn cid;
-      burn ctk
+      burn ctk;
+      burn sk57
     fi ck3 == N_NAME;
-    fsu += ck3 != N_UN && ck3 != N_BIN && ck3 != N_NAME && ck3 != N_NUM;
+    if ck3 == N_CALL then
+      ctk ^= nt[cn];
+      call olenq;
+      burn ctk;
+      fsh ^= nd[cn];
+      if olq && fsh == 1 then
+        sxh ^= na[cn];
+        sxk ^= nk[sxh];
+        sxo ^= nph[sxh];
+        sxd ^= nos[sxh];
+        sxv ^= nt[sxh];
+        sxe ^= tid[sxv];
+        sk57 ^= isl[sxe];
+        sxg ^= sxk == N_NAME && sxo == 0 && sxd == 0 && sk57 != 0;
+        fsr += sxg;
+        fsu += !sxg;
+        burn sxg;
+        burn sk57;
+        burn sxe;
+        burn sxv;
+        burn sxd;
+        burn sxo;
+        burn sxk;
+        burn sxh
+      else
+        fsu += 1
+      fi olq && fsh == 1;
+      burn fsh;
+      burn olq
+    fi ck3 == N_CALL;
+    fsu += ck3 != N_UN && ck3 != N_BIN && ck3 != N_NAME && ck3 != N_NUM && ck3 != N_CALL;
     burn ck3;
     burn cn
   until csp == 0;

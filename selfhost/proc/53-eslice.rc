@@ -68,15 +68,42 @@ procedure sxword
     call cnum
   fi esl
 
+procedure sqexpr
+  ob ^= 40;
+  call cbyte;
+  sqrn <=> rnode;
+  sqrp <=> rph;
+  sqrk <=> rk;
+  sqsp ^= rsp;
+  rwe ^= sqe;
+  call rpush;
+  from sqen == 0 do
+    skip
+  loop
+    sqen += 1;
+    call estep
+  until rsp == sqsp;
+  burn sqen;
+  burn sqsp;
+  sqrk <=> rk;
+  sqrp <=> rph;
+  sqrn <=> rnode;
+  ob ^= 41;
+  call cbyte
+
 procedure sqatom
-  env ^= nv[sqe];
   sk37 ^= nk[sqe];
-  if sk37 == N_NUM then
-    call cnum;
-    call squ
+  if sk37 == N_NUM || sk37 == N_NAME then
+    env ^= nv[sqe];
+    if sk37 == N_NUM then
+      call cnum;
+      call squ
+    else
+      call cvar
+    fi sk37 == N_NUM
   else
-    call cvar
-  fi sk37 == N_NUM;
+    call sqexpr
+  fi sk37 == N_NUM || sk37 == N_NAME;
   burn sk37
 
 procedure sqbase

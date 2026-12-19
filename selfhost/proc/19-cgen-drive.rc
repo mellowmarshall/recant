@@ -21,6 +21,46 @@ procedure jgnext
   burn jge;
   burn jgc
 
+procedure jgsite2
+  jgt ^= jgtf - 1;
+  jgan ^= jgtn[jgt];
+  if jgan > 16 then
+    call refuse
+  fi jgan > 16;
+  jgcc ^= jgcall;
+  jgia ^= jgfp[jgd - 1];
+  jgib ^= jgcall;
+  jgitm ^= jgft[jgd - 1];
+  jgiin ^= jgfi[jgd - 1];
+  call jginfer;
+  burn jgiin;
+  burn jgitm;
+  burn jgib;
+  burn jgia;
+  burn jgcc;
+  jgy21 ^= jgexp == 0;
+  if jgy21 then
+    jgv22 ^= jgac[jgt];
+    jgy22 ^= jgv22 != 0;
+    burn jgv22;
+    if jgy22 then
+      jgat ^= jgnm;
+      call jgxset;
+      burn jgat
+    else
+      call jgfind;
+      if jgid == 0 then
+        call jgnew
+      fi jgid == 0;
+      burn jgid
+    fi jgy22;
+    burn jgy22
+  fi jgy21;
+  burn jgy21;
+  call jgavclr;
+  burn jgan;
+  burn jgt
+
 procedure jgsite3
   jgcc ^= jgcall;
   call jgcount;
@@ -86,9 +126,7 @@ procedure jgsite
       burn jgh
     fi jgcs == 1;
     if jgcs == 2 then
-      jgat ^= jgcall;
-      call jgxset;
-      burn jgat
+      call jgsite2
     fi jgcs == 2;
     if jgcs == 3 then
       call jgsite3

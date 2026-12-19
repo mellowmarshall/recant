@@ -232,6 +232,7 @@ mod selfhost_cfn;
 mod selfhost_cfn_rec;
 mod selfhost_cgen;
 mod selfhost_cgen_fn;
+mod selfhost_cgen_infer;
 mod selfhost_cloop;
 mod selfhost_consts;
 mod selfhost_contracts;

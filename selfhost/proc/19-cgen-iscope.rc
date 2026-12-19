@@ -1,0 +1,404 @@
+procedure qihdr_arr
+  qin_p += 1;
+  ql_qihdr_arr_1 ^= qin_p < jgib;
+  if ql_qihdr_arr_1 then
+    qin_k ^= tc[qin_p];
+    qin_p += qin_k >= T_BOOL && qin_k < T_BOOL + 9;
+    burn qin_k
+  fi ql_qihdr_arr_1;
+  burn ql_qihdr_arr_1;
+  ql_qihdr_arr_2 ^= qin_p < jgib;
+  if ql_qihdr_arr_2 then
+    qin_k ^= tc[qin_p];
+    if qin_k == C_NAME then
+      jga ^= qin_p;
+      jgb ^= qin_rt;
+      call jgeq;
+      burn jgb;
+      burn jga;
+      qin_b ^= jgq;
+      burn jgq
+    fi qin_k == C_NAME;
+    burn qin_k;
+    qin_p += 1
+  fi ql_qihdr_arr_2;
+  burn ql_qihdr_arr_2;
+  if qin_p < jgib then
+    qin_w ^= tc[qin_p];
+    qin_q ^= qin_w == T_LB;
+    burn qin_w
+  fi qin_p < jgib;
+  if qin_q then
+    if qin_b then
+      qin_hk ^= 2;
+      qin_sz ^= qin_p + 1
+    fi qin_b;
+    qin_op ^= T_LB;
+    qin_cl ^= T_RB;
+    call qiskip_bal;
+    burn qin_cl;
+    burn qin_op
+  else
+    if qin_b then
+      qin_hk ^= 1
+    fi qin_b
+  fi qin_q;
+  burn qin_q;
+  burn qin_b
+
+procedure qihdr_find
+  if qin_he < jgib then
+    qin_w ^= tc[qin_he];
+    qin_q2 ^= qin_w == T_LP;
+    burn qin_w
+  fi qin_he < jgib;
+  if qin_q2 then
+    qin_p ^= qin_he + 1;
+    from qin_r == 0 do
+      skip
+    loop
+      qin_r += 1;
+      ql_qihdr_find_1 ^= qin_p < jgib;
+      if ql_qihdr_find_1 then
+        qin_t ^= tc[qin_p];
+        qin_x ^= qin_t == T_RP;
+        if qin_x == 0 then
+          qin_y ^= qin_t == T_AMP || qin_t == T_MUT || qin_t == T_SECRET || qin_t == T_COMMA;
+          if qin_y then
+            qin_p += 1
+          fi qin_y;
+          if qin_y == 0 then
+            if qin_t == T_ARRAY then
+              call qihdr_arr
+            else
+              if qin_t == T_STRUCT then
+                qin_p += 1;
+                qin_tyt ^= qin_p;
+                qin_p += 1;
+                ql_qihdr_find_2 ^= qin_p < jgib;
+                if ql_qihdr_find_2 then
+                  qin_k ^= tc[qin_p];
+                  if qin_k == C_NAME then
+                    jga ^= qin_p;
+                    jgb ^= qin_rt;
+                    call jgeq;
+                    burn jgb;
+                    burn jga;
+                    if jgq then
+                      qin_hk ^= 3;
+                      qin_ty ^= qin_tyt
+                    fi jgq;
+                    burn jgq
+                  fi qin_k == C_NAME;
+                  burn qin_k;
+                  qin_p += 1
+                fi ql_qihdr_find_2;
+                burn ql_qihdr_find_2;
+                burn qin_tyt
+              else
+                if qin_t >= T_BOOL && qin_t < T_BOOL + 9 then
+                  qin_p += 1
+                else
+                  if qin_t == C_NAME then
+                    jga ^= qin_p;
+                    jgb ^= qin_rt;
+                    call jgeq;
+                    burn jgb;
+                    burn jga;
+                    if jgq then
+                      qin_hk ^= 1
+                    fi jgq;
+                    burn jgq
+                  fi qin_t == C_NAME;
+                  qin_p += 1
+                fi qin_t >= T_BOOL && qin_t < T_BOOL + 9
+              fi qin_t == T_STRUCT
+            fi qin_t == T_ARRAY
+          fi qin_y == 0;
+          burn qin_y
+        fi qin_x == 0;
+        burn qin_t
+      fi ql_qihdr_find_1;
+      burn ql_qihdr_find_1
+    until qin_p >= jgib || qin_x != 0 || qin_hk != 0;
+    burn qin_x;
+    burn qin_r;
+    burn qin_p
+  fi qin_q2;
+  burn qin_q2
+
+procedure qiglb_arr
+  qin_p += 1;
+  ql_qiglb_arr_1 ^= qin_p < jghe;
+  if ql_qiglb_arr_1 then
+    qin_k ^= tc[qin_p];
+    qin_p += qin_k >= T_BOOL && qin_k < T_BOOL + 9;
+    burn qin_k
+  fi ql_qiglb_arr_1;
+  burn ql_qiglb_arr_1;
+  ql_qiglb_arr_2 ^= qin_p < jghe;
+  if ql_qiglb_arr_2 then
+    qin_k ^= tc[qin_p];
+    if qin_k == C_NAME then
+      jga ^= qin_p;
+      jgb ^= qin_rt;
+      call jgeq;
+      burn jgb;
+      burn jga;
+      qin_b ^= jgq;
+      burn jgq
+    fi qin_k == C_NAME;
+    burn qin_k;
+    qin_p += 1
+  fi ql_qiglb_arr_2;
+  burn ql_qiglb_arr_2;
+  if qin_p < jghe then
+    qin_w ^= tc[qin_p];
+    qin_q ^= qin_w == T_LB;
+    burn qin_w
+  fi qin_p < jghe;
+  if qin_q then
+    if qin_b then
+      qin_hk ^= 2;
+      qin_sz ^= qin_p + 1
+    fi qin_b;
+    qin_op ^= T_LB;
+    qin_cl ^= T_RB;
+    call qiskip_bal;
+    burn qin_cl;
+    burn qin_op
+  fi qin_q;
+  burn qin_q;
+  burn qin_b
+
+procedure qiglb_find
+  from qin_r == 0 do
+    skip
+  loop
+    qin_r += 1;
+    ql_qiglb_find_1 ^= qin_p < jghe;
+    if ql_qiglb_find_1 then
+      qin_t ^= tc[qin_p];
+      qin_y ^= (qin_t == T_STRUCT) + 2 * (qin_t == T_ARRAY) + 3 * (qin_t == T_CONST);
+      if qin_y == 0 then
+        qin_p += 1
+      fi qin_y == 0;
+      if qin_y == 1 then
+        if qin_p + 2 < jghe then
+          qin_w ^= tc[qin_p + 2];
+          qin_q ^= qin_w == T_LBR;
+          burn qin_w
+        fi qin_p + 2 < jghe;
+        if qin_q then
+          qin_p += 2;
+          qin_op ^= T_LBR;
+          qin_cl ^= T_RBR;
+          call qiskip_bal;
+          burn qin_cl;
+          burn qin_op
+        else
+          qin_tyt ^= qin_p + 1;
+          qin_p += 2;
+          ql_qiglb_find_2 ^= qin_p < jghe;
+          if ql_qiglb_find_2 then
+            qin_k ^= tc[qin_p];
+            if qin_k == C_NAME then
+              jga ^= qin_p;
+              jgb ^= qin_rt;
+              call jgeq;
+              burn jgb;
+              burn jga;
+              if jgq then
+                qin_hk ^= 3;
+                qin_ty ^= qin_tyt
+              fi jgq;
+              burn jgq
+            fi qin_k == C_NAME;
+            burn qin_k;
+            qin_p += 1
+          fi ql_qiglb_find_2;
+          burn ql_qiglb_find_2;
+          burn qin_tyt
+        fi qin_q;
+        burn qin_q
+      fi qin_y == 1;
+      if qin_y == 2 then
+        call qiglb_arr
+      fi qin_y == 2;
+      if qin_y == 3 then
+        qin_p += 1;
+        from qin_k == 0 do
+          skip
+        loop
+          qin_k += 1;
+          burn qin_b;
+          ql_qiglb_find_3 ^= qin_p < jghe;
+          if ql_qiglb_find_3 then
+            qin_x ^= tc[qin_p];
+            qin_b ^= qin_x == T_EQ || qin_x == T_LBR;
+            burn qin_x;
+            if qin_b == 0 then
+              qin_p += 1
+            fi qin_b == 0
+          fi ql_qiglb_find_3;
+          burn ql_qiglb_find_3
+        until qin_p >= jghe || qin_b != 0;
+        burn qin_b;
+        burn qin_k
+      fi qin_y == 3;
+      burn qin_y;
+      burn qin_t
+    fi ql_qiglb_find_1;
+    burn ql_qiglb_find_1
+  until qin_p >= jghe || qin_hk != 0;
+  burn qin_r;
+  burn qin_p
+
+procedure qifld_body
+  from qin_u == 0 do
+    skip
+  loop
+    qin_u += 1;
+    ql_qifld_body_1 ^= qin_p < qin_e;
+    if ql_qifld_body_1 then
+      qin_k ^= tc[qin_p];
+      qin_y ^= (qin_k == T_ARRAY) + 2 * (qin_k == T_STRUCT);
+      if qin_y == 0 then
+        qin_p += 1
+      fi qin_y == 0;
+      if qin_y == 1 then
+        qin_p += 1;
+        ql_qifld_body_2 ^= qin_p < qin_e;
+        if ql_qifld_body_2 then
+          qin_s ^= tc[qin_p];
+          qin_p += qin_s >= T_BOOL && qin_s < T_BOOL + 9;
+          burn qin_s
+        fi ql_qifld_body_2;
+        burn ql_qifld_body_2;
+        ql_qifld_body_3 ^= qin_p < qin_e;
+        if ql_qifld_body_3 then
+          qin_s ^= tc[qin_p];
+          if qin_s == C_NAME then
+            jga ^= qin_p;
+            jgb ^= qin_fn;
+            call jgeq;
+            burn jgb;
+            burn jga;
+            qin_g ^= jgq;
+            burn jgq
+          fi qin_s == C_NAME;
+          burn qin_s;
+          qin_p += 1
+        fi ql_qifld_body_3;
+        burn ql_qifld_body_3;
+        if qin_p < qin_e then
+          qin_w ^= tc[qin_p];
+          qin_q ^= qin_w == T_LB;
+          burn qin_w
+        fi qin_p < qin_e;
+        if qin_q then
+          if qin_g then
+            qin_hk ^= 2;
+            qin_sz ^= qin_p + 1
+          fi qin_g;
+          qin_op ^= T_LB;
+          qin_cl ^= T_RB;
+          call qiskip_bal;
+          burn qin_cl;
+          burn qin_op
+        fi qin_q;
+        burn qin_q;
+        burn qin_g
+      fi qin_y == 1;
+      if qin_y == 2 then
+        qin_p += 1;
+        qin_tyt ^= qin_p;
+        qin_p += 1;
+        ql_qifld_body_4 ^= qin_p < qin_e;
+        if ql_qifld_body_4 then
+          qin_s ^= tc[qin_p];
+          if qin_s == C_NAME then
+            jga ^= qin_p;
+            jgb ^= qin_fn;
+            call jgeq;
+            burn jgb;
+            burn jga;
+            if jgq then
+              qin_hk ^= 3;
+              qin_ty2 ^= qin_tyt
+            fi jgq;
+            burn jgq
+          fi qin_s == C_NAME;
+          burn qin_s;
+          qin_p += 1
+        fi ql_qifld_body_4;
+        burn ql_qifld_body_4;
+        burn qin_tyt
+      fi qin_y == 2;
+      burn qin_y;
+      burn qin_k
+    fi ql_qifld_body_1;
+    burn ql_qifld_body_1
+  until qin_p >= qin_e || qin_hk != 0;
+  burn qin_u
+
+procedure qifld_find
+  from qin_r == 0 do
+    skip
+  loop
+    qin_r += 1;
+    ql_qifld_find_1 ^= qin_p < jghe;
+    if ql_qifld_find_1 then
+      qin_t ^= tc[qin_p];
+      if qin_t == T_STRUCT then
+        if qin_p + 2 < jghe then
+          qin_w ^= tc[qin_p + 2];
+          qin_q2 ^= qin_w == T_LBR;
+          burn qin_w
+        fi qin_p + 2 < jghe;
+        if qin_q2 then
+          jga ^= qin_p + 1;
+          jgb ^= qin_ty;
+          call jgeq;
+          burn jgb;
+          burn jga;
+          qin_b ^= jgq;
+          burn jgq;
+          qin_p += 2;
+          if qin_b then
+            qin_e ^= qin_p;
+            qin_op ^= T_LBR;
+            qin_cl ^= T_RBR;
+            call qiskip_bal;
+            burn qin_cl;
+            burn qin_op;
+            qin_p <=> qin_e;
+            qin_p += 1;
+            call qifld_body;
+            burn qin_e;
+            ql_qifld_find_2 ^= qin_hk == 0;
+            if ql_qifld_find_2 then
+              qin_hk ^= 1
+            fi ql_qifld_find_2;
+            burn ql_qifld_find_2
+          else
+            qin_op ^= T_LBR;
+            qin_cl ^= T_RBR;
+            call qiskip_bal;
+            burn qin_cl;
+            burn qin_op
+          fi qin_b;
+          burn qin_b
+        else
+          qin_p += 1
+        fi qin_q2;
+        burn qin_q2
+      else
+        qin_p += 1
+      fi qin_t == T_STRUCT;
+      burn qin_t
+    fi ql_qifld_find_1;
+    burn ql_qifld_find_1
+  until qin_p >= jghe || qin_hk != 0;
+  burn qin_r;
+  burn qin_p

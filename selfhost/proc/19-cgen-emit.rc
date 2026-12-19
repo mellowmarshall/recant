@@ -99,17 +99,41 @@ procedure jgerename
   call jglook;
   burn jgb;
   if jgtf != 0 then
-    call jgcount;
-    jgv20 ^= jgtn[jgtf - 1];
-    if jgan == jgv20 then
-      call jgargs;
+    if jgha2 then
+      call jgcount;
+      jgv20 ^= jgtn[jgtf - 1];
+      if jgan == jgv20 then
+        call jgargs;
+        jgt ^= jgtf - 1;
+        call jgfind;
+        burn jgt;
+        call jgavclr
+      fi jgan == jgv20;
+      burn jgv20;
+      burn jgan
+    else
       jgt ^= jgtf - 1;
-      call jgfind;
-      burn jgt;
-      call jgavclr
-    fi jgan == jgv20;
-    burn jgv20;
-    burn jgan
+      jgan ^= jgtn[jgt];
+      if jgan <= 16 then
+        jgia ^= jgep;
+        jgib ^= jgj2;
+        if jgem == 1 then
+          jgitm ^= jget + 1;
+          jgiin ^= jgei
+        fi jgem == 1;
+        call jginfer;
+        burn jgiin;
+        burn jgitm;
+        burn jgib;
+        burn jgia;
+        if jgexp == 0 then
+          call jgfind
+        fi jgexp == 0;
+        call jgavclr
+      fi jgan <= 16;
+      burn jgan;
+      burn jgt
+    fi jgha2
   fi jgtf != 0;
   burn jgtf;
   burn jgcc
@@ -121,7 +145,7 @@ procedure jgecall
   jgv21 ^= tc[jgj2 + 2];
   jgha2 ^= jgv21 == T_COLCOL;
   burn jgv21;
-  jgy18 ^= jgha2 && jgem != 2 && jgexp == 0;
+  jgy18 ^= jgem != 2 && jgexp == 0;
   if jgy18 then
     call jgerename
   fi jgy18;

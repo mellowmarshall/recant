@@ -209,6 +209,9 @@ procedure jgavclr
     jgy23 ^= jgav[jgk11];
     jgav[jgk11] ^= jgy23;
     burn jgy23;
+    jgy23 ^= jgaf[jgk11];
+    jgaf[jgk11] ^= jgy23;
+    burn jgy23;
     jgk11 += 1
   until jgk11 >= 16;
   burn jgk11

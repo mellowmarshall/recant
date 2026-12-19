@@ -1,10 +1,6 @@
 procedure sxself
   sk57 ^= na[rnode];
   sk58 ^= nk[sk57];
-  if modern && rk == S_SWAP && sk58 == N_IDX then
-    rt ^= nt[rpn];
-    call refuse_at
-  fi modern && rk == S_SWAP && sk58 == N_IDX;
   sk59 ^= modern && rk == S_UPD && sk58 == N_IDX;
   if sk59 then
     call sxswalk;

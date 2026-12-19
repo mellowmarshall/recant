@@ -149,18 +149,36 @@ procedure tupd
   call tyfail;
   burn tyat;
   if tpk == N_IDX then
+    if trk == N_NAME && rk == S_SWAP then
+      tf ^= nv[trh];
+      tf += 1
+    fi trk == N_NAME && rk == S_SWAP;
     tx ^= na[tpl];
-    call tindex
+    call tindex;
+    if modern && rk == S_SWAP then
+      tx ^= na[tpl];
+      call sw_nidx;
+      burn tx
+    fi modern && rk == S_SWAP;
+    if trk == N_NAME && rk == S_SWAP then
+      tf -= 1;
+      tf ^= nv[trh]
+    fi trk == N_NAME && rk == S_SWAP
   fi tpk == N_IDX;
   tf ^= (tpk == N_NAME) * (txs + 1);
   if trk == N_IDX then
     tx ^= na[trh];
-    call tindex
+    call tindex;
+    if modern && rk == S_SWAP then
+      tx ^= na[trh];
+      call sw_nidx;
+      burn tx
+    fi modern && rk == S_SWAP
   fi trk == N_IDX;
   call tcrself;
   if trk == N_NAME && rk == S_SWAP then
     tyn ^= nv[trh];
-    terr ^= tyn == txs;
+    terr ^= tpk == N_NAME && tyn == txs;
     call mhard;
     call tsfail;
     burn tyn
@@ -188,6 +206,18 @@ procedure tupd
     rt ^= tsr - 1;
     call refuse_at
   fi tsr != 0;
+  if tpk == N_IDX && trk == N_NAME && rk == S_SWAP then
+    tyn ^= nv[rnode];
+    tsq ^= 1 + (tyw == 5 || tyw == 9);
+    tbt ^= tyn + tsq == nslot;
+    if tbt then
+      nv[rnode] ^= tyn;
+      nslot -= tsq
+    fi tbt;
+    burn tbt;
+    burn tsq;
+    burn tyn
+  fi tpk == N_IDX && trk == N_NAME && rk == S_SWAP;
   burn tyr;
   burn top;
   burn tyw;
@@ -309,3 +339,34 @@ procedure mwalk
     burn cn
   until csp == 0;
   burn mwn
+
+procedure sw_nidx
+  cie ^= tx;
+  call cpushi;
+  from mwn == 0 do
+    skip
+  loop
+    mwn += 1;
+    csp -= 1;
+    cit ^= ces[csp];
+    ces[csp] ^= cit;
+    cn ^= cit >> 1;
+    burn cit;
+    ck3 ^= nk[cn];
+    mwv += ck3 == N_IDX;
+    if ck3 == N_UN || ck3 == N_BIN || ck3 == N_CAST then
+      cie ^= na[cn];
+      call cpushi
+    fi ck3 == N_UN || ck3 == N_BIN || ck3 == N_CAST;
+    if ck3 == N_BIN then
+      cie ^= nb[cn];
+      call cpushi
+    fi ck3 == N_BIN;
+    burn ck3;
+    burn cn
+  until csp == 0;
+  burn mwn;
+  if mwv != 0 then
+    rt ^= nt[tx];
+    call refuse_at
+  fi mwv != 0

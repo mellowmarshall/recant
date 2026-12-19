@@ -161,13 +161,21 @@ procedure eupd
 procedure eswap
   ea ^= na[rnode];
   eb2 ^= nb[rnode];
+  eak ^= nk[ea];
   ebk ^= nk[eb2];
-  sk15 ^= nslk[eb2];
-  esl ^= (ebk == N_IDX) * sk15;
-  burn sk15;
-  if ebk == N_NAME then
+  if eak == N_NAME && ebk == N_NAME then
     call x8swap
-  else
+  fi eak == N_NAME && ebk == N_NAME;
+  if eak == N_IDX && ebk == N_IDX then
+    call eswap2
+  fi eak == N_IDX && ebk == N_IDX;
+  if eak != ebk then
+    if eak == N_IDX then
+      ea <=> eb2
+    fi eak == N_IDX;
+    sk15 ^= nslk[eb2];
+    esl ^= sk15;
+    burn sk15;
     x8c ^= nv[ea];
     call x8wof;
     burn x8c;
@@ -189,9 +197,13 @@ procedure eswap
         call emhi
       fi x8w
     fi rph == 0;
-    burn x8w
-  fi ebk == N_NAME;
-  burn esl;
+    burn x8w;
+    burn esl;
+    if eak == N_IDX then
+      ea <=> eb2
+    fi eak == N_IDX
+  fi eak != ebk;
   burn ebk;
+  burn eak;
   burn eb2;
   burn ea

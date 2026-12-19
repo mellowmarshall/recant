@@ -1,0 +1,297 @@
+procedure sw_cu
+  sqt ^= 0x636f6e73;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x74207569;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x6e743332;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x5f742072;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x635f0000;
+  sqd ^= 2;
+  call sqtext
+
+procedure sw_ad
+  sqt ^= 0x203d2072;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x635f6164;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x64722800;
+  sqd ^= 3;
+  call sqtext
+
+procedure sw_bj
+  sqt ^= 0x52435f41;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x53534552;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x54287263;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x5f6a203c;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x20000000;
+  sqd ^= 1;
+  call sqtext
+
+procedure sw_p2
+  sqt ^= 0x75202b20;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x3275202a;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x2072635f;
+  sqd ^= 4;
+  call sqtext
+
+procedure sw_lp
+  sqt ^= 0x69662028;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x72635f61;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x20213d20;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x72635f62;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x29207b20;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x666f7220;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x2875696e;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x7433325f;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x74207263;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x5f6c203d;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x2030753b;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x2072635f;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x6c203c20;
+  sqd ^= 4;
+  call sqtext
+
+procedure sw_bd
+  sqt ^= 0x753b2072;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x635f6c20;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x2b3d2031;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x7529207b;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x2052435f;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x41535345;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x52542876;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x5b000000;
+  sqd ^= 1;
+  call sqtext;
+  env ^= nv[rnode];
+  call cnum;
+  sqt ^= 0x75202b20;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x72635f6c;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x5d203d3d;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x20307529;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x3b200000;
+  sqd ^= 2;
+  call sqtext;
+  call sw_cu;
+  ob ^= 120;
+  call cbyte;
+  call sw_ad;
+  sqt ^= 0x72635f61;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x202b2072;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x635f6c29;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x3b200000;
+  sqd ^= 2;
+  call sqtext;
+  call sw_cu;
+  ob ^= 121;
+  call cbyte;
+  call sw_ad;
+  sqt ^= 0x72635f62;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x202b2072;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x635f6c29;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x3b200000;
+  sqd ^= 2;
+  call sqtext;
+  call sw_cu;
+  sqt ^= 0x77203d20;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x72635f6d;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x5b72635f;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x785d3b20;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x72635f6d;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x5b72635f;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x785d203d;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x2072635f;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x6d5b7263;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x5f795d3b;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x2072635f;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x6d5b7263;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x5f795d20;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x3d207263;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x5f773b20;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x7d207d20;
+  sqd ^= 4;
+  call sqtext;
+  sqt ^= 0x7d207d0a;
+  sqd ^= 4;
+  call sqtext
+
+procedure eswap2
+  x8o ^= ny[ea];
+  x8w ^= x8o == 5 || x8o == 9;
+  burn x8o;
+  if rph == 0 then
+    eix ^= na[ea];
+    call earr0
+  fi rph == 0;
+  if rph == 1 then
+    qs ^= Q_SEMI;
+    call cputs;
+    ebn ^= nw[ea];
+    ebe ^= Q_UEND;
+    call ebline;
+    qs ^= Q_ADDR;
+    call cputs;
+    env ^= nv[ea];
+    call cnum;
+    if x8w then
+      qs ^= Q_A2
+    else
+      qs ^= Q_PLUS
+    fi x8w;
+    call cputs;
+    call sw_cu;
+    ob ^= 106;
+    call cbyte;
+    sqt ^= 0x203d2000;
+    sqd ^= 3;
+    call sqtext;
+    rwq ^= 2;
+    call eself;
+    rwe ^= na[eb2];
+    call rpush
+  fi rph == 1;
+  if rph == 2 then
+    qs ^= Q_SEMI;
+    call cputs;
+    call sw_bj;
+    env ^= nw[eb2];
+    call cnum;
+    qs ^= Q_UEND;
+    call cputs;
+    call sw_cu;
+    ob ^= 98;
+    call cbyte;
+    call sw_ad;
+    env ^= nv[eb2];
+    call cnum;
+    if x8w then
+      call sw_p2;
+      ob ^= 106;
+      call cbyte;
+      sqt ^= 0x293b2000;
+      sqd ^= 3;
+      call sqtext
+    else
+      sqt ^= 0x75202b20;
+      sqd ^= 4;
+      call sqtext;
+      sqt ^= 0x72635f6a;
+      sqd ^= 4;
+      call sqtext;
+      sqt ^= 0x293b2000;
+      sqd ^= 3;
+      call sqtext
+    fi x8w;
+    call sw_lp;
+    ob ^= 49 + x8w;
+    call cbyte;
+    call sw_bd
+  fi rph == 2;
+  burn x8w

@@ -247,6 +247,7 @@ mod selfhost_rcasts;
 mod selfhost_records;
 mod selfhost_recursion;
 mod selfhost_slices;
+mod selfhost_swaps;
 mod selfhost_types;
 mod selfhost_wide;
 mod selfhost_wide_loops;

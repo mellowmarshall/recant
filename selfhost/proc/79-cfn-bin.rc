@@ -254,6 +254,9 @@ procedure obint
   burn orc
 
 procedure ounop
+  if oop == T_DECLASS then
+    call ofail1
+  fi oop == T_DECLASS;
   oex ^= oop == 59 && (oak <= 1 || oak == 11 || oak == 12);
   if oex then
     ork ^= 11 + (oak != 12 && (oal != 0 || oah != 0));

@@ -19,6 +19,9 @@ procedure rapar
   tyk ^= ny[zn];
   vty[PBASE + npar] ^= tyk;
   burn tyk;
+  s_a ^= nsec[zn];
+  vsec[PBASE + npar] ^= s_a;
+  burn s_a;
   apt ^= parr[npr];
   parr[npr] += apt == 0;
   burn apt;
@@ -37,6 +40,7 @@ procedure rcaname
   vrl ^= ilen[zid];
   vrt ^= ity[zid];
   vrp ^= iap[zid];
+  vrsec ^= isec[zid];
   if vrs >= PBASE && vrp == 0 then
     rt ^= ztok;
     call refuse_at
@@ -59,6 +63,7 @@ procedure aparg
     call tnote
   fi vrt != tyk;
   burn tyk;
+  call s_chk_call_arr;
   nk[zn] ^= N_NAME ^ N_IDX;
   nv[zn] ^= vrs;
   npa[zn] ^= vrp;

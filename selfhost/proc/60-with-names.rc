@@ -13,9 +13,11 @@ procedure rlet
     call rpush
   else
     call tlocal;
+    call s_chk_loc_init;
     call rbind;
     tyn ^= nv[rnode];
     vty[tyn] ^= tlt;
+    call s_set_slot;
     burn tyn;
     if tlt == 5 || tlt == 9 then
       call rslot;

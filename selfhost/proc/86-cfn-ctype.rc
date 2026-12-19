@@ -38,6 +38,9 @@ procedure oytbin
   fi oya >= CTY_REC || oyb >= CTY_REC
 
 procedure oytun
+  if oyop == T_DECLASS then
+    call oyerr
+  fi oyop == T_DECLASS;
   if oya >= CTY_REC then
     call oyerr
   else

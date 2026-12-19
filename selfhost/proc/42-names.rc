@@ -92,6 +92,9 @@ procedure rpidx
   tyk ^= ity[rid];
   ny[rpn] ^= tyk;
   burn tyk;
+  s_a ^= isec[rid];
+  nsec[rpn] ^= s_a;
+  burn s_a;
   sxz ^= isl[rid];
   if sxz && mqw != 0 then
     rt ^= rtok;
@@ -183,10 +186,14 @@ procedure rdecl1
     ival[rid] ^= nvar;
     tyk ^= ny[gid];
     vty[nvar] ^= tyk;
+    s_a ^= nsec[gid];
+    vsec[nvar] ^= s_a;
     x6w ^= tyk == 5 || tyk == 9;
     if x6w then
+      vsec[nvar + 1] ^= s_a;
       call x6clash
     fi x6w;
+    burn s_a;
     nvar += 1 + x6w;
     burn x6w;
     burn tyk
@@ -216,6 +223,9 @@ procedure rdecl1
     tyk ^= ny[gid];
     ity[rid] ^= tyk;
     burn tyk;
+    s_a ^= nsec[gid];
+    isec[rid] ^= s_a;
+    burn s_a;
     ilen[rid] ^= cres;
     msize += x6s;
     burn x6s;

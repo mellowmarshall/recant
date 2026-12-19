@@ -86,6 +86,7 @@ procedure tbound2
   call tyeval;
   terr ^= tg == TP || tg == TU + 2 || tg == TY0 + 1 || tg >= TY0 + 5 || tg == TWU || tg == TWI;
   call tyfail;
+  call s_chk_ctrl;
   burn tyat;
   burn tvl;
   ftg <=> tg

@@ -10,7 +10,9 @@ procedure tpush
   cnl[cvp] ^= x7l;
   cdq[cvp] ^= tdq;
   cdw[cvp] ^= tdt;
+  css[cvp] ^= tst;
   cvp += 1;
+  burn tst;
   burn tdt;
   burn tdq;
   burn x7l;
@@ -28,7 +30,9 @@ procedure tpop
   tdq ^= cdq[cvp];
   cdq[cvp] ^= tdq;
   tdt ^= cdw[cvp];
-  cdw[cvp] ^= tdt
+  cdw[cvp] ^= tdt;
+  tst ^= css[cvp];
+  css[cvp] ^= tst
 
 procedure tcheck
   if wmsup then
@@ -61,9 +65,11 @@ procedure tleaf
       tg ^= TE
     else
       if ck3 == N_IDX then
-        tyk ^= ny[cn]
+        tyk ^= ny[cn];
+        tst ^= nsec[cn]
       else
         tw2 ^= nv[cn];
+        tst ^= vsec[tw2];
         tsq ^= tw2 + 1 == tf && tsr == 0;
         if tsq then
           tsr ^= ctk + 1
@@ -169,19 +175,22 @@ procedure tnode
   x7b <=> x7l;
   tdb <=> tdq;
   twb <=> tdt;
+  s_tb <=> tst;
   if ck3 == N_BIN then
     call tpop;
     ta <=> tg;
     ca <=> tvl;
     x7a <=> x7l;
     tda <=> tdq;
-    twa <=> tdt
+    twa <=> tdt;
+    s_ta <=> tst
   else
     ta <=> tb;
     ca <=> cb;
     x7a <=> x7b;
     tda <=> tdb;
-    twa <=> twb
+    twa <=> twb;
+    s_ta <=> s_tb
   fi ck3 == N_BIN;
   wmh ^= tpm[ctk];
   if wmh != 0 then
@@ -193,6 +202,10 @@ procedure tnode
   ctv ^= tc[ctk];
   cop ^= ctv - (ck3 == N_UN && ctv == T_MINUS) * 21;
   burn ctv;
+  s_dc ^= ck3 == N_UN && cop == T_DECLASS;
+  if s_dc then
+    call s_declass_node
+  else
   call tsigns;
   xcq2 ^= (ck3 == N_BIN && cop >= T_BOOL && cop < T_BOOL + 9) + 2 * (ck3 == N_BIN && cop >= T_LANE0);
   if xcq2 == 1 then
@@ -240,7 +253,10 @@ procedure tnode
   call twrap;
   burn wmsup;
   burn wmh;
+  call s_tnode_chk;
   call tpush;
+  burn s_ta;
+  burn s_tb;
   burn twa;
   burn twb;
   burn tda;
@@ -259,6 +275,8 @@ procedure tnode
   burn cb;
   burn ta;
   burn tb
+  fi s_dc;
+  burn s_dc
 
 procedure tuntyped
   if cop <= 38 then

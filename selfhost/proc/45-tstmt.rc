@@ -20,6 +20,7 @@ procedure tindex
   call x7nar;
   terr ^= tg == TU + 2 || tg == TY0 + 1 || tg >= TY0 + 5 || tg == TWU || tg == TWI;
   call tyfail;
+  call s_chk_addr;
   burn tyat;
   burn tvl;
   burn tg
@@ -30,6 +31,7 @@ procedure tbound
   call x7nar;
   terr ^= tg == TP || tg == TU + 2 || tg == TY0 + 1 || tg >= TY0 + 5 || tg == TWU || tg == TWI;
   call tyfail;
+  call s_chk_ctrl;
   burn tyat;
   burn tvl;
   burn tg
@@ -40,6 +42,7 @@ procedure tcond
   call x7nar;
   terr ^= tg > TY0 + 1 || tg == TWU || tg == TWI;
   call tyfail;
+  call s_chk_ctrl;
   burn tyat;
   burn tvl;
   burn tg;
@@ -183,6 +186,12 @@ procedure tupd
     call tsfail;
     burn tyn
   fi trk == N_NAME && rk == S_SWAP;
+  if rk == S_SWAP then
+    call s_chk_swap
+  fi rk == S_SWAP;
+  if rk == S_UPD && trk == N_IDX then
+    call s_chk_arrxor
+  fi rk == S_UPD && trk == N_IDX;
   if tyr then
     tx ^= trh;
     x7th ^= (tyw == 5 || tyw == 9) * (top > T_ROTL + 1) * tyw;
@@ -193,6 +202,8 @@ procedure tupd
     x7th ^= (tyw == 5 || tyw == 9) * (top > T_ROTL + 1) * tyw;
     tyat ^= nt[tpl];
     call tyrhs;
+    call s_lhs_of;
+    call s_chk_upd;
     burn tyat;
     burn tvl;
     burn tg
@@ -253,6 +264,7 @@ procedure tstmt
     tye ^= vty[tyn];
     tx ^= nd[rnode];
     call tassign;
+    call s_chk_loc_deloc;
     burn tvl;
     burn tg;
     burn tye;

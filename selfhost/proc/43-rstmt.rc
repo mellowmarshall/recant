@@ -11,9 +11,11 @@ procedure rlocal
   fi rph == 0;
   if rph == 1 then
     call tlocal;
+    call s_chk_loc_init;
     call rbind;
     tyn ^= nv[rnode];
     vty[tyn] ^= tlt;
+    call s_set_slot;
     burn tyn;
     if tlt == 5 || tlt == 9 then
       call rslot;
@@ -45,6 +47,9 @@ procedure rlocal
 
 procedure rsimple
   if rk == S_CALL || rk == S_UNCALL then
+    if rph == 1 then
+      call s_chk_slice
+    else
     rtok ^= nt[rnode];
     rid ^= tid[rtok];
     rv ^= iproc[rid];
@@ -66,6 +71,7 @@ procedure rsimple
     burn rv;
     burn rid;
     burn rtok
+    fi rph == 1
   fi rk == S_CALL || rk == S_UNCALL;
   if rk >= S_BURN && rk <= S_OUT then
     mqq ^= nfk[rnode];
@@ -104,6 +110,7 @@ procedure rsimple
       burn mqq;
       burn tyk
     fi rk == S_IN;
+    call s_chk_burn;
     burn rv;
     burn rtok;
     rqn ^= rnode;

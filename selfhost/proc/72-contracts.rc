@@ -173,6 +173,7 @@ procedure kbody
   if qcs == T_DEC then
     tyat ^= nfs[tx];
     call tyeval;
+    burn tst;
     call x7nar;
     terr ^= tg == TY0 + 1;
     call tyfail;

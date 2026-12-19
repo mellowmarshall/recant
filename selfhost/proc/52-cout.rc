@@ -145,6 +145,10 @@ procedure eexpr
     burn etk;
     call x8mode;
     if rph == 0 then
+      if rk == N_UN && eop == T_DECLASS then
+        rwe ^= na[rnode];
+        call rpush
+      else
       call x8kids;
       call ewopen;
       if x8y then
@@ -158,6 +162,7 @@ procedure eexpr
       call eself;
       rwe ^= na[rnode];
       call rpush
+      fi rk == N_UN && eop == T_DECLASS
     fi rph == 0;
     if rph == 1 && rk == N_BIN then
       call ecclose;

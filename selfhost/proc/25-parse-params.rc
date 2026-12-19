@@ -54,7 +54,21 @@ procedure pparams
   from zr == 0 do
     call new_node;
     sq <=> sn;
+    s_a ^= cur == T_SECRET;
+    if s_a then
+      call advance
+    fi s_a;
     call pborrow;
+    s_b ^= cur == T_SECRET;
+    if s_b then
+      call advance
+    fi s_b;
+    if (s_a != 0 && s_b != 0) || cur == T_SECRET then
+      call refuse
+    fi (s_a != 0 && s_b != 0) || cur == T_SECRET;
+    nsec[sq] ^= s_a != 0 || s_b != 0;
+    burn s_b;
+    burn s_a;
     nbm[sq] ^= mbc;
     burn mbc;
     pqa ^= cur == T_ARRAY;

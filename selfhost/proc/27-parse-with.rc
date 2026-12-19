@@ -13,6 +13,13 @@ procedure plet
     burn jwa
   fi fsp != 0;
   call advance;
+  s_a ^= cur == T_SECRET;
+  if s_a then
+    call advance
+  fi s_a;
+  if cur == T_SECRET then
+    call refuse
+  fi cur == T_SECRET;
   jwd ^= cur >= T_BOOL && cur < T_BOOL + 9;
   if jwd then
     call ptype
@@ -23,11 +30,18 @@ procedure plet
   jwe ^= !jwd && cur == T_COLON;
   if jwe then
     call advance;
+    s_b ^= modern != 0 && cur == T_SECRET;
+    if s_b then
+      call advance
+    fi s_b;
     if !(cur >= T_BOOL && cur < T_BOOL + 9) then
       call refuse
     fi !(cur >= T_BOOL && cur < T_BOOL + 9);
     call ptype
   fi jwe;
+  nsec[sq] ^= s_a != 0 || s_b != 0;
+  burn s_b;
+  burn s_a;
   burn jwe;
   burn jwd;
   want ^= T_EQ;

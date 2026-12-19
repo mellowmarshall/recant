@@ -185,6 +185,15 @@ procedure pcompound
   if kc == T_FOR || kc == T_LOCAL then
     nk[sq] ^= S_FOR + (kc == T_LOCAL);
     if kc == T_LOCAL then
+      s_a ^= cur == T_SECRET;
+      if s_a then
+        call advance
+      fi s_a;
+      if cur == T_SECRET then
+        call refuse
+      fi cur == T_SECRET;
+      nsec[sq] ^= s_a;
+      burn s_a;
       call ptype
     fi kc == T_LOCAL;
     call take_name;

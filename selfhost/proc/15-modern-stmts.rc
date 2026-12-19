@@ -209,6 +209,7 @@ procedure mscalar
 procedure mlocal
   mlx ^= mi;
   call mcopy;
+  call s_mopt;
   mlq ^= (mk >= T_BOOL && mk < T_BOOL + 9) + 2 * (mk == C_NAME);
   if mlq == 0 then
     call mfail
@@ -223,12 +224,22 @@ procedure mlocal
     mlk ^= mk == T_COLON;
     if mlk then
       call mnext;
+      s_k ^= mk == T_SECRET;
+      if s_k then
+        if s_m != 0 then
+          call mnext
+        else
+          call mcopy
+        fi s_m != 0
+      fi s_k;
+      burn s_k;
       call mscalar
     fi mlk;
     burn mlk;
     call mputname;
     burn mnm
   fi mlq == 2;
+  burn s_m;
   burn mlq;
   mle ^= (mk == T_EQ) + 2 * (mk == T_LBR);
   if mle == 0 then
@@ -253,6 +264,7 @@ procedure mlocal
 
 procedure mlet
   call mcopy;
+  call s_mopt;
   mlk ^= mk >= T_BOOL && mk < T_BOOL + 9;
   if mlk then
     call mcopy
@@ -262,8 +274,18 @@ procedure mlet
   mlk ^= mk == T_COLON;
   if mlk then
     call mcopy;
+    s_k ^= mk == T_SECRET;
+    if s_k then
+      if s_m != 0 then
+        call mnext
+      else
+        call mcopy
+      fi s_m != 0
+    fi s_k;
+    burn s_k;
     call mscalar
   fi mlk;
+  burn s_m;
   burn mlk;
   mz ^= T_EQ;
   call mwant;

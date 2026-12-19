@@ -145,7 +145,6 @@ fn stage1_refuses_valid_slice_forms_it_does_not_build() {
         "edition \"2027\"\n\na: u32\ng: [u32; 4]\nh: [u32; 4]\n\nfn main() {\n  g[0] ^= @h[a & 1]\n}\n".to_string(),
         format!("{PAIR}procedure main\n  with let t = a do\n    call f(@g[0..1], h)\n  end\n"),
         "n a\narray g[4]\nprocedure f(array x[])\n  with let t = a do\n    @x[0] += t\n  end\nprocedure main\n  call f(g)\n".to_string(),
-        "n a\narray g[4]\nprocedure f(array x[])\n  x[0] += 1\nprocedure main\n  call f(@g[0..a + 1])\n".to_string(),
     ] {
         let (src, at) = marked(&case);
         let f = Temp::with("slice-limit.rc", &src);

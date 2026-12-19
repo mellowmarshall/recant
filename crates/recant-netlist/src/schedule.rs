@@ -237,6 +237,19 @@ pub fn structural_chain(net: &Netlist, s: &Schedule) -> Chain {
     build_chain(net, s, None)
 }
 
+/// Like [`structural_chain`], refusing fail-closed before allocation if the
+/// scheduled netlist exceeds [`crate::structural::MAX_STAGES`].
+pub fn try_structural_chain(net: &Netlist, s: &Schedule) -> Result<Chain, String> {
+    let stages = crate::structural::stage_count(net, s);
+    if stages > crate::structural::MAX_STAGES {
+        return Err(format!(
+            "scheduled netlist has {stages} stages, exceeding limit {}",
+            crate::structural::MAX_STAGES
+        ));
+    }
+    Ok(build_chain(net, s, None))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

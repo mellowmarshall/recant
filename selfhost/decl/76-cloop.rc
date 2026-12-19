@@ -6,4 +6,4 @@ array nkl[NODE_MAX]
 array cl_s[CS_MAX]
 array cl_vs[CS_MAX]
 
-ctit cl_on cl_used cl_id cl_lo cl_hi cl_cnt cl_c cl_ok cl_rt cl_ri cl_rs cl_ty cl_tk cl_z cl_ln cl_ct cl_u cl_step cl_v cl_rn cl_bad cl_res cl_sp cl_vp cl_e cl_pv cl_it cl_n cl_ph cl_nk cl_t cl_tc cl_kd cl_vh cl_op cl_a cl_b cl_bu cl_bs cl_ok2 cl_k cl_w cl_of cl_j cl_h
+ctit cl_on cl_id cl_lo cl_hi cl_cnt cl_c cl_ok cl_rt cl_ri cl_rs cl_ty cl_tk cl_z cl_ln cl_ct cl_u cl_step cl_v cl_rn cl_bad cl_res cl_sp cl_vp cl_e cl_pv cl_it cl_n cl_ph cl_nk cl_t cl_tc cl_kd cl_vh cl_op cl_a cl_b cl_bu cl_bs cl_ok2 cl_k cl_w cl_of cl_j cl_h

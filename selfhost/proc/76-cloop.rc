@@ -42,7 +42,13 @@ procedure cl_forbeg
 
 procedure cl_forend
   if krf == 1 then
-    burn cl_used;
+    cl_t ^= kft[1];
+    cl_u ^= cl_on != 0 && cl_t != krtb && ctit <= 4096 - cl_cnt;
+    burn cl_t;
+    if cl_u then
+      ctit += cl_cnt
+    fi cl_u;
+    burn cl_u;
     burn cl_cnt;
     burn cl_hi;
     burn cl_lo;
@@ -296,7 +302,7 @@ procedure cl_one
   if cl_z then
     cl_ln ^= ilen[krb];
     cl_ct ^= ict[krb];
-    cl_ok ^= kru == 0 && krf == 1 && cl_on != 0 && cl_ln != 0 && cl_ct >= 2 && cl_ct <= 10 && (cl_used != 0 || ctit <= 4096 - cl_cnt);
+    cl_ok ^= kru == 0 && krf == 1 && cl_on != 0 && cl_ln != 0 && cl_ct >= 2 && cl_ct <= 10 && ctit <= 4096 - cl_cnt;
     if cl_ok == 0 then
       rt ^= nt[krv];
       call refuse_at
@@ -304,12 +310,6 @@ procedure cl_one
     burn cl_ok;
     call cl_check;
     burn cl_ln;
-    cl_u ^= cl_used == 0;
-    if cl_u then
-      ctit += cl_cnt;
-      cl_used ^= 1
-    fi cl_u;
-    burn cl_u;
     nkl[krv] ^= 1;
     nv[krv] ^= krb;
     cl_ct -= 1;

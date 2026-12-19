@@ -176,6 +176,21 @@ fn main() {{
         "{E}const A: [u32; 4] = [3, 5, 7, 11]\nconst LO = 0\nconst HI = 4\nconst B: u32 = 1\nbuf: [u32; 4]\nout: u32\nfn main() {{\n  for k in LO..HI {{\n    out ^= A[k]\n  }}\n  for k in 0..len(buf) {{\n    out ^= A[k]\n  }}\n  for k in 0..len(A) {{\n    out ^= A[k]\n  }}\n  for k in 0..3 {{\n    out ^= A[k + B]\n  }}\n}}\n"
     );
     check_both(&untyped_and_len, &["0,0,0,0,0"], Some(5));
+
+    let with_cfn = format!(
+        "{E}const A: [u32; 4] = [1,2,3,4]\nconst fn id(x: u32) -> u32 {{ x }}\nout: u32\nfn main() {{\n  for k in 0..4 {{\n    out ^= A[k] + id(1)\n  }}\n}}\n"
+    );
+    check_both(&with_cfn, &["0,0"], Some(2));
+
+    let skipped_fixed_cap = format!(
+        "{E}const A: [u32; 4] = [3,5,7,11]\nout: u32\nfn main() {{\n  for i in 0..3000 {{\n    out ^= A[1]\n  }}\n  for j in 0..2000 {{\n    out ^= A[1]\n  }}\n  for q in 0..1000 {{\n    out ^= A[q & 3]\n  }}\n}}\n"
+    );
+    check_both(&skipped_fixed_cap, &["0,0,0,0"], Some(4));
+
+    let cfn_body_read = format!(
+        "{E}const A: [u32; 4] = [3,5,7,11]\nconst fn f() -> u32 {{ A[1] }}\nout: u32\nfn main() {{\n  for i in 0..3000 {{\n    out ^= f()\n  }}\n  for j in 0..2000 {{\n    out ^= A[j & 3]\n  }}\n}}\n"
+    );
+    check_both(&cfn_body_read, &["0,0,0"], Some(3));
 }
 
 #[test]
@@ -305,23 +320,21 @@ fn stage1_refuses_invalid_and_unsupported_for_table_reads() {
             "{E}const A: [u32; 4] = [1,2,3,4]\nconst B: [u32; 2] = [0, 4]\nout: u32\nfn main() {{\n  for k in B[0]..B[1] {{\n    out ^= A[k]\n  }}\n}}\n"
         ),
         format!(
-            "{E}const A: [u32; 4] = [1,2,3,4]\nconst fn id(x: u32) -> u32 {{ x }}\nout: u32\nfn main() {{\n  for k in 0..4 {{\n    out ^= A[k] + id(1)\n  }}\n}}\n"
+            "{E}const A: [u32; 4] = [3,5,7,11]\nout: u32\nfn main() {{\n  for i in 0..3000 {{\n    out ^= A[1]\n  }}\n  for j in 0..2000 {{\n    out ^= A[j & 3]\n  }}\n}}\n"
+        ),
+        format!(
+            "{E}const A: [u32; 4] = [3,5,7,11]\nout: u32\nfn main() {{\n  for i in 0..3000 {{\n    assert A[1] == 5\n  }}\n  for j in 0..2000 {{\n    out ^= A[j & 3]\n  }}\n}}\n"
+        ),
+        format!(
+            "{E}const A: [u32; 4] = [3,5,7,11]\nout: u32\nfn helper() {{\n  for i in 0..3000 {{\n    out ^= A[1]\n  }}\n}}\nfn main() {{\n  cant helper()\n  for j in 0..2000 {{\n    out ^= A[j & 3]\n  }}\n}}\n"
+        ),
+        format!(
+            "{E}const A: [u32; 4] = [3,5,7,11]\nconst fn id(x: u32) -> u32 {{ x }}\nout: u32\nfn main() {{\n  for i in 0..3000 {{\n    out ^= id(A[1])\n  }}\n  for j in 0..2000 {{\n    out ^= A[j & 3]\n  }}\n}}\n"
         ),
     ];
     for (idx, src) in fail_closed.iter().enumerate() {
         let f = Temp::with("fc.rc", src);
         let checked = recant(&["check".as_ref(), f.path().as_os_str()]);
-        if idx == 20 {
-            assert_eq!(checked.code, Exit::Ok, "idx={idx}:\n{src}\n{checked:?}");
-            let part = emitted(f.path());
-            if let Some(c) = part {
-                let bin = native(&c);
-                let path = f.path().to_str().expect("path");
-                let got = exec(bin.bin.path(), &["--store", "0,0"]);
-                assert_eq!(got, (Some(0), rust_run(path, "0,0", false)));
-            }
-            continue;
-        }
         assert_eq!(checked.code, Exit::Ok, "idx={idx}:\n{src}\n{checked:?}");
         assert!(emitted(f.path()).is_none(), "idx={idx} accepted:\n{src}");
     }

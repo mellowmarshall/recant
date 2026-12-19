@@ -226,8 +226,8 @@ procedure rforc
     rwe ^= nc[rnode];
     call rpush
   else
-    call rforend;
     call cl_forend;
+    call rforend;
     krf -= 1;
     call rfidx;
     call hxclose;

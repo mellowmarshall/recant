@@ -37,12 +37,18 @@ procedure rfarr
     call refuse_at
   fi lim;
   burn lim;
+  x6x ^= ny[vf];
+  x6w ^= x6x == 5 || x6x == 9;
+  burn x6x;
+  x6s ^= cres << x6w;
   fln[nfld] ^= cres;
   alo[nal] ^= vnm;
   nal += 1;
   vna += 1;
-  vbig += vnm + cres < vnm;
-  vnm += cres;
+  vbig += (x6w && cres >= 0x80000000) || (vnm + x6s < vnm);
+  vnm += x6s;
+  burn x6s;
+  burn x6w;
   burn cres;
   burn cx
 

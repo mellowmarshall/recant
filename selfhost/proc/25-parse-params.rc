@@ -1,8 +1,5 @@
 procedure ptype
   pty ^= (cur >= T_BOOL && cur < T_BOOL + 9) * (cur - T_BOOL + 1);
-  if (pty == 5 || pty == 9) && x6no then
-    call refuse
-  fi (pty == 5 || pty == 9) && x6no;
   ny[sq] ^= pty;
   if pty != 0 then
     call advance

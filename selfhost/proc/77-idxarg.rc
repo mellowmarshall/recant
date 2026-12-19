@@ -1,0 +1,460 @@
+procedure ix_scan
+  ix_p ^= pp + 1;
+  ix_d ^= 1;
+  from ix_f == 0 do
+    skip
+  loop
+    ix_f += 1;
+    ix_t ^= tc[ix_p];
+    ix_d += ix_t == T_LB;
+    ix_d -= ix_t == T_RB;
+    ix_t5 ^= ix_d == 1 && ix_sl == 0;
+    if ix_t5 then
+      ix_sl += ix_t == T_DOTDOT;
+      ix_t6 ^= ix_t == 0 && modern == 0 && ix_sl == 0;
+      if ix_t6 then
+        ix_t3 ^= tl[ix_p];
+        if ix_t3 == 2 then
+          ix_t2 ^= ts[ix_p];
+          ix_t4 ^= src[ix_t2];
+          ix_q ^= src[ix_t2 + 1];
+          ix_sl += ix_t4 == 46 && ix_q == 46;
+          burn ix_q;
+          burn ix_t4;
+          burn ix_t2
+        fi ix_t3 == 2;
+        burn ix_t3
+      fi ix_t6;
+      burn ix_t6
+    fi ix_t5;
+    burn ix_t5;
+    burn ix_t;
+    ix_p += 1
+  until ix_d == 0 || ix_p >= ntok;
+  burn ix_d;
+  burn ix_p;
+  burn ix_f
+
+procedure ix_parg
+  call ix_scan;
+  ix_f ^= ix_sl != 0;
+  burn ix_sl;
+  if ix_f then
+    call psarg
+  else
+    sxs <=> sn;
+    nsa[sxs] ^= 4;
+    call advance;
+    call pexpr;
+    na[sxs] ^= res;
+    burn res;
+    want ^= T_RB;
+    call expect;
+    burn want;
+    sxs <=> sn
+  fi ix_f;
+  burn ix_f
+
+procedure ix_rcarg
+  ix_t ^= nph[zn];
+  if ix_t != 0 || zkd != K_ARRAY then
+    rt ^= ztok;
+    call refuse_at
+  fi ix_t != 0 || zkd != K_ARRAY;
+  burn ix_t;
+  burn zkd;
+  call rcaname;
+  vpk ^= nc[vcs];
+  vpt ^= nw[vcs];
+  vpx ^= nv[vcs];
+  vpx -= PBASE;
+  apl ^= nk[vcs];
+  if vpk != 0 || apl == N_IDX then
+    rt ^= ztok;
+    call refuse_at
+  fi vpk != 0 || apl == N_IDX;
+  call rbmode;
+  ix_t ^= nbm[zn];
+  ix_t2 ^= vrs >= PBASE;
+  if ix_t2 then
+    ix_t3 ^= pbm[vrs - PBASE]
+  fi ix_t2;
+  if ix_t2 != 0 && ix_t3 == 1 && ix_t != 1 then
+    rt ^= ztok;
+    call tnote
+  fi ix_t2 != 0 && ix_t3 == 1 && ix_t != 1;
+  burn ix_t3;
+  burn ix_t2;
+  burn ix_t;
+  tyw ^= vty[PBASE + vpx];
+  ix_t ^= (vrt == 5 || vrt == 9) != (tyw == 5 || tyw == 9);
+  if ix_t then
+    rt ^= ztok;
+    call refuse_at
+  fi ix_t;
+  burn ix_t;
+  if vrt != tyw then
+    rt ^= ztok;
+    call tnote
+  fi vrt != tyw;
+  burn tyw;
+  s_a ^= vrsec;
+  s_b ^= vsec[PBASE + vpx];
+  if s_a != s_b then
+    rt ^= ztok;
+    call refuse_at
+  fi s_a != s_b;
+  burn s_b;
+  burn s_a;
+  lim ^= ix_cnt + 1 >= CS_MAX;
+  if lim then
+    rt ^= ztok;
+    call refuse_at
+  fi lim;
+  burn lim;
+  call rslot;
+  ix_sl ^= rs;
+  burn rs;
+  vty[ix_sl] ^= vrt;
+  vsec[ix_sl] ^= vrsec;
+  ix_w ^= vrt == 5 || vrt == 9;
+  if ix_w then
+    call rslot;
+    burn rs;
+    vty[ix_sl + 1] ^= vrt;
+    vsec[ix_sl + 1] ^= vrsec
+  fi ix_w;
+  call new_node;
+  ix_an ^= sn;
+  burn sn;
+  nv[ix_an] ^= vrs;
+  if vrp != 0 then
+    rqn ^= ix_an;
+    call rnote
+  fi vrp != 0;
+  ix_t ^= ixn[rnode];
+  if ix_t == 0 then
+    ixb[rnode] ^= ix_cnt + 1
+  fi ix_t == 0;
+  burn ix_t;
+  ixn[rnode] += 1;
+  nix[zn] ^= ix_cnt + 1;
+  ixnd[ix_cnt] ^= zn;
+  ixc[ix_cnt] ^= rnode;
+  ixan[ix_cnt] ^= ix_an;
+  ixl[ix_cnt] ^= vrl;
+  ixp[ix_cnt] ^= vrp;
+  ix_t ^= isl[zid];
+  ixs[ix_cnt] ^= ix_t;
+  burn ix_t;
+  ixw[ix_cnt] ^= ix_w;
+  ix_t ^= nbm[zn];
+  ixx[ix_cnt] ^= ix_t == 1;
+  burn ix_t;
+  burn ix_w;
+  burn ix_an;
+  ix_cnt += 1;
+  nv[zn] ^= ix_sl;
+  burn ix_sl;
+  nw[zn] ^= vpx;
+  vlz ^= zn;
+  call rcnote;
+  burn vlz;
+  vca += 1;
+  zrq ^= nv[gid];
+  pmem[zrq] += 1;
+  burn zrq;
+  if s_c == 0 then
+    rwe ^= rnode;
+    rwq ^= 1;
+    call rpush
+  fi s_c == 0;
+  s_c += 1;
+  rwe ^= na[zn];
+  call rpush;
+  burn apl;
+  burn vpx;
+  burn vpt;
+  burn vpk;
+  call rpdone
+
+procedure ix_chk_args
+  ix_k0 ^= ixb[rnode];
+  ix_n0 ^= ixn[rnode];
+  from ix_j == 0 do
+    skip
+  loop
+    ix_z ^= ixnd[ix_k0 - 1 + ix_j];
+    tx ^= na[ix_z];
+    call tindex;
+    burn tx;
+    tx ^= na[ix_z];
+    call sw_nidx;
+    burn tx;
+    burn ix_z;
+    ix_j += 1
+  until ix_j == ix_n0;
+  burn ix_j;
+  burn ix_n0;
+  burn ix_k0
+
+procedure ix_pw
+  ix_p2 ^= ix_p1 - 1;
+  ix_p3 ^= ixp[ix_p2];
+  if ix_p3 != 0 then
+    ix_p4 ^= ixan[ix_p2];
+    ix_p5 ^= nv[ix_p4];
+    ix_p6 ^= ixx[ix_p2];
+    zg2 ^= nw[zn2];
+    za ^= pwr[zg2];
+    zb ^= pwr[ix_p5 - PBASE];
+    zt3 ^= (za != 0 || ix_p6 == 0) && !zb;
+    pwr[ix_p5 - PBASE] += zt3;
+    zch += zt3;
+    burn zt3;
+    burn zb;
+    burn za;
+    mqq ^= pfw[zg2];
+    mqk ^= pfw[ix_p5 - PBASE];
+    zt3 ^= (mqq != 0 || ix_p6 == 0) && !mqk;
+    pfw[ix_p5 - PBASE] += zt3;
+    zch += zt3;
+    burn zt3;
+    burn mqk;
+    burn mqq;
+    burn zg2;
+    burn ix_p6;
+    burn ix_p5;
+    burn ix_p4
+  fi ix_p3 != 0;
+  burn ix_p3;
+  burn ix_p2
+
+procedure ix_ycarg
+  ix_y2 ^= ix_y1 - 1;
+  ix_y3 ^= ixp[ix_y2];
+  ix_y4 ^= ixx[ix_y2];
+  if ix_y3 == 0 && ix_y4 == 0 then
+    ix_y5 ^= ixan[ix_y2];
+    yv ^= nv[ix_y5];
+    call ytest;
+    burn ix_y5
+  fi ix_y3 == 0 && ix_y4 == 0;
+  burn ix_y4;
+  burn ix_y3;
+  burn ix_y2
+
+procedure ix_gcall
+  ix_g1 ^= ixb[rnode];
+  from ix_g3 == 0 do
+    skip
+  loop
+    ix_g4 ^= ix_g1 - 1 + ix_g3;
+    ix_g5 ^= ixp[ix_g4];
+    if ix_g5 == 0 then
+      ix_g6 ^= ixan[ix_g4];
+      ix_g7 ^= nv[ix_g6];
+      yhit += yab != 0 && ix_g7 + 1 == yab;
+      burn ix_g7;
+      burn ix_g6
+    fi ix_g5 == 0;
+    burn ix_g5;
+    burn ix_g4;
+    ix_g3 += 1
+  until ix_g3 == ix_g2;
+  burn ix_g3;
+  burn ix_g1
+
+procedure ix_warg
+  ix_w5 ^= ix_w1 - 1;
+  ix_w2 ^= ixan[ix_w5];
+  jwo ^= nv[ix_w2];
+  ix_w3 ^= ixp[ix_w5];
+  jwp ^= ix_w3 == 0;
+  burn ix_w3;
+  ix_w4 ^= ixx[ix_w5];
+  jwq ^= jxj || ix_w4 == 0;
+  burn ix_w4;
+  burn ix_w2;
+  burn ix_w5;
+  call wref;
+  if wmo != 2 then
+    jwl ^= na[jxf];
+    call wpushx
+  fi wmo != 2
+
+procedure ix_wchk
+  wmk[ix_iv] += 1;
+  ix_s1 ^= nv[ix_call];
+  pvis[ix_s1] ^= 1;
+  pvl[ypn] ^= ix_s1;
+  ypn += 1;
+  rwe ^= pbody[ix_s1];
+  call rpush;
+  burn ix_s1;
+  from yn == 0 do
+    skip
+  loop
+    yn += 1;
+    call ystep
+  until rsp == 0;
+  burn yn;
+  call yclear;
+  wmk[ix_iv] -= 1;
+  if yhit != 0 then
+    rt ^= nt[ix_zn];
+    call refuse_at
+  fi yhit != 0;
+  burn yhit
+
+procedure ix_idx_chk
+  cie ^= na[ix_zn];
+  call cpushi;
+  from ix_m == 0 do
+    skip
+  loop
+    ix_m += 1;
+    csp -= 1;
+    cit ^= ces[csp];
+    ces[csp] ^= cit;
+    cn ^= cit >> 1;
+    burn cit;
+    ck3 ^= nk[cn];
+    if ck3 == N_NAME then
+      ix_iv ^= nv[cn];
+      ix_o ^= na[ix_call];
+      from ix_m2 == 0 do
+        skip
+      loop
+        ix_m2 += 1;
+        ix_s1 ^= nix[ix_o];
+        ix_s4 ^= nk[ix_o];
+        ix_s2 ^= nv[ix_o];
+        ix_s3 ^= nw[ix_o];
+        ix_q ^= pbm[ix_s3];
+        if ix_s1 == 0 && ix_s4 == N_NAME && ix_s2 == ix_iv && ix_q != 1 then
+          rt ^= nt[ix_zn];
+          call refuse_at
+        fi ix_s1 == 0 && ix_s4 == N_NAME && ix_s2 == ix_iv && ix_q != 1;
+        burn ix_q;
+        burn ix_s3;
+        burn ix_s2;
+        burn ix_s4;
+        burn ix_s1;
+        ix_o2 ^= nx[ix_o];
+        burn ix_o;
+        ix_o <=> ix_o2
+      until ix_o == 0;
+      burn ix_m2;
+      if ix_iv < nvar then
+        call ix_wchk
+      fi ix_iv < nvar;
+      burn ix_iv
+    fi ck3 == N_NAME;
+    if ck3 == N_UN || ck3 == N_BIN then
+      cie ^= na[cn];
+      call cpushi
+    fi ck3 == N_UN || ck3 == N_BIN;
+    if ck3 == N_BIN then
+      cie ^= nb[cn];
+      call cpushi
+    fi ck3 == N_BIN;
+    burn ck3;
+    burn cn
+  until csp == 0;
+  burn ix_m
+
+procedure ix_pair_chk
+  ix_o ^= na[ix_call];
+  from ix_m3 == 0 do
+    skip
+  loop
+    ix_m3 += 1;
+    if ix_o != ix_zn then
+      ix_s1 ^= nix[ix_o];
+      ix_s2 ^= nw[ix_o];
+      ix_s3 ^= pbm[ix_s2];
+      burn ix_s2;
+      if ix_s1 != 0 then
+        ix_t ^= ix_s1 - 1;
+        ix_a1 ^= ixan[ix_t];
+        ix_a2 ^= nv[ix_a1];
+        ix_b1 ^= ixp[ix_t];
+        ix_b2 ^= ixx[ix_t];
+        ix_ok ^= !(ix_sh != 0 && ix_b2 != 0 && ix_s3 == 1) && ix_a2 == ix_av && ix_b1 == ix_ap;
+        burn ix_b2;
+        burn ix_b1;
+        burn ix_a2;
+        burn ix_a1;
+        burn ix_t
+      else
+        ix_t ^= nk[ix_o];
+        ix_a2 ^= nv[ix_o];
+        ix_b1 ^= npa[ix_o];
+        ix_ok ^= ix_t == N_IDX && !(ix_sh != 0 && ix_s3 == 1) && ix_a2 == ix_av && ix_b1 == ix_ap;
+        burn ix_b1;
+        burn ix_a2;
+        burn ix_t
+      fi ix_s1 != 0;
+      burn ix_s3;
+      burn ix_s1;
+      if ix_ok then
+        rt ^= nt[ix_zn];
+        call refuse_at
+      fi ix_ok;
+      burn ix_ok
+    fi ix_o != ix_zn;
+    ix_o2 ^= nx[ix_o];
+    burn ix_o;
+    ix_o <=> ix_o2
+  until ix_o == 0;
+  burn ix_m3
+
+procedure ix_checks
+  if ix_cnt != 0 then
+  from ix_i == 0 do
+    skip
+  loop
+    ix_zn ^= ixnd[ix_i];
+    ix_call ^= ixc[ix_i];
+    ix_h ^= nv[ix_call];
+    ix_t ^= hvd[ix_h];
+    if ix_t != 0 then
+      rt ^= nt[ix_zn];
+      call refuse_at
+    fi ix_t != 0;
+    burn ix_t;
+    burn ix_h;
+    ix_an ^= ixan[ix_i];
+    ix_av ^= nv[ix_an];
+    burn ix_an;
+    ix_ap ^= ixp[ix_i];
+    ix_t ^= ixx[ix_i];
+    ix_t2 ^= nw[ix_zn];
+    ix_t3 ^= pbm[ix_t2];
+    ix_sh ^= ix_t != 0 && ix_t3 == 1;
+    burn ix_t3;
+    burn ix_t2;
+    burn ix_t;
+    if ix_ap == 0 then
+      vm ^= 2;
+      zv ^= ix_av;
+      zc ^= nv[ix_call];
+      zn ^= ix_zn;
+      call gquery;
+      burn zn;
+      burn zc;
+      burn zv;
+      burn vm
+    fi ix_ap == 0;
+    call ix_idx_chk;
+    call ix_pair_chk;
+    burn ix_sh;
+    burn ix_ap;
+    burn ix_av;
+    burn ix_call;
+    burn ix_zn;
+    ix_i += 1
+  until ix_i == ix_cnt;
+  burn ix_i
+  fi ix_cnt != 0

@@ -237,6 +237,7 @@ mod selfhost_consts;
 mod selfhost_contracts;
 mod selfhost_crec;
 mod selfhost_emit;
+mod selfhost_idxarg;
 mod selfhost_imports;
 mod selfhost_limits;
 mod selfhost_limits_parity;

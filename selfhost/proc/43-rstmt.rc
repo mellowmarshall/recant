@@ -48,7 +48,12 @@ procedure rlocal
 procedure rsimple
   if rk == S_CALL || rk == S_UNCALL then
     if rph == 1 then
-      call s_chk_slice
+      call s_chk_slice;
+      ix_t ^= ixn[rnode];
+      if ix_t != 0 then
+        call ix_chk_args
+      fi ix_t != 0;
+      burn ix_t
     else
     rtok ^= nt[rnode];
     rid ^= tid[rtok];

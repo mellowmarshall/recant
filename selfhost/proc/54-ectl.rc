@@ -233,54 +233,99 @@ procedure efor
   burn elo;
   burn exi
 
+procedure ecallcore
+  hvq ^= nv[rnode];
+  hvt ^= hvd[hvq];
+  if hvt != 0 then
+    call hvpre
+  fi hvt != 0;
+  hxu ^= hxf[rnode];
+  hxg ^= hxu != 0;
+  burn hxu;
+  if hxg then
+    call hxpre
+  fi hxg;
+  qs ^= Q_PN;
+  call cputs;
+  if hvt == 0 then
+    zea ^= na[rnode]
+  fi hvt == 0;
+  if zea != 0 then
+    zfc ^= nv[rnode];
+    zfl ^= zea;
+    call sfind;
+    env ^= npr + zfs;
+    burn zfs;
+    burn zfl;
+    burn zfc
+  else
+    if hvt != 0 then
+      env ^= npr + hvt - 1
+    else
+      env ^= nv[rnode]
+    fi hvt != 0
+  fi zea != 0;
+  burn zea;
+  call cnum;
+  qs ^= Q_CF + ((rk == S_UNCALL) ^ edir);
+  call cputs;
+  if hxg then
+    call hxpost
+  fi hxg;
+  burn hxg;
+  if hvt != 0 then
+    call hvpost
+  fi hvt != 0;
+  burn hvt;
+  burn hvq
+
 procedure esimple
   if rk == S_CALL || rk == S_UNCALL then
-    call sxpre;
-    hvq ^= nv[rnode];
-    hvt ^= hvd[hvq];
-    if hvt != 0 then
-      call hvpre
-    fi hvt != 0;
-    hxu ^= hxf[rnode];
-    hxg ^= hxu != 0;
-    burn hxu;
-    if hxg then
-      call hxpre
-    fi hxg;
-    qs ^= Q_PN;
-    call cputs;
-    if hvt == 0 then
-      zea ^= na[rnode]
-    fi hvt == 0;
-    if zea != 0 then
-      zfc ^= nv[rnode];
-      zfl ^= zea;
-      call sfind;
-      env ^= npr + zfs;
-      burn zfs;
-      burn zfl;
-      burn zfc
+    ix_k ^= ixn[rnode];
+    if ix_k == 0 then
+      call sxpre;
+      call ecallcore;
+      call sxpost
     else
-      if hvt != 0 then
-        env ^= npr + hvt - 1
-      else
-        env ^= nv[rnode]
-      fi hvt != 0
-    fi zea != 0;
-    burn zea;
-    call cnum;
-    qs ^= Q_CF + ((rk == S_UNCALL) ^ edir);
-    call cputs;
-    if hxg then
-      call hxpost
-    fi hxg;
-    burn hxg;
-    if hvt != 0 then
-      call hvpost
-    fi hvt != 0;
-    burn hvt;
-    burn hvq;
-    call sxpost
+      if rph == 0 then
+        call sxpre;
+        call ix_zero_all;
+        call ix_ar0
+      fi rph == 0;
+      if rph == 1 then
+        call ix_em_one;
+        ix_ci += 1;
+        ix_more ^= ix_ci < ix_k;
+        if ix_more then
+          call ix_ar0
+        else
+          burn ix_ci;
+          call ecallcore;
+          ix_ci ^= ix_k - 1;
+          ix_rev ^= 1;
+          call ix_ar0;
+          ix_rev ^= 1
+        fi ix_more;
+        burn ix_more
+      fi rph == 1;
+      if rph == 2 then
+        ix_rev ^= 1;
+        call ix_em_one;
+        ix_rev ^= 1;
+        ix_more ^= ix_ci != 0;
+        if ix_more then
+          ix_ci -= 1;
+          ix_rev ^= 1;
+          call ix_ar0;
+          ix_rev ^= 1
+        else
+          call ix_zero_all;
+          call sxpost
+        fi ix_more;
+        burn ix_more
+      fi rph == 2
+    fi ix_k == 0;
+    burn ix_k
   fi rk == S_CALL || rk == S_UNCALL;
   if rk >= S_BURN && rk <= S_OUT && rk != S_IN && edir then
     qs ^= Q_HOR;

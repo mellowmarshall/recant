@@ -173,12 +173,12 @@ procedure sxtemps
 procedure sxval
   zma ^= nv[zmn];
   sk18 ^= nsa[zmn];
-  if sk18 != 0 then
+  if sk18 != 0 && sk18 != 4 then
     zma ^= nv[zmn];
     sxw2 ^= nw[zmn];
     zma ^= phs[sxw2];
     burn sxw2
-  fi sk18 != 0;
+  fi sk18 != 0 && sk18 != 4;
   burn sk18
 
 procedure sxnode

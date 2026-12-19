@@ -1,0 +1,215 @@
+procedure bxname
+  bxt ^= nv[bxn];
+  bxv ^= vty[bxt];
+  burn bxt;
+  bxa ^= nslk[bxn];
+  bxb ^= ner[bxn];
+  bxw ^= 1 + 6 * (bxv == 5 || bxv == 9 || bxa != 0 || bxb != 0);
+  burn bxb;
+  burn bxa;
+  burn bxv
+
+procedure bxbin
+  bxa ^= nb[bxn];
+  bxv ^= bxnd[bxa];
+  bxb ^= nk[bxa];
+  burn bxa;
+  bxy ^= bxw | bxv | 4 * (bxu < T_OROR || bxu > T_STAR || (bxu >= T_SHL && bxu <= T_SHL + 2 && bxb != N_NUM)) | 2 * (bxu < T_OROR || bxu > T_STAR + 2);
+  burn bxb;
+  burn bxv;
+  burn bxw;
+  bxw <=> bxy
+
+procedure bxexpr
+  bxt ^= nt[bxn];
+  bxu ^= tc[bxt];
+  burn bxt;
+  if bxk == N_NUM then
+    bxw ^= 8 * (bxu != C_NUM)
+  fi bxk == N_NUM;
+  if bxk == N_NAME then
+    call bxname
+  fi bxk == N_NAME;
+  bxx ^= bxk == N_UN || bxk == N_BIN || bxk == N_IDX;
+  if bxx then
+    bxa ^= na[bxn];
+    bxw ^= bxnd[bxa];
+    burn bxa
+  fi bxx;
+  burn bxx;
+  if bxk == N_BIN then
+    call bxbin
+  fi bxk == N_BIN;
+  bxx ^= (bxk == N_IDX) * 6 + (bxk == N_UN && bxu != T_NOT && bxu != T_TILDE && bxu != T_MINUS) * 6 + (bxk != N_NUM && bxk != N_NAME && bxk != N_UN && bxk != N_BIN && bxk != N_IDX) * 7;
+  bxy ^= bxw | bxx;
+  burn bxx;
+  burn bxw;
+  bxw <=> bxy;
+  bxt ^= bxnd[bxn];
+  bxnd[bxn] ^= bxt;
+  burn bxt;
+  bxnd[bxn] ^= bxw;
+  burn bxw;
+  burn bxu;
+  call bxreads
+
+procedure bxrkid
+  if bxe2 != 0 then
+    bxv ^= bxnm[bxe2]
+  fi bxe2 != 0;
+  bxy ^= bxrm | bxv;
+  burn bxv;
+  burn bxrm;
+  bxrm <=> bxy;
+  burn bxe2
+
+procedure bxreads
+  if bxk == N_NAME then
+    bxt ^= nv[bxn];
+    bxrm ^= (1 << (bxt & 15)) | (bxt < nvar || bxt >= PBASE) * 65536;
+    burn bxt
+  fi bxk == N_NAME;
+  bxt ^= na[bxn];
+  bxe2 ^= (bxk == N_UN || bxk == N_BIN || bxk == N_IDX) * bxt;
+  burn bxt;
+  call bxrkid;
+  bxt ^= nb[bxn];
+  bxe2 ^= (bxk == N_BIN) * bxt;
+  burn bxt;
+  call bxrkid;
+  bxt ^= bxnm[bxn];
+  bxnm[bxn] ^= bxt;
+  burn bxt;
+  bxnm[bxn] ^= bxrm;
+  burn bxrm
+
+procedure bxwor
+  if bxe2 != 0 then
+    bxy1 ^= bxnw[bxe2]
+  fi bxe2 != 0;
+  bxy2 ^= bxow | bxy1;
+  burn bxy1;
+  burn bxow;
+  bxow <=> bxy2;
+  burn bxe2
+
+procedure bxwbit
+  bxy6 ^= bxow | (1 << (bxy5 & 15));
+  burn bxy5;
+  burn bxow;
+  bxow <=> bxy6
+
+procedure bxmask
+  bxe2 ^= nx[bxn];
+  call bxwor;
+  bxt ^= nb[bxn];
+  bxe2 ^= (bxk == S_IF || bxk == S_LOCAL || bxk == S_WITH) * bxt;
+  burn bxt;
+  call bxwor;
+  bxt ^= nc[bxn];
+  bxe2 ^= (bxk == S_IF || bxk == S_FOR || bxk == S_WITH) * bxt;
+  burn bxt;
+  call bxwor;
+  bxt ^= bxnw[bxn];
+  bxnw[bxn] ^= bxt;
+  burn bxt;
+  bxnw[bxn] ^= bxow;
+  burn bxow
+
+procedure bxeval
+  bxk ^= nk[bxn];
+  if bxk >= S_UPD && bxk <= S_LET then
+    call bxstmt
+  else
+    call bxexpr
+  fi bxk >= S_UPD && bxk <= S_LET;
+  burn bxk
+
+procedure bxconst
+  bxy7 ^= tid[bxz];
+  bxy6 ^= ikind[bxy7];
+  burn bxy7;
+  bxst ^= bxm1 == C_NAME && bxm2 == 0 && (bxy6 == K_CONST || (bxins && bxy6 != K_CFN && bxy6 != K_CREC && bxy6 != K_CARR));
+  burn bxy6
+
+procedure bxelem
+  bxy7 ^= nt[bxe2];
+  bxy1 ^= tc[bxy7];
+  burn bxy7;
+  bxy2 ^= nslk[bxe2];
+  bxy3 ^= n2i[bxe2];
+  bxy4 ^= ny[bxe2];
+  bxy5 ^= nph[bxe2];
+  bxok ^= bxy1 != T_M && bxy2 == 0 && bxy3 == 0 && bxy4 != 5 && bxy4 != 9 && bxy5 == 0;
+  burn bxy5;
+  burn bxy4;
+  burn bxy3;
+  burn bxy2;
+  burn bxy1;
+  bxy1 ^= na[bxe2];
+  bxy2 ^= nk[bxy1];
+  bxy3 ^= bxnd[bxy1];
+  bxz ^= nt[bxy1];
+  bxm1 ^= tc[bxz];
+  bxm2 ^= nct[bxy1];
+  bxlo ^= nv[bxy1];
+  bxhi ^= nvh[bxy1];
+  bxtr ^= nw[bxe2];
+  if bxy2 == N_NUM then
+    call bxconst
+  fi bxy2 == N_NUM;
+  bxy8 ^= bxy2 == N_NUM && bxlo < bxtr;
+  bxy9 ^= (bxy3 & 2) != 0 || (bxy2 == N_NUM && (bxhi != 0 || !(bxm1 == C_NUM || bxst)));
+  burn bxst;
+  burn bxtr;
+  burn bxhi;
+  burn bxlo;
+  burn bxm2;
+  burn bxm1;
+  burn bxz;
+  burn bxy3;
+  burn bxy2;
+  burn bxy1;
+  bxdy ^= !bxy8;
+  burn bxy8;
+  if bxy9 then
+    burn bxok
+  fi bxy9;
+  burn bxy9
+
+procedure bxlist
+  if bxe2 != 0 then
+    bxld ^= bxnd[bxe2];
+    bxlm ^= bxnm[bxe2];
+    bxlc ^= bxnc[bxe2]
+  fi bxe2 != 0;
+  burn bxe2
+
+procedure bxkeep
+  bxe2 ^= nx[bxn];
+  call bxlist;
+  bxt ^= bxod + bxld;
+  call bxsat;
+  bxu ^= bxnd[bxn];
+  bxnd[bxn] ^= bxu;
+  burn bxu;
+  bxnd[bxn] ^= bxt;
+  burn bxt;
+  bxt ^= bxom + bxlm;
+  call bxsat;
+  bxu ^= bxnm[bxn];
+  bxnm[bxn] ^= bxu;
+  burn bxu;
+  bxnm[bxn] ^= bxt;
+  burn bxt;
+  bxt ^= bxoc + bxlc;
+  call bxsat;
+  bxu ^= bxnc[bxn];
+  bxnc[bxn] ^= bxu;
+  burn bxu;
+  bxnc[bxn] ^= bxt;
+  burn bxt;
+  burn bxld;
+  burn bxlm;
+  burn bxlc;
+  call bxmask

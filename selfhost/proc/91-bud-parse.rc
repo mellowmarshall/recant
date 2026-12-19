@@ -110,6 +110,7 @@ procedure bgnum
   call num_scan;
   bgo3 ^= ubad != 0 || x9h != 0;
   burn ubad;
+  bgnv <=> uv;
   burn uv;
   burn x9h;
   burn ut;
@@ -169,11 +170,23 @@ procedure bglimit1
     burn bgat
   fi bgo4;
   burn bgo4;
-  bgo4 ^= bgct != 0 && bgcls != 2 && bgun == 0;
+  bgo4 ^= bgct != 0 && (bgcls == 3 || (bgcls != 2 && bgcg != 0) || bgln + 1 >= BGL_MAX) && bgun == 0;
   if bgo4 then
     bgun ^= 1
   fi bgo4;
   burn bgo4;
+  bgo4 ^= bgct != 0 && bgln + 1 < BGL_MAX;
+  if bgo4 then
+    bglk[bgln] ^= bgn + 1;
+    bglc[bgln] ^= bgcls;
+    bglo[bgln] ^= bgco;
+    bglv[bgln] ^= bgnv;
+    bgln += 1
+  fi bgo4;
+  burn bgo4;
+  burn bgnv;
+  burn bgco;
+  burn bgcg;
   burn bgcls;
   burn bgct
 

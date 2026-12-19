@@ -1,0 +1,130 @@
+procedure bxrchar
+  bxrc ^= src[bxri];
+  bxx ^= bxrc >= 48 && bxrc <= 57;
+  bxy ^= (bxrc >= 97 && bxrc <= 102) || (bxrc >= 65 && bxrc <= 70);
+  bxz ^= (bxrc >= 65 && bxrc <= 90) || (bxrc >= 97 && bxrc <= 122);
+  bxa ^= bxx || (bxrc == 120 && bxrn == 1 && bxrz && !bxrv) || (bxy && bxrv);
+  bxb ^= (bxrs == 3 || bxrs == 9) && (bxrc == 32 || bxrc == 44 || bxrc == 93);
+  bxre += bxb && bxrv && bxrn == 0;
+  bxrq += bxrs == 2 && bxx;
+  bxrw += bxrs == 8 && bxx;
+  bxt ^= (bxrs == 1) * ((bxrc == 32) * 1 + (bxrc == 91) * 2) + (bxrs == 2) * ((bxrc == 32) * 2 + bxx * 3) + (bxrs == 3) * (bxa * 3 + (bxrc == 32) * 4) + (bxrs == 3 || bxrs == 4) * ((bxrc == 44) * 2 + (bxrc == 93) * 5) + (bxrs == 4) * (bxrc == 32) * 4 + (bxrs == 5) * ((bxrc == 32) * 5 + (bxrc == 45) * 6) + (bxrs == 6) * (bxrc == 62) * 7 + (bxrs == 7) * ((bxrc == 32) * 7 + (bxrc == 91) * 8 + (bxrc == 115) * 12);
+  bxt += (bxrs == 8) * ((bxrc == 32) * 8 + bxx * 9) + (bxrs == 9) * (bxa * 9 + (bxrc == 32) * 10) + (bxrs == 9 || bxrs == 10) * ((bxrc == 44) * 8 + (bxrc == 93) * 11) + (bxrs == 10) * (bxrc == 32) * 10 + (bxrs == 11) * (bxrc == 32 || bxrc == 13) * 11 + (bxrs == 12) * (bxrc == 116) * 13 + (bxrs == 13) * (bxrc == 111) * 14 + (bxrs == 14) * (bxrc == 112) * 15 + (bxrs == 15 || bxrs == 16) * (bxrc == 32) * 16 + (bxrs == 16) * bxz * 17 + (bxrs == 17) * (bxz || bxx || bxrc == 95) * 17 + (bxrs == 17 || bxrs == 18) * (bxrc == 32 || bxrc == 13) * 18;
+  bxu ^= (bxrs == 2 || bxrs == 8) && bxx;
+  bxv ^= (bxrs == 3 || bxrs == 9) && bxa && !(bxrc == 120 && bxrn == 1 && bxrz && !bxrv);
+  bxw ^= (bxrs == 3 || bxrs == 9) && bxrc == 120 && bxrn == 1 && bxrz && !bxrv;
+  if bxu then
+    burn bxrn;
+    burn bxrz;
+    burn bxrv;
+    bxrn ^= 1;
+    bxrz ^= bxrc == 48
+  fi bxu;
+  bxrn += bxv;
+  if bxw then
+    burn bxrn;
+    bxrv ^= 1
+  fi bxw;
+  bxre += (bxrv == 0 && bxrn > 9) || (bxrv != 0 && bxrn > 8);
+  burn bxw;
+  burn bxv;
+  burn bxu;
+  burn bxb;
+  burn bxa;
+  burn bxz;
+  burn bxy;
+  burn bxx;
+  burn bxrs;
+  bxrs <=> bxt;
+  burn bxrc;
+  bxri += 1
+
+procedure bxrline
+  bxrs ^= 1;
+  bxri += 7;
+  bxrc ^= src[bxri];
+  from bxrd == 0 do
+    skip
+  loop
+    bxrd += 1;
+    burn bxrc;
+    call bxrchar;
+    if bxri < nsrc then
+      bxrc ^= src[bxri]
+    fi bxri < nsrc
+  until bxri >= nsrc || bxrc == 10 || bxrc == 0 || bxrs == 0;
+  burn bxrd;
+  burn bxrc;
+  bxre += !((bxrs == 11 && bxrw == nslot) || bxrs == 17 || bxrs == 18) || bxrq != nslot;
+  burn bxrs;
+  burn bxrq;
+  burn bxrw;
+  burn bxrn;
+  burn bxrz;
+  burn bxrv
+
+procedure bxrhead
+  bxt ^= bxri + 7 <= nsrc;
+  if bxt then
+    bxa ^= src[bxri];
+    bxl ^= bxa == 47;
+    burn bxa;
+    bxa ^= src[bxri + 1];
+    bxl += bxa == 47;
+    burn bxa;
+    bxa ^= src[bxri + 2];
+    bxl += bxa == 32;
+    burn bxa;
+    bxa ^= src[bxri + 3];
+    bxl += bxa == 114;
+    burn bxa;
+    bxa ^= src[bxri + 4];
+    bxl += bxa == 117;
+    burn bxa;
+    bxa ^= src[bxri + 5];
+    bxl += bxa == 110;
+    burn bxa;
+    bxa ^= src[bxri + 6];
+    bxl += bxa == 58;
+    burn bxa
+  fi bxt;
+  burn bxt;
+  if bxl == 7 then
+    call bxrline
+  else
+    bxri += 1
+  fi bxl == 7;
+  burn bxl
+
+procedure bxrskip
+  bxrc ^= src[bxri];
+  from bxrd == 0 do
+    skip
+  loop
+    bxrd += 1;
+    bxri += 1;
+    burn bxrc;
+    if bxri < nsrc then
+      bxrc ^= src[bxri]
+    fi bxri < nsrc
+  until bxri >= nsrc || bxrc == 10 || bxrc == 0;
+  burn bxrd;
+  burn bxrc
+
+procedure bxruns
+  from bxsh == 0 do
+    skip
+  loop
+    bxsh += 1;
+    call bxrhead;
+    call bxrskip;
+    bxrc ^= src[bxri];
+    bxt ^= bxri < nsrc && bxrc == 10;
+    bxri += bxt;
+    burn bxt;
+    burn bxrc
+  until bxri >= nsrc || bxre != 0;
+  burn bxsh;
+  burn bxri;
+  bxrok ^= bxre == 0;
+  burn bxre

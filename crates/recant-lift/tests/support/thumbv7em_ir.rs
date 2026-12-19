@@ -148,6 +148,27 @@ fn insert_in_entry(ir: &str, sym: &str, inst: &str) -> String {
     out.join("\n") + "\n"
 }
 
+fn edit_attr_group(ir: &str, grp_prefix: &str, needle: &str, repl: &str, what: &str) -> String {
+    let mut found = false;
+    let out: Vec<String> = ir
+        .lines()
+        .map(|l| {
+            if !found && l.starts_with(grp_prefix) {
+                assert!(
+                    l.contains(needle),
+                    "missing needle for {what}: {needle} in {l}"
+                );
+                found = true;
+                l.replacen(needle, repl, 1)
+            } else {
+                l.to_string()
+            }
+        })
+        .collect();
+    assert!(found, "attribute group {grp_prefix} not found for {what}");
+    out.join("\n") + "\n"
+}
+
 pub fn target_refusals(
     ir: &str,
     crc_sym: &str,
@@ -177,32 +198,45 @@ pub fn target_refusals(
         ),
     ));
     out.push((
-        "wrong target-cpu",
+        "duplicate triple",
         crc_sym.to_string(),
         replace_first(
             ir,
+            "target triple = \"thumbv7em-unknown-none-eabihf\"",
+            "target triple = \"thumbv7em-unknown-none-eabihf\"\ntarget triple = \"thumbv7em-unknown-none-eabihf\"",
+            "duplicate triple",
+        ),
+    ));
+    out.push((
+        "wrong target-cpu",
+        crc_sym.to_string(),
+        edit_attr_group(
+            ir,
             &grp_prefix,
-            &format!("{grp_prefix}\"target-cpu\"=\"generic-rv32\" "),
+            "\"target-cpu\"=\"generic\"",
+            "\"target-cpu\"=\"generic-rv32\"",
             "wrong target-cpu",
         ),
     ));
     out.push((
         "disallowed uwtable",
         crc_sym.to_string(),
-        replace_first(
+        edit_attr_group(
             ir,
             &grp_prefix,
-            &format!("{grp_prefix}uwtable "),
+            "memory(none) ",
+            "memory(none) uwtable ",
             "disallowed uwtable",
         ),
     ));
     out.push((
         "disallowed nonlazybind",
         crc_sym.to_string(),
-        replace_first(
+        edit_attr_group(
             ir,
             &grp_prefix,
-            &format!("{grp_prefix}nonlazybind "),
+            "nounwind ",
+            "nounwind nonlazybind ",
             "disallowed nonlazybind",
         ),
     ));

@@ -111,6 +111,7 @@ procedure ohname
 procedure ceval2
   oxn ^= cx;
   ostp ^= czr != 0;
+  oexd ^= czr != 0;
   call oeval;
   burn oxn;
   cres <=> oal;

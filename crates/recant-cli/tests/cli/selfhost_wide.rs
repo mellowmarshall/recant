@@ -404,3 +404,98 @@ fn stage1_prints_64_bit_forms_that_read_back_to_the_same_rmir() {
         assert_eq!((a.code, &a.out), (Exit::Ok, &b.out), "{a:?} {b:?}");
     }
 }
+
+#[test]
+fn stage1_matches_exact_wide_record_name_collisions() {
+    let long_f = "f".repeat(120);
+    for case in [
+        "struct T { u64 a }\nstruct T @v\nx\nprocedure p(v__a__hi)\n  v__a__hi += 1\nprocedure main\n  call p(x)\n".into(),
+        "struct T { u64 a }\nstruct T @v\nu64 e\nprocedure p(u64 v__a__lo)\n  v__a__lo += 1\nprocedure main\n  call p(e)\n".into(),
+        "struct I { u64 a }\nstruct O { struct I s }\nstruct O @o\no__s__a__lo\nprocedure main\n  o.s.a += 1\n".into(),
+        "struct I { u64 a }\nstruct O { struct I s }\nstruct O @o\no__s__a__hi\nprocedure main\n  o.s.a += 1\n".into(),
+        "v__a__lo\nstruct T { u64 a }\nstruct T @v\nprocedure main\n  v.a += 1\n".into(),
+        "struct T { u64 a }\nstruct T @v\narray v__a__lo[2]\nprocedure main\n  v.a += 1\n".into(),
+        "struct U { u32 x }\nstruct T { u64 a }\nstruct T @v\nstruct U v__a__lo\nprocedure main\n  v.a += 1\n".into(),
+        "struct I { u64 c }\nstruct O { struct I a__b }\nstruct O @v\nv__a__b__c__lo\nprocedure main\n  v.a__b.c += 1\n".into(),
+        "struct I { u64 b__c }\nstruct O { struct I a }\nstruct O @v\nv__a__b__c__lo\nprocedure main\n  v.a.b__c += 1\n".into(),
+        "struct A { u64 x }\nstruct B { struct A b }\nstruct C { struct B c }\nstruct D { struct C d }\nstruct D @v\nv__d__c__b__x__lo\nprocedure main\n  v.d.c.b.x += 1\n".into(),
+        format!("struct T {{ u64 {long_f} }}\nstruct T @v\nv__{long_f}__lo\nprocedure main\n  v.{long_f} += 1\n"),
+        "edition \"2027\"\nstruct T { a: u64 }\n@v: T\nv__a__lo: u32\nfn main() { v.a += 1 }\n".into(),
+        "struct T { i64 a }\nstruct T @v\nv__a__hi\nprocedure main\n  v.a += 1\n".into(),
+    ] {
+        let (src, at) = marked(&case);
+        assert_eq!(first_diagnostic(&src), Some(at), "check: {src}");
+        assert_eq!(refused_at(&src), Some(at), "stage1: {src}");
+    }
+    for (src, store) in [
+        (
+            "struct T { u64 a }\nstruct T v\nfoo__lo\nfoo__hi\nprocedure main\n  v.a += 7;\n  foo__lo += 3;\n  foo__hi ^= 5\n",
+            "1,2,10,20",
+        ),
+        (
+            "struct T { u64 a }\nstruct T v\nv__b__lo\nprocedure main\n  v.a += 9;\n  v__b__lo += 4\n",
+            "3,0,5",
+        ),
+        (
+            "struct I { u64 a }\nstruct O { struct I s }\nstruct O o\no__a__lo\no__s__lo\nprocedure main\n  o.s.a += 11;\n  o__a__lo += 2;\n  o__s__lo += 6\n",
+            "1,0,3,4",
+        ),
+        (
+            "struct T { u32 a, u64 b }\nstruct T v\nv__a__lo\nprocedure main\n  v.a += 2;\n  v.b += 8;\n  v__a__lo += 9\n",
+            "1,2,3,4",
+        ),
+        (
+            "struct T { u64 a }\nstruct T v\nu64 v__a\nprocedure main\n  v.a += 5;\n  v__a += 13\n",
+            "1,2,3,4",
+        ),
+        (
+            "struct T { u64 a }\nstruct T v\nx\nprocedure p(foo__lo)\n  foo__lo += 17\nprocedure main\n  v.a += 1;\n  call p(x)\n",
+            "2,0,3",
+        ),
+        (
+            "struct T { u64 a }\nstruct T v\nx__a__lo\nprocedure p(struct T x)\n  x.a += 19\nprocedure main\n  call p(v);\n  x__a__lo += 23\n",
+            "1,0,2",
+        ),
+        (
+            "edition \"2027\"\nstruct T { a: u64 }\nv: T\nfoo__lo: u32\nfn main() {\n  v.a += 29\n  foo__lo += 31\n}\n",
+            "4,0,5",
+        ),
+    ] {
+        let f = Temp::with("wide_ok.rc", src);
+        let r = recant(&["check".as_ref(), f.path().as_os_str()]);
+        assert_eq!(r.code, Exit::Ok, "{src}: {r:?}");
+        let part = emitted(f.path()).expect("stage 1 accepts unrelated __lo/__hi");
+        let n = native(&part);
+        let path = f.path().to_str().expect("path");
+        let got = exec(n.bin.path(), &["--store", store]);
+        assert_eq!(
+            got,
+            (
+                Some(0),
+                crate::selfhost_consts::rust_run(path, store, false)
+            ),
+            "{src}"
+        );
+        let end = got.1.trim_matches(['[', ']']).replace(", ", ",");
+        let back = exec(n.bin.path(), &["--backward", "--store", &end]);
+        assert_eq!(
+            back,
+            (Some(0), crate::selfhost_consts::rust_run(path, &end, true)),
+            "{src} back {end}"
+        );
+    }
+    for src in [
+        "struct I { u64 c }\nstruct O { struct I a__b }\nstruct O v\nv__a__b__lo\nprocedure main\n  v.a__b.c += 1\n".into(),
+        "struct A { u64 x }\nstruct B { struct A b }\nstruct C { struct B c }\nstruct D { struct C d }\nstruct D v\nv__d__c__b__y__lo\nprocedure main\n  v.d.c.b.x += 1\n".into(),
+        format!("struct T {{ u64 {long_f} }}\nstruct T v\nv__{long_f}x__lo\nprocedure main\n  v.{long_f} += 1\n"),
+        "struct T { u64 a }\nstruct T v\nv__a__xlo\nprocedure main\n  v.a += 1\n".into(),
+    ] {
+        let f = Temp::with("wide_edge_ok.rc", &src);
+        assert_eq!(
+            recant(&["check".as_ref(), f.path().as_os_str()]).code,
+            Exit::Ok,
+            "{src}"
+        );
+        assert!(emitted(f.path()).is_some(), "{src}");
+    }
+}

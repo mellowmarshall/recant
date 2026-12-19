@@ -37,6 +37,11 @@ procedure oslist
     ovt ^= oxk == F_RET && oxv2 == 2;
     burn oxv2;
     if (oxk == F_LET || oxk == F_IF || oxk == F_RET) && ovt == 0 then
+      if oxk == F_IF then
+        oxv2 ^= nct[ozn];
+        oexd += oxv2 != 0;
+        burn oxv2
+      fi oxk == F_IF;
       own ^= ozn;
       owz ^= 8 * (oxk == F_LET) + 10 * (oxk == F_IF) + 15 * (oxk == F_RET);
       call opushw;

@@ -2,6 +2,7 @@ procedure oyexpr
   oyst ^= oye1;
   burn oye1;
   oxq[0] ^= oyx0 * 4;
+  oxdp[0] ^= oyvp + oybd;
   oxqp += 1;
   from oyn4 == 0 do
     skip

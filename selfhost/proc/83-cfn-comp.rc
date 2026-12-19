@@ -182,6 +182,7 @@ procedure ocrun
   opn2 ^= cqx;
   call opex;
   burn opn2;
+  burn oexd;
   ostp ^= 1;
   from orn == 0 do
     skip

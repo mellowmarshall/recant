@@ -40,6 +40,7 @@ procedure opushw
   owt[owp] ^= owq;
   owf[owp] ^= owc1;
   owg[owp] ^= owc2;
+  oen[owp] ^= oexd;
   owp += 1;
   burn own;
   burn owz;
@@ -63,6 +64,8 @@ procedure opopw
   owf[owp] ^= ozc1;
   ozc2 ^= owg[owp];
   owg[owp] ^= ozc2;
+  oexd ^= oen[owp];
+  oen[owp] ^= oexd;
   ozn ^= ozk >> 5;
   ozt ^= ozk & 31;
   burn ozk
@@ -83,6 +86,7 @@ procedure oeval
   opn2 ^= oxn;
   call opex;
   burn opn2;
+  burn oexd;
   from orn == 0 do
     skip
   loop
@@ -207,6 +211,13 @@ procedure odispatch
 procedure oexpr
   oxk ^= nk[ozn];
   oxt ^= nt[ozn];
+  oexq ^= oexd >= DEPTH_MAX;
+  if oexq then
+    oet ^= oxt;
+    call ofail1;
+    burn oet
+  else
+  oexd += 1;
   if oxk == N_NUM then
     call onum
   fi oxk == N_NUM;
@@ -253,7 +264,9 @@ procedure oexpr
     oet ^= oxt;
     call ofail1;
     burn oet
-  fi oxk > N_CALL && oxk != N_CAST && oxk != F_IF && oxk != N_RLIT && oxk != N_TUP;
+  fi oxk > N_CALL && oxk != N_CAST && oxk != F_IF && oxk != N_RLIT && oxk != N_TUP
+  fi oexq;
+  burn oexq;
   burn oxt;
   burn oxk
 
@@ -336,4 +349,5 @@ procedure opopz
   burn ozy;
   burn ozq;
   burn ozc1;
-  burn ozc2
+  burn ozc2;
+  burn oexd

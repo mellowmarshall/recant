@@ -21,6 +21,7 @@ procedure rfdup
   burn lim;
   burn vok;
   fid[nfld] ^= vd;
+  ftok[nfld] ^= vtk;
   burn vd
 
 procedure rfarr

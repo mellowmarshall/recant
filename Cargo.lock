@@ -60,6 +60,7 @@ dependencies = [
  "recant-meter",
  "recant-meter-budgets",
  "recant-mir",
+ "recant-netlist",
  "recant-onnx",
  "recant-opt",
  "recant-smt",

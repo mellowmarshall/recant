@@ -9,6 +9,7 @@ use crate::args_check;
 use crate::args_cost::{self, CostCmd};
 use crate::args_harness::{self, HarnessCmd};
 use crate::args_lint::{self, LintCmd};
+use crate::args_netlist::{self, NetlistCmd};
 use crate::args_onnx::{self, OnnxCmd};
 use crate::args_test::{self, TestCmd};
 use crate::completions::{self, CompletionsCmd};
@@ -132,6 +133,8 @@ pub enum Cmd {
     Analyze(crate::args_analyze::AnalyzeArgs),
     /// `cost FILE|- ...`.
     Cost(CostCmd),
+    /// `netlist FILE.rc ...` (`crate::netlist_cmd`).
+    Netlist(NetlistCmd),
     /// `onnx FILE.onnx ...` (`crate::onnx`).
     Onnx(OnnxCmd),
     /// `harness CANDIDATE.rc ...` (`crate::harness`).
@@ -224,8 +227,8 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
         "doctor" => return doctor::parse(rest).map(|args| args.map(Cmd::Doctor)),
         "completions" => return completions::parse(rest).map(|c| Some(Cmd::Completions(c))),
         "man" => return man::parse(rest).map(|c| Some(Cmd::Man(c))),
-        "check" | "mir" | "build" | "run" | "profile" | "analyze" | "cost" | "onnx" | "harness"
-        | "test" | "lint" | "doc" | "bench" => {}
+        "check" | "mir" | "build" | "run" | "profile" | "analyze" | "cost" | "netlist" | "onnx"
+        | "harness" | "test" | "lint" | "doc" | "bench" => {}
         _ => return Err(format!("unknown command `{cmd}`")),
     }
     let mut files = Vec::new();
@@ -377,6 +380,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
     }
     crate::args_path::guard_output(val("-o"), false, &file, None)?;
     Ok(Some(match cmd {
+        "netlist" => Cmd::Netlist(args_netlist::parse(file, &get, &val)?),
         "onnx" => Cmd::Onnx(args_onnx::onnx(file, get("--json").is_some(), &val)?),
         _ => return Err(format!("unknown command `{cmd}`")),
     }))

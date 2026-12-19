@@ -62,7 +62,7 @@ fn string_bytes(s: &str) -> Option<usize> {
 fn global(t: &[&str], target: Target) -> bool {
     let exported = match target {
         Target::X86_64 => "local_unnamed_addr",
-        Target::Riscv32 => "dso_local local_unnamed_addr",
+        Target::Riscv32 | Target::Thumbv7em => "dso_local local_unnamed_addr",
     };
     let read = || {
         let t = lit(one(t, crate::llvm_gate::global)?, "=")?;
@@ -108,7 +108,10 @@ fn panic_location(t: &[&str], _target: Target) -> bool {
 
 fn panic_vtable(t: &[&str], target: Target) -> bool {
     let read = || {
-        (target == Target::Riscv32).then_some(())?;
+        match target {
+            Target::X86_64 => return None,
+            Target::Riscv32 | Target::Thumbv7em => {}
+        }
         let t = one(t, |s| s.strip_prefix("@vtable.").is_some_and(nat))?;
         let t = crate::llvm_gate::opt(lit(t, "= private")?, "unnamed_addr");
         let t = lit(t, "constant < { [ 12 x i8 ] , ptr } > < { [ 12 x i8 ] c")?;

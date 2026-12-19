@@ -100,8 +100,9 @@ pub(crate) fn memset(t: &[&str], target: Target) -> bool {
         lit(one(lit(t, &len)?, nat)?, ", i1 false )")
     };
     let clear = || {
-        if target != Target::Riscv32 {
-            return None;
+        match target {
+            Target::X86_64 => return None,
+            Target::Riscv32 | Target::Thumbv7em => {}
         }
         let r = lit(
             opt(t, "tail"),

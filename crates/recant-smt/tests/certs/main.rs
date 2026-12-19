@@ -228,6 +228,7 @@ mod target32_claims;
 mod target32_fold;
 mod target32_phi;
 mod target32_zext;
+mod thumbv7em;
 mod two64;
 mod two64_div;
 mod two64_mul;

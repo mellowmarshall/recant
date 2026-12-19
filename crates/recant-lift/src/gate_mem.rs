@@ -118,8 +118,12 @@ pub(crate) fn memset(c: &mut Cur) -> bool {
             && c.w("i1 false")
             && c.p(')')
     });
+    let allow_tail_memset = match c.target {
+        crate::target::Target::X86_64 => false,
+        crate::target::Target::Riscv32 | crate::target::Target::Thumbv7em => true,
+    };
     fixed
-        || (c.target == crate::target::Target::Riscv32
+        || (allow_tail_memset
             && c.opt("tail")
             && c.w("call void")
             && c.global_is("llvm.memset.p0.i32")

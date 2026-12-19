@@ -66,6 +66,18 @@ const PANIC_RV32: [&str; 8] = [
     "\"target-features\" = \"+m,+zmmul,+forced-atomics\"",
 ];
 
+const PANIC_THUMB: [&str; 9] = [
+    "cold",
+    "minsize",
+    "noinline",
+    "noreturn",
+    "nounwind",
+    "optsize",
+    "\"frame-pointer\" = \"all\"",
+    "\"target-cpu\" = \"generic\"",
+    "\"target-features\" = \"+vfp4d16sp\"",
+];
+
 pub(crate) const PANIC_TABLE: [Production; 1] = [("attributes", false, panic_attributes)];
 
 fn memory_opt<'a, 'b>(t: &'a [&'b str]) -> &'a [&'b str] {
@@ -115,6 +127,14 @@ pub(crate) fn attributes(t: &[&str], target: Target) -> bool {
                 "\"target-features\" = \"+m,+zmmul,+forced-atomics\"",
             ],
         ),
+        Target::Thumbv7em => (
+            &PRE_MEMORY_RV32,
+            &[
+                "\"frame-pointer\" = \"all\"",
+                "\"target-cpu\" = \"generic\"",
+                "\"target-features\" = \"+vfp4d16sp\"",
+            ],
+        ),
     };
     let read = || {
         let body = lit(one(lit(t, "attributes")?, group)?, "= {")?;
@@ -131,6 +151,7 @@ fn panic_attributes(t: &[&str], target: Target) -> bool {
     let allowed: &[&str] = match target {
         Target::X86_64 => &PANIC_X86,
         Target::Riscv32 => &PANIC_RV32,
+        Target::Thumbv7em => &PANIC_THUMB,
     };
     let read = || {
         let body = lit(one(lit(t, "attributes")?, group)?, "= {")?;

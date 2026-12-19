@@ -222,6 +222,9 @@ mod suite_tests;
 mod tables;
 mod target32;
 mod target32_machines;
+mod thumbv7em;
+#[path = "../support/thumbv7em_ir.rs"]
+mod thumbv7em_ir;
 mod trips;
 mod trips_odd;
 mod trips_rem;

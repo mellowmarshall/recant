@@ -25,7 +25,7 @@ pub(crate) const MODULE: [crate::gate::Production; 6] = [
     ("panic_location", false, panic_location),
     ("panic_vtable", false, panic_vtable),
     ("declare", false, crate::gate_decl::declare),
-    ("attributes", false, crate::gate_decl::attributes),
+    ("attributes", false, crate::gate_decl_attr::attributes),
     ("datalayout", false, datalayout),
 ];
 
@@ -63,7 +63,7 @@ fn printed_bytes(s: &str) -> Option<usize> {
 fn global(c: &mut Cur) -> bool {
     let exported = match c.target {
         Target::X86_64 => "local_unnamed_addr",
-        Target::Riscv32 => "dso_local local_unnamed_addr",
+        Target::Riscv32 | Target::Thumbv7em => "dso_local local_unnamed_addr",
     };
     let head = c.global()
         && c.p('=')
@@ -128,7 +128,11 @@ fn panic_location(c: &mut Cur) -> bool {
 }
 
 fn panic_vtable(c: &mut Cur) -> bool {
-    c.target == Target::Riscv32
+    let allow_vtable = match c.target {
+        Target::X86_64 => false,
+        Target::Riscv32 | Target::Thumbv7em => true,
+    };
+    allow_vtable
         && c.next(|t| matches!(t, Tok::Global(n) if n.strip_prefix("vtable.").is_some_and(crate::gate_define::number)))
         && c.p('=')
         && c.w("private")

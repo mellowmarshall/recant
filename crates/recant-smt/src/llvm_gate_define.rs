@@ -79,7 +79,8 @@ fn param<'a, 'b>(t: &'a [&'b str], target: Target) -> Option<&'a [&'b str]> {
     let t = match (w, target) {
         (1, _) => opt(t, "zeroext"),
         (8 | 16, Target::Riscv32) => lit(t, "zeroext").or_else(|| lit(t, "signext")).unwrap_or(t),
-        (8 | 16, _) => opt(t, "signext"),
+        (8 | 16, Target::X86_64) => opt(t, "signext"),
+        (8 | 16, Target::Thumbv7em) => t,
         _ => t,
     };
     let t = match range(t) {
@@ -124,7 +125,9 @@ pub(crate) fn define(t: &[&str], target: Target) -> bool {
         let t = lit(t, "define")?;
         let t = match target {
             Target::X86_64 => opt(t, "internal fastcc"),
-            Target::Riscv32 => lit(t, "internal fastcc").or_else(|| lit(t, "dso_local"))?,
+            Target::Riscv32 | Target::Thumbv7em => {
+                lit(t, "internal fastcc").or_else(|| lit(t, "dso_local"))?
+            }
         };
         let mut t = lit(one(result(t)?, crate::llvm_gate::global)?, "(")?;
         if let Some(rest) = lit(t, ")") {

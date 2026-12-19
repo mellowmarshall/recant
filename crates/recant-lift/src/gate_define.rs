@@ -87,11 +87,20 @@ fn param(c: &mut Cur) -> bool {
         return false;
     };
     c.opt("noundef");
-    if w == 1 {
-        c.opt("zeroext");
-    } else if matches!(w, 8 | 16) && !(c.target == Target::Riscv32 && c.attempt(|c| c.w("zeroext")))
-    {
-        c.opt("signext");
+    match (w, c.target) {
+        (1, _) => {
+            c.opt("zeroext");
+        }
+        (8 | 16, Target::X86_64) => {
+            c.opt("signext");
+        }
+        (8 | 16, Target::Riscv32) => {
+            if !c.attempt(|c| c.w("zeroext")) {
+                c.opt("signext");
+            }
+        }
+        (8 | 16, Target::Thumbv7em) => {}
+        _ => {}
     }
     // a malformed `range` stays, and `%v` is then not next
     c.range().is_none_or(|k| k == w) && c.local()
@@ -126,7 +135,9 @@ fn result(c: &mut Cur) -> bool {
 fn linkage(c: &mut Cur) -> bool {
     match c.target {
         Target::X86_64 => c.opt("internal fastcc"),
-        Target::Riscv32 => c.attempt(|c| c.w("internal fastcc")) || c.w("dso_local"),
+        Target::Riscv32 | Target::Thumbv7em => {
+            c.attempt(|c| c.w("internal fastcc")) || c.w("dso_local")
+        }
     }
 }
 

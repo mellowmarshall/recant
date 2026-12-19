@@ -229,10 +229,11 @@ fn define(target: Target, t: &[Tok]) -> String {
         && head.get(1).map(Tok::show).as_deref() == Some("fastcc")
     {
         k = 2;
-    } else if target == Target::Riscv32
-        && head.first().map(Tok::show).as_deref() == Some("dso_local")
+    } else if match target {
+        Target::X86_64 => false,
+        Target::Riscv32 | Target::Thumbv7em => true,
+    } && head.first().map(Tok::show).as_deref() == Some("dso_local")
     {
-        // RV32IM's `dso_local` (#511)
         k = 1;
     }
     while k < head.len() {
@@ -350,7 +351,10 @@ fn parameter(p: &[Tok], target: Target) -> Option<String> {
             "noundef" => k += 1,
             "zeroext" if first == "i1" => k += 1,
             "zeroext" | "signext"
-                if target == Target::Riscv32 && ["i8", "i16"].contains(&first.as_str()) =>
+                if match target {
+                    Target::X86_64 | Target::Thumbv7em => false,
+                    Target::Riscv32 => true,
+                } && ["i8", "i16"].contains(&first.as_str()) =>
             {
                 k += 1
             }

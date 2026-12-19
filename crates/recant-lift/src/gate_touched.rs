@@ -76,9 +76,10 @@ pub(crate) fn touched(p: &str, toks: &[Tok], target: Target) -> bool {
     let c = &mut c;
     let shape = match p {
         "define" => {
-            // RV32IM (#511): `define dso_local void`, no personality (its
-            // panics abort)
-            let x86 = target == Target::X86_64;
+            let x86 = match target {
+                Target::X86_64 => true,
+                Target::Riscv32 | Target::Thumbv7em => false,
+            };
             let head = if x86 {
                 "define void"
             } else {

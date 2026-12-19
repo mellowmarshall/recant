@@ -154,6 +154,7 @@ procedure emit
   call init_rcasts;
   call init_efor;
   call init_ltext2;
+  call cl_init_text;
   call init_ops;
   call sbuild;
   call fwcheck;

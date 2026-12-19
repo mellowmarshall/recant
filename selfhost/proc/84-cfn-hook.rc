@@ -183,7 +183,9 @@ procedure rfold
   ofk2 ^= nk[rnode];
   ofv1 ^= nfs[rnode];
   ofv2 ^= nos[rnode];
-  ofq4 ^= ofk2 == N_CALL || (ofns != 0 && (ofv1 != 0 || ofv2 != 0));
+  cl_k ^= nkl[rnode];
+  ofq4 ^= !(ofk2 == N_IDX && cl_k != 0) && (ofk2 == N_CALL || (ofns != 0 && (ofv1 != 0 || ofv2 != 0)));
+  burn cl_k;
   if ofq4 then
     oxn ^= rnode;
     call ohas;

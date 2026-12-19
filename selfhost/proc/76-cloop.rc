@@ -1,0 +1,400 @@
+procedure cl_forbeg
+  if krf == 1 then
+    cl_c ^= nct[rnode];
+    cl_t ^= na[rnode];
+    cl_lo ^= nv[cl_t];
+    burn cl_t;
+    cl_t ^= nb[rnode];
+    cl_hi ^= nv[cl_t];
+    burn cl_t;
+    cl_ok ^= cl_c == 0 && cl_hi >= cl_lo && cl_hi - cl_lo < 4096;
+    burn cl_c;
+    if cl_ok then
+      cl_rn ^= na[rnode];
+      call cl_pure;
+      burn cl_rn;
+      cl_rn ^= nb[rnode];
+      call cl_pure;
+      burn cl_rn;
+      cl_rt ^= nt[rnode];
+      cl_ri ^= tid[cl_rt];
+      burn cl_rt;
+      cl_rs ^= ival[cl_ri];
+      cl_ty ^= vty[cl_rs];
+      burn cl_rs;
+      cl_tk ^= cl_ty == 0 && cl_bad == 0;
+      burn cl_bad;
+      burn cl_ty;
+      if cl_tk then
+        cl_on ^= 1;
+        cl_id ^= cl_ri;
+        cl_cnt ^= cl_hi - cl_lo + 1
+      fi cl_tk;
+      burn cl_tk;
+      burn cl_ri
+    fi cl_ok;
+    if cl_on == 0 then
+      burn cl_hi;
+      burn cl_lo
+    fi cl_on == 0;
+    burn cl_ok
+  fi krf == 1
+
+procedure cl_forend
+  if krf == 1 then
+    burn cl_used;
+    burn cl_cnt;
+    burn cl_hi;
+    burn cl_lo;
+    burn cl_id;
+    burn cl_on
+  fi krf == 1
+
+procedure cl_pure
+  cl_e ^= cl_rn * 2;
+  call cl_spush;
+  from cl_j == 0 do
+    skip
+  loop
+    cl_j += 1;
+    cl_sp -= 1;
+    cl_it ^= cl_s[cl_sp];
+    cl_s[cl_sp] ^= cl_it;
+    cl_n ^= cl_it >> 1;
+    burn cl_it;
+    cl_nk ^= nk[cl_n];
+    if cl_nk == N_UN || cl_nk == N_BIN then
+      if cl_nk == N_BIN then
+        cl_k ^= nb[cl_n];
+        cl_e ^= cl_k * 2;
+        burn cl_k;
+        call cl_spush
+      fi cl_nk == N_BIN;
+      cl_k ^= na[cl_n];
+      cl_e ^= cl_k * 2;
+      burn cl_k;
+      call cl_spush
+    else
+      if cl_nk == N_NUM then
+        cl_ct ^= nct[cl_n];
+        cl_vh ^= nvh[cl_n];
+        cl_bad += cl_ct != 0 || cl_vh != 0;
+        burn cl_vh;
+        burn cl_ct
+      else
+        if cl_nk == N_NAME then
+          cl_t ^= nt[cl_n];
+          cl_ri ^= tid[cl_t];
+          burn cl_t;
+          cl_kd ^= ikind[cl_ri];
+          cl_vh ^= ivh[cl_ri];
+          cl_ct ^= ict[cl_ri];
+          cl_bad += cl_kd != K_CONST || cl_vh != 0 || cl_ct != 0;
+          burn cl_ct;
+          burn cl_vh;
+          burn cl_kd;
+          burn cl_ri
+        else
+          cl_bad += 1
+        fi cl_nk == N_NAME
+      fi cl_nk == N_NUM
+    fi cl_nk == N_UN || cl_nk == N_BIN;
+    burn cl_nk;
+    burn cl_n
+  until cl_sp == 0;
+  burn cl_j
+
+procedure cl_spush
+  lim ^= cl_sp + 1 >= CS_MAX;
+  if lim then
+    rt ^= ntok;
+    call refuse_at
+  fi lim;
+  burn lim;
+  cl_s[cl_sp] ^= cl_e;
+  cl_sp += 1;
+  burn cl_e
+
+procedure cl_vpush
+  lim ^= cl_vp + 1 >= CS_MAX;
+  if lim then
+    rt ^= ntok;
+    call refuse_at
+  fi lim;
+  burn lim;
+  cl_vs[cl_vp] ^= cl_pv;
+  cl_vp += 1;
+  burn cl_pv
+
+procedure cl_vpop
+  cl_vp -= 1;
+  cl_pv ^= cl_vs[cl_vp];
+  cl_vs[cl_vp] ^= cl_pv
+
+procedure cl_leaf
+  if cl_nk == N_NUM then
+    cl_t ^= nt[cl_n];
+    cl_tc ^= tc[cl_t];
+    if cl_tc == C_NUM then
+      ut ^= cl_t;
+      call num_scan;
+      cl_bad += ubad != 0 || x9h != 0;
+      cl_pv ^= uv;
+      burn ubad;
+      burn uv;
+      burn x9h;
+      burn ut
+    else
+      cl_bad += 1
+    fi cl_tc == C_NUM;
+    burn cl_tc;
+    burn cl_t
+  else
+    cl_t ^= nt[cl_n];
+    cl_ri ^= tid[cl_t];
+    burn cl_t;
+    if cl_ri == cl_id then
+      cl_pv ^= cl_v
+    else
+      cl_kd ^= ikind[cl_ri];
+      cl_vh ^= ivh[cl_ri];
+      cl_ct ^= ict[cl_ri];
+      cl_ok2 ^= cl_kd == K_CONST && cl_vh == 0 && (cl_ct == 0 || cl_ct == 5);
+      burn cl_ct;
+      burn cl_vh;
+      burn cl_kd;
+      if cl_ok2 then
+        cl_pv ^= ival[cl_ri]
+      else
+        cl_bad += 1
+      fi cl_ok2;
+      burn cl_ok2
+    fi cl_ri == cl_id;
+    burn cl_ri
+  fi cl_nk == N_NUM;
+  call cl_vpush
+
+procedure cl_unop
+  cl_t ^= nt[cl_n];
+  cl_op ^= tc[cl_t];
+  burn cl_t;
+  call cl_vpop;
+  cl_a <=> cl_pv;
+  if cl_op == T_TILDE then
+    cl_pv ^= ~cl_a
+  else
+    cl_bad += 1
+  fi cl_op == T_TILDE;
+  burn cl_a;
+  burn cl_op;
+  call cl_vpush
+
+procedure cl_binop
+  cl_t ^= nt[cl_n];
+  cl_op ^= tc[cl_t];
+  burn cl_t;
+  call cl_vpop;
+  cl_b <=> cl_pv;
+  call cl_vpop;
+  cl_a <=> cl_pv;
+  cl_bu ^= cl_b + (cl_b == 0);
+  cl_bs ^= (cl_b < 32) * cl_b;
+  cl_ok2 ^= cl_op == 52 || cl_op == 53 || cl_op == 54 || cl_op == 55 || cl_op == 56 || cl_op == 58 || cl_op == 59 || cl_op == 60 || cl_op == 61 || cl_op == 62;
+  cl_bad += !cl_ok2 || ((cl_op == 55 || cl_op == 56) && cl_b >= 32) || ((cl_op == 61 || cl_op == 62) && cl_b == 0);
+  burn cl_ok2;
+  cl_pv ^= (cl_op == 52) * (cl_a | cl_b) + (cl_op == 53) * (cl_a ^ cl_b) + (cl_op == 54) * (cl_a & cl_b) + (cl_op == 55) * (cl_a << cl_bs) + (cl_op == 56) * (cl_a >> cl_bs);
+  cl_pv += (cl_op == 58) * (cl_a + cl_b) + (cl_op == 59) * (cl_a - cl_b) + (cl_op == 60) * (cl_a * cl_b) + (cl_op == 61) * (cl_a / cl_bu) + (cl_op == 62) * (cl_a % cl_bu);
+  burn cl_bs;
+  burn cl_bu;
+  burn cl_a;
+  burn cl_b;
+  burn cl_op;
+  call cl_vpush
+
+procedure cl_eval
+  cl_e ^= cl_rn * 2;
+  call cl_spush;
+  from cl_j == 0 do
+    skip
+  loop
+    cl_j += 1;
+    cl_sp -= 1;
+    cl_it ^= cl_s[cl_sp];
+    cl_s[cl_sp] ^= cl_it;
+    cl_n ^= cl_it >> 1;
+    cl_ph ^= cl_it & 1;
+    burn cl_it;
+    cl_nk ^= nk[cl_n];
+    if cl_ph == 0 then
+      if cl_nk == N_UN || cl_nk == N_BIN then
+        cl_e ^= cl_n * 2 + 1;
+        call cl_spush;
+        if cl_nk == N_BIN then
+          cl_k ^= nb[cl_n];
+          cl_e ^= cl_k * 2;
+          burn cl_k;
+          call cl_spush
+        fi cl_nk == N_BIN;
+        cl_k ^= na[cl_n];
+        cl_e ^= cl_k * 2;
+        burn cl_k;
+        call cl_spush
+      else
+        if cl_nk == N_NUM || cl_nk == N_NAME then
+          call cl_leaf
+        else
+          cl_bad += 1;
+          call cl_vpush
+        fi cl_nk == N_NUM || cl_nk == N_NAME
+      fi cl_nk == N_UN || cl_nk == N_BIN
+    else
+      if cl_nk == N_UN then
+        call cl_unop
+      else
+        if cl_nk == N_BIN then
+          call cl_binop
+        else
+          cl_bad += 1
+        fi cl_nk == N_BIN
+      fi cl_nk == N_UN
+    fi cl_ph == 0;
+    burn cl_nk;
+    burn cl_ph;
+    burn cl_n
+  until cl_sp == 0;
+  burn cl_j;
+  if cl_vp != 1 then
+    rt ^= nt[krv];
+    call refuse_at
+  fi cl_vp != 1;
+  call cl_vpop;
+  cl_res <=> cl_pv
+
+procedure cl_check
+  from cl_step == 0 do
+    skip
+  loop
+    cl_v ^= cl_lo + cl_step;
+    cl_rn ^= na[krv];
+    call cl_eval;
+    burn cl_rn;
+    burn cl_v;
+    cl_bad += cl_res >= cl_ln;
+    burn cl_res;
+    if cl_bad != 0 then
+      rt ^= nt[krv];
+      call refuse_at
+    fi cl_bad != 0;
+    burn cl_bad;
+    cl_step += 1
+  until cl_step == cl_cnt;
+  burn cl_step
+
+procedure cl_one
+  call krrun;
+  cl_z ^= krt != 0 || kru != 0;
+  if cl_z then
+    cl_ln ^= ilen[krb];
+    cl_ct ^= ict[krb];
+    cl_ok ^= kru == 0 && krf == 1 && cl_on != 0 && cl_ln != 0 && cl_ct >= 2 && cl_ct <= 10 && (cl_used != 0 || ctit <= 4096 - cl_cnt);
+    if cl_ok == 0 then
+      rt ^= nt[krv];
+      call refuse_at
+    fi cl_ok == 0;
+    burn cl_ok;
+    call cl_check;
+    burn cl_ln;
+    cl_u ^= cl_used == 0;
+    if cl_u then
+      ctit += cl_cnt;
+      cl_used ^= 1
+    fi cl_u;
+    burn cl_u;
+    nkl[krv] ^= 1;
+    nv[krv] ^= krb;
+    cl_ct -= 1;
+    ny[krv] ^= cl_ct;
+    burn cl_ct;
+    krtb += 1
+  fi cl_z;
+  burn cl_z;
+  burn kru;
+  burn krt
+
+procedure cl_emit
+  if rph == 0 then
+    cl_id ^= nv[rnode];
+    cl_ty ^= ny[rnode];
+    cl_w ^= cl_ty == 5 || cl_ty == 9;
+    burn cl_ty;
+    cl_of ^= ival[cl_id];
+    cl_ln ^= ilen[cl_id];
+    burn cl_id;
+    if cl_w then
+      qs ^= Q_CL64
+    else
+      qs ^= Q_CL32
+    fi cl_w;
+    call cputs;
+    from cl_j == 0 do
+      skip
+    loop
+      if cl_j != 0 then
+        qs ^= Q_CMA;
+        call cputs
+      fi cl_j != 0;
+      if cl_w then
+        cl_h ^= cth[cl_of + cl_j];
+        if cl_h != 0 then
+          qs ^= Q_QL1;
+          call cputs;
+          env ^= cl_h;
+          call cnumx;
+          qs ^= Q_QL2;
+          call cputs
+        fi cl_h != 0;
+        env ^= ctl[cl_of + cl_j];
+        call cnumx;
+        qs ^= Q_U + (cl_h != 0) * (Q_QL3 - Q_U);
+        call cputs;
+        burn cl_h
+      else
+        env ^= ctl[cl_of + cl_j];
+        call cnumx;
+        qs ^= Q_U;
+        call cputs
+      fi cl_w;
+      cl_j += 1
+    until cl_j == cl_ln;
+    burn cl_j;
+    burn cl_ln;
+    burn cl_of;
+    burn cl_w;
+    qs ^= Q_CLEND;
+    call cputs;
+    rwq ^= 1;
+    call eself;
+    rwe ^= na[rnode];
+    call rpush
+  else
+    qs ^= Q_RB;
+    call cputs;
+    qs ^= Q_RP;
+    call cputs
+  fi rph == 0
+
+procedure cl_init_text
+  sl[179] ^= 20;
+  sw[843] ^= 0x2828636f;
+  sw[844] ^= 0x6e737420;
+  sw[845] ^= 0x75696e74;
+  sw[846] ^= 0x33325f74;
+  sw[847] ^= 0x5b5d297b;
+  sl[180] ^= 20;
+  sw[848] ^= 0x2828636f;
+  sw[849] ^= 0x6e737420;
+  sw[850] ^= 0x75696e74;
+  sw[851] ^= 0x36345f74;
+  sw[852] ^= 0x5b5d297b;
+  sl[181] ^= 2;
+  sw[853] ^= 0x7d5b0000

@@ -214,12 +214,31 @@ fn stage1_accepts_the_record_const_and_table_read_forms_check_accepts() {
 
 #[test]
 fn stage1_refuses_table_loops_that_rust_unrolls_with_their_own_slots() {
+    let ok_src =
+        format!("{E}{T}out: u32\nfn main() {{\n  for k in 0..4 {{\n    out ^= A[k]\n  }}\n}}\n");
+    let ok_f = Temp::with("loop_ok.rc", &ok_src);
+    assert_eq!(
+        recant(&["check".as_ref(), ok_f.path().as_os_str()]).code,
+        Exit::Ok
+    );
+    let ok_c = emitted(ok_f.path()).expect("stage 1 accepts for-indexed const read");
+    let ok_n = native(&ok_c);
+    let ok_p = ok_f.path().to_str().expect("path");
+    let fwd = exec(ok_n.bin.path(), &["--store", "5,0"]);
+    assert_eq!(fwd, (Some(0), rust_run(ok_p, "5,0", false)));
+    let end = fwd.1.trim_matches(['[', ']']).replace(", ", ",");
+    assert_eq!(
+        exec(ok_n.bin.path(), &["--backward", "--store", &end]),
+        (Some(0), rust_run(ok_p, &end, true))
+    );
     for body in [
         "  for k in 0..4 {\n    a[k] += A[1]\n  }",
-        "  for k in 0..4 {\n    out ^= A[k]\n  }",
+        "  for k in 0..4 {\n    a[k] += A[k]\n  }",
         "  for k in 0..4 {\n    for j in 0..2 {\n      a[j] += A[1]\n    }\n  }",
+        "  for k in 0..4 {\n    local t: u32 = 0 {\n      out ^= A[k]\n    } delocal t = 0\n  }",
+        "  for k in 0..4 {\n    out ^= A[k + x]\n  }",
     ] {
-        let src = format!("{E}{T}out: u32\na: [u32; 4]\nfn main() {{\n{body}\n}}\n");
+        let src = format!("{E}{T}out: u32\nx: u32\na: [u32; 4]\nfn main() {{\n{body}\n}}\n");
         let f = Temp::with("loop.rc", &src);
         let checked = recant(&["check".as_ref(), f.path().as_os_str()]);
         assert_eq!(checked.code, Exit::Ok, "{src}: {checked:?}");

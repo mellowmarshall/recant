@@ -7,7 +7,7 @@
 use recant_mir::invert;
 use recant_mir::ir::{Dir, Module};
 
-use crate::bits::{Word, expand};
+use crate::bits::{Word, expand_with};
 use crate::gates::{Bit, Graph, Half};
 use crate::kernels::{Kernel, checked, interpret};
 
@@ -28,8 +28,19 @@ pub struct Netlist {
     pub end: Vec<Word>,
 }
 
-/// The netlist of `m` at `width` bits, the variables `zero` starting at 0.
+/// The netlist of `m` at `width` bits (`1..=32`), the variables `zero` starting at 0.
 pub fn generate(m: &Module, width: usize, zero: &[usize]) -> Result<Netlist, String> {
+    if width == 0 || width > 32 {
+        return Err(format!("width {width} is out of range 1..=32"));
+    }
+    for &z in zero {
+        if z >= m.vars.len() {
+            return Err(format!(
+                "zero variable index {z} out of range (0..{})",
+                m.vars.len()
+            ));
+        }
+    }
     let mut graph = Graph::default();
     let mut start = Vec::new();
     for v in 0..m.vars.len() {
@@ -44,9 +55,15 @@ pub fn generate(m: &Module, width: usize, zero: &[usize]) -> Result<Netlist, Str
             .collect();
         start.push(w);
     }
-    let mid = expand(&mut graph, &m.main, width, start.clone())?;
+    let mid = expand_with(&mut graph, &m.main, &m.procs, width, start.clone())?;
     graph.half = Half::Reverse;
-    let end = expand(&mut graph, &invert::proc(&m.main), width, mid.clone())?;
+    let end = expand_with(
+        &mut graph,
+        &invert::proc(&m.main),
+        &m.procs,
+        width,
+        mid.clone(),
+    )?;
     Ok(Netlist {
         graph,
         vars: m.vars.clone(),

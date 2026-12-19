@@ -6,8 +6,163 @@
 //! here: their devices are the SPICE deck's. The stage loads of the deck
 //! are a test bench's, not the block's, so they are not in this form.
 
+use std::collections::HashSet;
+
 use recant_spice::clocks::TICKS;
 use recant_spice::lal2_chain::{Chain, Kind, Op, polarity};
+
+use crate::netlist::Netlist;
+use crate::schedule::{Schedule, output_names, structural_chain};
+use crate::structural::{self, Stats};
+
+const VERILOG_KEYWORDS: &[&str] = &[
+    "always",
+    "and",
+    "assign",
+    "automatic",
+    "begin",
+    "buf",
+    "bufif0",
+    "bufif1",
+    "case",
+    "casex",
+    "casez",
+    "cell",
+    "cmos",
+    "config",
+    "deassign",
+    "default",
+    "defparam",
+    "design",
+    "disable",
+    "edge",
+    "else",
+    "end",
+    "endcase",
+    "endconfig",
+    "endfunction",
+    "endgenerate",
+    "endmodule",
+    "endprimitive",
+    "endspecify",
+    "endtable",
+    "endtask",
+    "event",
+    "for",
+    "force",
+    "forever",
+    "fork",
+    "function",
+    "generate",
+    "genvar",
+    "highz0",
+    "highz1",
+    "if",
+    "ifnone",
+    "incdir",
+    "include",
+    "initial",
+    "inout",
+    "input",
+    "instance",
+    "integer",
+    "join",
+    "large",
+    "liblist",
+    "library",
+    "localparam",
+    "macromodule",
+    "medium",
+    "module",
+    "nand",
+    "negedge",
+    "nmos",
+    "nor",
+    "noshowcancelled",
+    "not",
+    "notif0",
+    "notif1",
+    "or",
+    "output",
+    "parameter",
+    "pmos",
+    "posedge",
+    "primitive",
+    "pull0",
+    "pull1",
+    "pulldown",
+    "pullup",
+    "pulsestyle_ondetect",
+    "pulsestyle_onevent",
+    "rcmos",
+    "real",
+    "realtime",
+    "reg",
+    "release",
+    "repeat",
+    "rnmos",
+    "rpmos",
+    "rtran",
+    "rtranif0",
+    "rtranif1",
+    "scalared",
+    "showcancelled",
+    "signed",
+    "small",
+    "specify",
+    "specparam",
+    "strong0",
+    "strong1",
+    "supply0",
+    "supply1",
+    "table",
+    "task",
+    "time",
+    "tran",
+    "tranif0",
+    "tranif1",
+    "tri",
+    "tri0",
+    "tri1",
+    "triand",
+    "trior",
+    "trireg",
+    "unsigned",
+    "use",
+    "uwire",
+    "vectored",
+    "wait",
+    "wand",
+    "weak0",
+    "weak1",
+    "while",
+    "wire",
+    "wor",
+    "xnor",
+    "xor",
+];
+
+/// Whether `name` is a simple ASCII Verilog-2001 identifier (and not a reserved
+/// keyword).
+pub fn is_verilog_ident(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    if !(first.is_ascii_alphabetic() || first == b'_') {
+        return false;
+    }
+    if !bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+        return false;
+    }
+    VERILOG_KEYWORDS.binary_search(&name).is_err()
+}
+
+/// Whether `name` is valid as the top-level module name (a Verilog identifier
+/// distinct from the emitted `lal2_*` cell module names).
+pub fn is_top_module_name(name: &str) -> bool {
+    is_verilog_ident(name) && !matches!(name, "lal2_buf" | "lal2_and" | "lal2_xor" | "lal2_mux")
+}
 
 /// The cell module of `op` and its forward input ports.
 ///
@@ -66,6 +221,7 @@ pub fn verilog(chain: &Chain, top: &str, outputs: &[String]) -> String {
         .filter(|s| s.kind == Kind::Driven)
         .map(|s| s.name.as_str())
         .collect();
+    let out_set: HashSet<&str> = outputs.iter().map(String::as_str).collect();
     let mut s = cells();
     let mut ports = vec!["input [7:0] phi".to_string()];
     ports.extend(driven.iter().map(|d| format!("input [1:0] {d}")));
@@ -73,7 +229,7 @@ pub fn verilog(chain: &Chain, top: &str, outputs: &[String]) -> String {
     s += &format!("module {top} (\n  {}\n);\n", ports.join(",\n  "));
     for x in &chain.signals {
         if let Kind::Stage { op, fwd, rev, .. } = &x.kind {
-            if !outputs.contains(&x.name) {
+            if !out_set.contains(x.name.as_str()) {
                 s += &format!("  wire [1:0] {};\n", x.name);
             }
             let (name, ins) = cell(*op);
@@ -93,6 +249,23 @@ pub fn verilog(chain: &Chain, top: &str, outputs: &[String]) -> String {
     }
     s += "endmodule\n";
     s
+}
+
+/// Build, structurally check, and emit wave-free structural Verilog and exact
+/// [`Stats`] for a scheduled [`Netlist`] at arbitrary depth.
+pub fn from_schedule(
+    net: &Netlist,
+    sched: &Schedule,
+    top: &str,
+) -> Result<(String, Stats), String> {
+    if !is_top_module_name(top) {
+        return Err(format!("invalid Verilog top module name {top:?}"));
+    }
+    let ch = structural_chain(net, sched);
+    let outs = output_names(net, sched, &net.outputs());
+    structural::check_chain(&ch, &outs)?;
+    let st = structural::stats(net, sched, &ch, outs.len());
+    Ok((verilog(&ch, top, &outs), st))
 }
 
 #[cfg(test)]
@@ -125,5 +298,16 @@ mod tests {
         }
         // the subtractor of the reverse half reads complements
         assert!(v.contains("[0], "));
+    }
+
+    #[test]
+    fn verilog_keywords_table_is_strictly_sorted() {
+        assert!(VERILOG_KEYWORDS.windows(2).all(|w| w[0] < w[1]));
+        assert!(is_top_module_name("chacha_quarter_round"));
+        assert!(!is_top_module_name(""));
+        assert!(!is_top_module_name("123bad"));
+        assert!(!is_top_module_name("foo-bar"));
+        assert!(!is_top_module_name("module"));
+        assert!(!is_top_module_name("lal2_mux"));
     }
 }

@@ -1,6 +1,6 @@
 procedure xcallo
   ocv ^= nk[sn];
-  ocl ^= modern && cur == T_LP && ocv == N_NAME && qcm == 0;
+  ocl ^= modern && cur == T_LP && ocv == N_NAME;
   burn ocv;
   if ocl then
     if ocall1 == 0 then

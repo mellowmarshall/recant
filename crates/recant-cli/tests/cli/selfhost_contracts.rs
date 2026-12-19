@@ -231,3 +231,96 @@ fn stage1_prints_contract_programs_without_the_clauses_and_the_same_rmir() {
     );
     assert_eq!((a.code, &a.out), (Exit::Ok, &b.out), "{a:?} {b:?}");
 }
+
+#[test]
+fn stage1_matches_ed27_contracts_with_len_const_fn_and_record_len() {
+    let head = "edition \"2027\"\nstruct Inner { d: [u32; 4], x: u32 }\nstruct Outer { inner: Inner, a: [u64; 3] }\nv: Outer\ng: [u32; 6]\nx: u32\nout: u32\nconst fn f() -> u32 { 6 }\nconst fn rlen() -> u32 { len(v.a) }\n";
+    let accepted = [
+        (
+            format!("{head}fn main()\n  requires x < len(g)\n{{\n  out += 1\n}}\n"),
+            ["0,0,0", "0,2,1"],
+        ),
+        (
+            format!("{head}fn main()\n  requires x < f()\n{{\n  out += 1\n}}\n"),
+            ["0,0,0", "0,2,1"],
+        ),
+        (
+            format!("{head}fn main()\n  ensures out < len(g)\n{{\n  out += 1\n}}\n"),
+            ["0,0,0", "0,0,1"],
+        ),
+        (
+            format!("{head}fn main()\n  ensures out == old(out) + len(g)\n{{\n  out += 6\n}}\n"),
+            ["0,0,0", "0,0,3"],
+        ),
+        (
+            format!(
+                "{head}fn main() {{\n  from x == 0 invariant x <= len(g) decreases len(g) - x {{\n    x += 1\n  }} until x == 6\n}}\n"
+            ),
+            ["0,0,0", "0,0,1"],
+        ),
+        (
+            format!(
+                "{head}fn main() {{\n  from x == 0 invariant x <= f() decreases f() - x {{\n    x += 1\n  }} until x == 6\n}}\n"
+            ),
+            ["0,0,0", "0,0,1"],
+        ),
+        (
+            format!("{head}fn main()\n  requires out < rlen()\n{{\n  out += 1\n}}\n"),
+            ["0,0,0", "0,0,1"],
+        ),
+    ];
+    for (src, stores) in &accepted {
+        let f = Temp::with("ed27-contract-len.rc", src);
+        let checked = recant(&["check".as_ref(), f.path().as_os_str()]);
+        assert_eq!(checked.code, Exit::Ok, "{src}: {checked:?}");
+        let part = emitted(f.path()).unwrap_or_else(|| panic!("stage 1 refused: {src}"));
+        let n = native(&part);
+        let path = f.path().to_str().expect("path");
+        let mir = recant(&["mir", path]);
+        assert_eq!(mir.code, Exit::Ok, "{mir:?}");
+        let nvars = mir.out.lines().next().expect("vars").split(' ').count() - 1;
+        for store in stores {
+            assert_eq!(store.split(',').count(), nvars, "{src}: {store}");
+            let want = recant(&[
+                "run", path, "--store", store, "--fuel", "100000", "--budget", "100000",
+            ]);
+            assert_eq!(want.code, Exit::Ok, "{src} {store}: {want:?}");
+            let want_out = want.out.trim_end().to_owned();
+            let got = exec(n.bin.path(), &["--store", store]);
+            assert_eq!(got, (Some(0), want_out.clone()), "{src} {store}");
+            let end = want_out.replace("] m [", ",").replace(['[', ']', ' '], "");
+            let back_want = recant(&[
+                "run",
+                path,
+                "--backward",
+                "--store",
+                &end,
+                "--fuel",
+                "100000",
+                "--budget",
+                "100000",
+            ]);
+            assert_eq!(back_want.code, Exit::Ok, "{src} {end}: {back_want:?}");
+            let back_got = exec(n.bin.path(), &["--backward", "--store", &end]);
+            assert_eq!(
+                back_got,
+                (Some(0), back_want.out.trim_end().to_owned()),
+                "{src} {end}"
+            );
+        }
+    }
+    let glen = format!("{head}fn main()\n  requires x < @g.len()\n{{\n  skip\n}}\n");
+    let (src, at) = marked(&glen);
+    assert_eq!(first_diagnostic(&src), Some(at), "check: {src}");
+    assert_eq!(refused_at(&src), Some(at), "stage 1: {src}");
+    for fail_closed in [
+        format!("{head}fn main()\n  requires out < len(v.a)\n{{\n  skip\n}}\n"),
+        format!("{head}fn main()\n  requires out < len(v.inner.d)\n{{\n  skip\n}}\n"),
+    ] {
+        let f = Temp::with("ed27-contract-closed.rc", &fail_closed);
+        assert!(
+            emitted(f.path()).is_none(),
+            "stage 1 must not accept: {fail_closed}"
+        );
+    }
+}

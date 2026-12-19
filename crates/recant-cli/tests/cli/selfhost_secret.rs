@@ -390,6 +390,26 @@ fn stage1_refuses_all_rsec_codes_and_placement_errors() {
             None,
         ),
         (
+            "edition \"2027\"\ns: secret secret u32\nfn main() {}\n",
+            Some("R-SYN-001"),
+        ),
+        (
+            "edition \"2027\"\nk: secret secret [u32; 2]\nfn main() {}\n",
+            Some("R-SYN-001"),
+        ),
+        (
+            "edition \"2027\"\nstruct S { a: secret secret u32 }\nfn main() {}\n",
+            Some("R-SYN-001"),
+        ),
+        (
+            "edition \"2027\"\nfn f(x: &secret secret u32) {}\nfn main() {}\n",
+            Some("R-SYN-001"),
+        ),
+        (
+            "edition \"2027\"\nfn f(x: &mut secret secret [u32]) {}\nfn main() {}\n",
+            Some("R-SYN-001"),
+        ),
+        (
             "edition \"2027\"\nstruct S { secret a: secret u32 }\nfn main() {}\n",
             None,
         ),

@@ -107,13 +107,7 @@ procedure xarg
   fi xa == 2;
   if xa == 3 then
     if cur == C_NAME then
-      gd_t ^= gd_ax == 1 && gd_cur + 2 > gd_mx;
-      if gd_t then
-        burn gd_mx;
-        gd_mx ^= gd_cur + 2
-      fi gd_t;
-      burn gd_t;
-      gd_bad ^= gd_cur + 2 >= DEPTH_MAX;
+      gd_bad ^= gd_cur + 2 + 2 * (modern == 0) >= DEPTH_MAX;
       if gd_bad then
         call refuse
       fi gd_bad;
@@ -163,14 +157,7 @@ procedure xarg
       os[osp] ^= pp * 2;
       osp += 1;
       pdep += 1;
-      gd_t ^= gd_ax == 2 && pdep == 1 && xn == 1;
-      if gd_t then
-        gd_ax ^= 3;
-        gd_d ^= 1
-      else
-        gd_d ^= 13 + (modern != 0)
-      fi gd_t;
-      burn gd_t;
+      gd_d ^= 1 + (12 + (modern != 0)) * (gd_ax == 0 || pdep != 1 || xn != 1);
       call gd_push;
       wop ^= 1;
       call advance
@@ -364,21 +351,6 @@ procedure xop2
     pdep -= 1;
     call gd_pop;
     call advance;
-    gd_t ^= gd_ax == 1 && pdep == 0 && cur != T_LB;
-    if gd_t then
-      pc ^= cur;
-      call prec_of;
-      gd_bad ^= (pr != 0 || cur == T_AS) && gd_mx + 13 >= DEPTH_MAX;
-      burn pr;
-      burn pc;
-      if gd_bad then
-        call refuse
-      fi gd_bad;
-      burn gd_bad;
-      burn gd_ax;
-      burn gd_mx
-    fi gd_t;
-    burn gd_t;
     if pix then
       call pidxsz
     fi pix;

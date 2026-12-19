@@ -12,6 +12,10 @@ fn b(n: usize) -> String {
     format!("{}1", "!".repeat(n))
 }
 
+fn bk(n: usize) -> String {
+    format!("{}k", "!".repeat(n))
+}
+
 fn bf(n: usize) -> String {
     format!("{}true", "!".repeat(2 * n))
 }
@@ -551,6 +555,147 @@ fn stage1_matches_rust_depth_thresholds_on_p1_and_p2_constructs() {
             |n| {
                 format!(
                     "{E}const fn f(x: u32) -> u32 {{ let mut a: u32 = 0; match x {{ 0 => {{ a += {} }}, _ => {{ a += 2 }} }}; a }}\nx: u32\nfn main() {{ skip }}\n",
+                    u(n)
+                )
+            },
+            900,
+            1000,
+        ),
+        (
+            "ed26 x += BK",
+            |n| format!("x\nk\nprocedure main\n  x += {}\n", bk(n)),
+            900,
+            1000,
+        ),
+        (
+            "ed26 x ^= a[BK]",
+            |n| format!("x\nk\narray a[4]\nprocedure main\n  x ^= a[{}]\n", bk(n)),
+            900,
+            1000,
+        ),
+        (
+            "ed26 a[BK] += 1",
+            |n| format!("x\nk\narray a[4]\nprocedure main\n  a[{}] += 1\n", bk(n)),
+            900,
+            1000,
+        ),
+        (
+            "ed26 if BK fi 1",
+            |n| format!("x\nk\nprocedure main\n  if {} == 0 then skip fi 1\n", bk(n)),
+            900,
+            1000,
+        ),
+        (
+            "ed26 if 1 fi BK",
+            |n| format!("x\nk\nprocedure main\n  if 1 then skip fi {}\n", bk(n)),
+            900,
+            1000,
+        ),
+        (
+            "ed26 local BK",
+            |n| {
+                format!(
+                    "x\nk\nprocedure main\n  local t = {} do skip delocal t = 0\n",
+                    bk(n)
+                )
+            },
+            900,
+            1000,
+        ),
+        (
+            "ed26 delocal BK",
+            |n| {
+                format!(
+                    "x\nk\nprocedure main\n  local t = 0 do skip delocal t = {}\n",
+                    bk(n)
+                )
+            },
+            900,
+            1000,
+        ),
+        (
+            "ed26 from BK until 1",
+            |n| format!("x\nk\nprocedure main\n  from {} do skip until 1\n", bk(n)),
+            900,
+            1000,
+        ),
+        (
+            "ed26 from 1 until BK",
+            |n| format!("x\nk\nprocedure main\n  from 1 do skip until {}\n", bk(n)),
+            900,
+            1000,
+        ),
+        (
+            "ed26 inv BK",
+            |n| {
+                format!(
+                    "x\nk\nprocedure main\n  from x == 0 invariant {} == 0 do x += 1 until x == 1\n",
+                    bk(n)
+                )
+            },
+            900,
+            1000,
+        ),
+        (
+            "ed27 const S 2nd field",
+            |n| {
+                format!(
+                    "{E}struct S {{ f: u32, g: u32 }}\nconst P: S = S {{ f: 1, g: {} }}\nx: u32\nfn main() {{ skip }}\n",
+                    u(n)
+                )
+            },
+            900,
+            1000,
+        ),
+        (
+            "ed27 const S 3rd field",
+            |n| {
+                format!(
+                    "{E}struct S {{ f: u32, g: u32, h: u32 }}\nconst P: S = S {{ f: 1, g: 2, h: {} }}\nx: u32\nfn main() {{ skip }}\n",
+                    u(n)
+                )
+            },
+            900,
+            1000,
+        ),
+        (
+            "ed27 cfn let S 2nd field",
+            |n| {
+                format!(
+                    "{E}struct S {{ f: u32, g: u32 }}\nconst fn c() -> u32 {{ let r = S {{ f: 1, g: {} }}; 1 }}\nx: u32\nfn main() {{ skip }}\n",
+                    u(n)
+                )
+            },
+            900,
+            1000,
+        ),
+        (
+            "ed27 cfn let S 3rd field",
+            |n| {
+                format!(
+                    "{E}struct S {{ f: u32, g: u32, h: u32 }}\nconst fn c() -> u32 {{ let r = S {{ f: 1, g: 2, h: {} }}; 1 }}\nx: u32\nfn main() {{ skip }}\n",
+                    u(n)
+                )
+            },
+            900,
+            1000,
+        ),
+        (
+            "ed27 cfn ret S 2nd field",
+            |n| {
+                format!(
+                    "{E}struct S {{ f: u32, g: u32 }}\nconst fn c() -> S {{ S {{ f: 1, g: {} }} }}\nx: u32\nfn main() {{ skip }}\n",
+                    u(n)
+                )
+            },
+            900,
+            1000,
+        ),
+        (
+            "ed27 cfn nested T 2nd S 2nd",
+            |n| {
+                format!(
+                    "{E}struct S {{ f: u32, g: u32 }}\nstruct T {{ a: u32, b: S }}\nconst fn c() -> u32 {{ let r = T {{ a: 1, b: S {{ f: 1, g: {} }} }}; 1 }}\nx: u32\nfn main() {{ skip }}\n",
                     u(n)
                 )
             },

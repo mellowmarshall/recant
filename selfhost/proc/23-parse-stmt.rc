@@ -51,7 +51,7 @@ procedure pname_stmt
     nk[sq] ^= S_UPD;
     call plook;
     arx ^= opc == T_XOR && tmp == N_NAME && cur == C_NAME && vo == T_LB && modern == 0;
-    gd_ax ^= 2 * (opc == T_XOR && tmp == N_NAME && cur == C_NAME && vo == T_LB && modern != 0);
+    gd_ax ^= opc == T_XOR && tmp == N_NAME && cur == C_NAME && vo == T_LB && modern != 0;
     burn vo;
     mqx ^= opc == T_XOR && tmp == N_NAME && cur == T_M && modern == 0;
     if arx then
@@ -64,7 +64,6 @@ procedure pname_stmt
       call pexpr
     fi !arx && !mqx;
     burn gd_ax;
-    burn gd_mx;
     burn mqx;
     burn arx
   fi kc == 1;

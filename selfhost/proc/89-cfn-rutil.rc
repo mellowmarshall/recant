@@ -113,83 +113,83 @@ procedure jq_ty_size
     jk_sz ^= 1
   else
     if jqx < CTY_TUP then
-      jqa ^= jqx - CTY_REC;
-      jk_sz ^= rts[jqa];
-      burn jqa
+      jtz_a ^= jqx - CTY_REC;
+      jk_sz ^= rts[jtz_a];
+      burn jtz_a
     else
-      jsa[0] ^= jqx - CTY_TUP;
-      jqf ^= 1;
-      from jqg == 0 do
+      jtz_s[0] ^= jqx - CTY_TUP;
+      jtz_f ^= 1;
+      from jtz_g == 0 do
         skip
       loop
-        jqg += 1;
-        jqf -= 1;
-        jqh ^= jsa[jqf];
-        jsa[jqf] ^= jqh;
-        jqi ^= jto[jqh];
-        jqj ^= jtn[jqh];
-        from jqk == 0 do
+        jtz_g += 1;
+        jtz_f -= 1;
+        jtz_h ^= jtz_s[jtz_f];
+        jtz_s[jtz_f] ^= jtz_h;
+        jtz_i ^= jto[jtz_h];
+        jtz_j ^= jtn[jtz_h];
+        from jtz_k == 0 do
           skip
         loop
-          jql ^= jte[jqi + jqk];
-          if jql <= 11 then
+          jtz_l ^= jte[jtz_i + jtz_k];
+          if jtz_l <= 11 then
             jk_sz += 1
           else
-            if jql >= CTY_NAME && jql < CTY_END then
-              jqm ^= jql - CTY_NAME;
-              jqn ^= tid[jqm];
-              jqo ^= ival[jqn];
-              jqr ^= rts[jqo];
-              jk_sz += jqr;
-              burn jqr;
-              burn jqo;
-              burn jqn;
-              burn jqm
+            if jtz_l >= CTY_NAME && jtz_l < CTY_END then
+              jtz_m ^= jtz_l - CTY_NAME;
+              jtz_n ^= tid[jtz_m];
+              jtz_o ^= ival[jtz_n];
+              jtz_r ^= rts[jtz_o];
+              jk_sz += jtz_r;
+              burn jtz_r;
+              burn jtz_o;
+              burn jtz_n;
+              burn jtz_m
             else
-              if jql >= CTY_REC && jql < CTY_TUP then
-                jqo ^= jql - CTY_REC;
-                jqr ^= rts[jqo];
-                jk_sz += jqr;
-                burn jqr;
-                burn jqo
+              if jtz_l >= CTY_REC && jtz_l < CTY_TUP then
+                jtz_o ^= jtz_l - CTY_REC;
+                jtz_r ^= rts[jtz_o];
+                jk_sz += jtz_r;
+                burn jtz_r;
+                burn jtz_o
               else
-                lim ^= jqf + 1 >= JSTK_MAX;
+                lim ^= jtz_f + 1 >= JSTK_MAX;
                 if lim then
                   jk_er ^= 1
                 else
-                  jsa[jqf] ^= jql - CTY_TUP;
-                  jqf += 1
+                  jtz_s[jtz_f] ^= jtz_l - CTY_TUP;
+                  jtz_f += 1
                 fi lim;
                 burn lim
-              fi jql >= CTY_REC && jql < CTY_TUP
-            fi jql >= CTY_NAME && jql < CTY_END
-          fi jql <= 11;
+              fi jtz_l >= CTY_REC && jtz_l < CTY_TUP
+            fi jtz_l >= CTY_NAME && jtz_l < CTY_END
+          fi jtz_l <= 11;
           if jk_sz > MAX_LEAVES then
             jk_er ^= 1
           fi jk_sz > MAX_LEAVES;
-          burn jql;
-          jqk += 1
-        until jqk == jqj || jk_er != 0;
-        burn jqk;
-        burn jqj;
-        burn jqi;
-        burn jqh
-      until jqf == 0 || jk_er != 0;
-      burn jqg;
-      jqv ^= jqf != 0;
-      if jqv then
-        from jqg == 0 do
+          burn jtz_l;
+          jtz_k += 1
+        until jtz_k == jtz_j || jk_er != 0;
+        burn jtz_k;
+        burn jtz_j;
+        burn jtz_i;
+        burn jtz_h
+      until jtz_f == 0 || jk_er != 0;
+      burn jtz_g;
+      jtz_v ^= jtz_f != 0;
+      if jtz_v then
+        from jtz_g == 0 do
           skip
         loop
-          jqg += 1;
-          jqf -= 1;
-          jqh ^= jsa[jqf];
-          jsa[jqf] ^= jqh;
-          burn jqh
-        until jqf == 0;
-        burn jqg
-      fi jqv;
-      burn jqv
+          jtz_g += 1;
+          jtz_f -= 1;
+          jtz_h ^= jtz_s[jtz_f];
+          jtz_s[jtz_f] ^= jtz_h;
+          burn jtz_h
+        until jtz_f == 0;
+        burn jtz_g
+      fi jtz_v;
+      burn jtz_v
     fi jqx < CTY_TUP
   fi jqx < CTY_REC
 

@@ -277,13 +277,13 @@ procedure jq_oy_let
       burn oyq6
     fi oyan != 0;
     burn oyan;
-    jq_fx ^= oyer == 0;
-    if jq_fx then
-      jqr ^= nb[oyws];
-      if jqr != 0 then
-        burn jqr;
+    jq_yl1 ^= oyer == 0;
+    if jq_yl1 then
+      jq_yl2 ^= nb[oyws];
+      if jq_yl2 != 0 then
+        burn jq_yl2;
         call jq_pat_check;
-        jqr ^= 1
+        jq_yl2 ^= 1
       else
         if oyc < CTY_REC then
           call oyknown
@@ -316,10 +316,10 @@ procedure jq_oy_let
         fi oykf;
         burn oykf;
         burn oybt
-      fi jqr != 0;
-      burn jqr
-    fi jq_fx;
-    burn jq_fx
+      fi jq_yl2 != 0;
+      burn jq_yl2
+    fi jq_yl1;
+    burn jq_yl1
   fi oyq5;
   burn oyq5;
   burn oyc;

@@ -1,6 +1,6 @@
 procedure oslist
-  jq_fx ^= ovp == 0 && jtp != 0;
-  if jq_fx then
+  jq_osl ^= ovp == 0 && jtp != 0;
+  if jq_osl then
     if ofrp == 0 then
       jq_bs ^= 0
     else
@@ -8,8 +8,8 @@ procedure oslist
     fi ofrp == 0;
     call jq_tmp_zero;
     burn jq_bs
-  fi jq_fx;
-  burn jq_fx;
+  fi jq_osl;
+  burn jq_osl;
   ozv ^= ozn != 0;
   if ozv then
     own ^= nx[ozn];

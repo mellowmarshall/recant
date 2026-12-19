@@ -66,6 +66,15 @@ fn stage1_runs_const_fn_records_and_tuples_like_recant_run() {
     ] {
         runs_match(src);
     }
+    let tuple_patterns = format!(
+        "{E}struct P {{ x: u32, y: u32 }}\nconst fn g(t: (u32, u32)) -> u32 {{ let (c, d) = t; c * 10 + d }}\nconst fn p1() -> u32 {{ let (a, b) = ((1, 2), 3); g(a) + b * 1000 }}\nconst fn p2() -> u32 {{ let (b, a) = (3, (1, 2)); g(a) + b * 1000 }}\nconst fn p3() -> u32 {{ let (a, b) = ((1, 2), 3); let (c, d) = a; c * 100 + d * 10 + b }}\nconst fn p4() -> u32 {{ let (a, b) = ((1, 2), (3, 4)); g(a) * 100 + g(b) }}\nconst fn p5() -> u32 {{ let ((a, b), c) = (((1, 2), (3, 4)), (5, 6)); g(a) + g(b) * 100 + g(c) * 10000 }}\nconst fn p6() -> u32 {{ let (a, (b, c)) = (1, ((2, 3), 4)); a + g(b) * 10 + c * 1000 }}\nconst fn p7() -> u32 {{ let t = ((1, 2), 3); let (a, b) = t; g(a) + b * 100 }}\nconst fn p8() -> u32 {{ let (a, c, b) = ((1, 2), 7, P {{ x: 5, y: 6 }}); g(a) + c * 100 + b.x * 1000 + b.y * 10000 }}\nconst R1: u32 = p1()\nconst R2: u32 = p2()\nconst R3: u32 = p3()\nconst R4: u32 = p4()\nconst R5: u32 = p5()\nconst R6: u32 = p6()\nconst R7: u32 = p7()\nconst R8: u32 = p8()\nout: u32\nfn main() {{ out += R1 + R2 + R3 + R4 + R5 + R6 + R7 + R8 }}\n"
+    );
+    let known_arg_lets = format!(
+        "{E}struct P {{ x: u32, y: u32 }}\nconst fn h(a: u32) -> u32 {{ let b = a + 1; b * 2 }}\nconst fn ht(a: u32) -> (u32, u32) {{ (a, a + 1) }}\nconst fn hr(a: u32) -> u32 {{ let p = P {{ x: a, y: 2 }}; let (u, v) = (p.x, p.y); u + v }}\nconst fn k1() -> u32 {{ let v = h(3); v }}\nconst fn k2() -> u32 {{ let v: u32 = h(3); v }}\nconst fn k3() -> u32 {{ let p = P {{ x: 1, y: 2 }}; let v = h(3); v + p.x }}\nconst fn k4() -> u32 {{ let t = ht(3); let v = h(7); let (a, b) = t; a + b + v }}\nconst fn k5() -> u32 {{ let p = P {{ x: 1, y: 2 }}; let mut s: u32 = 0; if p.x == 1 {{ let v = h(9); s += v }}; s }}\nconst fn k6() -> u32 {{ let mut s: u32 = 0; for i in 0..3 {{ let v = h(i); s += v }}; s }}\nconst fn k7() -> u32 {{ let v = hr(5); v }}\nconst K1: u32 = k1()\nconst K2: u32 = k2()\nconst K3: u32 = k3()\nconst K4: u32 = k4()\nconst K5: u32 = k5()\nconst K6: u32 = k6()\nconst K7: u32 = k7()\nout: u32\nfn main() {{ out += K1 + K2 + K3 + K4 + K5 + K6 + K7 }}\n"
+    );
+    for src in [&tuple_patterns, &known_arg_lets] {
+        runs_match(src);
+    }
 }
 
 #[test]

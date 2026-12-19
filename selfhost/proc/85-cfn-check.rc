@@ -148,6 +148,7 @@ procedure oydrain
   until oysp == 0;
   burn oyn2;
   call oyvdrain;
+  burn oybd;
   burn oyrv
 
 procedure oypushw
@@ -256,7 +257,10 @@ procedure oystep
   fi oywt >= 4 && oywt <= 7;
   if oywt == 8 then
     call oyvlet
-  fi oywt == 8
+  fi oywt == 8;
+  if oywt == 9 then
+    oybd -= 1
+  fi oywt == 9
 
 procedure oybend
   from oyn3 == 0 do

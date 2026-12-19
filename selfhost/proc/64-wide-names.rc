@@ -114,28 +114,160 @@ procedure x6parw
   burn x6y;
   burn x6d
 
-procedure x6suf
+procedure x6endw
+  x6pa ^= ts[x6t];
+  x6pa += x6la - 4;
+  x6ba ^= src[x6pa];
+  x6bb ^= src[x6pa + 1];
+  x6c ^= (x6ba == 95) + (x6bb == 95);
+  burn x6bb;
+  burn x6ba;
+  x6ba ^= src[x6pa + 2];
+  x6bb ^= src[x6pa + 3];
+  x6c += (x6ba == 108 && x6bb == 111) || (x6ba == 104 && x6bb == 105);
+  burn x6bb;
+  burn x6ba;
+  x6r ^= x6c == 3;
+  burn x6c;
+  burn x6pa
+
+procedure x6matchp
+  if x6fl <= x6end - x6fo then
+    from x6j == 0 do
+      skip
+    loop
+      x6ba ^= src[x6fp + x6j];
+      x6bb ^= src[x6fo + x6j];
+      x6e += x6ba != x6bb;
+      burn x6bb;
+      burn x6ba;
+      x6j += 1
+    until x6j == x6fl;
+    burn x6j;
+    x6m ^= x6e == 0;
+    burn x6e
+  fi x6fl <= x6end - x6fo
+
+procedure x6rdf
+  x6sp -= 1;
+  x6ty ^= x6st[x6sp];
+  x6st[x6sp] ^= x6ty;
+  x6fi ^= x6sf[x6sp];
+  x6sf[x6sp] ^= x6fi;
+  x6fo ^= x6so[x6sp];
+  x6so[x6sp] ^= x6fo;
+  x6fn ^= rtn[x6ty];
+  x6g ^= x6fi < x6fn && x6hit == 0;
+  if x6g then
+    lim ^= x6sp + 2 >= 64;
+    if lim then
+      rt ^= rtok;
+      call refuse_at
+    fi lim;
+    burn lim;
+    x6st[x6sp] ^= x6ty;
+    x6sf[x6sp] ^= x6fi + 1;
+    x6so[x6sp] ^= x6fo;
+    x6sp += 1;
+    x6fg ^= rtf[x6ty];
+    x6fg += x6fi;
+    x6fk ^= fkd[x6fg];
+    x6ft ^= ftok[x6fg];
+    x6fp ^= ts[x6ft];
+    x6fl ^= tl[x6ft];
+    if x6fk == 1 then
+      x6fe ^= fty[x6fg];
+      x6u ^= (x6fe == 5 || x6fe == 9) && x6fl == x6end - x6fo;
+      if x6u then
+        call x6matchp;
+        x6hit += x6m;
+        burn x6m
+      fi x6u;
+      burn x6u;
+      burn x6fe
+    fi x6fk == 1;
+    if x6fk == 3 then
+      x6u ^= x6fl + 2 < x6end - x6fo;
+      if x6u then
+        call x6matchp;
+        x6ba ^= src[x6fo + x6fl];
+        x6bb ^= src[x6fo + x6fl + 1];
+        x6v ^= x6m && x6ba == 95 && x6bb == 95;
+        burn x6bb;
+        burn x6ba;
+        burn x6m;
+        if x6v then
+          x6fe ^= fsb[x6fg];
+          x6st[x6sp] ^= x6fe;
+          burn x6fe;
+          x6sf[x6sp] ^= 0;
+          x6so[x6sp] ^= x6fo + x6fl + 2;
+          x6sp += 1
+        fi x6v;
+        burn x6v
+      fi x6u;
+      burn x6u
+    fi x6fk == 3;
+    burn x6fl;
+    burn x6fp;
+    burn x6ft;
+    burn x6fk;
+    burn x6fg
+  fi x6g;
+  burn x6g;
+  burn x6fn;
+  burn x6fo;
+  burn x6fi;
+  burn x6ty
+
+procedure x6rmatch
   x6t ^= nt[x6d];
   x6la ^= tl[x6t];
   x6m ^= (x6x == D_VAR || x6x == D_ARRAY || x6x == D_SVAR) && x6la > 4;
   if x6m then
-    x6pa ^= ts[x6t];
-    x6pa += x6la - 4;
-    x6ba ^= src[x6pa];
-    x6bb ^= src[x6pa + 1];
-    x6c ^= (x6ba == 95) + (x6bb == 95);
-    burn x6bb;
-    burn x6ba;
-    x6ba ^= src[x6pa + 2];
-    x6bb ^= src[x6pa + 3];
-    x6c += (x6ba == 108 && x6bb == 111) || (x6ba == 104 && x6bb == 105);
-    burn x6bb;
-    burn x6ba;
-    x6bad += x6c == 3;
-    burn x6c;
-    burn x6pa
+    call x6endw
   fi x6m;
   burn x6m;
+  x6fl ^= tl[rtok];
+  x6rg ^= x6r && x6la > x6fl + 6;
+  burn x6r;
+  if x6rg then
+    x6fp ^= ts[rtok];
+    x6fo ^= ts[x6t];
+    x6end ^= x6fo + x6la - 4;
+    call x6matchp;
+    burn x6fp;
+    x6ba ^= src[x6fo + x6fl];
+    x6bb ^= src[x6fo + x6fl + 1];
+    x6rv ^= x6m && x6ba == 95 && x6bb == 95;
+    burn x6bb;
+    burn x6ba;
+    burn x6m;
+    if x6rv then
+      x6st[0] ^= vt;
+      x6sf[0] ^= 0;
+      x6so[0] ^= x6fo + x6fl + 2;
+      x6sp ^= 1
+    fi x6rv;
+    burn x6fo;
+    burn x6fl;
+    if x6rv then
+      from x6q == 0 do
+        skip
+      loop
+        x6q += 1;
+        call x6rdf
+      until x6sp == 0;
+      burn x6q;
+      x6bad += x6hit;
+      burn x6hit
+    fi x6rv;
+    burn x6rv;
+    burn x6end
+  else
+    burn x6fl
+  fi x6rg;
+  burn x6rg;
   burn x6la;
   burn x6t
 
@@ -158,7 +290,7 @@ procedure x6rclash
     loop
       x6n += 1;
       x6x ^= nk[x6d];
-      call x6suf;
+      call x6rmatch;
       if x6x == D_PROC then
         x6pm ^= 1;
         call x6pscan;
@@ -195,7 +327,7 @@ procedure x6ploop
     x6pk += 1;
     x6d <=> x6pp;
     if x6pm then
-      call x6suf
+      call x6rmatch
     else
       call x6cmp
     fi x6pm;

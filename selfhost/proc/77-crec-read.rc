@@ -69,9 +69,6 @@ procedure crfold
   burn gwa;
   nct[gwn] ^= gwl + 1;
   nk[gwn] -= N_NAME - N_NUM;
-  gwa ^= nph[gwn];
-  nph[gwn] ^= gwa;
-  burn gwa;
   burn gwf;
   burn gwl;
   burn gwo

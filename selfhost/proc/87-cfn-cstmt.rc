@@ -44,7 +44,113 @@ procedure oyret
   burn oyc;
   burn oyx0
 
+procedure oybchk
+  oyb9 ^= oyb4 != 0;
+  if oyb9 then
+    from oyb6 == 0 do
+      oyb7 ^= nx[oyb4];
+      oyb5 += oyb7 == 0;
+      oyb8 ^= oyb7 != 0;
+      if oyb8 then
+        burn oyb4;
+        oyb4 <=> oyb7
+      fi oyb8;
+      burn oyb8
+    loop
+      oyb6 += 1
+    until oyb5 != 0;
+    burn oyb5;
+    burn oyb6;
+    oyb5 ^= nk[oyb4];
+    oyb7 ^= nc[oyb4];
+    oyb8 ^= nd[oyb4];
+    oyb6 ^= oyb5 == F_IF && oyb7 != 0 && oyb8 == 0;
+    if oyb6 then
+      lim ^= oxqp + 1 >= CS_MAX;
+      if lim then
+        rt ^= ntok;
+        call refuse_at
+      fi lim;
+      burn lim;
+      oxq[oxqp] ^= oyb4;
+      oxqp += 1;
+      oyb3 ^= 1
+    else
+      oyb3 ^= oyb5 == F_RET && oyb7 == 1
+    fi oyb6;
+    burn oyb6;
+    burn oyb8;
+    burn oyb7;
+    burn oyb5;
+    burn oyb4
+  fi oyb9;
+  burn oyb9
+
+procedure oybm
+  oyb5 ^= nx[oyws];
+  oyb6 ^= nd[oyws];
+  oyb7 ^= nc[oyws];
+  oyb8 ^= nct[oyws];
+  oybc ^= oyb5 == 0 && oyb6 == 0 && oyb7 != 0 && oyb8 == 0;
+  burn oyb8;
+  burn oyb7;
+  burn oyb6;
+  burn oyb5;
+  if oybc then
+    oxq[0] ^= oyws;
+    oxqp ^= 1;
+    from oyb0 == 0 do
+      skip
+    loop
+      oyb0 += 1;
+      oxqp -= 1;
+      oyb7 ^= oxq[oxqp];
+      oxq[oxqp] ^= oyb7;
+      oyb4 ^= nb[oyb7];
+      oybe ^= nc[oyb7];
+      burn oyb7;
+      call oybchk;
+      oybn ^= oyb3;
+      burn oyb3;
+      if oybn then
+        oyb4 ^= oybe;
+        burn oybe;
+        call oybchk
+      else
+        burn oybe
+      fi oybn;
+      oyb6 ^= oybn == 0 || oyb3 == 0;
+      burn oyb3;
+      burn oybn
+    until oxqp == 0 || oyb6 != 0;
+    burn oyb0;
+    from oyb0 == 0 do
+      oybn ^= oxqp != 0;
+      if oybn then
+        oxqp -= 1;
+        oyb7 ^= oxq[oxqp];
+        oxq[oxqp] ^= oyb7;
+        burn oyb7
+      fi oybn;
+      burn oybn
+    loop
+      oyb0 += 1
+    until oxqp == 0;
+    burn oyb0;
+    if oyb6 == 0 then
+      nct[oyws] ^= 1
+    fi oyb6 == 0;
+    burn oyb6
+  fi oybc;
+  burn oybc
+
 procedure oyopen
+  if oysk == F_IF then
+    call oybm;
+    oyb3 ^= nct[oyws];
+    oybd += oyb3 != 0;
+    burn oyb3
+  fi oysk == F_IF;
   if oysk != F_IF then
     call oyfmut
   fi oysk != F_IF;
@@ -75,6 +181,14 @@ procedure oyopen
   burn oya;
   oyq5 ^= oyer == 0;
   if oyq5 then
+    if oysk == F_IF then
+      oyb3 ^= nct[oyws];
+      if oyb3 != 0 then
+        oyw2 ^= 9;
+        call oypushw
+      fi oyb3 != 0;
+      burn oyb3
+    fi oysk == F_IF;
     oyw3 ^= oysp;
     oyw4 ^= oyp;
     call oysnap;

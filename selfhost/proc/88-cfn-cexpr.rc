@@ -2,6 +2,7 @@ procedure oyexpr
   oyst ^= oye1;
   burn oye1;
   oxq[0] ^= oyx0 * 4;
+  oxdp[0] ^= oyvp + oybd;
   oxqp += 1;
   from oyn4 == 0 do
     skip
@@ -95,6 +96,12 @@ procedure oypopt
 
 procedure oyeleaf
   if oyek == N_NUM then
+    oyz4 ^= nph[oyen];
+    if oyz4 >= DEPTH_MAX || (oyz4 != 0 && oyvp + oybd != 0 && gd_od + oyz4 >= DEPTH_MAX) then
+      rt ^= oye1;
+      call refuse_at
+    fi oyz4 >= DEPTH_MAX || (oyz4 != 0 && oyvp + oybd != 0 && gd_od + oyz4 >= DEPTH_MAX);
+    burn oyz4;
     oyz4 ^= tc[oye1];
     if oyz4 != C_NUM then
       oyz5 ^= nct[oyen];

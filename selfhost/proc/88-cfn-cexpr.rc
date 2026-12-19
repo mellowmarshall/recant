@@ -186,6 +186,19 @@ procedure oylen
   olki ^= ikind[oyx];
   olse ^= osee[oyx];
   olg ^= oln == 1 && olk2 == N_NAME && olp2 == 0 && olpo == 0 && oyf2 == 0 && (olki == K_CARR || olki == K_ARRAY || (olki == 0 && olse == 1));
+  if oln == 1 && olk2 == N_NAME && olp2 != 0 && olpo == 0 && oyf2 == 0 && modern != 0 then
+    if jk_pass == 0 then
+      olg ^= olki == 0 && olse == 1
+    else
+      if olki == K_REC then
+        vpn ^= olx;
+        call rpath;
+        burn vpn;
+        olg ^= vrk == 0 && vrc == 2;
+        call rpdone
+      fi olki == K_REC
+    fi jk_pass == 0
+  fi oln == 1 && olk2 == N_NAME && olp2 != 0 && olpo == 0 && oyf2 == 0 && modern != 0;
   burn olse;
   if olg == 0 then
     call oyerr

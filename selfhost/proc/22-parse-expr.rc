@@ -114,7 +114,8 @@ procedure xarg
       burn gd_bad
     fi cur == C_NAME;
     pwz ^= tc[pp + 1];
-    pwq ^= pcw != 0 && modern != 0 && cur == C_NAME && pwz == T_DOT;
+    ocq ^= ocf[pdep];
+    pwq ^= pcw != 0 && modern != 0 && cur == C_NAME && pwz == T_DOT && ocq == 0;
     burn pwz;
     if pwq then
       call ppathsz
@@ -126,7 +127,8 @@ procedure xarg
     vs[vsp] ^= sn;
     vsp += 1;
     wop ^= 1;
-    vn ^= cur == C_NAME && vcm == 0;
+    vn ^= cur == C_NAME && (vcm == 0 || (modern != 0 && ocq != 0));
+    burn ocq;
     mqk ^= cur == T_M;
     call advance;
     if mqk && cur != T_LB then

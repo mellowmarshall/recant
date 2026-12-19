@@ -328,3 +328,152 @@ fn stage1_prints_records_that_read_back_to_the_same_rmir() {
     );
     assert_eq!((a.code, &a.out), (Exit::Ok, &b.out), "{a:?} {b:?}");
 }
+
+#[test]
+fn stage1_runs_ed27_len_on_record_array_fields_like_recant_run() {
+    let src = "edition \"2027\"
+struct Inner {
+  b: [bool; 5],
+  i8a: [i8; 2],
+  u16a: [u16; 3],
+  i16a: [i16; 4],
+}
+struct Mid {
+  inner: Inner,
+  u8a: [u8; 6],
+  w: [u64; 3],
+  sw: [i64; 2],
+}
+struct Outer {
+  mid: Mid,
+  d: [u32; 4],
+  si: [i32; 5],
+}
+v: Outer
+struct Extra {
+  vals: [u32; len(v.d)],
+}
+ext: Extra
+const N = len(v.d)
+const M: u32 = len(v.mid.w)
+const K: u32 = len(v.mid.inner.b)
+const fn f() -> u32 {
+  len(v.mid.inner.i16a) + len(v.mid.sw) + len(v.si)
+}
+const F: u32 = f()
+const R: [u32; len(v.d)] = [2; len(v.d)]
+buf: [u32; len(v.d)]
+out: u32
+out2: u32
+fn helper(p: &Outer, acc: &mut u32) {
+  acc += len(p.d) + len(p.mid.u8a) * 10
+  acc += len(p.mid.w) * 100 + len(p.mid.sw) * 1000
+  for i in 0..len(p.mid.inner.u16a) {
+    acc += 1
+  }
+}
+fn main() {
+  out += N + M * 10 + K * 100 + F * 1000
+  out2 += len(v.mid.inner.i8a) + len(v.mid.inner.u16a) * 10 + R[3] * 100 + len(ext.vals)
+  assert out >= 0
+  for i in 0..len(v.mid.w) {
+    buf[i] += 1
+  }
+  with { let k: u32 = len(v.si) } do {
+    out2 += k * 1000
+  }
+  cant helper(&v, &mut out)
+}
+";
+    let f = Temp::with("rec-len.rc", src);
+    let checked = recant(&["check".as_ref(), f.path().as_os_str()]);
+    assert_eq!(checked.code, Exit::Ok, "{src}: {checked:?}");
+    let part = emitted(f.path()).expect("stage 1 accepts ed27 len() on record array fields");
+    let n = native(&part);
+    let path = f.path().to_str().expect("path");
+    let mir = recant(&["mir", path]);
+    assert_eq!(mir.code, Exit::Ok, "{mir:?}");
+    let nvars = mir.out.lines().next().expect("vars").split(' ').count() - 1;
+    let msize_at = part.find("RC_MSIZE ((size_t)").expect("memory size") + 18;
+    let cells: usize = part[msize_at..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect::<String>()
+        .parse()
+        .expect("cells");
+    for seed in [0u32, 3, 7] {
+        let mut store: Vec<String> = (0..nvars).map(|_| "0".to_owned()).collect();
+        store.extend((0..cells).map(|i| ((i as u32 + seed) % 2).to_string()));
+        let store = store.join(",");
+        let want = recant(&[
+            "run", path, "--store", &store, "--fuel", "100000", "--budget", "100000",
+        ]);
+        assert_eq!(want.code, Exit::Ok, "{store}: {want:?}");
+        let want_out = want.out.trim_end().to_owned();
+        let got = exec(n.bin.path(), &["--store", &store]);
+        assert_eq!(got, (Some(0), want_out.clone()), "{store}");
+        let end = want_out.replace("] m [", ",").replace(['[', ']', ' '], "");
+        let back_want = recant(&[
+            "run",
+            path,
+            "--backward",
+            "--store",
+            &end,
+            "--fuel",
+            "100000",
+            "--budget",
+            "100000",
+        ]);
+        assert_eq!(back_want.code, Exit::Ok, "{end}: {back_want:?}");
+        let back_got = exec(n.bin.path(), &["--backward", "--store", &end]);
+        assert_eq!(
+            back_got,
+            (Some(0), back_want.out.trim_end().to_owned()),
+            "{end}"
+        );
+    }
+}
+
+#[test]
+fn stage1_refuses_invalid_record_len_forms_and_keeps_unsupported_fail_closed() {
+    let head = "edition \"2027\"\nstruct Inner { d: [u32; 4], x: u32 }\nstruct Outer { inner: Inner, a: [u64; 3] }\nv: Outer\nout: u32\n";
+    let refused = [
+        format!("{head}fn main() {{\n  out += @len(v.inner.x)\n}}\n"),
+        format!("{head}fn main() {{\n  out += @len(v)\n}}\n"),
+        format!("{head}fn main() {{\n  out += @len(v.missing)\n}}\n"),
+        format!("{head}fn main() {{\n  out += len(@v.inner.d[0])\n}}\n"),
+        format!("{head}const fn bad() -> u32 {{\n  @len(v.inner.x)\n}}\nfn main() {{\n  skip\n}}\n"),
+        format!("{head}const fn bad() -> u32 {{\n  @len(v.missing)\n}}\nfn main() {{\n  skip\n}}\n"),
+        format!("{head}const N = @len(v.inner.x)\nfn main() {{\n  skip\n}}\n"),
+        "edition \"2027\"\nstruct S { d: [u32; 4] }\nconst N = @len(v.d)\nv: S\nfn main() {\n  skip\n}\n".to_owned(),
+    ];
+    for case in &refused {
+        let (src, at) = marked(case);
+        assert_eq!(first_diagnostic(&src), Some(at), "check: {src}");
+        assert_eq!(refused_at(&src), Some(at), "stage 1: {src}");
+    }
+    let shadowed =
+        format!("{head}const fn bad(v: u32) -> u32 {{\n  len(v.a)\n}}\nfn main() {{\n  skip\n}}\n");
+    assert!(first_diagnostic(&shadowed).is_some(), "check: {shadowed}");
+    assert!(refused_at(&shadowed).is_some(), "stage 1: {shadowed}");
+    let fail_closed = [
+        "struct S { array d[4] }\nstruct S v\nx\nprocedure main\n  x += len(v.d)\n".to_owned(),
+        format!("{head}const R: Inner = Inner {{ d: [1, 2, 3, 4], x: 0 }}\nfn main() {{\n  out += len(R.d)\n}}\n"),
+        format!("{head}fn main()\n  requires out < len(v.a)\n{{\n  skip\n}}\n"),
+        "edition \"2027\"\nstruct Cell { x: u32 }\narr: [Cell; 2]\nout: u32\nfn main() {\n  out += len(arr[0].x)\n}\n".to_owned(),
+    ];
+    for src in &fail_closed {
+        let f = Temp::with("rec-len-closed.rc", src);
+        assert!(
+            emitted(f.path()).is_none(),
+            "stage 1 must not accept: {src}"
+        );
+    }
+    let before = "edition \"2027\"\nstruct S { d: [u32; 4] }\nconst fn f() -> u32 { len(v.d) }\nv: S\nfn main() {\n  skip\n}\n";
+    let f = Temp::with("rec-len-before.rc", before);
+    assert_eq!(
+        recant(&["check".as_ref(), f.path().as_os_str()]).code,
+        Exit::Ok
+    );
+    assert!(emitted(f.path()).is_some(), "{before}");
+}

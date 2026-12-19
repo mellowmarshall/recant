@@ -147,10 +147,26 @@ procedure olenv
   sk13 ^= isl[oqi];
   olg ^= oln == 1 && olk2 == N_NAME && olp2 == 0 && olpo == 0 && ofd == 0 && (olki == K_CARR || olki == K_ARRAY) && sk13 == 0;
   burn sk13;
+  if oln == 1 && olk2 == N_NAME && olp2 != 0 && olpo == 0 && ofd == 0 && olki == K_REC && modern != 0 then
+    vf <=> ol_svf;
+    vtk <=> ol_svt;
+    vpn ^= olx;
+    call rpath;
+    burn vpn;
+    if vrk == 0 && vrc == 2 then
+      orl ^= vrl;
+      olg ^= 1
+    fi vrk == 0 && vrc == 2;
+    call rpdone;
+    vtk <=> ol_svt;
+    vf <=> ol_svf
+  fi oln == 1 && olk2 == N_NAME && olp2 != 0 && olpo == 0 && ofd == 0 && olki == K_REC && modern != 0;
   if olg then
-    orl ^= ilen[oqi]
+    if olp2 == 0 then
+      orl ^= ilen[oqi]
+    fi olp2 == 0
   else
-    oet ^= oxt + (oln == 1 && olk2 == N_IDX && olp2 == 0 && olpo == 0) * (olt - oxt);
+    oet ^= oxt + (oln == 1 && olk2 == N_IDX && (olp2 == 0 || modern != 0) && olpo == 0) * (olt - oxt);
     call ofail1;
     burn oet
   fi olg;

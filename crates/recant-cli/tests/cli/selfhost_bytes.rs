@@ -217,6 +217,26 @@ procedure main
         ],
     );
 
+    let ed26_array_xor = "const LABEL = b\"OK\"\n\
+        array a[2]\n\
+        struct S { f }\n\
+        struct S s\n\
+        x\n\
+        procedure main\n\
+          a[0] ^= LABEL[1];\n\
+          a[0] ^= b\"OK\"[1];\n\
+          x ^= (LABEL[0]);\n\
+          x ^= a[1];\n\
+          s.f ^= a[1]\n";
+    check_ok(
+        ed26_array_xor,
+        &[
+            &[0, 0, 0, 0],
+            &[3, 5, 11, 17],
+            &[0x12345678, 0x9abcdef0, 0xffffffff, 42],
+        ],
+    );
+
     let ed26_print = "const LABEL = b\"OK\"\n\
         const WIDTH = len(LABEL)\n\
         u64 total\n\
@@ -315,6 +335,35 @@ fn stage1_matches_recant_check_on_byte_and_char_errors() {
         ),
         (
             "array a[2]\nu32 x\nprocedure main\n  x += a[1]\n",
+            "R-WF-024",
+        ),
+        ("array a[2]\nprocedure main\n  a[0] ^= a[1]\n", "R-WF-024"),
+        ("array a[2]\nprocedure main\n  a[1] ^= a[0]\n", "R-WF-024"),
+        (
+            "array a[2]\nu32 x\nprocedure main\n  a[x] ^= a[1]\n",
+            "R-WF-024",
+        ),
+        ("array a[2]\nprocedure main\n  a[0] ^= (a[1])\n", "R-WF-024"),
+        ("array a[2]\nprocedure main\n  a[0] ^= a[0]\n", "R-WF-024"),
+        (
+            "array a[2]\nprocedure f(array p[2])\n  p[0] ^= p[1]\nprocedure main\n  call f(a)\n",
+            "R-WF-024",
+        ),
+        (
+            "array a[2]\narray b[2]\nprocedure main\n  a[0] ^= b[1]\n",
+            "R-WF-024",
+        ),
+        ("array a[2]\nx\nprocedure main\n  x ^= (a[1])\n", "R-WF-024"),
+        (
+            "array a[2]\nu32 x\nprocedure main\n  x ^= (a[1])\n",
+            "R-WF-024",
+        ),
+        (
+            "struct S { array a[2] }\nstruct S s\narray b[2]\nprocedure main\n  s.a[0] ^= b[1]\n",
+            "R-WF-024",
+        ),
+        (
+            "struct S { array a[2] }\nstruct S s\nprocedure main\n  s.a[0] ^= s.a[1]\n",
             "R-WF-024",
         ),
     ];

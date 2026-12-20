@@ -190,7 +190,7 @@ procedure rcmark
     cqv ^= nct[rpn];
     cqy ^= nt[rnode];
     cqx ^= tc[cqy];
-    cqc ^= cqz == K_CARR || cqz == K_CBYTES || bs_nc != 0 || (cqv != 0 && cqx != T_XOR);
+    cqc ^= cqz == K_CARR || cqz == K_CBYTES || bs_nc != 0 || (cqv != 0 && (modern == 0 || cqx != T_XOR));
     burn bs_nc;
     if cqc then
       nct[rpn] ^= cqv == 0;

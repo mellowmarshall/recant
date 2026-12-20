@@ -78,6 +78,19 @@ const PANIC_THUMB: [&str; 9] = [
     "\"target-features\" = \"+vfp4d16sp\"",
 ];
 
+const PANIC_AARCH64: [&str; 10] = [
+    "cold",
+    "minsize",
+    "noinline",
+    "noreturn",
+    "optsize",
+    "uwtable",
+    "\"frame-pointer\" = \"non-leaf\"",
+    "\"probe-stack\" = \"inline-asm\"",
+    "\"target-cpu\" = \"generic\"",
+    "\"target-features\" = \"+v8a,+outline-atomics\"",
+];
+
 pub(crate) const PANIC_TABLE: [Production; 1] = [("attributes", false, panic_attributes)];
 
 fn memory_opt<'a, 'b>(t: &'a [&'b str]) -> &'a [&'b str] {
@@ -135,6 +148,16 @@ pub(crate) fn attributes(t: &[&str], target: Target) -> bool {
                 "\"target-features\" = \"+vfp4d16sp\"",
             ],
         ),
+        Target::Aarch64 => (
+            &PRE_MEMORY_RV32,
+            &[
+                "uwtable",
+                "\"frame-pointer\" = \"non-leaf\"",
+                "\"probe-stack\" = \"inline-asm\"",
+                "\"target-cpu\" = \"generic\"",
+                "\"target-features\" = \"+v8a,+outline-atomics\"",
+            ],
+        ),
     };
     let read = || {
         let body = lit(one(lit(t, "attributes")?, group)?, "= {")?;
@@ -152,6 +175,7 @@ fn panic_attributes(t: &[&str], target: Target) -> bool {
         Target::X86_64 => &PANIC_X86,
         Target::Riscv32 => &PANIC_RV32,
         Target::Thumbv7em => &PANIC_THUMB,
+        Target::Aarch64 => &PANIC_AARCH64,
     };
     let read = || {
         let body = lit(one(lit(t, "attributes")?, group)?, "= {")?;

@@ -101,7 +101,7 @@ pub(crate) fn memset(t: &[&str], target: Target) -> bool {
     };
     let clear = || {
         match target {
-            Target::X86_64 => return None,
+            Target::X86_64 | Target::Aarch64 => return None,
             Target::Riscv32 | Target::Thumbv7em => {}
         }
         let r = lit(

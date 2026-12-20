@@ -5,6 +5,7 @@
 //! functions. Needs Z3 (scripts/smt/setup.sh).
 
 use crate::support::{as_main, demangled, examples, ir, lifted, solved, targets, words};
+use crate::target32::target32_ir::KERNELS32;
 use recant_lift_kernels as k;
 use recant_mir::interp::{Stop, run};
 use recant_mir::ir::Dir;
@@ -139,8 +140,8 @@ fn rmir_encoding_agrees_with_the_interpreter() {
 }
 
 /// The LLVM reading's result on `args`, from the solver.
-fn llvm_result(sym: &str, args: &[u32]) -> u64 {
-    let f = llvm_ir::read(ir::ir_host(), sym).expect("read");
+fn llvm_result(ir_text: &str, sym: &str, args: &[u32]) -> u64 {
+    let f = llvm_ir::read(ir_text, sym).expect("read");
     let mut s = Script::new();
     let r = llvm_walk::encode(&mut s, &f, "p").expect("encoded");
     for ((p, a), q) in r.params.iter().zip(args).zip(&f.params) {
@@ -160,8 +161,8 @@ fn llvm_result(sym: &str, args: &[u32]) -> u64 {
     }
 }
 
-fn symbol(path: &str) -> String {
-    llvm_ir::defines(ir::ir_host())
+fn symbol(ir_text: &str, path: &str) -> String {
+    llvm_ir::defines(ir_text)
         .into_iter()
         .find(|s| demangled(s) == path)
         .unwrap_or_else(|| panic!("no {path}"))
@@ -171,42 +172,59 @@ fn symbol(path: &str) -> String {
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn llvm_encoding_agrees_with_native_execution() {
     let w = words(48, 3);
-    let (qa, qd, crc) = (
-        symbol("kernels::qr_a"),
-        symbol("kernels::qr_d"),
-        symbol("kernels::crc32_byte"),
-    );
-    let (signed, narrow, minmax) = (
-        symbol("kernels::ops_signed"),
-        symbol("kernels::ops_narrow"),
-        symbol("kernels::ops_minmax"),
-    );
-    for a in w.as_chunks::<4>().0.iter().take(6) {
-        assert_eq!(
-            llvm_result(&qa, a),
-            u64::from(k::qr_a(a[0], a[1], a[2], a[3]))
+    for (tag, ir_text) in [("x86_64", ir::ir_host()), ("rv32im", KERNELS32)] {
+        let (qa, qd, crc) = (
+            symbol(ir_text, "kernels::qr_a"),
+            symbol(ir_text, "kernels::qr_d"),
+            symbol(ir_text, "kernels::crc32_byte"),
         );
-        assert_eq!(
-            llvm_result(&qd, a),
-            u64::from(k::qr_d(a[0], a[1], a[2], a[3]))
+        let (signed, narrow, minmax) = (
+            symbol(ir_text, "kernels::ops_signed"),
+            symbol(ir_text, "kernels::ops_narrow"),
+            symbol(ir_text, "kernels::ops_minmax"),
         );
-        let byte = a[1] & 0xff;
-        assert_eq!(
-            llvm_result(&crc, &[a[0], byte]),
-            u64::from(k::crc32_byte(a[0], byte as u8))
-        );
-        let want = k::ops_signed(a[0] as i32, a[1] as i32, a[2]) as u32;
-        assert_eq!(llvm_result(&signed, &a[..3]), u64::from(want));
-        let args = [a[0] & 0xff, a[1] & 0xffff, a[2]];
-        let want = k::ops_narrow(args[0] as u8, args[1] as u16 as i16, args[2]) as u16;
-        assert_eq!(llvm_result(&narrow, &args), u64::from(want));
-        let args = [a[0] & 0xff, a[1] & 0xff, a[2] & 0xffff, a[3] & 0xffff];
-        let want = k::ops_minmax(
-            args[0] as u8 as i8,
-            args[1] as u8 as i8,
-            args[2] as u16,
-            args[3] as u16,
-        );
-        assert_eq!(llvm_result(&minmax, &args), u64::from(want));
+        for a in w.as_chunks::<4>().0.iter().take(6) {
+            assert_eq!(
+                llvm_result(ir_text, &qa, a),
+                u64::from(k::qr_a(a[0], a[1], a[2], a[3])),
+                "{tag} qr_a"
+            );
+            assert_eq!(
+                llvm_result(ir_text, &qd, a),
+                u64::from(k::qr_d(a[0], a[1], a[2], a[3])),
+                "{tag} qr_d"
+            );
+            let byte = a[1] & 0xff;
+            assert_eq!(
+                llvm_result(ir_text, &crc, &[a[0], byte]),
+                u64::from(k::crc32_byte(a[0], byte as u8)),
+                "{tag} crc32_byte"
+            );
+            let want = k::ops_signed(a[0] as i32, a[1] as i32, a[2]) as u32;
+            assert_eq!(
+                llvm_result(ir_text, &signed, &a[..3]),
+                u64::from(want),
+                "{tag} ops_signed"
+            );
+            let args = [a[0] & 0xff, a[1] & 0xffff, a[2]];
+            let want = k::ops_narrow(args[0] as u8, args[1] as u16 as i16, args[2]) as u16;
+            assert_eq!(
+                llvm_result(ir_text, &narrow, &args),
+                u64::from(want),
+                "{tag} ops_narrow"
+            );
+            let args = [a[0] & 0xff, a[1] & 0xff, a[2] & 0xffff, a[3] & 0xffff];
+            let want = k::ops_minmax(
+                args[0] as u8 as i8,
+                args[1] as u8 as i8,
+                args[2] as u16,
+                args[3] as u16,
+            );
+            assert_eq!(
+                llvm_result(ir_text, &minmax, &args),
+                u64::from(want),
+                "{tag} ops_minmax"
+            );
+        }
     }
 }

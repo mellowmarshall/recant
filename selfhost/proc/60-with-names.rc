@@ -1,3 +1,23 @@
+procedure emx_tlocal
+  tx ^= na[rnode];
+  tyat ^= nfs[tx];
+  twe ^= 1;
+  call tyeval;
+  twe ^= 1;
+  if tg == TE then
+    rt ^= tyat;
+    call refuse_at
+  fi tg == TE;
+  tlt ^= (tg == TP) + (tg == TL || tg == TK || (tg >= TU && tg <= TU + 2)) * 4 + (tg == TWU) * 5 + (tg == TWI) * 9 + (tg > TY0 && tg <= TY0 + 9) * (tg - TY0);
+  if tlt == 0 then
+    rt ^= tyat;
+    call refuse_at
+  fi tlt == 0;
+  ny[rnode] ^= tlt;
+  burn tyat;
+  burn tvl;
+  burn tg
+
 procedure rlet
   if rph == 0 then
     jwa ^= nd[rnode];
@@ -12,15 +32,25 @@ procedure rlet
     rwe ^= na[rnode];
     call rpush
   else
-    call tlocal;
     sm_as ^= nt[rnode];
     sm_at ^= ts[sm_as];
     sm_ac ^= src[sm_at];
-    burn sm_at;
-    sm_ab ^= sm_ac == 36;
+    sm_ay ^= sm_ac == 36;
+    if sm_ay then
+      sm_au ^= src[sm_at + 1];
+      sm_ab ^= (sm_au == 97) + 2 * (sm_au == 109);
+      burn sm_au
+    fi sm_ay;
+    burn sm_ay;
     burn sm_ac;
+    burn sm_at;
     burn sm_as;
-    if sm_ab then
+    if sm_ab == 2 then
+      call emx_tlocal
+    else
+      call tlocal
+    fi sm_ab == 2;
+    if sm_ab == 1 then
       sm_au ^= nx[rnode];
       sm_an ^= nb[sm_au];
       sm_at ^= nt[sm_an];
@@ -50,7 +80,7 @@ procedure rlet
       burn sm_at;
       burn sm_an;
       burn sm_au
-    fi sm_ab;
+    fi sm_ab == 1;
     burn sm_ab;
     call s_chk_loc_init;
     call rbind;

@@ -448,3 +448,43 @@ procedure wmguard
     burn mz
   fi wmw == 0;
   burn wmx
+
+procedure emx_chk_len
+  emx_p ^= mms[wmi];
+  from emx_i == 0 do
+    skip
+  loop
+    emx_i += 1;
+    emx_t2 ^= tc[emx_p];
+    emx_c ^= emx_t2 == C_NAME && emx_p + 1 < emx_end;
+    burn emx_t2;
+    if emx_c then
+      emx_t2 ^= tc[emx_p + 1];
+      emx_q ^= emx_t2 == T_LP;
+      burn emx_t2
+    fi emx_c;
+    burn emx_c;
+    if emx_q then
+      ctk ^= emx_p;
+      call ctext4;
+      emx_g ^= czl == 3 && czv == PACK_LEN;
+      call ctext4z;
+      burn ctk
+    fi emx_q;
+    burn emx_q;
+    if emx_g then
+      emx_d ^= emx_p + 2 < emx_end;
+      if emx_d then
+        emx_t2 ^= tc[emx_p + 2];
+        emx_bad += emx_t2 != C_BSTR;
+        burn emx_t2
+      else
+        emx_bad += 1
+      fi emx_d;
+      burn emx_d
+    fi emx_g;
+    burn emx_g;
+    emx_p += 1
+  until emx_bad != 0 || emx_p >= emx_end;
+  burn emx_i;
+  burn emx_p

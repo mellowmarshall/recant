@@ -1,0 +1,492 @@
+procedure emx_kw
+  wma_k ^= K_WORD;
+  wma_t ^= mmt[wmi];
+  wma_s ^= ts[wma_t];
+  wma_t ^= mmt[wmi];
+  wma_l ^= 1;
+  call sm_ar_tok;
+  burn wma_l;
+  burn wma_s;
+  burn wma_k
+
+procedure emx_tok_id
+  wma_k ^= K_WORD;
+  wma_p ^= C_NAME;
+  call sm_ar_tok;
+  burn wma_p;
+  burn wma_k
+
+procedure emx_classify
+  emx_p ^= mms[wmi];
+  emx_t ^= ntok;
+  emx_c ^= emx_p < emx_t;
+  if emx_c then
+    emx_w ^= tc[emx_p];
+    emx_f ^= emx_w == C_NAME;
+    burn emx_w
+  fi emx_c;
+  burn emx_c;
+  if emx_f then
+    emx_p += 1;
+    emx_c ^= emx_p < emx_t;
+    if emx_c then
+      emx_w ^= tc[emx_p];
+      emx_h ^= emx_w == T_DOT;
+      burn emx_w
+    fi emx_c;
+    burn emx_c;
+    from emx_i == 0 do
+      skip
+    loop
+      burn emx_h;
+      emx_i += 1;
+      emx_p += 1;
+      emx_c ^= emx_p < emx_t;
+      if emx_c then
+        emx_w ^= tc[emx_p];
+        emx_g ^= emx_w == C_NAME;
+        burn emx_w;
+        emx_bad += emx_g == 0;
+        if emx_g then
+          emx_p += 1
+        fi emx_g;
+        burn emx_g
+      else
+        emx_bad += 1
+      fi emx_c;
+      burn emx_c;
+      emx_c ^= emx_bad == 0 && emx_p < emx_t;
+      if emx_c then
+        emx_w ^= tc[emx_p];
+        emx_h ^= emx_w == T_DOT;
+        burn emx_w
+      fi emx_c;
+      burn emx_c
+    until emx_bad != 0 || emx_p >= emx_t || emx_h == 0;
+    burn emx_h;
+    emx_c ^= emx_bad == 0 && emx_p < emx_t;
+    if emx_c then
+      emx_w ^= tc[emx_p];
+      emx_mode += emx_w == T_LBR;
+      emx_g ^= emx_i == 0 && emx_w == T_LB;
+      burn emx_w;
+      if emx_g then
+        emx_p += 1;
+        from emx_j == 0 do
+          skip
+        loop
+          burn emx_h;
+          emx_j += 1;
+          emx_m ^= tc[emx_p];
+          emx_bad += emx_m == T_LB || emx_m == T_LBR || emx_m == T_RBR || emx_m == T_SEMI;
+          emx_h ^= emx_m == T_RB;
+          burn emx_m;
+          if emx_h == 0 then
+            emx_p += 1
+          fi emx_h == 0
+        until emx_bad != 0 || emx_p >= emx_t || emx_h != 0;
+        burn emx_h;
+        burn emx_j;
+        emx_d ^= emx_bad == 0 && emx_p + 1 < emx_t;
+        if emx_d then
+          emx_w ^= tc[emx_p + 1];
+          emx_mode += (emx_w == T_LBR) * 2;
+          burn emx_w
+        fi emx_d;
+        burn emx_d
+      fi emx_g;
+      burn emx_g
+    fi emx_c;
+    burn emx_c;
+    burn emx_i;
+    emx_g ^= emx_mode == 0;
+    if emx_g then
+      emx_mode ^= 3
+    fi emx_g;
+    burn emx_g
+  else
+    emx_mode ^= 3
+  fi emx_f;
+  burn emx_f;
+  burn emx_bad;
+  burn emx_p;
+  burn emx_t
+
+procedure emx_name
+  emx_b ^= nsrc + 24 >= SRC_MAX;
+  if emx_b then
+    call mfail
+  else
+    emx_z ^= nsrc;
+    src[nsrc] ^= 48;
+    nsrc += 1;
+    emx_s ^= nsrc;
+    src[nsrc] ^= 36;
+    src[nsrc + 1] ^= emx_ch;
+    src[nsrc + 2] ^= 114 * (emx_ch == 97) + 118 * (emx_ch == 109);
+    nsrc += 3;
+    emx_n ^= wmi;
+    emx_d ^= 0;
+    from emx_i == 0 do
+      emx_i += 1;
+      emx_t2 ^= emx_n % 10;
+      emx_n -= emx_t2;
+      emx_q ^= emx_n / 10;
+      burn emx_n;
+      emx_n <=> emx_q;
+      emx_q ^= emx_d * 10 + emx_t2 + 1;
+      burn emx_d;
+      emx_d <=> emx_q;
+      burn emx_t2
+    loop
+      skip
+    until emx_n == 0;
+    burn emx_n;
+    burn emx_i;
+    from emx_i == 0 do
+      emx_i += 1;
+      emx_t2 ^= (emx_d - 1) % 10;
+      src[nsrc] ^= emx_t2 + 48;
+      nsrc += 1;
+      emx_d -= emx_t2 + 1;
+      emx_q ^= emx_d / 10;
+      burn emx_d;
+      emx_d <=> emx_q;
+      burn emx_t2
+    loop
+      skip
+    until emx_d == 0;
+    burn emx_d;
+    burn emx_i;
+    if emx_ch == 97 then
+      src[nsrc] ^= 120;
+      src[nsrc + 1] ^= emx_k + 97;
+      nsrc += 2
+    fi emx_ch == 97;
+    emx_l ^= nsrc - emx_s;
+    if emx_ch == 109 then
+      mmar[wmi] ^= emx_s + 1;
+      mmarl[wmi] ^= emx_l
+    else
+      emx_ns[emx_k] ^= emx_s;
+      emx_nl[emx_k] ^= emx_l
+    fi emx_ch == 109
+  fi emx_b;
+  burn emx_b
+
+procedure emx_scan_idx
+  emx_a2 ^= emx_p - 1;
+  emx_t2 ^= mms[wmi];
+  emx_f ^= emx_p > emx_t2;
+  emx_p2 ^= emx_p >= emx_t2 + 2;
+  burn emx_t2;
+  if emx_f then
+    emx_t2 ^= tc[emx_a2];
+    emx_g ^= emx_t2 == C_NAME;
+    burn emx_t2
+  fi emx_f;
+  burn emx_f;
+  if emx_p2 then
+    emx_t2 ^= tc[emx_p - 2];
+    emx_prev ^= emx_t2 == T_DOT;
+    burn emx_t2
+  fi emx_p2;
+  burn emx_p2;
+  emx_bad += emx_g == 0 || emx_prev != 0;
+  burn emx_prev;
+  burn emx_g;
+  emx_q ^= emx_p + 1;
+  emx_f ^= emx_q >= ntok;
+  if emx_f then
+    emx_bad += 1
+  else
+    emx_t2 ^= tc[emx_q];
+    emx_bad += emx_t2 == T_RB;
+    burn emx_t2
+  fi emx_f;
+  burn emx_f;
+  from emx_i == 0 do
+    skip
+  loop
+    burn emx_h;
+    emx_i += 1;
+    emx_t2 ^= tc[emx_q];
+    emx_bad += emx_t2 == T_LB || emx_t2 == T_LBR || emx_t2 == T_RBR || emx_t2 == T_SEMI;
+    emx_h ^= emx_t2 == T_RB;
+    burn emx_t2;
+    if emx_h == 0 then
+      emx_q += 1
+    fi emx_h == 0
+  until emx_bad != 0 || emx_q >= ntok || emx_h != 0;
+  burn emx_h;
+  burn emx_i;
+  emx_bad += emx_q >= ntok;
+  emx_f ^= emx_bad == 0 && emx_q + 1 < ntok;
+  if emx_f then
+    emx_t2 ^= tc[emx_q + 1];
+    emx_bad += emx_t2 == T_DOT || emx_t2 == T_LB;
+    burn emx_t2
+  fi emx_f;
+  burn emx_f;
+  emx_f ^= emx_bad == 0;
+  if emx_f then
+    emx_g ^= emx_cnt >= 16;
+    if emx_g then
+      emx_bad += 1
+    else
+      emx_as[emx_cnt] ^= emx_a2;
+      emx_ar[emx_cnt] ^= emx_q;
+      emx_cnt += 1;
+      emx_p ^= emx_a2 + 1;
+      emx_p ^= emx_q
+    fi emx_g;
+    burn emx_g
+  fi emx_f;
+  burn emx_f;
+  burn emx_q;
+  burn emx_a2
+
+procedure emx_scan
+  emx_p ^= mms[wmi];
+  emx_t ^= ntok;
+  from emx_j == 0 do
+    skip
+  loop
+    emx_j += 1;
+    emx_c ^= emx_p < emx_t;
+    if emx_c == 0 then
+      emx_bad += 1
+    else
+      emx_w ^= tc[emx_p];
+      if emx_w == T_LP then
+        emx_d += 1;
+        if emx_p + 1 < emx_t then
+          emx_t2 ^= tc[emx_p + 1];
+          emx_bad += emx_t2 == T_RP;
+          burn emx_t2
+        fi emx_p + 1 < emx_t
+      fi emx_w == T_LP;
+      if emx_w == T_RP then
+        emx_g ^= emx_d == 0;
+        if emx_g then
+          emx_bad += 1
+        else
+          emx_d -= 1
+        fi emx_g;
+        burn emx_g
+      fi emx_w == T_RP;
+      emx_bad += emx_w == T_RB || emx_w == T_SEMI || emx_w == T_RBR || (emx_w == T_COMMA && emx_d == 0);
+      emx_m ^= emx_w == T_LB;
+      emx_h ^= emx_w == T_LBR && emx_d == 0;
+      burn emx_w;
+      if emx_m then
+        call emx_scan_idx;
+        if emx_bad == 0 then
+          emx_p += 1
+        fi emx_bad == 0
+      else
+        if emx_h then
+          emx_end ^= emx_p;
+          emx_ok ^= 1
+        else
+          emx_p += 1
+        fi emx_h
+      fi emx_m;
+      burn emx_h;
+      burn emx_m
+    fi emx_c == 0;
+    burn emx_c
+  until emx_bad != 0 || emx_ok != 0;
+  burn emx_j;
+  emx_t2 ^= mms[wmi];
+  emx_bad += emx_ok != 0 && emx_end == emx_t2;
+  burn emx_t2;
+  burn emx_p;
+  burn emx_t;
+  burn emx_d
+
+procedure emx_emit_ar
+  emx_k ^= 0;
+  from emx_j == 0 do
+    skip
+  loop
+    emx_j += 1;
+    emx_ch ^= 97;
+    call emx_name;
+    emx_ch ^= 97;
+    wma_p ^= T_LET;
+    call emx_kw;
+    burn wma_p;
+    wma_s ^= emx_s;
+    wma_l ^= emx_l;
+    call emx_tok_id;
+    wma_p ^= T_EQ;
+    call emx_kw;
+    burn wma_p;
+    wma_k ^= K_NUMBER;
+    wma_s ^= emx_z;
+    wma_l ^= 1;
+    wma_p ^= C_NUM;
+    call sm_ar_tok;
+    burn wma_p;
+    burn wma_l;
+    burn wma_s;
+    burn wma_k;
+    wma_p ^= T_SEMI;
+    call emx_kw;
+    burn wma_p;
+    wma_s ^= emx_s;
+    wma_l ^= emx_l;
+    call emx_tok_id;
+    burn wma_l;
+    burn wma_s;
+    wma_p ^= T_XOR;
+    call emx_kw;
+    burn wma_p;
+    emx_p ^= emx_as[emx_k];
+    emx_t ^= emx_ar[emx_k];
+    from emx_i == 0 do
+      skip
+    loop
+      emx_i += 1;
+      mj ^= emx_p;
+      call mputat;
+      burn mj;
+      emx_p += 1
+    until emx_p > emx_t;
+    burn emx_i;
+    burn emx_t;
+    burn emx_p;
+    wma_p ^= T_SEMI;
+    call emx_kw;
+    burn wma_p;
+    burn emx_z;
+    burn emx_l;
+    burn emx_s;
+    emx_k += 1
+  until emx_k >= emx_cnt;
+  burn emx_j;
+  burn emx_k
+
+procedure emx_emit_mv
+  emx_ch ^= 109;
+  call emx_name;
+  emx_ch ^= 109;
+  wma_p ^= T_LET;
+  call emx_kw;
+  burn wma_p;
+  wma_s ^= emx_s;
+  wma_l ^= emx_l;
+  call emx_tok_id;
+  burn wma_l;
+  burn wma_s;
+  wma_p ^= T_EQ;
+  call emx_kw;
+  burn wma_p;
+  burn emx_z;
+  burn emx_l;
+  burn emx_s;
+  emx_p ^= mms[wmi];
+  emx_j ^= 0;
+  from emx_i == 0 do
+    skip
+  loop
+    emx_i += 1;
+    emx_f ^= emx_j < emx_cnt;
+    if emx_f then
+      emx_t ^= emx_as[emx_j];
+      emx_g ^= emx_p == emx_t;
+      burn emx_t
+    fi emx_f;
+    burn emx_f;
+    if emx_g then
+      wma_s ^= emx_ns[emx_j];
+      wma_l ^= emx_nl[emx_j];
+      call emx_tok_id;
+      burn wma_l;
+      burn wma_s;
+      emx_t ^= emx_ar[emx_j];
+      emx_p ^= emx_as[emx_j];
+      emx_p ^= emx_t + 1;
+      burn emx_t;
+      emx_j += 1
+    else
+      mj ^= emx_p;
+      call mputat;
+      burn mj;
+      emx_p += 1
+    fi emx_g;
+    burn emx_g
+  until emx_p >= emx_end;
+  burn emx_i;
+  burn emx_j;
+  burn emx_p
+
+procedure emx_clear
+  from emx_i == 0 do
+    skip
+  loop
+    emx_i += 1;
+    emx_cnt -= 1;
+    emx_t ^= emx_as[emx_cnt];
+    emx_as[emx_cnt] ^= emx_t;
+    burn emx_t;
+    emx_t ^= emx_ar[emx_cnt];
+    emx_ar[emx_cnt] ^= emx_t;
+    burn emx_t;
+    emx_t ^= emx_ns[emx_cnt];
+    emx_ns[emx_cnt] ^= emx_t;
+    burn emx_t;
+    emx_t ^= emx_nl[emx_cnt];
+    emx_nl[emx_cnt] ^= emx_t;
+    burn emx_t
+  until emx_cnt == 0;
+  burn emx_i
+
+procedure emx_open
+  call emx_scan;
+  emx_h ^= emx_bad != 0 || mbad != 0;
+  if emx_h == 0 then
+    call emx_chk_len
+  fi emx_h == 0;
+  burn emx_h;
+  emx_f ^= emx_bad != 0 || mbad != 0;
+  if emx_f then
+    burn emx_bad;
+    burn emx_ok;
+    burn emx_end;
+    emx_g ^= emx_cnt != 0;
+    if emx_g then
+      call emx_clear
+    fi emx_g;
+    burn emx_g;
+    mj ^= mmt[wmi];
+    call mfailat;
+    burn mj
+  else
+    wma_p ^= T_WITH;
+    call emx_kw;
+    burn wma_p;
+    if emx_cnt != 0 then
+      call emx_emit_ar
+    fi emx_cnt != 0;
+    call emx_emit_mv;
+    wma_p ^= T_DO;
+    call emx_kw;
+    burn wma_p;
+    emx_g ^= emx_cnt != 0;
+    if emx_g then
+      call emx_clear
+    fi emx_g;
+    burn emx_g;
+    from emx_i == 0 do
+      skip
+    loop
+      emx_i += 1;
+      call mnext
+    until mi >= emx_end || mi >= ntok;
+    burn emx_i;
+    burn emx_end;
+    burn emx_ok
+  fi emx_f;
+  burn emx_f

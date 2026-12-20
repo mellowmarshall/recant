@@ -503,9 +503,6 @@ fn stage1_fails_closed_on_deferred_scalar_match_forms() {
         format!(
             "{E}a: [u8; 2]\nb: [u32; 2]\ni: u32\nfn main() {{\n  match a[b[i]] {{\n    0 => {{}},\n    _ => {{}},\n  }}\n}}\n"
         ),
-        format!(
-            "{E}a: [u8; 2]\ni: u32\nfn main() {{\n  match a[i] & 1 {{\n    0 => {{}},\n    _ => {{}},\n  }}\n}}\n"
-        ),
         format!("{E}x: u32\nfn main() {{\n  x += u8::MAX as u32\n}}\n"),
         format!("{E}const M: u8 = u8::MAX\nx: u8\nfn main() {{\n  x += M\n}}\n"),
         format!(

@@ -240,6 +240,7 @@ mod selfhost_contracts;
 mod selfhost_crec;
 mod selfhost_emit;
 mod selfhost_enums;
+mod selfhost_expr_match;
 mod selfhost_idxarg;
 mod selfhost_imports;
 mod selfhost_limits;

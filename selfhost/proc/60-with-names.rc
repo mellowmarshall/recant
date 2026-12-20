@@ -13,6 +13,45 @@ procedure rlet
     call rpush
   else
     call tlocal;
+    sm_as ^= nt[rnode];
+    sm_at ^= ts[sm_as];
+    sm_ac ^= src[sm_at];
+    burn sm_at;
+    sm_ab ^= sm_ac == 36;
+    burn sm_ac;
+    burn sm_as;
+    if sm_ab then
+      sm_au ^= nx[rnode];
+      sm_an ^= nb[sm_au];
+      sm_at ^= nt[sm_an];
+      sm_ai ^= tid[sm_at];
+      sm_ak ^= ikind[sm_ai];
+      sm_ay ^= ity[sm_ai];
+      sm_as ^= isl[sm_ai];
+      sm_ac ^= nph[sm_an];
+      if sm_ak != K_ARRAY || sm_as != 0 || sm_ac != 0 || sm_ay > 9 then
+        rt ^= sm_at;
+        call refuse_at
+      fi sm_ak != K_ARRAY || sm_as != 0 || sm_ac != 0 || sm_ay > 9;
+      burn sm_ac;
+      burn sm_as;
+      sm_as ^= isec[sm_ai];
+      if sm_as != 0 && qcs == 0 then
+        rt ^= sm_at;
+        call refuse_at
+      fi sm_as != 0 && qcs == 0;
+      burn sm_as;
+      burn tlt;
+      tlt ^= sm_ay;
+      ny[rnode] ^= sm_ay;
+      burn sm_ay;
+      burn sm_ak;
+      burn sm_ai;
+      burn sm_at;
+      burn sm_an;
+      burn sm_au
+    fi sm_ab;
+    burn sm_ab;
     call s_chk_loc_init;
     call rbind;
     tyn ^= nv[rnode];

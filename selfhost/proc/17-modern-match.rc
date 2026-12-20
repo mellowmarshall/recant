@@ -148,6 +148,12 @@ procedure wmclear
     burn wkb;
     wkb ^= wa2[wmc];
     wa2[wmc] ^= wkb;
+    burn wkb;
+    wkb ^= wlk1[wmc];
+    wlk1[wmc] ^= wkb;
+    burn wkb;
+    wkb ^= wlk2[wmc];
+    wlk2[wmc] ^= wkb;
     burn wkb
   until wmc == 0;
   burn wka
@@ -186,6 +192,15 @@ procedure wmend
   burn mz;
   call wmfi;
   burn wmx;
+  wma_p ^= mmar[wmi];
+  if wma_p != 0 then
+    wmx ^= mmt[wmi];
+    mz ^= T_END;
+    call wmtok;
+    burn mz;
+    burn wmx
+  fi wma_p != 0;
+  burn wma_p;
   wmdp -= 1;
   wee ^= wmstk[wmdp];
   wmstk[wmdp] ^= wee;
@@ -221,6 +236,152 @@ procedure wmnext
   burn wfc;
   burn wfb;
   burn wmi
+
+procedure sm_ar_tok
+  if mbad == 0 then
+    assert mo + 1 < TOK_MAX;
+    mok[mo] ^= wma_k;
+    mos[mo] ^= wma_s;
+    mol[mo] ^= wma_l;
+    moc[mo] ^= wma_p;
+    mo += 1
+  fi mbad == 0
+
+procedure sm_ar_name
+  wma_p ^= nsrc + 24 >= SRC_MAX;
+  if wma_p then
+    call mfail
+  else
+    wma_z ^= nsrc;
+    src[nsrc] ^= 48;
+    nsrc += 1;
+    wma_s ^= nsrc;
+    src[nsrc] ^= 36;
+    src[nsrc + 1] ^= 97;
+    src[nsrc + 2] ^= 114;
+    nsrc += 3;
+    wma_n ^= wmi;
+    wma_d ^= 0;
+    from wma_i == 0 do
+      wma_i += 1;
+      wma_b ^= wma_n % 10;
+      wma_n -= wma_b;
+      wma_q ^= wma_n / 10;
+      burn wma_n;
+      wma_n <=> wma_q;
+      wma_q ^= wma_d * 10 + wma_b + 1;
+      burn wma_d;
+      wma_d <=> wma_q;
+      burn wma_b
+    loop
+      skip
+    until wma_n == 0;
+    burn wma_n;
+    burn wma_i;
+    from wma_i == 0 do
+      wma_i += 1;
+      wma_b ^= (wma_d - 1) % 10;
+      src[nsrc] ^= wma_b + 48;
+      nsrc += 1;
+      wma_d -= wma_b + 1;
+      wma_q ^= wma_d / 10;
+      burn wma_d;
+      wma_d <=> wma_q;
+      burn wma_b
+    loop
+      skip
+    until wma_d == 0;
+    burn wma_d;
+    burn wma_i;
+    wma_l ^= nsrc - wma_s;
+    mmar[wmi] ^= wma_s + 1;
+    mmarl[wmi] ^= wma_l
+  fi wma_p;
+  burn wma_p
+
+procedure sm_ar_open
+  wma_t ^= mms[wmi];
+  call sm_ar_name;
+  wma_k ^= K_WORD;
+  wma_p ^= T_WITH;
+  call sm_ar_tok;
+  burn wma_p;
+  wma_p ^= T_LET;
+  call sm_ar_tok;
+  burn wma_p;
+  wma_p ^= C_NAME;
+  call sm_ar_tok;
+  burn wma_p;
+  wma_p ^= T_EQ;
+  call sm_ar_tok;
+  burn wma_p;
+  burn wma_k;
+  wma_k ^= K_NUMBER;
+  wma_s <=> wma_z;
+  wma_b ^= wma_l;
+  wma_l ^= wma_b ^ 1;
+  wma_p ^= C_NUM;
+  call sm_ar_tok;
+  burn wma_p;
+  wma_l ^= wma_b ^ 1;
+  burn wma_b;
+  wma_s <=> wma_z;
+  burn wma_z;
+  burn wma_k;
+  wma_k ^= K_WORD;
+  wma_p ^= T_SEMI;
+  call sm_ar_tok;
+  burn wma_p;
+  wma_p ^= C_NAME;
+  call sm_ar_tok;
+  burn wma_p;
+  wma_p ^= T_XOR;
+  call sm_ar_tok;
+  burn wma_p;
+  burn wma_l;
+  burn wma_s;
+  burn wma_k;
+  mj ^= wma_t;
+  call mputat;
+  burn mj;
+  burn wma_t;
+  call mcopy;
+  wma_b ^= mk == T_RB;
+  if wma_b then
+    call mfail
+  fi wma_b;
+  burn wma_b;
+  wma_e ^= mo;
+  call mexpr;
+  from wma_i == 0 do
+    skip
+  loop
+    if wma_e + wma_i < mo then
+      wma_b ^= moc[wma_e + wma_i];
+      if wma_b == T_LB then
+        call mfail
+      fi wma_b == T_LB;
+      burn wma_b
+    fi wma_e + wma_i < mo;
+    wma_i += 1
+  until wma_e + wma_i >= mo;
+  burn wma_i;
+  burn wma_e;
+  mz ^= T_RB;
+  call mwant;
+  burn mz;
+  call mcopy;
+  wma_k ^= K_WORD;
+  wma_p ^= mmt[wmi];
+  wma_s ^= ts[wma_p];
+  burn wma_p;
+  wma_l ^= 1;
+  wma_p ^= T_DO;
+  call sm_ar_tok;
+  burn wma_p;
+  burn wma_l;
+  burn wma_s;
+  burn wma_k
 
 procedure wmatch
   wmi ^= wmn;
@@ -259,6 +420,11 @@ procedure wmatch
       fi whc;
       burn whc
     until mk != T_DOT;
+    wma_f ^= whb == 0 && mk == T_LB;
+    if wma_f then
+      call sm_ar_open
+    fi wma_f;
+    burn wma_f;
     burn whb
   fi wha;
   burn wha;

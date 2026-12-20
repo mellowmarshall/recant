@@ -1,17 +1,32 @@
 procedure wmsubj
-  wsa ^= mms[wmi];
-  wsb ^= mml[wmi];
-  from wsc == 0 do
-    skip
-  loop
-    mj ^= wsa + wsc;
-    call mputat;
-    mj ^= wsa + wsc;
-    wsc += 1
-  until wsc == wsb;
-  burn wsc;
-  burn wsb;
-  burn wsa
+  wla2 ^= mmar[wmi];
+  if wla2 != 0 then
+    if mbad == 0 then
+      assert mo + 1 < TOK_MAX;
+      mok[mo] ^= K_WORD;
+      mos[mo] ^= wla2 - 1;
+      wsb ^= mmarl[wmi];
+      mol[mo] ^= wsb;
+      burn wsb;
+      moc[mo] ^= C_NAME;
+      mo += 1
+    fi mbad == 0
+  else
+    wsa ^= mms[wmi];
+    wsb ^= mml[wmi];
+    from wsc == 0 do
+      skip
+    loop
+      mj ^= wsa + wsc;
+      call mputat;
+      mj ^= wsa + wsc;
+      wsc += 1
+    until wsc == wsb;
+    burn wsc;
+    burn wsb;
+    burn wsa
+  fi wla2 != 0;
+  burn wla2
 
 procedure wmtok
   mj ^= wmx;
@@ -27,6 +42,7 @@ procedure wmop
   pem[woa] ^= wmi;
   pat[woa] ^= mo + 1;
   peg[woa] ^= wmg;
+  plim[woa] ^= wlt;
   wob ^= wvk == WK_LE || wvk == WK_LT;
   if wob then
     woc ^= pat[woa - 1];
@@ -41,7 +57,134 @@ procedure wmop
   burn woa;
   call wmtok
 
+procedure sm_hex_dig
+  wlz ^= wlv + 48 + (wlv >= 10) * 39;
+  src[nsrc] ^= wlz;
+  burn wlz;
+  nsrc += 1
+
+procedure sm_lim_hex
+  wma_s ^= nsrc;
+  wla2 ^= nsrc + 24 >= SRC_MAX;
+  if wla2 then
+    call mfail
+  else
+    src[nsrc] ^= 48;
+    src[nsrc + 1] ^= 120;
+    nsrc += 2;
+    wlu ^= 16;
+    wlq ^= 0;
+    from wlr == 0 do
+      skip
+    loop
+      wlr += 1;
+      wlu -= 1;
+      if wlu >= 8 then
+        wlv ^= (wly >> ((wlu - 8) * 4)) & 15
+      else
+        wlv ^= (wlx >> (wlu * 4)) & 15
+      fi wlu >= 8;
+      wld2 ^= wlv != 0 && wlq == 0;
+      if wld2 then
+        wlq ^= 1
+      fi wld2;
+      burn wld2;
+      if wlq != 0 || wlu == 0 then
+        call sm_hex_dig
+      fi wlq != 0 || wlu == 0;
+      burn wlv
+    until wlu == 0;
+    burn wlq;
+    burn wlu;
+    burn wlr;
+    wma_l ^= nsrc - wma_s
+  fi wla2;
+  burn wla2
+
+procedure sm_lim_prep
+  wln ^= (wlm - 1) >> 2;
+  wln += 1;
+  wlc2 ^= (wlm - 1) & 3;
+  wld2 ^= wln >= 5;
+  wlb2 ^= 8 * (wln == 1 || wln == 5) + 16 * (wln == 2 || wln == 6) + 32 * (wln == 3 || wln == 7) + 64 * (wln == 4 || wln == 8);
+  if wlc2 == 2 then
+    wlt ^= 4;
+    wlx ^= wlb2
+  fi wlc2 == 2;
+  if wlc2 == 3 then
+    wlt ^= 4;
+    wlx ^= wlb2 >> 3
+  fi wlc2 == 3;
+  if wlc2 == 0 then
+    wlt ^= wln + 1;
+    wls ^= wld2;
+    if wld2 != 0 then
+      wlx ^= (wlb2 == 8) * 128 + (wlb2 == 16) * 32768 + (wlb2 == 32) * 0x80000000;
+      wly ^= (wlb2 == 64) * 0x80000000
+    fi wld2 != 0
+  fi wlc2 == 0;
+  if wlc2 == 1 then
+    wlt ^= wln + 1;
+    if wld2 != 0 then
+      wlx ^= (wlb2 == 8) * 127 + (wlb2 == 16) * 32767 + (wlb2 == 32) * 0x7fffffff + (wlb2 == 64) * 0xffffffff;
+      wly ^= (wlb2 == 64) * 0x7fffffff
+    else
+      wlx ^= (wlb2 == 8) * 255 + (wlb2 == 16) * 65535 + (wlb2 >= 32) * 0xffffffff;
+      wly ^= (wlb2 == 64) * 0xffffffff
+    fi wld2 != 0
+  fi wlc2 == 1;
+  burn wlb2;
+  burn wld2;
+  burn wlc2;
+  burn wln;
+  call sm_lim_hex;
+  burn wly;
+  burn wlx
+
+procedure sm_lim_parse
+  wlw ^= mk - T_BOOL;
+  call mnext;
+  call mnext;
+  wlv ^= tc[mi + 1];
+  wlu ^= mk != C_NAME || wlv == T_COLCOL || mi >= ntok;
+  burn wlv;
+  if wlu then
+    call mfail
+  else
+    at ^= ts[mi];
+    cnt ^= tl[mi];
+    wlv ^= cnt == 3 || cnt == 4 || cnt == 5;
+    if wlv then
+      wlr ^= cnt == 5;
+      if wlr then
+        wld2 ^= src[at + 4];
+        cnt -= 1
+      fi wlr;
+      burn wlr;
+      call pack_bytes;
+      wlq ^= (cnt == 3 && w == 0x4d494e) + 2 * (cnt == 3 && w == 0x4d4158) + 3 * (cnt == 4 && wld2 == 0 && w == 0x42495453) + 4 * (cnt == 4 && wld2 == 83 && w == 0x42595445);
+      burn w;
+      burn wld2
+    fi wlv;
+    burn wlv;
+    burn cnt;
+    burn at;
+    if wlq == 0 then
+      call mfail
+    else
+      wlm ^= (wlw - 1) * 4 + wlq;
+      call mnext
+    fi wlq == 0;
+    burn wlq
+  fi wlu;
+  burn wlu;
+  burn wlw
+
 procedure wmcmp
+  wca ^= wvk == WK_WILD || wvk == WK_UNS || wvk == WK_DEP || wvk == WK_EXH;
+  if wca == 0 && wlm != 0 then
+    call sm_lim_prep
+  fi wca == 0 && wlm != 0;
   mz ^= T_LP;
   call wmtok;
   burn mz;
@@ -49,22 +192,44 @@ procedure wmcmp
   mz ^= T_EQEQ * (wvk == WK_EQ || wvk == WK_WILD || wvk == WK_UNS || wvk == WK_DEP) + T_GEQ * (wvk == WK_GE) + T_LE * (wvk == WK_LE) + T_LT * (wvk == WK_LT) + T_NEQ * (wvk == WK_EXH);
   call wmop;
   burn mz;
-  wca ^= wvk == WK_WILD || wvk == WK_UNS || wvk == WK_DEP || wvk == WK_EXH;
   if wca then
     call wmsubj
   else
-    mj ^= wmx;
-    call mputat;
-    burn mj;
-    wcc ^= tc[wmx];
-    wcb ^= wcc == T_MINUS;
-    burn wcc;
-    if wcb then
-      mj ^= wmx + 1;
+    if wlm != 0 then
+      if wls != 0 && mbad == 0 then
+        assert mo + 1 < TOK_MAX;
+        mok[mo] ^= K_SYMBOL;
+        mos[mo] ^= wma_s;
+        mol[mo] ^= wma_l;
+        moc[mo] ^= T_MINUS;
+        mo += 1
+      fi wls != 0 && mbad == 0;
+      if mbad == 0 then
+        assert mo + 1 < TOK_MAX;
+        mok[mo] ^= K_NUMBER;
+        mos[mo] ^= wma_s;
+        mol[mo] ^= wma_l;
+        moc[mo] ^= C_NUM;
+        mo += 1
+      fi mbad == 0;
+      burn wma_l;
+      burn wma_s;
+      burn wls;
+      burn wlt
+    else
+      mj ^= wmx;
       call mputat;
-      burn mj
-    fi wcb;
-    burn wcb
+      burn mj;
+      wcc ^= tc[wmx];
+      wcb ^= wcc == T_MINUS;
+      burn wcc;
+      if wcb then
+        mj ^= wmx + 1;
+        call mputat;
+        burn mj
+      fi wcb;
+      burn wcb
+    fi wlm != 0
   fi wca;
   burn wca;
   mz ^= T_RP;
@@ -94,7 +259,9 @@ procedure wmatom
   wta ^= mk == T_MINUS;
   if wta then
     call mnext;
-    wtb ^= mk != C_NUM;
+    wte ^= tk[mi];
+    wtb ^= mk != C_NUM || wte == K_CHAR;
+    burn wte;
     if wtb then
       call mfail
     fi wtb;
@@ -103,14 +270,14 @@ procedure wmatom
   burn wta;
   wtb ^= tc[mi + 1];
   wte ^= tk[mi];
-  wtc ^= (mk == C_NUM && wte != K_CHAR) + 2 * (mk == C_NAME && wtb != T_COLCOL && wtb != T_LP) + 3 * ((mk == C_NAME || (mk >= T_BOOL && mk < T_BOOL + 9)) && wtb == T_COLCOL) + 4 * (mk == C_NAME && wtb == T_LP) + 5 * (mk == C_NUM && wte == K_CHAR);
+  wtc ^= (mk == C_NUM && wte != K_CHAR) + 2 * (mk == C_NAME && wtb != T_COLCOL && wtb != T_LP) + 3 * ((mk == C_NAME || mk == T_BOOL) && wtb == T_COLCOL) + 4 * (mk == C_NAME && wtb == T_LP) + 5 * (mk == C_NUM && wte == K_CHAR) + 6 * (mk >= T_BOOL + 1 && mk < T_BOOL + 9 && wtb == T_COLCOL);
   burn wte;
   burn wtb;
-  wtu ^= wtc >= 3;
+  wtu ^= wtc == 3 || wtc == 4;
   if wtc == 0 then
     call mfail
   fi wtc == 0;
-  if wtc == 1 then
+  if wtc == 1 || wtc == 5 then
     ut ^= mi;
     call num_scan;
     wte ^= ubad != 0;
@@ -121,11 +288,15 @@ procedure wmatom
     if wte then
       call mfail
     fi wte;
-    burn wte
-  fi wtc == 1;
-  if wtc == 1 || wtc == 2 || wtc == 5 then
+    burn wte;
     call mnext
-  fi wtc == 1 || wtc == 2 || wtc == 5;
+  fi wtc == 1 || wtc == 5;
+  if wtc == 2 then
+    call mnext
+  fi wtc == 2;
+  if wtc == 6 then
+    call sm_lim_parse
+  fi wtc == 6;
   if wtc == 3 then
     call mnext;
     from wtd == 0 do
@@ -167,6 +338,8 @@ procedure wmalt
     burn wmx;
     wlf ^= wtu;
     burn wtu;
+    wlk1[wmc] ^= wlm;
+    burn wlm;
     wle ^= (mk == T_DOTEQ) + 2 * (mk == T_DOTDOT);
     if wle != 0 then
       call mnext;
@@ -174,7 +347,9 @@ procedure wmalt
       wli ^= wmx;
       burn wmx;
       wlg ^= wtu;
-      burn wtu
+      burn wtu;
+      wlk2[wmc] ^= wlm;
+      burn wlm
     fi wle != 0;
     wak[wmc] ^= (wlf || wlg) * WK_UNS + !(wlf || wlg) * (WK_EQ + (wle != 0) + (wle == 2));
     wa1[wmc] ^= (wlf || !wlg) * wlh + (!wlf && wlg) * wli;
@@ -196,25 +371,31 @@ procedure wmone
     burn wvk
   fi wna == WK_WILD || wna == WK_UNS;
   if wna == WK_EQ then
+    wlm ^= wlk1[wmq];
     wvk ^= WK_EQ;
     call wmcmp;
-    burn wvk
+    burn wvk;
+    burn wlm
   fi wna == WK_EQ;
   if wna == WK_GE || wna == WK_LE then
     mz ^= T_LP;
     call wmtok;
     burn mz;
+    wlm ^= wlk1[wmq];
     wvk ^= WK_GE;
     call wmcmp;
     burn wvk;
+    burn wlm;
     mz ^= T_ANDAND;
     call wmtok;
     burn mz;
     burn wmx;
     wmx ^= wa2[wmq];
+    wlm ^= wlk2[wmq];
     wvk ^= WK_LE + (wna == WK_LE);
     call wmcmp;
     burn wvk;
+    burn wlm;
     burn wmx;
     wmx ^= wa1[wmq];
     mz ^= T_RP;

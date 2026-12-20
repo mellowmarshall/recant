@@ -76,12 +76,15 @@ procedure pparams
       call advance
     fi pqa;
     call ptype;
-    vfk ^= cur == T_STRUCT;
+    vfk ^= (cur == T_STRUCT) + 2 * (cur == T_ENUM);
     if vfk && pqa then
       rt ^= zlp2 + modern * (pp - zlp2);
       call refuse_at
     fi vfk && pqa;
     if vfk then
+      if vfk == 2 then
+        nev[sq] ^= 1
+      fi vfk == 2;
       call advance;
       if cur != C_NAME then
         rt ^= zlp2 + modern * (pp - zlp2);

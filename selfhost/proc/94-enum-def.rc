@@ -1,0 +1,195 @@
+procedure redef_fields
+  em_f0 ^= em_efn;
+  em_off ^= 0;
+  em_fc ^= 0;
+  em_fp ^= na[em_v];
+  from em_k == 0 do
+    skip
+  loop
+    em_q1 ^= em_fp != 0;
+    if em_q1 then
+      if em_efn + 1 >= EF_MAX then
+        rt ^= nt[em_v];
+        call refuse_at
+      fi em_efn + 1 >= EF_MAX;
+      em_ty ^= ny[em_fp];
+      em_sc ^= nsec[em_fp];
+      em_wi ^= em_ty == 5 || em_ty == 9;
+      if em_off + 1 + em_wi >= MAX_LEAVES then
+        rt ^= nt[em_v];
+        call refuse_at
+      fi em_off + 1 + em_wi >= MAX_LEAVES;
+      if em_vk == 2 then
+        em_ft ^= nt[em_fp];
+        em_fid ^= tid[em_ft];
+        from em_j == 0 do
+          skip
+        loop
+          em_q2 ^= em_j < em_fc;
+          if em_q2 then
+            em_o ^= ef_nid[em_f0 + em_j];
+            if em_o == em_fid then
+              rt ^= em_ft;
+              call refuse_at
+            fi em_o == em_fid;
+            burn em_o
+          fi em_q2;
+          burn em_q2;
+          em_j += 1
+        until em_j >= em_fc;
+        burn em_j;
+        ef_nid[em_efn] ^= em_fid;
+        burn em_fid;
+        burn em_ft
+      fi em_vk == 2;
+      ef_ty[em_efn] ^= em_ty;
+      ef_off[em_efn] ^= em_off;
+      ef_sec[em_efn] ^= em_sc;
+      if em_sc != 0 then
+        em_o ^= em_esec[em_off];
+        if em_o == 0 then
+          em_esec[em_off] ^= 1
+        fi em_o == 0;
+        burn em_o;
+        if em_wi != 0 then
+          em_o ^= em_esec[em_off + 1];
+          if em_o == 0 then
+            em_esec[em_off + 1] ^= 1
+          fi em_o == 0;
+          burn em_o
+        fi em_wi != 0
+      fi em_sc != 0;
+      em_off += 1 + em_wi;
+      em_efn += 1;
+      em_fc += 1;
+      burn em_wi;
+      burn em_sc;
+      burn em_ty;
+      em_nx ^= nx[em_fp];
+      burn em_fp;
+      em_fp <=> em_nx
+    fi em_q1;
+    burn em_q1;
+    em_k += 1
+  until em_fp == 0;
+  burn em_k;
+  em_q2 ^= em_off > em_mw;
+  if em_q2 then
+    em_mw <=> em_off
+  fi em_q2;
+  burn em_q2;
+  burn em_off;
+  ev_f0[em_evn] ^= em_f0;
+  ev_fn[em_evn] ^= em_fc;
+  burn em_fc;
+  burn em_f0
+
+procedure redef
+  lim ^= ntype + 2 >= TY_MAX;
+  if lim then
+    rt ^= rtok;
+    call refuse_at
+  fi lim;
+  burn lim;
+  ntype += 1;
+  vt ^= ntype;
+  etype[vt] ^= 1;
+  ev_start[vt] ^= em_evn;
+  em_vc ^= 0;
+  em_mw ^= 0;
+  em_v ^= na[gid];
+  from em_l == 0 do
+    skip
+  loop
+    em_q0 ^= em_v != 0;
+    if em_q0 then
+      if em_vc >= EM_MAX_VAR || em_evn + 1 >= EV_MAX then
+        rt ^= nt[em_v];
+        call refuse_at
+      fi em_vc >= EM_MAX_VAR || em_evn + 1 >= EV_MAX;
+      em_vt ^= nt[em_v];
+      em_vid ^= tid[em_vt];
+      from em_j == 0 do
+        skip
+      loop
+        em_q2 ^= em_j < em_vc;
+        if em_q2 then
+          em_o ^= ev_start[vt];
+          em_t ^= ev_nid[em_o + em_j];
+          if em_t == em_vid then
+            rt ^= em_vt;
+            call refuse_at
+          fi em_t == em_vid;
+          burn em_t;
+          burn em_o
+        fi em_q2;
+        burn em_q2;
+        em_j += 1
+      until em_j >= em_vc;
+      burn em_j;
+      ev_nid[em_evn] ^= em_vid;
+      em_vk ^= ny[em_v];
+      ev_kind[em_evn] ^= em_vk;
+      if em_vk != 0 then
+        call redef_fields
+      fi em_vk != 0;
+      burn em_vk;
+      burn em_vid;
+      burn em_vt;
+      em_evn += 1;
+      em_vc += 1;
+      em_nx ^= nx[em_v];
+      burn em_v;
+      em_v <=> em_nx
+    fi em_q0;
+    burn em_q0;
+    em_l += 1
+  until em_v == 0;
+  burn em_l;
+  if em_vc == 0 || em_mw >= MAX_LEAVES then
+    rt ^= rtok;
+    call refuse_at
+  fi em_vc == 0 || em_mw >= MAX_LEAVES;
+  ev_len[vt] ^= em_vc;
+  rtf[vt] ^= nfld;
+  rtsl[vt] ^= nsl;
+  rtal[vt] ^= nal;
+  vns ^= 1 + em_mw;
+  if nfld + vns + 1 >= FLD_MAX || nsl + vns + 1 >= LEAF_MAX then
+    rt ^= rtok;
+    call refuse_at
+  fi nfld + vns + 1 >= FLD_MAX || nsl + vns + 1 >= LEAF_MAX;
+  rtn[vt] ^= vns;
+  fkd[nfld] ^= 1;
+  fty[nfld] ^= 4;
+  fso[nfld] ^= 0;
+  nfld += 1;
+  sct[nsl] ^= 4;
+  nsl += 1;
+  from em_j == 0 do
+    skip
+  loop
+    em_q2 ^= em_j < em_mw;
+    if em_q2 then
+      fkd[nfld] ^= 1;
+      fso[nfld] ^= em_j + 1;
+      em_sc ^= em_esec[em_j];
+      fsec[nfld] ^= em_sc;
+      slsec[nsl] ^= em_sc;
+      em_esec[em_j] ^= em_sc;
+      burn em_sc;
+      nfld += 1;
+      nsl += 1
+    fi em_q2;
+    burn em_q2;
+    em_j += 1
+  until em_j >= em_mw;
+  burn em_j;
+  rts[vt] ^= vns;
+  rtd[vt] ^= 1;
+  burn vns;
+  burn em_mw;
+  burn em_vc;
+  ikind[rid] ^= K_STYPE;
+  ival[rid] ^= vt;
+  burn vt

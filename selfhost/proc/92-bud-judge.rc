@@ -95,9 +95,9 @@ procedure bgnode
   call bgpush;
   bgk2 ^= nk[bgn1];
   bgrt ^= nrt[bgn1];
-  if bgk2 == S_BURN || bgk2 == S_FROM || bgrt then
+  if bgk2 == S_BURN || bgk2 == S_FROM || bgk2 == S_EMATCH || bgrt then
     call bgbad
-  fi bgk2 == S_BURN || bgk2 == S_FROM || bgrt;
+  fi bgk2 == S_BURN || bgk2 == S_FROM || bgk2 == S_EMATCH || bgrt;
   bgc ^= 1;
   call bgadd;
   burn bgc;

@@ -18,29 +18,36 @@ procedure rexpr
     call rpush
   fi rk == N_NAME && krq != 0;
   if rk == N_NAME && krq == 0 then
-    rtok ^= nt[rnode];
-    call rlook;
-    gwr ^= rkd == K_CREC;
-    vb ^= nph[rnode];
-    vb += rkd == K_REC || rkd == K_ARRAY || rkd == K_STYPE;
-    burn rkd;
-    burn rid;
-    if gwr then
-      gwn ^= rnode;
-      gwat ^= rtok;
-      call crfold;
-      burn gwat;
-      burn gwn
+    em_etg ^= netag[rnode];
+    if em_etg != 0 then
+      rqn ^= rnode;
+      call rnote
     else
-      if vb != 0 then
-        call rexpath
+      rtok ^= nt[rnode];
+      call rlook;
+      gwr ^= rkd == K_CREC;
+      vb ^= nph[rnode];
+      vb += rkd == K_REC || rkd == K_ARRAY || rkd == K_STYPE;
+      burn rkd;
+      burn rid;
+      if gwr then
+        gwn ^= rnode;
+        gwat ^= rtok;
+        call crfold;
+        burn gwat;
+        burn gwn
       else
-        call rexname
-      fi vb != 0
-    fi gwr;
-    burn gwr;
-    burn vb;
-    burn rtok
+        if vb != 0 then
+          call rexpath
+        else
+          call rexname
+        fi vb != 0
+      fi gwr;
+      burn gwr;
+      burn vb;
+      burn rtok
+    fi em_etg != 0;
+    burn em_etg
   fi rk == N_NAME && krq == 0;
   burn krq;
   if rk == N_IDX then
@@ -132,28 +139,48 @@ procedure rupd
   burn rpk2
 
 procedure rcond
-  rnd ^= nd[rnode];
-  if rnd != 0 then
-    rwe ^= rnode;
-    rwq ^= PH_D;
+  if rph == PH_E_IN then
+    call em_enter_res
+  fi rph == PH_E_IN;
+  if rph == PH_E_OUT then
+    call em_leave_res
+  fi rph == PH_E_OUT;
+  if rph == 0 then
+    rnd ^= nd[rnode];
+    if rnd != 0 then
+      rwe ^= rnode;
+      rwq ^= PH_D;
+      call rpush;
+      rwe ^= rnd;
+      call rpush
+    fi rnd != 0;
+    rwe ^= nc[rnode];
     call rpush;
-    rwe ^= rnd;
+    em_etg ^= emb[rnode];
+    if em_etg != 0 then
+      rwe ^= rnode;
+      rwq ^= PH_E_OUT;
+      call rpush
+    fi em_etg != 0;
+    rwe ^= nb[rnode];
+    call rpush;
+    if em_etg != 0 then
+      rwe ^= rnode;
+      rwq ^= PH_E_IN;
+      call rpush
+    fi em_etg != 0;
+    burn em_etg;
+    if rk == S_IF && rnd == 0 then
+      ifl[nif] ^= rnode;
+      nif += 1
+    fi rk == S_IF && rnd == 0;
+    burn rnd;
+    rwe ^= rnode;
+    rwq ^= PH_C;
+    call rpush;
+    rwe ^= na[rnode];
     call rpush
-  fi rnd != 0;
-  rwe ^= nc[rnode];
-  call rpush;
-  rwe ^= nb[rnode];
-  call rpush;
-  if rk == S_IF && rnd == 0 then
-    ifl[nif] ^= rnode;
-    nif += 1
-  fi rk == S_IF && rnd == 0;
-  burn rnd;
-  rwe ^= rnode;
-  rwq ^= PH_C;
-  call rpush;
-  rwe ^= na[rnode];
-  call rpush
+  fi rph == 0
 
 procedure rfor
   if rph == 0 then

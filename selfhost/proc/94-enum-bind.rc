@@ -1,0 +1,437 @@
+procedure em_mk_tag
+  call new_node;
+  nk[sn] ^= N_NAME;
+  nt[sn] ^= rtok;
+  nv[sn] ^= em_vt;
+  netag[sn] ^= 1
+
+procedure em_mk_num
+  call new_node;
+  nk[sn] ^= N_NUM;
+  nt[sn] ^= rtok;
+  nv[sn] ^= em_au
+
+procedure em_mk_cmp
+  em_av ^= sn;
+  burn sn;
+  call em_mk_tag;
+  em_aw ^= sn;
+  burn sn;
+  call new_node;
+  nk[sn] ^= N_BIN;
+  nt[sn] ^= em_at;
+  na[sn] ^= em_aw;
+  nb[sn] ^= em_av;
+  burn em_aw;
+  burn em_av
+
+procedure em_mk_assert
+  em_au ^= em_vc;
+  call em_mk_num;
+  burn em_au;
+  em_at ^= em_lttok;
+  call em_mk_cmp;
+  burn em_at;
+  em_az ^= sn;
+  burn sn;
+  call new_node;
+  nk[sn] ^= S_ASSERT;
+  nst[sn] ^= rtok;
+  na[sn] ^= em_az;
+  burn em_az
+
+procedure em_bind_rec
+  em_b0 ^= em_bn;
+  em_bc ^= 0;
+  em_f0 ^= ev_f0[em_v0 + em_idx];
+  em_fc ^= ev_fn[em_v0 + em_idx];
+  em_bf ^= na[em_ar];
+  from em_k == 0 do
+    skip
+  loop
+    em_q1 ^= em_bf != 0;
+    if em_q1 then
+      if em_bn + 1 >= EM_B_MAX then
+        rt ^= nt[em_bf];
+        call refuse_at
+      fi em_bn + 1 >= EM_B_MAX;
+      em_bt ^= nt[em_bf];
+      em_id ^= tid[em_bt];
+      from em_j == 0 do
+        skip
+      loop
+        em_q2 ^= em_j < em_bc;
+        if em_q2 then
+          em_o ^= em_b_id[em_b0 + em_j];
+          if em_o == em_id then
+            rt ^= em_bt;
+            call refuse_at
+          fi em_o == em_id;
+          burn em_o
+        fi em_q2;
+        burn em_q2;
+        em_j += 1
+      until em_j >= em_bc;
+      burn em_j;
+      em_au ^= 0;
+      from em_j == 0 do
+        skip
+      loop
+        em_q2 ^= em_j < em_fc && em_au == 0;
+        if em_q2 then
+          em_o ^= ef_nid[em_f0 + em_j];
+          if em_o == em_id then
+            em_au ^= em_f0 + em_j + 1
+          fi em_o == em_id;
+          burn em_o
+        fi em_q2;
+        burn em_q2;
+        em_j += 1
+      until em_j >= em_fc || em_au != 0;
+      burn em_j;
+      if em_au == 0 then
+        rt ^= em_bt;
+        call refuse_at
+      fi em_au == 0;
+      em_av ^= em_au - 1;
+      burn em_au;
+      em_b_id[em_bn] ^= em_id;
+      em_o ^= ef_off[em_av];
+      em_b_sl[em_bn] ^= em_vt + 1 + em_o;
+      burn em_o;
+      em_o ^= ef_ty[em_av];
+      em_b_ty[em_bn] ^= em_o;
+      burn em_o;
+      em_b_tk[em_bn] ^= em_bt;
+      burn em_av;
+      burn em_id;
+      burn em_bt;
+      em_bn += 1;
+      em_bc += 1;
+      em_nx ^= nx[em_bf];
+      burn em_bf;
+      em_bf <=> em_nx
+    fi em_q1;
+    burn em_q1;
+    em_k += 1
+  until em_bf == 0;
+  burn em_k;
+  if em_bc != em_fc then
+    rt ^= nt[em_ar];
+    call refuse_at
+  fi em_bc != em_fc;
+  burn em_fc;
+  burn em_f0
+
+procedure em_bind_tup
+  em_b0 ^= em_bn;
+  em_bc ^= 0;
+  em_f0 ^= ev_f0[em_v0 + em_idx];
+  em_fc ^= ev_fn[em_v0 + em_idx];
+  em_bf ^= na[em_ar];
+  em_p ^= 0;
+  from em_k == 0 do
+    skip
+  loop
+    em_q1 ^= em_bf != 0;
+    if em_q1 then
+      if em_p >= em_fc then
+        rt ^= nt[em_bf];
+        call refuse_at
+      fi em_p >= em_fc;
+      em_bt ^= nt[em_bf];
+      call em_is_wild_tok;
+      em_q2 ^= em_r != 0 && modern != 0;
+      burn em_r;
+      if em_q2 == 0 then
+        if em_bn + 1 >= EM_B_MAX then
+          rt ^= em_bt;
+          call refuse_at
+        fi em_bn + 1 >= EM_B_MAX;
+        em_id ^= tid[em_bt];
+        em_av ^= em_f0 + em_p;
+        em_b_id[em_bn] ^= em_id;
+        em_o ^= ef_off[em_av];
+        em_b_sl[em_bn] ^= em_vt + 1 + em_o;
+        burn em_o;
+        em_o ^= ef_ty[em_av];
+        em_b_ty[em_bn] ^= em_o;
+        burn em_o;
+        em_b_tk[em_bn] ^= em_bt;
+        burn em_av;
+        burn em_id;
+        em_bn += 1;
+        em_bc += 1
+      fi em_q2 == 0;
+      burn em_q2;
+      burn em_bt;
+      em_p += 1;
+      em_nx ^= nx[em_bf];
+      burn em_bf;
+      em_bf <=> em_nx
+    fi em_q1;
+    burn em_q1;
+    em_k += 1
+  until em_bf == 0;
+  burn em_k;
+  if em_p != em_fc then
+    rt ^= nt[em_ar];
+    call refuse_at
+  fi em_p != em_fc;
+  burn em_p;
+  burn em_fc;
+  burn em_f0
+
+procedure em_arm_res
+  em_w ^= ny[em_ar];
+  if em_ws != 0 then
+    rt ^= nt[em_ar];
+    call refuse_at
+  fi em_ws != 0;
+  if em_w != 0 then
+    em_ws ^= 1;
+    em_wb ^= nb[em_ar];
+    em_wt ^= nt[em_ar]
+  else
+    em_au ^= nc[em_ar];
+    em_av ^= tid[em_au];
+    em_aw ^= ikind[em_av];
+    em_ax ^= ival[em_av];
+    if em_aw != K_STYPE || em_ax != em_et then
+      rt ^= em_au;
+      call refuse_at
+    fi em_aw != K_STYPE || em_ax != em_et;
+    burn em_ax;
+    burn em_aw;
+    burn em_av;
+    burn em_au;
+    em_au ^= nt[em_ar];
+    em_vid ^= tid[em_au];
+    burn em_au;
+    em_au ^= 0;
+    from em_j == 0 do
+      skip
+    loop
+      em_q2 ^= em_j < em_vc && em_au == 0;
+      if em_q2 then
+        em_o ^= ev_nid[em_v0 + em_j];
+        if em_o == em_vid then
+          em_au ^= em_j + 1
+        fi em_o == em_vid;
+        burn em_o
+      fi em_q2;
+      burn em_q2;
+      em_j += 1
+    until em_j >= em_vc || em_au != 0;
+    burn em_j;
+    if em_au == 0 then
+      rt ^= nt[em_ar];
+      call refuse_at
+    fi em_au == 0;
+    em_idx ^= em_au - 1;
+    burn em_au;
+    burn em_vid;
+    em_o ^= em_cov[em_idx];
+    if em_o != 0 then
+      rt ^= nt[em_ar];
+      call refuse_at
+    fi em_o != 0;
+    burn em_o;
+    em_cov[em_idx] ^= 1;
+    em_vk ^= ev_kind[em_v0 + em_idx];
+    em_bk ^= nd[em_ar];
+    if em_vk != em_bk then
+      rt ^= nt[em_ar];
+      call refuse_at
+    fi em_vk != em_bk;
+    burn em_bk;
+    if em_vk == 1 then
+      call em_bind_tup
+    fi em_vk == 1;
+    if em_vk == 2 then
+      call em_bind_rec
+    fi em_vk == 2;
+    burn em_vk;
+    em_au ^= em_idx;
+    call em_mk_num;
+    burn em_au;
+    em_at ^= em_eqtok;
+    call em_mk_cmp;
+    burn em_at;
+    em_ax ^= sn;
+    burn sn;
+    call new_node;
+    nk[sn] ^= S_IF;
+    em_o ^= nt[em_ar];
+    nst[sn] ^= em_o;
+    nfi[sn] ^= em_o;
+    burn em_o;
+    na[sn] ^= em_ax;
+    em_o ^= nb[em_ar];
+    nb[sn] ^= em_o;
+    burn em_o;
+    burn em_ax;
+    if em_bc != 0 then
+      if em_an + 1 >= EM_A_MAX then
+        rt ^= nt[em_ar];
+        call refuse_at
+      fi em_an + 1 >= EM_A_MAX;
+      em_a_b0[em_an] ^= em_b0;
+      em_a_bn[em_an] ^= em_bc;
+      em_an += 1;
+      emb[sn] ^= em_an
+    fi em_bc != 0;
+    burn em_bc;
+    burn em_b0;
+    em_q1 ^= em_hd == 0;
+    if em_q1 then
+      em_hd ^= sn
+    else
+      nc[em_li] ^= sn
+    fi em_q1;
+    burn em_q1;
+    burn em_li;
+    em_li ^= sn;
+    burn sn;
+    burn em_idx
+  fi em_w != 0;
+  burn em_w
+
+procedure em_res_finish
+  from em_j == 0 do
+    skip
+  loop
+    em_q2 ^= em_j < em_vc;
+    if em_q2 then
+      em_o ^= em_cov[em_j];
+      em_cc += em_o;
+      em_cov[em_j] ^= em_o;
+      burn em_o
+    fi em_q2;
+    burn em_q2;
+    em_j += 1
+  until em_j >= em_vc;
+  burn em_j;
+  if em_ws == 0 && em_cc != em_vc then
+    rt ^= rtok;
+    call refuse_at
+  fi em_ws == 0 && em_cc != em_vc;
+  burn em_cc;
+  em_q1 ^= em_ws != 0 && em_hd == 0;
+  if em_q1 then
+    call em_mk_tag;
+    em_aw ^= sn;
+    burn sn;
+    call em_mk_tag;
+    em_az ^= sn;
+    burn sn;
+    call new_node;
+    nk[sn] ^= N_BIN;
+    nt[sn] ^= em_eqtok;
+    na[sn] ^= em_aw;
+    nb[sn] ^= em_az;
+    burn em_aw;
+    burn em_az;
+    em_ax ^= sn;
+    burn sn;
+    call new_node;
+    nk[sn] ^= S_IF;
+    nst[sn] ^= rtok;
+    nfi[sn] ^= rtok;
+    na[sn] ^= em_ax;
+    nb[sn] ^= em_wb;
+    burn em_ax;
+    em_hd ^= sn;
+    em_li ^= sn;
+    burn sn;
+    call new_node;
+    nk[sn] ^= S_SKIP;
+    nc[em_li] ^= sn;
+    burn sn
+  fi em_q1;
+  if em_ws == 0 then
+    call new_node;
+    nk[sn] ^= S_SKIP;
+    nc[em_li] ^= sn;
+    burn sn;
+    call em_mk_assert;
+    em_ax ^= sn;
+    burn sn;
+    call em_mk_assert;
+    em_ay ^= sn;
+    burn sn;
+    nx[em_ax] ^= em_hd;
+    nx[em_hd] ^= em_ay;
+    burn em_ay;
+    burn em_hd;
+    em_hd <=> em_ax
+  else
+    if em_q1 == 0 then
+      nc[em_li] ^= em_wb
+    fi em_q1 == 0
+  fi em_ws == 0;
+  burn em_q1;
+  burn em_li;
+  burn em_wt;
+  burn em_wb;
+  burn em_ws
+
+procedure rematch
+  em_q1 ^= em_eqtok == 0;
+  if em_q1 then
+    if ntok + 2 >= TOK_MAX then
+      rt ^= nt[rnode];
+      call refuse_at
+    fi ntok + 2 >= TOK_MAX;
+    em_eqtok ^= TOK_MAX - 2;
+    em_lttok ^= TOK_MAX - 1;
+    tc[em_eqtok] ^= T_EQEQ;
+    tc[em_lttok] ^= T_LT
+  fi em_q1;
+  burn em_q1;
+  rtok ^= nt[rnode];
+  call rlook;
+  if rkd != K_REC then
+    rt ^= rtok;
+    call refuse_at
+  fi rkd != K_REC;
+  em_vt ^= ival[rid];
+  em_et ^= irt[rid];
+  burn rkd;
+  burn rid;
+  em_o ^= etype[em_et];
+  if em_o == 0 then
+    rt ^= rtok;
+    call refuse_at
+  fi em_o == 0;
+  burn em_o;
+  em_vc ^= ev_len[em_et];
+  em_v0 ^= ev_start[em_et];
+  em_ar ^= na[rnode];
+  from em_l == 0 do
+    skip
+  loop
+    em_q0 ^= em_ar != 0;
+    if em_q0 then
+      call em_arm_res;
+      em_nx ^= nx[em_ar];
+      burn em_ar;
+      em_ar <=> em_nx
+    fi em_q0;
+    burn em_q0;
+    em_l += 1
+  until em_ar == 0;
+  burn em_l;
+  call em_res_finish;
+  burn em_v0;
+  burn em_vc;
+  burn em_et;
+  burn em_vt;
+  burn rtok;
+  em_o ^= na[rnode];
+  na[rnode] ^= em_o;
+  burn em_o;
+  na[rnode] ^= em_hd;
+  burn em_hd;
+  rwe ^= na[rnode];
+  call rpush

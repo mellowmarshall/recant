@@ -79,20 +79,20 @@ procedure wself
 
 procedure wnext
   tq ^= nx[wnode];
-  if wk >= D_CONST && wk <= D_SVAR then
+  if wk >= D_CONST && (wk <= D_SVAR || wk == D_EDEF) then
     ob ^= 10;
     call putb
-  fi wk >= D_CONST && wk <= D_SVAR;
+  fi wk >= D_CONST && (wk <= D_SVAR || wk == D_EDEF);
   if tq != 0 && wk < D_CONST then
     ob ^= 59;
     call putb;
     call putnl
   fi tq != 0 && wk < D_CONST;
-  if tq != 0 && wk >= F_VAR then
+  if tq != 0 && wk >= F_VAR && wk != D_EDEF then
     ob ^= 44;
     call putb;
     call putsp
-  fi tq != 0 && wk >= F_VAR;
+  fi tq != 0 && wk >= F_VAR && wk != D_EDEF;
   if tq != 0 then
     we ^= tq;
     call wpush
@@ -232,11 +232,18 @@ procedure wstep
   if wph != PH_NEXT && (wk == S_WITH || wk == S_LET) then
     call wwith
   fi wph != PH_NEXT && (wk == S_WITH || wk == S_LET);
+  if wph != PH_NEXT && wk == S_EMATCH then
+    call wematch
+  fi wph != PH_NEXT && wk == S_EMATCH;
   if wph != PH_NEXT && wk >= D_CONST && wk <= D_PROC then
     call wdecl
   fi wph != PH_NEXT && wk >= D_CONST && wk <= D_PROC;
   if wph != PH_NEXT && wk >= D_SDEF then
-    call wrec
+    if wk == D_EDEF then
+      call wenum
+    else
+      call wrec
+    fi wk == D_EDEF
   fi wph != PH_NEXT && wk >= D_SDEF;
   burn wk;
   burn wph;

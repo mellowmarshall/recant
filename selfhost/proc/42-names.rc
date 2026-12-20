@@ -178,6 +178,9 @@ procedure rdecl1
   if gk == D_SDEF then
     call rsdef
   fi gk == D_SDEF;
+  if gk == D_EDEF then
+    call redef
+  fi gk == D_EDEF;
   if gk == D_SVAR then
     call rsvar
   fi gk == D_SVAR;

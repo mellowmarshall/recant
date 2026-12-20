@@ -1,0 +1,151 @@
+procedure em_enter_res
+  em_ai ^= emb[rnode];
+  em_ai -= 1;
+  em_b0 ^= em_a_b0[em_ai];
+  em_bc ^= em_a_bn[em_ai];
+  from em_j == 0 do
+    skip
+  loop
+    em_q2 ^= em_j < em_bc;
+    if em_q2 then
+      if em_svp + 1 >= EM_SV_MAX then
+        rt ^= em_b_tk[em_b0 + em_j];
+        call refuse_at
+      fi em_svp + 1 >= EM_SV_MAX;
+      em_id ^= em_b_id[em_b0 + em_j];
+      em_sl ^= em_b_sl[em_b0 + em_j];
+      em_ty ^= em_b_ty[em_b0 + em_j];
+      em_tk ^= em_b_tk[em_b0 + em_j];
+      em_o ^= ikind[em_id];
+      if em_o != 0 then
+        rt ^= em_tk;
+        call refuse_at
+      fi em_o != 0;
+      burn em_o;
+      em_sv_id[em_svp] ^= em_id;
+      em_sv_sl[em_svp] ^= em_sl;
+      em_o ^= vty[em_sl];
+      em_sv_ty[em_svp] ^= em_o;
+      burn em_o;
+      em_o ^= vsec[em_sl];
+      em_t ^= vsec[em_sl + 1];
+      em_wi ^= (em_ty == 5 || em_ty == 9) && em_o == 0 && em_t != 0;
+      burn em_t;
+      em_sv_sc[em_svp] ^= em_wi;
+      if em_wi != 0 then
+        vsec[em_sl] ^= 1
+      fi em_wi != 0;
+      burn em_wi;
+      burn em_o;
+      em_svp += 1;
+      ikind[em_id] ^= K_VAR;
+      ival[em_id] ^= em_sl;
+      em_o ^= vty[em_sl];
+      vty[em_sl] ^= em_o ^ em_ty;
+      burn em_o;
+      burn em_tk;
+      burn em_ty;
+      burn em_sl;
+      burn em_id
+    fi em_q2;
+    burn em_q2;
+    em_j += 1
+  until em_j >= em_bc;
+  burn em_j;
+  burn em_bc;
+  burn em_b0;
+  burn em_ai
+
+procedure em_leave_res
+  em_ai ^= emb[rnode];
+  em_ai -= 1;
+  em_bc ^= em_a_bn[em_ai];
+  from em_j == 0 do
+    skip
+  loop
+    em_q2 ^= em_j < em_bc;
+    if em_q2 then
+      em_svp -= 1;
+      em_id ^= em_sv_id[em_svp];
+      em_sv_id[em_svp] ^= em_id;
+      em_sl ^= em_sv_sl[em_svp];
+      em_sv_sl[em_svp] ^= em_sl;
+      em_ty ^= em_sv_ty[em_svp];
+      em_sv_ty[em_svp] ^= em_ty;
+      em_wi ^= em_sv_sc[em_svp];
+      em_sv_sc[em_svp] ^= em_wi;
+      if em_wi != 0 then
+        vsec[em_sl] ^= 1
+      fi em_wi != 0;
+      burn em_wi;
+      ikind[em_id] ^= K_VAR;
+      ival[em_id] ^= em_sl;
+      em_o ^= vty[em_sl];
+      vty[em_sl] ^= em_o ^ em_ty;
+      burn em_o;
+      burn em_ty;
+      burn em_sl;
+      burn em_id
+    fi em_q2;
+    burn em_q2;
+    em_j += 1
+  until em_j >= em_bc;
+  burn em_j;
+  burn em_bc;
+  burn em_ai
+
+procedure em_enter_em
+  em_ai ^= emb[rnode];
+  em_ai -= 1;
+  em_b0 ^= em_a_b0[em_ai];
+  em_bc ^= em_a_bn[em_ai];
+  from em_j == 0 do
+    skip
+  loop
+    em_q2 ^= em_j < em_bc;
+    if em_q2 then
+      em_sl ^= em_b_sl[em_b0 + em_j];
+      em_ty ^= em_b_ty[em_b0 + em_j];
+      em_sv_sl[em_svp] ^= em_sl;
+      em_o ^= vty[em_sl];
+      em_sv_ty[em_svp] ^= em_o;
+      em_svp += 1;
+      vty[em_sl] ^= em_o ^ em_ty;
+      burn em_o;
+      burn em_ty;
+      burn em_sl
+    fi em_q2;
+    burn em_q2;
+    em_j += 1
+  until em_j >= em_bc;
+  burn em_j;
+  burn em_bc;
+  burn em_b0;
+  burn em_ai
+
+procedure em_leave_em
+  em_ai ^= emb[rnode];
+  em_ai -= 1;
+  em_bc ^= em_a_bn[em_ai];
+  from em_j == 0 do
+    skip
+  loop
+    em_q2 ^= em_j < em_bc;
+    if em_q2 then
+      em_svp -= 1;
+      em_sl ^= em_sv_sl[em_svp];
+      em_sv_sl[em_svp] ^= em_sl;
+      em_ty ^= em_sv_ty[em_svp];
+      em_sv_ty[em_svp] ^= em_ty;
+      em_o ^= vty[em_sl];
+      vty[em_sl] ^= em_o ^ em_ty;
+      burn em_o;
+      burn em_ty;
+      burn em_sl
+    fi em_q2;
+    burn em_q2;
+    em_j += 1
+  until em_j >= em_bc;
+  burn em_j;
+  burn em_bc;
+  burn em_ai

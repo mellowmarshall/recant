@@ -143,9 +143,9 @@ procedure pdecl1
     rt ^= pp + 1;
     call refuse_at
   fi kc == T_EDITION;
-  if kc != T_CONST && kc != T_ARRAY && kc != C_NAME && kc != T_STRUCT && kc != T_FN && kc != T_ASSERT && !wty then
+  if kc != T_CONST && kc != T_ARRAY && kc != C_NAME && kc != T_STRUCT && kc != T_ENUM && kc != T_FN && kc != T_ASSERT && !wty then
     call refuse
-  fi kc != T_CONST && kc != T_ARRAY && kc != C_NAME && kc != T_STRUCT && kc != T_FN && kc != T_ASSERT && !wty;
+  fi kc != T_CONST && kc != T_ARRAY && kc != C_NAME && kc != T_STRUCT && kc != T_ENUM && kc != T_FN && kc != T_ASSERT && !wty;
   if s_a != 0 && (kc == T_CONST || kc == T_FN || kc == T_ASSERT) then
     call refuse
   fi s_a != 0 && (kc == T_CONST || kc == T_FN || kc == T_ASSERT);
@@ -163,6 +163,9 @@ procedure pdecl1
   if kc == T_STRUCT then
     call pstruct
   fi kc == T_STRUCT;
+  if kc == T_ENUM then
+    call penum
+  fi kc == T_ENUM;
   if kc == C_NAME || wty then
     nk[sq] ^= D_VAR;
     call ptype;

@@ -201,7 +201,7 @@ procedure hcollect
     if hoq == C_NAME && hop == 0 && hoj != 0 then
       hax ^= hoj - 1;
       call hword4;
-      hoz ^= (hok == T_STRUCT || (hok == C_NAME && haw == 3)) && hns + 1 < HA_MAX;
+      hoz ^= (hok == T_STRUCT || hok == T_ENUM || (hok == C_NAME && haw == 3)) && hns + 1 < HA_MAX;
       burn haw;
       burn hax;
       if hoz then

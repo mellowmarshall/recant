@@ -108,6 +108,11 @@ procedure zvisit
     jyl ^= rph;
     call zpush
   fi jym == S_IF || jym == S_FROM || jym == S_LOCAL;
+  if jym == S_EMATCH then
+    jyk ^= na[rnode];
+    jyl ^= rph;
+    call zpush
+  fi jym == S_EMATCH;
   if jym == S_IF || jym == S_FROM || jym == S_FOR || jym == S_WITH then
     jyk ^= nc[rnode];
     jyl ^= rph;

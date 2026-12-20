@@ -121,6 +121,10 @@ procedure sstep
     za4 ^= nb[rnode];
     call gpush
   fi zk5 == S_IF || zk5 == S_FROM || zk5 == S_LOCAL || zk5 == S_WITH;
+  if zk5 == S_EMATCH then
+    za4 ^= na[rnode];
+    call gpush
+  fi zk5 == S_EMATCH;
   if zk5 == S_IF || zk5 == S_FROM || zk5 == S_FOR || zk5 == S_WITH then
     za4 ^= nc[rnode];
     call gpush

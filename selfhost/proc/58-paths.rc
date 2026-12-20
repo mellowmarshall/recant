@@ -1,19 +1,25 @@
 procedure rsfind
-  vh ^= rtf[vrt];
-  vj ^= rtn[vrt];
-  from vq == 0 do
-    skip
-  loop
-    vo ^= vh + vq;
-    vm ^= fid[vo];
-    vf += (vm == vz) * (vo + 1);
-    burn vm;
-    burn vo;
-    vq += 1
-  until vq == vj || vf != 0;
-  burn vq;
-  burn vj;
-  burn vh
+  em_o ^= etype[vrt];
+  if em_o != 0 then
+    call em_is_tag
+  else
+    vh ^= rtf[vrt];
+    vj ^= rtn[vrt];
+    from vq == 0 do
+      skip
+    loop
+      vo ^= vh + vq;
+      vm ^= fid[vo];
+      vf += (vm == vz) * (vo + 1);
+      burn vm;
+      burn vo;
+      vq += 1
+    until vq == vj || vf != 0;
+    burn vq;
+    burn vj;
+    burn vh
+  fi em_o != 0;
+  burn em_o
 
 procedure rsstep
   vh ^= fso[vo];

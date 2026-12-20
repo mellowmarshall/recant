@@ -395,12 +395,7 @@ fn the_selfhost_parser_writes_explicit_core_syntax_and_refuses_other_forms() {
         printed(s, long.path()).is_some(),
         "a long left-deep expression prints"
     );
-    for src in [
-        "edition \"2027\"\nx\nprocedure main\n  skip\n",
-        "x\n",
-        "",
-        "enum E { A }\nprocedure main\n  skip\n",
-    ] {
+    for src in ["edition \"2027\"\nx\nprocedure main\n  skip\n", "x\n", ""] {
         let f = Temp::with("refused.rc", src);
         assert_eq!(printed(s, f.path()), None, "{src:?}");
     }

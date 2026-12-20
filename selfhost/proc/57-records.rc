@@ -116,6 +116,12 @@ procedure rfrec
     call refuse_at
   fi vc != K_STYPE;
   vu ^= ival[vz];
+  em_o ^= etype[vu];
+  if em_o != 0 then
+    rt ^= vy;
+    call refuse_at
+  fi em_o != 0;
+  burn em_o;
   fsb[nfld] ^= vu;
   call rfcopy;
   vh ^= rts[vu];
@@ -249,6 +255,14 @@ procedure rsvar
     call refuse_at
   fi vc != K_STYPE;
   vt ^= ival[vz];
+  em_o ^= nev[gid];
+  em_q0 ^= etype[vt];
+  if (em_o != 0 && em_q0 == 0) || (em_o == 0 && em_q0 != 0) then
+    rt ^= vy;
+    call refuse_at
+  fi (em_o != 0 && em_q0 == 0) || (em_o == 0 && em_q0 != 0);
+  burn em_q0;
+  burn em_o;
   jqr ^= rth[vt];
   if jqr != 0 then
     rt ^= rtok;
@@ -307,6 +321,14 @@ procedure rspar
   vok ^= vc == K_STYPE;
   if vok then
     vt ^= ival[vy];
+    em_o ^= nev[zn];
+    em_q0 ^= etype[vt];
+    if (em_o != 0 && em_q0 == 0) || (em_o == 0 && em_q0 != 0) then
+      rt ^= nt[zn];
+      call refuse_at
+    fi (em_o != 0 && em_q0 == 0) || (em_o == 0 && em_q0 != 0);
+    burn em_q0;
+    burn em_o;
     jqr ^= rth[vt];
     if jqr != 0 then
       rt ^= nt[zn];

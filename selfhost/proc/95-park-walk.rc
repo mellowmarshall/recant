@@ -201,6 +201,14 @@ procedure fwstep
   if rk == S_IF then
     call fwif
   fi rk == S_IF;
+  if rk == S_EMATCH then
+    fwb ^= na[rnode];
+    if fwb != 0 then
+      rwe ^= fwb;
+      call rpush
+    fi fwb != 0;
+    burn fwb
+  fi rk == S_EMATCH;
   if rk == S_FROM then
     call fwfrom
   fi rk == S_FROM;

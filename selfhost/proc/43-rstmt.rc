@@ -171,6 +171,9 @@ procedure rkind
   if rk == S_LET then
     call rlet
   fi rk == S_LET;
+  if rk == S_EMATCH then
+    call rematch
+  fi rk == S_EMATCH;
   if rk >= S_CALL then
     call rsimple
   fi rk >= S_CALL

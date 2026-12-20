@@ -99,7 +99,11 @@ procedure mtype
     call mputname
   fi mtq == 3;
   if mtq == 4 then
-    mz ^= T_STRUCT;
+    em_t ^= mi;
+    call em_m_rec;
+    burn em_t;
+    mz ^= T_STRUCT + em_r * (T_ENUM - T_STRUCT);
+    burn em_r;
     call memitat;
     burn mz;
     call mcopy;
@@ -228,7 +232,7 @@ procedure mstruct
 
 procedure mdecl
   call s_mopt;
-  mdq ^= (mk == T_CONST && s_m == 0) + 2 * (mk == C_NAME) + 3 * (mk >= T_BOOL && mk < T_BOOL + 9) + 4 * (mk == T_ARRAY) + 5 * (mk == T_STRUCT);
+  mdq ^= (mk == T_CONST && s_m == 0) + 2 * (mk == C_NAME) + 3 * (mk >= T_BOOL && mk < T_BOOL + 9) + 4 * (mk == T_ARRAY) + 5 * (mk == T_STRUCT) + 6 * (mk == T_ENUM && s_m == 0);
   if mdq == 0 then
     call mfail
   fi mdq == 0;
@@ -240,7 +244,9 @@ procedure mdecl
     mnt ^= mdk == T_COLON;
     burn mdk;
     if mnt then
-      call mtyped
+      em_m_ctx ^= 1;
+      call mtyped;
+      em_m_ctx ^= 1
     else
       call mcopy
     fi mnt;
@@ -256,6 +262,9 @@ procedure mdecl
   if mdq == 5 then
     call mstruct
   fi mdq == 5;
+  if mdq == 6 then
+    call menum
+  fi mdq == 6;
   burn mdq;
   burn s_m
 
@@ -294,7 +303,9 @@ procedure mparam
     call mnext;
     call mnext;
     call mamp;
+    em_m_ctx ^= 2;
     call mtype;
+    em_m_ctx ^= 2;
     burn mnm
   else
     call mamp;
@@ -379,4 +390,5 @@ procedure mfn
   mka ^= M_FN;
   call mpush;
   burn mka;
-  call mblock
+  call mblock;
+  call em_m_pclr

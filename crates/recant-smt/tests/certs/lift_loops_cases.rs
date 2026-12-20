@@ -3,6 +3,7 @@
 use crate::lift_checker_cases::lift_sym;
 use crate::lift_loops::{by_two, changed, changed_with, counter_of, each, operands, recount};
 use crate::support::{gaps_ir, ir, suite};
+use crate::target32::target32_ir::KERNELS32;
 use recant_ast::ast::{BinOp, ExprKind, Stmt, StmtKind, UpdateOp};
 use recant_lift::Lifted;
 use recant_lift::relation::Holds;
@@ -10,10 +11,16 @@ use recant_smt::lift_rules;
 use recant_smt::lift_struct::check;
 use recant_smt::llvm_ir::{self, Arg, Func};
 
+/// The kernels IR for both the host (`x86_64`) and RV32IM (`KERNELS32`).
+fn kernel_irs() -> [(&'static str, &'static str); 2] {
+    [("x86_64", ir::ir_host()), ("rv32im", KERNELS32)]
+}
+
 #[test]
 fn every_lifted_loop_sample_passes_the_structural_check() {
     let sample = vec![
         lift_sym(ir::ir_host(), "kernels::ops_loop"),
+        lift_sym(KERNELS32, "kernels::ops_loop"),
         lift_sym(gaps_ir(), "gaps::ops_const_loop"),
         lift_sym(suite::ir(), "suite::arith::gcd"),
     ];
@@ -72,8 +79,10 @@ pub(super) fn check_in_place_near_misses(f: &Func, l: &Lifted) {
 
 #[test]
 fn near_misses_of_in_place_loops_sample_are_refused() {
-    let (_, f, l) = lift_sym(ir::ir_host(), "kernels::ops_loop");
-    check_in_place_near_misses(&f, &l);
+    for (_tag, text) in kernel_irs() {
+        let (_, f, l) = lift_sym(text, "kernels::ops_loop");
+        check_in_place_near_misses(&f, &l);
+    }
 }
 
 pub(super) fn check_stated_relation_near_misses(name: &str, f: &Func, l: &Lifted) {
@@ -137,8 +146,10 @@ pub(super) fn check_stated_relation_near_misses(name: &str, f: &Func, l: &Lifted
 
 #[test]
 fn near_misses_of_the_stated_relation_sample_are_refused() {
-    let (_, f, l) = lift_sym(ir::ir_host(), "kernels::ops_loops");
-    check_stated_relation_near_misses("lifted kernels::ops_loops", &f, &l);
+    for (tag, text) in kernel_irs() {
+        let (_, f, l) = lift_sym(text, "kernels::ops_loops");
+        check_stated_relation_near_misses(&format!("lifted kernels::ops_loops ({tag})"), &f, &l);
+    }
 }
 
 pub(super) fn check_unrolled_near_misses(f: &Func, l: &Lifted) {
@@ -294,7 +305,9 @@ pub(super) fn check_reads_and_back_edges(all: &[(String, Func, Lifted)]) {
 
 #[test]
 fn near_misses_of_reads_and_back_edges_sample_are_refused() {
-    check_reads_and_back_edges(&[lift_sym(ir::ir_host(), "kernels::ops_loop")]);
+    for (_tag, text) in kernel_irs() {
+        check_reads_and_back_edges(&[lift_sym(text, "kernels::ops_loop")]);
+    }
 }
 
 pub(super) fn check_freshness_joins_and_stops(all: &[(String, Func, Lifted)]) {
@@ -424,10 +437,12 @@ pub(super) fn check_freshness_joins_and_stops(all: &[(String, Func, Lifted)]) {
 
 #[test]
 fn near_misses_of_freshness_joins_and_stops_sample_are_refused() {
-    let sample = vec![
-        lift_sym(ir::ir_host(), "kernels::ops_loop"),
-        lift_sym(ir::ir_host(), "kernels::ops_join_loop"),
-        lift_sym(gaps_ir(), "gaps::ops_const_loop"),
-    ];
-    check_freshness_joins_and_stops(&sample);
+    for (_tag, text) in kernel_irs() {
+        let sample = vec![
+            lift_sym(text, "kernels::ops_loop"),
+            lift_sym(text, "kernels::ops_join_loop"),
+            lift_sym(gaps_ir(), "gaps::ops_const_loop"),
+        ];
+        check_freshness_joins_and_stops(&sample);
+    }
 }

@@ -214,6 +214,7 @@ mod repl_v7;
 mod repl_v8;
 mod repl_v9;
 mod retag;
+mod rewrite_frame;
 mod runtime_for_loops;
 mod scalar_casts;
 mod scalar_match;

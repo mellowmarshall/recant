@@ -141,30 +141,45 @@ procedure olenv
   olp2 ^= nph[olx];
   olpo ^= nos[olx];
   olt ^= nt[olx];
-  oqi ^= tid[olt];
-  call olook;
-  olki ^= ikind[oqi];
-  sk13 ^= isl[oqi];
-  olg ^= oln == 1 && olk2 == N_NAME && olp2 == 0 && olpo == 0 && ofd == 0 && (olki == K_CARR || olki == K_ARRAY) && sk13 == 0;
-  burn sk13;
-  if oln == 1 && olk2 == N_NAME && olp2 != 0 && olpo == 0 && ofd == 0 && olki == K_REC && modern != 0 && (qcs == 0 || ofrp != 0) then
-    vf <=> ol_svf;
-    vtk <=> ol_svt;
-    vpn ^= olx;
-    call rpath;
-    burn vpn;
-    if vrk == 0 && vrc == 2 then
-      orl ^= vrl;
-      olg ^= 1
-    fi vrk == 0 && vrc == 2;
-    call rpdone;
-    vtk <=> ol_svt;
-    vf <=> ol_svf
-  fi oln == 1 && olk2 == N_NAME && olp2 != 0 && olpo == 0 && ofd == 0 && olki == K_REC && modern != 0 && (qcs == 0 || ofrp != 0);
+  if oln == 1 && olk2 == N_BSTR && olp2 == 0 && olpo == 0 then
+    bs_tok ^= olt;
+    call bs_str;
+    burn bs_tok;
+    if bs_bad != 0 then
+      rt ^= olt;
+      call refuse_at
+    fi bs_bad != 0;
+    burn bs_bad;
+    burn bs_val;
+    orl ^= bs_len;
+    burn bs_len;
+    olg ^= 1
+  else
+    oqi ^= tid[olt];
+    call olook;
+    olki ^= ikind[oqi];
+    sk13 ^= isl[oqi];
+    olg ^= oln == 1 && olk2 == N_NAME && olp2 == 0 && olpo == 0 && ofd == 0 && (olki == K_CARR || olki == K_ARRAY || olki == K_CBYTES) && sk13 == 0;
+    burn sk13;
+    if oln == 1 && olk2 == N_NAME && olp2 != 0 && olpo == 0 && ofd == 0 && olki == K_REC && modern != 0 && (qcs == 0 || ofrp != 0) then
+      vf <=> ol_svf;
+      vtk <=> ol_svt;
+      vpn ^= olx;
+      call rpath;
+      burn vpn;
+      if vrk == 0 && vrc == 2 then
+        orl ^= vrl;
+        olg ^= 1
+      fi vrk == 0 && vrc == 2;
+      call rpdone;
+      vtk <=> ol_svt;
+      vf <=> ol_svf
+    fi oln == 1 && olk2 == N_NAME && olp2 != 0 && olpo == 0 && ofd == 0 && olki == K_REC && modern != 0 && (qcs == 0 || ofrp != 0)
+  fi oln == 1 && olk2 == N_BSTR && olp2 == 0 && olpo == 0;
   if olg then
-    if olp2 == 0 then
+    if olp2 == 0 && olk2 != N_BSTR then
       orl ^= ilen[oqi]
-    fi olp2 == 0
+    fi olp2 == 0 && olk2 != N_BSTR
   else
     oet ^= oxt + (oln == 1 && olk2 == N_IDX && (olp2 == 0 || modern != 0) && olpo == 0) * (olt - oxt);
     call ofail1;

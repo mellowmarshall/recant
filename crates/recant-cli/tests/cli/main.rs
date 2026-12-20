@@ -225,6 +225,7 @@ mod selfhost;
 mod selfhost_aparams;
 mod selfhost_budget;
 mod selfhost_budget_classes;
+mod selfhost_bytes;
 mod selfhost_cache;
 mod selfhost_cagg;
 mod selfhost_casts;

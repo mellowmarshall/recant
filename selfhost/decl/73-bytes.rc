@@ -1,0 +1,6 @@
+const C_BSTR = 141
+const N_BSTR = 29
+const K_CBYTES = 9
+const CK_BYTES = 14
+
+bs_is bs_tok bs_p bs_e bs_c bs_d bs_h bs_a bs_l bs_len bs_bad bs_val bs_idx bs_want bs_q bs_out bs_t bs_nc bs_nl bs_f bs_g bs_u bs_m bs_k bs_x

@@ -1,7 +1,10 @@
 procedure rcalias
   cx ^= na[gid];
   czk ^= nk[cx];
-  if czk == N_NAME then
+  bs_t ^= nslk[cx];
+  bs_nc ^= czk == N_NAME && bs_t == 0;
+  burn bs_t;
+  if bs_nc then
     ctk ^= nt[cx];
     cid ^= tid[ctk];
     cki ^= ikind[cid];
@@ -24,6 +27,23 @@ procedure rcalias
       ilen2[rid] ^= czv;
       burn czv
     fi cal;
+    bs_t ^= cki == K_CBYTES;
+    if bs_t then
+      if czi != 0 then
+        rt ^= nt[gid];
+        rt -= 1;
+        call refuse_at
+      fi czi != 0;
+      ikind[rid] ^= K_CBYTES;
+      czv ^= ival[cid];
+      ival[rid] ^= czv;
+      burn czv;
+      czv ^= ilen[cid];
+      ilen[rid] ^= czv;
+      burn czv;
+      cal += 1
+    fi bs_t;
+    burn bs_t;
     gwr ^= cki == K_CREC && czi == 0;
     if gwr then
       gwn ^= cx;
@@ -45,7 +65,8 @@ procedure rcalias
     burn cki;
     burn cid;
     burn ctk
-  fi czk == N_NAME;
+  fi bs_nc;
+  burn bs_nc;
   burn czk;
   burn cx
 
@@ -61,40 +82,86 @@ procedure cidxpush
 procedure cidx
   krtb += 1;
   call cpopv;
-  cid ^= tid[ctk];
-  cki ^= ikind[cid];
-  czv ^= ilen[cid];
-  czd ^= ivh[cid];
-  czb ^= cki != K_CARR || czd != 1;
-  if czb then
-    rt ^= ctk;
-    call refuse_at
-  fi czb;
-  burn czb;
-  burn czd;
-  czq ^= cpk == CK_WIDE || cpk == 6 || cpk == 10 || cph2 != 0 || cpv >= czv;
-  if czq then
-    if cqo then
-      czd ^= na[cn];
-      rt ^= nfs[czd]
-    else
-      rt ^= ctk
-    fi cqo;
-    call refuse_at
-  fi czq;
-  burn czq;
-  burn czv;
-  burn cph2;
-  burn cpk;
-  czv ^= ival[cid];
-  czv += cpv;
-  burn cpv;
-  cpv ^= ctl[czv];
-  cph2 ^= cth[czv];
-  burn czv;
-  cpk ^= ict[cid];
-  burn cki;
-  burn cid;
+  bs_t ^= tc[ctk];
+  bs_nc ^= bs_t == C_BSTR;
+  burn bs_t;
+  if bs_nc then
+    bs_tok ^= ctk
+  else
+    cid ^= tid[ctk];
+    cki ^= ikind[cid];
+    if cki == K_CBYTES then
+      bs_tok ^= ival[cid]
+    fi cki == K_CBYTES
+  fi bs_nc;
+  bs_t ^= bs_nc || cki == K_CBYTES;
+  if bs_t then
+    czq ^= cpk == CK_WIDE || cpk == 6 || cpk == 10 || cpk == CK_NEG || cph2 != 0;
+    bs_want ^= 1;
+    bs_idx ^= cpv;
+    call bs_str;
+    burn bs_idx;
+    burn bs_want;
+    burn bs_tok;
+    czq += bs_bad != 0 || cpv >= bs_len;
+    burn bs_bad;
+    burn bs_len;
+    if czq then
+      if cqo then
+        czd ^= na[cn];
+        rt ^= nfs[czd]
+      else
+        rt ^= ctk
+      fi cqo;
+      call refuse_at
+    fi czq;
+    burn czq;
+    burn cpv;
+    burn cph2;
+    burn cpk;
+    cpv <=> bs_val
+  else
+    if cqo != 0 && modern == 0 then
+      rt ^= ctk;
+      call refuse_at
+    fi cqo != 0 && modern == 0;
+    czv ^= ilen[cid];
+    czd ^= ivh[cid];
+    czb ^= cki != K_CARR || czd != 1;
+    if czb then
+      rt ^= ctk;
+      call refuse_at
+    fi czb;
+    burn czb;
+    burn czd;
+    czq ^= cpk == CK_WIDE || cpk == 6 || cpk == 10 || cph2 != 0 || cpv >= czv;
+    if czq then
+      if cqo then
+        czd ^= na[cn];
+        rt ^= nfs[czd]
+      else
+        rt ^= ctk
+      fi cqo;
+      call refuse_at
+    fi czq;
+    burn czq;
+    burn czv;
+    burn cph2;
+    burn cpk;
+    czv ^= ival[cid];
+    czv += cpv;
+    burn cpv;
+    cpv ^= ctl[czv];
+    cph2 ^= cth[czv];
+    burn czv;
+    cpk ^= ict[cid]
+  fi bs_t;
+  burn bs_t;
+  if bs_nc == 0 then
+    burn cki;
+    burn cid
+  fi bs_nc == 0;
+  burn bs_nc;
   if cex then
     call cexact
   fi cex;

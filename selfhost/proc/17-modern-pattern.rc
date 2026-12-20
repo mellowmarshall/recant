@@ -103,7 +103,7 @@ procedure wmatom
   burn wta;
   wtb ^= tc[mi + 1];
   wte ^= tk[mi];
-  wtc ^= (mk == C_NUM) + 2 * (mk == C_NAME && wtb != T_COLCOL && wtb != T_LP) + 3 * ((mk == C_NAME || (mk >= T_BOOL && mk < T_BOOL + 9)) && wtb == T_COLCOL) + 4 * (mk == C_NAME && wtb == T_LP) + 5 * (mk == 0 && wte == K_CHAR);
+  wtc ^= (mk == C_NUM && wte != K_CHAR) + 2 * (mk == C_NAME && wtb != T_COLCOL && wtb != T_LP) + 3 * ((mk == C_NAME || (mk >= T_BOOL && mk < T_BOOL + 9)) && wtb == T_COLCOL) + 4 * (mk == C_NAME && wtb == T_LP) + 5 * (mk == C_NUM && wte == K_CHAR);
   burn wte;
   burn wtb;
   wtu ^= wtc >= 3;

@@ -1,16 +1,28 @@
 procedure oidx0
-  agi ^= tid[oxt];
-  oqi ^= agi;
-  call olook;
-  burn oqi;
-  agk ^= ikind[agi];
-  agd ^= ivh[agi];
+  bs_t ^= tc[oxt];
+  bs_nc ^= bs_t == C_BSTR;
+  burn bs_t;
   agp ^= nph[ozn];
-  agw ^= ofd - (ofd != 0);
-  agl ^= oln2[agw];
-  burn agw;
-  agg ^= (ofd == 0 && agk == K_CARR && agd == 1 && agp == 0 && agi != rid) || (ofd != 0 && agl != 0 && agp == 0);
-  burn agl;
+  if bs_nc then
+    agg ^= agp == 0
+  else
+    agi ^= tid[oxt];
+    oqi ^= agi;
+    call olook;
+    burn oqi;
+    agk ^= ikind[agi];
+    agd ^= ivh[agi];
+    agw ^= ofd - (ofd != 0);
+    agl ^= oln2[agw];
+    burn agw;
+    agg ^= (ofd == 0 && (agk == K_CBYTES || (agk == K_CARR && agd == 1)) && agp == 0 && agi != rid) || (ofd != 0 && agl != 0 && agp == 0);
+    burn agl;
+    burn agd;
+    burn agk;
+    burn ofd;
+    burn agi
+  fi bs_nc;
+  burn bs_nc;
   if agg then
     own ^= ozn;
     owz ^= 2;
@@ -24,27 +36,72 @@ procedure oidx0
     burn oet
   fi agg;
   burn agg;
-  burn agp;
-  burn agd;
-  burn agk;
-  burn ofd;
-  burn agi
+  burn agp
 
 procedure oidx1
-  agi ^= tid[oet];
-  oqi ^= agi;
-  call olook;
-  burn oqi;
-  call ointa;
-  if ofd != 0 then
-    call oidxl
+  bs_t ^= tc[oet];
+  bs_nc ^= bs_t == C_BSTR;
+  burn bs_t;
+  if bs_nc then
+    call ointa;
+    bs_tok ^= oet;
+    bs_want ^= 1;
+    bs_idx ^= oml;
+    call bs_str;
+    burn bs_idx;
+    burn bs_want;
+    burn bs_tok;
+    agb ^= oak == 2 || ong || omh != 0 || bs_bad != 0 || oml >= bs_len;
+    burn bs_bad;
+    burn bs_len;
+    if agb then
+      call ofail1
+    fi agb;
+    burn agb;
+    orl <=> bs_val;
+    call ointz;
+    call oclra
   else
-    call oidxt
-  fi ofd != 0;
-  burn ofd;
-  call ointz;
-  call oclra;
-  burn agi
+    agi ^= tid[oet];
+    oqi ^= agi;
+    call olook;
+    burn oqi;
+    call ointa;
+    bs_t ^= ikind[agi];
+    bs_nc ^= ofd == 0 && bs_t == K_CBYTES;
+    burn bs_t;
+    bs_t ^= bs_nc;
+    burn bs_nc;
+    if bs_t then
+      bs_tok ^= ival[agi];
+      bs_want ^= 1;
+      bs_idx ^= oml;
+      call bs_str;
+      burn bs_idx;
+      burn bs_want;
+      burn bs_tok;
+      agb ^= oak == 2 || ong || omh != 0 || bs_bad != 0 || oml >= bs_len;
+      burn bs_bad;
+      burn bs_len;
+      if agb then
+        call ofail1
+      fi agb;
+      burn agb;
+      orl <=> bs_val
+    else
+      if ofd != 0 then
+        call oidxl
+      else
+        call oidxt
+      fi ofd != 0
+    fi bs_t;
+    burn bs_t;
+    burn ofd;
+    call ointz;
+    call oclra;
+    burn agi
+  fi bs_nc;
+  burn bs_nc
 
 procedure oidxt
   agn ^= ilen[agi];

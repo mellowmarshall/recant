@@ -6,6 +6,7 @@ const K_SYMBOL = 3
 const K_STRING = 4
 const K_CHAR = 5
 const K_ERROR = 6
+const K_BSTR = 7
 const PACK_ROTL = 0x726f746c
 const PACK_ROTR = 0x726f7472
 const PACK_EDIT = 0x65646974

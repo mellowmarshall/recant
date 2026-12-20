@@ -30,7 +30,7 @@ procedure step
           call scan_string
         else
           if cls == 6 then
-            kind ^= K_CHAR + (quote == 34) * (K_STRING - K_CHAR);
+            kind ^= K_CHAR + (quote == 34) * (K_BSTR - K_CHAR);
             call scan_quoted;
             burn kind
           else
@@ -124,6 +124,21 @@ procedure lexnum1
     burn x9h;
     burn ut
   fi lxk == K_NUMBER;
+  if lxk == K_CHAR || lxk == K_BSTR then
+    bs_tok ^= lxi;
+    bs_is ^= lxk == K_BSTR;
+    call bs_dec;
+    lxb ^= bs_bad != 0 && lxe == 0;
+    if lxb then
+      lxe ^= lxi + 1
+    fi lxb;
+    burn lxb;
+    burn bs_bad;
+    burn bs_val;
+    burn bs_len;
+    burn bs_is;
+    burn bs_tok
+  fi lxk == K_CHAR || lxk == K_BSTR;
   burn lxk
 
 procedure dump_one

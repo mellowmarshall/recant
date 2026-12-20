@@ -45,7 +45,7 @@ procedure class1
     burn hitc
   fi mzb;
   burn mzb;
-  tc[ci] ^= hitc + (hitc == 0) * ((ck == K_WORD) * C_NAME + (ck == K_NUMBER) * C_NUM);
+  tc[ci] ^= hitc + (hitc == 0) * ((ck == K_WORD) * C_NAME + (ck == K_NUMBER || ck == K_CHAR) * C_NUM + (ck == K_BSTR) * C_BSTR);
   burn hitc;
   burn cl;
   burn ck

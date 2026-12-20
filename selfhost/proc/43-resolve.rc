@@ -1,4 +1,8 @@
 procedure rexpr
+  if rk == N_BSTR then
+    rt ^= nt[rnode];
+    call refuse_at
+  fi rk == N_BSTR;
   if rk == N_NUM then
     ut ^= nt[rnode];
     ofv ^= tc[ut];

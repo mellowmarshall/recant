@@ -345,7 +345,6 @@ fn the_selfhost_parser_writes_explicit_core_syntax_and_refuses_other_forms() {
     for body in [
         "x += y == 1 == 2",
         "x ^= m[0]",
-        "x += a[1]",
         "x += (y",
         "if x then skip else fi",
         "call p()",

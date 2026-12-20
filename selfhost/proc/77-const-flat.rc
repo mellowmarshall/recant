@@ -139,6 +139,14 @@ procedure cfstep
 procedure rcidx
   ugz ^= n2i[rnode];
   if ugz != 0 then
+    bs_tok ^= nt[rnode];
+    bs_t ^= tc[bs_tok];
+    if bs_t == C_BSTR then
+      rt ^= bs_tok;
+      call refuse_at
+    fi bs_t == C_BSTR;
+    burn bs_t;
+    burn bs_tok;
     call r2lit
   else
     call rcidx1
@@ -172,6 +180,9 @@ procedure rcmark
   cqs ^= rpk2 == N_IDX && rk != S_SWAP;
   if cqs then
     cqx ^= nt[rpn];
+    bs_tok ^= tc[cqx];
+    bs_nc ^= bs_tok == C_BSTR;
+    burn bs_tok;
     cqy ^= tid[cqx];
     cqz ^= ikind[cqy];
     burn cqy;
@@ -179,7 +190,8 @@ procedure rcmark
     cqv ^= nct[rpn];
     cqy ^= nt[rnode];
     cqx ^= tc[cqy];
-    cqc ^= cqz == K_CARR || (cqv != 0 && cqx != T_XOR);
+    cqc ^= cqz == K_CARR || cqz == K_CBYTES || bs_nc != 0 || (cqv != 0 && cqx != T_XOR);
+    burn bs_nc;
     if cqc then
       nct[rpn] ^= cqv == 0;
       rpk2 -= N_IDX

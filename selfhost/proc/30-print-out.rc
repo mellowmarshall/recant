@@ -114,6 +114,10 @@ procedure wexpr
     fi sk56 == 3;
     burn sk56
   fi wk <= N_NAME || (wk == N_IDX && wph == 0);
+  if wk == N_BSTR then
+    pt ^= nt[wnode];
+    call puttok
+  fi wk == N_BSTR;
   if wk == N_UN then
     pt ^= nt[wnode];
     call puttok
@@ -223,9 +227,9 @@ procedure wstep
   if wph == PH_NEXT then
     call wnext
   fi wph == PH_NEXT;
-  if wph != PH_NEXT && wk <= N_IDX then
+  if wph != PH_NEXT && (wk <= N_IDX || wk == N_BSTR) then
     call wexpr
-  fi wph != PH_NEXT && wk <= N_IDX;
+  fi wph != PH_NEXT && (wk <= N_IDX || wk == N_BSTR);
   if wph != PH_NEXT && wk >= S_UPD && wk <= S_ASSERT then
     call wstmt
   fi wph != PH_NEXT && wk >= S_UPD && wk <= S_ASSERT;

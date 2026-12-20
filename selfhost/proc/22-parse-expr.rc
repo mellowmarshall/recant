@@ -65,7 +65,7 @@ procedure xarg
     jqa ^= jqb == T_LBR;
     burn jqb
   fi ocfnm != 0 && cur == C_NAME;
-  xa ^= (cur == T_LP) + 2 * (cur == T_NOT || cur == T_TILDE || cur == T_MINUS) + 3 * (cur == C_NAME || cur == C_NUM || (cur == T_M && qcm != 0)) + 4 * (cur == T_OLD && qcm != 0) + 5 * (cur >= T_LANE0 && cur < T_LANE0 + 6 && modern == 0 && qcm == 0) + 6 * (cur == T_LB && modern != 0 && pdep != 0 && uxf != 0 && (uxp == T_LP || uxp == T_COMMA)) + 8 * (cur == T_DECLASS);
+  xa ^= (cur == T_LP) + 2 * (cur == T_NOT || cur == T_TILDE || cur == T_MINUS) + 3 * (cur == C_NAME || cur == C_NUM || cur == C_BSTR || (cur == T_M && qcm != 0)) + 4 * (cur == T_OLD && qcm != 0) + 5 * (cur >= T_LANE0 && cur < T_LANE0 + 6 && modern == 0 && qcm == 0) + 6 * (cur == T_LB && modern != 0 && pdep != 0 && uxf != 0 && (uxp == T_LP || uxp == T_COMMA)) + 8 * (cur == T_DECLASS);
   if jqa then
     burn xa;
     xa ^= 7
@@ -122,7 +122,7 @@ procedure xarg
     fi pwq;
     burn pwq;
     call new_node;
-    nk[sn] ^= N_NAME - (cur == C_NUM);
+    nk[sn] ^= (cur == C_NUM) * N_NUM + (cur == C_BSTR) * N_BSTR + (cur != C_NUM && cur != C_BSTR) * N_NAME;
     nt[sn] ^= pp;
     vs[vsp] ^= sn;
     vsp += 1;
@@ -147,12 +147,15 @@ procedure xarg
       call xlen2
     fi sk7;
     burn sk7;
-    if cur == T_LB && qcm == 0 && modern == 0 then
-      rt ^= nt[sn];
-      call refuse_at
-    fi cur == T_LB && qcm == 0 && modern == 0;
     qcv ^= nk[sn];
-    qcb ^= cur == T_LB && qcv == N_NAME;
+    if modern != 0 && cur == T_LB && qcv == N_BSTR then
+      call bs_sameline;
+      if bs_bad != 0 then
+        call refuse
+      fi bs_bad != 0;
+      burn bs_bad
+    fi modern != 0 && cur == T_LB && qcv == N_BSTR;
+    qcb ^= cur == T_LB && (qcv == N_NAME || qcv == N_BSTR);
     burn qcv;
     nct[sn] ^= qcb && qcm == 0;
     if qcb then
@@ -245,7 +248,7 @@ procedure xclose
     if ugw == N_IDX then
       n2i[qcv] ^= tpn
     else
-      nk[qcv] += N_IDX - N_NAME;
+      nk[qcv] += N_IDX - ugw;
       na[qcv] ^= tpn
     fi ugw == N_IDX;
     burn ugw;

@@ -156,59 +156,74 @@ procedure intern
   burn hti
 
 procedure num_scan
-  up ^= ts[ut];
-  ul ^= tl[ut];
-  ub0 ^= src[up];
-  ub1 ^= src[up + 1];
-  ux ^= ul > 1 && ub0 == 48 && (ub1 == 120 || ub1 == 88);
-  ug ^= ul > 1 && ub0 == 48 && (ub1 == 98 || ub1 == 66);
-  burn ub1;
-  burn ub0;
-  ur ^= 10 + 6 * ux - 8 * ug;
-  uq ^= 2 * (ux || ug);
-  burn ux;
-  burn ug;
-  uus ^= 1;
-  us0 ^= uq;
-  from uq == us0 do
-    skip
-  loop
-    uc ^= src[up + uq];
-    ud ^= (uc >= 48 && uc <= 57) * (uc - 48) + (uc >= 97 && uc <= 102) * (uc - 87) + (uc >= 65 && uc <= 70) * (uc - 55) + !((uc >= 48 && uc <= 57) || (uc >= 97 && uc <= 102) || (uc >= 65 && uc <= 70)) * 99;
-    uun ^= uc == 95;
-    udg ^= !uun && ud < ur;
-    x9p ^= (uv & 65535) * ur + ud;
-    x9q ^= (uv >> 16) * ur;
-    x9t ^= (x9q & 65535) << 16;
-    x9n ^= x9t + x9p;
-    x9c ^= (x9q >> 16) + (x9n < x9t);
-    ubad += (uun && uus) || (!uun && ud >= ur) || (udg && x9h > (4294967295 - x9c) / ur);
-    uw ^= udg * x9n + !udg * uv;
-    burn uv;
-    uv <=> uw;
-    uw ^= udg * (x9h * ur + x9c) + !udg * x9h;
-    burn x9h;
-    x9h <=> uw;
-    burn x9c;
-    burn x9n;
-    burn x9t;
-    burn x9q;
-    burn x9p;
+  bs_t ^= tk[ut];
+  bs_nc ^= bs_t == K_CHAR;
+  burn bs_t;
+  if bs_nc then
+    bs_tok ^= ut;
+    call bs_char;
+    burn bs_tok;
+    ubad ^= bs_bad;
+    burn bs_bad;
+    uv ^= bs_val;
+    burn bs_val;
+    burn bs_len
+  else
+    up ^= ts[ut];
+    ul ^= tl[ut];
+    ub0 ^= src[up];
+    ub1 ^= src[up + 1];
+    ux ^= ul > 1 && ub0 == 48 && (ub1 == 120 || ub1 == 88);
+    ug ^= ul > 1 && ub0 == 48 && (ub1 == 98 || ub1 == 66);
+    burn ub1;
+    burn ub0;
+    ur ^= 10 + 6 * ux - 8 * ug;
+    uq ^= 2 * (ux || ug);
+    burn ux;
+    burn ug;
+    uus ^= 1;
+    us0 ^= uq;
+    from uq == us0 do
+      skip
+    loop
+      uc ^= src[up + uq];
+      ud ^= (uc >= 48 && uc <= 57) * (uc - 48) + (uc >= 97 && uc <= 102) * (uc - 87) + (uc >= 65 && uc <= 70) * (uc - 55) + !((uc >= 48 && uc <= 57) || (uc >= 97 && uc <= 102) || (uc >= 65 && uc <= 70)) * 99;
+      uun ^= uc == 95;
+      udg ^= !uun && ud < ur;
+      x9p ^= (uv & 65535) * ur + ud;
+      x9q ^= (uv >> 16) * ur;
+      x9t ^= (x9q & 65535) << 16;
+      x9n ^= x9t + x9p;
+      x9c ^= (x9q >> 16) + (x9n < x9t);
+      ubad += (uun && uus) || (!uun && ud >= ur) || (udg && x9h > (4294967295 - x9c) / ur);
+      uw ^= udg * x9n + !udg * uv;
+      burn uv;
+      uv <=> uw;
+      uw ^= udg * (x9h * ur + x9c) + !udg * x9h;
+      burn x9h;
+      x9h <=> uw;
+      burn x9c;
+      burn x9n;
+      burn x9t;
+      burn x9q;
+      burn x9p;
+      burn uus;
+      uus ^= uun;
+      burn uun;
+      burn udg;
+      burn ud;
+      burn uc;
+      uq += 1
+    until uq == ul;
+    ubad += uus;
+    burn uq;
+    burn us0;
     burn uus;
-    uus ^= uun;
-    burn uun;
-    burn udg;
-    burn ud;
-    burn uc;
-    uq += 1
-  until uq == ul;
-  ubad += uus;
-  burn uq;
-  burn us0;
-  burn uus;
-  burn ur;
-  burn ul;
-  burn up
+    burn ur;
+    burn ul;
+    burn up
+  fi bs_nc;
+  burn bs_nc
 
 procedure parse_num
   call num_scan;

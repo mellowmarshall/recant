@@ -236,28 +236,56 @@ procedure slenfix
 
 procedure rslen
   rtok ^= nt[rnode];
-  call rlook;
-  if rkd != K_ARRAY then
-    rt ^= rtok;
-    call refuse_at
-  fi rkd != K_ARRAY;
-  sxz ^= isl[rid];
-  if sxz then
-    sxv ^= ival[rid];
-    nv[rnode] ^= sxv + 1;
-    burn sxv;
-    rqn ^= rnode;
-    call rnote
-  else
+  bs_t ^= tc[rtok];
+  bs_nc ^= bs_t == C_BSTR;
+  burn bs_t;
+  if bs_nc then
+    bs_tok ^= rtok;
+    call bs_str;
+    burn bs_tok;
+    if bs_bad != 0 then
+      rt ^= rtok;
+      call refuse_at
+    fi bs_bad != 0;
+    burn bs_bad;
+    burn bs_val;
     nk[rnode] ^= N_NAME ^ N_NUM;
-    sxv ^= ilen[rid];
-    nv[rnode] ^= sxv;
-    burn sxv;
+    nv[rnode] ^= bs_len;
+    burn bs_len;
     nslk[rnode] ^= 3
-  fi sxz;
-  burn sxz;
-  burn rkd;
-  burn rid;
+  else
+    call rlook;
+    if rkd == K_CBYTES then
+      nk[rnode] ^= N_NAME ^ N_NUM;
+      sxv ^= ilen[rid];
+      nv[rnode] ^= sxv;
+      burn sxv;
+      nslk[rnode] ^= 3
+    else
+      if rkd != K_ARRAY then
+        rt ^= rtok;
+        call refuse_at
+      fi rkd != K_ARRAY;
+      sxz ^= isl[rid];
+      if sxz then
+        sxv ^= ival[rid];
+        nv[rnode] ^= sxv + 1;
+        burn sxv;
+        rqn ^= rnode;
+        call rnote
+      else
+        nk[rnode] ^= N_NAME ^ N_NUM;
+        sxv ^= ilen[rid];
+        nv[rnode] ^= sxv;
+        burn sxv;
+        nslk[rnode] ^= 3
+      fi sxz;
+      burn sxz
+    fi rkd == K_CBYTES;
+    burn rkd;
+    burn rid
+  fi bs_nc;
+  burn bs_nc;
   burn rtok
 
 procedure sxohas

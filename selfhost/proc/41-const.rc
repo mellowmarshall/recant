@@ -122,31 +122,67 @@ procedure ctext4z
   burn czl
 
 procedure cname
-  cid ^= tid[ctk];
-  cki ^= ikind[cid];
-  call cpath;
-  if cki == K_CREC then
-    call cnrec
-  else
-    if cki == K_CONST then
-      cpv ^= ival[cid];
-      cph2 ^= ivh[cid];
-      cpk ^= ict[cid];
-      if cex then
-        call cexact
-      fi cex;
-      call cpushv
+  bs_t ^= nslk[cn];
+  bs_nc ^= bs_t == 3;
+  burn bs_t;
+  if bs_nc then
+    bs_t ^= tc[ctk];
+    if bs_t == C_BSTR then
+      bs_tok ^= ctk;
+      call bs_str;
+      burn bs_tok;
+      if bs_bad != 0 then
+        rt ^= ctk;
+        call refuse_at
+      fi bs_bad != 0;
+      burn bs_bad;
+      burn bs_val;
+      cpv ^= bs_len;
+      burn bs_len
     else
-      call ctruth;
-      if cex then
-        call cpopv;
-        call cexact;
+      cid ^= tid[ctk];
+      cki ^= ikind[cid];
+      if cki != K_CBYTES then
+        rt ^= ctk;
+        call refuse_at
+      fi cki != K_CBYTES;
+      cpv ^= ilen[cid];
+      burn cki;
+      burn cid
+    fi bs_t == C_BSTR;
+    burn bs_t;
+    if cex then
+      call cexact
+    fi cex;
+    call cpushv
+  else
+    cid ^= tid[ctk];
+    cki ^= ikind[cid];
+    call cpath;
+    if cki == K_CREC then
+      call cnrec
+    else
+      if cki == K_CONST then
+        cpv ^= ival[cid];
+        cph2 ^= ivh[cid];
+        cpk ^= ict[cid];
+        if cex then
+          call cexact
+        fi cex;
         call cpushv
-      fi cex
-    fi cki == K_CONST
-  fi cki == K_CREC;
-  burn cki;
-  burn cid
+      else
+        call ctruth;
+        if cex then
+          call cpopv;
+          call cexact;
+          call cpushv
+        fi cex
+      fi cki == K_CONST
+    fi cki == K_CREC;
+    burn cki;
+    burn cid
+  fi bs_nc;
+  burn bs_nc
 
 procedure cleaf
   if ck3 == N_NUM then
@@ -171,6 +207,10 @@ procedure cleaf
     fi cex;
     call cpushv
   fi ck3 == N_NUM;
+  if ck3 == N_BSTR then
+    rt ^= ctk;
+    call refuse_at
+  fi ck3 == N_BSTR;
   if ck3 == N_NAME then
     call cname
   fi ck3 == N_NAME;

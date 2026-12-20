@@ -181,10 +181,10 @@ procedure rkind
 procedure rstep
   call rpop;
   rk ^= nk[rnode];
-  if rk == N_CAST then
+  if rk == N_CAST || rk == N_BSTR then
     rt ^= nt[rnode];
     call refuse_at
-  fi rk == N_CAST;
+  fi rk == N_CAST || rk == N_BSTR;
   if rk <= N_IDX || rk == N_CALL then
     call rnofold;
     if rlx then

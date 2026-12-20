@@ -36,21 +36,46 @@ procedure rconst
   grv ^= na[gid];
   grq ^= nk[grv];
   burn grv;
+  bs_t ^= grq == N_BSTR;
   grw2 ^= czi == 3 || (czi == 0 && grq == N_RLIT);
   burn grq;
-  if czi == 2 then
-    call rcarr
+  if bs_t then
+    if czi != 0 then
+      rt ^= nt[gid];
+      rt -= 1;
+      call refuse_at
+    fi czi != 0;
+    grv ^= na[gid];
+    bs_tok ^= nt[grv];
+    burn grv;
+    call bs_str;
+    if bs_bad != 0 then
+      rt ^= bs_tok;
+      call refuse_at
+    fi bs_bad != 0;
+    burn bs_bad;
+    burn bs_val;
+    ikind[rid] ^= K_CBYTES;
+    ival[rid] ^= bs_tok;
+    burn bs_tok;
+    ilen[rid] ^= bs_len;
+    burn bs_len
   else
-    if grw2 then
-      call rcrecord
+    if czi == 2 then
+      call rcarr
     else
-      call rcalias;
-      if cal == 0 then
-        call rcscalar
-      fi cal == 0;
-      burn cal
-    fi grw2
-  fi czi == 2;
+      if grw2 then
+        call rcrecord
+      else
+        call rcalias;
+        if cal == 0 then
+          call rcscalar
+        fi cal == 0;
+        burn cal
+      fi grw2
+    fi czi == 2
+  fi bs_t;
+  burn bs_t;
   burn grw2;
   burn czi
 

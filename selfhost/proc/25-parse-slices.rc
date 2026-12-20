@@ -49,9 +49,9 @@ procedure xlen2
   fi sxz == 0;
   burn sxz;
   call advance;
-  if cur != C_NAME then
+  if cur != C_NAME && cur != C_BSTR then
     call refuse
-  fi cur != C_NAME;
+  fi cur != C_NAME && cur != C_BSTR;
   sxv ^= nt[sn];
   nt[sn] ^= sxv;
   burn sxv;

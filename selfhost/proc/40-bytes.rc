@@ -1,0 +1,148 @@
+procedure bs_hexdig
+  bs_h ^= (bs_d >= 48 && bs_d <= 57) * (bs_d - 48) + (bs_d >= 97 && bs_d <= 102) * (bs_d - 87) + (bs_d >= 65 && bs_d <= 70) * (bs_d - 55) + !((bs_d >= 48 && bs_d <= 57) || (bs_d >= 97 && bs_d <= 102) || (bs_d >= 65 && bs_d <= 70)) * 99;
+  burn bs_d
+
+procedure bs_esc_hex
+  bs_g ^= bs_p + 1 >= bs_e;
+  if bs_g then
+    bs_bad ^= 1
+  else
+    bs_d ^= src[bs_p];
+    bs_p += 1;
+    call bs_hexdig;
+    bs_a <=> bs_h;
+    bs_d ^= src[bs_p];
+    bs_p += 1;
+    call bs_hexdig;
+    if bs_a >= 16 || bs_h >= 16 then
+      bs_bad ^= 1
+    else
+      bs_out ^= bs_a * 16 + bs_h
+    fi bs_a >= 16 || bs_h >= 16;
+    burn bs_h;
+    burn bs_a
+  fi bs_g;
+  burn bs_g
+
+procedure bs_esc
+  bs_f ^= bs_p >= bs_e;
+  if bs_f then
+    bs_bad ^= 1
+  else
+    bs_d ^= src[bs_p];
+    bs_p += 1;
+    bs_k ^= bs_d == 110 || bs_d == 114 || bs_d == 116 || bs_d == 48 || bs_d == 92 || bs_d == bs_q;
+    if bs_k then
+      bs_out ^= (bs_d == 110) * 10 + (bs_d == 114) * 13 + (bs_d == 116) * 9 + (bs_d == 92) * 92 + (bs_d == bs_q) * bs_q;
+      burn bs_d
+    else
+      bs_x ^= bs_d == 120;
+      burn bs_d;
+      if bs_x then
+        call bs_esc_hex
+      else
+        bs_bad ^= 1
+      fi bs_x;
+      burn bs_x
+    fi bs_k;
+    burn bs_k
+  fi bs_f;
+  burn bs_f
+
+procedure bs_step
+  bs_c ^= src[bs_p];
+  bs_p += 1;
+  if bs_c == 92 then
+    call bs_esc
+  else
+    if bs_c >= 128 || bs_c == bs_q || bs_c == 13 || bs_c == 10 then
+      bs_bad ^= 1
+    else
+      bs_out ^= bs_c
+    fi bs_c >= 128 || bs_c == bs_q || bs_c == 13 || bs_c == 10
+  fi bs_c == 92;
+  burn bs_c;
+  if bs_bad == 0 then
+    if bs_want == 0 || bs_len == bs_idx then
+      burn bs_val;
+      bs_val ^= bs_out
+    fi bs_want == 0 || bs_len == bs_idx;
+    bs_len += 1
+  fi bs_bad == 0;
+  burn bs_out
+
+procedure bs_dec
+  bs_p ^= ts[bs_tok];
+  bs_l ^= tl[bs_tok];
+  bs_e ^= bs_p + bs_l;
+  bs_q ^= 39 - bs_is * 5;
+  bs_m ^= bs_l < 2 + bs_is;
+  bs_h ^= bs_m == 0;
+  if bs_h then
+    bs_c ^= src[bs_p];
+    bs_d ^= src[bs_p + 1];
+    bs_a ^= src[bs_e - 1];
+    bs_m ^= bs_a != bs_q || (bs_is == 0 && bs_c != 39) || (bs_is != 0 && (bs_c != 98 || bs_d != 34));
+    burn bs_a;
+    burn bs_d;
+    burn bs_c
+  fi bs_h;
+  burn bs_h;
+  if bs_m != 0 then
+    bs_bad ^= 1
+  else
+    bs_p += 1 + bs_is;
+    bs_e -= 1;
+    from bs_nl == 0 do
+      skip
+    loop
+      bs_nl += 1;
+      bs_u ^= bs_p < bs_e && bs_bad == 0;
+      if bs_u then
+        call bs_step
+      fi bs_u;
+      burn bs_u
+    until bs_p >= bs_e || bs_bad != 0;
+    burn bs_nl
+  fi bs_m != 0;
+  burn bs_m;
+  bs_m ^= bs_is == 0 && bs_bad == 0 && bs_len != 1;
+  if bs_m then
+    bs_bad ^= 1
+  fi bs_m;
+  burn bs_m;
+  burn bs_q;
+  burn bs_e;
+  burn bs_l;
+  burn bs_p
+
+procedure bs_char
+  call bs_dec
+
+procedure bs_str
+  bs_is ^= 1;
+  call bs_dec;
+  bs_is ^= 1
+
+procedure bs_sameline
+  bs_p ^= ts[pp - 1];
+  bs_l ^= tl[pp - 1];
+  bs_p += bs_l;
+  burn bs_l;
+  bs_e ^= ts[pp];
+  from bs_nl == 0 do
+    skip
+  loop
+    bs_nl += 1;
+    bs_f ^= bs_p < bs_e;
+    if bs_f then
+      bs_c ^= src[bs_p];
+      bs_bad += bs_c == 10 || bs_c == 13;
+      burn bs_c;
+      bs_p += 1
+    fi bs_f;
+    burn bs_f
+  until bs_p >= bs_e || bs_bad != 0;
+  burn bs_nl;
+  burn bs_e;
+  burn bs_p

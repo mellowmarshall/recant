@@ -32,7 +32,7 @@ use crate::pass::Place;
 use crate::synth::{Mask, Step};
 use recant_backend::regs::Layout;
 use recant_backend::select::{Mode, Sel};
-use recant_backend::size::Sizes;
+use recant_backend::size::{Count, Sizes};
 use recant_backend::spill::V;
 use recant_mir::ir::{Expr, Instr, Module, UpdateOp, Value};
 use recant_mir::wf;
@@ -88,7 +88,7 @@ pub struct Costed {
     pub cost: Cost,
     /// The program's size by target (`None` when the backend refuses the
     /// module).
-    sizes: Option<Sizes>,
+    sizes: Option<Count>,
     /// What the module's check found out, to check a candidate.
     kept: wf::Kept,
 }
@@ -96,16 +96,16 @@ pub struct Costed {
 /// [`of`], with the sizes (`None` when the module is not well formed).
 pub fn costed(m: &Module) -> Option<Costed> {
     let c = wf::check(m).ok()?;
-    let sizes = Sizes::of(&c).ok();
+    let sizes = Sizes::count_of(&c).ok();
     Some(Costed::new(&c, sizes, c.kept()))
 }
 
 impl Costed {
-    fn new(c: &wf::Checked, sizes: Option<Sizes>, kept: wf::Kept) -> Costed {
+    fn new(c: &wf::Checked, sizes: Option<Count>, kept: wf::Kept) -> Costed {
         Costed {
             cost: Cost {
                 rmir: rmir(c.module()),
-                pisa: sizes.as_ref().map(Sizes::len),
+                pisa: sizes.as_ref().and_then(Count::len),
             },
             sizes,
             kept,
@@ -140,7 +140,7 @@ impl Costed {
         let c = self.check(m, place).0.ok()?;
         let sizes = match &self.sizes {
             Some(s) => s.recount(&c, place.index()),
-            None => Sizes::of(&c),
+            None => Sizes::count_of(&c),
         };
         let kept = self.kept.next(&c, Arc::clone(m));
         let costed = Costed::new(&c, sizes.ok(), kept);
@@ -214,4 +214,49 @@ pub(crate) fn update_with_cap(cap: u32, op: UpdateOp, e: &Expr) -> u32 {
 /// end. The number of PISA-T operations; `u32::MAX` when neither works.
 pub fn update(vars: usize, op: UpdateOp, e: &Expr) -> u32 {
     update_with_cap(update_cap(vars), op, e)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use recant_backend::compile;
+    use recant_mir::lower::lower;
+
+    fn make_mod(p_n: usize, q_k: u32) -> Arc<Module> {
+        let pad = "v1 += 1;\n  ".repeat(p_n.saturating_sub(1));
+        let src = format!(
+            "v0 v1\n\
+             procedure p\n  {pad}v1 += 1\n\
+             procedure q\n  v1 += {q_k}\n\
+             procedure main\n  call p;\n  call q\n"
+        );
+        Arc::new(lower(&recant_syntax::parse(&src).expect("parse")).expect("lower"))
+    }
+
+    #[test]
+    fn costed_preserves_none_while_too_far_and_recovers_when_shrunk() {
+        let m0 = make_mod(34_000, 1);
+        let m_q = make_mod(34_000, 3);
+        let m_small = make_mod(10, 1);
+
+        let c0 = costed(&m0).expect("costed m0");
+        assert!(matches!(c0.sizes, Some(Count::TooFar(_))));
+        assert_eq!(c0.cost.pisa, None);
+
+        let (c_q, _) = c0.changed_checked(&m_q, Place::Proc(1)).expect("changed q");
+        assert!(matches!(c_q.sizes, Some(Count::TooFar(_))));
+        assert_eq!(c_q.cost.pisa, None);
+
+        let (c_small, chk_small) = c_q
+            .changed_checked(&m_small, Place::Proc(0))
+            .expect("changed p");
+        let want = compile(&chk_small)
+            .expect("compile small")
+            .program
+            .machine
+            .prog
+            .len();
+        assert!(matches!(c_small.sizes, Some(Count::Exact(_))));
+        assert_eq!(c_small.cost.pisa, Some(want));
+    }
 }

@@ -55,7 +55,18 @@ fn shift_pos(
     Some(out)
 }
 
-pub(super) fn count(layout: Layout, parts: &[Arc<Part>]) -> Option<u32> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LongCount {
+    Exact(u32),
+    TooFar,
+    Fallback,
+}
+
+pub(super) fn count(layout: Layout, parts: &[Arc<Part>]) -> LongCount {
+    count_inner(layout, parts).unwrap_or(LongCount::Fallback)
+}
+
+fn count_inner(layout: Layout, parts: &[Arc<Part>]) -> Option<LongCount> {
     if layout.is_scratch() {
         return None;
     }
@@ -244,7 +255,7 @@ pub(super) fn count(layout: Layout, parts: &[Arc<Part>]) -> Option<u32> {
         std::mem::swap(&mut chunks, &mut next_chunks);
     }
 
-    if !converged || !chunks.iter().any(|&k| k != 0) {
+    if !converged {
         return None;
     }
 
@@ -270,7 +281,7 @@ pub(super) fn count(layout: Layout, parts: &[Arc<Part>]) -> Option<u32> {
         let a = shift_pos(l.to_pos, l.to_before, &calls, &chunks, &prefix_total)?;
         let b = shift_pos(l.from_pos, l.from_before, &calls, &chunks, &prefix_total)?;
         if !long::fits(i64::from(a) - i64::from(b)) {
-            return None;
+            return Some(LongCount::TooFar);
         }
     }
 
@@ -284,11 +295,15 @@ pub(super) fn count(layout: Layout, parts: &[Arc<Part>]) -> Option<u32> {
         let p = shift_pos(call.p_pos, i, &calls, &chunks, &prefix_total)?;
         if !long::fits(i64::from(c) - i64::from(p) - k) || !long::fits(i64::from(e) - i64::from(c))
         {
-            return None;
+            return Some(LongCount::TooFar);
         }
     }
 
-    Some(final_len)
+    if !chunks.iter().any(|&k| k != 0) {
+        return None;
+    }
+
+    Some(LongCount::Exact(final_len))
 }
 
 #[cfg(test)]

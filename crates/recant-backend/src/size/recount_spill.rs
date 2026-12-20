@@ -1,11 +1,11 @@
 //! Spilled-layout-shift and first-spill-scan incremental recovery paths for
 //! [`super::Sizes::recount`] (issue #1965).
 
-use super::Sizes;
 use super::pass::{Pass, Piece, charge, charge_len};
-use super::recount::{Resolved, finish_recount, main_ends_positions};
+use super::recount::{Resolved, fallback_count, finish_recount, main_ends_positions};
 use super::shape::{changed, threads};
 use super::target::{Fit, FitProbe, Part};
+use super::{Count, Sizes};
 use crate::far::Far;
 use crate::flow::{Graph, ProcCode};
 use crate::long;
@@ -145,7 +145,8 @@ fn try_spilled_cached(
     first_spill: Option<(usize, usize)>,
     (parks, stops): (bool, bool),
     min_res: usize,
-) -> Result<Sizes, Error> {
+    allow_too_far: bool,
+) -> Result<Count, Error> {
     let mem = |l: Layout| Ok(l.with_memory(0, parks)?.with_stops(stops));
     let zero = mem(spill.layout(0, min_res)?)?;
     let none = Far::new();
@@ -196,7 +197,7 @@ fn try_spilled_cached(
         .map_err(|(e, _)| e)?;
         out.push(Arc::new(part));
     }
-    Sizes::checked(l, out, first_spill, Some(spill.clone()), c)
+    Sizes::checked_count(l, out, first_spill, Some(spill.clone()), c, allow_too_far)
 }
 
 impl Sizes {
@@ -284,8 +285,8 @@ impl Sizes {
         same_shape: &[bool],
         sm: SpillModel,
         new_zero: Layout,
-        (parks, stops): (bool, bool),
-    ) -> Result<Sizes, Error> {
+        (parks, stops, allow_too_far): (bool, bool, bool),
+    ) -> Result<Count, Error> {
         let m = c.module();
         let min_res = Layout::min_resident_for(m.vars.len(), 0);
         let graphs: Vec<Arc<Graph>> = (0..self.parts.len())
@@ -298,7 +299,7 @@ impl Sizes {
         let Ok(first_spill) =
             self.probe_first_spill_changed(m, resolved, same_shape, &graphs, (parks, stops))
         else {
-            return Sizes::of(c);
+            return fallback_count(c, allow_too_far);
         };
 
         if self.layout.resident_vars() == new_zero.resident_vars()
@@ -394,6 +395,7 @@ impl Sizes {
                             spill: Some(sm),
                             whole: None,
                         },
+                        allow_too_far,
                     );
                 }
             }
@@ -418,11 +420,27 @@ impl Sizes {
                 ),
             })
             .collect();
-        match try_spilled_cached(c, &cached, &sm, first_spill, (parks, stops), min_res) {
+        match try_spilled_cached(
+            c,
+            &cached,
+            &sm,
+            first_spill,
+            (parks, stops),
+            min_res,
+            allow_too_far,
+        ) {
             Err(Error::TooManyTemporaries { .. } | Error::TooMuchMemory { .. })
                 if min_res < MAX_RESIDENT =>
             {
-                try_spilled_cached(c, &cached, &sm, first_spill, (parks, stops), MAX_RESIDENT)
+                try_spilled_cached(
+                    c,
+                    &cached,
+                    &sm,
+                    first_spill,
+                    (parks, stops),
+                    MAX_RESIDENT,
+                    allow_too_far,
+                )
             }
             res => res,
         }

@@ -502,6 +502,7 @@ impl<'a> Check<'a> {
         let start = self.start_cached_zero(T::Const(0), &in_cache, zero_in);
         let (end, mut got) = self.run(s, pc, start)?;
         self.untouched()?;
+        crate::backend_terms_shift::normalize_mux_state(&mut got.regs, &mut got.mem);
         let zero_out: Vec<usize> = match (&effect, cancel) {
             (Effect::Update(_, k, _), true) => vec![*k],
             _ => Vec::new(),
@@ -631,11 +632,10 @@ impl<'a> Check<'a> {
                 if n[1] == 0 || d == n[1] || n[2] == d || n[2] == n[1] {
                     return Err("cswap: invalid operands".into());
                 }
-                let diff = crate::backend_terms::xor(&st.regs[d], &st.regs[n[1]]);
-                let flag = crate::backend_terms::not(&crate::backend_terms::not(&st.regs[n[2]]));
-                let delta = crate::backend_terms::bin(recant_mir::ir::BinOp::Mul, &flag, &diff);
-                st.regs[d] = crate::backend_terms::xor(&st.regs[d], &delta);
-                st.regs[n[1]] = crate::backend_terms::xor(&st.regs[n[1]], &delta);
+                let (d_out, s_out) =
+                    crate::backend_terms_shift::cswap(&st.regs[d], &st.regs[n[1]], &st.regs[n[2]]);
+                st.regs[d] = d_out;
+                st.regs[n[1]] = s_out;
             }
             Meaning::Mxor | Meaning::Guarded(_) | Meaning::GuardedPow2(_) | Meaning::Flag(_) => {
                 return self.mem_inst(r, i, &n, st, pc + want.len() as u32);
@@ -645,16 +645,21 @@ impl<'a> Check<'a> {
             }
             Meaning::Exch => {
                 let (frame, msize) = (self.p.layout.frame(), self.p.layout.msize());
-                let a = match st.regs[n[1]] {
-                    T::Const(a) if a > msize && a <= msize + frame => a,
-                    // an asserted access's address is bounded by its span (#921)
-                    ref other
+                let exch_mem = match &*crate::backend_terms_shift::normalize_if_mux(&st.regs[n[1]])
+                {
+                    T::Const(a) if *a > msize && *a <= msize + frame => Ok(*a),
+                    other
                         if crate::backend_terms::term_max(other) < msize
                             || self.below.as_ref() == Some(other) =>
                     {
-                        return self.mem_inst(r, i, &n, st, pc + want.len() as u32);
+                        Err(None)
                     }
-                    ref other => return Err(format!("exch: address {other:?}")),
+                    other => Err(Some(format!("exch: address {other:?}"))),
+                };
+                let a = match exch_mem {
+                    Ok(a) => a,
+                    Err(None) => return self.mem_inst(r, i, &n, st, pc + want.len() as u32),
+                    Err(Some(e)) => return Err(e),
                 };
                 let w = st.mem.remove(&a).unwrap_or(T::Const(0));
                 st.mem.insert(a, std::mem::replace(&mut st.regs[d], w));

@@ -127,8 +127,9 @@ impl<'a> Check<'a> {
                 true => (want.clone(), T::Const(0)),
                 false => (T::Const(0), want.clone()),
             };
-            let (end, got) = self.run(s, pc, self.start(from))?;
+            let (end, mut got) = self.run(s, pc, self.start(from))?;
             self.untouched()?;
+            crate::backend_terms_shift::normalize_mux_state(&mut got.regs, &mut got.mem);
             if got == self.start(to) {
                 let touched: Vec<usize> = crate::rmir_block::reads(&f.cond)
                     .into_iter()

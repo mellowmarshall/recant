@@ -46,6 +46,13 @@ fn value(t: &T, x: &[u32]) -> u32 {
             };
             apply(o, value(a, x), value(k, x))
         }
+        T::Mux(c, t, e) => {
+            if value(c, x) != 0 {
+                value(t, x)
+            } else {
+                value(e, x)
+            }
+        }
     }
 }
 

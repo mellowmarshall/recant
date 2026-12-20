@@ -51,6 +51,10 @@ pub enum T {
     /// constant amount is always canonicalized to `left == true` with `1..=31`
     /// and composed with any inner constant rotation.
     Rot(bool, Box<T>, Box<T>),
+    /// Internal `if flag != 0 { then_ } else { else_ }` kept compact across
+    /// `Cswap` steps and normalized at step boundaries
+    /// ([`crate::backend_terms_shift`]).
+    Mux(Box<T>, Box<T>, Box<T>),
 }
 
 /// The code of a binary operator in [`T::Bin`].
@@ -190,7 +194,7 @@ fn is_leaf(t: &T) -> bool {
     match t {
         T::Const(_) | T::Atom(_) => true,
         T::Not(p) | T::Shift(_, p, _) => is_leaf(p),
-        T::Sum(..) | T::Xor(..) | T::Bin(..) | T::Rot(..) => false,
+        T::Sum(..) | T::Xor(..) | T::Bin(..) | T::Rot(..) | T::Mux(..) => false,
     }
 }
 
@@ -215,9 +219,15 @@ pub fn bin(op: BinOp, a: &T, b: &T) -> T {
         }
     }
     let (a, b) = match op {
-        BinOp::Lt => (a, b),
-        _ => (a.min(b), a.max(b)),
+        BinOp::Mul | BinOp::And | BinOp::Or => (a.min(b), a.max(b)),
+        _ => (a, b),
     };
+    if op.is_shift() && *a == T::Const(0) {
+        return T::Const(0);
+    }
+    if op == BinOp::Sar && *a == T::Const(u32::MAX) {
+        return T::Const(u32::MAX);
+    }
     match op {
         BinOp::Mul => {
             if *a == T::Const(0) || *b == T::Const(0) {
@@ -443,6 +453,7 @@ pub fn to_expr(t: &T) -> Option<Expr> {
             Expr::Shift(op, b(to_expr(x)?), *k)
         }
         T::Rot(..) => return None,
+        T::Mux(..) => return to_expr(&crate::backend_terms_shift::normalize_mux(t)),
     })
 }
 

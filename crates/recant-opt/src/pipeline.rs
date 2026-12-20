@@ -63,7 +63,8 @@ pub enum Skip {
     /// An expression can assert: a division or remainder
     /// ([`Expr::can_assert`]).
     CanAssert,
-    /// The module tracks charge and has I/O ([`Module::has_io`]).
+    /// Every block holds I/O or an asserting expression and none asserts
+    /// ([`Module::has_io`]).
     Io,
     /// The module tracks charge, and it is not well formed or the
     /// park-flag check finds a fault in it.
@@ -106,16 +107,27 @@ fn both(
         };
         (m.clone(), report)
     };
-    if m.any_expr(Expr::can_assert) {
-        return skip(Skip::CanAssert);
+    let mut has_block = false;
+    let mut has_eligible = false;
+    for b in m.procs.iter().chain([&m.main]).flat_map(|p| &p.blocks) {
+        has_block = true;
+        if !block_skips(b) {
+            has_eligible = true;
+            break;
+        }
+    }
+    if has_block && !has_eligible {
+        if m.any_expr(Expr::can_assert) {
+            return skip(Skip::CanAssert);
+        }
+        if m.has_io() {
+            return skip(Skip::Io);
+        }
+        return skip(Skip::ParkCheck);
     }
     let guard = if tracks_charge(m) {
         let Some(g) = FlagGuard::new(m) else {
-            return skip(if m.has_io() {
-                Skip::Io
-            } else {
-                Skip::ParkCheck
-            });
+            return skip(Skip::ParkCheck);
         };
         Some(g)
     } else {
@@ -187,9 +199,6 @@ pub(crate) struct FlagGuard {
 
 impl FlagGuard {
     pub(crate) fn new(m: &Module) -> Option<Self> {
-        if m.has_io() {
-            return None;
-        }
         let checked = wf::check(m).ok()?;
         let (sums, barriers) = park::barriers_main(&checked).ok()?;
         let np = m.procs.len();
@@ -253,6 +262,16 @@ impl FlagGuard {
                 .is_ok_and(|(sums, barriers)| sums == self.sums && barriers == self.barriers),
         }
     }
+}
+
+pub(crate) fn block_skips(b: &recant_mir::ir::Block) -> bool {
+    b.body.iter().any(|i| match i {
+        Instr::Flag { op, .. } if op.is_io() => true,
+        Instr::Update { e, .. } | Instr::Mem { addr: e, .. } => e.can_assert(),
+        _ => false,
+    }) || [&b.head, &b.tail]
+        .into_iter()
+        .any(|l| matches!(l, recant_mir::ir::Link::Fork(f) if f.cond.can_assert()))
 }
 
 pub(crate) fn tracks_charge(m: &Module) -> bool {
@@ -505,5 +524,163 @@ mod tests {
             guard.allows(&wf::check(&rec_ok).unwrap(), Place::Proc(1)),
             flags_kept(&base, &rec_ok)
         );
+    }
+
+    #[test]
+    fn mixed_io_and_can_assert_modules_optimize_only_eligible_blocks() {
+        let io_block = Arc::new(Block {
+            head: Link::Ends(vec![Value(0), Value(1)].into()),
+            body: vec![
+                Instr::Flag {
+                    op: FlagOp::InExch,
+                    dst: Value(2),
+                    src: Value(0),
+                },
+                Instr::Update {
+                    op: UpdateOp::Xor,
+                    dst: Value(3),
+                    src: Value(2),
+                    e: Expr::Lit(0),
+                },
+            ],
+            tail: Link::Jump(Label(0), vec![Value(3), Value(1)].into()),
+        });
+        let pure_block = Arc::new(Block {
+            head: Link::Jump(Label(0), vec![Value(4), Value(5)].into()),
+            body: vec![Instr::Update {
+                op: UpdateOp::Xor,
+                dst: Value(6),
+                src: Value(4),
+                e: Expr::Lit(0),
+            }],
+            tail: Link::Ends(vec![Value(6), Value(5)].into()),
+        });
+        let io_mod = mk_module(
+            &["x", "y"],
+            vec![],
+            Proc {
+                name: "main".into(),
+                borrowed: vec![],
+                blocks: vec![Arc::clone(&io_block), Arc::clone(&pure_block)],
+            },
+        );
+        let (kept_io, rep_io) = optimize(&io_mod);
+        assert_eq!(rep_io.skipped, None);
+        assert_eq!(kept_io.main.blocks[0], io_block);
+        assert_ne!(kept_io.main.blocks[1], pure_block);
+        assert!(kept_io.main.blocks[1].body.is_empty());
+
+        let div_block = Arc::new(Block {
+            head: Link::Ends(vec![Value(0), Value(1)].into()),
+            body: vec![
+                Instr::Update {
+                    op: UpdateOp::Add,
+                    dst: Value(2),
+                    src: Value(0),
+                    e: Expr::Bin(
+                        BinOp::Div,
+                        Box::new(Expr::Val(Value(1))),
+                        Box::new(Expr::Lit(3)),
+                    ),
+                },
+                Instr::Update {
+                    op: UpdateOp::Xor,
+                    dst: Value(3),
+                    src: Value(2),
+                    e: Expr::Lit(0),
+                },
+            ],
+            tail: Link::Jump(Label(0), vec![Value(3), Value(1)].into()),
+        });
+        let div_mod = mk_module(
+            &["x", "y"],
+            vec![],
+            Proc {
+                name: "main".into(),
+                borrowed: vec![],
+                blocks: vec![Arc::clone(&div_block), Arc::clone(&pure_block)],
+            },
+        );
+        let (kept_div, rep_div) = optimize(&div_mod);
+        assert_eq!(rep_div.skipped, None);
+        assert_eq!(kept_div.main.blocks[0], div_block);
+        assert_ne!(kept_div.main.blocks[1], pure_block);
+        assert!(kept_div.main.blocks[1].body.is_empty());
+
+        let (pass_div, _) = pass::optimize_under(&div_mod, &[]);
+        assert_eq!(pass_div.main.blocks[0], div_block);
+
+        let fork_div_block = Arc::new(Block {
+            head: Link::Ends(vec![Value(0), Value(1)].into()),
+            body: vec![Instr::Update {
+                op: UpdateOp::Xor,
+                dst: Value(2),
+                src: Value(0),
+                e: Expr::Lit(0),
+            }],
+            tail: Link::Fork(recant_mir::ir::Fork {
+                region: recant_mir::ir::Region::If,
+                cond: Expr::Bin(
+                    BinOp::Div,
+                    Box::new(Expr::Val(Value(1))),
+                    Box::new(Expr::Lit(3)),
+                ),
+                labels: [Label(0), Label(1)],
+                values: vec![Value(2), Value(1)].into(),
+            }),
+        });
+        let fork_pure = Arc::new(Block {
+            head: Link::Jump(Label(0), vec![Value(3), Value(4)].into()),
+            body: vec![Instr::Update {
+                op: UpdateOp::Xor,
+                dst: Value(5),
+                src: Value(3),
+                e: Expr::Lit(0),
+            }],
+            tail: Link::Jump(Label(2), vec![Value(5), Value(4)].into()),
+        });
+        let fork_else = Arc::new(Block {
+            head: Link::Jump(Label(1), vec![Value(6), Value(7)].into()),
+            body: vec![],
+            tail: Link::Jump(Label(3), vec![Value(6), Value(7)].into()),
+        });
+        let fork_join = Arc::new(Block {
+            head: Link::Fork(recant_mir::ir::Fork {
+                region: recant_mir::ir::Region::If,
+                cond: Expr::Bin(
+                    BinOp::Div,
+                    Box::new(Expr::Val(Value(9))),
+                    Box::new(Expr::Lit(3)),
+                ),
+                labels: [Label(2), Label(3)],
+                values: vec![Value(8), Value(9)].into(),
+            }),
+            body: vec![Instr::Update {
+                op: UpdateOp::Xor,
+                dst: Value(10),
+                src: Value(8),
+                e: Expr::Lit(0),
+            }],
+            tail: Link::Ends(vec![Value(10), Value(9)].into()),
+        });
+        let fork_mod = mk_module(
+            &["x", "y"],
+            vec![],
+            Proc {
+                name: "main".into(),
+                borrowed: vec![],
+                blocks: vec![
+                    Arc::clone(&fork_div_block),
+                    Arc::clone(&fork_pure),
+                    Arc::clone(&fork_else),
+                    Arc::clone(&fork_join),
+                ],
+            },
+        );
+        let (kept_fork, rep_fork) = optimize(&fork_mod);
+        assert_eq!(rep_fork.skipped, None);
+        assert_eq!(kept_fork.main.blocks[0], fork_div_block);
+        assert!(kept_fork.main.blocks[1].body.is_empty());
+        assert_eq!(kept_fork.main.blocks[3], fork_join);
     }
 }

@@ -326,9 +326,6 @@ fn run(
     // the pass models no park flags: a module that parks is given back as
     // it is (#319), but by the pipeline's entry, which rewrites it while
     // the park-flag check finds no fault (`crate::pipeline`, #26)
-    if m.any_expr(recant_mir::ir::Expr::can_assert) {
-        return (m.clone(), Vec::new());
-    }
     if pipeline::tracks_charge(m) && guard.is_none() {
         return (m.clone(), Vec::new());
     }
@@ -341,6 +338,9 @@ fn run(
     for place in Place::all(m) {
         // the last region first, so the earlier ones keep their indices
         for r in regions_under(&cur, place, zero).into_iter().rev() {
+            if pipeline::block_skips(&place.of(&cur).blocks[r.block]) {
+                continue;
+            }
             let before = base.cost;
             let mut all = candidates(&cur, place, &r);
             all.iter().for_each(|c| seen(&cur, c));

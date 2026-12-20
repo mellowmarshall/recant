@@ -246,6 +246,9 @@ pub(crate) fn optimize_parked(
     for place in Place::all(m) {
         let blocks = place.of(&cur).blocks.len();
         for block in 0..blocks {
+            if pipeline::block_skips(&place.of(&cur).blocks[block]) {
+                continue;
+            }
             loop {
                 let (uses, span) = block_index(&place.of(&cur).blocks[block]);
                 let len = place.of(&cur).blocks[block].body.len();

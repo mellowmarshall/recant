@@ -19,6 +19,18 @@ procedure pccomp
   want ^= T_INK;
   call expect;
   burn want;
+  s2 ^= cur == T_LP;
+  if s2 then
+    zqw ^= pp;
+    call zqi;
+    burn zqw
+  fi s2;
+  zq3 ^= s2 != 0 && s4 != 0;
+  burn s4;
+  burn s2;
+  if zq3 then
+    call advance
+  fi zq3;
   call pexpr;
   nc[ugx] ^= res;
   burn res;
@@ -30,6 +42,11 @@ procedure pccomp
   call pexpr;
   nd[ugx] ^= res;
   burn res;
+  if zq3 then
+    yzr ^= ugx;
+    call yza
+  fi zq3;
+  burn zq3;
   burn ugx;
   if cur != T_RB then
     call refuse

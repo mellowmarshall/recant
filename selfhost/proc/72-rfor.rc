@@ -167,6 +167,22 @@ procedure rforrt
     vty[fry] ^= frit;
     burn fry;
     burn frit;
+    s1 ^= sj[rnode];
+    s2 ^= (s1 & 1) != 0;
+    burn s1;
+    if s2 then
+      call yz1;
+      s1 ^= zqv[rnode];
+      s4 ^= s1 >= 2;
+      burn s1;
+      if s4 then
+        call rslot;
+        yzq[rnode] ^= rs;
+        burn rs
+      fi s4;
+      burn s4
+    fi s2;
+    burn s2;
     call rfidx;
     krf += 1;
     call rforbeg;

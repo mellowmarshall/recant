@@ -114,6 +114,10 @@ procedure tyrhs
   kv ^= tvl;
   call tcompat;
   x7o ^= tg == TY0 + 5 || tg == TY0 + 9 || tg == TWU || tg == TWI;
+  if tyrot && vzm != 0 then
+    rt ^= tyat;
+    call refuse_at
+  fi tyrot && vzm != 0;
   terr ^= x7w == 0 && !x7o && ((tyrot && ((tg == TL && tyw != 0 && tvl >= 32) || tg == TU + 2 || (tg == TP && tyw != 0) || tg == TY0 + 1 || tg >= TY0 + 5)) || (!tyrot && kerr));
   burn x7o;
   burn x7w;
@@ -202,6 +206,7 @@ procedure tupd
   if tyr then
     tx ^= trh;
     x7th ^= (tyw == 5 || tyw == 9) * (top > T_ROTL + 1) * tyw;
+    burn vzm;
     twe ^= top <= T_ROTL + 1;
     call tyeval;
     twe ^= top <= T_ROTL + 1;
@@ -209,6 +214,7 @@ procedure tupd
     x7th ^= (tyw == 5 || tyw == 9) * (top > T_ROTL + 1) * tyw;
     tyat ^= nt[tpl];
     call tyrhs;
+    burn vzm;
     call s_lhs_of;
     call s_chk_upd;
     burn tyat;

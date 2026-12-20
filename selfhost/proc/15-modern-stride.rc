@@ -1,0 +1,224 @@
+procedure vzd
+  yz6 ^= 0;
+  sg ^= zqw < ntok;
+  if sg then
+    s1 ^= tc[zqw];
+    zq2 ^= s1 == C_NAME;
+    burn s1;
+    if zq2 then
+      vzy ^= tl[zqw];
+      vzz ^= ts[zqw];
+      s4 ^= vzy == 3;
+      if s4 then
+        at ^= vzz;
+        cnt ^= 3;
+        call pack_bytes;
+        if w == 0x00726576 then
+          yz6 ^= 1
+        fi w == 0x00726576;
+        burn w;
+        burn cnt;
+        burn at
+      fi s4;
+      burn s4;
+      s4 ^= vzy == 7;
+      if s4 then
+        at ^= vzz;
+        cnt ^= 4;
+        call pack_bytes;
+        su ^= w == 0x73746570;
+        burn w;
+        at += 4;
+        cnt -= 1;
+        call pack_bytes;
+        su += w == 0x005f6279;
+        burn w;
+        burn cnt;
+        burn at;
+        if su == 2 then
+          yz6 ^= 2
+        fi su == 2;
+        burn su
+      fi s4;
+      burn s4;
+      burn vzz;
+      burn vzy
+    fi zq2;
+    burn zq2
+  fi sg;
+  burn sg
+
+procedure vze
+  mz ^= T_DOT;
+  call mwant;
+  burn mz;
+  call mcopy;
+  zqw ^= mi;
+  call vzd;
+  burn zqw;
+  s2 ^= yz6 == 1 && (sd & 2) == 0;
+  yzz ^= yz6 == 2 && (sd & 1) == 0;
+  burn yz6;
+  si ^= s2 == 0 && yzz == 0;
+  if si then
+    call mfail
+  fi si;
+  burn si;
+  if s2 then
+    call mcopy;
+    mz ^= T_LP;
+    call mwant;
+    burn mz;
+    call mcopy;
+    mz ^= T_RP;
+    call mwant;
+    burn mz;
+    call mcopy;
+    if sd == 0 then
+      s4 ^= 1
+    fi sd == 0;
+    if s4 then
+      sd ^= 6
+    else
+      sd ^= 2
+    fi s4;
+    burn s4
+  fi s2;
+  burn s2;
+  if yzz then
+    call mcopy;
+    mz ^= T_LP;
+    call mwant;
+    burn mz;
+    call mcopy;
+    s4 ^= mk == T_RP;
+    if s4 then
+      call mfail
+    else
+      call mexpr;
+      mz ^= T_RP;
+      call mwant;
+      burn mz;
+      call mcopy
+    fi s4;
+    burn s4;
+    sd ^= 1
+  fi yzz;
+  burn yzz
+
+procedure vz1
+  sd ^= 0;
+  call vze;
+  zq7 ^= mk == T_DOT && mbad == 0;
+  if zq7 then
+    call vze
+  fi zq7;
+  burn zq7;
+  zq7 ^= mk == T_DOT && mbad == 0;
+  if zq7 then
+    call mfail
+  fi zq7;
+  burn zq7;
+  burn sd
+
+procedure vzk
+  if cur != T_DOT then
+    call refuse
+  fi cur != T_DOT;
+  call advance;
+  zqw ^= pp;
+  call vzd;
+  burn zqw;
+  s2 ^= yz6 == 1 && (sd & 2) == 0;
+  yzz ^= yz6 == 2 && (sd & 1) == 0;
+  burn yz6;
+  si ^= s2 == 0 && yzz == 0;
+  if si then
+    call refuse
+  fi si;
+  burn si;
+  if s2 then
+    call advance;
+    want ^= T_LP;
+    call expect;
+    burn want;
+    want ^= T_RP;
+    call expect;
+    burn want;
+    if sd == 0 then
+      s4 ^= 1
+    fi sd == 0;
+    if s4 then
+      sd ^= 6
+    else
+      sd ^= 2
+    fi s4;
+    burn s4
+  fi s2;
+  burn s2;
+  if yzz then
+    call advance;
+    want ^= T_LP;
+    call expect;
+    burn want;
+    gd_d ^= 1;
+    call gd_push;
+    call pexpr;
+    call gd_pop;
+    vzx <=> res;
+    want ^= T_RP;
+    call expect;
+    burn want;
+    sd ^= 1
+  fi yzz;
+  burn yzz
+
+procedure zqi
+  su ^= 1;
+  s4 ^= 0;
+  sx ^= zqw;
+  from sx == zqw do
+    skip
+  loop
+    sx += 1;
+    sg ^= sx < ntok;
+    if sg then
+      s1 ^= tc[sx];
+      su += s1 == T_LP;
+      su -= s1 == T_RP;
+      s4 += su == 1 && (s1 == T_DOTDOT || s1 == T_DOTEQ || s1 == T_TO);
+      burn s1
+    fi sg;
+    burn sg
+  until su == 0 || sx + 1 >= ntok;
+  burn sx;
+  burn su
+
+procedure yza
+  if modern == 0 then
+    call refuse
+  fi modern == 0;
+  yz9 ^= pp;
+  want ^= T_RP;
+  call expect;
+  burn want;
+  sd ^= 0;
+  vzx ^= 0;
+  call vzk;
+  zq7 ^= cur == T_DOT;
+  if zq7 then
+    call vzk
+  fi zq7;
+  burn zq7;
+  zq7 ^= cur == T_DOT;
+  if zq7 then
+    call refuse
+  fi zq7;
+  burn zq7;
+  sj[yzr] ^= sd;
+  yzp[yzr] ^= vzx;
+  yzv[yzr] ^= yz9;
+  burn yz9;
+  burn vzx;
+  burn sd;
+  burn yzr

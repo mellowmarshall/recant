@@ -166,7 +166,7 @@ procedure mfor
   mpar ^= mfw != 0;
   burn mfw;
   if mpar then
-    call mnext
+    call mcopy
   fi mpar;
   call mexpr;
   mfr ^= (mk == T_DOTDOT) + 2 * (mk == T_DOTEQ);
@@ -187,8 +187,8 @@ procedure mfor
     mz ^= T_RP;
     call mwant;
     burn mz;
-    call mnext;
-    call mfail
+    call mcopy;
+    call vz1
   fi mpar;
   burn mpar;
   mzs ^= T_DO;

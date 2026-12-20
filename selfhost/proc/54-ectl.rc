@@ -173,7 +173,11 @@ procedure efor_end
   call cputs;
   env ^= exi;
   call cvn;
-  qs ^= Q_INC + edir;
+  s1 ^= sj[rnode];
+  s5 ^= (s1 & 2) != 0;
+  burn s1;
+  qs ^= Q_INC + (edir ^ s5);
+  burn s5;
   call cputs;
   qs ^= Q_ZERO;
   call cputs;
@@ -206,9 +210,13 @@ procedure efor
   fna ^= nb[rnode];
   ehi2 ^= nv[fna];
   burn fna;
-  if edir then
+  s1 ^= sj[rnode];
+  s5 ^= (s1 & 2) != 0;
+  burn s1;
+  if edir ^ s5 then
     elo <=> ehi2
-  fi edir;
+  fi edir ^ s5;
+  burn s5;
   if rph == 0 then
     call ezero;
     env ^= exi;

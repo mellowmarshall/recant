@@ -209,7 +209,25 @@ procedure pcompound
       gd_d ^= 1;
       call gd_push
     fi kc == T_LOCAL && modern != 0;
-    call pexpect_expr;
+    if kc == T_FOR && modern != 0 then
+      call expect;
+      burn want;
+      s2 ^= cur == T_LP;
+      if s2 then
+        zqw ^= pp;
+        call zqi;
+        burn zqw
+      fi s2;
+      zq3 ^= s2 != 0 && s4 != 0;
+      burn s4;
+      burn s2;
+      if zq3 then
+        call advance
+      fi zq3;
+      call pexpr
+    else
+      call pexpect_expr
+    fi kc == T_FOR && modern != 0;
     if kc == T_LOCAL && modern != 0 then
       call gd_pop
     fi kc == T_LOCAL && modern != 0;
@@ -224,6 +242,13 @@ procedure pcompound
     call pexpect_expr;
     nb[sq] ^= res;
     burn res;
+    if modern != 0 then
+      if zq3 then
+        yzr ^= sq;
+        call yza
+      fi zq3;
+      burn zq3
+    fi modern != 0;
     if pcw != 0 then
       gd_cur += 4;
       call gd_chk

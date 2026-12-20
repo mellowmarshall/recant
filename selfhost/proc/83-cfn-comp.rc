@@ -77,26 +77,41 @@ procedure ocmp0
   burn o9c;
   burn o9d;
   burn oxv;
-  call orem96;
-  agc ^= ny[ozn];
-  agw ^= cqm[agc - 1];
-  agb ^= owc1 == 0 || owc1 != agw;
-  if agb then
-    call ofail1
-  fi agb;
-  burn agb;
-  burn agw;
-  burn agc;
-  own ^= ozn;
-  owz ^= 18;
-  owc2 ^= ota;
-  call opushw;
-  burn ota;
-  burn oet;
+  sv ^= sj[ozn];
+  s6 ^= sv != 0;
+  if s6 then
+    zqx ^= 22;
+    call zqs;
+    burn oet
+  else
+    call orem96;
+    agc ^= ny[ozn];
+    agw ^= cqm[agc - 1];
+    agb ^= owc1 == 0 || owc1 != agw;
+    if agb then
+      call ofail1
+    fi agb;
+    burn agb;
+    burn agw;
+    burn agc;
+    own ^= ozn;
+    owz ^= 18;
+    owc2 ^= ota;
+    call opushw;
+    burn ota;
+    burn oet
+  fi s6;
+  burn s6;
   call oclra;
   call oclrb
 
 procedure ocmp1
+  s9 ^= yzj[owp];
+  yzj[owp] ^= s9;
+  s8 ^= yzh[owp];
+  yzh[owp] ^= s8;
+  s6 ^= yzg[owp];
+  yzg[owp] ^= s6;
   if ozc1 != 0 then
     agh ^= nw[ozn];
     oqi ^= tid[agh];
@@ -115,9 +130,15 @@ procedure ocmp1
     call ostep;
     own ^= ozn;
     owz ^= 18;
-    owx ^= ozd + 1;
-    owy ^= ozy + (ozd == 0xffffffff);
-    owq ^= ozq + (ozd == 0xffffffff && ozy == 0xffffffff);
+    s4 ^= s9 != 0 || s8 != 0 || s6 != 0;
+    if s4 then
+      call yz7
+    else
+      owx ^= ozd + 1;
+      owy ^= ozy + (ozd == 0xffffffff);
+      owq ^= ozq + (ozd == 0xffffffff && ozy == 0xffffffff)
+    fi s4;
+    burn s4;
     owc1 ^= ozc1 - 1;
     owc2 ^= ozc2;
     call opushw;
@@ -152,6 +173,10 @@ procedure ocmp1
     burn agk;
     burn agy;
     burn oet
+  else
+    burn s6;
+    burn s8;
+    burn s9
   fi ozc1 != 0
 
 procedure ocmpe

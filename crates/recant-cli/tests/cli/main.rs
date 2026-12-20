@@ -258,6 +258,7 @@ mod selfhost_scalar_match;
 mod selfhost_secret;
 mod selfhost_slice_bounds;
 mod selfhost_slices;
+mod selfhost_strided_loops;
 mod selfhost_swaps;
 mod selfhost_types;
 mod selfhost_wide;

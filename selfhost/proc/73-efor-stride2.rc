@@ -1,0 +1,196 @@
+procedure yz8
+  env ^= yzq[rnode];
+  call cvar
+
+procedure s0
+  s7 ^= 0x52435f41;
+  call se;
+  s7 ^= 0x53534552;
+  call se;
+  s7 ^= 0x54280000;
+  call se;
+  env ^= yzy;
+  call cvar;
+  s7 ^= 0x203d3d20;
+  call se;
+  if s2 == 0 then
+    s7 ^= 0x30750000;
+    call se
+  else
+    call sp
+  fi s2 == 0;
+  s7 ^= 0x293b0a00;
+  call se
+
+procedure zq5
+  env ^= yzy;
+  call cvn;
+  qs ^= Q_XOREQ;
+  call cputs;
+  call sp;
+  zq1 ^= 59;
+  call s3;
+  zq1 ^= 10;
+  call s3
+
+procedure zqq
+  call yz8;
+  zq1 ^= 32;
+  call s3;
+  if s2 == 0 then
+    zq1 ^= 43;
+    call s3
+  else
+    zq1 ^= 45;
+    call s3
+  fi s2 == 0;
+  s7 ^= 0x3d203175;
+  call se;
+  s7 ^= 0x3b0a0000;
+  call se
+
+procedure yzs
+  s7 ^= 0x69662028;
+  call se;
+  call yz8;
+  s7 ^= 0x203d3d20;
+  call se;
+  if s2 == 0 then
+    sg ^= 99;
+    call sp;
+    burn sg
+  else
+    s7 ^= 0x30750000;
+    call se
+  fi s2 == 0;
+  qs ^= Q_RPBRK;
+  call cputs
+
+procedure vzb
+  s7 ^= 0x293b0a00;
+  call se;
+  sg ^= 116;
+  call zq9;
+  burn sg;
+  sg ^= 104;
+  call sp;
+  burn sg;
+  if frx then
+    s7 ^= 0x202d2031;
+    call se;
+    zq1 ^= 117;
+    call s3
+  fi frx;
+  s7 ^= 0x3b0a0000;
+  call se;
+  sg ^= 99;
+  call zq9;
+  burn sg;
+  s7 ^= 0x28280000;
+  call se;
+  sg ^= 116;
+  call sp;
+  burn sg;
+  zq1 ^= 45;
+  call s3;
+  sg ^= 108;
+  call sp;
+  burn sg;
+  s7 ^= 0x292f0000;
+  call se;
+  vz8 ^= zqv[rnode];
+  call yzt;
+  s7 ^= 0x292b3175;
+  call se;
+  s7 ^= 0x3b0a0000;
+  call se;
+  yzy ^= yzq[rnode];
+  if edir then
+    s2 ^= 0;
+    call s0;
+    burn s2;
+    sg ^= 99;
+    call zq5;
+    burn sg;
+    sg ^= 99;
+    s2 ^= 1;
+    call s0;
+    burn s2;
+    burn sg
+  else
+    s2 ^= 0;
+    call s0;
+    burn s2
+  fi edir;
+  burn yzy;
+  qs ^= Q_FOR;
+  call cputs;
+  eind += 1;
+  if edir then
+    s2 ^= 1;
+    call zqq;
+    burn s2
+  fi edir;
+  call vzp;
+  yzy ^= exi;
+  s2 ^= 0;
+  call s0;
+  burn s2;
+  sg ^= 118;
+  call zq5;
+  burn sg;
+  sg ^= 118;
+  s2 ^= 1;
+  call s0;
+  burn s2;
+  burn sg;
+  burn yzy;
+  rwq ^= 5;
+  call eself;
+  elh ^= nc[rnode];
+  call elist
+
+procedure vzc
+  yzy ^= exi;
+  sg ^= 118;
+  s2 ^= 1;
+  call s0;
+  burn s2;
+  call zq5;
+  burn sg;
+  s2 ^= 0;
+  call s0;
+  burn s2;
+  burn yzy;
+  if edir == 0 then
+    s2 ^= 0;
+    call zqq;
+    call yzs;
+    burn s2
+  else
+    s2 ^= 1;
+    call yzs;
+    burn s2
+  fi edir == 0;
+  eind -= 1;
+  qs ^= Q_RBR;
+  call cputs;
+  yzy ^= yzq[rnode];
+  if edir == 0 then
+    sg ^= 99;
+    s2 ^= 1;
+    call s0;
+    burn s2;
+    call zq5;
+    burn sg;
+    s2 ^= 0;
+    call s0;
+    burn s2
+  else
+    s2 ^= 0;
+    call s0;
+    burn s2
+  fi edir == 0;
+  burn yzy;
+  rwq ^= 6;
+  call eself

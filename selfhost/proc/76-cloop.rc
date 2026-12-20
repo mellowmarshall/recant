@@ -7,7 +7,9 @@ procedure cl_forbeg
     cl_t ^= nb[rnode];
     cl_hi ^= nv[cl_t];
     burn cl_t;
-    cl_ok ^= cl_c == 0 && cl_hi >= cl_lo && cl_hi - cl_lo < 4096;
+    sd ^= sj[rnode];
+    cl_ok ^= cl_c == 0 && (cl_hi >= cl_lo && (cl_hi - cl_lo < 4096 || (sd & 1) != 0));
+    burn sd;
     burn cl_c;
     if cl_ok then
       cl_rn ^= na[rnode];
@@ -22,13 +24,36 @@ procedure cl_forbeg
       cl_rs ^= ival[cl_ri];
       cl_ty ^= vty[cl_rs];
       burn cl_rs;
-      cl_tk ^= cl_ty == 0 && cl_bad == 0;
+      s1 ^= sj[rnode];
+      cl_tk ^= (cl_ty == 0 || (cl_ty == 4 && (s1 & 1) != 0)) && cl_bad == 0;
+      burn s1;
       burn cl_bad;
       burn cl_ty;
       if cl_tk then
         cl_on ^= 1;
         cl_id ^= cl_ri;
-        cl_cnt ^= cl_hi - cl_lo + 1
+        sd ^= sj[rnode];
+        if (sd & 1) != 0 then
+          zq4 ^= zqv[rnode];
+          zqh ^= cl_lo;
+          zqj ^= cl_hi;
+          zqr ^= 0;
+          call yzw;
+          cl_cnt ^= zq6;
+          yzn ^= 1;
+          vz4 ^= (sd & 2) != 0;
+          vz5 ^= zq4;
+          vz3 ^= zqo;
+          burn zqo;
+          burn zq6;
+          burn zqr;
+          burn zqj;
+          burn zqh;
+          burn zq4
+        else
+          cl_cnt ^= cl_hi - cl_lo + 1
+        fi (sd & 1) != 0;
+        burn sd
       fi cl_tk;
       burn cl_tk;
       burn cl_ri
@@ -43,12 +68,20 @@ procedure cl_forbeg
 procedure cl_forend
   if krf == 1 then
     cl_t ^= kft[1];
-    cl_u ^= cl_on != 0 && cl_t != krtb && ctit <= 4096 - cl_cnt;
+    s1 ^= sj[rnode];
+    s2 ^= (s1 & 1) == 0;
+    burn s1;
+    cl_u ^= cl_on != 0 && cl_t != krtb && ctit <= 4096 - cl_cnt && s2 != 0;
+    burn s2;
     burn cl_t;
     if cl_u then
       ctit += cl_cnt
     fi cl_u;
     burn cl_u;
+    burn vz3;
+    burn vz5;
+    burn vz4;
+    burn yzn;
     burn cl_cnt;
     burn cl_hi;
     burn cl_lo;
@@ -280,7 +313,15 @@ procedure cl_check
   from cl_step == 0 do
     skip
   loop
-    cl_v ^= cl_lo + cl_step;
+    if yzn then
+      if vz4 then
+        cl_v ^= vz3 - cl_step * vz5
+      else
+        cl_v ^= vz3 + cl_step * vz5
+      fi vz4
+    else
+      cl_v ^= cl_lo + cl_step
+    fi yzn;
     cl_rn ^= na[krv];
     call cl_eval;
     burn cl_rn;
@@ -302,7 +343,7 @@ procedure cl_one
   if cl_z then
     cl_ln ^= ilen[krb];
     cl_ct ^= ict[krb];
-    cl_ok ^= kru == 0 && krf == 1 && cl_on != 0 && cl_ln != 0 && cl_ct >= 2 && cl_ct <= 10 && ctit <= 4096 - cl_cnt;
+    cl_ok ^= kru == 0 && krf == 1 && cl_on != 0 && cl_ln != 0 && cl_ct >= 2 && cl_ct <= 10 && (yzn != 0 || ctit <= 4096 - cl_cnt);
     if cl_ok == 0 then
       rt ^= nt[krv];
       call refuse_at

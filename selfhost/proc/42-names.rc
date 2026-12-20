@@ -129,7 +129,8 @@ procedure rslot
   fi lim;
   burn lim;
   rs ^= nslot;
-  nslot += 1
+  nslot += 1;
+  vzq += 1
 
 procedure rbind
   rtok ^= nt[rnode];

@@ -1,0 +1,467 @@
+procedure vzw
+  vzj ^= 0;
+  vzr ^= 0;
+  s1 ^= zq4;
+  s4 ^= s1 != 0 && (s1 & (s1 - 1)) == 0;
+  if s4 then
+    vzj ^= 1;
+    from sx == 0 do
+      skip
+    loop
+      sx += 1;
+      zq2 ^= (s1 & 1) == 0;
+      if zq2 then
+        vzr += 1;
+        s7 ^= s1 >> 1;
+        burn s1;
+        s1 <=> s7
+      fi zq2;
+      burn zq2
+    until s1 <= 1;
+    burn sx
+  fi s4;
+  burn s4;
+  burn s1
+
+procedure yzw
+  zq6 ^= 0;
+  s4 ^= zqh < zqj || (zqr == 0 && zqh == zqj);
+  if s4 then
+    s1 ^= zqj - zqr;
+    s7 ^= s1 - zqh;
+    su ^= s7 / zq4;
+    zq6 ^= su + 1;
+    if (sd & 2) != 0 then
+      if (sd & 4) != 0 then
+        zqo ^= s1
+      else
+        zqo ^= zqh + su * zq4
+      fi (sd & 4) != 0
+    else
+      zqo ^= zqh
+    fi (sd & 2) != 0;
+    burn su;
+    burn s7;
+    burn s1
+  fi s4;
+  burn s4
+
+procedure yz1
+  yzk ^= yzp[rnode];
+  otx ^= yzk;
+  call ofat;
+  burn otx;
+  osoft ^= 1;
+  ostp ^= 1;
+  oexd ^= 1;
+  oxn ^= yzk;
+  call oeval;
+  burn oxn;
+  oexd ^= 1;
+  ostp ^= 1;
+  osoft ^= 1;
+  s4 ^= ofail != 0;
+  s5 ^= s4 == 0;
+  if s5 then
+    call ointa;
+    s4 ^= oak == 2 || oak == 13 || oak >= CTY_REC || ong != 0 || (oal == 0 && oah == 0) || oah != 0;
+    call ointz
+  else
+    burn ofail
+  fi s5;
+  burn s5;
+  if s4 then
+    rt ^= yzv[rnode];
+    call refuse_at
+  fi s4;
+  burn s4;
+  zqv[rnode] ^= oal;
+  call oclra;
+  burn yzk
+
+procedure vz0
+  sd ^= sj[rnode];
+  if (sd & 1) != 0 then
+    call yz1;
+    zq4 ^= zqv[rnode]
+  else
+    zq4 ^= 1
+  fi (sd & 1) != 0;
+  zqh ^= flo;
+  zqj ^= fhi;
+  zqr ^= mfx;
+  s4 ^= zqh < zqj || (zqr == 0 && zqh == zqj);
+  if s4 && (sd & 1) != 0 then
+    s1 ^= zqj - zqr;
+    s7 ^= s1 - zqh;
+    su ^= s7 / zq4;
+    zq2 ^= su >= 4096;
+    if zq2 then
+      rt ^= yzv[rnode];
+      call refuse_at
+    fi zq2;
+    burn zq2;
+    zq6 ^= su + 1;
+    burn su;
+    burn s7;
+    burn s1
+  fi s4 && (sd & 1) != 0;
+  burn s4;
+  if (sd & 1) != 0 then
+    zq2 ^= ctit > 4096 - zq6;
+    if zq2 then
+      rt ^= yzv[rnode];
+      call refuse_at
+    fi zq2;
+    burn zq2;
+    ctit += zq6;
+    zq8 ^= zq6 == 0;
+    burn cfe;
+    cfe ^= zq8;
+    burn zq8
+  fi (sd & 1) != 0;
+  burn zq6;
+  burn zqr;
+  burn zqj;
+  burn zqh;
+  burn zq4;
+  burn sd
+
+procedure s3
+  ob ^= zq1;
+  call cbyte;
+  burn zq1
+
+procedure se
+  from sx == 0 do
+    skip
+  loop
+    zq1 ^= (s7 >> (24 - sx * 8)) & 255;
+    s4 ^= zq1 != 0;
+    if s4 then
+      call s3
+    else
+      burn zq1
+    fi s4;
+    burn s4;
+    sx += 1
+  until sx == 4;
+  burn sx;
+  burn s7
+
+procedure sp
+  s7 ^= 0x5f730000;
+  call se;
+  zq1 ^= sg;
+  call s3;
+  env ^= rnode;
+  call cnum
+
+procedure zq9
+  s7 ^= 0x75696e74;
+  call se;
+  s7 ^= 0x33325f74;
+  call se;
+  zq1 ^= 32;
+  call s3;
+  call sp;
+  s7 ^= 0x203d2000;
+  call se
+
+procedure yzt
+  env ^= vz8;
+  call cnum;
+  zq1 ^= 117;
+  call s3;
+  burn vz8
+
+procedure yz3
+  s7 ^= 0x28280000;
+  call se;
+  if vzn == 0 then
+    env ^= yzq[rnode];
+    call cvar
+  else
+    sg ^= 99;
+    call sp;
+    burn sg;
+    s7 ^= 0x2d317500;
+    call se
+  fi vzn == 0;
+  call vzw;
+  if vzj then
+    s7 ^= 0x293c3c00;
+    call se;
+    env ^= vzr;
+    call cnum
+  else
+    s7 ^= 0x292a0000;
+    call se;
+    vz8 ^= zq4;
+    call yzt
+  fi vzj;
+  burn vzr;
+  burn vzj;
+  zq1 ^= 41;
+  call s3
+
+procedure vzp
+  sd ^= sj[rnode];
+  zq4 ^= zqv[rnode];
+  sg ^= 118;
+  call zq9;
+  burn sg;
+  if (sd & 2) == 0 then
+    sg ^= 108;
+    call sp;
+    burn sg;
+    zq1 ^= 43;
+    call s3;
+    vzn ^= 0;
+    call yz3;
+    burn vzn
+  else
+    if (sd & 4) != 0 then
+      sg ^= 116;
+      call sp;
+      burn sg
+    else
+      zq1 ^= 40;
+      call s3;
+      sg ^= 108;
+      call sp;
+      burn sg;
+      zq1 ^= 43;
+      call s3;
+      vzn ^= 1;
+      call yz3;
+      burn vzn;
+      zq1 ^= 41;
+      call s3
+    fi (sd & 4) != 0;
+    zq1 ^= 45;
+    call s3;
+    vzn ^= 0;
+    call yz3;
+    burn vzn
+  fi (sd & 2) == 0;
+  s7 ^= 0x3b0a0000;
+  call se;
+  burn zq4;
+  burn sd
+
+procedure yzd
+  call ezero;
+  env ^= exi;
+  call cvn;
+  qs ^= Q_XOREQ;
+  call cputs;
+  env ^= yz4;
+  call cnum;
+  qs ^= Q_USEMI;
+  call cputs;
+  qs ^= Q_ZERO;
+  call cputs;
+  env ^= exi;
+  call cnum;
+  qs ^= Q_EQ;
+  call cputs;
+  env ^= yz4;
+  call cnum;
+  qs ^= Q_UEND;
+  call cputs
+
+procedure vz6
+  qs ^= Q_ZERO;
+  call cputs;
+  env ^= exi;
+  call cnum;
+  qs ^= Q_EQ;
+  call cputs;
+  env ^= yz4;
+  call cnum;
+  qs ^= Q_UEND;
+  call cputs;
+  env ^= exi;
+  call cvn;
+  qs ^= Q_XOREQ;
+  call cputs;
+  env ^= yz4;
+  call cnum;
+  qs ^= Q_USEMI;
+  call cputs;
+  call ezero
+
+procedure yzo
+  exi ^= nv[rnode];
+  sd ^= sj[rnode];
+  zq4 ^= zqv[rnode];
+  fna ^= na[rnode];
+  zqh ^= nv[fna];
+  burn fna;
+  fna ^= nb[rnode];
+  zqj ^= nv[fna];
+  burn fna;
+  zqr ^= nfx[rnode];
+  zqj += zqr;
+  call yzw;
+  if rph == 0 then
+    yzx[sf] ^= 0;
+    vz2[sf] ^= zq6;
+    vzs[sf] ^= zqo;
+    vzu[sf] ^= (sd & 2) != 0;
+    vzt[sf] ^= zq4;
+    si ^= edir * (zq6 - 1);
+    if (sd & 2) != 0 then
+      yz4 ^= zqo - si * zq4
+    else
+      yz4 ^= zqo + si * zq4
+    fi (sd & 2) != 0;
+    burn si;
+    vzv[sf] ^= yz4;
+    sf += 1;
+    call yzd;
+    burn yz4;
+    rwq ^= 1;
+    call eself;
+    elh ^= nc[rnode];
+    call elist
+  else
+    yz4 ^= vzv[sf - 1];
+    call vz6;
+    vzv[sf - 1] ^= yz4;
+    burn yz4;
+    zqk ^= yzx[sf - 1];
+    yzx[sf - 1] ^= zqk;
+    zqk += 1;
+    s5 ^= vz2[sf - 1];
+    if zqk < s5 then
+      yzx[sf - 1] ^= zqk;
+      si ^= zqk;
+      if edir then
+        burn si;
+        si ^= s5 - 1 - zqk
+      fi edir;
+      s2 ^= vzs[sf - 1];
+      s7 ^= vzu[sf - 1];
+      su ^= vzt[sf - 1];
+      if s7 then
+        yz4 ^= s2 - si * su
+      else
+        yz4 ^= s2 + si * su
+      fi s7;
+      burn su;
+      burn s7;
+      burn s2;
+      burn si;
+      vzv[sf - 1] ^= yz4;
+      call yzd;
+      burn yz4;
+      rwq ^= 1;
+      call eself;
+      elh ^= nc[rnode];
+      call elist
+    else
+      s2 ^= vzs[sf - 1];
+      vzs[sf - 1] ^= s2;
+      burn s2;
+      s7 ^= vzu[sf - 1];
+      vzu[sf - 1] ^= s7;
+      burn s7;
+      su ^= vzt[sf - 1];
+      vzt[sf - 1] ^= su;
+      burn su;
+      vz2[sf - 1] ^= s5;
+      sf -= 1
+    fi zqk < s5;
+    burn s5;
+    burn zqk
+  fi rph == 0;
+  burn zq6;
+  burn zqo;
+  burn zqr;
+  burn zqj;
+  burn zqh;
+  burn zq4;
+  burn sd;
+  burn exi
+
+procedure vzo
+  exi ^= nv[rnode];
+  frx ^= nfx[rnode];
+  frs ^= na[rnode];
+  frf ^= nb[rnode];
+  frp ^= frs;
+  fry ^= frf;
+  if rph == 0 || rph == 6 then
+    if rph == 0 then
+      qs ^= Q_IF1;
+      call cputs;
+      env ^= rnode;
+      call cnum;
+      qs ^= Q_IF2;
+      call cputs
+    else
+      qs ^= Q_IF5;
+      call cputs
+    fi rph == 0;
+    call efcond
+  fi rph == 0 || rph == 6;
+  if rph == 1 || rph == 7 then
+    call efsep
+  fi rph == 1 || rph == 7;
+  if rph == 2 then
+    qs ^= Q_YRP;
+    call cputs;
+    qs ^= Q_IF3;
+    call cputs;
+    env ^= rnode;
+    call cnum;
+    qs ^= Q_IF4;
+    call cputs;
+    eind += 1;
+    sg ^= 108;
+    call zq9;
+    burn sg;
+    zq1 ^= 40;
+    call s3;
+    rwq ^= 3;
+    call eself;
+    rwe ^= frs;
+    call rpush
+  fi rph == 2;
+  if rph == 3 then
+    s7 ^= 0x293b0a00;
+    call se;
+    sg ^= 104;
+    call zq9;
+    burn sg;
+    zq1 ^= 40;
+    call s3;
+    rwq ^= 4;
+    call eself;
+    rwe ^= frf;
+    call rpush
+  fi rph == 3;
+  if rph == 4 then
+    call vzb
+  fi rph == 4;
+  if rph == 5 then
+    call vzc
+  fi rph == 5;
+  if rph == 8 then
+    qs ^= Q_YRP;
+    call cputs;
+    qs ^= Q_IF6;
+    call cputs;
+    env ^= rnode;
+    call cnum;
+    qs ^= Q_IF7;
+    call cputs
+  fi rph == 8;
+  burn fry;
+  burn frp;
+  burn frf;
+  burn frs;
+  burn frx;
+  burn exi

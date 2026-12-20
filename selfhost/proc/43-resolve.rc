@@ -219,16 +219,26 @@ procedure rforc
     fhi <=> cres;
     burn cx;
     mfx ^= nfx[rnode];
-    cfe ^= flo + mfx > fhi || flo + mfx < flo;
-    if cfe && cft == 0 then
-      fna ^= na[rnode];
-      rt ^= nfs[fna];
-      burn fna;
-      call tnote
-    fi cfe && cft == 0;
-    nct[rnode] ^= cfe;
-    burn cfe;
+    s1 ^= sj[rnode];
+    s2 ^= (s1 & 1) != 0;
+    burn s1;
+    if s2 == 0 then
+      cfe ^= flo + mfx > fhi || flo + mfx < flo;
+      if cfe && cft == 0 then
+        fna ^= na[rnode];
+        rt ^= nfs[fna];
+        burn fna;
+        call tnote
+      fi cfe && cft == 0;
+      nct[rnode] ^= cfe
+    fi s2 == 0;
+    call vz0;
+    if s2 != 0 then
+      nct[rnode] ^= cfe
+    fi s2 != 0;
+    burn s2;
     fhi -= mfx;
+    burn cfe;
     burn mfx;
     fna ^= na[rnode];
     ofx ^= nv[fna];
@@ -251,6 +261,17 @@ procedure rforc
     krf += 1;
     call rforbeg;
     call cl_forbeg;
+    s1 ^= sj[rnode];
+    if (s1 & 1) != 0 then
+      yzx[sf] ^= vzq;
+      vz2[sf] ^= zqp;
+      burn zqp;
+      s4 ^= nv[rnode];
+      zqp ^= s4 + 1;
+      burn s4;
+      sf += 1
+    fi (s1 & 1) != 0;
+    burn s1;
     rwe ^= rnode;
     rwq ^= 1;
     call rpush;
@@ -258,6 +279,21 @@ procedure rforc
     call rpush
   else
     call cl_forend;
+    s1 ^= sj[rnode];
+    if (s1 & 1) != 0 then
+      sf -= 1;
+      burn zqp;
+      zqp ^= vz2[sf];
+      vz2[sf] ^= zqp;
+      s4 ^= yzx[sf];
+      yzx[sf] ^= s4;
+      if vzq != s4 then
+        rt ^= yzv[rnode];
+        call refuse_at
+      fi vzq != s4;
+      burn s4
+    fi (s1 & 1) != 0;
+    burn s1;
     call rforend;
     krf -= 1;
     call rfidx;

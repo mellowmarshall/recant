@@ -55,7 +55,7 @@ procedure bxone
   bxcl ^= bglc[bxl];
   bxy1 ^= bglv[bxl];
   bxbad ^= bglb[bxl];
-  bgfail += bxcl != 2 && (bxbad != 0 || bxs2 != 1);
+  bgfail += bxcl != 2 && (bxbad != 0 || bxs2 != 1 || bgu3 == 3 || bgu3 == 4);
   bgfail += bxcl == 1 && (bxd2 > bxy1 || bxd2 > BX_CAP);
   bgfail += bxcl == 5 && (bxcm > bxy1 || bxcm > BX_CAP);
   bgfail += bxcl == 6 && (bxc2 > bxy1 || bxc2 > BX_CAP);

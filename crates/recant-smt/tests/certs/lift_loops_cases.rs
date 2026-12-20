@@ -438,11 +438,19 @@ pub(super) fn check_freshness_joins_and_stops(all: &[(String, Func, Lifted)]) {
 #[test]
 fn near_misses_of_freshness_joins_and_stops_sample_are_refused() {
     for (_tag, text) in kernel_irs() {
+        let mut gaps_item = lift_sym(gaps_ir(), "gaps::ops_const_loop");
+        gaps_item.0 = "gaps gaps::ops_const_loop".to_string();
         let sample = vec![
             lift_sym(text, "kernels::ops_loop"),
             lift_sym(text, "kernels::ops_join_loop"),
-            lift_sym(gaps_ir(), "gaps::ops_const_loop"),
+            gaps_item,
         ];
+        assert!(
+            sample
+                .iter()
+                .any(|(n, _, _)| n == "gaps gaps::ops_const_loop"),
+            "sample must match the gaps label checked by check_freshness_joins_and_stops"
+        );
         check_freshness_joins_and_stops(&sample);
     }
 }

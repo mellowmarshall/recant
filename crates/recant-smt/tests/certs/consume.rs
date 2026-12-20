@@ -9,6 +9,7 @@
 //! refuted.
 
 use crate::support::{demangled, ir, prove, z3};
+use crate::target32::target32_ir::KERNELS32;
 use recant_lift::{Contract, Lifted};
 use recant_smt::cert::{Certificate, Outcome};
 use recant_smt::cert_lift::{self, Io};
@@ -57,15 +58,31 @@ fn certificates(f: &Func, l: &Lifted, what: &str) -> Vec<Certificate> {
     ]
 }
 
-/// The kernels and fixture functions of this file: path, IR, and the
-/// contract the lifter must choose.
-fn cases() -> Vec<(&'static str, &'static str, Contract)> {
+/// The kernels IR for both the host (`x86_64`) and RV32IM (`KERNELS32`).
+fn qr_irs() -> [(&'static str, &'static str); 2] {
+    [("x86_64", ir::ir_host()), ("rv32im", KERNELS32)]
+}
+
+/// The kernels and fixture functions of this file: target label, path, IR,
+/// and the contract the lifter must choose.
+fn cases() -> Vec<(&'static str, &'static str, &'static str, Contract)> {
     vec![
-        ("kernels::qr", ir::ir_host(), Contract::Consume),
-        ("outputs::swap_add", outputs_ir(), Contract::Consume),
-        ("outputs::drop_bits", outputs_ir(), Contract::Copy),
-        ("outputs::three_to_two", outputs_ir(), Contract::Copy),
-        ("outputs::twice", outputs_ir(), Contract::Copy),
+        ("x86_64", "kernels::qr", ir::ir_host(), Contract::Consume),
+        ("rv32im", "kernels::qr", KERNELS32, Contract::Consume),
+        (
+            "x86_64",
+            "outputs::swap_add",
+            outputs_ir(),
+            Contract::Consume,
+        ),
+        ("x86_64", "outputs::drop_bits", outputs_ir(), Contract::Copy),
+        (
+            "x86_64",
+            "outputs::three_to_two",
+            outputs_ir(),
+            Contract::Copy,
+        ),
+        ("x86_64", "outputs::twice", outputs_ir(), Contract::Copy),
     ]
 }
 
@@ -73,15 +90,16 @@ fn cases() -> Vec<(&'static str, &'static str, Contract)> {
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn consuming_lifts_and_their_near_misses_are_certified() {
     let z3 = z3();
-    for (path, text, contract) in cases() {
+    for (tag, path, text, contract) in cases() {
+        let label = format!("{path} ({tag})");
         let (f, l) = both(text, path, false);
-        assert_eq!(l.contract, contract, "{path}");
-        for c in certificates(&f, &l, path) {
-            let v = prove(&z3, &c).unwrap_or_else(|e| panic!("{path}: {e}"));
-            println!("{path} {:?}: {:?} in {:.2} s", c.claim, v.outcome, v.secs);
+        assert_eq!(l.contract, contract, "{label}");
+        for c in certificates(&f, &l, &label) {
+            let v = prove(&z3, &c).unwrap_or_else(|e| panic!("{label}: {e}"));
+            println!("{label} {:?}: {:?} in {:.2} s", c.claim, v.outcome, v.secs);
             assert!(
                 matches!(v.outcome, Outcome::Proved),
-                "{path} {:?}: {:?}",
+                "{label} {:?}: {:?}",
                 c.claim,
                 v.outcome
             );
@@ -96,19 +114,22 @@ fn consuming_lifts_and_their_near_misses_are_certified() {
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn the_consuming_claim_of_a_copy_program_is_refuted() {
     let z3 = z3();
-    let (f, mut l) = both(ir::ir_host(), "kernels::qr", true);
-    l.contract = Contract::Consume;
-    let c = l.checked().expect("checked");
-    let whole = cert_lift::lift(&f, &c, &Io::of(&l), "qr copy as consume").expect("built");
-    let sim = sim_lift::lift(&f, &l, "qr copy as consume").expect("built");
-    for cert in [whole, sim] {
-        let v = prove(&z3, &cert).expect("ran");
-        assert!(
-            matches!(v.outcome, Outcome::Refuted(_)),
-            "{:?}: {:?}",
-            cert.claim,
-            v.outcome
-        );
+    for (tag, text) in qr_irs() {
+        let label = format!("qr copy as consume ({tag})");
+        let (f, mut l) = both(text, "kernels::qr", true);
+        l.contract = Contract::Consume;
+        let c = l.checked().expect("checked");
+        let whole = cert_lift::lift(&f, &c, &Io::of(&l), &label).expect("built");
+        let sim = sim_lift::lift(&f, &l, &label).expect("built");
+        for cert in [whole, sim] {
+            let v = prove(&z3, &cert).expect("ran");
+            assert!(
+                matches!(v.outcome, Outcome::Refuted(_)),
+                "{label} {:?}: {:?}",
+                cert.claim,
+                v.outcome
+            );
+        }
     }
 }
 
@@ -119,21 +140,20 @@ fn near_misses_of_the_consuming_contract_are_refused() {
         let e = lift_struct::check(f, l).expect_err("refused");
         assert!(e.contains(want), "{e}");
     };
-    // the output map swapped
-    let (f, l) = both(ir::ir_host(), "kernels::qr", false);
-    lift_struct::check(&f, &l).expect("the round passes");
-    let mut swapped = l.clone();
-    swapped.outputs.swap(0, 1);
-    refused(&f, &swapped, "is not read from");
-    // a word held twice
-    let mut twice = l.clone();
-    twice.outputs[1] = 0;
-    refused(&f, &twice, "is not read from");
-    // the copy-lifted round stated consuming: its store has outputs
-    let (f, mut copy) = both(ir::ir_host(), "kernels::qr", true);
-    copy.contract = Contract::Consume;
-    copy.outputs = vec![0, 1, 2, 3];
-    assert!(lift_struct::check(&f, &copy).is_err());
+    for (_tag, text) in qr_irs() {
+        let (f, l) = both(text, "kernels::qr", false);
+        lift_struct::check(&f, &l).expect("the round passes");
+        let mut swapped = l.clone();
+        swapped.outputs.swap(0, 1);
+        refused(&f, &swapped, "is not read from");
+        let mut twice = l.clone();
+        twice.outputs[1] = 0;
+        refused(&f, &twice, "is not read from");
+        let (f, mut copy) = both(text, "kernels::qr", true);
+        copy.contract = Contract::Consume;
+        copy.outputs = vec![0, 1, 2, 3];
+        assert!(lift_struct::check(&f, &copy).is_err());
+    }
     // three words to two (no ancilla, every update in place) stated
     // consuming, with its outputs' variables named as inputs
     let (f, mut three) = both(outputs_ir(), "outputs::three_to_two", true);
@@ -181,14 +201,15 @@ fn near_misses_after_the_walk_are_refused() {
         &c_alone(&twice, vec![1, 2, 2]),
         "`in2_c` holds two result words",
     );
-    // the consuming round with one variable more than its inputs
-    let (f, qr) = both(ir::ir_host(), "kernels::qr", false);
-    let mut spare = qr.clone();
-    let mut extra = spare.program.vars[0].clone();
-    extra.text = "spare".to_string();
-    spare.program.vars.push(extra);
-    spare.module = recant_mir::lower::lower(&spare.program).expect("lowers");
-    refused(&f, &spare, "store is 5 variables, not its 4 inputs");
+    for (_tag, text) in qr_irs() {
+        let (f, qr) = both(text, "kernels::qr", false);
+        let mut spare = qr.clone();
+        let mut extra = spare.program.vars[0].clone();
+        extra.text = "spare".to_string();
+        spare.program.vars.push(extra);
+        spare.module = recant_mir::lower::lower(&spare.program).expect("lowers");
+        refused(&f, &spare, "store is 5 variables, not its 4 inputs");
+    }
     // `drop_bits` (copy) with its two outputs swapped
     let (f, drop) = both(outputs_ir(), "outputs::drop_bits", false);
     let mut swapped = drop.clone();
@@ -204,7 +225,6 @@ fn near_misses_after_the_walk_are_refused() {
 /// the store is refused, not a panic.
 #[test]
 fn output_maps_outside_the_rule_are_refused_by_both_certificates() {
-    let (f, qr) = both(ir::ir_host(), "kernels::qr", true);
     let cases = [
         (
             Contract::Consume,
@@ -228,16 +248,19 @@ fn output_maps_outside_the_rule_are_refused_by_both_certificates() {
             "are not distinct among variables 4..8",
         ),
     ];
-    for (contract, outputs, want) in cases {
-        let mut l = qr.clone();
-        l.contract = contract;
-        l.outputs = outputs.clone();
-        let c = l.checked().expect("checked");
-        let sim = sim_lift::lift(&f, &l, "probe").expect_err("lift-sim refuses");
-        let whole = cert_lift::lift(&f, &c, &Io::of(&l), "probe").expect_err("lift refuses");
-        for e in [sim.to_string(), whole.to_string()] {
-            assert!(e.contains(want), "{outputs:?}: {want:?} not in {e:?}");
+    for (tag, text) in qr_irs() {
+        let (f, qr) = both(text, "kernels::qr", true);
+        for (contract, outputs, want) in &cases {
+            let mut l = qr.clone();
+            l.contract = *contract;
+            l.outputs = outputs.clone();
+            let c = l.checked().expect("checked");
+            let sim = sim_lift::lift(&f, &l, "probe").expect_err("lift-sim refuses");
+            let whole = cert_lift::lift(&f, &c, &Io::of(&l), "probe").expect_err("lift refuses");
+            for e in [sim.to_string(), whole.to_string()] {
+                assert!(e.contains(want), "{tag} {outputs:?}: {want:?} not in {e:?}");
+            }
+            assert!(lift_struct::check(&f, &l).is_err(), "{tag} {outputs:?}");
         }
-        assert!(lift_struct::check(&f, &l).is_err(), "{outputs:?}");
     }
 }

@@ -22,6 +22,7 @@
 pub(super) mod passes;
 
 use crate::support::{arrays_ir, demangled, ir, suite};
+use crate::target32::target32_ir::{KERNELS32, OTHERS32};
 use recant_lift::Lifted;
 use recant_lift::trips::Sum;
 use recant_smt::cert::{self, Certificate, Outcome};
@@ -31,11 +32,11 @@ use recant_smt::lift_trips::{
 use recant_smt::llvm_ir::{self, Arg, Func, Ins, Kind, Term};
 use recant_smt::model::Val;
 
-/// Every lifted function of the kernels crate and the suite whose lifter
-/// states a pass count: its path, its reading and its lift.
-fn counted() -> Vec<(String, Func, Lifted)> {
+/// Every lifted function of `texts` whose lifter states a pass count: its
+/// path, its reading and its lift.
+fn counted_in(texts: &[&str]) -> Vec<(String, Func, Lifted)> {
     let mut out = Vec::new();
-    for text in [ir::ir_host(), suite::ir()] {
+    for &text in texts {
         let Ok(lift_gated) = recant_lift::gate(text) else {
             continue;
         };
@@ -53,6 +54,17 @@ fn counted() -> Vec<(String, Func, Lifted)> {
         }
     }
     out
+}
+
+/// Every lifted function of the host kernels crate and suite whose lifter
+/// states a pass count.
+fn counted() -> Vec<(String, Func, Lifted)> {
+    counted_in(&[ir::ir_host(), suite::ir()])
+}
+
+/// The committed RV32IM fixture modules (`kernels`, `suite`, `gaps`, `outputs`).
+fn rv32_texts() -> [&'static str; 4] {
+    [KERNELS32, OTHERS32[0].1, OTHERS32[1].1, OTHERS32[2].1]
 }
 
 /// The parameters and the body of the function with Rust path `path` in
@@ -103,6 +115,53 @@ const TIGHT: [(&str, &[&str]); 3] = [
         &["bb6", "bb8", "bb11~0", "bb11~1", "bb11~2"],
     ),
 ];
+
+/// The five fast non-`gcd` RV32IM functions with stated pass counts
+/// (`suite::arith::gcd` is checked in Tier 1; its `Sum` proof shape matches
+/// x86-64 `gcd` and takes minutes cold).
+const RV32_TIGHT: [(&str, &[&str]); 5] = [
+    ("kernels::ops_loops", &["bb22"]),
+    ("kernels::chacha20::block_words", &["inl.0.bb5"]),
+    ("kernels::chacha20::block", &["inl.1.inl.0.bb5"]),
+    ("kernels::chacha20::rounds", &["bb5"]),
+    ("suite::checksum::crc32c_word", &["bb5"]),
+];
+
+/// With Z3: refute each block in `tight` at one pass below its stated count
+/// and confirm the counterexample passes that block exactly its stated count
+/// on the lifted program.
+fn check_tight(
+    z3: &recant_smt::solver::Z3,
+    name: &str,
+    f: &Func,
+    l: &Lifted,
+    counts: &[(String, usize)],
+    tight: &[&str],
+) {
+    recant_smt::cert_par::each(tight, |block| {
+        let k = counts.iter().position(|(b, _)| b == block).expect("stated");
+        let mut c = near_miss(f, l, counts, k, name).expect("built");
+        if name.ends_with("kernels::ops_loops") {
+            c = below(c, 2, 1 << 10);
+        }
+        let v = cert::prove(z3, &c).expect("ran");
+        eprintln!("{name} {block} one less: rlimit {}", v.rlimit);
+        let Outcome::Refuted(model) = &v.outcome else {
+            panic!("{name} {block}: {:?}", v.outcome);
+        };
+        let args: Vec<u32> = model[..f.params.len()]
+            .iter()
+            .map(|(_, x)| match x {
+                Val::Bv(w) => u32::try_from(*w).expect("a word"),
+                Val::Bool(_) => panic!("a word"),
+            })
+            .collect();
+        let ran = passes::passes(l, &args).expect("the run ends");
+        let at: u64 = ran.iter().filter(|(b, _)| b == block).map(|(_, n)| n).sum();
+        eprintln!("{name} {block}: {args:x?} passes it {at}");
+        assert_eq!(at, counts[k].1 as u64, "{name} {block} on {args:x?}");
+    });
+}
 
 /// `ops_loops` read from its IR with no `llvm.assume` call (the
 /// remainder preheaders assume `%xtraiter58 != 0` and `%xtraiter != 0`).
@@ -176,30 +235,7 @@ fn every_stated_count_proves_and_each_near_miss_is_a_real_run() {
                 assert_eq!(v.outcome, Outcome::Proved, "{:?}, no assume", counts[k]);
             }
         });
-        recant_smt::cert_par::each(tight, |block| {
-            let k = counts.iter().position(|(b, _)| b == block).expect("stated");
-            let mut c = near_miss(f, l, &counts, k, name).expect("built");
-            if name == "kernels::ops_loops" {
-                c = below(c, 2, 1 << 10);
-            }
-            let v = cert::prove(&z3, &c).expect("ran");
-            eprintln!("{name} {block} one less: rlimit {}", v.rlimit);
-            let Outcome::Refuted(model) = &v.outcome else {
-                panic!("{name} {block}: {:?}", v.outcome);
-            };
-            // the inputs, in parameter order (the summaries' come after)
-            let args: Vec<u32> = model[..f.params.len()]
-                .iter()
-                .map(|(_, x)| match x {
-                    Val::Bv(w) => u32::try_from(*w).expect("a word"),
-                    Val::Bool(_) => panic!("a word"),
-                })
-                .collect();
-            let ran = passes::passes(l, &args).expect("the run ends");
-            let at: u64 = ran.iter().filter(|(b, _)| b == block).map(|(_, n)| n).sum();
-            eprintln!("{name} {block}: {args:x?} passes it {at}");
-            assert_eq!(at, counts[k].1 as u64, "{name} {block} on {args:x?}");
-        });
+        check_tight(&z3, name, f, l, &counts, tight);
         if name == "suite::arith::gcd" {
             let zero_k = counts.iter().position(|(b, _)| b == "bb11~32").expect("32");
             assert_eq!(counts[zero_k].1, 0);
@@ -210,6 +246,77 @@ fn every_stated_count_proves_and_each_near_miss_is_a_real_run() {
             assert!(matches!(v.outcome, Outcome::Refuted(_)), "{:?}", v.outcome);
         }
     });
+    let rv32 = counted_in(&rv32_texts());
+    let rv32_items: Vec<_> = RV32_TIGHT
+        .iter()
+        .map(|(want, tight)| {
+            let entry = rv32
+                .iter()
+                .find(|(n, ..)| n == want)
+                .unwrap_or_else(|| panic!("missing rv32im {want}"));
+            (entry, *tight)
+        })
+        .collect();
+    recant_smt::cert_par::each(&rv32_items, |((name, f, l), tight)| {
+        let counts = stated(l).expect("one count per block");
+        each_copy_has_its_blocks_count(l, &counts);
+        assert!(several(l).is_empty(), "{name}");
+        for k in 0..counts.len() {
+            let (v, _) = prove(&z3, f, l, &counts, k, &format!("rv32 {name}")).expect("ran");
+            eprintln!(
+                "rv32 {name} {:?}: {:?}, rlimit {}",
+                counts[k], v.outcome, v.rlimit
+            );
+            assert_eq!(v.outcome, Outcome::Proved, "rv32 {name} {:?}", counts[k]);
+        }
+        check_tight(&z3, &format!("rv32 {name}"), f, l, &counts, tight);
+    });
+}
+
+/// Tier 1 (no Z3): all six RV32IM counted functions from `KERNELS32` and
+/// `OTHERS32` state their expected counts, single copies, and `ops_loops`
+/// carries no `@llvm.assume` calls on RV32IM.
+#[test]
+fn rv32im_counted_blocks_state_their_expected_counts() {
+    let all = counted_in(&rv32_texts());
+    let names: Vec<&str> = all.iter().map(|(n, ..)| n.as_str()).collect();
+    let want = [
+        "kernels::ops_loops",
+        "kernels::chacha20::block_words",
+        "kernels::chacha20::block",
+        "kernels::chacha20::rounds",
+        "suite::arith::gcd",
+        "suite::checksum::crc32c_word",
+    ];
+    assert_eq!(names, want, "rv32im counted functions");
+    let assumes = body(KERNELS32, "kernels::ops_loops")
+        .1
+        .iter()
+        .filter(|ln| ln.contains("@llvm.assume("))
+        .count();
+    assert_eq!(assumes, 0, "rv32im ops_loops assumes");
+    for (name, _, l) in &all {
+        let counts = stated(l).expect("one count per block");
+        each_copy_has_its_blocks_count(l, &counts);
+        assert!(several(l).is_empty(), "{name}");
+        match name.as_str() {
+            "kernels::ops_loops" => assert_eq!(counts, [("bb22".to_string(), 7)]),
+            "kernels::chacha20::block_words" => assert_eq!(counts, [("inl.0.bb5".to_string(), 10)]),
+            "kernels::chacha20::block" => {
+                assert_eq!(counts, [("inl.1.inl.0.bb5".to_string(), 10)]);
+            }
+            "kernels::chacha20::rounds" => assert_eq!(counts, [("bb5".to_string(), 10)]),
+            "suite::checksum::crc32c_word" => assert_eq!(counts, [("bb5".to_string(), 32)]),
+            "suite::arith::gcd" => {
+                assert_eq!((l.trips.len(), counts.len()), (35, 35));
+                assert_eq!(
+                    l.whole.as_ref().map(|w| (w.n, w.steps.len())),
+                    Some((95, 34))
+                );
+            }
+            other => panic!("unexpected rv32im function {other}"),
+        }
+    }
 }
 
 /// With Z3: each fact of two words that `l`'s counts rest on (#463)

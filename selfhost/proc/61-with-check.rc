@@ -72,11 +72,11 @@ procedure wexpr1
     jwl ^= na[rnode];
     call wpushl
   fi jwk == N_NAME;
-  if jwk == N_UN || jwk == N_BIN then
+  if jwk == N_UN || jwk == N_BIN || jwk == N_CAST then
     rwe ^= na[rnode];
     rwq ^= rph;
     call rpush
-  fi jwk == N_UN || jwk == N_BIN;
+  fi jwk == N_UN || jwk == N_BIN || jwk == N_CAST;
   if jwk == N_BIN then
     rwe ^= nb[rnode];
     rwq ^= rph;

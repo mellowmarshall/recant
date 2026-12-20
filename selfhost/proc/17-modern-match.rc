@@ -404,30 +404,36 @@ procedure wmatch
   burn wha;
   call mnext;
   mms[wmi] ^= mi;
-  wha ^= mk == C_NAME;
-  if wha then
-    call mnext;
-    from whb == 0 do
-      skip
-    loop
-      whb += 1;
+  call emx_classify;
+  if emx_mode == 3 then
+    call emx_open
+  else
+    wha ^= mk == C_NAME;
+    if wha then
       call mnext;
-      whc ^= mk == C_NAME;
-      if whc then
-        call mnext
-      else
-        call mfail
-      fi whc;
-      burn whc
-    until mk != T_DOT;
-    wma_f ^= whb == 0 && mk == T_LB;
-    if wma_f then
-      call sm_ar_open
-    fi wma_f;
-    burn wma_f;
-    burn whb
-  fi wha;
-  burn wha;
+      from whb == 0 do
+        skip
+      loop
+        whb += 1;
+        call mnext;
+        whc ^= mk == C_NAME;
+        if whc then
+          call mnext
+        else
+          call mfail
+        fi whc;
+        burn whc
+      until mk != T_DOT;
+      wma_f ^= whb == 0 && mk == T_LB;
+      if wma_f then
+        call sm_ar_open
+      fi wma_f;
+      burn wma_f;
+      burn whb
+    fi wha;
+    burn wha
+  fi emx_mode == 3;
+  burn emx_mode;
   wha ^= mms[wmi];
   mml[wmi] ^= mi - wha;
   burn wha;

@@ -147,6 +147,7 @@ impl<'a> Check<'a> {
                             zero_in: Vec::new(),
                             zero_out: Vec::new(),
                             below: None,
+                            below_expr: None,
                             out_cache: Cache::default(),
                         },
                     );

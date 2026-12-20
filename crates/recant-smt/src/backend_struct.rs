@@ -152,6 +152,8 @@ pub struct Span {
     /// An unmasked access's `i` and `2^k` (#793; [`range`]): the
     /// simulation certificates claim `i`'s word is below `2^k` there.
     pub below: Option<(usize, u32, u32)>,
+    #[doc = "An expression-bounded access's normalized `(e, limit)` (`#507`): claimed below `limit` at span start."]
+    pub below_expr: Option<(recant_mir::ir::Expr, u32)>,
 }
 
 /// Where a statement's code may stop, in a module with memory or park
@@ -527,6 +529,7 @@ impl<'a> Check<'a> {
                     zero_in: zero_in.to_vec(),
                     zero_out,
                     below: None,
+                    below_expr: None,
                 },
             );
         }

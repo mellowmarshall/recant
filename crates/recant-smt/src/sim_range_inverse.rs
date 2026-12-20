@@ -1,4 +1,4 @@
-use super::fact;
+use super::{expr_fact, fact};
 use crate::backend_cert::BackendError;
 use crate::rmir_word::{Words, truth, update};
 use crate::sim_relation::Code;
@@ -29,18 +29,19 @@ pub(crate) fn claims(
 ) -> Result<(), BackendError> {
     let (facts, sites) = compiled.ranged(code.target);
     let msize = compiled.layout.msize();
+    let has_offset = facts
+        .iter()
+        .flatten()
+        .any(|f| matches!(f, Fact::OffsetBelow(..)));
+    let has_expr = !compiled.ranged_expr(code.target).is_empty();
     if sites.is_empty()
         || !compiled.bits.is_empty()
-        || (!facts
-            .iter()
-            .flatten()
-            .any(|f| matches!(f, Fact::OffsetBelow(..)))
-            && literal::protects(&code.proc, sites, msize))
+        || (!has_offset && !has_expr && literal::protects(&code.proc, sites, msize))
     {
         return Ok(());
     }
     let inverse = recant_mir::invert::proc(&code.proc);
-    let (inv_facts, _) = ranges::asserted(&inverse, msize);
+    let ((inv_facts, _), inv_expr_facts) = ranges::asserted_full(&inverse, msize);
     let flags = HashMap::new();
     for (k, b) in inverse.blocks.iter().enumerate() {
         let fwd = inverse.blocks.len() - 1 - k;
@@ -52,10 +53,15 @@ pub(crate) fn claims(
         let mut env: HashMap<_, _> = b.head.values().iter().map(|v| (v, free(s, v))).collect();
         let entry: Vec<_> = b.head.values().iter().map(|v| env[&v].clone()).collect();
         let block_facts = |j: usize, ws: &[String]| {
-            and(&inv_facts[j]
-                .iter()
-                .filter_map(|f| fact(f, ws))
-                .collect::<Vec<_>>())
+            let mut fs: Vec<String> = inv_facts[j].iter().filter_map(|f| fact(f, ws)).collect();
+            fs.extend(
+                inv_expr_facts
+                    .get(j)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|ef| expr_fact(ef, ws)),
+            );
+            and(&fs)
         };
         let pre = block_facts(k, &entry);
         if matches!(b.head, Link::Ends(_)) {
@@ -115,7 +121,7 @@ pub(crate) fn claims(
                     "missing inverse label {label:?}"
                 )));
             };
-            if inv_facts[j].is_empty() {
+            if inv_facts[j].is_empty() && inv_expr_facts.get(j).is_none_or(Vec::is_empty) {
                 continue;
             }
             let h = &inverse.blocks[j].head;

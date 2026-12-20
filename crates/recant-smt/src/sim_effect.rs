@@ -349,7 +349,8 @@ pub(crate) fn effect_owned(
             && (!need.is_empty()
                 || !back_leaves.is_empty()
                 || !sp.zero_in.is_empty()
-                || sp.below.is_some()));
+                || sp.below.is_some()
+                || sp.below_expr.is_some()));
     let orig = keep_orig.then(|| m.clone());
     fixes.apply(&mut m);
     m.pc = match dir {

@@ -213,6 +213,7 @@ mod tests {
             zero_in: Vec::new(),
             zero_out: Vec::new(),
             below: None,
+            below_expr: None,
         };
         let back = [Back::Park(3, vec![1], Vec::new())];
         let ok = "g".to_string();

@@ -38,7 +38,11 @@
 //!   asserted access of `main` is, against its own code's facts.
 
 use super::Check;
-use recant_backend::ranges::{Called, Fact, masked};
+use recant_backend::ranges::{
+    Called, ExprFact, Fact,
+    expr::{candidates, fits, has_val, normalize},
+    masked,
+};
 use recant_backend::{At, Compiled, Step, Target};
 use recant_mir::ir::{BinOp, Expr, Instr, Link, MemOp, Module, Proc, Value};
 
@@ -56,10 +60,13 @@ pub(super) fn verify(m: &Module, p: &Compiled) -> Result<(), String> {
         return Err(format!("unmasked {:?}: not sorted, unique", p.unmasked));
     }
     if p.unmasked.is_empty() {
-        return match p.facts.iter().all(Vec::is_empty) {
+        return match p.facts.iter().all(Vec::is_empty) && p.expr_facts.is_empty() {
             true => Ok(()),
             false => Err("range facts without an unmasked access".into()),
         };
+    }
+    if !p.bits.is_empty() && !p.expr_facts.is_empty() {
+        return Err("expression range facts under a partial mask".into());
     }
     let msize = p.layout.msize();
     for &(b, s) in &p.unmasked {
@@ -67,9 +74,11 @@ pub(super) fn verify(m: &Module, p: &Compiled) -> Result<(), String> {
         let Some(Instr::Mem { op, addr, .. }) = i else {
             return Err(format!("unmasked ({b}, {s}): not an access of main"));
         };
-        // an asserted access needs no contract (its facts are claimed),
-        // and is listed only with no partial mask
-        if p.bits.is_empty() && masked(addr).is_none() && linear(addr).is_some() {
+        if p.bits.is_empty()
+            && masked(addr).is_none()
+            && (linear(addr).is_some()
+                || (!p.expr_facts.is_empty() && !candidates(addr).is_empty()))
+        {
             continue;
         }
         if p.zero.is_empty() && p.bits.is_empty() {
@@ -83,7 +92,31 @@ pub(super) fn verify(m: &Module, p: &Compiled) -> Result<(), String> {
             _ => return Err(format!("unmasked ({b}, {s}): no mask below msize")),
         }
     }
-    facts(&m.main, &p.facts, n)
+    facts(&m.main, &p.facts, n)?;
+    expr_facts(&m.main, &p.expr_facts, n)
+}
+
+fn expr_facts(code: &Proc, ef: &[Vec<ExprFact>], n: usize) -> Result<(), String> {
+    if ef.is_empty() {
+        return Ok(());
+    }
+    if ef.len() != code.blocks.len() {
+        return Err(format!(
+            "{} expression fact lists for {} blocks",
+            ef.len(),
+            code.blocks.len()
+        ));
+    }
+    for (e, limit) in ef.iter().flatten() {
+        let mut ok = *limit > 0 && !e.can_assert() && has_val(e);
+        e.each_value(&mut |v| ok &= (v.0 as usize) < n);
+        if !ok {
+            return Err(format!(
+                "expression range fact ({e:?}, {limit}): malformed for {n} variables"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Verify `facts` as code `code`'s (module doc, The lists): one list per
@@ -152,7 +185,9 @@ fn verify_one(code: &Proc, c: &Called, n: usize) -> Result<(), String> {
         let Some(Instr::Mem { addr, .. }) = i else {
             return Err(format!("unmasked ({b}, {s}): not an access"));
         };
-        if masked(addr).is_some() || linear(addr).is_none() {
+        if masked(addr).is_some()
+            || (linear(addr).is_none() && (c.expr_facts.is_empty() || candidates(addr).is_empty()))
+        {
             return Err(format!("unmasked ({b}, {s}): not an asserted address"));
         }
     }
@@ -164,11 +199,17 @@ fn verify_one(code: &Proc, c: &Called, n: usize) -> Result<(), String> {
     {
         return Err(format!("range fact {f:?}: not an asserted one"));
     }
-    facts(code, &c.facts, n)
+    facts(code, &c.facts, n)?;
+    expr_facts(code, &c.expr_facts, n)
+}
+
+pub(super) enum BoundKind {
+    Slot(usize, u32, u32),
+    Expr(Expr, u32),
 }
 
 /// A listed access's bound and the address its code takes.
-pub(super) type Below = ((usize, u32, u32), Expr);
+pub(super) type Below = (BoundKind, Expr);
 
 /// The address `Val(i)` with closed terms (a literal, or one such as
 /// `256 >> 1` that reads no value, #2048) added or subtracted: `(i, b)`.
@@ -211,24 +252,47 @@ impl Check<'_> {
         let at = |v: Value| slots.iter().position(|w| *w == v);
         // a mask is left out only in `main`, under the contract
         if let (Target::Main, Some((v, k))) = (s.target, masked(addr)) {
-            return Some(((at(v)?, 0, k), Expr::Val(v)));
+            return Some((BoundKind::Slot(at(v)?, 0, k), Expr::Val(v)));
         }
-        let (v, b) = linear(addr)?;
-        let x = at(v)?;
-        let msize = u64::from(self.p.layout.msize());
-        let (offset, n) = facts
-            .get(s.block)?
-            .iter()
-            .filter_map(|f| {
-                let (y, delta, n) = match *f {
-                    Fact::Below(y, n) => (y, 0, n),
-                    Fact::OffsetBelow(y, offset, n) => (y, offset, n),
-                    _ => return None,
-                };
-                let base = u64::from(b.wrapping_sub(delta));
-                (x == y && base + u64::from(n) <= msize).then_some((delta, n))
-            })
-            .min()?;
-        Some(((x, offset, n), addr.clone()))
+        let msize = self.p.layout.msize();
+        if let Some((v, b)) = linear(addr)
+            && let Some(x) = at(v)
+            && let Some((offset, n)) = facts
+                .get(s.block)
+                .into_iter()
+                .flatten()
+                .filter_map(|f| {
+                    let (y, delta, n) = match *f {
+                        Fact::Below(y, n) => (y, 0, n),
+                        Fact::OffsetBelow(y, offset, n) => (y, offset, n),
+                        _ => return None,
+                    };
+                    let base = u64::from(b.wrapping_sub(delta));
+                    (x == y && base + u64::from(n) <= u64::from(msize)).then_some((delta, n))
+                })
+                .min()
+        {
+            return Some((BoundKind::Slot(x, offset, n), addr.clone()));
+        }
+        if !self.p.bits.is_empty() {
+            return None;
+        }
+        let efs = self.p.ranged_expr(s.target).get(s.block)?;
+        let mut best: Option<(u32, Expr)> = None;
+        for (base, e, doubled) in candidates(addr) {
+            let Some(norm) = normalize(e, slots) else {
+                continue;
+            };
+            for (fe, limit) in efs {
+                if *fe == norm && fits(base, *limit, doubled, msize) {
+                    match &best {
+                        None => best = Some((*limit, norm.clone())),
+                        Some((prev, _)) if *limit < *prev => best = Some((*limit, norm.clone())),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        best.map(|(n, e)| (BoundKind::Expr(e, n), addr.clone()))
     }
 }

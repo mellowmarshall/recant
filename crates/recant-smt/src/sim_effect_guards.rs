@@ -70,6 +70,7 @@ fn outcomes(m: &Mach, effect_: Effect, dir: Dir, at: (u32, bool)) -> Option<Vec<
         zero_in: Vec::new(),
         zero_out: Vec::new(),
         below: None,
+        below_expr: None,
     };
     let homes = [Home::Reg(Reg::from_bits(1))];
     let (reg_mask, word_vars) = crate::sim_relation::index_homes(&homes);

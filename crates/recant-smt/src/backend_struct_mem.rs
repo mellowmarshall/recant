@@ -218,7 +218,11 @@ impl Check<'_> {
             (Some(_), Touch::Access(_, a, _)) => Some(a.clone()),
             _ => None,
         };
-        let below = below.map(|b| b.0);
+        let (below, below_expr) = match below.map(|b| b.0) {
+            Some(super::range::BoundKind::Slot(i, o, k)) => (Some((i, o, k)), None),
+            Some(super::range::BoundKind::Expr(e, k)) => (None, Some((e, k))),
+            None => (None, None),
+        };
         let ran = self.run(s, pc, start);
         self.below = None;
         let (end, got) = ran?;
@@ -254,6 +258,7 @@ impl Check<'_> {
                 zero_in: zero_in.to_vec(),
                 zero_out: Vec::new(),
                 below,
+                below_expr,
             },
         );
         *cache = out_cache;

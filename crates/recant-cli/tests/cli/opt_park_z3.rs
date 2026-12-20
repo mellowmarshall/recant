@@ -118,4 +118,5 @@ fn with_the_solver_parked_programs_prove_cold_both_ways_and_mutants_are_refuted(
         }
     }
     crate::opt_park_cli_z3::verify_with_solver();
+    crate::rewrite_frame::verify_with_solver();
 }

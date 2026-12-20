@@ -9,7 +9,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         &[
             (Emu, 270_000_000),
             (Interp, 25_000_000),
-            (Query, 21_000_000),
+            (Query, 3_700_000),
             (Egraph, 110_000),
             (Parse, 810_000),
             (Compile, 240_000_000),
@@ -21,7 +21,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         &[
             (Emu, 210_000_000),
             (Interp, 21_000_000),
-            (Query, 20_000_000),
+            (Query, 3_700_000),
             (Egraph, 110_000),
             (Parse, 960_000),
             (Compile, 230_000_000),
@@ -33,7 +33,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         &[
             (Emu, 63_000_000),
             (Interp, 5_900_000),
-            (Query, 47_000_000),
+            (Query, 8_500_000),
             (Egraph, 52_000),
             (Parse, 73_000),
             (Compile, 21_000_000),
@@ -96,7 +96,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         &[
             (Emu, 87_000_000),
             (Interp, 12_000_000),
-            (Query, 5_300_000),
+            (Query, 2_400_000),
             (Egraph, 1_600),
             (Parse, 930_000),
             (Compile, 700_000),
@@ -108,7 +108,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         &[
             (Emu, 300_000_000),
             (Interp, 28_000_000),
-            (Query, 9_700_000),
+            (Query, 1_900_000),
             (Egraph, 570_000),
             (Parse, 630_000),
             (Compile, 130_000_000),
@@ -132,7 +132,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         &[
             (Emu, 650_000_000),
             (Interp, 290_000_000),
-            (Query, 180_000_000),
+            (Query, 19_000_000),
             (Egraph, 58_000),
             (Parse, 610_000),
             (Compile, 12_000_000),
@@ -144,7 +144,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         &[
             (Emu, 240_000_000),
             (Interp, 23_000_000),
-            (Query, 35_000_000),
+            (Query, 8_500_000),
             (Egraph, 8_400),
             (Parse, 580_000),
             (Compile, 3_300_000),
@@ -166,7 +166,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         &[
             (Emu, 590_000_000),
             (Interp, 53_000_000),
-            (Query, 39_000_000),
+            (Query, 8_900_000),
             (Egraph, 13_000),
             (Parse, 410_000),
             (Compile, 3_400_000),
@@ -188,7 +188,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         &[
             (Emu, 84_000_000),
             (Interp, 9_700_000),
-            (Query, 2_800_000),
+            (Query, 1_600_000),
             (Egraph, 1_100_000),
             (Parse, 97_000),
             (Compile, 490_000),
@@ -210,7 +210,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         &[
             (Emu, 220_000_000),
             (Interp, 24_000_000),
-            (Query, 6_200_000),
+            (Query, 2_400_000),
             (Egraph, 2_600),
             (Parse, 130_000),
             (Compile, 730_000),
@@ -232,7 +232,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         &[
             (Emu, 48_000_000),
             (Interp, 5_300_000),
-            (Query, 7_700_000),
+            (Query, 2_200_000),
             (Egraph, 2_100),
             (Parse, 100_000),
             (Compile, 700_000),
@@ -312,7 +312,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         &[
             (Emu, 140_000_000),
             (Interp, 12_000_000),
-            (Query, 26_000_000),
+            (Query, 1_300_000),
             (Egraph, 4_000),
             (Parse, 2_400_000),
             (Compile, 4_900_000),
@@ -355,7 +355,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         &[
             (Emu, 120_000_000),
             (Interp, 7_300_000),
-            (Query, 9_200_000),
+            (Query, 4_900_000),
             (Egraph, 46_000),
             (Parse, 1_100_000),
             (Compile, 3_100_000),

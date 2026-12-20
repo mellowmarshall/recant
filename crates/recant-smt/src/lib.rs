@@ -227,6 +227,7 @@ pub mod rule_cert;
 pub mod sha256;
 mod sim_back;
 pub mod sim_backend;
+pub mod sim_backend_blocks;
 mod sim_call;
 mod sim_effect;
 mod sim_effect_stops;

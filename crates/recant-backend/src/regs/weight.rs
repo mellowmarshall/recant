@@ -25,8 +25,14 @@
 //!   cycles (recursion) receive an extra `LOOP_BASE` multiplier.
 //! - Each statement charges `w` once per distinct variable it touches
 //!   (matching `crate::spill::assign`, which moves a spilled variable into and
-//!   out of the pool once per statement); each `Link::Fork` condition charges
-//!   `2 * w` (computed at the branch and uncomputed at the landing).
+//!   out of the pool once per statement), except zero-cost identity updates
+//!   (`^= 0`, `+= 0`, `-= 0`, and `rotl`/`rotr` by a multiple of 32), which
+//!   emit zero ops and zero spill moves except for one `XORI x, 0` park check
+//!   on a resident target in a `Layout::stops()` layout (still zero spill
+//!   moves; `recount_spill` re-emits unchanged blocks holding such updates
+//!   when a flipped variable changes residency under `stops`), and are skipped
+//!   while preserving SSA value-to-var tracking; each `Link::Fork` condition
+//!   charges `2 * w` (computed at the branch and uncomputed at the landing).
 //! - Variables targeted by `park`/`wake` (`FlagOp::Park` | `FlagOp::Wake`)
 //!   are prioritized ahead of non-parked variables, because PISA-T park flags
 //!   only exist on registers.
@@ -37,8 +43,64 @@ use super::pressure::{self, Piece};
 use super::weight_graph::{self, MAX_WEIGHT, proc_weights, reachable};
 use crate::flow::mem::expr_range;
 use recant_mir::ids::IdMap;
-use recant_mir::ir::{Block, Expr, FlagOp, Instr, Link, Module, Value, Values};
+use recant_mir::ir::{Block, Expr, FlagOp, Instr, Link, Module, UpdateOp, Value, Values};
 use std::cmp::Reverse;
+
+fn is_zero_cost_update(instr: &Instr) -> bool {
+    let Instr::Update {
+        op,
+        e: Expr::Lit(k),
+        ..
+    } = instr
+    else {
+        return false;
+    };
+    match op {
+        UpdateOp::Add | UpdateOp::Sub | UpdateOp::Xor => *k == 0,
+        UpdateOp::Rotl | UpdateOp::Rotr => k & 31 == 0,
+    }
+}
+
+pub(crate) fn block_has_zero_cost_var(blk: &Block, flipped: &[usize]) -> bool {
+    if flipped.is_empty() || !blk.body.iter().any(is_zero_cost_update) {
+        return false;
+    }
+    let mut val_to_var: IdMap<Value, usize> = IdMap::default();
+    fill_values(blk.head.values(), &mut val_to_var);
+    for (j, instr) in blk.body.iter().enumerate() {
+        match instr {
+            Instr::Update { dst, src, .. } => {
+                if let Some(&d) = val_to_var.get(src) {
+                    if is_zero_cost_update(instr) && flipped.binary_search(&d).is_ok() {
+                        return true;
+                    }
+                    val_to_var.insert(*dst, d);
+                }
+            }
+            Instr::Swap { dst, src } => {
+                let a = val_to_var.get(&src.0).copied();
+                let b = val_to_var.get(&src.1).copied();
+                if let Some(a) = a {
+                    val_to_var.insert(dst.0, a);
+                }
+                if let Some(b) = b {
+                    val_to_var.insert(dst.1, b);
+                }
+            }
+            Instr::Mem { dst, src, .. } | Instr::Flag { dst, src, .. } => {
+                if let Some(&d) = val_to_var.get(src) {
+                    val_to_var.insert(*dst, d);
+                }
+            }
+            Instr::Call { results, .. } => {
+                if j + 1 < blk.body.len() {
+                    fill_values(results, &mut val_to_var);
+                }
+            }
+        }
+    }
+    false
+}
 
 fn push_unique(touched: &mut Vec<usize>, idx: usize) {
     if !touched.contains(&idx) {
@@ -137,15 +199,21 @@ pub(super) fn walk_block_with(
             let mut straight = true;
             match instr {
                 Instr::Update { dst, src, e, .. } => {
+                    let skip = is_zero_cost_update(instr);
                     if let Some(d) = lookup(*src, base, &ov, ov_len) {
-                        push_unique(touched, d);
-                        e.each_value(&mut |v| {
-                            if let Some(idx) = lookup(v, base, &ov, ov_len) {
-                                push_unique(touched, idx);
-                            }
-                        });
+                        if !skip {
+                            push_unique(touched, d);
+                            e.each_value(&mut |v| {
+                                if let Some(idx) = lookup(v, base, &ov, ov_len) {
+                                    push_unique(touched, idx);
+                                }
+                            });
+                        }
                         ov[ov_len] = (*dst, d);
                         ov_len += 1;
+                    }
+                    if skip {
+                        continue;
                     }
                 }
                 Instr::Swap { dst, src } => {
@@ -206,10 +274,16 @@ pub(super) fn walk_block_with(
             let mut straight = true;
             match instr {
                 Instr::Update { dst, src, e, .. } => {
+                    let skip = is_zero_cost_update(instr);
                     if let Some(&d) = val_to_var.get(src) {
-                        push_unique(touched, d);
-                        charge_expr(e, val_to_var, touched);
+                        if !skip {
+                            push_unique(touched, d);
+                            charge_expr(e, val_to_var, touched);
+                        }
                         val_to_var.insert(*dst, d);
+                    }
+                    if skip {
+                        continue;
                     }
                 }
                 Instr::Swap { dst, src } => {
@@ -362,3 +436,7 @@ fn score_module(m: &Module) -> (Vec<u64>, Vec<bool>) {
 pub fn weights(m: &Module) -> Vec<u64> {
     score_module(m).0
 }
+
+#[cfg(test)]
+#[path = "weight_tests.rs"]
+mod tests;

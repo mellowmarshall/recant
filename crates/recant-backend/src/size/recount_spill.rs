@@ -117,7 +117,9 @@ fn affected_by_flipped(
         return out;
     }
     for (bi, bd) in tm.blocks.iter().enumerate() {
-        if bd.touches_any(flipped) {
+        if bd.touches_any(flipped)
+            || (stops && crate::regs::weight::block_has_zero_cost_var(&blocks[bi], flipped))
+        {
             let b = &blocks[bi];
             out.insert(graph.pos(bi));
             if matches!(b.head, Link::Fork(_)) {

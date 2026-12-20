@@ -11,6 +11,7 @@ use crate::support::{
     BY_PARTS, EXAMPLE_LOOPS, EXAMPLE_PROCEDURES, LIFTED_FUNCTIONS, LIFTED_LOOPS, demangled,
     examples, ir, lifted, prove, prove_cases, solved, targets, z3,
 };
+use crate::target32::target32_ir::KERNELS32;
 use recant_lift_kernels as k;
 use recant_mir::interp::run;
 use recant_mir::ir::Dir;
@@ -186,56 +187,71 @@ fn lift_certificates_on_every_loop_free_lifted_function() {
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn lift_preconditions_exclude_no_valid_input() {
-    let lift_gated = recant_lift::gate(ir::ir_host()).expect("gate");
-    let smt_gated = llvm_ir::gate(ir::ir_host()).expect("gate");
-    let (mut checked, mut guarded) = (0, Vec::new());
-    for sym in llvm_ir::defines(ir::ir_host()) {
-        // a function on arrays is arrays.rs's
-        let Ok(l) = recant_lift::lift_gated(&lift_gated, &sym)
-            .map_err(drop)
-            .and_then(|l| match l.memory {
-                None => Ok(l),
-                Some(_) => Err(()),
-            })
-        else {
-            continue;
-        };
-        let f = llvm_ir::read_gated(&smt_gated, &sym).expect("read");
-        let f = llvm_unroll::by(&f, &l.unrolled).expect("unrolled");
-        let mut s = Script::new();
-        let Ok(r) = llvm_walk::encode(&mut s, &f, "p") else {
-            continue;
-        };
-        let (ranges, rest): (Vec<_>, Vec<_>) = r
-            .pre
-            .iter()
-            .partition(|(n, _)| n.starts_with("pre_range_") || n.contains("panic_"));
-        if ranges.iter().any(|(n, _)| n.contains("panic_")) {
-            guarded.push(demangled(&sym));
+    let cases: [(&str, &str, usize, &[&str]); 2] = [
+        (
+            "x86_64",
+            ir::ir_host(),
+            LIFTED_FUNCTIONS - LIFTED_LOOPS,
+            &["kernels::quant::rounding_divide_by_pot"],
+        ),
+        (
+            "rv32im",
+            KERNELS32,
+            34,
+            &[
+                "kernels::quant::requantize",
+                "kernels::quant::rounding_divide_by_pot",
+                "kernels::quant::multiply_by_quantized_multiplier",
+            ],
+        ),
+    ];
+    for (tag, ir_text, want_checked, want_guarded) in cases {
+        let lift_gated = recant_lift::gate(ir_text).expect("gate");
+        let smt_gated = llvm_ir::gate(ir_text).expect("gate");
+        let (mut checked, mut guarded) = (0, Vec::new());
+        for sym in llvm_ir::defines(ir_text) {
+            let Ok(l) = recant_lift::lift_gated(&lift_gated, &sym)
+                .map_err(drop)
+                .and_then(|l| match l.memory {
+                    None => Ok(l),
+                    Some(_) => Err(()),
+                })
+            else {
+                continue;
+            };
+            let f = llvm_ir::read_gated(&smt_gated, &sym).expect("read");
+            let f = llvm_unroll::by(&f, &l.unrolled).expect("unrolled");
+            let mut s = Script::new();
+            let Ok(r) = llvm_walk::encode(&mut s, &f, "p") else {
+                continue;
+            };
+            let (ranges, rest): (Vec<_>, Vec<_>) = r
+                .pre
+                .iter()
+                .partition(|(n, _)| n.starts_with("pre_range_") || n.contains("panic_"));
+            if ranges.iter().any(|(n, _)| n.contains("panic_")) {
+                guarded.push(demangled(&sym));
+            }
+            for (n, t) in &ranges {
+                s.assert_named(n, t);
+            }
+            s.raw("(check-sat)");
+            let mut rest: Vec<String> = rest.iter().map(|(_, t)| t.clone()).collect();
+            rest.push(not(&r.ret_poison[0]));
+            s.assert(&not(&and(&rest)));
+            s.raw("(check-sat)");
+            let ans = solved(s.text()).expect("z3");
+            let got: Vec<&str> = ans.stdout.split_whitespace().collect();
+            assert_eq!(got, ["sat", "unsat"], "{tag} {}: {rest:?}", demangled(&sym));
+            checked += 1;
         }
-        for (n, t) in &ranges {
-            s.assert_named(n, t);
-        }
-        s.raw("(check-sat)");
-        let mut rest: Vec<String> = rest.iter().map(|(_, t)| t.clone()).collect();
-        rest.push(not(&r.ret_poison[0]));
-        s.assert(&not(&and(&rest)));
-        s.raw("(check-sat)");
-        let ans = solved(s.text()).expect("z3");
-        let got: Vec<&str> = ans.stdout.split_whitespace().collect();
-        assert_eq!(got, ["sat", "unsat"], "{}: {rest:?}", demangled(&sym));
-        checked += 1;
+        println!("precond ({tag}): checked={checked}, guarded={guarded:?}");
+        assert_eq!(checked, want_checked, "{tag} loop-free lifted functions");
+        assert_eq!(
+            guarded, want_guarded,
+            "{tag} the functions with a guarded panic"
+        );
     }
-    assert_eq!(
-        checked,
-        LIFTED_FUNCTIONS - LIFTED_LOOPS,
-        "loop-free lifted functions"
-    );
-    assert_eq!(
-        guarded,
-        ["kernels::quant::rounding_divide_by_pot"],
-        "the functions with a guarded panic"
-    );
 }
 
 /// The word of a counterexample value.
@@ -253,29 +269,41 @@ pub fn word(cex: &[(String, Val)], i: usize) -> u32 {
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn a_wrong_lift_claim_is_refuted_with_a_real_counterexample() {
-    let all = lifted();
-    let find = |p: &str| all.iter().find(|(s, _)| demangled(s) == p).expect(p);
-    let ((qa, _), (_, lb)) = (find("kernels::qr_a"), find("kernels::qr_b"));
-    let f = llvm_ir::read(ir::ir_host(), qa).expect("read");
-    let c = lb.checked().expect("checked");
-    let wrong =
-        recant_smt::cert_lift::lift(&f, &c, &recant_smt::cert_lift::Io::of(lb), "qr_a as qr_b")
-            .expect("built");
-    let Outcome::Refuted(cex) = cert::prove(&z3(), &wrong).expect("decided").outcome else {
-        panic!("the wrong claim is not refuted");
-    };
-    let a: Vec<u32> = (0..4).map(|i| word(&cex, i)).collect();
-    let end = run(&c, Dir::Forward, recant_lift::FUEL, 0, &lb.store(&a)).expect("runs");
-    let (na, nb) = (
-        k::qr_a(a[0], a[1], a[2], a[3]),
-        k::qr_b(a[0], a[1], a[2], a[3]),
-    );
-    println!(
-        "refuted: qr_a as qr_b at {a:x?}: lifted qr_b gives {:x}, native qr_a {na:x}",
-        end[lb.out()]
-    );
-    assert_eq!(end[lb.out()], nb);
-    assert_ne!(nb, na);
+    let z3 = z3();
+    for (tag, ir_text) in [("x86_64", ir::ir_host()), ("rv32im", KERNELS32)] {
+        let find = |p: &str| {
+            llvm_ir::defines(ir_text)
+                .into_iter()
+                .find(|s| demangled(s) == p)
+                .unwrap_or_else(|| panic!("{tag}: missing {p}"))
+        };
+        let (qa, qb) = (find("kernels::qr_a"), find("kernels::qr_b"));
+        let f = llvm_ir::read(ir_text, &qa).expect("read");
+        let lb = recant_lift::lift(ir_text, &qb).expect("lift");
+        let c = lb.checked().expect("checked");
+        let wrong = recant_smt::cert_lift::lift(
+            &f,
+            &c,
+            &recant_smt::cert_lift::Io::of(&lb),
+            &format!("qr_a as qr_b ({tag})"),
+        )
+        .expect("built");
+        let Outcome::Refuted(cex) = cert::prove(&z3, &wrong).expect("decided").outcome else {
+            panic!("{tag}: the wrong claim is not refuted");
+        };
+        let a: Vec<u32> = (0..4).map(|i| word(&cex, i)).collect();
+        let end = run(&c, Dir::Forward, recant_lift::FUEL, 0, &lb.store(&a)).expect("runs");
+        let (na, nb) = (
+            k::qr_a(a[0], a[1], a[2], a[3]),
+            k::qr_b(a[0], a[1], a[2], a[3]),
+        );
+        println!(
+            "refuted ({tag}): qr_a as qr_b at {a:x?}: lifted qr_b gives {:x}, native qr_a {na:x}",
+            end[lb.out()]
+        );
+        assert_eq!(end[lb.out()], nb, "{tag}");
+        assert_ne!(nb, na, "{tag}");
+    }
 }
 
 /// A wrong invert claim on real code: the ChaCha quarter round run twice

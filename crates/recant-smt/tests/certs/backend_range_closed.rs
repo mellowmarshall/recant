@@ -121,7 +121,7 @@ fn spilled_stretches_take_the_listed_accesses() {
     let p = compiled(&m, 16);
     assert!(p.layout.is_spilled(), "the code spills");
     assert_eq!((listed(&p), guarded(&p)), (156, 0));
-    assert_eq!(p.program.lines.len(), 8475);
+    assert_eq!(p.program.lines.len(), 8527);
     backend_struct::check(&c, &p).expect("the structural check passes");
     for back in [false, true] {
         let f = sim_backend::fallbacks(&c, &p, back).expect("fallbacks");

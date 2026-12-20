@@ -60,7 +60,7 @@
 mod pressure;
 pub(crate) mod spill_cache;
 mod spill_shape;
-mod weight;
+pub(crate) mod weight;
 mod weight_graph;
 pub(crate) use spill_cache::SpillModel;
 pub(crate) use weight_graph::single_trip;

@@ -30,9 +30,11 @@
 
 pub mod assertion;
 mod counted;
+pub mod expr;
 mod path;
 
-pub use assertion::{Called, asserted, indexed};
+pub use assertion::{Called, asserted, asserted_full, indexed};
+pub use expr::ExprFact;
 
 use crate::zeros::{begin, edges, step_slots, written};
 use crate::{Compiled, Error};
@@ -261,18 +263,31 @@ pub fn facts(
     zeros: &[Vec<usize>],
     msize: u32,
 ) -> (Vec<Vec<Fact>>, Vec<(usize, usize)>) {
+    facts_full(main, bits, zeros, msize).0
+}
+
+/// [`facts`] with `main`'s normalized expression bounds side table (empty
+/// when unused).
+pub fn facts_full(
+    main: &Proc,
+    bits: &[(usize, u32)],
+    zeros: &[Vec<usize>],
+    msize: u32,
+) -> (Ranged, Vec<Vec<ExprFact>>) {
     let mut facts = vec![Vec::new(); main.blocks.len()];
     let mut unmasked = Vec::new();
+    let mut expr_facts = Vec::new();
     if bits.is_empty() {
-        let (fs, at) = asserted(main, msize);
+        let ((fs, at), ef) = asserted_full(main, msize);
         facts = fs;
         unmasked = at;
+        expr_facts = ef;
     }
     if !bits.is_empty() && !zeros.is_empty() {
         masked_loops(main, (bits, zeros, msize), &mut facts, &mut unmasked);
     }
     if unmasked.is_empty() {
-        return (Vec::new(), unmasked);
+        return ((Vec::new(), unmasked), Vec::new());
     }
     for f in &mut facts {
         f.sort_unstable();
@@ -280,7 +295,7 @@ pub fn facts(
     }
     unmasked.sort_unstable();
     unmasked.dedup();
-    (facts, unmasked)
+    ((facts, unmasked), expr_facts)
 }
 
 /// A contract's partial masks, `main`'s zero sets and `msize`.
@@ -352,5 +367,17 @@ pub fn forged(
     forged: Ranged,
     called: Vec<Called>,
 ) -> Result<Compiled, Error> {
-    crate::compile_ranged(c, msize, zero, Some((forged, called)))
+    crate::compile_ranged(c, msize, zero, Some((forged, Vec::new(), called)))
+}
+
+#[doc = "`forged` with an explicit expression-bounds side table for `main`."]
+pub fn forged_expr(
+    c: &Checked,
+    msize: u32,
+    zero: &[u32],
+    forged: Ranged,
+    expr_facts: Vec<Vec<ExprFact>>,
+    called: Vec<Called>,
+) -> Result<Compiled, Error> {
+    crate::compile_ranged(c, msize, zero, Some((forged, expr_facts, called)))
 }

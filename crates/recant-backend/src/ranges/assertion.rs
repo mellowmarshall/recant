@@ -34,6 +34,7 @@
 //! simulation certificates claim them at each edge of the callee's own
 //! segments, for every call depth.
 
+use super::expr::ExprFact;
 use super::path::{Bound, offset};
 use super::{Fact, Ranged, pos, writes};
 use crate::{Compiled, Target};
@@ -100,12 +101,16 @@ fn gives(p: &Proc, &(a, t, s, h): &Edge) -> impl Iterator<Item = Bound> {
 }
 
 /// The positions statements `range` of block `b` write (`None`: a call).
-fn written_in(p: &Proc, b: usize, range: std::ops::Range<usize>) -> Option<BTreeSet<usize>> {
+pub(super) fn written_in(
+    p: &Proc,
+    b: usize,
+    range: std::ops::Range<usize>,
+) -> Option<BTreeSet<usize>> {
     let ws = writes(p, b)?;
     Some(written_from_ws(&p.blocks[b], &ws, range))
 }
 
-fn written_from_ws(
+pub(super) fn written_from_ws(
     block: &recant_mir::ir::Block,
     ws: &[(Vec<usize>, Vec<Value>)],
     range: std::ops::Range<usize>,
@@ -171,11 +176,11 @@ fn unreached(p: &Proc, es: &[Edge], is_dead: &[bool], succs: &[Vec<usize>]) -> V
     gone
 }
 
-struct Adj<'a> {
-    es: &'a [Edge],
-    is_dead: &'a [bool],
-    preds: &'a [Vec<usize>],
-    succs: &'a [Vec<usize>],
+pub(super) struct Adj<'a> {
+    pub(super) es: &'a [Edge],
+    pub(super) is_dead: &'a [bool],
+    pub(super) preds: &'a [Vec<usize>],
+    pub(super) succs: &'a [Vec<usize>],
 }
 
 /// The asserted bounds `(position, n)` of each block of `p`: at its start
@@ -282,6 +287,12 @@ fn least(facts: &BTreeSet<Bound>, x: usize, bias: u32, msize: u32) -> Option<Bou
 /// accesses): the facts by block, and the accesses `(block, statement)`,
 /// sorted.
 pub fn asserted(p: &Proc, msize: u32) -> Ranged {
+    asserted_full(p, msize).0
+}
+
+/// [`asserted`] with the per-block normalized expression bounds side table
+/// (empty when no expression-bounded access is listed).
+pub fn asserted_full(p: &Proc, msize: u32) -> (Ranged, Vec<Vec<ExprFact>>) {
     let n = p.blocks.len();
     if msize == 0
         || !p
@@ -289,7 +300,7 @@ pub fn asserted(p: &Proc, msize: u32) -> Ranged {
             .iter()
             .any(|b| b.body.iter().any(|i| matches!(i, Instr::Mem { .. })))
     {
-        return (vec![Vec::new(); n], Vec::new());
+        return ((vec![Vec::new(); n], Vec::new()), Vec::new());
     }
     let es = labelled(p);
     let is_dead: Vec<bool> = es.iter().map(|e| dead(p, e)).collect();
@@ -368,12 +379,14 @@ pub fn asserted(p: &Proc, msize: u32) -> Ranged {
         facts[k].push(Fact::Dead);
     }
     super::counted::extend(p, msize, &mut facts, &mut at);
+    let expr_facts = super::expr::extend(p, msize, &adj, &gone, &mut facts, &mut at);
     at.sort_unstable();
+    at.dedup();
     for fs in &mut facts {
         fs.sort_unstable();
         fs.dedup();
     }
-    (facts, at)
+    ((facts, at), expr_facts)
 }
 
 /// A called code's asserted accesses (#1063, module doc, Called codes).
@@ -386,6 +399,8 @@ pub struct Called {
     /// Its accesses `(block, statement)` that leave out their bounds
     /// guard, sorted; never empty.
     pub unmasked: Vec<(usize, usize)>,
+    #[doc = "Each block's normalized expression bounds (empty when unused)."]
+    pub expr_facts: Vec<Vec<ExprFact>>,
 }
 
 /// The asserted accesses of each code but `main` in `codes`, in their
@@ -401,12 +416,13 @@ pub(crate) fn called(
     }
     let mut out = Vec::new();
     for (t, code) in codes.iter().filter(|(t, _)| *t != Target::Main) {
-        let (facts, unmasked) = asserted(code, msize);
+        let ((facts, unmasked), expr_facts) = asserted_full(code, msize);
         if !unmasked.is_empty() {
             out.push(Called {
                 target: *t,
                 facts,
                 unmasked,
+                expr_facts,
             });
         }
     }
@@ -428,6 +444,15 @@ impl Compiled {
             (Target::Main, _) => (&self.facts, &self.unmasked),
             (_, Some(c)) => (&c.facts, &c.unmasked),
             (_, None) => (&[], &[]),
+        }
+    }
+
+    #[doc = "Code `t`'s normalized expression bounds by block (empty when unused)."]
+    pub fn ranged_expr(&self, t: Target) -> &[Vec<ExprFact>] {
+        match (t, of(&self.called, t)) {
+            (Target::Main, _) => &self.expr_facts,
+            (_, Some(c)) => &c.expr_facts,
+            (_, None) => &[],
         }
     }
 }

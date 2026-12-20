@@ -51,10 +51,27 @@
 use crate::backend_struct::Span;
 use crate::pisa::Mach;
 use crate::smtlib::{and, app, eq, lit, not};
-use recant_backend::ranges::Fact;
+use recant_backend::ranges::{Called, ExprFact, Fact};
 use recant_backend::regs::Home;
 use recant_backend::{Compiled, Target};
 use recant_mir::ir::{Fork, Link, Proc};
+use std::collections::HashMap;
+use std::fmt;
+
+struct CalledView<'a>(&'a Called);
+
+impl fmt::Debug for CalledView<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut s = f.debug_struct("Called");
+        s.field("target", &self.0.target)
+            .field("facts", &self.0.facts)
+            .field("unmasked", &self.0.unmasked);
+        if !self.0.expr_facts.is_empty() {
+            s.field("expr_facts", &self.0.expr_facts);
+        }
+        s.finish()
+    }
+}
 
 /// Is `p` under a range contract (bits or unmasked accesses, in `main`
 /// or a called code)?
@@ -71,10 +88,12 @@ fn main_under(p: &Compiled) -> bool {
 pub(crate) fn claim_text(p: &Compiled) -> String {
     let called = match p.called.is_empty() {
         true => String::new(),
-        false => format!(
-            " Under the called codes' asserted range facts (#1063): each block of each called code {:?} starts with its range facts (claimed at each edge of the code's own segments; its begin block assumes nothing and claims its own, so no caller's premise), and each of its accesses that leaves out its bounds guard reads at an index below its asserted bound, so below msize, claimed where it runs.",
-            p.called
-        ),
+        false => {
+            let views: Vec<_> = p.called.iter().map(CalledView).collect();
+            format!(
+                " Under the called codes' asserted range facts (#1063): each block of each called code {views:?} starts with its range facts (claimed at each edge of the code's own segments; its begin block assumes nothing and claims its own, so no caller's premise), and each of its accesses that leaves out its bounds guard reads at an index below its asserted bound, so below msize, claimed where it runs."
+            )
+        }
     };
     let mut text = main_text(p) + &called;
     if p.facts
@@ -84,6 +103,9 @@ pub(crate) fn claim_text(p: &Compiled) -> String {
         .any(|f| matches!(f, Fact::OffsetBelow(..)))
     {
         text.push_str(" The offset bounds use 32-bit addition. Independent inverse edge and access claims start at each affected code's end with free words and bound the address before each listed access.");
+    }
+    if !p.expr_facts.is_empty() || p.called.iter().any(|c| !c.expr_facts.is_empty()) {
+        text.push_str(" Expression bounds use 32-bit R-MIR evaluation with 64-bit no-wrap checks at each access. Independent inverse edge and access claims start at each affected code's end with free words and bound the address before each listed access.");
     }
     text
 }
@@ -165,13 +187,46 @@ pub(crate) fn stuck(p: &Proc, k: usize) -> bool {
             .all(|(t, l)| never(tail, t) || into(*l))
 }
 
+pub(super) fn expr_fact((e, k): &ExprFact, ws: &[String]) -> Option<String> {
+    let mut env = HashMap::new();
+    let mut ok = true;
+    e.each_value(&mut |v| match ws.get(v.0 as usize) {
+        Some(w) => {
+            env.insert(v, w.clone());
+        }
+        None => ok = false,
+    });
+    if !ok {
+        return None;
+    }
+    let flags = HashMap::new();
+    let words = crate::rmir_word::Words {
+        proc: "",
+        env: &env,
+        flags: &flags,
+    };
+    let term = words.expr(e).ok()?;
+    Some(app("bvult", &[&term, &lit(32, u64::from(*k))]))
+}
+
 /// Code `t`'s block `k`'s facts of the words `ws`.
 fn facts(p: &Compiled, t: Target, k: usize, ws: &[String]) -> Vec<String> {
-    let fs = p.ranged(t).0.get(k);
-    fs.into_iter()
+    let mut out: Vec<String> = p
+        .ranged(t)
+        .0
+        .get(k)
+        .into_iter()
         .flatten()
         .filter_map(|f| fact(f, ws))
-        .collect()
+        .collect();
+    out.extend(
+        p.ranged_expr(t)
+            .get(k)
+            .into_iter()
+            .flatten()
+            .filter_map(|ef| expr_fact(ef, ws)),
+    );
+    out
 }
 
 /// What a segment of code `t`'s block `k` assumes of its entry words
@@ -220,12 +275,40 @@ pub(crate) fn reach(
 /// The unmasked or asserted access `sp`'s bound of `m` at its start:
 /// `i < 2^k` (`i < n`), in any code.
 pub(crate) fn span_below(m: &Mach, sp: &Span, (homes, first): (&[Home], u32)) -> Option<String> {
-    let (i, offset, k) = sp.below?;
-    let v = match sp.in_cache.place(homes, i, first) {
-        Home::Reg(r) => m.regs[r.index()].clone(),
-        Home::Word(a) => m.word(a),
+    if let Some((i, offset, k)) = sp.below {
+        let v = match sp.in_cache.place(homes, i, first) {
+            Home::Reg(r) => m.regs[r.index()].clone(),
+            Home::Word(a) => m.word(a),
+        };
+        return Some(below(&v.term(), offset, k));
+    }
+    let (e, k) = sp.below_expr.as_ref()?;
+    let mut env = HashMap::new();
+    let mut ok = true;
+    e.each_value(
+        &mut |v| match sp.in_cache.place(homes, v.0 as usize, first) {
+            Home::Reg(r) => match m.regs.get(r.index()) {
+                Some(val) => {
+                    env.insert(v, val.term());
+                }
+                None => ok = false,
+            },
+            Home::Word(a) => {
+                env.insert(v, m.word(a).term());
+            }
+        },
+    );
+    if !ok {
+        return None;
+    }
+    let flags = HashMap::new();
+    let words = crate::rmir_word::Words {
+        proc: "",
+        env: &env,
+        flags: &flags,
     };
-    Some(below(&v.term(), offset, k))
+    let term = words.expr(e).ok()?;
+    Some(app("bvult", &[&term, &lit(32, u64::from(*k))]))
 }
 
 fn below(word: &str, offset: u32, bound: u32) -> String {

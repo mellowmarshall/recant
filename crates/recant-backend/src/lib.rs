@@ -287,6 +287,8 @@ pub struct Compiled {
     /// Each block of `main`'s range facts at its start ([`ranges`]),
     /// claimed by the certificates; empty when `unmasked` is.
     pub facts: Vec<Vec<ranges::Fact>>,
+    #[doc = "Each block of `main`'s normalized expression bounds (empty when unused)."]
+    pub expr_facts: Vec<Vec<ranges::ExprFact>>,
     /// The accesses of `main` that leave out their mask, `(block,
     /// statement)`, sorted ([`ranges`]).
     pub unmasked: Vec<(usize, usize)>,
@@ -409,7 +411,11 @@ pub(crate) fn compile_ranged(
     c: &Checked,
     msize: u32,
     zero: &[u32],
-    forged: Option<(ranges::Ranged, Vec<ranges::Called>)>,
+    forged: Option<(
+        ranges::Ranged,
+        Vec<Vec<ranges::ExprFact>>,
+        Vec<ranges::Called>,
+    )>,
 ) -> Result<Compiled, Error> {
     let m = c.module();
     let n = m.vars.len();
@@ -417,9 +423,9 @@ pub(crate) fn compile_ranged(
     let zero = zeros::normalize(zero, n);
     let zs = zeros::must_zero(&m.main, &zero);
     let codes = reached(m);
-    let (found, called) = forged.unwrap_or_else(|| {
-        let main = ranges::facts(&m.main, &bits, &zs, msize);
-        (main, ranges::assertion::called(&codes, &bits, msize))
+    let (found, expr_facts, called) = forged.unwrap_or_else(|| {
+        let (main, ef) = ranges::facts_full(&m.main, &bits, &zs, msize);
+        (main, ef, ranges::assertion::called(&codes, &bits, msize))
     });
     let unmasked = &found.1;
     let ranged = (&zs[..], &unmasked[..], &called[..]);
@@ -428,6 +434,10 @@ pub(crate) fn compile_ranged(
         let mut cancels = e.0.cancels.clone();
         cancels.sort_unstable();
         let (bits, (facts, unmasked)) = ranges::kept(&bits, &found);
+        let expr_facts = match unmasked.is_empty() {
+            true => Vec::new(),
+            false => expr_facts.clone(),
+        };
         let called = called.clone();
         finish(l, e).map(|c| match l.is_spilled() || !unmasked.is_empty() {
             true => Compiled {
@@ -436,6 +446,7 @@ pub(crate) fn compile_ranged(
                 cancels,
                 bits,
                 facts,
+                expr_facts,
                 unmasked,
                 called,
                 ..c
@@ -640,6 +651,7 @@ fn finish(layout: Layout, (e, long): (emitted::Emitted, long::Long)) -> Result<C
         cancels: Vec::new(),
         bits: Vec::new(),
         facts: Vec::new(),
+        expr_facts: Vec::new(),
         unmasked: Vec::new(),
         called: Vec::new(),
     })

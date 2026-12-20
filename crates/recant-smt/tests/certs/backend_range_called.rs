@@ -69,6 +69,7 @@ fn called_procedures_leave_out_their_asserted_guards() {
         target: FOLD,
         facts,
         unmasked: vec![(7, 0)],
+        expr_facts: Vec::new(),
     };
     assert_eq!(p.called, [want]);
     assert!(p.unmasked.is_empty() && guarded(&p) == 0);

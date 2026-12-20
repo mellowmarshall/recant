@@ -1,6 +1,6 @@
 #![doc = "`recant repl` v16 (#1883): `:horizons [PROC]` static R-MIR audit and local-slot name preservation, through the real binary."]
 
-use crate::repl_v2::{json, repl, repl_skipped};
+use crate::repl_v2::{json, repl};
 
 const DEFS: &str = "struct Pt { x: u32, y: u32 }; p: Pt; x: u32; y: u32; \
     fn helper() { in_exch p.x; burn p.x }; \
@@ -13,12 +13,7 @@ const HORIZONS: &str = "horizons (4):\n  main: out_commit y\n  main: burn x\n  \
 const LIMITS: &str = "limits: engine=mir opt=off fuel=4 budget=0 steps=1000000\n";
 
 fn session(commands: &str) -> String {
-    session_skipped(commands, 0)
-}
-
-#[doc = "[`session`] with `warned` I/O skip warnings of `:opt on` on stderr (`repl_skipped`)."]
-fn session_skipped(commands: &str, warned: usize) -> String {
-    let out = repl_skipped(&[], &format!("{DEFS}{commands}"), warned);
+    let out = repl(&[], &format!("{DEFS}{commands}"));
     out.strip_prefix(DEFS_OUT)
         .unwrap_or_else(|| panic!("the setup output is not at the start of {out}"))
         .to_owned()
@@ -57,10 +52,9 @@ fn repl_v16_horizons_lists_sites_filters_by_proc_and_tracks_drops() {
 fn repl_v16_opt_and_validation_leave_session_state_intact() {
     let status = "items: 7, vars: 4, arrays: 0, runs: 0, undo: 8, redo: 0, marks: 1\n";
     assert_eq!(
-        session_skipped(
+        session(
             ":set x 7; :mark m0; :status; :horizons; :opt on; :horizons; :opt off; \
-             :horizons a b; :horizons ghost; :status; :limits",
-            1
+             :horizons a b; :horizons ghost; :status; :limits"
         ),
         format!(
             "x = 7 (0x00000007)\nmarked m0 (7 items)\n{status}{LIMITS}{HORIZONS}\
@@ -75,13 +69,12 @@ fn repl_v16_opt_and_validation_leave_session_state_intact() {
 #[test]
 fn repl_v16_json_emits_full_horizons_schema() {
     json(
-        &repl_skipped(
+        &repl(
             &["--json"],
             &format!(
                 "{DEFS}:horizons; :horizons helper; :horizons quiet; :opt on; \
                  :horizons main; :horizons a b; :horizons ghost"
             ),
-            2,
         ),
         r#"
 h = [j for j in r if j.get('kind') == 'horizons']

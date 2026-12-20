@@ -356,6 +356,9 @@ impl Sweep<'_> {
     ) -> bool {
         let mut deferred = false;
         for k in 0..place.of(cur).blocks.len() {
+            if pipeline::block_skips(&place.of(cur).blocks[k]) {
+                continue;
+            }
             for at in (0..place.of(cur).blocks[k].body.len()).rev() {
                 let Some(Instr::Update { op, e, .. }) =
                     place.of(cur).blocks[k].body.get(at).cloned()

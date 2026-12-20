@@ -19,7 +19,10 @@
 //! outcome (words, ends, stops). This is sound because a call's outcome is
 //! a function of its words (and, in a module with I/O, of its I/O
 //! position, which is the same in both runs by induction on `k` because
-//! calls stay in order and no rewritten block holds an I/O operation):
+//! calls stay in order and no rewritten block holds an I/O operation; any
+//! module with a flag instruction, I/O included, takes the park path,
+//! where `crate::rmir_state` refuses the six I/O `FlagOp`s with
+//! `EncodeError::Unencoded`, and `recant-opt` skips every I/O block):
 //! the claim holds for every outcome, so for the real one; with call `k`'s
 //! words equal (the claim, by induction on `k`), both blocks' real
 //! outcomes of call `k` are the same. So the certificate holds for loops
@@ -36,11 +39,15 @@
 //! certificate and checked against the interpreter; none of it reads the
 //! pass's linear reading.
 //!
-//! **A module that parks** (`park`, `wake`, `burn` anywhere in it) is read
+//! **A module with flags** (any `Instr::Flag`, I/O included) is read
 //! with its park flags and data memory instead, forward and backward
-//! (`crate::rewrite_cert_park`, #1049). A module with no flag keeps the
-//! reading of words alone above, so its certificates are the same text as
-//! before; a memory instruction in it is still not encoded.
+//! (`crate::rewrite_cert_park`, `park::both`, #1049), where
+//! `crate::rmir_state` refuses the six I/O `FlagOp`s with
+//! `EncodeError::Unencoded`. A module with no flag keeps the reading of
+//! words alone above (the same text only when the frame rule keeps every
+//! head and call slot; dropped pass-through slots omit their declarations
+//! and equalities); any flag or memory instruction in it is still refused
+//! with `EncodeError::Unencoded`.
 
 use crate::cert::{Certificate, Claim, two_checks};
 use crate::rewrite_cert_frame as frame;

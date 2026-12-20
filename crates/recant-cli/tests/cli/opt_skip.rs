@@ -92,3 +92,24 @@ fn opt_that_rewrites_adds_no_warning() {
     assert_eq!((r.code, r.out.as_str()), (Exit::Ok, print(&kept).as_str()));
     assert!(warned(&r.err, false, None), "{r:?}");
 }
+
+#[test]
+fn opt_optimizes_pure_blocks_alongside_io_and_division_without_skip_warning() {
+    let mixed_io = "x y\nprocedure main\n  in_exch x;\n  x ^= 0;\n  if y == 0 then\n    x ^= 0\n  else\n    skip\n  fi;\n  out_commit x\n";
+    let m_io = lowered(mixed_io);
+    let (kept_io, rep_io) = optimize(&m_io);
+    assert_eq!(rep_io.skipped, None);
+    assert_eq!(kept_io.main.blocks[0], m_io.main.blocks[0]);
+    assert_ne!(kept_io.main.blocks, m_io.main.blocks);
+    let f_io = Temp::with("opt-mixed-io.rc", mixed_io);
+    same_run(&f_io, &["--store", "0,0", "--input", "7"], None);
+
+    let mixed_div = "x y\nprocedure main\n  y += x / 3;\n  x ^= 0;\n  if y == 0 then\n    x ^= 0\n  else\n    skip\n  fi\n";
+    let m_div = lowered(mixed_div);
+    let (kept_div, rep_div) = optimize(&m_div);
+    assert_eq!(rep_div.skipped, None);
+    assert_eq!(kept_div.main.blocks[0], m_div.main.blocks[0]);
+    assert_ne!(kept_div.main.blocks, m_div.main.blocks);
+    let f_div = Temp::with("opt-mixed-div.rc", mixed_div);
+    same_run(&f_div, &["--store", "7,0"], None);
+}

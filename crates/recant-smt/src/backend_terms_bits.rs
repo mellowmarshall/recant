@@ -28,6 +28,11 @@ pub(crate) fn term_bounds(t: &T) -> (u32, u32, u32) {
         T::Const(k) => (*k, *k, *k),
         T::Atom(_) => (0, u32::MAX, u32::MAX),
         T::Not(_) => (0, 1, 1),
+        T::Mux(_, t, e) => {
+            let (lt, ht, bt) = term_bounds(t);
+            let (le, he, be) = term_bounds(e);
+            (lt.min(le), ht.max(he), bt | be)
+        }
         T::Shift(_, _, 32..) => (0, 0, 0),
         T::Shift(false, a, k) => {
             let (lo, hi, ba) = term_bounds(a);

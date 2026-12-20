@@ -46,6 +46,7 @@ mod backend_range;
 mod backend_range_called;
 mod backend_range_closed;
 mod backend_range_expr;
+mod backend_shift;
 mod backend_split;
 mod backend_wide_stop;
 mod backend_zero;

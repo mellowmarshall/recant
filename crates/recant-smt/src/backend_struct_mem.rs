@@ -60,18 +60,21 @@ impl Check<'_> {
         let d = n[0];
         let access = |op: MemOp, st: &mut State| {
             let before = st.regs[d].clone();
+            let addr = crate::backend_terms_shift::normalize_if_mux(&st.regs[n[1]]).into_owned();
             st.regs[d] = match op {
                 MemOp::Xor => xor(&before, &T::Atom(WORD)),
                 MemOp::Exch => T::Atom(WORD),
             };
-            Touch::Access(op, st.regs[n[1]].clone(), before)
+            Touch::Access(op, addr, before)
         };
         let touch = match r.meaning {
             Meaning::Mxor | Meaning::Exch => {
-                let unmasked = self.below.as_ref() == Some(&st.regs[n[1]]);
-                if !unmasked && crate::backend_terms::term_max(&st.regs[n[1]]) >= msize {
+                let addr = crate::backend_terms_shift::normalize_if_mux(&st.regs[n[1]]);
+                let unmasked = self.below.as_ref() == Some(addr.as_ref());
+                if !unmasked && crate::backend_terms::term_max(&addr) >= msize {
                     return Err(format!("{}: an address not proven below msize", i.rule));
                 }
+                drop(addr);
                 let op = match r.meaning {
                     Meaning::Mxor => MemOp::Xor,
                     _ => MemOp::Exch,
@@ -225,7 +228,8 @@ impl Check<'_> {
         };
         let ran = self.run(s, pc, start);
         self.below = None;
-        let (end, got) = ran?;
+        let (end, mut got) = ran?;
+        crate::backend_terms_shift::normalize_mux_state(&mut got.regs, &mut got.mem);
         let found = match (self.touched.as_slice(), &touch) {
             ([Touch::Flag(op, r, w)], Touch::Flag(o, home, a)) => {
                 op == o && w == a && (*home == usize::MAX || r == home)

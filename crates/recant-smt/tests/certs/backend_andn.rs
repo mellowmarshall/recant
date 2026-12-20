@@ -129,6 +129,7 @@ fn size(t: &T) -> usize {
         T::Sum(_, v) => v.iter().map(|(x, _)| size(x)).sum(),
         T::Xor(_, v) => v.iter().map(size).sum(),
         T::Bin(_, a, b) | T::Rot(_, a, b) => size(a) + size(b),
+        T::Mux(c, a, b) => size(c) + size(a) + size(b),
         T::Not(a) | T::Shift(_, a, _) => size(a),
     }
 }

@@ -19,6 +19,7 @@ mod backend_rules_park;
 pub mod backend_struct;
 pub mod backend_terms;
 pub(crate) mod backend_terms_bits;
+pub(crate) mod backend_terms_shift;
 pub mod backend_transfer;
 pub mod cert;
 pub mod cert_cache;

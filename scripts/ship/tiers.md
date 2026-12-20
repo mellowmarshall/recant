@@ -82,8 +82,8 @@ check; recant treats the compile as setup, not as a tier (#171).
   3 min and 5 min; #678), never the tier's bound. Tier 1's shard plan
   shrinks with the host (`cores / 2` test threads), and a selection of almost
   the whole workspace passes 300 s even at 16 or more cores, so its guard is
-  `tier1_guard`: `300 * 16 / cores`, at least 450 s and at most 600 s
-  (#2016). The solver's limits are Z3's deterministic `rlimit`
+  `tier1_guard`: `450 * 16 / cores`, at least 450 s and at most 900 s
+  (#2016, #2284). The solver's limits are Z3's deterministic `rlimit`
   (the recant-smt README, The solver), not seconds.
   The tiers are bounded by work instead (next section). PLAYBOOK §15 still
   states the tiers in seconds: an owner item on #1.

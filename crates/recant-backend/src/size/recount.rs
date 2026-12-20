@@ -2,10 +2,11 @@
 //! `Whole::Spill`, and single-procedure `Whole::Shape` / same-target-set
 //! `Whole::Calls` (issue #1965).
 
+use super::long::{self, LongCount};
 use super::pass::charge_len;
 use super::recount_spill::{ScanOutcome, SpillProbe, probe_full_target, scan_first_spill_parts};
 use super::target::{Fit, FitProbe, Part};
-use super::{Sizes, target_changed};
+use super::{Count, Sizes, target_changed};
 use crate::flow::Graph;
 use crate::regs::{Layout, MAX_RESIDENT, SpillModel};
 use crate::{Error, Target, callees};
@@ -60,21 +61,45 @@ pub(super) fn main_ends_positions(code: &Proc, graph: &Graph) -> BTreeSet<usize>
     out
 }
 
-pub(super) fn finish_recount(c: &Checked, sizes: Sizes) -> Result<Sizes, Error> {
+pub(super) fn fallback_count(c: &Checked, allow_too_far: bool) -> Result<Count, Error> {
+    if allow_too_far {
+        Sizes::count_of(c)
+    } else {
+        Sizes::of(c).map(Count::Exact)
+    }
+}
+
+pub(super) fn finish_recount(
+    c: &Checked,
+    sizes: Sizes,
+    allow_too_far: bool,
+) -> Result<Count, Error> {
     match sizes.links_fit() {
-        Ok(true) => Ok(sizes),
+        Ok(true) => Ok(Count::Exact(sizes)),
         _ => {
             let no_reg_probe =
                 !sizes.layout.is_spilled() || Layout::registers(c.module().vars.len()).is_err();
-            if no_reg_probe && let Some(len) = sizes.long_len() {
-                sizes.charge_passes();
-                charge_len(len);
-                return Ok(Sizes {
-                    whole: Some(len as usize),
-                    ..sizes
-                });
+            if no_reg_probe {
+                match long::count(sizes.layout, &sizes.parts) {
+                    LongCount::Exact(len) => {
+                        sizes.charge_passes();
+                        charge_len(len);
+                        return Ok(Count::Exact(Sizes {
+                            whole: Some(len as usize),
+                            ..sizes
+                        }));
+                    }
+                    LongCount::TooFar if allow_too_far => {
+                        sizes.charge_passes();
+                        return Ok(Count::TooFar(Sizes {
+                            whole: None,
+                            ..sizes
+                        }));
+                    }
+                    LongCount::TooFar | LongCount::Fallback => {}
+                }
             }
-            Sizes::of(c)
+            fallback_count(c, allow_too_far)
         }
     }
 }
@@ -84,20 +109,22 @@ impl Sizes {
         &self,
         c: &Checked,
         proc: Option<usize>,
-    ) -> Result<Sizes, Error> {
+        was_too_far: bool,
+        allow_too_far: bool,
+    ) -> Result<Count, Error> {
         let m = c.module();
         let n = m.vars.len();
         if n != self.layout.vars() {
-            return Sizes::of(c);
+            return fallback_count(c, allow_too_far);
         }
         let may_scratch = self.layout.is_spilled() && crate::scratch::layout(m, 0).is_some();
         if self.layout.is_scratch() || may_scratch {
-            return Sizes::of(c);
+            return fallback_count(c, allow_too_far);
         }
         let parks = crate::parks(m);
         let stops = crate::has_mem_or_flag(m);
         if parks != self.layout.parks() || stops != self.layout.stops() {
-            return Sizes::of(c);
+            return fallback_count(c, allow_too_far);
         }
 
         let mut resolved: Resolved<'_> = vec![None; self.parts.len()];
@@ -110,7 +137,7 @@ impl Sizes {
             }
             any_changed = true;
             let Some(res) = p.resolve_code(m) else {
-                return Sizes::of(c);
+                return fallback_count(c, allow_too_far);
             };
             let same = p.same_shape_and_calls(&res.0, stops);
             same_shape[i] = same;
@@ -118,14 +145,18 @@ impl Sizes {
             resolved[i] = Some(res);
         }
         if !any_changed {
-            return Ok(self.clone());
+            return Ok(if was_too_far {
+                Count::TooFar(self.clone())
+            } else {
+                Count::Exact(self.clone())
+            });
         }
         if !all_same_shape && !same_targets_order(m, &self.parts, &resolved) {
-            return Sizes::of(c);
+            return fallback_count(c, allow_too_far);
         }
 
         if !self.layout.is_spilled() {
-            return self.recount_registers(c, &mut resolved, &same_shape);
+            return self.recount_registers(c, &mut resolved, &same_shape, allow_too_far);
         }
 
         let mem =
@@ -143,33 +174,47 @@ impl Sizes {
                         Ok(s) => s,
                         Err(()) => match SpillModel::of(m) {
                             Some(s) => s,
-                            None => return Sizes::of(c),
+                            None => return fallback_count(c, allow_too_far),
                         },
                     }
                 }
                 None => match SpillModel::of(m) {
                     Some(s) => s,
-                    None => return Sizes::of(c),
+                    None => return fallback_count(c, allow_too_far),
                 },
             };
             let Ok(zero) = sm.layout(0, min_res).and_then(mem) else {
-                return Sizes::of(c);
+                return fallback_count(c, allow_too_far);
             };
             (Some(sm), zero)
         } else {
             let Ok(zero) = Layout::spilled(n, 0).and_then(mem) else {
-                return Sizes::of(c);
+                return fallback_count(c, allow_too_far);
             };
             (None, zero)
         };
 
         if new_zero == self.layout.without_slots() {
-            self.recount_same_spill(c, &mut resolved, &same_shape, next_spill, (parks, stops))
+            self.recount_same_spill(
+                c,
+                &mut resolved,
+                &same_shape,
+                next_spill,
+                (parks, stops),
+                allow_too_far,
+            )
         } else {
             let Some(sm) = next_spill else {
-                return Sizes::of(c);
+                return fallback_count(c, allow_too_far);
             };
-            self.recount_changed_spill(c, &mut resolved, &same_shape, sm, new_zero, (parks, stops))
+            self.recount_changed_spill(
+                c,
+                &mut resolved,
+                &same_shape,
+                sm,
+                new_zero,
+                (parks, stops, allow_too_far),
+            )
         }
     }
 
@@ -178,7 +223,8 @@ impl Sizes {
         c: &Checked,
         resolved: &mut Resolved<'_>,
         same_shape: &[bool],
-    ) -> Result<Sizes, Error> {
+        allow_too_far: bool,
+    ) -> Result<Count, Error> {
         let mut parts = self.parts.clone();
         for (i, slot) in resolved.iter_mut().enumerate() {
             let Some((code, src_blocks)) = slot.take() else {
@@ -187,7 +233,7 @@ impl Sizes {
             let part = if same_shape[i] {
                 match self.parts[i].again(&code, src_blocks, self.layout, None) {
                     Ok((part, _)) => part,
-                    Err(_) => return Sizes::of(c),
+                    Err(_) => return fallback_count(c, allow_too_far),
                 }
             } else {
                 match Part::emit(
@@ -198,7 +244,7 @@ impl Sizes {
                     Vec::new(),
                 ) {
                     Ok(part) => part,
-                    Err(_) => return Sizes::of(c),
+                    Err(_) => return fallback_count(c, allow_too_far),
                 }
             };
             parts[i] = Arc::new(part);
@@ -212,6 +258,7 @@ impl Sizes {
                 spill: None,
                 whole: None,
             },
+            allow_too_far,
         )
     }
 
@@ -222,14 +269,15 @@ impl Sizes {
         same_shape: &[bool],
         next_spill: Option<SpillModel>,
         (parks, stops): (bool, bool),
-    ) -> Result<Sizes, Error> {
+        allow_too_far: bool,
+    ) -> Result<Count, Error> {
         let m = c.module();
         let regs = match self.first_spill {
             Some(_) => match Layout::registers(m.vars.len())
                 .and_then(|l| Ok(l.with_memory(0, parks)?.with_stops(stops)))
             {
                 Ok(r) => Some(r),
-                Err(_) => return Sizes::of(c),
+                Err(_) => return fallback_count(c, allow_too_far),
             },
             None => None,
         };
@@ -253,7 +301,7 @@ impl Sizes {
                 let (part, fp) =
                     match self.parts[i].again_recount(&code, src_blocks, self.layout, fit) {
                         Ok(res) => res,
-                        Err(_) => return Sizes::of(c),
+                        Err(_) => return fallback_count(c, allow_too_far),
                     };
                 parts[i] = Arc::new(part);
                 if matches!(probe, SpillProbe::At(f, _) if i <= f) {
@@ -282,7 +330,7 @@ impl Sizes {
                             };
                         }
                         Ok(None) => {}
-                        Err(()) => return Sizes::of(c),
+                        Err(()) => return fallback_count(c, allow_too_far),
                     }
                 }
                 let part = match Part::emit_spilled(
@@ -293,7 +341,7 @@ impl Sizes {
                     self.layout,
                 ) {
                     Ok(part) => part,
-                    Err(_) => return Sizes::of(c),
+                    Err(_) => return fallback_count(c, allow_too_far),
                 };
                 parts[i] = Arc::new(part);
             }
@@ -307,7 +355,9 @@ impl Sizes {
             } => {
                 match scan_first_spill_parts(&parts, m, regs.unwrap(), start_target, start_block) {
                     ScanOutcome::SpillsAt(f, k) => Some((f, k)),
-                    ScanOutcome::FitsAll | ScanOutcome::OtherError => return Sizes::of(c),
+                    ScanOutcome::FitsAll | ScanOutcome::OtherError => {
+                        return fallback_count(c, allow_too_far);
+                    }
                 }
             }
         };
@@ -321,7 +371,7 @@ impl Sizes {
             self.layout
         } else {
             let Ok(l) = self.layout.with_slots(new_most) else {
-                return Sizes::of(c);
+                return fallback_count(c, allow_too_far);
             };
             if (self.layout.stack_start() == 0) != (l.stack_start() == 0)
                 && parts
@@ -331,7 +381,7 @@ impl Sizes {
                 let redo = main_ends_positions(&m.main, parts[0].graph());
                 match parts[0].reemit_blocks(&m.main, Vec::new(), l, &redo) {
                     Ok(main_part) => parts[0] = Arc::new(main_part),
-                    Err(_) => return Sizes::of(c),
+                    Err(_) => return fallback_count(c, allow_too_far),
                 }
             }
             l
@@ -345,6 +395,7 @@ impl Sizes {
                 spill: next_spill,
                 whole: None,
             },
+            allow_too_far,
         )
     }
 }

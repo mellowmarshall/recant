@@ -1,10 +1,10 @@
-use super::count;
+use super::{LongCount, count};
 use crate::long;
 use crate::regs::{Layout, link};
 use crate::rules::asm::count_flow_piece;
 use crate::rules::flows::CHUNK;
-use crate::size::{NEAR, Sizes, Whole};
-use crate::{compile, size::pass::Piece};
+use crate::size::{Count, NEAR, Sizes, Whole};
+use crate::{Error, Target, compile, size::pass::Piece};
 use recant_meter::{Unit, measure};
 use recant_mir::ir::{Block, Expr, Instr, Module, UpdateOp};
 use recant_mir::{
@@ -192,10 +192,13 @@ fn ambiguous_missing_scratch_and_limit_fall_back() {
     let m = load_shipped("spec/lang/ed2027/sort_showcase.rc");
     let c = wf::check(&m).expect("wf");
     let base = Sizes::of(&c).expect("sizes");
-    assert!(count(base.layout, &base.parts).is_some());
+    assert!(matches!(
+        count(base.layout, &base.parts),
+        LongCount::Exact(_)
+    ));
 
     let scratch = Layout::scratch(2).expect("scratch");
-    assert_eq!(count(scratch, &base.parts), None);
+    assert_eq!(count(scratch, &base.parts), LongCount::Fallback);
 
     let mut dup_parts = base.parts.clone();
     let pass = Arc::make_mut(&mut dup_parts[0])
@@ -224,7 +227,7 @@ fn ambiguous_missing_scratch_and_limit_fall_back() {
         calls: first_piece.calls.clone(),
         reads: first_piece.reads.clone(),
     });
-    assert_eq!(count(base.layout, &dup_parts), None);
+    assert_eq!(count(base.layout, &dup_parts), LongCount::Fallback);
 
     let mut miss_parts = base.parts.clone();
     let pass = Arc::make_mut(&mut miss_parts[1])
@@ -246,7 +249,7 @@ fn ambiguous_missing_scratch_and_limit_fall_back() {
             break;
         }
     }
-    assert_eq!(count(base.layout, &miss_parts), None);
+    assert_eq!(count(base.layout, &miss_parts), LongCount::Fallback);
 
     let call_piece_idx = base.parts[0]
         .passes
@@ -284,7 +287,7 @@ fn ambiguous_missing_scratch_and_limit_fall_back() {
             calls: old.calls.clone(),
             reads: old.reads.clone(),
         });
-        assert_eq!(count(base.layout, &coll_parts), None);
+        assert_eq!(count(base.layout, &coll_parts), LongCount::Fallback);
     }
 
     let mut over_parts = base.parts.clone();
@@ -301,5 +304,118 @@ fn ambiguous_missing_scratch_and_limit_fall_back() {
         reads: old.reads.clone(),
     });
     over0.len += bump;
-    assert_eq!(count(base.layout, &over_parts), None);
+    assert_eq!(count(base.layout, &over_parts), LongCount::Fallback);
+}
+
+fn fill_updates(n: usize) -> String {
+    let mut s = "v1 += 1;\n  ".repeat(n.saturating_sub(1));
+    s.push_str("v1 += 1");
+    s
+}
+
+#[test]
+fn too_far_direct_and_internal_long_call_agree_with_compile() {
+    let direct_src = format!(
+        "v0 v1\n\
+         procedure p\n  {}\n\
+         procedure main\n  call p\n",
+        fill_updates(34_000)
+    );
+    let direct = lower(&recant_syntax::parse(&direct_src).expect("parse")).expect("lower");
+    let direct_c = wf::check(&direct).expect("wf");
+    assert!(matches!(compile(&direct_c), Err(Error::TooFar { .. })));
+    let direct_count = Sizes::count_of(&direct_c).expect("count_of");
+    assert!(matches!(direct_count, Count::TooFar(_)));
+    assert_eq!(direct_count.len(), None);
+    let Count::TooFar(direct_sizes) = &direct_count else {
+        panic!("expected TooFar");
+    };
+    assert_eq!(
+        count(direct_sizes.layout, &direct_sizes.parts),
+        LongCount::TooFar
+    );
+
+    let base_src = "v0 v1\nprocedure q\n  v1 += 1\nprocedure p\n  skip;\n  call q\nprocedure main\n  call q;\n  call p\n";
+    let base_m = lower(&recant_syntax::parse(base_src).expect("parse")).expect("lower");
+    let cb = compile(&wf::check(&base_m).expect("wf base")).expect("compile base");
+    let p_t = Target::Proc(1, recant_mir::ir::Dir::Forward);
+    let p_span =
+        i64::from(cb.program.labels[&p_t.exit()]) - i64::from(cb.program.labels[&p_t.entry()]);
+    let need_p = (32_766 - p_span) as usize;
+    let push_src = format!(
+        "v0 v1\n\
+         procedure q\n  {}\n\
+         procedure p\n  {};\n  call q\n\
+         procedure main\n  call q;\n  call p\n",
+        fill_updates(40),
+        fill_updates(need_p)
+    );
+    let push = lower(&recant_syntax::parse(&push_src).expect("parse push")).expect("lower push");
+    let push_c = wf::check(&push).expect("wf push");
+    assert!(matches!(compile(&push_c), Err(Error::TooFar { .. })));
+    let push_count = Sizes::count_of(&push_c).expect("count_of push");
+    assert!(matches!(push_count, Count::TooFar(_)));
+    assert_eq!(push_count.len(), None);
+    let Count::TooFar(push_sizes) = &push_count else {
+        panic!("expected TooFar");
+    };
+    assert_eq!(
+        count(push_sizes.layout, &push_sizes.parts),
+        LongCount::TooFar
+    );
+}
+
+#[test]
+fn count_recount_handles_too_far_reachable_unreachable_and_shrink_recovery() {
+    let make = |p_n: usize, q_k: u32, dead_k: u32| {
+        let src = format!(
+            "v0 v1\n\
+             procedure p\n  {}\n\
+             procedure q\n  v1 += {q_k}\n\
+             procedure dead\n  v1 += {dead_k}\n\
+             procedure main\n  call p;\n  call q\n",
+            fill_updates(p_n)
+        );
+        lower(&recant_syntax::parse(&src).expect("parse")).expect("lower")
+    };
+
+    let m0 = make(34_000, 1, 1);
+    let m_q = make(34_000, 3, 1);
+    let m_dead = make(34_000, 1, 3);
+    let m_small = make(10, 1, 1);
+
+    let c0 = wf::check(&m0).expect("wf0");
+    let c_q = wf::check(&m_q).expect("wf q");
+    let c_dead = wf::check(&m_dead).expect("wf dead");
+    let c_small = wf::check(&m_small).expect("wf small");
+
+    let cnt0 = Sizes::count_of(&c0).expect("cnt0");
+    assert!(matches!(cnt0, Count::TooFar(_)));
+    assert_eq!(cnt0.len(), None);
+
+    let (cnt_q, rec_w) = measure(|| cnt0.recount(&c_q, Some(1)).expect("recount q"));
+    let (of_q, of_w) = measure(|| Sizes::of(&c_q));
+    assert!(matches!(of_q, Err(Error::TooFar { .. })));
+    assert!(matches!(cnt_q, Count::TooFar(_)));
+    assert_eq!(cnt_q.len(), None);
+    assert!(
+        rec_w.get(Unit::Compile) < of_w.get(Unit::Compile),
+        "rec={} of={}",
+        rec_w.get(Unit::Compile),
+        of_w.get(Unit::Compile)
+    );
+
+    let cnt_dead = cnt0.recount(&c_dead, Some(2)).expect("recount dead");
+    assert!(matches!(cnt_dead, Count::TooFar(_)));
+    assert_eq!(cnt_dead.len(), None);
+
+    let cnt_small = cnt0.recount(&c_small, Some(0)).expect("recount small");
+    let want_small = compile(&c_small)
+        .expect("compile small")
+        .program
+        .machine
+        .prog
+        .len();
+    assert!(matches!(cnt_small, Count::Exact(_)));
+    assert_eq!(cnt_small.len(), Some(want_small));
 }

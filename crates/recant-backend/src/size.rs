@@ -136,10 +136,56 @@ pub struct Sizes {
     whole: Option<usize>,
 }
 
+/// Incremental count result distinguishing an exact compiled instruction
+/// count from a proven `Error::TooFar` link overflow.
+#[derive(Clone, Debug)]
+pub enum Count {
+    /// Compiled instruction count matches [`crate::compile`].
+    Exact(Sizes),
+    /// Link overflow proven by [`long::count`] without running [`crate::compile`].
+    TooFar(Sizes),
+}
+
+impl Count {
+    /// Exact instruction count, or `None` when [`Count::TooFar`].
+    pub fn len(&self) -> Option<usize> {
+        match self {
+            Count::Exact(s) => Some(s.len()),
+            Count::TooFar(_) => None,
+        }
+    }
+
+    /// Whether the exact instruction count is `Some(0)`.
+    pub fn is_empty(&self) -> bool {
+        self.len() == Some(0)
+    }
+
+    /// Incrementally recount `c` (differing from this count's module only in `proc`).
+    pub fn recount(&self, c: &Checked, proc: Option<usize>) -> Result<Count, Error> {
+        match self {
+            Count::Exact(s) => s.recount_incremental(c, proc, false, true),
+            Count::TooFar(s) => s.recount_incremental(c, proc, true, true),
+        }
+    }
+}
+
 impl Sizes {
+    /// Compute [`Count`] for `c`, preserving [`Count::TooFar`] when
+    /// [`long::count`] proves an `ADDI r31` link overflow.
+    pub fn count_of(c: &Checked) -> Result<Count, Error> {
+        Sizes::of_inner(c, true)
+    }
+
     /// The sizes of the whole compile of `c` ([`crate::compile`]), from one
     /// emission of each target, or an error where it gives one.
     pub fn of(c: &Checked) -> Result<Sizes, Error> {
+        match Sizes::of_inner(c, false)? {
+            Count::Exact(s) => Ok(s),
+            Count::TooFar(_) => unreachable!("allow_too_far is false"),
+        }
+    }
+
+    fn of_inner(c: &Checked, allow_too_far: bool) -> Result<Count, Error> {
         let m = c.module();
         let n = m.vars.len();
         let parks = crate::parks(m);
@@ -150,24 +196,20 @@ impl Sizes {
         if let Ok(l) = Layout::registers(n) {
             let l = mem(l)?;
             match parts(&targets, l, None) {
-                Ok(parts) => return Sizes::checked(l, parts, None, None, c),
+                Ok(parts) => return Sizes::checked_count(l, parts, None, None, c, allow_too_far),
                 Err((Error::TooManyTemporaries { .. }, at)) => first_spill = Some(at),
                 Err((e, _)) => return Err(e),
             }
-            // the scratch layout (#1046): the whole compile decides whether
-            // it takes it ([`crate::scratch`])
             if crate::scratch::layout(m, 0).is_some()
                 && let Ok(p) = compile(c)
                 && p.layout.is_scratch()
             {
                 let parts = parts(&targets, p.layout, None).map_err(|(e, _)| e)?;
-                return Sizes::checked(p.layout, parts, None, None, c);
+                return Sizes::checked_count(p.layout, parts, None, None, c, allow_too_far);
             }
         }
         let spill = SpillModel::of(m);
-        // the first emission only counts the slots, which the far forms do
-        // not change (they add no temporaries)
-        let try_spilled = |min_res: usize| -> Result<Sizes, Error> {
+        let try_spilled = |min_res: usize| -> Result<Count, Error> {
             let layout_for = |slots: u32| match &spill {
                 Some(sm) => sm.layout(slots, min_res),
                 None => Layout::spilled_for_min(m, slots, min_res),
@@ -227,7 +269,7 @@ impl Sizes {
                 .map_err(|(e, _)| e)?;
                 out.push(Arc::new(part));
             }
-            Sizes::checked(l, out, first_spill, spill.clone(), c)
+            Sizes::checked_count(l, out, first_spill, spill.clone(), c, allow_too_far)
         };
         let min_res = Layout::min_resident_for(n, 0);
         match try_spilled(min_res) {
@@ -240,14 +282,14 @@ impl Sizes {
         }
     }
 
-    /// The sizes, where the whole compile gives no error.
-    fn checked(
+    fn checked_count(
         layout: Layout,
         parts: Vec<Arc<Part>>,
         first_spill: Option<(usize, usize)>,
         spill: Option<SpillModel>,
         c: &Checked,
-    ) -> Result<Sizes, Error> {
+        allow_too_far: bool,
+    ) -> Result<Count, Error> {
         let s = Sizes {
             layout,
             parts,
@@ -256,22 +298,25 @@ impl Sizes {
             whole: None,
         };
         match s.links_fit() {
-            Ok(true) => Ok(s),
-            // a link that does not fit (a long call), or a program longer
-            // than `NEAR`: the whole compile decides, and gives the count
-            _ => {
-                if let Some(len) = s.long_len() {
+            Ok(true) => Ok(Count::Exact(s)),
+            _ => match self::long::count(s.layout, &s.parts) {
+                self::long::LongCount::Exact(len) => {
                     charge_len(len);
-                    return Ok(Sizes {
+                    Ok(Count::Exact(Sizes {
                         whole: Some(len as usize),
                         ..s
-                    });
+                    }))
                 }
-                compile(c).map(|p| Sizes {
-                    whole: Some(p.program.machine.prog.len()),
-                    ..s
-                })
-            }
+                self::long::LongCount::TooFar if allow_too_far => Ok(Count::TooFar(s)),
+                self::long::LongCount::TooFar | self::long::LongCount::Fallback => {
+                    compile(c).map(|p| {
+                        Count::Exact(Sizes {
+                            whole: Some(p.program.machine.prog.len()),
+                            ..s
+                        })
+                    })
+                }
+            },
         }
     }
 
@@ -292,7 +337,10 @@ impl Sizes {
     /// compile's count (module docs); else the whole compile
     /// ([`Sizes::of`]).
     pub fn recount(&self, c: &Checked, proc: Option<usize>) -> Result<Sizes, Error> {
-        self.recount_incremental(c, proc)
+        match self.recount_incremental(c, proc, false, false)? {
+            Count::Exact(s) => Ok(s),
+            Count::TooFar(_) => unreachable!("allow_too_far is false"),
+        }
     }
 
     /// [`Sizes::recount`] without the whole compile: where the counts kept
@@ -423,8 +471,12 @@ impl Sizes {
         })
     }
 
+    #[cfg(test)]
     fn long_len(&self) -> Option<u32> {
-        self::long::count(self.layout, &self.parts)
+        match self::long::count(self.layout, &self.parts) {
+            self::long::LongCount::Exact(len) => Some(len),
+            self::long::LongCount::TooFar | self::long::LongCount::Fallback => None,
+        }
     }
 
     fn charge_passes(&self) {

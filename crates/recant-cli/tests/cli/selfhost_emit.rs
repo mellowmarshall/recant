@@ -415,7 +415,7 @@ fn tier2_stage1_c_matches_every_run_line_and_compiles_its_own_source() {
         check(s1, f, &mut t);
     }
     assert!(
-        t.files >= 85 && t.forward >= 243 && t.backward >= 187,
+        t.files >= 86 && t.forward >= 248 && t.backward >= 190,
         "{t:?}"
     );
     let own = Temp::with("recantc-src.rc", &bundle(None));

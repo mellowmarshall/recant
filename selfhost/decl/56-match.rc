@@ -45,9 +45,17 @@ array wpq[PE_MAX]
 array wak[STK_MAX]
 array wa1[STK_MAX]
 array wa2[STK_MAX]
+array plim[PE_MAX]
+array wlk1[STK_MAX]
+array wlk2[STK_MAX]
+array mmar[MM_MAX]
+array mmarl[MM_MAX]
 
 wmn wpe nwi nwq wmc wmi wmq wmk2 wmw wmw0 wmg wmx wma wmaf wmax wmb wmd wme wmf wmh wmsup wmt wmv wmu wmo2 wmj wmjg wmun wfm wfs wfz wmdp
 wsa wsb wsc woa wob woc wca wcb wcc wta wtb wtc wtd wte wtg wtu wla wlb wlc wld wle wlf wlg wlh wli wna wga wgb wgc wgd wka wkb
 wec wed wee wef wfa wfb wfc wfe wha whb whc
 wqd wfr wxr wia0 wia1 wib0 wib1 wvc0 wvc1 wvc2 wvc3 wvc4
 wvk wvn wvt wvh wvl wvs wvok wvx wvbh wvbl wvhh wvhl wvkh wvkl wvq wvc wvd wve wvf wvg wvi wvj wvm wvp wvu wvy wvz
+wlm wls wlt wln wlx wly wlz wlq wlr wlu wlv wlw wla2 wlb2 wlc2 wld2
+wma_s wma_l wma_t wma_n wma_i wma_d wma_b wma_k wma_p wma_e wma_z wma_q wma_f
+sm_au sm_an sm_at sm_ai sm_ak sm_ay sm_as sm_ac sm_ab

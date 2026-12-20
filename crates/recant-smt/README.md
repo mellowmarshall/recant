@@ -5581,3 +5581,30 @@ has no code (`backend_flow_pair`).
   and their three simulation certificates with Z3. Refused or refuted:
   the registers swapped, the offset wrong, a block with code threaded,
   and a pair in a words-only module. `certs.lock` does not change.
+
+## Closing `UNDECIDED_BACKEND` (`4 -> 0`, #507)
+
+The last four entries in `tests/backend_audit/main.rs`'s
+`UNDECIDED_BACKEND` list (`lifted kernels::refused_wide` and
+`lifted kernels::quant::saturating_rounding_doubling_high_mul`,
+`Claim::Backend` and `Claim::BackendBack`) now prove at
+`ATTEMPT_RLIMIT` (`100,000,000`) via branch-guard case splitting in
+their `First::Abstract` form:
+
+- `pisa_hook::Ends::branches` and `pisa::run_ends` record the first
+  symbolic `Effect::Run` guard from top-level splits (`guard == "true"`)
+  without emitting extra SMT lines, so existing queries remain
+  byte-for-byte identical.
+- `backend_cert::{backend_cases, backend_back_cases}` mirror
+  `cert::invert_cases`, returning deduplicated first branch guards
+  (`["g1", "q100"]` for `Backend`, `["q7"]` for `BackendBack`);
+  `backend` and `backend_back` delegate to them.
+- `support_lists::{BY_PARTS, BY_PARTS_ABSTRACT}` route those four
+  claims through `cert_split::prove_by_cases_first_in` with
+  `First::Abstract` at `ATTEMPT_RLIMIT`, leaving `BY_PARTS`'s
+  `&[(&str, Claim, &str)]` type and all existing entries (including
+  `ops_signed`) unchanged.
+- `certs.lock` replaces the four `undecided` parent rows with four
+  `proved` parent rows and `420` proved bare-part rows (`144` per
+  `Backend`, peak rlimit `60,828,092`; `66` per `BackendBack`, peak
+  rlimit `10,614`). `UNDECIDED_BACKEND` is now empty.

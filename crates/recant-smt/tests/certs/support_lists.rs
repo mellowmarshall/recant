@@ -88,6 +88,42 @@ pub const BY_PARTS: &[(&str, Claim, &str)] = &[
         Claim::BackendBack,
         "the backward form of ops_signed (#596): undecided as one query at 100,000,000; each of its 41 parts proves within it (most 99,412,507)",
     ),
+    (
+        "lifted kernels::quant::saturating_rounding_doubling_high_mul",
+        Claim::Backend,
+        "two-word product (#507): split by first branch guards of both sides (backend_cases), all 144 parts prove abstract at rlimit 60,828,092 within the attempt limit",
+    ),
+    (
+        "lifted kernels::refused_wide",
+        Claim::Backend,
+        "two-word product inlined (#507): as above",
+    ),
+    (
+        "lifted kernels::quant::saturating_rounding_doubling_high_mul",
+        Claim::BackendBack,
+        "two-word product (#507): split by forward branch guard (backend_back_cases), all 66 parts prove abstract at rlimit 10,614 within the attempt limit",
+    ),
+    (
+        "lifted kernels::refused_wide",
+        Claim::BackendBack,
+        "two-word product inlined (#507): as above",
+    ),
+];
+
+/// [`BY_PARTS`] entries tried in their [`cert::First::Abstract`] form
+/// first without escalating to [`LONG`] (kept separate so [`BY_PARTS`]
+/// keeps its homogeneous `&[(&str, Claim, &str)]` type).
+pub const BY_PARTS_ABSTRACT: &[(&str, Claim)] = &[
+    (
+        "lifted kernels::quant::saturating_rounding_doubling_high_mul",
+        Claim::Backend,
+    ),
+    ("lifted kernels::refused_wide", Claim::Backend),
+    (
+        "lifted kernels::quant::saturating_rounding_doubling_high_mul",
+        Claim::BackendBack,
+    ),
+    ("lifted kernels::refused_wide", Claim::BackendBack),
 ];
 
 /// The claims whose exact form is tried first ([`cert::First::Exact`],
@@ -195,7 +231,11 @@ pub fn prove_cases(z3: &Z3, c: &Certificate, terms: &[String]) -> Result<Verdict
         return cert_split::prove_in(z3, &Cache::standard(), c, secs);
     }
     if listed(BY_PARTS) {
-        let first = match listed(LONG) && !listed(EXACT_FIRST) {
+        let name = listed_as(c);
+        let abs = BY_PARTS_ABSTRACT
+            .iter()
+            .any(|(n, k)| *n == name && *k == c.claim);
+        let first = match abs || (listed(LONG) && !listed(EXACT_FIRST)) {
             true => cert::First::Abstract,
             false => cert::First::Exact,
         };

@@ -425,7 +425,17 @@ pub fn run(
     dir: Dir,
     starts: Vec<(String, Mach)>,
 ) -> Result<Vec<Stop>, PisaError> {
-    Ok(run_hooked(w, img, dir, starts, &mut Whole)?.stops)
+    Ok(run_ends(w, img, dir, starts)?.stops)
+}
+
+/// [`run`] returning the full [`Ends`] (stops and top-level branch guards).
+pub(crate) fn run_ends(
+    w: &mut Words,
+    img: Image,
+    dir: Dir,
+    starts: Vec<(String, Mach)>,
+) -> Result<Ends, PisaError> {
+    run_hooked(w, img, dir, starts, &mut Whole)
 }
 
 /// [`run`], with `hook` asked before every step of every path.
@@ -561,6 +571,13 @@ pub(crate) fn run_hooked_ranked(
         let i = decode(*word).map_err(PisaError::Spec)?;
         // a stop gives back the PC before
         let (outcomes, pre) = exec(w, here, &i, dir, img)?;
+        let splits = guard == "true"
+            && outcomes
+                .iter()
+                .filter(|(c, e)| matches!(c, Cond::S(_)) && matches!(e, Effect::Run(_)))
+                .count()
+                >= 2;
+        let mut noted = false;
         for (c, e) in outcomes {
             let Some(guard) = within(w, &guard, c) else {
                 continue;
@@ -573,6 +590,10 @@ pub(crate) fn run_hooked_ranked(
                     m: back(pre.clone().expect("a stop keeps the machine before it")),
                 }),
                 Effect::Run(mut m) => {
+                    if splits && !noted {
+                        ends.branches.push(guard.clone());
+                        noted = true;
+                    }
                     if i.name == "ISwapbr" && m.br != 0 {
                         let to = match dir {
                             Dir::Forward => at.wrapping_add(m.br),

@@ -296,8 +296,11 @@ fn check(ir: &str) -> Result<Target, String> {
                 } else {
                     0
                 };
-                while matches!(t.get(op), Some((b'w', "tail" | "musttail" | "notail"))) {
+                if matches!(t.get(op), Some((b'w', "tail" | "musttail" | "notail"))) {
                     op += 1;
+                    if !matches!(t.get(op), Some((b'w', "call"))) {
+                        return refuse("a call modifier without `call` on the same line");
+                    }
                 }
                 if another(&t, 1, op + 1) {
                     return refuse("a second entity or instruction on a body line");

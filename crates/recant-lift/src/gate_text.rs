@@ -337,8 +337,11 @@ fn text(ir: &str) -> Result<Target, (usize, String)> {
                 let mut from = usize::from(
                     matches!(t.first(), Some(T::Name('%'))) && t.get(1) == Some(&T::Punct('=')),
                 ) * 2;
-                while matches!(t.get(from), Some(T::Word("tail" | "musttail" | "notail"))) {
+                if matches!(t.get(from), Some(T::Word("tail" | "musttail" | "notail"))) {
                     from += 1;
+                    if !matches!(t.get(from), Some(T::Word("call"))) {
+                        return kind("a call modifier without `call` on the same line");
+                    }
                 }
                 if second_start(&t, 1, from + 1) {
                     return kind("a second entity or instruction on a body line");

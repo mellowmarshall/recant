@@ -125,81 +125,78 @@ pub fn backend(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, Bac
 /// check relies on, in both modes.
 fn checked(c: &Checked, p: &Compiled, name: &str, mode: Mode) -> Result<Certificate, BackendError> {
     let (r, (mut cert, _)) = spanned(c, p, name, mode)?;
+    cert.lemmas = lemmas(c, p, &r, mode)?;
+    Ok(cert)
+}
+
+/// The shared rule, memory, transfer, halt, link `EXCH`, and flow lemmas
+/// relied on by [`checked`] and [`crate::sim_backend_blocks`].
+pub(crate) fn lemmas(
+    c: &Checked,
+    p: &Compiled,
+    r: &crate::backend_struct::Report,
+    mode: Mode,
+) -> Result<Vec<Certificate>, BackendError> {
+    let mut out = Vec::new();
     let lemma = |l: Result<Certificate, String>| l.map_err(BackendError::Mismatch);
-    // with memory or flags, each word instance's lemma with park flags,
-    // which states its words' lemma too (crate::backend_rules_park)
     match p.uses_memory() {
         false => {
             for i in &r.lemmas {
-                cert.lemmas.push(lemma(crate::backend_rules::lemma(i))?);
+                out.push(lemma(crate::backend_rules::lemma(i))?);
             }
         }
         true => {
             for i in &r.parked {
-                cert.lemmas
-                    .push(lemma(crate::backend_rules::parked_lemma(i))?);
+                out.push(lemma(crate::backend_rules::parked_lemma(i))?);
             }
         }
     }
-    // the backward form's stops by lemma (#433): each word instance's
-    // backward stop lemma (the memory and flag lemmas state their
-    // backward stops already)
     if mode == Mode::Inverse && p.uses_memory() {
         for i in &r.parked {
             let back = crate::backend_rules::parked_back_lemma(i);
             if let Some(l) = back.map_err(BackendError::Mismatch)? {
-                cert.lemmas.push(l);
+                out.push(l);
             }
         }
     }
     for i in &r.memory {
-        cert.lemmas.push(lemma(crate::backend_rules_mem::lemma(i))?);
+        out.push(lemma(crate::backend_rules_mem::lemma(i))?);
     }
-    // the call code's transfers and `main`'s `HALT` (#418), on the
-    // program's own words
     let prog = &p.program.machine.prog;
     let flags = p.uses_memory().then_some(true);
     for t in crate::backend_transfer::transfers(&r.flow_placed).map_err(BackendError::Mismatch)? {
-        cert.lemmas
-            .push(lemma(crate::backend_transfer::lemma(prog, &t, flags))?);
+        out.push(lemma(crate::backend_transfer::lemma(prog, &t, flags))?);
     }
     let halt = Relation::of(c.module(), p)?.codes[0].exit;
     let halts = crate::backend_transfer::halt_lemma(prog, halt, p.uses_memory());
-    cert.lemmas.push(lemma(halts)?);
+    out.push(lemma(halts)?);
     let t = crate::sim_transfer::transfers(&r.flow_placed, halt).map_err(BackendError::Mismatch)?;
     let mem = (p.program.machine.mem.len(), p.layout.stack_start());
     for x in &t.exchs {
         let l = crate::backend_transfer::exch_lemma(prog, *x, mem, flags);
-        cert.lemmas.push(lemma(l)?);
+        out.push(lemma(l)?);
     }
-    // with memory or flags, each branch pair's lemma with park flags,
-    // which states its lemma too (#386); a call's link stretches have
-    // their own lemma (`backend_link::link_lemma`, #396)
     for pl in &r.flow_lemmas {
         let l = match p.uses_memory() {
             false => crate::backend_rules::flow_lemma(pl),
             true => crate::backend_rules::parked_flow_lemma(pl),
         };
-        cert.lemmas.push(lemma(l)?);
+        out.push(lemma(l)?);
     }
-    // with memory or flags, each pair on a home register's parked stop
-    // lemma (#784): `TPark` where its flag is not live
     if p.uses_memory() {
         let cond = p.layout.cond();
         let parks = crate::backend_flow_park::lemmas(&r.flow_placed, &r.flow_lemmas, cond);
-        cert.lemmas.extend(parks.map_err(BackendError::Mismatch)?);
+        out.extend(parks.map_err(BackendError::Mismatch)?);
     }
-    // the backward form's path end stops (#444): each pair's backward stop
-    // lemma, with park flags in a memory program
     if mode == Mode::Inverse {
         for pl in &r.flow_lemmas {
             let back = crate::backend_flow_back::lemma(pl, p.uses_memory());
             if let Some(l) = back.map_err(BackendError::Mismatch)? {
-                cert.lemmas.push(l);
+                out.push(l);
             }
         }
     }
-    Ok(cert)
+    Ok(out)
 }
 
 /// The structural check of `p` and the certificate in `mode` with its
@@ -679,7 +676,9 @@ pub(crate) struct Query<'r> {
 
 /// The spans by their end, with their start: the structural check lays
 /// them end to end, so one ends at each index.
-fn by_end(spans: &BTreeMap<u32, Span>) -> Result<BTreeMap<u32, (u32, &Span)>, BackendError> {
+pub(crate) fn by_end(
+    spans: &BTreeMap<u32, Span>,
+) -> Result<BTreeMap<u32, (u32, &Span)>, BackendError> {
     let mut out = BTreeMap::new();
     for (start, sp) in spans {
         if out.insert(sp.end, (*start, sp)).is_some() {

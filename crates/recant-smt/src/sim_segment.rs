@@ -19,7 +19,7 @@ use recant_mir::ir::Link;
 use std::collections::BTreeMap;
 
 impl Query<'_> {
-    fn declare(&mut self, w: &mut Words, name: String, sort: Sort) -> String {
+    pub(crate) fn declare(&mut self, w: &mut Words, name: String, sort: Sort) -> String {
         let n = w.s.declare(&name, sort);
         self.inputs.push(n.clone());
         n
@@ -98,7 +98,7 @@ impl Query<'_> {
     /// The segment of block `k` of code `ci` from the frame `start` (the
     /// code's entry frame is `entry`); the first segment sets the frame
     /// `body` every block start keeps.
-    fn segment(
+    pub(crate) fn segment(
         &mut self,
         w: &mut Words,
         ci: usize,

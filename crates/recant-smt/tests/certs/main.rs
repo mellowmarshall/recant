@@ -204,6 +204,7 @@ mod sha256;
 mod sha256_rv32;
 mod sha256_rv32_near;
 mod sim;
+mod sim_backend_blocks;
 mod slices;
 mod slices_near;
 mod slices_pad;

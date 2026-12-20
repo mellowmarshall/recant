@@ -167,7 +167,7 @@ fn confirm(all: &[Accepted], name: &str) -> String {
 /// Is `c` proved? `false` when Z3
 /// does not decide it within its limits; a refuted or vacuous claim fails
 /// the test.
-fn proved(z3: &Z3, c: &Certificate, all: &[Accepted]) -> bool {
+pub(super) fn proved(z3: &Z3, c: &Certificate, all: &[Accepted]) -> bool {
     let v = match prove(z3, c) {
         Ok(v) => v,
         // Z3's exit status at its `-memory:` limit (ERR_MEMOUT)
@@ -231,10 +231,9 @@ fn tier2_suite_certificate_queries_are_built_and_the_same_on_every_build() {
 /// 33 times, each iteration a 64-bit restoring division in 32-bit words):
 /// the `backend` whole-run and `backend-sim` queries reach the memory
 /// limit, and so does `backend-back-sim`.
-const UNDECIDED: &[(&str, Claim)] = &[
-    ("suite::arith::fix16_div", Claim::BackendSim),
-    ("suite::arith::fix16_div", Claim::BackendBackSim),
-];
+/// `fix16_div` now proves per block via `sim_backend_blocks` (#525), so
+/// no accepted algorithm remains undecided here.
+pub(super) const UNDECIDED: &[(&str, Claim)] = &[];
 
 /// The simulation [`Claim`] of `kind` when it is a backend claim (`None` for
 /// lift claims, none of which are [`UNDECIDED`]).
@@ -276,11 +275,28 @@ fn prove_item(
             (cert.name, cert.claim, Some(true), false)
         }
         Kind::Backend => {
+            if let Some(ok) =
+                crate::sim_backend_blocks::prove_if_by_blocks(z3, all, x, &c, &n, Claim::BackendSim)
+            {
+                assert!(ok, "{n}: backend blocks failed");
+                return (n, Claim::BackendSim, Some(true), false);
+            }
             let cert = or(sim_backend::backend(&c, p, &n).map_err(|e| s(&e)));
             assert!(proved(z3, &cert, all), "{n}: neither form proved");
             (cert.name, cert.claim, Some(true), false)
         }
         Kind::BackendBack => {
+            if let Some(ok) = crate::sim_backend_blocks::prove_if_by_blocks(
+                z3,
+                all,
+                x,
+                &c,
+                &n,
+                Claim::BackendBackSim,
+            ) {
+                assert!(ok, "{n}: backend-back blocks failed");
+                return (n, Claim::BackendBackSim, Some(true), false);
+            }
             let build_whole = || {
                 if !l.headers.is_empty() {
                     return None;

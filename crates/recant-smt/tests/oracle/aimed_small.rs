@@ -179,6 +179,7 @@ pub(super) struct ModIndex<'a> {
     pub lines: Vec<&'a str>,
     pub datalayout: Vec<usize>,
     pub by_at: BTreeMap<String, Vec<usize>>,
+    pub by_define: BTreeMap<String, (usize, usize)>,
     pub by_group: BTreeMap<String, Vec<usize>>,
     pub by_meta: BTreeMap<String, usize>,
     pub meta_children: BTreeMap<usize, Vec<usize>>,
@@ -188,6 +189,7 @@ pub(super) fn index_module(ir: &str) -> ModIndex<'_> {
     let lines: Vec<&str> = ir.lines().collect();
     let mut datalayout = Vec::new();
     let mut by_at: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    let mut by_define: BTreeMap<String, (usize, usize)> = BTreeMap::new();
     let mut by_group: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     let mut by_meta: BTreeMap<String, usize> = BTreeMap::new();
     for (k, &l) in lines.iter().enumerate() {
@@ -196,6 +198,18 @@ pub(super) fn index_module(ir: &str) -> ModIndex<'_> {
         } else if let Some(rest) = l.strip_prefix('@') {
             if let Some(n) = rest.split(" = ").next().filter(|_| l.contains(" = ")) {
                 by_at.entry(n.to_string()).or_default().push(k);
+            }
+        } else if l.starts_with("define ") {
+            if let Some(at) = l.find(" @")
+                && let Some(end) = l[at + 2..].find('(')
+            {
+                let close = k + lines[k..]
+                    .iter()
+                    .position(|x| x.starts_with('}'))
+                    .unwrap_or(0);
+                by_define
+                    .entry(l[at + 2..at + 2 + end].to_string())
+                    .or_insert((k, close));
             }
         } else if l.starts_with("declare ") {
             if let Some(at) = l.find('@')
@@ -234,39 +248,137 @@ pub(super) fn index_module(ir: &str) -> ModIndex<'_> {
         lines,
         datalayout,
         by_at,
+        by_define,
         by_group,
         by_meta,
         meta_children,
     }
 }
 
-/// The body lines of `span` and of every function of the module it calls,
-/// transitively (#766: both readers inline a call of a function of the
-/// module, so its lines are the caller's meaning).
-fn with_callees(idx: &ModIndex<'_>, span: (usize, usize)) -> Vec<usize> {
+fn line_with_edit<'a>(
+    lines: &[&'a str],
+    edit: Option<(usize, &'a str, bool)>,
+    k: usize,
+) -> &'a str {
+    match edit {
+        Some((ek, et, _)) if k == ek => et,
+        Some((ek, _, true)) if k == ek + 1 => "",
+        _ => lines[k],
+    }
+}
+
+fn is_pure_scalar_def(lines: &[&str], (a, b): (usize, usize)) -> bool {
+    !lines[a + 1..b].iter().any(|l| {
+        let s = l.split(';').next().unwrap_or_default();
+        s.contains(" ptr ") || s.contains("load ") || s.contains("store ") || s.contains("alloca ")
+    })
+}
+
+/// The header lines (data layout, referenced globals, `declare`s, and
+/// `#N` attribute groups) and body lines (`span` and every module-defined
+/// function referenced from included bodies or globals by `@sym`, e.g.
+/// calls, `store ptr @` panic-store symbols, `panic_vtable` methods, or
+/// pure-scalar inlined `.exit` labels for `#1179` outlining), transitively
+/// (#766, #521).
+fn slice_closure(
+    idx: &ModIndex<'_>,
+    span: (usize, usize),
+    edit: Option<(usize, &str, bool)>,
+) -> (Vec<usize>, Vec<usize>) {
+    let line_at = |k: usize| line_with_edit(&idx.lines, edit, k);
     let mut spans = vec![span];
-    let mut k = 0;
-    while k < spans.len() {
-        let (a, b) = spans[k];
-        k += 1;
-        let calls = (a + 1..=b).filter(|&j| idx.lines[j].starts_with("  call void @"));
-        for j in calls.collect::<Vec<_>>() {
-            let l = idx.lines[j];
-            let head = &l[l.find('@').unwrap_or(0)..=l.find('(').unwrap_or(0)];
-            let def = idx
-                .lines
-                .iter()
-                .position(|d| d.starts_with("define ") && d.contains(head));
-            if let Some(d) = def.filter(|d| !spans.iter().any(|s| s.0 == *d)) {
-                let end = d + idx.lines[d..]
-                    .iter()
-                    .position(|x| x.starts_with('}'))
-                    .unwrap_or(0);
-                spans.push((d, end));
+    let mut seen_defs: HashSet<usize> = HashSet::from([span.0]);
+    let mut header_idx: Vec<usize> = idx.datalayout.clone();
+    let mut seen_hdr: HashSet<usize> = header_idx.iter().copied().collect();
+    let (mut def_i, mut hdr_i) = (0, header_idx.len());
+    while def_i < spans.len() || hdr_i < header_idx.len() {
+        while def_i < spans.len() {
+            let (a, b) = spans[def_i];
+            def_i += 1;
+            for j in a..=b {
+                let l = line_at(j);
+                if j > a
+                    && !l.starts_with(' ')
+                    && let Some((lbl, _)) = l.split_once(':')
+                    && let Some((sym, _)) = lbl.split_once(".exit")
+                    && let Some(&target) = idx.by_define.get(sym)
+                    && is_pure_scalar_def(&idx.lines, target)
+                    && seen_defs.insert(target.0)
+                {
+                    spans.push(target);
+                }
+                for tok in grammar_ir::tokens(l) {
+                    if let Some(name) = tok.strip_prefix('@') {
+                        if j > a
+                            && let Some(&target) = idx.by_define.get(name)
+                            && seen_defs.insert(target.0)
+                        {
+                            spans.push(target);
+                        }
+                        if let Some(ks) = idx.by_at.get(name) {
+                            for &hk in ks {
+                                if seen_hdr.insert(hk) {
+                                    header_idx.push(hk);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        while hdr_i < header_idx.len() {
+            let hk = header_idx[hdr_i];
+            hdr_i += 1;
+            let l = line_at(hk);
+            if l.starts_with('@') {
+                for tok in grammar_ir::tokens(l).into_iter().skip(1) {
+                    if let Some(name) = tok.strip_prefix('@') {
+                        if let Some(&target) = idx.by_define.get(name)
+                            && seen_defs.insert(target.0)
+                        {
+                            spans.push(target);
+                        }
+                        if let Some(ks) = idx.by_at.get(name) {
+                            for &k in ks {
+                                if seen_hdr.insert(k) {
+                                    header_idx.push(k);
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if l.starts_with("declare ") {
+                for g in l.rsplit(')').next().unwrap_or_default().split(' ') {
+                    if g.starts_with('#')
+                        && let Some(gs) = idx.by_group.get(g)
+                    {
+                        for &gk in gs {
+                            if seen_hdr.insert(gk) {
+                                header_idx.push(gk);
+                            }
+                        }
+                    }
+                }
             }
         }
     }
-    spans.into_iter().flat_map(|(a, b)| a..=b).collect()
+    let body: Vec<usize> = spans.into_iter().flat_map(|(a, b)| a..=b).collect();
+    for &k in &body {
+        for t in grammar_ir::tokens(line_at(k)) {
+            if t.len() > 1
+                && t.starts_with('#')
+                && t[1..].bytes().all(|b| b.is_ascii_digit())
+                && let Some(gs) = idx.by_group.get(&t)
+            {
+                for &gk in gs {
+                    if seen_hdr.insert(gk) {
+                        header_idx.push(gk);
+                    }
+                }
+            }
+        }
+    }
+    (header_idx, body)
 }
 
 pub(super) fn small_from(
@@ -275,58 +387,8 @@ pub(super) fn small_from(
     edit: Option<(usize, &str, bool)>,
     with_meta: bool,
 ) -> String {
-    let line_at = |k: usize| -> &str {
-        match edit {
-            Some((ek, et, _)) if k == ek => et,
-            Some((ek, _, true)) if k == ek + 1 => "",
-            _ => idx.lines[k],
-        }
-    };
-    let body = with_callees(idx, span);
-    let mut header_idx: Vec<usize> = idx.datalayout.clone();
-    let named: BTreeSet<String> = body
-        .iter()
-        .flat_map(|&k| grammar_ir::tokens(line_at(k)))
-        .filter_map(|t| t.strip_prefix('@').map(str::to_string))
-        .collect();
-    for n in &named {
-        if let Some(ks) = idx.by_at.get(n) {
-            for &k in ks {
-                let l = line_at(k);
-                header_idx.push(k);
-                if l.starts_with('@') {
-                    for f in grammar_ir::tokens(l)
-                        .into_iter()
-                        .skip(1)
-                        .filter_map(|t| t.strip_prefix('@').map(str::to_string))
-                    {
-                        if let Some(fs) = idx.by_at.get(&f) {
-                            header_idx.extend(fs.iter().copied());
-                        }
-                    }
-                } else if l.starts_with("declare ") {
-                    for g in l.rsplit(')').next().unwrap_or_default().split(' ') {
-                        if g.starts_with('#')
-                            && let Some(gs) = idx.by_group.get(g)
-                        {
-                            header_idx.extend(gs.iter().copied());
-                        }
-                    }
-                }
-            }
-        }
-    }
-    for &k in &body {
-        for t in grammar_ir::tokens(line_at(k)) {
-            if t.len() > 1
-                && t.starts_with('#')
-                && t[1..].bytes().all(|b| b.is_ascii_digit())
-                && let Some(gs) = idx.by_group.get(&t)
-            {
-                header_idx.extend(gs.iter().copied());
-            }
-        }
-    }
+    let line_at = |k: usize| line_with_edit(&idx.lines, edit, k);
+    let (header_idx, body) = slice_closure(idx, span, edit);
     let _ = with_meta;
     let mut seen: HashSet<&str> = HashSet::new();
     let mut kept_headers: Vec<&str> = Vec::new();
@@ -404,4 +466,63 @@ fn meta_refs(code: &str) -> Vec<&str> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn small_from_keeps_panic_store_define_and_its_dependencies() {
+        let ir = "\
+target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"
+@alloc_leaf = private unnamed_addr constant [1 x i8] c\"x\", align 1
+@vtable.1 = private unnamed_addr constant <{ [12 x i8], ptr }> <{ [12 x i8] c\"\\00\\00\\00\\00\\01\\00\\00\\00\\01\\00\\00\\00\", ptr @_RNvXs5_vtable_Debug3fmt }>, align 4
+declare dso_local noundef zeroext i1 @_RNvXsD_helper(ptr %self, ptr %f) #2
+attributes #1 = { nounwind }
+attributes #2 = { mustprogress }
+define void @entry(ptr %p) #1 {
+start:
+  store ptr @_RNvXsR_5Debug3fmt, ptr %p, align 8
+  store ptr @_RNvXsR_5Debug3fmt, ptr %p, align 8
+  store ptr @vtable.1, ptr %p, align 8
+  ret void
+}
+define internal noundef zeroext i1 @_RNvXsR_5Debug3fmt(ptr %self, ptr %f) #2 !guid !0 {
+start:
+  %r = tail call noundef zeroext i1 @_RNvXsD_helper(ptr %self, ptr %f)
+  ret i1 %r
+}
+define internal noundef zeroext i1 @_RNvXs5_vtable_Debug3fmt(ptr %self, ptr %f) #2 {
+start:
+  %p = load i8, ptr @alloc_leaf, align 1
+  ret i1 true
+}
+define internal void @unused() {
+start:
+  ret void
+}
+!0 = !{i32 7}
+";
+        let idx = index_module(ir);
+        let entry = idx.by_define["entry"];
+        let small = small_from(&idx, entry, None, false);
+        assert_eq!(
+            small
+                .matches("define internal noundef zeroext i1 @_RNvXsR_5Debug3fmt(")
+                .count(),
+            1
+        );
+        assert_eq!(
+            small
+                .matches("define internal noundef zeroext i1 @_RNvXs5_vtable_Debug3fmt(")
+                .count(),
+            1
+        );
+        assert!(small.contains("@alloc_leaf = private unnamed_addr constant"));
+        assert!(small.contains("declare dso_local noundef zeroext i1 @_RNvXsD_helper("));
+        assert!(small.contains("attributes #2 = { mustprogress }"));
+        assert!(small.contains("!0 = !{i32 7}"));
+        assert!(!small.contains("define internal void @unused()"));
+    }
 }

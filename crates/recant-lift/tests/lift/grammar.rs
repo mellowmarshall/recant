@@ -341,3 +341,58 @@ fn aimed_meta_near_misses_are_refused_nodes() {
         assert!(lift(&ok.ir, &sym).is_ok(), "{}", ok.what);
     });
 }
+
+#[test]
+fn call_modifiers_require_call_on_the_same_line() {
+    let ir = ir::ir_host();
+    let sym = symbol(ir, grammar_ir::QR);
+    let anchor = "  %_0.i18 = tail call noundef i32 @llvm.fshl.i32(i32 %_13, i32 %_13, i32 8)";
+    let want = "a call modifier without `call` on the same line";
+    for (what, repl) in [
+        (
+            "split tail",
+            "  %_0.i18 = tail\n  call noundef i32 @llvm.fshl.i32(i32 %_13, i32 %_13, i32 8)",
+        ),
+        (
+            "bare tail",
+            "  tail\n  call noundef i32 @llvm.fshl.i32(i32 %_13, i32 %_13, i32 8)",
+        ),
+        (
+            "bare musttail",
+            "  musttail\n  call noundef i32 @llvm.fshl.i32(i32 %_13, i32 %_13, i32 8)",
+        ),
+        (
+            "bare notail",
+            "  notail\n  call noundef i32 @llvm.fshl.i32(i32 %_13, i32 %_13, i32 8)",
+        ),
+        (
+            "double tail",
+            "  %_0.i18 = tail tail call noundef i32 @llvm.fshl.i32(i32 %_13, i32 %_13, i32 8)",
+        ),
+        ("tail add", "  %_0.i18 = tail add i32 %_13, 8"),
+    ] {
+        let bad = edit::edited(ir, grammar_ir::QR, anchor, repl);
+        match recant_lift::gate(&bad) {
+            Ok(_) => panic!("{what}: gate accepted"),
+            Err((_, e)) => assert!(e.contains(want), "{what}: {e}"),
+        }
+        match lift(&bad, &sym) {
+            Ok(_) => panic!("{what}: lifted"),
+            Err(e) => assert!(e.to_string().contains(want), "{what}: {e}"),
+        }
+    }
+    for ok_mod in ["tail", "musttail", "notail"] {
+        let ok_ir = edit::edited(
+            ir,
+            grammar_ir::QR,
+            anchor,
+            &format!(
+                "  %_0.i18 = {ok_mod} call noundef i32 @llvm.fshl.i32(i32 %_13, i32 %_13, i32 8)"
+            ),
+        );
+        assert!(
+            recant_lift::gate(&ok_ir).is_ok(),
+            "{ok_mod} call refused by text gate"
+        );
+    }
+}

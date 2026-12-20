@@ -566,15 +566,15 @@ fn stage1_matches_recant_check_on_enum_and_match_errors() {
         ),
         (
             &format!("{E}enum E {{ A(u32) }}\nstruct E s\nfn main() {{}}\n"),
-            "R-SYN-001",
+            "R-WF-018",
         ),
         (
             &format!("{E}enum E {{ A(u32) }}\nx: struct E\nfn main() {{}}\n"),
-            "R-SYN-001",
+            "R-WF-018",
         ),
         (
             &format!("{E}enum E {{ A(u32) }}\nfn f(v: struct E) {{}}\nfn main() {{}}\n"),
-            "R-SYN-001",
+            "R-WF-018",
         ),
         (
             &format!(

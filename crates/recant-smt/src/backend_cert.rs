@@ -177,12 +177,14 @@ fn forward(
     p: &Compiled,
     x: &[String],
     data: &Option<Data>,
-) -> Result<Vec<Stop>, BackendError> {
+) -> Result<(Vec<Stop>, Vec<String>), BackendError> {
     let store: Vec<Val> = x.iter().map(|n| Val::T(n.clone())).collect();
     let mut start = load(p, &store, 0);
     start.data = data.clone();
     let img = image(p)?;
-    pisa::run(w, img, Dir::Forward, vec![("true".to_string(), start)]).map_err(BackendError::Pisa)
+    let ends = pisa::run_ends(w, img, Dir::Forward, vec![("true".to_string(), start)])
+        .map_err(BackendError::Pisa)?;
+    Ok((ends.stops, ends.branches))
 }
 
 fn declare(s: &mut Script, n: usize) -> Vec<String> {
@@ -204,6 +206,16 @@ fn halted<'a>(p: &Compiled, stops: &'a [Stop]) -> Vec<&'a Stop> {
 #[doc = backend_claim!()]
 /// The premise, which must be `sat`, is that the R-MIR run can end.
 pub fn backend(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, BackendError> {
+    backend_cases(c, p, name).map(|(cert, _)| cert)
+}
+
+/// [`backend`] together with the first branch guard of each side's run
+/// (R-MIR then PISA-T, deduplicated) for [`crate::cert_split::Parts::by_cases`].
+pub fn backend_cases(
+    c: &Checked,
+    p: &Compiled,
+    name: &str,
+) -> Result<(Certificate, Vec<String>), BackendError> {
     image(p)?;
     if c.module().vars.len() != p.layout.vars() {
         return Err(BackendError::Mismatch(format!(
@@ -213,7 +225,7 @@ pub fn backend(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, Bac
         )));
     }
     if p.uses_memory() {
-        return backend_memory(c, p, name, Dir::Forward);
+        return backend_memory(c, p, name, Dir::Forward).map(|cert| (cert, Vec::new()));
     }
     let mut s = Script::new();
     s.comment(&format!(
@@ -228,7 +240,13 @@ pub fn backend(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, Bac
     }
     let r = rmir::encode(&mut s, c, Target::Main, Dir::Forward, &x).map_err(BackendError::Rmir)?;
     let mut w = Words::new(&mut s);
-    let stops = forward(&mut w, p, &x, &None)?;
+    let (stops, fwd_branches) = forward(&mut w, p, &x, &None)?;
+    let mut cases = Vec::new();
+    for b in r.branches.first().into_iter().chain(fwd_branches.first()) {
+        if !cases.contains(b) {
+            cases.push(b.clone());
+        }
+    }
     let done = halted(p, &stops);
     let traps = bm::Traps::of(p);
     let asserts: Vec<String> = stops
@@ -255,14 +273,17 @@ pub fn backend(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, Bac
     let mut premises = s.clone();
     premises.assert_named("rmir_run_can_end", &r.ok);
     s.assert_named("backend_differs", &not(&claim));
-    Ok(Certificate {
-        lemmas: Vec::new(),
-        claim: Claim::Backend,
-        name: name.to_string(),
-        query: two_checks(&premises, &s),
-        inputs: x,
-        refine: None,
-    })
+    Ok((
+        Certificate {
+            lemmas: Vec::new(),
+            claim: Claim::Backend,
+            name: name.to_string(),
+            query: two_checks(&premises, &s),
+            inputs: x,
+            refine: None,
+        },
+        cases,
+    ))
 }
 
 /// The `backend` certificate of `p`, which uses the data memory or park
@@ -308,7 +329,7 @@ fn backend_memory(
     let mut w = Words::new(&mut s);
     let (stops, done) = match dir {
         Dir::Forward => {
-            let stops = forward(&mut w, p, &x, &data)?;
+            let (stops, _) = forward(&mut w, p, &x, &data)?;
             let done = halted(p, &stops).into_iter().cloned().collect::<Vec<_>>();
             (stops, done)
         }
@@ -390,8 +411,17 @@ pub fn backend_backward(
 #[doc = backend_back_memory_claim!()]
 /// Its premise is that the forward run can halt or stop as a core stop.
 pub fn backend_back(p: &Compiled, name: &str) -> Result<Certificate, BackendError> {
+    backend_back_cases(p, name).map(|(cert, _)| cert)
+}
+
+/// [`backend_back`] together with the first branch guard of the forward
+/// PISA-T run for [`crate::cert_split::Parts::by_cases`].
+pub fn backend_back_cases(
+    p: &Compiled,
+    name: &str,
+) -> Result<(Certificate, Vec<String>), BackendError> {
     if p.uses_memory() {
-        return backend_back_memory(p, name);
+        return backend_back_memory(p, name).map(|cert| (cert, Vec::new()));
     }
     let mut s = Script::new();
     s.comment(&format!(
@@ -404,7 +434,8 @@ pub fn backend_back(p: &Compiled, name: &str) -> Result<Certificate, BackendErro
         s.assert_named("entry_zero", &z);
     }
     let mut w = Words::new(&mut s);
-    let fwd = forward(&mut w, p, &x, &None)?;
+    let (fwd, fwd_branches) = forward(&mut w, p, &x, &None)?;
+    let cases = fwd_branches.first().cloned().into_iter().collect();
     let starts = fwd.iter().map(|t| (t.guard.clone(), t.m.clone())).collect();
     let can_halt = merged(&mut w, &halted(p, &fwd)).any;
     let back = pisa::run(&mut w, image(p)?, Dir::Backward, starts).map_err(BackendError::Pisa)?;
@@ -424,14 +455,17 @@ pub fn backend_back(p: &Compiled, name: &str) -> Result<Certificate, BackendErro
     let mut premises = s.clone();
     premises.assert_named("forward_run_can_halt", &can_halt);
     s.assert_named("back_run_differs", &not(&and(&claim)));
-    Ok(Certificate {
-        lemmas: Vec::new(),
-        claim: Claim::BackendBack,
-        name: name.to_string(),
-        query: two_checks(&premises, &s),
-        inputs: x,
-        refine: None,
-    })
+    Ok((
+        Certificate {
+            lemmas: Vec::new(),
+            claim: Claim::BackendBack,
+            name: name.to_string(),
+            query: two_checks(&premises, &s),
+            inputs: x,
+            refine: None,
+        },
+        cases,
+    ))
 }
 
 /// [`backend_back`] of a program that uses the data memory or park flags.
@@ -449,7 +483,7 @@ fn backend_back_memory(p: &Compiled, name: &str) -> Result<Certificate, BackendE
     }
     let data = bm::start(&mut s, p);
     let mut w = Words::new(&mut s);
-    let fwd = forward(&mut w, p, &x, &data)?;
+    let (fwd, _) = forward(&mut w, p, &x, &data)?;
     let starts = fwd.iter().map(|t| (t.guard.clone(), t.m.clone())).collect();
     let traps = bm::Traps::of(p);
     let core = |t: &&Stop| {

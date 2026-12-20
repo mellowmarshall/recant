@@ -76,6 +76,9 @@ pub struct Ends {
     pub cuts: Vec<Stop>,
     /// The paths a replaced step stopped: the guard and the note.
     pub notes: Vec<(String, usize)>,
+    /// The first branch guard taken on each top-level symbolic split
+    /// (mirroring `rmir::Run::branches`).
+    pub branches: Vec<String>,
 }
 
 impl Ends {

@@ -45,32 +45,8 @@ fn loop_free(c: &recant_mir::wf::Checked) -> bool {
 }
 
 /// The whole-function certificates of the structural backend check's
-/// cross-check that are undecided at the attempt limit, with their
-/// measured answer (#556): each must stay undecided (an entry that is
-/// proved or refuted, or whose certificate is not built, is an error),
-/// and every other certificate must prove.
-const UNDECIDED_BACKEND: &[(&str, Claim, &str)] = &[
-    (
-        "lifted kernels::refused_wide",
-        Claim::Backend,
-        "[\"sat\", \"unknown\"] at the attempt limit, 150.7 s (cold, #556): the two-word product (#496), as its BackendSim",
-    ),
-    (
-        "lifted kernels::refused_wide",
-        Claim::BackendBack,
-        "[\"sat\", \"unknown\"] at the attempt limit, 30.8 s (cold, #556): the two-word product (#496), as its BackendSim",
-    ),
-    (
-        "lifted kernels::quant::saturating_rounding_doubling_high_mul",
-        Claim::Backend,
-        "[\"sat\", \"unknown\"] at the attempt limit, 162.6 s (cold, #556): the two-word product (#496), as its BackendSim",
-    ),
-    (
-        "lifted kernels::quant::saturating_rounding_doubling_high_mul",
-        Claim::BackendBack,
-        "[\"sat\", \"unknown\"] at the attempt limit, 46.0 s (cold, #556): the two-word product (#496), as its Backend",
-    ),
-];
+/// cross-check that are undecided at the attempt limit (now empty, #507).
+const UNDECIDED_BACKEND: &[(&str, Claim, &str)] = &[];
 
 #[test]
 #[ignore = "audit: the whole-function backend certificates, the structural check's cross-check"]
@@ -89,20 +65,31 @@ fn whole_function_backend_certificates_agree_with_the_structural_check_body(z3: 
         let c = wf::check(&b.module).expect("checked");
         let p = &b.compiled;
         check(&c, p).unwrap_or_else(|e| panic!("{}: structural: {e}", b.name));
-        let mut certs: Vec<Certificate> = vec![
-            backend_words(&c, p, &b.name).expect("built"),
-            backend_back_words(&c, p, &b.name).expect("built"),
+        let mut certs: Vec<(Certificate, Vec<String>)> = vec![
+            (backend_words(&c, p, &b.name).expect("built"), Vec::new()),
+            (
+                backend_back_words(&c, p, &b.name).expect("built"),
+                Vec::new(),
+            ),
         ];
         let words = 2usize;
         let mut whole = 0usize;
         if loop_free(&c) {
-            certs.push(backend_cert::backend(&c, p, &b.name).expect("built"));
-            certs.push(backend_cert::backend_back(p, &b.name).expect("built"));
+            certs.push(backend_cert::backend_cases(&c, p, &b.name).expect("built"));
+            certs.push(backend_cert::backend_back_cases(p, &b.name).expect("built"));
             whole += 2;
         }
         let (mut seen, mut failed) = (Vec::new(), Vec::new());
-        for cert in certs {
-            let v = support::prove(z3, &cert).unwrap_or_else(|e| panic!("{}: {e}", b.name));
+        for (cert, cases) in certs {
+            let split_cases = match support::BY_PARTS_ABSTRACT
+                .iter()
+                .any(|(n, k)| *n == b.name && *k == cert.claim)
+            {
+                true => cases.as_slice(),
+                false => &[],
+            };
+            let v = support::prove_cases(z3, &cert, split_cases)
+                .unwrap_or_else(|e| panic!("{}: {e}", b.name));
             let listed = UNDECIDED_BACKEND
                 .iter()
                 .any(|(n, k, _)| *n == b.name && *k == cert.claim);
@@ -485,4 +472,98 @@ fn the_reproduced_bodies_are_the_recorded_tests() {
         .map(|(_, t)| *t)
         .collect();
     assert_eq!(names, listed);
+}
+
+#[test]
+fn backend_cases_split_the_two_word_product_claims() {
+    use recant_smt::cert_split::Parts;
+    let targets = [
+        "lifted kernels::quant::saturating_rounding_doubling_high_mul",
+        "lifted kernels::refused_wide",
+    ];
+    let mut found = 0usize;
+    for b in compiled_lifted() {
+        if !targets.contains(&b.name.as_str()) {
+            continue;
+        }
+        found += 1;
+        let c = wf::check(&b.module).expect("checked");
+        let p = &b.compiled;
+        let fwd_plain = backend_cert::backend(&c, p, &b.name).expect("backend");
+        let (fwd, fwd_cases) = backend_cert::backend_cases(&c, p, &b.name).expect("backend_cases");
+        assert_eq!(fwd.query, fwd_plain.query, "{}: fwd query", b.name);
+        assert_eq!(fwd_cases.len(), 2, "{}: fwd cases {fwd_cases:?}", b.name);
+        for t in &fwd_cases {
+            assert!(
+                fwd.query
+                    .contains(&format!("(define-fun {t} () Bool (and true ")),
+                "{}: {t} is not a top-level guard",
+                b.name
+            );
+        }
+        let back_plain = backend_cert::backend_back(p, &b.name).expect("backend_back");
+        let (back, back_cases) =
+            backend_cert::backend_back_cases(p, &b.name).expect("backend_back_cases");
+        assert_eq!(back.query, back_plain.query, "{}: back query", b.name);
+        assert_eq!(back_cases.len(), 1, "{}: back cases {back_cases:?}", b.name);
+        for t in &back_cases {
+            assert!(
+                back.query
+                    .contains(&format!("(define-fun {t} () Bool (and true ")),
+                "{}: {t} is not a top-level guard",
+                b.name
+            );
+        }
+        for (cert, cases, want_parts) in [(fwd, fwd_cases, 144usize), (back, back_cases, 66usize)] {
+            let parts = Parts::by_cases(&cert, &cases).expect("splits");
+            let base = Parts::of(&cert).expect("base splits");
+            assert_eq!(
+                parts.claims().len(),
+                want_parts,
+                "{}: {:?}",
+                b.name,
+                cert.claim
+            );
+            assert_eq!(
+                parts.claims().len(),
+                base.claims().len() * (1usize << cases.len()),
+                "{}: {:?}",
+                b.name,
+                cert.claim
+            );
+            for (i, cl) in base.claims().iter().enumerate() {
+                let slice = &parts.claims()[i * (1 << cases.len())..(i + 1) * (1 << cases.len())];
+                for (a, part) in slice.iter().enumerate() {
+                    let mut want = cl.clone();
+                    for (j, t) in cases.iter().enumerate().rev() {
+                        let lit = if a >> j & 1 == 1 {
+                            t.clone()
+                        } else {
+                            format!("(not {t})")
+                        };
+                        want = format!("(=> {lit} {want})");
+                    }
+                    assert_eq!(part, &want, "{}: part {i}.{a}", b.name);
+                }
+            }
+            assert!(
+                support::BY_PARTS
+                    .iter()
+                    .any(|(n, k, _)| *n == b.name && *k == cert.claim),
+                "{} {:?} missing from BY_PARTS",
+                b.name,
+                cert.claim
+            );
+            assert!(
+                support::BY_PARTS_ABSTRACT
+                    .iter()
+                    .any(|(n, k)| *n == b.name && *k == cert.claim),
+                "{} {:?} missing from BY_PARTS_ABSTRACT",
+                b.name,
+                cert.claim
+            );
+        }
+    }
+    assert_eq!(found, targets.len());
+    assert!(UNDECIDED_BACKEND.is_empty());
 }

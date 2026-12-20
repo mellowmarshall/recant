@@ -263,7 +263,7 @@ procedure pcompound
   fsp += 1
 
 procedure pstart
-  sk ^= (cur == C_NAME) + 2 * (cur == T_SKIP || cur == T_CALL || cur == T_UNCALL || (cur >= T_BURN && cur <= T_ASSERT) || (modern == 0 && (cur == T_INEND || (cur >= T_PARK && cur <= T_WAKEZ)))) + 3 * (cur == T_IF || cur == T_FROM || cur == T_FOR || cur == T_LOCAL || cur == T_WITH) + 4 * (cur == T_LET);
+  sk ^= (cur == C_NAME) + 2 * (cur == T_SKIP || cur == T_CALL || cur == T_UNCALL || (cur >= T_BURN && cur <= T_ASSERT) || (modern == 0 && (cur == T_INEND || (cur >= T_PARK && cur <= T_WAKEZ)))) + 3 * (cur == T_IF || cur == T_FROM || cur == T_FOR || cur == T_LOCAL || cur == T_WITH) + 4 * (cur == T_LET) + 5 * (cur == T_MATCH);
   if sk == 0 then
     call refuse
   fi sk == 0;
@@ -282,10 +282,14 @@ procedure pstart
     call plet;
     mode ^= 1
   fi sk == 4;
+  if sk == 5 then
+    call pmatch;
+    mode ^= 1
+  fi sk == 5;
   burn sk
 
 procedure pafter
-  sc ^= (cur == T_SEMI) + 2 * (cur != T_SEMI && fsp == 0) + 3 * (cur != T_SEMI && fsp != 0);
+  sc ^= (cur == T_SEMI) + 2 * (cur != T_SEMI && fsp == em_fbase) + 3 * (cur != T_SEMI && fsp != em_fbase);
   if sc == 1 then
     call advance;
     mode ^= 1

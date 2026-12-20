@@ -212,6 +212,10 @@ procedure wstmt1
     jwl ^= nb[rnode];
     call wpushl
   fi jwk == S_LOCAL;
+  if jwk == S_EMATCH then
+    jwl ^= na[rnode];
+    call wpushl
+  fi jwk == S_EMATCH;
   if jwk == S_IF || jwk == S_FROM || jwk == S_LOCAL then
     jwl ^= nd[rnode];
     call wpushx

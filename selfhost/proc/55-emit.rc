@@ -50,6 +50,10 @@ procedure estmt
   if rk == S_LET then
     call elet
   fi rk == S_LET;
+  if rk == S_EMATCH then
+    elh ^= na[rnode];
+    call elist
+  fi rk == S_EMATCH;
   if rk >= S_CALL then
     call esimple
   fi rk >= S_CALL

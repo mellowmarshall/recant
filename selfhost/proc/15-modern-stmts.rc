@@ -340,6 +340,27 @@ procedure mstmt
     call mlet
   fi msk == 10;
   if msk == 11 then
-    call wmatch
+    em_q9 ^= 0;
+    if mi + 2 < ntok then
+      em_a ^= tc[mi + 1];
+      em_b ^= tc[mi + 2];
+      em_q8 ^= em_a == C_NAME && em_b == T_LBR;
+      burn em_b;
+      burn em_a;
+      if em_q8 then
+        em_x ^= mi + 1;
+        call em_m_isvar;
+        burn em_x;
+        em_q9 ^= em_r;
+        burn em_r
+      fi em_q8;
+      burn em_q8
+    fi mi + 2 < ntok;
+    if em_q9 then
+      call em_m_match
+    else
+      call wmatch
+    fi em_q9;
+    burn em_q9
   fi msk == 11;
   burn msk

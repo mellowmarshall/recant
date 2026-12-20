@@ -179,7 +179,7 @@ procedure qiglb_find
     ql_qiglb_find_1 ^= qin_p < jghe;
     if ql_qiglb_find_1 then
       qin_t ^= tc[qin_p];
-      qin_y ^= (qin_t == T_STRUCT) + 2 * (qin_t == T_ARRAY) + 3 * (qin_t == T_CONST);
+      qin_y ^= (qin_t == T_STRUCT || qin_t == T_ENUM) + 2 * (qin_t == T_ARRAY) + 3 * (qin_t == T_CONST);
       if qin_y == 0 then
         qin_p += 1
       fi qin_y == 0;

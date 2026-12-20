@@ -206,7 +206,7 @@ procedure hocc
   hok ^= tc[hoj - 1];
   hox ^= tc[hoj - 2];
   hoy ^= tc[hoj + 1];
-  htp ^= hok == T_COLON || hok == T_ARROW || hok == T_AMP || hok == T_AS || (hok == T_MUT && hox == T_AMP) || (hok == T_LB && hoy == T_SEMI);
+  htp ^= hok == T_COLON || hok == T_ARROW || hok == T_AMP || hok == T_AS || (hok == T_MUT && hox == T_AMP) || (hok == T_LB && hoy == T_SEMI) || hoy == T_COLCOL;
   hgx ^= hfk - 1;
   hry ^= har[hgx];
   hgt ^= han[hgx];

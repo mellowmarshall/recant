@@ -1,0 +1,416 @@
+procedure em_m_eq
+  em_a ^= tl[em_x];
+  em_b ^= tl[em_y];
+  em_q0 ^= em_a == em_b;
+  if em_q0 then
+    em_c ^= ts[em_x];
+    em_d ^= ts[em_y];
+    from em_e == 0 do
+      skip
+    loop
+      em_f ^= src[em_c + em_e];
+      em_g ^= src[em_d + em_e];
+      em_h += em_f != em_g;
+      burn em_g;
+      burn em_f;
+      em_e += 1
+    until em_e >= em_a;
+    burn em_e;
+    burn em_d;
+    burn em_c
+  fi em_q0;
+  em_r ^= em_q0 && em_h == 0;
+  burn em_h;
+  burn em_q0;
+  burn em_b;
+  burn em_a
+
+procedure em_m_istype
+  em_r ^= 0;
+  from em_i == 0 do
+    skip
+  loop
+    em_q1 ^= em_i < em_mtn && em_r == 0;
+    if em_q1 then
+      em_y ^= em_mt[em_i];
+      call em_m_eq;
+      burn em_y
+    fi em_q1;
+    burn em_q1;
+    em_i += 1
+  until em_i >= em_mtn || em_r != 0;
+  burn em_i
+
+procedure em_m_isvar
+  em_r ^= 0;
+  from em_i == 0 do
+    skip
+  loop
+    em_q1 ^= em_i < em_mvn && em_r == 0;
+    if em_q1 then
+      em_y ^= em_mv[em_i];
+      call em_m_eq;
+      burn em_y
+    fi em_q1;
+    burn em_q1;
+    em_i += 1
+  until em_i >= em_mvn || em_r != 0;
+  burn em_i;
+  em_q2 ^= em_r == 0;
+  if em_q2 then
+    from em_i == 0 do
+      skip
+    loop
+      em_q1 ^= em_i < em_mpn && em_r == 0;
+      if em_q1 then
+        em_y ^= em_mp[em_i];
+        call em_m_eq;
+        burn em_y
+      fi em_q1;
+      burn em_q1;
+      em_i += 1
+    until em_i >= em_mpn || em_r != 0;
+    burn em_i
+  fi em_q2;
+  burn em_q2
+
+procedure em_m_pclr
+  from em_i == 0 do
+    skip
+  loop
+    em_q1 ^= em_mpn != 0;
+    if em_q1 then
+      em_mpn -= 1;
+      em_a ^= em_mp[em_mpn];
+      em_mp[em_mpn] ^= em_a;
+      burn em_a
+    fi em_q1;
+    burn em_q1;
+    em_i += 1
+  until em_mpn == 0;
+  burn em_i
+
+procedure em_m_rec
+  em_x ^= em_t;
+  call em_m_istype;
+  burn em_x;
+  if em_r != 0 then
+    if em_m_ctx == 1 then
+      em_q2 ^= em_mvn >= EM_MV_MAX;
+      if em_q2 then
+        call mfail
+      else
+        em_mv[em_mvn] ^= mnm;
+        em_mvn += 1
+      fi em_q2;
+      burn em_q2
+    fi em_m_ctx == 1;
+    if em_m_ctx == 2 then
+      em_q2 ^= em_mpn >= EM_MP_MAX;
+      if em_q2 then
+        call mfail
+      else
+        em_mp[em_mpn] ^= mnm;
+        em_mpn += 1
+      fi em_q2;
+      burn em_q2
+    fi em_m_ctx == 2
+  fi em_r != 0
+
+procedure em_m_sc
+  em_q2 ^= mk >= T_BOOL && mk < T_BOOL + 9;
+  if em_q2 then
+    call mcopy
+  else
+    call mfail
+  fi em_q2;
+  burn em_q2
+
+procedure em_m_titem
+  call em_m_sc
+
+procedure em_m_field
+  em_q3 ^= (mk == C_NAME) + 2 * (mk >= T_BOOL && mk < T_BOOL + 9);
+  if em_q3 == 1 then
+    em_k ^= mi;
+    call mnext;
+    mz ^= T_COLON;
+    call mwant;
+    burn mz;
+    call mnext;
+    call s_mtype_sec;
+    call em_m_sc;
+    burn s_t;
+    mj ^= em_k;
+    call mputat;
+    burn mj;
+    burn em_k
+  fi em_q3 == 1;
+  if em_q3 == 2 then
+    call mcopy;
+    call mname
+  fi em_q3 == 2;
+  if em_q3 == 0 then
+    call mfail
+  fi em_q3 == 0;
+  burn em_q3
+
+procedure em_m_var
+  call mname;
+  em_q4 ^= (mk == T_LP) + 2 * (mk == T_LBR);
+  if em_q4 == 1 then
+    call mcopy;
+    from em_l == 0 do
+      call em_m_titem;
+      em_l += 1;
+      em_q2 ^= mk == T_COMMA;
+      if em_q2 then
+        call mcopy
+      fi em_q2
+    loop
+      burn em_q2
+    until em_q2 == 0 || mbad != 0;
+    burn em_q2;
+    burn em_l;
+    mz ^= T_RP;
+    call mwant;
+    burn mz;
+    call mcopy
+  fi em_q4 == 1;
+  if em_q4 == 2 then
+    call mcopy;
+    from em_l == 0 do
+      call em_m_field;
+      em_l += 1;
+      mzc ^= T_RBR;
+      call mcomma;
+      burn mzc
+    loop
+      skip
+    until mfc == 0 || mbad != 0;
+    burn em_l;
+    mz ^= T_RBR;
+    call mwant;
+    burn mz;
+    call mcopy
+  fi em_q4 == 2;
+  burn em_q4
+
+procedure menum
+  call mcopy;
+  em_q5 ^= em_mtn < EM_MT_MAX;
+  if em_q5 then
+    em_mt[em_mtn] ^= mi;
+    em_mtn += 1
+  else
+    call mfail
+  fi em_q5;
+  burn em_q5;
+  call mname;
+  mz ^= T_LBR;
+  call mwant;
+  burn mz;
+  call mcopy;
+  em_q5 ^= mk == T_RBR;
+  if em_q5 then
+    call mfail
+  else
+    from em_m == 0 do
+      call em_m_var;
+      em_m += 1;
+      mzc ^= T_RBR;
+      call mcomma;
+      burn mzc
+    loop
+      skip
+    until mfc == 0 || mbad != 0;
+    burn em_m
+  fi em_q5;
+  burn em_q5;
+  mz ^= T_RBR;
+  call mwant;
+  burn mz;
+  call mcopy
+
+procedure pe_sc
+  s_a ^= cur == T_SECRET;
+  if s_a != 0 && modern == 0 then
+    call refuse
+  fi s_a != 0 && modern == 0;
+  if s_a then
+    call advance
+  fi s_a;
+  if cur == T_SECRET then
+    call refuse
+  fi cur == T_SECRET;
+  nsec[sq] ^= s_a;
+  burn s_a;
+  em_q6 ^= cur >= T_BOOL && cur < T_BOOL + 9;
+  if em_q6 == 0 then
+    call refuse
+  fi em_q6 == 0;
+  burn em_q6;
+  call ptype
+
+procedure pe_tlist
+  em_au ^= zh;
+  em_av ^= zt;
+  burn zh;
+  burn zt;
+  vsq <=> sq;
+  call advance;
+  from em_zr == 0 do
+    call new_node;
+    sq <=> sn;
+    call pe_sc;
+    sn <=> sq;
+    call plink;
+    em_zr += 1
+  loop
+    call advance
+  until cur != T_COMMA;
+  burn em_zr;
+  want ^= T_RP;
+  call expect;
+  burn want;
+  res ^= zh;
+  burn zh;
+  burn zt;
+  zh ^= em_au;
+  zt ^= em_av;
+  burn em_av;
+  burn em_au;
+  vsq <=> sq
+
+procedure pe_rlist
+  em_au ^= zh;
+  em_av ^= zt;
+  burn zh;
+  burn zt;
+  vsq <=> sq;
+  call advance;
+  from em_zr == 0 do
+    call new_node;
+    sq <=> sn;
+    call pe_sc;
+    call take_name;
+    nt[sq] ^= got;
+    burn got;
+    sn <=> sq;
+    call plink;
+    em_zr += 1
+  loop
+    call advance
+  until cur != T_COMMA;
+  burn em_zr;
+  want ^= T_RBR;
+  call expect;
+  burn want;
+  res ^= zh;
+  burn zh;
+  burn zt;
+  zh ^= em_au;
+  zt ^= em_av;
+  burn em_av;
+  burn em_au;
+  vsq <=> sq
+
+procedure pe_var
+  call new_node;
+  sq <=> sn;
+  call take_name;
+  nt[sq] ^= got;
+  burn got;
+  em_q7 ^= (cur == T_LP) + 2 * (cur == T_LBR);
+  ny[sq] ^= em_q7;
+  if em_q7 == 1 then
+    call pe_tlist;
+    na[sq] ^= res;
+    burn res
+  fi em_q7 == 1;
+  if em_q7 == 2 then
+    call pe_rlist;
+    na[sq] ^= res;
+    burn res
+  fi em_q7 == 2;
+  burn em_q7;
+  sn <=> sq;
+  call plink
+
+procedure pe_vars
+  vsq <=> sq;
+  call advance;
+  if cur == T_RBR then
+    call refuse
+  fi cur == T_RBR;
+  from zr == 0 do
+    call pe_var;
+    zr += 1;
+    em_pco ^= cur == T_COMMA;
+    if em_pco then
+      call advance
+    fi em_pco;
+    burn em_pgo;
+    em_pgo ^= em_pco && cur != T_RBR;
+    burn em_pco
+  loop
+    skip
+  until em_pgo == 0;
+  burn em_pgo;
+  burn zr;
+  want ^= T_RBR;
+  call expect;
+  burn want;
+  res ^= zh;
+  burn zh;
+  burn zt;
+  vsq <=> sq
+
+procedure penum
+  call advance;
+  call take_name;
+  zsd ^= cur == T_LBR;
+  if zsd then
+    s_a ^= nsec[sq];
+    if s_a != 0 then
+      call refuse
+    fi s_a != 0;
+    burn s_a;
+    nk[sq] ^= D_EDEF;
+    nt[sq] ^= got;
+    burn got;
+    call pe_vars;
+    na[sq] ^= res;
+    burn res
+  else
+    nk[sq] ^= D_SVAR;
+    nev[sq] ^= 1;
+    nc[sq] ^= got;
+    burn got;
+    call take_name;
+    nt[sq] ^= got;
+    burn got
+  fi zsd;
+  burn zsd
+
+procedure em_is_tag
+  em_t ^= tl[vy];
+  em_q8 ^= em_t == 3;
+  if em_q8 then
+    em_c ^= ts[vy];
+    em_d ^= src[em_c];
+    em_e ^= src[em_c + 1];
+    em_f ^= src[em_c + 2];
+    em_q9 ^= em_d == 116 && em_e == 97 && em_f == 103;
+    burn em_f;
+    burn em_e;
+    burn em_d;
+    burn em_c
+  fi em_q8;
+  burn em_t;
+  if em_q9 then
+    vf ^= rtf[vrt];
+    vf += 1
+  fi em_q9;
+  burn em_q9;
+  burn em_q8

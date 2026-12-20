@@ -26,12 +26,22 @@ procedure eif
     qs ^= Q_IF4;
     call cputs;
     eind += 1;
+    em_etg ^= emb[rnode];
+    if em_etg != 0 then
+      call em_enter_em
+    fi em_etg != 0;
+    burn em_etg;
     rwq ^= 2;
     call eself;
     elh ^= nb[rnode];
     call elist
   fi rph == 1;
   if rph == 2 then
+    em_etg ^= emb[rnode];
+    if em_etg != 0 then
+      call em_leave_em
+    fi em_etg != 0;
+    burn em_etg;
     eind -= 1;
     qs ^= Q_ELSE;
     call cputs;

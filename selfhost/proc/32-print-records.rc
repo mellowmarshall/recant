@@ -17,6 +17,181 @@ procedure wpath
   burn vp;
   burn vx
 
+procedure wenum
+  pk ^= T_ENUM;
+  call putkw;
+  call putsp;
+  pt ^= nt[wnode];
+  call puttok;
+  call putsp;
+  ob ^= 123;
+  call putb;
+  call putsp;
+  em_a ^= na[wnode];
+  from em_b == 0 do
+    skip
+  loop
+    em_q0 ^= em_a != 0;
+    if em_q0 then
+      if em_b != 0 then
+        ob ^= 44;
+        call putb;
+        call putsp
+      fi em_b != 0;
+      pt ^= nt[em_a];
+      call puttok;
+      em_c ^= ny[em_a];
+      if em_c != 0 then
+        ob ^= 40 + (em_c == 2) * 83;
+        call putb;
+        em_d ^= na[em_a];
+        from em_e == 0 do
+          skip
+        loop
+          em_q1 ^= em_d != 0;
+          if em_q1 then
+            if em_e != 0 then
+              ob ^= 44;
+              call putb;
+              call putsp
+            fi em_e != 0;
+            wtn ^= em_d;
+            call wtyp;
+            wtn ^= em_d;
+            if em_c == 2 then
+              call putsp;
+              pt ^= nt[em_d];
+              call puttok
+            fi em_c == 2;
+            em_f ^= nx[em_d];
+            burn em_d;
+            em_d <=> em_f
+          fi em_q1;
+          burn em_q1;
+          em_e += 1
+        until em_d == 0;
+        burn em_e;
+        ob ^= 41 + (em_c == 2) * 84;
+        call putb
+      fi em_c != 0;
+      burn em_c;
+      em_f ^= nx[em_a];
+      burn em_a;
+      em_a <=> em_f;
+      em_b += 1
+    fi em_q0;
+    burn em_q0
+  until em_a == 0;
+  burn em_b;
+  call putsp;
+  ob ^= 125;
+  call putb;
+  wq ^= PH_NEXT;
+  call wself
+
+procedure wematch
+  if wph == 0 then
+    pk ^= T_MATCH;
+    call putkw;
+    call putsp;
+    pt ^= nt[wnode];
+    call puttok;
+    call putsp;
+    ob ^= 123;
+    call putb;
+    call putsp;
+    wq ^= PH_NEXT;
+    call wself;
+    wq ^= 3;
+    call wself;
+    we ^= na[wnode];
+    wq ^= 1;
+    call wpush
+  fi wph == 0;
+  if wph == 3 then
+    call putsp;
+    ob ^= 125;
+    call putb
+  fi wph == 3;
+  if wph == 1 then
+    em_a ^= ny[wnode];
+    if em_a != 0 then
+      ob ^= 95;
+      call putb
+    else
+      pt ^= nc[wnode];
+      call puttok;
+      ob ^= 58;
+      call putb;
+      ob ^= 58;
+      call putb;
+      pt ^= nt[wnode];
+      call puttok;
+      em_b ^= nd[wnode];
+      if em_b != 0 then
+        ob ^= 40 + (em_b == 2) * 83;
+        call putb;
+        em_c ^= na[wnode];
+        from em_d == 0 do
+          skip
+        loop
+          em_q0 ^= em_c != 0;
+          if em_q0 then
+            if em_d != 0 then
+              ob ^= 44;
+              call putb;
+              call putsp
+            fi em_d != 0;
+            pt ^= nt[em_c];
+            call puttok;
+            em_e ^= nx[em_c];
+            burn em_c;
+            em_c <=> em_e
+          fi em_q0;
+          burn em_q0;
+          em_d += 1
+        until em_c == 0;
+        burn em_d;
+        ob ^= 41 + (em_b == 2) * 84;
+        call putb
+      fi em_b != 0;
+      burn em_b
+    fi em_a != 0;
+    burn em_a;
+    call putsp;
+    ob ^= 61;
+    call putb;
+    ob ^= 62;
+    call putb;
+    call putsp;
+    ob ^= 123;
+    call putb;
+    call putsp;
+    em_a ^= nx[wnode];
+    if em_a != 0 then
+      we ^= em_a;
+      wq ^= 1;
+      call wpush
+    fi em_a != 0;
+    burn em_a;
+    wq ^= 2;
+    call wself;
+    we ^= nb[wnode];
+    call wpush
+  fi wph == 1;
+  if wph == 2 then
+    call putsp;
+    ob ^= 125;
+    call putb;
+    em_a ^= nx[wnode];
+    if em_a != 0 then
+      ob ^= 44;
+      call putb;
+      call putsp
+    fi em_a != 0;
+    burn em_a
+  fi wph == 2
+
 procedure wrec
   if wk == D_SDEF && wph == 0 then
     pk ^= T_STRUCT;
@@ -41,7 +216,9 @@ procedure wrec
     call putb
   fi wk == D_SDEF && wph == 1;
   if (wk == D_SVAR || wk == F_REC) && wph == 0 then
-    pk ^= T_STRUCT;
+    em_a ^= nev[wnode];
+    pk ^= T_STRUCT + em_a * (T_ENUM - T_STRUCT);
+    burn em_a;
     call putkw;
     call putsp;
     pt ^= nc[wnode];

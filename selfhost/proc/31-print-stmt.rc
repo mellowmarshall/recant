@@ -153,6 +153,12 @@ procedure wnames
     call putb;
     zpc ^= zpl;
     from zpc == zpl do
+      em_a ^= nbm[zpc];
+      if em_a == 1 then
+        ob ^= 38;
+        call putb
+      fi em_a == 1;
+      burn em_a;
       apk ^= nk[zpc];
       if apk == N_IDX then
         pk ^= T_ARRAY;
@@ -164,7 +170,9 @@ procedure wnames
       wtn ^= zpc;
       vb ^= nc[zpc];
       if vb != 0 then
-        pk ^= T_STRUCT;
+        em_a ^= nev[zpc];
+        pk ^= T_STRUCT + em_a * (T_ENUM - T_STRUCT);
+        burn em_a;
         call putkw;
         call putsp;
         pt ^= vb;

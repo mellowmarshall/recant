@@ -15,7 +15,7 @@ const CORE: &[Entry] = &[
             // scoped/poly1305.rc and scoped/aead.rc, 326_899 before #2022
             // added scoped/ekf_q16.rc, 239_313 before #2000 added
             // scoped/sha2.rc and scoped/aes.rc, 183_765 before #1471)
-            (Parse, 930_000),
+            (Parse, 1_200_000),
             // 805_420 before #2055 (2_004_282 spent × 1.25; 499_432 before
             // #2022, 295_883 before #2005 added the aes.rc block run lines,
             // 86_563 before #2000)

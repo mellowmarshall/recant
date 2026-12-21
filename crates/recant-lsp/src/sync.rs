@@ -1,4 +1,4 @@
-#![doc = "LSP 3.17 document synchronization (`didOpen`, incremental/full `didChange`, `didClose`, `didChangeWatchedFiles`)."]
+#![doc = "LSP 3.17 document synchronization (`didOpen`, incremental/full `didChange`, `didClose`, `didChangeWatchedFiles`, `didRenameFiles`)."]
 
 use crate::analysis::Analysis;
 use crate::features;
@@ -23,6 +23,10 @@ pub(crate) fn handle(
 ) {
     if method == "workspace/didChangeWatchedFiles" {
         watched_files(params, buffers, analyses, notices);
+        return;
+    }
+    if method == "workspace/didRenameFiles" {
+        did_rename_files(params, buffers, analyses, notices);
         return;
     }
     let Some(document) = params.get("textDocument") else {
@@ -125,6 +129,57 @@ fn read_position(value: &Json) -> Option<Position> {
         line: read_uinteger(value.get("line")?)?,
         character: read_uinteger(value.get("character")?)?,
     })
+}
+
+fn did_rename_files(
+    params: &Json,
+    buffers: &Buffers,
+    analyses: &mut BTreeMap<String, Analysis>,
+    notices: &mut Vec<Json>,
+) {
+    let Ok(raw_moves) = crate::rename_files::parse_params(params) else {
+        return;
+    };
+    let map = crate::rename_files_paths::RenameMap::from_raw(&raw_moves);
+    if map.is_empty() {
+        return;
+    }
+    let manifest_dirs = map.manifest_dirs();
+    let mut targets = BTreeSet::new();
+    for doc_uri in buffers.keys() {
+        let doc_path = file_path(doc_uri);
+        let analysis = analyses.get(doc_uri);
+        let touched_doc = doc_path.as_deref().is_some_and(|p| map.touches_path(p));
+        let in_manifest = doc_path
+            .as_deref()
+            .map(path_key)
+            .is_some_and(|p| manifest_dirs.iter().any(|dir| p.starts_with(dir)));
+        let dep_hit = analysis.is_some_and(|a| {
+            manifest_dirs.iter().any(|dir| a.graph.depends_under(dir))
+                || map.moves.iter().any(|m| {
+                    if m.is_dir || m.is_dir_link {
+                        a.graph.depends_under(&m.old_entry)
+                            || a.graph.depends_under(&m.new_entry)
+                            || a.graph.depends_under(&m.old_canon)
+                            || a.graph.depends_under(&m.new_canon)
+                    } else {
+                        a.graph.depends_on(&m.old_entry)
+                            || a.graph.depends_on(&m.new_entry)
+                            || (m.old_entry == m.old_canon && a.graph.depends_on(&m.old_canon))
+                            || (m.new_entry == m.new_canon && a.graph.depends_on(&m.new_canon))
+                    }
+                })
+        });
+        let std_hit = doc_path.as_deref().is_some_and(|p| {
+            recant_syntax::stdlib_roots(p)
+                .iter()
+                .any(|root| map.touches_path(root))
+        });
+        if touched_doc || in_manifest || dep_hit || std_hit {
+            targets.insert(doc_uri.clone());
+        }
+    }
+    refresh_targets(targets, buffers, analyses, notices);
 }
 
 fn watched_files(

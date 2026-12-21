@@ -126,7 +126,7 @@ pub(crate) fn path_key(path: &Path) -> PathBuf {
 }
 
 #[doc = "True when a named import suffix stays strictly inside its module root."]
-fn valid_named_module(module: &Path) -> bool {
+pub(crate) fn valid_named_module(module: &Path) -> bool {
     !module.as_os_str().is_empty()
         && !module.as_os_str().as_encoded_bytes().contains(&b'\\')
         && module

@@ -192,6 +192,9 @@ impl Session {
                 &self.analyses,
                 params.get("query").and_then(Json::str).unwrap_or(""),
             )),
+            "workspace/willRenameFiles" => {
+                crate::rename_files::will_rename(params, &self.buffers, &self.analyses)
+            }
             "textDocument/diagnostic" => {
                 crate::pull_diagnostics::document(self.document(params)?, params)
             }
@@ -372,6 +375,10 @@ fn capabilities() -> Json {
                 (
                     "executeCommandProvider",
                     object([("commands", Json::Array(vec![string(SHOW_HINT)]))]),
+                ),
+                (
+                    "workspace",
+                    object([("fileOperations", crate::rename_files::capability())]),
                 ),
             ]),
         ),

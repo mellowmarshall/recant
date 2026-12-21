@@ -163,6 +163,7 @@ procedure rforrt
   if rph == 2 then
     call frtypes;
     call rbind;
+    call hxopen;
     fry ^= nv[rnode];
     vty[fry] ^= frit;
     burn fry;
@@ -205,6 +206,7 @@ procedure rforrt
     call rforend;
     krf -= 1;
     call rfidx;
+    call hxclose;
     call runbind
   fi rph == 1
 

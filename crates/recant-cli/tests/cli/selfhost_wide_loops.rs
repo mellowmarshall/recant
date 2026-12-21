@@ -1,3 +1,4 @@
+use crate::selfhost::{Main, run, stage1};
 use crate::selfhost_cgen::refuse_all;
 use crate::selfhost_emit::{emitted, exec, native};
 use crate::selfhost_params::refused_at;
@@ -213,4 +214,205 @@ fn stage1_compiles_wide_division_casts_and_lanes_and_matches_runs_forward_and_ba
     ];
     let compared: usize = programs.iter().map(|p| runs_match(p)).sum();
     assert!(compared >= 250, "only {compared} runs compared");
+}
+
+fn c_nvars(c: &str) -> usize {
+    let line = c
+        .lines()
+        .find(|l| l.starts_with("#define RC_NVARS "))
+        .expect("RC_NVARS");
+    line.strip_prefix("#define RC_NVARS ((size_t)")
+        .expect("RC_NVARS format")
+        .strip_suffix(')')
+        .expect("RC_NVARS end")
+        .parse()
+        .expect("nvars usize")
+}
+
+fn refuse_both(src: &str) {
+    let f = Temp::with("wide-bool-bad.rc", src);
+    let checked = recant(&["check".as_ref(), f.path().as_os_str()]);
+    assert_eq!(checked.code, Exit::Diagnostics, "{src}: {checked:?}");
+    let out = run(stage1(Main::Emit), f.path());
+    assert_ne!(out.status.code(), Some(0), "stage 1 accepted:\n{src}");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.starts_with("refused "),
+        "missing refused line:\n{src}\nstdout={stdout:?}"
+    );
+}
+
+fn mrec_matches(src: &str, want_nvars: Option<usize>) -> usize {
+    let f = Temp::with("wide-mrec.rc", src);
+    let checked = recant(&["check".as_ref(), f.path().as_os_str()]);
+    assert_eq!(checked.code, Exit::Ok, "{src}: {checked:?}");
+    let path = f.path().to_str().expect("path");
+    let mir = recant(&["mir", path]);
+    assert_eq!(mir.code, Exit::Ok, "{src}: {}", mir.err);
+    let vars = mir.out.lines().next().expect("vars");
+    assert!(
+        vars.split_whitespace().any(|v| v == "_frame_sp"),
+        "expected _frame_sp in {vars}\n{src}"
+    );
+    let width = vars.split_whitespace().count() - 1;
+    if let Some(want) = want_nvars {
+        assert_eq!(width, want, "mir vars mismatch ({vars}):\n{src}");
+    }
+    let part = emitted(f.path()).unwrap_or_else(|| panic!("stage 1 refuses:\n{src}"));
+    assert_eq!(c_nvars(&part), width, "RC_NVARS mismatch ({vars}):\n{src}");
+    let n = native(&part);
+    let mut compared = 0;
+    let zero_store = vec!["0"; width].join(",");
+    let seeds: Vec<String> = std::iter::once(zero_store)
+        .chain((0..8).map(|seed| {
+            (0..width)
+                .map(|i| WORDS[(i * 5 + seed * 3 + i * seed) % WORDS.len()].to_string())
+                .collect::<Vec<_>>()
+                .join(",")
+        }))
+        .collect();
+    for store in seeds {
+        let args = ["--store", store.as_str()];
+        let Some(want) = rust(path, &args) else {
+            continue;
+        };
+        let (code, out) = exec(n.bin.path(), &args);
+        assert_eq!((code == Some(0), out.clone()), want, "{src}\n{args:?}");
+        compared += 1;
+        if code == Some(0) {
+            let end = out.replace(['[', ']', ' '], "");
+            let back = ["--backward", "--store", end.as_str()];
+            let want = rust(path, &back).expect("a backward run within fuel");
+            let (code, got) = exec(n.bin.path(), &back);
+            assert_eq!((code == Some(0), got), want, "{src}\n{end}");
+            compared += 1;
+        }
+    }
+    compared
+}
+
+#[test]
+fn stage1_refuses_bool_runtime_for_bounds() {
+    for src in [
+        e("for i in false..true {\n    x += 1\n  }"),
+        e("for i in false..=true {\n    x += 1\n  }"),
+        e("for i in (false..true).step_by(1) {\n    x += 1\n  }"),
+        e("for i in (false..0).step_by(1) {\n    x += 1\n  }"),
+        e("for i in (false..true).rev() {\n    x += 1\n  }"),
+        e("for i in (0..true).step_by(2) {\n    x += 1\n  }"),
+        e("for i in (false + 1)..2 {\n    x += 1\n  }"),
+        e("for i in 0..(!false) {\n    x += 1\n  }"),
+        e("for i in false..n {\n    x += 1\n  }"),
+        e("for i in (0..4).step_by(true) {\n    x += 1\n  }"),
+        e("for i in (0..4).step_by(false) {\n    x += 1\n  }"),
+    ] {
+        refuse_both(&src);
+    }
+}
+
+#[test]
+fn stage1_frames_runtime_for_in_mutual_recursion() {
+    let mrec_2loop = "\
+edition \"2027\"
+n: u32
+q: u32
+b: u32
+acc: u32
+fn main() { for i in 0..(n & 3) { cant ma() } }
+fn ma() { if b == 0 { b += 1; cant mb() } fi b == 1 }
+fn mb() { for i in 0..(q & 3) { acc += i; cant ma() } }
+";
+    let mrec_oneloop = "\
+edition \"2027\"
+n: u32
+b: u32
+acc: u32
+fn main() { cant ma() }
+fn ma() { if b == 0 { b += 1; cant mb() } fi b == 1 }
+fn mb() { for i in 0..(n & 3) { acc += i; cant ma() } }
+";
+    let mrec_depth2 = "\
+edition \"2027\"
+d: u32
+n: u32
+q: u32
+acc: u32
+fn main() {
+  for i in 0..(n & 3) {
+    acc += i
+    cant ma()
+  }
+}
+fn ma() {
+  local t: u32 = 0 {
+    t += d & 3
+    if t != 0 {
+      d -= 1
+      cant mb()
+      d += 1
+    } fi t != 0
+    t -= d & 3
+  } delocal t = 0
+}
+fn mb() {
+  for i in 0..(q & 3) {
+    acc += i + 1
+    cant ma()
+  }
+}
+";
+    let mrec_local_and_for = "\
+edition \"2027\"
+d: u32
+q: u32
+acc: u32
+fn main() { cant ma() }
+fn ma() {
+  if (d & 3) != 0 {
+    d -= 1
+    cant mb()
+    d += 1
+  } fi (d & 3) != 0
+}
+fn mb() {
+  local t: u32 = 1 {
+    for i in 0..(q & 3) {
+      t += i
+      acc += t
+      cant ma()
+      t -= i
+    }
+  } delocal t = 1
+}
+";
+    let mrec_wide_local_and_for = "\
+edition \"2027\"
+d: u32
+q: u32
+acc: u64
+fn main() { cant ma() }
+fn ma() {
+  if (d & 3) != 0 {
+    d -= 1
+    cant mb()
+    d += 1
+  } fi (d & 3) != 0
+}
+fn mb() {
+  local w: u64 = 1 {
+    for i in 0..(q & 3) {
+      acc += w
+      w ^= (i as u64) | ((i as u64) << 33)
+      cant ma()
+      w ^= (i as u64) | ((i as u64) << 33)
+    }
+  } delocal w = 1
+}
+";
+    let compared = mrec_matches(mrec_2loop, Some(7))
+        + mrec_matches(mrec_oneloop, Some(5))
+        + mrec_matches(mrec_depth2, None)
+        + mrec_matches(mrec_local_and_for, None)
+        + mrec_matches(mrec_wide_local_and_for, None);
+    assert!(compared >= 40, "only {compared} runs compared");
 }

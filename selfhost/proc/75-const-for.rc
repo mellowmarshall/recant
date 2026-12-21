@@ -21,6 +21,15 @@ procedure cbleaf
     czk ^= ict[cid];
     czq ^= cki == K_CONST && czk >= 2;
     czw += cki == K_CONST && czk == CK_WIDE;
+    if cki == 0 then
+      ofv3 ^= tc[ctk];
+      if ofv3 == C_NAME then
+        call ctext4;
+        czw += (czl == 4 && czv == PACK_TRUE) || (czl == 5 && czv == PACK_FALS && czh == 101);
+        call ctext4z
+      fi ofv3 == C_NAME;
+      burn ofv3
+    fi cki == 0;
     if czq then
       czd ^= czk - 1;
       czw += czt != 0 && czt != czd;

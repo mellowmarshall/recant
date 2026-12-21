@@ -24,9 +24,9 @@ body() { # BODYFILE
 }
 
 tier1_guard() { # CORES
-  local secs=$((300 * 16 / ${1:?usage: tier1_guard CORES}))
+  local secs=$((450 * 16 / ${1:?usage: tier1_guard CORES}))
   [ "$secs" -lt 450 ] && secs=450
-  [ "$secs" -gt 600 ] && secs=600
+  [ "$secs" -gt 900 ] && secs=900
   echo "$secs"
 }
 

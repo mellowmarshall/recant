@@ -102,7 +102,7 @@ fn stage1_refuses_runtime_for_errors_where_check_does() {
 
 #[test]
 fn stage1_refuses_budget_procedures_with_runtime_loops() {
-    for budget in ["control <= 64", "data <= 64", "erased_bits <= 0"] {
+    for budget in ["control <= 64", "data <= 64"] {
         let src = ef(
             &format!(
                 "#[budget({budget})]\nfn f(c: &u32) {{\n  for i in 0..c {{\n    x += i\n  }}\n}}"
@@ -111,6 +111,17 @@ fn stage1_refuses_budget_procedures_with_runtime_loops() {
         );
         assert!(refused_at(&src).is_some(), "{src}");
     }
+    let erased_ok = ef(
+        "#[budget(erased_bits <= 0)]\nfn f(c: &u32) {\n  for i in 0..c {\n    x += i\n  }\n}",
+        "cant f(&n)",
+    );
+    let f_ok = Temp::with("budget_ok.rc", &erased_ok);
+    assert_eq!(
+        recant(&["check".as_ref(), f_ok.path().as_os_str()]).code,
+        Exit::Ok,
+        "{erased_ok}"
+    );
+    assert!(emitted(f_ok.path()).is_some(), "{erased_ok}");
     let src = ef(
         "#[budget(control <= 64)]\nfn f(c: &u32) {\n  for i in (c + 2)..(n + 1) {\n    x += i\n  }\n}",
         "cant f(&k)",

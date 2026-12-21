@@ -1,6 +1,7 @@
 procedure bgmark
-  bgo ^= bgx == 0;
+  bgo ^= bgx == 0 || (bgy == 2 && bgx != 2) || (bgy == 1 && (bgx == 3 || bgx == 4)) || (bgy == 4 && bgx == 3);
   if bgo then
+    burn bgx;
     bgx ^= bgy
   fi bgo;
   burn bgo
@@ -29,6 +30,7 @@ procedure bgpush
   if bgo2 then
     bgsn[bgsp] ^= bge;
     bgsm[bgsp] ^= bgm2;
+    bgsq[bgsp] ^= bgir2;
     bgsp += 1
   fi bgo2;
   burn bgo2;
@@ -37,6 +39,7 @@ procedure bgpush
     call bgbad
   fi bgo2;
   burn bgo2;
+  burn bgir2;
   burn bgm2;
   burn bge
 
@@ -60,10 +63,11 @@ procedure bgfor
   bgc ^= bgtr;
   call bgadd;
   burn bgc;
-  bgo6 ^= bgx == 0;
+  bgo6 ^= bgx == 0 || bgx == 3 || bgx == 4;
   if bgo6 then
     bge ^= nc[bgn1];
     bgm2 ^= bgm * bgtr;
+    bgir2 ^= bgir;
     call bgpush
   fi bgo6;
   burn bgo6;
@@ -77,9 +81,21 @@ procedure bgcall
     call bgmark;
     burn bgy
   fi bgs == 0;
-  if bgs == 2 then
+  if bgs == 2 || bgs == 4 then
     call bgbad
-  fi bgs == 2;
+  fi bgs == 2 || bgs == 4;
+  if bgs == 3 then
+    if bgir != 0 || bgm != 1 then
+      call bgbad
+    else
+      bgc ^= BG_CAP / 64;
+      call bgadd;
+      burn bgc;
+      bgy ^= 4;
+      call bgmark;
+      burn bgy
+    fi bgir != 0 || bgm != 1
+  fi bgs == 3;
   if bgs == 1 then
     bgc ^= bgw[bgq2];
     bgc += 1;
@@ -92,28 +108,44 @@ procedure bgcall
 procedure bgnode
   bge ^= nx[bgn1];
   bgm2 ^= bgm;
+  bgir2 ^= bgir;
   call bgpush;
   bgk2 ^= nk[bgn1];
   bgrt ^= nrt[bgn1];
-  if bgk2 == S_BURN || bgk2 == S_FROM || bgk2 == S_EMATCH || bgrt then
+  if bgk2 == S_BURN || bgk2 == S_FROM || bgk2 == S_EMATCH then
     call bgbad
-  fi bgk2 == S_BURN || bgk2 == S_FROM || bgk2 == S_EMATCH || bgrt;
+  fi bgk2 == S_BURN || bgk2 == S_FROM || bgk2 == S_EMATCH;
   bgc ^= 1;
   call bgadd;
   burn bgc;
   if bgk2 == S_IF || bgk2 == S_LOCAL || bgk2 == S_WITH then
     bge ^= nb[bgn1];
     bgm2 ^= bgm * (1 + (bgk2 == S_WITH));
+    bgir2 ^= bgir;
     call bgpush
   fi bgk2 == S_IF || bgk2 == S_LOCAL || bgk2 == S_WITH;
   if bgk2 == S_IF || bgk2 == S_WITH then
     bge ^= nc[bgn1];
     bgm2 ^= bgm;
+    bgir2 ^= bgir;
     call bgpush
   fi bgk2 == S_IF || bgk2 == S_WITH;
   if bgk2 == S_FOR && !bgrt then
     call bgfor
   fi bgk2 == S_FOR && !bgrt;
+  if bgk2 == S_FOR && bgrt then
+    if bgir != 0 then
+      call bgbad
+    else
+      bgy ^= 3;
+      call bgmark;
+      burn bgy;
+      bge ^= nc[bgn1];
+      bgm2 ^= bgm;
+      bgir2 ^= 1;
+      call bgpush
+    fi bgir != 0
+  fi bgk2 == S_FOR && bgrt;
   burn bgrt;
   if bgk2 == S_CALL || bgk2 == S_UNCALL then
     call bgcall
@@ -126,11 +158,14 @@ procedure bgstep
   bgsn[bgsp] ^= bgn1;
   bgm ^= bgsm[bgsp];
   bgsm[bgsp] ^= bgm;
-  bgo3 ^= bgx == 0;
+  bgir ^= bgsq[bgsp];
+  bgsq[bgsp] ^= bgir;
+  bgo3 ^= bgx == 0 || bgx == 3 || bgx == 4;
   if bgo3 then
     call bgnode
   fi bgo3;
   burn bgo3;
+  burn bgir;
   burn bgm;
   burn bgn1
 
@@ -147,8 +182,8 @@ procedure bgwalk
   until bgsp == 0;
   burn bgk;
   if bgx != 1 then
-    bgd[bgq] ^= 1 + (bgx == 2);
-    bgw[bgq] ^= bgwt;
+    bgd[bgq] ^= 1 + (bgx == 2) + 2 * (bgx == 3) + 3 * (bgx == 4);
+    bgw[bgq] ^= (bgx == 0) * bgwt;
     bgprog += 1
   fi bgx != 1;
   burn bgx;
@@ -199,9 +234,9 @@ procedure bgmine
     bgq ^= nv[bgg];
     bgu3 ^= bgd[bgq];
     bgmt += 1;
-    bgfail += bgu3 != 1;
-    burn bgu3;
+    bgfail += bgu3 != 1 && ((bgu3 != 3 && bgu3 != 4) || bxdn != 0);
     call bxlim;
+    burn bgu3;
     burn bgq
   fi bgo4;
   burn bgo4

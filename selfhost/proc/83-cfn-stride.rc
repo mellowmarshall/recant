@@ -1,0 +1,460 @@
+procedure yz5
+  sy ^= 0;
+  zql ^= 0;
+  vz8 ^= yzp[ozn];
+  if vz8 != 0 then
+    cl_s[0] ^= vz8;
+    sy ^= 1;
+    from sx == 0 do
+      skip
+    loop
+      sx += 1;
+      sy -= 1;
+      zqk ^= cl_s[sy];
+      cl_s[sy] ^= zqk;
+      si ^= nk[zqk];
+      if si == N_NAME || si == N_IDX then
+        s1 ^= nt[zqk];
+        oqi ^= tid[s1];
+        burn s1;
+        if vz7 then
+          call oylook;
+          zql += oyf2 != 0;
+          burn oyf2
+        else
+          call olook;
+          zql += ofd != 0;
+          burn ofd
+        fi vz7;
+        burn oqi
+      fi si == N_NAME || si == N_IDX;
+      if si == N_UN || si == N_BIN || si == N_IDX || si == N_CAST then
+        if sy + 2 >= STK_MAX then
+          rt ^= ntok;
+          call refuse_at
+        fi sy + 2 >= STK_MAX;
+        yzb ^= na[zqk];
+        cl_s[sy] ^= yzb;
+        burn yzb;
+        sy += 1
+      fi si == N_UN || si == N_BIN || si == N_IDX || si == N_CAST;
+      if si == N_BIN then
+        yzb ^= nb[zqk];
+        cl_s[sy] ^= yzb;
+        burn yzb;
+        sy += 1
+      fi si == N_BIN;
+      if si == N_CALL then
+        yzb ^= na[zqk];
+        from qz0 == 0 do
+          skip
+        loop
+          qz0 += 1;
+          s5 ^= yzb != 0;
+          if s5 then
+            if sy + 1 >= STK_MAX then
+              rt ^= ntok;
+              call refuse_at
+            fi sy + 1 >= STK_MAX;
+            cl_s[sy] ^= yzb;
+            sy += 1;
+            s7 ^= nx[yzb];
+            burn yzb;
+            yzb <=> s7
+          fi s5;
+          burn s5
+        until yzb == 0;
+        burn qz0
+      fi si == N_CALL;
+      zql += si != N_NUM && si != N_NAME && si != N_UN && si != N_BIN && si != N_IDX && si != N_CAST && si != N_CALL;
+      burn si;
+      burn zqk
+    until sy == 0 || zql != 0;
+    burn sx
+  fi vz8 != 0;
+  burn vz8;
+  from sx == 0 do
+    skip
+  loop
+    sx += 1;
+    s5 ^= sy != 0;
+    if s5 then
+      sy -= 1;
+      zqk ^= cl_s[sy];
+      cl_s[sy] ^= zqk;
+      burn zqk
+    fi s5;
+    burn s5
+  until sy == 0;
+  burn sx
+
+procedure yzi
+  s1 ^= (yz0 << 1) ^ ((zqy >> 31) & 1);
+  burn yz0;
+  yz0 <=> s1;
+  s1 ^= (zqy << 1) ^ ((zqz >> 31) & 1);
+  burn zqy;
+  zqy <=> s1;
+  s1 ^= zqz << 1;
+  burn zqz;
+  zqz <=> s1
+
+procedure vz9
+  zq2 ^= ss > zqf || (ss == zqf && (sh > sz || (sh == sz && sr >= zq0)))
+
+procedure zqu
+  su ^= sr < zq0;
+  sr -= zq0;
+  s2 ^= sh < sz || (sh == sz && su != 0);
+  sh -= sz + su;
+  ss -= zqf + s2;
+  burn s2;
+  burn su
+
+procedure yzm
+  su ^= sr + zq0 < sr;
+  sr += zq0;
+  s2 ^= sh + sz < sh || (su != 0 && sh + sz + 1 == 0);
+  sh += sz + su;
+  ss += zqf + s2;
+  burn s2;
+  burn su
+
+procedure vza
+  yz2 ^= 0;
+  yzf ^= 0;
+  yzu ^= 0;
+  sr ^= 0;
+  sh ^= 0;
+  ss ^= 0;
+  zqf ^= 0;
+  from sx == 0 do
+    skip
+  loop
+    yzc ^= (yz0 >> 31) & 1;
+    call yzi;
+    s1 ^= (ss << 1) ^ ((sh >> 31) & 1);
+    burn ss;
+    ss <=> s1;
+    s1 ^= (sh << 1) ^ ((sr >> 31) & 1);
+    burn sh;
+    sh <=> s1;
+    s1 ^= (sr << 1) ^ yzc;
+    burn sr;
+    sr <=> s1;
+    burn yzc;
+    s1 ^= (yzu << 1) ^ ((yzf >> 31) & 1);
+    burn yzu;
+    yzu <=> s1;
+    s1 ^= (yzf << 1) ^ ((yz2 >> 31) & 1);
+    burn yzf;
+    yzf <=> s1;
+    s1 ^= yz2 << 1;
+    burn yz2;
+    yz2 <=> s1;
+    call vz9;
+    if zq2 then
+      call zqu;
+      yz2 ^= 1
+    fi zq2;
+    burn zq2;
+    sx += 1
+  until sx == 96;
+  burn sx;
+  burn zqf;
+  burn ss;
+  burn sh;
+  burn sr;
+  burn yz0;
+  burn zqy;
+  burn zqz
+
+procedure vzh
+  vzg ^= 0;
+  vzf ^= 0;
+  vzi ^= 0;
+  zqz ^= yz2;
+  zqy ^= yzf;
+  yz0 ^= yzu;
+  from sx == 0 do
+    skip
+  loop
+    if sx < 32 then
+      yzc ^= (zq0 >> sx) & 1
+    else
+      yzc ^= (sz >> (sx - 32)) & 1
+    fi sx < 32;
+    if yzc then
+      sr <=> vzg;
+      sh <=> vzf;
+      ss <=> vzi;
+      zq0 <=> zqz;
+      sz <=> zqy;
+      zqf <=> yz0;
+      call yzm;
+      zq0 <=> zqz;
+      sz <=> zqy;
+      zqf <=> yz0;
+      sr <=> vzg;
+      sh <=> vzf;
+      ss <=> vzi
+    fi yzc;
+    burn yzc;
+    call yzi;
+    sx += 1
+  until sx == 64;
+  burn sx;
+  burn yz0;
+  burn zqy;
+  burn zqz
+
+procedure vzl
+  owc1 ^= 0;
+  sr ^= owx;
+  sh ^= owy;
+  ss ^= owq;
+  zq0 ^= o9l;
+  sz ^= o9h;
+  zqf ^= o9x;
+  call zqu;
+  burn zqf;
+  burn sz;
+  burn zq0;
+  zq2 ^= ss >= 0x80000000 || (ss == 0 && sh == 0 && sr == 0);
+  if zq2 == 0 then
+    zq0 ^= 1;
+    call zqu;
+    burn zq0;
+    zqz ^= sr;
+    zqy ^= sh;
+    yz0 ^= ss;
+    burn ss;
+    burn sh;
+    burn sr;
+    zq0 ^= s9;
+    sz ^= s8;
+    call vza;
+    s4 ^= (yzu != 0 || yzf != 0 || yz2 == 0xffffffff);
+    if s4 then
+      owc1 ^= 0xffffffff
+    else
+      owc1 ^= yz2 + 1
+    fi s4;
+    burn s4;
+    if (sv & 2) != 0 then
+      if (sv & 4) != 0 then
+        burn sz;
+        burn zq0;
+        sr ^= owx;
+        sh ^= owy;
+        ss ^= owq;
+        zq0 ^= 1;
+        call zqu;
+        burn o9l;
+        burn o9h;
+        burn o9x;
+        o9l <=> sr;
+        o9h <=> sh;
+        o9x <=> ss
+      else
+        call vzh;
+        burn sz;
+        burn zq0;
+        zq0 ^= vzg;
+        sz ^= vzf;
+        zqf ^= vzi;
+        burn vzi;
+        burn vzf;
+        burn vzg;
+        sr <=> o9l;
+        sh <=> o9h;
+        ss <=> o9x;
+        call yzm;
+        sr <=> o9l;
+        sh <=> o9h;
+        ss <=> o9x
+      fi (sv & 4) != 0
+    fi (sv & 2) != 0;
+    burn yzu;
+    burn yzf;
+    burn yz2;
+    burn zqf;
+    burn sz;
+    burn zq0
+  else
+    burn ss;
+    burn sh;
+    burn sr
+  fi zq2 == 0;
+  burn zq2
+
+procedure zqt
+  burn owq;
+  burn owy;
+  burn owx;
+  own ^= ozn;
+  owz ^= zqx;
+  owx ^= o9l;
+  owy ^= o9h;
+  owq ^= o9x;
+  owc2 ^= ota;
+  yzj[owp] ^= s9;
+  yzh[owp] ^= s8;
+  yzg[owp] ^= (sv & 2) != 0;
+  call opushw;
+  burn o9l;
+  burn o9h;
+  burn o9x;
+  burn s9;
+  burn s8;
+  burn sv;
+  burn zqx
+
+procedure zqs
+  o9l <=> owx;
+  o9h <=> owy;
+  o9x <=> owq;
+  s4 ^= (sv & 1) != 0;
+  if s4 then
+    call yz5;
+    s5 ^= zql != 0;
+    if s5 then
+      burn zql;
+      burn zqx;
+      call ofail1
+    else
+      ork ^= 0;
+      orl ^= o9l;
+      orh ^= o9h;
+      call opushv;
+      ork ^= 0;
+      orl ^= o9x;
+      orh ^= owq;
+      call opushv;
+      ork ^= 0;
+      orl ^= owx;
+      orh ^= owy;
+      call opushv;
+      own ^= ozn;
+      owz ^= zqx;
+      burn zqx;
+      owc2 ^= ota;
+      call opushw;
+      opn2 ^= yzp[ozn];
+      call opex;
+      burn opn2
+    fi s5;
+    burn s5;
+    burn sv;
+    burn o9l;
+    burn o9h;
+    burn o9x
+  else
+    s9 ^= 1;
+    s8 ^= 0;
+    call vzl;
+    zq2 ^= zqx == 22;
+    burn zqx;
+    if zq2 then
+      zqx ^= 18;
+      agc ^= ny[ozn];
+      agw ^= cqm[agc - 1];
+      agb ^= owc1 == 0 || owc1 != agw;
+      if agb then
+        call ofail1
+      fi agb;
+      burn agb;
+      burn agw;
+      burn agc
+    else
+      zqx ^= 14
+    fi zq2;
+    burn zq2;
+    call zqt
+  fi s4;
+  burn s4;
+  burn owx;
+  burn owy;
+  burn owq;
+  burn ota
+
+procedure yze
+  call opopa;
+  oet ^= nt[ozn];
+  call ointa;
+  s4 ^= oak == 2 || oak == 13 || oak >= CTY_REC || ong != 0 || (oal == 0 && oah == 0);
+  call ointz;
+  s9 ^= oal;
+  s8 ^= oah;
+  call oclra;
+  if s4 then
+    burn zqx;
+    burn s8;
+    burn s9;
+    call opopa;
+    call oclra;
+    call opopa;
+    call oclra;
+    call opopa;
+    call oclra;
+    call ofail1
+  else
+    call opopa;
+    owx ^= oal;
+    owy ^= oah;
+    call oclra;
+    call opopa;
+    o9x ^= oal;
+    owq ^= oah;
+    call oclra;
+    call opopa;
+    o9l ^= oal;
+    o9h ^= oah;
+    call oclra;
+    ota ^= ozc2;
+    sv ^= sj[ozn];
+    call vzl;
+    if zqx == 18 then
+      agc ^= ny[ozn];
+      agw ^= cqm[agc - 1];
+      agb ^= owc1 == 0 || owc1 != agw;
+      if agb then
+        call ofail1
+      fi agb;
+      burn agb;
+      burn agw;
+      burn agc
+    fi zqx == 18;
+    call zqt;
+    burn ota
+  fi s4;
+  burn s4;
+  burn oet
+
+procedure yz7
+  sr ^= ozd;
+  sh ^= ozy;
+  ss ^= ozq;
+  zq0 ^= s9;
+  sz ^= s8;
+  zqf ^= 0;
+  if s6 then
+    call zqu
+  else
+    call yzm
+  fi s6;
+  burn zqf;
+  burn sz;
+  burn zq0;
+  owx ^= sr;
+  owy ^= sh;
+  owq ^= ss;
+  burn ss;
+  burn sh;
+  burn sr;
+  yzj[owp] ^= s9;
+  yzh[owp] ^= s8;
+  yzg[owp] ^= s6;
+  burn s6;
+  burn s8;
+  burn s9

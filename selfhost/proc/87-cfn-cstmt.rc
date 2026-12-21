@@ -167,7 +167,66 @@ procedure oyopen
     oyq6 ^= oyer == 0;
     if oyq6 then
       call oyrange;
-      call oyfbound
+      call oyfbound;
+      s1 ^= sj[oyws];
+      oyq7 ^= (s1 & 1) != 0;
+      burn s1;
+      if oyq7 then
+        if oya == 2 || oyb == 2 || oyc == 2 then
+          call oyerr
+        fi oya == 2 || oyb == 2 || oyc == 2;
+        yz9 <=> ozn;
+        ozn ^= oyws;
+        vz7 ^= 1;
+        call yz5;
+        vz7 ^= 1;
+        burn ozn;
+        ozn <=> yz9;
+        s5 ^= zql != 0;
+        if s5 then
+          burn zql;
+          call oyerr
+        fi s5;
+        burn s5;
+        oyfb ^= oyer == 0;
+        if oyfb then
+          vz3 <=> oyc;
+          oyx0 ^= yzp[oyws];
+          burn oyq6;
+          call oyexpr;
+          oyq6 ^= 1;
+          s5 ^= oyer == 0 && (oyc == 2 || oyc >= 1000);
+          if s5 then
+            call oyerr
+          fi s5;
+          burn s5;
+          burn oyc;
+          oyc <=> vz3;
+          burn oyx0
+        fi oyfb;
+        burn oyfb;
+        oyfb ^= oyer == 0 && jk_pass != 0;
+        if oyfb then
+          oyx0 ^= yzp[oyws];
+          call oyknown;
+          if oykf == 0 then
+            call oyerr
+          else
+            call ointa;
+            s5 ^= oak == 2 || oak == 13 || oak >= CTY_REC || ong != 0 || (oal == 0 && oah == 0);
+            call ointz;
+            call oclra;
+            if s5 then
+              call oyerr
+            fi s5;
+            burn s5
+          fi oykf == 0;
+          burn oykf;
+          burn oyx0
+        fi oyfb;
+        burn oyfb
+      fi oyq7;
+      burn oyq7
     fi oyq6;
     burn oyq6;
     burn oyb

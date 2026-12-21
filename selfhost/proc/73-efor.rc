@@ -55,11 +55,14 @@ procedure eforr
   frx ^= nfx[rnode];
   frs ^= na[rnode];
   frf ^= nb[rnode];
+  s1 ^= sj[rnode];
+  s5 ^= (s1 & 2) != 0;
+  burn s1;
   frp ^= frs;
   fry ^= frf;
-  if edir then
+  if edir ^ s5 then
     frp <=> fry
-  fi edir;
+  fi edir ^ s5;
   if rph == 0 || rph == 8 then
     if rph == 0 then
       qs ^= Q_IF1;
@@ -69,6 +72,10 @@ procedure eforr
       qs ^= Q_IF2;
       call cputs
     else
+      if s5 != 0 && edir != 0 && frx != 0 then
+        s7 ^= 0x2d317529;
+        call se
+      fi s5 != 0 && edir != 0 && frx != 0;
       qs ^= Q_SEMI;
       call cputs;
       call ezero;
@@ -96,10 +103,18 @@ procedure eforr
     call cvn;
     qs ^= Q_XOREQ;
     call cputs;
+    if s5 != 0 && edir == 0 && frx != 0 then
+      zq1 ^= 40;
+      call s3
+    fi s5 != 0 && edir == 0 && frx != 0;
     fre ^= frp;
     call efpush
   fi rph == 2;
   if rph == 3 then
+    if s5 != 0 && edir == 0 && frx != 0 then
+      s7 ^= 0x2d317529;
+      call se
+    fi s5 != 0 && edir == 0 && frx != 0;
     qs ^= Q_SEMI;
     call cputs;
     qs ^= Q_ZERO;
@@ -107,53 +122,79 @@ procedure eforr
     call efvar;
     qs ^= Q_EQ;
     call cputs;
+    if s5 != 0 && edir == 0 && frx != 0 then
+      zq1 ^= 40;
+      call s3
+    fi s5 != 0 && edir == 0 && frx != 0;
     fre ^= frp;
     call efpush
   fi rph == 3;
   if rph == 4 then
+    if s5 != 0 && edir == 0 && frx != 0 then
+      s7 ^= 0x2d317529;
+      call se
+    fi s5 != 0 && edir == 0 && frx != 0;
     qs ^= Q_PSEMI;
     call cputs;
     qs ^= Q_FOR;
     call cputs;
     eind += 1;
-    if frx && edir then
+    if s5 == 0 && frx && edir then
       env ^= exi;
       call efstep
-    fi frx && edir;
+    fi s5 == 0 && frx && edir;
     rwq ^= 5;
     call eself;
     elh ^= nc[rnode];
     call elist
   fi rph == 4;
   if rph == 5 then
-    if frx && !edir then
+    if s5 == 0 && frx && !edir then
       env ^= exi;
       call efstep
-    fi frx && !edir;
+    fi s5 == 0 && frx && !edir;
     qs ^= Q_IFV;
     call cputs;
     call efvar;
     qs ^= Q_EQ;
     call cputs;
+    if s5 != 0 && edir != 0 && frx != 0 then
+      zq1 ^= 40;
+      call s3
+    fi s5 != 0 && edir != 0 && frx != 0;
     fre ^= fry;
     call efpush
   fi rph == 5;
   if rph == 6 then
+    if s5 != 0 && edir != 0 && frx != 0 then
+      s7 ^= 0x2d317529;
+      call se
+    fi s5 != 0 && edir != 0 && frx != 0;
     qs ^= Q_RPBRK;
     call cputs;
-    if !frx then
+    if !frx || s5 != 0 then
       env ^= exi;
-      call efstep
-    fi !frx;
+      call cvn;
+      qs ^= Q_INC + (edir ^ s5);
+      call cputs
+    fi !frx || s5 != 0;
     qs ^= Q_ZERO;
     call cputs;
     call efvar;
     qs ^= Q_NE;
     call cputs;
+    if s5 != 0 && edir == 0 && frx != 0 then
+      zq1 ^= 40;
+      call s3
+    fi s5 != 0 && edir == 0 && frx != 0;
     fre ^= frp;
     call efpush
   fi rph == 6;
   if rph == 7 then
+    if s5 != 0 && edir == 0 && frx != 0 then
+      s7 ^= 0x2d317529;
+      call se
+    fi s5 != 0 && edir == 0 && frx != 0;
     qs ^= Q_PSEMI;
     call cputs;
     eind -= 1;
@@ -163,6 +204,10 @@ procedure eforr
     call cvn;
     qs ^= Q_XOREQ;
     call cputs;
+    if s5 != 0 && edir != 0 && frx != 0 then
+      zq1 ^= 40;
+      call s3
+    fi s5 != 0 && edir != 0 && frx != 0;
     fre ^= fry;
     call efpush
   fi rph == 7;
@@ -176,9 +221,10 @@ procedure eforr
     qs ^= Q_IF7;
     call cputs
   fi rph == 10;
-  if edir then
+  if edir ^ s5 then
     frp <=> fry
-  fi edir;
+  fi edir ^ s5;
+  burn s5;
   burn fry;
   burn frp;
   burn frf;

@@ -43,6 +43,16 @@ procedure mcafter
     call mwant;
     burn mz;
     call mcopy;
+    mfy ^= mk == T_LP;
+    if mfy then
+      call mfparen
+    fi mfy;
+    burn mfy;
+    mpar ^= mfw != 0;
+    burn mfw;
+    if mpar then
+      call mcopy
+    fi mpar;
     call mexpr;
     umv ^= mk == T_DOTEQ;
     if umv == 0 then
@@ -53,6 +63,14 @@ procedure mcafter
     burn umv;
     call mcopy;
     call mexpr;
+    if mpar then
+      mz ^= T_RP;
+      call mwant;
+      burn mz;
+      call mcopy;
+      call vz1
+    fi mpar;
+    burn mpar;
     mz ^= T_RB;
     call mwant;
     burn mz;

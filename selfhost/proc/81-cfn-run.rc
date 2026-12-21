@@ -147,6 +147,15 @@ procedure odrain
   loop
     orn += 1;
     call opopw;
+    s9 ^= yzj[owp];
+    yzj[owp] ^= s9;
+    burn s9;
+    s8 ^= yzh[owp];
+    yzh[owp] ^= s8;
+    burn s8;
+    s6 ^= yzg[owp];
+    yzg[owp] ^= s6;
+    burn s6;
     call opopz
   until owp == 0;
   burn orn;

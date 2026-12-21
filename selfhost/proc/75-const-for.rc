@@ -114,6 +114,13 @@ procedure cbtype
   rtok ^= nt[rnode];
   rid ^= tid[rtok];
   rs ^= ival[rid];
+  s1 ^= sj[rnode];
+  s4 ^= cft == 0 && (s1 & 1) != 0;
+  burn s1;
+  if s4 then
+    cft ^= 4
+  fi s4;
+  burn s4;
   vty[rs] ^= cft;
   burn cft;
   burn rs;

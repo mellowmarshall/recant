@@ -124,6 +124,10 @@ procedure rcscal
     call refuse_at
   fi vrc != 1;
   nv[zn] ^= vrs;
+  if zqp != 0 && vrs + 1 == zqp then
+    rt ^= ztok;
+    call refuse_at
+  fi zqp != 0 && vrs + 1 == zqp;
   tyk ^= vty[vrs];
   tyw ^= vty[PBASE + vpx];
   x6w ^= (tyk == 5 || tyk == 9) != (tyw == 5 || tyw == 9);

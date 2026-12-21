@@ -76,6 +76,7 @@ procedure tleaf
         fi tsq;
         burn tsq;
         tyk ^= vty[tw2];
+        vzm += zqp != 0 && tw2 + 1 == zqp;
         burn tw2
       fi ck3 == N_IDX;
       sk54 ^= nslk[cn];

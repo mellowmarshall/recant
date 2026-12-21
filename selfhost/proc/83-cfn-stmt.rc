@@ -156,7 +156,15 @@ procedure ostmt2
   fi ozu == 19;
   if ozu == 20 then
     call omatch
-  fi ozu == 20
+  fi ozu == 20;
+  if ozu == 21 then
+    zqx ^= 14;
+    call yze
+  fi ozu == 21;
+  if ozu == 22 then
+    zqx ^= 18;
+    call yze
+  fi ozu == 22
 
 procedure olet
   call opopa;
@@ -329,13 +337,22 @@ procedure ofor0
   burn o9c;
   burn o9d;
   burn oxv;
-  call orem96;
-  own ^= ozn;
-  owz ^= 14;
-  owc2 ^= ota;
-  call opushw;
-  burn ota;
-  burn oet;
+  sv ^= sj[ozn];
+  s6 ^= sv != 0;
+  if s6 then
+    zqx ^= 21;
+    call zqs;
+    burn oet
+  else
+    call orem96;
+    own ^= ozn;
+    owz ^= 14;
+    owc2 ^= ota;
+    call opushw;
+    burn ota;
+    burn oet
+  fi s6;
+  burn s6;
   call oclra;
   call oclrb
 
@@ -366,15 +383,27 @@ procedure orem96
   burn o9x
 
 procedure ofor1
+  s9 ^= yzj[owp];
+  yzj[owp] ^= s9;
+  s8 ^= yzh[owp];
+  yzh[owp] ^= s8;
+  s6 ^= yzg[owp];
+  yzg[owp] ^= s6;
   if ozc1 != 0 then
     oet ^= nt[ozn];
     call ostep;
     burn oet;
     own ^= ozn;
     owz ^= 14;
-    owx ^= ozd + 1;
-    owy ^= ozy + (ozd == 0xffffffff);
-    owq ^= ozq + (ozd == 0xffffffff && ozy == 0xffffffff);
+    s4 ^= s9 != 0 || s8 != 0 || s6 != 0;
+    if s4 then
+      call yz7
+    else
+      owx ^= ozd + 1;
+      owy ^= ozy + (ozd == 0xffffffff);
+      owq ^= ozq + (ozd == 0xffffffff && ozy == 0xffffffff)
+    fi s4;
+    burn s4;
     owc1 ^= ozc1 - 1;
     owc2 ^= ozc2;
     call opushw;
@@ -390,6 +419,10 @@ procedure ofor1
     own ^= nc[ozn];
     owz ^= 6;
     call opushw
+  else
+    burn s6;
+    burn s8;
+    burn s9
   fi ozc1 != 0
 
 procedure oforv

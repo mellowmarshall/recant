@@ -1,0 +1,267 @@
+procedure ra_find
+  if nra != 0 then
+    from ra_i == 0 do
+      skip
+    loop
+      ra_t2 ^= ra_base[ra_i];
+      ra_s2 ^= ra_len[ra_i];
+      ra_q ^= ra_t2 == ra_v && ra_s2 == ra_ln && ra_out == 0;
+      burn ra_s2;
+      burn ra_t2;
+      if ra_q then
+        ra_out ^= ra_ty[ra_i]
+      fi ra_q;
+      burn ra_q;
+      ra_i += 1
+    until ra_i >= nra;
+    burn ra_i
+  fi nra != 0
+
+procedure ra_push
+  if ra_sp >= MAX_DEPTH then
+    rt ^= ra_err;
+    call refuse_at
+  fi ra_sp >= MAX_DEPTH;
+  ra_sv[ra_sp] ^= ra_v;
+  ra_sp_ph[ra_sp] ^= ra_ph;
+  ra_sp += 1;
+  burn ra_ph;
+  burn ra_v
+
+procedure ra_copy_alo
+  ra_h ^= rtal[ra_s2];
+  ra_j ^= rta[ra_s2];
+  if nal + ra_j + 1 >= LEAF_MAX then
+    rt ^= ra_err;
+    call refuse_at
+  fi nal + ra_j + 1 >= LEAF_MAX;
+  from ra_k == 0 do
+    skip
+  loop
+    ra_o ^= alo[ra_h + ra_k];
+    alo[nal] ^= ra_o + vnm;
+    burn ra_o;
+    ra_o ^= alsec[ra_h + ra_k];
+    ra_f ^= fsec[ra_fo];
+    alsec[nal] ^= ra_o != 0 || ra_f != 0;
+    burn ra_f;
+    burn ra_o;
+    nal += 1;
+    ra_k += 1
+  until ra_k >= ra_j;
+  burn ra_k;
+  burn ra_j;
+  burn ra_h
+
+procedure ra_field
+  if nfld + 1 >= FLD_MAX then
+    rt ^= ra_err;
+    call refuse_at
+  fi nfld + 1 >= FLD_MAX;
+  ra_o ^= fid[ra_fo];
+  fid[nfld] ^= ra_o;
+  burn ra_o;
+  ra_o ^= ftok[ra_fo];
+  ftok[nfld] ^= ra_o;
+  burn ra_o;
+  ra_o ^= fsec[ra_fo];
+  fsec[nfld] ^= ra_o;
+  burn ra_o;
+  fso[nfld] ^= vns;
+  fao[nfld] ^= vna;
+  fmo[nfld] ^= vnm;
+  ra_fk ^= fkd[ra_fo];
+  if ra_fk == 2 || ra_fk == 4 then
+    rt ^= ra_err;
+    call refuse_at
+  fi ra_fk == 2 || ra_fk == 4;
+  if ra_fk == 1 then
+    fkd[nfld] ^= 2;
+    ra_ty2 ^= fty[ra_fo];
+    fty[nfld] ^= ra_ty2;
+    fln[nfld] ^= ra_ln;
+    if nal + 1 >= LEAF_MAX then
+      rt ^= ra_err;
+      call refuse_at
+    fi nal + 1 >= LEAF_MAX;
+    ra_o ^= fsec[ra_fo];
+    alsec[nal] ^= ra_o;
+    burn ra_o;
+    alo[nal] ^= vnm;
+    nal += 1;
+    vna += 1;
+    ra_w ^= ra_ty2 == 5 || ra_ty2 == 9;
+    ra_s ^= ra_ln << ra_w;
+    vbig += (ra_w && ra_ln >= 0x80000000) || (vnm + ra_s < vnm);
+    vnm += ra_s;
+    burn ra_s;
+    burn ra_w;
+    burn ra_ty2
+  fi ra_fk == 1;
+  if ra_fk == 3 then
+    ra_v ^= fsb[ra_fo];
+    call ra_find;
+    ra_s2 ^= ra_out;
+    burn ra_out;
+    burn ra_v;
+    fkd[nfld] ^= 3;
+    fsb[nfld] ^= ra_s2;
+    call ra_copy_alo;
+    ra_o ^= rts[ra_s2];
+    vns += ra_o;
+    burn ra_o;
+    ra_o ^= rta[ra_s2];
+    vna += ra_o;
+    burn ra_o;
+    ra_o ^= rtm[ra_s2];
+    ra_f ^= rtb[ra_s2];
+    vbig += ra_f + (vnm + ra_o < vnm);
+    vnm += ra_o;
+    burn ra_f;
+    burn ra_o;
+    ra_o ^= rtd[ra_s2];
+    ra_o += 1;
+    ra_f ^= ra_o > vdep;
+    if ra_f then
+      vdep <=> ra_o
+    fi ra_f;
+    burn ra_f;
+    burn ra_o;
+    burn ra_s2
+  fi ra_fk == 3;
+  burn ra_fk;
+  nfld += 1
+
+procedure ra_build
+  if ntype + 2 >= TY_MAX || nra + 1 >= RA_MAX then
+    rt ^= ra_err;
+    call refuse_at
+  fi ntype + 2 >= TY_MAX || nra + 1 >= RA_MAX;
+  ra_bv <=> ra_v;
+  ntype += 1;
+  ra_bt ^= ntype;
+  rtf[ra_bt] ^= nfld;
+  rtsl[ra_bt] ^= nsl;
+  rtal[ra_bt] ^= nal;
+  vdep ^= 1;
+  ra_fo ^= rtf[ra_bv];
+  ra_fn ^= rtn[ra_bv];
+  from ra_bk == 0 do
+    skip
+  loop
+    call ra_field;
+    ra_fo += 1;
+    ra_bk += 1
+  until ra_bk >= ra_fn;
+  burn ra_bk;
+  burn ra_fo;
+  if vdep > MAX_DEPTH || vns + vna > MAX_LEAVES then
+    rt ^= ra_err;
+    call refuse_at
+  fi vdep > MAX_DEPTH || vns + vna > MAX_LEAVES;
+  rtn[ra_bt] ^= ra_fn;
+  burn ra_fn;
+  rts[ra_bt] ^= vns;
+  rta[ra_bt] ^= vna;
+  rtm[ra_bt] ^= vnm;
+  rtb[ra_bt] ^= vbig;
+  rtd[ra_bt] ^= vdep;
+  burn vdep;
+  burn vbig;
+  burn vnm;
+  burn vna;
+  burn vns;
+  ra_base[nra] ^= ra_bv;
+  ra_len[nra] ^= ra_ln;
+  ra_ty[nra] ^= ra_bt;
+  burn ra_bt;
+  ra_bv <=> ra_v;
+  nra += 1
+
+procedure ra_step0
+  call ra_find;
+  ra_q ^= ra_out == 0;
+  if ra_q then
+    ra_o ^= etype[ra_v];
+    ra_f ^= rth[ra_v];
+    if ra_o != 0 || ra_f != 0 then
+      rt ^= ra_err;
+      call refuse_at
+    fi ra_o != 0 || ra_f != 0;
+    burn ra_f;
+    burn ra_o;
+    ra_ph ^= 1;
+    ra_sub ^= ra_v;
+    call ra_push;
+    ra_fo ^= rtf[ra_sub];
+    ra_fn ^= rtn[ra_sub];
+    burn ra_sub;
+    from ra_k == 0 do
+      skip
+    loop
+      ra_fk ^= fkd[ra_fo];
+      if ra_fk == 2 || ra_fk == 4 then
+        rt ^= ra_err;
+        call refuse_at
+      fi ra_fk == 2 || ra_fk == 4;
+      if ra_fk == 3 then
+        ra_v ^= fsb[ra_fo];
+        call ra_push
+      fi ra_fk == 3;
+      burn ra_fk;
+      ra_fo += 1;
+      ra_k += 1
+    until ra_k >= ra_fn;
+    burn ra_k;
+    burn ra_fn;
+    burn ra_fo
+  else
+    burn ra_out;
+    burn ra_v
+  fi ra_q;
+  burn ra_q
+
+procedure ra_ensure
+  if ra_ln == 0 then
+    rt ^= ra_err;
+    call refuse_at
+  fi ra_ln == 0;
+  ra_v ^= ra_vt;
+  call ra_find;
+  burn ra_v;
+  ra_q2 ^= ra_out == 0;
+  if ra_q2 then
+    ra_v ^= ra_vt;
+    call ra_push;
+    from ra_d == 0 do
+      skip
+    loop
+      ra_d += 1;
+      ra_sp -= 1;
+      ra_v ^= ra_sv[ra_sp];
+      ra_sv[ra_sp] ^= ra_v;
+      ra_ph ^= ra_sp_ph[ra_sp];
+      ra_sp_ph[ra_sp] ^= ra_ph;
+      ra_q3 ^= ra_ph == 0;
+      if ra_q3 then
+        call ra_step0
+      else
+        burn ra_ph;
+        call ra_find;
+        ra_q4 ^= ra_out == 0;
+        if ra_q4 then
+          call ra_build
+        else
+          burn ra_out
+        fi ra_q4;
+        burn ra_q4;
+        burn ra_v
+      fi ra_q3;
+      burn ra_q3
+    until ra_sp == 0;
+    burn ra_d;
+    ra_v ^= ra_vt;
+    call ra_find;
+    burn ra_v
+  fi ra_q2;
+  burn ra_q2

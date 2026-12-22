@@ -7,6 +7,10 @@ procedure rkeyed
   burn rky
 
 procedure refuse_at
+  if ra_at != 0 then
+    burn rt;
+    rt ^= ra_at - 1
+  fi ra_at != 0;
   call rkeyed;
   vlx ^= tmin != 0 && tmin - 1 < rt;
   if vlx then

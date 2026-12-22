@@ -269,6 +269,25 @@ procedure rsvar
     call refuse_at
   fi jqr != 0;
   burn jqr;
+  ra_l ^= na[gid];
+  if ra_l != 0 then
+    cx ^= ra_l;
+    ra_at ^= vy + 1;
+    call cword;
+    burn ra_at;
+    burn cx;
+    ra_vt ^= vt;
+    ra_ln ^= cres;
+    burn cres;
+    ra_err ^= vy;
+    call ra_ensure;
+    burn ra_err;
+    burn ra_ln;
+    burn ra_vt;
+    burn vt;
+    vt <=> ra_out
+  fi ra_l != 0;
+  burn ra_l;
   vns ^= rts[vt];
   vna ^= rta[vt];
   vnm ^= rtm[vt];
@@ -335,6 +354,31 @@ procedure rspar
       call refuse_at
     fi jqr != 0;
     burn jqr;
+    ra_l ^= na[zn];
+    if ra_l != 0 then
+      cx ^= ra_l;
+      ra_at ^= vb + 1;
+      call cword;
+      burn ra_at;
+      burn cx;
+      ra_vt ^= vt;
+      ra_ln ^= cres;
+      burn cres;
+      ra_err ^= vb;
+      call ra_ensure;
+      burn ra_err;
+      burn ra_ln;
+      burn ra_vt;
+      burn vt;
+      vt <=> ra_out;
+      jqr ^= rtb[vt];
+      if jqr != 0 then
+        rt ^= nt[zn];
+        call refuse_at
+      fi jqr != 0;
+      burn jqr
+    fi ra_l != 0;
+    burn ra_l;
     nw[zn] ^= vt;
     nv[zn] ^= PBASE + npar;
     vns ^= rts[vt];

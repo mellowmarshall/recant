@@ -22,6 +22,9 @@ procedure hstep
     hga ^= har[hgx];
     hgm ^= hao[hgx];
     hgt ^= hat[hgx];
+    hgu ^= hbk[hgx];
+    hgt -= hgu;
+    burn hgu;
     burn hgx
   fi hfk != 0;
   hro ^= hrw + (hrw == 0 && hfk != 0) * (2 * (hga != 0) + 3 * (hga == 0 && hgm == hrk + 1) + 4 * (hga == 0 && hgm != hrk + 1)) + (hrw == 0 && hfk == 0) * ((hfz != 0 || haw == 2) + 5 * (hfz == 0 && haw != 2));
@@ -151,21 +154,60 @@ procedure hput
   mo += 1
 
 procedure hsub
-  hrt ^= hry - 1;
-  hrd ^= tc[hrt];
-  if hrd >= T_BOOL && hrd < T_BOOL + 9 then
-    hkk ^= hrt;
+  hbt ^= hbk[hgx];
+  if hbt != 0 then
+    hbo ^= hbe[hgx];
+    hbn ^= hbl[hgx];
+    hkk ^= hbo;
     hpp ^= hoj;
     call hput;
     burn hpp;
-    burn hkk
+    burn hkk;
+    hrt ^= hry - 1;
+    hrd ^= tc[hrt];
+    if hrd >= T_BOOL && hrd < T_BOOL + 9 then
+      hkk ^= hrt;
+      hpp ^= hoj;
+      call hput;
+      burn hpp;
+      burn hkk
+    else
+      mj ^= hrt;
+      call mputat;
+      burn mj
+    fi hrd >= T_BOOL && hrd < T_BOOL + 9;
+    burn hrd;
+    burn hrt;
+    hbj ^= 2;
+    from hbj == 2 do
+      skip
+    loop
+      mj ^= hbo + hbj;
+      call mputat;
+      burn mj;
+      hbj += 1
+    until hbj >= hbn;
+    burn hbj;
+    burn hbn;
+    burn hbo
   else
-    mj ^= hrt;
-    call mputat;
-    burn mj
-  fi hrd >= T_BOOL && hrd < T_BOOL + 9;
-  burn hrd;
-  burn hrt
+    hrt ^= hry - 1;
+    hrd ^= tc[hrt];
+    if hrd >= T_BOOL && hrd < T_BOOL + 9 then
+      hkk ^= hrt;
+      hpp ^= hoj;
+      call hput;
+      burn hpp;
+      burn hkk
+    else
+      mj ^= hrt;
+      call mputat;
+      burn mj
+    fi hrd >= T_BOOL && hrd < T_BOOL + 9;
+    burn hrd;
+    burn hrt
+  fi hbt != 0;
+  burn hbt
 
 procedure hname
   hax ^= hoj - 1;
@@ -210,7 +252,6 @@ procedure hocc
   hgx ^= hfk - 1;
   hry ^= har[hgx];
   hgt ^= han[hgx];
-  burn hgx;
   hcz ^= hok == T_AS && hfd != 0;
   if htp && hry != 0 && hcz == 0 then
     call hsub
@@ -219,6 +260,7 @@ procedure hocc
     call mputat;
     burn mj
   fi htp && hry != 0 && hcz == 0;
+  burn hgx;
   if htp == 0 || hcz then
     call hname
   fi htp == 0 || hcz;
@@ -337,11 +379,52 @@ procedure hswap
   ntok ^= mo;
   burn mo
 
+procedure hlens
+  jghe ^= ntok;
+  from hrc == 0 do
+    skip
+  loop
+    hbt ^= hbk[hrc];
+    hbv ^= hbt != 0 && hp5 == 0 && hp6 == 0;
+    burn hbt;
+    if hbv then
+      hbo ^= hbe[hrc];
+      hbn ^= hbl[hrc];
+      cw_s ^= hbo + 3;
+      cw_e ^= hbo + hbn - 1;
+      burn hbn;
+      burn hbo;
+      call cw_eval;
+      hgu ^= cw_err != 0 || cw_val == 0;
+      if hgu then
+        if cw_bd != 0 then
+          hp6 ^= ts[cw_at];
+          hp6 += 1
+        else
+          hp5 ^= ts[cw_at];
+          hp5 += 1
+        fi cw_bd != 0
+      fi hgu;
+      burn hgu;
+      burn cw_err;
+      burn cw_at;
+      burn cw_val;
+      burn cw_s
+    fi hbv;
+    burn hbv;
+    hrc += 1
+  until hrc >= hal;
+  burn hrc;
+  burn jghe
+
 procedure halias
   call hcollect;
   if hnd != 0 then
     call hresolve;
+    if hal != 0 then
+      call hlens
+    fi hal != 0;
     call hemit;
     call hswap
   fi hnd != 0;
-  hae ^= hp1 + (hp1 == 0) * (hp2 + (hp2 == 0) * (hp3 + (hp3 == 0) * hp4))
+  hae ^= hp1 + (hp1 == 0) * (hp2 + (hp2 == 0) * (hp3 + (hp3 == 0) * (hp4 + (hp4 == 0) * hp5)))

@@ -155,6 +155,7 @@ procedure rpplace
     npa[rpn] ^= vrp;
     if vrp then
       rqn ^= rpn;
+      rqw ^= rwr;
       call rnote
     fi vrp;
     zrq ^= nv[gid];

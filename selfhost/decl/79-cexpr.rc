@@ -1,0 +1,26 @@
+const CW_TOK_MAX = 4096
+const CW_STK = 64
+const CW_DEP_MAX = 16
+
+array bgtk[CW_TOK_MAX]
+array bgts[CW_TOK_MAX]
+array bgtl[CW_TOK_MAX]
+array bgtc[CW_TOK_MAX]
+array bgle[BGL_MAX]
+array bgll[BGL_MAX]
+array cw_os[CW_STK]
+array cw_oat[CW_STK]
+array cw_vs[CW_STK]
+array cw_sv_p[CW_DEP_MAX]
+array cw_sv_e[CW_DEP_MAX]
+array cw_sv_ob[CW_DEP_MAX]
+array cw_sv_vb[CW_DEP_MAX]
+array cw_sv_pd[CW_DEP_MAX]
+array cw_sv_st[CW_DEP_MAX]
+array jgps2[JG_P]
+array jgpl2[JG_P]
+
+bg_tokn bg_es bg_ee bg_el bg_ei bg_ek bg_et bg_ep bg_inst bg_in_i bg_in_t bg_in_s bg_in_n bg_in_k bg_in_p bg_in_l
+cw_src cw_mode cw_env cw_s cw_e cw_val cw_err cw_at cw_p cw_ob cw_vb cw_sp cw_vp cw_pd cw_st cw_dep cw_done cw_tk cw_ok cw_fv
+cw_op cw_bp cw_go cw_a cw_b cw_pr cw_kd cw_te cw_t1 cw_t2 cw_q cw_i cw_l cw_m cw_x cw_y cw_ns cw_ne cw_g cw_fd cw_bu
+cw_eq_a cw_eq_b cw_eq_l cw_eq_q cw_eq_i cw_eq_x cw_eq_y cw_eq_s1 cw_eq_c cw_ci cw_ct cw_cs cw_cn cw_cp cw_cd cw_cf cw_f0 cw_f1 cw_f2 cw_f3 cw_nx cw_nr cw_oa cw_fq cw_ft cw_aq cw_pf cw_ch cw_bd

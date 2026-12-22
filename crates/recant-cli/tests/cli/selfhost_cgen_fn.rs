@@ -148,8 +148,6 @@ fn stage1_refuses_valid_const_generic_forms_it_cannot_specialize_yet() {
             "{H}fn add<const N: u32>(o: &mut u32) {{\n  o += N + q\n}}\n{}",
             m("  out += 1")
         ),
-        format!("{H}{ADD}{}", m("  cant add::<(T)>(&mut out)")),
-        format!("{H}{ADD}{}", m("  cant add::<T + 1>(&mut out)")),
     ] {
         let f = Temp::with("limit.rc", &src);
         let checked = recant(&["check".as_ref(), f.path().as_os_str()]);

@@ -68,6 +68,51 @@ procedure zqpath
   until mbad != 0;
   burn zqn2
 
+procedure zqarg1
+  from zqb_e == 0 do
+    skip
+  loop
+    zqb_e += 1;
+    if mi >= ntok then
+      call mfail
+    fi mi >= ntok;
+    zqb_m ^= mbad == 0;
+    if zqb_m then
+      zqa ^= mk == T_LB;
+      if zqa then
+        call zqpath
+      else
+        zqc ^= zqb_d == 0 && (mk == T_COMMA || mk == T_GT);
+        if zqc then
+          if zqb_n == 0 then
+            call mfail
+          fi zqb_n == 0;
+          zqm ^= 1
+        else
+          zqb_t ^= (mk == T_LP) + 2 * (mk == T_RP) + 3 * (mk == T_DOT);
+          zqb_z ^= zqb_t == 3 || (zqb_t == 2 && zqb_d == 0);
+          if zqb_z then
+            call mfail
+          else
+            zqb_d += zqb_t == 1;
+            zqb_d -= zqb_t == 2;
+            call mcopy;
+            zqb_n += 1
+          fi zqb_z;
+          burn zqb_z;
+          burn zqb_t
+        fi zqc;
+        burn zqc
+      fi zqa;
+      burn zqa
+    fi zqb_m;
+    burn zqb_m
+  until zqm != 0 || mbad != 0;
+  burn zqm;
+  burn zqb_d;
+  burn zqb_e;
+  burn zqb_n
+
 procedure zqargs
   call mcopy;
   mz ^= T_LT;
@@ -76,26 +121,10 @@ procedure zqargs
   call mcopy;
   from zqn == 0 do
     zqn += 1;
-    zqm ^= mk == T_MINUS;
-    if zqm then
-      call mcopy
-    fi zqm;
-    burn zqm;
-    zqa ^= mk == C_NUM || mk == C_NAME;
-    if zqa then
-      call mcopy
-    else
-      call mfail
-    fi zqa;
-    burn zqa;
-    zqa ^= mk == T_LB;
-    if zqa then
-      call zqpath
-    fi zqa;
-    burn zqa
+    call zqarg1
   loop
     call mcopy
-  until mk != T_COMMA;
+  until mk != T_COMMA || mbad != 0;
   burn zqn;
   mz ^= T_GT;
   call mwant;

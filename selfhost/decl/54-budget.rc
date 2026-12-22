@@ -14,6 +14,6 @@ array bgfa[BG_MAX]
 array bgfb[BG_MAX]
 
 bga bga2 bgarg bgat bgb bgc bgcls bgct bgdep bge bgend bgf bgfail bgfd bgg bghas bghit bgi bgi2 bgix bgj bgk bgk2 bgk3 bgk4 bgk5 bgk6
-bgkd bgl bglen bglt bgm bgm2 bgmt bgn bgn1 bgnx bgo bgo2 bgo3 bgo4 bgo5 bgo6 bgo7 bgo8 bgoff bgok bgpd bgpend bgpk2 bgprog bgq bgq2 bgq3 bgq4
+bgkd bgl bglen bglt bgm bgm2 bgmt bgn bgn1 bgnx bgo bgo2 bgo3 bgo4 bgo5 bgo6 bgo7 bgo8 bgoff bgok bgpd bgpend bgpk2 bgprog bgq bxck bgsv bgsu bgq2 bgq3 bgq4
 bgu1 bgu2 bgu3 bgu4 bgu5 bgu6 bgu7 bgu8 bgu9 bgu10 bgu11 bgu12 bgu13 bgu14 bgu15 bgadj bgnf bgga bgfk bgfo bgfq bgo9 bgo10 bgeof bgse bgmr
 bgr bgr4 bgs bgsh bgsimp bgsk bgsp bgsr bgsy bgt2 bgtr bgun bgv bgvn bgvt bgw0 bgw1 bgw2 bgw3 bgw4 bgwt bgx bgy bgz bgir bgir2

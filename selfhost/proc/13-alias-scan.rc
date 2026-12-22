@@ -123,19 +123,75 @@ procedure hdecl
   hn1 ^= tc[hoj + 1];
   hn2 ^= tc[hoj + 2];
   hn3 ^= tc[hoj + 3];
-  hle ^= (hn1 != C_NAME) * (hoj + 2) + (hn1 == C_NAME && hn2 != T_EQ) * (hoj + 3) + (hn1 == C_NAME && hn2 == T_EQ && !((hn3 >= T_BOOL && hn3 < T_BOOL + 9) || hn3 == C_NAME)) * (hoj + 4);
+  hbr ^= hn1 == C_NAME && hn2 == T_EQ && hn3 == T_LB;
+  hle ^= (hn1 != C_NAME) * (hoj + 2) + (hn1 == C_NAME && hn2 != T_EQ) * (hoj + 3) + (hn1 == C_NAME && hn2 == T_EQ && !((hn3 >= T_BOOL && hn3 < T_BOOL + 9) || hn3 == C_NAME || hn3 == T_LB)) * (hoj + 4);
   burn hn3;
   burn hn2;
   burn hn1;
-  if hle == 0 then
-    hax ^= hoj + 4;
-    call hline;
-    hn1 ^= tc[hax];
-    hlx ^= (mlb == 0 && hn1 != T_SEMI) * (hoj + 5);
-    burn hn1;
-    burn mlb;
-    burn hax
-  fi hle == 0;
+  if hbr then
+    hn4 ^= tc[hoj + 4];
+    hbc ^= tc[hoj + 5];
+    if !((hn4 >= T_BOOL && hn4 < T_BOOL + 9) || hn4 == C_NAME) then
+      hle ^= hoj + 5
+    else
+      if hbc != T_SEMI then
+        hle ^= hoj + 6
+      fi hbc != T_SEMI
+    fi !((hn4 >= T_BOOL && hn4 < T_BOOL + 9) || hn4 == C_NAME);
+    burn hbc;
+    burn hn4;
+    hbu ^= hle == 0;
+    if hbu then
+      hbp ^= hoj + 6;
+      hbi ^= 1;
+      from hbo == 0 do
+        skip
+      loop
+        hbo += 1;
+        hax ^= hbp;
+        call hline;
+        hbc ^= tc[hbp];
+        hbt ^= hbp >= ntok || mlb || (hbi == 0) || (hbi == 1 && hbc == T_RB);
+        if hbt == 0 then
+          hbi += hbc == T_LB;
+          hbi -= hbc == T_RB;
+          hbp += 1
+        fi hbt == 0;
+        burn hbc;
+        burn mlb;
+        burn hax
+      until hbt != 0;
+      burn hbt;
+      burn hbo;
+      hbc ^= tc[hbp];
+      if hbp >= ntok || hbc != T_RB || hbp == hoj + 6 || hbi != 1 then
+        hle ^= hbp + 1
+      else
+        hax ^= hbp + 1;
+        call hline;
+        hn4 ^= tc[hax];
+        hlx ^= (mlb == 0 && hn4 != T_SEMI) * (hbp + 2);
+        burn hn4;
+        burn mlb;
+        burn hax
+      fi hbp >= ntok || hbc != T_RB || hbp == hoj + 6 || hbi != 1;
+      burn hbc;
+      burn hbi;
+      hbn ^= hbp - hoj - 2;
+      burn hbp
+    fi hbu;
+    burn hbu
+  else
+    if hle == 0 then
+      hax ^= hoj + 4;
+      call hline;
+      hn1 ^= tc[hax];
+      hlx ^= (mlb == 0 && hn1 != T_SEMI) * (hoj + 5);
+      burn hn1;
+      burn mlb;
+      burn hax
+    fi hle == 0
+  fi hbr;
   hle += hlx;
   burn hlx;
   if hle != 0 then
@@ -150,6 +206,7 @@ procedure hdecl
   else
     call hadd
   fi hle != 0;
+  burn hbn;
   burn hle;
   hld ^= hoj;
   from hld == hoj do
@@ -157,13 +214,14 @@ procedure hdecl
     hax ^= hld;
     call hline;
     hpv ^= tc[hld - 1];
-    hlw ^= mlb || hpv == T_SEMI;
+    hlw ^= mlb || (hpv == T_SEMI && (hbr == 0 || hld > hoj + 6));
     burn hpv;
     burn mlb;
     burn hax
   loop
     burn hlw
   until hlw;
+  burn hbr;
   burn hlw;
   hde[hnd] ^= hld;
   burn hld;
@@ -184,7 +242,12 @@ procedure hadd
     burn hpe
   else
     han[hal] ^= hoj + 1;
-    hat[hal] ^= hoj + 3;
+    hat[hal] ^= hoj + 3 + hbr;
+    hbk[hal] ^= hbr;
+    if hbr then
+      hbe[hal] ^= hoj + 3;
+      hbl[hal] ^= hbn
+    fi hbr;
     hal += 1
   fi hfk != 0;
   burn hfk

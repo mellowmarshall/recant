@@ -231,11 +231,35 @@ procedure bgmine
   burn bgu3;
   burn bgoff;
   if bgo4 then
+    if jgni != 0 then
+      bg_in_t ^= nt[bgg];
+      bg_in_s ^= ts[bg_in_t];
+      bg_in_l ^= tl[bg_in_t];
+      burn bg_in_t;
+      from bg_in_i == 0 do
+        skip
+      loop
+        bg_in_p ^= jgis[bg_in_i];
+        bg_in_n ^= jgil[bg_in_i];
+        bg_in_k ^= bg_in_p == bg_in_s && bg_in_n == bg_in_l && bg_inst == 0;
+        burn bg_in_n;
+        burn bg_in_p;
+        if bg_in_k then
+          bg_inst ^= bg_in_i + 1
+        fi bg_in_k;
+        burn bg_in_k;
+        bg_in_i += 1
+      until bg_in_i >= jgni;
+      burn bg_in_i;
+      burn bg_in_l;
+      burn bg_in_s
+    fi jgni != 0;
     bgq ^= nv[bgg];
     bgu3 ^= bgd[bgq];
     bgmt += 1;
     bgfail += bgu3 != 1 && ((bgu3 != 3 && bgu3 != 4) || bxdn != 0);
     call bxlim;
+    burn bg_inst;
     burn bgu3;
     burn bgq
   fi bgo4;

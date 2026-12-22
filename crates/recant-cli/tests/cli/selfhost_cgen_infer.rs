@@ -311,7 +311,6 @@ fn stage1_refuses_invalid_const_generic_inference_with_check_parity() {
     }
 
     let fail_closed: &[&str] = &[
-        "edition \"2027\";\nconst L = 2 + 2;\ng: [u32; L];\nfn f<const N: u32>(a: &[u32; N]) {\n  skip\n}\nfn main() {\n  cant f(&g)\n}\n",
         "edition \"2027\";\ng: [u32; 4];\nfn f<const N: u32>(a: &[u32; N]) {\n  skip\n}\nfn main() {\n  cant f::<_>(&g)\n}\n",
     ];
     for src in fail_closed {

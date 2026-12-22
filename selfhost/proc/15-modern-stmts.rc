@@ -67,18 +67,84 @@ procedure msetup
   call mpush;
   burn mka
 
+procedure mra_rev
+  from mra_l == 0 do
+    skip
+  loop
+    mra_l += 1;
+    mra_q ^= mra_i < mra_j;
+    if mra_q then
+      mv ^= mok[mra_i];
+      mok[mra_i] ^= mv;
+      mra_k ^= mok[mra_j];
+      mok[mra_j] ^= mra_k;
+      mok[mra_i] ^= mra_k;
+      mok[mra_j] ^= mv;
+      burn mra_k;
+      burn mv;
+      mv ^= mos[mra_i];
+      mos[mra_i] ^= mv;
+      mra_k ^= mos[mra_j];
+      mos[mra_j] ^= mra_k;
+      mos[mra_i] ^= mra_k;
+      mos[mra_j] ^= mv;
+      burn mra_k;
+      burn mv;
+      mv ^= mol[mra_i];
+      mol[mra_i] ^= mv;
+      mra_k ^= mol[mra_j];
+      mol[mra_j] ^= mra_k;
+      mol[mra_i] ^= mra_k;
+      mol[mra_j] ^= mv;
+      burn mra_k;
+      burn mv;
+      mv ^= moc[mra_i];
+      moc[mra_i] ^= mv;
+      mra_k ^= moc[mra_j];
+      moc[mra_j] ^= mra_k;
+      moc[mra_i] ^= mra_k;
+      moc[mra_j] ^= mv;
+      burn mra_k;
+      burn mv;
+      mra_i += 1;
+      mra_j -= 1
+    fi mra_q;
+    burn mra_q
+  until mra_i >= mra_j;
+  burn mra_l;
+  burn mra_j;
+  burn mra_i
+
+procedure mra_swap
+  mra_i ^= mra_s;
+  mra_j ^= mra_m - 1;
+  call mra_rev;
+  mra_i ^= mra_m;
+  mra_j ^= mo - 1;
+  call mra_rev;
+  mra_i ^= mra_s;
+  mra_j ^= mo - 1;
+  call mra_rev
+
 procedure mupd
   call mcopy;
   call mpath;
   mup ^= mk == T_LB;
   if mup then
+    mra_s ^= mo;
     call mcopy;
     call mexpr;
     mz ^= T_RB;
     call mwant;
     burn mz;
     call mcopy;
-    call mpath
+    mra_m ^= mo;
+    call mpath;
+    if mo > mra_m then
+      call mra_swap
+    fi mo > mra_m;
+    burn mra_m;
+    burn mra_s
   fi mup;
   burn mup;
   mup ^= mk >= T_ROTL && mk <= T_SWAP;

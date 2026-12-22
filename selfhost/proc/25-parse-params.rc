@@ -103,6 +103,28 @@ procedure pparams
     call advance;
     if pqa then
       call parrsz
+    else
+      sk4 ^= nc[sq];
+      sk5 ^= nev[sq];
+      sk6 ^= modern != 0 && sk4 != 0 && sk5 == 0 && cur == T_LB;
+      burn sk5;
+      burn sk4;
+      if sk6 then
+        vre ^= zlp2 + 1;
+        want ^= T_LB;
+        vcm ^= 1;
+        pcw ^= 1;
+        call pexpect_expr;
+        burn vcm;
+        burn pcw;
+        na[sq] ^= res;
+        burn res;
+        want ^= T_RB;
+        call expect;
+        burn want;
+        burn vre
+      fi sk6;
+      burn sk6
     fi pqa;
     burn pqa;
     sn <=> sq;

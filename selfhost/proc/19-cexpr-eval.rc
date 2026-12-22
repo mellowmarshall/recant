@@ -1,0 +1,402 @@
+procedure cw_tc
+  if cw_src == 0 then
+    cw_tk ^= tc[cw_i]
+  else
+    cw_tk ^= bgtc[cw_i]
+  fi cw_src == 0
+
+procedure cw_prec
+  cw_pr ^= (cw_op >= 40 && cw_op <= 62) * (1 + (cw_op >= 41) + (cw_op >= 42) + (cw_op >= 52) + (cw_op >= 53) + (cw_op >= 54) + (cw_op >= 55) + (cw_op >= 58) + (cw_op >= 60))
+
+procedure cw_fail
+  cw_fq ^= cw_err == 0;
+  if cw_fq then
+    cw_err ^= 1;
+    burn cw_at;
+    if cw_dep != 0 then
+      cw_bd ^= 1;
+      cw_ft ^= cw_sv_p[0];
+      cw_at ^= cw_ft - 1;
+      burn cw_ft
+    else
+      cw_at ^= cw_oa + (cw_oa == 0) * cw_p
+    fi cw_dep != 0
+  fi cw_fq;
+  burn cw_fq
+
+procedure cw_num
+  if cw_src == 0 then
+    ut ^= cw_p;
+    call num_scan;
+    cw_fv ^= uv;
+    cw_ok ^= ubad == 0 && x9h == 0;
+    burn ubad;
+    burn uv;
+    burn x9h;
+    burn ut
+  else
+    cw_t1 ^= bgtk[cw_p];
+    cw_t1 <=> tk[0];
+    cw_t2 ^= bgts[cw_p];
+    cw_t2 <=> ts[0];
+    cw_q ^= bgtl[cw_p];
+    cw_q <=> tl[0];
+    call num_scan;
+    cw_t1 <=> tk[0];
+    burn cw_t1;
+    cw_t2 <=> ts[0];
+    burn cw_t2;
+    cw_q <=> tl[0];
+    burn cw_q;
+    cw_fv ^= uv;
+    cw_ok ^= ubad == 0 && x9h == 0;
+    burn ubad;
+    burn uv;
+    burn x9h
+  fi cw_src == 0
+
+procedure cw_apply
+  if cw_kd == 1 then
+    cw_aq ^= (cw_op == 36 || cw_op == 37 || cw_op == 59);
+    if cw_aq == 0 then
+      call cw_fail
+    else
+      cw_t1 ^= (cw_op == 36) * !cw_b + (cw_op == 37) * ~cw_b + (cw_op == 59) * (0 - cw_b);
+      burn cw_b;
+      cw_b <=> cw_t1
+    fi cw_aq == 0;
+    burn cw_aq
+  else
+    cw_aq ^= (cw_op == 61 || cw_op == 62) && cw_b == 0;
+    if cw_aq then
+      call cw_fail
+    else
+      cw_bu ^= cw_b + (cw_b == 0);
+      cw_t1 ^= (cw_op == 40) * (cw_a || cw_b) + (cw_op == 41) * (cw_a && cw_b) + (cw_op == 42) * (cw_a == cw_b) + (cw_op == 43) * (cw_a != cw_b) + (cw_op == 44) * (cw_a < cw_b) + (cw_op == 45) * (cw_a <= cw_b) + (cw_op == 46) * (cw_a > cw_b) + (cw_op == 47) * (cw_a >= cw_b);
+      cw_t1 += (cw_op == 48) * (cw_a <$ cw_b) + (cw_op == 49) * (cw_a <=$ cw_b) + (cw_op == 50) * (cw_a >$ cw_b) + (cw_op == 51) * (cw_a >=$ cw_b) + (cw_op == 52) * (cw_a | cw_b) + (cw_op == 53) * (cw_a ^ cw_b) + (cw_op == 54) * (cw_a & cw_b) + (cw_op == 55) * (cw_a << cw_b) + (cw_op == 56) * (cw_a >> cw_b) + (cw_op == 57) * (cw_a >>$ cw_b);
+      cw_t1 += (cw_op == 58) * (cw_a + cw_b) + (cw_op == 59) * (cw_a - cw_b) + (cw_op == 60) * (cw_a * cw_b) + (cw_op == 61) * (cw_a / cw_bu) + (cw_op == 62) * (cw_a % cw_bu);
+      burn cw_bu;
+      burn cw_b;
+      cw_b <=> cw_t1
+    fi cw_aq;
+    burn cw_aq;
+    burn cw_a
+  fi cw_kd == 1
+
+procedure cw_red1
+  cw_sp -= 1;
+  cw_te ^= cw_os[cw_sp];
+  cw_os[cw_sp] ^= cw_te;
+  cw_op ^= cw_te >> 2;
+  cw_kd ^= cw_te & 3;
+  burn cw_te;
+  cw_oa ^= cw_oat[cw_sp];
+  cw_oat[cw_sp] ^= cw_oa;
+  cw_vp -= 1;
+  cw_b ^= cw_vs[cw_vp];
+  cw_vs[cw_vp] ^= cw_b;
+  if cw_kd == 2 then
+    cw_vp -= 1;
+    cw_a ^= cw_vs[cw_vp];
+    cw_vs[cw_vp] ^= cw_a
+  fi cw_kd == 2;
+  call cw_apply;
+  burn cw_oa;
+  cw_vs[cw_vp] ^= cw_b;
+  cw_vp += 1;
+  burn cw_b;
+  burn cw_kd;
+  burn cw_op
+
+procedure cw_redto
+  from cw_m == 0 do
+    skip
+  loop
+    cw_m += 1;
+    burn cw_go;
+    if cw_sp > cw_ob && cw_err == 0 then
+      cw_te ^= cw_os[cw_sp - 1];
+      cw_op ^= cw_te >> 2;
+      cw_kd ^= cw_te & 3;
+      burn cw_te;
+      call cw_prec;
+      cw_go ^= cw_kd == 1 || (cw_kd == 2 && cw_pr >= cw_bp);
+      cw_ch += cw_kd == 2 && cw_pr == 3 && cw_bp == 3;
+      burn cw_pr;
+      burn cw_kd;
+      burn cw_op
+    fi cw_sp > cw_ob && cw_err == 0;
+    if cw_go then
+      call cw_red1
+    fi cw_go
+  until cw_m != 0 && cw_go == 0;
+  burn cw_go;
+  burn cw_m
+
+procedure cw_opnd
+  call cw_tc;
+  cw_x ^= (cw_tk == T_LP) + 2 * (cw_tk == T_TILDE || (cw_tk == T_MINUS && !(cw_mode != 0 && cw_pd == 0)) || (cw_tk == T_NOT && cw_pd != 0)) + 3 * (cw_tk == C_NUM) + 4 * (cw_tk == C_NAME);
+  burn cw_tk;
+  if cw_x == 0 then
+    call cw_fail
+  fi cw_x == 0;
+  if cw_x == 1 then
+    cw_y ^= cw_sp + 1 >= CW_STK;
+    if cw_y then
+      call cw_fail
+    else
+      cw_os[cw_sp] ^= T_LP * 4;
+      cw_sp += 1;
+      cw_pd += 1;
+      cw_p += 1
+    fi cw_y;
+    burn cw_y
+  fi cw_x == 1;
+  if cw_x == 2 then
+    cw_y ^= cw_sp + 1 >= CW_STK;
+    if cw_y then
+      call cw_fail
+    else
+      call cw_tc;
+      cw_os[cw_sp] ^= cw_tk * 4 + 1;
+      cw_oat[cw_sp] ^= cw_p;
+      burn cw_tk;
+      cw_sp += 1;
+      cw_p += 1
+    fi cw_y;
+    burn cw_y
+  fi cw_x == 2;
+  if cw_x == 3 then
+    call cw_num;
+    cw_y ^= cw_ok != 0 && cw_vp + 1 < CW_STK;
+    if cw_y then
+      cw_vs[cw_vp] ^= cw_fv;
+      cw_vp += 1;
+      cw_st ^= 1;
+      cw_p += 1
+    else
+      call cw_fail
+    fi cw_y;
+    burn cw_y;
+    burn cw_ok;
+    burn cw_fv
+  fi cw_x == 3;
+  if cw_x == 4 then
+    if cw_mode == 0 then
+      call cw_look_m0
+    else
+      call cw_look_m1
+    fi cw_mode == 0;
+    cw_m ^= cw_fd == 0;
+    if cw_m then
+      cw_y ^= cw_ok != 0 && cw_vp + 1 < CW_STK;
+      if cw_y then
+        cw_vs[cw_vp] ^= cw_fv;
+        cw_vp += 1;
+        cw_st ^= 1;
+        cw_p += 1
+      else
+        call cw_fail
+      fi cw_y;
+      burn cw_y;
+      burn cw_ok;
+      burn cw_fv
+    else
+      burn cw_fd
+    fi cw_m;
+    burn cw_m
+  fi cw_x == 4;
+  burn cw_x
+
+procedure cw_oper
+  call cw_tc;
+  cw_q ^= cw_pd != 0 && cw_tk == T_RP;
+  cw_y ^= (cw_tk >= 40 && cw_tk <= 62) && (cw_pd != 0 || (cw_tk >= 52 && cw_tk <= 54) || (cw_tk >= 58 && cw_tk <= 62) || (cw_dep != 0 && cw_tk >= T_SHL && cw_tk <= 57));
+  if cw_q then
+    burn cw_tk;
+    call cw_redto;
+    cw_x ^= cw_err == 0 && cw_sp > cw_ob;
+    if cw_x then
+      cw_sp -= 1;
+      cw_te ^= cw_os[cw_sp];
+      cw_os[cw_sp] ^= cw_te;
+      if cw_te != T_LP * 4 then
+        call cw_fail
+      fi cw_te != T_LP * 4;
+      burn cw_te;
+      cw_pd -= 1;
+      cw_p += 1
+    else
+      call cw_fail
+    fi cw_x;
+    burn cw_x
+  else
+    cw_f3 ^= cw_y && cw_sp + 1 < CW_STK;
+    if cw_f3 then
+      cw_op <=> cw_tk;
+      call cw_prec;
+      cw_bp <=> cw_pr;
+      cw_x ^= cw_op;
+      burn cw_op;
+      call cw_redto;
+      burn cw_bp;
+      if cw_ch != 0 then
+        call cw_fail
+      fi cw_ch != 0;
+      burn cw_ch;
+      cw_os[cw_sp] ^= cw_x * 4 + 2;
+      cw_oat[cw_sp] ^= cw_p;
+      cw_sp += 1;
+      burn cw_x;
+      burn cw_st;
+      cw_p += 1
+    else
+      burn cw_tk;
+      call cw_fail
+    fi cw_f3;
+    burn cw_f3
+  fi cw_q;
+  burn cw_y;
+  burn cw_q
+
+procedure cw_endf
+  if cw_st != 0 then
+    call cw_redto
+  fi cw_st != 0;
+  cw_x ^= cw_err == 0 && cw_pd == 0 && cw_st == 1 && cw_sp == cw_ob && cw_vp == cw_vb + 1;
+  if cw_x == 0 then
+    call cw_fail
+  else
+    cw_f3 ^= cw_dep == 0;
+    if cw_f3 then
+      cw_vp -= 1;
+      cw_val ^= cw_vs[cw_vp];
+      cw_vs[cw_vp] ^= cw_val;
+      cw_done ^= 1
+    else
+      cw_dep -= 1;
+      burn cw_p;
+      cw_p ^= cw_sv_p[cw_dep];
+      cw_sv_p[cw_dep] ^= cw_p;
+      burn cw_e;
+      cw_e ^= cw_sv_e[cw_dep];
+      cw_sv_e[cw_dep] ^= cw_e;
+      burn cw_ob;
+      cw_ob ^= cw_sv_ob[cw_dep];
+      cw_sv_ob[cw_dep] ^= cw_ob;
+      burn cw_vb;
+      cw_vb ^= cw_sv_vb[cw_dep];
+      cw_sv_vb[cw_dep] ^= cw_vb;
+      burn cw_pd;
+      cw_pd ^= cw_sv_pd[cw_dep];
+      cw_sv_pd[cw_dep] ^= cw_pd;
+      burn cw_st;
+      cw_t1 ^= cw_sv_st[cw_dep];
+      cw_sv_st[cw_dep] ^= cw_t1;
+      burn cw_t1;
+      cw_st ^= 1
+    fi cw_f3;
+    burn cw_f3
+  fi cw_x == 0;
+  burn cw_x
+
+procedure cw_clr
+  from cw_m == 0 do
+    skip
+  loop
+    cw_m += 1;
+    cw_q ^= cw_sp != 0;
+    if cw_q then
+      cw_sp -= 1;
+      cw_t1 ^= cw_os[cw_sp];
+      cw_os[cw_sp] ^= cw_t1;
+      burn cw_t1;
+      cw_t1 ^= cw_oat[cw_sp];
+      cw_oat[cw_sp] ^= cw_t1;
+      burn cw_t1
+    fi cw_q;
+    burn cw_q
+  until cw_sp == 0;
+  burn cw_m;
+  from cw_m == 0 do
+    skip
+  loop
+    cw_m += 1;
+    cw_q ^= cw_vp != 0;
+    if cw_q then
+      cw_vp -= 1;
+      cw_t1 ^= cw_vs[cw_vp];
+      cw_vs[cw_vp] ^= cw_t1;
+      burn cw_t1
+    fi cw_q;
+    burn cw_q
+  until cw_vp == 0;
+  burn cw_m;
+  from cw_m == 0 do
+    skip
+  loop
+    cw_m += 1;
+    cw_q ^= cw_dep != 0;
+    if cw_q then
+      cw_dep -= 1;
+      cw_t1 ^= cw_sv_p[cw_dep];
+      cw_sv_p[cw_dep] ^= cw_t1;
+      burn cw_t1;
+      cw_t1 ^= cw_sv_e[cw_dep];
+      cw_sv_e[cw_dep] ^= cw_t1;
+      burn cw_t1;
+      cw_t1 ^= cw_sv_ob[cw_dep];
+      cw_sv_ob[cw_dep] ^= cw_t1;
+      burn cw_t1;
+      cw_t1 ^= cw_sv_vb[cw_dep];
+      cw_sv_vb[cw_dep] ^= cw_t1;
+      burn cw_t1;
+      cw_t1 ^= cw_sv_pd[cw_dep];
+      cw_sv_pd[cw_dep] ^= cw_t1;
+      burn cw_t1;
+      cw_t1 ^= cw_sv_st[cw_dep];
+      cw_sv_st[cw_dep] ^= cw_t1;
+      burn cw_t1
+    fi cw_q;
+    burn cw_q
+  until cw_dep == 0;
+  burn cw_m
+
+procedure cw_eval
+  burn cw_bd;
+  cw_p ^= cw_s;
+  cw_at ^= cw_s;
+  if cw_s >= cw_e then
+    call cw_fail
+  fi cw_s >= cw_e;
+  from cw_f0 == 0 do
+    skip
+  loop
+    cw_f0 += 1;
+    cw_f1 ^= cw_p < cw_e;
+    if cw_f1 then
+      cw_i ^= cw_p;
+      cw_f2 ^= cw_st == 0;
+      if cw_f2 then
+        call cw_opnd
+      else
+        call cw_oper
+      fi cw_f2;
+      burn cw_f2;
+      burn cw_i
+    else
+      call cw_endf
+    fi cw_f1;
+    burn cw_f1
+  until cw_done != 0 || cw_err != 0;
+  burn cw_f0;
+  burn cw_done;
+  burn cw_st;
+  burn cw_pd;
+  burn cw_vb;
+  burn cw_ob;
+  burn cw_e;
+  burn cw_p;
+  if cw_err != 0 then
+    call cw_clr
+  fi cw_err != 0

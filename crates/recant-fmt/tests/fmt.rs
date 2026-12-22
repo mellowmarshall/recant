@@ -1,10 +1,13 @@
 #![doc = "Integration tests with real Recant programs and the formatter binary."]
 
+mod round_trip;
+
 use recant_ast::contracts::{Clause, Contracted};
 use recant_ast::runs::runs;
 use recant_fmt::format_str;
 use recant_syntax::contracts;
-use recant_syntax::lexer::{Kind, lex};
+use recant_syntax::lexer::lex;
+use round_trip::{assert_source_round_trips, comments, run_lines, spellings};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -45,39 +48,6 @@ impl Drop for Temp {
 
 fn example(name: &str) -> String {
     fs::read_to_string(Path::new(EXAMPLES).join(name)).unwrap()
-}
-
-fn corpus(root: &Path, files: &mut Vec<PathBuf>) {
-    for entry in fs::read_dir(root).unwrap() {
-        let entry = entry.unwrap();
-        let path = entry.path();
-        if entry.file_type().unwrap().is_dir() {
-            corpus(&path, files);
-        } else if path.extension().is_some_and(|ext| ext == "rc") {
-            files.push(path);
-        }
-    }
-}
-
-fn comments(source: &str) -> Vec<&str> {
-    source
-        .lines()
-        .filter_map(|line| line.find("//").map(|start| line[start..].trim_end()))
-        .collect()
-}
-
-fn run_lines(source: &str) -> Vec<&str> {
-    source
-        .lines()
-        .filter(|line| line.starts_with("// run:"))
-        .map(str::trim_end)
-        .collect()
-}
-
-fn spellings(source: &str) -> Vec<(Kind, String)> {
-    let lexed = lex(source);
-    assert!(lexed.errors.is_empty(), "{:?}", lexed.errors);
-    lexed.tokens.into_iter().map(|t| (t.kind, t.text)).collect()
 }
 
 fn clauses(clauses: &[Clause]) -> Vec<(recant_ast::contracts::Side, &recant_ast::contracts::Term)> {
@@ -150,73 +120,20 @@ fn assert_lowering(
 #[test]
 fn all_examples_preserve_source_and_lowering() {
     let root = Path::new(EXAMPLES);
-    let mut files = Vec::new();
-    corpus(root, &mut files);
-    files.sort();
-    assert!(!files.is_empty());
     let temp = Temp::new();
     let mut programs = Vec::new();
-    for path in &files {
-        let source = fs::read_to_string(path).unwrap();
-        let formatted =
-            format_str(&source).unwrap_or_else(|err| panic!("{}: {err:?}", path.display()));
-        assert_eq!(
-            format_str(&formatted).unwrap(),
-            formatted,
-            "{}: idempotence",
-            path.display()
-        );
-        assert_eq!(
-            comments(&source),
-            comments(&formatted),
-            "{}: comments",
-            path.display()
-        );
-        assert_eq!(
-            run_lines(&source),
-            run_lines(&formatted),
-            "{}: run directive text",
-            path.display()
-        );
-        assert_eq!(
-            runs(&source).unwrap(),
-            runs(&formatted).unwrap(),
-            "{}: run vectors",
-            path.display()
-        );
-        assert_eq!(
-            spellings(&source),
-            spellings(&formatted),
-            "{}: token stream",
-            path.display()
-        );
-        assert!(
-            formatted.ends_with('\n') && !formatted.ends_with("\n\n"),
-            "{}: EOF",
-            path.display()
-        );
-        assert!(
-            !formatted.contains("\n\n\n"),
-            "{}: blank lines",
-            path.display()
-        );
-        assert!(
-            formatted.lines().all(|line| line == line.trim_end()),
-            "{}: trailing space",
-            path.display()
-        );
+    for (path, source, formatted) in assert_source_round_trips(root) {
         let formatted_path = temp.put(path.strip_prefix(root).unwrap(), &formatted);
         programs.push((path, source, formatted_path));
     }
     for (path, source, formatted_path) in programs {
         let file = path.to_str().unwrap();
         let after = fs::read_to_string(&formatted_path).unwrap();
-        let before = parse_example(path, &source);
+        let before = parse_example(&path, &source);
         let after = parse_example(&formatted_path, &after);
         assert_lowering(&before.program, &after.program, file);
         assert_contracts(&before, &after, file);
     }
-    println!("Verified all {} Recant examples", files.len());
 }
 
 #[test]

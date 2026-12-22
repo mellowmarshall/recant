@@ -85,6 +85,9 @@ fn stage1_accepts_class_budgets_with_const_and_spare_limits() {
             "#[budget(control <= 31, parks <= 1)]",
             "",
         ),
+        format!(
+            "{E}#[budget(data <= N)]\nfn f<const N: u32>() {{\n  x += 1\n}}\nfn main() {{\n  cant f::<3>()\n}}\n"
+        ),
     ]);
 }
 
@@ -124,9 +127,6 @@ fn stage1_refuses_class_budgets_it_cannot_prove_at_the_attribute() {
             format!("{L}#[budget(control <= 9)]\nprocedure f\n  assert 1\n{lmain}"),
             format!(
                 "{E}#[budget(data <= 9)]\nfn f() {{\n  y ^= x\n  burn y\n}}\nfn main() {{\n  cant f()\n}}\n"
-            ),
-            format!(
-                "{E}#[budget(data <= N)]\nfn f<const N: u32>() {{\n  x += 1\n}}\nfn main() {{\n  cant f::<3>()\n}}\n"
             ),
             format!("{E}#[budget(data <= 1, fanouts <= 9)]\n{ef}"),
             format!("{L}#[deny(thermodynamic_loss)]\nprocedure main\n  x <=> q[1]\n"),

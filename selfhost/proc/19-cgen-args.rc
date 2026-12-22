@@ -5,11 +5,16 @@ procedure jgcount
   from jgj == jgcc + 4 do
     skip
   loop
-    jgan += jgv10 == T_COMMA;
+    jgan += cw_pd == 0 && jgv10 == T_COMMA;
+    cw_q ^= jgv10 == T_RP && cw_pd != 0;
+    cw_pd += jgv10 == T_LP;
+    cw_pd -= cw_q;
+    burn cw_q;
     jgj += 1;
     burn jgv10;
     jgv10 ^= tc[jgj]
-  until jgv10 == T_GT || jgj >= ntok;
+  until (cw_pd == 0 && jgv10 == T_GT) || jgj >= ntok;
+  burn cw_pd;
   burn jgv10;
   burn jgj
 
@@ -45,122 +50,53 @@ procedure jgenv
   fi jgy5 != 0;
   burn jgy5
 
-procedure jgcval
-  jgy6 ^= tc[jgli + 2];
-  jgy7 ^= tc[jgli + 3];
-  jgv12 ^= tc[jgli + 4];
-  jgy8 ^= (jgy6 == T_EQ) * (jgli + 3) + (jgy6 == T_COLON && jgy7 > T_BOOL && jgy7 <= T_U32 && jgv12 == T_EQ) * (jgli + 5);
-  burn jgv12;
-  if jgy8 != 0 then
-    jgv13 ^= tc[jgy8];
-    jgv14 ^= tc[jgy8 + 1];
-    jgy9 ^= jgv13 == C_NUM && !(jgv14 >= T_OROR && jgv14 <= T_BIN_LAST) && jgv14 != T_MULHI && jgv14 != T_SMULHI && jgv14 != T_AS && jgv14 != T_LB && jgv14 != T_DOT && jgv14 != T_LP;
-    burn jgv14;
-    burn jgv13;
-    if jgy9 then
-      ut ^= jgy8;
-      call num_scan;
-      jgz6 ^= x9h == 0 && ubad == 0;
-      if jgz6 then
-        jgvv ^= uv
-      fi jgz6;
-      jgfc2 ^= 2 - jgz6;
-      burn jgz6;
-      burn uv;
-      burn x9h;
-      burn ubad;
-      burn ut
-    else
-      jgfc2 ^= 2
-    fi jgy9;
-    burn jgy9
-  else
-    jgfc2 ^= 2
-  fi jgy8 != 0;
-  burn jgy8;
-  burn jgy7;
-  burn jgy6
-
-procedure jgconst
-  jgb ^= jgj;
-  from jgli == 0 do
-    skip
-  loop
-    jgv13 ^= tc[jgli];
-    jgv14 ^= tc[jgli + 1];
-    jgz5 ^= jgv13 == T_CONST && jgv14 == C_NAME && jgfc2 == 0;
-    burn jgv14;
-    burn jgv13;
-    if jgz5 then
-      jga ^= jgli + 1;
-      call jgeq;
-      burn jga;
-      if jgq then
-        call jgcval
-      fi jgq;
-      burn jgq
-    fi jgz5;
-    burn jgz5;
-    jgli += 1
-  until jgli >= jghe;
-  burn jgli;
-  burn jgb
-
-procedure jgval1
-  jgv13 ^= tc[jgj];
-  jgy3 ^= jgv13 == C_NUM;
-  burn jgv13;
-  if jgy3 then
-    ut ^= jgj;
-    call num_scan;
-    jgy4 ^= x9h != 0 || ubad != 0;
-    if jgy4 then
-      jgat ^= jgj;
-      call jgxset;
-      burn jgat
-    fi jgy4;
-    burn jgy4;
-    jgvv ^= uv;
-    burn uv;
-    burn x9h;
-    burn ubad;
-    burn ut
-  else
-    call jgenv;
-    jgy4 ^= jgfd == 0;
-    if jgy4 then
-      call jgconst;
-      if jgfc2 != 1 then
-        jgat ^= jgj;
-        call jgxset;
-        burn jgat
-      fi jgfc2 != 1;
-      burn jgfc2
-    fi jgy4;
-    burn jgy4;
-    burn jgfd
-  fi jgy3;
-  burn jgy3
-
 procedure jgargs
   jgj ^= jgcc + 4;
   from jgk4 == 0 do
     skip
   loop
-    jgv13 ^= tc[jgj];
-    jgng ^= jgv13 == T_MINUS;
-    burn jgv13;
-    jgj += jgng;
-    call jgval1;
-    if jgng then
-      jgvv2 ^= 0 - jgvv;
-      burn jgvv;
-      jgvv <=> jgvv2
-    fi jgng;
-    jgav[jgk4] ^= jgvv;
-    burn jgvv;
-    burn jgng;
-    jgj += 2;
+    cw_ns ^= jgj;
+    cw_pd ^= 0;
+    from cw_cf == 0 do
+      skip
+    loop
+      cw_cf += 1;
+      jgv13 ^= tc[cw_ns];
+      cw_q ^= cw_ns >= ntok || (cw_pd == 0 && (jgv13 == T_COMMA || jgv13 == T_GT));
+      if cw_q == 0 then
+        cw_t1 ^= jgv13 == T_RP && cw_pd != 0;
+        cw_pd += jgv13 == T_LP;
+        cw_pd -= cw_t1;
+        burn cw_t1;
+        cw_ns += 1
+      fi cw_q == 0;
+      burn jgv13
+    until cw_q != 0;
+    burn cw_q;
+    burn cw_cf;
+    burn cw_pd;
+    cw_s ^= jgj;
+    cw_e ^= cw_ns;
+    cw_nx <=> cw_ns;
+    cw_env ^= 1;
+    call cw_eval;
+    burn cw_env;
+    burn cw_s;
+    cw_q ^= cw_err != 0;
+    if cw_q then
+      jgat ^= cw_at;
+      call jgxset;
+      burn jgat;
+      burn cw_err
+    else
+      jgav[jgk4] ^= cw_val
+    fi cw_q;
+    burn cw_q;
+    burn cw_at;
+    burn cw_val;
+    burn jgj;
+    jgj ^= cw_nx + 1;
+    burn cw_nx;
     jgk4 += 1
   until jgk4 >= jgan;
   burn jgk4;

@@ -109,7 +109,27 @@ procedure pstruct
     burn got;
     call take_name;
     nt[sq] ^= got;
-    burn got
+    burn got;
+    vfk ^= modern != 0 && cur == T_LB;
+    if vfk then
+      want ^= T_LB;
+      vcm ^= 1;
+      pcw ^= 1;
+      gd_t ^= tchi[vre - 1];
+      gd_d ^= 2 * ((modern != 0) + (gd_t != 0));
+      burn gd_t;
+      call gd_push;
+      call pexpect_expr;
+      call gd_pop;
+      burn vcm;
+      burn pcw;
+      na[sq] ^= res;
+      burn res;
+      want ^= T_RB;
+      call expect;
+      burn want
+    fi vfk;
+    burn vfk
   fi zsd;
   burn zsd;
   burn vre

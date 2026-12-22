@@ -193,75 +193,41 @@ procedure qish_find
   until qin_l >= qin_sp || qin_g != 0;
   burn qin_l
 
-procedure qie_env
-  if jgitm != 0 then
-    qin_s ^= jgtq[jgitm - 1];
-    qin_b ^= jgiv[jgiin];
-    qin_j ^= jgtn[jgitm - 1];
-    from qin_i == 0 do
+procedure qie_val
+  if qin_sz < ntok then
+    cw_ns ^= qin_sz;
+    cw_pd ^= 0;
+    from cw_cf == 0 do
       skip
     loop
-      ql_qie_env_1 ^= qin_ok == 0;
-      if ql_qie_env_1 then
-        jga ^= jgpl[qin_s + qin_i];
-        jgb ^= qin_sz;
-        call jgeq;
-        burn jgb;
-        burn jga;
-        if jgq then
-          qin_v ^= jgvp[qin_b + qin_i];
-          qin_ok ^= 1
-        fi jgq;
-        burn jgq
-      fi ql_qie_env_1;
-      burn ql_qie_env_1;
-      qin_i += 1
-    until qin_i >= qin_j || qin_ok != 0;
-    burn qin_i;
-    burn qin_j;
-    burn qin_b;
-    burn qin_s
-  fi jgitm != 0
-
-procedure qie_val
-  if qin_sz + 1 < ntok then
-    qin_x ^= tc[qin_sz + 1];
-    qin_y ^= qin_x == T_RB;
-    burn qin_x;
-    if qin_y then
-      qin_x ^= tc[qin_sz];
-      if qin_x == C_NUM then
-        ut ^= qin_sz;
-        call num_scan;
-        if x9h == 0 && ubad == 0 then
-          qin_v ^= uv;
-          qin_ok ^= 1
-        fi x9h == 0 && ubad == 0;
-        burn uv;
-        burn x9h;
-        burn ubad;
-        burn ut
-      fi qin_x == C_NUM;
-      if qin_x == C_NAME then
-        call qie_env;
-        ql_qie_val_1 ^= qin_ok == 0;
-        if ql_qie_val_1 then
-          qin_j <=> jgj;
-          jgj ^= qin_sz;
-          call jgconst;
-          burn jgj;
-          qin_j <=> jgj;
-          if jgfc2 == 1 then
-            qin_v ^= jgvv;
-            burn jgvv;
-            qin_ok ^= 1
-          fi jgfc2 == 1;
-          burn jgfc2
-        fi ql_qie_val_1;
-        burn ql_qie_val_1
-      fi qin_x == C_NAME;
-      burn qin_x
-    fi qin_y;
-    burn qin_y
-  fi qin_sz + 1 < ntok
+      cw_cf += 1;
+      cw_ct ^= tc[cw_ns];
+      cw_q ^= cw_ns >= ntok || (cw_pd == 0 && cw_ct == T_RB);
+      if cw_q == 0 then
+        cw_t1 ^= cw_ct == T_RP && cw_pd != 0;
+        cw_pd += cw_ct == T_LP;
+        cw_pd -= cw_t1;
+        burn cw_t1;
+        cw_ns += 1
+      fi cw_q == 0;
+      burn cw_ct
+    until cw_q != 0;
+    burn cw_q;
+    burn cw_cf;
+    burn cw_pd;
+    cw_s ^= qin_sz;
+    cw_e ^= cw_ns;
+    burn cw_ns;
+    cw_env ^= jgitm != 0;
+    call cw_eval;
+    burn cw_env;
+    burn cw_s;
+    if cw_err == 0 then
+      qin_v ^= cw_val;
+      qin_ok ^= 1
+    fi cw_err == 0;
+    burn cw_err;
+    burn cw_at;
+    burn cw_val
+  fi qin_sz < ntok
 

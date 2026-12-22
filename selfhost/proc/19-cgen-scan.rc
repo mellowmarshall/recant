@@ -37,6 +37,12 @@ procedure jgproc
         call refuse
       fi jgnpl + 1 >= JG_P;
       jgpl[jgnpl] ^= jgi + 4 + 5 * jgk;
+      cw_t1 ^= ts[jgi + 4 + 5 * jgk];
+      jgps2[jgnpl] ^= cw_t1;
+      burn cw_t1;
+      cw_t1 ^= tl[jgi + 4 + 5 * jgk];
+      jgpl2[jgnpl] ^= cw_t1;
+      burn cw_t1;
       jgnpl += 1;
       jgk += 1;
       burn jgv5;

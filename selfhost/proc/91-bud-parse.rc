@@ -90,17 +90,55 @@ procedure bgcscan
   burn bgu14;
   burn bgu3
 
+procedure bgsave
+  bg_el ^= bg_ee - bg_es;
+  bgsv ^= bg_el == 0 || bg_tokn + bg_el >= CW_TOK_MAX;
+  if bgsv then
+    bgo2 ^= bgun == 0;
+    bgun ^= bgo2;
+    burn bgo2;
+    burn bg_el
+  else
+    bg_ep ^= bg_tokn + 1;
+    from bg_ei == 0 do
+      skip
+    loop
+      bg_ek ^= bg_es + bg_ei;
+      bg_et ^= tk[bg_ek];
+      bgtk[bg_tokn] ^= bg_et;
+      burn bg_et;
+      bg_et ^= ts[bg_ek];
+      bgts[bg_tokn] ^= bg_et;
+      burn bg_et;
+      bg_et ^= tl[bg_ek];
+      bgtl[bg_tokn] ^= bg_et;
+      burn bg_et;
+      bg_et ^= tc[bg_ek];
+      bgtc[bg_tokn] ^= bg_et;
+      burn bg_et;
+      burn bg_ek;
+      bg_tokn += 1;
+      bg_ei += 1
+    until bg_ei >= bg_el;
+    burn bg_ei
+  fi bgsv;
+  burn bgsv;
+  burn bg_ee;
+  burn bg_es
+
 procedure bgcomplex
-  bgo2 ^= bgun == 0;
-  bgun ^= bgo2;
-  burn bgo2;
+  bg_es ^= bgj;
   call bgcscan;
   bgu1 ^= tc[bgj];
   bgo2 ^= bgadj || bgpd != 0 || bgj >= ntok || bgu1 == T_RB || bgu1 == T_PROC || bgu1 == T_FN;
   burn bgu1;
   burn bgadj;
   if bgo2 then
-    call bgfailat
+    call bgfailat;
+    burn bg_es
+  else
+    bg_ee ^= bgj;
+    call bgsave
   fi bgo2;
   burn bgo2;
   burn bgpd
@@ -134,7 +172,15 @@ procedure bgvalue
     call bgnum
   fi bgf == 0 && bgsimp && bgvt == C_NUM;
   if bgf == 0 && bgsimp && bgvt == C_NAME then
-    call bglname
+    call bglname;
+    bgsu ^= bgf == 0 && bgun == 0 && bgcg != 0;
+    if bgsu then
+      bg_es ^= bgj;
+      bg_ee ^= bgj + 1;
+      call bgsave;
+      burn bgco
+    fi bgsu;
+    burn bgsu
   fi bgf == 0 && bgsimp && bgvt == C_NAME;
   bgo3 ^= bgf == 0 && bgsimp;
   bgj += bgo3;
@@ -170,7 +216,7 @@ procedure bglimit1
     burn bgat
   fi bgo4;
   burn bgo4;
-  bgo4 ^= bgct != 0 && (bgcls == 3 || (bgcls != 2 && bgcg != 0) || bgln + 1 >= BGL_MAX) && bgun == 0;
+  bgo4 ^= bgct != 0 && (bgcls == 3 || bgln + 1 >= BGL_MAX) && bgun == 0;
   if bgo4 then
     bgun ^= 1
   fi bgo4;
@@ -181,9 +227,13 @@ procedure bglimit1
     bglc[bgln] ^= bgcls;
     bglo[bgln] ^= bgco;
     bglv[bgln] ^= bgnv;
+    bgle[bgln] ^= bg_ep;
+    bgll[bgln] ^= bg_el;
     bgln += 1
   fi bgo4;
   burn bgo4;
+  burn bg_el;
+  burn bg_ep;
   burn bgnv;
   burn bgco;
   burn bgcg;

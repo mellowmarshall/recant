@@ -236,6 +236,7 @@ mod selfhost_cgen;
 mod selfhost_cgen_fn;
 mod selfhost_cgen_infer;
 mod selfhost_cloop;
+mod selfhost_const_exprs;
 mod selfhost_consts;
 mod selfhost_contracts;
 mod selfhost_crec;

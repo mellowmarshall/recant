@@ -102,6 +102,8 @@ fn stage1_accepts_erased_bits_budgets_that_check_proves_and_matches_its_runs() {
         format!(
             "{E}#[budget(erased_bits <= C, erased_bits <= 0x10)]\n#[budget(erased_bits <= 0)]\n{F}{MAIN}"
         ),
+        format!("{E}#[budget(erased_bits <= C * 2)]\n{F}{MAIN}"),
+        format!("{E}#[budget(erased_bits <= (1))]\n{F}{MAIN}"),
         format!(
             "{E}{F}#[budget(erased_bits <= N)]\n{g}fn main() {{\n  cant g::<3>()\n  recant g::<1>()\n}}\n"
         ),
@@ -150,8 +152,6 @@ fn stage1_refuses_valid_budgets_it_cannot_prove_at_their_attribute() {
     refused_at_hash(
         &[
             format!("{E}#[budget(fanouts <= 1)]\n{F}{MAIN}"),
-            format!("{E}#[budget(erased_bits <= C * 2)]\n{F}{MAIN}"),
-            format!("{E}#[budget(erased_bits <= (1))]\n{F}{MAIN}"),
             format!("{E}#[budget(erased_bits <= -1)]\n{F}{MAIN}"),
             format!("{E}const B: u8 = 3\n#[budget(erased_bits <= B)]\n{F}{MAIN}"),
             format!("{E}#[budget(erased_bits <= 64)]\nfn f() {{\n  burn x\n}}\n{MAIN}"),

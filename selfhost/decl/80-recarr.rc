@@ -1,0 +1,9 @@
+const RA_MAX = 256
+
+array ra_base[RA_MAX]
+array ra_len[RA_MAX]
+array ra_ty[RA_MAX]
+array ra_sv[MAX_DEPTH]
+array ra_sp_ph[MAX_DEPTH]
+
+nra ra_at ra_vt ra_ln ra_err ra_out ra_sp ra_i ra_q ra_q2 ra_q3 ra_q4 ra_bk ra_bt ra_bv ra_v ra_ph ra_fo ra_fn ra_fk ra_sub ra_s2 ra_ty2 ra_t2 ra_w ra_s ra_j ra_o ra_k ra_f ra_h ra_d ra_l mra_s mra_m mra_i mra_j mra_k mra_l mra_q

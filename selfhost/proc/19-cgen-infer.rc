@@ -191,12 +191,12 @@ procedure qiform_next
   ql_qiform_next_4 ^= qin_f < ntok;
   if ql_qiform_next_4 then
     qin_t ^= tc[qin_f];
-    if qin_t == T_ARRAY then
+    if qin_t == T_ARRAY || qin_t == T_STRUCT then
       qin_f += 1;
       ql_qiform_next_5 ^= qin_f < ntok;
       if ql_qiform_next_5 then
         qin_y ^= tc[qin_f];
-        qin_f += qin_y >= T_BOOL && qin_y < T_BOOL + 9;
+        qin_f += (qin_t == T_ARRAY && qin_y >= T_BOOL && qin_y < T_BOOL + 9) || (qin_t == T_STRUCT && qin_y == C_NAME);
         burn qin_y
       fi ql_qiform_next_5;
       burn ql_qiform_next_5;
@@ -255,7 +255,7 @@ procedure qiform_next
       until qin_f >= ntok || qin_y != 0;
       burn qin_y;
       burn qin_u
-    fi qin_t == T_ARRAY;
+    fi qin_t == T_ARRAY || qin_t == T_STRUCT;
     burn qin_t
   fi ql_qiform_next_4;
   burn ql_qiform_next_4

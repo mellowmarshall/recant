@@ -249,6 +249,10 @@ procedure resolve
   odef ^= 1;
   call ofncheck;
   call r2check;
+  if hp6 != 0 then
+    rfo ^= hp6;
+    call refuse
+  fi hp6 != 0;
   if jgexp != 0 then
     rfo ^= jgexp;
     call refuse

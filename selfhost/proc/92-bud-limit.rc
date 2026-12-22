@@ -9,7 +9,9 @@ procedure bxfind1
       bxu ^= tid[bxt];
       bxw ^= ikind[bxu];
       bxb ^= ivh[bxu];
-      bglb[bxl] ^= bxw != K_CONST || bxb != 0;
+      bxck ^= ict[bxu];
+      bglb[bxl] ^= bxw != K_CONST || bxb != 0 || bxck == CK_WIDE || bxck == 6 || bxck == 10;
+      burn bxck;
       burn bxb;
       burn bxw;
       bxw ^= ival[bxu];
@@ -53,8 +55,32 @@ procedure bxres
 
 procedure bxone
   bxcl ^= bglc[bxl];
-  bxy1 ^= bglv[bxl];
   bxbad ^= bglb[bxl];
+  bg_ep ^= bgle[bxl];
+  if bg_ep != 0 then
+    cw_src ^= 1;
+    cw_mode ^= 1;
+    cw_env ^= bg_inst;
+    cw_s ^= bg_ep - 1;
+    bg_el ^= bgll[bxl];
+    cw_e ^= bg_ep - 1 + bg_el;
+    burn bg_el;
+    call cw_eval;
+    burn cw_e;
+    burn cw_s;
+    burn cw_env;
+    burn cw_mode;
+    burn cw_src;
+    bxbad += cw_err != 0;
+    bxy1 ^= cw_val;
+    burn cw_at;
+    burn cw_val;
+    burn cw_err
+  else
+    bxy1 ^= bglv[bxl]
+  fi bg_ep != 0;
+  bgfail += bxcl == 2 && bxbad != 0;
+  burn bg_ep;
   bgfail += bxcl != 2 && (bxbad != 0 || bxs2 != 1 || bgu3 == 3 || bgu3 == 4);
   bgfail += bxcl == 1 && (bxd2 > bxy1 || bxd2 > BX_CAP);
   bgfail += bxcl == 5 && (bxcm > bxy1 || bxcm > BX_CAP);

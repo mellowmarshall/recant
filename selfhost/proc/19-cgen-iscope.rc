@@ -94,7 +94,27 @@ procedure qihdr_find
                   qin_p += 1
                 fi ql_qihdr_find_2;
                 burn ql_qihdr_find_2;
-                burn qin_tyt
+                burn qin_tyt;
+                if qin_p < jgib then
+                  qin_w ^= tc[qin_p];
+                  qin_q ^= qin_w == T_LB;
+                  burn qin_w
+                fi qin_p < jgib;
+                if qin_q then
+                  qin_q3 ^= qin_hk == 3;
+                  if qin_q3 then
+                    burn qin_ty;
+                    qin_hk ^= 1;
+                    qin_sz ^= qin_p + 1
+                  fi qin_q3;
+                  burn qin_q3;
+                  qin_op ^= T_LB;
+                  qin_cl ^= T_RB;
+                  call qiskip_bal;
+                  burn qin_cl;
+                  burn qin_op
+                fi qin_q;
+                burn qin_q
               else
                 if qin_t >= T_BOOL && qin_t < T_BOOL + 9 then
                   qin_p += 1
@@ -218,7 +238,27 @@ procedure qiglb_find
             qin_p += 1
           fi ql_qiglb_find_2;
           burn ql_qiglb_find_2;
-          burn qin_tyt
+          burn qin_tyt;
+          if qin_p < jghe then
+            qin_w ^= tc[qin_p];
+            qin_q ^= qin_w == T_LB;
+            burn qin_w
+          fi qin_p < jghe;
+          if qin_q then
+            qin_q2 ^= qin_hk == 3;
+            if qin_q2 then
+              burn qin_ty;
+              qin_hk ^= 1;
+              qin_sz ^= qin_p + 1
+            fi qin_q2;
+            burn qin_q2;
+            qin_op ^= T_LB;
+            qin_cl ^= T_RB;
+            call qiskip_bal;
+            burn qin_cl;
+            burn qin_op
+          fi qin_q;
+          burn qin_q
         fi qin_q;
         burn qin_q
       fi qin_y == 1;

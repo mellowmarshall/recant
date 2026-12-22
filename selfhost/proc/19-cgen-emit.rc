@@ -175,10 +175,19 @@ procedure jgecall
       jgw6 += 1;
       burn jgv21;
       jgv21 ^= tc[jgj2];
+      cw_q ^= cw_pd == 0 && jgv21 == T_GT;
+      if cw_q == 0 then
+        cw_t1 ^= jgv21 == T_RP && cw_pd != 0;
+        cw_pd += jgv21 == T_LP;
+        cw_pd -= cw_t1;
+        burn cw_t1
+      fi cw_q == 0;
       jgj2 += 1
     loop
       skip
-    until jgv21 == T_GT || jgj2 >= ntok;
+    until cw_q != 0 || jgj2 >= ntok;
+    burn cw_q;
+    burn cw_pd;
     burn jgv21;
     burn jgw6
   fi jgha2;

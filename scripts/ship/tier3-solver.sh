@@ -67,26 +67,37 @@ flush_logs() {
 }
 
 # shellcheck disable=SC2329
+reap() {
+  local pid
+  for pid in "$@"; do
+    while kill -0 "$pid" 2>/dev/null; do
+      wait "$pid" 2>/dev/null || true
+    done
+  done
+}
+
+# shellcheck disable=SC2329
 stop_tracks() {
   local pid
   for pid in "${pids[@]}"; do
     kill -TERM "$pid" 2>/dev/null || true
   done
   if [ "${#pids[@]}" -gt 0 ]; then
-    wait "${pids[@]}" 2>/dev/null || true
+    reap "${pids[@]}"
   fi
   pids=()
 }
 
 # shellcheck disable=SC2329
 cleanup() {
+  trap '' INT TERM
   stop_tracks
   flush_logs
   rm -rf "$out"
 }
 trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+trap 'trap "" INT TERM; exit 130' INT
+trap 'trap "" INT TERM; exit 143' TERM
 
 pkg_selected() {
   local want="$1"
@@ -166,9 +177,10 @@ run_tier3() {
   [ -n "$shard" ] && args+=(--shard "$shard")
   # shellcheck disable=SC2329
   on_track_signal() {
+    trap '' INT TERM
     if [ -n "$cpid" ]; then
       kill -TERM "$cpid" 2>/dev/null || true
-      wait "$cpid" 2>/dev/null || true
+      reap "$cpid"
     fi
     exit 143
   }

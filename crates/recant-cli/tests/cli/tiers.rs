@@ -80,6 +80,8 @@ const TIER1_HANG_GUARDS: &[(u32, u32)] = &[
 /// #697), never the tier's bound (which is Z3's deterministic `rlimit`).
 const TIER3_HANG_GUARD_SECS: u32 = 1500;
 
+const KILL_AFTER_SECS: &str = "30";
+
 /// The ignore reason of every Tier 2 test.
 const TIER2: &str = "tier2";
 
@@ -123,8 +125,10 @@ fn named_step_guard(step: &str) -> (String, String) {
         };
         assert!(line.contains(runner), "{step}-{shard} must run {runner}");
         let words: Vec<&str> = line.split_whitespace().collect();
-        let at = words.iter().position(|w| *w == "timeout");
-        let secs = at.and_then(|i| words.get(i + 1)).expect("timeout seconds");
+        let at = words.iter().position(|w| *w == "timeout").expect("timeout");
+        let [_, "-k", KILL_AFTER_SECS, secs, ..] = words[at..] else {
+            panic!("{step}-{shard} must run `timeout -k {KILL_AFTER_SECS} <seconds>`: {line}");
+        };
         guards.push(secs.to_string());
         lines.push(line);
     }

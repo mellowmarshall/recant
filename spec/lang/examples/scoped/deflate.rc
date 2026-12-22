@@ -1,0 +1,349 @@
+//! Single-block RFC 1951 DEFLATE encoder with zero erasure, bit-exact with
+//! `recant_workloads::deflate::compress` and `plan` for one block of up to
+//! `N` bytes (all inputs within PISA-T's 32,767-word memory bound; see
+//! `deflate_block` for the measured block-size ceiling).
+//!
+//! Stages compose reversibly without allocating trial output buffers:
+//! `std/lz77.rc` parses `data[0..len]` into tokens; `std/deflate_codes.rc`
+//! builds frequencies, length-limited (15 and 7) canonical Huffman codes,
+//! and the code-length RLE header; `deflate_measure` counts exact bit sizes
+//! `[stored, fixed, dynamic]` at bit offset `0` and chooses the minimum
+//! with tie order `stored -> fixed -> dynamic`; `deflate_write_block`
+//! emits only the winning block LSB-first (with Huffman codes MSB-first).
+edition "2027"
+
+import "std/deflate_codes.rc" as codes
+import "std/lz77.rc" as lz77
+
+/// Append one bit `(b & 1)` at bit position `nbits` into zeroed `out`.
+/// Requires `(nbits >> 3) < OUT` (`SAssert` otherwise in both directions).
+#[budget(erased_bits <= 0)]
+fn write_bit<const OUT: u32>(out: &mut [u8; OUT], nbits: &mut u32, b: &u32) {
+  assert (nbits >> 3) < OUT
+  with {
+    let byte_idx: u32 = nbits >> 3
+    let shift: u32 = nbits & 7
+  } do {
+    out[byte_idx] ^= ((b & 1) << shift) as u8
+  }
+  nbits += 1
+}
+
+/// Append the lowest `len` bits of `val`, least significant bit first.
+#[budget(erased_bits <= 0)]
+fn write_bits_lsb<const OUT: u32>(out: &mut [u8; OUT], nbits: &mut u32, val: &u32, len: &u32) {
+  for i in 0..len {
+    with {
+      let arg_b: u32 = val >> (i as u32)
+    } do {
+      cant write_bit::<OUT>(out, nbits, &arg_b)
+    }
+  }
+}
+
+/// Append a Huffman code of `len` bits, most significant bit first.
+#[budget(erased_bits <= 0)]
+fn write_code_msb<const OUT: u32>(out: &mut [u8; OUT], nbits: &mut u32, code: &u16, len: &u8) {
+  with {
+    let w: u32 = len as u32
+  } do {
+    for i in 0..w {
+      with {
+        let arg_b: u32 = (code as u32) >> (w - 1 - (i as u32))
+      } do {
+        cant write_bit::<OUT>(out, nbits, &arg_b)
+      }
+    }
+  }
+}
+
+/// Advance `nbits` from the 3-bit stored-block header offset (`BFINAL` + `BTYPE`)
+/// to byte alignment (`nbits += 5`, leaving the five zero pad bits).
+#[budget(erased_bits <= 0)]
+fn align_stored_header(nbits: &mut u32) {
+  assert (nbits & 7) == 3
+  nbits += 5
+}
+
+/// Count exact payload bits (excluding BFINAL/BTYPE) for `toks[0..count]`
+/// under fixed literal/length lengths and 5-bit fixed distance codes.
+#[budget(erased_bits <= 0)]
+fn fixed_payload_bits<const N: u32>(toks: &[u32; N], count: &u32, bits: &mut u32) {
+  for i in 0..count {
+    with {
+      let tok: u32 = toks[i]
+    } do {
+      if tok < 0x10000 {
+        bits += codes::FIXED_LENGTHS[tok] as u32
+      } else {
+        with {
+          let ln: u32 = tok >> 16
+          let d: u32 = tok & 0xFFFF
+          let li: u32 = 0
+          let di: u32 = 0
+          cant codes::length_index(&ln, &mut li)
+          cant codes::dist_index(&d, &mut di)
+        } do {
+          bits += (codes::FIXED_LENGTHS[257 + li] as u32) + codes::LENGTH_EXTRA[li] + (codes::DEFLATE_FIXED_DIST_BITS as u32) + codes::DIST_EXTRA[di]
+        }
+      }
+    }
+  }
+  bits += codes::FIXED_LENGTHS[256] as u32
+}
+
+/// Count exact header + payload bits (excluding BFINAL/BTYPE) for a dynamic
+/// block described by prepared tables `t` and `toks[0..count]`.
+#[budget(erased_bits <= 0)]
+fn dynamic_payload_bits<const N: u32>(toks: &[u32; N], count: &u32, t: &codes::DeflateTables, bits: &mut u32) {
+  bits += 14 + 3 * t.hclen
+  for i in 0..t.rle_count {
+    with {
+      let s: u32 = t.rle_sym[i] as u32
+    } do {
+      bits += (t.cl_len[s] as u32) + codes::CL_EXTRA[s]
+    }
+  }
+  for i in 0..count {
+    with {
+      let tok: u32 = toks[i]
+    } do {
+      if tok < 0x10000 {
+        bits += t.lit_len[tok] as u32
+      } else {
+        with {
+          let ln: u32 = tok >> 16
+          let d: u32 = tok & 0xFFFF
+          let li: u32 = 0
+          let di: u32 = 0
+          cant codes::length_index(&ln, &mut li)
+          cant codes::dist_index(&d, &mut di)
+        } do {
+          bits += (t.lit_len[257 + li] as u32) + codes::LENGTH_EXTRA[li] + (t.dist_len[di] as u32) + codes::DIST_EXTRA[di]
+        }
+      }
+    }
+  }
+  bits += t.lit_len[256] as u32
+}
+
+/// Measure exact bit sizes `[stored, fixed, dynamic]` at bit offset `0` for
+/// a block of `raw_len` bytes with prepared tables `t`, and add the winning
+/// block kind (`0` stored, `1` fixed, `2` dynamic; tie order stored ->
+/// fixed -> dynamic) to `kind`. Requires `bits` and `kind` zero.
+#[budget(erased_bits <= 0)]
+fn deflate_measure<const N: u32>(raw_len: &u32, toks: &[u32; N], count: &u32, t: &codes::DeflateTables, bits: &mut [u32; 3], kind: &mut u32) {
+  assert bits[0] == 0 && bits[1] == 0 && bits[2] == 0 && kind == 0
+  bits[0] += 40 + 8 * raw_len
+  bits[1] += 3
+  cant fixed_payload_bits::<N>(toks, count, &mut bits[1])
+  bits[2] += 3
+  cant dynamic_payload_bits::<N>(toks, count, t, &mut bits[2])
+  if bits[1] < bits[0] || bits[2] < bits[0] {
+    if bits[1] <= bits[2] {
+      kind += 1
+    } else {
+      kind += 2
+    }
+  }
+}
+
+/// Emit `toks[0..count]` plus end-of-block symbol `256` with fixed codes.
+#[budget(erased_bits <= 0)]
+fn write_fixed_tokens<const N: u32, const OUT: u32>(toks: &[u32; N], count: &u32, out: &mut [u8; OUT], nbits: &mut u32) {
+  with {
+    let lit_len: [u8; 288]
+    let lit_code: [u16; 288]
+    cant codes::deflate_fixed_codes(&mut lit_len, &mut lit_code)
+  } do {
+    for i in 0..count {
+      with {
+        let tok: u32 = toks[i]
+      } do {
+        if tok < 0x10000 {
+          cant write_code_msb::<OUT>(out, nbits, &lit_code[tok], &lit_len[tok])
+        } else {
+          with {
+            let ln: u32 = tok >> 16
+            let d: u32 = tok & 0xFFFF
+            let li: u32 = 0
+            let di: u32 = 0
+            cant codes::length_index(&ln, &mut li)
+            cant codes::dist_index(&d, &mut di)
+          } do {
+            cant write_code_msb::<OUT>(out, nbits, &lit_code[257 + li], &lit_len[257 + li])
+            with {
+              let arg_val: u32 = ln - codes::LENGTH_BASE[li]
+              let arg_len: u32 = codes::LENGTH_EXTRA[li]
+            } do {
+              cant write_bits_lsb::<OUT>(out, nbits, &arg_val, &arg_len)
+            }
+            with {
+              let arg_code: u16 = di as u16
+              let arg_len: u8 = codes::DEFLATE_FIXED_DIST_BITS
+            } do {
+              cant write_code_msb::<OUT>(out, nbits, &arg_code, &arg_len)
+            }
+            with {
+              let arg_val: u32 = d - codes::DIST_BASE[di]
+              let arg_len: u32 = codes::DIST_EXTRA[di]
+            } do {
+              cant write_bits_lsb::<OUT>(out, nbits, &arg_val, &arg_len)
+            }
+          }
+        }
+      }
+    }
+    cant write_code_msb::<OUT>(out, nbits, &lit_code[256], &lit_len[256])
+  }
+}
+
+/// Emit the dynamic header (`HLIT`, `HDIST`, `HCLEN`, code lengths, RLE)
+/// followed by `toks[0..count]` and end-of-block symbol `256`.
+#[budget(erased_bits <= 0)]
+fn write_dynamic_block<const N: u32, const OUT: u32>(toks: &[u32; N], count: &u32, t: &codes::DeflateTables, out: &mut [u8; OUT], nbits: &mut u32) {
+  with {
+    let arg_val: u32 = t.hlit - 257
+    let arg_len: u32 = 5
+  } do {
+    cant write_bits_lsb::<OUT>(out, nbits, &arg_val, &arg_len)
+  }
+  with {
+    let arg_val: u32 = t.hdist - 1
+    let arg_len: u32 = 5
+  } do {
+    cant write_bits_lsb::<OUT>(out, nbits, &arg_val, &arg_len)
+  }
+  with {
+    let arg_val: u32 = t.hclen - 4
+    let arg_len: u32 = 4
+  } do {
+    cant write_bits_lsb::<OUT>(out, nbits, &arg_val, &arg_len)
+  }
+  for i in 0..t.hclen {
+    with {
+      let arg_val: u32 = t.cl_ord[i] as u32
+      let arg_len: u32 = 3
+    } do {
+      cant write_bits_lsb::<OUT>(out, nbits, &arg_val, &arg_len)
+    }
+  }
+  for i in 0..t.rle_count {
+    with {
+      let s: u32 = t.rle_sym[i] as u32
+    } do {
+      cant write_code_msb::<OUT>(out, nbits, &t.cl_code[s], &t.cl_len[s])
+      with {
+        let arg_len: u32 = codes::CL_EXTRA[s]
+      } do {
+        cant write_bits_lsb::<OUT>(out, nbits, &t.rle_extra[i], &arg_len)
+      }
+    }
+  }
+  for i in 0..count {
+    with {
+      let tok: u32 = toks[i]
+    } do {
+      if tok < 0x10000 {
+        cant write_code_msb::<OUT>(out, nbits, &t.lit_code[tok], &t.lit_len[tok])
+      } else {
+        with {
+          let ln: u32 = tok >> 16
+          let d: u32 = tok & 0xFFFF
+          let li: u32 = 0
+          let di: u32 = 0
+          cant codes::length_index(&ln, &mut li)
+          cant codes::dist_index(&d, &mut di)
+        } do {
+          cant write_code_msb::<OUT>(out, nbits, &t.lit_code[257 + li], &t.lit_len[257 + li])
+          with {
+            let arg_val: u32 = ln - codes::LENGTH_BASE[li]
+            let arg_len: u32 = codes::LENGTH_EXTRA[li]
+          } do {
+            cant write_bits_lsb::<OUT>(out, nbits, &arg_val, &arg_len)
+          }
+          cant write_code_msb::<OUT>(out, nbits, &t.dist_code[di], &t.dist_len[di])
+          with {
+            let arg_val: u32 = d - codes::DIST_BASE[di]
+            let arg_len: u32 = codes::DIST_EXTRA[di]
+          } do {
+            cant write_bits_lsb::<OUT>(out, nbits, &arg_val, &arg_len)
+          }
+        }
+      }
+    }
+  }
+  cant write_code_msb::<OUT>(out, nbits, &t.lit_code[256], &t.lit_len[256])
+}
+
+/// Write one final DEFLATE block of type `kind` (`0` stored, `1` fixed,
+/// `2` dynamic) into zeroed `out`, updating `nbits`. Requires `nbits == 0`,
+/// `kind <= 2`, and `raw_len <= N` (`SAssert` otherwise in both directions).
+#[budget(erased_bits <= 0)]
+fn deflate_write_block<const N: u32, const OUT: u32>(kind: &u32, data: &[u8; N], raw_len: &u32, toks: &[u32; N], count: &u32, t: &codes::DeflateTables, out: &mut [u8; OUT], nbits: &mut u32) {
+  assert nbits == 0 && kind <= 2 && raw_len <= N
+  with {
+    let arg_b: u32 = 1
+  } do {
+    cant write_bit::<OUT>(out, nbits, &arg_b)
+  }
+  with {
+    let arg_len: u32 = 2
+  } do {
+    cant write_bits_lsb::<OUT>(out, nbits, kind, &arg_len)
+  }
+  if kind == 0 {
+    cant align_stored_header(nbits)
+    with {
+      let arg_len: u32 = 16
+    } do {
+      cant write_bits_lsb::<OUT>(out, nbits, raw_len, &arg_len)
+    }
+    with {
+      let arg_val: u32 = (~raw_len) & 0xFFFF
+      let arg_len: u32 = 16
+    } do {
+      cant write_bits_lsb::<OUT>(out, nbits, &arg_val, &arg_len)
+    }
+    for i in 0..raw_len {
+      with {
+        let arg_val: u32 = data[i] as u32
+        let arg_len: u32 = 8
+      } do {
+        cant write_bits_lsb::<OUT>(out, nbits, &arg_val, &arg_len)
+      }
+    }
+  } else if kind == 1 {
+    cant write_fixed_tokens::<N, OUT>(toks, count, out, nbits)
+  } else {
+    cant write_dynamic_block::<N, OUT>(toks, count, t, out, nbits)
+  }
+}
+
+/// With C = 128, LAZY = 1 and OUT = N + 5, the unoptimized test wrapper
+/// fits N = 690. Its 31,740 data words and 1,022 frame words use 32,762
+/// of 32,767 addressable base words. The stack reserve adds 4,096 words
+/// to .mem (36,858 total). N = 691 needs 32,772 base words.
+///
+/// Encode an empty block (raw_len zero) or the entire `N`-byte block `data` as one final RFC 1951 DEFLATE
+/// block, bit-exact with `recant_workloads::deflate::compress` and `plan`,
+/// with chain limit `C` and lazy flag `LAZY` (`128, 1` for
+/// `Params::DEFAULT`). Writes the stream into zeroed `out`, its bit length
+/// into `nbits`, `[stored, fixed, dynamic]` sizes into `bits`, and the
+/// chosen block kind into `kind`. `recant` restores all outputs to zero.
+#[budget(erased_bits <= 0)]
+fn deflate_block<const N: u32, const C: u32, const LAZY: u32, const OUT: u32>(data: &[u8; N], raw_len: &u32, out: &mut [u8; OUT], nbits: &mut u32, bits: &mut [u32; 3], kind: &mut u32) {
+  assert raw_len == N || raw_len == 0
+  with {
+    let toks: [u32; N]
+    let count: u32 = 0
+    if raw_len != 0 {
+      cant lz77::lz77_parse::<N, C, LAZY>(data, &mut toks, &mut count)
+    }
+    let t: codes::DeflateTables
+    cant codes::deflate_prepare::<N>(&toks, count, &mut t)
+  } do {
+    cant deflate_measure::<N>(raw_len, &toks, count, &t, bits, kind)
+    cant deflate_write_block::<N, OUT>(kind, data, raw_len, &toks, count, &t, out, nbits)
+  }
+}

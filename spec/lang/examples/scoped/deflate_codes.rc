@@ -1,0 +1,384 @@
+//! RFC 1951 DEFLATE alphabet tables, frequency counting, Huffman code
+//! generation, and code-length run-length encoding with zero erasure,
+//! bit-exact with `recant_workloads::deflate`.
+//!
+//! Callers run the stages sequentially on a zero-initialized
+//! `DeflateTables`: `deflate_freqs` counts literal/length and distance
+//! symbols from `std/lz77.rc` tokens plus end-of-block symbol `256`;
+//! `deflate_lengths` and `deflate_canonical` compute length-limited
+//! (limit 15) and canonical codes via `std/huffman.rc`; `deflate_rle`
+//! computes `HLIT`, `HDIST`, `HCLEN`, the combined code-length RLE stream
+//! (runs may cross from literal/length into distance lengths), and the
+//! limit-7 canonical code-length code.
+edition "2027"
+
+import "std/huffman.rc" as huffman
+
+/// Maximum code length of literal/length and distance Huffman codes.
+const DEFLATE_MAX_BITS: u32 = 15
+/// Maximum code length of the dynamic header's code-length Huffman code.
+const DEFLATE_CL_MAX_BITS: u32 = 7
+/// Bit length of every fixed distance code (symbols 0..=29).
+const DEFLATE_FIXED_DIST_BITS: u8 = 5
+/// Maximum combined length of `lit_len[..HLIT]` and `dist_len[..HDIST]`.
+const DEFLATE_SEQ_MAX: u32 = 316
+
+/// Base match lengths for length symbols 257..=285 (RFC 1951 §3.2.5).
+const LENGTH_BASE: [u32; 29] = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258]
+
+/// Extra bits following length symbols 257..=285 (symbol 285 has 0).
+const LENGTH_EXTRA: [u32; 29] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0]
+
+/// Base match distances for distance symbols 0..=29 (RFC 1951 §3.2.5).
+const DIST_BASE: [u32; 30] = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577]
+
+/// Extra bits following distance symbols 0..=29.
+const DIST_EXTRA: [u32; 30] = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13]
+
+/// Permutation order of the 19 code-length code lengths in a dynamic header.
+const CODE_LENGTH_ORDER: [u32; 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
+
+/// Extra bits following code-length symbol `sym` (16 -> 2, 17 -> 3, 18 -> 7).
+const CL_EXTRA: [u32; 19] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 3, 7]
+
+/// Fixed literal/length code length for symbol `s` (RFC 1951 §3.2.6):
+/// 8 for 0..=143, 9 for 144..=255, 7 for 256..=279, 8 for 280..=287.
+const fn fixed_litlen_len(s: u32) -> u8 {
+  if s <= 143 {
+    8
+  } else if s <= 255 {
+    9
+  } else if s <= 279 {
+    7
+  } else {
+    8
+  }
+}
+
+/// Generate all fixed code lengths at compile time.
+const fn fixed_lengths() -> [u8; 288] {
+  let mut lens: [u8; 288] = [0; 288]
+  for i in 0..288 {
+    lens[i] = fixed_litlen_len(i)
+  }
+  lens
+}
+
+/// Fixed literal and length widths.
+const FIXED_LENGTHS: [u8; 288] = fixed_lengths()
+
+const assert LENGTH_BASE[28] == 258 && LENGTH_EXTRA[28] == 0
+const assert CL_EXTRA[18] == 7
+const assert fixed_litlen_len(0) == 8 && fixed_litlen_len(144) == 9 && fixed_litlen_len(256) == 7 && fixed_litlen_len(280) == 8
+
+/// Tables populated by the dynamic-code stages of one DEFLATE block:
+/// symbol frequencies, limit-15 lengths and canonical codes, combined
+/// `lit_len ++ dist_len` sequence, maximal RLE runs, emitted code-length
+/// symbols and extras, limit-7 code-length code, and header counts
+/// `hlit`, `hdist`, `hclen`, `nruns`, and `rle_count`.
+struct DeflateTables {
+  lit_freq: [u32; 286],
+  dist_freq: [u32; 30],
+  lit_len: [u8; 286],
+  dist_len: [u8; 30],
+  lit_code: [u16; 286],
+  dist_code: [u16; 30],
+  seq: [u8; DEFLATE_SEQ_MAX],
+  run_val: [u8; DEFLATE_SEQ_MAX],
+  run_len: [u32; DEFLATE_SEQ_MAX],
+  rle_sym: [u8; DEFLATE_SEQ_MAX],
+  rle_extra: [u32; DEFLATE_SEQ_MAX],
+  cl_freq: [u32; 19],
+  cl_len: [u8; 19],
+  cl_code: [u16; 19],
+  cl_ord: [u8; 19],
+  hlit: u32,
+  hdist: u32,
+  hclen: u32,
+  nruns: u32,
+  rle_count: u32
+}
+
+/// Index into `LENGTH_BASE` and `LENGTH_EXTRA` for match length `len`:
+/// the largest base not above `len`, so 258 maps to 28 (symbol 285).
+#[budget(erased_bits <= 0)]
+fn length_index(len: &u32, idx: &mut u32) {
+  for i in 1..29 {
+    if LENGTH_BASE[i] <= len {
+      idx += 1
+    }
+  }
+}
+
+/// Index into `DIST_BASE` and `DIST_EXTRA` for match distance `dist`:
+/// the largest base not above `dist`.
+#[budget(erased_bits <= 0)]
+fn dist_index(dist: &u32, idx: &mut u32) {
+  for i in 1..30 {
+    if DIST_BASE[i] <= dist {
+      idx += 1
+    }
+  }
+}
+
+/// Add the symbol frequencies of `toks[0..count]` plus end-of-block symbol
+/// `256` to `lit_freq` and `dist_freq`. Requires `count <= N`, literals in
+/// `0..=255`, match lengths in `3..=258`, and distances in `1..=32768`
+/// (`SAssert` otherwise in both directions). `recant` subtracts the counts.
+#[budget(erased_bits <= 0)]
+fn deflate_freqs<const N: u32>(toks: &[u32; N], count: &u32, lit_freq: &mut [u32; 286], dist_freq: &mut [u32; 30]) {
+  assert count <= N
+  lit_freq[256] += 1
+  for i in 0..count {
+    with {
+      let tok: u32 = toks[i]
+    } do {
+      if tok < 0x10000 {
+        assert tok <= 255
+        lit_freq[tok] += 1
+      } else {
+        with {
+          let ln: u32 = tok >> 16
+          let d: u32 = tok & 0xFFFF
+          let li: u32 = 0
+          let di: u32 = 0
+          cant length_index(&ln, &mut li)
+          cant dist_index(&d, &mut di)
+        } do {
+          assert ln >= 3 && ln <= 258 && d >= 1 && d <= 32768
+          lit_freq[257 + li] += 1
+          dist_freq[di] += 1
+        }
+      }
+    }
+  }
+  assert count <= N
+}
+
+/// Add the limit-15 Huffman code lengths for `lit_freq` and `dist_freq` to
+/// `lit_len` and `dist_len` via `std/huffman.rc`. `recant` subtracts them.
+#[budget(erased_bits <= 0)]
+fn deflate_lengths(lit_freq: &[u32; 286], dist_freq: &[u32; 30], lit_len: &mut [u8; 286], dist_len: &mut [u8; 30]) {
+  cant huffman::limited_lengths::<286, DEFLATE_MAX_BITS>(lit_freq, lit_len)
+  cant huffman::limited_lengths::<30, DEFLATE_MAX_BITS>(dist_freq, dist_len)
+}
+
+/// Add the canonical Huffman codes for `lit_len` and `dist_len` to
+/// `lit_code` and `dist_code` via `std/huffman.rc`. `recant` subtracts them.
+#[budget(erased_bits <= 0)]
+fn deflate_canonical(lit_len: &[u8; 286], dist_len: &[u8; 30], lit_code: &mut [u16; 286], dist_code: &mut [u16; 30]) {
+  cant huffman::canonical_codes::<286>(lit_len, lit_code)
+  cant huffman::canonical_codes::<30>(dist_len, dist_code)
+}
+
+/// Add `max(last_nonzero_index + 1, min_len)` for `lens` to `out`.
+#[budget(erased_bits <= 0)]
+fn used_len<const M: u32>(lens: &[u8; M], min_len: &u32, out: &mut u32) {
+  assert min_len >= 1 && min_len <= M
+  with {
+    let i: u32 = M
+    let done: u32 = 0
+    from i == M {
+      done ^= (i == min_len || lens[i - 1] != 0) as u32
+    } loop {
+      i -= 1
+    } until done != 0
+  } do {
+    out += i
+  }
+}
+
+/// Group `seq[0..total]` into maximal runs `(run_val[k], run_len[k])` and
+/// add the run count to `nruns`. Requires `total <= DEFLATE_SEQ_MAX` and
+/// zero outputs (`SAssert` otherwise in both directions).
+#[budget(erased_bits <= 0)]
+fn rle_group(seq: &[u8; DEFLATE_SEQ_MAX], total: &u32, run_val: &mut [u8; DEFLATE_SEQ_MAX], run_len: &mut [u32; DEFLATE_SEQ_MAX], nruns: &mut u32) {
+  assert total <= DEFLATE_SEQ_MAX && nruns == 0
+  if total > 0 {
+    local p: u32 = 0 {
+      from p == 0 {
+        assert run_val[nruns] == 0 && run_len[nruns] == 0
+        run_val[nruns] += seq[p]
+        with {
+          let v: u8 = seq[p]
+          let r: u32 = 1
+          let done: u32 = 0
+          from r == 1 {
+            done ^= (p + r == total || seq[p + r - ((p + r == total) as u32)] != v) as u32
+          } loop {
+            r += 1
+          } until done != 0
+        } do {
+          run_len[nruns] += r
+        }
+        p += run_len[nruns]
+        nruns += 1
+      } until p == total
+    } delocal p = total
+  }
+  assert total <= DEFLATE_SEQ_MAX
+}
+
+/// Emit one code-length RLE entry `(sym, extra)` into `t` and bump `cl_freq`.
+#[budget(erased_bits <= 0)]
+fn emit_rle(t: &mut DeflateTables, sym: &u8, extra: &u32) {
+  assert t.rle_count < DEFLATE_SEQ_MAX
+  assert t.rle_sym[t.rle_count] == 0 && t.rle_extra[t.rle_count] == 0
+  t.rle_sym[t.rle_count] += sym
+  t.rle_extra[t.rle_count] += extra
+  t.cl_freq[sym] += 1
+  t.rle_count += 1
+}
+
+/// Expand the maximal runs `(run_val, run_len)` into RFC 1951 code-length
+/// symbols `0..=18` with extra values, matching `recant_workloads::deflate`.
+#[budget(erased_bits <= 0)]
+fn rle_expand(t: &mut DeflateTables) {
+  with {
+    let runs: u32 = t.nruns
+  } do {
+    for k in 0..runs {
+      with {
+        let v: u8 = t.run_val[k]
+        let r: u32 = t.run_len[k]
+      } do {
+        if v == 0 {
+          with {
+            let n18: u32 = r / 138
+            let rem: u32 = r % 138
+          } do {
+            for j in 0..n18 {
+              with {
+                let arg_sym: u8 = 18
+                let arg_extra: u32 = 127
+              } do {
+                cant emit_rle(t, &arg_sym, &arg_extra)
+              }
+            }
+            if rem >= 11 {
+              with {
+                let arg_sym: u8 = 18
+                let arg_extra: u32 = rem - 11
+              } do {
+                cant emit_rle(t, &arg_sym, &arg_extra)
+              }
+            } else if rem >= 3 {
+              with {
+                let arg_sym: u8 = 17
+                let arg_extra: u32 = rem - 3
+              } do {
+                cant emit_rle(t, &arg_sym, &arg_extra)
+              }
+            } else {
+              for j in 0..rem {
+                with {
+                  let arg_sym: u8 = 0
+                  let arg_extra: u32 = 0
+                } do {
+                  cant emit_rle(t, &arg_sym, &arg_extra)
+                }
+              }
+            }
+          }
+        } else {
+          with {
+            let arg_extra: u32 = 0
+          } do {
+            cant emit_rle(t, &v, &arg_extra)
+          }
+          with {
+            let n16: u32 = (r - 1) / 6
+            let tail: u32 = (r - 1) % 6
+          } do {
+            for j in 0..n16 {
+              with {
+                let arg_sym: u8 = 16
+                let arg_extra: u32 = 3
+              } do {
+                cant emit_rle(t, &arg_sym, &arg_extra)
+              }
+            }
+            if tail >= 3 {
+              with {
+                let arg_sym: u8 = 16
+                let arg_extra: u32 = tail - 3
+              } do {
+                cant emit_rle(t, &arg_sym, &arg_extra)
+              }
+            } else {
+              for j in 0..tail {
+                with {
+                  let arg_extra: u32 = 0
+                } do {
+                  cant emit_rle(t, &v, &arg_extra)
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+/// Populate `hlit`, `hdist`, the combined `seq`, the RLE stream, `cl_freq`,
+/// limit-7 `cl_len`, canonical `cl_code`, permuted `cl_ord`, and `hclen`
+/// inside `t` from `t.lit_len` and `t.dist_len`. Requires those header and
+/// RLE fields zero (`SAssert` otherwise in both directions).
+#[budget(erased_bits <= 0)]
+fn deflate_rle(t: &mut DeflateTables) {
+  assert t.hlit == 0 && t.hdist == 0 && t.hclen == 0 && t.nruns == 0 && t.rle_count == 0
+  with {
+    let arg_min_len: u32 = 257
+  } do {
+    cant used_len::<286>(&t.lit_len, &arg_min_len, &mut t.hlit)
+  }
+  with {
+    let arg_min_len: u32 = 1
+  } do {
+    cant used_len::<30>(&t.dist_len, &arg_min_len, &mut t.hdist)
+  }
+  for i in 0..t.hlit {
+    t.seq[i] += t.lit_len[i]
+  }
+  for i in 0..t.hdist {
+    t.seq[t.hlit + (i as u32)] += t.dist_len[i]
+  }
+  with {
+    let arg_total: u32 = t.hlit + t.hdist
+  } do {
+    cant rle_group(&t.seq, &arg_total, &mut t.run_val, &mut t.run_len, &mut t.nruns)
+  }
+  cant rle_expand(t)
+  cant huffman::limited_lengths::<19, DEFLATE_CL_MAX_BITS>(&t.cl_freq, &mut t.cl_len)
+  cant huffman::canonical_codes::<19>(&t.cl_len, &mut t.cl_code)
+  for i in 0..19 {
+    t.cl_ord[i] += t.cl_len[CODE_LENGTH_ORDER[i]]
+  }
+  with {
+    let arg_min_len: u32 = 4
+  } do {
+    cant used_len::<19>(&t.cl_ord, &arg_min_len, &mut t.hclen)
+  }
+}
+
+/// Populate all dynamic-block tables inside zero-initialized `t` from
+/// `toks[0..count]` by chaining `deflate_freqs`, `deflate_lengths`,
+/// `deflate_canonical`, and `deflate_rle`.
+#[budget(erased_bits <= 0)]
+fn deflate_prepare<const N: u32>(toks: &[u32; N], count: &u32, t: &mut DeflateTables) {
+  cant deflate_freqs::<N>(toks, count, &mut t.lit_freq, &mut t.dist_freq)
+  cant deflate_lengths(&t.lit_freq, &t.dist_freq, &mut t.lit_len, &mut t.dist_len)
+  cant deflate_canonical(&t.lit_len, &t.dist_len, &mut t.lit_code, &mut t.dist_code)
+  cant deflate_rle(t)
+}
+
+/// Fill the fixed literal/length lengths (288 entries) and canonical codes
+/// for RFC 1951 §3.2.6.
+#[budget(erased_bits <= 0)]
+fn deflate_fixed_codes(lit_len: &mut [u8; 288], lit_code: &mut [u16; 288]) {
+  for s in 0..288 {
+    lit_len[s] += FIXED_LENGTHS[s]
+  }
+  cant huffman::canonical_codes::<288>(lit_len, lit_code)
+}

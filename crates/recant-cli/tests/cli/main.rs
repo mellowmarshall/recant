@@ -375,6 +375,7 @@ mod stdlib_beamform;
 mod stdlib_checksum;
 mod stdlib_cipher;
 mod stdlib_cordic;
+mod stdlib_deflate;
 mod stdlib_ekf;
 mod stdlib_fft;
 mod stdlib_filter;

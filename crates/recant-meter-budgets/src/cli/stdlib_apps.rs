@@ -186,6 +186,39 @@ pub(super) const ENTRIES: &[Entry] = &[
         ],
     ),
     (
+        "tier2_longest_match",
+        &[
+            (Emu, 490_000_000),
+            (Interp, 39_000_000),
+            (Parse, 130_000),
+            (Compile, 2_000_000),
+            (Deflate, 1_200),
+            (Child, 3),
+        ],
+    ),
+    (
+        "tier2_text_and_random",
+        &[
+            (Emu, 140_000_000),
+            (Interp, 14_000_000),
+            (Parse, 260_000),
+            (Compile, 3_900_000),
+            (Deflate, 320),
+            (Child, 5),
+        ],
+    ),
+    (
+        "tier2_larger_dynamic",
+        &[
+            (Emu, 70_000_000),
+            (Interp, 7_200_000),
+            (Parse, 130_000),
+            (Compile, 2_000_000),
+            (Deflate, 640),
+            (Child, 3),
+        ],
+    ),
+    (
         "tier2_stdlib_fir_q15_matches_recant_workloads_with_and_without_opt",
         &[
             (Emu, 84_000_000),

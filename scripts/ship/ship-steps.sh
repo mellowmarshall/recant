@@ -191,7 +191,10 @@ for p in meta.get("packages", []):
         shard1_pid=""
       fi
       if [ "$done_rc" -ne 0 ]; then
-        [ "$done_rc" -eq 124 ] && echo "Test shard reached its hang guard (timeout)"
+        case "$done_rc" in
+          124) echo "Test shard reached its hang guard (timeout)" ;;
+          137) echo "Test shard was killed (SIGKILL): hang guard backstop (timeout -k) or out of memory" ;;
+        esac
         kill_pids
         wait 2>/dev/null || true
         shard0_pid="" shard1_pid=""
@@ -201,23 +204,23 @@ for p in meta.get("packages", []):
   }
 
   if [ "$need_t1" -eq 1 ]; then
-    runlog --ci-suite tier1-0 -- runlog --name tier1-0 -- timeout "$t1_guard" env RECANT_CERT_HELPERS="$t1_helpers" python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$shard_workers" --test-threads "$shard_threads" --shard 0/2 "${pkg_args[@]}" &
+    runlog --ci-suite tier1-0 -- runlog --name tier1-0 -- timeout -k 30 "$t1_guard" env RECANT_CERT_HELPERS="$t1_helpers" python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$shard_workers" --test-threads "$shard_threads" --shard 0/2 "${pkg_args[@]}" &
     shard0_pid=$!
-    runlog --ci-suite tier1-1 -- runlog --name tier1-1 -- timeout "$t1_guard" env RECANT_CERT_HELPERS="$t1_helpers" python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$shard_workers" --test-threads "$shard_threads" --shard 1/2 "${pkg_args[@]}" &
+    runlog --ci-suite tier1-1 -- runlog --name tier1-1 -- timeout -k 30 "$t1_guard" env RECANT_CERT_HELPERS="$t1_helpers" python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$shard_workers" --test-threads "$shard_threads" --shard 1/2 "${pkg_args[@]}" &
     shard1_pid=$!
     wait_shards || return $?
   fi
   if [ "$need_t2" -eq 1 ]; then
-    runlog --ci-suite tier2-0 -- runlog --name tier2-0 -- timeout 900 env RECANT_CERT_HELPERS=2 python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$shard_workers" --test-threads "$shard_threads" --shard 0/2 "${pkg_args[@]}" -- --ignored tier2_ &
+    runlog --ci-suite tier2-0 -- runlog --name tier2-0 -- timeout -k 30 900 env RECANT_CERT_HELPERS=2 python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$shard_workers" --test-threads "$shard_threads" --shard 0/2 "${pkg_args[@]}" -- --ignored tier2_ &
     shard0_pid=$!
-    runlog --ci-suite tier2-1 -- runlog --name tier2-1 -- timeout 900 env RECANT_CERT_HELPERS=2 python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$shard_workers" --test-threads "$shard_threads" --shard 1/2 "${pkg_args[@]}" -- --ignored tier2_ &
+    runlog --ci-suite tier2-1 -- runlog --name tier2-1 -- timeout -k 30 900 env RECANT_CERT_HELPERS=2 python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$shard_workers" --test-threads "$shard_threads" --shard 1/2 "${pkg_args[@]}" -- --ignored tier2_ &
     shard1_pid=$!
     wait_shards || return $?
   fi
   if [ "$need_t3" -eq 1 ]; then
-    runlog --ci-suite tier3-0 -- runlog --name tier3-0 -- timeout 1500 env RECANT_TOOLS="$tools" bash scripts/ship/tier3-solver.sh --manifest "$manifest" --test-threads "$shard_budget" --shard 0/2 "${pkg_args[@]}" &
+    runlog --ci-suite tier3-0 -- runlog --name tier3-0 -- timeout -k 30 1500 env RECANT_TOOLS="$tools" bash scripts/ship/tier3-solver.sh --manifest "$manifest" --test-threads "$shard_budget" --shard 0/2 "${pkg_args[@]}" &
     shard0_pid=$!
-    runlog --ci-suite tier3-1 -- runlog --name tier3-1 -- timeout 1500 env RECANT_TOOLS="$tools" bash scripts/ship/tier3-solver.sh --manifest "$manifest" --test-threads "$shard_budget" --shard 1/2 "${pkg_args[@]}" &
+    runlog --ci-suite tier3-1 -- runlog --name tier3-1 -- timeout -k 30 1500 env RECANT_TOOLS="$tools" bash scripts/ship/tier3-solver.sh --manifest "$manifest" --test-threads "$shard_budget" --shard 1/2 "${pkg_args[@]}" &
     shard1_pid=$!
     wait_shards || return $?
   fi

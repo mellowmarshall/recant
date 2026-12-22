@@ -27,7 +27,7 @@ import sys
 import time
 from pathlib import Path
 
-from par_process import _Runner, _run_passthrough
+from par_process import WAIT_SLICE_SECS, _Runner, _run_passthrough
 from par_shard import parse_shard, shard_commands, shard_tests
 
 # Heaviest test binaries start first so tail latency is minimized.
@@ -448,13 +448,18 @@ def main(argv: list[str]) -> int:
                             command,
                         )
                     )
-            for fut in concurrent.futures.as_completed(futures):
-                label, rc, elapsed, out, err, was_aborted = fut.result()
-                if was_aborted:
-                    continue
-                results.append((label, rc, elapsed, out, err))
-                if rc != 0:
-                    runner.abort_all()
+            pending = set(futures)
+            while pending:
+                done, pending = concurrent.futures.wait(
+                    pending, timeout=WAIT_SLICE_SECS, return_when=concurrent.futures.FIRST_COMPLETED
+                )
+                for fut in done:
+                    label, rc, elapsed, out, err, was_aborted = fut.result()
+                    if was_aborted:
+                        continue
+                    results.append((label, rc, elapsed, out, err))
+                    if rc != 0:
+                        runner.abort_all()
     finally:
         signal.signal(signal.SIGTERM, prev_term)
         signal.signal(signal.SIGINT, prev_int)

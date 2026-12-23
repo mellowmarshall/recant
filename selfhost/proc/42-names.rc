@@ -78,10 +78,14 @@ procedure rpname
 
 procedure rpidx
   call rlook;
-  if rkd != K_ARRAY then
+  rd_a ^= nflt[rpn];
+  rd_b ^= rkd != K_ARRAY && !(rkd == K_ARR2 && rd_a != 0);
+  if rd_b then
     rt ^= rtok;
     call refuse_at
-  fi rkd != K_ARRAY;
+  fi rd_b;
+  burn rd_b;
+  burn rd_a;
   rv ^= ival[rid];
   nv[rpn] ^= rv;
   apz ^= iap[rid];
@@ -97,7 +101,7 @@ procedure rpidx
   burn s_a;
   sxz ^= isl[rid];
   if sxz && mqw != 0 then
-    rt ^= rtok;
+    call rd_slice;
     call refuse_at
   fi sxz && mqw != 0;
   if sxz && modern && rk == S_SWAP then
@@ -140,7 +144,13 @@ procedure rbind
     call refuse_at
   fi rkd != 0;
   burn rkd;
-  call rslot;
+  rd_rf ^= nre[rnode];
+  if rd_rf != 0 then
+    rs ^= nv[rd_rf]
+  else
+    call rslot
+  fi rd_rf != 0;
+  burn rd_rf;
   ikind[rid] ^= K_VAR;
   ival[rid] ^= rs;
   nv[rnode] ^= rs;
@@ -205,7 +215,8 @@ procedure rdecl1
   if gk == D_ARRAY then
     cx ^= na[gid];
     call cword;
-    burn cx
+    burn cx;
+    call ad_axes
   fi gk == D_ARRAY;
   if gk == D_CONST then
     call rconst
@@ -222,7 +233,9 @@ procedure rdecl1
       call refuse_at
     fi gbad;
     burn gbad;
-    ikind[rid] ^= K_ARRAY;
+    rd_a ^= ad1[rid];
+    ikind[rid] ^= K_ARRAY + (rd_a != 0) * (K_ARR2 - K_ARRAY);
+    burn rd_a;
     ival[rid] ^= msize;
     tyk ^= ny[gid];
     ity[rid] ^= tyk;

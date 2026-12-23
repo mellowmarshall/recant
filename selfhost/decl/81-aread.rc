@@ -1,0 +1,16 @@
+const K_ARR2 = 10
+
+array rd_sn[STK_MAX]
+array rd_sf[STK_MAX]
+array rd_ln[STK_MAX]
+array rd_lf[STK_MAX]
+array nrd[NODE_MAX]
+array nre[NODE_MAX]
+array nrz[NODE_MAX]
+array nflt[NODE_MAX]
+array nlar[NODE_MAX]
+array ad0[ID_MAX]
+array ad1[ID_MAX]
+array rd_mk[ID_MAX]
+
+rd_a rd_b rd_c rd_d rd_e rd_f rd_g rd_h rd_i rd_k rd_l rd_n rd_nt rd_o rd_p rd_pf rd_pp rd_pv rd_q rd_r rd_s rd_sp rd_lp rd_lh rd_lq rd_t rd_tc rd_u rd_v rd_w rd_x rd_y rd_z rd_m rd_wn rd_src rd_nx rd_ty rd_se rd_dry rd_cnt rd_j rd_ct rd_cs rd_c1 rd_c2 rd_no rd_rf rd_h1 rd_ec rd_ed rd_ob rd_fw rd_bw rd_wd rd_mv rd_bad rd_wr rd_tab rd_two rd_du rd_dv rd_dp rd_df rd_db rd_dw rd_ap rd_la rd_id rd_od rd_kt rd_zt rd_dn rd_ln1 rd_ff rd_len rd_lc rd_arn rd_wa rd_lv rd_sw rd_ro rd_kd rd_kn rd_it rd_ps rd_vt rd_kw m2d mtq3 tfw tfx tfy tfz tfv tfr tfa tfb mlarr mlo pd2

@@ -193,6 +193,14 @@ procedure tnode
     twa <=> twb;
     s_ta <=> s_tb
   fi ck3 == N_BIN;
+  tfw ^= nflt[cn];
+  if tfw == 1 then
+    call tflat
+  fi tfw == 1;
+  if tfw == 2 then
+    call tflag
+  fi tfw == 2;
+  burn tfw;
   wmh ^= tpm[ctk];
   if wmh != 0 then
     call wmhook

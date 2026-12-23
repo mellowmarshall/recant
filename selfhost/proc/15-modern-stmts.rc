@@ -127,24 +127,39 @@ procedure mra_swap
   call mra_rev
 
 procedure mupd
+  mrx_s ^= mi;
   call mcopy;
   call mpath;
   mup ^= mk == T_LB;
   if mup then
-    mra_s ^= mo;
     call mcopy;
     call mexpr;
     mz ^= T_RB;
     call mwant;
     burn mz;
     call mcopy;
-    mra_m ^= mo;
-    call mpath;
-    if mo > mra_m then
-      call mra_swap
-    fi mo > mra_m;
-    burn mra_m;
-    burn mra_s
+    mrx_f ^= mk == T_LB;
+    if mrx_f then
+      call mcopy;
+      call mexpr;
+      mz ^= T_RB;
+      call mwant;
+      burn mz;
+      call mcopy;
+      mrx_q ^= mk == T_LB;
+      if mrx_q then
+        mj ^= mrx_s;
+        call mfailat;
+        burn mj
+      fi mrx_q;
+      burn mrx_q
+    fi mrx_f;
+    burn mrx_f;
+    mrx_f ^= mk == T_DOT;
+    if mrx_f then
+      call mxfield
+    fi mrx_f;
+    burn mrx_f
   fi mup;
   burn mup;
   mup ^= mk >= T_ROTL && mk <= T_SWAP;
@@ -154,6 +169,7 @@ procedure mupd
     call mfail
   fi mup;
   burn mup;
+  burn mrx_s;
   call mexpr;
   mst ^= 1
 
@@ -272,6 +288,37 @@ procedure mscalar
   fi mls;
   burn mls
 
+procedure mlback
+  mj ^= mlx + mlo;
+  call mfailat;
+  burn mj
+
+procedure mlarray
+  call mnext;
+  mlo ^= mk == C_NAME;
+  if mlo then
+    call mlback
+  fi mlo;
+  burn mlo;
+  call mscalar;
+  call mputname;
+  mz ^= T_SEMI;
+  call mwant;
+  burn mz;
+  mz ^= T_COLON;
+  call mswapin;
+  burn mz;
+  call mexpr;
+  mz ^= T_RB;
+  call mwant;
+  burn mz;
+  call mnext;
+  mlo ^= 3 * (mk == T_EQ);
+  if mlo then
+    call mlback
+  fi mlo;
+  burn mlo
+
 procedure mlocal
   mlx ^= mi;
   call mcopy;
@@ -299,15 +346,23 @@ procedure mlocal
         fi s_m != 0
       fi s_k;
       burn s_k;
-      call mscalar
+      mlarr ^= mk == T_LB;
+      if mlarr then
+        call mlarray
+      else
+        call mscalar
+      fi mlarr
     fi mlk;
     burn mlk;
-    call mputname;
+    if mlarr == 0 then
+      call mputname
+    fi mlarr == 0;
     burn mnm
   fi mlq == 2;
   burn s_m;
   burn mlq;
-  mle ^= (mk == T_EQ) + 2 * (mk == T_LBR);
+  mle ^= (mk == T_EQ && mlarr == 0) + 2 * (mk == T_LBR && mlarr == 0) + 3 * (mk == T_LBR && mlarr != 0);
+  burn mlarr;
   if mle == 0 then
     call mfail
   fi mle == 0;
@@ -325,6 +380,13 @@ procedure mlocal
     call mfailat;
     burn mj
   fi mle == 2;
+  if mle == 3 then
+    mzs ^= T_DO;
+    mka ^= M_LARR;
+    call mopenb;
+    burn mka;
+    burn mzs
+  fi mle == 3;
   burn mle;
   burn mlx
 

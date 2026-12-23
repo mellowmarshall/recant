@@ -23,7 +23,16 @@ procedure pplace
     burn res;
     want ^= T_RB;
     call expect;
-    burn want
+    burn want;
+    pd2 ^= modern != 0 && cur == T_LB;
+    if pd2 then
+      call pinner;
+      if cur == T_LB then
+        rt ^= nt[pq];
+        call refuse_at
+      fi cur == T_LB
+    fi pd2;
+    burn pd2
   else
     nk[pq] ^= N_NAME
   fi isidx;
@@ -199,12 +208,18 @@ procedure pcompound
     call take_name;
     nt[sq] ^= got;
     burn got;
-    vcm ^= kc == T_FOR;
+    vcm ^= kc == T_FOR && modern == 0;
     pcw ^= kc == T_FOR && modern == 0;
     if pcw != 0 then
       gd_cur -= 4
     fi pcw != 0;
     want ^= T_EQ;
+    pd2 ^= kc == T_LOCAL && modern != 0 && cur == T_COLON;
+    if pd2 then
+      want ^= T_EQ ^ T_COLON;
+      nlar[sq] ^= 1
+    fi pd2;
+    burn pd2;
     if kc == T_LOCAL && modern != 0 then
       gd_d ^= 1;
       call gd_push

@@ -1,0 +1,241 @@
+procedure ad_axes
+  rd_a ^= nb[gid];
+  rd_b ^= rd_a != 0;
+  if rd_b then
+    rd_c <=> cres;
+    cx ^= rd_a;
+    call cword;
+    burn cx;
+    rd_d ^= rd_c + (rd_c == 0);
+    rd_e ^= rd_c == 0 || cres == 0 || cres * rd_c / rd_d != cres;
+    burn rd_d;
+    if rd_e then
+      if cres != 0 then
+        burn rd_a;
+        rd_a ^= na[gid]
+      fi cres != 0;
+      rt ^= nfs[rd_a];
+      call refuse_at
+    fi rd_e;
+    burn rd_e;
+    ad0[rid] ^= cres;
+    ad1[rid] ^= rd_c;
+    rd_d ^= cres * rd_c;
+    burn cres;
+    cres <=> rd_d;
+    burn rd_c
+  fi rd_b;
+  burn rd_b;
+  burn rd_a
+
+procedure rd_axes
+  rd_a ^= n2i[rd_k];
+  if rd_a == 0 then
+    rt ^= nt[rd_k];
+    call refuse_at
+  fi rd_a == 0;
+  burn rd_a;
+  if rd_dry == 0 then
+    rd_pp ^= rd_k;
+    rd_pf ^= 12;
+    call rd_push;
+    rd_pp ^= rd_k;
+    rd_pf ^= 11;
+    call rd_push
+  fi rd_dry == 0;
+  rd_pp ^= rd_k;
+  rd_pf ^= 3;
+  call rd_push;
+  if rd_dry == 0 then
+    rd_pp ^= rd_k;
+    rd_pf ^= 8;
+    call rd_push
+  fi rd_dry == 0;
+  rd_pp ^= rd_k;
+  call rd_push
+
+procedure rd_op
+  rd_src ^= nt[rd_p];
+  call rd_tok;
+  rd_x <=> rd_o;
+  burn rd_src;
+  burn rd_tc
+
+procedure rd_lit
+  call new_node;
+  nk[sn] ^= N_NUM;
+  rd_a ^= nt[rd_p];
+  nt[sn] ^= rd_a;
+  nfs[sn] ^= rd_a;
+  burn rd_a;
+  nv[sn] ^= rd_len;
+  rd_o <=> sn
+
+procedure rd_pair
+  call new_node;
+  nk[sn] ^= N_BIN;
+  nt[sn] ^= rd_x;
+  na[sn] ^= rd_y;
+  nb[sn] ^= rd_z;
+  rd_a ^= nfs[rd_y];
+  nfs[sn] ^= rd_a;
+  burn rd_a;
+  nflt[sn] ^= 1;
+  rd_o <=> sn;
+  burn rd_x;
+  burn rd_y;
+  burn rd_z
+
+procedure rd_axis
+  rd_a ^= nt[rd_p];
+  rd_id ^= tid[rd_a];
+  burn rd_a;
+  if rd_q == 8 then
+    rd_len ^= ad0[rd_id]
+  else
+    rd_len ^= ad1[rd_id]
+  fi rd_q == 8;
+  burn rd_id;
+  if rd_q == 12 then
+    call rd_flat
+  else
+    call rd_bound
+  fi rd_q == 12;
+  burn rd_len
+
+procedure rd_bound
+  rd_tc ^= T_LT;
+  call rd_op;
+  rd_du ^= rd_k;
+  call rd_dup;
+  burn rd_du;
+  rd_y <=> rd_dv;
+  call rd_lit;
+  rd_z <=> rd_o;
+  call rd_pair;
+  call rd_check
+
+procedure rd_check
+  call new_node;
+  rd_ap <=> sn;
+  nk[rd_ap] ^= S_ASSERT;
+  na[rd_ap] ^= rd_o;
+  rd_a ^= nt[rd_p];
+  nt[rd_ap] ^= rd_a;
+  nst[rd_ap] ^= rd_a;
+  burn rd_a;
+  burn rd_o;
+  call rd_append
+
+procedure rd_flat
+  rd_tc ^= T_STAR;
+  call rd_op;
+  rd_y ^= rd_k;
+  call rd_lit;
+  rd_z <=> rd_o;
+  call rd_pair;
+  rd_ln1 <=> rd_o;
+  rd_tc ^= T_PLUS;
+  call rd_op;
+  rd_y <=> rd_ln1;
+  rd_z ^= n2i[rd_p];
+  call rd_pair;
+  na[rd_p] ^= rd_k;
+  na[rd_p] ^= rd_o;
+  burn rd_o;
+  rd_a ^= n2i[rd_p];
+  n2i[rd_p] ^= rd_a;
+  burn rd_a;
+  nflt[rd_p] ^= 1
+
+procedure rd_apart
+  rd_a ^= nb[rd_s];
+  rd_b ^= na[rd_s];
+  rd_c ^= nt[rd_a];
+  rd_d ^= nt[rd_b];
+  rd_e ^= tid[rd_c];
+  rd_f ^= tid[rd_d];
+  rd_g ^= nk[rd_a];
+  rd_i ^= nk[rd_b];
+  rd_k ^= nflt[rd_a];
+  rd_sw ^= rd_g == N_IDX && rd_i == N_IDX && rd_k != 0 && rd_e == rd_f;
+  burn rd_k;
+  burn rd_i;
+  burn rd_g;
+  burn rd_f;
+  burn rd_e;
+  burn rd_d;
+  burn rd_c;
+  rd_ro ^= na[rd_a];
+  burn rd_a;
+  if rd_sw then
+    rd_p ^= rd_b;
+    rd_du ^= na[rd_b];
+    call rd_dup;
+    burn rd_du;
+    rd_y <=> rd_dv;
+    rd_du ^= rd_ro;
+    call rd_dup;
+    burn rd_du;
+    rd_z <=> rd_dv;
+    rd_tc ^= T_EQEQ;
+    call rd_op;
+    call rd_pair;
+    rd_y <=> rd_o;
+    rd_tc ^= T_NOT;
+    call rd_op;
+    call new_node;
+    nk[sn] ^= N_UN;
+    nt[sn] ^= rd_x;
+    nfs[sn] ^= rd_x;
+    na[sn] ^= rd_y;
+    rd_o <=> sn;
+    burn rd_x;
+    burn rd_y;
+    call rd_check;
+    burn rd_p
+  fi rd_sw;
+  burn rd_ro;
+  burn rd_sw;
+  burn rd_b
+
+procedure taxis
+  tfz ^= tfy == TU + 2 || tfy == TY0 + 1 || tfy >= TY0 + 5 || tfy == TWU || tfy == TWI;
+  if tfz then
+    rt ^= nfs[tfx];
+    call tnote
+  fi tfz;
+  burn tfz;
+  tfr ^= (tfv && (tfy == TY0 + 2 || tfy == TY0 + 3)) * (tfy - TY0);
+  burn tfv;
+  tfz ^= tfy != TL;
+  if tfz then
+    burn tfy;
+    tfy ^= TK
+  fi tfz;
+  burn tfz;
+  burn tfx
+
+procedure tflat
+  tfx ^= na[cn];
+  tfy <=> ta;
+  tfv <=> twa;
+  call taxis;
+  tfa <=> tfr;
+  ta <=> tfy;
+  tfx ^= nb[cn];
+  tfy <=> tb;
+  tfv <=> twb;
+  call taxis;
+  tfb <=> tfr;
+  tb <=> tfy
+
+procedure tflag
+  tfx ^= na[cn];
+  tfz ^= ta == TY0 + 5 || ta == TY0 + 9 || ta == TWU || ta == TWI;
+  if tfz then
+    rt ^= nfs[tfx];
+    call x7die
+  fi tfz;
+  burn tfz;
+  burn tfx

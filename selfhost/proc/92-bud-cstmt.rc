@@ -187,6 +187,14 @@ procedure bxlocal
   bxe2 ^= nb[bxn];
   call bxlist;
   bxt ^= bxld + 2;
+  bxu ^= nrz[bxp1];
+  bxt -= bxu;
+  burn bxu;
+  bxu ^= nd[bxn];
+  bxx ^= nrz[bxu];
+  bxt -= bxx;
+  burn bxx;
+  burn bxu;
   call bxsat;
   bxod <=> bxt;
   bxom <=> bxlm;
@@ -203,7 +211,9 @@ procedure bxlet
   bxf += bxt == 5 || bxt == 9 || bxu != 1 || (bxfp & 2) != 0;
   burn bxu;
   burn bxt;
-  bxod ^= 2;
+  bxu ^= nrz[bxp1];
+  bxod ^= 2 - bxu;
+  burn bxu;
   bxoc ^= 2;
   bxdl += 1
 

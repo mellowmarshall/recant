@@ -224,6 +224,7 @@ mod secret;
 mod self_and_slices;
 mod selfhost;
 mod selfhost_aparams;
+mod selfhost_array_reads;
 mod selfhost_budget;
 mod selfhost_budget_classes;
 mod selfhost_bytes;

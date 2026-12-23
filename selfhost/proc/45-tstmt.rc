@@ -212,7 +212,13 @@ procedure tupd
     twe ^= top <= T_ROTL + 1;
     call mneg;
     x7th ^= (tyw == 5 || tyw == 9) * (top > T_ROTL + 1) * tyw;
-    tyat ^= nt[tpl];
+    rd_a ^= nrd[rnode];
+    if rd_a != 0 then
+      tyat ^= rd_a
+    else
+      tyat ^= nt[tpl]
+    fi rd_a != 0;
+    burn rd_a;
     call tyrhs;
     burn vzm;
     call s_lhs_of;

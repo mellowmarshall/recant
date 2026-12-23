@@ -54,12 +54,16 @@ procedure pdelocal
   call take_name;
   nc[fnode] ^= got;
   burn got;
-  want ^= T_EQ;
-  gd_cur -= 3 - (modern != 0);
-  call pexpect_expr;
-  gd_cur += 3 - (modern != 0);
-  nd[fnode] ^= res;
-  burn res;
+  pd2 ^= nlar[fnode];
+  if pd2 == 0 then
+    want ^= T_EQ;
+    gd_cur -= 3 - (modern != 0);
+    call pexpect_expr;
+    gd_cur += 3 - (modern != 0);
+    nd[fnode] ^= res;
+    burn res
+  fi pd2 == 0;
+  burn pd2;
   call ppop
 
 procedure pskip_into_c
@@ -215,7 +219,12 @@ procedure pdecl1
     want ^= T_RB;
     call expect;
     burn want;
-    burn vre
+    burn vre;
+    pd2 ^= modern != 0 && cur == T_LB;
+    if pd2 then
+      call pouter
+    fi pd2;
+    burn pd2
   fi kc == T_ARRAY;
   burn vtk;
   burn wty;

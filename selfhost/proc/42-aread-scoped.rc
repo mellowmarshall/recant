@@ -1,0 +1,126 @@
+procedure rd_count
+  rd_dry ^= 1;
+  call rd_expr;
+  rd_dry ^= 1
+
+procedure rd_zero
+  call new_node;
+  nk[sn] ^= N_NUM;
+  nt[sn] ^= rd_no;
+  nfs[sn] ^= rd_no;
+  nct[sn] ^= rd_ct;
+  nrz[sn] ^= 1;
+  rd_o <=> sn
+
+procedure rd_named
+  call new_node;
+  nk[sn] ^= N_NAME;
+  nt[sn] ^= rd_no;
+  nfs[sn] ^= rd_no;
+  rd_o <=> sn
+
+procedure rd_set
+  call rd_named;
+  rd_y <=> rd_o;
+  rd_src ^= nfs[rd_ec];
+  rd_tc ^= T_XOR;
+  call rd_tok;
+  rd_x <=> rd_o;
+  burn rd_tc;
+  burn rd_src;
+  call new_node;
+  nk[sn] ^= S_UPD;
+  nt[sn] ^= rd_x;
+  nst[sn] ^= rd_x;
+  nrd[sn] ^= rd_vt;
+  na[sn] ^= rd_y;
+  nb[sn] ^= rd_ec;
+  npt[sn] ^= rd_ob;
+  npp[sn] ^= 1;
+  rd_j <=> sn;
+  burn rd_y;
+  burn rd_x;
+  rd_i ^= rd_h != 0;
+  if rd_i then
+    call rd_box;
+    burn rd_j;
+    rd_j <=> rd_wn
+  fi rd_i;
+  burn rd_i
+
+procedure rd_front
+  rd_a ^= nb[rd_ob];
+  nx[rd_j] ^= rd_a;
+  nb[rd_ob] ^= rd_a;
+  nb[rd_ob] ^= rd_j;
+  burn rd_a;
+  burn rd_j
+
+procedure rd_back
+  rd_c ^= nb[rd_ob];
+  rd_g ^= nx[rd_c];
+  from rd_d == 0 do
+    rd_d += 1
+  loop
+    burn rd_c;
+    rd_c <=> rd_g;
+    rd_g ^= nx[rd_c]
+  until rd_g == 0;
+  burn rd_d;
+  nx[rd_c] ^= rd_j;
+  burn rd_c;
+  burn rd_j
+
+procedure rd_part
+  rd_pp ^= rd_s;
+  rd_pf ^= rd_fw;
+  call rd_expr;
+  rd_bw ^= rd_h != 0;
+  if rd_bw then
+    rd_p ^= rd_s;
+    rd_f ^= rd_fw;
+    call rd_child;
+    rd_ec ^= rd_k;
+    call rd_zero;
+    call rd_swap;
+    burn rd_o;
+    burn rd_k;
+    burn rd_f;
+    burn rd_p;
+    rd_a ^= ny[rd_s];
+    rd_b ^= rd_a == 5 || rd_a == 9;
+    burn rd_a;
+    if rd_b then
+      rd_vt ^= nst[rd_s]
+    else
+      rd_vt ^= nfs[rd_ec]
+    fi rd_b;
+    burn rd_b;
+    call rd_set;
+    burn rd_vt;
+    burn rd_ec
+  fi rd_bw
+
+procedure rd_local
+  rd_lc ^= ny[rd_s];
+  if rd_lc != 0 then
+    rd_ob ^= rd_s;
+    rd_no ^= nt[rd_s];
+    call rd_part;
+    if rd_bw then
+      call rd_front
+    fi rd_bw;
+    burn rd_bw;
+    burn rd_no;
+    rd_no ^= nc[rd_s];
+    rd_fw ^= 2;
+    call rd_part;
+    if rd_bw then
+      call rd_back
+    fi rd_bw;
+    burn rd_bw;
+    burn rd_fw;
+    burn rd_no;
+    burn rd_ob
+  fi rd_lc != 0;
+  burn rd_lc

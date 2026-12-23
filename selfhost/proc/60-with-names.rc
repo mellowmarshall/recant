@@ -82,16 +82,25 @@ procedure rlet
       burn sm_au
     fi sm_ab == 1;
     burn sm_ab;
+    rd_a ^= nrd[rnode];
+    if rd_a != 0 then
+      call rd_type
+    fi rd_a != 0;
+    burn rd_a;
     call s_chk_loc_init;
     call rbind;
-    tyn ^= nv[rnode];
-    vty[tyn] ^= tlt;
-    call s_set_slot;
-    burn tyn;
-    if tlt == 5 || tlt == 9 then
-      call rslot;
-      burn rs
-    fi tlt == 5 || tlt == 9;
+    rd_rf ^= nre[rnode];
+    if rd_rf == 0 then
+      tyn ^= nv[rnode];
+      vty[tyn] ^= tlt;
+      call s_set_slot;
+      burn tyn;
+      if tlt == 5 || tlt == 9 then
+        call rslot;
+        burn rs
+      fi tlt == 5 || tlt == 9
+    fi rd_rf == 0;
+    burn rd_rf;
     burn tlt
   fi rph == 0
 

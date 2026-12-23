@@ -1,4 +1,5 @@
 procedure mctype
+  mrx_z ^= 1;
   from mvd == 0 do
     skip
   loop
@@ -29,7 +30,8 @@ procedure mctype
     until mvj == mvd || mi >= ntok
   fi mvd != 0;
   burn mvj;
-  burn mvd
+  burn mvd;
+  burn mrx_z
 
 procedure mcafter
   mvq ^= (mk == T_COMMA) + 2 * (mk == T_SEMI) + 3 * (mk == T_RB) + 4 * (mk == T_FOR);

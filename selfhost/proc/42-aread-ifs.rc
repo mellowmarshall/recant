@@ -1,0 +1,441 @@
+procedure rd_known
+  rd_a ^= nk[rd_c1];
+  rd_kw ^= !(rd_a == N_NUM || rd_a == N_NAME || rd_a == N_UN || rd_a == N_BIN || rd_a == N_IDX);
+  burn rd_a;
+  rd_a ^= nd[rd_c1];
+  rd_kw += rd_a != 0;
+  burn rd_a;
+  rd_a ^= nx[rd_c1];
+  rd_kw += rd_a != 0;
+  burn rd_a;
+  if rd_kw != 0 then
+    rt ^= nt[rd_c1];
+    call refuse_at
+  fi rd_kw != 0;
+  burn rd_kw
+
+procedure rd_copy1
+  rd_a ^= ny[rd_c1];
+  ny[rd_c2] ^= rd_a;
+  burn rd_a;
+  rd_a ^= ncw[rd_c1];
+  ncw[rd_c2] ^= rd_a;
+  burn rd_a;
+  rd_a ^= nk[rd_c1];
+  nk[rd_c2] ^= rd_a;
+  burn rd_a;
+  rd_a ^= nt[rd_c1];
+  nt[rd_c2] ^= rd_a;
+  burn rd_a;
+  rd_a ^= na[rd_c1];
+  na[rd_c2] ^= rd_a;
+  burn rd_a;
+  rd_a ^= nb[rd_c1];
+  nb[rd_c2] ^= rd_a;
+  burn rd_a;
+  rd_a ^= nv[rd_c1];
+  nv[rd_c2] ^= rd_a;
+  burn rd_a;
+  rd_a ^= nph[rd_c1];
+  nph[rd_c2] ^= rd_a;
+  burn rd_a;
+  rd_a ^= nfs[rd_c1];
+  nfs[rd_c2] ^= rd_a;
+  burn rd_a;
+  rd_a ^= nos[rd_c1];
+  nos[rd_c2] ^= rd_a;
+  burn rd_a;
+  rd_a ^= nct[rd_c1];
+  nct[rd_c2] ^= rd_a;
+  burn rd_a;
+  rd_a ^= n2i[rd_c1];
+  n2i[rd_c2] ^= rd_a;
+  burn rd_a;
+  rd_a ^= nflt[rd_c1];
+  nflt[rd_c2] ^= rd_a;
+  burn rd_a
+
+procedure rd_copy
+  call rd_known;
+  call new_node;
+  rd_c2 <=> sn;
+  call rd_copy1
+
+procedure rd_dup
+  rd_c1 ^= rd_du;
+  call rd_copy;
+  rd_dv ^= rd_c2;
+  rd_db ^= rd_sp;
+  call rd_kidsof;
+  burn rd_c2;
+  burn rd_c1;
+  from rd_dw == 0 do
+    skip
+  loop
+    rd_dw += 1;
+    rd_sp -= 1;
+    rd_dp ^= rd_sn[rd_sp];
+    rd_sn[rd_sp] ^= rd_dp;
+    rd_df ^= rd_sf[rd_sp];
+    rd_sf[rd_sp] ^= rd_df;
+    call rd_dupat;
+    burn rd_df;
+    burn rd_dp
+  until rd_sp == rd_db;
+  burn rd_dw;
+  burn rd_db
+
+procedure rd_kidsof
+  rd_pp ^= rd_c2;
+  call rd_push;
+  rd_pp ^= rd_c2;
+  rd_pf ^= 1;
+  call rd_push;
+  rd_pp ^= rd_c2;
+  rd_pf ^= 3;
+  call rd_push
+
+procedure rd_dupat
+  if rd_df == 0 then
+    rd_c1 ^= na[rd_dp]
+  fi rd_df == 0;
+  if rd_df == 1 then
+    rd_c1 ^= nb[rd_dp]
+  fi rd_df == 1;
+  if rd_df == 3 then
+    rd_c1 ^= n2i[rd_dp]
+  fi rd_df == 3;
+  if rd_c1 != 0 then
+    call rd_copy;
+    if rd_df == 0 then
+      na[rd_dp] ^= rd_c1;
+      na[rd_dp] ^= rd_c2
+    fi rd_df == 0;
+    if rd_df == 1 then
+      nb[rd_dp] ^= rd_c1;
+      nb[rd_dp] ^= rd_c2
+    fi rd_df == 1;
+    if rd_df == 3 then
+      n2i[rd_dp] ^= rd_c1;
+      n2i[rd_dp] ^= rd_c2
+    fi rd_df == 3;
+    call rd_kidsof;
+    burn rd_c2
+  fi rd_c1 != 0;
+  burn rd_c1
+
+procedure rd_mark
+  rd_a ^= nk[rd_k];
+  if rd_a == N_NAME || rd_a == N_IDX then
+    rd_b ^= nt[rd_k];
+    rd_c ^= tid[rd_b];
+    rd_d ^= rd_mk[rd_c];
+    rd_mk[rd_c] ^= rd_d;
+    rd_mk[rd_c] ^= rd_mv;
+    burn rd_d;
+    burn rd_c;
+    burn rd_b
+  fi rd_a == N_NAME || rd_a == N_IDX;
+  burn rd_a
+
+procedure rd_marks
+  rd_pp ^= rd_s;
+  call rd_push;
+  if rd_m == S_FOR then
+    rd_pp ^= rd_s;
+    rd_pf ^= 1;
+    call rd_push
+  fi rd_m == S_FOR;
+  from rd_w == 0 do
+    skip
+  loop
+    rd_w += 1;
+    rd_sp -= 1;
+    rd_p ^= rd_sn[rd_sp];
+    rd_sn[rd_sp] ^= rd_p;
+    rd_f ^= rd_sf[rd_sp];
+    rd_sf[rd_sp] ^= rd_f;
+    call rd_child;
+    if rd_k != 0 then
+      call rd_mark;
+      rd_a ^= nk[rd_k];
+      if rd_a == N_UN || rd_a == N_BIN || rd_a == N_IDX then
+        rd_c2 ^= rd_k;
+        call rd_kidsof;
+        rd_c2 ^= rd_k
+      fi rd_a == N_UN || rd_a == N_BIN || rd_a == N_IDX;
+      burn rd_a
+    fi rd_k != 0;
+    burn rd_k;
+    burn rd_f;
+    burn rd_p
+  until rd_sp == 0;
+  burn rd_w
+
+procedure rd_hit
+  if rd_k != 0 then
+    rd_b ^= nt[rd_k];
+    rd_c ^= tid[rd_b];
+    rd_d ^= rd_mk[rd_c];
+    rd_bad += rd_d != 0;
+    rd_wr += rd_d != 0;
+    burn rd_d;
+    burn rd_c;
+    burn rd_b
+  fi rd_k != 0;
+  burn rd_k
+
+procedure rd_look
+  rd_a ^= nk[rd_c1];
+  rd_bad += !(rd_a == S_UPD || rd_a == S_SWAP || rd_a == S_IF || rd_a == S_FROM || rd_a == S_FOR || rd_a == S_LOCAL || rd_a == S_SKIP || rd_a == S_BURN || rd_a == S_IN || rd_a == S_OUT || rd_a == S_ASSERT || rd_a == S_WITH || rd_a == S_LET || rd_a == S_EMATCH);
+  if rd_a == S_UPD || rd_a == S_SWAP then
+    rd_k ^= na[rd_c1];
+    call rd_hit
+  fi rd_a == S_UPD || rd_a == S_SWAP;
+  if rd_a == S_SWAP then
+    rd_k ^= nb[rd_c1];
+    call rd_hit
+  fi rd_a == S_SWAP;
+  if rd_a == S_BURN || rd_a == S_IN then
+    rd_k ^= rd_c1;
+    call rd_hit
+  fi rd_a == S_BURN || rd_a == S_IN;
+  rd_pp ^= nx[rd_c1];
+  call rd_later;
+  if rd_a == S_IF || rd_a == S_FROM || rd_a == S_LOCAL || rd_a == S_WITH then
+    rd_pp ^= nb[rd_c1];
+    call rd_later
+  fi rd_a == S_IF || rd_a == S_FROM || rd_a == S_LOCAL || rd_a == S_WITH;
+  if rd_a == S_IF || rd_a == S_FROM || rd_a == S_FOR || rd_a == S_WITH then
+    rd_pp ^= nc[rd_c1];
+    call rd_later
+  fi rd_a == S_IF || rd_a == S_FROM || rd_a == S_FOR || rd_a == S_WITH;
+  if rd_a == S_EMATCH then
+    rd_b ^= nb[rd_c1];
+    if rd_b != 0 then
+      rd_pp ^= rd_b
+    else
+      rd_pp ^= na[rd_c1]
+    fi rd_b != 0;
+    burn rd_b;
+    call rd_later
+  fi rd_a == S_EMATCH;
+  burn rd_a
+
+procedure rd_later
+  if rd_pp != 0 then
+    call rd_push;
+    rd_pp ^= 1
+  fi rd_pp != 0;
+  burn rd_pp
+
+procedure rd_safe
+  rd_mv ^= 1;
+  call rd_marks;
+  if rd_m != S_FOR then
+    rd_pp ^= nb[rd_s];
+    call rd_later
+  fi rd_m != S_FOR;
+  rd_pp ^= nc[rd_s];
+  call rd_later;
+  from rd_w == 0 do
+    skip
+  loop
+    rd_w += 1;
+    rd_sp -= 1;
+    rd_c1 ^= rd_sn[rd_sp];
+    rd_sn[rd_sp] ^= rd_c1;
+    call rd_look;
+    burn rd_c1
+  until rd_sp == 0;
+  burn rd_w;
+  burn rd_mv;
+  call rd_marks
+
+procedure rd_bool
+  rd_src ^= nfs[rd_ec];
+  rd_a ^= nk[rd_ec];
+  rd_b ^= nt[rd_ec];
+  rd_c ^= tc[rd_b];
+  rd_q ^= (rd_a == N_BIN && rd_c >= T_OROR && rd_c <= T_CMP_LAST) || (rd_a == N_UN && rd_c == T_NOT);
+  burn rd_c;
+  burn rd_b;
+  burn rd_a;
+  rd_tc ^= rd_q * T_ANDAND + (1 - rd_q) * T_NEQ;
+  call rd_tok;
+  rd_x <=> rd_o;
+  burn rd_tc;
+  call rd_zero;
+  nv[rd_o] ^= rd_q;
+  burn rd_q;
+  call new_node;
+  nk[sn] ^= N_BIN;
+  nt[sn] ^= rd_x;
+  nfs[sn] ^= rd_src;
+  nflt[sn] ^= 2;
+  na[sn] ^= rd_ec;
+  nb[sn] ^= rd_o;
+  burn rd_ec;
+  rd_ec <=> sn;
+  burn rd_o;
+  burn rd_x;
+  burn rd_src
+
+procedure rd_cond
+  rd_pp ^= rd_s;
+  rd_pf ^= rd_fw;
+  call rd_expr;
+  rd_p ^= rd_s;
+  rd_f ^= rd_fw;
+  call rd_child;
+  rd_ec ^= rd_k;
+  call rd_named;
+  call rd_swap;
+  burn rd_o;
+  burn rd_k;
+  burn rd_f;
+  burn rd_p;
+  call rd_bool;
+  rd_h1 ^= rd_h;
+  call rd_set;
+  burn rd_ec
+
+procedure rd_share
+  rd_c1 ^= rd_h1;
+  rd_c2 ^= nb[rd_j];
+  from rd_d == 0 do
+    skip
+  loop
+    rd_d += 1;
+    rd_a ^= nk[rd_c1];
+    if rd_a == S_LET then
+      nre[rd_c2] ^= rd_c1
+    fi rd_a == S_LET;
+    burn rd_a;
+    rd_a ^= nx[rd_c1];
+    burn rd_c1;
+    rd_c1 <=> rd_a;
+    rd_a ^= nx[rd_c2];
+    burn rd_c2;
+    rd_c2 <=> rd_a
+  until rd_c1 == 0;
+  burn rd_d;
+  burn rd_c2
+
+procedure rd_flag
+  rd_src ^= nst[rd_s];
+  call rd_fresh;
+  rd_no <=> rd_o;
+  burn rd_src;
+  call new_node;
+  rd_ob <=> sn;
+  nk[rd_ob] ^= S_LOCAL;
+  nt[rd_ob] ^= rd_no;
+  nc[rd_ob] ^= rd_no;
+  ny[rd_ob] ^= 1;
+  rd_a ^= nst[rd_s];
+  nst[rd_ob] ^= rd_a;
+  burn rd_a;
+  rd_ct ^= 2;
+  call rd_zero;
+  na[rd_ob] ^= rd_o;
+  burn rd_o;
+  call rd_zero;
+  nd[rd_ob] ^= rd_o;
+  burn rd_o;
+  burn rd_ct;
+  rd_a ^= npt[rd_s];
+  npt[rd_ob] ^= rd_a;
+  npt[rd_s] ^= rd_a;
+  npt[rd_s] ^= rd_ob;
+  burn rd_a;
+  rd_a ^= npp[rd_s];
+  npp[rd_ob] ^= rd_a;
+  npp[rd_s] ^= rd_a;
+  npp[rd_s] ^= 1;
+  burn rd_a
+
+procedure rd_ifgo
+  if rd_ed then
+    rd_du ^= na[rd_s];
+    call rd_dup;
+    nd[rd_s] ^= rd_dv;
+    burn rd_dv;
+    burn rd_du
+  fi rd_ed;
+  call rd_flag;
+  call rd_cond;
+  nx[rd_j] ^= rd_s;
+  nb[rd_ob] ^= rd_j;
+  burn rd_j;
+  if rd_ed then
+    rd_cs ^= rd_h1;
+    burn rd_h1;
+    rd_fw ^= 2;
+    call rd_cond;
+    burn rd_h1;
+    rd_h1 <=> rd_cs;
+    call rd_share
+  else
+    burn rd_h1;
+    rd_fw ^= 2;
+    call rd_cond
+  fi rd_ed;
+  burn rd_h1;
+  burn rd_fw;
+  nx[rd_s] ^= rd_nx;
+  nx[rd_s] ^= rd_j;
+  burn rd_j;
+  rd_wd ^= rd_ob;
+  burn rd_ob;
+  burn rd_no
+
+procedure rd_if
+  rd_a ^= nd[rd_s];
+  rd_ed ^= rd_a == 0;
+  burn rd_a;
+  rd_pp ^= rd_s;
+  call rd_count;
+  rd_pp ^= rd_s;
+  rd_pf ^= 2;
+  call rd_count;
+  rd_bw ^= rd_cnt != 0 || rd_tab != 0;
+  burn rd_cnt;
+  rd_bad += rd_tab != 0 && rd_ed;
+  burn rd_tab;
+  if rd_bw && rd_ed then
+    call rd_safe
+  fi rd_bw && rd_ed;
+  if rd_wr != 0 then
+    rt ^= nst[rd_s];
+    call tnote
+  fi rd_wr != 0;
+  burn rd_wr;
+  if rd_bw && rd_bad == 0 then
+    call rd_ifgo
+  fi rd_bw && rd_bad == 0;
+  burn rd_bad;
+  burn rd_bw;
+  burn rd_ed
+
+procedure rd_forsafe
+  rd_pp ^= rd_s;
+  call rd_count;
+  rd_pp ^= rd_s;
+  rd_pf ^= 1;
+  call rd_count;
+  rd_i ^= rd_cnt != 0;
+  burn rd_cnt;
+  burn rd_tab;
+  if rd_i then
+    call rd_safe;
+    burn rd_bad;
+    if rd_wr != 0 then
+      rd_a ^= na[rd_s];
+      rt ^= nfs[rd_a];
+      burn rd_a;
+      call tnote
+    fi rd_wr != 0;
+    burn rd_wr
+  fi rd_i;
+  burn rd_i

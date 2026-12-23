@@ -1,0 +1,27 @@
+procedure pinner
+  call advance;
+  gd_d ^= 1;
+  call gd_push;
+  call pexpr;
+  call gd_pop;
+  n2i[pq] ^= res;
+  burn res;
+  want ^= T_RB;
+  call expect;
+  burn want
+
+procedure pouter
+  vcm ^= 1;
+  pcw ^= 1;
+  gd_d ^= 4;
+  call gd_push;
+  want ^= T_LB;
+  call pexpect_expr;
+  call gd_pop;
+  burn vcm;
+  burn pcw;
+  nb[sq] ^= res;
+  burn res;
+  want ^= T_RB;
+  call expect;
+  burn want

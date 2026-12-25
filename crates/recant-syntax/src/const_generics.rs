@@ -6,6 +6,7 @@ use crate::imports_load::LoadedModule;
 use crate::lexer::Token;
 use crate::read::{Reader, kids};
 use crate::read_decl::header_kids;
+use crate::scoped_map::ScopedMap;
 use crate::structs::{self, StructLayout};
 use recant_ast::ast::Name;
 use recant_ast::diag::{Code, Diagnostic};
@@ -62,7 +63,9 @@ impl Unit {
                 &instance.type_name,
                 name,
                 &layout,
-                &mut lengths,
+                &mut |k, v| {
+                    lengths.insert(k, v);
+                },
             );
             for (field, (key, len, _)) in &instance.arrays {
                 lengths.insert(
@@ -239,16 +242,16 @@ pub(crate) fn prepare(
 impl Expansion {
     fn procedure(&mut self, unit: usize, proc: &mut Cst) -> Result<(), (usize, Diagnostic)> {
         let m = &self.units[unit];
-        let arrays = scope(proc, &m.tokens, &m.layout, &m.arrays).map_err(|d| (unit, d))?;
+        let mut arrays = scope(proc, &m.tokens, &m.layout, &m.arrays).map_err(|d| (unit, d))?;
         let bound_underscore = crate::specialize_holes::params_bind_underscore(proc, &m.tokens);
-        self.calls(unit, proc, &arrays, bound_underscore)
+        self.calls(unit, proc, &mut arrays, bound_underscore)
     }
 
     fn calls(
         &mut self,
         unit: usize,
         node: &mut Cst,
-        arrays: &HashMap<String, Vec<u32>>,
+        arrays: &mut ScopedMap<Vec<u32>>,
         bound_underscore: bool,
     ) -> Result<(), (usize, Diagnostic)> {
         if matches!(node.rule, CallStatement | UncallStatement) {
@@ -382,25 +385,36 @@ impl Expansion {
             replace(id, &mut self.units[unit].tokens, concrete, None);
             return Ok(());
         }
-        let mut arrays = arrays.clone();
-        let mut bound_underscore = bound_underscore;
+        let mark = arrays.mark();
+        let result = self.calls_children(unit, node, arrays, bound_underscore);
+        arrays.rollback(mark);
+        result
+    }
+
+    fn calls_children(
+        &mut self,
+        unit: usize,
+        node: &mut Cst,
+        arrays: &mut ScopedMap<Vec<u32>>,
+        mut bound_underscore: bool,
+    ) -> Result<(), (usize, Diagnostic)> {
         let m = &self.units[unit];
         crate::const_generics_infer::local_scope(
             node,
             &m.tokens,
             &m.layout,
-            &mut arrays,
+            arrays,
             &mut bound_underscore,
         )
         .map_err(|d| (unit, d))?;
         for child in &mut node.kids {
-            self.calls(unit, child, &arrays, bound_underscore)?;
+            self.calls(unit, child, arrays, bound_underscore)?;
             let m = &self.units[unit];
             crate::const_generics_infer::let_scope(
                 child,
                 &m.tokens,
                 &m.layout,
-                &mut arrays,
+                arrays,
                 &mut bound_underscore,
             )
             .map_err(|d| (unit, d))?;
@@ -410,7 +424,7 @@ impl Expansion {
                         statement,
                         &m.tokens,
                         &m.layout,
-                        &mut arrays,
+                        arrays,
                         &mut bound_underscore,
                     )
                     .map_err(|d| (unit, d))?;

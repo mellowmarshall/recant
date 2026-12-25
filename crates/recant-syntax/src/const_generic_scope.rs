@@ -1,3 +1,4 @@
+use crate::const_generic_index::header_slice;
 use crate::const_generic_procs::Scope;
 use crate::const_generic_types::{Expansion, Failure};
 use crate::engine::Cst;
@@ -17,38 +18,6 @@ impl Expansion {
                 && let Ok(crate::structs::TopDecl::ConstFunction(f)) = reader.top_decl(declaration)
             {
                 u.layout.const_fns.insert(f.name.text.clone(), f);
-            }
-        }
-    }
-
-    pub fn refresh_constants(&mut self, unit: usize) {
-        let u = &mut self.units[unit];
-        crate::assoc_consts::seed(&u.tree, &u.tokens, &mut u.layout);
-        let reader = Reader::new(&u.tokens);
-        for declaration in header_kids(&u.tree, Declaration) {
-            let d = &declaration.kids[0];
-            if d.rule == ArrayDeclaration
-                && let (Ok(name), Some(size)) = (
-                    reader.name(kids(d, Identifier)[0]),
-                    kids(d, ConstWord).first(),
-                )
-                && let Ok(word) = reader.const_word(size)
-                && let Some(len) = crate::structs::resolve_const(&word, &u.layout, &mut Vec::new())
-            {
-                if let Ok(dims) = crate::const_generics_infer::axis_words(d, &u.tokens, &u.layout) {
-                    u.layout.array_dims.insert(name.text.clone(), dims);
-                }
-                u.layout.array_lengths.insert(name.text, len);
-            }
-            if d.rule != ConstDeclaration {
-                continue;
-            }
-            if let (Ok(name), Ok(expr)) = (
-                reader.name(kids(d, Identifier)[0]),
-                reader.const_initializer(d),
-            ) && let Some(value) = expr.eval(&u.layout, &mut Vec::new())
-            {
-                u.layout.consts.insert(name.text, value);
             }
         }
     }
@@ -130,26 +99,17 @@ impl Expansion {
                 "cyclic type alias",
             ));
         }
-        for i in 0..self.units.len() {
-            if !self.units[unit].visible.contains(&i) {
+        for &i in &self.units[unit].visible_units {
+            let Some(&decl_idx) = self.units[i].aliases.get(name) else {
                 continue;
+            };
+            let d = &header_slice(&self.units[i].tree)[decl_idx].kids[0];
+            let ty = kids(d, ModernType)[0];
+            if let Some(array) = kids(ty, ModernArrayType).first() {
+                return self.array_scope_type(i, array, depth + 1, &self.units[i].layout);
             }
-            for d in header_kids(&self.units[i].tree, Declaration) {
-                let d = &d.kids[0];
-                if d.rule != TypeAlias || self.name(i, kids(d, Identifier)[0])? != name {
-                    continue;
-                }
-                let ty = kids(d, ModernType)[0];
-                if let Some(array) = kids(ty, ModernArrayType).first() {
-                    return self.array_scope_type(i, array, depth + 1, &self.units[i].layout);
-                }
-                if let Some(named) = kids(ty, ModernNamedType).first() {
-                    return self.alias_type(
-                        i,
-                        &self.name(i, kids(named, Identifier)[0])?,
-                        depth + 1,
-                    );
-                }
+            if let Some(named) = kids(ty, ModernNamedType).first() {
+                return self.alias_type(i, &self.name(i, kids(named, Identifier)[0])?, depth + 1);
             }
         }
         Ok(name.to_owned())
@@ -257,22 +217,19 @@ impl Expansion {
 
     fn field_type(&self, ty: &str, field: &str) -> Result<Option<String>, Failure> {
         for (unit, u) in self.units.iter().enumerate() {
-            for d in header_kids(&u.tree, Declaration) {
-                let d = &d.kids[0];
-                if d.rule != StructDefinition || self.name(unit, kids(d, Identifier)[0])? != ty {
-                    continue;
-                }
-                for list in kids(d, FieldList) {
-                    for f in kids(list, FieldDeclaration) {
-                        let mut scope = Scope::new();
-                        for child in &f.kids {
-                            self.bind_scope(unit, child, &mut scope)?;
-                        }
-                        if let Some(ty) = scope.remove(field) {
-                            return Ok(Some(ty));
-                        }
-                    }
-                }
+            let Some(fields) = u.struct_fields.get(ty) else {
+                continue;
+            };
+            let Some(&pos) = fields.get(field) else {
+                continue;
+            };
+            let f = &header_slice(&u.tree)[pos.decl].kids[0].kids[pos.list].kids[pos.field];
+            let mut scope = Scope::new();
+            for child in &f.kids {
+                self.bind_scope(unit, child, &mut scope)?;
+            }
+            if let Some(found) = scope.get(field) {
+                return Ok(Some(found.clone()));
             }
         }
         Ok(None)

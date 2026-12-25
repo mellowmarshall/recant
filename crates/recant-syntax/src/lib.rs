@@ -133,6 +133,7 @@ mod retag_indexed;
 mod scalar_match;
 mod scalar_match_condition;
 mod scoped;
+mod scoped_map;
 mod secret;
 mod shift_amount;
 mod signed;
@@ -199,6 +200,7 @@ mod impl_methods;
 mod method_calls;
 
 mod const_generic_impls;
+mod const_generic_index;
 mod const_generic_patterns;
 mod const_generic_procs;
 mod const_generic_scope;

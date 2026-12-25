@@ -277,18 +277,7 @@ fn attempt(
         if k > 0 && searches[k - 1].tracks.min(n) == mode.tracks.min(n) {
             continue;
         }
-        let mut search = Search {
-            t,
-            models: &models,
-            nets: &nets,
-            tracks: t.tracks(),
-            mode,
-            steps: 0,
-            deepest: 0,
-            accesses: Vec::new(),
-            segments: BTreeMap::new(),
-            bridges: BTreeMap::new(),
-        };
+        let mut search = Search::new(t, &models, &nets, t.tracks(), mode);
         let found = search.net(0, &mut base.clone());
         *work += search.steps as u64;
         if found {

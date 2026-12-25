@@ -33,7 +33,7 @@
 //! search. The grid nets' tracks are found first, every cell fitting
 //! their drops.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::columns::Columns;
 use crate::grid::{Grid, Lane, PLAN, Spine, Window, flipped, v3_reach};
@@ -101,35 +101,39 @@ fn centre(ports: &[&Vec<i64>]) -> i64 {
 fn wires(r: &Rules, cols: &Columns, stages: &[Stage]) -> Vec<Wire> {
     let mut reached: BTreeMap<(usize, bool), Reach> = BTreeMap::new();
     let mut out: Vec<Wire> = Vec::new();
+    let mut by_row: BTreeMap<usize, HashMap<String, usize>> = BTreeMap::new();
     for (k, st) in stages.iter().enumerate() {
         let op = (cols.cells.iter())
             .position(|(o, _)| *o == st.op)
             .unwrap_or(0);
-        let (ports, tracks, columns) = (reached.entry((op, flipped(st.level))))
-            .or_insert_with(|| reach_as(r, cols, st, &|p| st.net(p)))
-            .clone();
+        let (ports, tracks, columns) = reached
+            .entry((op, flipped(st.level)))
+            .or_insert_with(|| reach_as(r, cols, st, &|p| st.net(p)));
         let dx = cols.origin(st).0;
-        for ((p, t), xs) in ports.iter().zip(tracks).zip(columns) {
+        for ((p, t), xs) in ports.iter().zip(tracks.iter()).zip(columns.iter()) {
             let (net, xs) = (st.net(p), xs.iter().map(|x| x + dx).collect());
-            let t: BTreeSet<usize> = t.into_iter().collect();
-            match (out.iter_mut()).find(|w| w.row == st.bit && w.net == net) {
-                Some(w) => {
-                    w.ports.push(xs);
-                    w.cells.insert(k);
-                    w.tracks = w.tracks.intersection(&t).copied().collect();
-                }
-                None => out.push(Wire {
+            if let Some(&idx) = by_row.get(&st.bit).and_then(|m| m.get(net.as_str())) {
+                let w = &mut out[idx];
+                w.ports.push(xs);
+                w.cells.insert(k);
+                w.tracks.retain(|x| t.contains(x));
+            } else {
+                by_row
+                    .entry(st.bit)
+                    .or_default()
+                    .insert(net.clone(), out.len());
+                out.push(Wire {
                     row: st.bit,
                     grid: side(&net),
                     net,
                     ports: vec![xs],
                     cells: BTreeSet::from([k]),
-                    tracks: t,
+                    tracks: t.iter().copied().collect(),
                     window: Window {
                         drops: (0, 0),
                         m4: (0, 0),
                     },
-                }),
+                });
             }
         }
     }
@@ -252,13 +256,15 @@ fn pack(
 ) -> bool {
     let mut best: Option<(usize, Vec<usize>)> = None;
     for (i, &n) in left.iter().enumerate() {
-        let near = |lanes: &[Vec<usize>], k: usize| lanes.get(k).cloned().unwrap_or_default();
         let mut ok = Vec::new();
         for j in ws[n].tracks.iter().copied() {
             let clear_of = |o: &usize, same| clear(r, &ws[n], &ws[*o], same);
-            let next = [near(lanes, j.wrapping_sub(1)), near(lanes, j + 1)].concat();
-            if !(lanes[j].iter().all(|o| clear_of(o, true))
-                && next.iter().all(|o| clear_of(o, false)))
+            let adj = |k: usize| {
+                lanes
+                    .get(k)
+                    .is_none_or(|l| l.iter().all(|o| clear_of(o, false)))
+            };
+            if !(lanes[j].iter().all(|o| clear_of(o, true)) && adj(j.wrapping_sub(1)) && adj(j + 1))
             {
                 continue;
             }
@@ -383,7 +389,7 @@ fn grid_tracks(ws: &[Wire], probe: &mut Probe) -> Result<BTreeMap<String, usize>
     let mut reach: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
     for w in ws.iter().filter(|w| w.grid.is_some()) {
         let t = reach.entry(&w.net).or_insert_with(|| w.tracks.clone());
-        *t = t.intersection(&w.tracks).copied().collect();
+        t.retain(|x| w.tracks.contains(x));
     }
     let mut order: Vec<(String, BTreeSet<usize>)> =
         reach.into_iter().map(|(n, t)| (n.to_string(), t)).collect();

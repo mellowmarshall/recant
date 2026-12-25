@@ -30,7 +30,7 @@ use crate::support::{prove, z3};
 use recant_lift::Lifted;
 use recant_smt::cert::{Certificate, Outcome};
 use recant_smt::cert_lift::{self, Io};
-use recant_smt::llvm_ir::{self, Func};
+use recant_smt::llvm_ir::{self, Func, Term};
 
 /// `t[i & 7] = v + u[0]` (`%a`, an `add nuw` with `nuw`, so poison where
 /// it wraps), then `tail`, then `ret void`: poison word by word in the
@@ -143,6 +143,64 @@ fn lift_waives_exactly_the_poison_words() {
     for (what, f, l, proves) in cases {
         let v = prove(&z3, &lift(f, &l, what)).unwrap_or_else(|e| panic!("{what}: {e}"));
         println!("poison {what}: {:?} rlimit {}", v.outcome, v.rlimit);
+        match proves {
+            true => assert!(
+                matches!(v.outcome, Outcome::Proved),
+                "{what}: {:?}",
+                v.outcome
+            ),
+            false => assert!(
+                matches!(v.outcome, Outcome::Refuted(_)),
+                "{what}: {:?}",
+                v.outcome
+            ),
+        }
+    }
+}
+
+fn multi_ir(ret: &str, nuw: bool, early: &str, late: &str, split_ret: bool) -> String {
+    let add = if nuw { "add nuw" } else { "add" };
+    let end = if split_ret {
+        format!("early:\n{early}  ret i32 %m\nlate:\n{late}  ret i32 %m\n")
+    } else {
+        let j = "  br label %done\n";
+        format!("early:\n{early}{j}late:\n{late}{j}done:\n  ret i32 %m\n")
+    };
+    let body = format!(
+        "  %w = load i32, ptr %u, align 4\n  %a = {add} i32 %v, %w\n{}  %b6 = and i32 %i, 64\n  %e = icmp eq i32 %b6, 0\n  br i1 %e, label %early, label %late\n{end}",
+        at(7, "[4 x i8]")
+    );
+    store_fn(&body).replacen("define void", &format!("define {ret}i32"), 1)
+}
+
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn multi_return_poison_and_return_range_merge_per_word() {
+    let z3 = z3();
+    let ranged = "noundef range(i32 0, 10) ";
+    let store_v = "  store i32 %v, ptr %p, align 4\n";
+    let store_a = "  store i32 %a, ptr %p, align 4\n";
+    let f_ir = multi_ir(ranged, true, store_v, store_a, true);
+    let f = llvm_ir::read(&f_ir, "f").unwrap_or_else(|e| panic!("{e}"));
+    let rets = f
+        .blocks
+        .iter()
+        .filter(|b| matches!(b.term, Term::Ret(_)))
+        .count();
+    assert_eq!(rets, 2);
+    let late_waived = "  %c = icmp ult i32 %a, %v\n  %z = zext i1 %c to i32\n  %x = xor i32 %a, %z\n  store i32 %x, ptr %p, align 4\n";
+    let early_wrap = "  %c = icmp ult i32 %a, %v\n  %z = zext i1 %c to i32\n  %x = xor i32 %v, %z\n  store i32 %x, ptr %p, align 4\n";
+    let early_gt9 = "  %c = icmp ugt i32 %v, 9\n  %z = zext i1 %c to i32\n  %x = xor i32 %v, %z\n  store i32 %x, ptr %p, align 4\n";
+    let cases = [
+        ("waived on late", store_v, late_waived, true),
+        ("near miss on early", early_wrap, store_a, false),
+        ("near miss v > 9 on early", early_gt9, store_a, false),
+    ];
+    for (what, early, late, proves) in cases {
+        let ir = multi_ir("noundef ", false, early, late, false);
+        let l = both_in(&ir, "f").1;
+        let v = prove(&z3, &lift(&f, &l, what)).unwrap_or_else(|e| panic!("{what}: {e}"));
+        println!("multi-return {what}: {:?} rlimit {}", v.outcome, v.rlimit);
         match proves {
             true => assert!(
                 matches!(v.outcome, Outcome::Proved),

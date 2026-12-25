@@ -283,3 +283,36 @@ pub(crate) fn ins(
         },
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{DEFINED, Mem, join};
+    use crate::smtlib::Script;
+
+    #[test]
+    fn join_refuses_mixed_poison_memories() {
+        let with_poison = Mem {
+            bits: "m0".to_string(),
+            poison: Some(DEFINED.to_string()),
+        };
+        let without_poison = Mem {
+            bits: "m1".to_string(),
+            poison: None,
+        };
+        let cases = [
+            [
+                ("g0".to_string(), with_poison.clone()),
+                ("g1".to_string(), without_poison.clone()),
+            ],
+            [
+                ("g0".to_string(), without_poison),
+                ("g1".to_string(), with_poison),
+            ],
+        ];
+        for pair in cases {
+            let mut s = Script::new();
+            let err = join(&mut s, &pair).unwrap_err();
+            assert_eq!(err, "memories with and without poison join");
+        }
+    }
+}

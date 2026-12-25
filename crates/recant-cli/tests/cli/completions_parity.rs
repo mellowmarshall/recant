@@ -460,3 +460,16 @@ fn fish_completions_match_the_parsers() {
         "fish repl --load keeps files: {load}"
     );
 }
+
+#[test]
+fn repl_and_debug_help_and_man_list_flags() {
+    let (help, man) = (recant(&["--help"]), recant(&["man", "recant"]));
+    assert_eq!((help.code, man.code), (Exit::Ok, Exit::Ok));
+    let man_text = man.out.replace("\\-", "-");
+    assert!(help.out.contains("recant repl [--load FILE.rc]"));
+    assert!(help.out.contains("--max-events"));
+    assert!(help.out.contains("[--named] [--zero-burn]\n"));
+    for needle in ["is traced (debug)", "debug: every status", "--load"] {
+        assert!(man_text.contains(needle), "man missing {needle:?}");
+    }
+}

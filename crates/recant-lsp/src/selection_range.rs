@@ -21,7 +21,7 @@ pub(crate) fn find(doc: Option<&Analysis>, params: &Json) -> Json {
     spans.extend(syntax_ranges::legacy_blocks(source));
     spans.extend(source.tokens.iter().map(|token| token.span));
     if let Some(tree) = syntax_nodes::tree(source) {
-        syntax_nodes::walk(&tree, &mut |node| {
+        syntax_nodes::walk(tree, &mut |node| {
             if let Some(span) = syntax_ranges::node_span(&source.tokens, node) {
                 spans.push(span);
             }

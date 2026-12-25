@@ -79,7 +79,8 @@ pub(crate) fn edits(doc: &Analysis, tree: &Cst, out: &mut Vec<Edit>) {
         if !top || bytes {
             return;
         }
-        if let Some(typed) = doc.const_types.iter().find(|c| c.name == token.text) {
+        let const_types = doc.const_types();
+        if let Some(typed) = const_types.iter().find(|c| c.name == token.text) {
             let ty = match typed.shape {
                 ConstShape::Scalar(ConstType::U32) if boolean(&tokens[value.start..value.end]) => {
                     "bool".to_owned()

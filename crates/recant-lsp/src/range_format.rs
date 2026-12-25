@@ -21,10 +21,11 @@ pub(crate) fn format(doc: &Analysis, start: Position, end: Position) -> Json {
     let offsets = line_offsets(&before);
     let after_offsets = line_offsets(&after);
     let original = &doc.graph.files[0].tokens;
-    let Ok(after_tokens) = recant_syntax::parse::with_concrete(&formatted, |tokens, _| tokens)
-    else {
+    let lexed = recant_syntax::lexer::lex(&formatted);
+    if !lexed.errors.is_empty() {
         return Json::Array(Vec::new());
-    };
+    }
+    let after_tokens = lexed.tokens;
     let before_toks = tokens_by_line(original, &offsets, before.len());
     let after_toks = tokens_by_line(&after_tokens, &after_offsets, after.len());
     let mut changes = Vec::new();
@@ -146,10 +147,11 @@ fn adapt_eol(text: &str, eol: &str) -> String {
 
 fn tokens_by_line<'a>(tokens: &'a [Token], offsets: &[usize], count: usize) -> Vec<Vec<&'a str>> {
     let mut by_line = vec![Vec::new(); count];
+    let mut line = 0;
     for token in tokens {
-        let line = offsets
-            .partition_point(|&offset| offset <= token.span.start)
-            .saturating_sub(1);
+        while line + 1 < offsets.len() && offsets[line + 1] <= token.span.start {
+            line += 1;
+        }
         if let Some(bucket) = by_line.get_mut(line) {
             bucket.push(token.text.as_str());
         }

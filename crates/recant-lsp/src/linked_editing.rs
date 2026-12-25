@@ -74,7 +74,7 @@ fn block(doc: &Analysis, declaration: Span) -> Option<Range<usize>> {
     let tokens = &source.tokens;
     let tree = syntax_nodes::tree(source)?;
     let mut found = None;
-    syntax_nodes::walk(&tree, &mut |node| {
+    syntax_nodes::walk(tree, &mut |node| {
         if node.rule != Rule::LocalStatement {
             return;
         }

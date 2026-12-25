@@ -21,7 +21,7 @@ pub(crate) fn callable(symbol: &Symbol) -> bool {
 
 pub(crate) fn identity(doc: &Analysis, file: usize, symbol: &Symbol) -> Identity {
     Identity {
-        uri: key(&doc.graph.files[file].uri),
+        uri: doc.graph.files[file].canonical_uri.clone(),
         start: symbol.selection.start,
         name: symbol.name.clone(),
         owner: symbol.owner.clone(),
@@ -183,7 +183,7 @@ pub(crate) fn edges(analyses: &BTreeMap<String, Analysis>) -> Vec<Edge> {
     );
     for (doc, file) in sources {
         let source = &doc.graph.files[file];
-        if !visited.insert(key(&source.uri)) {
+        if !visited.insert(source.canonical_uri.as_str()) {
             continue;
         }
         let tokens = &source.tokens;

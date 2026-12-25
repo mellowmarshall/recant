@@ -24,7 +24,7 @@ pub(crate) fn fix(doc: &Analysis, report: &Report) -> Option<(String, Span, Stri
     let binding = exact(hit.symbol.selection)?;
     let tree = syntax_nodes::tree(source)?;
     let mut immutable = false;
-    syntax_nodes::walk(&tree, &mut |node| {
+    syntax_nodes::walk(tree, &mut |node| {
         immutable |= matches!(
             node.rule,
             Rule::ConstNamePattern | Rule::ConstReceiverParameter

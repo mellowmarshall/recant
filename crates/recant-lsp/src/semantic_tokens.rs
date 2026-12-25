@@ -136,7 +136,10 @@ fn quoted_and_comments(text: &str) -> Vec<(Span, usize, usize)> {
             }
             at = (at + 2).min(bytes.len());
             12
-        } else if matches!(bytes[at], b'"' | b'\'') || rest.starts_with(b"b\"") {
+        } else if matches!(bytes[at], b'"' | b'\'')
+            || (rest.starts_with(b"b\"")
+                && (at == 0 || !(bytes[at - 1].is_ascii_alphanumeric() || bytes[at - 1] == b'_')))
+        {
             let byte_string = rest.starts_with(b"b\"");
             at += usize::from(byte_string);
             let quote = bytes[at];
@@ -207,14 +210,18 @@ pub(crate) fn data(doc: &Analysis, bounds: Option<(Position, Position)>) -> Vec<
     spans.retain(|(span, _, _)| !outside(*span));
     spans.extend(tokens);
     spans.sort_by_key(|(span, _, _)| span.start);
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(spans.len() * 5);
     let (mut last_line, mut last_character) = (0, 0);
     for (span, kind, modifiers) in spans {
         let mut start = span.start;
         for segment in text[span.start..span.end].split_inclusive(['\r', '\n']) {
             let content = segment.trim_end_matches(['\r', '\n']);
             let position = doc.lines[0].position(text, start);
-            let length = content.encode_utf16().count();
+            let length = if content.is_ascii() {
+                content.len()
+            } else {
+                content.encode_utf16().count()
+            };
             let visible = bounds.is_none_or(|(from, to)| {
                 let finish = Position {
                     line: position.line,
@@ -237,4 +244,53 @@ pub(crate) fn data(doc: &Analysis, bounds: Option<(Position, Position)>) -> Vec<
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::imports::{Buffer, Buffers};
+
+    #[test]
+    fn byte_string_requires_token_boundary() {
+        let cases = [
+            (r#"sub"foo""#, Span::new(3, 8)),
+            (r#"_b"foo""#, Span::new(2, 7)),
+            (r#"x1b"foo""#, Span::new(3, 8)),
+            (r#"b"foo""#, Span::new(0, 6)),
+            (r#"const X = b"hi\"!""#, Span::new(10, 18)),
+        ];
+        for (text, expected) in cases {
+            assert_eq!(quoted_and_comments(text), vec![(expected, 10, 0)]);
+        }
+    }
+
+    #[test]
+    fn identifier_ending_in_b_before_quote_keeps_semantic_token() {
+        let uri = "file:///bug4/main.rc";
+        let text = "edition \"2027\"\nconst sub: u32 = 1\nfn main() { sub\"foo\" }\n";
+        let mut buffers = Buffers::new();
+        buffers.insert(
+            uri.into(),
+            Buffer {
+                text: text.into(),
+                version: 1,
+            },
+        );
+        let doc = Analysis::new(uri, &buffers);
+        let raw = data(&doc, None);
+        let mut decoded = Vec::new();
+        let (mut line, mut col) = (0, 0);
+        for chunk in raw.as_chunks::<5>().0 {
+            line += chunk[0];
+            col = if chunk[0] == 0 {
+                col + chunk[1]
+            } else {
+                chunk[1]
+            };
+            decoded.push((line, col, chunk[2], chunk[3]));
+        }
+        assert!(decoded.contains(&(2, 12, 3, 7)), "{decoded:?}");
+        assert!(decoded.contains(&(2, 15, 5, 10)), "{decoded:?}");
+    }
 }

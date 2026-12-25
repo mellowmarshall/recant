@@ -1,6 +1,5 @@
-use crate::analysis::{Analysis, Report, deep, diagnose};
+use crate::analysis::{Analysis, Report, deep, diagnose_root};
 use crate::features::{SHOW_HINT, diagnostic};
-use crate::imports::{Buffer, Buffers, Graph};
 use crate::json::{Json, object, string};
 use crate::symbols::{self, Class};
 use crate::syntax_nodes;
@@ -259,23 +258,9 @@ fn valid(doc: &Analysis, report: &Report, span: Span, replacement: &str) -> bool
     let root = &doc.graph.files[0];
     let mut text = root.text.clone();
     text.replace_range(span.start..span.end, replacement);
-    let mut buffers: Buffers = doc
-        .graph
-        .files
-        .iter()
-        .map(|file| {
-            (
-                file.uri.clone(),
-                Buffer {
-                    text: file.text.clone(),
-                    version: 0,
-                },
-            )
-        })
-        .collect();
-    buffers.insert(root.uri.clone(), Buffer { text, version: 0 });
-    let graph = Graph::load(&root.uri, &buffers);
-    let (after_stage, after, _) = deep(|| diagnose(&graph));
+    let graph = &doc.graph;
+    let edited_text = text.as_str();
+    let (after_stage, after) = deep(|| diagnose_root(graph, edited_text));
     if after.is_empty() {
         return true;
     }
@@ -417,7 +402,7 @@ fn delocal(doc: &Analysis, report: &Report) -> Option<(String, Span, String)> {
     let source = &doc.graph.files[0];
     let tree = syntax_nodes::tree(source)?;
     let mut result = None;
-    syntax_nodes::walk(&tree, &mut |node| {
+    syntax_nodes::walk(tree, &mut |node| {
         if node.rule != Rule::LocalStatement {
             return;
         }

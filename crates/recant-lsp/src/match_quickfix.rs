@@ -13,7 +13,7 @@ pub(crate) fn missing(doc: &Analysis, report: &Report) -> Vec<(String, Span, Str
         return Vec::new();
     };
     let mut matched = None;
-    syntax_nodes::walk(&tree, &mut |node| {
+    syntax_nodes::walk(tree, &mut |node| {
         if node.rule == Rule::MatchStatement && tokens[node.start].span.start == report.span.start {
             matched = Some(node.clone());
         }

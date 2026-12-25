@@ -29,15 +29,14 @@ impl Analysis {
         classes: &[Class],
     ) -> Option<Resolved<'_>> {
         std::iter::once(file)
-            .chain(self.graph.reachable(file))
+            .chain(self.reachable(file).iter().copied())
             .find_map(|id| {
-                self.indexes[id]
+                let symbols = &self.indexes[id];
+                self.index
+                    .by_name(id, name)
                     .iter()
-                    .find(|s| {
-                        s.exported()
-                            && s.name == name
-                            && (classes.is_empty() || classes.contains(&s.class))
-                    })
+                    .map(|&idx| &symbols[idx])
+                    .find(|s| s.exported() && (classes.is_empty() || classes.contains(&s.class)))
                     .map(|symbol| Resolved {
                         file: id,
                         symbol,
@@ -47,13 +46,18 @@ impl Analysis {
     }
 
     fn variant_of(&self, ty: Resolved<'_>, variant: &str) -> Option<Resolved<'_>> {
-        let symbol = self.indexes[ty.file].iter().find(|s| {
-            matches!(
-                s.class,
-                Class::Variant | Class::Procedure | Class::ConstFunction | Class::Const
-            ) && s.owner.as_deref() == Some(ty.symbol.name.as_str())
-                && s.name == variant
-        })?;
+        let symbols = &self.indexes[ty.file];
+        let symbol = self
+            .index
+            .by_name(ty.file, variant)
+            .iter()
+            .map(|&idx| &symbols[idx])
+            .find(|s| {
+                matches!(
+                    s.class,
+                    Class::Variant | Class::Procedure | Class::ConstFunction | Class::Const
+                ) && s.owner.as_deref() == Some(ty.symbol.name.as_str())
+            })?;
         Some(Resolved {
             file: ty.file,
             symbol,
@@ -102,7 +106,7 @@ impl Analysis {
             return Vec::new();
         };
         std::iter::once(target)
-            .chain(self.graph.reachable(target))
+            .chain(self.reachable(target).iter().copied())
             .flat_map(|id| {
                 self.indexes[id]
                     .iter()
@@ -126,9 +130,13 @@ impl Analysis {
         let mut ty = ty.to_owned();
         for _ in 0..16 {
             if ty.starts_with("$tuple") {
-                let symbol = self.indexes[file]
+                let symbols = &self.indexes[file];
+                let symbol = self
+                    .index
+                    .by_name(file, &ty)
                     .iter()
-                    .find(|s| s.name == ty && s.class == Class::Struct)?;
+                    .map(|&idx| &symbols[idx])
+                    .find(|s| s.class == Class::Struct)?;
                 return Some((
                     Resolved {
                         file,

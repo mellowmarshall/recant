@@ -1,13 +1,16 @@
+use crate::analysis_index::AnalysisIndex;
 use crate::energy::Energy;
 use crate::imports::{Buffers, Graph};
 use crate::symbols::{self, Class, Symbol};
 use crate::utf16::Lines;
+use recant_ast::contracts::Contracted;
 use recant_ast::diag::{Code, Diagnostic};
 use recant_ast::span::Span;
 use recant_mir::{interp::Site, lower, park, wf};
+use recant_syntax::const_typed::TypedConst;
 use recant_syntax::grammar::KW_EDITION;
 use recant_syntax::lexer::Kind;
-use std::cell::Cell;
+use std::cell::{Cell, Ref};
 
 const NESTING: usize = 12;
 
@@ -22,13 +25,12 @@ pub(crate) enum Stage {
 pub(crate) struct Analysis {
     pub(crate) graph: Graph,
     pub(crate) indexes: Vec<Vec<Symbol>>,
+    pub(crate) index: AnalysisIndex,
     pub(crate) lines: Vec<Lines>,
     pub(crate) stage: Stage,
     pub(crate) diagnostics: Vec<Report>,
     pub(crate) energy: Option<Energy>,
-    pub(crate) call_values: std::collections::BTreeMap<Span, String>,
-    pub(crate) const_values: Vec<std::collections::BTreeMap<String, String>>,
-    pub(crate) const_types: crate::const_values::Typed,
+    consts: crate::const_values::Cache,
     nesting: Cell<usize>,
 }
 
@@ -63,9 +65,10 @@ pub(crate) fn deep<T: Send>(run: impl Fn() -> T + Send + Copy) -> T {
     })
 }
 
-#[doc = "Every diagnostic of the parse, lowering, well-formedness and park checks, its stage, and the energy model of a clean program."]
-pub(crate) fn diagnose(graph: &Graph) -> (Stage, Vec<Report>, Option<Energy>) {
-    let program = graph.parse();
+fn diagnose_program(
+    program: Result<Contracted, Vec<Diagnostic>>,
+    build_energy: bool,
+) -> (Stage, Vec<Report>, Option<Energy>) {
     let mut energy = None;
     let (stage, diagnostics) = match program.and_then(|program| {
         lower::lower_contracted(&program).map(|(module, map)| (module, map, program.origins))
@@ -94,7 +97,7 @@ pub(crate) fn diagnose(graph: &Graph) -> (Stage, Vec<Report>, Option<Energy>) {
             ),
             Ok(checked) => {
                 let diagnostics = park::diagnostics(&checked, &map);
-                if diagnostics.is_empty() {
+                if build_energy && diagnostics.is_empty() {
                     energy = Some(Energy::new(module, map, origins));
                 }
                 (
@@ -105,6 +108,16 @@ pub(crate) fn diagnose(graph: &Graph) -> (Stage, Vec<Report>, Option<Energy>) {
         },
     };
     (stage, diagnostics, energy)
+}
+
+fn diagnose(graph: &Graph) -> (Stage, Vec<Report>, Option<Energy>) {
+    diagnose_program(graph.parse(), true)
+}
+
+#[doc = "Diagnostics and stage for `graph` with `text` replacing the root buffer."]
+pub(crate) fn diagnose_root(graph: &Graph, text: &str) -> (Stage, Vec<Report>) {
+    let (stage, diagnostics, _) = diagnose_program(graph.parse_root(text), false);
+    (stage, diagnostics)
 }
 
 pub(crate) struct Resolved<'a> {
@@ -119,38 +132,53 @@ impl Analysis {
     }
 
     fn compile(uri: &str, buffers: &Buffers) -> Self {
-        let graph = Graph::load(uri, buffers);
+        let mut graph = Graph::load(uri, buffers);
+        for file in &mut graph.files {
+            file.exact_tree = crate::syntax_nodes::parse(file);
+        }
         let lines = graph
             .files
             .iter()
             .map(|file| Lines::new(&file.text))
             .collect();
-        let indexes = graph.files.iter().map(symbols::index).collect();
+        let indexes: Vec<Vec<Symbol>> = graph.files.iter().map(symbols::index).collect();
+        let index = AnalysisIndex::new(&graph, &indexes);
         let (stage, diagnostics, energy) = diagnose(&graph);
-        let (const_values, const_types) = if diagnostics.is_empty() {
-            crate::const_values::collect(&graph)
-        } else {
-            Default::default()
-        };
-        let root = &graph.files[0];
-        let call_values = recant_syntax::const_values::call_sites(
-            crate::utf16::file_path(&root.uri).as_deref(),
-            &root.text,
-            &|path| graph.read(path),
-        )
-        .unwrap_or_default();
+        let consts = crate::const_values::Cache::new(graph.files.len());
         Self {
-            call_values,
-            const_values,
-            const_types,
             graph,
             indexes,
+            index,
             lines,
             stage,
             diagnostics,
             energy,
+            consts,
             nesting: Cell::new(0),
         }
+    }
+
+    pub(crate) fn reachable(&self, file: usize) -> &[usize] {
+        self.index.reachable(file)
+    }
+
+    pub(crate) fn call_value(&self, span: Span) -> Option<String> {
+        self.consts.call_value(&self.graph, &self.indexes, span)
+    }
+
+    pub(crate) fn const_value(&self, file: usize, name: &str) -> Option<String> {
+        self.consts.const_value(
+            &self.graph,
+            &self.indexes,
+            self.diagnostics.is_empty(),
+            file,
+            name,
+        )
+    }
+
+    pub(crate) fn const_types(&self) -> Ref<'_, [TypedConst]> {
+        self.consts
+            .const_types(&self.graph, &self.indexes, self.diagnostics.is_empty())
     }
 
     pub(crate) fn visible(&self, file: usize, offset: usize) -> impl Iterator<Item = Resolved<'_>> {
@@ -163,6 +191,7 @@ impl Analysis {
                 .scope
                 .map_or(usize::MAX, |scope| scope.end - scope.start)
         });
+        let reachable = self.reachable(file);
         local
             .into_iter()
             .map(move |symbol| Resolved {
@@ -170,21 +199,16 @@ impl Analysis {
                 symbol,
                 secret: symbol.secret,
             })
-            .chain(
-                self.graph
-                    .reachable(file)
-                    .into_iter()
-                    .flat_map(move |file| {
-                        self.indexes[file]
-                            .iter()
-                            .filter(|symbol| symbol.exported())
-                            .map(move |symbol| Resolved {
-                                file,
-                                symbol,
-                                secret: symbol.secret,
-                            })
-                    }),
-            )
+            .chain(reachable.iter().copied().flat_map(move |file| {
+                self.indexes[file]
+                    .iter()
+                    .filter(|symbol| symbol.exported())
+                    .map(move |symbol| Resolved {
+                        file,
+                        symbol,
+                        secret: symbol.secret,
+                    })
+            }))
     }
 
     fn nested<T>(&self, run: impl FnOnce() -> Option<T>) -> Option<T> {
@@ -228,15 +252,11 @@ impl Analysis {
         if let Some(field) = self.const_literal_field(file, index) {
             return Some(field);
         }
-        if let Some(symbol) = self.indexes[file].iter().find(|symbol| {
-            symbol.selection == token.span
-                && symbol.class != Class::Impl
-                && !(symbol.class == Class::Field
-                    && symbol
-                        .owner
-                        .as_deref()
-                        .is_some_and(|o| o.starts_with("$tuple")))
-        }) {
+        if let Some(symbol) = self
+            .index
+            .by_selection(file, token.span)
+            .map(|idx| &self.indexes[file][idx])
+        {
             return Some(Resolved {
                 file,
                 symbol,
@@ -280,9 +300,8 @@ impl Analysis {
                 .or_else(|| {
                     self.named(file, token.span.start, &token.text, Some(Class::TypeAlias))
                 }),
-            _ if receiver => self.named_matching(file, token.span.start, &|symbol| {
-                symbol.name == token.text
-                    && matches!(symbol.class, Class::Variable | Class::Array | Class::Const)
+            _ if receiver => self.named_matching(file, token.span.start, &token.text, |symbol| {
+                matches!(symbol.class, Class::Variable | Class::Array | Class::Const)
             }),
             _ => self.named(file, token.span.start, &token.text, None),
         }
@@ -295,8 +314,8 @@ impl Analysis {
         name: &str,
         class: Option<Class>,
     ) -> Option<Resolved<'_>> {
-        self.named_matching(file, offset, &|symbol| {
-            symbol.name == name && class.is_none_or(|class| symbol.class == class)
+        self.named_matching(file, offset, name, |symbol| {
+            class.is_none_or(|class| symbol.class == class)
         })
     }
 
@@ -305,12 +324,16 @@ impl Analysis {
         &self,
         file: usize,
         offset: usize,
-        matches: &dyn Fn(&Symbol) -> bool,
+        name: &str,
+        matches: impl Fn(&Symbol) -> bool,
     ) -> Option<Resolved<'_>> {
-        if let Some(symbol) = self.indexes[file]
+        let symbols = &self.indexes[file];
+        if let Some(symbol) = self
+            .index
+            .by_name(file, name)
             .iter()
-            .filter(|symbol| symbol.visible(offset))
-            .filter(|symbol| matches(symbol))
+            .map(|&idx| &symbols[idx])
+            .filter(|symbol| symbol.visible(offset) && matches(symbol))
             .min_by_key(|symbol| {
                 symbol
                     .scope
@@ -323,11 +346,14 @@ impl Analysis {
                 secret: symbol.secret,
             });
         }
-        for file in self.graph.reachable(file) {
-            if let Some(symbol) = self.indexes[file]
+        for &file in self.reachable(file) {
+            let symbols = &self.indexes[file];
+            if let Some(symbol) = self
+                .index
+                .by_name(file, name)
                 .iter()
-                .filter(|symbol| symbol.exported())
-                .find(|symbol| matches(symbol))
+                .map(|&idx| &symbols[idx])
+                .find(|symbol| symbol.exported() && matches(symbol))
             {
                 return Some(Resolved {
                     file,
@@ -356,14 +382,17 @@ impl Analysis {
         }
         let file = definition.file;
         let owner = definition.symbol;
+        let symbols = &self.indexes[file];
         Some(
-            self.indexes[file]
+            self.index
+                .by_owner(file, &owner.name)
                 .iter()
-                .filter(move |symbol| {
+                .map(move |&idx| &symbols[idx])
+                .filter(|symbol| {
                     matches!(
                         symbol.class,
                         Class::Variant | Class::Procedure | Class::ConstFunction | Class::Const
-                    ) && symbol.owner.as_deref() == Some(&owner.name)
+                    )
                 })
                 .map(move |symbol| Resolved {
                     file,
@@ -399,12 +428,14 @@ impl Analysis {
         let class = owner.class;
         let tagged = !self.const_enum_value(hit);
         let file = definition.file;
+        let symbols = &self.indexes[file];
         Some(
-            self.indexes[file]
+            self.index
+                .by_owner(file, &owner.name)
                 .iter()
+                .map(move |&idx| &symbols[idx])
                 .filter(move |symbol| {
-                    symbol.owner.as_deref() == Some(&owner.name)
-                        && !matches!(symbol.class, Class::Variant | Class::Const)
+                    !matches!(symbol.class, Class::Variant | Class::Const)
                         && (symbol.class != Class::ConstFunction || self.has_receiver(file, symbol))
                         && (class == Class::Struct
                             || (tagged && symbol.name == "tag")

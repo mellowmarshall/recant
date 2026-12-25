@@ -98,7 +98,7 @@ fn parked_access(source: &Source, report: &Report) -> Option<Fix> {
     let op = wake_op(state)?;
     let var = place(name)?;
     let tree = syntax_nodes::tree(source)?;
-    let (first, _) = statement_at(&tree, source, report.span)?;
+    let (first, _) = statement_at(tree, source, report.span)?;
     let text = &source.text;
     let start = source.tokens[first].span.start;
     let title = format!("Wake `{var}` before statement");
@@ -297,7 +297,7 @@ fn node_span(
 ) -> Option<(Span, usize, usize)> {
     let tree = syntax_nodes::tree(source)?;
     let mut found = None;
-    syntax_nodes::walk(&tree, &mut |node| {
+    syntax_nodes::walk(tree, &mut |node| {
         if found.is_some() || node.rule != rule || node.end <= node.start {
             return;
         }

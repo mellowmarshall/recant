@@ -54,8 +54,12 @@ impl Lines {
 
     pub(crate) fn offset(&self, src: &str, pos: Position) -> Option<usize> {
         let span = self.0.get(pos.line)?;
+        let line = src.get(span.start..span.end)?;
+        if line.is_ascii() {
+            return Some(span.start + pos.character.min(line.len()));
+        }
         let mut units = 0;
-        for (offset, ch) in src.get(span.start..span.end)?.char_indices() {
+        for (offset, ch) in line.char_indices() {
             if units >= pos.character {
                 return (units == pos.character).then_some(span.start + offset);
             }
@@ -71,10 +75,13 @@ impl Lines {
         while !src.is_char_boundary(end) {
             end -= 1;
         }
-        Position {
-            line,
-            character: src[span.start..end].encode_utf16().count(),
-        }
+        let prefix = &src[span.start..end];
+        let character = if prefix.is_ascii() {
+            prefix.len()
+        } else {
+            prefix.encode_utf16().count()
+        };
+        Position { line, character }
     }
 
     pub(crate) fn range(&self, src: &str, span: Span) -> Json {

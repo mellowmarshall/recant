@@ -1,6 +1,5 @@
-use crate::analysis::Analysis;
+use crate::analysis::{Analysis, deep, diagnose_root};
 use crate::cleanup_patterns;
-use crate::imports::{Buffer, Buffers};
 use crate::json::{Json, object, string};
 use crate::utf16::Position;
 use recant_ast::span::Span;
@@ -43,7 +42,7 @@ pub(crate) fn actions(doc: &Analysis, params: &Json, range: (Position, Position)
         modern: recant_syntax::edition::is_modern(&source.tokens),
     };
     let mut edits = Vec::new();
-    crate::syntax_nodes::walk(&tree, &mut |node| {
+    crate::syntax_nodes::walk(tree, &mut |node| {
         if node.rule == Rule::Statements {
             statements(&surface, node, &mut edits);
         }
@@ -51,13 +50,13 @@ pub(crate) fn actions(doc: &Analysis, params: &Json, range: (Position, Position)
             casts(doc, &surface, node, &mut edits);
         }
     });
-    crate::cleanup_v2::edits(&source.text, &source.tokens, &tree, &mut edits);
+    crate::cleanup_v2::edits(&source.text, &source.tokens, tree, &mut edits);
     crate::invert_refactor::edits(
         &crate::statement_selection::Surface {
             text: &source.text,
             tokens: &source.tokens,
         },
-        &tree,
+        tree,
         start,
         end,
         &mut edits,
@@ -66,10 +65,10 @@ pub(crate) fn actions(doc: &Analysis, params: &Json, range: (Position, Position)
         text: &source.text,
         tokens: &source.tokens,
     };
-    crate::if_let_refactor::edits(&selection, &tree, start, end, &mut edits);
-    crate::let_annotation::edits(doc, &selection, &tree, start, end, &mut edits);
-    crate::const_type_annotation::edits(doc, &tree, &mut edits);
-    crate::shorthand_refactor::edits(&selection, &tree, &mut edits);
+    crate::if_let_refactor::edits(&selection, tree, start, end, &mut edits);
+    crate::let_annotation::edits(doc, &selection, tree, start, end, &mut edits);
+    crate::const_type_annotation::edits(doc, tree, &mut edits);
+    crate::shorthand_refactor::edits(&selection, tree, &mut edits);
     edits.sort_by_key(|e| (e.span, e.title));
     edits.dedup_by(|a, b| a.span == b.span && a.title == b.title);
     for edit in edits {
@@ -236,21 +235,7 @@ pub(crate) fn valid(doc: &Analysis, edit: &Edit) -> bool {
 }
 
 pub(crate) fn valid_text(doc: &Analysis, text: String) -> bool {
-    let source = &doc.graph.files[0];
-    let mut buffers: Buffers = doc
-        .graph
-        .files
-        .iter()
-        .map(|file| {
-            (
-                file.uri.clone(),
-                Buffer {
-                    text: file.text.clone(),
-                    version: 0,
-                },
-            )
-        })
-        .collect();
-    buffers.insert(source.uri.clone(), Buffer { text, version: 0 });
-    Analysis::new(&source.uri, &buffers).diagnostics.is_empty()
+    let graph = &doc.graph;
+    let edited_text = text.as_str();
+    deep(|| diagnose_root(graph, edited_text)).1.is_empty()
 }

@@ -16,6 +16,7 @@ use crate::op::Op;
 use crate::regs::Layout;
 use crate::select::{Mode, Sel};
 use crate::spill::{V, assign};
+use crate::zeros::SlotIndex;
 use crate::{At, Error};
 use recant_mir::ir::{Expr, UpdateOp, Value};
 use std::cell::RefCell;
@@ -50,16 +51,28 @@ thread_local! {
 
 /// `e` with each value read as its register in `slots`, as
 /// [`ProcCode`] reads it (register 0 for a value that is not there).
-fn by_register(e: &Expr, slots: &[Value]) -> Expr {
+fn by_register(e: &Expr, slots: &SlotIndex) -> Expr {
     let at = |a: &Expr| Box::new(by_register(a, slots));
     match e {
         Expr::Lit(_) => e.clone(),
-        Expr::Val(v) => Expr::Val(Value(slots.iter().position(|w| w == v).unwrap_or(0) as u32)),
+        Expr::Val(v) => Expr::Val(Value(slots.reg(*v) as u32)),
         Expr::Bin(op, a, b) => Expr::Bin(*op, at(a), at(b)),
         Expr::Not(a) => Expr::Not(at(a)),
         Expr::Shift(op, a, k) => Expr::Shift(*op, at(a), *k),
         Expr::Wide(lane, args) => Expr::Wide(*lane, Box::new(args.each_ref().map(|a| *at(a)))),
     }
+}
+
+pub(super) fn count_temps(ops: &[Op<V>]) -> u32 {
+    let mut temps = 0u32;
+    for o in ops {
+        for &v in o.regs_small().iter() {
+            if let V::Temp(j) = v {
+                temps = temps.max(j + 1);
+            }
+        }
+    }
+    temps
 }
 
 impl ProcCode<'_> {
@@ -94,7 +107,7 @@ impl ProcCode<'_> {
         };
         self.temp_slots = self.temp_slots.max(code.slots);
         self.step_with_len(At::Stmt(j), &code.ops, code.len);
-        self.slots[d] = dst;
+        self.slots.set(d, dst);
         Ok(())
     }
 
@@ -154,18 +167,11 @@ impl ProcCode<'_> {
     ) -> Result<Vec<Op<V>>, Error> {
         let mut s = Sel::new(reg, Mode::Keep);
         sel(&mut s);
-        let (peak_depth, used_with_temp) = (s.peak_depth, s.used_with_temp);
+        let (peak_depth, with_temp_calls) = (s.peak_depth, s.with_temp_calls);
         let keep = s.finish().expect("Mode::Keep never exceeds a cap");
         let cap = self.layout.temp_regs();
-        let mut keep_temps = 0u32;
-        for o in &keep {
-            for &v in o.regs_small().iter() {
-                if let V::Temp(j) = v {
-                    keep_temps = keep_temps.max(j + 1);
-                }
-            }
-        }
-        if !used_with_temp {
+        let keep_temps = count_temps(&keep);
+        if with_temp_calls == 0 {
             if peak_depth <= cap || self.layout.is_spilled() || keep_temps <= cap {
                 return Ok(keep);
             }

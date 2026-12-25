@@ -184,7 +184,7 @@ impl<'a> ProcCode<'a> {
     }
 
     pub(super) fn head(&mut self, head: &Link) -> Result<(), Error> {
-        self.slots = head.values().to_vec();
+        self.slots.reset(head.values());
         let (lk, sp) = (link(), stack());
         match head {
             Link::Ends(_) if self.target == Target::Main => {

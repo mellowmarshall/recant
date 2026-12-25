@@ -17,8 +17,211 @@
 //!
 //! Procedures have no zero sets: their code never skips a move.
 
-use recant_mir::ir::{Instr, Label, Link, Proc, Value};
+use recant_mir::ids::IdMap;
+use recant_mir::ir::{Instr, Label, Link, Proc, Value, Values};
 use std::collections::{BTreeSet, HashMap, VecDeque};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Written {
+    None,
+    One(usize),
+    Two(usize, usize),
+    All,
+}
+
+impl Written {
+    #[inline]
+    pub(crate) fn contains(self, x: usize) -> bool {
+        match self {
+            Written::None | Written::All => false,
+            Written::One(a) => a == x,
+            Written::Two(a, b) => a == x || b == x,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn may_write(self, x: usize) -> bool {
+        matches!(self, Written::All) || self.contains(x)
+    }
+
+    #[inline]
+    pub(crate) fn for_each(self, mut f: impl FnMut(usize)) {
+        match self {
+            Written::None | Written::All => {}
+            Written::One(a) => f(a),
+            Written::Two(a, b) => {
+                f(a);
+                f(b);
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct SlotIndex {
+    slots: Vec<Value>,
+    runs: Vec<(u32, usize, usize)>,
+    overlay: IdMap<Value, usize>,
+    use_runs: bool,
+    has_dups: bool,
+}
+
+impl SlotIndex {
+    pub(crate) fn reset(&mut self, vs: &Values) {
+        self.slots.clear();
+        self.slots.extend(vs);
+        self.overlay.clear();
+        self.runs.clear();
+        self.has_dups = false;
+        let mut start = 0;
+        let mut ok = true;
+        for (first, len) in vs.spans() {
+            if len == 0 {
+                continue;
+            }
+            let lo = u64::from(first.0);
+            let hi = lo + len as u64;
+            if self.runs.len() >= 8 || hi > u64::from(u32::MAX) + 1 {
+                ok = false;
+                break;
+            }
+            if self.runs.iter().any(|&(f, l, _)| {
+                let a = u64::from(f);
+                let b = a + l as u64;
+                lo < b && a < hi
+            }) {
+                ok = false;
+                break;
+            }
+            self.runs.push((first.0, len, start));
+            start += len;
+        }
+        self.use_runs = ok;
+        if !ok {
+            self.runs.clear();
+            self.overlay.reserve(self.slots.len());
+            for (i, &v) in self.slots.iter().enumerate() {
+                if self.overlay.insert(v, i).is_some() {
+                    self.has_dups = true;
+                    self.overlay.clear();
+                    break;
+                }
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn set(&mut self, idx: usize, dst: Value) {
+        if self.has_dups {
+            self.slots[idx] = dst;
+            return;
+        }
+        let old = self.slots[idx];
+        if old == dst {
+            return;
+        }
+        if self.position(dst).is_some() {
+            self.has_dups = true;
+            self.slots[idx] = dst;
+            return;
+        }
+        self.slots[idx] = dst;
+        if self.overlay.get(&old) == Some(&idx) {
+            self.overlay.remove(&old);
+        }
+        self.overlay.insert(dst, idx);
+    }
+
+    #[inline]
+    pub(crate) fn at(&self, idx: usize) -> Value {
+        self.slots[idx]
+    }
+
+    #[inline]
+    pub(crate) fn as_slice(&self) -> &[Value] {
+        &self.slots
+    }
+
+    #[inline]
+    pub(crate) fn position(&self, v: Value) -> Option<usize> {
+        if self.has_dups {
+            return self.slots.iter().position(|w| *w == v);
+        }
+        if let Some(&idx) = self.overlay.get(&v)
+            && self.slots.get(idx) == Some(&v)
+        {
+            return Some(idx);
+        }
+        if self.use_runs {
+            return self.runs.iter().find_map(|&(first, len, start)| {
+                if v.0 < first {
+                    return None;
+                }
+                let off = (v.0 - first) as usize;
+                if off < len {
+                    let idx = start + off;
+                    (self.slots.get(idx) == Some(&v)).then_some(idx)
+                } else {
+                    None
+                }
+            });
+        }
+        None
+    }
+
+    #[inline]
+    pub(crate) fn reg(&self, v: Value) -> usize {
+        self.position(v).unwrap_or(0)
+    }
+
+    pub(crate) fn written(&self, i: &Instr) -> Written {
+        match i {
+            Instr::Update { src, .. } | Instr::Mem { src, .. } | Instr::Flag { src, .. } => {
+                match self.position(*src) {
+                    Some(a) => Written::One(a),
+                    None => Written::None,
+                }
+            }
+            Instr::Swap { src, .. } => match (self.position(src.0), self.position(src.1)) {
+                (Some(a), Some(b)) => Written::Two(a, b),
+                (Some(a), None) | (None, Some(a)) => Written::One(a),
+                (None, None) => Written::None,
+            },
+            Instr::Call { .. } => Written::All,
+        }
+    }
+
+    pub(crate) fn step(&mut self, i: &Instr) {
+        let _ = self.step_written(i);
+    }
+
+    pub(crate) fn step_written(&mut self, i: &Instr) -> Written {
+        match i {
+            Instr::Update { dst, src, .. }
+            | Instr::Mem { dst, src, .. }
+            | Instr::Flag { dst, src, .. } => match self.position(*src) {
+                Some(k) => {
+                    self.set(k, *dst);
+                    Written::One(k)
+                }
+                None => Written::None,
+            },
+            Instr::Swap { dst, src } => match (self.position(src.0), self.position(src.1)) {
+                (Some(a), Some(b)) => {
+                    self.set(a, dst.0);
+                    self.set(b, dst.1);
+                    Written::Two(a, b)
+                }
+                (Some(a), None) | (None, Some(a)) => Written::One(a),
+                (None, None) => Written::None,
+            },
+            Instr::Call { results, .. } => {
+                self.reset(results);
+                Written::All
+            }
+        }
+    }
+}
 
 /// The sorted positions `< vars` whose contract mask is a full word.
 pub fn normalize(zero: &[u32], vars: usize) -> Vec<usize> {
@@ -75,19 +278,65 @@ pub fn step_slots(i: &Instr, slots: &mut Vec<Value>) {
     }
 }
 
+#[derive(Clone)]
+enum BlockKill {
+    Pending,
+    All,
+    Slots(Vec<usize>),
+}
+
 /// The zero set at a block's end, from `zero_in` at its start.
 pub fn post_block(p: &Proc, k: usize, zero_in: &[usize]) -> Vec<usize> {
-    let b = &p.blocks[k];
-    let mut zero: BTreeSet<usize> = zero_in.iter().copied().collect();
-    let mut slots = b.head.values().to_vec();
-    for i in &b.body {
-        match written(i, &slots) {
-            Some(w) => w.iter().for_each(|x| _ = zero.remove(x)),
-            None => zero.clear(),
-        }
-        step_slots(i, &mut slots);
+    if zero_in.is_empty() {
+        return Vec::new();
     }
-    zero.into_iter().collect()
+    let mut slots = SlotIndex::default();
+    let kill = block_kill(p, k, &mut slots);
+    let out = post_with_kill(zero_in, &kill);
+    out.into_iter().collect()
+}
+
+fn block_kill(p: &Proc, k: usize, slots: &mut SlotIndex) -> BlockKill {
+    let b = &p.blocks[k];
+    if b.body.iter().any(|i| matches!(i, Instr::Call { .. })) {
+        return BlockKill::All;
+    }
+    slots.reset(b.head.values());
+    let mut out = Vec::new();
+    for i in &b.body {
+        slots.step_written(i).for_each(|x| out.push(x));
+    }
+    out.sort_unstable();
+    out.dedup();
+    BlockKill::Slots(out)
+}
+
+fn post_with_kill(zero_in: &[usize], kill: &BlockKill) -> BTreeSet<usize> {
+    let kill = match kill {
+        BlockKill::Pending | BlockKill::All => return BTreeSet::new(),
+        BlockKill::Slots(kill) => kill,
+    };
+    let mut zero: BTreeSet<usize> = zero_in.iter().copied().collect();
+    for x in kill {
+        zero.remove(x);
+    }
+    zero
+}
+
+fn post_cached(
+    p: &Proc,
+    k: usize,
+    zero_in: &[usize],
+    kills: &mut [BlockKill],
+    slots: &mut SlotIndex,
+) -> BTreeSet<usize> {
+    if zero_in.is_empty() {
+        return BTreeSet::new();
+    }
+    if matches!(kills[k], BlockKill::Pending) {
+        kills[k] = block_kill(p, k, slots);
+    }
+    post_with_kill(zero_in, &kills[k])
 }
 
 /// The `begin` block of `p` (its head is `begin`).
@@ -135,8 +384,10 @@ pub fn must_zero(p: &Proc, zero: &[usize]) -> Vec<Vec<usize>> {
     // `None`: not reached yet (the top of the lattice)
     let mut zin: Vec<Option<Vec<usize>>> = vec![None; n];
     let mut zout: Vec<Option<BTreeSet<usize>>> = vec![None; n];
+    let mut kills = vec![BlockKill::Pending; n];
+    let mut slots = SlotIndex::default();
     zin[b0] = Some(zero.to_vec());
-    zout[b0] = Some(post_block(p, b0, zero).into_iter().collect());
+    zout[b0] = Some(post_cached(p, b0, zero, &mut kills, &mut slots));
     let mut todo = VecDeque::new();
     let mut queued = vec![false; n];
     for &s in &succs[b0] {
@@ -159,7 +410,7 @@ pub fn must_zero(p: &Proc, zero: &[usize]) -> Vec<Vec<usize>> {
         if let Some(ref zs) = new
             && new != zin[k]
         {
-            zout[k] = Some(post_block(p, k, zs).into_iter().collect());
+            zout[k] = Some(post_cached(p, k, zs, &mut kills, &mut slots));
             zin[k] = new;
             for &s in &succs[k] {
                 if s != b0 && !queued[s] {
@@ -171,3 +422,7 @@ pub fn must_zero(p: &Proc, zero: &[usize]) -> Vec<Vec<usize>> {
     }
     zin.into_iter().map(Option::unwrap_or_default).collect()
 }
+
+#[cfg(test)]
+#[path = "zeros_tests.rs"]
+mod tests;

@@ -1,6 +1,6 @@
 use super::assertion::{Edge, dead, labelled};
 use super::{Fact, indexed};
-use crate::zeros::{step_slots, written};
+use crate::zeros::SlotIndex;
 use recant_mir::ir::{BinOp, Expr, Instr, Link, Proc, Region, UpdateOp};
 use std::collections::{BTreeSet, VecDeque};
 
@@ -31,11 +31,11 @@ fn refine(r: Interval, link: &Link, arm: usize, x: usize) -> Option<Interval> {
     }
 }
 
-fn post(p: &Proc, k: usize, x: usize, mut r: Interval) -> Interval {
+fn post(p: &Proc, k: usize, x: usize, mut r: Interval, slots: &mut SlotIndex) -> Interval {
     let b = &p.blocks[k];
-    let mut slots = b.head.values().to_vec();
+    slots.reset(b.head.values());
     for i in &b.body {
-        if written(i, &slots).is_none_or(|w| w.contains(&x)) {
+        if slots.step_written(i).may_write(x) {
             r = match i {
                 Instr::Update {
                     op,
@@ -50,9 +50,8 @@ fn post(p: &Proc, k: usize, x: usize, mut r: Interval) -> Interval {
                 _ => FULL,
             };
         }
-        step_slots(i, &mut slots);
     }
-    if slots[x] == b.tail.values().at(x) {
+    if slots.at(x) == b.tail.values().at(x) {
         r
     } else {
         FULL
@@ -75,8 +74,9 @@ fn intervals(p: &Proc, es: &[Edge], x: usize, cuts: &BTreeSet<u32>) -> Vec<Optio
             todo.push_back(k);
         }
     }
+    let mut slots = SlotIndex::default();
     while let Some(k) = todo.pop_front() {
-        let end = post(p, k, x, heads[k].unwrap());
+        let end = post(p, k, x, heads[k].unwrap(), &mut slots);
         for &ei in &succs[k] {
             let (_, t, s, h) = es[ei];
             let r = refine(end, &p.blocks[k].tail, t, x)
@@ -102,6 +102,7 @@ fn intervals(p: &Proc, es: &[Edge], x: usize, cuts: &BTreeSet<u32>) -> Vec<Optio
 
 pub(super) fn extend(
     p: &Proc,
+    es: &[Edge],
     msize: u32,
     facts: &mut [Vec<Fact>],
     listed: &mut Vec<(usize, usize)>,
@@ -114,24 +115,26 @@ pub(super) fn extend(
             counters.insert(x);
         }
     }
+    let mut slots = SlotIndex::default();
+    let mut inverse: Option<(Proc, Vec<Edge>)> = None;
     for x in counters {
         let mut sites = Vec::new();
         for (k, b) in p.blocks.iter().enumerate() {
-            let mut slots = b.head.values().to_vec();
+            slots.reset(b.head.values());
             let mut changes = false;
+            let start = sites.len();
             for (j, i) in b.body.iter().enumerate() {
                 if let Instr::Mem { addr, .. } = i
                     && let Some((v, base)) = indexed(addr)
-                    && slots[x] == v
+                    && slots.at(x) == v
                     && !listed.contains(&(k, j))
                 {
                     sites.push((k, j, base));
                 }
-                changes |= written(i, &slots).is_none_or(|w| w.contains(&x));
-                step_slots(i, &mut slots);
+                changes |= slots.step_written(i).may_write(x);
             }
-            if changes || slots[x] != b.tail.values().at(x) {
-                sites.retain(|(b, _, _)| *b != k);
+            if changes || slots.at(x) != b.tail.values().at(x) {
+                sites.truncate(start);
             }
         }
         if sites.is_empty() {
@@ -146,9 +149,13 @@ pub(super) fn extend(
             .flat_map(|(_, n)| [n.saturating_sub(1), n, n.saturating_add(1)])
             .chain([0, u32::MAX])
             .collect();
-        let forward = intervals(p, &labelled(p), x, &cuts);
-        let inverse = recant_mir::invert::proc(p);
-        let back = intervals(&inverse, &labelled(&inverse), x, &cuts);
+        let forward = intervals(p, es, x, &cuts);
+        let (inv, inv_es) = inverse.get_or_insert_with(|| {
+            let inv = recant_mir::invert::proc(p);
+            let inv_es = labelled(&inv);
+            (inv, inv_es)
+        });
+        let back = intervals(inv, inv_es, x, &cuts);
         let old = listed.len();
         for (k, j, base) in sites {
             let fits = |(_, hi): Interval| u64::from(base) + u64::from(hi) < u64::from(msize);

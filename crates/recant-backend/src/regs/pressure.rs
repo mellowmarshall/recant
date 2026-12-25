@@ -92,10 +92,10 @@ fn peak(sel: impl Fn(&mut Sel)) -> Temps {
     let reg = |v: Value| V::Var(v.0 as usize);
     let mut s = Sel::new(&reg, Mode::Keep);
     sel(&mut s);
-    let used_with_temp = s.used_with_temp;
+    let with_temp_calls = s.with_temp_calls;
     let kept = s.finish().unwrap_or_default();
     let keep = peak_of(&kept);
-    if !used_with_temp || keep <= 1 {
+    if with_temp_calls == 0 || keep <= 1 {
         return Temps {
             keep,
             uncompute: keep,

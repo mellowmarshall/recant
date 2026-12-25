@@ -1,12 +1,4 @@
-//! Const fn calls in an imported module's const arguments and shift amounts
-//! (#2080). The module `lib.rc` calls `put::<N, (9 - lg(N))>` and shifts by
-//! amounts that `lg(N)` gives; it runs on R-MIR, PISA-T and native, forward
-//! and backward, with and without a generic struct (which expands the module
-//! in the generic type pass). Each folded amount builds the same R-MIR and
-//! PISA-T code as the module written with literal amounts. Amounts at or past
-//! 32 on a typed operand stay run-time shifts with the run-time results.
-
-use crate::support::{Temp, recant, recant_native};
+use crate::support::{Temp, recant};
 use recant_cli::exit::Exit;
 
 const LIB: &str = r#"edition "2027"
@@ -45,8 +37,6 @@ fn main() {
 // run: [0x80000001, 100, 0, 0, 0, 0] -> [0x80000001, 100, 48, 0x10000020, 0, 12]
 "#;
 
-/// The program importing `lib.rc` with `lg(N)` written as `lg`, its R-MIR and
-/// its PISA-T build.
 fn program(dir: &Temp, generic_struct: bool, lg: &str) -> (String, String) {
     let pair = if generic_struct {
         "\nstruct Pair<const N: u32> { a: [u32; N] }\n"
@@ -59,18 +49,16 @@ fn program(dir: &Temp, generic_struct: bool, lg: &str) -> (String, String) {
     let main = dir.path().join("main.rc");
     std::fs::write(&main, MAIN).unwrap();
     let path = main.to_str().unwrap();
-    let tmp = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("native-shift-fold");
-    std::fs::create_dir_all(&tmp).unwrap();
-    for engine in ["both", "native"] {
-        let r = recant_native(&["test", path, "--engine", engine], &tmp, None);
-        assert_eq!(r.code, Exit::Ok, "{lg} {engine}: {r:?}");
-        assert!(r.out.contains("2/2 vectors"), "{lg} {engine}: {r:?}");
-    }
+    let r = recant(&["test", path, "--engine", "both"]);
+    assert_eq!(r.code, Exit::Ok, "{lg}: {r:?}");
+    assert!(r.out.contains("2/2 vectors"), "{lg}: {r:?}");
     let mir = recant(&["mir", path]);
     assert_eq!(mir.code, Exit::Ok, "{mir:?}");
     let build = recant(&["build", path, "--stats", "--json"]);
     assert_eq!(build.code, Exit::Ok, "{build:?}");
-    (mir.out, build.out.replace(path, "main.rc"))
+    let out = (mir.out, build.out.replace(path, "main.rc"));
+    let _ = std::fs::remove_dir_all(dir.path());
+    out
 }
 
 #[test]

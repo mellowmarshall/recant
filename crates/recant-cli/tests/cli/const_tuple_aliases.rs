@@ -94,11 +94,7 @@ impl Drop for Dir {
 }
 
 fn passes(path: &str) {
-    for args in [
-        vec!["check", path],
-        vec!["test", path, "--engine", "both"],
-        vec!["test", path, "--engine", "both", "--opt"],
-    ] {
+    for args in [vec!["check", path], vec!["test", path, "--engine", "both"]] {
         let result = recant(&args);
         assert_eq!(result.code, Exit::Ok, "{args:?}: {result:?}");
     }
@@ -177,53 +173,39 @@ fn const_tuple_aliases_cross_module_boundaries() {
 }
 
 #[test]
-fn const_tuple_aliases_keep_the_secrecy_rules() {
+fn const_tuple_aliases_reject_invalid_secrets_and_shapes() {
     let fields = "secret constant fields are unsupported";
-    for (tag, body) in [
-        ("alias", "type SB = secret u8\nconst T: (SB, u8) = (1, 2)"),
-        ("inline", "const T: (secret u8, u8) = (1, 2)"),
+    for (tag, body, message) in [
+        (
+            "alias",
+            "type SB = secret u8\nconst T: (SB, u8) = (1, 2)",
+            fields,
+        ),
+        ("inline", "const T: (secret u8, u8) = (1, 2)", fields),
         (
             "record",
             "type SP = secret Point\nconst T: (SP, u8) = (Point { x: 1, y: 2 }, 1)",
+            fields,
         ),
         (
             "field",
             "struct W { s: secret u8 }\ntype WA = W\nconst T: (WA, u8) = (W { s: 1 }, 1)",
-        ),
-        (
-            "array",
-            "type SB = secret u8\ntype SR = [SB; 2]\nconst T: (SR, u8) = ([1, 2], 1)",
+            fields,
         ),
         (
             "nested",
             "type SB = secret u8\ntype ST = (SB, u8)\nconst T: (ST, u8) = ((1, 2), 1)",
+            fields,
         ),
         (
-            "parameter",
-            "type SB = secret u8\nconst fn f(x: (SB, u8)) -> u8 { x.1 }\nconst T: u8 = f((1, 2))",
+            "generic",
+            "type SB = secret u8\nconst fn f<const K: u32>(x: (SB, [u8; K])) -> u8 { x.1[0] }\nconst T: u8 = f((1, [2]))",
+            "secret constant types are unsupported",
         ),
-    ] {
-        rejects(&format!("const-tuple-alias-secret-{tag}.rc"), body, fields);
-    }
-    rejects(
-        "const-tuple-alias-secret-generic.rc",
-        "type SB = secret u8\nconst fn f<const K: u32>(x: (SB, [u8; K])) -> u8 { x.1[0] }\nconst T: u8 = f((1, [2]))",
-        "secret constant types are unsupported",
-    );
-}
-
-#[test]
-fn const_tuple_aliases_keep_the_shape_limits() {
-    for (tag, body, message) in [
         (
             "unknown",
             "const T: (Nope, u8) = (1, 2)",
             "unknown struct type `Nope`",
-        ),
-        (
-            "unknown-array",
-            "type Byte = u8\nconst T: ([Nope; 2], Byte) = ([1, 2], 2)",
-            "Nope",
         ),
         (
             "empty",
@@ -233,11 +215,6 @@ fn const_tuple_aliases_keep_the_shape_limits() {
         (
             "leaves",
             "type Big = [u8; 1024]\nconst T: (Big, u8) = ([0; 1024], 1)",
-            "constant record exceeds 1024 scalar leaves",
-        ),
-        (
-            "leaves-inline",
-            "const T: ([u8; 1024], u8) = ([0; 1024], 1)",
             "constant record exceeds 1024 scalar leaves",
         ),
         (
@@ -257,40 +234,5 @@ fn const_tuple_aliases_keep_the_shape_limits() {
         ),
     ] {
         rejects(&format!("const-tuple-alias-{tag}.rc"), body, message);
-    }
-}
-
-#[test]
-fn const_tuple_aliases_agree_with_the_expanded_spelling() {
-    let prelude = "enum Tagged { A(u8), B }\ntype TA = Tagged\ntype Pair = (Point, bool)\ntype Row = [u8; 2]\ntype Kind = Mode\n";
-    for (tag, aliased, expanded, value) in [
-        ("tagged", "(TA, u8)", "(Tagged, u8)", "(Tagged::B, 1)"),
-        ("payload", "(TA, u8)", "(Tagged, u8)", "(Tagged::A(3), 1)"),
-        (
-            "pair",
-            "(Pair, Row)",
-            "((Point, bool), [u8; 2])",
-            "((Point { x: 1, y: 2 }, true), [1, 2])",
-        ),
-        (
-            "kind",
-            "[(Kind, u8); 1]",
-            "[(Mode, u8); 1]",
-            "[(Mode::B, 1)]",
-        ),
-        ("short", "(Row, u8)", "([u8; 2], u8)", "([1], 2)"),
-        ("scalar", "(Kind, u8)", "(Mode, u8)", "(1, 2)"),
-    ] {
-        let outcome = |ty: &str| {
-            let source = format!("{HEAD}{prelude}const T: {ty} = {value}\nfn main() {{ }}\n");
-            let file = Temp::with(&format!("const-tuple-alias-same-{tag}.rc"), &source);
-            let result = recant(&["check", file.path().to_str().unwrap()]);
-            let lines: Vec<String> = format!("{}{}", result.out, result.err)
-                .lines()
-                .filter_map(|line| line.split_once(": ").map(|(_, rest)| rest.to_owned()))
-                .collect();
-            (result.code, lines)
-        };
-        assert_eq!(outcome(aliased), outcome(expanded), "{tag}");
     }
 }

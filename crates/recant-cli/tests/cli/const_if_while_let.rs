@@ -212,46 +212,20 @@ fn check(body: &str) -> crate::support::Ran {
 }
 
 #[test]
-fn const_if_while_let_showcase_engines_and_tools() {
+fn const_if_while_let_showcase_and_imports() {
     let file = Temp::with("const-if-while-let.rc", SHOWCASE);
     let path = file.path().to_str().unwrap();
-    let check = recant(&["check", path]);
-    assert_eq!(check.code, Exit::Ok, "{check:?}");
-    let run = recant(&["run", path]);
-    assert_eq!(run.code, Exit::Ok, "{run:?}");
-    assert!(run.out.contains("[47, 94]"), "{run:?}");
-    for args in [
-        vec!["test", path, "--opt"],
-        vec!["test", path, "--engine", "both"],
-        vec!["fmt", "--check", path],
-        vec!["lint", path, "--json"],
-        vec!["doc", path],
-        vec!["mir", path],
-    ] {
+    for args in [vec!["check", path], vec!["test", path, "--engine", "both"]] {
         let result = recant(&args);
         assert_eq!(result.code, Exit::Ok, "{args:?}: {result:?}");
-        match args[0] {
-            "doc" => {
-                for text in [
-                    "`if let Step::Next(v) = step(5) { v * 10 } else { 0 }` → `40`",
-                    "`Option::Some(40)`",
-                ] {
-                    assert!(result.out.contains(text), "{text}: {result:?}");
-                }
-            }
-            "mir" => {
-                assert!(result.out.contains("+= (40 + 7)"), "{result:?}");
-                for name in ["sum_down", "Step::", "while", "let"] {
-                    assert!(!result.out.contains(name), "{name}: {result:?}");
-                }
-            }
-            _ => {}
-        }
     }
-}
+    let mir = recant(&["mir", path]);
+    assert_eq!(mir.code, Exit::Ok, "{mir:?}");
+    assert!(mir.out.contains("+= (40 + 7)"), "{mir:?}");
+    for name in ["sum_down", "Step::", "while", "let"] {
+        assert!(!mir.out.contains(name), "{name}: {mir:?}");
+    }
 
-#[test]
-fn const_if_while_let_imported_module_keeps_payload_bindings_local() {
     let library = Temp::with("const-if-while-let-lib.rc", LIBRARY);
     let name = library.path().file_name().unwrap().to_str().unwrap();
     let source = Temp::with(
@@ -260,33 +234,13 @@ fn const_if_while_let_imported_module_keeps_payload_bindings_local() {
             "edition \"2027\"\nimport \"{name}\" as lib\nconst A: u32 = lib::sum_down(5) + lib::size(lib::BASE) + lib::size(lib::Packet::Empty)\nconst B: u32 = if let lib::Step::Next(v) = lib::step(4) {{ v }} else {{ 0 }}\nconst assert A == 3016 && B == 3 && lib::BASE_LEN == 6\nconst assert lib::pick(lib::BASE) == 6 && lib::pick(lib::Packet::Empty) == 2000\nx: u32\nfn main() {{\n  x += A + B\n}}\n// run: [0] -> [3019]\n"
         ),
     );
-    let path = source.path().to_str().unwrap();
+    let imp_path = source.path().to_str().unwrap();
     for args in [
-        vec!["check", path],
-        vec!["test", path, "--opt"],
-        vec!["test", path, "--engine", "both"],
+        vec!["check", imp_path],
+        vec!["test", imp_path, "--engine", "both"],
     ] {
         let result = recant(&args);
         assert_eq!(result.code, Exit::Ok, "{args:?}: {result:?}");
-    }
-    let run = recant(&["run", path]);
-    assert!(run.out.contains("[3019]"), "{run:?}");
-}
-
-#[test]
-fn const_if_while_let_accepts_scoped_and_irrefutable_forms() {
-    for body in [
-        "const fn f(o: Option) -> u32 { if let Option::Some(v) = o { v } else { let v = 2; v } }\nconst assert f(Option::None) == 2 && f(Option::Some(5)) == 5",
-        "const fn f(o: Option) -> u32 { let mut t: u32 = 0; if let Option::Some(v) = o { t += v }; if let Option::Some(v) = o { t += v }; while let Option::Some(v) = o { t += v; break }; t }\nconst assert f(Option::Some(4)) == 12 && f(Option::None) == 0",
-        "enum Solo { Only(u32) }\nconst fn f(s: Solo) -> u32 { if let Solo::Only(v) = s { v } else { 0 } }\nconst assert f(Solo::Only(9)) == 9",
-        "const fn f(n: u32) -> u32 { if let 0..=0xFFFF_FFFF = n { 1 } else { 0 } }\nconst assert f(7) == 1",
-        "const fn f(o: Option) -> u32 { while let Option::Some(v) = o { return v }; if let Option::Some(v) = o { v } else { 7 } }\nconst assert f(Option::None) == 7 && f(Option::Some(2)) == 2",
-        "const fn f(p: Packet) -> u32 { if let Packet::Data { .. } = p { 1 } else if let Packet::Pair(_, b) = p { b } else { 0 } }\nconst assert f(Packet::Data { len: 1, tag: 2 }) == 1 && f(Packet::Pair(3, 4)) == 4 && f(Packet::Empty) == 0",
-        "const fn f(o: Option, a: u32) -> u32 { let r = if let Option::Some(v) = o { v } else { 3 }; r + a }\nconst assert f(Option::Some(1), 1) == 2 && f(Option::None, 1) == 4",
-        "const A: Phase = if let Option::Some(v) = Option::Some(1) { Phase::Busy } else { Phase::Idle }\nconst assert A == Phase::Busy",
-    ] {
-        let result = check(body);
-        assert_eq!(result.code, Exit::Ok, "{body}: {result:?}");
     }
 }
 

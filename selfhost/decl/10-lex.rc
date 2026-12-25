@@ -1,5 +1,5 @@
 const SRC_MAX = 1048576
-const TOK_MAX = 262144
+const TOK_MAX = 524288
 const K_WORD = 1
 const K_NUMBER = 2
 const K_SYMBOL = 3

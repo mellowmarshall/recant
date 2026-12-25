@@ -2,6 +2,7 @@ const T_ENUM = 69
 const D_EDEF = 39
 const S_EMATCH = 25
 const M_EMARM = 12
+const M_LARR = 13
 const PH_E_IN = 2
 const PH_E_OUT = 3
 const EM_MAX_VAR = 256

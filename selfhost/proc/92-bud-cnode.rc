@@ -172,7 +172,9 @@ procedure bxelem
   burn bxy3;
   burn bxy2;
   burn bxy1;
-  bxdy ^= !bxy8;
+  bxy1 ^= nrz[bxe2];
+  bxdy ^= !bxy8 && bxy1 == 0;
+  burn bxy1;
   burn bxy8;
   if bxy9 then
     burn bxok

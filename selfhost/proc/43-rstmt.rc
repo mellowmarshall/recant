@@ -1,5 +1,11 @@
 procedure rlocal
   if rph == 0 then
+    rd_a ^= nlar[rnode];
+    if rd_a then
+      rt ^= nt[rnode];
+      call refuse_at
+    fi rd_a;
+    burn rd_a;
     rwe ^= rnode;
     rwq ^= 2;
     call rpush;
@@ -46,6 +52,9 @@ procedure rlocal
   fi rph == 2
 
 procedure rsimple
+  if rk == S_SKIP then
+    call ad_shadow
+  fi rk == S_SKIP;
   if rk == S_CALL || rk == S_UNCALL then
     if rph == 1 then
       call s_chk_slice;
@@ -248,6 +257,9 @@ procedure resolve
   call rasserts;
   odef ^= 1;
   call ofncheck;
+  if modern then
+    call rd_procs
+  fi modern;
   call r2check;
   if hp6 != 0 then
     rfo ^= hp6;

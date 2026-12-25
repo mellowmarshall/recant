@@ -107,6 +107,21 @@ procedure mclose
   if mkd == M_LOCAL then
     call mdeloc
   fi mkd == M_LOCAL;
+  if mkd == M_LARR then
+    mz ^= T_DELOCAL;
+    call mwant;
+    burn mz;
+    call mcopy;
+    call mname;
+    mlo ^= 3 * (mk == T_EQ);
+    if mlo then
+      mlx <=> mkx;
+      call mlback;
+      mlx <=> mkx
+    fi mlo;
+    burn mlo;
+    mst ^= 1
+  fi mkd == M_LARR;
   if mkd == M_SETUP then
     call msetup
   fi mkd == M_SETUP;

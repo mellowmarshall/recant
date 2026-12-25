@@ -214,6 +214,7 @@ procedure pproc1
   call kismain;
   sn <=> prn;
   if jgdm || kmdm then
+    call r2drop;
     burn sn
   else
     call gappend

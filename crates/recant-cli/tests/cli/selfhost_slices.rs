@@ -142,7 +142,7 @@ fn stage1_refuses_edition_2027_slice_swaps_and_self_updates_where_check_does() {
 #[test]
 fn stage1_refuses_valid_slice_forms_it_does_not_build() {
     for case in [
-        "edition \"2027\"\n\na: u32\ng: [u32; 4]\nh: [u32; 4]\n\nfn main() {\n  g[0] ^= @h[a & 1]\n}\n".to_string(),
+        "edition \"2027\"\n\nlo: u32\ng: [u32; 4]\nh: [u32; 4]\n\nfn f(s: &mut [u32]) {\n  @s[0] ^= h[1]\n}\n\nfn main() {\n  cant f(&mut g[0..lo])\n}\n".to_string(),
         format!("{PAIR}procedure main\n  with let t = a do\n    call f(@g[0..1], h)\n  end\n"),
         "n a\narray g[4]\nprocedure f(array x[])\n  with let t = a do\n    @x[0] += t\n  end\nprocedure main\n  call f(g)\n".to_string(),
     ] {

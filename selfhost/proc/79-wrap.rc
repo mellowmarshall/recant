@@ -41,8 +41,10 @@ procedure twrap
   twsh ^= ck3 == N_BIN && cop >= 55 && cop <= 57;
   twhi ^= ck3 == N_BIN && ((cop >= 40 && cop <= T_CMP_LAST) || cop >= 61);
   twc ^= twna * (ta - TY0) + (!twna && twnb) * (tb - TY0);
-  twka ^= (twsh && cop >= 56 && twna && twa) * (ta - TY0) + (twhi && twa) * twc;
-  twkb ^= (twsh && twnb && twb) * (tb - TY0) + (twhi && twb) * twc;
+  twka ^= (twsh && cop >= 56 && twna && twa) * (ta - TY0) + (twhi && twa) * twc + tfa;
+  twkb ^= (twsh && twnb && twb) * (tb - TY0) + (twhi && twb) * twc + tfb;
+  burn tfa;
+  burn tfb;
   if ck3 == N_UN || ck3 == N_BIN then
     twx ^= na[cn];
     twf ^= twka;

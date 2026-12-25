@@ -139,6 +139,42 @@ procedure mpath
   until mk != T_DOT;
   burn mpn
 
+procedure mxfield
+  if mbad == 0 && mo != 0 && mrx_z == 0 then
+    mrx_c ^= moc[mo - 1];
+    mrx_q ^= mrx_c == T_RB;
+    burn mrx_c
+  fi mbad == 0 && mo != 0 && mrx_z == 0;
+  if mrx_q then
+    mra_m ^= mo;
+    mra_s ^= mo;
+    from mrx_w == 0 do
+      skip
+    loop
+      mrx_w += 1;
+      mra_s -= 1;
+      mrx_c ^= moc[mra_s];
+      mrx_d += mrx_c == T_RB;
+      mrx_d -= mrx_c == T_LB;
+      burn mrx_c
+    until mrx_w != 0 && (mrx_d == 0 || mra_s == 0);
+    burn mrx_w;
+    mrx_w ^= moc[(mra_s != 0) * (mra_s - 1)];
+    mrx_c ^= mrx_d != 0 || mra_s == 0 || mrx_w != C_NAME;
+    burn mrx_w;
+    burn mrx_d;
+    call mpath;
+    if mrx_c == 0 && mbad == 0 && mo > mra_m then
+      call mra_swap
+    fi mrx_c == 0 && mbad == 0 && mo > mra_m;
+    burn mrx_c;
+    burn mra_m;
+    burn mra_s
+  else
+    call mpath
+  fi mrx_q;
+  burn mrx_q
+
 procedure mxopnd
   mxa ^= (mk == T_LP || mk == T_LB) + 2 * (mk == T_NOT || mk == T_TILDE || mk == T_MINUS || mk == T_OLD || mk == T_DECLASS) + 3 * (mk == C_NAME || mk == T_M) + 4 * (mk == C_NUM || mk == C_BSTR);
   if mxa == 0 then
@@ -191,7 +227,7 @@ procedure mxoper
     burn mxb
   fi mxa == 4;
   if mxa == 5 then
-    call mpath
+    call mxfield
   fi mxa == 5;
   if mxa == 6 then
     call mcopy;

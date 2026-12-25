@@ -1,0 +1,337 @@
+procedure rd_room
+  lim ^= rd_nt + 3 >= TOK_MAX || nid + 1 >= ID_MAX;
+  if lim then
+    rt ^= rd_src;
+    call refuse_at
+  fi lim;
+  burn lim
+
+procedure rd_tok
+  call rd_room;
+  rd_a ^= ts[rd_src];
+  ts[rd_nt] ^= rd_a;
+  burn rd_a;
+  rd_a ^= tl[rd_src];
+  tl[rd_nt] ^= rd_a;
+  burn rd_a;
+  rd_a ^= tsx[rd_src];
+  tsx[rd_nt] ^= rd_a;
+  burn rd_a;
+  rd_a ^= tkey[rd_src];
+  tkey[rd_nt] ^= rd_a;
+  burn rd_a;
+  tc[rd_nt] ^= rd_tc;
+  rd_o ^= rd_nt;
+  rd_nt += 1
+
+procedure rd_fresh
+  rd_tc ^= C_NAME;
+  call rd_tok;
+  tid[rd_o] ^= nid;
+  nid += 1;
+  burn rd_tc
+
+procedure rd_names
+  rd_src ^= nt[rd_k];
+  call rd_fresh;
+  rd_n <=> rd_o;
+  rd_tc ^= T_XOR;
+  call rd_tok;
+  rd_x <=> rd_o;
+  burn rd_tc;
+  burn rd_src
+
+procedure rd_leaf
+  call new_node;
+  nk[sn] ^= rd_e;
+  nt[sn] ^= rd_n;
+  nfs[sn] ^= rd_n;
+  rd_o <=> sn
+
+procedure rd_let
+  rd_e ^= N_NUM;
+  call rd_leaf;
+  nrz[rd_o] ^= 1;
+  rd_z <=> rd_o;
+  burn rd_e;
+  call new_node;
+  nk[sn] ^= S_LET;
+  nt[sn] ^= rd_n;
+  nst[sn] ^= rd_n;
+  nc[sn] ^= rd_n;
+  nd[sn] ^= 1;
+  na[sn] ^= rd_z;
+  nrd[sn] ^= rd_k;
+  rd_l <=> sn;
+  burn rd_z
+
+procedure rd_load
+  rd_e ^= N_NAME;
+  call rd_leaf;
+  rd_y <=> rd_o;
+  burn rd_e;
+  call new_node;
+  nk[sn] ^= S_UPD;
+  nt[sn] ^= rd_x;
+  nst[sn] ^= rd_n;
+  na[sn] ^= rd_y;
+  nb[sn] ^= rd_k;
+  rd_u <=> sn;
+  burn rd_y
+
+procedure rd_swap
+  if rd_f == 0 then
+    na[rd_p] ^= rd_k;
+    na[rd_p] ^= rd_o
+  fi rd_f == 0;
+  if rd_f == 1 then
+    nb[rd_p] ^= rd_k;
+    nb[rd_p] ^= rd_o
+  fi rd_f == 1;
+  if rd_f == 2 then
+    nd[rd_p] ^= rd_k;
+    nd[rd_p] ^= rd_o
+  fi rd_f == 2;
+  if rd_f == 3 then
+    n2i[rd_p] ^= rd_k;
+    n2i[rd_p] ^= rd_o
+  fi rd_f == 3
+
+procedure rd_use
+  call new_node;
+  nk[sn] ^= N_NAME;
+  nt[sn] ^= rd_n;
+  rd_a ^= nfs[rd_k];
+  nfs[sn] ^= rd_a;
+  if rd_a == 0 then
+    rd_b ^= nt[rd_k];
+    nfs[rd_k] ^= rd_b;
+    burn rd_b
+  fi rd_a == 0;
+  burn rd_a;
+  rd_o <=> sn;
+  call rd_swap;
+  burn rd_o
+
+procedure rd_append
+  if rd_h == 0 then
+    rd_h ^= rd_ap
+  else
+    nx[rd_t] ^= rd_ap
+  fi rd_h == rd_ap;
+  burn rd_t;
+  rd_t <=> rd_ap
+
+procedure rd_hoist
+  burn rd_e;
+  call rd_names;
+  call rd_use;
+  call rd_let;
+  call rd_load;
+  rd_ap <=> rd_l;
+  call rd_append;
+  rd_ap <=> rd_u;
+  call rd_append;
+  burn rd_x;
+  burn rd_n
+
+procedure rd_push
+  lim ^= rd_sp + 1 >= STK_MAX;
+  if lim then
+    rt ^= ntok;
+    call refuse_at
+  fi lim;
+  burn lim;
+  rd_sn[rd_sp] ^= rd_pp;
+  rd_sf[rd_sp] ^= rd_pf;
+  rd_sp += 1;
+  burn rd_pp;
+  burn rd_pf
+
+procedure rd_isarr
+  rd_a ^= nt[rd_k];
+  rd_b ^= tc[rd_a];
+  rd_c ^= tid[rd_a];
+  rd_d ^= ikind[rd_c];
+  rd_r ^= rd_b == C_NAME && (rd_d == 0 || rd_d == K_ARRAY || rd_d == K_REC || rd_d == K_ARR2);
+  rd_two ^= rd_b == C_NAME && rd_d == K_ARR2;
+  burn rd_d;
+  rd_d ^= nflt[rd_k];
+  rd_sw ^= rd_two && rd_d != 0;
+  rd_two ^= rd_sw;
+  burn rd_sw;
+  burn rd_d;
+  burn rd_c;
+  burn rd_b;
+  burn rd_a
+
+procedure rd_table
+  rd_a ^= nt[rd_k];
+  rd_b ^= tid[rd_a];
+  burn rd_a;
+  rd_c ^= ikind[rd_b];
+  rd_d ^= ivh[rd_b];
+  burn rd_b;
+  rd_a ^= n2i[rd_k];
+  if rd_c == K_CARR && rd_d == 1 && rd_a == 0 then
+    krv ^= rd_k;
+    call krrun;
+    burn krv;
+    rd_tab += krt != 0 || kru != 0;
+    burn krt;
+    burn kru
+  fi rd_c == K_CARR && rd_d == 1 && rd_a == 0;
+  burn rd_a;
+  burn rd_d;
+  burn rd_c
+
+procedure rd_visit
+  rd_a ^= !(rd_e == N_NUM || rd_e == N_NAME || rd_e == N_UN || rd_e == N_BIN || rd_e == N_IDX || rd_e == N_CALL || rd_e == N_BSTR);
+  if rd_a then
+    rt ^= nt[rd_k];
+    call refuse_at
+  fi rd_a;
+  burn rd_a;
+  if rd_e == N_IDX then
+    call rd_isarr
+  fi rd_e == N_IDX;
+  if rd_r && rd_dry == 0 then
+    rd_pp ^= rd_p;
+    rd_pf ^= rd_f + 4;
+    call rd_push
+  fi rd_r && rd_dry == 0;
+  rd_cnt += rd_r && rd_dry != 0;
+  if rd_e == N_IDX && rd_r == 0 && rd_dry != 0 then
+    call rd_table
+  fi rd_e == N_IDX && rd_r == 0 && rd_dry != 0;
+  if rd_e == N_BIN then
+    rd_pp ^= rd_k;
+    rd_pf ^= 1;
+    call rd_push
+  fi rd_e == N_BIN;
+  rd_a ^= n2i[rd_k];
+  rd_b ^= rd_e == N_UN || rd_e == N_BIN || (rd_e == N_IDX && rd_a == 0 && rd_two == 0);
+  burn rd_a;
+  if rd_b then
+    rd_pp ^= rd_k;
+    call rd_push
+  fi rd_b;
+  burn rd_b;
+  burn rd_r;
+  if rd_two then
+    call rd_axes
+  fi rd_two;
+  burn rd_two
+
+procedure rd_child
+  if rd_f == 0 then
+    rd_k ^= na[rd_p]
+  fi rd_f == 0;
+  if rd_f == 1 then
+    rd_k ^= nb[rd_p]
+  fi rd_f == 1;
+  if rd_f == 2 then
+    rd_k ^= nd[rd_p]
+  fi rd_f == 2;
+  if rd_f == 3 then
+    rd_k ^= n2i[rd_p]
+  fi rd_f == 3
+
+procedure rd_expr
+  call rd_push;
+  call rd_run
+
+procedure rd_run
+  from rd_w == 0 do
+    skip
+  loop
+    rd_w += 1;
+    rd_sp -= 1;
+    rd_p ^= rd_sn[rd_sp];
+    rd_sn[rd_sp] ^= rd_p;
+    rd_q ^= rd_sf[rd_sp];
+    rd_sf[rd_sp] ^= rd_q;
+    rd_f ^= rd_q & 3;
+    call rd_child;
+    if rd_k != 0 then
+      if rd_q >= 8 then
+        call rd_axis
+      fi rd_q >= 8;
+      if rd_q >= 4 && rd_q < 8 then
+        call rd_hoist
+      fi rd_q >= 4 && rd_q < 8;
+      if rd_q < 4 then
+        rd_e ^= nk[rd_k];
+        call rd_visit;
+        burn rd_e
+      fi rd_q < 4
+    fi rd_k != 0;
+    burn rd_k;
+    burn rd_f;
+    burn rd_q;
+    burn rd_p
+  until rd_sp == 0;
+  burn rd_w
+
+procedure rd_type
+  rd_b ^= nt[rd_a];
+  rd_c ^= tid[rd_b];
+  rd_d ^= ikind[rd_c];
+  rd_e ^= nph[rd_a];
+  if rd_e != 0 || rd_d == K_REC then
+    vpn ^= rd_a;
+    call rpath;
+    burn vpn;
+    if vrc != 2 then
+      rtok ^= rd_b;
+      call rpat;
+      call refuse_at
+    fi vrc != 2;
+    rd_ty ^= vrt;
+    rd_se ^= vrsec != 0;
+    call rpdone
+  else
+    if rd_d != K_ARRAY && rd_d != K_ARR2 then
+      rt ^= rd_b;
+      call refuse_at
+    fi rd_d != K_ARRAY && rd_d != K_ARR2;
+    rd_ty ^= ity[rd_c];
+    rd_se ^= isec[rd_c]
+  fi rd_e != 0 || rd_d == K_REC;
+  burn rd_e;
+  burn rd_d;
+  burn rd_c;
+  burn rd_b;
+  burn tlt;
+  tlt ^= rd_ty;
+  ny[rnode] ^= rd_ty;
+  nsec[rnode] ^= rd_se;
+  burn rd_se;
+  burn rd_ty
+
+procedure rd_slice
+  rt ^= rtok;
+  rd_a ^= nt[rnode];
+  if rd_a > ntok then
+    rd_b ^= npt[rnode];
+    rd_c ^= nc[rd_b];
+    burn rd_b;
+    rd_d ^= nk[rd_c];
+    if rd_d == S_UPD then
+      rd_b ^= na[rd_c];
+      rd_e ^= nt[rd_b];
+      burn rd_b;
+      rd_b ^= tid[rtok];
+      rd_f ^= tid[rd_e];
+      if rd_b == rd_f then
+        burn rt;
+        rt ^= rd_e
+      fi rd_b == rd_f;
+      burn rd_f;
+      burn rd_b;
+      burn rd_e
+    fi rd_d == S_UPD;
+    burn rd_d;
+    burn rd_c
+  fi rd_a > ntok;
+  burn rd_a

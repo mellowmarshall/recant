@@ -404,9 +404,6 @@ fn stage1_matches_budget_and_refusal_parity_for_indexed_swaps() {
         "edition \"2027\"\nstruct P { x: u32 }\ncells: [P; 2]\nfn main() {\n  cells[0] <=> cells[1]\n}\n",
         "edition \"2027\"\na: [u32; 4]\nb: [u32; 4]\n#[budget(data <= 0, memory <= 3, control <= 23)]\nfn main() {\n  a[0] <=> a[1]\n}\n",
         "edition \"2027\"\na: [u32; 4]\nb: [u32; 4]\n#[budget(data <= 0, memory <= 3, control <= 21)]\nfn main() {\n  a[0] <=> b[1]\n}\n",
-        "edition \"2027\"\na: [u32; 4]\nb: [u32; 4]\nfn main() {\n  a[b[0]] <=> a[1]\n}\n",
-        "edition \"2027\"\na: [u32; 4]\nb: [u32; 4]\nfn main() {\n  a[b[0] as u32] <=> a[1]\n}\n",
-        "edition \"2027\"\na: [u32; 4]\nb: [u32; 4]\nx: u32\nfn main() {\n  x <=> a[b[0]]\n}\n",
     ] {
         let f = Temp::with("fail_closed.rc", src);
         assert_eq!(

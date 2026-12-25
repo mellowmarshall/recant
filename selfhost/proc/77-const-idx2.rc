@@ -59,6 +59,16 @@ procedure r2mark
   until ugp == 0;
   burn ugm
 
+procedure r2drop
+  ugn ^= sn;
+  from ugn == sn do
+    skip
+  loop
+    n2m[ugn] ^= 2;
+    ugn += 1
+  until ugn >= nn;
+  burn ugn
+
 procedure r2check
   if oprn < nn then
     ugn ^= oprn;
@@ -86,7 +96,7 @@ procedure r2check
         ugk ^= ikind[ugi];
         ugd ^= ivh[ugi];
         ugy ^= n2m[ugn];
-        ugr ^= ugk != K_CARR || ugd != 2 || ugy == 0;
+        ugr ^= (ugk != K_CARR || ugd != 2 || (ugy & 1) == 0) && (ugk != K_ARR2 || (ugy & 2) == 0);
         if ugr then
           rt ^= ugv;
           call refuse_at

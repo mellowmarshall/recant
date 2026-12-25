@@ -1,0 +1,329 @@
+procedure rd_lpush
+  if rd_lh != 0 then
+    lim ^= rd_lp + 1 >= STK_MAX;
+    if lim then
+      rt ^= ntok;
+      call refuse_at
+    fi lim;
+    burn lim;
+    rd_ln[rd_lp] ^= rd_lh;
+    rd_lf[rd_lp] ^= rd_lq;
+    rd_lp += 1
+  fi rd_lh != 0;
+  burn rd_lh;
+  burn rd_lq
+
+procedure rd_kids
+  rd_kd ^= rd_m == S_IF || rd_m == S_FROM || rd_m == S_LOCAL || rd_m == S_WITH;
+  rd_kd += 2 * (rd_m == S_IF || rd_m == S_FROM || rd_m == S_FOR || rd_m == S_WITH);
+  rd_kn ^= rd_s;
+  rd_a ^= rd_s != 0 && rd_kd == 0 && !(rd_m == S_UPD || rd_m == S_SWAP || rd_m == S_CALL || rd_m == S_UNCALL || rd_m == S_SKIP || rd_m == S_BURN || rd_m == S_IN || rd_m == S_OUT || rd_m == S_ASSERT || rd_m == S_LET || rd_m == S_EMATCH);
+  if rd_a then
+    rt ^= nst[rd_s];
+    call refuse_at
+  fi rd_a;
+  burn rd_a
+
+procedure rd_enter
+  rd_a ^= rd_kd != 0 && rd_nx != 0;
+  if rd_a then
+    rd_lh ^= rd_pv;
+    rd_lq ^= 3;
+    call rd_lpush;
+    burn rd_nx
+  fi rd_a;
+  burn rd_a;
+  if (rd_kd & 2) != 0 then
+    rd_lh ^= rd_kn;
+    rd_lq ^= 2;
+    call rd_lpush
+  fi (rd_kd & 2) != 0;
+  if (rd_kd & 1) != 0 then
+    rd_lh ^= rd_kn;
+    rd_lq ^= 1;
+    call rd_lpush
+  fi (rd_kd & 1) != 0;
+  burn rd_kn;
+  burn rd_kd
+
+procedure rd_inner
+  rd_k ^= rd_i;
+  call rd_isarr;
+  burn rd_r;
+  if rd_two then
+    call rd_axes
+  else
+    rd_pp ^= rd_i;
+    call rd_push
+  fi rd_two;
+  burn rd_two;
+  burn rd_k;
+  call rd_run
+
+procedure rd_upd
+  rd_g ^= nt[rd_s];
+  rd_i ^= tc[rd_g];
+  burn rd_g;
+  rd_k ^= nb[rd_s];
+  rd_j ^= na[rd_s];
+  rd_a ^= nk[rd_j];
+  burn rd_j;
+  rd_j ^= rd_a == N_NAME;
+  burn rd_a;
+  rd_g ^= nk[rd_k];
+  if rd_g == N_IDX && rd_i == T_XOR && rd_j then
+    call rd_isarr;
+    burn rd_two
+  fi rd_g == N_IDX && rd_i == T_XOR && rd_j;
+  burn rd_g;
+  burn rd_j;
+  burn rd_i;
+  rd_g ^= rd_r || rd_m == S_SWAP;
+  burn rd_r;
+  if rd_g then
+    rd_i <=> rd_k;
+    rd_a ^= nk[rd_i];
+    if rd_a == N_IDX then
+      burn rd_a;
+      call rd_inner;
+      rd_a ^= N_IDX
+    fi rd_a == N_IDX;
+    burn rd_a;
+    burn rd_i
+  else
+    burn rd_k;
+    rd_pp ^= rd_s;
+    rd_pf ^= 1;
+    call rd_expr
+  fi rd_g;
+  burn rd_g;
+  rd_i ^= na[rd_s];
+  rd_g ^= nk[rd_i];
+  if rd_g == N_IDX then
+    call rd_inner
+  fi rd_g == N_IDX;
+  burn rd_g;
+  burn rd_i
+
+procedure rd_reads
+  if rd_m == S_UPD || rd_m == S_SWAP then
+    call rd_upd
+  fi rd_m == S_UPD || rd_m == S_SWAP;
+  if rd_m == S_SWAP then
+    call rd_apart
+  fi rd_m == S_SWAP;
+  if rd_m == S_FOR then
+    call rd_forsafe
+  fi rd_m == S_FOR;
+  rd_i ^= nd[rd_s];
+  if rd_m == S_ASSERT || rd_m == S_FOR || (rd_m == S_LET && rd_i != 0) then
+    rd_pp ^= rd_s;
+    call rd_expr
+  fi rd_m == S_ASSERT || rd_m == S_FOR || (rd_m == S_LET && rd_i != 0);
+  burn rd_i;
+  if rd_m == S_FOR then
+    rd_pp ^= rd_s;
+    rd_pf ^= 1;
+    call rd_expr
+  fi rd_m == S_FOR;
+  if rd_m == S_LOCAL then
+    call rd_local
+  fi rd_m == S_LOCAL;
+  if rd_m == S_IF then
+    call rd_if
+  fi rd_m == S_IF
+
+procedure rd_owner
+  rd_c ^= rd_h;
+  from rd_d == 0 do
+    skip
+  loop
+    rd_d += 1;
+    npt[rd_c] ^= rd_a;
+    npp[rd_c] ^= rd_b;
+    rd_g ^= nx[rd_c];
+    burn rd_c;
+    rd_c <=> rd_g
+  until rd_c == 0;
+  burn rd_d;
+  burn rd_b;
+  burn rd_a
+
+procedure rd_relink
+  if rd_pv != 0 then
+    nx[rd_pv] ^= rd_s;
+    nx[rd_pv] ^= rd_wn
+  else
+    if rd_f == 0 then
+      na[rd_p] ^= rd_s;
+      na[rd_p] ^= rd_wn
+    fi rd_f == 0;
+    if rd_f == 1 then
+      nb[rd_p] ^= rd_s;
+      nb[rd_p] ^= rd_wn
+    fi rd_f == 1;
+    if rd_f == 2 then
+      nc[rd_p] ^= rd_s;
+      nc[rd_p] ^= rd_wn
+    fi rd_f == 2
+  fi rd_pv != 0
+
+procedure rd_splice
+  rd_a ^= npt[rd_s];
+  rd_b ^= npp[rd_s];
+  call rd_owner;
+  rd_wn ^= rd_h;
+  call rd_relink;
+  nx[rd_t] ^= rd_s;
+  burn rd_wn;
+  burn rd_h;
+  burn rd_t
+
+procedure rd_box
+  call new_node;
+  rd_wn <=> sn;
+  nk[rd_wn] ^= S_WITH;
+  rd_a ^= nst[rd_j];
+  nst[rd_wn] ^= rd_a;
+  nt[rd_wn] ^= rd_a;
+  burn rd_a;
+  rd_a ^= npt[rd_j];
+  npt[rd_wn] ^= rd_a;
+  npt[rd_j] ^= rd_a;
+  npt[rd_j] ^= rd_wn;
+  burn rd_a;
+  rd_a ^= npp[rd_j];
+  npp[rd_wn] ^= rd_a;
+  npp[rd_j] ^= rd_a;
+  npp[rd_j] ^= 2;
+  burn rd_a;
+  rd_a ^= rd_wn;
+  rd_b ^= 1;
+  call rd_owner;
+  nb[rd_wn] ^= rd_h;
+  nc[rd_wn] ^= rd_j;
+  burn rd_h;
+  burn rd_t
+
+procedure rd_wrap
+  rd_j ^= rd_s;
+  call rd_box;
+  burn rd_j;
+  nx[rd_wn] ^= rd_nx;
+  nx[rd_s] ^= rd_nx;
+  call rd_relink
+
+procedure rd_stmt
+  rd_b ^= nlar[rd_s];
+  rd_m ^= nk[rd_s];
+  rd_la ^= rd_b && rd_m == S_LOCAL;
+  burn rd_m;
+  burn rd_b;
+  if rd_la then
+    call rd_arr
+  fi rd_la;
+  burn rd_la;
+  rd_m ^= nk[rd_s];
+  call rd_kids;
+  rd_lh <=> rd_p;
+  rd_lq <=> rd_f;
+  call rd_reads;
+  rd_lh <=> rd_p;
+  rd_lq <=> rd_f;
+  burn rd_v;
+  rd_v ^= rd_s;
+  rd_r ^= (rd_h != 0) * (1 + (rd_m == S_LET));
+  if rd_r == 1 then
+    call rd_wrap;
+    burn rd_v;
+    rd_v <=> rd_wn
+  fi rd_r == 1;
+  if rd_r == 2 then
+    call rd_splice
+  fi rd_r == 2;
+  burn rd_r;
+  if rd_wd != 0 then
+    rd_wn ^= rd_wd;
+    nx[rd_wd] ^= rd_nx;
+    call rd_relink;
+    burn rd_wn;
+    burn rd_v;
+    rd_v ^= rd_wd
+  fi rd_wd != 0;
+  burn rd_wd;
+  burn rd_m
+
+procedure rd_list
+  rd_lp -= 1;
+  rd_p ^= rd_ln[rd_lp];
+  rd_ln[rd_lp] ^= rd_p;
+  rd_f ^= rd_lf[rd_lp];
+  rd_lf[rd_lp] ^= rd_f;
+  if rd_f == 0 then
+    rd_s ^= na[rd_p]
+  fi rd_f == 0;
+  if rd_f == 1 then
+    rd_s ^= nb[rd_p]
+  fi rd_f == 1;
+  if rd_f == 2 then
+    rd_s ^= nc[rd_p]
+  fi rd_f == 2;
+  if rd_f == 3 then
+    rd_pv ^= rd_p;
+    rd_s ^= nx[rd_p]
+  fi rd_f == 3;
+  from rd_it == 0 do
+    skip
+  loop
+    rd_it += 1;
+    rd_nx ^= nx[rd_s];
+    call rd_stmt;
+    burn rd_pv;
+    rd_pv <=> rd_v;
+    call rd_enter;
+    burn rd_s;
+    rd_s <=> rd_nx
+  until rd_s == 0;
+  burn rd_it;
+  burn rd_pv;
+  burn rd_f;
+  burn rd_p
+
+procedure rd_body
+  rd_a ^= nv[gid];
+  rd_b ^= pbody[rd_a];
+  pbody[rd_a] ^= rd_b;
+  burn rd_b;
+  rd_b ^= na[gid];
+  pbody[rd_a] ^= rd_b;
+  burn rd_b;
+  burn rd_a
+
+procedure rd_procs
+  rd_nt ^= ntok + 9;
+  gid ^= gh;
+  from gn == 0 do
+    skip
+  loop
+    gn += 1;
+    gk ^= nk[gid];
+    if gk == D_PROC then
+      rd_lh ^= gid;
+      call rd_lpush;
+      from rd_i == 0 do
+        skip
+      loop
+        rd_i <=> rd_se;
+        call rd_list;
+        rd_i <=> rd_se;
+        rd_i += 1
+      until rd_lp == 0;
+      burn rd_i;
+      call rd_body
+    fi gk == D_PROC;
+    burn gk;
+    gnx ^= nx[gid];
+    burn gid;
+    gid <=> gnx
+  until gid == 0;
+  burn gn

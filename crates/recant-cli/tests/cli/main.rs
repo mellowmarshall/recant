@@ -213,6 +213,7 @@ mod selfhost_emit;
 mod selfhost_enums;
 mod selfhost_expr_match;
 mod selfhost_idxarg;
+mod selfhost_impl;
 mod selfhost_imports;
 mod selfhost_limits;
 mod selfhost_limits_parity;

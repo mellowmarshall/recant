@@ -1,0 +1,427 @@
+procedure imscp
+  zY ^= zS + 1 >= IMP_SC;
+  if zY then
+    qI ^= iP;
+    call imerr
+  else
+    zZ ^= ts[iP];
+    imss[zS] ^= zZ;
+    burn zZ;
+    zZ ^= tl[iP];
+    imsl[zS] ^= zZ;
+    burn zZ;
+    imsd[zS] ^= iQ;
+    imst[zS] ^= iR;
+    zS += 1
+  fi zY;
+  burn zY;
+  burn iQ;
+  burn iP
+
+procedure imscpop
+  from zW == 0 do
+    skip
+  loop
+    zW += 1;
+    if zS then
+      zZ ^= imsd[zS - 1];
+      zX ^= zZ == iB;
+      burn zZ
+    fi zS;
+    if zX then
+      zS -= 1;
+      zZ ^= imss[zS];
+      imss[zS] ^= zZ;
+      burn zZ;
+      zZ ^= imsl[zS];
+      imsl[zS] ^= zZ;
+      burn zZ;
+      zZ ^= imsd[zS];
+      imsd[zS] ^= zZ;
+      burn zZ;
+      zZ ^= imst[zS];
+      imst[zS] ^= zZ;
+      burn zZ
+    fi zX;
+    zY ^= !zX;
+    burn zX
+  until zY;
+  burn zY;
+  burn zW
+
+procedure imscf
+  if zS then
+    zW ^= zS;
+    from zY == 0 do
+      skip
+    loop
+      zY += 1;
+      zW -= 1;
+      ih ^= ts[iM];
+      ii ^= tl[iM];
+      ij ^= imss[zW];
+      ik ^= imsl[zW];
+      call imseq;
+      if il then
+        zX ^= 1;
+        iU ^= imst[zW]
+      fi il;
+      burn il
+    until zX || !zW;
+    burn zY;
+    burn zW
+  fi zS
+
+procedure imbty
+  iS ^= iA + 2;
+  from iT == 0 do
+    skip
+  loop
+    iT += 1;
+    iV ^= tc[iS];
+    iW ^= !(iV == T_SECRET || iV == T_AMP || iV == T_MUT || iV == T_STRUCT || iV == T_ENUM);
+    burn iV;
+    iS += !iW
+  until iW;
+  burn iW;
+  burn iT;
+  iV ^= tc[iS];
+  if iV == C_NAME then
+    ir ^= ts[iS];
+    it ^= tl[iS];
+    qU ^= 4;
+    call imlook;
+    iR ^= iw;
+    call imlkz
+  fi iV == C_NAME;
+  burn iV;
+  burn iS
+
+procedure imcpyt
+  from iQ == 0 do
+    skip
+  loop
+    iQ += 1;
+    mj ^= iP;
+    call mputat;
+    burn mj;
+    iP += 1
+  until iP >= z2;
+  burn iQ;
+  burn z2;
+  burn iP
+
+procedure imdem
+  mj ^= iA;
+  call mputat;
+  burn mj;
+  qM ^= imm0[iU - 1];
+  qN ^= imm1[iU - 1];
+  qO ^= ts[iN];
+  qP ^= tl[iN];
+  qQ ^= iN;
+  call imsyn;
+  iP ^= iN + 1;
+  z2 ^= iO + 1;
+  call imcpyt;
+  mj ^= iM;
+  if iZ != 3 then
+    mz ^= T_AMP;
+    call imem
+  fi iZ != 3;
+  if iZ == 2 then
+    mz ^= T_MUT;
+    call imem
+  fi iZ == 2;
+  burn mj;
+  iP ^= iM;
+  z2 ^= iN - 1;
+  call imcpyt;
+  iR ^= tc[iO + 1];
+  iP ^= iO + 1 < ntok && iR != T_RP;
+  burn iR;
+  if iP then
+    mj ^= iM;
+    mz ^= T_COMMA;
+    call imem;
+    burn mj
+  fi iP;
+  burn iP;
+  burn iA;
+  iA ^= iO + 1
+
+procedure imdtgt
+  iP ^= iM + 1;
+  from iQ == 0 do
+    skip
+  loop
+    iQ += 1;
+    iR ^= tc[iP];
+    iS ^= tc[iP + 1];
+    iT ^= !(iP + 1 < ntok && iR == T_DOT && iS == C_NAME);
+    burn iS;
+    burn iR;
+    iP += (!iT) * 2
+  until iT;
+  burn iT;
+  burn iQ;
+  iN ^= iP - 1;
+  iR ^= tc[iP];
+  iS ^= tc[iP + 1];
+  iT ^= iR == T_COLCOL && iS == T_LT;
+  burn iS;
+  burn iR;
+  if iT then
+    iP += 2;
+    from iQ == 0 do
+      skip
+    loop
+      iQ += 1;
+      iR ^= tc[iP];
+      iJ ^= iP >= ntok || (!z0 && iR == T_GT);
+      z0 += !iJ && iR == T_LP;
+      z1 ^= !iJ && iR == T_RP && z0 != 0;
+      z0 -= z1;
+      burn z1;
+      burn iR;
+      iP += 1
+    until iJ;
+    burn iJ;
+    burn z0;
+    burn iQ
+  fi iT;
+  burn iT;
+  iR ^= tc[iP];
+  if iR == T_LP then
+    iO ^= iP
+  else
+    qI ^= iP;
+    call imerr
+  fi iR == T_LP;
+  burn iR;
+  burn iP
+
+procedure immlk
+  ir ^= imm0[iU - 1];
+  it ^= imm1[iU - 1];
+  iu ^= ts[iP];
+  iv ^= tl[iP];
+  call imlook;
+  burn iP
+
+procedure imdsg
+  iM ^= iA + 1;
+  call imdtgt;
+  iS ^= !mbad;
+  if iS then
+    call imscf;
+    burn zX;
+    iY ^= iM + 2;
+    from iQ == 0 do
+      skip
+    loop
+      iQ += 1;
+      iT ^= !iU || iY >= iN;
+      if !iT then
+        iV ^= immk[iU - 1];
+        iJ ^= iV == 4;
+        burn iV;
+        if iJ then
+          iP ^= iY;
+          qU ^= 7;
+          call immlk;
+          burn iU;
+          iU ^= (iw != 0) * (iy + 1);
+          call imlkz
+        else
+          burn iU
+        fi iJ;
+        burn iJ;
+        iY += 2
+      fi !iT
+    until iT;
+    burn iT;
+    burn iQ;
+    burn iY;
+    if !iU then
+      qI ^= iM;
+      call imerr
+    fi !iU
+  fi iS;
+  burn iS;
+  iS ^= !mbad;
+  if iS then
+    iP ^= iN;
+    call immlk;
+    if ix == 3 then
+      iV ^= imfv[iy];
+      iZ ^= iV & 3;
+      burn iV
+    fi ix == 3;
+    iV ^= ix != 3 || !iZ;
+    if iV then
+      qI ^= iN;
+      call imerr
+    fi iV;
+    burn iV;
+    call imlkz
+  fi iS;
+  burn iS;
+  iS ^= !mbad;
+  if iS then
+    call imdem
+  fi iS;
+  burn iS;
+  burn iZ;
+  burn iU;
+  burn iO;
+  burn iN;
+  burn iM
+
+procedure imcbnd
+  call imbty;
+  if iX == 2 then
+    if iR then
+      ir ^= z3;
+      it ^= z4;
+      iu ^= ts[iA];
+      iv ^= tl[iA];
+      qU ^= 7;
+      qT ^= iR - 1;
+      qI ^= iA;
+      call impush
+    fi iR
+  else
+    iS ^= iX == 3 || iR;
+    if iS then
+      iP ^= iA;
+      iQ ^= iX == 3;
+      call imscp
+    fi iS;
+    burn iS
+  fi iX == 2;
+  burn iR
+
+procedure imloc
+  iP ^= iA + 1;
+  if iC != T_FOR then
+    iX ^= tc[iP];
+    iP += iX == T_SECRET;
+    burn iX;
+    iX ^= tc[iP];
+    iP += iX >= T_BOOL && iX < T_BOOL + 9;
+    burn iX
+  fi iC != T_FOR;
+  iX ^= tc[iP];
+  if iX == C_NAME then
+    iQ ^= iB + (iC != T_LET);
+    call imscp
+  else
+    burn iP
+  fi iX == C_NAME;
+  burn iX
+
+procedure imctok
+  iC ^= tc[iA];
+  if iA then
+    iK ^= tc[iA - 1]
+  fi iA;
+  iD ^= tc[iA + 1];
+  iJ ^= !imh2 && !iB && !iG;
+  imh2 ^= (iJ && iC == T_FN && iK != T_CONST) * iA;
+  iE ^= iJ && iC == T_STRUCT && iA + 2 < ntok && iD == C_NAME;
+  if iE then
+    iX ^= tc[iA + 2];
+    if iX == T_LBR then
+      z3 ^= ts[iA + 1];
+      z4 ^= tl[iA + 1]
+    fi iX == T_LBR;
+    burn iX
+  fi iE;
+  burn iE;
+  iX ^= (iC == C_NAME && iD == T_COLON) * ((iJ && iK != T_CONST) + 2 * (!imh2 && z4 && iB == 1 && !iG) + 3 * (iH == 2 && iG == 1));
+  burn iJ;
+  burn iK;
+  if iX then
+    call imcbnd
+  fi iX;
+  burn iX;
+  if imh2 then
+    iE ^= (!iB && iC == T_FN) + (iH == 1 && iC == T_LP && !iG);
+    iH += iE;
+    burn iE;
+    iE ^= (iH == 2 && iG == 1 && iC == T_RP) * 2;
+    iH -= iE;
+    burn iE;
+    iE ^= iC == T_FOR || iC == T_LOCAL || iC == T_LET;
+    if iE then
+      call imloc
+    else
+      iX ^= (iC == T_CANT || iC == T_CALL || iC == T_RECANT || iC == T_UNCALL) && iA + 2 < ntok && iD == C_NAME;
+      if iX then
+        iK ^= tc[iA + 2];
+        iL ^= iK == T_DOT;
+        burn iK
+      fi iX;
+      burn iX
+    fi iE;
+    burn iE
+  fi imh2;
+  if iL then
+    burn iD;
+    call imdsg
+  else
+    iG += iC == T_LP || iC == T_LB;
+    iE ^= (iC == T_RP || iC == T_RB) && iG != 0;
+    iG -= iE;
+    burn iE;
+    iB += iC == T_LBR;
+    if iC == T_RBR then
+      iE ^= imh2 && (iA + 1 >= ntok || (iD != T_DO && iD != T_LBR));
+      if iE then
+        call imscpop
+      fi iE;
+      burn iE;
+      iE ^= iB != 0;
+      iB -= iE;
+      burn iE;
+      iE ^= !iB && z4;
+      if iE then
+        burn z4;
+        burn z3
+      fi iE;
+      burn iE
+    fi iC == T_RBR;
+    burn iD;
+    mj ^= iA;
+    call mputat;
+    burn mj;
+    iA += 1
+  fi iL;
+  burn iL;
+  burn iC
+
+procedure imcalls
+  iI ^= imhd && !mbad;
+  if iI then
+    from iF == 0 do
+      skip
+    loop
+      iF += 1;
+      call imctok
+    until iA >= ntok || mbad;
+    burn iF;
+    burn iA;
+    burn iB;
+    burn iG;
+    burn iH;
+    burn z4;
+    burn z3;
+    burn zS;
+    iE ^= !mbad;
+    if iE then
+      call hswap
+    fi iE;
+    burn iE
+  fi iI;
+  burn iI

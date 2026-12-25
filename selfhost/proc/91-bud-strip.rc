@@ -71,9 +71,28 @@ procedure bgkeep
   burn bgo9;
   call bgput;
   bgu13 ^= tc[bgi];
+  bgo9 ^= modern != 0 && bgdep == 0 && bgimp == 0 && bgu13 == C_NAME && bgi + 2 < ntok;
+  if bgo9 then
+    bgu14 ^= tc[bgi + 1];
+    bgu15 ^= tc[bgi + 2];
+    bgo6 ^= bgu14 == C_NAME && bgu15 == T_LBR;
+    burn bgu15;
+    burn bgu14;
+    if bgo6 then
+      id ^= bgi;
+      call imw4;
+      bgimp ^= ie == 1;
+      burn ie
+    fi bgo6;
+    burn bgo6
+  fi bgo9;
+  burn bgo9;
   bgdep += bgu13 == T_LBR;
   bgv ^= bgu13 == T_RBR && bgdep != 0;
   bgdep -= bgv;
+  bgo9 ^= bgv != 0 && bgdep == 0 && bgimp != 0;
+  bgimp ^= bgo9;
+  burn bgo9;
   burn bgv;
   bgo6 ^= bgu13 == bgpk2 && bgpend < bgn;
   burn bgu13;
@@ -137,7 +156,7 @@ procedure bgtok
   if bgi > 1 then
     bgu15 ^= tc[bgi - 2]
   fi bgi > 1;
-  bgsh ^= bghit && bgdep == 0 && (modern || !(bgu13 == T_SEMI || bgu13 == T_THEN || bgu13 == T_ELSE || bgu13 == T_DO || bgu13 == T_LOOP || bgu13 == T_PROC || bgu15 == T_PROC));
+  bgsh ^= bghit && (bgdep == 0 || (bgdep == 1 && bgimp != 0)) && (modern || !(bgu13 == T_SEMI || bgu13 == T_THEN || bgu13 == T_ELSE || bgu13 == T_DO || bgu13 == T_LOOP || bgu13 == T_PROC || bgu15 == T_PROC));
   burn bgu15;
   burn bgu13;
   burn bghit;
@@ -194,6 +213,7 @@ procedure bgstrip
     burn bgi;
     burn bgpk2;
     burn bgdep;
+    burn bgimp;
     burn bgpend;
     burn bgga;
     call mswap;

@@ -71,7 +71,7 @@ procedure qihdr_find
             if qin_t == T_ARRAY then
               call qihdr_arr
             else
-              if qin_t == T_STRUCT then
+              if qin_t == T_STRUCT || qin_t == T_ENUM then
                 qin_p += 1;
                 qin_tyt ^= qin_p;
                 qin_p += 1;
@@ -132,7 +132,7 @@ procedure qihdr_find
                   fi qin_t == C_NAME;
                   qin_p += 1
                 fi qin_t >= T_BOOL && qin_t < T_BOOL + 9
-              fi qin_t == T_STRUCT
+              fi qin_t == T_STRUCT || qin_t == T_ENUM
             fi qin_t == T_ARRAY
           fi qin_y == 0;
           burn qin_y
@@ -275,7 +275,7 @@ procedure qiglb_find
           ql_qiglb_find_3 ^= qin_p < jghe;
           if ql_qiglb_find_3 then
             qin_x ^= tc[qin_p];
-            qin_b ^= qin_x == T_EQ || qin_x == T_LBR;
+            qin_b ^= qin_x == T_EQ || qin_x == T_LBR || qin_x == T_ASSERT;
             burn qin_x;
             if qin_b == 0 then
               qin_p += 1

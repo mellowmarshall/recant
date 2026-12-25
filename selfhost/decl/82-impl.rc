@@ -1,0 +1,41 @@
+const PACK_IMPL = 0x696d706c
+const PACK_SELF = 0x73656c66
+const PACK_USELF = 0x53656c66
+const IMP_BK = 128
+const IMP_CN = 256
+const IMP_FN = 512
+const IMP_M = 2048
+const IMP_RF = 4096
+const IMP_SC = 512
+
+array imbs[IMP_BK]
+array imbe[IMP_BK]
+array imm0[IMP_M]
+array imm1[IMP_M]
+array imm2[IMP_M]
+array imm3[IMP_M]
+array immk[IMP_M]
+array immi[IMP_M]
+array imcm[IMP_CN]
+array imcs[IMP_CN]
+array imce[IMP_CN]
+array imct[IMP_CN]
+array imfm[IMP_FN]
+array imfb[IMP_FN]
+array imfs[IMP_FN]
+array imfl[IMP_FN]
+array imfr[IMP_FN]
+array imfe[IMP_FN]
+array imfv[IMP_FN]
+array imrs[IMP_RF]
+array imro[IMP_RF]
+array imss[IMP_SC]
+array imsl[IMP_SC]
+array imsd[IMP_SC]
+array imst[IMP_SC]
+
+imnb imnm imnc imnf imnr imha imhi imhs imhd imh1 imh2 iqx iqy
+i0 i1 i2 i3 i4 i5 i6 i7 i9 id ie ig ih ii ij ik il im io ip iq ir it iu iv iw ix iy iz
+qA qB qC qD qE qF qG qH qI qJ qK qM qN qO qP qQ qT qU
+iA iB iC iD iE iF iG iH iI iJ iK iL iM iN iO iP iQ iR iS iT iU iV iW iX iY iZ
+z0 z1 z2 z3 z4 z5 z6 z7 z8 z9 zA zB zE zF zL zN zO zP zS zU zV zW zX zY zZ

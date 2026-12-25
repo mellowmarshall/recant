@@ -112,7 +112,7 @@ procedure bxwalk
   bxq ^= nv[bxg];
   bxf ^= wmn != 0;
   bxt ^= nt[bxg];
-  bxu ^= tsx[bxt];
+  bxu ^= tkey[bxt];
   bxins ^= bxu != 0;
   burn bxu;
   burn bxt;

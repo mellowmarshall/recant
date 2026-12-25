@@ -1,0 +1,371 @@
+procedure imorig
+  i4 ^= imnr;
+  from i7 == 0 do
+    skip
+  loop
+    i7 += 1;
+    i5 ^= i3 + ((i4 - i3) >> 1);
+    i6 ^= imrs[i5];
+    if i6 == i0 then
+      i2 ^= 1;
+      i1 ^= imro[i5];
+      i1 -= 1
+    else
+      if i6 < i0 then
+        burn i3;
+        i3 ^= i5 + 1
+      else
+        burn i4;
+        i4 ^= i5
+      fi i6 < i0
+    fi i6 == i0;
+    burn i6;
+    burn i5
+  until i2 != 0 || i3 >= i4;
+  burn i7;
+  burn i4;
+  burn i3
+
+procedure immap
+  i9 ^= imnr && i0 >= kmbase;
+  if i9 then
+    call imorig;
+    if i2 then
+      burn i0;
+      i0 ^= i1
+    fi i2;
+    burn i1
+  fi i9;
+  burn i9
+
+procedure immlz
+  i0 <=> mlz;
+  call immap;
+  burn i2;
+  i0 <=> mlz
+
+procedure immla
+  i0 ^= ts[mi - 1];
+  call immap;
+  if i2 then
+    burn mla;
+    mla ^= i0
+  fi i2;
+  burn i2;
+  burn i0
+
+procedure imdv
+  i0 <=> dv;
+  call immap;
+  burn i2;
+  i0 <=> dv
+
+procedure immvv
+  i0 <=> mvv;
+  call immap;
+  burn i2;
+  i0 <=> mvv
+
+procedure imjgso
+  i0 <=> jgso;
+  call immap;
+  burn i2;
+  i0 <=> jgso;
+  jgso += 1
+
+procedure imtsx
+  if imnr then
+    from iA == 0 do
+      skip
+    loop
+      iB ^= ts[iA];
+      iC ^= tsx[iA];
+      iD ^= !iC && iB >= kmbase;
+      if iD then
+        i0 ^= iB;
+        call imorig;
+        burn i0;
+        if i2 then
+          tsx[iA] ^= i1 + 1
+        fi i2;
+        burn i1;
+        burn i2
+      fi iD;
+      burn iD;
+      burn iC;
+      burn iB;
+      iA += 1
+    until iA >= ntok;
+    burn iA
+  fi imnr
+
+procedure imw4
+  ig ^= tc[id];
+  if ig == C_NAME then
+    ctk ^= id;
+    call ctext4;
+    ie ^= (czl == 4) * ((czv == PACK_IMPL) + 2 * (czv == PACK_SELF) + 3 * (czv == PACK_USELF) + 4 * (czv == PACK_TYPE));
+    call ctext4z;
+    burn ctk
+  fi ig == C_NAME;
+  burn ig;
+  burn id
+
+procedure imseq
+  if ii == ik then
+    from im == 0 do
+      skip
+    loop
+      io ^= src[ih + im];
+      ip ^= src[ij + im];
+      iq += io != ip;
+      burn ip;
+      burn io;
+      im += 1
+    until im >= ii;
+    burn im;
+    il ^= !iq;
+    burn iq
+  fi ii == ik;
+  burn ik;
+  burn ij;
+  burn ii;
+  burn ih
+
+procedure imlook
+  from iz == 0 do
+    skip
+  loop
+    ig ^= immk[iz];
+    qF ^= !iw && ((qU == 0 && ig <= 3) || (qU == 4 && (ig == 4 || ig == 5)) || (qU == 6 && ig == 6) || (qU == 7 && ig == 7));
+    burn ig;
+    if qF then
+      ih ^= ir;
+      ii ^= it;
+      ij ^= imm0[iz];
+      ik ^= imm1[iz];
+      call imseq;
+      ig ^= il;
+      burn il;
+      if ig then
+        if qU == 0 || qU == 7 then
+          ih ^= iu;
+          ii ^= iv;
+          ij ^= imm2[iz];
+          ik ^= imm3[iz];
+          call imseq;
+          qD ^= il;
+          burn il
+        else
+          qD ^= 1
+        fi qU == 0 || qU == 7;
+        if qD then
+          iw ^= iz + 1;
+          ix ^= immk[iz];
+          iy ^= immi[iz]
+        fi qD;
+        burn qD
+      fi ig;
+      burn ig
+    fi qF;
+    burn qF;
+    iz += 1
+  until iz >= imnm;
+  burn iz;
+  burn qU;
+  burn iv;
+  burn iu;
+  burn it;
+  burn ir
+
+procedure imlkz
+  burn iy;
+  burn ix;
+  burn iw
+
+procedure imerr
+  qJ ^= !mbad;
+  if qJ then
+    if qI < ntok then
+      qK ^= ts[qI]
+    else
+      qK ^= kmbase
+    fi qI < ntok;
+    i0 <=> qK;
+    call immap;
+    burn i2;
+    i0 <=> qK;
+    mbad ^= qK + 1;
+    burn qK
+  fi qJ;
+  burn qJ;
+  burn qI
+
+procedure impush
+  qF ^= imnm + 1 >= IMP_M;
+  if qF then
+    call imerr
+  else
+    imm0[imnm] ^= ir;
+    imm1[imnm] ^= it;
+    imm2[imnm] ^= iu;
+    imm3[imnm] ^= iv;
+    immk[imnm] ^= qU;
+    immi[imnm] ^= qT;
+    imnm += 1;
+    burn qI
+  fi qF;
+  burn qF;
+  burn qT;
+  burn qU;
+  burn iv;
+  burn iu;
+  burn it;
+  burn ir
+
+procedure imchs
+  from qC == 0 do
+    skip
+  loop
+    qC += 1;
+    burn qE;
+    ir ^= qA;
+    it ^= qB;
+    qU ^= 6;
+    call imlook;
+    if iw then
+      qG ^= imm2[iw - 1];
+      qH ^= imm3[iw - 1];
+      burn qA;
+      burn qB;
+      qA <=> qG;
+      qB <=> qH;
+      qE ^= 1
+    fi iw;
+    call imlkz
+  until qC && (!qE || qC >= 64);
+  burn qE;
+  burn qC
+
+procedure imem
+  qF ^= mo + 2 >= TOK_MAX;
+  if qF then
+    qI ^= ntok;
+    call imerr
+  else
+    call memit
+  fi qF;
+  burn qF;
+  burn mz
+
+procedure imcpy
+  from im == 0 do
+    skip
+  loop
+    io ^= src[ih + im];
+    src[nsrc] ^= io;
+    burn io;
+    nsrc += 1;
+    im += 1
+  until im >= ii;
+  burn im;
+  burn ii;
+  burn ih
+
+procedure imsyn
+  qF ^= mbad || nsrc + qN + qP + 4 >= SRC_MAX || imnr + 1 >= IMP_RF || mo + 2 >= TOK_MAX;
+  if qF then
+    qI ^= qQ;
+    call imerr
+  else
+    qG ^= nsrc;
+    ih ^= qM;
+    ii ^= qN;
+    call imcpy;
+    if qP then
+      src[nsrc] ^= 58;
+      src[nsrc + 1] ^= 58;
+      nsrc += 2;
+      ih ^= qO;
+      ii ^= qP;
+      call imcpy
+    fi qP;
+    i0 ^= ts[qQ];
+    call immap;
+    burn i2;
+    imrs[imnr] ^= qG;
+    imro[imnr] ^= i0 + 1;
+    imnr += 1;
+    burn i0;
+    mok[mo] ^= K_WORD;
+    mos[mo] ^= qG;
+    qH ^= qN + (qP != 0) * (2 + qP);
+    mol[mo] ^= qH;
+    burn qH;
+    moc[mo] ^= C_NAME;
+    mo += 1;
+    burn qG
+  fi qF;
+  burn qF;
+  burn qQ;
+  burn qP;
+  burn qO;
+  burn qN;
+  burn qM
+
+procedure imep
+  qI ^= iA;
+  call imerr
+
+procedure imnou
+  id ^= iA;
+  call imw4;
+  qD ^= ie == 3;
+  burn ie;
+  if qD then
+    call imep
+  fi qD;
+  burn qD
+
+procedure imisp
+  id ^= iA;
+  call imw4;
+  qF ^= ie == 1 && iA + 1 < ntok;
+  if qF then
+    qD ^= tc[iA + 1];
+    qE ^= tc[iA + 2];
+    iK ^= qD == T_LT || (qD == C_NAME && (iA + 2 >= ntok || qE != T_COLON));
+    burn qE;
+    burn qD
+  fi qF;
+  burn qF;
+  burn ie
+
+procedure imskip
+  z2 ^= 1;
+  iA += 1;
+  from z3 == 0 do
+    skip
+  loop
+    z3 += 1;
+    z4 ^= tc[iA];
+    z5 ^= iL && z4 == C_NAME;
+    if z5 then
+      call imnou
+    fi z5;
+    burn z5;
+    z2 += z4 == z0;
+    z5 ^= z4 == z1 && z2 != 0;
+    z2 -= z5;
+    burn z5;
+    burn z4;
+    iA += 1
+  until !z2 || iA >= ntok;
+  if z2 then
+    qI ^= ntok;
+    call imerr
+  fi z2;
+  burn z2;
+  burn z3;
+  burn z1;
+  burn z0

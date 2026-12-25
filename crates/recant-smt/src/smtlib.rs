@@ -13,9 +13,11 @@
 //! exact claim; it spares the solver the multiplier circuits when both
 //! sides of a claim multiply the same words.
 
-use std::fmt::Write;
+use std::collections::HashSet;
+use std::fmt::{self, Write};
 
-use std::collections::HashMap;
+#[path = "smtlib_div.rs"]
+mod div;
 
 /// A sort of the logic.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,13 +35,13 @@ pub enum Sort {
     Flags,
 }
 
-impl Sort {
-    fn text(self) -> String {
+impl fmt::Display for Sort {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Sort::Bool => "Bool".to_string(),
-            Sort::Bv(w) => format!("(_ BitVec {w})"),
-            Sort::Mem => "(Array (_ BitVec 32) (_ BitVec 32))".to_string(),
-            Sort::Flags => "(Array (_ BitVec 32) Bool)".to_string(),
+            Sort::Bool => f.write_str("Bool"),
+            Sort::Bv(w) => write!(f, "(_ BitVec {w})"),
+            Sort::Mem => f.write_str("(Array (_ BitVec 32) (_ BitVec 32))"),
+            Sort::Flags => f.write_str("(Array (_ BitVec 32) Bool)"),
         }
     }
 }
@@ -49,6 +51,7 @@ impl Sort {
 pub struct Script {
     text: String,
     next: usize,
+    declared_funs: HashSet<String>,
 }
 
 impl Default for Script {
@@ -60,12 +63,18 @@ impl Default for Script {
 impl Script {
     /// An empty `QF_BV` script.
     pub fn new() -> Self {
-        let mut text = format!("{EXACT_LOGIC}\n");
-        for w in MUL_WIDTHS {
-            text.push_str(&mul_exact(w));
+        let mut text = String::with_capacity(512);
+        text.push_str(EXACT_LOGIC);
+        text.push('\n');
+        for (exact, _) in MUL_REWRITES {
+            text.push_str(exact);
             text.push('\n');
         }
-        Script { text, next: 0 }
+        Script {
+            text,
+            next: 0,
+            declared_funs: HashSet::new(),
+        }
     }
 
     /// A `;` comment line (newlines in `c` become separate comment lines).
@@ -78,7 +87,7 @@ impl Script {
     /// Declare the constant `name` of sort `sort`; gives `name`.
     pub fn declare(&mut self, name: &str, sort: Sort) -> String {
         self.arrays(sort);
-        let _ = writeln!(self.text, "(declare-const {name} {})", sort.text());
+        let _ = writeln!(self.text, "(declare-const {name} {sort})");
         name.to_string()
     }
 
@@ -95,7 +104,7 @@ impl Script {
         self.arrays(sort);
         let name = format!("{prefix}{}", self.next);
         self.next += 1;
-        let _ = writeln!(self.text, "(define-fun {name} () {} {term})", sort.text());
+        let _ = writeln!(self.text, "(define-fun {name} () {sort} {term})");
         name
     }
 
@@ -116,9 +125,10 @@ impl Script {
     /// `(declare-fun ...)` command, once (a second declaration is
     /// dropped): the logic line gains uninterpreted functions.
     pub fn declare_fun(&mut self, decl: &str) {
-        if self.text.lines().any(|l| l == decl) {
+        if self.declared_funs.contains(decl) {
             return;
         }
+        self.declared_funs.insert(decl.to_string());
         for (from, to) in UF_LOGICS {
             if self.text.starts_with(from) {
                 self.text.replace_range(..from.len(), to);
@@ -139,6 +149,13 @@ impl Script {
 
     /// Append raw SMT-LIB2 commands.
     pub fn raw(&mut self, commands: &str) {
+        if commands.contains("(declare-fun ") {
+            for line in commands.lines() {
+                if line.starts_with("(declare-fun ") && !self.declared_funs.contains(line) {
+                    self.declared_funs.insert(line.to_string());
+                }
+            }
+        }
         self.text.push_str(commands);
         if !commands.ends_with('\n') {
             self.text.push('\n');
@@ -183,6 +200,38 @@ const UF_LOGICS: [(&str, &str); 2] = [
 /// The widths of the product functions every script defines.
 pub const MUL_WIDTHS: [u32; 6] = [1, 2, 8, 16, 32, 64];
 
+const MUL_REWRITES: [(&str, &str); 6] = [
+    (
+        "(define-fun mul1 ((a (_ BitVec 1)) (b (_ BitVec 1))) (_ BitVec 1) (bvmul a b))",
+        "(declare-fun mul1 ((_ BitVec 1) (_ BitVec 1)) (_ BitVec 1))",
+    ),
+    (
+        "(define-fun mul2 ((a (_ BitVec 2)) (b (_ BitVec 2))) (_ BitVec 2) (bvmul a b))",
+        "(declare-fun mul2 ((_ BitVec 2) (_ BitVec 2)) (_ BitVec 2))",
+    ),
+    (
+        "(define-fun mul8 ((a (_ BitVec 8)) (b (_ BitVec 8))) (_ BitVec 8) (bvmul a b))",
+        "(declare-fun mul8 ((_ BitVec 8) (_ BitVec 8)) (_ BitVec 8))",
+    ),
+    (
+        "(define-fun mul16 ((a (_ BitVec 16)) (b (_ BitVec 16))) (_ BitVec 16) (bvmul a b))",
+        "(declare-fun mul16 ((_ BitVec 16) (_ BitVec 16)) (_ BitVec 16))",
+    ),
+    (
+        "(define-fun mul32 ((a (_ BitVec 32)) (b (_ BitVec 32))) (_ BitVec 32) (bvmul a b))",
+        "(declare-fun mul32 ((_ BitVec 32) (_ BitVec 32)) (_ BitVec 32))",
+    ),
+    (
+        "(define-fun mul64 ((a (_ BitVec 64)) (b (_ BitVec 64))) (_ BitVec 64) (bvmul a b))",
+        "(declare-fun mul64 ((_ BitVec 64) (_ BitVec 64)) (_ BitVec 64))",
+    ),
+];
+
+const MUL128_REWRITE: (&str, &str) = (
+    "(define-fun mul128 ((a (_ BitVec 128)) (b (_ BitVec 128))) (_ BitVec 128) (bvmul a b))",
+    "(declare-fun mul128 ((_ BitVec 128) (_ BitVec 128)) (_ BitVec 128))",
+);
+
 /// The product function of width `w` defined as `bvmul`.
 pub(crate) fn mul_exact(w: u32) -> String {
     format!(
@@ -201,180 +250,102 @@ pub fn mul(w: u32, a: &str, b: &str) -> String {
     format!("(mul{w} {a} {b})")
 }
 
+fn exact_mul_rewrite(
+    line: &str,
+    query: &str,
+    has_mul128: &mut Option<bool>,
+) -> Option<&'static str> {
+    if !line.starts_with("(define-fun mul") {
+        return None;
+    }
+    for (from, to) in MUL_REWRITES {
+        if from == line {
+            return Some(to);
+        }
+    }
+    if line == MUL128_REWRITE.0 {
+        if *has_mul128.get_or_insert_with(|| query.contains("(mul128 ")) {
+            return Some(MUL128_REWRITE.1);
+        }
+        return Some(MUL128_REWRITE.0);
+    }
+    None
+}
+
+fn rewrite_inline(line: &str, query: &str, has_mul128: &mut Option<bool>) -> String {
+    let mut s = line.to_string();
+    if s.contains(EXACT_LOGIC) {
+        s = s.replace(EXACT_LOGIC, "(set-logic QF_UFBV)");
+    }
+    if s.contains(ARRAY_LOGIC) {
+        s = s.replace(ARRAY_LOGIC, "(set-logic QF_AUFBV)");
+    }
+    if s.contains("(define-fun mul") {
+        for (from, to) in MUL_REWRITES {
+            if s.contains(from) {
+                s = s.replace(from, to);
+            }
+        }
+        if s.contains(MUL128_REWRITE.0)
+            && *has_mul128.get_or_insert_with(|| query.contains("(mul128 "))
+        {
+            s = s.replace(MUL128_REWRITE.0, MUL128_REWRITE.1);
+        }
+    }
+    s
+}
+
 /// `query` with the products uninterpreted (the module documentation),
 /// or `None` when it has no product.
 pub fn abstract_products(query: &str) -> Option<String> {
     let divides = query.contains(crate::rmir_div::MARK);
-    if !query.contains("(mul") && !query.contains(DMUL_HEAD) && !divides {
+    let has_dmul = query.contains(DMUL_HEAD);
+    if !query.contains("(mul") && !has_dmul && !divides {
         return None;
     }
-    let mut q = query
-        .replace(EXACT_LOGIC, "(set-logic QF_UFBV)")
-        .replace(ARRAY_LOGIC, "(set-logic QF_AUFBV)");
-    for w in MUL_WIDTHS {
-        q = q.replace(&mul_exact(w), &mul_decl(w));
-    }
-    if q.contains("(mul128 ") {
-        q = q.replace(&mul_exact(128), &mul_decl(128));
-    }
-    if q.contains(DMUL_HEAD) {
-        let lines: Vec<String> = q
-            .lines()
-            .map(|l| match l.starts_with(DMUL_HEAD) {
-                true => "(declare-fun dmul ((_ BitVec 128)) (_ BitVec 128))".to_string(),
-                false => l.to_string(),
-            })
-            .collect();
-        q = lines.join("\n") + "\n";
+    let mut has_mul128 = None;
+    let mut q = String::with_capacity(query.len() + 16);
+    for raw_line in query.split_inclusive('\n') {
+        let (line, nl) = match raw_line.strip_suffix('\n') {
+            Some(l) => match l.strip_suffix('\r') {
+                Some(l) => (l, if has_dmul { "\n" } else { "\r\n" }),
+                None => (l, "\n"),
+            },
+            None => (raw_line, if has_dmul { "\n" } else { "" }),
+        };
+        if line == EXACT_LOGIC {
+            q.push_str("(set-logic QF_UFBV)");
+            q.push_str(nl);
+        } else if line == ARRAY_LOGIC {
+            q.push_str("(set-logic QF_AUFBV)");
+            q.push_str(nl);
+        } else if has_dmul && line.starts_with(DMUL_HEAD) {
+            q.push_str(DMUL_DECL);
+            q.push_str(nl);
+        } else if let Some(mapped) = exact_mul_rewrite(line, query, &mut has_mul128) {
+            q.push_str(mapped);
+            q.push_str(nl);
+        } else if line.contains("(set-logic QF_") || line.contains("(define-fun mul") {
+            q.push_str(&rewrite_inline(line, query, &mut has_mul128));
+            q.push_str(nl);
+        } else if !has_dmul {
+            q.push_str(raw_line);
+        } else {
+            q.push_str(line);
+            q.push_str(nl);
+        }
     }
     if divides {
-        q = abstract_divisions(&q);
+        q = div::abstract_divisions(&q);
     }
     Some(q)
-}
-
-/// `query` with each `bvudiv` and `bvurem` whose operands are not both
-/// literals an uninterpreted function of its width (`div_q<w>`,
-/// `div_r<w>`), declared after each `set-logic`: only in a query that
-/// holds a division chain's effect ([`crate::rmir_div::MARK`]), where the
-/// LLVM reading and the effect divide the same words. Every model of the
-/// exact query is a model of the abstract one (interpret each function as
-/// the division it replaces), so an abstract `unsat` proves the exact
-/// claim, as for [`abstract_products`]. A division whose width this
-/// reading does not find stays exact, which is sound too.
-fn abstract_divisions(query: &str) -> String {
-    let widths: HashMap<&str, u32> = query.lines().filter_map(declared).collect();
-    let mut out = String::with_capacity(query.len());
-    let mut used = std::collections::BTreeSet::new();
-    let mut rest = query;
-    while let Some(at) = ["(bvudiv ", "(bvurem "]
-        .iter()
-        .filter_map(|h| rest.find(h).map(|k| (k, *h)))
-        .min()
-    {
-        let (k, head) = at;
-        out.push_str(&rest[..k]);
-        rest = &rest[k + head.len()..];
-        let ops = operands(rest);
-        let w = match ops.as_slice() {
-            [a, b] if !(a.starts_with("(_ bv") && b.starts_with("(_ bv")) => {
-                width(a, &widths).or_else(|| width(b, &widths))
-            }
-            _ => None,
-        };
-        match w {
-            Some(w) => {
-                let f = if head == "(bvudiv " { "q" } else { "r" };
-                out.push_str(&format!("(div_{f}{w} "));
-                used.insert((f, w));
-            }
-            None => out.push_str(head),
-        }
-    }
-    out.push_str(rest);
-    let decls: String = used
-        .iter()
-        .map(|(f, w)| {
-            format!("\n(declare-fun div_{f}{w} ((_ BitVec {w}) (_ BitVec {w})) (_ BitVec {w}))")
-        })
-        .collect();
-    let mut q = String::with_capacity(out.len() + decls.len());
-    for line in out.split_inclusive('\n') {
-        match line.starts_with("(set-logic ") {
-            true => q.push_str(&format!("{}{decls}\n", line.trim_end())),
-            false => q.push_str(line),
-        }
-    }
-    q
-}
-
-/// The name and bit-vector width a declaration or a definition of a
-/// constant in `line` gives.
-fn declared(line: &str) -> Option<(&str, u32)> {
-    let rest = ["(declare-const ", "(declare-fun ", "(define-fun "]
-        .iter()
-        .find_map(|h| line.strip_prefix(h))?;
-    let (name, rest) = rest.split_once(' ')?;
-    let rest = rest.strip_prefix("() ").unwrap_or(rest);
-    let w = rest
-        .strip_prefix("(_ BitVec ")?
-        .split(')')
-        .next()?
-        .parse()
-        .ok()?;
-    Some((name, w))
-}
-
-/// The first two terms of `text` (the operands of a list whose head was
-/// read), each one atom or one balanced list.
-fn operands(text: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut rest = text.trim_start();
-    while out.len() < 2 && !rest.starts_with(')') && !rest.is_empty() {
-        let end = term_end(rest);
-        out.push(&rest[..end]);
-        rest = rest[end..].trim_start();
-    }
-    out
-}
-
-/// The length of the term `text` starts with.
-fn term_end(text: &str) -> usize {
-    if !text.starts_with('(') {
-        return text.find([' ', ')', '\n']).unwrap_or(text.len());
-    }
-    let mut depth = 0usize;
-    for (i, c) in text.char_indices() {
-        match c {
-            '(' => depth += 1,
-            ')' => {
-                depth -= 1;
-                if depth == 0 {
-                    return i + 1;
-                }
-            }
-            _ => {}
-        }
-    }
-    text.len()
-}
-
-/// The bit-vector width of the term `t`, where this reading finds it: a
-/// literal, a declared name, an `extract` or an extension, or an
-/// operation whose first operand's width is the result's.
-fn width(t: &str, widths: &HashMap<&str, u32>) -> Option<u32> {
-    if let Some(r) = t.strip_prefix("(_ bv") {
-        return r.split_once(' ')?.1.strip_suffix(')')?.parse().ok();
-    }
-    if !t.starts_with('(') {
-        return widths.get(t).copied();
-    }
-    let inner = &t[1..t.len() - 1];
-    if let Some(r) = inner.strip_prefix("(_ extract ") {
-        let (hi, r) = r.split_once(' ')?;
-        let lo = r.split(')').next()?;
-        return Some(hi.parse::<u32>().ok()? - lo.parse::<u32>().ok()? + 1);
-    }
-    for ext in ["(_ zero_extend ", "(_ sign_extend "] {
-        if let Some(r) = inner.strip_prefix(ext) {
-            let (k, r) = r.split_once(')')?;
-            let x = operands(r);
-            return Some(k.parse::<u32>().ok()? + width(x.first()?, widths)?);
-        }
-    }
-    let head = term_end(inner);
-    let ops = operands(&inner[head..]);
-    match &inner[..head] {
-        "ite" => width(ops.get(1)?, widths),
-        "bvadd" | "bvsub" | "bvmul" | "bvand" | "bvor" | "bvxor" | "bvnot" | "bvneg" | "bvshl"
-        | "bvlshr" | "bvashr" | "bvudiv" | "bvurem" => width(ops.first()?, widths),
-        _ => None,
-    }
 }
 
 /// The start of the definition of `dmul`, the product by a constant of a
 /// 128-bit word ([`dmul_exact`]).
 const DMUL_HEAD: &str = "(define-fun dmul ((x (_ BitVec 128))) (_ BitVec 128) ";
+
+const DMUL_DECL: &str = "(declare-fun dmul ((_ BitVec 128)) (_ BitVec 128))";
 
 /// The definition of `(dmul x)`, `x * d` at 128 bits (#498, the 64-bit
 /// division's plan, `crate::lift_two64_div`): [`abstract_products`] makes
@@ -480,3 +451,7 @@ pub fn sext(k: u32, a: &str) -> String {
 pub fn extract(hi: u32, lo: u32, a: &str) -> String {
     format!("((_ extract {hi} {lo}) {a})")
 }
+
+#[cfg(test)]
+#[path = "smtlib_tests.rs"]
+mod tests;

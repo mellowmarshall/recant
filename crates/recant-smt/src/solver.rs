@@ -378,18 +378,19 @@ impl Z3 {
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| format!("{}: {e}", bin.display()))?;
-        let mut stdin = child.stdin.take().ok_or("no stdin")?;
-        // the rlimit each check spent, after its answer
-        let query = script.replace("(check-sat)\n", "(check-sat)\n(get-info :rlimit)\n");
-        // write from a thread, so a solver that answers before it has read
-        // the whole query never blocks on a full output pipe
-        let writer = std::thread::spawn(recant_meter::carry(move || {
-            stdin.write_all(query.as_bytes())
-        }));
-        let out = child
-            .wait_with_output()
-            .map_err(|e| format!("waiting for z3: {e}"))?;
-        let written = writer.join().map_err(|_| "the writer thread panicked")?;
+        let stdin = child.stdin.take().ok_or("no stdin")?;
+        let (out, written) = std::thread::scope(|s| {
+            let writer = s.spawn(recant_meter::carry(move || {
+                write_script_with_rlimit(stdin, script)
+            }));
+            let out = child
+                .wait_with_output()
+                .map_err(|e| format!("waiting for z3: {e}"));
+            let written = writer.join().map_err(|_| "the writer thread panicked");
+            (out, written)
+        });
+        let out = out?;
+        let written = written?;
         let raw = String::from_utf8_lossy(&out.stdout);
         let mut spent = 0;
         let mut stdout = String::with_capacity(raw.len());
@@ -423,83 +424,26 @@ impl Z3 {
     }
 }
 
+fn write_script_with_rlimit<W: Write>(writer: W, script: &str) -> std::io::Result<()> {
+    const CHECK_SAT: &str = "(check-sat)\n";
+    const CHECK_SAT_RLIMIT: &[u8] = b"(check-sat)\n(get-info :rlimit)\n";
+    let mut w = std::io::BufWriter::with_capacity(64 * 1024, writer);
+    let mut rest = script;
+    while let Some((head, tail)) = rest.split_once(CHECK_SAT) {
+        w.write_all(head.as_bytes())?;
+        w.write_all(CHECK_SAT_RLIMIT)?;
+        rest = tail;
+    }
+    w.write_all(rest.as_bytes())?;
+    w.flush()
+}
+
+#[cfg(test)]
+#[path = "solver_tests.rs"]
+mod solver_tests;
+
 #[cfg(test)]
 mod tests {
-    use super::Z3;
-    use std::os::unix::fs::PermissionsExt;
-
-    /// A stand-in solver: a script that reads the query and prints `out`,
-    /// then exits with `code` (not the pinned binary: only `run_for`'s
-    /// reading of a run is tested here).
-    fn fake(name: &str, out: &str, code: i32) -> Z3 {
-        let dir = std::env::temp_dir().join(format!("recant-fake-z3-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("a temporary dir");
-        let bin = dir.join(name);
-        let script = format!("#!/bin/sh\ncat > /dev/null\nprintf '{out}'\nexit {code}\n");
-        std::fs::write(&bin, script).expect("the script");
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).expect("mode");
-        Z3 {
-            bin: Some(bin),
-            lock: None,
-            record: None,
-        }
-    }
-
-    /// A run that does not end well is an error, so no cache keeps it
-    /// (#223): a non-zero exit after a well-formed answer (a solver killed
-    /// after it printed `sat`), and the hang guard's `timeout` with exit 0.
-    #[test]
-    fn a_run_that_does_not_end_well_is_an_error() {
-        let killed = fake("killed", "sat\\n", 137).run_for("(check-sat)\n", 10);
-        assert!(killed.is_err(), "{killed:?}");
-        let guard = fake("guard", "timeout\\n", 0).run_for("(check-sat)\n", 10);
-        assert!(guard.is_err(), "{guard:?}");
-        let fine = fake(
-            "fine",
-            "sat\\n(:rlimit 120)\\nunsat\\n(:rlimit 450)\\n((x #x04))\\n",
-            0,
-        )
-        .run_for("(check-sat)\n", 10)
-        .expect("a clean run");
-        assert_eq!(fine.stdout, "sat\nunsat\n((x #x04))\n");
-        assert_eq!(fine.rlimit, 450);
-        let dir = std::env::temp_dir().join(format!("recant-fake-z3-{}", std::process::id()));
-        std::fs::remove_dir_all(dir).ok();
-    }
-
-    #[test]
-    fn verified_version_checks_missing_mismatch_and_pinned_binary() {
-        let dir = std::env::temp_dir().join(format!("recant-verify-z3-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("a temporary dir");
-
-        let missing = dir.join("missing-z3");
-        let missing_err = super::verified_version(&missing).expect_err("missing binary fails");
-        assert!(missing_err.contains("is missing"), "{missing_err}");
-
-        let fake_bin = dir.join("fake-z3");
-        let payload = b"#!/bin/sh\necho Z3 version 5.3.3 fake\n";
-        std::fs::write(&fake_bin, payload).expect("write fake binary");
-        let mismatch_err = super::verified_version(&fake_bin).expect_err("mismatch binary fails");
-        assert!(
-            mismatch_err.contains(&crate::sha256::hex(payload)),
-            "{mismatch_err}"
-        );
-        assert!(
-            mismatch_err.contains(super::binary_sha256()),
-            "{mismatch_err}"
-        );
-
-        let _ = std::fs::remove_dir_all(&dir);
-
-        let live = super::binary_path();
-        if live.is_file() {
-            let line = super::verified_version(&live).expect("pinned Z3 binary verifies");
-            let want = format!("Z3 version {} ", super::version());
-            assert!(line.starts_with(&want), "{line}");
-        }
-    }
-
     #[test]
     fn solver_gate_caps_concurrency_and_releases_on_drop() {
         use super::SolverGate;

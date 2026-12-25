@@ -93,6 +93,14 @@ fn kept(stdout: String) -> Answer {
     }
 }
 
+fn write_entry_file(path: &Path, header: &str, output: &str, query: &str) -> std::io::Result<()> {
+    use std::io::{BufWriter, Write};
+    let file = std::fs::File::create(path)?;
+    let mut writer = BufWriter::with_capacity(64 * 1024, file);
+    entry::write_to(&mut writer, header, output, query)?;
+    writer.flush()
+}
+
 /// A count of the temporary files this process has written, for their
 /// names.
 static TEMP: AtomicU64 = AtomicU64::new(0);
@@ -183,12 +191,20 @@ impl Cache {
     /// from an entry that is not corrupt and whose header and query are
     /// exactly these.
     pub fn lookup(&self, query: &str, rlimit: u64) -> Option<String> {
+        let key = self.key(query, rlimit);
+        self.lookup_key(&key, query, rlimit)
+    }
+
+    fn lookup_key(&self, key: &str, query: &str, rlimit: u64) -> Option<String> {
         use std::io::Read;
         let header = self.header(rlimit);
-        let path = self.path(&self.key(query, rlimit));
+        let path = self.path(key);
         let mut file = std::fs::File::open(&path).ok()?;
         let meta = file.metadata().ok();
-        let mut bytes = Vec::with_capacity(meta.as_ref().map_or(0, |m| m.len() as usize));
+        let cap = meta
+            .as_ref()
+            .map_or(0, |m| m.len().saturating_add(1) as usize);
+        let mut bytes = Vec::with_capacity(cap);
         file.read_to_end(&mut bytes).ok()?;
         let output = entry::read_matching_bytes(&bytes, &header, query)?;
         // Refresh mtime for LRU trimming ([`Cache::trim`]) when older than 60 s
@@ -208,6 +224,11 @@ impl Cache {
     /// resource limit `rlimit`: written to a temporary file, then renamed
     /// over the entry.
     pub fn store(&self, query: &str, rlimit: u64, output: &str) -> Result<(), String> {
+        let key = self.key(query, rlimit);
+        self.store_key(&key, query, rlimit, output)
+    }
+
+    fn store_key(&self, key: &str, query: &str, rlimit: u64, output: &str) -> Result<(), String> {
         // the first store of a process trims the cache to its bound, throttled
         // across processes via a sibling stamp file outside `self.dir` so
         // concurrent subprocesses do not each stat 40k+ entries
@@ -234,15 +255,18 @@ impl Cache {
                 }
             }
         });
-        let key = self.key(query, rlimit);
         let err = |e: std::io::Error| format!("{}: {e}", self.dir.display());
         std::fs::create_dir_all(&self.dir).map_err(err)?;
         let n = TEMP.fetch_add(1, Ordering::Relaxed);
         let temp = self
             .dir
             .join(format!(".{key}.{}.{n}.tmp", std::process::id()));
-        std::fs::write(&temp, entry::text(&self.header(rlimit), output, query)).map_err(err)?;
-        std::fs::rename(&temp, self.path(&key)).map_err(|e| {
+        let header = self.header(rlimit);
+        if let Err(e) = write_entry_file(&temp, &header, output, query) {
+            std::fs::remove_file(&temp).ok();
+            return Err(err(e));
+        }
+        std::fs::rename(&temp, self.path(key)).map_err(|e| {
             std::fs::remove_file(&temp).ok();
             err(e)
         })
@@ -278,17 +302,23 @@ impl Cache {
     /// [`Cache::output`] from the cache or the solver.
     fn solved(&self, z3: &Z3, query: &str, rlimit: u64) -> Result<Answer, String> {
         let fresh = z3.recorder().is_some_and(|r| r.fresh());
-        let look = || (!fresh).then(|| self.lookup(query, rlimit)).flatten();
+        let key = self.key(query, rlimit);
+        let look = || {
+            if fresh {
+                return None;
+            }
+            self.lookup_key(&key, query, rlimit)
+        };
         if let Some(o) = look() {
             return Ok(kept(o));
         }
-        let running = format!("{}\n{}", self.dir.display(), self.key(query, rlimit));
+        let running = format!("{}\n{key}", self.dir.display());
         cert_par::one_at_a_time(&running, || {
             if let Some(o) = look() {
                 return Ok(kept(o));
             }
             let ans = z3.run_for(query, rlimit)?;
-            self.store(query, rlimit, &ans.stdout).ok();
+            self.store_key(&key, query, rlimit, &ans.stdout).ok();
             Ok(ans)
         })
     }
@@ -304,5 +334,42 @@ impl Cache {
     ) -> Result<(Vec<String>, f64, u64), String> {
         let ans = self.output(z3, query, rlimit)?;
         Ok((statuses(&ans.stdout)?, ans.secs, ans.rlimit))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Cache;
+    use crate::cert_cache_entry as entry;
+
+    #[test]
+    fn store_key_streams_identical_bytes_and_rejects_one_byte_flip() {
+        let dir = std::env::temp_dir().join(format!("recant-cache-st-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let c = Cache::at(&dir, "5.3.3 fcd0");
+        let query = "(set-logic QF_BV)\n(declare-const x (_ BitVec 8))\n(check-sat)\n";
+        let output = "sat\n";
+        let rlimit = 100;
+        let key = c.key(query, rlimit);
+        c.store_key(&key, query, rlimit, output).expect("stored");
+
+        let path = c.path(&key);
+        let on_disk = std::fs::read(&path).expect("read entry");
+        let expected = entry::text(&c.header(rlimit), output, query);
+        assert_eq!(on_disk, expected.as_bytes());
+        assert_eq!(c.lookup_key(&key, query, rlimit).as_deref(), Some(output));
+        assert_eq!(c.lookup(query, rlimit).as_deref(), Some(output));
+
+        let mut flipped = on_disk.clone();
+        let last = flipped.len() - 2;
+        flipped[last] = match flipped[last] {
+            b'0' => b'1',
+            _ => b'0',
+        };
+        std::fs::write(&path, &flipped).expect("write corrupt");
+        assert_eq!(c.lookup_key(&key, query, rlimit), None);
+        assert_eq!(c.lookup(query, rlimit), None);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

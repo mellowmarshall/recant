@@ -20,6 +20,7 @@
 
 use crate::model::{Response, responses};
 use crate::sha256;
+use std::io::Write;
 
 /// The answers an output may hold: the decided ones, then the undecided.
 pub const ANSWERS: [&str; 4] = ["sat", "unsat", "unknown", "timeout"];
@@ -82,6 +83,31 @@ pub fn text(header: &str, output: &str, query: &str) -> String {
     );
     let sum = sha256::hex(body.as_bytes());
     format!("{body}; sha256 {sum}\n")
+}
+
+pub(crate) fn write_to<W: Write>(
+    writer: &mut W,
+    header: &str,
+    output: &str,
+    query: &str,
+) -> std::io::Result<()> {
+    let mut hasher = sha256::Hasher::new();
+    let len_line = format!("\n; output: {} bytes\n", output.len());
+    let parts: [&[u8]; 5] = [
+        header.as_bytes(),
+        len_line.as_bytes(),
+        output.as_bytes(),
+        query.as_bytes(),
+        b"\n",
+    ];
+    for part in parts {
+        hasher.update(part);
+        writer.write_all(part)?;
+    }
+    let sum = hasher.finish_hex();
+    writer.write_all(b"; sha256 ")?;
+    writer.write_all(sum.as_bytes())?;
+    writer.write_all(b"\n")
 }
 
 /// Borrowed parts of a validated cache entry (`header`, `output`, `query`).
@@ -174,4 +200,75 @@ pub fn older(text: &str, checker: u32) -> bool {
         .and_then(|r| r.split(',').next())
         .and_then(|v| v.parse::<u32>().ok())
         .is_some_and(|v| v != checker)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{read, read_matching_bytes, text, well_formed, write_to};
+    use std::io::{BufWriter, Write};
+
+    #[test]
+    fn write_to_matches_text_and_rejects_single_byte_flip() {
+        let header = "; recant-smt cert cache: checker 3, z3 5.3.3 fcd0, rlimit 100";
+        let big_query = format!(
+            "(set-logic QF_BV)\n{}(check-sat)\n",
+            "(assert (= (_ bv1 32) (_ bv1 32)))\n".repeat(2500)
+        );
+        let model_q = "(declare-const x (_ BitVec 8))\n(check-sat)\n";
+        let cases: [(&str, &str); 4] = [
+            ("sat\nunsat\n", "(check-sat)\n(reset)\n(check-sat)\n"),
+            ("sat\n((x #x04))\n", model_q),
+            ("unknown\n", ""),
+            ("sat\nunsat\n", &big_query),
+        ];
+        for (output, query) in cases {
+            let expected = text(header, output, query);
+            let mut raw = Vec::new();
+            {
+                let mut bw = BufWriter::new(&mut raw);
+                write_to(&mut bw, header, output, query).expect("write_to");
+                bw.flush().expect("flush");
+            }
+            assert_eq!(raw, expected.as_bytes());
+            let decoded = std::str::from_utf8(&raw).expect("utf8");
+            let parsed = read(decoded).expect("read");
+            assert_eq!(parsed.header, header);
+            assert_eq!(parsed.output, output);
+            assert_eq!(parsed.query, query);
+            assert_eq!(
+                read_matching_bytes(&raw, header, query).as_deref(),
+                Some(output)
+            );
+
+            let mut bad_sum = raw.clone();
+            let last = bad_sum.len() - 2;
+            bad_sum[last] = match bad_sum[last] {
+                b'0' => b'1',
+                _ => b'0',
+            };
+            assert_eq!(read_matching_bytes(&bad_sum, header, query), None);
+            let bad_text = std::str::from_utf8(&bad_sum).expect("utf8");
+            assert_eq!(read(bad_text), None);
+
+            let prefix = format!("{header}\n; output: {} bytes\n", output.len());
+            let mut bad_body = raw.clone();
+            bad_body[prefix.len()] ^= 0x01;
+            assert_eq!(read_matching_bytes(&bad_body, header, query), None);
+            let bad_body_text = std::str::from_utf8(&bad_body).expect("utf8");
+            assert_eq!(read(bad_body_text), None);
+        }
+
+        let mut model_raw = Vec::new();
+        let model_out = "sat\n((x #x04))\n";
+        write_to(&mut model_raw, header, model_out, model_q).expect("write_to");
+        let pos = model_raw
+            .windows(4)
+            .position(|w| w == b"#x04")
+            .expect("#x04");
+        model_raw[pos + 3] = b'5';
+        assert!(well_formed("sat\n((x #x05))\n"));
+        assert_eq!(read_matching_bytes(&model_raw, header, model_q), None);
+        let model_text = std::str::from_utf8(&model_raw).expect("utf8");
+        assert_eq!(read(model_text), None);
+    }
 }

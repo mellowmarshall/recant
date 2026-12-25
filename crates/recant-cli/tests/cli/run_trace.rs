@@ -1,33 +1,23 @@
+use crate::cli_json::{self, Json};
 use crate::support::{Temp, recant};
 use recant_cli::exit::Exit;
-use std::{
-    io::Write,
-    process::{Command, Stdio},
-};
+use std::collections::BTreeMap;
 
-fn json(out: &[&str], checks: &str) {
-    let code = format!(
-        "import json,sys\nr = [json.loads(s) for s in sys.stdin.read().split('\\x1e')]\nj = r[0]\n{checks}\n"
-    );
-    let mut child = Command::new("python3")
-        .args(["-c", &code])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(out.join("\x1e").as_bytes())
-        .unwrap();
-    let result = child.wait_with_output().unwrap();
-    assert!(
-        result.status.success(),
-        "{}\n{out:?}",
-        String::from_utf8_lossy(&result.stderr)
-    );
+fn parse_records(out: &[&str]) -> Vec<Json> {
+    out.iter().copied().map(cli_json::parse).collect()
+}
+
+fn obj_ints(pairs: &[(&str, i64)]) -> Json {
+    Json::Obj(
+        pairs
+            .iter()
+            .map(|&(k, v)| (k.to_owned(), Json::Int(v)))
+            .collect::<BTreeMap<_, _>>(),
+    )
+}
+
+fn ints(v: &Json) -> Vec<i64> {
+    v.as_arr().iter().map(Json::as_i64).collect()
 }
 
 #[test]
@@ -48,26 +38,81 @@ fn run_trace_reverses_deltas_and_maps_backward_indices() {
         "9,0 m 5",
     ]);
     assert_eq!((f.code, b.code), (Exit::Ok, Exit::Ok), "{f:?} {b:?}");
-    json(
-        &[&f.out, &b.out],
-        r#"
-f,b = r
-assert f['vars'] == {'x':9,'a':0} and f['memory'] == [5]
-assert b['vars'] == {'x':3,'a':0} and b['memory'] == [9]
-assert f['steps'] == b['steps'] == 5
-assert not f['truncated'] and not b['truncated']
-fe = [e for e in f['events'] if e['deltas']]
-be = [e for e in b['events'] if e['deltas']][::-1]
-assert len(fe) == len(be) == 4
-for a,z in zip(fe,be):
- assert (a['line'],a['col'],a['site']) == (z['line'],z['col'],z['site'])
- assert a['dir'] == 'forward' and z['dir'] == 'backward'
- assert [(d['target'],d['before'],d['after']) for d in a['deltas']] == [(d['target'],d['after'],d['before']) for d in z['deltas']]
-assert [(e['line'],e['col']) for e in fe] == [(3,3),(4,3),(5,3),(6,3)]
-assert any(d['target']=='m[0]' for e in fe for d in e['deltas'])
-assert any(d['target']=='park(x)' for e in fe for d in e['deltas'])
-"#,
-    );
+    let recs = parse_records(&[&f.out, &b.out]);
+    let (fj, bj) = (&recs[0], &recs[1]);
+    assert_eq!(fj.field("vars"), &obj_ints(&[("x", 9), ("a", 0)]));
+    assert_eq!(ints(fj.field("memory")), [5]);
+    assert_eq!(bj.field("vars"), &obj_ints(&[("x", 3), ("a", 0)]));
+    assert_eq!(ints(bj.field("memory")), [9]);
+    assert_eq!(fj.field("steps").as_i64(), 5);
+    assert_eq!(bj.field("steps").as_i64(), 5);
+    assert!(!fj.field("truncated").as_bool() && !bj.field("truncated").as_bool());
+    let fe: Vec<&Json> = fj
+        .field("events")
+        .as_arr()
+        .iter()
+        .filter(|e| !e.field("deltas").as_arr().is_empty())
+        .collect();
+    let be: Vec<&Json> = bj
+        .field("events")
+        .as_arr()
+        .iter()
+        .filter(|e| !e.field("deltas").as_arr().is_empty())
+        .rev()
+        .collect();
+    assert_eq!((fe.len(), be.len()), (4, 4));
+    for (a, z) in fe.iter().zip(&be) {
+        assert_eq!(
+            (a.field("line"), a.field("col"), a.field("site")),
+            (z.field("line"), z.field("col"), z.field("site"))
+        );
+        assert_eq!(
+            (a.field("dir").as_str(), z.field("dir").as_str()),
+            ("forward", "backward")
+        );
+        let a_deltas: Vec<(&str, &Json, &Json)> = a
+            .field("deltas")
+            .as_arr()
+            .iter()
+            .map(|d| {
+                (
+                    d.field("target").as_str(),
+                    d.field("before"),
+                    d.field("after"),
+                )
+            })
+            .collect();
+        let z_deltas: Vec<(&str, &Json, &Json)> = z
+            .field("deltas")
+            .as_arr()
+            .iter()
+            .map(|d| {
+                (
+                    d.field("target").as_str(),
+                    d.field("after"),
+                    d.field("before"),
+                )
+            })
+            .collect();
+        assert_eq!(a_deltas, z_deltas);
+    }
+    let coords: Vec<(i64, i64)> = fe
+        .iter()
+        .map(|e| (e.field("line").as_i64(), e.field("col").as_i64()))
+        .collect();
+    assert_eq!(coords, [(3, 3), (4, 3), (5, 3), (6, 3)]);
+    assert!(fe.iter().any(|e| {
+        e.field("deltas")
+            .as_arr()
+            .iter()
+            .any(|d| d.field("target").as_str() == "m[0]")
+    }));
+    assert!(fe.iter().any(|e| {
+        e.field("deltas")
+            .as_arr()
+            .iter()
+            .any(|d| d.field("target").as_str() == "park(x)")
+    }));
     let human = recant(&["run", path, "--trace", "--store", "3,0 m 9"]);
     assert_eq!(human.code, Exit::Ok);
     for expected in [
@@ -87,16 +132,32 @@ fn run_trace_nested_cant_recant_and_ed2027_memory_locations() {
     let path = file.path().to_str().unwrap();
     let r = recant(&["run", path, "--trace", "--json", "--store", "0,0 m 0,0"]);
     assert_eq!(r.code, Exit::Ok, "{r:?}");
-    json(
-        &[&r.out],
-        r#"
-assert j['ok'] and j['memory'] == [3,0]
-assert any(e['depth']==2 and 'leaf' in e['proc'] and e['dir']=='forward' and e['line']==6 and e['col']==3 for e in j['events'])
-assert any(e['depth']==2 and 'leaf' in e['proc'] and e['dir']=='backward' and e['line']==6 and e['col']==3 for e in j['events'])
-assert any(e['line']==13 and e['col']==3 and any(d['target']=='m[0]' for d in e['deltas']) for e in j['events'])
-assert any(e['op']=='uncall' and e['depth']==0 and e['line']==14 and e['col']==3 for e in j['events'])
-"#,
-    );
+    let j = &parse_records(&[&r.out])[0];
+    assert!(j.field("ok").as_bool() && ints(j.field("memory")) == [3, 0]);
+    let events = j.field("events").as_arr();
+    for dir in ["forward", "backward"] {
+        assert!(events.iter().any(|e| {
+            e.field("depth") == &Json::Int(2)
+                && e.field("proc").as_str().contains("leaf")
+                && e.field("dir").as_str() == dir
+                && e.field("line") == &Json::Int(6)
+                && e.field("col") == &Json::Int(3)
+        }));
+    }
+    assert!(events.iter().any(|e| {
+        e.field("line") == &Json::Int(13)
+            && e.field("col") == &Json::Int(3)
+            && e.field("deltas")
+                .as_arr()
+                .iter()
+                .any(|d| d.field("target").as_str() == "m[0]")
+    }));
+    assert!(events.iter().any(|e| {
+        e.field("op").as_str() == "uncall"
+            && e.field("depth") == &Json::Int(0)
+            && e.field("line") == &Json::Int(14)
+            && e.field("col") == &Json::Int(3)
+    }));
 }
 
 #[test]
@@ -113,23 +174,44 @@ fn run_trace_stop_backtrace_live_store_and_fuel() {
     ] {
         let r = recant(&[vec!["run", path], flags].concat());
         assert_eq!(r.code, Exit::Stop, "{r:?}");
-        json(
-            &[&r.out],
-            r#"
-assert not j['ok'] and j['stop']=='SAssert'
-assert j['stop_location']=={'line':4,'col':31}
-assert [f['proc'] for f in j['backtrace']]==['main','outer','inner']
-assert [f['depth'] for f in j['backtrace']]==[0,1,2]
-assert [(f['line'],f['col']) for f in j['backtrace'][:2]]==[(8,3),(6,3)]
-assert j['store_at_stop']['vars']=={'x':7} and j['vars']=={'x':7}
-"#,
+        let j = &parse_records(&[&r.out])[0];
+        assert!(!j.field("ok").as_bool() && j.field("stop").as_str() == "SAssert");
+        assert_eq!(
+            j.field("stop_location"),
+            &obj_ints(&[("line", 4), ("col", 31)])
         );
+        let bt = j.field("backtrace").as_arr();
+        let procs: Vec<&str> = bt.iter().map(|f| f.field("proc").as_str()).collect();
+        let depths: Vec<i64> = bt.iter().map(|f| f.field("depth").as_i64()).collect();
+        let head_coords: Vec<(i64, i64)> = bt[..2]
+            .iter()
+            .map(|f| (f.field("line").as_i64(), f.field("col").as_i64()))
+            .collect();
+        assert_eq!(procs, ["main", "outer", "inner"]);
+        assert_eq!(depths, [0, 1, 2]);
+        assert_eq!(head_coords, [(8, 3), (6, 3)]);
+        let want_x = obj_ints(&[("x", 7)]);
+        assert_eq!(j.field("store_at_stop").field("vars"), &want_x);
+        assert_eq!(j.field("vars"), &want_x);
     }
     let fuel = recant(&["run", path, "--trace", "--json", "--fuel", "2"]);
     assert_eq!(fuel.code, Exit::Stop, "{fuel:?}");
-    json(
-        &[&fuel.out],
-        "assert j['stop']=='SFuel' and j['stop_location']=={'line':6,'col':3}\nassert [f['proc'] for f in j['backtrace']]==['main','outer']\nassert j['store_at_stop']['vars']=={'x':0}",
+    let fj = &parse_records(&[&fuel.out])[0];
+    assert_eq!(fj.field("stop").as_str(), "SFuel");
+    assert_eq!(
+        fj.field("stop_location"),
+        &obj_ints(&[("line", 6), ("col", 3)])
+    );
+    let procs: Vec<&str> = fj
+        .field("backtrace")
+        .as_arr()
+        .iter()
+        .map(|f| f.field("proc").as_str())
+        .collect();
+    assert_eq!(procs, ["main", "outer"]);
+    assert_eq!(
+        fj.field("store_at_stop").field("vars"),
+        &obj_ints(&[("x", 0)])
     );
     let human = recant(&["run", path, "--trace"]);
     assert_eq!(human.code, Exit::Stop);
@@ -177,18 +259,26 @@ fn run_trace_array_oob_division_and_backward_horizon() {
             .concat(),
         );
         assert_eq!(r.code, Exit::Stop, "{r:?}");
-        json(
-            &[&r.out],
-            &format!(
-                "assert j['stop']=='{stop}' and j['stop_location']=={{'line':{line},'col':{col}}}\nassert j['backtrace'][0]['proc']=='main'\nassert j['store_at_stop']['vars']['x']=={}",
-                if line == 6 {
-                    5
-                } else if stop == "SHorizon" {
-                    7
-                } else {
-                    4
-                }
-            ),
+        let j = &parse_records(&[&r.out])[0];
+        assert_eq!(j.field("stop").as_str(), stop);
+        assert_eq!(
+            j.field("stop_location"),
+            &obj_ints(&[("line", line), ("col", col)])
+        );
+        assert_eq!(
+            j.field("backtrace").as_arr()[0].field("proc").as_str(),
+            "main"
+        );
+        let want_x = if line == 6 {
+            5
+        } else if stop == "SHorizon" {
+            7
+        } else {
+            4
+        };
+        assert_eq!(
+            j.field("store_at_stop").field("vars").field("x").as_i64(),
+            want_x
         );
     }
 }
@@ -200,26 +290,32 @@ fn run_trace_json_engines_truncation_optimization_and_outputs() {
     for engine in ["mir", "emu"] {
         let r = recant(&["run", path, "--json", "--engine", engine]);
         assert_eq!(r.code, Exit::Ok, "{r:?}");
-        json(
-            &[&r.out],
-            &format!(
-                "assert j['ok'] and j['engine']=='{engine}' and j['vars']=={{'x':3}}\nassert j['final_store']['vars']==j['vars'] and 'events' not in j\nassert j['steps']>0"
-            ),
-        );
+        let j = &parse_records(&[&r.out])[0];
+        assert!(j.field("ok").as_bool());
+        assert_eq!(j.field("engine").as_str(), engine);
+        assert_eq!(j.field("vars"), &obj_ints(&[("x", 3)]));
+        assert_eq!(j.field("final_store").field("vars"), j.field("vars"));
+        assert!(j.get("events").is_none());
+        assert!(j.field("steps").as_i64() > 0);
         let plain = recant(&["run", path, "--engine", engine]);
         assert_eq!((plain.code, plain.out.as_str()), (Exit::Ok, "[3]\n"));
     }
     let r = recant(&["run", path, "--trace", "--trace-limit", "1", "--json"]);
     assert_eq!(r.code, Exit::Ok, "{r:?}");
-    json(
-        &[&r.out],
-        "assert len(j['events'])==1 and j['truncated'] and j['steps']==3\nassert j['vars']=={'x':3}",
-    );
+    let j = &parse_records(&[&r.out])[0];
+    assert_eq!(j.field("events").as_arr().len(), 1);
+    assert!(j.field("truncated").as_bool());
+    assert_eq!(j.field("steps").as_i64(), 3);
+    assert_eq!(j.field("vars"), &obj_ints(&[("x", 3)]));
     let opt = recant(&["run", path, "--opt", "--trace", "--json"]);
     assert_eq!(opt.code, Exit::Ok, "{opt:?}");
-    json(
-        &[&opt.out],
-        "assert j['vars']=={'x':3}\nassert all(e['line'] is None and e['col'] is None for e in j['events'])",
+    let oj = &parse_records(&[&opt.out])[0];
+    assert_eq!(oj.field("vars"), &obj_ints(&[("x", 3)]));
+    assert!(
+        oj.field("events")
+            .as_arr()
+            .iter()
+            .all(|e| e.field("line").is_null() && e.field("col").is_null())
     );
     let io = Temp::with(
         "trace-output.rc",
@@ -236,9 +332,12 @@ fn run_trace_json_engines_truncation_optimization_and_outputs() {
             "12",
         ]);
         assert_eq!(r.code, Exit::Stop, "{r:?}");
-        json(
-            &[&r.out],
-            "assert j['stop']=='SAssert' and j['outputs']==[12]\nassert j['store_at_stop']['vars']['x']==12",
+        let j = &parse_records(&[&r.out])[0];
+        assert_eq!(j.field("stop").as_str(), "SAssert");
+        assert_eq!(ints(j.field("outputs")), [12]);
+        assert_eq!(
+            j.field("store_at_stop").field("vars").field("x").as_i64(),
+            12
         );
     }
 }

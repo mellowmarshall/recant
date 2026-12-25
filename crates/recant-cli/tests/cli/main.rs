@@ -60,6 +60,7 @@ mod check_snapshot;
 mod check_stdin;
 mod check_v2;
 mod check_zero_burn;
+mod cli_json;
 mod completions_parity;
 mod completions_sarif;
 mod const_cli_e2e;

@@ -193,6 +193,10 @@ const CORE: &[Entry] = &[
         "tier2_stage1_c_matches_every_run_line_and_compiles_its_own_source",
         &[(Parse, 1_100_000), (Child, 2)],
     ),
+    (
+        "tier2_doctor_checks_extracted_release_bundle_and_path_fallback",
+        &[(Parse, 1_800), (Child, 4)],
+    ),
 ];
 
 const TOTAL: usize = CORE.len() + stdlib_apps::ENTRIES.len();

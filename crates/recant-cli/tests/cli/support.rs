@@ -97,7 +97,7 @@ pub fn recant_scorecard_in<S: AsRef<std::ffi::OsStr>>(
 /// Run `c`, stopped after `limit` when there is one; when the calling test
 /// has a budget account, charges one `Child` and forwards the child's own
 /// work via `RECANT_METER_OUT`.
-fn run_metered(c: &mut Command, limit: Option<Duration>) -> Output {
+pub(crate) fn run_metered(c: &mut Command, limit: Option<Duration>) -> Output {
     let metered = recant_meter::active();
     let meter = metered.then(|| Temp::new("meter.txt"));
     if let Some(m) = &meter {
@@ -313,4 +313,120 @@ pub(crate) fn go_cache() -> PathBuf {
     let cache = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("go-cache");
     std::fs::create_dir_all(&cache).expect("shared Go cache directory");
     cache
+}
+
+pub(crate) fn shared_native_tmp() -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("recant-native-shared");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        if let Some(parent) = dir.parent() {
+            std::fs::create_dir_all(parent).expect("shared native tmpdir parent");
+        }
+        let mut builder = std::fs::DirBuilder::new();
+        builder.mode(0o700);
+        match builder.create(&dir) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
+                    .expect("shared native tmpdir permissions");
+            }
+            Err(e) => panic!("shared native tmpdir: {e}"),
+        }
+    }
+    #[cfg(not(unix))]
+    std::fs::create_dir_all(&dir).expect("shared native tmpdir");
+    dir
+}
+
+pub(crate) struct TempDir(PathBuf);
+
+impl TempDir {
+    fn create_in(base: &Path, tag: &str) -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let pid = std::process::id();
+        loop {
+            let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let dir = base.join(format!("recant-cli-dir-{pid}-{n}-{tag}"));
+            match std::fs::create_dir(&dir) {
+                Ok(()) => return Self(dir),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => panic!("create {}: {e}", dir.display()),
+            }
+        }
+    }
+
+    pub(crate) fn new(tag: &str) -> Self {
+        Self::create_in(Path::new(env!("CARGO_TARGET_TMPDIR")), tag)
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn in_system_tmp(tag: &str) -> Self {
+        Self::create_in(&std::env::temp_dir(), tag)
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.0
+    }
+
+    pub(crate) fn write(&self, rel: &str, text: &str) -> PathBuf {
+        let path = self.0.join(rel);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).expect("create parent directory");
+        }
+        std::fs::write(&path, text).expect("write temporary file");
+        path
+    }
+}
+
+fn make_writable(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let Ok(meta) = std::fs::symlink_metadata(path) else {
+            return;
+        };
+        if meta.file_type().is_symlink() {
+            return;
+        }
+        let dir = meta.is_dir();
+        let mode = if dir { 0o700 } else { 0o600 };
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode));
+        if dir && let Ok(entries) = std::fs::read_dir(path) {
+            for entry in entries.flatten() {
+                make_writable(&entry.path());
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        make_writable(&self.0);
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn temp_dir_cleans_up_readonly_entries_on_drop() {
+    let dir = TempDir::new("readonly-drop");
+    let nested = dir.write("sub/file.txt", "data");
+    let root = dir.path().to_path_buf();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&nested, std::fs::Permissions::from_mode(0o444))
+            .expect("readonly file");
+        std::fs::set_permissions(
+            nested.parent().expect("parent"),
+            std::fs::Permissions::from_mode(0o555),
+        )
+        .expect("readonly dir");
+    }
+    #[cfg(not(unix))]
+    let _ = nested;
+    drop(dir);
+    assert!(!root.exists(), "TempDir drop removed {}", root.display());
 }

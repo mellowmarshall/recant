@@ -123,8 +123,9 @@ fn system(d: &Design, l: (Load, Load)) -> (Vec<f64>, Vec<f64>) {
     (a, b)
 }
 
-/// `e^{M}` of an `n × n` matrix (scaling and squaring, Taylor terms).
-fn expm(m: &[f64], n: usize) -> Vec<f64> {
+/// `e^{M}` of an `n × n` matrix into `buf[1]` (scaling and squaring, Taylor terms).
+fn expm_into(m: &[f64], n: usize, buf: &mut [Vec<f64>; 4]) {
+    let [a, out, term, tmp] = buf;
     let norm = (0..n)
         .map(|j| (0..n).map(|i| m[i * n + j].abs()).sum::<f64>())
         .fold(0.0, f64::max);
@@ -134,70 +135,96 @@ fn expm(m: &[f64], n: usize) -> Vec<f64> {
         0
     };
     let scale = 0.5f64.powi(s);
-    let a: Vec<f64> = m.iter().map(|x| x * scale).collect();
-    let mut out = identity(n);
-    let mut term = identity(n);
+    for (dst, &src) in a.iter_mut().zip(m) {
+        *dst = src * scale;
+    }
+    set_identity(out, n);
+    set_identity(term, n);
     for t in 1..=20 {
-        term = matmul(&term, &a, n);
-        term.iter_mut().for_each(|x| *x /= t as f64);
-        out.iter_mut().zip(&term).for_each(|(o, x)| *o += x);
+        matmul_into(term, a, tmp, n);
+        let td = t as f64;
+        let (mut max_t, mut max_o, mut changed) = (0.0f64, 0.0f64, false);
+        for (o, x) in out.iter_mut().zip(tmp.iter_mut()) {
+            *x /= td;
+            max_t = max_t.max(x.abs());
+            let next = *o + *x;
+            changed |= next != *o;
+            *o = next;
+            max_o = max_o.max(next.abs());
+        }
+        std::mem::swap(term, tmp);
+        if !changed && max_t <= 1e-16 * max_o {
+            break;
+        }
     }
     for _ in 0..s {
-        out = matmul(&out, &out, n);
+        matmul_into(out, out, tmp, n);
+        std::mem::swap(out, tmp);
     }
+}
+
+/// `e^{M}` of an `n × n` matrix (scaling and squaring, Taylor terms).
+fn expm(m: &[f64], n: usize) -> Vec<f64> {
+    let mut buf = std::array::from_fn(|_| vec![0.0; n * n]);
+    expm_into(m, n, &mut buf);
+    let [_, out, _, _] = buf;
     out
 }
 
-fn identity(n: usize) -> Vec<f64> {
-    let mut m = vec![0.0; n * n];
+fn set_identity(m: &mut [f64], n: usize) {
+    m.fill(0.0);
     (0..n).for_each(|i| m[i * n + i] = 1.0);
-    m
 }
 
-fn matmul(a: &[f64], b: &[f64], n: usize) -> Vec<f64> {
-    let mut c = vec![0.0; n * n];
-    for i in 0..n {
-        for k in 0..n {
-            let x = a[i * n + k];
+fn matmul_into(a: &[f64], b: &[f64], c: &mut [f64], n: usize) {
+    c.fill(0.0);
+    for (a_row, c_row) in a.chunks_exact(n).zip(c.chunks_exact_mut(n)) {
+        for (b_row, &x) in b.chunks_exact(n).zip(a_row) {
             if x != 0.0 {
-                for j in 0..n {
-                    c[i * n + j] += x * b[k * n + j];
+                for (cj, &bj) in c_row.iter_mut().zip(b_row) {
+                    *cj += x * bj;
                 }
             }
         }
     }
-    c
 }
 
 impl Stepper {
     fn new(d: &Design, l: (Load, Load), h: f64) -> Stepper {
         let (a, b) = system(d, l);
         let n = b.len();
-        let phi = expm(&a.iter().map(|x| x * h).collect::<Vec<_>>(), n);
+        let m = n + 2;
+        let mut aug = vec![0.0; m * m];
+        for i in 0..n {
+            for j in 0..n {
+                aug[i * m + j] = a[i * n + j] * h;
+            }
+            aug[i * m + n] = b[i] * h;
+        }
+        let mut buf = std::array::from_fn(|_| vec![0.0; m * m]);
+        let mut phi = None;
         let g = d
             .bank
             .harmonics()
             .map(|k| {
-                // augmented [x; c; s]: x' = A x + B c, c' = −ν s, s' = ν c
                 let nu = d.w(k);
-                let m = n + 2;
-                let mut aug = vec![0.0; m * m];
-                for i in 0..n {
-                    for j in 0..n {
-                        aug[i * m + j] = a[i * n + j] * h;
-                    }
-                    aug[i * m + n] = b[i] * h;
-                }
                 aug[n * m + n + 1] = -nu * h;
                 aug[(n + 1) * m + n] = nu * h;
-                let e = expm(&aug, m);
-                let col = |j: usize| (0..n).map(|i| e[i * m + j]).collect::<Vec<_>>();
-                // z0 = (1, 0): response to cos; z0 = (0, −1): to sin
-                let cos = col(n);
-                let sin: Vec<f64> = col(n + 1).iter().map(|x| -x).collect();
+                expm_into(&aug, m, &mut buf);
+                let e = &buf[1];
+                if phi.is_none() {
+                    let mut p = Vec::with_capacity(n * n);
+                    for i in 0..n {
+                        p.extend_from_slice(&e[i * m..i * m + n]);
+                    }
+                    phi = Some(p);
+                }
+                let cos = (0..n).map(|i| e[i * m + n]).collect();
+                let sin = (0..n).map(|i| -e[i * m + n + 1]).collect();
                 [cos, sin]
             })
             .collect();
+        let phi = phi.unwrap_or_else(|| expm(&a.iter().map(|x| x * h).collect::<Vec<_>>(), n));
         Stepper { phi, g }
     }
 }
@@ -264,14 +291,9 @@ pub fn run_from(p: &Plan, x0: Vec<f64>, drive: bool) -> Vec<Cycle> {
     let res_rm: Vec<f64> = plant.res.iter().map(|rr| rr.rm).collect();
     let load = |c: f64| Load { c, tau: p.tau };
 
-    // Precompute per-step trig and target tables once per run (identical across
-    // all cycles; eliminates ~1B cos/sin calls across 16,384-cycle traces while
-    // preserving bit-exact trig values).
     let n_pts = p.steps + 1;
     let mut cs_tab = vec![0.0; n_pts * nh];
     let mut sn_tab = vec![0.0; n_pts * nh];
-    let mut neg_cs_tab = vec![0.0; p.steps * nh];
-    let mut neg_sn_tab = vec![0.0; p.steps * nh];
     let target_tab: Vec<f64> = (0..p.steps)
         .map(|s| d.target_at(2.0 * PI * s as f64 / steps_f))
         .collect();
@@ -282,11 +304,6 @@ pub fn run_from(p: &Plan, x0: Vec<f64>, drive: bool) -> Vec<Cycle> {
             let kt = k as f64 * theta;
             cs_tab[base + hk] = kt.cos();
             sn_tab[base + hk] = kt.sin();
-            if s < p.steps {
-                let nkt = -(k as f64) * theta;
-                neg_cs_tab[base + hk] = nkt.cos();
-                neg_sn_tab[base + hk] = nkt.sin();
-            }
         }
     }
 
@@ -333,6 +350,7 @@ pub fn run_from(p: &Plan, x0: Vec<f64>, drive: bool) -> Vec<Cycle> {
     };
     let half_steps = p.steps / 2;
     let half_h = 0.5 * h;
+    let stepper = |l: Loads| Stepper::new(&plant, (load(l.0), load(l.1)), h);
     for (ci, &next) in p.cycles.iter().enumerate() {
         let mut c = Cycle {
             loads: next,
@@ -350,10 +368,16 @@ pub fn run_from(p: &Plan, x0: Vec<f64>, drive: bool) -> Vec<Cycle> {
             updated: false,
         };
         let mut prev: Option<[f64; 5]> = None;
-        let mut cur_key = (loads.0.to_bits(), loads.1.to_bits());
-        cache
-            .entry(cur_key)
-            .or_insert_with(|| Stepper::new(&plant, (load(loads.0), load(loads.1)), h));
+        let key0 = (loads.0.to_bits(), loads.1.to_bits());
+        let (mut st, st_next) = if next != loads {
+            let key1 = (next.0.to_bits(), next.1.to_bits());
+            cache.entry(key0).or_insert_with(|| stepper(loads));
+            cache.entry(key1).or_insert_with(|| stepper(next));
+            (&cache[&key0], &cache[&key1])
+        } else {
+            let s: &Stepper = cache.entry(key0).or_insert_with(|| stepper(loads));
+            (s, s)
+        };
         for s in 0..=p.steps {
             let i_s = i_s_tab[s];
             let mut now = powers(&x, gl, gb, i_s);
@@ -369,17 +393,12 @@ pub fn run_from(p: &Plan, x0: Vec<f64>, drive: bool) -> Vec<Cycle> {
                 }
                 c.sustained += half_h * (pv[4] + now[4]);
             }
-            // the load change closes the interval before it with the old
-            // state and opens the next with the new one
             if s == half_steps && next != loads {
                 c.shared = switch(&mut x, d.c0(), loads, next);
                 loads = next;
                 gl = conductance(load(loads.0));
                 gb = conductance(load(loads.1));
-                cur_key = (loads.0.to_bits(), loads.1.to_bits());
-                cache
-                    .entry(cur_key)
-                    .or_insert_with(|| Stepper::new(&plant, (load(loads.0), load(loads.1)), h));
+                st = st_next;
                 now = powers(&x, gl, gb, i_s);
             }
             prev = Some(now);
@@ -387,7 +406,6 @@ pub fn run_from(p: &Plan, x0: Vec<f64>, drive: bool) -> Vec<Cycle> {
                 break;
             }
             steps += 1;
-            // the cycle's samples (s = 0 .. steps − 1)
             if let Some(j) = ctl.sample_at(ci, s, p.steps) {
                 ctl.record(j, x[0]);
             }
@@ -400,24 +418,15 @@ pub fn run_from(p: &Plan, x0: Vec<f64>, drive: bool) -> Vec<Cycle> {
             let base = s * nh;
             let mag = 2.0 * x0 / steps_f;
             for (hk, hv) in c.v.iter_mut().enumerate() {
-                hv.re += mag * neg_cs_tab[base + hk];
-                hv.im += mag * neg_sn_tab[base + hk];
+                hv.re += mag * cs_tab[base + hk];
+                hv.im -= mag * sn_tab[base + hk];
             }
-            let st = &cache[&cur_key];
-            for (row_idx, yi) in y.iter_mut().enumerate() {
-                let row = &st.phi[row_idx * n..(row_idx + 1) * n];
-                let mut acc = 0.0;
-                for (a, b) in row.iter().zip(&x) {
-                    acc += a * b;
-                }
-                *yi = acc;
+            for (row, yi) in st.phi.chunks_exact(n).zip(&mut y) {
+                *yi = row.iter().zip(&x).map(|(a, b)| a * b).sum();
             }
-            for hk in 0..nh {
-                let (a, b) = ctl_coeffs[hk];
-                let cs = cs_tab[base + hk];
-                let sn = sn_tab[base + hk];
-                // a cos(kθ + kωτ) + b sin(kθ + kωτ) over the step
-                let (gc, gs) = (&st.g[hk][0], &st.g[hk][1]);
+            for (hk, &(a, b)) in ctl_coeffs.iter().enumerate() {
+                let (cs, sn) = (cs_tab[base + hk], sn_tab[base + hk]);
+                let [gc, gs] = &st.g[hk];
                 let (u, w) = (a * cs + b * sn, b * cs - a * sn);
                 for ((yi, c), s) in y.iter_mut().zip(gc).zip(gs) {
                     *yi += u * c + w * s;
@@ -479,28 +488,5 @@ pub fn stored_at_start(d: &Design, drift_ppm: f64) -> f64 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn expm_of_a_rotation() {
-        let w = 0.7;
-        let e = expm(&[0.0, -w, w, 0.0], 2);
-        assert!((e[0] - w.cos()).abs() < 1e-14 && (e[2] - w.sin()).abs() < 1e-14);
-        // a large norm needs the squarings
-        let e = expm(&[-40.0, 0.0, 0.0, 0.0], 2);
-        assert!((e[0] / (-40f64).exp() - 1.0).abs() < 1e-8);
-    }
-
-    #[test]
-    fn charge_sharing() {
-        // node 1 F at 1 V, a 1 F load joining at 0 V: 0.5 V, ¼ J lost
-        let mut x = vec![1.0, 1.0, 1.0];
-        let lost = switch(&mut x, 1.0, (0.0, 0.0), (1.0, 0.0));
-        assert!((x[0] - 0.5).abs() < 1e-15 && (lost - 0.25).abs() < 1e-15);
-        // a 2 F load leaving half its stages: they take ½·1·1² = ½ J
-        let mut x = vec![1.0, 1.0, 1.0];
-        let lost = switch(&mut x, 1.0, (2.0, 0.0), (1.0, 0.0));
-        assert!((lost - 0.5).abs() < 1e-15 && (x[0] - 1.0).abs() < 1e-15);
-    }
-}
+#[path = "bank_sim_tests.rs"]
+mod tests;

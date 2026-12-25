@@ -166,21 +166,20 @@ pub fn measure_cycles(
 /// The points `(t, v)` of a deck line's `PWL(...)`, if it has one.
 pub fn pwl_points(line: &str) -> Option<Vec<(f64, f64)>> {
     let body = line.split_once("PWL(")?.1.trim_end().strip_suffix(')')?;
-    let x: Vec<f64> = body
-        .split_whitespace()
-        .filter_map(|w| w.parse().ok())
-        .collect();
-    let pts: Vec<(f64, f64)> = x
-        .chunks(2)
-        .filter(|p| p.len() == 2)
-        .map(|p| (p[0], p[1]))
-        .collect();
+    let mut vals = body.split_whitespace().filter_map(|w| w.parse().ok());
+    let mut pts = Vec::with_capacity(body.len() / 28);
+    while let (Some(t), Some(v)) = (vals.next(), vals.next()) {
+        pts.push((t, v));
+    }
     recant_meter::charge(recant_meter::Unit::DeckScan, pts.len() as u64);
     Some(pts)
 }
 
 /// The value of the PWL `p` at `t` (held at the ends).
 pub fn pwl_at(p: &[(f64, f64)], t: f64) -> f64 {
+    if p.is_empty() {
+        return 0.0;
+    }
     let k = p.partition_point(|x| x.0 <= t);
     match k {
         0 => p[0].1,
@@ -198,14 +197,14 @@ pub fn pwl_at(p: &[(f64, f64)], t: f64) -> f64 {
 /// `[t0, t1]`.
 pub fn not_periodic(text: &str, (t0, t1): (f64, f64), dt: f64, tol: f64) -> Vec<String> {
     text.lines()
-        .filter_map(|l| Some((l.split(' ').next()?.to_string(), pwl_points(l)?)))
+        .filter_map(|l| Some((l.split(' ').next()?, pwl_points(l)?)))
         .filter(|(_, p)| {
             let at = |t: f64| pwl_at(p, t);
             let (v0, v1) = (at(t0), at(t1));
             let (s0, s1) = (v0 - at(t0 - dt), v1 - at(t1 - dt));
             (v1 - v0).abs() > tol || (s1 - s0).abs() > tol
         })
-        .map(|(n, _)| n)
+        .map(|(n, _)| n.to_string())
         .collect()
 }
 
@@ -337,5 +336,20 @@ mod tests {
             vec!["Vy"]
         );
         assert!(not_periodic(tri, (0.5e-9, 2.5e-9), 0.1e-9, 1e-6).is_empty());
+    }
+
+    #[test]
+    fn pwl_guards_empty_odd_and_duplicate_time_knots() {
+        assert_eq!(pwl_points("Vx x 0 PWL()"), Some(Vec::new()));
+        assert_eq!(
+            pwl_points("Vx x 0 PWL(0 1 2 3 4)"),
+            Some(vec![(0.0, 1.0), (2.0, 3.0)])
+        );
+        assert_eq!(pwl_at(&[], 0.5), 0.0);
+        assert!(not_periodic("Vx x 0 PWL()\n", (0.0, 1.0), 0.1, 1e-6).is_empty());
+        let dup = [(0.0, 0.0), (1.0, 2.0), (1.0, 4.0), (2.0, 6.0)];
+        assert_eq!(pwl_at(&dup, 1.0), 4.0);
+        let step = [(1.0, 2.0), (1.0, 4.0)];
+        assert_eq!(pwl_at(&step, 1.0), 4.0);
     }
 }

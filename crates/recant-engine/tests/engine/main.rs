@@ -23,6 +23,7 @@ mod array;
 mod arx256;
 mod fft;
 mod grid_harmonic;
+mod hotpaths;
 mod kernels;
 mod ledger;
 mod map;

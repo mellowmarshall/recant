@@ -36,7 +36,7 @@ use recant_spice::tank_schema::{PHASES, tank_trace_header};
 use crate::config::Config;
 use crate::counters::crossing;
 use crate::ledger::{Mode, Shape};
-use crate::op::Class;
+use crate::op::{Class, Op};
 use crate::stages::{se, unit_se};
 use crate::timing::{TICKS_PER_CYCLE, latency};
 
@@ -80,6 +80,9 @@ impl Trace {
 
     /// The mean data load, F.
     pub fn mean_f(&self) -> f64 {
+        if self.rows.is_empty() {
+            return 0.0;
+        }
         self.rows.iter().map(|r| r.data_f).sum::<f64>() / self.rows.len() as f64
     }
 
@@ -90,18 +93,19 @@ impl Trace {
 
     /// The trace as TSV: [`tank_trace_header`], then one line per cycle.
     pub fn tsv(&self) -> String {
-        let mut s = tank_trace_header() + "\n";
+        let header = tank_trace_header();
+        let mut s = String::with_capacity(header.len() + 1 + self.rows.len() * 128);
+        s.push_str(&header);
+        s.push('\n');
         for r in &self.rows {
-            let p: Vec<String> = r.op_stages.iter().map(|x| format!("{x}")).collect();
+            let _ = write!(s, "{}", r.cycle);
+            for x in r.op_stages {
+                let _ = write!(s, "\t{x}");
+            }
             let _ = writeln!(
                 s,
-                "{}\t{}\t{}\t{:e}\t{:e}\t{:e}",
-                r.cycle,
-                p.join("\t"),
-                r.hold_stages,
-                r.data_f,
-                r.ballast_f,
-                r.enable_j
+                "\t{}\t{:e}\t{:e}\t{:e}",
+                r.hold_stages, r.data_f, r.ballast_f, r.enable_j
             );
         }
         s
@@ -119,12 +123,17 @@ pub fn ticks(class: Class, n: u64) -> Result<u64, String> {
 
 /// Add `n` SE of latency `lat` issued at tick `t0` to `ops`.
 fn spread(ops: &mut Vec<[f64; PHASES]>, t0: u64, n: u64, lat: u64) {
+    if lat == 0 {
+        return;
+    }
+    let end = (t0 + lat - 1) as usize / PHASES;
+    if ops.len() <= end {
+        ops.resize(end + 1, [0.0; PHASES]);
+    }
+    let per = n as f64 / lat as f64;
     for k in 0..lat {
         let t = (t0 + k) as usize;
-        if ops.len() <= t / PHASES {
-            ops.resize(t / PHASES + 1, [0.0; PHASES]);
-        }
-        ops[t / PHASES][t % PHASES] += n as f64 / lat as f64;
+        ops[t / PHASES][t % PHASES] += per;
     }
 }
 
@@ -156,11 +165,22 @@ pub fn rows_with_null_stopped(cfg: &Config, mode: Mode, stop_null: bool) -> Resu
             s.regs() + s.link_latches
         }
         Mode::Gated => {
-            for c in 0..cfg.cycles() {
-                let slot = cfg.slot_at(c).ok_or("a cycle without a slot")?;
-                for (pe, &op) in slot.iter().enumerate() {
-                    let n = se(op.class(), crossing(&cfg.topo, pe, op));
-                    spread(&mut ops, c * TICKS_PER_CYCLE, n, ticks(op.class(), n)?);
+            let mut c = 0u64;
+            for _ in 0..cfg.repeat {
+                for seg in &cfg.segments {
+                    for _ in 0..seg.repeat {
+                        for slot in &seg.slots {
+                            for (pe, &op) in slot.iter().enumerate() {
+                                if op == Op::Nop {
+                                    continue;
+                                }
+                                let n = se(op.class(), crossing(&cfg.topo, pe, op));
+                                let lat = ticks(op.class(), n)?;
+                                spread(&mut ops, c * TICKS_PER_CYCLE, n, lat);
+                            }
+                            c += 1;
+                        }
+                    }
                 }
             }
             if stop_null {

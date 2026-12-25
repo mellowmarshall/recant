@@ -93,14 +93,27 @@ pub fn decode(w: u32) -> Option<Op> {
     (encode(op) == w).then_some(op)
 }
 
+/// Word count of [`to_image`]`(cfg)` without allocating the image.
+pub(crate) fn image_len(cfg: &Config) -> u64 {
+    let header = if cfg.repeat == 1 { 2u64 } else { 3u64 };
+    let segments: u64 = cfg
+        .segments
+        .iter()
+        .map(|s| 2 + s.slots.iter().map(|slot| slot.len() as u64).sum::<u64>())
+        .sum();
+    let lists = 3 + 2 * (cfg.live.len() + cfg.consts.len() + cfg.tokens.len()) as u64;
+    header + 1 + segments + lists
+}
+
 /// The image of `cfg` (format 1 when `cfg.repeat == 1`, format 2 otherwise).
 pub fn to_image(cfg: &Config) -> Vec<u32> {
     let shape = (cfg.topo.rows | cfg.topo.cols << 8) as u32;
-    let mut out = if cfg.repeat == 1 {
-        vec![MAGIC, shape]
+    let mut out = Vec::with_capacity(image_len(cfg) as usize);
+    if cfg.repeat == 1 {
+        out.extend([MAGIC, shape]);
     } else {
-        vec![MAGIC_V2, shape, cfg.repeat]
-    };
+        out.extend([MAGIC_V2, shape, cfg.repeat]);
+    }
     out.push(cfg.segments.len() as u32);
     for s in &cfg.segments {
         out.extend([s.repeat, s.slots.len() as u32]);
@@ -119,16 +132,24 @@ pub fn to_image(cfg: &Config) -> Vec<u32> {
     out
 }
 
+fn next_word(rest: &mut &[u32]) -> Result<u32, ConfigError> {
+    let slice = *rest;
+    let Some((&w, tail)) = slice.split_first() else {
+        return Err(ConfigError("image: truncated".into()));
+    };
+    *rest = tail;
+    Ok(w)
+}
+
 /// The configuration of an image, checked ([`Config::check`]).
 pub fn from_image(words: &[u32]) -> Result<Config, ConfigError> {
     let bad = |m: &str| ConfigError(format!("image: {m}"));
-    let mut it = words.iter().copied();
-    let mut next = || it.next().ok_or_else(|| bad("truncated"));
-    let magic = next()?;
+    let mut rest = words;
+    let magic = next_word(&mut rest)?;
     if magic != MAGIC && magic != MAGIC_V2 {
         return Err(bad("bad magic"));
     }
-    let shape = next()?;
+    let shape = next_word(&mut rest)?;
     let topo = Topology {
         rows: (shape & 0xff) as usize,
         cols: (shape >> 8 & 0xff) as usize,
@@ -136,28 +157,45 @@ pub fn from_image(words: &[u32]) -> Result<Config, ConfigError> {
     if shape >> 16 != 0 {
         return Err(bad("bad shape word"));
     }
+    if topo.rows == 0 || topo.cols == 0 {
+        return Err(bad("empty array"));
+    }
     let mut cfg = Config::new(topo);
     if magic == MAGIC_V2 {
-        cfg.repeat = next()?;
+        cfg.repeat = next_word(&mut rest)?;
         if cfg.repeat == 1 {
             return Err(bad("non-canonical repeat"));
         }
     }
-    for _ in 0..next()? {
-        let repeat = next()?;
-        let len = next()? as usize;
+    let segs = next_word(&mut rest)? as usize;
+    if segs > rest.len() / 2 {
+        return Err(bad("truncated"));
+    }
+    let pes = topo.pes();
+    for _ in 0..segs {
+        let repeat = next_word(&mut rest)?;
+        let len = next_word(&mut rest)? as usize;
+        if len > rest.len() / pes {
+            return Err(bad("truncated"));
+        }
         let mut slots = Vec::with_capacity(len.min(1 << 16));
         for _ in 0..len {
-            let slot = (0..topo.pes())
-                .map(|_| next().and_then(|w| decode(w).ok_or_else(|| bad("bad operation word"))))
-                .collect::<Result<Vec<_>, _>>()?;
+            let mut slot = Vec::with_capacity(pes);
+            for _ in 0..pes {
+                let w = next_word(&mut rest)?;
+                slot.push(decode(w).ok_or_else(|| bad("bad operation word"))?);
+            }
             slots.push(slot);
         }
         cfg.segments.push(Segment { repeat, slots });
     }
     for consts in [false, true] {
-        for _ in 0..next()? {
-            let (site, v) = (next()?, next()?);
+        let count = next_word(&mut rest)? as usize;
+        if count > rest.len() / 2 {
+            return Err(bad("truncated"));
+        }
+        for _ in 0..count {
+            let (site, v) = (next_word(&mut rest)?, next_word(&mut rest)?);
             let r = Reg::new((site & 0xff) as u8).ok_or_else(|| bad("bad register"))?;
             let entry = ((site >> 8) as usize, r, v);
             if consts {
@@ -167,16 +205,67 @@ pub fn from_image(words: &[u32]) -> Result<Config, ConfigError> {
             }
         }
     }
-    for _ in 0..next()? {
-        let (site, v) = (next()?, next()?);
+    let tokens = next_word(&mut rest)? as usize;
+    if tokens > rest.len() / 2 {
+        return Err(bad("truncated"));
+    }
+    for _ in 0..tokens {
+        let (site, v) = (next_word(&mut rest)?, next_word(&mut rest)?);
         let d = *Dir::ALL
             .get((site & 0xff) as usize)
             .ok_or_else(|| bad("bad direction"))?;
         cfg.tokens.push(((site >> 8) as usize, d, v));
     }
-    if next().is_ok() {
+    if !rest.is_empty() {
         return Err(bad("trailing words"));
     }
     cfg.check()?;
     Ok(cfg)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAGIC, from_image, image_len, to_image};
+    use crate::config::{Config, SegmentBuilder, Topology};
+    use crate::op::{Dir, Op, Reg};
+
+    #[test]
+    fn image_len_matches_to_image_len() {
+        let topo = Topology::DEFAULT;
+        let empty = Config::new(topo);
+        assert_eq!(image_len(&empty), to_image(&empty).len() as u64);
+
+        let (r1, r2, r3) = (Reg::r(1), Reg::r(2), Reg::r(3));
+        let mut seg = SegmentBuilder::new(topo.pes());
+        seg.place(0, 0, Op::Neg { d: r1 });
+        seg.place(1, 2, Op::Xor { d: r2, s: r1 });
+        let mut cfg = Config::new(topo);
+        cfg.segments.push(seg.clone().finish(3));
+        cfg.live.push((0, r1, 7));
+        cfg.consts.push((1, r3, 9));
+        cfg.tokens.push((0, Dir::E, 11));
+        assert_eq!(image_len(&cfg), to_image(&cfg).len() as u64);
+
+        cfg.repeat = 4;
+        cfg.segments.push(seg.finish(2));
+        assert_eq!(image_len(&cfg), to_image(&cfg).len() as u64);
+    }
+
+    #[test]
+    fn from_image_rejects_zero_dim_and_oversized_counts() {
+        let zero_dim = [MAGIC, 0, 1, 1, u32::MAX];
+        assert!(from_image(&zero_dim).is_err());
+
+        let zero_rows = [MAGIC, 4 << 8, 1, 1, u32::MAX];
+        assert!(from_image(&zero_rows).is_err());
+
+        let zero_cols = [MAGIC, 4, 1, 1, u32::MAX];
+        assert!(from_image(&zero_cols).is_err());
+
+        let huge_slots = [MAGIC, 1 | (1 << 8), 1, 1, u32::MAX];
+        assert!(from_image(&huge_slots).is_err());
+
+        let huge_segs = [MAGIC, 1 | (1 << 8), u32::MAX];
+        assert!(from_image(&huge_segs).is_err());
+    }
 }

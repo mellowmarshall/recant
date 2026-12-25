@@ -14,7 +14,7 @@ use std::collections::VecDeque;
 use crate::alu::{self, Regs};
 use crate::config::{Config, ConfigError};
 use crate::counters::{Activity, Counters};
-use crate::image::to_image;
+use crate::image::image_len;
 use crate::op::{Dir, NREGS, Op, Reg};
 use crate::timing::{HOP_TICKS, PORT_TICKS, latency, tick};
 
@@ -81,7 +81,11 @@ enum Site {
 #[derive(Clone, Debug)]
 pub struct Array {
     cfg: Config,
+    pass_cycles: u64,
+    total_cycles: u64,
+    seg_ends: Vec<u64>,
     state: State,
+    full_latch_count: u64,
     /// Tick at which each register's value is valid (model bookkeeping,
     /// not part of the reversible state).
     reg_ready: Vec<[u64; NREGS]>,
@@ -93,6 +97,7 @@ pub struct Array {
     ready_log: Vec<(usize, usize, u64)>,
     ready_marks: Vec<usize>,
     used: Vec<[bool; 4]>,
+    used_dirty: bool,
     counters: Counters,
 }
 
@@ -114,16 +119,30 @@ impl Array {
         for &(pe, dir, v) in &cfg.tokens {
             state.latches[pe][dir.bits() as usize] = Some(v);
         }
+        let full_latch_count = cfg.tokens.len() as u64;
+        let mut pass_cycles = 0u64;
+        let mut seg_ends = Vec::with_capacity(cfg.segments.len());
+        for s in &cfg.segments {
+            pass_cycles += u64::from(s.repeat) * s.slots.len() as u64;
+            seg_ends.push(pass_cycles);
+        }
+        let total_cycles = u64::from(cfg.repeat).saturating_mul(pass_cycles);
+        let config_words = image_len(&cfg);
         Ok(Array {
+            pass_cycles,
+            total_cycles,
+            seg_ends,
+            full_latch_count,
             reg_ready: vec![[0; NREGS]; n],
             latch_ready: vec![[0; 4]; n],
             ready_log: Vec::new(),
             ready_marks: Vec::new(),
             used: vec![[false; 4]; n],
+            used_dirty: false,
             counters: Counters {
                 forward: Activity::new(n),
                 backward: Activity::new(n),
-                config_words: to_image(&cfg).len() as u64,
+                config_words,
                 ..Counters::default()
             },
             cfg,
@@ -165,7 +184,26 @@ impl Array {
 
     /// Whether every cycle of the configuration has run.
     pub fn done(&self) -> bool {
-        self.state.cycle >= self.cfg.cycles()
+        self.state.cycle >= self.total_cycles
+    }
+
+    fn slot_index(&self, cycle: u64) -> Option<(usize, usize)> {
+        if self.pass_cycles == 0 || cycle >= self.total_cycles {
+            return None;
+        }
+        let left = if self.cfg.repeat == 1 {
+            cycle
+        } else {
+            cycle % self.pass_cycles
+        };
+        let seg_idx = self.seg_ends.partition_point(|&end| end <= left);
+        let start = if seg_idx == 0 {
+            0
+        } else {
+            self.seg_ends[seg_idx - 1]
+        };
+        let len = self.cfg.segments[seg_idx].slots.len() as u64;
+        Some((seg_idx, ((left - start) % len) as usize))
     }
 
     fn site_out(&self, pe: usize, dir: Dir) -> Site {
@@ -207,10 +245,11 @@ impl Array {
             Op::Recv { dir, .. } | Op::Unrecv { dir, .. } => self.site_in(pe, dir),
             _ => return Ok(()),
         };
-        if let Site::Latch(p, d) = site
-            && std::mem::replace(&mut self.used[p][d.bits() as usize], true)
-        {
-            return Err(FaultKind::Conflict);
+        if let Site::Latch(p, d) = site {
+            self.used_dirty = true;
+            if std::mem::replace(&mut self.used[p][d.bits() as usize], true) {
+                return Err(FaultKind::Conflict);
+            }
         }
         let zero = |r: Reg| {
             if alu::get(regs, r) == 0 {
@@ -258,13 +297,17 @@ impl Array {
                     Site::Latch(p, d) => {
                         self.state.latches[p][d.bits() as usize] = Some(v);
                         self.latch_ready[p][d.bits() as usize] = now + lat + HOP_TICKS;
+                        self.full_latch_count += 1;
                     }
                     Site::Port(port) => self.state.outputs[port].push(v),
                 }
             }
             Op::Unsend { dir, s } => {
                 let v = match self.site_out(pe, dir) {
-                    Site::Latch(p, d) => self.state.latches[p][d.bits() as usize].take(),
+                    Site::Latch(p, d) => {
+                        self.full_latch_count -= 1;
+                        self.state.latches[p][d.bits() as usize].take()
+                    }
                     Site::Port(port) => self.state.outputs[port].pop(),
                 };
                 self.state.regs[pe][s.index()] = v.expect("checked");
@@ -272,7 +315,10 @@ impl Array {
             Op::Recv { d, dir } => {
                 let site = self.site_in(pe, dir);
                 let v = match site {
-                    Site::Latch(p, l) => self.state.latches[p][l.bits() as usize].take(),
+                    Site::Latch(p, l) => {
+                        self.full_latch_count -= 1;
+                        self.state.latches[p][l.bits() as usize].take()
+                    }
                     Site::Port(port) => self.state.inputs[port].pop_front(),
                 };
                 self.state.regs[pe][d.index()] = v.expect("checked");
@@ -289,6 +335,7 @@ impl Array {
                     Site::Latch(p, l) => {
                         self.state.latches[p][l.bits() as usize] = Some(v);
                         self.latch_ready[p][l.bits() as usize] = now + lat;
+                        self.full_latch_count += 1;
                     }
                     Site::Port(port) => self.state.inputs[port].push_front(v),
                 }
@@ -305,19 +352,29 @@ impl Array {
     /// Run one forward cycle. `Ok(false)` if the configuration is done.
     pub fn step(&mut self) -> Result<bool, Fault> {
         let cycle = self.state.cycle;
-        let Some(len) = self.cfg.slot_at(cycle).map(<[Op]>::len) else {
+        let Some((seg_idx, slot_idx)) = self.slot_index(cycle) else {
             return Ok(false);
         };
+        let len = self.cfg.segments[seg_idx].slots[slot_idx].len();
         let now = tick(cycle);
-        self.used.fill([false; 4]);
+        if self.used_dirty {
+            self.used.fill([false; 4]);
+            self.used_dirty = false;
+        }
         for pe in 0..len {
-            let op = self.cfg.slot_at(cycle).unwrap()[pe];
+            let op = self.cfg.segments[seg_idx].slots[slot_idx][pe];
+            if op == Op::Nop {
+                continue;
+            }
             self.check(pe, op, Some(now))
                 .map_err(|kind| Fault { cycle, pe, kind })?;
         }
         self.ready_marks.push(self.ready_log.len());
         for pe in 0..len {
-            let op = self.cfg.slot_at(cycle).unwrap()[pe];
+            let op = self.cfg.segments[seg_idx].slots[slot_idx][pe];
+            if op == Op::Nop {
+                continue;
+            }
             for r in op.write_regs().into_iter().flatten() {
                 self.ready_log
                     .push((pe, r.index(), self.reg_ready[pe][r.index()]));
@@ -336,7 +393,7 @@ impl Array {
         }
         self.state.cycle += 1;
         self.counters.cycles += 1;
-        self.counters.forward.latch_word_cycles += self.full_latches();
+        self.counters.forward.latch_word_cycles += self.full_latch_count;
         Ok(true)
     }
 
@@ -346,19 +403,28 @@ impl Array {
         let Some(cycle) = self.state.cycle.checked_sub(1) else {
             return Ok(false);
         };
-        let len = self.cfg.slot_at(cycle).expect("a cycle that ran").len();
-        self.used.fill([false; 4]);
+        let (seg_idx, slot_idx) = self.slot_index(cycle).expect("a cycle that ran");
+        let len = self.cfg.segments[seg_idx].slots[slot_idx].len();
+        if self.used_dirty {
+            self.used.fill([false; 4]);
+            self.used_dirty = false;
+        }
         for pe in 0..len {
-            let op = self.cfg.slot_at(cycle).unwrap()[pe].inverse();
-            self.check(pe, op, None)
+            let op = self.cfg.segments[seg_idx].slots[slot_idx][pe];
+            if op == Op::Nop {
+                continue;
+            }
+            self.check(pe, op.inverse(), None)
                 .map_err(|kind| Fault { cycle, pe, kind })?;
         }
-        self.counters.backward.latch_word_cycles += self.full_latches();
+        self.counters.backward.latch_word_cycles += self.full_latch_count;
+        let now = tick(cycle);
         for pe in 0..len {
-            let op = self.cfg.slot_at(cycle).unwrap()[pe].inverse();
-            self.apply(pe, op, tick(cycle));
-        }
-        for (pe, &op) in self.cfg.slot_at(cycle).unwrap().iter().enumerate() {
+            let op = self.cfg.segments[seg_idx].slots[slot_idx][pe];
+            if op == Op::Nop {
+                continue;
+            }
+            self.apply(pe, op.inverse(), now);
             self.counters.backward.count(&self.cfg.topo, pe, op);
         }
         let mark = self.ready_marks.pop().unwrap_or(self.ready_log.len());
@@ -372,10 +438,5 @@ impl Array {
         self.state.cycle = cycle;
         self.counters.backward_cycles += 1;
         Ok(true)
-    }
-
-    /// The full link latches (port latches stay empty).
-    fn full_latches(&self) -> u64 {
-        self.state.latches.iter().flatten().flatten().count() as u64
     }
 }

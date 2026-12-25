@@ -96,17 +96,74 @@ pub(super) struct State {
     /// The statements being read (nested).
     statements: usize,
     pub(super) too_many: bool,
+    pub(super) abort_on_error: bool,
+    pub(super) aborted: bool,
+    pub(super) memo_safe: bool,
 }
 
 /// Parse production `r` over the whole input, recovering from syntax
 /// errors by `rules`.
 pub fn run_recovering<S: Stream>(input: &S, r: Rule, rules: &'static Rules) -> Recovered {
-    let mut e = Engine::new(input, true);
+    let memo_safe =
+        !super::memo::kept_reaches(rules.item) && !super::memo::kept_reaches(rules.unit);
+    let fast = run_recovering_pass(
+        input,
+        r,
+        rules,
+        RecoveryConfig {
+            track: false,
+            abort_on_error: true,
+            memo_safe,
+        },
+    );
+    if fast.recovered.tree.is_some()
+        && fast.recovered.errors.is_empty()
+        && fast.recovered.too_deep.is_none()
+        && !fast.recovered.too_many
+        && !fast.aborted
+    {
+        return fast.recovered;
+    }
+    run_recovering_pass(
+        input,
+        r,
+        rules,
+        RecoveryConfig {
+            track: true,
+            abort_on_error: false,
+            memo_safe,
+        },
+    )
+    .recovered
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct RecoveryConfig {
+    pub(super) track: bool,
+    pub(super) abort_on_error: bool,
+    pub(super) memo_safe: bool,
+}
+
+pub(super) struct PassOutcome {
+    pub(super) recovered: Recovered,
+    aborted: bool,
+}
+
+pub(super) fn run_recovering_pass<S: Stream>(
+    input: &S,
+    r: Rule,
+    rules: &'static Rules,
+    config: RecoveryConfig,
+) -> PassOutcome {
+    let mut e = Engine::new(input, config.track);
     e.rec = Some(State {
         rules,
         errors: Vec::new(),
         statements: 0,
         too_many: false,
+        abort_on_error: config.abort_on_error,
+        aborted: false,
+        memo_safe: config.memo_safe,
     });
     let mut kids = Vec::new();
     let end = e.node(&Node::Ref(r), 0, &mut kids);
@@ -114,21 +171,31 @@ pub fn run_recovering<S: Stream>(input: &S, r: Rule, rules: &'static Rules) -> R
     let tree = match (end, kids.pop()) {
         (Some(end), Some(tree)) if end == input.size() => Some(tree.into_cst()),
         (Some(end), _) if !e.halted() => {
-            e.expect(end, Expected::End);
-            let f = std::mem::take(&mut e.fail);
-            e.report(end, f.at.max(end), f.expected, input.size());
+            if let Some(s) = e.rec.as_mut()
+                && s.abort_on_error
+            {
+                s.aborted = true;
+            } else {
+                e.expect(end, Expected::End);
+                let f = std::mem::take(&mut e.fail);
+                e.report(end, f.at.max(end), f.expected, input.size());
+            }
             None
         }
         _ => None,
     };
-    let (errors, too_many) = e
-        .rec
-        .map_or((Vec::new(), false), |s| (s.errors, s.too_many));
-    Recovered {
-        tree,
-        errors,
-        too_deep: e.fail.too_deep,
-        too_many,
+    let (errors, too_many, aborted) = match e.rec {
+        Some(s) => (s.errors, s.too_many, s.aborted),
+        None => (Vec::new(), false, false),
+    };
+    PassOutcome {
+        recovered: Recovered {
+            tree,
+            errors,
+            too_deep: e.fail.too_deep,
+            too_many,
+        },
+        aborted,
     }
 }
 
@@ -159,6 +226,14 @@ impl<S: Stream> Engine<'_, S> {
             self.merge(tried);
             return got;
         }
+        if let Some(s) = self.rec.as_mut()
+            && s.abort_on_error
+        {
+            s.aborted = true;
+            kids.truncate(mark);
+            return None;
+        }
+        self.memo.clear();
         let mut expected = tried.expected;
         if self.fail.at == at {
             expected.extend(self.fail.expected.iter().copied());
@@ -190,6 +265,13 @@ impl<S: Stream> Engine<'_, S> {
             if nested || at >= self.input.size() || self.is_unit_start(rules, at) {
                 return Some(at);
             }
+            if let Some(s) = self.rec.as_mut()
+                && s.abort_on_error
+            {
+                s.aborted = true;
+                return None;
+            }
+            self.memo.clear();
             let from = kids
                 .iter()
                 .rev()
@@ -232,6 +314,12 @@ impl<S: Stream> Engine<'_, S> {
 
     /// Keep the furthest failure of `f` and the current one.
     pub(super) fn merge(&mut self, f: Failure) {
+        if !self.track {
+            if f.at > self.fail.at {
+                self.fail.at = f.at;
+            }
+            return;
+        }
         if f.at > self.fail.at {
             self.fail.at = f.at;
             self.fail.expected = f.expected;

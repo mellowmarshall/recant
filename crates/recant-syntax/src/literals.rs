@@ -1,20 +1,20 @@
-pub(crate) fn quoted_extent(chars: &[char], start: usize) -> Option<(usize, bool)> {
-    let (quote, content) = match chars.get(start..)? {
-        ['\'', ..] => ('\'', start + 1),
-        ['b', '"', ..] => ('"', start + 2),
+pub(crate) fn quoted_extent(bytes: &[u8], start: usize) -> Option<(usize, bool)> {
+    let (quote, content) = match bytes.get(start..)? {
+        [b'\'', ..] => (b'\'', start + 1),
+        [b'b', b'"', ..] => (b'"', start + 2),
         _ => return None,
     };
     let mut escaped = false;
-    for (offset, &ch) in chars[content..].iter().enumerate() {
-        if matches!(ch, '\n' | '\r') {
-            return Some((content + offset, quote == '"'));
+    for (offset, &byte) in bytes[content..].iter().enumerate() {
+        if matches!(byte, b'\n' | b'\r') {
+            return Some((content + offset, quote == b'"'));
         }
-        if ch == quote && !escaped {
-            return Some((content + offset + 1, quote == '"'));
+        if byte == quote && !escaped {
+            return Some((content + offset + 1, quote == b'"'));
         }
-        escaped = ch == '\\' && !escaped;
+        escaped = byte == b'\\' && !escaped;
     }
-    Some((chars.len(), quote == '"'))
+    Some((bytes.len(), quote == b'"'))
 }
 
 #[doc = "The bytes a `b\"...\"` byte-string literal spells, or `None` when it is unterminated or holds an invalid escape."]

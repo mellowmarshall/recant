@@ -1,6 +1,8 @@
 use crate::bindgen_native::{compile_with_c_flags, native};
+use crate::lint_uncompute::TempDir;
 use crate::support::{examples_dir, recant};
 use recant_cli::exit::Exit;
+use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -8,9 +10,114 @@ fn showcase() -> PathBuf {
     examples_dir().join("../ed2027/stdlib_showcase.rc")
 }
 
+fn json_module_slices(text: &str) -> Vec<(String, &str)> {
+    let key = "\"modules\":[";
+    let mut i = text.find(key).expect("modules array") + key.len();
+    let b = text.as_bytes();
+    let mut out = Vec::new();
+    while i < b.len() {
+        while i < b.len() && matches!(b[i], b' ' | b'\n' | b'\r' | b'\t' | b',') {
+            i += 1;
+        }
+        if i >= b.len() || b[i] == b']' {
+            break;
+        }
+        assert_eq!(b[i], b'{', "expected module object");
+        let start = i;
+        let mut depth = 0usize;
+        let mut in_str = false;
+        while i < b.len() {
+            if in_str {
+                if b[i] == b'\\' {
+                    i += 2;
+                    continue;
+                }
+                if b[i] == b'"' {
+                    in_str = false;
+                }
+            } else {
+                match b[i] {
+                    b'"' => in_str = true,
+                    b'{' => depth += 1,
+                    b'}' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            i += 1;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            i += 1;
+        }
+        let slice = &text[start..i];
+        let pk = "\"path\":\"";
+        let ps = slice.find(pk).expect("module path") + pk.len();
+        let pe = slice[ps..].find('"').expect("closing quote");
+        let stem = slice[ps..ps + pe]
+            .strip_suffix(".rc")
+            .unwrap_or(&slice[ps..ps + pe])
+            .to_owned();
+        out.push((stem, slice));
+    }
+    out
+}
+
+type DocSpec = (&'static str, &'static str, &'static str, usize);
+
+fn check_doc_groups(groups: &[(&str, &str, &[DocSpec])]) {
+    let out = TempDir::new("stdlib-ed2027-docs");
+    let mut args = vec![
+        "doc".to_owned(),
+        "--out".to_owned(),
+        out.path().to_str().unwrap().to_owned(),
+        "--format".to_owned(),
+        "both".to_owned(),
+        "--json".to_owned(),
+    ];
+    let total: usize = groups.iter().map(|(_, _, specs)| specs.len()).sum();
+    for &(dir_rel, _, specs) in groups {
+        for &(module, _, _, _) in specs {
+            let path = examples_dir().join(format!("{dir_rel}/{module}.rc"));
+            args.push(path.to_str().unwrap().to_owned());
+        }
+    }
+    let result = recant(&args);
+    assert_eq!(result.code, Exit::Ok, "stdlib docs: {result:?}");
+    let json_mods = json_module_slices(&result.out);
+    assert_eq!(json_mods.len(), total, "stdlib docs: count mismatch");
+    let mods = out.path().join("modules");
+    for &(_, out_rel, specs) in groups {
+        for &(module, item, description, minimum_budgets) in specs {
+            let rel = format!("{out_rel}/{module}");
+            let json_text = json_mods
+                .iter()
+                .find(|(m, _)| *m == rel)
+                .map(|(_, s)| *s)
+                .unwrap_or_else(|| panic!("missing json for {rel}"));
+            let md_text = fs::read_to_string(mods.join(format!("{rel}.md"))).unwrap();
+            let html_text = fs::read_to_string(mods.join(format!("{rel}.html"))).unwrap();
+            let views = [("json", json_text), ("md", &md_text), ("html", &html_text)];
+            for (format, text) in views {
+                assert!(text.contains(item), "{module} {format}: missing {item}");
+                assert!(
+                    text.contains(description),
+                    "{module} {format}: missing {description}"
+                );
+                assert!(
+                    text.matches("erased_bits").count() >= minimum_budgets,
+                    "{module} {format}: budgets < {minimum_budgets}"
+                );
+                assert!(!text.contains("$0::"), "{module} {format}: leaked $0::");
+            }
+        }
+    }
+}
+
 #[test]
 fn stdlib_ed2027_docs_preserve_module_items_and_budgets() {
-    for (module, item, description, minimum_budgets) in [
+    const SCOPED: &[DocSpec] = &[
         (
             "bits",
             "gray_encode",
@@ -50,6 +157,8 @@ fn stdlib_ed2027_docs_preserve_module_items_and_budgets() {
         ("bignum", "mod_add_limbs", "", 9),
         ("galois", "gf256_inv_acc", "", 14),
         ("sort", "sort8_u32", "", 10),
+    ];
+    const SHOWCASES: &[DocSpec] = &[
         ("sort_showcase", "main", "", 1),
         ("galois_showcase", "main", "", 1),
         ("bignum_showcase", "main", "", 1),
@@ -62,30 +171,11 @@ fn stdlib_ed2027_docs_preserve_module_items_and_budgets() {
             "Edition 2027 standard library",
             1,
         ),
-    ] {
-        let path = if module.ends_with("showcase") {
-            examples_dir().join(format!("../ed2027/{module}.rc"))
-        } else {
-            examples_dir().join(format!("scoped/{module}.rc"))
-        };
-        for format in ["json", "md", "html"] {
-            let mut args = vec!["doc", path.to_str().unwrap()];
-            if format == "json" {
-                args.push("--json");
-            } else {
-                args.extend(["--format", format]);
-            }
-            let result = recant(&args);
-            assert_eq!(result.code, Exit::Ok, "{path:?}: {result:?}");
-            assert!(result.out.contains(item), "{result:?}");
-            assert!(result.out.contains(description), "{result:?}");
-            assert!(
-                result.out.matches("erased_bits").count() >= minimum_budgets,
-                "{module} {format}: {result:?}"
-            );
-            assert!(!result.out.contains("$0::"), "{result:?}");
-        }
-    }
+    ];
+    check_doc_groups(&[
+        ("scoped", "examples/scoped", SCOPED),
+        ("../ed2027", "ed2027", SHOWCASES),
+    ]);
 }
 
 #[test]

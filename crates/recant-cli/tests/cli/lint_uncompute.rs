@@ -1,19 +1,19 @@
+use crate::lint_json::parse_json;
 use crate::support::{Ran, Temp, examples_dir, recant, recant_in};
 use recant_cli::exit::Exit;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
-pub(super) struct TempDir(PathBuf);
+pub(crate) struct TempDir(PathBuf);
 
 impl TempDir {
-    pub(super) fn new(tag: &str) -> Self {
+    pub(crate) fn new(tag: &str) -> Self {
         let dir = Temp::new(tag).path().to_path_buf();
         fs::create_dir_all(&dir).unwrap();
         Self(dir)
     }
 
-    pub(super) fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &Path {
         &self.0
     }
 }
@@ -24,31 +24,13 @@ impl Drop for TempDir {
     }
 }
 
-pub(super) fn json(result: &Ran, assertions: &str) {
-    let file = Temp::with("lint-uncompute.json", &result.out);
-    let parsed = Command::new("python3")
-        .args([
-            "-I",
-            "-c",
-            &format!("import json,sys\ns=json.load(sys.stdin)\n{assertions}"),
-        ])
-        .stdin(fs::File::open(file.path()).unwrap())
-        .output()
-        .unwrap();
-    assert!(
-        parsed.status.success(),
-        "{result:?}\n{}",
-        String::from_utf8_lossy(&parsed.stderr)
-    );
-}
-
 fn mir_vars(dir: &Path, file: &str) -> String {
     let r = recant_in(dir, &["mir", file]);
     assert_eq!(r.code, Exit::Ok, "{r:?}");
     r.out.lines().next().unwrap_or_default().to_string()
 }
 
-pub(super) fn lint_l1(path: &Path, extra: &[&str]) -> Ran {
+pub(crate) fn lint_l1(path: &Path, extra: &[&str]) -> Ran {
     let mut args = vec!["lint", "--rule", "LINT-001"];
     args.extend_from_slice(extra);
     args.push(path.to_str().unwrap());
@@ -115,15 +97,20 @@ fn lint_001_scoped_transform_and_stdlib_have_no_broken_fixes() {
     let single = lint_l1(&examples_dir().join("scoped/transform.rc"), &["--json"]);
     assert_eq!(single.code, Exit::Ok, "{single:?}");
     assert!(single.err.is_empty(), "{single:?}");
-    json(&single, "assert s['ok'] and s['lints'] == []");
+    let s = parse_json(&single.out);
+    assert!(s.field("ok").as_bool() && s.field("lints").as_arr().is_empty());
 
     let preview = lint_l1(&examples_dir().join("scoped"), &["--json"]);
     assert_eq!(preview.code, Exit::Diagnostics, "{preview:?}");
     assert!(preview.err.is_empty(), "{preview:?}");
-    json(
-        &preview,
-        "assert s['files'] == 81 and len(s['lints']) == 4 and all(i['file'].endswith('slice.rc') and i['code'] == 'LINT-001' and i['fixable'] for i in s['lints'])",
-    );
+    let s = parse_json(&preview.out);
+    let lints = s.field("lints").as_arr();
+    assert_eq!((s.field("files").as_i64(), lints.len()), (81, 4));
+    assert!(lints.iter().all(|i| {
+        i.field("file").as_str().ends_with("slice.rc")
+            && i.field("code").as_str() == "LINT-001"
+            && i.field("fixable").as_bool()
+    }));
 
     let workspace = TempDir::new("lint-001-stdlib-copy");
     let stdlib_copy = workspace.path().join("spec/lang/examples/scoped");
@@ -145,14 +132,23 @@ fn lint_001_scoped_transform_and_stdlib_have_no_broken_fixes() {
 
     let fixed = lint_l1(&stdlib_copy, &["--fix", "--json"]);
     assert_eq!(fixed.code, Exit::Ok, "{fixed:?}");
-    json(
-        &fixed,
-        "assert s['ok'] and s['files'] == 81 and s['fixed_count'] == 4 and all(i['file'].endswith('slice.rc') and i['fixed'] for i in s['lints'])",
+    let s = parse_json(&fixed.out);
+    let lints = s.field("lints").as_arr();
+    assert!(s.field("ok").as_bool());
+    assert_eq!(
+        (s.field("files").as_i64(), s.field("fixed_count").as_i64()),
+        (81, 4)
+    );
+    assert!(
+        lints.iter().all(|i| {
+            i.field("file").as_str().ends_with("slice.rc") && i.field("fixed").as_bool()
+        })
     );
 
     let after = lint_l1(&stdlib_copy, &["--json"]);
     assert_eq!(after.code, Exit::Ok, "{after:?}");
-    json(&after, "assert s['ok'] and s['lints'] == []");
+    let s = parse_json(&after.out);
+    assert!(s.field("ok").as_bool() && s.field("lints").as_arr().is_empty());
 
     let slice_text = fs::read_to_string(stdlib_copy.join("slice.rc")).unwrap();
     assert!(
@@ -175,7 +171,7 @@ fn lint_001_scoped_transform_and_stdlib_have_no_broken_fixes() {
 }
 
 #[test]
-fn lint_001_generic_violations_and_abi_unsafe_reads_are_rejected() {
+fn lint_001_generic_and_legacy_violations_are_rejected() {
     let cases = [
         "edition \"2027\"\nfn delta_encode<const N: u32>(arr: &mut [u32; N]) {\n  for i in (1..N).rev() {\n    local prev: u32 = 0 {\n      prev <=> arr[i - 1]\n      arr[i] -= prev\n      prev <=> arr[i - 1]\n    } delocal prev = 0\n  }\n}\n",
         "edition \"2027\"\nfn delta_encode<const N: u32>(arr: &mut [u32; N]) {\n  for i in (1..N).rev() {\n    local prev: u32 = 0 {\n      prev ^= arr[i - 1]\n      arr[i] -= prev\n      prev ^= arr[i - 1]\n    } delocal prev = 0\n  }\n}\n",
@@ -188,23 +184,33 @@ fn lint_001_generic_violations_and_abi_unsafe_reads_are_rejected() {
         "edition \"2027\"\nenum State { A, B }\nfn retag_writes_input<const N: u32>(s: &mut State, out: &mut u32) {\n  local t: u32 = s.tag {\n    retag s: State::A -> State::B\n    out += t\n    retag s: State::B -> State::A\n  } delocal t = s.tag\n}\n",
         "edition \"2027\"\nenum Opt { None, Some(u32) }\nfn match_writes_pat<const N: u32>(e: &mut Opt, out: &mut u32) {\n  match e {\n    Opt::Some(v) => {\n      local t: u32 = v { v += 1; out += t; v -= 1 } delocal t = v\n    },\n    Opt::None => {},\n  }\n}\n",
         "edition \"2027\"\nstruct Boxed<const N: u32> { data: [u32; N] }\nimpl<const N: u32> Boxed<N> {\n  fn step(&mut self) {\n    local t: u32 = 0 {\n      t <=> self.data[0]\n      t += 1\n      t <=> self.data[0]\n    } delocal t = 0\n  }\n}\n",
+        "procedure step(a, out)\n  local t = 0 do\n    t ^= a;\n    t <=> out;\n    t <=> out;\n    t ^= a\n  delocal t = 0\n",
+        "procedure zap(x)\n  burn x\nprocedure step(a, b, out)\n  local t = 0 do\n    t ^= a;\n    call zap(b);\n    out += t;\n    uncall zap(b);\n    t ^= a\n  delocal t = 0\n",
+        "procedure step(a, out)\n  local t = 0 do\n    t ^= a;\n    a += 1;\n    out += t;\n    a -= 1;\n    out += 0;\n    t ^= a\n  delocal t = 0\n",
     ];
-
+    let dir = TempDir::new("lint-001-reject");
     for (idx, src) in cases.iter().enumerate() {
-        let file = Temp::with(&format!("lint-001-reject-{idx}.rc"), src);
-        let r = lint_l1(file.path(), &["--fix", "--json"]);
-        assert_eq!(r.code, Exit::Ok, "case {idx}: {r:?}");
-        assert!(r.err.is_empty(), "case {idx}: {r:?}");
-        json(
-            &r,
-            "assert s['ok'] and s['lints'] == [] and s['fixed_count'] == 0",
-        );
-        assert_eq!(fs::read_to_string(file.path()).unwrap(), *src, "case {idx}");
+        fs::write(dir.path().join(format!("case_{idx:02}.rc")), src).unwrap();
+    }
+    let r = lint_l1(dir.path(), &["--fix", "--json"]);
+    assert_eq!(r.code, Exit::Ok, "{r:?}");
+    assert!(r.err.is_empty(), "{r:?}");
+    let s = parse_json(&r.out);
+    assert!(
+        s.field("ok").as_bool()
+            && s.field("files").as_i64() == cases.len() as i64
+            && s.field("lints").as_arr().is_empty()
+            && s.field("fixed_count").as_i64() == 0,
+        "{r:?}"
+    );
+    for (idx, src) in cases.iter().enumerate() {
+        let got = fs::read_to_string(dir.path().join(format!("case_{idx:02}.rc"))).unwrap();
+        assert_eq!(got, *src, "case {idx}");
     }
 }
 
 #[test]
-fn lint_001_generic_safe_locals_fix_and_instantiate_on_both_engines() {
+fn lint_001_generic_and_legacy_safe_locals_fix_on_both_engines() {
     let cases = [
         (
             "readonly_manual",
@@ -265,7 +271,11 @@ fn lint_001_generic_safe_locals_fix_and_instantiate_on_both_engines() {
             &["lint", "--rule", "LINT-001", "--fix", "--json", "lib.rc"],
         );
         assert_eq!(fixed.code, Exit::Ok, "{tag}: {fixed:?}");
-        json(&fixed, "assert s['ok'] and s['fixed_count'] == 1");
+        let s = parse_json(&fixed.out);
+        assert!(
+            s.field("ok").as_bool() && s.field("fixed_count").as_i64() == 1,
+            "{tag}: {fixed:?}"
+        );
         assert!(
             fs::read_to_string(&lib_path).unwrap().contains(want_text),
             "{tag}"
@@ -276,29 +286,12 @@ fn lint_001_generic_safe_locals_fix_and_instantiate_on_both_engines() {
             &["lint", "--rule", "LINT-001", "--json", "lib.rc"],
         );
         assert_eq!(again.code, Exit::Ok, "{tag}: {again:?}");
-        json(&again, "assert s['ok'] and s['lints'] == []");
+        let s = parse_json(&again.out);
+        assert!(s.field("ok").as_bool() && s.field("lints").as_arr().is_empty());
 
         assert_eq!(mir_vars(dir.path(), "driver.rc"), vars_before, "{tag}");
         check_and_test(dir.path(), "driver.rc");
         check_run_engines(dir.path(), "driver.rc", start_store, end_store, tag);
-    }
-}
-
-#[test]
-fn lint_001_legacy_edition_parameterized_guards_and_valid_fixes() {
-    for src in [
-        "procedure step(a, out)\n  local t = 0 do\n    t ^= a;\n    t <=> out;\n    t <=> out;\n    t ^= a\n  delocal t = 0\n",
-        "procedure zap(x)\n  burn x\nprocedure step(a, b, out)\n  local t = 0 do\n    t ^= a;\n    call zap(b);\n    out += t;\n    uncall zap(b);\n    t ^= a\n  delocal t = 0\n",
-        "procedure step(a, out)\n  local t = 0 do\n    t ^= a;\n    a += 1;\n    out += t;\n    a -= 1;\n    out += 0;\n    t ^= a\n  delocal t = 0\n",
-    ] {
-        let file = Temp::with("lint-001-legacy-reject.rc", src);
-        let r = lint_l1(file.path(), &["--fix", "--json"]);
-        assert_eq!(r.code, Exit::Ok, "{r:?}");
-        json(
-            &r,
-            "assert s['ok'] and s['lints'] == [] and s['fixed_count'] == 0",
-        );
-        assert_eq!(fs::read_to_string(file.path()).unwrap(), src);
     }
 
     let dir = TempDir::new("lint-001-legacy-valid");
@@ -313,7 +306,6 @@ fn lint_001_legacy_edition_parameterized_guards_and_valid_fixes() {
         "import \"./lib.rc\"\na out\nprocedure main\n  call step(a, out)\n// run: [5, 10, 0] -> [5, 16, 0]\n",
     )
     .unwrap();
-
     let mir_before = recant_in(dir.path(), &["mir", "main.rc"]);
     assert_eq!(mir_before.code, Exit::Ok, "{mir_before:?}");
     let fixed = recant_in(
@@ -321,7 +313,8 @@ fn lint_001_legacy_edition_parameterized_guards_and_valid_fixes() {
         &["lint", "--rule", "LINT-001", "--fix", "--json", "lib.rc"],
     );
     assert_eq!(fixed.code, Exit::Ok, "{fixed:?}");
-    json(&fixed, "assert s['ok'] and s['fixed_count'] == 1");
+    let s = parse_json(&fixed.out);
+    assert!(s.field("ok").as_bool() && s.field("fixed_count").as_i64() == 1);
     assert!(
         fs::read_to_string(&lib)
             .unwrap()

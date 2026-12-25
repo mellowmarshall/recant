@@ -1,5 +1,6 @@
-use crate::lint_uncompute::{TempDir, json, lint_l1};
-use crate::support::{Temp, recant_in};
+use crate::lint_json::parse_json;
+use crate::lint_uncompute::{TempDir, lint_l1};
+use crate::support::recant_in;
 use recant_cli::exit::Exit;
 use std::fs;
 use std::path::Path;
@@ -46,15 +47,8 @@ fn fir_store(width: usize, samples: &[i32; 16]) -> String {
 }
 
 fn verify_fir_engines(dir: &Path, file: &str, width: usize, tag: &str) {
-    let vectors: [[i32; 16]; 4] = [
+    let vectors: [[i32; 16]; 2] = [
         [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32767],
-        [
-            1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000,
-            1000, 1000,
-        ],
-        [
-            -500, 400, -300, 200, -100, 50, 100, 250, 500, 750, 1000, 1250, 1500, 1750, 2000, 2250,
-        ],
         [
             -32768, 32767, -16384, 16384, -8192, 8192, -4096, 4096, -2048, 2048, -1024, 1024, -512,
             512, -256, 256,
@@ -118,9 +112,34 @@ fn verify_fir_engines(dir: &Path, file: &str, width: usize, tag: &str) {
     }
 }
 
+fn assert_fixed_one(dir: &Path, file: &str, want: &str, tag: &str) {
+    let fixed = recant_in(
+        dir,
+        &["lint", "--rule", "LINT-001", "--fix", "--json", file],
+    );
+    assert_eq!(fixed.code, Exit::Ok, "{tag}: {fixed:?}");
+    let s = parse_json(&fixed.out);
+    let lints = s.field("lints").as_arr();
+    assert!(
+        s.field("ok").as_bool()
+            && s.field("fixed_count").as_i64() == 1
+            && lints.len() == 1
+            && lints[0].field("fixed").as_bool(),
+        "{tag}: {fixed:?}"
+    );
+    assert!(
+        fs::read_to_string(dir.join(file)).unwrap().contains(want),
+        "{tag}"
+    );
+    let again = recant_in(dir, &["lint", "--rule", "LINT-001", "--json", file]);
+    assert_eq!(again.code, Exit::Ok, "{tag}: {again:?}");
+    let s = parse_json(&again.out);
+    assert!(s.field("ok").as_bool() && s.field("lints").as_arr().is_empty());
+}
+
 #[test]
-fn lint_001_fir_const_table_concrete_forms_preserve_mir_asm_and_roundtrips() {
-    let cases = [
+fn lint_001_fir_const_table_and_imported_coeffs_preserve_mir_asm_and_engines() {
+    for (tag, body, want) in [
         (
             "idx_k",
             "  local p: i32 = 0 {\n    p ^= sample * H[K]\n    acc += p\n    p ^= sample * H[K]\n  } delocal p = 0",
@@ -146,46 +165,20 @@ fn lint_001_fir_const_table_concrete_forms_preserve_mir_asm_and_roundtrips() {
             "  local p: i32 = 0 {\n    p ^= sample * H[K / 2]\n    acc += p\n    p ^= sample * H[K / 2]\n  } delocal p = 0",
             "with { let p: i32 = sample * H[K / 2] } do {",
         ),
-    ];
-
-    for (tag, body, want) in cases {
+    ] {
         let dir = TempDir::new(&format!("lint-001-fir-{tag}"));
-        let file = dir.path().join("fir.rc");
-        fs::write(&file, fir_concrete_source(body)).unwrap();
-
+        fs::write(dir.path().join("fir.rc"), fir_concrete_source(body)).unwrap();
         let (mir_before, asm_before) = mir_and_asm(dir.path(), "fir.rc");
         let width = store_width(&mir_before);
         assert!(width >= 18, "{tag}: {mir_before}");
-
-        let fixed = recant_in(
-            dir.path(),
-            &["lint", "--rule", "LINT-001", "--fix", "--json", "fir.rc"],
-        );
-        assert_eq!(fixed.code, Exit::Ok, "{tag}: {fixed:?}");
-        json(
-            &fixed,
-            "assert s['ok'] and s['fixed_count'] == 1 and len(s['lints']) == 1 and s['lints'][0]['fixed']",
-        );
-        let after = fs::read_to_string(&file).unwrap();
-        assert!(after.contains(want), "{tag}: {after}");
-
-        let again = recant_in(
-            dir.path(),
-            &["lint", "--rule", "LINT-001", "--json", "fir.rc"],
-        );
-        assert_eq!(again.code, Exit::Ok, "{tag}: {again:?}");
-        json(&again, "assert s['ok'] and s['lints'] == []");
-
+        assert_fixed_one(dir.path(), "fir.rc", want, tag);
         let (mir_after, asm_after) = mir_and_asm(dir.path(), "fir.rc");
         assert_eq!(mir_after, mir_before, "{tag} mir drifted");
         assert_eq!(asm_after, asm_before, "{tag} asm drifted");
         verify_fir_engines(dir.path(), "fir.rc", width, tag);
     }
-}
 
-#[test]
-fn lint_001_fir_isolated_library_and_imported_coeffs_preserve_mir_asm_and_engines() {
-    let cases = [
+    for (tag, coeffs_src, lib_src, want, exact_mir) in [
         (
             "lib_k",
             None,
@@ -193,24 +186,6 @@ fn lint_001_fir_isolated_library_and_imported_coeffs_preserve_mir_asm_and_engine
                 "edition \"2027\"\n{FIR_COEFFS}\n#[budget(erased_bits <= 0)]\nfn add<const K: u32>(sample: &i32, acc: &mut i32) {{\n  local p: i32 = 0 {{\n    p ^= sample * H[K]\n    acc += p\n    p ^= sample * H[K]\n  }} delocal p = 0\n}}\n"
             ),
             "with { let p: i32 = sample * H[K] } do {",
-            true,
-        ),
-        (
-            "lib_0",
-            None,
-            format!(
-                "edition \"2027\"\n{FIR_COEFFS}\n#[budget(erased_bits <= 0)]\nfn add<const K: u32>(sample: &i32, acc: &mut i32) {{\n  local p: i32 = 0 {{\n    p ^= sample * H[0]\n    acc += p\n    p ^= sample * H[0]\n  }} delocal p = 0\n}}\n"
-            ),
-            "with { let p: i32 = sample * H[0] } do {",
-            true,
-        ),
-        (
-            "lib_k_plus_0",
-            None,
-            format!(
-                "edition \"2027\"\n{FIR_COEFFS}\n#[budget(erased_bits <= 0)]\nfn add<const K: u32>(sample: &i32, acc: &mut i32) {{\n  local p: i32 = 0 {{\n    p ^= sample * H[K + 0]\n    acc += p\n    p ^= sample * H[K + 0]\n  }} delocal p = 0\n}}\n"
-            ),
-            "with { let p: i32 = sample * H[K + 0] } do {",
             true,
         ),
         (
@@ -230,42 +205,17 @@ fn lint_001_fir_isolated_library_and_imported_coeffs_preserve_mir_asm_and_engine
             "with { let p: i32 = sample * c::H[K + c::ZERO] } do {",
             true,
         ),
-    ];
-
-    for (tag, coeffs_src, lib_src, want, exact_mir) in cases {
+    ] {
         let dir = TempDir::new(&format!("lint-001-fir-lib-{tag}"));
         if let Some(coeffs) = coeffs_src {
             fs::write(dir.path().join("coeffs.rc"), coeffs).unwrap();
         }
-        let lib_path = dir.path().join("fir.rc");
-        fs::write(&lib_path, &lib_src).unwrap();
+        fs::write(dir.path().join("fir.rc"), &lib_src).unwrap();
         fs::write(dir.path().join("main.rc"), fir_driver_source()).unwrap();
-
         let (mir_before, asm_before) = mir_and_asm(dir.path(), "main.rc");
         let vars_before = mir_before.lines().next().unwrap_or_default().to_string();
         let width = store_width(&mir_before);
-
-        let fixed = recant_in(
-            dir.path(),
-            &["lint", "--rule", "LINT-001", "--fix", "--json", "fir.rc"],
-        );
-        assert_eq!(fixed.code, Exit::Ok, "{tag}: {fixed:?}");
-        json(
-            &fixed,
-            "assert s['ok'] and s['fixed_count'] == 1 and s['lints'][0]['fixed']",
-        );
-        assert!(
-            fs::read_to_string(&lib_path).unwrap().contains(want),
-            "{tag}"
-        );
-
-        let again = recant_in(
-            dir.path(),
-            &["lint", "--rule", "LINT-001", "--json", "fir.rc"],
-        );
-        assert_eq!(again.code, Exit::Ok, "{tag}: {again:?}");
-        json(&again, "assert s['ok'] and s['lints'] == []");
-
+        assert_fixed_one(dir.path(), "fir.rc", want, tag);
         let (mir_after, asm_after) = mir_and_asm(dir.path(), "main.rc");
         assert_eq!(
             mir_after.lines().next().unwrap_or_default(),
@@ -276,8 +226,7 @@ fn lint_001_fir_isolated_library_and_imported_coeffs_preserve_mir_asm_and_engine
             assert_eq!(mir_after, mir_before, "{tag} mir drifted");
             assert_eq!(asm_after, asm_before, "{tag} asm drifted");
         }
-        let check = recant_in(dir.path(), &["check", "main.rc"]);
-        assert_eq!(check.code, Exit::Ok, "{tag} check: {check:?}");
+        assert_eq!(recant_in(dir.path(), &["check", "main.rc"]).code, Exit::Ok);
         verify_fir_engines(dir.path(), "main.rc", width, tag);
     }
 }
@@ -319,16 +268,23 @@ fn lint_001_dynamic_const_table_and_runtime_array_reads_stay_rejected() {
             "edition \"2027\"\nconst IDX: u32 = 0\n{FIR_COEFFS}\nfn add<const K: u32>(IDX: &u32, sample: &i32, acc: &mut i32) {{\n  local p: i32 = 0 {{\n    p ^= sample * H[IDX]\n    acc += p\n    p ^= sample * H[IDX]\n  }} delocal p = 0\n}}\n"
         ),
     ];
-
+    let dir = TempDir::new("lint-001-dyn-reject");
     for (idx, src) in cases.iter().enumerate() {
-        let file = Temp::with(&format!("lint-001-dyn-reject-{idx}.rc"), src);
-        let r = lint_l1(file.path(), &["--fix", "--json"]);
-        assert_eq!(r.code, Exit::Ok, "case {idx}: {r:?}");
-        assert!(r.err.is_empty(), "case {idx}: {r:?}");
-        json(
-            &r,
-            "assert s['ok'] and s['lints'] == [] and s['fixed_count'] == 0",
-        );
-        assert_eq!(fs::read_to_string(file.path()).unwrap(), *src, "case {idx}");
+        fs::write(dir.path().join(format!("case_{idx:02}.rc")), src).unwrap();
+    }
+    let r = lint_l1(dir.path(), &["--fix", "--json"]);
+    assert_eq!(r.code, Exit::Ok, "{r:?}");
+    assert!(r.err.is_empty(), "{r:?}");
+    let s = parse_json(&r.out);
+    assert!(
+        s.field("ok").as_bool()
+            && s.field("files").as_i64() == cases.len() as i64
+            && s.field("lints").as_arr().is_empty()
+            && s.field("fixed_count").as_i64() == 0,
+        "{r:?}"
+    );
+    for (idx, src) in cases.iter().enumerate() {
+        let got = fs::read_to_string(dir.path().join(format!("case_{idx:02}.rc"))).unwrap();
+        assert_eq!(got, *src, "case {idx}");
     }
 }

@@ -261,12 +261,23 @@ pub(crate) fn seed(tree: &Cst, tokens: &[Token], layout: &mut crate::structs::St
     }) {
         return;
     }
-    let mut tree = tree.clone();
+    let mut tree = Cst {
+        rule: tree.rule,
+        start: tree.start,
+        end: tree.end,
+        kids: tree
+            .kids
+            .iter()
+            .filter(|n| {
+                n.rule == ModuleHeader
+                    || (n.rule == ImplBlock
+                        && kids(n, ConstParameters).is_empty()
+                        && kids(n, TypeConstArguments).is_empty())
+            })
+            .cloned()
+            .collect(),
+    };
     let mut tokens = tokens.to_vec();
-    tree.kids.retain(|n| {
-        n.rule != ImplBlock
-            || (kids(n, ConstParameters).is_empty() && kids(n, TypeConstArguments).is_empty())
-    });
     if extract(&mut tree, &mut tokens).is_err() {
         return;
     }

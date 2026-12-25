@@ -2,6 +2,7 @@ use crate::engine::Cst;
 use crate::grammar::Rule::*;
 use crate::lexer::Token;
 use crate::read::{Reader, kids};
+use crate::scoped_map::ScopedMap;
 use crate::structs::{FieldKind, StructLayout};
 use recant_ast::diag::{Code, Diagnostic};
 use std::collections::HashMap;
@@ -35,7 +36,7 @@ pub(crate) fn scope(
     tokens: &[Token],
     layout: &StructLayout,
     globals: &HashMap<String, Vec<u32>>,
-) -> Result<HashMap<String, Vec<u32>>, Diagnostic> {
+) -> Result<ScopedMap<Vec<u32>>, Diagnostic> {
     let mut arrays = globals.clone();
     let reader = Reader::new(tokens);
     for decl in kids(proc, ParameterList)
@@ -64,32 +65,34 @@ pub(crate) fn scope(
                     .record_key(&ty.text, crate::read_decl::infer_enum(decl))
                     .into_owned()
             };
-            record_arrays(&key, &name.text, layout, &mut arrays);
+            record_arrays(&key, &name.text, layout, &mut |k, v| {
+                arrays.insert(k, v);
+            });
         } else if let Some(id) = ids.first() {
             arrays.remove(&reader.name(id)?.text);
         }
     }
-    Ok(arrays)
+    Ok(ScopedMap::from_map(arrays))
 }
 
 pub(crate) fn record_arrays(
     ty: &str,
     prefix: &str,
     layout: &StructLayout,
-    out: &mut HashMap<String, Vec<u32>>,
+    insert: &mut dyn FnMut(String, Vec<u32>),
 ) {
     if let Some(def) = layout.types.get(ty) {
         for field in &def.fields {
             let path = format!("{prefix}.{}", field.name);
             match &field.kind {
                 FieldKind::Array { dims, .. } => {
-                    out.insert(path, dims.clone());
+                    insert(path, dims.clone());
                 }
                 FieldKind::Struct { type_name } => {
                     if let Some(len) = record_array_len(type_name, layout) {
-                        out.insert(path.clone(), vec![len]);
+                        insert(path.clone(), vec![len]);
                     }
-                    record_arrays(type_name, &path, layout, out);
+                    record_arrays(type_name, &path, layout, insert);
                 }
                 _ => {}
             }
@@ -101,7 +104,7 @@ pub(crate) struct CallSite<'a> {
     pub(crate) call: &'a Cst,
     pub(crate) tokens: &'a [Token],
     pub(crate) layout: &'a StructLayout,
-    pub(crate) arrays: &'a HashMap<String, Vec<u32>>,
+    pub(crate) arrays: &'a ScopedMap<Vec<u32>>,
     pub(crate) bound_underscore: bool,
 }
 
@@ -109,7 +112,7 @@ pub(crate) fn let_scope(
     node: &Cst,
     tokens: &[Token],
     layout: &StructLayout,
-    arrays: &mut HashMap<String, Vec<u32>>,
+    arrays: &mut ScopedMap<Vec<u32>>,
     bound_underscore: &mut bool,
 ) -> Result<(), Diagnostic> {
     if node.rule == Statement {
@@ -126,7 +129,7 @@ pub(crate) fn local_scope(
     node: &Cst,
     tokens: &[Token],
     layout: &StructLayout,
-    arrays: &mut HashMap<String, Vec<u32>>,
+    arrays: &mut ScopedMap<Vec<u32>>,
     bound_underscore: &mut bool,
 ) -> Result<(), Diagnostic> {
     if node.rule == Statement {
@@ -149,7 +152,9 @@ pub(crate) fn local_scope(
         }
         if let Some(ty) = kids(node, ModernArrayType).first() {
             let mut scope = layout.clone();
-            scope.array_dims.extend(arrays.clone());
+            scope
+                .array_dims
+                .extend(arrays.iter().map(|(n, d)| (n.clone(), d.clone())));
             scope
                 .array_lengths
                 .extend(arrays.iter().map(|(n, d)| (n.clone(), d[0])));
@@ -160,7 +165,7 @@ pub(crate) fn local_scope(
             .or_else(|| kids(node, ModernNamedType).first().copied())
         {
             let ty = reader.name(kids(ty, Identifier)[0])?.text;
-            record_arrays(&ty, &name, layout, arrays);
+            record_arrays(&ty, &name, layout, &mut |k, v| arrays.insert(k, v));
         } else {
             arrays.remove(&name);
         }

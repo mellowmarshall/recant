@@ -5,6 +5,7 @@ use crate::imports_load::LoadedModule;
 use crate::lexer::Token;
 use crate::read::{Reader, kids};
 use crate::read_decl::header_kids;
+use crate::scoped_map::ScopedMap;
 use crate::structs::{self, FieldKind, StructLayout};
 use recant_ast::diag::{Code, Diagnostic};
 use std::collections::{HashMap, HashSet};
@@ -99,14 +100,31 @@ fn rewrite(
     } else {
         base.clone()
     };
-    let globals: HashMap<_, _> = layout
-        .instances
-        .iter()
-        .map(|(n, i)| (n.clone(), i.type_name.clone()))
-        .collect();
+    let mut scope = ScopedMap::from_map(
+        layout
+            .instances
+            .iter()
+            .map(|(n, i)| (n.clone(), i.type_name.clone()))
+            .collect(),
+    );
     for proc in tree.kids.iter_mut().filter(|p| p.rule == Procedure) {
+        let mark = scope.mark();
+        let result = rewrite_proc(proc, tokens, &layout, methods, &mut scope);
+        scope.rollback(mark);
+        result?;
+    }
+    Ok(())
+}
+
+fn rewrite_proc(
+    proc: &mut Cst,
+    tokens: &mut Vec<Token>,
+    layout: &StructLayout,
+    methods: &Methods,
+    scope: &mut ScopedMap<String>,
+) -> Result<(), Diagnostic> {
+    {
         let reader = Reader::new(tokens);
-        let mut scope = globals.clone();
         for decl in kids(proc, ParameterList)
             .into_iter()
             .flat_map(|p| kids(p, Parameter))
@@ -131,9 +149,8 @@ fn rewrite(
                 scope.remove(&reader.name(id)?.text);
             }
         }
-        calls(proc, tokens, &layout, methods, &scope)?;
     }
-    Ok(())
+    calls(proc, tokens, layout, methods, scope)
 }
 
 fn calls(
@@ -141,7 +158,7 @@ fn calls(
     tokens: &mut Vec<Token>,
     layout: &StructLayout,
     methods: &Methods,
-    scope: &HashMap<String, String>,
+    scope: &mut ScopedMap<String>,
 ) -> Result<(), Diagnostic> {
     if matches!(node.rule, CallStatement | UncallStatement)
         && let Some(at) = node.kids.iter().position(|k| k.rule == MethodTarget)
@@ -253,19 +270,31 @@ fn calls(
         args.kids.insert(0, arg);
         return Ok(());
     }
-    let mut scope = scope.clone();
-    bind_local(node, tokens, &mut scope)?;
+    let mark = scope.mark();
+    let result = calls_children(node, tokens, layout, methods, scope);
+    scope.rollback(mark);
+    result
+}
+
+fn calls_children(
+    node: &mut Cst,
+    tokens: &mut Vec<Token>,
+    layout: &StructLayout,
+    methods: &Methods,
+    scope: &mut ScopedMap<String>,
+) -> Result<(), Diagnostic> {
+    bind_local(node, tokens, scope)?;
     for child in &mut node.kids {
-        calls(child, tokens, layout, methods, &scope)?;
+        calls(child, tokens, layout, methods, scope)?;
         if child.rule == Statement
             && let Some(binding) = child.kids.first().filter(|n| n.rule == LetStatement)
         {
-            bind_local(binding, tokens, &mut scope)?;
+            bind_local(binding, tokens, scope)?;
         }
         if node.rule == WithStatement && child.rule == Statements {
             for statement in kids(child, Statement) {
                 if let Some(binding) = statement.kids.first().filter(|n| n.rule == LetStatement) {
-                    bind_local(binding, tokens, &mut scope)?;
+                    bind_local(binding, tokens, scope)?;
                 }
             }
         }
@@ -276,16 +305,17 @@ fn calls(
 fn bind_local(
     node: &Cst,
     tokens: &[Token],
-    scope: &mut HashMap<String, String>,
+    scope: &mut ScopedMap<String>,
 ) -> Result<(), Diagnostic> {
     if matches!(node.rule, LocalStatement | ForStatement | LetStatement)
         && let Some(id) = kids(node, Identifier).first()
     {
         let reader = Reader::new(tokens);
         let name = reader.name(id)?.text;
-        scope.remove(&name);
         if let Some(ty) = kids(node, ModernNamedType).first() {
             scope.insert(name, reader.name(kids(ty, Identifier)[0])?.text);
+        } else {
+            scope.remove(&name);
         }
     }
     Ok(())

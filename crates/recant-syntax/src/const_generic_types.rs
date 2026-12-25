@@ -1,3 +1,4 @@
+use crate::const_generic_index::FieldIndex;
 use crate::const_generics_check::{parameters, replace, substitute};
 use crate::engine::Cst;
 use crate::grammar::Rule::*;
@@ -16,6 +17,10 @@ pub(crate) struct Unit {
     pub tokens: Vec<Token>,
     pub layout: StructLayout,
     pub visible: HashSet<usize>,
+    pub visible_units: Vec<usize>,
+    pub aliases: HashMap<String, usize>,
+    pub struct_fields: FieldIndex,
+    pub unresolved_consts: Vec<usize>,
 }
 #[derive(Clone)]
 pub(crate) struct Template {
@@ -58,14 +63,21 @@ pub(crate) fn prepare(
         for dep in &m.deps {
             visible.extend(units[*dep].visible.iter().copied());
         }
+        let mut visible_units: Vec<_> = visible.iter().copied().collect();
+        visible_units.sort_unstable();
         units.push(Unit {
             layout: crate::specialize_holes::unit_layout(&m.cst, &m.tokens, &visible, modules, i),
             tree: m.cst.clone(),
             tokens: m.tokens.clone(),
             visible,
+            visible_units,
+            aliases: HashMap::new(),
+            struct_fields: HashMap::new(),
+            unresolved_consts: Vec::new(),
         });
     }
     let visible: HashSet<usize> = (0..=modules.len()).collect();
+    let visible_units: Vec<usize> = (0..=modules.len()).collect();
     units.push(Unit {
         layout: crate::specialize_holes::unit_layout(
             tree,
@@ -77,6 +89,10 @@ pub(crate) fn prepare(
         tree: tree.clone(),
         tokens: tokens.clone(),
         visible,
+        visible_units,
+        aliases: HashMap::new(),
+        struct_fields: HashMap::new(),
+        unresolved_consts: Vec::new(),
     });
     let mut ex = Expansion {
         units,
@@ -107,7 +123,7 @@ pub(crate) fn prepare(
 }
 
 impl Expansion {
-    fn run(&mut self) -> Result<(), Failure> {
+    pub(crate) fn run(&mut self) -> Result<(), Failure> {
         for i in 0..self.units.len() {
             let mut base = StructLayout::default();
             let mut visible: Vec<_> = self.units[i]
@@ -137,7 +153,9 @@ impl Expansion {
         self.collect_types()?;
         self.collect_impls()?;
         for i in 0..self.units.len() {
+            let is_header = self.units[i].tree.rule == ModuleHeader;
             let nodes = std::mem::take(&mut self.units[i].tree.kids);
+            self.units[i].clear_header_indices();
             for mut n in nodes {
                 if n.rule == Procedure
                     && !parameters(&n, &self.units[i].tokens)
@@ -145,15 +163,22 @@ impl Expansion {
                         .is_empty()
                 {
                     self.register_proc(i, n)?;
+                } else if n.rule == ModuleHeader {
+                    for mut d in n.kids {
+                        self.rewrite_types(i, &mut d)?;
+                        self.add_decl(i, d);
+                    }
+                } else if is_header {
+                    self.rewrite_types(i, &mut n)?;
+                    self.add_decl(i, n);
                 } else {
-                    if n.rule == ModuleHeader {
-                        for mut d in n.kids {
-                            self.rewrite_types(i, &mut d)?;
-                            self.add_decl(i, d);
-                        }
-                    } else {
-                        self.rewrite_types(i, &mut n)?;
-                        self.units[i].tree.kids.push(n);
+                    self.rewrite_types(i, &mut n)?;
+                    let refresh_impl =
+                        n.rule == ImplBlock && !kids(&n, ConstDeclaration).is_empty();
+                    self.units[i].tree.kids.push(n);
+                    if refresh_impl {
+                        self.refresh_constants(i);
+                        self.retry_unresolved(i);
                     }
                 }
             }
@@ -460,25 +485,5 @@ impl Expansion {
         self.instantiate_impls(name, &concrete, &values)?;
         self.active.remove(name);
         Ok(concrete)
-    }
-
-    pub fn add_decl(&mut self, unit: usize, node: Cst) {
-        let tree = &mut self.units[unit].tree;
-        if tree.rule == ModuleHeader {
-            tree.kids.push(node);
-        } else if let Some(header) = tree.kids.iter_mut().find(|n| n.rule == ModuleHeader) {
-            header.kids.push(node);
-        } else {
-            tree.kids.insert(
-                0,
-                Cst {
-                    rule: ModuleHeader,
-                    start: node.start,
-                    end: node.end,
-                    kids: vec![node],
-                },
-            );
-        }
-        self.refresh_constants(unit);
     }
 }

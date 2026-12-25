@@ -3,10 +3,15 @@ use crate::const_generics_check::{parameters, replace, substitute};
 use crate::engine::Cst;
 use crate::grammar::Rule::*;
 use crate::read::{kids, leaf};
+use crate::scoped_map::ScopedMap;
 use recant_ast::diag::Code;
 use std::collections::HashMap;
 
-pub(crate) type Scope = HashMap<String, String>;
+pub(crate) type Scope = ScopedMap<String>;
+
+fn has_header(tree: &Cst) -> bool {
+    tree.rule == ModuleHeader || tree.kids.iter().any(|n| n.rule == ModuleHeader)
+}
 
 impl Expansion {
     pub fn expand_procedures(&mut self) -> Result<(), Failure> {
@@ -14,19 +19,44 @@ impl Expansion {
         loop {
             let mut progress = false;
             for unit in 0..self.units.len() {
-                let scope = self.global_scope(unit)?;
-                for index in 0..self.units[unit].tree.kids.len() {
-                    let mut proc = self.units[unit].tree.kids[index].clone();
-                    if proc.rule != Procedure {
-                        continue;
-                    }
-                    let name = self.name(unit, kids(&proc, Identifier)[0])?;
+                let mut scope = None;
+                let mut index = 0;
+                let mut limit = self.units[unit].tree.kids.len();
+                while index < limit {
+                    let name = {
+                        let node = &self.units[unit].tree.kids[index];
+                        if node.rule != Procedure {
+                            index += 1;
+                            continue;
+                        }
+                        self.name(unit, kids(node, Identifier)[0])?
+                    };
                     if !seen.insert((unit, name)) {
+                        index += 1;
                         continue;
                     }
-                    self.procedure(unit, &mut proc, &scope)?;
+                    let scope = match &mut scope {
+                        Some(scope) => scope,
+                        None => scope.insert(self.global_scope(unit)?),
+                    };
+                    let had_header = has_header(&self.units[unit].tree);
+                    let mut proc = std::mem::replace(
+                        &mut self.units[unit].tree.kids[index],
+                        Cst {
+                            rule: Procedure,
+                            start: 0,
+                            end: 0,
+                            kids: Vec::new(),
+                        },
+                    );
+                    self.procedure(unit, &mut proc, scope)?;
+                    if !had_header && has_header(&self.units[unit].tree) {
+                        index += 1;
+                        limit += 1;
+                    }
                     self.units[unit].tree.kids[index] = proc;
                     progress = true;
+                    index += 1;
                 }
             }
             if !progress {
@@ -47,18 +77,7 @@ impl Expansion {
                 "main cannot have const parameters",
             ));
         }
-        if self
-            .procs
-            .insert(
-                name.clone(),
-                Template {
-                    unit,
-                    tree: tree.clone(),
-                    params,
-                },
-            )
-            .is_some()
-        {
+        if self.procs.contains_key(&name) {
             return Err(self.error(
                 unit,
                 &tree,
@@ -66,6 +85,7 @@ impl Expansion {
                 format!("procedure `{name}` is declared twice"),
             ));
         }
+        self.procs.insert(name, Template { unit, tree, params });
         Ok(())
     }
 
@@ -73,16 +93,27 @@ impl Expansion {
         &mut self,
         unit: usize,
         tree: &mut Cst,
-        globals: &Scope,
+        scope: &mut Scope,
+    ) -> Result<(), Failure> {
+        let mark = scope.mark();
+        let result = self.procedure_body(unit, tree, scope);
+        scope.rollback(mark);
+        result
+    }
+
+    fn procedure_body(
+        &mut self,
+        unit: usize,
+        tree: &mut Cst,
+        scope: &mut Scope,
     ) -> Result<(), Failure> {
         self.rewrite_types(unit, tree)?;
-        let mut scope = globals.clone();
         for list in kids(tree, ParameterList) {
-            self.bind_scope(unit, list, &mut scope)?;
+            self.bind_scope(unit, list, scope)?;
         }
         let mut bound_underscore =
             crate::specialize_holes::params_bind_underscore(tree, &self.units[unit].tokens);
-        self.proc_calls(unit, tree, &mut scope, &mut bound_underscore)
+        self.proc_calls(unit, tree, scope, &mut bound_underscore)
     }
 
     fn proc_calls(
@@ -150,20 +181,32 @@ impl Expansion {
             }
             return Ok(());
         }
-        let mut inner = scope.clone();
-        let mut inner_bound = *bound_underscore;
+        let propagate = matches!(node.rule, Statements | Statement | LetStatement);
+        let mark = scope.mark();
+        let saved_bound = *bound_underscore;
+        let result = self.proc_calls_children(unit, node, scope, bound_underscore);
+        if !propagate || result.is_err() {
+            scope.rollback(mark);
+            *bound_underscore = saved_bound;
+        }
+        result
+    }
+
+    fn proc_calls_children(
+        &mut self,
+        unit: usize,
+        node: &mut Cst,
+        scope: &mut Scope,
+        bound_underscore: &mut bool,
+    ) -> Result<(), Failure> {
         if matches!(node.rule, LocalStatement | LetStatement) {
-            self.bind_scope(unit, node, &mut inner)?;
+            self.bind_scope(unit, node, scope)?;
         }
         if crate::specialize_holes::stmt_binds_underscore(node, &self.units[unit].tokens) {
-            inner_bound = true;
+            *bound_underscore = true;
         }
         for child in &mut node.kids {
-            self.proc_calls(unit, child, &mut inner, &mut inner_bound)?;
-        }
-        if matches!(node.rule, Statements | Statement | LetStatement) {
-            *scope = inner;
-            *bound_underscore = inner_bound;
+            self.proc_calls(unit, child, scope, bound_underscore)?;
         }
         Ok(())
     }
@@ -337,8 +380,8 @@ impl Expansion {
             concrete.clone(),
             None,
         );
-        let globals = self.global_scope(unit)?;
-        self.procedure(unit, &mut proc, &globals)?;
+        let mut globals = self.global_scope(unit)?;
+        self.procedure(unit, &mut proc, &mut globals)?;
         self.units[unit].tree.kids.push(proc);
         self.instances.insert(key, concrete.clone());
         self.active.remove(name);

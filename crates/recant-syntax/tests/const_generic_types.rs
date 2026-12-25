@@ -315,3 +315,162 @@ fn generic_impl_const_fns_coexist_with_payload_enums() {
         );
     }
 }
+
+#[test]
+fn scoped_block_exits_restore_bindings_across_if_for_and_with() {
+    let ok = concat!(
+        "edition \"2027\"\n",
+        "struct A { x: u32 }\n",
+        "struct B { y: u32 }\n",
+        "struct Ring<const N: u32> { buf: [u32; N] }\n",
+        "c: u32\n",
+        "out: u32\n",
+        "impl A { fn inc_a(&mut self) { self.x += 1 } }\n",
+        "impl B { fn inc_b(&mut self) { self.y += 1 } }\n",
+        "impl<const N: u32> Ring<N> {\n",
+        "    fn step(&mut self) { self.buf[0] += N }\n",
+        "    fn add_k<const K: u32>(&self, dst: &mut u32) { dst += self.buf[0] + K }\n",
+        "}\n",
+        "fn sum<const K: u32>(arr: &[u32; K], dst: &mut u32) { dst += K }\n",
+        "fn first(p: &mut A) { cant p.inc_a() }\n",
+        "fn second(p: &mut B) { cant p.inc_b() }\n",
+        "fn main() {\n",
+        "    if c != 0 {\n",
+        "        let tmp: A\n",
+        "        cant first(&mut tmp)\n",
+        "        recant first(&mut tmp)\n",
+        "        let r: Ring<4>\n",
+        "        cant r.step()\n",
+        "        cant r.add_k::<1>(&mut out)\n",
+        "        recant r.add_k::<1>(&mut out)\n",
+        "        recant r.step()\n",
+        "        let buf: [u32; 4]\n",
+        "        cant sum(&buf, &mut out)\n",
+        "        recant sum(&buf, &mut out)\n",
+        "    } else {\n",
+        "        let tmp: B\n",
+        "        cant second(&mut tmp)\n",
+        "        recant second(&mut tmp)\n",
+        "        let r: Ring<8>\n",
+        "        cant r.step()\n",
+        "        cant r.add_k::<2>(&mut out)\n",
+        "        recant r.add_k::<2>(&mut out)\n",
+        "        recant r.step()\n",
+        "        let buf: [u32; 8]\n",
+        "        cant sum(&buf, &mut out)\n",
+        "        recant sum(&buf, &mut out)\n",
+        "    }\n",
+        "    for i in 0..2 {\n",
+        "        with { let tmp: Ring<4>; let buf: [u32; 4] } do {\n",
+        "            cant tmp.add_k::<3>(&mut out)\n",
+        "            cant sum(&buf, &mut out)\n",
+        "        }\n",
+        "        with { let tmp: Ring<8>; let buf: [u32; 8] } do {\n",
+        "            cant tmp.add_k::<5>(&mut out)\n",
+        "            cant sum(&buf, &mut out)\n",
+        "        }\n",
+        "    }\n",
+        "    local tmp: B {\n",
+        "        cant tmp.inc_b()\n",
+        "        recant tmp.inc_b()\n",
+        "    } delocal tmp\n",
+        "    local buf: [u32; 6] {\n",
+        "        cant sum(&buf, &mut out)\n",
+        "        recant sum(&buf, &mut out)\n",
+        "    } delocal buf\n",
+        "}\n",
+    );
+    parse_checked(ok).unwrap_or_else(|e| panic!("{e:#?}"));
+
+    for leaked in [
+        "fn main() { if c != 0 { let tmp: A; cant tmp.inc_a(); recant tmp.inc_a() }\ncant tmp.inc_a() }",
+        "fn main() { for i in 0..1 { let tmp: A; cant tmp.inc_a(); recant tmp.inc_a() }\ncant tmp.inc_a() }",
+        "fn main() { with { let tmp: A } do {}\ncant tmp.inc_a() }",
+        "fn main() { local tmp: A {} delocal tmp\ncant tmp.inc_a() }",
+        "fn donor(tmp: &mut A) {}\nfn main() { cant tmp.inc_a() }",
+    ] {
+        let src = format!(
+            "edition \"2027\"\nstruct A {{ x: u32 }}\nc: u32\nimpl A {{ fn inc_a(&mut self) {{ self.x += 1 }} }}\n{leaked}\n"
+        );
+        let errors = parse_checked(&src).expect_err(leaked);
+        assert!(
+            errors
+                .iter()
+                .any(|d| d.code == recant_ast::diag::Code::UnknownStruct),
+            "{leaked}: {errors:?}"
+        );
+    }
+
+    let leaked_arr = concat!(
+        "edition \"2027\"\n",
+        "c: u32\n",
+        "out: u32\n",
+        "fn sum<const K: u32>(arr: &[u32; K], dst: &mut u32) { dst += K }\n",
+        "fn main() {\n",
+        "    if c != 0 { let buf: [u32; 4]; cant sum(&buf, &mut out) }\n",
+        "    cant sum(&buf, &mut out)\n",
+        "}\n",
+    );
+    let errors = parse_checked(leaked_arr).expect_err("leaked array binding");
+    assert!(
+        errors
+            .iter()
+            .any(|d| d.code == recant_ast::diag::Code::InvalidConst),
+        "{errors:?}"
+    );
+
+    for leaked in [
+        "fn main() { if c != 0 { let tmp: Ring<4>; cant take_ring(&tmp, &mut out) }\ncant take_ring(&tmp, &mut out) }",
+        "fn main() { for i in 0..1 { let tmp: Ring<4>; cant take_ring(&tmp, &mut out) }\ncant take_ring(&tmp, &mut out) }",
+        "fn main() { with { let tmp: Ring<4> } do { cant take_ring(&tmp, &mut out) }\ncant take_ring(&tmp, &mut out) }",
+        "fn main() { local tmp: Ring<4> { cant take_ring(&tmp, &mut out) } delocal tmp\ncant take_ring(&tmp, &mut out) }",
+        "fn donor(tmp: &Ring<4>) {}\nfn main() { cant take_ring(&tmp, &mut out) }",
+    ] {
+        let src = format!(
+            "edition \"2027\"\nstruct Ring<const N: u32> {{ buf: [u32; N] }}\nc: u32\nout: u32\nfn take_ring<const N: u32>(r: &Ring<N>, dst: &mut u32) {{ dst += N }}\n{leaked}\n"
+        );
+        let errors = parse_checked(&src).expect_err(leaked);
+        assert!(
+            errors
+                .iter()
+                .any(|d| d.code == recant_ast::diag::Code::InvalidConst),
+            "{leaked}: {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn incremental_consts_aliases_and_nested_fields_elaborate() {
+    let source = concat!(
+        "edition \"2027\"\n",
+        "const BASE = 3\n",
+        "const DERIVED = BASE * 2\n",
+        "struct P { x: u32 }\n",
+        "type AliasP = P\n",
+        "struct Ring<const N: u32> { buf: [u32; N] }\n",
+        "type Ring4 = Ring<4>\n",
+        "struct Inner { ring: Ring4 }\n",
+        "struct Outer { inner: Inner }\n",
+        "const FROM_ASSOC = AliasP::DIMS + Ring4::DOUBLE\n",
+        "a: [u32; FROM_ASSOC]\n",
+        "b: [u32; len(a) + DERIVED]\n",
+        "const TOTAL = len(b) + Ring::<4>::CAP\n",
+        "outer: Outer\n",
+        "r: Ring<TOTAL>\n",
+        "out: u32\n",
+        "impl P { const DIMS = Self::HALF * 2\n const HALF = BASE }\n",
+        "impl<const N: u32> Ring<N> {\n",
+        "    const CAP = N\n",
+        "    fn add_k<const K: u32>(&self, dst: &mut u32) { dst += self.buf[0] + K }\n",
+        "}\n",
+        "impl<const M: u32> Ring<M> { const DOUBLE = Self::CAP * P::DIMS }\n",
+        "fn read_buf<const K: u32>(arr: &[u32; K], dst: &mut u32) { dst += K }\n",
+        "fn main() {\n",
+        "    cant outer.inner.ring.add_k::<2>(&mut out)\n",
+        "    cant read_buf(&outer.inner.ring.buf, &mut out)\n",
+        "    cant read_buf(&r.buf, &mut out)\n",
+        "    a[0] += TOTAL\n",
+        "}\n",
+    );
+    parse_checked(source).unwrap_or_else(|e| panic!("{e:#?}"));
+}

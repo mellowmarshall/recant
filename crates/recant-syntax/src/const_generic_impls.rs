@@ -248,8 +248,17 @@ impl Expansion {
     }
 
     pub fn lower_impls(&mut self) -> Result<(), Failure> {
-        for (unit, u) in self.units.iter_mut().enumerate() {
+        for unit in 0..self.units.len() {
+            let had_impl_consts = kids(&self.units[unit].tree, ImplBlock)
+                .into_iter()
+                .any(|n| !kids(n, ConstDeclaration).is_empty());
+            let u = &mut self.units[unit];
             crate::impl_methods::definitions(&mut u.tree, &mut u.tokens).map_err(|d| (unit, d))?;
+            if had_impl_consts {
+                self.rebuild_header_indices(unit);
+                self.refresh_constants(unit);
+                self.retry_unresolved(unit);
+            }
         }
         Ok(())
     }

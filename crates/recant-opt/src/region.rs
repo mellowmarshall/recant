@@ -24,10 +24,12 @@
 //! lifted program with the `lift` certificate, whose start store is the
 //! lifter's).
 
+mod sparse;
+
 use crate::gf2::{Affine, Bits, Mat, Mat32};
 use crate::linear::{self, Form};
-use recant_mir::ir::{Block, Instr, Link, Proc, Value};
-use std::borrow::Cow;
+use recant_mir::ir::{Block, Instr, Link, Proc, UpdateOp, Value};
+use sparse::SparseForm;
 use std::collections::HashMap;
 
 /// A linear region of a procedure.
@@ -64,30 +66,74 @@ pub fn block32(m: &Mat, i: usize, j: usize) -> Mat32 {
     std::array::from_fn(|r| m.rows[32 * i + r].word(j))
 }
 
-/// A region being read: the forms of every variable's word over the
-/// block's variables' bits at its start (`None`: the variable's own input
-/// word, [`Form::input`], built only when the region reads or writes it;
-/// issue #226).
+struct Entry {
+    slot: usize,
+    input: Value,
+    zero: u32,
+    form: Option<SparseForm>,
+}
+
 struct Open {
     start: usize,
-    forms: Vec<Option<Form>>,
-    inputs: Vec<Value>,
-    touched: Vec<bool>,
-    /// The bits of each variable's start word known to be 0.
-    zero: Vec<u32>,
-    /// Under an entry contract: the one-bit forms are read
-    /// (`crate::linear::expr_under`).
+    entries: Vec<Entry>,
+    by_slot: HashMap<usize, usize>,
     one_bit: bool,
 }
 
 impl Open {
-    /// The form of variable `s`'s word, over `n` input bits.
-    fn form(&self, s: usize, n: usize) -> Cow<'_, Form> {
-        match &self.forms[s] {
-            Some(f) => Cow::Borrowed(f),
-            None => Cow::Owned(Form::input_under(n, s, self.zero[s])),
+    fn new(start: usize, one_bit: bool) -> Self {
+        Self {
+            start,
+            entries: Vec::new(),
+            by_slot: HashMap::new(),
+            one_bit,
         }
     }
+
+    fn slot_zero(s: usize, live: &[Value], head: &[Value], zero: &[u32]) -> u32 {
+        match zero.get(s) {
+            Some(&z) if live[s] == head[s] => z,
+            _ => 0,
+        }
+    }
+
+    fn read_form(&self, s: usize, live: &[Value], head: &[Value], zero: &[u32]) -> SparseForm {
+        if let Some(&pos) = self.by_slot.get(&s) {
+            let e = &self.entries[pos];
+            match &e.form {
+                Some(f) => f.clone(),
+                None => SparseForm::input_under(s, e.zero),
+            }
+        } else {
+            SparseForm::input_under(s, Self::slot_zero(s, live, head, zero))
+        }
+    }
+
+    fn touch(&mut self, s: usize, live: &[Value], head: &[Value], zero: &[u32]) -> usize {
+        if let Some(&pos) = self.by_slot.get(&s) {
+            return pos;
+        }
+        let pos = self.entries.len();
+        self.entries.push(Entry {
+            slot: s,
+            input: live[s],
+            zero: Self::slot_zero(s, live, head, zero),
+            form: None,
+        });
+        self.by_slot.insert(s, pos);
+        pos
+    }
+}
+
+fn maybe_linear(ins: &Instr) -> bool {
+    matches!(
+        ins,
+        Instr::Swap { .. }
+            | Instr::Update {
+                op: UpdateOp::Xor | UpdateOp::Rotl | UpdateOp::Rotr,
+                ..
+            }
+    )
 }
 
 /// Every linear region of `p`, whose module has `vars` store variables.
@@ -99,8 +145,20 @@ pub fn find(p: &Proc, vars: usize) -> Vec<Region> {
 /// procedure's start wherever `zero[s]` has bit `r` (the entry contract,
 /// module documentation; `zero` empty: none).
 pub fn find_under(p: &Proc, vars: usize, zero: &[u32]) -> Vec<Region> {
+    find_under_eligible(p, vars, zero, |_| false)
+}
+
+pub(crate) fn find_under_eligible(
+    p: &Proc,
+    vars: usize,
+    zero: &[u32],
+    skip: impl Fn(&Block) -> bool,
+) -> Vec<Region> {
     let mut out = Vec::new();
     for (k, b) in p.blocks.iter().enumerate() {
+        if skip(b) {
+            continue;
+        }
         let entry = matches!(b.head, Link::Ends(_)) && zero.len() == vars;
         let z = if entry { zero } else { &[] };
         if let Some(rs) = in_block(k, b, vars, z) {
@@ -114,7 +172,6 @@ pub fn find_under(p: &Proc, vars: usize, zero: &[u32]) -> Vec<Region> {
 /// variable's value in its place; `zero` is the entry contract of its
 /// head values (empty: none).
 fn in_block(k: usize, b: &Block, vars: usize, zero: &[u32]) -> Option<Vec<Region>> {
-    let n = 32 * vars;
     let mut live: Vec<Value> = b.head.values().to_vec();
     if live.len() != vars {
         return None;
@@ -124,26 +181,18 @@ fn in_block(k: usize, b: &Block, vars: usize, zero: &[u32]) -> Option<Vec<Region
     let mut out = Vec::new();
     let mut open: Option<Open> = None;
     for (at, ins) in b.body.iter().enumerate() {
-        let mut run = open.take().unwrap_or_else(|| Open {
-            start: at,
-            forms: vec![None; vars],
-            inputs: live.clone(),
-            touched: vec![false; vars],
-            // a word still its head value keeps the contract's zero bits
-            zero: (0..vars)
-                .map(|s| match zero.get(s) {
-                    Some(z) if live[s] == head[s] => *z,
-                    _ => 0,
-                })
-                .collect(),
-            one_bit: !zero.is_empty(),
-        });
-        if step(&mut run, ins, &slot, n) {
-            open = Some(run);
-        } else if run.start < at {
+        if maybe_linear(ins) {
+            let mut run = open
+                .take()
+                .unwrap_or_else(|| Open::new(at, !zero.is_empty()));
+            if step(&mut run, ins, &slot, &live, &head, zero) {
+                open = Some(run);
+            } else if run.start < at {
+                out.push(close(k, run, at, &live));
+            }
+        } else if let Some(run) = open.take() {
             out.push(close(k, run, at, &live));
         }
-        // the variables of the values the instruction defines
         match ins {
             Instr::Update { dst, src, .. }
             | Instr::Mem { dst, src, .. }
@@ -175,29 +224,39 @@ fn in_block(k: usize, b: &Block, vars: usize, zero: &[u32]) -> Option<Vec<Region
 
 /// Read `ins` into the open region: `false` (and `run` unchanged) when it
 /// is not linear.
-fn step(run: &mut Open, ins: &Instr, slot: &HashMap<Value, usize>, n: usize) -> bool {
-    let read = |v: Value| run.form(slot[&v], n).into_owned();
+fn step(
+    run: &mut Open,
+    ins: &Instr,
+    slot: &HashMap<Value, usize>,
+    live: &[Value],
+    head: &[Value],
+    zero: &[u32],
+) -> bool {
+    let read = |v: Value| run.read_form(slot[&v], live, head, zero);
     match ins {
         Instr::Update { op, src, e, .. } => {
             let s = slot[src];
-            let Some(f) = linear::expr_under(e, n, &read, run.one_bit)
-                .and_then(|fe| linear::update(*op, &run.form(s, n), &fe))
+            let cur = run.read_form(s, live, head, zero);
+            let Some(f) = sparse::expr_under(e, &read, run.one_bit)
+                .and_then(|fe| sparse::update(*op, &cur, &fe))
             else {
                 return false;
             };
-            run.forms[s] = Some(f);
-            run.touched[s] = true;
-            e.each_value(&mut |v| run.touched[slot[&v]] = true);
+            let pos = run.touch(s, live, head, zero);
+            run.entries[pos].form = Some(f);
+            e.each_value(&mut |v| {
+                run.touch(slot[&v], live, head, zero);
+            });
         }
         Instr::Swap { src, .. } => {
             let (a, c) = (slot[&src.0], slot[&src.1]);
-            let (fa, fc) = (run.form(a, n).into_owned(), run.form(c, n).into_owned());
-            (run.forms[a], run.forms[c]) = (Some(fc), Some(fa));
-            run.touched[a] = true;
-            run.touched[c] = true;
+            let fa = run.read_form(a, live, head, zero);
+            let fc = run.read_form(c, live, head, zero);
+            let pa = run.touch(a, live, head, zero);
+            let pc = run.touch(c, live, head, zero);
+            run.entries[pa].form = Some(fc);
+            run.entries[pc].form = Some(fa);
         }
-        // a call, a memory access and a park flag end a region: their
-        // effects are not GF(2)-linear forms of the variables
         Instr::Call { .. } | Instr::Mem { .. } | Instr::Flag { .. } => return false,
     }
     true
@@ -205,35 +264,51 @@ fn step(run: &mut Open, ins: &Instr, slot: &HashMap<Value, usize>, n: usize) -> 
 
 /// The region of `run`, which ends before instruction `end`, with the
 /// values `live` at its end.
-fn close(block: usize, run: Open, end: usize, live: &[Value]) -> Region {
-    let slots: Vec<usize> = (0..run.touched.len()).filter(|s| run.touched[*s]).collect();
+fn close(block: usize, mut run: Open, end: usize, live: &[Value]) -> Region {
+    run.entries.sort_unstable_by_key(|e| e.slot);
+    let slots: Vec<usize> = run.entries.iter().map(|e| e.slot).collect();
     let n = 32 * slots.len();
-    let forms: Vec<Form> = slots
-        .iter()
-        .map(|s| {
-            let f = run.form(*s, 32 * run.forms.len());
-            let rows = (0..32)
-                .map(|r| {
-                    let mut row = Bits::zero(n);
-                    for (j, t) in slots.iter().enumerate() {
-                        row.set_word(j, f.rows[r].word(*t));
+    let mut rows = Vec::with_capacity(n);
+    let mut c = Bits::zero(n);
+    for (i, entry) in run.entries.iter().enumerate() {
+        match &entry.form {
+            Some(sf) => {
+                let mut slot_rows = vec![Bits::zero(n); 32];
+                for (src_slot, mat) in &sf.terms {
+                    let j = slots.binary_search(src_slot).expect("touched slot");
+                    for (row, &word) in slot_rows.iter_mut().zip(mat) {
+                        if word != 0 {
+                            row.set_word(j, word);
+                        }
                     }
-                    row
-                })
-                .collect();
-            Form { rows, k: f.k }
-        })
-        .collect();
-    let zero: Vec<u32> = slots.iter().map(|s| run.zero[*s]).collect();
+                }
+                for (r, row) in slot_rows.iter_mut().enumerate() {
+                    if entry.zero >> r & 1 == 1 {
+                        row.flip(32 * i + r);
+                    }
+                }
+                rows.extend(slot_rows);
+                c.set_word(i, sf.k);
+            }
+            None => {
+                for r in 0..32 {
+                    rows.push(Bits::unit(n, 32 * i + r));
+                }
+            }
+        }
+    }
+    let inputs = run.entries.iter().map(|e| e.input).collect();
+    let outputs = slots.iter().map(|s| live[*s]).collect();
+    let zero = run.entries.iter().map(|e| e.zero).collect();
     Region {
         block,
         start: run.start,
         end,
-        inputs: slots.iter().map(|s| run.inputs[*s]).collect(),
-        outputs: slots.iter().map(|s| live[*s]).collect(),
-        map: assemble(&forms, &zero),
-        zero,
         slots,
+        inputs,
+        outputs,
+        map: Affine { m: Mat { rows }, c },
+        zero,
     }
 }
 

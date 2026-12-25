@@ -128,6 +128,61 @@ fn block_index(b: &Block) -> (HashMap<Value, Use>, Vec<u32>) {
     (uses, span)
 }
 
+struct FoldEffect {
+    sources: [Option<Value>; 2],
+    renames_to: [Option<Value>; 2],
+    dropped_vals: Vec<Value>,
+}
+
+impl FoldEffect {
+    fn has_watched_def(&self, v: Value) -> bool {
+        self.sources.contains(&Some(v)) || self.dropped_vals.contains(&v)
+    }
+
+    fn has_renamed(&self, v: Value) -> bool {
+        self.renames_to.contains(&Some(v))
+    }
+}
+
+fn safe_resume_pos(
+    body: &[Instr],
+    i: usize,
+    first_rejected: Option<usize>,
+    effect: &FoldEffect,
+) -> usize {
+    let limit = first_rejected.map_or(i, |r| r.min(i));
+    if limit == 0 {
+        return 0;
+    }
+    let check_renames = effect.renames_to.iter().any(Option::is_some);
+    for (k, ins) in body[..limit].iter().enumerate() {
+        let defines_watched = match ins {
+            Instr::Update { dst, .. } | Instr::Mem { dst, .. } | Instr::Flag { dst, .. } => {
+                effect.has_watched_def(*dst)
+            }
+            Instr::Swap { dst: (a, b), .. } => {
+                effect.has_watched_def(*a) || effect.has_watched_def(*b)
+            }
+            Instr::Call { results, .. } => results.iter().any(|v| effect.has_watched_def(v)),
+        };
+        if defines_watched {
+            return k;
+        }
+        if check_renames && let Instr::Update { e, .. } = ins {
+            let mut reads_renamed = false;
+            e.each_value(&mut |v| {
+                if effect.has_renamed(v) {
+                    reads_renamed = true;
+                }
+            });
+            if reads_renamed {
+                return k;
+            }
+        }
+    }
+    limit
+}
+
 fn try_fold_at(
     m: &Module,
     place: Place,
@@ -135,7 +190,7 @@ fn try_fold_at(
     i: usize,
     uses: &HashMap<Value, Use>,
     span: &[u32],
-) -> Option<Arc<Module>> {
+) -> Option<(Arc<Module>, FoldEffect)> {
     let b = &place.of(m).blocks[block];
     match &b.body[i] {
         Instr::Update {
@@ -163,23 +218,37 @@ fn try_fold_at(
                 return None;
             }
             if is_inverse_pair(*op1, e1, *op2, e2) {
+                let mut dropped_vals = Vec::new();
+                e1.each_value(&mut |v| {
+                    if !dropped_vals.contains(&v) {
+                        dropped_vals.push(v);
+                    }
+                });
                 let mut next = m.clone();
                 let nb = Arc::make_mut(&mut place.of_mut(&mut next).blocks[block]);
                 nb.body.remove(j);
                 nb.body.remove(i);
                 emit::rename_rest(nb, j - 1, &HashMap::from([(*v2, *v0)]));
-                return Some(Arc::new(next));
+                return Some((
+                    Arc::new(next),
+                    FoldEffect {
+                        sources: [Some(*v0), None],
+                        renames_to: [Some(*v0), None],
+                        dropped_vals,
+                    },
+                ));
             }
             if let (Expr::Lit(c1), Expr::Lit(c2)) = (e1, e2)
                 && let Some(folded) = fold_const_updates(*op1, *c1, *op2, *c2)
             {
                 let mut next = m.clone();
                 let nb = Arc::make_mut(&mut place.of_mut(&mut next).blocks[block]);
-                match folded {
+                let renames_to = match folded {
                     None => {
                         nb.body.remove(j);
                         nb.body.remove(i);
                         emit::rename_rest(nb, j - 1, &HashMap::from([(*v2, *v0)]));
+                        [Some(*v0), None]
                     }
                     Some((op, k)) => {
                         nb.body[j] = Instr::Update {
@@ -189,9 +258,17 @@ fn try_fold_at(
                             e: Expr::Lit(k),
                         };
                         nb.body.remove(i);
+                        [None, None]
                     }
-                }
-                return Some(Arc::new(next));
+                };
+                return Some((
+                    Arc::new(next),
+                    FoldEffect {
+                        sources: [Some(*v0), None],
+                        renames_to,
+                        dropped_vals: Vec::new(),
+                    },
+                ));
             }
             None
         }
@@ -224,7 +301,14 @@ fn try_fold_at(
             nb.body.remove(ja);
             nb.body.remove(i);
             emit::rename_rest(nb, ja - 1, &map);
-            Some(Arc::new(next))
+            Some((
+                Arc::new(next),
+                FoldEffect {
+                    sources: [Some(*a0), Some(*b0)],
+                    renames_to: [Some(*a0), Some(*b0)],
+                    dropped_vals: Vec::new(),
+                },
+            ))
         }
         _ => None,
     }
@@ -249,15 +333,19 @@ pub(crate) fn optimize_parked(
             if pipeline::block_skips(&place.of(&cur).blocks[block]) {
                 continue;
             }
+            let mut start_i = 0usize;
             loop {
                 let (uses, span) = block_index(&place.of(&cur).blocks[block]);
                 let len = place.of(&cur).blocks[block].body.len();
-                let mut accepted = false;
-                for i in 0..len {
-                    let Some(cand) = try_fold_at(&cur, place, block, i, &uses, &span) else {
+                let mut next_start = None;
+                let mut first_rejected = None;
+                for i in start_i..len {
+                    let Some((cand, effect)) = try_fold_at(&cur, place, block, i, &uses, &span)
+                    else {
                         continue;
                     };
                     let Some((after, chk)) = base.changed_checked(&cand, place) else {
+                        first_rejected.get_or_insert(i);
                         continue;
                     };
                     let flags_ok = after.cost.improves(&base.cost)
@@ -268,16 +356,23 @@ pub(crate) fn optimize_parked(
                         });
                     drop(chk);
                     if flags_ok && accept(&cur, &cand) {
+                        next_start = Some(safe_resume_pos(
+                            &place.of(&cur).blocks[block].body,
+                            i,
+                            first_rejected,
+                            &effect,
+                        ));
                         cur = cand;
                         base = after;
                         kept += 1;
-                        accepted = true;
                         break;
                     }
+                    first_rejected.get_or_insert(i);
                 }
-                if !accepted {
+                let Some(next) = next_start else {
                     break;
-                }
+                };
+                start_i = next;
             }
         }
     }

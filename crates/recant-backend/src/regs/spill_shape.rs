@@ -9,7 +9,7 @@ use super::spill_cache::{
 use super::weight_graph;
 use crate::Target;
 use recant_mir::ids::IdMap;
-use recant_mir::ir::{Module, Value};
+use recant_mir::ir::{Dir, Module, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -23,6 +23,14 @@ pub(super) type Fresh = (
     Vec<Vec<usize>>,
 );
 
+struct FreshProc {
+    writes: Option<Arc<Vec<Vec<bool>>>>,
+    proc_idx: usize,
+    deps_k: Vec<(usize, usize)>,
+    callees_k: Vec<usize>,
+    fwd_scan: weight_graph::Scan,
+}
+
 impl SpillModel {
     /// Incrementally update this model when `proc` may have changed its CFG
     /// shape or call sites while keeping the exact same reachable target list
@@ -33,10 +41,12 @@ impl SpillModel {
         proc: Option<usize>,
         resolved: &[ResolvedTarget<'_>],
     ) -> Result<SpillModel, ()> {
-        let fresh = self.fresh(m, proc, resolved)?;
-        let rows = fresh.0.as_deref().map_or(&[][..], Vec::as_slice);
-        let mut next = self.shape_update(proc, resolved, rows)?;
-        (next.writes, next.deps, next.callees) = fresh;
+        let fp = self.fresh_proc(m, proc, resolved)?;
+        let rows = fp.writes.as_deref().map_or(&[][..], Vec::as_slice);
+        let mut next = self.shape_update(proc, resolved, rows, &fp.fwd_scan)?;
+        next.writes = fp.writes;
+        next.deps[fp.proc_idx] = fp.deps_k;
+        next.callees[fp.proc_idx] = fp.callees_k;
         Ok(next)
     }
 
@@ -45,6 +55,7 @@ impl SpillModel {
         proc: Option<usize>,
         resolved: &[ResolvedTarget<'_>],
         writes: &[Vec<bool>],
+        fwd_scan: &weight_graph::Scan,
     ) -> Result<SpillModel, ()> {
         let mut changed_meta: Vec<Option<TargetMeta>> = vec![None; self.targets.len()];
         let mut any_changed = false;
@@ -55,7 +66,12 @@ impl SpillModel {
             }
             let (code, _) = resolved[ti].as_ref().ok_or(())?;
             any_changed = true;
-            let loop_weights = weight_graph::block_loops(code, writes);
+            let loop_weights = match tm.target {
+                Target::Proc(_, Dir::Backward) => weight_graph::block_loops(code, writes),
+                Target::Main | Target::Proc(_, Dir::Forward) => {
+                    weight_graph::block_loops_from(code, fwd_scan, writes)
+                }
+            };
             let edges = weight_graph::call_edges(code, &loop_weights);
             if edges != tm.edges {
                 edges_changed = true;
@@ -192,20 +208,12 @@ impl SpillModel {
 }
 
 impl SpillModel {
-    /// The write sets, loop bits and callees of `m`, which differs from
-    /// this model's module only in `proc` (`None`: `main`), or `Err` unless
-    /// `m` keeps the variables, the targets and every loop bit, old and new.
-    /// With no loop bit, no write set is kept. Else the write sets stay
-    /// this model's when `proc`'s row, from its callees' rows, is the same
-    /// and no call cycle holds `proc`; else they are found again
-    /// (`recant_mir::cost::writes`). With no write set before, no unchanged
-    /// target read a loop bit.
-    fn fresh(
+    fn fresh_proc(
         &self,
         m: &Module,
         proc: Option<usize>,
         resolved: &[ResolvedTarget<'_>],
-    ) -> Result<Fresh, ()> {
+    ) -> Result<FreshProc, ()> {
         let k = proc.unwrap_or(m.procs.len());
         if m.vars.len() != self.nvars
             || resolved.len() != self.targets.len()
@@ -214,67 +222,109 @@ impl SpillModel {
             return Err(());
         }
         let code = proc.map_or(&m.main, |i| &m.procs[i]);
-        let (mut deps, mut callees) = (self.deps.clone(), self.callees.clone());
-        deps[k] = weight_graph::loop_deps(code);
-        callees[k] = weight_graph::callees_of(code);
-        if deps.iter().all(Vec::is_empty) {
-            return Ok((None, deps, callees));
+        let fwd_scan = weight_graph::Scan::of(code);
+        let deps_k = weight_graph::loop_deps_from(code, &fwd_scan);
+        let callees_k = weight_graph::callees_of(code);
+        let all_empty = deps_k.is_empty()
+            && self
+                .deps
+                .iter()
+                .enumerate()
+                .all(|(idx, d)| idx == k || d.is_empty());
+        if all_empty {
+            return Ok(FreshProc {
+                writes: None,
+                proc_idx: k,
+                deps_k,
+                callees_k,
+                fwd_scan,
+            });
         }
         let kept = match (&self.writes, proc) {
             (Some(_), None) => true,
             (Some(w), Some(i)) => {
-                !on_cycle(&callees, i) && recant_mir::cost::proc_writes(code, self.nvars, w) == w[i]
+                !on_cycle_with(&self.callees, k, &callees_k, i)
+                    && recant_mir::cost::proc_writes(code, self.nvars, w) == w[i]
             }
             (None, _) => false,
         };
         if kept {
-            return Ok((self.writes.clone(), deps, callees));
+            return Ok(FreshProc {
+                writes: self.writes.clone(),
+                proc_idx: k,
+                deps_k,
+                callees_k,
+                fwd_scan,
+            });
         }
         let writes = recant_mir::cost::writes(m);
         if let Some(old) = &self.writes {
             let same =
                 |&(c, x): &(usize, usize)| writes.get(c).map(|w| w[x]) == old.get(c).map(|w| w[x]);
-            if !self.deps.iter().chain(&deps).flatten().all(same) {
+            if !self.deps.iter().flatten().chain(&deps_k).all(same) {
                 return Err(());
             }
         }
-        Ok((Some(Arc::new(writes)), deps, callees))
+        Ok(FreshProc {
+            writes: Some(Arc::new(writes)),
+            proc_idx: k,
+            deps_k,
+            callees_k,
+            fwd_scan,
+        })
     }
 
-    /// [`SpillModel::fresh`], and `Err` unless each changed target's code
-    /// keeps its loop weights ([`weight_graph::block_loops`], #2048: an
-    /// edit of a loop's counter changes its weight with no change of
-    /// shape).
     pub(super) fn same_loops(
         &self,
         m: &Module,
         proc: Option<usize>,
         resolved: &[ResolvedTarget<'_>],
     ) -> Result<Fresh, ()> {
-        let fresh = self.fresh(m, proc, resolved)?;
+        let fp = self.fresh_proc(m, proc, resolved)?;
+        let rows = fp.writes.as_deref().map_or(&[][..], Vec::as_slice);
         for (tm, r) in self.targets.iter().zip(resolved) {
             if target_changed(tm.target, proc) {
                 let (code, _) = r.as_ref().ok_or(())?;
-                let rows = fresh.0.as_deref().map_or(&[][..], Vec::as_slice);
-                if weight_graph::block_loops(code, rows) != tm.loop_weights {
+                let loops = match tm.target {
+                    Target::Proc(_, Dir::Backward) => weight_graph::block_loops(code, rows),
+                    Target::Main | Target::Proc(_, Dir::Forward) => {
+                        weight_graph::block_loops_from(code, &fp.fwd_scan, rows)
+                    }
+                };
+                if loops != tm.loop_weights {
                     return Err(());
                 }
             }
         }
-        Ok(fresh)
+        let mut deps = self.deps.clone();
+        let mut callees = self.callees.clone();
+        deps[fp.proc_idx] = fp.deps_k;
+        callees[fp.proc_idx] = fp.callees_k;
+        Ok((fp.writes, deps, callees))
     }
 }
 
-/// Whether a call path from procedure `i` comes back to `i`.
-fn on_cycle(callees: &[Vec<usize>], i: usize) -> bool {
+fn on_cycle_with(
+    callees: &[Vec<usize>],
+    override_idx: usize,
+    override_callees: &[usize],
+    i: usize,
+) -> bool {
+    let edges = |u: usize| -> &[usize] {
+        if u == override_idx {
+            override_callees
+        } else {
+            &callees[u]
+        }
+    };
     let mut seen = vec![false; callees.len()];
-    let mut work = callees[i].clone();
+    let mut work = edges(i).to_vec();
     while let Some(c) = work.pop() {
         if c == i {
             return true;
         }
         if c < seen.len() && !std::mem::replace(&mut seen[c], true) {
-            work.extend(&callees[c]);
+            work.extend_from_slice(edges(c));
         }
     }
     false

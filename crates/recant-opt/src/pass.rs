@@ -3,6 +3,8 @@
 //! an entry contract leaves a clean slot), and the one kept
 //! when the module's cost drops (`crate::cost::Cost::improves`).
 
+mod memo;
+
 use crate::cost::{self, Cost, Costed};
 use crate::emit;
 use crate::pipeline;
@@ -10,6 +12,7 @@ use crate::region::{self, Region};
 use crate::sample;
 use crate::serial;
 use crate::synth::{self, Step};
+use memo::SynthMemo;
 use recant_mir::ir::{Instr, Module, Proc, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -335,14 +338,14 @@ fn run(
     };
     // the module the candidates rewrite, shared with `base`'s check
     let mut cur = Arc::new(m.clone());
+    let mut synth_memo = SynthMemo::default();
     for place in Place::all(m) {
-        // the last region first, so the earlier ones keep their indices
-        for r in regions_under(&cur, place, zero).into_iter().rev() {
-            if pipeline::block_skips(&place.of(&cur).blocks[r.block]) {
-                continue;
-            }
+        let z = if place == Place::Main { zero } else { &[] };
+        let regions =
+            region::find_under_eligible(place.of(&cur), cur.vars.len(), z, pipeline::block_skips);
+        for r in regions.into_iter().rev() {
             let before = base.cost;
-            let mut all = candidates(&cur, place, &r);
+            let (mut all, aligned) = synth_memo.candidates(&cur, place, &r);
             all.iter().for_each(|c| seen(&cur, c));
             let old = &place.of(&cur).blocks[r.block].body[r.start..r.end];
             let (i, o) = (&r.inputs, &r.outputs);
@@ -371,7 +374,7 @@ fn run(
             };
             log.push(Rewrite {
                 proc: place.of(&cur).name.clone(),
-                aligned: synth::aligned(&r.map, r.slots.len()),
+                aligned,
                 region: r,
                 before,
                 best: picked.as_ref().map(|(idx, k)| (all[*idx].method, k.cost)),

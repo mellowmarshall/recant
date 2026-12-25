@@ -3,6 +3,7 @@
 //! `Whole::Calls` (issue #1965).
 
 use super::long::{self, LongCount};
+use super::long_index::LongIndex;
 use super::pass::charge_len;
 use super::recount_spill::{ScanOutcome, SpillProbe, probe_full_target, scan_first_spill_parts};
 use super::target::{Fit, FitProbe, Part};
@@ -71,6 +72,8 @@ pub(super) fn fallback_count(c: &Checked, allow_too_far: bool) -> Result<Count, 
 
 pub(super) fn finish_recount(
     c: &Checked,
+    prev_parts: &[Arc<Part>],
+    prev_long: Option<&Arc<LongIndex>>,
     sizes: Sizes,
     allow_too_far: bool,
 ) -> Result<Count, Error> {
@@ -80,12 +83,19 @@ pub(super) fn finish_recount(
             let no_reg_probe =
                 !sizes.layout.is_spilled() || Layout::registers(c.module().vars.len()).is_err();
             if no_reg_probe {
-                match long::count(sizes.layout, &sizes.parts) {
+                let (res, long_index) = match prev_long {
+                    Some(idx) => {
+                        long::count_incremental(sizes.layout, prev_parts, &sizes.parts, idx)
+                    }
+                    None => long::count_with_index(sizes.layout, &sizes.parts),
+                };
+                match res {
                     LongCount::Exact(len) => {
                         sizes.charge_passes();
                         charge_len(len);
                         return Ok(Count::Exact(Sizes {
                             whole: Some(len as usize),
+                            long_index,
                             ..sizes
                         }));
                     }
@@ -93,6 +103,7 @@ pub(super) fn finish_recount(
                         sizes.charge_passes();
                         return Ok(Count::TooFar(Sizes {
                             whole: None,
+                            long_index,
                             ..sizes
                         }));
                     }
@@ -251,12 +262,15 @@ impl Sizes {
         }
         finish_recount(
             c,
+            &self.parts,
+            self.long_index.as_ref(),
             Sizes {
                 layout: self.layout,
                 parts,
                 first_spill: None,
                 spill: None,
                 whole: None,
+                long_index: None,
             },
             allow_too_far,
         )
@@ -388,12 +402,15 @@ impl Sizes {
         };
         finish_recount(
             c,
+            &self.parts,
+            self.long_index.as_ref(),
             Sizes {
                 layout: new_layout,
                 parts,
                 first_spill,
                 spill: next_spill,
                 whole: None,
+                long_index: None,
             },
             allow_too_far,
         )

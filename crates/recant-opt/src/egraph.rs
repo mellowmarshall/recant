@@ -71,6 +71,7 @@ pub struct EGraph {
     facts: Vec<Facts>,
     memo: HashMap<Node, Id, NodeHash>,
     size: usize,
+    dirty: bool,
     /// Two different words were found in one class.
     pub conflict: bool,
 }
@@ -93,6 +94,9 @@ fn canon(parent: &[Id], n: Node) -> Node {
 }
 
 fn dedup(nodes: &mut Vec<Node>, seen: &mut HashSet<Node, NodeHash>) {
+    if nodes.len() <= 1 {
+        return;
+    }
     if nodes.len() <= 8 {
         let mut kept = 0;
         for i in 0..nodes.len() {
@@ -216,12 +220,16 @@ impl EGraph {
             (&mut hi[0], &lo[b])
         };
         facts::merge(&self.parent, &mut self.conflict, into, from);
+        self.dirty = true;
         true
     }
 
     /// Restore congruence and the facts after unions: repeated until
     /// nothing changes (facts only grow, so it ends).
     pub fn rebuild(&mut self) {
+        if !self.dirty {
+            return;
+        }
         let (mut classes, mut seen, mut work) = (Vec::new(), HashSet::default(), Vec::new());
         loop {
             let mut changed = false;
@@ -276,6 +284,7 @@ impl EGraph {
                 }
             }
             if !changed {
+                self.dirty = false;
                 return;
             }
         }

@@ -97,7 +97,7 @@ pub(crate) fn single_trip(cond: &Expr) -> bool {
 /// (each named by its back label, innermost last), the fixed weights of
 /// the loops that run once, and the counter and trips of each counted loop
 /// ([`trips`]).
-struct Scan {
+pub(super) struct Scan {
     loops: Vec<Vec<Label>>,
     weight: HashMap<Label, u64>,
     counters: HashMap<Label, (usize, u64)>,
@@ -105,7 +105,7 @@ struct Scan {
 
 impl Scan {
     /// The loops of `p`, walked from its `begin` block.
-    fn of(p: &Proc) -> Scan {
+    pub(super) fn of(p: &Proc) -> Scan {
         let n = p.blocks.len();
         if n == 0 {
             let (loops, weight, counters) = Default::default();
@@ -202,17 +202,25 @@ impl Scan {
 /// the loops around it ([`LOOP_BASE`] when not counted), less the loops
 /// whose exit is [`single_trip`].
 pub(super) fn block_loops(p: &Proc, writes: &[Vec<bool>]) -> Vec<u64> {
-    let mut scan = Scan::of(p);
+    block_loops_from(p, &Scan::of(p), writes)
+}
+
+pub(super) fn block_loops_from(p: &Proc, scan: &Scan, writes: &[Vec<bool>]) -> Vec<u64> {
+    let mut counted_weights: HashMap<Label, u64> = HashMap::new();
     for (&back, &(x, t)) in &scan.counters {
         if steps_by_one(p, scan.inside(back), x, writes) {
-            scan.weight.insert(back, t);
+            counted_weights.insert(back, t);
         }
     }
     scan.loops
         .iter()
         .map(|around| {
             around.iter().fold(1u64, |w, l| {
-                let f = scan.weight.get(l).copied().unwrap_or(LOOP_BASE);
+                let f = counted_weights
+                    .get(l)
+                    .or_else(|| scan.weight.get(l))
+                    .copied()
+                    .unwrap_or(LOOP_BASE);
                 w.saturating_mul(f).min(MAX_WEIGHT)
             })
         })
@@ -223,8 +231,11 @@ pub(super) fn block_loops(p: &Proc, writes: &[Vec<bool>]) -> Vec<u64> {
 /// `p`: [`block_loops`] reads these bits of the write sets (an inverse has
 /// its procedure's pairs).
 pub(super) fn loop_deps(p: &Proc) -> Vec<(usize, usize)> {
+    loop_deps_from(p, &Scan::of(p))
+}
+
+pub(super) fn loop_deps_from(p: &Proc, scan: &Scan) -> Vec<(usize, usize)> {
     let mut deps = Vec::new();
-    let scan = Scan::of(p);
     for (&back, &(x, _)) in &scan.counters {
         for (b, _) in scan.inside(back) {
             for i in &p.blocks[b].body {

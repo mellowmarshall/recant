@@ -102,13 +102,16 @@ fn rounds<S: Slots>(g: &mut EGraph, rules: &[Rule], b: &Bounds, matched: &mut us
         index.rebuild_from(g);
         let mut left = b.matches;
         for (k, r) in rules.iter().enumerate() {
-            let classes = index.classes_for(&r.lhs);
-            let seen = each_match::<S>(g, r, classes, left, |a, s| found.push((k, a, s)));
-            left -= seen;
-            *matched += seen;
             if left == 0 {
                 break;
             }
+            let classes = index.classes_for(&r.lhs);
+            if classes.is_empty() {
+                continue;
+            }
+            let seen = each_match::<S>(g, r, classes, left, |a, s| found.push((k, a, s)));
+            left -= seen;
+            *matched += seen;
         }
         let (size, mut changed) = (g.size(), false);
         for (k, a, s) in found.drain(..) {

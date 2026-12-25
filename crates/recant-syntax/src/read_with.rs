@@ -14,6 +14,7 @@ use crate::engine::Cst;
 use crate::grammar::Rule;
 use crate::params::RawStmt;
 use crate::read::{Reader, kids};
+use crate::scoped::desugar;
 use crate::typecheck_stmt;
 use crate::with_uncompute::WithBlock;
 use recant_ast::ast::UpdateOp;
@@ -225,7 +226,7 @@ impl Reader<'_> {
             let updates = words
                 .iter()
                 .zip(init)
-                .map(|(word, value)| crate::scoped::update(UpdateOp::Xor, word, value, span))
+                .map(|(word, value)| desugar::update(UpdateOp::Xor, word, value, span))
                 .collect();
             return Ok((words.into(), updates));
         }

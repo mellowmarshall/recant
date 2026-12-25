@@ -3,7 +3,7 @@ use crate::grammar::Rule;
 use crate::match_indexed::{Guard, guarded};
 use crate::params::RawStmt;
 use crate::read::{Reader, kids};
-use crate::scoped;
+use crate::scoped::desugar;
 use crate::wide64::{bin, lit, var};
 use recant_ast::ast::{BinOp, Expr, ExprKind, StmtKind, UpdateOp};
 use recant_ast::diag::Diagnostic;
@@ -60,7 +60,7 @@ impl Reader<'_> {
         }
         let taken = self.locals.borrow_mut().fresh_temp("$match_guard", span);
         let stage = || -> Result<Vec<RawStmt>, Diagnostic> {
-            let set = vec![scoped::update(
+            let set = vec![desugar::update(
                 UpdateOp::Xor,
                 &taken,
                 guard.expr.clone(),
@@ -78,11 +78,11 @@ impl Reader<'_> {
                 None => set,
             })
         };
-        let mut out = vec![scoped::zero(&taken, span)];
+        let mut out = vec![desugar::zero(&taken, span)];
         out.extend(stage()?);
         out.push(branch(var(&taken), body, rest, Some(var(&taken)), span));
         out.extend(stage()?);
-        out.push(scoped::zero(&taken, span));
+        out.push(desugar::zero(&taken, span));
         let preserved = match pattern {
             Some(pattern) => bin(BinOp::Or, pattern, guard.expr, span),
             None => guard.expr,

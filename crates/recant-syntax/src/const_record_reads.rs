@@ -4,6 +4,7 @@ use crate::engine::Cst;
 use crate::grammar::Rule;
 use crate::read::{Reader, kids};
 use crate::read_expr::Value;
+use crate::scoped::desugar;
 use crate::types::ExprType;
 use crate::wide64::{bin, lit};
 use recant_ast::ast::{BinOp, Expr, Name};
@@ -133,7 +134,7 @@ impl Reader<'_> {
             }
             selection.values = values.into_iter().map(|v| v[i as usize].clone()).collect();
         } else {
-            self.array_reads.borrow_mut().push(crate::scoped::assert(
+            self.array_reads.borrow_mut().push(desugar::assert(
                 bin(BinOp::Lt, value.clone(), lit(len as u32, span), span),
                 span,
             ));

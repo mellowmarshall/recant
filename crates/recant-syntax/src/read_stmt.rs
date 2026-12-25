@@ -6,7 +6,7 @@ use crate::engine::Cst;
 use crate::grammar::Rule;
 use crate::params::{Arg, RawStmt};
 use crate::read::{Reader, kids, leaf};
-use crate::scoped;
+use crate::scoped::desugar;
 use crate::typecheck_stmt;
 use crate::types::{ExprType, ScalarType};
 use recant_ast::ast::{Expr, MemOp, Name, Stmt, StmtKind, UpdateOp};
@@ -121,7 +121,7 @@ impl Reader<'_> {
                 }
                 let init_stmts = self.wrap_reads(
                     init_reads,
-                    vec![scoped::update(UpdateOp::Xor, &slot, e, span)],
+                    vec![desugar::update(UpdateOp::Xor, &slot, e, span)],
                     init_first,
                     self.span(e_cst),
                 )?;
@@ -137,15 +137,15 @@ impl Reader<'_> {
                 drop(locals);
                 let delocal_stmts = self.wrap_reads(
                     delocal_reads,
-                    vec![scoped::update(UpdateOp::Xor, &slot, d, span)],
+                    vec![desugar::update(UpdateOp::Xor, &slot, d, span)],
                     delocal_first,
                     self.span(d_cst),
                 )?;
-                let mut out = vec![scoped::zero(&slot, span)];
+                let mut out = vec![desugar::zero(&slot, span)];
                 out.extend(init_stmts);
                 out.extend(b);
                 out.extend(delocal_stmts);
-                out.push(scoped::zero(&slot, span));
+                out.push(desugar::zero(&slot, span));
                 out
             }
             (Rule::ForStatement, ..) => self.for_stmt(s, span)?,
@@ -415,7 +415,7 @@ impl Reader<'_> {
                 typecheck_stmt::check_cond(e_ty, self.span(e_cst), &mut locals.errors);
                 locals.secret_control(&taint, "this `assert`");
                 drop(locals);
-                scoped::assert(e, span)
+                desugar::assert(e, span)
             }
             (Rule::IfStatement, [c_cst, rest @ ..], [t, else_rest @ ..], [], [])
                 if rest.len() <= 1 && else_rest.len() <= 1 =>

@@ -3,7 +3,7 @@ use crate::engine::Cst;
 use crate::grammar::Rule;
 use crate::params::RawStmt;
 use crate::read::{Reader, kids};
-use crate::scoped::{self, Locals};
+use crate::scoped::{Locals, desugar};
 use crate::types::ScalarType;
 use crate::wide_expr;
 use crate::wide64::{bin, lit, var};
@@ -56,7 +56,7 @@ impl Reader<'_> {
             locals.fresh_temp("$arr_hi", span),
         ];
         let exchange = mem_pair(MemOp::Exch, pair.clone(), array, index, span)?;
-        let zero = |word| scoped::assert(bin(BinOp::Eq, var(word), lit(0, span), span), span);
+        let zero = |word| desugar::assert(bin(BinOp::Eq, var(word), lit(0, span), span), span);
         let mut out: Vec<_> = pair.iter().map(zero).collect();
         out.extend(exchange.iter().cloned());
         out.extend(update_pair(op, pair.clone(), operand, span)?);
@@ -91,8 +91,8 @@ impl Reader<'_> {
         let init_stmts = self.wrap_reads(
             init_reads,
             vec![
-                scoped::update(UpdateOp::Xor, &lo, init_lo, span),
-                scoped::update(UpdateOp::Xor, &hi, init_hi, span),
+                desugar::update(UpdateOp::Xor, &lo, init_lo, span),
+                desugar::update(UpdateOp::Xor, &hi, init_hi, span),
             ],
             init_first,
             self.span(init),
@@ -111,17 +111,17 @@ impl Reader<'_> {
         let finish_stmts = self.wrap_reads(
             finish_reads,
             vec![
-                scoped::update(UpdateOp::Xor, &hi, final_hi, span),
-                scoped::update(UpdateOp::Xor, &lo, final_lo, span),
+                desugar::update(UpdateOp::Xor, &hi, final_hi, span),
+                desugar::update(UpdateOp::Xor, &lo, final_lo, span),
             ],
             finish_first,
             self.span(finish),
         )?;
-        let mut out = vec![scoped::zero(&lo, span), scoped::zero(&hi, span)];
+        let mut out = vec![desugar::zero(&lo, span), desugar::zero(&hi, span)];
         out.extend(init_stmts);
         out.extend(body);
         out.extend(finish_stmts);
-        out.extend([scoped::zero(&hi, span), scoped::zero(&lo, span)]);
+        out.extend([desugar::zero(&hi, span), desugar::zero(&lo, span)]);
         Ok(out)
     }
 }
@@ -184,7 +184,7 @@ pub(crate) fn update_pair(
             ));
         }
     }
-    let update = |op, x, e| scoped::update(op, x, e, span);
+    let update = |op, x, e| desugar::update(op, x, e, span);
     Ok(match op {
         UpdateOp::Xor => vec![update(op, &lo, a), update(op, &hi, b)],
         UpdateOp::Add | UpdateOp::Sub => {
@@ -228,11 +228,11 @@ fn rotate(op: UpdateOp, lo: &Name, hi: &Name, amount: Expr, span: Span) -> Vec<R
     );
     let masked = |x| bin(BinOp::And, var(x), mask.clone(), span);
     vec![
-        scoped::update(UpdateOp::Rotl, lo, shift.clone(), span),
-        scoped::update(UpdateOp::Rotl, hi, shift, span),
-        scoped::update(UpdateOp::Xor, lo, masked(hi), span),
-        scoped::update(UpdateOp::Xor, hi, masked(lo), span),
-        scoped::update(UpdateOp::Xor, lo, masked(hi), span),
+        desugar::update(UpdateOp::Rotl, lo, shift.clone(), span),
+        desugar::update(UpdateOp::Rotl, hi, shift, span),
+        desugar::update(UpdateOp::Xor, lo, masked(hi), span),
+        desugar::update(UpdateOp::Xor, hi, masked(lo), span),
+        desugar::update(UpdateOp::Xor, lo, masked(hi), span),
     ]
 }
 

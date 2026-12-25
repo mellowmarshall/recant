@@ -4,7 +4,7 @@ use crate::engine::Cst;
 use crate::grammar::Rule;
 use crate::params::RawStmt;
 use crate::read::Reader;
-use crate::scoped;
+use crate::scoped::desugar;
 use crate::types::ScalarType;
 use crate::wide64::{lit, var};
 use recant_ast::ast::{Expr, MemOp, Name, StmtKind, UpdateOp};
@@ -44,7 +44,7 @@ impl Reader<'_> {
                 .secret_move(&a.words[0], &b.words[0], false, span);
             if let Some(len) = a.len {
                 let scratch = self.bulk_scratch(a, span);
-                let zero: Vec<_> = scratch.iter().map(|n| scoped::zero(n, span)).collect();
+                let zero: Vec<_> = scratch.iter().map(|n| desugar::zero(n, span)).collect();
                 out.extend(zero.clone());
                 for k in 0..len {
                     let ax = access(MemOp::Exch, &scratch, a, lit(k, span), span)?;
@@ -109,7 +109,7 @@ impl Reader<'_> {
                 let zero: Vec<_> = source
                     .iter()
                     .chain(&target)
-                    .map(|n| scoped::zero(n, span))
+                    .map(|n| desugar::zero(n, span))
                     .collect();
                 out.extend(zero.clone());
                 for k in 0..len {
@@ -172,7 +172,7 @@ impl Reader<'_> {
                 continue;
             };
             let scratch = self.bulk_scratch(leaf, span);
-            let zero: Vec<_> = scratch.iter().map(|n| scoped::zero(n, span)).collect();
+            let zero: Vec<_> = scratch.iter().map(|n| desugar::zero(n, span)).collect();
             out.extend(zero.clone());
             for k in 0..len {
                 out.extend(access(MemOp::Exch, &scratch, leaf, lit(k, span), span)?);
@@ -244,6 +244,6 @@ fn update(
     if let ([lo, hi], [a, b]) = (target, source) {
         crate::wide_stmt::update_pair(op, [lo.clone(), hi.clone()], [var(a), var(b)], span)
     } else {
-        Ok(vec![scoped::update(op, &target[0], var(&source[0]), span)])
+        Ok(vec![desugar::update(op, &target[0], var(&source[0]), span)])
     }
 }

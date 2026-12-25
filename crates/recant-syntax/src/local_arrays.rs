@@ -3,7 +3,7 @@ use crate::engine::Cst;
 use crate::grammar::Rule;
 use crate::params::RawStmt;
 use crate::read::{Reader, kids};
-use crate::scoped::{self, Locals, Open};
+use crate::scoped::{Locals, Open, desugar};
 use crate::structs::{FieldKind, StructLayout};
 use crate::types::ScalarType;
 use recant_ast::ast::{Expr, ExprKind, Name};
@@ -158,7 +158,7 @@ impl Reader<'_> {
         let mut locals = self.locals.borrow_mut();
         for name in names {
             let Some(&(len, ty)) = locals.arrays.get(&name.text) else {
-                out.push(scoped::zero(name, span));
+                out.push(desugar::zero(name, span));
                 continue;
             };
             self.has_arrays.set(true);
@@ -179,10 +179,10 @@ impl Reader<'_> {
                     inverted: false,
                     span,
                 };
-                body.extend([read, scoped::zero(&word, span)]);
+                body.extend([read, desugar::zero(&word, span)]);
             }
-            out.push(scoped::zero(&word, span));
-            out.extend(scoped::for_loop(&index, 0, len - 1, body, span, span));
+            out.push(desugar::zero(&word, span));
+            out.extend(desugar::for_loop(&index, 0, len - 1, body, span, span));
         }
         out
     }

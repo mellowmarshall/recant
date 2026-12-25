@@ -5,7 +5,8 @@ use crate::match_stmt::pattern;
 use crate::params::{RawStmt, VarKind};
 use crate::read::{Reader, kids};
 use crate::resolve_path::PathTarget;
-use crate::{scoped, wide64};
+use crate::scoped::desugar;
+use crate::wide64;
 use recant_ast::ast::{BinOp, Name, UpdateOp};
 use recant_ast::diag::Diagnostic;
 
@@ -113,17 +114,17 @@ impl Reader<'_> {
             let PathTarget::Scalar { name, .. } = locals.resolve_field_path(&path, true) else {
                 return Err(pattern(span, "retag payload word could not be resolved"));
             };
-            payload.push(scoped::zero(&name, span));
+            payload.push(desugar::zero(&name, span));
         }
         let check = |value| {
-            scoped::assert(
+            desugar::assert(
                 wide64::bin(BinOp::Eq, wide64::var(&tag), wide64::lit(value, span), span),
                 span,
             )
         };
         let mut out = vec![check(from)];
         out.extend(payload.iter().cloned());
-        out.push(scoped::update(
+        out.push(desugar::update(
             UpdateOp::Xor,
             &tag,
             wide64::lit(from ^ to, span),

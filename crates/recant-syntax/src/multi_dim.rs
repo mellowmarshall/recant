@@ -1,6 +1,7 @@
 use crate::engine::Cst;
 use crate::grammar::Rule;
 use crate::read::{Reader, kids};
+use crate::scoped::desugar;
 use crate::structs::{ConstWord, FieldKind, StructLayout};
 use crate::types::ScalarType;
 use recant_ast::ast::{BinOp, Expr};
@@ -87,7 +88,7 @@ impl Reader<'_> {
             crate::typecheck_stmt::check_array_index(ty, expr.span, &mut locals.errors);
             locals.secret_address(&taint, "an indexed array length");
             if crate::const_array_loops::constant(&expr).is_none_or(|i| i >= *bound) {
-                self.array_reads.borrow_mut().push(crate::scoped::assert(
+                self.array_reads.borrow_mut().push(desugar::assert(
                     crate::wide64::bin(BinOp::Lt, expr, crate::wide64::lit(*bound, span), span),
                     span,
                 ));
@@ -135,7 +136,7 @@ impl Reader<'_> {
                 ));
             }
             if dims.len() > 1 {
-                self.array_reads.borrow_mut().push(crate::scoped::assert(
+                self.array_reads.borrow_mut().push(desugar::assert(
                     crate::wide64::bin(
                         BinOp::Lt,
                         expr.clone(),

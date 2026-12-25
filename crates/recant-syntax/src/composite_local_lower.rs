@@ -4,7 +4,7 @@ use crate::grammar::Rule;
 use crate::params::RawStmt;
 use crate::read::{Reader, kids};
 use crate::read_expr::Value;
-use crate::scoped;
+use crate::scoped::desugar;
 use recant_ast::ast::{MemOp, Name, UpdateOp};
 use recant_ast::diag::{Code, Diagnostic};
 use recant_ast::span::Span;
@@ -96,7 +96,7 @@ impl Reader<'_> {
                     leaf.words.clone()
                 };
                 let exchange = if let Some(index) = index {
-                    out.extend(target.iter().map(|n| scoped::zero(n, span)));
+                    out.extend(target.iter().map(|n| desugar::zero(n, span)));
                     crate::bulk_ops::access(MemOp::Exch, &target, leaf, index.clone(), span)?
                 } else {
                     Vec::new()
@@ -106,11 +106,11 @@ impl Reader<'_> {
                     target
                         .iter()
                         .zip(words)
-                        .map(|(n, v)| scoped::update(UpdateOp::Xor, n, v, span)),
+                        .map(|(n, v)| desugar::update(UpdateOp::Xor, n, v, span)),
                 );
                 out.extend(exchange);
                 if index.is_some() {
-                    out.extend(target.iter().map(|n| scoped::zero(n, span)));
+                    out.extend(target.iter().map(|n| desugar::zero(n, span)));
                 }
             }
             Shape::Record(_, fields) => {

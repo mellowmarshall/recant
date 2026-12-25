@@ -4,6 +4,7 @@ use crate::engine::Cst;
 use crate::grammar::Rule;
 use crate::params::{RawStmt, VarKind};
 use crate::read::{Reader, kids};
+use crate::scoped::desugar;
 use crate::types::{ExprType, ScalarType};
 use recant_ast::ast::{Expr, ExprKind, Stmt, StmtKind, UpdateOp};
 use recant_ast::diag::{Code, Diagnostic};
@@ -227,7 +228,7 @@ impl Reader<'_> {
             return Ok(Some(
                 pair.into_iter()
                     .zip([value, literal(0, span)])
-                    .map(|(x, value)| crate::scoped::update(UpdateOp::Xor, &x, value, span))
+                    .map(|(x, value)| desugar::update(UpdateOp::Xor, &x, value, span))
                     .collect(),
             ));
         }

@@ -4,6 +4,7 @@ use crate::engine::Cst;
 use crate::grammar::Rule;
 use crate::params::{Arg, RawStmt, VarKind};
 use crate::read::{Reader, kids};
+use crate::scoped::desugar;
 use crate::types::ScalarType;
 use recant_ast::ast::{Expr, ExprKind, MemOp, Name, Stmt, StmtKind};
 use recant_ast::diag::{Code, Diagnostic};
@@ -46,7 +47,7 @@ impl Reader<'_> {
                 group += 1;
             }
         }
-        let mut out: Vec<_> = slots.iter().map(|s| crate::scoped::zero(s, span)).collect();
+        let mut out: Vec<_> = slots.iter().map(|s| desugar::zero(s, span)).collect();
         out.extend(swaps.iter().cloned());
         out.push(RawStmt::Call {
             uncall: s.rule == Rule::UncallStatement,
@@ -56,7 +57,7 @@ impl Reader<'_> {
             span,
         });
         out.extend(swaps.into_iter().rev());
-        out.extend(slots.iter().map(|s| crate::scoped::zero(s, span)));
+        out.extend(slots.iter().map(|s| desugar::zero(s, span)));
         Ok(out)
     }
 

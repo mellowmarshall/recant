@@ -3,7 +3,7 @@ use crate::engine::Cst;
 use crate::for_loops::{ascending, bin, lit};
 use crate::params::RawStmt;
 use crate::read::Reader;
-use crate::scoped;
+use crate::scoped::desugar;
 use crate::strided_range::Modifiers;
 use crate::types::ScalarType;
 use recant_ast::ast::{BinOp, Expr, ExprKind, Name, ShiftOp, UpdateOp};
@@ -37,7 +37,7 @@ impl Reader<'_> {
                 .insert(slot.text.clone(), value);
             let body = self.stmts(body)?;
             if sequence.count > 0 {
-                out.extend(scoped::local(
+                out.extend(desugar::local(
                     &slot,
                     lit(value, span),
                     body,
@@ -108,7 +108,7 @@ impl Reader<'_> {
                 block: crate::with_uncompute::WithBlock {
                     initializers: vec![span],
                     pattern: None,
-                    setup: vec![scoped::update(UpdateOp::Xor, slot, value, span)],
+                    setup: vec![desugar::update(UpdateOp::Xor, slot, value, span)],
                     body,
                     lets: vec![slot.text.clone()],
                     inner: Default::default(),

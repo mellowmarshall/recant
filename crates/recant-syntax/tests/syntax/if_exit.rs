@@ -470,3 +470,6 @@ procedure recur
     assert_eq!(ds.len(), 1, "{ds:?}");
     assert_eq!(ds[0].code, Code::IfConditionWrite);
 }
+
+#[path = "if_exit_hotpaths.rs"]
+mod hotpaths;

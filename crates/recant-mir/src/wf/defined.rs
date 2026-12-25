@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 /// new value numbers, so after the optimizer's rewrites most values were
 /// outside one dense range, and a set of them grew with the values.
 #[derive(Default)]
-pub(super) struct DefinedSet {
+pub(crate) struct DefinedSet {
     lo: u64,
     hi: u64,
     runs: BTreeMap<u64, u64>,
@@ -49,6 +49,61 @@ impl DefinedSet {
         };
         self.runs.insert(start, end);
         self.count += 1;
+        true
+    }
+
+    #[inline]
+    pub(super) fn insert_range(&mut self, first: Value, len: usize) -> bool {
+        if len == 0 {
+            return true;
+        }
+        let start = u64::from(first.0);
+        let Some(end) = start.checked_add(len as u64) else {
+            return false;
+        };
+        if end > (1u64 << 32) {
+            return false;
+        }
+        if self.runs.is_empty() {
+            if self.lo == self.hi {
+                (self.lo, self.hi) = (start, end);
+                self.count += len;
+                return true;
+            }
+            if start == self.hi {
+                self.hi = end;
+                self.count += len;
+                return true;
+            }
+            if end == self.lo {
+                self.lo = start;
+                self.count += len;
+                return true;
+            }
+            if start < self.hi && self.lo < end {
+                return false;
+            }
+            self.runs.insert(self.lo, self.hi);
+        }
+        self.insert_range_runs(start, end, len)
+    }
+
+    fn insert_range_runs(&mut self, start: u64, end: u64, len: usize) -> bool {
+        let left = self.runs.range(..=start).next_back().map(|(&a, &b)| (a, b));
+        if left.is_some_and(|(_, b)| b > start) {
+            return false;
+        }
+        let next = self.runs.range(start..).next();
+        if next.is_some_and(|(&next_a, _)| next_a < end) {
+            return false;
+        }
+        let right = self.runs.remove(&end);
+        let (new_start, new_end) = match left.filter(|(_, b)| *b == start) {
+            Some((a, _)) => (a, right.unwrap_or(end)),
+            None => (start, right.unwrap_or(end)),
+        };
+        self.runs.insert(new_start, new_end);
+        self.count += len;
         true
     }
 
@@ -150,6 +205,40 @@ mod tests {
         }
         assert_eq!(s.len(), ref_set.len());
         assert_eq!(s.max_id(), ref_set.iter().max().map(|v| *v as usize));
+        let got: Vec<u32> = s.iter().map(|v| v.0).collect();
+        let mut want: Vec<u32> = ref_set.into_iter().collect();
+        want.sort_unstable();
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn insert_range_matches_hash_set_and_handles_boundaries() {
+        let mut s = DefinedSet::default();
+        let mut ref_set = HashSet::new();
+        for (first, len) in [
+            (10u32, 5usize),
+            (15, 4),
+            (6, 4),
+            (8, 3),
+            (18, 2),
+            (25, 3),
+            (20, 5),
+            (19, 1),
+            (u32::MAX - 2, 3),
+            (u32::MAX, 1),
+            (0, 0),
+        ] {
+            let disjoint = (0..len as u32).all(|i| !ref_set.contains(&(first + i)));
+            let got = s.insert_range(Value(first), len);
+            assert_eq!(got, disjoint, "range ({first}, {len})");
+            if disjoint {
+                for i in 0..len as u32 {
+                    ref_set.insert(first + i);
+                }
+            }
+            assert_eq!(s.len(), ref_set.len());
+            assert_eq!(s.max_id(), ref_set.iter().max().map(|v| *v as usize));
+        }
         let got: Vec<u32> = s.iter().map(|v| v.0).collect();
         let mut want: Vec<u32> = ref_set.into_iter().collect();
         want.sort_unstable();

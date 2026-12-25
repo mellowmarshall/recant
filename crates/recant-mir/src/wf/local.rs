@@ -50,7 +50,8 @@
 //! value twice among them, and none of their values is defined by an
 //! unchanged block.
 
-use super::{Checked, Full, ProcInfo, Walk, WfError, slots};
+use super::walk::Walk;
+use super::{Checked, Full, ProcInfo, WfError, slots};
 use crate::charge::Lifetimes;
 use crate::ir::{Block, Link, Module, Proc, Value};
 use recant_meter::Once;

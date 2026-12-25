@@ -249,3 +249,79 @@ fn runs_read_as_printed() {
     let top = "vars a\n\nproc main\nbegin(%4294967295)\n  end(%4294967295)\n";
     assert_eq!(print(&parse(top).expect("reads")), top);
 }
+
+#[test]
+fn duplicate_value_in_block_head_rejected_by_dense_block_lin() {
+    let empty_dup = r#"
+vars a b
+
+proc main
+begin(%0, %0)
+  end(%0, %0)
+"#;
+    let m = parse(empty_dup).expect("parse");
+    let full = wf::check(&m).expect_err("empty duplicate head rejected");
+    let links = wf::check_links(&m).expect_err("empty duplicate head links rejected");
+    assert_eq!(full, links);
+    assert!(full.iter().any(|e| e.msg.contains("%0 is defined twice")));
+    assert!(
+        full.iter()
+            .any(|e| e.msg.contains("%0 is consumed but not live"))
+    );
+
+    let body_dup = r#"
+vars a b c
+
+proc main
+begin(%0, %1, %0)
+  %2 := %1 += 1
+  end(%0, %2, %0)
+"#;
+    let m2 = parse(body_dup).expect("parse");
+    let full2 = wf::check(&m2).expect_err("body duplicate head rejected");
+    let links2 = wf::check_links(&m2).expect_err("body duplicate head links rejected");
+    assert_eq!(full2, links2);
+    assert!(full2.iter().any(|e| e.msg.contains("%0 is defined twice")));
+    assert!(
+        full2
+            .iter()
+            .any(|e| e.msg.contains("%0 is consumed but not live"))
+    );
+
+    let sparse_dup = r#"
+vars a b c
+
+proc main
+begin(%4294967294, %500000, %4294967294)
+  %500001 := %500000 += 1
+  end(%4294967294, %500001, %4294967294)
+"#;
+    let m3 = parse(sparse_dup).expect("parse");
+    let full3 = wf::check(&m3).expect_err("sparse duplicate head rejected");
+    let links3 = wf::check_links(&m3).expect_err("sparse duplicate head links rejected");
+    assert_eq!(full3, links3);
+    assert!(
+        full3
+            .iter()
+            .any(|e| e.msg.contains("%4294967294 is defined twice"))
+    );
+
+    let mixed_unconsumed = r#"
+vars a b c
+
+proc main
+begin(%10, %11, %500000)
+  %12 := %10 += 1
+  end(%12, %12, %12)
+"#;
+    let m4 = parse(mixed_unconsumed).expect("parse");
+    let full4 = wf::check(&m4).expect_err("unconsumed dense+sparse rejected");
+    let links4 = wf::check_links(&m4).expect_err("unconsumed dense+sparse links rejected");
+    assert_eq!(full4, links4);
+    let left: Vec<&str> = full4
+        .iter()
+        .map(|e| e.msg.as_str())
+        .filter(|msg| msg.contains("is never consumed"))
+        .collect();
+    assert_eq!(left, ["%11 is never consumed", "%500000 is never consumed"]);
+}

@@ -111,14 +111,35 @@ impl Lifetimes {
         self.runs.push((v.0, 1, word(def), word(last_use)));
     }
 
+    pub(crate) fn record_run(&mut self, first: Value, len: usize, def: Pos, last_use: Pos) {
+        if len == 0 {
+            return;
+        }
+        self.count += len;
+        self.runs.push((
+            first.0,
+            u32::try_from(len).expect("a run has fewer than 2^32 values"),
+            word(def),
+            word(last_use),
+        ));
+    }
+
     /// The table as runs, once every value is recorded.
     pub(crate) fn sorted(mut self) -> Self {
+        if self.runs.len() <= 1 {
+            self.runs.shrink_to_fit();
+            return self;
+        }
         self.runs.sort_unstable_by_key(|r| r.0);
         let mut runs: Vec<(u32, u32, u32, u32)> = Vec::new();
         for r in self.runs {
             match runs.last_mut() {
-                Some(l) if l.0.checked_add(l.1) == Some(r.0) && (l.2, l.3) == (r.2, r.3) => {
-                    l.1 += 1
+                Some(l)
+                    if l.0.checked_add(l.1) == Some(r.0)
+                        && (l.2, l.3) == (r.2, r.3)
+                        && l.1.checked_add(r.1).is_some() =>
+                {
+                    l.1 += r.1;
                 }
                 _ => runs.push(r),
             }

@@ -472,3 +472,310 @@ fn omitted_fi_park_wake_is_checked_by_park_pass() {
         "expected JoinFlags or ParkedAccess, got {ds:?}"
     );
 }
+
+#[test]
+fn two_proc_single_park_or_borrow_scc_worklist_matches_faults_and_trace() {
+    let single_park_fault = r#"
+vars a b
+
+proc leaf
+begin(%0, %1)
+  %2 := park %0
+  end(%2, %1)
+
+proc mid
+begin(%0, %1)
+  (%2, %3) := call leaf(%0, %1)
+  end(%2, %3)
+
+proc main
+begin(%0, %1)
+  (%2, %3) := call mid(%0, %1)
+  end(%2, %3)
+"#;
+    let m = recant_mir::parse::parse(single_park_fault).expect("parse");
+    let c = wf::check(&m).expect("wf");
+    let cl = wf::check_links(&m).expect("wf_links");
+    let (sums, moved) = park::summaries(&c);
+    assert!(moved.is_empty());
+    assert_eq!(park::round(&c, &sums), sums);
+    assert_eq!(sums.call[0].needs, [park::Need::Is(None), park::Need::Any]);
+    assert_eq!(
+        sums.call[0].gives,
+        [park::Gives::Is(Some(false)), park::Gives::Keeps(1)]
+    );
+    assert_eq!(sums.call[1].needs, [park::Need::Is(None), park::Need::Any]);
+    assert_eq!(
+        sums.call[1].gives,
+        [park::Gives::Is(Some(false)), park::Gives::Keeps(1)]
+    );
+    let faults = park::check(&c).expect_err("main ends parked");
+    assert_eq!(park::check_links(&cl), Err(faults.clone()));
+    assert_eq!(park::trace_main(&c), Err(faults.clone()));
+    assert_eq!(faults.len(), 1);
+    assert_eq!(faults[0].code, Code::EndParked);
+    assert_eq!(faults[0].proc, None);
+
+    let single_park_balanced = r#"
+vars a b
+
+proc leaf
+begin(%0, %1)
+  %2 := park %0
+  end(%2, %1)
+
+proc mid
+begin(%0, %1)
+  (%2, %3) := call leaf(%0, %1)
+  end(%2, %3)
+
+proc main
+begin(%0, %1)
+  (%2, %3) := call mid(%0, %1)
+  (%4, %5) := uncall mid(%2, %3)
+  end(%4, %5)
+"#;
+    let bm = recant_mir::parse::parse(single_park_balanced).expect("parse");
+    let bc = wf::check(&bm).expect("wf");
+    let bcl = wf::check_links(&bm).expect("wf_links");
+    assert_eq!(park::check(&bc), Ok(()));
+    assert_eq!(park::check_links(&bcl), Ok(()));
+    assert_eq!(park::mirror(&bc), []);
+    let trace = park::trace_main(&bc).expect("trace");
+    assert_eq!(trace.sums, sums);
+    assert_eq!(
+        trace.blocks[0],
+        Some(vec![
+            vec![None, None],
+            vec![Some(false), None],
+            vec![None, None],
+        ])
+    );
+    let (bar_sums, bars) = park::barriers_main(&bc).expect("barriers");
+    assert_eq!(bar_sums, sums);
+    assert_eq!(
+        bars[0],
+        Some(vec![
+            vec![None, None],
+            vec![Some(false), None],
+            vec![None, None],
+            vec![None, None],
+        ])
+    );
+
+    let single_borrow_fault = r#"
+vars a b
+
+proc writer borrows 0
+begin(%0, %1)
+  %2 := %0 += 1
+  end(%2, %1)
+
+proc caller
+begin(%0, %1)
+  (%2, %3) := call writer(%0, %1)
+  end(%2, %3)
+
+proc main
+begin(%0, %1)
+  (%2, %3) := call caller(%0, %1)
+  end(%2, %3)
+"#;
+    let rm = recant_mir::parse::parse(single_borrow_fault).expect("parse");
+    let rc = wf::check(&rm).expect("wf");
+    let rcl = wf::check_links(&rm).expect("wf_links");
+    let (rsums, rmoved) = park::summaries(&rc);
+    assert!(rmoved.is_empty());
+    assert_eq!(park::round(&rc, &rsums), rsums);
+    let rfaults = park::check(&rc).expect_err("borrow mutation");
+    assert_eq!(park::check_links(&rcl), Err(rfaults.clone()));
+    assert_eq!(park::trace_main(&rc), Err(rfaults.clone()));
+    assert_eq!(rfaults.len(), 1);
+    assert_eq!(rfaults[0].code, Code::BorrowMutation);
+    assert_eq!(rfaults[0].proc, Some(0));
+
+    let zero_park_link_perm = r#"
+vars x y c
+
+proc perm
+begin(%0, %1, %2)
+  if (%2 == 0) -> L0 L1 (%0, %1, %2)
+L0(%3, %4, %5) <-
+  -> L2(%4, %3, %5)
+L1(%6, %7, %8) <-
+  -> L3(%6, %7, %8)
+L2 L3 (%9, %10, %11) <- if (%11 == 0)
+  end(%9, %10, %11)
+
+proc main
+begin(%0, %1, %2)
+  (%3, %4, %5) := call perm(%0, %1, %2)
+  end(%3, %4, %5)
+"#;
+    let pm = recant_mir::parse::parse(zero_park_link_perm).expect("parse");
+    let pc = wf::check(&pm).expect("wf");
+    let pcl = wf::check_links(&pm).expect("wf_links");
+    let pfaults = park::check(&pc).expect_err("link perm join fault");
+    assert_eq!(park::check_links(&pcl), Err(pfaults.clone()));
+    assert!(pfaults.iter().any(|f| f.code == Code::JoinFlags));
+
+    let zero_park_io_burn = r#"
+vars a b
+
+proc worker
+begin(%0, %1)
+  %2 := burn %0
+  %3 := in_exch %2
+  %4 := out_commit %3
+  end(%4, %1)
+
+proc main
+begin(%0, %1)
+  (%2, %3) := call worker(%0, %1)
+  end(%2, %3)
+"#;
+    let im = recant_mir::parse::parse(zero_park_io_burn).expect("parse");
+    let ic = wf::check(&im).expect("wf");
+    let icl = wf::check_links(&im).expect("wf_links");
+    assert_eq!(park::check(&ic), Ok(()));
+    assert_eq!(park::check_links(&icl), Ok(()));
+    assert_eq!(park::mirror(&ic), []);
+    let (isums, imoved) = park::summaries(&ic);
+    assert!(imoved.is_empty());
+    assert_eq!(park::round(&ic, &isums), isums);
+    assert_eq!(isums.call[0], isums.uncall[0]);
+    assert_eq!(isums.call[0].needs, [park::Need::Is(None), park::Need::Any]);
+    assert_eq!(
+        isums.call[0].gives,
+        [park::Gives::Is(None), park::Gives::Keeps(1)]
+    );
+    let itrace = park::trace_main(&ic).expect("trace");
+    assert_eq!(itrace.sums, isums);
+    assert_eq!(
+        itrace.blocks[0],
+        Some(vec![vec![None, None], vec![None, None]])
+    );
+    let (ibsums, ibars) = park::barriers_main(&ic).expect("barriers");
+    assert_eq!(ibsums, isums);
+    assert_eq!(
+        ibars[0],
+        Some(vec![vec![None, None], vec![None, None], vec![None, None]])
+    );
+}
+
+#[test]
+fn mutual_recursion_converges_and_oscillation_refuses_in_scc_worklist() {
+    let converging_idle = "\
+n x s
+
+procedure leaf
+  s += 1
+
+procedure a
+  if n == 0 then
+    call leaf
+  else
+    n -= 1;
+    call b;
+    n += 1
+  fi (n == 0) | (s == 0)
+
+procedure b
+  if n == 0 then
+    call leaf
+  else
+    n -= 1;
+    call a;
+    n += 1
+  fi (n == 0) | (s == 0)
+
+procedure top
+  call a
+
+procedure main
+  park x;
+  call top;
+  wake x
+";
+    let p = recant_syntax::parse(converging_idle).expect("parse");
+    let (m, _) = lower_mapped(&p).expect("lower");
+    let c = wf::check(&m).expect("wf");
+    let cl = wf::check_links(&m).expect("wf_links");
+    let (sums, moved) = park::summaries(&c);
+    assert!(moved.is_empty());
+    assert_eq!(park::round(&c, &sums), sums);
+    assert_eq!(park::check(&c), Ok(()));
+    assert_eq!(park::check_links(&cl), Ok(()));
+    assert_eq!(park::mirror(&c), []);
+    assert!(park::trace_main(&c).is_ok());
+    assert!(park::barriers_main(&c).is_ok());
+
+    let converging_parked_cycle = "\
+n x s
+
+procedure a
+  if n == 0 then
+    skip
+  else
+    n -= 1;
+    park x;
+    call b;
+    wake x;
+    n += 1
+  fi (n == 0) | (s == 0)
+
+procedure b
+  if n == 0 then
+    skip
+  else
+    n -= 1;
+    wake x;
+    s += 1;
+    call a;
+    park x;
+    n += 1
+  fi (n == 0) | (s == 0)
+
+procedure main
+  call a
+";
+    let p2 = recant_syntax::parse(converging_parked_cycle).expect("parse");
+    let (m2, _) = lower_mapped(&p2).expect("lower");
+    let c2 = wf::check(&m2).expect("wf");
+    let cl2 = wf::check_links(&m2).expect("wf_links");
+    let (sums2, moved2) = park::summaries(&c2);
+    assert!(moved2.is_empty());
+    assert_eq!(park::round(&c2, &sums2), sums2);
+    assert_eq!(park::check(&c2), Ok(()));
+    assert_eq!(park::check_links(&cl2), Ok(()));
+    assert_eq!(park::mirror(&c2), []);
+
+    let oscillating = "\
+x
+
+procedure a
+  park x;
+  call b
+
+procedure b
+  wake x;
+  call a
+
+procedure main
+  call a
+";
+    let p3 = recant_syntax::parse(oscillating).expect("parse");
+    let (m3, _) = lower_mapped(&p3).expect("lower");
+    let c3 = wf::check(&m3).expect("wf");
+    let cl3 = wf::check_links(&m3).expect("wf_links");
+    let (_, moved3) = park::summaries(&c3);
+    assert_eq!(moved3.len(), 2);
+    let faults3 = park::check(&c3).expect_err("oscillating recursion refused");
+    assert_eq!(park::check_links(&cl3), Err(faults3.clone()));
+    for q in moved3 {
+        let named = faults3.iter().any(|f| {
+            f.code == Code::CallFlags && f.proc == Some(q) && f.message.contains("do not settle")
+        });
+        assert!(named);
+    }
+}

@@ -63,6 +63,7 @@ use recant_ast::span::Span;
 use std::fmt;
 
 mod charge;
+mod settle;
 mod walk;
 
 use charge::Access;
@@ -233,39 +234,20 @@ fn round_with_faults(
 /// still changed in the last round (none when it settled: then one more
 /// [`round`] gives the same summaries).
 pub fn summaries(c: &Checked) -> (Sums, Vec<usize>) {
-    let (sums, moved, _) = summaries_settled(c);
+    let fast = !settle::module_uses_park_or_borrow(c.module());
+    let (sums, moved, _) = settle::summaries_settled(c, fast);
     (sums, moved)
 }
 
 type SettledFaults = (Vec<Vec<Fault>>, Vec<Vec<Fault>>);
 
-fn summaries_settled(c: &impl CheckedFlow) -> (Sums, Vec<usize>, Option<SettledFaults>) {
-    let m = c.module();
-    let (n, np) = (m.vars.len(), m.procs.len());
-    let mut sums = Sums {
-        call: vec![Summary::identity(n); np],
-        uncall: vec![Summary::identity(n); np],
-    };
-    let mut moved = Vec::new();
-    let mut settled = None;
-    for _ in 0..np + EXTRA_ROUNDS {
-        let (next, fwd_faults, bwd_faults) = round_with_faults(c, &sums);
-        moved = (0..np)
-            .filter(|&p| next.call[p] != sums.call[p] || next.uncall[p] != sums.uncall[p])
-            .collect();
-        sums = next;
-        if moved.is_empty() {
-            settled = Some((fwd_faults, bwd_faults));
-            break;
-        }
-    }
-    (sums, moved, settled)
-}
-
 /// The faults of the backward walks (every procedure, then `main` from
 /// every variable live at its end) with the settled summaries: the walks
 /// the `uncall` summaries rest on.
 pub fn mirror(c: &Checked) -> Vec<Fault> {
+    if !settle::module_uses_park_or_borrow(c.module()) {
+        return Vec::new();
+    }
     backward(c, &summaries(c).0)
 }
 
@@ -292,7 +274,18 @@ enum MainMode {
 
 fn check_with(c: &impl CheckedFlow, mode: MainMode) -> Result<Option<Trace>, Vec<Fault>> {
     let m = c.module();
-    let (sums, moved, settled) = summaries_settled(c);
+    if !settle::module_uses_park_or_borrow(m) {
+        return match mode {
+            MainMode::Check => Ok(None),
+            MainMode::Trace | MainMode::Barriers => {
+                let (sums, _, _) = settle::summaries_settled(c, true);
+                let blocks =
+                    settle::all_live_main_blocks(&m.main, m.vars.len(), mode == MainMode::Barriers);
+                Ok(Some(Trace { sums, blocks }))
+            }
+        };
+    }
+    let (sums, moved, settled) = settle::summaries_settled(c, false);
     let mut faults = Vec::new();
     let mut settled_bwd = None;
     if let Some((fwd_faults, bwd_faults)) = settled {

@@ -159,6 +159,14 @@ impl Spacing {
             gx * gx + gy * gy < self.corner * self.corner
         }
     }
+
+    pub(crate) fn max_reach(&self) -> i64 {
+        self.space
+            .max(self.tip_side)
+            .max(self.tip)
+            .max(self.corner.abs())
+            .max(0)
+    }
 }
 
 /// A text label (a pin name) on a pin layer.

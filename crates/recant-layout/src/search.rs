@@ -39,7 +39,7 @@ pub enum Lay {
     Gcut,
 }
 
-const LAYS: usize = 8;
+pub(crate) const LAYS: usize = 8;
 
 /// Shapes placed so far, per layer, each with its net's index.
 #[derive(Debug, Clone, Default)]
@@ -73,6 +73,10 @@ impl Board {
         self.on[l as usize]
             .iter()
             .all(|(n, o)| !blocks(sp, l, net, r, *n, o))
+    }
+
+    pub(crate) fn layers(&self) -> &[Vec<(usize, Rect)>; LAYS] {
+        &self.on
     }
 
     /// Every shape on `l` that blocks `r` of net `net`, with its net.
@@ -134,7 +138,7 @@ impl Board {
 /// Whether shape `o` of net `n` blocks `r` of net `net` on `l`: too close,
 /// or touching where touching is not wanted (a via touching another via is
 /// never wanted; metal and LIG may touch their own net only).
-fn blocks(sp: &Models, l: Lay, net: usize, r: &Rect, n: usize, o: &Rect) -> bool {
+pub(crate) fn blocks(sp: &Models, l: Lay, net: usize, r: &Rect, n: usize, o: &Rect) -> bool {
     if l == Lay::Gcut {
         // LIG.GCUT.S.11 is vertical: a gap under the spacing where the two
         // overlap in x, or meet at a corner (side by side is no gap)
@@ -167,6 +171,70 @@ impl Models {
             Spacing::m3(r),
             Spacing::via(r.lig_gcut_space, r.lig_gcut_space),
         ])
+    }
+
+    pub(crate) fn spacing(&self, l: Lay) -> &Spacing {
+        &self.0[l as usize]
+    }
+}
+
+struct PendingAccess {
+    net: usize,
+    site: Site,
+    side: Side,
+    shapes: AccessShapes,
+}
+
+impl PendingAccess {
+    fn track(&self) -> i64 {
+        (self.shapes.v1.y0 + self.shapes.v1.y1) / 2
+    }
+
+    fn x(&self) -> i64 {
+        (self.shapes.v1.x0 + self.shapes.v1.x1) / 2
+    }
+}
+
+struct TrackOrder {
+    buf: [i64; 32],
+    len: usize,
+    overflow: Vec<i64>,
+}
+
+impl TrackOrder {
+    fn as_slice(&self) -> &[i64] {
+        if self.overflow.is_empty() {
+            &self.buf[..self.len]
+        } else {
+            &self.overflow
+        }
+    }
+}
+
+fn natural_y(t: &Template, site: Site) -> i64 {
+    t.lift(site.band())
+        + match site {
+            Site::Sd(_, row, _) => t.band_centre(row),
+            Site::Gate(_, _, h) => {
+                let (lo, hi) = t.lig_range(h);
+                (lo + hi) / 2
+            }
+        }
+}
+
+fn fill_order(base: &[i64], used: &[PendingAccess], mut push: impl FnMut(i64)) {
+    if used.is_empty() {
+        for &y in base {
+            push(y);
+        }
+    } else {
+        for want in [true, false] {
+            for &y in base {
+                if used.iter().any(|a| a.track() == y) == want {
+                    push(y);
+                }
+            }
+        }
     }
 }
 
@@ -202,37 +270,97 @@ pub struct Search<'a> {
     pub segments: BTreeMap<String, Vec<Rect>>,
     /// Each routed net's bridge.
     pub bridges: BTreeMap<String, Vec<Bridge>>,
+    site_tracks: Vec<Vec<Vec<i64>>>,
+    pending: Vec<PendingAccess>,
 }
 
-impl Search<'_> {
+impl<'a> Search<'a> {
+    pub(crate) fn new(
+        t: &'a Template,
+        models: &'a Models,
+        nets: &'a [(String, Vec<Site>)],
+        tracks: Vec<i64>,
+        mode: Mode,
+    ) -> Search<'a> {
+        let site_tracks = nets
+            .iter()
+            .map(|(_, sites)| {
+                sites
+                    .iter()
+                    .map(|&site| {
+                        let natural = natural_y(t, site);
+                        let mut order = tracks.clone();
+                        order.sort_by_key(|y| (y - natural).abs());
+                        order.truncate(mode.tracks);
+                        order
+                    })
+                    .collect()
+            })
+            .collect();
+        Search {
+            t,
+            models,
+            nets,
+            tracks,
+            mode,
+            steps: 0,
+            deepest: 0,
+            accesses: Vec::new(),
+            segments: BTreeMap::new(),
+            bridges: BTreeMap::new(),
+            site_tracks,
+            pending: Vec::new(),
+        }
+    }
+
     /// Route net `i` and the nets after it on `board`.
     pub fn net(&mut self, i: usize, board: &mut Board) -> bool {
         self.deepest = self.deepest.max(i);
         let Some((_, sites)) = self.nets.get(i) else {
+            let nets = self.nets;
+            self.accesses = self
+                .pending
+                .drain(..)
+                .map(|a| Access {
+                    net: nets[a.net].0.clone(),
+                    site: a.site,
+                    side: a.side,
+                    shapes: a.shapes,
+                })
+                .collect();
             return true;
         };
-        let start = self.accesses.len();
+        let start = self.pending.len();
         self.access(i, sites, start, board)
     }
 
     /// The tracks an access at `site` tries: of the nearest
     /// [`Mode::tracks`] to its own height, the tracks its net's accesses
     /// `start..` already use first (fewer segments), then nearest first.
-    fn choices(&self, site: Site, start: usize) -> Vec<i64> {
-        let natural = self.t.lift(site.band())
-            + match site {
-                Site::Sd(_, row, _) => self.t.band_centre(row),
-                Site::Gate(_, _, h) => {
-                    let (lo, hi) = self.t.lig_range(h);
-                    (lo + hi) / 2
-                }
-            };
-        let mut order = self.tracks.clone();
-        order.sort_by_key(|y| (y - natural).abs());
-        order.truncate(self.mode.tracks);
-        let used = |y: &i64| !self.accesses[start..].iter().any(|a| a.track() == *y);
-        order.sort_by_key(used);
-        order
+    fn choices(&self, i: usize, j: usize, start: usize) -> TrackOrder {
+        let base = &self.site_tracks[i][j];
+        let used = &self.pending[start..];
+        if base.len() <= 32 {
+            let mut buf = [0i64; 32];
+            let mut len = 0;
+            fill_order(base, used, |y| {
+                buf[len] = y;
+                len += 1;
+            });
+            TrackOrder {
+                buf,
+                len,
+                overflow: Vec::new(),
+            }
+        } else {
+            let mut overflow = Vec::with_capacity(base.len());
+            fill_order(base, used, |y| overflow.push(y));
+            TrackOrder {
+                buf: [0i64; 32],
+                len: 0,
+                overflow,
+            }
+        }
     }
 
     /// Whether net `i`'s M2 segment on track `y` over its accesses
@@ -241,7 +369,7 @@ impl Search<'_> {
     /// search drops the track at once. (Only touching: the spacing of a
     /// short piece is not that of the longer final segment.)
     fn segment_fits(&self, board: &Board, i: usize, start: usize, y: i64, x: i64) -> bool {
-        let (lo, hi) = self.accesses[start..]
+        let (lo, hi) = self.pending[start..]
             .iter()
             .filter(|a| a.track() == y)
             .fold((x, x), |(lo, hi), a| (lo.min(a.x()), hi.max(a.x())));
@@ -255,7 +383,7 @@ impl Search<'_> {
         if self.steps > self.mode.steps {
             return false;
         }
-        let j = self.accesses.len() - start;
+        let j = self.pending.len() - start;
         if j == sites.len() {
             return self.finish(i, start, board);
         }
@@ -264,9 +392,8 @@ impl Search<'_> {
             Site::Sd(..) => &[Side::Left],
             Site::Gate(..) => &[Side::Left, Side::Right],
         };
-        let nets = self.nets;
-        let net = &nets[i].0;
-        for y in self.choices(site, start) {
+        let order = self.choices(i, j, start);
+        for &y in order.as_slice() {
             for &side in sides {
                 let shapes = self.t.access(site, side, y);
                 let x = (shapes.v1.x0 + shapes.v1.x1) / 2;
@@ -277,8 +404,8 @@ impl Search<'_> {
                 }
                 let m = board.mark();
                 board.add_access(i, &shapes);
-                self.accesses.push(Access {
-                    net: net.clone(),
+                self.pending.push(PendingAccess {
+                    net: i,
                     site,
                     side,
                     shapes,
@@ -286,7 +413,7 @@ impl Search<'_> {
                 if self.access(i, sites, start, board) {
                     return true;
                 }
-                self.accesses.pop();
+                self.pending.pop();
                 board.undo(&m);
                 if self.steps > self.mode.steps {
                     return false;
@@ -300,18 +427,20 @@ impl Search<'_> {
     /// bridge when they use more than one track; then the next nets.
     fn finish(&mut self, i: usize, start: usize, board: &mut Board) -> bool {
         let r = &self.t.r;
-        let net = self.nets[i].0.clone();
+        let nets = self.nets;
+        let net = &nets[i].0;
         let mut by_track: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
-        for a in &self.accesses[start..] {
+        for a in &self.pending[start..] {
             by_track.entry(a.track()).or_default().push(a.x());
         }
         let mut bridge_xs: Vec<Option<i64>> = vec![None];
         if by_track.len() > 1 {
-            let xs: Vec<i64> = by_track.values().flatten().copied().collect();
-            let (lo, hi) = (
-                *xs.iter().min().unwrap_or(&0),
-                *xs.iter().max().unwrap_or(&0),
-            );
+            let (mut lo, mut hi) = (i64::MAX, i64::MIN);
+            for &x in by_track.values().flatten() {
+                lo = lo.min(x);
+                hi = hi.max(x);
+            }
+            let (lo, hi) = if lo <= hi { (lo, hi) } else { (0, 0) };
             let mid = (lo + hi) / 2;
             let mut cands: Vec<i64> = (0..)
                 .map(|k| r.m3_track_offset + k * r.m3_track_pitch)
@@ -356,20 +485,15 @@ impl Search<'_> {
                     for v in &v2s {
                         board.put(Lay::V2, i, *v);
                     }
-                    self.bridges.insert(
-                        net.clone(),
-                        vec![Bridge {
-                            m3,
-                            v2: v2s.clone(),
-                        }],
-                    );
+                    self.bridges
+                        .insert(net.clone(), vec![Bridge { m3, v2: v2s }]);
                 }
                 self.segments.insert(net.clone(), segs);
                 if self.net(i + 1, board) {
                     return true;
                 }
-                self.segments.remove(&net);
-                self.bridges.remove(&net);
+                self.segments.remove(net);
+                self.bridges.remove(net);
             }
             board.undo(&m);
         }
@@ -399,5 +523,60 @@ mod tests {
         assert_ne!(b.on, before);
         b.undo(&m);
         assert_eq!(b.on, before);
+    }
+
+    #[test]
+    fn choices_match_reference_sort() {
+        use crate::place::{Band, Row};
+        use crate::rules::Rules;
+        use crate::template::Half;
+
+        let r = Rules::asap7();
+        let t = Template::dual(&r);
+        let sp = Models::new(&t);
+        let sites = [
+            Site::Sd(Band::Lower, Row::N, 1),
+            Site::Gate(Band::Lower, 2, Half::Whole),
+            Site::Gate(Band::Upper, 3, Half::P),
+        ];
+        let nets = [("n0".to_string(), sites.to_vec())];
+        let ref_choices = |tracks: &[i64], site: Site, limit: usize, used: &[i64]| {
+            let natural = natural_y(&t, site);
+            let mut order = tracks.to_vec();
+            order.sort_by_key(|y| (y - natural).abs());
+            order.truncate(limit);
+            order.sort_by_key(|y| !used.contains(y));
+            order
+        };
+        let wide_tracks: Vec<i64> = (0..40).map(|k| 180 + k * 144).collect();
+        for (tracks, limit) in [
+            (t.tracks(), 5),
+            (t.tracks(), usize::MAX),
+            (wide_tracks, usize::MAX),
+        ] {
+            let mode = Mode {
+                tracks: limit,
+                steps: 100,
+            };
+            let mut search = Search::new(&t, &sp, &nets, tracks.clone(), mode);
+            let used = [tracks[1], tracks[tracks.len() - 2]];
+            for active in [&[][..], &used[..]] {
+                search.pending.clear();
+                for &y in active {
+                    search.pending.push(PendingAccess {
+                        net: 0,
+                        site: sites[0],
+                        side: Side::Left,
+                        shapes: t.access(sites[0], Side::Left, y),
+                    });
+                }
+                for (j, &site) in sites.iter().enumerate() {
+                    assert_eq!(
+                        search.choices(0, j, 0).as_slice(),
+                        ref_choices(&tracks, site, limit, active).as_slice()
+                    );
+                }
+            }
+        }
     }
 }

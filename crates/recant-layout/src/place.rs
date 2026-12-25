@@ -22,7 +22,7 @@
 //! bisection in two bands of a 4-row cell: each half placed as above, the
 //! lower band about the lower VDD rail, the upper band about the upper.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::partition;
 use crate::schematic::{Fet, Schematic, VDD, VSS};
@@ -141,21 +141,23 @@ impl Plan {
 fn runs(all: &[Fet], fets: &[usize]) -> Vec<Vec<Placed>> {
     let mut unused: Vec<usize> = fets.to_vec();
     let mut out = Vec::new();
-    let degree = |unused: &[usize], net: &str| {
-        unused
-            .iter()
-            .map(|&i| (all[i].d == net) as usize + (all[i].s == net) as usize)
-            .sum::<usize>()
+    let mut deg: HashMap<&str, usize> = HashMap::with_capacity(fets.len() * 2);
+    for &i in &unused {
+        *deg.entry(all[i].d.as_str()).or_insert(0) += 1;
+        *deg.entry(all[i].s.as_str()).or_insert(0) += 1;
+    }
+    let drop_deg = |deg: &mut HashMap<&str, usize>, f: &Fet| {
+        *deg.get_mut(f.d.as_str()).expect("d") -= 1;
+        *deg.get_mut(f.s.as_str()).expect("s") -= 1;
     };
     while !unused.is_empty() {
-        // start at an odd-degree net when there is one
         let (pos, flip) = unused
             .iter()
             .enumerate()
             .find_map(|(p, &i)| {
-                if degree(&unused, &all[i].d) % 2 == 1 {
+                if deg[all[i].d.as_str()] % 2 == 1 {
                     Some((p, false))
-                } else if degree(&unused, &all[i].s) % 2 == 1 {
+                } else if deg[all[i].s.as_str()] % 2 == 1 {
                     Some((p, true))
                 } else {
                     None
@@ -164,6 +166,7 @@ fn runs(all: &[Fet], fets: &[usize]) -> Vec<Vec<Placed>> {
             .unwrap_or((0, false));
         let i = unused.remove(pos);
         let f = &all[i];
+        drop_deg(&mut deg, f);
         let (l, r) = if flip { (&f.s, &f.d) } else { (&f.d, &f.s) };
         let mut run = vec![Placed {
             fet: i,
@@ -172,7 +175,7 @@ fn runs(all: &[Fet], fets: &[usize]) -> Vec<Vec<Placed>> {
             gate: f.g.clone(),
         }];
         loop {
-            let cur = run.last().map(|p| p.right.clone()).unwrap_or_default();
+            let cur = run.last().expect("run").right.as_str();
             let Some(pos) = unused
                 .iter()
                 .position(|&i| all[i].d == cur || all[i].s == cur)
@@ -181,13 +184,14 @@ fn runs(all: &[Fet], fets: &[usize]) -> Vec<Vec<Placed>> {
             };
             let i = unused.remove(pos);
             let f = &all[i];
-            let other = if f.d == cur { &f.s } else { &f.d };
-            run.push(Placed {
+            drop_deg(&mut deg, f);
+            let placed = Placed {
                 fet: i,
-                left: cur,
-                right: other.clone(),
+                left: cur.to_string(),
+                right: if f.d == cur { f.s.clone() } else { f.d.clone() },
                 gate: f.g.clone(),
-            });
+            };
+            run.push(placed);
         }
         out.push(run);
     }

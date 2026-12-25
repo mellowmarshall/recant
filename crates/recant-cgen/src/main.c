@@ -144,7 +144,10 @@ static char *rc_text(const char *v)
             text[len++] = (char)c;
         }
     }
-    if (text != NULL) {
+    if (ferror(f)) {
+        free(text);
+        text = NULL;
+    } else if (text != NULL) {
         text[len] = '\0';
     }
     fclose(f);
@@ -215,7 +218,7 @@ int main(int argc, char **argv)
         if (n > 0) {
             memcpy(v, w, rc_vars * sizeof *w);
         }
-        rc_m = w + rc_vars;
+        rc_m = n > rc_vars ? w + rc_vars : NULL;
         rc_msize = (uint32_t)(n - rc_vars);
     } else if (RC_MEMORY && RC_MSIZE > 0) {
         rc_m = (uint32_t *)calloc(RC_MSIZE + 1, sizeof *rc_m);

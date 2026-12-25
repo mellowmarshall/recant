@@ -96,14 +96,14 @@ fn pisa_prog(l: &Lifted) -> Vec<u32> {
                 .program
                 .machine
                 .prog
+                .to_vec()
         }
-        None => {
-            recant_backend::compile(&l.checked().expect("checked"))
-                .expect("compile")
-                .program
-                .machine
-                .prog
-        }
+        None => recant_backend::compile(&l.checked().expect("checked"))
+            .expect("compile")
+            .program
+            .machine
+            .prog
+            .to_vec(),
     }
 }
 

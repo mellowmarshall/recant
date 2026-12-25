@@ -196,7 +196,7 @@ impl Session {
     #[doc = "Start a session with a limit on step attempts per command. Direction commands use the ISA's forward or backward step and preserve the machine's direction field."]
     pub fn new(machine: Machine, labels: Labels, max_steps: u64) -> Self {
         Self {
-            code: Code::new(&machine.prog),
+            code: Code::from_prog(&machine.prog),
             initial: machine.clone(),
             machine,
             labels,

@@ -6,3 +6,4 @@ mod code;
 mod encoding;
 mod programs;
 mod spec_examples;
+mod step_fast;

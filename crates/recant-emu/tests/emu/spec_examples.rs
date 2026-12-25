@@ -37,7 +37,7 @@ fn words(file: &str) -> Vec<u32> {
         .join("programs")
         .join(file);
     let src = std::fs::read_to_string(path).expect("program source");
-    assemble(&src).expect("assembles").machine.prog
+    assemble(&src).expect("assembles").machine.prog.to_vec()
 }
 
 /// `boot`/`call_boot`/`nest_boot`: registers and park flags zero (32 each),

@@ -24,7 +24,7 @@ use crate::{Compiled, Target};
 use recant_emu::encoding::decode;
 use recant_emu::isa::{Instr, Reg};
 use recant_emu::machine::{Dir, Machine, Res, Trap};
-use recant_emu::step::run_code;
+use recant_emu::step::{run_code, run_code_quiet};
 use recant_emu::trace::step_pc;
 use recant_mir::interp::Stop;
 use std::collections::HashSet;
@@ -231,7 +231,8 @@ impl Compiled {
 
     /// Run `m` for at most `limit` steps and read the outcome.
     pub fn run(&self, m: Machine, limit: u64) -> Outcome {
-        self.run_seen(m, limit, |_| {})
+        let result = run_code_quiet(limit, Res::Run(m), self.program.code());
+        self.finish(result, |_| {})
     }
 
     /// [`Compiled::run`], showing `seen` the machine before each step
@@ -274,8 +275,12 @@ impl Compiled {
         seen: impl FnMut(&Machine),
         finished: impl FnOnce(&Machine),
     ) -> Outcome {
-        let halt = self.program.labels.get(&Target::Main.exit()).copied();
         let result = run_code(limit, Res::Run(m), self.program.code(), seen);
+        self.finish(result, finished)
+    }
+
+    fn finish(&self, result: Res, finished: impl FnOnce(&Machine)) -> Outcome {
+        let halt = self.program.labels.get(&Target::Main.exit()).copied();
         finished(result.machine());
         let (trap, m) = match result {
             Res::Run(_) => return Outcome::Limit,

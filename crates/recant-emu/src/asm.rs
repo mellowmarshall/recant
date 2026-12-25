@@ -77,7 +77,7 @@ pub struct Program {
 impl Program {
     /// The decoded table of the program words, built on the first call.
     pub fn code(&self) -> &Code {
-        self.code.get(&self.machine.prog)
+        self.code.get_prog(&self.machine.prog)
     }
 }
 

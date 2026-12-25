@@ -65,7 +65,7 @@ pub(crate) fn words_of(r: &Rule, i: &Inst) -> Result<Vec<u32>, String> {
         .text_of(r)
         .ok_or_else(|| format!("{}: not its rule's operands", i.rule))?;
     let p = assemble(&text).map_err(|e| format!("{}: {e}", i.rule))?;
-    Ok(p.machine.prog)
+    Ok(p.machine.prog.to_vec())
 }
 
 /// The lemma of instance `i` (module doc).

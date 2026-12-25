@@ -11,6 +11,7 @@ use crate::code::Code;
 use crate::encoding::decode;
 use crate::isa::{Instr, Operands, Reg, sext16, zext16};
 use crate::machine::{Dir, LIVE, Machine, NULL_ZERO, PEAK, Res, Trap};
+use crate::step_fast;
 
 /// Fail with `why` unless `ok`.
 fn chk(ok: bool, why: Trap) -> Result<(), Trap> {
@@ -373,8 +374,33 @@ pub fn run_seen(n: u64, r: Res, seen: impl FnMut(&Machine)) -> Res {
 /// machine's program memory (#282); otherwise decoding each word, as
 /// [`run_seen`] does. Either way the steps are the same.
 pub fn run_code(n: u64, r: Res, code: &Code, seen: impl FnMut(&Machine)) -> Res {
-    let table = code.is_of(&r.machine().prog).then_some(code);
-    run_by(n, r, seen, table)
+    let m = match r {
+        Res::Run(m) => m,
+        stop @ Res::Stop(..) => return stop,
+    };
+    if !code.is_of_prog(&m.prog) {
+        return run_by(n, Res::Run(m), seen, None);
+    }
+    if m.regs.len() == 32 && m.park.len() == 32 && m.regs[0] == 0 {
+        return step_fast::run_seen(n, m, code, seen);
+    }
+    run_by(n, Res::Run(m), seen, Some(code))
+}
+
+/// Unobserved `run_code`, using the specialized 32-register loop when `code`
+/// matches the machine's program memory.
+pub fn run_code_quiet(n: u64, r: Res, code: &Code) -> Res {
+    let m = match r {
+        Res::Run(m) => m,
+        stop @ Res::Stop(..) => return stop,
+    };
+    if !code.is_of_prog(&m.prog) {
+        return run_by(n, Res::Run(m), |_| {}, None);
+    }
+    if m.regs.len() == 32 && m.park.len() == 32 {
+        return step_fast::run_quiet(n, m, code);
+    }
+    run_by(n, Res::Run(m), |_| {}, Some(code))
 }
 
 /// [`step`], fetching from `code` when there is one. Not generic, so its

@@ -30,7 +30,7 @@
 //! - otherwise (`r_fixed <= 1` and `r_fixed + r_dyn > 1`, so `r_dyn > 0`):
 //!   [`Breakeven::At`] with `η* = 1 − (1 − r_fixed) / r_dyn ∈ (0, 1]`.
 
-use crate::{Base, Cost, Estimate, Params, Reference, Value, priced};
+use crate::{Base, Cost, Estimate, Params, Reference, priced_pairs};
 use std::fmt;
 
 /// The breakeven clock recovery efficiency η* at one parameter bound.
@@ -124,58 +124,134 @@ pub fn eta_breakeven(
     forward: &str,
     given: Option<(u64, Reference)>,
 ) -> Result<EtaBreakeven, String> {
-    let names: Vec<&str> = counts.iter().map(|(n, _)| *n).collect();
-    let costs = priced(p, &names)?;
-    let priced_counts: Vec<(&Cost, u64)> = costs
-        .into_iter()
-        .zip(counts.iter().map(|(_, n)| *n))
-        .collect();
-    let fwd = counts.iter().find(|(n, _)| *n == forward).map(|(_, n)| *n);
+    let priced_counts = priced_pairs(p, counts)?;
     let n_cmos = match given {
         Some((n, _)) => n,
-        None => fwd.unwrap_or(0),
+        None => counts
+            .iter()
+            .find(|(n, _)| *n == forward)
+            .map_or(0, |(_, n)| *n),
     };
     if n_cmos == 0 {
         return Err("N_CMOS is 0: no forward operation and no reference count".into());
     }
-    Ok(solve_priced(p, &priced_counts, n_cmos))
+    Ok(solve_priced(p, priced_counts.as_slice(), n_cmos))
 }
 
 /// Closed-form breakeven η* for an existing [`Estimate`] under `p`.
 pub fn eta_breakeven_of(p: &Params, e: &Estimate) -> Result<EtaBreakeven, String> {
-    let counts: Vec<(&str, u64)> = e.counts.iter().map(|(n, c)| (n.as_str(), *c)).collect();
-    eta_breakeven(p, &counts, "forward", Some((e.n_cmos, e.reference)))
+    let priced_counts = priced_pairs(p, &e.counts)?;
+    if e.n_cmos == 0 {
+        return Err("N_CMOS is 0: no forward operation and no reference count".into());
+    }
+    Ok(solve_priced(p, priced_counts.as_slice(), e.n_cmos))
 }
 
 fn solve_priced(p: &Params, priced_counts: &[(&Cost, u64)], n_cmos: u64) -> EtaBreakeven {
-    let solve = |hi: bool, data_only: bool| -> Breakeven {
-        let at = |v: &Value| if hi { v.hi } else { v.lo };
-        let e_cell = at(&p.e_cell);
-        let d = at(&p.d);
-        let mut fixed = 0.0;
-        let mut dyn_part = 0.0;
-        for &(c, n) in priced_counts {
-            if data_only && !c.data {
-                continue;
-            }
-            let w = n as f64 * at(&c.k);
-            match c.base {
-                Base::Rev => {
-                    fixed += w * e_cell;
-                    dyn_part += w * d;
+    let (mut f_lo, mut d_lo) = (0.0, 0.0);
+    let (mut f_hi, mut d_hi) = (0.0, 0.0);
+    let (mut df_lo, mut dd_lo) = (0.0, 0.0);
+    let (mut df_hi, mut dd_hi) = (0.0, 0.0);
+    for &(c, n) in priced_counts {
+        let nf = n as f64;
+        let w_lo = nf * c.k.lo;
+        let w_hi = nf * c.k.hi;
+        match c.base {
+            Base::Rev => {
+                let fl = w_lo * p.e_cell.lo;
+                let dl = w_lo * p.d.lo;
+                let fh = w_hi * p.e_cell.hi;
+                let dh = w_hi * p.d.hi;
+                f_lo += fl;
+                d_lo += dl;
+                f_hi += fh;
+                d_hi += dh;
+                if c.data {
+                    df_lo += fl;
+                    dd_lo += dl;
+                    df_hi += fh;
+                    dd_hi += dh;
                 }
-                Base::Cmos => {
-                    fixed += w;
+            }
+            Base::Cmos => {
+                f_lo += w_lo;
+                f_hi += w_hi;
+                if c.data {
+                    df_lo += w_lo;
+                    df_hi += w_hi;
                 }
             }
         }
-        let denom = n_cmos as f64;
-        eta_breakeven_point(fixed / denom, dyn_part / denom)
-    };
+    }
+    let denom = n_cmos as f64;
     EtaBreakeven {
-        lo: solve(false, false),
-        hi: solve(true, false),
-        data_only_lo: solve(false, true),
-        data_only_hi: solve(true, true),
+        lo: eta_breakeven_point(f_lo / denom, d_lo / denom),
+        hi: eta_breakeven_point(f_hi / denom, d_hi / denom),
+        data_only_lo: eta_breakeven_point(df_lo / denom, dd_lo / denom),
+        data_only_hi: eta_breakeven_point(df_hi / denom, dd_hi / denom),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Calibration, Tag, Value, priced};
+
+    fn synthetic_params(n: usize) -> Params {
+        let v = Value {
+            lo: 0.1,
+            hi: 0.2,
+            tag: Tag::I,
+            source: "test".to_string(),
+        };
+        let costs = (0..n)
+            .map(|i| Cost {
+                class: format!("c{i}"),
+                data: i == 0,
+                base: if i == 0 { Base::Rev } else { Base::Cmos },
+                k: Value {
+                    lo: 0.01,
+                    hi: 0.02,
+                    tag: Tag::I,
+                    source: "test".to_string(),
+                },
+            })
+            .collect();
+        Params {
+            calibration: Calibration {
+                calibrated: false,
+                name: "syn".to_string(),
+                gate_closed: false,
+                source: "test".to_string(),
+            },
+            assumptions: Vec::new(),
+            omitted: None,
+            e_cell: v.clone(),
+            d: v.clone(),
+            eta: (vec![0.9], v),
+            costs,
+        }
+    }
+
+    #[test]
+    fn priced_and_breakeven_cover_large_class_tables_and_error_order() {
+        let given = Some((100, Reference::Given));
+        for n in [18, 70] {
+            let p = synthetic_params(n);
+            let names: Vec<String> = (0..n).map(|i| format!("c{i}")).collect();
+            let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+            let counts: Vec<(&str, u64)> = refs.iter().map(|&s| (s, 1)).collect();
+            assert_eq!(priced(&p, &refs).expect("priced").len(), n);
+            let b = eta_breakeven(&p, &counts, "c0", given).expect("be");
+            assert_eq!(b.lo, Breakeven::Always);
+            let mut bad = refs[..n - 1].to_vec();
+            bad.push("extra");
+            let err = priced(&p, &bad).unwrap_err();
+            assert!(err.contains("priced but not counted"), "{err}");
+            let mut extra = refs.clone();
+            extra.push("extra");
+            let err = priced(&p, &extra).unwrap_err();
+            assert!(err.contains("has no cost"), "{err}");
+        }
     }
 }

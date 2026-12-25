@@ -69,22 +69,25 @@ pub struct Word {
     pub hold: Pair,
 }
 
-fn pair(r: &Row, a: &str) -> Result<Pair, String> {
-    Ok((r.num(&format!("{a}_own_j"))?, r.num(&format!("{a}_dlv_j"))?))
+fn pair(r: &Row, cols: (&str, &str)) -> Result<Pair, String> {
+    Ok((r.num(cols.0)?, r.num(cols.1)?))
 }
 
 /// The memory step at pick `hz` from `t` (`data/lal2_exch_hier.tsv`) at
 /// the set's η ends and r; `None` when the pick has no bank slice.
 pub fn word(t: &Table, hz: f64, eta: Pair, r: Pair) -> Result<Option<Word>, String> {
     let h = format!("{hz}");
-    if t.select(&[("clock_hz", &h)])?.is_empty() {
+    if !t.any_match(&[("clock_hz", &h)])? {
         return Ok(None);
     }
     let row = |point: &str| t.one(&[("point", point), ("clock_hz", &h)]);
     let ends = [row(BANK[0])?, row(BANK[1])?];
-    let get =
-        |a: &str| -> Result<[Pair; 2], String> { Ok([pair(&ends[0], a)?, pair(&ends[1], a)?]) };
-    let (exch, dec, hold) = (get("exch")?, get("decoders")?, get("hold")?);
+    let get = |cols: (&str, &str)| -> Result<[Pair; 2], String> {
+        Ok([pair(&ends[0], cols)?, pair(&ends[1], cols)?])
+    };
+    let exch = get(("exch_own_j", "exch_dlv_j"))?;
+    let dec = get(("decoders_own_j", "decoders_dlv_j"))?;
+    let hold = get(("hold_own_j", "hold_dlv_j"))?;
     let w = WORD_BITS as f64;
     let price = |e: Pair, eta: f64, r: f64| e.0 + (1.0 - eta) * r * e.1;
     let at = |i: usize| (w * exch[i].0 + dec[i].0, w * exch[i].1 + dec[i].1);

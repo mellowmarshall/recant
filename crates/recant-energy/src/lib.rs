@@ -60,12 +60,16 @@
 
 pub mod breakeven;
 pub mod calibrate;
+mod calibrate_render;
 pub mod exch;
 pub mod headline;
 pub mod measured;
 pub mod params;
 pub mod scenario;
+mod scenario_params;
 pub mod scenario_report;
+
+use std::collections::HashMap;
 
 pub use breakeven::{
     Breakeven, EtaBreakeven, eta_breakeven, eta_breakeven_of, eta_breakeven_point,
@@ -183,26 +187,117 @@ pub struct Estimate {
     pub sim_only: Vec<String>,
 }
 
+const STACK_CLASSES: usize = 8;
+
+pub(crate) enum Priced<'a> {
+    Stack([(&'a Cost, u64); STACK_CLASSES], usize),
+    Heap(Vec<(&'a Cost, u64)>),
+}
+
+impl<'a> Priced<'a> {
+    pub(crate) fn as_slice(&self) -> &[(&'a Cost, u64)] {
+        match self {
+            Self::Stack(buf, len) => &buf[..*len],
+            Self::Heap(vec) => vec.as_slice(),
+        }
+    }
+}
+
+fn pair_name<S: AsRef<str>>((n, _): &(S, u64)) -> &str {
+    n.as_ref()
+}
+
+fn str_name<S: AsRef<str>>(s: &S) -> &str {
+    s.as_ref()
+}
+
+fn resolve_costs<'a, T>(
+    p: &'a Params,
+    items: &[T],
+    name_of: impl Fn(&T) -> &str,
+    mut push: impl FnMut(&'a Cost, &T),
+) -> Result<(), String> {
+    let mut missing: Option<&str> = None;
+    if p.costs.len() <= 64 {
+        let all = if p.costs.len() == 64 {
+            u64::MAX
+        } else {
+            (1u64 << p.costs.len()) - 1
+        };
+        let mut seen = 0u64;
+        for item in items {
+            let name = name_of(item);
+            match p.costs.iter().position(|c| c.class == name) {
+                Some(idx) => {
+                    seen |= 1u64 << idx;
+                    push(&p.costs[idx], item);
+                }
+                None if missing.is_none() => missing = Some(name),
+                None => {}
+            }
+        }
+        if seen != all
+            && let Some(c) = p
+                .costs
+                .iter()
+                .find(|c| !items.iter().any(|x| name_of(x) == c.class))
+        {
+            return Err(format!("class `{}` is priced but not counted", c.class));
+        }
+    } else {
+        let mut map: HashMap<&str, (usize, &'a Cost)> = HashMap::with_capacity(p.costs.len());
+        for (idx, c) in p.costs.iter().enumerate() {
+            map.entry(c.class.as_str()).or_insert((idx, c));
+        }
+        let mut seen = vec![false; p.costs.len()];
+        for item in items {
+            let name = name_of(item);
+            match map.get(name) {
+                Some(&(idx, c)) => {
+                    seen[idx] = true;
+                    push(c, item);
+                }
+                None if missing.is_none() => missing = Some(name),
+                None => {}
+            }
+        }
+        for c in &p.costs {
+            if !seen[map[c.class.as_str()].0] {
+                return Err(format!("class `{}` is priced but not counted", c.class));
+            }
+        }
+    }
+    if let Some(name) = missing {
+        return Err(format!("class `{name}` has no cost in the parameter set"));
+    }
+    Ok(())
+}
+
+pub(crate) fn priced_pairs<'a, S: AsRef<str>>(
+    p: &'a Params,
+    counts: &[(S, u64)],
+) -> Result<Priced<'a>, String> {
+    if !p.costs.is_empty() && counts.len() <= STACK_CLASSES {
+        let mut buf = [(&p.costs[0], 0u64); STACK_CLASSES];
+        let mut len = 0;
+        resolve_costs(p, counts, pair_name, |c, (_, n)| {
+            buf[len] = (c, *n);
+            len += 1;
+        })?;
+        return Ok(Priced::Stack(buf, len));
+    }
+    let mut out = Vec::with_capacity(counts.len());
+    resolve_costs(p, counts, pair_name, |c, (_, n)| out.push((c, *n)))?;
+    Ok(Priced::Heap(out))
+}
+
 /// The cost line of each class in `classes` (every class the profile
 /// counts). Refused: a class with no cost, and a cost for a class not in
 /// `classes`.
 pub fn priced<'a>(p: &'a Params, classes: &[&str]) -> Result<Vec<&'a Cost>, String> {
-    if let Some(c) = p
-        .costs
-        .iter()
-        .find(|c| !classes.contains(&c.class.as_str()))
-    {
-        return Err(format!("class `{}` is priced but not counted", c.class));
-    }
-    classes
-        .iter()
-        .map(|name| {
-            p.costs
-                .iter()
-                .find(|c| c.class == *name)
-                .ok_or(format!("class `{name}` has no cost in the parameter set"))
-        })
-        .collect()
+    let mut out = Vec::with_capacity(classes.len());
+    resolve_costs(p, classes, str_name, |c, _| out.push(c))?;
+    Ok(out)
 }
 
 /// The cost of one step of `c` at η, in E_CMOS, with every input at its
@@ -227,12 +322,8 @@ pub fn estimate(
     forward: &str,
     given: Option<(u64, Reference)>,
 ) -> Result<Estimate, String> {
-    let names: Vec<&str> = counts.iter().map(|(n, _)| *n).collect();
-    let costs = priced(p, &names)?;
-    let priced: Vec<(&Cost, u64)> = costs
-        .into_iter()
-        .zip(counts.iter().map(|(_, n)| *n))
-        .collect();
+    let priced = priced_pairs(p, counts)?;
+    let priced = priced.as_slice();
     let fwd = counts.iter().find(|(n, _)| *n == forward).map(|(_, n)| *n);
     let (n_cmos, reference) = match given {
         Some(g) => g,
@@ -241,38 +332,61 @@ pub fn estimate(
     if n_cmos == 0 {
         return Err("N_CMOS is 0: no forward operation and no reference count".into());
     }
-    let at = p.eta.0.iter().map(|&eta| {
-        let part = |c: &Cost, n: u64, hi| n as f64 * per_step(p, c, eta, hi) / n_cmos as f64;
-        let by_class: Vec<Range> = priced
-            .iter()
-            .map(|(c, n)| Range {
-                lo: part(c, *n, false),
-                hi: part(c, *n, true),
-            })
-            .collect();
-        let sum = |keep: &dyn Fn(&Cost) -> bool| {
-            let rs = priced.iter().zip(&by_class).filter(|((c, _), _)| keep(c));
-            let (lo, hi) = rs.fold((0.0, 0.0), |(l, h), (_, r)| (l + r.lo, h + r.hi));
-            Range { lo, hi }
-        };
-        AtEta {
-            eta,
-            ratio: sum(&|_| true),
-            data_only: sum(&|c| c.data),
-            by_class,
-        }
-    });
-    let stepped: Vec<&Cost> = priced
+    let denom = n_cmos as f64;
+    let at = p
+        .eta
+        .0
         .iter()
-        .filter(|(_, n)| *n > 0)
-        .map(|(c, _)| *c)
+        .map(|&eta| {
+            let e_rev_lo = p.e_cell.lo + (1.0 - eta) * p.d.lo;
+            let e_rev_hi = p.e_cell.hi + (1.0 - eta) * p.d.hi;
+            let mut by_class = Vec::with_capacity(priced.len());
+            let (mut ratio_lo, mut ratio_hi) = (0.0, 0.0);
+            let (mut data_lo, mut data_hi) = (0.0, 0.0);
+            for &(c, n) in priced {
+                let nf = n as f64;
+                let (step_lo, step_hi) = match c.base {
+                    Base::Rev => (c.k.lo * e_rev_lo, c.k.hi * e_rev_hi),
+                    Base::Cmos => (c.k.lo, c.k.hi),
+                };
+                let r = Range {
+                    lo: nf * step_lo / denom,
+                    hi: nf * step_hi / denom,
+                };
+                ratio_lo += r.lo;
+                ratio_hi += r.hi;
+                if c.data {
+                    data_lo += r.lo;
+                    data_hi += r.hi;
+                }
+                by_class.push(r);
+            }
+            AtEta {
+                eta,
+                ratio: Range {
+                    lo: ratio_lo,
+                    hi: ratio_hi,
+                },
+                data_only: Range {
+                    lo: data_lo,
+                    hi: data_hi,
+                },
+                by_class,
+            }
+        })
         .collect();
-    let mut carried_by = Vec::new();
-    let rev = stepped.iter().any(|c| c.base == Base::Rev);
-    let composed = rev
-        || stepped
-            .iter()
-            .any(|c| matches!(c.k.tag, Tag::Sim | Tag::SimOnI));
+    let (mut rev, mut composed, mut stepped_count) = (false, false, 0usize);
+    for &(c, n) in priced {
+        if n == 0 {
+            continue;
+        }
+        stepped_count += 1;
+        rev |= c.base == Base::Rev;
+        composed |= rev || matches!(c.k.tag, Tag::Sim | Tag::SimOnI);
+    }
+    let rev_n = if rev { 3 } else { 0 };
+    let assume_n = if composed { p.assumptions.len() } else { 0 };
+    let mut carried_by = Vec::with_capacity(rev_n + stepped_count + assume_n);
     if rev {
         for (name, v) in [
             (params::E_CELL, &p.e_cell),
@@ -285,10 +399,14 @@ pub fn estimate(
             });
         }
     }
-    carried_by.extend(stepped.iter().map(|c| Carrier {
-        name: format!("class {}", c.class),
-        tag: c.k.tag,
-    }));
+    for &(c, n) in priced {
+        if n > 0 {
+            carried_by.push(Carrier {
+                name: format!("class {}", c.class),
+                tag: c.k.tag,
+            });
+        }
+    }
     if composed {
         carried_by.extend(p.assumptions.iter().map(|(n, _)| Carrier {
             name: format!("assume {n}"),
@@ -304,7 +422,7 @@ pub fn estimate(
         n_cmos,
         reference,
         counts: counts.iter().map(|(n, c)| (n.to_string(), *c)).collect(),
-        at: at.collect(),
+        at,
         carried_by,
         sim_only,
     })

@@ -95,8 +95,9 @@ fn captures(
     if target.symbol.owner.is_some() {
         return false;
     }
-    let target_key = references::key(&doc.graph.files[target.file].uri);
-    for analysis in std::iter::once(doc).chain(analyses.values()) {
+    let target_key = doc.graph.files[target.file].canonical_uri.as_str();
+    let others = analyses.values().filter(|a| !std::ptr::eq(*a, doc));
+    for analysis in std::iter::once(doc).chain(others) {
         for (file, source) in analysis.graph.files.iter().enumerate() {
             for (index, token) in source.tokens.iter().enumerate() {
                 if token.text != target.symbol.name
@@ -111,15 +112,15 @@ fn captures(
                     continue;
                 };
                 if hit.symbol.selection != target.symbol.selection
-                    || references::key(&analysis.graph.files[hit.file].uri) != target_key
+                    || analysis.graph.files[hit.file].canonical_uri != target_key
                 {
                     continue;
                 }
-                let source_key = references::key(&source.uri);
+                let source_key = source.canonical_uri.as_str();
                 if analysis.visible(file, token.span.start).any(|other| {
                     other.symbol.name == name
                         && !(other.symbol.selection == target.symbol.selection
-                            && references::key(&analysis.graph.files[other.file].uri) == target_key)
+                            && analysis.graph.files[other.file].canonical_uri == target_key)
                 }) || (source_key != target_key
                     && target.symbol.top_level()
                     && analysis.indexes[file]

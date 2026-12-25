@@ -194,7 +194,7 @@ pub(crate) fn joins(source: &Source, report: &Report) -> Vec<Fix> {
         return Vec::new();
     };
     let Some(node) = innermost(
-        &tree,
+        tree,
         source,
         report,
         &[Rule::IfStatement, Rule::ModernIfLet],
@@ -237,7 +237,7 @@ pub(crate) fn loops(source: &Source, report: &Report) -> Vec<Fix> {
         return Vec::new();
     };
     let Some(node) = innermost(
-        &tree,
+        tree,
         source,
         report,
         &[Rule::LoopStatement, Rule::ForStatement],
@@ -299,7 +299,7 @@ pub(crate) fn call_flags(source: &Source, report: &Report) -> Vec<Fix> {
         return Vec::new();
     };
     let Some((first, _)) =
-        syntax_nodes::tree(source).and_then(|tree| statement_at(&tree, source, report.span))
+        syntax_nodes::tree(source).and_then(|tree| statement_at(tree, source, report.span))
     else {
         return Vec::new();
     };

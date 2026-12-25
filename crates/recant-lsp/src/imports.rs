@@ -3,8 +3,11 @@ use recant_ast::contracts::Contracted;
 use recant_ast::diag::Diagnostic;
 use recant_ast::span::Span;
 use recant_syntax::contracts;
+use recant_syntax::engine::Cst;
 use recant_syntax::grammar::KW_EDITION;
 use recant_syntax::lexer::{Kind, Token, lex};
+use recant_syntax::manifest::Manifest;
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -13,9 +16,11 @@ const MAX_MODULES: usize = 256;
 
 pub(crate) struct Source {
     pub(crate) uri: String,
+    pub(crate) canonical_uri: String,
     pub(crate) text: String,
     pub(crate) tokens: Vec<Token>,
     pub(crate) imports: Vec<Import>,
+    pub(crate) exact_tree: Option<Cst>,
 }
 
 pub(crate) struct Import {
@@ -33,6 +38,8 @@ pub(crate) struct Graph {
 }
 
 pub(crate) type Buffers = BTreeMap<String, Buffer>;
+type OpenBuffers<'a> = HashMap<PathBuf, (&'a str, &'a str)>;
+type ManifestCache = HashMap<PathBuf, Option<Manifest>>;
 
 pub(crate) struct Buffer {
     pub(crate) text: String,
@@ -40,7 +47,7 @@ pub(crate) struct Buffer {
 }
 
 impl Source {
-    fn new(uri: String, text: String) -> Self {
+    fn new(uri: String, canonical_uri: String, text: String) -> Self {
         let tokens = lex(&text).tokens;
         let modern = recant_syntax::edition::is_modern(&tokens);
         let rest = match tokens.as_slice() {
@@ -88,9 +95,11 @@ impl Source {
         }
         Self {
             uri,
+            canonical_uri,
             text,
             tokens,
             imports,
+            exact_tree: None,
         }
     }
 }
@@ -145,15 +154,20 @@ pub(crate) fn entry_key(path: &Path) -> PathBuf {
 impl Graph {
     pub(crate) fn load(uri: &str, buffers: &Buffers) -> Self {
         let path = file_path(uri);
+        let root_key = path.as_deref().map(path_key);
+        let canonical_uri = root_key.as_deref().map_or_else(|| uri.to_owned(), file_uri);
+        let root = Source::new(uri.into(), canonical_uri, buffers[uri].text.clone());
         let mut graph = Self {
-            files: vec![Source::new(uri.into(), buffers[uri].text.clone())],
+            files: vec![root],
             path,
             imports: HashMap::new(),
             watched: HashSet::new(),
         };
-        if let Some(path) = graph.path.clone() {
-            graph.imports.insert(path_key(&path), Some(0));
-            graph.load_imports(0, &path, buffers);
+        if let (Some(path), Some(root_key)) = (graph.path.clone(), root_key) {
+            graph.imports.insert(root_key, Some(0));
+            let mut open = None;
+            let mut manifests = HashMap::new();
+            graph.load_imports(0, &path, buffers, &mut open, &mut manifests);
         }
         graph
     }
@@ -183,7 +197,7 @@ impl Graph {
         &mut self,
         path: &Path,
         dir: &Path,
-        manifest: Option<&recant_syntax::manifest::Manifest>,
+        manifest: Option<&Manifest>,
         raw: &str,
     ) {
         if raw.is_empty() {
@@ -239,20 +253,29 @@ impl Graph {
         files
     }
 
-    fn load_imports(&mut self, id: usize, path: &Path, buffers: &Buffers) {
+    fn load_imports<'a>(
+        &mut self,
+        id: usize,
+        path: &Path,
+        buffers: &'a Buffers,
+        open: &mut Option<OpenBuffers<'a>>,
+        manifests: &mut ManifestCache,
+    ) {
         let dir = path
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(Path::new("."));
-        let manifest = recant_syntax::manifest::Manifest::discover(dir)
-            .ok()
-            .flatten();
-        if let Some(project) = &manifest {
-            self.watch_path(&project.root().join("recant.toml"));
+        if let Entry::Vacant(slot) = manifests.entry(dir.to_path_buf()) {
+            let manifest = Manifest::discover(dir).ok().flatten();
+            if let Some(project) = &manifest {
+                self.watch_path(&project.root().join("recant.toml"));
+            }
+            slot.insert(manifest);
         }
         for index in 0..self.files[id].imports.len() {
             let raw = self.files[id].imports[index].path.clone();
-            self.watch_candidates(path, dir, manifest.as_ref(), &raw);
+            let manifest = manifests.get(dir).and_then(Option::as_ref);
+            self.watch_candidates(path, dir, manifest, &raw);
             let Ok(resolved) = recant_syntax::resolve_import(path, &raw) else {
                 continue;
             };
@@ -264,19 +287,27 @@ impl Graph {
                 None
             } else {
                 let next = self.files.len();
-                let source = buffers
-                    .iter()
-                    .find(|(uri, _)| file_path(uri).is_some_and(|p| path_key(&p) == key));
-                let file = match source {
-                    Some((uri, buffer)) => Some(Source::new(uri.clone(), buffer.text.clone())),
+                let open_map = open.get_or_insert_with(|| {
+                    let mut map = HashMap::with_capacity(buffers.len());
+                    for (uri, buffer) in buffers {
+                        if let Some(buf_path) = file_path(uri) {
+                            map.entry(path_key(&buf_path))
+                                .or_insert((uri.as_str(), buffer.text.as_str()));
+                        }
+                    }
+                    map
+                });
+                let canonical = file_uri(&key);
+                let file = match open_map.get(&key) {
+                    Some(&(uri, text)) => Some(Source::new(uri.into(), canonical, text.into())),
                     None => fs::read_to_string(&resolved)
                         .ok()
-                        .map(|text| Source::new(file_uri(&key), text)),
+                        .map(|text| Source::new(canonical.clone(), canonical, text)),
                 };
                 self.imports.insert(key, file.as_ref().map(|_| next));
                 file.map(|file| {
                     self.files.push(file);
-                    self.load_imports(next, &resolved, buffers);
+                    self.load_imports(next, &resolved, buffers, open, manifests);
                     next
                 })
             };
@@ -290,6 +321,22 @@ impl Graph {
             return contracts::parse(source);
         };
         contracts::parse_file_with(path, source, &|import| self.read(import))
+    }
+
+    pub(crate) fn parse_root(&self, text: &str) -> Result<Contracted, Vec<Diagnostic>> {
+        let Some(path) = &self.path else {
+            return contracts::parse(text);
+        };
+        contracts::parse_file_with(path, text, &|import| match self
+            .imports
+            .get(&path_key(import))
+            .copied()
+            .flatten()
+        {
+            Some(0) => Ok(text.to_owned()),
+            Some(id) => Ok(self.files[id].text.clone()),
+            None => fs::read_to_string(import),
+        })
     }
 
     pub(crate) fn read(&self, import: &Path) -> std::io::Result<String> {

@@ -1,6 +1,5 @@
 use crate::analysis::{Analysis, Resolved};
 use crate::json::{Json, object, string};
-use crate::references::key;
 use crate::symbols::{self, Class, Symbol};
 use recant_ast::span::Span;
 use recant_syntax::lexer::Kind;
@@ -12,12 +11,13 @@ pub(crate) fn find(doc: &Analysis, offset: usize, analyses: &BTreeMap<String, An
     else {
         return Json::Array(Vec::new());
     };
-    let target_key = key(&doc.graph.files[target.file].uri);
+    let target_key = doc.graph.files[target.file].canonical_uri.as_str();
     let target_selection = target.symbol.selection;
     let mut found = BTreeMap::new();
-    for analysis in std::iter::once(doc).chain(analyses.values()) {
+    let others = analyses.values().filter(|a| !std::ptr::eq(*a, doc));
+    for analysis in std::iter::once(doc).chain(others) {
         for (file, source) in analysis.graph.files.iter().enumerate() {
-            let source_key = key(&source.uri);
+            let source_key = source.canonical_uri.as_str();
             for symbol in &analysis.indexes[file] {
                 if symbol.class != Class::Impl {
                     continue;
@@ -26,12 +26,12 @@ pub(crate) fn find(doc: &Analysis, offset: usize, analyses: &BTreeMap<String, An
                     continue;
                 };
                 if owner.symbol.selection != target_selection
-                    || key(&analysis.graph.files[owner.file].uri) != target_key
+                    || analysis.graph.files[owner.file].canonical_uri != target_key
                 {
                     continue;
                 }
                 found
-                    .entry((source_key.clone(), header.start))
+                    .entry((source_key.to_owned(), header.start))
                     .or_insert_with(|| {
                         (
                             source.uri.clone(),

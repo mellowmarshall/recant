@@ -1,14 +1,56 @@
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Json {
     Null,
     Bool(bool),
+    Int(i64),
     Number(String),
     String(String),
     Array(Vec<Json>),
     Object(BTreeMap<String, Json>),
 }
+
+pub(crate) trait IntoNumber {
+    fn into_json(self) -> Json;
+}
+
+macro_rules! impl_widening_number {
+    ($($ty:ty),* $(,)?) => {
+        $(
+            impl IntoNumber for $ty {
+                fn into_json(self) -> Json {
+                    Json::Int(i64::from(self))
+                }
+            }
+        )*
+    };
+}
+
+macro_rules! impl_checked_number {
+    ($($ty:ty),* $(,)?) => {
+        $(
+            impl IntoNumber for $ty {
+                fn into_json(self) -> Json {
+                    match i64::try_from(self) {
+                        Ok(value) => Json::Int(value),
+                        Err(_) => Json::Number(self.to_string()),
+                    }
+                }
+            }
+        )*
+    };
+}
+
+impl IntoNumber for i64 {
+    fn into_json(self) -> Json {
+        Json::Int(self)
+    }
+}
+
+impl_widening_number!(i8, i16, i32, u8, u16, u32);
+impl_checked_number!(i128, isize, u64, u128, usize);
 
 pub(crate) fn object<const N: usize>(items: [(&str, Json); N]) -> Json {
     Json::Object(
@@ -23,8 +65,53 @@ pub(crate) fn string(value: impl Into<String>) -> Json {
     Json::String(value.into())
 }
 
-pub(crate) fn number(value: impl std::fmt::Display) -> Json {
-    Json::Number(value.to_string())
+pub(crate) fn number(value: impl IntoNumber) -> Json {
+    value.into_json()
+}
+
+fn fmt_i64(value: i64, buf: &mut [u8; 20]) -> &str {
+    let neg = value < 0;
+    let mut n = value.unsigned_abs();
+    let mut i = buf.len();
+    loop {
+        i -= 1;
+        buf[i] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    if neg {
+        i -= 1;
+        buf[i] = b'-';
+    }
+    std::str::from_utf8(&buf[i..]).unwrap()
+}
+
+fn write_string(out: &mut String, value: &str) {
+    out.push('"');
+    let mut start = 0;
+    for (index, &byte) in value.as_bytes().iter().enumerate() {
+        let escaped = match byte {
+            b'"' => "\\\"",
+            b'\\' => "\\\\",
+            b'\n' => "\\n",
+            b'\r' => "\\r",
+            b'\t' => "\\t",
+            0..=0x1f => {
+                out.push_str(&value[start..index]);
+                let _ = write!(out, "\\u{byte:04x}");
+                start = index + 1;
+                continue;
+            }
+            _ => continue,
+        };
+        out.push_str(&value[start..index]);
+        out.push_str(escaped);
+        start = index + 1;
+    }
+    out.push_str(&value[start..]);
+    out.push('"');
 }
 
 impl Json {
@@ -51,13 +138,17 @@ impl Json {
 
     pub(crate) fn integer<T: std::str::FromStr>(&self) -> Option<T> {
         match self {
+            Self::Int(value) => {
+                let mut buf = [0u8; 20];
+                fmt_i64(*value, &mut buf).parse().ok()
+            }
             Self::Number(value) => value.parse().ok(),
             _ => None,
         }
     }
 
     pub(crate) fn encode(&self) -> String {
-        let mut out = String::new();
+        let mut out = String::with_capacity(256);
         self.write(&mut out);
         out
     }
@@ -66,9 +157,14 @@ impl Json {
         match self {
             Self::Null => out.push_str("null"),
             Self::Bool(value) => out.push_str(if *value { "true" } else { "false" }),
+            Self::Int(value) => {
+                let mut buf = [0u8; 20];
+                out.push_str(fmt_i64(*value, &mut buf));
+            }
             Self::Number(value) => out.push_str(value),
-            Self::String(value) => out.push_str(&recant_syntax::render::string(value)),
+            Self::String(value) => write_string(out, value),
             Self::Array(values) => {
+                out.reserve(values.len() * 2 + 2);
                 out.push('[');
                 for (index, value) in values.iter().enumerate() {
                     if index != 0 {
@@ -84,7 +180,7 @@ impl Json {
                     if index != 0 {
                         out.push(',');
                     }
-                    out.push_str(&recant_syntax::render::string(key));
+                    write_string(out, key);
                     out.push(':');
                     value.write(out);
                 }
@@ -240,19 +336,34 @@ impl Parser<'_> {
 
     fn numeric(&mut self) -> Option<Json> {
         let start = self.rest;
-        self.take("-");
-        if !self.take("0") {
+        let neg = self.take("-");
+        let zero = self.take("0");
+        if !zero {
             self.digits()?;
         }
-        if self.take(".") {
+        let frac = if self.take(".") {
             self.digits()?;
-        }
-        if self.take("e") || self.take("E") {
+            true
+        } else {
+            false
+        };
+        let exp = if self.take("e") || self.take("E") {
             if !self.take("-") {
                 self.take("+");
             }
             self.digits()?;
+            true
+        } else {
+            false
+        };
+        let raw = &start[..start.len() - self.rest.len()];
+        if !frac
+            && !exp
+            && !(neg && zero)
+            && let Ok(value) = raw.parse::<i64>()
+        {
+            return Some(Json::Int(value));
         }
-        Some(number(&start[..start.len() - self.rest.len()]))
+        Some(Json::Number(raw.into()))
     }
 }

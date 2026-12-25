@@ -24,11 +24,12 @@ pub(crate) fn collect(
     analyses: &BTreeMap<String, Analysis>,
     declaration: bool,
 ) -> Vec<Occurrence> {
-    let target_key = key(&doc.graph.files[target.file].uri);
+    let target_key = doc.graph.files[target.file].canonical_uri.as_str();
     let mut occurrences = BTreeMap::new();
-    for analysis in std::iter::once(doc).chain(analyses.values()) {
+    let others = analyses.values().filter(|a| !std::ptr::eq(*a, doc));
+    for analysis in std::iter::once(doc).chain(others) {
         for (file, source) in analysis.graph.files.iter().enumerate() {
-            let source_key = key(&source.uri);
+            let source_key = source.canonical_uri.as_str();
             for (index, token) in source.tokens.iter().enumerate() {
                 if token.text != target.symbol.name
                     || matches!(token.text.as_str(), "self" | "Self")
@@ -62,12 +63,12 @@ pub(crate) fn collect(
                     continue;
                 };
                 if hit.symbol.selection != target.symbol.selection
-                    || key(&analysis.graph.files[hit.file].uri) != target_key
+                    || analysis.graph.files[hit.file].canonical_uri != target_key
                 {
                     continue;
                 }
                 occurrences
-                    .entry((source_key.clone(), token.span.start))
+                    .entry((source_key.to_owned(), token.span.start))
                     .or_insert_with(|| Occurrence {
                         uri: source.uri.clone(),
                         span: token.span,

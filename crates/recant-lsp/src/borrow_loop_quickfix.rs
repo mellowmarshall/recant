@@ -80,7 +80,7 @@ fn to_shared(source: &Source, index: usize, at: usize) -> Option<Fix> {
 fn bounds(source: &Source, report: &Report) -> Option<(Span, Span, Option<Span>)> {
     let tree = syntax_nodes::tree(source)?;
     let mut found = None;
-    syntax_nodes::walk(&tree, &mut |node| {
+    syntax_nodes::walk(tree, &mut |node| {
         if node.rule != Rule::ForStatement || found.is_some() {
             return;
         }

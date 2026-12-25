@@ -29,7 +29,7 @@ pub(crate) fn find(doc: &Analysis, start: Position, end: Position) -> Json {
         }
     };
     if let Some(tree) = syntax_nodes::tree(source) {
-        syntax_nodes::walk(&tree, &mut |node| {
+        syntax_nodes::walk(tree, &mut |node| {
             if node.rule == Rule::ConstDeclaration
                 && let Some((offset, value)) = crate::const_values::hint(doc, node)
             {

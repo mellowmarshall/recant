@@ -17,7 +17,7 @@ pub(crate) fn missing(doc: &Analysis, report: &Report) -> Option<(String, Span, 
     };
     let tree = syntax_nodes::tree(source)?;
     let mut found = None;
-    syntax_nodes::walk(&tree, &mut |node| {
+    syntax_nodes::walk(tree, &mut |node| {
         if node.rule == Rule::ConstRecordLiteral && surface.span(node) == report.span {
             found = Some(node.clone());
         }

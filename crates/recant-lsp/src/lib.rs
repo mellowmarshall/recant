@@ -1,6 +1,7 @@
 #![doc = "Recant language services over Language Server Protocol stdio framing."]
 
 mod analysis;
+mod analysis_index;
 mod borrow_loop_quickfix;
 mod cleanup_actions;
 mod cleanup_casts;
@@ -17,6 +18,7 @@ mod const_let_types;
 mod const_pattern_shape;
 mod const_pow_div_catalog;
 mod const_receiver;
+mod const_receiver_returns;
 mod const_shift_catalog;
 mod const_value_types;
 mod const_values;

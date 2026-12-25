@@ -16,7 +16,7 @@ pub(crate) fn find(doc: &Analysis) -> Json {
         }
     };
     if let Some(tree) = syntax_nodes::tree(source) {
-        syntax_nodes::walk(&tree, &mut |node| {
+        syntax_nodes::walk(tree, &mut |node| {
             use Rule::*;
             if matches!(
                 node.rule,

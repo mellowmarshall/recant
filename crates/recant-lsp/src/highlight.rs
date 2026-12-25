@@ -1,25 +1,29 @@
 use crate::analysis::{Analysis, Resolved};
 use crate::json::{Json, number, object};
 use crate::symbols::Class;
-use crate::{references, symbols, syntax_nodes};
+use crate::{symbols, syntax_nodes};
 use recant_syntax::engine::Cst;
 use recant_syntax::grammar::Rule;
 use std::collections::BTreeSet;
 
 pub(crate) fn find(doc: &Analysis, offset: usize) -> Json {
     let source = &doc.graph.files[0];
-    let mut writes = BTreeSet::new();
-    if let Some(tree) = syntax_nodes::tree(source) {
-        syntax_nodes::walk(&tree, &mut |node| {
-            write_targets(node, &mut writes);
-            receiver_targets(doc, node, &mut writes);
-        });
-    }
     let resolve = |index: usize| doc.resolve(0, index);
     let Some(target) = symbols::token_at(&source.tokens, offset).and_then(resolve) else {
         return Json::Array(Vec::new());
     };
-    let target_key = references::key(&doc.graph.files[target.file].uri);
+    let mut writes = BTreeSet::new();
+    if matches!(
+        target.symbol.class,
+        Class::Variable | Class::Array | Class::Field
+    ) && let Some(tree) = syntax_nodes::tree(source)
+    {
+        syntax_nodes::walk(tree, &mut |node| {
+            write_targets(node, &mut writes);
+            receiver_targets(doc, node, &mut writes);
+        });
+    }
+    let target_key = doc.graph.files[target.file].canonical_uri.as_str();
     let mut seen = BTreeSet::new();
     Json::Array(
         source
@@ -27,12 +31,15 @@ pub(crate) fn find(doc: &Analysis, offset: usize) -> Json {
             .iter()
             .enumerate()
             .filter_map(|(index, token)| {
-                if matches!(token.text.as_str(), "self" | "Self") && target.symbol.name != "self" {
+                if token.text != target.symbol.name
+                    || (matches!(token.text.as_str(), "self" | "Self")
+                        && target.symbol.name != "self")
+                {
                     return None;
                 }
                 let hit = resolve(index)?;
                 if hit.symbol.selection != target.symbol.selection
-                    || references::key(&doc.graph.files[hit.file].uri) != target_key
+                    || doc.graph.files[hit.file].canonical_uri != target_key
                     || !seen.insert((token.span.start, token.span.end))
                 {
                     return None;

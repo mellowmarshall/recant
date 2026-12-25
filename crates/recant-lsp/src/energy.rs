@@ -4,7 +4,7 @@ use recant_mir::cost::{self, CLASSES, Costs, ProcId, Worst};
 use recant_mir::interp::Site;
 use recant_mir::ir::Module;
 use recant_mir::lower::{Form, SourceMap};
-use std::cell::RefCell;
+use std::cell::{Ref, RefCell};
 use std::collections::HashMap;
 
 type StatementCosts = HashMap<ProcId, Vec<(Site, Worst)>>;
@@ -13,20 +13,26 @@ pub(crate) struct Energy {
     statements: RefCell<StatementCosts>,
     module: Module,
     map: SourceMap,
-    costs: Costs,
+    costs: RefCell<Option<Costs>>,
     origins: HashMap<String, String>,
 }
 
 impl Energy {
     pub(crate) fn new(module: Module, map: SourceMap, origins: HashMap<String, String>) -> Self {
-        let costs = cost::infer(&module);
         Self {
             statements: RefCell::default(),
             module,
             map,
-            costs,
+            costs: RefCell::new(None),
             origins,
         }
+    }
+
+    fn costs(&self) -> Ref<'_, Costs> {
+        if self.costs.borrow().is_none() {
+            *self.costs.borrow_mut() = Some(cost::infer(&self.module));
+        }
+        Ref::map(self.costs.borrow(), |costs| costs.as_ref().unwrap())
     }
 
     fn procedures(&self) -> impl Iterator<Item = ProcId> {
@@ -55,13 +61,14 @@ impl Energy {
     }
 
     pub(crate) fn procedure(&self, name: &str) -> Option<String> {
+        let costs = self.costs();
         let mut bounds = self
             .procedures()
             .filter(|&id| {
                 let lowered = &cost::proc(&self.module, id).name;
                 self.origins.get(lowered).unwrap_or(lowered) == name
             })
-            .map(|id| self.costs.of(id).clone());
+            .map(|id| costs.of(id).clone());
         let mut bound = bounds.next()?;
         for other in bounds {
             bound = match (bound, other) {
@@ -76,13 +83,14 @@ impl Energy {
     }
 
     pub(crate) fn lens(&self, name: &str) -> Option<String> {
+        let costs = self.costs();
         let mut bounds = self
             .procedures()
             .filter(|&id| {
                 let lowered = &cost::proc(&self.module, id).name;
                 self.origins.get(lowered).unwrap_or(lowered) == name
             })
-            .map(|id| self.costs.of(id));
+            .map(|id| costs.of(id));
         let mut events = *bounds.next()?.as_ref().ok()?;
         for bound in bounds {
             events = events.max(*bound.as_ref().ok()?);
@@ -94,6 +102,7 @@ impl Energy {
     }
 
     pub(crate) fn statement(&self, procedure: Span, offset: usize) -> Option<String> {
+        let costs = self.costs();
         let mut spans = std::collections::BTreeMap::<Span, Vec<String>>::new();
         let mut statements = self.statements.borrow_mut();
         for id in self
@@ -102,7 +111,7 @@ impl Energy {
         {
             let sites = statements
                 .entry(id)
-                .or_insert_with(|| cost::statements(&self.module, &self.costs, id));
+                .or_insert_with(|| cost::statements(&self.module, &costs, id));
             for (site, bound) in sites.iter() {
                 let Some(src) = self.map.at(id, *site) else {
                     continue;

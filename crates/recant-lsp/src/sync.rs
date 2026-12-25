@@ -62,7 +62,11 @@ pub(crate) fn handle(
             let Some(changes) = params.get("contentChanges").and_then(Json::array) else {
                 return;
             };
-            let Some(next) = apply_changes(&buffer.text, changes) else {
+            let cached_lines = analyses
+                .get(uri)
+                .filter(|analysis| analysis.graph.files[0].text == buffer.text)
+                .map(|analysis| &analysis.lines[0]);
+            let Some(next) = apply_changes(&buffer.text, changes, cached_lines) else {
                 return;
             };
             *buffer = Buffer {
@@ -81,7 +85,7 @@ pub(crate) fn handle(
 }
 
 #[doc = "Apply `contentChanges` sequentially to `initial` atomically; return `None` if any entry is malformed or out of bounds."]
-fn apply_changes(initial: &str, changes: &[Json]) -> Option<String> {
+fn apply_changes(initial: &str, changes: &[Json], mut cached: Option<&Lines>) -> Option<String> {
     let mut text = initial.to_owned();
     for change in changes {
         let replacement = change.get("text").and_then(Json::str)?;
@@ -92,6 +96,7 @@ fn apply_changes(initial: &str, changes: &[Json]) -> Option<String> {
                 }
                 text.clear();
                 text.push_str(replacement);
+                cached = None;
             }
             Some(range) => {
                 if let Some(len) = change.get("rangeLength")
@@ -104,7 +109,14 @@ fn apply_changes(initial: &str, changes: &[Json]) -> Option<String> {
                 if start > end {
                     return None;
                 }
-                let lines = Lines::new(&text);
+                let owned;
+                let lines = match cached.take() {
+                    Some(lines) => lines,
+                    None => {
+                        owned = Lines::new(&text);
+                        &owned
+                    }
+                };
                 let start_byte = lines.offset(&text, start)?;
                 let end_byte = lines.offset(&text, end)?;
                 if start_byte > end_byte {

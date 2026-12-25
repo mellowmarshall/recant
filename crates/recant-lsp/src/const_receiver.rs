@@ -1,7 +1,5 @@
 use crate::analysis::Analysis;
-use crate::const_array_shape::{
-    UNKNOWN, commas, declared, element, marks, member, subscript, transposed,
-};
+use crate::const_array_shape::{UNKNOWN, commas, declared, element, marks, member, subscript};
 use crate::const_let_methods::{BYTES, UNTYPED};
 use crate::symbols::{self, Class, Symbol};
 use recant_syntax::grammar::Rule;
@@ -59,7 +57,7 @@ fn array(ty: &str) -> Receiver {
     }
 }
 
-fn typed(ty: &str) -> Option<Receiver> {
+pub(crate) fn typed(ty: &str) -> Option<Receiver> {
     let ty = ty.trim();
     if ty.starts_with('[') {
         return Some(array(ty));
@@ -131,11 +129,17 @@ fn series(ty: &str) -> bool {
     ty == BYTES || ty.starts_with('[')
 }
 
-pub(crate) fn constant(doc: &Analysis, symbol: &Symbol, offset: usize) -> bool {
+pub(crate) fn constant_in(doc: &Analysis, file: usize, symbol: &Symbol, offset: usize) -> bool {
     symbol.class == Class::Const
-        || doc.indexes[0]
-            .iter()
-            .any(|s| s.class == Class::ConstFunction && symbols::contains(s.span, offset))
+        || doc.indexes.get(file).is_some_and(|symbols| {
+            symbols
+                .iter()
+                .any(|s| s.class == Class::ConstFunction && symbols::contains(s.span, offset))
+        })
+}
+
+pub(crate) fn constant(doc: &Analysis, symbol: &Symbol, offset: usize) -> bool {
+    constant_in(doc, 0, symbol, offset)
 }
 
 fn fixed(doc: &Analysis, file: usize, symbol: &Symbol) -> Option<String> {
@@ -204,7 +208,7 @@ pub(crate) fn shape(doc: &Analysis, file: usize, symbol: &Symbol, before: usize)
         return None;
     }
     let offset = symbol.selection.start;
-    let inferred = constant(doc, symbol, offset)
+    let inferred = constant_in(doc, file, symbol, offset)
         .then(|| value(doc, file, symbol, before, offset, 16))
         .flatten()
         .filter(|ty| series(ty));
@@ -336,86 +340,7 @@ fn call(doc: &Analysis, close: usize, offset: usize, depth: usize) -> Option<Str
         return None;
     }
     let inner = at(doc, callee - 2, offset, depth)?;
-    returns(&tokens[callee].text, &inner)
-}
-
-fn returns(name: &str, inner: &str) -> Option<String> {
-    let kind = typed(inner)?;
-    let sequence = kind.sequence();
-    let same = || Some(inner.to_owned());
-    let scalar = |ty: &&str| typed(ty).is_some_and(|kind| !kind.sequence());
-    match name {
-        _ if crate::const_pow_div_catalog::listed(name) => {
-            crate::const_pow_div_catalog::returns(name, inner)
-        }
-        "len" | "count" | "count_ones" | "count_zeros" | "leading_zeros" | "trailing_zeros"
-        | "ilog2" | "leading_ones" | "trailing_ones" | "ilog10" | "ilog" => Some("u32".into()),
-        "to_le_bytes" | "to_be_bytes" | "abs_diff" if sequence => None,
-        "to_le_bytes" | "to_be_bytes" => Some("[u8; _]".into()),
-        "to_ascii_uppercase" | "to_ascii_lowercase" if kind.ascii() => same(),
-        "set" | "swap" | "fill" if sequence => same(),
-        "abs_diff" => Some(
-            match inner {
-                "i8" | "u8" => "u8",
-                "i16" | "u16" => "u16",
-                "i64" | "u64" => "u64",
-                _ => "u32",
-            }
-            .into(),
-        ),
-        "rotate_left" | "rotate_right" | "min" | "max" if !sequence => same(),
-        "sort" if sequence => element(inner)
-            .filter(|item| *item == UNKNOWN || scalar(item))
-            .and_then(|_| same()),
-        "rotate_left" | "rotate_right" | "reverse" | "concat" | "slice" | "take" | "repeat"
-        | "skip"
-            if sequence =>
-        {
-            same()
-        }
-        "split_at" if sequence => Some(format!("({inner}, {inner})")),
-        "split_first" if sequence => Some(format!("({}, {inner})", element(inner)?)),
-        "split_last" if sequence => Some(format!("({inner}, {})", element(inner)?)),
-        "unsigned_abs" if kind == Receiver::Signed => Some(inner.trim().replacen('i', "u", 1)),
-        "saturating_abs" | "saturating_neg" if kind == Receiver::Signed => same(),
-        "wrapping_abs" if kind == Receiver::Signed => same(),
-        "overflowing_abs" if kind == Receiver::Signed => Some(format!("({inner}, bool)")),
-        "wrapping_abs" | "overflowing_abs" => None,
-        "transpose" if sequence => transposed(inner),
-        "carrying_add" | "borrowing_sub" | "widening_mul" | "carrying_mul"
-            if kind == Receiver::Signed =>
-        {
-            None
-        }
-        "widening_mul" | "carrying_mul" if !sequence => Some(format!("({inner}, {inner})")),
-        "overflowing_add" | "overflowing_sub" | "overflowing_mul" | "overflowing_neg"
-        | "carrying_add" | "borrowing_sub" | "overflowing_shl" | "overflowing_shr"
-            if !sequence =>
-        {
-            Some(format!("({inner}, bool)"))
-        }
-        "chunks" | "windows" if sequence => Some(format!("[[{}; _]; _]", element(inner)?)),
-        "flatten" if sequence => element(inner)
-            .filter(|item| item.starts_with('['))
-            .or(Some("[?; _]"))
-            .map(str::to_owned),
-        "enumerate" | "zip" if sequence => Some(format!("[{UNKNOWN}; _]")),
-        "first" | "last" if sequence => element(inner).map(str::to_owned),
-        "min" | "max" if sequence => element(inner).filter(scalar).map(str::to_owned),
-        "sum" | "product" if sequence && inner != BYTES => {
-            element(inner).filter(scalar).map(str::to_owned)
-        }
-        "clamp" | "pow" | "abs" | "signum" | "reverse_bits" | "swap_bytes"
-        | "next_power_of_two" | "wrapping_add" | "wrapping_sub" | "wrapping_mul"
-        | "wrapping_neg" | "saturating_add" | "saturating_sub" | "saturating_mul" | "div_ceil"
-        | "next_multiple_of" | "midpoint" | "isqrt" | "div_euclid" | "rem_euclid"
-        | "wrapping_shl" | "wrapping_shr" | "unbounded_shl" | "unbounded_shr"
-            if !sequence =>
-        {
-            same()
-        }
-        _ => None,
-    }
+    crate::const_receiver_returns::returns(&tokens[callee].text, &inner)
 }
 
 fn expression(
@@ -509,5 +434,55 @@ fn written(doc: &Analysis, base: usize, offset: usize, depth: usize) -> Option<S
     match fallback {
         Some(kind) => Some(plain(kind)),
         None => doc.scalar_type(hit.file, symbol).map(str::to_owned),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::imports::{Buffer, Buffers};
+
+    #[test]
+    fn constant_in_checks_symbol_file_not_root() {
+        let main_uri = "file:///bug5/main.rc";
+        let lib_uri = "file:///bug5/lib.rc";
+        let main_src = concat!(
+            "edition \"2027\"\n",
+            "import \"lib.rc\"\n",
+            "const PADDING_TO_SHIFT_MAIN_CONST_FN_PAST_LIB_G: u32 = 0\n",
+            "const fn f(n: u32) -> u32 { let mut s: u32 = n; s += 1; s }\n",
+            "fn main() {}\n",
+        );
+        let lib_src = concat!(
+            "edition \"2027\"\n",
+            "const fn g(k: u32) -> u32 { let mut c: u32 = k; c += 1; c }\n",
+            "fn runtime_helper_proc(rt_param: &mut u32) { rt_param += 1 }\n",
+        );
+        let mut buffers = Buffers::new();
+        buffers.insert(
+            main_uri.into(),
+            Buffer {
+                text: main_src.into(),
+                version: 1,
+            },
+        );
+        buffers.insert(
+            lib_uri.into(),
+            Buffer {
+                text: lib_src.into(),
+                version: 1,
+            },
+        );
+        let doc = Analysis::new(main_uri, &buffers);
+        assert_eq!(doc.graph.files.len(), 2);
+        let rt_param = doc.indexes[1]
+            .iter()
+            .find(|s| s.name == "rt_param")
+            .unwrap();
+        let lib_c = doc.indexes[1].iter().find(|s| s.name == "c").unwrap();
+        assert!(constant_in(&doc, 0, rt_param, rt_param.selection.start));
+        assert!(!constant_in(&doc, 1, rt_param, rt_param.selection.start));
+        assert!(!constant_in(&doc, 0, lib_c, lib_c.selection.start));
+        assert!(constant_in(&doc, 1, lib_c, lib_c.selection.start));
     }
 }

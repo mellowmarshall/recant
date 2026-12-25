@@ -178,21 +178,16 @@ pub(crate) fn index(source: &Source) -> Vec<Symbol> {
         tokens: &source.tokens,
         symbols: Vec::new(),
     };
-    let tree = if recant_syntax::edition::is_modern(&source.tokens) {
-        Some(recant_syntax::parse::modern_index(
-            &source.text,
-            &source.tokens,
-        ))
-    } else {
-        recant_syntax::parse::concrete(&source.text)
-            .ok()
-            .map(|(_, tree)| tree)
-            .or_else(|| run_recovering(&tokens, Rule::Program, &RECOVERY).tree)
+    let recovered;
+    let tree = match source.exact_tree.as_ref() {
+        Some(tree) => Some(tree),
+        None if !recant_syntax::edition::is_modern(&source.tokens) => {
+            recovered = run_recovering(&tokens, Rule::Program, &RECOVERY).tree;
+            recovered.as_ref()
+        }
+        None => None,
     };
-    if let Some(header) = tree
-        .as_ref()
-        .and_then(|tree| child(tree, Rule::ModuleHeader))
-    {
+    if let Some(header) = tree.and_then(|tree| child(tree, Rule::ModuleHeader)) {
         index.header(header);
     } else if let Ok(header) = run(&tokens, Rule::ModuleHeader, 0) {
         index.header(&header);
@@ -206,7 +201,7 @@ pub(crate) fn index(source: &Source) -> Vec<Symbol> {
                 index.procedure(node);
             }
         }
-        crate::tuple_symbols::index(&tree, &source.tokens, &mut index.symbols);
+        crate::tuple_symbols::index(tree, &source.tokens, &mut index.symbols);
     }
     crate::symbol_recovery::procedures(&mut index, source);
     index.symbols

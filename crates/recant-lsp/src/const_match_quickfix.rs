@@ -23,7 +23,7 @@ pub(crate) fn missing(doc: &Analysis, report: &Report) -> Vec<(String, Span, Str
     let Some(tree) = syntax_nodes::tree(source) else {
         return Vec::new();
     };
-    let Some((node, result)) = locate(&surface, &tree, report.span, None) else {
+    let Some((node, result)) = locate(&surface, tree, report.span, None) else {
         return Vec::new();
     };
     let (title, patterns) = if report.message == SCALAR {

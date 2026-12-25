@@ -41,7 +41,12 @@ pub(crate) fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Resu
 fn dispatch(session: &mut Session, message: &Json, notices: &mut Vec<Json>) -> Option<Json> {
     let id = message.get("id");
     let method = message.get("method").and_then(Json::str);
-    let valid_id = id.is_none_or(|id| matches!(id, Json::Number(_) | Json::String(_) | Json::Null));
+    let valid_id = id.is_none_or(|id| {
+        matches!(
+            id,
+            Json::Int(_) | Json::Number(_) | Json::String(_) | Json::Null
+        )
+    });
     if message.get("jsonrpc").and_then(Json::str) != Some("2.0") || !valid_id {
         return Some(error(Json::Null, Fault(-32600, "Invalid Request")));
     }

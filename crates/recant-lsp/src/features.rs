@@ -6,7 +6,7 @@ use recant_ast::span::Span;
 use recant_syntax::grammar::KW_EDITION;
 use recant_syntax::laws::laws_of;
 use recant_syntax::lexer::Kind;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 pub(crate) const SHOW_HINT: &str = "recant.showDiagnosticHint";
 
@@ -66,7 +66,7 @@ pub(crate) fn hover(doc: &Analysis, offset: usize) -> Json {
             notes.push(format!("Value: `{value}`"));
         }
         if hit.symbol.class == Class::ConstFunction
-            && let Some(value) = doc.call_values.get(&token.span)
+            && let Some(value) = doc.call_value(token.span)
         {
             notes.push(format!("Value: `{value}`"));
         }
@@ -216,8 +216,27 @@ fn signature<'a>(doc: &'a Analysis, file: usize, symbol: &Symbol) -> &'a str {
 }
 
 pub(crate) fn outline(doc: &Analysis) -> Json {
+    let symbols = &doc.indexes[0];
+    let mut by_scope: HashMap<Span, Vec<usize>> = HashMap::new();
+    let mut by_owner: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (idx, child) in symbols.iter().enumerate() {
+        if let Some(scope) = child.scope
+            && matches!(
+                child.class,
+                Class::Const | Class::Procedure | Class::ConstFunction
+            )
+        {
+            by_scope.entry(scope).or_default().push(idx);
+        }
+        if let Some(owner) = child.owner.as_deref()
+            && ((child.record_field() && !child.name.starts_with('$'))
+                || child.class == Class::Variant)
+        {
+            by_owner.entry(owner).or_default().push(idx);
+        }
+    }
     Json::Array(
-        doc.indexes[0]
+        symbols
             .iter()
             .filter(|symbol| symbol.top_level())
             .map(|symbol| {
@@ -227,33 +246,38 @@ pub(crate) fn outline(doc: &Analysis) -> Json {
                     ("range", range(doc, 0, symbol.span)),
                     ("selectionRange", range(doc, 0, symbol.selection)),
                 ];
-                let member = |child: &&Symbol| {
-                    child.owner.as_deref() == Some(symbol.name.as_str())
-                        && child.span.start >= symbol.span.start
-                        && child.span.end <= symbol.span.end
-                        && match symbol.class {
-                            Class::Struct => child.record_field() && !child.name.starts_with('$'),
-                            Class::Enum => child.class == Class::Variant,
-                            _ => false,
+                let mut members = Vec::new();
+                if let Some(scoped) = by_scope.get(&symbol.span) {
+                    for &idx in scoped {
+                        let child = &symbols[idx];
+                        if child.class == Class::Const || symbol.class == Class::Impl {
+                            members.push((child.selection.start, idx, child));
                         }
-                };
-                let mut members = doc.indexes[0]
-                    .iter()
-                    .filter(|child| {
-                        ((child.class == Class::Const
-                            || (symbol.class == Class::Impl
-                                && matches!(
-                                    child.class,
-                                    Class::Procedure | Class::ConstFunction | Class::Const
-                                )))
-                            && child.scope == Some(symbol.span))
-                            || member(child)
-                    })
-                    .collect::<Vec<_>>();
-                members.sort_by_key(|child| child.selection.start);
+                    }
+                }
+                if matches!(symbol.class, Class::Struct | Class::Enum)
+                    && let Some(owned) = by_owner.get(symbol.name.as_str())
+                {
+                    for &idx in owned {
+                        let child = &symbols[idx];
+                        let ok = child.span.start >= symbol.span.start
+                            && child.span.end <= symbol.span.end
+                            && match symbol.class {
+                                Class::Struct => {
+                                    child.record_field() && !child.name.starts_with('$')
+                                }
+                                Class::Enum => child.class == Class::Variant,
+                                _ => false,
+                            };
+                        if ok {
+                            members.push((child.selection.start, idx, child));
+                        }
+                    }
+                }
+                members.sort_by_key(|(start, idx, _)| (*start, *idx));
                 let children = members
                     .into_iter()
-                    .map(|child| {
+                    .map(|(_, _, child)| {
                         object([
                             ("name", string(&child.name)),
                             ("kind", number(child.class.outline())),

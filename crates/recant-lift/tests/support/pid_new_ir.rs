@@ -9,6 +9,7 @@
 #![allow(dead_code)]
 
 use crate::key_gen_ir;
+use std::ffi::OsString;
 use std::path::Path;
 use std::process::Command;
 
@@ -30,7 +31,8 @@ pub fn standalone(manifest_dir: &str, tmp_dir: &str, debuginfo: u8) -> &'static 
     static IR2: recant_meter::Once<String> = recant_meter::Once::new();
     let slot = match debuginfo {
         0 => &IR0,
-        _ => &IR2,
+        2 => &IR2,
+        _ => panic!("unsupported debuginfo={debuginfo}"),
     };
     slot.get_or_init(|| {
         let tag = format!("workloads-pid-standalone-d{debuginfo}");
@@ -54,6 +56,9 @@ pub fn standalone(manifest_dir: &str, tmp_dir: &str, debuginfo: u8) -> &'static 
                 )
                 .expect("write lib.rs");
                 let out = dir.join("pid.ll");
+                let mut remap = OsString::from("--remap-path-prefix=");
+                remap.push(&dir);
+                remap.push("=/recant-tmp");
                 let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
                 let ws = Path::new(manifest_dir).join("../..");
                 let status = Command::new(rustc)
@@ -64,6 +69,7 @@ pub fn standalone(manifest_dir: &str, tmp_dir: &str, debuginfo: u8) -> &'static 
                     .args(recant_lift::llvm::RUSTC_FLAGS)
                     .args(["-C", &format!("debuginfo={debuginfo}"), "-o"])
                     .arg(&out)
+                    .arg(&remap)
                     .arg(&src)
                     .status()
                     .expect("rustc runs");

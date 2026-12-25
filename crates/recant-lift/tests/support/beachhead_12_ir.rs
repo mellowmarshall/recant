@@ -13,6 +13,7 @@
 //! `recant-smt/tests/certs/beachhead_12.rs`.
 #![allow(dead_code)]
 
+use std::ffi::OsString;
 use std::path::Path;
 use std::process::Command;
 
@@ -32,16 +33,18 @@ pub struct NearMiss {
 /// Compile `chacha20`, `poly1305`, `wavelet`, and `sha256` from
 /// `crates/recant-workloads/src/` as a single `#![no_std]` crate `workloads`
 /// for `recant_lift::llvm::RUSTC_TARGET` with `recant_lift::llvm::RUSTC_FLAGS`.
-pub fn compile_workloads(manifest_dir: &str, tmp_dir: &str, debuginfo: u8) -> String {
+fn build_workloads(manifest_dir: &str, tmp_dir: &str, debuginfo: u8) -> String {
     let tag = format!("workloads-beachhead12-d{debuginfo}");
     crate::ir::cached_build(
         &tag,
-        &[recant_lift::llvm::RUSTC_TARGET.as_bytes(), &[debuginfo]],
+        &[
+            recant_lift::llvm::RUSTC_TARGET.as_bytes(),
+            &[debuginfo],
+            b"chacha20,poly1305,wavelet,sha256",
+        ],
         || {
-            static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-            let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let dir = Path::new(tmp_dir).join(format!(
-                "workloads-beachhead12-{}-{debuginfo}-{n}",
+                "workloads-beachhead12-{}-{debuginfo}",
                 std::process::id()
             ));
             std::fs::create_dir_all(&dir).expect("temporary directory");
@@ -67,6 +70,9 @@ pub fn compile_workloads(manifest_dir: &str, tmp_dir: &str, debuginfo: u8) -> St
             std::fs::write(&src, root).expect("write lib.rs");
 
             let out = dir.join("workloads.ll");
+            let mut remap = OsString::from("--remap-path-prefix=");
+            remap.push(&dir);
+            remap.push("=/recant-tmp");
             let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
             let ws = Path::new(manifest_dir).join("../..");
             let status = Command::new(rustc)
@@ -77,6 +83,7 @@ pub fn compile_workloads(manifest_dir: &str, tmp_dir: &str, debuginfo: u8) -> St
                 .args(recant_lift::llvm::RUSTC_FLAGS)
                 .args(["-C", &format!("debuginfo={debuginfo}"), "-o"])
                 .arg(&out)
+                .arg(&remap)
                 .arg(&src)
                 .status()
                 .expect("rustc runs");
@@ -89,6 +96,21 @@ pub fn compile_workloads(manifest_dir: &str, tmp_dir: &str, debuginfo: u8) -> St
             text
         },
     )
+}
+
+pub fn ir(manifest_dir: &str, tmp_dir: &str, debuginfo: u8) -> &'static str {
+    static IR0: recant_meter::Once<String> = recant_meter::Once::new();
+    static IR2: recant_meter::Once<String> = recant_meter::Once::new();
+    let slot = match debuginfo {
+        0 => &IR0,
+        2 => &IR2,
+        _ => panic!("unsupported debuginfo={debuginfo}"),
+    };
+    slot.get_or_init(|| build_workloads(manifest_dir, tmp_dir, debuginfo))
+}
+
+pub fn compile_workloads(manifest_dir: &str, tmp_dir: &str, debuginfo: u8) -> String {
+    ir(manifest_dir, tmp_dir, debuginfo).to_string()
 }
 
 /// Find the mangled symbol of `workloads::<module>::<func>` in `ir`.

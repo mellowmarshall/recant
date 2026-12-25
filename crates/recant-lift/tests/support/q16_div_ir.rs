@@ -9,6 +9,7 @@
 //! `recant-smt/tests/certs/q16_div.rs`.
 
 use crate::key_gen_ir;
+use std::ffi::OsString;
 use std::path::Path;
 use std::process::Command;
 
@@ -33,6 +34,9 @@ fn standalone(manifest_dir: &str, tmp_dir: &str, dbg: u8) -> String {
             )
             .expect("lib.rs");
             let out = dir.join("q16.ll");
+            let mut remap = OsString::from("--remap-path-prefix=");
+            remap.push(&dir);
+            remap.push("=/recant-tmp");
             let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
             let status = Command::new(rustc)
                 .current_dir(Path::new(manifest_dir).join("../.."))
@@ -45,6 +49,7 @@ fn standalone(manifest_dir: &str, tmp_dir: &str, dbg: u8) -> String {
                 .args(recant_lift::llvm::RUSTC_FLAGS)
                 .args(["-C", &format!("debuginfo={dbg}"), "-o"])
                 .arg(&out)
+                .arg(&remap)
                 .arg(&lib)
                 .status()
                 .expect("rustc runs");

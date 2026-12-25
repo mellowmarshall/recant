@@ -12,6 +12,7 @@
 #![allow(dead_code)]
 
 use std::collections::hash_map::DefaultHasher;
+use std::ffi::OsString;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -69,18 +70,17 @@ fn hash_rs_tree(dir: &Path, base: &Path, h1: &mut DefaultHasher, h2: &mut u64) {
 
 /// Hash any file referenced by `#[path = "..."]` in `src_text`.
 fn hash_path_attrs(src_dir: &Path, src_text: &str, h1: &mut DefaultHasher, h2: &mut u64) {
-    let mut rest = src_text;
-    while let Some(at) = rest.find("#[path") {
-        rest = &rest[at + 6..];
-        let Some(q1) = rest.find('"') else {
-            break;
+    for line in src_text.lines() {
+        let t = line.trim_start();
+        if !t.starts_with("#[path") {
+            continue;
+        }
+        let Some((_, after)) = t.split_once('"') else {
+            continue;
         };
-        rest = &rest[q1 + 1..];
-        let Some(q2) = rest.find('"') else {
-            break;
+        let Some((raw, _)) = after.split_once('"') else {
+            continue;
         };
-        let raw = &rest[..q2];
-        rest = &rest[q2 + 1..];
         let p = Path::new(raw);
         let full = if p.is_absolute() {
             p.to_path_buf()
@@ -93,6 +93,35 @@ fn hash_path_attrs(src_dir: &Path, src_text: &str, h1: &mut DefaultHasher, h2: &
             mix(h1, h2, &bytes);
         }
     }
+}
+
+fn workspace_tree_hash(root: &Path) -> (u64, u64) {
+    static HASH: recant_meter::Once<(u64, u64)> = recant_meter::Once::new();
+    *HASH.get_or_init(|| {
+        let mut h1 = DefaultHasher::new();
+        let mut h2 = 0xcbf2_9ce4_8422_2325u64;
+        for file in [
+            "Cargo.toml",
+            "Cargo.lock",
+            "crates/recant-workloads/Cargo.toml",
+            "crates/recant-workloads/build.rs",
+        ] {
+            let p = root.join(file);
+            mix(&mut h1, &mut h2, file.as_bytes());
+            if let Ok(bytes) = std::fs::read(&p) {
+                mix(&mut h1, &mut h2, &bytes);
+            }
+        }
+        for rel in [
+            "crates/recant-lift-kernels/src",
+            "crates/recant-lift-suite/src",
+            "crates/recant-workloads/src",
+        ] {
+            let dir = root.join(rel);
+            hash_rs_tree(&dir, &dir, &mut h1, &mut h2);
+        }
+        (h1.finish(), h2)
+    })
 }
 
 /// Maximum `.ll` entries retained in `recant-ir-cache` so the shared test
@@ -174,7 +203,7 @@ fn trim_ir_cache(dir: &Path) {
 fn cache_path(
     root: &Path,
     rustc: &str,
-    rustc_arg: &str,
+    source_key: Option<&str>,
     src_canon: &Path,
     name: &str,
     debuginfo: u8,
@@ -193,34 +222,36 @@ fn cache_path(
     for flag in recant_lift::llvm::RUSTC_FLAGS {
         mix(&mut h1, &mut h2, flag.as_bytes());
     }
-    // Hash the exact source argv passed to rustc so cached IR is bit-identical
-    // to a fresh compile (including panic Location strings and DIFile names).
-    mix(&mut h1, &mut h2, rustc_arg.as_bytes());
+    match source_key {
+        Some(arg) => mix(&mut h1, &mut h2, arg.as_bytes()),
+        None => {
+            mix(&mut h1, &mut h2, b"<tmp>");
+            if let Some(fname) = src_canon.file_name() {
+                mix(&mut h1, &mut h2, fname.to_string_lossy().as_bytes());
+            }
+        }
+    }
     if let Ok(bytes) = std::fs::read(src_canon) {
         mix(&mut h1, &mut h2, &bytes);
         if let (Some(parent), Ok(text)) = (src_canon.parent(), std::str::from_utf8(&bytes)) {
             hash_path_attrs(parent, text, &mut h1, &mut h2);
         }
     }
-    for file in ["Cargo.toml", "Cargo.lock"] {
-        if let Ok(bytes) = std::fs::read(root.join(file)) {
-            mix(&mut h1, &mut h2, file.as_bytes());
-            mix(&mut h1, &mut h2, &bytes);
-        }
-    }
-    // Fixture crates include files from workloads/suite/kernels via `#[path]`.
-    for rel in [
-        "crates/recant-lift-kernels/src",
-        "crates/recant-lift-suite/src",
-        "crates/recant-workloads/src",
-    ] {
-        let dir = root.join(rel);
-        hash_rs_tree(&dir, &dir, &mut h1, &mut h2);
-    }
+    let (w1, w2) = workspace_tree_hash(root);
+    mix(&mut h1, &mut h2, &w1.to_le_bytes());
+    mix(&mut h1, &mut h2, &w2.to_le_bytes());
     let key = format!("{:016x}{:016x}", h1.finish(), h2);
     let tmp = Path::new(env!("CARGO_TARGET_TMPDIR"));
     let base = tmp.parent().unwrap_or(tmp).join("recant-ir-cache");
     base.join(format!("{name}-{target}-d{debuginfo}-{key}.ll"))
+}
+
+pub fn cache_path_for(source: &str, name: &str, debuginfo: u8, target: &str) -> PathBuf {
+    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let (rustc_arg, src_canon, in_tmp) = rustc_source_arg(&root, source);
+    let key = (!in_tmp).then_some(rustc_arg.as_str());
+    cache_path(&root, &rustc, key, &src_canon, name, debuginfo, target)
 }
 
 /// Read `path` from `recant-ir-cache`, or serialize concurrent processes and
@@ -278,7 +309,7 @@ pub fn cached_build(tag: &str, key_parts: &[&[u8]], build: impl FnOnce() -> Stri
     let root_canon = std::fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
     let mut h1 = DefaultHasher::new();
     let mut h2 = 0xcbf2_9ce4_8422_2325u64;
-    mix(&mut h1, &mut h2, b"cached_build_v2");
+    mix(&mut h1, &mut h2, b"cached_build_v3");
     mix(&mut h1, &mut h2, rustc_version(&rustc).as_bytes());
     mix(&mut h1, &mut h2, root_canon.to_string_lossy().as_bytes());
     mix(
@@ -300,28 +331,9 @@ pub fn cached_build(tag: &str, key_parts: &[&[u8]], build: impl FnOnce() -> Stri
     for part in key_parts {
         mix(&mut h1, &mut h2, part);
     }
-    for file in [
-        "Cargo.toml",
-        "Cargo.lock",
-        "crates/recant-workloads/Cargo.toml",
-        "crates/recant-workloads/build.rs",
-    ] {
-        let p = root.join(file);
-        mix(&mut h1, &mut h2, file.as_bytes());
-        if let Ok(bytes) = std::fs::read(&p) {
-            mix(&mut h1, &mut h2, &bytes);
-        }
-    }
-    for rel in [
-        "crates/recant-lift-kernels/src",
-        "crates/recant-lift-suite/src",
-        "crates/recant-workloads/src",
-        "crates/recant-lift/tests/support",
-        "crates/recant-smt/tests/certs",
-    ] {
-        let dir = root.join(rel);
-        hash_rs_tree(&dir, &dir, &mut h1, &mut h2);
-    }
+    let (w1, w2) = workspace_tree_hash(&root);
+    mix(&mut h1, &mut h2, &w1.to_le_bytes());
+    mix(&mut h1, &mut h2, &w2.to_le_bytes());
     let key = format!("{:016x}{:016x}", h1.finish(), h2);
     let tmp = Path::new(env!("CARGO_TARGET_TMPDIR"));
     let path = tmp
@@ -371,11 +383,8 @@ pub fn compile_crate_for(source: &str, name: &str, debuginfo: u8, target: &str) 
     // not depend on where the test binary runs (cargo: the package root)
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let (rustc_arg, src_canon, in_tmp) = rustc_source_arg(&root, source);
-    let cached = (!in_tmp).then(|| {
-        cache_path(
-            &root, &rustc, &rustc_arg, &src_canon, name, debuginfo, target,
-        )
-    });
+    let key = (!in_tmp).then_some(rustc_arg.as_str());
+    let path = cache_path(&root, &rustc, key, &src_canon, name, debuginfo, target);
     let build = || {
         let tag = format!(
             "lift-ir-{name}-{target}-{}-{debuginfo}-{n}",
@@ -384,17 +393,23 @@ pub fn compile_crate_for(source: &str, name: &str, debuginfo: u8, target: &str) 
         let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(tag);
         std::fs::create_dir_all(&dir).expect("temporary directory");
         let out = dir.join(format!("{name}.ll"));
-        let status = Command::new(&rustc)
-            .current_dir(&root)
+        let mut cmd = Command::new(&rustc);
+        cmd.current_dir(&root)
             .arg("--crate-type=lib")
             .args(["--crate-name", name, "--emit=llvm-ir"])
             .args(["--target", target])
             .args(recant_lift::llvm::RUSTC_FLAGS)
             .args(["-C", &format!("debuginfo={debuginfo}"), "-o"])
-            .arg(&out)
-            .arg(&rustc_arg)
-            .status()
-            .expect("rustc runs");
+            .arg(&out);
+        if in_tmp && let Some(src_dir) = src_canon.parent() {
+            let mut remap = OsString::from("--remap-path-prefix=");
+            remap.push(src_dir);
+            remap.push("=/recant-tmp");
+            cmd.arg(remap).arg(&src_canon);
+        } else {
+            cmd.arg(&rustc_arg);
+        }
+        let status = cmd.status().expect("rustc runs");
         assert!(
             status.success(),
             "rustc --emit=llvm-ir failed on {rustc_arg}"
@@ -403,10 +418,7 @@ pub fn compile_crate_for(source: &str, name: &str, debuginfo: u8, target: &str) 
         std::fs::remove_dir_all(&dir).ok();
         text
     };
-    match &cached {
-        Some(path) => singleflight_cache(path, build),
-        None => build(),
-    }
+    singleflight_cache(&path, build)
 }
 
 /// The fixture's IR for the host without debug info, compiled once per

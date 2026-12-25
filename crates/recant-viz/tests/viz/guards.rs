@@ -6,11 +6,12 @@ use recant_engine::cases;
 use recant_engine::ledger::Mode;
 use recant_engine::prices::{Prices, Tables};
 use recant_engine::tank_trace;
+use recant_viz::charge_run::{Charge, counts};
 use recant_viz::energy_view::{self, comparison};
 use recant_viz::markup::{Doc, escape, px};
 use recant_viz::page::html;
 use recant_viz::report::{Options, Report};
-use recant_viz::scale::{Linear, Log10, nice_step};
+use recant_viz::scale::{Linear, Log10, decade, nice_step};
 use recant_viz::tank_view::{self, TankPanel};
 
 use crate::xml::parse;
@@ -76,6 +77,33 @@ fn the_scales_and_coordinates_never_give_nan_or_infinity() {
     };
     assert!(one.at(500.0).is_finite());
     assert!(one.ticks().iter().all(|(x, _)| x.is_finite()));
+
+    let tiny = nice_step(1e-320, 10_000);
+    assert!(tiny.is_finite() && tiny > 0.0);
+    let tiny_lin = Linear::zero_to(1e-320, 0.0, 100.0);
+    assert!(tiny_lin.d1.is_finite() && tiny_lin.d1 > 0.0);
+    assert!(tiny_lin.ticks(10_000).iter().all(|(x, _)| x.is_finite()));
+    let offset = Linear {
+        d0: 1e20,
+        d1: 1e20 + 1e5,
+        r0: 0.0,
+        r1: 100.0,
+    };
+    assert!(offset.ticks(5).is_empty());
+    let extreme_log = Log10 {
+        e0: i32::MIN,
+        e1: i32::MAX,
+        r0: 0.0,
+        r1: 100.0,
+    };
+    assert!(extreme_log.at(1.0).is_finite());
+    assert_eq!(decade(i32::MIN), format!("1e{}", i32::MIN));
+    assert_eq!(decade(i32::MAX), format!("1e{}", i32::MAX));
+
+    let steps = [vec![Charge::Live], vec![Charge::Peak, Charge::NullZero]];
+    assert_eq!(counts(&steps, 0, 2, 0), [0, 0, 0, 0]);
+    assert_eq!(counts(&steps, 3, 0, 2), [0, 0, 0, 0]);
+    assert_eq!(counts(&steps, 1, 0, 2), [0, 0, 0, 1]);
 }
 
 #[test]

@@ -39,17 +39,57 @@ impl Write for Escaper<'_> {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Px(pub f64);
+
+impl Display for Px {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let x = self.0;
+        if !x.is_finite() || x == 0.0 || (x > -0.005 && x < 0.0) {
+            f.write_str("0.00")
+        } else {
+            write!(f, "{x:.2}")
+        }
+    }
+}
+
 /// A coordinate in user units: two decimals, never `-0.00`; `0.00` for
 /// a value that is not finite (the views refuse such data first).
 pub fn px(x: f64) -> String {
-    if !x.is_finite() {
-        return "0.00".to_string();
+    Px(x).to_string()
+}
+
+pub(crate) fn push_json_escaped(out: &mut String, s: &str) {
+    let mut start = 0;
+    for (i, byte) in s.bytes().enumerate() {
+        let esc = match byte {
+            b'"' => "\\\"",
+            b'\\' => "\\\\",
+            b'\n' => "\\n",
+            b'\r' => "\\r",
+            b'\t' => "\\t",
+            b'<' => "\\u003c",
+            b'>' => "\\u003e",
+            b'&' => "\\u0026",
+            0..=0x1f => {
+                out.push_str(&s[start..i]);
+                let _ = write!(out, "\\u{byte:04x}");
+                start = i + 1;
+                continue;
+            }
+            _ => continue,
+        };
+        out.push_str(&s[start..i]);
+        out.push_str(esc);
+        start = i + 1;
     }
-    let s = format!("{x:.2}");
-    match s.as_str() {
-        "-0.00" => "0.00".to_string(),
-        _ => s,
-    }
+    out.push_str(&s[start..]);
+}
+
+pub(crate) fn push_json_str(out: &mut String, s: &str) {
+    out.push('"');
+    push_json_escaped(out, s);
+    out.push('"');
 }
 
 /// The exact text of a source value: Rust's shortest round-trip form, so
@@ -139,5 +179,29 @@ impl Doc {
             self.close();
         }
         self.out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Px, push_json_str, px};
+
+    #[test]
+    fn px_display_matches_boundaries() {
+        assert_eq!(Px(0.0).to_string(), "0.00");
+        assert_eq!(Px(-0.0).to_string(), "0.00");
+        assert_eq!(Px(-0.004999999999999999).to_string(), "0.00");
+        assert_eq!(Px(-0.005).to_string(), "-0.01");
+        assert_eq!(Px(f64::NAN).to_string(), "0.00");
+        assert_eq!(Px(f64::INFINITY).to_string(), "0.00");
+        assert_eq!(px(12.345), "12.35");
+    }
+
+    #[test]
+    fn push_json_str_escapes_html_and_controls() {
+        let mut out = String::new();
+        push_json_str(&mut out, "a\"b\\c\n\r\t</script>&\x01η");
+        let want = "\"a\\\"b\\\\c\\n\\r\\t\\u003c/script\\u003e\\u0026\\u0001η\"";
+        assert_eq!(out, want);
     }
 }

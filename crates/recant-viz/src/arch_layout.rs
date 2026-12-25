@@ -207,20 +207,35 @@ pub fn layout(
     let max_level = level.iter().copied().max().unwrap_or(0);
 
     // 3. Transitive reduction on forward DAG.
-    let mut reach: Vec<Vec<bool>> = vec![vec![false; n]; n];
+    let words = n.div_ceil(64);
+    let mut reach = vec![0u64; n * words];
     for &u in topo.iter().rev() {
+        let u_base = u * words;
         for &v in &fwd_out[u] {
-            reach[u][v] = true;
-            for w in 0..n {
-                if reach[v][w] {
-                    reach[u][w] = true;
+            reach[u_base + v / 64] |= 1u64 << (v % 64);
+            let v_base = v * words;
+            if u < v {
+                let (left, right) = reach.split_at_mut(v_base);
+                let dst = &mut left[u_base..u_base + words];
+                for (d, &s) in dst.iter_mut().zip(&right[..words]) {
+                    *d |= s;
+                }
+            } else {
+                let (left, right) = reach.split_at_mut(u_base);
+                let src = &left[v_base..v_base + words];
+                for (d, &s) in right[..words].iter_mut().zip(src) {
+                    *d |= s;
                 }
             }
         }
     }
     let mut reduced_set: BTreeSet<(usize, usize)> = BTreeSet::new();
     for &(u, v) in &forward_edges {
-        let redundant = fwd_out[u].iter().any(|&w| w != v && reach[w][v]);
+        let word = v / 64;
+        let bit = 1u64 << (v % 64);
+        let redundant = fwd_out[u]
+            .iter()
+            .any(|&w| w != v && (reach[w * words + word] & bit) != 0);
         if !redundant {
             reduced_set.insert((u, v));
         }
@@ -249,13 +264,14 @@ pub fn layout(
     };
     update_pos(&by_level, &mut pos);
 
+    let mut scores = vec![(false, 0.0); n];
     for _ in 0..4 {
         for lvl in 1..=max_level {
-            barycenter_sort(&mut by_level[lvl], &fwd_in, &pos, &nodes);
+            barycenter_sort(&mut by_level[lvl], &fwd_in, &pos, &nodes, &mut scores);
             update_pos(&by_level[lvl..=lvl], &mut pos);
         }
         for lvl in (0..max_level).rev() {
-            barycenter_sort(&mut by_level[lvl], &fwd_out, &pos, &nodes);
+            barycenter_sort(&mut by_level[lvl], &fwd_out, &pos, &nodes, &mut scores);
             update_pos(&by_level[lvl..=lvl], &mut pos);
         }
     }
@@ -347,19 +363,20 @@ fn barycenter_sort(
     neighbors: &[Vec<usize>],
     pos: &[usize],
     nodes: &[DagNodeInput],
+    scores: &mut [(bool, f64)],
 ) {
-    let score = |u: usize| -> (bool, f64) {
+    for &u in row.iter() {
         let nb = &neighbors[u];
-        if nb.is_empty() {
+        scores[u] = if nb.is_empty() {
             (true, pos[u] as f64)
         } else {
             let sum: usize = nb.iter().map(|&v| pos[v]).sum();
             (false, sum as f64 / nb.len() as f64)
-        }
-    };
+        };
+    }
     row.sort_by(|&a, &b| {
-        let sa = score(a);
-        let sb = score(b);
+        let sa = scores[a];
+        let sb = scores[b];
         sa.1.total_cmp(&sb.1)
             .then(sa.0.cmp(&sb.0))
             .then(nodes[a].id.cmp(&nodes[b].id))

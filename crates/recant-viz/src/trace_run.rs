@@ -16,10 +16,10 @@ use recant_backend::compile_mem;
 use recant_backend::exec::Outcome;
 use recant_backend::regs::Home;
 use recant_emu::disasm::word_text;
-use recant_emu::machine::{Dir, Machine};
-use recant_emu::trace::step_pc;
+use recant_emu::machine::Dir;
 
-use crate::charge_run::{Charge, LIMIT};
+use crate::charge_run::Charge;
+use crate::trace_capture::{RawFrame, capture_dir};
 
 /// Default maximum recorded frames per direction (forward and backward).
 pub const DEFAULT_MAX_STEPS: usize = 2_000;
@@ -71,7 +71,7 @@ pub enum TraceOutcome {
     Assert,
     /// Hardware or semantic trap (for example `THorizon`, `TNull`, `TPark`).
     Trap(String),
-    /// Hit emulator step limit [`LIMIT`].
+    /// Hit emulator step limit [`crate::charge_run::LIMIT`].
     Limit,
     /// Finished with nonzero scratch/park/BR state.
     Unclean,
@@ -254,13 +254,14 @@ fn trace_with_path(
     let m_fwd = compiled
         .try_load(&start_store, Dir::Forward)
         .map_err(|e| at(e.to_string()))?;
-    let fwd = capture_dir(&compiled, m_fwd, TraceDir::Forward, cap, disasm.len())?;
+    let fwd = capture_dir(&compiled, m_fwd, cap, disasm.len())?;
+    let (fwd_outcome, fwd_store) = split_outcome(fwd.outcome);
 
-    let (end_store, bwd_opt) = match &fwd.outcome {
+    let (end_store, bwd_opt) = match &fwd_outcome {
         TraceOutcome::Done => {
-            let end = fwd.store.clone().unwrap_or_default();
+            let end = fwd_store.unwrap_or_default();
             let m_bwd = compiled.load(&end, Dir::Backward);
-            let bwd = capture_dir(&compiled, m_bwd, TraceDir::Backward, cap, disasm.len())?;
+            let bwd = capture_dir(&compiled, m_bwd, cap, disasm.len())?;
             (Some(end), Some(bwd))
         }
         _ => (None, None),
@@ -291,13 +292,13 @@ fn trace_with_path(
             note = "Start (forward)".to_string();
         }
         if idx + 1 == fwd_len {
-            let end_note = match &fwd.outcome {
+            let end_note = match &fwd_outcome {
                 TraceOutcome::Done => "HALT (forward end / turnaround)".to_string(),
                 other => format!("Forward stop: {}", other.label()),
             };
             note = join_note(note, &end_note, idx == 0);
         }
-        frames.push(project_frame(rf, &active_regs, note));
+        frames.push(project_frame(rf, TraceDir::Forward, &active_regs, note));
     }
 
     let turnaround_frame = frames.len().saturating_sub(1);
@@ -309,9 +310,9 @@ fn trace_with_path(
     if let Some(bwd) = bwd_opt {
         backward_total = bwd.total;
         truncated_backward = bwd.truncated;
-        back_store = bwd.store;
+        let (bwd_out, bwd_store) = split_outcome(bwd.outcome);
+        back_store = bwd_store;
         let bwd_len = bwd.frames.len();
-        let bwd_out = bwd.outcome;
         for (idx, mut rf) in bwd.frames.into_iter().enumerate() {
             let mut note = std::mem::take(&mut rf.note);
             if idx == 0 && note.is_empty() {
@@ -330,7 +331,7 @@ fn trace_with_path(
                 };
                 note = join_note(note, &end_note, idx == 0);
             }
-            frames.push(project_frame(rf, &active_regs, note));
+            frames.push(project_frame(rf, TraceDir::Backward, &active_regs, note));
         }
         backward_outcome = Some(bwd_out);
     }
@@ -345,7 +346,7 @@ fn trace_with_path(
         start_store,
         end_store,
         back_store,
-        forward_outcome: fwd.outcome,
+        forward_outcome: fwd_outcome,
         backward_outcome,
         forward_total: fwd.total,
         backward_total,
@@ -357,176 +358,15 @@ fn trace_with_path(
     })
 }
 
-struct RawFrame {
-    dir_step: usize,
-    dir: TraceDir,
-    pc: u32,
-    exec_pc: Option<u32>,
-    br: i32,
-    all_regs: Vec<(u32, Charge)>,
-    mem: Vec<(usize, u32)>,
-    note: String,
-}
-
-struct DirCapture {
-    frames: Vec<RawFrame>,
-    total: usize,
-    truncated: bool,
-    outcome: TraceOutcome,
-    store: Option<Vec<u32>>,
-}
-
-fn snapshot(
-    m: &Machine,
-    dir_step: usize,
-    dir: TraceDir,
-    prog_len: usize,
-    note: String,
-) -> Result<RawFrame, String> {
-    let mut all_regs = Vec::with_capacity(m.regs.len());
-    for (r, &w) in m.regs.iter().enumerate() {
-        let charge = Charge::of(m, r)?;
-        all_regs.push((w, charge));
-    }
-    let epc = step_pc(m);
-    let exec_pc = ((epc as usize) < prog_len).then_some(epc);
-    let mem: Vec<(usize, u32)> = m
-        .mem
-        .iter()
-        .enumerate()
-        .filter(|(_, w)| **w != 0)
-        .map(|(a, w)| (a, *w))
-        .collect();
-    Ok(RawFrame {
-        dir_step,
-        dir,
-        pc: m.pc,
-        exec_pc,
-        br: m.br as i32,
-        all_regs,
-        mem,
-        note,
-    })
-}
-
-#[derive(Default)]
-struct OverflowBuf {
-    step: usize,
-    pc: u32,
-    exec_pc: Option<u32>,
-    br: i32,
-    regs: Vec<u32>,
-    park: Vec<u32>,
-    mem: Vec<u32>,
-    has_value: bool,
-}
-
-impl OverflowBuf {
-    fn record(&mut self, m: &Machine, step: usize, prog_len: usize) {
-        self.step = step;
-        self.pc = m.pc;
-        let epc = step_pc(m);
-        self.exec_pc = ((epc as usize) < prog_len).then_some(epc);
-        self.br = m.br as i32;
-        self.regs.clear();
-        self.regs.extend_from_slice(&m.regs);
-        self.park.clear();
-        self.park.extend_from_slice(&m.park);
-        self.mem.clear();
-        self.mem.extend_from_slice(&m.mem);
-        self.has_value = true;
-    }
-
-    fn into_frame(self, dir: TraceDir, note: String) -> Result<RawFrame, String> {
-        let mut all_regs = Vec::with_capacity(self.regs.len());
-        for (r, &w) in self.regs.iter().enumerate() {
-            let pf = self.park.get(r).copied().unwrap_or(0);
-            let charge = match pf {
-                recant_emu::machine::LIVE if r == 0 || w == 0 => Charge::Zero,
-                recant_emu::machine::LIVE => Charge::Live,
-                recant_emu::machine::PEAK => Charge::Peak,
-                recant_emu::machine::NULL_ZERO => Charge::NullZero,
-                f => return Err(format!("r{r}: park flag {f} is no state")),
-            };
-            all_regs.push((w, charge));
-        }
-        let mem = self
-            .mem
-            .into_iter()
-            .enumerate()
-            .filter(|(_, w)| *w != 0)
-            .collect();
-        Ok(RawFrame {
-            dir_step: self.step,
-            dir,
-            pc: self.pc,
-            exec_pc: self.exec_pc,
-            br: self.br,
-            all_regs,
-            mem,
-            note,
-        })
-    }
-}
-
-fn capture_dir(
-    compiled: &recant_backend::Compiled,
-    initial: Machine,
-    dir: TraceDir,
-    cap: usize,
-    prog_len: usize,
-) -> Result<DirCapture, String> {
-    let mut frames = Vec::with_capacity(cap.min(256));
-    let mut overflow = OverflowBuf::default();
-    let mut total = 0usize;
-    let mut bad = None;
-    let head_keep = cap.saturating_sub(1);
-
-    let out = compiled.run_seen(initial, LIMIT, |m| {
-        if bad.is_some() {
-            return;
-        }
-        let step_no = total;
-        total += 1;
-        if frames.len() < head_keep {
-            match snapshot(m, step_no, dir, prog_len, String::new()) {
-                Ok(rf) => frames.push(rf),
-                Err(e) => bad = Some(e),
-            }
-        } else {
-            overflow.record(m, step_no, prog_len);
-        }
-    });
-    if let Some(e) = bad {
-        return Err(e);
-    }
-
-    let truncated = total > cap;
-    if overflow.has_value {
-        let note = if truncated {
-            format!("Truncated: kept first {head_keep} of {total} steps + final")
-        } else {
-            String::new()
-        };
-        frames.push(overflow.into_frame(dir, note)?);
-    }
-
-    let (outcome, store) = match out {
+fn split_outcome(out: Outcome) -> (TraceOutcome, Option<Vec<u32>>) {
+    match out {
         Outcome::Done(s) => (TraceOutcome::Done, Some(s)),
         Outcome::Assert(_) => (TraceOutcome::Assert, None),
         Outcome::Trap(t, _) => (TraceOutcome::Trap(t.to_string()), None),
         Outcome::Limit => (TraceOutcome::Limit, None),
         Outcome::Unclean(_) => (TraceOutcome::Unclean, None),
         Outcome::Contract(_) => (TraceOutcome::Contract, None),
-    };
-
-    Ok(DirCapture {
-        frames,
-        total,
-        truncated,
-        outcome,
-        store,
-    })
+    }
 }
 
 fn join_note(existing: String, suffix: &str, replace_start: bool) -> String {
@@ -537,14 +377,14 @@ fn join_note(existing: String, suffix: &str, replace_start: bool) -> String {
     }
 }
 
-fn project_frame(rf: RawFrame, active_regs: &[usize], note: String) -> TraceFrame {
-    let regs = active_regs
+fn project_frame(rf: RawFrame, dir: TraceDir, active: &[usize], note: String) -> TraceFrame {
+    let regs = active
         .iter()
         .filter_map(|&r| rf.all_regs.get(r).map(|&(w, c)| (r, w, c)))
         .collect();
     TraceFrame {
         dir_step: rf.dir_step,
-        dir: rf.dir,
+        dir,
         pc: rf.pc,
         exec_pc: rf.exec_pc,
         br: rf.br,

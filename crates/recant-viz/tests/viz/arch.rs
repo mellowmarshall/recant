@@ -146,9 +146,12 @@ fn code_line_counter_handles_char_literals_and_raw_strings() {
         "let b = b'\"';\n",
         "let r = r#\"line1\n",
         "line2\"#;\n",
+        "let c = cr#\"c1\n",
+        "// not a comment\n",
+        "\"#;\n",
         "// trailing comment\n",
     );
-    assert_eq!(count_rust_code_lines(sample), 4);
+    assert_eq!(count_rust_code_lines(sample), 7);
 }
 
 #[test]
@@ -219,6 +222,84 @@ fn layout_breaks_cycles_deterministically_and_tags_feedback_edges() {
             .iter()
             .any(|e| e.back && e.from == "c" && e.to == "a")
     );
+}
+
+#[test]
+fn bitset_layout_reduces_transitive_edges_across_word_boundary() {
+    let n = 72usize;
+    let make_nodes = || -> Vec<DagNodeInput> {
+        (0..n)
+            .map(|i| {
+                let id = format!("n{i:02}");
+                DagNodeInput {
+                    title: id.clone(),
+                    id,
+                    subtitle: "1 file".to_string(),
+                    metric: "10".to_string(),
+                    slot: 0,
+                    band: "compiler".to_string(),
+                    chips: Vec::new(),
+                    files: 1,
+                    loc: 10,
+                }
+            })
+            .collect()
+    };
+    let num = |id: &str| id[1..].parse::<usize>().unwrap();
+
+    let mut edges = Vec::new();
+    for i in 0..n - 1 {
+        edges.push(DagEdgeInput {
+            from: format!("n{i:02}"),
+            to: format!("n{:02}", i + 1),
+        });
+    }
+    for (u, v) in [(0, 64), (0, 71), (3, 68), (63, 70)] {
+        edges.push(DagEdgeInput {
+            from: format!("n{u:02}"),
+            to: format!("n{v:02}"),
+        });
+    }
+    let laid = layout(make_nodes(), &edges).unwrap();
+    assert_eq!(laid.back_edges, 0);
+    assert_eq!(laid.forward_edges, (n - 1) + 4);
+    assert_eq!(laid.reduced_edges, n - 1);
+    for e in &laid.edges {
+        assert_eq!(
+            e.reduced,
+            num(&e.to) == num(&e.from) + 1,
+            "{} -> {}",
+            e.from,
+            e.to
+        );
+    }
+
+    let mut rev_edges = Vec::new();
+    for i in (1..n).rev() {
+        rev_edges.push(DagEdgeInput {
+            from: format!("n{i:02}"),
+            to: format!("n{:02}", i - 1),
+        });
+    }
+    for (u, v) in [(71, 0), (68, 3), (70, 63), (64, 0)] {
+        rev_edges.push(DagEdgeInput {
+            from: format!("n{u:02}"),
+            to: format!("n{v:02}"),
+        });
+    }
+    let rev = layout(make_nodes(), &rev_edges).unwrap();
+    assert_eq!(rev.back_edges, 0);
+    assert_eq!(rev.forward_edges, (n - 1) + 4);
+    assert_eq!(rev.reduced_edges, n - 1);
+    for e in &rev.edges {
+        assert_eq!(
+            e.reduced,
+            num(&e.from) == num(&e.to) + 1,
+            "{} -> {}",
+            e.from,
+            e.to
+        );
+    }
 }
 
 #[test]

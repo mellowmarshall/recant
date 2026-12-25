@@ -2,7 +2,9 @@
 //! sheet, surface), the axes with their ticks and gridlines, the legend
 //! and the heading. The views draw their data inside the frame's plot box.
 
-use crate::markup::{Attrs, Doc, px};
+use std::fmt::Write;
+
+use crate::markup::{Attrs, Doc, Px};
 use crate::palette::style;
 use crate::scale::Tick;
 
@@ -48,8 +50,8 @@ impl Frame {
 /// Open the SVG root of view `view` with `extra` attributes, then its
 /// `<title>`, `<desc>`, style sheet and surface. [`Doc::finish`] closes it.
 pub fn begin(doc: &mut Doc, f: &Frame, view: &str, extra: &Attrs, title: &str, desc: &str) {
-    let vb = format!("0 0 {} {}", px(f.w), px(f.h));
-    let (w, h) = (px(f.w), px(f.h));
+    let (w, h) = (Px(f.w), Px(f.h));
+    let vb = format_args!("0 0 {w} {h}");
     let mut attrs: Vec<(&str, &dyn std::fmt::Display)> = vec![
         ("xmlns", &"http://www.w3.org/2000/svg"),
         ("class", &"viz"),
@@ -80,7 +82,7 @@ pub fn begin(doc: &mut Doc, f: &Frame, view: &str, extra: &Attrs, title: &str, d
 
 /// The heading: the title at the top left and a subtitle under it.
 pub fn heading(doc: &mut Doc, f: &Frame, title: &str, subtitle: &str) {
-    let x = px(f.left);
+    let x = Px(f.left);
     doc.text_el(
         "text",
         &[("class", &"title"), ("x", &x), ("y", &"22")],
@@ -93,7 +95,7 @@ pub fn heading(doc: &mut Doc, f: &Frame, title: &str, subtitle: &str) {
 /// The x axis: baseline, tick marks and labels under the plot box, and
 /// the axis title centred under them.
 pub fn x_axis(doc: &mut Doc, f: &Frame, ticks: &[Tick], title: &str) {
-    let (y0, x0, x1) = (px(f.y0()), px(f.x0()), px(f.x1()));
+    let (y0, x0, x1) = (Px(f.y0()), Px(f.x0()), Px(f.x1()));
     doc.leaf(
         "line",
         &[
@@ -104,9 +106,9 @@ pub fn x_axis(doc: &mut Doc, f: &Frame, ticks: &[Tick], title: &str) {
             ("y2", &y0),
         ],
     );
-    let (yt, yl) = (px(f.y0() + 5.0), px(f.y0() + 18.0));
+    let (yt, yl) = (Px(f.y0() + 5.0), Px(f.y0() + 18.0));
     for (x, label) in ticks {
-        let x = px(*x);
+        let x = Px(*x);
         doc.leaf(
             "line",
             &[
@@ -123,7 +125,7 @@ pub fn x_axis(doc: &mut Doc, f: &Frame, ticks: &[Tick], title: &str) {
             label,
         );
     }
-    let (xm, ym) = (px((f.x0() + f.x1()) / 2.0), px(f.y0() + 36.0));
+    let (xm, ym) = (Px((f.x0() + f.x1()) / 2.0), Px(f.y0() + 36.0));
     doc.text_el(
         "text",
         &[("x", &xm), ("y", &ym), ("text-anchor", &"middle")],
@@ -135,9 +137,9 @@ pub fn x_axis(doc: &mut Doc, f: &Frame, ticks: &[Tick], title: &str) {
 /// The y axis: a gridline and a label at each tick, and the axis title
 /// turned along the left edge.
 pub fn y_axis(doc: &mut Doc, f: &Frame, ticks: &[Tick], title: &str) {
-    let (x0, x1, xl) = (px(f.x0()), px(f.x1()), px(f.x0() - 8.0));
+    let (x0, x1, xl) = (Px(f.x0()), Px(f.x1()), Px(f.x0() - 8.0));
     for (y, label) in ticks {
-        let (yg, yl) = (px(*y), px(*y + 4.0));
+        let (yg, yl) = (Px(*y), Px(*y + 4.0));
         doc.leaf(
             "line",
             &[
@@ -154,13 +156,13 @@ pub fn y_axis(doc: &mut Doc, f: &Frame, ticks: &[Tick], title: &str) {
             label,
         );
     }
-    let (xt, ym) = (16.0, (f.y0() + f.y1()) / 2.0);
-    let rot = format!("rotate(-90 {} {})", px(xt), px(ym));
+    let (xt, ym) = (Px(16.0), Px((f.y0() + f.y1()) / 2.0));
+    let rot = format_args!("rotate(-90 {xt} {ym})");
     doc.text_el(
         "text",
         &[
-            ("x", &px(xt)),
-            ("y", &px(ym)),
+            ("x", &xt),
+            ("y", &ym),
             ("text-anchor", &"middle"),
             ("transform", &rot),
         ],
@@ -184,11 +186,11 @@ pub enum Mark {
 /// transform).
 pub fn diamond(cx: f64, cy: f64) -> [(&'static str, String); 5] {
     [
-        ("x", px(cx - 4.0)),
-        ("y", px(cy - 4.0)),
+        ("x", Px(cx - 4.0).to_string()),
+        ("y", Px(cy - 4.0).to_string()),
         ("width", "8".to_string()),
         ("height", "8".to_string()),
-        ("transform", format!("rotate(45 {} {})", px(cx), px(cy))),
+        ("transform", format!("rotate(45 {} {})", Px(cx), Px(cy))),
     ]
 }
 
@@ -198,17 +200,18 @@ pub fn legend(doc: &mut Doc, x: f64, y: f64, items: &[(usize, &str, Mark)]) {
     doc.open("g", &[("class", &"legend")]);
     let mut at = x;
     for (slot, label, mark) in items {
-        let (l, m) = (format!("l{slot}"), format!("m{slot}"));
-        let (ly, ty) = (px(y), px(y + 4.0));
+        let l = format_args!("l{slot}");
+        let m = format_args!("m{slot}");
+        let (ly, ty) = (Px(y), Px(y + 4.0));
         match mark {
             Mark::Dot => {
                 doc.leaf(
                     "line",
                     &[
                         ("class", &l),
-                        ("x1", &px(at)),
+                        ("x1", &Px(at)),
                         ("y1", &ly),
-                        ("x2", &px(at + 18.0)),
+                        ("x2", &Px(at + 18.0)),
                         ("y2", &ly),
                     ],
                 );
@@ -216,7 +219,7 @@ pub fn legend(doc: &mut Doc, x: f64, y: f64, items: &[(usize, &str, Mark)]) {
                     "circle",
                     &[
                         ("class", &m),
-                        ("cx", &px(at + 9.0)),
+                        ("cx", &Px(at + 9.0)),
                         ("cy", &ly),
                         ("r", &"3.5"),
                     ],
@@ -229,7 +232,7 @@ pub fn legend(doc: &mut Doc, x: f64, y: f64, items: &[(usize, &str, Mark)]) {
                 doc.leaf("rect", &attrs);
             }
         }
-        doc.text_el("text", &[("x", &px(at + 24.0)), ("y", &ty)], label);
+        doc.text_el("text", &[("x", &Px(at + 24.0)), ("y", &ty)], label);
         at += 24.0 + 7.0 * label.chars().count() as f64 + 18.0;
     }
     doc.close();
@@ -239,16 +242,19 @@ pub fn legend(doc: &mut Doc, x: f64, y: f64, items: &[(usize, &str, Mark)]) {
 /// A polyline through `points` in series slot `slot` (no data: the
 /// markers on it carry the values).
 pub fn polyline(doc: &mut Doc, slot: usize, points: &[(f64, f64)]) {
-    let pts: Vec<String> = points
-        .iter()
-        .map(|(x, y)| format!("{},{}", px(*x), px(*y)))
-        .collect();
-    let class = format!("l{slot}");
+    let mut pts = String::with_capacity(points.len() * 16);
+    for (i, &(x, y)) in points.iter().enumerate() {
+        if i > 0 {
+            pts.push(' ');
+        }
+        let _ = write!(pts, "{},{}", Px(x), Px(y));
+    }
+    let class = format_args!("l{slot}");
     doc.leaf(
         "polyline",
         &[
             ("class", &class),
-            ("points", &pts.join(" ")),
+            ("points", &pts),
             ("aria-hidden", &"true"),
         ],
     );

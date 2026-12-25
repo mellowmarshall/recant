@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::arch_lex::{count_rust_code_lines, is_ident_byte, strip_rust_noise};
+use crate::arch_lex::{count_rust_code_lines, scan_entry_file, scan_rust_file};
 
 /// Threshold above which a crate's internal modules are automatically
 /// grouped by shared `_` prefix stem unless `--unclustered` is passed.
@@ -27,82 +27,125 @@ pub struct ModuleNode {
     pub deps: Vec<String>,
 }
 
-/// Count `.rs` files and code lines recursively under `dir`.
-pub(crate) fn count_rs_tree(dir: &Path) -> (usize, usize) {
-    let mut files = 0usize;
-    let mut loc = 0usize;
-    for path in collect_rs_files(dir) {
-        files += 1;
-        if let Ok(text) = fs::read_to_string(&path) {
-            loc += count_rust_code_lines(&text);
-        }
-    }
-    (files, loc)
+pub(crate) struct SrcScan {
+    pub files: usize,
+    pub loc: usize,
+    pub raw_module_count: usize,
+    pub clustered: bool,
+    pub modules: Vec<ModuleNode>,
 }
 
-/// Scan `src_dir` for declared top-level modules (`mod <name>;`) and their
-/// intra-crate dependency edges (`crate::<name>` and `crate::{...}`).
-pub(crate) fn scan_crate_modules(
-    src_dir: &Path,
-    unclustered: bool,
-) -> (usize, bool, Vec<ModuleNode>) {
-    let entry = if src_dir.join("lib.rs").is_file() {
-        src_dir.join("lib.rs")
-    } else if src_dir.join("main.rs").is_file() {
-        src_dir.join("main.rs")
-    } else {
-        return (0, false, Vec::new());
-    };
-    let Ok(entry_text) = fs::read_to_string(&entry) else {
-        return (0, false, Vec::new());
-    };
-    let clean_entry = strip_rust_noise(&entry_text);
-    let mod_names = parse_mod_decls(&clean_entry);
-    let mod_set: BTreeSet<String> = mod_names.iter().cloned().collect();
+pub(crate) fn scan_src_tree(src_dir: &Path, unclustered: bool) -> SrcScan {
+    let all_paths = collect_rs_files(src_dir);
+    let total_files = all_paths.len();
+    let lib_path = src_dir.join("lib.rs");
+    let main_path = src_dir.join("main.rs");
+    let entry_idx = all_paths
+        .iter()
+        .position(|p| *p == lib_path)
+        .or_else(|| all_paths.iter().position(|p| *p == main_path));
+
+    let mut total_loc = 0usize;
+    let mut mod_set = BTreeSet::new();
+    let mut entry_self_text = None;
+
+    if let Some(idx) = entry_idx
+        && let Ok(text) = fs::read_to_string(&all_paths[idx])
+    {
+        total_loc += scan_entry_file(&text, &mut mod_set);
+        if module_owner(src_dir, &all_paths[idx], &mod_set).is_some() {
+            entry_self_text = Some(text);
+        }
+    }
+
     let raw_count = mod_set.len();
     if raw_count == 0 {
-        return (0, false, Vec::new());
-    }
-
-    let mut raw_nodes = Vec::with_capacity(raw_count);
-    for name in &mod_set {
-        let rs_file = src_dir.join(format!("{name}.rs"));
-        let rs_dir = src_dir.join(name);
-        let mut paths = Vec::new();
-        if rs_file.is_file() {
-            paths.push(rs_file);
-        }
-        if rs_dir.is_dir() {
-            paths.extend(collect_rs_files(&rs_dir));
-        }
-        let mut files = 0usize;
-        let mut loc = 0usize;
-        let mut deps = BTreeSet::new();
-        for p in paths {
-            files += 1;
-            if let Ok(text) = fs::read_to_string(&p) {
-                loc += count_rust_code_lines(&text);
-                let clean = strip_rust_noise(&text);
-                for target in extract_crate_refs(&clean) {
-                    if target != *name && mod_set.contains(&target) {
-                        deps.insert(target);
-                    }
-                }
+        for (idx, p) in all_paths.iter().enumerate() {
+            if Some(idx) == entry_idx {
+                continue;
+            }
+            if let Ok(text) = fs::read_to_string(p) {
+                total_loc += count_rust_code_lines(&text);
             }
         }
-        raw_nodes.push(ModuleNode {
-            name: name.clone(),
-            files,
-            loc,
-            members: vec![name.clone()],
-            deps: deps.into_iter().collect(),
-        });
+        return SrcScan {
+            files: total_files,
+            loc: total_loc,
+            raw_module_count: 0,
+            clustered: false,
+            modules: Vec::new(),
+        };
     }
 
-    if !unclustered && raw_nodes.len() > CLUSTER_THRESHOLD {
-        (raw_count, true, cluster_modules(&raw_nodes))
+    let mut acc: BTreeMap<&str, (usize, usize, BTreeSet<String>)> = mod_set
+        .iter()
+        .map(|name| (name.as_str(), (0, 0, BTreeSet::new())))
+        .collect();
+
+    for (idx, p) in all_paths.iter().enumerate() {
+        if Some(idx) == entry_idx {
+            if let Some(owner) = module_owner(src_dir, p, &mod_set)
+                && let Some(entry) = acc.get_mut(owner)
+            {
+                entry.0 += 1;
+                if let Some(text) = &entry_self_text {
+                    entry.1 += scan_rust_file(text, &mod_set, &mut entry.2);
+                }
+            }
+            continue;
+        }
+        if let Some(owner) = module_owner(src_dir, p, &mod_set)
+            && let Some(entry) = acc.get_mut(owner)
+        {
+            entry.0 += 1;
+            if let Ok(text) = fs::read_to_string(p) {
+                let loc = scan_rust_file(&text, &mod_set, &mut entry.2);
+                total_loc += loc;
+                entry.1 += loc;
+            }
+        } else if let Ok(text) = fs::read_to_string(p) {
+            total_loc += count_rust_code_lines(&text);
+        }
+    }
+
+    let raw_nodes: Vec<ModuleNode> = acc
+        .into_iter()
+        .map(|(name, (files, loc, mut deps))| {
+            deps.remove(name);
+            ModuleNode {
+                name: name.to_string(),
+                files,
+                loc,
+                members: vec![name.to_string()],
+                deps: deps.into_iter().collect(),
+            }
+        })
+        .collect();
+
+    let (clustered, modules) = if !unclustered && raw_nodes.len() > CLUSTER_THRESHOLD {
+        (true, cluster_modules(&raw_nodes))
     } else {
-        (raw_count, false, raw_nodes)
+        (false, raw_nodes)
+    };
+
+    SrcScan {
+        files: total_files,
+        loc: total_loc,
+        raw_module_count: raw_count,
+        clustered,
+        modules,
+    }
+}
+
+fn module_owner<'a>(src: &Path, path: &Path, mods: &'a BTreeSet<String>) -> Option<&'a str> {
+    let rel = path.strip_prefix(src).ok()?;
+    let mut comps = rel.components();
+    let first = comps.next()?.as_os_str().to_str()?;
+    if comps.next().is_some() {
+        mods.get(first).map(String::as_str)
+    } else {
+        let stem = first.strip_suffix(".rs")?;
+        mods.get(stem).map(String::as_str)
     }
 }
 
@@ -170,115 +213,4 @@ fn cluster_modules(nodes: &[ModuleNode]) -> Vec<ModuleNode> {
             }
         })
         .collect()
-}
-
-fn parse_mod_decls(clean: &str) -> Vec<String> {
-    let mut out = BTreeSet::new();
-    for line in clean.lines() {
-        let mut t = line.trim();
-        while let Some(after_attr) = t.strip_prefix("#[") {
-            let Some(end) = after_attr.find(']') else {
-                break;
-            };
-            t = after_attr[end + 1..].trim_start();
-        }
-        let rest = if let Some(r) = t.strip_prefix("pub(") {
-            match r.find(')') {
-                Some(i) => r[i + 1..].trim_start(),
-                None => continue,
-            }
-        } else if let Some(r) = t.strip_prefix("pub ") {
-            r.trim_start()
-        } else {
-            t
-        };
-        if let Some(after) = rest.strip_prefix("mod ") {
-            let ident: String = after
-                .trim_start()
-                .chars()
-                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
-                .collect();
-            let tail = after.trim_start()[ident.len()..].trim_start();
-            if !ident.is_empty() && tail.starts_with(';') {
-                out.insert(ident);
-            }
-        }
-    }
-    out.into_iter().collect()
-}
-
-fn extract_crate_refs(clean: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let bytes = clean.as_bytes();
-    let needle = b"crate::";
-    let mut i = 0;
-    while i + needle.len() < bytes.len() {
-        if &bytes[i..i + needle.len()] == needle && (i == 0 || !is_ident_byte(bytes[i - 1])) {
-            let mut j = i + needle.len();
-            while j < bytes.len() && bytes[j].is_ascii_whitespace() {
-                j += 1;
-            }
-            if j < bytes.len() && bytes[j] == b'{' {
-                j = extract_grouped_refs(clean, j + 1, &mut out);
-                i = j;
-                continue;
-            }
-            let start = j;
-            while j < bytes.len() && is_ident_byte(bytes[j]) {
-                j += 1;
-            }
-            if j > start {
-                out.push(clean[start..j].to_string());
-                i = j;
-                continue;
-            }
-        }
-        i += 1;
-    }
-    out
-}
-
-/// Extract leading top-level module identifiers from `crate::{a::X, b, c::{D}}`.
-fn extract_grouped_refs(clean: &str, mut i: usize, out: &mut Vec<String>) -> usize {
-    let b = clean.as_bytes();
-    let mut depth = 1usize;
-    let mut expect_head = true;
-    while i < b.len() && depth > 0 {
-        match b[i] {
-            b'{' => {
-                depth += 1;
-                expect_head = false;
-                i += 1;
-            }
-            b'}' => {
-                depth -= 1;
-                i += 1;
-            }
-            b',' if depth == 1 => {
-                expect_head = true;
-                i += 1;
-            }
-            c if c.is_ascii_whitespace() => {
-                i += 1;
-            }
-            _ if depth == 1 && expect_head && (b[i].is_ascii_alphabetic() || b[i] == b'_') => {
-                let start = i;
-                while i < b.len() && is_ident_byte(b[i]) {
-                    i += 1;
-                }
-                let ident = &clean[start..i];
-                if ident != "self" {
-                    out.push(ident.to_string());
-                }
-                expect_head = false;
-            }
-            _ => {
-                if depth == 1 {
-                    expect_head = false;
-                }
-                i += 1;
-            }
-        }
-    }
-    i
 }

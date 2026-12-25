@@ -16,7 +16,7 @@ use std::fmt::Display;
 
 use crate::charge_run::{Charge, ChargeRun, Steps, counts, drawn};
 use crate::chart::{self, Frame};
-use crate::markup::{Doc, exact, px};
+use crate::markup::{Doc, Px, exact};
 use crate::scale::{Linear, Tick, nice_step};
 
 const W: f64 = 880.0;
@@ -88,7 +88,7 @@ fn fact(doc: &mut Doc, text: &str, series: &str, v: usize) {
 }
 
 fn summary(doc: &mut Doc, r: &ChargeRun) {
-    doc.open("text", &[("x", &px(LEFT)), ("y", &"58")]);
+    doc.open("text", &[("x", &Px(LEFT)), ("y", &"58")]);
     fact(doc, "steps: forward ", "forward_steps", r.forward.len());
     fact(doc, ", backward ", "backward_steps", r.backward.len());
     fact(
@@ -118,7 +118,7 @@ fn legend(doc: &mut Doc) {
             "rect",
             &[
                 ("class", &class),
-                ("x", &px(at)),
+                ("x", &Px(at)),
                 ("y", &"76"),
                 ("width", &"12"),
                 ("height", &"12"),
@@ -126,7 +126,7 @@ fn legend(doc: &mut Doc) {
             ],
         );
         let label = c.label();
-        doc.text_el("text", &[("x", &px(at + 18.0)), ("y", &"86")], label);
+        doc.text_el("text", &[("x", &Px(at + 18.0)), ("y", &"86")], label);
         at += 18.0 + 7.0 * label.chars().count() as f64 + 20.0;
     }
     doc.close();
@@ -148,8 +148,8 @@ fn cells(doc: &mut Doc, h: &Half, rows: &[usize], bin: usize, x: &Linear, rh: f6
     doc.open("g", &[("data-direction", &h.name)]);
     for (k, r) in rows.iter().enumerate() {
         let series = format!("{} r{r}", h.name);
-        let y = px(TOP + k as f64 * rh);
-        let ht = px(rh - 1.0);
+        let y = Px(TOP + k as f64 * rh);
+        let ht = Px(rh - 1.0);
         for (col, from) in (0..len).step_by(bin).enumerate() {
             let to = (from + bin).min(len);
             let c = counts(h.steps, *r, from, to);
@@ -163,9 +163,9 @@ fn cells(doc: &mut Doc, h: &Half, rows: &[usize], bin: usize, x: &Linear, rh: f6
             let source = c[state.index()] as f64;
             let attrs: [(&str, &dyn Display); 11] = [
                 ("class", &class),
-                ("x", &px(a)),
+                ("x", &Px(a)),
                 ("y", &y),
-                ("width", &px(b - a)),
+                ("width", &Px(b - a)),
                 ("height", &ht),
                 ("data-series", &series),
                 ("data-index", &col),
@@ -240,7 +240,7 @@ pub fn svg(r: &ChargeRun, columns: usize) -> Result<String, String> {
         let label = format!("{} run ({} steps)", h.name, h.steps.len());
         doc.text_el(
             "text",
-            &[("class", &"ink"), ("x", &px(h.x0)), ("y", &px(TOP - 10.0))],
+            &[("class", &"ink"), ("x", &Px(h.x0)), ("y", &Px(TOP - 10.0))],
             &label,
         );
     }
@@ -249,10 +249,10 @@ pub fn svg(r: &ChargeRun, columns: usize) -> Result<String, String> {
             Some(v) => format!("r{reg} {v}"),
             None => format!("r{reg}"),
         };
-        let y = px(TOP + k as f64 * rh + rh - 2.0);
+        let y = Px(TOP + k as f64 * rh + rh - 2.0);
         doc.text_el(
             "text",
-            &[("x", &px(f.x0() - 8.0)), ("y", &y), ("text-anchor", &"end")],
+            &[("x", &Px(f.x0() - 8.0)), ("y", &y), ("text-anchor", &"end")],
             &label,
         );
     }

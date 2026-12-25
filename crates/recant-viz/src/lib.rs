@@ -67,5 +67,6 @@ pub mod sweep_view;
 pub mod tank_view;
 pub mod tid_view;
 mod trace_assets;
+mod trace_capture;
 pub mod trace_page;
 pub mod trace_run;

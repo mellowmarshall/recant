@@ -310,19 +310,26 @@ impl Graph {
         }
     }
 
-    /// Every node's value, with `input(var, bit)` for the inputs.
-    pub fn eval(&self, input: &dyn Fn(usize, usize) -> bool) -> Vec<bool> {
-        let mut vals = Vec::with_capacity(self.nodes.len());
+    pub(crate) fn eval_into(
+        &self,
+        mut input: impl FnMut(usize, usize) -> bool,
+        vals: &mut Vec<bool>,
+    ) {
+        vals.clear();
+        vals.reserve(self.nodes.len());
         for n in &self.nodes {
             let v = match &n.gate {
                 Gate::Input { var, bit } => input(*var, *bit),
-                Gate::Op { op, ins } => {
-                    let x: Vec<bool> = ins.iter().map(|b| b.value(&vals)).collect();
-                    op.eval(&x)
-                }
+                Gate::Op { op, ins } => eval_op(*op, ins, vals),
             };
             vals.push(v);
         }
+    }
+
+    /// Every node's value, with `input(var, bit)` for the inputs.
+    pub fn eval(&self, input: &dyn Fn(usize, usize) -> bool) -> Vec<bool> {
+        let mut vals = Vec::with_capacity(self.nodes.len());
+        self.eval_into(input, &mut vals);
         vals
     }
 
@@ -347,131 +354,27 @@ impl Graph {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Every folded form agrees with the gate it stands for, on every
-    /// input value.
-    #[test]
-    fn folding_keeps_the_functions() {
-        let mut g = Graph::default();
-        let (a, b, c) = (g.input(0, 0), g.input(0, 1), g.input(0, 2));
-        let bits = [a, b, c, !a, Bit::Const(false), Bit::Const(true)];
-        let mut cases = Vec::new();
-        for &x in &bits {
-            for &y in &bits {
-                cases.push(([x, y, y], 0, g.xor(x, y)));
-                cases.push(([x, y, y], 1, g.and(x, y)));
-                cases.push(([x, y, y], 2, g.or(x, y)));
-                for &z in &bits {
-                    cases.push(([x, y, z], 3, g.mux(x, y, z)));
-                }
+fn eval_op(op: Op, ins: &[Bit], vals: &[bool]) -> bool {
+    match (op, ins) {
+        (Op::Buf, [a]) => a.value(vals),
+        (Op::And, [a, b]) => a.value(vals) && b.value(vals),
+        (Op::Xor, [a, b]) => a.value(vals) != b.value(vals),
+        (Op::Mux, [s, x, y]) => {
+            if s.value(vals) {
+                x.value(vals)
+            } else {
+                y.value(vals)
             }
         }
-        for v in 0..8u32 {
-            let vals = g.eval(&|_, bit| v >> bit & 1 == 1);
-            for (ins, f, out) in &cases {
-                let [x, y, z] = ins.map(|b| b.value(&vals));
-                let want = match f {
-                    0 => x != y,
-                    1 => x && y,
-                    2 => x || y,
-                    _ => {
-                        if x {
-                            y
-                        } else {
-                            z
-                        }
-                    }
-                };
-                assert_eq!(out.value(&vals), want, "{ins:?} f{f}");
-            }
-        }
-        // no gate reads a constant
-        for n in &g.nodes {
-            if let Gate::Op { ins, .. } = &n.gate {
-                assert!(ins.iter().all(|b| matches!(b, Bit::Node { .. })));
-            }
-        }
-    }
-
-    /// The OR of two ANDs on complementary selects is one mux, whatever
-    /// the order of each AND's inputs; on selects that are not
-    /// complements it stays an OR.
-    #[test]
-    fn an_or_of_selects_is_a_mux() {
-        let mut g = Graph::default();
-        let (s, x, y, t) = (g.input(0, 0), g.input(1, 0), g.input(2, 0), g.input(3, 0));
-        let (sx, ys) = (g.and(s, x), g.and(y, !s));
-        let m = g.or(sx, ys);
-        let Bit::Node { id, inv: false } = m else {
-            panic!("{m:?}")
-        };
-        let want = Gate::Op {
-            op: Op::Mux,
-            ins: vec![s, x, y],
-        };
-        assert_eq!(g.nodes[id].gate, want);
-        let tx = g.and(t, x);
-        let o = g.or(tx, ys);
-        for v in 0..16u32 {
-            let vals = g.eval(&|var, _| v >> var & 1 == 1);
-            let [s, x, y, t] = [0, 1, 2, 3].map(|i| v >> i & 1 == 1);
-            assert_eq!(m.value(&vals), if s { x } else { y }, "{v}");
-            assert_eq!(o.value(&vals), t && x || !s && y, "{v}");
-        }
-        assert!(!g.nodes.iter().skip(id + 1).any(|n| n.gate == want));
-    }
-
-    /// A gate of the same function on the same inputs is the earlier
-    /// node, so `x ⊕ x` of a recomputed AND folds to 0; other inputs or
-    /// another function make a new node.
-    #[test]
-    fn equal_gates_are_one_node() {
-        let mut g = Graph::default();
-        let (a, b) = (g.input(0, 0), g.input(1, 0));
-        let x = g.and(a, b);
-        g.half = Half::Reverse;
-        assert_eq!(g.and(a, b), x);
-        assert_eq!(g.xor(x, g.clone().and(a, b)), Bit::Const(false));
-        let n = g.nodes.len();
-        assert_ne!(g.and(b, a), x);
-        assert_ne!(g.and(a, !b), x);
-        assert_ne!(g.xor(a, b), x);
-        assert_eq!(g.nodes.len(), n + 3);
-        assert_eq!(g.nodes[n].half, Half::Reverse);
-    }
-
-    /// An XOR of an XOR and one of its inputs, in either order and either
-    /// polarity, is the other input with no new node, and agrees with the
-    /// XOR on every value; an XOR with a third input stays a gate.
-    #[test]
-    fn an_xor_undoes_its_own_input() {
-        let mut g = Graph::default();
-        let (c, t, u) = (g.input(0, 0), g.input(1, 0), g.input(2, 0));
-        let x = g.xor(c, t);
-        let n = g.nodes.len();
-        let cases = [
-            (x, t, c),
-            (t, x, c),
-            (x, c, t),
-            (!x, t, !c),
-            (x, !t, !c),
-            (!t, !x, c),
-        ];
-        for (a, b, want) in cases {
-            assert_eq!(g.xor(a, b), want, "{a:?} {b:?}");
-        }
-        assert_eq!(g.nodes.len(), n);
-        let y = g.xor(x, u);
-        assert_eq!(g.nodes.len(), n + 1);
-        for v in 0..8u32 {
-            let vals = g.eval(&|var, _| v >> var & 1 == 1);
-            for (a, b, want) in cases {
-                assert_eq!(a.value(&vals) != b.value(&vals), want.value(&vals), "{v}");
-            }
-            assert_eq!(y.value(&vals), (v.count_ones() & 1) == 1, "{v}");
+        (_, [a]) => op.eval(&[a.value(vals)]),
+        (_, [a, b]) => op.eval(&[a.value(vals), b.value(vals)]),
+        (_, [a, b, c]) => op.eval(&[a.value(vals), b.value(vals), c.value(vals)]),
+        _ => {
+            let x: Vec<bool> = ins.iter().map(|b| b.value(vals)).collect();
+            op.eval(&x)
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -55,9 +55,14 @@ pub struct Plan {
 /// vectors from `from`, then the next ones until the last of the `n` has
 /// left the deepest level.
 pub fn waves(vectors: &[Vec<u32>], from: usize, n: usize, s: &Schedule) -> Vec<Vec<u32>> {
-    let (len, trail) = (vectors.len(), (s.depth() as usize).div_ceil(8) + 1);
-    (from + len - 1..from + len + n + trail)
-        .map(|j| vectors[j % len].clone())
+    let len = vectors.len();
+    if len == 0 {
+        return Vec::new();
+    }
+    let trail = (s.depth().max(0) as usize).div_ceil(8) + 1;
+    let start = from % len;
+    (0..1 + n + trail)
+        .map(|off| vectors[(start + len - 1 + off) % len].clone())
         .collect()
 }
 
@@ -269,4 +274,49 @@ pub fn run_all(
 /// The runs that are not functional.
 pub fn failures(runs: &[Run]) -> usize {
     runs.iter().filter(|r| !r.o.functional()).count()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn waves_handles_empty_and_wraps_non_empty_vectors() {
+        let empty = Schedule {
+            live: Vec::new(),
+            level: Vec::new(),
+            last: Vec::new(),
+        };
+        assert!(waves(&[], 0, 1, &empty).is_empty());
+        assert!(waves(&[], 3, 0, &empty).is_empty());
+
+        let sched = Schedule {
+            live: vec![true],
+            level: vec![7],
+            last: vec![None],
+        };
+        let vecs = vec![vec![10], vec![20], vec![30]];
+        assert_eq!(
+            waves(&vecs, 0, 2, &sched),
+            vec![vec![30], vec![10], vec![20], vec![30], vec![10]]
+        );
+        assert_eq!(
+            waves(&vecs, 1, 1, &sched),
+            vec![vec![10], vec![20], vec![30], vec![10]]
+        );
+
+        let neg = Schedule {
+            live: vec![true],
+            level: vec![-1],
+            last: vec![None],
+        };
+        assert_eq!(
+            waves(&vecs, 0, 2, &neg),
+            vec![vec![30], vec![10], vec![20], vec![30]]
+        );
+        assert_eq!(
+            waves(&vecs, usize::MAX, 2, &sched),
+            vec![vec![30], vec![10], vec![20], vec![30], vec![10]]
+        );
+    }
 }

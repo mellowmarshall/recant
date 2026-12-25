@@ -256,19 +256,12 @@ pub fn emit_rc(opts: &EmitOpts) -> Result<EmitOutput, String> {
                 opts.path.display()
             ));
         }
-        let vectors: Vec<Vec<u32>> = ok_runs.iter().map(|(s, _)| s.clone()).collect();
-        net.verify(&m, &vectors)?;
-        for (start, want) in &ok_runs {
-            let vals = net.values(start);
-            let got = net.words(&net.mid, &vals);
-            let masked: Vec<u32> = want.iter().map(|w| w & mask).collect();
-            if got != masked {
-                return Err(format!(
-                    "{}: {start:?}: forward half {got:?} disagrees with // run: result {masked:?}",
-                    opts.path.display()
-                ));
-            }
-        }
+        net.verify_with_mid(&m, &ok_runs, |start, got, masked| {
+            format!(
+                "{}: {start:?}: forward half {got:?} disagrees with // run: result {masked:?}",
+                opts.path.display()
+            )
+        })?;
         verified_vectors = ok_runs.len();
     }
     let sched = schedule(&net);

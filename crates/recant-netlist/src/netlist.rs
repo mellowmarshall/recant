@@ -6,6 +6,7 @@
 
 use recant_mir::invert;
 use recant_mir::ir::{Dir, Module};
+use recant_mir::wf::Checked;
 
 use crate::bits::{Word, expand_with};
 use crate::gates::{Bit, Graph, Half};
@@ -93,19 +94,15 @@ impl Netlist {
 
     /// Every node's value with the store `store` at the start.
     pub fn values(&self, store: &[u32]) -> Vec<bool> {
-        self.graph.eval(&|v, i| store[v] >> i & 1 == 1)
+        let mut vals = Vec::with_capacity(self.graph.nodes.len());
+        self.graph
+            .eval_into(|v, i| store[v] >> i & 1 == 1, &mut vals);
+        vals
     }
 
     /// The words `ws` from the node values `vals`.
     pub fn words(&self, ws: &[Word], vals: &[bool]) -> Vec<u32> {
-        ws.iter()
-            .map(|w| {
-                w.iter()
-                    .enumerate()
-                    .map(|(i, b)| u32::from(b.value(vals)) << i)
-                    .sum()
-            })
-            .collect()
+        ws.iter().map(|w| word_value(w, vals)).collect()
     }
 
     /// The output bits of both halves.
@@ -118,39 +115,85 @@ impl Netlist {
             .collect()
     }
 
+    fn verify_one(
+        &self,
+        c: &Checked<'_>,
+        mask: u32,
+        x: &[u32],
+        vals: &mut Vec<bool>,
+    ) -> Result<(), String> {
+        if x.iter().any(|w| w & !mask != 0) {
+            return Err(format!("{x:?}: wider than {} bits", self.width));
+        }
+        self.graph.eval_into(|v, i| x[v] >> i & 1 == 1, vals);
+        if !words_match(&self.start, vals, x, u32::MAX) {
+            return Err(format!("{x:?}: an ancilla does not start at 0"));
+        }
+        let fwd = interpret(c, Dir::Forward, x)?;
+        if !words_match(&self.mid, vals, &fwd, mask) {
+            let mid = self.words(&self.mid, vals);
+            let want: Vec<u32> = fwd.iter().map(|w| w & mask).collect();
+            return Err(format!("{x:?}: forward half {mid:?}, interpreter {want:?}"));
+        }
+        let back = interpret(c, Dir::Backward, &fwd)?;
+        if !words_match(&self.end, vals, x, u32::MAX) || back.as_slice() != x {
+            let end = self.words(&self.end, vals);
+            return Err(format!(
+                "{x:?}: reverse half {end:?}, interpreter backward {back:?}"
+            ));
+        }
+        Ok(())
+    }
+
     /// Check each vector: the forward half's words are the interpreter's
     /// forward run of `m` (their low bits), and the reverse half's words
     /// are the start again, which the interpreter's backward run from the
     /// forward result gives too.
     pub fn verify(&self, m: &Module, vectors: &[Vec<u32>]) -> Result<(), String> {
         let c = checked(m)?;
+        let mask = self.mask();
+        let mut vals = Vec::new();
         for x in vectors {
-            if x.iter().any(|w| w & !self.mask() != 0) {
-                return Err(format!("{x:?}: wider than {} bits", self.width));
-            }
-            let vals = self.values(x);
-            let (start, mid, end) = (
-                self.words(&self.start, &vals),
-                self.words(&self.mid, &vals),
-                self.words(&self.end, &vals),
-            );
-            if &start != x {
-                return Err(format!("{x:?}: an ancilla does not start at 0"));
-            }
-            let fwd = interpret(&c, Dir::Forward, x)?;
-            let want: Vec<u32> = fwd.iter().map(|w| w & self.mask()).collect();
-            if mid != want {
-                return Err(format!("{x:?}: forward half {mid:?}, interpreter {want:?}"));
-            }
-            let back = interpret(&c, Dir::Backward, &fwd)?;
-            if end != *x || back != *x {
-                return Err(format!(
-                    "{x:?}: reverse half {end:?}, interpreter backward {back:?}"
-                ));
+            self.verify_one(&c, mask, x, &mut vals)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn verify_with_mid(
+        &self,
+        m: &Module,
+        cases: &[(Vec<u32>, Vec<u32>)],
+        mut on_mismatch: impl FnMut(&[u32], &[u32], &[u32]) -> String,
+    ) -> Result<(), String> {
+        let c = checked(m)?;
+        let mask = self.mask();
+        let mut vals = Vec::new();
+        for (start, want) in cases {
+            self.verify_one(&c, mask, start, &mut vals)?;
+            if !words_match(&self.mid, &vals, want, mask) {
+                let got = self.words(&self.mid, &vals);
+                let masked: Vec<u32> = want.iter().map(|w| w & mask).collect();
+                return Err(on_mismatch(start, &got, &masked));
             }
         }
         Ok(())
     }
+}
+
+fn word_value(w: &[Bit], vals: &[bool]) -> u32 {
+    w.iter()
+        .enumerate()
+        .map(|(i, b)| u32::from(b.value(vals)) << i)
+        .sum()
+}
+
+fn words_match(ws: &[Word], vals: &[bool], want: &[u32], mask: u32) -> bool {
+    if ws.len() != want.len() {
+        return false;
+    }
+    ws.iter()
+        .zip(want)
+        .all(|(w, &x)| word_value(w, vals) == x & mask)
 }
 
 #[cfg(test)]
@@ -164,18 +207,10 @@ mod tests {
         recant_mir::lower::lower(&p).unwrap()
     }
 
-    /// Check `n` on `inputs` with `verify`, and directly: the forward
-    /// half's words are the interpreter's, the reverse half's the inputs.
+    /// Check `n` on `inputs` with `verify`: the forward half's words are
+    /// the interpreter's, the reverse half's the inputs.
     fn agrees(m: &Module, n: &Netlist, inputs: &[Vec<u32>]) {
         n.verify(m, inputs).unwrap();
-        let c = checked(m).unwrap();
-        for x in inputs {
-            let vals = n.values(x);
-            let fwd = interpret(&c, Dir::Forward, x).unwrap();
-            let want: Vec<u32> = fwd.iter().map(|w| w & n.mask()).collect();
-            assert_eq!(n.words(&n.mid, &vals), want, "{x:?}");
-            assert_eq!(&n.words(&n.end, &vals), x, "{x:?}");
-        }
     }
 
     /// Every kernel's netlist agrees with the interpreter on every input

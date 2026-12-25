@@ -120,8 +120,14 @@ fn eval_cond_on(
     what: &str,
     proc_name: &str,
 ) -> Result<Bit, String> {
-    let map = bind_words(vals, words.to_vec(), proc_name)?;
-    ctx.eval_cond(&map, expr, what)
+    if vals.len() != words.len() {
+        return Err(format!(
+            "{proc_name}: {} words for {} values",
+            words.len(),
+            vals.len()
+        ));
+    }
+    ctx.eval_cond_slice(vals, words, expr, what)
 }
 
 fn run_arm(

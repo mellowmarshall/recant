@@ -28,5 +28,6 @@ pub mod prefix;
 pub mod report;
 pub mod report_tables;
 pub mod schedule;
+mod schedule_chain;
 pub mod structural;
 pub mod verilog;

@@ -1,8 +1,9 @@
 //! Parse the definitions of a specification and write their laws.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::text::{norm_nat, pred, qualify, split_top, subst};
+use crate::text::{is_word_byte, norm_nat, pred, qualify, split_top, subst, subst_skip};
 
 /// The generated laws file and proofs file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,19 +17,40 @@ pub struct Generated {
 }
 
 type Fields = Vec<(String, String)>;
+type Head = (String, Vec<(String, String)>, String);
 
 struct Spec {
     ctors: BTreeMap<String, Fields>,
     names: BTreeSet<String>,
-    defs: Vec<(String, Vec<String>)>,
+    defs: Vec<(Head, Vec<String>)>,
 }
 
 fn indent(l: &str) -> usize {
     l.len() - l.trim_start().len()
 }
 
-fn parse(src: &str) -> Spec {
-    let lines: Vec<&str> = src.split('\n').collect();
+fn parse_ctor_fields(name: &str, inner: &str) -> Result<Fields, String> {
+    let mut fields = Vec::new();
+    for raw in inner.split(',') {
+        let f = raw.trim();
+        if f.is_empty() {
+            continue;
+        }
+        let Some((fname, ftype)) = f.split_once(':') else {
+            return Err(format!("{name}: field without a type: {f}"));
+        };
+        let fname = fname.trim();
+        let ftype = ftype.trim();
+        if fname.is_empty() || ftype.is_empty() {
+            return Err(format!("{name}: field without a type: {f}"));
+        }
+        fields.push((fname.to_string(), ftype.to_string()));
+    }
+    Ok(fields)
+}
+
+fn parse(src: &str) -> Result<Spec, String> {
+    let lines: Vec<&str> = src.lines().collect();
     let mut ctors: BTreeMap<String, Fields> = BTreeMap::new();
     let mut types = BTreeSet::new();
     let mut i = 0;
@@ -43,16 +65,8 @@ fn parse(src: &str) -> Spec {
                 let s = lines[i].trim();
                 if let (Some(b), true) = (s.find('{'), s.ends_with('}')) {
                     let name = &s[..b];
-                    if !name.is_empty() && name.chars().all(crate::text::is_word) {
-                        let mut fields = Vec::new();
-                        for f in s[b + 1..s.len() - 1]
-                            .split(',')
-                            .map(str::trim)
-                            .filter(|x| !x.is_empty())
-                        {
-                            let (fname, ftype) = f.split_once(':').expect("field type");
-                            fields.push((fname.trim().to_string(), ftype.trim().to_string()));
-                        }
+                    if !name.is_empty() && name.bytes().all(is_word_byte) {
+                        let fields = parse_ctor_fields(name, &s[b + 1..s.len() - 1])?;
                         ctors.insert(name.to_string(), fields);
                     }
                 }
@@ -69,6 +83,9 @@ fn parse(src: &str) -> Spec {
             let mut head = lines[i].to_string();
             let mut j = i + 1;
             while !head.trim_end().ends_with(':') {
+                if j >= lines.len() {
+                    return Err(format!("unterminated def header: {head}"));
+                }
                 head.push(' ');
                 head.push_str(lines[j].trim());
                 j += 1;
@@ -81,7 +98,7 @@ fn parse(src: &str) -> Spec {
             while body.last().is_some_and(|l: &String| l.trim().is_empty()) {
                 body.pop();
             }
-            defs.push((head, body));
+            defs.push((parse_head(&head)?, body));
             i = j;
             continue;
         }
@@ -89,34 +106,48 @@ fn parse(src: &str) -> Spec {
     }
     let mut names: BTreeSet<String> = ctors.keys().cloned().collect();
     names.extend(types);
-    for (head, _) in &defs {
-        names.insert(head["def ".len()..head.find('(').expect("(")].to_string());
+    for ((name, _, _), _) in &defs {
+        names.insert(name.clone());
     }
     ctors.insert("True".into(), vec![]);
     ctors.insert("False".into(), vec![]);
     ctors.insert("U32".into(), vec![("w".into(), "Word(32n)".into())]);
-    Spec { ctors, names, defs }
+    Ok(Spec { ctors, names, defs })
 }
 
-type Head = (String, Vec<(String, String)>, String);
-
 fn parse_head(head: &str) -> Result<Head, String> {
-    let open = head.find('(').ok_or(format!("no parameter list: {head}"))?;
-    let name = head["def ".len()..open].to_string();
-    let arrow = head
-        .rfind(") -> ")
-        .ok_or(format!("{name}: no return type"))?;
-    let ret = head[arrow + ") -> ".len()..]
+    let rest = head.strip_prefix("def ").unwrap_or(head);
+    let arrow_pos = rest.find(" -> ").unwrap_or(rest.len());
+    let Some(open) = rest[..arrow_pos].find('(') else {
+        return Err(format!("no parameter list: {head}"));
+    };
+    let name = rest[..open].trim().to_string();
+    if name.is_empty() {
+        return Err(format!("missing definition name: {head}"));
+    }
+    let Some(arrow) = rest.rfind(") -> ").filter(|&a| a > open) else {
+        return Err(format!("{name}: no return type"));
+    };
+    let ret = rest[arrow + ") -> ".len()..]
         .trim_end()
         .trim_end_matches(':')
+        .trim()
         .to_string();
+    if ret.is_empty() {
+        return Err(format!("{name}: no return type"));
+    }
     let mut params = Vec::new();
-    for p in split_top(&head[open + 1..arrow], ',') {
+    for p in split_top(&rest[open + 1..arrow], ',') {
         let p = p.trim_start_matches(['+', '-']);
-        let (n, t) = p
-            .split_once(':')
-            .ok_or(format!("{name}: parameter without a type: {p}"))?;
-        params.push((n.trim().to_string(), t.trim().to_string()));
+        let Some((n, t)) = p.split_once(':') else {
+            return Err(format!("{name}: parameter without a type: {p}"));
+        };
+        let n = n.trim();
+        let t = t.trim();
+        if n.is_empty() || t.is_empty() {
+            return Err(format!("{name}: parameter without a type: {p}"));
+        }
+        params.push((n.to_string(), t.to_string()));
     }
     Ok((name, params, ret))
 }
@@ -206,25 +237,27 @@ fn parse_pat(spec: &Spec, ctx: &str, p: &str, ty: &str) -> Result<Pattern, Strin
 
 fn split_pats(s: &str) -> Vec<String> {
     let mut out = Vec::new();
-    let mut depth = 0i32;
-    let mut cur = String::new();
-    for ch in s.chars() {
-        if "({".contains(ch) {
+    let mut depth = 0usize;
+    let mut start = None;
+    for (idx, ch) in s.char_indices() {
+        if matches!(ch, '(' | '{') {
             depth += 1;
         }
-        if ")}".contains(ch) {
-            depth -= 1;
+        if matches!(ch, ')' | '}') {
+            depth = depth.saturating_sub(1);
         }
-        if ch == ' ' && depth == 0 {
-            if !cur.is_empty() {
-                out.push(std::mem::take(&mut cur));
+        if ch.is_ascii_whitespace() && depth == 0 {
+            if let Some(st) = start.take() {
+                out.push(s[st..idx].to_string());
             }
-        } else {
-            cur.push(ch);
+            continue;
+        }
+        if start.is_none() {
+            start = Some(idx);
         }
     }
-    if !cur.is_empty() {
-        out.push(cur);
+    if let Some(st) = start {
+        out.push(s[st..].to_string());
     }
     out
 }
@@ -247,6 +280,12 @@ fn walk(
     let s = lines.first().ok_or(format!("{ctx}: empty body"))?.trim();
     if let Some(m) = s.strip_prefix("match ") {
         let scr: Vec<&str> = m.trim_end_matches(':').split_whitespace().collect();
+        if scr.is_empty() {
+            return Err(format!("{ctx}: match without scrutinee"));
+        }
+        if lines.len() <= 1 {
+            return Err(format!("{ctx}: match without cases"));
+        }
         let mut k = 1;
         while k < lines.len() {
             let cl = lines[k];
@@ -320,22 +359,37 @@ fn walk(
     Ok(())
 }
 
-fn fixpoint(mut t: String, sub: &BTreeMap<String, String>) -> String {
+fn fixpoint<'a>(
+    ctx: &str,
+    start: &'a str,
+    sub: &BTreeMap<String, String>,
+    skip: Option<&str>,
+) -> Result<Cow<'a, str>, String> {
+    let mut cur = Cow::Borrowed(start);
     for _ in 0..40 {
-        let t2 = subst(&t, sub);
-        if t2 == t {
-            break;
-        }
-        t = t2;
+        let Some(next) = subst_skip(&cur, sub, skip) else {
+            return Ok(cur);
+        };
+        cur = Cow::Owned(next);
     }
-    t
+    if subst_skip(&cur, sub, skip).is_none() {
+        return Ok(cur);
+    }
+    Err(format!("{ctx}: substitution did not converge: {start}"))
 }
 
 fn natish(t: &str) -> bool {
-    let t: String = t.chars().filter(|c| *c != ' ').collect();
-    !t.is_empty()
-        && t.chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '+')
+    let mut any = false;
+    for b in t.bytes() {
+        if b == b' ' {
+            continue;
+        }
+        if !(is_word_byte(b) || b == b'+') {
+            return false;
+        }
+        any = true;
+    }
+    any
 }
 
 /// Generate the definition laws of `src` (definitions in `skip` excepted),
@@ -348,16 +402,15 @@ pub fn generate(
     laws_alias: &str,
     skip: &[&str],
 ) -> Result<Generated, String> {
-    let spec = parse(src);
+    let spec = parse(src)?;
     let mut laws = Vec::new();
     let mut proofs = Vec::new();
-    for (head, body) in &spec.defs {
-        let (name, params, ret) = parse_head(head)?;
+    for ((name, params, ret), body) in &spec.defs {
         if skip.contains(&name.as_str()) {
             continue;
         }
         let mut clauses = Vec::new();
-        walk(&spec, &name, body, &BTreeMap::new(), &params, &mut clauses)?;
+        walk(&spec, name, body, &BTreeMap::new(), params, &mut clauses)?;
         let many = clauses.len() > 1;
         let mut eqs = Vec::new();
         let mut fors = Vec::new();
@@ -373,48 +426,33 @@ pub fn generate(
                 })
                 .collect();
             let local: BTreeSet<String> = ren.values().cloned().collect();
-            let args: Vec<String> = params
-                .iter()
-                .map(|(pn, _)| {
-                    let others: BTreeMap<String, String> = c
-                        .sub
-                        .iter()
-                        .filter(|(k, _)| *k != pn)
-                        .map(|(k, v)| (k.clone(), v.clone()))
-                        .collect();
-                    let t = fixpoint(
-                        c.sub.get(pn).cloned().unwrap_or_else(|| pn.clone()),
-                        &others,
-                    );
-                    let t = if natish(&t) { norm_nat(&t) } else { t };
-                    qualify(&subst(&t, &ren), &spec.names, &local, alias)
-                })
-                .collect();
+            let mut args = Vec::with_capacity(params.len());
+            for (pn, _) in params {
+                let init = c.sub.get(pn).unwrap_or(pn);
+                let t = fixpoint(name, init, &c.sub, Some(pn.as_str()))?;
+                let t = if natish(&t) {
+                    let norm = norm_nat(&t).map_err(|e| format!("{name}: {e}"))?;
+                    Cow::Owned(norm)
+                } else {
+                    t
+                };
+                let renamed = subst_skip(&t, &ren, None);
+                let arg = renamed.as_deref().unwrap_or(&t);
+                args.push(qualify(arg, &spec.names, &local, alias));
+            }
+            let emit = |text: &str| -> Result<String, String> {
+                let fixed = fixpoint(name, text, &c.sub, None)?;
+                let renamed = subst_skip(&fixed, &ren, None);
+                let src_text = renamed.as_deref().unwrap_or(&fixed);
+                Ok(qualify(src_text, &spec.names, &local, alias))
+            };
             let lhs = format!("{alias}.{name}({})", args.join(", "));
             // a matched scrutinee in the body stands for its pattern
-            let rhs = qualify(
-                &subst(&fixpoint(c.expr.clone(), &c.sub), &ren),
-                &spec.names,
-                &local,
-                alias,
-            );
-            let rty = qualify(
-                &subst(&fixpoint(ret.clone(), &c.sub), &ren),
-                &spec.names,
-                &local,
-                alias,
-            );
+            let rhs = emit(&c.expr)?;
+            let rty = emit(ret)?;
             eqs.push(format!("{{{lhs} == {rhs} : {rty}}}"));
             for (v, t) in &c.vars {
-                fors.push((
-                    ren[v].clone(),
-                    qualify(
-                        &subst(&fixpoint(t.clone(), &c.sub), &ren),
-                        &spec.names,
-                        &local,
-                        alias,
-                    ),
-                ));
+                fors.push((ren[v].clone(), emit(t)?));
             }
         }
         let mut law = format!("# [def] {name}\nlaw {name}_def:\n");
@@ -440,3 +478,7 @@ pub fn generate(
         proofs: proofs.join("\n"),
     })
 }
+
+#[cfg(test)]
+#[path = "laws_tests.rs"]
+mod tests;

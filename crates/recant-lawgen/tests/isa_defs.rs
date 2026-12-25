@@ -118,3 +118,56 @@ fn unsupported_syntax_is_an_error() {
         );
     }
 }
+
+#[test]
+fn crlf_isa_matches_lf_output() {
+    let lf = recant_lawgen::generate(ISA, "I", "Defs", &["main"]);
+    let lf = lf.expect("lf isa");
+    let crlf_src = ISA.replace('\n', "\r\n");
+    let crlf = recant_lawgen::generate(&crlf_src, "I", "Defs", &["main"]);
+    let crlf = crlf.expect("crlf isa");
+    assert_eq!(crlf, lf);
+}
+
+#[test]
+fn malformed_isa_edits_return_err_without_panicking() {
+    let unterminated = format!("{ISA}\ndef dangling(+x: Nat) -> Nat");
+    let res = recant_lawgen::generate(&unterminated, "I", "Defs", &["main"]);
+    let err = res.expect_err("unterminated def header");
+    assert!(err.contains("unterminated def header"), "{err}");
+
+    let bad_field = ISA.replacen("head: Word(32n)", "head", 1);
+    assert_ne!(bad_field, ISA);
+    let res = recant_lawgen::generate(&bad_field, "I", "Defs", &["main"]);
+    let err = res.expect_err("missing field type");
+    assert!(err.contains("field without a type"), "{err}");
+
+    let old = "def lit(+x: U32) -> Word(32n):";
+    let no_params = ISA.replacen(old, "def lit -> Word(32n):", 1);
+    assert_ne!(no_params, ISA);
+    let res = recant_lawgen::generate(&no_params, "I", "Defs", &["main"]);
+    let err = res.expect_err("missing parameter list");
+    assert!(err.contains("no parameter list"), "{err}");
+
+    let old = "def rotr1(+w: Word(32n)) -> Word(32n):";
+    let new = "def rotr1(+p: Nat, +w: Word(0n+p)) -> Word(32n):";
+    let zero_plus = ISA.replacen(old, new, 1);
+    assert_ne!(zero_plus, ISA);
+    let res = recant_lawgen::generate(&zero_plus, "I", "Defs", &["main"]);
+    let err = res.expect_err("0n+p predecessor");
+    assert!(err.contains("no predecessor"), "{err}");
+
+    let old = "  match x:\n    case U32{w}:\n      w\n";
+    let empty_match = ISA.replacen(old, "  match x:\n", 1);
+    assert_ne!(empty_match, ISA);
+    let res = recant_lawgen::generate(&empty_match, "I", "Defs", &["main"]);
+    let err = res.expect_err("match without cases");
+    assert!(err.contains("match without cases"), "{err}");
+
+    let old = "    case 0n 1n+q:\n";
+    let tabbed = ISA.replacen(old, "    case 0n\t1n+q:\n", 1);
+    assert_ne!(tabbed, ISA);
+    let base = recant_lawgen::generate(ISA, "I", "Defs", &["main"]);
+    let got = recant_lawgen::generate(&tabbed, "I", "Defs", &["main"]);
+    assert_eq!(got.expect("tabbed case"), base.expect("lf isa"));
+}

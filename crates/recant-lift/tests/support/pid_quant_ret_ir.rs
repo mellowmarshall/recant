@@ -10,65 +10,23 @@
 //! `recant-smt/tests/certs/pid_quant_ret.rs`.
 
 use crate::key_gen_ir;
-use std::path::Path;
-use std::process::Command;
 
 fn build_inc_workloads_ir(manifest_dir: &str, tmp_dir: &str, debuginfo: u8) -> String {
-    let tag = format!("workloads-pid-quant-ret-inc-dbg{debuginfo}");
-    let dbg_flag = format!("debuginfo={debuginfo}");
-    let opt_flags: Vec<&str> = recant_lift::llvm::RUSTC_FLAGS
-        .iter()
-        .copied()
-        .filter(|f| !["--edition", "2024"].contains(f))
-        .collect();
-    let mut keys: Vec<&[u8]> = vec![
-        recant_lift::llvm::RUSTC_TARGET.as_bytes(),
-        dbg_flag.as_bytes(),
-        b"inc=1",
-    ];
-    for f in &opt_flags {
-        keys.push(f.as_bytes());
-    }
-    let text = crate::ir::cached_build(&tag, &keys, || {
-        let dir = Path::new(tmp_dir).join(format!("{tag}-{}", std::process::id()));
-        let out = dir.join(format!("{tag}.ll"));
-        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
-        let status = Command::new(cargo)
-            .current_dir(Path::new(manifest_dir).join("../.."))
-            .env("RUSTC_WRAPPER", "")
-            .env("RUSTC_WORKSPACE_WRAPPER", "")
-            .env("CARGO_INCREMENTAL", "1")
-            .env_remove("CARGO_PROFILE_DEV_DEBUG")
-            .args(["rustc", "--locked", "--quiet", "-p", "recant-workloads"])
-            .args(["--lib", "--no-default-features", "--target"])
-            .arg(recant_lift::llvm::RUSTC_TARGET)
-            .arg("--target-dir")
-            .arg(dir.join("target"))
-            .arg("--")
-            .arg(format!("--emit=llvm-ir={}", out.display()))
-            .args(&opt_flags)
-            .args(["-C", &dbg_flag])
-            .status()
-            .expect("cargo runs");
-        assert!(
-            status.success(),
-            "cargo rustc --emit=llvm-ir ({tag}) failed"
-        );
-        let ir = std::fs::read_to_string(&out).expect("read IR");
-        let _ = std::fs::remove_dir_all(&dir);
-        ir
-    });
+    let text = match debuginfo {
+        0 => key_gen_ir::ir_inc_dbg0(manifest_dir, tmp_dir),
+        _ => key_gen_ir::ir_inc_dbg2(manifest_dir, tmp_dir),
+    };
     let syms = [
-        integrator_sym(&text),
-        reset_sym(&text),
-        pid_new_sym(&text),
-        pid_step_sym(&text),
-        relu_sym(&text),
-        requantize_sym(&text),
-        multiplier_sym(&text),
+        integrator_sym(text),
+        reset_sym(text),
+        pid_new_sym(text),
+        pid_step_sym(text),
+        relu_sym(text),
+        requantize_sym(text),
+        multiplier_sym(text),
     ];
     let refs: Vec<&str> = syms.iter().map(String::as_str).collect();
-    key_gen_ir::slice(&text, &refs)
+    key_gen_ir::slice(text, &refs)
 }
 
 /// Untouched `recant-workloads` compiled with `-C debuginfo=0` and

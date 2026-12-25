@@ -7,6 +7,7 @@
 //! `recant-smt/tests/certs/thumbv7em.rs`.
 #![allow(dead_code)]
 
+use std::ffi::OsString;
 use std::path::Path;
 use std::process::Command;
 
@@ -25,7 +26,7 @@ pub const KERNELS: [(&str, &str); 6] = [
     ("sha256", "round"),
 ];
 
-pub fn compile_workloads(manifest_dir: &str, tmp_dir: &str, target: &str, debuginfo: u8) -> String {
+fn build_workloads(manifest_dir: &str, tmp_dir: &str, target: &str, debuginfo: u8) -> String {
     let tag = format!("workloads-thumbv7em-{target}-d{debuginfo}");
     let mut keys: Vec<Vec<u8>> = vec![target.as_bytes().to_vec(), vec![debuginfo]];
     for f in recant_lift::llvm::RUSTC_FLAGS {
@@ -54,6 +55,9 @@ pub fn compile_workloads(manifest_dir: &str, tmp_dir: &str, target: &str, debugi
         let lib = dir.join("lib.rs");
         std::fs::write(&lib, root).expect("write lib.rs");
         let out = dir.join("workloads.ll");
+        let mut remap = OsString::from("--remap-path-prefix=");
+        remap.push(&dir);
+        remap.push("=/recant-tmp");
         let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
         let ws = Path::new(manifest_dir).join("../..");
         let status = Command::new(rustc)
@@ -64,6 +68,7 @@ pub fn compile_workloads(manifest_dir: &str, tmp_dir: &str, target: &str, debugi
             .args(recant_lift::llvm::RUSTC_FLAGS)
             .args(["-C", &format!("debuginfo={debuginfo}"), "-o"])
             .arg(&out)
+            .arg(&remap)
             .arg(&lib)
             .status()
             .expect("rustc runs");
@@ -72,6 +77,26 @@ pub fn compile_workloads(manifest_dir: &str, tmp_dir: &str, target: &str, debugi
         let _ = std::fs::remove_dir_all(&dir);
         text
     })
+}
+
+pub fn ir(manifest_dir: &str, tmp_dir: &str, target: &str, debuginfo: u8) -> &'static str {
+    static HF0: recant_meter::Once<String> = recant_meter::Once::new();
+    static HF2: recant_meter::Once<String> = recant_meter::Once::new();
+    static EI0: recant_meter::Once<String> = recant_meter::Once::new();
+    static EI2: recant_meter::Once<String> = recant_meter::Once::new();
+    let slot = match (target, debuginfo) {
+        ("thumbv7em-none-eabihf", 0) => &HF0,
+        ("thumbv7em-none-eabihf", 2) => &HF2,
+        ("thumbv7em-none-eabi", 0) => &EI0,
+        ("thumbv7em-none-eabi", 2) => &EI2,
+        (_, 0 | 2) => panic!("unsupported thumbv7em target `{target}`"),
+        _ => panic!("unsupported debuginfo={debuginfo}"),
+    };
+    slot.get_or_init(|| build_workloads(manifest_dir, tmp_dir, target, debuginfo))
+}
+
+pub fn compile_workloads(manifest_dir: &str, tmp_dir: &str, target: &str, debuginfo: u8) -> String {
+    ir(manifest_dir, tmp_dir, target, debuginfo).to_string()
 }
 
 pub fn find_symbol(ir: &str, module: &str, func: &str) -> String {

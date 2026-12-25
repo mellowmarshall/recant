@@ -7,6 +7,7 @@
 //! `recant-smt/tests/certs/aarch64.rs`.
 #![allow(dead_code)]
 
+use std::ffi::OsString;
 use std::path::Path;
 use std::process::Command;
 
@@ -24,7 +25,7 @@ pub const KERNELS: [(&str, &str); 5] = [
     ("sha256", "round"),
 ];
 
-pub fn compile_workloads(manifest_dir: &str, tmp_dir: &str, debuginfo: u8) -> String {
+fn build_workloads(manifest_dir: &str, tmp_dir: &str, debuginfo: u8) -> String {
     let tag = format!("workloads-aarch64-d{debuginfo}");
     let mut keys: Vec<Vec<u8>> = vec![TARGET.as_bytes().to_vec(), vec![debuginfo]];
     for f in recant_lift::llvm::RUSTC_FLAGS {
@@ -53,6 +54,9 @@ pub fn compile_workloads(manifest_dir: &str, tmp_dir: &str, debuginfo: u8) -> St
         let lib = dir.join("lib.rs");
         std::fs::write(&lib, root).expect("write lib.rs");
         let out = dir.join("workloads.ll");
+        let mut remap = OsString::from("--remap-path-prefix=");
+        remap.push(&dir);
+        remap.push("=/recant-tmp");
         let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
         let ws = Path::new(manifest_dir).join("../..");
         let status = Command::new(rustc)
@@ -63,6 +67,7 @@ pub fn compile_workloads(manifest_dir: &str, tmp_dir: &str, debuginfo: u8) -> St
             .args(recant_lift::llvm::RUSTC_FLAGS)
             .args(["-C", &format!("debuginfo={debuginfo}"), "-o"])
             .arg(&out)
+            .arg(&remap)
             .arg(&lib)
             .status()
             .expect("rustc runs");
@@ -71,6 +76,21 @@ pub fn compile_workloads(manifest_dir: &str, tmp_dir: &str, debuginfo: u8) -> St
         let _ = std::fs::remove_dir_all(&dir);
         text
     })
+}
+
+pub fn ir(manifest_dir: &str, tmp_dir: &str, debuginfo: u8) -> &'static str {
+    static D0: recant_meter::Once<String> = recant_meter::Once::new();
+    static D2: recant_meter::Once<String> = recant_meter::Once::new();
+    let slot = match debuginfo {
+        0 => &D0,
+        2 => &D2,
+        _ => panic!("unsupported debuginfo={debuginfo}"),
+    };
+    slot.get_or_init(|| build_workloads(manifest_dir, tmp_dir, debuginfo))
+}
+
+pub fn compile_workloads(manifest_dir: &str, tmp_dir: &str, debuginfo: u8) -> String {
+    ir(manifest_dir, tmp_dir, debuginfo).to_string()
 }
 
 pub fn find_symbol(ir: &str, module: &str, func: &str) -> String {

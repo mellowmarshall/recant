@@ -14,12 +14,16 @@ fn build_workloads_ir(
     tag: &str,
     opt_flags: &[&str],
     debuginfo: u8,
+    incremental: bool,
 ) -> String {
     let dbg_flag = format!("debuginfo={debuginfo}");
     let mut keys: Vec<&[u8]> = vec![
         recant_lift::llvm::RUSTC_TARGET.as_bytes(),
         dbg_flag.as_bytes(),
     ];
+    if incremental {
+        keys.push(b"inc=1");
+    }
     for f in opt_flags {
         keys.push(f.as_bytes());
     }
@@ -27,10 +31,15 @@ fn build_workloads_ir(
         let dir = Path::new(tmp_dir).join(format!("{tag}-{}", std::process::id()));
         let out = dir.join(format!("{tag}.ll"));
         let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
-        let status = Command::new(cargo)
-            .current_dir(Path::new(manifest_dir).join("../.."))
+        let mut cmd = Command::new(cargo);
+        cmd.current_dir(Path::new(manifest_dir).join("../.."))
             .env("RUSTC_WRAPPER", "")
-            .env("RUSTC_WORKSPACE_WRAPPER", "")
+            .env("RUSTC_WORKSPACE_WRAPPER", "");
+        if incremental {
+            cmd.env("CARGO_INCREMENTAL", "1")
+                .env_remove("CARGO_PROFILE_DEV_DEBUG");
+        }
+        let status = cmd
             .args(["rustc", "--locked", "--quiet", "-p", "recant-workloads"])
             .args(["--lib", "--no-default-features", "--target"])
             .arg(recant_lift::llvm::RUSTC_TARGET)
@@ -67,7 +76,8 @@ pub fn ir(manifest_dir: &str, tmp_dir: &str) -> &'static str {
     static IR: recant_meter::Once<String> = recant_meter::Once::new();
     IR.get_or_init(|| {
         let flags = default_workloads_flags();
-        build_workloads_ir(manifest_dir, tmp_dir, "workloads-opt1-dbg0", &flags, 0)
+        let tag = "workloads-opt1-dbg0";
+        build_workloads_ir(manifest_dir, tmp_dir, tag, &flags, 0, false)
     })
 }
 
@@ -78,7 +88,28 @@ pub fn ir_dbg2(manifest_dir: &str, tmp_dir: &str) -> &'static str {
     static IR: recant_meter::Once<String> = recant_meter::Once::new();
     IR.get_or_init(|| {
         let flags = default_workloads_flags();
-        build_workloads_ir(manifest_dir, tmp_dir, "workloads-opt1-dbg2", &flags, 2)
+        let tag = "workloads-opt1-dbg2";
+        build_workloads_ir(manifest_dir, tmp_dir, tag, &flags, 2, false)
+    })
+}
+
+#[allow(dead_code)]
+pub fn ir_inc_dbg0(manifest_dir: &str, tmp_dir: &str) -> &'static str {
+    static IR: recant_meter::Once<String> = recant_meter::Once::new();
+    IR.get_or_init(|| {
+        let flags = default_workloads_flags();
+        let tag = "workloads-opt1-inc-dbg0";
+        build_workloads_ir(manifest_dir, tmp_dir, tag, &flags, 0, true)
+    })
+}
+
+#[allow(dead_code)]
+pub fn ir_inc_dbg2(manifest_dir: &str, tmp_dir: &str) -> &'static str {
+    static IR: recant_meter::Once<String> = recant_meter::Once::new();
+    IR.get_or_init(|| {
+        let flags = default_workloads_flags();
+        let tag = "workloads-opt1-inc-dbg2";
+        build_workloads_ir(manifest_dir, tmp_dir, tag, &flags, 2, true)
     })
 }
 
@@ -101,6 +132,7 @@ pub fn ir_opt2(manifest_dir: &str, tmp_dir: &str) -> &'static str {
                 "codegen-units=1",
             ],
             0,
+            false,
         )
     })
 }
@@ -383,17 +415,18 @@ pub fn near_misses(ir: &str) -> Vec<NearMiss> {
 pub fn edge_ir(manifest_dir: &str, tmp_dir: &str) -> &'static str {
     static IR: recant_meter::Once<String> = recant_meter::Once::new();
     IR.get_or_init(|| {
+        let edge = Path::new(manifest_dir)
+            .join("../recant-lift/tests/support/const_args_edge.rs")
+            .canonicalize()
+            .expect("const_args_edge.rs");
+        let edge_bytes = std::fs::read(&edge).expect("read const_args_edge.rs");
         crate::ir::cached_build(
             "const-args-edge",
-            &[recant_lift::llvm::RUSTC_TARGET.as_bytes()],
+            &[recant_lift::llvm::RUSTC_TARGET.as_bytes(), &edge_bytes],
             || {
                 let dir =
                     Path::new(tmp_dir).join(format!("const-args-edge-{}", std::process::id()));
                 std::fs::create_dir_all(&dir).expect("temporary directory");
-                let edge = Path::new(manifest_dir)
-                    .join("../recant-lift/tests/support/const_args_edge.rs")
-                    .canonicalize()
-                    .expect("const_args_edge.rs");
                 let (src, out) = (dir.join("lib.rs"), dir.join("edge.ll"));
                 let root = format!("#![no_std]\n#[path = {edge:?}]\npub mod edge;\n");
                 std::fs::write(&src, root).expect("write lib.rs");

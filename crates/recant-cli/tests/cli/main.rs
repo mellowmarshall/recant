@@ -216,6 +216,7 @@ mod selfhost_idxarg;
 mod selfhost_imports;
 mod selfhost_limits;
 mod selfhost_limits_parity;
+mod selfhost_main_bugs;
 mod selfhost_match;
 mod selfhost_mempark;
 mod selfhost_modern;

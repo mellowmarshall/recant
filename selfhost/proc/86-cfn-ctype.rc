@@ -185,12 +185,12 @@ procedure oyname
   burn oyx
 
 procedure oydecl
-  oyz ^= nct[oyd2];
-  if oyz == 2 then
+  oyz3 ^= nct[oyd2];
+  if oyz3 == 2 then
     rt ^= oye1;
     call refuse_at
-  fi oyz == 2;
-  if oyz == 1 then
+  fi oyz3 == 2;
+  if oyz3 == 1 then
     oyc ^= ny[oyd2];
     oyc += 1
   else
@@ -202,8 +202,8 @@ procedure oydecl
     burn ohcs;
     oyc ^= ohc != 0;
     burn ohc
-  fi oyz == 1;
-  burn oyz
+  fi oyz3 == 1;
+  burn oyz3
 
 procedure oylook
   oqj ^= oyp;

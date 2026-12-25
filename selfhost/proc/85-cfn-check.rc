@@ -297,14 +297,15 @@ procedure oyslist
     if oysk == F_MATCH then
       call oymatch
     fi oysk == F_MATCH;
-    oxv2 ^= nc[oyws];
-    if oysk == F_RET && oxv2 == 2 then
-      call oyvret
-    fi oysk == F_RET && oxv2 == 2;
-    if oysk == F_RET && oxv2 != 2 then
-      call oyret
-    fi oysk == F_RET && oxv2 != 2;
-    burn oxv2;
+    if oysk == F_RET then
+      oyvr ^= nc[oyws];
+      if oyvr == 2 then
+        call oyvret
+      else
+        call oyret
+      fi oyvr == 2;
+      burn oyvr
+    fi oysk == F_RET;
     if oysk == F_ASSERT then
       call oyassert
     fi oysk == F_ASSERT;

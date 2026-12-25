@@ -105,19 +105,19 @@ procedure vz9
 procedure zqu
   su ^= sr < zq0;
   sr -= zq0;
-  s2 ^= sh < sz || (sh == sz && su != 0);
+  zq_b ^= sh < sz || (sh == sz && su != 0);
   sh -= sz + su;
-  ss -= zqf + s2;
-  burn s2;
+  ss -= zqf + zq_b;
+  burn zq_b;
   burn su
 
 procedure yzm
   su ^= sr + zq0 < sr;
   sr += zq0;
-  s2 ^= sh + sz < sh || (su != 0 && sh + sz + 1 == 0);
+  zq_b ^= sh + sz < sh || (su != 0 && sh + sz + 1 == 0);
   sh += sz + su;
-  ss += zqf + s2;
-  burn s2;
+  ss += zqf + zq_b;
+  burn zq_b;
   burn su
 
 procedure vza

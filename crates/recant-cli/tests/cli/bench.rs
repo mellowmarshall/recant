@@ -1,9 +1,10 @@
 //! `recant bench` on the real binary: verified runs, timing statistics,
 //! optimizer comparisons and the three report formats.
 
+use crate::cli_json::{self, Json};
 use crate::support::{Ran, Temp, examples_dir, recant};
 use recant_cli::exit::Exit;
-use std::process::Command;
+use std::collections::BTreeMap;
 
 const DOT_STORE: &str = "1,2,3,4,5,6,0,0";
 const EXPR_STORE: &str = "0x12345678,0x9abcdef0,0,0,0,0,0,0";
@@ -19,67 +20,83 @@ fn bench(name: &str, extra: &[&str]) -> Ran {
     recant(&args)
 }
 
-const CHECKS: &str = "
-assert s['schema'] == 'recant.bench.v1'
-for r in s['results']:
-    t = r['timing']
-    assert t['min_ns'] <= t['median_ns'] <= t['max_ns'], t
-    assert t['min_ns'] <= t['p95_ns'] <= t['max_ns'], t
-    assert t['min_ns'] <= t['mean_ns'] <= t['max_ns'], t
-    for k in ('iters_per_sec', 'steps_per_sec'):
-        assert t[k] is None or (isinstance(t[k], float) and t[k] >= 0), t
-    u = 'steps' if r['engine'] == 'mir' else 'cycles'
-    c = r['counts']
-    assert c['total_' + u] == c['forward_' + u] + c['backward_' + u], c
-    assert c['forward_' + u] > 0, c
-    if s['mode'] == 'forward':
-        assert c['backward_' + u] == 0, c
-    assert ('code_words' in c) == (r['engine'] == 'emu'), c
-";
-
-fn json(r: &Ran, assertions: &str) {
+fn parse_bench(r: &Ran) -> Json {
     assert_eq!(r.code, Exit::Ok, "{r:?}");
-    let code = format!(
-        "import sys, json, math\nraw = sys.argv[1]\nassert 'NaN' not in raw and 'Infinity' not in raw\ns = json.loads(raw)\n{CHECKS}\n{assertions}"
-    );
-    let out = Command::new("python3")
-        .args(["-I", "-c", &code, &r.out])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{r:?}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let s = cli_json::parse(&r.out);
+    assert_eq!(s.field("schema").as_str(), "recant.bench.v1", "{r:?}");
+    let mode = s.field("mode").as_str();
+    for res in s.field("results").as_arr() {
+        let t = res.field("timing");
+        let min_ns = t.field("min_ns").as_i64();
+        let median_ns = t.field("median_ns").as_i64();
+        let mean_ns = t.field("mean_ns").as_i64();
+        let p95_ns = t.field("p95_ns").as_i64();
+        let max_ns = t.field("max_ns").as_i64();
+        assert!(min_ns <= median_ns && median_ns <= max_ns, "{t:?}");
+        assert!(min_ns <= p95_ns && p95_ns <= max_ns, "{t:?}");
+        assert!(min_ns <= mean_ns && mean_ns <= max_ns, "{t:?}");
+        for k in ["iters_per_sec", "steps_per_sec"] {
+            let v = t.field(k);
+            assert!(
+                v.is_null() || matches!(v, Json::Float(f) if *f >= 0.0),
+                "{t:?}"
+            );
+        }
+        let engine = res.field("engine").as_str();
+        let unit = if engine == "mir" { "steps" } else { "cycles" };
+        let c = res.field("counts");
+        let fwd = c.field(&format!("forward_{unit}")).as_i64();
+        let bwd = c.field(&format!("backward_{unit}")).as_i64();
+        let total = c.field(&format!("total_{unit}")).as_i64();
+        assert_eq!(total, fwd + bwd, "{c:?}");
+        assert!(fwd > 0, "{c:?}");
+        if mode == "forward" {
+            assert_eq!(bwd, 0, "{c:?}");
+        }
+        assert_eq!(c.get("code_words").is_some(), engine == "emu", "{c:?}");
+    }
+    s
 }
 
 #[test]
 fn bench_each_engine_forward_and_round_trip_json() {
     for (engine, results) in [
-        ("mir", "['mir']"),
-        ("emu", "['emu']"),
-        ("both", "['mir', 'emu']"),
+        ("mir", &["mir"][..]),
+        ("emu", &["emu"][..]),
+        ("both", &["mir", "emu"][..]),
     ] {
         for (mode, flag) in [("forward", None), ("round-trip", Some("--round-trip"))] {
             let mut extra = vec!["--store", DOT_STORE, "--engine", engine, "--json"];
             extra.extend(flag);
             let r = bench("dot_product.rc", &extra);
-            json(
-                &r,
-                &format!(
-                    "assert s['engine'] == '{engine}' and s['mode'] == '{mode}' and s['variants'] == 'baseline'
-assert s['warmup'] == 3 and s['iterations'] == 20 and s['comparison'] == []
-assert [r['engine'] for r in s['results']] == {results}
-for r in s['results']:
-    c = r['counts']
-    assert r['variant'] == 'baseline' and c['burns'] == 0
-    if r['engine'] == 'mir':
-        assert c['forward_steps'] == 12
-        assert c['backward_steps'] == (12 if s['mode'] == 'round-trip' else 0)
-    else:
-        assert c['code_words'] > 0 and c['ancillas'] >= 0 and c['spills'] >= 0"
-                ),
-            );
+            let s = parse_bench(&r);
+            assert_eq!(s.field("engine").as_str(), engine);
+            assert_eq!(s.field("mode").as_str(), mode);
+            assert_eq!(s.field("variants").as_str(), "baseline");
+            assert_eq!(s.field("warmup").as_i64(), 3);
+            assert_eq!(s.field("iterations").as_i64(), 20);
+            assert!(s.field("comparison").as_arr().is_empty());
+            let got_engines: Vec<&str> = s
+                .field("results")
+                .as_arr()
+                .iter()
+                .map(|row| row.field("engine").as_str())
+                .collect();
+            assert_eq!(got_engines, results);
+            for row in s.field("results").as_arr() {
+                let c = row.field("counts");
+                assert_eq!(row.field("variant").as_str(), "baseline");
+                assert_eq!(c.field("burns").as_i64(), 0);
+                if row.field("engine").as_str() == "mir" {
+                    assert_eq!(c.field("forward_steps").as_i64(), 12);
+                    let want_bwd = if mode == "round-trip" { 12 } else { 0 };
+                    assert_eq!(c.field("backward_steps").as_i64(), want_bwd);
+                } else {
+                    assert!(c.field("code_words").as_i64() > 0);
+                    assert!(c.field("ancillas").as_i64() >= 0);
+                    assert!(c.field("spills").as_i64() >= 0);
+                }
+            }
         }
     }
 }
@@ -126,27 +143,64 @@ fn bench_compare_opt_json_reports_exact_deltas_on_both_engines() {
         ];
         args.extend_from_slice(extra);
         let r = bench("expressions.rc", &args);
-        json(
-            &r,
-            "assert s['variants'] == 'compare'
-res = {(r['variant'], r['engine']): r for r in s['results']}
-assert sorted(res) == [('baseline', 'emu'), ('baseline', 'mir'), ('opt', 'emu'), ('opt', 'mir')]
-assert [c['engine'] for c in s['comparison']] == ['mir', 'emu']
-for c in s['comparison']:
-    e, u = c['engine'], c['unit']
-    b, o = res[('baseline', e)], res[('opt', e)]
-    assert c['baseline'] == b['counts']['total_' + u] and c['opt'] == o['counts']['total_' + u]
-    assert c['delta'] == c['opt'] - c['baseline']
-    assert math.isclose(c['delta_pct'], c['delta'] * 100 / c['baseline'], abs_tol=1e-3)
-    assert c['speedup'] is None or c['speedup'] > 0
-    if e == 'emu':
-        k = c['code_words']
-        assert k['baseline'] == b['counts']['code_words'] and k['opt'] == o['counts']['code_words']
-        assert k['delta'] == k['opt'] - k['baseline']
-    else:
-        assert c['code_words'] is None
-assert any(c['delta'] < 0 for c in s['comparison']), s['comparison']",
+        let s = parse_bench(&r);
+        assert_eq!(s.field("variants").as_str(), "compare");
+        let res: BTreeMap<(&str, &str), &Json> = s
+            .field("results")
+            .as_arr()
+            .iter()
+            .map(|row| {
+                (
+                    (row.field("variant").as_str(), row.field("engine").as_str()),
+                    row,
+                )
+            })
+            .collect();
+        let keys: Vec<(&str, &str)> = res.keys().copied().collect();
+        assert_eq!(
+            keys,
+            [
+                ("baseline", "emu"),
+                ("baseline", "mir"),
+                ("opt", "emu"),
+                ("opt", "mir"),
+            ]
         );
+        let cmp = s.field("comparison").as_arr();
+        let cmp_engines: Vec<&str> = cmp.iter().map(|c| c.field("engine").as_str()).collect();
+        assert_eq!(cmp_engines, ["mir", "emu"]);
+        for c in cmp {
+            let e = c.field("engine").as_str();
+            let u = c.field("unit").as_str();
+            let b = res[&("baseline", e)];
+            let o = res[&("opt", e)];
+            let total_key = format!("total_{u}");
+            let baseline = c.field("baseline").as_i64();
+            let opt = c.field("opt").as_i64();
+            let delta = c.field("delta").as_i64();
+            assert_eq!(baseline, b.field("counts").field(&total_key).as_i64());
+            assert_eq!(opt, o.field("counts").field(&total_key).as_i64());
+            assert_eq!(delta, opt - baseline);
+            let delta_pct = c.field("delta_pct").as_f64();
+            let want_pct = delta as f64 * 100.0 / baseline as f64;
+            assert!(
+                (delta_pct - want_pct).abs() <= 1e-3,
+                "{delta_pct} vs {want_pct}"
+            );
+            let speedup = c.field("speedup");
+            assert!(speedup.is_null() || speedup.as_f64() > 0.0, "{c:?}");
+            if e == "emu" {
+                let k = c.field("code_words");
+                let kb = k.field("baseline").as_i64();
+                let ko = k.field("opt").as_i64();
+                assert_eq!(kb, b.field("counts").field("code_words").as_i64());
+                assert_eq!(ko, o.field("counts").field("code_words").as_i64());
+                assert_eq!(k.field("delta").as_i64(), ko - kb);
+            } else {
+                assert!(c.field("code_words").is_null(), "{c:?}");
+            }
+        }
+        assert!(cmp.iter().any(|c| c.field("delta").as_i64() < 0), "{cmp:?}");
     }
 }
 
@@ -156,10 +210,15 @@ fn bench_opt_and_compare_opt_in_human_and_markdown() {
         "expressions.rc",
         &["--store", EXPR_STORE, "--opt", "--json"],
     );
-    json(
-        &r,
-        "assert s['variants'] == 'opt' and [r['variant'] for r in s['results']] == ['opt']",
-    );
+    let s = parse_bench(&r);
+    assert_eq!(s.field("variants").as_str(), "opt");
+    let variants: Vec<&str> = s
+        .field("results")
+        .as_arr()
+        .iter()
+        .map(|row| row.field("variant").as_str())
+        .collect();
+    assert_eq!(variants, ["opt"]);
     let r = bench(
         "expressions.rc",
         &["--store", EXPR_STORE, "--engine", "both", "--compare-opt"],
@@ -230,13 +289,17 @@ fn bench_store_input_and_minimal_iterations() {
             "--json",
         ],
     );
-    json(
-        &r,
-        "assert s['warmup'] == 0 and s['iterations'] == 1
-for r in s['results']:
-    t = r['timing']
-    assert t['min_ns'] == t['median_ns'] == t['p95_ns'] == t['max_ns'] == t['mean_ns']",
-    );
+    let s = parse_bench(&r);
+    assert_eq!(s.field("warmup").as_i64(), 0);
+    assert_eq!(s.field("iterations").as_i64(), 1);
+    for row in s.field("results").as_arr() {
+        let t = row.field("timing");
+        let min = t.field("min_ns").as_i64();
+        assert_eq!(t.field("median_ns").as_i64(), min);
+        assert_eq!(t.field("p95_ns").as_i64(), min);
+        assert_eq!(t.field("max_ns").as_i64(), min);
+        assert_eq!(t.field("mean_ns").as_i64(), min);
+    }
 }
 
 #[test]
@@ -288,10 +351,14 @@ fn bench_stops_and_failed_round_trips_exit_1() {
         "memory/burn.rc",
         &["--store", "3,0", "--engine", "both", "--json"],
     );
-    json(
-        &r,
-        "assert [r['counts']['burns'] for r in s['results']] == [1, 2]",
-    );
+    let s = parse_bench(&r);
+    let burns: Vec<i64> = s
+        .field("results")
+        .as_arr()
+        .iter()
+        .map(|row| row.field("counts").field("burns").as_i64())
+        .collect();
+    assert_eq!(burns, [1, 2]);
     let r = bench(
         "memory/burn.rc",
         &["--store", "0,0", "--round-trip", "--engine", "both"],

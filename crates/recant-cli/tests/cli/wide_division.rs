@@ -1,7 +1,6 @@
 #![doc = "64-bit `/`, `%`, `/$`, `%$`, `*^` and `*^$` (#2087): random programs of them, each run on R-MIR and natively from random and edge stores, forward and then backward from the final store; both engines give one outcome, and the backward run gives the start back."]
 
-use crate::support::{Temp, recant_native};
-use std::path::PathBuf;
+use crate::support::{Temp, recant_native, shared_native_tmp};
 
 struct Rng(u64);
 
@@ -89,18 +88,12 @@ fn store(rng: &mut Rng) -> String {
         .join(",")
 }
 
-fn tmp() -> PathBuf {
-    let d = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("native-wide-division");
-    std::fs::create_dir_all(&d).expect("the native cache directory");
-    d
-}
-
 fn run(file: &str, store: &str, engine: &str, back: bool) -> String {
     let mut args = vec!["run", file, "--store", store, "--engine", engine];
     if back {
         args.push("--backward");
     }
-    let r = recant_native(&args, &tmp(), None);
+    let r = recant_native(&args, &shared_native_tmp(), None);
     r.out.trim_end().to_owned()
 }
 

@@ -4,20 +4,13 @@
 //! `SHorizon`; a `with` setup refuses it (`R-WF-028`); PISA-T refuses it
 //! with a diagnostic; `recant cost` counts it in the `io` class.
 
-use crate::support::{Ran, Temp, examples_dir, recant, recant_native};
+use crate::support::{Ran, Temp, examples_dir, recant, recant_native, shared_native_tmp};
 use recant_cli::exit::Exit;
-use std::path::PathBuf;
 use std::process::Command;
 
 fn until_end() -> String {
     let lang = examples_dir().parent().expect("spec/lang").to_path_buf();
     lang.join("io/until_end.rc").display().to_string()
-}
-
-fn tmp() -> PathBuf {
-    let d = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("native-in-end");
-    std::fs::create_dir_all(&d).expect("a temporary directory");
-    d
 }
 
 fn run(engine: &str, args: &[&str]) -> Ran {
@@ -27,13 +20,17 @@ fn run(engine: &str, args: &[&str]) -> Ran {
     if engine == "mir" {
         all.extend(["--budget", "64"]);
     }
-    recant_native(&all, &tmp(), None)
+    recant_native(&all, &shared_native_tmp(), None)
 }
 
 #[test]
 fn test_runs_the_until_end_vectors_on_mir_and_native() {
     for engine in ["mir", "native"] {
-        let r = recant_native(&["test", &until_end(), "--engine", engine], &tmp(), None);
+        let r = recant_native(
+            &["test", &until_end(), "--engine", engine],
+            &shared_native_tmp(),
+            None,
+        );
         assert_eq!(r.code, Exit::Ok, "{engine}: {r:?}");
         assert!(r.out.contains("4/4 vectors"), "{engine}: {r:?}");
     }

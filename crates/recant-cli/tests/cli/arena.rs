@@ -3,19 +3,13 @@
 //! on the free and reset paths and none on alloc and release; release
 //! stops before any write unless the block is the newest and zero again.
 
-use crate::support::{Ran, Temp, recant, recant_native};
+use crate::support::{Ran, Temp, recant, recant_native, shared_native_tmp};
 use recant_cli::exit::Exit;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 fn showcase() -> String {
     let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../spec/lang/ed2027/arena_showcase.rc");
     p.to_str().expect("utf-8 path").to_owned()
-}
-
-fn tmp() -> PathBuf {
-    let d = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("native-arena");
-    std::fs::create_dir_all(&d).expect("a temporary directory");
-    d
 }
 
 fn run(file: &str, engine: &str, args: &[&str]) -> Ran {
@@ -24,18 +18,26 @@ fn run(file: &str, engine: &str, args: &[&str]) -> Ran {
     if engine == "mir" {
         all.extend(["--fuel", "12"]);
     }
-    recant_native(&all, &tmp(), None)
+    recant_native(&all, &shared_native_tmp(), None)
 }
 
 #[test]
 fn arena_run_lines_pass_on_every_engine() {
     let file = showcase();
     for engine in ["mir", "emu", "native"] {
-        let r = recant_native(&["test", &file, "--engine", engine], &tmp(), None);
+        let r = recant_native(
+            &["test", &file, "--engine", engine],
+            &shared_native_tmp(),
+            None,
+        );
         assert_eq!(r.code, Exit::Ok, "{engine}: {r:?}");
         assert!(r.out.contains("7/7 vectors"), "{engine}: {r:?}");
     }
-    let r = recant_native(&["test", &file, "--engine", "both", "--opt"], &tmp(), None);
+    let r = recant_native(
+        &["test", &file, "--engine", "both", "--opt"],
+        &shared_native_tmp(),
+        None,
+    );
     assert_eq!(r.code, Exit::Ok, "--opt: {r:?}");
 }
 

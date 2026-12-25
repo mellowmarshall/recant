@@ -14,7 +14,7 @@
 
 use crate::analyze_lifted::kernels_ir;
 use crate::lift_support::ir as lift_ir;
-use crate::support::{Temp, example, examples_dir, recant};
+use crate::support::{Temp, TempDir, example, examples_dir, recant};
 use recant_ast::diag::Code;
 use recant_cli::exit::Exit;
 use recant_syntax::attrs::DENY_LOSS;
@@ -202,22 +202,28 @@ fn a_burning_run_is_refused_at_its_exact_lines_by_the_flag_and_the_attribute() {
 fn aes_ir() -> &'static str {
     static IR: recant_meter::Once<String> = recant_meter::Once::new();
     IR.get_or_init(|| {
-        let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("deny-aes128-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("temporary directory");
-        let src = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../recant-workloads/src/aes128.rs")
-            .canonicalize()
-            .expect("aes128.rs");
-        let lib = dir.join("lib.rs");
-        std::fs::write(
-            &lib,
-            format!("#![no_std]\n#[path = {src:?}]\npub mod aes128;\n"),
+        lift_ir::cached_build(
+            "deny-aes128-d2",
+            &[
+                b"recant_workloads".as_slice(),
+                recant_lift::llvm::RUSTC_TARGET.as_bytes(),
+                &[2u8],
+            ],
+            || {
+                let dir = TempDir::new("deny-aes128");
+                let src = Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../recant-workloads/src/aes128.rs")
+                    .canonicalize()
+                    .expect("aes128.rs");
+                let lib = dir.path().join("lib.rs");
+                std::fs::write(
+                    &lib,
+                    format!("#![no_std]\n#[path = {src:?}]\npub mod aes128;\n"),
+                )
+                .expect("lib.rs");
+                lift_ir::compile_crate_default(&path(&lib), "recant_workloads", 2)
+            },
         )
-        .expect("lib.rs");
-        let ir = lift_ir::compile_crate_default(&path(&lib), "recant_workloads", 2);
-        std::fs::remove_dir_all(&dir).ok();
-        ir
     })
 }
 

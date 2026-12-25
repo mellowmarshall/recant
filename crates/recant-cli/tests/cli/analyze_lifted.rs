@@ -290,10 +290,7 @@ fn cmos_rv32_refuses_ir_of_another_crate() {
 /// next one, a `--store` of 1 word for 4 arguments (also before any build).
 #[test]
 fn cmos_rv32_refuses_ir_of_another_target() {
-    let host = Temp::with(
-        "qr-host.ll",
-        &lift_ir::compile_crate_host(KERNELS, "kernels", 0),
-    );
+    let host = Temp::with("qr-host.ll", lift_ir::ir_host());
     let p = host.path().to_str().expect("UTF-8 path");
     let r = recant(&[
         "analyze",

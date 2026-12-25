@@ -97,16 +97,32 @@ pub fn park_window(v: impl Fn(f64) -> f64, limit: f64, reference: Reference) -> 
     }
     let (mut a, mut b) = (best - step, best + step);
     let g = (5.0_f64.sqrt() - 1.0) / 2.0;
-    for _ in 0..200 {
-        let c = b - g * (b - a);
-        let d = a + g * (b - a);
-        if c == a && d == b {
+    let mut c = b - g * (b - a);
+    let mut d = a + g * (b - a);
+    let mut vc = v(c);
+    let mut vd = v(d);
+    for _ in 0..80 {
+        if c <= a || d >= b || c >= d {
             break;
         }
-        if v(c) > v(d) {
+        if vc > vd {
             b = d;
+            d = c;
+            vd = vc;
+            c = b - g * (b - a);
+            if c <= a || c >= d {
+                break;
+            }
+            vc = v(c);
         } else {
             a = c;
+            c = d;
+            vc = vd;
+            d = a + g * (b - a);
+            if d >= b || d <= c {
+                break;
+            }
+            vd = v(d);
         }
     }
     let peak = 0.5 * (a + b);
@@ -115,7 +131,7 @@ pub fn park_window(v: impl Fn(f64) -> f64, limit: f64, reference: Reference) -> 
         Reference::Rail => 1.0,
     };
     let droop = |d: f64| (top - v(peak + d)) / 0.5;
-    if droop(0.0) > limit {
+    if reference == Reference::Rail && droop(0.0) > limit {
         return None;
     }
     let side = |sign: f64| {
@@ -145,4 +161,61 @@ pub fn park_window(v: impl Fn(f64) -> f64, limit: f64, reference: Reference) -> 
 /// own `ω·W/P` at the fundamental (energy participation: the losses add).
 pub fn participation_q(q_tank: f64, q_trap: f64, p: f64) -> f64 {
     1.0 / ((1.0 - p) / q_tank + p / q_trap)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn park_window_reuses_golden_point_and_preserves_accuracy() {
+        let limit = 1e-3_f64;
+        let closed = (1.0 - limit).acos();
+
+        let cos_calls = Cell::new(0_usize);
+        let (cl, cr) = park_window(
+            |th| {
+                cos_calls.set(cos_calls.get() + 1);
+                0.5 * (1.0 + th.cos())
+            },
+            limit,
+            Reference::OwnPeak,
+        )
+        .expect("cos window");
+        assert!(cos_calls.get() <= 4305, "cos calls {}", cos_calls.get());
+        assert!((cl - closed).abs() / closed <= 1e-6);
+        assert!((cr - closed).abs() / closed <= 1e-6);
+
+        let sin_calls = Cell::new(0_usize);
+        let (sl, sr) = park_window(
+            |th| {
+                sin_calls.set(sin_calls.get() + 1);
+                0.5 * (1.0 + th.sin())
+            },
+            limit,
+            Reference::OwnPeak,
+        )
+        .expect("sin window");
+        assert!(sin_calls.get() <= 4290, "sin calls {}", sin_calls.get());
+        assert!((sl - closed).abs() / closed <= 1e-6);
+        assert!((sr - closed).abs() / closed <= 1e-6);
+
+        let filt_calls = Cell::new(0_usize);
+        let (fl, fr) = park_window(
+            |th| {
+                filt_calls.set(filt_calls.get() + 1);
+                filtered_wave(th, 0.047, true)
+            },
+            limit,
+            Reference::OwnPeak,
+        )
+        .expect("filtered own peak");
+        assert!(filt_calls.get() <= 4295, "filt calls {}", filt_calls.get());
+        assert!(((fl + fr).to_degrees() - 24.556).abs() < 0.01);
+
+        let (rl, rr) = park_window(|th| filtered_wave(th, 0.047, true), limit, Reference::Rail)
+            .expect("filtered rail");
+        assert!(((rl + rr).to_degrees() - 24.473).abs() < 0.01);
+    }
 }

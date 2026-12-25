@@ -23,11 +23,18 @@ pub fn lock_bandwidth_rad_s(f0_hz: f64, q: f64, injection_ratio: f64) -> f64 {
 ///
 /// The phase approaches from above (`φ* + ε < φ0 < π − φ*`, target
 /// `φ* + ε`) or from below (`−π − φ* < φ0 < φ* − ε`, target `φ* − ε`);
-/// `π − φ*` is the unstable point. `None` unless `|Δω| < ω_L` (else lock is
-/// lost), `ε > 0`, and `φ0` lies in one of those ranges.
+/// `π − φ*` is the unstable point. `None` unless all inputs are finite,
+/// `|Δω| < ω_L` (else lock is lost), `ε > 0`, and `φ0` lies in one of those
+/// ranges.
 pub fn relock_time_s(lock_rad_s: f64, detuning_rad_s: f64, phi0: f64, eps: f64) -> Option<f64> {
     let (a, b) = (detuning_rad_s, lock_rad_s);
-    if !(b > 0.0 && a.abs() < b && eps > 0.0) {
+    if !(b.is_finite()
+        && b > 0.0
+        && a.abs() < b
+        && eps.is_finite()
+        && eps > 0.0
+        && phi0.is_finite())
+    {
         return None;
     }
     let star = (a / b).asin();
@@ -79,4 +86,25 @@ pub fn retune_break_even_cycles(
     q: f64,
 ) -> f64 {
     (remove_j + restore_j) / (PI / (4.0 * q) * removed_f * vdd_v * vdd_v)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relock_time_rejects_non_finite_inputs() {
+        assert_eq!(relock_time_s(f64::INFINITY, 1.0, 0.5, 0.01), None);
+        assert_eq!(relock_time_s(f64::INFINITY, 0.0, 0.5, 0.01), None);
+        assert_eq!(relock_time_s(f64::NAN, 0.0, 0.5, 0.01), None);
+        assert_eq!(relock_time_s(10.0, f64::INFINITY, 0.5, 0.01), None);
+        assert_eq!(relock_time_s(10.0, f64::NAN, 0.5, 0.01), None);
+        assert_eq!(relock_time_s(10.0, 1.0, f64::INFINITY, 0.01), None);
+        assert_eq!(relock_time_s(10.0, 1.0, f64::NEG_INFINITY, 0.01), None);
+        assert_eq!(relock_time_s(10.0, 1.0, f64::NAN, 0.01), None);
+        assert_eq!(relock_time_s(10.0, 1.0, 0.5, f64::INFINITY), None);
+        assert_eq!(relock_time_s(10.0, 1.0, 0.5, f64::NAN), None);
+        let t = relock_time_s(10.0, 1.0, 0.5, 0.01).expect("finite valid inputs");
+        assert!(t.is_finite() && t > 0.0);
+    }
 }

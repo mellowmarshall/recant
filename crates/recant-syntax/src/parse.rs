@@ -19,6 +19,8 @@ use recant_ast::span::Span;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+pub(crate) mod stack;
+
 /// The reading rules of recovery (spec/lang/README.md, Diagnostics): a
 /// broken statement is skipped to a statement boundary, a broken procedure
 /// to the next `procedure` (or `#` attribute starting one).
@@ -252,20 +254,7 @@ fn run_on_parse_stack_full(
     src: &str,
     file: Option<&FileContext<'_>>,
 ) -> Result<(Program, Found, &'static str), Box<crate::contracts::ParseFileError>> {
-    on_parse_stack(src, || parse_here_full(src, file))
-}
-
-fn on_parse_stack<T: Send>(src: &str, read: impl Fn() -> T + Send + Copy) -> T {
-    recant_meter::charge(recant_meter::Unit::Parse, src.len() as u64);
-    std::thread::scope(|s| {
-        match std::thread::Builder::new()
-            .stack_size(PARSE_STACK)
-            .spawn_scoped(s, recant_meter::carry(read))
-        {
-            Ok(h) => h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)),
-            Err(_) => read(),
-        }
-    })
+    stack::on_parse_stack(src, file.is_some(), || parse_here_full(src, file))
 }
 
 /// The stack of the parse thread: room for [`engine::MAX_DEPTH`] nested
@@ -282,7 +271,7 @@ pub fn with_concrete<T: Send>(
     src: &str,
     visit: impl Fn(Vec<Token>, Cst) -> T + Send + Copy,
 ) -> Result<T, Vec<Diagnostic>> {
-    on_parse_stack(src, move || {
+    stack::on_parse_stack(src, false, move || {
         parse_tokens(src, true).map(|p| visit(p.tokens, p.tree))
     })
 }

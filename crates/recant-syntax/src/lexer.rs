@@ -8,12 +8,16 @@
 //! bad number with the name characters it runs into), its diagnostic is
 //! recorded, and lexing goes on after it.
 
-use recant_ast::diag::Code;
+mod fallback;
+mod tables;
+#[cfg(test)]
+mod tests;
 
-use crate::engine::{self, Special, Stream};
-use crate::grammar::{KW_EDITION, KW_LEN, MUTABLE_QUALIFIER, Rule, TERMINALS};
-use recant_ast::diag::Diagnostic;
+use recant_ast::diag::{Code, Diagnostic};
 use recant_ast::span::Span;
+
+use crate::grammar::{KW_EDITION, KW_LEN, MUTABLE_QUALIFIER};
+use tables::{AsciiSet, Tables, tables};
 
 /// What a token is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,87 +78,29 @@ fn is_contextual(text: &str) -> bool {
     )
 }
 
-struct Chars<'a> {
-    chars: &'a [char],
-    modern: bool,
-    source: &'a str,
-    offsets: &'a [usize],
-}
-
-impl Chars<'_> {
-    fn is_method(&self, i: usize, text: &str) -> bool {
-        let dot = |at: usize| at.checked_sub(1).map(|at| self.chars[at]) == Some('.');
-        self.modern && text == "skip" && dot(i) && !dot(i.saturating_sub(1))
-    }
-
-    fn text(&self, start: usize, end: usize) -> &str {
-        &self.source[self.offsets[start]..self.offsets[end]]
-    }
-}
-
-impl Stream for Chars<'_> {
-    fn size(&self) -> usize {
-        self.chars.len()
-    }
-
-    fn terminal(&self, i: usize, t: &str) -> Option<usize> {
-        let mut j = i;
-        for c in t.chars() {
-            (self.chars.get(j) == Some(&c)).then_some(())?;
-            j += 1;
-        }
-        Some(j)
-    }
-
-    fn class(&self, _: usize, _: Rule) -> Option<bool> {
-        None
-    }
-
-    fn special(&self, i: usize, s: Special) -> Option<usize> {
-        let c = *self.chars.get(i)?;
-        let hit = match s {
-            Special::Tab => c == '\t',
-            Special::LineFeed => c == '\n',
-            Special::CarriageReturn => c == '\r',
-            Special::AnyExceptLineEnd => c != '\n' && c != '\r',
-            Special::Keyword | Special::LineBoundary | Special::ModernEdition => false,
-        };
-        hit.then_some(i + 1)
-    }
-
-    fn is_keyword(&self, i: usize, j: usize) -> bool {
-        let text = self.text(i, j);
-        !is_contextual(text)
-            && !self.is_method(i, text)
-            && (self.modern || !crate::edition::modern_only(text))
-            && TERMINALS.contains(&text)
-    }
-}
-
-/// The radix of a `number` tree's literal.
-fn radix(n: &engine::Cst) -> u32 {
-    match n.kids.first().map(|lit| lit.rule) {
-        Some(Rule::HexLiteral) => 16,
-        Some(Rule::BinaryLiteral) => 2,
-        _ => 10,
-    }
-}
-
-/// The value of the text of a `number` of `radix`, or `None` past
-/// 2^64 - 1: its digits after the prefix (`0x`, `0b`), without the digit
-/// separators `_`.
 fn value(text: &str, radix: u32) -> Option<u64> {
     let digits = match radix {
-        10 => text,
-        _ => text.get(2..)?,
+        10 => text.as_bytes(),
+        _ => text.as_bytes().get(2..)?,
     };
-    digits
-        .chars()
-        .filter(|&c| c != '_')
-        .try_fold(0u64, |acc, c| {
-            acc.checked_mul(u64::from(radix))?
-                .checked_add(u64::from(c.to_digit(radix)?))
-        })
+    let base = u64::from(radix);
+    let mut acc = 0u64;
+    for &byte in digits {
+        if byte == b'_' {
+            continue;
+        }
+        let digit = match byte {
+            b'0'..=b'9' => u64::from(byte - b'0'),
+            b'a'..=b'f' => u64::from(byte - b'a' + 10),
+            b'A'..=b'F' => u64::from(byte - b'A' + 10),
+            _ => return None,
+        };
+        if digit >= base {
+            return None;
+        }
+        acc = acc.checked_mul(base)?.checked_add(digit)?;
+    }
+    Some(acc)
 }
 
 /// Why `whole`, a number of `radix` whose literal is the first `len`
@@ -197,29 +143,96 @@ enum Next {
 }
 
 struct Lexer<'a> {
-    chars: &'a [char],
-    input: Chars<'a>,
+    src: &'a str,
+    bytes: &'a [u8],
+    modern: bool,
+    tables: &'static Tables,
 }
 
 impl Lexer<'_> {
-    /// The token that starts at character `i`, which is no layout and not
-    /// the end.
-    fn next(&self, i: usize) -> Next {
-        let chars = self.chars;
-        if let Some((end, byte_string)) = crate::literals::quoted_extent(chars, i) {
-            let rule = if byte_string {
-                Rule::ByteStringLiteral
+    fn is_method(&self, i: usize, text: &str) -> bool {
+        let dot = |at: usize| at.checked_sub(1).and_then(|k| self.bytes.get(k)) == Some(&b'.');
+        self.modern && text == "skip" && dot(i) && !dot(i.saturating_sub(1))
+    }
+
+    fn match_terminal(&self, i: usize, lead: u8) -> usize {
+        if !lead.is_ascii() {
+            return i;
+        }
+        let rest = &self.bytes[i..];
+        for &entry in &self.tables.by_byte[usize::from(lead)] {
+            if !self.modern && entry.modern_only {
+                continue;
+            }
+            if rest.starts_with(entry.text.as_bytes()) {
+                return i + entry.text.len();
+            }
+        }
+        i
+    }
+
+    fn scan_digits(&self, mut j: usize, digits: AsciiSet, sep: u8) -> usize {
+        let bytes = self.bytes;
+        while j < bytes.len() {
+            let b = bytes[j];
+            if digits.contains(b) {
+                j += 1;
+            } else if b == sep && bytes.get(j + 1).is_some_and(|&next| digits.contains(next)) {
+                j += 2;
             } else {
-                Rule::CharacterLiteral
-            };
-            let text = self.input.text(i, end);
-            if engine::run_end(&self.input, rule, i).is_ok_and(|at| at == end)
-                && let Some(bytes) = crate::literals::decode(text, byte_string)
-            {
+                break;
+            }
+        }
+        j
+    }
+
+    fn scan_number(&self, i: usize) -> (usize, u32) {
+        let bytes = self.bytes;
+        let t = self.tables;
+        if bytes[i] == t.hex_lead
+            && bytes.get(i + 1).is_some_and(|&b| t.hex_tag.contains(b))
+            && bytes.get(i + 2).is_some_and(|&b| t.hex_digit.contains(b))
+        {
+            return (self.scan_digits(i + 3, t.hex_digit, t.hex_sep), 16);
+        }
+        if bytes[i] == t.bin_lead
+            && bytes.get(i + 1).is_some_and(|&b| t.bin_tag.contains(b))
+            && bytes.get(i + 2).is_some_and(|&b| t.bin_digit.contains(b))
+        {
+            return (self.scan_digits(i + 3, t.bin_digit, t.bin_sep), 2);
+        }
+        (self.scan_digits(i + 1, t.digit, t.dec_sep), 10)
+    }
+
+    fn scan_string(&self, i: usize) -> usize {
+        let bytes = self.bytes;
+        let delim = self.tables.string_delim;
+        let mut j = i + 1;
+        while j < bytes.len() {
+            let b = bytes[j];
+            if b == b'\n' || b == b'\r' {
+                return i;
+            }
+            if b == delim {
+                return j + 1;
+            }
+            j += 1;
+        }
+        i
+    }
+
+    fn next(&self, i: usize) -> Next {
+        let bytes = self.bytes;
+        let t = self.tables;
+        if let Some((end, byte_string)) = crate::literals::quoted_extent(bytes, i) {
+            let text = &self.src[i..end];
+            let rule_ok =
+                t.fast_quoted || fallback::match_quoted_rule(self.src, i, end, byte_string);
+            if rule_ok && let Some(decoded) = crate::literals::decode(text, byte_string) {
                 let kind = if byte_string {
                     Kind::ByteString
                 } else {
-                    Kind::Character(bytes[0])
+                    Kind::Character(decoded[0])
                 };
                 return Next::Token(kind, end);
             }
@@ -229,141 +242,174 @@ impl Lexer<'_> {
                 "invalid character or byte-string literal".into(),
             );
         }
-        // the longest terminal (whatever the order of TERMINALS)
-        let input = &self.input;
-        #[allow(
-            clippy::chars_next_cmp,
-            reason = "Direct character comparison avoids repeated UTF-8 encoding in this hot scan."
-        )]
-        let term = TERMINALS
-            .iter()
-            .filter(|t| t.chars().next() == Some(chars[i]))
-            .filter(|t| input.modern || !crate::edition::modern_only(t))
-            .filter_map(|t| input.terminal(i, t))
-            .max()
-            .unwrap_or(i);
-        let ident = if chars[i].is_ascii_alphabetic() || chars[i] == '_' {
-            engine::run_end(input, Rule::Identifier, i).unwrap_or(i)
-        } else {
-            i
-        };
-        let number = chars[i]
-            .is_ascii_digit()
-            .then(|| engine::run(input, Rule::Number, i).ok())
-            .flatten();
-        let num_end = number.as_ref().map_or(i, |c| c.end);
-        let str_end = if chars[i] == '"' {
-            engine::run_end(input, Rule::StringLiteral, i).unwrap_or(i)
-        } else {
-            i
-        };
-        let end = term.max(ident).max(num_end).max(str_end);
-        let text = self.input.text(i, end);
-        if end == i {
-            return Next::Bad(
-                Code::BadCharacter,
-                i + 1,
-                format!("no token starts with {:?}", chars[i]),
-            );
+
+        let lead = bytes[i];
+
+        if t.name_start.contains(lead) {
+            let mut name_end = i + 1;
+            while name_end < bytes.len() && t.name_cont.contains(bytes[name_end]) {
+                name_end += 1;
+            }
+            let name_len = name_end - i;
+            let rest = &bytes[i..];
+            for &entry in &t.by_byte[usize::from(lead)] {
+                let len = entry.text.len();
+                if len < name_len {
+                    break;
+                }
+                if !self.modern && entry.modern_only {
+                    continue;
+                }
+                if len == name_len {
+                    if &bytes[i..name_end] == entry.text.as_bytes() {
+                        let named = is_contextual(entry.text) || self.is_method(i, entry.text);
+                        let kind = if named {
+                            Kind::Identifier
+                        } else {
+                            Kind::Terminal
+                        };
+                        return Next::Token(kind, name_end);
+                    }
+                } else if !entry.pure_name && rest.starts_with(entry.text.as_bytes()) {
+                    return Next::Token(Kind::Terminal, i + len);
+                }
+            }
+            return Next::Token(Kind::Identifier, name_end);
         }
-        if end == str_end && end > term {
-            return Next::Token(Kind::String, end);
-        }
-        if let Some(n) = number.filter(|_| end == num_end && end > term) {
-            let radix = radix(&n);
-            // the name characters and digits the number runs into (a digit
-            // can follow only a binary literal)
-            let tail = (end..chars.len())
-                .find(|&j| !(chars[j].is_ascii_alphanumeric() || chars[j] == '_'))
-                .unwrap_or(chars.len());
-            if tail > end {
-                let whole = self.input.text(i, tail);
-                let msg = run_on(whole, text.chars().count(), radix);
+
+        if t.digit.contains(lead) {
+            let term = self.match_terminal(i, lead);
+            let (num_end, radix) = self.scan_number(i);
+            if term >= num_end {
+                return Next::Token(Kind::Terminal, term);
+            }
+            let mut tail = num_end;
+            while tail < bytes.len() && t.name_cont.contains(bytes[tail]) {
+                tail += 1;
+            }
+            let text = &self.src[i..num_end];
+            if tail > num_end {
+                let whole = &self.src[i..tail];
+                let msg = run_on(whole, text.len(), radix);
                 return Next::Bad(Code::BadLiteral, tail, msg);
             }
             return match value(text, radix) {
                 Some(v) => Next::Token(
                     u32::try_from(v).map_or(Kind::WideNumber(v), Kind::Number),
-                    end,
+                    num_end,
                 ),
                 None => Next::Bad(
                     Code::BadLiteral,
-                    end,
+                    num_end,
                     format!("bad literal `{text}`: a number must be below 2^64"),
                 ),
             };
         }
-        let named = is_contextual(text) || self.input.is_method(i, text);
-        let kind = match end == ident && (end > term || named) {
-            true => Kind::Identifier,
-            false => Kind::Terminal,
-        };
-        Next::Token(kind, end)
+
+        if lead == t.string_delim {
+            let term = self.match_terminal(i, lead);
+            let str_end = self.scan_string(i);
+            let end = term.max(str_end);
+            if end > i {
+                let kind = if end == str_end && end > term {
+                    Kind::String
+                } else {
+                    Kind::Terminal
+                };
+                return Next::Token(kind, end);
+            }
+        } else {
+            let term = self.match_terminal(i, lead);
+            if term > i {
+                return Next::Token(Kind::Terminal, term);
+            }
+        }
+
+        let ch = self.src[i..]
+            .chars()
+            .next()
+            .expect("token start is in bounds");
+        Next::Bad(
+            Code::BadCharacter,
+            i + ch.len_utf8(),
+            format!("no token starts with {ch:?}"),
+        )
     }
 
-    /// Whether character `i` starts no token (and no layout).
     fn stray(&self, i: usize) -> bool {
-        i < self.chars.len()
+        i < self.bytes.len()
             && self.layout(i) == i
             && matches!(self.next(i), Next::Bad(Code::BadCharacter, ..))
     }
 
-    /// The end of the layout at `i`.
-    fn layout(&self, i: usize) -> usize {
-        if matches!(self.chars.get(i), Some(' ' | '\t' | '\n' | '\r' | '/')) {
-            engine::run_end(&self.input, Rule::Layout, i).unwrap_or(i)
-        } else {
-            i
+    fn layout(&self, mut i: usize) -> usize {
+        let bytes = self.bytes;
+        let ws = self.tables.whitespace;
+        let comment = self.tables.comment_prefix;
+        while i < bytes.len() {
+            if ws.contains(bytes[i]) {
+                i += 1;
+                continue;
+            }
+            if bytes[i..].starts_with(comment) {
+                i += comment.len();
+                while i < bytes.len() && bytes[i] != b'\n' && bytes[i] != b'\r' {
+                    i += 1;
+                }
+                continue;
+            }
+            break;
         }
+        i
     }
 }
 
 /// Split `src` into tokens.
 pub fn lex(src: &str) -> Lexed {
-    let chars: Vec<char> = src.chars().collect();
-    // the byte offset of each character, and of the end
-    let mut offset: Vec<usize> = src.char_indices().map(|(b, _)| b).collect();
-    offset.push(src.len());
+    let t = tables();
+    if !t.fast_lex {
+        return fallback::lex_reference(src);
+    }
+    let bytes = src.as_bytes();
     let mut lx = Lexer {
-        chars: &chars,
-        input: Chars {
-            chars: &chars,
-            modern: false,
-            source: src,
-            offsets: &offset,
-        },
+        src,
+        bytes,
+        modern: false,
+        tables: t,
     };
     let mut out = Lexed {
-        tokens: Vec::new(),
+        tokens: Vec::with_capacity(bytes.len() / 6),
         errors: Vec::new(),
         end: 0,
     };
     let mut i = 0;
     loop {
         i = lx.layout(i);
-        if i == chars.len() {
+        if i == bytes.len() {
             break;
         }
         let (kind, end) = match lx.next(i) {
             Next::Token(kind, end) => (kind, end),
             Next::Bad(code, mut end, message) => {
-                // a run of characters that start no token is one error
                 while code == Code::BadCharacter && lx.stray(end) {
-                    end += 1;
+                    let Some(ch) = src[end..].chars().next() else {
+                        break;
+                    };
+                    end += ch.len_utf8();
                 }
-                let span = Span::new(offset[i], offset[end]);
+                let span = Span::new(i, end);
                 out.errors.push(Diagnostic::new(code, span, message));
                 (Kind::Error, end)
             }
         };
-        let span = Span::new(offset[i], offset[end]);
+        let span = Span::new(i, end);
         out.tokens.push(Token {
             kind,
-            text: src[offset[i]..offset[end]].to_owned(),
+            text: src[i..end].to_owned(),
             span,
         });
         if out.tokens.len() == 2 {
-            lx.input.modern = crate::edition::is_modern(&out.tokens);
+            lx.modern = crate::edition::is_modern(&out.tokens);
         }
         out.end = span.end;
         i = end;

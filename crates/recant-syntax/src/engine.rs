@@ -13,6 +13,8 @@ use std::rc::Rc;
 
 mod memo;
 mod recover;
+#[cfg(test)]
+mod tests;
 pub use recover::{Recovered, Rules, SyntaxError, run_recovering};
 
 /// One EBNF expression of a production body.
@@ -189,7 +191,7 @@ impl<'a, S: Stream> Engine<'a, S> {
 
     /// Whether the parse stopped: too deep, or too many errors.
     fn halted(&self) -> bool {
-        self.fail.too_deep.is_some() || self.rec.as_ref().is_some_and(|r| r.too_many)
+        self.fail.too_deep.is_some() || self.rec.as_ref().is_some_and(|r| r.too_many || r.aborted)
     }
 }
 
@@ -213,8 +215,8 @@ pub(crate) fn run_end<S: Stream>(input: &S, r: Rule, i: usize) -> Result<usize, 
     e.node(&Node::Ref(r), i, &mut Vec::new()).ok_or(e.fail)
 }
 
-pub(crate) fn run_complete<S: Stream>(input: &S, r: Rule) -> Result<Cst, Failure> {
-    let mut e = Engine::new(input, true);
+fn run_complete_pass<S: Stream>(input: &S, r: Rule, track: bool) -> Result<Cst, Failure> {
+    let mut e = Engine::new(input, track);
     let mut kids = Vec::new();
     let end = e.node(&Node::Ref(r), 0, &mut kids);
     e.memo.clear();
@@ -230,9 +232,19 @@ pub(crate) fn run_complete<S: Stream>(input: &S, r: Rule) -> Result<Cst, Failure
     }
 }
 
+pub(crate) fn run_complete<S: Stream>(input: &S, r: Rule) -> Result<Cst, Failure> {
+    match run_complete_pass(input, r, false) {
+        Ok(tree) => Ok(tree),
+        Err(_) => run_complete_pass(input, r, true),
+    }
+}
+
 impl<S: Stream> Engine<'_, S> {
     fn expect(&mut self, at: usize, what: Expected) {
         if !self.track {
+            if at > self.fail.at {
+                self.fail.at = at;
+            }
             return;
         }
         if at > self.fail.at {

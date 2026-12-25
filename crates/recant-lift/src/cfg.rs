@@ -8,6 +8,7 @@
 
 use crate::error::Error;
 use crate::llvm::{Function, Operand, Term};
+use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap};
 
 /// Where a value is used.
@@ -127,11 +128,29 @@ fn stops(f: &Function) -> Vec<bool> {
     f.blocks.iter().map(|b| b.term == Term::Stop).collect()
 }
 
-/// The immediate post-dominator of each block of the acyclic graph `g`
-/// (`None` for a block whose only post-dominator is the exit). A stop
-/// block keeps every block as a post-dominator: no run goes on from it,
-/// so it constrains no join.
-fn ipdoms(g: &[Vec<usize>], stop: &[bool]) -> Vec<Option<usize>> {
+fn lca(
+    mut a: Option<usize>,
+    mut b: Option<usize>,
+    ipdom: &[Option<usize>],
+    depth: &[usize],
+) -> Option<usize> {
+    while a != b {
+        let (Some(u), Some(v)) = (a, b) else {
+            return None;
+        };
+        match depth[u].cmp(&depth[v]) {
+            Ordering::Greater => a = ipdom[u],
+            Ordering::Less => b = ipdom[v],
+            Ordering::Equal => {
+                a = ipdom[u];
+                b = ipdom[v];
+            }
+        }
+    }
+    a
+}
+
+fn ipdoms_fixpoint(g: &[Vec<usize>], stop: &[bool]) -> Vec<Option<usize>> {
     let n = g.len();
     let all: BTreeSet<usize> = (0..n).collect();
     let mut pdom: Vec<BTreeSet<usize>> = vec![all; n];
@@ -161,6 +180,88 @@ fn ipdoms(g: &[Vec<usize>], stop: &[bool]) -> Vec<Option<usize>> {
         .collect()
 }
 
+/// The immediate post-dominator of each block of the acyclic graph `g`
+/// (`None` for a block whose only post-dominator is the exit). A stop
+/// block keeps every block as a post-dominator: no run goes on from it,
+/// so it constrains no join.
+fn ipdoms(g: &[Vec<usize>], stop: &[bool]) -> Vec<Option<usize>> {
+    let n = g.len();
+    let mut state = vec![0u8; n];
+    let mut rev_topo = Vec::with_capacity(n);
+    let mut stack = Vec::new();
+    for start in 0..n {
+        if state[start] != 0 {
+            continue;
+        }
+        state[start] = 1;
+        stack.push((start, 0usize));
+        while let Some(&mut (v, ref mut k)) = stack.last_mut() {
+            if let Some(&w) = g[v].get(*k) {
+                *k += 1;
+                match state[w] {
+                    1 => return ipdoms_fixpoint(g, stop),
+                    0 => {
+                        state[w] = 1;
+                        stack.push((w, 0));
+                    }
+                    _ => {}
+                }
+            } else {
+                state[v] = 2;
+                rev_topo.push(v);
+                stack.pop();
+            }
+        }
+    }
+    let mut ipdom = vec![None; n];
+    let mut depth = vec![0usize; n];
+    let mut is_top = vec![false; n];
+    let mut top_count = 0usize;
+    for v in rev_topo {
+        if stop[v] {
+            is_top[v] = true;
+            top_count += 1;
+            continue;
+        }
+        if g[v].is_empty() {
+            depth[v] = 1;
+            continue;
+        }
+        let mut acc: Option<usize> = None;
+        let mut has_non_top = false;
+        for &w in &g[v] {
+            if is_top[w] {
+                continue;
+            }
+            if !has_non_top {
+                acc = Some(w);
+                has_non_top = true;
+            } else {
+                acc = lca(acc, Some(w), &ipdom, &depth);
+            }
+        }
+        if !has_non_top {
+            is_top[v] = true;
+            top_count += 1;
+        } else {
+            ipdom[v] = acc;
+            depth[v] = acc.map_or(1, |p| depth[p] + 1);
+        }
+    }
+    if top_count == 1 {
+        let top_ipdom = is_top
+            .iter()
+            .zip(&depth)
+            .position(|(&top, &d)| !top && d + 1 == n);
+        for (slot, &top) in ipdom.iter_mut().zip(&is_top) {
+            if top {
+                *slot = top_ipdom;
+            }
+        }
+    }
+    ipdom
+}
+
 /// The users of every local value.
 fn uses(f: &Function) -> HashMap<String, Vec<Use>> {
     let mut out: HashMap<String, Vec<Use>> = HashMap::new();
@@ -186,4 +287,88 @@ fn uses(f: &Function) -> HashMap<String, Vec<Use>> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ipdoms, ipdoms_fixpoint};
+
+    fn next_u64(state: &mut u64) -> u64 {
+        let mut x = *state;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        *state = x;
+        x
+    }
+
+    #[test]
+    fn ipdoms_matches_reference_on_random_dags_with_stops() {
+        let edge_cases: [(&[&[usize]], &[bool]); 7] = [
+            (&[], &[]),
+            (&[&[]], &[false]),
+            (&[&[]], &[true]),
+            (&[&[], &[]], &[false, true]),
+            (&[&[1], &[], &[]], &[false, false, true]),
+            (&[&[1, 2], &[], &[]], &[false, true, true]),
+            (&[&[1, 2], &[3], &[3], &[]], &[false, false, true, false]),
+        ];
+        for (raw_g, stop) in edge_cases {
+            let g: Vec<Vec<usize>> = raw_g.iter().map(|s| s.to_vec()).collect();
+            assert_eq!(ipdoms(&g, stop), ipdoms_fixpoint(&g, stop));
+        }
+        let mut rng = 0x5EED_C0DE_1234_5678u64;
+        let edge_pcts = [5u64, 15, 30, 60];
+        let stop_pcts = [0u64, 15, 35, 70, 100];
+        for trial in 0..1200 {
+            let n = 1 + (next_u64(&mut rng) as usize % 24);
+            let mut perm: Vec<usize> = (0..n).collect();
+            for i in (1..n).rev() {
+                let j = next_u64(&mut rng) as usize % (i + 1);
+                perm.swap(i, j);
+            }
+            let edge_pct = edge_pcts[trial % edge_pcts.len()];
+            let stop_pct = stop_pcts[(trial / edge_pcts.len()) % stop_pcts.len()];
+            let mut g = vec![Vec::new(); n];
+            for (i, &from) in perm.iter().enumerate() {
+                for &to in &perm[i + 1..] {
+                    if next_u64(&mut rng) % 100 < edge_pct {
+                        g[from].push(to);
+                    }
+                }
+            }
+            let stop: Vec<bool> = (0..n)
+                .map(|_| next_u64(&mut rng) % 100 < stop_pct)
+                .collect();
+            assert_eq!(
+                ipdoms(&g, &stop),
+                ipdoms_fixpoint(&g, &stop),
+                "trial {trial}: g={g:?} stop={stop:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn ipdoms_handles_unreachable_cycles() {
+        type Case<'a> = (&'a [&'a [usize]], &'a [bool], &'a [Option<usize>]);
+        let cases: [Case<'_>; 3] = [
+            (&[&[], &[2], &[1]], &[false; 3], &[None; 3]),
+            (
+                &[&[], &[2], &[1, 0]],
+                &[false; 3],
+                &[None, Some(2), Some(0)],
+            ),
+            (
+                &[&[], &[2], &[1], &[4], &[3], &[1, 3]],
+                &[false; 6],
+                &[None; 6],
+            ),
+        ];
+        for (raw_g, stop, want) in cases {
+            let g: Vec<Vec<usize>> = raw_g.iter().map(|s| s.to_vec()).collect();
+            let got = ipdoms(&g, stop);
+            assert_eq!(got.as_slice(), want);
+            assert_eq!(got, ipdoms_fixpoint(&g, stop));
+        }
+    }
 }

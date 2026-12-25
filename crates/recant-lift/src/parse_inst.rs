@@ -10,7 +10,7 @@ use crate::parse::{FLAGS, Open, Reader, group, last_two, parts};
 /// The declaration of a `noalias` scope, dropped ([`Reader::call`]).
 const NOALIAS_SCOPE: &str = "llvm.experimental.noalias.scope.decl";
 
-impl Reader {
+impl Reader<'_> {
     /// The width of an integer type of the subset (`1 | 8 | 16 | 32`).
     pub(crate) fn ty(&self, line: usize, t: Option<&str>) -> Result<u32, Error> {
         let t = t.ok_or_else(|| self.syntax(line, "expected a type"))?;

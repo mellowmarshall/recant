@@ -34,6 +34,7 @@ pub(crate) type Fail = (usize, String);
 pub(crate) struct Walk<'a> {
     ir: &'a str,
     bs: &'a [Blk],
+    block_idx: HashMap<&'a str, usize>,
     ipdom: Vec<Option<usize>>,
     pub(crate) arrays: Vec<Array>,
     /// Constant global tables loaded by name and byte initializer.
@@ -51,16 +52,16 @@ pub(crate) struct Walk<'a> {
 }
 
 impl<'a> Walk<'a> {
-    pub(crate) fn new(
-        ir: &'a str,
-        bs: &'a [Blk],
-        ipdom: Vec<Option<usize>>,
-        arrays: Vec<Array>,
-        out: Out,
-    ) -> Self {
+    pub(crate) fn new(ir: &'a str, bs: &'a [Blk], arrays: Vec<Array>, out: Out) -> Self {
+        let mut block_idx = HashMap::with_capacity(bs.len());
+        for (i, b) in bs.iter().enumerate() {
+            block_idx.entry(b.0.as_str()).or_insert(i);
+        }
+        let ipdom = post_dominators(bs, &block_idx);
         Walk {
             ir,
             bs,
+            block_idx,
             ipdom,
             arrays,
             tables: Vec::new(),
@@ -130,8 +131,10 @@ impl<'a> Walk<'a> {
     }
 
     fn block(&self, l: &str, n: usize) -> Result<usize, Fail> {
-        let at = self.bs.iter().position(|b| b.0 == l);
-        at.ok_or_else(|| (n, format!("a branch to a missing label `%{l}`")))
+        self.block_idx
+            .get(l)
+            .copied()
+            .ok_or_else(|| (n, format!("a branch to a missing label `%{l}`")))
     }
 
     /// Walk from block `at` until the innermost of `stops` (`Some`: the
@@ -366,4 +369,71 @@ fn def(t: &str) -> String {
         .map_or("", |(d, _)| d)
         .trim_start_matches('%')
         .to_string()
+}
+
+fn post_dominators(bs: &[Blk], at: &HashMap<&str, usize>) -> Vec<Option<usize>> {
+    let n = bs.len();
+    let words = n.div_ceil(64);
+    let succ: Vec<Vec<usize>> = bs
+        .iter()
+        .map(|b| {
+            b.1.last().map_or(Vec::new(), |(_, t)| {
+                targets(t)
+                    .iter()
+                    .filter_map(|l| at.get(l.as_str()).copied())
+                    .collect()
+            })
+        })
+        .collect();
+    let exit: Vec<bool> = bs
+        .iter()
+        .map(|b| b.1.last().is_some_and(|(_, t)| t.starts_with("ret")))
+        .collect();
+    let mut full = vec![!0u64; words];
+    if let Some(last) = full.last_mut()
+        && !n.is_multiple_of(64)
+    {
+        *last = (1u64 << (n % 64)) - 1;
+    }
+    let mut pd: Vec<Vec<u64>> = (0..n)
+        .map(|b| {
+            if exit[b] {
+                let mut row = vec![0u64; words];
+                row[b / 64] |= 1u64 << (b % 64);
+                row
+            } else {
+                full.clone()
+            }
+        })
+        .collect();
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for b in (0..n).rev().filter(|&b| !exit[b] && !succ[b].is_empty()) {
+            for w in 0..words {
+                let mut acc = !0u64;
+                for &s in &succ[b] {
+                    acc &= pd[s][w];
+                }
+                if w == b / 64 {
+                    acc |= 1u64 << (b % 64);
+                }
+                if acc != pd[b][w] {
+                    pd[b][w] = acc;
+                    changed = true;
+                }
+            }
+        }
+    }
+    let sizes: Vec<usize> = pd
+        .iter()
+        .map(|row| row.iter().map(|w| w.count_ones() as usize).sum())
+        .collect();
+    (0..n)
+        .map(|b| {
+            (0..n)
+                .filter(|&d| d != b && (pd[b][d / 64] & (1u64 << (d % 64))) != 0 && sizes[d] < n)
+                .max_by_key(|&d| sizes[d])
+        })
+        .collect()
 }

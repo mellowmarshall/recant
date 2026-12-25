@@ -3,13 +3,21 @@
 //! as loops (`crate::store_loop`), then the walks, each loop that is not
 //! in place unrolled in turn.
 
-use super::{Lifted, MAX_UNROLLED, MAX_UNROLLED_WIDE, RULES, build};
+use super::{Lifted, MAX_UNROLLED, MAX_UNROLLED_WIDE, OUT, RULES, Stats, invert};
 use crate::bound;
+use crate::cfg::Cfg;
 use crate::consume::Contract;
 use crate::error::Error;
 use crate::llvm::Function;
 use crate::position::Positions;
+use crate::pure::fresh_update_op;
 use crate::unroll::{self, Unrolled};
+use crate::walk::{RetVal, Role, Walk, ident, update};
+use recant_ast::ast::{Name, Procedure, Program, Stmt, StmtKind};
+use recant_ast::check::MAIN;
+use recant_ast::span::Span;
+use recant_mir::lower::lower;
+use recant_mir::wf;
 use std::collections::BTreeSet;
 
 /// An attempt's failure: the error, and whether it is the size limit.
@@ -49,12 +57,13 @@ pub(super) fn attempt(
             steps,
         });
     }
+    let mut applied = plan.len();
     loop {
-        let mut g = f.clone();
-        for u in &plan {
+        for u in &plan[applied..] {
             let lp = unroll::find(&g, &u.block).map_err(other)?;
             g = unroll::unroll(&g, &lp, u.times).map_err(other)?;
         }
+        applied = plan.len();
         // the instructions of each attempt, unrolled, charged once
         // (recant-meter, scripts/ship/tiers.md); an attempt past the size
         // limit lifts nothing
@@ -171,4 +180,218 @@ fn sized(g: &Function, func: &str) -> Result<usize, Error> {
         });
     }
     Ok(insts)
+}
+
+fn build(
+    (pos, callees): (&Positions, &[crate::scall::Callee]),
+    f: &Function,
+    unrolled: Vec<Unrolled>,
+    most: Contract,
+    (preserve, down, guarded): (bool, Option<(String, String)>, bool),
+    keep: &BTreeSet<String>,
+) -> Result<(Lifted, bool), (Error, Option<usize>)> {
+    let (store_loops, back) = crate::store_loop::kept(f, keep).map_err(|e| (e, None))?;
+    let cfg = Cfg::looped(f, &back).map_err(|e| (e, None))?;
+    let inputs: Vec<String> = f
+        .params
+        .iter()
+        .enumerate()
+        .map(|(i, (p, _))| format!("in{i}_{}", ident(p)))
+        .collect();
+    let mut w = Walk::new(f, cfg, &inputs, guarded);
+    w.copies = crate::scall_module::copies(callees);
+    w.at = pos;
+    w.preserve_inputs = preserve;
+    w.down = down;
+    w.store_loops = store_loops;
+    w.iterations = unrolled
+        .iter()
+        .flat_map(|u| {
+            (0..u.times).map(move |j| (unroll::copy_label(&u.block, j), (u.block.clone(), j)))
+        })
+        .collect();
+    let mut compute = match &f.memory {
+        Some(m) => crate::store::fill(m, &inputs[inputs.len() - m.words.len()..]),
+        None => Vec::new(),
+    };
+    for s in &compute {
+        if let StmtKind::Mem { x, .. } = &s.kind {
+            w.path.lost(&x.text);
+        }
+    }
+    compute.extend(w.history_fill());
+    compute.extend(w.region(0, None).map_err(|e| (e, w.retry.get()))?);
+    crate::slice::check_bounds(f).map_err(|e| (e, None))?;
+    let ret = w
+        .ret
+        .take()
+        .ok_or_else(|| (Error::Internal("no return".to_string()), None))?;
+    let written = f
+        .memory
+        .as_ref()
+        .filter(|m| m.arrays.iter().any(|a| a.shadow.is_some()));
+    let consume = match (most, written) {
+        (Contract::Consume, None) if callees.is_empty() => {
+            crate::consume::outputs(&w, &inputs, &ret)
+        }
+        _ => None,
+    };
+    let results = f.rets.len();
+    let outs: Vec<String> = match (&consume, results) {
+        (Some(_), _) => Vec::new(),
+        (None, 1) => vec![OUT.to_string()],
+        (None, k) => (0..k).map(|j| format!("{OUT}{j}")).collect(),
+    };
+    let mut copies = Vec::new();
+    if consume.is_none() {
+        let n = written.map_or(ret.len(), |m| crate::store::returned(m, ret.len()));
+        let mut ret = ret.into_iter();
+        for (j, o) in outs.iter().enumerate() {
+            let copy =
+                written.and_then(|m| j.checked_sub(n).and_then(|j| crate::store::copy(m, j, o)));
+            let s = match copy {
+                Some(s) => s,
+                None => match ret.next().ok_or_else(|| {
+                    (
+                        Error::Internal("fewer return operands than results".into()),
+                        None,
+                    )
+                })? {
+                    RetVal::Expr(expr) => {
+                        let op = fresh_update_op(&expr);
+                        update(op, o, expr)
+                    }
+                    RetVal::Load { base, len, idx } => crate::rules::load(o, (base, len), idx),
+                },
+            };
+            copies.push(w.at.place(s, w.ret_line));
+        }
+    }
+    let consuming = consume.is_some();
+    let (contract, outputs) = match consume {
+        Some(map) => (Contract::Consume, map),
+        None => (
+            Contract::Copy,
+            (0..outs.len()).map(|j| inputs.len() + j).collect(),
+        ),
+    };
+    let name_of = |t: &str| Name {
+        text: t.to_string(),
+        span: Span::default(),
+    };
+    let store: Vec<&str> = inputs
+        .iter()
+        .chain(&outs)
+        .map(String::as_str)
+        .chain(w.ancillas.iter().map(|(v, _)| v.as_str()))
+        .collect();
+    let (their, mut procs) = crate::scall_module::procs(callees);
+    let all: Vec<&str> = store
+        .iter()
+        .copied()
+        .chain(their.iter().map(String::as_str))
+        .collect();
+    let headers: Vec<_> = w.tops.iter().map(|t| t.header(&all)).collect();
+    let trips = crate::trips::state(f, &headers);
+    let whole = crate::trips::whole(f, &trips);
+    let one = crate::erase::eligible(f, w.tops.len(), &trips)
+        .filter(|_| unrolled.is_empty() && callees.is_empty());
+    let erase = match (consuming, one) {
+        (false, Some(trip)) => crate::erase::build(&crate::erase::Input {
+            params: f.params.iter().map(|(p, _)| p.clone()).collect(),
+            inputs: &inputs,
+            outs: &outs,
+            ancillas: &w.ancillas,
+            compute: &compute,
+            copies: &copies,
+            trip,
+        }),
+        _ => None,
+    };
+    if preserve && erase.is_none() {
+        return Err((Error::Internal("no closed-form erase".into()), None));
+    }
+    let again = !preserve
+        && erase.is_none()
+        && one.is_some()
+        && !consuming
+        && crate::erase::writes_input(&compute, &inputs);
+    let erased = erase.is_some();
+    let uncompute = match (erase, consuming) {
+        (Some(e), _) => e,
+        (None, false) => invert(&compute).map_err(|e| (Error::Internal(e), None))?,
+        (None, true) => Vec::new(),
+    };
+    let mut body = compute.clone();
+    body.extend(copies);
+    body.extend(uncompute.iter().cloned());
+    let vars: Vec<Name> = all.iter().copied().map(name_of).collect();
+    procs.push(Procedure {
+        name: Name {
+            text: MAIN.to_string(),
+            span: pos.line(f.line),
+        },
+        body,
+        span: Span::default(),
+    });
+    let program = Program {
+        vars,
+        procs,
+        span: Span::default(),
+    };
+    let module = lower(&program).map_err(|d| (Error::Internal(format!("{d:?}")), None))?;
+    if let Err(e) = wf::check(&module) {
+        return Err((Error::Internal(format!("{e:?}")), None));
+    }
+    let count = |r: Role| w.ancillas.iter().filter(|(_, x)| *x == r).count();
+    let stats = Stats {
+        llvm_instructions: f.instructions,
+        ancillas: w.ancillas.len(),
+        carried: count(Role::Carried),
+        counters: count(Role::Counter),
+        compute: updates(&compute),
+        uncompute: updates(&uncompute),
+        rmir_instructions: module.main.blocks.iter().map(|b| b.body.len()).sum(),
+    };
+    let mut l = Lifted {
+        program,
+        module,
+        inputs: f.params.iter().map(|(_, w)| (*w).min(32)).collect(),
+        outputs,
+        out_widths: f.rets.clone(),
+        contract,
+        erased,
+        roles: w.ancillas.iter().map(|(_, r)| *r).collect(),
+        headers,
+        unrolled,
+        trips,
+        whole,
+        rules: w.rules.clone(),
+        values: w
+            .var_of
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
+        panics: f.panics.clone(),
+        guarded_panics: guarded,
+        slices: f.slices.clone(),
+        stats,
+        memory: None,
+        callees: callees.to_vec(),
+    };
+    if let Some(m) = f.memory.clone() {
+        l.memory = Some(crate::wrap::wrap(&l, m).map_err(|e| (Error::Internal(e), None))?);
+    }
+    Ok((l, again))
+}
+
+fn updates(body: &[Stmt]) -> usize {
+    body.iter()
+        .map(|s| match &s.kind {
+            StmtKind::Update { .. } => 1,
+            StmtKind::If { t, f, .. } => updates(t) + updates(f),
+            StmtKind::Loop { b, r, .. } => updates(b) + updates(r),
+            _ => 0,
+        })
+        .sum()
 }

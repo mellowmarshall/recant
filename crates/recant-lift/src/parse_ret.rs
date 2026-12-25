@@ -70,7 +70,7 @@ fn after<'s>(s: &'s str, p: &str) -> Option<&'s str> {
     s.strip_prefix(p).map(str::trim_start)
 }
 
-impl Reader {
+impl Reader<'_> {
     /// The return shape of a `define` line whose text before the symbol is
     /// `head`, and the slot parameter if the first parameter `first` is one.
     pub(crate) fn shape(

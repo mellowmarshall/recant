@@ -27,17 +27,18 @@
 
 use crate::error::Error;
 use crate::llvm::Function;
-use crate::parse_mode::Mode;
+use crate::parse_mode::{Mode, Resolved};
 use crate::wide128::word;
 
 /// Read function `name` of the gated IR `gated` with four-word `i128` and
 /// two-word `i64` values: the reading, or why the form does not hold.
 pub(crate) fn read_gated(
     gated: &crate::Gated<'_>,
+    res: &Resolved<'_>,
     name: &str,
     slices: &[(&str, u32)],
 ) -> Result<Function, Error> {
-    let f = crate::parse::read_gated(gated, name, slices, Mode::WideTwo)?;
+    let f = crate::parse::read_resolved(gated, res, name, slices, Mode::WideTwo)?;
     crate::two64::check_with(&f, !slices.is_empty())?;
     Ok(f)
 }
@@ -52,6 +53,7 @@ pub(crate) fn read_gated(
 pub(crate) fn or_slices(
     read: Result<Function, Error>,
     gated: &crate::Gated<'_>,
+    res: &Resolved<'_>,
     name: &str,
     slices: &[(&str, u32)],
 ) -> Result<Function, Error> {
@@ -61,7 +63,7 @@ pub(crate) fn or_slices(
     if slices.is_empty() || gated.target().index_bits() != 32 {
         return Err(e);
     }
-    read_gated(gated, name, slices).map_err(|w| {
+    read_gated(gated, res, name, slices).map_err(|w| {
         match w.to_string().contains(crate::wide128::NONE) {
             true => e,
             false => w,

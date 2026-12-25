@@ -15,7 +15,7 @@ use crate::llvm::Phi;
 use crate::parse::{Open, Reader, parts};
 use crate::two64_groups::Wide;
 
-impl Reader {
+impl Reader<'_> {
     /// `phi` operands `rest` of value `%name` (line `line`) as two word
     /// phis in `b`: `false` when it is no `i64` phi.
     pub(crate) fn two_phi(

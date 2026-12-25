@@ -31,15 +31,22 @@ pub struct Panic {
     pub callee: String,
 }
 
-/// The functions `ir` declares `noreturn` (in the `declare` line, or in
+/// The functions declared `noreturn` (in the `declare` line, or in
 /// its attribute group `#n`).
-pub(crate) fn noreturn(ir: &str) -> Vec<String> {
-    let groups: Vec<&str> = ir
-        .lines()
+pub(crate) fn noreturn(
+    lines: &[&str],
+    attr_lines: &[usize],
+    declare_lines: &[usize],
+) -> Vec<String> {
+    let groups: Vec<&str> = attr_lines
+        .iter()
+        .map(|&k| lines[k])
         .filter(|l| l.starts_with("attributes #") && l.contains(" noreturn"))
         .filter_map(|l| l.split_whitespace().nth(1))
         .collect();
-    ir.lines()
+    declare_lines
+        .iter()
+        .map(|&k| lines[k])
         .filter(|l| l.starts_with("declare "))
         .filter(|l| {
             let tail = l.rsplit(')').next().unwrap_or_default();

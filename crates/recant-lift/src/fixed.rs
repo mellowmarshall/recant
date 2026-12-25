@@ -117,7 +117,12 @@ fn taken(head: &str, blocks: &[Blk]) -> bool {
         };
         let base = ws.get(base + 1).map_or("", |b| b.trim_end_matches(','));
         let literal = ix.parse::<i64>().is_ok();
-        if ws[0] == "getelementptr" && literal && fixed.iter().any(|f| base == format!("%{f}")) {
+        if ws[0] == "getelementptr"
+            && literal
+            && base
+                .strip_prefix('%')
+                .is_some_and(|b| fixed.iter().any(|f| f == b))
+        {
             fixed.push(d.trim_start_matches('%').to_string());
         }
     }
@@ -125,9 +130,9 @@ fn taken(head: &str, blocks: &[Blk]) -> bool {
         let ws: Vec<&str> = t.split_whitespace().collect();
         ws.first() == Some(&"store")
             && ws.get(4).is_some_and(|p| {
-                fixed
-                    .iter()
-                    .any(|f| p.trim_end_matches(',') == format!("%{f}"))
+                p.trim_end_matches(',')
+                    .strip_prefix('%')
+                    .is_some_and(|b| fixed.iter().any(|f| f == b))
             })
     };
     !back
@@ -176,19 +181,31 @@ fn reads_sret(head: &str, blocks: &[Blk]) -> bool {
     false
 }
 
-fn sret_param(head: &str) -> Option<String> {
+fn param_slice(head: &str) -> Option<&str> {
     let at = head.find('@')?;
     let open = at + head[at..].find('(')?;
-    let (ps, _) = group(head, open)?;
-    parts(ps).into_iter().find_map(|p| {
+    group(head, open).map(|(ps, _)| ps)
+}
+
+fn deref_bytes(ws: &[&str]) -> Option<u32> {
+    ws.iter().find_map(|w| {
+        w.strip_prefix("dereferenceable(")?
+            .strip_suffix(')')?
+            .parse::<u32>()
+            .ok()
+    })
+}
+
+fn sret_param(head: &str) -> Option<String> {
+    parts(param_slice(head)?).into_iter().find_map(|p| {
         let ws: Vec<&str> = p.split_whitespace().collect();
-        (ws.first() == Some(&"ptr") && p.contains(" sret(["))
-            .then(|| {
-                ws.last()
-                    .filter(|n| n.starts_with('%'))
-                    .map(ToString::to_string)
-            })
-            .flatten()
+        if ws.first() == Some(&"ptr") && p.contains(" sret([") {
+            ws.last()
+                .filter(|n| n.starts_with('%'))
+                .map(ToString::to_string)
+        } else {
+            None
+        }
     })
 }
 
@@ -326,58 +343,35 @@ fn init_range(p: &str, bytes: u32) -> Result<Option<(u32, u32)>, String> {
 /// independent of `initializes` range validation so `rewrite` surfaces bad
 /// `initializes` ranges instead of silently skipping the walk.
 fn ptr_params(head: &str) -> Vec<String> {
-    let Some(at) = head.find('@') else {
-        return Vec::new();
-    };
-    let Some(open) = head[at..].find('(').map(|o| at + o) else {
-        return Vec::new();
-    };
-    let Some((ps, _)) = group(head, open) else {
+    let Some(ps) = param_slice(head) else {
         return Vec::new();
     };
     parts(ps)
         .into_iter()
         .filter_map(|p| {
             let ws: Vec<&str> = p.split_whitespace().collect();
-            let has_deref = ws.iter().any(|w| {
-                w.strip_prefix("dereferenceable(")
-                    .and_then(|r| r.strip_suffix(')'))
-                    .and_then(|n| n.parse::<u32>().ok())
-                    .is_some()
-            });
-            (ws.first() == Some(&"ptr") && has_deref)
-                .then(|| {
-                    ws.last()
-                        .and_then(|n| n.strip_prefix('%'))
-                        .map(str::to_string)
-                })
-                .flatten()
+            if ws.first() == Some(&"ptr") && deref_bytes(&ws).is_some() {
+                ws.last()
+                    .and_then(|n| n.strip_prefix('%'))
+                    .map(str::to_string)
+            } else {
+                None
+            }
         })
         .collect()
 }
 
 fn has_tagged_sret(head: &str) -> bool {
-    let Some(at) = head.find('@') else {
-        return false;
-    };
-    let Some(open) = head[at..].find('(').map(|o| at + o) else {
-        return false;
-    };
-    let Some((ps, _)) = group(head, open) else {
+    let Some(ps) = param_slice(head) else {
         return false;
     };
     parts(ps).into_iter().any(|p| {
         let ws: Vec<&str> = p.split_whitespace().collect();
-        let bytes = ws.iter().find_map(|w| {
-            w.strip_prefix("dereferenceable(")?
-                .strip_suffix(')')?
-                .parse::<u32>()
-                .ok()
-        });
         ws.first() == Some(&"ptr")
             && ws.contains(&"writeonly")
             && p.contains(" sret([")
-            && bytes.is_some_and(|b| 1 < b && init_range(p, b).ok().flatten() == Some((0, 1)))
+            && deref_bytes(&ws)
+                .is_some_and(|b| 1 < b && init_range(p, b).ok().flatten() == Some((0, 1)))
     })
 }
 
@@ -394,13 +388,7 @@ fn params(head: &str) -> Result<Params, String> {
             .last()
             .and_then(|n| n.strip_prefix('%'))
             .ok_or("a parameter with no name")?;
-        let deref = ws.iter().find_map(|w| {
-            w.strip_prefix("dereferenceable(")?
-                .strip_suffix(')')?
-                .parse::<u32>()
-                .ok()
-        });
-        match (ws[0], deref) {
+        match (ws[0], deref_bytes(&ws)) {
             ("ptr", Some(bytes)) => {
                 let writeonly = ws.contains(&"writeonly");
                 let init = init_range(p, bytes)?;
@@ -431,79 +419,6 @@ fn params(head: &str) -> Result<Params, String> {
         }
     }
     Ok((arrays, ints))
-}
-
-/// Each block's immediate post-dominator (`None`: none but the exit).
-fn post_dominators(bs: &[Blk]) -> Vec<Option<usize>> {
-    let n = bs.len();
-    let words = n.div_ceil(64);
-    let at: std::collections::HashMap<&str, usize> = bs
-        .iter()
-        .enumerate()
-        .map(|(i, b)| (b.0.as_str(), i))
-        .collect();
-    let succ: Vec<Vec<usize>> = bs
-        .iter()
-        .map(|b| {
-            b.1.last().map_or(Vec::new(), |(_, t)| {
-                targets(t)
-                    .iter()
-                    .filter_map(|l| at.get(l.as_str()).copied())
-                    .collect()
-            })
-        })
-        .collect();
-    let exit: Vec<bool> = bs
-        .iter()
-        .map(|b| b.1.last().is_some_and(|(_, t)| t.starts_with("ret")))
-        .collect();
-    let mut full = vec![!0u64; words];
-    if let Some(last) = full.last_mut()
-        && !n.is_multiple_of(64)
-    {
-        *last = (1u64 << (n % 64)) - 1;
-    }
-    let mut pd: Vec<Vec<u64>> = (0..n)
-        .map(|b| {
-            if exit[b] {
-                let mut row = vec![0u64; words];
-                row[b / 64] |= 1u64 << (b % 64);
-                row
-            } else {
-                full.clone()
-            }
-        })
-        .collect();
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for b in (0..n).rev().filter(|&b| !exit[b] && !succ[b].is_empty()) {
-            for w in 0..words {
-                let mut acc = !0u64;
-                for &s in &succ[b] {
-                    acc &= pd[s][w];
-                }
-                if w == b / 64 {
-                    acc |= 1u64 << (b % 64);
-                }
-                if acc != pd[b][w] {
-                    pd[b][w] = acc;
-                    changed = true;
-                }
-            }
-        }
-    }
-    let sizes: Vec<usize> = pd
-        .iter()
-        .map(|row| row.iter().map(|w| w.count_ones() as usize).sum())
-        .collect();
-    (0..n)
-        .map(|b| {
-            (0..n)
-                .filter(|&d| d != b && (pd[b][d / 64] & (1u64 << (d % 64))) != 0 && sizes[d] < n)
-                .max_by_key(|&d| sizes[d])
-        })
-        .collect()
 }
 
 /// The function's lines after its `define` line `head`, rewritten by the
@@ -549,7 +464,7 @@ pub(crate) fn rewrite(
     let bs = crate::fixed_outline::outline(ir, head, bs);
     let (arrays, ints) = params(head).map_err(|e| (first, e))?;
     let out = Out::new(target.index());
-    let mut w = crate::fixed_walk::Walk::new(ir, &bs, post_dominators(&bs), arrays, out);
+    let mut w = crate::fixed_walk::Walk::new(ir, &bs, arrays, out);
     w.run(ints)?;
     let mut text = Vec::new();
     for (label, ls) in &w.out.blocks {

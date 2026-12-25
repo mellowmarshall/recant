@@ -19,7 +19,8 @@
 //! value it reads.
 
 use crate::error::Error;
-use crate::parse::Reader;
+use crate::llvm::{Operand, Term};
+use crate::parse::{Open, Reader, group, last_two, parts};
 
 /// The function's lines after the passes.
 pub(crate) struct Prepared {
@@ -39,45 +40,69 @@ pub(crate) struct Prepared {
     pub(crate) joined: bool,
 }
 
-/// The lines of function `body` (its `define` line, at 0-based line
-/// `start` of module `ir`, to its `}`) after the passes; `Err` at the
-/// first line the gate or the inliner refuses.
-pub(crate) fn prepare(
-    r: &Reader,
-    ir: &str,
+pub(crate) struct PreWide {
+    pub(crate) head: String,
+    pub(crate) numbered: Vec<(usize, String)>,
+    pub(crate) joined: bool,
+}
+
+pub(crate) fn pre_wide(
+    gated: &crate::Gated<'_>,
+    name: &str,
     start: usize,
     body: &[&str],
-) -> Result<Prepared, Error> {
-    let target = r.target;
-    let refuse = |(n, e): (usize, String)| r.unsupported(n, e);
-    let gated = crate::inline::stages(ir, start, body, target, &r.noreturn).map_err(refuse)?;
-    let head = gated[0].as_str();
-    let lines = gated[1..].iter().cloned();
-    let mut numbered: Vec<(usize, String)> = (start + 2..).zip(lines).collect();
-    if let Some(sw) = crate::switch_lower::rewrite(head, &numbered).map_err(refuse)? {
+) -> Result<PreWide, Error> {
+    let (ir, target, index) = (gated.ir(), gated.target(), gated.index());
+    let refuse = |(line, construct): (usize, String)| Error::Unsupported {
+        func: name.to_string(),
+        line,
+        construct,
+    };
+    let lines =
+        crate::inline::stages(index, start, body, target, index.noreturn()).map_err(refuse)?;
+    let mut iter = lines.into_iter();
+    let head = iter.next().unwrap_or_default();
+    let mut numbered: Vec<(usize, String)> = (start + 2..).zip(iter).collect();
+    if let Some(sw) = crate::switch_lower::rewrite(&head, &numbered).map_err(refuse)? {
         numbered = sw;
     }
     // fixed arrays walked on their constants (`crate::fixed`, #1031)
     let mut joined = false;
-    if let Some(walked) = crate::fixed::rewrite(ir, head, &numbered, target).map_err(refuse)? {
+    if let Some(walked) = crate::fixed::rewrite(ir, &head, &numbered, target).map_err(refuse)? {
         numbered = walked;
-    } else if let Some(j) = crate::tag_join::rewrite(head, &numbered, target).map_err(refuse)? {
+    } else if let Some(j) = crate::tag_join::rewrite(&head, &numbered, target).map_err(refuse)? {
         // a tagged return slot written by its arms (`crate::tag_join`, #1211)
         numbered = j;
         joined = true;
     }
-    if let Some(tp) = crate::table_ptr::rewrite(ir, head, &numbered, target).map_err(refuse)? {
+    if let Some(tp) = crate::table_ptr::rewrite(ir, &head, &numbered, target).map_err(refuse)? {
         numbered = tp;
     }
-    if r.wide128 {
-        numbered = crate::wide128::lanes(&numbered, target).map_err(refuse)?;
-    }
-    let folding = crate::trip_fold::of(&numbered, head, target);
+    Ok(PreWide {
+        head,
+        numbered,
+        joined,
+    })
+}
+
+/// The lines of function `pre` after mode-dependent passes (`wide128`,
+/// `trip_fold`, `local`, `wide128_arith`).
+pub(crate) fn prepare(r: &Reader<'_>, pre: &PreWide) -> Result<Prepared, Error> {
+    let target = r.target;
+    let head = pre.head.as_str();
+    let refuse = |(n, e): (usize, String)| r.unsupported(n, e);
+    let wide = if r.wide128 {
+        Some(crate::wide128::lanes(&pre.numbered, target).map_err(refuse)?)
+    } else {
+        None
+    };
+    let numbered = wide.as_deref().unwrap_or(&pre.numbered);
+    let folding = crate::trip_fold::of(numbered, head, target);
     let (folded, fold_refusal) = match folding {
         Ok(f) => (f, None),
         Err(refused) => (None, Some(refused)),
     };
-    let before_local = folded.as_ref().unwrap_or(&numbered);
+    let before_local = folded.as_deref().unwrap_or(numbered);
     let had_memcpy = before_local
         .iter()
         .any(|(_, l)| l.contains("@llvm.memcpy."));
@@ -90,20 +115,109 @@ pub(crate) fn prepare(
             Err(refused) => local.refused = Some(refused),
         }
     }
-    let text = match &folded {
-        Some(f) => std::iter::once(head.to_string())
-            .chain(f.iter().map(|(_, l)| l.clone()))
-            .collect(),
-        None => std::iter::once(head.to_string())
-            .chain(numbered.iter().map(|(_, l)| l.clone()))
-            .collect(),
-    };
+    let text = std::iter::once(head.to_string())
+        .chain(before_local.iter().map(|(_, l)| l.clone()))
+        .collect();
     Ok(Prepared {
         text,
         folded: folded.is_some(),
         copied,
         local,
         fold_refusal,
-        joined,
+        joined: pre.joined,
     })
+}
+
+pub(crate) fn implicit_entry(def: &str, sym: &str) -> String {
+    let args = def
+        .find(&format!("@{sym}("))
+        .and_then(|i| group(def, i + sym.len() + 1))
+        .map_or("", |(a, _)| a);
+    parts(args)
+        .iter()
+        .filter_map(|p| last_two(p).1?.strip_prefix('%'))
+        .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        .filter_map(|n| n.parse::<u32>().ok().map(|v| u64::from(v) + 1))
+        .max()
+        .unwrap_or(0)
+        .to_string()
+}
+
+pub(crate) type Ended = (Term, Option<Vec<u32>>);
+
+impl Reader<'_> {
+    pub(crate) fn signature(
+        &mut self,
+        line: usize,
+        def: &str,
+        mem: &mut crate::memory::Reading,
+    ) -> Result<Vec<(String, u32)>, Error> {
+        let at = def
+            .find(&format!("@{}(", self.sym))
+            .ok_or_else(|| self.syntax(line, "expected `@name(`"))?;
+        let open = at + self.sym.len() + 1;
+        let (args, _) = group(def, open).ok_or_else(|| self.syntax(line, "unclosed `(`"))?;
+        let args: Vec<&str> = parts(args).into_iter().filter(|p| !p.is_empty()).collect();
+        self.ret = self.shape(line, &def[..at], args.first().copied())?;
+        let slot = matches!(self.ret, crate::parse_ret::Shape::Slot(..));
+        let mut params = Vec::new();
+        let args = &args[usize::from(slot)..];
+        for (k, p) in args.iter().copied().enumerate() {
+            if mem.param(self, line, p, args.get(k + 1).copied())? {
+                continue;
+            }
+            if self.two64
+                && let Some(words) = self.two_param(line, p)?
+            {
+                params.extend(words);
+                continue;
+            }
+            if self.wide128
+                && !self.two64
+                && let Some(words) = crate::wide128_two::param(p)
+            {
+                params.extend(words);
+                continue;
+            }
+            let (w, op) = self.typed_val(line, p)?;
+            let Operand::Local(n) = op else {
+                return Err(self.syntax(line, "expected a named parameter"));
+            };
+            params.push((n, w));
+        }
+        Ok(params)
+    }
+
+    pub(crate) fn term(&self, line: usize, s: &str, b: &Open) -> Result<Option<Ended>, Error> {
+        let (op, rest) = s.split_once(' ').unwrap_or((s, ""));
+        let label = |p: &str| {
+            p.strip_prefix("label %")
+                .map(|l| l.trim_matches('"').to_string())
+                .ok_or_else(|| self.syntax(line, "expected `label %name`"))
+        };
+        if op == "ret" {
+            let (t, ws) = self.ret(line, rest, b)?;
+            return Ok(Some((t, Some(ws))));
+        }
+        Ok(Some((
+            match op {
+                "br" => match parts(rest).as_slice() {
+                    [l] => Term::Br(label(l)?),
+                    [c, t, f] => {
+                        let (w, c) = self.typed(line, c)?;
+                        if w != 1 {
+                            return Err(self.syntax(line, "a branch condition is not `i1`"));
+                        }
+                        Term::CondBr(c, label(t)?, label(f)?)
+                    }
+                    _ => return Err(self.syntax(line, "malformed `br`")),
+                },
+                "switch" | "indirectbr" | "invoke" | "resume" | "unreachable" | "callbr" => {
+                    return Err(self.unsupported(line, format!("instruction `{op}`")));
+                }
+                _ => return Ok(None),
+            },
+            None,
+        )))
+    }
 }

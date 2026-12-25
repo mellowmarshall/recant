@@ -57,7 +57,16 @@ pub fn read(ir: &str, name: &str) -> Result<Function, Error> {
 /// Read function `name` of the gated IR `gated` as two-word `i64` values:
 /// the reading, or why the form does not hold on it.
 pub fn read_gated(gated: &crate::Gated<'_>, name: &str) -> Result<Function, Error> {
-    let f = crate::parse::read_gated(gated, name, &[], crate::parse_mode::Mode::Two)?;
+    let res = crate::parse_mode::Resolved::of(gated, name)?;
+    read_resolved(gated, &res, name)
+}
+
+pub(crate) fn read_resolved(
+    gated: &crate::Gated<'_>,
+    res: &crate::parse_mode::Resolved<'_>,
+    name: &str,
+) -> Result<Function, Error> {
+    let f = crate::parse::read_resolved(gated, res, name, &[], crate::parse_mode::Mode::Two)?;
     check(&f)?;
     Ok(f)
 }
@@ -167,7 +176,7 @@ pub(crate) fn word_shift_counts(lines: &[(usize, String)]) -> BTreeSet<String> {
     extends
 }
 
-impl Reader {
+impl Reader<'_> {
     /// A parameter of type `i64` as its two words, or `None` for any other
     /// type.
     pub(crate) fn two_param(

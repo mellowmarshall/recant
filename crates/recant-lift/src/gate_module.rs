@@ -16,8 +16,10 @@
 //! recant-smt has the same rules, written apart (`llvm_gate_module`).
 
 use crate::gate::{Cur, Gated};
+use crate::gate_index::ModuleIndex;
 use crate::lex::Tok;
 use crate::target::Target;
+use std::collections::HashSet;
 
 /// The module productions, in the order they are tried.
 pub(crate) const MODULE: [crate::gate::Production; 6] = [
@@ -186,13 +188,11 @@ pub(crate) fn line(text: &str, want: &str, target: Target) -> Result<(), String>
 /// The module lines function lines `gated` depend on in module `ir` of
 /// `target`, each checked ([`line`]): `Err` (the module line, 1-based, and
 /// why) at the first that is no allowed production.
-pub(crate) fn panic_store_symbol(ir: &str, name: &str, target: Target) -> bool {
-    let global = format!("@{name} = ");
-    let mut definitions = ir.lines().filter(|line| line.starts_with(&global));
-    if let Some(raw) = definitions.next() {
-        return definitions.next().is_none()
-            && !name.ends_with("5Debug3fmt")
-            && crate::line::text(raw)
+pub(crate) fn panic_store_symbol(index: &ModuleIndex<'_>, name: &str, target: Target) -> bool {
+    let lines = index.lines();
+    if let Some(k) = index.global(name) {
+        return !name.ends_with("5Debug3fmt")
+            && crate::line::text(lines[k])
                 .ok()
                 .and_then(|t| crate::gate::matched(t, &MODULE, target).ok())
                 .is_some_and(|(p, _)| matches!(p, "global" | "panic_location" | "panic_vtable"));
@@ -208,22 +208,37 @@ pub(crate) fn panic_store_symbol(ir: &str, name: &str, target: Target) -> bool {
         return false;
     }
     let prefix = format!("{linkage} noundef zeroext i1 @{name}(");
-    ir.lines()
-        .filter(|line| line.starts_with(&prefix))
-        .filter(|line| linkage == "declare dso_local" || line.ends_with(" {"))
-        .filter_map(|line| crate::parse::group(line, prefix.len() - 1))
-        .filter(|(params, _)| {
-            matches!(crate::parse::parts(params).as_slice(), [a, b] if a.starts_with("ptr ") && b.starts_with("ptr "))
+    let ok_params = |line: &str| {
+        crate::parse::group(line, prefix.len() - 1).is_some_and(|(params, _)| {
+            matches!(
+                crate::parse::parts(params).as_slice(),
+                [a, b] if a.starts_with("ptr ") && b.starts_with("ptr ")
+            )
         })
-        .count() == 1
+    };
+    if linkage == "declare dso_local" {
+        index
+            .declare(name)
+            .is_some_and(|k| lines[k].starts_with(&prefix) && ok_params(lines[k]))
+    } else {
+        index
+            .defines()
+            .iter()
+            .filter(|d| d.line.starts_with(&prefix) && d.line.ends_with(" {"))
+            .filter(|d| ok_params(d.line))
+            .count()
+            == 1
+    }
 }
 
 pub(crate) fn check(
-    ir: &str,
+    index: &ModuleIndex<'_>,
     first: usize,
+    body: &[&str],
     gated: &[Gated],
     target: Target,
 ) -> Result<(), (usize, String)> {
+    let mut seen_tables: HashSet<&str> = HashSet::new();
     let mut tables: Vec<&str> = Vec::new();
     let mut panic_globals: Vec<(usize, &str)> = Vec::new();
     for (k, (p, toks)) in gated.iter().enumerate() {
@@ -233,21 +248,22 @@ pub(crate) fn check(
         });
         let named = |n: &&str| !n.starts_with("llvm.") && *n != "rust_eh_personality";
         match *p {
-            "getelementptr" | "memcpy" | "phi" => tables.extend(globals.filter(named)),
+            "getelementptr" | "memcpy" | "phi" => {
+                for g in globals.filter(named) {
+                    if seen_tables.insert(g) {
+                        tables.push(g);
+                    }
+                }
+            }
             "panic" if globals.next().is_some() => {
                 panic_globals.extend(globals.map(|g| (first + k, g)));
             }
             _ => {}
         }
     }
-    let lines: Vec<&str> = ir.lines().collect();
-    let defs: std::collections::HashSet<&str> = lines
-        .iter()
-        .filter_map(|l| l.split_once(" = ").map(|(h, _)| h))
-        .filter(|h| h.starts_with('@'))
-        .collect();
+    let lines = index.lines();
     for &(line_no, g) in &panic_globals {
-        if g.starts_with("llvm.") || !defs.contains(format!("@{g}").as_str()) {
+        if g.starts_with("llvm.") || index.global(g).is_none() {
             return Err((
                 line_no,
                 format!("the panic argument `@{g}` has no definition in the module"),
@@ -255,84 +271,83 @@ pub(crate) fn check(
         }
     }
     let mut global_lines: Vec<usize> = Vec::new();
-    let each = |want: &str, pick: &dyn Fn(&str) -> bool, what: &str, gl: &mut Vec<usize>| {
-        for (k, l) in lines.iter().enumerate().filter(|(_, l)| pick(l)) {
-            crate::line::text(l)
-                .and_then(|t| line(t, want, target))
-                .map_err(|e| (k + 1, format!("{what}: {e}")))?;
-            gl.push(k);
-        }
-        Ok::<(), (usize, String)>(())
-    };
-    for g in &tables {
-        let head = format!("@{g} = ");
-        each(
-            "global",
-            &|l| l.starts_with(&head),
-            &format!("the definition of `@{g}`"),
-            &mut global_lines,
-        )?;
-    }
-    for &(_, g) in &panic_globals {
-        let head = format!("@{g} = ");
-        let what = format!("the definition of `@{g}`");
-        for (k, l) in lines
-            .iter()
-            .enumerate()
-            .filter(|(_, l)| l.starts_with(&head))
-        {
-            let t = crate::line::text(l).map_err(|e| (k + 1, format!("{what}: {e}")))?;
-            match crate::gate::matched(t, &MODULE, target) {
-                Ok(("panic_location", toks)) => {
-                    let f = toks
-                        .iter()
-                        .filter_map(|tk| match tk {
-                            Tok::Global(n) => Some(n.as_str()),
-                            _ => None,
-                        })
-                        .nth(1)
-                        .unwrap_or_default();
-                    if !defs.contains(format!("@{f}").as_str()) {
-                        return Err((
-                            k + 1,
-                            format!("{what}: `@{f}` has no definition in the module"),
-                        ));
-                    }
-                    let fhead = format!("@{f} = ");
-                    each(
-                        "global",
-                        &|fl| fl.starts_with(&fhead),
-                        &format!("the definition of `@{f}`"),
-                        &mut global_lines,
-                    )?;
-                }
-                Ok(("panic_vtable", toks)) => {
-                    let method = toks
-                        .iter()
-                        .rev()
-                        .find_map(|t| match t {
-                            Tok::Global(n) => Some(n.as_str()),
-                            _ => None,
-                        })
-                        .unwrap_or_default();
-                    if !lines.iter().any(|l| {
-                        l.starts_with("define ") && crate::parse::symbol(l, method).is_some()
-                    }) {
-                        return Err((
-                            k + 1,
-                            format!(
-                                "{what}: vtable method @{method} has no definition in the module"
-                            ),
-                        ));
-                    }
-                }
-                Ok(("global", _)) => {}
-                Ok((p, _)) => return Err((k + 1, format!("{what}: unexpected `{p}`"))),
-                Err(e) => return Err((k + 1, format!("{what}: {e}"))),
-            }
+    let mut seen_global_lines: HashSet<usize> = HashSet::new();
+    let mut seen_global_ok: HashSet<usize> = HashSet::new();
+    let mut push_global = |k: usize| {
+        if seen_global_lines.insert(k) {
             global_lines.push(k);
         }
+    };
+    for g in &tables {
+        if let Some(k) = index.global(g) {
+            let what = format!("the definition of `@{g}`");
+            crate::line::text(lines[k])
+                .and_then(|t| line(t, "global", target))
+                .map_err(|e| (k + 1, format!("{what}: {e}")))?;
+            seen_global_ok.insert(k);
+            push_global(k);
+        }
     }
-    crate::gate_decl::check(&lines, first, gated, target, &MODULE)?;
-    crate::gate_meta::check(&lines, first, gated, &global_lines)
+    let mut seen_panic: HashSet<&str> = HashSet::new();
+    for &(_, g) in &panic_globals {
+        if !seen_panic.insert(g) {
+            continue;
+        }
+        let Some(k) = index.global(g) else {
+            continue;
+        };
+        let what = format!("the definition of `@{g}`");
+        let t = crate::line::text(lines[k]).map_err(|e| (k + 1, format!("{what}: {e}")))?;
+        match crate::gate::matched(t, &MODULE, target) {
+            Ok(("panic_location", toks)) => {
+                let f = toks
+                    .iter()
+                    .filter_map(|tk| match tk {
+                        Tok::Global(n) => Some(n.as_str()),
+                        _ => None,
+                    })
+                    .nth(1)
+                    .unwrap_or_default();
+                let Some(fk) = index.global(f) else {
+                    return Err((
+                        k + 1,
+                        format!("{what}: `@{f}` has no definition in the module"),
+                    ));
+                };
+                if seen_global_ok.insert(fk) {
+                    let fwhat = format!("the definition of `@{f}`");
+                    crate::line::text(lines[fk])
+                        .and_then(|ft| line(ft, "global", target))
+                        .map_err(|e| (fk + 1, format!("{fwhat}: {e}")))?;
+                    push_global(fk);
+                }
+            }
+            Ok(("panic_vtable", toks)) => {
+                let method = toks
+                    .iter()
+                    .rev()
+                    .find_map(|t| match t {
+                        Tok::Global(n) => Some(n.as_str()),
+                        _ => None,
+                    })
+                    .unwrap_or_default();
+                if !index.defines().iter().any(|d| {
+                    d.line.starts_with("define ") && crate::parse::symbol(d.line, method).is_some()
+                }) {
+                    return Err((
+                        k + 1,
+                        format!("{what}: vtable method @{method} has no definition in the module"),
+                    ));
+                }
+            }
+            Ok(("global", _)) => {
+                seen_global_ok.insert(k);
+            }
+            Ok((p, _)) => return Err((k + 1, format!("{what}: unexpected `{p}`"))),
+            Err(e) => return Err((k + 1, format!("{what}: {e}"))),
+        }
+        push_global(k);
+    }
+    crate::gate_decl::check(index, first, gated, target, &MODULE)?;
+    crate::gate_meta::check(index, first, body, gated, &global_lines)
 }

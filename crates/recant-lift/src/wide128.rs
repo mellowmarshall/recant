@@ -56,11 +56,12 @@ pub(crate) const NONE: &str = "no `i128` value";
 /// not hold.
 pub(crate) fn read_gated(
     gated: &crate::Gated<'_>,
+    res: &crate::parse_mode::Resolved<'_>,
     name: &str,
     refusal: Error,
 ) -> Result<Function, Error> {
-    crate::parse::read_gated(gated, name, &[], crate::parse_mode::Mode::Wide)
-        .or_else(|_| crate::wide128_two::read_gated(gated, name, &[]))
+    crate::parse::read_resolved(gated, res, name, &[], crate::parse_mode::Mode::Wide)
+        .or_else(|_| crate::wide128_two::read_gated(gated, res, name, &[]))
         .map_err(|_| refusal)
 }
 

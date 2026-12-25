@@ -52,6 +52,10 @@ impl Positions {
         Positions(spans)
     }
 
+    pub(crate) fn from_spans(spans: Vec<Span>) -> Positions {
+        Positions(spans)
+    }
+
     /// The span of line `line` (1-based); the empty span at 0 when there
     /// is no such line.
     pub fn line(&self, line: usize) -> Span {

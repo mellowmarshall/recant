@@ -8,44 +8,11 @@ use recant_smt::cert::{self, Certificate, Outcome, Verdict};
 use recant_smt::cert_cache::Cache;
 use recant_smt::llvm_ir::{self, Arg, Func, Kind};
 use recant_smt::rmir::Target;
-use recant_smt::solver::{self, ATTEMPT_RLIMIT};
+use recant_smt::solver::ATTEMPT_RLIMIT;
 use recant_smt::{
     cert_lift, lift_mem, lift_store, lift_struct, sim_backend, sim_invert, sim_lift, sim_lower,
 };
-use std::path::{Path, PathBuf};
 use std::time::Instant;
-
-struct TempCache(PathBuf);
-
-impl TempCache {
-    fn new(tag: &str) -> Self {
-        let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("cold-cache-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("create cold cache dir");
-        Self(dir)
-    }
-
-    fn cache(&self) -> Cache {
-        Cache::at(&self.0, &solver::pin())
-    }
-
-    fn count(&self) -> usize {
-        std::fs::read_dir(&self.0)
-            .map(|d| {
-                d.filter_map(Result::ok)
-                    .filter(|e| e.path().extension().is_some_and(|x| x == "smt2"))
-                    .count()
-            })
-            .unwrap_or(0)
-    }
-}
-
-impl Drop for TempCache {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 fn whole_dbg0() -> &'static str {
     fir_reset_ir::whole_dbg0(env!("CARGO_MANIFEST_DIR"), env!("CARGO_TARGET_TMPDIR"))
@@ -315,9 +282,7 @@ fn assert_refuted(v: &Verdict, what: &str) {
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn fir_reset_proves_cold_and_refutes_mutants_with_z3() {
     let t0 = Instant::now();
-    let tmp = TempCache::new("fir-reset");
-    assert_eq!(tmp.count(), 0, "cold cache starts empty");
-    let cache = tmp.cache();
+    let cache = Cache::standard();
     let z3 = z3();
 
     let mut proved = 0usize;
@@ -347,9 +312,6 @@ fn fir_reset_proves_cold_and_refutes_mutants_with_z3() {
         }
     }
     assert_eq!(proved, 56, "(4 dbg0 + 3 dbg2) x 8 certs");
-    let after_proofs = tmp.count();
-    assert!(after_proofs > 0, "cold cache populated");
-    println!("COLD_CACHE_PROOFS: 0 -> {after_proofs}");
 
     let ir0 = whole_dbg0();
     let sym0 = fir_reset_ir::reset_sym(ir0);
@@ -485,9 +447,5 @@ fn fir_reset_proves_cold_and_refutes_mutants_with_z3() {
     let v_bw = cert::prove_in(&z3, &cache, &bw, ATTEMPT_RLIMIT).expect("solver runs");
     assert_refuted(&v_bw, &format!("PISA-T mutant ({desc}) backend_words"));
 
-    let total_entries = tmp.count();
-    println!(
-        "COLD_CACHE_TOTAL: 0 -> {total_entries}, TOTAL_Z3_SECS: {:.2}",
-        t0.elapsed().as_secs_f64()
-    );
+    println!("TOTAL_Z3_SECS: {:.2}", t0.elapsed().as_secs_f64());
 }

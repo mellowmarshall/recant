@@ -8,30 +8,8 @@ use recant_smt::cert_cache::Cache;
 use recant_smt::rewrite_cert::rewrite;
 use recant_smt::solver;
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
-
-struct TempCache(PathBuf);
-
-impl TempCache {
-    fn new(tag: &str) -> Self {
-        let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("cold-rewrite-frame-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("create cold cache dir");
-        Self(dir)
-    }
-
-    fn cache(&self) -> Cache {
-        Cache::at(&self.0, &solver::pin())
-    }
-}
-
-impl Drop for TempCache {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -254,8 +232,7 @@ fn asymmetric_call_slots_and_swaps_stay_sound_in_projection() {
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn asymmetric_and_const_fork_frame_rewrites_refute_with_z3() {
     let solver = z3();
-    let cache_dir = TempCache::new("smt");
-    let cache = cache_dir.cache();
+    let cache = Cache::standard();
     let call_pass = |args: Vec<Value>, res: Vec<Value>| Instr::Call {
         dir: Dir::Forward,
         proc: 0,

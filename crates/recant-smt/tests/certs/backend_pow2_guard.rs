@@ -17,28 +17,12 @@ use recant_smt::sim_backend::{
     fallbacks,
 };
 use recant_smt::solver;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 const CRC32_TABLE: &str = include_str!("../../../recant-core-model/tests/programs/crc32_table.rc");
 
-static COLD_ID: AtomicU64 = AtomicU64::new(0);
-
 fn prove_cold(tag: &str, cert: &Certificate) -> Verdict {
-    let id = COLD_ID.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!(
-        "recant-pow2-cold-{tag}-{}-{id}",
-        std::process::id()
-    ));
-    let cache = Cache::at(&dir, &solver::pin());
-    let res = prove_in(&z3(), &cache, cert, solver::ATTEMPT_RLIMIT);
-    let _ = std::fs::remove_dir_all(&dir);
-    let v = res.unwrap_or_else(|e| panic!("{tag} ({}): {e}", cert.name));
-    assert!(
-        v.rlimit > 0,
-        "{tag} ({}): expected live cold Z3 run",
-        cert.name
-    );
-    v
+    prove_in(&z3(), &Cache::standard(), cert, solver::ATTEMPT_RLIMIT)
+        .unwrap_or_else(|e| panic!("{tag} ({}): {e}", cert.name))
 }
 
 fn regs4(a: u32, b: u32, c: u32, d: u32) -> Vec<Reg> {

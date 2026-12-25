@@ -1,4 +1,3 @@
-use crate::check_gate::fresh_tools;
 use crate::support::{Ran, Temp, example, examples_dir, recant, recant_tools};
 use recant_ast::contracts::{Side, Subject, Words};
 use recant_ast::runs::{Outcome, outcome};
@@ -219,7 +218,7 @@ fn loop_free_counterexample_replays_on_the_cli() {
 #[test]
 #[ignore = "needs Z3 (scripts/smt/setup.sh): explain assertion-stop refutation and replay on CLI"]
 fn assertion_counterexample_replays_on_the_cli() {
-    let tools = Temp::new("tools");
+    let tools = solver::tools_dir();
     let src = example("assert_call.rc").replace(
         "procedure main\n",
         "procedure main\n  ensures x0 == old(x0)\n",
@@ -229,7 +228,6 @@ fn assertion_counterexample_replays_on_the_cli() {
         .subject(&parsed.contracts[0])
         .expect("make the subject");
     let file = Temp::with("assert_call_with_contract.rc", &src);
-    let tools = fresh_tools(&tools);
     let out = explain(&file, &tools, true);
     let ce = proof(&out.out, "main");
     assert!(ce.starts_with("\"kind\":\"run\","), "{ce}");

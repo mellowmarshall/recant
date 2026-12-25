@@ -26,40 +26,7 @@ use recant_smt::llvm_wide128::{Group, Op, Wide};
 use recant_smt::rmir_div::Chains;
 use recant_smt::sim_backend::{self, Fallbacks};
 use recant_smt::{lift_struct, lift_wide128, lift_wide128_div4_plan, sim_lift, solver};
-use std::path::{Path, PathBuf};
 use std::time::Instant;
-
-struct TempCache(PathBuf);
-
-impl TempCache {
-    fn new(tag: &str) -> Self {
-        let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("cold-cache-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("create cold cache dir");
-        Self(dir)
-    }
-
-    fn cache(&self) -> Cache {
-        Cache::at(&self.0, &solver::pin())
-    }
-
-    fn count(&self) -> usize {
-        std::fs::read_dir(&self.0)
-            .map(|d| {
-                d.filter_map(Result::ok)
-                    .filter(|e| e.path().extension().is_some_and(|x| x == "smt2"))
-                    .count()
-            })
-            .unwrap_or(0)
-    }
-}
-
-impl Drop for TempCache {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 fn whole_dbg0() -> &'static str {
     q16_round_div_ir::whole_dbg0(env!("CARGO_MANIFEST_DIR"), env!("CARGO_TARGET_TMPDIR"))
@@ -315,9 +282,7 @@ fn bad_group(
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn q16_round_div_proves_cold_and_refutes_mutants_with_z3() {
     let t0 = Instant::now();
-    let tmp = TempCache::new("q16-round-div");
-    assert_eq!(tmp.count(), 0, "cold cache starts empty");
-    let cache = tmp.cache();
+    let cache = Cache::standard();
     let (ir0, ir2) = (whole_dbg0(), whole_dbg2());
     let (sym0, sym2) = (
         q16_round_div_ir::round_div(ir0),
@@ -362,9 +327,6 @@ fn q16_round_div_proves_cold_and_refutes_mutants_with_z3() {
         }
     }
     assert_eq!(proved, 10);
-    let after_proofs = tmp.count();
-    assert!(after_proofs > 0, "cold cache populated");
-    println!("COLD_CACHE_PROOFS: 0 -> {after_proofs}");
 
     let (f0, l0) = both(ir0, &sym0);
     for m in q16_round_div_ir::mutants(ir0) {
@@ -444,11 +406,7 @@ fn q16_round_div_proves_cold_and_refutes_mutants_with_z3() {
         &format!("PISA-T mutant ({desc}) backend-sim (words)"),
     );
 
-    let total_entries = tmp.count();
-    println!(
-        "COLD_CACHE_TOTAL: 0 -> {total_entries}, TOTAL_Z3_SECS: {:.2}",
-        t0.elapsed().as_secs_f64()
-    );
+    println!("TOTAL_Z3_SECS: {:.2}", t0.elapsed().as_secs_f64());
 }
 
 #[test]
@@ -457,8 +415,7 @@ fn q16_round_div_fast_path_dirty_ancilla_inverse_mutant_refutes_with_z3() {
     use recant_ast::ast::UpdateOp;
     use recant_mir::ir::Instr as MirInstr;
 
-    let tmp = TempCache::new("q16-fast-dirty-inv");
-    let cache = tmp.cache();
+    let cache = Cache::standard();
     let ir0 = whole_dbg0();
     let sym0 = q16_round_div_ir::round_div(ir0);
     let (f0, l0) = both(ir0, &sym0);

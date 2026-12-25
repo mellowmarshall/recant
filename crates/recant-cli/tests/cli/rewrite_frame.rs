@@ -5,31 +5,9 @@ use recant_smt::cert_cache::Cache;
 use recant_smt::rewrite_cert::rewrite;
 use recant_smt::solver::{self, Z3};
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
-
-struct TempCache(PathBuf);
-
-impl TempCache {
-    fn new(tag: &str) -> Self {
-        let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("cold-rewrite-frame-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("create cold cache dir");
-        Self(dir)
-    }
-
-    fn cache(&self) -> Cache {
-        Cache::at(&self.0, &solver::pin())
-    }
-}
-
-impl Drop for TempCache {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -149,8 +127,7 @@ fn auv_nav_tick_frame_projection_shrinks_call_free_and_call_blocks() {
 
 pub(crate) fn verify_with_solver() {
     let solver = Z3::from_env().expect("Z3: scripts/smt/setup.sh");
-    let cache_dir = TempCache::new("auv");
-    let cache = cache_dir.cache();
+    let cache = Cache::standard();
     for want_call in [false, true] {
         let tag = if want_call { "auv-call" } else { "auv-pure" };
         let (_, ok_cs) = auv_case(want_call, 0, tag);

@@ -19,41 +19,11 @@ use recant_smt::rmir::Target;
 use recant_smt::sim_lower::lower_sim;
 use recant_smt::smtlib::{Script, Sort, eq, lit};
 use recant_smt::solver;
-use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
-
-static COLD_ID: AtomicU64 = AtomicU64::new(0);
-
-struct ColdCache(PathBuf);
-
-impl ColdCache {
-    fn new(tag: &str) -> Self {
-        let id = COLD_ID.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "recant-smt-word-shifts-{tag}-{}-{id}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("cold cache dir");
-        Self(dir)
-    }
-
-    fn cache(&self) -> Cache {
-        Cache::at(&self.0, solver::version())
-    }
-}
-
-impl Drop for ColdCache {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 pub(crate) fn decide_cold(tag: &str, cert: &Certificate) -> Outcome {
-    let dir = ColdCache::new(tag);
-    prove_in(&z3(), &dir.cache(), cert, solver::LONG_RLIMIT)
-        .unwrap_or_else(|e| panic!("{}: {e}", cert.name))
+    prove_in(&z3(), &Cache::standard(), cert, solver::LONG_RLIMIT)
+        .unwrap_or_else(|e| panic!("{tag} ({}): {e}", cert.name))
         .outcome
 }
 

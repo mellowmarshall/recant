@@ -27,7 +27,6 @@ use std::time::{Duration, Instant};
 
 use crate::cert_lock::Replay;
 use crate::cert_lock_record::Recorder;
-use crate::cert_par;
 
 /// The pin file: `version`, `glibc`, `sha256` and `binary_sha256` lines.
 const PIN: &str = include_str!("../../../scripts/smt/z3.pin");
@@ -165,19 +164,14 @@ impl Drop for GatePermit<'_> {
             guard.1 = guard.1.saturating_sub(1);
         }
         guard.0 = guard.0.wrapping_add(1);
-        self.gate.ready.notify_one();
+        self.gate.ready.notify_all();
     }
 }
 
 static SOLVER_GATE: recant_meter::Once<SolverGate> = recant_meter::Once::new();
 
 fn solver_gate() -> &'static SolverGate {
-    SOLVER_GATE.get_or_init(|| {
-        SolverGate::new(
-            tools_dir().join("z3-slots"),
-            cert_par::helpers().min(MAX_LIVE_Z3),
-        )
-    })
+    SOLVER_GATE.get_or_init(|| SolverGate::new(tools_dir().join("z3-slots"), MAX_LIVE_Z3))
 }
 
 /// The value of the pin file's line `key`.
@@ -488,5 +482,7 @@ mod tests {
         });
         assert!(ro_peak.load(Ordering::SeqCst) <= 2);
         assert_eq!(active.load(Ordering::SeqCst), 0);
+        assert_eq!(super::solver_gate().limit, super::MAX_LIVE_Z3);
+        assert_eq!(super::solver_gate().limit, 6);
     }
 }

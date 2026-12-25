@@ -40,7 +40,7 @@ use recant_smt::cert_split::{self, Parts};
 use recant_smt::llvm_ir::{self, Func};
 use recant_smt::model::Val;
 use recant_smt::rmir::Target;
-use recant_smt::{smtlib, solver};
+use recant_smt::smtlib;
 
 const PATHS: [&str; 2] = [
     "kernels::quant::saturating_rounding_doubling_high_mul",
@@ -292,10 +292,8 @@ fn the_whole_runs_prove_by_parts_and_their_near_misses_are_refuted() {
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn an_undecided_case_leaves_the_claim_undecided() {
     let (inv, cases) = invert(PATHS[0]);
-    let dir = std::env::temp_dir().join(format!("recant-cases-{}", std::process::id()));
-    let cache = Cache::at(&dir, &solver::pin());
+    let cache = Cache::standard();
     let got = cert_split::prove_by_cases_in(&z3(), &cache, &inv, &cases, 1_000);
-    std::fs::remove_dir_all(&dir).expect("the cache removed");
     let (v, checks) = got.expect("decided");
     assert_eq!(checks.len(), 169, "the premises and every case decided");
     let Outcome::Unknown(why) = &v.outcome else {

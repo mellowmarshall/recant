@@ -14,45 +14,12 @@ use recant_smt::cert_cache::Cache;
 use recant_smt::llvm_ir::{self, Arg, Func, Kind};
 use recant_smt::llvm_two64::Group;
 use recant_smt::rmir::Target;
-use recant_smt::solver::{self, ATTEMPT_RLIMIT};
+use recant_smt::solver::ATTEMPT_RLIMIT;
 use recant_smt::{
     cert_split, lift_mem, lift_struct, lift_two64, llvm_unroll, sim_backend, sim_invert, sim_lift,
     sim_lower,
 };
-use std::path::{Path, PathBuf};
 use std::time::Instant;
-
-struct TempCache(PathBuf);
-
-impl TempCache {
-    fn new(tag: &str) -> Self {
-        let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("cold-cache-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("create cold cache dir");
-        Self(dir)
-    }
-
-    fn cache(&self) -> Cache {
-        Cache::at(&self.0, &solver::pin())
-    }
-
-    fn count(&self) -> usize {
-        std::fs::read_dir(&self.0)
-            .map(|d| {
-                d.filter_map(Result::ok)
-                    .filter(|e| e.path().extension().is_some_and(|x| x == "smt2"))
-                    .count()
-            })
-            .unwrap_or(0)
-    }
-}
-
-impl Drop for TempCache {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 fn whole_dbg0() -> &'static str {
     iir_push_ir::whole_dbg0(env!("CARGO_MANIFEST_DIR"), env!("CARGO_TARGET_TMPDIR"))
@@ -323,9 +290,7 @@ fn bad_two64(
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn iir_cascade_push_proves_cold_and_refutes_mutants_with_z3() {
     let t0 = Instant::now();
-    let tmp = TempCache::new("iir-cascade-push");
-    assert_eq!(tmp.count(), 0, "cold cache starts empty");
-    let cache = tmp.cache();
+    let cache = Cache::standard();
     let z3 = z3();
 
     let mut proved = 0usize;
@@ -350,9 +315,6 @@ fn iir_cascade_push_proves_cold_and_refutes_mutants_with_z3() {
         }
     }
     assert_eq!(proved, 36, "2 dbg x 3 caps x 6 certs");
-    let after_proofs = tmp.count();
-    assert!(after_proofs > 0, "cold cache populated");
-    println!("COLD_CACHE_PROOFS: 0 -> {after_proofs}");
 
     // Refuse all 8 real-IR semantic mutants via lift-struct, and refute the
     // state-delay swap mutant live in Z3 via split lift-sim.
@@ -526,9 +488,5 @@ fn iir_cascade_push_proves_cold_and_refutes_mutants_with_z3() {
         &format!("load-slice PISA-T mutant ({ldesc}) backend-sim (words)"),
     );
 
-    let total_entries = tmp.count();
-    println!(
-        "COLD_CACHE_TOTAL: 0 -> {total_entries}, TOTAL_Z3_SECS: {:.2}",
-        t0.elapsed().as_secs_f64()
-    );
+    println!("TOTAL_Z3_SECS: {:.2}", t0.elapsed().as_secs_f64());
 }

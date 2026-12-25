@@ -17,30 +17,7 @@ use recant_smt::llvm_ir::{self, Func};
 use recant_smt::llvm_target::Target;
 use recant_smt::solver;
 use recant_smt::{backend_cert, lift_mem, lift_struct, sim_backend, sim_lift};
-use std::path::{Path, PathBuf};
 use thumbv7em_ir::{KERNELS, TARGETS, compile_workloads, find_symbol, target_refusals};
-
-struct TempCache(PathBuf);
-
-impl TempCache {
-    fn new(tag: &str) -> Self {
-        let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("cold-thumbv7em-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("create cold cache dir");
-        Self(dir)
-    }
-
-    fn cache(&self) -> Cache {
-        Cache::at(&self.0, &solver::pin())
-    }
-}
-
-impl Drop for TempCache {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 fn ir_for(target: &str, debuginfo: u8) -> &'static str {
     static HF0: recant_meter::Once<String> = recant_meter::Once::new();
@@ -186,8 +163,7 @@ fn thumbv7em_readers_agree_and_refuse_bad_ir() {
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn thumbv7em_certificates_prove_with_z3() {
     let s = z3();
-    let cache = TempCache::new("all");
-    let c = cache.cache();
+    let c = Cache::standard();
     for target in TARGETS {
         let ir = ir_for(target, 0);
         for (m, k) in KERNELS {

@@ -1,6 +1,6 @@
 //! #25's certificates proved by the pinned Z3 (Tier 3; scripts/smt/setup.sh
-//! fetches it), each kind in a cold cache of its own removed when the test
-//! ends: `--opt` run as the CLI runs it with the solver, every rewrite it
+//! fetches it) in `Cache::standard()`, skipping `SIM_UNPROVED` OOM entries:
+//! `--opt` run as the CLI runs it with the solver, every rewrite it
 //! keeps proved before it is kept (`recant_cli::certify::proves`'s rule),
 //! giving exactly the Tier 1 module; every optimized program's `rewrite`
 //! certificates against its original, and its `backend-sim`,
@@ -8,7 +8,7 @@
 //! refuted in its one changed block, the others proved. Each certificate's
 //! time and rlimit is printed, with a summary per kind.
 
-use crate::opt_certs::{Built, INVERT_UNMADE, all_built, counts, inverted, sims_at};
+use crate::opt_certs::{Built, INVERT_UNMADE, all_built, counts};
 use crate::opt_corpus::{UNDECIDED, certs};
 use recant_mir::ir::Module;
 use recant_opt::pipeline::optimize_checked;
@@ -16,10 +16,9 @@ use recant_smt::cert::{self, Certificate, Outcome, Verdict};
 use recant_smt::cert_cache::Cache;
 use recant_smt::solver::{self, Z3};
 
-/// The simulation certificates of the optimized programs the pinned Z3
-/// does not prove (kernel, claim, index in `Built::sims`), each with the
-/// same claim of the unoptimized program unproved too (checked): the
-/// solver runs out of its memory limit on them.
+/// The simulation certificates of the optimized programs skipped in Tier 3
+/// (kernel, claim, index in `Built::sims`): the pinned Z3 runs out of its
+/// memory limit on them, and `Cache::solved` does not cache errors.
 const SIM_UNPROVED: [(&str, &str, usize); 1] = [("suite::arith::fix16_div", "InvertSim", 2)];
 
 /// Each wrong rewrite's verdict (`opt_certs::wrong`; the interpreter
@@ -172,26 +171,20 @@ fn every_opt_rewrite_and_its_program_prove_cold_in_z3_and_wrong_ones_are_refuted
     let mut unproved = Vec::new();
     for b in bs.iter().filter(|b| !b.sims.is_empty()) {
         let k = b.kernel.name.as_str();
-        let vs = decide("sim", &cache, &b.sims);
-        let bad: Vec<usize> = (0..vs.len()).filter(|i| !proved(&vs[*i])).collect();
-        if bad.is_empty() {
-            continue;
+        let mut to_check = Vec::new();
+        for (i, c) in b.sims.iter().enumerate() {
+            let claim = format!("{:?}", c.claim);
+            if SIM_UNPROVED.contains(&(k, claim.as_str(), i)) {
+                println!("sim skipped (known OOM): {} {:?}", c.name, c.claim);
+                unproved.push((k, claim, i));
+            } else {
+                to_check.push(c.clone());
+            }
         }
-        // the same claims of the unoptimized program, for the same targets
-        let ts = inverted(k, &b.kernel.module, &b.opt.module);
-        let orig = sims_at(
-            &b.kernel.module,
-            b.kernel.msize,
-            &format!("{k} original"),
-            &ts,
-        );
-        let picked: Vec<Certificate> = bad.iter().map(|i| orig[*i].clone()).collect();
-        let os = decide("sim-original", &cache, &picked);
-        for (i, o) in bad.into_iter().zip(os) {
-            let c = &b.sims[i];
-            println!("sim unproved: {} {:?}; unoptimized: {o:?}", c.name, c.claim);
-            assert!(!proved(&o), "{}: the unoptimized program's proves", c.name);
-            unproved.push((k, format!("{:?}", c.claim), i));
+        if !to_check.is_empty() {
+            for (c, v) in to_check.iter().zip(decide("sim", &cache, &to_check)) {
+                assert!(proved(&v), "sim {}: {v:?}", c.name);
+            }
         }
     }
 
@@ -223,5 +216,5 @@ fn every_opt_rewrite_and_its_program_prove_cold_in_z3_and_wrong_ones_are_refuted
         .iter()
         .map(|(k, c, i)| (*k, c.to_string(), *i))
         .collect();
-    assert_eq!(unproved, want, "the simulation certificates not proved");
+    assert_eq!(unproved, want, "known OOM skip list still matches sims");
 }

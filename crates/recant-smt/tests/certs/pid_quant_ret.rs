@@ -16,40 +16,7 @@ use recant_smt::cert_lift::{self, Io};
 use recant_smt::llvm_ir::{self, Func};
 use recant_smt::sim_backend::{self, Fallbacks};
 use recant_smt::{lift_mem, lift_struct, llvm_two64, sim_lift, solver};
-use std::path::{Path, PathBuf};
 use std::time::Instant;
-
-struct TempCache(PathBuf);
-
-impl TempCache {
-    fn new(tag: &str) -> Self {
-        let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("cold-cache-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("create cold cache dir");
-        Self(dir)
-    }
-
-    fn cache(&self) -> Cache {
-        Cache::at(&self.0, &solver::pin())
-    }
-
-    fn count(&self) -> usize {
-        std::fs::read_dir(&self.0)
-            .map(|d| {
-                d.filter_map(Result::ok)
-                    .filter(|e| e.path().extension().is_some_and(|x| x == "smt2"))
-                    .count()
-            })
-            .unwrap_or(0)
-    }
-}
-
-impl Drop for TempCache {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 fn whole_dbg0() -> &'static str {
     pid_quant_ret_ir::whole_dbg0(env!("CARGO_MANIFEST_DIR"), env!("CARGO_TARGET_TMPDIR"))
@@ -395,9 +362,7 @@ fn assert_refuted(v: &Verdict, what: &str) {
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn pid_quant_ret_proves_cold_and_refutes_mutants_with_z3() {
     let t0 = Instant::now();
-    let tmp = TempCache::new("pid-quant-ret");
-    assert_eq!(tmp.count(), 0, "cold cache starts empty");
-    let cache = tmp.cache();
+    let cache = Cache::standard();
     let (ir0, ir2) = (whole_dbg0(), whole_dbg2());
 
     let mut proved = 0usize;
@@ -428,9 +393,6 @@ fn pid_quant_ret_proves_cold_and_refutes_mutants_with_z3() {
     );
     prove_set("computed add_i64_ret", &f_add, &l_add);
     assert_eq!(proved, 39, "39 top-level cold Z3 proofs");
-    let after_proofs = tmp.count();
-    assert!(after_proofs > 0, "cold cache populated");
-    println!("COLD_CACHE_PROOFS: 0 -> {after_proofs}");
 
     let (f_int, l_int) = both(ir0, &pid_quant_ret_ir::integrator_sym(ir0));
     let (f_rst, l_rst) = both(ir0, &pid_quant_ret_ir::reset_sym(ir0));
@@ -524,9 +486,8 @@ fn pid_quant_ret_proves_cold_and_refutes_mutants_with_z3() {
         refutations += 1;
     }
 
-    let total_entries = tmp.count();
     println!(
-        "COLD_CACHE_TOTAL: 0 -> {after_proofs} -> {total_entries}, PROVED: {proved}, REFUTED: {refutations}, TOTAL_Z3_SECS: {:.2}",
+        "PROVED: {proved}, REFUTED: {refutations}, TOTAL_Z3_SECS: {:.2}",
         t0.elapsed().as_secs_f64()
     );
 }

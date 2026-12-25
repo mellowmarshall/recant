@@ -117,33 +117,32 @@ pub fn proven(e: &Expr, msize: u32) -> bool {
     expr_range(e).1 < msize
 }
 
+enum MemChoice {
+    Keep(Vec<Op<V>>),
+    Compare {
+        keep: Vec<Op<V>>,
+        uncomp: Vec<Op<V>>,
+    },
+}
+
 impl ProcCode<'_> {
     /// Pre-spill operations of a proven-in-bounds `dst := src <=> m[addr]`
     /// (or `^=`) for a spilled straight-line stretch (#632).
     pub(super) fn mem_vops(&self, op: MemOp, d: usize, addr: &Expr) -> Result<Vec<Op<V>>, Error> {
-        let slots = self.slots.clone();
-        let reg = move |v: Value| V::Var(slots.iter().position(|w| *w == v).unwrap_or(0));
-        let layout = self.layout;
-        let build = |s: &mut Sel| {
-            s.names(layout, Some(V::Var(d)), addr);
-            s.mem(op, V::Var(d), addr, None);
-        };
-        let mut keep = Sel::new(&reg, Mode::Keep);
-        build(&mut keep);
-        let kept = keep.finish().ok().and_then(|c| {
-            let a = assign(&c, layout).ok()?;
-            (a.slots == 0).then_some((c, a.ops.len()))
-        });
-        let uncomp = self.select_vops(&reg, build);
-        match (kept, uncomp) {
-            (Some((kc, klen)), Ok(uc))
-                if assign(&uc, layout)
+        match self.select_mem(op, d, addr, None)? {
+            MemChoice::Keep(keep) => Ok(keep),
+            MemChoice::Compare { keep, uncomp } => {
+                let layout = self.layout;
+                let keep_wins = assign(&keep, layout)
                     .ok()
-                    .is_some_and(|ua| klen <= ua.ops.len()) =>
-            {
-                Ok(kc)
+                    .filter(|a| a.slots == 0)
+                    .is_some_and(|ka| {
+                        assign(&uncomp, layout)
+                            .ok()
+                            .is_some_and(|ua| ka.ops.len() <= ua.ops.len())
+                    });
+                Ok(if keep_wins { keep } else { uncomp })
             }
-            (_, res) => res,
         }
     }
 
@@ -162,26 +161,19 @@ impl ProcCode<'_> {
         let guard = (!listed && !proven(addr, msize)).then_some(msize as u16);
         // under the range contract, the access leaves out its mask
         let addr = &crate::ranges::address(self.unmasked, (self.block, j), addr);
-        let slots = self.slots.clone();
-        let reg = move |v: Value| V::Var(slots.iter().position(|w| *w == v).unwrap_or(0));
-        let layout = self.layout;
-        let build = |s: &mut Sel| {
-            s.names(layout, Some(V::Var(d)), addr);
-            s.mem(op, V::Var(d), addr, guard);
-        };
-        let mut keep = Sel::new(&reg, Mode::Keep);
-        build(&mut keep);
-        let kept = keep
-            .finish()
-            .ok()
-            .and_then(|c| assign(&c, layout).ok())
-            .filter(|a| a.slots == 0);
-        let code = match (kept, self.select(&reg, build)) {
-            (Some(k), Ok(u)) if k.ops.len() <= u.len() => k.ops,
-            (_, res) => res?,
+        let code = match self.select_mem(op, d, addr, guard)? {
+            MemChoice::Keep(keep) => self.assign(&keep)?,
+            MemChoice::Compare { keep, uncomp } => {
+                let layout = self.layout;
+                let u = self.assign(&uncomp)?;
+                assign(&keep, layout)
+                    .ok()
+                    .filter(|a| a.slots == 0 && a.ops.len() <= u.len())
+                    .map_or(u, |k| k.ops)
+            }
         };
         self.step(At::Stmt(j), &code)?;
-        self.slots[d] = dst;
+        self.slots.set(d, dst);
         Ok(())
     }
 
@@ -221,7 +213,57 @@ impl ProcCode<'_> {
         let reg = |v: Value| V::Var(v.0 as usize);
         let code = self.select(&reg, |s| s.flag(op, V::Var(d)))?;
         self.step(At::Stmt(j), &code)?;
-        self.slots[d] = dst;
+        self.slots.set(d, dst);
         Ok(())
+    }
+
+    fn select_mem(
+        &self,
+        op: MemOp,
+        d: usize,
+        addr: &Expr,
+        guard: Option<u16>,
+    ) -> Result<MemChoice, Error> {
+        let reg = |v: Value| V::Var(self.reg(v));
+        let layout = self.layout;
+        let build = |s: &mut Sel| {
+            s.names(layout, Some(V::Var(d)), addr);
+            s.mem(op, V::Var(d), addr, guard);
+        };
+        let mut s = Sel::new(&reg, Mode::Keep);
+        build(&mut s);
+        let (peak_depth, with_temp_calls) = (s.peak_depth, s.with_temp_calls);
+        let keep = s.finish().expect("Mode::Keep never exceeds a cap");
+        let cap = layout.temp_regs();
+        let keep_temps = super::stmt::count_temps(&keep);
+        if with_temp_calls <= 1 {
+            if peak_depth <= cap || layout.is_spilled() || keep_temps <= cap {
+                return Ok(MemChoice::Keep(keep));
+            }
+            return Err(Error::TooManyTemporaries {
+                vars: layout.vars(),
+                need: cap + 1,
+            });
+        }
+        let keep_cap = if layout.is_spilled() {
+            cap.saturating_sub(2)
+        } else {
+            cap
+        };
+        let max_uncompute_ops = keep.len().saturating_mul(4).max(64);
+        let uncompute = {
+            let mut s = Sel::new(&reg, Mode::Uncompute { cap }).with_max_ops(max_uncompute_ops);
+            build(&mut s);
+            s.finish()
+        };
+        match uncompute {
+            Ok(u) if keep_temps <= keep_cap && keep.len() < u.len() => Ok(MemChoice::Keep(keep)),
+            Ok(u) => Ok(MemChoice::Compare { keep, uncomp: u }),
+            Err(_) if layout.is_spilled() || keep_temps <= cap => Ok(MemChoice::Keep(keep)),
+            Err(need) => Err(Error::TooManyTemporaries {
+                vars: layout.vars(),
+                need,
+            }),
+        }
     }
 }

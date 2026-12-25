@@ -36,7 +36,9 @@
 
 use super::expr::ExprFact;
 use super::path::{Bound, offset};
-use super::{Fact, Ranged, pos, writes};
+use super::writes::BlockWrites;
+use super::{Fact, Ranged};
+use crate::zeros::SlotIndex;
 use crate::{Compiled, Target};
 use recant_mir::ir::{BinOp, Expr, Fork, Instr, Link, Proc, Value};
 use std::borrow::Cow;
@@ -100,48 +102,13 @@ fn gives(p: &Proc, &(a, t, s, h): &Edge) -> impl Iterator<Item = Bound> {
         .chain(asserts(&p.blocks[a].tail).filter(|_| t == 0))
 }
 
-/// The positions statements `range` of block `b` write (`None`: a call).
-pub(super) fn written_in(
-    p: &Proc,
-    b: usize,
-    range: std::ops::Range<usize>,
-) -> Option<BTreeSet<usize>> {
-    let ws = writes(p, b)?;
-    Some(written_from_ws(&p.blocks[b], &ws, range))
-}
-
-pub(super) fn written_from_ws(
-    block: &recant_mir::ir::Block,
-    ws: &[(Vec<usize>, Vec<Value>)],
-    range: std::ops::Range<usize>,
-) -> BTreeSet<usize> {
-    let mut dropped: BTreeSet<_> = ws[range.clone()]
-        .iter()
-        .flat_map(|w| w.0.iter().copied())
-        .collect();
-    if range.end == block.body.len() {
-        let mut slots = block.head.values().to_vec();
-        for instr in &block.body {
-            crate::zeros::step_slots(instr, &mut slots);
-        }
-        dropped.extend(
-            slots
-                .iter()
-                .zip(block.tail.values())
-                .enumerate()
-                .filter_map(|(i, (a, b))| (*a != b).then_some(i)),
-        );
-    }
-    dropped
-}
-
 /// `facts` without those of a position in `w` (`None`: all of them).
-fn kill(facts: &BTreeSet<Bound>, w: Option<&BTreeSet<usize>>) -> BTreeSet<Bound> {
+fn kill(facts: &BTreeSet<Bound>, w: Option<&BlockWrites>) -> BTreeSet<Bound> {
     match w {
         None => BTreeSet::new(),
         Some(w) => facts
             .iter()
-            .filter(|f| !w.contains(&f.slot))
+            .filter(|f| !w.written_through(f.slot))
             .copied()
             .collect(),
     }
@@ -181,21 +148,24 @@ pub(super) struct Adj<'a> {
     pub(super) is_dead: &'a [bool],
     pub(super) preds: &'a [Vec<usize>],
     pub(super) succs: &'a [Vec<usize>],
+    pub(super) writes: &'a [Option<BlockWrites>],
 }
 
 /// The asserted bounds `(position, n)` of each block of `p`: at its start
 /// (`forward`, edges from the blocks `gone` left out) or at its end
 /// (module doc, Asserted accesses).
-fn bounds(p: &Proc, adj: &Adj<'_>, forward: bool, gone: &[bool]) -> Vec<BTreeSet<Bound>> {
+fn bounds(
+    p: &Proc,
+    adj: &Adj<'_>,
+    edge_gives: &[Vec<Bound>],
+    forward: bool,
+    gone: &[bool],
+) -> Vec<BTreeSet<Bound>> {
     let n = p.blocks.len();
-    let edge_gives: Vec<Vec<Bound>> = adj.es.iter().map(|e| gives(p, e).collect()).collect();
     let all: BTreeSet<_> = edge_gives.iter().flatten().copied().collect();
     if all.is_empty() {
         return vec![BTreeSet::new(); n];
     }
-    let through: Vec<_> = (0..n)
-        .map(|k| written_in(p, k, 0..p.blocks[k].body.len()))
-        .collect();
     let ends = |k: usize| match forward {
         true => matches!(p.blocks[k].head, Link::Ends(_)),
         false => matches!(p.blocks[k].tail, Link::Ends(_)),
@@ -234,7 +204,7 @@ fn bounds(p: &Proc, adj: &Adj<'_>, forward: bool, gone: &[bool]) -> Vec<BTreeSet
                 continue;
             }
             let other = if forward { a } else { s };
-            let mut got = kill(&at[other], through[other].as_ref());
+            let mut got = kill(&at[other], adj.writes[other].as_ref());
             got.extend(edge_gives[ei].iter().copied());
             acc = Some(match acc {
                 None => got,
@@ -310,33 +280,43 @@ pub fn asserted_full(p: &Proc, msize: u32) -> (Ranged, Vec<Vec<ExprFact>>) {
         succs[a].push(ei);
         preds[s].push(ei);
     }
+    let block_writes = BlockWrites::of_proc(p);
     let adj = Adj {
         es: &es,
         is_dead: &is_dead,
         preds: &preds,
         succs: &succs,
+        writes: &block_writes,
     };
     let gone = unreached(p, &es, &is_dead, &succs);
-    let fwd = bounds(p, &adj, true, &gone);
-    let bwd = bounds(p, &adj, false, &gone);
+    let edge_gives: Vec<Vec<Bound>> = es.iter().map(|e| gives(p, e).collect()).collect();
+    let fwd = bounds(p, &adj, &edge_gives, true, &gone);
+    let bwd = bounds(p, &adj, &edge_gives, false, &gone);
     let mut need: BTreeSet<(usize, Bound)> = BTreeSet::new();
     let mut at = Vec::new();
+    let mut slots = SlotIndex::default();
     for (k, blk) in p.blocks.iter().enumerate() {
-        let Some(ws) = writes(p, k) else { continue };
+        let Some(bw) = &block_writes[k] else { continue };
+        if fwd[k].is_empty()
+            || bwd[k].is_empty()
+            || !blk.body.iter().any(|s| matches!(s, Instr::Mem { .. }))
+        {
+            continue;
+        }
+        slots.reset(blk.head.values());
         for (j, s) in blk.body.iter().enumerate() {
-            let Instr::Mem { addr, .. } = s else { continue };
-            let Some((v, b)) = offset(addr) else {
-                continue;
-            };
-            let Some(x) = pos(&ws[j].1, v) else { continue };
-            let before = written_from_ws(blk, &ws, 0..j);
-            let after = written_from_ws(blk, &ws, j..blk.body.len());
-            let fw = least(&kill(&fwd[k], Some(&before)), x, b, msize);
-            let bw = least(&kill(&bwd[k], Some(&after)), x, b, msize);
-            if let (Some(n), Some(_)) = (fw, bw) {
+            if let Instr::Mem { addr, .. } = s
+                && let Some((v, b)) = offset(addr)
+                && let Some(x) = slots.position(v)
+                && !bw.written_before(x, j)
+                && !bw.written_from(x, j)
+                && let Some(n) = least(&fwd[k], x, b, msize)
+                && least(&bwd[k], x, b, msize).is_some()
+            {
                 need.insert((k, n));
                 at.push((k, j));
             }
+            slots.step(s);
         }
     }
     // each fact comes through every live edge not asserting it, and a
@@ -348,8 +328,8 @@ pub fn asserted_full(p: &Proc, msize: u32) -> (Ranged, Vec<Vec<ExprFact>>) {
             if is_dead[ei] {
                 continue;
             }
-            let e @ &(a, ..) = &es[ei];
-            if gives(p, e).any(|g| g == f) {
+            let a = es[ei].0;
+            if edge_gives[ei].contains(&f) {
                 continue;
             }
             if gone[a] {
@@ -378,7 +358,7 @@ pub fn asserted_full(p: &Proc, msize: u32) -> (Ranged, Vec<Vec<ExprFact>>) {
     for k in dead_at {
         facts[k].push(Fact::Dead);
     }
-    super::counted::extend(p, msize, &mut facts, &mut at);
+    super::counted::extend(p, &es, msize, &mut facts, &mut at);
     let expr_facts = super::expr::extend(p, msize, &adj, &gone, &mut facts, &mut at);
     at.sort_unstable();
     at.dedup();

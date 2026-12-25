@@ -21,6 +21,7 @@
 //! the tracker: each cancel's 0 is an obligation of the simulation
 //! certificates (recant-smt `sim_zero`).
 
+use crate::zeros::{SlotIndex, Written};
 use recant_mir::invert;
 use recant_mir::ir::{Expr, Instr, UpdateOp, Value};
 use std::collections::{BTreeMap, HashMap};
@@ -54,18 +55,7 @@ impl Cancel {
     /// `e` in canonical form (module doc), with `slots` the value at each
     /// position and `zero` the positions that are 0.
     pub fn canon(&self, e: &Expr, slots: &[Value], zero: &[usize]) -> Expr {
-        let at = |e: &Expr| Box::new(self.canon(e, slots, zero));
-        match e {
-            Expr::Lit(k) => Expr::Lit(*k),
-            Expr::Val(v) => match slots.iter().position(|w| w == v) {
-                Some(p) if zero.contains(&p) => Expr::Lit(0),
-                _ => Expr::Val(self.rep(*v)),
-            },
-            Expr::Bin(op, a, b) => Expr::Bin(*op, at(a), at(b)),
-            Expr::Not(a) => Expr::Not(at(a)),
-            Expr::Shift(op, a, k) => Expr::Shift(*op, at(a), *k),
-            Expr::Wide(lane, args) => Expr::Wide(*lane, Box::new(args.each_ref().map(|a| *at(a)))),
-        }
+        self.canon_by(e, &|v| slots.iter().position(|w| *w == v), zero)
     }
 
     /// Step `i`, with `slots` the value at each position before it, on
@@ -91,21 +81,47 @@ impl Cancel {
             w.iter().for_each(|d| _ = self.stacks.remove(d));
             return None;
         };
-        let d = *d;
         let ce = self.canon(e, slots, zero);
+        self.step_update(*d, *op, (*dst, *src), ce, zero, frame)
+    }
+
+    fn canon_by<F: Fn(Value) -> Option<usize>>(&self, e: &Expr, pos: &F, zero: &[usize]) -> Expr {
+        let at = |e: &Expr| Box::new(self.canon_by(e, pos, zero));
+        match e {
+            Expr::Lit(k) => Expr::Lit(*k),
+            Expr::Val(v) => match pos(*v) {
+                Some(p) if zero.contains(&p) => Expr::Lit(0),
+                _ => Expr::Val(self.rep(*v)),
+            },
+            Expr::Bin(op, a, b) => Expr::Bin(*op, at(a), at(b)),
+            Expr::Not(a) => Expr::Not(at(a)),
+            Expr::Shift(op, a, k) => Expr::Shift(*op, at(a), *k),
+            Expr::Wide(lane, args) => Expr::Wide(*lane, Box::new(args.each_ref().map(|a| *at(a)))),
+        }
+    }
+
+    fn step_update(
+        &mut self,
+        d: usize,
+        op: UpdateOp,
+        (dst, src): (Value, Value),
+        ce: Expr,
+        zero: &mut Vec<usize>,
+        frame: impl Fn(usize) -> bool,
+    ) -> Option<usize> {
         let stack = self.stacks.entry(d).or_default();
         let undoes = stack
             .last()
-            .is_some_and(|(_, op0, e0)| *op == invert::op(*op0) && ce == *e0);
+            .is_some_and(|(_, op0, e0)| op == invert::op(*op0) && ce == *e0);
         if !undoes {
-            let before = (!zero.contains(&d)).then(|| self.rep(*src));
-            self.stacks.entry(d).or_default().push((before, *op, ce));
+            let before = (!zero.contains(&d)).then(|| self.rep(src));
+            self.stacks.entry(d).or_default().push((before, op, ce));
             zero.retain(|x| *x != d);
             return None;
         }
         match stack.pop().and_then(|(b, ..)| b) {
             Some(b) => {
-                self.rep.insert(*dst, b);
+                self.rep.insert(dst, b);
                 None
             }
             None if frame(d) => {
@@ -116,5 +132,28 @@ impl Cancel {
             }
             None => None,
         }
+    }
+
+    pub(crate) fn step_indexed(
+        &mut self,
+        i: &Instr,
+        slots: &SlotIndex,
+        zero: &mut Vec<usize>,
+        frame: impl Fn(usize) -> bool,
+    ) -> Option<usize> {
+        let w = slots.written(i);
+        if w == Written::All {
+            zero.clear();
+            self.stacks.clear();
+            self.rep.clear();
+            return None;
+        }
+        let (Instr::Update { op, dst, src, e }, true, Written::One(d)) = (i, self.active, w) else {
+            zero.retain(|&x| !w.contains(x));
+            w.for_each(|d| _ = self.stacks.remove(&d));
+            return None;
+        };
+        let ce = self.canon_by(e, &|v| slots.position(v), zero);
+        self.step_update(d, *op, (*dst, *src), ce, zero, frame)
     }
 }

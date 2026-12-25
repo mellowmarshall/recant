@@ -5,8 +5,9 @@
 //! side table so [`super::Fact`] stays `Copy`.
 
 use super::Fact;
-use super::assertion::{Adj, written_from_ws, written_in};
-use super::writes;
+use super::assertion::Adj;
+use super::writes::BlockWrites;
+use crate::zeros::SlotIndex;
 use recant_mir::eval::eval;
 use recant_mir::ir::{BinOp, Expr, Instr, Link, Proc, Value};
 use recant_mir::print::expr as fmt_expr;
@@ -26,30 +27,34 @@ pub fn has_val(e: &Expr) -> bool {
 /// Replace every variable in `e` with its position in `slots`; rejects
 /// asserting expressions, closed expressions, and unmapped variables.
 pub fn normalize(e: &Expr, slots: &[Value]) -> Option<Expr> {
+    normalize_with(e, &|v| slots.iter().position(|w| *w == v))
+}
+
+fn normalize_with<F: Fn(Value) -> Option<usize>>(e: &Expr, pos: &F) -> Option<Expr> {
     if e.can_assert() || !has_val(e) {
         return None;
     }
-    map_norm(e, slots)
+    map_norm(e, pos)
 }
 
-fn map_norm(e: &Expr, slots: &[Value]) -> Option<Expr> {
+fn map_norm<F: Fn(Value) -> Option<usize>>(e: &Expr, pos: &F) -> Option<Expr> {
     Some(match e {
         Expr::Lit(k) => Expr::Lit(*k),
-        Expr::Val(v) => Expr::Val(Value(slots.iter().position(|w| *w == *v)? as u32)),
+        Expr::Val(v) => Expr::Val(Value(pos(*v)? as u32)),
         Expr::Bin(op, a, b) => Expr::Bin(
             *op,
-            Box::new(map_norm(a, slots)?),
-            Box::new(map_norm(b, slots)?),
+            Box::new(map_norm(a, pos)?),
+            Box::new(map_norm(b, pos)?),
         ),
-        Expr::Not(a) => Expr::Not(Box::new(map_norm(a, slots)?)),
-        Expr::Shift(op, a, k) => Expr::Shift(*op, Box::new(map_norm(a, slots)?), *k),
+        Expr::Not(a) => Expr::Not(Box::new(map_norm(a, pos)?)),
+        Expr::Shift(op, a, k) => Expr::Shift(*op, Box::new(map_norm(a, pos)?), *k),
         Expr::Wide(lane, args) => Expr::Wide(
             *lane,
             Box::new([
-                map_norm(&args[0], slots)?,
-                map_norm(&args[1], slots)?,
-                map_norm(&args[2], slots)?,
-                map_norm(&args[3], slots)?,
+                map_norm(&args[0], pos)?,
+                map_norm(&args[1], pos)?,
+                map_norm(&args[2], pos)?,
+                map_norm(&args[3], pos)?,
             ]),
         ),
     })
@@ -141,8 +146,7 @@ fn asserts_expr(link: &Link, wanted: &HashSet<Expr>, interner: &mut Interner) ->
     if limit == 0 {
         return None;
     }
-    let slots = f.values.to_vec();
-    let norm = normalize(a, &slots)?;
+    let norm = normalize_with(a, &|v| f.values.position(v))?;
     if !wanted.contains(&norm) {
         return None;
     }
@@ -170,16 +174,12 @@ fn gives(
     out
 }
 
-fn kill(
-    facts: &BTreeSet<usize>,
-    w: Option<&BTreeSet<usize>>,
-    deps: &[Vec<usize>],
-) -> BTreeSet<usize> {
+fn kill(facts: &BTreeSet<usize>, w: Option<&BlockWrites>, deps: &[Vec<usize>]) -> BTreeSet<usize> {
     match w {
         None => BTreeSet::new(),
         Some(w) => facts
             .iter()
-            .filter(|&&id| deps[id].iter().all(|p| !w.contains(p)))
+            .filter(|&&id| deps[id].iter().all(|&p| !w.written_through(p)))
             .copied()
             .collect(),
     }
@@ -198,9 +198,6 @@ fn bounds(
     if all.is_empty() {
         return vec![BTreeSet::new(); n];
     }
-    let through: Vec<_> = (0..n)
-        .map(|k| written_in(p, k, 0..p.blocks[k].body.len()))
-        .collect();
     let ends = |k: usize| match forward {
         true => matches!(p.blocks[k].head, Link::Ends(_)),
         false => matches!(p.blocks[k].tail, Link::Ends(_)),
@@ -238,7 +235,7 @@ fn bounds(
                 continue;
             }
             let other = if forward { a } else { s };
-            let mut got = kill(&at[other], through[other].as_ref(), deps);
+            let mut got = kill(&at[other], adj.writes[other].as_ref(), deps);
             got.extend(edge_gives[ei].iter().copied());
             acc = Some(match acc {
                 None => got,
@@ -267,12 +264,18 @@ fn bounds(
 
 type Cand = (u32, Expr, bool);
 
-fn best(set: &BTreeSet<usize>, cands: &[Cand], msize: u32, items: &[ExprFact]) -> Option<usize> {
+fn best(
+    set: &BTreeSet<usize>,
+    alive: impl Fn(usize) -> bool,
+    cands: &[Cand],
+    msize: u32,
+    items: &[ExprFact],
+) -> Option<usize> {
     let mut chosen: Option<(u32, usize)> = None;
     for &(base, ref e, doubled) in cands {
         for &id in set {
             let (ref fe, limit) = items[id];
-            if fe == e && fits(base, limit, doubled, msize) {
+            if fe == e && fits(base, limit, doubled, msize) && alive(id) {
                 match chosen {
                     None => chosen = Some((limit, id)),
                     Some((prev, _)) if limit < prev => chosen = Some((limit, id)),
@@ -299,26 +302,29 @@ pub(super) fn extend(
     let existing: HashSet<(usize, usize)> = at.iter().copied().collect();
     let mut wanted: HashSet<Expr> = HashSet::new();
     let mut sites: Vec<(usize, usize, Vec<Cand>)> = Vec::new();
+    let mut slots = SlotIndex::default();
     for (k, blk) in p.blocks.iter().enumerate() {
-        let Some(ws) = writes(p, k) else { continue };
+        if adj.writes[k].is_none() || !blk.body.iter().any(|s| matches!(s, Instr::Mem { .. })) {
+            continue;
+        }
+        slots.reset(blk.head.values());
         for (j, s) in blk.body.iter().enumerate() {
-            if existing.contains(&(k, j)) {
-                continue;
-            }
-            let Instr::Mem { addr, .. } = s else { continue };
-            if crate::flow::mem::proven(addr, msize) {
-                continue;
-            }
-            let mut cands = Vec::new();
-            for (base, e, doubled) in candidates(addr) {
-                if let Some(norm) = normalize(e, &ws[j].1) {
-                    wanted.insert(norm.clone());
-                    cands.push((base, norm, doubled));
+            if !existing.contains(&(k, j))
+                && let Instr::Mem { addr, .. } = s
+                && !crate::flow::mem::proven(addr, msize)
+            {
+                let mut cands = Vec::new();
+                for (base, e, doubled) in candidates(addr) {
+                    if let Some(norm) = normalize_with(e, &|v| slots.position(v)) {
+                        wanted.insert(norm.clone());
+                        cands.push((base, norm, doubled));
+                    }
+                }
+                if !cands.is_empty() {
+                    sites.push((k, j, cands));
                 }
             }
-            if !cands.is_empty() {
-                sites.push((k, j, cands));
-            }
+            slots.step(s);
         }
     }
     if wanted.is_empty() {
@@ -338,23 +344,23 @@ pub(super) fn extend(
     let mut need: BTreeSet<(usize, usize)> = BTreeSet::new();
     let mut added = Vec::new();
     for (k, j, cands) in sites {
-        let Some(ws) = writes(p, k) else { continue };
-        let blk = &p.blocks[k];
-        let before = written_from_ws(blk, &ws, 0..j);
-        let after = written_from_ws(blk, &ws, j..blk.body.len());
+        let Some(bw) = &adj.writes[k] else { continue };
         let fw = best(
-            &kill(&fwd[k], Some(&before), &interner.deps),
+            &fwd[k],
+            |id| interner.deps[id].iter().all(|&p| !bw.written_before(p, j)),
             &cands,
             msize,
             &interner.items,
         );
-        let bw = best(
-            &kill(&bwd[k], Some(&after), &interner.deps),
+        let Some(id) = fw else { continue };
+        let bw_ok = best(
+            &bwd[k],
+            |id| interner.deps[id].iter().all(|&p| !bw.written_from(p, j)),
             &cands,
             msize,
             &interner.items,
         );
-        if let (Some(id), Some(_)) = (fw, bw) {
+        if bw_ok.is_some() {
             need.insert((k, id));
             added.push((k, j));
         }

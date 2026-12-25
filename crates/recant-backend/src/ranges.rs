@@ -32,11 +32,12 @@ pub mod assertion;
 mod counted;
 pub mod expr;
 mod path;
+mod writes;
 
 pub use assertion::{Called, asserted, asserted_full, indexed};
 pub use expr::ExprFact;
 
-use crate::zeros::{begin, edges, step_slots, written};
+use crate::zeros::{SlotIndex, Written, begin, edges};
 use crate::{Compiled, Error};
 use recant_mir::ir::{BinOp, Expr, Instr, Link, MemOp, Proc, Region, UpdateOp, Value};
 use recant_mir::wf::Checked;
@@ -73,34 +74,26 @@ pub fn masked(addr: &Expr) -> Option<(Value, u32)> {
     }
 }
 
-/// The position of `v` in `slots`.
-fn pos(slots: &[Value], v: Value) -> Option<usize> {
-    slots.iter().position(|w| *w == v)
-}
-
-/// Each statement of block `b` of `p` with the positions it writes.
-fn writes(p: &Proc, b: usize) -> Option<Vec<(Vec<usize>, Vec<Value>)>> {
+fn block_writes(p: &Proc, b: usize) -> Option<Vec<Written>> {
     let blk = &p.blocks[b];
-    let mut slots = blk.head.values().to_vec();
-    let mut out = Vec::new();
+    if blk.body.iter().any(|i| matches!(i, Instr::Call { .. })) {
+        return None;
+    }
+    let mut slots = SlotIndex::default();
+    slots.reset(blk.head.values());
+    let mut out = Vec::with_capacity(blk.body.len());
     for i in &blk.body {
-        let w = written(i, &slots)?;
-        out.push((w, slots.clone()));
-        step_slots(i, &mut slots);
+        out.push(slots.step_written(i));
     }
     Some(out)
 }
 
-/// The statements of `b` that write position `x`.
-fn writers(ws: &[(Vec<usize>, Vec<Value>)], x: usize) -> Vec<usize> {
-    (0..ws.len()).filter(|j| ws[*j].0.contains(&x)).collect()
+fn writers(ws: &[Written], x: usize) -> Vec<usize> {
+    (0..ws.len()).filter(|&j| ws[j].contains(x)).collect()
 }
 
-/// Is statement `j` of block `b` `x op= lit` (by position)?
-fn update(p: &Proc, (b, j): (usize, usize), x: usize, want: (UpdateOp, &Expr)) -> bool {
-    let Some(ws) = writes(p, b) else { return false };
-    matches!(&p.blocks[b].body[j], Instr::Update { op, src, e, .. }
-        if *op == want.0 && e == want.1 && pos(&ws[j].1, *src) == Some(x))
+fn is_update(p: &Proc, (b, j): (usize, usize), want: (UpdateOp, &Expr)) -> bool {
+    matches!(&p.blocks[b].body[j], Instr::Update { op, e, .. } if *op == want.0 && e == want.1)
 }
 
 /// One matched loop: its block, bridge, pre-header, access and positions.
@@ -123,6 +116,7 @@ fn shape(
     bits: &[(usize, u32)],
     zeros: &[Vec<usize>],
     msize: u32,
+    es: &mut Option<Vec<(usize, usize)>>,
 ) -> Option<Shape> {
     let blk = &p.blocks[lp];
     let (Link::Fork(h), Link::Fork(t)) = (&blk.head, &blk.tail) else {
@@ -131,19 +125,31 @@ fn shape(
     if h.region != Region::Loop || t.region != Region::Loop {
         return None;
     }
-    let ws = writes(p, lp)?;
-    let (access, (iv, bound)) = blk.body.iter().enumerate().find_map(|(j, s)| match s {
-        Instr::Mem {
-            op: MemOp::Xor,
-            addr,
-            ..
-        } => masked(addr).map(|m| (j, m)),
-        _ => None,
-    })?;
+    if blk.body.iter().any(|i| matches!(i, Instr::Call { .. })) {
+        return None;
+    }
+    let mut slots = SlotIndex::default();
+    slots.reset(blk.head.values());
+    let mut ws = Vec::with_capacity(blk.body.len());
+    let mut found = None;
+    for (j, s) in blk.body.iter().enumerate() {
+        if found.is_none()
+            && let Instr::Mem {
+                op: MemOp::Xor,
+                addr,
+                ..
+            } = s
+            && let Some((iv, bound)) = masked(addr)
+        {
+            found = Some((j, bound, slots.position(iv)));
+        }
+        ws.push(slots.step_written(s));
+    }
+    let (access, bound, i) = found?;
     if bound > msize {
         return None;
     }
-    let i = pos(&ws[access].1, iv)?;
+    let i = i?;
     let Expr::Bin(BinOp::Eq, rv, z) = &t.cond else {
         return None;
     };
@@ -158,13 +164,13 @@ fn shape(
     let one = Expr::Lit(1);
     let ok = *d < access && *u > access && i != rem;
     if !ok
-        || !update(p, (lp, *d), rem, (UpdateOp::Sub, &one))
-        || !update(p, (lp, *u), i, (UpdateOp::Add, &one))
+        || !is_update(p, (lp, *d), (UpdateOp::Sub, &one))
+        || !is_update(p, (lp, *u), (UpdateOp::Add, &one))
     {
         return None;
     }
     // the back edge: straight, or through one empty bridge block
-    let es = edges(p);
+    let es = es.get_or_insert_with(|| edges(p)).as_slice();
     let into = |k: usize| es.iter().filter(move |(_, s)| *s == k).map(|(a, _)| *a);
     let back = t.labels[1];
     let bridge = p
@@ -180,7 +186,7 @@ fn shape(
         return None;
     }
     // the pre-header: `rem ^= n`, the only write of `i`, `rem` or `n`
-    let pw = writes(p, pre)?;
+    let pw = block_writes(p, pre)?;
     let (pi, pr) = (writers(&pw, i), writers(&pw, rem));
     let [r] = pr.as_slice() else { return None };
     let Instr::Update {
@@ -191,22 +197,18 @@ fn shape(
     else {
         return None;
     };
-    let n = pos(&pw[*r].1, *nv)?;
+    let n = p.blocks[pre].head.values().position(*nv)?;
     let zp = zeros.get(pre)?;
     if !pi.is_empty() || !writers(&pw, n).is_empty() || !zp.contains(&i) || !zp.contains(&rem) {
         return None;
     }
-    if !update(p, (pre, *r), rem, (UpdateOp::Xor, &Expr::Val(*nv)))
-        || n == i
-        || n == rem
-        || !writers(&ws, n).is_empty()
-    {
+    if n == i || n == rem || !writers(&ws, n).is_empty() {
         return None;
     }
     // the contract: `n < 2^k`
     let high = !(bound - 1);
     bits.iter().find(|(x, m)| *x == n && m & high == high)?;
-    flag_edge(p, pre, n, zeros).map(|begin| Shape {
+    flag_edge(p, es, pre, n, zeros).map(|begin| Shape {
         lp,
         bridge,
         pre,
@@ -222,9 +224,15 @@ fn shape(
 /// The `begin` block when `pre` is entered only on the zero edge of its
 /// fork on a flag `f ^= (n == 0)`, `f` 0 at entry and the only write of
 /// `f` and of `n` there.
-fn flag_edge(p: &Proc, pre: usize, n: usize, zeros: &[Vec<usize>]) -> Option<usize> {
+fn flag_edge(
+    p: &Proc,
+    es: &[(usize, usize)],
+    pre: usize,
+    n: usize,
+    zeros: &[Vec<usize>],
+) -> Option<usize> {
     let b0 = begin(p)?;
-    let into: Vec<usize> = edges(p)
+    let into: Vec<usize> = es
         .iter()
         .filter(|(_, s)| *s == pre)
         .map(|(a, _)| *a)
@@ -240,18 +248,16 @@ fn flag_edge(p: &Proc, pre: usize, n: usize, zeros: &[Vec<usize>]) -> Option<usi
         return None;
     }
     let fpos = f.values.position(*fv)?;
-    let ws = writes(p, b0)?;
+    let ws = block_writes(p, b0)?;
     let [j] = writers(&ws, fpos)[..] else {
         return None;
     };
-    let is_zero = Expr::Bin(
-        BinOp::Eq,
-        Box::new(Expr::Val(ws[j].1[n])),
-        Box::new(Expr::Lit(0)),
-    );
-    let set = update(p, (b0, j), fpos, (UpdateOp::Xor, &is_zero));
-    let ok = set && writers(&ws, n).is_empty() && zeros.get(b0)?.contains(&fpos) && fpos != n;
-    ok.then_some(b0)
+    if !writers(&ws, n).is_empty() || !zeros.get(b0)?.contains(&fpos) || fpos == n {
+        return None;
+    }
+    let nv = p.blocks[b0].head.values().get(n)?;
+    let is_zero = Expr::Bin(BinOp::Eq, Box::new(Expr::Val(nv)), Box::new(Expr::Lit(0)));
+    is_update(p, (b0, j), (UpdateOp::Xor, &is_zero)).then_some(b0)
 }
 
 /// The facts of each block of `main` and its unmasked accesses
@@ -309,8 +315,9 @@ fn masked_loops(
     facts: &mut [Vec<Fact>],
     unmasked: &mut Vec<(usize, usize)>,
 ) {
+    let mut es = None;
     for lp in 0..main.blocks.len() {
-        let Some(s) = shape(main, lp, bits, zeros, msize) else {
+        let Some(s) = shape(main, lp, bits, zeros, msize, &mut es) else {
             continue;
         };
         let below = Fact::Below(s.n, s.bound);

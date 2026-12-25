@@ -436,6 +436,7 @@ fn tier2_beachhead_scorecard_covers_all_12_workloads_without_fabricated_cmos() {
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs Icarus Verilog: measures kernel N_CMOS on PicoRV32 RTL"]
 fn beachhead_scorecard_measures_kernel_cmos_on_picorv32() {

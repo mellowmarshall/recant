@@ -3,26 +3,16 @@
 //! diagnosis, direct `7/7` zero-proxy `CORNER_EVEN_POLICY`, and deduplicated
 //! `DC_COMP_AREA` sizing ablation.
 
+#[cfg(feature = "opt-in")]
 use crate::bank_anchor_block_586::{finish_audit, store_root_env};
 use recant_spice::{
     asap7::Flavor,
     bank::Cx,
     bank_card_key as bck,
-    bank_corner_antipodal::worst_even_phasors_pinned,
-    bank_corner_antipodal_dc::run_1m_ss40_dc_area_ablation,
-    bank_corner_antipodal_pins::{PINNED_ANTIPODAL_MODEL, assert_part1_dc_area_ablation},
-    bank_corner_combined::{analyze_relock_span, diagnose_derated_relock, live_combined_matrix},
-    bank_corner_combined_pins::{assert_part2_live_combined, assert_part2_relock_diag},
-    bank_corner_combined_run::run_live_combined_cases,
+    bank_corner_combined::{analyze_relock_span, live_combined_matrix},
     bank_corner_derated_tune::{SCHED_060_DERATED, derated_corner_specs},
-    bank_corner_direct_policy::{
-        DIRECT_BREACH_SPECS, evaluate_direct_7of7_policy, extract_direct_even_vectors,
-        run_direct_5_live_even_slow,
-    },
-    bank_corner_direct_policy_pins::{
-        PINNED_DIRECT_EVEN_PHASORS, assert_part3_direct_7of7_policy, assert_part3_direct_live5,
-        assert_part3_direct_vectors,
-    },
+    bank_corner_direct_policy::DIRECT_BREACH_SPECS,
+    bank_corner_direct_policy_pins::PINNED_DIRECT_EVEN_PHASORS,
     bank_corner_g::BOUNDING_CORNERS,
     bank_corner_hot::design_at,
     bank_corner_real_trap::EXTREME_CORNERS,
@@ -30,14 +20,10 @@ use recant_spice::{
     bank_corner_relock_pins::PINNED_CORNER_TAUS,
     bank_corner_signoff_model::{FastTables, fast_model_run_even_mode},
     bank_corner_th::{
-        CH_STAR_FF, CH_STAR_IDX, FrontEndPerturb, TH_CAPS_FF, TH_DUMMY_NFIN, TH_NFIN, ThDeckResult,
-        frontend_energy_trades, ktc_noise_v, th_deck_specs, th_key_for_tools,
+        CH_STAR_FF, CH_STAR_IDX, FrontEndPerturb, TH_CAPS_FF, TH_DUMMY_NFIN, TH_NFIN, ktc_noise_v,
+        th_deck_specs, th_key_for_tools,
     },
-    bank_corner_th_pins::{assert_part1_th_decks, assert_part1_th_energy, assert_part1_th_sweeps},
-    bank_corner_th_run::run_th_frontend_decks,
-    bank_corner_th_sweep::{
-        fast_model_run_antipodal_frontend, run_th_cap_sweeps, strobe_ramp_weights,
-    },
+    bank_corner_th_sweep::{fast_model_run_antipodal_frontend, strobe_ramp_weights},
     bank_cosim as bc, bank_margins as ms,
     bank_relock::tail,
     bank_slow::StrobeMode,
@@ -46,15 +32,39 @@ use recant_spice::{
     bank_slow_segment as seg,
     bank_trace::Stage,
     devices::{Device as BareDev, Pair},
-    lal2_prefix as px, ngspice,
-    ngspice_budget::{Ledger, check as check_budget},
+    lal2_prefix as px,
     vdd_flavor::Cond,
 };
+#[cfg(feature = "opt-in")]
+use recant_spice::{
+    bank_corner_antipodal::worst_even_phasors_pinned,
+    bank_corner_antipodal_dc::run_1m_ss40_dc_area_ablation,
+    bank_corner_antipodal_pins::{PINNED_ANTIPODAL_MODEL, assert_part1_dc_area_ablation},
+    bank_corner_combined::diagnose_derated_relock,
+    bank_corner_combined_pins::{assert_part2_live_combined, assert_part2_relock_diag},
+    bank_corner_combined_run::run_live_combined_cases,
+    bank_corner_direct_policy::{
+        evaluate_direct_7of7_policy, extract_direct_even_vectors, run_direct_5_live_even_slow,
+    },
+    bank_corner_direct_policy_pins::{
+        assert_part3_direct_7of7_policy, assert_part3_direct_live5, assert_part3_direct_vectors,
+    },
+    bank_corner_th::{ThDeckResult, frontend_energy_trades},
+    bank_corner_th_pins::{assert_part1_th_decks, assert_part1_th_energy, assert_part1_th_sweeps},
+    bank_corner_th_run::run_th_frontend_decks,
+    bank_corner_th_sweep::run_th_cap_sweeps,
+    ngspice,
+    ngspice_budget::{Ledger, check as check_budget},
+};
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(feature = "opt-in")]
+use std::path::PathBuf;
 
+#[cfg(feature = "opt-in")]
 const STORE_VAR: &str = "RECANT_CORNER_FRONTEND_STORE";
 
+#[cfg(feature = "opt-in")]
 fn store_root() -> PathBuf {
     store_root_env(STORE_VAR)
 }
@@ -78,6 +88,7 @@ fn pinned_taus() -> [[CornerTau; 5]; 2] {
     })
 }
 
+#[cfg(feature = "opt-in")]
 fn run_part1(root: &Path, taus: &[[CornerTau; 5]; 2]) -> [ThDeckResult; 10] {
     let decks = run_th_frontend_decks(root, taus, 6).unwrap();
     assert_part1_th_decks(&decks);
@@ -103,6 +114,7 @@ fn run_part1(root: &Path, taus: &[[CornerTau; 5]; 2]) -> [ThDeckResult; 10] {
     decks
 }
 
+#[cfg(feature = "opt-in")]
 fn run_part2(root: &Path, taus: &[[CornerTau; 5]; 2], decks: &[ThDeckResult; 10]) {
     let diag = diagnose_derated_relock(taus[1][0].tau_s, 12);
     assert_part2_relock_diag(&diag);
@@ -110,6 +122,7 @@ fn run_part2(root: &Path, taus: &[[CornerTau; 5]; 2], decks: &[ThDeckResult; 10]
     assert_part2_live_combined(&live);
 }
 
+#[cfg(feature = "opt-in")]
 fn run_part3(root: &Path, ledger: &Ledger, taus: &[[CornerTau; 5]; 2], decks: &[ThDeckResult; 10]) {
     let dc_ablation = run_1m_ss40_dc_area_ablation(taus, &worst_even_phasors_pinned(), 12);
     assert_part1_dc_area_ablation(&dc_ablation);
@@ -334,7 +347,9 @@ fn bank_corner_frontend_586_store_keys_distinct() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "needs the ASAP7 SPICE tools: offline store replay"]
 fn bank_corner_frontend_586_store_replay() {
     let Some(root) = std::env::var_os(STORE_VAR)
         .filter(|v| !v.is_empty())
@@ -360,6 +375,7 @@ fn bank_corner_frontend_586_store_replay() {
     finish_audit("bank_corner_frontend_586_store_replay", &ledger, audit0);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools: ngspice 45.2 (issue #1826 Part 1 BSIM-CMG T/H front-end)"]
 fn corner_frontend_part1_live() {
@@ -369,6 +385,7 @@ fn corner_frontend_part1_live() {
     finish_audit("corner_frontend_part1_live", &ledger, audit0);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools: ngspice 45.2 (issue #1826 Part 2 combined stress & rel=false)"]
 fn corner_frontend_part2_live() {
@@ -380,6 +397,7 @@ fn corner_frontend_part2_live() {
     finish_audit("corner_frontend_part2_live", &ledger, audit0);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools: ngspice 45.2 (issue #1826 Part 3 direct 7/7 policy)"]
 fn corner_frontend_part3_live() {

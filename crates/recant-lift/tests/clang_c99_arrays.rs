@@ -16,16 +16,23 @@ mod clang_mem;
 mod clang_support;
 
 use clang_golden::parse_golden;
-use clang_mem::{assert_inputs_match_golden, check_mem, run_reference};
-use clang_support::{Scratch, compile_native, mask, refused, rv32im_ir};
+#[cfg(feature = "opt-in")]
+use clang_mem::run_reference;
+use clang_mem::{assert_inputs_match_golden, check_mem, mask};
+use clang_support::refused;
+#[cfg(feature = "opt-in")]
+use clang_support::{Scratch, compile_native, rv32im_ir};
+#[cfg(feature = "opt-in")]
 use recant_lift::clang::normalize_ir;
 use recant_lift::clang_golden::parse_inputs;
 use recant_lift::clang_golden_suites::ARRAYS_SUITE;
 use recant_lift::{Contract, Lifted, lift_clang, lift_clang_copy};
 
+#[cfg(feature = "opt-in")]
 const ARRAY_KERNELS: &str = include_str!("data/clang_c99/arrays.c");
 const ARRAYS_INPUTS: &str = include_str!("data/clang_c99/arrays_inputs.tsv");
 
+#[cfg(feature = "opt-in")]
 const ARRAY_REFUSED: &str = include_str!("data/clang_c99/arrays_refused.c");
 
 /// `(name, scalar_arity, mem_words, mem_mask)`.
@@ -185,6 +192,7 @@ fn clang_c99_array_refusals_fail_closed_by_name() {
 /// single-source harness and authoritative inputs, checks exact bit-for-bit
 /// parity against the committed golden table, lifts every kernel forward and
 /// backward, and checks every refusal case live.
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs clang with riscv32 target; run with --ignored"]
 fn live_clang_c99_arrays_match_committed_ir_and_native_c() {

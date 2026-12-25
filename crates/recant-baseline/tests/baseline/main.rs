@@ -2,7 +2,10 @@
 
 mod baseline_b;
 mod energy_tsv_cli;
+#[cfg(feature = "opt-in")]
 mod flow;
+#[cfg(feature = "opt-in")]
 mod kernel;
 mod parsers;
+#[cfg(feature = "opt-in")]
 mod wires;

@@ -5,6 +5,7 @@ use std::cell::Cell;
 use std::collections::HashSet;
 use std::panic::{AssertUnwindSafe, UnwindSafe};
 use std::path::PathBuf;
+#[cfg(feature = "opt-in")]
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, Once};
@@ -84,6 +85,7 @@ where
 }
 
 /// rustc's `llvm-as` and `llvm-dis`, if the toolchain has them.
+#[cfg(feature = "opt-in")]
 pub fn tools() -> Option<(PathBuf, PathBuf)> {
     let out = Command::new("rustc")
         .args(["--print", "target-libdir"])
@@ -95,6 +97,7 @@ pub fn tools() -> Option<(PathBuf, PathBuf)> {
     (a.exists() && d.exists()).then_some((a, d))
 }
 
+#[cfg(feature = "opt-in")]
 pub fn with_tools(f: impl FnOnce(&(PathBuf, PathBuf))) {
     match tools() {
         Some(t) => f(&t),
@@ -106,6 +109,7 @@ pub fn with_tools(f: impl FnOnce(&(PathBuf, PathBuf))) {
 
 /// LLVM's printing of `text` (`llvm-as`, then `llvm-dis`), or `None` when
 /// LLVM rejects it. Cleans up its unique `.ll` and `.bc` files before returning.
+#[cfg(feature = "opt-in")]
 pub fn llvm(tools: &(PathBuf, PathBuf), text: &str, tag: &str) -> Option<String> {
     let (ll, bc) = temp_pair("oracle", tag);
     std::fs::write(&ll, text).expect("the module file");

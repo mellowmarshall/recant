@@ -1,7 +1,5 @@
-use recant_spice::bank_burst::Bench;
-use recant_spice::bank_drift_trace::{Detuning, Jitter};
+use recant_spice::bank_drift_trace::Jitter;
 use recant_spice::bank_load_trace::LoadTrace;
-use recant_spice::bank_sustainer::SusBench;
 
 #[test]
 fn jitter_is_deterministic_centered_and_scaled() {
@@ -45,13 +43,4 @@ fn workload_replays_the_same_states_at_each_amplitude() {
             .count()
             > 4
     );
-}
-
-pub(super) fn check_detuning(b: &Bench, bench: &mut SusBench, detuning: Detuning) {
-    detuning.apply(b, bench).expect("detune");
-    for ((old, new), ppm) in b.d.res.iter().zip(&bench.bank.d.res).zip(detuning.0) {
-        let ratio = (old.lm / new.lm).sqrt();
-        assert!((ratio - (1.0 + ppm * 1e-6)).abs() <= 2.0 * f64::EPSILON);
-        assert_eq!(old.cm, new.cm);
-    }
 }

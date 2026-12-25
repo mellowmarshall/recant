@@ -1,14 +1,23 @@
 #![doc = "Folding, iterative loop unrolling, and soundness tests for core_exec."]
 
+#[cfg(feature = "opt-in")]
 use recant_ast::corebend::{Exec as BendExec, exec_all};
+#[cfg(feature = "opt-in")]
 use recant_ast::lower::CoreTerms;
+#[cfg(feature = "opt-in")]
 use recant_ast::runs::Outcome as Run;
 use recant_smt::core_exec::{self, Out};
-use recant_smt::core_terms::{self, Bin, Core, Exp, Form, Op, Stmt};
+#[cfg(feature = "opt-in")]
+use recant_smt::core_terms;
+use recant_smt::core_terms::{Bin, Core, Exp, Form, Op, Stmt};
 use recant_smt::core_word;
 use recant_smt::machine::{self, Code, Mem};
+#[cfg(feature = "opt-in")]
 use recant_smt::model::{Response, Val, responses};
-use recant_smt::smtlib::{Script, Sort, eq, lit};
+#[cfg(feature = "opt-in")]
+use recant_smt::smtlib::eq;
+use recant_smt::smtlib::{Script, Sort, lit};
+#[cfg(feature = "opt-in")]
 use recant_smt::solver::{self, Z3};
 use recant_smt::spec_cert::spec;
 use recant_syntax::contracts;
@@ -381,6 +390,7 @@ fn spec_cert_keeps_zero_slot_declarations_and_pre_assertions() {
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs Bend 2 and Z3 (scripts/smt/setup.sh)"]
 fn folded_concrete_shift_counts_agree_with_bend_and_z3() {

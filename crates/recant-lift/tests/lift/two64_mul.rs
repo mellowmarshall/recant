@@ -127,6 +127,7 @@ const MUL_WORDS: usize = 292;
 /// forward (then backward from its outcome) and backward from the golden
 /// end, the same stores as the interpreter. Run it with `cargo test -p
 /// recant-lift --test two64_mul -- --ignored core_bend`.
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs Bend 2 (bun); run with --ignored"]
 fn the_doubling_high_mul_runs_on_core_bend() {

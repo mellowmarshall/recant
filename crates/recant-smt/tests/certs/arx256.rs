@@ -428,6 +428,7 @@ fn arx256_differential_bounds_are_proved_and_weakened_rotations_drop_them() {
 
 /// The 4-round bound, 12 active additions: proved, about 30 s of Z3 on
 /// the reference host (offline: too slow for the solver suite).
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "audit: ARX-256 4-round active-addition bound (about 30 s of Z3)"]
 fn opt_in_arx256_four_round_active_bound() {

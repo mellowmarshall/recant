@@ -12,6 +12,9 @@ default-run = "recant-syntax"
 recant-ast = { path = "../recant-ast" }
 recant-meter = { path = "../recant-meter" }
 
+[features]
+opt-in = []
+
 [lints]
 workspace = true
 

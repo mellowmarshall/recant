@@ -18,15 +18,13 @@
 //! excluding scheduled `FinBallast` code transitions (`fb.toggles(at) > 0`,
 //! logged by name/cycle) rather than masking neighbors inside a 16-cycle
 //! flank.
-use crate::bank_slow_block::{LAW, LOOP};
 use crate::bank_slow_block_symtree_g2_rule::{
     ballast_onset_excluded, held_by, integrity, seg_seam,
 };
-use crate::bank_slow_block_symtree_g3::{
-    DEFAULT_STORE, GIB, SEED, coupled_ctx, dc_signs, dv0, rot_logic, store,
-};
+use crate::bank_slow_block_symtree_g3::{DEFAULT_STORE, SEED, coupled_ctx, dc_signs, dv0, store};
 use crate::bank_slow_block_symtree_g3_go::{ETA_STEP1, STEP2_LOCK, Step2, step2_go};
 use crate::bank_slow_parity_smoke::OUT as SMOKE_OUT;
+use crate::slow_block_fixtures::{GIB, LAW, LOOP, rot_logic};
 use recant_spice::bank_ballast::FinBallast;
 use recant_spice::bank_cosim_rot::LEG_8;
 use recant_spice::bank_g3_pass2b::{self as pb, Reading, mean};

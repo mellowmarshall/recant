@@ -11,6 +11,9 @@ repository.workspace = true
 recant-energy = { path = "../recant-energy" }
 recant-meter = { path = "../recant-meter" }
 
+[features]
+opt-in = []
+
 [lints]
 workspace = true
 

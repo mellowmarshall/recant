@@ -17,15 +17,22 @@ mod clang_mem;
 mod clang_support;
 
 use clang_golden::parse_golden;
-use clang_mem::{assert_inputs_match_golden, check_mem, run_reference};
-use clang_support::{Scratch, compile_native, mask, refused, rv32im_ir};
+#[cfg(feature = "opt-in")]
+use clang_mem::run_reference;
+use clang_mem::{assert_inputs_match_golden, check_mem, mask};
+use clang_support::refused;
+#[cfg(feature = "opt-in")]
+use clang_support::{Scratch, compile_native, rv32im_ir};
+#[cfg(feature = "opt-in")]
 use recant_lift::clang::normalize_ir;
 use recant_lift::clang_golden::parse_inputs;
 use recant_lift::clang_golden_suites::LOOPS_SUITE;
 use recant_lift::{Contract, Lifted, lift_clang, lift_clang_copy};
 
+#[cfg(feature = "opt-in")]
 const LOOP_KERNELS: &str = include_str!("data/clang_c99/loops.c");
 const LOOPS_INPUTS: &str = include_str!("data/clang_c99/loops_inputs.tsv");
+#[cfg(feature = "opt-in")]
 const LOOP_REFUSED: &str = include_str!("data/clang_c99/loops_refused.c");
 const LOOPS_IR: &str = include_str!("data/clang_c99/loops_rv32im.ll");
 const LOOPS_GOLDEN: &str = include_str!("data/clang_c99/loops_golden.tsv");
@@ -264,6 +271,7 @@ fn clang_c99_loop_refusals_fail_closed_by_name() {
 /// single-source harness and authoritative inputs, checks exact parity
 /// against the committed golden table, lifts every kernel forward and
 /// backward, and checks every refusal live.
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs clang with riscv32 target; run with --ignored"]
 fn live_clang_c99_loops_match_committed_ir_and_native_c() {

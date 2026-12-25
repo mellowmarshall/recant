@@ -186,6 +186,7 @@ fn range_forged_counter_bound_is_refuted() {
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs Bend 2"]
 fn opt_in_range_kernels_on_core_bend() {

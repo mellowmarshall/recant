@@ -205,6 +205,7 @@ pub(crate) struct Test {
     pub(crate) at: String,
     pub(crate) name: String,
     ignore: Option<Option<String>>,
+    pub(crate) opt_in_gated: bool,
 }
 
 /// Every `.rs` file under `dir`.
@@ -231,7 +232,7 @@ fn fn_name(line: &str) -> Option<&str> {
 }
 
 /// The `#[test]` functions of `text` (file `file`).
-fn tests_of(file: &str, text: &str) -> Vec<Test> {
+pub(crate) fn tests_of(file: &str, text: &str) -> Vec<Test> {
     let (mut out, mut attrs) = (Vec::new(), Vec::new());
     for (i, raw) in text.lines().enumerate() {
         let line = raw.trim();
@@ -274,6 +275,7 @@ fn tests_of(file: &str, text: &str) -> Vec<Test> {
                 at: format!("{file}:{}", i + 1),
                 name: name.to_string(),
                 ignore,
+                opt_in_gated: crate::tier_opt_in::opt_in_attr(file, &attrs),
             });
         }
         attrs.clear();
@@ -524,25 +526,13 @@ fn every_ignored_test_has_a_tier() {
     // selected target's `src_path` from `cargo metadata` through its `mod` /
     // `#[path]` tree so no `#[test]` in any crate or bin submodule is dropped.
     let tested_bins = crate::tier_targets::par_test_bins(&root());
-    let reachable = crate::tier_targets::reachable_test_files(&root(), &tested_bins);
-    let missed_targets: Vec<&Test> = all
-        .iter()
-        .filter(|t| {
-            let file = t.at.rsplit_once(':').map_or(t.at.as_str(), |(f, _)| f);
-            let full = root().join("crates").join(file);
-            let canon = std::fs::canonicalize(&full).unwrap_or(full);
-            !reachable.contains(&canon)
-        })
-        .collect();
-    assert!(
-        missed_targets.is_empty(),
-        "#[test] in files not selected by scripts/ship/par-test.py (TESTED_BINS={tested_bins:?}): {missed_targets:#?}"
-    );
+    let reachable = crate::tier_targets::reachable_test_files_split(&root(), &tested_bins);
     let wrong: Vec<&Test> = all.iter().filter(|t| tier(t, &filter).is_none()).collect();
     assert!(
         wrong.is_empty(),
         "tests in no tier (Tier 2 is {filter}*, ignored as {TIER2:?}; Tier 3 is {TIER3_PREFIX:?}; or OPT_IN): {wrong:#?}"
     );
+    crate::tier_opt_in::assert_opt_in_bijection(&root(), &all, &filter, &reachable, &tested_bins);
 
     let mut checked_inline = std::collections::BTreeSet::new();
     for t in all.iter().filter(|t| tier(t, &filter) == Some(3)) {
@@ -687,6 +677,7 @@ run_tier3 -p pkg-c --test model -- --ignored --exact \\
         at: "pkg-a/tests/certs/sub/mod.rs:10".into(),
         name: "f".into(),
         ignore: Some(Some("needs Z3".into())),
+        opt_in_gated: false,
     };
     assert_eq!(
         integration_key(&t_sub),
@@ -696,6 +687,7 @@ run_tier3 -p pkg-c --test model -- --ignored --exact \\
         at: "pkg-a/src/lib.rs:10".into(),
         name: "u".into(),
         ignore: Some(Some("needs Z3".into())),
+        opt_in_gated: false,
     };
     assert_eq!(integration_key(&t_unit), None);
 
@@ -750,12 +742,13 @@ fn z3_setup_condition_catches_near_misses() {
 fn tier_targets_catches_unlisted_bin_module_tests() {
     let heap = std::fs::canonicalize(root().join("crates/recant-baseline/firmware/src/heap.rs"))
         .expect("firmware heap.rs");
-    let without_bins = crate::tier_targets::reachable_test_files(&root(), &[]);
+    let without_bins = crate::tier_targets::reachable_test_files_split(&root(), &[]).ci;
     assert!(
         !without_bins.contains(&heap),
         "firmware/src/heap.rs must not be reachable without --bin workloads"
     );
-    let with_bins = crate::tier_targets::reachable_test_files(&root(), &["workloads".to_string()]);
+    let with_bins =
+        crate::tier_targets::reachable_test_files_split(&root(), &["workloads".to_string()]).ci;
     assert!(
         with_bins.contains(&heap),
         "firmware/src/heap.rs must be reachable when --bin workloads is selected"

@@ -3,33 +3,46 @@
 //! at `PRIMARY_JOINT_SHARE = 0.15` on both picks (`10 MHz SRAM 0.70 V` and
 //! `1 MHz SRAM 0.60 V`).
 
+#[cfg(feature = "opt-in")]
 use crate::bank_anchor_block_586::{
-    LABELS, PATS, coupled_at, ctx, finish_audit, g_base, store_root_env, switch_and_bank,
+    LABELS, PATS, blocks_chunked, coupled_at, ctx, finish_audit, g_base, store_root_env,
+    switch_and_bank, trapped_eta_at,
 };
 use recant_spice::{
     bank, bank_anchor as ba,
     bank_cosim::Pattern,
     bank_cosim_coupled::coupled_deck,
-    bank_cosim_jobs::{Block, Ctx, block_body, block_chain},
+    bank_cosim_jobs::{block_body, block_chain},
     bank_cosim_run::{BLOCK_WAVES, COSIM_WAVES, design},
-    bank_margin::{Error, HARMONICS},
-    bank_margins as ms, bank_one_mhz as om,
-    bank_phases::{self as ph, Drivers},
+    bank_margin::Error,
+    bank_margins as ms,
     bank_steady::not_periodic,
-    bank_step::{converged_at, extrapolate, order},
     bank_trace::Stage,
-    bank_trap_corners::TrappedEnv,
-    bank_trap_rails as rl, cell_steady,
-    clocks::{TICKS, Timing},
+    cell_steady,
+    clocks::TICKS,
     coupled_steady::sines_periodic,
     devices::{Device, Pair},
-    lal2_prefix as px, ngspice,
+    lal2_prefix as px,
+};
+#[cfg(feature = "opt-in")]
+use recant_spice::{
+    bank_margin::HARMONICS,
+    bank_one_mhz as om,
+    bank_phases::{self as ph, Drivers},
+    bank_step::{converged_at, extrapolate, order},
+    bank_trap_corners::TrappedEnv,
+    bank_trap_rails as rl,
+    clocks::Timing,
+    ngspice,
     ngspice_budget::{Ledger, recording},
 };
-use std::path::{Path, PathBuf};
+#[cfg(feature = "opt-in")]
+use std::path::PathBuf;
 
+#[cfg(feature = "opt-in")]
 const STEPS: [u32; 5] = [40, 80, 160, 320, 640];
 
+#[cfg(feature = "opt-in")]
 #[derive(Clone, Copy)]
 struct StepRow {
     step: u32,
@@ -41,10 +54,12 @@ struct StepRow {
     ct_v2: f64,
 }
 
+#[cfg(feature = "opt-in")]
 fn store_root() -> PathBuf {
     store_root_env("RECANT_ANCHOR_JOINT_STORE")
 }
 
+#[cfg(feature = "opt-in")]
 fn step_opt(st: u32) -> Option<f64> {
     (st != 40).then_some(st as f64)
 }
@@ -55,39 +70,6 @@ fn pick_dev(pick: usize) -> ms::Device {
     } else {
         ms::SRAM_060
     }
-}
-
-fn trapped_eta_at(
-    root: &Path,
-    pick: usize,
-    steps: Option<f64>,
-    ledger: &Ledger,
-) -> ([[f64; 2]; 2], f64) {
-    let (cosim, trap) = (root.join("bank-cosim"), root.join("bank-trap"));
-    let plain = ctx(&cosim, pick, 0, steps);
-    let (sw, bank) = switch_and_bank(&plain, pick, &trap);
-    let e = recording(ledger, || {
-        TrappedEnv::build(&plain, &cosim, om::CM, sw, bank, true)
-    })
-    .unwrap();
-    let blks = recording(ledger, || plain.blocks_for(&cosim, &[Pattern::Random])).unwrap();
-    let rt = coupled_at(&cosim, pick, steps, e.trapped.clone(), None, &blks, ledger);
-    assert!(blks[0].outcome.functional() && rt[0].outcome.functional());
-    let t_eta =
-        [Drivers::Each, Drivers::Shared].map(|x| ph::of_rails(&e.trapped, &rt[0].cycles, x).eta);
-    let vdd = plain.design.pick.vdd;
-    (
-        t_eta,
-        TICKS as f64 * (e.trapped.c0() + bank::C_REF) * vdd * vdd,
-    )
-}
-
-fn blocks_chunked(cx: &Ctx, cosim: &Path, pat: Pattern, ts: &[Timing], l: &Ledger) -> Vec<Block> {
-    let mut out = Vec::with_capacity(ts.len());
-    for chunk in ts.chunks(4) {
-        out.extend(recording(l, || cx.blocks_at(cosim, pat, chunk)).unwrap());
-    }
-    out
 }
 
 fn joint_err(set: ms::Set, pflip: u8, aflip: u8) -> Error {
@@ -155,6 +137,7 @@ fn bank_anchor_joint_586_model_and_deck_periodicity() {
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools: ngspice 45.2 (issue #1385 coupled G step convergence ramp/40..640)"]
 fn coupled_g_step_convergence() {
@@ -293,6 +276,7 @@ fn coupled_g_step_convergence() {
     finish_audit("coupled_g_step_convergence", &ledger, audit0);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools: ngspice 45.2 (issue #1385 block-screened 256-pattern joint validation)"]
 fn joint_256_block_screened() {

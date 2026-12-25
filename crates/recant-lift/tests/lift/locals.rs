@@ -184,6 +184,7 @@ fn initial_state_lifts_in_all_three_copies_and_runs() {
 /// then back, and backward from the workload function's end, give the
 /// same stores as the interpreter. Run it with `cargo test -p recant-lift
 /// --test locals -- --ignored core_bend`.
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs Bend 2 (bun); run with --ignored"]
 fn initial_state_runs_on_core_bend() {

@@ -10,6 +10,7 @@ use crate::cases::example;
 use recant_ast::contracts::{Term, Words};
 use recant_ast::diag::Code;
 use recant_ast::lower::lower;
+#[cfg(feature = "opt-in")]
 use recant_ast::runs::Outcome;
 use recant_syntax::contracts;
 use recant_syntax::parse;
@@ -255,6 +256,7 @@ fn pid_struct_states_its_integrator_bound_signed() {
     );
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs Bend 2 (bun); run with --ignored"]
 fn signed_forms_hold_on_core_bend_on_every_corner_forward_and_backward() {

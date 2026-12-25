@@ -103,18 +103,13 @@
 //! `band` ≤ 1.1 %), and windows 2–3 combine that unresolved drift with
 //! full acquiring-mode sign-LMS kicks and post-step ramps on every phase.
 
-use crate::bank_slow_block_symtree_g2_rule::{
-    Integrity, is_judged_passive_seam, seg_len, seg_seam,
-};
+use crate::slow_block_fixtures::{CM, LAW, LOOP, fj, segments_with, whole};
 use recant_spice::asap7;
 use recant_spice::bank::{C_REF, Design};
-use recant_spice::bank_ballast::FinBallast;
 use recant_spice::bank_cosim::{Pattern, errors};
 use recant_spice::bank_cosim_jobs::Ctx;
 use recant_spice::bank_even::{self as be, EVENS};
 use recant_spice::bank_lock::{SUSTAINER, WAVE_MARGIN};
-use recant_spice::bank_relock::Law;
-use recant_spice::bank_slow::{SLOW, Slow};
 use recant_spice::bank_slow_block::{self as sb, Looped, Plant, exits, worst};
 use recant_spice::bank_slow_cost::COST;
 use recant_spice::ngspice_budget::{Ledger, check, recording};
@@ -129,31 +124,6 @@ pub(crate) fn store() -> PathBuf {
         .map_or_else(|| PathBuf::from(env!("CARGO_TARGET_TMPDIR")), PathBuf::from)
 }
 
-/// The loop of #426's pick (`tests/bank_relock_pick.rs`): `M = 32`, steps
-/// of 0.05 of each margin, a proportional step of 1.5.
-pub(crate) const LOOP: Slow = Slow {
-    m: 32,
-    step: 0.05,
-    p: 1.5,
-    ..SLOW
-};
-
-/// The pick's law without the drift feed-forward (the block has no drift):
-/// steps scaled to the derived margins, turned and sized by the envelope.
-pub(crate) const LAW: Law = Law {
-    scaled: true,
-    ff: None,
-    turn: true,
-    env: true,
-};
-
-/// The traps' motional capacitance, F (#383's pick, as tests/bank_traps.rs).
-pub(crate) const CM: f64 = 100e-15;
-
-fn fj(x: f64) -> f64 {
-    x * 1e15
-}
-
 /// The pick's run context and its random-pattern block runs (from the
 /// bench store, recorded on `ledger`).
 pub(crate) fn setup(ledger: &Ledger) -> (Ctx, Vec<recant_spice::bank_cosim_jobs::Block>) {
@@ -165,77 +135,11 @@ pub(crate) fn setup(ledger: &Ledger) -> (Ctx, Vec<recant_spice::bank_cosim_jobs:
     (cx, blocks)
 }
 
-/// Failure text emitted by [`whole`] when the drive count does not match
-/// `1 + cycles / LOOP.m` (filtered by parity mode's own update-count check).
-pub(crate) const MISSING_UPDATE: &str = "an update is missing";
-
 /// Print the segment table; the failures of its restarts (a jump over
 /// [`Integrity::MAX_JUMP`], a judged passive boundary stepped more than
 /// [`Integrity::MAX_SEAM`]× its flanking segments).
 pub(crate) fn segments(d: &Design, r: &Looped) -> Vec<String> {
     segments_with(d, r, None)
-}
-
-/// [`segments`], excluding scheduled `FinBallast` onsets on sub-`SEGMENT`
-/// (Law (b) 8-cycle) restarts when `fb` is provided.
-pub(crate) fn segments_with(d: &Design, r: &Looped, fb: Option<&FinBallast>) -> Vec<String> {
-    eprintln!(
-        "| segment | wall s | s / cycle | peak MiB | points | read | .ic jump bank / block V | seam amp (Δ/ref) / deg (Δ/ref) |"
-    );
-    eprintln!("|---|---|---|---|---|---|---|---|");
-    let mut fails = Vec::new();
-    for (i, s) in r.segments.iter().enumerate() {
-        let m = s.meta;
-        let len = seg_len(r, i);
-        let j = s.jump.map_or("—".into(), |j| {
-            format!("{:.2e} / {:.2e}", j.bank, j.block)
-        });
-        let sm = seg_seam(d, r, i).map(|(_, x)| x);
-        let txt = sm.map_or("—".into(), |x| {
-            format!(
-                "{:.2}x ({:.4}/{:.4}) / {:.2}x ({:.3}°/{:.3}°)",
-                x.amp_ratio, x.amp.0, x.amp.1, x.deg_ratio, x.deg.0, x.deg.1
-            )
-        });
-        eprintln!(
-            "| {}–{} | {:.1} | {:.2} | {:.1} | {} | {} | {j} | {txt} |",
-            s.first,
-            s.first + len.saturating_sub(1),
-            m.wall,
-            m.wall / len.max(1) as f64,
-            m.peak as f64 / f64::from(1 << 20),
-            m.points,
-            s.cached
-        );
-        if s.jump
-            .is_some_and(|j| j.bank > Integrity::MAX_JUMP || j.block > Integrity::MAX_JUMP)
-        {
-            fails.push(format!("the restart at {} jumped: {:?}", s.first, s.jump));
-        }
-        if is_judged_passive_seam(r, i, fb) {
-            match sm {
-                Some(x)
-                    if x.amp_ratio <= Integrity::MAX_SEAM && x.deg_ratio <= Integrity::MAX_SEAM => {
-                }
-                x => fails.push(format!("passive restart at {} stepped: {x:?}", s.first)),
-            }
-        }
-    }
-    fails
-}
-
-/// The run is whole: every cycle of every phase, every update.
-pub(crate) fn whole(r: &Looped, cycles: usize) -> Vec<String> {
-    let mut fails = Vec::new();
-    for (ph, c) in r.cycles.iter().enumerate() {
-        if c.len() != cycles || c.iter().any(|y| !y.co.band.is_finite()) {
-            fails.push(format!("φ{ph}: {} cycles", c.len()));
-        }
-    }
-    if r.drives.iter().any(|x| x.len() != 1 + cycles / LOOP.m) {
-        fails.push(MISSING_UPDATE.into());
-    }
-    fails
 }
 
 /// Print the margin exits over `windows` and the whole run.

@@ -1,9 +1,9 @@
 //! Issue #754 Gate 2: the pre-registered decision rule (`verdict`), its
 //! Tier 1 cases and the run's integrity checks (`integrity`, shared with
 //! #774's Gate 3). `bank_slow_block_symtree_g2::gate2_run` feeds it.
-use crate::bank_slow_block::{LOOP, MISSING_UPDATE, segments_with, whole};
-use crate::bank_slow_block_ballast::harmonics;
-use crate::bank_slow_block_ballast_cal::ballast_checks;
+use crate::slow_block_fixtures::{
+    LOOP, MISSING_UPDATE, ballast_checks, harmonics, segments_with, whole,
+};
 use recant_spice::bank::Design;
 use recant_spice::bank_ballast::FinBallast;
 use recant_spice::bank_slow_block::{self as sb, Looped};
@@ -237,6 +237,7 @@ pub(crate) struct Outcome {
 
 /// A window's departures: its exits plus its cycles out of the margins,
 /// so a rail that starts and stays out of the margins is not clean.
+#[cfg(feature = "opt-in")]
 pub(crate) fn bad(x: &sb::Exits) -> usize {
     x.total() + x.total_out()
 }

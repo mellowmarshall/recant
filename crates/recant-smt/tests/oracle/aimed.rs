@@ -7,13 +7,14 @@
 mod aimed_body;
 #[path = "aimed_edits.rs"]
 mod aimed_edits;
+#[path = "aimed_hash.rs"]
+mod aimed_hash;
 #[path = "aimed_known.rs"]
 mod aimed_known;
-#[path = "aimed_small.rs"]
-mod aimed_small;
 
+use super::aimed_small::{ModIndex, index_module, small_from};
 use super::{canon, harness, ir, swaps};
-use aimed_small::{Digest, ModIndex, ReadHash, hash_opt, index_module, read_hashed, small_from};
+use aimed_hash::{Digest, ReadHash, hash_opt, read_hashed};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufWriter, Write};
 use std::path::PathBuf;

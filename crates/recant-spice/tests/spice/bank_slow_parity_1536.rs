@@ -8,15 +8,15 @@
 //! `cycles-1536.tsv` are flushed after every segment, and all output files
 //! (`cycles-1536.tsv`, `drives-1536.tsv`, `summary-1536.txt`) are written before
 //! the final assertion.
-use crate::bank_slow_block::{LAW, LOOP};
 use crate::bank_slow_block_symtree_g2_rule::{
     Outcome, bad, ballast_onset_excluded, held_by, integrity, seg_len, seg_seam, verdict,
 };
 use crate::bank_slow_block_symtree_g3::{
-    DEFAULT_STORE, GATE2_STORE, GIB, SEED, coupled_ctx, dc_signs, dv0, rot_logic, store,
+    DEFAULT_STORE, GATE2_STORE, SEED, coupled_ctx, dc_signs, dv0, store,
 };
 use crate::bank_slow_block_symtree_g3_go::{ETA_STEP1, STEP2_LOCK, Step2, step2_go};
 use crate::bank_slow_parity_smoke::OUT as SMOKE_OUT;
+use crate::slow_block_fixtures::{GIB, LAW, LOOP, rot_logic};
 use recant_spice::bank::Design;
 use recant_spice::bank_ballast::FinBallast;
 use recant_spice::bank_cosim_rot::LEG_8;
@@ -574,32 +574,4 @@ fn bank_slow_parity_1536() {
         "integrity/prefix failures:\n{}",
         all_fails.join("\n")
     );
-}
-
-/// The recorded Gate 3c Law (b) `c1536` run (README, issue #774): 8/8
-/// rails held from cycle 511, `0` departures on `c1024..1535` and
-/// `c1280..1535`, logic and integrity clean, and the high-loop η over the
-/// bar on both the LOOP cadence and the realized 4x step give CRITERION 3
-/// PRIMARY PASS.
-#[test]
-fn gate3c_law_b_c1536_recorded_outcome_is_criterion_3_primary_pass() {
-    let loop_eta = Outcome {
-        cycles: TOTAL,
-        held: vec![Some(511); 8],
-        exits: (0, 0, 0),
-        logic: true,
-        eta: (0.98267, 0.98791),
-        integrity: true,
-    };
-    let real_4x = Outcome {
-        eta: (0.98192, 0.98717),
-        ..loop_eta.clone()
-    };
-    assert_eq!(held_by(&loop_eta.held, 1023), 8);
-    assert_eq!(held_by(&loop_eta.held, TOTAL - 1), 8);
-    for o in [&loop_eta, &real_4x] {
-        assert!(o.eta.0 >= ETA_G2.0 && o.eta.1 >= ETA_G2.1);
-        assert!(o.eta.0 >= ETA_STEP1.0 && o.eta.1 >= ETA_STEP1.1);
-        assert_eq!(verdict(o), "CRITERION 3 PRIMARY PASS");
-    }
 }

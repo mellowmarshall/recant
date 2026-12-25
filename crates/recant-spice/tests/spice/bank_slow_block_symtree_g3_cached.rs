@@ -12,34 +12,60 @@
 //!   seeds (open loop), its counters read against
 //!   `tests/data/g2_replay_acc.txt` and its `dV0(0)` against
 //!   [`lp::G2_DV0`].
-use crate::bank_slow_block::{LAW, LOOP};
-use crate::bank_slow_block_symtree_g2_rule::held_by;
-use crate::bank_slow_block_symtree_g3_go::{BY, G2_HELD, design, parse_accs};
-use crate::bank_slow_block_symtree_g3_loop as lp;
-use recant_spice::asap7;
-use recant_spice::bank::{Cx, Design};
-use recant_spice::bank_block_cal_run::{c_of, r_quads, symmetry};
-use recant_spice::bank_cosim::Pattern;
-use recant_spice::bank_cosim_jobs::{Ctx, cond_deck};
-use recant_spice::bank_g3_replay::{self as rp, Strobes};
-use recant_spice::bank_slow::STROBES;
-use recant_spice::clocks::TICKS;
-use recant_spice::lal2_chain_jobs::wiring;
-use recant_spice::lal2_prefix as px;
-use recant_spice::lal2_wire::Quantile;
-use recant_spice::ngspice;
-use recant_spice::vdd_flavor::Cond;
-use std::path::{Path, PathBuf};
-
+#[cfg(feature = "opt-in")]
 use crate::bank_slow_block_symtree_g2::GATE1_STORE;
+#[cfg(feature = "opt-in")]
 pub(crate) use crate::bank_slow_block_symtree_g2::GATE2_STORE;
+#[cfg(feature = "opt-in")]
+use crate::bank_slow_block_symtree_g2_rule::held_by;
+#[cfg(feature = "opt-in")]
+use crate::bank_slow_block_symtree_g3_go::{BY, G2_HELD, design, parse_accs};
+#[cfg(feature = "opt-in")]
+use crate::bank_slow_block_symtree_g3_loop as lp;
+#[cfg(feature = "opt-in")]
+use crate::slow_block_fixtures::{LAW, LOOP};
+#[cfg(feature = "opt-in")]
+use recant_spice::asap7;
+use recant_spice::bank::Cx;
+#[cfg(feature = "opt-in")]
+use recant_spice::bank::Design;
+#[cfg(feature = "opt-in")]
+use recant_spice::bank_block_cal_run::{c_of, r_quads, symmetry};
+#[cfg(feature = "opt-in")]
+use recant_spice::bank_cosim::Pattern;
+#[cfg(feature = "opt-in")]
+use recant_spice::bank_cosim_jobs::{Ctx, cond_deck};
+#[cfg(feature = "opt-in")]
+use recant_spice::bank_g3_replay as rp;
+use recant_spice::bank_g3_replay::Strobes;
+use recant_spice::bank_slow::STROBES;
+#[cfg(feature = "opt-in")]
+use recant_spice::bank_slow::strobe;
+use recant_spice::clocks::TICKS;
+#[cfg(feature = "opt-in")]
+use recant_spice::lal2_chain_jobs::wiring;
+#[cfg(feature = "opt-in")]
+use recant_spice::lal2_prefix as px;
+#[cfg(feature = "opt-in")]
+use recant_spice::lal2_wire::Quantile;
+#[cfg(feature = "opt-in")]
+use recant_spice::ngspice;
+#[cfg(feature = "opt-in")]
+use recant_spice::vdd_flavor::Cond;
+use std::path::Path;
+#[cfg(feature = "opt-in")]
+use std::path::PathBuf;
+
 /// The rails' DC conductance, S: the low end of #754's forensic fit
 /// (0.85–1.3 mS), the larger `dV0` per ampere.
+#[cfg(feature = "opt-in")]
 pub(crate) const G_DC: f64 = 0.85e-3;
 /// The rotated shifts mod 8, in `SHIFTS` order.
+#[cfg(feature = "opt-in")]
 const ROT: [usize; 4] = [6, 0, 2, 4];
 
 /// A scratch store that holds a copy of Gate 2's bench (read only there).
+#[cfg(feature = "opt-in")]
 fn scratch(name: &str) -> PathBuf {
     let dir = PathBuf::from("/data/Dev/recant/logs-774").join(name);
     std::fs::create_dir_all(&dir).unwrap();
@@ -50,6 +76,7 @@ fn scratch(name: &str) -> PathBuf {
 
 /// Gate 1's 256-wave SymTree random block, its key checked in the store
 /// before it is read; per rail, per cycle, the draw's harmonics.
+#[cfg(feature = "opt-in")]
 fn gate1_block() -> Vec<Vec<Vec<Cx>>> {
     let dir = scratch("gate1-read");
     let mut c = Ctx::new_at(&asap7::tools_dir(), &dir, 0, Cond::TYPICAL).unwrap();
@@ -71,6 +98,7 @@ fn gate1_block() -> Vec<Vec<Vec<Cx>>> {
 }
 
 /// The mean of harmonic `k` over cycles `w` of each rail.
+#[cfg(feature = "opt-in")]
 fn means(rails: &[Vec<Vec<Cx>>], w: std::ops::Range<usize>, k: usize) -> [Cx; TICKS] {
     let n = w.len() as f64;
     std::array::from_fn(|p| {
@@ -82,12 +110,14 @@ fn means(rails: &[Vec<Vec<Cx>>], w: std::ops::Range<usize>, k: usize) -> [Cx; TI
 }
 
 /// Rail `p` of the composite of `blocks` (one per shift, `ROT` order).
+#[cfg(feature = "opt-in")]
 fn composite(blocks: &[[Cx; TICKS]; 4], p: usize) -> Cx {
     (0..4).fold(Cx::default(), |a, s| {
         a + blocks[s][(p + TICKS - ROT[s]) % TICKS]
     })
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools (reads Gate 1's store; no ngspice)"]
 fn gate3_step0_cached_gate1_out_of_sample() {
@@ -269,6 +299,7 @@ pub(crate) fn gate2_cycles(root: &Path) -> (Vec<Strobes>, Vec<Vec<Vec<Cx>>>) {
 /// miss, and on an absent store: never skips): the open-loop replay of
 /// its strobes at seed 0 makes Gate 2's holds and the committed
 /// counters. Returns the strobes.
+#[cfg(feature = "opt-in")]
 pub(crate) fn gate2_store_parity(d: &Design, tau: f64) -> Vec<Strobes> {
     let rails = gate2_strobes(Path::new(GATE2_STORE));
     assert!(rails.iter().all(|r| r.len() == 1536));
@@ -305,6 +336,14 @@ fn gate3_step0_absent_gate2_store_fails_loudly() {
     gate2_strobes(Path::new("/nonexistent/bank-store-symtree-g2"));
 }
 
+#[cfg(feature = "opt-in")]
+fn strobe_dv0(d: &Design, v: &[[f64; STROBES]], w: std::ops::Range<usize>) -> f64 {
+    let n = (w.len() * STROBES) as f64;
+    let e = |c: usize| (0..STROBES).map(move |j| v[c][j] - d.target_at(strobe(c, j)));
+    w.flat_map(e).sum::<f64>() / n
+}
+
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools (reads Gate 2's store; no ngspice)"]
 fn gate3_step0_cached_gate2_replay() {
@@ -314,7 +353,7 @@ fn gate3_step0_cached_gate2_replay() {
     let held = rp::holds(&d, (&LOOP, &LAW), tau, &rails, 0);
     // Gate 2's dV0(0) on its steady cycles, as the closed-loop
     // back-test pins it (no strobes are committed)
-    let dv0: Vec<f64> = rails.iter().map(|v| lp::strobe_dv0(&d, v, 8..16)).collect();
+    let dv0: Vec<f64> = rails.iter().map(|v| strobe_dv0(&d, v, 8..16)).collect();
     let mv: Vec<f64> = dv0.iter().map(|x| (x * 1e7).round() / 1e4).collect();
     eprintln!("### Gate 2 dV0(0) (strobes, cycles 8..16) mV {mv:?}");
     let off = dv0

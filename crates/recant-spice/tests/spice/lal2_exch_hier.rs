@@ -1,6 +1,7 @@
 //! The hierarchical EXCH-RAM bank slice of issue #740
 //! ([`recant_spice::lal2_exch_hier`]): its deck's structure (no tools).
 
+#[cfg(feature = "opt-in")]
 use recant_energy::WORD_BITS;
 use recant_spice::asap7::Flavor;
 use recant_spice::clocks::Timing;
@@ -123,6 +124,7 @@ fn bank_deck_has_local_and_global_wires_and_sized_drivers() {
     assert_eq!(p.label(), "S4xN8/median/l4g8");
 }
 
+#[cfg(feature = "opt-in")]
 fn env_or<T: std::str::FromStr>(k: &str, d: T) -> T {
     std::env::var(k)
         .ok()
@@ -130,6 +132,7 @@ fn env_or<T: std::str::FromStr>(k: &str, d: T) -> T {
         .unwrap_or(d)
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools (scripts/spice/setup.sh)"]
 fn exch_bank_real_runs() {
@@ -173,6 +176,7 @@ fn exch_bank_real_runs() {
 
 /// #736's N8 4-fin single sub-column per wire with #740's accounting,
 /// read from `$RECANT_EXCH_736` (its `exch.tsv`; never run here).
+#[cfg(feature = "opt-in")]
 fn singles(setup: &recant_spice::lal2_exch_run::Setup) -> Vec<(Quantile, [f64; 2])> {
     use recant_spice::lal2_exch_run as xr;
     let Some(path) = std::env::var_os("RECANT_EXCH_736") else {
@@ -232,6 +236,7 @@ fn sub_column_rail_fins_scale_from_301s_domain() {
 }
 
 /// The measured verdicts and worst `used` (MSIGaming, 2026-11-23, #740).
+#[cfg(feature = "opt-in")]
 const MEASURED: [(&str, bool, f64); 13] = [
     ("S4xN8/median/l4g4", false, 1.47),
     ("S8xN8/median/l4g4", false, 2.77),
@@ -283,8 +288,10 @@ const ENERGY: [(&str, [f64; 4], [f64; 2]); 5] = [
 /// 384-word bank unstopped, stopped with 16 and 64 live words;
 /// `crc32::checksum` access only (#736's and post-#741 counts); the
 /// sub-column break-even (cycles).
+#[cfg(feature = "opt-in")]
 type MPin = (&'static str, [[f64; 2]; 6], [f64; 2]);
 
+#[cfg(feature = "opt-in")]
 const M_PINS: [MPin; 2] = [
     (
         "S4xN8/median/l4g8/M8",
@@ -314,6 +321,7 @@ const M_PINS: [MPin; 2] = [
 
 /// Check every point against its measured verdict, energies and `M`, and
 /// #736's single sub-column with this accounting.
+#[cfg(feature = "opt-in")]
 fn pin(runs: &[(hr::Point, Result<hr::Figures, String>)], singles: &[(Quantile, [f64; 2])]) {
     use recant_spice::lal2_exch_hier_m::{self as hm, CRC32_741, SHA256, SubColumn};
     use recant_spice::lal2_exch_hier_report as hrep;

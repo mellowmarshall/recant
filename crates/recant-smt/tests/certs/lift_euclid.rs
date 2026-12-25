@@ -11,10 +11,14 @@
 use crate::support::{accepted, z3};
 use recant_lift::{Steps, Unrolled};
 use recant_smt::cert::{self, Certificate, Claim, Outcome};
+#[cfg(feature = "opt-in")]
 use recant_smt::cert_cache::Cache;
+use recant_smt::lift_steps;
 use recant_smt::llvm_ir::Func;
+#[cfg(feature = "opt-in")]
 use recant_smt::model::Val;
-use recant_smt::{lift_marks, lift_steps, llvm_summary, llvm_unroll, solver};
+#[cfg(feature = "opt-in")]
+use recant_smt::{lift_marks, llvm_summary, llvm_unroll, solver};
 
 /// The algorithm's Rust path.
 const PATH: &str = "suite::arith::gcd_euclid";
@@ -97,6 +101,7 @@ fn never() -> Certificate {
 
 /// The whole bound lemma of `f` unrolled `times` times, as the
 /// structural check states it.
+#[cfg(feature = "opt-in")]
 fn whole(f: &Func, block: &str, times: usize) -> Certificate {
     let stated = [Unrolled {
         block: block.to_string(),
@@ -315,6 +320,7 @@ fn a_wrong_euclid_level_fails_its_own_facts() {
 /// than the rest of the suite's critical path (#243). In the suite,
 /// `a_wrong_euclid_level_fails_its_own_facts` shows the same levels are
 /// not proved by their steps (the top refuted).
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "audit: 45-entry Euclid fallback counterexample (~3 min cold on 1 thread)"]
 fn opt_in_a_bound_one_too_small_falls_back_and_is_refuted() {

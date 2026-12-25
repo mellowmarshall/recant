@@ -8,6 +8,7 @@ mod json;
 mod array_expr_and_bulk;
 mod arrays;
 mod attrs;
+#[cfg(feature = "opt-in")]
 mod bend;
 mod bindgen_snapshot;
 mod borrows_and_io;

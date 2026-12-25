@@ -172,6 +172,7 @@ fn long_call_and_real_far_certificates_are_proved() {
 /// effects from every machine): 10 MB of query, 244,280 rlimit, 0.3 GB
 /// alone. Opt-in (the solver suite skips `opt_in_`), as it raised the
 /// suite's peak on MSIGaming.
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "audit: 10 MB long-calls backward form (0.3 GB peak)"]
 fn opt_in_the_long_calls_prove_the_backward_form() {

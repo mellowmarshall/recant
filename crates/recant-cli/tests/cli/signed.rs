@@ -210,6 +210,7 @@ fn pid_struct_runs_baseline_a_closed_loop_bit_exact_against_pid_q15() {
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs Bend 2 (bun); run with --ignored"]
 fn signed_forms_and_pid_struct_hold_on_core_bend_forward_and_backward() {

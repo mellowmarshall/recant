@@ -63,6 +63,7 @@ fn x25519_rfc7748_5_2_iterated() {
 
 /// RFC 7748 §5.2 iterated test after 1,000,000 iterations (slow: run with
 /// `cargo test -- --ignored`).
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "one million X25519 calls; run with --ignored"]
 fn x25519_rfc7748_5_2_iterated_million() {

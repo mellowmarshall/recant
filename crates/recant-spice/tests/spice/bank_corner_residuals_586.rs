@@ -6,13 +6,37 @@
 //!   Pelgrom-matched `LOOP_SIG05_PELGROM`, `14` live `ngspice 45.2` runs).
 //! - Part 3: `FF 125 °C` upper `+Δτ/τ` ceiling resolution (`4` live boundary runs).
 
+#[cfg(feature = "opt-in")]
 use crate::bank_anchor_block_586::{finish_audit, store_root_env};
 use recant_spice::{
     bank_anchor as ba, bank_card_key as bck,
+    bank_corner_antipodal::worst_even_phasors_pinned,
+    bank_corner_derated_tune::{
+        DERATED_STAGE_AB_GRID, GUARDED_060_DERATED, LOOP_SIG05_PELGROM, SCHED_060_DERATED,
+        WEIGHTS_060_DERATED, chopped_comp_gain_per_mv, derated_corner_specs,
+        live_derated_tune_matrix,
+    },
+    bank_corner_even_policy::{CORNER_EVEN_POLICY, scale_phasors},
+    bank_corner_ff_ceiling::{
+        FF_CEIL_GRID_1M, FF_CEIL_GRID_10M, FF_CEIL_LIVE_BOUNDS, live_ff_ceiling_matrix,
+        omega9_tau_metrics,
+    },
+    bank_corner_hot::{LOOP_SIG05, design_at, loop_energy_trade},
+    bank_corner_real_trap::EXTREME_CORNERS,
+    bank_corner_relock::{LOOP, design_for_tau, model_seed, turned_law},
+    bank_corner_signoff_model::{FastTables, fast_model_run_even_mode},
+    bank_cosim as bc,
+    bank_slow::{DC_COMP_AREA, STROBES, StrobeMode},
+    bank_slow_cost::COST,
+    bank_slow_run::{CASES, Plant},
+    bank_slow_segment as seg, lal2_prefix as px,
+    vdd_flavor::Cond,
+};
+#[cfg(feature = "opt-in")]
+use recant_spice::{
     bank_corner_antipodal::{
         antipodal_energy_trades, evaluate_antipodal_policy, measure_dc_rectification_contrast,
         run_antipodal_even_model_sweeps, run_antipodal_tt_regression, run_live_even_slow_antipodal,
-        worst_even_phasors_pinned,
     },
     bank_corner_antipodal_dc::run_1m_ss40_dc_area_ablation,
     bank_corner_antipodal_pins::{
@@ -21,42 +45,32 @@ use recant_spice::{
     },
     bank_corner_derated_pins::{assert_part2_deterministic, assert_part2_live_derated},
     bank_corner_derated_tune::{
-        DERATED_STAGE_AB_GRID, GUARDED_060_DERATED, LOOP_SIG05_PELGROM, SCHED_060_DERATED,
-        WEIGHTS_060_DERATED, chopped_comp_gain_per_mv, derated_corner_specs,
-        live_derated_tune_matrix, run_derated_winner_checks, run_live_derated_tune_cases,
-        run_stage_ab_sweep,
+        run_derated_winner_checks, run_live_derated_tune_cases, run_stage_ab_sweep,
     },
-    bank_corner_even_policy::{CORNER_EVEN_POLICY, scale_phasors},
     bank_corner_even_slow_run::live_even_slow_matrix,
-    bank_corner_ff_ceiling::{
-        FF_CEIL_GRID_1M, FF_CEIL_GRID_10M, FF_CEIL_LIVE_BOUNDS, live_ff_ceiling_matrix,
-        omega9_tau_metrics, run_live_ff_ceiling_cases, sweep_ff125_upper_ratios,
-    },
+    bank_corner_ff_ceiling::{run_live_ff_ceiling_cases, sweep_ff125_upper_ratios},
     bank_corner_ff_ceiling_pins::{assert_part3_ff_ceiling_model, assert_part3_live_ff_ceiling},
-    bank_corner_hot::{LOOP_SIG05, design_at, loop_energy_trade},
     bank_corner_hot_signoff::true_k3_corner_sets,
     bank_corner_margins_pins::PINNED_CORNER_SETS,
-    bank_corner_real_trap::EXTREME_CORNERS,
-    bank_corner_relock::{LOOP, design_for_tau, measure_corner_taus, model_seed, turned_law},
+    bank_corner_relock::measure_corner_taus,
     bank_corner_relock_pins::assert_part3a_taus,
-    bank_corner_signoff_model::{FastTables, fast_model_run_even_mode},
-    bank_cosim as bc,
-    bank_slow::{DC_COMP_AREA, STROBES, StrobeMode},
-    bank_slow_cost::COST,
-    bank_slow_run::{CASES, Plant},
-    bank_slow_segment as seg, lal2_prefix as px, ngspice,
+    ngspice,
     ngspice_budget::{Ledger, check as check_budget},
-    vdd_flavor::Cond,
 };
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(feature = "opt-in")]
+use std::path::PathBuf;
 
+#[cfg(feature = "opt-in")]
 const STORE_VAR: &str = "RECANT_CORNER_RESIDUALS_STORE";
 
+#[cfg(feature = "opt-in")]
 fn store_root() -> PathBuf {
     store_root_env(STORE_VAR)
 }
 
+#[cfg(feature = "opt-in")]
 fn run_part1(root: &Path) {
     let taus = measure_corner_taus(root).unwrap();
     assert_part3a_taus(&taus);
@@ -76,6 +90,7 @@ fn run_part1(root: &Path) {
     assert_part1_policy_7of7(&verdicts);
 }
 
+#[cfg(feature = "opt-in")]
 fn run_part2(root: &Path) {
     let taus = measure_corner_taus(root).unwrap();
     assert_part3a_taus(&taus);
@@ -89,6 +104,7 @@ fn run_part2(root: &Path) {
     assert_part2_live_derated(&live);
 }
 
+#[cfg(feature = "opt-in")]
 fn run_part3(root: &Path) {
     let taus = measure_corner_taus(root).unwrap();
     assert_part3a_taus(&taus);
@@ -282,7 +298,9 @@ fn bank_corner_residuals_586_store_keys_distinct() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "needs the ASAP7 SPICE tools: offline store replay"]
 fn bank_corner_residuals_586_store_replay() {
     let Some(root) = std::env::var_os(STORE_VAR)
         .filter(|v| !v.is_empty())
@@ -307,6 +325,7 @@ fn bank_corner_residuals_586_store_replay() {
     finish_audit("bank_corner_residuals_586_store_replay", &ledger, audit0);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools: ngspice 45.2 (issue #1731 Part 1 antipodal odd-harmonic strobing)"]
 fn corner_residuals_part1_live() {
@@ -315,6 +334,7 @@ fn corner_residuals_part1_live() {
     finish_audit("corner_residuals_part1_live", &ledger, audit0);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools: ngspice 45.2 (issue #1731 Part 2 1 MHz derated k3 closure)"]
 fn corner_residuals_part2_live() {
@@ -323,6 +343,7 @@ fn corner_residuals_part2_live() {
     finish_audit("corner_residuals_part2_live", &ledger, audit0);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools: ngspice 45.2 (issue #1731 Part 3 FF 125 C upper tau ceiling)"]
 fn corner_residuals_part3_live() {

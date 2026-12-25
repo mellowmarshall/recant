@@ -7,6 +7,7 @@
 //! blocks (`Costed::check`, issue #189) gives the whole check's verdict
 //! and result (`wf::check`).
 
+#[cfg(feature = "opt-in")]
 use crate::support::accepted;
 use crate::support::opt_programs::real_programs;
 use recant_backend::size::{Sizes, Whole};
@@ -207,6 +208,7 @@ fn tier2_the_cost_by_procedure_is_the_whole_compiles_on_the_real_programs() {
 /// An audit, by hand: the whole compile of each candidate is the old
 /// costing, so this takes minutes (the real programs' test is its Tier 2
 /// check).
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "audit: the costing by procedure against a whole compile of every suite candidate"]
 fn audit_the_cost_by_procedure_is_the_whole_compiles_on_the_suite() {

@@ -15,19 +15,27 @@
 //! then run:
 //! `cargo test --release -p recant-spice --test bank_block_step_586 -- --ignored --nocapture`
 
-use recant_spice::asap7;
-use recant_spice::bank_card_key::model_text;
-use recant_spice::bank_cosim::Pattern;
-use recant_spice::bank_cosim_jobs::{Ctx, block_body, block_chain};
-use recant_spice::bank_cosim_run::BLOCK_WAVES;
-use recant_spice::bank_steady::not_periodic;
-use recant_spice::bank_step::{MOVE, converged_at, extrapolate, kept_card, order};
-use recant_spice::bank_trap_rails as rl;
-use recant_spice::clocks::Shape;
-use recant_spice::devices::{Device, Pair};
-use recant_spice::lal2_prefix as px;
-use recant_spice::ngspice_budget::{Ledger, check as check_budget, recording};
+#[cfg(feature = "opt-in")]
+use recant_spice::{
+    asap7,
+    bank_card_key::model_text,
+    bank_cosim_jobs::Ctx,
+    bank_step::kept_card,
+    bank_trap_rails as rl,
+    ngspice_budget::{Ledger, check as check_budget, recording},
+};
+use recant_spice::{
+    bank_cosim::Pattern,
+    bank_cosim_jobs::{block_body, block_chain},
+    bank_cosim_run::BLOCK_WAVES,
+    bank_steady::not_periodic,
+    bank_step::{MOVE, converged_at, extrapolate, order},
+    clocks::Shape,
+    devices::{Device, Pair},
+    lal2_prefix as px,
+};
 
+#[cfg(feature = "opt-in")]
 const COSIM: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/bank-cosim");
 
 /// One step row (`Pattern::Random`, `after_waves = 1`, `threads = 1`):
@@ -137,10 +145,12 @@ const SEEDED_320_586_ONE: [SeedPin; 4] = [
     ),
 ];
 
+#[cfg(feature = "opt-in")]
 fn step_opt(st: u32) -> Option<f64> {
     if st == 40 { None } else { Some(st as f64) }
 }
 
+#[cfg(feature = "opt-in")]
 fn ctx(pick: usize, steps: Option<f64>) -> Ctx {
     let mut c = Ctx::new(&asap7::tools_dir(), COSIM.as_ref(), pick).unwrap();
     kept_card(&model_text(c.bench.tools()).unwrap()).unwrap();
@@ -185,8 +195,10 @@ fn block_step_586_pinned_convergence_and_seed_invariants() {
         ("1 MHz", &SEEDED_320_586_ONE, 1.5e-5),
     ] {
         let seeds = &pins[..3];
+        assert_eq!(pins[3].0, Pattern::Random);
         assert!(
-            pins.iter().all(|p| p.3 > 0.0 && p.4 > 0.0),
+            pins.iter()
+                .all(|p| p.1 > p.2 && p.2 > 0.0 && p.3 > 0.0 && p.4 > 0.0),
             "{label}: every seed and Random must have bank > trap at ramp/320"
         );
         let lo = seeds.iter().map(|p| p.3).fold(f64::INFINITY, f64::min);
@@ -230,6 +242,7 @@ fn block_step_586_pinned_convergence_and_seed_invariants() {
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools (issue #586 ramp/40..640 convergence replay)"]
 fn block_step_convergence_586() {
@@ -296,6 +309,7 @@ fn block_step_convergence_586() {
     );
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools (issue #586 3-seed confirmation at ramp/320)"]
 fn block_step_seeded_confirm_586() {

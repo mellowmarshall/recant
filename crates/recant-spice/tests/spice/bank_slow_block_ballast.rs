@@ -61,39 +61,18 @@
 //!   0.97679/0.98841; with the static-CMOS gate bound `2× ½ C_gg V²`
 //!   (1.16e-3 of `C_T V²`), 0.97626/0.98787.
 
-use crate::bank_slow_block::{CM, LAW, LOOP, loop_energy, segments, setup, store, whole};
-use recant_spice::bank::{C_REF, Design};
+use crate::bank_slow_block::{loop_energy, segments, setup, store};
+use crate::slow_block_fixtures::{CM, LAW, LOOP, fj, harmonics, whole};
+use recant_spice::bank::C_REF;
 use recant_spice::bank_ballast::{self as bb, FinBallast, Kind};
 use recant_spice::bank_ballast_deck::BalCycle;
 use recant_spice::bank_cosim::Pattern;
 use recant_spice::bank_even as be;
-use recant_spice::bank_slow_block::{self as sb, Looped, Plant, worst};
+use recant_spice::bank_slow_block::{self as sb, Plant};
 use recant_spice::bank_slow_cost::COST;
 use recant_spice::ngspice_budget::{Ledger, check};
 
 const CYCLES: usize = 32;
-
-pub(crate) fn fj(x: f64) -> f64 {
-    x * 1e15
-}
-
-/// Per phase: the worst odd error and band over the run, and the largest
-/// and the summed balance residual over delivered energy.
-pub(crate) fn harmonics(d: &Design, r: &Looped) -> Vec<(sb::Worst, f64, f64)> {
-    r.cycles
-        .iter()
-        .map(|c| {
-            let w = worst(d, c);
-            let worst_res = c
-                .iter()
-                .map(|y| y.co.residual().abs() / y.co.delivered)
-                .fold(0.0, f64::max);
-            let del: f64 = c.iter().map(|y| y.co.delivered).sum();
-            let res: f64 = c.iter().map(|y| y.co.residual()).sum();
-            (w, worst_res, res / del)
-        })
-        .collect()
-}
 
 /// The gate energy #18's model charges phase `ph` over the run's windows:
 /// the toggles into cycles `1 … 31` (phases 0 and 1 swap a cycle early,

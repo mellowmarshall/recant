@@ -36,37 +36,49 @@
 //! `D_slice` the delivered energy per cycle; `tap balance` is
 //! `(rail sources − unit and load taps) / rail sources` over the window.
 
-use recant_spice::asap7;
-use recant_spice::bank::{Cx, ORDER};
-use recant_spice::bank_cosim::{self as bc, BlockCycle, Pattern};
-use recant_spice::bank_cosim_jobs::{self as jobs, Ctx};
-use recant_spice::bank_cosim_run::per_cycle_c;
-use recant_spice::bank_cosim_wire as wire;
-use recant_spice::clocks::TICKS;
-use recant_spice::lal2_chain_jobs::wiring;
-use recant_spice::lal2_chain_run::{self as cr, Outcome};
-use recant_spice::lal2_prefix as px;
-use recant_spice::lal2_wire::Quantile;
-use recant_spice::s2lal_checks;
-use recant_spice::s2lal_tran::{NGSPICE_THREADS, Run, steered_threads};
-use recant_spice::vdd_flavor::{CHAIN_CONDS, Cond};
+#[cfg(feature = "opt-in")]
+use recant_spice::{
+    asap7,
+    bank::ORDER,
+    bank_cosim::{self as bc, Pattern},
+    bank_cosim_jobs::{self as jobs, Ctx},
+    bank_cosim_run::per_cycle_c,
+    bank_cosim_wire as wire,
+    clocks::TICKS,
+    lal2_chain_jobs::wiring,
+    lal2_chain_run::{self as cr, Outcome},
+    lal2_prefix as px,
+    lal2_wire::Quantile,
+    s2lal_checks,
+    s2lal_tran::{NGSPICE_THREADS, Run, steered_threads},
+    vdd_flavor::{CHAIN_CONDS, Cond},
+};
+use recant_spice::{bank::Cx, bank_cosim::BlockCycle};
+#[cfg(feature = "opt-in")]
 use std::path::PathBuf;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+#[cfg(feature = "opt-in")]
+use std::sync::{
+    Mutex,
+    atomic::{AtomicUsize, Ordering},
+};
 
 /// The default run store.
+#[cfg(feature = "opt-in")]
 const STORE: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/symtree-752");
 
 /// Measured waves of the A/B balance runs.
+#[cfg(feature = "opt-in")]
 const WAVES: usize = 256;
 
 /// Measured waves of the corner runs.
+#[cfg(feature = "opt-in")]
 const CORNER_WAVES: usize = 16;
 
 /// The window of `sd16`, cycles.
 const WINDOW: usize = 16;
 
 /// The cells of a run.
+#[cfg(feature = "opt-in")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mode {
     Plain,
@@ -74,6 +86,7 @@ enum Mode {
     Dummy370,
 }
 
+#[cfg(feature = "opt-in")]
 impl Mode {
     const ALL: [Mode; 3] = [Mode::Plain, Mode::SymTree, Mode::Dummy370];
 
@@ -87,6 +100,7 @@ impl Mode {
 }
 
 /// One measured block run.
+#[cfg(feature = "opt-in")]
 struct Measured {
     outcome: Outcome,
     fets: usize,
@@ -94,14 +108,17 @@ struct Measured {
     rails: Vec<Vec<BlockCycle>>,
 }
 
+#[cfg(feature = "opt-in")]
 fn store() -> PathBuf {
     std::env::var_os("RECANT_SYMTREE_STORE").map_or_else(|| PathBuf::from(STORE), PathBuf::from)
 }
 
+#[cfg(feature = "opt-in")]
 fn out_dir() -> Option<PathBuf> {
     std::env::var_os("RECANT_SYMTREE_OUT").map(PathBuf::from)
 }
 
+#[cfg(feature = "opt-in")]
 fn workers() -> usize {
     std::env::var("RECANT_SYMTREE_WORKERS")
         .ok()
@@ -110,6 +127,7 @@ fn workers() -> usize {
 }
 
 /// The `10 MHz SRAM 0.70 V` context at `cond` on the wire `q`.
+#[cfg(feature = "opt-in")]
 fn ctx(cond: Cond, q: Quantile) -> Ctx {
     let mut cx = Ctx::new_at(&asap7::tools_dir(), &store(), 0, cond).expect("the bench");
     cx.wiring = wiring(q).expect("the wire");
@@ -118,6 +136,7 @@ fn ctx(cond: Cond, q: Quantile) -> Ctx {
 
 /// `Pattern::Random` over `waves` measured waves and one after, the cells of
 /// `mode`, on the ideal target wave of `cx`: the stored run or a new one.
+#[cfg(feature = "opt-in")]
 fn measure(cx: &Ctx, mode: Mode, waves: usize) -> Result<Measured, String> {
     let t = &cx.timing;
     let mut chain = px::chain(&Pattern::Random.waves(waves + 1));
@@ -171,6 +190,7 @@ fn measure(cx: &Ctx, mode: Mode, waves: usize) -> Result<Measured, String> {
 }
 
 /// Run `jobs` on [`workers`] threads, results in order.
+#[cfg(feature = "opt-in")]
 fn par<T: Send, F: Fn() -> T + Sync>(jobs: &[F]) -> Vec<T> {
     let next = AtomicUsize::new(0);
     let out: Mutex<Vec<(usize, T)>> = Mutex::new(Vec::new());
@@ -220,6 +240,7 @@ fn sd(c: &[BlockCycle], k: usize) -> (f64, f64) {
 }
 
 /// `C_blk` per rail, `C_T`, `E_slice`, `D_slice` and the tap balance.
+#[cfg(feature = "opt-in")]
 fn loads(cx: &Ctx, m: &Measured) -> (Vec<f64>, f64, f64, f64, f64) {
     let c: Vec<f64> = m
         .rails
@@ -243,6 +264,7 @@ fn loads(cx: &Ctx, m: &Measured) -> (Vec<f64>, f64, f64, f64, f64) {
     (c.clone(), c.iter().sum(), e, d, (src - taps) / src)
 }
 
+#[cfg(feature = "opt-in")]
 fn write(name: &str, text: &str) {
     if let Some(dir) = out_dir() {
         std::fs::create_dir_all(&dir).expect("the output directory");
@@ -273,6 +295,7 @@ fn sd16_follows_its_definition() {
     assert_eq!(sd(&step, 0), (0.0, 0.0));
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools: 256-wave ideal-clock block runs (plain, SymTree, #370)"]
 fn gate1_symtree_256w_ab_balance() {
@@ -358,6 +381,7 @@ fn gate1_symtree_256w_ab_balance() {
     );
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools: plain and SymTree block runs at four corners and two wires"]
 fn gate1_symtree_four_corners() {

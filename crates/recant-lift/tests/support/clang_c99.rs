@@ -1,12 +1,16 @@
 //! Shared C99/Clang test helpers for `tests/clang_c99*.rs` (#4, #51, #53).
 
 use recant_lift::{Error, lift_clang};
+#[cfg(feature = "opt-in")]
 use std::path::{Path, PathBuf};
+#[cfg(feature = "opt-in")]
 use std::process::Command;
 
 /// A scratch directory under the system temp dir, removed on drop.
+#[cfg(feature = "opt-in")]
 pub struct Scratch(PathBuf);
 
+#[cfg(feature = "opt-in")]
 impl Scratch {
     pub fn new(suite: &str, tag: &str) -> Self {
         let d = std::env::temp_dir().join(format!(
@@ -25,16 +29,19 @@ impl Scratch {
     }
 }
 
+#[cfg(feature = "opt-in")]
 impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
+#[cfg(feature = "opt-in")]
 fn clang() -> Command {
     Command::new(recant_lift::clang::clang_bin())
 }
 
+#[cfg(feature = "opt-in")]
 fn ok(mut cmd: Command) {
     let out = cmd
         .output()
@@ -50,6 +57,7 @@ fn ok(mut cmd: Command) {
 /// `-O1` with the given `extra` target/compiler flags. Runs from `s`'s scratch
 /// directory with the relative filename so clang emits one canonical `!DIFile`
 /// entry regardless of `$TMPDIR` and checkout path.
+#[cfg(feature = "opt-in")]
 pub fn clang_ir(s: &Scratch, name: &str, src_text: &str, extra: &[&str]) -> String {
     let _ = s.file(name, src_text);
     let ll_name = format!("{name}.ll");
@@ -66,6 +74,7 @@ pub fn clang_ir(s: &Scratch, name: &str, src_text: &str, extra: &[&str]) -> Stri
 
 /// Compile C99 source `src_text` for RV32 with `-march` flag `march` and
 /// optional `extra` flags.
+#[cfg(feature = "opt-in")]
 pub fn rv32im_ir(s: &Scratch, name: &str, src_text: &str, march: &str, extra: &[&str]) -> String {
     let mut args = Vec::with_capacity(2 + extra.len());
     args.push("--target=riscv32");
@@ -75,6 +84,7 @@ pub fn rv32im_ir(s: &Scratch, name: &str, src_text: &str, march: &str, extra: &[
 }
 
 /// Compile a native C99 `-O0` reference harness executable from `src`.
+#[cfg(feature = "opt-in")]
 pub fn compile_native(s: &Scratch, src: &Path) -> PathBuf {
     let exe = s.0.join("harness");
     let mut cmd = clang();
@@ -84,11 +94,6 @@ pub fn compile_native(s: &Scratch, src: &Path) -> PathBuf {
         .arg(&exe);
     ok(cmd);
     exe
-}
-
-/// The low `w` bits of `v`.
-pub fn mask(v: u32, w: u32) -> u32 {
-    if w >= 32 { v } else { v & ((1 << w) - 1) }
 }
 
 /// Assert that lifting `name` from `ir` fails closed with `Error::Unsupported`

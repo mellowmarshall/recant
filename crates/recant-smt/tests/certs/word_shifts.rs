@@ -1,8 +1,12 @@
 use crate::support::z3;
+#[cfg(feature = "opt-in")]
 use recant_ast::corebend::{Exec, exec_all};
 use recant_ast::lower::CoreTerms;
+#[cfg(feature = "opt-in")]
 use recant_ast::runs::Outcome as Run;
+#[cfg(feature = "opt-in")]
 use recant_backend::exec::Outcome as EmuOutcome;
+#[cfg(feature = "opt-in")]
 use recant_emu::machine::Dir as EmuDir;
 use recant_mir::interp::run;
 use recant_mir::ir::{BinOp as MirBinOp, Dir, Expr as MirExpr, Instr, Module};
@@ -10,14 +14,20 @@ use recant_mir::wf;
 use recant_smt::cert::{Certificate, Cex, Outcome, prove_in};
 use recant_smt::cert_cache::Cache;
 use recant_smt::core_exec;
-use recant_smt::core_terms::{self, Bin, Exp, inv};
+#[cfg(feature = "opt-in")]
+use recant_smt::core_terms::inv;
+use recant_smt::core_terms::{self, Bin, Exp};
 use recant_smt::core_word;
 use recant_smt::lower_cert::lower;
 use recant_smt::machine::Code;
-use recant_smt::model::{Response, Val, responses};
+use recant_smt::model::Val;
+#[cfg(feature = "opt-in")]
+use recant_smt::model::{Response, responses};
 use recant_smt::rmir::Target;
 use recant_smt::sim_lower::lower_sim;
-use recant_smt::smtlib::{Script, Sort, eq, lit};
+use recant_smt::smtlib::{Script, Sort};
+#[cfg(feature = "opt-in")]
+use recant_smt::smtlib::{eq, lit};
 use recant_smt::solver;
 use std::sync::Arc;
 
@@ -248,6 +258,7 @@ fn word_shift_lower_certificates_prove_and_catch_incorrect_lowering() {
     assert_eq!(decide_cold("wshift_loop_sim", &lsim), Outcome::Proved);
 }
 
+#[cfg(feature = "opt-in")]
 fn core_smt_runs(
     core: &core_terms::Core,
     term: &core_terms::Stmt,
@@ -300,6 +311,7 @@ fn core_smt_runs(
         .collect()
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs Bend 2 and Z3 (scripts/smt/setup.sh)"]
 fn opt_in_word_shifts_agree_across_bend_rmir_pisat_and_z3() {

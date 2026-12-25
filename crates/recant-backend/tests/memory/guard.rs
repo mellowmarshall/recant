@@ -428,6 +428,7 @@ fn asserted_accesses_leave_out_their_guard_and_run_as_r_mir_both_ways() {
 /// The same starts on core.bend's `exec` (Bend 2, #449): forward, then
 /// back from its end, and backward from the start, each outcome R-MIR's,
 /// which the emulator's matches (above). So the three machines agree.
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs Bend 2 (bun); run with --ignored"]
 fn asserted_kernels_run_as_core_bend_both_ways() {

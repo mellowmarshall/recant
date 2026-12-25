@@ -3,26 +3,32 @@
 //! steady window (`measure_window(..., (6, 1))`, `Random`, `threads = 1`).
 //! Run individual decks first or together via `cosim_step_report`.
 
-use recant_spice::asap7;
-use recant_spice::bank::C_REF;
-use recant_spice::bank_card_key::{KEPT, model_text};
-use recant_spice::bank_cosim::{CoCycle, Pattern};
-use recant_spice::bank_cosim_jobs::{Block, Ctx};
-use recant_spice::bank_one_mhz as om;
-use recant_spice::bank_phases::{self as ph, Drivers, Eight};
-use recant_spice::bank_slow_cost as cost;
-use recant_spice::bank_trap_cap::{CONTACT_OHM_FIN, DEFAULT_BANK};
-use recant_spice::bank_trap_corners::{self as tco, CORNER_SAFE_BANK, TrappedEnv};
-use recant_spice::bank_trap_g::GBase;
-use recant_spice::clocks::TICKS;
-use recant_spice::coupled_steady as cs;
-use recant_spice::lal2_chain_jobs::fingerprint;
+#[cfg(feature = "opt-in")]
+use recant_spice::{
+    asap7,
+    bank_card_key::{KEPT, model_text},
+    bank_cosim::CoCycle,
+    bank_cosim_jobs::{Block, Ctx},
+    bank_one_mhz as om,
+    bank_phases::{self as ph, Drivers, Eight},
+    bank_slow_cost as cost,
+    bank_trap_cap::{CONTACT_OHM_FIN, DEFAULT_BANK},
+    bank_trap_corners::{self as tco, CORNER_SAFE_BANK, TrappedEnv},
+    bank_trap_g::GBase,
+    lal2_chain_jobs::fingerprint,
+};
+use recant_spice::{bank::C_REF, bank_cosim::Pattern, clocks::TICKS, coupled_steady as cs};
 
+#[cfg(feature = "opt-in")]
 const COSIM: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/bank-cosim");
+#[cfg(feature = "opt-in")]
 const STORE: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/bank-trap");
+#[cfg(feature = "opt-in")]
 const DRIVERS: [Drivers; 2] = [Drivers::Each, Drivers::Shared];
+#[cfg(feature = "opt-in")]
 const STEPS: usize = 16384;
 
+#[cfg(feature = "opt-in")]
 fn ctx(pick: usize, cosim_steps: Option<usize>) -> Ctx {
     let mut c = Ctx::new(&asap7::tools_dir(), COSIM.as_ref(), pick).unwrap();
     assert_eq!(
@@ -35,6 +41,7 @@ fn ctx(pick: usize, cosim_steps: Option<usize>) -> Ctx {
     c
 }
 
+#[cfg(feature = "opt-in")]
 struct Pick {
     plain: Ctx,
     trapped: Ctx,
@@ -43,6 +50,7 @@ struct Pick {
     del0: f64,
 }
 
+#[cfg(feature = "opt-in")]
 fn pick(i: usize, cosim_steps: Option<usize>) -> Pick {
     let plain = ctx(i, cosim_steps);
     let vdd = plain.design.pick.vdd;
@@ -77,10 +85,12 @@ fn pick(i: usize, cosim_steps: Option<usize>) -> Pick {
     }
 }
 
+#[cfg(feature = "opt-in")]
 fn eta(d: &recant_spice::bank::Design, cycles: &[Vec<CoCycle>]) -> [[f64; 2]; 2] {
     DRIVERS.map(|x| ph::of_rails(d, cycles, x).eta)
 }
 
+#[cfg(feature = "opt-in")]
 fn worst_residual(e: &Eight) -> (f64, f64) {
     let window = e
         .cycles
@@ -101,6 +111,7 @@ fn worst_residual(e: &Eight) -> (f64, f64) {
     (window, cycle)
 }
 
+#[cfg(feature = "opt-in")]
 fn run_one(pick_idx: usize, trapped: bool, cosim_steps: Option<usize>) -> Eight {
     let p = pick(pick_idx, cosim_steps);
     let cx = if trapped { &p.trapped } else { &p.plain };
@@ -131,30 +142,35 @@ fn run_one(pick_idx: usize, trapped: bool, cosim_steps: Option<usize>) -> Eight 
     out
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools (~45-90 min, 1 thread)"]
 fn cosim_step_10_plain() {
     run_one(0, false, Some(STEPS));
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools (~45-90 min, 1 thread)"]
 fn cosim_step_10_trapped() {
     run_one(0, true, Some(STEPS));
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools (~45-90 min, 1 thread)"]
 fn cosim_step_1_plain() {
     run_one(1, false, Some(STEPS));
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools (~45-90 min, 1 thread)"]
 fn cosim_step_1_trapped() {
     run_one(1, true, Some(STEPS));
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools (compares 8192 vs 16384 stored decks)"]
 fn cosim_step_report() {

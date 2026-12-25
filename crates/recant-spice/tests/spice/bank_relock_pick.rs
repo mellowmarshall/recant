@@ -8,21 +8,30 @@
 //!    (`>= 12/15` at `PRIMARY_JOINT_SHARE = 0.15`, `longest_out <= 100` cycles,
 //!    plus `STRICT_OWN_SHARE` `[0.114, 0.140]` audit).
 
-use recant_spice::asap7;
-use recant_spice::bank::Design;
-use recant_spice::bank_anchor::{STRICT_OWN_SHARE, share_stats};
-use recant_spice::bank_cosim_jobs::Ctx;
-use recant_spice::bank_margins as ms;
-use recant_spice::bank_relock::{Law, READING_ERROR, tail};
-use recant_spice::bank_relock_model as model;
-use recant_spice::bank_settle::{
-    GUARDED, SETTLE, Schedule, Settle, WEIGHTS, guarded_for, guarded_pick,
+#[cfg(feature = "opt-in")]
+use recant_spice::{
+    asap7,
+    bank::Design,
+    bank_anchor::{PRIMARY_JOINT_SHARE, STRICT_OWN_SHARE, share_stats},
+    bank_cosim_jobs::Ctx,
+    bank_margins as ms,
+    bank_relock::{tail, tail as slow_tail},
+    bank_relock_model as model,
+    bank_settle::{GUARDED, SETTLE, Schedule, Settle, WEIGHTS, guarded_for, guarded_pick},
+    bank_slow_run::{self as sr, Looped, Plant},
 };
-use recant_spice::bank_slow::{SLOW, Slow};
-use recant_spice::bank_slow_run::{CASES, Case};
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use recant_spice::{
+    bank_relock::{Law, READING_ERROR},
+    bank_slow::{SLOW, Slow},
+    bank_slow_run::{CASES, Case},
+};
+#[cfg(feature = "opt-in")]
+use std::sync::{
+    Mutex,
+    atomic::{AtomicUsize, Ordering},
+};
 
+#[cfg(feature = "opt-in")]
 const COSIM: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/bank-cosim");
 const LOOP: Slow = Slow {
     m: 32,
@@ -65,6 +74,7 @@ fn model_seed(set: &str, name: &str, k: usize) -> u64 {
         })
 }
 
+#[cfg(feature = "opt-in")]
 #[allow(clippy::too_many_arguments)]
 fn eval_model_par(
     d: &Design,
@@ -115,6 +125,7 @@ fn eval_model_par(
     (hold_ok, longest_out, min_in, strict_ok, relock_ok, max_max)
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools (the bench store gives the design); envelope model sweep on disjoint model seeds"]
 fn goal4_model_tune_and_audit() {
@@ -268,10 +279,7 @@ fn goal4_model_tune_and_audit() {
     }
 }
 
-use recant_spice::bank_anchor::PRIMARY_JOINT_SHARE;
-use recant_spice::bank_relock::tail as slow_tail;
-use recant_spice::bank_slow_run::{self as sr, Looped, Plant};
-
+#[cfg(feature = "opt-in")]
 const SLOW_STORE: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/bank-slow");
 const UNSEEN_SEEDS: [usize; 3] = [15, 16, 17];
 
@@ -283,6 +291,7 @@ fn run_seed(c: &Case, s: &Slow, law: &Law, k: usize) -> u64 {
         })
 }
 
+#[cfg(feature = "opt-in")]
 fn verify_ngspice(
     pick: usize,
     label: &str,
@@ -378,6 +387,7 @@ fn verify_ngspice(
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools"]
 fn goal4_unseen_ten_mhz() {
@@ -392,6 +402,7 @@ fn goal4_unseen_ten_mhz() {
     );
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools"]
 fn goal4_unseen_one_mhz_unheld() {
@@ -406,6 +417,7 @@ fn goal4_unseen_one_mhz_unheld() {
     );
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools"]
 fn goal4_unseen_one_mhz_held() {

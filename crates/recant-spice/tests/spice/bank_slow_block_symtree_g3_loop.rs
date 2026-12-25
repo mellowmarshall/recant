@@ -18,15 +18,14 @@
 //!   1.5× `G_dc` ([`G_DC_G3_HIGH`]) the shares at `0`, `±0.04`, `±0.05 mV`
 //!   and [`MIXED`] are measured and pinned; Step 1's GO rule fails below
 //!   95 % there.
-use crate::bank_slow_block::{LAW, LOOP};
 use crate::bank_slow_block_symtree_g2_rule::held_by;
 use crate::bank_slow_block_symtree_g3_go::{
     BY, G2_HELD, MC_SHARE, MC_SHARE_HIGH, Step1, design, step1_go,
 };
+use crate::slow_block_fixtures::{LAW, LOOP};
 use recant_meter::Unit;
 use recant_spice::bank::Design;
 use recant_spice::bank_g3_replay::{self as rp, G_DC_G3, G_DC_G3_HIGH};
-use recant_spice::bank_slow::{STROBES, strobe};
 use recant_spice::clocks::TICKS;
 
 /// Gate 2's cycles.
@@ -49,8 +48,8 @@ pub(crate) const G_DC_G2: [f64; TICKS] = [
 ];
 
 /// Gate 2's `dV0(0)` per rail, V: the stored strobes' mean error over
-/// its steady cycles `8 .. 16` ([`strobe_dv0`]; pinned, checked by
-/// `gate3_step0_cached_gate2_replay`).
+/// its steady cycles `8 .. 16` (`bank_slow_block_symtree_g3_cached::strobe_dv0`;
+/// pinned, checked by `gate3_step0_cached_gate2_replay`).
 pub(crate) const G2_DV0: [f64; TICKS] = [
     -0.00030650027804937803,
     -0.00048093772677333224,
@@ -64,13 +63,6 @@ pub(crate) const G2_DV0: [f64; TICKS] = [
 
 /// The seeds of each statistical check.
 const SEEDS: u64 = 200;
-
-/// A rail's strobes' mean error over cycles `w`, V.
-pub(crate) fn strobe_dv0(d: &Design, v: &[[f64; STROBES]], w: std::ops::Range<usize>) -> f64 {
-    let n = (w.len() * STROBES) as f64;
-    let e = |c: usize| (0..STROBES).map(move |j| v[c][j] - d.target_at(strobe(c, j)));
-    w.flat_map(e).sum::<f64>() / n
-}
 
 /// Gate 2's closed-loop back-test (module notes): over 200 seeds, the
 /// share with 8/8 by 1,535, per rail its share, and the rails whose

@@ -5,26 +5,40 @@
 //! with `cargo test --release -p recant-spice --test spice bank_burst --
 //! --ignored --nocapture`.
 
-use recant_spice::bank_burst::{Bench, Bound, Deck, Run, STARTUP_TAUS, STEPS, vectors};
-use recant_spice::bank_burst_summary::{BurstSummary, Ringup, Steady, Stop, level_993, targets};
-use recant_spice::bank_burst_trace::{CycleStat, Totals, crossing, measure, settle};
-use recant_spice::bank_lock::{SUSTAINER, Sustainer};
-use recant_spice::bank_sim::{Cycle, Plan, run_from, start};
-use recant_spice::ngspice;
+#[cfg(feature = "opt-in")]
+use recant_spice::{
+    bank_burst::STEPS,
+    bank_burst_summary::{BurstSummary, Ringup, Steady, Stop},
+    bank_burst_trace::{CycleStat, Totals, measure},
+    ngspice,
+};
+use recant_spice::{
+    bank_burst::{Bench, Bound, Deck, Run, STARTUP_TAUS, vectors},
+    bank_burst_summary::{level_993, targets},
+    bank_burst_trace::{crossing, settle},
+    bank_lock::{SUSTAINER, Sustainer},
+    bank_sim::{Cycle, Plan, run_from, start},
+};
+#[cfg(feature = "opt-in")]
 use std::f64::consts::PI;
 
 /// The steady window: cycles, and the last ones averaged.
+#[cfg(feature = "opt-in")]
 const STEADY: (usize, usize) = (20, 10);
 /// The step-halving check's cycles.
+#[cfg(feature = "opt-in")]
 const HALVING: usize = 300;
 /// The mutants' common window, cycles.
+#[cfg(feature = "opt-in")]
 const WINDOW: usize = 1200;
 /// `bank_sim`'s steps per cycle on the live comparison.
+#[cfg(feature = "opt-in")]
 const SIM_STEPS: usize = 160;
 
 /// The steady window's run: short, so at 4 × [`STEPS`] (the trapezoid's
 /// frequency warping, `(kωh)²/12`, detunes the 9th harmonic by a fraction
 /// of its bandwidth at [`STEPS`]).
+#[cfg(feature = "opt-in")]
 fn steady_run() -> Run {
     Run {
         steps: 4 * STEPS,
@@ -157,6 +171,7 @@ fn bank_sim_cold_ringup_and_coast_conserve() {
 }
 
 /// The table row of a stop.
+#[cfg(feature = "opt-in")]
 fn stop_row(name: &str, s: &Stop, dc: f64) {
     let t = &s.totals;
     println!(
@@ -172,6 +187,7 @@ fn stop_row(name: &str, s: &Stop, dc: f64) {
     );
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools (scripts/spice/setup.sh)"]
 fn burst_ringup_against_bank_sim_and_the_bound() {
@@ -294,6 +310,7 @@ fn burst_ringup_against_bank_sim_and_the_bound() {
     ngspice::assert_budget_kept();
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools (scripts/spice/setup.sh)"]
 fn burst_stop_coast_and_drain() {
@@ -346,6 +363,7 @@ fn burst_stop_coast_and_drain() {
     ngspice::assert_budget_kept();
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools (scripts/spice/setup.sh)"]
 fn burst_mutants() {

@@ -6,33 +6,43 @@
 //! - Mechanism of 1 MHz `STEADY_GATE_PARTS[1][2]` (`-0.0357 pt` T-gate PMOS term in `cell_steady roles[1]`)
 //!   via transient SPICE waveform probe on deck `(c)` `(bank, bank)` vs `(d)` `(bank, trapezoid)`.
 
-use recant_spice::asap7;
-use recant_spice::bank::C_REF;
-use recant_spice::bank_card_key::model_text;
-use recant_spice::bank_cosim::Pattern;
-use recant_spice::bank_cosim_jobs::{Block, Ctx, block_of};
-use recant_spice::bank_gate_drives::STEADY_GATE_PARTS;
-use recant_spice::bank_one_mhz as om;
-use recant_spice::bank_phases::{self as ph, Drivers};
-use recant_spice::bank_slow_cost as cost;
-use recant_spice::bank_split::{role, split_of, step_timing};
-use recant_spice::bank_step::{Step, kept_card};
-use recant_spice::bank_trap_cap::CONTACT_OHM_FIN;
-use recant_spice::bank_trap_corners::{self as tco, CORNER_SAFE_BANK, TrappedEnv};
-use recant_spice::bank_trap_g::GBase;
-use recant_spice::bank_trap_rails as rl;
-use recant_spice::cell_steady::{self, AFTER, deck_after, window};
-use recant_spice::clocks::{Shape, TICKS, Timing};
-use recant_spice::energy::integrate;
-use recant_spice::lal2_sweep::CELL;
-use recant_spice::s2lal_bench as sb;
-use recant_spice::s2lal_cache::Cache;
-use recant_spice::s2lal_load::Fanout;
-use recant_spice::s2lal_tran::col;
+#[cfg(feature = "opt-in")]
+use recant_spice::{
+    asap7,
+    bank_card_key::model_text,
+    bank_cosim_jobs::{Block, Ctx, block_of},
+    bank_gate_drives::STEADY_GATE_PARTS,
+    bank_one_mhz as om,
+    bank_phases::{self as ph, Drivers},
+    bank_slow_cost as cost,
+    bank_split::{role, split_of, step_timing},
+    bank_step::{Step, kept_card},
+    bank_trap_cap::CONTACT_OHM_FIN,
+    bank_trap_corners::{self as tco, CORNER_SAFE_BANK, TrappedEnv},
+    bank_trap_g::GBase,
+    bank_trap_rails as rl,
+    cell_steady::{self, AFTER, deck_after, window},
+    clocks::Timing,
+    energy::integrate,
+    lal2_sweep::CELL,
+    s2lal_bench as sb,
+    s2lal_cache::Cache,
+    s2lal_load::Fanout,
+    s2lal_tran::col,
+};
+use recant_spice::{
+    bank::C_REF,
+    bank_cosim::Pattern,
+    clocks::{Shape, TICKS},
+};
 
+#[cfg(feature = "opt-in")]
 const COSIM: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/bank-cosim");
+#[cfg(feature = "opt-in")]
 const MARGIN_STORE: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/steady-margins");
+#[cfg(feature = "opt-in")]
 const TRAP: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/bank-trap");
+#[cfg(feature = "opt-in")]
 const PATTERNS: [Pattern; 4] = [
     Pattern::Seeded(1),
     Pattern::Seeded(2),
@@ -40,6 +50,7 @@ const PATTERNS: [Pattern; 4] = [
     Pattern::Random,
 ];
 
+#[cfg(feature = "opt-in")]
 fn ctx(pick: usize, gates: Option<Timing>, after_waves: usize, steps: Option<f64>) -> Ctx {
     let mut c = Ctx::new(&asap7::tools_dir(), COSIM.as_ref(), pick).unwrap();
     kept_card(&model_text(c.bench.tools()).unwrap()).unwrap();
@@ -50,6 +61,7 @@ fn ctx(pick: usize, gates: Option<Timing>, after_waves: usize, steps: Option<f64
     c
 }
 
+#[cfg(feature = "opt-in")]
 type EtasAt = (
     [[f64; 2]; 2],
     [[f64; 2]; 2],
@@ -58,6 +70,7 @@ type EtasAt = (
     (f64, f64),
 );
 
+#[cfg(feature = "opt-in")]
 fn etas_at(pick: usize, gates: Option<Timing>, steps: Option<f64>) -> EtasAt {
     let plain = ctx(pick, gates, 0, steps);
     let vdd = plain.design.pick.vdd;
@@ -89,6 +102,7 @@ fn etas_at(pick: usize, gates: Option<Timing>, steps: Option<f64>) -> EtasAt {
     (untrapped, trapped_eta, e.trapped.clone(), ct_v2, random)
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools"]
 fn goal5_block_step_and_one_mhz_coupled() {
@@ -161,6 +175,7 @@ fn goal5_block_step_and_one_mhz_coupled() {
     );
 }
 
+#[cfg(feature = "opt-in")]
 fn four_steady(pick: usize, p: Pattern) -> [Block; 4] {
     let plain = ctx(pick, None, 1, None);
     let (bank, trap) = (plain.timing, plain.timing.with_shape(Shape::Trapezoid));
@@ -177,6 +192,7 @@ fn four_steady(pick: usize, p: Pattern) -> [Block; 4] {
     [ad[0].clone(), b[0].clone(), c[0].clone(), ad[1].clone()]
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools"]
 fn goal5_ten_mhz_gate_drives_on_block() {
@@ -238,6 +254,7 @@ fn goal5_ten_mhz_gate_drives_on_block() {
     assert_eq!(rows.len(), 4);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools"]
 fn goal5_tgate_pmos_mechanism() {
@@ -413,6 +430,7 @@ fn goal5_tgate_pmos_mechanism() {
     assert!((diff_sum - STEADY_GATE_PARTS[1][2]).abs() < 5e-4);
 }
 
+#[cfg(feature = "opt-in")]
 fn i1_count(time: &[f64], w0: f64, w1: f64) -> usize {
     time.partition_point(|&x| x < w1) - time.partition_point(|&x| x < w0)
 }

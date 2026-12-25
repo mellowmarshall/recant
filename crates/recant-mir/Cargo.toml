@@ -11,6 +11,9 @@ repository.workspace = true
 recant-meter = { path = "../recant-meter" }
 recant-ast = { path = "../recant-ast" }
 
+[features]
+opt-in = []
+
 [lints]
 workspace = true
 

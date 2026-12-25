@@ -79,12 +79,21 @@ impl Case {
             Bench::of(self.q).expect("Q model bank")
         };
         let mut s = ctx.sustainer(&bench, self.driver);
-        super::bank_drift::check_detuning(&bench, &mut s, self.detuning);
+        check_detuning(&bench, &mut s, self.detuning);
         let trace = self
             .stimulus
             .measure(&s, &ctx.driver.tools.tools, run)
             .unwrap_or_else(|e| panic!("{} {}: {e}", s.topology.name(), self.label));
         trace.report(&s, self.span.unwrap_or(BASE))
+    }
+}
+
+fn check_detuning(b: &Bench, bench: &mut SusBench, detuning: Detuning) {
+    detuning.apply(b, bench).expect("detune");
+    for ((old, new), ppm) in b.d.res.iter().zip(&bench.bank.d.res).zip(detuning.0) {
+        let ratio = (old.lm / new.lm).sqrt();
+        assert!((ratio - (1.0 + ppm * 1e-6)).abs() <= 2.0 * f64::EPSILON);
+        assert_eq!(old.cm, new.cm);
     }
 }
 

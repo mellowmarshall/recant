@@ -48,6 +48,7 @@ fn loop_free(c: &recant_mir::wf::Checked) -> bool {
 /// cross-check that are undecided at the attempt limit (now empty, #507).
 const UNDECIDED_BACKEND: &[(&str, Claim, &str)] = &[];
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "audit: the whole-function backend certificates, the structural check's cross-check"]
 fn whole_function_backend_certificates_agree_with_the_structural_check() {
@@ -147,6 +148,7 @@ fn whole_function_backend_certificates_agree_with_the_structural_check_body(z3: 
 /// `backend-sim`). Each is proved, or undecided within its limit (as on
 /// main, where the suite then proved the simulation form); none is
 /// refuted.
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "audit: the suite's whole-function backend certificates, the structural check's cross-check"]
 fn suite_whole_function_backend_certificates_agree() {
@@ -203,6 +205,7 @@ fn suite_whole_function_backend_certificates_agree_body(z3: &Z3) {
 /// longer runs (#178: it proves the structural check's rule lemmas): the
 /// structural check passes on each, and each whole-function certificate
 /// proves, or is undecided within its limit; none is refuted.
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "audit: the whole-function lift certificates, the structural lift check's cross-check"]
 fn whole_function_lift_certificates_agree_with_the_structural_check() {
@@ -281,6 +284,7 @@ fn whole_function_lift_certificates_agree_with_the_structural_check_body(z3: &Z3
 /// list in #551: its `lift-sim` proves since #548 (rlimit 2,962,231).
 const SLOW_LIFT_SIM: &[&str] = &["suite suite::arith::fix16_div"];
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "audit: the lift-sim certificates, the structural lift check's cross-check"]
 fn lift_sim_certificates_agree_with_the_structural_check() {
@@ -353,6 +357,7 @@ fn lift_sim_certificates_agree_with_the_structural_check_body(z3: &Z3) {
 /// solver suite's gaps test tries the whole-run form only where the
 /// simulation form is not proved, so this is their cross-check. Wherever
 /// both decide, they agree; neither is refuted or vacuous.
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "audit: the gaps fixture's whole-run backend certificates, the simulation forms' cross-check"]
 fn gaps_whole_run_backend_certificates_agree_with_the_simulation_forms() {

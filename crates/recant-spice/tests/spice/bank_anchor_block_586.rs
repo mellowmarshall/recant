@@ -3,33 +3,43 @@
 //! `RAIL_SEARCHED_070/060` block judge on both picks (`10 MHz SRAM 0.70 V`
 //! and `1 MHz SRAM 0.60 V`).
 
+#[cfg(feature = "opt-in")]
 use recant_spice::{
-    asap7, bank, bank_anchor as ba, bank_block_control as bbc, bank_card_key as bck,
-    bank_cosim::{self as bc, Pattern},
-    bank_cosim_coupled::trapped_peak,
-    bank_cosim_jobs::{Block, Ctx, block_body, block_bytes, block_chain},
-    bank_cosim_run::BLOCK_WAVES,
-    bank_margin::{self as bm, Error, Point, RAMPS},
+    asap7, bank, bank_card_key as bck,
+    bank_cosim_jobs::{Block, Ctx},
+    bank_margin::{Point, RAMPS},
     bank_one_mhz as om,
     bank_phases::{self as ph, Drivers},
-    bank_steady::not_periodic,
     bank_step::{Step, kept_card},
-    bank_target::{self as bt, Params},
     bank_trap_cap::{self as tc, CapAct, CapCode, CapTrim},
     bank_trap_corners::{self as tco, TrappedEnv},
     bank_trap_g::{self as tg, GBase},
-    bank_trap_rails as rl, cell_steady,
-    clocks::{Shape, TICKS, Timing},
-    devices::{Device, Pair},
-    harmonic::{Bank, Even},
-    lal2_prefix as px,
+    bank_trap_rails as rl,
+    harmonic::Even,
     lal2_sweep::CELL,
     ngspice,
     ngspice_budget::{Ledger, check as check_budget, recording},
     steady_margins as sm,
 };
+use recant_spice::{
+    bank_anchor as ba, bank_block_control as bbc,
+    bank_cosim::{self as bc, Pattern},
+    bank_cosim_coupled::trapped_peak,
+    bank_cosim_jobs::{block_body, block_bytes, block_chain},
+    bank_cosim_run::BLOCK_WAVES,
+    bank_margin::{self as bm, Error},
+    bank_steady::not_periodic,
+    bank_target::{self as bt, Params},
+    cell_steady,
+    clocks::{Shape, TICKS, Timing},
+    devices::{Device, Pair},
+    harmonic::Bank,
+    lal2_prefix as px,
+};
+#[cfg(feature = "opt-in")]
 use std::path::{Path, PathBuf};
 
+#[cfg(feature = "opt-in")]
 pub(crate) const PATS: [Pattern; 4] = [
     Pattern::Random,
     Pattern::Seeded(1),
@@ -37,18 +47,22 @@ pub(crate) const PATS: [Pattern; 4] = [
     Pattern::Seeded(3),
 ];
 const TARGETS: [Params; 2] = [bt::RAIL_SEARCHED_070, bt::RAIL_SEARCHED_060];
+#[cfg(feature = "opt-in")]
 pub(crate) const LABELS: [&str; 2] = ["10 MHz SRAM 0.70 V", "1 MHz SRAM 0.60 V"];
 /// Estimate for metered `tick/3200` `cell_steady` `Error::Evens` (`256 MiB` vs `216.004 MiB` peak).
 const FINE_CELL_BYTES: u64 = 256 << 20;
 
+#[cfg(feature = "opt-in")]
 type EtaPack = ([[f64; 2]; 2], [[f64; 2]; 2], f64);
 
+#[cfg(feature = "opt-in")]
 pub(crate) fn store_root_env(var: &str) -> PathBuf {
     std::env::var_os(var)
         .filter(|v| !v.is_empty())
         .map_or_else(|| PathBuf::from(env!("CARGO_TARGET_TMPDIR")), PathBuf::from)
 }
 
+#[cfg(feature = "opt-in")]
 fn store_root() -> PathBuf {
     store_root_env("RECANT_ANCHOR_BLOCK_STORE")
 }
@@ -57,6 +71,7 @@ fn rs_timing(base: Timing, pick: usize) -> Timing {
     base.with_shape(Error::Target(bt::bank_of(&TARGETS[pick])).shape())
 }
 
+#[cfg(feature = "opt-in")]
 pub(crate) fn ctx(cosim: &Path, pick: usize, after: usize, steps: Option<f64>) -> Ctx {
     let mut c = Ctx::new(&asap7::tools_dir(), cosim, pick).unwrap();
     kept_card(&bck::model_text(c.bench.tools()).unwrap()).unwrap();
@@ -64,6 +79,7 @@ pub(crate) fn ctx(cosim: &Path, pick: usize, after: usize, steps: Option<f64>) -
     c
 }
 
+#[cfg(feature = "opt-in")]
 pub(crate) fn switch_and_bank(
     cx: &Ctx,
     pick: usize,
@@ -88,6 +104,7 @@ pub(crate) fn switch_and_bank(
     (sw, bank)
 }
 
+#[cfg(feature = "opt-in")]
 fn verify_even_budget(cx: &Ctx, margin: &Path, pick: usize, es: &[Even; TICKS]) -> f64 {
     let (vdd, ramp, ref3) = (cx.design.pick.vdd, RAMPS[pick], Error::Phase(3, 2.0));
     let refs = [(ramp, None), (ramp, Some(Error::None)), (ramp, Some(ref3))];
@@ -122,6 +139,7 @@ fn verify_even_budget(cx: &Ctx, margin: &Path, pick: usize, es: &[Even; TICKS]) 
     cost_x
 }
 
+#[cfg(feature = "opt-in")]
 pub(crate) fn coupled_at(
     cosim: &Path,
     pick: usize,
@@ -139,6 +157,48 @@ pub(crate) fn coupled_at(
     recording(l, || ph::measure(&tc, cosim, blks, &[Pattern::Random], 6)).unwrap()
 }
 
+#[cfg(feature = "opt-in")]
+pub(crate) fn trapped_eta_at(
+    root: &Path,
+    pick: usize,
+    steps: Option<f64>,
+    ledger: &Ledger,
+) -> ([[f64; 2]; 2], f64) {
+    let (cosim, trap) = (root.join("bank-cosim"), root.join("bank-trap"));
+    let plain = ctx(&cosim, pick, 0, steps);
+    let (sw, bank) = switch_and_bank(&plain, pick, &trap);
+    let e = recording(ledger, || {
+        TrappedEnv::build(&plain, &cosim, om::CM, sw, bank, true)
+    })
+    .unwrap();
+    let blks = recording(ledger, || plain.blocks_for(&cosim, &[Pattern::Random])).unwrap();
+    let rt = coupled_at(&cosim, pick, steps, e.trapped.clone(), None, &blks, ledger);
+    assert!(blks[0].outcome.functional() && rt[0].outcome.functional());
+    let t_eta =
+        [Drivers::Each, Drivers::Shared].map(|x| ph::of_rails(&e.trapped, &rt[0].cycles, x).eta);
+    let vdd = plain.design.pick.vdd;
+    (
+        t_eta,
+        TICKS as f64 * (e.trapped.c0() + bank::C_REF) * vdd * vdd,
+    )
+}
+
+#[cfg(feature = "opt-in")]
+pub(crate) fn blocks_chunked(
+    cx: &Ctx,
+    cosim: &Path,
+    pat: Pattern,
+    ts: &[Timing],
+    l: &Ledger,
+) -> Vec<Block> {
+    let mut out = Vec::with_capacity(ts.len());
+    for chunk in ts.chunks(4) {
+        out.extend(recording(l, || cx.blocks_at(cosim, pat, chunk)).unwrap());
+    }
+    out
+}
+
+#[cfg(feature = "opt-in")]
 fn setup_pick(
     root: &Path,
     pick: usize,
@@ -200,6 +260,7 @@ fn setup_pick(
     ((t_eta, rs_eta, ct_v2), evens)
 }
 
+#[cfg(feature = "opt-in")]
 pub(crate) fn g_base(eta: [[f64; 2]; 2], d0: f64, k0: f64, ct_v2: f64) -> GBase {
     let base = [0, 1].map(|d| [0, 1].map(|s| k0 + (1.0 - eta[d][s]) * d0));
     GBase {
@@ -217,6 +278,7 @@ fn span(v: &[f64]) -> (f64, f64, f64) {
     (lo, hi, hi - lo)
 }
 
+#[cfg(feature = "opt-in")]
 pub(crate) fn finish_audit(name: &str, ledger: &Ledger, audit0: usize) {
     let (peaks, bad) = check_budget(ledger);
     assert!(bad.is_empty(), "{name} budget failed: {bad:?}");
@@ -295,6 +357,7 @@ fn bank_anchor_block_586_pinned_rules_and_periodicity() {
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools: ngspice 45.2 (issue #1367 direct FROZEN_EVEN_BUDGET block G_rel)"]
 fn frozen_even_budget_block() {
@@ -352,6 +415,7 @@ fn frozen_even_budget_block() {
     finish_audit("frozen_even_budget_block", &ledger, audit0);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools: ngspice 45.2 (issue #1367 converged ramp/320 RAIL_SEARCHED 3-seed judge)"]
 fn rail_searched_block_converged() {

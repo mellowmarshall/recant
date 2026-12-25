@@ -14,5 +14,8 @@ recant-meter = { path = "../recant-meter" }
 recant-spice = { path = "../recant-spice" }
 recant-workloads = { path = "../recant-workloads" }
 
+[features]
+opt-in = []
+
 [lints]
 workspace = true

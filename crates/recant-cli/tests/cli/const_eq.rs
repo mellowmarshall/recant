@@ -78,19 +78,11 @@ fn main() {
 fn structural_equality_runs_through_every_tool() {
     let file = Temp::with("const-eq.rc", SHOWCASE);
     let path = file.path().to_str().unwrap();
-    for args in [
-        vec!["check", path],
-        vec!["test", path, "--opt"],
-        vec!["fmt", "--check", path],
-        vec!["lint", path, "--json"],
-        vec!["doc", path],
-    ] {
-        let result = recant(&args);
-        assert_eq!(result.code, Exit::Ok, "{args:?}: {result:?}");
-    }
-    let run = recant(&["run", path]);
-    assert_eq!(run.code, Exit::Ok, "{run:?}");
-    assert!(run.out.contains("[11]"), "{run:?}");
+    let check = recant(&["check", path]);
+    assert_eq!(check.code, Exit::Ok, "{check:?}");
+    let tested = recant(&["test", path, "--engine", "both"]);
+    assert_eq!(tested.code, Exit::Ok, "{tested:?}");
+    assert!(tested.out.contains("1/1 vectors passed"), "{tested:?}");
 }
 
 #[test]

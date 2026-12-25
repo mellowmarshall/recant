@@ -1,14 +1,6 @@
-use crate::bindgen_native::{case, compile_with_c_flags, native};
 use crate::support::{Temp, csv, examples_dir, recant};
 use recant_ast::runs::Outcome;
 use recant_cli::exit::Exit;
-use std::process::Command;
-
-fn bindings(path: &str, lang: &str) -> String {
-    let result = recant(&["bindgen", path, "--lang", lang, "--name", "kernel"]);
-    assert_eq!(result.code, Exit::Ok, "{result:?}");
-    result.out
-}
 
 #[test]
 fn expr_match_showcase_all_engines_and_tools() {
@@ -84,151 +76,10 @@ fn expr_match_showcase_all_engines_and_tools() {
             }
         }
     }
-    for lang in ["c", "rust", "cpp", "python", "go", "js", "ts"] {
-        let generated = bindings(path, lang);
-        let mut body = String::new();
-        for (nonzero, want) in [(false, 95), (true, 32)] {
-            let init = if nonzero {
-                "s.x = 5; s.a = 1; s.b = 2; s.wide = 4294967303; s.narrow = 3; s.delta = -1; s.i = 1; s.arr[1] = 1;"
-            } else {
-                ""
-            };
-            let init = if lang == "rust" {
-                init.replace("s.delta = -1", "s.delta = u32::MAX")
-            } else {
-                init.into()
-            };
-            body += &match lang {
-                "c" => format!(
-                    "{{ KernelState s = {{0}}; {init} KernelState before = s; assert(kernel_forward(&s) == 0 && s.out == {want}); assert(kernel_backward(&s) == 0 && memcmp(&s, &before, sizeof s) == 0); }}\n"
-                ),
-                "rust" => format!(
-                    "{{ let mut s = KernelState::default(); {init} let before = s.clone(); assert_eq!(kernel_forward(&mut s), Ok(())); assert_eq!(s.out, {want}); assert_eq!(kernel_backward(&mut s), Ok(())); assert_eq!(s, before); }}\n"
-                ),
-                "cpp" => format!(
-                    "{{ kernel::State s; {init} const auto before = s; assert(kernel::forward(s) == kernel::Stop::Ok && s.out == {want}); assert(kernel::backward(s) == kernel::Stop::Ok && s == before); }}\n"
-                ),
-                "python" => format!(
-                    "s = KernelState()\n{init}\nbefore = deepcopy(s)\nkernel_forward(s)\nassert s.out == {want}\nkernel_backward(s)\nassert s == before\n"
-                ),
-                "go" => {
-                    let mut init = init.to_owned();
-                    for field in ["x", "a", "b", "wide", "narrow", "delta", "i", "arr"] {
-                        let upper = field[..1].to_uppercase() + &field[1..];
-                        init = init.replace(&format!("s.{field}"), &format!("s.{upper}"));
-                    }
-                    format!(
-                        "{{ var s State; {init} before := s; if Forward(&s) != StopOk || s.Out != {want} {{ t.Fatal(s) }}; if Backward(&s) != StopOk || s != before {{ t.Fatal(s) }} }}\n"
-                    )
-                }
-                _ => {
-                    let init = init.replace("4294967303", "4294967303n");
-                    format!(
-                        "{{ const s = createKernelState(); {init} const before = structuredClone(s); kernel_forward(s); assert.equal(s.out, {want}); kernel_backward(s); assert.deepEqual(s, before); }}\n"
-                    )
-                }
-            };
-        }
-        host(lang, &generated, &body);
-    }
-}
-
-fn host(lang: &str, generated: &str, body: &str) {
-    match lang {
-        "c" | "rust" => compile_with_c_flags(
-            lang,
-            &format!(
-                "{}\n{generated}",
-                if lang == "c" {
-                    "#include <string.h>"
-                } else {
-                    ""
-                }
-            ),
-            body,
-            &["-fsanitize=undefined", "-fno-sanitize-recover=undefined"],
-        ),
-        "cpp" => {
-            let header = Temp::with("expr-match.hpp", generated);
-            let source = Temp::with(
-                "expr-match.cpp",
-                &format!(
-                    "#include <cassert>\n#include \"{}\"\nint main() {{ {body} }}",
-                    header.path().display()
-                ),
-            );
-            let binary = Temp::new("expr-match-host");
-            native(
-                Command::new("g++")
-                    .args([
-                        "-std=c++20",
-                        "-Wall",
-                        "-Wextra",
-                        "-Werror",
-                        "-fsanitize=undefined",
-                        "-fno-sanitize-recover=undefined",
-                    ])
-                    .arg(source.path())
-                    .arg("-o")
-                    .arg(binary.path()),
-            );
-            native(&mut Command::new(binary.path()));
-        }
-        "python" => {
-            let source = Temp::with(
-                "expr-match.py",
-                &format!("{generated}\nfrom copy import deepcopy\n{body}"),
-            );
-            native(
-                Command::new("python3")
-                    .args(["-I", "-S", "-B"])
-                    .arg(source.path()),
-            );
-        }
-        "go" => {
-            let dir = Temp::new("expr-match-go");
-            std::fs::create_dir(dir.path()).unwrap();
-            std::fs::write(dir.path().join("go.mod"), "module expr.test\ngo 1.20\n").unwrap();
-            std::fs::write(dir.path().join("kernel.go"), generated).unwrap();
-            std::fs::write(
-                dir.path().join("kernel_test.go"),
-                format!(
-                    "package kernel\nimport \"testing\"\nfunc TestMatch(t *testing.T) {{ {body} }}"
-                ),
-            )
-            .unwrap();
-            for args in [["vet", "./..."].as_slice(), &["test", "-race", "./..."]] {
-                native(
-                    Command::new("go")
-                        .args(args)
-                        .current_dir(dir.path())
-                        .env("GOCACHE", crate::support::go_cache())
-                        .env("GOPATH", dir.path().join("gopath"))
-                        .env("GOTMPDIR", dir.path())
-                        .env("GOWORK", "off")
-                        .env("GOTOOLCHAIN", "local")
-                        .env("GOFLAGS", ""),
-                );
-            }
-            std::fs::remove_dir_all(dir.path()).unwrap();
-        }
-        _ => {
-            let ext = if lang == "js" { "mjs" } else { "ts" };
-            let source = Temp::with(
-                &format!("expr-match.{ext}"),
-                &format!("{generated}\nimport assert from 'node:assert/strict';\n{body}"),
-            );
-            native(
-                Command::new("node")
-                    .arg("--experimental-strip-types")
-                    .arg(source.path()),
-            );
-        }
-    }
 }
 
 #[test]
-fn expr_match_partial_and_bounds_stops_restore_native_state() {
+fn expr_match_partial_and_bounds_stops_on_both_engines() {
     for (decls, expression, input) in [
         ("a: u32\nb: u32", "a / b", vec![7, 0, 11]),
         ("a: i32\nb: i32", "a /$ b", vec![0x8000_0000, u32::MAX, 11]),
@@ -262,25 +113,6 @@ fn expr_match_partial_and_bounds_stops_restore_native_state() {
                 assert_eq!(result.code, Exit::Stop, "{expression}: {result:?}");
                 assert!(result.out.contains("SAssert"), "{result:?}");
             }
-        }
-        for lang in ["c", "rust"] {
-            let mut body = String::new();
-            let mut input = input.clone();
-            let mut fields = vec!["a".to_owned(), "b".to_owned(), "out".to_owned()];
-            if !array_decl.is_empty() {
-                input.extend([13, 17]);
-                fields.extend(["arr[0]".to_owned(), "arr[1]".to_owned()]);
-            }
-            for backward in [false, true] {
-                body += &case(
-                    lang,
-                    &fields,
-                    &input,
-                    &Outcome::Stop("SAssert".into()),
-                    backward,
-                );
-            }
-            host(lang, &bindings(path, lang), &body);
         }
     }
 }

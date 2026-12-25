@@ -126,7 +126,7 @@ use crate::exit::Exit;
 use crate::opt_pebble::Opt;
 use crate::profile_input::{Prepared, input_src};
 use crate::profile_opt::Proof;
-use crate::profile_phase::{consumes, rmir_class};
+use crate::profile_phase::{RMIR_OP_COUNT, RMIR_OPS, consumes, rmir_class};
 use crate::profile_pisa;
 use crate::profile_watch::Watch;
 use crate::stages::{self, fail};
@@ -233,7 +233,13 @@ impl Level {
     /// Count one step of operation `op` in class `c`.
     pub fn add(&mut self, op: &str, c: Class) {
         self.classes[c as usize] += 1;
-        self.ops.entry(op.to_string()).or_default()[c as usize] += 1;
+        if let Some(counts) = self.ops.get_mut(op) {
+            counts[c as usize] += 1;
+        } else {
+            let mut counts = [0; CLASS_COUNT];
+            counts[c as usize] = 1;
+            self.ops.insert(op.to_string(), counts);
+        }
     }
 
     /// The steps of class `c`.
@@ -265,6 +271,36 @@ impl Level {
         let all = self.get(Class::Forward) + self.get(Class::Uncompute) + b;
         let f = if all == 0 { 0.0 } else { b as f64 / all as f64 };
         self.finished().then_some(f)
+    }
+}
+
+pub(crate) struct OpCounts<const N: usize> {
+    classes: [u64; CLASS_COUNT],
+    ops: [[u64; CLASS_COUNT]; N],
+}
+
+impl<const N: usize> OpCounts<N> {
+    pub(crate) fn new() -> Self {
+        Self {
+            classes: [0; CLASS_COUNT],
+            ops: [[0; CLASS_COUNT]; N],
+        }
+    }
+
+    #[inline]
+    pub(crate) fn add(&mut self, op: usize, c: Class) {
+        let idx = c as usize;
+        self.classes[idx] += 1;
+        self.ops[op][idx] += 1;
+    }
+
+    pub(crate) fn finish(self, level: &mut Level, name: impl Fn(usize) -> &'static str) {
+        level.classes = self.classes;
+        for (id, counts) in self.ops.into_iter().enumerate() {
+            if counts != [0; CLASS_COUNT] {
+                level.ops.insert(name(id).to_string(), counts);
+            }
+        }
     }
 }
 
@@ -333,7 +369,7 @@ pub fn profile(
     o: &RunOpts,
     opt: bool,
 ) -> Result<(Profile, Exit), Exit> {
-    watched(file, lift, o, opt, &mut ())
+    watched_io(file, lift, o, (&[], &[]), (opt, false), &mut ())
 }
 
 /// Profile an already-lifted function `l` of `src` across multiple [`RunOpts`]
@@ -380,13 +416,13 @@ pub fn watched(
 /// [`watched`] with input words and `--set` start values; with `zero_burn`
 /// (`--zero-burn`), a prepared module that holds a burn or unburn is refused
 /// before either run ([`crate::zero_burn_gate`]).
-pub(crate) fn watched_io(
+pub(crate) fn watched_io<W: Watch + ?Sized>(
     file: &str,
     lift: Option<&str>,
     o: &RunOpts,
     start: (&[u32], &[crate::named_store::Set]),
     flags: (bool, bool),
-    w: &mut dyn Watch,
+    w: &mut W,
 ) -> Result<(Profile, Exit), Exit> {
     let src = stages::read(file)?;
     let flags = ((flags.0.into(), None), flags.1);
@@ -395,7 +431,7 @@ pub(crate) fn watched_io(
 
 #[doc = "Run [`watched_io`] on in-memory source `src` named `file` without opening `file`."]
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn watched_io_src(
+pub(crate) fn watched_io_src<W: Watch + ?Sized>(
     (file, src): (&str, &str),
     lift: Option<&str>,
     prelifted: Option<&recant_lift::Lifted>,
@@ -403,7 +439,7 @@ pub(crate) fn watched_io_src(
     o: &RunOpts,
     (input_words, sets): (&[u32], &[crate::named_store::Set]),
     (opt, zero_burn): ((Opt, Option<&str>), bool),
-    w: &mut dyn Watch,
+    w: &mut W,
 ) -> Result<(Profile, Exit), Exit> {
     let (i, store) = input_src(file, src, lift, prelifted, manifest, o, opt, sets)?;
     if zero_burn {
@@ -424,19 +460,20 @@ pub(crate) type CompiledCache = Option<(u32, recant_backend::Compiled)>;
 /// compiles PISA-T under it (`compile_mem_under`), and a `store` that
 /// breaks it is an internal error; an empty one compiles plainly.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn watched_input(
+pub(crate) fn watched_input<W: Watch + ?Sized>(
     file: &str,
     lift: Option<&str>,
     i: &Prepared,
     (store, input_words): (&[u32], &[u32]),
     contract: &[u32],
     o: &RunOpts,
-    w: &mut dyn Watch,
+    w: &mut W,
     cache: &mut CompiledCache,
 ) -> Result<(Profile, Exit), Exit> {
     stages::checked(&i.module, |c| {
         w.start(c.module(), i.lifted.as_ref());
         let mut rmir = Level::default();
+        let mut counts = OpCounts::<RMIR_OP_COUNT>::new();
         let mut after = false;
         let copy = i.copy.map(|(_, _, v)| v);
         let mut streams = Streams {
@@ -453,7 +490,7 @@ pub(crate) fn watched_input(
                 &mut streams,
                 |s| {
                     let (op, class) = rmir_class(&s, after);
-                    rmir.add(op, class);
+                    counts.add(op as usize, class);
                     w.rmir(&s, class);
                     if let (Ran::Instr(i), Some(v)) = (s.ran, copy) {
                         after |= consumes(i, v);
@@ -462,6 +499,7 @@ pub(crate) fn watched_input(
             )
             .map(|s| s.words())
         });
+        counts.finish(&mut rmir, |id| RMIR_OPS[id]);
         rmir.stopped = r.as_ref().err().map(|s| Stopped::of(*s));
         let (outcome, exit) = stages::result(r);
         rmir.outcome = outcome;

@@ -13,6 +13,7 @@ use recant_cli::args::{Engine, RunOpts};
 use recant_cli::exit::Exit;
 use recant_cli::profile::{CLASSES, Class, Level, Profile, Stopped, profile};
 use recant_cli::profile_json::{SCHEMA, json};
+use recant_cli::profile_pisa;
 use recant_emu::machine::Dir as EmuDir;
 use recant_emu::step::DEFAULT_STEPS;
 use recant_meter::{Unit, measure};
@@ -555,4 +556,20 @@ fn xori_spill_address_updates_are_not_classified_as_memory() {
             );
         }
     }
+}
+
+#[test]
+fn out_of_range_pc_falls_back_to_illegal_control_step() {
+    let m = lowered("x\n\nprocedure main\n  x += 1\n");
+    let c = wf::check(&m).expect("well formed");
+    let mut b = compile(&c).expect("compiles");
+    let len = b.program.machine.prog.len();
+    assert!(len >= 2);
+    b.program.machine.prog.remove(len - 1);
+    let (level, exit, _) = profile_pisa::run(&b, &m, &[0], DEFAULT_STEPS, None, &mut ());
+    assert_eq!(exit, Exit::Trap);
+    assert_eq!(level.stopped, Some(Stopped::Trap));
+    assert_eq!(level.outcome, "trap TPc");
+    assert_eq!(level.steps, level.total());
+    assert_eq!(op(&level, "ILLEGAL", Class::Control), 1);
 }

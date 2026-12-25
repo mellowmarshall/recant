@@ -9,6 +9,7 @@ macro_rules! warn {
 }
 
 pub mod analyze;
+mod analyze_accum;
 pub mod analyze_deny;
 pub mod analyze_json;
 pub(crate) mod analyze_lifted;

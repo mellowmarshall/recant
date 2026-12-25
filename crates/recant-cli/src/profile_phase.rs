@@ -3,10 +3,9 @@
 //! uncompute under an inverted call or past that copy (`rmir_class`).
 
 use crate::profile::Class;
-use recant_ast::ast::Spelled;
 use recant_mir::interp::{Ran, Seen};
 use recant_mir::invert::Oriented;
-use recant_mir::ir::{Dir, FlagOp, Instr, Link, Module, Region, Value};
+use recant_mir::ir::{Dir, FlagOp, Instr, Link, MemOp, Module, Region, UpdateOp, Value};
 
 /// The lifted embedding's copy: the one copy statement (update, swap,
 /// flag, or shadow `MXOR`, excluding wrapper `EXCH` store moves and calls)
@@ -101,36 +100,156 @@ pub(crate) fn consumes(i: Oriented<'_>, v: Value) -> bool {
     }
 }
 
+pub(crate) const RMIR_OP_COUNT: usize = 25;
+
+pub(crate) const RMIR_OPS: [&str; RMIR_OP_COUNT] = [
+    "+=",
+    "-=",
+    "^=",
+    "rotl=",
+    "rotr=",
+    "swap",
+    "<=>",
+    "park",
+    "parkz",
+    "wake",
+    "wakez",
+    "burn",
+    "unburn",
+    "in_exch",
+    "in_end",
+    "out_commit",
+    "un_in_exch",
+    "un_in_end",
+    "un_out_commit",
+    "call",
+    "uncall",
+    "end",
+    "jump",
+    "if",
+    "loop",
+];
+
+#[derive(Clone, Copy)]
+#[repr(u8)]
+pub(crate) enum RmirOp {
+    Add,
+    Sub,
+    Xor,
+    Rotl,
+    Rotr,
+    Swap,
+    Exch,
+    Park,
+    Parkz,
+    Wake,
+    Wakez,
+    Burn,
+    Unburn,
+    InExch,
+    InEnd,
+    OutCommit,
+    UnInExch,
+    UnInEnd,
+    UnOutCommit,
+    Call,
+    Uncall,
+    End,
+    Jump,
+    If,
+    Loop,
+}
+
 /// The R-MIR name and class of a step; `after` is past a lifted copy.
-pub(crate) fn rmir_class(s: &Seen<'_>, after: bool) -> (&'static str, Class) {
+pub(crate) fn rmir_class(s: &Seen<'_>, after: bool) -> (RmirOp, Class) {
     let data = match s.uncalled || after {
         true => Class::Uncompute,
         false => Class::Forward,
     };
     match s.ran {
-        Ran::Instr(Oriented::Update { op, .. }) => (op.spelling(), data),
-        Ran::Instr(Oriented::Swap { .. }) => ("swap", data),
-        Ran::Instr(Oriented::Mem { op, .. }) => (op.spelling(), Class::Memory),
-        Ran::Instr(Oriented::Flag { op, .. }) => {
-            let class = match op {
-                FlagOp::Burn | FlagOp::Unburn => Class::Burn,
-                FlagOp::InExch
-                | FlagOp::InEnd
-                | FlagOp::OutCommit
-                | FlagOp::UnInExch
-                | FlagOp::UnInEnd
-                | FlagOp::UnOutCommit => Class::Io,
-                FlagOp::Park { .. } | FlagOp::Wake { .. } => Class::Park,
+        Ran::Instr(Oriented::Update { op, .. }) => {
+            let id = match op {
+                UpdateOp::Add => RmirOp::Add,
+                UpdateOp::Sub => RmirOp::Sub,
+                UpdateOp::Xor => RmirOp::Xor,
+                UpdateOp::Rotl => RmirOp::Rotl,
+                UpdateOp::Rotr => RmirOp::Rotr,
             };
-            (recant_mir::print::flag_op(op), class)
+            (id, data)
         }
+        Ran::Instr(Oriented::Swap { .. }) => (RmirOp::Swap, data),
+        Ran::Instr(Oriented::Mem { op, .. }) => {
+            let id = match op {
+                MemOp::Exch => RmirOp::Exch,
+                MemOp::Xor => RmirOp::Xor,
+            };
+            (id, Class::Memory)
+        }
+        Ran::Instr(Oriented::Flag { op, .. }) => match op {
+            FlagOp::Park { z: false } => (RmirOp::Park, Class::Park),
+            FlagOp::Park { z: true } => (RmirOp::Parkz, Class::Park),
+            FlagOp::Wake { z: false } => (RmirOp::Wake, Class::Park),
+            FlagOp::Wake { z: true } => (RmirOp::Wakez, Class::Park),
+            FlagOp::Burn => (RmirOp::Burn, Class::Burn),
+            FlagOp::Unburn => (RmirOp::Unburn, Class::Burn),
+            FlagOp::InExch => (RmirOp::InExch, Class::Io),
+            FlagOp::InEnd => (RmirOp::InEnd, Class::Io),
+            FlagOp::OutCommit => (RmirOp::OutCommit, Class::Io),
+            FlagOp::UnInExch => (RmirOp::UnInExch, Class::Io),
+            FlagOp::UnInEnd => (RmirOp::UnInEnd, Class::Io),
+            FlagOp::UnOutCommit => (RmirOp::UnOutCommit, Class::Io),
+        },
         Ran::Instr(Oriented::Call {
             dir: Dir::Forward, ..
-        }) => ("call", Class::Control),
-        Ran::Instr(Oriented::Call { .. }) => ("uncall", Class::Control),
-        Ran::End(Link::Ends(_)) => ("end", Class::Control),
-        Ran::End(Link::Jump(..)) => ("jump", Class::Control),
-        Ran::End(Link::Fork(f)) if f.region == Region::If => ("if", Class::Control),
-        Ran::End(Link::Fork(_)) => ("loop", Class::Control),
+        }) => (RmirOp::Call, Class::Control),
+        Ran::Instr(Oriented::Call {
+            dir: Dir::Backward, ..
+        }) => (RmirOp::Uncall, Class::Control),
+        Ran::End(Link::Ends(_)) => (RmirOp::End, Class::Control),
+        Ran::End(Link::Jump(..)) => (RmirOp::Jump, Class::Control),
+        Ran::End(Link::Fork(f)) => match f.region {
+            Region::If => (RmirOp::If, Class::Control),
+            Region::Loop => (RmirOp::Loop, Class::Control),
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use recant_ast::ast::Spelled;
+
+    #[test]
+    fn rmir_ops_table_matches_canonical_spellings() {
+        assert_eq!(RMIR_OPS[RmirOp::Add as usize], UpdateOp::Add.spelling());
+        assert_eq!(RMIR_OPS[RmirOp::Sub as usize], UpdateOp::Sub.spelling());
+        assert_eq!(RMIR_OPS[RmirOp::Xor as usize], UpdateOp::Xor.spelling());
+        assert_eq!(RMIR_OPS[RmirOp::Xor as usize], MemOp::Xor.spelling());
+        assert_eq!(RMIR_OPS[RmirOp::Rotl as usize], UpdateOp::Rotl.spelling());
+        assert_eq!(RMIR_OPS[RmirOp::Rotr as usize], UpdateOp::Rotr.spelling());
+        assert_eq!(RMIR_OPS[RmirOp::Swap as usize], "swap");
+        assert_eq!(RMIR_OPS[RmirOp::Exch as usize], MemOp::Exch.spelling());
+        for (op, flag) in [
+            (RmirOp::Park, FlagOp::Park { z: false }),
+            (RmirOp::Parkz, FlagOp::Park { z: true }),
+            (RmirOp::Wake, FlagOp::Wake { z: false }),
+            (RmirOp::Wakez, FlagOp::Wake { z: true }),
+            (RmirOp::Burn, FlagOp::Burn),
+            (RmirOp::Unburn, FlagOp::Unburn),
+            (RmirOp::InExch, FlagOp::InExch),
+            (RmirOp::InEnd, FlagOp::InEnd),
+            (RmirOp::OutCommit, FlagOp::OutCommit),
+            (RmirOp::UnInExch, FlagOp::UnInExch),
+            (RmirOp::UnInEnd, FlagOp::UnInEnd),
+            (RmirOp::UnOutCommit, FlagOp::UnOutCommit),
+        ] {
+            assert_eq!(RMIR_OPS[op as usize], recant_mir::print::flag_op(flag));
+        }
+        assert_eq!(RMIR_OPS[RmirOp::Call as usize], "call");
+        assert_eq!(RMIR_OPS[RmirOp::Uncall as usize], "uncall");
+        assert_eq!(RMIR_OPS[RmirOp::End as usize], "end");
+        assert_eq!(RMIR_OPS[RmirOp::Jump as usize], "jump");
+        assert_eq!(RMIR_OPS[RmirOp::If as usize], "if");
+        assert_eq!(RMIR_OPS[RmirOp::Loop as usize], "loop");
     }
 }

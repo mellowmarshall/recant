@@ -51,20 +51,26 @@ pub(crate) struct Matcher<'g> {
     pub(crate) inits: HashMap<&'g str, &'g Tensor>,
     /// The nodes reading each value.
     pub(crate) users: HashMap<&'g str, Vec<usize>>,
+    /// The node producing each value.
+    producers: HashMap<&'g str, usize>,
     /// The nodes the chain has taken.
     pub(crate) used: Vec<bool>,
     /// The edges put aside: a value and a node reading it, which the chain
     /// takes later from the node's other input (a residual `Add`'s skip).
-    deferred: HashSet<(String, usize)>,
+    deferred: HashSet<(&'g str, usize)>,
 }
 
 impl<'g> Matcher<'g> {
     /// A matcher of `g`, with no node taken.
     pub(crate) fn new(g: &'g Graph) -> Matcher<'g> {
-        let mut users: HashMap<&str, Vec<usize>> = HashMap::new();
+        let mut users: HashMap<&'g str, Vec<usize>> = HashMap::new();
+        let mut producers: HashMap<&'g str, usize> = HashMap::with_capacity(g.nodes.len());
         for (i, n) in g.nodes.iter().enumerate() {
             for v in n.inputs.iter().filter(|v| !v.is_empty()) {
                 users.entry(v.as_str()).or_default().push(i);
+            }
+            if let Some(o) = n.outputs.first().filter(|o| !o.is_empty()) {
+                producers.entry(o.as_str()).or_insert(i);
             }
         }
         Matcher {
@@ -75,6 +81,7 @@ impl<'g> Matcher<'g> {
                 .map(|t| (t.name.as_str(), t))
                 .collect(),
             users,
+            producers,
             used: vec![false; g.nodes.len()],
             deferred: HashSet::new(),
         }
@@ -82,16 +89,21 @@ impl<'g> Matcher<'g> {
 
     /// The nodes reading `value`, but for the edges put aside.
     pub(crate) fn live(&self, value: &str) -> Vec<usize> {
-        let all = self.users.get(value).map_or(&[][..], Vec::as_slice);
+        let Some((&key, all)) = self.users.get_key_value(value) else {
+            return Vec::new();
+        };
+        if self.deferred.is_empty() {
+            return all.clone();
+        }
         all.iter()
             .copied()
-            .filter(|i| !self.deferred.contains(&(value.to_string(), *i)))
+            .filter(|i| !self.deferred.contains(&(key, *i)))
             .collect()
     }
 
     /// Put aside node `node`'s reading of `value`.
-    pub(crate) fn defer(&mut self, value: &str, node: usize) {
-        self.deferred.insert((value.to_string(), node));
+    pub(crate) fn defer(&mut self, value: &'g str, node: usize) {
+        self.deferred.insert((value, node));
     }
 
     /// The initializer `name`.
@@ -105,12 +117,29 @@ impl<'g> Matcher<'g> {
     /// The one node reading `value` (the edges put aside left out), marked
     /// taken.
     pub(crate) fn sole(&mut self, value: &str) -> Result<&'g Node, ImportError> {
-        match self.live(value).as_slice() {
-            &[i] if !self.used[i] => {
-                self.used[i] = true;
-                Ok(&self.g.nodes[i])
+        let Some((&key, all)) = self.users.get_key_value(value) else {
+            return refuse(format!("nothing reads {value:?}"));
+        };
+        let (count, first) = if self.deferred.is_empty() {
+            (all.len(), all.first().copied().unwrap_or(0))
+        } else {
+            let (mut count, mut first) = (0usize, 0usize);
+            for &i in all {
+                if !self.deferred.contains(&(key, i)) {
+                    if count == 0 {
+                        first = i;
+                    }
+                    count += 1;
+                }
             }
-            us if us.len() > 1 => refuse(format!("{value:?} has {} readers", us.len())),
+            (count, first)
+        };
+        match count {
+            1 if !self.used[first] => {
+                self.used[first] = true;
+                Ok(&self.g.nodes[first])
+            }
+            n if n > 1 => refuse(format!("{value:?} has {n} readers")),
             _ => refuse(format!("nothing reads {value:?}")),
         }
     }
@@ -167,13 +196,14 @@ impl<'g> Matcher<'g> {
     /// A `QuantizeLinear` or `DequantizeLinear`'s int8 per-tensor params.
     pub(crate) fn qdq(&self, n: &'g Node) -> Result<QParams, ImportError> {
         for a in &n.attrs {
+            let extra = a.other || a.f.is_some() || a.s.is_some() || !a.ints.is_empty();
             let ok = match a.name.as_str() {
                 "axis" | "saturate" => true,
                 "block_size" => a.i.unwrap_or(0) == 0,
                 "output_dtype" => matches!(a.i.unwrap_or(0), 0 | 3),
                 _ => false,
             };
-            if !ok {
+            if extra || !ok {
                 return Err(attr(n, &a.name, "not a per-tensor int8 quantization"));
             }
         }
@@ -195,11 +225,7 @@ impl<'g> Matcher<'g> {
         value: &str,
         dtype: i32,
     ) -> Result<(Tensor, f32, i32), ImportError> {
-        let i = self
-            .g
-            .nodes
-            .iter()
-            .position(|n| n.outputs.first().is_some_and(|o| o == value));
+        let i = self.producers.get(value).copied();
         let Some(i) = i.filter(|i| self.g.nodes[*i].op == "DequantizeLinear") else {
             return refuse(format!(
                 "{value:?} is not a DequantizeLinear of an initializer"
@@ -222,14 +248,18 @@ impl<'g> Matcher<'g> {
 
     /// A constant `DequantizeLinear`'s attributes: per tensor only.
     fn qdq_attrs(&self, n: &'g Node) -> Result<(), ImportError> {
-        match n
-            .attrs
-            .iter()
-            .find(|a| !matches!(a.name.as_str(), "axis") && a.i.unwrap_or(0) != 0)
-        {
-            Some(a) => Err(attr(n, &a.name, "not a per-tensor dequantization")),
-            None => Ok(()),
+        for a in &n.attrs {
+            let extra = a.other || a.f.is_some() || a.s.is_some() || !a.ints.is_empty();
+            let ok = match a.name.as_str() {
+                "axis" => true,
+                "block_size" => a.i.unwrap_or(0) == 0,
+                _ => false,
+            };
+            if extra || !ok {
+                return Err(attr(n, &a.name, "not a per-tensor dequantization"));
+            }
         }
+        Ok(())
     }
 }
 
@@ -274,4 +304,162 @@ pub(crate) fn weights(t: &Tensor, nk: bool) -> Result<Rows, ImportError> {
         .flat_map(|j| (0..k).map(move |i| at(j, i) as i32))
         .collect();
     Ok((w, n, k))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::proto::Attr;
+    use crate::tensor::{Data, FLOAT};
+
+    fn scalar_f32(name: &str, v: f32) -> Tensor {
+        Tensor {
+            name: name.to_string(),
+            dims: Vec::new(),
+            dtype: FLOAT,
+            data: Data::Floats(vec![v.to_bits()]),
+        }
+    }
+
+    fn scalar_i8(name: &str, v: i64) -> Tensor {
+        Tensor {
+            name: name.to_string(),
+            dims: Vec::new(),
+            dtype: INT8,
+            data: Data::Int32(vec![v]),
+        }
+    }
+
+    fn dq_graph(attrs: Vec<Attr>) -> Graph {
+        Graph {
+            nodes: vec![Node {
+                inputs: vec!["w_q".into(), "w_s".into(), "w_z".into()],
+                outputs: vec!["wd".into()],
+                name: "dq_w".into(),
+                op: "DequantizeLinear".into(),
+                domain: String::new(),
+                attrs,
+            }],
+            initializers: vec![
+                scalar_i8("w_q", 3),
+                scalar_f32("w_s", 0.25),
+                scalar_i8("w_z", 0),
+            ],
+            inputs: Vec::new(),
+            outputs: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn qdq_attrs_rejects_unknown_and_typed_attributes() {
+        let ok_cases = [
+            Attr {
+                name: "axis".into(),
+                i: Some(1),
+                ..Attr::default()
+            },
+            Attr {
+                name: "axis".into(),
+                ..Attr::default()
+            },
+            Attr {
+                name: "block_size".into(),
+                i: Some(0),
+                ..Attr::default()
+            },
+            Attr {
+                name: "block_size".into(),
+                ..Attr::default()
+            },
+        ];
+        for a in ok_cases {
+            let g = dq_graph(vec![a]);
+            let mut mt = Matcher::new(&g);
+            assert!(mt.constant("wd", INT8).is_ok());
+        }
+        let bad_cases = [
+            Attr {
+                name: "custom".into(),
+                s: Some("x".into()),
+                ..Attr::default()
+            },
+            Attr {
+                name: "custom".into(),
+                i: Some(0),
+                ..Attr::default()
+            },
+            Attr {
+                name: "custom".into(),
+                f: Some(1.0),
+                ..Attr::default()
+            },
+            Attr {
+                name: "custom".into(),
+                ints: vec![1],
+                ..Attr::default()
+            },
+            Attr {
+                name: "custom".into(),
+                other: true,
+                ..Attr::default()
+            },
+            Attr {
+                name: "axis".into(),
+                s: Some("bad".into()),
+                ..Attr::default()
+            },
+            Attr {
+                name: "block_size".into(),
+                i: Some(32),
+                ..Attr::default()
+            },
+        ];
+        for a in bad_cases {
+            let want = a.name.clone();
+            let g = dq_graph(vec![a]);
+            let mut mt = Matcher::new(&g);
+            let err = mt.constant("wd", INT8).expect_err("refused");
+            assert!(matches!(
+                err,
+                ImportError::Attribute { attribute, .. } if attribute == want
+            ));
+        }
+        let typed = dq_graph(vec![Attr {
+            name: "axis".into(),
+            f: Some(1.0),
+            ..Attr::default()
+        }]);
+        let mt = Matcher::new(&typed);
+        let qerr = mt.qdq(&typed.nodes[0]).expect_err("refused");
+        assert!(matches!(qerr, ImportError::Attribute { .. }));
+    }
+
+    #[test]
+    fn deferred_edges_and_producers_lookup() {
+        let mut g = dq_graph(Vec::new());
+        for (name, out) in [("n1", "y1"), ("n2", "y2")] {
+            g.nodes.push(Node {
+                inputs: vec!["wd".into()],
+                outputs: vec![out.into()],
+                name: name.into(),
+                op: "Relu".into(),
+                domain: String::new(),
+                attrs: Vec::new(),
+            });
+        }
+        let mut mt = Matcher::new(&g);
+        assert_eq!(mt.live("wd"), [1, 2]);
+        assert!(mt.sole("wd").is_err());
+        assert!(mt.sole("missing").is_err());
+        mt.defer(&g.nodes[0].outputs[0], 1);
+        assert_eq!(mt.live("wd"), [2]);
+        assert_eq!(mt.sole("wd").expect("sole").name, "n2");
+        assert!(mt.sole("wd").is_err());
+        mt.defer(&g.nodes[0].outputs[0], 2);
+        assert!(mt.live("wd").is_empty());
+        assert!(mt.sole("wd").is_err());
+        assert!(mt.constant("missing", INT8).is_err());
+        assert!(mt.constant("y1", INT8).is_err());
+        assert!(mt.constant("wd", INT8).is_ok());
+    }
 }

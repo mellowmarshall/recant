@@ -19,39 +19,57 @@
 //! entry condition and the statement runs backward as `o -= v_i`. The
 //! stage needs no scratch word.
 
-use crate::emit::Bases;
+use crate::emit::{Bases, ProcWriter};
 use crate::graph::QLayer;
+use std::fmt::Write;
 
 /// The MAC statements of output `j` of `layer` (folded weights `w`, ROM
 /// bases `b`), reading the input words `ins`: `acc` starts at the folded
 /// bias and adds `x_i * w'_t` for each tap with a nonzero weight.
-pub(crate) fn mac(layer: &QLayer, j: usize, w: &[i32], b: Bases, ins: &[String]) -> Vec<String> {
-    let mut out = vec![format!("acc ^= m[{}]", b.b as usize + j)];
-    for (i, t) in layer.taps(j) {
+pub(crate) fn write_mac(
+    pw: &mut ProcWriter<'_>,
+    layer: &QLayer,
+    j: usize,
+    w: &[u32],
+    b: Bases,
+    ins: &[String],
+) {
+    pw.stmt(format_args!("acc ^= m[{}]", b.b as usize + j));
+    layer.for_each_tap(j, |i, t| {
         if w[t] != 0 {
             let a = b.w as usize + t;
-            out.push(format!("t ^= m[{a}]; acc += {} * t; t ^= m[{a}]", ins[i]));
+            let x = &ins[i];
+            let out = pw.next_stmt();
+            let _ = write!(out, "t ^= m[{a}]; acc += {x} * t; t ^= m[{a}]");
         }
+    });
+}
+
+fn write_cond(out: &mut String, v: &[&str], i: usize) {
+    let mut first = true;
+    for (j, vj) in v.iter().enumerate() {
+        if j == i {
+            continue;
+        }
+        if !first {
+            out.push_str(" & ");
+        }
+        first = false;
+        let op = if j < i { ">$" } else { ">=$" };
+        let _ = write!(out, "({} {op} {vj})", v[i]);
     }
-    out
 }
 
 /// The selection of the greatest of the words `v` into the zero word `o`.
-pub(crate) fn select(o: &str, v: &[&str]) -> Vec<String> {
+pub(crate) fn write_select(pw: &mut ProcWriter<'_>, o: &str, v: &[&str], cond: &mut String) {
     if let [only] = v {
-        return vec![format!("{o} += {only}")];
+        pw.stmt(format_args!("{o} += {only}"));
+        return;
     }
-    (0..v.len())
-        .map(|i| {
-            let c: Vec<String> = (0..v.len())
-                .filter(|j| *j != i)
-                .map(|j| match j < i {
-                    true => format!("({} >$ {})", v[i], v[j]),
-                    false => format!("({} >=$ {})", v[i], v[j]),
-                })
-                .collect();
-            let c = c.join(" & ");
-            format!("if {c} then {o} += {} else skip fi {c}", v[i])
-        })
-        .collect()
+    for (i, vi) in v.iter().enumerate() {
+        cond.clear();
+        write_cond(cond, v, i);
+        let out = pw.next_stmt();
+        let _ = write!(out, "if {cond} then {o} += {vi} else skip fi {cond}");
+    }
 }

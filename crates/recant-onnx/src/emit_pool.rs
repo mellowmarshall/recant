@@ -16,60 +16,71 @@
 //! arithmetic. The statement reads only its inputs, which the stage never
 //! writes, so it is its own inverse.
 
-use crate::emit::{Bases, requant};
+use crate::emit::{Bases, ProcWriter, write_requant};
 use crate::pool::AvgPool;
+use crate::requant::STEPS;
+use crate::residual::TABLE;
 
 /// The read of output `o` from the table at `t` of the int8 word `a`.
-fn lut1(o: &str, t: u32, a: &str) -> String {
-    format!("{o} ^= m[{} + {a}]", t + 128)
+fn write_lut1(pw: &mut ProcWriter<'_>, o: &str, t: u32, a: &str) {
+    let base = t + 128;
+    pw.stmt(format_args!("{o} ^= m[{base} + {a}]"));
 }
 
 /// The read of output `o` from the table at `t` of the int8 words `a`
 /// and `b`.
-pub(crate) fn lut2(o: &str, t: u32, a: &str, b: &str) -> String {
-    format!("{o} ^= m[{} + {a} * 256 + {b}]", t + 32896)
+pub(crate) fn write_lut2(pw: &mut ProcWriter<'_>, o: &str, t: u32, a: &str, b: &str) {
+    let base = t + 32896;
+    pw.stmt(format_args!("{o} ^= m[{base} + {a} * 256 + {b}]"));
 }
-
-/// A pool's window-sum procedures (each name and body) and its stage
-/// body.
-pub(crate) type Pool = (Vec<(String, Vec<String>)>, Vec<String>);
 
 /// The procedures and body of the pool `p` (stage `l`, its blocks from
 /// `b.t`, as [`AvgPool::blocks`] lays them out) from the words `ins` into
 /// the output words `outs`. `rom` built the blocks, so they are not refused
 /// here.
-pub(crate) fn pool_body(p: &AvgPool, l: usize, b: Bases, ins: &[String], outs: &[String]) -> Pool {
+pub(crate) fn write_pool(
+    helpers: &mut String,
+    stage: &mut ProcWriter<'_>,
+    p: &AvgPool,
+    (l, b): (usize, Bases),
+    ins: &[String],
+    outs: &[String],
+) {
     let (keys, key) = p.keys();
-    let lens: Vec<usize> = p
-        .blocks(l)
-        .map(|bs| bs.iter().map(Vec::len).collect())
-        .unwrap_or_default();
-    let at: Vec<u32> = lens
-        .iter()
-        .scan(b.t, |a, n| {
-            let here = *a;
-            *a += *n as u32;
-            Some(here)
-        })
-        .collect();
-    let (mut procs, mut body) = (Vec::new(), Vec::new());
+    let mut luts = Vec::with_capacity(keys.len());
+    let mut at = Vec::with_capacity(keys.len());
+    let mut cur = b.t;
+    for &k in &keys {
+        let is_lut = p.lut(k, l).unwrap_or(false);
+        luts.push(is_lut);
+        at.push(cur);
+        let len = match is_lut {
+            false => STEPS,
+            true if k.0 == 1 => 256,
+            true => TABLE,
+        };
+        cur += len as u32;
+    }
+    let win = &p.window;
+    let max_taps = keys.iter().map(|k| k.0).max().unwrap_or(0);
+    let mut taps: Vec<&str> = Vec::with_capacity(max_taps);
     for (j, o) in outs.iter().enumerate() {
         let (k, t) = (key[j], at[key[j]]);
-        let taps: Vec<&str> = p.taps(j).0.iter().map(|i| ins[*i].as_str()).collect();
-        match (p.lut(keys[k], l).unwrap_or(false), taps.as_slice()) {
-            (true, [a]) => body.push(lut1(o, t, a)),
-            (true, [a, c]) => body.push(lut2(o, t, a, c)),
+        taps.clear();
+        win.for_each_pool_tap(j, |i| taps.push(ins[i].as_str()));
+        match (luts[k], taps.as_slice()) {
+            (true, [a]) => write_lut1(stage, o, t, a),
+            (true, [a, c]) => write_lut2(stage, o, t, a, c),
             _ => {
-                let name = format!("mac{l}_{j}");
-                procs.push((
-                    name.clone(),
-                    taps.iter().map(|v| format!("acc += {v}")).collect(),
-                ));
-                body.push(format!("call {name}"));
-                requant(o, t, &mut body);
-                body.push(format!("uncall {name}"));
+                let mut pw = ProcWriter::start(helpers, format_args!("mac{l}_{j}"));
+                for v in &taps {
+                    pw.stmt(format_args!("acc += {v}"));
+                }
+                pw.finish();
+                stage.stmt(format_args!("call mac{l}_{j}"));
+                write_requant(stage, o, t);
+                stage.stmt(format_args!("uncall mac{l}_{j}"));
             }
         }
     }
-    (procs, body)
 }

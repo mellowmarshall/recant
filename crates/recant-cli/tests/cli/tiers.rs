@@ -129,11 +129,55 @@ fn named_step_guard(step: &str) -> (String, String) {
         let [_, "-k", KILL_AFTER_SECS, secs, ..] = words[at..] else {
             panic!("{step}-{shard} must run `timeout -k {KILL_AFTER_SECS} <seconds>`: {line}");
         };
+        let tools = words[at + 5..]
+            .iter()
+            .take_while(|w| w.contains('='))
+            .filter(|w| w.starts_with("RECANT_TOOLS="))
+            .last();
+        assert!(
+            words[at + 4] == "env" && tools == Some(&"RECANT_TOOLS=\"$tools\""),
+            "{step}-{shard} must get the tools directory of the Z3 setup: {line}"
+        );
         guards.push(secs.to_string());
         lines.push(line);
     }
     assert_eq!(guards[0], guards[1], "both {step} shard hang guards");
     (lines.join("\n"), guards[0].clone())
+}
+
+fn z3_setup_condition(steps: &str) -> &str {
+    let mut open = Vec::new();
+    let mut found = Vec::new();
+    for line in steps.lines().map(str::trim).filter(|l| !l.starts_with('#')) {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        match words.first() {
+            Some(&"if") if line.ends_with("; then") => open.push(line),
+            Some(&"elif" | &"else") => *open.last_mut().expect("an open `if`") = line,
+            Some(&"fi") => {
+                open.pop().expect("an open `if`");
+            }
+            _ if words.contains(&"scripts/smt/setup.sh") => {
+                let [
+                    "timeout",
+                    "-k",
+                    _,
+                    _,
+                    "env",
+                    "RECANT_TOOLS=\"$tools\"",
+                    "bash",
+                    "scripts/smt/setup.sh",
+                    ..,
+                ] = words[..]
+                else {
+                    panic!("unread Z3 setup command: {line}");
+                };
+                found.push(*open.last().expect("an `if` around the Z3 setup"));
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(found.len(), 1, "one Z3 setup command");
+    found[0]
 }
 
 fn tier1_guard(cores: u32) -> u32 {
@@ -455,6 +499,11 @@ fn every_ignored_test_has_a_tier() {
         1,
         "ci() sets t1_guard from the host's cores"
     );
+    assert_eq!(
+        z3_setup_condition(&steps),
+        "if [ \"$need_t1\" -eq 1 ] || [ \"$need_t2\" -eq 1 ] || [ \"$need_t3\" -eq 1 ]; then",
+        "ci() sets up Z3 when any test tier is selected"
+    );
     for &(cores, secs) in TIER1_HANG_GUARDS {
         assert_eq!(
             tier1_guard(cores),
@@ -668,6 +717,31 @@ run_tier3 -p pkg-c --test model -- --ignored --exact \\
         })
         .is_err()
     );
+}
+
+#[test]
+fn z3_setup_condition_catches_near_misses() {
+    let run = "timeout -k 10 300 env RECANT_TOOLS=\"$tools\" bash scripts/smt/setup.sh &";
+    let (any, t3) = ("if [ \"$any\" ]; then", "if [ \"$need_t3\" -eq 1 ]; then");
+    let elif = format!("el{t3}");
+    for (script, want) in [
+        (format!("{any}\n# {t3}\n{run}\nfi"), any),
+        (format!("{any}\n{t3}\nx\nfi\n{run}\nfi"), any),
+        (format!("{any}\n{t3}\n{run}\nfi\nfi"), t3),
+        (format!("{any}\nx\n{elif}\n{run}\nfi"), elif.as_str()),
+        (format!("{any}\nx\nelse\n{run}\nfi"), "else"),
+    ] {
+        assert_eq!(z3_setup_condition(&script), want, "{script}");
+    }
+    for bad in [
+        format!("{any}\nx\nfi\n{run}"),
+        format!("{any}\n[ \"$need_t3\" -eq 1 ] && {run}\nfi"),
+        format!("{any}\n{run}\n{run}\nfi"),
+        format!("{any}\n{}\nfi", run.replace("$tools", "$other")),
+    ] {
+        let read = std::panic::catch_unwind(|| z3_setup_condition(&bad).len());
+        assert!(read.is_err(), "read: {bad}");
+    }
 }
 
 /// Dropping a tested binary target (`workloads`, whose `src/heap.rs` holds

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # recant's steps for the host ship queue. Written by `playbook init`; the repo
-# owns this file now. .tree-guard.conf names each step, and the queue runs the
-# base branch's committed copy, so a branch cannot change how it ships.
+# owns this file now. .tree-guard.conf names each step. `ship-queue submit` runs
+# the copy at the branch's rebased head; the owner approves a change to it first.
 #
 #   ship-steps.sh body BODYFILE   refuse a body with no Closes #N, and a
 #                                 branch whose PR already merged
@@ -74,7 +74,8 @@ if isinstance(pkgs, list) and pkgs:
   # shellcheck disable=SC2329
   kill_pids() {
     local p
-    for p in "$setup_pid" "$shard0_pid" "$shard1_pid"; do
+    [ -z "$setup_pid" ] || kill "$setup_pid" 2>/dev/null || true
+    for p in "$shard0_pid" "$shard1_pid"; do
       if [ -n "$p" ]; then
         pkill -P "$p" 2>/dev/null || true
         kill "$p" 2>/dev/null || true
@@ -84,6 +85,7 @@ if isinstance(pkgs, list) and pkgs:
   # shellcheck disable=SC2329
   cleanup() {
     kill_pids
+    [ -z "$setup_pid" ] || wait "$setup_pid" 2>/dev/null || true
     rm -rf "$work"
     if [ -n "$ci_target" ]; then
       rm -rf "$ci_target" 2>/dev/null || { chmod -R u+rwX "$ci_target" 2>/dev/null || true; rm -rf "$ci_target"; }
@@ -120,8 +122,8 @@ if isinstance(pkgs, list) and pkgs:
   t1_helpers=$((cores >= 8 ? 3 : 2))
   t1_guard=$(tier1_guard "$cores")
 
-  # Stage 1 (when at least one test tier is selected): overlap Z3 setup (only
-  # if Tier 3 is selected) with scoped test-binary compilation.
+  # Stage 1 (when at least one test tier is selected): overlap Z3 setup
+  # with scoped test-binary compilation.
   # Build test binaries first, so each tier's time is its tests only.
   # §15 names its tiers by kind of check; recant treats the compile as
   # setup, not as a tier (#171, scripts/ship/tiers.md).
@@ -149,22 +151,20 @@ for p in meta.get("packages", []):
       fi
     fi
 
-    if [ "$need_t3" -eq 1 ]; then
-      timeout 300 env RECANT_TOOLS="$tools" bash scripts/smt/setup.sh >"$setup_log" 2>&1 &
-      setup_pid=$!
-    fi
+    timeout -k 10 300 env RECANT_TOOLS="$tools" bash scripts/smt/setup.sh >"$setup_log" 2>&1 &
+    setup_pid=$!
 
     runlog --name build -- python3 scripts/ship/par-test.py "${pkg_args[@]}" --write-manifest "$manifest" || rc=$?
-    if [ -n "$setup_pid" ]; then
-      wait "$setup_pid" || setup_rc=$?
-      setup_pid=""
-    fi
     if [ "$rc" -ne 0 ]; then
       return "$rc"
     fi
+    wait "$setup_pid" || setup_rc=$?
+    setup_pid=""
     if [ "$setup_rc" -ne 0 ]; then
       cat "$setup_log"
-      [ "$setup_rc" -eq 124 ] && echo "Tier 3 setup (scripts/smt/setup.sh) reached its 300 s hang guard"
+      case "$setup_rc" in
+        124 | 137) echo "Z3 setup (scripts/smt/setup.sh) reached its 300 s hang guard" ;;
+      esac
       return "$setup_rc"
     fi
   fi
@@ -204,16 +204,16 @@ for p in meta.get("packages", []):
   }
 
   if [ "$need_t1" -eq 1 ]; then
-    runlog --ci-suite tier1-0 -- runlog --name tier1-0 -- timeout -k 30 "$t1_guard" env RECANT_CERT_HELPERS="$t1_helpers" python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$shard_workers" --test-threads "$shard_threads" --shard 0/2 "${pkg_args[@]}" &
+    runlog --ci-suite tier1-0 -- runlog --name tier1-0 -- timeout -k 30 "$t1_guard" env RECANT_TOOLS="$tools" RECANT_CERT_HELPERS="$t1_helpers" python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$shard_workers" --test-threads "$shard_threads" --shard 0/2 "${pkg_args[@]}" &
     shard0_pid=$!
-    runlog --ci-suite tier1-1 -- runlog --name tier1-1 -- timeout -k 30 "$t1_guard" env RECANT_CERT_HELPERS="$t1_helpers" python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$shard_workers" --test-threads "$shard_threads" --shard 1/2 "${pkg_args[@]}" &
+    runlog --ci-suite tier1-1 -- runlog --name tier1-1 -- timeout -k 30 "$t1_guard" env RECANT_TOOLS="$tools" RECANT_CERT_HELPERS="$t1_helpers" python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$shard_workers" --test-threads "$shard_threads" --shard 1/2 "${pkg_args[@]}" &
     shard1_pid=$!
     wait_shards || return $?
   fi
   if [ "$need_t2" -eq 1 ]; then
-    runlog --ci-suite tier2-0 -- runlog --name tier2-0 -- timeout -k 30 900 env RECANT_CERT_HELPERS=2 python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$shard_workers" --test-threads "$shard_threads" --shard 0/2 "${pkg_args[@]}" -- --ignored tier2_ &
+    runlog --ci-suite tier2-0 -- runlog --name tier2-0 -- timeout -k 30 900 env RECANT_TOOLS="$tools" RECANT_CERT_HELPERS=2 python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$shard_workers" --test-threads "$shard_threads" --shard 0/2 "${pkg_args[@]}" -- --ignored tier2_ &
     shard0_pid=$!
-    runlog --ci-suite tier2-1 -- runlog --name tier2-1 -- timeout -k 30 900 env RECANT_CERT_HELPERS=2 python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$shard_workers" --test-threads "$shard_threads" --shard 1/2 "${pkg_args[@]}" -- --ignored tier2_ &
+    runlog --ci-suite tier2-1 -- runlog --name tier2-1 -- timeout -k 30 900 env RECANT_TOOLS="$tools" RECANT_CERT_HELPERS=2 python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$shard_workers" --test-threads "$shard_threads" --shard 1/2 "${pkg_args[@]}" -- --ignored tier2_ &
     shard1_pid=$!
     wait_shards || return $?
   fi

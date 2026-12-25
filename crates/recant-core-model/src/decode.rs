@@ -14,7 +14,7 @@ use recant_emu::encoding::decode as decode_word;
 use recant_emu::isa::{Instr, Reg, sext16};
 use recant_emu::machine::{Dir, LIVE, Machine, NULL_ZERO, PEAK, Trap};
 
-use crate::uop::{Fetched, Uop};
+use crate::uop::{Fetched, SmallRegs, SmallWords, Uop};
 
 /// What ID commits to the thread when the instruction does not trap.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,7 +39,10 @@ pub fn delta(br: u32) -> u32 {
 
 /// The ID stage on the fetched word `f` of a thread whose state is `m`.
 pub fn decode(m: &Machine, f: Fetched) -> Result<(Uop, Resolved), Trap> {
-    let i = decode_word(f.word);
+    decode_instr(m, f, decode_word(f.word))
+}
+
+pub(crate) fn decode_instr(m: &Machine, f: Fetched, i: Instr) -> Result<(Uop, Resolved), Trap> {
     let ops = i.operands();
     let back = m.dir == Dir::Backward;
     let skip = if back { i.bwakes() } else { i.wakes() };
@@ -54,9 +57,9 @@ pub fn decode(m: &Machine, f: Fetched) -> Result<(Uop, Resolved), Trap> {
         regs: [Reg::ZERO; 3],
         vals: [0; 3],
         nops: ops.len(),
-        reads: Vec::new(),
-        writes: Vec::new(),
-        results: Vec::new(),
+        reads: SmallRegs::empty(),
+        writes: SmallRegs::empty(),
+        results: SmallWords::empty(),
         park: None,
         aux: 0,
         out: None,
@@ -133,7 +136,7 @@ impl Id<'_> {
             chk(self.v(d) == 0, Trap::TNull)?;
         }
         self.u.park = Some((d, if zero { NULL_ZERO } else { PEAK }));
-        self.u.reads = vec![d];
+        self.u.reads = SmallRegs::one(d);
         Ok(())
     }
 
@@ -147,7 +150,7 @@ impl Id<'_> {
             chk(self.v(d) == 0, Trap::TNull)?;
         }
         self.u.park = Some((d, LIVE));
-        self.u.reads = vec![d];
+        self.u.reads = SmallRegs::one(d);
         Ok(())
     }
 
@@ -157,19 +160,19 @@ impl Id<'_> {
             (Instr::Halt, _) => Err(Trap::THalt),
             (Instr::Illegal, _) => Err(Trap::TDecode),
             (Instr::Bnz { s, off }, false) | (Instr::Cbnz { s, off }, true) => {
-                self.u.reads = vec![s];
+                self.u.reads = SmallRegs::one(s);
                 self.br_from(self.v(s) != 0, sext16(off))
             }
             (Instr::Bnz { s, off }, true) | (Instr::Cbnz { s, off }, false) => {
-                self.u.reads = vec![s];
+                self.u.reads = SmallRegs::one(s);
                 self.come_from(self.v(s) != 0, sext16(off))
             }
             (Instr::Bgtz { s, off }, false) | (Instr::Cbgtz { s, off }, true) => {
-                self.u.reads = vec![s];
+                self.u.reads = SmallRegs::one(s);
                 self.br_from(gtz(self.v(s)), sext16(off))
             }
             (Instr::Bgtz { s, off }, true) | (Instr::Cbgtz { s, off }, false) => {
-                self.u.reads = vec![s];
+                self.u.reads = SmallRegs::one(s);
                 self.come_from(gtz(self.v(s)), sext16(off))
             }
             (Instr::Bra { off }, false) | (Instr::Cbra { off }, true) => {
@@ -182,7 +185,7 @@ impl Id<'_> {
                 dst(d)?;
                 self.u.aux = self.m.br;
                 self.br = self.v(d);
-                self.u.writes = vec![d];
+                self.u.writes = SmallRegs::one(d);
                 Ok(())
             }
             (Instr::Park { d }, false) | (Instr::Wake { d }, true) => self.park(d, false),
@@ -195,7 +198,7 @@ impl Id<'_> {
             (Instr::Burn { d }, false) => {
                 self.brz()?;
                 dst(d)?;
-                self.u.writes = vec![d];
+                self.u.writes = SmallRegs::one(d);
                 Ok(())
             }
             (Instr::In { d }, false) => {
@@ -204,13 +207,13 @@ impl Id<'_> {
                 chk(self.v(d) == 0, Trap::TNull)?;
                 self.u.aux = self.m.input.front().copied().ok_or(Trap::TIn)?;
                 self.pops = true;
-                self.u.writes = vec![d];
+                self.u.writes = SmallRegs::one(d);
                 Ok(())
             }
             (Instr::Out { s }, false) => {
                 self.brz()?;
                 self.u.out = Some(self.v(s));
-                self.u.reads = vec![s];
+                self.u.reads = SmallRegs::one(s);
                 Ok(())
             }
             _ => self.plain(i),
@@ -230,7 +233,7 @@ impl Id<'_> {
         let (writes, reads) = match i {
             Instr::Add { d, s } | Instr::Sub { d, s } | Instr::Xor { d, s } => {
                 self.g1(d, d == s)?;
-                (vec![d], vec![s])
+                (SmallRegs::one(d), SmallRegs::one(s))
             }
             Instr::Neg { d }
             | Instr::Addi { d, .. }
@@ -238,35 +241,35 @@ impl Id<'_> {
             | Instr::Rotl { d, .. }
             | Instr::Rotr { d, .. } => {
                 self.g1(d, false)?;
-                (vec![d], vec![])
+                (SmallRegs::one(d), SmallRegs::empty())
             }
             Instr::Andx { d, a, b }
             | Instr::Orx { d, a, b }
             | Instr::Mac { d, a, b }
             | Instr::Sltux { d, a, b } => {
                 self.g1(d, d == a || d == b)?;
-                (vec![d], vec![a, b])
+                (SmallRegs::one(d), SmallRegs::two(a, b))
             }
             Instr::Sllx { d, a, .. } | Instr::Srlx { d, a, .. } => {
                 self.g1(d, d == a)?;
-                (vec![d], vec![a])
+                (SmallRegs::one(d), SmallRegs::one(a))
             }
             Instr::Swap { a, b } => {
                 self.g1(a, a == b)?;
                 dst(b)?;
-                (vec![a, b], vec![])
+                (SmallRegs::two(a, b), SmallRegs::empty())
             }
             Instr::Cswap { c, a, b } => {
                 self.g1(a, a == b || c == a || c == b)?;
                 dst(b)?;
-                (vec![a, b], vec![c])
+                (SmallRegs::two(a, b), SmallRegs::one(c))
             }
             Instr::Exch { d, a } | Instr::Mxor { d, a } => {
                 self.g1(d, d == a)?;
                 let addr = self.v(a) as usize;
                 chk(addr < self.m.mem.len(), Trap::TMem)?;
                 self.u.addr = Some(addr);
-                (vec![d], vec![a])
+                (SmallRegs::one(d), SmallRegs::one(a))
             }
             _ => unreachable!("every other instruction is decoded in Id::instr"),
         };

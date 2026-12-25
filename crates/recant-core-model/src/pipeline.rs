@@ -17,7 +17,7 @@ use crate::exec::execute;
 use crate::invariants::{Invariant, Violation};
 use crate::mem::{Port, Rom, held};
 use crate::timing::Timing;
-use crate::uop::{Class, Fetched, Uop};
+use crate::uop::{Class, ExOps, Fetched, Uop};
 
 /// Where WB takes the instruction bits it un-decodes from (#2 §6
 /// invariant 4).
@@ -43,7 +43,7 @@ pub struct CycleSnap {
     /// Register-file operand reads issued by ID this cycle.
     pub id_reads: u8,
     /// Active EX sub-cycles (`ex_ops[k]` holds lane 0 and lane 1 in `EX(k)`).
-    pub ex_ops: Vec<[Option<Class>; 2]>,
+    pub ex_ops: ExOps,
     /// MEM ramps executed this cycle (0 or `MAX_TICKS`).
     pub mem_ticks: u8,
     /// Instructions retired in WB this cycle (0, 1, or 2).
@@ -316,9 +316,12 @@ impl Core {
         observe: bool,
         on_cycle: &mut impl FnMut(&CycleSnap),
     ) -> Result<(), Violation> {
+        let dual = self.pairing.is_some();
         loop {
-            let busy = self.fetch.is_some() || self.stages.iter().any(Option::is_some);
-            let busy = busy || self.lane2.iter().any(Option::is_some);
+            let mut busy = self.fetch.is_some() || self.stages.iter().any(Option::is_some);
+            if dual {
+                busy = busy || self.lane2.iter().any(Option::is_some);
+            }
             if !busy && !self.threads.iter().any(Thread::runnable) {
                 return Ok(());
             }
@@ -333,14 +336,17 @@ impl Core {
         observe: bool,
         on_cycle: &mut impl FnMut(&CycleSnap),
     ) -> Result<(), Violation> {
+        let dual = self.pairing.is_some();
         self.cycle += 1;
         self.events.cycles += 1;
-        for lane in [&mut self.stages, &mut self.lane2] {
-            lane.rotate_right(1);
-            lane[0] = None;
+        self.stages.rotate_right(1);
+        self.stages[0] = None;
+        if dual {
+            self.lane2.rotate_right(1);
+            self.lane2[0] = None;
         }
         let incoming = self.fetch.take();
-        let second = self.fetch2.take();
+        let second = if dual { self.fetch2.take() } else { None };
         let fetches_before = self.events.fetches;
         let id_reads_before = self.events.id_reads;
         let mem_ticks_before = self.events.mem_ticks;
@@ -353,22 +359,29 @@ impl Core {
         }
         let ex = self.timing.ex as usize;
         for k in 0..ex {
-            for lane in [&mut self.stages, &mut self.lane2] {
-                if let Some(u) = &mut lane[1 + k] {
-                    let c = Class::of(u.ctrl).index();
-                    self.events.ex_subcycles[c] += 1;
-                    if k + 1 == ex {
-                        execute(u);
-                        self.events.passes[c] += 1;
-                    }
+            if let Some(u) = &mut self.stages[1 + k] {
+                let c = Class::of(u.ctrl).index();
+                self.events.ex_subcycles[c] += 1;
+                if k + 1 == ex {
+                    execute(u);
+                    self.events.passes[c] += 1;
+                }
+            }
+            if dual && let Some(u) = &mut self.lane2[1 + k] {
+                let c = Class::of(u.ctrl).index();
+                self.events.ex_subcycles[c] += 1;
+                if k + 1 == ex {
+                    execute(u);
+                    self.events.passes[c] += 1;
                 }
             }
         }
         self.mem_stage(1 + ex, false)?;
-        self.mem_stage(1 + ex, true)?;
+        if dual {
+            self.mem_stage(1 + ex, true)?;
+        }
         let last = self.stages.len() - 1;
-        // a bundle retires in the run's order, the first lane then the second
-        let second = self.lane2[last].take();
+        let second = if dual { self.lane2[last].take() } else { None };
         if let Some(u) = self.stages[last].take() {
             self.writeback(u, retired, second.as_ref())?;
         }
@@ -384,30 +397,25 @@ impl Core {
         self.events.live_contexts += live_count as u64;
         let released = live.zip(&self.released).map(|(l, r)| *r && !l);
         self.events.count_released_iter(released);
-        let occupied = self
-            .stages
-            .iter()
-            .chain(&self.lane2)
-            .filter(|s| s.is_some())
-            .count()
-            + usize::from(self.fetch.is_some());
+        let mut occupied = self.stages.iter().filter(|s| s.is_some()).count();
+        occupied += usize::from(self.fetch.is_some());
+        if dual {
+            occupied += self.lane2.iter().filter(|s| s.is_some()).count();
+        }
         self.events.occupied += occupied as u64;
 
         if observe {
-            let ex_ops = (0..ex)
-                .map(|k| {
-                    [
-                        self.stages[1 + k].as_ref().map(|u| Class::of(u.ctrl)),
-                        self.lane2[1 + k].as_ref().map(|u| Class::of(u.ctrl)),
-                    ]
-                })
-                .collect();
+            let ex_ops = ExOps::from_lanes(ex, &self.stages, &self.lane2, dual);
             let snap = CycleSnap {
                 cycle: self.cycle,
                 if_fetches: (self.events.fetches - fetches_before) as u8,
                 id_ops: [
                     self.stages[0].as_ref().map(|u| Class::of(u.ctrl)),
-                    self.lane2[0].as_ref().map(|u| Class::of(u.ctrl)),
+                    if dual {
+                        self.lane2[0].as_ref().map(|u| Class::of(u.ctrl))
+                    } else {
+                        None
+                    },
                 ],
                 id_reads: (self.events.id_reads - id_reads_before) as u8,
                 ex_ops,

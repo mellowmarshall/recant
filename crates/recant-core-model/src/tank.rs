@@ -258,11 +258,16 @@ pub fn cycle_loads(op: &[f64; PHASES], hold_stages: u64, c: f64) -> (f64, f64) {
     (active, data)
 }
 
+pub(crate) fn stage_data() -> Result<Stage, String> {
+    static STAGE: recant_meter::Once<Result<Stage, String>> = recant_meter::Once::new();
+    STAGE.get_or_init(Stage::of_data).clone()
+}
+
 /// Build an 8-phase [`TankTrace`] from recorded [`CycleSnap`]s and a per-phase
 /// held-bit ring floor `hold_stages`, reusing [`Stage::of_data`] and
 /// [`Ballast::plan`].
 pub fn analyze_snaps(snaps: &[CycleSnap], hold_stages: u64) -> Result<TankTrace, String> {
-    let stage = Stage::of_data()?;
+    let stage = stage_data()?;
     let vdd = PICKS[0].vdd;
 
     let mut ops = Vec::with_capacity(snaps.len());

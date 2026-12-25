@@ -2,6 +2,7 @@
 //! ([`crate::energy`]), and the bits the core holds every cycle.
 
 use recant_emu::encoding::decode as decode_word;
+use recant_emu::isa::Instr;
 use recant_energy::WORD_BITS;
 
 use crate::front::Front;
@@ -75,8 +76,12 @@ impl Events {
     /// Count one decode of `word` (a trapped one included) and its operand
     /// reads.
     pub fn count_decode(&mut self, word: u32) {
+        self.count_decode_instr(decode_word(word));
+    }
+
+    pub(crate) fn count_decode_instr(&mut self, i: Instr) {
         self.decodes += 1;
-        self.id_reads += decode_word(word).operands().len() as u64;
+        self.id_reads += i.operands().len() as u64;
     }
 
     /// Count one retired instruction `u`, its uncomputes and its writes.

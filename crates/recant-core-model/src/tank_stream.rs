@@ -16,7 +16,7 @@ use recant_spice::bank_lock_ballast::{BALLAST, Planner};
 use recant_spice::bank_trace::Stage;
 
 use crate::pipeline::CycleSnap;
-use crate::tank::{CALIBRATION, cycle_loads, cycle_op_stages};
+use crate::tank::{CALIBRATION, cycle_loads, cycle_op_stages, stage_data};
 
 /// The summary figures of a tank trace (`UNCALIBRATED` / `[I]`).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -62,7 +62,7 @@ impl TankPeak {
     /// every phase, on the stage of [`Stage::of_data`].
     pub fn new(hold_stages: u64) -> Result<TankPeak, String> {
         Ok(TankPeak {
-            stage: Stage::of_data()?,
+            stage: stage_data()?,
             hold_stages,
             cycles: 0,
             peak_f: 0.0,

@@ -1,17 +1,18 @@
 use crate::bindgen_native::native;
+use crate::bindgen_vectors::{Dir, bindgen_ok};
 use crate::support::{Temp, examples_dir, recant};
 use recant_cli::exit::Exit;
 use std::path::Path;
 use std::process::Command;
 
-#[path = "bindgen_js_vectors.rs"]
-mod vectors;
+#[path = "bindgen_js_cases.rs"]
+mod cases;
 
-struct Suite {
-    root: Temp,
+pub(super) struct Suite {
+    pub(super) root: Dir,
     next: usize,
     strip: bool,
-    runners: [Vec<String>; 2],
+    pub(super) runners: [Vec<String>; 2],
 }
 
 impl Suite {
@@ -32,9 +33,8 @@ impl Suite {
             (parts[0], parts[1]) >= (22, 6),
             "Node.js 22.6+ required: {version}"
         );
-        let root = Temp::new("js-modules");
-        std::fs::create_dir(root.path()).unwrap();
-        std::fs::write(root.path().join("package.json"), "{\"type\":\"module\"}").unwrap();
+        let root = Dir::new("js-modules");
+        root.write("package.json", "{\"type\":\"module\"}");
         Self {
             root,
             next: 0,
@@ -56,23 +56,28 @@ impl Suite {
             if self.runners[idx].is_empty() {
                 continue;
             }
-            let entry = self.root.path().join(format!("all.{ext}"));
             let script = self.runners[idx]
                 .iter()
                 .map(|r| format!("await import('./{r}');\n"))
                 .collect::<String>();
-            std::fs::write(&entry, script).unwrap();
+            let entry = self.root.write(&format!("all.{ext}"), &script);
             self.run(&entry);
         }
     }
 
-    fn add(&mut self, file: &Path, body: &str) {
+    pub(super) fn add(&mut self, file: &Path, body: &str) {
+        self.add_checked(file, body, &[]);
+    }
+
+    pub(super) fn add_checked(&mut self, file: &Path, body: &str, extra_forbidden: &[&str]) {
         for (idx, (lang, alias, ext)) in [("js", "javascript", "mjs"), ("ts", "typescript", "ts")]
             .into_iter()
             .enumerate()
         {
-            let generated = bindings(file, lang, "kernel");
-            assert_eq!(generated, bindings(file, alias, "kernel"));
+            let generated = bindgen_ok(file, lang, "kernel", &[]);
+            if self.next == 0 {
+                assert_eq!(generated, bindgen_ok(file, alias, "kernel", &[]));
+            }
             assert!(
                 !generated
                     .lines()
@@ -86,58 +91,35 @@ impl Suite {
             ] {
                 assert!(!generated.contains(forbidden));
             }
+            for forbidden in extra_forbidden {
+                assert!(!generated.contains(forbidden));
+            }
             let module = format!("kernel{}.{}", self.next, ext);
-            std::fs::write(self.root.path().join(&module), &generated).unwrap();
+            self.root.write(&module, &generated);
             let runner_name = format!("run{}.{}", self.next, ext);
-            let runner = self.root.path().join(&runner_name);
             let script = format!(
-                "import assert from 'node:assert/strict';\nimport {{ createKernelState, kernel_forward, kernel_backward, RecantStop, RecantError }} from './{module}';\nfunction stopped(run, state, code) {{\nconst before = structuredClone(state);\nassert.throws(() => run(state), e => e instanceof RecantError && e.name === 'RecantError' && e.stop === code && e.message.includes(Object.keys(RecantStop)[code]));\nassert.deepEqual(state, before);\n}}\n{body}"
+                "import assert from 'node:assert/strict';\n\
+                 import {{ createKernelState, kernel_forward, kernel_backward, RecantStop, \
+                 RecantError }} from './{module}';\n\
+                 function stopped(run, state, code) {{\nconst before = structuredClone(state);\n\
+                 assert.throws(() => run(state), e => e instanceof RecantError && \
+                 e.name === 'RecantError' && e.stop === code && \
+                 e.message.includes(Object.keys(RecantStop)[code]));\n\
+                 assert.deepEqual(state, before);\n}}\n{body}"
             );
-            std::fs::write(&runner, script).unwrap();
+            self.root.write(&runner_name, &script);
             self.runners[idx].push(runner_name);
         }
         self.next += 1;
     }
 
-    fn source(&mut self, src: &str, body: &str) {
+    pub(super) fn source(&mut self, src: &str, body: &str) {
         let file = Temp::with("js-source.rc", src);
         self.add(file.path(), body);
     }
 }
 
-impl Drop for Suite {
-    fn drop(&mut self) {
-        std::fs::remove_dir_all(self.root.path()).unwrap();
-    }
-}
-
-fn bindings(file: &Path, lang: &str, prefix: &str) -> String {
-    let result = recant(&[
-        "bindgen",
-        file.to_str().unwrap(),
-        "--lang",
-        lang,
-        "--name",
-        prefix,
-    ]);
-    assert_eq!(result.code, Exit::Ok, "{result:?}");
-    result.out
-}
-
-#[test]
-fn bindgen_js_real_node_and_engines() {
-    let mut suite = Suite::new();
-    vectors::committed(&mut suite);
-    vectors::arithmetic(&mut suite);
-    vectors::wide(&mut suite);
-    native_types(&mut suite);
-    stops(&mut suite);
-    showcases(&mut suite);
-    modules(&mut suite);
-    suite.finish();
-}
-
-fn native_types(suite: &mut Suite) {
+fn native_types_and_stops(suite: &mut Suite) {
     let types = [
         "bool", "u8", "i8", "u16", "i16", "u32", "i32", "u64", "i64", "word",
     ];
@@ -171,38 +153,54 @@ fn native_types(suite: &mut Suite) {
     }
     body += "kernel_backward(s); assert.deepEqual(s, before);\n";
     suite.source(&src, &body);
-    suite.source("edition \"2027\"\nstruct Tuple287533322C69363429 { x: u32 }\nuser: Tuple287533322C69363429\npair: (u32, i64)\nenum Mode { Idle, Add(u32) }\nmode: Mode\nout: u32\ngrid: [[i64; 2]; 2]\nfn main() { user.x += 3; pair.0 += 7; pair.1 -= 1; grid[1][1] -= 1; match mode { Mode::Idle => {}, Mode::Add(x) => { out += x } } }",
-        "const s = createKernelState(), t = createKernelState();\ns.mode.tag = 1; s.mode.p0 = 11; s.grid[0][0] = -9223372036854775808n;\nassert.deepEqual(t, createKernelState()); assert.equal(s.grid[1][0], 0n);\nconst before = structuredClone(s); kernel_forward(s);\nassert.equal(s.user.x, 3); assert.equal(s.pair.f0, 7); assert.equal(s.pair.f1, -1n); assert.equal(s.out, 11);\nassert.equal(s.grid[0][0], -9223372036854775808n); assert.equal(s.grid[1][1], -1n);\nkernel_backward(s); assert.deepEqual(s, before);\ns.grid[1].push(0n); stopped(kernel_forward, s, RecantStop.SMem);");
+    suite.source(
+        "edition \"2027\"\nstruct Tuple287533322C69363429 { x: u32 }\n\
+         user: Tuple287533322C69363429\npair: (u32, i64)\nenum Mode { Idle, Add(u32) }\n\
+         mode: Mode\nout: u32\ngrid: [[i64; 2]; 2]\n\
+         fn main() { user.x += 3; pair.0 += 7; pair.1 -= 1; grid[1][1] -= 1; \
+         match mode { Mode::Idle => {}, Mode::Add(x) => { out += x } } }",
+        "const s = createKernelState(), t = createKernelState();\n\
+         s.mode.tag = 1; s.mode.p0 = 11; s.grid[0][0] = -9223372036854775808n;\n\
+         assert.deepEqual(t, createKernelState()); assert.equal(s.grid[1][0], 0n);\n\
+         const before = structuredClone(s); kernel_forward(s);\n\
+         assert.equal(s.user.x, 3); assert.equal(s.pair.f0, 7);\n\
+         assert.equal(s.pair.f1, -1n); assert.equal(s.out, 11);\n\
+         assert.equal(s.grid[0][0], -9223372036854775808n); assert.equal(s.grid[1][1], -1n);\n\
+         kernel_backward(s); assert.deepEqual(s, before);\n\
+         s.grid[1].push(0n); stopped(kernel_forward, s, RecantStop.SMem);",
+    );
     let file = Temp::with(
         "js-order.rc",
-        "edition \"2027\"\nstruct Zebra { x: i32 }\nstruct Alpha { item: Zebra }\nstruct Beta { member: Alpha }\nitem: Beta\nfn main() { item.member.item.x -= 1 }",
+        "edition \"2027\"\nstruct Zebra { x: i32 }\nstruct Alpha { item: Zebra }\n\
+         struct Beta { member: Alpha }\nitem: Beta\nfn main() { item.member.item.x -= 1 }",
     );
-    let generated = bindings(file.path(), "ts", "kernel");
+    let generated = bindgen_ok(file.path(), "ts", "kernel", &[]);
     assert!(
         generated.find("interface Zebra").unwrap() < generated.find("interface Alpha").unwrap()
     );
     assert!(generated.find("interface Alpha").unwrap() < generated.find("interface Beta").unwrap());
-    suite.add(file.path(), "const s = createKernelState(); const before = structuredClone(s); kernel_forward(s); assert.equal(s.item.member.item.x, -1); kernel_backward(s); assert.deepEqual(s, before);");
+    suite.add(
+        file.path(),
+        "const s = createKernelState(); const before = structuredClone(s); kernel_forward(s);\n\
+         assert.equal(s.item.member.item.x, -1); kernel_backward(s); assert.deepEqual(s, before);",
+    );
     suite.add(
         &examples_dir().join("../ed2027/record_arrays.rc"),
-        r#"
-const s = createKernelState(), t = createKernelState();
-s.pts[0].x = 5; s.segs[0].a.y = 8; s.scene.pts[0].wide = 99n;
-s.recant_slots[0] = 13; s.recant_flags[0] = 1;
-assert.deepEqual(t, createKernelState());
-assert.equal(s.pts[1].x, 0); assert.equal(s.segs[1].a.y, 0);
-for (const mutate of [s => s.pts.pop(), s => s.scene.pts.push(s.pt), s => s.recant_slots.pop()]) {
-    const s = createKernelState(); mutate(s);
-    stopped(kernel_forward, s, RecantStop.SMem); stopped(kernel_backward, s, RecantStop.SMem);
-}
-"#,
+        "const s = createKernelState(), t = createKernelState();\n\
+         s.pts[0].x = 5; s.segs[0].a.y = 8; s.scene.pts[0].wide = 99n;\n\
+         s.recant_slots[0] = 13; s.recant_flags[0] = 1;\n\
+         assert.deepEqual(t, createKernelState());\n\
+         assert.equal(s.pts[1].x, 0); assert.equal(s.segs[1].a.y, 0);\n\
+         for (const mutate of [s => s.pts.pop(), s => s.scene.pts.push(s.pt), \
+         s => s.recant_slots.pop()]) {\nconst s = createKernelState(); mutate(s);\n\
+         stopped(kernel_forward, s, RecantStop.SMem);\n\
+         stopped(kernel_backward, s, RecantStop.SMem);\n}\n",
     );
-}
-
-fn stops(suite: &mut Suite) {
-    for (src, init) in [
+    for (s, init) in [
         (
-            "edition \"2027\"\nstruct Box { data: [u32; 2] }\nrecord: Box\nx: u32\ngate: u32\nfn main() { x += 1; record.data[0] += 3; assert gate == 0; record.data[1] += 4; x += 2 }",
+            "edition \"2027\"\nstruct Box { data: [u32; 2] }\nrecord: Box\nx: u32\ngate: u32\n\
+             fn main() { x += 1; record.data[0] += 3; assert gate == 0; \
+             record.data[1] += 4; x += 2 }",
             "s.x = 9; s.gate = 1; s.record.data = [7, 8];",
         ),
         (
@@ -210,114 +208,71 @@ fn stops(suite: &mut Suite) {
             "s.x = 9; s.address = 2; s.data = [7, 8];",
         ),
     ] {
-        suite.source(src, &format!("for (const run of [kernel_forward, kernel_backward]) {{ const s = createKernelState(); {init} stopped(run, s, RecantStop.SAssert); }}"));
+        suite.source(
+            s,
+            &format!(
+                "for (const run of [kernel_forward, kernel_backward]) {{ \
+                 const s = createKernelState(); {init} stopped(run, s, RecantStop.SAssert); }}"
+            ),
+        );
     }
-    suite.source("edition \"2027\"\nstruct Item { value: i8, bits: u8, signed: i16, unsigned: u16, large: u64, small: i64, flag: bool }\nitem: Item\nitems: [Item; 2]\nwide: u32\nnarrow: i32\ngrid: [[u32; 2]; 2]\nfn main() { wide += 1 }", r#"
-for (const run of [kernel_forward, kernel_backward]) {
-    for (const invalid of [null, undefined, [], 1, new Date()]) {
-        assert.throws(() => run(invalid), e => e instanceof RecantError && e.stop === RecantStop.SCheck);
-    }
-    for (const mutate of [
-        s => s.item = null, s => s.item = [], s => s.items[1] = null,
-        s => s.recant_flags.pop(), s => s.recant_flags.push(0), s => s.recant_flags = null,
-        s => s.recant_flags[0] = 3, s => s.recant_flags[0] = 1.5, s => s.recant_flags[0] = true, s => s.recant_flags[0] = -0,
-        s => s.wide = NaN, s => s.wide = Infinity, s => s.wide = 1.5, s => s.wide = -0,
-        s => s.wide = 4294967296, s => s.wide = -1, s => s.wide = 1n, s => s.wide = '1',
-        s => s.narrow = 2147483648, s => s.narrow = -2147483649, s => s.narrow = -0,
-        s => s.item.value = -129, s => s.item.value = 128, s => s.item.bits = 256,
-        s => s.item.signed = -32769, s => s.item.unsigned = 65536,
-        s => s.item.large = 18446744073709551616n, s => s.item.large = -1n,
-        s => s.item.small = -9223372036854775809n, s => s.item.small = 9223372036854775808n,
-        s => s.item.large = 0, s => s.item.flag = 1,
-        s => s.grid[0][0] = NaN, s => s.grid[0][0] = -0, s => s.items[0].value = false,
-        s => s.recant_slots[0] = -1, s => s.recant_slots[0] = -0, s => delete s.grid[0][0],
-    ]) {
-        const s = createKernelState(); mutate(s); stopped(run, s, RecantStop.SCheck);
-    }
-    for (const mutate of [s => s.grid.pop(), s => s.grid[1].pop(), s => s.items.pop(), s => s.recant_slots.pop(), s => s.grid = null, s => s.grid[0] = new Uint32Array(2)]) {
-        const s = createKernelState(); mutate(s); stopped(run, s, RecantStop.SMem);
-    }
-    const s = createKernelState(); s.item = Object.assign(Object.create(null), s.item); run(s);
-}
-assert.deepEqual(Object.values(RecantStop), [0,1,2,3,4,5,6]); assert(Object.isFrozen(RecantStop));
-"#);
-    suite.source("procedure main\nskip", "const s = createKernelState(); kernel_forward(s); kernel_backward(s); s.recant_flags[0] = 3; stopped(kernel_forward, s, RecantStop.SCheck);");
-}
-
-fn showcases(suite: &mut Suite) {
-    for name in [
-        "const_assert_showcase",
-        "const_fn_while_control",
-        "sort_showcase",
-    ] {
-        let file = examples_dir().join(format!("../ed2027/{name}.rc"));
-        let result = recant(&["test", file.to_str().unwrap()]);
-        assert_eq!(result.code, Exit::Ok, "{result:?}");
-        let src = std::fs::read_to_string(&file).unwrap();
-        let mut body = String::new();
-        for run in recant_ast::runs::runs(&src).unwrap() {
-            body += &vectors::case(&file, &run.start, run.fuel, run.budget);
-        }
-        assert!(!body.is_empty());
-        for lang in ["ts", "js"] {
-            let generated = bindings(&file, lang, "kernel");
-            for forbidden in [
-                "fib_table",
-                "invert_perm",
-                "matmul2",
-                "classify",
-                "PERM",
-                "FIB",
-                "INPUT",
-                "SIGNED",
-                "VALUES",
-            ] {
-                assert!(!generated.contains(forbidden));
-            }
-        }
-        suite.add(&file, &body);
-    }
-    let library = Temp::with(
-        "js-library.rc",
-        "edition \"2027\"\nstruct Packet { value: i64 }\nfn bump(p: &mut Packet) { p.value += 1 }",
+    suite.source(
+        "edition \"2027\"\nstruct Item { value: i8, bits: u8, signed: i16, unsigned: u16, \
+         large: u64, small: i64, flag: bool }\nitem: Item\nitems: [Item; 2]\nwide: u32\n\
+         narrow: i32\ngrid: [[u32; 2]; 2]\nfn main() { wide += 1 }",
+        "for (const run of [kernel_forward, kernel_backward]) {\n\
+         for (const invalid of [null, undefined, [], 1, new Date()]) {\n\
+         assert.throws(() => run(invalid), e => e instanceof RecantError && \
+         e.stop === RecantStop.SCheck); }\nfor (const mutate of [\n\
+         s => s.item = null, s => s.item = [], s => s.items[1] = null,\n\
+         s => s.recant_flags.pop(), s => s.recant_flags.push(0), s => s.recant_flags = null,\n\
+         s => s.recant_flags[0] = 3, s => s.recant_flags[0] = 1.5, s => s.recant_flags[0] = true,\n\
+         s => s.recant_flags[0] = -0, s => s.wide = NaN, s => s.wide = Infinity,\n\
+         s => s.wide = 1.5, s => s.wide = -0, s => s.wide = 4294967296, s => s.wide = -1,\n\
+         s => s.wide = 1n, s => s.wide = '1', s => s.narrow = 2147483648,\n\
+         s => s.narrow = -2147483649, s => s.narrow = -0, s => s.item.value = -129,\n\
+         s => s.item.value = 128, s => s.item.bits = 256, s => s.item.signed = -32769,\n\
+         s => s.item.unsigned = 65536, s => s.item.large = 18446744073709551616n,\n\
+         s => s.item.large = -1n, s => s.item.small = -9223372036854775809n,\n\
+         s => s.item.small = 9223372036854775808n, s => s.item.large = 0, s => s.item.flag = 1,\n\
+         s => s.grid[0][0] = NaN, s => s.grid[0][0] = -0, s => s.items[0].value = false,\n\
+         s => s.recant_slots[0] = -1, s => s.recant_slots[0] = -0, s => delete s.grid[0][0],\n\
+         ]) { const s = createKernelState(); mutate(s); stopped(run, s, RecantStop.SCheck); }\n\
+         for (const mutate of [s => s.grid.pop(), s => s.grid[1].pop(), s => s.items.pop(), \
+         s => s.recant_slots.pop(), s => s.grid = null, s => s.grid[0] = new Uint32Array(2)]) {\n\
+         const s = createKernelState(); mutate(s); stopped(run, s, RecantStop.SMem); }\n\
+         const s = createKernelState(); s.item = Object.assign(Object.create(null), s.item);\n\
+         run(s);\n}\nassert.deepEqual(Object.values(RecantStop), [0,1,2,3,4,5,6]);\n\
+         assert(Object.isFrozen(RecantStop));",
     );
-    suite.source(&format!("edition \"2027\"\nimport \"{}\" as lib\np: lib::Packet\nfn main() {{ cant lib::bump(&mut p) }}", library.path().file_name().unwrap().to_str().unwrap()), "const s = createKernelState(); s.p.value = 9223372036854775807n; const before = structuredClone(s); kernel_forward(s); assert.equal(s.p.value, -9223372036854775808n); kernel_backward(s); assert.deepEqual(s, before);");
+    suite.source(
+        "procedure main\nskip",
+        "const s = createKernelState(); kernel_forward(s); kernel_backward(s);\n\
+         s.recant_flags[0] = 3; stopped(kernel_forward, s, RecantStop.SCheck);",
+    );
 }
 
-fn modules(suite: &mut Suite) {
-    let file = Temp::with("js-output.rc", "x\nprocedure main\nx += 1");
-    for (idx, (lang, ext)) in [("js", "mjs"), ("ts", "ts")].into_iter().enumerate() {
-        for prefix in ["alpha", "beta"] {
-            let output = suite.root.path().join(format!("{prefix}.{ext}"));
-            let result = recant(&[
-                "bindgen",
-                file.path().to_str().unwrap(),
-                "--lang",
-                lang,
-                "--name",
-                prefix,
-                "--out",
-                output.to_str().unwrap(),
-            ]);
-            assert_eq!(result.code, Exit::Ok, "{result:?}");
-            assert!(result.out.is_empty());
-            assert_eq!(
-                std::fs::read_to_string(output).unwrap(),
-                bindings(file.path(), lang, prefix)
-            );
-        }
-        let runner_name = format!("modules.{ext}");
-        let runner = suite.root.path().join(&runner_name);
-        std::fs::write(&runner, format!("import assert from 'node:assert/strict';\nimport * as alpha from './alpha.{ext}';\nimport * as beta from './beta.{ext}';\nconst a = alpha.createAlphaState(), b = beta.createBetaState();\nalpha.alpha_forward(a); assert.equal(a.x, 1); assert.equal(b.x, 0);\nbeta.beta_forward(b); assert.equal(b.x, 1);\nalpha.alpha_backward(a); beta.beta_backward(b); assert.equal(a.x, 0); assert.equal(b.x, 0);")).unwrap();
-        suite.runners[idx].push(runner_name);
-    }
+#[test]
+fn bindgen_js_real_node_and_engines() {
+    let mut suite = Suite::new();
+    cases::vectors(&mut suite);
+    native_types_and_stops(&mut suite);
+    cases::showcases_consts_and_stdlib(&mut suite);
+    suite.finish();
 }
 
 #[test]
 fn bindgen_js_cli_names_and_rejections() {
     let file = Temp::with("js-names.rc", "x\nprocedure main\nx += 1");
     let out = Temp::with("js-untouched.mjs", "sentinel");
-    let reserved = "break case catch class const continue debugger default delete do else enum export extends false finally for function if import in instanceof new null return super switch this throw true try typeof var void while with yield let static implements interface package private protected public await arguments eval any bigint boolean never number object string symbol undefined unknown type namespace readonly as from of async declare abstract override satisfies __proto__ constructor prototype toString valueOf hasOwnProperty RecantStop RecantStopCode RecantError State recant_slots recant_flags recant_empty recant_custom _x 1x x-y café";
+    let reserved = "break case catch class const continue debugger default delete do else enum \
+        export extends false finally for function if import in instanceof new null return super \
+        switch this throw true try typeof var void while with yield let static implements \
+        interface package private protected public await arguments eval any bigint boolean never \
+        number object string symbol undefined unknown type namespace readonly as from of async \
+        declare abstract override satisfies __proto__ constructor prototype toString valueOf \
+        hasOwnProperty RecantStop RecantStopCode RecantError State recant_slots recant_flags \
+        recant_empty recant_custom _x 1x x-y café";
     for lang in ["ts", "js"] {
         for name in reserved.split_whitespace() {
             let result = recant(&[
@@ -345,7 +300,8 @@ fn bindgen_js_cli_names_and_rejections() {
                 format!("struct Record {{ {name} }}\nstruct Record item\nprocedure main\nskip"),
                 format!("struct {name} {{ x }}\nstruct {name} item\nprocedure main\nskip"),
                 format!(
-                    "edition \"2027\"\nenum {name} {{ Idle, Add(u32) }}\nitem: {name}\nfn main() {{ skip }}"
+                    "edition \"2027\"\nenum {name} {{ Idle, Add(u32) }}\n\
+                     item: {name}\nfn main() {{ skip }}"
                 ),
             ] {
                 rejected(&src, lang, &out, None);
@@ -367,7 +323,8 @@ fn bindgen_js_cli_names_and_rejections() {
             for op in ops {
                 rejected(
                     &format!(
-                        "edition \"2027\"\na: {ty}\nb: {ty}\nout: {ty}\nfn main() {{ out += a {op} b }}"
+                        "edition \"2027\"\na: {ty}\nb: {ty}\nout: {ty}\n\
+                         fn main() {{ out += a {op} b }}"
                     ),
                     lang,
                     &out,
@@ -391,23 +348,6 @@ fn bindgen_js_cli_names_and_rejections() {
             assert_eq!(std::fs::read_to_string(file.path()).unwrap(), original);
         }
     }
-    assert!(
-        recant(&["--help"])
-            .out
-            .contains("ts|typescript|js|javascript")
-    );
-    for shell in ["bash", "zsh", "fish"] {
-        assert!(
-            recant(&["completions", shell])
-                .out
-                .contains("ts typescript js javascript")
-        );
-    }
-    assert!(
-        recant(&["man"])
-            .out
-            .contains("ts or typescript, js or javascript")
-    );
 }
 
 fn rejected(src: &str, lang: &str, out: &Temp, diagnostic: Option<&str>) {

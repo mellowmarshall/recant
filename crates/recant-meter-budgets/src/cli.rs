@@ -197,6 +197,16 @@ const CORE: &[Entry] = &[
         "tier2_doctor_checks_extracted_release_bundle_and_path_fallback",
         &[(Parse, 1_800), (Child, 4)],
     ),
+    (
+        "tier2_bindgen_go_and_ts_hosts",
+        &[
+            (Interp, 81_000),
+            (Egraph, 34),
+            (Parse, 170_000),
+            (Compile, 110),
+            (Child, 54),
+        ],
+    ),
 ];
 
 const TOTAL: usize = CORE.len() + stdlib_apps::ENTRIES.len();

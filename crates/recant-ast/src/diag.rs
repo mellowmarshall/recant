@@ -6,6 +6,7 @@
 //! JSON.
 
 use crate::span::Span;
+use std::collections::HashSet;
 use std::fmt;
 
 /// What went wrong: one row of [`CODES`] each.
@@ -254,7 +255,7 @@ impl Code {
 }
 
 /// One diagnostic. Every diagnostic is an error.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Diagnostic {
     /// What kind.
     pub code: Code,
@@ -306,14 +307,17 @@ pub fn sorted_unique(mut ds: Vec<Diagnostic>) -> Vec<Diagnostic> {
 /// but stands twice in the lowered program (as itself and as its inverse,
 /// `recant_syntax::with_invert`), so a check after the reading can find the same
 /// fault at the same span twice.
-pub fn unique(ds: Vec<Diagnostic>) -> Vec<Diagnostic> {
-    let mut out: Vec<Diagnostic> = Vec::with_capacity(ds.len());
-    for d in ds {
-        if !out.contains(&d) {
-            out.push(d);
-        }
+pub fn unique(mut ds: Vec<Diagnostic>) -> Vec<Diagnostic> {
+    if ds.len() <= 1 {
+        return ds;
     }
-    out
+    let keep: Vec<bool> = {
+        let mut seen = HashSet::with_capacity(ds.len());
+        ds.iter().map(|d| seen.insert(d)).collect()
+    };
+    let mut keep = keep.into_iter();
+    ds.retain(|_| keep.next().unwrap_or(false));
+    ds
 }
 
 /// Bound `ds` to [`MAX_DIAGNOSTICS`]: when there are more, or when the
@@ -334,4 +338,58 @@ pub fn bound(mut ds: Vec<Diagnostic>, stopped: bool) -> Vec<Diagnostic> {
         format!("more than {MAX_DIAGNOSTICS} diagnostics; reading stops here"),
     ));
     ds
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk(code: Code, start: usize, msg: &str, expected: &[&str]) -> Diagnostic {
+        Diagnostic {
+            code,
+            span: Span::new(start, start + 1),
+            message: msg.to_string(),
+            expected: expected.iter().copied().map(String::from).collect(),
+        }
+    }
+
+    #[test]
+    fn unique_preserves_first_seen_order_and_distinguishes_all_fields() {
+        assert!(unique(Vec::new()).is_empty());
+        let a = mk(Code::Syntax, 10, "bad", &["x", "y"]);
+        assert_eq!(unique(vec![a.clone()]), std::slice::from_ref(&a));
+
+        let b = mk(Code::Undeclared, 10, "bad", &["x", "y"]);
+        let c = mk(Code::Syntax, 20, "bad", &["x", "y"]);
+        let d = mk(Code::Syntax, 10, "other", &["x", "y"]);
+        let e = mk(Code::Syntax, 10, "bad", &["x"]);
+
+        let input = vec![
+            a.clone(),
+            b.clone(),
+            a.clone(),
+            c.clone(),
+            b.clone(),
+            d.clone(),
+            e.clone(),
+            c.clone(),
+            d.clone(),
+        ];
+        assert_eq!(unique(input), [a, b, c, d, e]);
+    }
+
+    #[test]
+    fn sorted_unique_sorts_by_span_start_and_deduplicates() {
+        let late = mk(Code::Syntax, 30, "late", &[]);
+        let early = mk(Code::Undeclared, 5, "early", &[]);
+        let mid = mk(Code::Duplicate, 12, "mid", &[]);
+        let got = sorted_unique(vec![
+            late.clone(),
+            early.clone(),
+            late.clone(),
+            mid.clone(),
+            early.clone(),
+        ]);
+        assert_eq!(got, [early, mid, late]);
+    }
 }

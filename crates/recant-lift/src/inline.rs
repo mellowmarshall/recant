@@ -35,6 +35,7 @@
 //! caller's terminator; a `phi` of the caller naming the caller's block
 //! then names `inl.<s>.<return label>`. No new label is made.
 
+use crate::gate_index::ModuleIndex;
 use crate::lex::Tok;
 use crate::target::Target;
 use std::collections::HashSet;
@@ -50,9 +51,8 @@ type Line = (usize, String);
 type Fail = (usize, String);
 
 /// The inlining of one function.
-struct Inliner<'a> {
-    ir: &'a str,
-    lines: Vec<&'a str>,
+struct Inliner<'a, 'ir> {
+    index: &'a ModuleIndex<'ir>,
     target: Target,
     noreturn: &'a [String],
     site: usize,
@@ -71,15 +71,6 @@ fn label(raw: &str) -> Option<String> {
     Some(name.to_string())
 }
 
-/// Module `ir` with its lines `start..=end` (0-based) replaced by `with`.
-fn replaced(ir: &str, (start, end): (usize, usize), with: &[String]) -> String {
-    let lines: Vec<&str> = ir.lines().collect();
-    let mut out: Vec<&str> = lines[..start].to_vec();
-    out.extend(with.iter().map(String::as_str));
-    out.extend(lines.get(end + 1..).unwrap_or_default());
-    out.join("\n") + "\n"
-}
-
 /// Stages 1 to 4 of `crate::parse_body` on function `body` (its `define`
 /// line at 0-based line `start` of `ir`, to its `}`; `noreturn` the
 /// module's panic functions): panic-only setup dropped and the gate with
@@ -87,7 +78,7 @@ fn replaced(ir: &str, (start, end): (usize, usize), with: &[String]) -> String {
 /// text (in the module with the function's lines replaced by it) with no
 /// call taken. The lines, the `define` line first.
 pub(crate) fn stages(
-    ir: &str,
+    index: &ModuleIndex<'_>,
     start: usize,
     body: &[&str],
     target: Target,
@@ -99,14 +90,14 @@ pub(crate) fn stages(
         None => body.iter().map(|l| l.to_string()).collect(),
     };
     let refs: Vec<&str> = gated.iter().map(String::as_str).collect();
-    crate::gate::function(ir, start + 1, &refs, target, true)?;
-    crate::gate_decl::dropped(ir, start + 1, body, &gated, target)?;
-    let Some(text) = inline(ir, start + 1, &refs, target, noreturn)? else {
+    let has_call = crate::gate::function(index, start + 1, &refs, body, target, true)?;
+    crate::gate_decl::dropped(index, start + 1, body, &gated, target)?;
+    if !has_call {
         return Ok(gated);
-    };
-    let module = replaced(ir, (start, start + body.len() - 1), &text);
+    }
+    let text = inline(index, start + 1, &refs, target, noreturn)?;
     let lines: Vec<&str> = text.iter().map(String::as_str).collect();
-    crate::gate::function(&module, start + 1, &lines, target, false)?;
+    crate::gate::function(index, start + 1, &lines, &lines, target, false)?;
     Ok(text)
 }
 
@@ -115,43 +106,31 @@ pub(crate) fn stages(
 /// line first; `Err` at the line refused. recant-smt's inliner writes the
 /// same text (the parity test).
 pub fn inlined(ir: &str, symbol: &str) -> Result<Vec<String>, (usize, String)> {
-    let target = crate::gate_text::gate(ir)?.target();
-    let lines: Vec<&str> = ir.lines().collect();
-    let head = format!("@{symbol}(");
-    let start = lines
-        .iter()
-        .position(|l| l.starts_with("define ") && l.contains(&head));
-    let start = start.ok_or((0, format!("no function `@{symbol}`")))?;
-    let end = start
-        + lines[start..]
-            .iter()
-            .position(|l| l.starts_with('}'))
-            .unwrap_or(0);
+    let gated = crate::gate_text::gate(ir)?;
+    let index = gated.index();
+    let def = index
+        .find_define_by_sym(symbol)
+        .ok_or((0, format!("no function `@{symbol}`")))?;
     stages(
-        ir,
-        start,
-        &lines[start..=end],
-        target,
-        &crate::panic::noreturn(ir),
+        index,
+        def.start,
+        &index.lines()[def.start..=def.end],
+        gated.target(),
+        index.noreturn(),
     )
 }
 
 /// Function `caller` (its `define` line at module line `first`, to its `}`,
-/// after the gate) with every call inlined, or `None` when it calls none.
+/// after the gate) with every call inlined.
 fn inline(
-    ir: &str,
+    index: &ModuleIndex<'_>,
     first: usize,
     caller: &[&str],
     target: Target,
     noreturn: &[String],
-) -> Result<Option<Vec<String>>, Fail> {
-    let calls = |l: &&str| tokens(l, target).is_some_and(|(p, _)| p == "call");
-    if !caller.iter().any(calls) {
-        return Ok(None);
-    }
+) -> Result<Vec<String>, Fail> {
     let mut me = Inliner {
-        ir,
-        lines: ir.lines().collect(),
+        index,
         target,
         noreturn,
         site: 0,
@@ -160,10 +139,10 @@ fn inline(
         .zip(caller.iter().map(|l| l.to_string()))
         .collect();
     let out = me.expand(body, 0, &mut Vec::new())?;
-    Ok(Some(out.into_iter().map(|(_, l)| l).collect()))
+    Ok(out.into_iter().map(|(_, l)| l).collect())
 }
 
-impl Inliner<'_> {
+impl Inliner<'_, '_> {
     /// `body` with its calls inlined, `depth` calls deep below `stack`.
     fn expand(
         &mut self,
@@ -215,38 +194,28 @@ impl Inliner<'_> {
 
     /// The lines of callee `@f` (called on module line `n`), gated whole.
     fn callee(&self, n: usize, f: &str) -> Result<Vec<Line>, Fail> {
-        let head = format!("@{f}(");
-        let at = self
-            .lines
-            .iter()
-            .position(|l| l.starts_with("define ") && l.contains(&head));
-        let at = at.ok_or((
+        let def_entry = self.index.find_define_by_sym(f).ok_or((
             n,
             format!("the callee `@{f}` is no function the module defines"),
         ))?;
-        let end = at
-            + self.lines[at..]
-                .iter()
-                .position(|l| l.starts_with('}'))
-                .unwrap_or(0);
-        let lines = &self.lines[at..=end];
+        let at = def_entry.start;
+        let lines = &self.index.lines()[at..=def_entry.end];
         let why = |w: &str| Err((n, format!("the callee `@{f}`: {w}")));
         if crate::panic_alloca::rewrite(lines, self.noreturn, self.target).is_some() {
             return why("panic-only setup the panic pass would drop");
         }
-        crate::gate::function(self.ir, at + 1, lines, self.target, true)?;
+        crate::gate::function(self.index, at + 1, lines, lines, self.target, true)?;
         let def = tokens(lines[0], self.target)
             .map(|g| g.1)
             .unwrap_or_default();
         let group = def.iter().find_map(|t| match t {
-            Tok::Group(g) => Some(format!("#{g}")),
+            Tok::Group(g) => Some(g.as_str()),
             _ => None,
         });
-        let noreturn = group.is_some_and(|g| {
-            self.lines.iter().any(|l| {
-                crate::gate_text::module_def_is(l, "attributes", &g)
-                    && l.split_whitespace().any(|w| w == "noreturn")
-            })
+        let noreturn = group.and_then(|g| self.index.attr(g)).is_some_and(|ak| {
+            self.index.lines()[ak]
+                .split_whitespace()
+                .any(|w| w == "noreturn")
         });
         if noreturn {
             return why("a `noreturn` function");

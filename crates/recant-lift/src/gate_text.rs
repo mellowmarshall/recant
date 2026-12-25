@@ -21,9 +21,9 @@
 //!   `attributes #N = {...}` or metadata `!m = ...`. In a body, to the line
 //!   that is `}` alone: a blank line, a `;` comment, a label alone, or an
 //!   indented line. After a line's own start, no token begins another
-//!   entity: no word of [`STARTS`], no name followed by `=`, no label
+//!   entity: no word of `STARTS`, no name followed by `=`, no label
 //!   shape (`x :` outside brackets), and outside brackets no instruction
-//!   word of LLVM 23's parser ([`INSTRUCTIONS`], `#dbg_...`; #516: those
+//!   word of LLVM 23's parser (`INSTRUCTIONS`, `#dbg_...`; #516: those
 //!   with a result too, as LLVM numbers an instruction written without
 //!   `%N =`), but a constant expression's opcode (its flags, then `(`).
 //!   Every line's brackets balance, but a `define` line's last `{`, the
@@ -42,9 +42,11 @@
 //! The word lists are LLVM 23.1.1's (`crate::gate_words`). recant-smt has
 //! the same rules, written apart (`llvm_gate_text`).
 
-use crate::gate_words::{EXPRESSION_FLAGS, EXPRESSIONS, INSTRUCTIONS, STARTS};
+use crate::gate_index::{ModuleIndex, ModuleIndexBuilder};
+use crate::gate_words::{is_expression, is_expression_flag, is_instruction, is_start};
 use crate::lex_line::{T, line, line_into};
 use crate::target::Target;
+use recant_ast::span::Span;
 use std::borrow::Cow;
 
 /// Why a module with a byte outside the alphabet is refused.
@@ -62,34 +64,63 @@ pub(crate) const TRIPLE: &str = "a target triple not the data layout's target's"
 /// Why a module that defines a name twice is refused.
 pub(crate) const TWICE: &str = "a name defined twice in the module";
 
-/// The first line (1-based) of `ir` that ends inside a string, outside a
-/// `;` comment: LLVM's lexer reads a string to its closing `"`.
-pub(crate) fn newline(ir: &str) -> Option<usize> {
-    let (mut quoted, mut comment, mut line) = (false, false, 1);
-    for b in ir.bytes() {
-        match b {
-            b'\n' if quoted => return Some(line),
-            b'\n' => {
-                comment = false;
-                line += 1;
+type Scanned<'a> = (Vec<(&'a str, &'a str)>, Vec<Span>);
+
+fn scan_lines(ir: &str) -> Result<Scanned<'_>, (usize, String)> {
+    let bytes = ir.as_bytes();
+    let cap = bytes.len() / 48;
+    let mut lines = Vec::with_capacity(cap);
+    let mut spans = Vec::with_capacity(cap);
+    let mut first_unclosed: Option<usize> = None;
+    let mut line_no = 1usize;
+    let mut start = 0usize;
+    while start < bytes.len() {
+        let mut i = start;
+        let mut quoted = false;
+        let mut code_end: Option<usize> = None;
+        while i < bytes.len() {
+            let b = bytes[i];
+            if b == b'\n' {
+                break;
             }
-            _ if comment => {}
-            b'"' => quoted = !quoted,
-            b';' if !quoted => comment = true,
-            _ => {}
+            if !(b' '..=b'~').contains(&b) {
+                return Err((line_no, format!("{BYTE}: 0x{b:02X}")));
+            }
+            if code_end.is_none() {
+                if b == b'"' {
+                    quoted = !quoted;
+                } else if b == b';' && !quoted {
+                    code_end = Some(i);
+                }
+            }
+            i += 1;
         }
+        if quoted && first_unclosed.is_none() {
+            first_unclosed = Some(line_no);
+        }
+        let end = i;
+        lines.push((&ir[start..end], &ir[start..code_end.unwrap_or(end)]));
+        spans.push(Span::new(start, end));
+        start = if i < bytes.len() { i + 1 } else { i };
+        line_no += 1;
     }
-    quoted.then_some(line)
+    if let Some(n) = first_unclosed {
+        return Err((n, NEWLINE.to_string()));
+    }
+    Ok((lines, spans))
 }
 
 /// The line's text before its `;` comment (outside a string).
 pub(crate) fn uncommented(l: &str) -> &str {
     let mut quoted = false;
-    let at = l.char_indices().find(|&(_, c)| {
-        quoted ^= c == '"';
-        c == ';' && !quoted
-    });
-    at.map_or(l, |(i, _)| &l[..i])
+    for (i, &b) in l.as_bytes().iter().enumerate() {
+        if b == b'"' {
+            quoted = !quoted;
+        } else if b == b';' && !quoted {
+            return &l[..i];
+        }
+    }
+    l
 }
 
 /// The net bracket depth of `t`, or `None` when it closes one it did not
@@ -110,14 +141,13 @@ fn depth(t: &[T<'_>]) -> Option<i32> {
 }
 
 /// Is the word at `i` a constant expression's opcode: a word of
-/// [`EXPRESSIONS`], its flags, then `(`?
+/// `EXPRESSIONS`, its flags, then `(`?
 fn expression(t: &[T<'_>], i: usize) -> bool {
-    let is = |k: usize, of: &[&str]| matches!(t.get(k), Some(T::Word(w)) if of.contains(w));
     let mut k = i + 1;
-    while is(k, &EXPRESSION_FLAGS) {
+    while matches!(t.get(k), Some(T::Word(w)) if is_expression_flag(w)) {
         k += 1;
     }
-    is(i, &EXPRESSIONS) && t.get(k) == Some(&T::Punct('('))
+    matches!(t.get(i), Some(T::Word(w)) if is_expression(w)) && t.get(k) == Some(&T::Punct('('))
 }
 
 /// Does a token at `k` or later begin another entity or instruction (an
@@ -135,13 +165,13 @@ fn second_start(t: &[T<'_>], k: usize, from: usize) -> bool {
         }
         let next = t.get(i + 1);
         let hit = match x {
-            T::Word(w) if STARTS.contains(w) => true,
+            T::Word(w) if is_start(w) => true,
             T::Name(_) => next == Some(&T::Punct('=')),
             T::Word(_) | T::Num => d == 0 && next == Some(&T::Punct(':')),
             _ => false,
         };
         let opcode = match x {
-            T::Word(w) => INSTRUCTIONS.contains(w) && !expression(t, i),
+            T::Word(w) => is_instruction(w) && !expression(t, i),
             T::Group(g) => g.starts_with("#dbg"),
             _ => false,
         };
@@ -187,7 +217,7 @@ fn canon_entity(raw: &str) -> (u8, Cow<'_, [u8]>) {
 }
 
 /// What a module-level line is: its kind and the name it defines.
-fn entity<'a>(t: &[T<'a>], l: &'a str) -> Option<(&'static str, Option<&'a str>)> {
+fn entity<'a>(t: &[T<'a>], code: &'a str) -> Option<(&'static str, Option<&'a str>)> {
     let word = |k: usize, w: &str| matches!(t.get(k), Some(T::Word(x)) if *x == w);
     let eq = |k: usize| t.get(k) == Some(&T::Punct('='));
     let string_line =
@@ -201,17 +231,14 @@ fn entity<'a>(t: &[T<'a>], l: &'a str) -> Option<(&'static str, Option<&'a str>)
     if word(0, "target") && word(1, "datalayout") && string_line(2) {
         return Some(("layout", None));
     }
-    // the first `sigil` token outside string literals, cut at its closing
-    // quote or at the first character outside `[-$._A-Za-z0-9]` (` `, `(`, `=`)
     let named = |sigil: u8| -> Option<&'a str> {
-        let s = uncommented(l);
         let mut q = false;
-        let at = s.bytes().enumerate().find_map(|(i, b)| {
+        let at = code.bytes().enumerate().find_map(|(i, b)| {
             let hit = !q && b == sigil;
             q ^= b == b'"';
             hit.then_some(i)
         })?;
-        let rest = &s[at..];
+        let rest = &code[at..];
         let end = if rest.as_bytes().get(1) == Some(&b'"') {
             2 + rest[2..].find('"')? + 1
         } else {
@@ -247,13 +274,25 @@ fn entity<'a>(t: &[T<'a>], l: &'a str) -> Option<(&'static str, Option<&'a str>)
 
 /// Whether module line `l` defines entity `want_raw` of kind `want_kind` (`#583`, `#591`).
 pub(crate) fn module_def_is(l: &str, want_kind: &str, want_raw: &str) -> bool {
-    let Some(t) = (!l.starts_with(' '))
-        .then(|| line(uncommented(l), false).ok())
-        .flatten()
-    else {
+    let ok_prefix = match want_kind {
+        "define" => l.starts_with("define"),
+        "declare" => l.starts_with("declare"),
+        "attributes" => l.starts_with("attributes "),
+        "global" => l.starts_with('@'),
+        "metadata" => l.starts_with('!'),
+        _ => !l.starts_with(' '),
+    };
+    if !ok_prefix {
+        return false;
+    }
+    let code = uncommented(l);
+    let Ok(t) = line(code, false) else {
         return false;
     };
-    matches!(entity(&t, l), Some((k, Some(n))) if k == want_kind && canon_entity(n) == canon_entity(want_raw))
+    let Some((k, Some(n))) = entity(&t, code) else {
+        return false;
+    };
+    k == want_kind && canon_entity(n) == canon_entity(want_raw)
 }
 
 /// LLVM IR text that has passed the module-text gate ([`gate`]): its
@@ -263,6 +302,7 @@ pub(crate) fn module_def_is(l: &str, want_kind: &str, want_raw: &str) -> bool {
 pub struct Gated<'a> {
     ir: &'a str,
     target: Target,
+    index: ModuleIndex<'a>,
 }
 
 impl<'a> Gated<'a> {
@@ -275,16 +315,22 @@ impl<'a> Gated<'a> {
     pub(crate) fn target(&self) -> Target {
         self.target
     }
+
+    pub(crate) fn index(&self) -> &ModuleIndex<'a> {
+        &self.index
+    }
+
+    pub(crate) fn positions(&self) -> &crate::position::Positions {
+        self.index.positions()
+    }
 }
 
 /// Run the module-text gate on `ir` once, charging `LiftIr` for the gated
 /// bytes.
 pub fn gate(ir: &str) -> Result<Gated<'_>, (usize, String)> {
     recant_meter::charge(recant_meter::Unit::LiftIr, ir.len() as u64);
-    Ok(Gated {
-        ir,
-        target: text(ir)?,
-    })
+    let (target, index) = text(ir)?;
+    Ok(Gated { ir, target, index })
 }
 
 /// Map a module-text gate refusal to `Error::Unsupported` for `name`.
@@ -298,33 +344,26 @@ pub(crate) fn error(name: &str, (line, construct): (usize, String)) -> crate::er
 
 /// The module text `ir` by the rules of the module doc, in order: its
 /// target; `Err`: the line (1-based; 0 for the whole module) and why.
-fn text(ir: &str) -> Result<Target, (usize, String)> {
-    let mut line_no = 1;
-    for b in ir.bytes() {
-        match b {
-            b'\n' => line_no += 1,
-            b' '..=b'~' => {}
-            _ => return Err((line_no, format!("{BYTE}: 0x{b:02X}"))),
-        }
-    }
-    if let Some(n) = newline(ir) {
-        return Err((n, NEWLINE.to_string()));
-    }
-    // 0: module level, 1: a body, 2: a `switch`'s cases
+fn text(ir: &str) -> Result<(Target, ModuleIndex<'_>), (usize, String)> {
+    let (pairs, spans) = scan_lines(ir)?;
+    let mut builder = ModuleIndexBuilder::new(pairs.len(), spans);
     let (mut state, mut entities, mut layouts, mut triples) = (0, false, Vec::new(), Vec::new());
     let mut names = std::collections::HashSet::new();
     let mut t = Vec::new();
-    for (k, l) in ir.split('\n').enumerate() {
+    for (k, (l, code)) in pairs.into_iter().enumerate() {
+        builder.push_line(l);
         let n = k + 1;
         let kind = |why: &str| Err((n, format!("{KIND}: {why}: `{l}`")));
         if l.ends_with(' ') {
             return kind("white space at its end");
         }
         let indented = l.starts_with(' ');
-        line_into(uncommented(l), indented, &mut t)
-            .map_err(|e| (n, format!("{LEX}: {e}: `{l}`")))?;
+        line_into(code, indented, &mut t).map_err(|e| (n, format!("{LEX}: {e}: `{l}`")))?;
         match state {
-            1 | 2 if l == "}" && state == 1 => state = 0,
+            1 | 2 if l == "}" && state == 1 => {
+                state = 0;
+                builder.close_define(k);
+            }
             1 | 2 if l.starts_with('}') => return kind("a body's end that is not `}` alone"),
             2 if l == "  ]" => state = 1,
             1 | 2 if t.is_empty() => {}
@@ -356,7 +395,7 @@ fn text(ir: &str) -> Result<Target, (usize, String)> {
             _ if t.is_empty() && !indented => {}
             _ if indented => return kind("an indented module line"),
             _ => {
-                let Some((what, name)) = entity(&t, l) else {
+                let Some((what, name)) = entity(&t, code) else {
                     return kind("no entity of a listed kind");
                 };
                 let own = if matches!(what, "global" | "metadata") {
@@ -379,10 +418,23 @@ fn text(ir: &str) -> Result<Target, (usize, String)> {
                     "triple" => triples.push((n, t[3])),
                     _ => {}
                 }
-                if let Some(d) = name
-                    && !names.insert(canon_entity(d))
-                {
-                    return Err((n, format!("{TWICE}: `{d}`")));
+                if let Some(d) = name {
+                    let canon = canon_entity(d);
+                    if what == "declare" {
+                        builder.record_declare(k, d, canon.0, canon.1.as_ref());
+                    }
+                    if !names.insert(canon) {
+                        return Err((n, format!("{TWICE}: `{d}`")));
+                    }
+                    match what {
+                        "attributes" => builder.record_attr(d, k),
+                        "global" => builder.record_global(k, l),
+                        "metadata" => builder.record_meta(code),
+                        _ => {}
+                    }
+                }
+                if what == "define" {
+                    builder.record_define(k, l);
                 }
                 entities |= !matches!(what, "source" | "layout" | "triple");
                 state = usize::from(what == "define");
@@ -404,8 +456,10 @@ fn text(ir: &str) -> Result<Target, (usize, String)> {
         _ => return Err((0, format!("{LAYOUT}: {} lines", layouts.len()))),
     };
     match triples.as_slice() {
-        [] => Ok(target),
-        [(_, s)] if target.triples().iter().any(|tr| matches_quoted(*s, tr)) => Ok(target),
+        [] => Ok((target, builder.finish())),
+        [(_, s)] if target.triples().iter().any(|tr| matches_quoted(*s, tr)) => {
+            Ok((target, builder.finish()))
+        }
         [(n, _)] => {
             let want = match target.triples() {
                 [one] => format!("`{one}`"),

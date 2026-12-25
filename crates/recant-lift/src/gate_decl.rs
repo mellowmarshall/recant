@@ -3,8 +3,10 @@
 
 use crate::gate::{Cur, Gated, Production, matched};
 use crate::gate_decl_attr::{argmem_allows_write, panic_group_allows};
+use crate::gate_index::ModuleIndex;
 use crate::lex::Tok;
 use crate::target::Target;
+use std::collections::{HashMap, HashSet};
 
 /// A panic `declare` parameter (`crate::gate_module`).
 fn declared(c: &mut Cur) -> bool {
@@ -258,7 +260,7 @@ pub(crate) fn declare(c: &mut Cur) -> bool {
 /// its lines after the pass, one for one. `llvm-as` reads a dropped line's
 /// `declare` as it reads a kept one's, so the gate does too.
 pub(crate) fn dropped(
-    ir: &str,
+    index: &ModuleIndex<'_>,
     first: usize,
     body: &[&str],
     kept: &[String],
@@ -277,7 +279,7 @@ pub(crate) fn dropped(
                 Tok::Global(name) => Some(name.as_str()),
                 _ => None,
             }) {
-                if !crate::gate_module::panic_store_symbol(ir, name, target) {
+                if !crate::gate_module::panic_store_symbol(index, name, target) {
                     return Err((first + k, format!("invalid panic store symbol @{name}")));
                 }
             }
@@ -290,84 +292,128 @@ pub(crate) fn dropped(
             gated.push(("lifetime", intrinsics));
         }
     }
-    let lines: Vec<&str> = ir.lines().collect();
-    check(&lines, first, &gated, target, &crate::gate_module::MODULE)
+    if gated.is_empty() {
+        return Ok(());
+    }
+    check(index, first, &gated, target, &crate::gate_module::MODULE)
+}
+
+type CalleeKey<'g> = (&'g str, bool, Option<Vec<&'g str>>);
+
+struct Checker<'m, 'ir, 'g, 't> {
+    index: &'m ModuleIndex<'ir>,
+    target: Target,
+    table: &'t [Production],
+    seen_groups: HashSet<(usize, bool, bool)>,
+    seen_callees: HashMap<CalleeKey<'g>, bool>,
+}
+
+impl<'g> Checker<'_, '_, 'g, '_> {
+    fn gate_line(
+        &self,
+        k: usize,
+        raw: &str,
+        want: &str,
+        what: &str,
+    ) -> Result<Vec<Tok>, (usize, String)> {
+        if crate::gate_meta::has_tail(raw) {
+            return Err((
+                k + 1,
+                format!("{what}: a metadata attachment on a `{want}` line"),
+            ));
+        }
+        let t = crate::line::text(raw).map_err(|e| (k + 1, format!("{what}: {e}")))?;
+        match matched(t, self.table, self.target) {
+            Ok((p, toks)) if p == want => Ok(toks),
+            Ok((p, _)) => Err((
+                k + 1,
+                format!("{what}: a `{p}` line where a `{want}` line goes: `{t}`"),
+            )),
+            Err(e) => Err((k + 1, format!("{what}: {e}"))),
+        }
+    }
+
+    fn gate_group(
+        &mut self,
+        num: &str,
+        what: &str,
+        panic_only: bool,
+        writable: bool,
+    ) -> Result<(), (usize, String)> {
+        let Some(ak) = self.index.attr(num) else {
+            return Ok(());
+        };
+        let key = (ak, panic_only, writable);
+        if self.seen_groups.contains(&key) {
+            return Ok(());
+        }
+        let al = self.index.lines()[ak];
+        let toks = self.gate_line(ak, al, "attributes", what)?;
+        if panic_only && !panic_group_allows(&toks, self.target) {
+            return Err((ak + 1, format!("{what}: non-panic attribute in `#{num}`")));
+        }
+        if writable && !argmem_allows_write(&toks) {
+            return Err((
+                ak + 1,
+                format!("{what}: `memory` without `argmem: write` on a `writable` parameter"),
+            ));
+        }
+        self.seen_groups.insert(key);
+        Ok(())
+    }
+
+    fn gate_callee(
+        &mut self,
+        sym: &'g str,
+        panic_only: bool,
+        want_types: Option<Vec<&'g str>>,
+    ) -> Result<bool, (usize, String)> {
+        let key = (sym, panic_only, want_types);
+        if let Some(&seen) = self.seen_callees.get(&key) {
+            return Ok(seen);
+        }
+        let seen = if let Some(k) = self.index.declare(sym) {
+            let l = self.index.lines()[k];
+            let what = format!("the declaration of `@{sym}`");
+            let toks = self.gate_line(k, l, "declare", &what)?;
+            if let Some(want) = key.2.as_deref()
+                && call_base_types(&toks) != want
+            {
+                return Err((
+                    k + 1,
+                    format!("{what}: parameter types do not match the call"),
+                ));
+            }
+            for n in toks.iter().filter_map(|t| match t {
+                Tok::Group(n) => Some(n.as_str()),
+                _ => None,
+            }) {
+                let gwhat = format!("the attribute group `#{n}` of `@{sym}`");
+                self.gate_group(n, &gwhat, panic_only, false)?;
+            }
+            true
+        } else {
+            false
+        };
+        self.seen_callees.insert(key, seen);
+        Ok(seen)
+    }
 }
 
 /// Check every declaration and attribute group `gated` depends on (#583).
 pub(crate) fn check(
-    lines: &[&str],
+    index: &ModuleIndex<'_>,
     first: usize,
     gated: &[Gated],
     target: Target,
     table: &[Production],
 ) -> Result<(), (usize, String)> {
-    let gate_line =
-        |k: usize, raw: &str, want: &str, what: &str| -> Result<Vec<Tok>, (usize, String)> {
-            if crate::gate_meta::has_tail(raw) {
-                return Err((
-                    k + 1,
-                    format!("{what}: a metadata attachment on a `{want}` line"),
-                ));
-            }
-            let t = crate::line::text(raw).map_err(|e| (k + 1, format!("{what}: {e}")))?;
-            match matched(t, table, target) {
-                Ok((p, toks)) if p == want => Ok(toks),
-                Ok((p, _)) => Err((
-                    k + 1,
-                    format!("{what}: a `{p}` line where a `{want}` line goes: `{t}`"),
-                )),
-                Err(e) => Err((k + 1, format!("{what}: {e}"))),
-            }
-        };
-    let gate_group = |g: &str, what: &str, panic_only: bool, writable: bool| {
-        for (ak, al) in lines.iter().enumerate() {
-            if crate::gate_text::module_def_is(al, "attributes", g) {
-                let toks = gate_line(ak, al, "attributes", what)?;
-                if panic_only && !panic_group_allows(&toks, target) {
-                    return Err((ak + 1, format!("{what}: non-panic attribute in `{g}`")));
-                }
-                if writable && !argmem_allows_write(&toks) {
-                    return Err((
-                        ak + 1,
-                        format!(
-                            "{what}: `memory` without `argmem: write` on a `writable` parameter"
-                        ),
-                    ));
-                }
-            }
-        }
-        Ok(())
-    };
-    let gate_callee = |sym: &str,
-                       panic_only: bool,
-                       want_types: Option<&[&str]>|
-     -> Result<bool, (usize, String)> {
-        let key = format!("@{sym}");
-        let what = format!("the declaration of `@{sym}`");
-        let mut seen = false;
-        for (k, l) in lines.iter().enumerate() {
-            if crate::gate_text::module_def_is(l, "declare", &key) {
-                seen = true;
-                let toks = gate_line(k, l, "declare", &what)?;
-                if let Some(want) = want_types
-                    && call_base_types(&toks) != want
-                {
-                    return Err((
-                        k + 1,
-                        format!("{what}: parameter types do not match the call"),
-                    ));
-                }
-                for g in toks.iter().filter_map(|t| match t {
-                    Tok::Group(n) => Some(format!("#{n}")),
-                    _ => None,
-                }) {
-                    let gwhat = format!("the attribute group `{g}` of `@{sym}`");
-                    gate_group(&g, &gwhat, panic_only, false)?;
-                }
-            }
-        }
-        Ok(seen)
+    let mut checker = Checker {
+        index,
+        target,
+        table,
+        seen_groups: HashSet::new(),
+        seen_callees: HashMap::new(),
     };
     for (p, toks) in gated {
         let mut globals = toks.iter().filter_map(|t| match t {
@@ -378,7 +424,7 @@ pub(crate) fn check(
             "define" => {
                 let fn_name = globals.next().unwrap_or_default();
                 if globals.any(|g| g == "rust_eh_personality")
-                    && !gate_callee("rust_eh_personality", false, None)?
+                    && !checker.gate_callee("rust_eh_personality", false, None)?
                 {
                     return Err((
                         first,
@@ -389,31 +435,31 @@ pub(crate) fn check(
                 let writable = toks
                     .iter()
                     .any(|t| matches!(t, Tok::Word(w) if w == "writable"));
-                if let Some(g) = toks.iter().find_map(|t| match t {
-                    Tok::Group(n) => Some(format!("#{n}")),
+                if let Some(n) = toks.iter().find_map(|t| match t {
+                    Tok::Group(n) => Some(n.as_str()),
                     _ => None,
                 }) {
-                    let gwhat = format!("the attribute group `{g}` of `@{fn_name}`");
-                    gate_group(&g, &gwhat, false, writable)?;
+                    let gwhat = format!("the attribute group `#{n}` of `@{fn_name}`");
+                    checker.gate_group(n, &gwhat, false, writable)?;
                 }
             }
             "intrinsic" | "memcpy" | "memset" | "lifetime" | "assume" | "scope" => {
                 for intr in globals.filter(|g| g.starts_with("llvm.")) {
-                    gate_callee(intr, false, None)?;
+                    checker.gate_callee(intr, false, None)?;
                 }
             }
             "panic" => {
                 if let Some(cal) = globals.next() {
                     if !cal.starts_with("llvm.") && cal != "rust_eh_personality" {
                         let types = call_base_types(toks);
-                        gate_callee(cal, true, Some(&types))?;
+                        checker.gate_callee(cal, true, Some(types))?;
                     }
-                    if let Some(g) = toks.iter().find_map(|t| match t {
-                        Tok::Group(n) => Some(format!("#{n}")),
+                    if let Some(n) = toks.iter().find_map(|t| match t {
+                        Tok::Group(n) => Some(n.as_str()),
                         _ => None,
                     }) {
-                        let gwhat = format!("the attribute group `{g}` of call to `@{cal}`");
-                        gate_group(&g, &gwhat, true, false)?;
+                        let gwhat = format!("the attribute group `#{n}` of call to `@{cal}`");
+                        checker.gate_group(n, &gwhat, true, false)?;
                     }
                 }
             }

@@ -30,6 +30,7 @@
 //! offset, and two runs of `C` a site, not four.)
 
 use crate::error::Error;
+use crate::gate_index::ModuleIndex;
 use crate::llvm::{Inst, Op, Operand};
 use crate::parse::{Open, Reader, parts};
 use crate::walk::{Bind, Role, Walk, ident, stmt, update};
@@ -58,20 +59,25 @@ fn scalar(t: &str) -> Option<u32> {
     }
 }
 
-/// The signature of every function `ir` defines, by symbol: each
+/// The signature of every function the module defines, by symbol: each
 /// parameter's first word and the word before the symbol; none when the
-/// function whose `define` is line `start` (0-based) calls no function
-/// but an intrinsic.
-pub(crate) fn signatures(ir: &str, start: usize) -> HashMap<String, Sig> {
+/// function body calls no function but an intrinsic.
+pub(crate) fn signatures(index: &ModuleIndex<'_>, body_lines: &[&str]) -> HashMap<String, Sig> {
     let mut out = HashMap::new();
-    let mut body = ir
-        .lines()
-        .skip(start + 1)
+    let mut body = body_lines
+        .get(1..)
+        .unwrap_or_default()
+        .iter()
         .take_while(|l| !l.starts_with('}'));
     if !body.any(|l| l.contains(" call ") && !l.contains("@llvm.")) {
         return out;
     }
-    for l in ir.lines().filter(|l| l.starts_with("define ")) {
+    for l in index
+        .defines()
+        .iter()
+        .map(|d| d.line)
+        .filter(|l| l.starts_with("define "))
+    {
         let Some(at) = l.find('@') else { continue };
         let Some(open) = l[at..].find('(').map(|o| at + o) else {
             continue;
@@ -102,7 +108,7 @@ pub fn var_name(p: &str, name: &str) -> String {
     format!("{p}__{name}")
 }
 
-impl Reader {
+impl Reader<'_> {
     /// The call `s` of `@callee` (its arguments `args`, result type word
     /// `ret`) defining `name`, added to `b` as [`Op::Call`]; refused by
     /// name when its callee is no function of the module of scalar

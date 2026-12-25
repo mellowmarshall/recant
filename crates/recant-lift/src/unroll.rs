@@ -187,18 +187,23 @@ pub(crate) fn unroll(f: &Function, lp: &Loop, times: usize) -> Result<Function, 
     let label = |b: usize| f.blocks[b].label.clone();
     let copy = |b: usize, j: usize| copy_label(&label(b), j);
     let stop = format!("{}~stop", label(lp.header));
-    let index: HashMap<String, usize> = (0..f.blocks.len()).map(|b| (label(b), b)).collect();
-    let fresh = (0..times)
-        .flat_map(|j| lp.blocks.iter().map(move |&b| (b, j)))
-        .map(|(b, j)| copy(b, j))
-        .chain([stop.clone()]);
-    if let Some(l) = fresh.into_iter().find(|l| index.contains_key(l)) {
-        return Err(unstructured(
-            f,
-            format!("the unrolled label `%{l}` is taken"),
-        ));
+    let index: HashMap<&str, usize> = f
+        .blocks
+        .iter()
+        .enumerate()
+        .map(|(b, blk)| (blk.label.as_str(), b))
+        .collect();
+    if f.blocks.iter().any(|b| b.label.contains('~')) {
+        let mut fresh = (0..times)
+            .flat_map(|j| lp.blocks.iter().map(move |&b| copy(b, j)))
+            .chain([stop.clone()]);
+        if let Some(l) = fresh.find(|l| index.contains_key(l.as_str())) {
+            return Err(unstructured(
+                f,
+                format!("the unrolled label `%{l}` is taken"),
+            ));
+        }
     }
-    // the values the loop defines, with their widths and lines
     let mut defs: HashMap<String, (u32, usize)> = HashMap::new();
     for &b in &lp.blocks {
         let blk = &f.blocks[b];
@@ -209,25 +214,29 @@ pub(crate) fn unroll(f: &Function, lp: &Loop, times: usize) -> Result<Function, 
                 .map(|i| (i.name.clone(), (i.width, i.line))),
         );
     }
-    let names: std::collections::HashSet<&str> = f
-        .blocks
-        .iter()
-        .flat_map(|b| {
-            b.phis
-                .iter()
-                .map(|p| p.name.as_str())
-                .chain(b.insts.iter().map(|i| i.name.as_str()))
-        })
-        .collect();
-    if let Some(v) = defs
-        .keys()
-        .flat_map(|n| (0..times).map(move |j| copy_label(n, j)))
-        .find(|v| names.contains(v.as_str()))
-    {
-        return Err(unstructured(
-            f,
-            format!("the unrolled value `%{v}` is taken"),
-        ));
+    if f.blocks.iter().any(|b| {
+        b.phis.iter().any(|p| p.name.contains('~')) || b.insts.iter().any(|i| i.name.contains('~'))
+    }) {
+        let names: std::collections::HashSet<&str> = f
+            .blocks
+            .iter()
+            .flat_map(|b| {
+                b.phis
+                    .iter()
+                    .map(|p| p.name.as_str())
+                    .chain(b.insts.iter().map(|i| i.name.as_str()))
+            })
+            .collect();
+        if let Some(v) = defs
+            .keys()
+            .flat_map(|n| (0..times).map(move |j| copy_label(n, j)))
+            .find(|v| names.contains(v.as_str()))
+        {
+            return Err(unstructured(
+                f,
+                format!("the unrolled value `%{v}` is taken"),
+            ));
+        }
     }
     let ren = |o: &Operand, j: usize| match o {
         Operand::Local(n) if defs.contains_key(n) => Operand::Local(format!("{n}~{j}")),
@@ -284,19 +293,12 @@ pub(crate) fn unroll(f: &Function, lp: &Loop, times: usize) -> Result<Function, 
             ));
         }
     };
-    let preds = |x: usize| -> Vec<usize> {
-        let mut p: Vec<usize> = (0..f.blocks.len())
-            .filter(|&b| f.blocks[b].succs().contains(&f.blocks[x].label.as_str()))
-            .collect();
-        p.dedup();
-        p
-    };
     let mut blocks = Vec::new();
     for (b, blk) in f.blocks.iter().enumerate() {
         if b == lp.header {
             for j in 0..times {
                 for &c in &lp.blocks {
-                    blocks.push(copied(f, lp, c, j, &ren, &stop, times));
+                    blocks.push(copied(f, lp, &index, (c, j, times), &ren, &stop));
                 }
             }
             blocks.push(Block {
@@ -333,17 +335,22 @@ pub(crate) fn unroll(f: &Function, lp: &Loop, times: usize) -> Result<Function, 
                 .iter()
                 .flat_map(|(o, from)| match inside(from) {
                     true => (0..times)
-                        .map(|j| (ren(o, j), copy(index[from], j)))
+                        .map(|j| (ren(o, j), copy(index[from.as_str()], j)))
                         .collect(),
                     false => vec![(o.clone(), from.clone())],
                 })
                 .collect();
         }
-        if Some(b) == exit {
+        if Some(b) == exit && !escapes.is_empty() {
+            let mut exit_preds: Vec<usize> = (0..f.blocks.len())
+                .filter(|&p| f.blocks[p].succs().contains(&f.blocks[b].label.as_str()))
+                .collect();
+            exit_preds.dedup();
             let closed = escapes.iter().map(|v| {
                 let (width, line) = defs[v];
-                let incoming = preds(b)
-                    .into_iter()
+                let incoming = exit_preds
+                    .iter()
+                    .copied()
                     .flat_map(|p| match lp.blocks.contains(&p) {
                         true => (0..times)
                             .map(|j| (Operand::Local(format!("{v}~{j}")), copy(p, j)))
@@ -372,14 +379,13 @@ pub(crate) fn unroll(f: &Function, lp: &Loop, times: usize) -> Result<Function, 
 fn copied(
     f: &Function,
     lp: &Loop,
-    b: usize,
-    j: usize,
+    index: &HashMap<&str, usize>,
+    (b, j, times): (usize, usize, usize),
     ren: &dyn Fn(&Operand, usize) -> Operand,
     stop: &str,
-    times: usize,
 ) -> Block {
     let blk = &f.blocks[b];
-    let at = |l: &str| f.blocks.iter().position(|x| x.label == l);
+    let at = |l: &str| index.get(l).copied();
     let target = |l: &str| match at(l) {
         Some(t) if t == lp.header && j + 1 < times => format!("{l}~{}", j + 1),
         Some(t) if t == lp.header => stop.to_string(),

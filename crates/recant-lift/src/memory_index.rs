@@ -69,7 +69,7 @@ impl<'a> Reading<'a> {
             let phi = || crate::index_phi::bound(self.body, ix);
             let guard = || {
                 past_entry
-                    .then(|| panic_guard_bound(self.body, ix, &r.noreturn, r.target))
+                    .then(|| panic_guard_bound(self.body, ix, r.noreturn, r.target))
                     .flatten()
             };
             let base = self
@@ -81,7 +81,7 @@ impl<'a> Reading<'a> {
                 .unwrap_or(u32::MAX);
             let refined = (past_entry && is_table)
                 .then(|| {
-                    crate::table_bound::bound_at(self.body, gep_name, ix, &r.noreturn, r.target)
+                    crate::table_bound::bound_at(self.body, gep_name, ix, r.noreturn, r.target)
                 })
                 .flatten();
             refined.map_or(base, |b| base.min(b))

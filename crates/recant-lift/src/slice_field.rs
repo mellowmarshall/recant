@@ -172,7 +172,7 @@ pub(crate) fn analyze<'a>(
         .iter()
         .enumerate()
         .skip(1)
-        .filter(|(_, b)| is_panic_block(b, &r.noreturn))
+        .filter(|(_, b)| is_panic_block(b, r.noreturn))
         .map(|(i, _)| i)
         .collect();
     let mut struct_ptrs: HashMap<String, (usize, u32)> = mem.ptrs.clone();

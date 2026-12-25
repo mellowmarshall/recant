@@ -3,6 +3,7 @@
 
 use crate::gate::Gated;
 use crate::gate_define::number;
+use crate::gate_index::ModuleIndex;
 use crate::gate_meta_di::{Sc, di_local_var, di_location, di_outer, name_byte};
 use crate::gate_meta_nodes::check_node;
 use crate::gate_text::uncommented;
@@ -281,33 +282,30 @@ fn refs_in_code(code: &str) -> Vec<&str> {
     out
 }
 
-pub(crate) fn check(
-    lines: &[&str],
+pub(crate) fn check<'ir>(
+    index: &ModuleIndex<'ir>,
     first: usize,
+    body: &[&str],
     gated: &[Gated],
     global_lines: &[usize],
 ) -> Result<(), (usize, String)> {
-    let metas: HashMap<&str, &str> = lines
-        .iter()
-        .filter(|l| l.starts_with('!'))
-        .filter_map(|l| uncommented(l).split_once('='))
-        .filter_map(|(h, r)| {
-            let id = h.trim_end().strip_prefix('!')?;
-            number(id).then_some((id, r.trim()))
-        })
-        .collect();
-    let mut ok_locs = HashSet::new();
-    let lookup = |ln: usize, id: &str| -> Result<&str, (usize, String)> {
-        metas.get(id).copied().ok_or_else(|| {
-            (
-                ln,
-                format!("the metadata `!{id}` has no definition in the module"),
-            )
-        })
+    let lines = index.lines();
+    let metas = index.metas();
+    let mut ok_locs: HashSet<&'ir str> = HashSet::new();
+    let lookup = |ln: usize, id: &str| -> Result<(&'ir str, &'ir str), (usize, String)> {
+        metas
+            .get_key_value(id)
+            .map(|(&k, &v)| (k, v))
+            .ok_or_else(|| {
+                (
+                    ln,
+                    format!("the metadata `!{id}` has no definition in the module"),
+                )
+            })
     };
     for (k, (p, toks)) in gated.iter().enumerate() {
         let ln = first + k;
-        let raw = lines[first - 1 + k];
+        let raw = body[k];
         match *p {
             "debug" => {
                 if has_tail(raw) {
@@ -326,7 +324,7 @@ pub(crate) fn check(
                             ),
                         )
                     })?;
-                    if !di_local_var(rhs, &metas) {
+                    if !di_local_var(rhs, metas) {
                         return Err((
                             ln,
                             format!("the debug record metadata `!{v}` is not a `!DILocalVariable`"),
@@ -334,15 +332,15 @@ pub(crate) fn check(
                     }
                 }
                 if let Some(d) = ms.next() {
-                    if !metas.contains_key(d) {
+                    let Some((&dk, _)) = metas.get_key_value(d) else {
                         return Err((
                             ln,
                             format!(
                                 "the debug record metadata `!{d}` has no definition in the module"
                             ),
                         ));
-                    }
-                    if !di_location(d, &metas, &mut ok_locs) {
+                    };
+                    if !di_location(dk, metas, &mut ok_locs) {
                         return Err((
                             ln,
                             format!("the debug record metadata `!{d}` is not a `!DILocation`"),
@@ -356,7 +354,7 @@ pub(crate) fn check(
                         && matches!(kind.as_str(), "dbg" | "guid")
                         && number(id)
                     {
-                        let rhs = lookup(ln, id)?;
+                        let (_, rhs) = lookup(ln, id)?;
                         let ok = if kind == "dbg" {
                             di_outer(rhs, true, &["!DISubprogram"]).is_some()
                         } else {
@@ -379,8 +377,8 @@ pub(crate) fn check(
                         _ => None,
                     })
                 {
-                    let rhs = lookup(ln, id)?;
-                    if !scope_list(rhs, true, &metas) {
+                    let (_, rhs) = lookup(ln, id)?;
+                    if !scope_list(rhs, true, metas) {
                         return Err((ln, format!("invalid scope list `!{id}`")));
                     }
                 }
@@ -389,11 +387,11 @@ pub(crate) fn check(
                         return Err((ln, format!("disallowed metadata attachment `{tail}`")));
                     };
                     for (kind, id) in items {
-                        let rhs = lookup(ln, id)?;
+                        let (key, rhs) = lookup(ln, id)?;
                         let ok = match kind {
                             "dbg" => {
                                 !matches!(*p, "switch_head" | "switch_case" | "switch_end")
-                                    && di_location(id, &metas, &mut ok_locs)
+                                    && di_location(key, metas, &mut ok_locs)
                             }
                             "prof" => {
                                 (*p == "select"
@@ -403,7 +401,7 @@ pub(crate) fn check(
                                             .any(|t| matches!(t, Tok::Word(w) if w == "i1"))))
                                     && prof_node(rhs)
                             }
-                            "llvm.loop" => *p == "br" && loop_node(id, rhs),
+                            "llvm.loop" => *p == "br" && loop_node(key, rhs),
                             "alias.scope" | "noalias" => {
                                 matches!(
                                     *p,
@@ -415,7 +413,7 @@ pub(crate) fn check(
                                         | "panic"
                                         | "scope"
                                         | "assume"
-                                ) && scope_list(rhs, false, &metas)
+                                ) && scope_list(rhs, false, metas)
                             }
                             "range" => *p == "load" && range_node(rhs),
                             "nonnull" => {
@@ -452,7 +450,7 @@ pub(crate) fn check(
                 ));
             };
             for (kind, id) in items {
-                let rhs = lookup(ln, id)?;
+                let (_, rhs) = lookup(ln, id)?;
                 let ok = if kind == "dbg" {
                     di_outer(rhs, false, &["!DIGlobalVariableExpression"]).is_some()
                 } else {
@@ -465,9 +463,9 @@ pub(crate) fn check(
         }
     }
     let mut queue: VecDeque<(usize, &str)> = VecDeque::new();
-    for k in 0..gated.len() {
+    for (k, raw) in body.iter().enumerate().take(gated.len()) {
         let ln = first + k;
-        for id in refs_in_code(uncommented(lines[first - 1 + k])) {
+        for id in refs_in_code(uncommented(raw)) {
             queue.push_back((ln, id));
         }
     }
@@ -476,11 +474,11 @@ pub(crate) fn check(
             queue.push_back((gk + 1, id));
         }
     }
-    let mut visited = HashSet::new();
+    let mut visited: HashSet<&'ir str> = HashSet::new();
     while let Some((origin, id)) = queue.pop_front() {
-        if visited.insert(id) {
-            let rhs = lookup(origin, id)?;
-            check_node(id, rhs, &metas, &mut ok_locs).map_err(|msg| (origin, msg))?;
+        let (key, rhs) = lookup(origin, id)?;
+        if visited.insert(key) {
+            check_node(key, rhs, metas, &mut ok_locs).map_err(|msg| (origin, msg))?;
             for child in refs_in_code(rhs) {
                 queue.push_back((origin, child));
             }

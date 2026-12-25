@@ -22,6 +22,8 @@
 //! alone (the differential fuzzer of the two gates compiles them as they
 //! are).
 
+use crate::gate_dispatch::{candidates, indent, is_glued, matches_printed};
+use crate::gate_index::ModuleIndex;
 use crate::lex::{Tok, lex};
 use crate::target::Target;
 
@@ -286,24 +288,7 @@ pub(crate) const NOT_PRINTED: &str = "a line not as LLVM prints its tokens";
 pub(crate) fn printed(indent: &str, toks: &[Tok], spaced: bool) -> String {
     let mut out = String::from(indent);
     for (k, t) in toks.iter().enumerate() {
-        let before = k.checked_sub(1).map(|j| &toks[j]);
-        let glued = match (before, t) {
-            (None, _) => true,
-            (Some(Tok::Word(w)), Tok::Punct('(')) => !CONSTANT_EXPRESSIONS.contains(&w.as_str()),
-            (Some(Tok::Punct(',')), Tok::Punct('(')) => false,
-            (_, Tok::Punct('(' | ')' | ',' | ':')) => true,
-            (_, Tok::Punct(']')) => !spaced,
-            (Some(Tok::Punct('(')), _) => true,
-            (Some(Tok::Punct('[')), _) => !spaced,
-            (Some(Tok::Punct('<')), Tok::Punct('{')) | (Some(Tok::Punct('}')), Tok::Punct('>')) => {
-                true
-            }
-            (Some(Tok::Word(w)), Tok::Str(_)) => w == "c",
-            (Some(Tok::Str(_)), Tok::Punct('=')) => true,
-            (Some(Tok::Punct('=')), Tok::Str(_)) => k >= 2 && matches!(toks[k - 2], Tok::Str(_)),
-            _ => false,
-        };
-        if !glued {
+        if !is_glued(toks, k, spaced) {
             out.push(' ');
         }
         out.push_str(&t.show());
@@ -311,18 +296,25 @@ pub(crate) fn printed(indent: &str, toks: &[Tok], spaced: bool) -> String {
     out
 }
 
-/// The indent LLVM prints before a line of production `p`.
-fn indent(indented: bool, p: &str) -> &'static str {
-    match (indented, p) {
-        (false, _) => "",
-        (true, "debug" | "switch_case") => "    ",
-        (true, _) => "  ",
-    }
-}
-
 /// What a line read by the gate is: its production and its tokens as both
 /// gates print them.
 pub(crate) type Gated = (&'static str, Vec<Tok>);
+
+fn finish_match(
+    text: &str,
+    indented: bool,
+    toks: Vec<Tok>,
+    found: Option<&Production>,
+    target: Target,
+) -> Result<Gated, String> {
+    match found {
+        Some((p, _, _)) if !matches_printed(text, indent(indented, p), &toks, *p == "phi") => {
+            Err(format!("{NOT_PRINTED}: `{}`", text.trim()))
+        }
+        Some((p, _, _)) => Ok((p, toks)),
+        None => Err(no_shape(text, &toks, target)),
+    }
+}
 
 /// The production line `text` (after `crate::line::text`) matches, and its
 /// tokens; `Err` naming why it matches none. A line that matches must also
@@ -330,7 +322,19 @@ pub(crate) type Gated = (&'static str, Vec<Tok>);
 /// text split after the gate (`" = "`, `' '`, `'@'`, `'('`, the commas)
 /// cuts exactly between the gate's tokens.
 pub(crate) fn gate(text: &str, target: Target) -> Result<Gated, String> {
-    matched(text, &PRODUCTIONS, target)
+    let (indented, toks) = lex(text)?;
+    let found = candidates(indented, &toks)
+        .iter()
+        .map(|&idx| &PRODUCTIONS[idx])
+        .find(|(_, ind, m)| {
+            let mut c = Cur {
+                t: &toks,
+                i: 0,
+                target,
+            };
+            *ind == indented && m(&mut c) && c.end()
+        });
+    finish_match(text, indented, toks, found, target)
 }
 
 /// The production of `table` that `text` matches whole in a module of
@@ -345,13 +349,7 @@ pub(crate) fn matched(text: &str, table: &[Production], target: Target) -> Resul
         };
         *ind == indented && m(&mut c) && c.end()
     });
-    match found {
-        Some((p, _, _)) if text != printed(indent(indented, p), &toks, *p == "phi") => {
-            Err(format!("{NOT_PRINTED}: `{}`", text.trim()))
-        }
-        Some((p, _, _)) => Ok((p, toks)),
-        None => Err(no_shape(text, &toks, target)),
-    }
+    finish_match(text, indented, toks, found, target)
 }
 
 /// The refusal of a line of no production: a constant expression (an
@@ -389,167 +387,29 @@ pub(crate) fn no_shape(text: &str, toks: &[Tok], target: Target) -> String {
 /// function of the module (`crate::gate_call`, #766) taken only when
 /// `calls`. `Err`: the line and why.
 pub(crate) fn function(
-    ir: &str,
+    index: &ModuleIndex<'_>,
     first: usize,
     lines: &[&str],
+    meta_lines: &[&str],
     target: Target,
     calls: bool,
-) -> Result<(), (usize, String)> {
+) -> Result<bool, (usize, String)> {
     let mut gated = Vec::with_capacity(lines.len());
+    let mut has_call = false;
     for (k, raw) in lines.iter().enumerate() {
-        let g = crate::line::text(raw).and_then(|t| gate(t, target));
-        gated.push(g.map_err(|e| (first + k, e))?);
+        let g = crate::line::text(raw)
+            .and_then(|t| gate(t, target))
+            .map_err(|e| (first + k, e))?;
+        has_call |= g.0 == "call";
+        gated.push(g);
     }
     crate::gate_names::check(first, &gated)?;
     crate::gate_phi::check(first, &gated)?;
-    let module: Vec<&str> = ir.lines().collect();
-    crate::gate_call::check(&module, first, &gated, target, calls)?;
-    crate::gate_module::check(ir, first, &gated, target)
+    crate::gate_call::check(index, first, &gated, target, calls)?;
+    crate::gate_module::check(index, first, meta_lines, &gated, target)?;
+    Ok(has_call)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{Target, Tok, gate as read};
-
-    /// The production and the printed tokens of `text` (x86-64).
-    fn gate(text: &str) -> Result<(&'static str, Vec<String>), String> {
-        read(text, Target::X86_64).map(|(p, t)| (p, t.iter().map(Tok::show).collect()))
-    }
-
-    #[test]
-    fn the_allowed_shapes_and_no_more() {
-        let ok = [
-            ("start:", "label"),
-            ("}", "end"),
-            ("", "blank"),
-            ("  %s = alloca [48 x i8], align 4", "alloca"),
-            (
-                "  call void @llvm.lifetime.end.p0(ptr nonnull %s)",
-                "lifetime",
-            ),
-            (
-                "  tail call void @llvm.memcpy.p0.p0.i64(ptr noundef nonnull align 4 dereferenceable(12) %d, ptr noundef nonnull align 1 dereferenceable(12) @g, i64 12, i1 false)",
-                "memcpy",
-            ),
-            (
-                "  %p = getelementptr inbounds nuw i8, ptr %_0, i64 48",
-                "getelementptr",
-            ),
-            ("  store i32 %counter, ptr %p, align 4", "store"),
-            ("  ret void", "ret"),
-            ("  %x = add nuw nsw i32 %a, -7", "binary"),
-            ("  %c = icmp samesign ult i32 %a, %b", "icmp"),
-            ("  %s = select i1 %c, i1 %a, i1 false", "select"),
-            ("  %z = zext nneg i8 %a to i64", "cast"),
-            (
-                "  %r = tail call noundef i32 @llvm.fshl.i32(i32 %a, i32 %a, i32 16)",
-                "intrinsic",
-            ),
-            ("  %p = phi i32 [ 0, %start ], [ %x, %bb1 ]", "phi"),
-            ("  switch i16 %0, label %def [", "switch_head"),
-            ("    i16 2, label %bb4", "switch_case"),
-            ("    i16 -1, label %bb4", "switch_case"),
-            ("  ]", "switch_end"),
-            (
-                "    #dbg_value(!DIArgList(i32 %a, i32 poison), !4, !DIExpression(DW_OP_LLVM_arg, 0), !5)",
-                "debug",
-            ),
-            (
-                "define void @f(i32 noundef %c, ptr noalias nofree noundef readonly captures(none) dereferenceable(12) %n) unnamed_addr #1 personality ptr @rust_eh_personality !guid !2 {",
-                "define",
-            ),
-        ];
-        for (line, p) in ok {
-            assert_eq!(gate(line).map(|g| g.0), Ok(p), "{line}");
-        }
-        for (line, why) in [
-            ("  ret void i32", "no allowed shape"),
-            ("  ret", "no allowed shape"),
-            ("ret void", "no allowed shape"),
-            (
-                "  store i32 %c, ptr getelementptr inbounds (i8, ptr %p, i64 4), align 4",
-                "constant expression",
-            ),
-            (
-                "  %\"a = b\" = getelementptr inbounds nuw i8, ptr %_0, i64 48",
-                "a name outside",
-            ),
-            ("é  ret void", "outside LLVM's tokens"),
-            ("  store i32 %c, ptr %p, align", "no allowed shape"),
-            ("  store i32 %c, ptr %p, align 3", "no allowed shape"),
-            ("  %x = add i8 %a, 128", "no allowed shape"),
-            ("  %x = add i32 %a, 07", "no allowed shape"),
-            // #516: LLVM ends `%7` at its digits and reads `%07` as `%7`
-            ("  %x = add i32 %7x, 1", "no allowed shape"),
-            ("  %x = add i32 %07, 1", "not as LLVM prints it"),
-            ("  %x = add i32x %a, 1", "(`add i32`)"),
-            ("  switch i64 %0, label %def [", "(`switch i64`)"),
-            ("  i16 2, label %bb4", "not as LLVM prints it"),
-            ("    i16 32768, label %bb4", "no allowed shape"),
-            // a debug record's word is no constant expression's flag
-            (
-                "  sext #dbg_value(ptr %d, !1, !DIExpression(), !2)",
-                "no allowed shape",
-            ),
-            ("  %x = add i32 %a, -0", "no allowed shape"),
-            ("  %x = and i1 %a, 1", "no allowed shape"),
-            ("  %x = add exact i32 %a, %b", "no allowed shape"),
-            ("  %z = zext i32 %a to i8", "no allowed shape"),
-            (
-                "    #dbg_value(i32 !DIArgList(i32 %a), !4, !DIExpression(), !5)",
-                "no allowed shape",
-            ),
-            (
-                "  store i32 %a, ptr %p, align 4 store i32 %b, ptr %p, align 4",
-                "no allowed shape",
-            ),
-            ("  %\"open = alloca [4 x i8], align 4", "unclosed"),
-            (
-                "  %p=getelementptr inbounds nuw i8, ptr %_0, i64 48",
-                "not as LLVM prints",
-            ),
-            ("  %\"s\" = alloca [48 x i8], align 4", "not as LLVM prints"),
-            ("\tret void", "not as LLVM prints"),
-            ("  ret  void", "not as LLVM prints"),
-            (
-                "  %p = phi i32 [0, %start], [ %x, %bb1 ]",
-                "not as LLVM prints",
-            ),
-            (
-                "  call void @llvm.lifetime.end.p0 (ptr nonnull %s)",
-                "not as LLVM prints",
-            ),
-        ] {
-            assert!(gate(line).unwrap_err().contains(why), "{line}");
-        }
-    }
-
-    /// The productions the second target added (#511), each on the line
-    /// alone: taken on its target, refused on the other.
-    #[test]
-    fn each_target_takes_its_own_index_type_and_copy() {
-        let gep = |t: &str| format!("  %p = getelementptr inbounds nuw i8, ptr %_0, {t} 48");
-        let copy = |t: &str, n: &str| {
-            format!(
-                "  call void @llvm.memcpy.p0.p0.{t}(ptr noundef nonnull align 4 dereferenceable(48) %d, ptr noundef nonnull align 4 dereferenceable(48) %s, {n} 48, i1 false)"
-            )
-        };
-        for (line, ours, theirs) in [
-            (gep("i64"), Target::X86_64, Target::Riscv32),
-            (gep("i32"), Target::Riscv32, Target::X86_64),
-            (copy("i64", "i64"), Target::X86_64, Target::Riscv32),
-            (copy("i32", "i32"), Target::Riscv32, Target::X86_64),
-        ] {
-            assert!(read(&line, ours).is_ok(), "{line} ({ours:?})");
-            let e = read(&line, theirs).expect_err(&line);
-            assert!(e.contains("no allowed shape"), "{line} ({theirs:?}): {e}");
-        }
-        // one target's intrinsic with the other's length: refused on both
-        for line in [copy("i64", "i32"), copy("i32", "i64")] {
-            for t in [Target::X86_64, Target::Riscv32] {
-                let e = read(&line, t).expect_err(&line);
-                assert!(e.contains("no allowed shape"), "{line} ({t:?}): {e}");
-            }
-        }
-    }
-}
+#[path = "gate_tests.rs"]
+mod tests;

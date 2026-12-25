@@ -30,8 +30,10 @@
 //! After the inliner, a `call` line left is refused ([`LEFT`]).
 
 use crate::gate::{Cur, Gated};
+use crate::gate_index::ModuleIndex;
 use crate::lex::Tok;
 use crate::target::Target;
+use std::collections::HashSet;
 
 /// Why a `call` line is refused where calls are not taken (the text after
 /// the inliner).
@@ -178,15 +180,15 @@ pub(crate) fn callee(t: &[Tok]) -> Option<&str> {
 /// `calls` false, any `call` line is refused ([`LEFT`]). `Err`: the line
 /// and why.
 pub(crate) fn check(
-    lines: &[&str],
+    index: &ModuleIndex<'_>,
     first: usize,
     gated: &[Gated],
     target: Target,
     calls: bool,
 ) -> Result<(), (usize, String)> {
+    let lines = index.lines();
+    let mut seen_groups: HashSet<&str> = HashSet::new();
     for (k, (p, toks)) in gated.iter().enumerate() {
-        // a pure scalar call (`crate::gate_scall`, #1026) is checked
-        // alike, and stays after the inliner
         if *p != "call" && *p != "scall" {
             continue;
         }
@@ -195,29 +197,27 @@ pub(crate) fn check(
         if !calls && *p == "call" {
             return Err((at, format!("{LEFT}: `@{f}`")));
         }
-        let head = format!("@{f}(");
-        if !lines
-            .iter()
-            .any(|l| l.starts_with("define ") && l.contains(&head))
-        {
+        if !index.has_define_named(f) {
             return Err((
                 at,
                 format!("the callee `@{f}` is no function the module defines"),
             ));
         }
-        let g = toks.iter().rev().find_map(|x| match x {
-            Tok::Group(n) => Some(format!("#{n}")),
+        let g_num = toks.iter().rev().find_map(|x| match x {
+            Tok::Group(n) => Some(n.as_str()),
             _ => None,
         });
-        let g = g.unwrap_or_default();
+        if let Some(n) = g_num
+            && seen_groups.contains(n)
+        {
+            continue;
+        }
+        let g = g_num.map_or_else(String::new, |n| format!("#{n}"));
         let what = format!("the attribute group `{g}` of the call to `@{f}`");
-        let found = lines
-            .iter()
-            .enumerate()
-            .find(|(_, l)| crate::gate_text::module_def_is(l, "attributes", &g));
-        let Some((gk, gl)) = found else {
+        let Some(gk) = g_num.and_then(|n| index.attr(n)) else {
             return Err((at, format!("{what} has no definition in the module")));
         };
+        let gl = lines[gk];
         if crate::gate_meta::has_tail(gl) {
             return Err((gk + 1, format!("{what}: a metadata attachment on its line")));
         }
@@ -228,6 +228,9 @@ pub(crate) fn check(
         let words: Vec<&Tok> = inner.take_while(|x| **x != Tok::Punct('}')).collect();
         if !matches!(words.as_slice(), [Tok::Word(w)] if w == "nounwind") {
             return Err((gk + 1, format!("{what}: not `{{ nounwind }}` alone")));
+        }
+        if let Some(n) = g_num {
+            seen_groups.insert(n);
         }
     }
     Ok(())

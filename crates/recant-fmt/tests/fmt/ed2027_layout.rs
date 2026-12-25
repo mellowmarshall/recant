@@ -1,12 +1,8 @@
-#![doc = "Edition 2027 layout edge cases and the formatter binary's diff mode."]
-
+use crate::cli_fixture::{Temp, cli, comments, has, spellings, status, stdin};
 use recant_fmt::{format_str, unified_diff};
 use recant_syntax::contracts;
-use recant_syntax::lexer::{Kind, lex};
 use std::fs;
-use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::path::Path;
 
 const SESSIONS: &str = r#"//! Session table fixture.
 edition "2027"
@@ -91,43 +87,6 @@ fn main(){
 }
 "#;
 
-struct Temp(PathBuf);
-
-impl Temp {
-    fn new(tag: &str) -> Self {
-        let name = format!("recant-fmt-ed2027-{}-{tag}", std::process::id());
-        let path = std::env::temp_dir().join(name);
-        fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-
-    fn put(&self, name: &str, source: &str) -> PathBuf {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(&path, source).unwrap();
-        path
-    }
-}
-
-impl Drop for Temp {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-fn comments(source: &str) -> Vec<&str> {
-    source
-        .lines()
-        .filter_map(|line| line.find("//").map(|start| line[start..].trim_end()))
-        .collect()
-}
-
-fn spellings(source: &str) -> Vec<(Kind, String)> {
-    let lexed = lex(source);
-    assert!(lexed.errors.is_empty(), "{:?}", lexed.errors);
-    lexed.tokens.into_iter().map(|t| (t.kind, t.text)).collect()
-}
-
 fn lowered(source: &str) -> (String, usize, String) {
     let parsed = contracts::parse_file(Path::new("fixture.rc"), source)
         .unwrap_or_else(|ds| panic!("{ds:?}\n{source}"));
@@ -169,13 +128,6 @@ fn canonical(source: &str) -> String {
 
 fn module(items: &str) -> String {
     format!("edition \"2027\"\n{items}\nfn main() {{\n  skip\n}}\n")
-}
-
-#[track_caller]
-fn has(formatted: &str, wants: &[&str]) {
-    for want in wants {
-        assert!(formatted.contains(want), "missing {want:?} in\n{formatted}");
-    }
 }
 
 #[test]
@@ -294,35 +246,9 @@ fn session_fixture_formats_every_modern_construct() {
     );
 }
 
-fn cli() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_recant-fmt"))
-}
-
-fn piped(args: &[&str], source: &str) -> Output {
-    let mut child = cli()
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(source.as_bytes())
-        .unwrap();
-    child.wait_with_output().unwrap()
-}
-
-#[track_caller]
-fn status(output: &Output, code: i32) {
-    assert_eq!(output.status.code(), Some(code), "{output:?}");
-}
-
 #[test]
 fn diff_mode_reports_changes_without_rewriting() {
-    let temp = Temp::new("file");
+    let temp = Temp::new();
     let formatted = format_str(SESSIONS).unwrap();
     let dirty = temp.put("dirty.rc", SESSIONS);
     let clean = temp.put("clean.rc", &formatted);
@@ -353,7 +279,7 @@ fn diff_mode_reports_changes_without_rewriting() {
 
 #[test]
 fn diff_mode_walks_directories_in_order() {
-    let temp = Temp::new("walk");
+    let temp = Temp::new();
     let formatted = format_str(SESSIONS).unwrap();
     let small = module("x: u32");
     let last = temp.put("z.rc", &small.replace("x: u32", "x:u32"));
@@ -378,20 +304,20 @@ fn diff_mode_walks_directories_in_order() {
 #[test]
 fn diff_mode_reads_standard_input_and_rejects_bad_input() {
     let formatted = format_str(SESSIONS).unwrap();
-    let output = piped(&["--diff", "-"], &formatted);
+    let output = stdin(&["--diff", "-"], &formatted);
     status(&output, 0);
     assert!(output.stdout.is_empty() && output.stderr.is_empty());
-    let output = piped(&["--diff", "-"], SESSIONS);
+    let output = stdin(&["--diff", "-"], SESSIONS);
     status(&output, 1);
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
         unified_diff("-", SESSIONS, &formatted)
     );
-    let broken = piped(&["--diff", "-"], "edition \"2027\"\nfn main( {");
+    let broken = stdin(&["--diff", "-"], "edition \"2027\"\nfn main( {");
     status(&broken, 2);
     assert!(broken.stdout.is_empty());
     assert!(String::from_utf8_lossy(&broken.stderr).contains("R-SYN-001"));
-    let temp = Temp::new("bad");
+    let temp = Temp::new();
     let source = "edition \"2027\"\nfn main() { if }\n";
     let path = temp.put("broken.rc", source);
     let output = cli().arg("--diff").arg(&path).output().unwrap();
@@ -411,7 +337,7 @@ fn diff_mode_reads_standard_input_and_rejects_bad_input() {
 
 #[test]
 fn mode_flags_exclude_each_other() {
-    let temp = Temp::new("flags");
+    let temp = Temp::new();
     let path = temp.put("dirty.rc", SESSIONS);
     for flags in [
         ["--check", "--diff"],

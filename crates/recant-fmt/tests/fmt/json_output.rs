@@ -1,66 +1,6 @@
-#![doc = "The formatter binary's `--json` report (`recant.fmt.v1`) and its strict stdin rules."]
-
+use crate::cli_fixture::{BROKEN, DIRTY, Temp, USAGE, piped, status, text};
 use recant_fmt::{JsonEntry, format_json, format_str, unified_diff};
 use recant_syntax::render::string;
-use std::fs;
-use std::io::{ErrorKind, Write};
-use std::path::PathBuf;
-use std::process::{Command, Output, Stdio};
-
-const DIRTY: &str = "edition \"2027\"\nx:u32\nfn main(){\n  x+=1\n}\n";
-const BROKEN: &str = "edition \"2027\"\nfn main() { if }\n";
-const USAGE: &str =
-    "Usage: recant-fmt [--check | --diff | --stdout] [--json] [--stdin-filepath PATH] [PATH...]\n";
-
-struct Temp(PathBuf);
-
-impl Temp {
-    fn new(name: &str) -> Self {
-        let dir =
-            std::env::temp_dir().join(format!("recant-fmt-json-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        Self(dir)
-    }
-
-    fn put(&self, name: &str, text: &str) {
-        fs::write(self.0.join(name), text).unwrap();
-    }
-
-    fn read(&self, name: &str) -> String {
-        fs::read_to_string(self.0.join(name)).unwrap()
-    }
-}
-
-impl Drop for Temp {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-fn piped(temp: &Temp, args: &[&str], source: &str) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_recant-fmt"))
-        .args(args)
-        .current_dir(&temp.0)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    if let Err(error) = child.stdin.take().unwrap().write_all(source.as_bytes()) {
-        assert_eq!(error.kind(), ErrorKind::BrokenPipe, "{error}");
-    }
-    child.wait_with_output().unwrap()
-}
-
-#[track_caller]
-fn status(output: &Output, code: i32) {
-    assert_eq!(output.status.code(), Some(code), "{output:?}");
-}
-
-fn text(bytes: &[u8]) -> &str {
-    std::str::from_utf8(bytes).unwrap()
-}
 
 fn entry(path: &str, diff: Option<&str>, changed: bool) -> String {
     let diff = diff.map_or_else(String::new, |d| format!(",\"diff\":{}", string(d)));
@@ -80,7 +20,7 @@ fn report(mode: &str, entries: &[(String, bool)]) -> String {
 
 #[test]
 fn json_rewrite_reports_then_settles_clean() {
-    let temp = Temp::new("write");
+    let temp = Temp::new();
     let clean = format_str(DIRTY).unwrap();
     temp.put("a.rc", DIRTY);
     temp.put("b.rc", &clean);
@@ -112,7 +52,7 @@ fn json_rewrite_reports_then_settles_clean() {
 
 #[test]
 fn check_json_reports_without_stderr_or_writes() {
-    let temp = Temp::new("check");
+    let temp = Temp::new();
     let clean = format_str(DIRTY).unwrap();
     temp.put("clean.rc", &clean);
     temp.put("dirty.rc", DIRTY);
@@ -154,7 +94,7 @@ fn check_json_reports_without_stderr_or_writes() {
 
 #[test]
 fn diff_json_embeds_exact_unified_diffs() {
-    let temp = Temp::new("diff");
+    let temp = Temp::new();
     let clean = format_str(DIRTY).unwrap();
     temp.put("clean.rc", &clean);
     temp.put("dirty.rc", DIRTY);
@@ -197,7 +137,7 @@ fn diff_json_embeds_exact_unified_diffs() {
 
 #[test]
 fn json_errors_write_nothing() {
-    let temp = Temp::new("errors");
+    let temp = Temp::new();
     temp.put("a.rc", DIRTY);
     temp.put("b.rc", BROKEN);
     for args in [
@@ -226,7 +166,7 @@ fn json_errors_write_nothing() {
 
 #[test]
 fn json_and_stdin_misuse_is_rejected() {
-    let temp = Temp::new("usage");
+    let temp = Temp::new();
     temp.put("a.rc", DIRTY);
     for (args, message) in [
         (&["--json", "--json", "a.rc"][..], "use --json once"),
@@ -310,7 +250,7 @@ fn format_json_renders_each_mode_byte_for_byte() {
 
 #[test]
 fn format_json_matches_the_binary_report() {
-    let temp = Temp::new("shared");
+    let temp = Temp::new();
     let clean = format_str(DIRTY).unwrap();
     temp.put("clean.rc", &clean);
     temp.put("dirty.rc", DIRTY);

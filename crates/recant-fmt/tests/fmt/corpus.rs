@@ -1,53 +1,23 @@
-#![doc = "Integration tests with real Recant programs and the formatter binary."]
-
-mod round_trip;
-
+use crate::cli_fixture::{Temp, cli, comments, spellings, status, stdin};
+use crate::round_trip::{assert_source_round_trips, run_lines};
 use recant_ast::contracts::{Clause, Contracted};
 use recant_ast::runs::runs;
 use recant_fmt::format_str;
 use recant_syntax::contracts;
 use recant_syntax::lexer::lex;
-use round_trip::{assert_source_round_trips, comments, run_lines, spellings};
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 const EXAMPLES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../spec/lang/examples");
-static NEXT_TEMP: AtomicUsize = AtomicUsize::new(0);
-
-struct Temp(PathBuf);
-
-impl Temp {
-    fn new() -> Self {
-        loop {
-            let id = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
-            let path = std::env::temp_dir().join(format!("recant-fmt-{}-{id}", std::process::id()));
-            match fs::create_dir(&path) {
-                Ok(()) => return Self(path),
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                Err(error) => panic!("create {}: {error}", path.display()),
-            }
-        }
-    }
-
-    fn put(&self, name: &Path, source: &str) -> PathBuf {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(&path, source).unwrap();
-        path
-    }
-}
-
-impl Drop for Temp {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 
 fn example(name: &str) -> String {
     fs::read_to_string(Path::new(EXAMPLES).join(name)).unwrap()
+}
+
+fn spec(dir: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../spec")
+        .join(dir)
 }
 
 fn clauses(clauses: &[Clause]) -> Vec<(recant_ast::contracts::Side, &recant_ast::contracts::Term)> {
@@ -99,6 +69,12 @@ fn assert_contracts(before: &Contracted, after: &Contracted, file: &str) {
     }
 }
 
+fn assert_lowers(program: &recant_ast::ast::Program, file: &str) {
+    recant_ast::lower::lower(program).unwrap_or_else(|err| panic!("{file}: {err:?}"));
+    let mir = recant_mir::lower::lower(program).unwrap_or_else(|err| panic!("{file}: {err:?}"));
+    let _ = recant_mir::print::print(&mir);
+}
+
 fn assert_lowering(
     before: &recant_ast::ast::Program,
     after: &recant_ast::ast::Program,
@@ -120,20 +96,66 @@ fn assert_lowering(
 #[test]
 fn all_examples_preserve_source_and_lowering() {
     let root = Path::new(EXAMPLES);
-    let temp = Temp::new();
-    let mut programs = Vec::new();
-    for (path, source, formatted) in assert_source_round_trips(root) {
-        let formatted_path = temp.put(path.strip_prefix(root).unwrap(), &formatted);
-        programs.push((path, source, formatted_path));
-    }
-    for (path, source, formatted_path) in programs {
+    let round_tripped = assert_source_round_trips(root);
+    let any_changed = round_tripped
+        .iter()
+        .any(|(_, source, formatted)| source != formatted);
+    let temp = any_changed.then(Temp::new);
+    let programs: Vec<_> = round_tripped
+        .into_iter()
+        .map(|(path, source, formatted)| {
+            let formatted_path = temp
+                .as_ref()
+                .map(|dir| dir.put(path.strip_prefix(root).unwrap(), &formatted));
+            (path, source, formatted, formatted_path)
+        })
+        .collect();
+    recant_meter::par::each(&programs, |(path, source, formatted, formatted_path)| {
         let file = path.to_str().unwrap();
-        let after = fs::read_to_string(&formatted_path).unwrap();
-        let before = parse_example(&path, &source);
-        let after = parse_example(&formatted_path, &after);
-        assert_lowering(&before.program, &after.program, file);
-        assert_contracts(&before, &after, file);
-    }
+        let before = parse_example(path, source);
+        if formatted == source && (!any_changed || !source.contains("import")) {
+            assert_lowers(&before.program, file);
+            for contract in &before.contracts {
+                if let Ok(subject) = before.subject(contract) {
+                    assert_lowers(&subject.program, file);
+                }
+            }
+        } else {
+            let formatted_path = formatted_path.as_ref().unwrap();
+            let after = parse_example(formatted_path, formatted);
+            assert_lowering(&before.program, &after.program, file);
+            assert_contracts(&before, &after, file);
+        }
+    });
+}
+
+#[test]
+fn edition_2027_programs_and_modules_round_trip() {
+    let root = spec("lang/ed2027");
+    let programs = assert_source_round_trips(&root);
+    let modules = root.join("modules");
+    assert!(programs.iter().any(|(path, ..)| path.starts_with(&modules)));
+    assert!(
+        programs
+            .iter()
+            .any(|(path, ..)| path.parent() == Some(&root))
+    );
+}
+
+#[test]
+fn apps_round_trip() {
+    assert_source_round_trips(&spec("apps"));
+}
+
+#[test]
+fn bench_programs_round_trip() {
+    assert_source_round_trips(&spec("bench"));
+}
+
+#[test]
+fn io_and_arithmetic_programs_round_trip() {
+    assert_source_round_trips(&spec("lang/io"));
+    assert_source_round_trips(&spec("lang/arithmetic"));
 }
 
 #[test]
@@ -175,10 +197,6 @@ fn canonical_layout_on_real_examples() {
     assert_eq!(format_str(&formatted).unwrap(), formatted);
 }
 
-fn cli() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_recant-fmt"))
-}
-
 #[test]
 fn edition_is_preserved_and_separated_from_the_rest_of_the_header() {
     let source = example("scoped/q16_import.rc");
@@ -209,7 +227,7 @@ fn formatter_binary_rewrites_an_edition_header_once() {
     let dir = Temp::new();
     let source = example("scoped/loop_inductive.rc");
     let path = dir.put(
-        Path::new("loop_inductive.rc"),
+        "loop_inductive.rc",
         &source.replace("edition \"2026\"\n\n", "edition    \"2026\"\n"),
     );
     let first = cli().arg(&path).output().unwrap();
@@ -227,39 +245,13 @@ fn formatter_binary_rewrites_an_edition_header_once() {
     assert_eq!(invalid, fs::read_to_string(path).unwrap());
 }
 
-fn stdin(args: &[&str], source: &str) -> Output {
-    let mut child = cli()
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(source.as_bytes())
-        .unwrap();
-    child.wait_with_output().unwrap()
-}
-
-fn status(output: &Output, code: i32) {
-    assert_eq!(
-        output.status.code(),
-        Some(code),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
 #[test]
 fn cli_checks_prints_and_rewrites_a_real_file() {
     let temp = Temp::new();
     let original = example("chacha_quarter_round.rc");
     let formatted = format_str(&original).unwrap();
     let messy = format!("\n{original}   \n");
-    let path = temp.put(Path::new("quarter round.rc"), &messy);
+    let path = temp.put("quarter round.rc", &messy);
     let output = cli().arg("--check").arg(&path).output().unwrap();
     status(&output, 1);
     assert_eq!(
@@ -302,11 +294,11 @@ fn cli_walks_real_files_in_order_and_skips_excluded_directories() {
     let temp = Temp::new();
     let first = example("memory/burn.rc");
     let second = example("scoped/frame_struct.rc");
-    temp.put(Path::new("z.rc"), &second);
-    temp.put(Path::new("a/nested/y.rc"), &first);
-    temp.put(Path::new("target/rejected.rc"), "?");
-    temp.put(Path::new("a/.git/rejected.rc"), "?");
-    temp.put(Path::new("a/not-source.txt"), "?");
+    temp.put("z.rc", &second);
+    temp.put("a/nested/y.rc", &first);
+    temp.put("target/rejected.rc", "?");
+    temp.put("a/.git/rejected.rc", "?");
+    temp.put("a/not-source.txt", "?");
     let output = cli().arg("--stdout").arg(&temp.0).output().unwrap();
     status(&output, 0);
     let expected = format_str(&first).unwrap() + &format_str(&second).unwrap();
@@ -320,7 +312,7 @@ fn cli_rejects_broken_source_before_rewriting() {
     let original = example("expressions.rc");
     let (head, _) = original.split_once("procedure main\n").unwrap();
     let source = format!("{head}procedure main\n  if\n");
-    let path = temp.put(Path::new("broken.rc"), &source);
+    let path = temp.put("broken.rc", &source);
     for flags in [&[][..], &["--check"][..], &["--stdout"][..]] {
         let output = cli().args(flags).arg(&path).output().unwrap();
         status(&output, 2);
@@ -361,18 +353,18 @@ fn cli_refuses_explicit_symlinks_and_skips_symlink_loops() {
     let temp = Temp::new();
     let real_rc = example("memory/burn.rc");
     let raw = format!("  {real_rc}");
-    let target_txt = temp.put(Path::new("real.txt"), &raw);
+    let target_txt = temp.put("real.txt", &raw);
     let sneaky_rc = temp.0.join("sneaky.rc");
     symlink(&target_txt, &sneaky_rc).unwrap();
     status(&cli().arg(&sneaky_rc).output().unwrap(), 2);
     assert_eq!(fs::read_to_string(&target_txt).unwrap(), raw);
 
-    let excluded = temp.put(Path::new("target/inner.rc"), &raw);
+    let excluded = temp.put("target/inner.rc", &raw);
     let symdir = temp.0.join("symdir");
     symlink(excluded.parent().unwrap(), &symdir).unwrap();
     status(&cli().arg("--check").arg(&symdir).output().unwrap(), 2);
 
-    let walked = temp.put(Path::new("walk/ok.rc"), &real_rc);
+    let walked = temp.put("walk/ok.rc", &real_rc);
     let walk_dir = walked.parent().unwrap();
     symlink(walk_dir, walk_dir.join("loop")).unwrap();
     symlink(&target_txt, walk_dir.join("link.rc")).unwrap();

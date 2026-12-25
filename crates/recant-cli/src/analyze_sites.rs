@@ -177,7 +177,7 @@ fn rank(f: Form) -> u8 {
 /// The procedure and line of each PISA-T instruction (module doc).
 pub struct PcSites {
     at: Vec<(ProcId, u32)>,
-    entries: HashMap<u32, ProcId>,
+    entries: Vec<u32>,
 }
 
 /// How narrow a label is, for two labels on one instruction.
@@ -200,9 +200,10 @@ impl PcSites {
             (0..m.procs.len())
                 .flat_map(|i| [Dir::Forward, Dir::Backward].map(|d| Target::Proc(i, d))),
         );
+        let prog = &b.program.machine.prog;
         // (address, narrowness, target, site, is a linkage anchor)
         let mut marks: Vec<(u32, u8, Target, Site, bool)> = Vec::new();
-        let mut entries = HashMap::new();
+        let mut entries = vec![u32::MAX; prog.len()];
         for t in targets {
             let Some(code) = t.code(m) else { continue };
             if t != Target::Main && !labels.contains_key(&t.entry()) {
@@ -248,8 +249,12 @@ impl PcSites {
                     mark(t.link('t', l), LINK, Site::Head(k), false);
                 }
             }
-            if let Some(a) = labels.get(&t.entry()) {
-                entries.insert(*a, proc_of(t));
+            if let (Some(&a), Some(i)) = (labels.get(&t.entry()), proc_of(t)) {
+                let idx = a as usize;
+                if idx >= entries.len() {
+                    entries.resize(idx + 1, u32::MAX);
+                }
+                entries[idx] = i as u32;
             }
         }
         marks.sort_by_key(|m| (m.0, m.1));
@@ -258,7 +263,6 @@ impl PcSites {
         for m in marks.iter().filter(|m| m.4) {
             anchors.entry(key(m.2)).or_default().push((m.0, m.3));
         }
-        let prog = &b.program.machine.prog;
         let at = (0..prog.len() as u32)
             .map(|pc| {
                 let k = marks.partition_point(|m| m.0 <= pc);
@@ -283,7 +287,11 @@ impl PcSites {
 
     /// The procedure whose target starts at `entry`.
     pub fn proc_of_entry(&self, entry: u32) -> ProcId {
-        self.entries.get(&entry).copied().flatten()
+        self.entries
+            .get(entry as usize)
+            .copied()
+            .filter(|&v| v != u32::MAX)
+            .map(|v| v as usize)
     }
 }
 

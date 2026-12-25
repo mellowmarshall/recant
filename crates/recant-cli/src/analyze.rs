@@ -54,6 +54,7 @@
 //! line (`recant_lift::position` states which statement carries which
 //! line); a step of a statement built from no instruction has no line.
 
+use crate::analyze_accum::AttrAccum;
 use crate::analyze_sites::{Lines, PcSites};
 use crate::args::{EnergyOpts, RunOpts};
 use crate::exit::Exit;
@@ -86,21 +87,6 @@ pub struct Attribution {
     pub lines: BTreeMap<(ProcId, u32), Counts>,
 }
 
-impl Attribution {
-    /// Give one step of class `c`, run at `line` of procedure `owner`, to
-    /// `owner` and to each distinct procedure of `chain` (the call stack).
-    fn add(&mut self, owner: ProcId, line: u32, c: Class, chain: &[ProcId]) {
-        self.own.entry(owner).or_default()[c as usize] += 1;
-        for (k, p) in chain.iter().enumerate() {
-            if chain[..k].contains(p) {
-                continue;
-            }
-            self.inclusive.entry(*p).or_default()[c as usize] += 1;
-            self.lines.entry((*p, line)).or_default()[c as usize] += 1;
-        }
-    }
-}
-
 /// The watcher that attributes both runs' steps.
 pub(crate) struct Analyzer<'a> {
     lines: Lines,
@@ -108,8 +94,8 @@ pub(crate) struct Analyzer<'a> {
     /// first run of a [`crate::analyze_lifted::LiftedSession`] and kept for the next?
     mapped: bool,
     ll: &'a str,
-    rmir: Attribution,
-    pisa: Attribution,
+    rmir: AttrAccum,
+    pisa: AttrAccum,
     chain: Vec<ProcId>,
     sites: Option<PcSites>,
 }
@@ -120,16 +106,16 @@ impl<'a> Analyzer<'a> {
             lines,
             mapped: false,
             ll,
-            rmir: Attribution::default(),
-            pisa: Attribution::default(),
+            rmir: AttrAccum::default(),
+            pisa: AttrAccum::default(),
             chain: Vec::new(),
             sites: None,
         }
     }
 
     pub(crate) fn reset(&mut self) {
-        self.rmir = Attribution::default();
-        self.pisa = Attribution::default();
+        self.rmir.clear();
+        self.pisa.clear();
         self.chain.clear();
     }
 }
@@ -144,6 +130,9 @@ impl Watch for Analyzer<'_> {
 
     fn start(&mut self, m: &Module, lifted: Option<&Program>) {
         self.chain.clear();
+        self.pisa.clear_pisa_chain();
+        self.rmir.prepare(m.procs.len());
+        self.pisa.prepare(m.procs.len());
         match lifted {
             _ if self.mapped => self.lines.check(m),
             Some(p) => self.lines = Lines::lifted(p, m, self.ll),
@@ -154,15 +143,14 @@ impl Watch for Analyzer<'_> {
     }
 
     fn compiled(&mut self, m: &Module, b: &Compiled) {
+        self.pisa.clear_pisa_chain();
         self.sites = Some(PcSites::new(b, m, &self.lines));
     }
 
     fn pisa(&mut self, pc: u32, c: Class, calls: &[u32]) {
         let Some(s) = &self.sites else { return };
         let (owner, line) = s.at(pc);
-        let mut chain: Vec<ProcId> = vec![None];
-        chain.extend(calls.iter().map(|e| s.proc_of_entry(*e)));
-        self.pisa.add(owner, line, c, &chain);
+        self.pisa.add_pisa(owner, line, c, calls, s);
     }
 }
 
@@ -207,8 +195,16 @@ pub(crate) fn finish_analysis(
     profile: Profile,
     exit: Exit,
 ) -> Result<(Analysis, Exit), Exit> {
+    if a.lines.mismatch {
+        return Err(fail(
+            Exit::Internal,
+            "the source map is not of the module the profile ran (an analyzer bug)",
+        ));
+    }
+    let rmir = a.rmir.finish();
+    let pisa = a.pisa.finish();
     let names = a.lines.names();
-    let used = a.rmir.lines.keys().chain(a.pisa.lines.keys());
+    let used = rmir.lines.keys().chain(pisa.lines.keys());
     let texts = used
         .map(|(_, l)| {
             let line = SrcLine {
@@ -219,12 +215,6 @@ pub(crate) fn finish_analysis(
             (*l, line)
         })
         .collect();
-    if a.lines.mismatch {
-        return Err(fail(
-            Exit::Internal,
-            "the source map is not of the module the profile ran (an analyzer bug)",
-        ));
-    }
     let optimized = profile.opt.as_ref().is_some_and(|p| p.optimized());
     let lines_of = match lift {
         Some(f) if optimized => format!(
@@ -236,8 +226,8 @@ pub(crate) fn finish_analysis(
     let an = Analysis {
         profile,
         names,
-        rmir: std::mem::take(&mut a.rmir),
-        pisa: std::mem::take(&mut a.pisa),
+        rmir,
+        pisa,
         texts,
         lines_of,
     };

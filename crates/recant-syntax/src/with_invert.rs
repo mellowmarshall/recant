@@ -16,7 +16,7 @@
 use recant_ast::ast::{Expr, ExprKind, Name, Stmt, StmtKind};
 
 use crate::params::RawStmt;
-use crate::scoped;
+use crate::scoped::desugar;
 use recant_ast::ast::UpdateOp;
 use recant_ast::span::Span;
 
@@ -170,7 +170,7 @@ pub(crate) fn lower(
         span,
     };
     for x in lets.iter().rev() {
-        out = scoped::local(x, zero(), out, zero(), span);
+        out = desugar::local(x, zero(), out, zero(), span);
     }
     out
 }

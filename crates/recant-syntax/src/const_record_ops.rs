@@ -3,7 +3,7 @@ use crate::engine::Cst;
 use crate::params::RawStmt;
 use crate::read::Reader;
 use crate::read_expr::Value;
-use crate::scoped;
+use crate::scoped::desugar;
 use crate::types::ScalarType;
 use crate::wide64::lit;
 use recant_ast::ast::{MemOp, UpdateOp};
@@ -85,11 +85,11 @@ impl Reader<'_> {
                         lit(k as u32, span),
                         span,
                     )?;
-                    out.extend(words.iter().map(|w| scoped::zero(w, span)));
+                    out.extend(words.iter().map(|w| desugar::zero(w, span)));
                     out.extend(exchange.clone());
                     out.extend(update(op, &words, value, span)?);
                     out.extend(exchange);
-                    out.extend(words.iter().map(|w| scoped::zero(w, span)));
+                    out.extend(words.iter().map(|w| desugar::zero(w, span)));
                 } else {
                     out.extend(update(op, &leaf.words, value, span)?);
                 }
@@ -136,7 +136,7 @@ fn update(
     if let [lo, hi] = target {
         crate::wide_stmt::update_pair(op, [lo.clone(), hi.clone()], value.pair(), span)
     } else if value.hi.is_none() {
-        Ok(vec![scoped::update(op, &target[0], value.lo, span)])
+        Ok(vec![desugar::update(op, &target[0], value.lo, span)])
     } else {
         Err(mismatch(span))
     }

@@ -5,6 +5,7 @@ use crate::match_stmt::pattern;
 use crate::params::RawStmt;
 use crate::read::{Reader, kids};
 use crate::read_expr::Value;
+use crate::scoped::desugar;
 use crate::types::{ExprType, ScalarType};
 use crate::wide64::{bin, lit};
 use recant_ast::ast::BinOp;
@@ -112,7 +113,7 @@ impl Reader<'_> {
                 "scalar match is not exhaustive; add a wildcard",
             ));
         }
-        let mut out = otherwise.unwrap_or_else(|| vec![crate::scoped::assert(lit(0, span), span)]);
+        let mut out = otherwise.unwrap_or_else(|| vec![desugar::assert(lit(0, span), span)]);
         for (condition, guard, body) in arms.into_iter().rev() {
             out = self.guarded_arm(condition, guard, body, out, span)?;
         }

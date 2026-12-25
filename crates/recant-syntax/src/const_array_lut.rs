@@ -5,7 +5,7 @@ use crate::grammar::Rule;
 use crate::params::{RawStmt, VarKind};
 use crate::read::{Reader, kids};
 use crate::read_expr::Value;
-use crate::scoped;
+use crate::scoped::desugar;
 use crate::types::{ExprType, ScalarType};
 use crate::wide64::{bin, lit, var};
 use recant_ast::ast::{BinOp, Expr, MemOp, Name, UpdateOp};
@@ -116,7 +116,7 @@ impl Reader<'_> {
         let words: Vec<_> = (0..ty.words())
             .map(|_| locals.fresh_temp("$const_read", span))
             .collect();
-        let mut setup = vec![scoped::assert(
+        let mut setup = vec![desugar::assert(
             bin(
                 BinOp::Lt,
                 index.clone(),
@@ -169,7 +169,7 @@ impl Reader<'_> {
             span,
             &mut self.locals.borrow_mut().errors,
         );
-        Ok(Some(vec![scoped::update(
+        Ok(Some(vec![desugar::update(
             UpdateOp::Xor,
             &target,
             value.lo,
@@ -236,7 +236,7 @@ impl Reader<'_> {
                     index,
                     span,
                 )?;
-                out.extend(pair.iter().map(|n| scoped::zero(n, span)));
+                out.extend(pair.iter().map(|n| desugar::zero(n, span)));
                 out.extend(exchange.clone());
                 out.extend(crate::wide_stmt::update_pair(
                     op,
@@ -245,7 +245,7 @@ impl Reader<'_> {
                     span,
                 )?);
                 out.extend(exchange);
-                out.extend(pair.iter().map(|n| scoped::zero(n, span)));
+                out.extend(pair.iter().map(|n| desugar::zero(n, span)));
             } else {
                 out.push(RawStmt::ArrayAccess {
                     kind: ArrayAccessKind::Update {
@@ -270,7 +270,7 @@ fn dispatch(values: &[u64], offset: u32, index: &Expr, words: &[Name], span: Spa
             .iter()
             .enumerate()
             .map(|(lane, word)| {
-                scoped::update(
+                desugar::update(
                     UpdateOp::Xor,
                     word,
                     lit((value >> (lane * 32)) as u32, span),

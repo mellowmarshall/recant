@@ -3,7 +3,7 @@ use crate::grammar::Rule;
 use crate::match_indexed::{Guard, guarded};
 use crate::params::RawStmt;
 use crate::read::Reader;
-use crate::scoped;
+use crate::scoped::desugar;
 use crate::types::{ExprType, ScalarType};
 use crate::wide64::{bin, var};
 use recant_ast::ast::{BinOp, Expr, UpdateOp};
@@ -40,7 +40,7 @@ impl Reader<'_> {
         let mut setup = reads;
         for word in std::iter::once(&mut value.lo).chain(value.hi.iter_mut()) {
             let temp = self.locals.borrow_mut().fresh_temp("$match_value", span);
-            setup.push(scoped::update(UpdateOp::Xor, &temp, word.clone(), span));
+            setup.push(desugar::update(UpdateOp::Xor, &temp, word.clone(), span));
             *word = var(&temp);
             slots.push(temp);
         }

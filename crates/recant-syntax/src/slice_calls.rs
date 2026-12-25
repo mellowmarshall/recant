@@ -14,7 +14,7 @@
 
 use crate::arrays::{Param, SliceInfo};
 use crate::params::{Arg, RawStmt};
-use crate::scoped;
+use crate::scoped::desugar;
 use crate::slice_read::word;
 use recant_ast::ast::{BinOp, Expr, ExprKind, Name, Stmt, StmtKind, UpdateOp};
 use recant_ast::span::Span;
@@ -143,8 +143,8 @@ impl<'a> SliceCall<'a> {
             })
         };
         let set =
-            |(t, e): &(String, Expr)| scoped::update(UpdateOp::Xor, &name(t), e.clone(), span);
-        let check = |c: &Expr| scoped::assert(c.clone(), span);
+            |(t, e): &(String, Expr)| desugar::update(UpdateOp::Xor, &name(t), e.clone(), span);
+        let check = |c: &Expr| desugar::assert(c.clone(), span);
         let mut pre: Vec<RawStmt> = self.checks.iter().map(check).collect();
         pre.extend(self.compute.iter().map(set));
         pre.extend(self.swaps.iter().map(swap));

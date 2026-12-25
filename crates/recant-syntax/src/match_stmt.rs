@@ -2,7 +2,7 @@ use crate::engine::Cst;
 use crate::grammar::Rule;
 use crate::params::{RawStmt, VarKind};
 use crate::read::{Reader, kids};
-use crate::scoped;
+use crate::scoped::desugar;
 use recant_ast::ast::{BinOp, Expr, ExprKind, Name, Stmt, StmtKind};
 use recant_ast::diag::{Code, Diagnostic};
 use recant_ast::span::Span;
@@ -247,8 +247,8 @@ impl Reader<'_> {
         }
         if !wildcard || if_let {
             let in_range = compare(BinOp::Lt, &tag, variants.len() as u32);
-            out.insert(0, scoped::assert(in_range.clone(), span));
-            out.push(scoped::assert(in_range, span));
+            out.insert(0, desugar::assert(in_range.clone(), span));
+            out.push(desugar::assert(in_range, span));
         }
         Ok(if if_let {
             crate::match_indexed::guard_tag(out, tag, span)

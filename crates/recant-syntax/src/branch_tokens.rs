@@ -1,6 +1,6 @@
 use crate::params::{RawProc, RawStmt};
 use crate::read_with::PendingWith;
-use crate::scoped;
+use crate::scoped::desugar;
 use crate::with_invert;
 use crate::with_uncompute::WithBlock;
 use recant_ast::ast::{BinOp, Expr, ExprKind, Name, UpdateOp};
@@ -213,7 +213,7 @@ impl Pass<'_, '_> {
                 );
                 bin(BinOp::Shl, lit(1, span), bit)
             };
-            then.push(scoped::update(UpdateOp::Xor, name, mask.clone(), span));
+            then.push(desugar::update(UpdateOp::Xor, name, mask.clone(), span));
             parts.push(bin(BinOp::And, variable(name), mask));
         }
         parts.into_iter().reduce(|a, b| bin(BinOp::Or, a, b))

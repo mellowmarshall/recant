@@ -7,7 +7,7 @@
 
 use crate::arrays::{ArrayAccessKind, ArrayInfo, ArrayLayout};
 use crate::params::{RawProc, RawStmt};
-use crate::scoped::{self, Locals};
+use crate::scoped::{Locals, desugar};
 use crate::types::ScalarType;
 use crate::wide_places::CORE_LANES;
 use recant_ast::ast::{BinOp, Expr, ExprKind, MemOp, Name, StmtKind, UpdateOp};
@@ -84,7 +84,7 @@ impl FrameStack {
             text: self.sp.text.clone(),
             span,
         };
-        scoped::update(op, &sp, one, span)
+        desugar::update(op, &sp, one, span)
     }
 
     fn room(&self, n: usize, span: Span) -> RawStmt {
@@ -105,7 +105,7 @@ impl FrameStack {
             ),
             None => ExprKind::Lit(0),
         };
-        scoped::assert(Expr { kind, span }, span)
+        desugar::assert(Expr { kind, span }, span)
     }
 
     /// `w <=> fs[sp]; sp += 1` for each word, in order.

@@ -3,6 +3,7 @@ use crate::engine::Cst;
 use crate::grammar::Rule;
 use crate::params::{Arg, RawStmt, VarKind};
 use crate::read::Reader;
+use crate::scoped::desugar;
 use crate::structs::FieldKind;
 use crate::types::ScalarType;
 use recant_ast::ast::{BinOp, Expr, ExprKind, MemOp, Name, StmtKind};
@@ -102,7 +103,7 @@ impl Reader<'_> {
                 && a.lane == b.lane
                 && let (Some(i), Some(j)) = (&a.index, &b.index)
             {
-                out.push(crate::scoped::assert(
+                out.push(desugar::assert(
                     Expr {
                         kind: ExprKind::Not(Box::new(binary(
                             BinOp::Eq,
@@ -295,7 +296,7 @@ impl Reader<'_> {
             a.index = Some(crate::wide64::var(&slot));
             b.index = a.index.clone();
             let body = self.swap_slots(a, b, span)?;
-            return Ok(crate::scoped::for_loop(
+            return Ok(desugar::for_loop(
                 &slot,
                 0,
                 len.saturating_sub(1),
@@ -307,7 +308,7 @@ impl Reader<'_> {
         let mut out = Vec::new();
         for slot in [&a, &b] {
             if let (Some(index), Some(len)) = (&slot.index, slot.len) {
-                out.push(crate::scoped::assert(
+                out.push(desugar::assert(
                     binary(
                         BinOp::Lt,
                         index.clone(),
@@ -330,11 +331,11 @@ impl Reader<'_> {
                 }
                 drop(locals);
                 let body = vec![
-                    crate::scoped::zero(&temp, span),
+                    desugar::zero(&temp, span),
                     exchange(&a, temp.clone(), span),
                     exchange(&b, temp.clone(), span),
                     exchange(&a, temp.clone(), span),
-                    crate::scoped::zero(&temp, span),
+                    desugar::zero(&temp, span),
                 ];
                 if a.name.text == b.name.text && a.lane == b.lane {
                     let equal = binary(BinOp::Eq, i.clone(), j.clone(), span);

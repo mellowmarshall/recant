@@ -5,7 +5,7 @@ use crate::grammar::Rule;
 use crate::params::RawStmt;
 use crate::read::{Reader, kids};
 use crate::read_expr::Value;
-use crate::scoped::Locals;
+use crate::scoped::{Locals, desugar};
 use crate::structs::{FieldKind, StructLayout};
 use recant_ast::ast::{BinOp, Name, UpdateOp};
 use recant_ast::diag::{Code, Diagnostic};
@@ -327,7 +327,7 @@ impl Reader<'_> {
         self.locals
             .borrow_mut()
             .secret_init(tag, "this `let`", [&value.taint, &None]);
-        let update = crate::scoped::update(UpdateOp::Xor, tag, value.lo.clone(), self.span(l));
+        let update = desugar::update(UpdateOp::Xor, tag, value.lo.clone(), self.span(l));
         Ok(Some((slots, vec![update])))
     }
 }

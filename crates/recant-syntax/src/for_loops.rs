@@ -4,7 +4,7 @@ use crate::engine::Cst;
 use crate::grammar::Rule;
 use crate::params::RawStmt;
 use crate::read::{Reader, kids};
-use crate::scoped;
+use crate::scoped::desugar;
 use crate::structs::StructLayout;
 use crate::types::{ExprType, ScalarType};
 use recant_ast::ast::{BinOp, Expr, ExprKind, Name, StmtKind, UpdateOp};
@@ -165,7 +165,7 @@ impl Reader<'_> {
         if let Some((lo, hi)) = constant {
             let hi = hi.saturating_sub(u32::from(exclusive));
             if !reversed {
-                return Ok(scoped::for_loop(&slot, lo, hi, body, bounds, span));
+                return Ok(desugar::for_loop(&slot, lo, hi, body, bounds, span));
             }
             return Ok(countdown(
                 &slot,
@@ -229,7 +229,7 @@ impl Reader<'_> {
             .open(&self.name(index)?, true, ScalarType::Word);
         let body = self.stmts(body)?;
         self.locals.borrow_mut().close();
-        Ok(scoped::for_loop(
+        Ok(desugar::for_loop(
             &slot,
             lo.unwrap_or(0),
             hi.unwrap_or(0),
@@ -289,7 +289,7 @@ fn equals(index: &Name, value: Expr) -> Expr {
 }
 
 fn countdown(index: &Name, start: Expr, end: Expr, body: Vec<RawStmt>, span: Span) -> Vec<RawStmt> {
-    let step = scoped::update(UpdateOp::Sub, index, lit(1, span), span);
+    let step = desugar::update(UpdateOp::Sub, index, lit(1, span), span);
     let body = vec![RawStmt::Loop {
         a: equals(index, start.clone()),
         b: body,
@@ -299,7 +299,7 @@ fn countdown(index: &Name, start: Expr, end: Expr, body: Vec<RawStmt>, span: Spa
         counted: None,
         span,
     }];
-    scoped::local(index, start, body, end, span)
+    desugar::local(index, start, body, end, span)
 }
 
 pub(crate) fn ascending(
@@ -310,7 +310,7 @@ pub(crate) fn ascending(
     exclusive: bool,
     span: Span,
 ) -> Vec<RawStmt> {
-    let step = scoped::update(UpdateOp::Add, index, lit(1, span), span);
+    let step = desugar::update(UpdateOp::Add, index, lit(1, span), span);
     let r = if exclusive {
         body.push(step);
         vec![crate::wide_stmt::core(StmtKind::Skip, span)]
@@ -326,7 +326,7 @@ pub(crate) fn ascending(
         counted: None,
         span,
     }];
-    scoped::local(index, start, body, end, span)
+    desugar::local(index, start, body, end, span)
 }
 
 pub(crate) fn expr_reads(expr: &Expr, reads: &mut HashSet<String>) {

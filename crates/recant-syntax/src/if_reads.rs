@@ -1,7 +1,7 @@
 use crate::engine::Cst;
 use crate::params::RawStmt;
 use crate::read::Reader;
-use crate::scoped;
+use crate::scoped::desugar;
 use crate::types::ExprType;
 use crate::wide64::{bin, lit, var};
 use recant_ast::ast::{BinOp, Expr, ExprKind, StmtKind, UpdateOp};
@@ -97,7 +97,7 @@ impl Reader<'_> {
         };
         let cond = self.locals.borrow_mut().fresh_temp("$if_cond", span);
         let set = |e| {
-            vec![scoped::update(
+            vec![desugar::update(
                 UpdateOp::Xor,
                 &cond,
                 Expr {
@@ -107,7 +107,7 @@ impl Reader<'_> {
                 span,
             )]
         };
-        let mut out = vec![scoped::zero(&cond, span)];
+        let mut out = vec![desugar::zero(&cond, span)];
         out.extend(self.wrap_reads(c_reads, set(c), first, span)?);
         out.push(RawStmt::If {
             for_bounds: false,
@@ -119,7 +119,7 @@ impl Reader<'_> {
             span,
         });
         out.extend(self.wrap_reads(d_reads, set(d), first, span)?);
-        out.push(scoped::zero(&cond, span));
+        out.push(desugar::zero(&cond, span));
         Ok(match guard {
             Some(guard) => crate::match_indexed::guarded(Vec::new(), out, Vec::new(), guard, span),
             None => out,

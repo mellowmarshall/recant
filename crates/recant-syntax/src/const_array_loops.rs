@@ -2,6 +2,7 @@ use crate::engine::Cst;
 use crate::grammar::Rule;
 use crate::params::RawStmt;
 use crate::read::Reader;
+use crate::scoped::desugar;
 use crate::types::ScalarType;
 use crate::wide64::lit;
 use recant_ast::ast::{Expr, ExprKind, ShiftOp};
@@ -37,7 +38,7 @@ impl Reader<'_> {
                 .constant_indices
                 .insert(slot.text.clone(), value);
             let body = self.stmts(body)?;
-            out.extend(crate::scoped::local(
+            out.extend(desugar::local(
                 &slot,
                 lit(value, span),
                 body,

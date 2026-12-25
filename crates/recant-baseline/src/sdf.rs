@@ -32,16 +32,15 @@ pub struct Edits {
 
 /// The end (one past the closing parenthesis) of the list opening at `i`.
 fn list_end(b: &[u8], mut i: usize) -> usize {
-    let mut depth = 0;
+    let mut depth = 0usize;
     while i < b.len() {
         match b[i] {
             b'(' => depth += 1,
-            b')' => {
-                depth -= 1;
-                if depth == 0 {
-                    return i + 1;
-                }
-            }
+            b')' => match depth.checked_sub(1) {
+                Some(0) => return i + 1,
+                Some(d) => depth = d,
+                None => return i,
+            },
             _ => {}
         }
         i += 1;
@@ -52,11 +51,12 @@ fn list_end(b: &[u8], mut i: usize) -> usize {
 /// The `IOPATH` key of a path list's text: its first three items, `IOPATH`,
 /// the input port and the output port, where a port may itself be a list
 /// (`(posedge CLK)`).
-fn path_key(path: &str) -> String {
+fn path_key(path: &str) -> [&str; 3] {
     let b = path.as_bytes();
-    let mut items: Vec<&str> = Vec::new();
-    let mut i = 1; // past the list's own '('
-    while items.len() < 3 && i < b.len() {
+    let mut items = [""; 3];
+    let mut count = 0usize;
+    let mut i = 1;
+    while count < 3 && i < b.len() {
         if b[i].is_ascii_whitespace() {
             i += 1;
             continue;
@@ -68,10 +68,11 @@ fn path_key(path: &str) -> String {
                 .find(|c: char| c.is_ascii_whitespace() || c == '(' || c == ')')
                 .map_or(b.len(), |k| i + k)
         };
-        items.push(&path[i..end]);
+        items[count] = &path[i..end];
+        count += 1;
         i = end.max(i + 1);
     }
-    items.join(" ")
+    items
 }
 
 /// The SDF text Icarus can read, and what changed.
@@ -79,7 +80,7 @@ pub fn for_icarus(sdf: &str) -> (String, Edits) {
     let b = sdf.as_bytes();
     let mut out = String::with_capacity(sdf.len());
     let mut edits = Edits::default();
-    let mut seen: HashSet<String> = HashSet::new();
+    let mut seen: HashSet<[&str; 3]> = HashSet::new();
     let (mut i, mut kept_from) = (0, 0);
     while i < b.len() {
         if b[i] != b'(' {
@@ -98,16 +99,18 @@ pub fn for_icarus(sdf: &str) -> (String, Edits) {
             out.push_str(sdf[kept_from..i].trim_end_matches([' ', '\t', '\n', '\r']));
             if rest.starts_with("TIMINGCHECK") {
                 edits.timing_checks += 1;
-            } else {
-                let at = sdf[i..end].find("(IOPATH").map(|k| i + k).unwrap_or(end);
+            } else if let Some(k) = sdf[i..end].find("(IOPATH") {
+                let at = i + k;
                 let path = &sdf[at..list_end(b, at).min(end)];
-                if !path.is_empty() && seen.insert(path_key(path)) {
+                if seen.insert(path_key(path)) {
                     out.push_str("\n    ");
                     out.push_str(path);
                     edits.unwrapped += 1;
                 } else {
                     edits.dropped += 1;
                 }
+            } else {
+                edits.dropped += 1;
             }
             i = end;
             kept_from = end;
@@ -245,8 +248,29 @@ mod tests {
     fn edge_ports_are_one_key_item() {
         assert_eq!(
             path_key("(IOPATH (posedge CLK) QN (49.236:50.114:50.991) (47.718:48.633:49.548))"),
-            "IOPATH (posedge CLK) QN"
+            ["IOPATH", "(posedge CLK)", "QN"]
         );
-        assert_eq!(path_key("(IOPATH A Y (1:2:3))"), "IOPATH A Y");
+        assert_eq!(path_key("(IOPATH A Y (1:2:3))"), ["IOPATH", "A", "Y"]);
+    }
+
+    #[test]
+    fn cond_without_iopath_and_stray_close_paren_do_not_underflow() {
+        assert_eq!(list_end(b")", 0), 0);
+        assert_eq!(list_end(b"abc)", 0), 3);
+        let sdf = "(CELL\n (DELAY\n  (ABSOLUTE\n   (IOPATH B Y (1:2:3))\n   (COND A)\n  )\n )\n)\n";
+        let (out, e) = for_icarus(sdf);
+        let want = Edits {
+            unwrapped: 0,
+            dropped: 1,
+            timing_checks: 0,
+        };
+        assert_eq!(e, want);
+        assert!(!out.contains("COND"));
+        assert!(out.contains("(IOPATH B Y (1:2:3))"));
+        assert_eq!(out.matches('(').count(), out.matches(')').count());
+
+        let (out_only, e_only) = for_icarus("(CELL (DELAY (ABSOLUTE (COND A))))");
+        assert_eq!(e_only, want);
+        assert_eq!(out_only, "(CELL (DELAY (ABSOLUTE)))");
     }
 }

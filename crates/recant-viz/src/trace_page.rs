@@ -3,7 +3,9 @@
 //! Renders an interactive forward/backward PISA-T time-travel debugger with
 //! zero external URLs or dependencies, using `markup::Doc` and `palette::style()`.
 
-use crate::markup::Doc;
+use std::fmt::Write;
+
+use crate::markup::{Doc, push_json_str};
 use crate::palette::style;
 use crate::trace_assets::{TRACE_CSS, TRACE_JS};
 use crate::trace_run::TraceProgram;
@@ -198,19 +200,26 @@ fn kpi(doc: &mut Doc, val: &str, label: &str) {
 }
 
 fn fmt_store(ws: &[u32]) -> String {
-    ws.iter().map(u32::to_string).collect::<Vec<_>>().join(", ")
+    let mut out = String::with_capacity(ws.len() * 6);
+    for (i, w) in ws.iter().enumerate() {
+        if i > 0 {
+            out.push_str(", ");
+        }
+        let _ = write!(out, "{w}");
+    }
+    out
 }
 
 fn encode_trace_json(trace: &TraceProgram) -> String {
-    let mut out = String::from("{");
-    out.push_str("\"turnaround\":");
-    out.push_str(&trace.turnaround_frame.to_string());
-    out.push_str(",\"disasm\":[");
+    let est = 64 + trace.disasm.len() * 24 + trace.homes.len() * 12 + trace.frames.len() * 256;
+    let mut out = String::with_capacity(est);
+    let turn = trace.turnaround_frame;
+    let _ = write!(out, "{{\"turnaround\":{turn},\"disasm\":[");
     for (i, line) in trace.disasm.iter().enumerate() {
         if i > 0 {
             out.push(',');
         }
-        out.push_str(&json_str(line));
+        push_json_str(&mut out, line);
     }
     out.push_str("],\"homes\":[");
     for (i, h) in trace.homes.iter().enumerate() {
@@ -218,7 +227,7 @@ fn encode_trace_json(trace: &TraceProgram) -> String {
             out.push(',');
         }
         match h {
-            Some(name) => out.push_str(&json_str(name)),
+            Some(name) => push_json_str(&mut out, name),
             None => out.push_str("null"),
         }
     }
@@ -227,32 +236,24 @@ fn encode_trace_json(trace: &TraceProgram) -> String {
         if i > 0 {
             out.push(',');
         }
-        out.push_str("{\"dirStep\":");
-        out.push_str(&f.dir_step.to_string());
-        out.push_str(",\"dir\":");
-        out.push_str(&json_str(f.dir.key()));
-        out.push_str(",\"pc\":");
-        out.push_str(&f.pc.to_string());
-        out.push_str(",\"execPc\":");
+        let _ = write!(out, "{{\"dirStep\":{},\"dir\":", f.dir_step);
+        push_json_str(&mut out, f.dir.key());
+        let _ = write!(out, ",\"pc\":{},\"execPc\":", f.pc);
         match f.exec_pc {
-            Some(epc) => out.push_str(&epc.to_string()),
+            Some(epc) => {
+                let _ = write!(out, "{epc}");
+            }
             None => out.push_str("null"),
         }
-        out.push_str(",\"br\":");
-        out.push_str(&f.br.to_string());
-        out.push_str(",\"note\":");
-        out.push_str(&json_str(&f.note));
+        let _ = write!(out, ",\"br\":{},\"note\":", f.br);
+        push_json_str(&mut out, &f.note);
         out.push_str(",\"regs\":[");
         for (j, (r, w, ch)) in f.regs.iter().enumerate() {
             if j > 0 {
                 out.push(',');
             }
-            out.push('[');
-            out.push_str(&r.to_string());
-            out.push(',');
-            out.push_str(&w.to_string());
-            out.push(',');
-            out.push_str(&json_str(ch.name()));
+            let _ = write!(out, "[{r},{w},");
+            push_json_str(&mut out, ch.name());
             out.push(']');
         }
         out.push_str("],\"mem\":[");
@@ -260,35 +261,10 @@ fn encode_trace_json(trace: &TraceProgram) -> String {
             if j > 0 {
                 out.push(',');
             }
-            out.push('[');
-            out.push_str(&a.to_string());
-            out.push(',');
-            out.push_str(&w.to_string());
-            out.push(']');
+            let _ = write!(out, "[{a},{w}]");
         }
         out.push_str("]}");
     }
     out.push_str("]}");
-    out
-}
-
-fn json_str(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push('"');
-    for ch in s.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '<' => out.push_str("\\u003c"),
-            '>' => out.push_str("\\u003e"),
-            '&' => out.push_str("\\u0026"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
     out
 }

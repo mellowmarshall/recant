@@ -42,17 +42,22 @@ impl Charge {
     /// Every state, in drawing order.
     pub const ALL: [Charge; 4] = [Charge::Zero, Charge::Live, Charge::Peak, Charge::NullZero];
 
-    /// The state of register `r` in `m`; refused for a park flag that is
-    /// none of the three (it fails every emulator check).
-    pub fn of(m: &Machine, r: usize) -> Result<Charge, String> {
-        let word = m.regs.get(r).copied().unwrap_or(0);
-        match m.park.get(r).copied().unwrap_or(LIVE) {
+    pub(crate) fn from_parts(r: usize, word: u32, park: u32) -> Result<Charge, String> {
+        match park {
             LIVE if r == 0 || word == 0 => Ok(Charge::Zero),
             LIVE => Ok(Charge::Live),
             PEAK => Ok(Charge::Peak),
             NULL_ZERO => Ok(Charge::NullZero),
             f => Err(format!("r{r}: park flag {f} is no state")),
         }
+    }
+
+    /// The state of register `r` in `m`; refused for a park flag that is
+    /// none of the three (it fails every emulator check).
+    pub fn of(m: &Machine, r: usize) -> Result<Charge, String> {
+        let word = m.regs.get(r).copied().unwrap_or(0);
+        let park = m.park.get(r).copied().unwrap_or(LIVE);
+        Charge::from_parts(r, word, park)
     }
 
     /// The position in [`Charge::ALL`].
@@ -244,8 +249,12 @@ impl ChargeRun {
 /// in [`Charge::ALL`] order.
 pub fn counts(steps: &[Vec<Charge>], r: usize, from: usize, to: usize) -> [usize; 4] {
     let mut out = [0; 4];
-    for s in &steps[from.min(steps.len())..to.min(steps.len())] {
-        out[s[r].index()] += 1;
+    let lo = from.min(steps.len());
+    let hi = to.min(steps.len()).max(lo);
+    for s in &steps[lo..hi] {
+        if let Some(&c) = s.get(r) {
+            out[c.index()] += 1;
+        }
     }
     out
 }
@@ -259,5 +268,36 @@ pub fn drawn(c: &[usize; 4]) -> Charge {
         [_, _, p, _] if *p > 0 => Charge::Peak,
         [z, l, _, _] if l >= z => Charge::Live,
         _ => Charge::Zero,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use recant_emu::machine::{LIVE, NULL_ZERO, PEAK};
+
+    use super::{Charge, counts};
+
+    #[test]
+    fn counts_clamps_inverted_bounds_and_oob_register() {
+        let steps = [
+            vec![Charge::Zero, Charge::Live],
+            vec![Charge::Peak],
+            vec![Charge::Zero, Charge::NullZero],
+        ];
+        assert_eq!(counts(&steps, 1, 2, 1), [0, 0, 0, 0]);
+        assert_eq!(counts(&steps, 1, 10, 2), [0, 0, 0, 0]);
+        assert_eq!(counts(&steps, 5, 0, 3), [0, 0, 0, 0]);
+        assert_eq!(counts(&steps, 1, 0, 3), [0, 1, 0, 1]);
+        assert_eq!(counts(&[], 0, 4, 2), [0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn from_parts_matches_charge_states_and_rejects_bad_flag() {
+        assert_eq!(Charge::from_parts(0, 9, LIVE), Ok(Charge::Zero));
+        assert_eq!(Charge::from_parts(1, 0, LIVE), Ok(Charge::Zero));
+        assert_eq!(Charge::from_parts(1, 7, LIVE), Ok(Charge::Live));
+        assert_eq!(Charge::from_parts(1, 0, PEAK), Ok(Charge::Peak));
+        assert_eq!(Charge::from_parts(1, 0, NULL_ZERO), Ok(Charge::NullZero));
+        assert!(Charge::from_parts(1, 0, 99).is_err());
     }
 }

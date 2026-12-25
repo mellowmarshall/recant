@@ -13,7 +13,7 @@
 use std::fmt::Display;
 
 use crate::chart::{self, Frame, Mark};
-use crate::markup::{Doc, px};
+use crate::markup::{Doc, Px};
 use crate::scale::{Linear, Log10, Tick, nice_step};
 use crate::spice_records::{Gate3c, README_PATH, RESTART_PATH, RestartPick};
 
@@ -31,21 +31,26 @@ fn dot(doc: &mut Doc, slot: usize, at: (f64, f64), series: &str, i: usize, v: f6
     let class = format!("m{slot}");
     let geom: [(&str, &dyn Display); 4] = [
         ("class", &class),
-        ("cx", &px(at.0)),
-        ("cy", &px(at.1)),
+        ("cx", &Px(at.0)),
+        ("cy", &Px(at.1)),
         ("r", &"4"),
     ];
     chart::datum(doc, "circle", &geom, series, i, v, tip);
 }
 
 /// Refuse picks the figure cannot draw: none, more than the series
-/// slots, or a break-even that is not finite and positive.
+/// slots, empty or mismatched condition counts, or a break-even that is
+/// not finite and positive.
 fn check_restart(picks: &[RestartPick]) -> Result<(), String> {
     if picks.is_empty() || picks.len() > 8 {
         return Err(format!("{} restart picks", picks.len()));
     }
-    let all = picks.iter().flat_map(|p| p.conditions.iter().map(|c| c.2));
-    match all.clone().all(|v| v.is_finite() && v > 0.0) {
+    let expected = picks[0].conditions.len();
+    if expected == 0 || picks.iter().any(|p| p.conditions.len() != expected) {
+        return Err("restart picks must share a non-empty condition count".into());
+    }
+    let mut all = picks.iter().flat_map(|p| p.conditions.iter().map(|c| c.2));
+    match all.all(|v| v.is_finite() && v > 0.0) {
         true => Ok(()),
         false => Err("a break-even that is not finite and positive".into()),
     }
@@ -94,8 +99,8 @@ pub fn restart_svg(picks: &[RestartPick]) -> Result<String, String> {
             "text",
             &[
                 ("class", &"ink"),
-                ("x", &px(mid)),
-                ("y", &px(RF.y0() + 40.0)),
+                ("x", &Px(mid)),
+                ("y", &Px(RF.y0() + 40.0)),
                 ("text-anchor", &"middle"),
             ],
             &format!("corner {corner}"),
@@ -160,12 +165,15 @@ fn nice(lo: f64, hi: f64, r0: f64, r1: f64) -> Linear {
     }
 }
 
-/// Refuse a record the figure cannot draw: a figure not finite, or more
-/// bars than dash slots.
+/// Refuse a record the figure cannot draw: empty rows or bands, a figure
+/// not finite, or more bars than dash slots.
 fn check_gate3c(g: &Gate3c) -> Result<(), String> {
+    if g.rows.is_empty() || g.band.is_empty() {
+        return Err("Gate 3c: empty η rows or bands".into());
+    }
     let rows = g.rows.iter().chain(&g.bars);
-    let figs = rows.flat_map(|r| [r.1, r.2]).chain(g.band.iter().copied());
-    match figs.clone().all(f64::is_finite) && g.bars.len() <= 2 {
+    let mut figs = rows.flat_map(|r| [r.1, r.2]).chain(g.band.iter().copied());
+    match figs.all(f64::is_finite) && g.bars.len() <= 2 {
         true => Ok(()),
         false => Err("Gate 3c: a figure not finite, or more than 2 bars".into()),
     }
@@ -191,12 +199,12 @@ fn eta_panel(doc: &mut Doc, g: &Gate3c) {
                 0 => format!("l{slot} dash"),
                 _ => format!("l{slot}"),
             };
-            let yy = px(y.at(v));
+            let yy = Px(y.at(v));
             let geom: [(&str, &dyn Display); 6] = [
                 ("class", &class),
-                ("x1", &px(GF.x0())),
+                ("x1", &Px(GF.x0())),
                 ("y1", &yy),
-                ("x2", &px(GF.x1())),
+                ("x2", &Px(GF.x1())),
                 ("y2", &yy),
                 ("stroke-opacity", &"0.55"),
             ];
@@ -230,21 +238,21 @@ fn band_panel(doc: &mut Doc, g: &Gate3c) {
     let top = g.band.iter().copied().fold(0.0, f64::max);
     let y = Linear::zero_to(top, BF.y0(), BF.y1());
     for (yy, label) in y.ticks(4) {
-        let (yg, yl) = (px(yy), px(yy + 4.0));
+        let (yg, yl) = (Px(yy), Px(yy + 4.0));
         doc.leaf(
             "line",
             &[
                 ("class", &"grid"),
-                ("x1", &px(BF.x0())),
+                ("x1", &Px(BF.x0())),
                 ("y1", &yg),
-                ("x2", &px(BF.x1())),
+                ("x2", &Px(BF.x1())),
                 ("y2", &yg),
             ],
         );
         doc.text_el(
             "text",
             &[
-                ("x", &px(BF.x0() - 8.0)),
+                ("x", &Px(BF.x0() - 8.0)),
                 ("y", &yl),
                 ("text-anchor", &"end"),
             ],
@@ -259,7 +267,7 @@ fn band_panel(doc: &mut Doc, g: &Gate3c) {
     chart::x_axis(doc, &BF, &xt, "256-cycle window");
     doc.text_el(
         "text",
-        &[("x", &px(BF.x0())), ("y", &px(BF.y1() - 12.0))],
+        &[("x", &Px(BF.x0())), ("y", &Px(BF.y1() - 12.0))],
         "worst band per window (%)",
     );
     doc.open("g", &[("data-series", &"worst_band")]);
@@ -267,10 +275,10 @@ fn band_panel(doc: &mut Doc, g: &Gate3c) {
         let (x0, y1) = (BF.x0() + k as f64 * w + w * 0.2, y.at(*v));
         let geom: [(&str, &dyn Display); 5] = [
             ("class", &"m6"),
-            ("x", &px(x0)),
-            ("y", &px(y1)),
-            ("width", &px(w * 0.6)),
-            ("height", &px(BF.y0() - y1)),
+            ("x", &Px(x0)),
+            ("y", &Px(y1)),
+            ("width", &Px(w * 0.6)),
+            ("height", &Px(BF.y0() - y1)),
         ];
         let tip = format!("window {}: worst band {v} %", k + 1);
         chart::datum(doc, "rect", &geom, "worst_band", k, *v, &tip);
@@ -311,7 +319,7 @@ pub fn gate3c_svg(g: &Gate3c) -> Result<String, String> {
         .collect();
     doc.text_el(
         "text",
-        &[("x", &px(GF.x0() + 200.0)), ("y", &"74")],
+        &[("x", &Px(GF.x0() + 200.0)), ("y", &"74")],
         &format!(
             "bars, slice / bank, in each η's colour: {}",
             bars.join("; ")
@@ -320,4 +328,50 @@ pub fn gate3c_svg(g: &Gate3c) -> Result<String, String> {
     eta_panel(&mut doc, g);
     band_panel(&mut doc, g);
     Ok(doc.finish())
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::spice_records::{Gate3c, RestartPick};
+
+    use super::{gate3c_svg, restart_svg};
+
+    fn pick(conds: &[(&str, &str, f64)]) -> RestartPick {
+        RestartPick {
+            hz: "1000000".to_string(),
+            flavor: "SRAM".to_string(),
+            vdd: "0.60".to_string(),
+            conditions: conds
+                .iter()
+                .map(|&(c, t, v)| (c.to_string(), t.to_string(), v))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn restart_svg_refuses_empty_and_mismatched_conditions() {
+        assert!(restart_svg(&[pick(&[])]).is_err());
+        let p1 = pick(&[("tt", "25", 10.0), ("tt", "85", 12.0)]);
+        let p2 = pick(&[("tt", "25", 11.0)]);
+        assert!(restart_svg(&[p1, p2]).is_err());
+    }
+
+    #[test]
+    fn gate3c_svg_refuses_empty_rows_and_empty_band() {
+        let no_rows = Gate3c {
+            verdict: "PASS".to_string(),
+            bars: vec![("bar".to_string(), 0.9, 0.9)],
+            rows: Vec::new(),
+            band: vec![1.0],
+        };
+        assert!(gate3c_svg(&no_rows).is_err());
+
+        let no_band = Gate3c {
+            verdict: "PASS".to_string(),
+            bars: vec![("bar".to_string(), 0.9, 0.9)],
+            rows: vec![("r0".to_string(), 0.95, 0.95)],
+            band: Vec::new(),
+        };
+        assert!(gate3c_svg(&no_band).is_err());
+    }
 }

@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use crate::arch_layout::{DagEdgeInput, DagLayout, DagNodeInput, NodeBox, RoutedEdge, layout};
 use crate::arch_scan::{CrateArch, WorkspaceArch};
-use crate::markup::{Doc, px};
+use crate::markup::{Doc, Px};
 use crate::palette::style;
 
 /// Extra CSS rules for architecture DAG SVGs, layered on `palette::style()`.
@@ -190,9 +190,9 @@ fn render_svg(
     embed_style: bool,
 ) -> String {
     let mut doc = Doc::new();
-    let w = px(laid.width);
-    let h = px(laid.height);
-    let vb = format!("0 0 {w} {h}");
+    let w = Px(laid.width);
+    let h = Px(laid.height);
+    let vb = format_args!("0 0 {w} {h}");
     let clustered_s = if clustered { "true" } else { "false" };
     doc.open(
         "svg",
@@ -228,10 +228,10 @@ fn render_svg(
     );
 
     // Level guide bands.
-    let band_w = px(laid.width - 16.0);
+    let band_w = Px(laid.width - 16.0);
     for lb in &laid.levels {
-        let by = px(lb.y);
-        let bh = px(lb.h);
+        let by = Px(lb.y);
+        let bh = Px(lb.h);
         doc.leaf(
             "rect",
             &[
@@ -243,7 +243,7 @@ fn render_svg(
                 ("rx", &"6"),
             ],
         );
-        let ly = px(lb.y + 16.0);
+        let ly = Px(lb.y + 16.0);
         let lbl = format!("L{}", lb.level);
         doc.text_el(
             "text",
@@ -339,10 +339,10 @@ fn arrowhead_points(b: &NodeBox, back: bool) -> String {
 }
 
 fn draw_node(doc: &mut Doc, b: &NodeBox) {
-    let x = px(b.x);
-    let y = px(b.y);
-    let w = px(b.w);
-    let h = px(b.h);
+    let x = Px(b.x);
+    let y = Px(b.y);
+    let w = Px(b.w);
+    let h = Px(b.h);
     doc.open(
         "g",
         &[
@@ -365,10 +365,10 @@ fn draw_node(doc: &mut Doc, b: &NodeBox) {
             ("rx", &"6"),
         ],
     );
-    let ax = px(b.x + 1.0);
-    let ay = px(b.y + 4.0);
-    let ah = px(b.h - 8.0);
-    let fill = format!("var(--s{})", b.node.slot);
+    let ax = Px(b.x + 1.0);
+    let ay = Px(b.y + 4.0);
+    let ah = Px(b.h - 8.0);
+    let fill = format_args!("var(--s{})", b.node.slot);
     doc.leaf(
         "rect",
         &[
@@ -383,15 +383,15 @@ fn draw_node(doc: &mut Doc, b: &NodeBox) {
 
     let max_title_chars = ((b.w - 48.0) / 6.6).floor().max(6.0) as usize;
     let title = truncate(&b.node.title, max_title_chars);
-    let tx = px(b.x + 9.0);
-    let ty = px(b.y + 16.0);
+    let tx = Px(b.x + 9.0);
+    let ty = Px(b.y + 16.0);
     doc.text_el(
         "text",
         &[("class", &"dag-name"), ("x", &tx), ("y", &ty)],
         &title,
     );
 
-    let mx = px(b.x + b.w - 6.0);
+    let mx = Px(b.x + b.w - 6.0);
     doc.text_el(
         "text",
         &[
@@ -405,7 +405,7 @@ fn draw_node(doc: &mut Doc, b: &NodeBox) {
 
     let max_sub_chars = ((b.w - 16.0) / 5.5).floor().max(8.0) as usize;
     let sub = truncate(&b.node.subtitle, max_sub_chars);
-    let sy = px(b.y + 30.0);
+    let sy = Px(b.y + 30.0);
     doc.text_el(
         "text",
         &[("class", &"dag-sub"), ("x", &tx), ("y", &sy)],
@@ -422,9 +422,9 @@ fn draw_node(doc: &mut Doc, b: &NodeBox) {
             if cx + cw > max_x {
                 break;
             }
-            let cxs = px(cx);
-            let cys = px(cy);
-            let cws = px(cw);
+            let cxs = Px(cx);
+            let cys = Px(cy);
+            let cws = Px(cw);
             doc.leaf(
                 "rect",
                 &[
@@ -436,8 +436,8 @@ fn draw_node(doc: &mut Doc, b: &NodeBox) {
                     ("rx", &"3"),
                 ],
             );
-            let ctx = px(cx + 4.5);
-            let cty = px(cy + 10.5);
+            let ctx = Px(cx + 4.5);
+            let cty = Px(cy + 10.5);
             doc.text_el(
                 "text",
                 &[("class", &"dag-chip-txt"), ("x", &ctx), ("y", &cty)],

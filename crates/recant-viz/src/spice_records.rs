@@ -177,7 +177,12 @@ pub fn gate3c(text: &str) -> Result<Gate3c, String> {
         bars.push((name.trim().to_string(), a, b));
     }
     let mut rows = Vec::new();
-    for l in lines[head + 2..].iter().take_while(|l| l.starts_with('|')) {
+    for l in lines
+        .get(head + 2..)
+        .unwrap_or_default()
+        .iter()
+        .take_while(|l| l.starts_with('|'))
+    {
         let c = cells(l);
         let (a, b) = pair(ticked(c.get(1).ok_or(none("η value"))?).ok_or(none("η"))?)?;
         rows.push((c[0].replace('`', ""), a, b));
@@ -205,4 +210,19 @@ pub fn gate3c(text: &str) -> Result<Gate3c, String> {
 /// The committed records: Criterion 4's picks and the Gate 3c record.
 pub fn committed() -> Result<(Vec<RestartPick>, Gate3c), String> {
     Ok((restart(recant_energy::RESTART_TSV)?, gate3c(README)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{GATE3C, gate3c};
+
+    #[test]
+    fn gate3c_header_at_eof_returns_err_without_panic() {
+        let header = "| eta (high loop, slice / bank) | val | Bar `0.5 / 0.5` |";
+        let at_last = format!("{GATE3C}\n`c1536 VERDICT`: `PASS`\n{header}");
+        assert!(gate3c(&at_last).is_err());
+
+        let at_penult = format!("{at_last}\n| --- | --- | --- |");
+        assert!(gate3c(&at_penult).is_err());
+    }
 }

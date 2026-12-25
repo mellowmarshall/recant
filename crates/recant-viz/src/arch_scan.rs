@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::arch_rust::{ModuleNode, count_rs_tree, scan_crate_modules};
+use crate::arch_rust::{ModuleNode, scan_src_tree};
 
 /// Architectural layer band for workspace crates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -169,8 +169,7 @@ pub fn scan_workspace(root: &Path, unclustered: bool) -> Result<WorkspaceArch, S
             .filter(|d| known.contains(d) && d != &pkg.name)
             .collect();
         let src_dir = dir.join("src");
-        let (files, loc) = count_rs_tree(&src_dir);
-        let (raw_module_count, clustered, modules) = scan_crate_modules(&src_dir, unclustered);
+        let scan = scan_src_tree(&src_dir, unclustered);
         let rel_path = dir
             .strip_prefix(&root)
             .unwrap_or(&dir)
@@ -182,13 +181,13 @@ pub fn scan_workspace(root: &Path, unclustered: bool) -> Result<WorkspaceArch, S
             rel_path,
             description: pkg.description,
             band,
-            files,
-            loc,
+            files: scan.files,
+            loc: scan.loc,
             deps,
             dev_deps,
-            raw_module_count,
-            clustered,
-            modules,
+            raw_module_count: scan.raw_module_count,
+            clustered: scan.clustered,
+            modules: scan.modules,
         });
     }
 

@@ -5,6 +5,7 @@
 //! explicitly (no unlabeled progress bars).
 
 use std::collections::BTreeMap;
+use std::fmt::Write;
 
 use crate::arch_assets::{INTERACT_JS, PAGE_CSS};
 use crate::arch_layout::DagLayout;
@@ -12,7 +13,7 @@ use crate::arch_scan::{Band, CrateArch, WorkspaceArch};
 use crate::arch_view::{
     ARCH_SVG_CSS, crate_layout, format_loc, render_embedded_svg, workspace_layout,
 };
-use crate::markup::Doc;
+use crate::markup::{Doc, push_json_escaped, push_json_str};
 use crate::palette::style;
 
 /// Render the full workspace architecture HTML page (workspace crate DAG +
@@ -401,88 +402,54 @@ fn build_meta_json(
     levels: &BTreeMap<&str, usize>,
     users: &BTreeMap<&str, Vec<&str>>,
 ) -> String {
-    let mut out = String::from("{");
+    let mut out = String::with_capacity(arch.crates.len() * 384 + 2);
+    out.push('{');
     for (i, c) in arch.crates.iter().enumerate() {
         if i > 0 {
             out.push(',');
         }
         let lvl = levels.get(c.name.as_str()).copied().unwrap_or(0);
-        let share = format!("{:.1}", share_pct(c.loc, arch.total_loc));
+        let share = share_pct(c.loc, arch.total_loc);
         let u = users.get(c.name.as_str()).map(Vec::as_slice).unwrap_or(&[]);
-        let mod_names: Vec<String> = c
-            .modules
-            .iter()
-            .map(|m| {
-                if m.members.len() > 1 {
-                    format!("{}({})", m.name, m.members.len())
-                } else {
-                    m.name.clone()
-                }
-            })
-            .collect();
-        out.push_str(&format!(
-            "{}: {{\"level\":{},\"slot\":{},\"files\":{},\"loc\":{},\"share\":{},\"desc\":{},\"deps\":{},\"users\":{},\"rawMods\":{},\"shownMods\":{},\"clustered\":{},\"hasSub\":{},\"modNames\":{}}}",
-            json_str(&c.name),
-            lvl,
-            c.band.slot(),
-            c.files,
-            c.loc,
-            json_str(&share),
-            json_str(&c.description),
-            json_arr(&c.deps),
-            json_arr_refs(u),
-            c.raw_module_count,
-            c.modules.len(),
-            c.clustered,
-            !c.modules.is_empty(),
-            json_arr(&mod_names),
-        ));
+        let (slot, files, loc) = (c.band.slot(), c.files, c.loc);
+        push_json_str(&mut out, &c.name);
+        let _ = write!(out, ": {{\"level\":{lvl},\"slot\":{slot}");
+        let _ = write!(out, ",\"files\":{files},\"loc\":{loc}");
+        let _ = write!(out, ",\"share\":\"{share:.1}\",\"desc\":");
+        push_json_str(&mut out, &c.description);
+        out.push_str(",\"deps\":");
+        push_json_arr(&mut out, c.deps.iter().map(String::as_str));
+        out.push_str(",\"users\":");
+        push_json_arr(&mut out, u.iter().copied());
+        let (raw, shown) = (c.raw_module_count, c.modules.len());
+        let (cl, sub) = (c.clustered, !c.modules.is_empty());
+        let _ = write!(out, ",\"rawMods\":{raw},\"shownMods\":{shown}");
+        let _ = write!(out, ",\"clustered\":{cl},\"hasSub\":{sub},\"modNames\":[");
+        for (j, m) in c.modules.iter().enumerate() {
+            if j > 0 {
+                out.push(',');
+            }
+            if m.members.len() > 1 {
+                out.push('"');
+                push_json_escaped(&mut out, &m.name);
+                let _ = write!(out, "({})\"", m.members.len());
+            } else {
+                push_json_str(&mut out, &m.name);
+            }
+        }
+        out.push_str("]}");
     }
     out.push('}');
     out
 }
 
-fn json_arr(items: &[String]) -> String {
-    let mut s = String::from("[");
-    for (i, item) in items.iter().enumerate() {
+fn push_json_arr<'a>(out: &mut String, items: impl IntoIterator<Item = &'a str>) {
+    out.push('[');
+    for (i, item) in items.into_iter().enumerate() {
         if i > 0 {
-            s.push(',');
+            out.push(',');
         }
-        s.push_str(&json_str(item));
+        push_json_str(out, item);
     }
-    s.push(']');
-    s
-}
-
-fn json_arr_refs(items: &[&str]) -> String {
-    let mut s = String::from("[");
-    for (i, item) in items.iter().enumerate() {
-        if i > 0 {
-            s.push(',');
-        }
-        s.push_str(&json_str(item));
-    }
-    s.push(']');
-    s
-}
-
-fn json_str(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push('"');
-    for ch in s.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '<' => out.push_str("\\u003c"),
-            '>' => out.push_str("\\u003e"),
-            '&' => out.push_str("\\u0026"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
+    out.push(']');
 }

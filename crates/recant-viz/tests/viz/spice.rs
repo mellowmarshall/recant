@@ -144,4 +144,28 @@ fn the_records_refuse_what_is_not_there() {
     let mut neg = picks.clone();
     neg[0].conditions[0].2 = -1.0;
     assert!(restart_svg(&neg).is_err());
+
+    let mut empty_conds = picks.clone();
+    empty_conds[0].conditions.clear();
+    assert!(restart_svg(&empty_conds[..1]).is_err());
+
+    let mut ragged = picks.clone();
+    ragged[1].conditions.pop();
+    assert!(restart_svg(&ragged).is_err());
+
+    let mut empty_rows = g.clone();
+    empty_rows.band[0] = 1.0;
+    empty_rows.rows.clear();
+    assert!(gate3c_svg(&empty_rows).is_err());
+
+    let mut empty_band = g.clone();
+    empty_band.band.clear();
+    assert!(gate3c_svg(&empty_band).is_err());
+
+    let truncated = concat!(
+        "## Gate 3c Law (b) `c1536`\n",
+        "`c1536 VERDICT`: `PASS`\n",
+        "| eta (high loop, slice / bank) | val | Bar `0.5 / 0.5` |",
+    );
+    assert!(spice_records::gate3c(truncated).is_err());
 }

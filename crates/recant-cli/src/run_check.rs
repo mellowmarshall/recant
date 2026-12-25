@@ -6,6 +6,7 @@ use crate::exit::Exit;
 use crate::run_trace::Flags;
 use crate::stages;
 use recant_mir::ir::Module;
+use recant_mir::wf;
 use recant_syntax::host_layout::Layout;
 use recant_syntax::render::string;
 
@@ -63,9 +64,16 @@ impl Report {
     }
 }
 
-fn leg(m: &Module, o: &RunOpts, input: &[u32]) -> Result<Leg, Exit> {
-    let (line, exit, store, output) = stages::execute(m, o, input)?;
-    let store = store.filter(|_| exit == Exit::Ok);
+fn leg_prepared(
+    c: &wf::Checked,
+    prep: &mut stages::Prepared,
+    o: &RunOpts,
+    backward: bool,
+    store: &[u32],
+    input: &[u32],
+) -> Result<Leg, Exit> {
+    let (line, exit, end, output) = stages::execute_prepared(c, prep, o, backward, store, input)?;
+    let store = end.filter(|_| exit == Exit::Ok);
     Ok(Leg {
         line,
         store,
@@ -73,44 +81,59 @@ fn leg(m: &Module, o: &RunOpts, input: &[u32]) -> Result<Leg, Exit> {
     })
 }
 
-fn report(
-    m: &Module,
+fn verify_back(b: Leg, start: &[u32]) -> Result<Leg, String> {
+    match b.store.as_deref() {
+        None => Err(format!("backward: {}", b.line)),
+        Some(s) if s != start => Err(format!("backward: store mismatch: got {s:?}")),
+        Some(_) => Ok(b),
+    }
+}
+
+fn report_prepared(
+    c: &wf::Checked,
+    prep: &mut stages::Prepared,
     o: &RunOpts,
+    start: &[u32],
     input: &[u32],
-    engine: Engine,
     rt: bool,
 ) -> Result<Report, Exit> {
-    let o = RunOpts {
-        engine,
-        ..o.clone()
+    let engine = match prep {
+        stages::Prepared::Mir => "mir",
+        stages::Prepared::Emu(_) => "emu",
+        stages::Prepared::Native(_) => "native",
     };
-    let run = leg(m, &o, input)?;
+    let run = leg_prepared(c, prep, o, o.backward, start, input)?;
     let back = match (&run.store, rt) {
         (Some(end), true) => {
-            let back = RunOpts {
-                store: Some(end.clone()),
-                backward: true,
-                ..o.clone()
-            };
-            let start = stages::start(m, &o)?;
-            let b = leg(m, &back, &[])?;
-            Some(match &b.store {
-                None => Err(format!("backward: {}", b.line)),
-                Some(s) if *s != start => Err(format!("backward: store mismatch: got {s:?}")),
-                Some(_) => Ok(b),
-            })
+            let back = leg_prepared(c, prep, o, true, end, &[])?;
+            Some(verify_back(back, start))
         }
         (None, true) => Some(Err(format!("forward: {}", run.line))),
         (_, false) => None,
     };
-    Ok(Report {
-        engine: match engine {
-            Engine::Mir => "mir",
-            Engine::Emu => "emu",
-            Engine::Native => "native",
-        },
-        run,
-        back,
+    Ok(Report { engine, run, back })
+}
+
+fn run_reports(
+    m: &Module,
+    opts: &RunOpts,
+    start: &[u32],
+    input: &[u32],
+    mode: Mode,
+) -> Result<Vec<Report>, Exit> {
+    let engines: &[Engine] = match mode.both {
+        true => &[Engine::Mir, Engine::Emu],
+        false => &[opts.engine],
+    };
+    let msize = crate::native_run::store_memory(m, start);
+    stages::checked(m, |c| {
+        engines
+            .iter()
+            .map(|&e| {
+                let mut prep = stages::prepare(c, e, msize)?;
+                report_prepared(c, &mut prep, opts, start, input, mode.round_trip)
+            })
+            .collect()
     })
 }
 
@@ -153,12 +176,12 @@ fn rt_human(r: &Report) -> String {
 
 fn body(r: &Report, named: &Named<'_>) -> Result<String, Exit> {
     let outcome = match r.run.store {
-        Some(_) => "ok".to_string(),
-        None => r.run.line.clone(),
+        Some(_) => "ok",
+        None => r.run.line.as_str(),
     };
     let mut text = format!(
         "\"outcome\":{},\"store\":{},\"output\":{:?}{}",
-        string(&outcome),
+        string(outcome),
         words(r.run.store.as_deref()),
         r.run.output,
         named.json(r.run.store.as_deref())?
@@ -237,14 +260,7 @@ pub(crate) fn command(
         vars: &m.vars,
     };
     let start = stages::start(m, opts)?;
-    let engines: &[Engine] = match mode.both {
-        true => &[Engine::Mir, Engine::Emu],
-        false => &[opts.engine],
-    };
-    let reports = engines
-        .iter()
-        .map(|&e| report(m, opts, input, e, mode.round_trip))
-        .collect::<Result<Vec<_>, Exit>>()?;
+    let reports = run_reports(m, opts, &start, input, mode)?;
     let direction = if opts.backward { "backward" } else { "forward" };
     let head = format!(
         "{{\"schema\":\"recant.run.v1\",\"engine\":{},\"direction\":\"{direction}\",\"opt\":{opt},{}{}{}\"start\":{start:?}",
@@ -309,4 +325,139 @@ pub(crate) fn command(
     };
     stages::say(&text)?;
     Ok(if passed { Exit::Ok } else { Exit::Diagnostics })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use recant_ast::runs::{DEFAULT_BUDGET, DEFAULT_FUEL};
+    use recant_emu::step::DEFAULT_STEPS;
+    use recant_meter::{Unit, measure};
+
+    const KERNEL: &str = "\
+edition \"2027\"
+x: u32
+y: u32
+fn main() { x += 1; y += x }
+";
+
+    const ASSERT_FAIL: &str = "\
+edition \"2027\"
+x: u32
+fn main() { assert x == 1; x += 1 }
+";
+
+    const BURN: &str = "\
+a b
+procedure main
+  if a == 0 then
+    skip
+  else
+    b += a;
+    burn a
+  fi b == 0
+";
+
+    fn parse(src: &str) -> Module {
+        let diag = stages::diagnose(src).expect("diagnose");
+        diag.expect("valid module")
+    }
+
+    fn opts(engine: Engine, backward: bool) -> RunOpts {
+        RunOpts {
+            store: None,
+            backward,
+            engine,
+            fuel: DEFAULT_FUEL,
+            budget: DEFAULT_BUDGET,
+            steps: DEFAULT_STEPS,
+        }
+    }
+
+    fn leg(line: &str, store: Option<Vec<u32>>) -> Leg {
+        Leg {
+            line: line.into(),
+            store,
+            output: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn round_trip_both_compiles_emu_once() {
+        let m = parse(KERNEL);
+        let (compiled, one) = measure(|| stages::checked(&m, |c| stages::build_mem(c, 0)));
+        assert!(compiled.is_ok());
+        let single_compile = one.get(Unit::Compile);
+        assert!(single_compile > 0);
+        let mode = Mode {
+            round_trip: true,
+            both: true,
+        };
+        let fwd = opts(Engine::Mir, false);
+        let (reports, rt_work) = measure(|| run_reports(&m, &fwd, &[4, 0], &[], mode));
+        let reports = reports.expect("reports");
+        assert_eq!(rt_work.get(Unit::Compile), single_compile);
+        assert_eq!(reports.len(), 2);
+        assert_eq!(reports[0].engine, "mir");
+        assert_eq!(reports[1].engine, "emu");
+        assert_eq!(compare(&reports[0], &reports[1]), (true, true, None));
+        for r in &reports {
+            assert!(r.passed());
+            assert_eq!(r.run.store.as_deref(), Some(&[5, 5][..]));
+            let back = r.back.as_ref().expect("roundtrip");
+            let back = back.as_ref().expect("back ok");
+            assert_eq!(back.store.as_deref(), Some(&[4, 0][..]));
+        }
+    }
+
+    #[test]
+    fn round_trip_reports_forward_stop_horizon_and_store_mismatch() {
+        let mode = Mode {
+            round_trip: true,
+            both: true,
+        };
+        let fwd = opts(Engine::Mir, false);
+        let m_assert = parse(ASSERT_FAIL);
+        let reports = run_reports(&m_assert, &fwd, &[0], &[], mode).expect("reports");
+        let got = compare(&reports[0], &reports[1]);
+        let why = Some(String::from("both: stop SAssert"));
+        assert_eq!(got, (true, false, why));
+        for r in &reports {
+            assert!(!r.passed());
+            let want = Some(Err(String::from("forward: stop SAssert")));
+            assert_eq!(r.round_trip(), want);
+        }
+        let m_burn = parse(BURN);
+        let reports = run_reports(&m_burn, &fwd, &[3, 0], &[], mode).expect("reports");
+        let got = compare(&reports[0], &reports[1]);
+        let why = Some(String::from("both roundtrip: backward: stop SHorizon"));
+        assert_eq!(got, (true, false, why));
+        for r in &reports {
+            assert!(!r.passed());
+            assert_eq!(r.run.store.as_deref(), Some(&[0, 3][..]));
+            let want = Some(Err(String::from("backward: stop SHorizon")));
+            assert_eq!(r.round_trip(), want);
+        }
+        let mismatch = verify_back(leg("[9, 9]", Some(vec![9, 9])), &[4, 0]);
+        let want = Some("backward: store mismatch: got [9, 9]");
+        assert_eq!(mismatch.err().as_deref(), want);
+        assert!(verify_back(leg("[4, 0]", Some(vec![4, 0])), &[4, 0]).is_ok());
+    }
+
+    #[test]
+    fn both_engines_backward_without_round_trip() {
+        let m = parse(KERNEL);
+        let mode = Mode {
+            round_trip: false,
+            both: true,
+        };
+        let back = opts(Engine::Mir, true);
+        let reports = run_reports(&m, &back, &[5, 5], &[], mode).expect("reports");
+        assert_eq!(compare(&reports[0], &reports[1]), (true, true, None));
+        for r in &reports {
+            assert!(r.passed());
+            assert!(r.back.is_none());
+            assert_eq!(r.run.store.as_deref(), Some(&[4, 0][..]));
+        }
+    }
 }

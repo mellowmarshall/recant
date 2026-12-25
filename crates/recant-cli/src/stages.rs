@@ -4,19 +4,20 @@
 //! the R-MIR interpreter or on the emulator. A stage that fails says why on
 //! stderr and gives the [`Exit`] of the command.
 
-use crate::args::{Engine, HINT, RunOpts};
+use crate::args::{HINT, RunOpts};
 use crate::exit::Exit;
 use recant_ast::diag::Diagnostic;
-use recant_ast::runs::Outcome;
-use recant_backend::exec::Outcome as Emu;
 use recant_backend::{Compiled, compile, compile_mem};
-use recant_emu::machine::Dir as EmuDir;
-use recant_emu::trace::step_pc;
-use recant_mir::interp::{State, Stop, Streams, run_seen_io};
-use recant_mir::ir::{Dir, Module};
+use recant_mir::ir::Module;
 use recant_mir::{lower::lower_contracted, park, wf};
 use recant_syntax::render::human_all;
 use std::path::Path;
+
+#[path = "stages_exec.rs"]
+mod exec;
+
+pub(crate) use exec::{Finished, Prepared, execute_prepared, outcome, output_suffix, prepare};
+pub use exec::{emulated, result, run};
 
 /// Say `msg` on stderr as `recant: MSG`, and fail with `exit`.
 pub fn fail(exit: Exit, msg: impl std::fmt::Display) -> Exit {
@@ -366,130 +367,6 @@ pub fn say(text: &str) -> Result<(), Exit> {
     o.write_all(text.as_bytes())
         .and_then(|()| o.flush())
         .map_err(|e| fail(Exit::Io, format!("stdout: {e}")))
-}
-
-/// Run `main` of `m` as `o` says. Print the result on stdout as a run
-/// line's RESULT (or, on the emulator, the trap, `unclean STORE` or the
-/// step limit); the exit says how the run ended.
-pub fn run(m: &Module, o: &RunOpts, input: &[u32]) -> Result<Exit, Exit> {
-    let (line, exit, _) = outcome(m, o, input)?;
-    say(&format!("{line}\n"))?;
-    Ok(exit)
-}
-
-pub(crate) type Finished = (String, Exit, Option<Vec<u32>>);
-
-pub(crate) fn outcome(m: &Module, o: &RunOpts, input: &[u32]) -> Result<Finished, Exit> {
-    let (line, exit, last, output) = execute(m, o, input)?;
-    Ok((format!("{line}{}", output_suffix(&output)), exit, last))
-}
-
-/// A run's line (without its output), exit, final store and output words.
-pub(crate) type Executed = (String, Exit, Option<Vec<u32>>, Vec<u32>);
-
-pub(crate) fn execute(m: &Module, o: &RunOpts, input: &[u32]) -> Result<Executed, Exit> {
-    let store = start(m, o)?;
-    let mut output = Vec::new();
-    let mut last = None;
-    let (line, exit) = checked(m, |c| match o.engine {
-        Engine::Mir => {
-            let dir = [Dir::Forward, Dir::Backward][usize::from(o.backward)];
-            let start = State::flat(m.vars.len(), &store).ok_or(Exit::Internal)?;
-            let mut streams = Streams {
-                input: input.iter().copied().collect(),
-                output: Vec::new(),
-            };
-            let run = run_seen_io(c, dir, (o.fuel, o.budget), start, &mut streams, |_| {});
-            output = streams.output;
-            last = run.as_ref().ok().map(State::words);
-            Ok(result(run.map(|s| s.words())))
-        }
-        Engine::Emu => {
-            // the store's words past the variables are the data memory
-            let msize = (store.len() - m.vars.len()) as u32;
-            let b = build_mem(c, msize)?;
-            let dir = [EmuDir::Forward, EmuDir::Backward][usize::from(o.backward)];
-            let mut start = b.load(&store, dir);
-            start.input.extend(input);
-            let run = b.run_observed(start, o.steps, |_| {}, |m| output.clone_from(&m.output));
-            if let Emu::Done(ws) = &run {
-                last = Some(ws.clone());
-            }
-            Ok(emulated(&b, run, o.steps))
-        }
-        Engine::Native => {
-            let ran = crate::native_run::execute(m, o.backward, &store, input)?;
-            (last, output) = (ran.2, ran.3);
-            Ok((ran.0, ran.1))
-        }
-    })?;
-    Ok((line, exit, last, output))
-}
-
-pub(crate) fn output_suffix(output: &[u32]) -> String {
-    if output.is_empty() {
-        String::new()
-    } else {
-        format!(" out {output:?}")
-    }
-}
-
-/// An R-MIR result as a run line writes it, and its exit.
-pub fn result(r: Result<Vec<u32>, Stop>) -> (String, Exit) {
-    match r {
-        Ok(ws) => (Outcome::Ok(ws).to_string(), Exit::Ok),
-        Err(why) => (
-            Outcome::Stop(why.name().to_string()).to_string(),
-            Exit::Stop,
-        ),
-    }
-}
-
-/// An emulator outcome as the driver prints it (recant-backend README,
-/// Stops), and its exit; where it stopped goes to stderr.
-pub fn emulated(b: &Compiled, out: Emu, steps: u64) -> (String, Exit) {
-    match out {
-        Emu::Done(ws) => result(Ok(ws)),
-        Emu::Assert(at) => {
-            warn!(
-                "recant: TCome at program index {}: an assertion is false (recant-backend README, Stops)",
-                step_pc(&at)
-            );
-            result(Err(Stop::Assert))
-        }
-        Emu::Trap(t, at) => match b.core_stop(t, &at) {
-            // a trap that stands for a core stop prints and exits as the
-            // R-MIR engine's stop (recant-backend README, Stops)
-            Some(why) => {
-                warn!(
-                    "recant: {t} at program index {}: {why} (recant-backend README, Stops)",
-                    step_pc(&at)
-                );
-                result(Err(why))
-            }
-            None => {
-                warn!("recant: {t} at program index {}", step_pc(&at));
-                (format!("trap {t}"), Exit::Trap)
-            }
-        },
-        Emu::Contract(at) => {
-            warn!(
-                "recant: the backward run ended at program index {} with a store that breaks the entry-zero contract",
-                step_pc(&at)
-            );
-            ("contract".to_string(), Exit::Trap)
-        }
-        Emu::Unclean(at) => {
-            warn!(
-                "recant: the run finished with a register, BR or a data word not 0 (a compiler bug)"
-            );
-            (
-                format!("unclean {}", Outcome::Ok(b.store(&at))),
-                Exit::Internal,
-            )
-        }
-        Emu::Limit => (format!("limit {steps}"), Exit::Limit),
-    }
 }
 
 #[doc = "Checked lowering and source map for execution reports; optimized code has no source map."]

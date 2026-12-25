@@ -235,6 +235,7 @@ mod selfhost_types;
 mod selfhost_wide;
 mod selfhost_wide_loops;
 mod selfhost_with;
+mod selfhost_with_scalar;
 mod ship_select;
 mod short_stores;
 mod signed;

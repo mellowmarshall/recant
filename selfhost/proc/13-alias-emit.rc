@@ -393,18 +393,20 @@ procedure hlens
       cw_s ^= hbo + 3;
       cw_e ^= hbo + hbn - 1;
       burn hbn;
-      burn hbo;
       call cw_eval;
       hgu ^= cw_err != 0 || cw_val == 0;
       if hgu then
         if cw_bd != 0 then
           hp6 ^= ts[cw_at];
-          hp6 += 1
+          hp6 += 1;
+          hp6b ^= ts[hbo];
+          hp6b += 1
         else
           hp5 ^= ts[cw_at];
           hp5 += 1
         fi cw_bd != 0
       fi hgu;
+      burn hbo;
       burn hgu;
       burn cw_err;
       burn cw_at;

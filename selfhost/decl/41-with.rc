@@ -15,7 +15,6 @@ const T_PLUS = 58
 const T_STAR = 60
 
 array wl[NODE_MAX]
-array wn2[NODE_MAX]
 array qtr[PAR_MAX]
 array qtw[PAR_MAX]
 array wcl[NODE_MAX]

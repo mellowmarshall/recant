@@ -133,15 +133,6 @@ procedure rwlets
 procedure rwith
   call rwlets;
   if rph == 0 then
-    call wlimit;
-    lim ^= nwl + 1 >= NODE_MAX;
-    if lim then
-      rt ^= nt[rnode];
-      call refuse_at
-    fi lim;
-    burn lim;
-    wl[nwl] ^= rnode;
-    nwl += 1;
     mqw += 1;
     ropen += jwl != 0;
     rwe ^= rnode;
@@ -153,7 +144,16 @@ procedure rwith
     call rpush
   else
     mqw -= 1;
-    ropen -= jwl != 0
+    ropen -= jwl != 0;
+    call wlimit;
+    lim ^= nwl + 1 >= NODE_MAX;
+    if lim then
+      rt ^= nt[rnode];
+      call refuse_at
+    fi lim;
+    burn lim;
+    wl[nwl] ^= rnode;
+    nwl += 1
   fi rph == 0;
   burn jwl
 
@@ -168,48 +168,153 @@ procedure zpush
 
 procedure zvisit
   call rpop;
-  jym ^= nk[rnode];
-  jyk ^= nx[rnode];
-  jyl ^= rph;
-  call zpush;
-  jyn ^= (jym == S_UPD || jym == S_SWAP || jym == S_IF || jym == S_FROM || (jym >= S_CALL && jym <= S_OUT)) + 3 * (jym == S_ASSERT) + 8 * (jym == S_LOCAL) + 10 * (jym == S_FOR) + 5 * (jym == S_LET);
-  jyd += jyn << rph;
-  burn jyn;
-  jyg ^= jyd > WITH_SAT;
-  if jyg then
-    burn jyd;
-    jyd ^= WITH_SAT
-  fi jyg;
-  burn jyg;
-  if jym == S_IF || jym == S_FROM || jym == S_LOCAL then
-    jyk ^= nb[rnode];
+  if rph == 15 then
+    burn jye;
+    jye ^= rnode
+  else
+    jym ^= nk[rnode];
+    jyk ^= nx[rnode];
     jyl ^= rph;
-    call zpush
-  fi jym == S_IF || jym == S_FROM || jym == S_LOCAL;
-  if jym == S_EMATCH then
-    jyk ^= na[rnode];
-    jyl ^= rph;
-    call zpush
-  fi jym == S_EMATCH;
-  if jym == S_IF || jym == S_FROM || jym == S_FOR || jym == S_WITH then
-    jyk ^= nc[rnode];
-    jyl ^= rph;
-    call zpush
-  fi jym == S_IF || jym == S_FROM || jym == S_FOR || jym == S_WITH;
-  if jym == S_WITH then
-    jyk ^= nb[rnode];
-    jyl ^= rph + (rph < WSH_MAX);
-    call zpush
-  fi jym == S_WITH;
-  if jym == S_WITH && jyo then
-    wn2[jyp] ^= rnode;
-    jyp += 1
-  fi jym == S_WITH && jyo;
-  burn jym;
+    call zpush;
+    jyn ^= (jym == S_UPD || jym == S_SWAP || jym == S_IF || jym == S_FROM || (jym >= S_CALL && jym <= S_OUT)) + 3 * (jym == S_ASSERT) + 8 * (jym == S_LOCAL) + 5 * (jym == S_LET) + 10 * (jym == S_FOR);
+    if jye != 0 && jzt != 0 then
+      if jym == S_UPD then
+        jyo ^= nt[rnode];
+        jyn -= jyo == jzt;
+        burn jyo
+      fi jym == S_UPD;
+      if jym == S_IF then
+        jyo ^= nbt[rnode];
+        jyn += jyo != 0;
+        burn jyo
+      fi jym == S_IF
+    fi jye != 0 && jzt != 0;
+    if jym == S_LET then
+      jyo ^= nv[rnode];
+      jyp ^= vty[jyo];
+      jyn += 5 * (jyp == 5 || jyp == 9);
+      burn jyp;
+      burn jyo
+    fi jym == S_LET;
+    if jym == S_FOR then
+      jyo ^= nrt[rnode];
+      jyp ^= sj[rnode];
+      if jyo != 0 then
+        if (jyp & 1) != 0 then
+          jyu ^= zqv[rnode];
+          jyv ^= jyu >= 2;
+          burn jyu
+        fi (jyp & 1) != 0;
+        if jyv != 0 then
+          jyn += 13
+        else
+          jyu ^= nfx[rnode];
+          jyn += 2 + (jyu != 0 && (jyp & 2) == 0);
+          burn jyu
+        fi jyv != 0;
+        burn jyv
+      else
+        if (jyp & 1) != 0 then
+          jyn -= 10;
+          jyu ^= nct[rnode];
+          if jyu == 0 then
+            jyv ^= na[rnode];
+            jyf ^= nv[jyv];
+            burn jyv;
+            jyv ^= nb[rnode];
+            jyh ^= nv[jyv];
+            burn jyv;
+            jyh -= jyf;
+            burn jyf;
+            jyv ^= zqv[rnode];
+            jyf ^= jyh / jyv + 1;
+            burn jyv;
+            burn jyh;
+            jyn += 8 * jyf
+          else
+            jyj ^= 1
+          fi jyu == 0;
+          burn jyu
+        fi (jyp & 1) != 0
+      fi jyo != 0;
+      burn jyp;
+      burn jyo
+    fi jym == S_FOR;
+    if jym == S_WITH then
+      jyo ^= nw[rnode];
+      jyn += ((jyo + 31) / 32) * 8;
+      burn jyo
+    fi jym == S_WITH;
+    if jye != 0 then
+      jyo ^= jyn * jye;
+      burn jyn;
+      jyn <=> jyo
+    fi jye != 0;
+    jyg ^= jyn > WITH_SAT;
+    if jyg then
+      burn jyn;
+      jyn ^= WITH_SAT
+    fi jyg;
+    burn jyg;
+    jyd += jyn << rph;
+    burn jyn;
+    jyg ^= jyd > WITH_SAT;
+    if jyg then
+      burn jyd;
+      jyd ^= WITH_SAT
+    fi jyg;
+    burn jyg;
+    if jym == S_IF || jym == S_FROM || jym == S_LOCAL then
+      jyk ^= nb[rnode];
+      jyl ^= rph;
+      call zpush
+    fi jym == S_IF || jym == S_FROM || jym == S_LOCAL;
+    if jym == S_EMATCH then
+      jyo ^= nb[rnode];
+      if jyo != 0 then
+        jyk ^= jyo
+      else
+        jyk ^= na[rnode]
+      fi jyo != 0;
+      burn jyo;
+      jyl ^= rph;
+      call zpush
+    fi jym == S_EMATCH;
+    if jyf != 0 then
+      rwe ^= jye;
+      rwq ^= 15;
+      call rpush;
+      jyp ^= (jye + (jye == 0)) * jyf;
+      burn jye;
+      jye <=> jyp;
+      jyg ^= jye > WITH_SAT;
+      if jyg then
+        burn jye;
+        jye ^= WITH_SAT
+      fi jyg;
+      burn jyg
+    fi jyf != 0;
+    burn jyf;
+    if (jym == S_IF || jym == S_FROM || jym == S_FOR || jym == S_WITH) && jyj == 0 then
+      jyk ^= nc[rnode];
+      jyl ^= rph;
+      call zpush
+    fi (jym == S_IF || jym == S_FROM || jym == S_FOR || jym == S_WITH) && jyj == 0;
+    burn jyj;
+    if jym == S_WITH then
+      jyk ^= nb[rnode];
+      jyl ^= rph + (rph < WSH_MAX);
+      call zpush
+    fi jym == S_WITH;
+    burn jym
+  fi rph == 15;
   burn rph;
   burn rnode
 
 procedure wsize
+  jyo ^= nw[jyq];
+  jyd ^= ((jyo + 31) / 32) * 8;
+  burn jyo;
   jyc ^= rsp;
   jyk ^= nc[jyq];
   call zpush;
@@ -228,35 +333,28 @@ procedure wsize
 procedure wlimit
   jyi <=> rnode;
   jys <=> rph;
-  jyo ^= 1;
   jyq ^= jyi;
   call wsize;
   burn jyq;
-  burn jyo;
   jyt ^= jyd > WITH_LIMIT;
   burn jyd;
-  if jyp != 0 then
-    from jyu == 0 do
-      skip
-    loop
-      jyq ^= wn2[jyu];
-      wn2[jyu] ^= jyq;
-      if jyt then
-        call wsize;
-        jyv += jyd > WITH_LIMIT;
-        burn jyd
-      fi jyt;
-      burn jyq;
-      jyu += 1
-    until jyu == jyp;
-    burn jyu
-  fi jyp != 0;
-  burn jyp;
-  if jyt && jyv == 0 then
+  if jyt then
     rt ^= nt[jyi];
     call refuse_at
-  fi jyt && jyv == 0;
-  burn jyv;
+  fi jyt;
   burn jyt;
   jys <=> rph;
   jyi <=> rnode
+
+procedure wlimits
+  if nwl != 0 then
+    from jwf == 0 do
+      skip
+    loop
+      rnode ^= wl[jwf];
+      call wlimit;
+      burn rnode;
+      jwf += 1
+    until jwf == nwl;
+    burn jwf
+  fi nwl != 0

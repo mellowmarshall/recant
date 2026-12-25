@@ -8,6 +8,19 @@ procedure rkeyed
 
 procedure refuse_at
   if ra_at != 0 then
+    if hp6 != 0 then
+      hp6o ^= ts[rt];
+      if tmin != 0 then
+        vlx ^= ts[tmin - 1];
+        vlx += 1
+      fi tmin != 0;
+      if hp6o + 1 >= hp6b && (bgse == 0 || hp6 < bgse) && (vlx == 0 || hp6 <= vlx) then
+        rfo ^= hp6;
+        call refuse
+      fi hp6o + 1 >= hp6b && (bgse == 0 || hp6 < bgse) && (vlx == 0 || hp6 <= vlx);
+      burn vlx;
+      burn hp6o
+    fi hp6 != 0;
     burn rt;
     rt ^= ra_at - 1
   fi ra_at != 0;

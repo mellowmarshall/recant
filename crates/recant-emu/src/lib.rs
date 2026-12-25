@@ -33,4 +33,5 @@ pub mod family;
 pub mod isa;
 pub mod machine;
 pub mod step;
+mod step_fast;
 pub mod trace;

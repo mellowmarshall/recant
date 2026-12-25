@@ -20,7 +20,7 @@ use std::ops::Range;
 
 use recant_emu::isa::Instr;
 
-use crate::uop::Uop;
+use crate::uop::{SmallWords, Uop};
 
 /// One ramp of an access.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,10 +127,10 @@ pub fn access(bank: &mut [u32], port: &mut Port, u: &mut Uop) -> Result<u32, Str
             }
             Tick::Write => {
                 bank[a] ^= vd;
-                u.results = vec![port.latch];
+                u.results = SmallWords::one(port.latch);
                 port.latch = 0;
             }
-            Tick::XorInto => u.results = vec![vd ^ port.latch],
+            Tick::XorInto => u.results = SmallWords::one(vd ^ port.latch),
             Tick::Unread => {
                 port.latch ^= bank[a];
                 if port.latch != 0 {

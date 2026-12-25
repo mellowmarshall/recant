@@ -1,14 +1,14 @@
 //! Stage execution helpers for [`Core`]: IF (`fetch_stage`), ID
-//! (`decode_stage`, `interleave`, `commit`), MEM (`mem_stage`), and WB
+//! (`decode_stage`, `interleave_instr`, `commit`), MEM (`mem_stage`), and WB
 //! (`writeback`, `check_retire`). Split along domain seams from
 //! `pipeline.rs` to keep every file well under the 500 LOC ceiling.
 
 use recant_emu::encoding::decode as decode_word;
-use recant_emu::isa::Reg;
+use recant_emu::isa::{Instr, Reg};
 use recant_emu::machine::{Dir, Machine, Trap};
 
 use crate::bundle::{self, Issued};
-use crate::decode::{Resolved, decode, delta};
+use crate::decode::{Resolved, decode_instr, delta};
 use crate::invariants::{Invariant, Violation};
 use crate::mem::{access, held, in_rom};
 use crate::pipeline::{Core, UnFetch, is_branch};
@@ -48,20 +48,19 @@ impl Core {
                     word,
                     pc,
                 });
-                // the next word in the run's order, at PC ± Δ: exact when
-                // it issues (the first then writes no BR)
-                let pc2 = match th.m.dir {
-                    Dir::Forward => pc.wrapping_add(delta(th.m.br)),
-                    Dir::Backward => pc.wrapping_sub(delta(th.m.br)),
-                };
-                let word2 = th.m.prog.get(pc2 as usize).copied();
-                if let (Some(_), Some(word), true) = (self.pairing, word2, th.issued < th.limit) {
-                    self.events.fetches += 1;
-                    self.fetch2 = Some(Fetched {
-                        thread: t,
-                        word,
-                        pc: pc2,
-                    });
+                if self.pairing.is_some() && th.issued < th.limit {
+                    let pc2 = match th.m.dir {
+                        Dir::Forward => pc.wrapping_add(delta(th.m.br)),
+                        Dir::Backward => pc.wrapping_sub(delta(th.m.br)),
+                    };
+                    if let Some(&word) = th.m.prog.get(pc2 as usize) {
+                        self.events.fetches += 1;
+                        self.fetch2 = Some(Fetched {
+                            thread: t,
+                            word,
+                            pc: pc2,
+                        });
+                    }
                 }
             }
         }
@@ -75,9 +74,10 @@ impl Core {
         second: Option<Fetched>,
     ) -> Result<(), Violation> {
         let t = f.thread;
-        self.interleave(f)?;
-        self.events.count_decode(f.word);
-        let res = decode(&self.threads[t].m, f);
+        let i = decode_word(f.word);
+        self.interleave_instr(t, i)?;
+        self.events.count_decode_instr(i);
+        let res = decode_instr(&self.threads[t].m, f, i);
         let th = &mut self.threads[t];
         th.resolved = true;
         match res {
@@ -102,23 +102,25 @@ impl Core {
                 }
                 let b = b.map(|(u, _)| u);
                 let th = &mut self.threads[t];
-                for u in std::iter::once(&u).chain(&b) {
-                    for w in u.writes.iter().chain(u.park.iter().map(|(r, _)| r)) {
+                for w in u.writes.iter().chain(u.park.iter().map(|(r, _)| r)) {
+                    th.pending[w.index()] += 1;
+                }
+                if let Some(u2) = &b {
+                    for w in u2.writes.iter().chain(u2.park.iter().map(|(r, _)| r)) {
                         th.pending[w.index()] += 1;
                     }
+                    self.lane2[0] = b;
                 }
                 self.stages[0] = Some(u);
-                self.lane2[0] = b;
             }
         }
         Ok(())
     }
 
-    /// Invariant 1 at ID for the word `f`: no operand (value or park flag)
-    /// has an older write of its thread pending.
-    pub(crate) fn interleave(&self, f: Fetched) -> Result<(), Violation> {
-        let t = f.thread;
-        for r in decode_word(f.word).operands() {
+    /// Invariant 1 at ID for the decoded instruction `i` of thread `t`: no
+    /// operand (value or park flag) has an older write of its thread pending.
+    pub(crate) fn interleave_instr(&self, t: usize, i: Instr) -> Result<(), Violation> {
+        for r in i.operands() {
             let n = self.threads[t].pending.get(r.index()).copied().unwrap_or(0);
             if n != 0 {
                 return Err(self.violation(
@@ -235,7 +237,7 @@ impl Core {
         th.retired += 1;
         self.events.count_retire(&u);
         match second {
-            Some(b) => retired(t, &bundle::after_first(&self.threads[t].m, &u, b)),
+            Some(b) => bundle::with_after_first(&mut self.threads[t].m, &u, b, |m| retired(t, m)),
             None => retired(t, &self.threads[t].m),
         }
         Ok(())

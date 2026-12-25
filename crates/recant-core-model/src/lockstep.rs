@@ -61,7 +61,7 @@ pub fn there_and_back(
 /// [`there_and_back`] on `core` as built (its read-only region, if any,
 /// included), against the emulator from its threads' machines.
 pub fn there_and_back_on(mut core: Core, limit: u64) -> Result<Lockstep, String> {
-    let mut emus: Vec<Machine> = core.threads.iter().map(|t| t.m.clone()).collect();
+    let mut emus: Vec<Option<Machine>> = core.threads.iter().map(|t| Some(t.m.clone())).collect();
     let mut out = Lockstep {
         legs: vec![
             [Leg {
@@ -76,7 +76,8 @@ pub fn there_and_back_on(mut core: Core, limit: u64) -> Result<Lockstep, String>
     };
     for leg in 0..2 {
         if leg == 1 {
-            for (t, e) in emus.iter_mut().enumerate() {
+            for (t, slot) in emus.iter_mut().enumerate() {
+                let e = slot.as_mut().expect("emulator machine present");
                 let dir = e.dir.flip();
                 core.set_dir(t, dir).map_err(|v| v.to_string())?;
                 e.dir = dir;
@@ -86,14 +87,14 @@ pub fn there_and_back_on(mut core: Core, limit: u64) -> Result<Lockstep, String>
         let mut counts = ([0u64; 6], 0u64);
         let mut retired = vec![0u64; emus.len()];
         core.run(limit, |t, m| {
-            let e = std::mem::replace(&mut emus[t], Machine::new(Vec::new(), 0, 0));
+            let e = emus[t].take().expect("emulator machine present");
             if let Some(&w) = e.prog.get(step_pc(&e) as usize) {
                 let i = decode(w);
                 counts.0[Class::of(i).index()] += 1;
                 counts.1 += u64::from(!crate::mem::sequence(i).is_empty());
             }
             retired[t] += 1;
-            emus[t] = match emu_step(e) {
+            emus[t] = Some(match emu_step(e) {
                 Res::Run(e) => {
                     if first.is_none() && !same_state(&e, m) {
                         first = Some(format!("thread {t}, leg {leg}, after {} steps: {}", retired[t], diff(&e, m)));
@@ -106,13 +107,13 @@ pub fn there_and_back_on(mut core: Core, limit: u64) -> Result<Lockstep, String>
                     }
                     e
                 }
-            };
+            });
         })
         .map_err(|v| v.to_string())?;
         if let Some(f) = first {
             return Err(f);
         }
-        for (t, e) in emus.iter_mut().enumerate() {
+        for (t, slot) in emus.iter().enumerate() {
             let model = core.outcome(t);
             let trap = model.trap();
             if trap.is_none() {
@@ -124,6 +125,7 @@ pub fn there_and_back_on(mut core: Core, limit: u64) -> Result<Lockstep, String>
                 retired: retired[t],
                 trap,
             };
+            let e = slot.as_ref().expect("emulator machine present");
             let want = emu_step(e.clone());
             if want != model {
                 return Err(format!(

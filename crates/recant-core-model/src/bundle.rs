@@ -62,7 +62,7 @@ use recant_emu::encoding::decode as decode_word;
 use recant_emu::isa::{Instr, Reg};
 use recant_emu::machine::Machine;
 
-use crate::decode::{Resolved, decode};
+use crate::decode::{Resolved, decode_instr};
 use crate::invariants::{Invariant, Violation};
 use crate::mem::{Tick, sequence};
 use crate::pipeline::{Core, is_branch};
@@ -100,14 +100,94 @@ enum Kind {
     Alone,
 }
 
+const MISC_BR: u8 = 1 << 0;
+const MISC_DIR: u8 = 1 << 1;
+const MISC_INPUT: u8 = 1 << 2;
+const MISC_OUTPUT: u8 = 1 << 3;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct ResourceMask {
+    rf: u64,
+    misc: u8,
+    mem: Option<usize>,
+}
+
+impl ResourceMask {
+    const EMPTY: ResourceMask = ResourceMask {
+        rf: 0,
+        misc: 0,
+        mem: None,
+    };
+    const BR_DIR: ResourceMask = ResourceMask {
+        rf: 0,
+        misc: MISC_BR | MISC_DIR,
+        mem: None,
+    };
+
+    fn insert_reg(&mut self, r: Reg) {
+        self.rf |= 1u64 << r.index();
+    }
+
+    fn insert_flag(&mut self, r: Reg) {
+        self.rf |= 1u64 << (32 + r.index());
+    }
+
+    fn insert_reg_and_flag(&mut self, r: Reg) {
+        self.rf |= 0x0000_0001_0000_0001u64 << r.index();
+    }
+
+    fn overlaps_either(self, a: ResourceMask, b: ResourceMask) -> bool {
+        (self.rf & (a.rf | b.rf)) != 0
+            || (self.misc & (a.misc | b.misc)) != 0
+            || matches!(self.mem, Some(m) if a.mem == Some(m) || b.mem == Some(m))
+    }
+
+    fn first_overlap(self, a: ResourceMask, b: ResourceMask) -> Option<Resource> {
+        let rf = self.rf & (a.rf | b.rf);
+        if rf != 0 {
+            let regs = rf as u32;
+            if regs != 0 {
+                return Some(Resource::Reg(Reg::from_bits(regs.trailing_zeros())));
+            }
+            let flags = (rf >> 32) as u32;
+            return Some(Resource::Flag(Reg::from_bits(flags.trailing_zeros())));
+        }
+        if let Some(m) = self.mem
+            && (a.mem == Some(m) || b.mem == Some(m))
+        {
+            return Some(Resource::Mem(m));
+        }
+        let misc = self.misc & (a.misc | b.misc);
+        if misc & MISC_BR != 0 {
+            return Some(Resource::Br);
+        }
+        if misc & MISC_DIR != 0 {
+            return Some(Resource::Dir);
+        }
+        if misc & MISC_INPUT != 0 {
+            return Some(Resource::Input);
+        }
+        if misc & MISC_OUTPUT != 0 {
+            return Some(Resource::Output);
+        }
+        None
+    }
+}
+
 /// The pairing's static sets of `i`: reads, writes and kind, the same in
 /// both directions (a step and its undo touch the same resources).
-fn statics(i: Instr) -> (Vec<Resource>, Vec<Resource>, Kind) {
-    use Resource::{Flag, Reg as R};
+fn statics(i: Instr) -> (ResourceMask, ResourceMask, Kind) {
     let regs = |w: &[Reg], r: &[Reg]| {
-        let mut reads: Vec<Resource> = w.iter().chain(r).flat_map(|x| [R(*x), Flag(*x)]).collect();
-        reads.extend([Resource::Br, Resource::Dir]);
-        (reads, w.iter().map(|x| R(*x)).collect::<Vec<_>>())
+        let mut reads = ResourceMask::BR_DIR;
+        let mut writes = ResourceMask::EMPTY;
+        for &x in w {
+            reads.insert_reg_and_flag(x);
+            writes.insert_reg(x);
+        }
+        for &x in r {
+            reads.insert_reg_and_flag(x);
+        }
+        (reads, writes)
     };
     let plain = |w: &[Reg], r: &[Reg]| {
         let (reads, writes) = regs(w, r);
@@ -126,26 +206,24 @@ fn statics(i: Instr) -> (Vec<Resource>, Vec<Resource>, Kind) {
         Instr::Cswap { c, a, b } => plain(&[a, b], &[c]),
         Instr::Park { d } | Instr::Wake { d } | Instr::Parkz { d } | Instr::Wakez { d } => {
             let (reads, _) = regs(&[], &[d]);
-            (reads, vec![Flag(d)], Kind::Plain)
+            let mut writes = ResourceMask::EMPTY;
+            writes.insert_flag(d);
+            (reads, writes, Kind::Plain)
         }
         Instr::Mxor { d, a } | Instr::Exch { d, a } => {
             let (reads, writes) = regs(&[d], &[a]);
             (reads, writes, Kind::Mem)
         }
-        _ => (Vec::new(), Vec::new(), Kind::Alone),
+        _ => (ResourceMask::EMPTY, ResourceMask::EMPTY, Kind::Alone),
     }
 }
 
-/// W_A ∩ (R_B ∪ W_B) = ∅ ∧ W_B ∩ (R_A ∪ W_A) = ∅: the first resource that
-/// breaks it, if any.
+/// W_A ∩ (R_B ∪ W_B) = ∅ ∧ W_B ∩ (R_A ∪ W_A) = ∅.
 fn disjoint(
-    (ra, wa): (&[Resource], &[Resource]),
-    (rb, wb): (&[Resource], &[Resource]),
-) -> Option<Resource> {
-    let meets = |w: &[Resource], r: &[Resource], o: &[Resource]| {
-        w.iter().copied().find(|x| r.contains(x) || o.contains(x))
-    };
-    meets(wa, rb, wb).or_else(|| meets(wb, ra, wa))
+    (ra, wa): (ResourceMask, ResourceMask),
+    (rb, wb): (ResourceMask, ResourceMask),
+) -> bool {
+    !wa.overlaps_either(rb, wb) && !wb.overlaps_either(ra, wa)
 }
 
 /// The pairing rule: the instructions `a` then `b` (in the run's order)
@@ -153,13 +231,11 @@ fn disjoint(
 pub fn pairs(a: Instr, b: Instr) -> bool {
     let (ra, wa, ka) = statics(a);
     let (rb, wb, kb) = statics(b);
-    // the structural limits [I]: BR writers, horizons and stops alone; one
-    // data-memory access per bundle
     let limits = !matches!(
         (ka, kb),
         (Kind::Alone, _) | (_, Kind::Alone) | (Kind::Mem, Kind::Mem)
     );
-    limits && disjoint((&ra, &wa), (&rb, &wb)).is_none()
+    limits && disjoint((ra, wa), (rb, wb))
 }
 
 /// An issued member of a bundle, as ID made it: its micro-op, what it
@@ -176,32 +252,84 @@ pub struct Issued<'a> {
 
 impl Issued<'_> {
     /// Its effects, from the micro-op and its resolution: reads, writes.
-    fn effects(&self) -> (Vec<Resource>, Vec<Resource>) {
+    fn effects(&self) -> (ResourceMask, ResourceMask) {
         let u = self.u;
-        let ops = &u.regs[..u.nops];
-        let mut reads: Vec<Resource> = ops.iter().map(|r| Resource::Reg(*r)).collect();
-        reads.extend(ops.iter().map(|r| Resource::Flag(*r)));
-        reads.extend([Resource::Br, Resource::Dir]);
-        let mut writes: Vec<Resource> = u.writes.iter().map(|r| Resource::Reg(*r)).collect();
-        writes.extend(u.park.map(|(r, _)| Resource::Flag(r)));
+        let mut reads = ResourceMask::BR_DIR;
+        for &r in &u.regs[..u.nops] {
+            reads.insert_reg_and_flag(r);
+        }
+        let mut writes = ResourceMask::EMPTY;
+        for &r in u.writes.iter() {
+            writes.insert_reg(r);
+        }
+        if let Some((r, _)) = u.park {
+            writes.insert_flag(r);
+        }
         if let Some(a) = u.addr {
-            reads.push(Resource::Mem(a));
+            reads.mem = Some(a);
             if sequence(u.ctrl).contains(&Tick::Write) {
-                writes.push(Resource::Mem(a));
+                writes.mem = Some(a);
             }
         }
         if self.r.br != self.br || u.come.is_some() {
-            writes.push(Resource::Br);
+            writes.misc |= MISC_BR;
         }
         if self.r.pops {
-            reads.push(Resource::Input);
-            writes.push(Resource::Input);
+            reads.misc |= MISC_INPUT;
+            writes.misc |= MISC_INPUT;
         }
         if u.out.is_some() {
-            writes.push(Resource::Output);
+            writes.misc |= MISC_OUTPUT;
         }
         (reads, writes)
     }
+}
+
+struct Restore<'a> {
+    m: &'a mut Machine,
+    pc: u32,
+    mem: Option<(usize, u32)>,
+}
+
+impl Drop for Restore<'_> {
+    fn drop(&mut self) {
+        self.m.pc = self.pc;
+        if let Some((addr, val)) = self.mem {
+            self.m.mem[addr] = val;
+        }
+    }
+}
+
+pub(crate) fn with_after_first<R>(
+    m: &mut Machine,
+    a: &Uop,
+    b: &Uop,
+    f: impl FnOnce(&Machine) -> R,
+) -> R {
+    let saved_pc = m.pc;
+    let writes_mem = sequence(b.ctrl).contains(&Tick::Write);
+    let saved_mem = if let (Some(addr), true) = (b.addr, writes_mem) {
+        let wrote = b.val(b.writes[0]);
+        assert_eq!(
+            m.mem[addr], wrote,
+            "{:?} wrote {:#x} at {addr}",
+            b.ctrl, m.mem[addr]
+        );
+        let prev = m.mem[addr];
+        m.mem[addr] = b.results[0];
+        Some((addr, prev))
+    } else {
+        None
+    };
+    m.pc = if b.back { a.pc } else { b.pc };
+    let guard = Restore {
+        m,
+        pc: saved_pc,
+        mem: saved_mem,
+    };
+    let out = f(guard.m);
+    drop(guard);
+    out
 }
 
 /// The thread's state `m` after the first member `a` of a bundle retires,
@@ -234,15 +362,14 @@ pub fn after_first(m: &Machine, a: &Uop, b: &Uop) -> Machine {
 pub fn check(a: &Issued, b: &Issued) -> Result<(), String> {
     let (ra, wa) = a.effects();
     let (rb, wb) = b.effects();
-    // the rule evaluated here too, apart from the pairing's: each member's
-    // writes against everything the other touches
-    for (w, other) in [(&wa, [&rb, &wb]), (&wb, [&ra, &wa])] {
-        if let Some(x) = w.iter().find(|x| other.iter().any(|o| o.contains(x))) {
-            return Err(format!(
-                "{:?} and {:?} share {x:?}, written by one of them",
-                a.u.ctrl, b.u.ctrl
-            ));
-        }
+    if let Some(x) = wa
+        .first_overlap(rb, wb)
+        .or_else(|| wb.first_overlap(ra, wa))
+    {
+        return Err(format!(
+            "{:?} and {:?} share {x:?}, written by one of them",
+            a.u.ctrl, b.u.ctrl
+        ));
     }
     if a.u.addr.is_some() && b.u.addr.is_some() {
         return Err(format!(
@@ -296,18 +423,17 @@ impl Core {
     ) -> Result<Option<(Uop, Resolved)>, Violation> {
         let t = f.thread;
         let rule = self.pairing.expect("a second word only with dual issue");
-        if !rule(a.u.ctrl, decode_word(f.word)) {
+        let i = decode_word(f.word);
+        if !rule(a.u.ctrl, i) {
             self.events.unpaired += 1;
             return Ok(None);
         }
-        // invariant 1 before decode, as for the first lane
-        self.interleave(f)?;
-        self.events.count_decode(f.word);
+        self.interleave_instr(t, i)?;
+        self.events.count_decode_instr(i);
         self.threads[t].issued += 1;
         let br = self.threads[t].m.br;
-        let (u, r) = match decode(&self.threads[t].m, f) {
+        let (u, r) = match decode_instr(&self.threads[t].m, f, i) {
             Err(trap) => {
-                // fetched and not issued: it stops the thread after `a`
                 self.threads[t].stop = Some(trap);
                 self.events.traps += 1;
                 self.events.unpaired += 1;
@@ -324,3 +450,6 @@ impl Core {
         Ok(Some((u, r)))
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -6,21 +6,21 @@
 
 use recant_emu::isa::{Instr, Reg, sext16, zext16};
 
-use crate::uop::Uop;
+use crate::uop::{SmallWords, Uop};
 
 /// The values EX makes for `u`'s write targets, index for index with
 /// `u.writes`; EXCH and MXOR are left to MEM.
 pub fn execute(u: &mut Uop) {
     let v = |r: Reg| u.val(r);
     u.results = match u.ctrl {
-        Instr::Swap { a, b } => vec![v(b), v(a)],
-        Instr::Cswap { c, a, b } if v(c) != 0 => vec![v(b), v(a)],
-        Instr::Cswap { a, b, .. } => vec![v(a), v(b)],
-        Instr::Swapbr { .. } | Instr::In { .. } => vec![u.aux],
-        Instr::Burn { .. } => vec![0],
-        Instr::Exch { .. } | Instr::Mxor { .. } => Vec::new(),
-        _ if u.writes.len() == 1 => vec![alu(u)],
-        _ => Vec::new(),
+        Instr::Swap { a, b } => SmallWords::two(v(b), v(a)),
+        Instr::Cswap { c, a, b } if v(c) != 0 => SmallWords::two(v(b), v(a)),
+        Instr::Cswap { a, b, .. } => SmallWords::two(v(a), v(b)),
+        Instr::Swapbr { .. } | Instr::In { .. } => SmallWords::one(u.aux),
+        Instr::Burn { .. } => SmallWords::one(0),
+        Instr::Exch { .. } | Instr::Mxor { .. } => SmallWords::empty(),
+        _ if u.writes.len() == 1 => SmallWords::one(alu(u)),
+        _ => SmallWords::empty(),
     };
 }
 

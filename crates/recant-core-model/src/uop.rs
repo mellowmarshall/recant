@@ -3,6 +3,9 @@
 //! copies ([`Uop`]). The instruction word itself is carried to WB, which
 //! un-decodes from it (#2 §6 invariant 4).
 
+use std::fmt;
+use std::ops::Deref;
+
 use recant_emu::isa::{Instr, Reg};
 
 /// A pipeline stage. `Ex(k)` is EX sub-cycle `k` (0-based), `Mem(k)` MEM
@@ -94,8 +97,205 @@ impl Class {
     }
 }
 
+/// Up to `N` registers stored inline without heap allocation.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct SmallRegs<const N: usize> {
+    buf: [Reg; N],
+    len: u8,
+}
+
+impl<const N: usize> SmallRegs<N> {
+    /// An empty register list.
+    pub const fn empty() -> Self {
+        Self {
+            buf: [Reg::ZERO; N],
+            len: 0,
+        }
+    }
+
+    /// A one-register list.
+    pub const fn one(a: Reg) -> Self {
+        const { assert!(N >= 1) };
+        let mut buf = [Reg::ZERO; N];
+        buf[0] = a;
+        Self { buf, len: 1 }
+    }
+
+    /// A two-register list.
+    pub const fn two(a: Reg, b: Reg) -> Self {
+        const { assert!(N >= 2) };
+        let mut buf = [Reg::ZERO; N];
+        buf[0] = a;
+        buf[1] = b;
+        Self { buf, len: 2 }
+    }
+}
+
+impl<const N: usize> Default for SmallRegs<N> {
+    fn default() -> Self {
+        Self::empty()
+    }
+}
+
+impl<const N: usize> Deref for SmallRegs<N> {
+    type Target = [Reg];
+
+    fn deref(&self) -> &[Reg] {
+        &self.buf[..usize::from(self.len)]
+    }
+}
+
+impl<'a, const N: usize> IntoIterator for &'a SmallRegs<N> {
+    type Item = &'a Reg;
+    type IntoIter = std::slice::Iter<'a, Reg>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.buf[..usize::from(self.len)].iter()
+    }
+}
+
+impl<const N: usize> fmt::Debug for SmallRegs<N> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(&self.buf[..usize::from(self.len)], f)
+    }
+}
+
+/// Up to `N` 32-bit words stored inline without heap allocation.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct SmallWords<const N: usize> {
+    buf: [u32; N],
+    len: u8,
+}
+
+impl<const N: usize> SmallWords<N> {
+    /// An empty word list.
+    pub const fn empty() -> Self {
+        Self {
+            buf: [0; N],
+            len: 0,
+        }
+    }
+
+    /// A one-word list.
+    pub const fn one(a: u32) -> Self {
+        const { assert!(N >= 1) };
+        let mut buf = [0; N];
+        buf[0] = a;
+        Self { buf, len: 1 }
+    }
+
+    /// A two-word list.
+    pub const fn two(a: u32, b: u32) -> Self {
+        const { assert!(N >= 2) };
+        let mut buf = [0; N];
+        buf[0] = a;
+        buf[1] = b;
+        Self { buf, len: 2 }
+    }
+}
+
+impl<const N: usize> Default for SmallWords<N> {
+    fn default() -> Self {
+        Self::empty()
+    }
+}
+
+impl<const N: usize> Deref for SmallWords<N> {
+    type Target = [u32];
+
+    fn deref(&self) -> &[u32] {
+        &self.buf[..usize::from(self.len)]
+    }
+}
+
+impl<'a, const N: usize> IntoIterator for &'a SmallWords<N> {
+    type Item = &'a u32;
+    type IntoIter = std::slice::Iter<'a, u32>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.buf[..usize::from(self.len)].iter()
+    }
+}
+
+impl<const N: usize> fmt::Debug for SmallWords<N> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(&self.buf[..usize::from(self.len)], f)
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum ExOpsRepr {
+    Inline([[Option<Class>; 2]; 4], u8),
+    Spill(Vec<[Option<Class>; 2]>),
+}
+
+/// Active EX sub-cycles of a cycle snapshot, stored inline for up to 4 EX
+/// sub-cycles without heap allocation.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ExOps(ExOpsRepr);
+
+impl ExOps {
+    pub(crate) fn from_lanes(
+        ex: usize,
+        stages: &[Option<Uop>],
+        lane2: &[Option<Uop>],
+        dual: bool,
+    ) -> ExOps {
+        let at = |k: usize| {
+            [
+                stages[1 + k].as_ref().map(|u| Class::of(u.ctrl)),
+                if dual {
+                    lane2[1 + k].as_ref().map(|u| Class::of(u.ctrl))
+                } else {
+                    None
+                },
+            ]
+        };
+        if ex <= 4 {
+            let mut ops = [[None; 2]; 4];
+            for (k, slot) in ops.iter_mut().enumerate().take(ex) {
+                *slot = at(k);
+            }
+            ExOps(ExOpsRepr::Inline(ops, ex as u8))
+        } else {
+            ExOps(ExOpsRepr::Spill((0..ex).map(at).collect()))
+        }
+    }
+
+    /// The active EX sub-cycles as a slice (`[lane 0, lane 1]` per sub-cycle).
+    pub fn as_slice(&self) -> &[[Option<Class>; 2]] {
+        match &self.0 {
+            ExOpsRepr::Inline(ops, len) => &ops[..usize::from(*len)],
+            ExOpsRepr::Spill(ops) => ops,
+        }
+    }
+}
+
+impl Deref for ExOps {
+    type Target = [[Option<Class>; 2]];
+
+    fn deref(&self) -> &[[Option<Class>; 2]] {
+        self.as_slice()
+    }
+}
+
+impl<'a> IntoIterator for &'a ExOps {
+    type Item = &'a [Option<Class>; 2];
+    type IntoIter = std::slice::Iter<'a, [Option<Class>; 2]>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.as_slice().iter()
+    }
+}
+
+impl fmt::Debug for ExOps {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self.as_slice(), f)
+    }
+}
+
 /// A decoded instruction in flight, from ID to WB.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Uop {
     /// The barrel thread.
     pub thread: usize,
@@ -114,11 +314,11 @@ pub struct Uop {
     /// How many of `regs` and `vals` hold an operand.
     pub nops: usize,
     /// The registers only read: their copies are uncomputed in WB.
-    pub reads: Vec<Reg>,
+    pub reads: SmallRegs<3>,
     /// The registers written in WB, with `results`.
-    pub writes: Vec<Reg>,
+    pub writes: SmallRegs<2>,
     /// The values written, made by EX or MEM, index for index.
-    pub results: Vec<u32>,
+    pub results: SmallWords<2>,
     /// A park-flag write in WB: register and new flag.
     pub park: Option<(Reg, u32)>,
     /// A word latched at ID: the old BR (SWAPBR) or the input (IN_EXCH).

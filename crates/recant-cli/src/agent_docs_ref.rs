@@ -1,0 +1,191 @@
+#![doc = "Compact Edition 2027 syntax, reversibility, and debug-RPC reference sections for agent onboarding."]
+
+use crate::args_flags::COMMANDS;
+use crate::lint::Rule;
+use recant_ast::diag::CODES;
+use recant_syntax::laws::LAWS;
+use std::fmt::Write;
+use std::fs;
+use std::path::Path;
+
+const PROJECT_MARKER: &str = "recant-agent-onboarding-v1";
+
+pub(crate) fn render_project_agents_md(project_name: &str) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "<!-- {PROJECT_MARKER} -->");
+    let _ = writeln!(out, "# {project_name} — Agent Instructions\n");
+    out.push_str("This is an Edition 2027 Recant project. Read `SKILL.md` for syntax, CLI subcommands, diagnostic families, lint rules, and reversible debugging RPC.\n\n");
+    out.push_str("## Required Verification Loop\n\n```sh\n");
+    out.push_str("recant check --json\n");
+    out.push_str("recant test --engine both --opt --json\n");
+    out.push_str("recant fix --check --json\n");
+    out.push_str("recant doctor --project . --agent --json\n");
+    out.push_str("```\n\n");
+    out.push_str("## Editing Rules\n\n");
+    out.push_str("- Keep `edition \"2027\"` at the top of every `.rc` module.\n");
+    out.push_str("- Use reversible updates (`+=`, `-=`, `^=`, `rotl=`, `rotr=`, `<=>`), `with { let ... } { ... }` for scratch values, and `#[budget(erased_bits <= 0)]` for zero-burn kernels.\n");
+    out.push_str("- Run `recant fix` after edits to apply verified lint rewrites and canonical formatting in one pass.\n");
+    out.push_str("- Use `recant debug <file.rc> --rpc` for deterministic JSON-RPC forward/backward stepping, diffs, watches, and reversibility audits.\n");
+    out
+}
+
+pub(crate) fn render_project_skill_md(project_name: &str) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "<!-- {PROJECT_MARKER} -->");
+    let _ = writeln!(out, "# {project_name} — Recant Skill Reference\n");
+    out.push_str(EDITION_2027_SYNTAX);
+    out.push('\n');
+    out.push_str(DEBUG_RPC_SPEC);
+    out.push_str("\n## Live CLI Subcommands\n\n");
+    let names: Vec<&str> = COMMANDS.iter().map(|c| c.name).collect();
+    let _ = writeln!(out, "`{}`\n", names.join("`, `"));
+    let families = crate::agent_docs::diagnostic_families();
+    let family_tags: Vec<String> = families
+        .iter()
+        .map(|k| format!("`R-{}`", k.tag()))
+        .collect();
+    let _ = writeln!(
+        out,
+        "## Live Tables Summary\n\n- Diagnostic codes: {} across {} families ({}).",
+        CODES.len(),
+        families.len(),
+        family_tags.join(", "),
+    );
+    let first_lint = Rule::ALL.first().map_or("LINT-001", |r| r.fields().0);
+    let last_lint = Rule::ALL.last().map_or("LINT-027", |r| r.fields().0);
+    let _ = writeln!(
+        out,
+        "- Lint rules: {} (`{first_lint}`..`{last_lint}`).",
+        Rule::ALL.len()
+    );
+    let _ = writeln!(out, "- Laws: `L1`..`L{}`.\n", LAWS.len());
+    out
+}
+
+pub(crate) fn check_project_docs(project_dir: &Path) -> Result<String, (bool, String)> {
+    let agents_path = project_dir.join("AGENTS.md");
+    let skill_path = project_dir.join("SKILL.md");
+    let mut missing = Vec::new();
+    for (name, path) in [("AGENTS.md", &agents_path), ("SKILL.md", &skill_path)] {
+        if !path.is_file() {
+            missing.push(name);
+        }
+    }
+    if !missing.is_empty() {
+        return Err((true, format!("missing {}", missing.join(", "))));
+    }
+    let agents = fs::read_to_string(&agents_path)
+        .map_err(|e| (false, format!("{}: {e}", agents_path.display())))?;
+    let skill = fs::read_to_string(&skill_path)
+        .map_err(|e| (false, format!("{}: {e}", skill_path.display())))?;
+    if agents.trim().is_empty() || skill.trim().is_empty() {
+        return Err((false, "AGENTS.md or SKILL.md is empty".into()));
+    }
+    for required in ["recant check", "recant test", "recant fix", "recant debug"] {
+        if !agents.contains(required) && !skill.contains(required) {
+            return Err((false, format!("project agent docs omit `{required}`")));
+        }
+    }
+    if !skill.contains("edition \"2027\"") || !skill.contains("--rpc") {
+        return Err((
+            false,
+            "project SKILL.md is missing Edition 2027 or --rpc reference".into(),
+        ));
+    }
+    Ok(format!(
+        "AGENTS.md + SKILL.md ({} cmds, {} lints)",
+        COMMANDS.len(),
+        Rule::ALL.len()
+    ))
+}
+
+pub(crate) const EDITION_2027_SYNTAX: &str = "\
+## Edition 2027 Syntax & Reversibility Idioms
+
+Start every new kernel with `edition \"2027\"`. Modules without an edition header default to legacy edition `\"2026\"` (`procedure`/`call`/`uncall`).
+
+- **Types**: `bool`, `i8`, `u8`, `i16`, `u16`, `i32`, `u32`, `i64`, `u64`, fixed arrays `[T; N]`, matrices `[[T; M]; N]`, tuples `(A, B)`, `struct`, `enum`, `type` aliases, and `const` / `const fn` / `const assert`.
+- **Reversible updates only** (no destructive `=` on runtime state):
+  - `x += e`, `x -= e`, `x ^= e`, `x rotl= e`, `x rotr= e` (`e` must not read `x`; Law L1).
+  - `x <=> y` swaps storage (works on scalars, structs, and whole fixed arrays; operands must be disjoint).
+- **Procedures, generics, traits, visibility & effects**:
+  - Declare `fn name(a: &u32, b: &mut u32) { ... }` or `impl Type { fn m(&mut self, ...) { ... } }` (with compile-time monomorphized `<T>` / `<const N: usize>` generics and static `trait Name` / `impl Trait for Type`).
+  - Mark exported items and `impl` members `pub`; declare capability/failure effects with `needs(...)` and `fails(...)` (`R-VIS-*`, `R-EFF-*`).
+  - Invoke forward with `cant f(&a, &mut b)` or `cant p.m(...)`; invoke exact inverse with `recant f(&a, &mut b)` or `recant p.m(...)`.
+- **Packages & incremental cache**:
+  - `recant.toml` resolves local and content-verified remote git/URL dependencies pinned in `recant.lock`; `.recant/store` accelerates `check`/`lint`/`test` (`--fast`, `--affected`, `--trace-phases`, `--no-cache`).
+- **Automatic uncomputation (Law L6, preferred)**:
+  - `with { let t: u32 = x + 1; ... } { out ^= t }` computes setup, runs body, then synthesizes the exact inverse of setup and asserts ancilla zeroing. Setup must have no `burn`, `park`/`wake`, or I/O horizon; body must not mutate setup dependencies.
+- **Explicit ancillas (Law L7)**:
+  - `local t: u32 = init { ... } delocal t = final` checks entry/exit values without erasure.
+- **Control flow**:
+  - `if cond { ... } else { ... }` (auto-preserves unmodified condition; add `fi exit_cond` when branches modify the condition).
+  - `for i in 0..N { ... }` (inclusive `0..=N`, `.rev()`, `.step_by(K)`).
+  - `match value { Variant(v) => { ... }, _ => {} }`, `if let Variant(v) = value { ... }`, `retag state: Enum::A -> Enum::B`.
+- **Charge & secrecy (Laws L2, L8)**:
+  - `park x` / `wake x` (peak hold), `parkz x` / `wakez x` (zero hold). Every path must restore charge state before exit.
+  - `secret` propagates through fields, arrays, and calls; secrets never control branches, index memory, set shift/rotate counts, or flow to public words without `declassify(e)`.
+- **Contracts, budgets & run vectors**:
+  - `requires ...`, `ensures ...` (with `old(x)`), `#[budget(erased_bits <= 0, data <= N)]`, and inline `// run: [in...] -> [out...]` vectors verified forward and backward by `recant test --engine both`.
+
+```recant
+edition \"2027\"
+
+struct Pair { sum: u32, diff: u32 }
+x: u32
+y: u32
+out: Pair
+
+#[budget(erased_bits <= 0)]
+fn sum_diff(a: &u32, b: &u32, r: &mut Pair)
+  requires r.sum == 0
+  requires r.diff == 0
+  ensures r.sum == a + b
+  ensures r.diff == b - a
+{
+  with { let t: u32 = a } {
+    r.sum += t + b
+    r.diff += b - t
+  }
+}
+
+fn main() {
+  cant sum_diff(&x, &y, &mut out)
+}
+// run: [5, 7, 0, 0, 0] -> [5, 7, 12, 2, 0]
+```
+";
+
+pub(crate) const DEBUG_RPC_SPEC: &str = "\
+## Structured JSON-RPC Reversible Debugger (`recant debug --rpc`)
+
+Run `recant debug FILE.rc --rpc [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...] [--named]` to speak deterministic newline-delimited JSON on stdin/stdout with zero ANSI escape codes and zero interactive prompts. Each non-empty request line produces exactly one flushed JSON response line (`schema: \"recant.debug.rpc.v1\"`).
+
+- **Request shape**: `{\"id\": 1, \"method\": \"<verb>\", \"params\": { ... }}` (top-level parameters are also accepted when `params` is omitted).
+- **Verbs**:
+  - `step` (`count?: u64`, default `1`): step forward.
+  - `step_back` / `rstep` (`count?: u64`, default `1`): step backward, restoring exact prior registers, memory, and park flags.
+  - `continue`: run forward until breakpoint, watch, stop, or completion.
+  - `reverse_continue`: run backward until breakpoint, watch, or step `0`.
+  - `breakpoint_set` (`line?: u64`, `proc?: string`, `target?: u64|string`, `condition?: string`): add breakpoint.
+  - `breakpoint_clear` (`breakpoint_id?: u64`, `all?: bool`): remove one or all breakpoints.
+  - `breakpoints`: list active breakpoints.
+  - `state` (`path?: string`): inspect current state and optional typed path without moving cursor.
+  - `diff` (`from?: u64|\"init\"|\"prev\"|\"now\"`, `to?: ...`): register, park-flag, and memory delta (default: since previous step).
+  - `watch` (`action?: \"set\"|\"clear\"|\"list\"`, `target?: string`, `condition?: string`, `all?: bool`): manage watches.
+  - `audit` (`proc?: string`): inspect `reversible`, `zero_burn`, `burns`, `burn_events`, `parks`, `park_flags`, `io`, `horizons`, `ancillas`, and `dirty_ancillas`.
+  - `goto` (`step: u64|\"init\"|\"prev\"|\"now\"`), `restart`: jump without triggering breakpoints.
+  - `quit`: close the session cleanly with exit code `0`.
+- **Response fields (always present)**: `schema`, `ok`, `id`, `method`, `pc` (`proc`, `block`, `instr`, `line`, `col`, `depth`), `step`, `total_steps`, `direction`, `registers`, `memory`, `parks`, `diff` (`from`, `to`, `registers`, `memory`), `stopped_reason`, `error`.
+
+## Verification & Fix Loop
+
+```sh
+recant doctor --agent --json
+recant check FILE.rc --json
+recant test FILE.rc --engine both --opt --json
+recant fix --check --json FILE.rc
+recant fix --json FILE.rc
+recant debug FILE.rc --rpc
+```
+";

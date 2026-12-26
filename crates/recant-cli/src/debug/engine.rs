@@ -31,6 +31,7 @@ impl Breakpoint {
 
 pub(super) struct Session {
     pub names: Vec<String>,
+    pub declared: usize,
     pub procedures: Vec<String>,
     pub report: TraceReport,
     pub state: State,
@@ -79,10 +80,16 @@ fn apply(names: &[String], state: &mut State, delta: &TraceDelta, forward: bool)
 }
 
 impl Session {
-    pub fn new(names: Vec<String>, procedures: Vec<String>, report: TraceReport) -> Self {
+    pub fn new(
+        names: Vec<String>,
+        declared: usize,
+        procedures: Vec<String>,
+        report: TraceReport,
+    ) -> Self {
         Self {
             state: report.initial_state.clone(),
             names,
+            declared,
             procedures,
             report,
             cursor: 0,

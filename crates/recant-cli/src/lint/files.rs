@@ -49,7 +49,7 @@ fn walk(path: &Path, explicit: bool, paths: &mut BTreeSet<PathBuf>) -> io::Resul
     Ok(())
 }
 
-pub(super) fn replace(path: &Path, original: &str, edited: &str) -> Result<(), Exit> {
+pub(crate) fn replace(path: &Path, original: &str, edited: &str) -> Result<(), Exit> {
     replace_file(path, original, edited)
         .map_err(|e| fail(Exit::Io, format!("{}: {e}", path.display())))
 }

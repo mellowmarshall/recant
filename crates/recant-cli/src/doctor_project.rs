@@ -323,9 +323,21 @@ pub(super) fn checks(dir: &Path) -> Vec<Check> {
     let n = sources(&dir);
     out.push(if n > 0 {
         let version = Some(count(n, ".rc file", ".rc files"));
-        check("sources", Status::Ok, Some(dir), version, SOURCES.into())
+        check(
+            "sources",
+            Status::Ok,
+            Some(dir.clone()),
+            version,
+            SOURCES.into(),
+        )
     } else {
-        check("sources", Status::Missing, Some(dir), None, SOURCES.into())
+        check(
+            "sources",
+            Status::Missing,
+            Some(dir.clone()),
+            None,
+            SOURCES.into(),
+        )
     });
     if let Some(m) = parsed {
         if let Some(rel) = &m.energy.budgets {
@@ -343,6 +355,9 @@ pub(super) fn checks(dir: &Path) -> Vec<Check> {
         if m.dependency_count() > 0 {
             out.push(dependencies(&m));
         }
+    }
+    if let Some(agent_check) = super::agent::project_optional_check(&dir) {
+        out.push(agent_check);
     }
     out
 }

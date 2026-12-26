@@ -5,9 +5,13 @@ pub(crate) fn summary(flag: &str) -> &'static str {
         "--max-events" => "Maximum retained debugger events (default 100000)",
         "--commands" => "Run debugger or REPL commands separated by semicolons or newlines",
         "--script" => "Read debugger or REPL commands from FILE, or - for stdin",
+        "--rpc" => "Run newline-delimited JSON-RPC reversible debugging over stdin/stdout (debug)",
+        "--agent" => {
+            "Scaffold Edition 2027 agent onboarding files (init), or check agent-tooling and SKILL.md/llms.txt sync (doctor)"
+        }
         "--load" => "Load an edition 2027 source file into the REPL session",
         "--check" => {
-            "Check formatting (fmt), binding drift against --out (bindgen), or doc links and coverage (doc --check) without writing"
+            "Check formatting (fmt), combined lint/format drift (fix), binding drift against --out (bindgen), or doc links and coverage (doc --check) without writing"
         }
         "--doc" => {
             "Run fenced recant or rc doc-tests in comments instead of // run: vectors (test)"
@@ -24,7 +28,7 @@ pub(crate) fn summary(flag: &str) -> &'static str {
         }
         "--write" => "Write canonical source formatting in place",
         "--diff" => {
-            "Print a unified diff to canonical source formatting (fmt), of binding drift (bindgen --check), or of verified lint rewrites (lint)"
+            "Print a unified diff to canonical source formatting (fmt), of binding drift (bindgen --check), of verified lint rewrites (lint), or of combined lint and formatting fixes (fix)"
         }
         "--stdin-filepath" => {
             "Name stdin (-) in fmt diagnostics, diffs and JSON (also lint and check, where it resolves imports), or in the cost report, where it resolves imports and the project, or in mir, where it resolves imports, or in build, where it resolves imports and the project, or in bindgen, where it resolves imports, or in run, where it resolves imports, or in profile, where it resolves imports and the project, or in analyze, where it resolves imports and the project, or in fuzz, where it resolves imports and the project, or in bench, where it resolves imports and the project, or in harness, where it resolves imports and the project, or in debug, where it resolves imports and the project, or in diff, where it names the stdin side and resolves its imports and project, or in doc, where it names the module and resolves its imports, links and project, or in test, where it names the module and resolves its imports, doc-tests and project"

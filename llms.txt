@@ -1,0 +1,198 @@
+# Recant
+
+> Reversible programming language, compiler, formal verifier, thermodynamic cost analyzer, and PISA-T toolchain.
+
+Generated deterministically by `recant-agent-docs` (`scripts/generate/all.sh`). Start new kernels with `edition "2027"`.
+
+## Verification & Agent Loop
+
+- `recant init DIR --agent`: scaffold an Edition 2027 project with `AGENTS.md`, `SKILL.md`, and starter tests.
+- `recant doctor --agent --json`: verify toolchain binaries, stdlib, Z3, debug RPC, `recant fix`, and `SKILL.md`/`llms.txt` sync.
+- `recant check FILE.rc --json`: static syntax, well-formedness, secrecy, charge, and budget checks.
+- `recant test FILE.rc --engine both --opt --json`: run `// run:` vectors forward and backward on R-MIR and PISA-T.
+- `recant fix [--check|--diff] [--json] [PATH...]`: verified `lint --fix` followed by canonical `fmt` in one idempotent pass.
+- `recant debug FILE.rc --rpc`: newline-delimited JSON-RPC reversible debugger (`step`, `step_back`/`rstep`, `continue`, `reverse_continue`, `breakpoint_set`, `breakpoint_clear`, `state`, `diff`, `watch`, `audit`, `quit`).
+
+## CLI Subcommands (27)
+
+- `recant debug`: Inspect execution with reversible steps, breakpoints and watches [flags: --store, --set, --input, --backward, --fuel, --budget, --opt, --zero-burn, --max-events, --stdin-filepath, --commands, --script, --json, --rpc, --named]
+- `recant fmt`: Format source to stdout, check formatting, or write canonical files [flags: --check, --write, --diff, --json, --stdin-filepath]
+- `recant init`: Initialize a Recant project from a minimal, crypto, dsp, ecc or lib template [flags: --name, --edition, --template, --agent, --json]
+- `recant check`: Check Recant files or directories, optionally proving contracts or budgets [flags: --json, --format, --prove, --explain, --budgets, --params, --stdin-filepath, --no-cache, --fast, --trace-phases, --library, --fail-fast, --zero-burn]
+- `recant test`: Discover and run .rc test vectors across MIR and PISA-T engines [flags: --stdin-filepath, --engine, --filter, --opt, --prove, --budgets, --params, --list, --fail-fast, -x, --affected, --fast, --no-cache, --trace-phases, --json, --format, --doc, --zero-burn]
+- `recant lint`: Check .rc sources for avoidable thermodynamic costs [flags: --fix, --diff, --json, --format, --rule, --exclude, --params, --no-cache, --stdin-filepath]
+- `recant fix`: Apply verified lint rewrites and canonical formatting in one idempotent pass [flags: --check, --diff, --json, --params, --rule, --exclude]
+- `recant doc`: Generate Markdown, HTML, or JSON docs for contracts, secrecy, and energy bounds [flags: --out, --format, --params, --json, --check, --test, --deny-missing-docs, --engine, --opt, --zero-burn, --stdin-filepath]
+- `recant harness`: Gate a candidate kernel on static checks, golden vectors, proofs, and budgets [flags: --vectors, --budgets, --params, --prove, --json, --zero-burn, --stdin-filepath]
+- `recant laws`: List the built-in Recant laws L1 through L12 [flags: --json]
+- `recant editions`: List supported Recant language editions and the default edition [flags: --json]
+- `recant doctor`: Verify installed Recant toolchain binaries, stdlib, pinned Z3, and optional tools [flags: --json, --project, --strict, --agent]
+- `recant mir`: Print a program's lowered R-MIR representation [flags: --opt, --opt-pebble, --opt-park, --opt-sched, --dot, --json, --proc, --stats, --callgraph, --invert, --zero-burn, -o, --stdin-filepath]
+- `recant bindgen`: Generate C99, C++20, Go, safe Rust or Python 3 host bindings for a Recant kernel [flags: --lang, --target, --out, --name, --opt, --consts, --check, --json, --zero-burn, --diff, --stdin-filepath]
+- `recant build`: Compile a Recant program to PISA-T assembly or native C99 [flags: -o, --emit, --opt, --opt-pebble, --opt-park, --opt-sched, --msize, --budgets, --stats, --json, --zero-burn, --stdin-filepath]
+- `recant run`: Execute main forward or backward on R-MIR or the PISA-T emulator [flags: --opt, --opt-pebble, --opt-park, --opt-sched, --trace, --trace-limit, --json, --named, --store, --set, --input, --backward, --round-trip, --engine, --fuel, --budget, --steps, --zero-burn, --stdin-filepath]
+- `recant profile`: Count R-MIR and PISA-T steps by class, with an optional energy multiplier or Recant-Core ledger [flags: --lift, --store, --set, --input, --fuel, --budget, --steps, --opt, --opt-pebble, --opt-park, --opt-sched, --json, --energy, --core, --params, --cmos-ops, --cmos-rv32, --zero-burn, --stdin-filepath]
+- `recant analyze`: Attribute energy cost and thermodynamic tier per procedure and source line [flags: --lift, --opt, --store, --set, --input, --fuel, --budget, --steps, --json, --params, --cmos-ops, --cmos-rv32, --deny-thermodynamic-loss, --zero-burn, --stdin-filepath]
+- `recant diff`: Compare instructions, energy, cost bounds, and proofs across two files or git revisions [flags: --json, --markdown, --params, --stdin-filepath, --prove, --opt, --zero-burn, --set, --store, --fuel, --budget, --steps, --fail-on-regression, --max-regression-pct]
+- `recant cost`: Infer static worst-case event counts and check entry-point budgets [flags: --stdin-filepath, --lift, --json, --markdown, --budgets, --params, --opt, --proc, --summary, --zero-burn]
+- `recant netlist`: Emit tool-free 2LAL CMOS Verilog or optical Clements MZI netlists from a Recant program [flags: --target, --width, --zero, --top, --verify, --json, -o]
+- `recant onnx`: Import and verify a QDQ-quantized ONNX model as reversible R-MIR [flags: --json, --emit-rc, --verify-ort, --row]
+- `recant fuzz`: Fuzz contracts, reversal, engines and optimizer equivalence with shrinking [flags: --opt, --replay, --set, --named, --iterations, --seed, --engine, --max-steps, --corpus, --no-shrink, --max-attempts, --json, --zero-burn, --stdin-filepath]
+- `recant bench`: Verify and time a program on R-MIR, PISA-T or natively, optionally against the optimizer or C [flags: --store, --set, --input, --engine, --against, --iterations, --warmup, --fuel, --budget, --steps, --opt, --compare-opt, --round-trip, --zero-burn, --json, --markdown, --save-baseline, --baseline, --fail-on-regression, --max-regression-pct, --stdin-filepath]
+- `recant repl`: Evaluate, define and run edition 2027 code forward and backward in a live scratchpad [flags: --load, --commands, --script, --opt, --fuel, --budget, --engine, --steps, --json]
+- `recant completions`: Generate shell completion scripts for bash, zsh, or fish [choices: bash|zsh|fish]
+- `recant man`: Generate roff man(7) manual pages for Recant CLI tools [choices: recant|recant-emu|recant-fmt|recant-lsp; flags: --out]
+
+## Diagnostic Code Families (65 Codes)
+
+- `R-LEX-*` (lexical, 2): R-LEX-001 (bad-character), R-LEX-002 (bad-literal; L9)
+- `R-SYN-*` (syntax, 2): R-SYN-001 (syntax), R-SYN-002 (too-deep)
+- `R-WF-*` (well-formedness, 30): R-WF-001 (duplicate), R-WF-002 (no-main), R-WF-003 (undeclared; L3), R-WF-004 (self-update; L1), R-WF-005 (self-swap; L1), R-WF-006 (unknown-procedure; L3), R-WF-007 (shadow; L7), R-WF-008 (unmatched-delocal; L1/L7), R-WF-009 (index-write; L1/L10), R-WF-010 (for-bounds; L10), R-WF-011 (wrong-arity; L3), R-WF-012 (aliased-argument; L2), R-WF-013 (param-recursion; L10), R-WF-014 (array-size; L3), R-WF-015 (raw-memory-mix; L3), R-WF-016 (array-kind; L3), R-WF-017 (invalid-const; L3), R-WF-018 (unknown-struct; L3), R-WF-019 (unknown-field; L3), R-WF-020 (struct-kind; L3), R-WF-021 (contract-scope), R-WF-022 (contract-effect), R-WF-023 (misplaced-old), R-WF-024 (memory-read; L2), R-WF-025 (import; L3), R-WF-026 (if-condition-write; L1), R-WF-027 (type-mismatch; L3/L4), R-WF-028 (with-uncompute; L6), R-WF-029 (enum-definition; L3), R-WF-030 (match-pattern; L1)
+- `R-SEC-*` (secret, 4): R-SEC-001 (secret-control; L8), R-SEC-002 (secret-address; L8), R-SEC-003 (secret-operation; L8), R-SEC-004 (secret-flow; L8)
+- `R-CHG-*` (charge, 10): R-CHG-001 (parked-access; L2), R-CHG-002 (wake-live; L2), R-CHG-003 (wake-mode; L2), R-CHG-004 (park-parked; L2), R-CHG-005 (join-flags; L2), R-CHG-006 (loop-flags; L2), R-CHG-007 (call-flags; L2), R-CHG-008 (end-parked; L2), R-CHG-009 (borrow-mutation; L2), R-CHG-010 (borrow-conflict; L2)
+- `R-NRG-*` (energy, 4): R-NRG-001 (statement-events; L4), R-NRG-002 (unbounded; L5/L10), R-NRG-003 (over-budget; L5), R-NRG-004 (thermodynamic-loss; L5)
+- `R-LIM-*` (limit, 1): R-LIM-001 (too-many)
+- `R-EDT-*` (edition, 1): R-EDT-001 (unknown-edition; L12)
+- `R-VIS-*` (visibility, 1): R-VIS-001 (private-item)
+- `R-EFF-*` (effect, 3): R-EFF-001 (undeclared-capability; L4), R-EFF-002 (undeclared-trap; L3), R-EFF-003 (unknown-effect)
+- `R-GEN-*` (generic, 3): R-GEN-001 (generic-arity; L3), R-GEN-002 (generic-recursion; L10), R-GEN-003 (generic-bound; L3)
+- `R-TRT-*` (trait, 4): R-TRT-001 (unknown-trait; L3), R-TRT-002 (missing-trait-item; L3), R-TRT-003 (trait-mismatch; L3), R-TRT-004 (duplicate-trait-impl; L3)
+
+## Lint Rules (27)
+
+- `LINT-001` `manual-uncompute` [L6]
+- `LINT-002` `avoidable-burn` [L2/L4]
+- `LINT-003` `idle-park` [L7]
+- `LINT-004` `redundant-fi` [L1]
+- `LINT-005` `redundant-skip` [L1]
+- `LINT-006` `identity-cast` [L1]
+- `LINT-007` `zero-update` [L1]
+- `LINT-008` `inverse-pair` [L1]
+- `LINT-009` `unused-const-mut` [L11]
+- `LINT-010` `redundant-rotate` [L1]
+- `LINT-011` `unused-local` [L7]
+- `LINT-012` `self-swap` [L1]
+- `LINT-013` `double-swap` [L1]
+- `LINT-014` `unused-const-let` [L11]
+- `LINT-015` `empty-else` [L1]
+- `LINT-016` `redundant-match-guard` [L1]
+- `LINT-017` `redundant-assert` [L1]
+- `LINT-018` `double-negation` [L1]
+- `LINT-019` `zero-shift` [L1]
+- `LINT-020` `empty-with` [L1]
+- `LINT-021` `identity-op` [L1]
+- `LINT-022` `redundant-bool-cmp` [L1]
+- `LINT-023` `self-comparison` [L1]
+- `LINT-024` `idempotent-op` [L1]
+- `LINT-025` `self-cancel` [L1]
+- `LINT-026` `redundant-bool-logic` [L1]
+- `LINT-027` `noop-const-assign` [L1]
+
+## Built-in Laws (12)
+
+- `L1` (enforced) Reversibility: every statement has an inverse: an update does not read its own word, a swap names two words, an `if` and a loop carry exit assertions, a `delocal` uncomputes its `local`, and `uncall` runs a procedure backward; a run whose assertion fails stops with a defined reason [codes: R-WF-004, R-WF-005, R-WF-008, R-WF-009, R-WF-026, R-WF-030]
+- `L2` (enforced) Linear charge: each word has one owner: live places may have overlapping shared read-only borrows or one exclusive borrow; a parked word must be woken in its parking mode before use, memory words move by swap or XOR, and erasure is only burn [codes: R-WF-012, R-WF-024, R-CHG-001, R-CHG-002, R-CHG-003, R-CHG-004, R-CHG-005, R-CHG-006, R-CHG-007, R-CHG-008, R-CHG-009, R-CHG-010]
+- `L3` (partial) No undefined behavior: every operation has a defined result or a defined stop (core.bend `exec`), and names, kinds, arities and constants are checked statically; that a procedure never stops is proved only for a procedure with a contract or an annotated `from` loop (`recant check --prove`; with `invariant` and `decreases` clauses on each loop, for every input) [codes: R-WF-003, R-WF-006, R-WF-011, R-WF-014, R-WF-015, R-WF-016, R-WF-017, R-WF-018, R-WF-019, R-WF-020, R-WF-029, R-WF-025, R-WF-027, R-EFF-002, R-GEN-001, R-GEN-003, R-TRT-001, R-TRT-002, R-TRT-003, R-TRT-004]
+- `L4` (enforced) No hidden energy: every operation that costs energy (burn, fan-out, park, memory, control, and the `in_exch`, `in_end` and `out_commit` I/O horizons) is a statement in the source, with no overloading, exception or implicit conversion; `recant cost` gives each statement's events [codes: R-NRG-001, R-WF-027, R-EFF-001]
+- `L5` (partial) Cost soundness: each procedure's worst-case event counts are inferred from the R-MIR with no run, and an entry point over its budget (config/energy.budgets, or its own `#[budget(CLASS <= N, ...)]` attribute, checked by recant check, cost, build and harness at every specialization) is refused; a procedure under `#[deny(thermodynamic_loss)]` that is Tier B on a measured run is refused; the attojoule figures are labelled by the parameter set: the default `stage2-10MHz` is CALIBRATED gate-closed (#23, PR #995) with its [I] inputs listed, `stage2-1MHz` stays UNCALIBRATED gate-open [codes: R-NRG-002, R-NRG-003, R-NRG-004]
+- `L6` (enforced) Safe automatic uncomputation: `with s do b end` runs the setup `s`, the body `b`, then the exact structural inverse of `s`, which the compiler synthesizes, with each `let x = e` of the setup a scoped temporary that is zero again at `end`; the setup holds no `burn`, `park`, `wake` or I/O horizon (directly or through a call), and the body writes no variable, temporary, struct field, array or memory word that the setup reads or writes (Bennett disjointness) [codes: R-WF-028]
+- `L7` (enforced) Clean ancilla, bounded garbage: every ancilla is a `local` whose `delocal` names the same word and the value that uncomputes it, asserted at scope exit (a run that leaves garbage stops with SAssert); each local is new in its scope, so a procedure's ancilla storage is its static slot count [codes: R-WF-007, R-WF-008]
+- `L8` (enforced) Constant power: a `secret` word (a declared variable, array, struct field or whole struct, parameter, `local` or `let`) never decides control flow, never addresses memory, is never burned or used as a rotation or shift amount, and never flows into a public word, directly or through a call (argument secrecy matches each parameter's, leaf by leaf), except through the explicit `declassify(e)`; so a program's statements, addresses and erasures are the same for every secret, and its power trace with them [codes: R-SEC-001, R-SEC-002, R-SEC-003, R-SEC-004]
+- `L9` (partial) Hardware fidelity: words are 32-bit and modular as on PISA-T, with no floating point; the backend certificates prove compiled programs against the R-MIR and recant-emu runs PISA-T bit for bit, but not every program's build is certified [codes: R-LEX-002]
+- `L10` (partial) Termination and bounded resources: a `for` loop has constant bounds and owns its index, a procedure with a fixed-size array parameter does not recurse, a recursion stops when its frames pass 64 words, the cost inference names every loop with no proven bound, and a contract proof shows its run ends within its fuel; a `from` loop with `invariant` and `decreases` clauses is proved to end for every input (its measure falls on each return, so at most 2^32 returns) by `recant check --prove`; an unannotated `from` loop's termination is not proved, and a run is bounded by fuel [codes: R-WF-009, R-WF-010, R-WF-013, R-NRG-002, R-GEN-002]
+- `L11` (partial) Semantic preservation: the lowering, backend, rewrite and lift certificates are proved by the pinned Z3 and recorded in certs.lock, and `--opt-pebble`/`--opt-park` certify loop-free rewrites live with Z3 `forward_equiv`; edition-2027 elaboration, recant-cgen, recant-netlist, and `--opt-sched` do not emit certificates yet
+- `L12` (enforced) Edition stability: each module may declare edition "2026" or "2027" and defaults to "2026" when omitted; an unsupported edition is rejected with R-EDT-001; diagnostic codes are permanent and their numbers are never reused [codes: R-EDT-001]
+
+## Standard Library Index (81 Modules)
+
+- `std/aead.rc` (edition 2027): AEAD_CHACHA20_POLY1305 (RFC 8439 section 2.8), in constant time on a `secret` key and plaintext and with zero erasure: ChaCha20 encryptio...
+- `std/aes.rc` (edition 2027): AES-128 (FIPS 197) key expansion, encryption and decryption with zero erasure, built on the S-boxes, ShiftRows and MixColumns of
+- `std/arena.rc` (edition 2027): A bump arena over a fixed array of N words. `alloc` takes n words at the top and puts the block's base into a zero word; the caller uses the
+- `std/array_mix_proc.rc` (edition 2026): Parameterized reversible array-pair mixer over two disjoint fixed-length
+- `std/arx_hash.rc` (edition 2026): A counted loop as a hash kernel, and its inverse: mix runs eight
+- `std/beamform.rc` (edition 2027): Delay-and-sum beamformer with zero erasure, bit-exact with `recant_workloads::beamform`: for `M` windows of `N` Q15 samples, one for
+- `std/bignum.rc` (edition 2027): Reversible standard library module `bignum`.
+- `std/bitonic8.rc` (edition 2026): An 8-wide bitonic sorting network (#44 Stdlib v0): 24 compare-exchange
+- `std/bits.rc` (edition 2027): Reversible 32-bit word operations. Accumulators retain their input.
+- `std/chacha20_block.rc` (edition 2026): The full ChaCha20 block function (#44 Stdlib v0; RFC 8439 section 2.3):
+- `std/chacha_qr_proc.rc` (edition 2026): Parameterized reversible ChaCha20 quarter round (RFC 8439 section 2.1):
+- `std/checksum.rc` (edition 2027): Reversible frame checksums with zero erasure: CRC-8-SMBus, CRC-16-CCITT-FALSE, Fletcher-16, Adler-32, XOR-8 and LRC-8.
+- `std/cipher.rc` (edition 2027): Reversible lightweight block ciphers with zero erasure: XTEA, Speck 64/128, Simon 64/128 and LEA-128. Forward execution encrypts in place...
+- `std/clamp_if.rc` (edition 2026): Reversible signed upper-clamp and conditional shift using ergonomic `if`
+- `std/codec.rc` (edition 2027): Reversible word codecs with zero erasure.
+- `std/cordic.rc` (edition 2027): Fixed-point CORDIC with zero erasure, bit-exact with `recant_workloads::cordic`: vectoring mode, the magnitude and angle of a
+- `std/crc32_byte.rc` (edition 2026): IEEE 802.3 CRC-32 byte update (#44 Stdlib v0) using compile-time `const`
+- `std/crypto.rc` (edition 2027): Secret-safe constant-power ARX primitives with public loop bounds. These rounds are building blocks, not complete encryption or MAC schemes.
+- `std/deflate.rc` (edition 2027): Single-block RFC 1951 DEFLATE encoder with zero erasure, bit-exact with `recant_workloads::deflate::compress` and `plan` for one block of...
+- `std/deflate_codes.rc` (edition 2027): RFC 1951 DEFLATE alphabet tables, frequency counting, Huffman code generation, and code-length run-length encoding with zero erasure,
+- `std/dsp.rc` (edition 2027): Lossless integer lifting, signed FIR accumulation and reversible rotation.
+- `std/ecc.rc` (edition 2027): Reversible error-correcting codes and Morton interleaving with zero erasure. Hamming bit `k` holds codeword position `k + 1`: p1, p2, d1,...
+- `std/ekf_1d_q16.rc` (edition 2026): A scalar Q16.16 Kalman filter (#44 Stdlib v0, #46 App 2), zero heap and
+- `std/ekf_q16.rc` (edition 2027): The 4-state range-bearing extended Kalman filter of `recant_workloads::ekf_q16`, bit for bit: the state `[p_x, p_y, v_x, v_y]`
+- `std/fft.rc` (edition 2027): Radix-2 decimation-in-time Q15 FFT and inverse FFT with zero erasure, bit-exact with `recant_workloads::fft::fft_q15` and `ifft_q15`: the...
+- `std/fft8_q15.rc` (edition 2026): The scaled forward Q15 FFT of length 8 (#44 Stdlib v0), bit-exact with
+- `std/fft_bfly_q15.rc` (edition 2026): One scaled Q15 radix-2 butterfly (#44 Stdlib v0), bit-exact with the
+- `std/fft_stage.rc` (edition 2027): The butterfly stages of the radix-2 Q15 FFT of `std/fft.rc`, in constant geometry on packed layer words and with zero erasure: the scaled
+- `std/filter.rc` (edition 2027): Reversible image filters with zero erasure: PNG (RFC 2083) scanline filters, the YCoCg-R and JPEG 2000 RCT colour transforms, and the
+- `std/fir.rc` (edition 2026): A counted loop as a DSP kernel: a four-tap FIR filter over the data
+- `std/fir_array.rc` (edition 2026): Four-tap FIR / dot-product accumulation over two named fixed-length
+- `std/fir_q15.rc` (edition 2027): Block Q15 FIR filter with zero erasure, bit-exact with `recant_workloads::fir::filter` and `filter_into`: for `K` Q15 taps `h`
+- `std/fixed.rc` (edition 2027): Signed Q16.16 accumulators and a reversible PID controller. Arithmetic wraps modulo 2^32; half rounds toward negative infinity.
+- `std/frame_codec.rc` (edition 2026): Reversible telemetry frame header codec (#1054): systems-grade derived
+- `std/frame_struct.rc` (edition 2026): Packet frame combining nested `struct` and fixed-length `array` fields (#1058):
+- `std/galois.rc` (edition 2027): Reversible standard library module `galois`.
+- `std/hash.rc` (edition 2027): Reversible ChaCha20 blocks, IEEE CRC-32 updates and PRESENT substitution.
+- `std/hmac.rc` (edition 2027): HMAC-SHA-256 (RFC 2104, FIPS 198-1) with zero erasure, in constant time on a `secret` key, bit-exact with `recant_workloads::hmac`. It is...
+- `std/huffman.rc` (edition 2027): Huffman codes for a DEFLATE encoder with zero erasure, bit-exact with `recant_workloads::huffman`: `count_lengths` counts 16 code lengths,
+- `std/iir_biquad_q14.rc` (edition 2026): A Q14 biquad IIR section in direct form I (#44 Stdlib v0) over a stream of
+- `std/loop_inductive.rc` (edition 2026): Loops proved for every input (README.md, Loop specifications; #1102):
+- `std/lz77.rc` (edition 2027): The LZ77 parse of a DEFLATE encoder with zero erasure, bit-exact with `recant_workloads::lz77::parse(&mut Matcher::new(data), 0, N, params)`
+- `std/matrix.rc` (edition 2027): Reversible signed matrix operations with exact inverse recovery.
+- `std/nested_locals.rc` (edition 2026): Nested scoped ancillas and the inverse of a procedure with them: sq
+- `std/number.rc` (edition 2027): Modular arithmetic and the radix-2 NTT with zero erasure: compile-time GCD, power and inverse, reversible modular add, negate, double and
+- `std/param_swap_rot.rc` (edition 2026): Nested parameterized reversible helpers with scoped derived forms
+- `std/permute.rc` (edition 2027): Reversible permutations with zero erasure: 8x8 and 32x32 bit-matrix transposes, a 4x4 byte shuffle, the FFT bit-reversal permutation,
+- `std/pid_q15.rc` (edition 2027): One step of the fixed-point PID controller of `recant_workloads::pid::PidQ15::step`, bit for bit, with zero erasure.
+- `std/pid_struct.rc` (edition 2026): Discrete fixed-point Q16.16/Q15 PID controller (#44 Stdlib v0) in the
+- `std/poly1305.rc` (edition 2027): Poly1305 (RFC 8439 section 2.5), the one-time authenticator, in constant time on a `secret` key and with zero erasure. Numbers modulo
+- `std/popcount.rc` (edition 2026): A counted loop as a bit kernel: the population count of x into c. The
+- `std/prng.rc` (edition 2027): Reversible pseudo-random generators with zero erasure. Every step is a bijection on its state, so `recant` returns the previous state.
+- `std/q16_import.rc` (edition 2026): Multi-file import example (#1023): reuses Q16.16 saturating arithmetic
+- `std/q16_sat.rc` (edition 2026): Q16.16 saturating add, subtract and multiply (#44 Stdlib v0) of two
+- `std/qconv.rc` (edition 2027): INT8 im2col with zero-point padding and 2 x 2 max pooling with zero erasure, bit-exact with `recant_workloads::qconv::im2col` and
+- `std/qgemm.rc` (edition 2027): INT8 quantized matrix multiply (GEMM) with TFLite's fixed-point requantization and zero erasure, bit-exact with `recant_workloads::quant`
+- `std/recursive_fns.rc` (edition 2027): Recursive edition 2027 functions with `&mut` and `&` parameters (#2020).
+- `std/recursive_frames.rc` (edition 2026): Locals of recursive procedures, each kept in a frame of its own call
+- `std/recursive_params.rc` (edition 2026): Recursion through procedures with parameters (#2020). tri(k, a) adds
+- `std/ring.rc` (edition 2027): Reversible ring storage and streaming checksums with retained inputs.
+- `std/search.rc` (edition 2027): Reversible prefix queries, binary lifting and a four-word sorting network.
+- `std/secret_arx_mac.rc` (edition 2026): Law L8, constant power (#1071): a keyed ARX tag over a public nonce,
+- `std/sha2.rc` (edition 2027): SHA-256 block compression (FIPS 180-4) with zero erasure. The message schedule lives in a `with` setup and is uncomputed after the 64 rou...
+- `std/signed.rc` (edition 2026): The signed derived forms (issue #938): the two's-complement comparisons
+- `std/siphash_round.rc` (edition 2026): 32-bit HalfSipHash SipRound and one-block compression (#44 Stdlib v0;
+- `std/slice.rc` (edition 2027): Reversible operations on bounded slices of fixed-size arrays.
+- `std/slice_fns.rc` (edition 2027): Slices in edition 2027 (#2025): a parameter `a: &[u32]` or
+- `std/slice_params.rc` (edition 2026): Slices (#2025): array parameters whose base and length are run-time
+- `std/sort.rc` (edition 2027): Reversible standard library module `sort`.
+- `std/spike.rc` (edition 2027): Neural spike detection and template sorting with zero erasure, bit-exact with `recant_workloads::spike`, on `M` windows of `N` Q15 sample...
+- `std/sponge.rc` (edition 2027): Reversible sponge permutations with zero erasure: NIST SP 800-232 Ascon-p on 320 bits, Gimli on 384 bits and the Sparkle Alzette ARX-box...
+- `std/tagged_state.rc` (edition 2026): Reversible standard library module `tagged_state`.
+- `std/transform.rc` (edition 2027): Lossless in-place array transforms with zero erasure. Each forward transform is a bijection; `recant` runs the exact inverse.
+- `std/typed_packet.rc` (edition 2026): Typed telemetry packet (#1061): explicit integer and boolean scalar types
+- `std/vec.rc` (edition 2027): Integer vectors with wrapping arithmetic and reversible accumulators.
+- `std/wavelet.rc` (edition 2027): Daubechies-4 (D4) integer lifting wavelet with zero erasure, bit-exact with `recant_workloads::wavelet`: the three lifting steps of Daube...
+- `std/with_feistel.rc` (edition 2026): Law L6, safe automatic uncomputation (#1067): a four-round Feistel
+- `std/x25519.rc` (edition 2027): X25519 (RFC 7748 section 5) in constant time on a `secret` scalar and with zero erasure, bit-exact with `recant_workloads::x25519`: the
+- `std/x25519_field.rc` (edition 2027): Arithmetic modulo `p = 2^255 - 19` for `std/x25519.rc`, in constant time on `secret` digits and with zero erasure. A field element is 22...
+- `std/xcorr.rc` (edition 2027): Fixed-point cross-correlation with zero erasure, bit-exact with `recant_workloads::xcorr::direct` and its `peak_lag`: for Q15 sequences
+- `std/zlib.rc` (edition 2027): zlib streams (RFC 1950) of one DEFLATE block with zero erasure, bit-exact with `recant_workloads::zlib::compress`: the header bytes `0x78...
+
+## Key Files
+
+- [SKILL.md](SKILL.md): Complete machine-first agent skill reference.
+- [spec/lang/AGENT_GUIDE.md](spec/lang/AGENT_GUIDE.md): Extended coding-agent guide with runnable examples.
+- [spec/lang/README.md](spec/lang/README.md): Language specification and semantics.
+- [spec/lang/DIAGNOSTICS.md](spec/lang/DIAGNOSTICS.md): Full diagnostic code reference with fix hints.
+- [spec/lang/laws.json](spec/lang/laws.json): Machine-readable Recant laws L1-L12.
+- [spec/lang/grammar.ebnf](spec/lang/grammar.ebnf): Formal Recant grammar.
+- [crates/recant-cli/README.md](crates/recant-cli/README.md): CLI driver architecture and schemas.

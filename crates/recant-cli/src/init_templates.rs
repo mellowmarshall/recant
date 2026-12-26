@@ -50,6 +50,10 @@ impl Template {
         }
     }
 
+    pub(crate) fn has_test_file(self) -> bool {
+        matches!(self, Template::Lib)
+    }
+
     pub(crate) fn sources(self, edition: &str) -> &'static [(&'static str, &'static str)] {
         match self {
             Template::Minimal if edition == DEFAULT_EDITION => &[("src/main.rc", MINIMAL_2026)],
@@ -214,4 +218,31 @@ fn main() {
 }
 // run: [5] -> [19]
 // run: [4294967290] -> [8]
+"#;
+
+pub(crate) const AGENT_STARTER_TEST: &str = r#"//! Starter reversible verification test scaffolded by `recant init --agent`.
+edition "2027"
+
+/// Input value preserved across the computation.
+a: u32
+/// Accumulator updated reversibly from `a`.
+out: u32
+
+/// Compute `out += (a ^ 0x5A) + 1` with zero erased bits and automatic uncomputation.
+#[budget(erased_bits <= 0)]
+fn mix(src: &u32, dst: &mut u32) ensures src == old(src) {
+  with {
+    let tmp: u32 = src ^ 0x5A
+  } {
+    dst += tmp + 1
+  }
+}
+
+/// Entry point verified forward and backward by `recant test --engine both`.
+#[budget(erased_bits <= 0)]
+fn main() {
+  cant mix(&a, &mut out)
+}
+// run: [0, 0, 0] -> [0, 91, 0]
+// run: [15, 10, 0] -> [15, 96, 0]
 "#;

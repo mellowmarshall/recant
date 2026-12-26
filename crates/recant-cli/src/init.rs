@@ -1,6 +1,7 @@
 //! Initialize a Recant project.
 
-use crate::init_templates::Template;
+use crate::agent_docs_ref;
+use crate::init_templates::{AGENT_STARTER_TEST, Template};
 use crate::{exit::Exit, stages};
 use recant_syntax::edition::{DEFAULT_EDITION, MODERN_EDITION, is_supported};
 use recant_syntax::manifest::{FILE, Manifest};
@@ -9,13 +10,14 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-/// The destination, package name, edition and template of a new project.
+#[doc = "The destination, package name, edition, template, and agent mode of a new project."]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Args {
     dir: PathBuf,
     name: Option<String>,
     edition: &'static str,
     template: Template,
+    agent: bool,
     json: bool,
 }
 
@@ -44,7 +46,8 @@ pub(crate) fn parse(args: &[String]) -> Result<Option<crate::args::Cmd>, String>
     if matches!(args, [flag] if matches!(flag.as_str(), "-h" | "--help")) {
         return Ok(None);
     }
-    let (mut dir, mut name, mut ed, mut template, mut json) = (None, None, None, None, None);
+    let (mut dir, mut name, mut ed, mut template, mut agent, mut json) =
+        (None, None, None, None, None, None);
     let mut positional = false;
     let mut parts = args.iter();
     while let Some(arg) = parts.next() {
@@ -70,6 +73,7 @@ pub(crate) fn parse(args: &[String]) -> Result<Option<crate::args::Cmd>, String>
                 })?;
                 once(&mut template, "--template", t)?;
             }
+            "--agent" if !positional => once(&mut agent, "--agent", ())?,
             "--json" if !positional => once(&mut json, "--json", ())?,
             flag if !positional && flag.starts_with('-') => {
                 return Err(format!("init takes no flag {flag:?}"));
@@ -78,8 +82,16 @@ pub(crate) fn parse(args: &[String]) -> Result<Option<crate::args::Cmd>, String>
             path => return Err(format!("a second project directory {path:?}")),
         }
     }
+    let agent = agent.is_some();
     let template = template.unwrap_or(Template::Minimal);
-    let edition = ed.unwrap_or(template.default_edition());
+    let edition = ed.unwrap_or(if agent {
+        MODERN_EDITION
+    } else {
+        template.default_edition()
+    });
+    if agent && edition != MODERN_EDITION {
+        return Err(format!("--agent requires edition \"{MODERN_EDITION}\""));
+    }
     if template != Template::Minimal && edition != MODERN_EDITION {
         return Err(format!(
             "template {:?} requires edition \"{MODERN_EDITION}\"",
@@ -91,6 +103,7 @@ pub(crate) fn parse(args: &[String]) -> Result<Option<crate::args::Cmd>, String>
         name,
         edition,
         template,
+        agent,
         json: json.is_some(),
     })))
 }
@@ -174,8 +187,25 @@ fn scaffold(args: &Args, name: &str) -> Result<Vec<&'static str>, String> {
         args.edition
     );
     Manifest::parse(&manifest_path, &manifest).map_err(|e| e.to_string())?;
+    let agents_md = args
+        .agent
+        .then(|| agent_docs_ref::render_project_agents_md(name));
+    let skill_md = args
+        .agent
+        .then(|| agent_docs_ref::render_project_skill_md(name));
     let mut files = vec![(FILE, manifest.as_str())];
     files.extend(args.template.sources(args.edition).iter().copied());
+    if args.agent {
+        if !args.template.has_test_file() {
+            files.push(("tests/starter.rc", AGENT_STARTER_TEST));
+        }
+        if let Some(ref text) = agents_md {
+            files.push(("AGENTS.md", text.as_str()));
+        }
+        if let Some(ref text) = skill_md {
+            files.push(("SKILL.md", text.as_str()));
+        }
+    }
     let mut made = Vec::new();
     let mut created = Vec::new();
     let result = make_dirs(&args.dir, true, &mut made)
@@ -207,8 +237,9 @@ fn scaffold(args: &Args, name: &str) -> Result<Vec<&'static str>, String> {
 
 fn json(args: &Args, name: &str, files: &[&str]) -> String {
     let files: Vec<String> = files.iter().map(|f| string(f)).collect();
+    let agent_field = if args.agent { ",\"agent\":true" } else { "" };
     format!(
-        "{{\"schema\":\"recant.init.v1\",\"ok\":true,\"dir\":{},\"name\":{},\"edition\":{},\"template\":{},\"files\":[{}]}}\n",
+        "{{\"schema\":\"recant.init.v1\",\"ok\":true,\"dir\":{},\"name\":{},\"edition\":{},\"template\":{},\"files\":[{}]{agent_field}}}\n",
         string(&args.dir.to_string_lossy()),
         string(name),
         string(args.edition),
@@ -222,6 +253,13 @@ pub(crate) fn command(args: &Args) -> Result<Exit, Exit> {
     let files = scaffold(args, &name).map_err(|e| stages::fail(Exit::Io, e))?;
     let text = if args.json {
         json(args, &name, &files)
+    } else if args.agent {
+        format!(
+            "Initialized Recant project in {} (template {}, edition {}, agent)\n",
+            args.dir.display(),
+            args.template.name(),
+            args.edition
+        )
     } else {
         format!(
             "Initialized Recant project in {} (template {}, edition {})\n",

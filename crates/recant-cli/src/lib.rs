@@ -8,6 +8,9 @@ macro_rules! warn {
     }};
 }
 
+#[doc = "Deterministic agent onboarding documentation generator and sync checker."]
+pub mod agent_docs;
+mod agent_docs_ref;
 pub mod analyze;
 mod analyze_accum;
 pub mod analyze_deny;
@@ -29,6 +32,8 @@ pub mod args;
 pub mod args_analyze;
 pub mod args_check;
 pub mod args_cost;
+#[doc = "Arguments for one-shot `recant fix`."]
+pub mod args_fix;
 mod args_flag_docs;
 pub mod args_flags;
 pub mod args_harness;
@@ -84,6 +89,7 @@ pub mod energy_lock;
 pub mod energy_notes;
 pub mod energy_programs;
 pub mod exit;
+mod fix_cmd;
 #[doc = "Unified source formatter."]
 pub mod fmt_cmd;
 pub mod fuzz;
@@ -198,6 +204,7 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
         Cmd::Bindgen(c) => bindgen::command(&c),
         Cmd::Check(c) => check_gate::command(&c),
         Cmd::Lint(c) => lint::command(&c),
+        Cmd::Fix(c) => fix_cmd::command(&c),
         Cmd::Laws { json } => {
             let text = match json {
                 true => recant_syntax::laws::laws_json(),

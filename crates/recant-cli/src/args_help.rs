@@ -1,6 +1,7 @@
 //! CLI usage text (`recant --help`).
 
 use crate::args_check::USAGE as CHECK_USAGE;
+use crate::args_fix::USAGE as FIX_USAGE;
 use crate::args_harness::USAGE as HARNESS_USAGE;
 use crate::args_lint::USAGE as LINT_USAGE;
 use crate::args_netlist::USAGE as NETLIST_USAGE;
@@ -20,12 +21,12 @@ pub fn usage() -> String {
         "usage:
   recant fmt FILE.rc|- [--stdin-filepath PATH]
   recant fmt --check|--write|--diff [--json] [--stdin-filepath PATH] [PATH...]
-  recant init [DIR] [--name NAME] [--edition 2026|2027] [--template minimal|crypto|dsp|ecc|lib] [--json]
-{CHECK_USAGE}{TEST_USAGE}{LINT_USAGE}{DOC_USAGE}  recant harness CANDIDATE.rc --vectors VECTORS.txt --budgets BUDGETS.txt [--params PARAMS]
+  recant init [DIR] [--name NAME] [--edition 2026|2027] [--template minimal|crypto|dsp|ecc|lib] [--agent] [--json]
+{CHECK_USAGE}{TEST_USAGE}{LINT_USAGE}{FIX_USAGE}{DOC_USAGE}  recant harness CANDIDATE.rc --vectors VECTORS.txt --budgets BUDGETS.txt [--params PARAMS]
                  [--prove] [--json] [--zero-burn] [--stdin-filepath PATH] (input: CANDIDATE.rc|-)
   recant laws [--json]
   recant editions [--json]
-  recant doctor [--json] [--project DIR] [--strict]
+  recant doctor [--json] [--project DIR] [--strict] [--agent]
   recant mir FILE.rc [--opt [--opt-pebble]] [--opt-park] [--opt-sched] [--dot | --json] [--proc NAME] [--stats | --callgraph]
                  [--invert] [--zero-burn] [-o OUT]
                  [--stdin-filepath PATH] (input: FILE.rc|-)
@@ -41,7 +42,7 @@ pub fn usage() -> String {
   recant debug FILE.rc [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...] [--backward]
                        [--fuel N] [--budget N] [--opt] [--max-events N]
                        [--script FILE | --commands CMDS] [--json] [--named] [--zero-burn]
-                       [--stdin-filepath PATH] (input: FILE.rc|-)
+                       [--rpc] [--stdin-filepath PATH] (input: FILE.rc|-)
   recant profile FILE [--lift FUNC] [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...]
                       [--fuel N] [--budget N]
                       [--steps N] [--opt [--opt-pebble]] [--opt-park] [--opt-sched] [--json]
@@ -70,7 +71,10 @@ pub fn usage() -> String {
   After `--` every argument is a path; `fmt` reads stdin for `-`.
   debug      reversible trace session; default max-events is 100000. Type help for commands.
              --commands splits on semicolons or newlines; --script FILE reads one command
-             per line (`-` is stdin); --json emits NDJSON. - reads the program from stdin
+             per line (`-` is stdin); --json emits NDJSON; --rpc speaks newline-delimited
+             JSON-RPC requests/responses on stdin/stdout (step, step_back/rstep, continue,
+             reverse_continue, breakpoint_set, breakpoint_clear, state, diff, watch, audit,
+             quit) with zero ANSI codes or prompt noise. - reads the program from stdin
              (requires --commands or --script FILE), after -- it is a file named -;
              --stdin-filepath PATH names stdin in diagnostics, refusals, locations and JSON
              and resolves its imports and project from PATH's directory.
@@ -88,6 +92,8 @@ pub fn usage() -> String {
              --template minimal (default) uses edition 2026 unless --edition 2027;
              crypto, dsp and ecc import std/crypto.rc, std/transform.rc or std/ecc.rc;
              lib writes src/lib.rc, src/main.rc and tests/roundtrip.rc. These four need edition 2027.
+             --agent defaults to edition 2027 and writes AGENTS.md, SKILL.md, and tests/starter.rc
+             (unless the template already includes tests/).
              --json prints the recant.init.v1 object with the sorted files written
   Projects use recant.toml for package imports, test roots and energy defaults.
   std/ imports use RECANT_STDLIB, scoped examples above the source, or the compiler checkout.

@@ -103,7 +103,7 @@ pub(crate) fn lint<'a>(
     })
 }
 
-fn selected(flags: &[(&str, Option<&str>)]) -> Result<Vec<Rule>, String> {
+pub(crate) fn selected(flags: &[(&str, Option<&str>)]) -> Result<Vec<Rule>, String> {
     let mut include = Vec::new();
     let mut exclude = Vec::new();
     for &(flag, value) in flags {

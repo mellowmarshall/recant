@@ -5,6 +5,7 @@
 //! and exit codes; and the workspace's test tiers (`tiers`), their work budgets
 //! (`budgets`), and certificate replay trust (`cert_trust`).
 
+mod agent_onboarding;
 mod analyze;
 mod analyze_diff_parity;
 mod analyze_lifted;
@@ -71,6 +72,7 @@ mod cost_recur_tight;
 mod cost_v2;
 mod debug_core;
 mod debug_nav_audit;
+mod debug_rpc;
 mod debug_zero_burn;
 mod declared_memory;
 mod deep_cast_chains;
@@ -275,6 +277,7 @@ mod named_enums;
 mod named_run_vectors;
 mod named_store;
 
+mod fix_cmd;
 mod fmt_cmd;
 mod fmt_v2;
 mod stdlib_codec;

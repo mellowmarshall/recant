@@ -87,8 +87,30 @@ impl Report {
         true
     }
 
+    pub(super) fn fixed_count(&self) -> usize {
+        self.fixed
+    }
+
     pub(super) fn remaining(&self) -> usize {
         self.items.len() - self.fixed
+    }
+
+    pub(super) fn items_split(mut self, mark_fixed: bool) -> (Vec<String>, Vec<String>, String) {
+        self.sort();
+        let mut fixed_items = Vec::new();
+        let mut unfixed_items = Vec::new();
+        let mut unfixed = String::new();
+        for item in &self.items {
+            let mut buf = String::new();
+            item.json_with_fixed(&mut buf, item.fixed && mark_fixed);
+            if item.fixed {
+                fixed_items.push(buf);
+            } else {
+                unfixed_items.push(buf);
+                item.human(&mut unfixed);
+            }
+        }
+        (fixed_items, unfixed_items, unfixed)
     }
 
     fn sort(&mut self) {
@@ -175,6 +197,10 @@ impl Item {
     }
 
     fn json(&self, out: &mut String) {
+        self.json_with_fixed(out, self.fixed);
+    }
+
+    fn json_with_fixed(&self, out: &mut String, fixed: bool) {
         let (code, name, law) = self.finding.rule.fields();
         let _ = write!(
             out,
@@ -189,7 +215,7 @@ impl Item {
             string(law),
             string(&self.finding.message),
             self.finding.edit.is_some(),
-            self.fixed,
+            fixed,
             string(&self.finding.suggestion),
         );
     }

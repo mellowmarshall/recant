@@ -7,6 +7,7 @@ pub(crate) use catalog::RULE_VALUES;
 mod cleanup;
 pub(crate) mod files;
 mod fix;
+pub(crate) mod fix_pass;
 mod idle;
 mod idle_flow;
 mod idle_scope;

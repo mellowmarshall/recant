@@ -1,3 +1,5 @@
+use crate::bindgen_fixtures::{OPT_CONSTS_SRC, comp_consts_src};
+use crate::bindgen_vectors::bindgen_ok;
 use crate::support::{Temp, recant};
 use recant_cli::exit::Exit;
 
@@ -5,7 +7,13 @@ use recant_cli::exit::Exit;
 fn bindgen_go_rejects_names_collisions_and_input_replacement() {
     let file = Temp::with("go-names.rc", "x\nprocedure main\nx += 1");
     let out = Temp::with("go-untouched.go", "sentinel");
-    let reserved = "break default func interface select case defer go map struct chan else goto package switch const fallthrough if range type continue for import return var any append bool byte cap clear close comparable complex complex64 complex128 copy delete error false float32 float64 imag int int8 int16 int32 int64 iota len make max min new nil panic print println real recover rune string true uint uint8 uint16 uint32 uint64 uintptr State Stop StopOk StopSAssert StopSMem StopSHorizon StopSParked StopSNull StopSCheck Forward Backward RecantSlots RecantFlags RecantEmpty init recant_slots _x _ 1x x-y x.y café";
+    let reserved = "break default func interface select case defer go map struct chan else goto \
+        package switch const fallthrough if range type continue for import return var any append \
+        bool byte cap clear close comparable complex complex64 complex128 copy delete error false \
+        float32 float64 imag int int8 int16 int32 int64 iota len make max min new nil panic print \
+        println real recover rune string true uint uint8 uint16 uint32 uint64 uintptr State Stop \
+        StopOk StopSAssert StopSMem StopSHorizon StopSParked StopSNull StopSCheck Forward Backward \
+        RecantSlots RecantFlags RecantEmpty init recant_slots _x _ 1x x-y x.y café";
     for name in reserved.split_whitespace().chain(["main", "Alpha", "aB"]) {
         let result = recant(&[
             "bindgen",
@@ -69,6 +77,34 @@ fn bindgen_go_rejects_names_collisions_and_input_replacement() {
     let default = recant(&["bindgen", file.path().to_str().unwrap(), "--lang", "go"]);
     assert_eq!(default.code, Exit::Ok, "{default:?}");
     assert!(default.out.starts_with("package recant\n"));
+    assert!(!default.out.lines().any(|l| l.starts_with("import ")));
+    assert!(default.out.contains("func Forward(s *State) Stop"));
+    assert!(default.out.contains("func Backward(s *State) Stop"));
+
+    let opt_rc = Temp::with("go-opt-text.rc", OPT_CONSTS_SRC);
+    let opt_go = bindgen_ok(opt_rc.path(), "go", "kernel", &["--opt", "--consts"]);
+    assert!(!opt_go.lines().any(|l| l.starts_with("import ")));
+    assert!(opt_go.contains("var KernelSbox = [4]uint8{1, 2, 5, 10}"));
+
+    let comp_rc = Temp::with("go-comp-text.rc", &comp_consts_src(true));
+    let comp_go = bindgen_ok(comp_rc.path(), "go", "kernel", &["--consts"]);
+    for line in [
+        "var KernelG2 = [2][3]int16{{1, -2, 3}, {-4, 5, -6}}\n",
+        "var KernelPts = [2]struct { X int16; Y bool }{{X: 1, Y: true}, {X: -2, Y: false}}\n",
+        "const KernelC uint32 = 1\n",
+        "var KernelOne = [1][1]uint32{{42}}\n",
+    ] {
+        assert!(comp_go.contains(line), "{line}\n{comp_go}");
+    }
+
+    let order_rc = Temp::with(
+        "go-order-text.rc",
+        "edition \"2027\"\nstruct Zebra { x: i32 }\nstruct Alpha { item: Zebra }\n\
+         struct Beta { Alpha: Alpha }\nitem: Beta\nfn main() { item.Alpha.item.x -= 1 }",
+    );
+    let order_go = bindgen_ok(order_rc.path(), "go", "recant", &[]);
+    assert!(order_go.find("type Zebra").unwrap() < order_go.find("type Alpha").unwrap());
+    assert!(order_go.find("type Alpha").unwrap() < order_go.find("type Beta").unwrap());
 }
 
 fn rejected(src: &str, out: &Temp, diagnostic: Option<&str>) {

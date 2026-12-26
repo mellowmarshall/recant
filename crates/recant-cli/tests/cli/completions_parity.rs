@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 const NO_FILES: [&str; 4] = ["laws", "editions", "doctor", "repl"];
+const BINDGEN_FLAGS: &str = "--opt --consts --check --json --zero-burn --diff";
 const DIR_FLAGS: [(&str, &str); 4] = [
     ("fuzz", "--corpus"),
     ("doctor", "--project"),
@@ -298,6 +299,10 @@ fn bash_completions_match_the_parsers() {
         let want = spec.choices.is_empty() && !NO_FILES.contains(&spec.name);
         assert_eq!(files, want, "bash {} positional files", spec.name);
     }
+    let bindgen_bash = bash_block(&bash, "bindgen");
+    for flag in BINDGEN_FLAGS.split_whitespace() {
+        assert!(bindgen_bash.contains(flag), "bash bindgen missing {flag}");
+    }
 }
 
 #[test]
@@ -416,6 +421,9 @@ fn zsh_completions_match_the_parsers() {
             spec.name
         );
     }
+    for flag in BINDGEN_FLAGS.split_whitespace() {
+        let _ = zsh_flag(&zsh, "bindgen", flag);
+    }
 }
 
 #[test]
@@ -459,6 +467,9 @@ fn fish_completions_match_the_parsers() {
         load.contains(" -r -F "),
         "fish repl --load keeps files: {load}"
     );
+    for flag in BINDGEN_FLAGS.split_whitespace() {
+        let _ = fish_flag(&fish, "bindgen", flag);
+    }
 }
 
 #[test]

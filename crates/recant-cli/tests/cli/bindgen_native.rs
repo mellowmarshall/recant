@@ -305,36 +305,3 @@ pub(super) fn emit_field_check(
         }
     }
 }
-
-#[test]
-fn bindgen_checks_arithmetic_and_reverses_both_native_languages() {
-    let file = Temp::with(
-        "native-arithmetic.rc",
-        "a b y out\nprocedure main
-       out += ((a /$ b) + (a %$ b)) >>$ y",
-    );
-    let path = file.path().to_str().unwrap();
-    let paths = ["a", "b", "y", "out"].map(str::to_string);
-    for lang in ["c", "rust"] {
-        let bind = recant(&["bindgen", path, "--lang", lang, "--name", "kernel"]);
-        assert_eq!(bind.code, Exit::Ok, "{bind:?}");
-        let mut body = String::new();
-        for start in [
-            [7, 2, 0, 9],
-            [(-7i32) as u32, 3, 32, 7],
-            [7, (-3i32) as u32, 1, 3],
-            [0, 0, 1, 71],
-            [0x8000_0000, u32::MAX, 0, 61],
-        ] {
-            let expected = golden(path, &start, false, 100, 100);
-            body += &case(lang, &paths, &start, &expected, false);
-            match &expected {
-                Outcome::Ok(words) => {
-                    body += &case(lang, &paths, words, &Outcome::Ok(start.to_vec()), true)
-                }
-                Outcome::Stop(_) => body += &case(lang, &paths, &start, &expected, true),
-            }
-        }
-        compile(lang, &bind.out, &body);
-    }
-}

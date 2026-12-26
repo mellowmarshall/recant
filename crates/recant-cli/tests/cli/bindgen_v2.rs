@@ -1,7 +1,12 @@
+use crate::bindgen_vectors::Dir;
 use crate::support::{Ran, Temp, recant};
 use recant_cli::exit::Exit;
 use std::path::Path;
-use std::process::Command;
+
+#[path = "bindgen_json_parse.rs"]
+mod json_parse;
+
+use json_parse::parse_json;
 
 const KERNEL: &str = "edition \"2027\"
 const LIMIT: u32 = 9
@@ -10,6 +15,13 @@ arr: [u32; 4]
 p: Pair
 total: u32
 fn main() { arr[1] += 5; total += arr[1]; p.a += total }
+";
+
+const DRIFT: &str = "edition \"2027\"
+const LIMIT: u32 = 9
+x: u32
+y: u32
+fn main() { x += 3; x += 4; x ^= 0; y += x }
 ";
 
 const BURN: &str = "edition \"2027\"
@@ -36,33 +48,17 @@ fn s(p: &Path) -> &str {
     p.to_str().unwrap()
 }
 
-fn json(r: &Ran, assertions: &str, extra: &[&str]) {
-    let script = format!(
-        "import sys, json\ns=json.loads(sys.argv[1])\n\
-         assert list(s)==['schema','ok','status','file','lang','name','opt','consts','check','out',\
-         'written','drift_line','burn_sites','stats','code','diff'], list(s)\n\
-         assert s['schema']=='recant.bindgen.v1'\n\
-         assert list(s['stats'])==['procedures','globals','records','arrays','words','memory',\
-         'consts','bytes','lines']\n\
-         assert s['ok']==(s['status'] in ('generated','written','up-to-date'))\n{assertions}"
-    );
-    let out = Command::new("python3")
-        .args(["-I", "-c", &script, &r.out])
-        .args(extra)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{r:?}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert_eq!(r.out.matches('\n').count(), 1, "{r:?}");
-}
-
 fn bindgen(src: &Path, args: &[&str]) -> Ran {
     let mut all = vec!["bindgen", s(src)];
     all.extend_from_slice(args);
     recant(&all)
+}
+
+fn stamp(path: &Path) -> (Vec<u8>, std::time::SystemTime) {
+    (
+        std::fs::read(path).unwrap(),
+        std::fs::metadata(path).unwrap().modified().unwrap(),
+    )
 }
 
 #[test]
@@ -73,18 +69,40 @@ fn bindgen_json_covers_every_language() {
         assert_eq!(plain.code, Exit::Ok, "{lang}: {plain:?}");
         let r = bindgen(src.path(), &["--lang", lang, "--json"]);
         assert_eq!((r.code, r.err.as_str()), (Exit::Ok, ""), "{lang}: {r:?}");
-        json(
-            &r,
-            &format!(
-                "assert s['ok'] and s['status']=='generated' and s['lang']=={canon:?}\n\
-                 assert s['code']==sys.argv[2] and s['out'] is None and not s['written']\n\
-                 assert s['drift_line'] is None and s['diff'] is None and s['burn_sites']==0\n\
-                 assert s['name']=='recant' and not (s['opt'] or s['consts'] or s['check'])\n\
-                 t=s['stats']\nassert (t['procedures'],t['globals'],t['records'],t['arrays'])==(1,3,1,1), t\n\
-                 assert (t['words'],t['memory'],t['consts'])==(5,4,0), t\n\
-                 assert t['bytes']==len(sys.argv[2].encode()) and t['lines']==len(sys.argv[2].splitlines())"
+        let v = parse_json(&r);
+        assert!(v.get("ok").as_bool());
+        assert_eq!(v.get("status").as_str(), "generated");
+        assert_eq!(v.get("lang").as_str(), canon);
+        assert_eq!(v.get("code").as_str(), plain.out);
+        assert!(v.get("out").is_null() && !v.get("written").as_bool());
+        assert!(v.get("drift_line").is_null() && v.get("diff").is_null());
+        assert_eq!(v.get("burn_sites").as_u64(), 0);
+        assert_eq!(v.get("name").as_str(), "recant");
+        assert!(!v.get("opt").as_bool() && !v.get("consts").as_bool() && !v.get("check").as_bool());
+        let t = v.get("stats");
+        assert_eq!(
+            (
+                t.get("procedures").as_u64(),
+                t.get("globals").as_u64(),
+                t.get("records").as_u64(),
+                t.get("arrays").as_u64(),
+                t.get("words").as_u64(),
+                t.get("memory").as_u64(),
+                t.get("consts").as_u64(),
+                t.get("bytes").as_u64(),
+                t.get("lines").as_u64(),
             ),
-            &[&plain.out],
+            (
+                1,
+                3,
+                1,
+                1,
+                5,
+                4,
+                0,
+                plain.out.len() as u64,
+                plain.out.lines().count() as u64,
+            )
         );
     }
 }
@@ -98,27 +116,24 @@ fn bindgen_json_out_writes_the_file() {
         &["--lang", "c", "--out", s(out.path()), "--json"],
     );
     assert_eq!(r.code, Exit::Ok, "{r:?}");
-    json(
-        &r,
-        &format!(
-            "assert s['status']=='written' and s['written'] and s['code'] is None\n\
-             assert s['out']=={:?} and s['stats']['bytes']>0",
-            s(out.path())
-        ),
-        &[],
-    );
+    let v = parse_json(&r);
+    assert_eq!(v.get("status").as_str(), "written");
+    assert!(v.get("written").as_bool() && v.get("code").is_null());
+    assert_eq!(v.get("out").as_str(), s(out.path()));
+    assert!(v.get("stats").get("bytes").as_u64() > 0);
     let plain = bindgen(src.path(), &["--lang", "c"]);
     assert_eq!(std::fs::read_to_string(out.path()).unwrap(), plain.out);
 }
 
 #[test]
 fn bindgen_check_reports_status_and_drift_line() {
-    let src = Temp::with("bindgen-v2-check.rc", KERNEL);
-    let out = Temp::new("bindgen-v2-check.rs");
+    let dir = Dir::new("bindgen-v2-check");
+    let src = dir.write("kernel.rc", KERNEL);
+    let out = dir.path().join("kernel.rs");
     let check = |extra: &[&str]| {
-        let mut a = vec!["--lang", "rust", "--out", s(out.path()), "--check"];
+        let mut a = vec!["--lang", "rust", "--out", s(&out), "--check"];
         a.extend_from_slice(extra);
-        bindgen(src.path(), &a)
+        bindgen(&src, &a)
     };
     let missing = check(&[]);
     assert_eq!(missing.code, Exit::Diagnostics, "{missing:?}");
@@ -128,33 +143,34 @@ fn bindgen_check_reports_status_and_drift_line() {
     );
     let r = check(&["--json"]);
     assert_eq!(r.code, Exit::Diagnostics, "{r:?}");
-    json(
-        &r,
-        "assert s['status']=='missing' and s['drift_line'] is None and s['diff'] is None\n\
-         assert s['check'] and not s['written'] and s['code'] is None",
-        &[],
-    );
-    assert!(!out.path().exists());
+    let v = parse_json(&r);
+    assert_eq!(v.get("status").as_str(), "missing");
+    assert!(v.get("drift_line").is_null() && v.get("diff").is_null() && v.get("code").is_null());
+    assert!(v.get("check").as_bool() && !v.get("written").as_bool());
+    assert!(!out.exists());
+
     assert_eq!(
-        bindgen(src.path(), &["--lang", "rust", "--out", s(out.path())]).code,
+        bindgen(&src, &["--lang", "rust", "--out", s(&out)]).code,
         Exit::Ok
     );
+    let before = stamp(&out);
     let fresh = check(&[]);
     assert_eq!(
         (fresh.code, fresh.out.as_str(), fresh.err.as_str()),
         (Exit::Ok, "", "")
     );
+    assert_eq!(stamp(&out), before);
     let r = check(&["--json"]);
     assert_eq!(r.code, Exit::Ok, "{r:?}");
-    json(
-        &r,
-        "assert s['status']=='up-to-date' and s['drift_line'] is None and not s['written']",
-        &[],
-    );
-    let mut text = std::fs::read_to_string(out.path()).unwrap();
+    let v = parse_json(&r);
+    assert_eq!(v.get("status").as_str(), "up-to-date");
+    assert!(v.get("drift_line").is_null() && !v.get("written").as_bool());
+
+    let mut text = std::fs::read_to_string(&out).unwrap();
     let third = text.match_indices('\n').nth(1).unwrap().0 + 1;
     text.insert_str(third, "drift\n");
-    std::fs::write(out.path(), &text).unwrap();
+    std::fs::write(&out, &text).unwrap();
+    let held = stamp(&out);
     let stale = check(&[]);
     assert_eq!(
         (stale.code, stale.out.as_str()),
@@ -162,15 +178,61 @@ fn bindgen_check_reports_status_and_drift_line() {
         "{stale:?}"
     );
     assert!(stale.err.contains("out of date from line 3"), "{stale:?}");
+    assert_eq!(stamp(&out), held);
     let r = check(&["--json"]);
     assert_eq!(r.code, Exit::Diagnostics, "{r:?}");
-    json(
-        &r,
-        "assert s['status']=='out-of-date' and s['drift_line']==3 and s['diff'] is None\n\
-         assert not s['ok'] and not s['written'] and s['code'] is None",
-        &[],
+    let v = parse_json(&r);
+    assert_eq!(v.get("status").as_str(), "out-of-date");
+    assert_eq!(v.get("drift_line").as_u64(), 3);
+    assert!(v.get("diff").is_null() && !v.get("ok").as_bool() && !v.get("written").as_bool());
+    assert!(v.get("code").is_null());
+    assert_eq!(std::fs::read_to_string(&out).unwrap(), text);
+
+    let drift_rc = dir.write("drift.rc", DRIFT);
+    for (lang, ext) in [("c", "h"), ("ts", "ts"), ("python", "py")] {
+        let p = dir.path().join(format!("drift.{ext}"));
+        assert_eq!(
+            bindgen(&drift_rc, &["--lang", lang, "--out", s(&p)]).code,
+            Exit::Ok
+        );
+        let kept = stamp(&p);
+        let ok = bindgen(&drift_rc, &["--lang", lang, "--out", s(&p), "--check"]);
+        assert_eq!((ok.code, ok.out.as_str()), (Exit::Ok, ""), "{lang}: {ok:?}");
+        assert_eq!(stamp(&p), kept, "{lang}");
+    }
+    let ch = dir.path().join("flags.h");
+    for (made, checked) in [
+        (&[][..], &["--consts"][..]),
+        (&[][..], &["--opt"][..]),
+        (&["--consts", "--opt"][..], &["--opt"][..]),
+    ] {
+        let mut a = vec!["--lang", "c", "--out", s(&ch)];
+        a.extend_from_slice(made);
+        assert_eq!(bindgen(&drift_rc, &a).code, Exit::Ok);
+        let kept = stamp(&ch);
+        let mut b = vec!["--lang", "c", "--out", s(&ch), "--check"];
+        b.extend_from_slice(checked);
+        assert_eq!(bindgen(&drift_rc, &b).code, Exit::Diagnostics);
+        assert_eq!(stamp(&ch), kept);
+        a.push("--check");
+        assert_eq!(bindgen(&drift_rc, &a).code, Exit::Ok);
+    }
+    let usage = bindgen(&drift_rc, &["--lang", "c", "--check"]);
+    assert_eq!(usage.code, Exit::Usage, "{usage:?}");
+    assert!(
+        usage.err.contains("--check requires --out FILE"),
+        "{usage:?}"
     );
-    assert_eq!(std::fs::read_to_string(out.path()).unwrap(), text);
+    let same = bindgen(
+        &drift_rc,
+        &["--lang", "c", "--out", s(&drift_rc), "--check"],
+    );
+    assert_eq!(same.code, Exit::Usage, "{same:?}");
+    let not_file = bindgen(
+        &drift_rc,
+        &["--lang", "c", "--out", s(dir.path()), "--check"],
+    );
+    assert_eq!(not_file.code, Exit::Io, "{not_file:?}");
 }
 
 #[test]
@@ -191,11 +253,10 @@ fn bindgen_check_diff_prints_unified_drift() {
         missing.err.contains("binding file is missing"),
         "{missing:?}"
     );
-    json(
-        &check(&["--json"]),
-        "assert s['status']=='missing' and s['diff'] is None and s['drift_line'] is None",
-        &[],
-    );
+    let v = parse_json(&check(&["--json"]));
+    assert_eq!(v.get("status").as_str(), "missing");
+    assert!(v.get("diff").is_null() && v.get("drift_line").is_null());
+
     assert_eq!(
         bindgen(src.path(), &["--lang", "py", "--out", s(out.path())]).code,
         Exit::Ok
@@ -206,13 +267,10 @@ fn bindgen_check_diff_prints_unified_drift() {
         (Exit::Ok, ""),
         "{fresh:?}"
     );
-    let r = check(&["--json"]);
-    assert_eq!(r.code, Exit::Ok);
-    json(
-        &r,
-        "assert s['status']=='up-to-date' and s['diff'] is None",
-        &[],
-    );
+    let v = parse_json(&check(&["--json"]));
+    assert_eq!(v.get("status").as_str(), "up-to-date");
+    assert!(v.get("diff").is_null());
+
     let good = std::fs::read_to_string(out.path()).unwrap();
     let stale = good.replacen('\n', "\nstale line\n", 1);
     std::fs::write(out.path(), &stale).unwrap();
@@ -232,12 +290,12 @@ fn bindgen_check_diff_prints_unified_drift() {
     assert!(human.err.contains("out of date from line 2"), "{human:?}");
     let r = check(&["--json"]);
     assert_eq!((r.code, r.err.as_str()), (Exit::Diagnostics, ""), "{r:?}");
-    json(
-        &r,
-        "assert s['status']=='out-of-date' and s['drift_line']==2 and s['diff']==sys.argv[2]\n\
-         assert not s['written'] and s['code'] is None",
-        &[&human.out],
-    );
+    let v = parse_json(&r);
+    assert_eq!(v.get("status").as_str(), "out-of-date");
+    assert_eq!(v.get("drift_line").as_u64(), 2);
+    assert_eq!(v.get("diff").as_str(), human.out);
+    assert!(!v.get("written").as_bool() && v.get("code").is_null());
+
     std::fs::write(out.path(), good.replacen("import", "imports", 1)).unwrap();
     let swapped = check(&[]);
     assert!(
@@ -251,18 +309,25 @@ fn bindgen_zero_burn_refuses_before_writing() {
     let clean = Temp::with("bindgen-v2-clean.rc", KERNEL);
     let r = bindgen(clean.path(), &["--lang", "c", "--zero-burn", "--json"]);
     assert_eq!(r.code, Exit::Ok, "{r:?}");
-    json(
-        &r,
-        "assert s['ok'] and s['burn_sites']==0 and s['code']",
-        &[],
-    );
+    let v = parse_json(&r);
+    assert!(v.get("ok").as_bool() && v.get("burn_sites").as_u64() == 0);
+    assert!(!v.get("code").as_str().is_empty());
+
     let burn = Temp::with("bindgen-v2-burn.rc", BURN);
     let r = bindgen(burn.path(), &["--lang", "c", "--json"]);
     assert_eq!(r.code, Exit::Ok, "{r:?}");
-    json(&r, "assert s['ok'] and s['burn_sites']==1", &[]);
-    let refused = "assert s['status']=='refused' and not s['ok'] and s['burn_sites']==1\n\
-                   assert not s['written'] and s['code'] is None and s['diff'] is None\n\
-                   assert s['drift_line'] is None and s['stats']['bytes']==0 and s['stats']['lines']==0";
+    let v = parse_json(&r);
+    assert!(v.get("ok").as_bool() && v.get("burn_sites").as_u64() == 1);
+
+    let assert_refused = |r: &Ran| {
+        let v = parse_json(r);
+        assert_eq!(v.get("status").as_str(), "refused");
+        assert!(!v.get("ok").as_bool() && v.get("burn_sites").as_u64() == 1);
+        assert!(!v.get("written").as_bool() && v.get("code").is_null() && v.get("diff").is_null());
+        assert!(v.get("drift_line").is_null());
+        assert_eq!(v.get("stats").get("bytes").as_u64(), 0);
+        assert_eq!(v.get("stats").get("lines").as_u64(), 0);
+    };
     for extra in [&[][..], &["--opt"]] {
         let mut a = vec!["--lang", "go", "--zero-burn"];
         a.extend_from_slice(extra);
@@ -281,7 +346,7 @@ fn bindgen_zero_burn_refuses_before_writing() {
         a.push("--json");
         let r = bindgen(burn.path(), &a);
         assert_eq!((r.code, r.err.as_str()), (Exit::Diagnostics, ""), "{r:?}");
-        json(&r, refused, &[]);
+        assert_refused(&r);
     }
     let fresh = Temp::new("bindgen-v2-burn-new.ts");
     let pre = Temp::with("bindgen-v2-burn-pre.ts", "PRE");
@@ -297,7 +362,7 @@ fn bindgen_zero_burn_refuses_before_writing() {
             let r = bindgen(burn.path(), &a);
             assert_eq!(r.code, Exit::Diagnostics, "{mode:?}: {r:?}");
             if mode.contains(&"--json") {
-                json(&r, refused, &[]);
+                assert_refused(&r);
             } else {
                 assert!(r.err.contains("was not written"), "{r:?}");
             }
@@ -308,37 +373,28 @@ fn bindgen_zero_burn_refuses_before_writing() {
 }
 
 #[test]
-fn bindgen_json_consts_and_escaped_paths() {
+fn bindgen_json_consts_escaped_paths_and_flags() {
     let src = Temp::with("bindgen v2 \"quoted\" \\ path.rc", KERNEL);
     let out = Temp::new("bindgen v2 \"out\".h");
     let r = bindgen(src.path(), &["--lang", "c", "--consts", "--opt", "--json"]);
     assert_eq!(r.code, Exit::Ok, "{r:?}");
-    json(
-        &r,
-        &format!(
-            "assert s['consts'] and s['opt'] and s['stats']['consts']==1\n\
-             assert 'LIMIT' in s['code'] and s['file']=={:?}",
-            s(src.path())
-        ),
-        &[],
-    );
+    let v = parse_json(&r);
+    assert!(v.get("consts").as_bool() && v.get("opt").as_bool());
+    assert_eq!(v.get("stats").get("consts").as_u64(), 1);
+    assert!(v.get("code").as_str().contains("LIMIT"));
+    assert_eq!(v.get("file").as_str(), s(src.path()));
     let r = bindgen(
         src.path(),
         &["--lang", "c", "--out", s(out.path()), "--json"],
     );
     assert_eq!(r.code, Exit::Ok, "{r:?}");
-    json(
-        &r,
-        &format!("assert s['written'] and s['out']=={:?}", s(out.path())),
-        &[],
-    );
-}
+    let v = parse_json(&r);
+    assert!(v.get("written").as_bool());
+    assert_eq!(v.get("out").as_str(), s(out.path()));
 
-#[test]
-fn bindgen_v2_flags_are_checked() {
-    let src = Temp::with("bindgen-v2-flags.rc", KERNEL);
-    let out = Temp::new("bindgen-v2-flags.h");
-    let o = s(out.path());
+    let flag_src = Temp::with("bindgen-v2-flags.rc", KERNEL);
+    let flag_out = Temp::new("bindgen-v2-flags.h");
+    let o = s(flag_out.path());
     for (args, msg) in [
         (&["--diff"][..], "--diff requires --check"),
         (&["--out", o, "--diff"], "--diff requires --check"),
@@ -351,13 +407,15 @@ fn bindgen_v2_flags_are_checked() {
             &["--out", o, "--check", "--diff", "--diff"],
             "duplicate option --diff",
         ),
+        (&["--opt", "--opt"], "duplicate option --opt"),
+        (&["--consts", "--consts"], "duplicate option --consts"),
         (&["--json=1"], "unknown bindgen option `--json=1`"),
         (&["--zero-burn=yes"], "unknown bindgen option"),
         (&["--jsn"], "unknown bindgen option `--jsn`"),
     ] {
         let mut a = vec!["--lang", "c"];
         a.extend_from_slice(args);
-        let r = bindgen(src.path(), &a);
+        let r = bindgen(flag_src.path(), &a);
         assert_eq!(
             (r.code, r.out.as_str()),
             (Exit::Usage, ""),
@@ -365,29 +423,28 @@ fn bindgen_v2_flags_are_checked() {
         );
         assert!(r.err.contains(msg), "{args:?}: {r:?}");
     }
-    assert!(!out.path().exists());
-}
+    assert!(!flag_out.path().exists());
 
-#[test]
-fn bindgen_v2_flags_reach_completions_and_man() {
+    let help = recant(&["--help"]);
+    assert_eq!(help.code, Exit::Ok);
+    for needle in [
+        "c|rust|python|py|cpp|c++|go|ts|typescript|js|javascript",
+        "[--opt] [--consts]",
+    ] {
+        assert!(help.out.contains(needle), "{needle}");
+    }
     let man = recant(&["man"]);
     assert_eq!(man.code, Exit::Ok);
-    for flag in ["\\-\\-json", "\\-\\-zero\\-burn", "\\-\\-diff"] {
-        assert!(man.out.contains(&format!(".B {flag}")), "{flag}");
-    }
-    for (shell, pad) in [("bash", "    "), ("zsh", "        ")] {
-        let out = recant(&["completions", shell]).out;
-        let at = out.find(&format!("\n{pad}bindgen)")).unwrap();
-        let end = at + out[at..].find(&format!("\n{pad}build)")).unwrap();
-        for flag in ["--json", "--zero-burn", "--diff"] {
-            assert!(out[at..end].contains(flag), "{shell} {flag}");
-        }
-    }
-    let fish = recant(&["completions", "fish"]).out;
-    for flag in ["json", "zero-burn", "diff"] {
-        assert!(
-            fish.contains(&format!("__fish_seen_subcommand_from bindgen' -l {flag} ")),
-            "{flag}"
-        );
+    for needle in [
+        "python or py",
+        "cpp or c++, go",
+        "ts or typescript, js or javascript",
+        ".B \\-\\-check",
+        ".B \\-\\-consts",
+        ".B \\-\\-json",
+        ".B \\-\\-zero\\-burn",
+        ".B \\-\\-diff",
+    ] {
+        assert!(man.out.contains(needle), "{needle}");
     }
 }

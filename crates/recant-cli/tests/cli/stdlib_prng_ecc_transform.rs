@@ -1,31 +1,31 @@
 //! `std/prng.rc`, `std/ecc.rc` and `std/transform.rc` (#1365): checks,
-//! formatting, documentation, generated harnesses on MIR and PISA-T with
-//! `--opt` in both directions, and executed Python and Node bindings.
+//! formatting, documentation, and generated harnesses on MIR and PISA-T with
+//! `--opt` in both directions.
 
 use crate::support::{Temp, examples_dir, recant};
 use recant_cli::exit::Exit;
 
 const MODULES: [&str; 3] = ["prng", "ecc", "transform"];
 
-fn xs32(mut x: u32) -> u32 {
+pub(crate) fn xs32(mut x: u32) -> u32 {
     x ^= x << 13;
     x ^= x >> 17;
     x ^ (x << 5)
 }
 
-fn xs64(mut x: u64) -> u64 {
+pub(crate) fn xs64(mut x: u64) -> u64 {
     x ^= x << 13;
     x ^= x >> 7;
     x ^ (x << 17)
 }
 
-fn weyl(lo: u32, hi: u32, key: u32) -> (u32, u32) {
+pub(crate) fn weyl(lo: u32, hi: u32, key: u32) -> (u32, u32) {
     let lo = lo.wrapping_add(0x9E37_79B9);
     let hi = hi ^ lo.wrapping_add(key).rotate_left(7);
     (lo, hi.wrapping_add(lo ^ (lo >> 16)))
 }
 
-fn mix(mut a: u32, mut b: u32) -> (u32, u32) {
+pub(crate) fn mix(mut a: u32, mut b: u32) -> (u32, u32) {
     a = a.wrapping_add(b);
     b = b.rotate_left(13) ^ a;
     a = a.rotate_left(16).wrapping_add(b);
@@ -54,13 +54,13 @@ fn syndrome(code: u32) -> u32 {
         .fold(0, |acc, pos| acc ^ pos)
 }
 
-fn secded(data: u32) -> u32 {
+pub(crate) fn secded(data: u32) -> u32 {
     let h = hamming(data);
     h | ((h.count_ones() & 1) << 7)
 }
 
 /// The corrected word, error position and status of a received SECDED word.
-fn correct(code: u32) -> (u32, u32, u32) {
+pub(crate) fn correct(code: u32) -> (u32, u32, u32) {
     let syn = syndrome(code & 127);
     match ((code & 255).count_ones() & 1, syn) {
         (0, 0) => (code, 0, 0),
@@ -76,12 +76,12 @@ fn morton(x: u32, y: u32) -> u32 {
     })
 }
 
-fn haar(even: i32, odd: i32) -> (i32, i32) {
+pub(crate) fn haar(even: i32, odd: i32) -> (i32, i32) {
     let high = odd.wrapping_sub(even);
     (even.wrapping_add(high.div_euclid(2)), high)
 }
 
-fn shuffle(arr: &mut [u32], key: u32) {
+pub(crate) fn shuffle(arr: &mut [u32], key: u32) {
     for i in 1..arr.len() {
         arr[i] ^= arr[i - 1].wrapping_add(key).rotate_left(7);
         arr[i - 1] = arr[i - 1].wrapping_add((arr[i] ^ key).rotate_left(13));
@@ -431,6 +431,3 @@ fn stdlib_ecc_harnesses_match_reference() {
 fn stdlib_transform_harnesses_match_reference() {
     run_harnesses(transform_harnesses());
 }
-
-#[path = "stdlib_prng_ecc_transform_bindings.rs"]
-mod bindings;

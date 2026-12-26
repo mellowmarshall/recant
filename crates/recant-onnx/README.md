@@ -358,6 +358,38 @@ per step. Copies of the same event and reversible intermediate votes
 add no independent bits. The comparison baseline additionally assumes
 an overwrite of every original parameter.
 
+## Parked Transformer projections
+
+Pass a matched `RevTransformer`, a `TransformerParkPolicy` and a signed
+token-major sample to `transformer_parked::lower_transformer_parked`.
+Use `lower_multi_head_parked` with a `MultiHeadAttention` for standalone
+attention. The stack updates both streams in place. Standalone attention
+preserves its input and writes a separate output.
+
+`SharedBank` sizes the bank to the largest nonzero projection and loads
+and clears it around each projection, including recomputation. `PerLayer`
+loads disjoint slots for all layers at entry. Both omit coefficients equal
+to the weight zero point. Each multiply wakes just its coefficient and
+immediately parks it again. Slots follow `layout.scratch` and count toward
+the 4,096-word store limit. Hidden and scalar words pass `parkz` checks,
+and the inverse loader leaves every slot live and zero.
+
+The returned `report` includes the whole-module charge audit result and
+verification for the supplied sample. Forward execution must match the
+integer evaluator and preserve every other cell and the ROM. Backward
+execution must restore all words and flags. Duty counts parked weight
+words at entry to each forward interpreter step, including block ends,
+setup and teardown. An empty bank has zero duty. Peak awake weights
+exclude the all-live boundary loader. Logical parameters include the
+matched model's int8 matrices, int32 biases and floating-point
+normalization gains and offsets, including implicit zeros.
+
+Use `report.to_json()` or `report.to_markdown()` for one model and
+`transformer_roofline::comparison_json` or `comparison_markdown` for a
+slice of reports. The three targets use the compiler's full static slot
+bounds in `[I] UNCALIBRATED analytical model` units. The duty measurement
+does not discount those bounds.
+
 ## Tests
 
 `cargo test -p recant-onnx`:

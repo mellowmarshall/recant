@@ -9,6 +9,8 @@ use crate::emit_attention::{
 use crate::emit_linear::push_linear_rom;
 use crate::linear::LinearLayer;
 use crate::requant::{QMAX, QMIN};
+use crate::transformer_parked_emit::WeightBank;
+use recant_mir::ir::Module;
 
 /// After adding q, the wrapped interval is exactly the first q signed
 /// bytes for q positive or the last -q bytes for q negative. These exit
@@ -27,6 +29,7 @@ pub(crate) struct Writer {
     pub macs: String,
     pub procs: String,
     pub steps: Vec<String>,
+    pub bank: Option<WeightBank>,
 }
 
 impl Writer {
@@ -40,6 +43,7 @@ impl Writer {
             macs: String::new(),
             procs: String::new(),
             steps: vec![],
+            bank: None,
         }
     }
 
@@ -62,6 +66,7 @@ impl Writer {
             src,
             dst,
             residual,
+            self.bank.as_mut(),
         );
         self.steps.push(format!("call {tag}_proj"));
         Ok(())
@@ -129,7 +134,17 @@ impl Writer {
 
     /// Only scalar temporaries need resident park flags. Tensor buffers
     /// can spill, with a reversible zero assertion on every word.
-    pub fn finish(mut self, layout: &Layout) -> Result<(String, Rom), ImportError> {
+    pub fn finish(self, layout: &Layout) -> Result<(String, Rom), ImportError> {
+        self.compile(layout).map(|(source, rom, _)| (source, rom))
+    }
+
+    /// Parked inference tracks every workspace cell with NullZero flags.
+    /// The unparked path retains spillable tensor assertions.
+    pub fn compile(mut self, layout: &Layout) -> Result<(String, Rom, Module), ImportError> {
+        let loader = self
+            .bank
+            .as_ref()
+            .map(|bank| bank.write_loader(&mut self.macs));
         let vars = layout.vars.len();
         let procedures = self.macs.matches("\nprocedure ").count()
             + self.procs.matches("\nprocedure ").count()
@@ -151,16 +166,30 @@ impl Writer {
                 return Err(ImportError::TooMany { what, limit });
             }
         }
-        for v in &layout.vars[layout.hidden.clone()] {
-            self.steps
-                .push(format!("if ({v} == 0) then skip else skip fi 1"));
+        let hidden = &layout.vars[layout.hidden.clone()];
+        let mut parked = Vec::new();
+        if self.bank.is_some() {
+            parked.extend(hidden.iter().map(String::as_str));
+        } else {
+            for v in hidden {
+                self.steps
+                    .push(format!("if ({v} == 0) then skip else skip fi 1"));
+            }
         }
-        let parked = layout.vars[layout.scratch.clone()]
-            .iter()
-            .map(String::as_str)
-            .collect::<Vec<_>>();
-        let source = finish_program(&layout.vars, &self.macs, &self.procs, &self.steps, &parked)?;
-        Ok((source, self.rom))
+        parked.extend(
+            layout.vars[layout.scratch.clone()]
+                .iter()
+                .map(String::as_str),
+        );
+        let (source, module) = finish_program(
+            &layout.vars,
+            &self.macs,
+            &self.procs,
+            &self.steps,
+            &parked,
+            loader,
+        )?;
+        Ok((source, self.rom, module))
     }
 }
 
@@ -202,11 +231,24 @@ pub(crate) fn layout(
 }
 
 pub(crate) fn lower(block: &MultiHeadAttention) -> Result<AttnProgram, ImportError> {
+    let (writer, layout) = build(block, Writer::new())?;
+    let (source, rom) = writer.finish(&layout)?;
+    Ok(AttnProgram {
+        source,
+        rom,
+        layout,
+        spec: AttnSpec::MultiHead(Box::new(block.clone())),
+    })
+}
+
+pub(crate) fn build(
+    block: &MultiHeadAttention,
+    mut writer: Writer,
+) -> Result<(Writer, Layout), ImportError> {
     block.validate()?;
     let s = block.attn.seq_len;
     let len = s * block.wo.k;
     let layout = layout(len, 4 * len, s, false, false);
-    let mut writer = Writer::new();
     writer.attention(
         "m",
         block,
@@ -215,11 +257,5 @@ pub(crate) fn lower(block: &MultiHeadAttention) -> Result<AttnProgram, ImportErr
         &layout.vars[layout.hidden.clone()],
         false,
     )?;
-    let (source, rom) = writer.finish(&layout)?;
-    Ok(AttnProgram {
-        source,
-        rom,
-        layout,
-        spec: AttnSpec::MultiHead(Box::new(block.clone())),
-    })
+    Ok((writer, layout))
 }

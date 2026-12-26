@@ -172,7 +172,7 @@ pub(crate) fn write_dense_mac(
     }
 }
 
-pub(crate) fn verify_zero_burn(src: &str) -> Result<(), ImportError> {
+pub(crate) fn verify_zero_burn(src: &str) -> Result<recant_mir::ir::Module, ImportError> {
     let show = |ds: Vec<recant_ast::diag::Diagnostic>| {
         let first = ds.first().map(|d| format!("{d:?}")).unwrap_or_default();
         ImportError::Emit(format!("{} diagnostics, first {first}", ds.len()))
@@ -199,7 +199,7 @@ pub(crate) fn verify_zero_burn(src: &str) -> Result<(), ImportError> {
             "expected zero burn, got {main_burn} erased bits"
         )));
     }
-    Ok(())
+    Ok(m)
 }
 
 fn build_layout(layers: &[LinearLayer]) -> Layout {

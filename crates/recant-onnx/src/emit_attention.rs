@@ -10,6 +10,8 @@ use crate::emit_conv::write_select;
 use crate::emit_linear::{push_linear_rom, verify_zero_burn, write_dense_mac, write_requant_proc};
 use crate::linear::{LinearLayer, LinearRequant};
 use crate::requant::{QMAX, QMIN};
+use crate::transformer_parked_emit::WeightBank;
+use recant_mir::ir::Module;
 use std::fmt::Write;
 
 fn shifted_var(var: &str, zero: i32) -> String {
@@ -47,27 +49,30 @@ pub(crate) fn emit_proj(
     ins: &[String],
     outs: &[String],
     residual: bool,
+    bank: Option<&mut WeightBank>,
 ) {
     let has_req = !matches!(l.requant, LinearRequant::Exact);
     if has_req {
         write_requant_proc(macs, &format!("{tag}_req"), "q", b.t);
     }
     let w_slice = &rom.words[b.w as usize..b.w as usize + l.w.len()];
+    let weights = bank.map(|bank| bank.projection(macs, tag, b.w, w_slice));
     let mut ppw = ProcWriter::start(procs, format_args!("{tag}_proj"));
+    if let Some(weights) = &weights {
+        weights.load(&mut ppw, tag, "call");
+    }
     for tok in 0..l.tokens {
         let tin = &ins[tok * l.k..(tok + 1) * l.k];
         let tout = &outs[tok * l.n..(tok + 1) * l.n];
         for (j, o) in tout.iter().enumerate() {
             let mut mpw = ProcWriter::start(macs, format_args!("{tag}_mac_{tok}_{j}"));
             let row = &w_slice[j * l.k..(j + 1) * l.k];
-            write_dense_mac(
-                &mut mpw,
-                l.k,
-                row,
-                b.w + (j * l.k) as u32,
-                b.b + j as u32,
-                tin,
-            );
+            let bias = b.b + j as u32;
+            if let Some(weights) = &weights {
+                weights.write_mac(&mut mpw, bias, j * l.k, tin);
+            } else {
+                write_dense_mac(&mut mpw, l.k, row, b.w + (j * l.k) as u32, bias, tin);
+            }
             mpw.finish();
             ppw.stmt(format_args!("call {tag}_mac_{tok}_{j}"));
             if has_req {
@@ -82,6 +87,9 @@ pub(crate) fn emit_proj(
             }
             ppw.stmt(format_args!("uncall {tag}_mac_{tok}_{j}"));
         }
+    }
+    if let Some(weights) = &weights {
+        weights.load(&mut ppw, tag, "uncall");
     }
     ppw.finish();
 }
@@ -204,7 +212,8 @@ pub(crate) fn finish_program(
     procs: &str,
     infer_stmts: &[String],
     parked: &[&str],
-) -> Result<String, ImportError> {
+    loader: Option<&str>,
+) -> Result<(String, Module), ImportError> {
     let mut out = String::new();
     for chunk in vars.chunks(16) {
         out.push_str(&chunk.join(" "));
@@ -222,13 +231,19 @@ pub(crate) fn finish_program(
     }
     infer.finish();
     let mut main = ProcWriter::start(&mut out, format_args!("main"));
+    if let Some(name) = loader {
+        main.stmt(format_args!("call {name}"));
+    }
     main.stmt(format_args!("call infer"));
     for v in parked {
         main.stmt(format_args!("wakez {v}"));
     }
+    if let Some(name) = loader {
+        main.stmt(format_args!("uncall {name}"));
+    }
     main.finish();
-    verify_zero_burn(&out)?;
-    Ok(out)
+    let module = verify_zero_burn(&out)?;
+    Ok((out, module))
 }
 
 fn lower_qkv(cfg: &AttnConfig) -> Result<AttnProgram, ImportError> {
@@ -281,7 +296,7 @@ fn lower_qkv(cfg: &AttnConfig) -> Result<AttnProgram, ImportError> {
         ]);
     }
     let parked: Vec<&str> = layout.vars[scratch].iter().map(String::as_str).collect();
-    let source = finish_program(&layout.vars, &macs, &procs, &infer_stmts, &parked)?;
+    let (source, _) = finish_program(&layout.vars, &macs, &procs, &infer_stmts, &parked, None)?;
     Ok(AttnProgram {
         source,
         rom,
@@ -349,13 +364,13 @@ fn lower_self_attn(block: &SelfAttnBlock) -> Result<AttnProgram, ImportError> {
     };
     let (mut macs, mut procs) = (String::new(), String::new());
     emit_proj(
-        &mut macs, &mut procs, "wq", &block.wq, bq, &rom, x_v, q_v, false,
+        &mut macs, &mut procs, "wq", &block.wq, bq, &rom, x_v, q_v, false, None,
     );
     emit_proj(
-        &mut macs, &mut procs, "wk", &block.wk, bk, &rom, x_v, k_v, false,
+        &mut macs, &mut procs, "wk", &block.wk, bk, &rom, x_v, k_v, false, None,
     );
     emit_proj(
-        &mut macs, &mut procs, "wv", &block.wv, bv, &rom, x_v, v_v, false,
+        &mut macs, &mut procs, "wv", &block.wv, bv, &rom, x_v, v_v, false, None,
     );
     emit_attn_core(
         &mut macs, &mut procs, "attn", cfg, lut_base, q_v, k_v, v_v, ctx_v,
@@ -371,6 +386,7 @@ fn lower_self_attn(block: &SelfAttnBlock) -> Result<AttnProgram, ImportError> {
             ctx_v,
             &layout.vars[output],
             false,
+            None,
         );
     }
     let mut infer_stmts = vec![
@@ -409,7 +425,7 @@ fn lower_self_attn(block: &SelfAttnBlock) -> Result<AttnProgram, ImportError> {
         .chain(&layout.vars[scratch])
         .map(String::as_str)
         .collect();
-    let source = finish_program(&layout.vars, &macs, &procs, &infer_stmts, &parked)?;
+    let (source, _) = finish_program(&layout.vars, &macs, &procs, &infer_stmts, &parked, None)?;
     Ok(AttnProgram {
         source,
         rom,

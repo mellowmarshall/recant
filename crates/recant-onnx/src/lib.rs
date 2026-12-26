@@ -25,16 +25,25 @@
 //! (parse, check, lowering to R-MIR, well-formedness, park flags). It uses
 //! no third-party code.
 
+pub mod attention;
 pub mod conv;
 pub mod emit;
+mod emit_attention;
 mod emit_conv;
+mod emit_linear;
 mod emit_pool;
+mod emit_revnet;
 pub mod graph;
+pub mod linear;
+mod parse_attention;
+mod parse_attention_qdq;
+mod parse_revnet;
 pub mod pool;
 pub mod proto;
 mod qparams;
 pub mod requant;
 pub mod residual;
+pub mod revnet;
 pub mod tensor;
 mod view;
 mod wellformed;

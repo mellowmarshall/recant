@@ -285,6 +285,16 @@ pub(crate) fn bias(t: &Tensor, n: usize) -> Result<Vec<i32>, ImportError> {
     Ok(t.ints()?.into_iter().map(|b| b as i32).collect())
 }
 
+pub(crate) fn bias_dense(t: &Tensor, n: usize) -> Result<Vec<i32>, ImportError> {
+    if t.dtype != INT32 || (t.dims != [n as i64] && t.dims != [1, n as i64]) {
+        return Err(ImportError::Shape {
+            tensor: t.name.clone(),
+            dims: t.dims.clone(),
+        });
+    }
+    Ok(t.ints()?.into_iter().map(|b| b as i32).collect())
+}
+
 /// A 2-D weight as `n` rows of `k`; `nk` says the tensor is `[n, k]`
 /// (else `[k, n]`).
 pub(crate) fn weights(t: &Tensor, nk: bool) -> Result<Rows, ImportError> {

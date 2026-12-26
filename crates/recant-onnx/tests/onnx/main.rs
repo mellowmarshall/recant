@@ -2,12 +2,16 @@
 //! 1.32.0 records (`data/*_ort.tsv`, tool output with their provenance in
 //! their headers; no Python runs here).
 
+mod attention;
 mod conv;
 mod edges;
 mod import;
 mod malformed;
+mod onnx_builder;
 mod ort;
 mod residual;
+mod rev_linear;
+mod revnet;
 mod rmir;
 
 use recant_onnx::Imported;

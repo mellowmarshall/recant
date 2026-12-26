@@ -14,6 +14,7 @@
 //! of `match` statements over parameters and pattern fields, with
 //! constructor, `0n`/`1n+p` and `WCon`/`WNil` patterns.
 
+pub mod kernels;
 mod laws;
 mod text;
 

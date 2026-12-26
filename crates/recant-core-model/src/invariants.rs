@@ -55,12 +55,16 @@ pub enum Invariant {
     ///    model assumption [I], [`crate::mem::Rom`]): its words are fixed for
     ///    the run, so no EXCH writes into it.
     ReadOnly,
+    #[doc = "Gross input equals closing storage plus all losses and energy returned so far."]
+    TankConservation,
+    #[doc = "A cycle can return only the recoverable share of its opening charge."]
+    ChargeRecovery,
+    #[doc = "Each retired BURN adds its full irreversible cost above the same reversible load."]
+    BurnDissipation,
 }
 
 impl Invariant {
-    /// The invariant's number in #2 §6 (0 for the MEM stage's sequence,
-    /// which is §6's MEM paragraph, not one of the ten, and for the
-    /// read-only region, a check of this model's, not of #2).
+    #[doc = "The invariant's number in #2 §6, or 0 for additional model checks."]
     pub fn number(self) -> u32 {
         match self {
             Invariant::Interleave => 1,
@@ -72,7 +76,11 @@ impl Invariant {
             Invariant::AdditivePc => 7,
             Invariant::DirDrain => 8,
             Invariant::Bundle => 9,
-            Invariant::MemSequence | Invariant::ReadOnly => 0,
+            Invariant::MemSequence
+            | Invariant::ReadOnly
+            | Invariant::TankConservation
+            | Invariant::ChargeRecovery
+            | Invariant::BurnDissipation => 0,
         }
     }
 }

@@ -34,6 +34,9 @@ use crate::tank_stream::TankSummary;
 use crate::timing::{EX_LEVELS, TICKS};
 use crate::uop::Class;
 
+mod recovery;
+pub use recovery::{Recovery, TankBalance};
+
 /// Calibration tag attached to every [`TankTrace`] (its `[I]` stage model).
 pub const CALIBRATION: &str = UNCALIBRATED;
 
@@ -218,6 +221,7 @@ fn add_ex_subcycle(phases: &mut [f64; PHASES], subcycle: usize, class: Class) {
 
 /// Map one cycle's active pipeline snapshot [`CycleSnap`] into its 8-phase
 /// active operation stages `[I]`.
+#[doc = "Operand reads pulse at phase 4, after ID predecode, row enable and thread select [I]."]
 pub fn cycle_op_stages(snap: &CycleSnap) -> [f64; PHASES] {
     let mut phases = [0.0f64; PHASES];
     for (k, lanes) in snap.ex_ops.iter().enumerate() {
@@ -233,8 +237,6 @@ pub fn cycle_op_stages(snap: &CycleSnap) -> [f64; PHASES] {
         }
     }
     if snap.id_reads > 0 {
-        // Register-file operand read stages pulse at mid-cycle (phase 4)
-        // after ID's 4-level predecode + row-enable + thread-select (`front.rs`) [I].
         phases[PHASES / 2] += f64::from(snap.id_reads) * READ_SE as f64;
     }
     if snap.wb_uncomputes > 0 {
@@ -318,27 +320,20 @@ pub fn trace_core(core: &mut Core, limit: u64, include_hold: bool) -> Result<Tan
     let mut snaps = Vec::new();
     core.run_observed(limit, |_, _| {}, |s| snaps.push(s.clone()))
         .map_err(|v: Violation| v.to_string())?;
-    let hold_stages = if include_hold {
-        let nregs = core
-            .threads
-            .iter()
-            .map(|t| t.m.regs.len())
-            .max()
-            .unwrap_or(32);
-        let touched: Vec<usize> = core.threads.iter().map(|t| t.touched).collect();
-        let prog_words = core
-            .threads
-            .iter()
-            .map(|t| t.m.prog.len())
-            .max()
-            .unwrap_or(0);
-        let mut bits = Bits::of(&core.timing, nregs, &touched, prog_words);
-        if core.dual_issue() {
-            bits = bits.with_second_lane(&core.timing, nregs);
-        }
-        bits.core()
-    } else {
-        0
-    };
+    let hold_stages = if include_hold { core_hold(core) } else { 0 };
     analyze_snaps(&snaps, hold_stages)
+}
+
+fn core_hold(core: &Core) -> u64 {
+    let nregs = core
+        .threads
+        .iter()
+        .map(|t| t.m.regs.len())
+        .max()
+        .unwrap_or(32);
+    let mut bits = Bits::of(&core.timing, nregs, &[], 0);
+    if core.dual_issue() {
+        bits = bits.with_second_lane(&core.timing, nregs);
+    }
+    bits.core()
 }

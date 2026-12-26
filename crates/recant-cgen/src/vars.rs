@@ -1,16 +1,26 @@
 use recant_mir::ir::{Instr, Link, Proc, Value, Values};
-use std::collections::BTreeMap;
+use std::cell::Cell;
 
 /// The store variable each value holds (#2074, #2121), as runs of
 /// consecutive values that hold consecutive variables: each run's first
 /// value, with its length and first variable. A head defines one value
 /// per store word, so a table by value number grew with blocks times store
 /// words; the runs grow with the links and instructions.
-pub(crate) struct Vars(BTreeMap<u32, (u32, u32)>);
+pub(crate) struct Vars {
+    runs: Vec<(u32, u32, u32)>,
+    last: Cell<usize>,
+}
+
+fn in_run(v: u32, (first, len, _): (u32, u32, u32)) -> bool {
+    v >= first && u64::from(v) < u64::from(first) + u64::from(len)
+}
 
 impl Vars {
     pub(crate) fn of(p: &Proc, n: usize) -> Result<Vars, String> {
-        let mut vars = Vars(BTreeMap::new());
+        let mut vars = Vars {
+            runs: Vec::with_capacity(p.blocks.len()),
+            last: Cell::new(0),
+        };
         for b in &p.blocks {
             vars.define_list(vars_of(&b.head, n)?)?;
             for i in &b.body {
@@ -23,14 +33,26 @@ impl Vars {
 
     pub(crate) fn get(&self, v: Value) -> Result<usize, String> {
         match self.run_at(v.0) {
-            Some((first, (_, var))) => Ok((var + (v.0 - first)) as usize),
+            Some((first, _, var)) => Ok((var + (v.0 - first)) as usize),
             None => Err(format!("%{} is not defined", v.0)),
         }
     }
 
-    fn run_at(&self, v: u32) -> Option<(u32, (u32, u32))> {
-        let (&first, &run) = self.0.range(..=v).next_back()?;
-        (u64::from(v) < u64::from(first) + u64::from(run.0)).then_some((first, run))
+    fn run_at(&self, v: u32) -> Option<(u32, u32, u32)> {
+        if let Some(&run) = self.runs.get(self.last.get())
+            && in_run(v, run)
+        {
+            return Some(run);
+        }
+        let idx = self.runs.partition_point(|r| r.0 <= v);
+        let pos = idx.checked_sub(1)?;
+        let run = self.runs[pos];
+        if in_run(v, run) {
+            self.last.set(pos);
+            Some(run)
+        } else {
+            None
+        }
     }
 
     fn define_list(&mut self, vs: &Values) -> Result<(), String> {
@@ -54,14 +76,19 @@ impl Vars {
     /// Values `first` on, `len` of them, hold variables `var` on.
     fn define(&mut self, first: Value, var: usize, len: usize) -> Result<(), String> {
         let end = u64::from(first.0) + len as u64;
-        let taken = match self.run_at(first.0) {
-            Some(_) => Some(first.0),
-            None => self
-                .0
-                .range(first.0..)
-                .next()
-                .map(|(&v, _)| v)
-                .filter(|&v| u64::from(v) < end),
+        let idx = if self.runs.last().is_some_and(|r| r.0 <= first.0) {
+            self.runs.len()
+        } else {
+            self.runs.partition_point(|r| r.0 <= first.0)
+        };
+        let in_prev = idx > 0 && in_run(first.0, self.runs[idx - 1]);
+        let taken = if in_prev {
+            Some(first.0)
+        } else {
+            self.runs
+                .get(idx)
+                .map(|r| r.0)
+                .filter(|&v| u64::from(v) < end)
         };
         let free = taken.map_or(len, |v| (v - first.0) as usize);
         if var + free > u32::MAX as usize {
@@ -73,16 +100,26 @@ impl Vars {
         if let Some(v) = taken {
             return Err(format!("%{v} is defined twice"));
         }
+        if len == 0 {
+            return Ok(());
+        }
         let (var, len) = (var as u32, len as u32);
-        let before = first.0.checked_sub(1).and_then(|v| self.run_at(v));
-        match before {
-            Some((at, (n, k))) if k + n == var => {
-                self.0.insert(at, (n + len, k));
-            }
-            _ => {
-                self.0.insert(first.0, (len, var));
+        if idx > 0 {
+            let prev = &mut self.runs[idx - 1];
+            if u64::from(prev.0) + u64::from(prev.1) == u64::from(first.0)
+                && u64::from(prev.2) + u64::from(prev.1) == u64::from(var)
+            {
+                prev.1 += len;
+                self.last.set(idx - 1);
+                return Ok(());
             }
         }
+        if idx == self.runs.len() {
+            self.runs.push((first.0, len, var));
+        } else {
+            self.runs.insert(idx, (first.0, len, var));
+        }
+        self.last.set(idx);
         Ok(())
     }
 
@@ -90,7 +127,7 @@ impl Vars {
     fn expect(&self, first: Value, var: usize, len: usize) -> Result<(), String> {
         let (mut v, mut want, mut left) = (first.0, var, len);
         while left > 0 {
-            let Some((at, (n, k))) = self.run_at(v) else {
+            let Some((at, n, k)) = self.run_at(v) else {
                 return Err(format!("%{v} is not defined"));
             };
             let got = (k + (v - at)) as usize;
@@ -139,5 +176,104 @@ fn vars_of(l: &Link, n: usize) -> Result<&Values, String> {
             "a link passes {} values for {n} variables",
             vs.len()
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Vars;
+    use recant_mir::ir::{Block, Expr, Instr, Label, Link, Proc, UpdateOp, Value, Values};
+    use std::sync::Arc;
+
+    fn vals(vs: &[u32]) -> Values {
+        vs.iter().copied().map(Value).collect()
+    }
+
+    #[test]
+    fn runs_lookup_merge_non_monotonic_and_errors() {
+        let p = Proc {
+            borrowed: Vec::new(),
+            name: "multi".into(),
+            blocks: vec![
+                Arc::new(Block {
+                    head: Link::Ends(vals(&[10, 11, 12])),
+                    body: vec![Instr::Update {
+                        op: UpdateOp::Add,
+                        dst: Value(13),
+                        src: Value(10),
+                        e: Expr::Lit(1),
+                    }],
+                    tail: Link::Jump(Label(0), vals(&[13, 11, 12])),
+                }),
+                Arc::new(Block {
+                    head: Link::Jump(Label(0), vals(&[0, 1, 2])),
+                    body: vec![
+                        Instr::Update {
+                            op: UpdateOp::Xor,
+                            dst: Value(3),
+                            src: Value(1),
+                            e: Expr::Lit(5),
+                        },
+                        Instr::Swap {
+                            dst: (Value(4), Value(5)),
+                            src: (Value(0), Value(2)),
+                        },
+                    ],
+                    tail: Link::Ends(vals(&[4, 3, 5])),
+                }),
+            ],
+        };
+        let vars = Vars::of(&p, 3).expect("valid vars");
+        for (id, want) in [
+            (0, 0),
+            (1, 1),
+            (2, 2),
+            (3, 1),
+            (4, 0),
+            (5, 2),
+            (10, 0),
+            (11, 1),
+            (12, 2),
+            (13, 0),
+            (12, 2),
+            (1, 1),
+            (0, 0),
+        ] {
+            assert_eq!(vars.get(Value(id)), Ok(want));
+        }
+        assert_eq!(vars.get(Value(9)), Err("%9 is not defined".into()));
+
+        let merged = Proc {
+            borrowed: Vec::new(),
+            name: "merged".into(),
+            blocks: vec![Arc::new(Block {
+                head: Link::Ends(vals(&[0, 1])),
+                body: vec![Instr::Swap {
+                    dst: (Value(2), Value(3)),
+                    src: (Value(0), Value(1)),
+                }],
+                tail: Link::Ends(vals(&[2, 3])),
+            })],
+        };
+        let mvars = Vars::of(&merged, 2).expect("merged vars");
+        assert_eq!(mvars.get(Value(2)), Ok(0));
+        assert_eq!(mvars.get(Value(3)), Ok(1));
+
+        let dup = Proc {
+            borrowed: Vec::new(),
+            name: "dup".into(),
+            blocks: vec![Arc::new(Block {
+                head: Link::Ends(vals(&[0, 1])),
+                body: vec![Instr::Update {
+                    op: UpdateOp::Add,
+                    dst: Value(1),
+                    src: Value(0),
+                    e: Expr::Lit(1),
+                }],
+                tail: Link::Ends(vals(&[1, 1])),
+            })],
+        };
+        let err = Vars::of(&dup, 2).err();
+        assert_eq!(err, Some("%1 is defined twice".into()));
     }
 }

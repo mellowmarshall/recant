@@ -2,7 +2,6 @@ use crate::footprint::Facts;
 use crate::shape::Node;
 use crate::vars::Vars;
 use recant_mir::ir::{BinOp, Expr, Instr, UpdateOp};
-use std::collections::BTreeSet;
 
 pub(crate) fn range(
     facts: &Facts,
@@ -30,11 +29,7 @@ pub(crate) fn range(
         UpdateOp::Sub if a >= b => (b, a),
         _ => return None,
     };
-    let mut writes = BTreeSet::new();
-    for n in body {
-        facts.writes_of(vars, n, &mut writes);
-    }
-    (!writes.contains(&x)).then_some((x, lo, hi))
+    (!body.iter().any(|n| facts.writes_var(vars, n, x))).then_some((x, lo, hi))
 }
 
 fn bound(vars: &Vars, e: &Expr, x: usize) -> Option<u32> {

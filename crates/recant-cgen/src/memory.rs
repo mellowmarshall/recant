@@ -6,6 +6,23 @@ use crate::shape::Node;
 use crate::vars::Vars;
 use recant_mir::ir::{BinOp, Expr, Instr, MemOp, Value};
 
+fn covers(a: &[(u64, u64)], b: &[(u64, u64)]) -> bool {
+    if let [(lo, hi)] = b {
+        let idx = a.partition_point(|&(a_lo, _)| a_lo <= *lo);
+        return idx > 0 && *hi <= a[idx - 1].1;
+    }
+    let mut i = 0;
+    for &(lo, hi) in b {
+        while i < a.len() && a[i].1 < lo {
+            i += 1;
+        }
+        if i == a.len() || lo < a[i].0 || hi > a[i].1 {
+            return false;
+        }
+    }
+    true
+}
+
 #[doc = "A set of memory words: sorted, disjoint, non-adjacent `[lo, hi)` ranges, or `None` for any word."]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Words(Option<Vec<(u64, u64)>>);
@@ -24,21 +41,44 @@ impl Words {
             .map(|rs| rs.iter().map(|(lo, hi)| hi - lo).sum())
     }
 
-    pub(crate) fn add(&mut self, other: &Words) {
+    pub(crate) fn add(&mut self, other: &Words) -> bool {
         let (Some(a), Some(b)) = (&mut self.0, &other.0) else {
+            let changed = self.0.is_some();
             self.0 = None;
-            return;
+            return changed;
         };
-        a.extend(b);
-        a.sort_unstable();
-        let mut out: Vec<(u64, u64)> = Vec::with_capacity(a.len());
-        for &(lo, hi) in a.iter() {
+        if b.is_empty() {
+            return false;
+        }
+        if a.is_empty() {
+            a.extend_from_slice(b);
+            return true;
+        }
+        if covers(a, b) {
+            return false;
+        }
+        let mut out: Vec<(u64, u64)> = Vec::with_capacity(a.len() + b.len());
+        let (mut i, mut j) = (0, 0);
+        while i < a.len() || j < b.len() {
+            let next = if j >= b.len() || (i < a.len() && a[i] <= b[j]) {
+                let v = a[i];
+                i += 1;
+                v
+            } else {
+                let v = b[j];
+                j += 1;
+                v
+            };
             match out.last_mut() {
-                Some(last) if lo <= last.1 => last.1 = last.1.max(hi),
-                _ => out.push((lo, hi)),
+                Some(last) if next.0 <= last.1 => last.1 = last.1.max(next.1),
+                _ => out.push(next),
             }
         }
-        *a = out;
+        let changed = out != *a;
+        if changed {
+            *a = out;
+        }
+        changed
     }
 
     pub(crate) fn disjoint(&self, other: &Words) -> bool {
@@ -68,9 +108,8 @@ impl Touch {
         }
     }
 
-    pub(crate) fn add(&mut self, other: &Touch) {
-        self.reads.add(&other.reads);
-        self.writes.add(&other.writes);
+    pub(crate) fn add(&mut self, other: &Touch) -> bool {
+        self.reads.add(&other.reads) | self.writes.add(&other.writes)
     }
 }
 
@@ -106,20 +145,21 @@ fn span(ns: &[Node<'_>], k: usize, vars: &Vars, src: Value, addr: &Expr) -> Word
         let a = u64::from(*a);
         return Words(Some(vec![(a, a + 1)]));
     }
-    let mut forms = vec![(0, addr)];
+    let mut forms = [(0, addr); 2];
+    let mut count = 1;
     if let Expr::Bin(BinOp::Add, a, b) = addr {
         match (&**a, &**b) {
-            (Expr::Lit(base), i) | (i, Expr::Lit(base)) => forms.push((u64::from(*base), i)),
+            (Expr::Lit(base), i) | (i, Expr::Lit(base)) => {
+                forms[1] = (u64::from(*base), i);
+                count = 2;
+            }
             _ => {}
         }
     }
     let Ok(own) = vars.get(src) else {
         return Words::default();
     };
-    let before = ns[..k].iter().rev().take_while(|n| check(n).is_some());
-    let after = ns[k + 1..].iter().take_while(|n| check(n).is_some());
-    let near: Vec<&Node<'_>> = before.chain(after).collect();
-    for (base, idx) in forms {
+    for &(base, idx) in &forms[..count] {
         let mut reads_own = false;
         idx.each_value(&mut |v| reads_own |= vars.get(v).is_ok_and(|w| w == own));
         let Ok(text) = c(idx, vars) else {
@@ -128,7 +168,9 @@ fn span(ns: &[Node<'_>], k: usize, vars: &Vars, src: Value, addr: &Expr) -> Word
         if reads_own {
             continue;
         }
-        let len = near.iter().find_map(|n| bound(n, &text, vars));
+        let before = ns[..k].iter().rev().take_while(|n| check(n).is_some());
+        let after = ns[k + 1..].iter().take_while(|n| check(n).is_some());
+        let len = before.chain(after).find_map(|n| bound(n, &text, vars));
         if let Some(len) = len
             && base + len <= 1 << 32
         {
@@ -150,7 +192,7 @@ pub(crate) fn touch(
     k: usize,
     out: &mut Touch,
 ) {
-    let lists: Vec<&[Node<'_>]> = match &ns[k] {
+    let lists: [&[Node<'_>]; 2] = match &ns[k] {
         Node::Instr(Instr::Mem { op, src, addr, .. }) => {
             let w = span(ns, k, vars, *src, addr);
             if *op == MemOp::Exch {
@@ -166,12 +208,54 @@ pub(crate) fn touch(
             return;
         }
         Node::Instr(_) => return,
-        Node::If { then, els, .. } => vec![then, els],
-        Node::Loop { body, ret, .. } => vec![body, ret],
+        Node::If { then, els, .. } => [then, els],
+        Node::Loop { body, ret, .. } => [body, ret],
     };
     for l in lists {
         for j in 0..l.len() {
             touch(facts, vars, l, j, out);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Touch, Words};
+
+    #[test]
+    fn words_add_two_pointer_merge_and_changed_flag() {
+        let mut w = Words::none();
+        assert!(!w.add(&Words::none()));
+        assert_eq!(w.ranges(), Some(&[][..]));
+
+        assert!(w.add(&Words(Some(vec![(10, 12)]))));
+        assert_eq!(w.ranges(), Some(&[(10, 12)][..]));
+        assert!(w.add(&Words(Some(vec![(0, 4)]))));
+        assert_eq!(w.ranges(), Some(&[(0, 4), (10, 12)][..]));
+        assert!(w.add(&Words(Some(vec![(4, 10)]))));
+        assert_eq!(w.ranges(), Some(&[(0, 12)][..]));
+        assert!(!w.add(&Words(Some(vec![(2, 6)]))));
+        assert_eq!(w.ranges(), Some(&[(0, 12)][..]));
+        assert!(!w.add(&Words(Some(vec![(0, 3), (5, 12)]))));
+        assert!(w.add(&Words(Some(vec![(0, 2), (14, 16)]))));
+        assert_eq!(w.ranges(), Some(&[(0, 12), (14, 16)][..]));
+        assert!(!w.add(&Words(Some(vec![(14, 16)]))));
+        assert!(!w.add(&Words(Some(vec![(1, 2), (15, 16)]))));
+        assert!(w.add(&Words(Some(vec![(12, 13)]))));
+        assert_eq!(w.ranges(), Some(&[(0, 13), (14, 16)][..]));
+
+        assert!(w.add(&Words::default()));
+        assert_eq!(w.ranges(), None);
+        assert!(!w.add(&Words::none()));
+
+        let mut t_a = Touch::nothing();
+        let t_b = Touch {
+            reads: Words(Some(vec![(0, 2)])),
+            writes: Words(Some(vec![(4, 6)])),
+        };
+        assert!(t_a.add(&t_b));
+        assert_eq!(t_a.reads.ranges(), Some(&[(0, 2)][..]));
+        assert_eq!(t_a.writes.ranges(), Some(&[(4, 6)][..]));
+        assert!(!t_a.add(&t_b));
     }
 }

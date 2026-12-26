@@ -1,9 +1,9 @@
 #![doc = "A lower bound of the instructions one call of each procedure runs: the instructions of its body outside `if` and loop regions, and for each call among them the callee's bound. A procedure that a call reaches again while its bound is open counts 0 there."]
 
-use crate::shape::{Node, tree};
-use recant_mir::ir::{Instr, Module};
+use crate::shape::Node;
+use recant_mir::ir::Instr;
 
-fn straight(nodes: &[Node<'_>]) -> (u64, Vec<usize>) {
+pub(crate) fn straight(nodes: &[Node<'_>]) -> (u64, Vec<usize>) {
     let mut count = 0;
     let mut calls = Vec::new();
     for n in nodes {
@@ -35,16 +35,11 @@ fn bound(i: usize, own: &[(u64, Vec<usize>)], done: &mut [Option<u64>], open: &m
     w
 }
 
-#[doc = "The bound of each procedure of `m`, by index; 0 for one whose regions do not nest."]
-pub(crate) fn of(m: &Module) -> Vec<u64> {
-    let own: Vec<(u64, Vec<usize>)> = m
-        .procs
-        .iter()
-        .map(|p| tree(p).map(|ns| straight(&ns)).unwrap_or_default())
-        .collect();
+#[doc = "The bound of each procedure from its straight-line instruction count and direct calls."]
+pub(crate) fn from_straight(own: &[(u64, Vec<usize>)]) -> Vec<u64> {
     let mut done = vec![None; own.len()];
     let mut open = vec![false; own.len()];
     (0..own.len())
-        .map(|i| bound(i, &own, &mut done, &mut open))
+        .map(|i| bound(i, own, &mut done, &mut open))
         .collect()
 }

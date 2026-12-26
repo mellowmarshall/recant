@@ -26,23 +26,23 @@ impl Default for Footprint {
     }
 }
 
+pub(crate) type CachedProc<'a> = Option<(Vars, Vec<Node<'a>>)>;
+
 pub(crate) struct Facts {
     procs: Vec<Footprint>,
     pub(crate) work: Vec<u64>,
     pub(crate) msize: u64,
 }
 
-fn own(p: &Proc, n: usize) -> Result<(Footprint, Vec<usize>), String> {
-    let vars = Vars::of(p, n)?;
+fn own(p: &Proc, vars: &Vars, nodes: &[Node<'_>]) -> Result<(Footprint, Vec<usize>), String> {
     let mut f = Footprint {
         mem: Touch::nothing(),
         io: false,
         loops: false,
         ..Footprint::default()
     };
-    let nodes = tree(p)?;
     for k in 0..nodes.len() {
-        touch(None, &vars, &nodes, k, &mut f.mem);
+        touch(None, vars, nodes, k, &mut f.mem);
     }
     let mut callees = Vec::new();
     let read = |f: &mut Footprint, e: &recant_mir::ir::Expr| -> Result<(), String> {
@@ -84,57 +84,133 @@ fn own(p: &Proc, n: usize) -> Result<(Footprint, Vec<usize>), String> {
             }
         }
     }
+    callees.sort_unstable();
+    callees.dedup();
     Ok((f, callees))
 }
 
 impl Facts {
-    pub(crate) fn of(m: &Module, msize: u32) -> Result<Facts, String> {
+    pub(crate) fn of(m: &Module, msize: u32) -> Result<(Facts, Vec<CachedProc<'_>>), String> {
         let n = m.vars.len();
-        let base: Vec<(Footprint, Vec<usize>)> = m
-            .procs
-            .iter()
-            .map(|p| {
-                own(p, n).unwrap_or_else(|_| {
-                    let all: BTreeSet<usize> = (0..n).collect();
-                    let f = Footprint {
-                        reads: all.clone(),
-                        writes: all,
-                        ..Footprint::default()
-                    };
-                    (f, Vec::new())
-                })
-            })
-            .collect();
-        let mut facts: Vec<Footprint> = base.iter().map(|(f, _)| f.clone()).collect();
-        loop {
-            let mut changed = false;
-            for (i, (_, callees)) in base.iter().enumerate() {
-                let mut f = facts[i].clone();
-                for &c in callees {
-                    let g = facts.get(c).ok_or("a call names a missing procedure")?;
-                    f.reads.extend(&g.reads);
-                    f.writes.extend(&g.writes);
-                    f.mem.add(&g.mem);
-                    f.io |= g.io;
-                    f.loops |= g.loops;
+        let count = m.procs.len();
+        let mut facts = Vec::with_capacity(count);
+        let mut callees = Vec::with_capacity(count);
+        let mut straight = Vec::with_capacity(count);
+        let mut cache = Vec::with_capacity(count);
+        for p in &m.procs {
+            let nodes = tree(p);
+            straight.push(
+                nodes
+                    .as_deref()
+                    .map(crate::work::straight)
+                    .unwrap_or_default(),
+            );
+            if let Ok(ns) = nodes
+                && let Ok(vars) = Vars::of(p, n)
+                && let Ok((f, cs)) = own(p, &vars, &ns)
+            {
+                facts.push(f);
+                callees.push(cs);
+                cache.push(Some((vars, ns)));
+            } else {
+                let all: BTreeSet<usize> = (0..n).collect();
+                facts.push(Footprint {
+                    reads: all.clone(),
+                    writes: all,
+                    ..Footprint::default()
+                });
+                callees.push(Vec::new());
+                cache.push(None);
+            }
+        }
+        for (i, cs) in callees.iter_mut().enumerate() {
+            if cs.iter().any(|&c| c >= count) {
+                return Err("a call names a missing procedure".into());
+            }
+            cs.retain(|&c| c != i);
+        }
+        let mut callers = vec![Vec::new(); count];
+        let mut work = Vec::with_capacity(count);
+        let mut in_work = vec![false; count];
+        for (i, cs) in callees.iter().enumerate() {
+            if !cs.is_empty() {
+                for &c in cs {
+                    callers[c].push(i);
                 }
-                if f != facts[i] {
-                    facts[i] = f;
+                work.push(i);
+                in_work[i] = true;
+            }
+        }
+        while let Some(i) = work.pop() {
+            in_work[i] = false;
+            let mut changed = false;
+            for &c in &callees[i] {
+                let (dst, src) = if c < i {
+                    let (lo, hi) = facts.split_at_mut(i);
+                    (&mut hi[0], &lo[c])
+                } else {
+                    let (lo, hi) = facts.split_at_mut(c);
+                    (&mut lo[i], &hi[0])
+                };
+                for &r in &src.reads {
+                    changed |= dst.reads.insert(r);
+                }
+                for &w in &src.writes {
+                    changed |= dst.writes.insert(w);
+                }
+                changed |= dst.mem.add(&src.mem);
+                if src.io && !dst.io {
+                    dst.io = true;
+                    changed = true;
+                }
+                if src.loops && !dst.loops {
+                    dst.loops = true;
                     changed = true;
                 }
             }
-            if !changed {
-                return Ok(Facts {
-                    procs: facts,
-                    work: crate::work::of(m),
-                    msize: u64::from(msize),
-                });
+            if changed {
+                for &caller in &callers[i] {
+                    if !in_work[caller] {
+                        in_work[caller] = true;
+                        work.push(caller);
+                    }
+                }
             }
         }
+        Ok((
+            Facts {
+                procs: facts,
+                work: crate::work::from_straight(&straight),
+                msize: u64::from(msize),
+            },
+            cache,
+        ))
     }
 
     pub(crate) fn get(&self, p: usize) -> &Footprint {
         &self.procs[p]
+    }
+
+    pub(crate) fn writes_var(&self, vars: &Vars, n: &Node<'_>, target: usize) -> bool {
+        match n {
+            Node::Instr(i) => match i {
+                Instr::Update { src, .. } | Instr::Mem { src, .. } | Instr::Flag { src, .. } => {
+                    vars.get(*src).ok() == Some(target)
+                }
+                Instr::Swap { src, .. } => {
+                    vars.get(src.0).ok() == Some(target) || vars.get(src.1).ok() == Some(target)
+                }
+                Instr::Call { proc, .. } => self.get(*proc).writes.contains(&target),
+            },
+            Node::If { then, els, .. } => then
+                .iter()
+                .chain(els)
+                .any(|m| self.writes_var(vars, m, target)),
+            Node::Loop { body, ret, .. } => body
+                .iter()
+                .chain(ret)
+                .any(|m| self.writes_var(vars, m, target)),
+        }
     }
 
     pub(crate) fn writes_of(&self, vars: &Vars, n: &Node<'_>, out: &mut BTreeSet<usize>) {

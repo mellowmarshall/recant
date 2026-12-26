@@ -5,6 +5,7 @@ use crate::wide_forms::{self as forms, lit};
 use crate::wide_lift::{load, pair};
 use recant_mir::ir::{BinOp, Expr, Instr, UpdateOp, Value};
 
+#[derive(Clone, Copy)]
 struct Update<'a> {
     op: UpdateOp,
     dst: Value,
@@ -49,10 +50,14 @@ fn carry_pair(a: &Update, b: &Update, vars: &Vars) -> Result<Option<String>, Str
         return Ok(None);
     };
     let before = if sign == "+" { lo.dst } else { lo.src };
-    if **carry != forms::bin(BinOp::Lt, Expr::Val(before), lo.e.clone())
-        || upper.reads(a.dst)
-        || lo.e.reads(a.dst)
-    {
+    let same_carry = if *lo.e == lit(0) {
+        **carry == lit(0)
+    } else if let Expr::Bin(BinOp::Lt, lhs, rhs) = &**carry {
+        **lhs == Expr::Val(before) && **rhs == *lo.e
+    } else {
+        false
+    };
+    if !same_carry || upper.reads(a.dst) || lo.e.reads(a.dst) {
         return Ok(None);
     }
     let Some(lanes) = lanes(lo.src, hi.src, vars)? else {
@@ -122,13 +127,11 @@ fn swaps(run: [&Update; 3], hi: Value, mask: &Expr) -> bool {
         && masked(c, b.dst, mask)
 }
 
-fn rotation(run: &[Update], vars: &Vars) -> Result<Option<String>, String> {
-    let [r0, r1, r2, r3, r4] = run else {
-        return Ok(None);
-    };
+fn rotation(run: [Update<'_>; 5], vars: &Vars) -> Result<Option<String>, String> {
+    let [r0, r1, r2, r3, r4] = run;
     let (op, name, rot_lo, rot_hi, swap) = match r0.op {
-        UpdateOp::Rotl => (UpdateOp::Rotl, "rc_rotl64", r0, r1, [r2, r3, r4]),
-        UpdateOp::Xor => (UpdateOp::Rotr, "rc_rotr64", r4, r3, [r0, r1, r2]),
+        UpdateOp::Rotl => (UpdateOp::Rotl, "rc_rotl64", &r0, &r1, [&r2, &r3, &r4]),
+        UpdateOp::Xor => (UpdateOp::Rotr, "rc_rotr64", &r4, &r3, [&r0, &r1, &r2]),
         _ => return Ok(None),
     };
     let (lo, hi) = (r0.src, r1.src);
@@ -162,15 +165,21 @@ fn rotation(run: &[Update], vars: &Vars) -> Result<Option<String>, String> {
 
 #[doc = "The C of the longest run at the start of `run` that is one 64-bit update, and its length."]
 pub(crate) fn fuse(run: &[&Instr], vars: &Vars) -> Result<Option<(usize, String)>, String> {
-    let updates: Vec<Update> = run.iter().take(5).map_while(|i| update(i)).collect();
-    if updates.len() == 5
-        && let Some(c) = rotation(&updates, vars)?
+    let mut updates = [None; 5];
+    for (slot, i) in updates.iter_mut().zip(run.iter()) {
+        let Some(u) = update(i) else {
+            break;
+        };
+        *slot = Some(u);
+    }
+    if let [Some(r0), Some(r1), Some(r2), Some(r3), Some(r4)] = updates
+        && let Some(c) = rotation([r0, r1, r2, r3, r4], vars)?
     {
         return Ok(Some((5, c)));
     }
-    if let [a, b, ..] = &updates[..] {
+    if let [Some(a), Some(b), ..] = updates {
         for rule in [carry_pair, xor_pair] {
-            if let Some(c) = rule(a, b, vars)? {
+            if let Some(c) = rule(&a, &b, vars)? {
                 return Ok(Some((2, c)));
             }
         }

@@ -73,12 +73,15 @@ pub mod report;
 
 pub use pareto_svg::{ProvenanceTag, VizError};
 pub mod scale;
+pub mod signoff_dashboard;
+pub mod sobol_tornado_svg;
 pub mod spice_audit_svg;
 pub mod spice_records;
 pub mod spice_view;
 pub mod sweep_view;
 pub mod tank_transient_svg;
 pub mod tank_view;
+pub mod thermal_bifurcation_svg;
 pub mod tid_view;
 mod trace_assets;
 mod trace_capture;

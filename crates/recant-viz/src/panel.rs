@@ -126,6 +126,16 @@ impl Axis {
         }
     }
 
+    /// Prefer round intervals where the fixed-point labels fit the frame.
+    pub(super) fn nice_ticks(self, count: usize) -> Vec<Tick> {
+        let ticks = self.0.ticks(count);
+        if ticks.len() < 2 || ticks.iter().any(|(_, label)| label.len() > 9) {
+            self.ticks(count, 1.0)
+        } else {
+            ticks
+        }
+    }
+
     pub(super) fn ticks(self, count: usize, unit: f64) -> Vec<Tick> {
         let s = self.0;
         let mut ticks = Vec::new();
@@ -146,4 +156,20 @@ impl Axis {
         }
         ticks
     }
+}
+
+/// Keep exact label keys in XML attributes and summary strings. XML parsers
+/// normalize literal whitespace controls in attributes, so reject them too.
+pub(super) fn label(value: &str, field: &'static str) -> Result<(), VizError> {
+    limit(value.len(), 512)?;
+    if value.trim().is_empty() {
+        return Err(VizError::EmptyLabel(field));
+    }
+    if value
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '\u{fffe}' | '\u{ffff}'))
+    {
+        return Err(invalid(field, "expected printable XML text"));
+    }
+    Ok(())
 }

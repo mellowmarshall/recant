@@ -308,6 +308,12 @@ procedure rd_procs
     gn += 1;
     gk ^= nk[gid];
     if gk == D_PROC then
+      if vm_nmod != 0 && modern != 0 then
+        call vm_chk_isimp;
+        if vm_isimp != 0 then
+          call vm_rgtog
+        fi vm_isimp != 0
+      fi vm_nmod != 0 && modern != 0;
       rd_lh ^= gid;
       call rd_lpush;
       from rd_i == 0 do
@@ -319,7 +325,13 @@ procedure rd_procs
         rd_i += 1
       until rd_lp == 0;
       burn rd_i;
-      call rd_body
+      call rd_body;
+      if vm_nmod != 0 && modern != 0 then
+        if vm_isimp != 0 then
+          call vm_rgtog
+        fi vm_isimp != 0;
+        burn vm_isimp
+      fi vm_nmod != 0 && modern != 0
     fi gk == D_PROC;
     burn gk;
     gnx ^= nx[gid];

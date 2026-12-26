@@ -1,0 +1,295 @@
+procedure vm_parse_imps
+  vm_m0 ^= va_n;
+  call vm_chk_ed;
+  vm_m3 ^= vm_te[vm_m1];
+  from vm_m4 == 0 do
+    skip
+  loop
+    vm_m4 += 1;
+    vm_m5 ^= vm_m2 < vm_m3;
+    if vm_m5 != 0 then
+      vm_m6 ^= tc[vm_m2];
+      vm_m7 ^= vm_m6 == T_SEMI;
+      burn vm_m6;
+      vm_m2 += vm_m7
+    fi vm_m5 != 0;
+    burn vm_m5;
+    vm_m5 ^= vm_m7 == 0 && vm_m2 < vm_m3;
+    if vm_m5 != 0 then
+      vm_m6 ^= tc[vm_m2];
+      vm_m8 ^= vm_m6 == T_IMPORT;
+      burn vm_m6;
+      if vm_m8 != 0 then
+        vm_q0 ^= va_n + 1 >= VA_MAX || vm_m2 + 1 >= vm_m3;
+        vm_m9 ^= vm_q0;
+        if vm_q0 == 0 then
+          vm_q1 ^= tk[vm_m2 + 1];
+          vm_m9 += vm_q1 != K_STRING;
+          burn vm_q1
+        fi vm_q0 == 0;
+        burn vm_q0;
+        if vm_m9 != 0 then
+          vm_a ^= vm_m2;
+          call vm_err;
+          burn vm_a
+        else
+          va_mod[va_n] ^= vm_m1;
+          va_tok[va_n] ^= vm_m2;
+          vm_q0 ^= vm_m2 + 1;
+          call vm_findrec;
+          burn vm_q0;
+          va_rec[va_n] ^= vm_r;
+          burn vm_r;
+          vm_m2 += 2;
+          vm_q0 ^= vm_m2 < vm_m3;
+          if vm_q0 != 0 then
+            vm_q1 ^= tc[vm_m2];
+            vm_q2 ^= vm_q1 == T_AS;
+            burn vm_q1;
+            if vm_q2 != 0 then
+              vm_m2 += 1;
+              vm_q1 ^= vm_m2 < vm_m3;
+              if vm_q1 != 0 then
+                vm_q3 ^= tc[vm_m2];
+                vm_q4 ^= vm_q3 == C_NAME;
+                burn vm_q3
+              fi vm_q1 != 0;
+              burn vm_q1;
+              if vm_q4 != 0 then
+                call vm_dup_alias;
+                va_as[va_n] ^= vm_m2 + 1;
+                vm_m2 += 1
+              else
+                vm_a ^= vm_m2;
+                call vm_err;
+                burn vm_a
+              fi vm_q4 != 0;
+              burn vm_q4
+            fi vm_q2 != 0;
+            burn vm_q2
+          fi vm_q0 != 0;
+          burn vm_q0;
+          vm_q0 ^= va_n;
+          vm_q1 ^= vm_m1;
+          call vm_mkpref;
+          burn vm_q1;
+          burn vm_q0;
+          va_n += 1
+        fi vm_m9 != 0;
+        burn vm_m9
+      fi vm_m8 != 0
+    fi vm_m5 != 0;
+    vm_m9 ^= vm_m7 == 0 && (vm_m5 == 0 || vm_m8 == 0);
+    burn vm_m8;
+    burn vm_m5;
+    burn vm_m7
+  until vm_m9 != 0 || mbad != 0;
+  burn vm_m9;
+  burn vm_m4;
+  vm_m5 ^= mbad == 0 && vm_m2 < vm_m3;
+  if vm_m5 != 0 then
+    vm_m4 ^= vm_m2;
+    from vm_m4 == vm_m2 do
+      skip
+    loop
+      vm_m6 ^= tc[vm_m4];
+      if vm_m6 == T_IMPORT then
+        vm_a ^= vm_m4;
+        call vm_err;
+        burn vm_a
+      fi vm_m6 == T_IMPORT;
+      burn vm_m6;
+      vm_m4 += 1
+    until vm_m4 >= vm_m3 || mbad != 0;
+    burn vm_m4
+  fi vm_m5 != 0;
+  burn vm_m5;
+  burn vm_m3;
+  burn vm_m2;
+  burn vm_m0
+
+procedure vm_step_edge
+  vm_l2 ^= vm_dm[vm_dp - 1];
+  vm_l3 ^= va_rec[vm_l0];
+  if vm_l2 == 0 then
+    vm_l4 ^= va_tok[vm_l0];
+    vm_l5 ^= ts[vm_l4];
+    vm_l5 += 1;
+    burn vm_l4
+  else
+    vm_l5 ^= vm_ro[vm_l2]
+  fi vm_l2 == 0;
+  if vm_l3 == 0 then
+    vm_a ^= vm_l5 - 1;
+    call vm_err_off;
+    burn vm_a
+  else
+    from vm_l7 == 0 do
+      skip
+    loop
+      vm_l8 ^= vm_dr[vm_l7];
+      vm_l6 += vm_l8 == vm_l3;
+      burn vm_l8;
+      vm_l7 += 1
+    until vm_l7 >= vm_dp;
+    burn vm_l7;
+    if vm_l6 != 0 then
+      vm_a ^= vm_l5 - 1;
+      call vm_err_off;
+      burn vm_a
+    else
+      if vm_nmod != 0 then
+        from vm_l8 == 0 do
+          skip
+        loop
+          vm_l8 += 1;
+          vm_l9 ^= vm_l7 == 0;
+          if vm_l9 != 0 then
+            vm_la ^= vm_rec[vm_l8];
+            if vm_la + 1 == vm_l3 then
+              vm_a ^= vm_ps[vm_l8];
+              vm_b ^= vm_pl[vm_l8];
+              vm_c ^= va_ps[vm_l0];
+              vm_d ^= va_pl[vm_l0];
+              call vm_seq;
+              if vm_r != 0 then
+                vm_l7 ^= vm_l8
+              fi vm_r != 0;
+              burn vm_r;
+              burn vm_d;
+              burn vm_c;
+              burn vm_b;
+              burn vm_a
+            fi vm_la + 1 == vm_l3;
+            burn vm_la
+          fi vm_l9 != 0;
+          burn vm_l9
+        until vm_l8 >= vm_nmod;
+        burn vm_l8
+      fi vm_nmod != 0;
+      if vm_l7 != 0 then
+        va_tgt[vm_l0] ^= vm_l7
+      else
+        vm_lb ^= vm_nmod >= KM_CAP || vm_dp + 1 >= VM_MAX;
+        if vm_lb != 0 then
+          vm_a ^= vm_l5 - 1;
+          call vm_err_off;
+          burn vm_a
+        else
+          vm_nmod += 1;
+          kmnu += 1;
+          vm_l8 ^= vm_nmod;
+          vm_rec[vm_l8] ^= vm_l3 - 1;
+          vm_l9 ^= va_ps[vm_l0];
+          vm_ps[vm_l8] ^= vm_l9;
+          burn vm_l9;
+          vm_l9 ^= va_pl[vm_l0];
+          vm_pl[vm_l8] ^= vm_l9;
+          burn vm_l9;
+          vm_ro[vm_l8] ^= vm_l5;
+          kmur[vm_l8] ^= vm_l3 - 1;
+          kmuo[vm_l8] ^= vm_l5;
+          va_tgt[vm_l0] ^= vm_l8;
+          vm_ts[vm_l8] ^= ntok;
+          vm_q0 ^= vm_l3 - 1;
+          call vm_lexmod;
+          burn vm_q0;
+          vm_te[vm_l8] ^= ntok;
+          vm_l9 ^= va_n;
+          vm_m1 ^= vm_l8;
+          call vm_parse_imps;
+          burn vm_m1;
+          vm_dm[vm_dp] ^= vm_l8;
+          vm_dr[vm_dp] ^= vm_l3;
+          vm_di[vm_dp] ^= vm_l9;
+          vm_de[vm_dp] ^= va_n;
+          vm_dp += 1;
+          burn vm_l9;
+          burn vm_l8
+        fi vm_lb != 0;
+        burn vm_lb
+      fi vm_l7 != 0;
+      burn vm_l7
+    fi vm_l6 != 0;
+    burn vm_l6
+  fi vm_l3 == 0;
+  burn vm_l5;
+  burn vm_l3;
+  burn vm_l2
+
+procedure vm_pop_dfs
+  vm_dp -= 1;
+  vm_l2 ^= vm_dm[vm_dp];
+  vm_dm[vm_dp] ^= vm_l2;
+  vm_l3 ^= vm_dr[vm_dp];
+  vm_dr[vm_dp] ^= vm_l3;
+  burn vm_l3;
+  vm_l3 ^= vm_di[vm_dp];
+  vm_di[vm_dp] ^= vm_l3;
+  burn vm_l3;
+  vm_l3 ^= vm_de[vm_dp];
+  vm_de[vm_dp] ^= vm_l3;
+  burn vm_l3;
+  if va_n != 0 then
+    from vm_l4 == 0 do
+      skip
+    loop
+      vm_l5 ^= va_mod[vm_l4];
+      vm_l6 ^= va_tgt[vm_l4];
+      if vm_l5 == vm_l2 && vm_l6 != 0 then
+        vm_a ^= vm_l2;
+        vm_b ^= vm_l6;
+        call vm_clo_set;
+        call vm_clo_or;
+        burn vm_b;
+        burn vm_a
+      fi vm_l5 == vm_l2 && vm_l6 != 0;
+      burn vm_l6;
+      burn vm_l5;
+      vm_l4 += 1
+    until vm_l4 >= va_n;
+    burn vm_l4
+  fi va_n != 0;
+  burn vm_l2
+
+procedure vm_load_all
+  vm_ts[0] ^= 0;
+  vm_te[0] ^= ntok;
+  vm_m1 ^= 0;
+  call vm_parse_imps;
+  burn vm_m1;
+  vm_dm[0] ^= 0;
+  vm_dr[0] ^= 0;
+  vm_di[0] ^= 0;
+  vm_de[0] ^= va_n;
+  vm_dp ^= 1;
+  from vm_lf == 0 do
+    skip
+  loop
+    vm_lf += 1;
+    vm_l0 ^= vm_di[vm_dp - 1];
+    vm_l1 ^= vm_de[vm_dp - 1];
+    vm_lc ^= vm_l0 >= vm_l1;
+    burn vm_l1;
+    if vm_lc != 0 then
+      burn vm_l0;
+      call vm_pop_dfs
+    else
+      vm_di[vm_dp - 1] += 1;
+      call vm_step_edge;
+      burn vm_l0
+    fi vm_lc != 0;
+    burn vm_lc
+  until vm_dp == 0 || mbad != 0;
+  burn vm_lf;
+  vm_lc ^= vm_dp != 0;
+  if vm_lc != 0 then
+    from vm_lf == 0 do
+      skip
+    loop
+      vm_lf += 1;
+      call vm_pop_dfs
+    until vm_dp == 0;
+    burn vm_lf
+  fi vm_lc != 0;
+  burn vm_lc

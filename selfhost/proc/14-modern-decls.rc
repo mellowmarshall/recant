@@ -57,6 +57,21 @@ procedure marrtype
     call mnext
   fi m2d;
   mtq2 ^= (mk >= T_BOOL && mk < T_BOOL + 9) + 2 * (mk == C_NAME && s_t == 0);
+  if mtq2 == 2 then
+    fx_a ^= tl[mi];
+    if fx_a == 4 then
+      at ^= ts[mi];
+      cnt ^= 4;
+      call pack_bytes;
+      if w == PACK_WORD then
+        mtq2 ^= 2 ^ 3
+      fi w == PACK_WORD;
+      burn w;
+      burn cnt;
+      burn at
+    fi fx_a == 4;
+    burn fx_a
+  fi mtq2 == 2;
   if mtq2 == 0 then
     call mfail
   fi mtq2 == 0;
@@ -92,9 +107,11 @@ procedure marrtype
   fi mbad == 0 && mo != 0;
   burn mj;
   burn mz;
-  mj ^= mty;
-  call mputat;
-  burn mj;
+  if mtq2 != 3 then
+    mj ^= mty;
+    call mputat;
+    burn mj
+  fi mtq2 != 3;
   call mputname;
   if mtq2 == 2 then
     mj ^= mlb2;
@@ -145,15 +162,33 @@ procedure mtype
     call mputname
   fi mtq == 3;
   if mtq == 4 then
-    em_t ^= mi;
-    call em_m_rec;
-    burn em_t;
-    mz ^= T_STRUCT + em_r * (T_ENUM - T_STRUCT);
-    burn em_r;
-    call memitat;
-    burn mz;
-    call mcopy;
-    call mputname
+    fx_a ^= tl[mi];
+    fx_b ^= 0;
+    if fx_a == 4 then
+      at ^= ts[mi];
+      cnt ^= 4;
+      call pack_bytes;
+      fx_b ^= w == PACK_WORD;
+      burn w;
+      burn cnt;
+      burn at
+    fi fx_a == 4;
+    burn fx_a;
+    if fx_b != 0 then
+      call mnext;
+      call mputname
+    else
+      em_t ^= mi;
+      call em_m_rec;
+      burn em_t;
+      mz ^= T_STRUCT + em_r * (T_ENUM - T_STRUCT);
+      burn em_r;
+      call memitat;
+      burn mz;
+      call mcopy;
+      call mputname
+    fi fx_b != 0;
+    burn fx_b
   fi mtq == 4;
   if mtq == 5 then
     call jq_m_tup_ty;
@@ -389,6 +424,7 @@ procedure mfn
   mz ^= T_PROC;
   call mswapin;
   burn mz;
+  fx_fn0 ^= ts[mi];
   call mname;
   zqg ^= mk == T_LT;
   if zqg then
@@ -422,13 +458,22 @@ procedure mfn
     call mcopy
   fi mfe;
   burn mfe;
+  call fx_is_kw;
   from mcn == 0 do
     skip
   loop
     mcn += 1;
-    call mclause
-  until mk != T_REQ && mk != T_ENS;
+    if fx_r != 0 then
+      call fx_parse_clause
+    else
+      call mclause
+    fi fx_r != 0;
+    burn fx_r;
+    call fx_is_kw
+  until mk != T_REQ && mk != T_ENS && fx_r == 0;
+  burn fx_r;
   burn mcn;
+  call fx_commit_fn;
   mz ^= T_LBR;
   call mwant;
   burn mz;

@@ -221,6 +221,12 @@ procedure rprocs
     gn += 1;
     gk ^= nk[gid];
     if gk == D_PROC then
+      if vm_nmod != 0 && modern != 0 then
+        call vm_chk_isimp;
+        if vm_isimp != 0 then
+          call vm_rgtog
+        fi vm_isimp != 0
+      fi vm_nmod != 0 && modern != 0;
       call pbind;
       call kprocs;
       rwe ^= na[gid];
@@ -232,7 +238,13 @@ procedure rprocs
         call rstep
       until rsp == 0;
       burn rn4;
-      call punbind
+      call punbind;
+      if vm_nmod != 0 && modern != 0 then
+        if vm_isimp != 0 then
+          call vm_rgtog
+        fi vm_isimp != 0;
+        burn vm_isimp
+      fi vm_nmod != 0 && modern != 0
     fi gk == D_PROC;
     burn gk;
     gnx ^= nx[gid];
@@ -246,9 +258,12 @@ procedure resolve
   bgse <=> bgsr;
   call init_kcode;
   call intern;
-  if kmnu != 0 then
+  if kmnu != 0 && modern == 0 then
     call klink
-  fi kmnu != 0;
+  fi kmnu != 0 && modern == 0;
+  if vm_nmod != 0 && modern != 0 then
+    call vm_prune
+  fi vm_nmod != 0 && modern != 0;
   call ofnreg;
   call r2calls;
   call ofncheck;
@@ -256,6 +271,13 @@ procedure resolve
   call rdecls;
   call rasserts;
   odef ^= 1;
+  if vm_nmod != 0 && modern != 0 then
+    call vm_rgrec
+  fi vm_nmod != 0 && modern != 0;
+  if fx_err != 0 then
+    rfo ^= fx_err;
+    call refuse
+  fi fx_err != 0;
   call ofncheck;
   if modern then
     call rd_procs
@@ -280,6 +302,9 @@ procedure resolve
   call schecks;
   call pchecks;
   call tflush;
+  if fx_n != 0 then
+    call fx_check
+  fi fx_n != 0;
   if mqr != 0 then
     rt ^= mqr - 1;
     call refuse_at

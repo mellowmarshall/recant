@@ -1,0 +1,347 @@
+procedure vm_flush_let
+  vm_q0 ^= vm_cb != 0;
+  if vm_q0 != 0 then
+    vm_a ^= vm_ca;
+    vm_b ^= vm_cb;
+    vm_c ^= vm_c3;
+    call vs_push;
+    burn vm_c;
+    burn vm_b;
+    burn vm_a;
+    burn vm_cb;
+    burn vm_ca
+  fi vm_q0 != 0;
+  burn vm_q0
+
+procedure vm_walk_rbr
+  vm_ce ^= 1 << vm_c3;
+  vm_cf ^= (vm_c7 & vm_ce) != 0;
+  if vm_cf != 0 then
+    vm_c7 ^= vm_ce
+  fi vm_cf != 0;
+  vm_l0 ^= (vm_c6 & vm_ce) != 0;
+  if vm_l0 != 0 then
+    vm_c6 ^= vm_ce
+  fi vm_l0 != 0;
+  burn vm_ce;
+  vm_l1 ^= vm_c3 != 0;
+  if vm_l1 != 0 then
+    vm_c3 -= 1
+  fi vm_l1 != 0;
+  burn vm_l1;
+  vm_l2 ^= vm_cf == 0;
+  vm_l3 ^= vm_l2;
+  if vm_l2 == 0 then
+    vm_l4 ^= vm_c1 + 1 < vm_c2;
+    if vm_l4 != 0 then
+      vm_l5 ^= tc[vm_c1 + 1];
+      vm_l3 += vm_l5 != T_DO && vm_l5 != T_LBR;
+      burn vm_l5
+    else
+      vm_l3 += 1
+    fi vm_l4 != 0;
+    burn vm_l4
+  fi vm_l2 == 0;
+  burn vm_l2;
+  if vm_l3 != 0 then
+    vm_c ^= vm_c3 + 1;
+    call vs_pop;
+    burn vm_c
+  fi vm_l3 != 0;
+  burn vm_l3;
+  burn vm_l0;
+  burn vm_cf;
+  vm_l0 ^= vm_c3 == 0 && vm_c4 != 0;
+  if vm_l0 != 0 then
+    burn vm_c4
+  fi vm_l0 != 0;
+  burn vm_l0;
+  vm_l0 ^= vm_c3 == 0 || (vm_c4 == 1 && vm_c3 == 1);
+  if vm_l0 != 0 then
+    vm_c ^= vm_c3;
+    call vs_pop;
+    burn vm_c
+  fi vm_l0 != 0;
+  burn vm_l0;
+  vm_c1 += 1;
+  vm_ce ^= 1 << vm_c3;
+  vm_cf ^= (vm_c6 & vm_ce) != 0 && vm_c1 < vm_c2;
+  burn vm_ce;
+  if vm_cf != 0 then
+    vm_l0 ^= tc[vm_c1];
+    if vm_l0 == T_COMMA then
+      vm_c1 += 1;
+      call vm_bind_pat
+    fi vm_l0 == T_COMMA;
+    burn vm_l0
+  fi vm_cf != 0;
+  burn vm_cf
+
+procedure vm_walk_step
+  vm_cd ^= tc[vm_c1];
+  vm_l0 ^= vm_cb != 0 && (vm_cd == T_SEMI || vm_cd == T_RBR);
+  if vm_l0 != 0 then
+    call vm_flush_let
+  fi vm_l0 != 0;
+  burn vm_l0;
+  vm_l1 ^= vm_ts[vm_c0];
+  vm_l0 ^= vm_cb != 0 && vm_c1 > vm_l1;
+  burn vm_l1;
+  if vm_l0 != 0 then
+    vm_a ^= vm_c1 - 1;
+    vm_b ^= vm_c1;
+    call vm_sameline;
+    vm_ce ^= vm_sl == 0;
+    burn vm_sl;
+    burn vm_b;
+    burn vm_a;
+    if vm_ce != 0 then
+      call vm_flush_let
+    fi vm_ce != 0;
+    burn vm_ce
+  fi vm_l0 != 0;
+  burn vm_l0;
+  if vm_cd == T_LBR then
+    vm_c3 += 1;
+    vm_l0 ^= vm_cc != 0;
+    if vm_l0 != 0 then
+      vm_ce ^= 1 << vm_c3;
+      vm_cf ^= vm_cc == 1;
+      if vm_cf != 0 then
+        vm_c6 ^= vm_ce
+      else
+        vm_c7 ^= vm_ce
+      fi vm_cf != 0;
+      burn vm_ce;
+      burn vm_cc;
+      vm_c1 += 1;
+      if vm_cf != 0 then
+        call vm_bind_pat
+      fi vm_cf != 0;
+      burn vm_cf
+    else
+      vm_c1 += 1
+    fi vm_l0 != 0;
+    burn vm_l0
+  else
+    if vm_cd == T_RBR then
+      call vm_walk_rbr
+    else
+      call vm_walk_kw
+    fi vm_cd == T_RBR
+  fi vm_cd == T_LBR;
+  burn vm_cd
+
+procedure vm_walk_kw
+  if vm_cd == T_FN then
+    vm_c1 += 1;
+    vm_ce ^= vm_c1 < vm_c2;
+    if vm_ce != 0 then
+      vm_cf ^= tc[vm_c1];
+      if vm_cf == C_NAME then
+        vm_l0 ^= vm_c3 == 0;
+        if vm_l0 != 0 then
+          call vm_act_decl
+        fi vm_l0 != 0;
+        burn vm_l0;
+        vm_c1 += 1
+      fi vm_cf == C_NAME;
+      burn vm_cf
+    fi vm_ce != 0;
+    burn vm_ce;
+    vm_ce ^= vm_c1 < vm_c2;
+    if vm_ce != 0 then
+      vm_cf ^= tc[vm_c1];
+      if vm_cf == T_LT then
+        call vm_bind_cparams
+      fi vm_cf == T_LT;
+      burn vm_cf
+    fi vm_ce != 0;
+    burn vm_ce;
+    vm_ce ^= vm_c1 < vm_c2;
+    if vm_ce != 0 then
+      vm_cf ^= tc[vm_c1];
+      if vm_cf == T_LP then
+        call vm_bind_fparams
+      fi vm_cf == T_LP;
+      burn vm_cf
+    fi vm_ce != 0;
+    burn vm_ce
+  else
+    if vm_cd == T_CONST then
+      vm_c1 += 1;
+      vm_ce ^= vm_c1 < vm_c2;
+      if vm_ce != 0 then
+        vm_cf ^= tc[vm_c1];
+        if vm_cf == C_NAME then
+          vm_l0 ^= vm_c3 == 0;
+          if vm_l0 != 0 then
+            call vm_act_decl
+          fi vm_l0 != 0;
+          burn vm_l0;
+          vm_c1 += 1
+        fi vm_cf == C_NAME;
+        burn vm_cf
+      fi vm_ce != 0;
+      burn vm_ce
+    else
+      if vm_cd == T_STRUCT || vm_cd == T_ENUM then
+        vm_c1 += 1;
+        vm_ce ^= vm_c1 < vm_c2;
+        if vm_ce != 0 then
+          vm_cf ^= tc[vm_c1];
+          if vm_cf == C_NAME then
+            vm_l0 ^= vm_c1 + 1 < vm_c2;
+            vm_l1 ^= 0;
+            if vm_l0 != 0 then
+              vm_l2 ^= tc[vm_c1 + 1];
+              vm_l1 ^= vm_c3 == 0 && (vm_l2 == T_LBR || vm_l2 == T_LT);
+              burn vm_l2
+            fi vm_l0 != 0;
+            burn vm_l0;
+            if vm_l1 != 0 then
+              call vm_act_decl;
+              if vm_cd == T_ENUM then
+                vm_c4 ^= 2
+              fi vm_cd == T_ENUM;
+              vm_c1 += 1;
+              vm_l2 ^= vm_c1 < vm_c2;
+              if vm_l2 != 0 then
+                vm_l3 ^= tc[vm_c1];
+                if vm_l3 == T_LT then
+                  call vm_bind_cparams
+                fi vm_l3 == T_LT;
+                burn vm_l3
+              fi vm_l2 != 0;
+              burn vm_l2
+            else
+              vm_s2 ^= 1;
+              call vm_act_ref;
+              burn vm_s2;
+              vm_c1 += 1
+            fi vm_l1 != 0;
+            burn vm_l1
+          fi vm_cf == C_NAME;
+          burn vm_cf
+        fi vm_ce != 0;
+        burn vm_ce
+      else
+        call vm_walk_stmt
+      fi vm_cd == T_STRUCT || vm_cd == T_ENUM
+    fi vm_cd == T_CONST
+  fi vm_cd == T_FN
+
+procedure vm_walk_stmt
+  if vm_cd == T_LOCAL || vm_cd == T_FOR then
+    vm_c1 += 1;
+    vm_ce ^= vm_c1 < vm_c2;
+    if vm_ce != 0 then
+      vm_cf ^= tc[vm_c1];
+      vm_l0 ^= vm_cf == T_SECRET;
+      burn vm_cf;
+      vm_c1 += vm_l0;
+      burn vm_l0
+    fi vm_ce != 0;
+    burn vm_ce;
+    vm_ce ^= vm_c1 < vm_c2;
+    if vm_ce != 0 then
+      vm_cf ^= tc[vm_c1];
+      vm_l0 ^= vm_cf >= T_BOOL && vm_cf < T_BOOL + 9;
+      burn vm_cf;
+      vm_c1 += vm_l0;
+      burn vm_l0
+    fi vm_ce != 0;
+    burn vm_ce;
+    vm_ce ^= vm_c1 < vm_c2;
+    if vm_ce != 0 then
+      vm_cf ^= tc[vm_c1];
+      if vm_cf == C_NAME then
+        vm_a ^= ts[vm_c1];
+        vm_b ^= tl[vm_c1];
+        vm_c ^= vm_c3 + 1;
+        call vs_push;
+        burn vm_c;
+        burn vm_b;
+        burn vm_a;
+        vm_c1 += 1
+      fi vm_cf == C_NAME;
+      burn vm_cf
+    fi vm_ce != 0;
+    burn vm_ce
+  else
+    if vm_cd == T_LET then
+      vm_c1 += 1;
+      vm_ce ^= vm_c1 < vm_c2;
+      if vm_ce != 0 then
+        vm_cf ^= tc[vm_c1];
+        vm_l0 ^= vm_cf == T_MUT || vm_cf == T_SECRET;
+        burn vm_cf;
+        vm_c1 += vm_l0;
+        burn vm_l0
+      fi vm_ce != 0;
+      burn vm_ce;
+      vm_ce ^= vm_c1 < vm_c2;
+      if vm_ce != 0 then
+        vm_cf ^= tc[vm_c1];
+        vm_l0 ^= vm_cf >= T_BOOL && vm_cf < T_BOOL + 9;
+        burn vm_cf;
+        vm_c1 += vm_l0;
+        burn vm_l0
+      fi vm_ce != 0;
+      burn vm_ce;
+      vm_ce ^= vm_c1 < vm_c2;
+      if vm_ce != 0 then
+        vm_cf ^= tc[vm_c1];
+        if vm_cf == C_NAME then
+          call vm_flush_let;
+          vm_ca ^= ts[vm_c1];
+          vm_cb ^= tl[vm_c1];
+          vm_c1 += 1
+        fi vm_cf == C_NAME;
+        burn vm_cf
+      fi vm_ce != 0;
+      burn vm_ce
+    else
+      if vm_cd == T_DELOCAL || vm_cd == T_COLCOL then
+        vm_c1 += 1;
+        vm_ce ^= vm_c1 < vm_c2;
+        if vm_ce != 0 then
+          vm_cf ^= tc[vm_c1];
+          vm_c1 += vm_cf == C_NAME;
+          burn vm_cf
+        fi vm_ce != 0;
+        burn vm_ce
+      else
+        if vm_cd == T_WITH then
+          burn vm_cc;
+          vm_cc ^= 2;
+          vm_c1 += 1
+        else
+          if vm_cd == T_MATCH then
+            burn vm_cc;
+            vm_cc ^= 1;
+            vm_c1 += 1
+          else
+            vm_m8 ^= vm_cd == T_IF && vm_c1 + 1 < vm_c2;
+            if vm_m8 != 0 then
+              vm_cf ^= tc[vm_c1 + 1];
+              if vm_cf == T_LET then
+                vm_c1 += 2;
+                call vm_bind_pat
+              else
+                vm_c1 += 1
+              fi vm_cf == T_LET;
+              burn vm_cf
+            else
+              if vm_cd == C_NAME then
+                call vm_walk_name
+              else
+                vm_c1 += 1
+              fi vm_cd == C_NAME
+            fi vm_m8 != 0;
+            burn vm_m8
+          fi vm_cd == T_MATCH
+        fi vm_cd == T_WITH
+      fi vm_cd == T_DELOCAL || vm_cd == T_COLCOL
+    fi vm_cd == T_LET
+  fi vm_cd == T_LOCAL || vm_cd == T_FOR

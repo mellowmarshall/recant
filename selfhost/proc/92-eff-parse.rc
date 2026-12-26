@@ -1,0 +1,230 @@
+procedure fx_norm_off
+  dv ^= fx_off;
+  if imnr != 0 then
+    call imdv
+  fi imnr != 0;
+  fx_t ^= dv >= kmbase && kmnu != 0;
+  if fx_t != 0 then
+    call kremap
+  fi fx_t != 0;
+  burn fx_t;
+  burn fx_off;
+  fx_off <=> dv
+
+procedure fx_tok_off
+  fx_t ^= ts[fx_tok];
+  fx_u ^= tsx[fx_tok];
+  if fx_u != 0 then
+    burn fx_t;
+    fx_t ^= fx_u - 1
+  fi fx_u != 0;
+  burn fx_u;
+  fx_off ^= fx_t;
+  burn fx_t;
+  call fx_norm_off
+
+procedure fx_sem_err
+  call fx_norm_off;
+  fx_u ^= fx_err == 0 || fx_off + 1 < fx_err;
+  if fx_u != 0 then
+    burn fx_err;
+    fx_err ^= fx_off + 1
+  fi fx_u != 0;
+  burn fx_u
+
+procedure fx_is_kw
+  fx_r ^= 0;
+  if mk == C_NAME then
+    fx_a ^= tl[mi];
+    if fx_a == 5 then
+      at ^= ts[mi];
+      cnt ^= 4;
+      call pack_bytes;
+      fx_b ^= src[at + 4];
+      fx_r ^= (fx_b == 115) * ((w == PACK_NEED) + 2 * (w == PACK_FAIL));
+      burn fx_b;
+      burn w;
+      burn cnt;
+      burn at
+    fi fx_a == 5;
+    burn fx_a
+  fi mk == C_NAME
+
+procedure fx_cap_bit
+  fx_b ^= 0;
+  fx_a ^= tl[mi];
+  if fx_a == 4 || fx_a == 6 || fx_a == 7 then
+    at ^= ts[mi];
+    cnt ^= 4;
+    call pack_bytes;
+    fx_c ^= w;
+    burn w;
+    if fx_a == 4 then
+      fx_b ^= (fx_c == PACK_BURN) + 8 * (fx_c == PACK_PARK)
+    fi fx_a == 4;
+    if fx_a == 6 then
+      at += 4;
+      cnt -= 2;
+      call pack_bytes;
+      fx_b ^= 4 * (fx_c == PACK_MEMO && w == 0x7279);
+      burn w
+    fi fx_a == 6;
+    if fx_a == 7 then
+      at += 4;
+      cnt -= 1;
+      call pack_bytes;
+      fx_b ^= 2 * (fx_c == PACK_HORI && w == 0x7a6f6e);
+      burn w
+    fi fx_a == 7;
+    burn fx_c;
+    burn cnt;
+    burn at
+  fi fx_a == 4 || fx_a == 6 || fx_a == 7;
+  burn fx_a
+
+procedure fx_trap_bit
+  fx_b ^= 0;
+  fx_a ^= tl[mi];
+  if fx_a == 5 || fx_a == 6 || fx_a == 7 then
+    at ^= ts[mi];
+    cnt ^= 4;
+    call pack_bytes;
+    fx_c ^= w;
+    burn w;
+    if fx_a == 5 then
+      fx_d ^= src[at + 4];
+      fx_b ^= 16 * (fx_c == PACK_FRAM && fx_d == 101);
+      burn fx_d
+    fi fx_a == 5;
+    if fx_a == 6 then
+      at += 4;
+      cnt -= 2;
+      call pack_bytes;
+      fx_b ^= (fx_c == PACK_BOUN && w == 0x6473) + 4 * (fx_c == PACK_ASSE && w == 0x7274);
+      burn w
+    fi fx_a == 6;
+    if fx_a == 7 then
+      at += 4;
+      cnt -= 1;
+      call pack_bytes;
+      fx_b ^= 2 * (fx_c == PACK_DIVZ && w == 0x65726f) + 8 * (fx_c == PACK_HORI && w == 0x7a6f6e);
+      burn w
+    fi fx_a == 7;
+    burn fx_c;
+    burn cnt;
+    burn at
+  fi fx_a == 5 || fx_a == 6 || fx_a == 7;
+  burn fx_a
+
+procedure fx_parse_clause
+  fx_any += 1;
+  fx_e ^= ts[mi];
+  fx_f ^= (fx_r == 1 && (fx_hn0 & 1) != 0) || (fx_r == 2 && (fx_hn0 & 2) != 0);
+  if fx_f != 0 then
+    fx_off ^= fx_e;
+    call fx_sem_err;
+    burn fx_off
+  fi fx_f != 0;
+  call mnext;
+  mz ^= T_LB;
+  call mwant;
+  burn mz;
+  fx_g ^= mbad == 0;
+  if fx_g != 0 then
+    call mnext
+  fi fx_g != 0;
+  burn fx_g;
+  fx_m ^= 0;
+  fx_k ^= 0;
+  fx_g ^= mbad == 0 && mk != T_RB;
+  if fx_g != 0 then
+    from fx_h == 0 do
+      skip
+    loop
+      fx_h += 1;
+      fx_i ^= mk != C_NAME;
+      if fx_i != 0 then
+        call mfail
+      else
+        if fx_f == 0 then
+          if fx_r == 1 then
+            call fx_cap_bit
+          else
+            call fx_trap_bit
+          fi fx_r == 1;
+          fx_j ^= fx_b == 0 || (fx_m & fx_b) != 0;
+          if fx_j != 0 then
+            fx_k += 1;
+            fx_off ^= ts[mi];
+            call fx_sem_err;
+            burn fx_off
+          else
+            fx_m ^= fx_b
+          fi fx_j != 0;
+          burn fx_j;
+          burn fx_b
+        fi fx_f == 0;
+        call mnext
+      fi fx_i != 0;
+      burn fx_i;
+      fx_l ^= mbad == 0 && mk == T_COMMA;
+      if fx_l != 0 then
+        call mnext;
+        fx_j ^= mk == T_RB
+      else
+        fx_j ^= 1
+      fi fx_l != 0;
+      burn fx_l
+    until fx_j != 0;
+    burn fx_j;
+    burn fx_h
+  fi fx_g != 0;
+  burn fx_g;
+  fx_g ^= mbad == 0;
+  if fx_g != 0 then
+    mz ^= T_RB;
+    call mwant;
+    burn mz;
+    fx_h ^= mbad == 0;
+    if fx_h != 0 then
+      call mnext
+    fi fx_h != 0;
+    burn fx_h
+  fi fx_g != 0;
+  burn fx_g;
+  if fx_f == 0 then
+    if fx_r == 1 then
+      fx_hn0 ^= 1 + 4 * (fx_k != 0);
+      fx_nm0 ^= fx_m
+    else
+      fx_hn0 ^= 2 + 8 * (fx_k != 0);
+      fx_fm0 ^= fx_m
+    fi fx_r == 1
+  fi fx_f == 0;
+  burn fx_k;
+  burn fx_m;
+  burn fx_f;
+  burn fx_e
+
+procedure fx_commit_fn
+  if fx_hn0 != 0 then
+    i0 ^= fx_fn0;
+    call immap;
+    burn i2;
+    fx_a ^= fx_n + 1 < FX_MAX;
+    if fx_a != 0 then
+      fx_ts[fx_n] ^= i0;
+      fx_hn[fx_n] ^= fx_hn0;
+      fx_nm[fx_n] ^= fx_nm0;
+      fx_fm[fx_n] ^= fx_fm0;
+      fx_n += 1
+    else
+      call mfail
+    fi fx_a != 0;
+    burn fx_a;
+    burn i0
+  fi fx_hn0 != 0;
+  burn fx_hn0;
+  burn fx_nm0;
+  burn fx_fm0;
+  burn fx_fn0

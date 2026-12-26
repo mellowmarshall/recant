@@ -108,7 +108,7 @@ procedure bgsyn
     bgv ^= ts[bgsk]
   fi bgsk < ntok;
   if bgsk >= ntok && modern then
-    bgv ^= nsrc
+    bgv ^= kmbase
   fi bgsk >= ntok && modern;
   if bgsk >= ntok && modern == 0 && ntok != 0 then
     bgu13 ^= ts[ntok - 1];

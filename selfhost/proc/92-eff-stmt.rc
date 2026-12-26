@@ -1,0 +1,238 @@
+procedure fx_scan_cread
+  fx_c ^= ncr[fx_b];
+  fx_y ^= fx_c != 0;
+  if fx_y != 0 then
+    from fx_d == 0 do
+      skip
+    loop
+      fx_d += 1;
+      fx_tok ^= nt[fx_c];
+      call fx_tok_off;
+      burn fx_tok;
+      fx_trp ^= 0;
+      call fx_add_trap;
+      burn fx_trp;
+      burn fx_off;
+      fx_e ^= na[fx_c];
+      call fx_scan_expr;
+      burn fx_e;
+      fx_a ^= nrn[fx_c];
+      burn fx_c;
+      fx_c <=> fx_a
+    until fx_c == 0;
+    burn fx_d
+  fi fx_y != 0;
+  burn fx_y;
+  burn fx_c
+
+procedure fx_scan_stmt
+  call rpop;
+  fx_b ^= rnode;
+  fx_s ^= nk[fx_b];
+  fx_a ^= nx[fx_b];
+  if fx_a != 0 then
+    rwe ^= fx_a;
+    call rpush
+  fi fx_a != 0;
+  burn fx_a;
+  if fx_s == S_BURN then
+    fx_tok ^= nst[fx_b];
+    call fx_tok_off;
+    burn fx_tok;
+    fx_cap ^= 0;
+    call fx_add_cap;
+    burn fx_cap;
+    burn fx_off
+  fi fx_s == S_BURN;
+  if fx_s == S_OUT then
+    fx_tok ^= nst[fx_b];
+    call fx_tok_off;
+    burn fx_tok;
+    fx_cap ^= 1;
+    call fx_add_cap;
+    burn fx_cap;
+    burn fx_off
+  fi fx_s == S_OUT;
+  if fx_s == S_IN then
+    fx_tok ^= nst[fx_b];
+    call fx_tok_off;
+    burn fx_tok;
+    fx_c ^= nfk[fx_b];
+    if fx_c <= 1 then
+      fx_cap ^= 1;
+      call fx_add_cap;
+      burn fx_cap;
+      if fx_c == 0 then
+        fx_trp ^= 3;
+        call fx_add_trap;
+        burn fx_trp
+      fi fx_c == 0
+    else
+      fx_cap ^= 3;
+      call fx_add_cap;
+      burn fx_cap
+    fi fx_c <= 1;
+    burn fx_c;
+    burn fx_off
+  fi fx_s == S_IN;
+  if fx_s == S_ASSERT then
+    call fx_scan_assert
+  fi fx_s == S_ASSERT;
+  if fx_s == S_UPD || fx_s == S_SWAP then
+    if fx_s == S_UPD then
+      call fx_scan_cread
+    fi fx_s == S_UPD;
+    fx_a ^= na[fx_b];
+    fx_c ^= nk[fx_a];
+    if fx_c == N_IDX then
+      call fx_scan_idx
+    fi fx_c == N_IDX;
+    burn fx_c;
+    burn fx_a;
+    fx_a ^= nb[fx_b];
+    fx_c ^= nk[fx_a];
+    if fx_c == N_IDX then
+      call fx_scan_idx
+    else
+      if fx_s == S_UPD then
+        fx_e ^= fx_a;
+        call fx_scan_expr;
+        burn fx_e
+      fi fx_s == S_UPD
+    fi fx_c == N_IDX;
+    burn fx_c;
+    burn fx_a
+  fi fx_s == S_UPD || fx_s == S_SWAP;
+  if fx_s == S_CALL || fx_s == S_UNCALL then
+    call fx_scan_call
+  fi fx_s == S_CALL || fx_s == S_UNCALL;
+  if fx_s == S_LET then
+    fx_e ^= na[fx_b];
+    call fx_scan_expr;
+    burn fx_e
+  fi fx_s == S_LET;
+  if fx_s == S_IF then
+    fx_e ^= na[fx_b];
+    call fx_scan_expr;
+    burn fx_e;
+    fx_c ^= nd[fx_b];
+    if fx_c != 0 then
+      fx_d ^= nfi[fx_b];
+      fx_y ^= wfk[fx_d];
+      burn fx_d;
+      if fx_y == 0 then
+        fx_tok ^= nfs[fx_c];
+        call fx_tok_off;
+        burn fx_tok;
+        fx_trp ^= 2;
+        call fx_add_trap;
+        burn fx_trp;
+        burn fx_off
+      fi fx_y == 0;
+      burn fx_y;
+      fx_e ^= fx_c;
+      call fx_scan_expr;
+      burn fx_e
+    fi fx_c != 0;
+    burn fx_c;
+    fx_a ^= nc[fx_b];
+    if fx_a != 0 then
+      rwe ^= fx_a;
+      call rpush
+    fi fx_a != 0;
+    burn fx_a;
+    fx_a ^= nb[fx_b];
+    if fx_a != 0 then
+      rwe ^= fx_a;
+      call rpush
+    fi fx_a != 0;
+    burn fx_a
+  fi fx_s == S_IF;
+  if fx_s == S_FROM then
+    fx_tok ^= nst[fx_b];
+    call fx_tok_off;
+    burn fx_tok;
+    fx_trp ^= 2;
+    call fx_add_trap;
+    burn fx_trp;
+    burn fx_off;
+    fx_e ^= na[fx_b];
+    call fx_scan_expr;
+    burn fx_e;
+    fx_e ^= nd[fx_b];
+    call fx_scan_expr;
+    burn fx_e;
+    fx_a ^= nc[fx_b];
+    if fx_a != 0 then
+      rwe ^= fx_a;
+      call rpush
+    fi fx_a != 0;
+    burn fx_a;
+    fx_a ^= nb[fx_b];
+    if fx_a != 0 then
+      rwe ^= fx_a;
+      call rpush
+    fi fx_a != 0;
+    burn fx_a
+  fi fx_s == S_FROM;
+  if fx_s == S_FOR then
+    fx_e ^= na[fx_b];
+    call fx_scan_expr;
+    burn fx_e;
+    fx_e ^= nb[fx_b];
+    call fx_scan_expr;
+    burn fx_e;
+    fx_a ^= nc[fx_b];
+    if fx_a != 0 then
+      rwe ^= fx_a;
+      call rpush
+    fi fx_a != 0;
+    burn fx_a
+  fi fx_s == S_FOR;
+  if fx_s == S_LOCAL then
+    fx_tok ^= nst[fx_b];
+    call fx_tok_off;
+    burn fx_tok;
+    fx_trp ^= 2;
+    call fx_add_trap;
+    burn fx_trp;
+    burn fx_off;
+    fx_e ^= na[fx_b];
+    call fx_scan_expr;
+    burn fx_e;
+    fx_e ^= nd[fx_b];
+    call fx_scan_expr;
+    burn fx_e;
+    fx_a ^= nb[fx_b];
+    if fx_a != 0 then
+      rwe ^= fx_a;
+      call rpush
+    fi fx_a != 0;
+    burn fx_a
+  fi fx_s == S_LOCAL;
+  if fx_s == S_WITH then
+    fx_a ^= nc[fx_b];
+    if fx_a != 0 then
+      rwe ^= fx_a;
+      call rpush
+    fi fx_a != 0;
+    burn fx_a;
+    fx_a ^= nb[fx_b];
+    if fx_a != 0 then
+      rwe ^= fx_a;
+      call rpush
+    fi fx_a != 0;
+    burn fx_a
+  fi fx_s == S_WITH;
+  if fx_s == S_EMATCH then
+    fx_a ^= na[fx_b];
+    if fx_a != 0 then
+      rwe ^= fx_a;
+      call rpush
+    fi fx_a != 0;
+    burn fx_a
+  fi fx_s == S_EMATCH;
+  burn fx_s;
+  burn fx_b;
+  burn rph;
+  burn rnode

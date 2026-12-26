@@ -62,7 +62,7 @@ procedure pname_stmt
     arx ^= opc == T_XOR && tmp == N_NAME && cur == C_NAME && vo == T_LB && modern == 0;
     gd_ax ^= opc == T_XOR && tmp == N_NAME && cur == C_NAME && vo == T_LB && modern != 0;
     burn vo;
-    mqx ^= opc == T_XOR && tmp == N_NAME && cur == T_M && modern == 0;
+    mqx ^= opc == T_XOR && tmp == N_NAME && cur == T_M;
     if arx then
       call pplace
     fi arx;
@@ -81,7 +81,7 @@ procedure pname_stmt
       call refuse
     fi tmp != N_NAME && modern == 0;
     nk[sq] ^= S_SWAP;
-    mqx ^= cur == T_M && modern == 0;
+    mqx ^= cur == T_M;
     if mqx then
       call pmplace
     else
@@ -303,7 +303,7 @@ procedure pcompound
   fsp += 1
 
 procedure pstart
-  sk ^= (cur == C_NAME) + 2 * (cur == T_SKIP || cur == T_CALL || cur == T_UNCALL || (cur >= T_BURN && cur <= T_ASSERT) || (modern == 0 && (cur == T_INEND || (cur >= T_PARK && cur <= T_WAKEZ)))) + 3 * (cur == T_IF || cur == T_FROM || cur == T_FOR || cur == T_LOCAL || cur == T_WITH) + 4 * (cur == T_LET) + 5 * (cur == T_MATCH);
+  sk ^= (cur == C_NAME) + 2 * (cur == T_SKIP || cur == T_CALL || cur == T_UNCALL || (cur >= T_BURN && cur <= T_ASSERT) || cur == T_INEND || (cur >= T_PARK && cur <= T_WAKEZ)) + 3 * (cur == T_IF || cur == T_FROM || cur == T_FOR || cur == T_LOCAL || cur == T_WITH) + 4 * (cur == T_LET) + 5 * (cur == T_MATCH);
   if sk == 0 then
     call refuse
   fi sk == 0;

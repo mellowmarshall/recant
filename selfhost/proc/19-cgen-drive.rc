@@ -257,8 +257,21 @@ procedure jgunused
     if jgz3 then
       jgat ^= jgtp[jgt2];
       jgat += 1;
-      jgunu ^= ts[jgat];
-      jgunu += 1;
+      vm_q1 ^= tsx[jgat];
+      if vm_q1 != 0 then
+        vm_a ^= vm_q1 - 1
+      else
+        vm_a ^= ts[jgat]
+      fi vm_q1 != 0;
+      burn vm_q1;
+      call vm_orig;
+      burn vm_a;
+      if vm_oo < kmbase then
+        jgunu ^= ts[jgat];
+        jgunu += 1
+      fi vm_oo < kmbase;
+      burn vm_ow;
+      burn vm_oo;
       burn jgat
     fi jgz3;
     burn jgz3;

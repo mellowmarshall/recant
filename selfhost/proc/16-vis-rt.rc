@@ -1,0 +1,229 @@
+procedure vm_chk_isimp
+  vm_q0 ^= nt[gid];
+  vm_q1 ^= tsx[vm_q0];
+  if vm_q1 != 0 then
+    vm_a ^= vm_q1 - 1
+  else
+    vm_a ^= ts[vm_q0]
+  fi vm_q1 != 0;
+  burn vm_q1;
+  burn vm_q0;
+  call vm_orig;
+  burn vm_a;
+  vm_isimp ^= vm_oo >= kmbase;
+  burn vm_ow;
+  burn vm_oo
+
+procedure vm_rgrec
+  vm_m0 ^= gh;
+  from vm_m1 == 0 do
+    skip
+  loop
+    vm_m1 += 1;
+    vm_m2 ^= nk[vm_m0];
+    vm_m3 ^= vm_m2 == D_VAR || vm_m2 == D_ARRAY || vm_m2 == D_SVAR;
+    burn vm_m2;
+    if vm_m3 != 0 then
+      vm_m4 ^= nt[vm_m0];
+      vm_m5 ^= tid[vm_m4];
+      vm_m6 ^= ikind[vm_m5];
+      if vm_m6 != 0 then
+        vm_m7 ^= rg_n + 1 >= RG_MAX;
+        if vm_m7 != 0 then
+          rt ^= vm_m4;
+          call refuse_at
+        fi vm_m7 != 0;
+        burn vm_m7;
+        rg_id[rg_n] ^= vm_m5;
+        rg_k[rg_n] ^= vm_m6;
+        vm_m7 ^= ival[vm_m5];
+        rg_v[rg_n] ^= vm_m7;
+        burn vm_m7;
+        vm_m7 ^= ilen[vm_m5];
+        rg_l[rg_n] ^= vm_m7;
+        burn vm_m7;
+        vm_m7 ^= ity[vm_m5];
+        rg_t[rg_n] ^= vm_m7;
+        burn vm_m7;
+        vm_m7 ^= isec[vm_m5];
+        rg_s[rg_n] ^= vm_m7;
+        burn vm_m7;
+        vm_m7 ^= irt[vm_m5];
+        rg_r[rg_n] ^= vm_m7;
+        burn vm_m7;
+        vm_m7 ^= irm[vm_m5];
+        rg_m[rg_n] ^= vm_m7;
+        burn vm_m7;
+        vm_m7 ^= ad1[vm_m5];
+        rg_a[rg_n] ^= vm_m7;
+        burn vm_m7;
+        rg_n += 1
+      fi vm_m6 != 0;
+      burn vm_m6;
+      burn vm_m5;
+      burn vm_m4
+    fi vm_m3 != 0;
+    burn vm_m3;
+    vm_m4 ^= nx[vm_m0];
+    burn vm_m0;
+    vm_m0 <=> vm_m4
+  until vm_m0 == 0;
+  burn vm_m1
+
+procedure vm_rgtog
+  if rg_n != 0 then
+    from vm_m0 == 0 do
+      skip
+    loop
+      vm_m1 ^= rg_id[vm_m0];
+      vm_m2 ^= rg_k[vm_m0];
+      ikind[vm_m1] ^= vm_m2;
+      burn vm_m2;
+      vm_m2 ^= rg_v[vm_m0];
+      ival[vm_m1] ^= vm_m2;
+      burn vm_m2;
+      vm_m2 ^= rg_l[vm_m0];
+      ilen[vm_m1] ^= vm_m2;
+      burn vm_m2;
+      vm_m2 ^= rg_t[vm_m0];
+      ity[vm_m1] ^= vm_m2;
+      burn vm_m2;
+      vm_m2 ^= rg_s[vm_m0];
+      isec[vm_m1] ^= vm_m2;
+      burn vm_m2;
+      vm_m2 ^= rg_r[vm_m0];
+      irt[vm_m1] ^= vm_m2;
+      burn vm_m2;
+      vm_m2 ^= rg_m[vm_m0];
+      irm[vm_m1] ^= vm_m2;
+      burn vm_m2;
+      vm_m2 ^= rg_a[vm_m0];
+      ad1[vm_m1] ^= vm_m2;
+      burn vm_m2;
+      burn vm_m1;
+      vm_m0 += 1
+    until vm_m0 >= rg_n;
+    burn vm_m0;
+    vm_rgon ^= 1
+  fi rg_n != 0
+
+procedure vm_pr_scan
+  vm_q0 ^= kmpa[vm_m2];
+  vm_q1 ^= kmpb[vm_m2];
+  vm_q2 ^= vm_q0 < vm_q1;
+  if vm_q2 != 0 then
+    vm_q3 ^= vm_q0;
+    from vm_q3 == vm_q0 do
+      skip
+    loop
+      vm_q4 ^= tc[vm_q3];
+      vm_q5 ^= (vm_q4 == T_CALL || vm_q4 == T_UNCALL) && vm_q3 + 1 < vm_q1;
+      burn vm_q4;
+      if vm_q5 != 0 then
+        vm_l0 ^= tid[vm_q3 + 1];
+        vm_l1 ^= kmpn[vm_l0];
+        if vm_l1 != 0 then
+          vm_l2 ^= kmrc[vm_l1 - 1];
+          if vm_l2 == 0 then
+            kmrc[vm_l1 - 1] ^= 1;
+            vm_l3 += 1
+          fi vm_l2 == 0;
+          burn vm_l2
+        fi vm_l1 != 0;
+        burn vm_l1;
+        burn vm_l0
+      fi vm_q5 != 0;
+      burn vm_q5;
+      vm_q3 += 1
+    until vm_q3 >= vm_q1;
+    burn vm_q3
+  fi vm_q2 != 0;
+  burn vm_q2;
+  burn vm_q1;
+  burn vm_q0
+
+procedure vm_prune
+  vm_m0 ^= gh;
+  from vm_m1 == 0 do
+    skip
+  loop
+    vm_m1 += 1;
+    vm_m2 ^= nk[vm_m0];
+    if vm_m2 == D_PROC then
+      vm_m3 ^= nt[vm_m0];
+      vm_m4 ^= tid[vm_m3];
+      vm_m5 ^= kmpn[vm_m4];
+      if vm_m5 != 0 then
+        rt ^= vm_m3;
+        call refuse_at
+      fi vm_m5 != 0;
+      burn vm_m5;
+      kmpn[vm_m4] ^= vm_m0 + 1;
+      burn vm_m4;
+      burn vm_m3;
+      gid ^= vm_m0;
+      call vm_chk_isimp;
+      burn gid;
+      if vm_isimp == 0 then
+        kmrc[vm_m0] ^= 1
+      fi vm_isimp == 0;
+      burn vm_isimp
+    fi vm_m2 == D_PROC;
+    burn vm_m2;
+    vm_m3 ^= nx[vm_m0];
+    burn vm_m0;
+    vm_m0 <=> vm_m3
+  until vm_m0 == 0;
+  burn vm_m1;
+  from vm_l4 == 0 do
+    burn vm_l3;
+    vm_m2 ^= gh;
+    from vm_m1 == 0 do
+      skip
+    loop
+      vm_m1 += 1;
+      vm_m3 ^= nk[vm_m2];
+      vm_m4 ^= kmrc[vm_m2];
+      vm_m5 ^= kmsn[vm_m2];
+      vm_m6 ^= vm_m3 == D_PROC && vm_m4 != 0 && vm_m5 == 0;
+      burn vm_m5;
+      burn vm_m4;
+      burn vm_m3;
+      if vm_m6 != 0 then
+        kmsn[vm_m2] ^= 1;
+        call vm_pr_scan
+      fi vm_m6 != 0;
+      burn vm_m6;
+      vm_m3 ^= nx[vm_m2];
+      burn vm_m2;
+      vm_m2 <=> vm_m3
+    until vm_m2 == 0;
+    burn vm_m1;
+    vm_l4 += 1
+  loop
+    skip
+  until vm_l3 == 0;
+  burn vm_l4;
+  vm_m0 ^= gh;
+  burn gh;
+  burn gt;
+  from vm_m1 == 0 do
+    skip
+  loop
+    vm_m1 += 1;
+    vm_m2 ^= nx[vm_m0];
+    nx[vm_m0] ^= vm_m2;
+    vm_m3 ^= nk[vm_m0];
+    vm_m4 ^= kmrc[vm_m0];
+    vm_m5 ^= vm_m3 != D_PROC || vm_m4 != 0;
+    burn vm_m4;
+    burn vm_m3;
+    if vm_m5 != 0 then
+      sn ^= vm_m0;
+      call gappend
+    fi vm_m5 != 0;
+    burn vm_m5;
+    burn vm_m0;
+    vm_m0 <=> vm_m2
+  until vm_m0 == 0;
+  burn vm_m1

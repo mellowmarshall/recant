@@ -66,6 +66,7 @@ pub(crate) fn frozen(p: &Proc, dir: Dir, fixed: &[bool]) -> Vec<(usize, [Label; 
 pub(crate) struct Chains {
     /// The chain's bound: its activations.
     pub(crate) activations: u64,
+    exhaustive: bool,
     /// The blocks that hold a self call.
     pub(crate) marks: Vec<bool>,
     /// The plan of all runs.
@@ -103,12 +104,18 @@ impl Chains {
         chain: &recur::Chain,
         full: Plan,
     ) -> Chains {
-        let guards: Vec<_> = chain.guards.iter().map(|g| g.0).collect();
+        let guards: Vec<_> = match chain.exhaustive {
+            true => chain.guards.iter().map(|g| g.0).collect(),
+            false => Vec::new(),
+        };
         let marks = recur::calls_by_block(p, me)
             .iter()
             .map(|n| n[0] > 0)
             .collect();
-        let guard_full = Plan::cut(p, dir, w_plan, &guards).ok();
+        let guard_full = match guards.is_empty() {
+            true => None,
+            false => Plan::cut(p, dir, w_plan, &guards).ok(),
+        };
         let forks = frozen(p, dir, &untouched(p, writes));
         let forks = &forks[..forks.len().min(FROZEN)];
         let count = match forks.is_empty() {
@@ -123,13 +130,19 @@ impl Chains {
                     .map(|(i, (b, l))| (*b, l[(way >> i) & 1]))
                     .collect();
                 let way_plan = Plan::cut(p, dir, w_plan, &keep).ok();
-                keep.extend_from_slice(&guards);
-                let guard_way = Plan::cut(p, dir, w_plan, &keep).ok();
+                let guard_way = match guards.is_empty() {
+                    true => None,
+                    false => {
+                        keep.extend_from_slice(&guards);
+                        Plan::cut(p, dir, w_plan, &keep).ok()
+                    }
+                };
                 (way_plan, guard_way)
             })
             .collect();
         Chains {
             activations: chain.activations,
+            exhaustive: !guards.is_empty(),
             marks,
             full,
             guard_full,
@@ -150,7 +163,10 @@ impl Chains {
         let eval = |p: &Plan| kinds.map(|r| (p.has_run(r), p.figure(own, r)));
         let full_f = eval(&self.full);
         let g_full = self.guard_full.as_ref().unwrap_or(&self.full);
-        let g_full_f = eval(g_full);
+        let g_full_f = match self.exhaustive {
+            true => eval(g_full),
+            false => full_f,
+        };
         let ways: Vec<_> = match self.ways.is_empty() {
             true => vec![(&self.full, full_f, g_full, g_full_f)],
             false => self
@@ -158,8 +174,14 @@ impl Chains {
                 .iter()
                 .map(|(wp, gp)| {
                     let wp = wp.as_ref().unwrap_or(&self.full);
-                    let gp = gp.as_ref().unwrap_or(g_full);
-                    (wp, eval(wp), gp, eval(gp))
+                    let wf = eval(wp);
+                    match self.exhaustive {
+                        true => {
+                            let gp = gp.as_ref().unwrap_or(g_full);
+                            (wp, wf, gp, eval(gp))
+                        }
+                        false => (wp, wf, wp, wf),
+                    }
                 })
                 .collect(),
         };
@@ -175,12 +197,14 @@ impl Chains {
             for (wp, wf, gp, gf) in &ways {
                 for (o, l) in [(0, 1), (2, 3)] {
                     let any_last = pick_pair(l, k, &kinds, (*wp, wf), (&self.full, &full_f));
-                    let guard_last = match (
-                        pick_pair(l, k, &kinds, (*gp, gf), (g_full, &g_full_f)),
-                        any_last,
-                    ) {
-                        (Some(g), Some(a)) => Some(if g.0 <= a.0 { g } else { a }),
-                        (g, _) => g,
+                    let guard_last = if self.exhaustive {
+                        let cand = pick_pair(l, k, &kinds, (*gp, gf), (g_full, &g_full_f));
+                        match (cand, any_last) {
+                            (Some(g), Some(a)) => Some(if g.0 <= a.0 { g } else { a }),
+                            (g, _) => g,
+                        }
+                    } else {
+                        any_last
                     };
                     match pick_pair(o, k, &kinds, (*wp, wf), (&self.full, &full_f)) {
                         None => {
@@ -202,7 +226,8 @@ impl Chains {
                                     last: last_g,
                                 });
                             }
-                            if self.activations >= 2
+                            if self.exhaustive
+                                && self.activations >= 2
                                 && let Some((ha, last_a)) = any_last
                             {
                                 consider(Run {

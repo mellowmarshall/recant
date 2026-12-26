@@ -1,5 +1,9 @@
 #![doc = "Lightweight pure-Rust SPICE subcircuit and deck parser for structural audits."]
 
+use std::collections::BTreeSet;
+
+use crate::audit_parse_elem::{extract_subckt_ports, parse_element};
+
 #[doc = "A parsed MOSFET or OSDI FinFET instance (`M*` or `N*`)."]
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ParsedFet {
@@ -42,12 +46,16 @@ pub(crate) struct ParsedPassive {
 #[doc = "A parsed subcircuit call (`X*`)."]
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ParsedSubcktCall {
+    pub(crate) inst: String,
+    pub(crate) target: String,
     pub(crate) nodes: Vec<String>,
 }
 
 #[doc = "A parsed SPICE circuit scope (top-level deck or `.subckt` block)."]
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ParsedCircuit {
+    pub(crate) id: usize,
+    pub(crate) parent_id: usize,
     pub(crate) subcircuit: Option<String>,
     pub(crate) ports: Vec<String>,
     pub(crate) fets: Vec<ParsedFet>,
@@ -77,6 +85,7 @@ impl ParsedCircuit {
 pub(crate) struct ParsedDeck {
     pub(crate) top: ParsedCircuit,
     pub(crate) subckts: Vec<ParsedCircuit>,
+    pub(crate) globals: Vec<String>,
 }
 
 #[doc = "Parse a SPICE numeric literal with optional SI scale suffix."]
@@ -188,221 +197,56 @@ fn logical_lines(text: &str) -> Vec<String> {
     lines
 }
 
-fn is_waveform_token(tok: &str) -> bool {
-    let lo = tok.to_ascii_lowercase();
-    lo.starts_with("pwl")
-        || lo.starts_with("pulse")
-        || lo.starts_with("sin")
-        || lo.starts_with("exp")
-        || lo.starts_with("sffm")
-        || lo.starts_with("am")
-        || lo == "ac"
-}
-
-fn parse_voltage(words: &[&str], out: &mut ParsedCircuit) {
-    if words.len() < 4 {
-        out.malformed.push((
-            words[0].to_string(),
-            format!("voltage source has {} tokens, need >= 4", words.len()),
-        ));
-        return;
-    }
-    let spec = &words[3..];
-    let has_wave = spec.iter().any(|w| is_waveform_token(w));
-    let is_zero_dc = if has_wave {
-        false
-    } else {
-        let val_tok = if spec[0].eq_ignore_ascii_case("dc") {
-            spec.get(1).copied()
-        } else {
-            Some(spec[0])
-        };
-        match val_tok.and_then(parse_spice_number) {
-            Some(v) => v.abs() == 0.0,
-            None => {
-                out.malformed.push((
-                    words[0].to_string(),
-                    format!("invalid voltage value {:?}", val_tok.unwrap_or("")),
-                ));
-                false
-            }
-        }
-    };
-    out.voltages.push(ParsedVoltage {
-        name: words[0].to_string(),
-        pos: words[1].to_ascii_lowercase(),
-        neg: words[2].to_ascii_lowercase(),
-        is_zero_dc,
-    });
-}
-
-fn parse_fet(words: &[&str], out: &mut ParsedCircuit) {
-    if words.len() < 6 {
-        out.malformed.push((
-            words[0].to_string(),
-            format!("transistor has {} tokens, need >= 6", words.len()),
-        ));
-        return;
-    }
-    let mut fet = ParsedFet {
-        name: words[0].to_string(),
-        d: words[1].to_ascii_lowercase(),
-        g: words[2].to_ascii_lowercase(),
-        s: words[3].to_ascii_lowercase(),
-        b: words[4].to_ascii_lowercase(),
-        model: words[5].to_ascii_lowercase(),
-        l_m: None,
-        w_m: None,
-        nfin: None,
-        param_errors: Vec::new(),
-    };
-    for &tok in &words[6..] {
-        let Some((k, v)) = tok.split_once('=') else {
-            continue;
-        };
-        if k.eq_ignore_ascii_case("l") {
-            match parse_spice_number(v) {
-                Some(val) => fet.l_m = Some(val),
-                None => fet.param_errors.push(format!("invalid L={v}")),
-            }
-        } else if k.eq_ignore_ascii_case("w") {
-            match parse_spice_number(v) {
-                Some(val) => fet.w_m = Some(val),
-                None => fet.param_errors.push(format!("invalid W={v}")),
-            }
-        } else if k.eq_ignore_ascii_case("nfin") {
-            match parse_spice_number(v) {
-                Some(val) => fet.nfin = Some(val),
-                None => fet.param_errors.push(format!("invalid nfin={v}")),
-            }
-        }
-    }
-    out.fets.push(fet);
-}
-
-fn parse_two_terminal_value(
-    head: &str,
-    kind: &str,
-    tok: &str,
-    out: &mut ParsedCircuit,
-) -> Option<f64> {
-    match parse_spice_number(tok) {
-        Some(v) if v.is_finite() && v >= 0.0 => Some(v),
-        _ => {
-            out.malformed.push((
-                head.to_string(),
-                format!("invalid or negative {kind} value {tok:?}"),
-            ));
-            None
-        }
-    }
-}
-
-fn parse_element(line: &str, out: &mut ParsedCircuit) {
-    let words: Vec<&str> = line.split_whitespace().collect();
-    let Some(&head) = words.first() else {
-        return;
-    };
-    let Some(first) = head.chars().next() else {
-        return;
-    };
-    match first.to_ascii_lowercase() {
-        'm' | 'n' => parse_fet(&words, out),
-        'v' => parse_voltage(&words, out),
-        'r' => {
-            if words.len() < 4 {
-                out.malformed.push((
-                    head.to_string(),
-                    format!("resistor has {} tokens, need >= 4", words.len()),
-                ));
-                return;
-            }
-            let ohms = parse_two_terminal_value(head, "resistor", words[3], out);
-            out.resistors.push(ParsedResistor {
-                a: words[1].to_ascii_lowercase(),
-                b: words[2].to_ascii_lowercase(),
-                ohms,
-            });
-        }
-        'c' => {
-            if words.len() < 4 {
-                out.malformed.push((
-                    head.to_string(),
-                    format!("capacitor has {} tokens, need >= 4", words.len()),
-                ));
-                return;
-            }
-            let _ = parse_two_terminal_value(head, "capacitor", words[3], out);
-            out.capacitors.push(ParsedPassive {
-                a: words[1].to_ascii_lowercase(),
-                b: words[2].to_ascii_lowercase(),
-            });
-        }
-        'l' => {
-            if words.len() < 4 {
-                out.malformed.push((
-                    head.to_string(),
-                    format!("inductor has {} tokens, need >= 4", words.len()),
-                ));
-                return;
-            }
-            let _ = parse_two_terminal_value(head, "inductor", words[3], out);
-            out.inductors.push(ParsedPassive {
-                a: words[1].to_ascii_lowercase(),
-                b: words[2].to_ascii_lowercase(),
-            });
-        }
-        'x' => {
-            let mut end = words.len();
-            while end > 1 && words[end - 1].contains('=') {
-                end -= 1;
-            }
-            if end < 3 {
-                out.malformed.push((
-                    head.to_string(),
-                    format!("subcircuit instance has {} tokens, need >= 3", end),
-                ));
-                return;
-            }
-            let nodes = words[1..end - 1]
-                .iter()
-                .map(|w| w.to_ascii_lowercase())
-                .collect();
-            out.subckt_calls.push(ParsedSubcktCall { nodes });
-        }
-        _ => {}
-    }
-}
-
 #[doc = "Parse a SPICE deck or subcircuit text into top-level and all `.subckt` scopes."]
 pub(crate) fn parse_deck(text: &str) -> ParsedDeck {
     let mut top = ParsedCircuit::default();
     let mut subckts: Vec<ParsedCircuit> = Vec::new();
+    let mut globals: Vec<String> = Vec::new();
     let mut stack: Vec<ParsedCircuit> = Vec::new();
+    let mut next_id = 1usize;
     let mut in_control = false;
     for line in logical_lines(text) {
-        let lower = line.to_ascii_lowercase();
-        if lower.starts_with(".control") {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let Some(&head) = words.first() else {
+            continue;
+        };
+        if head.eq_ignore_ascii_case(".control") {
             in_control = true;
             continue;
         }
-        if lower.starts_with(".endc") {
+        if head.eq_ignore_ascii_case(".endc") {
             in_control = false;
             continue;
         }
         if in_control {
             continue;
         }
-        if lower.starts_with(".subckt") {
-            let words: Vec<&str> = line.split_whitespace().collect();
-            let mut sc = ParsedCircuit::default();
+        if head.eq_ignore_ascii_case(".global") {
+            for &g in &words[1..] {
+                globals.push(g.to_ascii_lowercase());
+            }
+            continue;
+        }
+        if head.eq_ignore_ascii_case(".subckt") {
+            let parent_id = stack.last().map_or(0, |s| s.id);
+            let mut sc = ParsedCircuit {
+                id: next_id,
+                parent_id,
+                ..ParsedCircuit::default()
+            };
+            next_id += 1;
             if let Some(&name) = words.get(1) {
                 sc.subcircuit = Some(name.to_string());
-                sc.ports = words[2..]
-                    .iter()
-                    .take_while(|w| !w.contains('='))
-                    .map(|w| w.to_ascii_lowercase())
-                    .collect();
+                let mut seen_ports = BTreeSet::new();
+                for port in extract_subckt_ports(&words[2..]) {
+                    if !seen_ports.insert(port.clone()) {
+                        sc.malformed.push((
+                            name.to_string(),
+                            format!("duplicate formal port '{port}' in .subckt '{name}'"),
+                        ));
+                    }
+                    sc.ports.push(port);
+                }
             } else {
                 sc.malformed
                     .push((".subckt".to_string(), "missing subcircuit name".to_string()));
@@ -410,8 +254,16 @@ pub(crate) fn parse_deck(text: &str) -> ParsedDeck {
             stack.push(sc);
             continue;
         }
-        if lower.starts_with(".ends") {
-            if let Some(sc) = stack.pop() {
+        if head.eq_ignore_ascii_case(".ends") {
+            if let Some(mut sc) = stack.pop() {
+                if let (Some(&end_name), Some(open_name)) = (words.get(1), sc.subcircuit.as_deref())
+                    && !end_name.eq_ignore_ascii_case(open_name)
+                {
+                    sc.malformed.push((
+                        open_name.to_string(),
+                        format!(".ends name '{end_name}' does not match .subckt '{open_name}'"),
+                    ));
+                }
                 subckts.push(sc);
             } else {
                 top.malformed
@@ -419,7 +271,7 @@ pub(crate) fn parse_deck(text: &str) -> ParsedDeck {
             }
             continue;
         }
-        if lower.starts_with('.') {
+        if head.starts_with('.') {
             continue;
         }
         let target = stack.last_mut().unwrap_or(&mut top);
@@ -434,5 +286,9 @@ pub(crate) fn parse_deck(text: &str) -> ParsedDeck {
             .push((name, "unclosed .subckt block (missing .ends)".to_string()));
         subckts.push(sc);
     }
-    ParsedDeck { top, subckts }
+    ParsedDeck {
+        top,
+        subckts,
+        globals,
+    }
 }

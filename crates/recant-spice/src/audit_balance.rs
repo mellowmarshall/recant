@@ -15,34 +15,58 @@ enum RailPolarity {
     Cup,
 }
 
+fn parse_direct_leaf(leaf: &str) -> Option<(&str, u8, RailPolarity)> {
+    let bytes = leaf.as_bytes();
+    if bytes.len() < 3 {
+        return None;
+    }
+    let kind = match bytes[bytes.len() - 1] {
+        b'h' => RailPolarity::Hat,
+        b'c' => RailPolarity::Cup,
+        _ => return None,
+    };
+    let sym = match bytes[bytes.len() - 2] {
+        b'0' => 0u8,
+        b'1' => 1u8,
+        _ => return None,
+    };
+    let base = &leaf[..bytes.len() - 2];
+    (!base.is_empty()).then_some((base, sym, kind))
+}
+
+pub(crate) fn has_direct_rail_tag(node: &str) -> bool {
+    if rail_kind(node).is_some() {
+        return false;
+    }
+    let leaf = node.rsplit('.').next().unwrap_or(node);
+    parse_direct_leaf(leaf).is_some()
+}
+
+pub(crate) fn is_rail_tagged(node: &str) -> bool {
+    parse_rail_tag(node).is_some()
+}
+
 fn parse_rail_tag(node: &str) -> Option<(String, u8, RailPolarity)> {
     if rail_kind(node).is_some() {
         return None;
     }
-    let check_prefix = |s: &str| -> Option<(String, u8, RailPolarity)> {
-        let bytes = s.as_bytes();
-        if bytes.len() < 3 {
-            return None;
-        }
-        let kind = match bytes[bytes.len() - 1] {
-            b'h' => RailPolarity::Hat,
-            b'c' => RailPolarity::Cup,
-            _ => return None,
-        };
-        let sym = match bytes[bytes.len() - 2] {
-            b'0' => 0u8,
-            b'1' => 1u8,
-            _ => return None,
-        };
-        let base = &s[..bytes.len() - 2];
-        (!base.is_empty()).then(|| (base.to_string(), sym, kind))
+    let (prefix, leaf) = match node.rsplit_once('.') {
+        Some((p, l)) => (Some(p), l),
+        None => (None, node),
     };
-    if let Some(tag) = check_prefix(node) {
-        return Some(tag);
+    let qualify = |(base, sym, kind): (&str, u8, RailPolarity)| {
+        let full = match prefix {
+            Some(p) => format!("{p}.{base}"),
+            None => base.to_string(),
+        };
+        (full, sym, kind)
+    };
+    if let Some(tag) = parse_direct_leaf(leaf) {
+        return Some(qualify(tag));
     }
-    for (idx, _) in node.rmatch_indices('_') {
-        if let Some(tag) = check_prefix(&node[..idx]) {
-            return Some(tag);
+    for (idx, _) in leaf.rmatch_indices('_') {
+        if let Some(tag) = parse_direct_leaf(&leaf[..idx]) {
+            return Some(qualify(tag));
         }
     }
     None
@@ -100,6 +124,7 @@ fn multiset_l1_delta(a: &SizeMultiset, b: &SizeMultiset) -> usize {
 pub(crate) fn check_dual_rail_balance(
     resolved: &[ResolvedFet],
     cfg: &AuditConfig,
+    cone_aliases: &BTreeMap<String, String>,
     violations: &mut Vec<Violation>,
 ) -> Vec<DualRailBalance> {
     let mut ch: ChannelSizes = BTreeMap::new();
@@ -149,7 +174,8 @@ pub(crate) fn check_dual_rail_balance(
     for f in resolved {
         let mut tags: BTreeSet<(String, u8, RailPolarity)> = BTreeSet::new();
         for node in [&f.d, &f.s] {
-            if let Some(tag) = parse_rail_tag(node) {
+            let cone_node = cone_aliases.get(node).map_or(node.as_str(), String::as_str);
+            if let Some(tag) = parse_rail_tag(cone_node) {
                 saw_cup |= tag.2 == RailPolarity::Cup;
                 tags.insert(tag);
             }

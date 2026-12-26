@@ -13,6 +13,8 @@ mod clock;
 mod energy;
 mod expect;
 mod guards;
+mod optical_svg;
+mod optical_svg_guards;
 mod page;
 mod spice;
 mod sweep;

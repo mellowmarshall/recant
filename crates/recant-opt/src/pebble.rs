@@ -1,6 +1,7 @@
 #![doc = "Pass 2 hybrid pebbling (`recant` vs. `burn`) and break-even idle-register parking parameterized over `TargetCostModel`."]
 
 pub mod calibrated;
+pub mod compare;
 pub(crate) mod rewrite;
 mod search;
 
@@ -144,7 +145,10 @@ pub(crate) fn callee_events(m: &Module) -> Vec<Events> {
     }
 }
 
-fn resolve_callees(m: &Module, model: &dyn TargetCostModel) -> (Vec<Events>, Vec<CalleeCost>) {
+pub(super) fn resolve_callees(
+    m: &Module,
+    model: &dyn TargetCostModel,
+) -> (Vec<Events>, Vec<CalleeCost>) {
     let ev = callee_events(m);
     let cc = if model.uses_event_callees() {
         callees_from_events(&ev, model)

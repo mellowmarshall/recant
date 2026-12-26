@@ -25,6 +25,7 @@ pub(super) fn read_one_imported(
     imported_structs: &mut StructLayout,
     unanchored_imported: &mut Vec<(usize, RawProc)>,
     imported_effects: &mut HashMap<String, crate::effects::ProcEffects>,
+    imported_simd: &mut crate::ed2027_simd::SimdRegistry,
     imported_suppressed: &mut HashSet<String>,
     errors: &mut Vec<Diagnostic>,
     had_import_errors: &mut bool,
@@ -33,6 +34,17 @@ pub(super) fn read_one_imported(
     let sub = Reader::new(&m.tokens);
     sub.has_arrays.set(program_has_arrays);
     let mut locals = Locals::new(&HashMap::new(), m.visible_layout.clone());
+    locals
+        .simd
+        .fields
+        .extend(imported_simd.fields.iter().cloned());
+    crate::ed2027_simd::collect_decls(
+        &m.cst,
+        &m.tokens,
+        &locals.structs,
+        &mut locals.simd,
+        &mut mod_errors,
+    );
     locals.reserve_taken(shared_taken.iter().cloned());
     sub.locals.replace(locals);
     let raw = match sub.read_proc(proc_cst, false, &mut mod_errors) {
@@ -44,6 +56,11 @@ pub(super) fn read_one_imported(
         }
     };
     let mut locals_done = sub.locals.take();
+    imported_simd
+        .proc_params
+        .extend(locals_done.simd.proc_params.clone());
+    imported_simd.fields.extend(locals_done.simd.fields.clone());
+    imported_simd.locals.extend(locals_done.simd.locals.clone());
     locals_done.append_local_arrays(layout);
     shared_taken.extend(
         locals_done

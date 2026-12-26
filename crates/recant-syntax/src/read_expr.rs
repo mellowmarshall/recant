@@ -182,6 +182,21 @@ impl Reader<'_> {
         if let Some(value) = atoms(n) {
             return Ok(value);
         }
+        if n.rule == Rule::FixedMul {
+            return self.fixed_mul(n, wide, atoms, span);
+        }
+        if n.rule == Rule::SimdSplat {
+            return Err(Diagnostic::new(
+                Code::TypeMismatch,
+                span,
+                "`splat(...)` can only update a `simd<T, N>` vector (`v += splat(e)`, `v -= splat(e)`, `v ^= splat(e)`)",
+            ));
+        }
+        if n.rule == Rule::ConstCall
+            && let Some(value) = self.fixed_call(n, atoms, span)?
+        {
+            return Ok(value);
+        }
         if n.rule == Rule::Cast && !kids(n, Rule::CastType).is_empty() {
             return self.read_cast(n, atoms);
         }
@@ -307,14 +322,23 @@ impl Reader<'_> {
                     }
                 }
             }
-            Rule::ScalarLimit => {
-                let crate::const_expr::ConstExpr::Lit(ConstValue::Scalar(ty, value)) =
-                    self.scalar_limit(n)?
-                else {
-                    return Err(self.odd(n));
-                };
-                crate::const_array_lut::scalar(ty, value, span)
-            }
+            Rule::ScalarLimit => match self.scalar_limit(n)? {
+                crate::const_expr::ConstExpr::Lit(ConstValue::Scalar(ty, value)) => {
+                    crate::const_array_lut::scalar(ty, value, span)
+                }
+                crate::const_expr::ConstExpr::Name(name) => {
+                    let locals = self.locals.borrow();
+                    match locals.structs.consts.get(&name.text) {
+                        Some(ConstValue::Word(v)) => literal(*v),
+                        Some(ConstValue::Wide(v)) => wide_literal(*v),
+                        Some(ConstValue::Scalar(ty, v)) => {
+                            crate::const_array_lut::scalar(*ty, *v, span)
+                        }
+                        _ => return Err(self.odd(n)),
+                    }
+                }
+                _ => return Err(self.odd(n)),
+            },
             Rule::ByteLiteralRead | Rule::ByteLength | Rule::VariantTag => {
                 let (expr, ty) = match self.slice_length(n)? {
                     Some(length) => length,

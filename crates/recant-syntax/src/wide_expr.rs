@@ -15,6 +15,24 @@ fn concrete(value: &Value) -> Option<ScalarType> {
 }
 
 pub(crate) fn assign(value: Value, target: ScalarType, span: Span) -> Result<Pair, Diagnostic> {
+    if target.is_fixed() {
+        return match (value.hi.is_some(), value.ty, value.narrow_literal) {
+            (true, ExprType::Known(found), _) if found == target => Ok(value.pair()),
+            (false, _, Some(0)) => Ok(wide64::literal(0, span)),
+            (false, _, Some(literal)) => {
+                crate::ed2027_fixed::check_fixed_literal(target, literal, span)?;
+                Ok(wide64::literal(literal, span))
+            }
+            (false, ExprType::Error, _) => Ok(value.pair()),
+            _ => Err(mismatch(
+                span,
+                format!(
+                    "expected `{}`, found an incompatible operand",
+                    target.name()
+                ),
+            )),
+        };
+    }
     match (value.hi.is_some(), value.ty, value.narrow_literal) {
         (true, ExprType::Known(found), _) if value.adaptable || found == target => Ok(value.pair()),
         (false, _, Some(literal)) => Ok(wide64::literal(literal, span)),
@@ -67,6 +85,16 @@ pub(crate) fn prefix(
             wide64::add(wide64::literal(0, span), a, true, span)
         }
         Rule::Complement => {
+            if ty.is_fixed() {
+                return Err(mismatch(
+                    span,
+                    format!(
+                        "bitwise `~` cannot be applied directly to fixed-point `{}`; convert via `{}::to_raw(...)` first",
+                        ty.name(),
+                        ty.name()
+                    ),
+                ));
+            }
             wide64::componentwise(BinOp::Xor, a, wide64::literal(u64::MAX, span), span)
         }
         _ => {
@@ -101,6 +129,17 @@ pub(crate) fn binary(
     let ty = explicit.or(hint).unwrap_or(inferred);
     let adaptable = explicit.is_none() && hint.is_none();
     let taint = a.taint.clone().or(b.taint.clone());
+    if ty.is_fixed() {
+        let rhs_zero = matches!(b.narrow_literal, Some(0));
+        if let Some(op) = op {
+            crate::ed2027_fixed::check_fixed_bin_op(op, ty, rhs_zero, span)?;
+        } else if lane_op.is_some() {
+            return Err(mismatch(
+                span,
+                format!("operator is unavailable on fixed-point `{}`", ty.name()),
+            ));
+        }
+    }
     let a = assign(a, ty, span)?;
     let b = if shift {
         count(b, span)?

@@ -29,7 +29,9 @@ pub(crate) fn check(tree: &Cst, tokens: &[Token], imports: &[Import]) -> Result<
         .into_iter()
         .filter_map(|d| d.kids.first())
         .chain(kids(tree, TraitDefinition))
-        .chain(kids(tree, Procedure));
+        .chain(kids(tree, Procedure))
+        .chain(kids(tree, LawDefinition))
+        .chain(kids(tree, ProofDefinition));
     for decl in declarations {
         let ids = kids(decl, Identifier);
         let id = if matches!(decl.rule, StructDeclaration | EnumDeclaration) {
@@ -204,6 +206,8 @@ fn visit(
         node.rule,
         ConstFunction
             | Procedure
+            | LawDefinition
+            | ProofDefinition
             | StructDefinition
             | EnumDefinition
             | ImplBlock
@@ -276,6 +280,8 @@ fn visit(
                     | EnumDefinition
                     | TraitDefinition
                     | Procedure
+                    | LawDefinition
+                    | ProofDefinition
             ) && id_index == 0
                 && name.text != "main";
             let reference = match parent {
@@ -284,6 +290,7 @@ fn visit(
                 | ConstCall | CallStatement | UncallStatement | VariantTag => {
                     id_index == 0 && !tscope.contains(&name.text)
                 }
+                ProofDefinition => id_index == 1 && !tscope.contains(&name.text),
                 ConstWord | ConstAtom | ScalarPatternAtom => !scope.contains(&name.text),
                 Place | ByteLength | MethodTarget | ConstReceiver | ConstFieldReceiver => {
                     id_index == 0 && !indexed_method && !scope.contains(&name.text)
@@ -386,6 +393,8 @@ pub(crate) fn exports(tree: &Cst, tokens: &[Token]) -> HashSet<String> {
         })
         .chain(kids(tree, TraitDefinition))
         .chain(kids(tree, Procedure))
+        .chain(kids(tree, LawDefinition))
+        .chain(kids(tree, ProofDefinition))
         .filter_map(|d| {
             kids(d, Identifier)
                 .first()

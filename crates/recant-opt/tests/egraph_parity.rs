@@ -99,13 +99,24 @@ fn each_bound_stops_as_before() {
         nodes: 6000,
         matches: 200_000,
     };
-    let saturates = operands(&programs()).into_iter().find(|e| {
+    let ops = operands(&programs());
+    let saturates = ops.iter().find(|e| {
         let mut g = EGraph::new();
         g.add_expr(e);
         saturate_within(&mut g, rules(), &widest) == Stop::Saturated
     });
+    let conflicts = ops.iter().find(|e| {
+        let mut g = EGraph::new();
+        g.add_expr(e);
+        saturate_within(&mut g, &with_wrong, &widest) == Stop::Conflict
+    });
     let mut stops = Vec::new();
-    for (i, e) in largest(12).iter().chain(saturates.as_ref()).enumerate() {
+    for (i, e) in largest(12)
+        .iter()
+        .chain(saturates)
+        .chain(conflicts)
+        .enumerate()
+    {
         for (iters, nodes, matches) in bounds {
             let b = Bounds {
                 iters,

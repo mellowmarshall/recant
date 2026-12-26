@@ -29,6 +29,35 @@ pub(crate) fn keyword_detail(word: &str) -> &'static str {
         "bool" => "Boolean scalar type with values 0 and 1.",
         "u8" | "u16" | "u32" | "u64" => "Unsigned integer scalar type.",
         "i8" | "i16" | "i32" | "i64" => "Signed integer scalar type.",
+        "q16" => {
+            "Signed Q16.16 fixed-point scalar type backed by i32 (16 fractional bits; 1.0 = 65536)."
+        }
+        "q32" => {
+            "Signed Q32.32 fixed-point scalar type backed by i64 (32 fractional bits; 1.0 = 2^32)."
+        }
+        "simd" => {
+            "Portable reversible fixed-width SIMD lane vector type `simd<T, N>` (N in {2, 4, 8, 16}) in edition 2027."
+        }
+        "qmul" => {
+            "Exact round-to-nearest ties-toward-+infinity fixed-point multiply for `q16` or `q32` values."
+        }
+        "splat" => {
+            "Broadcasts a scalar expression across all lanes of a `simd<T, N>` in-place update."
+        }
+        "swap" => "Reversibly exchanges two places or SIMD/array lanes in edition 2027.",
+        "rotl_lanes" => {
+            "Reversibly rotates the lanes of a `simd<T, N>` vector left with zero erasure."
+        }
+        "rotr_lanes" => {
+            "Reversibly rotates the lanes of a `simd<T, N>` vector right with zero erasure."
+        }
+        "swap_lanes" => "Reversibly swaps two lanes of a `simd<T, N>` vector with zero erasure.",
+        "law" => {
+            "Declares an executable zero-burn reversible algebraic or invariant law in edition 2027."
+        }
+        "proof" => {
+            "Declares a zero-burn reversible proof block targeting a procedure in edition 2027."
+        }
         "secret" => {
             "Marks data as secret. Secret data cannot control branches or memory addresses (L8)."
         }
@@ -104,6 +133,26 @@ pub(crate) fn retag(tokens: &[Token], index: usize) -> bool {
         && tokens
             .get(index + 1)
             .is_some_and(|next| next.kind == Kind::Identifier)
+}
+
+pub(crate) fn ed2027_contextual(tokens: &[Token], index: usize) -> bool {
+    if !recant_syntax::edition::is_modern(tokens) {
+        return false;
+    }
+    let Some(token) = tokens.get(index) else {
+        return false;
+    };
+    let after_member = index > 0 && matches!(tokens[index - 1].text.as_str(), "." | "::");
+    if after_member {
+        return false;
+    }
+    match token.text.as_str() {
+        "q16" | "q32" => true,
+        "qmul" | "splat" | "swap" | "rotl_lanes" | "rotr_lanes" | "swap_lanes" => {
+            tokens.get(index + 1).is_some_and(|next| next.text == "(")
+        }
+        _ => false,
+    }
 }
 
 pub(crate) fn len_call(tokens: &[Token], index: usize) -> bool {

@@ -111,6 +111,11 @@ impl<'a> Evaluator<'a> {
             Cast(ty, expr, span) => {
                 let value = self.cast_operand(expr)?;
                 let (source, bits) = parts(&value, *span)?;
+                if source.is_some_and(ScalarType::is_fixed) || ty.is_fixed() {
+                    let converted =
+                        crate::const_fixed::eval_const_fixed_cast(bits, source, *ty, *span)?;
+                    return Ok(ConstValue::Scalar(*ty, converted));
+                }
                 let source = source.unwrap_or(match value {
                     ConstValue::Integer(_) => ScalarType::I64,
                     ConstValue::Wide(_) => ScalarType::U64,

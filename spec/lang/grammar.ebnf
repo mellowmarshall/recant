@@ -84,7 +84,7 @@ const sum = const product, { ( plus | minus ), const product } ;
 const product = const cast, { ( times | divide | remainder ), const cast } ;
 const cast = const unary, { "as", cast type } ;
 const unary = ( minus | complement ), const unary | const atom ;
-const atom = number, { const postfix suffix } | character literal | byte length | const call | scalar limit, { const postfix suffix } | associated target | qualified name
+const atom = number, { const postfix suffix } | character literal | byte length | fixed mul | const call | scalar limit, { const postfix suffix } | associated target | qualified name
            | left parenthesis, expression, right parenthesis, { const postfix suffix } ;
 
 enum definition = "enum", identifier, left brace, [ enum variant, { comma, enum variant }, [ comma ] ], right brace ;
@@ -120,7 +120,8 @@ variable declaration = [ secret qualifier ], [ scalar type ], identifier ;
    lowering: the core terms are those of the same program without it. *)
 secret qualifier = "secret" ;
 
-scalar type = type bool | type i8 | type u8 | type i16 | type u16 | type i32 | type u32 | type i64 | type u64 ;
+scalar type = type bool | type i8 | type u8 | type i16 | type u16 | type i32 | type u32 | type i64 | type u64
+            | ? modern edition ?, ( type q16 | type q32 ) ;
 
 type bool = "bool" ;
 type i8 = "i8" ;
@@ -131,6 +132,8 @@ type i32 = "i32" ;
 type u32 = "u32" ;
 type i64 = "i64" ;
 type u64 = "u64" ;
+type q16 = "q16" ;
+type q32 = "q32" ;
 
 left brace = "{" ;
 right brace = "}" ;
@@ -519,6 +522,8 @@ primary = const if expression
         | declassify value
         | lane operation
         | memory read
+        | fixed mul
+        | simd splat
         | const call
         | scalar limit, { const postfix suffix }
         | array read
@@ -530,6 +535,10 @@ primary = const if expression
         | variant tag
         | place
         | left parenthesis, expression, right parenthesis, { const postfix suffix } ;
+
+fixed mul = ? modern edition ?, "qmul", left parenthesis, [ expression, { comma, expression }, [ comma ] ], right parenthesis ;
+
+simd splat = ? modern edition ?, "splat", left parenthesis, [ expression, { comma, expression }, [ comma ] ], right parenthesis ;
 
 (* old(x), old(a[e]): the word of x, or of element e of a with e also read
    on the entry state, when the procedure was entered; only in an ensures
@@ -587,7 +596,11 @@ right parenthesis = ")" ;
 (* ---------------------------------------------------------------- *)
 
 modern program = modern module header, modern item, { modern item } ;
-modern item = trait definition | impl block | modern procedure ;
+modern item = trait definition | impl block | law definition | proof definition | modern procedure ;
+
+law definition = { attribute }, [ visibility ], "law", identifier, [ const parameters ], modern parameter list, { effect clause | contract clause }, modern block ;
+
+proof definition = { attribute }, [ visibility ], "proof", identifier, "for", qualified name, [ const parameters ], modern parameter list, { effect clause | contract clause }, modern block ;
 impl block = "impl", [ const parameters ], ( impl trait header, modern type | qualified name, [ type const arguments ] ), left brace, { impl item, { semicolon } }, right brace ;
 impl trait header = qualified name, [ type const arguments ], "for" ;
 impl item = modern const declaration | const function | modern procedure ;
@@ -694,15 +707,16 @@ effect list = identifier, { comma, identifier }, [ comma ] ;
 
 modern typed declaration = [ secret qualifier ], identifier, colon, modern type ;
 type alias = [ visibility ], "type", identifier, assign, modern type ;
-modern scalar type = scalar type | modern named type ;
+modern scalar type = scalar type, ( [ namespace separator ] - namespace separator ) | modern named type ;
 tuple index = ? modern edition ?, number ;
 modern tuple type = left parenthesis, modern type, comma, modern type, { comma, modern type }, [ comma ], right parenthesis ;
 modern tuple variant = left parenthesis, modern scalar type, { comma, modern scalar type }, right parenthesis ;
 modern let = "let", [ secret qualifier ],
              ( scalar type, identifier | identifier, [ colon, modern type ] ), [ assign, const array value ] ;
 
-modern type = [ secret qualifier ], ( modern tuple type | modern array type | scalar type | modern named type ) ;
-modern array type = left bracket, ( modern tuple type | modern array type | modern scalar type ), semicolon, const word, right bracket ;
+modern type = [ secret qualifier ], ( modern simd type | modern tuple type | modern array type | scalar type, ( [ namespace separator ] - namespace separator ) | modern named type ) ;
+modern simd type = "simd", less, modern type, comma, const word, greater ;
+modern array type = left bracket, ( modern simd type | modern tuple type | modern array type | modern scalar type ), semicolon, const word, right bracket ;
 modern named type = [ "struct" | "enum" ], qualified name, [ type const arguments ] ;
 type const arguments = less, ( const word, ( [ less ] - less ) | modern type ), { comma, ( const word, ( [ less ] - less ) | modern type ) }, greater ;
 
@@ -728,12 +742,20 @@ modern block = left brace,
                [ modern statement, { modern boundary, modern statement }, { semicolon } ],
                right brace ;
 
-modern statement = retag statement | indexed swap | skip statement | memory exchange | memory xor | array exchange | array xor
+modern statement = retag statement | swap statement | lane rotate statement | swap lanes statement
+                 | indexed swap | skip statement | memory exchange | memory xor | array exchange | array xor
                  | array update | update | swap | park statement | wake statement
                  | burn statement | in exch statement | in end statement | out commit statement
                  | assert statement
                  | modern if | modern match | modern call | modern uncall | modern loop
                  | modern local | modern for | modern with | modern let ;
+
+swap statement = "swap", left parenthesis, ( array element | place ), comma, ( array element | place ), right parenthesis ;
+lane rotate statement = ( lane rotate left | lane rotate right ), left parenthesis, place, comma, expression, right parenthesis ;
+lane rotate left = "rotl_lanes" ;
+lane rotate right = "rotr_lanes" ;
+swap lanes statement = lane swap op, left parenthesis, place, comma, expression, comma, expression, right parenthesis ;
+lane swap op = "swap_lanes" ;
 
 retag statement = "retag", ( array element | place ), colon, variant tag, thin arrow, variant tag ;
 thin arrow = "->" ;

@@ -42,13 +42,25 @@ pub(crate) fn coerce(
 ) -> Result<ConstValue, Diagnostic> {
     let (source, bits) = parts(&value, span)?;
     if let Some(source) = source {
+        if ty.is_fixed() || source.is_fixed() {
+            if source != ty {
+                return Err(invalid(span, "const fn scalar type mismatch"));
+            }
+            return Ok(ConstValue::Scalar(ty, bits));
+        }
         if source != ty && source != ScalarType::Word {
             return Err(invalid(span, "const fn scalar type mismatch"));
         }
         return Ok(ConstValue::Scalar(ty, bits));
     }
-    let width = ty.width().unwrap_or(1);
     let number = integer(&value, span)?;
+    if ty.is_fixed() {
+        if number != 0 {
+            crate::ed2027_fixed::check_fixed_literal(ty, number as u64, span)?;
+        }
+        return Ok(ConstValue::Scalar(ty, 0));
+    }
+    let width = ty.width().unwrap_or(1);
     let (min, max) = if ty.is_signed() {
         (-(1i128 << (width - 1)), (1i128 << (width - 1)) - 1)
     } else {
@@ -114,7 +126,9 @@ pub(crate) fn unary(op: Rule, value: ConstValue, span: Span) -> Result<ConstValu
     if op == Rule::Minus && ty.is_some_and(ScalarType::is_unsigned) {
         return Err(invalid(span, "negation requires a signed scalar or word"));
     }
-    if op == Rule::Complement && ty.is_some_and(|t| !t.is_wide() && !t.allows_complement()) {
+    if op == Rule::Complement
+        && ty.is_some_and(|t| t.is_fixed() || (!t.is_wide() && !t.allows_complement()))
+    {
         return Err(invalid(
             span,
             "complement is not valid for this scalar type",
@@ -188,13 +202,19 @@ pub(crate) fn binary(
             "rotation requires a word-sized scalar and an unsigned count",
         ));
     }
-    if let (Some(a), Some(b)) = (ta, tb)
-        && a != b
-        && a != ScalarType::Word
-        && b != ScalarType::Word
-        && !shift
+    if let (Some(a), Some(b)) = (ta, tb) {
+        if (a.is_fixed() || b.is_fixed()) && a != b {
+            return Err(invalid(span, "constant operand type mismatch"));
+        }
+        if a != b && a != ScalarType::Word && b != ScalarType::Word && !shift {
+            return Err(invalid(span, "constant operand type mismatch"));
+        }
+    }
+    if let Some(t) = ta
+        .filter(|t| t.is_fixed())
+        .or_else(|| tb.filter(|t| t.is_fixed()))
     {
-        return Err(invalid(span, "constant operand type mismatch"));
+        crate::const_fixed::check_const_fixed_bin_op(op, t, span)?;
     }
     if let Some(t) = ty {
         if ta.is_none() {

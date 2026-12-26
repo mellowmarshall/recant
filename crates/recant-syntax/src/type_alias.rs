@@ -17,8 +17,9 @@ pub(crate) struct Alias {
 impl Alias {
     pub(crate) fn imported(&self) -> Self {
         let mut copy = self.clone();
-        if let AliasKind::Array(_, length) = &mut copy.kind {
-            length.mark_imported();
+        match &mut copy.kind {
+            AliasKind::Array(_, length) | AliasKind::Simd(_, length) => length.mark_imported(),
+            _ => {}
         }
         copy
     }
@@ -28,6 +29,7 @@ impl Alias {
 pub(crate) enum AliasKind {
     Scalar(Rule),
     Array(Box<AliasKind>, crate::const_word::Syntax),
+    Simd(Rule, crate::const_word::Syntax),
     Named(String, bool),
 }
 
@@ -202,10 +204,11 @@ pub(crate) fn resolve(
             ))
         }
     })?;
-    if let AliasKind::Array(_, length) = &mut alias.kind
-        && length.is_imported()
-    {
-        length.reanchor(reader.span(node));
+    match &mut alias.kind {
+        AliasKind::Array(_, length) | AliasKind::Simd(_, length) if length.is_imported() => {
+            length.reanchor(reader.span(node));
+        }
+        _ => {}
     }
     visiting.remove(name);
     resolved.insert(name.to_owned(), alias.clone());
@@ -218,25 +221,35 @@ pub(crate) fn read_type(
     lookup: &mut impl FnMut(&str, Span) -> Result<Alias, Diagnostic>,
 ) -> Result<Alias, Diagnostic> {
     let mut alias = match node.rule {
-        ModernType | ModernScalarType => read_type(node.kids.last().unwrap(), reader, lookup)?,
+        ModernType | ModernScalarType => {
+            let Some(last) = node.kids.last() else {
+                return Err(reader.odd(node));
+            };
+            read_type(last, reader, lookup)?
+        }
         ScalarType => Alias {
             kind: AliasKind::Scalar(node.kids[0].rule),
             secret: false,
         },
         ModernTupleType => crate::tuples::read_type(node, reader, lookup)?,
+        ModernSimdType => crate::ed2027_simd::read_alias_simd(node, reader, lookup)?,
         ModernArrayType => {
-            let element = node
-                .kids
-                .iter()
-                .find(|k| {
-                    matches!(
-                        k.rule,
-                        ModernScalarType | ScalarType | ModernArrayType | ModernTupleType
-                    )
-                })
-                .unwrap();
+            let Some(element) = node.kids.iter().find(|k| {
+                matches!(
+                    k.rule,
+                    ModernScalarType
+                        | ScalarType
+                        | ModernArrayType
+                        | ModernSimdType
+                        | ModernTupleType
+                )
+            }) else {
+                return Err(reader.odd(node));
+            };
             let elem = read_type(element, reader, lookup)?;
-            let size = kids(node, ConstWord)[0];
+            let Some(size) = kids(node, ConstWord).first().copied() else {
+                return Err(reader.odd(node));
+            };
             let syntax = crate::const_word::Syntax::capture(size, reader.toks);
             Alias {
                 kind: AliasKind::Array(Box::new(elem.kind), syntax),
@@ -333,6 +346,7 @@ pub(crate) fn expand(
         }
     }
     crate::tuples::expand(node, tokens, aliases)?;
+    crate::ed2027_simd::expand_local_simd(node, tokens, aliases)?;
     crate::assoc_consts::aliases(node, tokens, aliases);
     crate::local_records::expand_type(node, tokens, aliases)?;
     if matches!(node.rule, TupleVariant | VariantField) {
@@ -366,86 +380,7 @@ pub(crate) fn expand(
         return Ok(());
     }
     if matches!(node.rule, StructDeclaration | EnumDeclaration) {
-        let ids = kids(node, Identifier);
-        if let [ty, name] = ids.as_slice() {
-            let type_name = Reader::new(tokens).name(ty)?;
-            if let Some(alias) = aliases.get(&type_name.text) {
-                let bare_modern =
-                    node.rule == StructDeclaration && crate::read_decl::infer_enum(node);
-                if !bare_modern {
-                    if node.rule == StructDeclaration
-                        && !matches!(alias.kind, AliasKind::Named(_, false))
-                    {
-                        return Err(Diagnostic::new(
-                            Code::UnknownStruct,
-                            type_name.span,
-                            format!("unknown struct type `{}`", type_name.text),
-                        ));
-                    }
-                    if node.rule == EnumDeclaration
-                        && !matches!(alias.kind, AliasKind::Named(_, true))
-                    {
-                        return Err(Diagnostic::new(
-                            Code::UnknownStruct,
-                            type_name.span,
-                            format!("unknown enum type `{}`", type_name.text),
-                        ));
-                    }
-                }
-                let name = (*name).clone();
-                let explicit = kids(node, SecretQualifier);
-                if explicit.len() > 1 {
-                    return Err(Diagnostic::new(
-                        Code::Syntax,
-                        Reader::new(tokens).span(node),
-                        "duplicate `secret` qualifier on declaration",
-                    ));
-                }
-                let mut parts: Vec<Cst> = explicit.into_iter().cloned().collect();
-                if alias.secret && parts.is_empty() {
-                    parts.push(token_node(
-                        tokens,
-                        SecretQualifier,
-                        "secret".into(),
-                        Kind::Terminal,
-                        type_name.span,
-                    ));
-                }
-                match &alias.kind {
-                    AliasKind::Scalar(rule) => {
-                        node.rule = VariableDeclaration;
-                        parts.extend([name, scalar(tokens, *rule, type_name.span)]);
-                    }
-                    AliasKind::Array(element, length) => {
-                        node.rule = ArrayDeclaration;
-                        let size = length.insert(tokens, type_name.span);
-                        parts.extend([
-                            name,
-                            crate::record_array_alias::array_type(tokens, element, type_name.span),
-                            size,
-                        ]);
-                    }
-                    AliasKind::Named(target, is_enum) => {
-                        node.rule = if *is_enum {
-                            EnumDeclaration
-                        } else {
-                            StructDeclaration
-                        };
-                        parts.extend([
-                            token_node(
-                                tokens,
-                                Identifier,
-                                target.clone(),
-                                Kind::Identifier,
-                                type_name.span,
-                            ),
-                            name,
-                        ]);
-                    }
-                }
-                node.kids = parts;
-            }
-        }
+        crate::record_array_alias::expand_named_decl(node, tokens, aliases)?;
     }
     if node.rule == ArrayDeclaration {
         crate::record_array_alias::expand_array(node, tokens, aliases)?;

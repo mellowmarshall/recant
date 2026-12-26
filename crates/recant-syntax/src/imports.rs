@@ -81,7 +81,8 @@ fn build_program_inner(
         return Err(recant_ast::diag::sorted_unique(errors));
     }
     let doc_types = crate::doc_surface::generic_names(file.capture_doc, &tree, &tokens, &modules);
-    crate::type_generics::prepare(&mut tree, &mut tokens, &mut modules)?;
+    let mut laws = crate::ed2027_law::prepare(&mut tree, &tokens, &mut modules)?;
+    crate::type_generics::prepare(&mut tree, &mut tokens, &mut modules, &mut laws)?;
     crate::const_generic_types::prepare(&mut tree, &mut tokens, &mut modules)?;
     crate::const_generic_impls::lower_modules(&mut tree, &mut tokens, &mut modules)?;
     let mut initial_layout = vis.around(|| resolve_module_decls(&mut modules, &mut errors));
@@ -95,8 +96,15 @@ fn build_program_inner(
     if errors.iter().any(|d| d.code == Code::PrivateItem) {
         return Err(recant_ast::diag::sorted_unique(errors));
     }
-    crate::const_generics::prepare(&mut tree, &mut tokens, &mut initial_layout, &mut modules)?;
+    crate::const_generics::prepare(
+        &mut tree,
+        &mut tokens,
+        &mut initial_layout,
+        &mut modules,
+        &mut laws,
+    )?;
     let reader = Reader::with_doc(&tokens, file.capture_doc, doc_types);
+    reader.laws.replace(laws);
     let result = build_loaded(&reader, &tree, modules, initial_layout, errors);
     let snap = root.contracts.borrow().imported_sources.clone();
     root.contracts
@@ -167,8 +175,10 @@ fn build_loaded(
     let mut imported_structs = StructLayout::default();
     let mut unanchored_imported: Vec<(usize, RawProc)> = Vec::new();
     let mut imported_effects: HashMap<String, crate::effects::ProcEffects> = HashMap::new();
+    let mut imported_simd = crate::ed2027_simd::SimdRegistry::default();
     let mut imported_suppressed: HashSet<String> = HashSet::new();
-    let mut had_import_errors = !errors.is_empty();
+    let mut had_import_errors = !errors.is_empty()
+        || crate::simd_calls::collect_loaded_modules(&modules, &mut imported_simd, &mut errors);
     for pname in &reachable {
         let ip = &imported_index[pname];
         let m = &modules[ip.mod_idx];
@@ -206,6 +216,7 @@ fn build_loaded(
             &mut imported_structs,
             &mut unanchored_imported,
             &mut imported_effects,
+            &mut imported_simd,
             &mut imported_suppressed,
             &mut errors,
             &mut had_import_errors,
@@ -254,8 +265,19 @@ fn build_loaded(
         let m = &modules[unanchored_imported[idx].0];
         errors.push(anchor(d, &m.display, &m.src, m.root_span));
     }
+    for (idx, d) in crate::effects::check_imported(
+        &check_raw,
+        &layout,
+        &imported_layout,
+        &imported_effects,
+        &root.laws.borrow(),
+    ) {
+        had_import_errors = true;
+        let m = &modules[unanchored_imported[idx].0];
+        errors.push(anchor(d, &m.display, &m.src, m.root_span));
+    }
     for (idx, d) in
-        crate::effects::check_imported(&check_raw, &layout, &imported_layout, &imported_effects)
+        crate::simd_calls::check_imported_calls(&check_raw, &imported_simd, &imported_layout)
     {
         had_import_errors = true;
         let m = &modules[unanchored_imported[idx].0];
@@ -272,6 +294,14 @@ fn build_loaded(
     crate::imports_payloads::merge(&mut struct_layout, &imported_structs);
     let mut root_locals = Locals::new(&layout.arrays, struct_layout);
     root_locals.secret = secret;
+    root_locals.simd = imported_simd;
+    crate::ed2027_simd::collect_decls(
+        root_cst,
+        root.toks,
+        &root_locals.structs,
+        &mut root_locals.simd,
+        &mut errors,
+    );
     root_locals.reserve_taken(shared_taken);
     root_locals.reserve_foreign_slots(imported_slots.iter().map(|s| s.text.clone()));
     root.locals.replace(root_locals);
@@ -281,6 +311,7 @@ fn build_loaded(
         root_procs.push(raw);
     }
     root.locals.borrow_mut().append_local_arrays(&mut layout);
+    let simd = root.locals.borrow().simd.clone();
     let (root_slots, struct_layout, mut suppressed, loc_errs) = root.locals.take().finish();
     errors.extend(loc_errs);
     suppressed.extend(imported_suppressed);
@@ -299,6 +330,7 @@ fn build_loaded(
         all_slots,
         layout,
         struct_layout,
+        simd,
         suppressed,
         all_procs,
         imported_count,
@@ -400,6 +432,14 @@ fn find_reachable_procs(
             {
                 queue.push_back(callee);
             }
+        }
+    }
+    for target in root.laws.borrow().proof_targets() {
+        if !root_proc_names.contains(target)
+            && imported_index.contains_key(target)
+            && seen.insert(target.to_owned())
+        {
+            queue.push_back(target.to_owned());
         }
     }
     while let Some(pname) = queue.pop_front() {

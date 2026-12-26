@@ -210,6 +210,13 @@ pub(crate) fn call_type(
     locals: &Locals,
     depth: usize,
 ) -> Result<ExprType, Diagnostic> {
+    if crate::const_fixed::is_const_fixed_call(name) {
+        let args = args
+            .iter()
+            .map(|a| expr(a, layout, locals, depth))
+            .collect::<Result<Vec<_>, _>>()?;
+        return crate::const_fixed::check_const_fixed(name, const_args.is_some(), &args);
+    }
     if crate::const_fn_from_bytes::is_call(name) {
         let args = args
             .iter()

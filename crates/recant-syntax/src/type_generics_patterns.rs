@@ -3,7 +3,7 @@
 use crate::engine::Cst;
 use crate::grammar::Rule::*;
 use crate::lexer::{Kind, Token};
-use crate::mono_build::{build_array_elem, build_const_word, build_type_inner};
+use crate::mono_build::{build_array_elem, build_const_word, build_modern_type, build_type_inner};
 use crate::mono_parse::parse_type_expr;
 use crate::mono_types::{
     ConstArgExpr, GenericArg, GenericParamKind, TypeExpr, TypeKind, needs_outer_secret, subst_type,
@@ -248,7 +248,12 @@ pub(crate) fn rewrite_local_or_let(
     for child in &mut node.kids {
         if matches!(
             child.rule,
-            ModernScalarType | ModernArrayType | ModernTupleType | ModernNamedType | ModernType
+            ModernScalarType
+                | ModernArrayType
+                | ModernSimdType
+                | ModernTupleType
+                | ModernNamedType
+                | ModernType
         ) {
             match parse_and_materialize(env, unit, child, ctx, depth) {
                 Ok(Some(mat)) => {
@@ -264,6 +269,15 @@ pub(crate) fn rewrite_local_or_let(
                             end: child.end,
                             kids: vec![
                                 build_array_elem(e, &mut env.units[unit].tokens, span),
+                                build_const_word(d, &mut env.units[unit].tokens, span),
+                            ],
+                        },
+                        TypeKind::Simd(e, d) => Cst {
+                            rule: ModernSimdType,
+                            start: child.start,
+                            end: child.end,
+                            kids: vec![
+                                build_modern_type(e, &mut env.units[unit].tokens, span),
                                 build_const_word(d, &mut env.units[unit].tokens, span),
                             ],
                         },

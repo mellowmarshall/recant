@@ -86,6 +86,7 @@ pub(crate) fn hover(doc: &Analysis, offset: usize) -> Json {
     } else if (token.kind == Kind::Terminal
         || token.matches_terminal("as")
         || crate::keyword_docs::retag(&root.tokens, index)
+        || crate::keyword_docs::ed2027_contextual(&root.tokens, index)
         || crate::keyword_docs::impl_header(&root.tokens, index)
         || (recant_syntax::edition::is_modern(&root.tokens)
             && matches!(
@@ -359,21 +360,28 @@ pub(crate) fn completion(doc: &Analysis, offset: usize) -> Json {
             }
         }
         _ => {
+            let callable = matches!(context, Some("call" | "uncall"))
+                || (matches!(context, Some("cant" | "recant"))
+                    && recant_syntax::edition::is_modern(&root.tokens));
             let class = match context {
-                Some("call" | "uncall") => Some(Class::Procedure),
-                Some("cant" | "recant") if recant_syntax::edition::is_modern(&root.tokens) => {
-                    Some(Class::Procedure)
-                }
                 Some("struct") => Some(Class::Struct),
                 Some("enum") => Some(Class::Enum),
                 _ => None,
             };
             for hit in doc.visible(0, offset) {
-                if class.is_none_or(|class| hit.symbol.class == class) {
+                let ok = if callable {
+                    matches!(
+                        hit.symbol.class,
+                        Class::Procedure | Class::Law | Class::Proof
+                    )
+                } else {
+                    class.is_none_or(|class| hit.symbol.class == class)
+                };
+                if ok {
                     push_symbol(hit);
                 }
             }
-            if class.is_none() {
+            if !callable && class.is_none() {
                 let modern = recant_syntax::edition::is_modern(&root.tokens);
                 if modern
                     && "Self".starts_with(prefix)

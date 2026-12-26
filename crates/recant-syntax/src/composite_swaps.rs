@@ -68,6 +68,7 @@ impl Reader<'_> {
                 "swap requires matching types",
             ));
         }
+        let check_const_self_index = node.rule == Rule::SwapStatement;
         for x in &a {
             for y in &b {
                 if x.index.is_none() && y.index.is_none() && x.name.text == y.name.text {
@@ -79,6 +80,22 @@ impl Reader<'_> {
                         },
                         span,
                         "swap operands overlap",
+                    ));
+                }
+                if check_const_self_index
+                    && x.name.text == y.name.text
+                    && x.lane == y.lane
+                    && let (Some(ia), Some(ib)) = (&x.index, &y.index)
+                    && let (Some(ka), Some(kb)) = (
+                        crate::const_array_loops::constant(ia),
+                        crate::const_array_loops::constant(ib),
+                    )
+                    && ka == kb
+                {
+                    return Err(Diagnostic::new(
+                        Code::SelfSwap,
+                        span,
+                        format!("cannot swap lane {ka} with itself"),
                     ));
                 }
             }

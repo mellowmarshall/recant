@@ -12,7 +12,12 @@ fn narrow(value: &ConstValue) -> bool {
     matches!(
         value,
         ConstValue::Scalar(
-            ScalarType::I8 | ScalarType::U8 | ScalarType::I16 | ScalarType::U16,
+            ScalarType::I8
+                | ScalarType::U8
+                | ScalarType::I16
+                | ScalarType::U16
+                | ScalarType::Q16
+                | ScalarType::Q32,
             _
         )
     )
@@ -25,7 +30,16 @@ fn typed(
 ) -> Option<ConstValue> {
     match value {
         Ok(ConstValue::Scalar(ScalarType::Bool, bit)) => Some(ConstValue::Word(bit as u32)),
-        Ok(value) if !keep && narrow(&value) => Some(numeric(value)),
+        Ok(value)
+            if !keep
+                && narrow(&value)
+                && !matches!(
+                    value,
+                    ConstValue::Scalar(ScalarType::Q16 | ScalarType::Q32, _)
+                ) =>
+        {
+            Some(numeric(value))
+        }
         Ok(value) => Some(value),
         Err(error) => {
             errors.push(error);

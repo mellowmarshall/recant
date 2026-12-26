@@ -10,6 +10,8 @@ use recant_syntax::parse::RECOVERY;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Class {
     Procedure,
+    Law,
+    Proof,
     ConstFunction,
     Impl,
     Trait,
@@ -27,7 +29,7 @@ pub(crate) enum Class {
 impl Class {
     pub(crate) fn outline(self) -> u8 {
         match self {
-            Self::Procedure | Self::ConstFunction => 12,
+            Self::Procedure | Self::Law | Self::Proof | Self::ConstFunction => 12,
             Self::Impl => 5,
             Self::Trait => 11,
             Self::TypeParam => 26,
@@ -43,7 +45,7 @@ impl Class {
 
     pub(crate) fn completion(self) -> u8 {
         match self {
-            Self::Procedure | Self::ConstFunction => 3,
+            Self::Procedure | Self::Law | Self::Proof | Self::ConstFunction => 3,
             Self::Impl => 22,
             Self::Trait => 8,
             Self::TypeParam => 25,
@@ -59,6 +61,8 @@ impl Class {
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Procedure => "procedure",
+            Self::Law => "law",
+            Self::Proof => "proof",
             Self::ConstFunction => "const fn",
             Self::Impl => "impl",
             Self::Trait => "trait",
@@ -110,6 +114,8 @@ impl Symbol {
                     | Class::Trait
                     | Class::TypeAlias
                     | Class::Procedure
+                    | Class::Law
+                    | Class::Proof
             )
     }
 
@@ -131,7 +137,7 @@ pub(crate) fn token_at(tokens: &[Token], offset: usize) -> Option<usize> {
 pub(crate) fn scalar(word: &str) -> bool {
     matches!(
         word,
-        "bool" | "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64"
+        "bool" | "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "q16" | "q32"
     )
 }
 
@@ -211,6 +217,9 @@ pub(crate) fn index(source: &Source) -> Vec<Symbol> {
             }
             if node.rule == Rule::Procedure {
                 index.procedure(node);
+            }
+            if matches!(node.rule, Rule::LawDefinition | Rule::ProofDefinition) {
+                index.law_or_proof(node);
             }
         }
         crate::tuple_symbols::index(tree, &source.tokens, &mut index.symbols);
@@ -395,6 +404,10 @@ impl Index<'_> {
         };
         self.symbols.push(symbol);
         self.symbols.extend(tag);
+    }
+
+    pub(crate) fn index_decl_scoped(&mut self, decl: &Cst, scope: Span) {
+        self.declaration(decl, Some(scope), None);
     }
 
     pub(crate) fn procedure(&mut self, proc: &Cst) {

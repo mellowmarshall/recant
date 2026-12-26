@@ -160,7 +160,7 @@ pub(crate) fn contains_record(alias: &Alias, layout: &StructLayout) -> bool {
                     return true;
                 }
             }
-            AliasKind::Scalar(_) => return false,
+            AliasKind::Scalar(_) | AliasKind::Simd(..) => return false,
         }
     }
     true

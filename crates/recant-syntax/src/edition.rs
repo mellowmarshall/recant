@@ -72,6 +72,17 @@ pub fn modern_only(text: &str) -> bool {
             | "break"
             | "continue"
             | "retag"
+            | "simd"
+            | "q16"
+            | "q32"
+            | "qmul"
+            | "splat"
+            | "swap"
+            | "rotl_lanes"
+            | "rotr_lanes"
+            | "swap_lanes"
+            | "law"
+            | "proof"
             | "->"
             | "*="
             | "/="
@@ -200,7 +211,7 @@ pub(crate) fn legacy_pub_modifier(src: &str, toks: &[Token]) -> Option<recant_as
             continue;
         }
         let is_item = match toks[i + 1].text.as_str() {
-            "procedure" | "struct" | "enum" | "const" | "trait" => true,
+            "procedure" | "struct" | "enum" | "const" | "trait" | "law" | "proof" => true,
             "fn" => toks
                 .get(i + 3)
                 .is_some_and(|t| matches!(t.text.as_str(), "(" | "<")),
@@ -209,6 +220,93 @@ pub(crate) fn legacy_pub_modifier(src: &str, toks: &[Token]) -> Option<recant_as
         };
         if is_item {
             return Some(toks[i].span);
+        }
+    }
+    None
+}
+
+pub(crate) fn legacy_ed2027_feature(
+    src: &str,
+    toks: &[Token],
+) -> Option<(recant_ast::span::Span, &'static str)> {
+    let same_line = |a: &Token, b: &Token| {
+        src.get(a.span.end..b.span.start)
+            .is_some_and(|gap| !gap.contains(['\r', '\n']))
+    };
+    for i in 0..toks.len() {
+        let line_start = i == 0 || !same_line(&toks[i - 1], &toks[i]) || toks[i - 1].text == "]";
+        if line_start
+            && toks[i].text == "law"
+            && let (Some(name), Some(next)) = (toks.get(i + 1), toks.get(i + 2))
+            && same_line(&toks[i], name)
+            && name.kind == Kind::Identifier
+            && matches!(next.text.as_str(), "(" | "<")
+        {
+            return Some((toks[i].span, "`law` declarations require edition 2027"));
+        }
+        if line_start
+            && toks[i].text == "proof"
+            && let (Some(name), Some(for_tok)) = (toks.get(i + 1), toks.get(i + 2))
+            && same_line(&toks[i], name)
+            && name.kind == Kind::Identifier
+            && for_tok.text == "for"
+        {
+            return Some((toks[i].span, "`proof` declarations require edition 2027"));
+        }
+        if toks[i].text == "simd"
+            && toks
+                .get(i + 1)
+                .is_some_and(|t| t.text == "<" && same_line(&toks[i], t))
+        {
+            return Some((toks[i].span, "`simd<T, N>` types require edition 2027"));
+        }
+        if matches!(toks[i].text.as_str(), "q16" | "q32") {
+            let after_type_pos = i > 0
+                && same_line(&toks[i - 1], &toks[i])
+                && matches!(
+                    toks[i - 1].text.as_str(),
+                    ":" | "array" | "local" | "let" | "secret" | "as"
+                );
+            let fixed_member = toks.get(i + 1).is_some_and(|next| {
+                same_line(&toks[i], next)
+                    && next.text == "::"
+                    && toks.get(i + 2).is_some_and(|member| {
+                        matches!(
+                            member.text.as_str(),
+                            "from_raw"
+                                | "to_raw"
+                                | "from_int"
+                                | "ONE"
+                                | "FRAC_BITS"
+                                | "MIN"
+                                | "MAX"
+                                | "BITS"
+                                | "BYTES"
+                        )
+                    })
+            });
+            let decl_lead = line_start
+                && toks
+                    .get(i + 1)
+                    .is_some_and(|next| same_line(&toks[i], next) && next.kind == Kind::Identifier);
+            if after_type_pos || fixed_member || decl_lead {
+                return Some((
+                    toks[i].span,
+                    "`q16`/`q32` fixed-point types require edition 2027",
+                ));
+            }
+        }
+        if matches!(
+            toks[i].text.as_str(),
+            "qmul" | "splat" | "rotl_lanes" | "rotr_lanes" | "swap_lanes" | "swap"
+        ) && toks
+            .get(i + 1)
+            .is_some_and(|t| t.text == "(" && same_line(&toks[i], t))
+        {
+            return Some((
+                toks[i].span,
+                "SIMD and fixed-point built-ins require edition 2027",
+            ));
         }
     }
     None

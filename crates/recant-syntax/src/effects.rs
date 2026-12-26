@@ -10,22 +10,37 @@ use std::collections::HashMap;
 
 pub(crate) use crate::effects_parse::ProcEffects;
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn check_from(
     procs: &[RawProc],
     check_from: usize,
     layout: &ArrayLayout,
     structs: &StructLayout,
     declared: &HashMap<String, ProcEffects>,
+    laws: &crate::ed2027_law::LawRegistry,
     errors: &mut Vec<Diagnostic>,
 ) {
-    if !has_any_clause(&procs[check_from..], declared) {
+    if !has_any_clause(&procs[check_from..], declared)
+        && !crate::law_check::has_laws(procs, check_from, laws)
+    {
         return;
     }
     let summaries = analyze(procs, layout, structs, declared);
     for (idx, proc) in procs.iter().enumerate().skip(check_from) {
-        if let Some(eff) = declared.get(&proc.name.text) {
+        let eff = declared.get(&proc.name.text);
+        if let Some(eff) = eff {
             verify_proc(proc, eff, &summaries[idx], errors);
         }
+        crate::law_check::verify_law_or_proof(
+            proc,
+            eff,
+            &summaries[idx],
+            procs,
+            &summaries,
+            declared,
+            laws,
+            errors,
+        );
     }
 }
 
@@ -34,18 +49,30 @@ pub(crate) fn check_imported(
     layout: &ArrayLayout,
     structs: &StructLayout,
     declared: &HashMap<String, ProcEffects>,
+    laws: &crate::ed2027_law::LawRegistry,
 ) -> Vec<(usize, Diagnostic)> {
     let mut out = Vec::new();
-    if !has_any_clause(procs, declared) {
+    if !has_any_clause(procs, declared) && !crate::law_check::has_laws(procs, 0, laws) {
         return out;
     }
     let summaries = analyze(procs, layout, structs, declared);
     for (idx, proc) in procs.iter().enumerate() {
-        if let Some(eff) = declared.get(&proc.name.text) {
-            let mut proc_errs = Vec::new();
+        let eff = declared.get(&proc.name.text);
+        let mut proc_errs = Vec::new();
+        if let Some(eff) = eff {
             verify_proc(proc, eff, &summaries[idx], &mut proc_errs);
-            out.extend(proc_errs.into_iter().map(|d| (idx, d)));
         }
+        crate::law_check::verify_law_or_proof(
+            proc,
+            eff,
+            &summaries[idx],
+            procs,
+            &summaries,
+            declared,
+            laws,
+            &mut proc_errs,
+        );
+        out.extend(proc_errs.into_iter().map(|d| (idx, d)));
     }
     out
 }

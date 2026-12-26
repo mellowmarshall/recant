@@ -45,11 +45,32 @@ impl Reader<'_> {
     pub(crate) fn scalar_limit(&self, n: &Cst) -> Result<ConstExpr, Diagnostic> {
         let ty = self.scalar_type(n)?.ok_or_else(|| self.odd(n))?;
         let name = self.name(kids(n, Rule::Identifier)[0])?;
+        if ty.is_fixed() {
+            match name.text.as_str() {
+                "ONE" => {
+                    let one = if ty == ScalarType::Q16 {
+                        1u64 << 16
+                    } else {
+                        1u64 << 32
+                    };
+                    return Ok(ConstExpr::Lit(ConstValue::Scalar(ty, one)));
+                }
+                "FRAC_BITS" => {
+                    let frac = if ty == ScalarType::Q16 { 16u64 } else { 32u64 };
+                    return Ok(ConstExpr::Lit(ConstValue::Scalar(ScalarType::U32, frac)));
+                }
+                _ => {}
+            }
+        }
         let unknown = || {
             Diagnostic::new(
                 Code::InvalidConst,
                 name.span,
-                "expected MIN, MAX, BITS, or BYTES",
+                if ty.is_fixed() {
+                    "expected MIN, MAX, BITS, BYTES, ONE, or FRAC_BITS"
+                } else {
+                    "expected MIN, MAX, BITS, or BYTES"
+                },
             )
         };
         let width = ty.width().ok_or_else(unknown)?;
@@ -69,7 +90,18 @@ impl Reader<'_> {
             ("MIN", false) => 0,
             ("MAX", true) => (1i128 << (width - 1)) - 1,
             ("MAX", false) => (1i128 << width) - 1,
-            _ => return Err(unknown()),
+            _ => {
+                if ty.is_fixed() {
+                    let full = format!("{}::{}", ty.name(), name.text);
+                    if self.locals.borrow().structs.consts.contains_key(&full) {
+                        return Ok(ConstExpr::Name(recant_ast::ast::Name {
+                            text: full,
+                            span: self.span(n),
+                        }));
+                    }
+                }
+                return Err(unknown());
+            }
         };
         Ok(ConstExpr::Lit(ConstValue::Scalar(ty, value as u64)))
     }
@@ -188,6 +220,35 @@ fn element_value(
     layout: &StructLayout,
     errors: &mut Vec<Diagnostic>,
 ) -> Option<u64> {
+    if ty.is_fixed() {
+        let val = crate::const_operators::operand(value, layout, errors)?;
+        return match val {
+            ConstValue::Scalar(src, bits) if src == ty => Some(bits),
+            ConstValue::Word(0) | ConstValue::Wide(0) | ConstValue::Integer(0) => Some(0),
+            ConstValue::Word(v) => {
+                if let Err(d) = crate::ed2027_fixed::check_fixed_literal(ty, u64::from(v), span) {
+                    errors.push(d);
+                }
+                None
+            }
+            ConstValue::Wide(v) => {
+                if let Err(d) = crate::ed2027_fixed::check_fixed_literal(ty, v, span) {
+                    errors.push(d);
+                }
+                None
+            }
+            ConstValue::Integer(n) => {
+                if let Err(d) = crate::ed2027_fixed::check_fixed_literal(ty, n as u64, span) {
+                    errors.push(d);
+                }
+                None
+            }
+            _ => {
+                mismatch(span, errors);
+                None
+            }
+        };
+    }
     let before = errors.len();
     let Some(integer) = integer(value, layout, errors) else {
         if errors.len() == before {
@@ -231,6 +292,10 @@ fn integer(expr: &ConstExpr, layout: &StructLayout, errors: &mut Vec<Diagnostic>
         _ => match crate::const_operators::operand(expr, layout, errors)? {
             ConstValue::Word(v) => Some(i128::from(v)),
             ConstValue::Wide(v) => Some(i128::from(v)),
+            ConstValue::Scalar(ty, _) if ty.is_fixed() => {
+                mismatch(Span::default(), errors);
+                None
+            }
             ConstValue::Scalar(ty, v) => Some(if ty.is_signed() {
                 if ty.is_wide() {
                     i128::from(v as i64)

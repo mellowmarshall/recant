@@ -45,7 +45,14 @@ pub(crate) fn capability() -> Json {
 fn classify(doc: &Analysis, index: usize) -> Option<(usize, usize)> {
     let source = &doc.graph.files[0];
     let token = &source.tokens[index];
-    if symbols::scalar(&token.text) {
+    let modern = recant_syntax::edition::is_modern(&source.tokens);
+    if symbols::scalar(&token.text)
+        && (modern || !matches!(token.text.as_str(), "q16" | "q32"))
+        && doc.resolve(0, index).is_none()
+    {
+        return Some((1, 0));
+    }
+    if token.text == "simd" && modern {
         return Some((1, 0));
     }
     if crate::tuple_symbols::positional(&source.tokens, index) {
@@ -77,7 +84,9 @@ fn classify(doc: &Analysis, index: usize) -> Option<(usize, usize)> {
                     Class::Enum => (3, false),
                     Class::Variant => (4, false),
                     Class::Trait | Class::TypeParam | Class::TypeAlias => (1, false),
-                    Class::Procedure => (if hit.symbol.owner.is_some() { 6 } else { 5 }, false),
+                    Class::Procedure | Class::Law | Class::Proof => {
+                        (if hit.symbol.owner.is_some() { 6 } else { 5 }, false)
+                    }
                     Class::ConstFunction => (if hit.symbol.owner.is_some() { 6 } else { 5 }, true),
                     Class::Const => (7, true),
                     Class::Field => (8, false),
@@ -95,6 +104,14 @@ fn classify(doc: &Analysis, index: usize) -> Option<(usize, usize)> {
             if recant_syntax::edition::is_modern(&source.tokens)
                 && matches!(token.text.as_str(), "true" | "false")
                 && (index == 0 || !matches!(source.tokens[index - 1].text.as_str(), "." | "::"))
+            {
+                return Some((0, 0));
+            }
+            if modern
+                && matches!(
+                    token.text.as_str(),
+                    "qmul" | "splat" | "swap" | "rotl_lanes" | "rotr_lanes" | "swap_lanes"
+                )
             {
                 return Some((0, 0));
             }

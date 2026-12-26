@@ -274,7 +274,9 @@ fn contains_template(ty: &TypeExpr, env: &MonoEnv, unit: usize) -> bool {
                 _ => false,
             })
         }
-        TypeKind::Array(e, _) | TypeKind::Slice(e) => contains_template(e, env, unit),
+        TypeKind::Array(e, _) | TypeKind::Simd(e, _) | TypeKind::Slice(e) => {
+            contains_template(e, env, unit)
+        }
         TypeKind::Tuple(es) => es.iter().any(|e| contains_template(e, env, unit)),
         _ => false,
     }
@@ -398,16 +400,17 @@ fn rewrite_modern_scalar_node(
         return Ok(());
     };
     let span = Reader::new(&env.units[unit].tokens).span(node);
+    let secret = crate::mono_types::needs_outer_secret(&mat);
     match &mat.kind {
-        TypeKind::Scalar(r) if !mat.secret => {
+        TypeKind::Scalar(r) if !secret => {
             *node = scalar(&mut env.units[unit].tokens, *r, span);
         }
-        TypeKind::Array(..) | TypeKind::Tuple(..) => {
+        TypeKind::Array(..) | TypeKind::Simd(..) | TypeKind::Tuple(..) if !secret => {
             *node = build_type_inner(&mat.kind, &mut env.units[unit].tokens, span);
         }
         _ => {
             let inner = build_type_inner(&mat.kind, &mut env.units[unit].tokens, span);
-            node.kids = if mat.secret {
+            node.kids = if secret {
                 vec![
                     token_node(
                         &mut env.units[unit].tokens,

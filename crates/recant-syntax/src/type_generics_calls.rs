@@ -255,7 +255,7 @@ fn rewrite_method_call(
             return Ok(());
         };
         ty = match ty.kind {
-            TypeKind::Array(e, _) | TypeKind::Slice(e) => *e,
+            TypeKind::Array(e, _) | TypeKind::Simd(e, _) | TypeKind::Slice(e) => *e,
             _ => return Ok(()),
         };
         for id in receiver_ids {

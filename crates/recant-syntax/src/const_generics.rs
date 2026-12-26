@@ -109,6 +109,7 @@ pub(crate) fn prepare(
     tokens: &mut Vec<Token>,
     base: &mut StructLayout,
     modules: &mut [LoadedModule],
+    laws: &mut crate::ed2027_law::LawRegistry,
 ) -> Result<(), Vec<Diagnostic>> {
     fn has_generics(n: &Cst) -> bool {
         matches!(n.rule, ConstParameters | ConstArguments) || n.kids.iter().any(has_generics)
@@ -228,6 +229,9 @@ pub(crate) fn prepare(
         }
     }
     let root_unit = expansion.units.pop().expect("root unit");
+    for ((template, _), concrete) in &expansion.instances {
+        laws.register_instance(template, concrete);
+    }
     base.record_lengths = root_unit.layout.record_lengths;
     *tree = root_unit.tree;
     *tokens = root_unit.tokens;

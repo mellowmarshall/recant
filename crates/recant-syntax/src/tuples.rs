@@ -84,6 +84,15 @@ fn spelling(alias: &Alias) -> String {
             });
             format!("[{element};{}]", crate::const_word::text(&tree, &tokens))
         }
+        AliasKind::Simd(rule, length) => {
+            let mut tokens = Vec::new();
+            let tree = length.insert(&mut tokens, Span::default());
+            let element = ScalarType::from_rule(*rule).unwrap().name();
+            format!(
+                "simd<{element};{}>",
+                crate::const_word::text(&tree, &tokens)
+            )
+        }
     };
     if alias.secret {
         format!("secret {kind}")
@@ -141,13 +150,14 @@ pub(crate) fn ensure(layout: &mut StructLayout, name: &Name, errors: &mut Vec<Di
     let mut depth = 0usize;
     let parts = body.split(|c| {
         match c {
-            '(' | '[' => depth += 1,
-            ')' | ']' => depth = depth.saturating_sub(1),
+            '(' | '[' | '<' => depth += 1,
+            ')' | ']' | '>' => depth = depth.saturating_sub(1),
             _ => {}
         }
         c == ',' && depth == 0
     });
     let mut fields = Vec::new();
+    let mut simd_indices = Vec::new();
     for (i, text) in parts.enumerate() {
         match field(
             text,
@@ -157,7 +167,12 @@ pub(crate) fn ensure(layout: &mut StructLayout, name: &Name, errors: &mut Vec<Di
             },
             layout,
         ) {
-            Ok(field) => fields.push(field),
+            Ok((field, is_simd)) => {
+                if is_simd {
+                    simd_indices.push(i);
+                }
+                fields.push(field);
+            }
             Err(d) => {
                 errors.push(d);
                 layout.bad_types.insert(name.text.clone());
@@ -170,10 +185,16 @@ pub(crate) fn ensure(layout: &mut StructLayout, name: &Name, errors: &mut Vec<Di
         let fields = def
             .fields
             .iter()
-            .map(|f| {
+            .enumerate()
+            .map(|(i, f)| {
                 let kind = match &f.kind {
                     FieldKind::Scalar(t) => t.name().to_owned(),
                     FieldKind::Struct { type_name } => type_name.clone(),
+                    FieldKind::Array { dims, elem_ty, .. }
+                        if simd_indices.contains(&i) && dims.len() == 1 =>
+                    {
+                        format!("simd<{};{}>", elem_ty.name(), dims[0])
+                    }
                     FieldKind::Array { dims, elem_ty, .. } => dims
                         .iter()
                         .rev()
@@ -214,7 +235,7 @@ fn dimension(size: &str, name: &Name, layout: &StructLayout) -> Result<ConstWord
     reader.const_word(&tree)
 }
 
-fn field(text: &str, name: Name, layout: &StructLayout) -> Result<FieldDecl, Diagnostic> {
+fn field(text: &str, name: Name, layout: &StructLayout) -> Result<(FieldDecl, bool), Diagnostic> {
     let mut secret = text.starts_with("secret ");
     let mut text = text.strip_prefix("secret ").unwrap_or(text).to_owned();
     let mut dimensions = Vec::new();
@@ -233,22 +254,59 @@ fn field(text: &str, name: Name, layout: &StructLayout) -> Result<FieldDecl, Dia
         });
     }
     let text = text.as_str();
+    if let Some(inner) = text.strip_prefix("simd<").and_then(|s| s.strip_suffix('>'))
+        && let Some((elem_str, size_str)) = inner.split_once(';')
+    {
+        let elem_ty = Rule::ALL
+            .iter()
+            .filter_map(|r| ScalarType::from_rule(*r))
+            .find(|ty| ty.name() == elem_str)
+            .ok_or_else(|| {
+                Diagnostic::new(
+                    Code::TypeMismatch,
+                    name.span,
+                    format!("invalid `simd<T, N>` lane type `{elem_str}`"),
+                )
+            })?;
+        let simd_dim = dimension(size_str, &name, layout)?;
+        let mut errs = Vec::new();
+        let len = crate::structs::resolve_const(&simd_dim, layout, &mut errs);
+        crate::ed2027_simd::validate_simd(elem_ty, len, name.span, simd_dim.span(), &mut errs);
+        if let Some(err) = errs.into_iter().next() {
+            return Err(err);
+        }
+        let is_direct_simd = dimensions.is_empty();
+        dimensions.push(simd_dim);
+        let span = name.span;
+        return Ok((
+            FieldDecl::Array {
+                name,
+                elem_ty,
+                secret,
+                size: ConstWord::Axes(dimensions, span),
+            },
+            is_direct_simd,
+        ));
+    }
     let scalar = Rule::ALL
         .iter()
         .filter_map(|r| ScalarType::from_rule(*r))
         .find(|ty| ty.name() == text);
     if let Some(ty) = scalar {
-        return Ok(if dimensions.is_empty() {
-            FieldDecl::Scalar { name, ty, secret }
-        } else {
-            let span = name.span;
-            FieldDecl::Array {
-                name,
-                elem_ty: ty,
-                secret,
-                size: ConstWord::Axes(dimensions, span),
-            }
-        });
+        return Ok((
+            if dimensions.is_empty() {
+                FieldDecl::Scalar { name, ty, secret }
+            } else {
+                let span = name.span;
+                FieldDecl::Array {
+                    name,
+                    elem_ty: ty,
+                    secret,
+                    size: ConstWord::Axes(dimensions, span),
+                }
+            },
+            false,
+        ));
     }
     if !dimensions.is_empty() {
         let mut errors = Vec::new();
@@ -268,25 +326,60 @@ fn field(text: &str, name: Name, layout: &StructLayout) -> Result<FieldDecl, Dia
             record = format!("[{record};{len}]");
             errors = Vec::new();
         }
-        return Ok(FieldDecl::Struct {
+        return Ok((
+            FieldDecl::Struct {
+                type_name: Name {
+                    text: record,
+                    span: name.span,
+                },
+                name,
+                secret,
+                infer_enum: false,
+            },
+            false,
+        ));
+    }
+    Ok((
+        FieldDecl::Struct {
             type_name: Name {
-                text: record,
+                text: text.to_owned(),
                 span: name.span,
             },
             name,
             secret,
-            infer_enum: false,
-        });
-    }
-    Ok(FieldDecl::Struct {
-        type_name: Name {
-            text: text.to_owned(),
-            span: name.span,
+            infer_enum: true,
         },
-        name,
-        secret,
-        infer_enum: true,
-    })
+        false,
+    ))
+}
+
+#[doc = "Whether field `part` of canonical tuple type `tuple_key` is a direct `simd<T, N>` lane vector."]
+pub(crate) fn field_is_simd(tuple_key: &str, part: &str) -> bool {
+    let Some(body) = tuple_key
+        .strip_prefix('(')
+        .and_then(|s| s.strip_suffix(')'))
+    else {
+        return false;
+    };
+    let Ok(idx) = part.parse::<usize>() else {
+        return false;
+    };
+    let mut depth = 0usize;
+    let Some(entry) = body
+        .split(|c| {
+            match c {
+                '(' | '[' | '<' => depth += 1,
+                ')' | ']' | '>' => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            c == ',' && depth == 0
+        })
+        .nth(idx)
+    else {
+        return false;
+    };
+    let bare = entry.strip_prefix("secret ").unwrap_or(entry);
+    bare.starts_with("simd<")
 }
 
 pub(crate) fn host_name(name: &str) -> Option<String> {

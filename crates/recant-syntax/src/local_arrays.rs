@@ -12,7 +12,9 @@ use recant_ast::span::Span;
 
 pub(crate) fn present(node: &Cst, tokens: &[crate::lexer::Token], layout: &StructLayout) -> bool {
     if matches!(node.rule, Rule::LocalStatement | Rule::LetStatement) {
-        if !kids(node, Rule::ModernArrayType).is_empty() {
+        if !kids(node, Rule::ModernArrayType).is_empty()
+            || !kids(node, Rule::ModernSimdType).is_empty()
+        {
             return true;
         }
         if kids(node, Rule::ModernNamedType)
@@ -124,7 +126,22 @@ impl Reader<'_> {
                 "local array shadows a declaration, parameter, enclosing local, or match binding",
             ));
         }
+        let is_simd = crate::ed2027_simd::is_simd_node(node);
         let len = locals.const_word(&size).unwrap_or(0);
+        let mut simd_errs = Vec::new();
+        if is_simd {
+            crate::ed2027_simd::validate_simd(
+                elem_ty,
+                (len > 0).then_some(len),
+                self.span(ty),
+                size.span(),
+                &mut simd_errs,
+            );
+        }
+        crate::simd_calls::validate_nested_simd(ty, self, &locals.structs, &mut simd_errs);
+        if let Some(err) = simd_errs.into_iter().next() {
+            return Err(err);
+        }
         if len == 0 {
             return Err(Diagnostic::new(
                 Code::ArraySize,
@@ -138,6 +155,9 @@ impl Reader<'_> {
             .unwrap_or_default();
         locals.structs.array_dims.insert(slot.text.clone(), dims);
         locals.allocate_array(slot.clone(), len, elem_ty);
+        if is_simd {
+            locals.simd.locals.insert(slot.text.clone());
+        }
         if self.secret(node) {
             locals.secret.insert(slot.text.clone());
             locals.secret_params.insert(slot.text.clone());

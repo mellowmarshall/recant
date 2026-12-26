@@ -154,11 +154,13 @@ fn scalar(ty: ScalarType, out: &mut Vec<PayloadSlot>) {
         ScalarType::Bool => out.push(PayloadSlot::Bool),
         ScalarType::U8 | ScalarType::I8 => out.push(PayloadSlot::Small { bits: 8, signed }),
         ScalarType::U16 | ScalarType::I16 => out.push(PayloadSlot::Small { bits: 16, signed }),
-        ScalarType::U64 | ScalarType::I64 => {
+        ScalarType::U64 | ScalarType::I64 | ScalarType::Q32 => {
             out.push(PayloadSlot::WideLow { signed });
             out.push(PayloadSlot::WideHigh);
         }
-        ScalarType::U32 | ScalarType::I32 | ScalarType::Word => out.push(PayloadSlot::Raw),
+        ScalarType::U32 | ScalarType::I32 | ScalarType::Q16 | ScalarType::Word => {
+            out.push(PayloadSlot::Raw)
+        }
     }
 }
 

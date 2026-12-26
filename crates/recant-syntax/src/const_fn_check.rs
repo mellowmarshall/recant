@@ -310,6 +310,7 @@ pub(crate) fn expr(
         ConstExpr::Cast(ty, inner, span) => {
             let inner_ty = expr(inner, layout, locals, next)?;
             require_scalar(&inner_ty, *span)?;
+            crate::const_fixed::check_const_fixed_cast(&inner_ty, *ty, *span)?;
             Ok(ExprType::Scalar(*ty))
         }
         ConstExpr::Typed(alias, inner, span) => {

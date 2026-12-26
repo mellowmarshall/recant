@@ -76,6 +76,8 @@ pub(crate) struct Locals {
     /// The secret words of the current procedure's parameters (`k`, `a`,
     /// `s.key`), by resolved name.
     pub(crate) secret_params: HashSet<String>,
+    #[doc = "Tracks Edition 2027 `simd<T, N>` declarations, fields, parameters, and locals."]
+    pub(crate) simd: crate::ed2027_simd::SimdRegistry,
     /// What the rules refused, in the order found.
     pub(crate) errors: Vec<Diagnostic>,
 }
@@ -234,6 +236,7 @@ impl Locals {
         self.struct_params.clear();
         self.bad_struct_params.clear();
         self.secret_params.clear();
+        self.simd.close_params();
         for (stem, k) in self.param_skipped_k.drain() {
             self.next_k.insert(stem, k);
         }

@@ -18,6 +18,7 @@ pub(crate) struct Composite {
 #[derive(PartialEq)]
 enum CompositeKind {
     Array(ScalarType),
+    Simd(ScalarType),
     RecordArray(String),
     Record(String),
 }
@@ -118,7 +119,19 @@ impl Reader<'_> {
         };
         match &arg.kind {
             VarKind::GlobalArray(len, ty) | VarKind::ArrayParam(len, ty) => {
-                value.kind = CompositeKind::Array(*ty);
+                let is_simd = {
+                    let locals = self.locals.borrow();
+                    locals.simd.is_simd_arg(
+                        &arg,
+                        |base| locals.struct_params.get(base).map(String::as_str),
+                        &locals.structs,
+                    )
+                };
+                value.kind = if is_simd {
+                    CompositeKind::Simd(*ty)
+                } else {
+                    CompositeKind::Array(*ty)
+                };
                 value.leaves.push(Leaf {
                     words: vec![arg.name],
                     ty: *ty,

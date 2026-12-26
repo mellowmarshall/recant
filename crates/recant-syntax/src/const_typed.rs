@@ -71,9 +71,9 @@ fn kind(ty: ScalarType) -> ConstType {
         ScalarType::U8 => ConstType::U8,
         ScalarType::I16 => ConstType::I16,
         ScalarType::U16 => ConstType::U16,
-        ScalarType::I32 => ConstType::I32,
+        ScalarType::I32 | ScalarType::Q16 => ConstType::I32,
         ScalarType::U32 | ScalarType::Word => ConstType::U32,
-        ScalarType::I64 => ConstType::I64,
+        ScalarType::I64 | ScalarType::Q32 => ConstType::I64,
         ScalarType::U64 => ConstType::U64,
     }
 }
@@ -81,7 +81,7 @@ fn kind(ty: ScalarType) -> ConstType {
 fn exact(ty: ScalarType, value: u64) -> i128 {
     match ty {
         ScalarType::Bool => i128::from(value != 0),
-        ScalarType::I64 => i128::from(value as i64),
+        ScalarType::I64 | ScalarType::Q32 => i128::from(value as i64),
         ScalarType::U64 => i128::from(value),
         t if t.is_signed() => i128::from(value as u32 as i32),
         _ => i128::from(value as u32),

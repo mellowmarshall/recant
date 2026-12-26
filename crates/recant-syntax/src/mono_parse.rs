@@ -285,14 +285,14 @@ pub(crate) fn parse_type_expr(
                 kind: TypeKind::Tuple(elems),
             }
         }
-        ModernArrayType | ArrayDeclaration => {
+        ModernSimdType => {
             let elem_node = node
                 .kids
                 .iter()
                 .find(|k| {
                     matches!(
                         k.rule,
-                        ModernTupleType | ModernArrayType | ModernScalarType | ScalarType
+                        ModernType | ScalarType | ModernScalarType | ModernNamedType
                     )
                 })
                 .ok_or_else(|| reader.odd(node))?;
@@ -300,7 +300,34 @@ pub(crate) fn parse_type_expr(
             let dim = parse_const_dim(kids(node, ConstWord)[0], tokens, layout, const_params)?;
             TypeExpr {
                 secret: false,
-                kind: TypeKind::Array(Box::new(elem), dim),
+                kind: TypeKind::Simd(Box::new(elem), dim),
+            }
+        }
+        ModernArrayType | ArrayDeclaration => {
+            let elem_node = node
+                .kids
+                .iter()
+                .find(|k| {
+                    matches!(
+                        k.rule,
+                        ModernSimdType
+                            | ModernTupleType
+                            | ModernArrayType
+                            | ModernScalarType
+                            | ScalarType
+                    )
+                })
+                .ok_or_else(|| reader.odd(node))?;
+            let elem = parse_type_expr(elem_node, tokens, layout, type_params, const_params)?;
+            let dim = parse_const_dim(kids(node, ConstWord)[0], tokens, layout, const_params)?;
+            let kind = if crate::ed2027_simd::is_simd_node(node) {
+                TypeKind::Simd(Box::new(elem), dim)
+            } else {
+                TypeKind::Array(Box::new(elem), dim)
+            };
+            TypeExpr {
+                secret: false,
+                kind,
             }
         }
         ModernSliceType | SliceDeclaration => {

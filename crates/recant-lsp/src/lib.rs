@@ -107,6 +107,7 @@ mod let_annotation;
 mod shorthand_refactor;
 mod statement_selection;
 
+mod law_symbols;
 mod linked_editing;
 mod pull_diagnostics;
 mod rename_files;

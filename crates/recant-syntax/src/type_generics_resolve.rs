@@ -59,6 +59,13 @@ impl MonoEnv {
                     dim.clone(),
                 ),
             }),
+            TypeKind::Simd(elem, dim) => Ok(TypeExpr {
+                secret: ty.secret,
+                kind: TypeKind::Simd(
+                    Box::new(self.resolve_type_aliases(unit, elem, depth + 1)?),
+                    dim.clone(),
+                ),
+            }),
             TypeKind::Tuple(elems) => {
                 let elems = elems
                     .iter()
@@ -141,6 +148,10 @@ impl MonoEnv {
             TypeKind::Array(elem, dim) => TypeExpr {
                 secret: ty.secret,
                 kind: TypeKind::Array(Box::new(self.structured_type(elem)), dim.clone()),
+            },
+            TypeKind::Simd(elem, dim) => TypeExpr {
+                secret: ty.secret,
+                kind: TypeKind::Simd(Box::new(self.structured_type(elem)), dim.clone()),
             },
             TypeKind::Tuple(elems) => TypeExpr {
                 secret: ty.secret,
@@ -258,6 +269,13 @@ impl MonoEnv {
                     dim.clone(),
                 ),
             }),
+            TypeKind::Simd(elem, dim) => Ok(TypeExpr {
+                secret: ty.secret,
+                kind: TypeKind::Simd(
+                    Box::new(self.materialize_type(unit, elem, span, depth + 1)?),
+                    dim.clone(),
+                ),
+            }),
             TypeKind::Tuple(elems) => {
                 let elems = elems
                     .iter()
@@ -350,7 +368,9 @@ impl MonoEnv {
                     }
                 }
             }
-            TypeKind::Array(e, _) | TypeKind::Slice(e) => self.collect_type_units(e, out),
+            TypeKind::Array(e, _) | TypeKind::Simd(e, _) | TypeKind::Slice(e) => {
+                self.collect_type_units(e, out)
+            }
             TypeKind::Tuple(es) => {
                 for e in es {
                     self.collect_type_units(e, out);

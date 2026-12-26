@@ -94,6 +94,7 @@ pub(crate) fn prepare(
     tree: &mut Cst,
     tokens: &mut Vec<Token>,
     modules: &mut [LoadedModule],
+    laws: &mut crate::ed2027_law::LawRegistry,
 ) -> Result<(), Vec<Diagnostic>> {
     if !has_work(tree) && !modules.iter().any(|m| has_work(&m.cst)) {
         return Ok(());
@@ -151,6 +152,9 @@ pub(crate) fn prepare(
         }]
     })?;
     let root = env.units.pop().expect("root unit");
+    for ((template, _), concrete) in &env.fn_instances {
+        laws.register_instance(template, concrete);
+    }
     *tree = root.tree;
     *tokens = root.tokens;
     for (m, u) in modules.iter_mut().zip(env.units) {

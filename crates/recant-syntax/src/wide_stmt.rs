@@ -21,6 +21,12 @@ impl Reader<'_> {
         span: Span,
     ) -> Result<Vec<RawStmt>, Diagnostic> {
         let rotate = matches!(op, UpdateOp::Rotl | UpdateOp::Rotr);
+        if rotate && ty.is_fixed() {
+            return Err(wide_expr::mismatch(
+                span,
+                format!("rotation cannot be used on fixed-point `{}`", ty.name()),
+            ));
+        }
         let rhs = crate::narrow_wrap::wrap(self.read_value(rhs, (!rotate).then_some(ty))?)?;
         let locals = &mut *self.locals.borrow_mut();
         locals.secret_update_wide(op, target, &rhs.taint);
@@ -43,6 +49,12 @@ impl Reader<'_> {
         span: Span,
     ) -> Result<Vec<RawStmt>, Diagnostic> {
         let rotate = matches!(op, UpdateOp::Rotl | UpdateOp::Rotr);
+        if rotate && ty.is_fixed() {
+            return Err(wide_expr::mismatch(
+                span,
+                format!("rotation cannot be used on fixed-point `{}`", ty.name()),
+            ));
+        }
         let rhs = crate::narrow_wrap::wrap(self.read_value(rhs, (!rotate).then_some(ty))?)?;
         let locals = &mut *self.locals.borrow_mut();
         locals.secret_update(op, &array, &rhs.taint, true);

@@ -164,6 +164,9 @@ impl Reader<'_> {
         if s.rule == Rule::RetagStatement {
             return self.retag(s);
         }
+        if let Some(out) = self.simd_stmt(s, span)? {
+            return Ok(out);
+        }
         if matches!(s.rule, Rule::MatchStatement | Rule::ModernIfLet) {
             return self.match_stmt(s);
         }
@@ -196,6 +199,9 @@ impl Reader<'_> {
                     return Ok(out);
                 }
                 if let Some(out) = self.byte_array_update(x, e_cst, op, span)? {
+                    return Ok(out);
+                }
+                if let Some(out) = self.splat_update(x, e_cst, op, span)? {
                     return Ok(out);
                 }
                 if let Some(out) = self.bulk_update(x, e_cst, op, span)? {

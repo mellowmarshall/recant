@@ -15,6 +15,13 @@ impl Evaluator<'_> {
         args: &[ConstExpr],
     ) -> Result<ConstValue, Diagnostic> {
         self.step(name.span)?;
+        if crate::const_fixed::is_const_fixed_call(name) {
+            let values = args
+                .iter()
+                .map(|a| self.expr(a))
+                .collect::<Result<Vec<_>, _>>()?;
+            return crate::const_fixed::eval_const_fixed(name, const_args.is_some(), &values);
+        }
         if crate::const_fn_from_bytes::is_call(name) {
             let values = args
                 .iter()

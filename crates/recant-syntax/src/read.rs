@@ -52,6 +52,7 @@ pub(crate) struct Reader<'a> {
     /// The contracts read, which the program erases ([`crate::contracts`]).
     pub(crate) contracts: RefCell<Found>,
     pub(crate) proc_effects: RefCell<HashMap<String, crate::effects::ProcEffects>>,
+    pub(crate) laws: RefCell<crate::ed2027_law::LawRegistry>,
     pub(crate) lowered_traps: RefCell<crate::effects_parse::LoweredTraps>,
     pub(crate) array_reads: RefCell<Vec<crate::params::RawStmt>>,
 }
@@ -78,6 +79,7 @@ impl<'a> Reader<'a> {
             contract_memory: Cell::new(false),
             contracts: RefCell::default(),
             proc_effects: RefCell::default(),
+            laws: RefCell::default(),
             lowered_traps: RefCell::default(),
             array_reads: RefCell::default(),
         }
@@ -196,7 +198,8 @@ impl<'a> Reader<'a> {
         let mut tokens = self.toks.to_vec();
         let capture_doc = file.is_some_and(|f| f.capture_doc);
         let doc_types = crate::doc_surface::generic_names(capture_doc, &tree, &tokens, &[]);
-        crate::type_generics::prepare(&mut tree, &mut tokens, &mut [])?;
+        let mut laws = crate::ed2027_law::prepare(&mut tree, &tokens, &mut [])?;
+        crate::type_generics::prepare(&mut tree, &mut tokens, &mut [], &mut laws)?;
         crate::const_generic_types::prepare(&mut tree, &mut tokens, &mut [])?;
         crate::impl_methods::definitions(&mut tree, &mut tokens).map_err(|d| vec![d])?;
         let mut initial = StructLayout::default();
@@ -204,8 +207,9 @@ impl<'a> Reader<'a> {
             .map_err(|d| vec![d])?;
         let host = crate::host_layout::capture(file, &tokens, &tree, &initial, &[]);
         crate::method_calls::prepare(&mut tree, &mut tokens, &initial, &mut [])?;
-        crate::const_generics::prepare(&mut tree, &mut tokens, &mut initial, &mut [])?;
+        crate::const_generics::prepare(&mut tree, &mut tokens, &mut initial, &mut [], &mut laws)?;
         let reader = Reader::with_doc(&tokens, capture_doc, doc_types);
+        reader.laws.replace(laws);
         let result = reader.prepared_program(&tree, initial);
         let snapshot = file.map_or_else(Default::default, |f| {
             crate::contracts::ImportSnapshot::from_loaded(&f.known_manifests, &[])
@@ -222,6 +226,7 @@ impl<'a> Reader<'a> {
                 decl_errors.push(d);
                 recant_ast::diag::sorted_unique(std::mem::take(&mut decl_errors))
             })?;
+        let simd = self.locals.borrow().simd.clone();
         let (slots, struct_layout, suppressed, mut errors) = self.locals.take().finish();
         errors.extend(decl_errors);
         self.finish_program(
@@ -229,6 +234,7 @@ impl<'a> Reader<'a> {
             slots,
             layout,
             struct_layout,
+            simd,
             suppressed,
             raw_procs,
             0,
@@ -244,6 +250,7 @@ impl<'a> Reader<'a> {
         mut slots: Vec<Name>,
         mut layout: ArrayLayout,
         mut struct_layout: StructLayout,
+        simd: crate::ed2027_simd::SimdRegistry,
         suppressed: HashSet<String>,
         mut raw_procs: Vec<RawProc>,
         imported_count: usize,
@@ -279,6 +286,14 @@ impl<'a> Reader<'a> {
             &layout,
             &struct_layout,
             &self.proc_effects.borrow(),
+            &self.laws.borrow(),
+            &mut errors,
+        );
+        crate::simd_calls::check_program_calls(
+            &raw_procs,
+            imported_count,
+            &simd,
+            &struct_layout,
             &mut errors,
         );
         let homed = params::check(

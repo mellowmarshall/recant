@@ -94,7 +94,9 @@ pub(crate) fn check_unary(op: Rule, ty: &ExprType, span: Span) -> Result<ExprTyp
     if op == Rule::Minus && scalar.is_some_and(ScalarType::is_unsigned) {
         return Err(invalid(span, "negation requires a signed scalar or word"));
     }
-    if op == Rule::Complement && scalar.is_some_and(|t| !t.is_wide() && !t.allows_complement()) {
+    if op == Rule::Complement
+        && scalar.is_some_and(|t| t.is_fixed() || (!t.is_wide() && !t.allows_complement()))
+    {
         return Err(invalid(
             span,
             "complement is not valid for this scalar type",
@@ -165,13 +167,19 @@ pub(crate) fn check_binary(
             "rotation requires a word-sized scalar and an unsigned count",
         ));
     }
-    if let (Some(a), Some(b)) = (ta, tb)
-        && a != b
-        && a != ScalarType::Word
-        && b != ScalarType::Word
-        && !shift
+    if let (Some(a), Some(b)) = (ta, tb) {
+        if (a.is_fixed() || b.is_fixed()) && a != b {
+            return Err(invalid(span, "constant operand type mismatch"));
+        }
+        if a != b && a != ScalarType::Word && b != ScalarType::Word && !shift {
+            return Err(invalid(span, "constant operand type mismatch"));
+        }
+    }
+    if let Some(t) = ta
+        .filter(|t| t.is_fixed())
+        .or_else(|| tb.filter(|t| t.is_fixed()))
     {
-        return Err(invalid(span, "constant operand type mismatch"));
+        crate::const_fixed::check_const_fixed_bin_op(op, t, span)?;
     }
     if ty == Some(ScalarType::Bool)
         && !matches!(

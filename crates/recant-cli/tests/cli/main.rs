@@ -156,6 +156,7 @@ mod opt_park_cli_z3;
 mod opt_park_z3;
 mod opt_pebble;
 mod opt_sched;
+mod opt_sched_offline;
 mod opt_skip;
 mod pattern_matching;
 mod pkg_remote_e2e;

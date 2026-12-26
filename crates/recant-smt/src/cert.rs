@@ -96,6 +96,12 @@ pub enum Claim {
     /// with a nonzero input difference has at least so many active
     /// additions, or so much weight ([`crate::differential`]).
     Differential,
+    #[doc = "Emitted C99 of `recant-cgen` equals its R-MIR module forward and backward ([`crate::cgen_cert`])."]
+    Cgen,
+    #[doc = "A `recant-netlist` reversible gate netlist equals its R-MIR module forward and backward with clean ancillas ([`crate::netlist_cert`])."]
+    Netlist,
+    #[doc = "A Pass 3 `--opt-sched` scheduled module equals its pre-pass R-MIR ([`crate::sched_cert`])."]
+    Sched,
 }
 
 /// A certificate's query, before it is proved.

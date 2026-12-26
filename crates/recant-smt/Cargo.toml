@@ -10,10 +10,13 @@ repository.workspace = true
 [dependencies]
 recant-meter = { path = "../recant-meter" }
 recant-backend = { path = "../recant-backend" }
+recant-cgen = { path = "../recant-cgen" }
 recant-emu = { path = "../recant-emu" }
 recant-lift = { path = "../recant-lift" }
 recant-mir = { path = "../recant-mir" }
+recant-netlist = { path = "../recant-netlist" }
 recant-opt = { path = "../recant-opt" }
+recant-spice = { path = "../recant-spice" }
 recant-ast = { path = "../recant-ast" }
 
 [dev-dependencies]

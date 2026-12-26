@@ -215,8 +215,13 @@ pub const LAWS: &[Law] = &[
         id: "L11",
         name: "Semantic preservation",
         status: Status::Partial,
-        summary: "the lowering, backend, rewrite and lift certificates are proved by the pinned Z3 and recorded in certs.lock, and `--opt-pebble`/`--opt-park` certify loop-free rewrites live with Z3 `forward_equiv`; edition-2027 elaboration, recant-cgen, recant-netlist, and `--opt-sched` do not emit certificates yet",
-        enforced_by: &["recant_smt (certs.lock)"],
+        summary: "the lowering, backend, rewrite, lift, cgen, and netlist certificates are proved by the pinned Z3 (core proofs recorded in certs.lock), and `--opt-pebble`/`--opt-park`/`--opt-sched` certify rewrites live with Z3; edition-2027 elaboration does not emit certificates yet",
+        enforced_by: &[
+            "recant_smt (certs.lock)",
+            "recant_smt::cgen_cert",
+            "recant_smt::netlist_cert",
+            "recant_smt::sched_cert",
+        ],
         codes: &[],
     },
     Law {

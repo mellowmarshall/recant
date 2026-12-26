@@ -47,7 +47,7 @@ impl Body<'_, '_> {
             if i > 0 {
                 self.text.push_str(", ");
             }
-            let _ = write!(self.text, "v[{w}]");
+            self.locals.write_var(self.text, *w);
         }
         self.text.push_str(" };\n");
     }
@@ -65,23 +65,26 @@ impl Body<'_, '_> {
         self.depth += 1;
         self.write_word_array(t, 'n', words);
         for (k, w) in words.iter().enumerate() {
+            let name = self.locals.var_name(*w);
             self.indent();
-            let _ = writeln!(self.text, "v[{w}] = rc_t{t}o[{k}];");
+            let _ = writeln!(self.text, "{name} = rc_t{t}o[{k}];");
         }
         self.nodes(arms[1])?;
         let mut k = 0;
         while k < words.len() {
             let w = words[k];
             self.indent();
-            let out = &mut self.text;
-            if words.get(k + 1) == Some(&(w + 1)) {
+            if words.get(k + 1) == Some(&(w + 1)) && !self.locals.has(w) && !self.locals.has(w + 1)
+            {
+                let out = &mut self.text;
                 let _ = writeln!(
                     out,
                     "rc_put64(v + {w}, rc_t{t} ? rc_get64(rc_t{t}n + {k}) : rc_get64(v + {w}));"
                 );
                 k += 2;
             } else {
-                let _ = writeln!(out, "v[{w}] = rc_t{t} ? rc_t{t}n[{k}] : v[{w}];");
+                let name = self.locals.var_name(w);
+                let _ = writeln!(self.text, "{name} = rc_t{t} ? rc_t{t}n[{k}] : {name};");
                 k += 1;
             }
         }

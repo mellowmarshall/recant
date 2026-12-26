@@ -1,50 +1,148 @@
 #![doc = "64-bit C for the lane forms of `wide_forms`: a lane pair as one `uint64_t` expression, and the equality, ordered comparison, high product and high sum words as one 64-bit operation. Each rule is an identity on every word its operands can hold, so the C gives the bits the lanes give."]
 
-use crate::expr::c;
+use crate::expr::c_with;
+use crate::scratch::Locals;
 use crate::vars::Vars;
-use crate::wide_forms::{self as forms, Pair, lit};
-use recant_mir::ir::{BinOp, Expr, ShiftOp};
+use crate::wide_forms::{self as forms, Pair, SIGN, lit};
+use crate::wide_shift::shifted;
+use recant_mir::ir::{BinOp, Expr, ShiftOp, WideOp};
+
+const ZERO_LIT: Expr = Expr::Lit(0);
 
 pub(crate) struct Lifted {
     pub(crate) c: String,
     pub(crate) gain: bool,
 }
 
-pub(crate) fn load([lo, hi]: [usize; 2]) -> String {
-    if hi == lo + 1 {
-        format!("rc_get64(v + {lo})")
-    } else {
-        format!("rc_w64(v[{lo}], v[{hi}])")
+pub(crate) fn wide_fn(op: WideOp) -> &'static str {
+    match op {
+        WideOp::Div => "rc_udiv64",
+        WideOp::Rem => "rc_urem64",
+        WideOp::SDiv => "rc_sdiv64",
+        WideOp::SRem => "rc_srem64",
+        WideOp::MulHi => "rc_umulhi64",
+        WideOp::SMulHi => "rc_smulhi64",
     }
 }
 
-pub(crate) fn joined(lo: &Expr, hi: &Expr, vars: &Vars) -> Result<String, String> {
+pub(crate) fn joined_with(
+    lo: &Expr,
+    hi: &Expr,
+    vars: &Vars,
+    locals: &Locals,
+) -> Result<String, String> {
     if let (Expr::Val(lo), Expr::Val(hi)) = (lo, hi) {
-        return Ok(load([vars.get(*lo)?, vars.get(*hi)?]));
+        return Ok(locals.load64([vars.get(*lo)?, vars.get(*hi)?]));
     }
-    Ok(format!("rc_w64({}, {})", c(lo, vars)?, c(hi, vars)?))
+    Ok(format!(
+        "rc_w64({}, {})",
+        c_with(lo, vars, locals)?,
+        c_with(hi, vars, locals)?
+    ))
 }
 
-pub(crate) fn pair(lo: &Expr, hi: &Expr, vars: &Vars) -> Result<Lifted, String> {
+fn cheap64(lo: &Expr, hi: &Expr, vars: &Vars) -> Result<bool, String> {
+    Ok(match (lo, hi) {
+        (Expr::Lit(_), Expr::Lit(_)) => true,
+        (Expr::Val(a), Expr::Val(b)) => vars.get(*a)? + 1 == vars.get(*b)?,
+        _ => false,
+    })
+}
+
+pub(crate) fn unbiased(e: &Expr) -> Option<Expr> {
+    match e {
+        Expr::Lit(w) => Some(lit(w ^ SIGN)),
+        Expr::Bin(BinOp::Xor, a, k) if **k == lit(SIGN) => Some((**a).clone()),
+        _ => None,
+    }
+}
+
+pub(crate) fn unbiased_sar(e: &Expr) -> Option<(Expr, u32)> {
+    let Expr::Bin(BinOp::Sub, shifted, bias) = e else {
+        return None;
+    };
+    let Expr::Shift(ShiftOp::Right, inner, j) = &**shifted else {
+        return None;
+    };
+    let Expr::Lit(k) = **bias else {
+        return None;
+    };
+    if *j > 31 || k != (SIGN >> *j) {
+        return None;
+    }
+    Some((unbiased(inner)?, *j))
+}
+
+pub(crate) fn wide_pair_expr(
+    lo: &Expr,
+    hi: &Expr,
+    vars: &Vars,
+    locals: &Locals,
+) -> Result<Option<String>, String> {
+    let (Expr::Wide(l, a), Expr::Wide(h, b)) = (lo, hi) else {
+        return Ok(None);
+    };
+    if l.hi || !h.hi || l.op != h.op || a != b {
+        return Ok(None);
+    }
+    if a.iter().any(Expr::can_assert) {
+        return Ok(None);
+    }
+    let [a0, a1, b0, b1] = &**a;
+    let (x, y) = (
+        pair_with(a0, a1, vars, locals)?.c,
+        pair_with(b0, b1, vars, locals)?.c,
+    );
+    Ok(Some(format!("{}({x}, {y})", wide_fn(l.op))))
+}
+
+fn sign_ext(lo: &Expr, hi: &Expr, vars: &Vars, locals: &Locals) -> Result<Option<String>, String> {
+    let Some((x, 31)) = unbiased_sar(hi) else {
+        return Ok(None);
+    };
+    if x != *lo {
+        return Ok(None);
+    }
+    Ok(Some(format!(
+        "(uint64_t)(int64_t)(int32_t){}",
+        c_with(lo, vars, locals)?
+    )))
+}
+
+pub(crate) fn pair_with(
+    lo: &Expr,
+    hi: &Expr,
+    vars: &Vars,
+    locals: &Locals,
+) -> Result<Lifted, String> {
     if !lo.can_assert() && !hi.can_assert() {
-        for rule in [carried, product, shifted, bitwise] {
-            if let Some(c) = rule(lo, hi, vars)? {
+        for rule in [carried, product, shifted, wide_pair_expr, sign_ext, bitwise] {
+            if let Some(c) = rule(lo, hi, vars, locals)? {
                 return Ok(Lifted { c, gain: true });
             }
         }
     }
     Ok(Lifted {
-        c: joined(lo, hi, vars)?,
+        c: joined_with(lo, hi, vars, locals)?,
         gain: false,
     })
 }
 
-fn both(op: &str, a: [&Expr; 2], b: [&Expr; 2], vars: &Vars) -> Result<String, String> {
-    let (a, b) = (pair(a[0], a[1], vars)?, pair(b[0], b[1], vars)?);
+fn both(
+    op: &str,
+    a: [&Expr; 2],
+    b: [&Expr; 2],
+    vars: &Vars,
+    locals: &Locals,
+) -> Result<String, String> {
+    let (a, b) = (
+        pair_with(a[0], a[1], vars, locals)?,
+        pair_with(b[0], b[1], vars, locals)?,
+    );
     Ok(format!("({} {op} {})", a.c, b.c))
 }
 
-fn carried(lo: &Expr, hi: &Expr, vars: &Vars) -> Result<Option<String>, String> {
+fn carried(lo: &Expr, hi: &Expr, vars: &Vars, locals: &Locals) -> Result<Option<String>, String> {
     let Expr::Bin(op @ (BinOp::Add | BinOp::Sub), a0, b0) = lo else {
         return Ok(None);
     };
@@ -57,168 +155,44 @@ fn carried(lo: &Expr, hi: &Expr, vars: &Vars) -> Result<Option<String>, String> 
     }
     let sign = if *op == BinOp::Add { "+" } else { "-" };
     Ok(Some(match &**upper {
-        Expr::Bin(o, a1, b1) if o == op => both(sign, [a0, a1], [b0, b1], vars)?,
+        Expr::Bin(o, a1, b1) if o == op => both(sign, [a0, a1], [b0, b1], vars, locals)?,
         _ => format!(
             "({} {sign} (uint64_t){})",
-            pair(a0, upper, vars)?.c,
-            c(b0, vars)?
+            pair_with(a0, upper, vars, locals)?.c,
+            c_with(b0, vars, locals)?
         ),
     }))
 }
 
-fn product(lo: &Expr, hi: &Expr, vars: &Vars) -> Result<Option<String>, String> {
+pub(crate) fn product_factors(lo: &Expr, hi: &Expr) -> Option<(Pair, Pair)> {
+    if lo.can_assert() || hi.can_assert() {
+        return None;
+    }
     let Expr::Bin(BinOp::Mul, a0, b0) = lo else {
-        return Ok(None);
+        return None;
     };
     let Expr::Bin(BinOp::Add, _, cross) = hi else {
-        return Ok(None);
+        return None;
     };
     let Expr::Bin(BinOp::Add, left, right) = &**cross else {
-        return Ok(None);
+        return None;
     };
     let (Expr::Bin(BinOp::Mul, _, b1), Expr::Bin(BinOp::Mul, a1, _)) = (&**left, &**right) else {
-        return Ok(None);
+        return None;
     };
     let a: Pair = [(**a0).clone(), (**a1).clone()];
     let b: Pair = [(**b0).clone(), (**b1).clone()];
-    if forms::mul(a, b) != [lo.clone(), hi.clone()] {
-        return Ok(None);
-    }
-    both("*", [a0, a1], [b0, b1], vars).map(Some)
+    (forms::mul(a.clone(), b.clone()) == [lo.clone(), hi.clone()]).then_some((a, b))
 }
 
-fn amount_of(low_amount: &Expr) -> Option<&Expr> {
-    match low_amount {
-        Expr::Bin(BinOp::And, amount, k) if **k == lit(31) => Some(amount),
-        _ => None,
-    }
-}
-
-fn admissible_of(first_mask: &Expr) -> Option<Expr> {
-    let Expr::Bin(BinOp::Sub, _, is_first) = first_mask else {
-        return None;
-    };
-    let Expr::Bin(BinOp::And, _, admissible) = &**is_first else {
-        return None;
-    };
-    match &**admissible {
-        Expr::Bin(BinOp::Eq, amount_hi, _) => Some((**amount_hi).clone()),
-        Expr::Lit(0) => Some(lit(1)),
-        Expr::Lit(_) => Some(lit(0)),
-        _ => None,
-    }
-}
-
-fn and_parts(e: &Expr) -> Option<(&Expr, &Expr)> {
-    match e {
-        Expr::Bin(BinOp::And, x, m) => Some((x, m)),
-        _ => None,
-    }
-}
-
-fn or_parts(e: &Expr) -> Option<(&Expr, &Expr)> {
-    match e {
-        Expr::Bin(BinOp::Or, a, b) => Some((a, b)),
-        _ => None,
-    }
-}
-
-fn by(e: &Expr, op: BinOp) -> Option<(&Expr, Vec<Expr>)> {
-    match (e, op) {
-        (Expr::Bin(o, x, la), _) if *o == op => Some((x, vec![amount_of(la)?.clone()])),
-        (Expr::Shift(ShiftOp::Left, x, s), BinOp::Shl)
-        | (Expr::Shift(ShiftOp::Right, x, s), BinOp::Shr)
-            if *s < 32 =>
-        {
-            Some((x, vec![lit(*s), lit(s + 32)]))
-        }
-        _ => None,
-    }
-}
-
-fn operand(e: &Expr, op: BinOp) -> Option<&Expr> {
-    match (e, op) {
-        (Expr::Bin(o, x, _), _) if *o == op => Some(x),
-        (Expr::Shift(ShiftOp::Left, x, _), BinOp::Shl)
-        | (Expr::Shift(ShiftOp::Right, x, _), BinOp::Shr) => Some(x),
-        _ => None,
-    }
-}
-
-fn highs(first_mask: &Expr) -> Vec<Expr> {
-    match (admissible_of(first_mask), first_mask) {
-        (Some(high), _) => vec![high],
-        (None, Expr::Lit(_)) => vec![lit(0), lit(1)],
-        (None, _) => Vec::new(),
-    }
-}
-
-fn left_operands<'a>(
-    lo: &'a Expr,
-    hi: &'a Expr,
-) -> Option<(&'a Expr, &'a Expr, Vec<Expr>, &'a Expr)> {
-    let (x, m) = and_parts(lo)?;
-    let (x0, amounts) = by(x, BinOp::Shl)?;
-    let (upper, _) = or_parts(hi)?;
-    let (inner, _) = and_parts(upper)?;
-    let (shifted_hi, _) = or_parts(inner)?;
-    Some((x0, operand(shifted_hi, BinOp::Shl)?, amounts, m))
-}
-
-fn right_operands(lo: &Expr) -> Option<(&Expr, &Expr, Vec<Expr>, &Expr)> {
-    let (lower, _) = or_parts(lo)?;
-    let lower = or_parts(lower).map_or(lower, |(first, _)| first);
-    let (inner, m) = and_parts(lower)?;
-    let (shr_lo, carry) = or_parts(inner)?;
-    let (x0, amounts) = by(shr_lo, BinOp::Shr)?;
-    Some((x0, operand(carry, BinOp::Shl)?, amounts, m))
-}
-
-fn shift_candidates(lo: &Expr, hi: &Expr) -> Vec<(BinOp, Pair, Pair)> {
-    let mut out = Vec::new();
-    let found = [
-        (&[BinOp::Shl][..], left_operands(lo, hi)),
-        (&[BinOp::Shr, BinOp::Sar][..], right_operands(lo)),
-    ];
-    for (ops, operands) in found {
-        let Some((x0, x1, amounts, m)) = operands else {
-            continue;
-        };
-        for op in ops {
-            for amount in &amounts {
-                for high in highs(m) {
-                    let x = [x0.clone(), x1.clone()];
-                    out.push((*op, x, [amount.clone(), high]));
-                }
-            }
-        }
-    }
-    out
-}
-
-fn shifted(lo: &Expr, hi: &Expr, vars: &Vars) -> Result<Option<String>, String> {
-    let Some((op, x, amount)) = shift_candidates(lo, hi)
-        .into_iter()
-        .find(|(op, x, amount)| {
-            forms::shift_wide(*op, x.clone(), amount.clone()) == [lo.clone(), hi.clone()]
-        })
-    else {
+fn product(lo: &Expr, hi: &Expr, vars: &Vars, locals: &Locals) -> Result<Option<String>, String> {
+    let Some((a, b)) = product_factors(lo, hi) else {
         return Ok(None);
     };
-    let name = match op {
-        BinOp::Shl => "rc_shl64",
-        BinOp::Shr => "rc_shr64",
-        _ => "rc_sar64",
-    };
-    Ok(Some(format!(
-        "{name}({}, {}, {})",
-        pair(&x[0], &x[1], vars)?.c,
-        c(&amount[0], vars)?,
-        c(&amount[1], vars)?
-    )))
+    both("*", [&a[0], &a[1]], [&b[0], &b[1]], vars, locals).map(Some)
 }
 
-fn bitwise(lo: &Expr, hi: &Expr, vars: &Vars) -> Result<Option<String>, String> {
+fn bitwise(lo: &Expr, hi: &Expr, vars: &Vars, locals: &Locals) -> Result<Option<String>, String> {
     match (lo, hi) {
         (Expr::Bin(op, a0, b0), Expr::Bin(op_hi, a1, b1))
             if op == op_hi && matches!(op, BinOp::And | BinOp::Or | BinOp::Xor) =>
@@ -228,8 +202,12 @@ fn bitwise(lo: &Expr, hi: &Expr, vars: &Vars) -> Result<Option<String>, String> 
                 BinOp::Or => "|",
                 _ => "^",
             };
-            let (a, b) = (pair(a0, a1, vars)?, pair(b0, b1, vars)?);
-            if !a.gain && !b.gain {
+            let (a, b) = (
+                pair_with(a0, a1, vars, locals)?,
+                pair_with(b0, b1, vars, locals)?,
+            );
+            let cheap = cheap64(a0, a1, vars)? && cheap64(b0, b1, vars)?;
+            if !a.gain && !b.gain && !cheap {
                 return Ok(None);
             }
             Ok(Some(format!("({} {sign} {})", a.c, b.c)))
@@ -238,15 +216,7 @@ fn bitwise(lo: &Expr, hi: &Expr, vars: &Vars) -> Result<Option<String>, String> 
     }
 }
 
-pub(crate) fn unbiased(e: &Expr) -> Option<Expr> {
-    match e {
-        Expr::Lit(w) => Some(lit(w ^ forms::SIGN)),
-        Expr::Bin(BinOp::Xor, a, k) if **k == lit(forms::SIGN) => Some((**a).clone()),
-        _ => None,
-    }
-}
-
-fn ordered(e: &Expr, vars: &Vars) -> Result<Option<String>, String> {
+fn ordered(e: &Expr, vars: &Vars, locals: &Locals) -> Result<Option<String>, String> {
     let Expr::Bin(BinOp::Or, upper, rest) = e else {
         return Ok(None);
     };
@@ -270,7 +240,10 @@ fn ordered(e: &Expr, vars: &Vars) -> Result<Option<String>, String> {
     } else {
         return Ok(None);
     };
-    let (x, y) = (pair(x0, &hi_x, vars)?, pair(y0, &hi_y, vars)?);
+    let (x, y) = (
+        pair_with(x0, &hi_x, vars, locals)?,
+        pair_with(y0, &hi_y, vars, locals)?,
+    );
     Ok(Some(format!("(uint32_t)({cast}{} < {cast}{})", x.c, y.c)))
 }
 
@@ -295,7 +268,7 @@ fn factor(top: &Expr, bottom: &Expr) -> Option<Expr> {
     }
 }
 
-fn high_product(e: &Expr, vars: &Vars) -> Result<Option<String>, String> {
+fn high_product(e: &Expr, vars: &Vars, locals: &Locals) -> Result<Option<String>, String> {
     let Expr::Bin(BinOp::Add, _, rest) = e else {
         return Ok(None);
     };
@@ -322,12 +295,12 @@ fn high_product(e: &Expr, vars: &Vars) -> Result<Option<String>, String> {
     }
     Ok(Some(format!(
         "(uint32_t)(((uint64_t){} * {}) >> 32)",
-        c(&a0, vars)?,
-        c(&b0, vars)?
+        c_with(&a0, vars, locals)?,
+        c_with(&b0, vars, locals)?
     )))
 }
 
-fn high_sum(e: &Expr, vars: &Vars) -> Result<Option<String>, String> {
+fn high_sum(e: &Expr, vars: &Vars, locals: &Locals) -> Result<Option<String>, String> {
     let Expr::Bin(op @ (BinOp::Add | BinOp::Sub), _, carry) = e else {
         return Ok(None);
     };
@@ -342,36 +315,47 @@ fn high_sum(e: &Expr, vars: &Vars) -> Result<Option<String>, String> {
     if e.can_assert() {
         return Ok(None);
     }
-    Ok(carried(&lo, e, vars)?.map(|sum| format!("(uint32_t)({sum} >> 32)")))
+    Ok(carried(&lo, e, vars, locals)?.map(|sum| format!("(uint32_t)({sum} >> 32)")))
 }
 
-fn equal(e: &Expr, vars: &Vars) -> Result<Option<String>, String> {
+fn eq_parts(e: &Expr) -> Option<(&Expr, &Expr)> {
+    match e {
+        Expr::Bin(BinOp::Eq, a, b) => Some((a, b)),
+        Expr::Not(a) => Some((a, &ZERO_LIT)),
+        _ => None,
+    }
+}
+
+fn equal(e: &Expr, vars: &Vars, locals: &Locals) -> Result<Option<String>, String> {
     let Expr::Bin(BinOp::And, same_hi, same_lo) = e else {
         return Ok(None);
     };
-    let (Expr::Bin(BinOp::Eq, a1, b1), Expr::Bin(BinOp::Eq, a0, b0)) = (&**same_hi, &**same_lo)
-    else {
+    let (Some((a1, b1)), Some((a0, b0))) = (eq_parts(same_hi), eq_parts(same_lo)) else {
         return Ok(None);
     };
     if e.can_assert() {
         return Ok(None);
     }
-    let (a, b) = (pair(a0, a1, vars)?, pair(b0, b1, vars)?);
-    if !a.gain && !b.gain {
+    let (a, b) = (
+        pair_with(a0, a1, vars, locals)?,
+        pair_with(b0, b1, vars, locals)?,
+    );
+    let cheap = cheap64(a0, a1, vars)? && cheap64(b0, b1, vars)?;
+    if !a.gain && !b.gain && !cheap {
         return Ok(None);
     }
     Ok(Some(format!("(uint32_t)({} == {})", a.c, b.c)))
 }
 
-pub(crate) fn word(e: &Expr, vars: &Vars) -> Result<Option<String>, String> {
-    if let Some(s) = equal(e, vars)? {
+pub(crate) fn word_with(e: &Expr, vars: &Vars, locals: &Locals) -> Result<Option<String>, String> {
+    if let Some(s) = equal(e, vars, locals)? {
         return Ok(Some(s));
     }
-    if let Some(s) = ordered(e, vars)? {
+    if let Some(s) = ordered(e, vars, locals)? {
         return Ok(Some(s));
     }
-    if let Some(s) = high_product(e, vars)? {
+    if let Some(s) = high_product(e, vars, locals)? {
         return Ok(Some(s));
     }
-    high_sum(e, vars)
+    high_sum(e, vars, locals)
 }

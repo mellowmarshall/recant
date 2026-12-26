@@ -1,13 +1,14 @@
-#![doc = "Runs of zero checks. A local's entry and exit check is an `if` region with empty arms whose condition and assertion are a nonzero literal and `x == 0`, in either order, and `x ^= 0` sets its initial value. A run of them, with nothing else between, is one assertion that the OR of the checked words is zero: it stops exactly when one of the checks stops, since nothing in the run changes the store."]
+#![doc = "Runs of zero checks. A local's entry and exit check is an `if` region with empty arms whose condition and assertion are a nonzero literal and `x == 0`, in either order, and `x ^= 0` sets its initial value. Large contiguous runs emit a vectorizable loop; smaller runs emit chunked OR assertions."]
 
 use crate::shape::Node;
 use crate::stmt::Body;
 use crate::undo::Undo;
 use crate::vars::Vars;
-use recant_mir::ir::{BinOp, Expr, Instr, UpdateOp, Value};
+use recant_mir::ir::{BinOp, Dir, Expr, Instr, UpdateOp, Value};
 use std::fmt::Write;
 
 const CHUNK: usize = 64;
+pub(crate) const MIN_ZERO_LOOP: usize = 64;
 
 fn zero(e: &Expr) -> Option<Value> {
     let x = match e {
@@ -52,6 +53,17 @@ fn part(n: &Node<'_>, vars: &Vars) -> Result<Option<Part>, String> {
     })
 }
 
+pub(crate) fn checked_var(n: &Node<'_>, vars: &Vars) -> Result<Option<usize>, String> {
+    Ok(match part(n, vars)? {
+        Some(Part::Check(w)) => Some(w),
+        _ => None,
+    })
+}
+
+pub(crate) fn is_part(n: &Node<'_>, vars: &Vars) -> Result<bool, String> {
+    Ok(part(n, vars)?.is_some())
+}
+
 #[doc = "The run of zero checks at the start of `ns`, when it starts with a check and checks at least two words: its length and its sorted unique words."]
 pub(crate) fn run(
     ns: &[Node<'_>],
@@ -80,16 +92,83 @@ pub(crate) fn run(
     Ok(Some((len, words)))
 }
 
+pub(crate) struct ThinWrapper {
+    pub(crate) entry: Vec<usize>,
+    pub(crate) dir: Dir,
+    pub(crate) proc: usize,
+    pub(crate) exit: Vec<usize>,
+}
+
+#[doc = "Match a thin wrapper whose entire body is a large entry zero-check run (`>= MIN_ZERO_LOOP` words), a single procedure call, and a trailing exit zero-check run."]
+pub(crate) fn thin_wrapper(ns: &[Node<'_>], vars: &Vars) -> Result<Option<ThinWrapper>, String> {
+    let Some((entry_len, entry)) = run(ns, &[], &[], vars)? else {
+        return Ok(None);
+    };
+    if entry.len() < MIN_ZERO_LOOP || entry_len + 2 > ns.len() {
+        return Ok(None);
+    }
+    let Node::Instr(Instr::Call { dir, proc, .. }) = ns[entry_len] else {
+        return Ok(None);
+    };
+    let mut pos = entry_len + 1;
+    while pos < ns.len() && matches!(part(&ns[pos], vars)?, Some(Part::Nothing)) {
+        pos += 1;
+    }
+    let Some((exit_len, exit)) = run(&ns[pos..], &[], &[], vars)? else {
+        return Ok(None);
+    };
+    if pos + exit_len != ns.len() {
+        return Ok(None);
+    }
+    Ok(Some(ThinWrapper {
+        entry,
+        dir: *dir,
+        proc: *proc,
+        exit,
+    }))
+}
+
 impl Body<'_, '_> {
     pub(crate) fn zero_checks(&mut self, words: &[usize]) {
-        for chunk in words.chunks(CHUNK) {
+        let mut small = Vec::new();
+        let mut i = 0;
+        while i < words.len() {
+            let w = words[i];
+            if !self.locals.has(w) && self.zero_vars.contains(&w) {
+                i += 1;
+                continue;
+            }
+            if !self.locals.has(w) {
+                let mut end = i + 1;
+                while end < words.len()
+                    && words[end] == words[end - 1] + 1
+                    && !self.locals.has(words[end])
+                    && !self.zero_vars.contains(&words[end])
+                {
+                    end += 1;
+                }
+                let count = end - i;
+                if count >= MIN_ZERO_LOOP {
+                    self.indent();
+                    let _ = writeln!(
+                        self.text,
+                        "{{ uint32_t rc_z = 0u; for (size_t rc_i = 0u; rc_i < {count}u; rc_i++) rc_z |= v[{w}u + rc_i]; RC_ASSERT(rc_z == 0u); }}"
+                    );
+                    i = end;
+                    continue;
+                }
+            }
+            small.push(w);
+            i += 1;
+        }
+        for chunk in small.chunks(CHUNK) {
             self.indent();
             self.text.push_str("RC_ASSERT((");
-            for (i, w) in chunk.iter().enumerate() {
-                if i > 0 {
+            for (k, w) in chunk.iter().enumerate() {
+                if k > 0 {
                     self.text.push_str(" | ");
                 }
-                let _ = write!(self.text, "v[{w}]");
+                self.locals.write_var(self.text, *w);
             }
             self.text.push_str(") == 0u);\n");
         }

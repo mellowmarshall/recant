@@ -2,13 +2,19 @@
 //! `crate::args::parse`: each flag at most once, one `.rc` input file, and
 //! `-o` guarded against overwriting the input.
 
+use crate::target_arch::Arch;
 use recant_netlist::verilog::is_top_module_name;
 
 #[doc = "Usage line for `recant --help`."]
-pub const USAGE: &str = "  recant netlist FILE.rc [--target cmos|optical] [--width W] [--zero v1,v2] [--top NAME] [--verify] [--json] [-o OUT]\n";
+pub const USAGE: &str = "  recant netlist FILE.rc [--target cmos|optical] [--target-arch ARCH] [--opt] [--width W] [--zero v1,v2]\n                     [--top NAME] [--verify] [--multi-arch-report] [--signoff] [--json | --markdown] [-o OUT]\n";
 
 #[doc = "Flags accepted by `recant netlist`; a trailing `=` marks a value flag."]
 pub const FLAGS: &[&str] = &[
+    "--target-arch=",
+    "--opt",
+    "--multi-arch-report",
+    "--signoff",
+    "--markdown",
     "--target=",
     "--width=",
     "--zero=",
@@ -26,6 +32,8 @@ pub enum Target {
     Cmos,
     #[doc = "Optical/photonic Clements rectangular MZI mesh."]
     Optical,
+    /// S2LAL SPICE with eight power clocks.
+    S2lal,
 }
 
 #[doc = "Parsed `recant netlist` command."]
@@ -35,6 +43,12 @@ pub struct NetlistCmd {
     pub file: String,
     #[doc = "Synthesis target (`cmos` or `optical`)."]
     pub target: Target,
+    /// R-MIR optimization model when selected.
+    pub arch: Option<recant_mir::target::TargetArch>,
+    /// Apply R-MIR optimization before synthesis.
+    pub opt: bool,
+    /// Compare resources and check timing across all eligible backends.
+    pub report: bool,
     #[doc = "Word width in bits (`1..=32`, default `32`)."]
     pub width: usize,
     #[doc = "Store variables fixed to 0 at start (ancillas)."]
@@ -55,8 +69,35 @@ pub fn parse<'a>(
     get: &impl Fn(&str) -> Option<Option<&'a str>>,
     val: &impl Fn(&str) -> Option<&'a str>,
 ) -> Result<NetlistCmd, String> {
+    let opt = get("--opt").is_some();
+    let arch = val("--target-arch")
+        .map(|v| Arch::parse(v, false))
+        .transpose()?;
+    let report = get("--multi-arch-report").is_some() || get("--signoff").is_some();
+    if get("--markdown").is_some() && (!report || get("--json").is_some()) {
+        return Err(
+            "--markdown needs --multi-arch-report or --signoff and conflicts with --json".into(),
+        );
+    }
+    if val("--target").is_some() && arch.is_some() {
+        return Err("choose either --target or --target-arch".into());
+    }
+    if report && val("--target").is_some() {
+        return Err("--target conflicts with --signoff and --multi-arch-report".into());
+    }
+    if report && arch.is_some() && !opt {
+        return Err("--target-arch requires --opt with --signoff or --multi-arch-report".into());
+    }
     let target = match val("--target") {
-        None | Some("cmos") => Target::Cmos,
+        None => match arch {
+            Some(Arch::S2lal) => Target::S2lal,
+            Some(Arch::Optical) => Target::Optical,
+            Some(Arch::Pisa | Arch::Native) if !opt => {
+                return Err("pisa and native require --opt on netlist".into());
+            }
+            _ => Target::Cmos,
+        },
+        Some("cmos") => Target::Cmos,
         Some("optical") => Target::Optical,
         Some(other) => {
             return Err(format!(
@@ -112,6 +153,9 @@ pub fn parse<'a>(
     };
     Ok(NetlistCmd {
         file,
+        arch: arch.map(Arch::model),
+        opt,
+        report,
         target,
         width,
         zero,

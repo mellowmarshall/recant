@@ -7,11 +7,12 @@ Machine-first reference for building, verifying, formatting, and reversibly debu
 
 Start every new kernel with `edition "2027"`. Modules without an edition header default to legacy edition `"2026"` (`procedure`/`call`/`uncall`).
 
-- **Types**: `bool`, `i8`, `u8`, `i16`, `u16`, `i32`, `u32`, `i64`, `u64`, fixed arrays `[T; N]`, matrices `[[T; M]; N]`, tuples `(A, B)`, `struct`, `enum`, `type` aliases, and `const` / `const fn` / `const assert`.
+- **Types**: `bool`, `i8`, `u8`, `i16`, `u16`, `i32`, `u32`, `i64`, `u64`, fixed-point `q16` and `q32`, `simd<u32, 4>`, fixed arrays `[T; N]`, matrices `[[T; M]; N]`, tuples `(A, B)`, `struct`, `enum`, `type` aliases, and `const` / `const fn` / `const assert`.
 - **Reversible updates only** (no destructive `=` on runtime state):
   - `x += e`, `x -= e`, `x ^= e`, `x rotl= e`, `x rotr= e` (`e` must not read `x`; Law L1).
   - `x <=> y` swaps storage (works on scalars, structs, and whole fixed arrays; operands must be disjoint).
 - **Procedures, generics, traits, visibility & effects**:
+  - Use `law` for reversible specifications and `proof` for round-trip checks.
   - Declare `fn name(a: &u32, b: &mut u32) { ... }` or `impl Type { fn m(&mut self, ...) { ... } }` (with compile-time monomorphized `<T>` / `<const N: usize>` generics and static `trait Name` / `impl Trait for Type`).
   - Mark exported items and `impl` members `pub`; declare capability/failure effects with `needs(...)` and `fails(...)` (`R-VIS-*`, `R-EFF-*`).
   - Invoke forward with `cant f(&a, &mut b)` or `cant p.m(...)`; invoke exact inverse with `recant f(&a, &mut b)` or `recant p.m(...)`.
@@ -108,13 +109,14 @@ recant debug FILE.rc --rpc
 | `recant doctor` | Verify installed Recant toolchain binaries, stdlib, pinned Z3, and optional tools | `--json --project --strict --agent` |
 | `recant mir` | Print a program's lowered R-MIR representation | `--opt --opt-pebble --opt-park --opt-sched --dot --json --proc --stats --callgraph --invert --zero-burn -o --stdin-filepath` |
 | `recant bindgen` | Generate C99, C++20, Go, safe Rust or Python 3 host bindings for a Recant kernel | `--lang --target --out --name --opt --consts --check --json --zero-burn --diff --stdin-filepath` |
-| `recant build` | Compile a Recant program to PISA-T assembly or native C99 | `-o --emit --opt --opt-pebble --opt-park --opt-sched --msize --budgets --stats --json --zero-burn --stdin-filepath` |
-| `recant run` | Execute main forward or backward on R-MIR or the PISA-T emulator | `--opt --opt-pebble --opt-park --opt-sched --trace --trace-limit --json --named --store --set --input --backward --round-trip --engine --fuel --budget --steps --zero-burn --stdin-filepath` |
+| `recant build` | Compile a Recant program to PISA-T assembly or native C99 | `-o --emit --target-arch --opt --opt-pebble --opt-park --opt-sched --msize --budgets --stats --json --zero-burn --stdin-filepath` |
+| `recant cgen` | Emit native C99 with the same checks as build --emit c | `-o --target-arch --opt --opt-pebble --opt-park --opt-sched --budgets --stdin-filepath` |
+| `recant run` | Execute main forward or backward on R-MIR or the PISA-T emulator | `--opt --opt-pebble --opt-park --opt-sched --target-arch --trace --trace-limit --json --named --store --set --input --backward --round-trip --engine --fuel --budget --steps --zero-burn --stdin-filepath` |
 | `recant profile` | Count R-MIR and PISA-T steps by class, with an optional energy multiplier or Recant-Core ledger | `--lift --store --set --input --fuel --budget --steps --opt --opt-pebble --opt-park --opt-sched --json --energy --core --params --cmos-ops --cmos-rv32 --zero-burn --stdin-filepath` |
 | `recant analyze` | Attribute energy cost and thermodynamic tier per procedure and source line | `--lift --opt --store --set --input --fuel --budget --steps --json --params --cmos-ops --cmos-rv32 --deny-thermodynamic-loss --zero-burn --stdin-filepath` |
 | `recant diff` | Compare instructions, energy, cost bounds, and proofs across two files or git revisions | `--json --markdown --params --stdin-filepath --prove --opt --zero-burn --set --store --fuel --budget --steps --fail-on-regression --max-regression-pct` |
-| `recant cost` | Infer static worst-case event counts and check entry-point budgets | `--stdin-filepath --lift --json --markdown --budgets --params --opt --proc --summary --zero-burn` |
-| `recant netlist` | Emit tool-free 2LAL CMOS Verilog or optical Clements MZI netlists from a Recant program | `--target --width --zero --top --verify --json -o` |
+| `recant cost` | Infer worst-case costs, compare target models, audit charge and check budgets | `--target-arch --multi-arch --charge-audit --stdin-filepath --lift --json --markdown --budgets --params --opt --proc --summary --zero-burn` |
+| `recant netlist` | Emit CMOS or optical netlists and check cross-target equivalence and timing | `--target-arch --opt --multi-arch-report --signoff --markdown --target --width --zero --top --verify --json -o` |
 | `recant onnx` | Import and verify a QDQ-quantized ONNX model as reversible R-MIR | `--json --emit-rc --verify-ort --row` |
 | `recant fuzz` | Fuzz contracts, reversal, engines and optimizer equivalence with shrinking | `--opt --replay --set --named --iterations --seed --engine --max-steps --corpus --no-shrink --max-attempts --json --zero-burn --stdin-filepath` |
 | `recant bench` | Verify and time a program on R-MIR, PISA-T or natively, optionally against the optimizer or C | `--store --set --input --engine --against --iterations --warmup --fuel --budget --steps --opt --compare-opt --round-trip --zero-burn --json --markdown --save-baseline --baseline --fail-on-regression --max-regression-pct --stdin-filepath` |
@@ -135,6 +137,15 @@ recant debug FILE.rc --rpc
 | `6` | the checked program does not compile (too many variables or temporaries, too long), or `profile --lift` cannot lift the function, or `--cmos-rv32` cannot count it (the reason is printed, and no figure) |
 | `7` | the input cannot be read, or the output cannot be written |
 | `8` | a compiler bug: the lowered R-MIR is not well formed, or the emulator finished `unclean`; or a profile bug: the classes do not add up to an engine's steps, or a lifted program does not write its output exactly once |
+
+## Target architectures
+
+- `--target-arch` accepts `pisa` (`pisa-t`), `2lal` (`adiabatic-2lal`), `s2lal` (`adiabatic-s2lal`), `optical` (`optical-mzi`) and `native` (`native-host`). Both adiabatic families use the 2LAL R-MIR model.
+- `recant cost FILE.rc --target-arch all --json` ranks four analytical models on one module. `--multi-arch` is equivalent. Use one target for a single projection. Costs are dimensionless (`measured_hardware_energy: false`).
+- `recant cost FILE.rc --charge-audit --json` checks inversion and lists park, wake and burn sites. `ZeroBurn` and `BoundedBurn` are sound. `ChargeFault` exits 1. Both reports cover the whole module and exclude `--proc`.
+- `recant run FILE.rc --opt --target-arch optical` selects an extraction model independently of `--engine`. Use `--opt` with a single target for bounded forward and backward validation on `run`, `build`, `cgen`, `cost` or `netlist`. `cgen` aliases `build --emit c`.
+- `recant netlist FILE.rc --target-arch s2lal` emits an uncalibrated eight-clock SPICE verification deck (1 V, 1 MHz, two cycles at 1 ns). Use `2lal` for Verilog or `optical` for an MZI mesh. `--signoff` or `--multi-arch-report` compares eligible targets, input coverage, resources, timing and phase loads in Markdown or `--json`. Failed checks exit 1.
+- For cross-target reports, omit `--target`. Use `--target-arch` only with `--opt` to optimize the input before comparison.
 
 ## Diagnostic Code Families
 

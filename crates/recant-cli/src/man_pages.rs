@@ -48,6 +48,14 @@ const STDIN_NOTES: &[(&str, &str)] = &[
          its imports and its project from the directory of PATH.\n",
     ),
     (
+        "cgen",
+        "Passing \\- instead of a file emits C99 from standard input.\n\
+         After \\-\\- it is a file named \\-.\n\
+         .BI \\-\\-stdin\\-filepath \" PATH\"\n\
+         names that source in diagnostics and resolves its imports and\n\
+         its project from the directory of PATH.\n",
+    ),
+    (
         "run",
         "Passing \\- instead of a file runs one source from standard input;\n\
          after \\-\\- it is a file named \\-.\n\

@@ -6,6 +6,9 @@
 
 /// The flags `cost` takes; those that take a value end in `=`.
 pub const FLAGS: &[&str] = &[
+    "--target-arch=",
+    "--multi-arch",
+    "--charge-audit",
     "--stdin-filepath=",
     "--lift=",
     "--json",
@@ -44,6 +47,12 @@ pub struct CostCmd {
     pub params: Option<String>,
     /// Optimize the R-MIR (recant-opt) before inferring its costs.
     pub opt: bool,
+    /// One requested projection and optional optimizer model.
+    pub target: Option<recant_mir::target::TargetArch>,
+    /// Compare all four models for a common module.
+    pub multi_arch: bool,
+    /// Include a module-wide charge lifecycle audit.
+    pub charge_audit: bool,
     /// Report the one procedure of this name only.
     pub proc: Option<String>,
     /// Leave out the per-statement R-NRG-001 notes.
@@ -111,7 +120,24 @@ pub fn parse<'a>(
     if proc.as_deref() == Some("") {
         return Err("`--proc` needs a procedure name, not an empty one".into());
     }
+    let raw = val("--target-arch");
+    let target = raw
+        .filter(|v| *v != "all")
+        .map(|v| crate::target_arch::Arch::parse(v, true))
+        .transpose()?
+        .map(crate::target_arch::Arch::model);
+    let multi_arch = get("--multi-arch").is_some() || raw == Some("all");
+    if target.is_some() && multi_arch {
+        return Err("--multi-arch conflicts with a single --target-arch".into());
+    }
+    let charge_audit = get("--charge-audit").is_some();
+    if proc.is_some() && (multi_arch || target.is_some() || charge_audit) {
+        return Err("--proc cannot filter module-wide architecture or charge reports".into());
+    }
     Ok(CostCmd {
+        target,
+        multi_arch,
+        charge_audit,
         file: files.pop().unwrap_or_default(),
         lift: val("--lift").map(String::from),
         format,

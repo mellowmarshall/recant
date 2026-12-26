@@ -173,6 +173,7 @@ pub fn render_skill_md(repo_root: &Path) -> Result<String, String> {
         let _ = writeln!(out, "| `{}` | {} |", exit as u8, desc.replace('|', "\\|"));
     }
 
+    out.push_str(crate::agent_docs_ref::TARGET_ARCH);
     out.push_str("\n## Diagnostic Code Families\n\n");
     out.push_str("| Family | Prefix | Count | Codes |\n|---|---|---|---|\n");
     for kind in diagnostic_families() {
@@ -281,6 +282,7 @@ pub fn render_llms_txt(repo_root: &Path) -> Result<String, String> {
         let _ = writeln!(out, "- `recant {}`: {}{flag_part}", spec.name, spec.summary);
     }
 
+    out.push_str(crate::agent_docs_ref::TARGET_ARCH);
     let _ = writeln!(
         out,
         "\n## Diagnostic Code Families ({} Codes)\n",

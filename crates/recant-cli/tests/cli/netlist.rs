@@ -163,7 +163,7 @@ fn netlist_reports_exit_codes_for_usage_io_and_refusals() {
         (&["netlist", qr_s, "--width", "4", "--width", "8"], "twice"),
         (&["netlist", qr_s, "--zero", "a", "--zero", "b"], "twice"),
         (&["netlist", qr_s, "--verify", "--verify"], "twice"),
-        (&["netlist", qr_s, "--opt"], "takes no flag"),
+        (&["netlist", qr_s, "--opt", "--opt"], "twice"),
         (&["netlist", qr_s, "-o", ""], "needs a file path"),
     ];
     for &(args, needle) in usage_cases {

@@ -38,7 +38,8 @@ pub(crate) fn render_project_skill_md(project_name: &str) -> String {
     out.push_str(DEBUG_RPC_SPEC);
     out.push_str("\n## Live CLI Subcommands\n\n");
     let names: Vec<&str> = COMMANDS.iter().map(|c| c.name).collect();
-    let _ = writeln!(out, "`{}`\n", names.join("`, `"));
+    let _ = writeln!(out, "`{}`", names.join("`, `"));
+    out.push_str(TARGET_ARCH);
     let families = crate::agent_docs::diagnostic_families();
     let family_tags: Vec<String> = families
         .iter()
@@ -46,7 +47,7 @@ pub(crate) fn render_project_skill_md(project_name: &str) -> String {
         .collect();
     let _ = writeln!(
         out,
-        "## Live Tables Summary\n\n- Diagnostic codes: {} across {} families ({}).",
+        "\n## Live Tables Summary\n\n- Diagnostic codes: {} across {} families ({}).",
         CODES.len(),
         families.len(),
         family_tags.join(", "),
@@ -99,16 +100,28 @@ pub(crate) fn check_project_docs(project_dir: &Path) -> Result<String, (bool, St
     ))
 }
 
+pub(crate) const TARGET_ARCH: &str = "
+## Target architectures
+
+- `--target-arch` accepts `pisa` (`pisa-t`), `2lal` (`adiabatic-2lal`), `s2lal` (`adiabatic-s2lal`), `optical` (`optical-mzi`) and `native` (`native-host`). Both adiabatic families use the 2LAL R-MIR model.
+- `recant cost FILE.rc --target-arch all --json` ranks four analytical models on one module. `--multi-arch` is equivalent. Use one target for a single projection. Costs are dimensionless (`measured_hardware_energy: false`).
+- `recant cost FILE.rc --charge-audit --json` checks inversion and lists park, wake and burn sites. `ZeroBurn` and `BoundedBurn` are sound. `ChargeFault` exits 1. Both reports cover the whole module and exclude `--proc`.
+- `recant run FILE.rc --opt --target-arch optical` selects an extraction model independently of `--engine`. Use `--opt` with a single target for bounded forward and backward validation on `run`, `build`, `cgen`, `cost` or `netlist`. `cgen` aliases `build --emit c`.
+- `recant netlist FILE.rc --target-arch s2lal` emits an uncalibrated eight-clock SPICE verification deck (1 V, 1 MHz, two cycles at 1 ns). Use `2lal` for Verilog or `optical` for an MZI mesh. `--signoff` or `--multi-arch-report` compares eligible targets, input coverage, resources, timing and phase loads in Markdown or `--json`. Failed checks exit 1.
+- For cross-target reports, omit `--target`. Use `--target-arch` only with `--opt` to optimize the input before comparison.
+";
+
 pub(crate) const EDITION_2027_SYNTAX: &str = "\
 ## Edition 2027 Syntax & Reversibility Idioms
 
 Start every new kernel with `edition \"2027\"`. Modules without an edition header default to legacy edition `\"2026\"` (`procedure`/`call`/`uncall`).
 
-- **Types**: `bool`, `i8`, `u8`, `i16`, `u16`, `i32`, `u32`, `i64`, `u64`, fixed arrays `[T; N]`, matrices `[[T; M]; N]`, tuples `(A, B)`, `struct`, `enum`, `type` aliases, and `const` / `const fn` / `const assert`.
+- **Types**: `bool`, `i8`, `u8`, `i16`, `u16`, `i32`, `u32`, `i64`, `u64`, fixed-point `q16` and `q32`, `simd<u32, 4>`, fixed arrays `[T; N]`, matrices `[[T; M]; N]`, tuples `(A, B)`, `struct`, `enum`, `type` aliases, and `const` / `const fn` / `const assert`.
 - **Reversible updates only** (no destructive `=` on runtime state):
   - `x += e`, `x -= e`, `x ^= e`, `x rotl= e`, `x rotr= e` (`e` must not read `x`; Law L1).
   - `x <=> y` swaps storage (works on scalars, structs, and whole fixed arrays; operands must be disjoint).
 - **Procedures, generics, traits, visibility & effects**:
+  - Use `law` for reversible specifications and `proof` for round-trip checks.
   - Declare `fn name(a: &u32, b: &mut u32) { ... }` or `impl Type { fn m(&mut self, ...) { ... } }` (with compile-time monomorphized `<T>` / `<const N: usize>` generics and static `trait Name` / `impl Trait for Type`).
   - Mark exported items and `impl` members `pub`; declare capability/failure effects with `needs(...)` and `fails(...)` (`R-VIS-*`, `R-EFF-*`).
   - Invoke forward with `cant f(&a, &mut b)` or `cant p.m(...)`; invoke exact inverse with `recant f(&a, &mut b)` or `recant p.m(...)`.

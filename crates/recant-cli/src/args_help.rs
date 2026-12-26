@@ -34,10 +34,12 @@ pub fn usage() -> String {
                  [--out FILE] [--name PREFIX] [--opt] [--consts] [--check [--diff]] [--json] [--zero-burn]
                  [--stdin-filepath PATH] (input: FILE.rc|-)
   recant build FILE.rc [-o OUT] [--emit asm|c] [--opt [--opt-pebble]] [--opt-park] [--opt-sched] [--msize N] [--budgets FILE]
-                   [--stats] [--json] [--zero-burn] [--stdin-filepath PATH] (input: FILE.rc|-)
+                   [--target-arch ARCH] [--stats] [--json] [--zero-burn] [--stdin-filepath PATH] (input: FILE.rc|-)
+  recant cgen FILE.rc|- [-o OUT] [--opt [--target-arch ARCH] [--opt-pebble]] [--opt-park] [--opt-sched]
+                   [--budgets FILE] [--stdin-filepath PATH]
   recant run FILE.rc [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...] [--backward]
                      [--engine mir|emu|both|native] [--fuel N] [--budget N] [--steps N] [--opt [--opt-pebble]] [--opt-park] [--opt-sched]
-                     [--trace [--trace-limit N]] [--round-trip] [--json] [--named] [--zero-burn]
+                     [--target-arch ARCH] [--trace [--trace-limit N]] [--round-trip] [--json] [--named] [--zero-burn]
                      [--stdin-filepath PATH] (input: FILE.rc|-)
   recant debug FILE.rc [--store W,W,... | --set PATH=VALUE ...] [--input W,W,...] [--backward]
                        [--fuel N] [--budget N] [--opt] [--max-events N]
@@ -60,6 +62,7 @@ pub fn usage() -> String {
                           [--stdin-filepath PATH] (BASE or TARGET may be -)
   recant cost FILE [--lift FUNC] [--json | --markdown] [--budgets FILE] [--params PARAMS]
                    [--opt] [--proc NAME] [--summary] [--zero-burn]
+                   [--target-arch ARCH|all | --multi-arch] [--charge-audit]
                    [--stdin-filepath PATH] (input: FILE|-)
 {NETLIST_USAGE}  recant onnx FILE.onnx [--json] [--emit-rc OUT.rc] [--verify-ort RECORD.tsv [--row N]]
   recant fuzz FILE.rc [--iterations N] [--seed S] [--engine mir|emu|both] [--max-steps K] [--opt]
@@ -245,10 +248,20 @@ pub fn usage() -> String {
              bounded and erase no bit (R-NRG-002, R-NRG-003, exit 1); - reads the one
              source from stdin, after -- it is a file named -; --stdin-filepath PATH names
              stdin in the report and resolves its imports and project from PATH's directory
+             --target-arch ranks analytical projections in model units. Use all or
+             --multi-arch to compare four models on one module. --charge-audit lists
+             park, wake and burn sites, classification and inversion. Both reports
+             cover the whole module and exclude --proc. ChargeFault exits 1.
   netlist    emit a tool-free reversible hardware netlist: --target cmos (default) writes
              scheduled 2LAL structural Verilog (recant.netlist.v1); --target optical synthesizes
              a Clements rectangular MZI mesh with silicon-photonics loss metrics and unitary
              forward/reverse verification (recant.netlist.optical.v1)
+             --target-arch selects 2lal (Verilog), s2lal (eight-clock SPICE) or optical.
+             S2LAL uses an uncalibrated 1 V, 1 MHz verification deck, two cycles at 1 ns.
+             pisa and native with --opt tune the Verilog input. Use --signoff or
+             --multi-arch-report for equivalence, resources and phase loads across
+             eligible targets in Markdown (default) or JSON. A failed check exits 1.
+             These reports reject --target and require --opt with --target-arch.
   onnx       import a QDQ-quantized ONNX model (recant-onnx): its input and output quantization,
              its stages, ROM and store, and its R-MIR checked well formed; --json: one object
              (src/onnx_json.rs states the schema); exit 1 when a check against the record fails
@@ -311,8 +324,13 @@ pub fn usage() -> String {
   --fuel N   R-MIR only (run --engine mir, profile, analyze, diff): core.bend fuel (default {DEFAULT_FUEL})
   --budget N R-MIR only (run --engine mir, profile, analyze, diff): core.bend iteration budget (default {DEFAULT_BUDGET})
   --steps N  emulator only (run --engine emu, profile, analyze, diff): the step limit, a word (default {DEFAULT_STEPS})
-  --opt      mir, build, run, profile, diff (analyze: with --lift, above): first optimize the R-MIR (recant-opt: update operands by
-             e-graph, then linear regions), each rewrite kept only when neither the
+  --target-arch ARCH  pisa (pisa-t), 2lal (adiabatic-2lal), s2lal (adiabatic-s2lal),
+             optical (optical-mzi) or native (native-host). With --opt, select the
+             extraction model and verify bounded samples in both directions. 2lal
+             and s2lal share a model. run, build and cgen require --opt with this flag.
+             cgen is build --emit c. The execution engine stays as selected.
+  --opt      mir, build, cgen, run, cost, netlist, profile, diff (analyze: with --lift, above): first optimize the R-MIR (recant-opt: update operands by
+             e-graph, then linear regions). With the default model each rewrite is kept only when neither the
              R-MIR nor the PISA-T count rises and one falls;
              with the pinned Z3 (RECANT_TOOLS) each kept rewrite must be proved by the
              rewrite certificate, else it is refused; without Z3 the rewrites are only

@@ -2,7 +2,7 @@
 //! recant-emu's CLI): one command, one file, and the command's flags. A flag
 //! of another command, a flag given twice, or a second file is a usage
 //! error. After `--` every argument is a file; `-` is a file named `-`.
-//! Before `--`, `lint`, `check`, `doc`, `test`, `cost`, `mir`, `build`, `bindgen`, `run`,
+//! Before `--`, `lint`, `check`, `doc`, `test`, `cost`, `mir`, `build`, `cgen`, `bindgen`, `run`,
 //! `debug`, `profile`, `analyze`, `diff`, `fuzz`, `bench` and `harness` read `-` as standard input.
 
 use crate::args_check::{self, CheckCmd};
@@ -203,8 +203,8 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
         "doctor" => return doctor::parse(rest).map(|args| args.map(Cmd::Doctor)),
         "completions" => return completions::parse(rest).map(|c| Some(Cmd::Completions(c))),
         "man" => return man::parse(rest).map(|c| Some(Cmd::Man(c))),
-        "check" | "mir" | "build" | "run" | "profile" | "analyze" | "cost" | "netlist" | "onnx"
-        | "harness" | "test" | "lint" | "doc" | "bench" => {}
+        "check" | "mir" | "build" | "cgen" | "run" | "profile" | "analyze" | "cost" | "netlist"
+        | "onnx" | "harness" | "test" | "lint" | "doc" | "bench" => {}
         _ => return Err(format!("unknown command `{cmd}`")),
     }
     let mut files = Vec::new();
@@ -226,6 +226,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
                     | "cost"
                     | "mir"
                     | "build"
+                    | "cgen"
                     | "run"
                     | "profile"
                     | "analyze"
@@ -245,8 +246,8 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
             files.push(a.to_owned());
             continue;
         }
-        let (flag, inline_val) = if matches!(cmd, "doc" | "test")
-            && let Some((name, val)) = a.split_once('=')
+        let (flag, inline_val) = if let Some((name, val)) = a.split_once('=')
+            && (matches!(cmd, "doc" | "test") || name == "--target-arch")
             && crate::args_flags::flags(cmd)
                 .iter()
                 .any(|f| f.strip_suffix('=') == Some(name))
@@ -314,8 +315,9 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
         crate::args_path::guard_output(args.out.as_deref(), args.stdin, &args.file, named)?;
         return Ok(Some(Cmd::Mir(args)));
     }
-    if cmd == "build" {
-        let args = crate::build_cmd::parse(files, stdin_count, &get)?;
+    if matches!(cmd, "build" | "cgen") {
+        let mut args = crate::build_cmd::parse(files, stdin_count, &get)?;
+        args.emit_c |= cmd == "cgen";
         let named = args.stdin_filepath.as_deref();
         crate::args_path::guard_output(args.out.as_deref(), args.stdin, &args.file, named)?;
         return Ok(Some(Cmd::Build(args)));
@@ -448,7 +450,6 @@ pub(crate) fn run_opts<'a>(
         "emu: the R-MIR interpreter is bounded by fuel, and a native program by its stack",
     )?;
     let num = |f: &str, d: u32| val(f).map_or(Ok(d), |v| word(v).map_err(|e| format!("{f}: {e}")));
-    // a step count is a word, as fuel and budget are (decimal or 0x hex)
     let steps = match val("--steps") {
         None => DEFAULT_STEPS,
         Some(v) => u64::from(word(v).map_err(|e| format!("--steps: {e}"))?),

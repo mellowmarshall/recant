@@ -142,6 +142,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         flags: &[
             "-o=",
             "--emit=",
+            "--target-arch=",
             "--opt",
             "--opt-pebble",
             "--opt-park",
@@ -155,6 +156,21 @@ pub const COMMANDS: &[CommandSpec] = &[
         ],
     },
     CommandSpec {
+        name: "cgen",
+        summary: "Emit native C99 with the same checks as build --emit c",
+        choices: &[],
+        flags: &[
+            "-o=",
+            "--target-arch=",
+            "--opt",
+            "--opt-pebble",
+            "--opt-park",
+            "--opt-sched",
+            "--budgets=",
+            "--stdin-filepath=",
+        ],
+    },
+    CommandSpec {
         name: "run",
         summary: "Execute main forward or backward on R-MIR or the PISA-T emulator",
         choices: &[],
@@ -163,6 +179,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             "--opt-pebble",
             "--opt-park",
             "--opt-sched",
+            "--target-arch=",
             "--trace",
             "--trace-limit=",
             "--json",
@@ -251,13 +268,13 @@ pub const COMMANDS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "cost",
-        summary: "Infer static worst-case event counts and check entry-point budgets",
+        summary: "Infer worst-case costs, compare target models, audit charge and check budgets",
         choices: &[],
         flags: args_cost::FLAGS,
     },
     CommandSpec {
         name: "netlist",
-        summary: "Emit tool-free 2LAL CMOS Verilog or optical Clements MZI netlists from a Recant program",
+        summary: "Emit CMOS or optical netlists and check cross-target equivalence and timing",
         choices: &[],
         flags: args_netlist::FLAGS,
     },
@@ -343,6 +360,9 @@ pub fn flag_values(cmd: &str, flag: &str) -> &'static [&'static str] {
             "javascript",
         ],
         ("bindgen", "--target") => &["host", "aarch64", "x86_64", "thumbv7em"],
+        ("run" | "build" | "cgen" | "netlist" | "cost", "--target-arch") => {
+            crate::target_arch::names(cmd == "cost")
+        }
         ("build", "--emit") => &["asm", "c"],
         ("init", "--edition") => &["2026", "2027"],
         ("init", "--template") => &crate::init_templates::Template::NAMES,

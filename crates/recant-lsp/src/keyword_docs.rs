@@ -48,8 +48,9 @@ pub(crate) fn keyword_detail(word: &str) -> &'static str {
         "fails" => {
             "Declares trap domains a procedure may trigger (Bounds, DivZero, Assert, Horizon, Frame)."
         }
-        "impl" => "Defines inherent methods on a struct or enum in this module.",
-        "self" => "The receiver of an inherent method.",
+        "impl" => "Defines inherent or trait methods on a type in edition 2027.",
+        "trait" => "Declares a static compile-time trait interface in edition 2027.",
+        "self" => "The receiver of an inherent or trait method.",
         "cant" => "Runs a reversible procedure forward.",
         "recant" => "Runs a reversible procedure backward.",
         "in" => "Introduces the constant range of a counted loop.",
@@ -125,14 +126,52 @@ pub(crate) fn impl_header(tokens: &[Token], index: usize) -> bool {
     {
         return false;
     }
+    if index > 0
+        && matches!(
+            tokens[index - 1].text.as_str(),
+            "if" | "while"
+                | "until"
+                | "from"
+                | "assert"
+                | "return"
+                | "("
+                | "["
+                | ","
+                | "="
+                | "+="
+                | "-="
+                | "^="
+                | "=="
+                | "!="
+                | "<"
+                | ">"
+                | "<="
+                | ">="
+                | "&&"
+                | "||"
+                | "+"
+                | "-"
+                | "*"
+                | "/"
+                | "%"
+                | "&"
+                | "|"
+                | "^"
+                | "<<"
+                | ">>"
+                | "!"
+                | "~"
+                | "."
+                | "::"
+        )
+    {
+        return false;
+    }
     let text = |at: usize| tokens.get(at).map(|token| token.text.as_str());
     let name = |at: usize| tokens.get(at).is_some_and(|t| t.kind == Kind::Identifier);
     let mut at = index + 1;
     if text(at) == Some("<") {
-        if text(at + 1) != Some("const") {
-            return false;
-        }
-        let Some(after) = skip_angles(tokens, at) else {
+        let Some(after) = skip_param_angles(tokens, at) else {
             return false;
         };
         at = after;
@@ -150,7 +189,74 @@ pub(crate) fn impl_header(tokens: &[Token], index: usize) -> bool {
         };
         at = after;
     }
+    if text(at) == Some("for") {
+        return true;
+    }
     text(at) == Some("{")
+}
+
+fn skip_param_angles(tokens: &[Token], open: usize) -> Option<usize> {
+    let mut at = open + 1;
+    let mut saw = false;
+    while at < tokens.len() {
+        match tokens[at].text.as_str() {
+            ">" => return saw.then_some(at + 1),
+            "const" => {
+                saw = true;
+                at += 1;
+                if !tokens.get(at).is_some_and(|t| t.kind == Kind::Identifier) {
+                    return None;
+                }
+                at += 1;
+                if tokens.get(at).map(|t| t.text.as_str()) != Some(":") {
+                    return None;
+                }
+                at += 1;
+                if !tokens
+                    .get(at)
+                    .is_some_and(|t| t.text == "u32" || t.text == "usize")
+                {
+                    return None;
+                }
+                at += 1;
+            }
+            _ if tokens[at].kind == Kind::Identifier => {
+                saw = true;
+                at += 1;
+                if tokens.get(at).map(|t| t.text.as_str()) == Some(":") {
+                    at += 1;
+                    loop {
+                        if !tokens.get(at).is_some_and(|t| t.kind == Kind::Identifier) {
+                            return None;
+                        }
+                        at += 1;
+                        while tokens.get(at).map(|t| t.text.as_str()) == Some("::")
+                            && tokens
+                                .get(at + 1)
+                                .is_some_and(|t| t.kind == Kind::Identifier)
+                        {
+                            at += 2;
+                        }
+                        if tokens.get(at).map(|t| t.text.as_str()) == Some("<") {
+                            at = skip_angles(tokens, at)?;
+                        }
+                        if tokens.get(at).map(|t| t.text.as_str()) == Some("+") {
+                            at += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                }
+            }
+            _ => return None,
+        }
+        if tokens.get(at).map(|t| t.text.as_str()) == Some(",") {
+            at += 1;
+        } else if tokens.get(at).map(|t| t.text.as_str()) != Some(">") {
+            return None;
+        }
+    }
+    None
 }
 
 fn skip_angles(tokens: &[Token], open: usize) -> Option<usize> {

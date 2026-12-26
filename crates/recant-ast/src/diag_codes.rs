@@ -3,7 +3,7 @@
 use crate::diag::{Code, CodeInfo, Kind};
 
 /// Every diagnostic code, in [`Code`] discriminant order.
-pub(crate) const TABLE: &[CodeInfo] = &[
+const CORE: &[CodeInfo] = &[
     row(
         Code::BadCharacter,
         Kind::Lexical,
@@ -412,67 +412,33 @@ pub(crate) const TABLE: &[CodeInfo] = &[
         "more than 100 diagnostics: the first 99 are reported, then this one, and reading stops",
         "",
     ),
-    row(
-        Code::UnknownEdition,
-        Kind::Edition,
-        1,
-        "unknown-edition",
-        "the module declares an edition this compiler does not support",
-        "",
-    ),
-    row(
-        Code::BorrowMutation,
-        Kind::Charge,
-        9,
-        "borrow-mutation",
-        "a shared borrow is written or passed as an exclusive borrow, or an explicit argument borrow mode differs from its parameter",
-        "R-CALL, R-UNCALL",
-    ),
-    row(
-        Code::BorrowConflict,
-        Kind::Charge,
-        10,
-        "borrow-conflict",
-        "two accesses overlap in a call or uncall and at least one requires an exclusive borrow",
-        "R-CALL, R-UNCALL",
-    ),
-    row(
-        Code::PrivateItem,
-        Kind::Visibility,
-        1,
-        "private-item",
-        "a module declares `pub` items and this item is private to that module",
-        "",
-    ),
-    row(
-        Code::UndeclaredCapability,
-        Kind::Effect,
-        1,
-        "undeclared-capability",
-        "a procedure uses a capability (`Burn`, `Horizon`, `Memory`, or `Park`), directly or through a call, that is not listed in its `needs [...]` clause",
-        "",
-    ),
-    row(
-        Code::UndeclaredTrap,
-        Kind::Effect,
-        2,
-        "undeclared-trap",
-        "a procedure may trigger a trap domain (`Bounds`, `DivZero`, `Assert`, `Horizon`, or `Frame`), directly or through a call, that is not listed in its `fails [...]` clause",
-        "",
-    ),
-    row(
-        Code::UnknownEffect,
-        Kind::Effect,
-        3,
-        "unknown-effect",
-        "a `needs [...]` or `fails [...]` clause names an unknown or duplicate effect token or repeats a clause",
-        "",
-    ),
 ];
+
+const TOTAL: usize = CORE.len() + crate::diag_codes_ext::EXTRA.len();
+
+const fn combined() -> [CodeInfo; TOTAL] {
+    let mut out = [CORE[0]; TOTAL];
+    let mut i = 0;
+    while i < CORE.len() {
+        out[i] = CORE[i];
+        i += 1;
+    }
+    let mut j = 0;
+    while j < crate::diag_codes_ext::EXTRA.len() {
+        out[CORE.len() + j] = crate::diag_codes_ext::EXTRA[j];
+        j += 1;
+    }
+    out
+}
+
+const COMBINED: [CodeInfo; TOTAL] = combined();
+
+/// Every diagnostic code, in [`Code`] discriminant order.
+pub(crate) const TABLE: &[CodeInfo] = &COMBINED;
 
 #[rustfmt::skip]
 const fn row(code: Code, kind: Kind, number: u16, name: &'static str, meaning: &'static str, rule: &'static str) -> CodeInfo {
     CodeInfo { code, kind, number, name, meaning, rule }
 }
 
-const _: () = assert!(TABLE.len() == Code::UnknownEffect as usize + 1);
+const _: () = assert!(TABLE.len() == Code::DuplicateTraitImpl as usize + 1);

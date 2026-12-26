@@ -51,6 +51,10 @@ pub struct Law {
 pub const BY_CHECK: &str = "recant_syntax::check";
 #[doc = "The static capability and trap-domain effect check (R-EFF)."]
 pub const BY_EFFECTS: &str = "recant_syntax::effects";
+#[doc = "The compile-time generic monomorphization pass (R-GEN)."]
+pub const BY_GENERICS: &str = "recant_syntax::type_generics";
+#[doc = "The static trait declaration and impl check (R-TRT)."]
+pub const BY_TRAITS: &str = "recant_syntax::traits";
 #[doc = "The module edition check (R-EDT)."]
 pub const BY_EDITION: &str = "recant_syntax::edition";
 /// The park-flag check on R-MIR (`R-CHG`).
@@ -108,7 +112,7 @@ pub const LAWS: &[Law] = &[
         name: "No undefined behavior",
         status: Status::Partial,
         summary: "every operation has a defined result or a defined stop (core.bend `exec`), and names, kinds, arities and constants are checked statically; that a procedure never stops is proved only for a procedure with a contract or an annotated `from` loop (`recant check --prove`; with `invariant` and `decreases` clauses on each loop, for every input)",
-        enforced_by: &[BY_CHECK, BY_EFFECTS, BY_SPEC],
+        enforced_by: &[BY_CHECK, BY_EFFECTS, BY_GENERICS, BY_TRAITS, BY_SPEC],
         codes: &[
             Code::Undeclared,
             Code::UnknownProcedure,
@@ -124,6 +128,12 @@ pub const LAWS: &[Law] = &[
             Code::Import,
             Code::TypeMismatch,
             Code::UndeclaredTrap,
+            Code::GenericArity,
+            Code::GenericBound,
+            Code::UnknownTrait,
+            Code::MissingTraitItem,
+            Code::TraitMismatch,
+            Code::DuplicateTraitImpl,
         ],
     },
     Law {
@@ -192,12 +202,13 @@ pub const LAWS: &[Law] = &[
         name: "Termination and bounded resources",
         status: Status::Partial,
         summary: "a `for` loop has constant bounds and owns its index, a procedure with a fixed-size array parameter does not recurse, a recursion stops when its frames pass 64 words, the cost inference names every loop with no proven bound, and a contract proof shows its run ends within its fuel; a `from` loop with `invariant` and `decreases` clauses is proved to end for every input (its measure falls on each return, so at most 2^32 returns) by `recant check --prove`; an unannotated `from` loop's termination is not proved, and a run is bounded by fuel",
-        enforced_by: &[BY_CHECK, BY_COST, BY_SPEC],
+        enforced_by: &[BY_CHECK, BY_GENERICS, BY_COST, BY_SPEC],
         codes: &[
             Code::IndexWrite,
             Code::ForBounds,
             Code::ParamRecursion,
             Code::Unbounded,
+            Code::GenericRecursion,
         ],
     },
     Law {

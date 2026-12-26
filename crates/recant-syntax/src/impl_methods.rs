@@ -51,7 +51,14 @@ pub(crate) fn definitions(tree: &mut Cst, tokens: &mut Vec<Token>) -> Result<(),
             out.push(item);
             continue;
         }
-        let ty = Reader::new(tokens).name(kids(&item, Identifier)[0])?;
+        let Some(ty_id) = kids(&item, Identifier).first().copied() else {
+            return Err(Diagnostic::new(
+                Code::UnknownStruct,
+                Reader::new(tokens).span(&item),
+                "impl requires a struct or enum defined in this module",
+            ));
+        };
+        let ty = Reader::new(tokens).name(ty_id)?;
         let Some(&is_enum) = types.get(&ty.text) else {
             return Err(Diagnostic::new(
                 Code::UnknownStruct,

@@ -9,11 +9,34 @@ use recant_ast::diag::{Code, Diagnostic};
 use std::collections::{HashMap, HashSet};
 
 pub(crate) fn parameters(proc: &Cst, tokens: &[Token]) -> Result<Vec<Name>, Diagnostic> {
+    let reader = Reader::new(tokens);
     kids(proc, ConstParameters)
         .into_iter()
         .flat_map(|p| kids(p, ConstParameter))
-        .map(|p| Reader::new(tokens).name(kids(p, Identifier)[0]))
+        .map(|p| {
+            let ids = kids(p, Identifier);
+            if let Some(ty) = ids.get(1) {
+                let ty_name = reader.name(ty)?;
+                if ty_name.text != "usize" {
+                    return Err(Diagnostic::new(
+                        Code::InvalidConst,
+                        ty_name.span,
+                        format!(
+                            "const generic parameter type must be `u32` or `usize`, found `{}`",
+                            ty_name.text
+                        ),
+                    ));
+                }
+            }
+            reader.name(ids[0])
+        })
         .collect()
+}
+
+pub(crate) fn has_type_params(node: &Cst) -> bool {
+    kids(node, ConstParameters)
+        .into_iter()
+        .any(|p| !kids(p, TypeParameter).is_empty())
 }
 
 pub(crate) fn export_collisions(
@@ -81,6 +104,19 @@ pub(crate) fn validate(
             globals.insert(name);
         }
     }
+    for decl in header_kids(tree, Declaration) {
+        if let Some(node) = decl.kids.first() {
+            let _ = parameters(node, tokens)?;
+        }
+    }
+    for block in kids(tree, ImplBlock) {
+        let _ = parameters(block, tokens)?;
+        for item in &block.kids {
+            if matches!(item.rule, Procedure | ConstFunction) {
+                let _ = parameters(item, tokens)?;
+            }
+        }
+    }
     for proc in kids(tree, Procedure) {
         let params = parameters(proc, tokens)?;
         if params.is_empty() {
@@ -111,30 +147,42 @@ pub(crate) fn validate(
                 ));
             }
         }
-        check_bindings(proc, tokens, &names)?;
-        let mut scope = names;
-        for decl in kids(proc, ParameterList)
-            .into_iter()
-            .flat_map(|p| kids(p, Parameter))
-            .filter_map(|p| {
-                kids(p, ParameterDeclaration)
-                    .first()
-                    .and_then(|d| d.kids.first())
-            })
+        check_proc_const_params(proc, tokens, &names)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn check_proc_const_params(
+    proc: &Cst,
+    tokens: &[Token],
+    names: &HashSet<String>,
+) -> Result<(), Diagnostic> {
+    if names.is_empty() {
+        return Ok(());
+    }
+    check_bindings(proc, tokens, names)?;
+    let mut scope = names.clone();
+    for decl in kids(proc, ParameterList)
+        .into_iter()
+        .flat_map(|p| kids(p, Parameter))
+        .filter_map(|p| {
+            kids(p, ParameterDeclaration)
+                .first()
+                .and_then(|d| d.kids.first())
+        })
+    {
+        if let Some(name) = binding(decl, tokens)?
+            && !scope.insert(name.text.clone())
         {
-            if let Some(name) = binding(decl, tokens)?
-                && !scope.insert(name.text.clone())
-            {
-                return Err(Diagnostic::new(
-                    Code::Duplicate,
-                    name.span,
-                    format!("parameter `{}` is declared twice", name.text),
-                ));
-            }
+            return Err(Diagnostic::new(
+                Code::Duplicate,
+                name.span,
+                format!("parameter `{}` is declared twice", name.text),
+            ));
         }
-        for body in kids(proc, Statements) {
-            lexical(body, tokens, &mut scope)?;
-        }
+    }
+    for body in kids(proc, Statements) {
+        lexical(body, tokens, &mut scope)?;
     }
     Ok(())
 }

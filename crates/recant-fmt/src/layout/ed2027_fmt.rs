@@ -7,7 +7,7 @@ impl Layout<'_> {
         match node.rule {
             Rule::ModernArrayType | Rule::ConstArrayLiteral | Rule::ConstArrayPattern => {
                 self.at[node.start].space_left = node.start > 0
-                    && !matches!(self.tokens[node.start - 1].text.as_str(), "[" | "(");
+                    && !matches!(self.tokens[node.start - 1].text.as_str(), "[" | "(" | "<");
                 self.children(node, depth);
             }
             Rule::ConstParameters | Rule::ConstArguments | Rule::TypeConstArguments => {
@@ -15,6 +15,33 @@ impl Layout<'_> {
                 self.at[open].tight_left = true;
                 self.at[open].prefix = true;
                 self.at[node.end - 1].tight_left = true;
+                self.children(node, depth);
+            }
+            Rule::TraitDefinition => {
+                self.line(node.start, depth);
+                let mut has_items = false;
+                for child in &node.kids {
+                    let is_item = matches!(
+                        child.rule,
+                        Rule::TraitConstItem | Rule::TraitMethodItem | Rule::TraitConstFnItem
+                    );
+                    if is_item {
+                        self.line(child.start, depth + 1);
+                        has_items = true;
+                    }
+                    self.visit(child, depth + usize::from(is_item));
+                }
+                if has_items {
+                    self.boundary(node.end - 1, depth);
+                } else {
+                    self.at[node.end - 1].tight_left = true;
+                }
+            }
+            Rule::TraitConstItem
+            | Rule::ImplTraitHeader
+            | Rule::TypeParameter
+            | Rule::TraitBounds
+            | Rule::TraitBound => {
                 self.children(node, depth);
             }
             Rule::ImplBlock => {
@@ -37,6 +64,8 @@ impl Layout<'_> {
             Rule::ConstAssert | Rule::ConstAssertStatement => self.children(node, depth),
             Rule::ModuleHeader => self.modern_header(node),
             Rule::ConstFunction
+            | Rule::TraitConstFnItem
+            | Rule::TraitMethodItem
             | Rule::ConstIf
             | Rule::ConstIfExpression
             | Rule::ConstFor
@@ -59,7 +88,9 @@ impl Layout<'_> {
                     if node.rule == Rule::ForStatement && child.rule == Rule::Dot {
                         self.at[child.start + 2].tight_left = true;
                     }
-                    if node.rule == Rule::Procedure && child.rule == Rule::Attribute {
+                    if matches!(node.rule, Rule::Procedure | Rule::TraitMethodItem)
+                        && child.rule == Rule::Attribute
+                    {
                         self.line(child.start, depth);
                         self.line(child.end, depth);
                     }

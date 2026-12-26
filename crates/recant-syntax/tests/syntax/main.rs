@@ -77,6 +77,8 @@ mod enum_tuple_reads;
 mod examples;
 mod expressions;
 mod fuzz;
+mod generics_and_traits;
+mod generics_and_traits_r2;
 mod grammar;
 mod host_enum_payloads;
 mod host_layout_enums;

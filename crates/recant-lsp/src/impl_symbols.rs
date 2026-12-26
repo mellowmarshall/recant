@@ -4,7 +4,19 @@ use recant_syntax::grammar::Rule;
 
 impl Index<'_> {
     pub(crate) fn impl_block(&mut self, block: &Cst) {
-        let Some(name) = block.kids.iter().find(|n| n.rule == Rule::Identifier) else {
+        let trait_head = block.kids.iter().find(|n| n.rule == Rule::ImplTraitHeader);
+        let name_node = block
+            .kids
+            .iter()
+            .find(|n| n.rule == Rule::Identifier)
+            .or_else(|| {
+                block
+                    .kids
+                    .iter()
+                    .find(|n| n.rule == Rule::ModernType)
+                    .map(|ty| find_first_ident(ty).unwrap_or(ty))
+            });
+        let Some(name) = name_node else {
             return;
         };
         let Some(mut owner) = self.symbol(block, Class::Impl, name) else {
@@ -12,7 +24,14 @@ impl Index<'_> {
         };
         let ty = owner.name.clone();
         crate::const_generics::index(block, self.tokens, owner.span, &mut self.symbols);
-        owner.name = format!("impl {ty}");
+        owner.name = if let Some(head) = trait_head
+            && let Some(tid) = head.kids.iter().find(|n| n.rule == Rule::Identifier)
+            && let Some(tok) = self.tokens.get(tid.start)
+        {
+            format!("impl {} for {ty}", tok.text)
+        } else {
+            format!("impl {ty}")
+        };
         for constant in block
             .kids
             .iter()
@@ -114,4 +133,11 @@ impl crate::analysis::Analysis {
                 && p.selection.end <= method.signature.end
         })
     }
+}
+
+fn find_first_ident(node: &Cst) -> Option<&Cst> {
+    if node.rule == Rule::Identifier {
+        return Some(node);
+    }
+    node.kids.iter().find_map(find_first_ident)
 }

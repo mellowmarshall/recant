@@ -76,7 +76,7 @@ fn classify(doc: &Analysis, index: usize) -> Option<(usize, usize)> {
                     Class::Struct => (2, false),
                     Class::Enum => (3, false),
                     Class::Variant => (4, false),
-                    Class::TypeAlias => (1, false),
+                    Class::Trait | Class::TypeParam | Class::TypeAlias => (1, false),
                     Class::Procedure => (if hit.symbol.owner.is_some() { 6 } else { 5 }, false),
                     Class::ConstFunction => (if hit.symbol.owner.is_some() { 6 } else { 5 }, true),
                     Class::Const => (7, true),

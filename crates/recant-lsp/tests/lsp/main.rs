@@ -65,6 +65,7 @@ mod enum_in_enum_aliases;
 mod enum_in_enum_payloads;
 mod enum_payload_substructs;
 mod folding_and_links;
+mod generics_and_traits;
 mod highlight_writes;
 mod hover_docs_turbofish_sig;
 mod hover_secret_quickfix;

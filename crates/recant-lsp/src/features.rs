@@ -250,7 +250,9 @@ pub(crate) fn outline(doc: &Analysis) -> Json {
                 if let Some(scoped) = by_scope.get(&symbol.span) {
                     for &idx in scoped {
                         let child = &symbols[idx];
-                        if child.class == Class::Const || symbol.class == Class::Impl {
+                        if child.class == Class::Const
+                            || matches!(symbol.class, Class::Impl | Class::Trait)
+                        {
                             members.push((child.selection.start, idx, child));
                         }
                     }

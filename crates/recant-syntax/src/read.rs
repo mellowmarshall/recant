@@ -196,6 +196,7 @@ impl<'a> Reader<'a> {
         let mut tokens = self.toks.to_vec();
         let capture_doc = file.is_some_and(|f| f.capture_doc);
         let doc_types = crate::doc_surface::generic_names(capture_doc, &tree, &tokens, &[]);
+        crate::type_generics::prepare(&mut tree, &mut tokens, &mut [])?;
         crate::const_generic_types::prepare(&mut tree, &mut tokens, &mut [])?;
         crate::impl_methods::definitions(&mut tree, &mut tokens).map_err(|d| vec![d])?;
         let mut initial = StructLayout::default();

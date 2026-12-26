@@ -48,7 +48,7 @@ pub(crate) fn normalize(mut node: Cst, tokens: &[Token]) -> Cst {
     }
     if matches!(
         node.rule,
-        ModernEdition | ModernImport | ModernItem | ImplItem | ConstRecordField
+        ModernEdition | ModernImport | ModernItem | ImplItem | TraitItem | ConstRecordField
     ) || (node.rule == ModernParameter
         && matches!(node.kids[0].rule, Parameter | ReceiverParameter))
         || (node.rule == ModernField && node.kids[0].rule == FieldDeclaration)
@@ -207,7 +207,18 @@ fn typed(mut node: Cst, tokens: &[Token]) -> Cst {
     let param = node.rule == ModernParameter;
     if ty.rule == ModernSliceType {
         let mut kids = vec![name];
-        kids.extend(ty.kids.drain(..).filter(|k| k.rule == ScalarType));
+        for k in ty.kids.drain(..) {
+            if k.rule == ScalarType {
+                kids.push(k);
+            } else if k.rule == ModernScalarType {
+                let mut inner = normalize(k, tokens);
+                if inner.kids.len() == 1 && inner.kids[0].rule == ScalarType {
+                    kids.push(inner.kids.remove(0));
+                } else {
+                    kids.push(inner);
+                }
+            }
+        }
         let decl = Cst {
             rule: SliceDeclaration,
             start: node.start,

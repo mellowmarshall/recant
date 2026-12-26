@@ -59,6 +59,7 @@ pub fn modern_only(text: &str) -> bool {
             | KW_IN
             | INCLUSIVE_RANGE
             | "type"
+            | "trait"
             | "impl"
             | "self"
             | "pub"
@@ -199,13 +200,58 @@ pub(crate) fn legacy_pub_modifier(src: &str, toks: &[Token]) -> Option<recant_as
             continue;
         }
         let is_item = match toks[i + 1].text.as_str() {
-            "procedure" | "struct" | "enum" | "const" => true,
-            "fn" => toks.get(i + 3).is_some_and(|t| t.text == "("),
+            "procedure" | "struct" | "enum" | "const" | "trait" => true,
+            "fn" => toks
+                .get(i + 3)
+                .is_some_and(|t| matches!(t.text.as_str(), "(" | "<")),
             "type" => toks.get(i + 3).is_some_and(|t| t.text == "="),
             _ => false,
         };
         if is_item {
             return Some(toks[i].span);
+        }
+    }
+    None
+}
+
+pub(crate) fn legacy_trait_or_generic(
+    src: &str,
+    toks: &[Token],
+) -> Option<(recant_ast::span::Span, &'static str)> {
+    let same_line = |a: &Token, b: &Token| {
+        src.get(a.span.end..b.span.start)
+            .is_some_and(|gap| !gap.contains(['\r', '\n']))
+    };
+    for i in 0..toks.len() {
+        let line_start = i == 0 || !same_line(&toks[i - 1], &toks[i]) || toks[i - 1].text == "]";
+        if line_start
+            && toks[i].text == "trait"
+            && let (Some(name), Some(next)) = (toks.get(i + 1), toks.get(i + 2))
+            && same_line(&toks[i], name)
+            && name.kind == Kind::Identifier
+            && matches!(next.text.as_str(), "{" | "<")
+        {
+            return Some((toks[i].span, "`trait` declarations require edition 2027"));
+        }
+        if line_start
+            && toks[i].text == "impl"
+            && let Some(next) = toks.get(i + 1)
+            && same_line(&toks[i], next)
+            && (next.text == "<"
+                || (next.kind == Kind::Identifier
+                    && toks
+                        .get(i + 2)
+                        .is_some_and(|t| matches!(t.text.as_str(), "for" | "{" | "<"))))
+        {
+            return Some((toks[i].span, "`impl` blocks require edition 2027"));
+        }
+        if matches!(toks[i].text.as_str(), "struct" | "enum" | "procedure")
+            && let (Some(name), Some(angle)) = (toks.get(i + 1), toks.get(i + 2))
+            && same_line(&toks[i], name)
+            && name.kind == Kind::Identifier
+            && angle.text == "<"
+        {
+            return Some((angle.span, "generic parameters require edition 2027"));
         }
     }
     None

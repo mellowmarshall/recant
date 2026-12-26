@@ -38,7 +38,15 @@ impl Expansion {
                     self.units[unit].tree.kids.push(node);
                     continue;
                 }
-                let name = self.name(unit, kids(&node, Identifier)[0])?;
+                let Some(id) = kids(&node, Identifier).first().copied() else {
+                    return Err(self.error(
+                        unit,
+                        &node,
+                        Code::UnknownStruct,
+                        "impl requires a struct or enum name",
+                    ));
+                };
+                let name = self.name(unit, id)?;
                 let params = parameters(&node, &self.units[unit].tokens).map_err(|d| (unit, d))?;
                 self.validate_params(unit, &node, &params)?;
                 let (generic, target) = if let Some(ty) = self.types.get(&name) {

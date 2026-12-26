@@ -5,6 +5,7 @@ use recant_syntax::grammar::Rule;
 use recant_syntax::lexer::Token;
 
 pub(crate) fn index(proc: &Cst, tokens: &[Token], scope: Span, symbols: &mut Vec<Symbol>) {
+    crate::trait_symbols::index_type_params(proc, tokens, scope, symbols);
     for param in proc
         .kids
         .iter()
@@ -52,6 +53,13 @@ pub(crate) fn callee(tokens: &[Token], open: usize) -> Option<usize> {
                 if angles == 0 {
                     return (start >= 2).then(|| start - 2);
                 }
+            }
+            "<" if nest == 0
+                && angles > 1
+                && start >= 1
+                && tokens[start - 1].kind == recant_syntax::lexer::Kind::Identifier =>
+            {
+                angles -= 1;
             }
             _ => {}
         }

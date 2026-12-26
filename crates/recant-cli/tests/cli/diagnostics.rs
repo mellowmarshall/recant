@@ -348,6 +348,41 @@ fn malformed() -> (Vec<Temp>, Vec<(String, String)>) {
             "unknown-effect",
             "edition \"2027\"\nfn main() needs [UnknownCap] { skip }\n".to_string(),
         ),
+        (
+            "generic-arity",
+            "edition \"2027\"\nstruct Pair<T> { a: T, b: T }\np: Pair<u32, u64>\nfn main() { skip }\n"
+                .to_string(),
+        ),
+        (
+            "generic-recursion",
+            "edition \"2027\"\nstruct Node<T> { next: Node<T> }\nn: Node<u32>\nfn main() { skip }\n"
+                .to_string(),
+        ),
+        (
+            "generic-bound",
+            "edition \"2027\"\ntrait Step { fn step(&mut self); }\nstruct Plain { v: u32 }\np: Plain\nfn go<T: Step>(x: &mut T) { cant x.step() }\nfn main() { cant go(&mut p) }\n"
+                .to_string(),
+        ),
+        (
+            "unknown-trait",
+            "edition \"2027\"\nstruct Plain { v: u32 }\nimpl Missing for Plain {}\nfn main() { skip }\n"
+                .to_string(),
+        ),
+        (
+            "missing-trait-item",
+            "edition \"2027\"\ntrait Step { fn step(&mut self); }\nstruct Plain { v: u32 }\nimpl Step for Plain {}\nfn main() { skip }\n"
+                .to_string(),
+        ),
+        (
+            "trait-mismatch",
+            "edition \"2027\"\ntrait Step { fn step(&mut self); }\nstruct Plain { v: u32 }\nimpl Step for Plain { fn step(&self) { skip } }\nfn main() { skip }\n"
+                .to_string(),
+        ),
+        (
+            "duplicate-trait-impl",
+            "edition \"2027\"\ntrait Step { fn step(&mut self); }\nstruct Plain { v: u32 }\nimpl Step for Plain { fn step(&mut self) { self.v += 1 } }\nimpl Step for Plain { fn step(&mut self) { self.v += 2 } }\nfn main() { skip }\n"
+                .to_string(),
+        ),
     ];
     let list = cases
         .iter()

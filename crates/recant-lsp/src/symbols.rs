@@ -12,6 +12,8 @@ pub(crate) enum Class {
     Procedure,
     ConstFunction,
     Impl,
+    Trait,
+    TypeParam,
     TypeAlias,
     Struct,
     Enum,
@@ -27,6 +29,8 @@ impl Class {
         match self {
             Self::Procedure | Self::ConstFunction => 12,
             Self::Impl => 5,
+            Self::Trait => 11,
+            Self::TypeParam => 26,
             Self::Struct | Self::TypeAlias => 23,
             Self::Enum => 10,
             Self::Variant => 22,
@@ -41,6 +45,8 @@ impl Class {
         match self {
             Self::Procedure | Self::ConstFunction => 3,
             Self::Impl => 22,
+            Self::Trait => 8,
+            Self::TypeParam => 25,
             Self::Struct | Self::TypeAlias => 22,
             Self::Enum => 13,
             Self::Variant => 20,
@@ -55,6 +61,8 @@ impl Class {
             Self::Procedure => "procedure",
             Self::ConstFunction => "const fn",
             Self::Impl => "impl",
+            Self::Trait => "trait",
+            Self::TypeParam => "type parameter",
             Self::Struct => "struct",
             Self::TypeAlias => "type alias",
             Self::Enum => "enum",
@@ -99,6 +107,7 @@ impl Symbol {
                     | Class::Const
                     | Class::Struct
                     | Class::Enum
+                    | Class::Trait
                     | Class::TypeAlias
                     | Class::Procedure
             )
@@ -194,6 +203,9 @@ pub(crate) fn index(source: &Source) -> Vec<Symbol> {
     }
     if let Some(tree) = tree {
         for node in &tree.kids {
+            if node.rule == Rule::TraitDefinition {
+                index.trait_definition(node);
+            }
             if node.rule == Rule::ImplBlock {
                 index.impl_block(node);
             }
@@ -274,6 +286,10 @@ impl Index<'_> {
     }
 
     fn declaration(&mut self, node: &Cst, scope: Option<Span>, owner: Option<&str>) {
+        if node.rule == Rule::TraitDefinition {
+            self.trait_definition(node);
+            return;
+        }
         if node.rule == Rule::ConstFunction {
             self.const_function(node);
             return;

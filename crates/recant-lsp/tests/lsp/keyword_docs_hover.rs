@@ -5,7 +5,7 @@ use crate::protocol::*;
 
 const URI: &str = "file:///keyword-docs.rc";
 const FALLBACK: &str = "Recant keyword.";
-const IMPL_DOC: &str = "Defines inherent methods on a struct or enum in this module.";
+const IMPL_DOC: &str = "Defines inherent or trait methods on a type in edition 2027.";
 const EXCHANGE: &str = "Exchanges a zeroed public word with the next input stream word.";
 const END: &str = "XORs 1 into a word when no input stream word is left, else 0.";
 const COMMIT: &str = "Commits a public word to the output stream.";
@@ -358,7 +358,7 @@ fn impl_variable_compared_with_less_than_is_not_treated_as_impl_header() {
     let refs = s.client.result("textDocument/references", refs_params);
     assert_eq!(refs.array().unwrap().len(), 2, "{refs:?}");
     for bad in [
-        "edition \"2027\"\nimpl <x> y {}\n",
+        "edition \"2027\"\nimpl < 1 > y {}\n",
         "edition \"2027\"\nconst fn f() -> u32 { while impl < x > y { break }; 0 }\n",
     ] {
         let hover = s.hover(bad, "impl <", 1);

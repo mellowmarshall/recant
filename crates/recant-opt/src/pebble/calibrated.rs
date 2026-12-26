@@ -22,7 +22,7 @@
 //! A set that is not CALIBRATED with its gate closed is refused: an
 //! UNCALIBRATED price is a caller's choice, not a derivation.
 
-use super::PebbleCost;
+use super::{ParkWeights, PebbleCost, PisaTCostModel};
 use crate::park_opt::ParkPrice;
 use recant_energy::{Cost, Params, WORD_BITS, default_set, per_step};
 
@@ -43,6 +43,13 @@ pub struct Point {
     pub cost: PebbleCost,
     /// The parking weights.
     pub park: ParkPrice,
+}
+
+impl Point {
+    #[doc = "Construct the calibrated PISA-T target cost model for this point."]
+    pub fn pisa_model(&self) -> PisaTCostModel {
+        PisaTCostModel::from(self.cost).with_park(ParkWeights::from(self.park))
+    }
 }
 
 /// `e` E_CMOS in [`UNIT`]s, rounded; `what` names it in a refusal.

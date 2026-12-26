@@ -55,7 +55,10 @@ procedure mfailat
   mfz ^= mbad == 0;
   if mfz then
     mvv ^= ts[mj];
-    mbad ^= mvv + 1 + (mj >= ntok) * nsrc;
+    if imnr then
+      call immvv
+    fi imnr;
+    mbad ^= mvv + 1 + (mj >= ntok) * kmbase;
     burn mvv
   fi mfz;
   burn mfz;
@@ -78,11 +81,17 @@ procedure mwant
 
 procedure mline
   mlz ^= ts[mi];
+  if imnr != 0 then
+    call immlz
+  fi imnr != 0;
   if mi != 0 then
     mla ^= ts[mi - 1];
     mlv ^= tl[mi - 1];
     mla += mlv;
-    burn mlv
+    burn mlv;
+    if imnr != 0 then
+      call immla
+    fi imnr != 0
   fi mi != 0;
   mn5 ^= mla;
   from mn5 == mla do

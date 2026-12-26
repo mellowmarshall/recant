@@ -252,8 +252,17 @@ procedure parse
   call classify;
   call bgstrip;
   if modern then
-    call halias;
-    call mrewrite;
+    call imflat;
+    iqy ^= mbad == 0;
+    if iqy then
+      call halias;
+      call imcalls
+    fi iqy;
+    burn iqy;
+    iqx ^= mbad != 0;
+    if iqx == 0 then
+      call mrewrite
+    fi iqx == 0;
     hlq ^= hsyn != 0 && (mbad == 0 || hsyn < mbad);
     if hlq then
       burn mbad;
@@ -268,11 +277,21 @@ procedure parse
   fi bgq4;
   burn bgq4;
   call lexnums;
+  if iqx != 0 then
+    if lxe != 0 then
+      pp ^= lxe - 1
+    else
+      pp ^= ntok
+    fi lxe != 0;
+    call refuse
+  fi iqx != 0;
+  burn iqx;
   jgy27 ^= jgany != 0;
   if jgy27 then
     call jgexpand
   fi jgy27;
   burn jgy27;
+  call imtsx;
   wmjg ^= jgany != 0 && wmo2 != 0;
   if wmjg then
     rfo ^= wmo2;
@@ -317,7 +336,7 @@ procedure parse
     call refuse
   fi mbad != 0;
   if hae != 0 then
-    mbad ^= hae;
+    rfo ^= hae;
     call refuse
   fi hae != 0;
   if orde != 0 then

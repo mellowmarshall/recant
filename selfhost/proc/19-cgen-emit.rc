@@ -24,7 +24,7 @@ procedure jgsub
   jgsk ^= K_NUMBER;
   jgsc ^= C_NUM;
   jgso ^= ts[jgj2];
-  jgso += 1;
+  call imjgso;
   if jgem == 1 then
     jgy17 ^= jgiv[jgei];
     jgy17 += jgpk - 1;
@@ -156,7 +156,7 @@ procedure jgecall
     jgsl ^= jgil[jgid - 1];
     jgsc ^= C_NAME;
     jgso ^= ts[jgj2 + 1];
-    jgso += 1;
+    call imjgso;
     call jgsyn;
     burn jgso;
     burn jgsc;
@@ -226,7 +226,7 @@ procedure jgemit
     jgsl ^= jgil[jgei];
     jgsc ^= C_NAME;
     jgso ^= ts[jgep + 1];
-    jgso += 1;
+    call imjgso;
     call jgsyn;
     burn jgso;
     burn jgsc;

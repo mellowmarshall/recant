@@ -124,7 +124,7 @@ procedure refuse
     dv ^= bgeof
   fi pp == ntok && bgeof != 0 && modern == 0;
   if pp == ntok && modern then
-    dv += nsrc
+    dv += kmbase
   fi pp == ntok && modern;
   mrf ^= mbad != 0 && mbad - 1 < dv;
   if mrf then
@@ -146,6 +146,9 @@ procedure refuse
     burn dv;
     dv ^= rfo - 1
   fi rfo != 0;
+  if imnr != 0 then
+    call imdv
+  fi imnr != 0;
   kmrw ^= dv >= kmbase && kmnu != 0;
   if kmrw then
     call kremap

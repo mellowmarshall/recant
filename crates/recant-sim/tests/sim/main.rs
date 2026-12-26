@@ -2,6 +2,8 @@
 
 mod delivery_path;
 mod hand_calcs;
+mod photonic_mzi;
+mod resonant_sweep;
 mod retune_harmonic;
 mod stack_3d;
 mod waveform_ballast;

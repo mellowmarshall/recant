@@ -13,6 +13,7 @@ mod residual;
 mod rev_linear;
 mod revnet;
 mod rmir;
+mod tcn;
 mod transformer;
 
 use recant_onnx::Imported;

@@ -35,6 +35,7 @@ use crate::timing::{EX_LEVELS, TICKS};
 use crate::uop::Class;
 
 mod recovery;
+pub(crate) use recovery::reference_prices;
 pub use recovery::{Recovery, TankBalance};
 
 /// Calibration tag attached to every [`TankTrace`] (its `[I]` stage model).
@@ -325,15 +326,26 @@ pub fn trace_core(core: &mut Core, limit: u64, include_hold: bool) -> Result<Tan
 }
 
 fn core_hold(core: &Core) -> u64 {
+    core_bits(core).core()
+}
+
+pub(crate) fn core_bits(core: &Core) -> Bits {
     let nregs = core
         .threads
         .iter()
         .map(|t| t.m.regs.len())
         .max()
         .unwrap_or(32);
-    let mut bits = Bits::of(&core.timing, nregs, &[], 0);
+    let words = core
+        .threads
+        .iter()
+        .map(|t| t.m.prog.len())
+        .max()
+        .unwrap_or(0);
+    let touched: Vec<_> = core.threads.iter().map(|t| t.touched).collect();
+    let mut bits = Bits::of(&core.timing, nregs, &touched, words);
     if core.dual_issue() {
         bits = bits.with_second_lane(&core.timing, nregs);
     }
-    bits.core()
+    bits
 }

@@ -65,4 +65,5 @@ pub mod stop;
 pub mod tank;
 pub mod tank_stream;
 pub mod timing;
+pub mod trace;
 pub mod uop;

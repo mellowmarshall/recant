@@ -34,10 +34,20 @@ struct Rates {
     burn_aj: u64,
 }
 
+pub(crate) fn reference_prices() -> Result<&'static Prices, String> {
+    static PRICES: recant_meter::Once<Result<Prices, String>> = recant_meter::Once::new();
+    PRICES
+        .get_or_init(|| {
+            let (hz, name, _) = calibrate::PICKS[0];
+            Prices::at(&Tables::committed()?, hz, TYPICAL, name)
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
 impl Rates {
     fn committed() -> Result<Self, String> {
-        let (hz, name, _) = calibrate::PICKS[0];
-        let prices = Prices::at(&Tables::committed()?, hz, TYPICAL, name)?;
+        let prices = reference_prices()?;
         let eta = *prices.etas().first().ok_or("missing tank efficiency")?;
         let burn = prices
             .params
@@ -46,7 +56,7 @@ impl Rates {
             .find(|c| c.class == "burn" && c.base == Base::Cmos)
             .ok_or("missing CMOS burn price")?;
         let burn_aj = (prices.cmos.0 * burn.k.lo * 1e18).round() as u64;
-        if hz != PICKS[0].f || !(0.0..=1.0).contains(&eta) || burn_aj == 0 {
+        if prices.hz != PICKS[0].f || !(0.0..=1.0).contains(&eta) || burn_aj == 0 {
             return Err("invalid tank pick, efficiency or burn price".into());
         }
         Ok(Self {

@@ -1,5 +1,9 @@
 //! Resolve imports on disk for the compiler and language server.
 
+pub(crate) use crate::imports_path_keys::{absolutize, ends_with_dir_marker};
+use crate::imports_path_keys::{
+    is_traversable_dir, resolve_relative, resolve_virtual_relative, walk_components,
+};
 use crate::imports_within::{ResolveProbes, within_probes};
 use crate::manifest::Manifest;
 use std::fs;
@@ -45,12 +49,21 @@ pub fn resolve_import_with_manifest_overlay(
     resolve_with(directory(from), manifest, raw, has_virtual)
 }
 
+#[doc = "Resolve an import from `from` strictly offline using a pre-validated optional manifest."]
+pub fn resolve_import_with_manifest_offline(
+    from: &Path,
+    manifest: Option<&Manifest>,
+    raw: &str,
+) -> Result<PathBuf, String> {
+    resolve_with_mode(directory(from), manifest, raw, &|_| false, true)
+}
+
 pub(crate) fn resolve(
     dir: &Path,
     manifest: Option<&Manifest>,
     raw: &str,
 ) -> Result<PathBuf, String> {
-    resolve_with(dir, manifest, raw, &|_| false)
+    resolve_with_mode(dir, manifest, raw, &|_| false, false)
 }
 
 pub(crate) fn resolve_with(
@@ -59,15 +72,26 @@ pub(crate) fn resolve_with(
     raw: &str,
     has_virtual: &dyn Fn(&Path) -> bool,
 ) -> Result<PathBuf, String> {
-    let mut probes = ResolveProbes::default();
-    resolve_with_probes(dir, manifest, raw, has_virtual, &mut probes)
+    resolve_with_mode(dir, manifest, raw, has_virtual, false)
 }
 
-pub(crate) fn resolve_with_probes(
+pub(crate) fn resolve_with_mode(
     dir: &Path,
     manifest: Option<&Manifest>,
     raw: &str,
     has_virtual: &dyn Fn(&Path) -> bool,
+    offline: bool,
+) -> Result<PathBuf, String> {
+    let mut probes = ResolveProbes::default();
+    resolve_with_mode_probes(dir, manifest, raw, has_virtual, offline, &mut probes)
+}
+
+pub(crate) fn resolve_with_mode_probes(
+    dir: &Path,
+    manifest: Option<&Manifest>,
+    raw: &str,
+    has_virtual: &dyn Fn(&Path) -> bool,
+    offline: bool,
     probes: &mut ResolveProbes,
 ) -> Result<PathBuf, String> {
     if raw.is_empty() {
@@ -90,17 +114,15 @@ pub(crate) fn resolve_with_probes(
                 probes,
             );
         }
-        if let Some(project) = manifest
-            && let Some(root) = project.dependencies.get(name)
-        {
-            return within_probes(
-                &project.root().join(root),
-                module,
-                raw,
-                true,
-                has_virtual,
-                probes,
-            );
+        if let Some(project) = manifest {
+            let root = if offline {
+                project.resolve_dependency_root_offline(name)?
+            } else {
+                project.resolve_dependency_root(name)?
+            };
+            if let Some(root) = root {
+                return within_probes(&root, module, raw, true, has_virtual, probes);
+            }
         }
         if manifest.is_some()
             && !matches!(name, "." | "..")
@@ -126,127 +148,11 @@ pub(crate) fn resolve_with_probes(
     Ok(candidate)
 }
 
-fn is_traversable_dir(path: &Path) -> bool {
-    path.is_dir() && fs::metadata(path.join(".")).is_ok_and(|m| m.is_dir())
-}
-
-pub(crate) fn absolutize(path: &Path) -> PathBuf {
-    if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        std::env::current_dir()
-            .map(|cwd| cwd.join(path))
-            .unwrap_or_else(|_| path.to_path_buf())
-    }
-}
-
-fn walk_components(
-    cur: &mut PathBuf,
-    path: &Path,
-    virtual_depth: &mut usize,
-    traversable: &mut bool,
-    allow_virtual: bool,
-) {
-    for comp in path.components() {
-        match comp {
-            Component::CurDir => {
-                if !*traversable && *virtual_depth == 0 {
-                    cur.push(comp.as_os_str());
-                }
-            }
-            Component::ParentDir => {
-                if *virtual_depth > 0 {
-                    cur.pop();
-                    *virtual_depth -= 1;
-                } else if *traversable {
-                    cur.pop();
-                } else {
-                    cur.push(comp.as_os_str());
-                }
-            }
-            Component::RootDir | Component::Prefix(_) => cur.push(comp.as_os_str()),
-            Component::Normal(part) => {
-                cur.push(part);
-                if *virtual_depth > 0 {
-                    if allow_virtual {
-                        *virtual_depth += 1;
-                    } else {
-                        *virtual_depth = 0;
-                        *traversable = false;
-                    }
-                } else if *traversable {
-                    match fs::metadata(&*cur).and_then(|_| fs::canonicalize(&*cur)) {
-                        Ok(canon) => {
-                            *traversable = is_traversable_dir(&canon);
-                            *cur = canon;
-                        }
-                        Err(_) => {
-                            if allow_virtual
-                                && fs::symlink_metadata(&*cur)
-                                    .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
-                            {
-                                *virtual_depth = 1;
-                            } else {
-                                *traversable = false;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-fn resolve_relative(dir: &Path, relative: &Path) -> PathBuf {
-    if dir.is_dir() {
-        return dir.join(relative);
-    }
-    resolve_virtual_relative(dir, relative)
-}
-
-fn resolve_virtual_relative(dir: &Path, relative: &Path) -> PathBuf {
-    let mut cur = PathBuf::new();
-    let mut virtual_depth = 0usize;
-    let mut traversable = true;
-    walk_components(
-        &mut cur,
-        &absolutize(dir),
-        &mut virtual_depth,
-        &mut traversable,
-        true,
-    );
-    walk_components(
-        &mut cur,
-        relative,
-        &mut virtual_depth,
-        &mut traversable,
-        false,
-    );
-    if ends_with_dir_marker(relative) {
-        let mut os = cur.into_os_string();
-        let bytes = relative.as_os_str().as_encoded_bytes();
-        if bytes.ends_with(b"/.") || bytes.ends_with(b"\\.") {
-            os.push("/.");
-        } else {
-            os.push("/");
-        }
-        return PathBuf::from(os);
-    }
-    cur
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum ImportKey {
     Existing(PathBuf),
     Missing(PathBuf),
     DirMarker(PathBuf),
-}
-
-pub(crate) fn ends_with_dir_marker(path: &Path) -> bool {
-    let bytes = path.as_os_str().as_encoded_bytes();
-    bytes.ends_with(b"/")
-        || bytes.ends_with(b"/.")
-        || (cfg!(windows) && (bytes.ends_with(b"\\") || bytes.ends_with(b"\\.")))
 }
 
 pub(crate) fn resolve_import_key(path: &Path) -> ImportKey {

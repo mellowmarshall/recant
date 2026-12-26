@@ -3,6 +3,15 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define RC_ABI_VERSION 1u
+#if defined(__aarch64__) || defined(_M_ARM64)
+#define RC_TARGET_AARCH64 1
+#else
+#define RC_TARGET_AARCH64 0
+#endif
+typedef char rc_abi_u32_size[(sizeof(uint32_t) == 4) ? 1 : -1];
+typedef char rc_abi_u64_size[(sizeof(uint64_t) == 8) ? 1 : -1];
+
 #define RC_SCHECK 0
 #define RC_SASSERT 1
 #define RC_SFUEL 2

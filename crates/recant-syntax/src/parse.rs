@@ -243,6 +243,16 @@ pub(crate) fn parse_file_with(
     run_on_parse_stack(src, Some(&file))
 }
 
+pub(crate) fn parse_file_with_offline(
+    path: &Path,
+    src: &str,
+    read: &ReadImport<'_>,
+) -> Result<(Program, Found, &'static str), Vec<Diagnostic>> {
+    let mut file = FileContext::new(path, read).map_err(|d| vec![d])?;
+    file.offline = true;
+    run_on_parse_stack(src, Some(&file))
+}
+
 fn run_on_parse_stack(
     src: &str,
     file: Option<&FileContext<'_>>,

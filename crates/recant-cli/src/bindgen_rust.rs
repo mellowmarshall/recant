@@ -1,9 +1,12 @@
+use super::abi::{KernelAbi, Target};
+use super::abi_frame::emit_rust_abi;
 use super::plan::{ProcPlan, StepPlan, TailPlan};
 use super::{Kernel, Transfer, read_values};
 use recant_mir::ir::{BinOp, Expr, FlagOp, Instr, Proc, ShiftOp, UpdateOp, Value};
 use recant_syntax::host_layout::{Field, Kind};
 
-pub(super) fn generate(k: &Kernel) -> String {
+pub(super) fn generate(k: &Kernel, target: Target) -> String {
+    let abi = KernelAbi::compute(k);
     let mut out = String::from(
         "#[derive(Clone, Copy, Debug, PartialEq, Eq)]\n#[allow(dead_code, clippy::enum_variant_names)]\npub enum RecantStop { SAssert, SMem, SHorizon, SParked, SNull, SCheck }\n",
     );
@@ -58,6 +61,7 @@ pub(super) fn generate(k: &Kernel) -> String {
         }
         out += "s.recant_flags = g;\nOk(())\n}\n";
     }
+    out += &emit_rust_abi(k, &abi, target);
     out
 }
 

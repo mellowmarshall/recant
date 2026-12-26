@@ -115,6 +115,7 @@ mod queries;
 mod range_formatting;
 mod ranged_for_types;
 mod receiver_completion_hints;
+mod remote_deps_lsp;
 mod rename_files_did;
 mod rename_files_will;
 mod reversible_extract_refactor;

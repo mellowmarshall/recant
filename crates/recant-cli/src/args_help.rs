@@ -29,8 +29,8 @@ pub fn usage() -> String {
   recant mir FILE.rc [--opt [--opt-pebble]] [--opt-park] [--opt-sched] [--dot | --json] [--proc NAME] [--stats | --callgraph]
                  [--invert] [--zero-burn] [-o OUT]
                  [--stdin-filepath PATH] (input: FILE.rc|-)
-  recant bindgen FILE.rc --lang c|rust|python|py|cpp|c++|go|ts|typescript|js|javascript [--out FILE] [--name PREFIX]
-                 [--opt] [--consts] [--check [--diff]] [--json] [--zero-burn]
+  recant bindgen FILE.rc --lang c|rust|python|py|cpp|c++|go|ts|typescript|js|javascript [--target host|aarch64|x86_64|thumbv7em]
+                 [--out FILE] [--name PREFIX] [--opt] [--consts] [--check [--diff]] [--json] [--zero-burn]
                  [--stdin-filepath PATH] (input: FILE.rc|-)
   recant build FILE.rc [-o OUT] [--emit asm|c] [--opt [--opt-pebble]] [--opt-park] [--opt-sched] [--msize N] [--budgets FILE]
                    [--stats] [--json] [--zero-burn] [--stdin-filepath PATH] (input: FILE.rc|-)

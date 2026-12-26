@@ -5,6 +5,10 @@ use recant_mir::ir::{Dir, Expr, Instr, Module, Proc, Value};
 use recant_syntax::host_layout::Layout;
 use std::collections::{BTreeMap, BTreeSet};
 
+#[path = "bindgen_abi.rs"]
+pub mod abi;
+#[path = "bindgen_abi_frame.rs"]
+mod abi_frame;
 #[path = "bindgen_args.rs"]
 pub mod args;
 #[path = "bindgen_c.rs"]
@@ -93,9 +97,9 @@ pub fn command(args: &args::Args) -> Result<Exit, Exit> {
         return json::report(args, &Status::Refused, burn_sites, &stats);
     }
     let text = if args.lang == "c" {
-        c::generate(&kernel)
+        c::generate(&kernel, args.target)
     } else if args.lang == "rust" {
-        rust::generate(&kernel)
+        rust::generate(&kernel, args.target)
     } else if matches!(args.lang.as_str(), "cpp" | "c++") {
         cpp::generate(&kernel)
     } else if args.lang == "go" {

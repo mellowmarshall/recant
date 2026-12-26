@@ -105,6 +105,7 @@ mod manifest;
 mod multi_dim;
 mod nested_structs;
 mod pattern_and_scalar_match;
+mod pkg_remote_lock;
 mod proc_infer_holes;
 mod proc_infer_holes_errors;
 mod readme;

@@ -30,6 +30,7 @@ pub(crate) struct FileContext<'a> {
     pub(crate) layout_cpp: bool,
     pub(crate) capture_consts: bool,
     pub(crate) capture_doc: bool,
+    pub(crate) offline: bool,
 }
 
 impl<'a> FileContext<'a> {
@@ -114,6 +115,7 @@ impl<'a> FileContext<'a> {
             layout_cpp: false,
             capture_consts: false,
             capture_doc,
+            offline: false,
         }
     }
 
@@ -150,6 +152,7 @@ impl<'a> FileContext<'a> {
             layout_cpp: false,
             capture_consts: false,
             capture_doc: false,
+            offline: self.offline,
         })
     }
 }

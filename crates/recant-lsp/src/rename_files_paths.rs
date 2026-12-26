@@ -3,6 +3,10 @@
 //! `workspace/didRenameFiles` (#1847).
 
 use crate::imports::{entry_key, path_key, valid_named_module};
+use crate::rename_files_rel::{
+    guard_relative, has_invalid_string_char, has_trailing_slash, named_suffix, normalize_lexical,
+    parent_dir, relative_path, strip_entry_prefix,
+};
 use crate::utf16::file_path;
 use recant_syntax::manifest::{self, Manifest};
 use std::collections::BTreeSet;
@@ -310,10 +314,13 @@ fn resolve_pre_target(
             return Some(PreTarget::Std(root.join(module)));
         }
         if let Some(project) = manifest
-            && let Some(dep_rel) = project.dependencies.get(name)
+            && project.has_dependency(name)
             && valid_named_module(module)
         {
-            let dep_root = project.root().join(dep_rel);
+            let dep_root = project
+                .resolve_dependency_root_offline(name)
+                .ok()
+                .flatten()?;
             let direct = dep_root.join(module);
             let src = dep_root.join("src").join(module);
             let chosen =
@@ -398,8 +405,10 @@ fn dep_suffix(
     dep_name: &str,
     map: &RenameMap,
 ) -> Option<String> {
-    let dep_rel = project.dependencies.get(dep_name)?;
-    let dep_root = project.root().join(dep_rel);
+    let dep_root = project
+        .resolve_dependency_root_offline(dep_name)
+        .ok()
+        .flatten()?;
     let src_root = dep_root.join("src");
     if let Some(rel) = named_suffix(target, &src_root)
         && !map.exists_after(&dep_root.join(&rel))
@@ -407,120 +416,4 @@ fn dep_suffix(
         return Some(rel);
     }
     named_suffix(target, &dep_root)
-}
-
-fn named_suffix(target: &Path, root: &Path) -> Option<String> {
-    let root_key = path_key(root);
-    let rel = target.strip_prefix(&root_key).ok()?;
-    if !valid_named_module(rel) {
-        return None;
-    }
-    slash_path(rel)
-}
-
-fn relative_path(from_dir: &Path, to_file: &Path) -> Option<String> {
-    let from = normalize_lexical(&path_key(from_dir));
-    let to = normalize_lexical(to_file);
-    let from_parts: Vec<_> = from.components().collect();
-    let to_parts: Vec<_> = to.components().collect();
-    let common = from_parts
-        .iter()
-        .zip(&to_parts)
-        .take_while(|(a, b)| a == b)
-        .count();
-    if common == 0 {
-        return None;
-    }
-    let mut out = PathBuf::new();
-    for part in &from_parts[common..] {
-        if matches!(part, Component::Normal(_)) {
-            out.push("..");
-        }
-    }
-    for part in &to_parts[common..] {
-        out.push(part.as_os_str());
-    }
-    if out.as_os_str().is_empty() {
-        return None;
-    }
-    slash_path(&out)
-}
-
-fn guard_relative(rel: String, raw: &str, manifest: Option<&Manifest>) -> String {
-    if rel.starts_with("./") || rel.starts_with("../") {
-        return rel;
-    }
-    if let Some((first, _)) = rel.split_once('/') {
-        let collides =
-            first == "std" || manifest.is_some_and(|m| m.dependencies.contains_key(first));
-        if collides {
-            return format!("./{rel}");
-        }
-    }
-    if raw.starts_with("./") {
-        return format!("./{rel}");
-    }
-    rel
-}
-
-fn slash_path(path: &Path) -> Option<String> {
-    let mut parts = Vec::new();
-    for comp in path.components() {
-        match comp {
-            Component::Normal(seg) => parts.push(seg.to_str()?),
-            Component::ParentDir => parts.push(".."),
-            Component::CurDir => {}
-            Component::RootDir | Component::Prefix(_) => return None,
-        }
-    }
-    (!parts.is_empty()).then(|| parts.join("/"))
-}
-
-fn has_invalid_string_char(s: &str) -> bool {
-    s.chars()
-        .any(|c| matches!(c, '"' | '\\' | '\r' | '\n' | '\0'))
-}
-
-fn has_trailing_slash(uri: &str) -> bool {
-    uri.ends_with('/') || uri.ends_with("%2F") || uri.ends_with("%2f")
-}
-
-pub(crate) fn parent_dir(path: &Path) -> &Path {
-    path.parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."))
-}
-
-fn normalize_lexical(path: &Path) -> PathBuf {
-    let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-    let mut out = PathBuf::new();
-    for comp in abs.components() {
-        match comp {
-            Component::Prefix(p) => out.push(p.as_os_str()),
-            Component::RootDir => out.push(Component::RootDir.as_os_str()),
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            Component::Normal(seg) => out.push(seg),
-        }
-    }
-    out
-}
-
-fn strip_entry_prefix(path: &Path, prefix: &Path) -> Option<PathBuf> {
-    let mut tail = Vec::new();
-    let mut cur = path;
-    loop {
-        if entry_key(cur) == prefix {
-            let mut out = PathBuf::new();
-            for seg in tail.into_iter().rev() {
-                out.push(seg);
-            }
-            return Some(out);
-        }
-        let name = cur.file_name()?;
-        tail.push(name);
-        cur = cur.parent()?;
-    }
 }

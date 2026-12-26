@@ -98,6 +98,7 @@ mod imports_decls;
 mod imports_identity;
 mod imports_load;
 mod imports_path;
+mod imports_path_keys;
 mod imports_payloads;
 mod imports_span;
 mod imports_within;
@@ -121,6 +122,11 @@ mod params;
 pub mod parse;
 pub mod pegcheck;
 pub mod phases;
+pub mod pkg;
+pub mod pkg_dep;
+mod pkg_fetch;
+pub mod pkg_lock;
+mod pkg_sha256;
 pub mod print;
 mod read;
 mod read_bytes;
@@ -164,8 +170,8 @@ mod with_invert;
 mod with_uncompute;
 
 pub use imports_path::{
-    resolve_import, resolve_import_with_manifest, resolve_import_with_manifest_overlay,
-    stdlib_roots,
+    resolve_import, resolve_import_with_manifest, resolve_import_with_manifest_offline,
+    resolve_import_with_manifest_overlay, stdlib_roots,
 };
 pub use literals::decode_byte_string;
 pub use parse::{parse, parse_file};

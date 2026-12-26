@@ -15,155 +15,19 @@ use recant_sim::scenario::{
 };
 use recant_sim::stack_3d::{Stack3dInputs, Stack3dResult, analyze_3d_stack};
 
-use crate::calibrate::{Inputs, Pick, TYPICAL, corner_energy, pick};
+use crate::calibrate::{Inputs, Pick, TYPICAL, pick_detail};
+use crate::measured::Table;
 
-/// Authoritative Baseline A PicoRV32 OpenROAD ASAP7 place-and-route log (#22).
-const BASELINE_A_PNR_LOG: &str = include_str!("../../recant-baseline/tests/data/pnr.log");
-
-/// Parses the OpenROAD `[INFO IFP-0102] Core area: <N> um^2` line and returns
-/// the core area in cm² (`1 µm² = 1e-8 cm²`).
-pub fn parse_pnr_core_area_cm2(log: &str) -> Result<f64, String> {
-    let mut found: Option<f64> = None;
-    for line in log.lines() {
-        let Some(rest) = line.strip_prefix("[INFO IFP-0102] Core area:") else {
-            continue;
-        };
-        let mut parts = rest.split_whitespace();
-        let num_str = parts
-            .next()
-            .ok_or_else(|| format!("missing core area value in `{line}`"))?;
-        let unit = parts
-            .next()
-            .ok_or_else(|| format!("missing core area unit in `{line}`"))?;
-        if unit != "um^2" || parts.next().is_some() {
-            return Err(format!("expected `<area> um^2` in `{line}`"));
-        }
-        let area_um2: f64 = num_str
-            .parse()
-            .map_err(|e| format!("invalid core area `{num_str}` in `{line}`: {e}"))?;
-        if !area_um2.is_finite() || area_um2 <= 0.0 {
-            return Err(format!("non-positive core area {area_um2} in `{line}`"));
-        }
-        if found.is_some() {
-            return Err("multiple `[INFO IFP-0102] Core area:` lines in pnr.log".into());
-        }
-        found = Some(area_um2 * 1e-8);
-    }
-    found.ok_or_else(|| "missing `[INFO IFP-0102] Core area:` line in pnr.log".into())
-}
-
-/// Baseline A PicoRV32 OpenROAD ASAP7 core area in cm², parsed directly from
-/// `crates/recant-baseline/tests/data/pnr.log` (`[Baseline A]`).
-pub fn baseline_a_core_area_cm2() -> Result<f64, String> {
-    parse_pnr_core_area_cm2(BASELINE_A_PNR_LOG)
-}
-
-/// Assumed Recant-Core single-core area multiplier over Baseline A PicoRV32 `[I]`.
-pub const RECANT_CORE_AREA_SCALE: f64 = 2.5;
-
-/// Parked node voltage upset tolerance, V `[I]`.
-pub const SEU_V_TOL_V: f64 = 0.20;
-/// Sensitive silicon collection depth, µm `[I]`.
-pub const SEU_COLLECT_DEPTH_UM: f64 = 0.05;
-/// Sensitive bit cross-section, cm² `[I]`.
-pub const SEU_SENSITIVE_AREA_CM2: f64 = 1.0e-10;
-/// Logical data bits per ECC word `[I]`.
-pub const SEU_DATA_BITS: u32 = 64;
-/// ECC parity bits per word (SEC-DED) `[I]`.
-pub const SEU_PARITY_BITS: u32 = 8;
-/// Reference LEO particle flux, particles/(cm²·s) `[I]`.
-pub const SEU_FLUX_LEO_PER_CM2_S: f64 = 1.0e-2;
-/// Reference GEO/SAA particle flux, particles/(cm²·s) `[I]`.
-pub const SEU_FLUX_GEO_SAA_PER_CM2_S: f64 = 1.0;
-/// LEO scrub interval, seconds `[I]`.
-pub const SEU_SCRUB_LEO_S: f64 = 0.1;
-/// GEO/SAA scrub interval, seconds `[I]`.
-pub const SEU_SCRUB_GEO_S: f64 = 1.0e-3;
-/// Scrub operation cost in multiples of total 2LAL ring energy/cycle `[I]`.
-pub const SEU_SCRUB_RING_MULT: f64 = 4.0;
-/// Supply voltage of the `#16` SRAM buffer DC leakage proxy measurement, V `[I]`.
-pub const SEU_SRAM_PROXY_VDD_V: f64 = 0.55;
-/// `#16` SRAM `0.55 V` buffer DC leakage (`2.97 pW`), extrapolated as `[I]`
-/// proxy to `0.70 V` / `0.60 V` (no committed TSV row at `0.70`/`0.60 V`).
-pub const SEU_SRAM_055V_LEAK_PROXY_W: f64 = 2.97e-12;
-
-/// Orbital radiator emissivity `[I]`.
-pub const RADIATOR_EMISSIVITY: f64 = 0.90;
-/// Orbital radiator rejecting temperature, K `[I]`.
-pub const RADIATOR_TEMP_K: f64 = 300.0;
-/// Orbital radiator faces (`1.0` single-sided) `[I]`.
-pub const RADIATOR_FACES: f64 = 1.0;
-
-/// Step overhead multiplier for Tier A kernel-scale orbital sensitivity `[I]`.
-pub const ORBITAL_OVERHEAD_TIER_A: f64 = 2.0;
-/// Step overhead multiplier for spill-bound kernel orbital sensitivity `[I]`.
-pub const ORBITAL_OVERHEAD_SPILL: f64 = 10.0;
-
-/// Unloaded in-package tank inductor quality factor `[I]`.
-pub const STACK_Q_TANK: f64 = 200.0;
-/// Per-tier rail capacitance, single-sourced from [`crate::calibrate::BANK_C_REF_F`]
-/// (also re-exported as `recant_spice::bank::C_REF`), F `[I]`.
-pub use crate::calibrate::BANK_C_REF_F as STACK_TIER_LOAD_F;
-/// Inter-tier parasitic capacitance added to `C_tank` per boundary, F `[I]`.
-pub const STACK_INTER_TIER_CAP_F: f64 = 2.0e-12;
-/// Package capacitance on the tank node, F `[I]`.
-pub const STACK_PKG_CAP_F: f64 = 5.0e-12;
-/// Package series resistance to tier 1, Ω `[I]`.
-pub const STACK_PKG_OHM: f64 = 0.05;
-/// Package series inductance to tier 1, H `[I]`.
-pub const STACK_PKG_H: f64 = 0.5e-9;
-/// Reference harmonic phase margin for tier-to-tier skew, degrees.
-pub const STACK_PHASE_MARGIN_DEG: f64 = 2.0;
-/// Hybrid-bond inter-tier vertical power-clock segment `[I]`.
-pub const STACK_HYBRID_BONDS: Segment = Segment {
-    ohm: 0.5,
-    henry: 10.0e-12,
-    parallel: 100,
+pub use crate::scenario_params::{
+    ASAP7_FLAVORS, ORBITAL_OVERHEAD_SPILL, ORBITAL_OVERHEAD_TIER_A, RADIATOR_EMISSIVITY,
+    RADIATOR_FACES, RADIATOR_TEMP_K, RECANT_CORE_AREA_SCALE, SEU_COLLECT_DEPTH_UM, SEU_DATA_BITS,
+    SEU_FLUX_GEO_SAA_PER_CM2_S, SEU_FLUX_LEO_PER_CM2_S, SEU_PARITY_BITS, SEU_SCRUB_GEO_S,
+    SEU_SCRUB_LEO_S, SEU_SCRUB_RING_MULT, SEU_SENSITIVE_AREA_CM2, SEU_SRAM_055V_LEAK_PROXY_W,
+    SEU_SRAM_PROXY_VDD_V, SEU_V_TOL_V, STACK_HYBRID_BONDS, STACK_INTER_TIER_CAP_F,
+    STACK_PHASE_MARGIN_DEG, STACK_PKG_CAP_F, STACK_PKG_H, STACK_PKG_OHM, STACK_Q_TANK,
+    STACK_TIER_LOAD_F, STACK_TIERS, STACK_TSV_ARRAY, TID_REPORT_SHIFTS_V, TID_REPORT_VDDS_V,
+    TID_SHIFTS_V, baseline_a_core_area_cm2, parse_pnr_core_area_cm2,
 };
-/// TSV-array inter-tier vertical power-clock segment `[I]`.
-pub const STACK_TSV_ARRAY: Segment = Segment {
-    ohm: 2.0,
-    henry: 50.0e-12,
-    parallel: 20,
-};
-
-/// Supply voltages rendered in the TID sweep tables, V.
-pub const TID_REPORT_VDDS_V: [f64; 2] = [0.70, 0.60];
-/// Shift columns rendered in the TID sweep tables, V (subset of [`TID_SHIFTS_V`]).
-pub const TID_REPORT_SHIFTS_V: [f64; 3] = [0.0, 0.050, 0.100];
-
-/// Worst-case ASAP7 device thresholds from `#16` SPICE sweeps:
-/// `SLVT`, `LVT`, `RVT` (`SS −40 °C` `[SIM]`); `SRAM` (`2·max|V_t| = 0.834 V`
-/// worst in `#16`, half-value `0.417 V` `[SIM/I]` — separate `V_tn`/`|V_tp|`
-/// and corner not tabulated in `#16`).
-pub const ASAP7_FLAVORS: [FlavorVt; 4] = [
-    FlavorVt {
-        name: "SLVT",
-        vtn_v: 0.190,
-        vtp_abs_v: 0.212,
-    },
-    FlavorVt {
-        name: "LVT",
-        vtn_v: 0.252,
-        vtp_abs_v: 0.273,
-    },
-    FlavorVt {
-        name: "RVT",
-        vtn_v: 0.320,
-        vtp_abs_v: 0.334,
-    },
-    FlavorVt {
-        name: "SRAM",
-        vtn_v: 0.417,
-        vtp_abs_v: 0.417,
-    },
-];
-
-/// TID threshold-shift sweep points (V) evaluated against `V_dd >= 2·max|V_t|`.
-pub const TID_SHIFTS_V: [f64; 6] = [0.0, 0.025, 0.050, 0.075, 0.100, 0.150];
-
-/// Standard 3D stack tier counts evaluated for power-clock delivery and thermal density.
-pub const STACK_TIERS: [u32; 4] = [1, 2, 4, 8];
 
 /// Baseline A representative workload selected at the median `pj_per_instr` of
 /// `data/baseline_a.tsv` so energy and throughput come from one consistent row.
@@ -181,24 +45,33 @@ pub struct BaselineSummary {
 
 /// Extracts the median-energy workload row from `data/baseline_a.tsv`.
 pub fn baseline_summary(i: &Inputs<'_>) -> Result<BaselineSummary, String> {
-    let rows = i.baseline.select(&[])?;
-    if rows.is_empty() {
+    let base = i.baseline;
+    if base.rows.is_empty() {
         return Err("baseline_a.tsv has no workload rows".into());
     }
-    let clock_hz = i.baseline.named_num("clock_hz")?;
-    let mut items = Vec::with_capacity(rows.len());
-    for r in &rows {
-        let name = r.cell("workload")?.to_string();
-        let e = r.num("energy_nj")? * 1e-9;
-        let cyc = r.num("cycles")?;
-        let ret = r.num("retired")?;
+    let clock_hz = base.named_num("clock_hz")?;
+    let workload_col = base.col("workload")?;
+    let energy_col = base.col("energy_nj")?;
+    let cycles_col = base.col("cycles")?;
+    let retired_col = base.col("retired")?;
+    let mut items = Vec::with_capacity(base.rows.len());
+    for (idx, r) in base.rows.iter().enumerate() {
+        let name = r[workload_col].as_str();
+        let e = Table::parse_cell(idx, "energy_nj", &r[energy_col])? * 1e-9;
+        let cyc = Table::parse_cell(idx, "cycles", &r[cycles_col])?;
+        let ret = Table::parse_cell(idx, "retired", &r[retired_col])?;
+        if !cyc.is_finite() || cyc <= 0.0 || !ret.is_finite() || ret <= 0.0 {
+            let msg =
+                format!("baseline_a.tsv `{name}`: non-positive cycles ({cyc}) or retired ({ret})");
+            return Err(msg);
+        }
         items.push((e / ret, clock_hz * ret / cyc, name));
     }
     items.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let (j, ops, name) = items[items.len() / 2].clone();
+    let (j, ops, name) = items[items.len() / 2];
     Ok(BaselineSummary {
         clock_hz,
-        median_workload: name,
+        median_workload: name.to_string(),
         median_j_per_instr: j,
         median_ops_per_s: ops,
     })
@@ -261,11 +134,13 @@ pub fn compute_pick(
     hz: f64,
     name: &'static str,
 ) -> Result<PickScenarios, String> {
-    let p = pick(i, hz, TYPICAL)?;
-    let (tt_corner, tt_temp) = ("TT", "25");
+    let detail = pick_detail(i, hz, TYPICAL)?;
+    let p = detail.pick;
+    let (tt_corner, tt_temp) = TYPICAL;
     let (ss_corner, ss_temp) = ("SS", "125");
-    let (e_tt, d_tt, (rf_own_tt, rf_dlv_tt)) = corner_energy(i, hz, (tt_corner, tt_temp))?;
-    let (e_ss125, d_ss125, _) = corner_energy(i, hz, (ss_corner, ss_temp))?;
+    let (e_tt, d_tt) = (p.e_cell, p.d);
+    let (rf_own_tt, rf_dlv_tt) = (p.hold_bit, detail.rf_dlv_bit);
+    let (e_ss125, d_ss125) = (detail.e_ss125, detail.d_ss125);
     let baseline_area_cm2 = baseline_a_core_area_cm2()?;
     let node_f = ASAP7
         .park_node_f
@@ -352,37 +227,27 @@ pub fn compute_pick(
         ),
     ];
     let recant_area = baseline_area_cm2 * RECANT_CORE_AREA_SCALE;
-    let step_j = |e_cell: f64, d: f64, eta: f64| e_cell + (1.0 - eta) * d;
-    let thermal_pair = |e_pair: (f64, f64),
-                        d_pair: (f64, f64),
-                        eta: f64,
-                        steps_per_op: f64,
-                        tiers: u32|
-     -> Result<(ThermalComparison, ThermalComparison), String> {
-        let make = |e_step: f64| {
-            compare_thermal(&ThermalInputs {
-                cmos_j_per_op: base.median_j_per_instr,
-                cmos_ops_per_s: base.median_ops_per_s,
-                cmos_core_area_cm2: baseline_area_cm2,
-                recant_j_per_cmos_op: e_step * steps_per_op,
-                recant_steps_per_cmos_op: steps_per_op,
-                recant_clock_hz: p.hz,
-                recant_core_area_cm2: recant_area,
-                tiers,
-                radiator_emissivity: RADIATOR_EMISSIVITY,
-                radiator_temp_k: RADIATOR_TEMP_K,
-                radiator_faces: RADIATOR_FACES,
-            })
-            .map_err(|e| format!("{name} thermal: {e}"))
-        };
-        Ok((
-            make(step_j(e_pair.0, d_pair.0, eta))?,
-            make(step_j(e_pair.1, d_pair.1, eta))?,
-        ))
+    let thermal_one = |e_cell: f64, d: f64, eta: f64, steps_per_op: f64, tiers: u32| {
+        let e_step = e_cell + (1.0 - eta) * d;
+        compare_thermal(&ThermalInputs {
+            cmos_j_per_op: base.median_j_per_instr,
+            cmos_ops_per_s: base.median_ops_per_s,
+            cmos_core_area_cm2: baseline_area_cm2,
+            recant_j_per_cmos_op: e_step * steps_per_op,
+            recant_steps_per_cmos_op: steps_per_op,
+            recant_clock_hz: p.hz,
+            recant_core_area_cm2: recant_area,
+            tiers,
+            radiator_emissivity: RADIATOR_EMISSIVITY,
+            radiator_temp_k: RADIATOR_TEMP_K,
+            radiator_faces: RADIATOR_FACES,
+        })
+        .map_err(|e| format!("{name} thermal: {e}"))
     };
 
-    let mut stack_rows = Vec::new();
-    let mut stack_eta_3d = Vec::new();
+    let stack_cap = interconnects.len() * STACK_TIERS.len();
+    let mut stack_rows = Vec::with_capacity(stack_cap);
+    let mut stack_eta_3d = Vec::with_capacity(stack_cap);
     for (ic_label, hop) in &interconnects {
         for tiers in STACK_TIERS {
             let s = analyze_3d_stack(&Stack3dInputs {
@@ -404,8 +269,8 @@ pub fn compute_pick(
             let eta_hi_3d = s
                 .eta_3d_for_ct_per_delivered(eta_hi, p.r.1)
                 .map_err(|e| format!("{name} 3D {ic_label} {tiers}T hi: {e}"))?;
-            let (t_lo, _) = thermal_pair(e_tt, d_tt, eta_lo_3d, 1.0, tiers)?;
-            let (_, t_hi) = thermal_pair(e_tt, d_tt, eta_hi_3d, 1.0, tiers)?;
+            let t_lo = thermal_one(e_tt.0, d_tt.0, eta_lo_3d, 1.0, tiers)?;
+            let t_hi = thermal_one(e_tt.1, d_tt.1, eta_hi_3d, 1.0, tiers)?;
             stack_rows.push((ic_label.clone(), s, t_lo, t_hi));
             stack_eta_3d.push((eta_lo_3d, eta_hi_3d));
         }
@@ -461,7 +326,8 @@ pub fn compute_pick(
     ];
     let mut orbital_thermal = Vec::with_capacity(cases.len());
     for (label, tag, e_pair, d_pair, eta, ratio) in cases {
-        let (t_lo, t_hi) = thermal_pair(e_pair, d_pair, eta, ratio, 1)?;
+        let t_lo = thermal_one(e_pair.0, d_pair.0, eta, ratio, 1)?;
+        let t_hi = thermal_one(e_pair.1, d_pair.1, eta, ratio, 1)?;
         orbital_thermal.push((label, tag, t_lo, t_hi));
     }
 
@@ -526,5 +392,31 @@ mod tests {
             "Hybrid bonds (64x 0.7 ohm, 15 pH)"
         );
         assert_eq!(STACK_TIER_LOAD_F, crate::calibrate::BANK_C_REF_F);
+    }
+
+    #[test]
+    fn baseline_summary_rejects_empty_and_non_positive_divisors() {
+        let stub = Table::parse("k\n", "k").expect("stub");
+        let make = |text: &str| {
+            let base = Table::parse(text, "workload").expect("base");
+            let inp = Inputs {
+                datapath: &stub,
+                baseline: &base,
+                bank: &stub,
+                assumed: "",
+                exch: &stub,
+            };
+            baseline_summary(&inp)
+        };
+        let hdr = "flops\t1953\nclock_hz\t500000000\nworkload\tcycles\tretired\tenergy_nj\n";
+        assert!(make(hdr).is_err());
+        assert!(make(&format!("{hdr}w\t0\t10\t1.0\n")).is_err());
+        assert!(make(&format!("{hdr}w\t-5\t10\t1.0\n")).is_err());
+        assert!(make(&format!("{hdr}w\t10\t0\t1.0\n")).is_err());
+        assert!(make(&format!("{hdr}w\t10\t-1\t1.0\n")).is_err());
+        let ok = make(&format!("{hdr}w\t20\t10\t5.0\n")).expect("valid");
+        assert_eq!(ok.median_workload, "w");
+        assert!((ok.median_j_per_instr - 5e-10).abs() < 1e-18);
+        assert!((ok.median_ops_per_s - 250e6).abs() < 1e-6);
     }
 }

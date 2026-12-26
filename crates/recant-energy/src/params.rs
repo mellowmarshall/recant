@@ -179,27 +179,29 @@ fn range(s: &str) -> Result<(f64, f64), String> {
 /// `[TAG]`.
 fn tag(s: &str) -> Result<Tag, String> {
     let name = s.strip_prefix('[').and_then(|s| s.strip_suffix(']'));
-    let names: Vec<&str> = TAGS.iter().map(|(_, n)| *n).collect();
     TAGS.iter()
         .find(|(_, n)| Some(*n) == name)
         .map(|(t, _)| *t)
-        .ok_or_else(|| format!("`{s}` is not a tag: [{}]", names.join("], [")))
+        .ok_or_else(|| {
+            let names: Vec<&str> = TAGS.iter().map(|(_, n)| *n).collect();
+            format!("`{s}` is not a tag: [{}]", names.join("], ["))
+        })
 }
 
 /// The words of a line before its source, and the source (the rest of the
-/// line after `n` words).
-fn split(line: &str, n: usize) -> Result<(Vec<&str>, &str), String> {
+/// line after `N` words).
+fn split<const N: usize>(line: &str) -> Result<([&str; N], &str), String> {
     let mut rest = line.trim_start();
-    let mut words = Vec::new();
-    for _ in 0..n {
+    let mut words = [""; N];
+    for slot in &mut words {
         let end = match rest.starts_with('[') {
             true => rest.find(']').map_or(rest.len(), |k| k + 1),
             false => rest.find(char::is_whitespace).unwrap_or(rest.len()),
         };
         if end == 0 {
-            return Err(format!("{n} fields and a source expected"));
+            return Err(format!("{N} fields and a source expected"));
         }
-        words.push(&rest[..end]);
+        *slot = &rest[..end];
         rest = rest[end..].trim_start();
     }
     let first = match rest.starts_with('[') {
@@ -245,7 +247,7 @@ fn etas(s: &str) -> Result<Vec<f64>, String> {
 
 /// One `class` line.
 fn class(line: &str) -> Result<Cost, String> {
-    let (w, source) = split(line, 6)?;
+    let (w, source) = split::<6>(line)?;
     let data = match w[2] {
         "data" => true,
         "step" => false,
@@ -288,7 +290,7 @@ pub fn classes(text: &str) -> Result<Vec<Cost>, String> {
 
 /// One `calibration` line.
 fn calibration(line: &str) -> Result<Calibration, String> {
-    let (w, source) = split(line, 4)?;
+    let (w, source) = split::<4>(line)?;
     let calibrated = match w[1] {
         CALIBRATED => true,
         UNCALIBRATED => false,
@@ -328,7 +330,7 @@ pub fn parse(text: &str) -> Result<Params, String> {
         let twice = || at(format!("`{name}` is given twice"));
         match name {
             ASSUME => {
-                let (w, source) = split(t, 2).map_err(at)?;
+                let (w, source) = split::<2>(t).map_err(at)?;
                 if assumptions.iter().any(|(n, _)| n == w[1]) {
                     return Err(at(format!("assumption `{}` is given twice", w[1])));
                 }
@@ -338,7 +340,7 @@ pub fn parse(text: &str) -> Result<Params, String> {
                 if omitted.is_some() {
                     return Err(twice());
                 }
-                omitted = Some(split(t, 1).map_err(at)?.1.to_string());
+                omitted = Some(split::<1>(t).map_err(at)?.1.to_string());
             }
             CALIBRATION => {
                 if cal.is_some() {
@@ -357,11 +359,16 @@ pub fn parse(text: &str) -> Result<Params, String> {
                 if eta.is_some() {
                     return Err(twice());
                 }
-                let (w, source) = split(t, 3).map_err(at)?;
+                let (w, source) = split::<3>(t).map_err(at)?;
                 let points = etas(w[1]).map_err(at)?;
                 let lo = points.iter().copied().fold(f64::INFINITY, f64::min);
                 let hi = points.iter().copied().fold(0.0, f64::max);
-                let v = value(&format!("{lo}..{hi}"), w[2], source).map_err(at)?;
+                let v = Value {
+                    lo,
+                    hi,
+                    tag: tag(w[2]).map_err(at)?,
+                    source: source.to_string(),
+                };
                 eta = Some((points, v));
             }
             E_CELL | D => {
@@ -369,7 +376,7 @@ pub fn parse(text: &str) -> Result<Params, String> {
                 if slot.is_some() {
                     return Err(twice());
                 }
-                let (w, source) = split(t, 3).map_err(at)?;
+                let (w, source) = split::<3>(t).map_err(at)?;
                 *slot = Some(value(w[1], w[2], source).map_err(at)?);
             }
             _ => return Err(at(format!("unknown name `{name}`"))),

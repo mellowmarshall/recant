@@ -18,8 +18,26 @@
 //!   stage-2 set yet): crates/recant-spice/src/lal2_front_tsv.rs
 //!   (`recant-s2lal --front-tsv`).
 
+use std::collections::HashMap;
+
+const STACK_KEYS: usize = 8;
+
+enum Keys<'a> {
+    Stack([(usize, &'a str); STACK_KEYS], usize),
+    Heap(Vec<(usize, &'a str)>),
+}
+
+impl<'a> Keys<'a> {
+    fn as_slice(&self) -> &[(usize, &'a str)] {
+        match self {
+            Self::Stack(buf, len) => &buf[..*len],
+            Self::Heap(vec) => vec.as_slice(),
+        }
+    }
+}
+
 /// A table: its named values, its columns and its rows.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Table {
     /// `KEY<TAB>VALUE` lines before the header.
     pub named: Vec<(String, String)>,
@@ -27,6 +45,13 @@ pub struct Table {
     pub columns: Vec<String>,
     /// The rows, one cell per column.
     pub rows: Vec<Vec<String>>,
+    col_idx: HashMap<String, usize>,
+}
+
+impl PartialEq for Table {
+    fn eq(&self, other: &Self) -> bool {
+        self.named == other.named && self.columns == other.columns && self.rows == other.rows
+    }
 }
 
 impl Table {
@@ -37,26 +62,37 @@ impl Table {
             named: Vec::new(),
             columns: Vec::new(),
             rows: Vec::new(),
+            col_idx: HashMap::new(),
         };
         for (n, line) in text.lines().enumerate() {
             if line.starts_with('#') || line.trim().is_empty() {
                 continue;
             }
-            let cells: Vec<String> = line.split('\t').map(str::to_string).collect();
             if t.columns.is_empty() {
-                match cells.first().map(String::as_str) {
-                    Some(c) if c == first => t.columns = cells,
-                    _ if cells.len() == 2 => t.named.push((cells[0].clone(), cells[1].clone())),
-                    _ => return Err(format!("line {}: before the header", n + 1)),
+                let cells: Vec<String> = line.split('\t').map(str::to_string).collect();
+                if cells.first().map(String::as_str) == Some(first) {
+                    t.col_idx.reserve(cells.len());
+                    for (idx, col) in cells.iter().enumerate() {
+                        t.col_idx.entry(col.clone()).or_insert(idx);
+                    }
+                    t.columns = cells;
+                } else if let Ok([k, v]) = <[String; 2]>::try_from(cells) {
+                    t.named.push((k, v));
+                } else {
+                    return Err(format!("line {}: before the header", n + 1));
                 }
-            } else if cells.len() != t.columns.len() {
-                return Err(format!(
-                    "line {}: {} cells, {} columns",
-                    n + 1,
-                    cells.len(),
-                    t.columns.len()
-                ));
             } else {
+                let ncols = t.columns.len();
+                let mut cells = Vec::with_capacity(ncols);
+                cells.extend(line.split('\t').map(str::to_string));
+                if cells.len() != ncols {
+                    return Err(format!(
+                        "line {}: {} cells, {} columns",
+                        n + 1,
+                        cells.len(),
+                        ncols
+                    ));
+                }
                 t.rows.push(cells);
             }
         }
@@ -66,20 +102,87 @@ impl Table {
         }
     }
 
-    /// The index of column `name`.
-    fn col(&self, name: &str) -> Result<usize, String> {
-        self.columns
-            .iter()
-            .position(|c| c == name)
-            .ok_or(format!("no column `{name}`"))
+    pub(crate) fn col(&self, name: &str) -> Result<usize, String> {
+        self.col_idx
+            .get(name)
+            .copied()
+            .ok_or_else(|| format!("no column `{name}`"))
+    }
+
+    pub(crate) fn parse_cell(row: usize, col: &str, cell: &str) -> Result<f64, String> {
+        let x: f64 = cell
+            .parse()
+            .map_err(|_| format!("row {row} column `{col}`: `{cell}` is not a number"))?;
+        if !x.is_finite() {
+            let msg = format!("row {row} column `{col}`: `{cell}` is not finite");
+            return Err(msg);
+        }
+        Ok(x)
+    }
+
+    fn resolve_keys<'a>(&self, want: &[(&str, &'a str)]) -> Result<Keys<'a>, String> {
+        if want.len() <= STACK_KEYS {
+            let mut buf = [(0, ""); STACK_KEYS];
+            for (dst, &(col, val)) in buf.iter_mut().zip(want) {
+                *dst = (self.col(col)?, val);
+            }
+            Ok(Keys::Stack(buf, want.len()))
+        } else {
+            let mut vec = Vec::with_capacity(want.len());
+            for &(col, val) in want {
+                vec.push((self.col(col)?, val));
+            }
+            Ok(Keys::Heap(vec))
+        }
+    }
+
+    pub(crate) fn any_match(&self, want: &[(&str, &str)]) -> Result<bool, String> {
+        let keys = self.resolve_keys(want)?;
+        let keys = keys.as_slice();
+        for r in &self.rows {
+            if keys.iter().all(|(k, v)| r[*k] == *v) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    pub(crate) fn visit_matching<F>(&self, want: &[(&str, &str)], mut f: F) -> Result<(), String>
+    where
+        F: FnMut(usize, &[String]) -> Result<(), String>,
+    {
+        if want.is_empty() {
+            for (index, r) in self.rows.iter().enumerate() {
+                f(index, r)?;
+            }
+            return Ok(());
+        }
+        let keys = self.resolve_keys(want)?;
+        let keys = keys.as_slice();
+        for (index, r) in self.rows.iter().enumerate() {
+            if keys.iter().all(|(k, v)| r[*k] == *v) {
+                f(index, r)?;
+            }
+        }
+        Ok(())
     }
 
     /// The rows where every `(column, value)` of `want` matches.
     pub fn select(&self, want: &[(&str, &str)]) -> Result<Vec<Row<'_>>, String> {
-        let keys = want
-            .iter()
-            .map(|(c, v)| Ok((self.col(c)?, *v)))
-            .collect::<Result<Vec<_>, String>>()?;
+        if want.is_empty() {
+            return Ok(self
+                .rows
+                .iter()
+                .enumerate()
+                .map(|(index, r)| Row {
+                    t: self,
+                    cells: r,
+                    index,
+                })
+                .collect());
+        }
+        let keys = self.resolve_keys(want)?;
+        let keys = keys.as_slice();
         Ok(self
             .rows
             .iter()
@@ -95,17 +198,34 @@ impl Table {
 
     /// The one row matching `want`; refused if there is none or more.
     pub fn one(&self, want: &[(&str, &str)]) -> Result<Row<'_>, String> {
-        let mut rs = self.select(want)?;
-        match rs.len() {
-            1 => Ok(rs.remove(0)),
-            n => Err(format!("{n} rows match {want:?}, 1 expected")),
+        let keys = self.resolve_keys(want)?;
+        let keys = keys.as_slice();
+        let mut found: Option<Row<'_>> = None;
+        for (index, r) in self.rows.iter().enumerate() {
+            if keys.iter().all(|(k, v)| r[*k] == *v) {
+                if found.is_some() {
+                    let mut n = 2usize;
+                    for row in &self.rows[index + 1..] {
+                        if keys.iter().all(|(k, v)| row[*k] == *v) {
+                            n += 1;
+                        }
+                    }
+                    return Err(format!("{n} rows match {want:?}, 1 expected"));
+                }
+                found = Some(Row {
+                    t: self,
+                    cells: r,
+                    index,
+                });
+            }
         }
+        found.ok_or_else(|| format!("0 rows match {want:?}, 1 expected"))
     }
 
     /// The named value `key`, as a finite number.
     pub fn named_num(&self, key: &str) -> Result<f64, String> {
         let v = self.named.iter().find(|(k, _)| k == key);
-        let v = v.ok_or(format!("no `{key}` line"))?;
+        let v = v.ok_or_else(|| format!("no `{key}` line"))?;
         let x: f64 =
             v.1.parse()
                 .map_err(|_| format!("`{key}`: `{}` is not a number", v.1))?;
@@ -133,16 +253,7 @@ impl<'a> Row<'a> {
     /// The cell of column `name`, as a finite number.
     pub fn num(&self, name: &str) -> Result<f64, String> {
         let c = &self.cells[self.t.col(name)?];
-        let x: f64 = c
-            .parse()
-            .map_err(|_| format!("row {} column `{name}`: `{c}` is not a number", self.index))?;
-        if !x.is_finite() {
-            return Err(format!(
-                "row {} column `{name}`: `{c}` is not finite",
-                self.index
-            ));
-        }
-        Ok(x)
+        Table::parse_cell(self.index, name, c)
     }
 }
 
@@ -180,5 +291,38 @@ mod tests {
         );
         let r2 = t.one(&[("k", "c")]).expect("row 2");
         assert_eq!(r2.num("eta").expect("finite"), 0.95);
+    }
+
+    #[test]
+    fn one_and_select_handle_zero_multi_and_wide_predicates() {
+        let text = "c0\tc1\tc2\tc3\tc4\tc5\tc6\tc7\tc8\tval\n\
+                    a\t1\t2\t3\t4\t5\t6\t7\t8\t10\n\
+                    a\t1\t2\t3\t4\t5\t6\t7\t9\t20\n";
+        let t1 = Table::parse(text, "c0").expect("t1");
+        let t2 = Table::parse(text, "c0").expect("t2");
+        assert_eq!(t1, t2);
+        let e0 = t1.one(&[("c0", "z")]).unwrap_err();
+        assert!(e0.contains("0 rows match"));
+        let e2 = t1.one(&[("c0", "a")]).unwrap_err();
+        assert!(e2.contains("2 rows match"));
+        assert!(e2.contains("1 expected"));
+        let wide = [
+            ("c0", "a"),
+            ("c1", "1"),
+            ("c2", "2"),
+            ("c3", "3"),
+            ("c4", "4"),
+            ("c5", "5"),
+            ("c6", "6"),
+            ("c7", "7"),
+            ("c8", "9"),
+        ];
+        assert_eq!(t1.select(&wide).expect("wide select").len(), 1);
+        let row = t1.one(&wide).expect("wide one");
+        assert_eq!(row.num("val").unwrap(), 20.0);
+        assert_eq!(t1.select(&[]).expect("all rows").len(), 2);
+        let t3 = Table::parse("k\na\na\na\n", "k").expect("t3");
+        let e3 = t3.one(&[("k", "a")]).unwrap_err();
+        assert!(e3.contains("3 rows match"));
     }
 }

@@ -5,7 +5,7 @@ pub use recant_mir::ir::Dir;
 
 use crate::array::{Fault, State};
 use crate::config::ConfigError;
-use crate::gals_channel::{Channel, PendingWord};
+use crate::gals_channel::{Channel, PendingWord, Transit};
 use crate::gals_island::{Binding, Island, Tick};
 use crate::gals_wdm::{InterconnectSpec, LinkStats};
 use crate::kernels::Plan;
@@ -117,6 +117,24 @@ impl GalsExecutor {
         plans: Vec<(IslandClock, Plan)>,
         connections: &[Connection],
     ) -> Result<Self, GalsError> {
+        let routes = connections.iter().map(|c| (c.from, c.to, c.spec));
+        Self::connect(plans, routes, |spec, sender, receiver| {
+            spec.validate(sender, receiver)?;
+            let transit = Transit {
+                flight_ps: spec.flight_ps(sender),
+                word_pj: spec.word_pj(),
+            };
+            Ok(Channel::new(spec.depth(), spec.lanes(), transit, transit))
+        })
+    }
+
+    /// Both symmetric and directional transports use the same binding,
+    /// credit, scheduling and reversal machinery.
+    pub(crate) fn connect<T>(
+        plans: Vec<(IslandClock, Plan)>,
+        routes: impl IntoIterator<Item = ((usize, usize), (usize, usize), T)>,
+        channel: impl Fn(T, IslandClock, IslandClock) -> Result<Channel, GalsError>,
+    ) -> Result<Self, GalsError> {
         if plans.len() < 2 {
             return Err(GalsError::Invalid("need at least two islands"));
         }
@@ -125,13 +143,12 @@ impl GalsExecutor {
             .map(|(clock, plan)| Island::new(clock, plan))
             .collect::<Result<Vec<_>, _>>()?;
         let mut links = Vec::new();
-        for (link, c) in connections.iter().enumerate() {
-            let ((a, tx), (b, rx)) = (c.from, c.to);
+        for (link, ((a, tx), (b, rx), spec)) in routes.into_iter().enumerate() {
             if a == b || a >= islands.len() || b >= islands.len() {
                 return Err(GalsError::Invalid("link endpoints"));
             }
             let (sender, receiver) = (islands[a].clock, islands[b].clock);
-            c.spec.validate(sender, receiver)?;
+            links.push(channel(spec, sender, receiver)?);
             islands[a].bind(
                 tx,
                 true,
@@ -148,7 +165,6 @@ impl GalsExecutor {
                     peer_period: sender.period_ps,
                 },
             )?;
-            links.push(Channel::new(c.spec, c.spec.flight_ps(sender)));
         }
         let mut machine = Self {
             islands,
@@ -185,11 +201,22 @@ impl GalsExecutor {
         }
     }
 
+    pub(crate) fn direction(&self) -> Dir {
+        self.dir
+    }
+
+    pub(crate) fn issued_ops(&self) -> impl Iterator<Item = u128> + '_ {
+        self.islands
+            .iter()
+            .map(|i| i.total_ops(self.dir) - i.start_ops)
+    }
+
     fn start(&mut self, dir: Dir) {
         self.edges.clear();
         self.blocked.clear();
         for (id, island) in self.islands.iter_mut().enumerate() {
             island.stats = IslandStats::default();
+            island.start_ops = island.total_ops(dir);
             if !island.halted(dir) {
                 self.edges.push(Reverse((island.clock.phase_ps.into(), id)));
             }

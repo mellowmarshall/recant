@@ -133,6 +133,6 @@ pub struct LinkStats {
     pub flight_ps: u128,
     /// Aggregate flight duration rounded up to receiver cycles per word.
     pub flight_cycles: u128,
-    /// Dynamic link energy including both converters for optical words.
+    /// Dynamic link energy including any converters used by this traversal.
     pub energy_pj: f64,
 }

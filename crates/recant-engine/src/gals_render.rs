@@ -6,7 +6,7 @@ use crate::hybrid_report::push_json_str;
 
 const CHECKS: &str = "Every row matches the lockstep engine and MIR interpreter on all 64 exported words per record and restores all island and FIFO state.";
 
-fn number(x: f64) -> String {
+pub(crate) fn number(x: f64) -> String {
     if x.is_finite() {
         format!("{x:?}")
     } else {
@@ -14,7 +14,7 @@ fn number(x: f64) -> String {
     }
 }
 
-fn cell(text: &str) -> String {
+pub(crate) fn cell(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")

@@ -28,6 +28,7 @@ pub(crate) struct Island {
     pub(crate) array: Array,
     pub(crate) clock: IslandClock,
     pub(crate) stats: IslandStats,
+    pub(crate) start_ops: u128,
     ports: Vec<Port>,
     transfers: Vec<Transfer>,
 }
@@ -53,6 +54,7 @@ impl Island {
             array,
             clock,
             stats: IslandStats::default(),
+            start_ops: 0,
             ports: vec![Port::default(); n],
             transfers: Vec::new(),
         })
@@ -80,6 +82,16 @@ impl Island {
             return Err(GalsError::Invalid("shared channel endpoint"));
         }
         Ok(())
+    }
+
+    /// Read the array's committed non-padding work without scanning its slots.
+    pub(crate) fn total_ops(&self, dir: Dir) -> u128 {
+        let counters = self.array.counters();
+        let activity = match dir {
+            Dir::Forward => &counters.forward,
+            Dir::Backward => &counters.backward,
+        };
+        activity.busy.iter().map(|&n| u128::from(n)).sum()
     }
 
     fn pc(&self, dir: Dir) -> Option<u64> {

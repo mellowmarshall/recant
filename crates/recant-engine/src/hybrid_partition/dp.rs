@@ -28,7 +28,7 @@ impl Partition {
         }
     }
 
-    fn cross(&mut self, spec: &PipelineSpec, destination: Domain) {
+    fn cross<T>(&mut self, spec: &PipelineSpec<T>, destination: Domain) {
         let from = self
             .assignment
             .last()
@@ -55,9 +55,9 @@ impl Partition {
         self.total_latency_s += latency;
     }
 
-    fn append(
+    fn append<T>(
         &mut self,
-        spec: &PipelineSpec,
+        spec: &PipelineSpec<T>,
         domain: Domain,
         cost: StageCost,
     ) -> Result<(), PartitionError> {
@@ -120,7 +120,7 @@ impl Partition {
 /// below each secondary breakpoint. Positive finite seconds sort by their
 /// IEEE bits. No epsilon or bucketing is used, even when two paths differ
 /// by one representable value.
-fn prune(spec: &PipelineSpec, paths: &mut Vec<Partition>) -> Result<(), PartitionError> {
+fn prune<T>(spec: &PipelineSpec<T>, paths: &mut Vec<Partition>) -> Result<(), PartitionError> {
     let single_axis = (spec.objective == PartitionObjective::MinLatency
         && spec.min_cumulative_fidelity.is_none())
         || (spec.objective == PartitionObjective::MinEnergy
@@ -180,7 +180,7 @@ fn prune(spec: &PipelineSpec, paths: &mut Vec<Partition>) -> Result<(), Partitio
     Ok(())
 }
 
-fn optimal(spec: &PipelineSpec, prices: &[StagePrices]) -> Result<Partition, PartitionError> {
+fn optimal<T>(spec: &PipelineSpec<T>, prices: &[StagePrices]) -> Result<Partition, PartitionError> {
     let mut prefixes = vec![Partition::empty()];
     for row in prices {
         let mut next = Vec::new();
@@ -210,21 +210,55 @@ fn optimal(spec: &PipelineSpec, prices: &[StagePrices]) -> Result<Partition, Par
         .ok_or(PartitionError::Infeasible)
 }
 
+fn fixed<T>(
+    spec: &PipelineSpec<T>,
+    prices: &[StagePrices],
+    choose: impl Fn(&StagePrices) -> Domain,
+) -> Result<Option<Partition>, PartitionError> {
+    let mut path = Partition::empty();
+    for row in prices {
+        let domain = choose(row);
+        let Some(cost) = row.cost(domain) else {
+            return Ok(None);
+        };
+        path.append(spec, domain, cost)?;
+    }
+    Ok(Some(path))
+}
+
+impl PipelineSpec<StagePrices> {
+    /// Evaluate both forced baselines and the exact optimum using the
+    /// same transition, host boundary and feasibility rules as the catalogue.
+    pub(crate) fn placements(&self) -> Result<[Partition; 3], PartitionError> {
+        self.validate()?;
+        let baseline = |optical: bool| {
+            fixed(self, &self.stages, |row| {
+                if optical && row.ln.is_some() {
+                    PhotonicLn
+                } else if optical && row.si.is_some() {
+                    PhotonicSi
+                } else {
+                    Adiabatic2Lal
+                }
+            })?
+            .ok_or(PartitionError::Infeasible)
+        };
+        let digital = baseline(false)?;
+        let base = digital.total_energy_j;
+        Ok([
+            digital,
+            baseline(true)?.relative_to(base)?,
+            optimal(self, &self.stages)?.relative_to(base)?,
+        ])
+    }
+}
+
 pub(super) fn solve(
     spec: &PipelineSpec,
     prices: Vec<StagePrices>,
     stage2_label: String,
 ) -> Result<HybridPartitionReport, PartitionError> {
-    let uniform = |domain| {
-        let mut path = Partition::empty();
-        for row in &prices {
-            let Some(cost) = row.cost(domain) else {
-                return Ok(None);
-            };
-            path.append(spec, domain, cost)?;
-        }
-        Ok::<_, PartitionError>(Some(path))
-    };
+    let uniform = |domain| fixed(spec, &prices, |_| domain);
     let all_2lal = uniform(Adiabatic2Lal)?.ok_or(PartitionError::Infeasible)?;
     let base = all_2lal.total_energy_j;
     let optical = |domain| uniform(domain)?.map(|p| p.relative_to(base)).transpose();

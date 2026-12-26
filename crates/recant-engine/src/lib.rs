@@ -65,6 +65,11 @@ mod gals_island;
 mod gals_render;
 /// Electrical and optical crossings and their analytical costs.
 pub mod gals_wdm;
+pub mod hetero_bridge;
+pub mod hetero_exec;
+mod hetero_kernels;
+mod hetero_render;
+pub mod hetero_report;
 pub mod hybrid_partition;
 pub mod hybrid_report;
 pub mod image;

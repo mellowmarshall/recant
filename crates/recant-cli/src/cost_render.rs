@@ -182,3 +182,53 @@ fn markdown(r: &Report) -> String {
     }
     o
 }
+
+pub(crate) fn priced_report(
+    a: &crate::args_cost::CostCmd,
+    c: &crate::energy_programs::Costed,
+    params: &recant_energy::Params,
+    refusals: &[Note],
+) -> Result<String, crate::exit::Exit> {
+    use crate::cost::{priced, report_label};
+    use crate::energy_notes::blame;
+    use crate::exit::Exit;
+    use crate::stages::fail;
+    use recant_ast::diag::Code;
+
+    let picked = |n: &str| a.proc.as_deref().is_none_or(|p| p == n);
+    let mut rows: Vec<Row> = Vec::new();
+    for (p, name) in c.procs() {
+        let (worst, why, aj) = match c.costs.of(p) {
+            Ok(e) => {
+                let (r, _) = priced(params, e).map_err(|e| fail(Exit::Usage, e))?;
+                (Some(*e), None, Some(r))
+            }
+            Err(u) => (
+                None,
+                Some(format!("{}: {}", c.place(p, u.site()), u.reason(&c.module))),
+                None,
+            ),
+        };
+        if picked(name) {
+            rows.push((name.to_string(), worst, why, aj, c.under_contract(p)));
+        }
+    }
+    let shown = rows.iter().filter_map(|r| r.1.as_ref());
+    let set_label = report_label(params, shown)
+        .map_err(|e| fail(Exit::Usage, e))?
+        .unwrap_or_default();
+    let notes: Vec<Note> = blame(c)
+        .into_iter()
+        .filter(|n| !(a.summary && n.code == Code::StatementEvents) && picked(&n.proc))
+        .chain(refusals.iter().cloned())
+        .collect();
+    let report = Report {
+        id: &c.id,
+        label: &set_label,
+        branch_words: c.module.branch_token_words(),
+        rows: &rows,
+        notes: &notes,
+        summary: a.summary,
+    };
+    Ok(render(a.format, &report))
+}

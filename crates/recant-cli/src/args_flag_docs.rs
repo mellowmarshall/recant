@@ -90,13 +90,13 @@ pub(crate) fn summary(flag: &str) -> &'static str {
             "Optimize R-MIR before lowering or execution; fuzz and test compare both versions"
         }
         "--opt-pebble" => {
-            "mir, build, run, profile: after --opt, burn a clean ancilla of main in place of its uncompute when the calibrated price picks it and Z3 proves it"
+            "mir, build, cgen, run, profile: after --opt, burn a clean ancilla of main in place of its uncompute when the calibrated price picks it and Z3 proves it"
         }
         "--opt-park" => {
-            "mir, build, run, profile: apply Pass 2 idle-register parking with UNCALIBRATED [I] defaults when budgets hold and Z3 proves it"
+            "mir, build, cgen, run, profile: apply Pass 2 idle-register parking with UNCALIBRATED [I] defaults when budgets hold and Z3 proves it"
         }
         "--opt-sched" => {
-            "mir, build, run, profile: apply the Pass 3 reversible R-MIR DAG scheduler (standalone or after --opt / --opt-pebble / --opt-park)"
+            "mir, build, cgen, run, profile: apply the Pass 3 reversible R-MIR DAG scheduler (standalone or after --opt / --opt-pebble / --opt-park)"
         }
         "--consts" => "Export evaluated top-level scalar and 1D array constants in bindings",
         "-o" => "Write the output to a file (build: PISA-T assembly; mir: the selected R-MIR form)",
@@ -130,6 +130,17 @@ pub(crate) fn summary(flag: &str) -> &'static str {
         "--cmos-rv32" => "Measure CMOS ops on RV32IM from crate root",
         "--deny-thermodynamic-loss" => "Refuse Tier B procedures with R-NRG-004",
         "--emit-rc" => "Write emitted reversible .rc source to path",
+        "--target-arch" => {
+            "Select pisa (pisa-t), 2lal (adiabatic-2lal), s2lal (adiabatic-s2lal), optical (optical-mzi), or native (native-host) for cost, netlist or --opt. Only cost accepts all"
+        }
+        "--multi-arch" => "Rank all four analytical cost models for the same R-MIR module",
+        "--charge-audit" => "Classify burns, inventory charge sites and check inversion",
+        "--multi-arch-report" => {
+            "Compare verified Verilog, 2LAL, S2LAL and optical resources with timing signoff"
+        }
+        "--signoff" => {
+            "Report cross-target equivalence, critical paths and phase loads in Markdown or JSON"
+        }
         "--target" => {
             "Select target (bindgen: host, aarch64, x86_64, thumbv7em; netlist: cmos, optical)"
         }

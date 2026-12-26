@@ -108,7 +108,10 @@ pub fn render_optical_json(file: &str, out: &OpticalEmitOutput, dest: Option<&st
 
 #[doc = "Run `recant netlist`."]
 pub fn command(c: &NetlistCmd) -> Result<Exit, Exit> {
-    let _ = stages::read(&c.file)?;
+    let src = stages::read(&c.file)?;
+    if c.opt || c.report || c.target == Target::S2lal {
+        return crate::netlist_arch::command(c, &src);
+    }
     let opts = EmitOpts {
         path: PathBuf::from(&c.file),
         width: c.width,
@@ -118,13 +121,17 @@ pub fn command(c: &NetlistCmd) -> Result<Exit, Exit> {
         verify: c.verify,
     };
     match c.target {
-        Target::Cmos => run_cmos(c, &opts),
-        Target::Optical => run_optical(c, &opts),
+        Target::Cmos => run_cmos(c, emit_rc(&opts).map_err(diagnostic)?),
+        Target::Optical => run_optical(c, emit_optical_rc(&opts).map_err(diagnostic)?),
+        Target::S2lal => Err(Exit::Internal),
     }
 }
 
-fn run_cmos(c: &NetlistCmd, opts: &EmitOpts) -> Result<Exit, Exit> {
-    let out = emit_rc(opts).map_err(|e| stages::fail(Exit::Diagnostics, e))?;
+pub(crate) fn diagnostic(error: impl std::fmt::Display) -> Exit {
+    stages::fail(Exit::Diagnostics, error)
+}
+
+pub(crate) fn run_cmos(c: &NetlistCmd, out: EmitOutput) -> Result<Exit, Exit> {
     if let Some(dest) = &c.out {
         std::fs::write(dest, &out.verilog)
             .map_err(|e| stages::fail(Exit::Io, format!("{dest}: {e}")))?;
@@ -150,8 +157,7 @@ fn run_cmos(c: &NetlistCmd, opts: &EmitOpts) -> Result<Exit, Exit> {
     Ok(Exit::Ok)
 }
 
-fn run_optical(c: &NetlistCmd, opts: &EmitOpts) -> Result<Exit, Exit> {
-    let out = emit_optical_rc(opts).map_err(|e| stages::fail(Exit::Diagnostics, e))?;
+pub(crate) fn run_optical(c: &NetlistCmd, out: OpticalEmitOutput) -> Result<Exit, Exit> {
     if let Some(dest) = &c.out {
         let rendered = out.mesh.render_mesh(&out.top);
         std::fs::write(dest, &rendered)

@@ -30,6 +30,8 @@ pub const RLIMIT: u64 = 5_000_000;
 pub struct Opt {
     #[doc = "The passes of `--opt`."]
     pub passes: bool,
+    /// Cost model used for target-specific extraction.
+    pub target: Option<recant_mir::target::TargetArch>,
     #[doc = "The pebble step of `--opt-pebble` (requires `--opt`)."]
     pub pebble: bool,
     #[doc = "The Pass 2 idle-register parking pass of `--opt-park`."]
@@ -47,12 +49,29 @@ impl Opt {
         if pebble && !passes {
             return Err(NEEDS_OPT.into());
         }
+        let target = get("--target-arch")
+            .flatten()
+            .map(|raw| crate::target_arch::Arch::parse(raw, false))
+            .transpose()?
+            .map(crate::target_arch::Arch::model);
+        if target.is_some() && !passes {
+            return Err("--target-arch needs --opt for this command".into());
+        }
         Ok(Opt {
             passes,
+            target,
             pebble,
             park,
             sched,
         })
+    }
+
+    pub(crate) fn lowering(self) -> crate::target_arch::Lowering {
+        crate::target_arch::Lowering {
+            opt: self.passes,
+            target: self.target,
+            audit: false,
+        }
     }
 
     #[doc = "Do the passes of `--opt` run?"]
@@ -70,6 +89,7 @@ impl From<bool> for Opt {
     fn from(passes: bool) -> Opt {
         Opt {
             passes,
+            target: None,
             pebble: false,
             park: false,
             sched: false,
@@ -298,9 +318,6 @@ pub(crate) fn optimized(
     park: Option<&crate::opt_park::Park>,
     raw: Module,
 ) -> Result<Module, Exit> {
-    let m = match opt.on() {
-        true => crate::certify::optimized(&raw),
-        false => raw,
-    };
+    let m = opt.lowering().apply(raw)?;
     Ok(stepped(pebble, park, opt.sched, m)?.0)
 }

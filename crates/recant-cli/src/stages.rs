@@ -6,6 +6,7 @@
 
 use crate::args::{HINT, RunOpts};
 use crate::exit::Exit;
+use crate::target_arch::Lowering;
 use recant_ast::diag::Diagnostic;
 use recant_backend::{Compiled, compile, compile_mem};
 use recant_mir::ir::Module;
@@ -99,7 +100,7 @@ pub(crate) fn compile_native_with_manifest(
     display: &str,
     parse_path: &Path,
     src: &str,
-    opt: bool,
+    opt: impl Into<Lowering>,
     need_layout: bool,
     manifest: Option<Option<recant_syntax::manifest::Manifest>>,
 ) -> Result<CompiledNative, Exit> {
@@ -124,7 +125,7 @@ pub(crate) fn compile_native_cached(
     display: &str,
     parse_path: &Path,
     src: &str,
-    opt: bool,
+    opt: impl Into<Lowering>,
     need_layout: bool,
     manifest: Option<Option<recant_syntax::manifest::Manifest>>,
     known_manifests: &std::collections::HashMap<
@@ -165,7 +166,7 @@ pub(crate) fn compile_native_cached(
         origins: contracted.origins.clone(),
     };
     let arrays = contracted.arrays.clone();
-    let (module, map) = lower_checked_module(display, src, opt, &contracted)?;
+    let (module, map) = lower_checked_module(display, src, opt.into(), &contracted)?;
     Ok(CompiledNative {
         contracted,
         module,
@@ -200,7 +201,7 @@ pub(crate) fn compile_bindgen_at(
                 return Err(Exit::Diagnostics);
             }
         };
-    let (module, _) = lower_checked_module(display, src, opt, &parsed.contracted)?;
+    let (module, _) = lower_checked_module(display, src, opt.into(), &parsed.contracted)?;
     let layout = parsed
         .host_layout
         .ok_or_else(|| fail(Exit::Internal, "missing host layout for bindgen"))?;
@@ -214,7 +215,7 @@ pub(crate) fn compile_bindgen_at(
 fn lower_checked_module(
     display: &str,
     src: &str,
-    opt: bool,
+    lowering: Lowering,
     contracted: &recant_ast::contracts::Contracted,
 ) -> Result<(Module, recant_mir::lower::SourceMap), Exit> {
     let (m, map) = match lower_contracted(contracted) {
@@ -226,15 +227,13 @@ fn lower_checked_module(
     };
     let ds = checked_links(&m, |c| Ok(park::diagnostics_links(c, &map)))?;
     if !ds.is_empty() {
+        if lowering.audit {
+            return Ok((m, map));
+        }
         report(display, &ds, src);
         return Err(Exit::Diagnostics);
     }
-    let module = if opt {
-        crate::certify::optimized(&m)
-    } else {
-        m
-    };
-    Ok((module, map))
+    Ok((lowering.apply(m)?, map))
 }
 
 /// [`module`] without the park-flag check: `recant mir`, a view of the

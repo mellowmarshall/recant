@@ -44,13 +44,13 @@
 //! budget `erased_bits<=0` to each procedure shown.
 
 use crate::args_cost::CostCmd;
-use crate::cost_render::{Report, Row, render};
 use crate::energy_budget::{self, Budget};
-use crate::energy_notes::{Note, blame};
+use crate::energy_notes::Note;
 use crate::energy_programs::Costed;
 use crate::exit::Exit;
 use crate::profile::{CLASSES, Class};
 use crate::stages::{self, fail};
+use crate::target_arch::Lowering;
 use recant_ast::diag::Code;
 use recant_energy::{Params, Range, Reference, WORD_BITS, estimate, label};
 use recant_mir::cost::Events;
@@ -130,7 +130,7 @@ pub fn costed_src(
     let manifest = crate::project::for_file(file).ok();
     let where_at =
         located_path_with_manifest(file, false, manifest.as_ref().and_then(Option::as_ref));
-    let (c, root, _) = costed_prepared(file, src, lift, opt, where_at, manifest)?;
+    let (c, root, _) = costed_prepared(file, src, lift, opt.into(), where_at, manifest)?;
     Ok((c, root))
 }
 
@@ -138,7 +138,7 @@ fn costed_prepared(
     file: &str,
     src: String,
     lift: Option<&str>,
-    opt: bool,
+    lowering: Lowering,
     (id, root): (String, Option<PathBuf>),
     manifest: Option<Option<recant_syntax::manifest::Manifest>>,
 ) -> Result<
@@ -154,11 +154,11 @@ fn costed_prepared(
             file,
             Path::new(file),
             &src,
-            opt,
+            lowering,
             false,
             manifest,
         )?;
-        let map = match opt {
+        let map = match lowering.opt {
             true => SourceMap {
                 main: Vec::new(),
                 procs: Vec::new(),
@@ -174,15 +174,11 @@ fn costed_prepared(
     let l = recant_lift::lift(&src, func)
         .map_err(|e| fail(Exit::Compile, format!("{file}: {func}: {e}")))?;
     let id = format!("{id}@{func}");
-    if !opt {
+    if !lowering.opt {
         return Ok((Costed::lifted(id, l), root, None));
     }
     let m = l.memory.map_or(l.module, |w| w.module);
-    Ok((
-        Costed::new(id, crate::certify::optimized(&m), None),
-        root,
-        None,
-    ))
+    Ok((Costed::new(id, lowering.apply(m)?, None), root, None))
 }
 
 #[doc = "The id and repository root of `file`, reusing a pre-validated optional manifest without re-opening `recant.toml`."]
@@ -307,7 +303,7 @@ pub fn gate(file: &str, budgets_file: Option<&str>) -> Result<(), Exit> {
     let manifest = crate::project::for_file(file).ok();
     let where_at =
         located_path_with_manifest(file, false, manifest.as_ref().and_then(Option::as_ref));
-    let prepared = costed_prepared(file, src, None, false, where_at, manifest.clone())?;
+    let prepared = costed_prepared(file, src, None, false.into(), where_at, manifest.clone())?;
     gated_prepared(file, prepared, budgets_file, manifest)
 }
 
@@ -326,7 +322,7 @@ pub fn gate_src(
     } else {
         ("-".to_owned(), None)
     };
-    let prepared = costed_prepared(file, src, None, false, where_at, manifest.clone())?;
+    let prepared = costed_prepared(file, src, None, false.into(), where_at, manifest.clone())?;
     gated_prepared(file, prepared, budgets_file, manifest)
 }
 
@@ -418,7 +414,19 @@ pub(crate) fn command_with_manifest(
             return Err(Exit::Diagnostics);
         }
         (lift, res) => {
-            costed_prepared(name, src, lift, a.opt, where_at, res.as_ref().ok().cloned())?
+            let lowering = Lowering {
+                opt: a.opt,
+                target: a.target,
+                audit: a.charge_audit,
+            };
+            costed_prepared(
+                name,
+                src,
+                lift,
+                lowering,
+                where_at,
+                res.as_ref().ok().cloned(),
+            )?
         }
     };
     let names: Vec<&str> = c.procs().map(|(_, n)| n).collect();
@@ -449,40 +457,14 @@ pub(crate) fn command_with_manifest(
         .into_iter()
         .filter(|n| picked(&n.proc))
         .collect();
-    let mut rows: Vec<Row> = Vec::new();
-    for (p, name) in c.procs() {
-        let (worst, why, aj) = match c.costs.of(p) {
-            Ok(e) => {
-                let (r, _) = priced(params, e).map_err(|e| fail(Exit::Usage, e))?;
-                (Some(*e), None, Some(r))
-            }
-            Err(u) => (
-                None,
-                Some(format!("{}: {}", c.place(p, u.site()), u.reason(&c.module))),
-                None,
-            ),
-        };
-        if picked(name) {
-            rows.push((name.to_string(), worst, why, aj, c.under_contract(p)));
+    if a.multi_arch || a.target.is_some() || a.charge_audit {
+        for note in &refusals {
+            warn!("{}", note.human());
         }
+        return crate::cost_multiarch::write(a, &c, !refusals.is_empty());
     }
-    let shown = rows.iter().filter_map(|r| r.1.as_ref());
-    let set_label = report_label(params, shown)
-        .map_err(|e| fail(Exit::Usage, e))?
-        .unwrap_or_default();
-    let notes: Vec<Note> = blame(&c)
-        .into_iter()
-        .filter(|n| !(a.summary && n.code == Code::StatementEvents) && picked(&n.proc))
-        .chain(refusals.iter().cloned())
-        .collect();
-    let report = Report {
-        id: &c.id,
-        label: &set_label,
-        branch_words: c.module.branch_token_words(),
-        rows: &rows,
-        notes: &notes,
-        summary: a.summary,
-    };
-    stages::say(&render(a.format, &report))?;
+    stages::say(&crate::cost_render::priced_report(
+        a, &c, params, &refusals,
+    )?)?;
     Ok([Exit::Ok, Exit::Diagnostics][usize::from(!refusals.is_empty())])
 }

@@ -60,6 +60,7 @@ mod check_snapshot;
 pub mod completions;
 pub mod core_lockstep;
 pub mod cost;
+mod cost_multiarch;
 pub mod cost_render;
 mod cpu_time;
 #[doc = "Interactive and scripted reversible trace debugging."]
@@ -115,6 +116,7 @@ mod named_store;
 mod named_store_render;
 mod native_cache;
 mod native_run;
+mod netlist_arch;
 pub mod netlist_cmd;
 pub mod onnx;
 mod onnx_fields;
@@ -163,6 +165,7 @@ pub mod scorecard_types;
 pub mod source_budget;
 mod source_entry;
 pub mod stages;
+mod target_arch;
 pub mod test_runner;
 mod test_runner_json;
 mod zero_burn;
@@ -253,7 +256,7 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
                 name,
                 std::path::Path::new(name),
                 &src,
-                opt.on(),
+                opt.lowering(),
                 need_layout,
                 None,
             )?;

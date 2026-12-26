@@ -245,6 +245,7 @@ mod stdlib_slice;
 mod stdlib_v2;
 mod support;
 mod swaps_len;
+mod target_arch;
 mod test_runner;
 mod test_v2;
 mod test_zero_burn;

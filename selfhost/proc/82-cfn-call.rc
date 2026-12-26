@@ -342,10 +342,23 @@ procedure ounret
   burn oun
 
 procedure oret
+  if ed_any != 0 then
+    ed_x ^= na[ozn];
+    ed_ax ^= ed_node[ed_x];
+    burn ed_x
+  fi ed_any != 0;
   call opopz;
   call opopa;
   call ounret;
   oet ^= nt[ocl2];
+  if ed_any != 0 then
+    ed_q ^= ed_node[ocl2];
+    if ed_ax != ed_q && !(ed_ax == 0 && (oak < 2 || oak == CK_EXACT) && oal == 0 && oah == 0) then
+      call ofail1
+    fi ed_ax != ed_q && !(ed_ax == 0 && (oak < 2 || oak == CK_EXACT) && oal == 0 && oah == 0);
+    burn ed_ax;
+    burn ed_q
+  fi ed_any != 0;
   oct ^= ny[ofn2];
   call jq_o_coerce_val;
   burn oct;

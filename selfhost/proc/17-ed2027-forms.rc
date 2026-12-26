@@ -1,0 +1,228 @@
+procedure ed_class
+  ed_tag += ED_Q16 * (cl == 3 && q0 == 0x713136);
+  ed_tag += ED_Q32 * (cl == 3 && q0 == 0x713332);
+  ed_tag += ED_MUL * (cl == 4 && q0 == 0x716d756c);
+  ed_tag += ED_RAW * (cl == 8 && q0 == 0x66726f6d && q1 == 0x5f726177);
+  ed_tag += ED_BITS * (cl == 6 && q0 == 0x746f5f72 && q1 == 0x6177);
+  ed_tag += ED_INT * (cl == 8 && q0 == 0x66726f6d && q1 == 0x5f696e74);
+  ed_tag += ED_SIMD * (cl == 4 && q0 == 0x73696d64);
+  ed_tag += ED_SPLAT * (cl == 5 && q0 == 0x73706c61 && q1 == 0x74);
+  ed_tag += ED_LEFT * (cl == 10 && q0 == 0x726f746c && q1 == 0x5f6c616e && q2 == 0x6573);
+  ed_tag += ED_RIGHT * (cl == 10 && q0 == 0x726f7472 && q1 == 0x5f6c616e && q2 == 0x6573);
+  ed_tag += ED_SWAP * (cl == 10 && q0 == 0x73776170 && q1 == 0x5f6c616e && q2 == 0x6573);
+  ed_tag += ED_PAIR * (cl == 4 && q0 == 0x73776170);
+  ed_tag += ED_LAW * (cl == 3 && q0 == 0x6c6177);
+  ed_tag += ED_PROOF * (cl == 5 && q0 == 0x70726f6f && q1 == 0x66);
+  ed_any += ed_tag != 0 && (ed_tag < ED_RAW || (ed_tag >= ED_SIMD && ed_tag != ED_PAIR));
+  ed_tag += ED_ONE * (cl == 3 && q0 == 0x4f4e45);
+  ed_tag += ED_FRAC * (cl == 9 && q0 == 0x46524143 && q1 == 0x5f424954 && q2 == 0x53);
+  ed_tag += ED_MIN * (cl == 3 && q0 == 0x4d494e);
+  ed_tag += ED_MAXIMUM * (cl == 3 && q0 == 0x4d4158);
+  ed_tag += ED_SIZE * (cl == 4 && q0 == 0x42495453);
+  ed_tag += ED_BYTES * (cl == 5 && q0 == 0x42595445 && q1 == 0x53);
+  ed_at ^= ts[ci];
+  ed_word[ed_at] ^= ed_tag;
+  burn ed_at;
+  burn ed_tag
+
+procedure ed_reject
+  burn pp;
+  pp ^= ed_i;
+  call refuse
+
+procedure ed_copy
+  q3 ^= ed_i;
+  call y3;
+  ed_i += 1
+
+procedure ed_put
+  q5 ^= ed_i;
+  call y7
+
+procedure ed_number
+  q5 ^= ed_i;
+  call bb
+
+procedure ed_flush
+  if mbad != 0 || qc0 == 0 then
+    call ed_reject
+  fi mbad != 0 || qc0 == 0;
+  mo <=> qc0;
+  call hswap
+
+procedure ed_span
+  if ed_lo < ed_hi then
+    ed_ix ^= ed_lo;
+    from ed_ix == ed_lo do
+      skip
+    loop
+      q3 ^= ed_ix;
+      call y3;
+      ed_ix += 1
+    until ed_ix >= ed_hi || mbad != 0;
+    burn ed_ix
+  fi ed_lo < ed_hi;
+  burn ed_lo;
+  burn ed_hi
+
+procedure ed_paren
+  q3 ^= ed_pos;
+  q5 ^= T_LP;
+  q6 ^= T_RP;
+  q9 ^= ntok;
+  call ja;
+  if q8 <= ed_pos + 2 then
+    call ed_reject
+  fi q8 <= ed_pos + 2;
+  ed_back ^= q8 - 1;
+  burn q8;
+  burn ed_pos
+
+procedure ed_call
+  ed_pos ^= ed_i + 1;
+  call ed_paren;
+  ed_end[ed_back] ^= ed_i;
+  q3 ^= ed_i + 2;
+  q5 ^= ed_back;
+  q6 ^= T_COMMA;
+  q9 ^= T_RP;
+  call w8;
+  if q8 <= ed_i + 2 || q8 + 1 >= ed_back then
+    call ed_reject
+  fi q8 <= ed_i + 2 || q8 + 1 >= ed_back;
+  ed_mid[q8] ^= ed_i;
+  burn q8;
+  burn ed_back;
+  ed_op[ed_s] ^= ED_MUL;
+  q3 ^= T_LP;
+  call ed_put;
+  ed_i += 1
+
+procedure ed_assoc
+  ed_b ^= ts[ed_i + 2];
+  ed_c ^= ed_word[ed_b];
+  ed_d ^= tc[ed_i + 3];
+  if ed_u == T_COLCOL && ed_c >= ED_ONE && ed_c <= ED_BYTES then
+    call ed_limit_form;
+    ed_hit ^= 1
+  fi ed_u == T_COLCOL && ed_c >= ED_ONE && ed_c <= ED_BYTES;
+  ed_e ^= ed_u == T_COLCOL && ed_c >= ED_RAW && ed_c <= ED_INT && ed_d == T_LP;
+  if ed_e then
+    ed_pos ^= ed_i + 3;
+    call ed_paren;
+    ed_end[ed_back] ^= ed_i;
+    if ed_c != ED_BITS then
+      call ed_literal
+    fi ed_c != ED_BITS;
+    burn ed_back;
+    ed_op[ed_s] ^= ed_c + 4 * (ed_w - 1);
+    q3 ^= T_LP;
+    call ed_put;
+    ed_i += 3;
+    ed_hit ^= 1
+  fi ed_e;
+  burn ed_e;
+  burn ed_d;
+  burn ed_c;
+  burn ed_b
+
+procedure ed_close
+  ed_a ^= ts[ed_to];
+  ed_b ^= ed_op[ed_a];
+  q3 ^= T_RP;
+  call ed_put;
+  if ed_b != ED_MUL then
+    q3 ^= T_PLUS;
+    q5 ^= ed_to;
+    call y7;
+    call ed_number
+  fi ed_b != ED_MUL;
+  burn ed_b;
+  burn ed_a
+
+procedure ed_form
+  ed_t ^= tc[ed_i];
+  ed_s ^= ts[ed_i];
+  ed_w ^= ed_word[ed_s];
+  ed_u ^= tc[ed_i + 1];
+  if ed_t == T_FN && ed_u == C_NAME then
+    i0 ^= ts[ed_i + 1];
+    call immap;
+    burn i2;
+    ed_a ^= tl[ed_i + 1];
+    ed_fn_len[i0] ^= ed_a;
+    burn ed_a;
+    burn i0
+  fi ed_t == T_FN && ed_u == C_NAME;
+  if ed_t == T_FN && (ed_w == ED_LAW || ed_w == ED_PROOF) && ed_u == C_NAME then
+    call ed_header;
+    ed_hit ^= 1
+  fi ed_t == T_FN && (ed_w == ED_LAW || ed_w == ED_PROOF) && ed_u == C_NAME;
+  if ed_t == C_NAME && ed_w == ED_MUL && ed_u == T_LP then
+    call ed_call;
+    ed_hit ^= 1
+  fi ed_t == C_NAME && ed_w == ED_MUL && ed_u == T_LP;
+  ed_z ^= ed_t == C_NAME && (ed_w == ED_Q16 || ed_w == ED_Q32) && ed_i + 2 < ntok;
+  if ed_z then
+    call ed_assoc
+  fi ed_z;
+  burn ed_z;
+  if ed_hit == 0 then
+    ed_to ^= ed_end[ed_i];
+    if ed_to != 0 then
+      call ed_close
+    fi ed_to != 0;
+    burn ed_to;
+    ed_to ^= ed_mid[ed_i];
+    if ed_to != 0 then
+      q3 ^= T_RP;
+      call ed_put;
+      q3 ^= T_STAR;
+      q5 ^= ed_to;
+      call y7;
+      q3 ^= T_LP;
+      call ed_put;
+      ed_i += 1
+    else
+      call ed_copy
+    fi ed_to != 0;
+    burn ed_to
+  fi ed_hit == 0;
+  burn ed_hit;
+  burn ed_u;
+  burn ed_w;
+  burn ed_s;
+  burn ed_t
+
+procedure ed_keywords
+  ed_lo ^= ed_i;
+  from ed_i == ed_lo do
+    skip
+  loop
+    ed_t ^= tc[ed_i];
+    ed_u ^= tc[ed_i + 1];
+    ed_at ^= ts[ed_i];
+    ed_w ^= ed_word[ed_at];
+    if ed_t == C_NAME && (ed_w == ED_LAW || ed_w == ED_PROOF) && ed_u == C_NAME then
+      tc[ed_i] ^= C_NAME ^ T_FN
+    fi ed_t == C_NAME && (ed_w == ED_LAW || ed_w == ED_PROOF) && ed_u == C_NAME;
+    burn ed_w;
+    burn ed_at;
+    burn ed_u;
+    burn ed_t;
+    ed_i += 1
+  until ed_i >= ntok;
+  burn ed_i;
+  burn ed_lo
+
+procedure ed_forms
+  if ntok + 8 >= TOK_MAX then
+    call ed_reject
+  fi ntok + 8 >= TOK_MAX;
+  from ed_i == 0 do
+    skip
+  loop
+    call ed_form
+  until ed_i >= ntok || mbad != 0;
+  burn ed_i;
+  call ed_flush

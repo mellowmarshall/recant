@@ -130,7 +130,22 @@ procedure rd_reads
     call rd_local
   fi rd_m == S_LOCAL;
   if rd_m == S_IF then
-    call rd_if
+    if ed_any != 0 then
+      ed_a ^= nst[rd_s];
+      ed_b ^= ts[ed_a];
+      ed_c ^= ed_word[ed_b];
+      ed_perm ^= ed_c == ED_LEFT || ed_c == ED_RIGHT;
+      burn ed_c;
+      burn ed_b;
+      burn ed_a
+    fi ed_any != 0;
+    if ed_perm then
+      rd_pp ^= rd_s;
+      call rd_expr
+    else
+      call rd_if
+    fi ed_perm;
+    burn ed_perm
   fi rd_m == S_IF
 
 procedure rd_owner

@@ -1,0 +1,181 @@
+procedure ed_const_end
+  ed_old ^= ed_node[ed_out];
+  ed_node[ed_out] ^= ed_old ^ ed_q;
+  burn ed_old;
+  burn ed_q;
+  burn ed_out
+
+procedure ed_const_type
+  ed_a ^= nt[ed_out];
+  ed_at ^= ts[ed_a];
+  ed_at_id ^= ed_id[ed_at];
+  ed_q ^= ed_fixed[ed_at_id];
+  burn ed_at_id;
+  burn ed_at;
+  burn ed_a
+
+procedure ed_const_name
+  call ed_const_type;
+  call ed_const_end
+
+procedure ed_const_decl
+  ed_out ^= gid;
+  call ed_const_type;
+  burn ed_out;
+  ed_ax ^= ed_node[cx];
+  if ed_q != ed_ax && (ed_ax != 0 || cres != 0 || crh != 0 || (crk >= 2 && crk <= 10)) then
+    rt ^= nt[gid];
+    call refuse_at
+  fi ed_q != ed_ax && (ed_ax != 0 || cres != 0 || crh != 0 || (crk >= 2 && crk <= 10));
+  burn ed_ax;
+  burn ed_q
+
+procedure ed_const_convert
+  ed_ty ^= 1 + (ed_code >= 8);
+  ed_opr ^= ed_code - 4 * (ed_ty - 1);
+  ork ^= 8 + ed_ty;
+  if ed_opr == ED_BITS then
+    ed_bad += ed_ax != ed_ty;
+    orl ^= oal;
+    orh ^= oah
+  else
+    ed_q ^= ed_ty;
+    ed_bad += ed_ax != 0;
+    if ed_opr == ED_RAW then
+      oct ^= 7 + ed_ty;
+      call ocoerce;
+      burn oct;
+      orl ^= oal;
+      orh ^= oah
+    else
+      ed_bad += oak >= 2 && oak <= 10 && (oak < 7 || oak > 8 + ed_ty);
+      call ointa;
+      ed_bad += oak >= CK_BIG || omh != 0;
+      ed_bad += ed_ty == ED_Q16 && oml > 32767 + ong;
+      ed_bad += ed_ty == ED_Q32 && oml > 0x7fffffff + ong;
+      ed_low ^= (ong == 0) * oml + ong * -oml;
+      orl ^= (ed_ty == ED_Q16) * (ed_low << 16);
+      orh ^= (ed_ty == ED_Q32) * ed_low;
+      burn ed_low;
+      call ointz
+    fi ed_opr == ED_RAW
+  fi ed_opr == ED_BITS;
+  burn ed_opr;
+  burn ed_ty
+
+procedure ed_product
+  ork ^= 8 + ed_q;
+  cma ^= oal;
+  cmb ^= obl;
+  call cmulhi;
+  ed_low ^= oal * obl;
+  if ed_q == ED_Q16 then
+    ed_high ^= czz - (oal >> 31) * obl - (obl >> 31) * oal;
+    orl ^= ((ed_high << 16) | (ed_low >> 16)) + ((ed_low >> 15) & 1);
+    burn ed_high;
+    burn czz
+  else
+    orl <=> czz;
+    orh ^= oah * obh - (oah >> 31) * obl - (obh >> 31) * oal;
+    burn cmb;
+    cmb ^= obh;
+    call cmulhi;
+    ed_carry ^= oal * obh;
+    orl += ed_carry;
+    orh += czz + (orl < ed_carry);
+    burn ed_carry;
+    burn czz;
+    burn cma;
+    burn cmb;
+    cma ^= oah;
+    cmb ^= obl;
+    call cmulhi;
+    ed_carry ^= oah * obl;
+    orl += ed_carry;
+    orh += czz + (orl < ed_carry);
+    burn ed_carry;
+    burn czz;
+    orl += ed_low >> 31;
+    orh += orl == 0 && ed_low >= 0x80000000
+  fi ed_q == ED_Q16;
+  burn ed_low;
+  burn cmb;
+  burn cma
+
+procedure ed_cast_target
+  ed_ty ^= ed_word[ed_at];
+  ed_q ^= (ed_ty == ED_Q16 || ed_ty == ED_Q32) * ed_ty;
+  burn ed_ty
+
+procedure ed_const_cast
+  call ed_cast_target;
+  ed_cast_ty ^= ny[ozn];
+  ed_bad += ed_q != 0 && ed_ax == 0 && oak != 8 + ed_q && !((oak <= 1 || oak == CK_EXACT) && oal == 0 && oah == 0);
+  ed_bad += ed_q == 0 && ed_ax != 0 && ed_cast_ty != 7 + ed_ax;
+  if ed_q != 0 && ed_ax != 0 && ed_q != ed_ax then
+    ed_drop ^= 1;
+    ork ^= 8 + ed_q;
+    if ed_q == ED_Q16 then
+      orl ^= ((oah << 16) | (oal >> 16)) + ((oal >> 15) & 1)
+    else
+      orl ^= oal << 16;
+      orh ^= oal >>$ 16
+    fi ed_q == ED_Q16
+  fi ed_q != 0 && ed_ax != 0 && ed_q != ed_ax;
+  burn ed_cast_ty
+
+procedure ed_const_op
+  ed_q ^= ed_ax + (ed_ax == 0) * ed_bx;
+  if ed_code == ED_MUL then
+    ed_bad += ed_ax == 0 || ed_ax != ed_bx;
+    call ed_product;
+    ed_drop ^= 1
+  else
+    if ed_q != 0 then
+      ed_bad += ed_ax != ed_bx && !((ed_ax == 0 && oak == 0 && oal == 0) || (ed_bx == 0 && obk == 0 && obl == 0));
+      ed_bad += !((oop >= T_PLUS && oop <= T_MINUS) || (oop >= T_BAR && oop <= T_AMP) || (oop >= 48 && oop <= T_CMP_LAST) || oop == T_EQEQ || oop == T_NEQ)
+    fi ed_q != 0;
+    if oop >= T_OROR && oop <= T_CMP_LAST then
+      burn ed_q
+    fi oop >= T_OROR && oop <= T_CMP_LAST
+  fi ed_code == ED_MUL
+
+procedure ed_const_apply
+  ed_x ^= na[ozn];
+  ed_ax ^= ed_node[ed_x];
+  burn ed_x;
+  ed_at ^= ts[oet];
+  if oxk == N_UN then
+    ed_bad += ed_ax != 0 && oop != T_MINUS;
+    ed_q ^= ed_ax
+  fi oxk == N_UN;
+  if oxk == N_CAST then
+    call ed_const_cast
+  fi oxk == N_CAST;
+  if oxk == N_BIN then
+    ed_y ^= nb[ozn];
+    ed_bx ^= ed_node[ed_y];
+    burn ed_y;
+    ed_code ^= ed_op[ed_at];
+    if ed_code >= ED_RAW then
+      call ed_const_convert;
+      ed_drop ^= 1
+    else
+      call ed_const_op
+    fi ed_code >= ED_RAW;
+    burn ed_code;
+    burn ed_bx
+  fi oxk == N_BIN;
+  if ed_drop then
+    call oclra;
+    call oclrb
+  fi ed_drop;
+  if ed_bad != 0 then
+    rt ^= oet;
+    call refuse_at
+  fi ed_bad != 0;
+  burn ed_bad;
+  burn ed_at;
+  burn ed_ax;
+  ed_out ^= ozn;
+  call ed_const_end

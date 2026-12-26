@@ -221,6 +221,8 @@ mod selfhost_records;
 mod selfhost_recursion;
 mod selfhost_scalar_match;
 mod selfhost_secret;
+mod selfhost_simd_fixed_law;
+mod selfhost_simd_fixed_law_neg;
 mod selfhost_slice_bounds;
 mod selfhost_slices;
 mod selfhost_strided_loops;

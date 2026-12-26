@@ -1,0 +1,63 @@
+procedure qa7
+ if q9 != 0 then
+  from yb == 0 do skip
+  loop
+   h7 ^= q8 == 0;
+   if h7 != 0 then
+    q3 <=> wb;
+    q5 <=> v6;
+    q6 <=> x5;
+    q9 <=> wh;
+    q3 ^= wb;
+    q5 ^= v6;
+    q6 ^= wm[x5 + yb];
+    q9 ^= wj[x5 + yb];
+    call xo;
+    x6 <=> q8;
+    q9 <=> wh;
+    q6 <=> x5;
+    q5 <=> v6;
+    q3 <=> wb;
+    if x6 != 0 then
+     q8 ^= wr[q6 + yb]
+    fi x6 != 0;
+    burn x6
+   fi h7 != 0;
+   burn h7;
+   yb += 1
+  until yb >= q9 || q8 != 0;
+  burn yb
+ fi q9 != 0;
+ kx ^= q8 == 0 && n6 != 0;
+ if kx != 0 then
+  from yb == 0 do skip
+  loop
+   h7 ^= q8 == 0;
+   if h7 != 0 then
+    q3 <=> wb;
+    q5 <=> v6;
+    q6 <=> x5;
+    q9 <=> wh;
+    q3 ^= wb;
+    q5 ^= v6;
+    q6 ^= wm[mc + yb];
+    q9 ^= wj[mc + yb];
+    call xo;
+    x6 <=> q8;
+    q9 <=> wh;
+    q6 <=> x5;
+    q5 <=> v6;
+    q3 <=> wb;
+    if x6 != 0 then
+     q8 ^= wr[mc + yb]
+    fi x6 != 0;
+    burn x6
+   fi h7 != 0;
+   burn h7;
+   yb += 1
+  until yb >= n6 || q8 != 0;
+  burn yb
+ fi kx != 0;
+ burn kx;
+ burn q5;
+ burn q3

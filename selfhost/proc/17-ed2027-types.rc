@@ -1,0 +1,109 @@
+procedure ed_constant
+  jghe ^= ntok;
+  call cw_eval;
+  burn jghe;
+  burn cw_s;
+  burn cw_at;
+  burn cw_bd
+
+procedure ed_scalar
+  ed_a ^= ts[ed_i];
+  ed_b ^= ed_word[ed_a];
+  if ed_b == ED_Q16 || ed_b == ED_Q32 then
+    q3 ^= T_BOOL + 6 + ed_b;
+    call ed_put;
+    ed_i += 1
+  else
+    call ed_copy
+  fi ed_b == ED_Q16 || ed_b == ED_Q32;
+  burn ed_b;
+  burn ed_a
+
+procedure ed_simd
+  ed_a ^= tc[ed_i + 1];
+  if ed_a != T_LT then
+    call ed_reject
+  fi ed_a != T_LT;
+  burn ed_a;
+  ed_sec ^= tc[ed_i + 2];
+  if ed_sec == T_SECRET then
+    q3 ^= ed_i + 2;
+    call y3
+  fi ed_sec == T_SECRET;
+  if ed_outer != 0 then
+    q3 ^= ed_i - 1;
+    call y3
+  fi ed_outer != 0;
+  q3 ^= T_LB;
+  call ed_put;
+  ed_i += 2 + (ed_sec == T_SECRET);
+  burn ed_sec;
+  ed_a ^= tc[ed_i];
+  ed_d ^= tc[ed_i + 1];
+  if ed_d != T_COMMA || ed_a <= T_BOOL || ed_a >= T_BOOL + 8 || ed_a == T_BOOL + 4 then
+    call ed_reject
+  fi ed_d != T_COMMA || ed_a <= T_BOOL || ed_a >= T_BOOL + 8 || ed_a == T_BOOL + 4;
+  burn ed_d;
+  burn ed_a;
+  call ed_copy;
+  q3 ^= T_SEMI;
+  call ed_put;
+  ed_i += 1;
+  q3 ^= ed_i;
+  q5 ^= ntok;
+  q6 ^= T_GT;
+  q9 ^= T_COMMA;
+  call w8;
+  ed_to <=> q8;
+  ed_a ^= tc[ed_to];
+  if ed_to >= ntok || ed_a != T_GT then
+    call ed_reject
+  fi ed_to >= ntok || ed_a != T_GT;
+  burn ed_a;
+  cw_s ^= ed_i;
+  cw_e ^= ed_to;
+  call ed_constant;
+  if cw_err != 0 || !(cw_val == 2 || cw_val == 4 || cw_val == 8 || cw_val == 16) then
+    call ed_reject
+  fi cw_err != 0 || !(cw_val == 2 || cw_val == 4 || cw_val == 8 || cw_val == 16);
+  burn cw_err;
+  q3 <=> cw_val;
+  call ed_number;
+  burn ed_i;
+  ed_i <=> ed_to;
+  q3 ^= T_RB;
+  call ed_put;
+  ed_i += 1
+
+procedure ed_types
+  if ntok + 8 >= TOK_MAX then
+    call ed_reject
+  fi ntok + 8 >= TOK_MAX;
+  from ed_i == 0 do
+    skip
+  loop
+    ed_t ^= tc[ed_i];
+    ed_u ^= tc[ed_i + 1];
+    ed_s ^= ts[ed_i + (ed_t == T_LB)];
+    ed_w ^= ed_word[ed_s];
+    ed_outer ^= ed_t == T_LB && ed_u == C_NAME;
+    ed_z ^= ed_w == ED_SIMD && (ed_outer || (ed_t == C_NAME && ed_u == T_LT));
+    if ed_z then
+      ed_i += ed_outer;
+      call ed_simd
+    else
+      if ed_t == C_NAME && ed_u != T_COLCOL && (ed_w == ED_Q16 || ed_w == ED_Q32) then
+        call ed_scalar
+      else
+        call ed_copy
+      fi ed_t == C_NAME && ed_u != T_COLCOL && (ed_w == ED_Q16 || ed_w == ED_Q32)
+    fi ed_z;
+    burn ed_z;
+    burn ed_outer;
+    burn ed_w;
+    burn ed_s;
+    burn ed_u;
+    burn ed_t
+  until ed_i >= ntok || mbad != 0;
+  burn ed_i;
+  call ed_flush

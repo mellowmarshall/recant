@@ -1,0 +1,214 @@
+procedure ed_header
+  if ed_num + 1 >= ED_MAX then
+    call ed_reject
+  fi ed_num + 1 >= ED_MAX;
+  ed_num += 1;
+  q3 ^= T_FN;
+  call ed_put;
+  ed_i += 1;
+  i0 ^= ts[ed_i];
+  call immap;
+  burn i2;
+  ed_proc[ed_num] ^= i0;
+  burn i0;
+  call ed_copy;
+  ed_a ^= tc[ed_i];
+  if ed_w == ED_PROOF && ed_a != T_FOR then
+    call ed_reject
+  fi ed_w == ED_PROOF && ed_a != T_FOR;
+  if ed_w == ED_PROOF then
+    ed_b ^= tc[ed_i + 1];
+    if ed_b != C_NAME then
+      call ed_reject
+    fi ed_b != C_NAME;
+    burn ed_b;
+    ed_b ^= ts[ed_i + 1];
+    ed_target[ed_num] ^= ed_b;
+    burn ed_b;
+    ed_b ^= tl[ed_i + 1];
+    ed_law[ed_num] ^= ed_b;
+    burn ed_b;
+    ed_i += 2
+  fi ed_w == ED_PROOF;
+  burn ed_a
+
+procedure ed_origin
+  ed_f ^= tsx[ed_b];
+  if ed_f != 0 then
+    i0 ^= ed_f - 1
+  else
+    i0 ^= ts[ed_b]
+  fi ed_f != 0;
+  burn ed_f;
+  call immap;
+  burn i2
+
+procedure ed_effects
+  ed_a ^= pnode[ed_p];
+  ed_b ^= nt[ed_a];
+  burn ed_a;
+  call ed_origin;
+  ed_c ^= fx_cm[ed_p];
+  ed_d ^= fx_tm[ed_p];
+  if fx_n != 0 then
+    from ed_j == 0 do
+      skip
+    loop
+      ed_a ^= fx_ts[ed_j];
+      if ed_a == i0 then
+        ed_g ^= fx_hn[ed_j];
+        ed_mask[ed_p] ^= ed_g;
+        burn ed_g;
+        ed_e ^= fx_nm[ed_j];
+        ed_f ^= fx_fm[ed_j];
+        ed_needs[ed_p] ^= ed_e;
+        ed_fails[ed_p] ^= ed_f;
+        ed_g ^= ed_e & ~ed_c;
+        ed_c ^= ed_g;
+        burn ed_g;
+        ed_g ^= ed_f & ~ed_d;
+        ed_d ^= ed_g;
+        burn ed_g;
+        burn ed_f;
+        burn ed_e
+      fi ed_a == i0;
+      burn ed_a;
+      ed_j += 1
+    until ed_j >= fx_n;
+    burn ed_j
+  fi fx_n != 0;
+  ed_caps[ed_p] ^= ed_c;
+  ed_traps[ed_p] ^= ed_d;
+  burn ed_d;
+  burn ed_c;
+  burn i0;
+  burn ed_b
+
+procedure ed_visit
+  ed_a ^= pnode[ed_p];
+  ed_b ^= nt[ed_a];
+  burn ed_a;
+  call ed_origin;
+  if ed_src != 0 then
+    q3 ^= ts[ed_b];
+    q5 ^= ed_fn_len[i0];
+    if q5 == 0 then
+      ed_a ^= tl[ed_b]
+    fi q5 == 0;
+    q5 += ed_a;
+    burn ed_a;
+    q6 ^= ed_src;
+    q9 ^= ed_width;
+    call xo;
+    ed_hit <=> q8
+  else
+    ed_hit ^= i0 == ed_name
+  fi ed_src != 0;
+  if ed_hit then
+    ed_a ^= tid[ed_b];
+    ed_c ^= ed_caps[ed_p];
+    ed_d ^= ed_traps[ed_p];
+    ed_e ^= ed_target[ed_i];
+    ed_f ^= ed_mask[ed_p];
+    ed_bad ^= (ed_e != 0 || (ed_f & 1) == 0) && (ed_c & 3) != 0;
+    ed_bad += ed_e != 0 && (ed_d & 8) != 0;
+    if ed_a == mainid || ed_bad != 0 then
+      rt ^= ed_b;
+      call refuse_at
+    fi ed_a == mainid || ed_bad != 0;
+    burn ed_bad;
+    burn ed_f;
+    burn ed_e;
+    if ed_src != 0 then
+      if (ed_allow & 1) == 0 then
+        burn ed_c;
+        ed_c ^= ed_needs[ed_p]
+      fi (ed_allow & 1) == 0;
+      if (ed_allow & 2) == 0 then
+        burn ed_d;
+        ed_d ^= ed_fails[ed_p]
+      fi (ed_allow & 2) == 0;
+      if (ed_c & ~ed_need) != 0 || (ed_d & ~ed_fail) != 0 then
+        rt ^= ed_b;
+        call refuse_at
+      fi (ed_c & ~ed_need) != 0 || (ed_d & ~ed_fail) != 0
+    fi ed_src != 0;
+    burn ed_res;
+    ed_res ^= i0;
+    if ed_src == 0 then
+      burn ed_allow;
+      burn ed_need;
+      burn ed_fail;
+      ed_allow ^= ed_mask[ed_p];
+      ed_need ^= ed_needs[ed_p];
+      ed_fail ^= ed_fails[ed_p]
+    fi ed_src == 0;
+    burn ed_d;
+    burn ed_c;
+    burn ed_a
+  fi ed_hit;
+  burn ed_hit;
+  burn i0;
+  burn ed_b
+
+procedure ed_chain
+  ed_name ^= ed_proc[ed_i];
+  from ed_step == 0 do
+    skip
+  loop
+    ed_step += 1;
+    from ed_p == 0 do
+      skip
+    loop
+      call ed_visit;
+      ed_p += 1
+    until ed_p >= npr;
+    burn ed_p;
+    ed_tmp ^= ed_res == 0 && ed_total != 0;
+    if ed_tmp then
+      call ed_uninstantiated
+    fi ed_tmp;
+    burn ed_tmp;
+    if ed_res == 0 || ed_step > ed_num + 1 then
+      call ed_reject
+    fi ed_res == 0 || ed_step > ed_num + 1;
+    burn ed_src;
+    burn ed_width;
+    from ed_j == 0 do
+      skip
+    loop
+      ed_j += 1;
+      ed_a ^= ed_proc[ed_j];
+      if ed_a == ed_res then
+        ed_src ^= ed_target[ed_j];
+        ed_width ^= ed_law[ed_j]
+      fi ed_a == ed_res;
+      burn ed_a
+    until ed_j >= ed_num || ed_src != 0;
+    burn ed_j;
+    burn ed_res
+  until ed_step != 0 && ed_src == 0;
+  burn ed_allow;
+  burn ed_need;
+  burn ed_fail;
+  burn ed_step;
+  burn ed_name
+
+procedure ed_verify
+  if npr > ED_MAX || npr == 0 then
+    call refuse
+  fi npr > ED_MAX || npr == 0;
+  from ed_p == 0 do
+    skip
+  loop
+    call ed_effects;
+    ed_p += 1
+  until ed_p >= npr;
+  burn ed_p;
+  from ed_i == 0 do
+    skip
+  loop
+    ed_i += 1;
+    call ed_chain
+  until ed_i >= ed_num;
+  burn ed_i

@@ -145,10 +145,19 @@ procedure hput
   mv ^= tc[hkk];
   moc[mo] ^= mv;
   mv ^= moc[mo];
-  mv ^= ts[hpp];
-  mos[mo] ^= mv;
-  mv ^= mos[mo];
-  mv ^= tl[hpp];
+  ed_at ^= ts[hkk];
+  ed_tag ^= ed_word[ed_at];
+  if ed_tag == ED_Q16 || ed_tag == ED_Q32 || ed_tag == ED_SIMD then
+    mos[mo] ^= ed_at;
+    mv ^= tl[hkk]
+  else
+    mv ^= ts[hpp];
+    mos[mo] ^= mv;
+    mv ^= mos[mo];
+    mv ^= tl[hpp]
+  fi ed_tag == ED_Q16 || ed_tag == ED_Q32 || ed_tag == ED_SIMD;
+  burn ed_tag;
+  burn ed_at;
   mol[mo] ^= mv;
   mv ^= mol[mo];
   mo += 1

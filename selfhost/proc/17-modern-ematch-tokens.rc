@@ -1,0 +1,19 @@
+procedure emx_kw
+  wma_k ^= K_WORD;
+  wma_t ^= mmt[wmi];
+  wma_s ^= ts[wma_t];
+  wma_t ^= mmt[wmi];
+  wma_l ^= 1;
+  call sm_ar_tok;
+  burn wma_l;
+  burn wma_s;
+  burn wma_k
+
+procedure emx_tok_id
+  wma_k ^= K_WORD;
+  wma_p ^= C_NAME;
+  call sm_ar_tok;
+  burn wma_p;
+  burn wma_l;
+  burn wma_s;
+  burn wma_k

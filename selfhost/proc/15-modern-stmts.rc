@@ -1,35 +1,3 @@
-procedure mif
-  call mcopy;
-  call mexpr;
-  mzs ^= T_THEN;
-  mka ^= M_THEN;
-  call mopenb;
-  burn mka;
-  burn mzs
-
-procedure mtail
-  mz ^= T_UNTIL;
-  call mwant;
-  burn mz;
-  call mcopy;
-  call mexpr;
-  mst ^= 1
-
-procedure mbody
-  mbl ^= mk == T_LOOP;
-  if mbl then
-    call mcopy;
-    mz ^= T_LBR;
-    call mwant;
-    call mnext;
-    burn mz;
-    mka ^= M_LOOP;
-    call mpush;
-    burn mka
-  else
-    call mtail
-  fi mbl;
-  burn mbl
 
 procedure mdeloc
   mz ^= T_DELOCAL;

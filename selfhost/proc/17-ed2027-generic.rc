@@ -1,0 +1,113 @@
+procedure ed_gen_args
+  if ed_gen >= m1 then
+    call ed_reject
+  fi ed_gen >= m1;
+  ed_gt ^= yf[ed_gen];
+  if ed_gt >= SRC_MAX then
+    call ed_reject
+  fi ed_gt >= SRC_MAX;
+  ed_gn ^= ed_word[ed_gt];
+  if ed_gn == ED_SIMD then
+    ed_gi ^= k0[ed_gen];
+    ed_gk ^= zz[ed_gen];
+    if ed_gk != 2 || ed_gi + 1 >= ui then
+      call ed_reject
+    fi ed_gk != 2 || ed_gi + 1 >= ui;
+    ed_ga ^= jg[ed_gi];
+    ed_gb ^= jg[ed_gi + 1];
+    ed_gc ^= y5[ed_gi];
+    if ed_ga != 1 || ed_gb != 2 || ed_gc >= m1 then
+      call ed_reject
+    fi ed_ga != 1 || ed_gb != 2 || ed_gc >= m1;
+    ed_gs ^= jv[ed_gc];
+    ed_gd ^= jp[ed_gc];
+    ed_ge ^= yf[ed_gc];
+    q3 ^= T_LT;
+    q5 ^= hd;
+    call y7;
+    if ed_gs != 0 then
+      q3 ^= T_SECRET;
+      q5 ^= hd;
+      call y7
+    fi ed_gs != 0;
+    if ed_gd == 1 then
+      q3 ^= T_BOOL + ed_ge;
+      q5 ^= hd;
+      call y7
+    else
+      if ed_gd != 4 then
+        call ed_reject
+      fi ed_gd != 4;
+      q3 ^= ed_ge;
+      q5 ^= jc[ed_gc];
+      q6 ^= hd;
+      call jq
+    fi ed_gd == 1;
+    q3 ^= T_COMMA;
+    q5 ^= hd;
+    call y7;
+    q3 ^= y5[ed_gi + 1];
+    q5 ^= hd;
+    call bb;
+    q3 ^= T_GT;
+    q5 ^= hd;
+    call y7;
+    burn ed_ge;
+    burn ed_gd;
+    burn ed_gs;
+    burn ed_gc;
+    burn ed_gb;
+    burn ed_ga;
+    burn ed_gk;
+    burn ed_gi
+  fi ed_gn == ED_SIMD;
+  burn ed_gn;
+  burn ed_gt
+
+procedure ed_type_argument
+  ed_a ^= jp[q3];
+  if ed_a == 2 || ed_a == 4 then
+    ed_at ^= yf[q3];
+    ed_b ^= ed_word[ed_at];
+    ed_explicit[g5] ^= ed_b == ED_Q16 || ed_b == ED_Q32;
+    burn ed_b;
+    burn ed_at
+  fi ed_a == 2 || ed_a == 4;
+  burn ed_a
+
+procedure ed_inference
+  ed_a ^= jp[j7];
+  ed_b ^= jp[j1];
+  if ed_a == 4 && ed_b == 4 then
+    ed_at ^= yf[j7];
+    ed_c ^= ed_word[ed_at];
+    ed_d ^= zz[j7];
+    ed_e ^= zz[j1];
+    if ed_c == ED_SIMD && ed_d == 2 && ed_e == 2 then
+      ed_x ^= k0[j7];
+      ed_y ^= k0[j1];
+      ed_f ^= jg[ed_x];
+      ed_g ^= jg[ed_y];
+      if ed_f == 1 && ed_g == 1 then
+        ed_l ^= y5[ed_x];
+        ed_rh ^= y5[ed_y];
+        ed_sec ^= jv[ed_l];
+        ed_outer ^= jv[ed_rh];
+        ed_defer ^= ed_sec != ed_outer;
+        burn ed_outer;
+        burn ed_sec;
+        burn ed_rh;
+        burn ed_l
+      fi ed_f == 1 && ed_g == 1;
+      burn ed_g;
+      burn ed_f;
+      burn ed_y;
+      burn ed_x
+    fi ed_c == ED_SIMD && ed_d == 2 && ed_e == 2;
+    burn ed_e;
+    burn ed_d;
+    burn ed_c;
+    burn ed_at
+  fi ed_a == 4 && ed_b == 4;
+  burn ed_b;
+  burn ed_a

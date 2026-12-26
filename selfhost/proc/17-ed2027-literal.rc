@@ -1,0 +1,100 @@
+procedure ed_unwrap
+  from ed_idx == 0 do
+    skip
+  loop
+    ed_idx += 1;
+    ed_a ^= tc[ed_lit];
+    ed_stop ^= ed_a != T_LP;
+    if ed_a == T_LP then
+      q3 ^= ed_lit;
+      q5 ^= T_LP;
+      q6 ^= T_RP;
+      q9 ^= ed_limit;
+      call ja;
+      ed_stop ^= q8 != ed_limit;
+      burn q8;
+      ed_lit += ed_stop == 0;
+      ed_limit -= ed_stop == 0
+    fi ed_a == T_LP;
+    burn ed_a
+  until ed_stop;
+  burn ed_idx;
+  burn ed_stop
+
+procedure ed_literal
+  ed_lit ^= ed_i + 4;
+  ed_limit ^= ed_back;
+  call ed_unwrap;
+  ed_a ^= tc[ed_lit];
+  ed_neg ^= ed_a == T_MINUS;
+  burn ed_a;
+  ed_lit += ed_neg;
+  call ed_unwrap;
+  ed_a ^= tc[ed_lit];
+  if ed_a == C_NUM && ed_lit + 1 == ed_limit then
+    ut ^= ed_lit;
+    call num_scan;
+    ed_mag ^= (ed_c == ED_INT) * ed_w + (ed_c == ED_RAW) * (ed_w + 1);
+    ed_bad ^= ubad != 0;
+    ed_bad += ed_mag == 1 && (x9h != 0 || uv > 32767 + ed_neg);
+    ed_bad += ed_mag == 2 && (x9h != 0 || uv > 0x7fffffff + ed_neg);
+    ed_bad += ed_mag == 3 && x9h >= 0x80000000 && !(ed_neg && x9h == 0x80000000 && uv == 0);
+    if ed_bad != 0 then
+      call ed_reject
+    fi ed_bad != 0;
+    burn ed_bad;
+    burn ed_mag;
+    burn ubad;
+    burn uv;
+    burn x9h;
+    burn ut
+  fi ed_a == C_NUM && ed_lit + 1 == ed_limit;
+  burn ed_a;
+  burn ed_limit;
+  burn ed_neg;
+  burn ed_lit
+
+procedure ed_limit_form
+  q3 ^= T_LP;
+  call ed_put;
+  if ed_c == ED_MIN || ed_c == ED_MAXIMUM then
+    if nsrc + 24 >= SRC_MAX || imnr + 1 >= IMP_RF then
+      call ed_reject
+    fi nsrc + 24 >= SRC_MAX || imnr + 1 >= IMP_RF;
+    if ed_c == ED_MIN then
+      q3 ^= T_MINUS;
+      call ed_put
+    fi ed_c == ED_MIN;
+    wlm ^= (5 + ed_w) * 4 + (ed_c - ED_MIN + 1);
+    call sm_lim_prep;
+    burn wlm;
+    burn wlt;
+    burn wls;
+    imrs[imnr] ^= wma_s;
+    imro[imnr] ^= ed_s + 1;
+    imnr += 1;
+    q3 ^= K_NUMBER;
+    q5 <=> wma_s;
+    q6 <=> wma_l;
+    q9 ^= C_NUM;
+    call n5
+  else
+    q3 ^= (ed_c == ED_ONE) + (ed_c == ED_FRAC) * (16 * ed_w) + (ed_c == ED_SIZE) * (32 * ed_w) + (ed_c == ED_BYTES) * (4 * ed_w);
+    call ed_number
+  fi ed_c == ED_MIN || ed_c == ED_MAXIMUM;
+  if ed_c == ED_ONE || ed_c == ED_MIN || ed_c == ED_MAXIMUM then
+    ed_op[ed_s] ^= ED_RAW + (ed_c == ED_ONE) * 2 + 4 * (ed_w - 1);
+    q3 ^= T_PLUS;
+    call ed_put;
+    call ed_number
+  else
+    q3 ^= T_AS;
+    call ed_put;
+    q3 ^= T_U32;
+    q5 ^= ed_i + 2;
+    call y7
+  fi ed_c == ED_ONE || ed_c == ED_MIN || ed_c == ED_MAXIMUM;
+  ed_i += 2;
+  q3 ^= T_RP;
+  call ed_put;
+  ed_i += 1

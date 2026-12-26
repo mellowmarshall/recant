@@ -57,13 +57,23 @@ procedure ix_parg
 
 procedure ix_rcarg
   ix_t ^= nph[zn];
-  if ix_t != 0 || zkd != K_ARRAY then
-    rt ^= ztok;
-    call refuse_at
-  fi ix_t != 0 || zkd != K_ARRAY;
+  if ix_t != 0 && zkd == K_REC && ed_any != 0 then
+    vpn ^= zn;
+    call rpath;
+    burn vpn;
+    if vrc != 2 then
+      rt ^= ztok;
+      call refuse_at
+    fi vrc != 2
+  else
+    if ix_t != 0 || zkd != K_ARRAY then
+      rt ^= ztok;
+      call refuse_at
+    fi ix_t != 0 || zkd != K_ARRAY;
+    call rcaname
+  fi ix_t != 0 && zkd == K_REC && ed_any != 0;
   burn ix_t;
   burn zkd;
-  call rcaname;
   vpk ^= nc[vcs];
   vpt ^= nw[vcs];
   vpx ^= nv[vcs];

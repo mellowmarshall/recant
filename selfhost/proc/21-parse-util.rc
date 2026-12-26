@@ -36,6 +36,9 @@ procedure class1
       burn t4
     until kj == KW_LAST || hitc != 0;
     burn kj;
+    if ck == K_WORD && modern != 0 then
+      call ed_class
+    fi ck == K_WORD && modern != 0;
     burn q0;
     burn q1;
     burn q2

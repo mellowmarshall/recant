@@ -1,0 +1,29 @@
+procedure wmsubj
+  wla2 ^= mmar[wmi];
+  if wla2 != 0 then
+    if mbad == 0 then
+      assert mo + 1 < TOK_MAX;
+      mok[mo] ^= K_WORD;
+      mos[mo] ^= wla2 - 1;
+      wsb ^= mmarl[wmi];
+      mol[mo] ^= wsb;
+      burn wsb;
+      moc[mo] ^= C_NAME;
+      mo += 1
+    fi mbad == 0
+  else
+    wsa ^= mms[wmi];
+    wsb ^= mml[wmi];
+    from wsc == 0 do
+      skip
+    loop
+      mj ^= wsa + wsc;
+      call mputat;
+      mj ^= wsa + wsc;
+      wsc += 1
+    until wsc == wsb;
+    burn wsc;
+    burn wsb;
+    burn wsa
+  fi wla2 != 0;
+  burn wla2

@@ -1,0 +1,181 @@
+procedure ed_mark
+  ed_old ^= ed_node[cn];
+  ed_node[cn] ^= ed_old ^ ed_q;
+  burn ed_old;
+  burn ed_q
+
+procedure ed_leaf
+  ed_at ^= ts[ctk];
+  ed_at_id ^= ed_id[ed_at];
+  ed_q ^= ed_fixed[ed_at_id];
+  burn ed_at_id;
+  burn ed_at;
+  call ed_mark
+
+procedure ed_convert
+  ed_ty ^= 1 + (ed_code >= 8);
+  ed_opr ^= ed_code - 4 * (ed_ty - 1);
+  if ed_opr == ED_BITS then
+    ed_bad += ed_ax != ed_ty
+  else
+    ed_bad += ed_ax != 0;
+    ed_q ^= ed_ty;
+    if ed_opr == ED_RAW then
+      ed_bad += ta != TL && ta != TY0 + 7 + ed_ty && !(ed_ty == ED_Q32 && (ta == TWU || ta == TWI));
+      if ed_ty == ED_Q32 && ta == TWU then
+        ed_a ^= nvh[ed_x];
+        ed_bad += ed_a >= 0x80000000;
+        burn ed_a
+      fi ed_ty == ED_Q32 && ta == TWU;
+      if ta == TL && ed_ty == ED_Q16 && ca >= 0x80000000 then
+        ed_a ^= nk[ed_x];
+        ed_bad += ed_a == N_NUM;
+        burn ed_a
+      fi ta == TL && ed_ty == ED_Q16 && ca >= 0x80000000
+    else
+      ed_bad += ta != TL && !(ta >= TY0 + 6 && ta <= TY0 + 8 + (ed_ty == ED_Q32));
+      if ta == TL then
+        ed_bad += ed_ty == ED_Q16 && ca > 32767 && ca < 0xffff8000;
+        ed_a ^= nk[ed_x];
+        ed_bad += ed_a == N_NUM && ca >= 0x80000000;
+        burn ed_a
+      fi ta == TL;
+      if twa != 0 && (ta == TY0 + 6 || ta == TY0 + 7) then
+        burn tfa;
+        tfa ^= ta - TY0
+      fi twa != 0 && (ta == TY0 + 6 || ta == TY0 + 7);
+      ed_val ^= 2 + ed_ty
+    fi ed_opr == ED_RAW
+  fi ed_opr == ED_BITS;
+  burn tg;
+  tg ^= TY0 + 7 + ed_ty;
+  burn tvl;
+  burn x7l;
+  ed_old ^= nq[cn];
+  nq[cn] ^= ed_old ^ (ed_ty == ED_Q32);
+  burn ed_old;
+  burn ed_opr;
+  burn ed_ty
+
+procedure ed_arithmetic
+  ed_q ^= ed_ax + (ed_ax == 0) * ed_bx;
+  if ed_code == ED_MUL then
+    ed_bad += ed_q == 0;
+    ed_val ^= ed_q
+  else
+    ed_bad += ed_q != 0 && (cop == T_STAR || (cop >= 61 && cop <= 64) || cop == T_MULHI || cop == T_SMULHI)
+  fi ed_code == ED_MUL;
+  ed_bad += ed_q != 0 && ck3 == N_UN && cop != 38;
+  if ck3 == N_BIN then
+    if cop >= 55 && cop <= 57 then
+      ed_bad += ed_q != 0
+    else
+      ed_bad += ed_ax != ed_bx && !((ed_ax == 0 && ta == TL && ca == 0) || (ed_bx == 0 && tb == TL && cb == 0))
+    fi cop >= 55 && cop <= 57;
+    if cop >= T_OROR && cop <= T_CMP_LAST then
+      burn ed_q
+    fi cop >= T_OROR && cop <= T_CMP_LAST
+  fi ck3 == N_BIN
+
+procedure ed_tnode
+  ed_x ^= na[cn];
+  ed_ax ^= ed_node[ed_x];
+  if ck3 == N_BIN then
+    ed_y ^= nb[cn];
+    ed_bx ^= ed_node[ed_y];
+    burn ed_y;
+    ed_at ^= ts[ctk];
+    ed_code ^= ed_op[ed_at];
+    ed_a ^= ed_word[ed_at];
+    if cop == T_AMP && (ed_a == ED_LEFT || ed_a == ED_RIGHT) then
+      ed_bad += ta != TL && !(ta >= TY0 + 2 && ta <= TY0 + 4)
+    fi cop == T_AMP && (ed_a == ED_LEFT || ed_a == ED_RIGHT);
+    burn ed_a;
+    burn ed_at
+  fi ck3 == N_BIN;
+  if ed_code >= ED_RAW then
+    call ed_convert
+  else
+    if cop >= T_BOOL && cop < T_BOOL + 9 then
+      call ed_cast
+    else
+      call ed_arithmetic
+    fi cop >= T_BOOL && cop < T_BOOL + 9
+  fi ed_code >= ED_RAW;
+  if ed_bad != 0 then
+    rt ^= ctk;
+    call refuse_at
+  fi ed_bad != 0;
+  call ed_mark;
+  ed_old ^= ed_emit[cn];
+  ed_emit[cn] ^= ed_old ^ ed_val;
+  burn ed_old;
+  burn ed_val;
+  burn ed_code;
+  burn ed_bx;
+  burn ed_ax;
+  burn ed_x
+
+procedure ed_check_value
+  ed_a ^= nt[ed_x];
+  ed_at ^= ts[ed_a];
+  ed_at_id ^= ed_id[ed_at];
+  ed_ax ^= ed_fixed[ed_at_id];
+  burn ed_at_id;
+  burn ed_at;
+  ed_bx ^= ed_node[ed_y];
+  if ed_ax != 0 && (top == T_ROTL || top == T_ROTL + 1) then
+    rt ^= ed_a;
+    call refuse_at
+  fi ed_ax != 0 && (top == T_ROTL || top == T_ROTL + 1);
+  if ed_ax != ed_bx then
+    ed_b ^= nk[ed_y];
+    ed_c ^= nv[ed_y];
+    ed_d ^= nvh[ed_y];
+    if ed_bx != 0 || ed_b != N_NUM || ed_c != 0 || ed_d != 0 || tg != TL then
+      rt ^= ed_a;
+      call refuse_at
+    fi ed_bx != 0 || ed_b != N_NUM || ed_c != 0 || ed_d != 0 || tg != TL;
+    burn ed_d;
+    burn ed_c;
+    burn ed_b
+  fi ed_ax != ed_bx;
+  burn ed_bx;
+  burn ed_ax;
+  burn ed_a;
+  burn ed_y;
+  burn ed_x
+
+procedure ed_same
+  ed_a ^= nt[tpl];
+  ed_at ^= ts[ed_a];
+  ed_at_id ^= ed_id[ed_at];
+  ed_ax ^= ed_fixed[ed_at_id];
+  burn ed_at_id;
+  burn ed_at;
+  ed_b ^= nt[trh];
+  ed_at ^= ts[ed_b];
+  ed_at_id ^= ed_id[ed_at];
+  ed_bx ^= ed_fixed[ed_at_id];
+  burn ed_at_id;
+  if ed_ax != ed_bx then
+    rt ^= ed_a;
+    call refuse_at
+  fi ed_ax != ed_bx;
+  burn ed_at;
+  burn ed_b;
+  burn ed_a;
+  burn ed_bx;
+  burn ed_ax
+
+procedure ed_cast
+  ed_at ^= ts[ctk];
+  call ed_cast_target;
+  burn ed_at;
+  if ed_q != 0 && ed_ax == 0 then
+    ed_bad += ta != TY0 + 7 + ed_q && !(ta == TL && ca == 0)
+  fi ed_q != 0 && ed_ax == 0;
+  if ed_ax != 0 && ed_q == 0 then
+    ed_bad += cop != T_BOOL + 6 + ed_ax
+  fi ed_ax != 0 && ed_q == 0;
+  ed_val ^= 5 * (ed_ax == ED_Q16 && ed_q == ED_Q32) + 6 * (ed_ax == ED_Q32 && ed_q == ED_Q16)

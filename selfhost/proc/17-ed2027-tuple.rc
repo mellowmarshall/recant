@@ -1,0 +1,133 @@
+procedure ed_tuple_number
+  call ed_number;
+  if mbad != 0 then
+    call ed_reject
+  fi mbad != 0;
+  mok[qc0 - 1] ^= K_NUMBER ^ K_WORD;
+  moc[qc0 - 1] ^= C_NUM ^ C_NAME
+
+procedure ed_tuple_struct
+  if ed_tuples_seen == 0 then
+    ed_a ^= tc[0];
+    if ed_a == T_EDITION then
+      ed_hi ^= 2;
+      call ed_span;
+      ed_tuple_end ^= 2
+    fi ed_a == T_EDITION;
+    burn ed_a
+  fi ed_tuples_seen == 0;
+  ed_tuples_seen += 1;
+  q3 ^= T_STRUCT;
+  call ed_put;
+  ed_tuple[ed_i] ^= qc0;
+  q3 ^= ed_i + TOK_MAX;
+  call ed_tuple_number;
+  q3 ^= T_LBR;
+  call ed_put;
+  ed_j ^= ed_i + 1;
+  from ed_tuple_field == 0 do
+    skip
+  loop
+    q3 ^= ed_tuple_field;
+    call ed_tuple_number;
+    q3 ^= T_COLON;
+    call ed_put;
+    ed_tuple_field += 1;
+    q3 ^= ed_j;
+    q5 ^= ed_back;
+    q6 ^= T_COMMA;
+    q9 ^= T_RP;
+    call w8;
+    if q8 <= ed_j || q8 > ed_back then
+      call ed_reject
+    fi q8 <= ed_j || q8 > ed_back;
+    ed_lo <=> ed_j;
+    ed_j ^= q8 + (q8 < ed_back);
+    ed_hi ^= ed_j;
+    burn q8;
+    call ed_span
+  until ed_j >= ed_back || mbad != 0;
+  burn ed_tuple_field;
+  burn ed_j;
+  q3 ^= T_RBR;
+  call ed_put;
+  q3 ^= T_SEMI;
+  call ed_put
+
+procedure ed_tuple_check
+  ed_pos ^= ed_i;
+  call ed_paren;
+  ed_j ^= ed_i + 1;
+  from ed_j == ed_i + 1 do
+    skip
+  loop
+    ed_a ^= ts[ed_j];
+    ed_b ^= ed_word[ed_a];
+    ed_hit += ed_b == ED_SIMD;
+    burn ed_b;
+    burn ed_a;
+    ed_j += 1
+  until ed_j >= ed_back || ed_hit != 0;
+  burn ed_j;
+  if ed_hit != 0 then
+    call ed_tuple_struct
+  fi ed_hit != 0;
+  burn ed_hit;
+  burn ed_back
+
+procedure ed_tuple_use
+  ed_at ^= ed_tuple[ed_i];
+  if ed_at != 0 then
+    q3 ^= K_WORD;
+    q5 ^= mos[ed_at];
+    q6 ^= mol[ed_at];
+    q9 ^= C_NAME;
+    call n5;
+    ed_pos ^= ed_i;
+    call ed_paren;
+    burn ed_i;
+    ed_i <=> ed_back;
+    ed_i += 1
+  else
+    ed_t ^= tc[ed_i];
+    if ed_i != 0 then
+      ed_u ^= tc[ed_i - 1]
+    fi ed_i != 0;
+    if ed_t == C_NUM && ed_u == T_DOT then
+      q3 ^= C_NAME;
+      call ed_put;
+      ed_i += 1
+    else
+      call ed_copy
+    fi ed_t == C_NUM && ed_u == T_DOT;
+    burn ed_t;
+    burn ed_u
+  fi ed_at != 0;
+  burn ed_at
+
+procedure ed_tuples
+  from ed_i == 0 do
+    skip
+  loop
+    ed_i += 1;
+    ed_t ^= tc[ed_i];
+    ed_u ^= tc[ed_i - 1];
+    if ed_t == T_LP && ed_u == T_COLON then
+      call ed_tuple_check
+    fi ed_t == T_LP && ed_u == T_COLON;
+    burn ed_t;
+    burn ed_u
+  until ed_i + 1 >= ntok || mbad != 0;
+  burn ed_i;
+  if ed_tuples_seen != 0 then
+    ed_i ^= ed_tuple_end;
+    from ed_i == ed_tuple_end do
+      skip
+    loop
+      call ed_tuple_use
+    until ed_i >= ntok || mbad != 0;
+    burn ed_i;
+    call ed_flush
+  fi ed_tuples_seen != 0;
+  burn ed_tuple_end;
+  burn ed_tuples_seen

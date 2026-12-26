@@ -1,0 +1,269 @@
+procedure ed_scan
+  q3 ^= ed_pos;
+  q5 ^= T_LB;
+  q6 ^= T_RB;
+  q9 ^= ntok;
+  call ja;
+  if q8 <= ed_pos + 2 then
+    call ed_reject
+  fi q8 <= ed_pos + 2;
+  burn ed_pos
+
+procedure ed_path_end
+  ed_path += 1;
+  from ed_idx == 0 do
+    skip
+  loop
+    ed_idx += 1;
+    ed_a ^= tc[ed_path];
+    if ed_a == T_DOT && ed_path + 2 >= ntok then
+      call ed_reject
+    fi ed_a == T_DOT && ed_path + 2 >= ntok;
+    ed_path += 2 * (ed_a == T_DOT);
+    ed_stop ^= ed_a != T_DOT;
+    burn ed_a
+  until ed_stop;
+  burn ed_stop;
+  burn ed_idx;
+  from ed_idx == 0 do
+    skip
+  loop
+    ed_idx += 1;
+    ed_a ^= tc[ed_path];
+    ed_stop ^= ed_a != T_LB;
+    burn ed_a;
+    if ed_stop == 0 then
+      ed_pos ^= ed_path;
+      call ed_scan;
+      burn ed_path;
+      ed_path <=> q8;
+      ed_count_ix += 1
+    fi ed_stop == 0
+  until ed_stop;
+  burn ed_stop;
+  burn ed_idx
+
+procedure ed_place
+  ed_l ^= ed_ref[ed_base];
+  ed_width ^= ed_len[ed_l];
+  if ed_width != 0 then
+    ed_path ^= ed_base;
+    call ed_path_end;
+    ed_endp <=> ed_path;
+    ed_a ^= ed_dim[ed_l];
+    ed_present ^= ed_count_ix + 1 != ed_a;
+    burn ed_a;
+    burn ed_count_ix
+  else
+    ed_endp ^= ed_base + 1
+  fi ed_width != 0;
+  if ed_present then
+    burn ed_width
+  fi ed_present;
+  burn ed_present
+
+procedure ed_compare
+  from ed_cmp == 0 do
+    skip
+  loop
+    ed_x ^= ed_base + ed_cmp;
+    ed_y ^= ed_j + ed_cmp;
+    if ed_y >= ntok then
+      call ed_reject
+    fi ed_y >= ntok;
+    call ed_equal;
+    ed_diff += q8 == 0;
+    burn q8;
+    ed_cmp += 1
+  until ed_base + ed_cmp >= ed_endp || ed_diff != 0;
+  burn ed_cmp
+
+procedure ed_disjoint
+  ed_a ^= ed_ref[ed_j];
+  if ed_a == ed_l then
+    call ed_compare;
+    if ed_diff == 0 then
+      call ed_reject
+    fi ed_diff == 0;
+    burn ed_diff
+  fi ed_a == ed_l;
+  burn ed_a
+
+procedure ed_target_lane
+  ed_lo ^= ed_base;
+  ed_hi ^= ed_endp;
+  call ed_span;
+  q3 ^= T_LB;
+  call ed_put;
+  q3 ^= ed_val;
+  call ed_number;
+  q3 ^= T_RB;
+  call ed_put;
+  burn ed_val
+
+procedure ed_more
+  if ed_step != 0 then
+    q3 ^= T_SEMI;
+    call ed_put
+  fi ed_step != 0;
+  ed_step += 1
+
+procedure ed_group
+  ed_slot[ed_i] ^= ed_what;
+  burn ed_what
+
+procedure ed_read_operand
+  call ed_disjoint;
+  ed_a ^= ed_ref[ed_j];
+  ed_b ^= tc[ed_j + 1];
+  if ed_a != 0 && (ed_b == T_LB || ed_b == T_DOT) then
+    ed_read[ed_j] ^= 1
+  fi ed_a != 0 && (ed_b == T_LB || ed_b == T_DOT);
+  burn ed_b;
+  burn ed_a
+
+procedure ed_broadcast
+  ed_a ^= tc[ed_rh + 1];
+  if ed_a != T_LP then
+    call ed_reject
+  fi ed_a != T_LP;
+  burn ed_a;
+  ed_pos ^= ed_rh + 1;
+  call ed_paren;
+  ed_j ^= ed_rh + 2;
+  from ed_j == ed_rh + 2 do
+    skip
+  loop
+    call ed_read_operand;
+    ed_j += 1
+  until ed_j >= ed_back;
+  burn ed_j;
+  ed_what ^= 2;
+  call ed_group
+
+procedure ed_vector
+  ed_j ^= ed_rh;
+  call ed_disjoint;
+  burn ed_j;
+  ed_path ^= ed_rh;
+  call ed_path_end;
+  ed_back <=> ed_path;
+  ed_back -= 1;
+  ed_a ^= ed_ref[ed_rh];
+  ed_b ^= ed_len[ed_a];
+  ed_c ^= ed_type[ed_a];
+  ed_d ^= ed_type[ed_l];
+  ed_limit ^= ed_dim[ed_a];
+  if ed_count_ix != 0 || ed_limit != 1 || ed_b != ed_width || ed_c != ed_d then
+    call ed_reject
+  fi ed_count_ix != 0 || ed_limit != 1 || ed_b != ed_width || ed_c != ed_d;
+  burn ed_d;
+  burn ed_c;
+  burn ed_b;
+  burn ed_a;
+  burn ed_limit;
+  burn ed_count_ix;
+  ed_read[ed_rh] ^= 1;
+  ed_what ^= 1;
+  call ed_group
+
+procedure ed_boundary
+  ed_a ^= tc[ed_back + 1];
+  ed_bad ^= ed_a == T_LP || ed_a == T_LB || ed_a == T_DOT || ed_a == T_AS || ed_a == T_COLCOL;
+  ed_bad += (ed_a >= T_OROR && ed_a <= T_BIN_LAST) || ed_a == T_MULHI || ed_a == T_SMULHI;
+  if ed_bad != 0 then
+    call ed_reject
+  fi ed_bad != 0;
+  burn ed_bad;
+  burn ed_a
+
+procedure ed_emit_lanes
+  from ed_cur == 0 do
+    skip
+  loop
+    call ed_more;
+    ed_val ^= ed_cur;
+    call ed_target_lane;
+    q3 ^= ed_u;
+    call ed_put;
+    if ed_opr == ED_SPLAT then
+      ed_lo ^= ed_rh + 1;
+      ed_hi ^= ed_back + 1;
+      call ed_span
+    else
+      ed_lo ^= ed_rh;
+      ed_hi ^= ed_back + 1;
+      call ed_span;
+      q3 ^= T_LB;
+      call ed_put;
+      q3 ^= ed_cur;
+      call ed_number;
+      q3 ^= T_RB;
+      call ed_put
+    fi ed_opr == ED_SPLAT;
+    ed_cur += 1
+  until ed_cur >= ed_width || mbad != 0;
+  burn ed_cur;
+  burn ed_step
+
+procedure ed_update
+  ed_rh ^= ed_endp + 1;
+  ed_opr ^= ed_kind[ed_rh];
+  if ed_opr == ED_SPLAT then
+    call ed_broadcast
+  else
+    call ed_vector
+  fi ed_opr == ED_SPLAT;
+  call ed_boundary;
+  call ed_emit_lanes;
+  burn ed_i;
+  ed_i ^= ed_back + 1;
+  burn ed_back;
+  burn ed_opr;
+  burn ed_rh
+
+procedure ed_item
+  ed_t ^= tc[ed_i];
+  if ed_t == T_CANT || ed_t == T_RECANT || ed_t == T_CALL || ed_t == T_UNCALL then
+    call ed_args
+  fi ed_t == T_CANT || ed_t == T_RECANT || ed_t == T_CALL || ed_t == T_UNCALL;
+  ed_w ^= ed_kind[ed_i];
+  ed_s ^= tc[ed_i + 1];
+  ed_perm ^= ed_t == C_NAME && ed_s == T_LP && ed_w >= ED_LEFT && ed_w <= ED_PAIR;
+  if ed_perm then
+    call ed_permute
+  else
+    if ed_t == C_NAME then
+      ed_base ^= ed_i;
+      call ed_place;
+      ed_u ^= tc[ed_endp];
+      ed_hit ^= ed_width != 0 && ed_u >= T_ROTL + 2 && ed_u <= T_XOR;
+      if ed_hit then
+        call ed_update
+      fi ed_hit;
+      burn ed_u
+    fi ed_t == C_NAME;
+    if ed_hit == 0 then
+      call ed_copy
+    fi ed_hit == 0;
+    burn ed_hit
+  fi ed_perm;
+  burn ed_perm;
+  burn ed_width;
+  burn ed_base;
+  burn ed_endp;
+  burn ed_l;
+  burn ed_s;
+  burn ed_w;
+  burn ed_t
+
+procedure ed_lower
+  call ed_tuples;
+  call ed_bindings;
+  from ed_i == 0 do
+    skip
+  loop
+    call ed_item
+  until ed_i >= ntok || mbad != 0;
+  burn ed_i;
+  call ed_flush

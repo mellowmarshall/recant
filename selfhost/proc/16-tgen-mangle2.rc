@@ -191,6 +191,9 @@ procedure f8
    q5 ^= jc[r7];
    q6 ^= hd;
    call jq;
+   ed_gen ^= r7;
+   call ed_gen_args;
+   burn ed_gen;
    q6 <=> dx;
    q5 <=> bh;
    q3 <=> hm
@@ -262,6 +265,9 @@ procedure f8
     q5 ^= jc[bh];
     q6 ^= hd;
     call jq;
+    ed_gen ^= bh;
+    call ed_gen_args;
+    burn ed_gen;
     q6 <=> p7;
     q5 <=> p6;
     q3 <=> fs

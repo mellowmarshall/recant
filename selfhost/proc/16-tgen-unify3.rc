@@ -36,6 +36,14 @@ procedure qe9
      q5 <=> ji;
      q3 <=> ye;
      if yz != 0 then
+      if ed_infer then
+       ed_a ^= ed_explicit[zu];
+       if ed_a then
+        rt ^= u0;
+        call refuse_at
+       fi ed_a;
+       burn ed_a
+      fi ed_infer;
       ye ^= jv[yl];
       ji ^= jv[y4];
       if ye != 0 && ji == 0 then

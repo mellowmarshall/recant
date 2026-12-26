@@ -287,11 +287,11 @@ procedure ceval
   ohc -= (ohix != 0) * ohrc;
   burn ohrc;
   burn ohix;
-  if ohc != 0 then
+  if ohc != 0 || (ed_any != 0 && czr != 0) then
     call ceval2
   else
     call ceval1
-  fi ohc != 0;
+  fi ohc != 0 || (ed_any != 0 && czr != 0);
   burn ohc
 
 procedure ceval1

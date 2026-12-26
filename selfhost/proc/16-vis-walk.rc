@@ -154,6 +154,23 @@ procedure vm_walk_kw
       burn vm_cf
     fi vm_ce != 0;
     burn vm_ce;
+    vm_ce ^= vm_c1 + 2 < vm_c2;
+    if vm_ce != 0 then
+      vm_cf ^= tc[vm_c1];
+      if vm_cf == T_FOR then
+        vm_c1 += 1;
+        vm_l0 ^= tc[vm_c1 + 1];
+        if vm_l0 == T_COLCOL then
+          call vm_act_pair
+        else
+          call vm_act_ref;
+          vm_c1 += 1
+        fi vm_l0 == T_COLCOL;
+        burn vm_l0
+      fi vm_cf == T_FOR;
+      burn vm_cf
+    fi vm_ce != 0;
+    burn vm_ce;
     vm_ce ^= vm_c1 < vm_c2;
     if vm_ce != 0 then
       vm_cf ^= tc[vm_c1];

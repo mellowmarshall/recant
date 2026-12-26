@@ -175,6 +175,7 @@ procedure emit
   call init_efor;
   call init_ltext2;
   call cl_init_text;
+  call ed_init_text;
   call init_ops;
   call sbuild;
   call fwcheck;
@@ -196,6 +197,10 @@ procedure emit
   call cputs;
   qs ^= Q_HELP;
   call cputs;
+  if ed_any != 0 then
+    qs ^= ED_HELP;
+    call cputs
+  fi ed_any != 0;
   eproto ^= 1;
   call eprocs;
   eproto ^= 1;

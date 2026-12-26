@@ -141,7 +141,11 @@ procedure qhb
     q3 ^= yf[jn];
     q5 ^= jc[jn];
     call px;
-    uf ^= q8 == 0;
+    ed_at ^= yf[jn];
+    ed_tag ^= ed_word[ed_at];
+    uf ^= q8 == 0 && ed_tag != ED_Q16 && ed_tag != ED_Q32;
+    burn ed_tag;
+    burn ed_at;
     burn q8
    fi l2;
    burn l2

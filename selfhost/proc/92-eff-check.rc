@@ -301,7 +301,7 @@ procedure fx_check
     rfo ^= fx_err;
     call refuse
   fi fx_err != 0;
-  if fx_n != 0 && npr != 0 then
+  if (fx_n != 0 || ed_num != 0) && npr != 0 then
     if npr > FX_PROC then
       call refuse
     fi npr > FX_PROC;
@@ -332,5 +332,8 @@ procedure fx_check
     burn fx_cur;
     call fx_cycles;
     call fx_prop;
-    call fx_verify
-  fi fx_n != 0 && npr != 0
+    call fx_verify;
+    if ed_num != 0 then
+      call ed_verify
+    fi ed_num != 0
+  fi (fx_n != 0 || ed_num != 0) && npr != 0

@@ -95,6 +95,10 @@ procedure oypopt
   oxy[oxyp] ^= oyc
 
 procedure oyeleaf
+  if ed_any != 0 && (oyek == N_NAME || oyek == N_CALL || oyek == N_IDX) then
+    ed_out ^= oyen;
+    call ed_const_name
+  fi ed_any != 0 && (oyek == N_NAME || oyek == N_CALL || oyek == N_IDX);
   if oyek == N_NUM then
     oyz4 ^= nph[oyen];
     if oyz4 >= DEPTH_MAX || (oyz4 != 0 && oyvp + oybd != 0 && gd_od + oyz4 >= DEPTH_MAX) then
@@ -234,6 +238,9 @@ procedure oyenode
     call oypopt;
     oya <=> oyc;
     call oytun;
+    if ed_any != 0 then
+      call ed_static
+    fi ed_any != 0;
     burn oya;
     call oypusht
   fi oyek == N_UN;
@@ -243,6 +250,9 @@ procedure oyenode
     call oypopt;
     oya <=> oyc;
     call oytbin;
+    if ed_any != 0 then
+      call ed_static
+    fi ed_any != 0;
     burn oya;
     burn oyb;
     call oypusht
@@ -250,6 +260,11 @@ procedure oyenode
   burn oyop;
   if oyek == N_CAST then
     call oypopt;
+    if ed_any != 0 then
+      oya <=> oyc;
+      call ed_static;
+      burn oya
+    fi ed_any != 0;
     burn oyc;
     oyc ^= ny[oyen];
     oyc += 1;

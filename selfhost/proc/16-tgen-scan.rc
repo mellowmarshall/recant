@@ -208,9 +208,9 @@ procedure qio
      q3 ^= qi + 2;
      q5 ^= ntok;
      call qdz;
-     if q8 != 0 then
+     if q8 != 0 || ed_any != 0 then
       bg ^= 1
-     fi q8 != 0;
+     fi q8 != 0 || ed_any != 0;
      burn q8;
      burn q5;
      burn q3

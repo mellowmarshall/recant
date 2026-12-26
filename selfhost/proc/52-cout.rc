@@ -148,6 +148,7 @@ procedure eexpr
     eop ^= etv - (rk == N_UN && etv == T_MINUS) * 21;
     burn etv;
     burn etk;
+    ed_val ^= ed_emit[rnode];
     call x8mode;
     if rph == 0 then
       if rk == N_UN && eop == T_DECLASS then
@@ -161,6 +162,10 @@ procedure eexpr
       else
         qs ^= xpre[eop]
       fi x8y;
+      if ed_val != 0 then
+        burn qs;
+        qs ^= (ed_val <= 4) * (ED_MUL16 + ed_val - 1) + (ed_val >= 5) * (ED_WIDEN + ed_val - 5)
+      fi ed_val != 0;
       call cputs;
       call ecopen;
       rwq ^= 1;
@@ -176,6 +181,10 @@ procedure eexpr
       else
         qs ^= xmid[eop]
       fi x8y;
+      if ed_val != 0 then
+        burn qs;
+        qs ^= (ed_val <= 2) * Q_CMA + (ed_val > 2 && ed_val <= 4) * (ED_SHIFT16 + ed_val - 3) + (ed_val >= 5) * (ED_EXTEND + ed_val - 5)
+      fi ed_val != 0;
       call cputs;
       rwq ^= 2;
       call eself;
@@ -188,10 +197,15 @@ procedure eexpr
       else
         qs ^= xsuf[eop]
       fi x8y;
+      if ed_val != 0 then
+        burn qs;
+        qs ^= (ed_val <= 2) * Q_RP + (ed_val > 2 && ed_val < 6) * ED_CLOSE + (ed_val == 6) * ED_FINISH
+      fi ed_val != 0;
       call cputs;
       call ewclose
     fi rph == 2 || (rph == 1 && rk == N_UN);
     burn x8y;
+    burn ed_val;
     burn x8n;
     burn x8q;
     burn eop

@@ -49,10 +49,18 @@ procedure tcond
   call wmflush
 
 procedure tassign
+  if ed_any != 0 then
+    ed_saved ^= tx
+  fi ed_any != 0;
   x7w ^= (tye == 5 || tye == 9) * tye;
   x7th ^= x7w;
   tyat ^= nfs[tx];
   call tyeval;
+  if ed_any != 0 then
+    ed_y <=> ed_saved;
+    ed_x ^= rnode;
+    call ed_check_value
+  fi ed_any != 0;
   x7th ^= x7w;
   if x7w != 0 then
     call x7asg;
@@ -203,6 +211,9 @@ procedure tupd
   if rk == S_UPD && trk == N_IDX then
     call s_chk_arrxor
   fi rk == S_UPD && trk == N_IDX;
+  if ed_any != 0 && tyr == 0 then
+    call ed_same
+  fi ed_any != 0 && tyr == 0;
   if tyr then
     tx ^= trh;
     x7th ^= (tyw == 5 || tyw == 9) * (top > T_ROTL + 1) * tyw;
@@ -220,6 +231,11 @@ procedure tupd
     fi rd_a != 0;
     burn rd_a;
     call tyrhs;
+    if ed_any != 0 then
+      ed_x ^= tpl;
+      ed_y ^= trh;
+      call ed_check_value
+    fi ed_any != 0;
     burn vzm;
     call s_lhs_of;
     call s_chk_upd;

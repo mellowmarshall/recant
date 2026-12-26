@@ -66,6 +66,10 @@ procedure vm_lexmod
   burn ci;
   tg_a0 ^= vm_q4;
   call tg_split_angles_from;
+  if ed_any != 0 then
+    ed_i ^= vm_q4;
+    call ed_keywords
+  fi ed_any != 0;
   burn tg_a0;
   burn vm_q4
 

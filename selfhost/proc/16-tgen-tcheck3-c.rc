@@ -64,13 +64,16 @@ procedure tg_chk_ty
        burn l7
       else
        q4 ^= zz[l4];
-       l7 ^= q4 != 0;
+       ed_gt ^= yf[l4];
+       ed_gn ^= ed_word[ed_gt];
+       burn ed_gt;
+       l7 ^= (ed_gn == ED_SIMD && q4 != 2) || (ed_gn != ED_SIMD && q4 != 0);
        burn q4;
        if l7 then
         q3 ^= l1;
         call qt
        else
-        if lw != 0 then
+        if lw != 0 && ed_gn != ED_SIMD && ed_gn != ED_Q16 && ed_gn != ED_Q32 then
          if yo != 0 then
           from l8 == 0 do skip
           loop
@@ -99,8 +102,9 @@ procedure tg_chk_ty
           call qt
          fi l9 == 0;
          burn l9
-        fi lw != 0
+        fi lw != 0 && ed_gn != ED_SIMD && ed_gn != ED_Q16 && ed_gn != ED_Q32
        fi l7;
+       burn ed_gn;
        burn l7
       fi l6 != 0;
       burn l6

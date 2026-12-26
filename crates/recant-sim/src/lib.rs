@@ -13,6 +13,7 @@ pub mod ballast;
 pub mod delivery;
 pub mod harmonic;
 pub mod optical_budget;
+pub mod optical_yield;
 pub mod park;
 pub mod photonic;
 pub mod photonic_eval;

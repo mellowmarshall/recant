@@ -65,6 +65,7 @@ pub mod ledger;
 pub mod map;
 pub mod op;
 pub mod optical_map;
+pub mod photonic_bench;
 pub mod prices;
 pub mod report;
 pub mod report_energy;

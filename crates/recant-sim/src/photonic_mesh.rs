@@ -56,7 +56,7 @@ pub struct PropagationResult {
 }
 
 fn check_dual_rail_dims(num_bits: usize, depth: usize) -> Result<(), PhotonicError> {
-    if num_bits == 0 || num_bits * 2 > MAX_PHOTONIC_MODES {
+    if num_bits == 0 || num_bits > MAX_PHOTONIC_MODES / 2 {
         return Err(PhotonicError::InvalidModeCount);
     }
     if depth > MAX_PHOTONIC_STAGES {

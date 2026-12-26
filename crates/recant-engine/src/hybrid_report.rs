@@ -53,7 +53,7 @@ pub fn build_hybrid_report(f_sym_hz: f64) -> Result<HybridCodesignReport, String
     })
 }
 
-fn push_json_str(out: &mut String, s: &str) {
+pub(crate) fn push_json_str(out: &mut String, s: &str) {
     out.push('"');
     for ch in s.chars() {
         match ch {
@@ -87,7 +87,7 @@ fn push_json_f64_fixed(out: &mut String, v: f64, prec: usize) {
     }
 }
 
-fn push_adiabatic_json(out: &mut String, ad: &AdiabaticTileMapping) {
+pub(crate) fn push_adiabatic_json(out: &mut String, ad: &AdiabaticTileMapping) {
     let _ = write!(
         out,
         "{{\"tile_count\":{},\"mesh_wirelength_hops\":{},\"max_channel_congestion\":{},\"issued_ops\":{},\"issued_stage_equivalents\":{},\"cycles\":{},\"clock_hz\":",

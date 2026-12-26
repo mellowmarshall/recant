@@ -56,11 +56,45 @@ pub fn function_with_gated(
     name: &str,
     slices: &[(&str, u32)],
 ) -> Result<Function, Error> {
+    planned(gated, name, slices).map(|(f, _)| f)
+}
+
+type Planned = (Function, Vec<crate::Unrolled>);
+
+pub(crate) fn planned(
+    gated: &crate::Gated<'_>,
+    name: &str,
+    slices: &[(&str, u32)],
+) -> Result<Planned, Error> {
     let res = Resolved::of(gated, name)?;
-    let e = match read_resolved(gated, &res, name, slices, Mode::Plain) {
+    let first = ordinary(gated, &res, name, slices);
+    if first.is_ok() || !crate::index_loop::candidate(&res.pre, gated.target()) {
+        return first.map(|f| (f, Vec::new()));
+    }
+    read_plan(gated, &res, name, slices, Mode::Counted).map_err(|err| match first {
+        Err(Error::Unsupported {
+            func,
+            line,
+            construct,
+        }) => Error::Unsupported {
+            func,
+            line,
+            construct: format!("{construct}. Counted loop: {err}"),
+        },
+        _ => err,
+    })
+}
+
+fn ordinary(
+    gated: &crate::Gated<'_>,
+    res: &Resolved<'_>,
+    name: &str,
+    slices: &[(&str, u32)],
+) -> Result<Function, Error> {
+    let e = match read_resolved(gated, res, name, slices, Mode::Plain) {
         Err(e) if slices.is_empty() => e,
         Err(e) if gated.target().index_bits() == 32 => {
-            if let Ok(f) = read_resolved(gated, &res, name, slices, Mode::Two)
+            if let Ok(f) = read_resolved(gated, res, name, slices, Mode::Two)
                 && f.memory
                     .as_ref()
                     .is_some_and(|m| m.arrays.iter().any(|a| a.slice))
@@ -68,19 +102,19 @@ pub fn function_with_gated(
             {
                 return Ok(f);
             }
-            return crate::wide128_two::or_slices(Err(e), gated, &res, name, slices);
+            return crate::wide128_two::or_slices(Err(e), gated, res, name, slices);
         }
         read => return read,
     };
-    let refusal = match read_resolved(gated, &res, name, slices, Mode::Low) {
+    let refusal = match read_resolved(gated, res, name, slices, Mode::Low) {
         Ok(f) => match crate::low64::check(&f) {
             Ok(()) => return Ok(f),
             Err(low) => crate::low64::both(e, &low),
         },
         Err(_) => e,
     };
-    crate::two64::read_resolved(gated, &res, name)
-        .or_else(|_| crate::wide128::read_gated(gated, &res, name, refusal))
+    crate::two64::read_resolved(gated, res, name)
+        .or_else(|_| crate::wide128::read_gated(gated, res, name, refusal))
 }
 
 pub(crate) fn read_resolved(
@@ -90,6 +124,16 @@ pub(crate) fn read_resolved(
     slices: &[(&str, u32)],
     mode: Mode,
 ) -> Result<Function, Error> {
+    read_plan(gated, res, name, slices, mode).map(|(f, _)| f)
+}
+
+fn read_plan(
+    gated: &crate::Gated<'_>,
+    res: &Resolved<'_>,
+    name: &str,
+    slices: &[(&str, u32)],
+    mode: Mode,
+) -> Result<Planned, Error> {
     let (ir, target) = (gated.ir(), gated.target());
     let index = gated.index();
     let lines = index.lines();
@@ -99,7 +143,9 @@ pub(crate) fn read_resolved(
         sym: sym.to_string(),
         noreturn: index.noreturn(),
         ret: crate::parse_ret::Shape::Word(32),
-        allow_i64: mode == Mode::Low || (!slices.is_empty() && !mode.two64()),
+        counted: mode == Mode::Counted,
+        allow_i64: matches!(mode, Mode::Low | Mode::Counted)
+            || (!slices.is_empty() && !mode.two64()),
         low64: mode == Mode::Low,
         two64: mode.two64(),
         wide128: mode.wide128(),
@@ -246,7 +292,9 @@ pub(crate) fn read_resolved(
     }
     let mut params = params?;
     let slices = mem.slices().to_vec();
-    crate::slice::check_params(&r, start + 1, &params, &slices)?;
+    if !r.counted {
+        crate::slice::check_params(&r, start + 1, &params, &slices)?;
+    }
     let memory = mem.finish(&r)?.map(|(m, words)| {
         params.extend(words);
         m
@@ -263,9 +311,16 @@ pub(crate) fn read_resolved(
     }
     let panics = crate::panic::guard(&mut blocks, &panics, &|l, m| r.unsupported(l, m))?;
     // last, so every narrower refusal keeps its name (`crate::ptr_use`)
-    crate::ptr_use::check(lines, lines[start], &r.sym, &local.lines)
-        .map_err(|(line, why)| r.unsupported(line, why))?;
-    Ok(Function {
+    crate::ptr_use::check(
+        lines,
+        lines[start],
+        &r.sym,
+        &local.lines,
+        &slices,
+        &field_ptrs,
+    )
+    .map_err(|(line, why)| r.unsupported(line, why))?;
+    let mut f = Function {
         name: name.to_string(),
         line: start + 1,
         params,
@@ -276,7 +331,13 @@ pub(crate) fn read_resolved(
         slices,
         memory,
         wide: r.wide128,
-    })
+    };
+    let plan = if r.counted {
+        crate::bound_i64::prove(&mut f, &res.pre.head, &local.lines)?
+    } else {
+        Vec::new()
+    };
+    Ok((f, plan))
 }
 
 /// A block being read.
@@ -371,6 +432,7 @@ pub(crate) struct Reader<'a> {
     pub(crate) ret: crate::parse_ret::Shape,
     /// Whether `i64` values proven `< 2^32` are read (`crate::slice`).
     pub(crate) allow_i64: bool,
+    pub(crate) counted: bool,
     /// Whether `i64` values are read as low words (`crate::low64`): any
     /// 64-bit constant is held as its low word, and `shl i64`, `zext ...
     /// to i64` and `trunc i64` to any width are read.

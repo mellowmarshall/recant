@@ -139,7 +139,11 @@ impl Reader<'_> {
                     return Err(self.syntax(line, "expected two operands"));
                 };
                 let wide = a.split_whitespace().find(|t| !FLAGS.contains(t)) == Some("i64");
-                if self.allow_i64 && wide && !(self.low64 && op == "shl") {
+                if self.allow_i64
+                    && wide
+                    && !(self.low64 && op == "shl")
+                    && !(self.counted && matches!(op, "mul" | "shl"))
+                {
                     return Err(self.unsupported(line, format!("64-bit `{op}`")));
                 }
                 let (w, x) = self.typed_val(line, a)?;
@@ -167,7 +171,7 @@ impl Reader<'_> {
                 let p_name = p;
                 let p = pred(p).ok_or_else(|| self.syntax(line, "unknown icmp predicate"))?;
                 let (w, x) = self.typed_val(line, &t)?;
-                if w == 64 && !matches!(p, Pred::Eq | Pred::Ne) {
+                if w == 64 && !self.counted && !matches!(p, Pred::Eq | Pred::Ne) {
                     return Err(self.unsupported(
                         line,
                         format!("64-bit `icmp {p_name}` (only `icmp eq` and `icmp ne` are taken)"),
@@ -197,10 +201,11 @@ impl Reader<'_> {
                     _ => self.typed(line, from)?,
                 };
                 let tw = match op {
+                    "zext" | "sext" if self.counted => self.ty_val(line, Some(to.trim()))?,
                     "zext" if self.low64 => self.ty_val(line, Some(to.trim()))?,
                     _ => self.ty(line, Some(to.trim()))?,
                 };
-                if op == "trunc" && !self.low64 {
+                if op == "trunc" && !self.low64 && !self.counted {
                     crate::slice::check_trunc64(self, line, from, fw, tw)?;
                 }
                 let op = match op {
@@ -375,7 +380,11 @@ impl Reader<'_> {
             "llvm.ctlz" => Intrinsic::Ctlz,
             _ => return Err(refuse()),
         };
-        let width = self.ty(line, ret)?;
+        let width = if self.counted && f == Intrinsic::Umin {
+            self.ty_val(line, ret)?
+        } else {
+            self.ty(line, ret)?
+        };
         if matches!(f, Intrinsic::UsubSat | Intrinsic::Ctlz | Intrinsic::Bswap) && width != 32 {
             return Err(refuse());
         }
@@ -412,7 +421,11 @@ impl Reader<'_> {
         }
         let mut ops = Vec::new();
         for a in args {
-            let (w, x) = self.typed(line, a)?;
+            let (w, x) = if width == 64 {
+                self.typed_val(line, a)?
+            } else {
+                self.typed(line, a)?
+            };
             if w != width {
                 return Err(self.syntax(line, "intrinsic operand of another width"));
             }

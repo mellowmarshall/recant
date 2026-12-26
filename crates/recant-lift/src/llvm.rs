@@ -307,9 +307,8 @@ pub struct Function {
     /// Its guarded panics (`crate::panic`): each a precondition, the panic
     /// path is never taken.
     pub panics: Vec<crate::panic::Panic>,
-    /// Its read-only slice parameters with external capacities
-    /// (`crate::slice`): each `len <= capacity` a precondition, stated by
-    /// name.
+    /// Its placed `&[T]` and `&mut [T]` slice parameters (`crate::slice`).
+    /// Each requires `len <= capacity` and a proof for its accesses.
     pub slices: Vec<crate::slice::Slice>,
     /// Its arrays and the words it touches (`crate::memory`): the words
     /// are its last parameters and, the stored ones, its last result

@@ -65,6 +65,9 @@ impl<'a> Reading<'a> {
         past_entry: bool,
         is_table: bool,
     ) -> Option<(Operand, u32, u32)> {
+        if r.counted {
+            return Some((Operand::Local(ix.into()), 64, u32::MAX));
+        }
         let max = || {
             let phi = || crate::index_phi::bound(self.body, ix);
             let guard = || {
@@ -222,6 +225,9 @@ impl<'a> Reading<'a> {
         op: &str,
         rest: &str,
     ) -> Result<bool, Error> {
+        if r.counted && matches!(op, "zext" | "sext") {
+            return Ok(false);
+        }
         match op {
             // a word widened to an `i64` index, bounded on its form (the
             // module documentation); its uses must be run-time indexes. On a

@@ -16,7 +16,7 @@ pub(crate) fn eval_inst(bf: &mut BlockFacts, inst: &Inst, insts: &HashMap<&str, 
         Op::Bin(Bin::Lshr, a, Operand::Const(k)) if *k < w => {
             let mut ch = false;
             if let Some(ma) = bf.max_op(a) {
-                ch |= bf.set_max(n, ma >> k, w);
+                ch |= bf.set_max(n, ma.checked_shr(*k).unwrap_or(0), w);
             } else if w - k <= 32 {
                 ch |= bf.set_max(n, ((1u64 << (w - k)) - 1) as u32, w);
             }
@@ -33,7 +33,7 @@ pub(crate) fn eval_inst(bf: &mut BlockFacts, inst: &Inst, insts: &HashMap<&str, 
             let mut ch = false;
             let m = bf
                 .max_op(a)
-                .or_else(|| (inst.arg_width <= 16).then_some((1u32 << inst.arg_width) - 1));
+                .or_else(|| (inst.arg_width <= 16).then(|| (1u32 << inst.arg_width) - 1));
             if let Some(m) = m {
                 ch |= bf.set_max(n, m, w);
             }

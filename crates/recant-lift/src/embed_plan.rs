@@ -32,11 +32,17 @@ pub(super) fn attempt(
     most: Contract,
     guarded: bool,
     ranges: &crate::bound_facts::Ranges,
+    counted: &[Unrolled],
 ) -> Result<Lifted, Failed> {
     let other = |e: Error| (e, false);
     let large = |e: Error| (e, true);
-    let mut plan = Vec::new();
+    let mut plan = counted.to_vec();
     let mut g = f.clone();
+    for u in counted {
+        let lp = unroll::find(&g, &u.block).map_err(other)?;
+        g = unroll::unroll(&g, &lp, u.times).map_err(other)?;
+        sized(&g, &f.name).map_err(large)?;
+    }
     while let Some(lp) = unroll::outermost(&g, keep).map_err(other)? {
         let block = g.blocks[lp.header].label.clone();
         let (times, steps) = bound::bound(&g, &lp, ranges).ok_or_else(|| {
@@ -74,7 +80,7 @@ pub(super) fn attempt(
                 &g,
                 plan.clone(),
                 most,
-                (preserve, down, guarded),
+                (preserve, down, guarded, !counted.is_empty()),
                 keep,
                 ranges,
             )
@@ -187,7 +193,7 @@ fn build(
     f: &Function,
     unrolled: Vec<Unrolled>,
     most: Contract,
-    (preserve, down, guarded): (bool, Option<(String, String)>, bool),
+    (preserve, down, guarded, checked_stores): (bool, Option<(String, String)>, bool, bool),
     keep: &BTreeSet<String>,
     ranges: &crate::bound_facts::Ranges,
 ) -> Result<(Lifted, bool), (Error, Option<usize>)> {
@@ -202,6 +208,7 @@ fn build(
     let mut w = Walk::new(f, cfg, &inputs, guarded);
     w.copies = crate::scall_module::copies(callees);
     w.at = pos;
+    w.checked_stores = checked_stores;
     w.preserve_inputs = preserve;
     w.down = down;
     w.store_loops = store_loops;

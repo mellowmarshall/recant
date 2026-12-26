@@ -1,6 +1,6 @@
-//! Pointer-iterator SSA values over placed read-only slices (#477):
-//! `getelementptr`, `phi ptr`, `icmp eq`/`ne ptr`, and `load` lowered to
-//! bounded element offsets on a unique slice base provenance.
+//! Pointer-iterator SSA values over placed slices (#477):
+//! `getelementptr`, `phi ptr`, `icmp eq`/`ne ptr`, loads and counted stores
+//! use bounded element offsets from a unique slice base.
 //!
 //! An offset has the width of the target's `getelementptr` index
 //! (`crate::target`, #536): 64 bits on x86-64 (`i64` indexes, `zext ... to
@@ -13,11 +13,16 @@
 //! contains a `phi ptr` or pointer `icmp`, leaving every other function's
 //! reading and certificate queries byte-for-byte unchanged.
 
+mod text;
 use crate::error::Error;
 use crate::llvm::{Bin, Inst, Op, Operand, Phi, Pred};
 use crate::parse::{FLAGS, Open, Reader, parts};
 use crate::target::Target;
 use std::collections::{HashMap, HashSet};
+use text::{
+    gep_base_and_idx, gep_stride, is_icmp_ptr, is_phi_ptr, parse_phi_pairs, ptr_local,
+    strip_gep_flags, uses_ptr_ssa,
+};
 
 /// Slice-pointer provenance state for a function body.
 #[derive(Debug, Default)]
@@ -30,6 +35,7 @@ pub(crate) struct State {
     zext: HashSet<String>,
     /// The width of an offset: the target's index width (64 or 32).
     width: u32,
+    scaled: HashMap<String, (String, u32)>,
 }
 
 impl State {
@@ -56,6 +62,7 @@ impl State {
         }
         let mut zext = HashSet::new();
         let mut geps = Vec::new();
+        let mut scaled = HashMap::new();
         let mut phis = Vec::new();
         for (k, raw) in body_lines.iter().enumerate().skip(1) {
             let line = def_line + k;
@@ -75,6 +82,14 @@ impl State {
                 && to.1 == index
             {
                 zext.insert(name);
+            } else if r.counted
+                && op == "shl"
+                && let Some((src, amount)) = rest
+                    .strip_prefix("nuw nsw i64 %")
+                    .and_then(|s| s.split_once(", "))
+                && let Ok(k @ 1..=2) = amount.parse::<u32>()
+            {
+                scaled.insert(name, (src.trim_matches('"').to_string(), 1 << k));
             } else if op == "getelementptr" {
                 geps.push((line, name, rest.to_string()));
             } else if op == "phi" && is_phi_ptr(rest) {
@@ -168,6 +183,7 @@ impl State {
             prov,
             zext,
             width: r.target.index_bits(),
+            scaled,
         })
     }
 
@@ -180,7 +196,7 @@ impl State {
     }
 
     /// Lower instruction `s` when it is a slice-pointer `phi`, `getelementptr`,
-    /// `icmp`, `load`, or refused `store`.
+    /// `icmp`, `load`, or counted `store`.
     pub(crate) fn line(
         &self,
         r: &Reader,
@@ -251,15 +267,22 @@ impl State {
                             ),
                         ));
                     }
-                    if stride != eb {
+                    if let Some((n, _)) = self
+                        .scaled
+                        .get(loc)
+                        .filter(|(_, k)| stride == 1 && *k == eb)
+                    {
+                        Operand::Local(n.clone())
+                    } else if stride != eb {
                         return Err(r.unsupported(
                             line,
                             format!(
                                 "run-time step of {stride} bytes on {eb}-byte slice `%{sname}`"
                             ),
                         ));
+                    } else {
+                        Operand::Local(loc.to_string())
                     }
-                    Operand::Local(loc.to_string())
                 } else {
                     let c = k_val.trim().parse::<u32>().map_err(|_| {
                         r.unsupported(
@@ -383,6 +406,18 @@ impl State {
                 if let Some(q) = ptr_local(p)
                     && let Some(&(arr, _)) = self.prov.get(q)
                 {
+                    if r.counted {
+                        let (w, v) = r.typed(line, ps[0])?;
+                        mem.record_slice_store(r, line, arr, w)?;
+                        b.insts.push(Inst {
+                            name: format!("store@{line}"),
+                            width: w,
+                            arg_width: self.width,
+                            op: Op::Store(arr, 0, self.off(q), v),
+                            line,
+                        });
+                        return Ok(true);
+                    }
                     return Err(mem.store_slice(r, line, arr));
                 }
                 Ok(false)
@@ -390,96 +425,4 @@ impl State {
             _ => Ok(false),
         }
     }
-}
-
-fn uses_ptr_ssa(body_lines: &[&str]) -> bool {
-    body_lines.iter().skip(1).any(|raw| {
-        let s = crate::line::text(raw).unwrap_or_default().trim();
-        let Some((lhs, rhs)) = s.split_once(" = ") else {
-            return false;
-        };
-        if !lhs.starts_with('%') {
-            return false;
-        }
-        let rhs = rhs.trim();
-        let (op, rest) = rhs.split_once(' ').unwrap_or((rhs, ""));
-        (op == "phi" && is_phi_ptr(rest)) || (op == "icmp" && is_icmp_ptr(rest))
-    })
-}
-
-fn is_phi_ptr(rest: &str) -> bool {
-    let open = rest.find('[').unwrap_or(rest.len());
-    rest[..open].trim() == "ptr"
-}
-
-fn is_icmp_ptr(rest: &str) -> bool {
-    parts(rest)
-        .first()
-        .and_then(|lhs| lhs.split_whitespace().filter(|t| !FLAGS.contains(t)).nth(1))
-        == Some("ptr")
-}
-
-fn strip_gep_flags(mut rest: &str) -> &str {
-    loop {
-        rest = rest.trim_start();
-        if let Some(r) = rest
-            .strip_prefix("inbounds ")
-            .or_else(|| rest.strip_prefix("nuw "))
-        {
-            rest = r;
-        } else {
-            return rest;
-        }
-    }
-}
-
-fn gep_stride(ty: &str) -> Option<u32> {
-    match ty.trim() {
-        "i8" => Some(1),
-        t => t
-            .strip_prefix('[')
-            .and_then(|t| t.strip_suffix(" x i8]"))
-            .and_then(|n| n.trim().parse::<u32>().ok()),
-    }
-}
-
-fn ptr_local(s: &str) -> Option<&str> {
-    s.trim()
-        .strip_prefix("ptr")?
-        .trim()
-        .strip_prefix('%')
-        .map(|q| q.trim_matches('"'))
-}
-
-fn gep_base_and_idx(rest: &str, target: Target) -> Option<(&str, Option<&str>)> {
-    let ps = parts(strip_gep_flags(rest));
-    let base = ptr_local(ps.get(1)?)?;
-    let idx = if ps.len() == 3 {
-        target
-            .after_index(ps[2].trim())
-            .and_then(|s| s.trim().strip_prefix('%'))
-            .map(|s| s.trim_matches('"'))
-    } else {
-        None
-    };
-    Some((base, idx))
-}
-
-fn parse_phi_pairs(r: &Reader, line: usize, rest: &str) -> Result<Vec<(String, String)>, Error> {
-    let open = rest
-        .find('[')
-        .ok_or_else(|| r.syntax(line, "expected `[`"))?;
-    let mut out = Vec::new();
-    for p in parts(&rest[open..]) {
-        let inner = p.trim().trim_start_matches('[').trim_end_matches(']');
-        let [v, l] = parts(inner)[..] else {
-            return Err(r.syntax(line, "malformed phi entry"));
-        };
-        let l = l
-            .trim()
-            .strip_prefix('%')
-            .ok_or_else(|| r.syntax(line, "expected `%label`"))?;
-        out.push((v.trim().to_string(), l.trim_matches('"').to_string()));
-    }
-    Ok(out)
 }

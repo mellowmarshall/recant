@@ -14,16 +14,10 @@
 //! is refused by name: the data memory has a fixed size. With a capacity
 //! `(ptr, capacity)` from outside the IR ([`crate::lift_with`]), a
 //! read-only slice (`readonly`, `&[T]`) of 1-, 2- or 4-byte elements gets
-//! `capacity` data words (`capacity >= 1`, `capacity * elem_bytes < 2^32`,
-//! `msize < 2^32`), and states [`Slice`] (`len <= capacity`) by name on
-//! [`crate::llvm::Function::slices`] and [`crate::Lifted::slices`], as a
-//! guarded panic states [`crate::panic::Panic`]. Placement is copy-in: the
-//! caller places a copy of the slice in `[base, base + capacity)` (words
-//! in `[len, capacity)` zeroed; two `&[T]` slices that overlap in a Rust
-//! caller occupy disjoint copy-in regions, with claims on the placed
-//! copies). Mutable slices (`&mut [T]`) and stores into slices are refused
-//! by name: claiming `[len, capacity)` unchanged depends on the run-time
-//! length.
+//! `capacity` words. A counted loop may update a noalias slice of the same
+//! widths. Its shadow holds every word, including the unchanged tail.
+//! Every access is checked against the run-time length before unrolling
+//! (`crate::bound_i64`). Placement is copy-in with disjoint regions.
 //!
 //! **`i64` values below `2^32`.** With a slice capacity, the unrolled
 //! function may carry `i64` values proven below `2^32` in topological
@@ -38,8 +32,8 @@ use crate::parse::{FLAGS, Reader};
 use crate::target::Target;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-/// A read-only slice parameter given a capacity from outside the IR: the
-/// precondition `len <= capacity`, stated by name.
+/// A placed `&[T]` or `&mut [T]` slice with the precondition `len <= capacity`.
+/// Mutable accesses require a proof that each index is below the live length.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Slice {
     /// The pointer parameter (without `%`, e.g. `"data.0"` or `"0"`).
@@ -130,7 +124,12 @@ pub(crate) fn place(
     sp: SliceParam,
     cap: u32,
 ) -> Result<(Slice, u32, u32), Error> {
-    if !sp.readonly && (r.target.index_bits() != 32 || !matches!(sp.elem_bytes, Some(2 | 4 | 8))) {
+    let writable = if r.counted {
+        matches!(sp.elem_bytes, Some(1 | 2 | 4))
+    } else {
+        r.target.index_bits() == 32 && matches!(sp.elem_bytes, Some(2 | 4 | 8))
+    };
+    if !sp.readonly && !writable {
         return Err(r.unsupported(
             line,
             format!(
@@ -168,7 +167,7 @@ pub(crate) fn place(
 }
 
 /// Read a non-`dereferenceable` pointer parameter `p` (`%name`, followed by
-/// `next`) as either a placed read-only slice `(Slice, bytes, width)` or its
+/// `next`) as either a placed slice `(Slice, bytes, width)` or its
 /// refusal `Error`.
 pub(crate) fn read_param(
     r: &Reader,

@@ -240,10 +240,10 @@ pub(crate) fn rewrite(def: &str, body: &[(usize, String)], target: Target) -> Re
     let mut failed = None;
     let lines = body.iter().map(|(n, l)| (*n, l.as_str()));
     let end = body.last().map_or(0, |l| l.0);
-    for (n, raw) in lines.chain([(end, "")]) {
-        let step = match raw.is_empty() {
-            true => p.close_region(),
-            false => p.line(n, raw),
+    for line in lines.map(Some).chain([None]) {
+        let (n, step) = match line {
+            Some((n, raw)) => (n, p.line(n, raw)),
+            None => (end, p.close_region()),
         };
         if let Err((local, why)) = step {
             let mut r = same();

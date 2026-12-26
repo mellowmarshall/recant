@@ -9,6 +9,8 @@ use std::fmt::Write;
 pub(crate) enum Mode {
     /// Only values proven `< 2^32` with slice capacities (`crate::slice`).
     Plain,
+    /// Counted loops with proven word-sized indices.
+    Counted,
     /// As low words (`crate::low64`).
     Low,
     /// As two words (`crate::two64`).

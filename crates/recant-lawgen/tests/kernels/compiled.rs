@@ -3,6 +3,8 @@ emulator and pipeline dependencies. The generator itself needs only std."]
 
 #[path = "../../src/kernels.rs"]
 mod kernels;
+#[path = "../../src/pipeline.rs"]
+pub(crate) mod pipeline;
 
 use crate::support::timing;
 use kernels::{Kernel, Stop};

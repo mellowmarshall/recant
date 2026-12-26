@@ -17,7 +17,7 @@ use recant_emu::trace::step_pc;
 
 use crate::events::Events;
 use crate::invariants::{Invariant, Violation};
-use crate::pipeline::{Core, UnFetch};
+use crate::pipeline::{Core, CycleView, UnFetch};
 use crate::tank::{Recovery, TankBalance};
 use crate::timing::Timing;
 use crate::uop::Class;
@@ -68,36 +68,73 @@ pub fn there_and_back(
 /// [`there_and_back`] on `core` as built (its read-only region, if any,
 /// included), against the emulator from its threads' machines.
 pub fn there_and_back_on(mut core: Core, limit: u64) -> Result<Lockstep, String> {
-    let mut recovery = Recovery::new(&core)?;
-    let mut emus: Vec<Option<Machine>> = core.threads.iter().map(|t| Some(t.m.clone())).collect();
-    let mut out = Lockstep {
-        legs: vec![
-            [Leg {
-                retired: 0,
-                trap: None
-            }; 2];
-            emus.len()
-        ],
-        events: Events::default(),
-        emu_classes: [0; 6],
-        emu_mem: 0,
-        tank: [TankBalance::default(); 2],
-    };
-    for leg in 0..2 {
-        if leg == 1 {
-            for (t, slot) in emus.iter_mut().enumerate() {
-                let e = slot.as_mut().expect("emulator machine present");
-                let dir = e.dir.flip();
-                core.set_dir(t, dir).map_err(|v| v.to_string())?;
-                e.dir = dir;
-            }
+    let mut reference = Reference::new(&core)?;
+    let forward = reference.run_leg(&mut core, limit, 0, |_, _| {})?;
+    let first = reference.balance();
+    reference.reverse(&mut core)?;
+    let back = reference.run_leg(&mut core, limit, 1, |_, _| {})?;
+    Ok(Lockstep {
+        legs: forward
+            .threads
+            .into_iter()
+            .zip(back.threads)
+            .map(|(a, b)| [a, b])
+            .collect(),
+        events: core.events,
+        emu_classes: std::array::from_fn(|k| forward.classes[k] + back.classes[k]),
+        emu_mem: forward.mem + back.mem,
+        tank: [first, reference.balance()],
+    })
+}
+
+pub(crate) struct LegStats {
+    pub threads: Vec<Leg>,
+    pub classes: [u64; 6],
+    pub mem: u64,
+}
+
+/// The emulator machines and tank remain continuous across the direction change.
+pub(crate) struct Reference {
+    emus: Vec<Option<Machine>>,
+    recovery: Recovery,
+}
+
+impl Reference {
+    pub(crate) fn new(core: &Core) -> Result<Self, String> {
+        Ok(Self {
+            emus: core.threads.iter().map(|t| Some(t.m.clone())).collect(),
+            recovery: Recovery::new(core)?,
+        })
+    }
+
+    pub(crate) fn balance(&self) -> TankBalance {
+        self.recovery.balance()
+    }
+
+    pub(crate) fn reverse(&mut self, core: &mut Core) -> Result<(), String> {
+        for (t, slot) in self.emus.iter_mut().enumerate() {
+            let e = slot.as_mut().expect("emulator machine present");
+            e.dir = e.dir.flip();
+            core.set_dir(t, e.dir).map_err(|v| v.to_string())?;
         }
+        Ok(())
+    }
+
+    pub(crate) fn run_leg(
+        &mut self,
+        core: &mut Core,
+        limit: u64,
+        leg: usize,
+        mut on_cycle: impl FnMut(CycleView<'_>, TankBalance),
+    ) -> Result<LegStats, String> {
+        let Self { emus, recovery } = self;
+        let mut legs = Vec::with_capacity(emus.len());
         let mut first: Option<String> = None;
         let mut counts = ([0u64; 6], 0u64);
         let mut retired = vec![0u64; emus.len()];
         let burns = Cell::new(0u8);
         let threads = core.timing.threads;
-        core.run_checked(limit, |t, m| {
+        let retire = |t: usize, m: &Machine| {
             let e = emus[t].take().expect("emulator machine present");
             if let Some(&w) = e.prog.get(step_pc(&e) as usize) {
                 let i = decode(w);
@@ -111,31 +148,42 @@ pub fn there_and_back_on(mut core: Core, limit: u64) -> Result<Lockstep, String>
             emus[t] = Some(match emu_step(e) {
                 Res::Run(e) => {
                     if first.is_none() && !same_state(&e, m) {
-                        first = Some(format!("thread {t}, leg {leg}, after {} steps: {}", retired[t], diff(&e, m)));
+                        first = Some(format!(
+                            "thread {t}, leg {leg}, after {} steps: {}",
+                            retired[t],
+                            diff(&e, m)
+                        ));
                     }
                     e
                 }
                 Res::Stop(trap, e) => {
-                    if first.is_none() {
-                        first = Some(format!("thread {t}, leg {leg}: the emulator stops with {trap} where the core retires"));
-                    }
+                    first.get_or_insert_with(|| format!(
+                        "thread {t}, leg {leg}: the emulator stops with {trap} where the core retires"
+                    ));
                     e
                 }
             });
-        }, |snap| {
+        };
+        core.run_checked(limit, retire, |view| {
+            let snap = view.snap;
             let expected = burns.replace(0);
             if snap.wb_burns != expected {
                 return Err(Violation {
                     invariant: Invariant::BurnDissipation,
                     cycle: snap.cycle,
                     thread: (snap.cycle % threads as u64) as usize,
-                    detail: format!("WB retired {} burns, emulator retired {expected}", snap.wb_burns),
+                    detail: format!(
+                        "WB retired {} burns, emulator retired {expected}",
+                        snap.wb_burns
+                    ),
                 });
             }
-            recovery.push(snap)
+            recovery.push(snap)?;
+            on_cycle(view, recovery.balance());
+            Ok(())
         })
         .map_err(|v| v.to_string())?;
-        out.tank[leg] = recovery.balance();
+
         if let Some(f) = first {
             return Err(f);
         }
@@ -147,10 +195,10 @@ pub fn there_and_back_on(mut core: Core, limit: u64) -> Result<Lockstep, String>
                     "thread {t}, leg {leg}: no stop within {limit} steps"
                 ));
             }
-            out.legs[t][leg] = Leg {
+            legs.push(Leg {
                 retired: retired[t],
                 trap,
-            };
+            });
             let e = slot.as_ref().expect("emulator machine present");
             let want = emu_step(e.clone());
             if want != model {
@@ -162,13 +210,12 @@ pub fn there_and_back_on(mut core: Core, limit: u64) -> Result<Lockstep, String>
                 ));
             }
         }
-        for (k, n) in counts.0.iter().enumerate() {
-            out.emu_classes[k] += n;
-        }
-        out.emu_mem += counts.1;
+        Ok(LegStats {
+            threads: legs,
+            classes: counts.0,
+            mem: counts.1,
+        })
     }
-    out.events = core.events;
-    Ok(out)
 }
 
 /// `a` and `b` equal in every field but program memory.

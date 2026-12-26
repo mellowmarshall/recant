@@ -56,6 +56,16 @@ pub struct CycleSnap {
     pub live_contexts: usize,
 }
 
+/// Borrowed end-of-cycle observation, including the words that left IF and WB.
+/// The public snapshot stays independent of latch layout.
+pub(crate) struct CycleView<'a> {
+    pub core: &'a Core,
+    pub snap: &'a CycleSnap,
+    pub decoded: [Option<Fetched>; 2],
+    pub wb: [Option<&'a Uop>; 2],
+    pub pair_blocked: bool,
+}
+
 /// One barrel thread: a whole PISA-T machine context with its own data
 /// bank and memory port.
 #[derive(Clone, Debug)]
@@ -291,8 +301,8 @@ impl Core {
         retired: impl FnMut(usize, &Machine),
         mut on_cycle: impl FnMut(&CycleSnap),
     ) -> Result<(), Violation> {
-        self.run_checked(limit, retired, |snap| {
-            on_cycle(snap);
+        self.run_checked(limit, retired, |view| {
+            on_cycle(view.snap);
             Ok(())
         })
     }
@@ -301,7 +311,7 @@ impl Core {
         &mut self,
         limit: u64,
         mut retired: impl FnMut(usize, &Machine),
-        mut on_cycle: impl FnMut(&CycleSnap) -> Result<(), Violation>,
+        mut on_cycle: impl FnMut(CycleView<'_>) -> Result<(), Violation>,
     ) -> Result<(), Violation> {
         self.run_inner(limit, &mut retired, true, &mut on_cycle)
     }
@@ -311,7 +321,7 @@ impl Core {
         limit: u64,
         retired: &mut impl FnMut(usize, &Machine),
         observe: bool,
-        on_cycle: &mut impl FnMut(&CycleSnap) -> Result<(), Violation>,
+        on_cycle: &mut impl FnMut(CycleView<'_>) -> Result<(), Violation>,
     ) -> Result<(), Violation> {
         let start = self.cycle;
         for th in &mut self.threads {
@@ -328,7 +338,7 @@ impl Core {
         &mut self,
         retired: &mut impl FnMut(usize, &Machine),
         observe: bool,
-        on_cycle: &mut impl FnMut(&CycleSnap) -> Result<(), Violation>,
+        on_cycle: &mut impl FnMut(CycleView<'_>) -> Result<(), Violation>,
     ) -> Result<(), Violation> {
         let dual = self.pairing.is_some();
         loop {
@@ -348,7 +358,7 @@ impl Core {
         &mut self,
         retired: &mut impl FnMut(usize, &Machine),
         observe: bool,
-        on_cycle: &mut impl FnMut(&CycleSnap) -> Result<(), Violation>,
+        on_cycle: &mut impl FnMut(CycleView<'_>) -> Result<(), Violation>,
     ) -> Result<(), Violation> {
         let dual = self.pairing.is_some();
         self.cycle += 1;
@@ -360,8 +370,9 @@ impl Core {
             self.lane2[0] = None;
         }
         let incoming = self.fetch.take();
-        let second = if dual { self.fetch2.take() } else { None };
+        let candidate = if dual { self.fetch2.take() } else { None };
         let fetches_before = self.events.fetches;
+        let decodes_before = self.events.decodes;
         let id_reads_before = self.events.id_reads;
         let mem_ticks_before = self.events.mem_ticks;
         let wb_uncomputes_before = self.events.wb_uncomputes;
@@ -369,7 +380,7 @@ impl Core {
 
         self.fetch_stage()?;
         if let Some(f) = incoming {
-            self.decode_stage(f, second)?;
+            self.decode_stage(f, candidate)?;
         }
         let ex = self.timing.ex as usize;
         for k in 0..ex {
@@ -397,7 +408,8 @@ impl Core {
         let last = self.stages.len() - 1;
         let second = if dual { self.lane2[last].take() } else { None };
         let mut wb_burns = 0;
-        if let Some(u) = self.stages[last].take() {
+        let first = self.stages[last].take();
+        if let Some(u) = first {
             wb_burns += u8::from(matches!(u.ctrl, Instr::Burn { .. }));
             self.writeback(u, retired, second.as_ref())?;
         }
@@ -442,7 +454,14 @@ impl Core {
                 wb_uncomputes: (self.events.wb_uncomputes - wb_uncomputes_before) as u8,
                 live_contexts: live_count,
             };
-            on_cycle(&snap)?;
+            let decoded_two = self.events.decodes - decodes_before == 2;
+            on_cycle(CycleView {
+                core: self,
+                snap: &snap,
+                decoded: [incoming, candidate.filter(|_| decoded_two)],
+                wb: [first.as_ref(), second.as_ref()],
+                pair_blocked: candidate.is_some() && !decoded_two && self.stages[0].is_some(),
+            })?;
         }
         Ok(())
     }

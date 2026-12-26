@@ -13,8 +13,10 @@
 //! here).
 
 use crate::runs::Outcome;
-use std::path::Path;
+use std::fmt::Write;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The Bend 2 checkout used when `bend` is not on PATH.
 pub const BEND_CHECKOUT: &str = "/data/Dev/recant-spikes/bend/bend2/main.ts";
@@ -54,18 +56,27 @@ impl Exec {
 /// write a store without memory).
 pub fn store(words: &[u32], vars: usize) -> String {
     let (vs, mem) = words.split_at(vars.min(words.len()));
-    let end = match mem.is_empty() {
-        true => String::from("StNil{}"),
-        false => format!(
-            "StMem{{{}MNil{{}}{}}}",
-            mem.iter()
-                .map(|v| format!("MCon{{lit({v}), "))
-                .collect::<String>(),
-            "}".repeat(mem.len())
-        ),
-    };
-    let cons: String = vs.iter().map(|v| format!("StCon{{lit({v}), ")).collect();
-    format!("{cons}{end}{}", "}".repeat(vs.len()))
+    let mut out = String::with_capacity(words.len() * 24 + 13);
+    for v in vs {
+        let _ = write!(out, "StCon{{lit({v}), ");
+    }
+    if mem.is_empty() {
+        out.push_str("StNil{}");
+    } else {
+        out.push_str("StMem{");
+        for v in mem {
+            let _ = write!(out, "MCon{{lit({v}), ");
+        }
+        out.push_str("MNil{}");
+        for _ in 0..mem.len() {
+            out.push('}');
+        }
+        out.push('}');
+    }
+    for _ in 0..vs.len() {
+        out.push('}');
+    }
+    out
 }
 
 /// A Bend file that runs every exec: `core` is the text of core.bend.
@@ -186,19 +197,14 @@ pub fn exec_all(core: &str, execs: &[Exec], tag: &str) -> Result<Vec<Vec<Outcome
         .collect())
 }
 
-/// [`exec_all`], each outcome with the park flags of its store.
-pub fn exec_all_flagged(
-    core: &str,
-    execs: &[Exec],
-    tag: &str,
-) -> Result<Vec<Vec<(Outcome, Parks)>>, String> {
-    let dir = std::env::temp_dir().join(format!("{tag}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).map_err(|e| format!("scratch directory: {e}"))?;
-    let text = std::fs::write(dir.join("run.bend"), source(core, execs))
-        .and_then(|()| bend(&dir, "run.bend"));
-    let _ = std::fs::remove_dir_all(&dir);
-    let text = text.map_err(|e| format!("Bend 2: `bend` on PATH, or bun and the checkout: {e}"))?;
-    let mut got = flagged(&text).into_iter();
+fn scratch_dir(tag: &str) -> PathBuf {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let seq = NEXT.fetch_add(1, Ordering::Relaxed);
+    std::env::temp_dir().join(format!("{tag}-{}-{seq}", std::process::id()))
+}
+
+fn parse_flagged(text: &str, execs: &[Exec]) -> Result<Vec<Vec<(Outcome, Parks)>>, String> {
+    let mut got = flagged(text).into_iter();
     let want: usize = execs.iter().map(Exec::arity).sum();
     let mut out = Vec::new();
     for x in execs {
@@ -209,10 +215,25 @@ pub fn exec_all_flagged(
         out.push(one);
     }
     if out.len() != execs.len() || got.next().is_some() {
-        let head = &text[..text.len().min(2000)];
+        let head = &text[..text.floor_char_boundary(2000)];
         return Err(format!("Bend printed other than {want} outcomes:\n{head}"));
     }
     Ok(out)
+}
+
+/// [`exec_all`], each outcome with the park flags of its store.
+pub fn exec_all_flagged(
+    core: &str,
+    execs: &[Exec],
+    tag: &str,
+) -> Result<Vec<Vec<(Outcome, Parks)>>, String> {
+    let dir = scratch_dir(tag);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("scratch directory: {e}"))?;
+    let text = std::fs::write(dir.join("run.bend"), source(core, execs))
+        .and_then(|()| bend(&dir, "run.bend"));
+    let _ = std::fs::remove_dir_all(&dir);
+    let text = text.map_err(|e| format!("Bend 2: `bend` on PATH, or bun and the checkout: {e}"))?;
+    parse_flagged(&text, execs)
 }
 
 /// The largest bracket depth of a term kept in one Bend definition (#534).
@@ -397,4 +418,72 @@ fn split_term(term: &str, prefix: &str, defs: &mut String) -> String {
         rendered[idx] = (text, h);
     }
     std::mem::take(&mut rendered[root].0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn store_streaming_matches_expected_terms() {
+        assert_eq!(store(&[], 0), "StNil{}");
+        assert_eq!(store(&[1, 2], 5), "StCon{lit(1), StCon{lit(2), StNil{}}}");
+        assert_eq!(store(&[99], 0), "StMem{MCon{lit(99), MNil{}}}");
+        assert_eq!(
+            store(&[1, 2, 10, 20], 2),
+            "StCon{lit(1), StCon{lit(2), StMem{MCon{lit(10), MCon{lit(20), MNil{}}}}}}"
+        );
+        assert_eq!(
+            store(&[u32::MAX, 0], 1),
+            "StCon{lit(4294967295), StMem{MCon{lit(0), MNil{}}}}"
+        );
+    }
+
+    #[test]
+    fn scratch_dir_returns_distinct_monotonic_paths() {
+        let tmp = std::env::temp_dir();
+        let prefix = format!("ast-bug1-{}-", std::process::id());
+        let dirs: Vec<PathBuf> = (0..16).map(|_| scratch_dir("ast-bug1")).collect();
+        let unique: HashSet<&PathBuf> = dirs.iter().collect();
+        assert_eq!(unique.len(), 16);
+        let seqs: Vec<u64> = dirs
+            .iter()
+            .map(|p| {
+                assert_eq!(p.parent(), Some(tmp.as_path()));
+                let name = p.file_name().unwrap().to_str().unwrap();
+                name.strip_prefix(&prefix).unwrap().parse().unwrap()
+            })
+            .collect();
+        assert!(seqs.windows(2).all(|w| w[0] < w[1]));
+    }
+
+    #[test]
+    fn parse_flagged_truncates_multibyte_utf8_at_char_boundary() {
+        let execs = [Exec {
+            procs: String::from("PNil{}"),
+            prog: String::from("SSkip{}"),
+            inverse: false,
+            and_back: false,
+            fuel: 1,
+            budget: 0,
+            start: Vec::new(),
+            vars: 0,
+        }];
+        let hdr = "Bend printed other than 1 outcomes:\n";
+        for (pad, ch, on_boundary, tail) in [
+            (1999, '€', false, ""),
+            (1998, '😀', false, ""),
+            (1997, '€', true, "€"),
+        ] {
+            let mut text = "a".repeat(pad);
+            text.push(ch);
+            text.push_str("tail");
+            assert_eq!(text.is_char_boundary(2000), on_boundary);
+            let err = parse_flagged(&text, &execs).unwrap_err();
+            assert_eq!(err, format!("{hdr}{}{tail}", "a".repeat(pad)));
+        }
+        let err = parse_flagged("bad", &execs).unwrap_err();
+        assert_eq!(err, format!("{hdr}bad"));
+    }
 }

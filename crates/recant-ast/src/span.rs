@@ -87,7 +87,12 @@ impl<'a> Lines<'a> {
         }
         let line = self.starts.partition_point(|&s| s <= at).max(1);
         let start = self.starts[line - 1];
-        let col = self.src[start..at].chars().count() + 1;
+        let slice = &self.src[start..at];
+        let col = if slice.is_ascii() {
+            slice.len() + 1
+        } else {
+            slice.chars().count() + 1
+        };
         Pos {
             line: u32::try_from(line).unwrap_or(u32::MAX),
             col: u32::try_from(col).unwrap_or(u32::MAX),
@@ -97,5 +102,55 @@ impl<'a> Lines<'a> {
     /// The text of `span` (empty if it is not a span of this source).
     pub fn text(&self, span: Span) -> &'a str {
         self.src.get(span.start..span.end).unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ref_pos(src: &str, at: usize) -> Pos {
+        let mut at = at.min(src.len());
+        while !src.is_char_boundary(at) {
+            at -= 1;
+        }
+        let mut line = 1u32;
+        let mut col = 1u32;
+        let bytes = src.as_bytes();
+        let mut i = 0;
+        while i < at {
+            if bytes[i] == b'\n' || (bytes[i] == b'\r' && bytes.get(i + 1) != Some(&b'\n')) {
+                line += 1;
+                col = 1;
+                i += 1;
+            } else {
+                let ch = src[i..].chars().next().unwrap();
+                col += 1;
+                i += ch.len_utf8();
+            }
+        }
+        Pos { line, col }
+    }
+
+    #[test]
+    fn lines_pos_matches_char_count_for_ascii_utf8_and_line_endings() {
+        for src in [
+            "",
+            "abc\ndef\r\nghi\rjkl",
+            "aé€😀z\nplain\r\nαβγ\rxy",
+            "ascii-only-first-line\nsecond-line",
+        ] {
+            let lines = Lines::new(src);
+            for at in 0..=src.len() + 3 {
+                assert_eq!(lines.pos(at), ref_pos(src, at), "src={src:?} at={at}");
+            }
+        }
+        let lines = Lines::new("aé€😀z\nplain");
+        assert_eq!(lines.pos(0), Pos { line: 1, col: 1 });
+        assert_eq!(lines.pos(2), Pos { line: 1, col: 2 });
+        assert_eq!(lines.pos(3), Pos { line: 1, col: 3 });
+        assert_eq!(lines.pos(8), Pos { line: 1, col: 4 });
+        assert_eq!(lines.pos(10), Pos { line: 1, col: 5 });
+        assert_eq!(lines.pos(15), Pos { line: 2, col: 4 });
     }
 }

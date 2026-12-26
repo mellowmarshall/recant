@@ -55,3 +55,9 @@ pub fn piezo_loaded_q(
     let diluted = q_m * motional_f / (motional_f + shunt_f + load_f);
     1.0 / (1.0 / diluted + 2.0 * PI * frequency_hz * series_resistance_ohm * load_f)
 }
+
+pub use crate::tank_sweep::{
+    ClockWaveform, MAX_SWEEP_POINTS, ResonantClockConfig, ResonantPointMetrics, ResonantSweepError,
+    ResonantSweepReport, evaluate_resonant_point, sweep_frequency, sweep_frequency_retuned,
+    sweep_load_capacitance_mismatch, sweep_perturbation_grid, sweep_phase_skew,
+};

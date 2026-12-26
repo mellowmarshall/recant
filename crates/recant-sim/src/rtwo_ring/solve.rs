@@ -54,6 +54,10 @@ fn reference_frequency(cfg: &RtwoConfig) -> Result<f64, &'static str> {
     Ok(hz)
 }
 
+/// Scan outward from DC, retaining the mean-load resolution up to the
+/// estimate, then advancing at most 1/64 of the current frequency. Never
+/// bisect the entire unloaded interval, which may include higher modes.
+/// Conductive shunts can shift the crossing above the unloaded π point.
 pub(super) fn fundamental(cfg: &RtwoConfig) -> Result<Mode, &'static str> {
     let n = cfg.taps.len();
     let p = period(cfg);
@@ -65,12 +69,19 @@ pub(super) fn fundamental(cfg: &RtwoConfig) -> Result<Mode, &'static str> {
     };
     let estimate = reference_frequency(cfg)?;
 
+    let length = n as f64 * cfg.segment_m;
+    let unloaded = 0.5 / (length * (cfg.l_per_m * cfg.c_per_m).sqrt());
+    let ceiling = unloaded * 1.25;
+    if !ceiling.is_normal() {
+        return Err("invalid unloaded RTWO delay");
+    }
+
     let mut low = 0.0;
-    let mut high = 0.0;
-    for j in 1..=128 {
-        high = estimate * (f64::from(j) / 64.0);
+    let mut high = 0.0_f64;
+    for _ in 0..4096 {
+        high = (high + high.max(estimate) / 64.0).min(ceiling);
         let angle = theta(high)?;
-        if angle > PI {
+        if angle > PI || high == ceiling {
             break;
         }
         if angle < PI {

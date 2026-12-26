@@ -19,6 +19,16 @@ pub struct MrrMetrics {
     pub p_heater_total_w: f64,
 }
 
+impl WdmConfig {
+    /// Continuous tuning power for one ring and for both banks, watts.
+    /// Linear tracking makes the value at one kelvin the exact W/K slope.
+    pub(crate) fn heater_power_w(&self, delta_t_k: f64) -> (f64, f64) {
+        let shift_nm = self.dlambda_dt_nm_per_k * delta_t_k;
+        let ring_w = self.heater_power_per_fsr_w * (shift_nm / self.fsr_nm);
+        (ring_w, 2.0 * self.num_channels as f64 * ring_w)
+    }
+}
+
 /// The centre channel sees the most in-comb neighbours. Truncate each
 /// side at two interferers and count each physical carrier at most once.
 /// Track the full temperature excursion without resetting at resonance.
@@ -45,8 +55,7 @@ pub(super) fn evaluate(cfg: &WdmConfig) -> Result<MrrMetrics, &'static str> {
         return Err("overlapping WDM channels");
     }
     let thermal_shift_nm = cfg.dlambda_dt_nm_per_k * cfg.delta_t_k;
-    let p_heater_ring_w = cfg.heater_power_per_fsr_w * (thermal_shift_nm / cfg.fsr_nm);
-    let p_heater_total_w = 2.0 * n as f64 * p_heater_ring_w;
+    let (p_heater_ring_w, p_heater_total_w) = cfg.heater_power_w(cfg.delta_t_k);
     if !thermal_shift_nm.is_finite() || !p_heater_total_w.is_finite() {
         return Err("thermal tracking overflow");
     }

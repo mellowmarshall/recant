@@ -15,6 +15,7 @@ mod dvfs_svg;
 mod energy;
 mod expect;
 mod guards;
+mod multiarch;
 mod optical_svg;
 mod optical_svg_guards;
 mod page;

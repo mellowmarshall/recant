@@ -42,6 +42,9 @@
 //! and [`trace_page`] compile a `.rc` program through the real pipeline,
 //! capture forward and backward PISA-T emulator steps, and emit a
 //! self-contained interactive debugger page.
+//!
+//! [`multiarch_dashboard`] combines verified GALS timelines, resonant tank
+//! samples, MZI yield and hybrid stage placement with an exact JSON summary.
 
 mod arch_assets;
 pub mod arch_layout;
@@ -58,10 +61,13 @@ pub mod clock_svg;
 pub mod clock_view;
 pub mod dvfs_svg;
 pub mod energy_view;
+pub mod gals_wdm_svg;
 pub mod markup;
+pub mod multiarch_dashboard;
 pub mod optical_svg;
 pub mod page;
 pub mod palette;
+mod panel;
 pub mod pareto_svg;
 pub mod report;
 
@@ -71,9 +77,11 @@ pub mod spice_audit_svg;
 pub mod spice_records;
 pub mod spice_view;
 pub mod sweep_view;
+pub mod tank_transient_svg;
 pub mod tank_view;
 pub mod tid_view;
 mod trace_assets;
 mod trace_capture;
 pub mod trace_page;
 pub mod trace_run;
+pub mod yield_hybrid_svg;

@@ -21,7 +21,7 @@
 use std::sync::mpsc;
 
 use crate::asap7::Flavor;
-use crate::bank_card_key::model_text;
+use crate::bank_card_key::{bench_suffix, model_text};
 use crate::clocks::{self, TICKS, Timing};
 use crate::deck::Tools;
 use crate::devices::Pair;
@@ -200,8 +200,6 @@ fn checks(
         let rise_end = j as f64 * t.tick() + t.ramp;
         let valid = 0.5 * (rise_end + (j + 6) as f64 * t.tick());
         let rest = 0.5 * ((j + 6) as f64 * t.tick() + t.ramp + (j + 8) as f64 * t.tick());
-        // every pulse sampled from the first cycle after the write on,
-        // including the write cycle's pulses whose samples fall there
         for c in 0..cycles {
             for (s, high) in [(valid, on), (rest, false)] {
                 let x = c as f64 * t.cycle() + s;
@@ -312,11 +310,29 @@ pub type Job = (Cond, Timing, usize, usize, bool);
 /// The cache key of ring job `j` of flavor `f` on bench `b`, fingerprinting
 /// the ring deck body and calibrated model text.
 pub fn job_key(b: &Bench, f: Flavor, j: &Job) -> Result<String, String> {
+    let (key, _) = plan_job(b, f, j, &model_text(b.tools())?)?;
+    Ok(key)
+}
+
+fn check_job(j: &Job) -> Result<(), String> {
+    let (c, t, stages, hold, _) = *j;
+    c.check_transient(&t, tmax(&t))?;
+    if stages == 0 || hold == 0 || hold == usize::MAX {
+        return Err(format!(
+            "invalid ring with {stages} stages and {hold} hold cycles"
+        ));
+    }
+    Ok(())
+}
+
+fn plan_job(b: &Bench, f: Flavor, j: &Job, model: &str) -> Result<(String, String), String> {
     let (c, t, stages, hold, settle) = *j;
-    let base = key(f, c, &t, stages, hold, settle);
+    check_job(j)?;
+    vf::check_bench(b, f, c)?;
+    let base = key(f, c, &t, stages, hold, settle) + &bench_suffix(b);
     let body = deck(&b.setup.pair, &t, stages, 1 + hold, settle);
-    let model = model_text(b.tools())?;
-    Ok(lal2_chain_jobs::run_key(&base, &body, &model))
+    let k = lal2_chain_jobs::transient_key(&base, &body, model, tmax(&t))?;
+    Ok((k, body))
 }
 
 /// Run `jobs` of flavor `f` through the cache, [`WORKERS`] at a time; a
@@ -330,6 +346,7 @@ pub fn run_jobs(
     jobs: &[Job],
     log: Log,
 ) -> Result<Vec<(Job, RingOutcome)>, String> {
+    jobs.iter().try_for_each(check_job)?;
     let mut out = Vec::new();
     let mut todo = Vec::new();
     let mut benches: Vec<(Cond, Bench, String)> = Vec::new();
@@ -344,8 +361,7 @@ pub fn run_jobs(
             }
         };
         let (_, b, model) = &benches[bi];
-        let body = deck(&b.setup.pair, &j.1, j.2, 1 + j.3, j.4);
-        let k = lal2_chain_jobs::run_key(&key(f, j.0, &j.1, j.2, j.3, j.4), &body, model);
+        let (k, body) = plan_job(b, f, &j, model)?;
         if cache.error(&k).is_some() {
             continue;
         }
@@ -434,98 +450,5 @@ pub fn jobs(vdd: f64, ramp: f64, settle_cycles: usize) -> Vec<Job> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn numbers_round_trip_and_rule() {
-        let o = RingOutcome {
-            cycles: 100,
-            clocks: Flow {
-                delivered: 5e-15,
-                returned: 4e-15,
-            },
-            clamps: Flow {
-                delivered: 2e-16,
-                returned: 1e-16,
-            },
-            supply: Flow::default(),
-            write: Flow {
-                delivered: 1e-20,
-                returned: 0.0,
-            },
-            swing: [0.01, 0.001],
-            track: [0.02, 0.11],
-            rule: [0.001, 0.0],
-            start: 0.001,
-            points: 1234,
-        };
-        assert_eq!(RingOutcome::from_numbers(&o.to_numbers()), Some(o));
-        assert!(RingOutcome::from_numbers(&[1.0]).is_none());
-        // every source counts, the write port included
-        let e = (1e-15 + 1e-16 + 1e-20) / 200.0;
-        assert!((o.per_bit_cycle() - e).abs() < 1e-30);
-        // ring 1 lost its bit beyond the tracking tolerance
-        assert!((o.used(0) - 1.0 / 3.0).abs() < 1e-12 && o.used(1) > 1.0 && !o.holds());
-        let t = Timing::new(0.55, 1e-7);
-        assert_eq!(
-            key(Flavor::Sram, Cond::TYPICAL, &t, 8, 100, false),
-            "ring SRAM TT 25 0.55 1e-7 8 100"
-        );
-        let j = jobs(0.55, 1e-7, 6);
-        assert_eq!(j.len(), Cond::all().len() + 2 * SETTLE_CONDS.len());
-        assert!(j.iter().all(|x| x.2 == ring::STAGES));
-    }
-
-    #[test]
-    fn checks_catch_a_lost_bit_at_cycle_1_stage_5() {
-        // the expected waveforms of both rings over the write cycle and two
-        // more, then ring 0's bit dropped at stage 5 for cycle 1 only
-        let t = Timing::new(0.55, 1e-7);
-        let cycles = 3;
-        let end = cycles as f64 * t.cycle();
-        let n = cycles * TICKS * 40;
-        let time: Vec<f64> = (0..=n).map(|k| k as f64 * end / n as f64).collect();
-        let mut tab = Table::new();
-        for (k, j, l, node) in ring::signal_wires(ring::STAGES) {
-            let v: Vec<f64> = time
-                .iter()
-                .map(|&x| {
-                    let lost = k == 0 && j == 5 && (l == 1) == VALUES[0];
-                    let in_cycle_1 = (t.cycle()..2.0 * t.cycle()).contains(&x);
-                    if lost && in_cycle_1 {
-                        0.0
-                    } else {
-                        ring::expected(&t, j, VALUES[k], l, cycles, x)
-                    }
-                })
-                .collect();
-            tab.insert(format!("v({node})"), v);
-        }
-        tab.insert("time".into(), time);
-        let (swing, track, start) = checks(&tab, &t, ring::STAGES, cycles).unwrap();
-        assert!(swing[0] > 0.9 && track[0] > 0.9, "{swing:?} {track:?}");
-        assert!(swing[1] < 1e-9 && track[1] < 1e-9 && start < 1e-9);
-        // the operating point must hold the old value
-        let o = RingOutcome {
-            cycles: 2,
-            clocks: Flow::default(),
-            clamps: Flow::default(),
-            supply: Flow::default(),
-            write: Flow::default(),
-            swing: [0.0; 2],
-            track: [0.0; 2],
-            rule: [0.0; 2],
-            start: 0.5,
-            points: 1,
-        };
-        assert!(!o.holds() && RingOutcome { start: 0.0, ..o }.holds());
-        // an input moving while its clock ramps fails the ring
-        let late = RingOutcome {
-            start: 0.0,
-            rule: [0.0, 0.5],
-            ..o
-        };
-        assert!(!late.holds() && late.used(1) > 1.0);
-    }
-}
+#[path = "lal2_ring_run_tests.rs"]
+mod tests;

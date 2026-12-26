@@ -7,14 +7,16 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 
 use crate::asap7::Flavor;
-use crate::bank_card_key::model_text;
+use crate::bank_card_key::{bench_suffix, model_text};
 use crate::clocks::Timing;
 use crate::energy::Flow;
 use crate::lal2_chain::{Chain, Wiring};
-use crate::lal2_chain_run::{CycleEnergy, Outcome, Unit, deck, run_deck, unit_names};
+use crate::lal2_chain_run::{CycleEnergy, Outcome, Unit, deck, run_deck, tmax, unit_names};
 use crate::lal2_wire::{Quantile, RAIL_LAYER, WIRE_LIKE};
 use crate::lal2_wire_report::{NETS, TAU};
+use crate::s2lal_bench;
 use crate::s2lal_cache::Cache;
+use crate::s2lal_sweep::Bench;
 use crate::vdd_flavor::{self as vf, Cond};
 use crate::vdd_flavor_runs::{Log, WORKERS};
 use crate::vdd_flavor_wire as vfw;
@@ -40,6 +42,18 @@ pub fn run_key(base: &str, body: &str, model: &str) -> String {
         fingerprint(body),
         fingerprint(model)
     )
+}
+
+/// The transient step is supplied outside the deck body. Keep the deck
+/// fingerprint topology-only and include the exact step in the cache label.
+pub(crate) fn transient_key(
+    base: &str,
+    body: &str,
+    model: &str,
+    step: f64,
+) -> Result<String, String> {
+    s2lal_bench::check_step(step)?;
+    Ok(run_key(&format!("{base} tmax {step:e}"), body, model))
 }
 
 /// Numbers per cycle of [`CycleEnergy`].
@@ -132,6 +146,27 @@ pub struct Job<'a> {
     pub wiring: Option<Wiring>,
 }
 
+/// Build the body once and key the same body that goes to the simulator.
+/// A caller's label need not include the flavor, temperature or supply.
+pub(crate) fn plan_job(b: &Bench, f: Flavor, j: &Job) -> Result<(String, String), String> {
+    vf::check_bench(b, f, j.cond)?;
+    j.cond.check_transient(&j.t, tmax(&j.t))?;
+    let body = deck(j.chain, &b.setup.pair, &j.t, j.wiring.as_ref());
+    let base = format!(
+        "{} {} {} {} {:e}{} {:?}{}",
+        j.key,
+        f.lib(),
+        j.cond.label(),
+        j.t.vdd,
+        j.t.ramp,
+        s2lal_bench::flat_suffix(&j.t),
+        j.t.shape,
+        bench_suffix(b)
+    );
+    let key = transient_key(&base, &body, &model_text(b.tools())?, tmax(&j.t))?;
+    Ok((key, body))
+}
+
 /// Run `jobs` of flavor `f` through the cache, [`WORKERS`] at a time; a
 /// run that cannot finish is recorded with its reason and left out. Each
 /// job's cache key carries the [`fingerprint`] of its deck and of its
@@ -144,14 +179,22 @@ pub fn run_jobs(
     jobs: &[Job],
     log: Log,
 ) -> Result<Vec<(usize, Outcome)>, String> {
+    for j in jobs {
+        j.cond.check_transient(&j.t, tmax(&j.t))?;
+        if j.chain.cycles == 0
+            || j.chain.cycles == usize::MAX
+            || (j.chain.balanced && j.chain.symtree)
+        {
+            return Err("invalid chain cycles or gate configuration".into());
+        }
+        j.chain.check()?;
+    }
     let mut out = Vec::new();
     let mut todo = Vec::new();
     let mut keys = Vec::new();
     for (i, j) in jobs.iter().enumerate() {
         let b = vf::bench(tools, cache, f, j.cond)?;
-        let body = deck(j.chain, &b.setup.pair, &j.t, j.wiring.as_ref());
-        let model = model_text(b.tools())?;
-        let key = run_key(&j.key, &body, &model);
+        let (key, body) = plan_job(&b, f, j)?;
         keys.push(key.clone());
         if cache.error(&key).is_some() {
             continue;
@@ -276,7 +319,6 @@ mod tests {
         assert_eq!(from_numbers(&to_numbers(&o), &names), Some(o.clone()));
         assert!(from_numbers(&to_numbers(&o), &names[..1]).is_none());
         assert!((o.per_cycle()[1] - 1.1111).abs() < 1e-12);
-        // one changed character changes the key
         assert_ne!(
             fingerprint("N0 a b c 0 nmos"),
             fingerprint("N0 a b d 0 nmos")

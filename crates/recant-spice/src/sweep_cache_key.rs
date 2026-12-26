@@ -15,7 +15,8 @@ use crate::breakeven_gate::{self, CAP_EDGE, GateTank};
 use crate::clockgen::{Generator, Inductor};
 use crate::clockgen_drive::{self, CHAIN_PULSE};
 use crate::clockgen_run::{
-    CYCLES, GEN_RELTOL, GEN_RELTOL_RETRY, GEN_TMAX, PHASE, Sim, Start, TANK_RUNS, TANK_TOL, WINDOW,
+    CHAIN_TMAX, CYCLES, GEN_RELTOL, GEN_RELTOL_RETRY, GEN_TMAX, PHASE, Sim, Start, TANK_RUNS,
+    TANK_TOL, WINDOW,
 };
 use crate::clocks::{self, Timing};
 use crate::deck::Tools;
@@ -24,8 +25,32 @@ use crate::lal2_chain_jobs::run_key;
 use crate::s2lal::{self, Cell};
 use crate::s2lal_bench::{self, Deck, STEPS_PER_RAMP, Setup};
 use crate::s2lal_leakage;
+use crate::s2lal_load::Fanout;
 use crate::s2lal_reference::{self, CMOS_EDGE, RC_SETTLE};
 use crate::s2lal_sweep::Bench;
+
+/// Build a sweep cell once. The key and the transient use the same load,
+/// metering, pattern and deck, including the sine and null-cycle runs.
+pub(crate) fn cell_run(
+    base: &str,
+    b: &Bench,
+    cell: Cell,
+    t: &Timing,
+    load: Fanout,
+    (meter, null): (bool, bool),
+) -> Result<(String, Setup, Deck), String> {
+    b.setup.check()?;
+    s2lal_bench::check_timing(t)?;
+    let (nm, pm) = b.tg.flavor.models();
+    let pair = &b.setup.pair;
+    if pair.nmos.model != nm || pair.pmos.model != pm {
+        return Err(format!("sweep models do not match {:?}", b.tg.flavor));
+    }
+    let s = b.setup.with_fanout(load);
+    let d = s2lal_bench::deck(&s, cell, t, meter, null);
+    let key = cell_deck_key(base, b.tools(), &s, t, &d)?;
+    Ok((key, s, d))
+}
 
 /// Cache key for a single-deck [`s2lal_bench::run_deck`] run on `d`.
 pub fn cell_deck_key(
@@ -35,14 +60,14 @@ pub fn cell_deck_key(
     t: &Timing,
     d: &Deck,
 ) -> Result<String, String> {
+    s.check()?;
+    s2lal_bench::check_timing(t)?;
+    let step = s2lal_bench::tmax(t);
+    s2lal_bench::check_step(step)?;
+    let flat = s2lal_bench::flat_suffix(t);
     let spec = format!(
-        ".temp {} vdd {} cycles {} tmax {:e} ideal={}\n{}",
-        s.temp,
-        t.vdd,
-        d.cycles,
-        s2lal_bench::tmax(t),
-        d.ideal_clocks,
-        d.text
+        ".temp {} vdd {} cycles {} tmax {:e} ideal={}{flat}\n{}",
+        s.temp, t.vdd, d.cycles, step, d.ideal_clocks, d.text
     );
     Ok(run_key(base, &spec, &model_text(tools)?))
 }
@@ -106,7 +131,7 @@ pub fn cmos_key(
 pub fn chain_key(base: &str, sim: &Sim, vdd: f64, fins: u32, pmos: bool) -> Result<String, String> {
     let body = clockgen_drive::chain_body(sim.pair, vdd, fins, pmos);
     let spec = format!(
-        ".temp {} vdd {vdd} pulse {CHAIN_PULSE:?} tmax 1e-12\n{body}",
+        ".temp {} vdd {vdd} pulse {CHAIN_PULSE:?} tmax {CHAIN_TMAX:e}\n{body}",
         sim.temp
     );
     Ok(run_key(base, &spec, &model_text(sim.tools)?))

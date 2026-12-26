@@ -200,6 +200,8 @@ pub fn real_c_key(
     (step, after): (Step, usize),
 ) -> Result<String, String> {
     crate::bank_card_key::check_lal2_bench(b, flavor)?;
+    sb::check_timing(t)?;
+    sb::check_step(step.tmax(t))?;
     let bsfx = crate::bank_card_key::bench_suffix(b);
     let card = crate::bank_card_key::model_text(b.tools())?;
     let after_sfx = if after > 0 {
@@ -234,7 +236,6 @@ pub fn measure(
         let (t0, t1) = (ops as f64 * t.cycle(), 2.0 * ops as f64 * t.cycle());
         let mut split = split_of(&tab, d.netlist.devices(), t, (t0, ops), &o)?;
         let time = col(&tab, "time")?;
-        // what the ring's meters take in, per op: [clocks, supply]
         let mut into = [0.0; 2];
         for (k, x) in (0..TICKS)
             .map(clocks::hat)
@@ -247,7 +248,6 @@ pub fn measure(
             );
             into[usize::from(k == TICKS)] += integrate(time, v, i, 1.0, t0, t1).net() / ops as f64;
         }
-        // the cell's own sources: the rails and the supply less the ring's
         split.sources[0] -= into[0];
         split.sources[3] -= into[1];
         let ring = into[0] + into[1] - split.sources[2];
@@ -319,7 +319,6 @@ mod tests {
         let h = Timing::new(0.7, 1e-8).with_shape(Shape::Harmonic(Bank::ideal(9)));
         let (d, fed) = deck(&s, &h, (Step::trap(400), 0));
         let plain = deck_at(&s, (&h, &h), Step::trap(400));
-        // the buffer's one clamp, fed from the helper of the phase before
         assert_eq!(fed.len(), 1);
         let a = fed[0];
         let line = format!("V{0} {0} {1} 0\n", lal2::clamp(a), clampgen::helper(a + 7));
@@ -333,7 +332,6 @@ mod tests {
             !d.text
                 .contains(&format!("V{} {} 0 PWL(", lal2::clamp(a), lal2::clamp(a)))
         );
-        // the ring's devices are its own and sit on its own rails
         let ring: Vec<&str> = d.text.lines().filter(|l| l.starts_with("Ng")).collect();
         assert_eq!(ring.len(), STAGES * 20);
         for l in &ring {
@@ -343,7 +341,6 @@ mod tests {
         assert!(
             ring.iter().any(|l| l.contains(" gph3 ")) && ring.iter().any(|l| l.contains(" gvdd "))
         );
-        // the cell's devices are untouched: same count as the plain deck
         let cell = |t: &str| {
             t.lines()
                 .filter(|l| l.starts_with('N') && !l.starts_with("Ng"))
@@ -353,7 +350,6 @@ mod tests {
         assert!(d.text.contains("Vgph0 ph0 gph0 0\n") && d.text.contains("Vgvdd vdd gvdd 0\n"));
         assert_eq!(meter("ph0"), "vgph0");
         assert!(vectors().contains(&"i(vgvdd)".to_string()));
-        // the fed helper carries SHARE − 1 buffers' clamp gates, the others SHARE
         let g = clampgen::clamp_gates(&s.pair) as f64 * s.gate_cap;
         let cap = |j: usize| {
             let l = d

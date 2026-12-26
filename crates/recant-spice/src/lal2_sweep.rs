@@ -21,7 +21,7 @@ use crate::clocks::{Shape, Timing};
 use crate::harmonic::{self, Bank};
 use crate::lal2::Family;
 use crate::s2lal::Cell;
-use crate::s2lal_bench::{self, Outcome};
+use crate::s2lal_bench::{self, Deck, Outcome, Setup};
 use crate::s2lal_cache::Cache;
 use crate::s2lal_leakage::{self, Leak};
 use crate::s2lal_load::Fanout;
@@ -129,7 +129,7 @@ impl Results {
 }
 
 /// The base cache key of a run (before appending deck and model fingerprints).
-fn key(fam: Family, cell: Cell, f: Flavor, t: &Timing) -> String {
+fn base_key(fam: Family, cell: Cell, f: Flavor, t: &Timing) -> String {
     format!(
         "slice2 {} {} {} {} {:e} {:?}{}",
         fam.name(),
@@ -142,15 +142,20 @@ fn key(fam: Family, cell: Cell, f: Flavor, t: &Timing) -> String {
     )
 }
 
+/// The complete slice-2 key and matching deck for either logic family.
+pub(crate) fn key(b: &Bench, cell: Cell, t: &Timing) -> Result<(String, Setup, Deck), String> {
+    let base = base_key(b.setup.family, cell, b.tg.flavor, t);
+    sweep_cache_key::cell_run(&base, b, cell, t, Fanout::Buffer, (false, false))
+}
+
 /// Run the slice-2 sweep, taking finished runs from `cache`; `log` gets a
 /// line per run.
 pub fn run_all(tools: &Path, cache: &mut Cache, log: impl Fn(&str)) -> Result<Results, String> {
     let mut r = Results::default();
-    let one = |cache: &mut Cache, b: &Bench, cell: Cell, f: Flavor, t: Timing| {
+    let one = |cache: &mut Cache, b: &Bench, cell: Cell, t: Timing| {
         let fam = b.setup.family;
-        let s = b.setup.with_fanout(Fanout::Buffer);
-        let d = s2lal_bench::deck(&s, cell, &t, false, false);
-        let k = sweep_cache_key::cell_deck_key(&key(fam, cell, f, &t), b.tools(), &s, &t, &d)?;
+        let f = b.tg.flavor;
+        let (k, s, d) = key(b, cell, &t)?;
         let o = cache.outcome(&k, || s2lal_bench::run_deck(b.tools(), &s, cell, &t, &d))?;
         log(&format!(
             "{} {} {} {} {:e} {}: {:.4} aJ, swing {:.4}",
@@ -174,7 +179,7 @@ pub fn run_all(tools: &Path, cache: &mut Cache, log: impl Fn(&str)) -> Result<Re
     for (f, vdd) in FUNCTIONAL {
         let b = Bench::load(tools, f)?.of_family(Family::Lal2);
         for cell in Cell::ALL {
-            let run = one(cache, &b, cell, f, Timing::new(vdd, FUNCTIONAL_RAMP))?;
+            let run = one(cache, &b, cell, Timing::new(vdd, FUNCTIONAL_RAMP))?;
             r.functional.push(run);
         }
     }
@@ -191,7 +196,7 @@ pub fn run_all(tools: &Path, cache: &mut Cache, log: impl Fn(&str)) -> Result<Re
         for ramp in RAMPS {
             for shape in shapes() {
                 let t = Timing::new(VDD, ramp).with_shape(shape);
-                r.energy.push(one(cache, &b, CELL, FLAVOR, t)?);
+                r.energy.push(one(cache, &b, CELL, t)?);
             }
         }
         let (n, k, ramp) = SENS;
@@ -201,7 +206,7 @@ pub fn run_all(tools: &Path, cache: &mut Cache, log: impl Fn(&str)) -> Result<Re
             .chain(AMP_ERRORS.map(|e| Bank::ideal(n).with_amplitude(k, e)));
         for bank in banks {
             let t = Timing::new(VDD, ramp).with_shape(Shape::Harmonic(bank));
-            r.errors.push(one(cache, &b, CELL, FLAVOR, t)?);
+            r.errors.push(one(cache, &b, CELL, t)?);
         }
     }
     Ok(r)
@@ -252,8 +257,6 @@ mod tests {
             ],
             ..Results::default()
         };
-        // per op: trapezoid (8 + 1) / 2 = 4.5 aJ, bank (11 + 1) / 2 = 6 aJ;
-        // D = (400 + 20) / 2 = 210 aJ of power clock (phases and clamps)
         let (de, f) = r.loss(&r.energy[1]).unwrap();
         assert!((de - 1.5e-18).abs() < 1e-30, "{de}");
         assert!((f - 1.5 / 210.0).abs() < 1e-12, "{f}");
@@ -277,10 +280,9 @@ mod tests {
                 .iter()
                 .all(|r| RAMPS.contains(r))
         );
-        // the long ramps span the reference design's 1–10 MHz
         let f = |ramp: f64| 1.0 / Timing::new(VDD, ramp).cycle();
         assert!((f(RAMPS[2]) - 10e6).abs() < 1.0 && (f(RAMPS[6]) - 1e6).abs() < 1e-3);
-        let k = key(Family::Lal2, CELL, FLAVOR, &Timing::new(VDD, 1e-8));
+        let k = base_key(Family::Lal2, CELL, FLAVOR, &Timing::new(VDD, 1e-8));
         assert!(
             k.starts_with("slice2 2LAL buffer LVT 0.7 1e-8 Trapezoid"),
             "{k}"

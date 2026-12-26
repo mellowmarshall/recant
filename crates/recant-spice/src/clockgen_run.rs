@@ -62,11 +62,7 @@ pub const TANK_TOL: f64 = 0.01;
 /// The most runs of a stepwise [`standalone`] (see the module notes).
 pub const TANK_RUNS: usize = 6;
 
-/// The wall-time limit of one generator run ([`ngspice::with_wall_limit`]):
-/// the [`standalone`] runs take 1–3 s and the [`bench`] runs under 30 s,
-/// but ngspice has stalled for more than 5 minutes on a few stepwise decks
-/// (2026-11-03); a run past the limit is retried like one that stops with
-/// "timestep too small".
+/// Retry stalled generator decks like runs that stop with "timestep too small".
 pub const GEN_WALL: Duration = Duration::from_secs(120);
 
 /// The ramp [`GEN_WALL`] was set for, seconds.
@@ -114,7 +110,7 @@ pub struct Sim<'a> {
     pub temp: f64,
 }
 
-/// The gate-driver chain's measurement.
+/// The gate-driver chain measurement.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Chain {
     /// Supply energy per gate pulse (one on and one off edge), leakage
@@ -136,6 +132,9 @@ impl Chain {
     }
 }
 
+/// Maximum step of the gate-driver transient and its cache key, seconds.
+pub(crate) const CHAIN_TMAX: f64 = 1e-12;
+
 /// Run the chain driving a gate of `fins` fins (`pmos` or NMOS).
 pub fn chain(sim: &Sim, vdd: f64, fins: u32, pmos: bool) -> Result<Chain, String> {
     let (t1, t2, end) = CHAIN_PULSE;
@@ -148,7 +147,7 @@ pub fn chain(sim: &Sim, vdd: f64, fins: u32, pmos: bool) -> Result<Chain, String
         vdd,
         &body,
         end,
-        1e-12,
+        CHAIN_TMAX,
         &vectors,
     )?;
     let (q0, q1) = (0.3e-9, t1 - 0.05e-9);
@@ -236,7 +235,6 @@ pub fn standalone(
     for _ in 0..TANK_RUNS {
         let (st, ends) = match standalone_once(sim, t, generator, c_load, edge, ic.as_deref()) {
             Ok(x) => x,
-            // a later run that fails keeps the last one (its drift is reported)
             Err(e) => return last.ok_or(e),
         };
         let drift = st.run.tanks.abs() / st.run.loss(st.run.gate_ideal).abs();
@@ -373,7 +371,6 @@ pub fn calibrate(
         ..g
     };
     let p = standalone(sim, t, &Generator::Inductor(probe), c_load, edge)?.run;
-    // NaN (no zero) fails the comparison too
     let t_on = if p.i_zero < probe.t_on {
         p.i_zero - 0.5 * edge
     } else {

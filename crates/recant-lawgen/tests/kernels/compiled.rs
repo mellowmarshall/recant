@@ -5,6 +5,10 @@ emulator and pipeline dependencies. The generator itself needs only std."]
 mod kernels;
 #[path = "../../src/pipeline.rs"]
 pub(crate) mod pipeline;
+#[path = "../../src/smt_laws.rs"]
+pub(crate) mod smt_laws;
+#[path = "../../src/smt_laws_hazards.rs"]
+mod smt_laws_hazards;
 
 use crate::support::timing;
 use kernels::{Kernel, Stop};

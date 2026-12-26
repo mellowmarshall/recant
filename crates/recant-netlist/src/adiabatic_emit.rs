@@ -4,7 +4,7 @@ use std::fmt::Write;
 
 use crate::adiabatic::{AdiabaticNetlist, WireId};
 
-fn sanitize_spice_ident(raw: &str) -> String {
+pub(crate) fn sanitize_spice_ident(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len().max(13));
     for ch in raw.chars() {
         if out.is_empty() {
@@ -45,7 +45,14 @@ fn wire_rail_names(
 
 #[doc = "Export `net` as a deterministic dual-rail 4-phase SPICE `.subckt` netlist."]
 pub fn to_spice(net: &AdiabaticNetlist) -> String {
-    let subckt = sanitize_spice_ident(&net.name);
+    spice_subcircuit(
+        net,
+        &sanitize_spice_ident(&net.name),
+        &["phi0", "phi1", "phi2", "phi3"],
+    )
+}
+
+pub(crate) fn spice_subcircuit(net: &AdiabaticNetlist, subckt: &str, clocks: &[&str]) -> String {
     let mut in_index = vec![None; net.wires.len()];
     for (i, &w) in net.inputs.iter().enumerate() {
         if w.0 < in_index.len() {
@@ -66,7 +73,8 @@ pub fn to_spice(net: &AdiabaticNetlist) -> String {
     let mut out = String::with_capacity(cap);
     let _ = writeln!(
         out,
-        "* Recant 4-phase adiabatic {} dual-rail CMOS subcircuit",
+        "* Recant {}-phase adiabatic {} dual-rail CMOS subcircuit",
+        clocks.len(),
         net.family.as_str()
     );
     let _ = writeln!(
@@ -79,7 +87,7 @@ pub fn to_spice(net: &AdiabaticNetlist) -> String {
         net.metrics.transistor_count,
         net.zero_garbage
     );
-    let _ = write!(out, ".subckt {subckt} phi0 phi1 phi2 phi3 vdd vss");
+    let _ = write!(out, ".subckt {subckt} {} vdd vss", clocks.join(" "));
     for i in 0..net.inputs.len() {
         let _ = write!(out, " in_{i}_t in_{i}_f");
     }
@@ -101,7 +109,12 @@ pub fn to_spice(net: &AdiabaticNetlist) -> String {
     }
 
     for stage in net.stages.iter().skip(1) {
-        let _ = writeln!(out, "* stage {} ({})", stage.index, stage.phase.as_str());
+        let _ = writeln!(
+            out,
+            "* stage {} ({})",
+            stage.index,
+            clocks[stage.index % clocks.len()]
+        );
         for (idx, cell) in stage.cells.iter().enumerate() {
             let _ = write!(out, "X_s{}_c{idx}", stage.index);
             for &in_w in &cell.inputs {
@@ -115,7 +128,7 @@ pub fn to_spice(net: &AdiabaticNetlist) -> String {
             let _ = writeln!(
                 out,
                 " {} vdd vss {}",
-                stage.phase.as_str(),
+                clocks[stage.index % clocks.len()],
                 cell.kind.spice_cell_name(net.family)
             );
         }

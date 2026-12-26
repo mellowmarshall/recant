@@ -153,7 +153,7 @@ pub struct MultiArchReport {
     pub optical: OpticalEligibility,
 }
 
-fn finite(value: f64) -> String {
+pub(crate) fn finite(value: f64) -> String {
     if value.is_finite() {
         value.to_string()
     } else {
@@ -161,7 +161,7 @@ fn finite(value: f64) -> String {
     }
 }
 
-fn markdown_text(text: &str) -> String {
+pub(crate) fn markdown_text(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")

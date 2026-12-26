@@ -3,6 +3,9 @@
 #[path = "../../recant-cli/tests/cli/cli_json.rs"]
 mod json;
 
+#[path = "multiarch/signoff.rs"]
+mod signoff;
+
 use json::Json;
 use recant_mir::ir::Module;
 use recant_netlist::equiv::{

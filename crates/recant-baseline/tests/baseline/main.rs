@@ -1,6 +1,7 @@
 //! Consolidated integration tests for `recant-baseline`.
 
 mod baseline_b;
+mod codesign;
 mod crossover;
 mod energy_tsv_cli;
 #[cfg(feature = "opt-in")]

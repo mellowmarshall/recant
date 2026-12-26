@@ -51,6 +51,7 @@
 //!   ([`spef_nets`]).
 
 pub mod activity;
+pub mod codesign;
 pub mod core;
 pub mod crossover;
 pub mod cv32_wrap;

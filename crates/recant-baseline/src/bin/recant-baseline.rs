@@ -3,6 +3,8 @@
 //! ```text
 //! recant-baseline [OPTIONS] run [STEP...]   run the steps (default: all), then report
 //! recant-baseline [OPTIONS] report          read the outputs, check them, print the tables
+//! recant-baseline crossover                 analytical RV32I CMOS vs 2LAL crossover table
+//! recant-baseline codesign [--format json|markdown]  multi-architecture co-design report
 //! recant-baseline wires RUN OUT.tsv         the routed-net statistics of the run directory RUN
 //!                                           (one design's, holding pnr/), issue #17
 //! recant-baseline energy-tsv OUT.tsv [--read-by WHO] LABEL=REPORT.md...  the energy per
@@ -65,7 +67,6 @@ fn report(flow: &Flow) -> Result<bool, String> {
 
 fn wires(tools: &Tools, run: &str, out: &str) -> Result<bool, String> {
     let (rows, skipped) = wire_routes::run(tools, std::path::Path::new(run))?;
-    // the run the routed database belongs to (links resolved)
     let odb = std::path::Path::new(run)
         .join("pnr")
         .join(recant_baseline::pnr::files::ODB);
@@ -161,8 +162,25 @@ fn parse(mut args: Vec<String>) -> Result<(Flow, Vec<String>), String> {
     Ok((flow, args))
 }
 
+fn codesign_cmd(args: &[String]) -> Result<bool, String> {
+    let json = match args {
+        [] => false,
+        [flag, fmt] if flag == "--format" && (fmt == "markdown" || fmt == "md") => false,
+        [flag, fmt] if flag == "--format" && fmt == "json" => true,
+        _ => return Err("usage: recant-baseline codesign [--format json|markdown]".into()),
+    };
+    let cfg = recant_baseline::codesign::CodesignConfig::default_analytical();
+    let report = recant_baseline::codesign::evaluate_codesign(&cfg).map_err(|e| e.to_string())?;
+    if json {
+        print!("{}", recant_baseline::codesign::render_json(&report));
+    } else {
+        print!("{}", recant_baseline::codesign::render_markdown(&report));
+    }
+    Ok(true)
+}
+
 fn main() -> ExitCode {
-    let usage = "usage: recant-baseline [--work DIR] [--core NAME] [--design NAME] [--workload NAME]... [--validate NAME]... [--jobs N] run [STEP...] | report | crossover | wires RUN OUT.tsv | energy-tsv OUT.tsv [--read-by WHO] LABEL=REPORT.md...";
+    let usage = "usage: recant-baseline [--work DIR] [--core NAME] [--design NAME] [--workload NAME]... [--validate NAME]... [--jobs N] run [STEP...] | report | crossover | codesign [--format json|markdown] | wires RUN OUT.tsv | energy-tsv OUT.tsv [--read-by WHO] LABEL=REPORT.md...";
     let result = parse(std::env::args().skip(1).collect()).and_then(|(flow, args)| {
         match args.first().map(String::as_str) {
             Some("run") => {
@@ -184,6 +202,7 @@ fn main() -> ExitCode {
                 print!("{}", recant_baseline::crossover::tsv()?);
                 Ok(true)
             }
+            Some("codesign") => codesign_cmd(&args[1..]),
             Some("wires") if args.len() == 3 => wires(&flow.tools, &args[1], &args[2]),
             Some("energy-tsv") if args.len() >= 3 => energy_tsv(&args[1], &args[2..]),
             _ => Err(usage.into()),

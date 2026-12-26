@@ -66,6 +66,8 @@ pub mod exch;
 pub mod headline;
 pub mod measured;
 pub mod params;
+pub mod pareto;
+pub mod pareto_render;
 pub mod scenario;
 mod scenario_params;
 pub mod scenario_report;

@@ -56,12 +56,16 @@ pub mod charge_view;
 pub mod chart;
 pub mod clock_svg;
 pub mod clock_view;
+pub mod dvfs_svg;
 pub mod energy_view;
 pub mod markup;
 pub mod optical_svg;
 pub mod page;
 pub mod palette;
+pub mod pareto_svg;
 pub mod report;
+
+pub use pareto_svg::{ProvenanceTag, VizError};
 pub mod scale;
 pub mod spice_audit_svg;
 pub mod spice_records;

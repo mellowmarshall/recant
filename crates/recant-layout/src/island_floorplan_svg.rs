@@ -14,7 +14,7 @@ const COLORS: [&str; 12] = [
     "#45751b", "#783d25", "#32289d", "#b02d53",
 ];
 
-fn label(s: &str) -> String {
+pub(crate) fn label(s: &str) -> String {
     xml_escape(&s.replace(
         |c: char| c.is_control() || matches!(c, '\u{fffe}' | '\u{ffff}'),
         "�",

@@ -33,6 +33,8 @@ mod drc_enclosure;
 pub mod extract;
 pub mod filler;
 pub mod fit;
+pub mod full_die;
+pub use full_die::{FullDie, FullDieError, FullDieSpec, Schedule, assemble_full_die, check_co_drc};
 pub mod gds;
 pub mod geometry;
 pub mod grid;

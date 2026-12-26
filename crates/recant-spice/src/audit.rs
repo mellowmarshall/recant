@@ -239,7 +239,13 @@ struct ScopeOutcome {
     violations: Vec<Violation>,
 }
 
-fn audit_scope(circuit: &ParsedCircuit, cfg: &AuditConfig, pdk_valid: bool) -> ScopeOutcome {
+fn audit_scope(
+    circuit: &ParsedCircuit,
+    cfg: &AuditConfig,
+    pdk_valid: bool,
+    cone_aliases: &BTreeMap<String, String>,
+    skip_incomplete_checks: bool,
+) -> ScopeOutcome {
     let mut violations: Vec<Violation> = circuit
         .malformed
         .iter()
@@ -352,12 +358,17 @@ fn audit_scope(circuit: &ParsedCircuit, cfg: &AuditConfig, pdk_valid: bool) -> S
         }
     }
     let stats = collect_canonical_node_stats(circuit, &canon);
-    let check_gate_only = !canon_ports.is_empty() || has_active_sources;
-    check_floating_nodes(&stats, &canon_ports, check_gate_only, &mut violations);
-    let dual_rail = if cfg.balance == BalancePolicy::Disabled || resolved.is_empty() {
+    if !skip_incomplete_checks {
+        let check_gate_only = !canon_ports.is_empty() || has_active_sources;
+        check_floating_nodes(&stats, &canon_ports, check_gate_only, &mut violations);
+    }
+    let dual_rail = if skip_incomplete_checks
+        || cfg.balance == BalancePolicy::Disabled
+        || resolved.is_empty()
+    {
         Vec::new()
     } else {
-        check_dual_rail_balance(&resolved, cfg, &mut violations)
+        check_dual_rail_balance(&resolved, cfg, cone_aliases, &mut violations)
     };
     ScopeOutcome {
         transistor_count: resolved.len(),
@@ -365,6 +376,36 @@ fn audit_scope(circuit: &ParsedCircuit, cfg: &AuditConfig, pdk_valid: bool) -> S
         pmos_count,
         node_count: stats.len(),
         dual_rail,
+        violations,
+    }
+}
+
+#[doc = "Run the deterministic structural audit on a pre-parsed or flattened circuit scope."]
+pub(crate) fn audit_parsed_circuit(
+    circuit: &ParsedCircuit,
+    cfg: &AuditConfig,
+    cone_aliases: &BTreeMap<String, String>,
+    skip_incomplete_checks: bool,
+) -> AuditReport {
+    let mut violations = Vec::new();
+    let pdk_valid = validate_pdk_rules(&cfg.pdk, &mut violations);
+    let out = audit_scope(
+        circuit,
+        cfg,
+        pdk_valid,
+        cone_aliases,
+        skip_incomplete_checks,
+    );
+    violations.extend(out.violations);
+    violations.sort();
+    violations.dedup();
+    AuditReport {
+        subcircuit: circuit.subcircuit.clone(),
+        transistor_count: out.transistor_count,
+        nmos_count: out.nmos_count,
+        pmos_count: out.pmos_count,
+        node_count: out.node_count,
+        dual_rail: out.dual_rail,
         violations,
     }
 }
@@ -385,10 +426,11 @@ pub fn audit_spice(text: &str, cfg: &AuditConfig) -> AuditReport {
     } else {
         deck.subckts.last().and_then(|s| s.subcircuit.clone())
     };
+    let empty_aliases = BTreeMap::new();
     let (mut transistor_count, mut nmos_count, mut pmos_count, mut node_count) = (0, 0, 0, 0);
     let mut dual_rail = Vec::new();
     for sc in scopes {
-        let out = audit_scope(sc, cfg, pdk_valid);
+        let out = audit_scope(sc, cfg, pdk_valid, &empty_aliases, false);
         transistor_count += out.transistor_count;
         nmos_count += out.nmos_count;
         pmos_count += out.pmos_count;

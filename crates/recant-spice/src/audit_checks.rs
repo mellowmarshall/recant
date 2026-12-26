@@ -58,10 +58,11 @@ pub(crate) fn rail_kind(node: &str) -> Option<RailKind> {
 }
 
 fn is_meter_node(node: &str) -> bool {
-    if node.starts_with("ml") && node.len() > 2 {
+    let leaf = node.rsplit('.').next().unwrap_or(node);
+    if leaf.starts_with("ml") && leaf.len() > 2 {
         return true;
     }
-    let Some(rest) = node.strip_prefix('m') else {
+    let Some(rest) = leaf.strip_prefix('m') else {
         return false;
     };
     let bytes = rest.as_bytes();

@@ -55,19 +55,13 @@ impl Pass {
             return Err((Some(l), format!("a pointer `%{v}` with type `{}`", ps[0])));
         };
         let (idx_tok, arr_cap) = match (ps.len(), ty) {
-            (3, GepTy::Scalar(_, b)) if b == spec.elem_bytes => (ps[2], None),
-            (
-                3,
-                GepTy::Array {
-                    count, elem_bytes, ..
-                },
-            ) if count.saturating_mul(elem_bytes) == spec.elem_bytes => (ps[2], None),
-            (
-                4,
-                GepTy::Array {
-                    count, elem_bytes, ..
-                },
-            ) if elem_bytes == spec.elem_bytes => {
+            (3, GepTy::Scalar(b)) if b == spec.elem_bytes => (ps[2], None),
+            (3, GepTy::Array { count, elem_bytes })
+                if count.saturating_mul(elem_bytes) == spec.elem_bytes =>
+            {
+                (ps[2], None)
+            }
+            (4, GepTy::Array { count, elem_bytes }) if elem_bytes == spec.elem_bytes => {
                 let k0 = self
                     .target
                     .after_index(ps[2])
@@ -125,20 +119,7 @@ impl Pass {
                 format!("index upper bound {max_idx} out of bounds for {cap} elements"),
             ));
         }
-        if base_elem
-            .checked_add(max_idx)
-            .is_none_or(|hi| hi >= spec.len)
-        {
-            let hi = u64::from(base_elem) + u64::from(max_idx);
-            return Err((
-                Some(l),
-                format!(
-                    "index upper bound {hi} out of bounds for {} elements",
-                    spec.len
-                ),
-            ));
-        }
-        self.arr_dyn_ptrs.insert(
+        self.bind_index(
             v,
             DynPtr {
                 local: l,
@@ -147,7 +128,44 @@ impl Pass {
                 idx_ty,
                 idx_val,
             },
-        );
+        )
+    }
+
+    /// A constant step from a bounded pointer keeps the same selector. Check
+    /// the entire translated interval, including its last reachable element.
+    pub(crate) fn array_step(&mut self, v: String, ps: &[&str]) -> Result<(), Fail> {
+        let mut dp = self
+            .arr_dyn_at(ps[1])
+            .ok_or((None, "missing pointer".into()))?;
+        let l = dp.local;
+        let size = self.arr_specs[&l].elem_bytes;
+        let off = const_gep_offset(ps, self.target, dp.base_elem * size, self.locals[l].bytes)
+            .ok_or_else(|| {
+                (
+                    Some(l),
+                    format!("pointer `%{v}` has an unproven offset from a dynamic index"),
+                )
+            })?;
+        if !off.is_multiple_of(size) {
+            return Err((
+                Some(l),
+                format!("pointer `%{v}` overlaps elements at byte {off}"),
+            ));
+        }
+        dp.base_elem = off / size;
+        self.bind_index(v, dp)
+    }
+
+    fn bind_index(&mut self, v: String, dp: DynPtr) -> Result<(), Fail> {
+        let len = self.arr_specs[&dp.local].len;
+        let hi = u64::from(dp.base_elem) + u64::from(dp.max_idx);
+        if hi >= u64::from(len) {
+            return Err((
+                Some(dp.local),
+                format!("index upper bound {hi} out of bounds for {len} elements"),
+            ));
+        }
+        self.arr_dyn_ptrs.insert(v, dp);
         Ok(())
     }
 
@@ -213,6 +231,17 @@ impl Pass {
     ) -> Result<bool, Fail> {
         let spec = self.arr_specs[&l];
         let prefix = format!("{} ", spec.ty());
+        if off == 0
+            && spec.elem_bytes < 4
+            && self.locals[l].bytes == 4
+            && crate::local_array_scan::zero_word(ps, &self.locals[l].name)
+        {
+            for j in 0..spec.len {
+                self.write_elem(l, j * spec.elem_bytes, spec, "0".into());
+            }
+            self.touched_word = true;
+            return Ok(true);
+        }
         if self.value_escapes_local(ps[0]) || ps.len() != 3 || !ps[0].starts_with(&prefix) {
             return Ok(false);
         }
@@ -284,25 +313,24 @@ impl Pass {
         Ok(())
     }
 
-    fn emit_idx(
+    pub(crate) fn emit_idx(
         &mut self,
         n: usize,
         l: usize,
         id: usize,
-        dp: &DynPtr,
+        ty: String,
+        value: String,
     ) -> Result<(String, String), Fail> {
-        if dp.idx_ty == "i64" {
-            if let Some(unwrapped) = self.idx_bounds.unwrap_zext64(&dp.idx_val) {
-                return Ok(unwrapped);
-            }
+        if let Some(unwrapped) = self.idx_bounds.unwrap_zext_index(&value) {
+            return Ok(unwrapped);
+        }
+        if ty == "i64" {
             let narrowed = self.arr_fresh(l, format!("arr.{id}.idx"))?;
-            self.out.push((
-                n,
-                format!("  %{narrowed} = trunc i64 {} to i32", dp.idx_val),
-            ));
+            self.out
+                .push((n, format!("  %{narrowed} = trunc i64 {value} to i32")));
             Ok(("i32".into(), format!("%{narrowed}")))
         } else {
-            Ok((dp.idx_ty.clone(), dp.idx_val.clone()))
+            Ok((ty, value))
         }
     }
 
@@ -330,7 +358,7 @@ impl Pass {
         }
         let id = self.region.stores;
         self.region.stores += 1;
-        let (cmp_ty, cmp_val) = self.emit_idx(n, dp.local, id, &dp)?;
+        let (cmp_ty, cmp_val) = self.emit_idx(n, dp.local, id, dp.idx_ty, dp.idx_val)?;
         let ty = spec.ty();
         let mut acc = vals[0].clone();
         for (j, elem) in vals.iter().enumerate().skip(1) {
@@ -377,7 +405,7 @@ impl Pass {
         }
         let id = self.region.stores;
         self.region.stores += 1;
-        let (cmp_ty, cmp_val) = self.emit_idx(n, dp.local, id, &dp)?;
+        let (cmp_ty, cmp_val) = self.emit_idx(n, dp.local, id, dp.idx_ty, dp.idx_val)?;
         let ty = spec.ty();
         for (j, old) in olds.into_iter().enumerate() {
             let eq = self.arr_fresh(dp.local, format!("arr.{id}.{j}.eq"))?;

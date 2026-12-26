@@ -123,10 +123,10 @@ mod target32_ir;
 mod text_ir;
 #[path = "../support/token_ir.rs"]
 mod token_ir;
-#[allow(dead_code)] // the checker's refusals serve recant-smt
+#[allow(dead_code, reason = "the checker's refusals serve recant-smt")]
 #[path = "../support/two64_div_ir.rs"]
 mod two64_div_ir;
-#[allow(dead_code)] // the checker's refusals serve recant-smt
+#[allow(dead_code, reason = "the checker's refusals serve recant-smt")]
 #[path = "../support/two64_ir.rs"]
 mod two64_ir;
 #[path = "../support/x25519_ir.rs"]
@@ -228,6 +228,7 @@ mod slices;
 #[cfg(feature = "opt-in")]
 mod slices_bend;
 mod slices_ptr;
+mod stack;
 mod stores;
 mod suite_golden;
 mod suite_tests;

@@ -56,7 +56,7 @@ pub fn function_with_gated(
     name: &str,
     slices: &[(&str, u32)],
 ) -> Result<Function, Error> {
-    planned(gated, name, slices).map(|(f, _)| f)
+    planned(gated, name, slices).map(|(f, _, _)| f)
 }
 
 type Planned = (Function, Vec<crate::Unrolled>);
@@ -65,24 +65,27 @@ pub(crate) fn planned(
     gated: &crate::Gated<'_>,
     name: &str,
     slices: &[(&str, u32)],
-) -> Result<Planned, Error> {
+) -> Result<(Function, Vec<crate::Unrolled>, bool), Error> {
     let res = Resolved::of(gated, name)?;
     let first = ordinary(gated, &res, name, slices);
+    let guard_stack_panics = res.pre.guard_stack_panics;
     if first.is_ok() || !crate::index_loop::candidate(&res.pre, gated.target()) {
-        return first.map(|f| (f, Vec::new()));
+        return first.map(|f| (f, Vec::new(), guard_stack_panics));
     }
-    read_plan(gated, &res, name, slices, Mode::Counted).map_err(|err| match first {
-        Err(Error::Unsupported {
-            func,
-            line,
-            construct,
-        }) => Error::Unsupported {
-            func,
-            line,
-            construct: format!("{construct}. Counted loop: {err}"),
-        },
-        _ => err,
-    })
+    read_plan(gated, &res, name, slices, Mode::Counted)
+        .map(|(f, plan)| (f, plan, guard_stack_panics))
+        .map_err(|err| match first {
+            Err(Error::Unsupported {
+                func,
+                line,
+                construct,
+            }) => Error::Unsupported {
+                func,
+                line,
+                construct: format!("{construct}. Counted loop: {err}"),
+            },
+            _ => err,
+        })
 }
 
 fn ordinary(
@@ -163,7 +166,6 @@ fn read_plan(
     mem.copied = prepared.copied;
     let params = r.signature(start + 1, lines[start], &mut mem);
     if let (true, crate::parse_ret::Shape::Slot(s, bytes, align, _)) = (prepared.joined, &r.ret) {
-        // every run stores the joined slot's tag byte (`crate::tag_join`)
         r.ret = crate::parse_ret::Shape::Slot(s.clone(), *bytes, *align, true);
     }
     if let Some(e) = mem.refusal() {
@@ -188,15 +190,12 @@ fn read_plan(
     }
     for (line, raw) in local.lines.iter() {
         let line = *line;
-        // the line as LLVM's grammar reads it: a tail of anything but
-        // metadata attachments is refused (`crate::line`, #503)
         let text = crate::line::text(raw).map_err(|e| r.unsupported(line, e))?;
         if text == "}" {
             end = Some(line);
             break;
         }
         if text.trim().is_empty() || text.trim_start().starts_with("#dbg_") {
-            // debug records describe the code; they do not change it
             continue;
         }
         if !text.starts_with(' ') {
@@ -225,16 +224,13 @@ fn read_plan(
         let reread = mem.reread(text.trim());
         let text = reread.as_ref();
         if let Some(callee) = b.panic.clone() {
-            // a call of a `noreturn` function ends its block
             if text != "unreachable" {
                 return Err(r.syntax(line, "expected `unreachable` after a `noreturn` call"));
             }
             if blocks.is_empty() {
-                // no branch can guard the entry: every run panics
                 return Err(r.unsupported(line, format!("an unguarded call to `@{callee}`")));
             }
             if !b.stores.is_empty() {
-                // as a result write: a store must reach the return
                 return Err(r.unsupported(
                     line,
                     "a store into an array in a block that ends with no return (a panic block)"
@@ -310,7 +306,6 @@ fn read_plan(
         return Err(r.unsupported(start + 1, "a function that returns nothing".into()));
     }
     let panics = crate::panic::guard(&mut blocks, &panics, &|l, m| r.unsupported(l, m))?;
-    // last, so every narrower refusal keeps its name (`crate::ptr_use`)
     crate::ptr_use::check(
         lines,
         lines[start],

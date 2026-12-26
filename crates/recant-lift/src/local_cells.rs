@@ -24,10 +24,8 @@
 //!   %cell.k.c = select i1 %cell.k.c.eq, i8 V, i8 <cell c>
 //!   ```
 //!
-//!   An `inbounds` pointer is inside the array or at its end, and a store
-//!   at its end is undefined behaviour, so `%x` is one of the cells in a
-//!   run with no undefined behaviour: these lines then set that cell to `V`
-//!   and keep every other.
+//!   The proven upper bound on `%x` must be strictly below the array size.
+//!   The selected cell takes `V` and the others keep their values.
 //! - `%v = load i8, ptr %p` at constant byte `c` reads cell `c` (the line
 //!   goes; later lines read the cell in place of `%v`).
 //! - `%v = load i32, ptr %p` at constant byte `c` (`c + 4` inside):
@@ -173,6 +171,18 @@ impl Pass {
             }
             None if shaped && off == 0 && idx.contains('%') => {
                 let x = self.operand_of(idx);
+                let bound = self.idx_bounds.upper(&self.cur_block, &x).ok_or_else(|| {
+                    (
+                        Some(l),
+                        format!("a byte index `{x}` with no static upper bound"),
+                    )
+                })?;
+                if bound >= bytes {
+                    return Err((
+                        Some(l),
+                        format!("byte index upper bound {bound} out of bounds for {bytes} bytes"),
+                    ));
+                }
                 self.dyn_ptrs.insert(v, (l, ty, x));
                 Ok(())
             }
@@ -238,6 +248,7 @@ impl Pass {
             };
             olds.push(old);
         }
+        let (ty, x) = self.emit_idx(n, l, k, ty, x)?;
         let mut cells = HashMap::new();
         for (c, old) in (0..bytes).zip(olds) {
             let eq = self.fresh(l, format!("cell.{k}.{c}.eq"))?;

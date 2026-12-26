@@ -12,6 +12,7 @@ pub(crate) const MAX_ARRAY_ELEMS: u32 = 64;
 /// Parsed layout of an `alloca [N x iW], align A` instruction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct AllocaLayout {
+    pub(crate) align: u64,
     pub(crate) elem_bits: u32,
     pub(crate) total_bytes: u32,
 }
@@ -40,12 +41,8 @@ impl ArraySpec {
 /// Parsed base type of a `getelementptr` instruction.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum GepTy {
-    Scalar(u32, u32),
-    Array {
-        count: u32,
-        elem_bits: u32,
-        elem_bytes: u32,
-    },
+    Scalar(u32),
+    Array { count: u32, elem_bytes: u32 },
 }
 
 fn int_bits(ty: &str) -> Option<u32> {
@@ -83,6 +80,7 @@ pub(crate) fn parse_alloca(ps: &[&str]) -> Option<AllocaLayout> {
     let elem_bits = int_bits(ty_str)?;
     let total_bytes = count.checked_mul(elem_bits / 8)?;
     (count > 0 && total_bytes <= MAX_COPY).then_some(AllocaLayout {
+        align,
         elem_bits,
         total_bytes,
     })
@@ -92,7 +90,7 @@ pub(crate) fn parse_alloca(ps: &[&str]) -> Option<AllocaLayout> {
 pub(crate) fn parse_gep_ty(ty: &str) -> Option<GepTy> {
     let ty = ty.trim();
     if let Some(bits) = int_bits(ty) {
-        return Some(GepTy::Scalar(bits, bits / 8));
+        return Some(GepTy::Scalar(bits / 8));
     }
     let inner = ty.strip_prefix('[')?.strip_suffix(']')?;
     let (n_str, elem_str) = inner.split_once(" x ")?;
@@ -100,7 +98,6 @@ pub(crate) fn parse_gep_ty(ty: &str) -> Option<GepTy> {
     let elem_bits = int_bits(elem_str)?;
     Some(GepTy::Array {
         count,
-        elem_bits,
         elem_bytes: elem_bits / 8,
     })
 }
@@ -135,10 +132,10 @@ pub(crate) fn const_gep_offset(
     match ps.len() {
         3 => {
             let stride = match ty {
-                GepTy::Scalar(_, b) => i64::from(b),
-                GepTy::Array {
-                    count, elem_bytes, ..
-                } => i64::from(count).checked_mul(i64::from(elem_bytes))?,
+                GepTy::Scalar(b) => i64::from(b),
+                GepTy::Array { count, elem_bytes } => {
+                    i64::from(count).checked_mul(i64::from(elem_bytes))?
+                }
             };
             let k = target.after_index(ps[2])?.trim().parse::<i64>().ok()?;
             if nuw && k < 0 {
@@ -148,10 +145,7 @@ pub(crate) fn const_gep_offset(
             (0..=end).contains(&at).then_some(at as u32)
         }
         4 => {
-            let GepTy::Array {
-                count, elem_bytes, ..
-            } = ty
-            else {
+            let GepTy::Array { count, elem_bytes } = ty else {
                 return None;
             };
             let k0 = target.after_index(ps[2])?.trim().parse::<i64>().ok()?;
@@ -178,26 +172,10 @@ fn split_line(raw: &str) -> (&str, Option<(String, &str)>) {
     (text, crate::line::assignment(text))
 }
 
-fn dyn_stride_bits(ps: &[&str]) -> Option<u32> {
-    let (_, _, ty_str) = gep_flags(ps[0]);
-    let ty = parse_gep_ty(ty_str)?;
-    match (ps.len(), ty) {
-        (3, GepTy::Scalar(b, _)) => Some(b),
-        (
-            3,
-            GepTy::Array {
-                count, elem_bytes, ..
-            },
-        ) => match count.saturating_mul(elem_bytes) {
-            1 => Some(8),
-            2 => Some(16),
-            4 => Some(32),
-            8 => Some(64),
-            _ => None,
-        },
-        (4, GepTy::Array { elem_bits, .. }) => Some(elem_bits),
-        _ => None,
-    }
+/// rustc initializes a four-byte zero array with a single aligned word.
+/// Only the exact, whole-object zero store can stand in for a fill.
+pub(crate) fn zero_word(ps: &[&str], root: &str) -> bool {
+    matches!(ps, ["i32 0", dst, "align 4"] if dst.strip_prefix("ptr %") == Some(root))
 }
 
 /// Scan `body` for local arrays (outside `cell_arrays`) needing typed or
@@ -205,13 +183,13 @@ fn dyn_stride_bits(ps: &[&str]) -> Option<u32> {
 pub(crate) fn scan(
     body: &[(usize, String)],
     cell_arrays: &HashSet<String>,
-) -> HashMap<String, ArraySpec> {
-    let mut allocas: HashMap<String, AllocaLayout> = HashMap::new();
+) -> Result<HashMap<String, ArraySpec>, (usize, String)> {
+    let mut allocas = std::collections::BTreeMap::new();
     let mut root: HashMap<String, String> = HashMap::new();
     let mut has_dyn: HashSet<String> = HashSet::new();
     let mut has_memcpy: HashSet<String> = HashSet::new();
     let mut widths: HashMap<String, HashSet<u32>> = HashMap::new();
-    for (_, raw) in body {
+    for (line, raw) in body {
         let (_, Some((v, rhs))) = split_line(raw) else {
             continue;
         };
@@ -221,7 +199,7 @@ pub(crate) fn scan(
             if !cell_arrays.contains(&v)
                 && let Some(layout) = parse_alloca(&ps)
             {
-                allocas.insert(v.clone(), layout);
+                allocas.insert(v.clone(), (*line, layout));
                 root.insert(v.clone(), v);
             }
         } else if op == "getelementptr" {
@@ -236,9 +214,6 @@ pub(crate) fn scan(
                 || ps.get(3).is_some_and(|i| i.contains('%'));
             if is_dyn {
                 has_dyn.insert(r.clone());
-                if let Some(b) = dyn_stride_bits(&ps) {
-                    widths.entry(r.clone()).or_default().insert(b);
-                }
             }
             root.insert(v, r);
         }
@@ -269,19 +244,30 @@ pub(crate) fn scan(
             if let Some(b) = ty.and_then(int_bits)
                 && let Some(('%', p)) = ps.get(1).and_then(|t| crate::line::operand(t))
                 && let Some(r) = root.get(&p)
+                && !(allocas[r].1.total_bytes == 4 && allocas[r].1.align >= 4 && zero_word(&ps, r))
             {
                 widths.entry(r.clone()).or_default().insert(b);
             }
         }
     }
     let mut out = HashMap::new();
-    for (name, layout) in allocas {
+    for (name, (line, layout)) in allocas {
         if has_memcpy.contains(&name) {
             continue;
         }
         let ws = widths.get(&name);
-        let needs_typed =
-            has_dyn.contains(&name) || ws.is_some_and(|s| s.contains(&8) || s.contains(&16));
+        let dynamic = has_dyn.contains(&name);
+        let mismatched = ws.is_some_and(|widths| {
+            (dynamic && widths.len() > 1)
+                || (layout.elem_bits != 8 && widths.iter().any(|&w| w != layout.elem_bits))
+        });
+        if mismatched {
+            return Err((
+                line,
+                format!("a local array `%{name}` with incompatible access widths"),
+            ));
+        }
+        let needs_typed = dynamic || ws.is_some_and(|s| s.contains(&8) || s.contains(&16));
         if !needs_typed {
             continue;
         }
@@ -312,5 +298,5 @@ pub(crate) fn scan(
             );
         }
     }
-    out
+    Ok(out)
 }

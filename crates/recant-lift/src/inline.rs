@@ -71,6 +71,12 @@ fn label(raw: &str) -> Option<String> {
     Some(name.to_string())
 }
 
+pub(crate) struct Stages {
+    pub(crate) lines: Vec<String>,
+    pub(crate) inlined: bool,
+    pub(crate) panic_setup: bool,
+}
+
 /// Stages 1 to 4 of `crate::parse_body` on function `body` (its `define`
 /// line at 0-based line `start` of `ir`, to its `}`; `noreturn` the
 /// module's panic functions): panic-only setup dropped and the gate with
@@ -84,22 +90,44 @@ pub(crate) fn stages_info(
     body: &[&str],
     target: Target,
     noreturn: &[String],
-) -> Result<(Vec<String>, bool), Fail> {
+) -> Result<Stages, Fail> {
     let clean = crate::panic_alloca::rewrite(body, noreturn, target);
+    let panic_setup = clean.as_ref().is_some_and(|setup| setup.cold_only);
     let gated: Vec<String> = match clean {
-        Some(ls) => ls,
+        Some(setup) => setup.lines,
         None => body.iter().map(|l| l.to_string()).collect(),
     };
     let refs: Vec<&str> = gated.iter().map(String::as_str).collect();
-    let has_call = crate::gate::function(index, start + 1, &refs, body, target, true)?;
+    let has_call = crate::gate::function(index, start + 1, &refs, body, target, true).map_err(
+        |(line, mut why)| {
+            if let Some(reason) =
+                crate::panic_alloca::refusal(&refs, noreturn, target).or_else(|| {
+                    crate::ptr_use::check_stack((start + 1..).zip(refs.iter().copied()))
+                        .err()
+                        .map(|(_, why)| why)
+                })
+            {
+                why.push_str(&format!(" ({reason})"));
+            }
+            (line, why)
+        },
+    )?;
     crate::gate_decl::dropped(index, start + 1, body, &gated, target)?;
     if !has_call {
-        return Ok((gated, false));
+        return Ok(Stages {
+            lines: gated,
+            inlined: false,
+            panic_setup,
+        });
     }
     let text = inline(index, start + 1, &refs, target, noreturn)?;
     let lines: Vec<&str> = text.iter().map(String::as_str).collect();
     crate::gate::function(index, start + 1, &lines, &lines, target, false)?;
-    Ok((text, true))
+    Ok(Stages {
+        lines: text,
+        inlined: true,
+        panic_setup,
+    })
 }
 
 /// The text of function `@symbol` of module `ir` after the inliner
@@ -123,6 +151,7 @@ pub(crate) fn inlined_info(ir: &str, symbol: &str) -> Result<(Vec<String>, bool)
         gated.target(),
         index.noreturn(),
     )
+    .map(|s| (s.lines, s.inlined))
 }
 
 /// Function `caller` (its `define` line at module line `first`, to its `}`,
@@ -311,7 +340,6 @@ fn splice(
     let Some(entry) = inner.first().and_then(|(_, l)| label(l)) else {
         return fail("a callee whose entry block has no label".into());
     };
-    // the callee's blocks: label and lines
     let mut blocks: Vec<(String, Vec<Line>)> = Vec::new();
     for (m, l) in inner {
         match label(l) {
@@ -342,12 +370,8 @@ fn splice(
     if allocas.iter().any(|&b| b != 0) {
         return fail("a callee `alloca` outside its entry block".into());
     }
-    // a callee `alloca` called outside the caller's entry block goes to
-    // that block (`crate::inline_hoist`)
     let hoist = !allocas.is_empty() && !in_entry;
     let mut hoisted: Vec<Line> = Vec::new();
-    // the names: parameters to arguments, the entry label to the caller's
-    // block, every other callee name to `inl.<site>.<name>`
     let prefix = format!("inl.{site}.");
     let mine: HashSet<String> = body.iter().flat_map(|(_, l)| names(l, target)).collect();
     let mut clash = None;
@@ -406,7 +430,6 @@ fn splice(
         out.extend(tail.iter().cloned());
         return place(out);
     }
-    // the caller's terminator is in the return block now
     let moved = format!("{prefix}{}", blocks[*r].0);
     let fix = |(m, l): &Line| -> Line {
         match tokens(l, target) {

@@ -190,14 +190,11 @@ pub(crate) fn rewrite(def: &str, body: &[(usize, String)], target: Target) -> Re
     if !has_alloca && !has_memcpy {
         return same();
     }
-    // every name of the function, read by LLVM's rule (or the reason not):
-    // a second line of defence behind the gate
     let texts: Vec<&str> = body.iter().map(|(_, l)| l.as_str()).collect();
     let defined = match function_names(def, &texts) {
         Ok(names) => names,
         Err(why) => {
             let mut r = same();
-            // no word was touched: the narrower shapes' refusal first
             if has_alloca && let Some(refused) = narrow(def, body, target) {
                 r.refused = Some(refused);
                 return r;
@@ -212,8 +209,16 @@ pub(crate) fn rewrite(def: &str, body: &[(usize, String)], target: Target) -> Re
         }
     };
     let cell_arrays = crate::local_cells::scan(body);
-    let arr_by_name = crate::local_array_scan::scan(body, &cell_arrays);
-    let idx_bounds = if arr_by_name.is_empty() {
+    let arr_by_name = match crate::local_array_scan::scan(body, &cell_arrays) {
+        Ok(specs) => specs,
+        Err(e) => {
+            return Rewritten {
+                refused: Some(e),
+                ..same()
+            };
+        }
+    };
+    let idx_bounds = if arr_by_name.is_empty() && cell_arrays.is_empty() {
         Default::default()
     } else {
         crate::local_bounds::IndexBounds::analyze(def, body)
@@ -247,7 +252,6 @@ pub(crate) fn rewrite(def: &str, body: &[(usize, String)], target: Target) -> Re
         };
         if let Err((local, why)) = step {
             let mut r = same();
-            // the reader refuses the first `alloca`: each one names the reason
             let why = match local {
                 Some(l) => format!("a local array `%{}`: {why}", p.locals[l].name),
                 None => why,
@@ -259,13 +263,6 @@ pub(crate) fn rewrite(def: &str, body: &[(usize, String)], target: Target) -> Re
             break;
         }
     }
-    // #503's narrower shapes (`crate::gate_touched`), after the gate of
-    // every function (`crate::gate`, #509), for a function whose local
-    // arrays the pass took no word store or load of and met no fill of
-    // (decided by the pass itself, #766: #722's arrays keep to `crate::local_word`'s rules):
-    // every line of the function, after the comment cut and the tail
-    // parser, is one of them to its end; else the reader refuses the
-    // function at that line
     if has_alloca
         && !p.touched_word
         && (has_memcpy || failed.is_none())
@@ -316,8 +313,6 @@ impl Pass {
     }
 
     fn line(&mut self, n: usize, raw: &str) -> Result<(), Fail> {
-        // a line whose tail the reader refuses (`crate::line`) reads as no
-        // text here: it passes through as it is, and the reader refuses it
         let text = crate::line::text(raw).unwrap_or_default().trim();
         if !raw.starts_with(char::is_whitespace) {
             if let Some(label) = text.strip_suffix(':') {
@@ -326,6 +321,9 @@ impl Pass {
                 self.enter_block(lbl, n);
             }
             self.out.push((n, raw.to_string()));
+            return Ok(());
+        }
+        if text.starts_with("#dbg_") {
             return Ok(());
         }
         let (name, rhs) = match crate::line::assignment(text) {
@@ -359,6 +357,11 @@ impl Pass {
                 }
                 None => Err((None, format!("`%{v} = {rhs}` is no local array of bytes"))),
             },
+            ("getelementptr", Some(v))
+                if ps.get(1).is_some_and(|b| self.arr_dyn_at(b).is_some()) =>
+            {
+                self.array_step(v, &ps)
+            }
             ("getelementptr", Some(v)) if ps.get(1).and_then(|b| self.at(b)).is_some() => {
                 self.gep(v, &ps)
             }
@@ -403,8 +406,6 @@ impl Pass {
             .and_then(|o| group(rhs, o))
             .map(|(a, _)| parts(a))
             .unwrap_or_default();
-        // LLVM reads a second instruction on the line: only attribute
-        // groups (`#N`) may follow a lifetime marker's or a copy's call
         let end = rhs
             .find('(')
             .and_then(|o| group(rhs, o))

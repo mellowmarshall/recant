@@ -41,6 +41,7 @@ pub(crate) struct Prepared {
 }
 
 pub(crate) struct PreWide {
+    pub(crate) guard_stack_panics: bool,
     pub(crate) head: String,
     pub(crate) numbered: Vec<(usize, String)>,
     pub(crate) joined: bool,
@@ -58,28 +59,37 @@ pub(crate) fn pre_wide(
         line,
         construct,
     };
-    let (lines, inlined_any) =
+    let stages =
         crate::inline::stages_info(index, start, body, target, index.noreturn()).map_err(refuse)?;
-    let mut iter = lines.into_iter();
+    let mut iter = stages.lines.into_iter();
     let head = iter.next().unwrap_or_default();
     let mut numbered: Vec<(usize, String)> = (start + 2..).zip(iter).collect();
     if let Some(sw) = crate::switch_lower::rewrite(&head, &numbered).map_err(refuse)? {
         numbered = sw;
     }
+    let check_stack = |lines: &[(usize, String)]| {
+        crate::ptr_use::check_stack(lines.iter().map(|(n, raw)| (*n, raw.as_str())))
+    };
     let mut joined = false;
-    if let Some(walked) =
-        crate::fixed::rewrite(ir, &head, &numbered, target, inlined_any).map_err(refuse)?
+    if let Some(walked) = crate::fixed::rewrite(ir, &head, &numbered, target, stages.inlined)
+        .map_err(|(line, mut why)| {
+            if let Err((_, escape)) = check_stack(&numbered) {
+                why.push_str(&format!(" ({escape})"));
+            }
+            refuse((line, why))
+        })?
     {
         numbered = walked;
     } else if let Some(j) = crate::tag_join::rewrite(&head, &numbered, target).map_err(refuse)? {
-        // a tagged return slot written by its arms (`crate::tag_join`, #1211)
         numbered = j;
         joined = true;
     }
+    let accesses_stack = check_stack(&numbered).map_err(refuse)?;
     if let Some(tp) = crate::table_ptr::rewrite(ir, &head, &numbered, target).map_err(refuse)? {
         numbered = tp;
     }
     Ok(PreWide {
+        guard_stack_panics: stages.panic_setup && accesses_stack,
         head,
         numbered,
         joined,
@@ -110,7 +120,6 @@ pub(crate) fn prepare(r: &Reader<'_>, pre: &PreWide) -> Result<Prepared, Error> 
     let mut local = crate::local::rewrite(head, before_local, target);
     let copied = had_memcpy && local.lines.iter().any(|(_, l)| l.contains("%\"memcpy."));
     if r.wide128 && local.refused.is_none() {
-        // the `i128` arithmetic on the forwarded words (`crate::wide128_arith`)
         match crate::wide128_arith::lanes(&local.lines) {
             Ok(lines) => local.lines = lines,
             Err(refused) => local.refused = Some(refused),

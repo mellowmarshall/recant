@@ -326,3 +326,88 @@ fn phi_requires_one_placed_parameter_after_propagation() {
         assert!(why.contains("lacks a unique slice parameter"), "{why}");
     }
 }
+
+/// Follow stack provenance in use-def order, including a back edge whose
+/// definition is printed after the phi. One witness per value suffices to
+/// refuse an escape. Every edge is visited at most once, even in cycles.
+/// The fixed-array walk may resolve a pointer join exactly. A join still
+/// present afterward cannot become an ordinary scalar or a slice iterator.
+pub(crate) fn check_stack<'a>(
+    lines: impl Iterator<Item = (usize, &'a str)> + Clone,
+) -> Result<bool, (usize, String)> {
+    if !lines.clone().any(|(_, raw)| raw.contains(" alloca ")) {
+        return Ok(false);
+    }
+    let mut roots = HashMap::new();
+    let mut work = Vec::new();
+    let mut next = HashMap::<String, Vec<String>>::new();
+    let mut sinks = Vec::new();
+    let mut joins = Vec::new();
+    let mut accesses = Vec::new();
+    for (line, raw) in lines {
+        let Ok(text) = crate::line::text(raw) else {
+            continue;
+        };
+        let text = text.trim();
+        let def = crate::line::assignment(text);
+        let rhs = def.as_ref().map_or(text, |(_, rhs)| *rhs);
+        let locals = || {
+            crate::line::names(rhs)
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|(sigil, name)| (sigil == '%').then_some(name))
+        };
+        if let Some((name, rhs)) = &def {
+            if rhs.starts_with("alloca ") {
+                work.push(name.clone());
+                roots.insert(name.clone(), name.clone());
+                continue;
+            }
+            let join = rhs.starts_with("phi ptr ")
+                || rhs.starts_with("select i1 ") && rhs.contains(", ptr ");
+            let cast = rhs.starts_with("bitcast ptr ");
+            if join || cast || rhs.starts_with("getelementptr ") {
+                for src in locals() {
+                    next.entry(src).or_default().push(name.clone());
+                }
+                if join || cast {
+                    joins.push((line, name.clone(), *rhs));
+                }
+                continue;
+            }
+        }
+        if let Some(Use::Load(ptr) | Use::Store(ptr)) = classify(text) {
+            accesses.push(ptr);
+        }
+        let call = rhs.strip_prefix("tail ").unwrap_or(rhs);
+        let intrinsic = call
+            .split_once('@')
+            .is_some_and(|(_, callee)| callee.starts_with("llvm."));
+        if call.starts_with("call ") && !intrinsic
+            || rhs.starts_with("store ptr ")
+            || rhs.starts_with("ret ptr ")
+            || rhs.starts_with("ptrtoint ")
+            || rhs.starts_with("store double ")
+            || rhs.starts_with("load ptr,")
+        {
+            sinks.extend(locals().map(|n| (line, n, rhs)));
+        }
+    }
+    while let Some(src) = work.pop() {
+        for name in next.remove(&src).unwrap_or_default() {
+            if !roots.contains_key(&name) {
+                roots.insert(name.clone(), roots[&src].clone());
+                work.push(name);
+            }
+        }
+    }
+    for (line, name, rhs) in sinks.into_iter().chain(joins) {
+        if let Some(root) = roots.get(&name) {
+            let why = format!(
+                "stack alloca `%{root}` escapes or has an unsupported pointer use through `%{name}` in `{rhs}`"
+            );
+            return Err((line, why));
+        }
+    }
+    Ok(accesses.into_iter().any(|ptr| roots.contains_key(ptr)))
+}

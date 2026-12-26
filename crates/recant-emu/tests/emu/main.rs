@@ -39,6 +39,7 @@ mod debug_stop_catalog;
 mod debug_stop_invariants;
 mod debug_toggles;
 mod encoding;
+mod profile;
 mod programs;
 mod spec_examples;
 mod step_fast;

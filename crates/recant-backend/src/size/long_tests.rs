@@ -1,4 +1,4 @@
-use super::{LongCount, count};
+use super::{LongCount, count, count_incremental, count_with_index};
 use crate::long;
 use crate::regs::{Layout, link};
 use crate::rules::asm::count_flow_piece;
@@ -70,17 +70,21 @@ fn mutate_first_proc(m: &Module) -> (Module, Option<usize>) {
     panic!("no mutable update found");
 }
 
-fn multi_proc_long_fixture() -> Module {
+fn multi_proc_with_step(step: &str) -> Module {
     let pad = "v2 += 1;\n  ".repeat(18_000);
     let src = format!(
         "v0 v1 v2\n\
-         procedure step\n  v1 += 1;\n  v0 ^= v1\n\
+         procedure step\n  {step}\n\
          procedure pad_a\n  {pad}v2 += 1\n\
          procedure pad_b\n  {pad}v2 += 1\n\
          procedure caller\n  call step;\n  v0 += 5\n\
          procedure main\n  call step;\n  call pad_a;\n  call pad_b;\n  call caller;\n  uncall caller\n"
     );
     lower(&recant_syntax::parse(&src).expect("parse fixture")).expect("lower fixture")
+}
+
+fn multi_proc_long_fixture() -> Module {
+    multi_proc_with_step("v1 += 1;\n  v0 ^= v1")
 }
 
 fn assert_fast_long_path(label: &str, m: &Module) {
@@ -418,4 +422,78 @@ fn count_recount_handles_too_far_reachable_unreachable_and_shrink_recovery() {
         .len();
     assert!(matches!(cnt_small, Count::Exact(_)));
     assert_eq!(cnt_small.len(), Some(want_small));
+}
+
+#[test]
+fn long_index_incremental_matches_full_count_across_deltas_and_shifted_call_site() {
+    let m0 = multi_proc_long_fixture();
+    let c0 = wf::check(&m0).expect("wf0");
+    let base = Sizes::of(&c0).expect("sizes0");
+    let (res0, idx0) = count_with_index(base.layout, &base.parts);
+    let idx0 = idx0.expect("long index");
+    assert_eq!(res0, count(base.layout, &base.parts));
+
+    let (res_same, idx_same) = count_incremental(base.layout, &base.parts, &base.parts, &idx0);
+    let idx_same = idx_same.expect("same index");
+    assert_eq!(res_same, res0);
+    assert!(Arc::ptr_eq(&idx0, &idx_same));
+
+    let (m_eq, proc_eq) = mutate_first_proc(&m0);
+    let c_eq = wf::check(&m_eq).expect("wf eq");
+    let rec_eq = base.recount(&c_eq, proc_eq).expect("recount eq");
+    let (res_eq, _) = count_incremental(rec_eq.layout, &base.parts, &rec_eq.parts, &idx0);
+    assert_eq!(res_eq, count(rec_eq.layout, &rec_eq.parts));
+    assert_eq!(rec_eq.len(), Sizes::of(&c_eq).expect("of eq").len());
+
+    let step = "v1 += 1;\n  v1 += 2;\n  v1 += 3;\n  v0 ^= v1";
+    let m_len = multi_proc_with_step(step);
+    let c_len = wf::check(&m_len).expect("wf len");
+    let rec_len = base.recount(&c_len, Some(0)).expect("recount len");
+    let (res_len, idx_len) = count_incremental(rec_len.layout, &base.parts, &rec_len.parts, &idx0);
+    assert_eq!(res_len, count(rec_len.layout, &rec_len.parts));
+    assert_eq!(rec_len.len(), Sizes::of(&c_len).expect("of len").len());
+    let idx_len = idx_len.expect("idx_len");
+    assert!(!Arc::ptr_eq(&idx0, &idx_len));
+
+    let step = "if v0 == 0 then v1 += 1 else v1 += 2 fi v0 == 0";
+    let m_topo = multi_proc_with_step(step);
+    let c_topo = wf::check(&m_topo).expect("wf topo");
+    let rec_topo = base.recount(&c_topo, Some(0)).expect("recount topo");
+    let (res_topo, _) = count_incremental(rec_topo.layout, &base.parts, &rec_topo.parts, &idx0);
+    assert_eq!(res_topo, count(rec_topo.layout, &rec_topo.parts));
+    assert_eq!(rec_topo.len(), Sizes::of(&c_topo).expect("of topo").len());
+
+    let mut shifted_parts = base.parts.clone();
+    let p0 = Arc::make_mut(&mut shifted_parts[0]);
+    let pass = p0.passes.last_mut().expect("p0 pass");
+    let call_piece_idx = pass
+        .pieces
+        .iter()
+        .position(|p| !p.calls.is_empty())
+        .expect("call piece");
+    let old_piece = pass.pieces[call_piece_idx].as_ref();
+    let site_name = old_piece.calls[0][2].clone();
+    let mut ls = old_piece.labels.clone();
+    let site_label = ls
+        .iter_mut()
+        .find(|(l, _)| l == &site_name)
+        .expect("site label");
+    if site_label.1 + 1 < old_piece.len {
+        site_label.1 += 1;
+    } else {
+        site_label.1 -= 1;
+    }
+    pass.pieces[call_piece_idx] = Arc::new(Piece {
+        len: old_piece.len,
+        labels: ls,
+        shorts: old_piece.shorts.clone(),
+        links: old_piece.links.clone(),
+        calls: old_piece.calls.clone(),
+        reads: old_piece.reads.clone(),
+    });
+    let (res_shift, idx_shift) = count_incremental(base.layout, &base.parts, &shifted_parts, &idx0);
+    assert_eq!(res_shift, count(base.layout, &shifted_parts));
+    if let Some(new_idx) = idx_shift {
+        assert!(!Arc::ptr_eq(&idx0, &new_idx));
+    }
 }

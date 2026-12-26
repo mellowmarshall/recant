@@ -388,12 +388,15 @@ impl Sizes {
                 {
                     return finish_recount(
                         c,
+                        &self.parts,
+                        self.long_index.as_ref(),
                         Sizes {
                             layout: l,
                             parts,
                             first_spill,
                             spill: Some(sm),
                             whole: None,
+                            long_index: None,
                         },
                         allow_too_far,
                     );

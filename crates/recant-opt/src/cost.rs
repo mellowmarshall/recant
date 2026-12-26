@@ -34,7 +34,7 @@ use recant_backend::regs::Layout;
 use recant_backend::select::{Mode, Sel};
 use recant_backend::size::{Count, Sizes};
 use recant_backend::spill::V;
-use recant_mir::ir::{Expr, Instr, Module, UpdateOp, Value};
+use recant_mir::ir::{Block, Expr, Instr, Module, Proc, UpdateOp, Value};
 use recant_mir::wf;
 use std::sync::Arc;
 
@@ -63,15 +63,49 @@ impl Cost {
     }
 }
 
+fn block_rmir(b: &Block) -> usize {
+    b.body
+        .iter()
+        .filter(|i| matches!(i, Instr::Update { .. } | Instr::Swap { .. }))
+        .count()
+}
+
+#[derive(Clone, Debug)]
+struct ProcRmir {
+    total: usize,
+    blocks: Vec<(Arc<Block>, usize)>,
+}
+
+fn proc_rmir(p: &Proc) -> ProcRmir {
+    let mut total = 0usize;
+    let mut blocks = Vec::with_capacity(p.blocks.len());
+    for b in &p.blocks {
+        let n = block_rmir(b);
+        total += n;
+        blocks.push((Arc::clone(b), n));
+    }
+    ProcRmir { total, blocks }
+}
+
+fn all_proc_rmir(m: &Module) -> (usize, Vec<Arc<ProcRmir>>) {
+    let mut total = 0usize;
+    let mut out = Vec::with_capacity(m.procs.len() + 1);
+    for p in m.procs.iter().chain(std::iter::once(&m.main)) {
+        let pr = proc_rmir(p);
+        total += pr.total;
+        out.push(Arc::new(pr));
+    }
+    (total, out)
+}
+
 /// The R-MIR word operations of `m`.
 pub fn rmir(m: &Module) -> usize {
     m.procs
         .iter()
         .chain(std::iter::once(&m.main))
         .flat_map(|p| &p.blocks)
-        .flat_map(|b| &b.body)
-        .filter(|i| matches!(i, Instr::Update { .. } | Instr::Swap { .. }))
-        .count()
+        .map(|b| block_rmir(b))
+        .sum()
 }
 
 /// The cost of a well-formed module (`None` when it is not one).
@@ -91,6 +125,7 @@ pub struct Costed {
     sizes: Option<Count>,
     /// What the module's check found out, to check a candidate.
     kept: wf::Kept,
+    procs_rmir: Vec<Arc<ProcRmir>>,
 }
 
 /// [`of`], with the sizes (`None` when the module is not well formed).
@@ -102,13 +137,15 @@ pub fn costed(m: &Module) -> Option<Costed> {
 
 impl Costed {
     fn new(c: &wf::Checked, sizes: Option<Count>, kept: wf::Kept) -> Costed {
+        let (rmir, procs_rmir) = all_proc_rmir(c.module());
         Costed {
             cost: Cost {
-                rmir: rmir(c.module()),
+                rmir,
                 pisa: sizes.as_ref().and_then(Count::len),
             },
             sizes,
             kept,
+            procs_rmir,
         }
     }
 
@@ -137,13 +174,55 @@ impl Costed {
         m: &'m Arc<Module>,
         place: Place,
     ) -> Option<(Costed, wf::Checked<'m>)> {
-        let c = self.check(m, place).0.ok()?;
+        let (res, path) = self.check(m, place);
+        let c = res.ok()?;
         let sizes = match &self.sizes {
             Some(s) => s.recount(&c, place.index()),
             None => Sizes::count_of(&c),
         };
         let kept = self.kept.next(&c, Arc::clone(m));
-        let costed = Costed::new(&c, sizes.ok(), kept);
+        let sizes = sizes.ok();
+        let pisa = sizes.as_ref().and_then(Count::len);
+        let (rmir, procs_rmir) = if matches!(path, wf::Path::Local(_)) {
+            let idx = place.index().unwrap_or(m.procs.len());
+            let new_p = place.of(m);
+            let old_pr = &self.procs_rmir[idx];
+            let any_diff = old_pr
+                .blocks
+                .iter()
+                .zip(&new_p.blocks)
+                .any(|((ob, _), nb)| !Arc::ptr_eq(ob, nb));
+            if !any_diff {
+                (self.cost.rmir, self.procs_rmir.clone())
+            } else {
+                let mut proc_total = old_pr.total;
+                let mut blocks = Vec::with_capacity(new_p.blocks.len());
+                for ((ob, ob_n), nb) in old_pr.blocks.iter().zip(&new_p.blocks) {
+                    if Arc::ptr_eq(ob, nb) {
+                        blocks.push((Arc::clone(ob), *ob_n));
+                    } else {
+                        let nb_n = block_rmir(nb);
+                        proc_total = proc_total - *ob_n + nb_n;
+                        blocks.push((Arc::clone(nb), nb_n));
+                    }
+                }
+                let total = self.cost.rmir - old_pr.total + proc_total;
+                let mut procs_rmir = self.procs_rmir.clone();
+                procs_rmir[idx] = Arc::new(ProcRmir {
+                    total: proc_total,
+                    blocks,
+                });
+                (total, procs_rmir)
+            }
+        } else {
+            all_proc_rmir(c.module())
+        };
+        let costed = Costed {
+            cost: Cost { rmir, pisa },
+            sizes,
+            kept,
+            procs_rmir,
+        };
         Some((costed, c))
     }
 }

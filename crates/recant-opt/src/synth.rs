@@ -21,8 +21,11 @@
 //! reversible circuits", QIC 8(3), 2008), then its constant. Steps on one
 //! slot that follow each other are merged into one `^=`.
 
-use crate::gf2::{self, Affine, Bits, Mat32, compose32, identity32};
+mod state;
+
+use crate::gf2::{Affine, Bits, Mat32, identity32};
 use crate::region::block32;
+use state::State;
 use std::collections::HashMap;
 
 /// One in-place step on a region's slots (indices into its slots).
@@ -184,8 +187,8 @@ fn greedy(map: &Affine, changed: &[usize], est: Estimate) -> Option<Vec<Step>> {
     let mut done = vec![false; changed.len()];
     let mut out = Vec::new();
     let mut state = State::default();
-    for _ in changed {
-        state.load(map, changed, &done);
+    state.reset(map);
+    for step_idx in 0..changed.len() {
         let mut best: Option<(Cost, usize, Vec<Step>)> = None;
         for (x, i) in changed.iter().enumerate().filter(|(x, _)| !done[*x]) {
             let Some(st) = state.write(map, *i, est) else {
@@ -199,210 +202,11 @@ fn greedy(map: &Affine, changed: &[usize], est: Estimate) -> Option<Vec<Step>> {
         let (_, x, steps) = best?;
         done[x] = true;
         out.extend(steps);
+        if step_idx + 1 < changed.len() {
+            state.add_slot(map, changed[x]);
+        }
     }
     Some(out)
-}
-
-#[derive(Default)]
-struct State {
-    words: usize,
-    active_slots: Vec<usize>,
-    active_bits: Vec<usize>,
-    a: Vec<u64>,
-    inv: Vec<u64>,
-    cz: Vec<u64>,
-    v_words: Vec<u64>,
-    w_buf: Vec<u64>,
-}
-
-impl State {
-    /// Load `Z` for the slots `changed[x]` with `done[x]` (written).
-    fn load(&mut self, map: &Affine, changed: &[usize], done: &[bool]) {
-        let n = map.c.width();
-        let words = n.div_ceil(64);
-        self.words = words;
-        self.active_slots.clear();
-        self.active_bits.clear();
-        self.cz.clear();
-        self.cz.resize(words, 0);
-        let mut cz_nonzero = false;
-        for (&i, _) in changed.iter().zip(done).filter(|(_, d)| **d) {
-            self.active_slots.push(i);
-            for r in 0..32 {
-                self.active_bits.push(32 * i + r);
-            }
-            let cw = map.c.word(i);
-            if cw != 0 {
-                cz_nonzero = true;
-                let sh = 32 * (i % 2);
-                self.cz[i / 2] |= u64::from(cw) << sh;
-            }
-        }
-        let k = self.active_bits.len();
-        self.a.clear();
-        self.a.resize(k * words, 0);
-        self.inv.clear();
-        self.inv.resize(k * words, 0);
-        for (ci, &bit) in self.active_bits.iter().enumerate() {
-            let off = ci * words;
-            self.a[off..off + words].copy_from_slice(map.m.rows[bit].as_words());
-            self.inv[off + bit / 64] = 1u64 << (bit % 64);
-        }
-        for ci in 0..k {
-            let col = self.active_bits[ci];
-            let cw = col / 64;
-            let cm = 1u64 << (col % 64);
-            let pivot = (ci..k)
-                .find(|&r| self.a[r * words + cw] & cm != 0)
-                .expect("each step is invertible, so Z is");
-            if pivot != ci {
-                let p_off = pivot * words;
-                let c_off = ci * words;
-                for w in 0..words {
-                    self.a.swap(c_off + w, p_off + w);
-                    self.inv.swap(c_off + w, p_off + w);
-                }
-            }
-            let c_off = ci * words;
-            for r in 0..k {
-                if r == ci {
-                    continue;
-                }
-                let r_off = r * words;
-                if self.a[r_off + cw] & cm != 0 {
-                    for w in 0..words {
-                        self.a[r_off + w] ^= self.a[c_off + w];
-                        self.inv[r_off + w] ^= self.inv[c_off + w];
-                    }
-                }
-            }
-        }
-        for (ci, &r) in self.active_bits.iter().enumerate() {
-            let off = ci * words;
-            self.a[off + r / 64] ^= 1u64 << (r % 64);
-            for w in 0..words {
-                self.inv[off + w] ^= self.a[off + w];
-            }
-        }
-        self.v_words.clear();
-        self.v_words.resize(words, 0);
-        if cz_nonzero {
-            for (ci, &bit) in self.active_bits.iter().enumerate() {
-                let off = ci * words;
-                let mut parity = 0u32;
-                for w in 0..words {
-                    parity ^= (self.inv[off + w] & self.cz[w]).count_ones();
-                }
-                if parity & 1 == 1 {
-                    self.v_words[bit / 64] |= 1u64 << (bit % 64);
-                }
-            }
-        }
-    }
-
-    fn write(&mut self, map: &Affine, i: usize, est: Estimate) -> Option<Vec<Step>> {
-        let words = self.words;
-        let m = map.c.width() / 32;
-        let iw = i / 2;
-        let ish = 32 * (i % 2);
-        let row0 = &map.m.rows[32 * i];
-        let mut acc0 = row0.word(i);
-        for (ai, &s_slot) in self.active_slots.iter().enumerate() {
-            let mut rem = row0.word(s_slot);
-            let base = ai * 32;
-            while rem != 0 {
-                let b = rem.trailing_zeros() as usize;
-                rem &= rem - 1;
-                acc0 ^= (self.inv[(base + b) * words + iw] >> ish) as u32;
-            }
-        }
-        if acc0.count_ones() != 1 {
-            return None;
-        }
-        let rot = (32 - acc0.trailing_zeros()) & 31;
-        for r in 1..32 {
-            let row = &map.m.rows[32 * i + r];
-            let mut acc = row.word(i);
-            for (ai, &s_slot) in self.active_slots.iter().enumerate() {
-                let mut rem = row.word(s_slot);
-                let base = ai * 32;
-                while rem != 0 {
-                    let b = rem.trailing_zeros() as usize;
-                    rem &= rem - 1;
-                    acc ^= (self.inv[(base + b) * words + iw] >> ish) as u32;
-                }
-            }
-            if acc != 1u32 << ((r as u32 + 32 - rot) & 31) {
-                return None;
-            }
-        }
-        self.w_buf.clear();
-        self.w_buf.resize(32 * words, 0);
-        let mut k = map.c.word(i);
-        for r in 0..32 {
-            let row = &map.m.rows[32 * i + r];
-            let src = row.as_words();
-            let dst = &mut self.w_buf[r * words..(r + 1) * words];
-            dst.copy_from_slice(src);
-            let mut parity = 0u32;
-            for w in 0..words {
-                parity ^= (src[w] & self.v_words[w]).count_ones();
-            }
-            k ^= (parity & 1) << r;
-            for &s_slot in &self.active_slots {
-                let sh = 32 * (s_slot % 2);
-                dst[s_slot / 2] &= !(0xffff_ffff_u64 << sh);
-            }
-            for (ai, &s_slot) in self.active_slots.iter().enumerate() {
-                let mut rem = row.word(s_slot);
-                let base = ai * 32;
-                while rem != 0 {
-                    let b = rem.trailing_zeros() as usize;
-                    rem &= rem - 1;
-                    let inv_row = &self.inv[(base + b) * words..(base + b + 1) * words];
-                    for w in 0..words {
-                        dst[w] ^= inv_row[w];
-                    }
-                }
-            }
-        }
-        let mut q: Vec<(usize, Mat32)> = Vec::new();
-        for j in 0..m {
-            if j == i {
-                continue;
-            }
-            let jw = j / 2;
-            let jsh = 32 * (j % 2);
-            let mut t = [0u32; 32];
-            let mut any = 0u32;
-            for r in 0..32 {
-                let v = (self.w_buf[r * words + jw] >> jsh) as u32;
-                t[r] = v;
-                any |= v;
-            }
-            if any != 0 {
-                q.push((j, t));
-            }
-        }
-        let xor = |terms: Vec<(usize, Mat32)>, k: u32| Step::Xor { slot: i, terms, k };
-        if rot == 0 {
-            return Some(vec![xor(q, k)]);
-        }
-        let turn = Step::Rot { slot: i, k: rot };
-        if q.is_empty() && k == 0 {
-            return Some(vec![turn]);
-        }
-        // y = R z ⊕ Q z' ⊕ k: rotate, then add; or add R⁻¹(Q z' ⊕ k), then rotate
-        let back = gf2::rotl32(32 - rot);
-        let undone: Vec<(usize, Mat32)> =
-            q.iter().map(|(j, t)| (*j, compose32(&back, t))).collect();
-        let first = vec![turn.clone(), xor(q, k)];
-        let after = vec![xor(undone, k.rotate_right(rot)), turn];
-        Some(match cost_of(&after, est) < cost_of(&first, est) {
-            true => after,
-            false => first,
-        })
-    }
 }
 
 /// Is `map` on `m` slots word-aligned (every block 0 or the identity)?

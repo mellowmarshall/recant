@@ -17,4 +17,5 @@ mod serial;
 mod shapes;
 mod shared;
 mod swap_cap;
+mod track1_parity;
 mod wide;

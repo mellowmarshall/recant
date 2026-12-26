@@ -109,6 +109,60 @@ fn term_from_vec(
     })
 }
 
+fn fresh_cost(cap: u32, e: &Expr) -> u32 {
+    match e {
+        Expr::Lit(0) => 0,
+        Expr::Lit(k) => {
+            if (*k >> 16) == 0 || (*k as u16) == 0 || (-32767..=32767).contains(&(*k as i32)) {
+                1
+            } else {
+                2
+            }
+        }
+        Expr::Val(_) => 1,
+        Expr::Shift(_, a, k) if matches!(a.as_ref(), Expr::Val(_)) => u32::from(*k < 32),
+        Expr::Bin(BinOp::And | BinOp::Or | BinOp::Lt, a, b)
+            if matches!((a.as_ref(), b.as_ref()), (Expr::Val(_), Expr::Val(_))) =>
+        {
+            1
+        }
+        _ => cost::update_with_cap(cap, UpdateOp::Xor, e).min(cost::update_with_cap(
+            cap,
+            UpdateOp::Add,
+            e,
+        )),
+    }
+}
+
+fn node_size_from_vec(g: &EGraph, best: &[Option<(u32, usize, Expr)>], n: &Node) -> Option<usize> {
+    Some(match n {
+        Node::Lit(_) | Node::Val(_) => 1,
+        Node::Bin(op, a, b) => {
+            let ba = best[g.find(*a)].as_ref()?;
+            let bb = best[g.find(*b)].as_ref()?;
+            match (*op, &bb.2) {
+                (BinOp::Shl | BinOp::Shr, Expr::Lit(_)) => 1 + ba.1,
+                _ => 1 + ba.1 + bb.1,
+            }
+        }
+        Node::Not(a) | Node::Shift(_, a, _) => 1 + best[g.find(*a)].as_ref()?.1,
+        Node::Wide(_, args) => {
+            let [a0, a1, b0, b1] = args.map(|a| best[g.find(a)].as_ref());
+            1 + a0?.1 + a1?.1 + b0?.1 + b1?.1
+        }
+    })
+}
+
+fn may_extract_zero_shift(g: &EGraph) -> bool {
+    g.roots().any(|c| {
+        g.nodes(c).iter().any(|n| match n {
+            Node::Shift(_, _, k) => *k >= 32,
+            Node::Bin(BinOp::Shl | BinOp::Shr, _, b) => g.facts(*b).word.is_some_and(|k| k >= 32),
+            _ => false,
+        })
+    })
+}
+
 fn cheapest_vec(g: &EGraph, cap: u32) -> Vec<Option<(u32, usize, Expr)>> {
     let slots = g.class_slots();
     let mut best: Vec<Option<(u32, usize, Expr)>> = vec![None; slots];
@@ -117,17 +171,14 @@ fn cheapest_vec(g: &EGraph, cap: u32) -> Vec<Option<(u32, usize, Expr)>> {
     let classes = g.classes();
     let mut tick = 1u32;
     let mut pass = 0u32;
-    let fresh = |e: &Expr| {
-        cost::update_with_cap(cap, UpdateOp::Xor, e).min(cost::update_with_cap(
-            cap,
-            UpdateOp::Add,
-            e,
-        ))
-    };
     loop {
         let mut changed = false;
         for &a in &classes {
             let start_tick = tick;
+            if matches!(best[a], Some((0, 1, _))) {
+                prev_visit[a] = start_tick;
+                continue;
+            }
             let last_seen = prev_visit[a];
             for n in g.nodes(a) {
                 if pass > 0 {
@@ -153,15 +204,23 @@ fn cheapest_vec(g: &EGraph, cap: u32) -> Vec<Option<(u32, usize, Expr)>> {
                         continue;
                     }
                 }
+                if let Some((0, bsz, _)) = best[a]
+                    && node_size_from_vec(g, &best, n).is_some_and(|sz| sz >= bsz)
+                {
+                    continue;
+                }
                 let Some((t, sz)) = term_from_vec(g, &best, n) else {
                     continue;
                 };
-                let k = (fresh(&t), sz);
+                let k = (fresh_cost(cap, &t), sz);
                 if best[a].as_ref().is_none_or(|b| k < (b.0, b.1)) {
                     best[a] = Some((k.0, k.1, t));
                     tick += 1;
                     changed_at[a] = tick;
                     changed = true;
+                    if k == (0, 1) {
+                        break;
+                    }
                 }
             }
             prev_visit[a] = start_tick;
@@ -199,9 +258,18 @@ pub fn best(g: &EGraph, root: Id, vars: usize, op: UpdateOp, old: &Expr) -> Opti
         return Some(Choice::Drop);
     }
     let cap = cost::update_cap(vars);
+    let old_cost = cost::update_with_cap(cap, op, old);
+    if old_cost == 0 {
+        return None;
+    }
+    if old_cost == 1
+        && (op != UpdateOp::Xor || (g.facts(root).zeros != u32::MAX && !may_extract_zero_shift(g)))
+    {
+        return None;
+    }
     let best = cheapest_vec(g, cap);
     let cost = |e: &Expr, sz: usize| (cost::update_with_cap(cap, op, e), sz);
-    let mut top = cost(old, size(old));
+    let mut top = (old_cost, size(old));
     let mut out = None;
     for n in g.nodes(root) {
         if let Some((t, sz)) = term_from_vec(g, &best, n) {

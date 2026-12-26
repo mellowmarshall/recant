@@ -103,7 +103,7 @@ impl Bits {
 }
 
 /// A matrix of rows of bits, all of one length (the columns).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Mat {
     /// The rows.
     pub rows: Vec<Bits>,
@@ -237,7 +237,7 @@ fn combine(sel: &Bits, rows: &[Bits], cols: usize) -> Bits {
 }
 
 /// An affine map `x ↦ M x ⊕ c` on bit vectors.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Affine {
     /// The linear part.
     pub m: Mat,

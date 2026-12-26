@@ -238,6 +238,15 @@ struct Found {
 /// Saturation and extraction of the update `x op= e` in a module of
 /// `vars` store variables.
 fn saturated(op: UpdateOp, e: &Expr, vars: usize) -> Found {
+    if let Expr::Lit(k) = *e {
+        let choice = (recant_mir::eval::apply(op, 1, k) == 1).then_some(Choice::Drop);
+        return Found {
+            stop: Stop::Saturated,
+            nodes: 1,
+            choice,
+            checked: None,
+        };
+    }
     let mut g = EGraph::new();
     let root = g.add_expr(e);
     let stop = saturate::saturate(&mut g, rules());
@@ -316,11 +325,19 @@ fn run(
     };
     for place in Place::all(m) {
         let Some(g) = guard else {
-            sweep.place(place, None, &mut cur, &mut before);
+            sweep.place(place, None, &mut cur, &mut before, None);
             continue;
         };
-        let (cur0, before0, len0) = (Arc::clone(&cur), before.clone(), sweep.log.len());
-        let deferred = sweep.place(place, Some((g, true)), &mut cur, &mut before);
+        let len0 = sweep.log.len();
+        let defer = !(place == Place::Main && !g.main_borrowed);
+        let mut snapshot = None;
+        let deferred = sweep.place(
+            place,
+            Some((g, defer)),
+            &mut cur,
+            &mut before,
+            defer.then_some(&mut snapshot),
+        );
         if deferred || cfg!(debug_assertions) {
             let ok = before
                 .check(&cur, place)
@@ -328,9 +345,11 @@ fn run(
                 .is_ok_and(|chk| g.allows(&chk, place));
             debug_assert!(deferred || ok);
             if !ok {
-                (cur, before) = (cur0, before0);
+                if let Some((cur0, before0)) = snapshot {
+                    (cur, before) = (cur0, before0);
+                }
                 sweep.log.truncate(len0);
-                sweep.place(place, Some((g, false)), &mut cur, &mut before);
+                sweep.place(place, Some((g, false)), &mut cur, &mut before, None);
             }
         }
     }
@@ -353,6 +372,7 @@ impl Sweep<'_> {
         guard: Option<(&pipeline::FlagGuard, bool)>,
         cur: &mut Arc<Module>,
         before: &mut Costed,
+        mut snapshot: Option<&mut Option<(Arc<Module>, Costed)>>,
     ) -> bool {
         let mut deferred = false;
         for k in 0..place.of(cur).blocks.len() {
@@ -409,6 +429,11 @@ impl Sweep<'_> {
                     drop(chk);
                     entry.accepted = flags_ok && (self.accept)(cur, &c.module);
                     if entry.accepted {
+                        if let Some(snap) = snapshot.as_deref_mut()
+                            && snap.is_none()
+                        {
+                            *snap = Some((Arc::clone(cur), before.clone()));
+                        }
                         deferred |= defers;
                         *cur = c.module;
                         *before = after;

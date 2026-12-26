@@ -71,7 +71,9 @@
 //!   than their field reaches. The immediates the selection emits are typed
 //!   to their fields ([`crate::op`]).
 
+mod local;
 mod long;
+mod long_index;
 mod pass;
 mod recount;
 mod recount_spill;
@@ -82,12 +84,13 @@ use crate::far::Far;
 use crate::flow::{Graph, ProcCode};
 use crate::regs::{Layout, MAX_RESIDENT, SpillModel};
 use crate::{Error, Target, callees, compile};
+use long_index::LongIndex;
 use pass::{Pass, Piece, charge_len};
 use recant_mir::ir::{Block, Dir, Instr, Link, Module, Proc};
 use recant_mir::wf::Checked;
 use std::collections::HashMap;
 use std::sync::Arc;
-use target::{Fit, Part};
+use target::Part;
 
 /// A program at most this long has every `BRA`/`CBRA` offset in its
 /// 26-bit field.
@@ -134,6 +137,7 @@ pub struct Sizes {
     /// The whole compile's instructions, where a call or return offset
     /// does not fit (the compile has long calls, [`crate::long`]).
     whole: Option<usize>,
+    long_index: Option<Arc<LongIndex>>,
 }
 
 /// Incremental count result distinguishing an exact compiled instruction
@@ -296,26 +300,29 @@ impl Sizes {
             first_spill,
             spill,
             whole: None,
+            long_index: None,
         };
         match s.links_fit() {
             Ok(true) => Ok(Count::Exact(s)),
-            _ => match self::long::count(s.layout, &s.parts) {
-                self::long::LongCount::Exact(len) => {
+            _ => match self::long::count_with_index(s.layout, &s.parts) {
+                (self::long::LongCount::Exact(len), long_index) => {
                     charge_len(len);
                     Ok(Count::Exact(Sizes {
                         whole: Some(len as usize),
+                        long_index,
                         ..s
                     }))
                 }
-                self::long::LongCount::TooFar if allow_too_far => Ok(Count::TooFar(s)),
-                self::long::LongCount::TooFar | self::long::LongCount::Fallback => {
-                    compile(c).map(|p| {
+                (self::long::LongCount::TooFar, long_index) if allow_too_far => {
+                    Ok(Count::TooFar(Sizes { long_index, ..s }))
+                }
+                (self::long::LongCount::TooFar | self::long::LongCount::Fallback, _) => compile(c)
+                    .map(|p| {
                         Count::Exact(Sizes {
                             whole: Some(p.program.machine.prog.len()),
                             ..s
                         })
-                    })
-                }
+                    }),
             },
         }
     }
@@ -341,134 +348,6 @@ impl Sizes {
             Count::Exact(s) => Ok(s),
             Count::TooFar(_) => unreachable!("allow_too_far is false"),
         }
-    }
-
-    /// [`Sizes::recount`] without the whole compile: where the counts kept
-    /// may not be the whole compile's, why ([`Whole`]).
-    pub fn local(&self, m: &Module, proc: Option<usize>) -> Result<Sizes, Whole> {
-        let sizes = self.local_parts(m, proc)?;
-        match sizes.links_fit() {
-            Ok(true) => Ok(sizes),
-            _ => Err(Whole::Links),
-        }
-    }
-
-    fn local_parts(&self, m: &Module, proc: Option<usize>) -> Result<Sizes, Whole> {
-        let changed = |t: Target| match (t, proc) {
-            (Target::Main, None) => true,
-            (Target::Proc(i, _), Some(j)) => i == j,
-            _ => false,
-        };
-        if m.vars.len() != self.layout.vars() {
-            return Err(Whole::Vars);
-        }
-        // whether a compile takes the scratch layout (#1046) is the whole
-        // compile's to say: a scratch program, or a spilled one it may fit
-        let may_scratch = self.layout.is_spilled() && crate::scratch::layout(m, 0).is_some();
-        if self.layout.is_scratch() || may_scratch {
-            return Err(Whole::Spill);
-        }
-        let parks = crate::parks(m);
-        let stops = crate::has_mem_or_flag(m);
-        if parks != self.layout.parks() || stops != self.layout.stops() {
-            return Err(Whole::Spill);
-        }
-        let mem = |l: Layout| {
-            l.with_memory(0, parks)
-                .map(|l| l.with_stops(stops))
-                .map_err(|_| Whole::Spill)
-        };
-        let mut resolved = vec![None; self.parts.len()];
-        for (i, p) in self.parts.iter().enumerate() {
-            if changed(p.target) {
-                resolved[i] = p.resolve_code(m);
-            }
-        }
-        let mut next_spill = None;
-        if self.layout.is_spilled() {
-            let fast_ok = self.spill.as_ref().is_some()
-                && self
-                    .parts
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, p)| changed(p.target))
-                    .all(|(i, p)| {
-                        resolved[i]
-                            .as_ref()
-                            .is_some_and(|(code, _)| p.same_shape_and_calls(code, stops))
-                    });
-            let (layout_ok, updated) = if fast_ok {
-                match self
-                    .spill
-                    .as_ref()
-                    .unwrap()
-                    .update(m, proc, self.layout.temp_slots())
-                {
-                    Ok((l, sm)) => (mem(l).ok() == Some(self.layout), Some(sm)),
-                    Err(()) => (
-                        Layout::spilled_for(m, self.layout.temp_slots())
-                            .map_err(|_| Whole::Spill)
-                            .and_then(mem)
-                            .ok()
-                            == Some(self.layout),
-                        None,
-                    ),
-                }
-            } else {
-                (
-                    Layout::spilled_for(m, self.layout.temp_slots())
-                        .map_err(|_| Whole::Spill)
-                        .and_then(mem)
-                        .ok()
-                        == Some(self.layout),
-                    None,
-                )
-            };
-            if !layout_ok {
-                return Err(Whole::Spill);
-            }
-            next_spill = updated;
-        }
-        let mut parts = self.parts.clone();
-        let mut first_spill = self.first_spill;
-        for (i, p) in parts.iter_mut().enumerate() {
-            if !target_changed(p.target, proc) {
-                continue;
-            }
-            // in a spilled program, a target at or before the first block
-            // that does not fit the registers finds it again
-            let fit = match first_spill {
-                Some((f, k)) if self.layout.is_spilled() && i <= f => Some(Fit {
-                    regs: mem(Layout::registers(m.vars.len()).map_err(|_| Whole::Spill)?)?,
-                    first: (i == f).then_some(k),
-                }),
-                _ => None,
-            };
-            let (code, src_blocks) = resolved[i].take().ok_or(Whole::Calls)?;
-            let (part, first) = p.again(&code, src_blocks, self.layout, fit)?;
-            *p = Arc::new(part);
-            if let Some(k) = first {
-                first_spill = Some((i, k));
-            }
-        }
-        if self.layout.is_spilled()
-            && parts
-                .iter()
-                .flat_map(|p| &p.slots)
-                .copied()
-                .max()
-                .unwrap_or(0)
-                != self.layout.temp_slots()
-        {
-            return Err(Whole::Slots);
-        }
-        Ok(Sizes {
-            layout: self.layout,
-            parts,
-            first_spill,
-            spill: next_spill,
-            whole: None,
-        })
     }
 
     #[cfg(test)]

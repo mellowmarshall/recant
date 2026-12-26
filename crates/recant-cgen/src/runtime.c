@@ -144,30 +144,34 @@ static inline RC_UNUSED uint32_t rc_addr_sized(uint32_t a, size_t n)
 }
 #define rc_addr(a) rc_addr_sized((a), RC_MSIZE)
 
-static inline RC_UNUSED uint32_t rc_shl(uint32_t a, uint32_t b)
+static RC_INLINE uint32_t rc_shl(uint32_t a, uint32_t b)
 {
     return b < 32u ? (uint32_t)(a << b) : 0u;
 }
 
-static inline RC_UNUSED uint32_t rc_shr(uint32_t a, uint32_t b)
+static RC_INLINE uint32_t rc_shr(uint32_t a, uint32_t b)
 {
     return b < 32u ? a >> b : 0u;
 }
 
-static inline RC_UNUSED uint32_t rc_sar(uint32_t a, uint32_t b)
+static RC_INLINE uint32_t rc_sar(uint32_t a, uint32_t b)
 {
     uint32_t k = b < 31u ? b : 31u;
+#if defined(__GNUC__)
+    return (uint32_t)((int32_t)a >> k);
+#else
     uint32_t fill = (a & 0x80000000u) ? ~(0xffffffffu >> k) : 0u;
     return (a >> k) | fill;
+#endif
 }
 
-static inline RC_UNUSED uint32_t rc_rotl(uint32_t h, uint32_t k)
+static RC_INLINE uint32_t rc_rotl(uint32_t h, uint32_t k)
 {
     k &= 31u;
     return (uint32_t)(h << k) | (h >> ((32u - k) & 31u));
 }
 
-static inline RC_UNUSED uint32_t rc_rotr(uint32_t h, uint32_t k)
+static RC_INLINE uint32_t rc_rotr(uint32_t h, uint32_t k)
 {
     k &= 31u;
     return (h >> k) | (uint32_t)(h << ((32u - k) & 31u));
@@ -180,7 +184,7 @@ static inline RC_UNUSED uint32_t rc_opaque(uint32_t w)
 
 #define RC_SIGN64 ((uint64_t)1 << 63)
 
-static inline RC_UNUSED uint64_t rc_w64(uint32_t lo, uint32_t hi)
+static RC_INLINE uint64_t rc_w64(uint32_t lo, uint32_t hi)
 {
     return (uint64_t)hi << 32 | lo;
 }
@@ -191,7 +195,7 @@ static inline RC_UNUSED uint64_t rc_w64(uint32_t lo, uint32_t hi)
 #define RC_LE64 0
 #endif
 
-static inline RC_UNUSED uint64_t rc_get64(const uint32_t *p)
+static RC_INLINE uint64_t rc_get64(const uint32_t *p)
 {
     uint64_t x;
     if (RC_LE64) {
@@ -201,7 +205,7 @@ static inline RC_UNUSED uint64_t rc_get64(const uint32_t *p)
     return rc_w64(p[0], p[1]);
 }
 
-static inline RC_UNUSED void rc_put64(uint32_t *p, uint64_t x)
+static RC_INLINE void rc_put64(uint32_t *p, uint64_t x)
 {
     if (RC_LE64) {
         memcpy(p, &x, sizeof x);
@@ -211,30 +215,34 @@ static inline RC_UNUSED void rc_put64(uint32_t *p, uint64_t x)
     p[1] = (uint32_t)(x >> 32);
 }
 
-static inline RC_UNUSED uint64_t rc_shl64(uint64_t x, uint32_t k, uint32_t k_hi)
+static RC_INLINE uint64_t rc_shl64(uint64_t x, uint32_t k, uint32_t k_hi)
 {
     return k_hi == 0u && k < 64u ? x << k : 0u;
 }
 
-static inline RC_UNUSED uint64_t rc_shr64(uint64_t x, uint32_t k, uint32_t k_hi)
+static RC_INLINE uint64_t rc_shr64(uint64_t x, uint32_t k, uint32_t k_hi)
 {
     return k_hi == 0u && k < 64u ? x >> k : 0u;
 }
 
-static inline RC_UNUSED uint64_t rc_sar64(uint64_t x, uint32_t k, uint32_t k_hi)
+static RC_INLINE uint64_t rc_sar64(uint64_t x, uint32_t k, uint32_t k_hi)
 {
     uint32_t j = k_hi == 0u && k < 63u ? k : 63u;
+#if defined(__GNUC__)
+    return (uint64_t)((int64_t)x >> j);
+#else
     uint64_t fill = (x & RC_SIGN64) ? ~(~(uint64_t)0 >> j) : 0u;
     return (x >> j) | fill;
+#endif
 }
 
-static inline RC_UNUSED uint64_t rc_rotl64(uint64_t x, uint32_t k)
+static RC_INLINE uint64_t rc_rotl64(uint64_t x, uint32_t k)
 {
     k &= 63u;
     return (x << k) | (x >> ((64u - k) & 63u));
 }
 
-static inline RC_UNUSED uint64_t rc_rotr64(uint64_t x, uint32_t k)
+static RC_INLINE uint64_t rc_rotr64(uint64_t x, uint32_t k)
 {
     k &= 63u;
     return (x >> k) | (x << ((64u - k) & 63u));
@@ -314,7 +322,7 @@ static inline RC_UNUSED uint64_t rc_srem64(uint64_t a, uint64_t b)
     return (uint64_t)((int64_t)a % (int64_t)b);
 }
 
-static inline RC_UNUSED uint64_t rc_umulhi64(uint64_t a, uint64_t b)
+static RC_INLINE uint64_t rc_umulhi64(uint64_t a, uint64_t b)
 {
 #if defined(__SIZEOF_INT128__)
     __extension__ typedef unsigned __int128 rc_u128;
@@ -328,12 +336,39 @@ static inline RC_UNUSED uint64_t rc_umulhi64(uint64_t a, uint64_t b)
 #endif
 }
 
-static inline RC_UNUSED uint64_t rc_smulhi64(uint64_t a, uint64_t b)
+static RC_INLINE uint64_t rc_smulhi64(uint64_t a, uint64_t b)
 {
 #if defined(__SIZEOF_INT128__)
     __extension__ typedef __int128 rc_i128;
     return (uint64_t)(((rc_i128)(int64_t)a * (int64_t)b) >> 64);
 #else
     return rc_umulhi64(a, b) - ((a >> 63) ? b : 0u) - ((b >> 63) ? a : 0u);
+#endif
+}
+
+static RC_INLINE uint64_t rc_umul128(uint64_t a, uint64_t b, uint64_t *hi)
+{
+#if defined(__SIZEOF_INT128__)
+    __extension__ typedef unsigned __int128 rc_u128;
+    rc_u128 p = (rc_u128)a * b;
+    *hi = (uint64_t)(p >> 64);
+    return (uint64_t)p;
+#else
+    *hi = rc_umulhi64(a, b);
+    return a * b;
+#endif
+}
+
+static RC_INLINE uint64_t rc_smul128(uint64_t a, uint64_t b, uint64_t *hi)
+{
+#if defined(__SIZEOF_INT128__)
+    __extension__ typedef __int128 rc_i128;
+    __extension__ typedef unsigned __int128 rc_u128;
+    rc_i128 p = (rc_i128)(int64_t)a * (int64_t)b;
+    *hi = (uint64_t)((rc_u128)p >> 64);
+    return (uint64_t)p;
+#else
+    *hi = rc_smulhi64(a, b);
+    return a * b;
 #endif
 }

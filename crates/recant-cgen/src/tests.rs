@@ -351,9 +351,9 @@ fn emit_golden_c99_parity_for_undo_inline_and_memory() {
     };
     let c = emit(&m, 4).expect("emit");
     let exch = concat!(
-        "    { const uint32_t rc_a = rc_addr(1u); ",
-        "const uint32_t rc_w = rc_m[rc_a]; ",
-        "rc_m[rc_a] = v[2]; v[2] = rc_w; }"
+        "    { const uint32_t rc_a = 1u; ",
+        "const uint32_t rc_w = m[rc_a]; ",
+        "m[rc_a] = v[2]; v[2] = rc_w; }"
     );
     let want_decls = format!(
         "\
@@ -369,6 +369,7 @@ static RC_INLINE void rc_p0_b(uint32_t *restrict v);
 static RC_UNUSED void rc_main_f(uint32_t *restrict v)
 {{
     (void)v;
+    uint32_t *restrict m = rc_m;
     const uint32_t rc_s0[2] = {{ v[0], v[1] }};
     rc_p0_f(v);
     v[2] += v[1];
@@ -380,6 +381,7 @@ static RC_UNUSED void rc_main_f(uint32_t *restrict v)
 static RC_UNUSED void rc_main_b(uint32_t *restrict v)
 {{
     (void)v;
+    uint32_t *restrict m = rc_m;
 {exch}
     const uint32_t rc_s0[2] = {{ v[0], v[1] }};
     rc_p0_f(v);

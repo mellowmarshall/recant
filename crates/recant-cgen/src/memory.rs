@@ -32,6 +32,14 @@ impl Words {
         Words(Some(Vec::new()))
     }
 
+    pub(crate) fn range(lo: u64, hi: u64) -> Words {
+        if lo < hi {
+            Words(Some(vec![(lo, hi)]))
+        } else {
+            Words::none()
+        }
+    }
+
     pub(crate) fn ranges(&self) -> Option<&[(u64, u64)]> {
         self.0.as_deref()
     }
@@ -140,7 +148,7 @@ fn bound(n: &Node<'_>, idx: &str, vars: &Vars) -> Option<u64> {
     }
 }
 
-fn span(ns: &[Node<'_>], k: usize, vars: &Vars, src: Value, addr: &Expr) -> Words {
+pub(crate) fn span(ns: &[Node<'_>], k: usize, vars: &Vars, src: Value, addr: &Expr) -> Words {
     if let Expr::Lit(a) = addr {
         let a = u64::from(*a);
         return Words(Some(vec![(a, a + 1)]));

@@ -2,11 +2,11 @@ use crate::support::{Ran, recant_native};
 use recant_cli::exit::Exit;
 use std::path::{Path, PathBuf};
 
-const BOUND: f64 = 1.8;
-const SORT_BOUND: f64 = 3.4;
-const LANE_BOUND: f64 = 1.9;
-const UNDONE_BOUND: f64 = 2.0;
-const WIDE_BOUND: f64 = 8.0;
+const BOUND: f64 = 1.6;
+const SORT_BOUND: f64 = 1.6;
+const LANE_BOUND: f64 = 1.4;
+const UNDONE_BOUND: f64 = 1.5;
+const WIDE_BOUND: f64 = 2.8;
 const WIDE: &str = "ekf_step.rc";
 
 fn bench(name: &str) -> String {

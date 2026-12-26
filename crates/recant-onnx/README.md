@@ -324,6 +324,40 @@ No Python runs in a test or in CI.
   kernel gives the exact 66, but its AVX2 U8S8 kernel saturates on 2 of 3
   rows.
 
+## Baby Jev stream classification
+
+`tcn_parked::lower_tcn_parked` loads shifted coefficients from ROM into
+32-bit registers. Each multiply wakes its register, reads it and parks it
+again. The inverse loader clears the bank before `main` returns, as the
+R-MIR boundary requires live variables. The default `SharedValues` mode
+shares identical coefficients across layers and classifiers. `PerWeight`
+allocates one register per referenced weight address. Both modes count
+the bank toward the 2,048-word store limit.
+
+A `tcn_watcher::WatcherSpec` attaches one action to each class of each
+uniquely named classifier. The first proposed action in `priority` wins.
+Every enabled action needs a handler, and every classifier must be able
+to propose the lowest priority action. This allows each action to win
+for some combination of class IDs. The classifiers share a frame shape
+and window length, with separate padding for their input zero points.
+
+`WatcherState::step` and `step_batch` return only `WatcherAction` values.
+The combined program retains the class IDs through the dispatch exit
+assertions and reverses all intermediate computations. The runner checks
+the winning action against integer inference, verifies the remaining
+store and runs backward before committing the candidate windows. An
+error anywhere in a batch leaves the whole batch uncommitted.
+
+`tcn_roofline::TcnRoofline::for_tcn` and `for_watcher` report the
+original int8 coefficients and int32 biases separately from the ROM
+and parked registers. Park duty counts parked word-steps over the full
+initial padded run. The static target costs use the R-MIR models' full
+slot hold bounds in `[I] UNCALIBRATED` analytical units. The Landauer
+horizon assumes the host discards one evicted frame and one dense enum
+per step. Copies of the same event and reversible intermediate votes
+add no independent bits. The comparison baseline additionally assumes
+an overwrite of every original parameter.
+
 ## Tests
 
 `cargo test -p recant-onnx`:

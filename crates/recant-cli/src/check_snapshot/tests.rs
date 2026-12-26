@@ -1,5 +1,5 @@
 use super::Input;
-use crate::args::CheckCmd;
+use crate::args_check::CheckCmd;
 use crate::check_gate::{Diagnosed, diagnose_input, gate};
 use crate::exit::Exit;
 use crate::sarif::OutputFormat;
@@ -162,6 +162,9 @@ fn check_cmd(budgets: Option<String>, prove: bool, library: bool, zero_burn: boo
         library,
         fail_fast: false,
         zero_burn,
+        no_cache: false,
+        fast: false,
+        trace_phases: false,
         stdin: false,
         stdin_filepath: None,
     }

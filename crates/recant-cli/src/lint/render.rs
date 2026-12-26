@@ -1,6 +1,7 @@
-use super::{Finding, sarif};
+use super::{Edit, Finding, Rule, sarif};
+use crate::inc_store_json::CachedLintItem;
 use crate::sarif::OutputFormat;
-use recant_ast::span::{Lines, Pos};
+use recant_ast::span::{Lines, Pos, Span};
 use recant_syntax::render::string;
 use std::fmt::Write;
 
@@ -29,6 +30,61 @@ impl Report {
             finding,
             fixed,
         });
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    pub(super) fn snapshot_from(&self, start: usize) -> Vec<CachedLintItem> {
+        self.items[start..]
+            .iter()
+            .map(|item| CachedLintItem {
+                file: item.file.clone(),
+                line: item.start.line,
+                col: item.start.col,
+                end_line: item.end.line,
+                end_col: item.end.col,
+                code: item.finding.rule.fields().0.to_owned(),
+                message: item.finding.message.clone(),
+                suggestion: item.finding.suggestion.clone(),
+                fixable: item.finding.edit.is_some(),
+            })
+            .collect()
+    }
+
+    pub(super) fn push_cached(&mut self, items: Vec<CachedLintItem>) -> bool {
+        let mut parsed = Vec::with_capacity(items.len());
+        for item in items {
+            let Some(rule) = Rule::parse(&item.code) else {
+                return false;
+            };
+            let edit = item.fixable.then(|| Edit {
+                span: Span::default(),
+                replacement: String::new(),
+            });
+            parsed.push(Item {
+                file: item.file,
+                start: Pos {
+                    line: item.line,
+                    col: item.col,
+                },
+                end: Pos {
+                    line: item.end_line,
+                    col: item.end_col,
+                },
+                finding: Finding {
+                    rule,
+                    span: Span::default(),
+                    message: item.message,
+                    suggestion: item.suggestion,
+                    edit,
+                },
+                fixed: false,
+            });
+        }
+        self.items.extend(parsed);
+        true
     }
 
     pub(super) fn remaining(&self) -> usize {

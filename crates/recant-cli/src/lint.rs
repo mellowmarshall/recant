@@ -98,8 +98,14 @@ struct Checked {
 }
 
 enum Invalid {
-    Source(Vec<Diagnostic>),
-    Mir(Vec<wf::WfError>),
+    Source(
+        Vec<Diagnostic>,
+        Box<(Option<Manifest>, contracts::ImportSnapshot)>,
+    ),
+    Mir(
+        Vec<wf::WfError>,
+        Box<(Option<Manifest>, contracts::ImportSnapshot)>,
+    ),
 }
 
 impl Checked {
@@ -121,11 +127,18 @@ impl Checked {
             .map(|surface| surface.const_values)
             .unwrap_or_default();
         let contracted = parsed.contracted;
-        let (mir, map) = lower_contracted(&contracted).map_err(Invalid::Source)?;
-        let checked = wf::check_links(&mir).map_err(Invalid::Mir)?;
+        let imports = parsed.imports;
+        let (mir, map) = match lower_contracted(&contracted) {
+            Ok(x) => x,
+            Err(ds) => return Err(Invalid::Source(ds, Box::new((manifest, imports)))),
+        };
+        let checked = match wf::check_links(&mir) {
+            Ok(c) => c,
+            Err(es) => return Err(Invalid::Mir(es, Box::new((manifest, imports)))),
+        };
         let diagnostics = park::diagnostics_links(&checked, &map);
         if !diagnostics.is_empty() {
-            return Err(Invalid::Source(diagnostics));
+            return Err(Invalid::Source(diagnostics, Box::new((manifest, imports))));
         }
         let budgets_ok = if contracted.budgets.is_empty() {
             true
@@ -151,7 +164,7 @@ impl Checked {
             budgets_ok,
             consts,
             manifest,
-            imports: parsed.imports,
+            imports,
             layout: parsed.host_layout,
         })
     }
@@ -163,7 +176,10 @@ impl Checked {
         need_layout: bool,
     ) -> Result<Self, Invalid> {
         let manifest = cache.discover(path).map_err(|msg| {
-            Invalid::Source(vec![Diagnostic::new(Code::Import, Span::default(), msg)])
+            Invalid::Source(
+                vec![Diagnostic::new(Code::Import, Span::default(), msg)],
+                Box::new((None, contracts::ImportSnapshot::default())),
+            )
         })?;
         let stub = crate::source_entry::library_stub(src);
         let parsed = {
@@ -193,7 +209,10 @@ impl Checked {
             }
             Err(err) => {
                 cache.record_snapshot(&err.imports);
-                return Err(Invalid::Source(err.diagnostics));
+                return Err(Invalid::Source(
+                    err.diagnostics,
+                    Box::new((manifest, err.imports)),
+                ));
             }
         };
         Self::from_parsed(path, src, stub, manifest, parsed)
@@ -225,7 +244,12 @@ impl Checked {
             &empty,
             self.imports.bad_manifests(),
         )
-        .map_err(|err| Invalid::Source(err.diagnostics))?;
+        .map_err(|err| {
+            Invalid::Source(
+                err.diagnostics,
+                Box::new((self.manifest.clone(), err.imports)),
+            )
+        })?;
         Self::from_parsed(path, src, stub, self.manifest.clone(), parsed)
     }
 }
@@ -258,22 +282,94 @@ pub(crate) fn command(c: &LintCmd) -> Result<Exit, Exit> {
                 .read_source(path)
                 .map_err(|e| stages::fail(Exit::Io, format!("{filename}: {e}")))?
         };
-        let checked = match Checked::read_in(path, &original, &mut cache, need_layout) {
-            Ok(checked) => checked,
-            Err(Invalid::Source(ds)) => {
-                stages::report(&filename, &ds, &original);
+        let slot = crate::inc_store_lint::prepare(c, path, &filename, &original, *stdin);
+        if let Some(slot) = slot.as_ref()
+            && let Some(rec) = crate::inc_store_lint::lookup(slot, &original)
+        {
+            if !rec.ok {
                 errors = true;
                 continue;
             }
-            Err(Invalid::Mir(es)) => {
+            if report.push_cached(rec.items) {
+                continue;
+            }
+        }
+        let report_start = report.len();
+        let (outcome, work) = recant_meter::measure(|| {
+            let checked = Checked::read_in(path, &original, &mut cache, need_layout)?;
+            let manifest = checked.manifest.clone();
+            let imports = checked.imports.clone();
+            let fixed = fix::lint(path, &original, checked, params.as_ref(), c, &mut report);
+            Ok::<_, Invalid>((fixed, manifest, imports))
+        });
+        let (fixed, manifest, imports) = match outcome {
+            Ok(res) => res,
+            Err(Invalid::Source(ds, ctx)) => {
+                let (manifest, imports) = *ctx;
+                let mut stderr = String::new();
+                for line in recant_syntax::render::human_all(&ds, &original).lines() {
+                    stderr.push_str(&filename);
+                    stderr.push(':');
+                    stderr.push_str(line);
+                    stderr.push('\n');
+                }
+                crate::inc_store::write_stderr_raw(&stderr);
+                if let Some(slot) = slot.as_ref() {
+                    crate::inc_store_lint::store(
+                        slot,
+                        &original,
+                        manifest.as_ref(),
+                        &imports,
+                        crate::inc_store_lint::LintOutcome {
+                            ok: false,
+                            stderr,
+                            items: Vec::new(),
+                        },
+                        &work,
+                    );
+                }
+                errors = true;
+                continue;
+            }
+            Err(Invalid::Mir(es, ctx)) => {
+                let (manifest, imports) = *ctx;
+                let mut stderr = String::new();
                 for error in es {
-                    warn!("{filename}: R-MIR: {error}");
+                    stderr.push_str(&format!("{filename}: R-MIR: {error}\n"));
+                }
+                crate::inc_store::write_stderr_raw(&stderr);
+                if let Some(slot) = slot.as_ref() {
+                    crate::inc_store_lint::store(
+                        slot,
+                        &original,
+                        manifest.as_ref(),
+                        &imports,
+                        crate::inc_store_lint::LintOutcome {
+                            ok: false,
+                            stderr,
+                            items: Vec::new(),
+                        },
+                        &work,
+                    );
                 }
                 errors = true;
                 continue;
             }
         };
-        let fixed = fix::lint(path, &original, checked, params.as_ref(), c, &mut report);
+        if let Some(slot) = slot.as_ref() {
+            crate::inc_store_lint::store(
+                slot,
+                &original,
+                manifest.as_ref(),
+                &imports,
+                crate::inc_store_lint::LintOutcome {
+                    ok: true,
+                    stderr: String::new(),
+                    items: report.snapshot_from(report_start),
+                },
+                &work,
+            );
+        }
         match fixed {
             Some(src) if c.diff && src != original => {
                 diffs.push_str(&recant_fmt::unified_diff(&filename, &original, &src));
@@ -302,8 +398,8 @@ pub(crate) fn session(path: &Path, src: &str) -> Result<(String, String), String
     let mut cache = LintCache::default();
     let checked = match Checked::read_in(path, src, &mut cache, false) {
         Ok(checked) => checked,
-        Err(Invalid::Source(ds)) => return Err(recant_syntax::render::human_all(&ds, src)),
-        Err(Invalid::Mir(es)) => {
+        Err(Invalid::Source(ds, _)) => return Err(recant_syntax::render::human_all(&ds, src)),
+        Err(Invalid::Mir(es, _)) => {
             let lines: Vec<String> = es.iter().map(|e| format!("R-MIR: {e}")).collect();
             return Err(lines.join("\n"));
         }
@@ -315,6 +411,7 @@ pub(crate) fn session(path: &Path, src: &str) -> Result<(String, String), String
         format: crate::sarif::OutputFormat::Json,
         rules: Rule::ALL.to_vec(),
         params: None,
+        no_cache: true,
         stdin: false,
         stdin_filepath: None,
     };

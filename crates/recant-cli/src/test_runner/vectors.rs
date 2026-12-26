@@ -1,14 +1,18 @@
-use crate::args_test::Engines;
+use super::FileResult;
+use crate::args_test::{Engines, TestCmd, TestFormat};
 use crate::exit::Exit;
+use crate::named_runs::{self, NO_MAIN, Names};
 use crate::native_run::Native;
+use crate::sarif;
 use crate::stages;
-use recant_ast::runs::{IoRun, Outcome, Run};
+use recant_ast::runs::{IoRun, Outcome, Run, runs_with_io};
 use recant_backend::{Compiled, compile_mem};
 use recant_emu::machine::Dir as EmuDir;
 use recant_emu::step::DEFAULT_STEPS;
 use recant_mir::interp::{State, Stop, Streams, run_seen_io};
 use recant_mir::ir::Dir;
 use recant_mir::wf::Checked;
+use recant_syntax::contracts::CapturedLayout;
 use recant_syntax::host_layout::Layout;
 use std::collections::BTreeMap;
 
@@ -91,6 +95,8 @@ pub(super) fn vector(
     engines: Engines,
     layout: Option<&Layout>,
     failures: &mut Vec<String>,
+    stderr: &mut String,
+    native_build_error: &mut bool,
 ) {
     let (checked, mir_name, emu_name) = (t.checked, t.mir, t.emu);
     let r = &v.run;
@@ -132,7 +138,7 @@ pub(super) fn vector(
         return;
     }
     if engines == Engines::Native {
-        if !fuel_stop && let Err(e) = native(t, v, show) {
+        if !fuel_stop && let Err(e) = native(t, v, show, native_build_error) {
             failures.push(e);
         }
         return;
@@ -148,12 +154,17 @@ pub(super) fn vector(
             return;
         }
     };
-    if let Err(e) = emulator(checked, b, v, (fuel_stop, show), emu_name) {
+    if let Err(e) = emulator(checked, b, v, (fuel_stop, show), emu_name, stderr) {
         failures.push(e);
     }
 }
 
-fn native(t: &mut Target<'_>, v: &IoRun, show: Show<'_>) -> Result<(), String> {
+fn native(
+    t: &mut Target<'_>,
+    v: &IoRun,
+    show: Show<'_>,
+    native_build_error: &mut bool,
+) -> Result<(), String> {
     let name = if t.mir == "mir" {
         "native"
     } else {
@@ -163,7 +174,10 @@ fn native(t: &mut Target<'_>, v: &IoRun, show: Show<'_>) -> Result<(), String> {
     let built = t
         .native
         .get_or_insert_with(|| crate::native_run::build(module, t.memory));
-    let n = built.as_mut().map_err(|e| format!("{name} build: {e}"))?;
+    let n = built.as_mut().map_err(|e| {
+        *native_build_error = true;
+        format!("{name} build: {e}")
+    })?;
     let r = &v.run;
     let (got, _, _, emitted) = n.run(false, &r.start, &v.input)?;
     compare_output(name, &v.output, &emitted)?;
@@ -199,12 +213,27 @@ fn compare_output(engine: &str, want: &[u32], got: &[u32]) -> Result<(), String>
         .ok_or_else(|| format!("{engine} output: want {want:?}, got {got:?}"))
 }
 
+fn run_emu_step(
+    b: &Compiled,
+    out: recant_backend::exec::Outcome,
+    stderr: &mut String,
+) -> (String, Exit) {
+    let (got, exit, note) = stages::emulated_captured(b, out, DEFAULT_STEPS);
+    if let Some(msg) = note {
+        warn!("{msg}");
+        stderr.push_str(&msg);
+        stderr.push('\n');
+    }
+    (got, exit)
+}
+
 fn emulator(
     c: &Checked,
     b: &Compiled,
     v: &IoRun,
     (fuel_stop, show): (bool, Show<'_>),
     emu: &str,
+    stderr: &mut String,
 ) -> Result<(), String> {
     let r = &v.run;
     let mut start = b.load(&r.start, EmuDir::Forward);
@@ -218,7 +247,7 @@ fn emulator(
             |_| steps += 1,
             |m| output.clone_from(&m.output),
         );
-        let (got, exit) = stages::emulated(b, out, DEFAULT_STEPS);
+        let (got, exit) = run_emu_step(b, out, stderr);
         if !matches!(exit, Exit::Ok | Exit::Stop) {
             return Err(format!(
                 "{emu} forward: could not verify SFuel parity: {got}"
@@ -249,7 +278,7 @@ fn emulator(
         emu,
         "forward",
         &r.want,
-        stages::emulated(b, out, DEFAULT_STEPS).0,
+        run_emu_step(b, out, stderr).0,
     )?;
     if let Outcome::Ok(end) = &r.want {
         let out = b.run_observed(
@@ -264,8 +293,106 @@ fn emulator(
             emu,
             "backward",
             &inverse(r),
-            stages::emulated(b, out, DEFAULT_STEPS).0,
+            run_emu_step(b, out, stderr).0,
         )?;
     }
     Ok(())
+}
+
+pub(super) fn run_all(
+    c: &TestCmd,
+    file: &mut FileResult,
+    src: &str,
+    checked: &Checked<'_>,
+    optimized: Option<&Checked<'_>>,
+    memory: usize,
+    captured_layout: Option<&CapturedLayout>,
+) -> Vec<Run> {
+    let words = u32::try_from(memory).unwrap_or(u32::MAX);
+    let mut targets = vec![Target::new(checked, false, words)];
+    targets.extend(optimized.map(|o| Target::new(o, true, words)));
+    let mut names: Option<Result<Names, String>> = None;
+    let mut lines = Vec::new();
+    let path = file.path.clone();
+    for (line_no, line) in src
+        .lines()
+        .enumerate()
+        .filter(|(_, l)| l.starts_with("// run:"))
+    {
+        file.vectors_total += 1;
+        let mut failures = Vec::new();
+        let named = named_runs::named(line);
+        let names = match (named, file.library) {
+            (true, false) => Some(
+                names
+                    .get_or_insert_with(|| match captured_layout {
+                        Some(Ok(layout)) => {
+                            Ok(Names::from_layout(layout.clone(), checked.module()))
+                        }
+                        Some(Err(ds)) => Err(recant_syntax::render::human_all(ds, src)
+                            .trim_end()
+                            .to_owned()),
+                        None => Names::new(&path, src, checked.module()),
+                    })
+                    .as_ref()
+                    .map_err(Clone::clone),
+            ),
+            _ => None,
+        };
+        let parsed = match (named, file.library, names.clone()) {
+            (true, true, _) => Err(NO_MAIN.into()),
+            (_, _, Some(n)) => n.and_then(|n| named_runs::line(line, n)),
+            _ => runs_with_io(line),
+        };
+        let layout = names.and_then(Result::ok).map(|n| &n.layout);
+        match parsed {
+            Err(e) => failures.push(e),
+            Ok(parsed) => {
+                for mut r in parsed {
+                    if file.library {
+                        failures.push(NO_MAIN.into());
+                    } else {
+                        match r.run.filled(&checked.module().vars, memory) {
+                            Err(e) => failures.push(e),
+                            Ok(run) => {
+                                r.run = run;
+                                for target in &mut targets {
+                                    vector(
+                                        target,
+                                        &r,
+                                        c.engine,
+                                        layout,
+                                        &mut failures,
+                                        &mut file.stderr,
+                                        &mut file.native_build_error,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    lines.push(r.run);
+                }
+            }
+        }
+        if failures.is_empty() {
+            file.vectors_passed += 1;
+        }
+        for error in failures {
+            if c.format == TestFormat::Sarif {
+                let end_col = u32::try_from(line.chars().count() + 1).unwrap_or(u32::MAX);
+                file.sarif_results.push(sarif::test_failure(
+                    Some(&path),
+                    Some(u32::try_from(line_no + 1).unwrap_or(u32::MAX)),
+                    Some(end_col),
+                    format!("vector {}: {error}", file.vectors_total),
+                ));
+            }
+            file.errors.push(format!(
+                "line {} vector {}: {error}",
+                line_no + 1,
+                file.vectors_total
+            ));
+        }
+    }
+    lines
 }

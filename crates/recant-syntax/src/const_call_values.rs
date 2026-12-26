@@ -40,7 +40,7 @@ pub(crate) fn read(
             StructLayout::default()
         } else {
             crate::const_generic_impls::lower_modules(&mut tree, &mut tokens, &mut modules)?;
-            let layout = crate::imports_load::resolve_module_decls(&mut modules, &mut errors);
+            let layout = crate::imports_decls::resolve_module_decls(&mut modules, &mut errors);
             *origins = crate::imports_span::Origins::of(&modules);
             layout
         };

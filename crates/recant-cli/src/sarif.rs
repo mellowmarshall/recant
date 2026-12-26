@@ -236,6 +236,10 @@ pub(crate) fn report_test(files: &[FileResult], errors: &[String]) -> String {
         .map(|e| test_failure(None, None, None, e.clone()))
         .collect();
     for f in files {
+        if let Some(cached) = &f.cached {
+            results.extend(cached.sarif_results.iter().cloned());
+            continue;
+        }
         results.extend(f.sarif_results.iter().cloned());
         if let Some(p) = &f.proofs {
             results.extend(from_proofs(&f.path, p));

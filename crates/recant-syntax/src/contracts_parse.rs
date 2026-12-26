@@ -86,10 +86,16 @@ pub(crate) fn parse_file_configured_with_maps(
         opts.known_manifests.to_vec(),
         HashMap::new(),
     ) {
-        Ok((program, found, edition)) => match check(&program) {
-            Ok(_) => Ok(pack_parsed_file(program, found, edition)),
-            Err(orig_ds) => retry_with_stub(orig_ds, found.imported_sources),
-        },
+        Ok((program, found, edition)) => {
+            let checked = {
+                let _check = crate::phases::check_guard();
+                check(&program)
+            };
+            match checked {
+                Ok(_) => Ok(pack_parsed_file(program, found, edition)),
+                Err(orig_ds) => retry_with_stub(orig_ds, found.imported_sources),
+            }
+        }
         Err(err) => retry_with_stub(err.diagnostics, err.imports),
     }
 }
@@ -97,7 +103,11 @@ pub(crate) fn parse_file_configured_with_maps(
 fn finish_parsed_file_snap(
     (program, found, edition): (recant_ast::ast::Program, Found, &'static str),
 ) -> Result<ParsedFile, Box<ParseFileError>> {
-    if let Err(diagnostics) = check(&program) {
+    let checked = {
+        let _check = crate::phases::check_guard();
+        check(&program)
+    };
+    if let Err(diagnostics) = checked {
         return Err(Box::new(ParseFileError {
             diagnostics,
             imports: found.imported_sources,

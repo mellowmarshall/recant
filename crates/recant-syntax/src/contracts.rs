@@ -20,6 +20,9 @@ pub struct ImportSnapshot {
     missing_errors: HashMap<PathBuf, String>,
     manifests: Vec<crate::manifest::Manifest>,
     bad_manifests: HashMap<PathBuf, crate::manifest::Error>,
+    probed_absent: HashSet<PathBuf>,
+    probed_links: Vec<(PathBuf, PathBuf)>,
+    untracked_import_error: bool,
 }
 
 impl ImportSnapshot {
@@ -76,6 +79,9 @@ impl ImportSnapshot {
             missing_errors,
             manifests,
             bad_manifests: HashMap::new(),
+            probed_absent: HashSet::new(),
+            probed_links: Vec::new(),
+            untracked_import_error: false,
         }
     }
 
@@ -85,6 +91,33 @@ impl ImportSnapshot {
     ) -> Self {
         self.bad_manifests = bad_manifests;
         self
+    }
+
+    pub(crate) fn with_probes(
+        mut self,
+        absent: Vec<PathBuf>,
+        links: Vec<(PathBuf, PathBuf)>,
+        untracked_import_error: bool,
+    ) -> Self {
+        self.probed_absent.extend(absent);
+        self.probed_links = links;
+        self.untracked_import_error = untracked_import_error;
+        self
+    }
+
+    #[doc = "Candidate paths probed during import resolution that were absent on disk."]
+    pub fn probed_absent(&self) -> &HashSet<PathBuf> {
+        &self.probed_absent
+    }
+
+    #[doc = "Logical-to-canonical symlink hops observed during import resolution."]
+    pub fn probed_links(&self) -> &[(PathBuf, PathBuf)] {
+        &self.probed_links
+    }
+
+    #[doc = "Whether an import resolution error occurred without an associated absent-path probe."]
+    pub fn has_untracked_import_error(&self) -> bool {
+        self.untracked_import_error
     }
 
     #[doc = "All manifests loaded during this parse, for reuse without re-reading `recant.toml`."]
@@ -146,6 +179,9 @@ impl ImportSnapshot {
         for (path, err) in other.bad_manifests {
             self.bad_manifests.entry(path).or_insert(err);
         }
+        self.probed_absent.extend(other.probed_absent);
+        self.probed_links.extend(other.probed_links);
+        self.untracked_import_error |= other.untracked_import_error;
     }
 
     pub(crate) fn lookup(&self, path: &Path) -> Option<std::io::Result<String>> {

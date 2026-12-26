@@ -16,7 +16,9 @@ use std::path::Path;
 #[path = "stages_exec.rs"]
 mod exec;
 
-pub(crate) use exec::{Finished, Prepared, execute_prepared, outcome, output_suffix, prepare};
+pub(crate) use exec::{
+    Finished, Prepared, emulated_captured, execute_prepared, outcome, output_suffix, prepare,
+};
 pub use exec::{emulated, result, run};
 
 /// Say `msg` on stderr as `recant: MSG`, and fail with `exit`.

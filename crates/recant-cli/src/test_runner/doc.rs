@@ -272,7 +272,7 @@ pub(super) fn command(
     }
     let o = Options {
         engine: c.engine,
-        opt: c.opt,
+        opt: c.opt && !c.fast,
         zero_burn: c.zero_burn,
     };
     let mut ran = Vec::new();

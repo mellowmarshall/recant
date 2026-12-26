@@ -1,14 +1,11 @@
-use crate::args::CheckCmd;
-use crate::check_gate::{self, Diagnosed, Gate, budgets_json, proofs_json};
+use crate::args_check::CheckCmd;
 use crate::check_snapshot::Input;
 use crate::exit::Exit;
 use crate::lint::files::discover;
 use crate::sarif::{self, OutputFormat};
 use crate::stages;
 use recant_syntax::contracts::ImportSnapshot;
-use recant_syntax::laws::strings;
 use recant_syntax::manifest::{Error as ManifestError, Manifest};
-use recant_syntax::render::{json_all, string};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -238,27 +235,15 @@ pub(crate) fn command(c: &CheckCmd) -> Result<Exit, Exit> {
             true => Input::read_stdin(file, c.stdin_filepath.is_none())?,
             false => Input::read_file_cached(file, &mut cache)?,
         };
-        let src = input.src.as_str();
-        let d = check_gate::diagnose_input_cached(c, &input, &mut cache)?;
-        if c.format == OutputFormat::Human {
-            stages::report(file, &d.ds, src);
-        }
-        let g = check_gate::gate(c, file, src, &d)?;
+        let outcome = crate::inc_store_check::run_batch_file(c, &input, &mut cache)?;
         checked += 1;
-        failed += usize::from(!g.ok);
+        failed += usize::from(!outcome.ok);
         match c.format {
-            OutputFormat::Human if d.gated(c) => stages::say(&check_gate::human(file, &g))?,
             OutputFormat::Human => {}
-            OutputFormat::Json => objects.push(file_json(c, file, src, &d, &g)),
-            OutputFormat::Sarif => results.extend(sarif::check_results(
-                file,
-                src,
-                &d.ds,
-                g.proofs.as_ref(),
-                g.budgets.as_ref(),
-            )),
+            OutputFormat::Json => objects.push(outcome.json_item),
+            OutputFormat::Sarif => results.extend(outcome.sarif_results),
         }
-        if c.fail_fast && !g.ok {
+        if c.fail_fast && !outcome.ok {
             break;
         }
     }
@@ -283,17 +268,4 @@ pub(crate) fn command(c: &CheckCmd) -> Result<Exit, Exit> {
     };
     stages::say(&text)?;
     Ok([Exit::Ok, Exit::Diagnostics][usize::from(failed > 0)])
-}
-
-fn file_json(c: &CheckCmd, file: &str, src: &str, d: &Diagnosed, g: &Gate) -> String {
-    format!(
-        "{{\"file\":{},\"ok\":{},\"library\":{},\"laws_checked\":{},\"diagnostics\":{},\"proofs\":{},\"budgets\":{}}}",
-        string(file),
-        g.ok,
-        d.library,
-        strings(&g.laws),
-        json_all(&d.ds, src).replace('\n', ""),
-        proofs_json(c, g),
-        g.budgets.as_ref().map_or("null".to_string(), budgets_json),
-    )
 }

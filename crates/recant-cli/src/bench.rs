@@ -9,7 +9,7 @@ use recant_mir::wf;
 #[doc = "The command line of `recant bench`."]
 pub mod args;
 mod baseline;
-mod baseline_json;
+pub(crate) mod baseline_json;
 mod json;
 mod native;
 mod render;

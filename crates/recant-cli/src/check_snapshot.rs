@@ -1,5 +1,6 @@
 use crate::analyze_deny;
-use crate::args::{CheckCmd, EnergyOpts};
+use crate::args::EnergyOpts;
+use crate::args_check::CheckCmd;
 use crate::check_batch::CheckCache;
 use crate::energy_programs::Costed;
 use crate::exit::Exit;
@@ -16,86 +17,10 @@ use recant_mir::park;
 use recant_syntax::contracts::{self, CapturedLayout, ImportSnapshot, ParseFileOptions};
 use recant_syntax::manifest::{Error as ManifestError, Manifest};
 use std::collections::HashMap;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
-pub(crate) struct Input {
-    pub(crate) display: String,
-    pub(crate) context: PathBuf,
-    pub(crate) identity: PathBuf,
-    pub(crate) identity_canonical: bool,
-    pub(crate) src: String,
-    pub(crate) stdin: bool,
-    pub(crate) unnamed_stdin: bool,
-}
-
-impl Input {
-    pub(crate) fn read_file(file: &str) -> Result<Self, Exit> {
-        let (context, identity, identity_canonical) = pin(file, false, false);
-        let src = std::fs::read_to_string(&identity)
-            .map_err(|e| stages::fail(Exit::Io, format!("{file}: {e}")))?;
-        Ok(Self {
-            display: file.to_owned(),
-            context,
-            identity,
-            identity_canonical,
-            src,
-            stdin: false,
-            unnamed_stdin: false,
-        })
-    }
-
-    pub(crate) fn names_dir(file: &str) -> bool {
-        match std::fs::canonicalize(file) {
-            Ok(path) => std::fs::metadata(path),
-            Err(_) => std::fs::metadata(file),
-        }
-        .is_ok_and(|m| m.is_dir())
-    }
-
-    pub(crate) fn read_file_cached(file: &str, cache: &mut CheckCache) -> Result<Self, Exit> {
-        let (context, identity, identity_canonical) = pin(file, false, false);
-        let src = cache
-            .read_source(&identity)
-            .map_err(|e| stages::fail(Exit::Io, format!("{file}: {e}")))?;
-        Ok(Self {
-            display: file.to_owned(),
-            context,
-            identity,
-            identity_canonical,
-            src,
-            stdin: false,
-            unnamed_stdin: false,
-        })
-    }
-
-    pub(crate) fn read_stdin(file: &str, unnamed_stdin: bool) -> Result<Self, Exit> {
-        let (context, identity, identity_canonical) = pin(file, true, unnamed_stdin);
-        let src = crate::check_gate::read_stdin()?;
-        Ok(Self {
-            display: file.to_owned(),
-            context,
-            identity,
-            identity_canonical,
-            src,
-            stdin: true,
-            unnamed_stdin,
-        })
-    }
-
-    #[cfg(test)]
-    pub(crate) fn from_source(file: &str, src: &str, stdin: bool, unnamed_stdin: bool) -> Self {
-        let (context, identity, identity_canonical) = pin(file, stdin, unnamed_stdin);
-        Self {
-            display: file.to_owned(),
-            context,
-            identity,
-            identity_canonical,
-            src: src.to_owned(),
-            stdin,
-            unnamed_stdin,
-        }
-    }
-}
+mod input;
+pub(crate) use input::{Input, context_dir};
 
 pub(crate) struct Snapshot {
     pub(crate) contracted: Contracted,
@@ -230,6 +155,8 @@ pub(crate) struct PreparedCheck {
     pub(crate) library: bool,
     pub(crate) stub: Option<&'static str>,
     pub(crate) manifest: Option<Manifest>,
+    pub(crate) imports: ImportSnapshot,
+    pub(crate) mir_us: u64,
     pub(crate) snapshot: Option<Snapshot>,
 }
 
@@ -241,8 +168,8 @@ pub(crate) struct CompilePass {
 }
 
 enum CompileOutcome {
-    Ok(Box<CompilePass>, ImportSnapshot),
-    Err(Vec<Diagnostic>, ImportSnapshot),
+    Ok(Box<CompilePass>, ImportSnapshot, u64),
+    Err(Vec<Diagnostic>, ImportSnapshot, u64),
 }
 
 pub(crate) fn compile_once(
@@ -265,8 +192,8 @@ pub(crate) fn compile_once(
         &empty_bad,
         capture_layout,
     )? {
-        CompileOutcome::Ok(pass, _) => Ok(Ok(*pass)),
-        CompileOutcome::Err(ds, snap) => Ok(Err((ds, snap))),
+        CompileOutcome::Ok(pass, _, _) => Ok(Ok(*pass)),
+        CompileOutcome::Err(ds, snap, _) => Ok(Err((ds, snap))),
     }
 }
 
@@ -299,15 +226,20 @@ fn compile_cached(
         shared_bad_manifests,
     ) {
         Ok(p) => p,
-        Err(err) => return Ok(CompileOutcome::Err(err.diagnostics, err.imports)),
+        Err(err) => return Ok(CompileOutcome::Err(err.diagnostics, err.imports, 0)),
     };
+    let mir_start = std::time::Instant::now();
     let (module, map) = match lower_contracted(&parsed.contracted) {
         Ok(x) => x,
-        Err(ds) => return Ok(CompileOutcome::Err(ds, parsed.imports)),
+        Err(ds) => {
+            let us = u64::try_from(mir_start.elapsed().as_micros()).unwrap_or(u64::MAX);
+            return Ok(CompileOutcome::Err(ds, parsed.imports, us));
+        }
     };
     let park_ds = stages::checked_links(&module, |c| Ok(park::diagnostics_links(c, &map)))?;
+    let mir_us = u64::try_from(mir_start.elapsed().as_micros()).unwrap_or(u64::MAX);
     if !park_ds.is_empty() {
-        return Ok(CompileOutcome::Err(park_ds, parsed.imports));
+        return Ok(CompileOutcome::Err(park_ds, parsed.imports, mir_us));
     }
     Ok(CompileOutcome::Ok(
         Box::new(CompilePass {
@@ -317,6 +249,7 @@ fn compile_cached(
             host_layout: parsed.host_layout,
         }),
         parsed.imports,
+        mir_us,
     ))
 }
 
@@ -339,12 +272,15 @@ pub(crate) fn prepare_cached(
                 library: stub.is_some(),
                 stub,
                 manifest: None,
+                imports: ImportSnapshot::default(),
+                mir_us: 0,
                 snapshot: None,
             });
         }
     };
     let need_layout = crate::named_runs::has_named(src)
-        && (c.prove || (!input.stdin && (src.contains('#') || src.contains("import"))));
+        && ((c.prove && !c.fast)
+            || (!input.stdin && (src.contains('#') || src.contains("import"))));
     let path = input.context.as_path();
     let first = {
         let read = |p: &Path| cache.read_import(p);
@@ -359,12 +295,12 @@ pub(crate) fn prepare_cached(
             need_layout,
         )?
     };
-    let (ds, library, stub, pass) = match first {
-        CompileOutcome::Ok(p, snap) => {
+    let (ds, library, stub, pass, imports, mir_us) = match first {
+        CompileOutcome::Ok(p, snap, mir_us) => {
             cache.record_snapshot(&snap);
-            (Vec::new(), false, None, Some(*p))
+            (Vec::new(), false, None, Some(*p), snap, mir_us)
         }
-        CompileOutcome::Err(ds, snap) => {
+        CompileOutcome::Err(ds, snap, mir_us) => {
             cache.record_snapshot(&snap);
             if c.library
                 && !ds.is_empty()
@@ -391,13 +327,21 @@ pub(crate) fn prepare_cached(
                 };
                 let reuse_pass1 = !snap.by_path().is_empty();
                 match retry {
-                    CompileOutcome::Ok(p, retry_snap) => {
+                    CompileOutcome::Ok(p, retry_snap, retry_us) => {
                         if !reuse_pass1 {
                             cache.record_snapshot(&retry_snap);
                         }
-                        (Vec::new(), true, Some(s), Some(*p))
+                        let kept_snap = if reuse_pass1 { snap } else { retry_snap };
+                        (
+                            Vec::new(),
+                            true,
+                            Some(s),
+                            Some(*p),
+                            kept_snap,
+                            mir_us.saturating_add(retry_us),
+                        )
                     }
-                    CompileOutcome::Err(stubbed, retry_snap) => {
+                    CompileOutcome::Err(stubbed, retry_snap, retry_us) => {
                         if !reuse_pass1 {
                             cache.record_snapshot(&retry_snap);
                         }
@@ -407,11 +351,19 @@ pub(crate) fn prepare_cached(
                             .cloned()
                             .collect();
                         let kept = if !real.is_empty() { real } else { ds };
-                        (kept, true, Some(s), None)
+                        let kept_snap = if reuse_pass1 { snap } else { retry_snap };
+                        (
+                            kept,
+                            true,
+                            Some(s),
+                            None,
+                            kept_snap,
+                            mir_us.saturating_add(retry_us),
+                        )
                     }
                 }
             } else {
-                (ds, false, None, None)
+                (ds, false, None, None, snap, mir_us)
             }
         }
     };
@@ -431,60 +383,10 @@ pub(crate) fn prepare_cached(
         library,
         stub,
         manifest,
+        imports,
+        mir_us,
         snapshot,
     })
-}
-
-pub(crate) fn context_dir(path: &Path) -> &Path {
-    path.parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."))
-}
-
-fn is_traversable_dir(path: &Path) -> bool {
-    path.is_dir() && std::fs::metadata(path.join(".")).is_ok_and(|m| m.is_dir())
-}
-
-fn pin(file: &str, stdin: bool, unnamed_stdin: bool) -> (PathBuf, PathBuf, bool) {
-    let context = pin_context(file, stdin);
-    if stdin && unnamed_stdin {
-        return (context.clone(), context, false);
-    }
-    match std::fs::metadata(&context).and_then(|_| std::fs::canonicalize(&context)) {
-        Ok(identity) => (context, identity, true),
-        Err(_) => (context.clone(), context, false),
-    }
-}
-
-fn pin_context(file: &str, virtual_parent: bool) -> PathBuf {
-    let path = Path::new(file);
-    if file.ends_with('/')
-        || file.ends_with('\\')
-        || file == "."
-        || file == ".."
-        || file.ends_with("/.")
-        || file.ends_with("\\.")
-        || !matches!(path.components().next_back(), Some(Component::Normal(_)))
-    {
-        return path.to_path_buf();
-    }
-    let dir = context_dir(path);
-    let Some(leaf) = path.file_name() else {
-        return path.to_path_buf();
-    };
-    if is_traversable_dir(dir)
-        && let Ok(parent) = std::fs::canonicalize(dir)
-    {
-        return parent.join(leaf);
-    }
-    if virtual_parent
-        && std::fs::metadata(dir).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-        && let Some(dir_text) = dir.to_str()
-        && let Some(parent) = crate::args_path::resolve_path(dir_text)
-    {
-        return parent.join(leaf);
-    }
-    path.to_path_buf()
 }
 
 #[cfg(test)]

@@ -5,7 +5,7 @@
 //! Before `--`, `lint`, `check`, `doc`, `test`, `cost`, `mir`, `build`, `bindgen`, `run`,
 //! `debug`, `profile`, `analyze`, `diff`, `fuzz`, `bench` and `harness` read `-` as standard input.
 
-use crate::args_check;
+use crate::args_check::{self, CheckCmd};
 use crate::args_cost::{self, CostCmd};
 use crate::args_harness::{self, HarnessCmd};
 use crate::args_lint::{self, LintCmd};
@@ -16,7 +16,6 @@ use crate::completions::{self, CompletionsCmd};
 use crate::diff;
 use crate::doc;
 use crate::man::{self, ManCmd};
-use crate::sarif::OutputFormat;
 use recant_ast::runs::{DEFAULT_BUDGET, DEFAULT_FUEL, store, word, words};
 use recant_emu::step::DEFAULT_STEPS;
 
@@ -147,33 +146,6 @@ pub enum Cmd {
     Completions(CompletionsCmd),
     /// `man [TOOL] [--out DIR]` (`crate::man`).
     Man(ManCmd),
-}
-
-/// `check PATH... ...` (`crate::check_gate`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CheckCmd {
-    /// The files and directories.
-    pub files: Vec<String>,
-    /// Output format (`human`, `json`, or `sarif`).
-    pub format: OutputFormat,
-    /// Prove the contracts (`crate::check_prove`).
-    pub prove: bool,
-    #[doc = "Explain refuted contracts."]
-    pub explain: bool,
-    /// The budget file to check the entry points against.
-    pub budgets: Option<String>,
-    /// The parameter set file; `None` is the default set.
-    pub params: Option<String>,
-    /// Accept a module with no entry point.
-    pub library: bool,
-    /// Stop at the first file that fails.
-    pub fail_fast: bool,
-    /// Refuse each burn or unburn (`crate::zero_burn`).
-    pub zero_burn: bool,
-    #[doc = "Check one source from standard input (`-`)."]
-    pub(crate) stdin: bool,
-    #[doc = "The name of standard input in the output; its directory resolves imports."]
-    pub(crate) stdin_filepath: Option<String>,
 }
 
 /// The options of `profile --energy`.
@@ -345,7 +317,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
         return Ok(Some(Cmd::Build(args)));
     }
     if cmd == "run" {
-        return run_cmd(files, stdin_count, &seen, &get, &val).map(Some);
+        return crate::args_run::parse(files, stdin_count, &seen, &get, &val).map(Some);
     }
     if cmd == "profile" {
         return crate::args_profile::parse(files, stdin_count, &seen, &get, &val)
@@ -384,69 +356,6 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
         "onnx" => Cmd::Onnx(args_onnx::onnx(file, get("--json").is_some(), &val)?),
         _ => return Err(format!("unknown command `{cmd}`")),
     }))
-}
-
-fn run_cmd<'a>(
-    mut files: Vec<String>,
-    stdin_count: usize,
-    seen: &[(&str, Option<&str>)],
-    get: &impl Fn(&str) -> Option<Option<&'a str>>,
-    val: &impl Fn(&str) -> Option<&'a str>,
-) -> Result<Cmd, String> {
-    if stdin_count > 1 {
-        return Err("stdin `-` cannot be given twice".into());
-    }
-    let stdin = stdin_count == 1;
-    if let Some(second) = files.get(1) {
-        return Err(format!("a second file `{second}`"));
-    }
-    if let (true, Some(file)) = (stdin, files.first()) {
-        return Err(format!(
-            "stdin `-` and the file `{file}` together: `run` takes one input"
-        ));
-    }
-    if !stdin && files.is_empty() {
-        return Err("no input file".into());
-    }
-    let stdin_filepath = val("--stdin-filepath");
-    if get("--stdin-filepath").is_some() {
-        if stdin_filepath.is_none_or(str::is_empty) {
-            return Err("--stdin-filepath needs a non-empty PATH".into());
-        }
-        if !stdin {
-            return Err("--stdin-filepath requires stdin `-`".into());
-        }
-    }
-    let sets = crate::named_store::sets(
-        seen.iter()
-            .filter(|(f, _)| *f == "--set")
-            .filter_map(|(_, v)| *v),
-        get("--store").is_some(),
-    )?;
-    let check = crate::run_check::mode(get)?;
-    let run_val = |f: &str| val(f).filter(|_| !(check.both && f == "--engine"));
-    let opts = run_opts(&run_val, get("--backward").is_some(), check.both, true)?;
-    if opts.engine == Engine::Native && get("--json").is_some() {
-        return Err("--json requires --engine mir or emu".into());
-    }
-    Ok(Cmd::Run {
-        trace: crate::run_trace::parse_limit(
-            get("--trace").is_some(),
-            run_val("--trace-limit"),
-            run_val("--engine"),
-        )?,
-        json: get("--json").is_some(),
-        file: files.pop().unwrap_or_default(),
-        stdin,
-        stdin_filepath: stdin_filepath.map(str::to_owned),
-        opts,
-        input: input_words(run_val("--input"))?,
-        opt: crate::opt_pebble::Opt::of(get)?,
-        sets,
-        named: get("--named").is_some(),
-        check,
-        zero_burn: get("--zero-burn").is_some(),
-    })
 }
 
 fn listing(cmd: &str, rest: &[String]) -> Result<bool, String> {

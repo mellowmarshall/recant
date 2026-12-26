@@ -7,7 +7,7 @@ use std::fmt::Write;
 /// Canonical JSON schema version for [`TcnStreamReport`].
 pub const TCN_REPORT_SCHEMA_VERSION: &str = "1.0.0";
 
-fn push_json_str(out: &mut String, s: &str) {
+pub(crate) fn push_json_str(out: &mut String, s: &str) {
     out.push('"');
     for ch in s.chars() {
         match ch {
@@ -27,7 +27,7 @@ fn push_json_str(out: &mut String, s: &str) {
     out.push('"');
 }
 
-fn push_json_f64(out: &mut String, v: f64) {
+pub(crate) fn push_json_f64(out: &mut String, v: f64) {
     if v.is_finite() {
         let _ = write!(out, "{v:.6}");
     } else {
@@ -134,14 +134,18 @@ pub fn render_tcn_report_json(report: &TcnStreamReport) -> String {
     out
 }
 
-fn escape_md_cell(text: &str) -> String {
+pub(crate) fn escape_md_cell(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
         match ch {
+            '\\' => out.push_str("\\\\"),
             '|' => out.push_str("\\|"),
             '`' => out.push_str("\\`"),
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
+            c if c.is_control() => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
             c => out.push(c),
         }
     }

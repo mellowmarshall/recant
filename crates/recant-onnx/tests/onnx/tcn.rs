@@ -3,8 +3,11 @@
 
 mod onnx_refusal;
 mod parity;
+mod parked;
 mod refusal;
+mod roofline;
 mod stream_refusal;
+mod watcher;
 
 use recant_backend::Compiled;
 use recant_backend::exec::Outcome as Pisa;

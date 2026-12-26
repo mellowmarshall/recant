@@ -5,6 +5,7 @@ use crate::emit::{Bases, Layout, MAX_ROM_WORDS, ProcWriter, Rom, write_requant};
 use crate::emit_linear::write_requant_proc;
 use crate::requant::{QMAX, QMIN, thresholds_by};
 use crate::tcn::{TcnError, TcnGeometry, TcnHeadRequant, TcnLayer, TcnStreamSpec};
+use crate::tcn_parked::WeightBank;
 use recant_mir::ir::{FlagOp, Instr, Module};
 use std::fmt::Write;
 
@@ -30,11 +31,15 @@ pub struct TcnProgram {
 impl TcnProgram {
     /// Parse and lower the verified `.rc` source into an R-MIR [`Module`].
     pub fn lowered_module(&self) -> Result<Module, TcnError> {
-        let ast = recant_syntax::parse_checked(&self.source)
-            .map_err(|ds| TcnError::Emit(format!("parse_checked failed: {ds:?}")))?;
-        recant_mir::lower::lower(&ast)
-            .map_err(|ds| TcnError::Emit(format!("R-MIR lowering failed: {ds:?}")))
+        lower_source(&self.source)
     }
+}
+
+pub(crate) fn lower_source(source: &str) -> Result<Module, TcnError> {
+    let ast = recant_syntax::parse_checked(source)
+        .map_err(|ds| TcnError::Emit(format!("parse_checked failed: {ds:?}")))?;
+    recant_mir::lower::lower(&ast)
+        .map_err(|ds| TcnError::Emit(format!("R-MIR lowering failed: {ds:?}")))
 }
 
 struct LayerRom {
@@ -209,53 +214,37 @@ fn write_argmax_cond(out: &mut String, logits: &[String], cls: usize) {
     }
 }
 
-fn verify_rmir_zero_burn(src: &str) -> Result<(usize, u64), TcnError> {
-    let ast = recant_syntax::parse_checked(src)
-        .map_err(|ds| TcnError::Emit(format!("parse_checked diagnostics: {ds:?}")))?;
-    let (module, map) = recant_mir::lower::lower_mapped(&ast)
-        .map_err(|ds| TcnError::Emit(format!("lower_mapped diagnostics: {ds:?}")))?;
-    let checked = recant_mir::wf::check(&module)
+fn verify_rmir_zero_burn(module: &Module) -> Result<(usize, u64), TcnError> {
+    let checked = recant_mir::wf::check(module)
         .map_err(|err| TcnError::Emit(format!("R-MIR wf::check failed: {err:?}")))?;
-    let park_diags = recant_mir::park::diagnostics(&checked, &map);
-    if !park_diags.is_empty() {
-        return Err(TcnError::Emit(format!(
-            "R-MIR park diagnostics: {park_diags:?}"
-        )));
-    }
-    let mut burn_ops = 0usize;
-    for block in module
-        .main
-        .blocks
+    recant_mir::park::check(&checked)
+        .map_err(|err| TcnError::Emit(format!("R-MIR park check failed: {err:?}")))?;
+    let burn_ops = module
+        .procs
         .iter()
-        .chain(module.procs.iter().flat_map(|p| &p.blocks))
-    {
-        for instr in &block.body {
-            if matches!(
-                instr,
+        .chain([&module.main])
+        .flat_map(|p| &p.blocks)
+        .flat_map(|b| &b.body)
+        .filter(|i| {
+            matches!(
+                i,
                 Instr::Flag {
                     op: FlagOp::Burn | FlagOp::Unburn,
                     ..
                 }
-            ) {
-                burn_ops += 1;
-            }
-        }
-    }
+            )
+        })
+        .count();
     if burn_ops != 0 {
         return Err(TcnError::Emit(format!(
             "expected zero Burn instructions, found {burn_ops}"
         )));
     }
-    let erased_idx = recant_mir::cost::class("erased_bits").unwrap_or(1);
-    let costs = recant_mir::cost::infer(&module);
-    let erased_bits = match &costs.main {
-        Ok(events) => events.0[erased_idx],
-        Err(why) => {
-            return Err(TcnError::Emit(format!(
-                "unbounded static cost in lowered TCN: {why:?}"
-            )));
-        }
-    };
+    let erased_idx = recant_mir::cost::class("erased_bits").expect("R-MIR erased bits class");
+    let cost = recant_mir::cost::infer(module)
+        .main
+        .map_err(|why| TcnError::Emit(format!("unbounded static cost in lowered TCN: {why:?}")))?;
+    let erased_bits = cost.0[erased_idx];
     if erased_bits != 0 {
         return Err(TcnError::Emit(format!(
             "expected 0 static erased_bits, got {erased_bits}"
@@ -264,28 +253,49 @@ fn verify_rmir_zero_burn(src: &str) -> Result<(usize, u64), TcnError> {
     Ok((burn_ops, erased_bits))
 }
 
-/// Lower a validated [`TcnStreamSpec`] into a verified zero-burn Bennett
-/// compute-copy-uncompute R-MIR program (`tcn_forward_logits` -> `tcn_argmax_copy`
-/// -> `uncall tcn_forward_logits`).
-pub fn lower_tcn(spec: &TcnStreamSpec) -> Result<TcnProgram, TcnError> {
-    let geometry = spec.validate()?;
-    let mut rom = Rom {
-        words: Vec::new(),
-        stages: Vec::with_capacity(spec.layers.len() + 2),
-        tables: Vec::with_capacity(spec.layers.len() + 2),
-    };
+fn write_tap(
+    pw: &mut ProcWriter<'_>,
+    bank: Option<&mut WeightBank>,
+    x: &str,
+    a: usize,
+    weight: u32,
+) {
+    if let Some(bank) = bank {
+        bank.write_tap(pw, x, a, weight);
+    } else if weight != 0 {
+        pw.stmt(format_args!("t ^= m[{a}]; acc += {x} * t; t ^= m[{a}]"));
+    }
+}
+
+pub(crate) fn emit_classifier(
+    spec: &TcnStreamSpec,
+    rom: &mut Rom,
+    prefix: &str,
+    mut bank: Option<&mut WeightBank>,
+) -> Result<(Layout, String), TcnError> {
     let mut layer_roms = Vec::with_capacity(spec.layers.len());
     for (idx, layer) in spec.layers.iter().enumerate() {
-        layer_roms.push(push_layer_rom(layer, spec.window_len, idx, &mut rom)?);
+        layer_roms.push(push_layer_rom(layer, spec.window_len, idx, rom)?);
     }
-    let pool_t = push_pool_rom(spec, &mut rom)?;
-    let head_rom = push_head_rom(spec, &mut rom)?;
-    let (layout, stage_ranges, pool_range, logits_range) = build_layout(spec);
+    let pool_t = push_pool_rom(spec, rom)?;
+    let head_rom = push_head_rom(spec, rom)?;
+    let (mut layout, stage_ranges, pool_range, logits_range) = build_layout(spec);
+    for name in &mut layout.vars[..layout.scratch.start] {
+        name.insert_str(0, prefix);
+    }
     let mut helpers = String::new();
     let mut forward_body = String::new();
-    let mut fpw = ProcWriter::start(&mut forward_body, format_args!("tcn_forward_logits"));
+    let mut fpw = ProcWriter::start(
+        &mut forward_body,
+        format_args!("{prefix}tcn_forward_logits"),
+    );
     for (idx, (layer, lrom)) in spec.layers.iter().zip(&layer_roms).enumerate() {
-        write_requant_proc(&mut helpers, &format!("tcn_req_{idx}"), "q", lrom.bases.t);
+        write_requant_proc(
+            &mut helpers,
+            &format!("{prefix}tcn_req_{idx}"),
+            "q",
+            lrom.bases.t,
+        );
         let in_vars = &layout.vars[stage_ranges[idx].clone()];
         let out_vars = &layout.vars[stage_ranges[idx + 1].clone()];
         let w_base = lrom.bases.w as usize;
@@ -293,19 +303,21 @@ pub fn lower_tcn(spec: &TcnStreamSpec) -> Result<TcnProgram, TcnError> {
         for oc in 0..layer.out_channels {
             for pos in 0..spec.window_len {
                 let j = oc * spec.window_len + pos;
-                let mut mpw = ProcWriter::start(&mut helpers, format_args!("tcn_mac_{idx}_{j}"));
+                let mut mpw =
+                    ProcWriter::start(&mut helpers, format_args!("{prefix}tcn_mac_{idx}_{j}"));
                 mpw.stmt(format_args!("acc ^= m[{}]", lrom.bases.b as usize + j));
                 layer.for_each_causal_tap(spec.window_len, oc, pos, |xi, wi| {
-                    if w_slice[wi] != 0 {
-                        let a = w_base + wi;
-                        let x = &in_vars[xi];
-                        let out = mpw.next_stmt();
-                        let _ = write!(out, "t ^= m[{a}]; acc += {x} * t; t ^= m[{a}]");
-                    }
+                    write_tap(
+                        &mut mpw,
+                        bank.as_deref_mut(),
+                        &in_vars[xi],
+                        w_base + wi,
+                        w_slice[wi],
+                    );
                 });
                 mpw.finish();
-                fpw.stmt(format_args!("call tcn_mac_{idx}_{j}"));
-                fpw.stmt(format_args!("call tcn_req_{idx}"));
+                fpw.stmt(format_args!("call {prefix}tcn_mac_{idx}_{j}"));
+                fpw.stmt(format_args!("call {prefix}tcn_req_{idx}"));
                 let dst = &out_vars[j];
                 if let Some(lut_base) = lrom.res_lut {
                     let skip = &in_vars[j];
@@ -316,29 +328,29 @@ pub fn lower_tcn(spec: &TcnStreamSpec) -> Result<TcnProgram, TcnError> {
                 } else {
                     fpw.stmt(format_args!("{dst} += q"));
                 }
-                fpw.stmt(format_args!("uncall tcn_req_{idx}"));
-                fpw.stmt(format_args!("uncall tcn_mac_{idx}_{j}"));
+                fpw.stmt(format_args!("uncall {prefix}tcn_req_{idx}"));
+                fpw.stmt(format_args!("uncall {prefix}tcn_mac_{idx}_{j}"));
             }
         }
     }
-    write_requant_proc(&mut helpers, "tcn_pool_req", "q", pool_t);
+    write_requant_proc(&mut helpers, &format!("{prefix}tcn_pool_req"), "q", pool_t);
     let last_vars = &layout.vars[stage_ranges[spec.layers.len()].clone()];
     let pool_vars = &layout.vars[pool_range];
     for (c, pv) in pool_vars.iter().enumerate() {
-        let mut mpw = ProcWriter::start(&mut helpers, format_args!("tcn_pool_mac_{c}"));
+        let mut mpw = ProcWriter::start(&mut helpers, format_args!("{prefix}tcn_pool_mac_{c}"));
         let base = c * spec.window_len;
         for pos in 0..spec.window_len {
             mpw.stmt(format_args!("acc += {}", last_vars[base + pos]));
         }
         mpw.finish();
-        fpw.stmt(format_args!("call tcn_pool_mac_{c}"));
-        fpw.stmt(format_args!("call tcn_pool_req"));
+        fpw.stmt(format_args!("call {prefix}tcn_pool_mac_{c}"));
+        fpw.stmt(format_args!("call {prefix}tcn_pool_req"));
         fpw.stmt(format_args!("{pv} += q"));
-        fpw.stmt(format_args!("uncall tcn_pool_req"));
-        fpw.stmt(format_args!("uncall tcn_pool_mac_{c}"));
+        fpw.stmt(format_args!("uncall {prefix}tcn_pool_req"));
+        fpw.stmt(format_args!("uncall {prefix}tcn_pool_mac_{c}"));
     }
     if head_rom.has_table {
-        let mut rpw = ProcWriter::start(&mut helpers, format_args!("tcn_head_req"));
+        let mut rpw = ProcWriter::start(&mut helpers, format_args!("{prefix}tcn_head_req"));
         write_requant(&mut rpw, "q", head_rom.bases.t);
         rpw.finish();
     }
@@ -346,50 +358,82 @@ pub fn lower_tcn(spec: &TcnStreamSpec) -> Result<TcnProgram, TcnError> {
     let hw_base = head_rom.bases.w as usize;
     let hw_slice = &rom.words[hw_base..hw_base + spec.head.weights.len()];
     for (cls, lv) in logit_vars.iter().enumerate() {
-        let mut mpw = ProcWriter::start(&mut helpers, format_args!("tcn_head_mac_{cls}"));
+        let mut mpw = ProcWriter::start(&mut helpers, format_args!("{prefix}tcn_head_mac_{cls}"));
         mpw.stmt(format_args!(
             "acc ^= m[{}]",
             head_rom.bases.b as usize + cls
         ));
         let row = cls * spec.head.in_channels;
         for (i, pv) in pool_vars.iter().enumerate() {
-            if hw_slice[row + i] != 0 {
-                let a = hw_base + row + i;
-                let out = mpw.next_stmt();
-                let _ = write!(out, "t ^= m[{a}]; acc += {pv} * t; t ^= m[{a}]");
-            }
+            write_tap(
+                &mut mpw,
+                bank.as_deref_mut(),
+                pv,
+                hw_base + row + i,
+                hw_slice[row + i],
+            );
         }
         mpw.finish();
-        fpw.stmt(format_args!("call tcn_head_mac_{cls}"));
+        fpw.stmt(format_args!("call {prefix}tcn_head_mac_{cls}"));
         if head_rom.has_table {
-            fpw.stmt(format_args!("call tcn_head_req"));
+            fpw.stmt(format_args!("call {prefix}tcn_head_req"));
             fpw.stmt(format_args!("{lv} += q"));
-            fpw.stmt(format_args!("uncall tcn_head_req"));
+            fpw.stmt(format_args!("uncall {prefix}tcn_head_req"));
         } else {
             fpw.stmt(format_args!("{lv} += acc"));
         }
-        fpw.stmt(format_args!("uncall tcn_head_mac_{cls}"));
+        fpw.stmt(format_args!("uncall {prefix}tcn_head_mac_{cls}"));
     }
     fpw.finish();
     let mut argmax_proc = String::new();
-    let mut apw = ProcWriter::start(&mut argmax_proc, format_args!("tcn_argmax_copy"));
+    let mut apw = ProcWriter::start(&mut argmax_proc, format_args!("{prefix}tcn_argmax_copy"));
     let mut cond = String::new();
     for cls in 1..logit_vars.len() {
         cond.clear();
         write_argmax_cond(&mut cond, logit_vars, cls);
         apw.stmt(format_args!(
-            "if {cond} then out_class ^= {cls} else skip fi {cond}"
+            "if {cond} then {prefix}out_class ^= {cls} else skip fi {cond}"
         ));
     }
     apw.finish();
+    helpers.push_str(&forward_body);
+    helpers.push_str(&argmax_proc);
+    Ok((layout, helpers))
+}
+
+/// Lower a validated [`TcnStreamSpec`] into a verified zero-burn Bennett
+/// compute-copy-uncompute R-MIR program (`tcn_forward_logits` -> `tcn_argmax_copy`
+/// -> `uncall tcn_forward_logits`).
+pub fn lower_tcn(spec: &TcnStreamSpec) -> Result<TcnProgram, TcnError> {
+    build_tcn(spec, None).map(|(program, _)| program)
+}
+
+pub(crate) fn build_tcn(
+    spec: &TcnStreamSpec,
+    mut bank: Option<&mut WeightBank>,
+) -> Result<(TcnProgram, Module), TcnError> {
+    let mut geometry = spec.validate()?;
+    let mut rom = Rom {
+        words: Vec::new(),
+        stages: Vec::with_capacity(spec.layers.len() + 2),
+        tables: Vec::with_capacity(spec.layers.len() + 2),
+    };
+    let (mut layout, helpers) = emit_classifier(spec, &mut rom, "", bank.as_deref_mut())?;
+    let scalars = layout.scratch.clone();
+    if let Some(weights) = &bank {
+        weights.declare(&mut layout.vars)?;
+        layout.scratch.end = layout.vars.len();
+        geometry.store_words = layout.vars.len();
+    }
     let mut out = String::new();
     for chunk in layout.vars.chunks(16) {
         out.push_str(&chunk.join(" "));
         out.push('\n');
     }
     out.push_str(&helpers);
-    out.push_str(&forward_body);
-    out.push_str(&argmax_proc);
+    if let Some(weights) = &bank {
+        weights.write_loader(&mut out);
+    }
     out.push_str("\n#[budget(erased_bits <= 0)]");
     let mut infer = ProcWriter::start(&mut out, format_args!("infer"));
     infer.stmt(format_args!("call tcn_forward_logits"));
@@ -398,24 +442,34 @@ pub fn lower_tcn(spec: &TcnStreamSpec) -> Result<TcnProgram, TcnError> {
     for v in &layout.vars[layout.hidden.clone()] {
         infer.stmt(format_args!("if ({v} == 0) then skip else skip fi 1"));
     }
-    for v in &layout.vars[layout.scratch.clone()] {
+    for v in &layout.vars[scalars.clone()] {
         infer.stmt(format_args!("parkz {v}"));
     }
     infer.finish();
     let mut main = ProcWriter::start(&mut out, format_args!("main"));
+    if bank.is_some() {
+        main.stmt(format_args!("call tcn_load"));
+    }
     main.stmt(format_args!("call infer"));
-    for v in &layout.vars[layout.scratch.clone()] {
+    if bank.is_some() {
+        main.stmt(format_args!("uncall tcn_load"));
+    }
+    for v in &layout.vars[scalars] {
         main.stmt(format_args!("wakez {v}"));
     }
     main.finish();
-    let (static_burn_ops, static_erased_bits) = verify_rmir_zero_burn(&out)?;
-    Ok(TcnProgram {
-        source: out,
-        rom,
-        layout,
-        spec: spec.clone(),
-        geometry,
-        static_burn_ops,
-        static_erased_bits,
-    })
+    let module = lower_source(&out)?;
+    let (static_burn_ops, static_erased_bits) = verify_rmir_zero_burn(&module)?;
+    Ok((
+        TcnProgram {
+            source: out,
+            rom,
+            layout,
+            spec: spec.clone(),
+            geometry,
+            static_burn_ops,
+            static_erased_bits,
+        },
+        module,
+    ))
 }

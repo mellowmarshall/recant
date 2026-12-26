@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 
 use recant_mir::ir::Dir;
 
-use crate::gals_wdm::{InterconnectSpec, LinkStats};
+use crate::gals_wdm::LinkStats;
 
 /// One live FIFO word. The remaining flight is relative to the most
 /// recently scheduled edge, so snapshots include paused transfers.
@@ -12,6 +12,13 @@ pub struct PendingWord {
     pub word: u32,
     /// Zero once the receiving end can take this word.
     pub remaining_ps: u128,
+}
+
+/// Physical cost of launching one word in a given direction.
+#[derive(Clone, Copy)]
+pub(crate) struct Transit {
+    pub(crate) flight_ps: u64,
+    pub(crate) word_pj: f64,
 }
 
 struct Token {
@@ -24,17 +31,21 @@ struct Token {
 /// undoing a send removes the newest word. The same capacity bound
 /// enforces the inverse credit dependencies without recording any races.
 pub(crate) struct Channel {
-    spec: InterconnectSpec,
-    flight: u128,
+    depth: usize,
+    lanes: usize,
+    forward: Transit,
+    backward: Transit,
     tokens: VecDeque<Token>,
     pub(crate) stats: LinkStats,
 }
 
 impl Channel {
-    pub(crate) fn new(spec: InterconnectSpec, flight: u64) -> Self {
+    pub(crate) fn new(depth: usize, lanes: usize, forward: Transit, backward: Transit) -> Self {
         Self {
-            spec,
-            flight: flight.into(),
+            depth,
+            lanes,
+            forward,
+            backward,
             tokens: VecDeque::new(),
             stats: LinkStats::default(),
         }
@@ -63,7 +74,7 @@ impl Channel {
         self.observe_lanes(0);
     }
 
-    /// A launch always has the latest deadline and goes to an end.
+    /// Each end has a fixed delay, so deadlines increase toward that end.
     /// Thus even after direction changes, traveling words form a prefix
     /// and a suffix around a contiguous block of arrived words. A deep
     /// backlog of arrived words never needs scanning on a stalled edge.
@@ -86,7 +97,7 @@ impl Channel {
     }
 
     fn observe_lanes(&mut self, now: u128) {
-        let lanes = self.spec.lanes();
+        let lanes = self.lanes;
         if lanes > 0 {
             self.stats.peak_busy_lanes = self.stats.peak_busy_lanes.max(self.busy(now));
             self.stats.peak_lane_utilization = self.stats.peak_busy_lanes as f64 / lanes as f64;
@@ -94,14 +105,18 @@ impl Channel {
     }
 
     pub(crate) fn can_send(&self, now: u128) -> bool {
-        self.tokens.len() < self.spec.depth()
-            && (self.spec.lanes() == 0 || self.busy(now) < self.spec.lanes())
+        self.tokens.len() < self.depth && (self.lanes == 0 || self.busy(now) < self.lanes)
     }
 
     pub(crate) fn send(&mut self, dir: Dir, now: u128, word: u32, receiver_period: u64) {
+        let transit = match dir {
+            Dir::Forward => self.forward,
+            Dir::Backward => self.backward,
+        };
+        let flight = u128::from(transit.flight_ps);
         let token = Token {
             word,
-            arrival: now + self.flight,
+            arrival: now + flight,
         };
         match dir {
             Dir::Forward => self.tokens.push_back(token),
@@ -109,9 +124,9 @@ impl Channel {
         }
         self.stats.words += 1;
         self.stats.max_occupancy = self.stats.max_occupancy.max(self.tokens.len());
-        self.stats.energy_pj = self.stats.words as f64 * self.spec.word_pj();
-        self.stats.flight_ps += self.flight;
-        self.stats.flight_cycles += self.flight.div_ceil(u128::from(receiver_period));
+        self.stats.energy_pj = self.stats.words as f64 * transit.word_pj;
+        self.stats.flight_ps += flight;
+        self.stats.flight_cycles += flight.div_ceil(u128::from(receiver_period));
         self.observe_lanes(now);
     }
 

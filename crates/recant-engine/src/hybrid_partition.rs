@@ -195,10 +195,12 @@ pub enum PartitionObjective {
 }
 
 /// One invocation of an ordered pipeline and its inclusive constraints.
+/// The catalogue uses [`StageSpec`]. Already scheduled pipelines can use
+/// [`StagePrices`] directly without inventing catalogue operations.
 #[derive(Clone, Debug, PartialEq)]
-pub struct PipelineSpec {
+pub struct PipelineSpec<T = StageSpec> {
     /// Between one and MAX_STAGES operations.
-    pub stages: Vec<StageSpec>,
+    pub stages: Vec<T>,
     /// Optical symbol rate in hertz.
     pub f_sym_hz: f64,
     /// Boundary costs per vector.
@@ -215,7 +217,7 @@ pub struct PipelineSpec {
     pub min_cumulative_fidelity: Option<f64>,
 }
 
-impl PipelineSpec {
+impl<T> PipelineSpec<T> {
     fn validate(&self) -> Result<(), PartitionError> {
         let b = self.overhead;
         let charges = [

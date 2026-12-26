@@ -25,6 +25,8 @@ mod fft;
 mod gals_fft;
 mod gals_wdm;
 mod grid_harmonic;
+mod hetero_exec;
+mod hetero_report;
 mod hotpaths;
 mod hybrid_codesign;
 mod hybrid_partition;

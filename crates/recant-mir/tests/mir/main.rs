@@ -13,6 +13,7 @@ mod park;
 mod park_env;
 mod programs;
 mod recheck;
+mod target_cost;
 mod trace;
 mod values;
 mod wf_links;

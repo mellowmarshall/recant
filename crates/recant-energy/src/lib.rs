@@ -58,6 +58,7 @@
 //! input's only source is our own simulation ([`Tag::Sim`]); the output
 //! names each such input.
 
+pub mod adiabatic;
 pub mod breakeven;
 pub mod calibrate;
 mod calibrate_render;

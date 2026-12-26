@@ -294,67 +294,31 @@ pub(crate) fn blocks(n: &Node) -> &[usize] {
 }
 
 impl Level {
-    /// Each node's events: a block's own, a loop's whole run.
-    pub(crate) fn weights<const N: usize>(&self, own: &[[u64; N]]) -> Vec<[u64; N]> {
-        self.nodes
-            .iter()
-            .map(|n| match n {
-                Node::Block(b) => own[*b],
-                Node::Loop(lp) => lp.weight(own),
-            })
-            .collect()
-    }
-
-    /// For class `k` and node weights `w`: the most events of a path from
-    /// the entry through each node (none: not reached), and the node it
-    /// comes from.
+    #[doc = "The heaviest path through each node and its predecessor for dimension k."]
+    #[doc = "Carry only k into nested loops so adding targets scales linearly in"]
+    #[doc = "the number of dimensions even across multiple levels of nesting."]
     pub(crate) fn longest<const N: usize>(
         &self,
-        w: &[[u64; N]],
+        own: &[[u64; N]],
         k: usize,
     ) -> (Vec<Option<u64>>, Vec<Option<usize>>) {
-        let none = vec![false; self.nodes.len()];
-        let (into, from) = self.layered(w, k, &none, &none);
-        let from = from.into_iter().map(|f| f.map(|s| s / 2));
-        (
-            into.into_iter().step_by(2).collect(),
-            from.step_by(2).collect(),
-        )
-    }
-
-    /// [`Level::longest`] over the states `2 v + s` of each node `v`: `s`
-    /// is 1 when the path passes a node of `marked` before `v`. So a path
-    /// through a marked node ends at a state of layer 1, or of a marked
-    /// node; with no node marked, layer 1 is never reached. A path
-    /// passes no node of `banned`.
-    fn layered<const N: usize>(
-        &self,
-        w: &[[u64; N]],
-        k: usize,
-        marked: &[bool],
-        banned: &[bool],
-    ) -> (Vec<Option<u64>>, Vec<Option<usize>>) {
-        let n = 2 * self.nodes.len();
-        let mut into: Vec<Option<u64>> = vec![None; n];
-        let mut from: Vec<Option<usize>> = vec![None; n];
-        let mut reach: Vec<Option<u64>> = vec![None; n];
-        reach[2 * self.entry] = Some(0);
-        for &v in self
-            .order
-            .iter()
-            .filter(|&&v| !banned[v] && !matches!(&self.nodes[v], Node::Loop(lp) if lp.unreached()))
-        {
-            for s in [2 * v, 2 * v + 1] {
-                let Some(at) = reach[s] else { continue };
-                let o = at.saturating_add(w[v][k]);
-                into[s] = Some(o);
-                let layer = (s % 2) | usize::from(marked[v]);
-                for &u in &self.succ[v] {
-                    let t = 2 * u + layer;
-                    if reach[t].is_none_or(|x| o > x) {
-                        reach[t] = Some(o);
-                        from[t] = Some(s);
-                    }
+        let mut into = vec![None; self.nodes.len()];
+        let mut from = vec![None; self.nodes.len()];
+        let mut reach = vec![None; self.nodes.len()];
+        reach[self.entry] = Some(0u64);
+        for &v in &self.order {
+            let Some(at) = reach[v] else { continue };
+            let weight = match &self.nodes[v] {
+                Node::Block(b) => own[*b][k],
+                Node::Loop(lp) if lp.unreached() => continue,
+                Node::Loop(lp) => lp.cost_for(own, k, lp.min_n()),
+            };
+            let total = at.saturating_add(weight);
+            into[v] = Some(total);
+            for &u in &self.succ[v] {
+                if reach[u].is_none_or(|x| total > x) {
+                    reach[u] = Some(total);
+                    from[u] = Some(v);
                 }
             }
         }
@@ -383,11 +347,6 @@ impl Level {
 impl Loop {
     fn passes<const N: usize>(&self, own: &[[u64; N]], k: usize, times: u64, out: &mut [u64]) {
         self.passes_for(own, k, self.min_n(), times, out);
-    }
-
-    fn weight<const N: usize>(&self, own: &[[u64; N]]) -> [u64; N] {
-        let n = self.min_n();
-        std::array::from_fn(|k| self.cost_for(own, k, n))
     }
 }
 

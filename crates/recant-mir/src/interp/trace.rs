@@ -32,7 +32,7 @@ impl TraceSite {
 #[doc = "A changed word or park flag (0 live, 1 peak, 2 NullZero)."]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TraceDelta {
-    #[doc = "Variable name, m[address], or park(variable)."]
+    #[doc = "Variable name, `m[address]`, or `park(variable)`."]
     pub target: String,
     #[doc = "Value before the step."]
     pub before: u32,

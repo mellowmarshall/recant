@@ -13,6 +13,7 @@ use recant_sim::optical_budget::{
 use crate::baseline;
 use crate::cases::{Case, all};
 use crate::counters::Counters;
+use crate::kernels::Run;
 use crate::ledger::{Ledger, Mode, Shape, issued_se};
 use crate::map::{MapTelemetry, Mapped};
 use crate::op::Class;
@@ -161,16 +162,8 @@ pub fn select_hybrid_target(
     )
 }
 
-/// Map a finished engine benchmark [`Case`] onto both 2LAL adiabatic tiles and photonic Clements meshes.
-pub fn map_case_hybrid(
-    case: &Case,
-    prices: &Prices,
-    f_sym_hz: f64,
-) -> Result<HybridKernelMapping, String> {
-    if !(f_sym_hz.is_finite() && f_sym_hz > 0.0) {
-        return Err("f_sym_hz must be finite and positive".into());
-    }
-    let eng = &case.run.engine;
+pub(crate) fn map_adiabatic_run(run: &Run, prices: &Prices) -> AdiabaticTileMapping {
+    let eng = &run.engine;
     let counters = eng.counters();
     let shape = Shape::of(eng.array().config());
     let etas = prices.etas();
@@ -182,7 +175,7 @@ pub fn map_case_hybrid(
     let issued_se_total = issued_se(&counters.forward) + issued_se(&counters.backward);
     let mid_energy = 0.5 * (clocked.0 + clocked.1);
     let hops = u128::from(counters.forward.link_words) + u128::from(counters.backward.link_words);
-    let adiabatic_2lal = AdiabaticTileMapping {
+    AdiabaticTileMapping {
         tile_count: shape.pes,
         mesh_wirelength_hops: hops,
         max_channel_congestion: hops.div_ceil(u128::from(shape.link_latches.max(1))),
@@ -200,8 +193,22 @@ pub fn map_case_hybrid(
         area_proxy_mm2: (shape.pes as f64) * 0.008_385,
         provenance_label: prices.label(),
         calibrated: prices.params.calibration.calibrated,
-    };
-    let (mode_count, linear_fit) = infer_photonic_profile(case.key, shape.pes as usize);
+    }
+}
+
+/// Map a finished engine benchmark [`Case`] onto both 2LAL adiabatic tiles and photonic Clements meshes.
+pub fn map_case_hybrid(
+    case: &Case,
+    prices: &Prices,
+    f_sym_hz: f64,
+) -> Result<HybridKernelMapping, String> {
+    if !(f_sym_hz.is_finite() && f_sym_hz > 0.0) {
+        return Err("f_sym_hz must be finite and positive".into());
+    }
+    let adiabatic_2lal = map_adiabatic_run(&case.run, prices);
+    let issued_ops = adiabatic_2lal.issued_ops;
+    let tile_count = adiabatic_2lal.tile_count as usize;
+    let (mode_count, linear_fit) = infer_photonic_profile(case.key, tile_count);
     let photonic_si = map_photonic_mesh(
         mode_count,
         ModulatorTech::ThermoOpticSi,
@@ -253,15 +260,8 @@ pub fn map_rmir_hybrid(
         return Err("f_sym_hz must be finite and positive".into());
     }
     let run = mapped.plan.execute().map_err(|e| format!("{e:?}"))?;
-    let counters = run.engine.counters();
-    let shape = Shape::of(run.engine.array().config());
-    let etas = prices.etas();
-    let eta = etas[etas.len() / 2];
-    let clocked = Ledger::of(counters, &shape, prices, eta, Mode::Clocked).total();
-    let gated = Ledger::of(counters, &shape, prices, eta, Mode::Gated).total();
-    let cycles = (counters.cycles + counters.backward_cycles).max(1);
-    let issued_ops = total_issued_ops(counters);
-    let issued_se_total = issued_se(&counters.forward) + issued_se(&counters.backward);
+    let mapped_run = map_adiabatic_run(&run, prices);
+    let issued_ops = mapped_run.issued_ops;
     let active_tiles = (mapped.lanes.len() * telemetry.sites.unwrap_or(1)).max(1) as u64;
     let wire_hops: u128 = telemetry.stages.iter().map(|s| s.wire_length).sum();
     let max_cong: u128 = telemetry
@@ -270,25 +270,12 @@ pub fn map_rmir_hybrid(
         .map(|s| s.max_channel_congestion)
         .max()
         .unwrap_or(0);
-    let mid_energy = 0.5 * (clocked.0 + clocked.1);
     let adiabatic_2lal = AdiabaticTileMapping {
         tile_count: active_tiles,
         mesh_wirelength_hops: wire_hops,
         max_channel_congestion: max_cong,
-        issued_ops,
-        issued_stage_equivalents: issued_se_total,
-        cycles,
-        clock_hz: prices.hz,
-        tank_recovery_eta: eta,
-        clocked_energy_j_lo: clocked.0,
-        clocked_energy_j_hi: clocked.1,
-        gated_energy_j_lo: gated.0,
-        gated_energy_j_hi: gated.1,
-        energy_per_op_j: mid_energy / (issued_ops as f64),
-        cycle_latency_s: (cycles as f64) / prices.hz,
         area_proxy_mm2: (active_tiles as f64) * 0.008_385,
-        provenance_label: prices.label(),
-        calibrated: prices.params.calibration.calibrated,
+        ..mapped_run
     };
     let (mode_count, _) = infer_photonic_profile(name, mapped.vars + mapped.msize);
     let photonic_si = map_photonic_mesh(
@@ -319,10 +306,13 @@ pub fn map_rmir_hybrid(
     })
 }
 
+pub(crate) fn report_prices() -> Result<Prices, String> {
+    Prices::at(&Tables::committed()?, 10.0e6, "stage2-10MHz")
+}
+
 /// Map all six standard engine report kernels at the stage-2 10 MHz pick and photonic rate `f_sym_hz`.
 pub fn map_all_report_cases(f_sym_hz: f64) -> Result<Vec<HybridKernelMapping>, String> {
-    let tables = Tables::committed()?;
-    let prices = Prices::at(&tables, 10.0e6, "stage2-10MHz")?;
+    let prices = report_prices()?;
     let cases = all().map_err(|e| format!("{e:?}"))?;
     let mut out = Vec::with_capacity(cases.len());
     for c in &cases {

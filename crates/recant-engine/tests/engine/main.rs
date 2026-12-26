@@ -45,6 +45,7 @@ mod map_stdlib_dsp;
 mod map_suite;
 mod map_telemetry;
 mod parity;
+mod photonic_bench;
 mod pool_add;
 mod requant;
 mod reversibility;

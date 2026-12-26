@@ -20,7 +20,7 @@ pub struct Benchmark {
 type Pad = (usize, Edge, i64);
 
 impl Benchmark {
-    fn new(name: &'static str, columns: usize, names: &[&str]) -> Self {
+    pub(crate) fn new(name: &'static str, columns: usize, names: &[&str]) -> Self {
         let islands = names
             .iter()
             .enumerate()
@@ -42,7 +42,7 @@ impl Benchmark {
         }
     }
 
-    fn connect(&mut self, name: &str, tx: Pad, rx: Pad) {
+    pub(crate) fn connect(&mut self, name: &str, tx: Pad, rx: Pad) {
         let mut pad = |(i, edge, offset_um): Pad, kind| {
             let site = &mut self.islands[i];
             let port = format!("{name}_{kind:?}");

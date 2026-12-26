@@ -187,14 +187,14 @@ impl IslandSpec {
         Ok(())
     }
 
-    fn clock(&self, rules: &Rules) -> Result<ClockSummary, String> {
+    pub(crate) fn clock_spec(&self, rules: &Rules) -> ClockTreeSpec {
         let family = if self.phase_count == 4 {
             ClockFamily::Lal2
         } else {
             ClockFamily::S2lal
         };
         let (rows, cols) = self.clock_grid;
-        let spec = ClockTreeSpec::asap7_grid(
+        ClockTreeSpec::asap7_grid(
             &self.name,
             family,
             rows,
@@ -203,7 +203,11 @@ impl IslandSpec {
             self.height_um as f64 * 1000.0 / rows as f64,
             10e-9,
             rules,
-        );
+        )
+    }
+
+    fn clock(&self, rules: &Rules) -> Result<ClockSummary, String> {
+        let spec = self.clock_spec(rules);
         let tree = route_clock_tree(&spec, rules).map_err(|e| e.to_string())?;
         let result = verify_clock_tree(&tree, &spec, rules).map_err(|e| e.to_string())?;
         Ok(ClockSummary {

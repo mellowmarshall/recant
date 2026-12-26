@@ -33,7 +33,7 @@ pub fn render_floorplan_report(
     })
 }
 
-fn quote(text: &str) -> String {
+pub(crate) fn quote(text: &str) -> String {
     escape_json_str(text)
         .replace('<', "\\u003c")
         .replace('>', "\\u003e")
@@ -59,7 +59,7 @@ fn endpoint(p: &Endpoint) -> String {
     )
 }
 
-fn json(name: &str, die: &Floorplan, bus: &WdmRouting) -> String {
+pub(crate) fn json(name: &str, die: &Floorplan, bus: &WdmRouting) -> String {
     let r = die.rules;
     let mut out = format!(
         concat!(
@@ -161,7 +161,7 @@ fn json(name: &str, die: &Floorplan, bus: &WdmRouting) -> String {
 
 /// Encode table separators and Markdown syntax as character references.
 /// Controls become visible escape sequences, never extra lines or cells.
-fn cell(text: &str) -> String {
+pub(crate) fn cell(text: &str) -> String {
     let mut out = String::new();
     for ch in text.chars() {
         if ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}') {

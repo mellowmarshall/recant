@@ -1,7 +1,7 @@
 //! Distributed-RC Elmore delay extraction, inter-phase skew computation, and
 //! fail-closed adiabatic clock-tree signoff.
 
-use super::router::{ClockMetal, PhaseClockTree, RoutedClockTree, check_clock_tree_drc};
+use super::router::{ClockEdge, ClockMetal, PhaseClockTree, RoutedClockTree, check_clock_tree_drc};
 use super::{
     CLOCK_TREE_DELAY_MODEL, CLOCK_TREE_PROVENANCE, CLOCK_TREE_SCHEMA_VERSION, ClockFamily,
     ClockTreeError, ClockTreeSpec, SignoffStatus,
@@ -92,6 +92,23 @@ impl ClockTreeSignoff {
     pub const fn is_pass(&self) -> bool {
         self.status.is_pass()
     }
+}
+
+/// Shared centreline length (µm), wire and downstream via resistances (Ω),
+/// and wire capacitance (F) for timing and distributed netlist extraction.
+pub(crate) fn edge_rc(edge: &ClockEdge, spec: &ClockTreeSpec, r: &Rules) -> (f64, f64, f64, f64) {
+    let length = r.dbu.nm(edge.length_du) * 1e-3;
+    let width = r.dbu.nm(edge.width_du) * 1e-3;
+    let (sheet, fringe) = match edge.metal {
+        ClockMetal::M4 => (spec.m4_r_sq_ohm, spec.m4_c_per_um_f),
+        ClockMetal::M5 => (spec.m5_r_sq_ohm, spec.m5_c_per_um_f),
+    };
+    let via = if edge.downstream_via {
+        spec.r_via_ohm
+    } else {
+        0.0
+    };
+    (length, sheet * (length / width), via, length * fringe)
 }
 
 fn analyze_phase(
@@ -187,25 +204,11 @@ fn analyze_phase(
     let mut c_wire_f = 0.0_f64;
 
     for edge in &phase.edges {
-        let len_um = r.dbu.nm(edge.length_du) * 1e-3;
-        let wid_um = r.dbu.nm(edge.width_du) * 1e-3;
-        let (r_sq, c_per_um) = match edge.metal {
-            ClockMetal::M4 => {
-                m4_um += len_um;
-                (spec.m4_r_sq_ohm, spec.m4_c_per_um_f)
-            }
-            ClockMetal::M5 => {
-                m5_um += len_um;
-                (spec.m5_r_sq_ohm, spec.m5_c_per_um_f)
-            }
-        };
-        let rw = r_sq * (len_um / wid_um);
-        let rv = if edge.downstream_via {
-            spec.r_via_ohm
-        } else {
-            0.0
-        };
-        let cw = len_um * c_per_um;
+        let (len_um, rw, rv, cw) = edge_rc(edge, spec, r);
+        match edge.metal {
+            ClockMetal::M4 => m4_um += len_um,
+            ClockMetal::M5 => m5_um += len_um,
+        }
         r_clk_ohm += rw + rv;
         c_wire_f += cw;
         edge_r_wire.push(rw);

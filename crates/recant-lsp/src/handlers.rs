@@ -249,6 +249,12 @@ impl Session {
                 ));
                 Ok(Json::Null)
             }
+            crate::multiarch_rpc::ARCH_COST_REPORT => {
+                crate::multiarch_rpc::arch_cost_report(&self.analyses, params)
+            }
+            crate::multiarch_rpc::CHARGE_AUDIT => {
+                crate::multiarch_rpc::charge_audit(&self.analyses, params)
+            }
             _ => Err(Fault(-32601, "Method not found")),
         }
     }
@@ -380,6 +386,7 @@ fn capabilities() -> Json {
                     "workspace",
                     object([("fileOperations", crate::rename_files::capability())]),
                 ),
+                ("experimental", crate::multiarch_rpc::capability()),
             ]),
         ),
         (

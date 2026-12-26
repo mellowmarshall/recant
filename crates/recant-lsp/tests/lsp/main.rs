@@ -101,6 +101,8 @@ mod match_quickfix_payloads;
 mod modern_actions;
 mod multi_error_quickfix;
 mod multi_index_aliases_lsp;
+mod multiarch;
+mod multiarch_edges;
 mod nested_struct_receivers;
 mod on_type_formatting;
 mod on_type_formatting_edges;

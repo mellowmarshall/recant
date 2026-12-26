@@ -7,7 +7,7 @@ use recant_ast::diag::{Code, Diagnostic};
 use std::collections::HashSet;
 
 pub(crate) fn check_self_context(node: &Cst, tokens: &[Token]) -> Result<(), Diagnostic> {
-    if node.rule == ImplBlock {
+    if matches!(node.rule, ImplBlock | TraitDefinition) {
         return Ok(());
     }
     if node.rule == Identifier {
@@ -62,7 +62,14 @@ pub(crate) fn extract(tree: &mut Cst, tokens: &mut Vec<Token>) -> Result<(), Dia
     }
     let mut declarations = Vec::new();
     for block in tree.kids.iter_mut().filter(|n| n.rule == ImplBlock) {
-        let owner = Reader::new(tokens).name(kids(block, Identifier)[0])?.text;
+        let Some(owner_id) = kids(block, Identifier).first().copied() else {
+            return Err(Diagnostic::new(
+                Code::UnknownStruct,
+                Reader::new(tokens).span(block),
+                "impl requires a struct or enum name",
+            ));
+        };
+        let owner = Reader::new(tokens).name(owner_id)?.text;
         for item in block
             .kids
             .iter_mut()

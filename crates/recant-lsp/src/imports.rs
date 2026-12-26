@@ -48,8 +48,11 @@ pub(crate) struct Buffer {
 
 impl Source {
     fn new(uri: String, canonical_uri: String, text: String) -> Self {
-        let tokens = lex(&text).tokens;
+        let mut tokens = lex(&text).tokens;
         let modern = recant_syntax::edition::is_modern(&tokens);
+        if modern {
+            tokens = recant_syntax::parse::split_modern_angles(&text, tokens);
+        }
         let rest = match tokens.as_slice() {
             [first, second, tail @ ..]
                 if first.matches_terminal(KW_EDITION) && second.kind == Kind::String =>

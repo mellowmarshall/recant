@@ -1,0 +1,61 @@
+edition "2027"
+
+pub trait Step {
+  const DELTA: u32;
+  fn step(&mut self);
+}
+
+struct AddStep { value: u32 }
+struct XorStep { value: u32 }
+struct Pair<T> { a: T, b: T }
+struct Block<T, const N: usize> { items: [T; N] }
+enum Choice<T> { Empty, Value(T) }
+
+adder: AddStep
+xorer: XorStep
+pair_u32: Pair<u32>
+nested: Pair<Pair<u32>>
+block: Block<u32, 2>
+choice: Choice<u32>
+acc: u32
+
+impl Step for AddStep {
+  const DELTA: u32 = 3
+  fn step(&mut self) {
+    self.value += Self::DELTA
+  }
+}
+
+impl Step for XorStep {
+  const DELTA: u32 = 5
+  fn step(&mut self) {
+    self.value ^= Self::DELTA
+  }
+}
+
+impl<T> Pair<T> {
+  fn swap_fields(&mut self) {
+    self.a <=> self.b
+  }
+}
+
+fn apply_twice<T: Step>(target: &mut T, total: &mut u32) {
+  cant target.step()
+  cant target.step()
+  total += T::DELTA
+}
+
+fn exercise() {
+  cant apply_twice(&mut adder, &mut acc)
+  cant apply_twice(&mut xorer, &mut acc)
+  cant pair_u32.swap_fields()
+  cant nested.swap_fields()
+  block.items[0] += 1
+}
+
+fn main() {
+  cant exercise()
+  recant exercise()
+}
+
+// run: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 0, 0, 0] m [0, 0] -> [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 0, 0, 0] m [0, 0] with fuel 512 with budget 512

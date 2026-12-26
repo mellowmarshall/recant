@@ -314,16 +314,22 @@ impl Parsed {
     }
 }
 
+#[doc = "Split closing `>>` tokens inside balanced Edition 2027 generic angle lists."]
+pub fn split_modern_angles(src: &str, tokens: Vec<Token>) -> Vec<Token> {
+    crate::ed2027_angles::split_angles(src, tokens)
+}
+
 /// Lex and parse `src` into tokens and a concrete syntax tree. When
 /// `allow_header_only` is true (an imported library file), a file with only
 /// imports and declarations (`Rule::ModuleHeader`) is also accepted.
 pub(crate) fn parse_tokens(src: &str, allow_header_only: bool) -> Result<Parsed, Vec<Diagnostic>> {
-    let lexed = lex(src);
-    let toks = &lexed.tokens;
-    edition::check_leading(toks).map_err(|d| vec![d])?;
-    if edition::is_modern(toks) {
+    let mut lexed = lex(src);
+    edition::check_leading(&lexed.tokens).map_err(|d| vec![d])?;
+    if edition::is_modern(&lexed.tokens) {
+        lexed.tokens = crate::ed2027_angles::split_angles(src, lexed.tokens);
         return crate::ed2027_parse::parse(src, lexed, allow_header_only);
     }
+    let toks = &lexed.tokens;
     if let Some(pair) = toks
         .windows(2)
         .find(|p| p[0].text == "const" && p[1].text == "fn")
@@ -389,7 +395,12 @@ pub(crate) fn parse_tokens(src: &str, allow_header_only: bool) -> Result<Parsed,
             Span::point(lexed.end),
             "the parse stopped without a diagnostic",
         )]),
-        _ => Err(bound(ds, r.too_many)),
+        _ => {
+            if let Some((span, message)) = edition::legacy_trait_or_generic(src, toks) {
+                return Err(vec![Diagnostic::new(Code::Syntax, span, message)]);
+            }
+            Err(bound(ds, r.too_many))
+        }
     }
 }
 

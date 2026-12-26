@@ -35,7 +35,9 @@ pub(crate) fn parse(
                 .get(failure.at)
                 .is_some_and(|t| t.kind == Kind::Error)
             {
-                errors.push(syntax(failure.at, &failure.expected, &tokens, src.len()));
+                let err_at = crate::ed2027_angles::missing_const_param(&tokens, failure.at)
+                    .unwrap_or(failure.at);
+                errors.push(syntax(err_at, &failure.expected, &tokens, src.len()));
             }
             errors.sort_by_key(|d| d.span.start);
             return Err(bound(errors, false));
@@ -62,6 +64,17 @@ pub(crate) fn index(src: &str, tokens: &[Token]) -> Cst {
     let mut at = header.as_ref().map_or(0, |h| h.end);
     let mut kids: Vec<_> = header.into_iter().collect();
     while let Some(token) = tokens.get(at) {
+        if (token.matches_terminal("trait")
+            || (token.matches_terminal("pub")
+                && tokens
+                    .get(at + 1)
+                    .is_some_and(|next| next.matches_terminal("trait"))))
+            && let Ok(def) = engine::run(&stream, Rule::TraitDefinition, at)
+        {
+            at = def.end;
+            kids.push(def);
+            continue;
+        }
         if token.matches_terminal("impl")
             && let Some(block) = engine::run(&stream, Rule::ImplBlock, at)
                 .ok()
@@ -103,7 +116,8 @@ pub(crate) fn index(src: &str, tokens: &[Token]) -> Cst {
 fn has_modern_item(tokens: &[Token]) -> bool {
     let mut depth = 0usize;
     for (index, token) in tokens.iter().enumerate() {
-        if token.kind == Kind::Terminal
+        if depth == 0
+            && token.kind == Kind::Terminal
             && matches!(token.text.as_str(), KW_FN | HASH)
             && (index == 0 || tokens[index - 1].text != "const")
         {
@@ -148,13 +162,13 @@ fn partial_impl(stream: &Tokens<'_>, tokens: &[Token], at: usize) -> Option<Cst>
         cursor = params.end;
         kids.push(params);
     }
-    let name = engine::run(stream, Rule::QualifiedName, cursor).ok()?;
-    cursor = name.end;
-    kids.push(name);
-    if let Ok(args) = engine::run(stream, Rule::TypeConstArguments, cursor) {
-        cursor = args.end;
-        kids.push(args);
+    if let Ok(head) = engine::run(stream, Rule::ImplTraitHeader, cursor) {
+        cursor = head.end;
+        kids.push(head);
     }
+    let ty = engine::run(stream, Rule::ModernType, cursor).ok()?;
+    cursor = ty.end;
+    kids.push(ty);
     if tokens.get(cursor)?.text != "{" {
         return None;
     }

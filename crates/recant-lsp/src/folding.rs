@@ -29,6 +29,9 @@ pub(crate) fn find(doc: &Analysis) -> Json {
                     | ConstFunction
                     | StructDefinition
                     | EnumDefinition
+                    | TraitDefinition
+                    | TraitMethodItem
+                    | TraitConstFnItem
                     | ImplBlock
                     | IfStatement
                     | ForStatement

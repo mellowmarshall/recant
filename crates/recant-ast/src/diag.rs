@@ -156,6 +156,20 @@ pub enum Code {
     UndeclaredTrap,
     #[doc = "An unknown or duplicate effect token or clause in needs or fails."]
     UnknownEffect,
+    #[doc = "Wrong generic argument count or kind, or unresolved type parameter."]
+    GenericArity,
+    #[doc = "Cyclic generic type definition or monomorphization depth/instance limit exceeded."]
+    GenericRecursion,
+    #[doc = "A concrete type does not satisfy a required trait bound."]
+    GenericBound,
+    #[doc = "A trait name or trait member does not exist in scope."]
+    UnknownTrait,
+    #[doc = "A trait implementation omits a required item or defines an unknown trait item."]
+    MissingTraitItem,
+    #[doc = "A trait implementation item does not match the trait's signature, type, or effects."]
+    TraitMismatch,
+    #[doc = "Duplicate or overlapping trait implementations for the same trait and type."]
+    DuplicateTraitImpl,
 }
 
 /// The family of a code: the phase that reports it.
@@ -184,6 +198,10 @@ pub enum Kind {
     Visibility,
     #[doc = "The capability and failure effect check (R-EFF)."]
     Effect,
+    #[doc = "The compile-time generic monomorphization check (R-GEN)."]
+    Generic,
+    #[doc = "The static trait declaration and implementation check (R-TRT)."]
+    Trait,
 }
 
 impl Kind {
@@ -200,6 +218,8 @@ impl Kind {
             Kind::Edition => "EDT",
             Kind::Visibility => "VIS",
             Kind::Effect => "EFF",
+            Kind::Generic => "GEN",
+            Kind::Trait => "TRT",
         }
     }
 
@@ -216,6 +236,8 @@ impl Kind {
             Kind::Edition => "edition",
             Kind::Visibility => "visibility",
             Kind::Effect => "effect",
+            Kind::Generic => "generic",
+            Kind::Trait => "trait",
         }
     }
 }

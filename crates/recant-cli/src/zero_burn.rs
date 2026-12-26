@@ -44,13 +44,15 @@ enum Shape {
     /// Lowered under exactly this name (`S::step`, or `S__const_4::step`
     /// for a method of `impl S<4>`).
     Plain(String),
-    /// A const-generic template: lowered under names that start with
-    /// `prefix`, then (for a method of a generic `impl`) name `method`.
+    /// A const-generic or type-generic template: lowered under names matching
+    /// `prefix` (with `__const_` or `__gen_`), then optional `method`.
     Template {
         prefix: String,
         method: Option<String>,
         generic: bool,
     },
+    /// A trait implementation or trait default method lowered under `__trait_*__<method>`.
+    TraitMethod { method: String },
 }
 
 struct Scan<'a> {
@@ -68,30 +70,57 @@ impl Scan<'_> {
                 method,
                 generic,
             } => self.lowered_burning.iter().any(|o| {
-                let Some(rest) = o.strip_prefix(prefix.as_str()) else {
+                let Some(rest) = o
+                    .strip_prefix(&format!("{prefix}__const_"))
+                    .or_else(|| o.strip_prefix(&format!("{prefix}__gen_")))
+                else {
                     return false;
                 };
                 method.as_ref().is_none_or(|m| {
                     rest.contains(&format!("::{m}__const_"))
+                        || rest.contains(&format!("::{m}__gen_"))
                         || (!generic && rest.ends_with(&format!("::{m}")))
                 })
+            }),
+            Shape::TraitMethod { method } => self.lowered_burning.iter().any(|o| {
+                o.contains("__trait_")
+                    && (o.ends_with(&format!("__{method}"))
+                        || o.contains(&format!("__{method}__gen_"))
+                        || o.contains(&format!("__{method}__const_")))
             }),
         }
     }
 }
 
 /// The source name of the lowered procedure `name`: each `::` segment
-/// without its const-generic suffix (`S__const_4::step` is `S::step`).
+/// without its const-generic, type-generic, or trait-method suffix.
 pub(crate) fn display(name: &str) -> String {
-    let strip = |seg: &str| match seg.find("__const_") {
-        Some(i)
-            if seg[i + "__const_".len()..]
+    if let Some((head, tail)) = name.split_once("__trait_")
+        && let Some((_, method)) = tail.rsplit_once("__")
+    {
+        let clean_method = method
+            .split_once("__gen_")
+            .or_else(|| method.split_once("__const_"))
+            .map_or(method, |(m, _)| m);
+        let owner = head
+            .strip_prefix("n_")
+            .and_then(|s| s.split_once('_').map(|(_, rest)| rest))
+            .or_else(|| head.strip_prefix("s_"))
+            .unwrap_or(head);
+        return format!("{owner}::{clean_method}");
+    }
+    let strip = |seg: &str| {
+        if let Some(i) = seg.find("__const_")
+            && seg[i + "__const_".len()..]
                 .bytes()
-                .all(|b| b.is_ascii_digit() || b == b'_') =>
+                .all(|b| b.is_ascii_digit() || b == b'_')
         {
-            seg[..i].to_owned()
+            return seg[..i].to_owned();
         }
-        _ => seg.to_owned(),
+        if let Some(i) = seg.find("__gen_") {
+            return seg[..i].to_owned();
+        }
+        seg.to_owned()
     };
     name.split("::").map(strip).collect::<Vec<_>>().join("::")
 }
@@ -189,17 +218,18 @@ fn literal(text: &str) -> Option<u32> {
     }
 }
 
-/// The type of an `impl` block: plain (`impl S`), concrete (`impl S<4>`,
-/// as its lowered key) or a template (`impl<const N: u32> S<N>`).
+/// The type of an `impl` or `trait` block: plain (`impl S`), concrete (`impl S<4>`),
+/// generic template (`impl<const N: u32> S<N>` / `impl<T> Pair<T>`), or trait impl/def.
 enum Owner {
     Plain(String),
     Concrete(String),
     Template(String),
+    Trait(String),
 }
 
 fn shape(owner: Option<&Owner>, name: &str, generic: bool) -> Shape {
     let fn_template = |prefix: String| Shape::Template {
-        prefix: format!("{prefix}__const_"),
+        prefix,
         method: None,
         generic,
     };
@@ -211,9 +241,12 @@ fn shape(owner: Option<&Owner>, name: &str, generic: bool) -> Shape {
         (Some(Owner::Concrete(key)), false) => Shape::Plain(format!("{key}::{name}")),
         (Some(Owner::Concrete(key)), true) => fn_template(format!("{key}::{name}")),
         (Some(Owner::Template(ty)), _) => Shape::Template {
-            prefix: format!("{ty}__const_"),
+            prefix: ty.clone(),
             method: Some(name.to_owned()),
             generic,
+        },
+        (Some(Owner::Trait(_)), _) => Shape::TraitMethod {
+            method: name.to_owned(),
         },
     }
 }
@@ -228,7 +261,7 @@ fn visit(proc: &Cst, tokens: &[Token], owner: Option<&Owner>, scan: &mut Scan<'_
     let mut spans = Vec::new();
     burn_spans(proc, tokens, &mut spans);
     let label = match owner {
-        Some(Owner::Plain(ty) | Owner::Concrete(ty) | Owner::Template(ty)) => {
+        Some(Owner::Plain(ty) | Owner::Concrete(ty) | Owner::Template(ty) | Owner::Trait(ty)) => {
             format!("{}::{name}", display(ty))
         }
         None => name,
@@ -239,6 +272,15 @@ fn visit(proc: &Cst, tokens: &[Token], owner: Option<&Owner>, scan: &mut Scan<'_
 }
 
 fn impl_owner(node: &Cst, tokens: &[Token]) -> Option<Owner> {
+    if has(node, Rule::ImplTraitHeader) {
+        let ty = node
+            .kids
+            .iter()
+            .find(|k| k.rule == Rule::ModernType)
+            .map(|ty| node_text(ty, tokens))
+            .or_else(|| first_name(node, tokens))?;
+        return Some(Owner::Trait(ty));
+    }
     let ty = first_name(node, tokens)?;
     let args = node
         .kids
@@ -254,9 +296,31 @@ fn impl_owner(node: &Cst, tokens: &[Token]) -> Option<Owner> {
     })
 }
 
+fn visit_trait(node: &Cst, tokens: &[Token], scan: &mut Scan<'_>) {
+    let Some(tr_name) = first_name(node, tokens) else {
+        return;
+    };
+    let owner = Owner::Trait(tr_name);
+    for item in &node.kids {
+        if item.rule == Rule::TraitMethodItem {
+            visit(item, tokens, Some(&owner), scan);
+        }
+    }
+}
+
 fn unlowered(tree: &Cst, tokens: &[Token], scan: &mut Scan<'_>) {
     for node in &tree.kids {
         match node.rule {
+            Rule::ModuleHeader => {
+                for decl in &node.kids {
+                    for inner in &decl.kids {
+                        if inner.rule == Rule::TraitDefinition {
+                            visit_trait(inner, tokens, scan);
+                        }
+                    }
+                }
+            }
+            Rule::TraitDefinition => visit_trait(node, tokens, scan),
             Rule::Procedure => visit(node, tokens, None, scan),
             Rule::ImplBlock => {
                 let owner = impl_owner(node, tokens);

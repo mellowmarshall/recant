@@ -25,7 +25,9 @@ pub(crate) fn private_diag(name: &str, span: Span, kind: &str, module: &str) -> 
 
 pub(crate) fn strip_const_owner(name: &str) -> Option<String> {
     let (owner, member) = name.rsplit_once("::")?;
-    let (base, _) = owner.split_once("__const_")?;
+    let (base, _) = owner
+        .split_once("__const_")
+        .or_else(|| owner.split_once("__gen_"))?;
     Some(format!("{base}::{member}"))
 }
 
@@ -63,6 +65,7 @@ pub(crate) fn check_refs(
     inaccessible: &HashMap<&str, (&'static str, &str)>,
     own: &OwnDecls,
     bound: &HashSet<String>,
+    type_bound: &HashSet<String>,
     errors: &mut Vec<Diagnostic>,
 ) {
     let reader = Reader::new(tokens);
@@ -70,6 +73,7 @@ pub(crate) fn check_refs(
         let ids = kids(node, Identifier);
         if ids.len() >= 2
             && let (Ok(first), Ok(second)) = (reader.name(ids[0]), reader.name(ids[1]))
+            && !type_bound.contains(&first.text)
         {
             let full = format!("{}::{}", first.text, second.text);
             if !own.values.contains(&full)
@@ -91,7 +95,7 @@ pub(crate) fn check_refs(
             }
         }
     }
-    let (mut scope, local, mut matched) = enter_scope(node, tokens, bound);
+    let (mut scope, tscope, local, mut matched) = enter_scope(node, tokens, bound, type_bound);
     let parent = node.rule;
     let indexed_method = parent == MethodTarget && !kids(node, Place).is_empty();
     let type_pos = is_type_reference(parent);
@@ -100,7 +104,17 @@ pub(crate) fn check_refs(
     for child in &node.kids {
         if child.rule == Identifier {
             if let Ok(name) = reader.name(child)
-                && is_reference(parent, id_index, indexed_method, scope.contains(&name.text))
+                && is_reference(
+                    parent,
+                    id_index,
+                    indexed_method,
+                    scope.contains(&name.text),
+                    tscope.contains(&name.text),
+                )
+                && !name
+                    .text
+                    .rsplit_once("::")
+                    .is_some_and(|(head, _)| tscope.contains(head))
                 && !shadowed_by_own(&name.text, own, type_pos)
                 && let Some((kind, module)) = lookup_inaccessible(&name.text, inaccessible)
             {
@@ -127,7 +141,15 @@ pub(crate) fn check_refs(
             if child.rule == ConstBlock {
                 child_scope.extend(std::mem::take(&mut matched));
             }
-            check_refs(child, tokens, inaccessible, own, &child_scope, errors);
+            check_refs(
+                child,
+                tokens,
+                inaccessible,
+                own,
+                &child_scope,
+                &tscope,
+                errors,
+            );
             if matches!(parent, Statements | ConstBlock)
                 && matches!(child.rule, Statement | ConstStatement)
                 && child

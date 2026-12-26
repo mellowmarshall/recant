@@ -28,6 +28,7 @@ pub(crate) fn check(tree: &Cst, tokens: &[Token], imports: &[Import]) -> Result<
     let declarations = header_kids(tree, Declaration)
         .into_iter()
         .filter_map(|d| d.kids.first())
+        .chain(kids(tree, TraitDefinition))
         .chain(kids(tree, Procedure));
     for decl in declarations {
         let ids = kids(decl, Identifier);
@@ -67,6 +68,7 @@ pub(crate) fn qualify(
         exports,
         private_aliases,
         &HashSet::new(),
+        &HashSet::new(),
     );
 }
 
@@ -102,6 +104,7 @@ fn bind(node: &Cst, tokens: &[Token], bound: &mut HashSet<String>) {
             | ConstFunctionParameter
             | ConstNamePattern
             | ConstParameter
+            | TypeParameter
             | LocalStatement
             | LetStatement
             | ForStatement
@@ -180,8 +183,10 @@ fn visit(
     exports: &HashSet<String>,
     private_aliases: &PrivateAliases,
     bound: &HashSet<String>,
+    type_bound: &HashSet<String>,
 ) {
     let mut scope = bound.clone();
+    let mut tscope = type_bound.clone();
     if node.rule == ImplBlock {
         for method in node
             .kids
@@ -197,10 +202,18 @@ fn visit(
     }
     if matches!(
         node.rule,
-        ConstFunction | Procedure | StructDefinition | EnumDefinition | ImplBlock
+        ConstFunction
+            | Procedure
+            | StructDefinition
+            | EnumDefinition
+            | ImplBlock
+            | TraitDefinition
+            | TraitMethodItem
+            | TraitConstFnItem
     ) {
         for params in kids(node, ConstParameters) {
             bind(params, tokens, &mut scope);
+            crate::visibility_isolate::bind_type_params(params, tokens, &mut tscope);
         }
         for params in kids(node, ConstFunctionParameters) {
             bind(params, tokens, &mut scope);
@@ -261,13 +274,16 @@ fn visit(
                     | TypeAlias
                     | StructDefinition
                     | EnumDefinition
+                    | TraitDefinition
                     | Procedure
             ) && id_index == 0
                 && name.text != "main";
             let reference = match parent {
                 ConstStructPattern | ConstRecordLiteral | StructDeclaration | EnumDeclaration
-                | ModernNamedType | ImplBlock | AssociatedTarget | ConstCall | CallStatement
-                | UncallStatement | VariantTag => id_index == 0,
+                | ModernNamedType | ImplBlock | ImplTraitHeader | TraitBound | AssociatedTarget
+                | ConstCall | CallStatement | UncallStatement | VariantTag => {
+                    id_index == 0 && !tscope.contains(&name.text)
+                }
                 ConstWord | ConstAtom | ScalarPatternAtom => !scope.contains(&name.text),
                 Place | ByteLength | MethodTarget | ConstReceiver | ConstFieldReceiver => {
                     id_index == 0 && !indexed_method && !scope.contains(&name.text)
@@ -283,6 +299,7 @@ fn visit(
                 }
             } else if reference {
                 if let Some((head, tail)) = name.text.split_once("::")
+                    && !tscope.contains(head)
                     && let Some((target_prefix, target_exports)) = private_aliases.get(head)
                     && (target_exports.contains(tail)
                         || tail
@@ -291,6 +308,10 @@ fn visit(
                 {
                     replace_name(child, tokens, format!("{target_prefix}{tail}"));
                 } else if !prefix.is_empty()
+                    && !name
+                        .text
+                        .split_once("::")
+                        .is_some_and(|(head, _)| tscope.contains(head))
                     && (exports.contains(&name.text)
                         || name
                             .text
@@ -321,6 +342,7 @@ fn visit(
                 exports,
                 private_aliases,
                 &child_scope,
+                &tscope,
             );
             if matches!(parent, Statements | ConstBlock)
                 && matches!(child.rule, Statement | ConstStatement)
@@ -354,9 +376,15 @@ pub(crate) fn exports(tree: &Cst, tokens: &[Token]) -> HashSet<String> {
         .filter(|d| {
             matches!(
                 d.rule,
-                ConstFunction | ConstDeclaration | TypeAlias | StructDefinition | EnumDefinition
+                ConstFunction
+                    | ConstDeclaration
+                    | TypeAlias
+                    | StructDefinition
+                    | EnumDefinition
+                    | TraitDefinition
             )
         })
+        .chain(kids(tree, TraitDefinition))
         .chain(kids(tree, Procedure))
         .filter_map(|d| {
             kids(d, Identifier)

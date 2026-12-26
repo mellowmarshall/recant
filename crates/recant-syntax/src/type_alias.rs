@@ -338,6 +338,7 @@ pub(crate) fn expand(
     if matches!(node.rule, TupleVariant | VariantField) {
         crate::enum_records::expand_types(node, tokens, aliases)?;
     }
+    crate::ed2027_angles::check_slice_scalar(node, tokens, aliases)?;
     if node.rule == ModernScalarType {
         let span = Reader::new(tokens).span(node);
         let alias = read_type(node, &Reader::new(tokens), &mut |name, span| {

@@ -62,6 +62,7 @@ pub(crate) fn check_and_isolate(
             &inaccessible,
             &own,
             &HashSet::new(),
+            &HashSet::new(),
             &mut mod_errs,
         );
         for d in mod_errs {
@@ -83,6 +84,7 @@ pub(crate) fn check_and_isolate(
             &root_inaccessible,
             &root_own,
             &HashSet::new(),
+            &HashSet::new(),
             errors,
         );
     }
@@ -91,7 +93,14 @@ pub(crate) fn check_and_isolate(
             if vis[idx].has_pub && !vis[idx].private_top.is_empty() {
                 let prefix = format!("$priv{idx}::");
                 let names: HashSet<String> = vis[idx].private_top.keys().cloned().collect();
-                isolate_private(&mut m.cst, &mut m.tokens, &prefix, &names, &HashSet::new());
+                isolate_private(
+                    &mut m.cst,
+                    &mut m.tokens,
+                    &prefix,
+                    &names,
+                    &HashSet::new(),
+                    &HashSet::new(),
+                );
             }
         }
     }
@@ -176,6 +185,7 @@ fn top_kind(rule: Rule) -> Option<&'static str> {
         TypeAlias => Some("type alias"),
         StructDefinition => Some("struct"),
         EnumDefinition => Some("enum"),
+        TraitDefinition => Some("trait"),
         _ => None,
     }
 }
@@ -202,6 +212,17 @@ fn collect_module(tree: &Cst, tokens: &[Token]) -> ModuleVis {
         has_pub |= pub_flag;
         all_top.push((name.text, kind, pub_flag));
     }
+    for tr in kids(tree, TraitDefinition) {
+        let Some(id) = kids(tr, Identifier).first().copied() else {
+            continue;
+        };
+        let Ok(name) = reader.name(id) else {
+            continue;
+        };
+        let pub_flag = is_pub(tr);
+        has_pub |= pub_flag;
+        all_top.push((name.text, "trait", pub_flag));
+    }
     for proc in kids(tree, Procedure) {
         let Some(id) = kids(proc, Identifier).first().copied() else {
             continue;
@@ -216,6 +237,9 @@ fn collect_module(tree: &Cst, tokens: &[Token]) -> ModuleVis {
         }
     }
     for block in kids(tree, ImplBlock) {
+        if !kids(block, ImplTraitHeader).is_empty() {
+            continue;
+        }
         let Some(owner_id) = kids(block, Identifier).first().copied() else {
             continue;
         };
@@ -280,11 +304,21 @@ fn collect_own_decls(tree: &Cst, tokens: &[Token]) -> OwnDecls {
         if let Some(id) = id
             && let Ok(name) = reader.name(id)
         {
-            if matches!(node.rule, StructDefinition | EnumDefinition | TypeAlias) {
+            if matches!(
+                node.rule,
+                StructDefinition | EnumDefinition | TypeAlias | TraitDefinition
+            ) {
                 own.types.insert(name.text);
             } else {
                 own.values.insert(name.text);
             }
+        }
+    }
+    for tr in kids(tree, TraitDefinition) {
+        if let Some(id) = kids(tr, Identifier).first()
+            && let Ok(name) = reader.name(id)
+        {
+            own.types.insert(name.text);
         }
     }
     for proc in kids(tree, Procedure) {
@@ -295,6 +329,9 @@ fn collect_own_decls(tree: &Cst, tokens: &[Token]) -> OwnDecls {
         }
     }
     for block in kids(tree, ImplBlock) {
+        if !kids(block, ImplTraitHeader).is_empty() {
+            continue;
+        }
         let Ok(owner) = kids(block, Identifier)
             .first()
             .ok_or(())

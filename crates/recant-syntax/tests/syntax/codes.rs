@@ -34,6 +34,8 @@ fn rows_are_in_code_order_and_identifiers_are_distinct() {
         Kind::Edition,
         Kind::Visibility,
         Kind::Effect,
+        Kind::Generic,
+        Kind::Trait,
     ] {
         let numbers: Vec<u16> = CODES
             .iter()

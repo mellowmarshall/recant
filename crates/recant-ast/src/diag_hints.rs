@@ -151,6 +151,27 @@ impl Code {
             Code::UnknownEffect => {
                 "use valid `needs` capabilities (`Burn`, `Horizon`, `Memory`, `Park`) and `fails` trap domains (`Bounds`, `DivZero`, `Assert`, `Horizon`, `Frame`) without duplicates"
             }
+            Code::GenericArity => {
+                "pass explicit matching type and const arguments in `<...>` or `::<...>` so every generic parameter resolves uniquely"
+            }
+            Code::GenericRecursion => {
+                "break cyclic generic type definitions and polymorphic recursion so monomorphization stays within the static bound"
+            }
+            Code::GenericBound => {
+                "implement the required trait for the concrete type argument with `impl Trait for Type`, or relax the bound"
+            }
+            Code::UnknownTrait => {
+                "declare `trait Name { ... }` in scope (or mark it `pub trait` in its module) and spell the trait and item names accurately"
+            }
+            Code::MissingTraitItem => {
+                "implement every required method and associated constant of the trait, and remove items not declared by the trait"
+            }
+            Code::TraitMismatch => {
+                "match the trait item's parameter count, borrow modes, secrecy, types, return type, and `needs`/`fails` effects"
+            }
+            Code::DuplicateTraitImpl => {
+                "keep at most one `impl Trait for Type` for each concrete type and remove overlapping generic trait implementations"
+            }
         }
     }
 }

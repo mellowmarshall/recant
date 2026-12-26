@@ -289,16 +289,22 @@ impl Analysis {
                 self.named(file, token.span.start, &token.text, Some(Class::Procedure))
             }
             Some("as") => self.named(file, token.span.start, &token.text, Some(Class::TypeAlias)),
+            Some("trait") => self.named(file, token.span.start, &token.text, Some(Class::Trait)),
             Some("struct") => self.named(file, token.span.start, &token.text, Some(Class::Struct)),
             Some("enum") => self.named(file, token.span.start, &token.text, Some(Class::Enum)),
             Some("::") => self
                 .variants(file, index.checked_sub(2)?, token.span.start)?
                 .find(|variant| variant.symbol.name == token.text),
+            _ if next == Some("for") => self
+                .named(file, token.span.start, &token.text, Some(Class::Trait))
+                .or_else(|| self.named(file, token.span.start, &token.text, None)),
             _ if qualified_member => self
                 .named(file, token.span.start, &token.text, Some(Class::Enum))
                 .or_else(|| self.named(file, token.span.start, &token.text, Some(Class::Struct)))
+                .or_else(|| self.named(file, token.span.start, &token.text, Some(Class::Trait)))
+                .or_else(|| self.named(file, token.span.start, &token.text, Some(Class::TypeAlias)))
                 .or_else(|| {
-                    self.named(file, token.span.start, &token.text, Some(Class::TypeAlias))
+                    self.named(file, token.span.start, &token.text, Some(Class::TypeParam))
                 }),
             _ if receiver => self.named_matching(file, token.span.start, &token.text, |symbol| {
                 matches!(symbol.class, Class::Variable | Class::Array | Class::Const)

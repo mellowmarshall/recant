@@ -80,6 +80,7 @@ fn build_program_inner(
         return Err(recant_ast::diag::sorted_unique(errors));
     }
     let doc_types = crate::doc_surface::generic_names(file.capture_doc, &tree, &tokens, &modules);
+    crate::type_generics::prepare(&mut tree, &mut tokens, &mut modules)?;
     crate::const_generic_types::prepare(&mut tree, &mut tokens, &mut modules)?;
     crate::const_generic_impls::lower_modules(&mut tree, &mut tokens, &mut modules)?;
     let mut initial_layout = vis.around(|| resolve_module_decls(&mut modules, &mut errors));

@@ -57,7 +57,9 @@ pub(crate) fn symbolic(expr: &ConstExpr, layout: &StructLayout) -> Option<Option
 }
 
 pub(crate) fn alias(text: &str, span: Span) -> Result<crate::type_alias::Alias, Diagnostic> {
-    let mut lexed = crate::lexer::lex(&format!("edition \"2027\" {text}"));
+    let prefixed = format!("edition \"2027\" {text}");
+    let mut lexed = crate::lexer::lex(&prefixed);
+    lexed.tokens = crate::ed2027_angles::split_angles(&prefixed, lexed.tokens);
     for token in &mut lexed.tokens {
         token.span = span;
     }

@@ -8,6 +8,7 @@ mod control_patterns;
 mod corpus;
 mod dash_replace;
 mod ed2027_layout;
+mod generics_and_traits;
 mod json_output;
 mod round_trip;
 mod runtime_types;

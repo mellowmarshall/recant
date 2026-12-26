@@ -1,19 +1,15 @@
 use crate::doc::{ConstFnDoc, ProcDoc};
-use crate::doc_extract::{kid, kids, tok_text};
+use crate::doc_extract::{kid, kids, spaced_text, tok_text};
 use recant_syntax::engine::Cst;
 use recant_syntax::grammar::Rule;
 use recant_syntax::lexer::Token;
 
 pub(crate) fn arguments(node: &Cst, tokens: &[Token]) -> String {
-    let parts: Vec<_> = kids(node, Rule::ConstWord)
-        .into_iter()
-        .map(|n| {
-            tokens[n.start..n.end]
-                .iter()
-                .map(|t| t.text.as_str())
-                .collect::<Vec<_>>()
-                .join(" ")
-        })
+    let parts: Vec<_> = node
+        .kids
+        .iter()
+        .filter(|n| matches!(n.rule, Rule::ConstWord | Rule::ModernType))
+        .map(|n| spaced_text(tokens, n))
         .collect();
     format!("<{}>", parts.join(", "))
 }
@@ -22,10 +18,11 @@ fn parameters(node: &Cst, tokens: &[Token]) -> String {
     let Some(params) = kid(node, Rule::ConstParameters) else {
         return String::new();
     };
-    let names: Vec<_> = kids(params, Rule::ConstParameter)
-        .into_iter()
-        .filter_map(|p| kid(p, Rule::Identifier))
-        .map(|n| format!("const {}: u32", tok_text(tokens, n)))
+    let names: Vec<_> = params
+        .kids
+        .iter()
+        .filter(|p| matches!(p.rule, Rule::ConstParameter | Rule::TypeParameter))
+        .map(|p| spaced_text(tokens, p))
         .collect();
     format!("<{}>", names.join(", "))
 }
@@ -42,19 +39,33 @@ pub(crate) fn type_signature(node: &Cst, tokens: &[Token]) -> String {
     format!("{kind} {name}{}", parameters(node, tokens))
 }
 
+fn block_owner(block: &Cst, tokens: &[Token]) -> Option<String> {
+    if let Some(id) = kid(block, Rule::Identifier) {
+        return Some(tok_text(tokens, id));
+    }
+    kid(block, Rule::ModernType).map(|ty| spaced_text(tokens, ty))
+}
+
 fn generic_blocks<'t>(tree: &'t Cst, tokens: &[Token]) -> Vec<(&'t Cst, String, String)> {
     kids(tree, Rule::ImplBlock)
         .into_iter()
         .filter(|block| {
             kid(block, Rule::ConstParameters).is_some()
                 || kid(block, Rule::TypeConstArguments).is_some()
+                || kid(block, Rule::ImplTraitHeader).is_some()
         })
         .filter_map(|block| {
-            let owner = tok_text(tokens, kid(block, Rule::Identifier)?);
+            let owner = block_owner(block, tokens)?;
             let args = kid(block, Rule::TypeConstArguments)
                 .map(|a| arguments(a, tokens))
                 .unwrap_or_default();
-            let head = format!("impl{} {owner}{args}", parameters(block, tokens));
+            let trait_head = kid(block, Rule::ImplTraitHeader)
+                .map(|h| format!("{} ", spaced_text(tokens, h)))
+                .unwrap_or_default();
+            let head = format!(
+                "impl{} {trait_head}{owner}{args}",
+                parameters(block, tokens)
+            );
             Some((block, owner, head))
         })
         .collect()
@@ -123,7 +134,7 @@ pub(crate) fn constants(
 ) {
     let lines = recant_ast::span::Lines::new(source);
     for block in kids(tree, Rule::ImplBlock) {
-        let Some(owner) = kid(block, Rule::Identifier) else {
+        let Some(owner) = block_owner(block, tokens) else {
             continue;
         };
         for constant in kids(block, Rule::ConstDeclaration) {
@@ -136,7 +147,7 @@ pub(crate) fn constants(
             let start = tokens[expr.start].span.start;
             let end = tokens[expr.end - 1].span.end;
             docs.push(crate::doc::ConstDoc {
-                name: format!("{}::{}", tok_text(tokens, owner), tok_text(tokens, name)),
+                name: format!("{owner}::{}", tok_text(tokens, name)),
                 expr: source[start..end]
                     .split_whitespace()
                     .collect::<Vec<_>>()

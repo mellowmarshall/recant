@@ -15,6 +15,7 @@ pub(crate) fn bind_locals(node: &Cst, tokens: &[Token], bound: &mut HashSet<Stri
             | ConstFunctionParameter
             | ConstNamePattern
             | ConstParameter
+            | TypeParameter
             | LocalStatement
             | LetStatement
             | ForStatement
@@ -55,18 +56,43 @@ fn collect_pattern_bindings(node: &Cst, tokens: &[Token], out: &mut HashSet<Stri
     }
 }
 
+pub(crate) fn bind_type_params(node: &Cst, tokens: &[Token], out: &mut HashSet<String>) {
+    for tp in kids(node, TypeParameter) {
+        if let Some(id) = kids(tp, Identifier).first()
+            && let Ok(name) = Reader::new(tokens).name(id)
+        {
+            out.insert(name.text);
+        }
+    }
+}
+
 pub(crate) fn enter_scope(
     node: &Cst,
     tokens: &[Token],
     bound: &HashSet<String>,
-) -> (HashSet<String>, HashSet<String>, HashSet<String>) {
+    type_bound: &HashSet<String>,
+) -> (
+    HashSet<String>,
+    HashSet<String>,
+    HashSet<String>,
+    HashSet<String>,
+) {
     let mut scope = bound.clone();
+    let mut tscope = type_bound.clone();
     if matches!(
         node.rule,
-        ConstFunction | Procedure | StructDefinition | EnumDefinition | ImplBlock
+        ConstFunction
+            | Procedure
+            | StructDefinition
+            | EnumDefinition
+            | ImplBlock
+            | TraitDefinition
+            | TraitMethodItem
+            | TraitConstFnItem
     ) {
         for params in kids(node, ConstParameters) {
             bind_locals(params, tokens, &mut scope);
+            bind_type_params(params, tokens, &mut tscope);
         }
         for params in kids(node, ConstFunctionParameters) {
             bind_locals(params, tokens, &mut scope);
@@ -107,7 +133,7 @@ pub(crate) fn enter_scope(
             bind_locals(pattern, tokens, &mut local);
         }
     }
-    (scope, local, matched)
+    (scope, tscope, local, matched)
 }
 
 pub(crate) fn is_reference(
@@ -115,11 +141,14 @@ pub(crate) fn is_reference(
     id_index: usize,
     indexed_method: bool,
     shadowed: bool,
+    type_shadowed: bool,
 ) -> bool {
     match parent {
         ConstStructPattern | ConstRecordLiteral | StructDeclaration | EnumDeclaration
-        | ModernNamedType | ImplBlock | AssociatedTarget | ConstCall | CallStatement
-        | UncallStatement | VariantTag => id_index == 0,
+        | ModernNamedType | ImplBlock | ImplTraitHeader | TraitBound | AssociatedTarget
+        | ConstCall | CallStatement | UncallStatement | VariantTag => {
+            id_index == 0 && !type_shadowed
+        }
         ConstWord | ConstAtom | ScalarPatternAtom => !shadowed,
         Place | ByteLength | MethodTarget | ConstReceiver | ConstFieldReceiver => {
             id_index == 0 && !indexed_method && !shadowed
@@ -137,6 +166,8 @@ pub(crate) fn is_type_reference(parent: Rule) -> bool {
             | EnumDeclaration
             | ModernNamedType
             | ImplBlock
+            | ImplTraitHeader
+            | TraitBound
     )
 }
 
@@ -161,8 +192,9 @@ pub(crate) fn isolate_private(
     prefix: &str,
     private_names: &HashSet<String>,
     bound: &HashSet<String>,
+    type_bound: &HashSet<String>,
 ) {
-    let (mut scope, local, mut matched) = enter_scope(node, tokens, bound);
+    let (mut scope, tscope, local, mut matched) = enter_scope(node, tokens, bound, type_bound);
     if node.rule == ImplBlock {
         for item in node
             .kids
@@ -190,11 +222,17 @@ pub(crate) fn isolate_private(
                         | TypeAlias
                         | StructDefinition
                         | EnumDefinition
+                        | TraitDefinition
                         | Procedure
                 ) && id_index == 0
                     && name.text != MAIN;
-                let reference =
-                    is_reference(parent, id_index, indexed_method, scope.contains(&name.text));
+                let reference = is_reference(
+                    parent,
+                    id_index,
+                    indexed_method,
+                    scope.contains(&name.text),
+                    tscope.contains(&name.text),
+                );
                 if declaration
                     && !(matches!(parent, Procedure | ConstDeclaration | ConstFunction)
                         && bound.contains(&name.text))
@@ -206,6 +244,7 @@ pub(crate) fn isolate_private(
                     if private_names.contains(&name.text) {
                         replace_ident(child, tokens, format!("{prefix}{}", name.text));
                     } else if let Some((head, _)) = name.text.rsplit_once("::")
+                        && !tscope.contains(head)
                         && private_names.contains(head)
                     {
                         replace_ident(child, tokens, format!("{prefix}{}", name.text));
@@ -233,7 +272,7 @@ pub(crate) fn isolate_private(
             if child.rule == ConstBlock {
                 child_scope.extend(std::mem::take(&mut matched));
             }
-            isolate_private(child, tokens, prefix, private_names, &child_scope);
+            isolate_private(child, tokens, prefix, private_names, &child_scope, &tscope);
             if matches!(parent, Statements | ConstBlock)
                 && matches!(child.rule, Statement | ConstStatement)
                 && child

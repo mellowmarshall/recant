@@ -587,15 +587,24 @@ right parenthesis = ")" ;
 (* ---------------------------------------------------------------- *)
 
 modern program = modern module header, modern item, { modern item } ;
-modern item = impl block | modern procedure ;
-impl block = "impl", [ const parameters ], qualified name, [ type const arguments ], left brace, { impl item }, right brace ;
+modern item = trait definition | impl block | modern procedure ;
+impl block = "impl", [ const parameters ], ( impl trait header, modern type | qualified name, [ type const arguments ] ), left brace, { impl item, { semicolon } }, right brace ;
+impl trait header = qualified name, [ type const arguments ], "for" ;
 impl item = modern const declaration | const function | modern procedure ;
+
+trait definition = [ visibility ], "trait", identifier, [ const parameters ], left brace,
+                   { trait item, { semicolon } },
+                   right brace ;
+trait item = trait const fn item | trait const item | trait method item ;
+trait const item = [ visibility ], "const", identifier, [ colon, modern type ], [ assign, const array value ] ;
+trait const fn item = [ visibility ], "const", "fn", identifier, [ const parameters ], const function parameters, thin arrow, modern type, [ const block ] ;
+trait method item = { attribute }, [ visibility ], "fn", identifier, [ const parameters ], modern parameter list, { effect clause | contract clause }, [ modern block ] ;
 
 modern module header = [ modern edition ], { modern import }, { modern declaration } ;
 
 modern edition = edition declaration, modern boundary ;
 modern import = import declaration, modern boundary ;
-modern declaration = ( const assert | const function | type alias | modern struct definition | modern enum definition | modern typed declaration
+modern declaration = ( const assert | const function | type alias | trait definition | modern struct definition | modern enum definition | modern typed declaration
                      | modern const declaration | enum declaration | struct declaration
                      | array declaration | variable declaration ), modern boundary ;
 
@@ -695,7 +704,7 @@ modern let = "let", [ secret qualifier ],
 modern type = [ secret qualifier ], ( modern tuple type | modern array type | scalar type | modern named type ) ;
 modern array type = left bracket, ( modern tuple type | modern array type | modern scalar type ), semicolon, const word, right bracket ;
 modern named type = [ "struct" | "enum" ], qualified name, [ type const arguments ] ;
-type const arguments = less, const word, { comma, const word }, greater ;
+type const arguments = less, ( const word, ( [ less ] - less ) | modern type ), { comma, ( const word, ( [ less ] - less ) | modern type ) }, greater ;
 
 modern struct definition = [ visibility ], "struct", identifier, [ const parameters ], left brace, modern fields, right brace ;
 modern fields = modern field, { comma, modern field }, [ comma ] ;
@@ -713,7 +722,7 @@ modern procedure head = { attribute }, [ visibility ], "fn", identifier, [ const
 modern parameter list = left parenthesis, [ modern parameter, { comma, modern parameter }, [ comma ] ], right parenthesis ;
 receiver parameter = [ secret qualifier ], [ and, [ mutable qualifier ] ], [ secret qualifier ], "self" ;
 modern parameter = receiver parameter | [ secret qualifier ], identifier, colon, [ and, [ mutable qualifier ] ], ( modern slice type | modern type ) | parameter ;
-modern slice type = left bracket, scalar type, right bracket ;
+modern slice type = left bracket, modern scalar type, right bracket ;
 
 modern block = left brace,
                [ modern statement, { modern boundary, modern statement }, { semicolon } ],
@@ -830,9 +839,12 @@ letter = "a" | "b" | "c" | "d" | "e" | "f" | "g" | "h" | "i" | "j" | "k"
        | "L" | "M" | "N" | "O" | "P" | "Q" | "R" | "S" | "T" | "U" | "V"
        | "W" | "X" | "Y" | "Z" ;
 
-const parameters = less, const parameter, { comma, const parameter }, greater ;
-const parameter = "const", identifier, colon, type u32 ;
-const arguments = namespace separator, less, const word, { comma, const word }, greater ;
+const parameters = less, ( const parameter | type parameter ), { comma, ( const parameter | type parameter ) }, greater ;
+const parameter = "const", identifier, colon, ( type u32 | identifier ) ;
+type parameter = identifier, [ colon, trait bounds ] ;
+trait bounds = trait bound, { plus, trait bound } ;
+trait bound = qualified name, [ type const arguments ] ;
+const arguments = namespace separator, less, ( const word, ( [ less ] - less ) | modern type ), { comma, ( const word, ( [ less ] - less ) | modern type ) }, greater ;
 
 (* T::MIN, T::MAX: a limit of the scalar type T; T::BITS: its bit width, a
    u32. As the callee of a const call, T::from_le_bytes(bytes) and

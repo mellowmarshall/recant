@@ -251,6 +251,7 @@ mod wide_division;
 mod wide_language;
 
 mod const_generics;
+mod generics_and_traits;
 
 mod stdlib_ed2027;
 

@@ -6,18 +6,12 @@
 //! %p` (rustc's `&mut [T; n]`, `&[T; n]`, `&mut T`) is an array of `N`
 //! bytes that no other pointer reaches: `noalias` says no other access
 //! goes through another pointer while the function runs, so its words
-//! change only by this function's own stores. Any other pointer parameter
-//! (no `noalias`, no `dereferenceable`) is refused by name.
+//! change only by this function's own stores.
 //!
-//! **Slices (#466).** A slice parameter (`&[T]`, `&mut [T]`) is rustc's
-//! pair `ptr %x.0, i64 %x.1`: a pointer with no `dereferenceable`, then
-//! its length in elements. The data memory has a fixed size (`msize`)
-//! and each array a fixed base, set when the function is lifted
-//! (`crate::wrap`), but the length is a run-time `i64` that the IR bounds
-//! only by its `range` (below `2^63` bytes). So no fixed set of data
-//! words can hold the slice, and the backend cannot place it. The pair is
-//! refused by name (`slice`), with both parameters. A fixed-size array
-//! (`&[T; N]`, `&mut [T; N]`) is read as above.
+//! **Slices (#466).** A `&[T]` or `&mut [T]` parameter pairs a disjoint
+//! pointer with a run-time length. Placement requires an external capacity
+//! (`crate::slice`). Counted loops prove each access stays below the live
+//! length and preserve untouched words through the shadow (`crate::store`).
 //!
 //! **Which accesses.** `load iN` and `store iN` of a word at a constant
 //! byte offset into such an array: the parameter itself, or a chain of
@@ -53,7 +47,7 @@
 //! tables with more than one word (`Array::init.is_some() && len > 1`)
 //! reserve `len.checked_next_power_of_two()` slots (`Array::slot_len`,
 //! #695) so offset-0 masked loads stay inside `msize` and elide backend
-//! bounds guards. Read-only slices (`Array::slice`, #773) pad the same
+//! bounds guards. Placed slices (`Array::slice`, #773) pad the same
 //! way up to `Array::MAX_SLICE_PAD_SLOTS`; their bounds premise stays
 //! at the exact capacity. `msize` is the sum of every array's `slot_len`
 //! plus each written array's shadow `len`. An array accessed as `i32` is
@@ -109,57 +103,9 @@ pub struct Array {
     /// loop stores into it (`crate::store_loop`): one word per word, 0
     /// before the loop, each word the loop overwrote after it.
     pub history: Option<u32>,
-    /// Is it a read-only slice parameter placed with a capacity
-    /// (`crate::slice`, #773)? Its slots round up like a table's.
+    /// A placed `&[T]` or `&mut [T]` slice with checked accesses.
+    /// Its slots round up like a table's (`crate::slice`, #773).
     pub slice: bool,
-}
-
-impl Array {
-    /// Its words: one per word of the access width (not per element of
-    /// the Rust type).
-    pub fn len(&self) -> u32 {
-        self.bytes / (self.width / 8)
-    }
-
-    /// Does it hold no word?
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
-    /// Largest padded slot count reserved for a constant global table (#695):
-    /// keeps any single table well below `recant-backend::regs::MAX_BASE`
-    /// (32,767 words) so padding a table with >16,384 words never pushes a
-    /// previously compilable program over the backend memory cap.
-    pub const MAX_PAD_SLOTS: u32 = 16_384;
-
-    /// Largest padded slot count reserved for a read-only slice (#773).
-    /// Smaller than [`Self::MAX_PAD_SLOTS`] so a function with several
-    /// slices keeps headroom below `recant-backend::regs::MAX_BASE`
-    /// (32,767 words). A function whose padded arrays together pass
-    /// `MAX_BASE` still fails with `TooMuchMemory`.
-    pub const MAX_SLICE_PAD_SLOTS: u32 = 4_096;
-
-    /// Data-memory words reserved for this array (#695, #773). A constant
-    /// global table with `1 < len <= MAX_PAD_SLOTS`, or a slice with
-    /// `1 < len <= MAX_SLICE_PAD_SLOTS`, rounds up to the next power of
-    /// two, so offset-0 masked loads stay inside `msize` and elide backend
-    /// bounds guards. Every other array keeps its exact `len()`. Returns
-    /// `None` if `width / 8 == 0` or rounding overflows `u32`.
-    pub fn slot_len(&self) -> Option<u32> {
-        let len = self.bytes.checked_div(self.width / 8)?;
-        let max_pad = if self.init.is_some() {
-            Some(Self::MAX_PAD_SLOTS)
-        } else if self.slice {
-            Some(Self::MAX_SLICE_PAD_SLOTS)
-        } else {
-            None
-        };
-        if max_pad.is_some_and(|cap| len > 1 && len <= cap) {
-            len.checked_next_power_of_two()
-        } else {
-            Some(len)
-        }
-    }
 }
 
 /// A word the function touches.
@@ -186,75 +132,6 @@ pub struct Memory {
     /// parameters after the integer ones, in this order; the stored ones
     /// are the result words after the returned ones, in this order.
     pub words: Vec<Word>,
-}
-
-impl Memory {
-    /// Checked data memory size: every array's reserved `slot_len()`, and
-    /// each shadow's and history region's `len()` (`crate::store`,
-    /// `crate::store_loop`), or `None` on `u32` overflow.
-    pub fn checked_msize(&self) -> Option<u32> {
-        let primary = self
-            .arrays
-            .iter()
-            .try_fold(0u32, |acc, a| acc.checked_add(a.slot_len()?))?;
-        self.arrays.iter().try_fold(primary, |acc, a| {
-            let regions = u32::from(a.shadow.is_some()) + u32::from(a.history.is_some());
-            acc.checked_add(a.bytes.checked_div(a.width / 8)?.checked_mul(regions)?)
-        })
-    }
-
-    /// The data memory's size: every array's reserved `slot_len()`, and each
-    /// shadow's and history region's `len()` (`crate::store`,
-    /// `crate::store_loop`).
-    pub fn msize(&self) -> u32 {
-        self.checked_msize().expect("data memory size fits in u32")
-    }
-
-    /// The first data word that run-time accesses of array `a` reach: its
-    /// shadow when the function stores into it at a run-time index
-    /// (`crate::store`), else its base.
-    pub fn reached(&self, a: usize) -> u32 {
-        self.arrays[a].shadow.unwrap_or(self.arrays[a].base)
-    }
-
-    /// The data word of `w`.
-    pub fn address(&self, w: &Word) -> u32 {
-        self.arrays[w.array].base + w.index
-    }
-
-    /// The constant global tables: each one's base and words.
-    pub fn tables(&self) -> Vec<(u32, &[u32])> {
-        self.arrays
-            .iter()
-            .filter_map(|a| Some((a.base, a.init.as_deref()?)))
-            .collect()
-    }
-
-    /// Effective masking length for a run-time load of array `a` at element
-    /// offset `k` (#695, #773). A slice masks only an offset-0 load with a
-    /// run-time index (`const_idx` false) into a padded power-of-two
-    /// `slot_len() > 1`; every other slice load is `0` (unmasked, bounded
-    /// by its premise). Any other array masks by `slot_len()` at offset 0,
-    /// else by `len() - k`.
-    pub(crate) fn load_mask_len(&self, a: usize, k: u32, const_idx: bool) -> u32 {
-        let arr = &self.arrays[a];
-        if arr.shadow.is_some() && arr.slice {
-            return arr.len() - k;
-        }
-        if arr.slice {
-            if k == 0 && !const_idx {
-                let slots = arr.slot_len().expect("slot_len checked by layout");
-                if slots > 1 && slots.is_power_of_two() {
-                    return slots;
-                }
-            }
-            0
-        } else if k == 0 {
-            arr.slot_len().expect("slot_len checked by layout")
-        } else {
-            arr.len() - k
-        }
-    }
 }
 
 use crate::memory_index::Indexed;
@@ -315,12 +192,12 @@ pub(crate) struct Reading<'a> {
     refused: Option<Error>,
     /// External slice capacities `(ptr, capacity)`.
     slice_opts: &'a [(&'a str, u32)],
-    /// Placed read-only slice parameters.
+    /// Placed read-only and mutable slice parameters.
     pub(super) slices: Vec<crate::slice::Slice>,
     pub(super) writable_slices: Vec<usize>,
     pub(super) wide_slices: Vec<usize>,
     pub(super) wide_stores: usize,
-    /// Pointer-load SSA names bound to virtual read-only field slices (#1458).
+    /// Pointer-load SSA names bound to virtual field slices (#1458).
     pub(super) field_ptr_loads: Vec<String>,
 }
 
@@ -470,7 +347,9 @@ impl<'a> Reading<'a> {
                 {
                     let w = r.ty(line, Some(ty))?;
                     let (k, left) = self.indexed(r, line, &at, w)?;
-                    if w != at.stride * 8 || (!self.is_slice(at.array) && at.max >= left) {
+                    if w != at.stride * 8
+                        || (!r.counted && !self.is_slice(at.array) && at.max >= left)
+                    {
                         return Err(self.unbounded(r, line, &at, w, left));
                     }
                     self.read_at.push((at.array, line));
@@ -544,6 +423,12 @@ impl<'a> Reading<'a> {
                     .strip_prefix("ptr %")
                     .and_then(|q| self.dynamic.get(q.trim_matches('"')).cloned())
                 {
+                    if r.counted && self.readonly_arrays.contains(&at.array) {
+                        return Err(r.unsupported(
+                            line,
+                            format!("store into readonly array `%{}`", self.arrays[at.array].0),
+                        ));
+                    }
                     if self.is_slice(at.array) && !self.writable_slices.contains(&at.array) {
                         return Err(self.store_slice(r, line, at.array));
                     }
@@ -559,7 +444,9 @@ impl<'a> Reading<'a> {
                             format!("a store into constant global `{}`", self.arrays[at.array].0),
                         ));
                     }
-                    if w != at.stride * 8 || (!self.is_slice(at.array) && at.max >= left) {
+                    if w != at.stride * 8
+                        || (!r.counted && !self.is_slice(at.array) && at.max >= left)
+                    {
                         return Err(self.unbounded(r, line, &at, w, left));
                     }
                     self.written.push((at.array, line));

@@ -20,13 +20,13 @@
 //!   any pointer parameter when the function's `memory(...)` forbids
 //!   `argmem: read`.
 //!
-//! A pointer reaches the parameter its `getelementptr` chain starts from.
-//! No other pointer value reaches these lines: a copy or a fill
-//! (`@llvm.memcpy`, `@llvm.memset`) is already its loads and stores
-//! through `getelementptr`s (`crate::local`, `crate::fixed`), and a
-//! pointer `phi` or `select` is refused (type `ptr` is outside the
-//! subset). The checker reads the same rules on its own (recant-smt
-//! `llvm_ptr_use`).
+//! A `getelementptr` inherits its base parameter. A slice iterator's
+//! `phi ptr` inherits the unique slice parameter of its incoming values.
+//! A known entry seeds the cycle, then every incoming edge must agree
+//! after propagation. Copies and fills are already expanded into accesses
+//! by `crate::local` and `crate::fixed`. Field slices have their own
+//! validated joins in `crate::slice_field_wide`. Their bases are loaded
+//! from memory inside the function.
 //!
 //! **Escapes are refused by use, not by attribute.** A pointer outlives
 //! the call only through a use: stored as a value (`store ptr`),
@@ -150,10 +150,18 @@ fn first_ptr(text: &str) -> Option<&str> {
 enum Use<'a> {
     /// `%q = getelementptr ..., ptr %p, ...`: `q` from `p`.
     Step(&'a str, &'a str),
+    Phi(&'a str, Vec<&'a str>),
     /// A `store` through `p`.
     Store(&'a str),
     /// A `load` through `p`.
     Load(&'a str),
+}
+
+fn phi_locals(rhs: &str) -> Option<Vec<&str>> {
+    crate::slice_field_wide::parse_phi_ptr(rhs)?
+        .into_iter()
+        .map(|(value, _)| Some(value.strip_prefix('%')?.trim_matches('"')))
+        .collect()
 }
 
 fn classify(text: &str) -> Option<Use<'_>> {
@@ -172,16 +180,17 @@ fn classify(text: &str) -> Option<Use<'_>> {
         return Some(Use::Store(p.trim_matches('"')));
     }
     if text.starts_with("store ") {
-        // the pointer stored through is the last operand
         let i = text.rfind(", ptr %")?;
         return first_ptr(&text[i + 2..]).map(Use::Store);
     }
     let (lhs, rhs) = text.split_once(" = ")?;
+    let q = lhs.trim().strip_prefix('%')?.trim_matches('"');
     if rhs.starts_with("load ") {
         first_ptr(rhs).map(Use::Load)
     } else if rhs.starts_with("getelementptr ") {
-        let q = lhs.trim().strip_prefix('%')?.trim_matches('"');
         first_ptr(rhs).map(|p| Use::Step(q, p))
+    } else if rhs.starts_with("phi ptr ") {
+        Some(Use::Phi(q, phi_locals(rhs).unwrap_or_default()))
     } else {
         None
     }
@@ -195,6 +204,8 @@ pub(crate) fn check(
     def: &str,
     sym: &str,
     lines: &[(usize, String)],
+    slices: &[crate::slice::Slice],
+    fields: &crate::slice_field::FieldState,
 ) -> Result<(), (usize, String)> {
     let ps = params(def, sym);
     let (can_read, can_write) = argmem_access(module_lines, def);
@@ -202,29 +213,44 @@ pub(crate) fn check(
         .iter()
         .filter_map(|(n, raw)| Some((*n, classify(crate::line::text(raw).ok()?)?)))
         .collect();
-    // each pointer's parameter (an index of `ps`), to a fixed point: a
-    // block that defines a step may be printed after one that uses it
     let mut root: HashMap<&str, usize> = ps
         .iter()
         .enumerate()
         .map(|(k, p)| (p.0.as_str(), k))
         .collect();
-    let mut grew = true;
-    while grew {
-        grew = false;
+    loop {
+        let before = root.len();
         for (_, u) in &uses {
-            if let Use::Step(q, p) = u
-                && !root.contains_key(q)
-                && let Some(&k) = root.get(p)
-            {
-                root.insert(q, k);
-                grew = true;
+            let (q, k) = match u {
+                Use::Step(q, p) => (q, root.get(p)),
+                Use::Phi(q, incoming) => (q, incoming.iter().find_map(|p| root.get(p))),
+                _ => continue,
+            };
+            if let Some(&k) = k {
+                root.entry(q).or_insert(k);
             }
+        }
+        if root.len() == before {
+            break;
+        }
+    }
+    for (n, u) in &uses {
+        if let Use::Phi(q, incoming) = u
+            && !fields.owns_phi(q)
+            && !root.get(q).is_some_and(|k| {
+                slices.iter().any(|s| s.ptr == ps[*k].0)
+                    && incoming.iter().all(|p| root.get(p) == Some(k))
+            })
+        {
+            return Err((
+                *n,
+                format!("pointer `phi` `%{q}` lacks a unique slice parameter"),
+            ));
         }
     }
     for (n, u) in &uses {
         match *u {
-            Use::Step(..) => {}
+            Use::Step(..) | Use::Phi(..) => {}
             Use::Store(p) => {
                 if let Some(&k) = root.get(p) {
                     let p = &ps[k].0;
@@ -266,4 +292,37 @@ pub(crate) fn check(
         }
     }
     Ok(())
+}
+
+#[test]
+fn phi_requires_one_placed_parameter_after_propagation() {
+    let def = "define void @f(ptr %a, ptr %b, ptr %fixed) {";
+    let slices = ["a", "b"].map(|ptr| crate::slice::Slice {
+        ptr: ptr.into(),
+        len: format!("{ptr}.len"),
+        capacity: 4,
+    });
+    let check_join = |entry: &str, step: &str| {
+        let lines = [
+            (
+                2,
+                format!("  %p = phi ptr [ %next, %back ], [ {entry}, %entry ]"),
+            ),
+            (3, format!("  %next = getelementptr i8, ptr {step}, i64 1")),
+        ];
+        check(&[], def, "f", &lines, &slices, &Default::default())
+    };
+    assert_eq!(check_join("%a", "%p"), Ok(()));
+    for (entry, step) in [
+        ("%a", "%b"),
+        ("%a", "%fixed"),
+        ("%fixed", "%p"),
+        ("%a", "%unknown"),
+        ("null", "%p"),
+        ("%next", "%p"),
+    ] {
+        let (line, why) = check_join(entry, step).unwrap_err();
+        assert_eq!(line, 2);
+        assert!(why.contains("lacks a unique slice parameter"), "{why}");
+    }
 }

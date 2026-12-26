@@ -79,7 +79,7 @@ pub(crate) struct State {
     active: bool,
     bases: HashMap<String, usize>,
     elem_geps: HashMap<String, (usize, ElemStep)>,
-    phi_ptrs: HashMap<String, (usize, Vec<(String, String)>)>,
+    pub(super) phi_ptrs: HashMap<String, (usize, Vec<(String, String)>)>,
     field_geps: HashMap<String, (usize, FieldSrc, u32)>,
 }
 

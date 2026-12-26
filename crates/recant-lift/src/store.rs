@@ -38,17 +38,10 @@
 //!   copied from the shadow into its result variable, `out ^= m[s + i]`
 //!   (MXOR, [`copy`]), in place of `out ^= r`.
 //!
-//! **In a loop.** A store in any loop is refused by name ([`in_loop`]).
-//! In a loop that runs in place, its history would need a region indexed
-//! by the loop's counter. An unrolled loop would lift (a fresh history
-//! word per iteration), but the lifted program keeps the unrolled loop's
-//! R-MIR loop, which the whole-run `lift` certificate does not encode; the
-//! structural check and `lift-sim` (#423) would need a history region
-//! indexed by the counter, which no test has shown yet (#51). A loop with
-//! no store in a
-//! function that stores elsewhere lifts: the fill and each store mark
-//! their variable as holding no LLVM value, so a loop's relation never
-//! states one there (`crate::relation`, #403).
+//! **In a loop.** A counted loop with a proven bound and checked
+//! addresses (`crate::bound_i64`) can use a fresh history word for each
+//! unrolled store. Loops kept in place (`crate::store_loop`) instead
+//! reserve a history region. Unproved stores are refused by [`in_loop`].
 //!
 //! The certificates read the stores apart (recant-smt `llvm_store`): the
 //! whole-run `lift` certificate proves the program, its shadow and

@@ -229,7 +229,7 @@ pub(crate) fn eval_def(
             {
                 let k = k as u32;
                 let m = if let Some(ma) = max_of(a, bits, map) {
-                    Some(ma >> k)
+                    Some(ma.checked_shr(k).unwrap_or(0))
                 } else if bits - k <= 32 {
                     Some(((1u64 << (bits - k)) - 1) as u32)
                 } else {
@@ -262,7 +262,7 @@ pub(crate) fn eval_def(
                 && let Some((src_ty, src)) = lhs.trim().split_once(' ')
                 && let (Some(sa), Some(sb)) = (int_width(src_ty), int_width(dst_ty))
             {
-                let m = max_of(src, sa, map).or_else(|| (sa <= 16).then_some((1u32 << sa) - 1));
+                let m = max_of(src, sa, map).or_else(|| (sa <= 16).then(|| (1u32 << sa) - 1));
                 if let Some(m) = m {
                     changed |= record(map, nn, &d.name, m, sb);
                 }

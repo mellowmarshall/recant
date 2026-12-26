@@ -107,7 +107,7 @@ pub struct Lifted {
     pub panics: Vec<crate::panic::Panic>,
     /// Whether the local panic paths stop with an assertion.
     pub guarded_panics: bool,
-    /// The read-only slice parameters given an external capacity
+    /// The slice parameters given an external capacity
     /// (`crate::slice`): each a precondition `len <= capacity` of the lift,
     /// stated by name, never hidden.
     pub slices: Vec<crate::slice::Slice>,
@@ -157,14 +157,14 @@ pub fn lift_copy(ir: &str, name: &str) -> Result<Lifted, Error> {
     lift_copy_with(ir, name, &[])
 }
 
-/// [`lift`], placing each named read-only slice parameter at its given
+/// [`lift`], placing each named slice parameter at its given
 /// capacity (`crate::slice`).
 pub fn lift_with(ir: &str, name: &str, slices: &[(&str, u32)]) -> Result<Lifted, Error> {
     let g = crate::gate_text::gate(ir).map_err(|e| crate::gate_text::error(name, e))?;
     lift_as(&g, name, slices, Contract::Consume)
 }
 
-/// [`lift_copy`], placing each named read-only slice parameter at its
+/// [`lift_copy`], placing each named slice parameter at its
 /// given capacity (`crate::slice`).
 pub fn lift_copy_with(ir: &str, name: &str, slices: &[(&str, u32)]) -> Result<Lifted, Error> {
     let g = crate::gate_text::gate(ir).map_err(|e| crate::gate_text::error(name, e))?;
@@ -181,7 +181,7 @@ pub fn lift_copy_gated(gated: &crate::Gated<'_>, name: &str) -> Result<Lifted, E
     lift_as(gated, name, &[], Contract::Copy)
 }
 
-/// [`lift_gated`], placing each named read-only slice parameter at its given
+/// [`lift_gated`], placing each named slice parameter at its given
 /// capacity (`crate::slice`).
 pub fn lift_with_gated(
     gated: &crate::Gated<'_>,
@@ -191,7 +191,7 @@ pub fn lift_with_gated(
     lift_as(gated, name, slices, Contract::Consume)
 }
 
-/// [`lift_copy_gated`], placing each named read-only slice parameter at its
+/// [`lift_copy_gated`], placing each named slice parameter at its
 /// given capacity (`crate::slice`).
 pub fn lift_copy_with_gated(
     gated: &crate::Gated<'_>,
@@ -221,7 +221,7 @@ pub(crate) fn attempt_layer(
     guarded: bool,
     ranges: &crate::bound_facts::Ranges,
 ) -> Result<Lifted, Error> {
-    plan::attempt(f, keep, ctx, most, guarded, ranges).map_err(|(e, _)| e)
+    plan::attempt(f, keep, ctx, most, guarded, ranges, &[]).map_err(|(e, _)| e)
 }
 
 /// [`lift_as`] with the lifts of `stack` under way (`crate::scall_module`).
@@ -231,7 +231,7 @@ fn lift_in(
     most: Contract,
     stack: &[String],
 ) -> Result<Lifted, Error> {
-    let f = parse::function_with_gated(gated, name, slices)?;
+    let (f, counted) = parse::planned(gated, name, slices)?;
     let ranges = gated
         .index()
         .lines()
@@ -263,10 +263,10 @@ fn lift_in(
     }
     let pos = gated.positions();
     let run = |f: &Function, keep: &BTreeSet<String>| {
-        plan::attempt(f, keep, (pos, &callees), most, guarded, &ranges)
+        plan::attempt(f, keep, (pos, &callees), most, guarded, &ranges, &counted)
     };
     match run(&f, &BTreeSet::new()) {
-        Err((e, true)) => match crate::store_loop::looped(&f)? {
+        Err((e, true)) if counted.is_empty() => match crate::store_loop::looped(&f)? {
             Some((g, keep)) => run(&g, &keep).map_err(|(e, _)| e),
             None => Err(e),
         },

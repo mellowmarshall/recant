@@ -36,6 +36,10 @@ pub(crate) struct FieldState {
 }
 
 impl FieldState {
+    pub(crate) fn owns_phi(&self, name: &str) -> bool {
+        self.wide.phi_ptrs.contains_key(name)
+    }
+
     pub(crate) fn line(
         &self,
         r: &Reader,

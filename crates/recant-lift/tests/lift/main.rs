@@ -151,6 +151,7 @@ mod conv_qcnn_ir;
 #[path = "../support/conv_qcnn_near.rs"]
 mod conv_qcnn_near;
 mod cordic;
+mod counted;
 mod default_target;
 mod deflate_dist;
 mod divisions;

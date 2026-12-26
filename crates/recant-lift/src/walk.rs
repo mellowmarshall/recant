@@ -181,6 +181,8 @@ pub struct Walk<'f> {
     pub(crate) store_loops: HashMap<usize, crate::store_loop::StoreLoop>,
     /// The header of the store loop whose pass is being walked.
     pub(crate) pass: Option<usize>,
+    /// Every indexed store has a proof and a distinct unrolled copy.
+    pub(crate) checked_stores: bool,
     /// The stores that pass leaves to the loop's end.
     pub(crate) held: HashSet<String>,
 }
@@ -256,6 +258,7 @@ impl<'f> Walk<'f> {
             down: None,
             div_bounds: crate::divide_bound::table(f),
             store_loops: HashMap::new(),
+            checked_stores: false,
             pass: None,
             held: HashSet::new(),
         }

@@ -57,6 +57,7 @@ pub mod crossover;
 pub mod cv32_wrap;
 pub mod def_routes;
 pub mod design;
+pub mod dvfs_report;
 pub mod elf;
 pub mod energy;
 pub mod energy_tsv;

@@ -3,6 +3,7 @@
 mod baseline_b;
 mod codesign;
 mod crossover;
+mod dvfs_report;
 mod energy_tsv_cli;
 #[cfg(feature = "opt-in")]
 mod flow;

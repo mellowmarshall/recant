@@ -111,4 +111,5 @@ mod linked_editing;
 mod pull_diagnostics;
 mod rename_files;
 mod rename_files_paths;
+mod rename_files_rel;
 mod trait_symbols;

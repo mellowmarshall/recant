@@ -71,7 +71,7 @@ fn rejects_invalid_manifests_with_path_and_line() {
         (
             "[dependencies]\nmath = { url = \"remote\" }\n",
             5,
-            "requires only 'path'",
+            "url dependency requires 'sha256'",
         ),
         ("[dependencies]\nstd = 'local'\n", 5, "reserved"),
         (

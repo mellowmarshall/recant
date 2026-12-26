@@ -222,10 +222,14 @@ impl Graph {
                 return;
             }
             if let Some(project) = manifest
-                && let Some(root) = project.dependencies.get(name)
+                && project.has_dependency(name)
             {
-                if valid_named_module(module) {
-                    let dep_root = project.root().join(root);
+                if project.remote_dependencies.contains_key(name) {
+                    self.watch_path(&project.root().join(recant_syntax::pkg_lock::LOCK_FILE));
+                }
+                if valid_named_module(module)
+                    && let Ok(Some(dep_root)) = project.resolve_dependency_root_offline(name)
+                {
                     self.watch_path(&dep_root.join(module));
                     self.watch_path(&dep_root.join("src").join(module));
                 }
@@ -272,6 +276,7 @@ impl Graph {
             let manifest = Manifest::discover(dir).ok().flatten();
             if let Some(project) = &manifest {
                 self.watch_path(&project.root().join("recant.toml"));
+                self.watch_path(&project.root().join(recant_syntax::pkg_lock::LOCK_FILE));
             }
             slot.insert(manifest);
         }
@@ -279,7 +284,9 @@ impl Graph {
             let raw = self.files[id].imports[index].path.clone();
             let manifest = manifests.get(dir).and_then(Option::as_ref);
             self.watch_candidates(path, dir, manifest, &raw);
-            let Ok(resolved) = recant_syntax::resolve_import(path, &raw) else {
+            let Ok(resolved) =
+                recant_syntax::resolve_import_with_manifest_offline(path, manifest, &raw)
+            else {
                 continue;
             };
             self.watch_path(&resolved);
@@ -323,14 +330,14 @@ impl Graph {
         let Some(path) = &self.path else {
             return contracts::parse(source);
         };
-        contracts::parse_file_with(path, source, &|import| self.read(import))
+        contracts::parse_file_with_offline(path, source, &|import| self.read(import))
     }
 
     pub(crate) fn parse_root(&self, text: &str) -> Result<Contracted, Vec<Diagnostic>> {
         let Some(path) = &self.path else {
             return contracts::parse(text);
         };
-        contracts::parse_file_with(path, text, &|import| match self
+        contracts::parse_file_with_offline(path, text, &|import| match self
             .imports
             .get(&path_key(import))
             .copied()

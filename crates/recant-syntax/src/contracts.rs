@@ -467,3 +467,12 @@ pub fn parse_file_with(
 ) -> Result<Contracted, Vec<Diagnostic>> {
     Ok(finish_parsed_file(crate::parse::parse_file_with(path, src, read)?)?.contracted)
 }
+
+#[doc = "Parse and check a file offline using the supplied import reader without network fetches or lockfile writes."]
+pub fn parse_file_with_offline(
+    path: &Path,
+    src: &str,
+    read: &(dyn Fn(&Path) -> std::io::Result<String> + Sync),
+) -> Result<Contracted, Vec<Diagnostic>> {
+    Ok(finish_parsed_file(crate::parse::parse_file_with_offline(path, src, read)?)?.contracted)
+}

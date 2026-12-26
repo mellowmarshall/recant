@@ -126,7 +126,9 @@ pub(crate) fn summary(flag: &str) -> &'static str {
         "--cmos-rv32" => "Measure CMOS ops on RV32IM from crate root",
         "--deny-thermodynamic-loss" => "Refuse Tier B procedures with R-NRG-004",
         "--emit-rc" => "Write emitted reversible .rc source to path",
-        "--target" => "Select netlist synthesis target (cmos or optical; default cmos)",
+        "--target" => {
+            "Select target (bindgen: host, aarch64, x86_64, thumbv7em; netlist: cmos, optical)"
+        }
         "--width" => "Netlist word width in bits (1..=32, default 32)",
         "--zero" => "Comma-separated ancilla variables fixed to 0 at start",
         "--top" => "Override top-level Verilog module name",

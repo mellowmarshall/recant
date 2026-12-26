@@ -357,6 +357,9 @@ pub(crate) fn collect_verified_deps(
         }
         ensure_utf8(&canon)?;
         record_link(m.path(), &canon, false, &mut links)?;
+        if !m.remote_dependencies.is_empty() {
+            return None;
+        }
         for dep_rel in m.dependencies.values() {
             let dep_logical = m.root().join(dep_rel);
             if let Ok(dep_canon) =

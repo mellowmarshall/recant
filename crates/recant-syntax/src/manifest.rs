@@ -1,6 +1,8 @@
 //! Project manifest discovery and the subset of TOML used by Recant.
 
 use crate::edition::{self, DEFAULT_EDITION};
+use crate::pkg::{LockMode, default_cache_dir, resolve_one};
+use crate::pkg_dep::{ParsedDep, RemoteDependency, parse_inline_dep};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::fs;
@@ -33,6 +35,8 @@ pub struct Manifest {
     pub edition: Option<&'static str>,
     /// Local package roots, keyed by import prefix.
     pub dependencies: BTreeMap<String, PathBuf>,
+    #[doc = "Remote git or URL package dependencies, keyed by import prefix."]
+    pub remote_dependencies: BTreeMap<String, RemoteDependency>,
     /// Defaults for energy tooling.
     pub energy: Energy,
     /// Optional test roots, relative to the project root.
@@ -71,6 +75,36 @@ impl Manifest {
     /// The directory containing the manifest.
     pub fn root(&self) -> &Path {
         self.path.parent().unwrap_or(Path::new("."))
+    }
+
+    #[doc = "True when `name` is declared as either a local or remote dependency."]
+    pub fn has_dependency(&self, name: &str) -> bool {
+        self.dependencies.contains_key(name) || self.remote_dependencies.contains_key(name)
+    }
+
+    #[doc = "Total number of local and remote dependencies declared in `[dependencies]`."]
+    pub fn dependency_count(&self) -> usize {
+        self.dependencies.len() + self.remote_dependencies.len()
+    }
+
+    #[doc = "Resolve the directory root of dependency `name`, verifying `recant.lock` and cache for remote packages."]
+    pub fn resolve_dependency_root(&self, name: &str) -> Result<Option<PathBuf>, String> {
+        resolve_one(
+            self,
+            name,
+            &default_cache_dir(self.root()),
+            LockMode::Ensure,
+        )
+    }
+
+    #[doc = "Resolve the directory root of dependency `name` strictly offline from `recant.lock` and local cache."]
+    pub fn resolve_dependency_root_offline(&self, name: &str) -> Result<Option<PathBuf>, String> {
+        resolve_one(
+            self,
+            name,
+            &default_cache_dir(self.root()),
+            LockMode::Offline,
+        )
     }
 
     /// Find the closest manifest, up to and including the first Git root.
@@ -197,6 +231,7 @@ impl Manifest {
             version: String::new(),
             edition: None,
             dependencies: BTreeMap::new(),
+            remote_dependencies: BTreeMap::new(),
             energy: Energy::default(),
             test_roots: None,
         };
@@ -241,11 +276,14 @@ impl Manifest {
                     ("dependencies", "std") => {
                         return Err(input.error("dependency name 'std' is reserved"));
                     }
-                    ("dependencies", _) => {
-                        manifest
-                            .dependencies
-                            .insert(key.into(), input.dependency()?);
-                    }
+                    ("dependencies", _) => match input.dependency()? {
+                        ParsedDep::Path(path) => {
+                            manifest.dependencies.insert(key.into(), path);
+                        }
+                        ParsedDep::Remote(remote) => {
+                            manifest.remote_dependencies.insert(key.into(), remote);
+                        }
+                    },
                     ("energy", "params") => manifest.energy.params = Some(input.path()?),
                     ("energy", "budgets") => manifest.energy.budgets = Some(input.path()?),
                     ("energy", "lock") => manifest.energy.lock = Some(input.path()?),
@@ -411,21 +449,29 @@ impl<'a> Input<'a> {
         self.nonempty_string().map(PathBuf::from)
     }
 
-    fn dependency(&mut self) -> Result<PathBuf, Error> {
+    fn dependency(&mut self) -> Result<ParsedDep, Error> {
         if !self.eat('{') {
-            return self.path();
+            return self.path().map(ParsedDep::Path);
         }
+        let mut entries = Vec::new();
         self.space(false);
-        if self.key()? != "path" {
-            return Err(self.error("a dependency table requires only 'path'"));
+        if !self.eat('}') {
+            loop {
+                self.space(false);
+                let key = self.key()?;
+                self.space(false);
+                self.require('=')?;
+                self.space(false);
+                let val = self.nonempty_string()?;
+                entries.push((key.to_owned(), val));
+                self.space(false);
+                if self.eat('}') {
+                    break;
+                }
+                self.require(',')?;
+            }
         }
-        self.space(false);
-        self.require('=')?;
-        self.space(false);
-        let path = self.path()?;
-        self.space(false);
-        self.require('}')?;
-        Ok(path)
+        parse_inline_dep(&entries).map_err(|msg| self.error(msg))
     }
 
     fn paths(&mut self) -> Result<Vec<PathBuf>, Error> {

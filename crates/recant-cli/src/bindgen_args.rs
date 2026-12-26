@@ -1,6 +1,6 @@
 #![doc = "Argument parsing for `recant bindgen`."]
 
-use super::{go_layout, ident};
+use super::{abi::Target, go_layout, ident};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[doc = "The bindgen command's arguments."]
@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct Args {
     pub(super) file: String,
     pub(super) lang: String,
+    pub(super) target: Target,
     pub(super) out: Option<String>,
     pub(super) name: String,
     pub(super) opt: bool,
@@ -56,7 +57,7 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
         } else if !files_only && a.starts_with('-') && a != "-" {
             if !matches!(
                 a.as_str(),
-                "--lang" | "--out" | "--name" | "--stdin-filepath"
+                "--lang" | "--target" | "--out" | "--name" | "--stdin-filepath"
             ) {
                 return Err(format!("unknown bindgen option `{a}`"));
             }
@@ -114,6 +115,16 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
     ) {
         return Err("bindgen --lang must be c, rust, python or py, cpp or c++, go, ts or typescript, js or javascript".into());
     }
+    let target = match options.remove("--target") {
+        Some(raw) => {
+            let t = Target::parse(&raw)?;
+            if t != Target::Host && !matches!(lang.as_str(), "c" | "rust") {
+                return Err("--target is supported only for --lang c and --lang rust".into());
+            }
+            t
+        }
+        None => Target::Host,
+    };
     let name = options.remove("--name").unwrap_or_else(|| "recant".into());
     if lang == "go" {
         go_layout::package(&name)?;
@@ -145,6 +156,7 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
     Ok(Args {
         file,
         lang,
+        target,
         out,
         name,
         opt: switches.contains("--opt"),

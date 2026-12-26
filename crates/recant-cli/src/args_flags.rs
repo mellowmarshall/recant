@@ -115,6 +115,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         choices: &[],
         flags: &[
             "--lang=",
+            "--target=",
             "--out=",
             "--name=",
             "--opt",
@@ -333,6 +334,7 @@ pub fn flag_values(cmd: &str, flag: &str) -> &'static [&'static str] {
             "js",
             "javascript",
         ],
+        ("bindgen", "--target") => &["host", "aarch64", "x86_64", "thumbv7em"],
         ("build", "--emit") => &["asm", "c"],
         ("init", "--edition") => &["2026", "2027"],
         ("init", "--template") => &crate::init_templates::Template::NAMES,

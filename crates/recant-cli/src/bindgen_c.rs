@@ -1,3 +1,5 @@
+use super::abi::{KernelAbi, Target, emit_c_abi, emit_c_exports};
+use super::abi_frame::emit_c_framing;
 use super::c_expr::expr;
 use super::plan::{ProcPlan, StepPlan, TailPlan};
 use super::{Kernel, Transfer, read_values};
@@ -8,10 +10,16 @@ pub(super) fn guard(prefix: &str) -> String {
     format!("{prefix}_RECANT_BINDINGS_H")
 }
 
-pub(super) fn generate(k: &Kernel) -> String {
+pub(super) fn generate(k: &Kernel, target: Target) -> String {
     let guard = guard(&k.prefix);
-    let mut out =
-        format!("#ifndef {guard}\n#define {guard}\n#include <stdint.h>\n#include <stddef.h>\n");
+    let abi = KernelAbi::compute(k);
+    let mut out = format!(
+        "#ifndef {guard}\n#define {guard}\n#include <stdint.h>\n#include <stddef.h>\n\
+         #if defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__) && (__BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__)\n\
+         #error \"Recant co-processor ABI requires little-endian byte order\"\n\
+         #endif\n\
+         #ifdef __cplusplus\nextern \"C\" {{\n#endif\n"
+    );
     out += &format!(
         "enum {{ {}_OK = 0, {}_SAssert = 1, {}_SMem = 2, {}_SHorizon = 3, {}_SParked = 4, {}_SNull = 5, {}_SCheck = 6 }};\n",
         k.prefix, k.prefix, k.prefix, k.prefix, k.prefix, k.prefix, k.prefix
@@ -29,6 +37,7 @@ pub(super) fn generate(k: &Kernel) -> String {
         k.words.len().max(1)
     );
     out += &record(&k.state(), &k.layout.globals, k, &extras);
+    out += &emit_c_abi(k, &abi, target);
     for (id, _) in &k.funcs {
         out += &format!(
             "static inline int {}(uint32_t *w, uint32_t *g, uint32_t *m);\n",
@@ -75,7 +84,9 @@ pub(super) fn generate(k: &Kernel) -> String {
         }
         out += "return 0;\n}\n";
     }
-    out += "#endif\n";
+    out += &emit_c_framing(k, &abi);
+    out += &emit_c_exports(k);
+    out += "#ifdef __cplusplus\n}\n#endif\n#endif\n";
     out
 }
 

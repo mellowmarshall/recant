@@ -5,7 +5,7 @@
 use crate::file_context::FileContext;
 use crate::imports_alias::Import;
 use crate::imports_path::{
-    ImportKey, directory, resolve_import_key, resolve_with, resolve_with_probes,
+    ImportKey, directory, resolve_import_key, resolve_with_mode, resolve_with_mode_probes,
 };
 use crate::imports_within::ResolveProbes;
 use std::collections::HashMap;
@@ -27,7 +27,13 @@ pub(crate) fn resolve(
 ) -> Result<Target, String> {
     let from_dir = directory(file.path);
     let has_virtual = |p: &Path| file.has_virtual.is_some_and(|check| check(p));
-    let path = resolve_with(from_dir, file.manifest.as_ref(), raw, &has_virtual)?;
+    let path = resolve_with_mode(
+        from_dir,
+        file.manifest.as_ref(),
+        raw,
+        &has_virtual,
+        file.offline,
+    )?;
     let display = if path == from_dir.join(raw) {
         display_rel(root_dir, &path, raw)
     } else {
@@ -45,7 +51,14 @@ pub(crate) fn resolve_probed(
 ) -> Result<Target, String> {
     let from_dir = directory(file.path);
     let has_virtual = |p: &Path| file.has_virtual.is_some_and(|check| check(p));
-    let path = resolve_with_probes(from_dir, file.manifest.as_ref(), raw, &has_virtual, probes)?;
+    let path = resolve_with_mode_probes(
+        from_dir,
+        file.manifest.as_ref(),
+        raw,
+        &has_virtual,
+        file.offline,
+        probes,
+    )?;
     let display = if path == from_dir.join(raw) {
         display_rel(root_dir, &path, raw)
     } else {

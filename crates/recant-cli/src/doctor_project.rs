@@ -5,6 +5,8 @@ use super::{Check, Status};
 use crate::{energy_budget, energy_lock, profile_energy, project, test_runner};
 use recant_syntax::edition::DEFAULT_EDITION;
 use recant_syntax::manifest::{FILE, Manifest};
+use recant_syntax::pkg::{cache_path, default_cache_dir, verify_cached};
+use recant_syntax::pkg_lock::{LOCK_FILE, Lockfile};
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs;
@@ -245,7 +247,34 @@ fn dependencies(m: &Manifest) -> Check {
             bad.push(format!("{name} ({}) contains no .rc files", rel.display()));
         }
     }
-    let version = count(m.dependencies.len(), "dependency", "dependencies");
+    if !m.remote_dependencies.is_empty() {
+        let cache = default_cache_dir(m.root());
+        match Lockfile::read(m.root()) {
+            Ok(None) => missing.push(format!("{LOCK_FILE} is missing")),
+            Err(err) => bad.push(err),
+            Ok(Some(lock)) => match lock.verify_matches(&m.remote_dependencies) {
+                Err(err) => bad.push(err),
+                Ok(()) => {
+                    for (name, entry) in &lock.dependencies {
+                        let cached = cache_path(&cache, entry);
+                        if !cached.is_dir() {
+                            missing.push(format!("{name} (cache missing at {})", cached.display()));
+                        } else {
+                            match verify_cached(&cache, entry) {
+                                Ok(path) if sources(&path) == 0 => bad.push(format!(
+                                    "{name} ({}) contains no .rc files",
+                                    path.display()
+                                )),
+                                Ok(_) => {}
+                                Err(err) => bad.push(err),
+                            }
+                        }
+                    }
+                }
+            },
+        }
+    }
+    let version = count(m.dependency_count(), "dependency", "dependencies");
     listed(
         "dependencies",
         "dependencies",
@@ -311,7 +340,7 @@ pub(super) fn checks(dir: &Path) -> Vec<Check> {
         if let Some(roots) = &m.test_roots {
             out.push(test_roots(m.root(), roots));
         }
-        if !m.dependencies.is_empty() {
+        if m.dependency_count() > 0 {
             out.push(dependencies(&m));
         }
     }

@@ -46,34 +46,16 @@ use crate::s2lal_gates::{Netlist, TERMINALS};
 use crate::s2lal_load::{self, Fanout};
 use crate::s2lal_tran::{col, source_flow};
 
-/// Largest deviation of an output rail from its logic level, as a fraction
-/// of `Vdd`, for a functional pass.
+/// Maximum sample error as a fraction of `Vdd` for a functional pass.
 pub const SWING_TOL: f64 = 0.03;
 
-/// Largest deviation of an output rail from its expected waveform over the
-/// whole run ([`s2lal_checks::track`]), as a fraction of `Vdd`: above the
-/// ramp lag of a settled stage (`τ/T`, under 1% at 1 ns), below any glitch
-/// that matters.
+/// Whole-run tracking limit as a fraction of `Vdd` ([`s2lal_checks::track`]),
+/// above settled ramp lag (`τ/T`, under 1% at 1 ns) and below a significant glitch.
 pub const TRACK_TOL: f64 = 0.1;
 
-/// Simulator steps per ramp (the transient's largest step is
-/// `ramp / STEPS_PER_RAMP`; a tick of the sinusoid counts as the ramp). The
-/// trapezoid's corners also get [`clocks::settle_source`].
-pub const STEPS_PER_RAMP: f64 = 40.0;
-
-/// Largest step with the sinusoidal clocks, seconds: their PWL samples are
-/// small corners, so the step stays at [`clocks::SETTLE_STEP`] scale
-/// throughout instead of [`clocks::settle_source`].
-pub const SINE_TMAX: f64 = 2e-12;
-
-/// Simulator steps per tick with the harmonic clocks (issue #269). Unlike
-/// the trapezoid, whose `v·i` is linear on each ramp and zero on the flats,
-/// the smooth harmonic wave makes the step-mean integration of `v·i` err by
-/// the step squared; the net (a small difference of the delivered and
-/// returned energies) needs about this many steps per tick to stay within
-/// 5e-4 of the circulated energy over the swept ramps (checked against the
-/// closed form of an RC driven by the bank, [`crate::harmonic::rc_loss`]).
-pub const HARMONIC_STEPS_PER_TICK: f64 = 400.0;
+#[path = "s2lal_bench_timing.rs"]
+mod timing;
+pub use timing::*;
 
 /// Devices, temperature and load of a bench.
 #[derive(Debug, Clone, PartialEq)]
@@ -91,6 +73,16 @@ pub struct Setup {
 }
 
 impl Setup {
+    pub(crate) fn check(&self) -> Result<(), String> {
+        if !self.temp.is_finite() {
+            return Err(format!("invalid bench temperature {}", self.temp));
+        }
+        if !self.gate_cap.is_finite() || self.gate_cap <= 0.0 {
+            return Err(format!("invalid gate capacitance {}", self.gate_cap));
+        }
+        Ok(())
+    }
+
     /// The same setup with another fan-out.
     pub fn with_fanout(&self, fanout: Fanout) -> Setup {
         Setup {
@@ -168,59 +160,6 @@ impl Outcome {
     /// without a tracking check).
     pub fn tracks(&self) -> bool {
         self.track.as_ref().is_none_or(|t| t.0 <= TRACK_TOL)
-    }
-}
-
-/// The largest step of all pre-#586 rows in `margin.tsv`, `split.tsv`, and
-/// the `vf` cache: `ramp / 40`, `min(tick / 40, 2 ps)` on `FlatTopSine`, and
-/// `tick / 400` on the harmonic waves.
-pub fn stored_tmax(t: &Timing) -> f64 {
-    match t.shape {
-        Shape::Trapezoid => t.ramp / 40.0,
-        Shape::FlatTopSine => (t.tick() / 40.0).min(2e-12),
-        Shape::Harmonic(_) | Shape::Even(..) | Shape::Evens(..) => t.tick() / 400.0,
-    }
-}
-
-/// A store-key suffix for `tmax` against `stored` (seconds): empty when both
-/// are finite, positive, and within `1e-15` relative (key version 1), else
-/// `" tmax {:e}"`.
-pub fn tmax_suffix(stored: f64, tmax: f64) -> String {
-    if stored.is_finite()
-        && tmax > 0.0
-        && (tmax - stored).abs() <= 1e-15 * stored.abs().max(f64::MIN_POSITIVE)
-    {
-        String::new()
-    } else {
-        format!(" tmax {tmax:e}")
-    }
-}
-
-/// The pre-#586 `Timing::new` flat fraction (`0.25 * ramp`) of version-1 keys.
-pub const STORED_FLAT_FRACTION: f64 = 0.25;
-
-/// A store-key suffix for `t.flat` when it differs from
-/// [`STORED_FLAT_FRACTION`] of `t.ramp` (empty at [`Timing::new`]'s default,
-/// rejecting non-finite `flat` or `ramp`; issues #586, #606).
-pub fn flat_suffix(t: &Timing) -> String {
-    if t.ramp.is_finite()
-        && (t.flat - STORED_FLAT_FRACTION * t.ramp).abs()
-            <= 1e-9 * t.ramp.abs().max(f64::MIN_POSITIVE)
-    {
-        String::new()
-    } else {
-        format!(" flat {:e}", t.flat)
-    }
-}
-
-/// The transient's largest step for the clocks `t`, seconds.
-pub fn tmax(t: &Timing) -> f64 {
-    match t.shape {
-        Shape::Trapezoid => t.ramp / STEPS_PER_RAMP,
-        Shape::FlatTopSine => (t.tick() / STEPS_PER_RAMP).min(SINE_TMAX),
-        Shape::Harmonic(_) | Shape::Even(..) | Shape::Evens(..) => {
-            t.tick() / HARMONIC_STEPS_PER_TICK
-        }
     }
 }
 
@@ -317,7 +256,6 @@ pub fn deck_with_run(
     let loads = s.loads(cell);
     for (x, c) in &loads {
         if meter {
-            // metered like the devices: Vml<x> carries the load current
             out += &format!("Vml{x} {x} ml{x} 0\nC{x} ml{x} 0 {c:e}\n");
         } else {
             out += &format!("C{x} {x} 0 {c:e}\n");
@@ -553,65 +491,5 @@ pub fn outcome_over(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::devices::Device;
-
-    #[test]
-    fn bench_body() {
-        let d = |m: &str| Device {
-            model: m.into(),
-            l: 2e-8,
-            nfin: 1,
-        };
-        let s = Setup {
-            pair: Pair {
-                nmos: d("nmos_lvt"),
-                pmos: d("pmos_lvt"),
-            },
-            temp: 25.0,
-            gate_cap: 1e-16,
-            fanout: Fanout::Buffer,
-            family: Family::S2lal,
-        };
-        let t = Timing::new(0.7, 1e-10);
-        let d = deck(&s, Cell::And, &t, false, false);
-        let (b, n) = (&d.text, &d.netlist);
-        assert_eq!(n.transistors(), 30);
-        for line in [
-            "Vph7 ph7 0 PWL(",
-            "Va1h a1h 0 PWL(",
-            "Vb0c b0c 0 PWL(",
-            "Cq1h q1h 0 3",
-        ] {
-            assert!(b.contains(line), "{line}");
-        }
-        assert!(b.contains(".nodeset v(q0h)=0 v(q0c)=0.7 v(q1h)=0 v(q1c)=0.7\n"));
-        let v = vectors(Cell::And, n);
-        assert!(v.contains(&"i(vph3)".to_string()) && v.contains(&"v(q1h_x)".to_string()));
-        let m = deck(&s, Cell::Buffer, &t, true, false).netlist;
-        let vm = vectors(Cell::Buffer, &m);
-        let own = deck(&s.with_fanout(Fanout::Own), Cell::And, &t, false, true);
-        assert!(own.text.contains("Cq1h q1h 0 4") && own.pattern.len() == 8);
-        assert!(vm.contains(&"i(vm11b)".to_string()));
-        assert!((tmax(&t) - 2.5e-12).abs() < 1e-24);
-        let sine = t.with_shape(Shape::FlatTopSine);
-        assert!((tmax(&sine) - SINE_TMAX).abs() < 1e-24);
-        let harm = t.with_shape(Shape::Harmonic(crate::harmonic::Bank::ideal(9)));
-        for w in [&t, &sine, &harm] {
-            assert_eq!(tmax_suffix(stored_tmax(w), tmax(w)), "");
-            assert_ne!(tmax_suffix(stored_tmax(w), 0.5 * tmax(w)), "");
-        }
-        assert_ne!(tmax_suffix(0.0, 0.0), "");
-        assert_ne!(tmax_suffix(f64::INFINITY, 1e-12), "");
-        assert_ne!(tmax_suffix(stored_tmax(&t), f64::NAN), "");
-        assert_eq!(flat_suffix(&t), "");
-        assert_eq!(
-            flat_suffix(&Timing {
-                flat: 0.5 * t.ramp,
-                ..t
-            }),
-            " flat 5e-11"
-        );
-    }
-}
+#[path = "s2lal_bench_tests.rs"]
+mod tests;

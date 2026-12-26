@@ -42,12 +42,12 @@
 use std::path::Path;
 
 use crate::asap7::{self, Case, Flavor};
-use crate::bank_card_key::{fingerprint_bytes, model_text};
+use crate::bank_card_key::{bench_suffix, check_lal2_bench, fingerprint_bytes, model_text};
 use crate::bank_trap_feol::portable_deck;
 use crate::clocks::Timing;
 use crate::devices::{self, Tg};
 use crate::lal2::Family;
-use crate::lal2_chain_jobs::{fingerprint, run_key};
+use crate::lal2_chain_jobs::{fingerprint, run_key, transient_key};
 use crate::s2lal::Cell;
 use crate::s2lal_bench::{self, Setup};
 use crate::s2lal_cache::Cache;
@@ -105,6 +105,14 @@ pub struct Cond {
 }
 
 impl Cond {
+    pub(crate) fn check_transient(&self, t: &Timing, step: f64) -> Result<(), String> {
+        if !self.temp.is_finite() || !CORNERS.contains(&self.corner) {
+            return Err(format!("invalid condition {}", self.label()));
+        }
+        s2lal_bench::check_timing(t)?;
+        s2lal_bench::check_step(step)
+    }
+
     /// TT at 25 °C.
     pub const TYPICAL: Cond = Cond {
         corner: "TT",
@@ -165,42 +173,81 @@ pub fn shift_key(t: &Path, f: Flavor, fit: &str) -> Result<String, String> {
     ))
 }
 
+/// DC and chain runs take their temperature directly from `c`. The cell
+/// runner also checks it against the setup temperature it simulates.
+pub(crate) fn check_bench(b: &Bench, f: Flavor, c: Cond) -> Result<(), String> {
+    check_lal2_bench(b, f)?;
+    if b.tg.corner != c.corner || !c.temp.is_finite() {
+        return Err(format!(
+            "bench cond {} {} C does not match job cond {} {} C",
+            b.tg.corner, b.setup.temp, c.corner, c.temp
+        ));
+    }
+    Ok(())
+}
+
+fn dc_key(b: &Bench, base: &str, deck: &str) -> Result<String, String> {
+    let model = model_text(b.tools())?;
+    let base = format!("{base}{}", bench_suffix(b));
+    Ok(run_key(&base, &portable_deck(deck), &model))
+}
+
 /// The cache key of [`thresholds`] on bench `b` for flavor `f` at `c`,
 /// fingerprinting the portable threshold deck and calibrated model text.
 pub fn vt_key(b: &Bench, f: Flavor, c: Cond) -> Result<String, String> {
+    check_bench(b, f, c)?;
+    let cell = &b.tg.cell;
+    if (&cell.nmos.model, &cell.pmos.model) != (&b.setup.pair.nmos.model, &b.setup.pair.pmos.model)
+    {
+        return Err("threshold device models do not match the bench flavor".into());
+    }
     let base = format!("vf vt {} {}", f.lib(), c.label());
-    let deck = portable_deck(&threshold::deck(b.tools(), &b.tg.cell, c.temp));
-    let model = model_text(b.tools())?;
-    Ok(run_key(&base, &deck, &model))
+    dc_key(b, &base, &threshold::deck(b.tools(), cell, c.temp))
 }
 
 /// The cache key of [`tgate_figures`] on bench `b` for flavor `f` at `c`
 /// and `vdd`, fingerprinting the portable T-gate deck and calibrated model
 /// text.
 pub fn tg_key(b: &Bench, f: Flavor, c: Cond, vdd: f64) -> Result<String, String> {
+    check_bench(b, f, c)?;
+    let tg = &b.tg.tg;
+    if (&tg.nmos.model, &tg.pmos.model) != (&b.setup.pair.nmos.model, &b.setup.pair.pmos.model) {
+        return Err("T-gate device models do not match the bench flavor".into());
+    }
+    if !vdd.is_finite() || vdd <= 0.0 {
+        return Err(format!("invalid T-gate supply {vdd}"));
+    }
     let base = format!("vf tg {} {} {vdd}", f.lib(), c.label());
-    let deck = portable_deck(&tgate::deck(b.tools(), &b.tg.tg, &Sweep::new(vdd, c.temp)));
-    let model = model_text(b.tools())?;
-    Ok(run_key(&base, &deck, &model))
+    dc_key(
+        b,
+        &base,
+        &tgate::deck(b.tools(), tg, &Sweep::new(vdd, c.temp)),
+    )
 }
 
 /// The cache key of [`chain_arrival`] on bench `b` for flavor `f` at `c`,
 /// chain `ch` and clocks `t`, fingerprinting the chain deck body and
 /// calibrated model text.
 pub fn chain_key(b: &Bench, f: Flavor, c: Cond, ch: Chain, t: &Timing) -> Result<String, String> {
+    check_bench(b, f, c)?;
+    s2lal_bench::check_timing(t)?;
+    if ch.depth == 0 || ch.fanout == 0 {
+        return Err(format!("invalid chain {ch:?}"));
+    }
     let base = format!(
-        "vf chain {} {} {} {:e} {} {}{}",
+        "vf chain {} {} {} {:e} {} {}{}{}",
         f.lib(),
         c.label(),
         t.vdd,
         t.ramp,
         ch.depth,
         ch.fanout,
-        s2lal_bench::flat_suffix(t)
+        s2lal_bench::flat_suffix(t),
+        bench_suffix(b)
     );
     let (body, _) = chain::deck(&b.setup.pair, b.setup.gate_cap, ch, t);
     let model = model_text(b.tools())?;
-    Ok(run_key(&base, &body, &model))
+    transient_key(&base, &body, &model, s2lal_bench::tmax(t))
 }
 
 /// The 2LAL bench of flavor `f` at `c` (see the module notes).
@@ -347,7 +394,6 @@ mod tests {
         assert!(GRID_TEMPS.iter().all(|t| TEMPS.contains(t)));
         assert!(Cond::all().contains(&Cond::TYPICAL));
         assert!(CHAIN_CONDS.iter().all(|c| Cond::grid().contains(c)));
-        // the reference design's 1–10 MHz and the fast point
         let f = |ramp: f64| 1.0 / Timing::new(0.7, ramp).cycle();
         assert!((f(GRID_RAMPS[1]) - 10e6).abs() < 1.0);
         assert!((f(LATCH_RAMP) - 1e6).abs() < 1e-3);

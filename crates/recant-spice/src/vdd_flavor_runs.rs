@@ -47,12 +47,12 @@ pub const WORKERS: usize = 2;
 /// A log sink (called from the thread that owns the cache).
 pub type Log<'a> = &'a dyn Fn(&str);
 
-/// The cache key of a cell run on the #16 bench (no wires).
+/// Base label of a cell run without wires. Use [`Job::key`] for cache lookups.
 pub fn key(cell: Cell, f: Flavor, c: Cond, t: &Timing) -> String {
     key_with(cell, f, c, t, None)
 }
 
-/// The cache key of a cell run, with the tag of its stage wires (issue
+/// Base label of a cell run with the tag of its stage wires (issue
 /// #20) if any, at [`s2lal_bench::tmax`].
 pub fn key_with(cell: Cell, f: Flavor, c: Cond, t: &Timing, wire: Option<&str>) -> String {
     key_with_step(cell, f, c, t, s2lal_bench::tmax(t), wire)
@@ -207,16 +207,12 @@ fn absent<T>() -> Result<T, String> {
 
 /// Validate that `j.bench` matches `j.flavor` and finite `j.cond` on a 2LAL bench (#606).
 pub fn check_job(j: &Job) -> Result<(), String> {
-    crate::bank_card_key::check_lal2_bench(j.bench, j.flavor)?;
-    let (bt, jt) = (j.bench.setup.temp, j.cond.temp);
-    if j.bench.tg.corner != j.cond.corner
-        || !bt.is_finite()
-        || !jt.is_finite()
-        || (bt - jt).abs() > 1e-9
-    {
+    crate::vdd_flavor::check_bench(j.bench, j.flavor, j.cond)?;
+    s2lal_bench::check_timing(&j.timing)?;
+    if j.bench.setup.temp != j.cond.temp {
         return Err(format!(
             "bench cond {} {} C does not match job cond {} {} C",
-            j.bench.tg.corner, bt, j.cond.corner, jt
+            j.bench.tg.corner, j.bench.setup.temp, j.cond.corner, j.cond.temp
         ));
     }
     Ok(())
@@ -225,9 +221,7 @@ pub fn check_job(j: &Job) -> Result<(), String> {
 /// Checked store key of `j` at largest step `tmax` (s), including [`crate::bank_card_key::vf_suffix`] (#606).
 pub fn job_key_at(j: &Job, tmax: f64) -> Result<String, String> {
     check_job(j)?;
-    if !(tmax.is_finite() && tmax > 0.0) {
-        return Err(format!("invalid simulator step {tmax}"));
-    }
+    s2lal_bench::check_step(tmax)?;
     let card = crate::bank_card_key::model_text(j.bench.tools())?;
     let vsfx = crate::bank_card_key::vf_suffix(j.bench, j.flavor, j.cond.corner, &card);
     Ok(key_with_step(
@@ -296,7 +290,6 @@ pub fn run_jobs_at(
     }
     let next = AtomicUsize::new(0);
     let (tx, rx) = mpsc::channel();
-    // each result is stored as it arrives, so a stopped run resumes
     std::thread::scope(|s| -> Result<(), String> {
         for _ in 0..WORKERS {
             let tx = tx.clone();
@@ -383,7 +376,6 @@ mod tests {
         );
         let h = t.with_shape(Shape::Harmonic(crate::harmonic::Bank::ideal(9)));
         assert!(key(Cell::And, Flavor::Rvt, Cond::TYPICAL, &h).ends_with(" 1e-8 N=9"));
-        // the stage wire is part of the key; without one it is the #16 key
         let w = |tag| key_with(Cell::And, Flavor::Rvt, Cond::TYPICAL, &t, tag);
         assert_eq!(w(None), key(Cell::And, Flavor::Rvt, Cond::TYPICAL, &t));
         assert_eq!(w(Some("w=p90")), "vf and RVT TT 25 0.45 1e-8 w=p90");
@@ -404,8 +396,6 @@ mod tests {
             transistors: 0,
             points: 0,
         };
-        // in the window: the whole-run value; at t = 0 or just before the
-        // window: unknown, so the run is simulated again
         let c = t.cycle();
         assert_eq!(
             window_known(&o(&format!("q0h at {:e} s", 2.0 * c)), &t),

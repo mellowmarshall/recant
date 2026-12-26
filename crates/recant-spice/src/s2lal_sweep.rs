@@ -15,7 +15,7 @@ use crate::deck::Tools;
 use crate::energy::Flow;
 use crate::lal2::Family;
 use crate::s2lal::Cell;
-use crate::s2lal_bench::{self, Outcome, Setup};
+use crate::s2lal_bench::{self, Deck, Outcome, Setup};
 use crate::s2lal_cache::Cache;
 use crate::s2lal_leakage::{self, Leak};
 use crate::s2lal_load::{self, Fanout};
@@ -271,18 +271,26 @@ pub fn has_own_load(s: &Setup, cell: Cell) -> bool {
     s.loads(cell) != s.with_fanout(Fanout::Own).loads(cell)
 }
 
-/// The cache key of a cell run.
-fn key(cell: Cell, f: Flavor, l: Fanout, t: &Timing, meter: bool, null: bool) -> String {
-    format!(
+/// The complete cache key and matching deck of an S2LAL cell run.
+pub(crate) fn key(
+    b: &Bench,
+    cell: Cell,
+    l: Fanout,
+    t: &Timing,
+    meter: bool,
+    null: bool,
+) -> Result<(String, Setup, Deck), String> {
+    let base = format!(
         "{} {} {} {} {:e} {:e} {:?} meter {meter} null {null}",
         cell.name(),
-        f.lib(),
+        b.tg.flavor.lib(),
         l.name(),
         t.vdd,
         t.ramp,
         t.flat,
         t.shape
-    )
+    );
+    sweep_cache_key::cell_run(&base, b, cell, t, l, (meter, null))
 }
 
 /// Run every check and the sweep, one ngspice run at a time, taking finished
@@ -317,15 +325,7 @@ pub fn run_all(t: &Path, cache: &mut Cache, log: impl Fn(&str)) -> Result<Result
         r.gate_cap.push((*f, b.setup.gate_cap));
         let cell_run =
             |cache: &mut Cache, cell: Cell, t: &Timing, l: Fanout, meter: bool, null: bool| {
-                let s = b.setup.with_fanout(l);
-                let d = s2lal_bench::deck(&s, cell, t, meter, null);
-                let k = sweep_cache_key::cell_deck_key(
-                    &key(cell, *f, l, t, meter, null),
-                    b.tools(),
-                    &s,
-                    t,
-                    &d,
-                )?;
+                let (k, s, d) = key(b, cell, l, t, meter, null)?;
                 let o = cache.outcome(&k, || s2lal_bench::run_deck(b.tools(), &s, cell, t, &d))?;
                 log(&format!(
                     "{} {} {} {} {:e}{}{}: {:.4} aJ, swing {:.4}",
@@ -431,22 +431,7 @@ pub fn run_all(t: &Path, cache: &mut Cache, log: impl Fn(&str)) -> Result<Result
     }
     for ramp in RAMPS {
         let timing = Timing::new(0.7, ramp).with_shape(Shape::FlatTopSine);
-        let s = b0.setup.with_fanout(Fanout::Buffer);
-        let d = s2lal_bench::deck(&s, Cell::Buffer, &timing, false, false);
-        let k = sweep_cache_key::cell_deck_key(
-            &key(
-                Cell::Buffer,
-                Flavor::Lvt,
-                Fanout::Buffer,
-                &timing,
-                false,
-                false,
-            ),
-            b0.tools(),
-            &s,
-            &timing,
-            &d,
-        )?;
+        let (k, s, d) = key(b0, Cell::Buffer, Fanout::Buffer, &timing, false, false)?;
         let o = cache.outcome(&k, || {
             s2lal_bench::run_deck(b0.tools(), &s, Cell::Buffer, &timing, &d)
         })?;
@@ -456,44 +441,5 @@ pub fn run_all(t: &Path, cache: &mut Cache, log: impl Fn(&str)) -> Result<Result
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn swept_points() {
-        let d = |m: &str| crate::devices::Device {
-            model: m.into(),
-            l: 2e-8,
-            nfin: 1,
-        };
-        let s = Setup {
-            pair: crate::devices::Pair {
-                nmos: d("nmos_lvt"),
-                pmos: d("pmos_lvt"),
-            },
-            temp: 25.0,
-            gate_cap: 1e-16,
-            fanout: Fanout::Buffer,
-            family: Family::S2lal,
-        };
-        let (lo, hi) = (0.5, 0.7);
-        assert!(swept(
-            &s,
-            Cell::Inverter,
-            Fanout::Buffer,
-            lo,
-            FUNCTIONAL_RAMP
-        ));
-        assert!(!swept(&s, Cell::Inverter, Fanout::Buffer, hi, RAMPS[0]));
-        // the buffer's own load equals the buffer load
-        assert!(!swept(&s, Cell::Buffer, Fanout::Own, hi, RAMPS[0]));
-        assert!(swept(&s, Cell::And, Fanout::Own, hi, RAMPS[0]));
-        assert!(!swept(&s, Cell::And, Fanout::Own, lo, RAMPS[0]));
-        assert!(!swept(&s, Cell::Or, Fanout::Own, hi, RAMPS[0]));
-        assert!(swept(&s, Cell::Or, Fanout::Buffer, lo, RAMPS[0]));
-        // 0.6 V: only the functional point
-        assert!(swept(&s, Cell::Cswap, Fanout::Buffer, 0.6, FUNCTIONAL_RAMP));
-        assert!(!swept(&s, Cell::Cswap, Fanout::Buffer, 0.6, RAMPS[0]));
-        assert!(!swept(&s, Cell::Cswap, Fanout::Own, 0.6, FUNCTIONAL_RAMP));
-    }
-}
+#[path = "s2lal_sweep_tests.rs"]
+mod tests;

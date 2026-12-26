@@ -1,0 +1,237 @@
+procedure ed_bind
+  if ed_count + 1 >= ED_MAX then
+    call ed_reject
+  fi ed_count + 1 >= ED_MAX;
+  ed_count += 1;
+  ed_decl[ed_count] ^= ed_i;
+  ed_owner[ed_count] ^= ed_scope;
+  if ed_scope != 0 && ed_body == 0 then
+    ed_last += 1;
+    ed_arg[ed_count] ^= ed_last
+  fi ed_scope != 0 && ed_body == 0;
+  if ed_j == 0 then
+    ed_j ^= ed_i + 2
+  fi ed_j == ed_i + 2;
+  from ed_k == 0 do
+    skip
+  loop
+    ed_k += 1;
+    ed_a ^= tc[ed_j];
+    ed_z ^= ed_a == T_AMP || ed_a == T_MUT || ed_a == T_SECRET || ed_a == T_LB;
+    if ed_a == T_LB then
+      ed_dim[ed_count] += 1;
+      ed_b ^= ts[ed_j];
+      ed_c ^= ed_word[ed_b];
+      if ed_c == ED_SIMD then
+        ut ^= ed_j + 3;
+        call num_scan;
+        if ubad != 0 || x9h != 0 || uv > 16 || uv < 2 then
+          call ed_reject
+        fi ubad != 0 || x9h != 0 || uv > 16 || uv < 2;
+        ed_len[ed_count] ^= uv;
+        burn ubad;
+        burn uv;
+        burn x9h;
+        burn ut
+      fi ed_c == ED_SIMD;
+      burn ed_c;
+      burn ed_b
+    fi ed_a == T_LB;
+    ed_j += ed_z;
+    burn ed_a;
+    ed_a ^= ed_z == 0;
+    burn ed_z;
+    ed_z <=> ed_a
+  until ed_z != 0 || ed_j >= ntok;
+  burn ed_z;
+  burn ed_k;
+  ed_a ^= tc[ed_j];
+  ed_b ^= ts[ed_j];
+  ed_c ^= ed_word[ed_b];
+  if ed_a == C_NAME then
+    ed_record[ed_count] ^= ed_j
+  fi ed_a == C_NAME;
+  if (ed_c == ED_Q16 || ed_c == ED_Q32) && (ed_a == T_BOOL + 7 || ed_a == T_BOOL + 8) then
+    ed_type[ed_count] ^= ed_c
+  else
+    ed_type[ed_count] ^= ed_a
+  fi (ed_c == ED_Q16 || ed_c == ED_Q32) && (ed_a == T_BOOL + 7 || ed_a == T_BOOL + 8);
+  burn ed_c;
+  burn ed_b;
+  burn ed_a;
+  burn ed_j
+
+procedure ed_decls
+  if ntok + 8 >= TOK_MAX then
+    call ed_reject
+  fi ntok + 8 >= TOK_MAX;
+  from ed_i == 0 do
+    skip
+  loop
+    ed_t ^= tc[ed_i];
+    ed_u ^= tc[ed_i + 1];
+    if ed_t == T_FN || ed_t == T_STRUCT then
+      burn ed_scope;
+      ed_scope ^= ed_i + 1;
+      burn ed_last;
+      burn ed_body
+    fi ed_t == T_FN || ed_t == T_STRUCT;
+    if ed_t == T_LBR then
+      ed_body += 1
+    fi ed_t == T_LBR;
+    ed_z ^= ed_t == T_RBR && ed_body != 0;
+    if ed_z then
+      ed_body -= 1;
+      ed_a ^= ed_body == 0;
+      if ed_a then
+        burn ed_scope
+      fi ed_a;
+      burn ed_a
+    fi ed_z;
+    burn ed_z;
+    ed_func[ed_i] ^= ed_scope;
+    if ed_t == C_NAME then
+      ed_s ^= ts[ed_i];
+      ed_w ^= ed_word[ed_s];
+      ed_kind[ed_i] ^= ed_w;
+      burn ed_w;
+      burn ed_s;
+      if ed_u == T_LP && ed_i == ed_scope && ed_i >= 2 then
+        ed_a ^= tc[ed_i - 2];
+        if ed_a == T_CONST then
+          q3 ^= ed_i + 1;
+          q5 ^= T_LP;
+          q6 ^= T_RP;
+          q9 ^= ntok;
+          call ja;
+          if q8 <= ed_i + 1 || q8 + 1 >= ntok then
+            call ed_reject
+          fi q8 <= ed_i + 1 || q8 + 1 >= ntok;
+          ed_j ^= q8 + 1;
+          burn q8;
+          burn ed_scope;
+          ed_tmp <=> ed_a;
+          call ed_bind;
+          ed_tmp <=> ed_a;
+          ed_scope ^= ed_i
+        fi ed_a == T_CONST;
+        burn ed_a
+      fi ed_u == T_LP && ed_i == ed_scope && ed_i >= 2;
+      if ed_u == T_COLON then
+        ed_g ^= tc[ed_scope - (ed_scope != 0)];
+        if ed_i != 0 then
+          ed_f ^= tc[ed_i - 1]
+        fi ed_i != 0;
+        ed_present ^= ed_body == 0 || ed_g == T_STRUCT || ed_f == T_LOCAL || ed_f == T_LET || ed_f == T_CONST;
+        burn ed_f;
+        burn ed_g;
+        if ed_present then
+          call ed_bind
+        fi ed_present;
+        burn ed_present
+      fi ed_u == T_COLON
+    fi ed_t == C_NAME;
+    burn ed_u;
+    burn ed_t;
+    ed_i += 1
+  until ed_i >= ntok;
+  burn ed_i;
+  burn ed_scope;
+  burn ed_last;
+  burn ed_body
+
+procedure ed_equal
+  q3 ^= ts[ed_x];
+  q5 ^= tl[ed_x];
+  q6 ^= ts[ed_y];
+  q9 ^= tl[ed_y];
+  call xo;
+  burn ed_y;
+  burn ed_x
+
+procedure ed_lookup
+  ed_find ^= ed_count;
+  from ed_find == ed_count do
+    skip
+  loop
+    ed_a ^= ed_owner[ed_find];
+    if ed_field != 0 && ed_a != 0 then
+      ed_x ^= ed_field;
+      ed_y ^= ed_a;
+      call ed_equal;
+      ed_b <=> q8
+    else
+      ed_b ^= ed_field == 0 && (ed_a == 0 || ed_a == ed_scope)
+    fi ed_field != 0 && ed_a != 0;
+    if ed_b then
+      ed_x ^= ed_key;
+      ed_y ^= ed_decl[ed_find];
+      call ed_equal;
+      if q8 != 0 then
+        ed_res ^= ed_find
+      fi q8 != 0;
+      burn q8
+    fi ed_b;
+    burn ed_b;
+    burn ed_a;
+    ed_find -= 1
+  until ed_find == 0 || ed_res != 0;
+  burn ed_find;
+  burn ed_key;
+  burn ed_field
+
+procedure ed_resolve
+  ed_scope ^= ed_func[ed_i];
+  ed_key ^= ed_i;
+  call ed_lookup;
+  ed_j ^= ed_i;
+  from ed_step == 0 do
+    skip
+  loop
+    ed_step += 1;
+    ed_a ^= tc[ed_j + 1];
+    ed_b ^= ed_record[ed_res];
+    ed_z ^= ed_a != T_DOT || ed_b == 0 || ed_j + 2 >= ntok;
+    if ed_z == 0 then
+      ed_j += 2;
+      ed_field ^= ed_b;
+      burn ed_res;
+      ed_key ^= ed_j;
+      burn ed_a;
+      burn ed_b;
+      call ed_lookup
+    else
+      burn ed_a;
+      burn ed_b
+    fi ed_z == 0
+  until ed_z;
+  burn ed_z;
+  burn ed_step;
+  ed_ref[ed_i] ^= ed_res;
+  ed_a ^= ed_type[ed_res];
+  if ed_a == ED_Q16 || ed_a == ED_Q32 then
+    ed_fixed[ed_i] ^= ed_a
+  fi ed_a == ED_Q16 || ed_a == ED_Q32;
+  burn ed_a;
+  ed_a ^= ed_kind[ed_i];
+  if ed_res != 0 || (ed_a >= ED_LEFT && ed_a <= ED_PAIR) then
+    call ed_identity
+  fi ed_res != 0 || (ed_a >= ED_LEFT && ed_a <= ED_PAIR);
+  burn ed_a;
+  burn ed_res;
+  burn ed_scope;
+  burn ed_j
+
+procedure ed_bindings
+  call ed_decls;
+  from ed_i == 0 do
+    skip
+  loop
+    ed_t ^= tc[ed_i];
+    if ed_t == C_NAME then
+      call ed_resolve
+    fi ed_t == C_NAME;
+    burn ed_t;
+    ed_i += 1
+  until ed_i >= ntok;
+  burn ed_i

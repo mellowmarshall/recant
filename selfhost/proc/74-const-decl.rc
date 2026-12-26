@@ -98,6 +98,9 @@ procedure rcscalar
   burn cqx;
   czr ^= nct[gid];
   call ceval;
+  if ed_any != 0 then
+    call ed_const_decl
+  fi ed_any != 0;
   burn czr;
   oxn ^= cx;
   call ohas;
@@ -115,12 +118,12 @@ procedure rcscalar
   if czi then
     crt ^= nt[gid];
     crt -= 1;
-    if ohc != 0 then
+    if ohc != 0 || ed_any != 0 then
       call otyped;
       burn ofail
     else
       call crange
-    fi ohc != 0;
+    fi ohc != 0 || ed_any != 0;
     burn crt
   fi czi;
   burn ohc;

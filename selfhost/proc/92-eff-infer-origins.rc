@@ -1,0 +1,25 @@
+procedure fx_add_cap
+  fx_v ^= 1 << fx_cap;
+  fx_w ^= fx_cm[fx_cur];
+  fx_x ^= (fx_w & fx_v) == 0;
+  if fx_x != 0 then
+    fx_cm[fx_cur] ^= fx_v;
+    fx_co[fx_cur * 4 + fx_cap] ^= fx_off + 1;
+    fx_chg += 1
+  fi fx_x != 0;
+  burn fx_x;
+  burn fx_w;
+  burn fx_v
+
+procedure fx_add_trap
+  fx_v ^= 1 << fx_trp;
+  fx_w ^= fx_tm[fx_cur];
+  fx_x ^= (fx_w & fx_v) == 0;
+  if fx_x != 0 then
+    fx_tm[fx_cur] ^= fx_v;
+    fx_to[fx_cur * 5 + fx_trp] ^= fx_off + 1;
+    fx_chg += 1
+  fi fx_x != 0;
+  burn fx_x;
+  burn fx_w;
+  burn fx_v

@@ -1,0 +1,135 @@
+procedure gtpconst
+  gts3 ^= 0;
+  gts0 += 1;
+  gts4 ^= gts0 < ntok;
+  if gts4 then
+    gts5 ^= tc[gts0];
+    gts6 ^= gts5 == T_GT;
+    burn gts5
+  else
+    gts6 ^= 1
+  fi gts4;
+  burn gts4;
+  if gts6 then
+    qI ^= gts0;
+    call imerr
+  else
+    from gts7 == 0 do
+      skip
+    loop
+      gts7 += 1;
+      gts5 ^= tc[gts0];
+      if gts5 != T_CONST then
+        qI ^= gts0;
+        call imerr
+      else
+        gts0 += 1;
+        gts8 ^= tc[gts0];
+        if gts8 != C_NAME then
+          qI ^= gts0;
+          call imerr
+        else
+          id ^= gts0;
+          call imw4;
+          gts9 ^= ie == 3;
+          burn ie;
+          if gts9 then
+            qI ^= gts0;
+            call imerr
+          else
+            gtu0 ^= gts0;
+            call gtfindn;
+            gtsa ^= gtu1 != 0;
+            burn gtu1;
+            burn gtu0;
+            if gts3 != 0 then
+              from gtsb == 0 do
+                skip
+              loop
+                gtu0 ^= gts0;
+                gtu1 ^= gtpar[gts2 + gtsb];
+                call gtteq;
+                gtsa += gtu2;
+                burn gtu2;
+                burn gtu1;
+                burn gtu0;
+                gtsb += 1
+              until gtsb >= gts3;
+              burn gtsb
+            fi gts3 != 0;
+            if gtsa != 0 then
+              qI ^= gts1;
+              call imerr
+            else
+              gtsb ^= gtparn + 1 >= GT_P || gts3 >= GT_MAXP;
+              if gtsb then
+                qI ^= gts0;
+                call imerr
+              else
+                gtpar[gtparn] ^= gts0;
+                gtparn += 1;
+                gts3 += 1
+              fi gtsb;
+              burn gtsb
+            fi gtsa != 0;
+            burn gtsa
+          fi gts9;
+          burn gts9;
+          gtsc ^= mbad == 0;
+          if gtsc then
+            gts0 += 1;
+            gtsd ^= tc[gts0];
+            if gtsd != T_COLON then
+              qI ^= gts0;
+              call imerr
+            else
+              gts0 += 1;
+              gtse ^= tc[gts0];
+              tg_a0 ^= gts0;
+              call tg_is_usize;
+              burn tg_a0;
+              if gtse != T_U32 && tg_r == 0 then
+                qI ^= gts0;
+                call imerr
+              else
+                gts0 += 1
+              fi gtse != T_U32 && tg_r == 0;
+              burn tg_r;
+              burn gtse
+            fi gtsd != T_COLON;
+            burn gtsd
+          fi gtsc;
+          burn gtsc
+        fi gts8 != C_NAME;
+        burn gts8
+      fi gts5 != T_CONST;
+      burn gts5;
+      gtse ^= mbad != 0 || gts0 >= ntok;
+      gtsf ^= gtse == 0;
+      if gtsf then
+        gts5 ^= tc[gts0];
+        if gts5 == T_COMMA then
+          gts0 += 1;
+          gts8 ^= tc[gts0];
+          if gts8 == T_GT || gts0 >= ntok then
+            qI ^= gts0;
+            call imerr
+          fi gts8 == T_GT || gts0 >= ntok;
+          burn gts8
+        else
+          if gts5 == T_GT then
+            gts0 += 1;
+            gtse ^= 1
+          else
+            qI ^= gts0;
+            call imerr
+          fi gts5 == T_GT
+        fi gts5 == T_COMMA;
+        burn gts5
+      fi gtsf;
+      burn gtsf
+    until gtse != 0 || mbad != 0;
+    burn gtse;
+    burn gts7
+  fi gts6;
+  burn gts6

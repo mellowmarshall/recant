@@ -108,7 +108,11 @@ procedure rupd
   rpn ^= na[rnode];
   rpk2 ^= nk[rpn];
   if rpk2 == N_IDX then
-    call rslot;
+    if ed_any then
+      call ed_slot_for
+    else
+      call rslot
+    fi ed_any;
     nv[rnode] ^= rs;
     burn rs
   fi rpk2 == N_IDX;

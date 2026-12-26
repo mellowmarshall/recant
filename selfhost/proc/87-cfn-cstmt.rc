@@ -29,6 +29,9 @@ procedure oyret
   call oyexpr;
   oyq5 ^= oyer == 0;
   if oyq5 then
+    if ed_any != 0 then
+      call ed_return
+    fi ed_any != 0;
     oya ^= oyres;
     oyb ^= oyc;
     call oyexpect;

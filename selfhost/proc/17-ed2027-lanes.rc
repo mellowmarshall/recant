@@ -1,0 +1,255 @@
+procedure ed_separator
+  q3 ^= ed_pos;
+  q5 ^= ed_back;
+  q6 ^= T_COMMA;
+  q9 ^= T_RP;
+  call w8;
+  if q8 <= ed_pos || q8 >= ed_back then
+    call ed_reject
+  fi q8 <= ed_pos || q8 >= ed_back;
+  burn ed_pos
+
+procedure ed_pair_indices
+  ed_j ^= ed_to + 1;
+  ed_a ^= ed_ref[ed_j];
+  ed_b ^= ed_len[ed_l];
+  if ed_a == ed_l && ed_b != 0 then
+    ed_endp ^= ed_base + 1;
+    from ed_step == 0 do
+      skip
+    loop
+      ed_step += 1;
+      ed_c ^= tc[ed_endp];
+      ed_stop ^= ed_c != T_DOT;
+      ed_endp += 2 * (ed_c == T_DOT);
+      burn ed_c
+    until ed_stop || ed_endp >= ed_to;
+    burn ed_step;
+    burn ed_stop;
+    call ed_compare;
+    if ed_diff == 0 && ed_endp + 2 < ed_to && ed_j + (ed_endp - ed_base) + 2 < ed_back then
+      cw_s ^= ed_endp + 1;
+      cw_e ^= ed_to - 1;
+      call ed_lane_index;
+      cw_s ^= ed_j + (ed_endp - ed_base) + 1;
+      cw_e ^= ed_back - 1;
+      call ed_lane_index;
+      burn ed_tmp
+    fi ed_diff == 0 && ed_endp + 2 < ed_to && ed_j + (ed_endp - ed_base) + 2 < ed_back;
+    burn ed_diff
+  fi ed_a == ed_l && ed_b != 0;
+  burn ed_b;
+  burn ed_a;
+  burn ed_j
+
+procedure ed_pair
+  ed_base ^= ed_i + 2;
+  call ed_place;
+  if ed_width != 0 then
+    ed_rh ^= ed_to + 1;
+    ed_m <=> ed_back;
+    call ed_vector;
+    if ed_back + 1 != ed_m then
+      call ed_reject
+    fi ed_back + 1 != ed_m;
+    ed_u ^= T_SWAP;
+    call ed_emit_lanes;
+    burn ed_u;
+    burn ed_rh;
+    burn ed_back;
+    ed_back <=> ed_m
+  else
+    burn ed_endp;
+    call ed_pair_indices;
+    call ed_scalar_swap
+  fi ed_width != 0
+
+procedure ed_scalar_swap
+  ed_lo ^= ed_i + 2;
+  ed_hi ^= ed_to;
+  call ed_span;
+  q3 ^= T_SWAP;
+  call ed_put;
+  ed_lo ^= ed_to + 1;
+  ed_hi ^= ed_back;
+  call ed_span
+
+procedure ed_lane_index
+  call ed_constant;
+  if ed_w == ED_SWAP && cw_err == 0 && cw_val >= ed_width then
+    call ed_reject
+  fi ed_w == ED_SWAP && cw_err == 0 && cw_val >= ed_width;
+  if cw_err == 0 then
+    if ed_tmp == cw_val + 1 then
+      call ed_reject
+    fi ed_tmp == cw_val + 1;
+    ed_tmp ^= cw_val + 1
+  fi cw_err == 0;
+  burn cw_val;
+  burn cw_err
+
+procedure ed_lane
+  cw_s ^= ed_lo;
+  cw_e ^= ed_hi;
+  call ed_lane_index;
+  ed_a <=> ed_lo;
+  ed_b <=> ed_hi;
+  ed_lo ^= ed_base;
+  ed_hi ^= ed_endp;
+  call ed_span;
+  q3 ^= T_LB;
+  call ed_put;
+  ed_lo <=> ed_a;
+  ed_hi <=> ed_b;
+  call ed_span;
+  q3 ^= T_RB;
+  call ed_put
+
+procedure ed_swap
+  ed_pos ^= ed_to + 1;
+  call ed_separator;
+  ed_m <=> q8;
+  ed_lo ^= ed_to + 1;
+  ed_hi ^= ed_m;
+  call ed_lane;
+  q3 ^= T_SWAP;
+  call ed_put;
+  ed_lo ^= ed_m + 1;
+  ed_hi ^= ed_back;
+  call ed_lane;
+  burn ed_tmp;
+  burn ed_m
+
+procedure ed_cycle
+  ed_n ^= ed_part & (0 - ed_part);
+  from ed_cur == 0 do
+    skip
+  loop
+    ed_j ^= ed_cur;
+    from ed_j == ed_cur do
+      ed_j -= ed_part;
+      ed_a ^= ed_j & (ed_width - 1);
+      burn ed_j;
+      ed_j <=> ed_a;
+      ed_b ^= ed_j != ed_cur;
+      if ed_b then
+        call ed_more;
+        ed_val ^= ed_cur;
+        call ed_target_lane;
+        q3 ^= T_SWAP;
+        call ed_put;
+        ed_val ^= ed_j;
+        call ed_target_lane
+      fi ed_b;
+      burn ed_b
+    loop
+      skip
+    until ed_j == ed_cur || mbad != 0;
+    burn ed_j;
+    ed_cur += 1
+  until ed_cur >= ed_n || mbad != 0;
+  burn ed_cur;
+  burn ed_n;
+  burn ed_part
+
+procedure ed_turn
+  if ed_w == ED_LEFT then
+    ed_part ^= ed_k
+  else
+    ed_part ^= ed_width - ed_k
+  fi ed_w == ED_LEFT;
+  call ed_cycle
+
+procedure ed_barrel
+  ed_k ^= 1;
+  from ed_k == 1 do
+    skip
+  loop
+    if ed_k != 1 then
+      q3 ^= T_SEMI;
+      call ed_put
+    fi ed_k != 1;
+    q3 ^= T_IF;
+    call ed_put;
+    q3 ^= T_LP;
+    call ed_put;
+    q3 ^= T_LP;
+    call ed_put;
+    ed_lo ^= ed_to + 1;
+    ed_hi ^= ed_back;
+    call ed_span;
+    q3 ^= T_RP;
+    call ed_put;
+    q3 ^= T_AMP;
+    call ed_put;
+    q3 ^= ed_k;
+    call ed_number;
+    q3 ^= T_RP;
+    call ed_put;
+    q3 ^= T_EQEQ + 1;
+    call ed_put;
+    call ed_number;
+    q3 ^= T_LBR;
+    call ed_put;
+    call ed_turn;
+    burn ed_step;
+    q3 ^= T_RBR;
+    call ed_put;
+    ed_k rotl= 1
+  until ed_k >= ed_width || mbad != 0;
+  burn ed_k
+
+procedure ed_rotation
+  cw_s ^= ed_to + 1;
+  cw_e ^= ed_back;
+  call ed_constant;
+  if cw_err == 0 then
+    ed_k ^= cw_val & (ed_width - 1);
+    if ed_k == 0 then
+      q3 ^= T_SKIP;
+      call ed_put
+    else
+      call ed_turn;
+      burn ed_step
+    fi ed_k == 0;
+    burn ed_k
+  else
+    call ed_barrel
+  fi cw_err == 0;
+  burn cw_val;
+  burn cw_err
+
+procedure ed_permute
+  ed_pos ^= ed_i + 1;
+  call ed_paren;
+  ed_pos ^= ed_i + 2;
+  call ed_separator;
+  ed_to <=> q8;
+  if ed_w == ED_PAIR then
+    call ed_pair
+  else
+    ed_base ^= ed_i + 2;
+    call ed_place;
+    if ed_width == 0 || ed_endp != ed_to then
+      call ed_reject
+    fi ed_width == 0 || ed_endp != ed_to;
+    ed_j ^= ed_to + 1;
+    from ed_j == ed_to + 1 do
+      skip
+    loop
+      call ed_read_operand;
+      ed_j += 1
+    until ed_j >= ed_back;
+    burn ed_j;
+    ed_what ^= 1;
+    call ed_group;
+    if ed_w == ED_SWAP then
+      call ed_swap
+    else
+      call ed_rotation
+    fi ed_w == ED_SWAP
+  fi ed_w == ED_PAIR;
+  burn ed_to;
+  burn ed_i;
+  ed_i ^= ed_back + 1;
+  burn ed_back

@@ -1,0 +1,74 @@
+procedure ed_static_convert
+  ed_ty ^= 1 + (ed_code >= 8);
+  ed_opr ^= ed_code - 4 * (ed_ty - 1);
+  if ed_opr == ED_BITS then
+    ed_bad += ed_ax != ed_ty
+  else
+    ed_bad += ed_ax != 0;
+    ed_q ^= ed_ty;
+    if oya >= 2 then
+      ed_bad += ed_opr == ED_RAW && oya != 8 + ed_ty;
+      ed_bad += ed_opr == ED_INT && (oya < 7 || oya > 8 + ed_ty)
+    fi oya >= 2
+  fi ed_opr == ED_BITS;
+  burn oyc;
+  oyc ^= 8 + ed_ty;
+  burn ed_opr;
+  burn ed_ty
+
+procedure ed_static
+  ed_x ^= na[oyen];
+  ed_ax ^= ed_node[ed_x];
+  ed_at ^= ts[oye1];
+  if oyek == N_CAST then
+    call ed_cast_target;
+    ed_ty ^= ny[oyen];
+    ed_bad += ed_q != 0 && ed_ax == 0 && oya >= 2 && oya != 8 + ed_q;
+    ed_bad += ed_q == 0 && ed_ax != 0 && ed_ty != 7 + ed_ax;
+    burn ed_ty
+  fi oyek == N_CAST;
+  if oyek == N_UN then
+    ed_q ^= ed_ax;
+    ed_bad += ed_ax != 0 && oyop != T_MINUS
+  fi oyek == N_UN;
+  if oyek == N_BIN then
+    ed_y ^= nb[oyen];
+    ed_bx ^= ed_node[ed_y];
+    ed_code ^= ed_op[ed_at];
+    if ed_code >= ED_RAW then
+      call ed_static_convert
+    else
+      ed_q ^= ed_ax + (ed_ax == 0) * ed_bx;
+      ed_bad += ed_code == ED_MUL && (ed_ax == 0 || ed_ax != ed_bx);
+      if ed_q != 0 && ed_code == 0 then
+        ed_bad += ed_ax != ed_bx && oya >= 2 && oyb >= 2;
+        ed_bad += (oyop >= 55 && oyop <= 57) || oyop >= T_STAR;
+        if oyop >= T_OROR && oyop <= T_CMP_LAST then
+          burn ed_q
+        fi oyop >= T_OROR && oyop <= T_CMP_LAST
+      fi (ed_ax != 0 || ed_bx != 0) && ed_code == 0
+    fi ed_code >= ED_RAW;
+    burn ed_code;
+    burn ed_bx;
+    burn ed_y
+  fi oyek == N_BIN;
+  if ed_bad != 0 then
+    call oyerr
+  fi ed_bad != 0;
+  burn ed_bad;
+  burn ed_at;
+  burn ed_ax;
+  burn ed_x;
+  ed_out ^= oyen;
+  call ed_const_end
+
+procedure ed_return
+  ed_out ^= oyg;
+  call ed_const_type;
+  burn ed_out;
+  ed_ax ^= ed_node[oyx0];
+  if ed_ax != ed_q && !(ed_ax == 0 && oyc < 2) then
+    call oyerr
+  fi ed_ax != ed_q && !(ed_ax == 0 && oyc < 2);
+  burn ed_ax;
+  burn ed_q

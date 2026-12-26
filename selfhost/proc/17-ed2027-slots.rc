@@ -1,0 +1,58 @@
+procedure ed_identity
+  ed_at ^= ts[ed_i];
+  ed_old ^= ed_id[ed_at];
+  if ed_old != 0 then
+    ii ^= tl[ed_i];
+    if ii == 0 || nsrc + ii + 16 >= SRC_MAX || imnr + 1 >= IMP_RF then
+      call ed_reject
+    fi ii == 0 || nsrc + ii + 16 >= SRC_MAX || imnr + 1 >= IMP_RF;
+    imrs[imnr] ^= nsrc;
+    imro[imnr] ^= ed_at + 1;
+    imnr += 1;
+    ed_tag ^= ed_word[ed_at];
+    ed_word[nsrc] ^= ed_tag;
+    ed_tag ^= ed_word[ed_at];
+    ts[ed_i] ^= ed_at ^ nsrc;
+    ih <=> ed_at;
+    ed_at ^= nsrc;
+    call imcpy
+  fi ed_old != 0;
+  ed_id[ed_at] ^= ed_i;
+  burn ed_old;
+  burn ed_at
+
+procedure ed_slot_for
+  ed_a ^= nt[rnode];
+  ed_s ^= ts[ed_a];
+  ed_at ^= ed_id[ed_s];
+  burn ed_s;
+  ed_old ^= ed_slot[ed_at];
+  if ed_old >= 3 then
+    rs ^= ed_old - 3
+  else
+    if ed_old == 2 then
+      call rslot;
+      burn rs
+    fi ed_old == 2;
+    call rslot;
+    if ed_old != 0 then
+      ed_slot[ed_at] ^= ed_old ^ (rs + 3)
+    fi ed_old != 0
+  fi ed_old >= 3;
+  burn ed_old;
+  burn ed_at;
+  burn ed_a
+
+procedure ed_share_read
+  ed_s ^= ts[rd_n];
+  ed_at ^= ed_id[ed_s];
+  burn ed_s;
+  ed_old ^= ed_read[ed_at];
+  if ed_old == 1 then
+    ed_read[ed_at] ^= 1 ^ (sn + 1)
+  fi ed_old == 1;
+  if ed_old > 1 then
+    nre[sn] ^= ed_old - 1
+  fi ed_old > 1;
+  burn ed_old;
+  burn ed_at

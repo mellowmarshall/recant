@@ -2,28 +2,12 @@ procedure ad_axes
   rd_a ^= nb[gid];
   rd_b ^= rd_a != 0;
   if rd_b then
-    rd_c <=> cres;
-    cx ^= rd_a;
-    call cword;
-    burn cx;
-    rd_d ^= rd_c + (rd_c == 0);
-    rd_e ^= rd_c == 0 || cres == 0 || cres * rd_c / rd_d != cres;
-    burn rd_d;
-    if rd_e then
-      if cres != 0 then
-        burn rd_a;
-        rd_a ^= na[gid]
-      fi cres != 0;
-      rt ^= nfs[rd_a];
-      call refuse_at
-    fi rd_e;
-    burn rd_e;
+    ed_x ^= gid;
+    call ad_dimensions;
+    burn ed_x;
     ad0[rid] ^= cres;
     ad1[rid] ^= rd_c;
-    rd_d ^= cres * rd_c;
-    burn cres;
-    cres <=> rd_d;
-    burn rd_c
+    call ad_product
   fi rd_b;
   burn rd_b;
   burn rd_a
@@ -90,11 +74,29 @@ procedure rd_axis
   rd_a ^= nt[rd_p];
   rd_id ^= tid[rd_a];
   burn rd_a;
-  if rd_q == 8 then
-    rd_len ^= ad0[rd_id]
+  rd_a ^= ikind[rd_id];
+  if rd_a == K_REC && ed_any != 0 then
+    vpn ^= rd_p;
+    call rpath;
+    burn vpn;
+    if ed_stride_len == 0 then
+      rt ^= nt[rd_p];
+      call refuse_at
+    fi ed_stride_len == 0;
+    if rd_q == 8 then
+      rd_len ^= vrl / ed_stride_len
+    else
+      rd_len ^= ed_stride_len
+    fi rd_q == 8;
+    call rpdone
   else
-    rd_len ^= ad1[rd_id]
-  fi rd_q == 8;
+    if rd_q == 8 then
+      rd_len ^= ad0[rd_id]
+    else
+      rd_len ^= ad1[rd_id]
+    fi rd_q == 8
+  fi rd_a == K_REC && ed_any != 0;
+  burn rd_a;
   burn rd_id;
   if rd_q == 12 then
     call rd_flat
@@ -239,3 +241,40 @@ procedure tflag
   fi tfz;
   burn tfz;
   burn tfx
+
+procedure ed_field_axes
+  rd_a ^= nb[vf];
+  rd_b ^= rd_a != 0;
+  if rd_b then
+    ed_x ^= vf;
+    call ad_dimensions;
+    burn ed_x;
+    ed_stride[nfld] ^= rd_c;
+    call ad_product
+  fi rd_b;
+  burn rd_b;
+  burn rd_a
+
+procedure ad_dimensions
+  rd_c <=> cres;
+  cx ^= rd_a;
+  call cword;
+  burn cx;
+  rd_d ^= rd_c + (rd_c == 0);
+  rd_e ^= rd_c == 0 || cres == 0 || cres * rd_c / rd_d != cres;
+  burn rd_d;
+  if rd_e then
+    if cres != 0 then
+      burn rd_a;
+      rd_a ^= na[ed_x]
+    fi cres != 0;
+    rt ^= nfs[rd_a];
+    call refuse_at
+  fi rd_e;
+  burn rd_e
+
+procedure ad_product
+  rd_d ^= cres * rd_c;
+  burn cres;
+  cres <=> rd_d;
+  burn rd_c

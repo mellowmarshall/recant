@@ -10,6 +10,10 @@ procedure cfscalar
   cx ^= cqx;
   czr ^= 1;
   call ceval;
+  if ed_any != 0 then
+    call ed_const_decl;
+    cfr += 1
+  fi ed_any != 0;
   burn czr;
   burn cx;
   grf2 ^= odfn != grf1;

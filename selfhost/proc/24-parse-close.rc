@@ -255,19 +255,32 @@ procedure parse
   fi modern == 0;
   if modern then
     call tg_split_angles;
+    if ed_any != 0 then
+      call ed_keywords
+    fi ed_any != 0;
     call vm_pass;
     vm_m0 ^= mbad == 0;
     if vm_m0 then
+      if ed_any != 0 then
+        call ed_forms;
+        call bgstrip;
+        if ed_num != 0 then
+          call ed_templates
+        fi ed_num != 0
+      fi ed_any != 0;
       call tg_pass
     fi vm_m0;
     burn vm_m0;
     vm_m0 ^= mbad == 0;
     if vm_m0 then
+      if ed_any != 0 then
+        call ed_types
+      fi ed_any != 0;
       call gtpass
     fi vm_m0;
     burn vm_m0
   fi modern;
-  gtr_len ^= mbad == 0;
+  gtr_len ^= mbad == 0 && ed_any == 0;
   if gtr_len then
     call bgstrip
   fi gtr_len;
@@ -291,6 +304,9 @@ procedure parse
     burn gtr_len;
     iqx ^= mbad != 0;
     if iqx == 0 then
+      if ed_any != 0 then
+        call ed_lower
+      fi ed_any != 0;
       call mrewrite
     fi iqx == 0;
     hlq ^= hsyn != 0 && (mbad == 0 || hsyn < mbad);

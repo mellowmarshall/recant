@@ -1,0 +1,84 @@
+procedure ed_argument
+  ed_a ^= tc[ed_j];
+  ed_j += ed_a == T_AMP;
+  burn ed_a;
+  ed_a ^= tc[ed_j];
+  ed_j += ed_a == T_MUT;
+  burn ed_a;
+  ed_res ^= ed_ref[ed_j];
+  ed_path ^= ed_j;
+  call ed_path_end;
+  burn ed_path;
+  ed_limit ^= ed_dim[ed_res];
+  ed_last += 1;
+  from ed_find == 0 do
+    skip
+  loop
+    ed_find += 1;
+    ed_a ^= ed_arg[ed_find];
+    if ed_a == ed_last then
+      ed_x ^= ed_owner[ed_find];
+      ed_y ^= ed_i + 1;
+      call ed_equal;
+      if q8 != 0 then
+        ed_b ^= ed_type[ed_find];
+        ed_c ^= ed_type[ed_res];
+        ed_d ^= ed_len[ed_find];
+        ed_e ^= ed_len[ed_res];
+        if ed_b != ed_c && (ed_b == ED_Q16 || ed_b == ED_Q32 || ed_c == ED_Q16 || ed_c == ED_Q32) then
+          call ed_reject
+        fi ed_b != ed_c && (ed_b == ED_Q16 || ed_b == ED_Q32 || ed_c == ED_Q16 || ed_c == ED_Q32);
+        if ed_count_ix != 0 && ed_count_ix == ed_limit then
+          burn ed_e
+        fi ed_count_ix != 0 && ed_count_ix == ed_limit;
+        if ed_d != ed_e then
+          call ed_reject
+        fi ed_d != ed_e;
+        burn ed_e;
+        burn ed_d;
+        burn ed_c;
+        burn ed_b
+      fi q8 != 0;
+      burn q8
+    fi ed_a == ed_last;
+    burn ed_a
+  until ed_find >= ed_count;
+  burn ed_find;
+  burn ed_limit;
+  burn ed_count_ix;
+  burn ed_res;
+  q3 ^= ed_j;
+  q5 ^= ntok;
+  q6 ^= T_COMMA;
+  q9 ^= T_RP;
+  call w8;
+  if q8 <= ed_j || q8 >= ntok then
+    call ed_reject
+  fi q8 <= ed_j || q8 >= ntok;
+  burn ed_j;
+  ed_j <=> q8;
+  ed_a ^= tc[ed_j];
+  ed_b ^= tc[ed_j + 1];
+  ed_z ^= ed_a == T_RP || ed_b == T_RP;
+  burn ed_b;
+  burn ed_a;
+  ed_j += 1
+
+procedure ed_args
+  ed_a ^= tc[ed_i + 2];
+  ed_b ^= tc[ed_i + 3];
+  ed_hit ^= ed_a == T_LP && ed_b != T_RP && ed_count != 0;
+  burn ed_a;
+  burn ed_b;
+  if ed_hit then
+    ed_j ^= ed_i + 3;
+    from ed_last == 0 do
+      skip
+    loop
+      call ed_argument
+    until ed_z || ed_j >= ntok;
+    burn ed_z;
+    burn ed_j;
+    burn ed_last
+  fi ed_hit;
+  burn ed_hit

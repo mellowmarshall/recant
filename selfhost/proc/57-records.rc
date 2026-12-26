@@ -31,6 +31,10 @@ procedure rfarr
     rt ^= nfs[cx];
     call refuse_at
   fi cres == 0;
+  burn cx;
+  if ed_any != 0 then
+    call ed_field_axes
+  fi ed_any != 0;
   lim ^= nal + 1 >= LEAF_MAX;
   if lim then
     rt ^= vtk;
@@ -52,8 +56,7 @@ procedure rfarr
   vnm += x6s;
   burn x6s;
   burn x6w;
-  burn cres;
-  burn cx
+  burn cres
 
 procedure rfcopy
   vh ^= rtsl[vu];

@@ -62,6 +62,9 @@ procedure rd_let
   nd[sn] ^= 1;
   na[sn] ^= rd_z;
   nrd[sn] ^= rd_k;
+  if ed_any then
+    call ed_share_read
+  fi ed_any;
   rd_l <=> sn;
   burn rd_z
 
@@ -155,6 +158,13 @@ procedure rd_isarr
   rd_d ^= ikind[rd_c];
   rd_r ^= rd_b == C_NAME && (rd_d == 0 || rd_d == K_ARRAY || rd_d == K_REC || rd_d == K_ARR2);
   rd_two ^= rd_b == C_NAME && rd_d == K_ARR2;
+  if rd_d == K_REC && ed_any != 0 then
+    vpn ^= rd_k;
+    call rpath;
+    burn vpn;
+    rd_two ^= ed_stride_len != 0;
+    call rpdone
+  fi rd_d == K_REC && ed_any != 0;
   burn rd_d;
   rd_d ^= nflt[rd_k];
   rd_sw ^= rd_two && rd_d != 0;

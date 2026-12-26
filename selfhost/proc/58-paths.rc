@@ -40,6 +40,7 @@ procedure rsstep
     burn vrs;
     vrs <=> vrx;
     vrl ^= fln[vo];
+    ed_stride_len ^= ed_stride[vo];
     burn vrc;
     vrc ^= 2
   fi vm == 2;
@@ -112,6 +113,7 @@ procedure rpdone
   burn vrx;
   burn vrt;
   burn vrl;
+  burn ed_stride_len;
   burn vrp;
   burn vrsec
 

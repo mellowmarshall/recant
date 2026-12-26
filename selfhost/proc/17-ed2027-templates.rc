@@ -1,0 +1,180 @@
+procedure ed_template
+  if ed_total + 1 >= ED_MAX then
+    call ed_reject
+  fi ed_total + 1 >= ED_MAX;
+  ed_total += 1;
+  ed_current ^= ed_total;
+  ed_a ^= ts[mi + 1];
+  ed_tpl_name[ed_total] ^= ed_a;
+  i0 <=> ed_a;
+  call immap;
+  burn i2;
+  ed_tpl_origin[ed_total] ^= i0;
+  burn i0;
+  ed_a ^= tl[mi + 1];
+  ed_tpl_size[ed_total] ^= ed_a;
+  burn ed_a;
+  ed_a ^= tc[mi + 2];
+  ed_tpl_gen[ed_total] ^= ed_a == T_LT;
+  burn ed_a
+
+procedure ed_template_body
+  ed_tpl_flags[ed_current] ^= fx_hn0;
+  ed_tpl_need[ed_current] ^= fx_nm0;
+  ed_tpl_fail[ed_current] ^= fx_fm0;
+  ed_tpl_caps[ed_current] ^= fx_nm0 & 3;
+  burn fx_hn0;
+  burn fx_nm0;
+  burn fx_fm0
+
+procedure ed_template_step
+  ed_u ^= tc[mi + 1];
+  if ed_depth == 0 && mk == T_FN && ed_u == C_NAME && mi + 2 < ntok then
+    call ed_template
+  fi ed_depth == 0 && mk == T_FN && ed_u == C_NAME && mi + 2 < ntok;
+  if ed_current != 0 && ed_depth == 0 && ed_u == T_LB then
+    call fx_is_kw
+  fi ed_current != 0 && ed_depth == 0 && ed_u == T_LB;
+  burn ed_u;
+  if fx_r != 0 then
+    call fx_parse_clause;
+    fx_any -= 1
+  else
+    if ed_current != 0 && ed_depth == 0 && mk == T_LBR then
+      call ed_template_body
+    fi ed_current != 0 && ed_depth == 0 && mk == T_LBR;
+    ed_depth += mk == T_LBR;
+    ed_a ^= mk == T_RBR && ed_depth != 0;
+    ed_depth -= ed_a;
+    if ed_a && ed_depth == 0 then
+      burn ed_current
+    fi ed_a && ed_depth == 0;
+    burn ed_a;
+    if ed_current != 0 && ed_depth != 0 then
+      ed_a ^= ed_tpl_caps[ed_current];
+      ed_b ^= (mk == T_BURN) + 2 * (mk == T_IN || mk == T_OUT || mk == T_INEND);
+      ed_tpl_caps[ed_current] ^= ed_b & ~ed_a;
+      burn ed_b;
+      burn ed_a;
+      if mk == T_CANT || mk == T_RECANT || mk == T_CALL || mk == T_UNCALL then
+        ed_caller[ed_edges] ^= ed_current;
+        ed_callee[ed_edges] ^= mi + 1;
+        ed_edges += 1
+      fi mk == T_CANT || mk == T_RECANT || mk == T_CALL || mk == T_UNCALL
+    fi ed_current != 0 && ed_depth != 0;
+    call mnext
+  fi fx_r != 0;
+  burn fx_r
+
+procedure ed_template_edges
+  from ed_j == 0 do
+    skip
+  loop
+    ed_x ^= ed_callee[ed_j];
+    from ed_k == 0 do
+      skip
+    loop
+      ed_k += 1;
+      q3 ^= ts[ed_x];
+      q5 ^= tl[ed_x];
+      q6 ^= ed_tpl_name[ed_k];
+      q9 ^= ed_tpl_size[ed_k];
+      call xo
+    until ed_k >= ed_total || q8 != 0;
+    ed_callee[ed_j] ^= ed_x ^ (ed_k * q8);
+    burn q8;
+    burn ed_k;
+    burn ed_x;
+    ed_j += 1
+  until ed_j >= ed_edges;
+  burn ed_j;
+  from ed_round == 0 do
+    skip
+  loop
+    burn ed_changed;
+    ed_round += 1;
+    from ed_j == 0 do
+      skip
+    loop
+      ed_x ^= ed_caller[ed_j];
+      ed_y ^= ed_callee[ed_j];
+      ed_a ^= ed_tpl_caps[ed_x];
+      ed_b ^= ed_tpl_caps[ed_y];
+      ed_changed += (ed_b & ~ed_a) != 0;
+      ed_tpl_caps[ed_x] ^= ed_b & ~ed_a;
+      burn ed_b;
+      burn ed_a;
+      burn ed_y;
+      burn ed_x;
+      ed_j += 1
+    until ed_j >= ed_edges;
+    burn ed_j
+  until (ed_round != 0 && ed_changed == 0) || ed_round >= ed_total;
+  burn ed_round;
+  burn ed_changed
+
+procedure ed_templates
+  mk ^= tc[0];
+  from mi == 0 do
+    skip
+  loop
+    call ed_template_step
+  until mi >= ntok || mbad != 0;
+  burn ed_current;
+  burn ed_depth;
+  burn mi;
+  burn mk;
+  burn fx_hn0;
+  burn fx_nm0;
+  burn fx_fm0;
+  if ed_edges != 0 then
+    call ed_template_edges
+  fi ed_edges != 0
+
+procedure ed_uninstantiated
+  from ed_j == 0 do
+    skip
+  loop
+    ed_j += 1;
+    ed_a ^= ed_tpl_gen[ed_j];
+    if ed_a then
+      i0 ^= ed_tpl_origin[ed_j];
+      if ed_src == 0 then
+        ed_hit ^= ed_name == i0
+      else
+        q3 ^= ed_src;
+        q5 ^= ed_width;
+        q6 ^= ed_tpl_name[ed_j];
+        q9 ^= ed_tpl_size[ed_j];
+        call xo;
+        ed_hit <=> q8
+      fi ed_src == 0;
+      if ed_hit then
+        ed_res ^= i0;
+        ed_c ^= ed_tpl_caps[ed_j];
+        ed_d ^= ed_tpl_need[ed_j];
+        ed_e ^= ed_tpl_fail[ed_j];
+        ed_f ^= ed_target[ed_i];
+        if ed_src != 0 then
+          ed_bad += (ed_d & ~ed_need) != 0 || (ed_e & ~ed_fail) != 0
+        else
+          ed_allow ^= ed_tpl_flags[ed_j];
+          ed_need ^= ed_d;
+          ed_fail ^= ed_e
+        fi ed_src != 0;
+        ed_bad += ed_f != 0 && (ed_c != 0 || (ed_e & 8) != 0);
+        ed_bad += (ed_c & ~ed_d) != 0;
+        if ed_bad != 0 then
+          call ed_reject
+        fi ed_bad != 0;
+        burn ed_f;
+        burn ed_e;
+        burn ed_d;
+        burn ed_c
+      fi ed_hit;
+      burn ed_hit;
+      burn i0
+    fi ed_a;
+    burn ed_a
+  until ed_j >= ed_total || ed_res != 0;
+  burn ed_j

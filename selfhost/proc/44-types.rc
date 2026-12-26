@@ -46,6 +46,9 @@ procedure tcheck
   burn terr
 
 procedure tleaf
+  if ed_any != 0 && (ck3 == N_NUM || ck3 == N_NAME || ck3 == N_IDX) then
+    call ed_leaf
+  fi ed_any != 0 && (ck3 == N_NUM || ck3 == N_NAME || ck3 == N_IDX);
   call x7hint;
   if ck3 == N_NUM then
     tvl ^= nv[cn];
@@ -259,6 +262,9 @@ procedure tnode
   burn x7h;
   burn x7wa;
   burn x7wb;
+  if ed_any != 0 then
+    call ed_tnode
+  fi ed_any != 0;
   call twrap;
   burn wmsup;
   burn wmh;

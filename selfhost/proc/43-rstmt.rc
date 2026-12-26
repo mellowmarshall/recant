@@ -53,7 +53,21 @@ procedure rlocal
 
 procedure rsimple
   if rk == S_SKIP then
-    call ad_shadow
+    call ad_shadow;
+    if ed_any != 0 then
+      ed_a ^= nst[rnode];
+      ed_at ^= ts[ed_a];
+      ed_at_id ^= ed_id[ed_at];
+      ed_old ^= ed_slot[ed_at_id];
+      if ed_old == 1 then
+        call rslot;
+        burn rs
+      fi ed_old == 1;
+      burn ed_old;
+      burn ed_at_id;
+      burn ed_at;
+      burn ed_a
+    fi ed_any != 0
   fi rk == S_SKIP;
   if rk == S_CALL || rk == S_UNCALL then
     if rph == 1 then
@@ -302,9 +316,9 @@ procedure resolve
   call schecks;
   call pchecks;
   call tflush;
-  if fx_n != 0 then
+  if fx_n != 0 || ed_num != 0 then
     call fx_check
-  fi fx_n != 0;
+  fi fx_n != 0 || ed_num != 0;
   if mqr != 0 then
     rt ^= mqr - 1;
     call refuse_at

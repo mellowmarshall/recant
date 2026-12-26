@@ -60,7 +60,12 @@ procedure pfield
     burn res;
     want ^= T_RB;
     call expect;
-    burn want
+    burn want;
+    pd2 ^= ed_any != 0 && modern != 0 && cur == T_LB;
+    if pd2 then
+      call pouter
+    fi pd2;
+    burn pd2
   fi vfk == 1;
   burn vfk;
   sn <=> sq;

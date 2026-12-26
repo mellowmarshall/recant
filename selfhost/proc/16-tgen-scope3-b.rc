@@ -33,6 +33,9 @@ procedure dm
      r6 ^= jg[tv + g5];
      if r6 == 1 then
       q3 ^= y5[tv + g5];
+      if ed_any != 0 then
+       call ed_type_argument
+      fi ed_any != 0;
       q5 ^= w7;
       q6 ^= xr;
       q9 ^= v1;
@@ -173,21 +176,29 @@ procedure dm
         qh ^= 2;
         call jy;
         j1 <=> q8;
-        q3 ^= j7;
-        q5 ^= j1;
-        q6 ^= bs;
-        q9 ^= u3;
-        call t5;
-        qhp <=> q8;
-        if qhp == 0 then
+        ed_infer ^= ed_any != 0;
+        if ed_infer then
+         call ed_inference
+        fi ed_infer;
+        if ed_defer == 0 then
          q3 ^= j7;
-         q5 ^= xk;
+         q5 ^= j1;
          q6 ^= bs;
          q9 ^= u3;
          call t5;
-         burn q8
-        fi qhp == 0;
-        burn qhp;
+         qhp <=> q8;
+         if qhp == 0 then
+          q3 ^= j7;
+          q5 ^= xk;
+          q6 ^= bs;
+          q9 ^= u3;
+          call t5;
+          burn q8
+         fi qhp == 0;
+         burn qhp
+        fi ed_defer == 0;
+        burn ed_defer;
+        burn ed_infer;
         burn j1;
         burn j7
        fi xk != 0;
@@ -245,6 +256,9 @@ procedure dm
   if u3 != 0 then
    from g5 == 0 do skip
    loop
+    ed_a ^= ed_explicit[g5];
+    ed_explicit[g5] ^= ed_a;
+    burn ed_a;
     r6 ^= h3[g5];
     h3[g5] ^= r6;
     qeb ^= gy[g5];

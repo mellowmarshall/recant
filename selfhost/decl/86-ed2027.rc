@@ -1,0 +1,91 @@
+const ED_Q16 = 1
+const ED_Q32 = 2
+const ED_MUL = 3
+const ED_RAW = 4
+const ED_BITS = 5
+const ED_INT = 6
+const ED_SIMD = 7
+const ED_SPLAT = 8
+const ED_LEFT = 9
+const ED_RIGHT = 10
+const ED_SWAP = 11
+const ED_PAIR = 12
+const ED_LAW = 13
+const ED_PROOF = 14
+const ED_MAX = 1024
+array ed_word[SRC_MAX]
+array ed_op[SRC_MAX]
+array ed_end[TOK_MAX]
+array ed_mid[TOK_MAX]
+array ed_kind[TOK_MAX]
+array ed_fixed[TOK_MAX]
+array ed_node[NODE_MAX]
+array ed_slot[TOK_MAX]
+array ed_proc[ED_MAX]
+array ed_law[ED_MAX]
+array ed_target[ED_MAX]
+array ed_caps[ED_MAX]
+array ed_traps[ED_MAX]
+array ed_decl[ED_MAX]
+array ed_owner[ED_MAX]
+array ed_type[ED_MAX]
+array ed_dim[ED_MAX]
+array ed_len[ED_MAX]
+array ed_record[ED_MAX]
+array ed_arg[ED_MAX]
+array ed_ref[TOK_MAX]
+array ed_func[TOK_MAX]
+ed_any ed_i ed_j ed_k ed_t ed_u ed_w ed_s ed_n ed_m ed_p ed_a ed_b ed_c ed_d ed_e ed_f ed_g ed_z
+ed_lo ed_hi ed_ix ed_at ed_what ed_name ed_pos ed_tag ed_part ed_back ed_to ed_endp ed_cur ed_step ed_hit
+ed_num ed_body ed_count ed_last ed_find ed_key ed_scope ed_res ed_base ed_field ed_src ed_width ed_outer ed_sec
+ed_l ed_rh ed_x ed_y ed_opr ed_old ed_q ed_ty ed_ax ed_bx ed_code ed_val ed_tmp ed_bad
+ed_gen ed_gt ed_gn ed_gi ed_gk ed_ga ed_gb ed_gc ed_gs ed_gd ed_ge
+array ed_read[TOK_MAX]
+ed_present
+ed_perm
+array ed_emit[NODE_MAX]
+const ED_MUL16 = 182
+const ED_MUL32 = 183
+const ED_INT16 = 184
+const ED_INT32 = 185
+const ED_SHIFT16 = 186
+const ED_SHIFT32 = 187
+const ED_CLOSE = 188
+const ED_HELP = 189
+const ED_WIDEN = 190
+const ED_NARROW = 191
+const ED_EXTEND = 192
+const ED_ROUND = 193
+const ED_FINISH = 194
+ed_saved
+array ed_mask[ED_MAX]
+array ed_needs[ED_MAX]
+array ed_fails[ED_MAX]
+ed_allow ed_need ed_fail
+array ed_id[SRC_MAX]
+ed_cmp ed_diff ed_path ed_idx ed_stop ed_count_ix ed_limit ed_at_id
+const ED_ONE = 15
+const ED_FRAC = 16
+const ED_MIN = 17
+const ED_MAXIMUM = 18
+const ED_SIZE = 19
+const ED_BYTES = 20
+ed_neg ed_lit ed_mag ed_high ed_low ed_carry ed_out ed_drop ed_cast_ty
+array ed_fn_len[SRC_MAX]
+array ed_tuple[TOK_MAX]
+ed_tuples_seen ed_tuple_field ed_tuple_end
+ed_total ed_edges ed_depth ed_changed ed_round ed_current
+array ed_tpl_name[ED_MAX]
+array ed_tpl_origin[ED_MAX]
+array ed_tpl_size[ED_MAX]
+array ed_tpl_gen[ED_MAX]
+array ed_tpl_flags[ED_MAX]
+array ed_tpl_need[ED_MAX]
+array ed_tpl_fail[ED_MAX]
+array ed_tpl_caps[ED_MAX]
+array ed_caller[TOK_MAX]
+array ed_callee[TOK_MAX]
+array ed_stride[FLD_MAX]
+ed_stride_len
+array ed_explicit[ks]
+ed_infer ed_defer

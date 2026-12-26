@@ -220,6 +220,10 @@ procedure odispatch
 procedure oexpr
   oxk ^= nk[ozn];
   oxt ^= nt[ozn];
+  if ed_any != 0 && (oxk == N_NAME || oxk == N_IDX || oxk == N_CALL) then
+    ed_out ^= ozn;
+    call ed_const_name
+  fi ed_any != 0 && (oxk == N_NAME || oxk == N_IDX || oxk == N_CALL);
   if oxk == N_NAME || oxk == N_NUM then
     oexh ^= nph[ozn]
   fi oxk == N_NAME || oxk == N_NUM;
@@ -306,18 +310,33 @@ procedure oapply
   oop ^= tc[oet];
   if oxk == N_UN then
     call opopa;
+    if ed_any != 0 then
+      call ed_const_apply
+    fi ed_any != 0;
     call ocwa;
     call ounop
   fi oxk == N_UN;
   if oxk == N_BIN then
     call opopb;
     call opopa;
-    call ocwab;
-    call obinop
+    if ed_any != 0 then
+      call ed_const_apply
+    fi ed_any != 0;
+    if ed_drop == 0 then
+      call ocwab;
+      call obinop
+    fi ed_drop == 0;
+    burn ed_drop
   fi oxk == N_BIN;
   if oxk == N_CAST then
     call opopa;
-    call ocast
+    if ed_any != 0 then
+      call ed_const_apply
+    fi ed_any != 0;
+    if ed_drop == 0 then
+      call ocast
+    fi ed_drop == 0;
+    burn ed_drop
   fi oxk == N_CAST;
   if oxk == N_IDX then
     call opopa;

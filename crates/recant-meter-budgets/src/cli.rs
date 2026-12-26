@@ -191,7 +191,7 @@ const CORE: &[Entry] = &[
     ),
     (
         "tier2_stage1_c_matches_every_run_line_and_compiles_its_own_source",
-        &[(Parse, 1_600_000), (Child, 2)],
+        &[(Parse, 2_077_500), (Child, 2)],
     ),
     (
         "tier2_doctor_checks_extracted_release_bundle_and_path_fallback",

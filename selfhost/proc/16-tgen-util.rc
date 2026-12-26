@@ -221,6 +221,11 @@ procedure jq
   burn uy
  else
   uy ^= nsrc;
+  if ed_any != 0 && q3 < SRC_MAX then
+   ed_tag ^= ed_word[q3];
+   ed_word[uy] ^= ed_tag;
+   burn ed_tag
+  fi ed_any != 0 && q3 < SRC_MAX;
   if q5 != 0 then
    from hf == 0 do skip
    loop

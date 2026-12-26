@@ -1,0 +1,56 @@
+procedure gtpfreg
+  gta2 ^= 0;
+  gta3 ^= gtfpn[gta0];
+  gtu0 ^= gta0;
+  gtu1 ^= gta3;
+  call gtfindpi;
+  burn gtu1;
+  burn gtu0;
+  gta9 ^= gtu2;
+  burn gtu2;
+  if gta9 != 0 then
+    gta2 ^= gta9
+  else
+    gta5 ^= gtpin + 1 >= GT_PINS || gtivn + gta3 >= GT_IV;
+    if gta5 then
+      qI ^= gta1;
+      call imerr
+    else
+      gtu0 ^= gtfnm[gta0];
+      gtu1 ^= gta3;
+      gtu4 ^= gta1;
+      call gtmkname;
+      burn gtu4;
+      burn gtu1;
+      burn gtu0;
+      gta6 ^= mbad == 0;
+      if gta6 then
+        gta4 ^= gtpin;
+        gtpfp[gta4] ^= gta0;
+        gtpfv0[gta4] ^= gtivn;
+        if gta3 != 0 then
+          from gta7 == 0 do
+            skip
+          loop
+            gta8 ^= gtav[gta7];
+            gtiv[gtivn] ^= gta8;
+            burn gta8;
+            gtivn += 1;
+            gta7 += 1
+          until gta7 >= gta3;
+          burn gta7
+        fi gta3 != 0;
+        gtpfs[gta4] ^= gtu2;
+        gtpfl[gta4] ^= gtu3;
+        gtpin += 1;
+        gta2 ^= gta4 + 1;
+        burn gta4
+      fi gta6;
+      burn gta6;
+      burn gtu3;
+      burn gtu2
+    fi gta5;
+    burn gta5
+  fi gta9 != 0;
+  burn gta9;
+  burn gta3

@@ -11,6 +11,7 @@ pub(super) trait Observer {
     fn stack(&mut self, _stack: &[Act<'_, '_>]) {}
     fn depth(&mut self, _depth: usize) {}
     fn before(&mut self, _act: &Act<'_, '_>, _ran: Ran<'_>, _site: Site, _step: u64) {}
+    fn memory(&mut self, _op: crate::ir::MemOp, _addr: u32) {}
     fn after(&mut self, _act: &Act<'_, '_>, _effects: &Effects<'_>) {}
     fn stopped(&mut self, _stack: &[Act<'_, '_>], _at: StopAt) {}
 }

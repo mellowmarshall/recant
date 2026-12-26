@@ -4,6 +4,8 @@ mod analyze;
 mod breakdown;
 mod format;
 
+pub(crate) use breakdown::ModelPricing;
+
 use crate::cost::{ProcId, Refused, Unbounded};
 use crate::cost_target::Projection;
 use crate::interp::Site;

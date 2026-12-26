@@ -11,19 +11,20 @@ use crate::wf::Checked;
 
 pub(super) const COUNT_DIMS: usize = 8;
 pub(super) const MODEL_DIMS: usize = 9;
+const TOTAL_COST: usize = MODEL_DIMS - 1;
 pub(super) const ARCH_COUNT: usize = TargetArch::ALL.len();
 pub(super) const ALL_DIMS: usize = COUNT_DIMS + MODEL_DIMS * ARCH_COUNT;
 pub(super) const SINGLE_DIMS: usize = COUNT_DIMS + MODEL_DIMS;
 
 #[derive(Clone, Copy)]
-struct ModelPricing<'a> {
+pub(crate) struct ModelPricing<'a> {
     model: &'a dyn TargetCostModel,
     hold: u64,
     park: ParkWeights,
 }
 
 impl<'a> ModelPricing<'a> {
-    fn new(model: &'a dyn TargetCostModel, var_count: usize) -> Self {
+    pub(crate) fn new(model: &'a dyn TargetCostModel, var_count: usize) -> Self {
         Self {
             model,
             hold: model.hold_per_slot_step().saturating_mul(var_count as u64),
@@ -39,6 +40,10 @@ impl<'a> ModelPricing<'a> {
             FlagOp::Wake { z: true } => self.park.wakez_cost,
             _ => 0,
         }
+    }
+
+    pub(crate) fn total_cost(&self, instr: Option<&Instr>) -> u64 {
+        self.costs_of(instr)[TOTAL_COST]
     }
 
     fn costs_of(&self, instr: Option<&Instr>) -> [u64; MODEL_DIMS] {
@@ -97,7 +102,7 @@ impl<'a> ModelPricing<'a> {
                 (exec, depth, park_cost)
             }
         };
-        row[8] = exec
+        row[TOTAL_COST] = exec
             .saturating_add(depth.saturating_mul(self.hold))
             .saturating_add(park_cost);
         row
@@ -225,7 +230,7 @@ pub(super) fn decode_breakdown(
             cost: costs[7],
         },
     };
-    (breakdown, costs[8])
+    (breakdown, costs[TOTAL_COST])
 }
 
 pub(super) fn provenance_for(arch: TargetArch) -> ModelProvenance {

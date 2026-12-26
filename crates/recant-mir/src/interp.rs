@@ -61,6 +61,7 @@ pub use trace::{
 };
 
 pub use before::Before;
+pub(crate) use bounded::run_with_accesses;
 pub use bounded::{run_bounded, run_bounded_io};
 pub use stop::Stop;
 pub use store::{Cell, State, Streams};

@@ -136,7 +136,7 @@ impl<'c, 'm> Act<'c, 'm> {
                     site: Site::Instr(self.block, k),
                 });
                 if let Some(callee) = self
-                    .instr(c, effects, pool, i)
+                    .instr(c, effects, pool, i, observer)
                     .map_err(|e| (e, Site::Instr(self.block, k)))?
                 {
                     return Ok(Step::Call(callee));
@@ -215,6 +215,7 @@ impl<'c, 'm> Act<'c, 'm> {
         effects: &mut Effects<'_>,
         pool: &mut [Option<Env>],
         i: Oriented<'m>,
+        observer: &mut impl Observer,
     ) -> Result<Option<Act<'c, 'm>>, Stop> {
         match i {
             Oriented::Update { op, dst, src, e } => {
@@ -238,7 +239,9 @@ impl<'c, 'm> Act<'c, 'm> {
             Oriented::Mem { op, dst, src, addr } => {
                 let a = self.word_of(addr, src)?;
                 let x = self.take(src)?;
-                self.put(dst, store::mem(op, x, a, &mut effects.mem)?)?;
+                let cell = store::mem(op, x, a, &mut effects.mem)?;
+                observer.memory(op, a);
+                self.put(dst, cell)?;
             }
             Oriented::Flag { op, dst, src } => {
                 let x = self.take(src)?;

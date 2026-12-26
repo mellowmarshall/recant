@@ -226,6 +226,13 @@ procedure vm_emit_hdr_item
       call vm_word;
       vm_m5 ^= vm_r == 2;
       burn vm_r;
+      vm_m6 ^= vm_m5 == 0;
+      if vm_m6 != 0 then
+        call vm_is_trait;
+        vm_m5 ^= vm_r * 2;
+        burn vm_r
+      fi vm_m6 != 0;
+      burn vm_m6;
       burn vm_a
     fi vm_m3 == C_NAME;
     vm_m6 ^= 0;
@@ -247,9 +254,9 @@ procedure vm_emit_hdr_item
     if vm_m5 != 0 && vm_m1 + 2 < vm_m2 then
       vm_m7 ^= tc[vm_m1 + 1];
       vm_m8 ^= tc[vm_m1 + 2];
-      if vm_m7 == C_NAME && vm_m8 == T_EQ then
+      if (vm_m5 == 1 && vm_m7 == C_NAME && vm_m8 == T_EQ) || (vm_m5 == 2 && vm_m7 == C_NAME && (vm_m8 == T_LBR || vm_m8 == T_LT)) then
         vm_m4 ^= 1
-      fi vm_m7 == C_NAME && vm_m8 == T_EQ;
+      fi (vm_m5 == 1 && vm_m7 == C_NAME && vm_m8 == T_EQ) || (vm_m5 == 2 && vm_m7 == C_NAME && (vm_m8 == T_LBR || vm_m8 == T_LT));
       burn vm_m8;
       burn vm_m7
     fi vm_m5 != 0 && vm_m1 + 2 < vm_m2;

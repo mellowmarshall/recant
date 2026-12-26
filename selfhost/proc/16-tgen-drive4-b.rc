@@ -1,0 +1,107 @@
+procedure qhg
+ call qb1;
+ local l0 = 0 do
+ l0 ^= mbad == 0;
+ if l0 then
+  local l1 = 0 do
+  l1 ^= qc0 + qa6 + 2 >= TOK_MAX;
+  if l1 then
+   q3 ^= ntok;
+   call qt
+  else
+   if qa6 != 0 then
+    from qf == 0 do skip
+    loop
+     jb ^= qbs + qf;
+     yc ^= qc0 + qf;
+     qw ^= mok[jb];
+     mok[jb] ^= qw;
+     mok[yc] ^= qw;
+     burn qw;
+     qw ^= mos[jb];
+     mos[jb] ^= qw;
+     mos[yc] ^= qw;
+     burn qw;
+     qw ^= mol[jb];
+     mol[jb] ^= qw;
+     mol[yc] ^= qw;
+     burn qw;
+     qw ^= moc[jb];
+     moc[jb] ^= qw;
+     moc[yc] ^= qw;
+     burn qw;
+     burn yc;
+     burn jb;
+     qf += 1
+    until qf >= qa6;
+    burn qf
+   fi qa6 != 0;
+   mo ^= qc0 + qa6;
+   burn qa6;
+   burn qc0;
+   call hswap
+  fi l1;
+  burn l1
+  delocal l1 = 0
+ fi l0;
+ burn l0
+ delocal l0 = 0
+
+procedure tg_pass
+ call qio;
+ if bg != 0 then
+  tg_any ^= 1;
+  call qin;
+  local l0 = 0 do
+  l0 ^= mbad == 0;
+  if l0 then
+   call qea
+  fi l0;
+  burn l0
+  delocal l0 = 0;
+  local l0 = 0 do
+  l0 ^= mbad == 0;
+  if l0 then
+   call qhf;
+   call qg8
+  fi l0;
+  burn l0
+  delocal l0 = 0;
+  local l0 = 0 do
+  l0 ^= mbad == 0;
+  if l0 then
+   from qh5 == 0 do skip
+   loop
+    qh5 += 1;
+    fd ^= qgf < xc && mbad == 0;
+    local l1 = 0 do
+    l1 ^= fd != 0;
+    if l1 then
+     q3 ^= qgf;
+     qgf += 1;
+     q4 ^= rq[q3];
+     fd ^= 1 ^ q4;
+     burn q4;
+     if fd == 1 then
+      call qhl
+     else
+      if fd == 2 then
+       call qhm
+      else
+       call qie
+      fi fd == 2
+     fi fd == 1;
+     burn q3
+    fi l1;
+    burn l1
+    delocal l1 = 0;
+    qf ^= fd == 0 || mbad != 0;
+    burn fd
+   until qf != 0;
+   burn qf;
+   burn qh5
+  fi l0;
+  burn l0
+  delocal l0 = 0;
+  call qhg
+ fi bg != 0

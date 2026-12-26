@@ -20,66 +20,88 @@ procedure vm_scan_impl
   burn vm_l7;
   vm_l7 ^= vm_s1 < vm_s2;
   if vm_l7 != 0 then
-    vm_l8 ^= tc[vm_s1];
-    if vm_l8 == C_NAME then
-      vm_s4 ^= ts[vm_s1];
-      vm_s5 ^= tl[vm_s1];
-      vm_s1 += 1
-    fi vm_l8 == C_NAME;
-    burn vm_l8
-  fi vm_l7 != 0;
-  burn vm_l7;
-  vm_l7 ^= vm_s1 < vm_s2;
-  if vm_l7 != 0 then
-    vm_l8 ^= tc[vm_s1];
-    if vm_l8 == T_LT then
-      vm_a ^= vm_s1;
-      vm_b ^= T_LT;
-      vm_c ^= T_GT;
-      vm_d ^= vm_s2;
-      call vm_skip_br;
-      burn vm_s1;
-      vm_s1 <=> vm_a;
-      burn vm_d;
-      burn vm_c;
-      burn vm_b
-    fi vm_l8 == T_LT;
-    burn vm_l8
-  fi vm_l7 != 0;
-  burn vm_l7;
-  vm_l7 ^= vm_s1 < vm_s2;
-  if vm_l7 != 0 then
-    vm_l8 ^= tc[vm_s1];
-    vm_l9 ^= vm_l8 == T_LBR;
+    vm_l8 ^= vm_s1;
+    vm_l9 ^= 0;
+    vm_la ^= 0;
+    from vm_lb == 0 do
+      skip
+    loop
+      vm_lb += 1;
+      vm_sc ^= vm_l8 >= vm_s2;
+      vm_sd ^= 0;
+      if vm_sc == 0 then
+        vm_sf ^= tc[vm_l8];
+        vm_sd ^= vm_l9 == 0 && vm_sf == T_LBR;
+        if vm_sd == 0 then
+          if vm_l9 == 0 && vm_sf == T_FOR then
+            vm_la += 1
+          fi vm_l9 == 0 && vm_sf == T_FOR;
+          vm_l9 += vm_sf == T_LT || vm_sf == T_LP || vm_sf == T_LB;
+          vm_s6 ^= (vm_sf == T_GT || vm_sf == T_RP || vm_sf == T_RB) && vm_l9 != 0;
+          vm_l9 -= vm_s6;
+          burn vm_s6;
+          vm_l8 += 1
+        fi vm_sd == 0;
+        burn vm_sf
+      fi vm_sc == 0;
+      vm_s6 ^= vm_sc != 0 || vm_sd != 0;
+      burn vm_sd;
+      burn vm_sc
+    until vm_s6 != 0;
+    burn vm_s6;
+    burn vm_lb;
+    burn vm_l9;
+    vm_s6 ^= vm_la == 0;
+    if vm_s6 != 0 then
+      vm_l9 ^= tc[vm_s1];
+      if vm_l9 == C_NAME then
+        vm_s4 ^= ts[vm_s1];
+        vm_s5 ^= tl[vm_s1]
+      fi vm_l9 == C_NAME;
+      burn vm_l9
+    fi vm_s6 != 0;
+    burn vm_s6;
+    burn vm_s1;
+    vm_s1 ^= vm_l8;
     burn vm_l8;
+    vm_l9 ^= vm_s1 < vm_s2;
     if vm_l9 != 0 then
-      vm_a ^= vm_s1;
-      vm_b ^= T_LBR;
-      vm_c ^= T_RBR;
-      vm_d ^= vm_s2;
-      call vm_skip_br;
-      vm_se ^= vm_a;
-      burn vm_d;
-      burn vm_c;
-      burn vm_b;
-      burn vm_a;
-      vm_s1 += 1;
-      from vm_la == 0 do
-        skip
-      loop
-        vm_la += 1;
-        vm_lb ^= vm_s1 + 1 >= vm_se || mbad != 0;
-        if vm_lb == 0 then
-          call vm_scan_imem
-        fi vm_lb == 0;
-        burn vm_lb
-      until vm_s1 + 1 >= vm_se || mbad != 0;
-      burn vm_la;
-      burn vm_s1;
-      vm_s1 ^= vm_se;
-      burn vm_se
+      vm_l8 ^= tc[vm_s1];
+      if vm_l8 == T_LBR then
+        if vm_la != 0 then
+          call vm_skip_pub_blk
+        else
+          vm_a ^= vm_s1;
+          vm_b ^= T_LBR;
+          vm_c ^= T_RBR;
+          vm_d ^= vm_s2;
+          call vm_skip_br;
+          vm_se ^= vm_a;
+          burn vm_d;
+          burn vm_c;
+          burn vm_b;
+          burn vm_a;
+          vm_s1 += 1;
+          from vm_lb == 0 do
+            skip
+          loop
+            vm_lb += 1;
+            vm_sc ^= vm_s1 + 1 >= vm_se || mbad != 0;
+            if vm_sc == 0 then
+              call vm_scan_imem
+            fi vm_sc == 0;
+            burn vm_sc
+          until vm_s1 + 1 >= vm_se || mbad != 0;
+          burn vm_lb;
+          burn vm_s1;
+          vm_s1 ^= vm_se;
+          burn vm_se
+        fi vm_la != 0
+      fi vm_l8 == T_LBR;
+      burn vm_l8
     fi vm_l9 != 0;
-    burn vm_l9
+    burn vm_l9;
+    burn vm_la
   fi vm_l7 != 0;
   burn vm_l7;
   burn vm_s5;
@@ -165,7 +187,17 @@ procedure vm_top_pub_ok
       burn vm_a;
       vm_q7 ^= tc[vm_s1 + 2];
       vm_q8 ^= tc[vm_s1 + 3];
-      vm_r ^= vm_q6 == 2 && vm_q7 == C_NAME && vm_q8 == T_EQ;
+      vm_q9 ^= vm_q6 == 2 && vm_q7 == C_NAME && vm_q8 == T_EQ;
+      if vm_q9 != 0 then
+        vm_r ^= 1
+      else
+        if vm_q7 == C_NAME && (vm_q8 == T_LBR || vm_q8 == T_LT) then
+          vm_a ^= vm_s1 + 1;
+          call vm_is_trait;
+          burn vm_a
+        fi vm_q7 == C_NAME && (vm_q8 == T_LBR || vm_q8 == T_LT)
+      fi vm_q9 != 0;
+      burn vm_q9;
       burn vm_q8;
       burn vm_q7;
       burn vm_q6

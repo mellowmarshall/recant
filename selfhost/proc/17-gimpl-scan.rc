@@ -85,12 +85,16 @@ procedure gtpconst
             else
               gts0 += 1;
               gtse ^= tc[gts0];
-              if gtse != T_U32 then
+              tg_a0 ^= gts0;
+              call tg_is_usize;
+              burn tg_a0;
+              if gtse != T_U32 && tg_r == 0 then
                 qI ^= gts0;
                 call imerr
               else
                 gts0 += 1
-              fi gtse != T_U32;
+              fi gtse != T_U32 && tg_r == 0;
+              burn tg_r;
               burn gtse
             fi gtsd != T_COLON;
             burn gtsd

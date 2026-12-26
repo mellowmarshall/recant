@@ -1,0 +1,50 @@
+procedure qbn
+ if j9 != 0 then
+  q4 ^= fg[j9 - 1];
+  q7 ^= q4 == x8;
+  burn q4;
+  if q7 then
+   q4 ^= b2[j9 - 1];
+   qc ^= q4 == 0;
+   burn q4
+  fi q7;
+  burn q7
+ fi j9 != 0;
+ if qc then
+  b2[j9 - 1] ^= 1
+ fi qc;
+ burn qc
+
+procedure qe3
+ local l0 = 0 do
+ l0 ^= j9 != 0;
+ if l0 != 0 then
+  local l1 = 0 do
+  from l1 == 0 do skip
+  loop
+   l1 += 1;
+   j9 -= 1;
+   q4 ^= fg[j9];
+   fg[j9] ^= q4;
+   burn q4;
+   q4 ^= mb[j9];
+   mb[j9] ^= q4;
+   burn q4;
+   q4 ^= dc[j9];
+   dc[j9] ^= q4;
+   burn q4;
+   q4 ^= rl[j9];
+   rl[j9] ^= q4;
+   burn q4;
+   q4 ^= rj[j9];
+   rj[j9] ^= q4;
+   burn q4;
+   q4 ^= b2[j9];
+   b2[j9] ^= q4;
+   burn q4
+  until j9 == 0;
+  burn l1
+  delocal l1 = 0
+ fi l0 != 0;
+ burn l0
+ delocal l0 = 0

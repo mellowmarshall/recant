@@ -1,0 +1,363 @@
+procedure pv
+ q3 <=> hz;
+ q5 <=> nm;
+ q6 <=> bu;
+ q9 <=> f1;
+ qh <=> g2;
+ local l0 = 0 do
+ l0 ^= mbad == 0;
+ if l0 then
+  ff ^= j3;
+  if bu != 0 then
+   local l1 = 0 do
+   l1 ^= j3 + bu >= ui || bu >= ks;
+   if l1 then
+    q3 ^= g2;
+    call qt
+   else
+    from u0 == 0 do skip
+    loop
+     du ^= nm + u0;
+     local l2 = 0 do
+     q4 ^= jg[du];
+     l2 ^= q4 == 1;
+     burn q4;
+     if l2 then
+      q3 ^= y5[du];
+      q5 ^= f1;
+      q6 ^= g2;
+      call nj;
+      qej[u0] ^= 1;
+      qek[u0] ^= q8;
+      burn q8
+     else
+      q4 ^= jg[du];
+      qej[u0] ^= q4;
+      burn q4;
+      q4 ^= y5[du];
+      qek[u0] ^= q4;
+      burn q4;
+      q4 ^= wi[du];
+      qga[u0] ^= q4;
+      burn q4
+     fi l2;
+     burn l2
+     delocal l2 = 0;
+     qi ^= du;
+     du ^= qi;
+     burn qi;
+     u0 += 1
+    until u0 >= bu || mbad != 0;
+    qi ^= u0;
+    u0 ^= qi;
+    burn qi;
+    qi ^= ff;
+    ff ^= qi;
+    burn qi;
+    ff ^= j3;
+    from qi == 0 do skip
+    loop
+     qv ^= qej[qi];
+     qej[qi] ^= qv;
+     qp ^= qek[qi];
+     qek[qi] ^= qp;
+     qy ^= qga[qi];
+     qga[qi] ^= qy;
+     if mbad == 0 then
+      jg[j3] ^= qv;
+      y5[j3] ^= qp;
+      wi[j3] ^= qy;
+      j3 += 1
+     fi mbad == 0;
+     burn qy;
+     burn qp;
+     burn qv;
+     qi += 1
+    until qi >= bu;
+    burn qi
+   fi l1;
+   burn l1
+   delocal l1 = 0
+  fi bu != 0;
+  local l1 = 0 do
+  l1 ^= mbad == 0;
+  if l1 then
+   qj ^= gc[hz];
+   q7 ^= qj == 2;
+   burn qj;
+   if q7 == 0 then
+    qj ^= gc[hz];
+    q4 ^= qj == 4;
+    burn qj
+   else
+    q4 ^= 1
+   fi q7 == 0;
+   burn q7;
+   qi ^= 3 + (q4);
+   burn q4;
+   if jl != 0 then
+    from qp == 0 do skip
+    loop
+     local l2 = 0 do
+     q7 ^= qv == 0;
+     if q7 then
+      qj ^= fx[qp];
+      q4 ^= qj == qi;
+      burn qj
+     fi q7;
+     burn q7;
+     if q4 then
+      q7 ^= m8[qp];
+      l2 ^= q7 == hz;
+      burn q7
+     fi q4;
+     burn q4;
+     if l2 then
+      q3 ^= np[qp];
+      q5 ^= nr[qp];
+      q6 ^= ff;
+      q9 ^= bu;
+      call da;
+      if q8 != 0 then
+       qv ^= qp + 1
+      fi q8 != 0;
+      burn q8
+     fi l2;
+     burn l2
+     delocal l2 = 0;
+     qp += 1
+    until qp >= jl || qv != 0;
+    burn qp
+   fi jl != 0;
+   local l3 = 0 do
+   l3 ^= qv != 0;
+   if l3 then
+    q8 ^= nu[qv - 1];
+    qu ^= ns[qv - 1]
+   else
+    qp ^= hz;
+    qy ^= rf[qp];
+    qo ^= m7[qp];
+    local l4 = 0 do
+    l4 ^= jl + 1 >= wy || f9 >= wy || xc + 1 >= h9 || ql + qy + qo >= kn;
+    if l4 then
+     q3 ^= g2;
+     call qt
+    else
+     u0 ^= ql;
+     if qy != 0 then
+      from qq == 0 do skip
+      loop
+       q4 ^= qae[qp];
+       qr ^= q4 + qq;
+       burn q4;
+       q4 ^= vv[qr];
+       vv[ql] ^= q4;
+       burn q4;
+       q4 ^= xx[qr];
+       xx[ql] ^= q4;
+       burn q4;
+       q4 ^= xw[qr];
+       xw[ql] ^= q4;
+       burn q4;
+       q4 ^= v3[qr];
+       v3[ql] ^= q4;
+       burn q4;
+       ql += 1;
+       burn qr;
+       qq += 1
+      until qq >= qy;
+      burn qq
+     fi qy != 0;
+     du ^= ql;
+     if qo != 0 then
+      from qq == 0 do skip
+      loop
+       q4 ^= m6[qp];
+       qr ^= q4 + qq;
+       burn q4;
+       j2 ^= ff + qq;
+       local l2 = 0 do
+       q7 ^= wr[qr];
+       q4 ^= q7 == 1;
+       burn q7;
+       if q4 then
+        q7 ^= jg[j2];
+        l2 ^= q7 == 1;
+        burn q7
+       fi q4;
+       burn q4;
+       if l2 then
+        vv[ql] ^= 1;
+        q4 ^= wm[qr];
+        xx[ql] ^= q4;
+        burn q4;
+        q4 ^= wj[qr];
+        xw[ql] ^= q4;
+        burn q4;
+        q4 ^= y5[j2];
+        v3[ql] ^= q4;
+        burn q4;
+        ql += 1
+       else
+        local l5 = 0 do
+        q7 ^= wr[qr];
+        q4 ^= q7 == 2;
+        burn q7;
+        if q4 then
+         q7 ^= jg[j2];
+         l5 ^= q7 == 2;
+         burn q7
+        fi q4;
+        burn q4;
+        if l5 then
+         vv[ql] ^= 2;
+         q4 ^= wm[qr];
+         xx[ql] ^= q4;
+         burn q4;
+         q4 ^= wj[qr];
+         xw[ql] ^= q4;
+         burn q4;
+         q4 ^= y5[j2];
+         v3[ql] ^= q4;
+         burn q4;
+         ql += 1
+        else
+         q3 ^= g2;
+         call qt
+        fi l5;
+        burn l5
+        delocal l5 = 0
+       fi l2;
+       burn l2
+       delocal l2 = 0;
+       burn j2;
+       burn qr;
+       qq += 1
+      until qq >= qo || mbad != 0;
+      burn qq
+     fi qo != 0;
+     local l6 = 0 do
+     l6 ^= mbad == 0;
+     if l6 then
+      q3 ^= m6[qp];
+      q5 ^= qo;
+      q6 ^= u0;
+      q9 ^= qy + qo;
+      qh ^= f1;
+      y8 ^= g2;
+      burn qo;
+      burn qy;
+      burn qp;
+      burn qv;
+      burn qi;
+      call fz;
+      burn q8;
+      local l7 = 0 do
+      local l8 = 0 do
+      l7 <=> qu;
+      l8 <=> wo;
+      burn v8;
+      burn y8;
+      burn qh;
+      burn q9;
+      burn q6;
+      burn q5;
+      burn q3;
+      qj ^= gc[hz];
+      q7 ^= qj == 2;
+      burn qj;
+      if q7 == 0 then
+       qj ^= gc[hz];
+       q4 ^= qj == 4;
+       burn qj
+      else
+       q4 ^= 1
+      fi q7 == 0;
+      burn q7;
+      qi ^= 3 + (q4);
+      burn q4;
+      qp ^= hz;
+      qy ^= rf[qp];
+      qo ^= m7[qp];
+      local l9 = 0 do
+      l9 ^= mbad == 0;
+      if l9 then
+       q3 ^= rh[qp];
+       q5 ^= rg[qp];
+       q6 ^= ff;
+       q9 ^= qo;
+       call t9;
+       qq <=> q8;
+       qr <=> qu;
+       fx[jl] ^= qi;
+       m8[jl] ^= qp;
+       np[jl] ^= ff;
+       nr[jl] ^= qo;
+       nu[jl] ^= qq;
+       ns[jl] ^= qr;
+       jl += 1;
+       f9 += 1;
+       rq[xc] ^= qi;
+       ml[xc] ^= qp;
+       p5[xc] ^= qq;
+       p4[xc] ^= qr;
+       mg[xc] ^= l8;
+       mh[xc] ^= l7;
+       q4 ^= pu[qp];
+       dj[xc] ^= q4;
+       burn q4;
+       q4 ^= qf3[qp];
+       n9[xc] ^= q4;
+       burn q4;
+       xc += 1;
+       q8 ^= qq;
+       qu ^= qr;
+       burn qr;
+       burn qq
+      fi l9;
+      burn l9
+      delocal l9 = 0;
+      burn l8;
+      burn l7
+      delocal l8 = 0
+      delocal l7 = 0
+     fi l6;
+     burn l6
+     delocal l6 = 0;
+     qq ^= du;
+     du ^= qq;
+     burn qq;
+     qq ^= u0;
+     u0 ^= qq;
+     burn qq
+    fi l4;
+    burn l4
+    delocal l4 = 0;
+    burn qo;
+    burn qy;
+    burn qp
+   fi l3;
+   burn l3
+   delocal l3 = 0;
+   burn qv;
+   burn qi
+  fi l1;
+  burn l1
+  delocal l1 = 0;
+  qi ^= ff;
+  ff ^= qi;
+  burn qi
+ fi l0;
+ burn l0
+ delocal l0 = 0;
+ qh <=> g2;
+ q9 <=> f1;
+ q6 <=> bu;
+ q5 <=> nm;
+ q3 <=> hz;
+ burn qh;
+ burn q9;
+ burn q6;
+ burn q5;
+ burn q3

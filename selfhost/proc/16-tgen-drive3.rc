@@ -1,0 +1,405 @@
+procedure qa3
+ q3 <=> qef;
+ q5 <=> rw;
+ q6 <=> qbf;
+ q9 <=> qiq;
+ y1 ^= qef + 1;
+ from yx == 0 do skip
+ loop
+  yx += 1;
+  xg ^= y1 >= rw || mbad != 0;
+  if xg == 0 then
+   xe ^= tc[y1];
+   if xe == T_SEMI || xe == T_PUB then
+    y1 += 1
+   else
+    w1 ^= y1;
+    local l0 = 0 do
+    q4 ^= xe == T_FN;
+    if q4 == 0 then
+     q7 ^= xe == T_CONST && y1 + 1 < rw;
+     if q7 then
+      qj ^= tc[y1 + 1];
+      l0 ^= qj == T_FN;
+      burn qj
+     fi q7;
+     burn q7
+    else
+     l0 ^= 1
+    fi q4 == 0;
+    burn q4;
+    if l0 then
+     bz ^= y1 + 1 + (xe == T_CONST);
+     from u1 == 0 do skip
+     loop
+      u1 += 1;
+      q4 ^= y1 >= rw;
+      if q4 == 0 then
+       q7 ^= tc[y1];
+       h2 ^= q7 == T_LBR;
+       burn q7
+      else
+       h2 ^= 1
+      fi q4 == 0;
+      burn q4;
+      if h2 == 0 then
+       y1 += 1
+      fi h2 == 0
+     until h2 != 0;
+     burn h2;
+     burn u1;
+     q3 ^= y1;
+     q5 ^= T_LBR;
+     q6 ^= T_RBR;
+     q9 ^= rw;
+     call ja;
+     u1 <=> q8;
+     q4 ^= bz + 1 < u1;
+     if q4 then
+      q7 ^= tc[bz + 1];
+      qc ^= q7 == T_LT;
+      burn q7
+     fi q4;
+     burn q4;
+     if qc then
+      h2 ^= 1
+     fi qc;
+     burn qc;
+     if h2 != 0 then
+      skip
+     else
+      if xe == T_FN then
+       q3 ^= w1;
+       q5 ^= u1;
+       call qb0
+      else
+       q3 ^= w1;
+       q5 ^= u1;
+       call qa9
+      fi xe == T_FN
+     fi h2 != 0;
+     burn h2;
+     burn y1;
+     y1 ^= u1;
+     burn u1;
+     burn bz
+    else
+     if xe == T_CONST then
+      iC ^= y1;
+      iD ^= rw;
+      call gtnhdr;
+      bz ^= iE;
+      burn iE;
+      u1 ^= bz;
+      q4 ^= u1 > w1;
+      if q4 then
+       q7 ^= tc[u1 - 1];
+       qc ^= q7 == T_SEMI;
+       burn q7
+      fi q4;
+      burn q4;
+      if qc then
+       u1 -= 1
+      fi qc;
+      burn qc;
+      q3 ^= w1;
+      q5 ^= u1;
+      call n0;
+      burn u1;
+      burn y1;
+      y1 ^= bz;
+      burn bz
+     else
+      y1 += 1
+     fi xe == T_CONST
+    fi l0;
+    burn l0
+    delocal l0 = 0;
+    burn w1
+   fi xe == T_SEMI || xe == T_PUB;
+   burn xe
+  fi xg == 0;
+  xe ^= xg != 0 || mbad != 0;
+  burn xg
+ until xe != 0;
+ burn xe;
+ burn yx;
+ burn y1;
+ q9 <=> qiq;
+ q6 <=> qbf;
+ q5 <=> rw;
+ q3 <=> qef;
+ burn q9;
+ burn q6;
+ burn q5;
+ burn q3
+
+procedure qg8
+ xd ^= 1;
+ from jb == 0 do skip
+ loop
+  jb += 1;
+  yc ^= qf >= ntok || mbad != 0;
+  if yc == 0 then
+   qw ^= tc[qf];
+   if qw == T_SEMI || qw == T_PUB then
+    qf += 1
+   else
+    if qw == T_FN then
+     jj ^= qf;
+     from yh == 0 do skip
+     loop
+      yh += 1;
+      q4 ^= qf >= ntok;
+      if q4 == 0 then
+       q7 ^= tc[qf];
+       y6 ^= q7 == T_LBR;
+       burn q7
+      else
+       y6 ^= 1
+      fi q4 == 0;
+      burn q4;
+      if y6 == 0 then
+       qf += 1
+      fi y6 == 0
+     until y6 != 0;
+     burn y6;
+     burn yh;
+     q3 ^= qf;
+     q5 ^= T_LBR;
+     q6 ^= T_RBR;
+     q9 ^= ntok;
+     call ja;
+     yh <=> q8;
+     q3 ^= jj;
+     call nf;
+     y6 <=> q8;
+     local l0 = 0 do
+     l0 ^= y6 == 0 && mbad == 0;
+     if l0 then
+      q3 ^= jj;
+      call fc;
+      burn jx;
+      jx <=> q8;
+      q3 ^= jj;
+      q5 ^= yh;
+      call qb0
+     fi l0;
+     burn l0
+     delocal l0 = 0;
+     burn y6;
+     burn qf;
+     qf ^= yh;
+     burn yh;
+     burn jj
+    else
+     local l1 = 0 do
+     q4 ^= qw == C_NAME;
+     if q4 then
+      q7 ^= tl[qf];
+      l1 ^= q7 == 4;
+      burn q7
+     fi q4;
+     burn q4;
+     if l1 then
+      id ^= qf;
+      call imw4;
+      jj ^= ie == 1;
+      burn ie
+     fi l1;
+     burn l1
+     delocal l1 = 0;
+     if jj != 0 then
+      yh ^= qf;
+      from y6 == 0 do skip
+      loop
+       y6 += 1;
+       q4 ^= qf >= ntok;
+       if q4 == 0 then
+        q7 ^= tc[qf];
+        j4 ^= q7 == T_LBR;
+        burn q7
+       else
+        j4 ^= 1
+       fi q4 == 0;
+       burn q4;
+       if j4 == 0 then
+        qf += 1
+       fi j4 == 0
+      until j4 != 0;
+      burn j4;
+      burn y6;
+      q3 ^= qf;
+      q5 ^= T_LBR;
+      q6 ^= T_RBR;
+      q9 ^= ntok;
+      call ja;
+      y6 <=> q8;
+      q3 ^= yh;
+      call nf;
+      j4 <=> q8;
+      local l0 = 0 do
+      l0 ^= j4 == 0 && mbad == 0;
+      if l0 then
+       q3 ^= yh;
+       call fc;
+       burn jx;
+       jx <=> q8;
+       q3 ^= 4;
+       q6 ^= ts[yh + 1];
+       q9 ^= tl[yh + 1];
+       call ju;
+       v1 <=> q8;
+       q3 ^= yh;
+       call y3;
+       q3 ^= yh + 1;
+       call y3;
+       q3 ^= qf;
+       call y3;
+       q3 ^= qf;
+       q5 ^= y6 - 1;
+       q6 ^= ts[yh + 1];
+       q9 ^= tl[yh + 1];
+       call qa3;
+       q3 ^= y6 - 1;
+       call y3;
+       burn v1
+      fi l0;
+      burn l0
+      delocal l0 = 0;
+      burn j4;
+      burn qf;
+      qf ^= y6;
+      burn y6;
+      burn yh
+     else
+      if qw == C_NAME then
+       q3 ^= qf;
+       call ha;
+       q7 ^= q8 && qf + 2 < ntok;
+       if q7 then
+        qj ^= tc[qf + 1];
+        q4 ^= qj == C_NAME;
+        burn qj
+       fi q7;
+       burn q7;
+       if q4 then
+        qj ^= tc[qf + 2];
+        q7 ^= qj == T_LBR;
+        burn qj;
+        if q7 == 0 then
+         qj ^= tc[qf + 2];
+         yh ^= qj == T_LT;
+         burn qj
+        else
+         yh ^= 1
+        fi q7 == 0;
+        burn q7
+       fi q4;
+       burn q4;
+       burn q8;
+       burn q3
+      fi qw == C_NAME;
+      local l1 = 0 do
+      q7 ^= yh != 0;
+      if q7 == 0 then
+       f0 ^= (qw == T_STRUCT || qw == T_ENUM) && qf + 2 < ntok;
+       if f0 then
+        rd ^= tc[qf + 1];
+        qj ^= rd == C_NAME;
+        burn rd
+       fi f0;
+       burn f0;
+       if qj then
+        rd ^= tc[qf + 2];
+        f0 ^= rd == T_LT;
+        burn rd;
+        if f0 == 0 then
+         rd ^= tc[qf + 2];
+         q4 ^= rd == T_LBR;
+         burn rd
+        else
+         q4 ^= 1
+        fi f0 == 0;
+        burn f0
+       fi qj;
+       burn qj
+      else
+       q4 ^= 1
+      fi q7 == 0;
+      burn q7;
+      if q4 == 0 then
+       q7 ^= qw == T_CONST && qf + 1 < ntok;
+       if q7 then
+        qj ^= tc[qf + 1];
+        l1 ^= qj == T_FN;
+        burn qj
+       fi q7;
+       burn q7
+      else
+       l1 ^= 1
+      fi q4 == 0;
+      burn q4;
+      if l1 then
+       from y6 == 0 do skip
+       loop
+        y6 += 1;
+        q4 ^= qf >= ntok;
+        if q4 == 0 then
+         q7 ^= tc[qf];
+         j4 ^= q7 == T_LBR;
+         burn q7
+        else
+         j4 ^= 1
+        fi q4 == 0;
+        burn q4;
+        if j4 == 0 then
+         qf += 1
+        fi j4 == 0
+       until j4 != 0;
+       burn j4;
+       burn y6;
+       local l2 = 0 do
+       q4 ^= qf < ntok;
+       if q4 then
+        q7 ^= tc[qf];
+        l2 ^= q7 == T_LBR;
+        burn q7
+       fi q4;
+       burn q4;
+       if l2 then
+        q3 ^= qf;
+        q5 ^= T_LBR;
+        q6 ^= T_RBR;
+        q9 ^= ntok;
+        call ja;
+        burn qf;
+        qf <=> q8
+       fi l2;
+       burn l2
+       delocal l2 = 0
+      else
+       iC ^= qf;
+       iD ^= ntok;
+       call gtnhdr;
+       burn qf;
+       qf ^= iE;
+       burn iE
+      fi l1;
+      burn l1
+      delocal l1 = 0;
+      burn yh
+     fi jj != 0;
+     burn jj
+    fi qw == T_FN
+   fi qw == T_SEMI || qw == T_PUB;
+   burn qw
+  fi yc == 0;
+  qw ^= yc != 0 || mbad != 0;
+  burn yc
+ until qw != 0;
+ burn qw;
+ burn jb;
+ burn qf;
+ burn jx;
+ xd ^= 1

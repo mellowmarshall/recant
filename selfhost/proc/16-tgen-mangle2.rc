@@ -1,0 +1,406 @@
+procedure t9
+ je ^= nsrc;
+ call p1;
+ q3 <=> ku;
+ q3 ^= 95;
+ call p0;
+ call j5;
+ q3 ^= 103;
+ call j5;
+ q3 ^= 101;
+ call j5;
+ q3 ^= 110;
+ call j5;
+ q3 ^= 95;
+ call j5;
+ q3 <=> ku;
+ if q9 != 0 then
+  f2 ^= q9;
+  from ru == 0 do skip
+  loop
+   ru += 1;
+   f2 -= 1;
+   q3 <=> ku;
+   q5 <=> gu;
+   q6 <=> kp;
+   q3 ^= 3;
+   q5 ^= kp + f2;
+   call v9;
+   burn q6;
+   if f2 != 0 then
+    q3 ^= 1;
+    q5 ^= 95;
+    call v9;
+    burn q6
+   fi f2 != 0;
+   q6 <=> kp;
+   q5 <=> gu;
+   q3 <=> ku
+  until f2 == 0;
+  burn ru;
+  q3 <=> ku;
+  q5 <=> gu;
+  q6 <=> kp;
+  call qax;
+  q6 <=> kp;
+  q5 <=> gu;
+  q3 <=> ku
+ fi q9 != 0;
+ burn yy;
+ q8 ^= je;
+ qu ^= nsrc - je;
+ burn je;
+ burn q9;
+ burn q6;
+ burn q5;
+ burn q3
+
+procedure ma
+ je ^= nsrc;
+ q3 <=> ku;
+ q3 ^= 95;
+ call p0;
+ call j5;
+ q3 ^= 116;
+ call j5;
+ q3 ^= 117;
+ call j5;
+ q3 ^= 112;
+ call j5;
+ q3 ^= 95;
+ call j5;
+ q3 ^= 2;
+ q5 ^= ku;
+ call v9;
+ burn q6;
+ call qax;
+ burn yy;
+ q3 <=> ku;
+ q8 ^= je;
+ qu ^= nsrc - je;
+ burn je;
+ burn q3
+
+procedure qcj
+ je ^= nsrc;
+ q3 <=> ku;
+ q5 <=> gu;
+ q6 <=> kp;
+ q9 <=> f2;
+ q3 ^= 2;
+ q5 ^= ku;
+ call v9;
+ burn q6;
+ call qax;
+ q3 ^= 95;
+ call p0;
+ call j5;
+ q3 ^= 116;
+ call j5;
+ q3 ^= 114;
+ call j5;
+ q3 ^= 97;
+ call j5;
+ q3 ^= 105;
+ call j5;
+ q3 ^= 116;
+ call j5;
+ q3 ^= 95;
+ call j5;
+ q3 ^= gu;
+ q5 ^= kp;
+ call f5;
+ q3 ^= 95;
+ call j5;
+ q3 ^= 97;
+ call j5;
+ q3 ^= qh;
+ call nl;
+ if qh != 0 then
+  q3 ^= 95;
+  call j5;
+  ru ^= qh;
+  from ty == 0 do skip
+  loop
+   ty += 1;
+   ru -= 1;
+   q3 ^= 3;
+   q5 ^= f2 + ru;
+   call v9;
+   burn q6;
+   if ru != 0 then
+    q3 ^= 1;
+    q5 ^= 95;
+    call v9;
+    burn q6
+   fi ru != 0
+  until ru == 0;
+  burn ty;
+  call qax
+ fi qh != 0;
+ burn yy;
+ q3 ^= 95;
+ call p0;
+ call j5;
+ q3 ^= y8;
+ q5 ^= v8;
+ call qb9;
+ q9 <=> f2;
+ q6 <=> kp;
+ q5 <=> gu;
+ q3 <=> ku;
+ q8 ^= je;
+ qu ^= nsrc - je;
+ burn je
+
+procedure f8
+ r7 ^= q3;
+ hd ^= q5;
+ gs ^= q6;
+ local l0 = 0 do
+ l0 ^= r7 != 0 && mbad == 0;
+ if l0 then
+  k7 ^= jv[r7];
+  if k7 != 0 && gs == 0 then
+   q3 <=> hm;
+   q5 <=> bh;
+   q3 ^= T_SECRET;
+   q5 ^= hd;
+   call y7;
+   q5 <=> bh;
+   q3 <=> hm
+  fi k7 != 0 && gs == 0;
+  burn k7;
+  k7 ^= jp[r7];
+  if k7 == 1 then
+   q3 <=> hm;
+   q5 <=> bh;
+   q4 ^= yf[r7];
+   q3 ^= T_BOOL + q4;
+   burn q4;
+   q5 ^= hd;
+   call y7;
+   q5 <=> bh;
+   q3 <=> hm
+  fi k7 == 1;
+  if k7 == 2 || k7 == 4 then
+   q3 <=> hm;
+   q5 <=> bh;
+   q6 <=> dx;
+   q3 ^= yf[r7];
+   q5 ^= jc[r7];
+   q6 ^= hd;
+   call jq;
+   q6 <=> dx;
+   q5 <=> bh;
+   q3 <=> hm
+  fi k7 == 2 || k7 == 4;
+  if k7 == 6 then
+   q3 <=> hm;
+   q3 ^= r7;
+   call ma;
+   bh <=> q8;
+   dx <=> qu;
+   q3 ^= bh;
+   q5 <=> ue;
+   q6 <=> ko;
+   q5 ^= dx;
+   q6 ^= hd;
+   call jq;
+   q6 <=> ko;
+   q5 <=> ue;
+   q3 <=> hm;
+   burn dx;
+   burn bh
+  fi k7 == 6;
+  if k7 == 5 || k7 == 7 then
+   bh ^= r7;
+   from dx == 0 do skip
+   loop
+    dx += 1;
+    ue ^= jp[bh];
+    ko ^= !((ue == 5 || ue == 7) && hm + 1 < y9);
+    if ko == 0 then
+     xy[hm] ^= ue;
+     q4 ^= jc[bh];
+     xs[hm] ^= q4;
+     burn q4;
+     hm += 1;
+     dy ^= yf[bh];
+     burn bh;
+     bh ^= dy;
+     burn dy;
+     q3 <=> fs;
+     q5 <=> p6;
+     q3 ^= T_LB;
+     q5 ^= hd;
+     call y7;
+     q5 <=> p6;
+     q3 <=> fs
+    fi ko == 0;
+    burn ue
+   until ko != 0;
+   burn ko;
+   burn dx;
+   ue ^= jp[bh];
+   if ue == 1 then
+    q3 <=> fs;
+    q5 <=> p6;
+    q4 ^= yf[bh];
+    q3 ^= T_BOOL + q4;
+    burn q4;
+    q5 ^= hd;
+    call y7;
+    q5 <=> p6;
+    q3 <=> fs
+   fi ue == 1;
+   if ue == 2 || ue == 4 then
+    q3 <=> fs;
+    q5 <=> p6;
+    q6 <=> p7;
+    q3 ^= yf[bh];
+    q5 ^= jc[bh];
+    q6 ^= hd;
+    call jq;
+    q6 <=> p7;
+    q5 <=> p6;
+    q3 <=> fs
+   fi ue == 2 || ue == 4;
+   if ue == 6 then
+    q3 <=> fs;
+    q3 ^= bh;
+    call ma;
+    p6 <=> q8;
+    p7 <=> qu;
+    q5 <=> qdd;
+    q6 <=> qde;
+    q3 ^= p6;
+    q5 ^= p7;
+    q6 ^= hd;
+    call jq;
+    q6 <=> qde;
+    q5 <=> qdd;
+    q3 <=> fs;
+    burn p7;
+    burn p6
+   fi ue == 6;
+   burn ue;
+   burn bh;
+   from dx == 0 do skip
+   loop
+    dx += 1;
+    hm -= 1;
+    ue ^= xy[hm];
+    xy[hm] ^= ue;
+    ko ^= xs[hm];
+    xs[hm] ^= ko;
+    if ue == 5 then
+     q3 <=> fs;
+     q5 <=> p6;
+     q3 ^= T_SEMI;
+     q5 ^= hd;
+     call y7;
+     dy ^= jg[ko];
+     if dy == 2 then
+      q3 ^= y5[ko];
+      q5 ^= hd;
+      call bb
+     fi dy == 2;
+     if dy == 3 then
+      q6 <=> p7;
+      q3 ^= y5[ko];
+      q5 ^= wi[ko];
+      q6 ^= hd;
+      call jq;
+      q6 <=> p7
+     fi dy == 3;
+     if dy == 4 then
+      p7 ^= y5[ko];
+      qdd ^= wi[ko];
+      if p7 < qdd then
+       from qde == 0 do skip
+       loop
+        q3 ^= p7 + qde;
+        call y3;
+        qde += 1
+       until p7 + qde >= qdd;
+       burn qde
+      fi p7 < qdd;
+      burn qdd;
+      burn p7
+     fi dy == 4;
+     burn dy;
+     q5 <=> p6;
+     q3 <=> fs
+    fi ue == 5;
+    q3 <=> fs;
+    q5 <=> p6;
+    q3 ^= T_RB;
+    q5 ^= hd;
+    call y7;
+    q5 <=> p6;
+    q3 <=> fs;
+    burn ko;
+    burn ue
+   until hm == 0;
+   burn dx;
+   burn hm
+  fi k7 == 5 || k7 == 7;
+  burn k7
+ fi l0;
+ burn l0
+ delocal l0 = 0;
+ burn gs;
+ burn hd;
+ burn r7;
+ burn q6;
+ burn q5;
+ burn q3
+
+procedure h1
+ q3 <=> j6;
+ q5 <=> ys;
+ q6 <=> v5;
+ q9 <=> k9;
+ qh <=> hu;
+ q3 ^= v5;
+ call qg3;
+ b9 <=> q8;
+ burn q3;
+ if b9 != 0 then
+  q3 ^= T_SECRET;
+  q5 ^= k9;
+  call y7
+ fi b9 != 0;
+ burn b9;
+ q3 ^= j6;
+ q5 ^= ys;
+ q6 ^= k9;
+ call jq;
+ q3 ^= T_COLON;
+ q5 ^= k9;
+ call y7;
+ if hu != 0 then
+  q3 ^= T_AMP;
+  q5 ^= k9;
+  call y7;
+  if hu == 2 then
+   q3 ^= T_MUT;
+   q5 ^= k9;
+   call y7
+  fi hu == 2
+ fi hu != 0;
+ q3 ^= v5;
+ q5 ^= k9;
+ q6 ^= 1;
+ call f8;
+ qh <=> hu;
+ q9 <=> k9;
+ q6 <=> v5;
+ q5 <=> ys;
+ q3 <=> j6;
+ burn qh;
+ burn q9;
+ burn q6;
+ burn q5;
+ burn q3

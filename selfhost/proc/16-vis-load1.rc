@@ -64,6 +64,9 @@ procedure vm_lexmod
     ci += 1
   until ci >= ntok;
   burn ci;
+  tg_a0 ^= vm_q4;
+  call tg_split_angles_from;
+  burn tg_a0;
   burn vm_q4
 
 procedure vm_mkpref

@@ -1,0 +1,63 @@
+procedure t7
+ if q3 != 0 then
+  if q6 == 4 then
+   at ^= q5;
+   cnt ^= 4;
+   call pack_bytes;
+   je ^= w == qi6;
+   burn w;
+   burn cnt;
+   burn at
+  fi q6 == 4;
+  if q6 == 3 then
+   at ^= q5;
+   cnt ^= 3;
+   call pack_bytes;
+   je ^= 2 * (w == qi8) + 3 * (w == qi7);
+   burn w;
+   burn cnt;
+   burn at
+  fi q6 == 3
+ fi q3 != 0;
+ if je != 0 then
+  q8 ^= 1;
+  q3 <=> yy;
+  q5 <=> xp;
+  q6 <=> x1;
+  if je == 1 then
+   if yy == 1 || yy == 5 then
+    q3 ^= 8
+   else
+    if yy == 2 || yy == 6 then
+     q3 ^= 16
+    else
+     if yy == 3 || yy == 7 then
+      q3 ^= 32
+     else
+      q3 ^= 64
+     fi yy == 3 || yy == 7
+    fi yy == 2 || yy == 6
+   fi yy == 1 || yy == 5;
+   q5 ^= q9;
+   call bb
+  else
+   q3 ^= T_BOOL + yy;
+   q5 ^= q9;
+   call y7;
+   q3 ^= T_COLCOL;
+   q5 ^= q9;
+   call y7;
+   q3 ^= xp;
+   q5 ^= x1;
+   q6 ^= q9;
+   call jq
+  fi je == 1;
+  q6 <=> x1;
+  q5 <=> xp;
+  q3 <=> yy
+ fi je != 0;
+ burn je;
+ burn q9;
+ burn q6;
+ burn q5;
+ burn q3

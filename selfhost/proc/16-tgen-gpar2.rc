@@ -1,0 +1,230 @@
+procedure my
+ je ^= q3;
+ yy ^= q5;
+ call rz;
+ xp <=> q8;
+ if xp == 0 || q9 >= ks then
+  call g3
+ else
+  x1 ^= je + 1;
+  from qz == 0 do skip
+  loop
+   qz += 1;
+   x4 ^= x1 >= xp - 1 || mbad != 0;
+   if x4 == 0 then
+    q3 <=> jz;
+    q5 <=> w9;
+    q6 <=> wu;
+    q9 <=> hn;
+    q3 ^= x1;
+    q5 ^= xp - 1;
+    q6 ^= T_COMMA;
+    q9 ^= T_GT;
+    call w8;
+    b3 <=> q8;
+    q9 <=> hn;
+    q6 <=> wu;
+    q5 <=> w9;
+    q3 <=> jz;
+    local l0 = 0 do
+    l0 ^= b3 == x1 || zm >= q9;
+    if l0 then
+     q3 <=> jz;
+     q3 ^= x1;
+     call qt;
+     q3 <=> jz
+    else
+     q7 ^= x1 + 1 == b3;
+     if q7 then
+      qj ^= tc[x1];
+      q4 ^= qj == C_NAME;
+      burn qj
+     fi q7;
+     burn q7;
+     if q4 then
+      q7 ^= tl[x1];
+      qc ^= q7 == 1;
+      burn q7
+     fi q4;
+     burn q4;
+     if qc then
+      q4 ^= ts[x1];
+      q7 ^= src[q4];
+      ku ^= q7 == 95;
+      burn q7;
+      burn q4
+     fi qc;
+     burn qc;
+     if ku != 0 then
+      if v8 != 0 then
+       h3[zm] ^= 5;
+       zm += 1
+      else
+       q3 <=> jz;
+       q3 ^= x1;
+       call qt;
+       q3 <=> jz
+      fi v8 != 0
+     else
+      gu ^= wr[q6 + zm];
+      if gu == 1 then
+       q3 <=> jz;
+       q5 <=> w9;
+       q6 <=> wu;
+       q9 <=> hn;
+       q3 ^= x1;
+       q5 ^= b3;
+       q6 ^= qh;
+       q9 ^= y8;
+       call um;
+       kp <=> q8;
+       f2 <=> qu;
+       q9 <=> hn;
+       q6 <=> wu;
+       q5 <=> w9;
+       q3 <=> jz;
+       if kp == 0 || f2 != b3 then
+        q3 <=> jz;
+        q3 ^= x1;
+        call qt;
+        q3 <=> jz
+       else
+        h3[zm] ^= 1;
+        gy[zm] ^= kp;
+        zm += 1
+       fi kp == 0 || f2 != b3;
+       burn f2;
+       burn kp
+      else
+       kp ^= tc[x1];
+       f2 ^= kp == T_SECRET || kp == T_LB || kp == T_STRUCT || kp == T_ENUM || (kp >= T_BOOL && kp < T_BOOL + 9);
+       burn kp;
+       if f2 != 0 then
+        q3 <=> jz;
+        q3 ^= x1;
+        call qt;
+        q3 <=> jz
+       else
+        q3 <=> jz;
+        q5 <=> w9;
+        q6 <=> wu;
+        q9 <=> hn;
+        q3 ^= x1;
+        q5 ^= b3;
+        q6 ^= qh;
+        q9 ^= y8;
+        call qe2;
+        kp <=> q8;
+        burn q9;
+        burn q6;
+        q9 <=> hn;
+        q6 <=> wu;
+        q5 <=> w9;
+        q3 <=> jz;
+        local l1 = 0 do
+        l1 ^= mbad == 0;
+        if l1 then
+         qg ^= jg[kp];
+         if qg == 4 && y8 == 0 && v1 == 0 then
+          q3 <=> jz;
+          q3 ^= x1;
+          call qt;
+          q3 <=> jz
+         else
+          h3[zm] ^= qg;
+          q4 ^= y5[kp];
+          gy[zm] ^= q4;
+          burn q4;
+          q4 ^= wi[kp];
+          qdb[zm] ^= q4;
+          burn q4;
+          zm += 1
+         fi qg == 4 && y8 == 0 && v1 == 0;
+         burn qg
+        fi l1;
+        burn l1
+        delocal l1 = 0;
+        burn kp
+       fi f2 != 0;
+       burn f2
+      fi gu == 1;
+      burn gu
+     fi ku != 0;
+     burn ku;
+     burn x1;
+     x1 ^= b3;
+     qc ^= x1 < xp - 1;
+     if qc then
+      ku ^= tc[x1];
+      if ku == T_COMMA then
+       x1 += 1
+      fi ku == T_COMMA;
+      burn ku
+     fi qc;
+     burn qc
+    fi l0;
+    burn l0
+    delocal l0 = 0;
+    burn b3
+   fi x4 == 0;
+   jz ^= x4 != 0 || mbad != 0;
+   burn x4
+  until jz != 0;
+  burn jz;
+  burn qz;
+  burn x1;
+  local l0 = 0 do
+  l0 ^= mbad == 0 && zm != q9;
+  if l0 then
+   call g3
+  fi l0;
+  burn l0
+  delocal l0 = 0;
+  qz ^= j3;
+  local l0 = 0 do
+  l0 ^= mbad == 0 && j3 + zm >= ui;
+  if l0 then
+   call g3
+  fi l0;
+  burn l0
+  delocal l0 = 0;
+  if zm != 0 then
+   from x4 == 0 do skip
+   loop
+    jz ^= h3[x4];
+    h3[x4] ^= jz;
+    w9 ^= gy[x4];
+    gy[x4] ^= w9;
+    wu ^= qdb[x4];
+    qdb[x4] ^= wu;
+    if mbad == 0 then
+     jg[j3] ^= jz;
+     y5[j3] ^= w9;
+     wi[j3] ^= wu;
+     j3 += 1
+    fi mbad == 0;
+    burn wu;
+    burn w9;
+    burn jz;
+    x4 += 1
+   until x4 >= zm;
+   burn x4
+  fi zm != 0;
+  if mbad == 0 then
+   q8 ^= qz;
+   qu ^= zm;
+   wo ^= xp
+  fi mbad == 0;
+  burn qz;
+  burn zm
+ fi xp == 0 || q9 >= ks;
+ burn xp;
+ burn yy;
+ burn je;
+ burn v8;
+ burn y8;
+ burn qh;
+ burn q9;
+ burn q6;
+ burn q5;
+ burn q3

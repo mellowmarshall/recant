@@ -1,0 +1,468 @@
+procedure qg9
+ if yo != 0 then
+  from qg == 0 do skip
+  loop
+   local l0 = 0 do
+   q4 ^= q8 == 0;
+   if q4 then
+    q7 ^= f4[qg];
+    l0 ^= q7 == 3;
+    burn q7
+   fi q4;
+   burn q4;
+   if l0 then
+    local l1 = 0 do
+    local l2 = 0 do
+    local l3 = 0 do
+    local l4 = 0 do
+    local l5 = 0 do
+    local l6 = 0 do
+    q3 <=> l1;
+    q5 <=> l2;
+    q6 <=> l3;
+    q9 <=> l4;
+    q3 ^= l1;
+    q5 ^= l2;
+    q6 ^= bx[qg];
+    q9 ^= bw[qg];
+    call xo;
+    l5 <=> q8;
+    if l5 != 0 then
+     q3 ^= l3;
+     q5 ^= l4;
+     q6 ^= gg[qg];
+     q9 ^= bv[qg];
+     call xo;
+     l6 <=> q8;
+     if l6 != 0 then
+      q8 ^= gi[qg]
+     fi l6 != 0;
+     burn l6
+    fi l5 != 0;
+    burn l5;
+    q9 <=> l4;
+    q6 <=> l3;
+    q5 <=> l2;
+    q3 <=> l1
+    delocal l6 = 0
+    delocal l5 = 0
+    delocal l4 = 0
+    delocal l3 = 0
+    delocal l2 = 0
+    delocal l1 = 0
+   fi l0;
+   burn l0
+   delocal l0 = 0;
+   qg += 1
+  until qg >= yo || q8 != 0;
+  burn qg
+ fi yo != 0
+
+procedure qdr
+ local l0 = 0 do
+ local l1 = 0 do
+ local l2 = 0 do
+ local l3 = 0 do
+ local l4 = 0 do
+ local l5 = 0 do
+ local l6 = 0 do
+ local l7 = 0 do
+ local l8 = 0 do
+ l0 ^= q6 + 1;
+ from l1 == 0 do skip
+ loop
+  l1 += 1;
+  l2 ^= l0 >= q9 || mbad != 0;
+  if l2 == 0 then
+   q3 <=> l3;
+   q5 <=> l4;
+   q6 <=> l5;
+   q9 <=> l6;
+   q3 ^= l0;
+   q5 ^= l6;
+   q6 ^= T_COMMA;
+   q9 ^= T_RBR;
+   call w8;
+   l7 <=> q8;
+   q9 <=> l6;
+   q6 <=> l5;
+   q5 <=> l4;
+   q3 <=> l3;
+   local l9 = 0 do
+   q7 ^= l0 + 3 < l7;
+   if q7 then
+    qj ^= tc[l0];
+    q4 ^= qj == C_NAME;
+    burn qj
+   fi q7;
+   burn q7;
+   if q4 then
+    qj ^= tc[l0 + 1];
+    q7 ^= qj == T_LP;
+    burn qj
+   fi q4;
+   burn q4;
+   if q7 then
+    qj ^= tc[l7 - 1];
+    l9 ^= qj == T_RP;
+    burn qj
+   fi q7;
+   burn q7;
+   if l9 then
+    q3 <=> l3;
+    q5 <=> l4;
+    q6 <=> l5;
+    q9 <=> l6;
+    q3 ^= l0 + 2;
+    q5 ^= l7 - 1;
+    call um;
+    l8 <=> q8;
+    burn qu;
+    q9 <=> l6;
+    q6 <=> l5;
+    q5 <=> l4;
+    q3 <=> l3;
+    qc ^= l8 != 0 && mbad == 0 && yo + 1 < u7;
+    if qc then
+     bx[yo] ^= q3;
+     bw[yo] ^= q5;
+     q4 ^= ts[l0];
+     gg[yo] ^= q4;
+     burn q4;
+     q4 ^= tl[l0];
+     bv[yo] ^= q4;
+     burn q4;
+     gi[yo] ^= l8;
+     f4[yo] ^= 3;
+     yo += 1
+    fi qc;
+    burn qc;
+    burn l8
+   fi l9;
+   burn l9
+   delocal l9 = 0;
+   burn l0;
+   l0 ^= l7;
+   q4 ^= l0 < q9;
+   if q4 then
+    q7 ^= tc[l0];
+    qc ^= q7 == T_COMMA;
+    burn q7
+   fi q4;
+   burn q4;
+   if qc then
+    l0 += 1
+   fi qc;
+   burn qc;
+   burn l7
+  fi l2 == 0;
+  l3 ^= l2 != 0 || mbad != 0;
+  burn l2
+ until l3 != 0;
+ burn l3;
+ burn l1;
+ burn l0
+ delocal l8 = 0
+ delocal l7 = 0
+ delocal l6 = 0
+ delocal l5 = 0
+ delocal l4 = 0
+ delocal l3 = 0
+ delocal l2 = 0
+ delocal l1 = 0
+ delocal l0 = 0
+
+procedure qet
+ local l0 = 0 do
+ local l1 = 0 do
+ local l2 = 0 do
+ local l3 = 0 do
+ local l4 = 0 do
+ local l5 = 0 do
+ local l6 = 0 do
+ q3 ^= qn;
+ call y3;
+ qn += 1;
+ l0 ^= qn;
+ from l1 == 0 do skip
+ loop
+  l1 += 1;
+  l2 ^= l0 >= xh;
+  if l2 == 0 then
+   l3 ^= tc[l0];
+   if l4 == 0 && l3 == T_LBR then
+    l5 ^= 1
+   else
+    l4 += l3 == T_LP || l3 == T_LB;
+    q4 ^= (l3 == T_RP || l3 == T_RB) && l4 != 0;
+    l4 -= q4;
+    burn q4;
+    l0 += 1
+   fi l4 == 0 && l3 == T_LBR;
+   burn l3
+  fi l2 == 0;
+  l3 ^= l2 != 0 || l5 != 0;
+  burn l5;
+  burn l2
+ until l3 != 0;
+ burn l3;
+ burn l4;
+ burn l1;
+ q3 ^= qn;
+ q5 ^= l0;
+ call n7;
+ l1 <=> q8;
+ burn qu;
+ burn wo;
+ q3 ^= qn;
+ q5 ^= l0;
+ call xm;
+ local l7 = 0 do
+ q4 ^= l0 < xh && mbad == 0;
+ if q4 then
+  q7 ^= tc[l0];
+  l7 ^= q7 == T_LBR;
+  burn q7
+ fi q4;
+ burn q4;
+ if l7 then
+  q3 ^= l0;
+  call y3;
+  x8 += 1;
+  burn qn;
+  qn ^= l0 + 1;
+  local l8 = 0 do
+  q4 ^= l1 != 0;
+  if q4 then
+   q7 ^= jp[l1];
+   qj ^= q7 == 4;
+   burn q7;
+   if qj then
+    q7 ^= zz[l1];
+    l8 ^= q7 == 0;
+    burn q7
+   fi qj;
+   burn qj
+  fi q4;
+  burn q4;
+  if l8 then
+   l2 ^= yf[l1];
+   l3 ^= jc[l1];
+   q3 ^= l2;
+   q5 ^= l3;
+   call t8;
+   l6 <=> q8;
+   if l6 != 0 then
+    l4 ^= yf[l6];
+    l5 ^= jc[l6]
+   else
+    l4 ^= l2;
+    l5 ^= l3
+   fi l6 != 0;
+   burn l6
+  fi l8;
+  burn l8
+  delocal l8 = 0;
+  local l9 = 0 do
+  l9 ^= j9 + 1 >= 8;
+  if l9 then
+   q3 ^= l0;
+   call qt
+  else
+   fg[j9] ^= x8;
+   mb[j9] ^= l2;
+   dc[j9] ^= l3;
+   rl[j9] ^= l4;
+   rj[j9] ^= l5;
+   b2[j9] ^= 1;
+   j9 += 1
+  fi l9;
+  burn l9
+  delocal l9 = 0;
+  burn l5;
+  burn l4;
+  burn l3;
+  burn l2
+ else
+  burn qn;
+  qn ^= l0
+ fi l7;
+ burn l7
+ delocal l7 = 0;
+ burn l1;
+ burn l0;
+ w6 ^= 1
+ delocal l6 = 0
+ delocal l5 = 0
+ delocal l4 = 0
+ delocal l3 = 0
+ delocal l2 = 0
+ delocal l1 = 0
+ delocal l0 = 0
+
+procedure qfj
+ local l0 = 0 do
+ local l1 = 0 do
+ local l2 = 0 do
+ local l3 = 0 do
+ local l4 = 0 do
+ l0 ^= j9 - 1;
+ local l5 = 0 do
+ q4 ^= fg[l0];
+ q7 ^= q4 == x8;
+ burn q4;
+ if q7 then
+  q4 ^= b2[l0];
+  qj ^= q4 == 1;
+  burn q4;
+  if qj then
+   q4 ^= dc[l0];
+   f0 ^= q4 != 0 && qn + 2 < xh;
+   burn q4;
+   if f0 then
+    q4 ^= tc[qn + 1];
+    rd ^= q4 == T_COLCOL;
+    burn q4;
+    if rd then
+     q4 ^= tc[qn + 2];
+     l5 ^= q4 == C_NAME;
+     burn q4
+    fi rd;
+    burn rd
+   fi f0;
+   burn f0
+  fi qj;
+  burn qj
+ fi q7;
+ burn q7;
+ if l5 then
+  q3 ^= ts[qn];
+  q5 ^= tl[qn];
+  q6 ^= rl[l0];
+  q9 ^= rj[l0];
+  call xo;
+  l1 <=> q8;
+  if l1 == 0 then
+   q3 ^= ts[qn];
+   q5 ^= tl[qn];
+   q6 ^= mb[l0];
+   q9 ^= dc[l0];
+   call xo;
+   l1 <=> q8
+  fi l1 == 0;
+  if l1 != 0 then
+   q3 ^= mb[l0];
+   q5 ^= dc[l0];
+   q6 ^= qn;
+   call jq;
+   q3 ^= qn + 1;
+   call y3;
+   q3 ^= qn + 2;
+   call y3;
+   q3 ^= mb[l0];
+   q5 ^= dc[l0];
+   q6 ^= ts[qn + 2];
+   q9 ^= tl[qn + 2];
+   call qg9;
+   l2 <=> q8;
+   burn q9;
+   burn q6;
+   burn q5;
+   burn q3;
+   qn += 3;
+   w6 ^= 1;
+   local l6 = 0 do
+   q4 ^= qn + 2 < xh;
+   if q4 then
+    q7 ^= tc[qn];
+    qj ^= q7 == T_LP;
+    burn q7;
+    if qj then
+     q7 ^= tc[qn + 1];
+     f0 ^= q7 == C_NAME;
+     burn q7;
+     if f0 then
+      q7 ^= tc[qn + 2];
+      l6 ^= q7 == T_RP;
+      burn q7
+     fi f0;
+     burn f0
+    fi qj;
+    burn qj
+   fi q4;
+   burn q4;
+   if l6 then
+    q3 ^= qn;
+    call y3;
+    q3 ^= qn + 1;
+    call y3;
+    q3 ^= qn + 2;
+    call y3;
+    if l2 != 0 then
+     l3 ^= ts[qn + 1];
+     l4 ^= tl[qn + 1];
+     local l7 = 0 do
+     q4 ^= l4 == 1;
+     if q4 then
+      q7 ^= src[l3];
+      l7 ^= q7 == 95;
+      burn q7
+     fi q4;
+     burn q4;
+     if l7 == 0 then
+      q3 ^= l3;
+      q5 ^= l4;
+      q6 ^= l2;
+      y8 ^= x8 + 1;
+      call df
+     fi l7 == 0;
+     burn l7
+     delocal l7 = 0;
+     burn l4;
+     burn l3
+    fi l2 != 0;
+    qn += 3
+   fi l6;
+   burn l6
+   delocal l6 = 0;
+   burn l2
+  fi l1 != 0;
+  burn l1
+ fi l5;
+ burn l5
+ delocal l5 = 0;
+ burn l0
+ delocal l4 = 0
+ delocal l3 = 0
+ delocal l2 = 0
+ delocal l1 = 0
+ delocal l0 = 0
+
+procedure qcu
+ if j9 != 0 then
+  q4 ^= fg[j9 - 1];
+  qc ^= q4 == x8;
+  burn q4
+ fi j9 != 0;
+ if qc then
+  j9 -= 1;
+  q4 ^= fg[j9];
+  fg[j9] ^= q4;
+  burn q4;
+  q4 ^= mb[j9];
+  mb[j9] ^= q4;
+  burn q4;
+  q4 ^= dc[j9];
+  dc[j9] ^= q4;
+  burn q4;
+  q4 ^= rl[j9];
+  rl[j9] ^= q4;
+  burn q4;
+  q4 ^= rj[j9];
+  rj[j9] ^= q4;
+  burn q4;
+  q4 ^= b2[j9];
+  b2[j9] ^= q4;
+  burn q4
+ fi qc;
+ burn qc

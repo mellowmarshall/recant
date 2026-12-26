@@ -276,7 +276,24 @@ procedure tstmt
   fi rph == PH_TY && (rk == S_UPD || rk == S_SWAP);
   if rph == PH_TY && rk == S_ASSERT then
     tx ^= na[rnode];
-    call tcond
+    local lc_nz = 0 do
+      lc_nz ^= nrz[rnode];
+      if lc_nz != 0 then
+        tyat ^= nfs[tx];
+        call tyeval;
+        call x7nar;
+        terr ^= tg > TY0 + 1 || tg == TWU || tg == TWI;
+        call tyfail;
+        burn tst;
+        burn tyat;
+        burn tvl;
+        burn tg;
+        call wmflush
+      else
+        call tcond
+      fi lc_nz != 0;
+      burn lc_nz
+    delocal lc_nz = 0
   fi rph == PH_TY && rk == S_ASSERT;
   if rph == PH_TY && rk == S_LOCAL then
     tyn ^= nv[rnode];

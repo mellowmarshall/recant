@@ -73,7 +73,7 @@ procedure vp_leg26
               if vm_g != 0 then
                 vm_e ^= tl[vm_a + 1];
                 vm_f ^= tc[vm_a + 3];
-                if vm_e == 2 && vm_f == T_LP then
+                if vm_e == 2 && (vm_f == T_LP || vm_f == T_LT) then
                   at ^= ts[vm_a + 1];
                   cnt ^= 2;
                   call pack_bytes;
@@ -81,7 +81,7 @@ procedure vp_leg26
                   burn w;
                   burn cnt;
                   burn at
-                fi vm_e == 2 && vm_f == T_LP;
+                fi vm_e == 2 && (vm_f == T_LP || vm_f == T_LT);
                 if vm_e == 4 && vm_f == T_EQ then
                   at ^= ts[vm_a + 1];
                   cnt ^= 4;
@@ -91,6 +91,15 @@ procedure vp_leg26
                   burn cnt;
                   burn at
                 fi vm_e == 4 && vm_f == T_EQ;
+                vm_l1 ^= vm_e == 5 && vm_d == 0;
+                if vm_l1 != 0 then
+                  vm_a += 1;
+                  call vm_is_trait;
+                  vm_a -= 1;
+                  vm_d ^= vm_r;
+                  burn vm_r
+                fi vm_l1 != 0;
+                burn vm_l1;
                 burn vm_f;
                 burn vm_e
               fi vm_g != 0;
@@ -113,7 +122,26 @@ procedure vp_leg26
       vm_a += 1
     until vm_a + 1 >= ntok;
     burn vm_a
-  fi ntok > 1
+  fi ntok > 1;
+  call tg_leg26
+
+procedure vm_is_trait
+  vm_r ^= 0;
+  vm_u0 ^= tc[vm_a];
+  vm_u1 ^= tl[vm_a];
+  if vm_u0 == C_NAME && vm_u1 == 5 then
+    at ^= ts[vm_a];
+    cnt ^= 4;
+    call pack_bytes;
+    vm_u2 ^= src[at + 4];
+    vm_r ^= w == PACK_TRAI && vm_u2 == 116;
+    burn vm_u2;
+    burn w;
+    burn cnt;
+    burn at
+  fi vm_u0 == C_NAME && vm_u1 == 5;
+  burn vm_u1;
+  burn vm_u0
 
 procedure vm_seq
   if vm_b == vm_d then

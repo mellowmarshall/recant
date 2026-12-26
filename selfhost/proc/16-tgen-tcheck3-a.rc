@@ -1,0 +1,127 @@
+procedure qep
+ q3 <=> jh;
+ q5 <=> zs;
+ q6 <=> hg;
+ q9 <=> wd;
+ qh <=> k6;
+ j6 ^= jh + 1;
+ q3 ^= hg;
+ q5 ^= ts[j6];
+ q6 ^= tl[j6];
+ call uh;
+ ys <=> q8;
+ if ys == 0 then
+  q3 ^= j6;
+  call qt
+ else
+  qi ^= ys - 1;
+  q4 ^= dh[hg];
+  qv ^= qi - q4;
+  burn q4;
+  q7 ^= ht[qi];
+  q4 ^= q7 != 1;
+  burn q7;
+  if q4 == 0 then
+   q7 ^= h3[qv];
+   qp ^= q7 != 0;
+   burn q7
+  else
+   qp ^= 1
+  fi q4 == 0;
+  burn q4;
+  if qp != 0 then
+   q3 ^= j6;
+   call qt
+  else
+   h3[qv] ^= 1;
+   v5 ^= j6 + 1;
+   local l0 = 0 do
+   q4 ^= v5 < zs;
+   if q4 then
+    q7 ^= tc[v5];
+    l0 ^= q7 == T_COLON;
+    burn q7
+   fi q4;
+   burn q4;
+   if l0 then
+    v5 += 1;
+    q3 ^= v5;
+    q5 ^= zs;
+    q6 ^= by[wd];
+    q9 ^= uk[wd];
+    call um;
+    k9 <=> q8;
+    burn v5;
+    v5 <=> qu
+   fi l0;
+   burn l0
+   delocal l0 = 0;
+   local l0 = 0 do
+   q4 ^= mbad == 0;
+   if q4 then
+    q7 ^= v5 >= zs;
+    if q7 == 0 then
+     qj ^= tc[v5];
+     l0 ^= qj != T_EQ;
+     burn qj
+    else
+     l0 ^= 1
+    fi q7 == 0;
+    burn q7
+   fi q4;
+   burn q4;
+   if l0 then
+    q3 ^= j6;
+    call qt
+   fi l0;
+   burn l0
+   delocal l0 = 0;
+   local l0 = 0 do
+   q4 ^= mbad == 0 && k9 != 0;
+   if q4 then
+    q7 ^= pj[qi];
+    l0 ^= q7 != 0;
+    burn q7
+   fi q4;
+   burn q4;
+   if l0 then
+    q3 ^= pj[qi];
+    q5 ^= k6;
+    q6 ^= ql - k6;
+    q9 ^= kr[wd];
+    qh ^= 1;
+    call jy;
+    hu <=> q8;
+    q3 ^= k9;
+    q9 ^= kr[wd];
+    qh ^= 1;
+    call jy;
+    b9 <=> q8;
+    q3 ^= hu;
+    q5 ^= b9;
+    call qaq;
+    u9 <=> q8;
+    if u9 == 0 then
+     q3 ^= j6;
+     call qt
+    fi u9 == 0;
+    burn u9;
+    burn b9;
+    burn hu
+   fi l0;
+   burn l0
+   delocal l0 = 0;
+   burn k9;
+   burn v5
+  fi qp != 0;
+  burn qp;
+  burn qv;
+  burn qi
+ fi ys == 0;
+ burn ys;
+ burn j6;
+ qh <=> k6;
+ q9 <=> wd;
+ q6 <=> hg;
+ q5 <=> zs;
+ q3 <=> jh

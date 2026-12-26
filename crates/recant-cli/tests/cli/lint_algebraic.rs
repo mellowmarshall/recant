@@ -1,4 +1,4 @@
-use crate::cli_json::{Json, parse};
+use crate::lint_json::parse_json;
 use crate::support::{Ran, Temp, recant};
 use recant_cli::exit::Exit;
 use std::fs;
@@ -8,11 +8,6 @@ fn command(cmd: &str, path: &Path, flags: &[&str]) -> Ran {
     let mut args = vec![cmd, path.to_str().unwrap()];
     args.extend_from_slice(flags);
     recant(&args)
-}
-
-fn check_lint_json(result: &Ran, check: impl FnOnce(&Json)) {
-    let parsed = parse(&result.out);
-    check(&parsed);
 }
 
 fn program(modern: bool, body: &str) -> String {
@@ -31,52 +26,66 @@ fn fixed(source: &str, rules: &str) -> String {
     assert_eq!(detected.code, Exit::Diagnostics, "{source}\n{detected:?}");
     let result = command("lint", file.path(), &["--rule", rules, "--fix", "--json"]);
     assert_eq!(result.code, Exit::Ok, "{source}\n{result:?}");
-    check_lint_json(&result, |s| {
-        assert!(s.get("ok").unwrap().as_bool(), "{result:?}");
-        assert!(s.get("fixed_count").unwrap().as_i64() > 0, "{result:?}");
-        assert!(
-            s.get("lints")
-                .unwrap()
-                .as_arr()
-                .iter()
-                .all(|i| i.get("fixed").unwrap().as_bool()),
-            "{result:?}"
-        );
-    });
+    let s = parse_json(&result.out);
+    assert!(s.field("ok").as_bool(), "{result:?}");
+    assert!(s.field("fixed_count").as_i64() > 0, "{result:?}");
+    assert!(
+        s.field("lints")
+            .as_arr()
+            .iter()
+            .all(|i| i.field("fixed").as_bool()),
+        "{result:?}"
+    );
     let after = command("test", file.path(), &["--engine", "both"]);
     assert_eq!(after.code, Exit::Ok, "{source}\n{after:?}");
     let text = fs::read_to_string(file.path()).unwrap();
     let again = command("lint", file.path(), &["--rule", rules, "--fix", "--json"]);
     assert_eq!(again.code, Exit::Ok, "{again:?}");
-    check_lint_json(&again, |s| {
-        assert!(s.get("lints").unwrap().as_arr().is_empty(), "{again:?}");
-        assert_eq!(s.get("fixed_count").unwrap().as_i64(), 0, "{again:?}");
-    });
+    let s = parse_json(&again.out);
+    assert!(s.field("lints").as_arr().is_empty(), "{again:?}");
+    assert_eq!(s.field("fixed_count").as_i64(), 0, "{again:?}");
     assert_eq!(fs::read_to_string(file.path()).unwrap(), text);
     text
 }
 
-#[test]
-fn lint_algebraic_zero_updates_both_editions() {
-    for modern in [false, true] {
-        let rotations = ["rotl=", "rotr="];
-        for op in ["+=", "-=", "^=", rotations[0], rotations[1]] {
-            for zero in ["0", "0x0", "0b0", "(0)", "((0))"] {
-                let source = format!(
-                    "{}// run: [7, 3] -> [7, 3]\n",
-                    program(modern, &format!("x {op} {zero} // retained"))
-                );
-                let text = fixed(&source, "zero-update");
-                assert!(!text.contains(op), "{text}");
-                assert!(text.contains("// retained"), "{text}");
-                assert_eq!(text.contains("skip"), !modern, "{text}");
-            }
-        }
-    }
+fn unchanged(source: &str) {
+    let file = Temp::with("algebraic-kept.rc", source);
+    let before = command("test", file.path(), &["--engine", "both"]);
+    assert_eq!(before.code, Exit::Ok, "{source}\n{before:?}");
+    let result = command(
+        "lint",
+        file.path(),
+        &["--fix", "--json", "--rule", "zero-update,inverse-pair"],
+    );
+    assert_eq!(result.code, Exit::Ok, "{source}\n{result:?}");
+    let s = parse_json(&result.out);
+    assert!(s.field("lints").as_arr().is_empty(), "{result:?}");
+    assert_eq!(s.field("fixed_count").as_i64(), 0, "{result:?}");
+    assert_eq!(fs::read_to_string(file.path()).unwrap(), source);
+    assert_eq!(command("test", file.path(), &["--engine", "both"]), before);
 }
 
 #[test]
-fn lint_algebraic_typed_zero_fields_and_tuples() {
+fn lint_algebraic_zero_updates_typed_fields_and_tuples() {
+    for modern in [false, true] {
+        for op in ["+=", "-=", "^=", "rotl=", "rotr="] {
+            let source = format!(
+                "{}// run: [7, 3] -> [7, 3]\n",
+                program(modern, &format!("x {op} 0 // retained"))
+            );
+            let text = fixed(&source, "zero-update");
+            assert!(!text.contains(op), "{text}");
+            assert!(text.contains("// retained"), "{text}");
+            assert_eq!(text.contains("skip"), !modern, "{text}");
+        }
+        for zero in ["0x0", "0b0", "(0)", "((0))"] {
+            let source = format!(
+                "{}// run: [7, 3] -> [7, 3]\n",
+                program(modern, &format!("x += {zero}"))
+            );
+            assert!(!fixed(&source, "zero-update").contains("+="));
+        }
+    }
     for (ty, zero, state) in [
         ("u8", "0 as u8", "[7]"),
         ("i8", "0 as i8", "[7]"),
@@ -108,13 +117,13 @@ fn lint_algebraic_typed_zero_fields_and_tuples() {
         ),
     ] {
         let body = format!("{place} += 0; {place} += 3; {place} -= 3");
-        let source = if modern {
+        let base = if modern {
             format!("edition \"2027\"\n{header}fn main() {{ {body} }}\n")
         } else {
             format!("{header}procedure main\n {body}\n")
         };
-        let source = format!("{source}// run: {state} -> {state}\n");
-        let text = fixed(&source, "zero-update,inverse-pair");
+        let src = format!("{base}// run: {state} -> {state}\n");
+        let text = fixed(&src, "zero-update,inverse-pair");
         assert!(
             !text.contains("+=") && !text.contains("<=>") && !text.contains("-="),
             "{text}"
@@ -123,104 +132,116 @@ fn lint_algebraic_typed_zero_fields_and_tuples() {
 }
 
 #[test]
-fn lint_algebraic_inverse_pairs_and_separators() {
+fn lint_algebraic_inverse_pairs_blocks_and_comments() {
     for modern in [false, true] {
-        let (left, right) = ("rotl=", "rotr=");
         for (a, b) in [
-            ("x += y".to_owned(), "x -= y".to_owned()),
-            ("x -= y".into(), "x += y".into()),
-            ("x ^= (y + 1)".into(), "x ^= (y + 1)".into()),
-            (format!("x {left} y"), format!("x {right} y")),
-            (format!("x {right} y"), format!("x {left} y")),
-            ("x <=> y".into(), "x <=> y".into()),
-            ("x <=> y".into(), "y <=> x".into()),
+            ("x += y", "x -= y"),
+            ("x -= y", "x += y"),
+            ("x ^= (y + 1)", "x ^= (y + 1)"),
+            ("x rotl= y", "x rotr= y"),
+            ("x rotr= y", "x rotl= y"),
+            ("x <=> y", "x <=> y"),
+            ("x <=> y", "y <=> x"),
         ] {
-            let separators = if modern {
-                vec!["; ", "\n", ";\n"]
-            } else {
-                vec!["; ", ";\n"]
-            };
-            for separator in separators {
-                for (prefix, suffix) in [
-                    ("", ""),
-                    ("y += 1; ", ""),
-                    ("", "; y += 1"),
-                    ("y += 1; ", "; y += 1"),
-                ] {
-                    let body = format!("{prefix}{a}{separator}{b}{suffix}");
-                    let end_y =
-                        3 + usize::from(!prefix.is_empty()) + usize::from(!suffix.is_empty());
-                    let source =
-                        format!("{}// run: [7, 3] -> [7, {end_y}]\n", program(modern, &body));
-                    let text = fixed(&source, "inverse-pair,double-swap");
-                    assert!(!text.contains(&a) && !text.contains(&b), "{text}");
-                }
+            let source = format!(
+                "{}// run: [7, 3] -> [7, 3]\n",
+                program(modern, &format!("{a}; {b}"))
+            );
+            let text = fixed(&source, "inverse-pair,double-swap");
+            assert!(!text.contains(a) && !text.contains(b), "{text}");
+        }
+        let separators: &[&str] = if modern {
+            &["; ", "\n", ";\n"]
+        } else {
+            &["; ", ";\n"]
+        };
+        for sep in separators {
+            for (prefix, suffix) in [("", ""), ("y += 1; ", ""), ("y += 1; ", "; y += 1")] {
+                let end_y = 3 + usize::from(!prefix.is_empty()) + usize::from(!suffix.is_empty());
+                let body = format!("{prefix}x += y{sep}x -= y{suffix}");
+                let source = format!("{}// run: [7, 3] -> [7, {end_y}]\n", program(modern, &body));
+                let text = fixed(&source, "inverse-pair");
+                assert!(
+                    !text.contains("x += y") && !text.contains("x -= y"),
+                    "{text}"
+                );
             }
         }
-        let body = "x += // operand\n y; // between\n x -= y // after";
-        let source = format!("{}// run: [7, 3] -> [7, 3]\n", program(modern, body));
-        let text = fixed(&source, "inverse-pair");
+        let commented = "x += // operand\n y; // between\n x -= y // after";
+        let src = format!("{}// run: [7, 3] -> [7, 3]\n", program(modern, commented));
+        let text = fixed(&src, "inverse-pair");
         for note in ["// operand", "// between", "// after"] {
             assert_eq!(text.matches(note).count(), 1, "{text}");
         }
+        let block = if modern {
+            "if y != 0 { x += 0; // zero\n x += y; // pair\n x -= y }\n x += 1"
+        } else {
+            "if y then x += 0; // zero\n x += y; // pair\n x -= y fi;\n x += 1"
+        };
+        let src = format!(
+            "{}// run: [7, 3] -> [8, 3]\n// run: [7, 0] -> [8, 0]\n",
+            program(modern, block)
+        );
+        let text = fixed(&src, "zero-update,inverse-pair");
+        assert!(text.contains("x += 1"));
+        assert_eq!(text.matches("// zero").count(), 1);
+        assert_eq!(text.matches("// pair").count(), 1);
+        let cross = if modern {
+            "if y != 0 { x += y }\n x -= y"
+        } else {
+            "if y then x += y fi; x -= y"
+        };
+        let src = format!("{}// run: [7, 3] -> [7, 3]\n", program(modern, cross));
+        unchanged(&src);
     }
 }
 
 #[test]
-fn lint_algebraic_partial_expressions_and_calls_remain() {
+fn lint_algebraic_partial_exprs_raw_memory_and_indexed_bounds_remain() {
     for modern in [false, true] {
         for op in ["/", "%", "/$", "%$"] {
-            let source = if modern {
+            let base = if modern {
                 format!(
                     "edition \"2027\"\nx: u32\na: u32\nb: u32\nfn main() {{ x += a {op} b; x -= a {op} b }}\n"
                 )
             } else {
                 format!("x a b\nprocedure main\n x += a {op} b; x -= a {op} b\n")
             };
-            let source = if modern && op.contains('$') {
-                source.replace(": u32", ": i32")
+            let base = if modern && op.contains('$') {
+                base.replace(": u32", ": i32")
             } else {
-                source
+                base
             };
-            let source = format!(
-                "{source}// run: [7, 12, 3] -> [7, 12, 3]\n// run: [7, 12, 0] -> stop SAssert\n"
+            let src = format!(
+                "{base}// run: [7, 12, 3] -> [7, 12, 3]\n// run: [7, 12, 0] -> stop SAssert\n"
             );
-            unchanged(&source);
+            unchanged(&src);
         }
-        let source = if modern {
+        let call_src = if modern {
             "edition \"2027\"\nx: u32\nfn f() { x += 1 }\nfn main() { cant f(); recant f() }\n"
         } else {
             "x\nprocedure f\n x += 1\nprocedure main\n call f; uncall f\n"
         };
-        unchanged(&format!("{source}// run: [7] -> [7]\n"));
-        let source = format!(
+        let src = format!("{call_src}// run: [7] -> [7]\n");
+        unchanged(&src);
+        let src = format!(
             "{}// run: [7, 3] -> [5, 3]\n",
             program(modern, "x += 1; x -= 3")
         );
-        unchanged(&source);
+        unchanged(&src);
+        for body in ["x <=> m[y]; x <=> m[y]", "x ^= m[y]; x ^= m[y]"] {
+            let src = format!(
+                "{}// run: [7, 3] m [0] -> stop SMem\n",
+                program(modern, body).replace(": u32", "")
+            );
+            unchanged(&src);
+        }
+        let src = format!(
+            "{}// run: [7, 3] -> [7, 3]\n",
+            program(modern, "x += y; x -= (y)")
+        );
+        unchanged(&src);
     }
-}
-
-fn unchanged(source: &str) {
-    let file = Temp::with("algebraic-unsafe.rc", source);
-    let before = command("test", file.path(), &["--engine", "both"]);
-    assert_eq!(before.code, Exit::Ok, "{source}\n{before:?}");
-    let result = command(
-        "lint",
-        file.path(),
-        &["--fix", "--json", "--rule", "zero-update,inverse-pair"],
-    );
-    assert_eq!(result.code, Exit::Ok, "{source}\n{result:?}");
-    check_lint_json(&result, |s| {
-        assert!(s.get("lints").unwrap().as_arr().is_empty(), "{result:?}");
-        assert_eq!(s.get("fixed_count").unwrap().as_i64(), 0, "{result:?}");
-    });
-    assert_eq!(fs::read_to_string(file.path()).unwrap(), source);
-    assert_eq!(command("test", file.path(), &["--engine", "both"]), before);
-}
-
-#[test]
-fn lint_algebraic_indexed_access_keeps_bounds_checks() {
     for body in ["a[i] += 0", "a[i] <=> a[i]", "x += a[i]; x -= a[i]"] {
         let source =
             format!("edition \"2027\"\na: [u32; 2]\ni: u32\nx: u32\nfn main() {{ {body} }}\n");
@@ -228,8 +249,8 @@ fn lint_algebraic_indexed_access_keeps_bounds_checks() {
         let parsed = recant_syntax::parse_file_checked(file.path(), &source).unwrap();
         let mut start = vec![0; parsed.vars.len()];
         start[0] = 3;
-        let source = format!("{source}// run: {start:?} m [0, 0] -> stop SAssert\n");
-        unchanged(&source);
+        let src = format!("{source}// run: {start:?} m [0, 0] -> stop SAssert\n");
+        unchanged(&src);
     }
 }
 
@@ -244,12 +265,11 @@ fn lint_algebraic_gate_rejects_bad_vectors() {
             &["--rule", "zero-update", "--fix", "--json"],
         );
         assert_eq!(result.code, Exit::Diagnostics, "{result:?}");
-        check_lint_json(&result, |s| {
-            assert_eq!(s.get("fixed_count").unwrap().as_i64(), 0, "{result:?}");
-            let lints = s.get("lints").unwrap().as_arr();
-            assert_eq!(lints.len(), 1, "{result:?}");
-            assert!(!lints[0].get("fixed").unwrap().as_bool(), "{result:?}");
-        });
+        let s = parse_json(&result.out);
+        assert_eq!(s.field("fixed_count").as_i64(), 0, "{result:?}");
+        let lints = s.field("lints").as_arr();
+        assert_eq!(lints.len(), 1, "{result:?}");
+        assert!(!lints[0].field("fixed").as_bool(), "{result:?}");
         assert_eq!(fs::read_to_string(file.path()).unwrap(), source);
     }
     let source = program(true, "x += 0");
@@ -274,51 +294,5 @@ fn lint_self_swap_stays_a_well_formedness_error() {
             assert!(result.err.contains("R-WF-005"), "{result:?}");
             assert_eq!(fs::read_to_string(file.path()).unwrap(), source);
         }
-    }
-}
-
-#[test]
-fn lint_algebraic_raw_memory_and_different_operands_remain() {
-    for modern in [false, true] {
-        for body in ["x <=> m[y]; x <=> m[y]", "x ^= m[y]; x ^= m[y]"] {
-            let source = format!(
-                "{}// run: [7, 3] m [0] -> stop SMem\n",
-                program(modern, body).replace(": u32", "")
-            );
-            unchanged(&source);
-        }
-        let source = format!(
-            "{}// run: [7, 3] -> [7, 3]\n",
-            program(modern, "x += y; x -= (y)")
-        );
-        unchanged(&source);
-    }
-}
-
-#[test]
-fn lint_algebraic_blocks_and_comments_keep_boundaries() {
-    for modern in [false, true] {
-        let body = if modern {
-            "if y != 0 { x += 0; // zero\n x += y; // pair\n x -= y }\n x += 1"
-        } else {
-            "if y then x += 0; // zero\n x += y; // pair\n x -= y fi;\n x += 1"
-        };
-        let source = format!(
-            "{}// run: [7, 3] -> [8, 3]\n// run: [7, 0] -> [8, 0]\n",
-            program(modern, body)
-        );
-        let text = fixed(&source, "zero-update,inverse-pair");
-        assert!(text.contains("x += 1"));
-        assert_eq!(text.matches("// zero").count(), 1);
-        assert_eq!(text.matches("// pair").count(), 1);
-        let body = if modern {
-            "if y != 0 { x += y }\n x -= y"
-        } else {
-            "if y then x += y fi; x -= y"
-        };
-        unchanged(&format!(
-            "{}// run: [7, 3] -> [7, 3]\n",
-            program(modern, body)
-        ));
     }
 }

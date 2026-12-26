@@ -46,6 +46,34 @@ fn recant_man_page_keeps_the_debugger_block_and_every_flag_summary() {
             assert!(text.contains(&flag), "recant.1 missing `{flag}`");
         }
     }
+    let help = recant(&["--help"]);
+    let lint_help = recant(&["lint", "--help"]);
+    assert_eq!((help.code, lint_help.code), (Exit::Ok, Exit::Ok));
+    let man_text = text.replace("\\-", "-");
+    for w in ["--rule", "--exclude", "--format", "sarif", "LINT-027"] {
+        assert!(help.out.contains(w) && lint_help.out.contains(w) && man_text.contains(w));
+    }
+    for w in [
+        "recant lint [--fix | --diff]",
+        "empty-with",
+        "self-comparison",
+        "noop-const-assign",
+    ] {
+        assert!(lint_help.out.contains(w), "lint --help missing {w}");
+    }
+    for w in [
+        "--check",
+        "--test",
+        "--deny-missing-docs",
+        "[label][`Target`]",
+        "compile_fail(CODE)",
+        "recant.toml [energy].params",
+        "`zero_burn`",
+        "unknown modifiers and `compile_fail` + `zero_burn` fail",
+    ] {
+        assert!(help.out.contains(w), "--help missing {w}");
+    }
+    assert!(man_text.contains("verified lint rewrites (lint)"));
 }
 
 #[test]

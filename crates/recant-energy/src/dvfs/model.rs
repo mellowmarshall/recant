@@ -37,7 +37,7 @@ const ANCHOR_TEMP_TOL_K: f64 = 1.0e-3;
 
 /// Stage-2 calibrated anchor parameters loaded from committed `recant-energy` tables.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct Stage2Anchor {
+pub(crate) struct Stage2Anchor {
     pub cmos_j_per_op: f64,
     pub e_cell_ref_j: f64,
     pub d_ref_j: f64,
@@ -79,7 +79,7 @@ pub(super) fn tank_loss_clamp_freq_hz(tank_q: f64, anchor: &Stage2Anchor) -> f64
     inv_q_r_limit / (2.0 * PI * anchor.tank_path_ohm * anchor.tank_load_f)
 }
 
-pub(super) fn load_stage2_anchor() -> Result<Stage2Anchor, DvfsError> {
+pub(crate) fn load_stage2_anchor() -> Result<Stage2Anchor, DvfsError> {
     let base = Table::parse(BASELINE_A_TSV, "workload").map_err(DvfsError::Model)?;
     let flops = base.named_num("flops").map_err(DvfsError::Model)?;
     let rows = base.select(&[]).map_err(DvfsError::Model)?;
@@ -170,7 +170,7 @@ pub(super) fn load_stage2_anchor() -> Result<Stage2Anchor, DvfsError> {
     })
 }
 
-pub(super) fn process_rc_scale(process: ProcessCorner) -> f64 {
+pub(crate) fn process_rc_scale(process: ProcessCorner) -> f64 {
     match process {
         ProcessCorner::Ss => 1.30,
         ProcessCorner::Tt => 1.00,
@@ -178,7 +178,7 @@ pub(super) fn process_rc_scale(process: ProcessCorner) -> f64 {
     }
 }
 
-pub(super) fn process_leak_scale(process: ProcessCorner) -> f64 {
+pub(crate) fn process_leak_scale(process: ProcessCorner) -> f64 {
     match process {
         ProcessCorner::Ss => 0.45,
         ProcessCorner::Tt => 1.00,
@@ -186,7 +186,7 @@ pub(super) fn process_leak_scale(process: ProcessCorner) -> f64 {
     }
 }
 
-pub(super) fn derived_rc_scale(process: ProcessCorner, vdd_v: f64, temperature_k: f64) -> f64 {
+pub(crate) fn derived_rc_scale(process: ProcessCorner, vdd_v: f64, temperature_k: f64) -> f64 {
     let v_ov_ref = STAGE2_ANCHOR_VDD_V - VT_EFFECTIVE_V;
     let v_ov = (vdd_v - VT_EFFECTIVE_V).max(0.05);
     let vdd_scale = (vdd_v / STAGE2_ANCHOR_VDD_V) * (v_ov_ref / v_ov).powf(ALPHA_POWER_EXP);
@@ -194,7 +194,7 @@ pub(super) fn derived_rc_scale(process: ProcessCorner, vdd_v: f64, temperature_k
     process_rc_scale(process) * vdd_scale * temp_scale
 }
 
-pub(super) fn leakage_multiplier(process: ProcessCorner, vdd_v: f64, temperature_k: f64) -> f64 {
+pub(crate) fn leakage_multiplier(process: ProcessCorner, vdd_v: f64, temperature_k: f64) -> f64 {
     let vdd_scale =
         (vdd_v / STAGE2_ANCHOR_VDD_V) * (DIBL_COEFF_PER_V * (vdd_v - STAGE2_ANCHOR_VDD_V)).exp();
     let alpha_t = LEAK_RATIO_PER_100K.ln() / 100.0;
@@ -404,19 +404,23 @@ pub(super) fn evaluate_point_with_anchor(
 impl crate::system_envelope::DvfsTerms {
     pub(crate) fn at(temp_k: f64, q: f64) -> Result<Self, String> {
         let a = load_stage2_anchor().map_err(|e| e.to_string())?;
+        Ok(Self::from_anchor(&a, temp_k, q))
+    }
+
+    pub(crate) fn from_anchor(a: &Stage2Anchor, temp_k: f64, q: f64) -> Self {
         let swing = a.tank_total_f / a.tank_load_f * FRAC_PI_4;
         let loss = a.loss_tank_ref_norm * swing / a.tank_frac_ref;
         let tt = ProcessCorner::Tt;
         let v = STAGE2_ANCHOR_VDD_V;
-        Ok(Self {
+        Self {
             d_j: a.d_ref_j,
             leak_w: a.p_leak_2lal_ref_w,
             leak_scale: leakage_multiplier(tt, v, temp_k),
             k: a.x_ref * derived_rc_scale(tt, v, temp_k) / STAGE2_ANCHOR_FREQ_HZ,
             loss_zero: loss / q,
             loss_slope: loss * 2.0 * PI * a.tank_path_ohm * a.tank_load_f,
-            clamp_hz: tank_loss_clamp_freq_hz(q, &a),
+            clamp_hz: tank_loss_clamp_freq_hz(q, a),
             s2lal: S2LAL_RAIL_MULT,
-        })
+        }
     }
 }

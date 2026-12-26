@@ -41,6 +41,50 @@ fn compiler() -> Vec<String> {
     }
 }
 
+fn is_executable(path: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+fn resolve_compiler_bin(prog: &str) -> Option<PathBuf> {
+    let candidate = Path::new(prog);
+    if prog.contains('/') || prog.contains(std::path::MAIN_SEPARATOR) {
+        return is_executable(candidate).then(|| candidate.to_path_buf());
+    }
+    let path_env = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path_env) {
+        let full = dir.join(prog);
+        if is_executable(&full) {
+            return Some(full);
+        }
+    }
+    None
+}
+
+pub(crate) fn compiler_fingerprint() -> Option<String> {
+    let words = compiler();
+    let bin = resolve_compiler_bin(&words[0])?;
+    let fp = crate::inc_store_hash::file_fingerprint(&bin)?;
+    Some(format!(
+        "{fp}|args={}|cflags={}",
+        words[1..].join("\0"),
+        CFLAGS.join(" ")
+    ))
+}
+
 #[cfg(unix)]
 mod private {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};

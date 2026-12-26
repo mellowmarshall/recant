@@ -110,6 +110,7 @@ mod if_exit_payloads;
 mod impl_methods;
 mod import_identity;
 mod in_end;
+mod inc_store;
 mod indexed_scalar_calls;
 mod init_manifest;
 mod init_v2;

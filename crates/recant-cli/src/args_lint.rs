@@ -9,11 +9,12 @@ pub(crate) const FLAGS: &[&str] = &[
     "--rule=",
     "--exclude=",
     "--params=",
+    "--no-cache",
     "--stdin-filepath=",
 ];
 pub(crate) const USAGE: &str =
     "  recant lint [--fix | --diff] [--format human|json|sarif] [--json] [--params SET]
-              [--rule RULE[,RULE...]] [--exclude RULE[,RULE...]]
+              [--rule RULE[,RULE...]] [--exclude RULE[,RULE...]] [--no-cache]
               [--stdin-filepath PATH] PATH|-...
              Check .rc files and directories for thermodynamic lints.
              - reads one source from stdin (once, not with --fix); after --
@@ -31,6 +32,7 @@ pub(crate) const USAGE: &str =
              noop-const-assign (2027).
              --fix applies verified rewrites. --diff previews them as a unified
              diff on stdout without editing files (unfixed lints on stderr).
+             --no-cache bypasses the .recant/store incremental cache in read-only mode.
              Exit 1 if any lint or diff remains.
 ";
 
@@ -43,6 +45,7 @@ pub struct LintCmd {
     pub(crate) format: OutputFormat,
     pub(crate) rules: Vec<Rule>,
     pub(crate) params: Option<String>,
+    pub(crate) no_cache: bool,
     pub(crate) stdin: bool,
     pub(crate) stdin_filepath: Option<String>,
 }
@@ -94,6 +97,7 @@ pub(crate) fn lint<'a>(
         )?,
         rules: selected(flags)?,
         params: params.map(str::to_owned),
+        no_cache: get("--no-cache").is_some(),
         stdin,
         stdin_filepath: stdin_filepath.map(str::to_owned),
     })

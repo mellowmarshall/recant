@@ -33,7 +33,8 @@
 //! alone. The exit is 0 when `ok`, else 1.
 
 use crate::analyze_deny;
-use crate::args::{CheckCmd, HINT};
+use crate::args::HINT;
+use crate::args_check::CheckCmd;
 use crate::check_prove::{Proofs, prove_contracted, prove_contracted_explained};
 use crate::check_snapshot::{self, Snapshot};
 use crate::cost::{self, priced, report_label};
@@ -41,17 +42,19 @@ use crate::cost_render::counts;
 use crate::energy_notes::{Note, words};
 use crate::exit::Exit;
 use crate::project;
-use crate::sarif::{self, OutputFormat};
+use crate::sarif::OutputFormat;
 use crate::source_budget;
 use crate::stages;
 use recant_ast::diag::{Code, Diagnostic};
 use recant_energy::Range;
 use recant_mir::cost::{CLASSES, Events};
 use recant_syntax::attrs::DENY_LOSS;
+use recant_syntax::contracts::ImportSnapshot;
 use recant_syntax::laws::{
-    BY_BUDGET, BY_CHECK, BY_COST, BY_DENY, BY_EDITION, BY_PARK, BY_SPEC, checked_by, strings,
+    BY_BUDGET, BY_CHECK, BY_COST, BY_DENY, BY_EDITION, BY_PARK, BY_SPEC, checked_by,
 };
-use recant_syntax::render::{json_all, string};
+use recant_syntax::manifest::Manifest;
+use recant_syntax::render::string;
 use std::borrow::Cow;
 
 /// One budgeted entry point's verdict.
@@ -72,6 +75,8 @@ pub(crate) struct Budgets {
     pub(crate) label: Option<String>,
     pub(crate) entries: Vec<Entry>,
     pub(crate) refusals: Vec<Note>,
+    pub(crate) warnings: Vec<String>,
+    pub(crate) unmatched: bool,
 }
 
 pub(crate) struct Diagnosed {
@@ -80,15 +85,18 @@ pub(crate) struct Diagnosed {
     stub: Option<&'static str>,
     unnamed_stdin: bool,
     denied: bool,
-    budgets: Option<String>,
-    params: Option<String>,
-    in_source: bool,
+    pub(crate) budgets: Option<String>,
+    pub(crate) params: Option<String>,
+    pub(crate) in_source: bool,
+    pub(crate) manifest: Option<Manifest>,
+    pub(crate) imports: ImportSnapshot,
+    pub(crate) mir_us: u64,
     snapshot: Option<Snapshot>,
 }
 
 impl Diagnosed {
     pub(crate) fn gated(&self, c: &CheckCmd) -> bool {
-        c.prove || self.budgets.is_some()
+        (c.prove && !c.fast) || self.budgets.is_some()
     }
 
     fn effective<'a>(&self, src: &'a str) -> Cow<'a, str> {
@@ -104,6 +112,7 @@ pub(crate) struct Gate {
     pub(crate) laws: Vec<&'static str>,
     pub(crate) proofs: Option<Proofs>,
     pub(crate) budgets: Option<Budgets>,
+    pub(crate) warnings: Vec<String>,
 }
 
 /// `recant check`.
@@ -124,40 +133,7 @@ pub fn command(c: &CheckCmd) -> Result<Exit, Exit> {
         }
         _ => return crate::check_batch::command(c),
     };
-    let file = input.display.as_str();
-    let src = input.src.as_str();
-    let d = diagnose_input(c, &input)?;
-    let ds = &d.ds;
-    let gated = d.gated(c);
-    match (c.format, gated) {
-        (OutputFormat::Json, false) => stages::say(&format!("{}\n", json_all(ds, src)))?,
-        (OutputFormat::Sarif, false) => {
-            stages::say(&sarif::report_check(file, src, ds, None, None))?;
-        }
-        (OutputFormat::Sarif, true) => {}
-        _ => stages::report(file, ds, src),
-    }
-    if !gated {
-        return Ok([Exit::Ok, Exit::Diagnostics][usize::from(!ds.is_empty())]);
-    }
-    let g = gate(c, file, src, &d)?;
-    let text = match c.format {
-        OutputFormat::Json => format!(
-            "{{\"ok\":{},\"file\":{},\"laws_checked\":{},\"diagnostics\":{},\"proofs\":{},\"budgets\":{}}}\n",
-            g.ok,
-            string(file),
-            strings(&g.laws),
-            json_all(ds, src).replace('\n', ""),
-            proofs_json(c, &g),
-            g.budgets.as_ref().map_or("null".to_string(), budgets_json),
-        ),
-        OutputFormat::Sarif => {
-            sarif::report_check(file, src, ds, g.proofs.as_ref(), g.budgets.as_ref())
-        }
-        OutputFormat::Human => human(file, &g),
-    };
-    stages::say(&text)?;
-    Ok([Exit::Ok, Exit::Diagnostics][usize::from(!g.ok)])
+    crate::inc_store_check::run_single(c, &input)
 }
 
 #[doc = "The source on standard input."]
@@ -200,7 +176,7 @@ pub(crate) fn diagnose_input_cached(
         let why = format!("`--params` is for --budgets or a program with {DENY_LOSS} {HINT}");
         return Err(stages::fail(Exit::Usage, why));
     }
-    if !denied.names.is_empty() {
+    if !denied.names.is_empty() && !c.fast {
         let unmeasured = match (prepared.library, stdin) {
             (true, _) => Some(
                 "requires a `main` entry point to measure (not verifiable in `--library` mode)",
@@ -232,13 +208,16 @@ pub(crate) fn diagnose_input_cached(
         library: prepared.library,
         stub: prepared.stub,
         unnamed_stdin: input.unnamed_stdin,
-        denied: !denied.names.is_empty(),
+        denied: !denied.names.is_empty() && !c.fast,
         budgets,
         params,
         in_source: prepared
             .snapshot
             .as_ref()
             .is_some_and(|snap| !snap.contracted.budgets.is_empty()),
+        manifest: prepared.manifest,
+        imports: prepared.imports,
+        mir_us: prepared.mir_us,
         snapshot: prepared.snapshot,
     };
     let effective = d.effective(src);
@@ -263,7 +242,7 @@ pub(crate) fn diagnose_input_cached(
 
 pub(crate) fn gate(c: &CheckCmd, file: &str, src: &str, d: &Diagnosed) -> Result<Gate, Exit> {
     let effective = d.effective(src);
-    let proofs = match (c.prove, &d.snapshot) {
+    let proofs = match (c.prove && !c.fast, &d.snapshot) {
         (true, Some(snap)) => {
             let lines = snap.proof_runs(file, &effective)?;
             let prove = if c.explain {
@@ -282,8 +261,9 @@ pub(crate) fn gate(c: &CheckCmd, file: &str, src: &str, d: &Diagnosed) -> Result
             d.unnamed_stdin,
             d.params.as_deref(),
             |costed, root, energy_params| {
-                let bs = cost::budgets(Some(f), root)?;
-                budgeted_eval(
+                let (bs, mut unmatched_warnings) = cost::budgets_with_warnings(Some(f), root)?;
+                let has_unmatched = !unmatched_warnings.is_empty();
+                let mut out = budgeted_eval(
                     file,
                     costed,
                     d.library && d.stub.is_some(),
@@ -292,7 +272,11 @@ pub(crate) fn gate(c: &CheckCmd, file: &str, src: &str, d: &Diagnosed) -> Result
                     energy_params,
                     false,
                     None,
-                )
+                )?;
+                unmatched_warnings.append(&mut out.warnings);
+                out.warnings = unmatched_warnings;
+                out.unmatched = has_unmatched;
+                Ok(out)
             },
         )?),
         _ => None,
@@ -310,16 +294,20 @@ pub(crate) fn gate(c: &CheckCmd, file: &str, src: &str, d: &Diagnosed) -> Result
     if budgets.is_some() || d.in_source {
         passes.extend([BY_COST, BY_BUDGET]);
     }
+    let mut warnings = budgets
+        .as_ref()
+        .map_or_else(Vec::new, |b| b.warnings.clone());
     if c.format != OutputFormat::Sarif
         && let Some(e) = proofs.as_ref().and_then(|p| p.error.as_ref())
     {
-        warn!("recant: {file}: --prove: {e}");
+        warnings.push(format!("recant: {file}: --prove: {e}"));
     }
     Ok(Gate {
         ok,
         laws: checked_by(&passes),
         proofs,
         budgets,
+        warnings,
     })
 }
 
@@ -343,6 +331,7 @@ pub(crate) fn budgeted_prepared_located(
     params: &recant_energy::Params,
     in_source: bool,
 ) -> Result<Budgets, Exit> {
+    let mut has_unmatched = false;
     if let Some(r) = root.as_deref() {
         let others: Vec<_> = bs
             .iter()
@@ -350,6 +339,7 @@ pub(crate) fn budgeted_prepared_located(
             .cloned()
             .collect();
         for b in crate::energy_budget::unmatched(&others, r) {
+            has_unmatched = true;
             warn!(
                 "recant: {}:{}: warning: no program `{}` under {}: this budget checks nothing",
                 b.file,
@@ -360,7 +350,7 @@ pub(crate) fn budgeted_prepared_located(
         }
     }
     let c = crate::energy_programs::Costed::new(id, m, Some((src.to_owned(), map)));
-    budgeted_eval(
+    let mut out = budgeted_eval(
         file,
         &c,
         false,
@@ -369,7 +359,12 @@ pub(crate) fn budgeted_prepared_located(
         params,
         in_source,
         Some((src, contracted)),
-    )
+    )?;
+    out.unmatched = has_unmatched;
+    for w in &out.warnings {
+        warn!("{w}");
+    }
+    Ok(out)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -403,6 +398,8 @@ fn budgeted_eval(
         label: None,
         entries: Vec::new(),
         refusals,
+        warnings: Vec::new(),
+        unmatched: false,
     };
     for (i, b) in bs.iter().enumerate().filter(|(_, b)| b.program == c.id) {
         let Some((p, _)) = c.procs().find(|(_, n)| *n == b.proc) else {
@@ -430,10 +427,10 @@ fn budgeted_eval(
     let shown = out.entries.iter().filter_map(|e| e.worst.as_ref());
     out.label = report_label(params, shown).map_err(|e| stages::fail(Exit::Usage, e))?;
     if out.entries.iter().all(|e| e.source) {
-        warn!(
+        out.warnings.push(format!(
             "recant: {budgets}: no budget names `{}`: no entry point is checked",
             c.id
-        );
+        ));
     }
     Ok(out)
 }

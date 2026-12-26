@@ -11,6 +11,10 @@ pub(crate) const FLAGS: &[&str] = &[
     "--list",
     "--fail-fast",
     "-x",
+    "--affected",
+    "--fast",
+    "--no-cache",
+    "--trace-phases",
     "--json",
     "--format=",
     "--doc",
@@ -20,6 +24,7 @@ pub(crate) const USAGE: &str =
     "  recant test [PATH...] [--engine mir|emu|both|native] [--opt] [--prove] [--budgets FILE]
                        [--params PARAMS] [--filter SUBSTR] [--list] [--fail-fast|-x]
                        [--json | --format human|json|sarif|junit] [--doc] [--zero-burn]
+                       [--affected] [--fast] [--no-cache] [--trace-phases]
                        [--stdin-filepath PATH] (inputs: PATH|-...)
              Check .rc files recursively (default recant.toml test roots or .).
              - reads one source from stdin (once, after files); after -- it is a file named -.
@@ -36,6 +41,13 @@ pub(crate) const USAGE: &str =
              --format sarif prints SARIF 2.1.0 diagnostics; --format junit prints JUnit XML.
              --zero-burn fails each file whose R-MIR (after --opt) has a burn or unburn
              in main or any procedure, library files too.
+             --affected skips test files whose transitive content digest is already PASS
+             in .recant/store and reports skipped and run counts.
+             --fast skips slow proof (--prove) and optimization (--opt) passes during rapid
+             iteration and isolates its cache key from full-mode runs.
+             --no-cache bypasses the .recant/store incremental cache.
+             --trace-phases emits JSON phase timings (lex, parse, check, mir, total,
+             cache_hit) to stderr.
              --doc runs the fenced recant or rc doc-tests of the selected files instead,
              with --engine, --opt, --filter, --list, --fail-fast and --zero-burn;
              one result per doc-test. --list with --zero-burn lists and runs nothing.
@@ -98,6 +110,10 @@ pub struct TestCmd {
     pub(crate) fail_fast: bool,
     pub(crate) doc: bool,
     pub(crate) zero_burn: bool,
+    pub(crate) affected: bool,
+    pub(crate) fast: bool,
+    pub(crate) no_cache: bool,
+    pub(crate) trace_phases: bool,
     pub(crate) format: TestFormat,
 }
 
@@ -134,7 +150,13 @@ pub(crate) fn test<'a>(
     }
     let doc = get("--doc").is_some();
     if doc {
-        for flag in ["--prove", "--budgets", "--params"] {
+        for flag in [
+            "--prove",
+            "--budgets",
+            "--params",
+            "--affected",
+            "--trace-phases",
+        ] {
             if get(flag).is_some() {
                 return Err(format!("`--doc` cannot be combined with `{flag}`"));
             }
@@ -154,6 +176,10 @@ pub(crate) fn test<'a>(
         fail_fast: get("--fail-fast").is_some() || get("-x").is_some(),
         doc,
         zero_burn: get("--zero-burn").is_some(),
+        affected: get("--affected").is_some(),
+        fast: get("--fast").is_some(),
+        no_cache: get("--no-cache").is_some(),
+        trace_phases: get("--trace-phases").is_some(),
         format,
     })
 }

@@ -145,48 +145,66 @@ pub fn result(r: Result<Vec<u32>, Stop>) -> (String, Exit) {
     }
 }
 
-#[doc = "An emulator outcome as the driver prints it (recant-backend README, Stops), and its exit; where it stopped goes to stderr."]
-pub fn emulated(b: &Compiled, out: Emu, steps: u64) -> (String, Exit) {
+pub(crate) fn emulated_captured(
+    b: &Compiled,
+    out: Emu,
+    steps: u64,
+) -> (String, Exit, Option<String>) {
     match out {
-        Emu::Done(ws) => result(Ok(ws)),
+        Emu::Done(ws) => {
+            let (s, e) = result(Ok(ws));
+            (s, e, None)
+        }
         Emu::Assert(at) => {
-            warn!(
+            let msg = format!(
                 "recant: TCome at program index {}: an assertion is false (recant-backend README, Stops)",
                 step_pc(&at)
             );
-            result(Err(Stop::Assert))
+            let (s, e) = result(Err(Stop::Assert));
+            (s, e, Some(msg))
         }
         Emu::Trap(t, at) => match b.core_stop(t, &at) {
             Some(why) => {
-                warn!(
+                let msg = format!(
                     "recant: {t} at program index {}: {why} (recant-backend README, Stops)",
                     step_pc(&at)
                 );
-                result(Err(why))
+                let (s, e) = result(Err(why));
+                (s, e, Some(msg))
             }
-            None => {
-                warn!("recant: {t} at program index {}", step_pc(&at));
-                (format!("trap {t}"), Exit::Trap)
-            }
+            None => (
+                format!("trap {t}"),
+                Exit::Trap,
+                Some(format!("recant: {t} at program index {}", step_pc(&at))),
+            ),
         },
-        Emu::Contract(at) => {
-            warn!(
+        Emu::Contract(at) => (
+            "contract".to_string(),
+            Exit::Trap,
+            Some(format!(
                 "recant: the backward run ended at program index {} with a store that breaks the entry-zero contract",
                 step_pc(&at)
-            );
-            ("contract".to_string(), Exit::Trap)
-        }
-        Emu::Unclean(at) => {
-            warn!(
+            )),
+        ),
+        Emu::Unclean(at) => (
+            format!("unclean {}", Outcome::Ok(b.store(&at))),
+            Exit::Internal,
+            Some(
                 "recant: the run finished with a register, BR or a data word not 0 (a compiler bug)"
-            );
-            (
-                format!("unclean {}", Outcome::Ok(b.store(&at))),
-                Exit::Internal,
-            )
-        }
-        Emu::Limit => (format!("limit {steps}"), Exit::Limit),
+                    .to_string(),
+            ),
+        ),
+        Emu::Limit => (format!("limit {steps}"), Exit::Limit, None),
     }
+}
+
+#[doc = "An emulator outcome as the driver prints it (recant-backend README, Stops), and its exit; where it stopped goes to stderr."]
+pub fn emulated(b: &Compiled, out: Emu, steps: u64) -> (String, Exit) {
+    let (text, exit, note) = emulated_captured(b, out, steps);
+    if let Some(msg) = note {
+        warn!("{msg}");
+    }
+    (text, exit)
 }
 
 #[cfg(test)]

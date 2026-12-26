@@ -118,8 +118,10 @@ pub(super) fn on_parse_stack<T: Send>(
     std::thread::scope(|s| {
         match std::thread::Builder::new()
             .stack_size(PARSE_STACK)
-            .spawn_scoped(s, recant_meter::carry(move || run_marked(read)))
-        {
+            .spawn_scoped(
+                s,
+                recant_meter::carry(crate::phases::carry(move || run_marked(read))),
+            ) {
             Ok(h) => h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)),
             Err(_) => read(),
         }

@@ -225,25 +225,37 @@ pub(crate) fn located_path_with_manifest(
     energy_budget::locate_with_manifest(file, manifest)
 }
 
-/// The budgets: `--budgets FILE` (which must exist), else
-/// [`energy_budget::PATH`] at the program's repository root, if there is
-/// one. A budget that names no program under the root is warned of.
-pub fn budgets(path: Option<&str>, root: Option<&Path>) -> Result<Vec<Budget>, Exit> {
+pub(crate) fn budgets_with_warnings(
+    path: Option<&str>,
+    root: Option<&Path>,
+) -> Result<(Vec<Budget>, Vec<String>), Exit> {
     let default = root.map(|r| r.join(energy_budget::PATH).to_string_lossy().into_owned());
     let Some(file) = path.map(String::from).or(default) else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     };
     let bs = energy_budget::read(&file, path.is_some()).map_err(|e| fail(Exit::Usage, e))?;
+    let mut warnings = Vec::new();
     if let Some(r) = root {
         for b in energy_budget::unmatched(&bs, r) {
-            warn!(
+            warnings.push(format!(
                 "recant: {}:{}: warning: no program `{}` under {}: this budget checks nothing",
                 b.file,
                 b.line,
                 b.program,
                 r.display()
-            );
+            ));
         }
+    }
+    Ok((bs, warnings))
+}
+
+/// The budgets: `--budgets FILE` (which must exist), else
+/// [`energy_budget::PATH`] at the program's repository root, if there is
+/// one. A budget that names no program under the root is warned of.
+pub fn budgets(path: Option<&str>, root: Option<&Path>) -> Result<Vec<Budget>, Exit> {
+    let (bs, warnings) = budgets_with_warnings(path, root)?;
+    for w in warnings {
+        warn!("{w}");
     }
     Ok(bs)
 }

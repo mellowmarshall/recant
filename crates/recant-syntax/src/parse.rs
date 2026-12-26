@@ -323,7 +323,11 @@ pub fn split_modern_angles(src: &str, tokens: Vec<Token>) -> Vec<Token> {
 /// `allow_header_only` is true (an imported library file), a file with only
 /// imports and declarations (`Rule::ModuleHeader`) is also accepted.
 pub(crate) fn parse_tokens(src: &str, allow_header_only: bool) -> Result<Parsed, Vec<Diagnostic>> {
-    let mut lexed = lex(src);
+    let mut lexed = {
+        let _lex = crate::phases::lex_guard();
+        lex(src)
+    };
+    let _parse = crate::phases::parse_guard();
     edition::check_leading(&lexed.tokens).map_err(|d| vec![d])?;
     if edition::is_modern(&lexed.tokens) {
         lexed.tokens = crate::ed2027_angles::split_angles(src, lexed.tokens);
@@ -420,6 +424,7 @@ fn parse_here_full(
         })
     };
     let parsed = parse_tokens(src, false).map_err(|ds| fail_with(ds, base_snapshot()))?;
+    let _check = crate::phases::check_guard();
     let edition = parsed
         .project_edition(file.and_then(|s| s.manifest.as_ref()))
         .map_err(|d| fail_with(vec![d], base_snapshot()))?;

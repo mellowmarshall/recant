@@ -136,7 +136,7 @@ fn read_with(
             let (mut modules, mut errors) = crate::imports_load::load_graph(file, &imports);
             crate::const_generic_types::prepare(&mut tree, &mut tokens, &mut modules)?;
             crate::const_generic_impls::lower_modules(&mut tree, &mut tokens, &mut modules)?;
-            initial = crate::imports_load::resolve_module_decls(&mut modules, &mut errors);
+            initial = crate::imports_decls::resolve_module_decls(&mut modules, &mut errors);
             *origins = crate::imports_span::Origins::of(&modules);
             for module in &modules {
                 borrowed_imports.extend(borrowed_records(

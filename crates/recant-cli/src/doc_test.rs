@@ -219,6 +219,10 @@ fn command(o: Options) -> TestCmd {
         fail_fast: false,
         doc: false,
         zero_burn: o.zero_burn,
+        affected: false,
+        fast: false,
+        no_cache: true,
+        trace_phases: false,
         format: TestFormat::Human,
     }
 }

@@ -23,11 +23,18 @@ pub(super) fn escape(s: &str) -> String {
 
 struct Case {
     name: String,
-    skipped: bool,
+    skipped: Option<&'static str>,
     failure: Option<(String, String)>,
 }
 
 fn case(c: &TestCmd, f: &FileResult) -> Case {
+    if f.skipped {
+        return Case {
+            name: f.path.clone(),
+            skipped: Some("unchanged (cached PASS)"),
+            failure: None,
+        };
+    }
     let failure = (!f.passed()).then(|| {
         let message = f.errors.first().map_or("failed", String::as_str);
         let first = message.lines().next().unwrap_or("failed").to_owned();
@@ -35,7 +42,7 @@ fn case(c: &TestCmd, f: &FileResult) -> Case {
     });
     Case {
         name: f.path.clone(),
-        skipped: f.library && failure.is_none(),
+        skipped: (f.library && failure.is_none()).then_some("library (no main)"),
         failure,
     }
 }
@@ -44,12 +51,12 @@ pub(super) fn report(c: &TestCmd, files: &[FileResult], errors: &[String]) -> St
     let mut cases: Vec<Case> = files.iter().map(|f| case(c, f)).collect();
     cases.extend(errors.iter().map(|e| Case {
         name: "discovery".into(),
-        skipped: false,
+        skipped: None,
         failure: Some((e.lines().next().unwrap_or("").to_owned(), e.clone())),
     }));
     let tests = cases.len();
     let failures = cases.iter().filter(|c| c.failure.is_some()).count();
-    let skipped = cases.iter().filter(|c| c.skipped).count();
+    let skipped = cases.iter().filter(|c| c.skipped.is_some()).count();
     let counts =
         format!("tests=\"{tests}\" failures=\"{failures}\" errors=\"0\" skipped=\"{skipped}\"");
     let mut out = format!(
@@ -61,8 +68,8 @@ pub(super) fn report(c: &TestCmd, files: &[FileResult], errors: &[String]) -> St
             c.engine.name(),
             escape(&case.name)
         );
-        if case.skipped {
-            out += "<skipped message=\"library (no main)\"/>";
+        if let Some(reason) = case.skipped {
+            out += &format!("<skipped message=\"{}\"/>", escape(reason));
         }
         if let Some((message, body)) = &case.failure {
             out += &format!(

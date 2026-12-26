@@ -32,7 +32,7 @@ fn c_nvars(c: &str) -> usize {
         .expect("nvars usize")
 }
 
-fn run_parity(src: &str, mem: usize, stores: &[(&[u32], &[u32])]) {
+pub(crate) fn run_parity(src: &str, mem: usize, stores: &[(&[u32], &[u32])]) {
     let f = Temp::with("selfhost_impl.rc", src);
     let chk = recant(&["check".as_ref(), f.path().as_os_str()]);
     assert_eq!(chk.code, Exit::Ok, "{src}\n{}", chk.err);
@@ -414,12 +414,6 @@ fn stage1_refuses_impl_errors_at_matching_offsets_and_bounded_spans() {
     }
 
     let deferred_stage1 = [
-        format!(
-            "{E}struct Ring<const N: u32> {{ x: u32 }}\nimpl<const N: u32> Ring<N> {{ fn f(&self) {{}} }}\nfn main() {{}}\n"
-        ),
-        format!(
-            "{E}struct Ring<const N: u32> {{ x: u32 }}\nimpl Ring<4> {{ const K = 1 }}\nfn main() {{}}\n"
-        ),
         format!(
             "{E}struct P {{ x: u32 }}\nimpl P {{ const fn f() -> u32 {{ 1 }} }}\nfn main() {{}}\n"
         ),

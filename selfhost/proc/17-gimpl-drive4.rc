@@ -1,0 +1,339 @@
+procedure gthdr_rec
+  gtd6 ^= gtd3 < mo;
+  if gtd6 then
+    gtd7 ^= moc[gtd3];
+    if gtd7 == T_STRUCT then
+      gtdg ^= gtd3;
+      gtdh ^= mo;
+      call gtfd_scan_struct;
+      burn gtdh;
+      burn gtdg
+    else
+      gtd8 ^= 0;
+      if gtd7 == C_NAME && gtd3 + 3 < mo then
+        id ^= gtd0;
+        call imw4;
+        gtd9 ^= ie == 4;
+        burn ie;
+        if gtd9 then
+          gtda ^= moc[gtd3 + 1];
+          gtdb ^= moc[gtd3 + 2];
+          gtdc ^= moc[gtd3 + 3];
+          gtd8 ^= gtda == C_NAME && gtdb == T_EQ && gtdc == C_NAME;
+          burn gtdc;
+          burn gtdb;
+          burn gtda
+        fi gtd9;
+        burn gtd9
+      fi gtd7 == C_NAME && gtd3 + 3 < mo;
+      if gtd8 then
+        gtu0 ^= mos[gtd3 + 3];
+        gtu1 ^= mol[gtd3 + 3];
+        call gtfind_inst_by_src;
+        gtd9 ^= gtu2;
+        burn gtu2;
+        burn gtu1;
+        burn gtu0;
+        if gtd9 != 0 then
+          gtda ^= gtaln_n + 1 < GT_AL;
+          if gtda then
+            gtaln[gtaln_n] ^= gtd0 + 1;
+            gtali[gtaln_n] ^= gtd9;
+            gtaln_n += 1
+          else
+            qI ^= gtd0;
+            call imerr
+          fi gtda;
+          burn gtda
+        fi gtd9 != 0;
+        burn gtd9
+      else
+        gtd9 ^= gtd3 + (gtd7 == T_SECRET);
+        gtda ^= gtd0 + (gtd7 == T_SECRET);
+        if gtd9 + 2 < mo then
+          gtdb ^= moc[gtd9];
+          gtdc ^= moc[gtd9 + 1];
+          if gtdb == C_NAME && gtdc == T_COLON then
+            gtdd ^= gtd9 + 2;
+            from gtde == 0 do
+              skip
+            loop
+              gtde += 1;
+              gtdf ^= moc[gtdd];
+              gtdg ^= gtdd >= mo || !(gtdf == T_SECRET || gtdf == T_STRUCT || gtdf == T_ENUM);
+              burn gtdf;
+              gtdd += !gtdg
+            until gtdg;
+            burn gtdg;
+            burn gtde;
+            if gtdd < mo then
+              gtdf ^= moc[gtdd];
+              if gtdf == C_NAME then
+                gtu0 ^= mos[gtdd];
+                gtu1 ^= mol[gtdd];
+                call gtfind_inst_by_src;
+                gtdg ^= gtu2;
+                burn gtu2;
+                burn gtu1;
+                burn gtu0;
+                if gtdg != 0 then
+                  gtb0 ^= gtda;
+                  gtb1 ^= 0;
+                  gtb2 ^= gtdg;
+                  call gtsc_push;
+                  burn gtb2;
+                  burn gtb1;
+                  burn gtb0
+                fi gtdg != 0;
+                burn gtdg
+              fi gtdf == C_NAME;
+              burn gtdf
+            fi gtdd < mo;
+            burn gtdd
+          fi gtdb == C_NAME && gtdc == T_COLON;
+          burn gtdc;
+          burn gtdb
+        fi gtd9 + 2 < mo;
+        burn gtda;
+        burn gtd9
+      fi gtd8;
+      burn gtd8
+    fi gtd7 == T_STRUCT;
+    burn gtd7
+  fi gtd6;
+  burn gtd6
+
+procedure gthdr_vars_al
+  gtd9 ^= 0;
+  gtda ^= tc[gtd0 + 1];
+  gtdb ^= tc[gtd0 + 2];
+  gtdc ^= tc[gtd0 + 3];
+  gtdd ^= gtda == C_NAME && gtdb == T_EQ && gtdc == C_NAME;
+  burn gtdc;
+  burn gtdb;
+  burn gtda;
+  if gtdd then
+    gtu0 ^= gtd0 + 3;
+    call gtfindal;
+    gtde ^= gtu1;
+    burn gtu1;
+    burn gtu0;
+    if gtde != 0 then
+      gtd9 ^= gtali[gtde - 1]
+    else
+      gtu0 ^= gtd0 + 3;
+      call gtfindt;
+      gtdf ^= gtu1;
+      burn gtu1;
+      burn gtu0;
+      if gtdf != 0 && gtd0 + 4 < gtd1 then
+        gtdg ^= tc[gtd0 + 4];
+        if gtdg == T_LT then
+          gtdh ^= gttpn[gtdf - 1];
+          gts0 ^= gtd0 + 4;
+          gts1 ^= gtdh;
+          gts2 ^= gtd0 + 3;
+          call gtparse_args;
+          burn gts2;
+          burn gts1;
+          burn gts0;
+          gtdi ^= mbad == 0;
+          if gtdi then
+            gta0 ^= gtdf - 1;
+            gta1 ^= gtd0 + 3;
+            call gtreg;
+            gtd9 ^= gta2;
+            burn gta2;
+            burn gta1;
+            burn gta0
+          fi gtdi;
+          burn gtdi;
+          gts3 ^= gtdh;
+          call gtclr_av;
+          burn gts3;
+          burn gtdh
+        fi gtdg == T_LT;
+        burn gtdg
+      fi gtdf != 0 && gtd0 + 4 < gtd1;
+      burn gtdf
+    fi gtde != 0;
+    burn gtde;
+    if gtd9 != 0 then
+      gtde ^= gtaln_n + 1 < GT_AL;
+      if gtde then
+        gtaln[gtaln_n] ^= gtd0 + 1;
+        gtali[gtaln_n] ^= gtd9;
+        gtaln_n += 1
+      else
+        qI ^= gtd0;
+        call imerr
+      fi gtde;
+      burn gtde
+    fi gtd9 != 0
+  fi gtdd;
+  burn gtdd;
+  burn gtd9
+
+procedure gthdr_vars_disc
+  gtd0 ^= gtv0;
+  gtd5 ^= gtv0 < gth1 && mbad == 0;
+  if gtd5 then
+    from gtd4 == 0 do
+      skip
+    loop
+      gtd4 += 1;
+      gtd1 ^= 0;
+      if gttn != 0 then
+        from gtd2 == 0 do
+          skip
+        loop
+          gtd3 ^= gtts[gtd2];
+          gtd6 ^= gtd3 == gtd0 && gtd1 == 0;
+          if gtd6 then
+            gtd1 ^= gtte[gtd2]
+          fi gtd6;
+          burn gtd6;
+          burn gtd3;
+          gtd2 += 1
+        until gtd2 >= gttn;
+        burn gtd2
+      fi gttn != 0;
+      gt_svn ^= gtd1 != 0;
+      if gt_svn then
+        gtd6 ^= gtd1 < gth1;
+        if gtd6 then
+          gtd2 ^= tc[gtd1];
+          gtd1 += gtd2 == T_SEMI;
+          burn gtd2
+        fi gtd6;
+        burn gtd6;
+        burn gtd0;
+        gtd0 ^= gtd1;
+        burn gtd1
+      else
+        iC ^= gtd0;
+        iD ^= gth1;
+        call gtnhdr;
+        gtd1 ^= iE;
+        burn iE;
+        gtr0 ^= gtd0;
+        gtr1 ^= gtd1;
+        gtr3 ^= 0;
+        call gtrange;
+        burn gtr3;
+        burn gtr1;
+        burn gtr0;
+        gtd2 ^= mbad == 0;
+        if gtd2 then
+          gtd3 ^= tc[gtd0];
+          gtd6 ^= 0;
+          if gtd3 == C_NAME && gtd0 + 3 < gtd1 then
+            id ^= gtd0;
+            call imw4;
+            gtd6 ^= ie == 4;
+            burn ie
+          fi gtd3 == C_NAME && gtd0 + 3 < gtd1;
+          if gtd6 != 0 then
+            call gthdr_vars_al
+          else
+            gtd7 ^= gtd0 + (gtd3 == T_SECRET);
+            if gtd7 + 2 < gtd1 then
+              gtd8 ^= tc[gtd7];
+              gtd9 ^= tc[gtd7 + 1];
+              if gtd8 == C_NAME && gtd9 == T_COLON then
+                gtr0 ^= gtd7;
+                gtr1 ^= gtd1;
+                gtr4 ^= 0;
+                gtr5 ^= 1;
+                call gtr_sc_bind;
+                burn gtr5;
+                burn gtr4;
+                burn gtr1;
+                burn gtr0
+              fi gtd8 == C_NAME && gtd9 == T_COLON;
+              burn gtd9;
+              burn gtd8
+            fi gtd7 + 2 < gtd1;
+            burn gtd7
+          fi gtd6 != 0;
+          burn gtd6;
+          burn gtd3
+        fi gtd2;
+        burn gtd2;
+        burn gtd0;
+        gtd0 ^= gtd1;
+        burn gtd1
+      fi gt_svn;
+      burn gt_svn
+    until gtd0 >= gth1 || mbad != 0;
+    burn gtd4
+  fi gtd5;
+  burn gtd5;
+  burn gtd0;
+  gt_svn ^= mbad == 0;
+  if gt_svn then
+    call gtflush
+  fi gt_svn;
+  burn gt_svn
+
+procedure gthdr_vars_emit
+  gtd0 ^= gtv0;
+  gtd5 ^= gtv0 < gth1 && mbad == 0;
+  if gtd5 then
+    from gtd4 == 0 do
+      skip
+    loop
+      gtd4 += 1;
+      gtd1 ^= 0;
+      if gttn != 0 then
+        from gtd2 == 0 do
+          skip
+        loop
+          gtd3 ^= gtts[gtd2];
+          gtd6 ^= gtd3 == gtd0 && gtd1 == 0;
+          if gtd6 then
+            gtd1 ^= gtte[gtd2]
+          fi gtd6;
+          burn gtd6;
+          burn gtd3;
+          gtd2 += 1
+        until gtd2 >= gttn;
+        burn gtd2
+      fi gttn != 0;
+      gt_svn ^= gtd1 != 0;
+      if gt_svn then
+        gtd6 ^= gtd1 < gth1;
+        if gtd6 then
+          gtd2 ^= tc[gtd1];
+          gtd1 += gtd2 == T_SEMI;
+          burn gtd2
+        fi gtd6;
+        burn gtd6;
+        burn gtd0;
+        gtd0 ^= gtd1;
+        burn gtd1
+      else
+        iC ^= gtd0;
+        iD ^= gth1;
+        call gtnhdr;
+        gtd1 ^= iE;
+        burn iE;
+        gtmode ^= 1;
+        gtr0 ^= gtd0;
+        gtr1 ^= gtd1;
+        gtr3 ^= 0;
+        call gtrange;
+        burn gtr3;
+        burn gtr1;
+        burn gtr0;
+        gtmode ^= 1;
+        burn gtd0;
+        gtd0 ^= gtd1;
+        burn gtd1
+      fi gt_svn;
+      burn gt_svn
+    until gtd0 >= gth1 || mbad != 0;
+    burn gtd4
+  fi gtd5;
+  burn gtd5;
+  burn gtd0

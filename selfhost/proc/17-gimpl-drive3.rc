@@ -1,0 +1,385 @@
+procedure gtmatch_impl
+  gtd8 ^= gtit[gtd7];
+  gtd9 ^= gtitp[gtd6];
+  gtda ^= gtd8 == gtd9;
+  burn gtd9;
+  burn gtd8;
+  gtdb ^= 0;
+  if gtda then
+    gtd8 ^= gtik[gtd7];
+    if gtd8 == 1 then
+      gtdb ^= 1
+    else
+      gtd9 ^= gtip0[gtd7];
+      gtdc ^= gtipn[gtd7];
+      gtdd ^= gtiv0[gtd6];
+      gtde ^= 0;
+      if gtdc != 0 then
+        from gtdf == 0 do
+          skip
+        loop
+          gtdg ^= gtiv[gtd9 + gtdf];
+          gtdh ^= gtiv[gtdd + gtdf];
+          gtde += gtdg != gtdh;
+          burn gtdh;
+          burn gtdg;
+          gtdf += 1
+        until gtdf >= gtdc;
+        burn gtdf
+      fi gtdc != 0;
+      gtdb ^= gtde == 0;
+      burn gtde;
+      burn gtdd;
+      burn gtdc;
+      burn gtd9
+    fi gtd8 == 1;
+    burn gtd8
+  fi gtda;
+  burn gtda
+
+procedure gtrun_nontmpl
+  gtd0 ^= gth1;
+  gtdc ^= gth1 < ntok && mbad == 0;
+  if gtdc then
+    from gtdd == 0 do
+      skip
+    loop
+      gtdd += 1;
+      gtd4 ^= gtd0;
+      call gtfind_skip;
+      burn gtd4;
+      gtde ^= gtd5 != 0;
+      if gtde then
+        burn gtd0;
+        gtd0 ^= gtd5;
+        burn gtd5
+      else
+        call gtitem_span;
+        if gtdf == 0 then
+          gtr0 ^= gtd0;
+          gtr1 ^= gtd2;
+          gtr3 ^= 0;
+          call gtrange;
+          burn gtr3;
+          burn gtr1;
+          burn gtr0
+        else
+          gtr0 ^= gtd0;
+          gtr1 ^= gtd1;
+          gtr3 ^= gtd3;
+          call gtrange;
+          burn gtr3;
+          burn gtr1;
+          burn gtr0
+        fi gtdf == 0;
+        burn gtd3;
+        burn gtd2;
+        burn gtd0;
+        gtd0 ^= gtd1;
+        burn gtd1
+      fi gtde;
+      burn gtde
+    until gtd0 >= ntok || mbad != 0;
+    burn gtdd
+  fi gtdc;
+  burn gtdc;
+  burn gtd0
+
+procedure gtbodies_fp
+  from gtd0 == 0 do
+    skip
+  loop
+    gtd0 += 1;
+    burn gtd1;
+    gtd2 ^= mbad == 0;
+    if gtd2 then
+      call gtflush
+    fi gtd2;
+    burn gtd2;
+    gtd2 ^= gti_n != 0 && mbad == 0;
+    if gtd2 then
+      from gtd3 == 0 do
+        skip
+      loop
+        gtd4 ^= gtind[gtd3];
+        gtdo ^= gtd4 == 1 && mbad == 0;
+        burn gtd4;
+        if gtdo then
+          gtind[gtd3] ^= 3;
+          gtd1 += 1;
+          if gtin != 0 then
+            gtd6 ^= gtd3;
+            from gtd7 == 0 do
+              skip
+            loop
+              call gtmatch_impl;
+              gtdp ^= gtdb != 0 && mbad == 0;
+              burn gtdb;
+              if gtdp then
+                gtd8 ^= gtik[gtd7];
+                if gtd8 == 1 then
+                  gtu0 ^= gtip0[gtd7];
+                  gtu1 ^= gtiv0[gtd3];
+                  gtu2 ^= gtipn[gtd7];
+                  call gtload_sb;
+                  burn gtu2;
+                  burn gtu1;
+                  burn gtu0
+                else
+                  call gtclr_sb
+                fi gtd8 == 1;
+                burn gtd8;
+                gtown_t ^= gtitp[gtd3];
+                gtown_t += 1;
+                gtown_i ^= gtd3;
+                gtr0 ^= gtibs[gtd7];
+                gtr1 ^= gtie[gtd7];
+                gtr3 ^= 2;
+                call gtrange;
+                burn gtr3;
+                burn gtr1;
+                burn gtr0;
+                burn gtown_i;
+                burn gtown_t;
+                call gtclr_sb
+              fi gtdp;
+              burn gtdp;
+              gtd7 += 1
+            until gtd7 >= gtin || mbad != 0;
+            burn gtd7;
+            burn gtd6
+          fi gtin != 0
+        fi gtdo;
+        burn gtdo;
+        gtd3 += 1
+      until gtd3 >= gti_n || mbad != 0;
+      burn gtd3
+    fi gtd2;
+    burn gtd2;
+    gtd2 ^= gtpin != 0 && mbad == 0;
+    if gtd2 then
+      from gtd3 == 0 do
+        skip
+      loop
+        gtd4 ^= gtpfd[gtd3];
+        gtdo ^= gtd4 == 0 && mbad == 0;
+        burn gtd4;
+        if gtdo then
+          gtpfd[gtd3] ^= 1;
+          gtd1 += 1;
+          gtd5 ^= gtpfp[gtd3];
+          gtu0 ^= gtfp0[gtd5];
+          gtu1 ^= gtpfv0[gtd3];
+          gtu2 ^= gtfpn[gtd5];
+          call gtload_sb;
+          burn gtu2;
+          burn gtu1;
+          burn gtu0;
+          gtr0 ^= gtfs[gtd5];
+          gtr1 ^= gtfnm[gtd5];
+          gtr1 -= 1;
+          gtr3 ^= 0;
+          call gtrange;
+          burn gtr3;
+          burn gtr1;
+          burn gtr0;
+          gtr0 ^= gtflp[gtd5];
+          gtr1 ^= gtfe[gtd5];
+          gtr3 ^= 3;
+          call gtrange;
+          burn gtr3;
+          burn gtr1;
+          burn gtr0;
+          call gtclr_sb;
+          burn gtd5
+        fi gtdo;
+        burn gtdo;
+        gtd3 += 1
+      until gtd3 >= gtpin || mbad != 0;
+      burn gtd3
+    fi gtd2;
+    burn gtd2
+  until gtd0 != 0 && (gtd1 == 0 || mbad != 0);
+  burn gtd1;
+  burn gtd0
+
+procedure gtbodies_emit
+  gtmode ^= 1;
+  gtd2 ^= gti_n != 0 && gtin != 0 && mbad == 0;
+  if gtd2 then
+    from gtd3 == 0 do
+      skip
+    loop
+      gtd6 ^= gtd3;
+      from gtd7 == 0 do
+        skip
+      loop
+        call gtmatch_impl;
+        gtdp ^= gtdb != 0 && mbad == 0;
+        burn gtdb;
+        if gtdp then
+          gtd8 ^= gtik[gtd7];
+          if gtd8 == 1 then
+            gtu0 ^= gtip0[gtd7];
+            gtu1 ^= gtiv0[gtd3];
+            gtu2 ^= gtipn[gtd7];
+            call gtload_sb;
+            burn gtu2;
+            burn gtu1;
+            burn gtu0
+          else
+            call gtclr_sb
+          fi gtd8 == 1;
+          burn gtd8;
+          gtown_t ^= gtitp[gtd3];
+          gtown_t += 1;
+          gtown_i ^= gtd3;
+          mj ^= gtis[gtd7];
+          call mputat;
+          burn mj;
+          gtu0 ^= gtins[gtd3];
+          gtu1 ^= gtinl[gtd3];
+          gtu2 ^= gtis[gtd7];
+          call gtput_copy;
+          burn gtu2;
+          burn gtu1;
+          burn gtu0;
+          gtr0 ^= gtibs[gtd7];
+          gtr1 ^= gtie[gtd7];
+          gtr3 ^= 2;
+          call gtrange;
+          burn gtr3;
+          burn gtr1;
+          burn gtr0;
+          burn gtown_i;
+          burn gtown_t;
+          call gtclr_sb
+        fi gtdp;
+        burn gtdp;
+        gtd7 += 1
+      until gtd7 >= gtin || mbad != 0;
+      burn gtd7;
+      burn gtd6;
+      gtd3 += 1
+    until gtd3 >= gti_n || mbad != 0;
+    burn gtd3
+  fi gtd2;
+  burn gtd2;
+  gtdf ^= 1;
+  call gtrun_nontmpl;
+  burn gtdf;
+  gtd2 ^= gtpin != 0 && mbad == 0;
+  if gtd2 then
+    from gtd3 == 0 do
+      skip
+    loop
+      gtd5 ^= gtpfp[gtd3];
+      gtu0 ^= gtfp0[gtd5];
+      gtu1 ^= gtpfv0[gtd3];
+      gtu2 ^= gtfpn[gtd5];
+      call gtload_sb;
+      burn gtu2;
+      burn gtu1;
+      burn gtu0;
+      gtr0 ^= gtfs[gtd5];
+      gtr1 ^= gtfnm[gtd5];
+      gtr1 -= 1;
+      gtr3 ^= 3;
+      call gtrange;
+      burn gtr3;
+      burn gtr1;
+      burn gtr0;
+      mj ^= gtfnm[gtd5];
+      mj -= 1;
+      call mputat;
+      burn mj;
+      gtu0 ^= gtpfs[gtd3];
+      gtu1 ^= gtpfl[gtd3];
+      gtu2 ^= gtfnm[gtd5];
+      call gtput_copy;
+      burn gtu2;
+      burn gtu1;
+      burn gtu0;
+      gtr0 ^= gtflp[gtd5];
+      gtr1 ^= gtfe[gtd5];
+      gtr3 ^= 3;
+      call gtrange;
+      burn gtr3;
+      burn gtr1;
+      burn gtr0;
+      call gtclr_sb;
+      burn gtd5;
+      gtd3 += 1
+    until gtd3 >= gtpin || mbad != 0;
+    burn gtd3
+  fi gtd2;
+  burn gtd2;
+  gtmode ^= 1
+
+procedure gtbodies_disc
+  gtdf ^= 0;
+  call gtrun_nontmpl;
+  gt_svn ^= mbad == 0;
+  if gt_svn then
+    call gtflush
+  fi gt_svn;
+  burn gt_svn;
+  gtdf ^= 1;
+  call gtrun_nontmpl;
+  burn gtdf;
+  gt_svn ^= mbad == 0;
+  if gt_svn then
+    call gtbodies_fp
+  fi gt_svn;
+  burn gt_svn;
+  gt_svn ^= mbad == 0;
+  if gt_svn then
+    call gtflush
+  fi gt_svn;
+  burn gt_svn
+
+procedure gtpass
+  call gtpre;
+  if gthas != 0 then
+    call gtscan;
+    gtr_len ^= mbad == 0;
+    if gtr_len then
+      call gtcheckc
+    fi gtr_len;
+    burn gtr_len;
+    gtr_len ^= mbad == 0;
+    if gtr_len then
+      call gthdr_findv0
+    fi gtr_len;
+    burn gtr_len;
+    gtr_len ^= mbad == 0;
+    if gtr_len then
+      call gthdr_pre
+    fi gtr_len;
+    burn gtr_len;
+    gtr_len ^= mbad == 0;
+    if gtr_len then
+      call gthdr_vars_disc
+    fi gtr_len;
+    burn gtr_len;
+    gtr_len ^= mbad == 0;
+    if gtr_len then
+      call gtbodies_disc
+    fi gtr_len;
+    burn gtr_len;
+    gtr_len ^= mbad == 0;
+    if gtr_len then
+      call gthdr_vars_emit
+    fi gtr_len;
+    burn gtr_len;
+    gtr_len ^= mbad == 0;
+    if gtr_len then
+      call gtbodies_emit
+    fi gtr_len;
+    burn gtr_len;
+    gtr_len ^= mbad == 0;
+    if gtr_len then
+      call hswap
+    fi gtr_len;
+    burn gtr_len
+  fi gthas != 0

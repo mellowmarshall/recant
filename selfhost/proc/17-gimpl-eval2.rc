@@ -1,0 +1,374 @@
+procedure gtev_cc
+  gtw3 ^= gtw2 + 2;
+  gtu0 ^= gtw3;
+  gtu1 ^= T_LT;
+  gtu2 ^= T_GT;
+  call gtskip;
+  gtw4 ^= gtu0;
+  burn gtu2;
+  burn gtu1;
+  burn gtu0;
+  gtw5 ^= mbad == 0 && gtw4 + 1 < gtw1;
+  if gtw5 then
+    gtw6 ^= tc[gtw4];
+    gtw7 ^= tc[gtw4 + 1];
+    gtw8 ^= gtw6 == T_COLCOL && gtw7 == C_NAME;
+    burn gtw7;
+    burn gtw6
+  fi gtw5;
+  burn gtw5;
+  if gtw8 then
+    gtu0 ^= gtw2;
+    call gtfindt;
+    gtw9 ^= gtu1;
+    burn gtu1;
+    burn gtu0;
+    if gtw9 != 0 then
+      gtwa ^= gtw3 + 1;
+      from gtwd == 0 do
+        skip
+      loop
+        gtwd += 1;
+        gtwe ^= gtwa;
+        gtwo ^= 0;
+        from gtwg == 0 do
+          skip
+        loop
+          gtwg += 1;
+          gtwh ^= tc[gtwe];
+          gtwi ^= gtwe >= gtw4 - 1 || (gtwf == 0 && gtwo == 0 && gtwh == T_COMMA);
+          if gtwi == 0 then
+            gtwf += gtwh == T_LP || gtwh == T_LB;
+            gtwj ^= (gtwh == T_RP || gtwh == T_RB) && gtwf != 0;
+            gtwf -= gtwj;
+            burn gtwj;
+            if gtwf == 0 then
+              gtwo += gtwh == T_LT;
+              gtwj ^= gtwh == T_GT && gtwo != 0;
+              gtwo -= gtwj;
+              burn gtwj
+            fi gtwf == 0;
+            gtwe += 1
+          fi gtwi == 0;
+          burn gtwh
+        until gtwi != 0;
+        burn gtwi;
+        burn gtwg;
+        burn gtwo;
+        burn gtwf;
+        gt_evbase += 256;
+        gte0 ^= gtwa;
+        gte1 ^= gtwe;
+        gte9 <=> gtwk;
+        call gteval_simple;
+        gte9 <=> gtwk;
+        burn gte1;
+        burn gte0;
+        gt_evbase -= 256;
+        gtwf ^= gtr_ok != 0 && gtwb < GT_MAXP;
+        if gtwf then
+          gtav[gtwb] ^= gtr_val;
+          gtwb += 1
+        else
+          gtwc += 1
+        fi gtwf;
+        burn gtwf;
+        burn gtr_off;
+        burn gtr_val;
+        burn gtr_ok;
+        burn gtwa;
+        gtwa ^= gtwe + 1;
+        burn gtwe
+      until gtwa >= gtw4 || gtwc != 0;
+      burn gtwd;
+      burn gtwa;
+      gtwd ^= gttpn[gtw9 - 1];
+      gtwe ^= gtwc == 0 && gtwb == gtwd;
+      burn gtwd;
+      if gtwe then
+        gta0 ^= gtw9 - 1;
+        gta1 ^= gtw2;
+        call gtreg;
+        burn gta1;
+        burn gta0;
+        if gta2 != 0 then
+          gt_evbase += 256;
+          gte9 <=> gtwk;
+          gta0 ^= gta2;
+          gta1 ^= gtw4 + 1;
+          call gtac_eval;
+          burn gta1;
+          burn gta0;
+          gte9 <=> gtwk;
+          gt_evbase -= 256;
+          if gtr_ok != 0 then
+            gtu0 ^= gtr_val;
+            gtu1 ^= gtw2;
+            call gtmknum;
+            gte2 ^= K_NUMBER;
+            gte3 ^= gtu2;
+            gte4 ^= gtu3;
+            gte5 ^= C_NUM;
+            call gte_puttmp;
+            burn gte5;
+            burn gte4;
+            burn gte3;
+            burn gte2;
+            burn gtu3;
+            burn gtu2;
+            burn gtu1;
+            burn gtu0;
+            gtwl ^= 1
+          fi gtr_ok != 0;
+          burn gtr_val;
+          burn gtr_ok
+        fi gta2 != 0;
+        burn gta2
+      fi gtwe;
+      burn gtwe;
+      if gtwb != 0 then
+        from gtwd == 0 do
+          skip
+        loop
+          gtwe ^= gtav[gtwd];
+          gtav[gtwd] ^= gtwe;
+          burn gtwe;
+          gtwd += 1
+        until gtwd >= gtwb;
+        burn gtwd
+      fi gtwb != 0;
+      burn gtwc;
+      burn gtwb
+    fi gtw9 != 0;
+    burn gtw9;
+    if gtwl != 0 then
+      burn gtw2;
+      gtw2 ^= gtw4 + 2
+    fi gtwl != 0
+  fi gtw8;
+  burn gtw8;
+  burn gtw4;
+  burn gtw3
+
+procedure gtev_one
+  gtwm ^= tc[gtw2];
+  gtwn ^= gtw2 + 2 < gtw1 && gtwm == C_NAME;
+  if gtwn then
+    gtwo ^= tc[gtw2 + 1];
+    gtwp ^= tc[gtw2 + 2];
+    gtwq ^= gtwo == T_COLCOL && gtwp == T_LT;
+    gtwr ^= gtwo == T_COLCOL && gtwp == C_NAME;
+    gtws ^= gtw2 + 3 < gtw1 && gtwo == T_LP && gtwp == C_NAME;
+    burn gtwp;
+    burn gtwo
+  fi gtwn;
+  burn gtwn;
+  if gtwq then
+    call gtev_cc
+  fi gtwq;
+  burn gtwq;
+  gtwn ^= gtwr && gtwl == 0;
+  burn gtwr;
+  if gtwn then
+    gtu0 ^= gtw2;
+    call gtfindal;
+    gtwo ^= gtu1;
+    burn gtu1;
+    burn gtu0;
+    if gtwo != 0 then
+      gtwp ^= gtali[gtwo - 1];
+      gt_evbase += 256;
+      gte9 <=> gtwk;
+      gta0 ^= gtwp;
+      gta1 ^= gtw2 + 2;
+      call gtac_eval;
+      burn gta1;
+      burn gta0;
+      gte9 <=> gtwk;
+      gt_evbase -= 256;
+      burn gtwp
+    else
+      id ^= gtw2;
+      call imw4;
+      gtwp ^= ie == 3 && gtown_t != 0;
+      burn ie;
+      gt_evbase += 256;
+      gte9 <=> gtwk;
+      if gtwp then
+        gta0 ^= gtown_i + 1
+      else
+        gta3 ^= gtw2
+      fi gtwp;
+      gta1 ^= gtw2 + 2;
+      call gtac_eval;
+      burn gta1;
+      burn gta3;
+      burn gta0;
+      gte9 <=> gtwk;
+      gt_evbase -= 256;
+      burn gtwp
+    fi gtwo != 0;
+    burn gtwo;
+    if gtr_ok != 0 then
+      gtu0 ^= gtr_val;
+      gtu1 ^= gtw2;
+      call gtmknum;
+      gte2 ^= K_NUMBER;
+      gte3 ^= gtu2;
+      gte4 ^= gtu3;
+      gte5 ^= C_NUM;
+      call gte_puttmp;
+      burn gte5;
+      burn gte4;
+      burn gte3;
+      burn gte2;
+      burn gtu3;
+      burn gtu2;
+      burn gtu1;
+      burn gtu0;
+      gtw2 += 3;
+      gtwl ^= 1
+    fi gtr_ok != 0;
+    burn gtr_val;
+    burn gtr_ok
+  fi gtwn;
+  burn gtwn;
+  gtwn ^= gtws && gtwl == 0;
+  burn gtws;
+  if gtwn then
+    gtwo ^= tc[gtw2 + 3];
+    gtwq ^= tl[gtw2];
+    gtwp ^= gtwo == T_RP && gtwq == 3;
+    burn gtwq;
+    burn gtwo;
+    if gtwp then
+      ctk ^= gtw2;
+      call ctext4;
+      gtwq ^= czl == 3 && czv == PACK_LEN;
+      call ctext4z;
+      burn ctk;
+      if gtwq then
+        gt_evbase += 256;
+        gte9 <=> gtwk;
+        gtb0 ^= gtw2 + 2;
+        call gtlen_eval;
+        burn gtb0;
+        gte9 <=> gtwk;
+        gt_evbase -= 256;
+        if gtr_ok != 0 then
+          gtu0 ^= gtr_val;
+          gtu1 ^= gtw2;
+          call gtmknum;
+          gte2 ^= K_NUMBER;
+          gte3 ^= gtu2;
+          gte4 ^= gtu3;
+          gte5 ^= C_NUM;
+          call gte_puttmp;
+          burn gte5;
+          burn gte4;
+          burn gte3;
+          burn gte2;
+          burn gtu3;
+          burn gtu2;
+          burn gtu1;
+          burn gtu0;
+          gtw2 += 4;
+          gtwl ^= 1
+        fi gtr_ok != 0;
+        burn gtr_val;
+        burn gtr_ok
+      fi gtwq;
+      burn gtwq
+    fi gtwp;
+    burn gtwp
+  fi gtwn;
+  burn gtwn;
+  if gtwl == 0 then
+    gtwo ^= gtwm == C_NAME;
+    gtwp ^= gtwo;
+    if gtwo && gtw2 > gtw0 then
+      gtwq ^= tc[gtw2 - 1];
+      if gtwq == T_DOT then
+        gtwp ^= 1
+      fi gtwq == T_DOT;
+      burn gtwq
+    fi gtwo && gtw2 > gtw0;
+    burn gtwo;
+    if gtwp then
+      gte0 ^= gtw2;
+      call gte_sbfind;
+      gtwr ^= gte1;
+      burn gte1;
+      burn gte0
+    fi gtwp;
+    burn gtwp;
+    if gtwr != 0 then
+      gte2 ^= K_NUMBER;
+      gte3 ^= gtsbs[gtwr - 1];
+      gte4 ^= gtsbl[gtwr - 1];
+      gte5 ^= C_NUM;
+      call gte_puttmp;
+      burn gte5;
+      burn gte4;
+      burn gte3;
+      burn gte2
+    else
+      gte2 ^= tk[gtw2];
+      gte3 ^= ts[gtw2];
+      gte4 ^= tl[gtw2];
+      gte5 ^= gtwm;
+      call gte_puttmp;
+      burn gte5;
+      burn gte4;
+      burn gte3;
+      burn gte2
+    fi gtwr != 0;
+    burn gtwr;
+    gtw2 += 1
+  fi gtwl == 0;
+  burn gtwl;
+  burn gtwm
+
+procedure gteval
+  burn gtr_ok;
+  burn gtr_val;
+  burn gtr_off;
+  gtr_cnt ^= gtw0 < gtw1 && mbad == 0;
+  if gtr_cnt then
+    gt_evbase ^= ntok;
+    gtw2 ^= gtw0;
+    from gtwt == 0 do
+      skip
+    loop
+      gtwt += 1;
+      call gtev_one
+    until gtw2 >= gtw1 || mbad != 0;
+    burn gtwt;
+    burn gtw2;
+    if mbad == 0 && gte9 != 0 then
+      jghe ^= gth1;
+      cw_s ^= gt_evbase;
+      cw_e ^= gt_evbase + gte9;
+      call cw_eval;
+      burn cw_s;
+      burn jghe;
+      if cw_err == 0 then
+        gtr_val ^= cw_val;
+        gtr_ok ^= 1
+      else
+        gtr_off ^= ts[cw_at]
+      fi cw_err == 0;
+      burn cw_err;
+      burn cw_at;
+      burn cw_val
+    fi mbad == 0 && gte9 != 0;
+    call gte_clrtmp;
+    burn gt_evbase
+  else
+    if gtw0 < ntok then
+      gtr_off ^= ts[gtw0]
+    else
+      gtr_off ^= kmbase
+    fi gtw0 < ntok
+  fi gtr_cnt;
+  burn gtr_cnt

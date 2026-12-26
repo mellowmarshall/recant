@@ -274,10 +274,10 @@ procedure wcasts
   burn xcn
 
 procedure print
-  if hnd != 0 || ncas != 0 || wmn != 0 || npw != 0 || kmni != 0 || imnb != 0 || imnr != 0 then
+  if hnd != 0 || ncas != 0 || wmn != 0 || npw != 0 || kmni != 0 || imnb != 0 || imnr != 0 || gttn != 0 || gtin != 0 then
     rt ^= ntok;
     call refuse_at
-  fi hnd != 0 || ncas != 0 || wmn != 0 || npw != 0 || kmni != 0 || imnb != 0 || imnr != 0;
+  fi hnd != 0 || ncas != 0 || wmn != 0 || npw != 0 || kmni != 0 || imnb != 0 || imnr != 0 || gttn != 0 || gtin != 0;
   call wcasts;
   call ptyped;
   we ^= gh;

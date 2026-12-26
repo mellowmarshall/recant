@@ -1,0 +1,325 @@
+procedure gtfindi
+  if gti_n != 0 then
+    from gtub == 0 do
+      skip
+    loop
+      gtuc ^= gtitp[gtub];
+      gtud ^= gtuc == gtu0 && gtua == 0;
+      burn gtuc;
+      if gtud then
+        gtue ^= gtiv0[gtub];
+        if gtu1 != 0 then
+          from gtug == 0 do
+            skip
+          loop
+            gtuh ^= gtiv[gtue + gtug];
+            gtui ^= gtav[gtug];
+            gtuf += gtuh != gtui;
+            burn gtui;
+            burn gtuh;
+            gtug += 1
+          until gtug >= gtu1;
+          burn gtug
+        fi gtu1 != 0;
+        if gtuf == 0 then
+          gtua ^= gtub + 1
+        fi gtuf == 0;
+        burn gtuf;
+        burn gtue
+      fi gtud;
+      burn gtud;
+      gtub += 1
+    until gtub >= gti_n;
+    burn gtub
+  fi gti_n != 0;
+  gtu2 <=> gtua
+
+procedure gtfindpi
+  if gtpin != 0 then
+    from gtub == 0 do
+      skip
+    loop
+      gtuc ^= gtpfp[gtub];
+      gtud ^= gtuc == gtu0 && gtua == 0;
+      burn gtuc;
+      if gtud then
+        gtue ^= gtpfv0[gtub];
+        if gtu1 != 0 then
+          from gtug == 0 do
+            skip
+          loop
+            gtuh ^= gtiv[gtue + gtug];
+            gtui ^= gtav[gtug];
+            gtuf += gtuh != gtui;
+            burn gtui;
+            burn gtuh;
+            gtug += 1
+          until gtug >= gtu1;
+          burn gtug
+        fi gtu1 != 0;
+        if gtuf == 0 then
+          gtua ^= gtub + 1
+        fi gtuf == 0;
+        burn gtuf;
+        burn gtue
+      fi gtud;
+      burn gtud;
+      gtub += 1
+    until gtub >= gtpin;
+    burn gtub
+  fi gtpin != 0;
+  gtu2 <=> gtua
+
+procedure gtput_tok
+  gtua ^= mbad != 0 || mo + 2 >= TOK_MAX;
+  if gtua then
+    qI ^= ntok;
+    call imerr
+  else
+    mok[mo] ^= gtu0;
+    mos[mo] ^= gtu1;
+    mol[mo] ^= gtu2;
+    moc[mo] ^= gtu3;
+    mo += 1
+  fi gtua;
+  burn gtua
+
+procedure gtput_copy
+  gtua ^= mbad != 0 || nsrc + gtu1 + 4 >= SRC_MAX || imnr + 1 >= IMP_RF || mo + 2 >= TOK_MAX;
+  if gtua then
+    qI ^= gtu2;
+    call imerr
+  else
+    gtub ^= nsrc;
+    if gtu1 != 0 then
+      from gtuc == 0 do
+        skip
+      loop
+        gtud ^= src[gtu0 + gtuc];
+        src[nsrc] ^= gtud;
+        burn gtud;
+        nsrc += 1;
+        gtuc += 1
+      until gtuc >= gtu1;
+      burn gtuc
+    fi gtu1 != 0;
+    gtud ^= ts[gtu2];
+    imrs[imnr] ^= gtub;
+    imro[imnr] ^= gtud + 1;
+    imnr += 1;
+    burn gtud;
+    mok[mo] ^= K_WORD;
+    mos[mo] ^= gtub;
+    mol[mo] ^= gtu1;
+    moc[mo] ^= C_NAME;
+    mo += 1;
+    burn gtub
+  fi gtua;
+  burn gtua
+
+procedure gtwr_dig
+  gtu5 ^= gtu0;
+  from gtu6 == 0 do
+    gtdig[gtu6] ^= gtu5 % 10;
+    gtu7 ^= gtu5 / 10;
+    burn gtu5;
+    gtu5 <=> gtu7;
+    gtu6 += 1
+  loop
+    skip
+  until gtu5 == 0;
+  from gtu7 == 0 do
+    skip
+  loop
+    gtu7 += 1;
+    gtu6 -= 1;
+    gtu8 ^= gtdig[gtu6];
+    gtdig[gtu6] ^= gtu8;
+    src[nsrc] ^= gtu8 + 48;
+    nsrc += 1;
+    burn gtu8
+  until gtu6 == 0;
+  burn gtu7
+
+procedure gtmknum
+  gtua ^= mbad != 0 || nsrc + 16 >= SRC_MAX || imnr + 1 >= IMP_RF;
+  if gtua then
+    qI ^= gtu1;
+    call imerr
+  else
+    gtu2 ^= nsrc;
+    call gtwr_dig;
+    gtu3 ^= nsrc - gtu2;
+    gtuf ^= ts[gtu1];
+    imrs[imnr] ^= gtu2;
+    imro[imnr] ^= gtuf + 1;
+    imnr += 1;
+    burn gtuf
+  fi gtua;
+  burn gtua
+
+procedure gtcol
+  if ntok != 0 then
+    from gtuc == 0 do
+      skip
+    loop
+      gtud ^= tc[gtuc];
+      gtue ^= tl[gtuc];
+      gtuf ^= gtud == C_NAME && gtue == gtu3 && gtuj == 0;
+      burn gtue;
+      burn gtud;
+      if gtuf then
+        gtug ^= ts[gtuc];
+        if gtu3 != 0 then
+          from gtui == 0 do
+            skip
+          loop
+            gtu5 ^= src[gtug + gtui];
+            gtu6 ^= src[gtu2 + gtui];
+            gtuh += gtu5 != gtu6;
+            burn gtu6;
+            burn gtu5;
+            gtui += 1
+          until gtui >= gtu3;
+          burn gtui
+        fi gtu3 != 0;
+        gtuj ^= gtuh == 0;
+        burn gtuh;
+        burn gtug
+      fi gtuf;
+      burn gtuf;
+      gtuc += 1
+    until gtuc >= ntok;
+    burn gtuc
+  fi ntok != 0;
+  gtu4 <=> gtuj
+
+procedure gtmkname
+  gtua ^= tl[gtu0];
+  gtub ^= mbad != 0 || nsrc + gtua + 12 + gtu1 * 12 >= SRC_MAX || imnr + 1 >= IMP_RF;
+  if gtub then
+    qI ^= gtu4;
+    call imerr
+  else
+    gtu2 ^= nsrc;
+    gtuc ^= ts[gtu0];
+    if gtua != 0 then
+      from gtud == 0 do
+        skip
+      loop
+        gtue ^= src[gtuc + gtud];
+        src[nsrc] ^= gtue;
+        burn gtue;
+        nsrc += 1;
+        gtud += 1
+      until gtud >= gtua;
+      burn gtud
+    fi gtua != 0;
+    burn gtuc;
+    src[nsrc] ^= 95;
+    src[nsrc + 1] ^= 95;
+    src[nsrc + 2] ^= 99;
+    src[nsrc + 3] ^= 111;
+    src[nsrc + 4] ^= 110;
+    src[nsrc + 5] ^= 115;
+    src[nsrc + 6] ^= 116;
+    nsrc += 7;
+    if gtu1 != 0 then
+      from gtud == 0 do
+        skip
+      loop
+        src[nsrc] ^= 95;
+        nsrc += 1;
+        gtu9 <=> gtu0;
+        gtu0 ^= gtav[gtud];
+        call gtwr_dig;
+        burn gtu0;
+        gtu9 <=> gtu0;
+        gtud += 1
+      until gtud >= gtu1;
+      burn gtud
+    fi gtu1 != 0;
+    gtu3 ^= nsrc - gtu2;
+    gtuf ^= ts[gtu4];
+    imrs[imnr] ^= gtu2;
+    imro[imnr] ^= gtuf + 1;
+    imnr += 1;
+    burn gtuf;
+    gtu9 <=> gtu4;
+    call gtcol;
+    if gtu4 != 0 then
+      qI ^= gtu9;
+      call imerr
+    fi gtu4 != 0;
+    burn gtu4;
+    gtu9 <=> gtu4
+  fi gtub;
+  burn gtub;
+  burn gtua
+
+procedure gtclr_sb
+  gtuc ^= gtsbn_n != 0;
+  if gtuc then
+    from gtua == 0 do
+      skip
+    loop
+      gtub ^= gtsbn[gtua];
+      gtsbn[gtua] ^= gtub;
+      burn gtub;
+      gtub ^= gtsbv[gtua];
+      gtsbv[gtua] ^= gtub;
+      burn gtub;
+      gtub ^= gtsbs[gtua];
+      gtsbs[gtua] ^= gtub;
+      burn gtub;
+      gtub ^= gtsbl[gtua];
+      gtsbl[gtua] ^= gtub;
+      burn gtub;
+      gtua += 1
+    until gtua >= gtsbn_n;
+    burn gtua;
+    burn gtsbn_n
+  fi gtuc;
+  burn gtuc
+
+procedure gtfail_boff
+  gtua ^= mbad == 0;
+  if gtua then
+    i0 ^= gtu0;
+    call immap;
+    burn i2;
+    mbad ^= i0 + 1;
+    burn i0
+  fi gtua;
+  burn gtua
+
+procedure gtload_sb
+  call gtclr_sb;
+  gtuh <=> gtu0;
+  gtui <=> gtu1;
+  gtuj <=> gtu2;
+  if gtuj != 0 then
+    from gtu9 == 0 do
+      skip
+    loop
+      gtug ^= gtpar[gtuh + gtu9];
+      gtsbn[gtu9] ^= gtug;
+      gtu0 ^= gtiv[gtui + gtu9];
+      gtsbv[gtu9] ^= gtu0;
+      gtu1 ^= gtug;
+      call gtmknum;
+      gtsbs[gtu9] ^= gtu2;
+      gtsbl[gtu9] ^= gtu3;
+      burn gtu3;
+      burn gtu2;
+      burn gtu1;
+      burn gtu0;
+      burn gtug;
+      gtu9 += 1
+    until gtu9 >= gtuj;
+    burn gtu9;
+    gtsbn_n ^= gtuj
+  fi gtuj != 0;
+  gtuh <=> gtu0;
+  gtui <=> gtu1;
+  gtuj <=> gtu2

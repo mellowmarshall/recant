@@ -1,0 +1,298 @@
+procedure gtr_call
+  gtr9 ^= gtr0 + 1;
+  gtra ^= gtr0 + 2;
+  gtrb ^= gtfpn[gtr8 - 1];
+  gtrc ^= tc[gtra];
+  gtrd ^= tc[gtra + 1];
+  gtre ^= gtra + 1 < gtr1 && gtrc == T_COLCOL && gtrd == T_LT;
+  burn gtrd;
+  burn gtrc;
+  if gtre then
+    gts0 ^= gtra + 1;
+    gts1 ^= gtrb;
+    gts2 ^= gtr9;
+    call gtparse_args;
+    gtrf ^= gts0;
+    burn gts2;
+    burn gts1;
+    burn gts0
+  else
+    gtrc ^= tc[gtra];
+    if gtrc == T_LP then
+      gtb0 ^= gtr8 - 1;
+      gtb1 ^= gtra;
+      gtb2 ^= gtr0;
+      call gtinfer_fn;
+      burn gtb2;
+      burn gtb1;
+      burn gtb0;
+      gtrf ^= gtra
+    else
+      qI ^= gtra;
+      call imerr;
+      gtrf ^= gtra
+    fi gtrc == T_LP;
+    burn gtrc
+  fi gtre;
+  burn gtre;
+  gtrg ^= mbad == 0;
+  if gtrg then
+    gta0 ^= gtr8 - 1;
+    gta1 ^= gtr9;
+    call gtpfreg;
+    burn gta1;
+    burn gta0;
+    if gtmode != 0 && gta2 != 0 then
+      mj ^= gtr0;
+      call mputat;
+      burn mj;
+      gtu0 ^= gtpfs[gta2 - 1];
+      gtu1 ^= gtpfl[gta2 - 1];
+      gtu2 ^= gtr9;
+      call gtput_copy;
+      burn gtu2;
+      burn gtu1;
+      burn gtu0
+    fi gtmode != 0 && gta2 != 0;
+    burn gta2
+  fi gtrg;
+  burn gtrg;
+  gts3 ^= gtrb;
+  call gtclr_av;
+  burn gts3;
+  burn gtr0;
+  gtr0 ^= gtrf;
+  burn gtrf;
+  burn gtrb;
+  burn gtra;
+  burn gtr9
+
+procedure gtr_gentype
+  gtr9 ^= gtr7 - 1;
+  gtra ^= gttpn[gtr9];
+  gtrb ^= 0;
+  gtrc ^= 0;
+  if gtr0 + 1 < gtr1 then
+    gtrd ^= tc[gtr0 + 1];
+    gtrb ^= gtrd == T_LT;
+    if gtrd == T_COLCOL && gtr0 + 2 < gtr1 then
+      gtre ^= tc[gtr0 + 2];
+      gtrc ^= 1 + (gtre == T_LT);
+      burn gtre
+    fi gtrd == T_COLCOL && gtr0 + 2 < gtr1;
+    burn gtrd
+  fi gtr0 + 1 < gtr1;
+  if gtrb != 0 || gtrc == 2 then
+    gts0 ^= gtr0 + 1 + (gtrc == 2);
+    gts1 ^= gtra;
+    gts2 ^= gtr0;
+    call gtparse_args;
+    gtrd ^= gts0;
+    burn gts2;
+    burn gts1;
+    burn gts0;
+    gtre ^= mbad == 0;
+    if gtre then
+      gta0 ^= gtr9;
+      gta1 ^= gtr0;
+      call gtreg;
+      burn gta1;
+      burn gta0;
+      if gtmode != 0 && gta2 != 0 then
+        gtu0 ^= gtins[gta2 - 1];
+        gtu1 ^= gtinl[gta2 - 1];
+        gtu2 ^= gtr0;
+        call gtput_copy;
+        burn gtu2;
+        burn gtu1;
+        burn gtu0
+      fi gtmode != 0 && gta2 != 0;
+      burn gta2
+    fi gtre;
+    burn gtre;
+    gts3 ^= gtra;
+    call gtclr_av;
+    burn gts3;
+    burn gtr0;
+    gtr0 ^= gtrd;
+    burn gtrd
+  else
+    if gtrc == 1 then
+      gtrd ^= gtown_t == gtr7;
+      if gtrd then
+        if gtmode != 0 then
+          gtu0 ^= gtins[gtown_i];
+          gtu1 ^= gtinl[gtown_i];
+          gtu2 ^= gtr0;
+          call gtput_copy;
+          burn gtu2;
+          burn gtu1;
+          burn gtu0
+        fi gtmode != 0;
+        gtr0 += 1
+      else
+        qI ^= gtr0;
+        call imerr;
+        gtr0 += 1
+      fi gtrd;
+      burn gtrd
+    else
+      gtrd ^= gtr0 > gtr2;
+      gtre ^= 0;
+      if gtrd then
+        gtrf ^= tc[gtr0 - 1];
+        gtre ^= gtrf == T_COLON || gtrf == T_AMP || gtrf == T_MUT || gtrf == T_SECRET || gtrf == T_LB || gtrf == T_STRUCT || gtrf == T_ENUM;
+        if gtrf == T_EQ && gtr3 == 0 && gtr0 >= 3 then
+          id ^= gtr0 - 3;
+          call imw4;
+          gtre += ie == 4;
+          burn ie
+        fi gtrf == T_EQ && gtr3 == 0 && gtr0 >= 3;
+        burn gtrf
+      fi gtrd;
+      burn gtrd;
+      if gtre != 0 then
+        qI ^= gtr0;
+        call imerr
+      else
+        if gtmode != 0 then
+          mj ^= gtr0;
+          call mputat;
+          burn mj
+        fi gtmode != 0
+      fi gtre != 0;
+      burn gtre;
+      gtr0 += 1
+    fi gtrc == 1
+  fi gtrb != 0 || gtrc == 2;
+  burn gtrc;
+  burn gtrb;
+  burn gtra;
+  burn gtr9
+
+procedure gtr_nongen
+  gtr9 ^= 0;
+  if gtr0 + 2 < gtr1 then
+    gtra ^= tc[gtr0 + 1];
+    gtrb ^= tc[gtr0 + 2];
+    if gtra == T_COLCOL && gtrb == T_LT then
+      gtu0 ^= gtr0 + 2;
+      gtu1 ^= T_LT;
+      gtu2 ^= T_GT;
+      call gtskip;
+      gtrc ^= gtu0;
+      burn gtu2;
+      burn gtu1;
+      burn gtu0;
+      if mbad == 0 && gtrc < gtr1 then
+        gtrd ^= tc[gtrc];
+        if gtrd == T_COLCOL then
+          gtr9 ^= 1
+        fi gtrd == T_COLCOL;
+        burn gtrd
+      fi mbad == 0 && gtrc < gtr1;
+      burn gtrc
+    fi gtra == T_COLCOL && gtrb == T_LT;
+    burn gtrb;
+    burn gtra
+  fi gtr0 + 2 < gtr1;
+  gtre ^= gtr9 == 0 && gtr0 + 1 < gtr1;
+  if gtre then
+    gtra ^= tc[gtr0 + 1];
+    if gtra == T_LT && gtr0 > gtr2 then
+      gtrb ^= tc[gtr0 - 1];
+      gtrc ^= gtrb == T_AMP || gtrb == T_MUT || gtrb == T_SECRET || gtrb == T_STRUCT || gtrb == T_ENUM;
+      if gtrb == T_COLON && gtr5 == 0 && gtr6 == 0 then
+        gtrc += 1
+      fi gtrb == T_COLON && gtr5 == 0 && gtr6 == 0;
+      if gtrb == T_LB && gtr5 == 0 && gtr6 == 0 then
+        gtrc += 1
+      fi gtrb == T_LB && gtr5 == 0 && gtr6 == 0;
+      if gtrb == T_EQ && gtr3 == 0 && gtr5 == 0 && gtr0 >= 3 then
+        id ^= gtr0 - 3;
+        call imw4;
+        gtrc += ie == 4;
+        burn ie
+      fi gtrb == T_EQ && gtr3 == 0 && gtr5 == 0 && gtr0 >= 3;
+      burn gtrb;
+      if gtrc != 0 then
+        gtr9 ^= 1
+      fi gtrc != 0;
+      burn gtrc
+    fi gtra == T_LT && gtr0 > gtr2;
+    burn gtra
+  fi gtre;
+  burn gtre;
+  if gtr9 != 0 then
+    qI ^= gtr0;
+    call imerr
+  else
+    if gtmode != 0 then
+      mj ^= gtr0;
+      call mputat;
+      burn mj
+    fi gtmode != 0
+  fi gtr9 != 0;
+  burn gtr9;
+  gtr0 += 1
+
+procedure gtr_name
+  gtr7 ^= 0;
+  gtr8 ^= gtr0 > gtr2;
+  if gtr8 then
+    gtr9 ^= tc[gtr0 - 1];
+    gtr7 ^= gtr9 == T_DOT;
+    burn gtr9
+  fi gtr8;
+  burn gtr8;
+  gtr8 ^= 0;
+  if gtr7 == 0 && gtsbn_n != 0 then
+    gte0 ^= gtr0;
+    call gte_sbfind;
+    gtr8 ^= gte1;
+    burn gte1;
+    burn gte0
+  fi gtr7 == 0 && gtsbn_n != 0;
+  burn gtr7;
+  if gtr8 != 0 then
+    if gtmode != 0 then
+      gtu0 ^= gtsbv[gtr8 - 1];
+      gtu1 ^= gtr0;
+      call gtmknum;
+      gtu0 <=> gtra;
+      gtu0 ^= K_NUMBER;
+      gtu1 <=> gtrb;
+      gtu1 ^= gtu2;
+      gtu2 <=> gtrc;
+      gtu2 ^= gtu3;
+      gtu3 <=> gtrd;
+      gtu3 ^= C_NUM;
+      call gtput_tok;
+      burn gtu3;
+      burn gtu2;
+      burn gtu1;
+      burn gtu0;
+      gtu3 <=> gtrd;
+      gtu2 <=> gtrc;
+      gtu1 <=> gtrb;
+      gtu0 <=> gtra;
+      burn gtu3;
+      burn gtu2;
+      burn gtu1;
+      burn gtu0
+    fi gtmode != 0;
+    gtr0 += 1
+  else
+    gtu0 ^= gtr0;
+    call gtfindt;
+    gtr7 ^= gtu1;
+    burn gtu1;
+    burn gtu0;
+    if gtr7 != 0 then
+      call gtr_gentype
+    else
+      call gtr_nongen
+    fi gtr7 != 0;
+    burn gtr7
+  fi gtr8 != 0;
+  burn gtr8

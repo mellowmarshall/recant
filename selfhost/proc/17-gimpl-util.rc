@@ -1,0 +1,290 @@
+procedure gtis_hash
+  gtu2 ^= gtu0 < ntok;
+  if gtu2 then
+    gtu3 ^= tk[gtu0];
+    gtu4 ^= tl[gtu0];
+    gtu5 ^= ts[gtu0];
+    gtu6 ^= src[gtu5];
+    gtu1 ^= gtu3 == K_SYMBOL && gtu4 == 1 && gtu6 == 35;
+    burn gtu6;
+    burn gtu5;
+    burn gtu4;
+    burn gtu3
+  fi gtu2;
+  burn gtu2
+
+procedure gtseq
+  if gtu1 == gtu3 then
+    if gtu1 != 0 then
+      from gtu5 == 0 do
+        skip
+      loop
+        gtu6 ^= src[gtu0 + gtu5];
+        gtu7 ^= src[gtu2 + gtu5];
+        gtu8 += gtu6 != gtu7;
+        burn gtu7;
+        burn gtu6;
+        gtu5 += 1
+      until gtu5 >= gtu1;
+      burn gtu5;
+      gtu4 ^= gtu8 == 0;
+      burn gtu8
+    else
+      gtu4 ^= 1
+    fi gtu1 != 0
+  fi gtu1 == gtu3
+
+procedure gtteq
+  gtu9 <=> gtu0;
+  gtuj <=> gtu1;
+  gtu0 ^= ts[gtu9];
+  gtu1 ^= tl[gtu9];
+  gtu2 ^= ts[gtuj];
+  gtu3 ^= tl[gtuj];
+  call gtseq;
+  burn gtu3;
+  burn gtu2;
+  burn gtu1;
+  burn gtu0;
+  gtu9 <=> gtu0;
+  gtuj <=> gtu1;
+  gtu2 <=> gtu4
+
+procedure gtskip
+  gtu3 ^= 1;
+  gtu0 += 1;
+  from gtu4 == 0 do
+    skip
+  loop
+    gtu4 += 1;
+    gtu5 ^= gtu0 < ntok;
+    if gtu5 then
+      gtu6 ^= tc[gtu0];
+      if gtu1 == T_LT then
+        gtu7 ^= gtu6 == T_LP || gtu6 == T_LB;
+        gtu8 ^= (gtu6 == T_RP || gtu6 == T_RB) && gtu9 != 0;
+        gtu9 += gtu7;
+        gtu9 -= gtu8;
+        burn gtu8;
+        burn gtu7;
+        if gtu9 == 0 then
+          gtu3 += gtu6 == T_LT;
+          gtu7 ^= gtu6 == T_GT && gtu3 != 0;
+          gtu3 -= gtu7;
+          burn gtu7
+        fi gtu9 == 0
+      else
+        gtu3 += gtu6 == gtu1;
+        gtu7 ^= gtu6 == gtu2 && gtu3 != 0;
+        gtu3 -= gtu7;
+        burn gtu7
+      fi gtu1 == T_LT;
+      burn gtu6;
+      gtu0 += 1
+    fi gtu5;
+    burn gtu5
+  until gtu3 == 0 || gtu0 >= ntok;
+  burn gtu9;
+  burn gtu4;
+  if gtu3 != 0 then
+    qI ^= ntok;
+    call imerr
+  fi gtu3 != 0;
+  burn gtu3
+
+procedure gtpre_cc
+  gtu0 ^= gtua + 1;
+  gtu1 ^= T_LT;
+  gtu2 ^= T_GT;
+  call gtskip;
+  burn gtu2;
+  burn gtu1;
+  if gtu0 < ntok then
+    gtu3 ^= tc[gtu0];
+    gthas += gtu3 == T_COLCOL;
+    burn gtu3
+  fi gtu0 < ntok;
+  burn gtu0;
+  burn mbad
+
+procedure gtpre
+  if ntok != 0 then
+    from gtua == 0 do
+      skip
+    loop
+      gtub ^= tc[gtua];
+      if gtub == T_LT then
+        if gtua >= 2 then
+          gtuc ^= tc[gtua - 2];
+          gtud ^= tc[gtua - 1];
+          gtue ^= gtud == C_NAME && (gtuc == T_STRUCT || gtuc == T_ENUM || gtuc == T_COLON || gtuc == T_AMP || gtuc == T_MUT || gtuc == T_SECRET || gtuc == T_LB || gtuc == T_EQ);
+          gthas += gtue;
+          burn gtue;
+          if gtuc == C_NAME && gtud == C_NAME then
+            id ^= gtua - 2;
+            call imw4;
+            gthas += ie == 1;
+            burn ie
+          fi gtuc == C_NAME && gtud == C_NAME;
+          burn gtud;
+          burn gtuc
+        fi gtua >= 2;
+        if gtua >= 1 then
+          gtud ^= tc[gtua - 1];
+          if gtud == C_NAME then
+            id ^= gtua - 1;
+            call imw4;
+            gthas += ie == 1;
+            burn ie
+          fi gtud == C_NAME;
+          burn gtud
+        fi gtua >= 1
+      fi gtub == T_LT;
+      if gtub == T_COLCOL && gtua >= 1 && gtua + 2 < ntok then
+        gtuc ^= tc[gtua - 1];
+        gtud ^= tc[gtua + 1];
+        gtue ^= gtuc == C_NAME && gtud == T_LT;
+        burn gtud;
+        burn gtuc;
+        if gtue then
+          call gtpre_cc
+        fi gtue;
+        burn gtue
+      fi gtub == T_COLCOL && gtua >= 1 && gtua + 2 < ntok;
+      burn gtub;
+      gtua += 1
+    until gtua >= ntok || gthas != 0;
+    burn gtua
+  fi ntok != 0
+
+procedure gtfindt
+  gtua <=> gtu0;
+  if gttn != 0 then
+    from gtuc == 0 do
+      skip
+    loop
+      gtud ^= gtub == 0;
+      if gtud then
+        gtu0 ^= gtua;
+        gtu1 ^= gttnm[gtuc];
+        call gtteq;
+        if gtu2 != 0 then
+          gtub ^= gtuc + 1
+        fi gtu2 != 0;
+        burn gtu2;
+        burn gtu1;
+        burn gtu0
+      fi gtud;
+      burn gtud;
+      gtuc += 1
+    until gtuc >= gttn;
+    burn gtuc
+  fi gttn != 0;
+  gtua <=> gtu0;
+  gtu1 <=> gtub
+
+procedure gtfindn
+  gtua <=> gtu0;
+  if gtnn != 0 then
+    from gtuc == 0 do
+      skip
+    loop
+      gtud ^= gtnk[gtuc];
+      if gtud == 1 then
+        gtu0 ^= gtua;
+        gtu1 ^= gtnm[gtuc];
+        call gtteq;
+        gtub += gtu2;
+        burn gtu2;
+        burn gtu1;
+        burn gtu0
+      fi gtud == 1;
+      burn gtud;
+      gtuc += 1
+    until gtuc >= gtnn;
+    burn gtuc
+  fi gtnn != 0;
+  gtua <=> gtu0;
+  gtu1 <=> gtub
+
+procedure gtfindv
+  gtua <=> gtu0;
+  gtub <=> gtu1;
+  if gtnn != 0 then
+    from gtud == 0 do
+      skip
+    loop
+      gtue ^= gtnk[gtud];
+      gtuf ^= gtnt[gtud];
+      gtug ^= gtue == 2 && gtuf == gtua && gtuc == 0;
+      burn gtuf;
+      burn gtue;
+      if gtug then
+        gtu0 ^= gtub;
+        gtu1 ^= gtnm[gtud];
+        call gtteq;
+        gtuc ^= gtu2;
+        burn gtu2;
+        burn gtu1;
+        burn gtu0
+      fi gtug;
+      burn gtug;
+      gtud += 1
+    until gtud >= gtnn;
+    burn gtud
+  fi gtnn != 0;
+  gtua <=> gtu0;
+  gtub <=> gtu1;
+  gtu2 <=> gtuc
+
+procedure gtfindf
+  gtua <=> gtu0;
+  if gtpfn != 0 then
+    from gtuc == 0 do
+      skip
+    loop
+      gtud ^= gtub == 0;
+      if gtud then
+        gtu0 ^= gtua;
+        gtu1 ^= gtfnm[gtuc];
+        call gtteq;
+        if gtu2 != 0 then
+          gtub ^= gtuc + 1
+        fi gtu2 != 0;
+        burn gtu2;
+        burn gtu1;
+        burn gtu0
+      fi gtud;
+      burn gtud;
+      gtuc += 1
+    until gtuc >= gtpfn;
+    burn gtuc
+  fi gtpfn != 0;
+  gtua <=> gtu0;
+  gtu1 <=> gtub
+
+procedure gtfindal
+  gtua <=> gtu0;
+  if gtaln_n != 0 then
+    from gtuc == 0 do
+      skip
+    loop
+      gtud ^= gtub == 0;
+      if gtud then
+        gtu0 ^= gtua;
+        gtu1 ^= gtaln[gtuc];
+        call gtteq;
+        if gtu2 != 0 then
+          gtub ^= gtuc + 1
+        fi gtu2 != 0;
+        burn gtu2;
+        burn gtu1;
+        burn gtu0
+      fi gtud;
+      burn gtud;
+      gtuc += 1
+    until gtuc >= gtaln_n;
+    burn gtuc
+  fi gtaln_n != 0;
+  gtua <=> gtu0;
+  gtu1 <=> gtub

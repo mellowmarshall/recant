@@ -1,0 +1,199 @@
+procedure gtac_peel_ng
+  from gtaa == 0 do
+    skip
+  loop
+    gtaa += 1;
+    burn gtab;
+    if gtacn_n != 0 then
+      from gtad == 0 do
+        skip
+      loop
+        gtae ^= gtaci[gtad];
+        gtaf_s ^= gtacd[gtad];
+        gtag ^= gtae == 0 && gtaf_s == 0;
+        burn gtaf_s;
+        burn gtae;
+        if gtag then
+          gtei ^= gtacs[gtad];
+          gtas ^= gtace[gtad];
+          gtea ^= gtei < gtas;
+          if gtea then
+            from gtej == 0 do
+              skip
+            loop
+              gtej += 1;
+              gtek ^= tc[gtei];
+              gtel ^= 0;
+              gtem ^= gtei + 2 < gtas && gtek == C_NAME;
+              if gtem then
+                gten ^= tc[gtei + 1];
+                gteo ^= tc[gtei + 2];
+                gtel ^= gten == T_COLCOL && gteo == C_NAME;
+                burn gteo;
+                burn gten
+              fi gtem;
+              burn gtem;
+              if gtel then
+                id ^= gtei;
+                call imw4;
+                gteo ^= ie == 3;
+                burn ie;
+                gtb0 ^= 0;
+                gtb1 ^= gtei + 2;
+                if gteo then
+                  gtb2 ^= gtaco[gtad]
+                else
+                  gtb2 ^= gtei
+                fi gteo;
+                burn gteo;
+                call gtac_lookup;
+                burn gtb2;
+                burn gtb1;
+                burn gtb0;
+                if gtb3 != 0 then
+                  gtu0 ^= gtacv[gtb3 - 1];
+                  gtu1 ^= gtei;
+                  call gtmknum;
+                  gte2 ^= K_NUMBER;
+                  gte3 ^= gtu2;
+                  gte4 ^= gtu3;
+                  gte5 ^= C_NUM;
+                  call gte_puttmp;
+                  burn gte5;
+                  burn gte4;
+                  burn gte3;
+                  burn gte2;
+                  burn gtu3;
+                  burn gtu2;
+                  burn gtu1;
+                  burn gtu0
+                else
+                  gteh += 1
+                fi gtb3 != 0;
+                burn gtb3;
+                gtei += 3
+              else
+                gte2 ^= tk[gtei];
+                gte3 ^= ts[gtei];
+                gte4 ^= tl[gtei];
+                gte5 ^= gtek;
+                call gte_puttmp;
+                burn gte5;
+                burn gte4;
+                burn gte3;
+                burn gte2;
+                gtei += 1
+              fi gtel;
+              burn gtel;
+              burn gtek
+            until gtei >= gtas || mbad != 0 || gteh != 0;
+            burn gtej;
+            gtec ^= gteh == 0 && mbad == 0 && gte9 != 0;
+            if gtec then
+              jghe ^= gth1;
+              cw_s ^= gt_evbase;
+              cw_e ^= gt_evbase + gte9;
+              call cw_eval;
+              burn cw_s;
+              burn jghe;
+              if cw_err == 0 then
+                gtacv[gtad] ^= cw_val;
+                gtacd[gtad] ^= 2;
+                gtab += 1
+              fi cw_err == 0;
+              burn cw_err;
+              burn cw_at;
+              burn cw_val
+            fi gtec;
+            burn gtec;
+            burn gteh;
+            call gte_clrtmp
+          fi gtea;
+          burn gtea;
+          burn gtas;
+          burn gtei
+        fi gtag;
+        burn gtag;
+        gtad += 1
+      until gtad >= gtacn_n || mbad != 0;
+      burn gtad
+    fi gtacn_n != 0
+  until gtaa != 0 && (gtab == 0 || gtaa >= 16 || mbad != 0);
+  burn gtab;
+  burn gtaa
+
+procedure gtac_peel
+  call gtac_peel_ng;
+  if gta0 != 0 then
+    gtac ^= gtitp[gta0 - 1];
+    from gtaa == 0 do
+      skip
+    loop
+      gtaa += 1;
+      burn gtab;
+      if gtmn_n != 0 then
+        from gtad == 0 do
+          skip
+        loop
+          gtae ^= gtmk[gtad];
+          gtaf_s ^= gtmt[gtad];
+          gtag ^= gtae == 1 && gtaf_s == gtac;
+          burn gtaf_s;
+          burn gtae;
+          if gtag then
+            gtai ^= gtmi[gtad];
+            call gtac_match_i;
+            if gtaj != 0 then
+              gtb0 ^= gta0;
+              gtb1 ^= gtmn[gtad];
+              call gtac_lookup;
+              burn gtb1;
+              burn gtb0;
+              gtak ^= gtb3 == 0;
+              burn gtb3;
+              if gtak then
+                call gtac_try_m
+              fi gtak;
+              burn gtak
+            fi gtaj != 0;
+            burn gtaj;
+            burn gtai
+          fi gtag;
+          burn gtag;
+          gtad += 1
+        until gtad >= gtmn_n || mbad != 0;
+        burn gtad
+      fi gtmn_n != 0
+    until gtaa != 0 && (gtab == 0 || gtaa >= 32 || mbad != 0);
+    burn gtab;
+    burn gtaa;
+    burn gtac
+  fi gta0 != 0
+
+procedure gtac_eval
+  burn gtr_ok;
+  burn gtr_val;
+  gtb0 ^= gta0;
+  gtb1 ^= gta1;
+  gtb2 ^= gta3;
+  call gtac_lookup;
+  burn gtb2;
+  burn gtb1;
+  burn gtb0;
+  gtbe ^= gtb3 == 0;
+  if gtbe then
+    call gtac_peel;
+    gtb0 ^= gta0;
+    gtb1 ^= gta1;
+    gtb2 ^= gta3;
+    call gtac_lookup;
+    burn gtb2;
+    burn gtb1;
+    burn gtb0
+  fi gtbe;
+  burn gtbe;
+  if gtb3 != 0 then
+    gtr_val ^= gtacv[gtb3 - 1];
+    gtr_ok ^= 1
+  fi gtb3 != 0;
+  burn gtb3

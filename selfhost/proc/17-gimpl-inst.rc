@@ -1,0 +1,497 @@
+procedure gtpfreg
+  gta2 ^= 0;
+  gta3 ^= gtfpn[gta0];
+  gtu0 ^= gta0;
+  gtu1 ^= gta3;
+  call gtfindpi;
+  burn gtu1;
+  burn gtu0;
+  gta9 ^= gtu2;
+  burn gtu2;
+  if gta9 != 0 then
+    gta2 ^= gta9
+  else
+    gta5 ^= gtpin + 1 >= GT_PINS || gtivn + gta3 >= GT_IV;
+    if gta5 then
+      qI ^= gta1;
+      call imerr
+    else
+      gtu0 ^= gtfnm[gta0];
+      gtu1 ^= gta3;
+      gtu4 ^= gta1;
+      call gtmkname;
+      burn gtu4;
+      burn gtu1;
+      burn gtu0;
+      gta6 ^= mbad == 0;
+      if gta6 then
+        gta4 ^= gtpin;
+        gtpfp[gta4] ^= gta0;
+        gtpfv0[gta4] ^= gtivn;
+        if gta3 != 0 then
+          from gta7 == 0 do
+            skip
+          loop
+            gta8 ^= gtav[gta7];
+            gtiv[gtivn] ^= gta8;
+            burn gta8;
+            gtivn += 1;
+            gta7 += 1
+          until gta7 >= gta3;
+          burn gta7
+        fi gta3 != 0;
+        gtpfs[gta4] ^= gtu2;
+        gtpfl[gta4] ^= gtu3;
+        gtpin += 1;
+        gta2 ^= gta4 + 1;
+        burn gta4
+      fi gta6;
+      burn gta6;
+      burn gtu3;
+      burn gtu2
+    fi gta5;
+    burn gta5
+  fi gta9 != 0;
+  burn gta9;
+  burn gta3
+
+procedure gtsc_push
+  gtb4 ^= gtscn_n + 1 < GT_SC;
+  if gtb4 then
+    gtscn[gtscn_n] ^= gtb0;
+    gtscd[gtscn_n] ^= gtb1;
+    gtsci[gtscn_n] ^= gtb2;
+    gtscn_n += 1
+  else
+    qI ^= gtb0;
+    call imerr
+  fi gtb4;
+  burn gtb4
+
+procedure gtsc_pop
+  gtb8 ^= gtscn_n != 0;
+  if gtb8 then
+    from gtb4 == 0 do
+      skip
+    loop
+      gtb4 += 1;
+      gtb5 ^= 0;
+      gtb9 ^= gtscn_n != 0;
+      if gtb9 then
+        gtb6 ^= gtscd[gtscn_n - 1];
+        gtb5 ^= gtb6 == gtb1;
+        burn gtb6
+      fi gtb9;
+      burn gtb9;
+      if gtb5 != 0 then
+        gtscn_n -= 1;
+        gtb6 ^= gtscn[gtscn_n];
+        gtscn[gtscn_n] ^= gtb6;
+        burn gtb6;
+        gtb6 ^= gtscd[gtscn_n];
+        gtscd[gtscn_n] ^= gtb6;
+        burn gtb6;
+        gtb6 ^= gtsci[gtscn_n];
+        gtsci[gtscn_n] ^= gtb6;
+        burn gtb6
+      fi gtb5 != 0;
+      gtb7 ^= gtb5 == 0;
+      burn gtb5
+    until gtb7 != 0;
+    burn gtb7;
+    burn gtb4
+  fi gtb8;
+  burn gtb8
+
+procedure gtsc_find
+  gtb3 ^= 0;
+  if gtscn_n != 0 then
+    gtb4 ^= gtscn_n;
+    gtb5 ^= 0;
+    from gtb6 == 0 do
+      skip
+    loop
+      gtb6 += 1;
+      gtb4 -= 1;
+      gtu0 ^= gtb0;
+      gtu1 ^= gtscn[gtb4];
+      call gtteq;
+      if gtu2 != 0 then
+        gtb5 ^= 1;
+        gtb3 ^= gtsci[gtb4]
+      fi gtu2 != 0;
+      burn gtu2;
+      burn gtu1;
+      burn gtu0
+    until gtb5 != 0 || gtb4 == 0;
+    burn gtb6;
+    burn gtb5;
+    burn gtb4
+  fi gtscn_n != 0
+
+procedure gtfd_add
+  gtb5 ^= gtfdn_n + 1 < GT_M;
+  if gtb5 then
+    gtfdo[gtfdn_n] ^= gtb0;
+    gtfdl[gtfdn_n] ^= gtb1;
+    gtfdn[gtfdn_n] ^= gtb2;
+    gtfdnl[gtfdn_n] ^= gtb3;
+    gtfdi[gtfdn_n] ^= gtb4;
+    gtfdn_n += 1
+  else
+    qI ^= ntok;
+    call imerr
+  fi gtb5;
+  burn gtb5
+
+procedure gtfd_find
+  gtb3 ^= 0;
+  if gtfdn_n != 0 then
+    from gtb4 == 0 do
+      skip
+    loop
+      gtb5 ^= gtb3 == 0;
+      if gtb5 then
+        gtu0 ^= gtb0;
+        gtu1 ^= gtb1;
+        gtu2 ^= gtfdo[gtb4];
+        gtu3 ^= gtfdl[gtb4];
+        call gtseq;
+        gtb6 ^= gtu4;
+        burn gtu4;
+        burn gtu3;
+        burn gtu2;
+        burn gtu1;
+        burn gtu0;
+        if gtb6 != 0 then
+          gtu0 ^= ts[gtb2];
+          gtu1 ^= tl[gtb2];
+          gtu2 ^= gtfdn[gtb4];
+          gtu3 ^= gtfdnl[gtb4];
+          call gtseq;
+          if gtu4 != 0 then
+            gtb3 ^= gtfdi[gtb4]
+          fi gtu4 != 0;
+          burn gtu4;
+          burn gtu3;
+          burn gtu2;
+          burn gtu1;
+          burn gtu0
+        fi gtb6 != 0;
+        burn gtb6
+      fi gtb5;
+      burn gtb5;
+      gtb4 += 1
+    until gtb4 >= gtfdn_n;
+    burn gtb4
+  fi gtfdn_n != 0
+
+procedure gtinf_bind
+  gtbe ^= gtb9 + 1;
+  gtbf ^= 0;
+  from gtbg == 0 do
+    skip
+  loop
+    gtbg += 1;
+    gtbh ^= gtbe;
+    gtbi ^= 0;
+    gtbn ^= 0;
+    from gtbj == 0 do
+      skip
+    loop
+      gtbj += 1;
+      gtbk ^= tc[gtbh];
+      gtbl ^= gtbh >= ntok || (gtbi == 0 && gtbn == 0 && (gtbk == T_COMMA || gtbk == T_GT));
+      if gtbl == 0 then
+        gtbi += gtbk == T_LP || gtbk == T_LB;
+        gtbm ^= (gtbk == T_RP || gtbk == T_RB) && gtbi != 0;
+        gtbi -= gtbm;
+        burn gtbm;
+        if gtbi == 0 then
+          gtbn += gtbk == T_LT;
+          gtbm ^= gtbk == T_GT && gtbn != 0;
+          gtbn -= gtbm;
+          burn gtbm
+        fi gtbi == 0;
+        gtbh += 1
+      fi gtbl == 0;
+      burn gtbk
+    until gtbl != 0;
+    burn gtbl;
+    burn gtbj;
+    burn gtbn;
+    burn gtbi;
+    gtbl ^= gttpn[gtbc - 1];
+    gtbk ^= gtbh == gtbe + 1 && gtbf < gtbl;
+    burn gtbl;
+    if gtbk then
+      gtbl ^= tc[gtbe];
+      if gtbl == C_NAME then
+        gtbm ^= gtfp0[gtb0];
+        gtbn ^= gtfpn[gtb0];
+        if gtbn != 0 then
+          from gtbo == 0 do
+            skip
+          loop
+            gtu0 ^= gtbe;
+            gtu1 ^= gtpar[gtbm + gtbo];
+            call gtteq;
+            if gtu2 != 0 then
+              gtbp ^= gtiv0[gtbd - 1];
+              gtbq ^= gtiv[gtbp + gtbf];
+              burn gtbp;
+              gtbr ^= gtaf[gtbo];
+              if gtbr != 0 then
+                gtbs ^= gtav[gtbo];
+                if gtbs != gtbq then
+                  qI ^= gtb2;
+                  call imerr
+                fi gtbs != gtbq;
+                burn gtbs
+              else
+                gtaf[gtbo] ^= 1;
+                gtav[gtbo] ^= gtbq
+              fi gtbr != 0;
+              burn gtbr;
+              burn gtbq
+            fi gtu2 != 0;
+            burn gtu2;
+            burn gtu1;
+            burn gtu0;
+            gtbo += 1
+          until gtbo >= gtbn || mbad != 0;
+          burn gtbo
+        fi gtbn != 0;
+        burn gtbn;
+        burn gtbm
+      fi gtbl == C_NAME;
+      burn gtbl
+    fi gtbk;
+    burn gtbk;
+    gtbk ^= tc[gtbh];
+    gtbl ^= gtbk == T_GT || gtbh >= ntok || mbad != 0;
+    burn gtbk;
+    gtbf += 1;
+    burn gtbe;
+    gtbe ^= gtbh + 1;
+    burn gtbh
+  until gtbl != 0;
+  burn gtbl;
+  burn gtbg;
+  burn gtbf;
+  burn gtbe
+
+procedure gtinfer_fn
+  gtb7 ^= gtflp[gtb0];
+  gtb7 += 1;
+  gtb8 ^= gtb1 + 1;
+  from gtbt == 0 do
+    skip
+  loop
+    gtbt += 1;
+    gtb9 ^= tc[gtb7];
+    gtba ^= tc[gtb8];
+    gtbb ^= gtb7 >= ntok || gtb8 >= ntok || gtb9 == T_RP || gtba == T_RP || mbad != 0;
+    burn gtba;
+    burn gtb9;
+    if gtbb == 0 then
+      gtb9 ^= gtb7;
+      from gtbe == 0 do
+        skip
+      loop
+        gtbe += 1;
+        gtbf ^= tc[gtb9];
+        gtbg ^= gtb9 >= ntok || gtbf == T_COLON || gtbf == T_COMMA || gtbf == T_RP;
+        burn gtbf;
+        gtb9 += !gtbg
+      until gtbg != 0;
+      burn gtbg;
+      burn gtbe;
+      gtbf ^= tc[gtb9];
+      gtr_idx ^= gtbf == T_COLON;
+      burn gtbf;
+      if gtr_idx then
+        gtb9 += 1;
+        from gtbe == 0 do
+          skip
+        loop
+          gtbe += 1;
+          gtbg ^= tc[gtb9];
+          gtbh ^= !(gtbg == T_AMP || gtbg == T_MUT || gtbg == T_SECRET || gtbg == T_STRUCT || gtbg == T_ENUM);
+          burn gtbg;
+          gtb9 += !gtbh
+        until gtbh != 0;
+        burn gtbh;
+        burn gtbe;
+        gtbg ^= tc[gtb9];
+        gtbh ^= tc[gtb9 + 1];
+        gtbc ^= 0;
+        if gtbg == C_NAME && gtbh == T_LT then
+          gtu0 ^= gtb9;
+          call gtfindt;
+          gtbc ^= gtu1;
+          burn gtu1;
+          burn gtu0
+        fi gtbg == C_NAME && gtbh == T_LT;
+        burn gtbh;
+        burn gtbg;
+        if gtbc != 0 then
+          gtba ^= gtb8;
+          from gtbe == 0 do
+            skip
+          loop
+            gtbe += 1;
+            gtbg ^= tc[gtba];
+            gtbh ^= !(gtbg == T_AMP || gtbg == T_MUT);
+            burn gtbg;
+            gtba += !gtbh
+          until gtbh != 0;
+          burn gtbh;
+          burn gtbe;
+          gtbg ^= tc[gtba];
+          gtbd ^= 0;
+          if gtbg == C_NAME then
+            gtb0 <=> gtbe;
+            gtb3 <=> gtbf;
+            gtb0 ^= gtba;
+            call gtsc_find;
+            gtbd ^= gtb3;
+            burn gtb3;
+            burn gtb0;
+            gtb3 <=> gtbf;
+            gtb0 <=> gtbe;
+            gtbe ^= gtbd == 0 && gtown_t != 0;
+            if gtbe then
+              id ^= gtba;
+              call imw4;
+              if ie == 2 then
+                gtbd ^= gtown_i + 1
+              fi ie == 2;
+              burn ie
+            fi gtbe;
+            burn gtbe;
+            gtba += 1;
+            gtbj ^= 1;
+            from gtbe == 0 do
+              skip
+            loop
+              gtbe += 1;
+              burn gtbj;
+              gtbh ^= tc[gtba];
+              gtbi ^= tc[gtba + 1];
+              gtbj ^= gtbd != 0 && gtba + 1 < ntok && gtbh == T_DOT && gtbi == C_NAME;
+              burn gtbi;
+              burn gtbh;
+              if gtbj then
+                gtb0 <=> gtbk;
+                gtb1 <=> gtbl;
+                gtb2 <=> gtbm;
+                gtb3 <=> gtbn;
+                gtb0 ^= gtins[gtbd - 1];
+                gtb1 ^= gtinl[gtbd - 1];
+                gtb2 ^= gtba + 1;
+                call gtfd_find;
+                burn gtbd;
+                gtbd ^= gtb3;
+                burn gtb3;
+                burn gtb2;
+                burn gtb1;
+                burn gtb0;
+                gtb3 <=> gtbn;
+                gtb2 <=> gtbm;
+                gtb1 <=> gtbl;
+                gtb0 <=> gtbk;
+                gtba += 2
+              fi gtbj
+            until gtbj == 0;
+            burn gtbe
+          fi gtbg == C_NAME;
+          burn gtbg;
+          if gtbd != 0 then
+            gtb4 ^= gtitp[gtbd - 1];
+            if gtb4 + 1 == gtbc then
+              gtb9 += 1;
+              call gtinf_bind;
+              gtb9 -= 1
+            fi gtb4 + 1 == gtbc;
+            burn gtb4
+          fi gtbd != 0;
+          burn gtbd;
+          burn gtba
+        fi gtbc != 0;
+        burn gtbc
+      fi gtr_idx;
+      burn gtr_idx;
+      burn gtb9;
+      gtbe ^= 0;
+      from gtbf == 0 do
+        skip
+      loop
+        gtbf += 1;
+        gtbg ^= tc[gtb7];
+        gtbh ^= gtb7 >= ntok || (gtbe == 0 && (gtbg == T_COMMA || gtbg == T_RP));
+        if gtbh == 0 then
+          gtbe += gtbg == T_LP || gtbg == T_LB || gtbg == T_LT;
+          gtbi ^= (gtbg == T_RP || gtbg == T_RB || gtbg == T_GT) && gtbe != 0;
+          gtbe -= gtbi;
+          burn gtbi;
+          gtb7 += 1
+        fi gtbh == 0;
+        burn gtbg
+      until gtbh != 0;
+      burn gtbh;
+      burn gtbf;
+      burn gtbe;
+      gtbg ^= tc[gtb7];
+      if gtbg == T_COMMA then
+        gtb7 += 1
+      fi gtbg == T_COMMA;
+      burn gtbg;
+      gtbe ^= 0;
+      from gtbf == 0 do
+        skip
+      loop
+        gtbf += 1;
+        gtbg ^= tc[gtb8];
+        gtbh ^= gtb8 >= ntok || (gtbe == 0 && (gtbg == T_COMMA || gtbg == T_RP));
+        if gtbh == 0 then
+          gtbe += gtbg == T_LP || gtbg == T_LB;
+          gtbi ^= (gtbg == T_RP || gtbg == T_RB) && gtbe != 0;
+          gtbe -= gtbi;
+          burn gtbi;
+          gtb8 += 1
+        fi gtbh == 0;
+        burn gtbg
+      until gtbh != 0;
+      burn gtbh;
+      burn gtbf;
+      burn gtbe;
+      gtbg ^= tc[gtb8];
+      if gtbg == T_COMMA then
+        gtb8 += 1
+      fi gtbg == T_COMMA;
+      burn gtbg
+    fi gtbb == 0
+  until gtbb != 0;
+  burn gtbb;
+  burn gtbt;
+  burn gtb8;
+  burn gtb7;
+  gtb7 ^= gtfpn[gtb0];
+  if gtb7 != 0 then
+    from gtb8 == 0 do
+      skip
+    loop
+      gtb9 ^= gtaf[gtb8];
+      if gtb9 != 0 then
+        gtaf[gtb8] ^= 1
+      else
+        qI ^= gtb2;
+        call imerr
+      fi gtb9 != 0;
+      burn gtb9;
+      gtb8 += 1
+    until gtb8 >= gtb7;
+    burn gtb8
+  fi gtb7 != 0;
+  burn gtb7

@@ -212,6 +212,18 @@ fn lift_as(
     lift_in(gated, (name, slices), most, &[])
 }
 
+/// Lift a single stratified layer of a bounded self-recursive function.
+pub(crate) fn attempt_layer(
+    f: &Function,
+    keep: &BTreeSet<String>,
+    ctx: (&crate::position::Positions, &[crate::scall::Callee]),
+    most: Contract,
+    guarded: bool,
+    ranges: &crate::bound_facts::Ranges,
+) -> Result<Lifted, Error> {
+    plan::attempt(f, keep, ctx, most, guarded, ranges).map_err(|(e, _)| e)
+}
+
 /// [`lift_as`] with the lifts of `stack` under way (`crate::scall_module`).
 fn lift_in(
     gated: &crate::Gated<'_>,
@@ -220,7 +232,26 @@ fn lift_in(
     stack: &[String],
 ) -> Result<Lifted, Error> {
     let f = parse::function_with_gated(gated, name, slices)?;
+    let ranges = gated
+        .index()
+        .lines()
+        .get(f.line.saturating_sub(1))
+        .map_or_else(Default::default, |l| crate::bound_facts::parse_ranges(l));
     let lift = |c: &str, s: &[String]| lift_in(gated, (c, &[]), Contract::Copy, s);
+    if crate::recur::is_self_recursive(&f, stack)
+        && let Some(depth) = crate::recur::depth_bound(&f, &ranges)
+    {
+        let non_self = crate::scall_module::non_self_callees(&f, stack, &lift)?;
+        let guarded = !f.panics.is_empty()
+            && (!stack.is_empty() || non_self.iter().any(|c| !c.lifted.panics.is_empty()));
+        if guarded && !unroll::loops(&f)?.is_empty() {
+            return Err(Error::Unstructured {
+                func: f.name.clone(),
+                msg: "a scalar panic assertion in a function with a loop".into(),
+            });
+        }
+        return crate::recur::lift(&f, depth, &ranges, gated.positions(), &non_self, guarded);
+    }
     let callees = crate::scall_module::callees(&f, stack, &lift)?;
     let guarded = !f.panics.is_empty()
         && (!stack.is_empty() || callees.iter().any(|c| !c.lifted.panics.is_empty()));
@@ -232,7 +263,7 @@ fn lift_in(
     }
     let pos = gated.positions();
     let run = |f: &Function, keep: &BTreeSet<String>| {
-        plan::attempt(f, keep, (pos, &callees), most, guarded)
+        plan::attempt(f, keep, (pos, &callees), most, guarded, &ranges)
     };
     match run(&f, &BTreeSet::new()) {
         Err((e, true)) => match crate::store_loop::looped(&f)? {

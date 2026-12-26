@@ -61,33 +61,13 @@ impl Pass {
         if self.locals[l].cell {
             return self.cell_gep(v, ps);
         }
-        let nuw = ps[0].starts_with("inbounds nuw ");
-        let ty = ps[0].strip_prefix("inbounds nuw ").unwrap_or(ps[0]);
-        let stride = match ty {
-            "i8" => Some(1i64),
-            t => t
-                .strip_prefix('[')
-                .and_then(|t| t.strip_suffix(" x i8]"))
-                .and_then(|s| s.trim().parse::<i64>().ok()),
-        };
-        let k = ps
-            .get(2)
-            .and_then(|k| self.target.after_index(k))
-            .and_then(|k| k.trim().parse::<i64>().ok())
-            .filter(|k| !nuw || *k >= 0);
-        let end = match ps[0].starts_with("inbounds ") {
-            true => i64::from(self.locals[l].bytes),
-            false => i64::from(u32::MAX),
-        };
-        let at = stride
-            .zip(k)
-            .filter(|_| ps.len() == 3)
-            .and_then(|(s, k)| s.checked_mul(k))
-            .and_then(|d| d.checked_add(i64::from(off)))
-            .filter(|e| (0..=end).contains(e));
-        match at {
+        if self.arr_specs.contains_key(&l) {
+            return self.array_gep(v, ps);
+        }
+        match crate::local_array_scan::const_gep_offset(ps, self.target, off, self.locals[l].bytes)
+        {
             Some(e) => {
-                self.ptrs.insert(v, (l, e as u32));
+                self.ptrs.insert(v, (l, e));
                 Ok(())
             }
             None => Err((
@@ -103,6 +83,9 @@ impl Pass {
         self.touched_word = true;
         if self.locals[l].cell {
             return self.cell_fill((l, off), args);
+        }
+        if self.arr_specs.contains_key(&l) {
+            return self.array_fill((l, off), args);
         }
         let bytes = self.locals[l].bytes;
         let byte = args.get(1).and_then(|t| t.strip_prefix("i8 "));
@@ -148,6 +131,9 @@ impl Pass {
         local.touched.push((off, size));
         local.words.retain(|w, _| *w + 4 <= off || *w >= off + size);
         local.wide.retain(|w, _| *w + 8 <= off || *w >= off + size);
+        local
+            .halves
+            .retain(|w, _| *w + 2 <= off || *w >= off + size);
     }
 
     /// The 64-bit word of local `l` at byte `off` (8 bytes inside, at a
@@ -184,10 +170,13 @@ impl Pass {
         if self.locals[at.0].cell {
             return self.cell_store(at, ps);
         }
+        if self.arr_specs.contains_key(&at.0) {
+            return self.array_store_const(at, ps);
+        }
         let named = crate::line::names(ps[0]).unwrap_or_default();
-        let value_local = named
-            .iter()
-            .any(|(s, n)| *s == '%' && self.ptrs.contains_key(n));
+        let value_local = named.iter().any(|(s, n)| {
+            *s == '%' && (self.ptrs.contains_key(n) || self.arr_dyn_ptrs.contains_key(n))
+        });
         if ps[0].starts_with("i64 ") && !value_local && ps.len() == 3 {
             let (l, off) = at;
             let bytes = self.locals[l].bytes;
@@ -218,6 +207,9 @@ impl Pass {
         let at = self.at(ps[1]).unwrap_or_default();
         if self.locals[at.0].cell {
             return self.cell_load(n, v, at, ps);
+        }
+        if self.arr_specs.contains_key(&at.0) {
+            return self.array_load_const(v, at, ps);
         }
         if ps[0] == "i64" && ps.len() == 3 {
             let word = self.wide_at(at.0, at.1, "a load")?;

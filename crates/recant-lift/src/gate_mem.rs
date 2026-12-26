@@ -40,25 +40,35 @@ pub(crate) fn store(c: &mut Cur) -> bool {
 /// flags, `N` may be negative (#722: a local array's word at `16 - 64`,
 /// which `crate::local` bounds on constants).
 pub(crate) fn getelementptr(c: &mut Cur) -> bool {
-    c.def()
-        && c.w("getelementptr")
-        && c.opt("inbounds nuw")
-        && (c.w("i8") || c.attempt(|c| c.p('[') && c.nat() && c.w("x i8") && c.p(']')))
+    if !(c.def() && c.w("getelementptr")) {
+        return false;
+    }
+    c.opt("inbounds nuw");
+    let arr = c.attempt(|c| c.p('[') && c.nat() && c.w("x") && word(c).is_some() && c.p(']'));
+    let ok = (arr || word(c).is_some())
         && c.p(',')
         && c.w("ptr")
         && (c.local() || c.global())
         && c.p(',')
         && c.index()
-        && (c.local() || c.int_of(c.target.index_bits()))
+        && (c.local() || c.int_of(c.target.index_bits()));
+    if !ok {
+        return false;
+    }
+    if arr {
+        c.attempt(|c| c.p(',') && c.index() && (c.local() || c.int_of(c.target.index_bits())));
+    }
+    true
 }
 
-/// `%v = alloca [N x i8], align N` (#503).
+/// `%v = alloca [N x iW], align N` (#503, #507).
 pub(crate) fn alloca(c: &mut Cur) -> bool {
     c.def()
         && c.w("alloca")
         && c.p('[')
         && c.nat()
-        && c.w("x i8")
+        && c.w("x")
+        && word(c).is_some()
         && c.p(']')
         && c.p(',')
         && c.w("align")

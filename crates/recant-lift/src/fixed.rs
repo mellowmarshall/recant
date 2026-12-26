@@ -86,7 +86,7 @@ pub(crate) const MAX_VISITS: usize = 4_096;
 
 /// Does the pass take the function of `head` and body `blocks` (module
 /// doc)?
-fn taken(head: &str, blocks: &[Blk]) -> bool {
+fn taken(head: &str, blocks: &[Blk], inlined: bool) -> bool {
     let lines = || blocks.iter().flat_map(|b| &b.1).map(|(_, t)| t.as_str());
     let flag = |t: &str| t.starts_with("br i1 true,") || t.starts_with("br i1 false,");
     let undef = |t: &str| {
@@ -139,7 +139,7 @@ fn taken(head: &str, blocks: &[Blk]) -> bool {
         && (has_tagged_sret(head)
             || reads_sret(head, blocks)
             || blocks.iter().any(|b| {
-                b.1.last().is_some_and(|(_, t)| t.starts_with("br "))
+                (inlined || b.1.last().is_some_and(|(_, t)| t.starts_with("br ")))
                     && b.1.iter().any(|(_, t)| constant_store(t))
             }))
 }
@@ -429,12 +429,13 @@ pub(crate) fn rewrite(
     head: &str,
     lines: &[(usize, String)],
     target: Target,
+    inlined: bool,
 ) -> Result<Option<Lines>, (usize, String)> {
     let first = lines.first().map_or(0, |l| l.0);
     if crate::tag_join::nested(head, lines) {
         return Ok(None);
     }
-    let Some(bs) = blocks(lines).filter(|bs| !bs.is_empty() && taken(head, bs)) else {
+    let Some(bs) = blocks(lines).filter(|bs| !bs.is_empty() && taken(head, bs, inlined)) else {
         return Ok(None);
     };
     if let Some((n, _)) = bs.iter().flat_map(|b| &b.1).find(|(_, t)| t.contains('"')) {
@@ -481,10 +482,10 @@ pub(crate) fn rewrite(
 /// text (the parity test).
 pub fn walked(ir: &str, symbol: &str) -> Result<Option<Vec<String>>, (usize, String)> {
     let target = crate::gate_text::gate(ir)?.target();
-    let lines = crate::inline::inlined(ir, symbol)?;
+    let (lines, inlined_any) = crate::inline::inlined_info(ir, symbol)?;
     let at = ir.lines().position(|l| l == lines[0]).unwrap_or(0);
     let numbered: Vec<(usize, String)> = (at + 2..).zip(lines[1..].iter().cloned()).collect();
-    let walked = rewrite(ir, &lines[0], &numbered, target)?;
+    let walked = rewrite(ir, &lines[0], &numbered, target, inlined_any)?;
     Ok(walked.map(|w| {
         std::iter::once(lines[0].clone())
             .chain(w.into_iter().map(|(_, l)| l))

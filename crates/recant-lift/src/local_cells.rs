@@ -58,6 +58,7 @@ fn split(raw: &str) -> (&str, Option<(String, &str)>) {
 pub(crate) fn scan(body: &[(usize, String)]) -> HashSet<String> {
     let mut root: HashMap<String, String> = HashMap::new();
     let mut dynamic = HashSet::new();
+    let mut dyn_ptrs = HashSet::new();
     for (_, raw) in body {
         let (_, Some((v, rhs))) = split(raw) else {
             continue;
@@ -74,12 +75,19 @@ pub(crate) fn scan(body: &[(usize, String)]) -> HashSet<String> {
             }
         } else if op == "getelementptr" {
             let base = ps.get(1).and_then(|b| crate::line::operand(b));
-            let Some(r) = base.and_then(|(_, b)| root.get(&b).cloned()) else {
+            let Some(r) = base
+                .as_ref()
+                .filter(|(s, _)| *s == '%')
+                .and_then(|(_, b)| root.get(b).cloned())
+            else {
                 continue;
             };
             let at_run_time = ps.get(2).is_some_and(|i| i.contains('%'));
             if at_run_time && ps.len() == 3 && ps[0] == "inbounds nuw i8" {
                 dynamic.insert(r.clone());
+                dyn_ptrs.insert(v.clone());
+            } else if base.is_some_and(|(_, b)| dyn_ptrs.contains(&b)) {
+                dyn_ptrs.insert(v.clone());
             }
             root.insert(v, r);
         }
@@ -93,14 +101,18 @@ pub(crate) fn scan(body: &[(usize, String)]) -> HashSet<String> {
         };
         let rhs = def.as_ref().map(|d| d.1);
         let fine = match rhs {
-            Some(r) => [
-                "alloca ",
-                "getelementptr ",
-                "load i8, ptr ",
-                "load i32, ptr ",
-            ]
-            .iter()
-            .any(|p| r.starts_with(p)),
+            Some(r_rhs) if r_rhs.starts_with("load ") => {
+                let ps = crate::parse::parts(r_rhs.trim_start_matches("load "));
+                let ptr_dyn = ps
+                    .get(1)
+                    .and_then(|p| crate::line::operand(p))
+                    .is_some_and(|(s, n)| s == '%' && dyn_ptrs.contains(&n));
+                !ptr_dyn
+                    && (r_rhs.starts_with("load i8, ptr ") || r_rhs.starts_with("load i32, ptr "))
+            }
+            Some(r_rhs) => ["alloca ", "getelementptr "]
+                .iter()
+                .any(|p| r_rhs.starts_with(p)),
             None => {
                 let stored = text
                     .strip_prefix("store i8 ")

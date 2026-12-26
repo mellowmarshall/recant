@@ -39,6 +39,8 @@ pub(crate) enum Kind {
     Word,
     /// A 64-bit word (#998).
     Wide,
+    /// A 16-bit half-word (`crate::local_array`).
+    Half,
     /// A byte cell (`crate::local_cells`).
     Cell,
 }
@@ -48,6 +50,7 @@ impl Kind {
         match self {
             Kind::Word => "i32",
             Kind::Wide => "i64",
+            Kind::Half => "i16",
             Kind::Cell => "i8",
         }
     }
@@ -56,6 +59,7 @@ impl Kind {
         match self {
             Kind::Word => 4,
             Kind::Wide => 8,
+            Kind::Half => 2,
             Kind::Cell => 1,
         }
     }
@@ -66,6 +70,7 @@ impl Kind {
 struct Exit {
     words: HashMap<u32, String>,
     wide: HashMap<u32, String>,
+    halves: HashMap<u32, String>,
     cells: HashMap<u32, String>,
     inherit: bool,
     touched: Vec<(u32, u32)>,
@@ -163,6 +168,7 @@ impl Pass {
                 .map(|l| Exit {
                     words: l.words.clone(),
                     wide: l.wide.clone(),
+                    halves: l.halves.clone(),
                     cells: l.cells.clone(),
                     inherit: l.inherit,
                     touched: l.touched.clone(),
@@ -185,6 +191,7 @@ impl Pass {
         for l in &mut self.locals {
             l.words.clear();
             l.wide.clear();
+            l.halves.clear();
             l.cells.clear();
             l.touched.clear();
             l.inherit = true;
@@ -252,6 +259,7 @@ impl Pass {
         };
         let set = match kind {
             Kind::Word => x.words.get(&off).cloned(),
+            Kind::Half => x.halves.get(&off).cloned(),
             Kind::Cell => x.cells.get(&off).cloned(),
             Kind::Wide => x.wide.get(&off).cloned().or_else(|| {
                 let zero = |w: u32| x.words.get(&w).is_some_and(|v| v == "0");

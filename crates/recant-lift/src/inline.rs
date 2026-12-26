@@ -76,14 +76,15 @@ fn label(raw: &str) -> Option<String> {
 /// module's panic functions): panic-only setup dropped and the gate with
 /// calls taken, each call inlined, then the gate again on the inlined
 /// text (in the module with the function's lines replaced by it) with no
-/// call taken. The lines, the `define` line first.
-pub(crate) fn stages(
+/// call taken. Returns the lines (`define` first) and whether any call was
+/// inlined.
+pub(crate) fn stages_info(
     index: &ModuleIndex<'_>,
     start: usize,
     body: &[&str],
     target: Target,
     noreturn: &[String],
-) -> Result<Vec<String>, Fail> {
+) -> Result<(Vec<String>, bool), Fail> {
     let clean = crate::panic_alloca::rewrite(body, noreturn, target);
     let gated: Vec<String> = match clean {
         Some(ls) => ls,
@@ -93,12 +94,12 @@ pub(crate) fn stages(
     let has_call = crate::gate::function(index, start + 1, &refs, body, target, true)?;
     crate::gate_decl::dropped(index, start + 1, body, &gated, target)?;
     if !has_call {
-        return Ok(gated);
+        return Ok((gated, false));
     }
     let text = inline(index, start + 1, &refs, target, noreturn)?;
     let lines: Vec<&str> = text.iter().map(String::as_str).collect();
     crate::gate::function(index, start + 1, &lines, &lines, target, false)?;
-    Ok(text)
+    Ok((text, true))
 }
 
 /// The text of function `@symbol` of module `ir` after the inliner
@@ -106,12 +107,16 @@ pub(crate) fn stages(
 /// line first; `Err` at the line refused. recant-smt's inliner writes the
 /// same text (the parity test).
 pub fn inlined(ir: &str, symbol: &str) -> Result<Vec<String>, (usize, String)> {
+    inlined_info(ir, symbol).map(|(lines, _)| lines)
+}
+
+pub(crate) fn inlined_info(ir: &str, symbol: &str) -> Result<(Vec<String>, bool), (usize, String)> {
     let gated = crate::gate_text::gate(ir)?;
     let index = gated.index();
     let def = index
         .find_define_by_sym(symbol)
         .ok_or((0, format!("no function `@{symbol}`")))?;
-    stages(
+    stages_info(
         index,
         def.start,
         &index.lines()[def.start..=def.end],
@@ -152,16 +157,11 @@ impl Inliner<'_, '_> {
     ) -> Result<Vec<Line>, Fail> {
         let entry = entries(&body, self.target)?;
         let mut k = 0;
-        while let Some(i) = body
-            .iter()
-            .position(|(_, l)| tokens(l, self.target).is_some_and(|(p, _)| p == "call"))
-        {
-            let (n, toks) = (
-                body[i].0,
-                tokens(&body[i].1, self.target)
-                    .map(|g| g.1)
-                    .unwrap_or_default(),
-            );
+        while let Some(i) = body.iter().position(|(_, l)| {
+            tokens(l, self.target).is_some_and(|(p, _)| p == "call" || p == "call_arr")
+        }) {
+            let (prod, toks) = tokens(&body[i].1, self.target).unwrap_or(("", Vec::new()));
+            let n = body[i].0;
             let f = crate::gate_call::callee(&toks)
                 .unwrap_or_default()
                 .to_string();
@@ -174,13 +174,30 @@ impl Inliner<'_, '_> {
                     format!("a call of `@{f}` past {MAX_INLINE_DEPTH} calls deep"),
                 ));
             }
-            let callee = self.callee(n, &f)?;
+            let value_call = prod == "call_arr";
+            let callee = self.callee(n, &f, value_call)?;
+            let call_args = crate::gate_call::arguments(&toks);
+            let def_toks = tokens(&callee[0].1, self.target)
+                .map(|g| g.1)
+                .unwrap_or_default();
+            let ps = params(&def_toks);
+            if call_args.len() != ps.len() || call_args.iter().zip(&ps).any(|(a, p)| a.1 != p.1) {
+                return Err((
+                    n,
+                    "arguments that are not the callee's parameters in number and type".into(),
+                ));
+            }
+            crate::inline_arr::verify_call(&body, i, &callee[0].1, self.target)?;
             stack.push(f);
             let callee = self.expand(callee, depth + 1, stack)?;
             stack.pop();
             let site = self.site;
             self.site += 1;
-            body = splice(&body, i, &callee, (site, entry[k]), self.target)?;
+            body = if value_call {
+                crate::inline_val::splice_value(&body, i, &callee, (site, entry[k]), self.target)?
+            } else {
+                splice(&body, i, &callee, (site, entry[k]), self.target)?
+            };
             if body.len() > MAX_INLINE_LINES {
                 return Err((
                     n,
@@ -193,7 +210,7 @@ impl Inliner<'_, '_> {
     }
 
     /// The lines of callee `@f` (called on module line `n`), gated whole.
-    fn callee(&self, n: usize, f: &str) -> Result<Vec<Line>, Fail> {
+    fn callee(&self, n: usize, f: &str, value_call: bool) -> Result<Vec<Line>, Fail> {
         let def_entry = self.index.find_define_by_sym(f).ok_or((
             n,
             format!("the callee `@{f}` is no function the module defines"),
@@ -220,7 +237,11 @@ impl Inliner<'_, '_> {
         if noreturn {
             return why("a `noreturn` function");
         }
-        if def
+        if value_call {
+            if crate::inline_val::ret_type(&def).is_none() {
+                return why("no integer result");
+            }
+        } else if def
             .iter()
             .position(|t| matches!(t, Tok::Global(_)))
             .and_then(|g| def.get(g - 1))
@@ -242,7 +263,7 @@ fn entries(body: &[Line], target: Target) -> Result<Vec<bool>, Fail> {
         if let Some(b) = label(l) {
             first.get_or_insert(b.clone());
             block = Some(b);
-        } else if tokens(l, target).is_some_and(|(p, _)| p == "call") {
+        } else if tokens(l, target).is_some_and(|(p, _)| p == "call" || p == "call_arr") {
             match &block {
                 Some(b) => out.push(Some(b) == first.as_ref()),
                 None => return Err((*n, "a call in a block with no label".to_string())),

@@ -61,6 +61,7 @@ use crate::llvm::{Bin, Function, Op, Operand, Pred, Term};
 use crate::relation::Header;
 
 mod bits;
+mod input;
 mod odd;
 mod rem;
 mod slice;
@@ -152,6 +153,18 @@ pub enum Form {
         /// Why the length is not 0, in words.
         nonzero: String,
     },
+    /// A counter from 0 by 1 to a statically upper-bounded, non-zero input
+    /// limit (`input`, #483): at most `cap` passes.
+    InputBound {
+        /// The counter phi.
+        phi: String,
+        /// The bounded limit its next value is compared with.
+        bound: String,
+        /// The proven static upper bound on `bound`.
+        cap: u32,
+        /// Why the bound is not 0, in words.
+        nonzero: String,
+    },
 }
 
 /// A fact of two words (#463, `trips/bits.rs`): where the one-word loop
@@ -214,14 +227,18 @@ pub(crate) fn whole(f: &Function, trips: &[Trip]) -> Option<Whole> {
 
 /// The statement of each in-place loop of `f` among `headers` (the marks
 /// of unrolled iterations have none).
-pub(crate) fn state(f: &Function, headers: &[Header]) -> Vec<Trip> {
+pub(crate) fn state(
+    f: &Function,
+    headers: &[Header],
+    ranges: &crate::bound_facts::Ranges,
+) -> Vec<Trip> {
     headers
         .iter()
         .filter(|h| h.iteration.is_none())
         .map(|h| Trip {
             block: h.block.clone(),
             counter: h.counter,
-            passes: count(f, headers, h),
+            passes: count_with(f, headers, h, ranges),
         })
         .collect()
 }
@@ -236,10 +253,14 @@ pub fn restate(
     headers: &[Header],
 ) -> Result<Vec<Trip>, crate::Error> {
     let mut g = crate::parse::function(ir, name)?;
+    let ranges = ir
+        .lines()
+        .nth(g.line.saturating_sub(1))
+        .map_or_else(Default::default, crate::bound_facts::parse_ranges);
     for u in &l.unrolled {
         g = crate::unroll::unroll(&g, &crate::unroll::find(&g, &u.block)?, u.times)?;
     }
-    Ok(state(&g, headers))
+    Ok(state(&g, headers, &ranges))
 }
 
 /// A counter of the loop: its phi, start, step, width and the value of
@@ -257,13 +278,22 @@ struct Counter<'a> {
 /// (`rem`), or else, when a word of the loop is shifted right by one, the
 /// word shifted until it is odd (`odd`, its reason then).
 pub fn count(f: &Function, headers: &[Header], h: &Header) -> Result<Count, String> {
+    count_with(f, headers, h, &Default::default())
+}
+
+fn count_with(
+    f: &Function,
+    headers: &[Header],
+    h: &Header,
+    ranges: &crate::bound_facts::Ranges,
+) -> Result<Count, String> {
     let label = h.block.as_str();
     let blk = f
         .blocks
         .iter()
         .find(|b| b.label == label)
         .ok_or_else(|| format!("no block `%{label}`"))?;
-    match counter(f, blk, &h.facts) {
+    match counter(f, blk, &h.facts, ranges) {
         Err(_) if odd::shifts(blk) => odd::count(f, headers, blk, &h.facts),
         by => by,
     }
@@ -275,6 +305,7 @@ fn counter(
     f: &Function,
     blk: &crate::llvm::Block,
     facts: &[(String, bool)],
+    ranges: &crate::bound_facts::Ranges,
 ) -> Result<Count, String> {
     let label = blk.label.as_str();
     let Term::CondBr(Operand::Local(c), t, _) = &blk.term else {
@@ -356,9 +387,12 @@ fn counter(
                         .unwrap_or_else(|| rem::count(f, blk, facts, k, y))
                     {
                         Ok(found) => bound = Some(found),
-                        Err(e) => no.push(format!(
-                            "it compares `%{x}` with `%{y}`, no constant, and no remainder bound: {e}"
-                        )),
+                        Err(e) => match input::count(f, blk, facts, k, y, ranges) {
+                            Some(found) => bound = Some(found),
+                            None => no.push(format!(
+                                "it compares `%{x}` with `%{y}`, no constant, and no remainder bound: {e}"
+                            )),
+                        },
                     },
                     None => no.push(format!("it compares `%{x}` with `%{y}`, no constant")),
                 }

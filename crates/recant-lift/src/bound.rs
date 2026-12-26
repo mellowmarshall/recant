@@ -118,7 +118,11 @@ pub enum Steps {
 
 /// The bound on the iterations of loop `lp` of `f`, if a rule gives one,
 /// with the steps it proposes.
-pub(crate) fn bound(f: &Function, lp: &Loop) -> Option<(usize, Option<Steps>)> {
+pub(crate) fn bound(
+    f: &Function,
+    lp: &Loop,
+    ranges: &crate::bound_facts::Ranges,
+) -> Option<(usize, Option<Steps>)> {
     trips(f, lp)
         .or_else(|| crate::bound_wide::shifted(f, lp))
         .or_else(|| shifted(f, lp).map(|(_, n)| n).min())
@@ -127,6 +131,7 @@ pub(crate) fn bound(f: &Function, lp: &Loop) -> Option<(usize, Option<Steps>)> {
         .or_else(|| newton(f, lp).map(|s| (levels(&s), Some(s))))
         .or_else(|| euclid(f, lp).map(|s| (levels(&s), Some(s))))
         .or_else(|| crate::bound_slice::counted(f, lp).map(|n| (n, None)))
+        .or_else(|| crate::bound_input::counted(f, lp, ranges).map(|n| (n, None)))
 }
 
 /// The iterations the steps `s` give: one per level.

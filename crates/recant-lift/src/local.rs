@@ -80,6 +80,7 @@ pub(crate) struct Local {
     pub(crate) bytes: u32,
     pub(crate) words: HashMap<u32, String>,
     pub(crate) wide: HashMap<u32, String>,
+    pub(crate) halves: HashMap<u32, String>,
     /// #1017 (`crate::local_region`): whether a byte nothing in this block
     /// has set or unset holds what it held at the block's entry, and the
     /// byte ranges this block has set or unset.
@@ -96,6 +97,7 @@ impl Local {
     fn unset(&mut self) {
         self.words.clear();
         self.wide.clear();
+        self.halves.clear();
         self.cells.clear();
         self.inherit = false;
     }
@@ -128,6 +130,11 @@ pub(crate) struct Pass {
     pub(crate) dyn_ptrs: HashMap<String, (usize, String, String)>,
     /// The arrays read as byte cells (`crate::local_cells::scan`).
     pub(crate) cell_arrays: HashSet<String>,
+    pub(crate) arr_by_name: HashMap<String, crate::local_array_scan::ArraySpec>,
+    pub(crate) arr_specs: HashMap<usize, crate::local_array_scan::ArraySpec>,
+    pub(crate) arr_dyn_ptrs: HashMap<String, crate::local_array::DynPtr>,
+    pub(crate) idx_bounds: crate::local_bounds::IndexBounds,
+    pub(crate) cur_block: String,
 }
 
 /// The `%` names of every line of the function (`def` its `define` line)
@@ -179,7 +186,8 @@ pub(crate) fn rewrite(def: &str, body: &[(usize, String)], target: Target) -> Re
         refused: None,
     };
     let has_alloca = body.iter().any(|(_, l)| l.contains(" alloca "));
-    if !has_alloca && !body.iter().any(|(_, l)| l.contains("@llvm.memcpy.")) {
+    let has_memcpy = body.iter().any(|(_, l)| l.contains("@llvm.memcpy."));
+    if !has_alloca && !has_memcpy {
         return same();
     }
     // every name of the function, read by LLVM's rule (or the reason not):
@@ -203,10 +211,16 @@ pub(crate) fn rewrite(def: &str, body: &[(usize, String)], target: Target) -> Re
             return r;
         }
     };
+    let cell_arrays = crate::local_cells::scan(body);
+    let arr_by_name = crate::local_array_scan::scan(body, &cell_arrays);
+    let idx_bounds = if arr_by_name.is_empty() {
+        Default::default()
+    } else {
+        crate::local_bounds::IndexBounds::analyze(def, body)
+    };
     let mut p = Pass {
         locals: Vec::new(),
         ptrs: HashMap::new(),
-        // a copy's names are none of the function's (`function_names`)
         defined,
         copied: 0,
         out: Vec::new(),
@@ -216,7 +230,12 @@ pub(crate) fn rewrite(def: &str, body: &[(usize, String)], target: Target) -> Re
         touched_word: false,
         region: crate::local_region::Region::default(),
         dyn_ptrs: HashMap::new(),
-        cell_arrays: crate::local_cells::scan(body),
+        cell_arrays,
+        arr_by_name,
+        arr_specs: HashMap::new(),
+        arr_dyn_ptrs: HashMap::new(),
+        idx_bounds,
+        cur_block: String::new(),
     };
     let mut failed = None;
     let lines = body.iter().map(|(n, l)| (*n, l.as_str()));
@@ -249,6 +268,7 @@ pub(crate) fn rewrite(def: &str, body: &[(usize, String)], target: Target) -> Re
     // function at that line
     if has_alloca
         && !p.touched_word
+        && (has_memcpy || failed.is_none())
         && let Some(refused) = narrow(def, body, target)
     {
         let mut r = same();
@@ -301,9 +321,9 @@ impl Pass {
         let text = crate::line::text(raw).unwrap_or_default().trim();
         if !raw.starts_with(char::is_whitespace) {
             if let Some(label) = text.strip_suffix(':') {
-                // a new block: a word set in another block is read here
-                // through the blocks before it (`crate::local_region`)
-                self.enter_block(label.trim_matches('"'), n);
+                let lbl = label.trim_matches('"');
+                self.cur_block = lbl.to_string();
+                self.enter_block(lbl, n);
             }
             self.out.push((n, raw.to_string()));
             return Ok(());
@@ -315,39 +335,44 @@ impl Pass {
         let (op, rest) = rhs.split_once(' ').unwrap_or((rhs, ""));
         let ps = parts(rest);
         match (op, name) {
-            ("alloca", Some(v)) => {
-                let bytes = ps
-                    .first()
-                    .and_then(|t| t.strip_prefix('['))
-                    .and_then(|t| t.strip_suffix(" x i8]"));
-                match (ps.len(), bytes.and_then(|b| b.trim().parse::<u32>().ok())) {
-                    (2, Some(bytes)) if ps[1].starts_with("align ") => {
-                        self.ptrs.insert(v.clone(), (self.locals.len(), 0));
-                        let local = Local {
-                            cell: self.cell_arrays.contains(&v),
-                            name: v,
-                            line: n,
-                            bytes,
-                            words: HashMap::new(),
-                            wide: HashMap::new(),
-                            inherit: false,
-                            touched: Vec::new(),
-                            cells: HashMap::new(),
-                        };
-                        self.locals.push(local);
-                        Ok(())
+            ("alloca", Some(v)) => match crate::local_array_scan::parse_alloca(&ps) {
+                Some(layout) => {
+                    let idx = self.locals.len();
+                    if let Some(&spec) = self.arr_by_name.get(&v) {
+                        self.arr_specs.insert(idx, spec);
                     }
-                    _ => Err((None, format!("`%{v} = {rhs}` is no local array of bytes"))),
+                    self.ptrs.insert(v.clone(), (idx, 0));
+                    let local = Local {
+                        cell: self.cell_arrays.contains(&v),
+                        name: v,
+                        line: n,
+                        bytes: layout.total_bytes,
+                        words: HashMap::new(),
+                        wide: HashMap::new(),
+                        halves: HashMap::new(),
+                        inherit: false,
+                        touched: Vec::new(),
+                        cells: HashMap::new(),
+                    };
+                    self.locals.push(local);
+                    Ok(())
                 }
-            }
+                None => Err((None, format!("`%{v} = {rhs}` is no local array of bytes"))),
+            },
             ("getelementptr", Some(v)) if ps.get(1).and_then(|b| self.at(b)).is_some() => {
                 self.gep(v, &ps)
+            }
+            ("load", Some(v)) if ps.get(1).is_some_and(|b| self.arr_dyn_at(b).is_some()) => {
+                self.array_load_dyn(n, &v, &ps)
             }
             ("load", Some(v)) if ps.get(1).and_then(|b| self.at(b)).is_some() => {
                 match self.load(n, &v, &ps)? {
                     true => Ok(()),
                     false => self.call(n, raw, rhs),
                 }
+            }
+            ("store", None) if ps.get(1).is_some_and(|b| self.arr_dyn_at(b).is_some()) => {
+                self.array_store_dyn(n, &ps)
             }
             ("store", None) if ps.get(1).is_some_and(|b| self.dyn_at(b).is_some()) => {
                 self.cell_store_at(n, &ps)
@@ -430,6 +455,7 @@ impl Pass {
         names.into_iter().find_map(|(sigil, x)| {
             let ptr = self.ptrs.get(&x).map(|at| at.0);
             ptr.or_else(|| self.dyn_ptrs.get(&x).map(|at| at.0))
+                .or_else(|| self.arr_dyn_ptrs.get(&x).map(|at| at.local))
                 .filter(|_| sigil == '%')
                 .map(|at| (at, x))
         })

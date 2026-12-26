@@ -57,16 +57,39 @@ pub(crate) fn callees(
     stack: &[String],
     lift: LiftCallee<'_>,
 ) -> Result<Vec<Callee>, Error> {
+    callees_with(f, stack, lift, false)
+}
+
+pub(crate) fn non_self_callees(
+    f: &Function,
+    stack: &[String],
+    lift: LiftCallee<'_>,
+) -> Result<Vec<Callee>, Error> {
+    callees_with(f, stack, lift, true)
+}
+
+fn callees_with(
+    f: &Function,
+    stack: &[String],
+    lift: LiftCallee<'_>,
+    skip_self: bool,
+) -> Result<Vec<Callee>, Error> {
     let mut out: Vec<Callee> = Vec::new();
     let mut inner = stack.to_vec();
     inner.push(f.name.clone());
     for (sym, line) in called(f) {
+        if skip_self && crate::parse::names(&sym, &f.name) {
+            continue;
+        }
         let refuse = |construct: String| Error::Unsupported {
             func: f.name.clone(),
             line,
             construct,
         };
-        if inner.contains(&sym) {
+        if inner
+            .iter()
+            .any(|s| crate::parse::names(&sym, s) || crate::parse::names(s, &sym))
+        {
             return Err(refuse(format!("a recursive call of `@{sym}`")));
         }
         if out.iter().any(|c| c.symbol == sym) {

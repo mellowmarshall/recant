@@ -58,17 +58,18 @@ pub(crate) fn pre_wide(
         line,
         construct,
     };
-    let lines =
-        crate::inline::stages(index, start, body, target, index.noreturn()).map_err(refuse)?;
+    let (lines, inlined_any) =
+        crate::inline::stages_info(index, start, body, target, index.noreturn()).map_err(refuse)?;
     let mut iter = lines.into_iter();
     let head = iter.next().unwrap_or_default();
     let mut numbered: Vec<(usize, String)> = (start + 2..).zip(iter).collect();
     if let Some(sw) = crate::switch_lower::rewrite(&head, &numbered).map_err(refuse)? {
         numbered = sw;
     }
-    // fixed arrays walked on their constants (`crate::fixed`, #1031)
     let mut joined = false;
-    if let Some(walked) = crate::fixed::rewrite(ir, &head, &numbered, target).map_err(refuse)? {
+    if let Some(walked) =
+        crate::fixed::rewrite(ir, &head, &numbered, target, inlined_any).map_err(refuse)?
+    {
         numbered = walked;
     } else if let Some(j) = crate::tag_join::rewrite(&head, &numbered, target).map_err(refuse)? {
         // a tagged return slot written by its arms (`crate::tag_join`, #1211)

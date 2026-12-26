@@ -45,6 +45,7 @@ fn pointer(c: &mut Cur) -> bool {
     if !c.w("ptr noalias nofree noundef") {
         return false;
     }
+    c.opt("nonnull");
     c.opt("readonly");
     c.attempt(|c| {
         c.w("sret") && c.p('(') && c.p('[') && c.nat() && c.w("x i8") && c.p(']') && c.p(')')
@@ -135,17 +136,76 @@ pub(crate) fn arguments(t: &[Tok]) -> Vec<(Tok, String)> {
         .collect()
 }
 
-/// `call void @f(P, ...) #N` (module doc).
+/// `[tail] call [fastcc] void @f(P, ...) #N` (module doc; `fastcc` requires a
+/// pointer argument, and `tail` requires `fastcc`).
 pub(crate) fn call(c: &mut Cur) -> bool {
-    let callee = c.w("call void")
+    let tail = c.attempt(|c| c.w("tail"));
+    if !c.w("call") {
+        return false;
+    }
+    let fast = c.attempt(|c| c.w("fastcc"));
+    let callee = c.w("void")
         && c.next(|t| {
             matches!(t, Tok::Global(n) if !n.starts_with("llvm.") && n != "rust_eh_personality")
         });
-    let mut more = callee && c.p('(') && argument(c);
-    while more && c.p(',') {
-        more = argument(c);
+    if !(callee && c.p('(')) {
+        return false;
     }
-    more && c.p(')') && c.next(|t| matches!(t, Tok::Group(_)))
+    let mut has_ptr = false;
+    let mut arg = |c: &mut Cur| {
+        if c.attempt(pointer) {
+            has_ptr = true;
+            true
+        } else {
+            argument(c)
+        }
+    };
+    let mut more = arg(c);
+    while more && c.p(',') {
+        more = arg(c);
+    }
+    (!tail || fast)
+        && (!fast || has_ptr)
+        && more
+        && c.p(')')
+        && c.next(|t| matches!(t, Tok::Group(_)))
+}
+
+/// `%v = [tail] call [fastcc] [noundef] [zeroext] iW @f(P, ...) #N` with at
+/// least one pointer argument (#507).
+pub(crate) fn call_arr(c: &mut Cur) -> bool {
+    if !(c.def() && c.opt("tail") && c.w("call")) {
+        return false;
+    }
+    c.opt("fastcc");
+    c.opt("noundef");
+    let ext = c.attempt(|c| c.w("zeroext"));
+    let Some(w @ (1 | 8 | 16 | 32 | 64)) = c.ty_int() else {
+        return false;
+    };
+    if w >= 32 && ext {
+        return false;
+    }
+    let callee = c.next(
+        |t| matches!(t, Tok::Global(n) if !n.starts_with("llvm.") && n != "rust_eh_personality"),
+    );
+    if !(callee && c.p('(')) {
+        return false;
+    }
+    let mut has_ptr = false;
+    let mut arg = |c: &mut Cur| {
+        if c.attempt(pointer) {
+            has_ptr = true;
+            true
+        } else {
+            argument(c)
+        }
+    };
+    let mut more = arg(c);
+    while more && c.p(',') {
+        more = arg(c);
+    }
+    has_ptr && more && c.p(')') && c.next(|t| matches!(t, Tok::Group(_)))
 }
 
 /// The local names a `call` line uses, each at its argument's first token
@@ -189,12 +249,12 @@ pub(crate) fn check(
     let lines = index.lines();
     let mut seen_groups: HashSet<&str> = HashSet::new();
     for (k, (p, toks)) in gated.iter().enumerate() {
-        if *p != "call" && *p != "scall" {
+        if *p != "call" && *p != "call_arr" && *p != "scall" {
             continue;
         }
         let at = first + k;
         let f = callee(toks).unwrap_or_default();
-        if !calls && *p == "call" {
+        if !calls && (*p == "call" || *p == "call_arr") {
             return Err((at, format!("{LEFT}: `@{f}`")));
         }
         if !index.has_define_named(f) {

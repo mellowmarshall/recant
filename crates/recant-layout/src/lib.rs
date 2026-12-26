@@ -41,6 +41,8 @@ pub mod klayout;
 pub mod ladder;
 pub mod lane_plan;
 pub mod m5_channel;
+pub mod macro_svg;
+pub mod macro_tile;
 pub mod negotiate;
 pub mod negotiate_net;
 mod negotiate_types;

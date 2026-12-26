@@ -455,3 +455,35 @@ sub-islands (`Mul`, `Mem`, `Add`, `Shift`; UNCALIBRATED `[I]` weights: no
 `#23` gate criterion covers them). Every transformed module is guarded by `Dag::verify_order`,
 `wf::check`, `park::check`, and forward and backward sampled interpreter
 agreement (`sample`). Pass 3 is opt-in and does not alter `pipeline::optimize`.
+
+## Extended target optimization and benchmark
+
+`target_opt::optimize_for_target_extended` tries a bounded expansion of
+single-block leaves, cancels independent inverse operations and recognizes
+three-XOR exchanges before target extraction. The default pipeline stays
+unchanged. The inliner visits original calls once, copies at most 16
+instructions per leaf and spends at most 256 instruction slots per module.
+An empty call costs one slot. It retains calls with permuted store tuples,
+control flow, nested calls, erasure or I/O horizons. The inverse of a leaf
+comes from MIR inversion. Both passes check SSA and charge safety. An
+unproven parked access leaves the standalone passes unchanged and the
+target API returns a park conflict.
+
+Run `cargo run -p recant-opt --example opt_bench -- --json` or use
+`--markdown`. The example supplies lowered cases to
+`opt_bench_report::run_opt_bench_suite`. Instruction and swap counts cover
+all static bodies including retained procedures. PISA-T prices use backend
+size with the existing R-MIR fallback. RTWO is an uncalibrated eight-phase
+S2LAL estimate. At fixed period the evaluation window halves relative to
+four phases, so the ramp model uses RC/T of 80 instead of 40 parts per
+thousand. Optical crossings cost 2 with zero active depth. Prices are
+comparable within a profile.
+
+Each row requires exact forward and backward interpreter comparisons and
+passing L1–L5 and L8 verdicts on the original and optimized programs.
+L6 and L7 are lowered before MIR. L8 uses paired stores varying one input
+word, including the initial output accumulator `y0r` for the FFT. Its
+input samples are public because the static audit finds a branch dependency
+for secret `x0r`. The null and division probes separately check both stop
+reasons and full stopped stores in each direction. These finite checks
+cover the supplied inputs.

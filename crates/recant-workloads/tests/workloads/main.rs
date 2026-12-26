@@ -37,6 +37,7 @@ mod dsp_xcorr;
 mod ekf_linear;
 mod ekf_q16;
 mod ekf_range_bearing;
+mod native_bench;
 mod pid_f64;
 mod pid_fixed;
 mod q16_scalar;

@@ -1,0 +1,8 @@
+edition "2027"
+acc: q32
+x: q32
+gain: q32
+
+fn main() {
+  acc += qmul(x, gain)
+}

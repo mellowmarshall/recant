@@ -1,0 +1,12 @@
+edition "2027"
+a: [u32; 16]
+
+fn main() {
+  for i in 1..16 {
+    local prev: u32 = 0 {
+      prev ^= a[i - 1]
+      a[i] += prev
+      prev ^= a[i - 1]
+    } delocal prev = 0
+  }
+}

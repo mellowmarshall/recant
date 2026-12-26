@@ -88,6 +88,8 @@ pub mod inflate;
 pub mod lz77;
 #[cfg(feature = "std")]
 pub mod matrix;
+#[cfg(feature = "std")]
+pub mod native_bench;
 pub mod pid;
 pub mod poly1305;
 pub mod q16;

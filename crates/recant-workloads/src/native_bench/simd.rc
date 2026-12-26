@@ -1,0 +1,9 @@
+edition "2027"
+a: simd<u32, 4>
+b: simd<u32, 4>
+
+fn main() {
+  a += b
+  rotl_lanes(a, 1)
+  b ^= a
+}

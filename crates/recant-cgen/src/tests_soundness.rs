@@ -44,7 +44,7 @@ fn fork(region: Region, cond: Expr, t: u32, e: u32, vs: &[u32]) -> Link {
     })
 }
 
-fn compile_strict(
+pub(super) fn compile_strict(
     tag: &str,
     c_src: &str,
     extra: &[&str],

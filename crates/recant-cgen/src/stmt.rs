@@ -263,6 +263,7 @@ impl<'v, 'a> Body<'v, 'a> {
             restore.resize_with(ns.len(), || None);
             (start, end, restore)
         };
+        self.lane_checks(&ns[from..to])?;
         let mut fused = 0;
         for k in from..to {
             let n = &ns[k];
@@ -272,9 +273,25 @@ impl<'v, 'a> Body<'v, 'a> {
             }
             let at_start = start.get(k).copied().flatten();
             let at_end = end.get(k).copied().unwrap_or(false);
+            if !at_end
+                && matches!(n, Node::Instr(Instr::Mem { .. }))
+                && let Some(len) = self.lane_run(
+                    &ns[k..to],
+                    start.get(k..to).unwrap_or(&[]),
+                    end.get(k..to).unwrap_or(&[]),
+                )?
+            {
+                fused = len - 1;
+                continue;
+            }
             if at_start.is_none() && !at_end && empty_if(n) {
                 let s_tail = start.get(k..to).unwrap_or(&[]);
                 let e_tail = end.get(k..to).unwrap_or(&[]);
+                if let Some(w) = crate::zero::checked_var(n, self.vars)?
+                    && self.zero_vars.contains(&w)
+                {
+                    continue;
+                }
                 let zero = crate::zero::run(&ns[k..to], s_tail, e_tail, self.vars)?;
                 if let Some((len, words)) = zero {
                     self.zero_checks(&words);

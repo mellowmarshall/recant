@@ -130,6 +130,26 @@ fn q32_signed_product() {
 }
 
 #[test]
+fn backward_c99_products_require_the_rounding_bit() {
+    for (format, bias, frac) in [(Fixed::Q16, "+ 32768u", 16), (Fixed::Q32, "+ 1u", 32)] {
+        let m = lower(&product(format));
+        let c = wf::check(&m).unwrap();
+        let mut emitted = recant_cgen::emit(&m, 0).unwrap();
+        let backward = emitted.rfind("void rc_main_b(").unwrap();
+        let at = backward + emitted[backward..].find(bias).unwrap();
+        emitted.replace_range(at..at + bias.len(), "+ 0u");
+        let config = Config {
+            fixed: Some(format),
+            ..Config::default()
+        };
+        let cex = refuted(ed::c99(&c, &emitted, &config).unwrap());
+        let a = word(&cex, "b0");
+        let b = word(&cex, if format == Fixed::Q16 { "b1" } else { "b2" });
+        assert_ne!((a * b) & (1 << (frac - 1)), 0);
+    }
+}
+
+#[test]
 fn truncating_products_have_concrete_rounding_witnesses() {
     for (format, frac) in [(Fixed::Q16, 16), (Fixed::Q32, 32)] {
         let m = lower(&product(format));

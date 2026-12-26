@@ -4,8 +4,10 @@ mod bounds;
 mod counted;
 mod cswap;
 mod expr;
+mod fixed;
 mod footprint;
 mod instr;
+mod lanes;
 mod memory;
 mod memzero;
 mod scratch;
@@ -25,6 +27,8 @@ mod zero;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_native;
 #[cfg(test)]
 mod tests_opt;
 #[cfg(test)]

@@ -1,6 +1,7 @@
 #![doc = "64-bit C for the lane forms of `wide_forms`: a lane pair as one `uint64_t` expression, and the equality, ordered comparison, high product and high sum words as one 64-bit operation. Each rule is an identity on every word its operands can hold, so the C gives the bits the lanes give."]
 
 use crate::expr::c_with;
+use crate::fixed::{rounded_wide, rounded_word};
 use crate::scratch::Locals;
 use crate::vars::Vars;
 use crate::wide_forms::{self as forms, Pair, SIGN, lit};
@@ -116,7 +117,15 @@ pub(crate) fn pair_with(
     locals: &Locals,
 ) -> Result<Lifted, String> {
     if !lo.can_assert() && !hi.can_assert() {
-        for rule in [carried, product, shifted, wide_pair_expr, sign_ext, bitwise] {
+        for rule in [
+            rounded_wide,
+            carried,
+            product,
+            shifted,
+            wide_pair_expr,
+            sign_ext,
+            bitwise,
+        ] {
             if let Some(c) = rule(lo, hi, vars, locals)? {
                 return Ok(Lifted { c, gain: true });
             }
@@ -355,6 +364,9 @@ pub(crate) fn word_with(e: &Expr, vars: &Vars, locals: &Locals) -> Result<Option
         return Ok(Some(s));
     }
     if let Some(s) = high_product(e, vars, locals)? {
+        return Ok(Some(s));
+    }
+    if let Some(s) = rounded_word(e, vars, locals)? {
         return Ok(Some(s));
     }
     high_sum(e, vars, locals)

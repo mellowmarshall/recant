@@ -57,6 +57,7 @@ pub mod chart;
 pub mod clock_view;
 pub mod energy_view;
 pub mod markup;
+pub mod optical_svg;
 pub mod page;
 pub mod palette;
 pub mod report;

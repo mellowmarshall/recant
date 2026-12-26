@@ -10,6 +10,7 @@ mod order;
 mod pebble;
 mod pebble_calibrated;
 mod pebble_calls;
+mod pebble_compare;
 mod pebble_park;
 mod pebble_target;
 mod reading;

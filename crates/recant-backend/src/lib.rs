@@ -1,5 +1,9 @@
 #![doc = include_str!("../README.md")]
 
+pub mod bounds_guard;
+mod bounds_guard_plan;
+pub mod bounds_report;
+mod bounds_report_format;
 pub mod cancel;
 mod compile;
 mod compile_par;
@@ -28,6 +32,7 @@ mod spill_run;
 pub mod worst;
 pub mod zeros;
 
+pub use bounds_guard::{BoundsGuardMode, CompileOptions};
 use recant_emu::asm::Program;
 use recant_mir::invert;
 use recant_mir::ir::{Dir, Instr, Module, Proc};
@@ -316,7 +321,13 @@ impl Compiled {
     /// certificates then model the memory, the flags and the stop codes.
     pub fn uses_memory(&self) -> bool {
         let memory = |i: &rules::Inst| rules::rule(&i.rule).is_some_and(|r| r.meaning.is_memory());
-        self.layout.msize() > 0 || self.steps.iter().flat_map(|s| &s.insts).any(memory)
+        self.layout.msize() > 0
+            || self.steps.iter().flat_map(|s| &s.insts).any(memory)
+            || self
+                .program
+                .labels
+                .keys()
+                .any(|k| bounds_guard::is_shared_trap_label(k))
     }
 }
 
@@ -412,6 +423,39 @@ pub fn compile_mem(c: &Checked, msize: u32) -> Result<Compiled, Error> {
 /// [`Compiled::unmasked`] and [`Compiled::called`]).
 pub fn compile_mem_under(c: &Checked, msize: u32, zero: &[u32]) -> Result<Compiled, Error> {
     compile_ranged(c, msize, zero, None)
+}
+
+/// Compile a checked module with explicit [`CompileOptions`] (including
+/// [`BoundsGuardMode::SharedPerProc`] per-procedure shared bounds guards).
+pub fn compile_mem_with_options(
+    c: &Checked,
+    msize: u32,
+    options: CompileOptions,
+) -> Result<Compiled, Error> {
+    compile_mem_under_with_options(c, msize, &[], options)
+}
+
+/// Compile a checked module with an explicit [`BoundsGuardMode`].
+pub fn compile_with_bounds_mode(
+    c: &Checked,
+    msize: u32,
+    mode: BoundsGuardMode,
+) -> Result<Compiled, Error> {
+    compile_mem_with_options(c, msize, CompileOptions::default().with_bounds_guard(mode))
+}
+
+/// Compile a checked module under entry-zero contract `zero` with explicit [`CompileOptions`].
+pub fn compile_mem_under_with_options(
+    c: &Checked,
+    msize: u32,
+    zero: &[u32],
+    options: CompileOptions,
+) -> Result<Compiled, Error> {
+    let compiled = compile::compile_ranged_with_workers(c, msize, zero, None, options.workers)?;
+    match options.bounds_guard {
+        BoundsGuardMode::PerAccess => Ok(compiled),
+        BoundsGuardMode::SharedPerProc => bounds_guard::lower_shared_bounds_guards(compiled),
+    }
 }
 
 pub(crate) fn compile_ranged(

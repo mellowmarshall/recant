@@ -1,6 +1,8 @@
 #![doc = include_str!("../README.md")]
 
 pub mod cancel;
+mod compile;
+mod compile_par;
 pub mod emitted;
 pub mod exec;
 pub mod far;
@@ -14,14 +16,15 @@ pub mod scratch;
 pub mod select;
 pub mod size;
 pub mod spill;
+mod spill_run;
 pub mod worst;
 pub mod zeros;
 
-use recant_emu::asm::{Program, assemble};
+use recant_emu::asm::Program;
 use recant_mir::invert;
 use recant_mir::ir::{Dir, Instr, Module, Proc};
 use recant_mir::wf::Checked;
-use regs::{Layout, MAX_RESIDENT, MAX_VARS};
+use regs::{Layout, MAX_VARS};
 use std::borrow::Cow;
 use std::fmt;
 
@@ -403,10 +406,6 @@ pub fn compile_mem_under(c: &Checked, msize: u32, zero: &[u32]) -> Result<Compil
     compile_ranged(c, msize, zero, None)
 }
 
-/// [`compile_mem_under`], with `main`'s range facts and unmasked accesses
-/// and the called codes' asserted ones `forged` in place of
-/// [`ranges::facts`]' and `ranges::assertion::called`'s when given
-/// ([`ranges::forged`]).
 pub(crate) fn compile_ranged(
     c: &Checked,
     msize: u32,
@@ -417,242 +416,10 @@ pub(crate) fn compile_ranged(
         Vec<ranges::Called>,
     )>,
 ) -> Result<Compiled, Error> {
-    let m = c.module();
-    let n = m.vars.len();
-    let bits = zeros::bits(zero, n);
-    let zero = zeros::normalize(zero, n);
-    let zs = zeros::must_zero(&m.main, &zero);
-    let codes = reached(m);
-    let (found, expr_facts, called) = forged.unwrap_or_else(|| {
-        let (main, ef) = ranges::facts_full(&m.main, &bits, &zs, msize);
-        (main, ef, ranges::assertion::called(&codes, &bits, msize))
-    });
-    let unmasked = &found.1;
-    let ranged = (&zs[..], &unmasked[..], &called[..]);
-    let zs = &zs;
-    let finish = |l: Layout, e: (emitted::Emitted, long::Long)| {
-        let mut cancels = e.0.cancels.clone();
-        cancels.sort_unstable();
-        let (bits, (facts, unmasked)) = ranges::kept(&bits, &found);
-        let expr_facts = match unmasked.is_empty() {
-            true => Vec::new(),
-            false => expr_facts.clone(),
-        };
-        let called = called.clone();
-        finish(l, e).map(|c| match l.is_spilled() || !unmasked.is_empty() {
-            true => Compiled {
-                zero: zero.clone(),
-                zeros: zs.clone(),
-                cancels,
-                bits,
-                facts,
-                expr_facts,
-                unmasked,
-                called,
-                ..c
-            },
-            false => Compiled { called, ..c },
-        })
-    };
-    let parks = parks(m);
-    let stops = msize > 0 || has_mem_or_flag(m);
-    let mem = |l: Layout| Ok(l.with_memory(msize, parks)?.with_stops(stops));
-    if let Ok(l) = Layout::registers(n) {
-        let l = mem(l)?;
-        match emit(&codes, l, ranged) {
-            Err(Error::TooManyTemporaries { .. }) => {}
-            Err(e) => return Err(e),
-            Ok(e) => return finish(l, e),
-        }
-        // out of temporaries: with no branch, the condition register's
-        // too (#1046, [`scratch`]); any error there spills as before
-        if let Some(l) = scratch::layout(m, msize) {
-            let c = mem(l).and_then(|l| emit(&codes, l, ranged).and_then(|e| finish(l, e)));
-            match c {
-                Ok(c) if scratch::plain(&c.program) => return Ok(c),
-                _ => {}
-            }
-        }
-    }
-    // the first emission only counts the slots, which the far forms do
-    // or long calls do not change (they add no temporaries)
-    let try_spilled = |min_res: usize| -> Result<Compiled, Error> {
-        let first_l = mem(Layout::spilled_for_min(m, 0, min_res)?)?;
-        let none = far::Far::new();
-        let (first, l) = match codes.split_first() {
-            Some(((main_t, main_code), rest)) => {
-                let mut main_e = emitted::Emitted::default();
-                emit_target(
-                    *main_t,
-                    main_code,
-                    first_l,
-                    (&none, long::NONE),
-                    ranged,
-                    &mut main_e,
-                )?;
-                let mut procs_e = emitted::Emitted::default();
-                for (t, code) in rest {
-                    emit_target(*t, code, first_l, (&none, long::NONE), ranged, &mut procs_e)?;
-                }
-                let slots = main_e.slots.max(procs_e.slots);
-                let l = first_l.with_slots(slots)?;
-                let main_calls = main_code
-                    .blocks
-                    .iter()
-                    .any(|b| b.body.iter().any(|i| matches!(i, Instr::Call { .. })));
-                if slots > 0 && main_calls {
-                    main_e = emitted::Emitted::default();
-                    emit_target(
-                        *main_t,
-                        main_code,
-                        l,
-                        (&none, long::NONE),
-                        ranged,
-                        &mut main_e,
-                    )?;
-                }
-                main_e.push(procs_e);
-                (main_e, l)
-            }
-            None => (emitted::Emitted::default(), first_l),
-        };
-        let slots = first.slots;
-        let second =
-            long::fixpoint_from(first, |far, long| emit_with(&codes, l, (far, long), ranged))?;
-        // the slots' addresses do not change the code, so neither its slots
-        assert_eq!(second.0.slots, slots, "the frame changed the code");
-        finish(l, second)
-    };
-    let min_res = Layout::min_resident_for(n, msize);
-    match try_spilled(min_res) {
-        Err(Error::TooManyTemporaries { .. } | Error::TooMuchMemory { .. })
-            if min_res < MAX_RESIDENT =>
-        {
-            try_spilled(MAX_RESIDENT)
-        }
-        res => res,
-    }
+    compile::compile_ranged(c, msize, zero, forged)
 }
 
-/// [`compile_mem`] in the registers-only layout with each label of `far`
-/// (its `P_sL`) in the far form though its near pair fits: a far form in
-/// a short program, for the certificates' tests (#396). The far form is
-/// correct at any distance; [`compile_mem`] uses it only where the near
-/// form does not fit.
+#[doc = "`compile_mem` in the registers-only layout with each label of `far` forced to the far form."]
 pub fn compile_far(c: &Checked, msize: u32, far: &far::Far) -> Result<Compiled, Error> {
-    let m = c.module();
-    let l = Layout::registers(m.vars.len())?
-        .with_memory(msize, parks(m))?
-        .with_stops(msize > 0 || has_mem_or_flag(m));
-    let e = emit_with(&reached(m), l, (far, long::NONE), (&[], &[], &[]))?;
-    finish(l, (e, long::Long::new()))
-}
-
-/// Every target `main` reaches with its code, in the order they are found
-/// from `main`: the emission order.
-fn reached(m: &Module) -> Vec<(Target, Cow<'_, Proc>)> {
-    let mut found = vec![Target::Main];
-    let mut out = Vec::new();
-    let mut k = 0;
-    while let Some(&t) = found.get(k) {
-        k += 1;
-        let Some(code) = t.code(m) else {
-            continue;
-        };
-        for c in callees(&code) {
-            if !found.contains(&c) {
-                found.push(c);
-            }
-        }
-        out.push((t, code));
-    }
-    out
-}
-
-/// The emitted code of the targets `codes` ([`reached`]), with the far
-/// labels and long calls [`long::fixpoint`] chooses.
-fn emit(
-    codes: &[(Target, Cow<'_, Proc>)],
-    layout: Layout,
-    ranged: ranges::Under<'_>,
-) -> Result<(emitted::Emitted, long::Long), Error> {
-    long::fixpoint(|far, long| emit_with(codes, layout, (far, long), ranged))
-}
-
-/// The emitted code of the targets `codes`, with the labels in `far` in
-/// the far form and the calls in `long` long; `main`'s blocks under the
-/// entry-zero sets and unmasked accesses `ranged`, and each called code's
-/// under its asserted accesses there.
-fn emit_target(
-    t: Target,
-    code: &Proc,
-    layout: Layout,
-    far: (&far::Far, &long::Long),
-    (zeros, unmasked, called): ranges::Under<'_>,
-    dst: &mut emitted::Emitted,
-) -> Result<(), Error> {
-    dst.text.push_str("; ");
-    dst.text.push_str(&t.prefix());
-    dst.text.push_str(" (");
-    dst.text.push_str(&code.name);
-    dst.text.push_str(")\n");
-    let zs = match t {
-        Target::Main => (zeros, unmasked),
-        _ => (&[][..], ranges::assertion::listed(called, t)),
-    };
-    flow::ProcCode::emit_into(code, t, layout, far, zs, dst)
-}
-
-fn emit_with(
-    codes: &[(Target, Cow<'_, Proc>)],
-    layout: Layout,
-    far: (&far::Far, &long::Long),
-    ranged: ranges::Under<'_>,
-) -> Result<emitted::Emitted, Error> {
-    let mut all = emitted::Emitted::default();
-    for (t, code) in codes {
-        emit_target(*t, code, layout, far, ranged, &mut all)?;
-    }
-    Ok(all)
-}
-
-/// Assemble the emitted code under its header, and check the offsets.
-fn finish(layout: Layout, (e, long): (emitted::Emitted, long::Long)) -> Result<Compiled, Error> {
-    let header = format!(
-        "; R-MIR compiled by recant-backend: {layout}\n.mem {}\n",
-        layout.mem_words()
-    );
-    let asm = header + &e.text;
-    let too_far = |msg: String| Error::TooFar { msg };
-    // the assembler checks the BRA/CBRA offsets; an ADDI immediate it takes
-    // up to 65535, so check the link offsets here
-    let program = assemble(&asm).map_err(|e| too_far(e.to_string()))?;
-    // the instructions emitted, charged once (recant-meter, scripts/ship/tiers.md)
-    recant_meter::charge(recant_meter::Unit::Compile, program.lines.len() as u64);
-    for (to, from) in e.links {
-        let at = |l: &str| program.labels.get(l).map(|&i| i64::from(i));
-        let (Some(a), Some(b)) = (at(&to), at(&from)) else {
-            return Err(too_far(format!("no label {to} or {from}")));
-        };
-        if i16::try_from(a - b).is_err() {
-            return Err(too_far(format!("`ADDI r31, {to} - {from}` is {}", a - b)));
-        }
-    }
-    long::check(&long, &e.calls, &program.labels)?;
-    Ok(Compiled {
-        asm,
-        program,
-        layout,
-        steps: e.steps,
-        flows: e.flows,
-        blocks: e.blocks,
-        zero: Vec::new(),
-        zeros: Vec::new(),
-        cancels: Vec::new(),
-        bits: Vec::new(),
-        facts: Vec::new(),
-        expr_facts: Vec::new(),
-        unmasked: Vec::new(),
-        called: Vec::new(),
-    })
+    compile::compile_far(c, msize, far)
 }

@@ -89,7 +89,7 @@ pub fn grows(long: &Long, calls: &[Site], at: &Labels) -> Result<Long, Error> {
     grows_with(long, calls, |l| at.get(l).copied())
 }
 
-fn grows_with(
+pub(crate) fn grows_with(
     long: &Long,
     calls: &[Site],
     at: impl Fn(&str) -> Option<u32>,
@@ -107,6 +107,31 @@ fn grows_with(
         }
     }
     Ok(add)
+}
+
+pub(crate) fn check_grows_emitted(
+    e: &Emitted,
+    far: &Far,
+    long: &Long,
+) -> Result<(Far, Long), Error> {
+    if e.labels.is_empty() && (!e.shorts.is_empty() || !e.calls.is_empty()) {
+        let at = labels(&e.text).map_err(|e| Error::TooFar { msg: e.to_string() })?;
+        let af = far::grows(far, &e.shorts, |l| at.get(l).copied())?;
+        let al = grows(long, &e.calls, &at)?;
+        Ok((af, al))
+    } else {
+        let mut at: HashMap<&str, u32> = HashMap::with_capacity(e.labels.len());
+        for (l, o) in &e.labels {
+            if at.insert(l.as_str(), *o).is_some() {
+                return Err(Error::TooFar {
+                    msg: format!("label `{l}` defined twice"),
+                });
+            }
+        }
+        let af = far::grows(far, &e.shorts, |l| at.get(l).copied())?;
+        let al = grows_with(long, &e.calls, |l| at.get(l).copied())?;
+        Ok((af, al))
+    }
 }
 
 /// Each long call's rest (`c - p - k`) must fit `ADDI`'s signed immediate,

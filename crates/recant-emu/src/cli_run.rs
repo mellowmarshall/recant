@@ -2,8 +2,8 @@
 //! statistics, and the output of a plain run.
 
 use recant_emu::disasm::word_text;
-use recant_emu::machine::{Dir, Machine, Trap};
-use recant_emu::step::step;
+use recant_emu::machine::{Dir, Machine, Res, Trap};
+use recant_emu::step::{run_counted, step};
 use recant_emu::trace;
 
 use crate::cli_args::Opts;
@@ -124,18 +124,18 @@ impl Outcome {
 }
 
 fn run_plain(m: &mut Machine, limit: u64) -> Outcome {
-    let mut n = 0;
-    let trap = loop {
-        if n == limit {
-            break None;
-        }
-        let r = step(m);
-        n += 1;
-        if let Err(t) = r {
-            break Some(t);
-        }
+    let initial = std::mem::replace(m, Machine::new(Vec::new(), 0, 0));
+    let (res, attempted) = run_counted(limit, Res::Run(initial));
+    let (trap, end) = match res {
+        Res::Run(end) => (None, end),
+        Res::Stop(t, end) => (Some(t), end),
     };
-    let steps = if trap.is_some() { n - 1 } else { n };
+    *m = end;
+    let steps = if trap.is_some() {
+        attempted - 1
+    } else {
+        attempted
+    };
     Outcome {
         trap,
         steps,

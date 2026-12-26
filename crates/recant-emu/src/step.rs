@@ -358,21 +358,32 @@ fn step_by(m: &mut Machine, f: &impl Fetch) -> Result<(), Trap> {
 /// and `recant run --engine emu` command lines).
 pub const DEFAULT_STEPS: u64 = 1_000_000;
 
-/// `run`: at most `n` steps; a stopped machine stays stopped.
+#[doc = "Execute at most `n` steps; a stopped machine stays stopped."]
 pub fn run(n: u64, r: Res) -> Res {
-    run_seen(n, r, |_| {})
+    let (res, _) = run_counted(n, r);
+    res
 }
 
-/// [`run`], showing `seen` the machine before each step it takes (the
-/// step that stops included), so a caller can count what the run does
-/// without stepping the machine itself (`recant profile`, issue #256).
+#[doc = "Execute at most `n` steps and return `(result, attempted_steps)`."]
+pub fn run_counted(n: u64, r: Res) -> (Res, u64) {
+    let m = match r {
+        Res::Run(m) => m,
+        stop @ Res::Stop(..) => return (stop, 0),
+    };
+    if m.regs.len() == 32 && m.park.len() == 32 {
+        let (res, steps) = step_fast::run_warmup_counted(n, m);
+        recant_meter::charge(recant_meter::Unit::Emu, steps);
+        return (res, steps);
+    }
+    run_by_counted(n, Res::Run(m), |_| {}, None)
+}
+
+#[doc = "Execute at most `n` steps, invoking `seen` before each attempted step."]
 pub fn run_seen(n: u64, r: Res, seen: impl FnMut(&Machine)) -> Res {
     run_by(n, r, seen, None)
 }
 
-/// [`run_seen`], fetching from `code` when it is the table of the
-/// machine's program memory (#282); otherwise decoding each word, as
-/// [`run_seen`] does. Either way the steps are the same.
+#[doc = "Execute at most `n` steps using `code` when it matches program memory, invoking `seen` before each step."]
 pub fn run_code(n: u64, r: Res, code: &Code, seen: impl FnMut(&Machine)) -> Res {
     let m = match r {
         Res::Run(m) => m,
@@ -387,25 +398,29 @@ pub fn run_code(n: u64, r: Res, code: &Code, seen: impl FnMut(&Machine)) -> Res 
     run_by(n, Res::Run(m), seen, Some(code))
 }
 
-/// Unobserved `run_code`, using the specialized 32-register loop when `code`
-/// matches the machine's program memory.
+#[doc = "Unobserved `run_code` using the compiled compact-bytecode VM when `code` matches program memory."]
 pub fn run_code_quiet(n: u64, r: Res, code: &Code) -> Res {
-    let m = match r {
-        Res::Run(m) => m,
-        stop @ Res::Stop(..) => return stop,
-    };
-    if !code.is_of_prog(&m.prog) {
-        return run_by(n, Res::Run(m), |_| {}, None);
-    }
-    if m.regs.len() == 32 && m.park.len() == 32 {
-        return step_fast::run_quiet(n, m, code);
-    }
-    run_by(n, Res::Run(m), |_| {}, Some(code))
+    let (res, _) = run_code_counted(n, r, code);
+    res
 }
 
-/// [`step`], fetching from `code` when there is one. Not generic, so its
-/// steps are compiled, inlined, in this crate even when the run around it
-/// is compiled in its caller's.
+#[doc = "Unobserved `run_code` returning `(result, attempted_steps)`."]
+pub fn run_code_counted(n: u64, r: Res, code: &Code) -> (Res, u64) {
+    let m = match r {
+        Res::Run(m) => m,
+        stop @ Res::Stop(..) => return (stop, 0),
+    };
+    if !code.is_of_prog(&m.prog) {
+        return run_by_counted(n, Res::Run(m), |_| {}, None);
+    }
+    if m.regs.len() == 32 && m.park.len() == 32 {
+        let (res, steps) = step_fast::run_quiet_counted(n, m, code);
+        recant_meter::charge(recant_meter::Unit::Emu, steps);
+        return (res, steps);
+    }
+    run_by_counted(n, Res::Run(m), |_| {}, Some(code))
+}
+
 fn step_in(m: &mut Machine, code: Option<&Code>) -> Result<(), Trap> {
     match code {
         Some(c) => step_by(m, c),
@@ -413,19 +428,27 @@ fn step_in(m: &mut Machine, code: Option<&Code>) -> Result<(), Trap> {
     }
 }
 
-fn run_by(n: u64, r: Res, mut seen: impl FnMut(&Machine), code: Option<&Code>) -> Res {
+fn run_by(n: u64, r: Res, seen: impl FnMut(&Machine), code: Option<&Code>) -> Res {
+    run_by_counted(n, r, seen, code).0
+}
+
+fn run_by_counted(
+    n: u64,
+    r: Res,
+    mut seen: impl FnMut(&Machine),
+    code: Option<&Code>,
+) -> (Res, u64) {
     let mut m = match r {
         Res::Run(m) => m,
-        stop @ Res::Stop(..) => return stop,
+        stop @ Res::Stop(..) => return (stop, 0),
     };
-    // the steps run, charged once (recant-meter, scripts/ship/tiers.md)
     for i in 0..n {
         seen(&m);
         if let Err(t) = step_in(&mut m, code) {
             recant_meter::charge(recant_meter::Unit::Emu, i + 1);
-            return Res::Stop(t, m);
+            return (Res::Stop(t, m), i + 1);
         }
     }
     recant_meter::charge(recant_meter::Unit::Emu, n);
-    Res::Run(m)
+    (Res::Run(m), n)
 }

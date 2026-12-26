@@ -116,9 +116,22 @@ fn charge_expr(e: &Expr, val_to_var: &IdMap<Value, usize>, touched: &mut Vec<usi
     });
 }
 
+fn values_rposition(vals: &Values, target: Value) -> Option<usize> {
+    let mut found = None;
+    let mut start = 0usize;
+    for (first, n) in vals.spans() {
+        let off = target.0.wrapping_sub(first.0) as usize;
+        if off < n {
+            found = Some(start + off);
+        }
+        start += n;
+    }
+    found
+}
+
 fn charge_expr_slice(e: &Expr, vals: &Values, touched: &mut Vec<usize>) {
     e.each_value(&mut |v| {
-        if let Some(idx) = vals.iter().rposition(|w| w == v) {
+        if let Some(idx) = values_rposition(vals, v) {
             push_unique(touched, idx);
         }
     });
@@ -192,7 +205,7 @@ pub(super) fn walk_block_with(
                     return Some(ov[i].1);
                 }
             }
-            base.iter().rposition(|w| w == v)
+            values_rposition(base, v)
         };
         for (j, instr) in blk.body.iter().enumerate() {
             touched.clear();

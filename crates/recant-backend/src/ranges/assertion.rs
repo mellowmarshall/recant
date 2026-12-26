@@ -40,23 +40,21 @@ use super::writes::BlockWrites;
 use super::{Fact, Ranged};
 use crate::zeros::SlotIndex;
 use crate::{Compiled, Target};
+use recant_mir::ids::IdMap;
 use recant_mir::ir::{BinOp, Expr, Fork, Instr, Link, Proc, Value};
 use std::borrow::Cow;
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeSet, VecDeque};
 
-/// An edge of a procedure: `(pred, tail label index, succ, head label
-/// index)`.
 pub(super) type Edge = (usize, usize, usize, usize);
 
-/// Every edge of `p`, with the labels' indices.
 pub(super) fn labelled(p: &Proc) -> Vec<Edge> {
-    let mut heads: HashMap<_, (usize, usize)> = HashMap::new();
+    let mut heads: IdMap<_, (usize, usize)> = IdMap::default();
     for (k, b) in p.blocks.iter().enumerate() {
         for (h, l) in b.head.labels().iter().enumerate() {
             heads.insert(*l, (k, h));
         }
     }
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(p.blocks.len());
     for (k, b) in p.blocks.iter().enumerate() {
         for (t, l) in b.tail.labels().iter().enumerate() {
             out.extend(heads.get(l).map(|&(s, h)| (k, t, s, h)));

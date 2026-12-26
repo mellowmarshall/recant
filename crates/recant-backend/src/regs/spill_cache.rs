@@ -6,16 +6,15 @@
 //! pre-selected stretches, and per-`k` move totals keyed by `Arc<Block>`
 //! identity.
 
-use super::pressure::{self, K_COUNT, Piece, WIDEST};
+use super::pressure::{self, K_COUNT, MoveScratch, Piece, WIDEST};
+use super::spill_shape::{rank_affected_vars, top_ranked};
 use super::weight::{self, Visit};
 use super::weight_graph;
-use super::{LAST_FREE, Layout, MAX_RESIDENT};
+use super::{Layout, MAX_RESIDENT};
 use crate::{Error, Target};
 use recant_mir::ids::IdMap;
 use recant_mir::ir::{Block, Dir, FlagOp, Instr, Module, Proc, Value};
 use std::borrow::Cow;
-use std::cmp::Reverse;
-use std::collections::HashMap;
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]
@@ -82,7 +81,7 @@ pub(super) fn analyze_block(
     touched: &mut Vec<usize>,
     val_to_var: &mut IdMap<Value, usize>,
 ) -> AnalyzedBlock {
-    let mut map: HashMap<usize, u64> = HashMap::new();
+    let mut map: IdMap<usize, u64> = IdMap::default();
     let mut parked: Vec<usize> = Vec::new();
     let mut stretches: Vec<Vec<Piece>> = Vec::new();
     let mut cur: Vec<Piece> = Vec::new();
@@ -125,63 +124,9 @@ pub(super) fn analyze_block(
 pub(super) fn block_moves_for_top(
     stretches: &[Vec<Piece>],
     ranked_top: &[usize; MAX_RESIDENT],
-    nvars: usize,
+    scratch: &mut MoveScratch,
 ) -> [u64; K_COUNT] {
-    if stretches.is_empty() {
-        return [0u64; K_COUNT];
-    }
-    let mut resident = vec![false; nvars];
-    for &v in &ranked_top[..WIDEST] {
-        resident[v] = true;
-    }
-    let mut out = [0u64; K_COUNT];
-    for (ki, slot) in out.iter_mut().enumerate() {
-        let k = WIDEST + ki;
-        if ki > 0 {
-            resident[ranked_top[k - 1]] = true;
-        }
-        let pool = (LAST_FREE as usize - 1) - (k + 1);
-        *slot = stretches.iter().fold(0u64, |a, st| {
-            a.saturating_add(pressure::stretch_moves(st, pool, &resident))
-        });
-    }
-    out
-}
-
-pub(super) fn top_ranked(scores: &[u64], parked_counts: &[u32]) -> ([usize; MAX_RESIDENT], usize) {
-    let n = scores.len();
-    let forced = parked_counts.iter().filter(|&&c| c > 0).count();
-    let mut idx: Vec<usize> = (0..n).collect();
-    let key = |&i: &usize| (Reverse(parked_counts[i] > 0), Reverse(scores[i]), i);
-    idx.select_nth_unstable_by_key(MAX_RESIDENT - 1, key);
-    let top = &mut idx[..MAX_RESIDENT];
-    top.sort_unstable_by_key(key);
-    let mut out = [0usize; MAX_RESIDENT];
-    out.copy_from_slice(top);
-    (out, forced)
-}
-
-fn rank_affected_vars(old: &[usize; MAX_RESIDENT], new: &[usize; MAX_RESIDENT]) -> Vec<usize> {
-    let mut out = Vec::new();
-    for &v in &old[..WIDEST] {
-        if !new[..WIDEST].contains(&v) {
-            out.push(v);
-        }
-    }
-    for &v in &new[..WIDEST] {
-        if !old[..WIDEST].contains(&v) {
-            out.push(v);
-        }
-    }
-    for i in WIDEST..MAX_RESIDENT {
-        if old[i] != new[i] {
-            out.push(old[i]);
-            out.push(new[i]);
-        }
-    }
-    out.sort_unstable();
-    out.dedup();
-    out
+    pressure::eval_stretches_by_k(stretches, ranked_top, scratch)
 }
 
 pub(super) fn target_changed(t: Target, proc: Option<usize>) -> bool {
@@ -231,10 +176,11 @@ impl SpillModel {
         let (ranked_top, forced) = top_ranked(&scores_total, &parked_counts);
         let mut moves_total = [0u64; K_COUNT];
         let mut targets = Vec::with_capacity(raw_blocks.len());
+        let mut scratch = MoveScratch::new(nvars);
         for (target, bvec, src_blocks, loop_weights, edges, pw) in raw_blocks {
             let mut blocks = Vec::with_capacity(bvec.len());
             for (block, w, scores, parked, stretches) in bvec {
-                let moves_by_k = block_moves_for_top(&stretches, &ranked_top, nvars);
+                let moves_by_k = block_moves_for_top(&stretches, &ranked_top, &mut scratch);
                 for (tot, &mv) in moves_total.iter_mut().zip(&moves_by_k) {
                     *tot = tot.saturating_add(mv);
                 }
@@ -327,12 +273,13 @@ impl SpillModel {
         };
         if !affected.is_empty() {
             self.moves_total = [0u64; K_COUNT];
+            let mut scratch = MoveScratch::new(self.nvars);
             for tm_arc in &mut self.targets {
                 let mut changed_any = false;
                 let mut updated = Vec::new();
                 for (bi, bd_arc) in tm_arc.blocks.iter().enumerate() {
                     let moves_by_k = if bd_arc.touches_any(&affected) {
-                        block_moves_for_top(&bd_arc.stretches, &self.ranked_top, self.nvars)
+                        block_moves_for_top(&bd_arc.stretches, &self.ranked_top, &mut scratch)
                     } else {
                         bd_arc.moves_by_k
                     };
@@ -375,6 +322,7 @@ impl SpillModel {
         let mut need_resum_moves = [false; K_COUNT];
         let mut touched = Vec::with_capacity(16);
         let mut val_to_var: IdMap<Value, usize> = IdMap::default();
+        let mut scratch = MoveScratch::new(self.nvars);
         for (ti, bi, new_blk, src_blk) in diffs {
             let old_bd = &self.targets[ti].blocks[bi];
             let w = old_bd.w;
@@ -399,7 +347,7 @@ impl SpillModel {
                 next.parked_counts[v] += 1;
             }
             let stretches = Arc::new(stretches);
-            let moves_by_k = block_moves_for_top(&stretches, &self.ranked_top, self.nvars);
+            let moves_by_k = block_moves_for_top(&stretches, &self.ranked_top, &mut scratch);
             for ki in 0..K_COUNT {
                 if next.moves_total[ki] == u64::MAX {
                     need_resum_moves[ki] = true;

@@ -19,10 +19,10 @@
 //! ([`Compiled::unmasked`]) at or above `msize`, which reads or writes a
 //! frame or stack word with no trap.
 
+use crate::Compiled;
 use crate::regs::Home;
-use crate::{Compiled, Target};
 use recant_emu::encoding::decode;
-use recant_emu::isa::{Instr, Reg};
+use recant_emu::isa::Instr;
 use recant_emu::machine::{Dir, Machine, Res, Trap};
 use recant_emu::step::{run_code, run_code_quiet};
 use recant_emu::trace::step_pc;
@@ -117,7 +117,7 @@ impl Compiled {
         m.dir = dir;
         m.pc = match dir {
             Dir::Forward => 0,
-            Dir::Backward => p.labels.get(&Target::Main.exit()).copied().unwrap_or(0),
+            Dir::Backward => p.labels.get("main_halt").copied().unwrap_or(0),
         };
         Ok(m)
     }
@@ -148,29 +148,40 @@ impl Compiled {
             .collect()
     }
 
-    /// Is every register and data word other than the variables' homes and
-    /// the program's memory 0, and BR, and the park flag of every register
-    /// but the variables'?
+    #[doc = "Check that every register, park flag, BR, and data word outside variable homes and program memory is 0."]
     pub fn clean(&self, m: &Machine) -> bool {
-        let homes: HashSet<Home> = (0..self.layout.vars())
-            .map(|i| self.layout.home(i))
-            .collect();
-        let regs = m
+        if m.br != 0 {
+            return false;
+        }
+        let resident = self.layout.resident_vars();
+        let regs_ok = m
             .regs
             .iter()
             .enumerate()
             .skip(1)
-            .all(|(r, w)| *w == 0 || homes.contains(&Home::Reg(Reg::from_bits(r as u32))));
-        let msize = self.layout.msize() as usize;
-        let words = m
-            .mem
+            .all(|(r, &w)| w == 0 || r <= resident);
+        if !regs_ok {
+            return false;
+        }
+        let flags_ok = m
+            .park
             .iter()
             .enumerate()
-            .skip(msize)
-            .all(|(a, w)| *w == 0 || homes.contains(&Home::Word(a as u32)));
-        let home = |r: usize| homes.contains(&Home::Reg(Reg::from_bits(r as u32)));
-        let flags = m.park.iter().enumerate().all(|(r, f)| *f == 0 || home(r));
-        regs && words && flags && m.br == 0
+            .all(|(r, &f)| f == 0 || (r >= 1 && r <= resident));
+        if !flags_ok {
+            return false;
+        }
+        let msize = self.layout.msize() as usize;
+        let frame_vars = self.layout.vars() - resident;
+        let frame_end = msize + frame_vars;
+        if let Some(&w) = m.mem.get(msize)
+            && w != 0
+        {
+            return false;
+        }
+        m.mem
+            .get(frame_end + 1..)
+            .is_none_or(|tail| tail.iter().all(|&w| w == 0))
     }
 
     /// The park flag of each variable's home in `m`, as R-MIR's
@@ -280,7 +291,7 @@ impl Compiled {
     }
 
     fn finish(&self, result: Res, finished: impl FnOnce(&Machine)) -> Outcome {
-        let halt = self.program.labels.get(&Target::Main.exit()).copied();
+        let halt = self.program.labels.get("main_halt").copied();
         finished(result.machine());
         let (trap, m) = match result {
             Res::Run(_) => return Outcome::Limit,

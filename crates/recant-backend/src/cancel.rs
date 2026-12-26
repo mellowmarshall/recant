@@ -22,20 +22,19 @@
 //! certificates (recant-smt `sim_zero`).
 
 use crate::zeros::{SlotIndex, Written};
+use recant_mir::ids::IdMap;
 use recant_mir::invert;
 use recant_mir::ir::{Expr, Instr, UpdateOp, Value};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
-/// One pushed update: the word before (`None`: 0), its operator and its
-/// canonical operand.
 type Undo = (Option<Value>, UpdateOp, Expr);
 
-/// The block-local undo tracker (module doc).
+#[doc = "The block-local undo tracker."]
 #[derive(Default)]
 pub struct Cancel {
     active: bool,
     stacks: BTreeMap<usize, Vec<Undo>>,
-    rep: HashMap<Value, Value>,
+    rep: IdMap<Value, Value>,
 }
 
 impl Cancel {

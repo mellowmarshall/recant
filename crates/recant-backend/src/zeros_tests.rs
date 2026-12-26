@@ -132,3 +132,41 @@ fn slot_index_step_written_matches_linear_on_update_swap_and_call() {
         assert_parity(&idx, &probes);
     }
 }
+
+#[test]
+fn post_block_handles_unsorted_and_duplicate_zero_in() {
+    use recant_mir::ir::{Block, Link, Proc};
+    use std::sync::Arc;
+
+    let blk = Block {
+        head: Link::Ends(Values::from([
+            Value(0),
+            Value(1),
+            Value(2),
+            Value(3),
+            Value(4),
+        ])),
+        body: vec![Instr::Update {
+            op: UpdateOp::Add,
+            dst: Value(10),
+            src: Value(2),
+            e: Expr::Lit(1),
+        }],
+        tail: Link::Ends(Values::from([
+            Value(0),
+            Value(1),
+            Value(10),
+            Value(3),
+            Value(4),
+        ])),
+    };
+    let proc = Proc {
+        borrowed: Vec::new(),
+        name: "p".to_string(),
+        blocks: vec![Arc::new(blk)],
+    };
+    assert_eq!(post_block(&proc, 0, &[4, 2, 0, 4, 2, 1]), vec![0, 1, 4]);
+    assert_eq!(post_block(&proc, 0, &[0, 1, 2, 4]), vec![0, 1, 4]);
+    assert_eq!(post_block(&proc, 0, &[3, 3]), vec![3]);
+    assert_eq!(post_block(&proc, 0, &[]), Vec::<usize>::new());
+}

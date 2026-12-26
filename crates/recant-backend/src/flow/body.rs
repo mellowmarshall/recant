@@ -3,13 +3,9 @@ use crate::cancel::Cancel;
 use crate::long;
 use crate::op::Op;
 use crate::regs::{Home, link};
-use crate::spill::{V, assign_stretch};
+use crate::spill::{SmallWrites, StretchOps, StretchStmt, V, assign_stretch};
 use crate::{At, Error, Target};
 use recant_mir::ir::{Expr, Instr};
-
-/// A pending stretch statement: its index, operations, the variables it
-/// writes and the variable it makes 0 again ([`crate::cancel`]), if any.
-type Pending = (usize, Vec<Op<V>>, Vec<usize>, Vec<usize>);
 
 impl ProcCode<'_> {
     pub(super) fn body(&mut self, body: &[Instr]) -> Result<(), Error> {
@@ -18,7 +14,7 @@ impl ProcCode<'_> {
                 self.instr(j, i)?;
             }
         } else {
-            let mut pending: Vec<Pending> = Vec::new();
+            let mut pending: Vec<StretchStmt> = Vec::new();
             self.cancel = Cancel::new(!self.zeros.is_empty());
             let l = self.layout;
             let frame = |d: usize| matches!(l.home(d), Home::Word(_));
@@ -57,7 +53,7 @@ impl ProcCode<'_> {
                 self.in_order(args)?;
                 let lk = link();
                 let callee = Target::Proc(*proc, *dir);
-                let site = self.target.site(self.sites);
+                let site = self.site_label(self.sites);
                 self.sites += 1;
                 let k = self.ask.long(&site);
                 if k.is_none() {
@@ -75,65 +71,69 @@ impl ProcCode<'_> {
         Ok(())
     }
 
-    /// Emit a pending straight-line stretch through [`assign_stretch`].
-    fn flush_stretch(&mut self, pending: &mut Vec<Pending>) -> Result<(), Error> {
+    fn flush_stretch(&mut self, pending: &mut Vec<StretchStmt>) -> Result<(), Error> {
         if pending.is_empty() {
             return Ok(());
         }
-        let (mut indices, mut stmts) = (Vec::new(), Vec::new());
-        let (mut writes, mut rezero) = (Vec::new(), Vec::new());
-        for (j, ops, w, z) in pending.drain(..) {
-            indices.push(j);
-            stmts.push(ops);
-            writes.push(w);
-            rezero.push(z);
-        }
         let zero = std::mem::take(&mut self.stretch_zero);
-        let assigned = assign_stretch(&stmts, self.layout, &zero, (&writes, &rezero));
+        let assigned = assign_stretch(pending, self.layout, &zero);
         self.temp_slots = self.temp_slots.max(assigned.slots);
-        for (j, ops) in indices.into_iter().zip(assigned.ops) {
-            self.step(At::Stmt(j), &ops)?;
+        let mut start = 0usize;
+        for (st, end) in pending.iter().zip(assigned.ends) {
+            self.step(At::Stmt(st.index), &assigned.ops[start..end])?;
+            start = end;
         }
+        pending.clear();
         Ok(())
     }
 
-    /// Does the access at statement `j` with the address `addr` leave out
-    /// its guard: proven below `msize`, or listed ([`mem`]'s module doc)?
     fn unguarded(&self, j: usize, addr: &Expr) -> bool {
         mem::proven(addr, self.layout.msize())
             || self.unmasked.binary_search(&(self.block, j)).is_ok()
     }
 
-    /// Emit one body instruction in a spilled layout, accumulating straight-line
-    /// statements into `pending` and flushing at `Call`, `Flag`, and guarded
-    /// `Mem` boundaries; `back` is the variable a cancel makes 0 again.
     fn instr_spilled(
         &mut self,
         j: usize,
         i: &Instr,
-        pending: &mut Vec<Pending>,
+        pending: &mut Vec<StretchStmt>,
         back: Option<usize>,
     ) -> Result<(), Error> {
         match i {
             Instr::Update { op, dst, src, e } => {
                 let d = self.reg(*src);
-                let ops = (*self.update_vops(*op, d, e)?).clone();
+                let ops = StretchOps::Shared(self.update_vops(*op, d, e)?);
                 self.slots.set(d, *dst);
-                pending.push((j, ops, vec![d], back.into_iter().collect()));
+                pending.push(StretchStmt {
+                    index: j,
+                    ops,
+                    writes: SmallWrites::one(d),
+                    rezero: back,
+                });
             }
             Instr::Swap { dst, src } => {
                 let (a, b) = (self.reg(src.0), self.reg(src.1));
-                let ops = vec![Op::Swap(V::Var(a), V::Var(b))];
+                let ops = StretchOps::Owned(vec![Op::Swap(V::Var(a), V::Var(b))]);
                 self.slots.set(a, dst.0);
                 self.slots.set(b, dst.1);
-                pending.push((j, ops, vec![a, b], Vec::new()));
+                pending.push(StretchStmt {
+                    index: j,
+                    ops,
+                    writes: SmallWrites::two(a, b),
+                    rezero: None,
+                });
             }
             Instr::Mem { op, dst, src, addr } if self.unguarded(j, addr) => {
                 let d = self.reg(*src);
                 let addr = crate::ranges::address(self.unmasked, (self.block, j), addr);
-                let ops = self.mem_vops(*op, d, &addr)?;
+                let ops = StretchOps::Owned(self.mem_vops(*op, d, &addr)?);
                 self.slots.set(d, *dst);
-                pending.push((j, ops, vec![d], Vec::new()));
+                pending.push(StretchStmt {
+                    index: j,
+                    ops,
+                    writes: SmallWrites::one(d),
+                    rezero: None,
+                });
             }
             Instr::Call { .. } | Instr::Flag { .. } | Instr::Mem { .. } => {
                 self.flush_stretch(pending)?;

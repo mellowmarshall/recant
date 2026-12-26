@@ -7,6 +7,7 @@ mod count;
 mod disjoint_or;
 mod emulator;
 mod far;
+mod fast_vm_parity;
 mod limits;
 mod loop_trips;
 mod scratch;

@@ -8,4 +8,5 @@ mod photonic_mzi;
 mod resonant_sweep;
 mod retune_harmonic;
 mod stack_3d;
+mod tank_transient;
 mod waveform_ballast;

@@ -132,7 +132,7 @@ impl Kernel {
 
     /// Retain the taps, accumulate signed integer numerators on four lanes,
     /// and check a full reverse execution without charging it to the forward run.
-    pub(super) fn execute(self) -> Result<Run, String> {
+    pub(crate) fn execute(self) -> Result<Run, String> {
         let input = [7, -3, 5, 11];
         let matrix = self.numerators();
         let lanes = matrix.map(|row| {

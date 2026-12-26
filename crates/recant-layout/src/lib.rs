@@ -21,6 +21,7 @@
 //! netlists, flavors, benches); `recant-spice` knows nothing of layout.
 
 pub mod calibrate;
+pub mod clock_tree;
 pub mod columns;
 pub mod connect;
 pub mod dag_lanes;

@@ -7,3 +7,4 @@ mod calibrate;
 mod dvfs;
 mod pareto;
 mod scenario;
+mod system_envelope;

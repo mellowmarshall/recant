@@ -6,7 +6,7 @@
 //! Stdlib v0 contracts are proved by live Z3 runs (a fresh certificate
 //! cache) and a broken contract is refuted.
 
-use crate::support::{Temp, example, examples_dir, no_tools, recant, recant_tools};
+use crate::support::{Ran, Temp, example, examples_dir, no_tools, recant, recant_tools};
 use recant_ast::diag::Code;
 use recant_cli::exit::Exit;
 use recant_smt::solver;
@@ -892,4 +892,107 @@ fn check_batch_cache_isolates_untraversable_keys_and_guards_permissions() {
             "b.rc reused UTF-8 error for vanished file: {vstdout}"
         );
     }
+}
+
+fn collect_fast_apps(path: &Path, explicit: bool, out: &mut Vec<String>) {
+    let kind = std::fs::symlink_metadata(path)
+        .unwrap_or_else(|e| panic!("{path:?}: {e}"))
+        .file_type();
+    if kind.is_symlink() {
+        return;
+    }
+    if kind.is_dir() {
+        if explicit
+            || !path
+                .file_name()
+                .is_some_and(|n| n == "target" || n.as_encoded_bytes().starts_with(b"."))
+        {
+            let mut entries = std::fs::read_dir(path)
+                .unwrap_or_else(|e| panic!("{path:?}: {e}"))
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap_or_else(|e| panic!("{path:?}: {e}"));
+            entries.sort_by_key(std::fs::DirEntry::file_name);
+            for entry in entries {
+                collect_fast_apps(&entry.path(), false, out);
+            }
+        }
+        return;
+    }
+    if kind.is_file() && path.extension().is_some_and(|x| x == "rc") {
+        let heavy = path
+            .file_name()
+            .is_some_and(|n| n == "auv_nav_tick.rc" || n == "vibration_monitor.rc");
+        if !heavy {
+            out.push(path.display().to_string());
+        }
+    }
+}
+
+fn static_law_gate(paths: &[&str]) -> Ran {
+    let mut args = vec!["check", "--library", "--json"];
+    args.extend_from_slice(paths);
+    recant(&args)
+}
+
+#[test]
+fn representative_stdlib_and_fast_apps_pass_the_static_law_gate() {
+    let bits = scoped("bits.rc");
+    let mut paths = vec![bits.clone(), scoped("signed.rc")];
+    let apps_dir = root().join("spec/apps");
+    let mut apps = Vec::new();
+    collect_fast_apps(&apps_dir, true, &mut apps);
+    assert!(!apps.is_empty());
+    assert!(apps.iter().any(|p| p.ends_with("authenticator.rc")));
+    paths.extend(apps);
+    let total = paths.len();
+    let args: Vec<&str> = paths.iter().map(String::as_str).collect();
+    let r = static_law_gate(&args);
+    assert_eq!(r.code, Exit::Ok, "{r:?}");
+    assert!(r.err.is_empty(), "{}", r.err);
+    let head = format!(
+        "{{\"ok\":true,\"files_checked\":{total},\"files_passed\":{total},\"files_failed\":0,\"stopped_early\":false,\"files\":["
+    );
+    assert!(r.out.starts_with(&head), "{}", r.out);
+    let entries: Vec<&str> = r.out.split("{\"file\":\"").skip(1).collect();
+    assert_eq!(entries.len(), total, "{}", r.out);
+    let bits_json = recant_syntax::render::string(&bits);
+    let bits_prefix = bits_json.strip_prefix('"').expect("quoted path");
+    let required = ["\"L1\"", "\"L2\"", "\"L6\"", "\"L7\"", "\"L8\"", "\"L12\""];
+    let mut saw_library = false;
+    for entry in entries {
+        let is_bits = entry.starts_with(bits_prefix);
+        if is_bits {
+            saw_library = true;
+        }
+        let status = format!("\",\"ok\":true,\"library\":{is_bits},");
+        assert!(entry.contains(&status), "{entry}");
+        assert!(entry.contains(",\"diagnostics\":[],"), "{entry}");
+        let laws = entry
+            .split("\"laws_checked\":[")
+            .nth(1)
+            .and_then(|rest| rest.split(']').next())
+            .unwrap_or_else(|| panic!("no laws_checked: {entry}"));
+        for law in required {
+            assert!(laws.contains(law), "missing {law}: {entry}");
+        }
+    }
+    assert!(saw_library, "{}", r.out);
+
+    let src = std::fs::read_to_string(&bits).expect("bits.rc");
+    let target = "    x ^= t >> 1\n";
+    assert!(src.contains(target));
+    let bad_dir = crate::lint_uncompute::TempDir::new("law-gate-self-update");
+    let mutated = src.replacen(target, "    x += x\n", 1);
+    let bad_file = bad_dir.path().join("bits.rc");
+    std::fs::write(&bad_file, mutated).expect("write bits.rc");
+    let bad_path = bad_dir.path().display().to_string();
+    let bad = static_law_gate(&[&bad_path]);
+    assert_eq!(bad.code, Exit::Diagnostics, "{bad:?}");
+    assert!(bad.err.is_empty(), "{}", bad.err);
+    let bad_head = "{\"ok\":false,\"files_checked\":1,\"files_passed\":0,\"files_failed\":1,";
+    let out = bad.out.as_str();
+    assert!(out.starts_with(bad_head), "{out}");
+    assert!(out.contains("\",\"ok\":false,\"library\":true,"), "{out}");
+    assert!(out.contains("\"code\":\"R-WF-004\""), "{out}");
+    assert!(out.contains("\"laws\":[\"L1\"]"), "{out}");
 }

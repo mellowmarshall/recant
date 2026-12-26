@@ -522,9 +522,6 @@ fn every_ignored_test_has_a_tier() {
     );
 
     let all = tests();
-    // par-test.py compiles `--lib --test '*'` plus `TESTED_BINS`. Walk every
-    // selected target's `src_path` from `cargo metadata` through its `mod` /
-    // `#[path]` tree so no `#[test]` in any crate or bin submodule is dropped.
     let tested_bins = crate::tier_targets::par_test_bins(&root());
     let reachable = crate::tier_targets::reachable_test_files_split(&root(), &tested_bins);
     let wrong: Vec<&Test> = all.iter().filter(|t| tier(t, &filter).is_none()).collect();

@@ -166,17 +166,17 @@ impl<'a> Parser<'a> {
 }
 
 /// Parse the `--bin` targets explicitly selected by `scripts/ship/par-test.py`
-/// (`TESTED_BINS`) and confirm `--lib` and `--test *` are passed.
+/// (`TESTED_BINS`) and confirm `--workspace --tests` plus the `bin` filter are active.
 pub(crate) fn par_test_bins(root: &Path) -> Vec<String> {
     let path = root.join("scripts/ship/par-test.py");
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path:?}: {e}"));
     assert!(
-        text.contains("\"--lib\"") && text.contains("\"--test\"") && text.contains("\"*\""),
-        "par-test.py must select --lib and --test '*'"
+        text.contains("\"--workspace\"") && text.contains("\"--tests\""),
+        "par-test.py must select --workspace and --tests"
     );
     assert!(
-        text.contains("for bin_name in TESTED_BINS:"),
-        "par-test.py must pass TESTED_BINS via --bin"
+        text.contains("if kind == [\"bin\"] and tgt_name not in TESTED_BINS:"),
+        "par-test.py must filter bin harnesses to TESTED_BINS"
     );
     let line = text
         .lines()

@@ -6,7 +6,8 @@ Usage:
   python3 scripts/ship/par-test.py --write-manifest FILE
   python3 scripts/ship/par-test.py --run-one [--manifest FILE] -p PKG --test TARGET -- [<libtest-args>...]
 
-Compiles workspace `--lib --test '*' --bin workloads` targets (guarded by
+Compiles workspace `--tests` targets (respecting `required-features` such as
+`opt-in`, and filtering `bin` harnesses to `TESTED_BINS`, guarded by
 `crates/recant-cli/tests/cli/tiers.rs` against `cargo metadata` `src_path`
 reachability so no `#[test]` in any crate can be missed) or reuses a pre-built
 manifest written by `--write-manifest`, then executes binaries concurrently
@@ -147,16 +148,12 @@ def discover_binaries(packages: list[str] | None = None) -> list[dict[str, objec
     if packages:
         for pkg in packages:
             cmd.extend(["-p", pkg])
-        # `--tests` builds every lib/integration-test/bin test harness for the
-        # selected packages without failing when a package has no `tests/` dir
-        # or no `[lib]` target.
-        cmd.append("--tests")
     else:
         cmd.append("--workspace")
-        cmd.extend(["--lib", "--test", "*"])
-        for bin_name in TESTED_BINS:
-            cmd.extend(["--bin", bin_name])
-    cmd.extend(["--locked", "--no-run", "--message-format=json"])
+    # `--tests` builds every lib, integration test whose required-features are
+    # enabled (skipping opt-in targets), and bin test harness; `_compile_test_artifacts`
+    # filters bin harnesses to `TESTED_BINS`.
+    cmd.extend(["--tests", "--locked", "--no-run", "--message-format=json"])
     binaries = _compile_test_artifacts(cmd)
     # Pre-build `recant-cli --test cli` during Stage 1 when a scoped run omits
     # `recant-cli`, so Tier 1 runs `CLI_INVARIANT_FILTERS` directly from the

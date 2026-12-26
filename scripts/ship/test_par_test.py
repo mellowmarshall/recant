@@ -421,6 +421,48 @@ class ParTestFailFastTests(unittest.TestCase):
         self.assertEqual(len(par_test.shard_commands(["a", "b"], [], 2, chunks=4)), 2)
         self.assertEqual(par_test.shard_commands([], [], 2, chunks=4), [])
 
+    def test_discover_binaries_uses_tests_flag_for_workspace_and_scoped(self) -> None:
+        recorded: list[list[str]] = []
+
+        def fake_compile(cmd: list[str]) -> list[dict[str, object]]:
+            recorded.append(list(cmd))
+            return []
+
+        with mock.patch.object(par_test, "_compile_test_artifacts", side_effect=fake_compile):
+            par_test.discover_binaries(None)
+            par_test.discover_binaries(["recant-cli"])
+
+        self.assertEqual(len(recorded), 2)
+        ws_cmd, scoped_cmd = recorded
+        self.assertIn("--workspace", ws_cmd)
+        self.assertIn("--tests", ws_cmd)
+        self.assertNotIn("*", ws_cmd)
+        self.assertNotIn("--test", ws_cmd)
+        self.assertNotIn("--lib", ws_cmd)
+        self.assertNotIn("--bin", ws_cmd)
+        self.assertIn("-p", scoped_cmd)
+        self.assertIn("recant-cli", scoped_cmd)
+        self.assertIn("--tests", scoped_cmd)
+
+    def test_compile_test_artifacts_filters_bins_and_non_test_profiles(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            pkg_dir = Path(td) / "demo"
+            pkg_dir.mkdir()
+            manifest = pkg_dir / "Cargo.toml"
+            manifest.write_text('[package]\nname = "demo-pkg"\n', encoding="utf-8")
+            events = [
+                {"reason": "compiler-artifact", "executable": "/x/lib", "profile": {"test": True}, "target": {"name": "demo_lib", "kind": ["lib"]}, "manifest_path": str(manifest)},
+                {"reason": "compiler-artifact", "executable": "/x/it", "profile": {"test": True}, "target": {"name": "it", "kind": ["test"]}, "manifest_path": str(manifest)},
+                {"reason": "compiler-artifact", "executable": "/x/wl", "profile": {"test": True}, "target": {"name": "workloads", "kind": ["bin"]}, "manifest_path": str(manifest)},
+                {"reason": "compiler-artifact", "executable": "/x/skipbin", "profile": {"test": True}, "target": {"name": "other_bin", "kind": ["bin"]}, "manifest_path": str(manifest)},
+                {"reason": "compiler-artifact", "executable": "/x/nontest", "profile": {"test": False}, "target": {"name": "workloads", "kind": ["bin"]}, "manifest_path": str(manifest)},
+            ]
+            fake_proc = mock.Mock(returncode=0, stdout="\n".join(json.dumps(e) for e in events) + "\n", stderr="")
+            with mock.patch.object(par_test.subprocess, "run", return_value=fake_proc):
+                bins = par_test._compile_test_artifacts(["cargo", "test"])
+        labels = [b["label"] for b in bins]
+        self.assertEqual(labels, ["demo-pkg::demo_lib", "demo-pkg::it", "demo-pkg::workloads"])
+
 
 if __name__ == "__main__":
     unittest.main()

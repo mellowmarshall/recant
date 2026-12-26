@@ -366,10 +366,26 @@ class CiSelectPureTests(unittest.TestCase):
             self.assertEqual(mixed["packages"], ["recant-cli"], md_path)
 
         no_cli = {k: v for k, v in self.manifests.items() if k != "crates/recant-cli"}
-        for path in ("spec/apps/grid_phasor.rc", "selfhost/decl/67-budx.rc"):
+        for path in ("spec/apps/grid_phasor.rc", "selfhost/decl/67-budx.rc", "llms.txt"):
             sel = ci_select.select_paths([path], no_cli, self.rs_sources)
             self.assertIsNone(sel["packages"], path)
             self.assertEqual(sel["suites"], ["tier1-0", "tier1-1", "tier2-0", "tier2-1", "tier3-0", "tier3-1"], path)
+
+        skill_only = ci_select.select_paths(["SKILL.md"], manifests, rs)
+        self.assertFalse(skill_only["full"])
+        self.assertEqual(skill_only["suites"], [])
+        self.assertEqual(skill_only["packages"], [])
+        self.assertEqual(skill_only["reason"], "docs only")
+
+        skill_mixed = ci_select.select_paths(["SKILL.md", "scripts/lint/size.py"], manifests, rs)
+        self.assertFalse(skill_mixed["full"])
+        self.assertEqual(skill_mixed["packages"], ["recant-cli"])
+        self.assertEqual(skill_mixed["reason"], "SKILL.md")
+
+        llms_only = ci_select.select_paths(["llms.txt"], manifests, rs)
+        self.assertFalse(llms_only["full"])
+        self.assertEqual(llms_only["packages"], ["recant-cli"])
+        self.assertEqual(llms_only["reason"], "llms.txt")
 
 
 class CiSelectRepoTests(unittest.TestCase):

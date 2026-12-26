@@ -1,0 +1,103 @@
+const T_PUB = 109
+const PACK_PUB = 0x707562
+const PACK_FN2 = 0x666e
+const PACK_NEED = 0x6e656564
+const PACK_FAIL = 0x6661696c
+const PACK_BURN = 0x4275726e
+const PACK_HORI = 0x486f7269
+const PACK_MEMO = 0x4d656d6f
+const PACK_PARK = 0x5061726b
+const PACK_BOUN = 0x426f756e
+const PACK_DIVZ = 0x4469765a
+const PACK_ASSE = 0x41737365
+const PACK_FRAM = 0x4672616d
+const VM_MAX = 260
+const VM_CLO = 2340
+const VA_MAX = 1024
+const VI_MAX = 4096
+const VP_MAX = 2048
+const VS_MAX = 512
+const RG_MAX = 4096
+const FX_MAX = 1024
+const FX_PROC = 2048
+const FX_EDGE = 16384
+
+array vm_ts[VM_MAX]
+array vm_te[VM_MAX]
+array vm_hb[VM_MAX]
+array vm_rec[VM_MAX]
+array vm_ps[VM_MAX]
+array vm_pl[VM_MAX]
+array vm_hp[VM_MAX]
+array vm_ro[VM_MAX]
+array vm_clo[VM_CLO]
+array vm_dr[VM_MAX]
+array vm_dm[VM_MAX]
+array vm_di[VM_MAX]
+array vm_de[VM_MAX]
+array vm_dig[12]
+
+array va_mod[VA_MAX]
+array va_tok[VA_MAX]
+array va_rec[VA_MAX]
+array va_as[VA_MAX]
+array va_tgt[VA_MAX]
+array va_ps[VA_MAX]
+array va_pl[VA_MAX]
+
+array vi_mod[VI_MAX]
+array vi_kind[VI_MAX]
+array vi_pub[VI_MAX]
+array vi_s[VI_MAX]
+array vi_l[VI_MAX]
+array vi_ms[VI_MAX]
+array vi_ml[VI_MAX]
+
+array vp_mod[VP_MAX]
+array vp_o0[VP_MAX]
+array vp_o1[VP_MAX]
+array vp_m0[VP_MAX]
+array vp_m1[VP_MAX]
+
+array vs_s[VS_MAX]
+array vs_l[VS_MAX]
+array vs_d[VS_MAX]
+
+array rg_id[RG_MAX]
+array rg_k[RG_MAX]
+array rg_v[RG_MAX]
+array rg_l[RG_MAX]
+array rg_t[RG_MAX]
+array rg_s[RG_MAX]
+array rg_r[RG_MAX]
+array rg_m[RG_MAX]
+array rg_a[RG_MAX]
+
+array fx_ts[FX_MAX]
+array fx_hn[FX_MAX]
+array fx_nm[FX_MAX]
+array fx_fm[FX_MAX]
+array fx_cm[FX_PROC]
+array fx_tm[FX_PROC]
+array fx_co[FX_PROC * 4]
+array fx_to[FX_PROC * 5]
+array fx_eh[FX_PROC]
+array fx_vis[FX_PROC]
+array fx_q[FX_PROC]
+array fx_edst[FX_EDGE]
+array fx_eunc[FX_EDGE]
+array fx_eoff[FX_EDGE]
+array fx_enod[FX_EDGE]
+array fx_enx[FX_PROC]
+
+vm_any vm_nmod vm_anypub va_n vi_n vp_n vs_n rg_n vm_rgon vm_dp vm_isimp
+vm_a vm_b vm_c vm_d vm_e vm_f vm_g vm_h vm_r vm_sl vm_oo vm_ow
+vm_u0 vm_u1 vm_u2 vm_u3 vm_u4 vm_u5 vm_u6 vm_u7
+vm_l0 vm_l1 vm_l2 vm_l3 vm_l4 vm_l5 vm_l6 vm_l7 vm_l8 vm_l9 vm_la vm_lb vm_lc vm_lf
+vm_s0 vm_s1 vm_s2 vm_s3 vm_s4 vm_s5 vm_s6 vm_s7 vm_s8 vm_s9 vm_sa vm_sb vm_sc vm_sd vm_se vm_sf
+vm_c0 vm_c1 vm_c2 vm_c3 vm_c4 vm_c6 vm_c7 vm_c8 vm_c9 vm_ca vm_cb vm_cc vm_cd vm_ce vm_cf
+vm_q0 vm_q1 vm_q2 vm_q3 vm_q4 vm_q5 vm_q6 vm_q7 vm_q8 vm_q9
+vm_m0 vm_m1 vm_m2 vm_m3 vm_m4 vm_m5 vm_m6 vm_m7 vm_m8 vm_m9 vm_p0 vm_p1 vm_p2 vm_p3 vm_p4 vm_p5
+fx_any fx_n fx_err fx_ne fx_cur
+fx_a fx_b fx_c fx_d fx_e fx_f fx_g fx_h fx_i fx_j fx_k fx_l fx_m fx_p fx_q0 fx_q1 fx_r fx_s fx_t fx_u fx_v fx_w fx_x fx_y fx_z
+fx_hn0 fx_nm0 fx_fm0 fx_fn0 fx_chg fx_off fx_tok fx_cap fx_trp

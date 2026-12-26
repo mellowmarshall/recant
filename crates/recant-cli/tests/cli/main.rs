@@ -218,6 +218,7 @@ mod selfhost_slices;
 mod selfhost_strided_loops;
 mod selfhost_swaps;
 mod selfhost_types;
+mod selfhost_vis_eff;
 mod selfhost_wide;
 mod selfhost_wide_loops;
 mod selfhost_with;

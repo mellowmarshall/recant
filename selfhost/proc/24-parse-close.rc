@@ -250,8 +250,16 @@ procedure parse
   call init_keywords;
   call init_lanes;
   call classify;
+  if modern == 0 then
+    call vp_leg26
+  fi modern == 0;
   if modern then
-    call gtpass
+    call vm_pass;
+    vm_m0 ^= mbad == 0;
+    if vm_m0 then
+      call gtpass
+    fi vm_m0;
+    burn vm_m0
   fi modern;
   gtr_len ^= mbad == 0;
   if gtr_len then
@@ -268,6 +276,11 @@ procedure parse
     if gtr_len then
       call halias;
       call imcalls
+    fi gtr_len;
+    burn gtr_len;
+    gtr_len ^= mbad == 0;
+    if gtr_len then
+      call vp_post
     fi gtr_len;
     burn gtr_len;
     iqx ^= mbad != 0;

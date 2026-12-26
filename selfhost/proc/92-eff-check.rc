@@ -1,0 +1,336 @@
+procedure fx_reach
+  fx_r ^= 0;
+  fx_q0 ^= 0;
+  fx_q1 ^= 1;
+  fx_q[0] ^= fx_a;
+  fx_vis[fx_a] ^= 1;
+  from fx_i == 0 do
+    skip
+  loop
+    fx_i += 1;
+    fx_c ^= fx_q[fx_q0];
+    fx_q0 += 1;
+    if fx_c == fx_b then
+      fx_r += 1
+    fi fx_c == fx_b;
+    fx_d ^= fx_eh[fx_c];
+    fx_e ^= fx_enx[fx_c];
+    if fx_d < fx_e && fx_r == 0 then
+      fx_f ^= fx_d;
+      from fx_f == fx_d do
+        skip
+      loop
+        fx_g ^= fx_edst[fx_f];
+        fx_h ^= fx_vis[fx_g];
+        if fx_h == 0 then
+          fx_vis[fx_g] ^= 1;
+          fx_q[fx_q1] ^= fx_g;
+          fx_q1 += 1
+        fi fx_h == 0;
+        burn fx_h;
+        burn fx_g;
+        fx_f += 1
+      until fx_f >= fx_e;
+      burn fx_f
+    fi fx_d < fx_e && fx_r == 0;
+    burn fx_e;
+    burn fx_d;
+    burn fx_c
+  until fx_q0 >= fx_q1 || fx_r != 0;
+  burn fx_i;
+  from fx_j == 0 do
+    skip
+  loop
+    fx_c ^= fx_q[fx_j];
+    fx_q[fx_j] ^= fx_c;
+    fx_vis[fx_c] ^= 1;
+    burn fx_c;
+    fx_j += 1
+  until fx_j >= fx_q1;
+  burn fx_j;
+  burn fx_q1;
+  burn fx_q0
+
+procedure fx_dst_sl
+  fx_r ^= 0;
+  fx_d ^= pfirst[fx_p];
+  fx_e ^= plf[fx_p];
+  if fx_e != 0 then
+    from fx_f == 0 do
+      skip
+    loop
+      fx_g ^= psl[fx_d + fx_f];
+      fx_r += fx_g != 0;
+      burn fx_g;
+      fx_f += 1
+    until fx_f >= fx_e;
+    burn fx_f
+  fi fx_e != 0;
+  burn fx_e;
+  burn fx_d
+
+procedure fx_cycles
+  if npr != 0 then
+    from fx_cur == 0 do
+      skip
+    loop
+      fx_k ^= fx_eh[fx_cur];
+      fx_l ^= fx_enx[fx_cur];
+      if fx_k < fx_l then
+        fx_m ^= fx_k;
+        from fx_m == fx_k do
+          skip
+        loop
+          fx_a ^= fx_edst[fx_m];
+          fx_b ^= fx_cur;
+          call fx_reach;
+          burn fx_b;
+          burn fx_a;
+          fx_t ^= fx_r != 0;
+          burn fx_r;
+          if fx_t != 0 then
+            fx_off ^= fx_eoff[fx_m];
+            fx_trp ^= 4;
+            call fx_add_trap;
+            burn fx_trp;
+            fx_s ^= fx_enod[fx_m];
+            fx_a ^= hxf[fx_s];
+            fx_b ^= nsn[fx_s];
+            fx_c ^= ixn[fx_s];
+            fx_y ^= fx_a != 0 || fx_b != 0 || fx_c != 0;
+            burn fx_c;
+            burn fx_b;
+            burn fx_a;
+            burn fx_s;
+            fx_u ^= fx_y == 0;
+            if fx_u != 0 then
+              fx_p ^= fx_edst[fx_m];
+              call fx_dst_sl;
+              fx_y ^= fx_r != 0;
+              burn fx_r;
+              burn fx_p
+            fi fx_u != 0;
+            burn fx_u;
+            if fx_y != 0 then
+              fx_cap ^= 2;
+              call fx_add_cap;
+              burn fx_cap
+            fi fx_y != 0;
+            burn fx_y;
+            burn fx_off
+          fi fx_t != 0;
+          burn fx_t;
+          fx_m += 1
+        until fx_m >= fx_l;
+        burn fx_m
+      fi fx_k < fx_l;
+      burn fx_l;
+      burn fx_k;
+      fx_cur += 1
+    until fx_cur >= npr;
+    burn fx_cur
+  fi npr != 0
+
+procedure fx_prop
+  if npr != 0 then
+    from fx_i == 0 do
+      skip
+    loop
+      fx_i += 1;
+      burn fx_chg;
+      from fx_cur == 0 do
+        skip
+      loop
+        fx_k ^= fx_eh[fx_cur];
+        fx_l ^= fx_enx[fx_cur];
+        if fx_k < fx_l then
+          fx_m ^= fx_k;
+          from fx_m == fx_k do
+            skip
+          loop
+            fx_a ^= fx_edst[fx_m];
+            fx_b ^= fx_eunc[fx_m];
+            fx_off ^= fx_eoff[fx_m];
+            fx_c ^= fx_cm[fx_a];
+            fx_d ^= fx_tm[fx_a];
+            from fx_cap == 0 do
+              skip
+            loop
+              fx_e ^= (fx_c >> fx_cap) & 1;
+              if fx_e != 0 then
+                call fx_add_cap
+              fi fx_e != 0;
+              burn fx_e;
+              fx_cap += 1
+            until fx_cap >= 4;
+            burn fx_cap;
+            from fx_trp == 0 do
+              skip
+            loop
+              fx_e ^= (fx_d >> fx_trp) & 1;
+              if fx_e != 0 then
+                call fx_add_trap
+              fi fx_e != 0;
+              burn fx_e;
+              fx_trp += 1
+            until fx_trp >= 5;
+            burn fx_trp;
+            if fx_b != 0 && (fx_c & 3) != 0 then
+              fx_trp ^= 3;
+              call fx_add_trap;
+              burn fx_trp
+            fi fx_b != 0 && (fx_c & 3) != 0;
+            burn fx_d;
+            burn fx_c;
+            burn fx_off;
+            burn fx_b;
+            burn fx_a;
+            fx_m += 1
+          until fx_m >= fx_l;
+          burn fx_m
+        fi fx_k < fx_l;
+        burn fx_l;
+        burn fx_k;
+        fx_cur += 1
+      until fx_cur >= npr;
+      burn fx_cur
+    until fx_chg == 0;
+    burn fx_i
+  fi npr != 0
+
+procedure fx_verify
+  if npr != 0 && fx_n != 0 then
+    from fx_cur == 0 do
+      skip
+    loop
+      fx_a ^= pnode[fx_cur];
+      fx_b ^= nt[fx_a];
+      burn fx_a;
+      fx_c ^= ts[fx_b];
+      fx_d ^= tsx[fx_b];
+      if fx_d != 0 then
+        burn fx_c;
+        fx_c ^= fx_d - 1
+      fi fx_d != 0;
+      burn fx_d;
+      burn fx_b;
+      i0 ^= fx_c;
+      call immap;
+      burn i2;
+      burn fx_c;
+      fx_c <=> i0;
+      fx_k ^= 0;
+      from fx_i == 0 do
+        skip
+      loop
+        if fx_k == 0 then
+          fx_d ^= fx_ts[fx_i];
+          if fx_d == fx_c then
+            fx_k ^= fx_i + 1
+          fi fx_d == fx_c;
+          burn fx_d
+        fi fx_k == 0 || fx_k == fx_i + 1;
+        fx_i += 1
+      until fx_i >= fx_n;
+      burn fx_i;
+      burn fx_c;
+      if fx_k != 0 then
+        fx_d ^= fx_hn[fx_k - 1];
+        fx_e ^= fx_nm[fx_k - 1];
+        fx_f ^= fx_fm[fx_k - 1];
+        if (fx_d & 1) != 0 && (fx_d & 4) == 0 then
+          fx_g ^= fx_cm[fx_cur];
+          from fx_cap == 0 do
+            skip
+          loop
+            fx_h ^= ((fx_e >> fx_cap) & 1) == 0 && ((fx_g >> fx_cap) & 1) != 0;
+            if fx_h != 0 then
+              fx_l ^= fx_co[fx_cur * 4 + fx_cap];
+              fx_m ^= fx_l != 0 && (fx_hn0 == 0 || fx_l < fx_hn0);
+              if fx_m != 0 then
+                burn fx_hn0;
+                fx_hn0 ^= fx_l
+              fi fx_m != 0;
+              burn fx_m;
+              burn fx_l
+            fi fx_h != 0;
+            burn fx_h;
+            fx_cap += 1
+          until fx_cap >= 4;
+          burn fx_cap;
+          burn fx_g
+        fi (fx_d & 1) != 0 && (fx_d & 4) == 0;
+        if (fx_d & 2) != 0 && (fx_d & 8) == 0 then
+          fx_g ^= fx_tm[fx_cur];
+          from fx_trp == 0 do
+            skip
+          loop
+            fx_h ^= ((fx_f >> fx_trp) & 1) == 0 && ((fx_g >> fx_trp) & 1) != 0;
+            if fx_h != 0 then
+              fx_l ^= fx_to[fx_cur * 5 + fx_trp];
+              fx_m ^= fx_l != 0 && (fx_hn0 == 0 || fx_l < fx_hn0);
+              if fx_m != 0 then
+                burn fx_hn0;
+                fx_hn0 ^= fx_l
+              fi fx_m != 0;
+              burn fx_m;
+              burn fx_l
+            fi fx_h != 0;
+            burn fx_h;
+            fx_trp += 1
+          until fx_trp >= 5;
+          burn fx_trp;
+          burn fx_g
+        fi (fx_d & 2) != 0 && (fx_d & 8) == 0;
+        burn fx_f;
+        burn fx_e;
+        burn fx_d
+      fi fx_k != 0;
+      burn fx_k;
+      fx_cur += 1
+    until fx_cur >= npr;
+    burn fx_cur;
+    if fx_hn0 != 0 then
+      rfo ^= fx_hn0;
+      call refuse
+    fi fx_hn0 != 0
+  fi npr != 0 && fx_n != 0
+
+procedure fx_check
+  if fx_err != 0 then
+    rfo ^= fx_err;
+    call refuse
+  fi fx_err != 0;
+  if fx_n != 0 && npr != 0 then
+    if npr > FX_PROC then
+      call refuse
+    fi npr > FX_PROC;
+    from fx_cur == 0 do
+      skip
+    loop
+      fx_eh[fx_cur] ^= fx_ne;
+      fx_a ^= pbody[fx_cur];
+      fx_hn0 ^= fx_a != 0;
+      if fx_hn0 != 0 then
+        rwe ^= fx_a;
+        burn fx_a;
+        call rpush;
+        from fx_fn0 == 0 do
+          skip
+        loop
+          fx_fn0 += 1;
+          call fx_scan_stmt
+        until rsp == 0;
+        burn fx_fn0
+      else
+        burn fx_a
+      fi fx_hn0 != 0;
+      burn fx_hn0;
+      fx_enx[fx_cur] ^= fx_ne;
+      fx_cur += 1
+    until fx_cur >= npr;
+    burn fx_cur;
+    call fx_cycles;
+    call fx_prop;
+    call fx_verify
+  fi fx_n != 0 && npr != 0

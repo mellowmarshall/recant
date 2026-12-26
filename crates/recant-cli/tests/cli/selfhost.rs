@@ -123,18 +123,33 @@ fn import_paths(src: &[u8]) -> Vec<String> {
 
 pub(crate) fn source_bundle(file: &Path) -> Option<Temp> {
     let src = std::fs::read(file).expect("read the root source");
-    let paths = import_paths(&src);
-    if paths.is_empty() {
+    let initial = import_paths(&src);
+    if initial.is_empty() {
         return None;
     }
     let mut records = Vec::new();
-    for raw in paths {
-        let Ok(path) = recant_syntax::resolve_import(file, &raw) else {
+    let mut seen_raw = Vec::new();
+    let mut queue = std::collections::VecDeque::new();
+    for raw in initial {
+        queue.push_back((file.to_path_buf(), raw));
+    }
+    while let Some((from, raw)) = queue.pop_front() {
+        if seen_raw.contains(&raw) {
+            continue;
+        }
+        seen_raw.push(raw.clone());
+        let Ok(path) = recant_syntax::resolve_import(&from, &raw) else {
             continue;
         };
-        match std::fs::read(&path) {
-            Ok(body) if !body.contains(&0) => records.push([raw.into_bytes(), body].join(&0)),
-            _ => {}
+        if let Ok(body) = std::fs::read(&path)
+            && !body.contains(&0)
+        {
+            for next in import_paths(&body) {
+                if !seen_raw.contains(&next) {
+                    queue.push_back((path.clone(), next));
+                }
+            }
+            records.push([raw.into_bytes(), body].join(&0));
         }
     }
     let mut data = src;

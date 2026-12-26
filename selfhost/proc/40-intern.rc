@@ -161,9 +161,9 @@ procedure intern
     hti += 1
   until hti >= ntok;
   burn hti;
-  if kmnu != 0 then
+  if kmnu != 0 && modern == 0 then
     call kbridge
-  fi kmnu != 0;
+  fi kmnu != 0 && modern == 0;
   from hti == 0 do
     skip
   loop

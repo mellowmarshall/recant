@@ -1,9 +1,9 @@
 procedure schecks
-  if sxn != 0 && (npw != 0 || kmnu != 0) then
+  if sxn != 0 && (npw != 0 || (kmnu != 0 && modern == 0)) then
     sxz ^= sxa[0];
     rt ^= nt[sxz];
     call refuse_at
-  fi sxn != 0 && (npw != 0 || kmnu != 0);
+  fi sxn != 0 && (npw != 0 || (kmnu != 0 && modern == 0));
   from sxi == 0 do
     skip
   loop

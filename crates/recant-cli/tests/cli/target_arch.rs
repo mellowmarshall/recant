@@ -28,13 +28,23 @@ fn ok(args: &[&str]) -> String {
     result.out
 }
 
-fn json(args: &[&str], exit: Exit, check: &str) -> String {
+pub(super) fn json(args: &[&str], exit: Exit, check: &str) -> String {
     let mut cmd = args.to_vec();
     cmd.push("--json");
     let result = recant(&cmd);
     assert_eq!(result.code, exit, "{cmd:?}: {result:?}");
     let script = format!(
-        "import json, sys\ndef reject(value): raise ValueError(value)\nd = json.loads(sys.stdin.read(), parse_constant=reject)\n{check}"
+        "import json, sys
+def reject(value):
+    raise ValueError(value)
+def unique(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError('duplicate JSON key')
+    return obj
+d = json.load(sys.stdin, parse_constant=reject, object_pairs_hook=unique)
+json.dumps(d, allow_nan=False)
+{check}"
     );
     let mut child = Command::new("python3")
         .args(["-c", &script])

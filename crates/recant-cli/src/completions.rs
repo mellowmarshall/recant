@@ -63,7 +63,7 @@ fn flag_name(raw: &str) -> (&str, bool) {
 }
 
 fn takes_files(cmd: &str) -> bool {
-    !matches!(cmd, "laws" | "editions" | "doctor" | "repl")
+    !matches!(cmd, "laws" | "editions" | "targets" | "doctor" | "repl")
 }
 
 /// What a value-taking flag completes to, in every shell.

@@ -6,7 +6,7 @@ use recant_cli::exit::Exit;
 use std::path::PathBuf;
 use std::process::Command;
 
-const NO_FILES: [&str; 4] = ["laws", "editions", "doctor", "repl"];
+const NO_FILES: [&str; 5] = ["laws", "editions", "targets", "doctor", "repl"];
 const BINDGEN_FLAGS: &str = "--opt --consts --check --json --zero-burn --diff";
 const DIR_FLAGS: [(&str, &str); 4] = [
     ("fuzz", "--corpus"),
@@ -149,6 +149,16 @@ fn fish_flag<'a>(text: &'a str, cmd: &str, flag: &str) -> &'a str {
         .into_iter()
         .find(|line| line.contains(&opt))
         .unwrap_or_else(|| panic!("fish `{cmd}` has no `{flag}`"))
+}
+
+#[test]
+fn discovery_commands_complete_json() {
+    let (bash, zsh, fish) = (script("bash"), script("zsh"), script("fish"));
+    for cmd in ["editions", "targets"] {
+        assert!(bash_block(&bash, cmd).contains("compgen -W \"--json\""));
+        zsh_flag(&zsh, cmd, "--json");
+        fish_flag(&fish, cmd, "--json");
+    }
 }
 
 #[test]

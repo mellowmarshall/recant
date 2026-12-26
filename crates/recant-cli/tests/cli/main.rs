@@ -248,6 +248,7 @@ mod stdlib_v2;
 mod support;
 mod swaps_len;
 mod target_arch;
+mod targets_cmd;
 mod test_runner;
 mod test_v2;
 mod test_zero_burn;

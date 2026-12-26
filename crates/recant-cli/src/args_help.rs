@@ -26,6 +26,7 @@ pub fn usage() -> String {
                  [--prove] [--json] [--zero-burn] [--stdin-filepath PATH] (input: CANDIDATE.rc|-)
   recant laws [--json]
   recant editions [--json]
+  recant targets [--json]
   recant doctor [--json] [--project DIR] [--strict] [--agent]
   recant mir FILE.rc [--opt [--opt-pebble]] [--opt-park] [--opt-sched] [--dot | --json] [--proc NAME] [--stats | --callgraph]
                  [--invert] [--zero-burn] [-o OUT]
@@ -116,6 +117,8 @@ pub fn usage() -> String {
              check honors the attribute on each run line (src/analyze_deny.rs states the gate)
 {HARNESS_USAGE}  laws       the built-in laws L1 to L12, their status, passes and codes (--json: spec/lang/laws.json)
   editions   the supported language editions and the default edition
+  targets    list target architectures, aliases, phases, commands and provenance.
+             --json emits recant.targets.v1. RTWO is a physical preset only.
   mir        print the program's R-MIR; --dot emits Graphviz procedure clusters and call edges.
              --json emits vars, memory size, summary counts, main and procedure blocks.
              --proc NAME shows one procedure (--json: its summary and proc); --stats counts

@@ -39,7 +39,7 @@ pub(crate) fn render_project_skill_md(project_name: &str) -> String {
     out.push_str("\n## Live CLI Subcommands\n\n");
     let names: Vec<&str> = COMMANDS.iter().map(|c| c.name).collect();
     let _ = writeln!(out, "`{}`", names.join("`, `"));
-    out.push_str(TARGET_ARCH);
+    write_target_arch(&mut out);
     let families = crate::agent_docs::diagnostic_families();
     let family_tags: Vec<String> = families
         .iter()
@@ -100,16 +100,56 @@ pub(crate) fn check_project_docs(project_dir: &Path) -> Result<String, (bool, St
     ))
 }
 
-pub(crate) const TARGET_ARCH: &str = "
+pub(crate) const CAPABILITIES: &str = "\
+## Edition 2027 and workspace capabilities
+
+- Rotate and swap reversible `simd<T, N>` lanes. Use `qmul` for rounded `q16` or `q32` products, and `law` and `proof` blocks for reversible checks. The self-hosted compiler lowers these constructs to C.
+- Export with `pub`, declare effects with `needs` and `fails`, and specialize `<T>` generics and static `trait`/`impl` methods at compile time.
+
+### Rust workspace libraries and examples
+
+- `recant-engine` runs heterogeneous GALS systems with 2LAL and photonic islands connected by WDM links.
+- `recant-sim` uses closed-ring RTWO losses, leakage and optical tuning to estimate junction temperature in 3D electro-thermal co-simulation (`[I] UNCALIBRATED`).
+- `recant-energy` sweeps energy across process, voltage and temperature corners. It reports PVT yield and Sobol sensitivity estimates (`[I] UNCALIBRATED`).
+- `recant-layout` places multiple islands and routes WDM buses. Use `check_co_drc` to check full-die clock and WDM clearances and `FullDie::spice` to export distributed clock RC networks.
+- `recant-netlist` compares original and phase-balanced schedules at signoff and emits Verilog and SPICE simulation inputs.
+- `recant-viz` renders SVG charts for the multi-architecture dashboard. Use `render_sobol_tornado_svg` to plot PVT sensitivity.
+- `recant-onnx` lowers parked-weight TCN stream classifiers and RevTransformer stacks.
+- The `recant-emu` Rust library renders call-stack flamegraphs with `StackProfile::to_flamegraph_svg`.
+- The `native_bench` example in `recant-workloads` uses handwritten C as the `1.0x` baseline for C99 benchmarks.
+
+### Recant CLI
+
+- Use `recant targets [--json]` to find valid `--target-arch` values for `recant cost` and `recant netlist`. For `recant run`, `recant build` and `recant cgen`, use `--target-arch` with `--opt`.
+- Use `recant bench FILE.rc --engine native --against REF.c` to compare a native build with a C99 reference.
+
+";
+
+pub(crate) fn write_target_arch(out: &mut String) {
+    out.push_str("
 ## Target architectures
 
-- `--target-arch` accepts `pisa` (`pisa-t`), `2lal` (`adiabatic-2lal`), `s2lal` (`adiabatic-s2lal`), `optical` (`optical-mzi`) and `native` (`native-host`). Both adiabatic families use the 2LAL R-MIR model.
+- `recant editions [--json]` lists language editions and the default. `recant targets [--json]` lists architectures, aliases, phases, commands and provenance (`recant.targets.v1`, default `pisa`).
+- `--target-arch` accepts ");
+    let names = crate::target_arch::TARGETS
+        .iter()
+        .filter_map(|t| {
+            t.arch
+                .map(|arch| format!("`{}` (`{}`)", t.name, arch.alias()))
+        })
+        .collect::<Vec<_>>();
+    out.push_str(&names.join(", "));
+    out.push_str(". Both adiabatic selectors use the 2LAL R-MIR model.\n");
+    let _ = writeln!(out, "- {}", crate::targets_cmd::PROVENANCE_LEGEND);
+    out.push_str("\
+- `rtwo` is an eight-tap physical preset only. Its command and alias lists are empty. A null phase count means no physical preset, while zero denotes passive optics. In `commands`, `opt` means `--opt` and `netlist` means direct synthesis.
 - `recant cost FILE.rc --target-arch all --json` ranks four analytical models on one module. `--multi-arch` is equivalent. Use one target for a single projection. Costs are dimensionless (`measured_hardware_energy: false`).
 - `recant cost FILE.rc --charge-audit --json` checks inversion and lists park, wake and burn sites. `ZeroBurn` and `BoundedBurn` are sound. `ChargeFault` exits 1. Both reports cover the whole module and exclude `--proc`.
 - `recant run FILE.rc --opt --target-arch optical` selects an extraction model independently of `--engine`. Use `--opt` with a single target for bounded forward and backward validation on `run`, `build`, `cgen`, `cost` or `netlist`. `cgen` aliases `build --emit c`.
 - `recant netlist FILE.rc --target-arch s2lal` emits an uncalibrated eight-clock SPICE verification deck (1 V, 1 MHz, two cycles at 1 ns). Use `2lal` for Verilog or `optical` for an MZI mesh. `--signoff` or `--multi-arch-report` compares eligible targets, input coverage, resources, timing and phase loads in Markdown or `--json`. Failed checks exit 1.
 - For cross-target reports, omit `--target`. Use `--target-arch` only with `--opt` to optimize the input before comparison.
-";
+");
+}
 
 pub(crate) const EDITION_2027_SYNTAX: &str = "\
 ## Edition 2027 Syntax & Reversibility Idioms
@@ -123,7 +163,7 @@ Start every new kernel with `edition \"2027\"`. Modules without an edition heade
 - **Procedures, generics, traits, visibility & effects**:
   - Use `law` for reversible specifications and `proof` for round-trip checks.
   - Declare `fn name(a: &u32, b: &mut u32) { ... }` or `impl Type { fn m(&mut self, ...) { ... } }` (with compile-time monomorphized `<T>` / `<const N: usize>` generics and static `trait Name` / `impl Trait for Type`).
-  - Mark exported items and `impl` members `pub`; declare capability/failure effects with `needs(...)` and `fails(...)` (`R-VIS-*`, `R-EFF-*`).
+  - Mark exported items and `impl` members `pub`; declare capability/failure effects with `needs [Memory]` and `fails [Bounds]` (`R-VIS-*`, `R-EFF-*`).
   - Invoke forward with `cant f(&a, &mut b)` or `cant p.m(...)`; invoke exact inverse with `recant f(&a, &mut b)` or `recant p.m(...)`.
 - **Packages & incremental cache**:
   - `recant.toml` resolves local and content-verified remote git/URL dependencies pinned in `recant.lock`; `.recant/store` accelerates `check`/`lint`/`test` (`--fast`, `--affected`, `--trace-phases`, `--no-cache`).

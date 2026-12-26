@@ -5,7 +5,7 @@
 
 use crate::contracts::Found;
 use crate::edition::{self, DEFAULT_EDITION};
-use crate::engine::{self, Cst, Expected, Rules, Special, Stream};
+use crate::engine::{self, Cst, Expected, Rules};
 use crate::file_context::{FileContext, HasVirtual, ReadImport};
 use crate::grammar::{
     HASH, KW_DELOCAL, KW_DO, KW_ELSE, KW_END, KW_FI, KW_FOR, KW_FROM, KW_IF, KW_LOCAL, KW_LOOP,
@@ -19,7 +19,15 @@ use recant_ast::span::Span;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+mod parallel;
 pub(crate) mod stack;
+mod tokens;
+
+pub use parallel::{
+    ParseParallelConfig, parse_batch_parallel, parse_file_checked_with_config,
+    parse_file_snapshot_with_config, parse_file_with_config,
+};
+pub(crate) use tokens::Tokens;
 
 /// The reading rules of recovery (spec/lang/README.md, Diagnostics): a
 /// broken statement is skipped to a statement boundary, a broken procedure
@@ -42,68 +50,6 @@ pub static RECOVERY: Rules = Rules {
     max_errors: MAX_DIAGNOSTICS,
 };
 
-pub(crate) struct Tokens<'a> {
-    pub(crate) toks: &'a [Token],
-    pub(crate) source: Option<&'a str>,
-}
-
-impl Stream for Tokens<'_> {
-    fn size(&self) -> usize {
-        self.toks.len()
-    }
-
-    fn terminal(&self, i: usize, t: &str) -> Option<usize> {
-        let k = self.toks.get(i)?;
-        k.matches_terminal(t).then_some(i + 1)
-    }
-
-    fn class(&self, i: usize, r: Rule) -> Option<bool> {
-        let want = |k: &Kind| match r {
-            Rule::Identifier => Some(matches!(k, Kind::Identifier | Kind::Error)),
-            Rule::Number => Some(matches!(
-                k,
-                Kind::Number(_) | Kind::WideNumber(_) | Kind::Error
-            )),
-            Rule::StringLiteral => Some(matches!(k, Kind::String | Kind::Error)),
-            Rule::CharacterLiteral => Some(matches!(k, Kind::Character(_) | Kind::Error)),
-            Rule::ByteStringLiteral => Some(matches!(k, Kind::ByteString | Kind::Error)),
-            _ => None,
-        };
-        match self.toks.get(i) {
-            Some(t) => want(&t.kind),
-            None => want(&Kind::Terminal).map(|_| false),
-        }
-    }
-
-    fn special(&self, i: usize, special: Special) -> Option<usize> {
-        if special == Special::ModernEdition {
-            return edition::is_modern(self.toks).then_some(i);
-        }
-        let src = self.source?;
-        if special != Special::LineBoundary {
-            return None;
-        }
-        let start = i
-            .checked_sub(1)
-            .and_then(|prev| self.toks.get(prev))
-            .map_or(0, |tok| tok.span.end);
-        let end = self.toks.get(i).map(|tok| tok.span.start);
-        end.is_none_or(|end| {
-            src.get(start..end)
-                .is_some_and(|gap| gap.contains(['\r', '\n']))
-        })
-        .then_some(i)
-    }
-
-    fn is_keyword(&self, _: usize, _: usize) -> bool {
-        false
-    }
-
-    fn is_error(&self, i: usize) -> bool {
-        self.toks.get(i).is_some_and(|t| t.kind == Kind::Error)
-    }
-}
-
 /// Parse a program (syntax only: names are not resolved): the program, or
 /// every lexical and syntax error, in source order, at most
 /// [`MAX_DIAGNOSTICS`]. A lexical error in text skipped after an earlier
@@ -119,7 +65,7 @@ pub fn parse(src: &str) -> Result<Program, Vec<Diagnostic>> {
 /// Parse `src` as the file at `path`, resolving relative `import "path.rc"`
 /// directives against `path`'s parent directory.
 pub fn parse_file(path: &Path, src: &str) -> Result<Program, Vec<Diagnostic>> {
-    parse_file_contracted(path, src).map(|(p, _, _)| p)
+    parse_file_with_config(path, src, ParseParallelConfig::default())
 }
 
 /// [`parse`], and the contracts the program erases ([`crate::contracts`]).
@@ -127,14 +73,6 @@ pub(crate) fn parse_contracted(
     src: &str,
 ) -> Result<(Program, Found, &'static str), Vec<Diagnostic>> {
     run_on_parse_stack(src, None)
-}
-
-/// [`parse_file`], and the contracts the program erases ([`crate::contracts`]).
-pub(crate) fn parse_file_contracted(
-    path: &Path,
-    src: &str,
-) -> Result<(Program, Found, &'static str), Vec<Diagnostic>> {
-    parse_file_contracted_layout(path, src, false)
 }
 
 #[doc = "Parse `src` as `path` and optionally capture the tagged host layout in the same pass."]
@@ -153,6 +91,23 @@ pub(crate) fn parse_file_contracted_layout_manifest(
     capture_layout: bool,
     manifest: Option<Option<crate::manifest::Manifest>>,
 ) -> Result<(Program, Found, &'static str), Vec<Diagnostic>> {
+    parse_file_disk(
+        path,
+        src,
+        capture_layout,
+        manifest,
+        ParseParallelConfig::default(),
+    )
+    .map_err(|err| err.diagnostics)
+}
+
+fn parse_file_disk(
+    path: &Path,
+    src: &str,
+    capture_layout: bool,
+    manifest: Option<Option<crate::manifest::Manifest>>,
+    parallel: ParseParallelConfig,
+) -> Result<(Program, Found, &'static str), Box<crate::contracts::ParseFileError>> {
     let read = |path: &Path| std::fs::read_to_string(path);
     parse_file_contracted_configured(
         path,
@@ -166,8 +121,8 @@ pub(crate) fn parse_file_contracted_layout_manifest(
         None,
         None,
         HashMap::new(),
+        parallel,
     )
-    .map_err(|err| err.diagnostics)
 }
 
 #[doc = "Parse `src` as `path` once for host binding generation, capturing its C++-ordered layout and optional root constants."]
@@ -198,6 +153,7 @@ pub(crate) fn parse_file_contracted_configured(
     shared_manifests: Option<&HashMap<PathBuf, crate::manifest::Manifest>>,
     shared_bad_manifests: Option<&HashMap<PathBuf, crate::manifest::Error>>,
     mut bad_manifests: HashMap<PathBuf, crate::manifest::Error>,
+    parallel: ParseParallelConfig,
 ) -> Result<(Program, Found, &'static str), Box<crate::contracts::ParseFileError>> {
     let mut file = match manifest {
         Some(manifest) => FileContext::with_manifests(
@@ -231,6 +187,7 @@ pub(crate) fn parse_file_contracted_configured(
     };
     file.capture_layout = capture_layout;
     file.capture_doc = capture_doc;
+    file.parallel = parallel;
     run_on_parse_stack_full(src, Some(&file))
 }
 
@@ -376,8 +333,6 @@ pub(crate) fn parse_tokens(src: &str, allow_header_only: bool) -> Result<Parsed,
         .iter()
         .map(|e| syntax(e.at, &e.expected, toks, lexed.end))
         .collect();
-    // text skipped after a syntax error, and the text after the point
-    // where reading stopped as too deep
     let mut skipped: Vec<(usize, usize)> = r
         .errors
         .iter()

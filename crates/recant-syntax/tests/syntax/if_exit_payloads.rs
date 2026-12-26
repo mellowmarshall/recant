@@ -1,7 +1,7 @@
 #![doc = "Enum payload instances in omitted `fi`, arm guards, `for` bounds and imported checks (#1605)."]
+use crate::check_harness::TempDir;
 use recant_ast::diag::{Code, Diagnostic};
 use recant_syntax::{parse_checked, parse_file_checked};
-use std::path::PathBuf;
 
 const HEAD: &str = "edition \"2027\"
 struct Pt { x: u32, y: u32 }
@@ -88,34 +88,8 @@ fn message(text: &str, code: Code) -> String {
         .message
 }
 
-struct Dir(PathBuf);
-
-impl Dir {
-    fn new(tag: &str) -> Dir {
-        let dir = std::env::temp_dir().join(format!(
-            "recant-if-exit-payloads-{tag}-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        Dir(dir)
-    }
-
-    fn write(&self, name: &str, text: &str) -> PathBuf {
-        let path = self.0.join(name);
-        std::fs::write(&path, text).unwrap();
-        path
-    }
-}
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 fn imported(tag: &str, module: &str, main: &str) -> Result<(), Vec<Diagnostic>> {
-    let dir = Dir::new(tag);
+    let dir = TempDir::new(tag);
     dir.write("lib.rc", LIB);
     dir.write(
         "mod.rc",
@@ -300,7 +274,7 @@ fn if_exit_payloads_imported_procedures_specialize() {
 
 #[test]
 fn if_exit_payloads_imported_modules_with_equal_offsets_specialize() {
-    let dir = Dir::new("offsets");
+    let dir = TempDir::new("offsets");
     dir.write("lib.rc", LIB);
     let module = |name: &str| {
         format!(

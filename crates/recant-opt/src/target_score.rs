@@ -92,14 +92,12 @@ fn update(op: UpdateOp, e: Expr) -> Instr {
 }
 
 impl<'a> Weights<'a> {
-    fn new(model: &'a dyn TargetCostModel) -> Self {
+    pub(crate) fn new(model: &'a dyn TargetCostModel) -> Self {
         let unit = model.instr_cost(&update(UpdateOp::Xor, Expr::Val(Value(2))));
         Self { model, unit }
     }
 
     /// Extra scalar work inside one R-MIR operand, in linear ALU units.
-    /// The optical profile charges for routing a shift or a register exchange,
-    /// in addition to the MIR model's passive crossing price.
     fn units(self, e: &Expr) -> u64 {
         let (nonlinear, shift, multiply) = match self.model.arch() {
             TargetArch::Adiabatic2Lal => (2, 1, 4),
@@ -145,9 +143,6 @@ impl<'a> Weights<'a> {
                 self.units(e)
                     .saturating_add(u64::from(carry))
                     .saturating_mul(self.unit)
-            }
-            Instr::Swap { .. } if self.model.arch() == TargetArch::OpticalMzi => {
-                self.unit.saturating_mul(3)
             }
             Instr::Flag { op, .. } if w.idle_step > 0 => match op {
                 FlagOp::Park { z: false } => w.park_cost,

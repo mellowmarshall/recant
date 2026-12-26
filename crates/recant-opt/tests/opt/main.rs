@@ -16,6 +16,7 @@ mod pebble_compare;
 mod pebble_park;
 mod pebble_target;
 mod reading;
+mod resonant_cost;
 mod sched;
 mod serial;
 mod shapes;

@@ -78,7 +78,7 @@ fn egraph_extraction_distinguishes_addition_from_a_shift() {
 }
 
 #[test]
-fn optical_routing_changes_linear_region_selection() {
+fn optical_extraction_uses_the_passive_crossing_price() {
     let m = lowered("x y\nprocedure main\n x ^= y; y ^= x; x ^= y\n");
     let optimize = |t| optimize_for_target(&m, t, &TargetOptConfig::default()).unwrap();
     let (pisa, base) = optimize(TargetArch::PisaT);
@@ -88,9 +88,15 @@ fn optical_routing_changes_linear_region_selection() {
     ));
     assert!(base.cost_delta > 0);
     let (optical, mesh) = optimize(TargetArch::OpticalMzi);
-    assert_eq!(optical, m);
+    assert_eq!(optical, pisa);
     assert_ne!(mesh.baseline_cost, base.baseline_cost);
-    assert_eq!(mesh.cost_delta, 0);
+    let model = TargetArch::OpticalMzi.default_model();
+    let swap = &optical.main.blocks[0].body[0];
+    assert_eq!(
+        mesh.optimized_cost,
+        model.instr_cost(swap) + model.block_end_cost()
+    );
+    assert!(mesh.cost_delta > 0);
 }
 
 #[test]

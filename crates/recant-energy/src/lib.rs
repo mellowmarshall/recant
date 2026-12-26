@@ -69,6 +69,7 @@ pub mod measured;
 pub mod params;
 pub mod pareto;
 pub mod pareto_render;
+pub mod pvt_yield;
 pub mod scenario;
 mod scenario_params;
 pub mod scenario_report;
@@ -79,6 +80,13 @@ pub use breakeven::{
     Breakeven, EtaBreakeven, eta_breakeven, eta_breakeven_of, eta_breakeven_point,
 };
 pub use params::{Base, CALIBRATED, Calibration, Cost, Params, Tag, UNCALIBRATED, Value, parse};
+
+pub use pvt_yield::{
+    ArchitectureYield, ObjectiveYield, ProcessCorner, PvtCorner, PvtModel, PvtSpace, Quantiles,
+    Sensitivity, Sobol, Witness, Workload, YieldConfig, YieldReport, analyze_yield,
+    canonical_workloads, pvt_yield_suite, render_json as render_pvt_json,
+    render_markdown as render_pvt_markdown,
+};
 
 /// Width of one architectural machine word, in bits.
 pub const WORD_BITS: u64 = 32;

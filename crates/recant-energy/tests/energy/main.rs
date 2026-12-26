@@ -6,5 +6,6 @@ mod breakeven;
 mod calibrate;
 mod dvfs;
 mod pareto;
+mod pvt_yield;
 mod scenario;
 mod system_envelope;

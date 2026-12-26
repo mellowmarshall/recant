@@ -59,6 +59,10 @@ impl SystemEnvelope {
     pub fn new(cfg: SystemConfig, corner: ThermalCorner) -> Result<Self, String> {
         cfg.validate()?;
         let terms = DvfsTerms::at(273.15 + f64::from(corner.celsius()), cfg.tank_q)?;
+        Self::from_terms(cfg, terms)
+    }
+
+    pub(crate) fn from_terms(cfg: SystemConfig, terms: DvfsTerms) -> Result<Self, String> {
         if !terms.clamp_hz.is_finite() || !terms.loss_zero.is_finite() {
             return Err("tank loss overflow".into());
         }

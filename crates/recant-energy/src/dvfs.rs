@@ -13,7 +13,7 @@
 
 mod corners;
 mod envelope;
-mod model;
+pub(crate) mod model;
 mod render;
 
 use std::fmt;

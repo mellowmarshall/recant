@@ -184,15 +184,17 @@ impl DeliveredTank {
             if a > 0.0 { (b + d) / (2.0 * a) } else { 0.0 },
         ];
         let count = if a > 0.0 { 2 } else { 1 };
-        let w0 = 2.0 * PI * self.unshifted_hz();
+        let f0 = self.unshifted_hz();
+        let w0 = 2.0 * PI * f0;
         let rt = w0 * lt / q_tank;
         let c1_k = rt * ct + r * cl + rt * cl;
         let c2_k2 = r * rt * cl * ct;
         let c3_k = r * cl * lt * ct + lp * cl * rt * ct;
-        let coefficients = |k: f64| [1.0, k * c1_k, b + (k * k) * c2_k2, k * c3_k, a];
+        let coeffs = |k: f64| [1.0, k * c1_k, b + (k * k) * c2_k2, k * c3_k, a];
+        let dcoeffs = |k: f64| [0.0, c1_k, 2.0 * k * c2_k2, c3_k, 0.0];
         let mut poles = [None; 2];
         for k in 0..count {
-            poles[k] = continue_pole(&coefficients, lossless[k].sqrt())?;
+            poles[k] = continue_pole(&coeffs, &dcoeffs, lossless[k].sqrt())?;
         }
         if let [Some(p), Some(q)] = poles
             && (p.0 - q.0).hypot(p.1 - q.1) <= 1e-6 * p.0.hypot(p.1)
@@ -211,7 +213,7 @@ impl DeliveredTank {
                 Mode {
                     frequency_hz,
                     damped_hz: wd / (2.0 * PI),
-                    shift: frequency_hz / self.unshifted_hz() - 1.0,
+                    shift: frequency_hz / f0 - 1.0,
                     die_gain: 1.0 / (1.0 - x * lp * cl),
                     loaded_q: z.0.hypot(z.1) / (2.0 * z.0.abs()),
                     tank_impedance_ohm: 1.0 / y.0.hypot(y.1),
@@ -225,61 +227,130 @@ impl DeliveredTank {
     }
 }
 
-/// Follows the root `jw` of the lossless polynomial (`coefficients(0)`) to
-/// the root of `coefficients(1)`, the losses scaled by `k` in 1000 steps with
-/// Newton iterations at each, then polishes it. `None` if it reaches the
-/// real axis (the pole pair has turned real).
+fn is_real_axis(z: (f64, f64)) -> bool {
+    z.1 <= 0.0 || (z.1 <= 1.000001e-6 * z.0.abs() && z.1 <= 1e-6 * z.0.hypot(z.1))
+}
+
+fn eval_poly_and_deriv(c: &[f64; 5], z: (f64, f64)) -> ((f64, f64), (f64, f64)) {
+    let (zr, zi) = z;
+    let (mut pr, mut pi, mut dpr, mut dpi) = (c[4], 0.0, 0.0, 0.0);
+    for ck in [c[3], c[2], c[1], c[0]] {
+        (dpr, dpi) = (dpr * zr - dpi * zi + pr, dpr * zi + dpi * zr + pi);
+        (pr, pi) = (pr * zr - pi * zi + ck, pr * zi + pi * zr);
+    }
+    ((pr, pi), (dpr, dpi))
+}
+
+fn other_root_dist(c: &[f64; 5], z: (f64, f64)) -> f64 {
+    let zm = z.0.hypot(z.1);
+    if c[4] == 0.0 || zm == 0.0 {
+        return f64::INFINITY;
+    }
+    let half_s = -0.5 * c[3] / c[4] - z.0;
+    let p = (c[0] / c[4]) / zm / zm;
+    let disc = half_s * half_s - p;
+    if disc < 0.0 {
+        return (z.0 - half_s).hypot(z.1 - (-disc).sqrt());
+    }
+    let d = disc.sqrt();
+    let r1 = half_s + d.copysign(half_s);
+    let r2 = if r1 != 0.0 { p / r1 } else { 0.0 };
+    (z.0 - r1).hypot(z.1).min((z.0 - r2).hypot(z.1))
+}
+
+/// Continues the lossless root `jw` of `coeffs(0)` to `coeffs(1)` via adaptive
+/// step-doubling homotopy and Newton polish at `k = 1.0`. Returns `None` if
+/// the pole reaches the real axis (overdamped).
 fn continue_pole(
-    coefficients: &impl Fn(f64) -> [f64; 5],
+    coeffs: &impl Fn(f64) -> [f64; 5],
+    dcoeffs: &impl Fn(f64) -> [f64; 5],
     w: f64,
 ) -> Result<Option<(f64, f64)>, ModeError> {
+    if !w.is_finite() {
+        return Err(ModeError::NoConvergence);
+    }
     let newton = |c: &[f64; 5], z: (f64, f64)| {
-        let (zr, zi) = z;
-        let mut pr = c[4];
-        let mut pi = 0.0;
-        let mut dpr = 0.0;
-        let mut dpi = 0.0;
-        for ck in [c[3], c[2], c[1], c[0]] {
-            let ndpr = dpr * zr - dpi * zi + pr;
-            let ndpi = dpr * zi + dpi * zr + pi;
-            let npr = pr * zr - pi * zi + ck;
-            let npi = pr * zi + pi * zr;
-            dpr = ndpr;
-            dpi = ndpi;
-            pr = npr;
-            pi = npi;
-        }
-        let step = div((pr, pi), (dpr, dpi));
-        (zr - step.0, zi - step.1)
+        let (p, dp) = eval_poly_and_deriv(c, z);
+        let step = div(p, dp);
+        (z.0 - step.0, z.1 - step.1)
     };
-    let steps = 1000;
-    let inv_steps = 1.0 / f64::from(steps);
-    let mut z = (0.0, w);
-    for i in 1..=steps {
-        let c = coefficients(f64::from(i) * inv_steps);
-        for _ in 0..8 {
-            let next = newton(&c, z);
-            let scale = z.0.abs().max(z.1.abs());
-            let moved = (next.0 - z.0).abs().max((next.1 - z.1).abs());
-            z = next;
+    let (min_dk, max_dk) = (1e-6_f64, 0.25_f64);
+    let (mut k, mut dk, mut z) = (0.0_f64, 0.05_f64, (0.0, w));
+    let mut c_cur = coeffs(0.0);
+    let (mut steps, mut dirty) = (0_u32, true);
+    let (mut limit, mut z_mag, mut dz_dk) = (0.0_f64, 0.0_f64, (0.0_f64, 0.0_f64));
+    while k < 1.0 {
+        steps += 1;
+        if steps > 10_000 {
+            return Err(ModeError::NoConvergence);
+        }
+        if dirty {
+            let sep = other_root_dist(&c_cur, z);
+            let (_, dp) = eval_poly_and_deriv(&c_cur, z);
+            let (pk, _) = eval_poly_and_deriv(&dcoeffs(k), z);
+            let tangent = div((-pk.0, -pk.1), dp);
+            z_mag = z.0.hypot(z.1);
+            limit = (0.1 * z_mag).min(0.25 * sep);
+            dz_dk = if tangent.0.is_finite() && tangent.1.is_finite() {
+                tangent
+            } else {
+                (0.0, 0.0)
+            };
+            dirty = false;
+        }
+        let k_next = if k + dk >= 1.0 - 1e-12 { 1.0 } else { k + dk };
+        let step_dk = k_next - k;
+        let pred = (z.0 + step_dk * dz_dk.0, z.1 + step_dk * dz_dk.1);
+        let pred_jump = (pred.0 - z.0).hypot(pred.1 - z.1);
+        if pred_jump > limit && dk > min_dk {
+            dk = (dk * 0.5).max(min_dk);
+            continue;
+        }
+        let c = coeffs(k_next);
+        let mut trial = if pred_jump <= limit { pred } else { z };
+        let (mut iters, mut converged, mut finite) = (0_u32, false, true);
+        for it in 1..=8 {
+            iters = it;
+            let next = newton(&c, trial);
+            if !(next.0.is_finite() && next.1.is_finite()) {
+                finite = false;
+                break;
+            }
+            let scale = trial.0.abs().max(trial.1.abs());
+            let moved = (next.0 - trial.0).abs().max((next.1 - trial.1).abs());
+            trial = next;
             if moved <= 1e-14 * scale {
+                converged = true;
                 break;
             }
         }
-        if !(z.0.is_finite() && z.1.is_finite()) {
+        let jump = (trial.0 - z.0).hypot(trial.1 - z.1);
+        let corr = (trial.0 - pred.0).hypot(trial.1 - pred.1);
+        let ok = finite && converged && jump <= limit && corr <= 0.25 * pred_jump + 1e-12 * z_mag;
+        if !ok && dk > min_dk {
+            dk = (dk * 0.5).max(min_dk);
+            continue;
+        }
+        if !finite {
             return Err(ModeError::NoConvergence);
         }
-        if z.1 <= 0.0 || (z.1 <= 1.000001e-6 * z.0.abs() && z.1 <= 1e-6 * z.0.hypot(z.1)) {
+        (z, k, c_cur, dirty) = (trial, k_next, c, true);
+        if is_real_axis(z) {
             return Ok(None);
         }
+        if ok && iters <= 3 {
+            dk = (dk * 2.0).min(max_dk);
+        }
     }
-    let c = coefficients(1.0);
     for _ in 0..50 {
-        let next = newton(&c, z);
+        let next = newton(&c_cur, z);
+        if !(next.0.is_finite() && next.1.is_finite()) {
+            return Err(ModeError::NoConvergence);
+        }
         let moved = (next.0 - z.0).hypot(next.1 - z.1);
         z = next;
         if moved <= 1e-13 * z.0.hypot(z.1) {
-            return Ok(Some(z));
+            return Ok((!is_real_axis(z)).then_some(z));
         }
     }
     Err(ModeError::NoConvergence)
@@ -294,8 +365,15 @@ pub(crate) fn mul(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
 }
 
 pub(crate) fn div(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
-    let d = b.0 * b.0 + b.1 * b.1;
-    ((a.0 * b.0 + a.1 * b.1) / d, (a.1 * b.0 - a.0 * b.1) / d)
+    if b.0.abs() >= b.1.abs() {
+        let r = b.1 / b.0;
+        let d = b.0 + b.1 * r;
+        ((a.0 + a.1 * r) / d, (a.1 - a.0 * r) / d)
+    } else {
+        let r = b.0 / b.1;
+        let d = b.1 + b.0 * r;
+        ((a.0 * r + a.1) / d, (a.1 * r - a.0) / d)
+    }
 }
 
 /// Why [`DeliveredTank::modes`] has no answer.
@@ -333,4 +411,79 @@ pub struct Mode {
     pub loaded_q: f64,
     /// Magnitude of the tank-node impedance at the damped frequency, ohms.
     pub tank_impedance_ohm: f64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn smith_div_handles_extreme_magnitudes() {
+        let cases = [
+            ((-2e200, 0.0), (-1e200, 1e200), (1.0, 1.0)),
+            ((3e200, -4e200), (1e200, -2e200), (2.2, 0.4)),
+            ((-2e-200, 0.0), (-1e-200, 1e-200), (1.0, 1.0)),
+            ((3e-200, -4e-200), (1e-200, -2e-200), (2.2, 0.4)),
+        ];
+        for (a, b, want) in cases {
+            let got = div(a, b);
+            assert!(got.0.is_finite() && got.1.is_finite());
+            assert!((got.0 - want.0).abs() <= 1e-14);
+            assert!((got.1 - want.1).abs() <= 1e-14);
+        }
+    }
+
+    #[test]
+    fn adaptive_continue_pole_fast_and_accurate() {
+        let calls = Cell::new(0_usize);
+        let coeffs = |k: f64| {
+            calls.set(calls.get() + 1);
+            [1.0, k * 0.03, 2.5 + k * k * 0.0002, k * 0.02, 1.0]
+        };
+        let dcoeffs = |k: f64| [0.0, 0.03, 2.0 * k * 0.0002, 0.02, 0.0];
+        for w in [0.5_f64.sqrt(), 2.0_f64.sqrt()] {
+            calls.set(0);
+            let pole = continue_pole(&coeffs, &dcoeffs, w)
+                .expect("converges")
+                .expect("underdamped");
+            assert!(calls.get() <= 20, "calls {}", calls.get());
+            let (p, _) = eval_poly_and_deriv(&coeffs(1.0), pole);
+            assert!(p.0.hypot(p.1) <= 1e-12);
+        }
+
+        let cl = 100e-12;
+        let tank = |tank_h, tank_f, path_ohm| DeliveredTank {
+            tank_h,
+            tank_f,
+            path_ohm,
+            path_h: 1e-9,
+            load_f: cl,
+        };
+        let check_vieta = |t: DeliveredTank| {
+            let ms = t.modes(100.0).expect("converges");
+            let pole = |m: Mode| {
+                let wd = 2.0 * PI * m.damped_hz;
+                (-wd / (4.0 * m.loaded_q * m.loaded_q - 1.0).sqrt(), wd)
+            };
+            let (pa, pb) = (pole(ms.in_phase.unwrap()), pole(ms.antiphase.unwrap()));
+            let rt_t = 2.0 * PI * t.unshifted_hz() * t.tank_h / 100.0;
+            let trace = 0.5 * (t.path_ohm / t.path_h + rt_t / t.tank_h);
+            let det = 1.0 / (t.tank_h * t.tank_f * t.path_h * t.load_f);
+            let got_det = (pa.0.hypot(pa.1) * pb.0.hypot(pb.1)).powi(2);
+            assert!((pa.0 - pb.0).hypot(pa.1 - pb.1) > 1e-2 * pa.0.hypot(pa.1));
+            assert!((-(pa.0 + pb.0) / trace - 1.0).abs() <= 1e-9);
+            assert!((got_det / det - 1.0).abs() <= 1e-9);
+        };
+
+        let ct = 100.0 * cl;
+        let lt_heavy = 1.0 / ((2.0 * PI * 500e6).powi(2) * (ct + cl));
+        check_vieta(tank(lt_heavy, ct, 3.0));
+        check_vieta(tank(1e-12, 1000.0 * cl, 5.0));
+
+        let r_crit = 2.0 * (2e-9_f64 / cl).sqrt();
+        let crit = |s| tank(1e-9, 0.0, r_crit * s).modes(f64::INFINITY).unwrap();
+        assert!(crit(1.0 - 1e-6).in_phase.is_some());
+        assert!(crit(1.0 + 1e-6).in_phase.is_none());
+    }
 }

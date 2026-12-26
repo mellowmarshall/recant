@@ -18,6 +18,7 @@ pub mod pebble;
 pub mod pipeline;
 mod pipeline_flags;
 pub mod region;
+pub mod resonant_cost;
 pub mod rules;
 pub mod sample;
 pub mod saturate;

@@ -12,9 +12,11 @@
 
 mod diagnostic;
 pub(crate) mod gates;
+mod retiming;
 mod vectors;
 
 pub use diagnostic::{EquivMismatch, Target};
+pub use retiming::verify_retiming;
 pub use vectors::Coverage;
 
 use std::num::NonZeroUsize;

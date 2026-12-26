@@ -1,12 +1,18 @@
 #![doc = include_str!("../README.md")]
 
 mod diff;
+mod edits;
 mod format;
 mod json;
 mod layout;
+#[doc = "Bounded scoped worker pool for parallel file formatting."]
+pub mod par;
+mod range;
 mod rewrite;
 
-pub use json::{JsonEntry, format_json};
+pub use edits::{TextEdit, apply_edits, format_edits};
+pub use json::{JsonEntry, format_json, format_json_with_edits};
+pub use range::format_lines;
 use recant_ast::diag::Diagnostic;
 use recant_syntax::parse::with_concrete;
 use std::io;

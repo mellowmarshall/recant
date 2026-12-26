@@ -1,3 +1,4 @@
+use crate::TextEdit;
 use std::fmt::Write;
 
 #[doc = "One formatted input in a `recant.fmt.v1` report."]
@@ -16,9 +17,25 @@ pub struct JsonEntry<'a> {
 #[doc = "The report ends with a newline. `clean` is true if no entry is changed, `checked` is the number of entries and `changed` is the number of changed entries. An entry carries `diff` only if it is changed and has a diff."]
 #[must_use]
 pub fn format_json(mode: &str, entries: &[JsonEntry<'_>]) -> String {
+    render(mode, entries.iter().map(|&entry| (entry, None)))
+}
+
+#[doc = "Render a report with original-source edits for each changed entry."]
+#[must_use]
+pub fn format_json_with_edits(mode: &str, entries: &[(JsonEntry<'_>, &[TextEdit])]) -> String {
+    render(
+        mode,
+        entries.iter().map(|&(entry, edits)| (entry, Some(edits))),
+    )
+}
+
+fn render<'a>(
+    mode: &str,
+    entries: impl ExactSizeIterator<Item = (JsonEntry<'a>, Option<&'a [TextEdit]>)> + Clone,
+) -> String {
     let mut changed = 0usize;
     let mut cap = 88usize.saturating_add(mode.len());
-    for entry in entries {
+    for (entry, _) in entries.clone() {
         cap = cap.saturating_add(28 + entry.path.len());
         if entry.changed {
             changed += 1;
@@ -36,7 +53,7 @@ pub fn format_json(mode: &str, entries: &[JsonEntry<'_>]) -> String {
         changed == 0,
         entries.len()
     );
-    for (i, entry) in entries.iter().enumerate() {
+    for (i, (entry, edits)) in entries.enumerate() {
         if i > 0 {
             out.push(',');
         }
@@ -51,10 +68,30 @@ pub fn format_json(mode: &str, entries: &[JsonEntry<'_>]) -> String {
             out.push_str(",\"diff\":");
             push_json_str(&mut out, diff);
         }
+        if let (true, Some(edits)) = (entry.changed, edits) {
+            push_edits(&mut out, edits);
+        }
         out.push('}');
     }
     out.push_str("]}\n");
     out
+}
+
+fn push_edits(out: &mut String, edits: &[TextEdit]) {
+    out.push_str(",\"edits\":[");
+    for (i, edit) in edits.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        let _ = write!(
+            out,
+            "{{\"start_byte\":{},\"end_byte\":{},\"start_line\":{},\"end_line\":{},\"text\":",
+            edit.start_byte, edit.end_byte, edit.start_line, edit.end_line
+        );
+        push_json_str(out, &edit.text);
+        out.push('}');
+    }
+    out.push(']');
 }
 
 fn push_json_str(out: &mut String, s: &str) {

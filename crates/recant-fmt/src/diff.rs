@@ -1,4 +1,5 @@
 use std::fmt::Write;
+use std::ops::Range;
 
 const CONTEXT: usize = 3;
 const MAX_DIFF_D: usize = 1024;
@@ -10,13 +11,41 @@ enum Op {
     Ins,
 }
 
+fn line_diff<'a>(old: &'a str, new: &'a str) -> (Vec<&'a str>, Vec<&'a str>, Vec<Op>) {
+    let a: Vec<&str> = old.split_inclusive('\n').collect();
+    let b: Vec<&str> = new.split_inclusive('\n').collect();
+    let ops = edits(&a, &b);
+    (a, b, ops)
+}
+
+#[doc = "Paired byte ranges for the changed runs, without unified diff context."]
+pub(crate) fn changes(old: &str, new: &str) -> Vec<(Range<usize>, Range<usize>)> {
+    let (a, b, ops) = line_diff(old, new);
+    let (mut a, mut b) = (a.into_iter(), b.into_iter());
+    let (mut left, mut right) = (0, 0);
+    let mut changes = Vec::new();
+    for run in ops.chunk_by(|x, y| (*x == Op::Same) == (*y == Op::Same)) {
+        let start = (left, right);
+        for op in run {
+            if *op != Op::Ins {
+                left += a.next().unwrap().len();
+            }
+            if *op != Op::Del {
+                right += b.next().unwrap().len();
+            }
+        }
+        if run[0] != Op::Same {
+            changes.push((start.0..left, start.1..right));
+        }
+    }
+    changes
+}
+
 pub(crate) fn unified(path: &str, old: &str, new: &str) -> String {
     if old == new {
         return String::new();
     }
-    let a: Vec<&str> = old.split_inclusive('\n').collect();
-    let b: Vec<&str> = new.split_inclusive('\n').collect();
-    let ops = edits(&a, &b);
+    let (a, b, ops) = line_diff(old, new);
     let special = path
         .chars()
         .any(|c| c.is_ascii_whitespace() || matches!(c, '"' | '\\') || c.is_control());

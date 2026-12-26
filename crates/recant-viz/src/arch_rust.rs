@@ -10,7 +10,7 @@ use crate::arch_lex::{count_rust_code_lines, scan_entry_file, scan_rust_file};
 
 /// Threshold above which a crate's internal modules are automatically
 /// grouped by shared `_` prefix stem unless `--unclustered` is passed.
-pub const CLUSTER_THRESHOLD: usize = 28;
+pub const CLUSTER_THRESHOLD: usize = 32;
 
 /// One node in a crate's internal module (or clustered subsystem) sub-DAG.
 #[derive(Clone, Debug, PartialEq, Eq)]

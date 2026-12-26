@@ -123,7 +123,7 @@ impl CEval<'_> {
                 })
             }
             CExpr::Mem(addr) => {
-                if self.caller_restrict_mem > 0 || self.has_mem_alias_in_frame() {
+                if self.restrict_mem {
                     return Err(CgenError::Unsupported(
                         "direct rc_m read while restrict memory alias is active".into(),
                     ));
@@ -139,12 +139,6 @@ impl CEval<'_> {
             CExpr::Local(name) => self.read_local_scalar(name),
             CExpr::Index(name, idx_expr) => match self.lookup_local(name).cloned() {
                 Some(LocalVal::MemAlias) => {
-                    if self.caller_restrict_mem > 0 {
-                        return Err(CgenError::Unsupported(
-                            "memory read inside callee while caller restrict alias is active"
-                                .into(),
-                        ));
-                    }
                     let a = self.eval_expr(guard, idx_expr)?;
                     let term = self.read_mem(guard, a)?;
                     Ok(SVal {

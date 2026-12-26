@@ -1,6 +1,4 @@
-//! recant-smt on the real programs (crate README, Tests). The tests that
-//! run the solver are `#[ignore]`: run them with `--ignored` once
-//! scripts/smt/setup.sh has fetched Z3.
+#![doc = "Real program certificates. Edition 2027 checks run with live Z3 in the default suite. Run the longer proofs with `--ignored` after scripts/smt/setup.sh."]
 
 // `sha256_rv32` reads the workload's own source (`alloc::vec::Vec`).
 extern crate alloc;
@@ -70,6 +68,7 @@ mod cordic;
 mod costing;
 mod crc32_rv32;
 mod deflate_dist;
+mod ed2027;
 mod egraph;
 mod egraph_certs;
 mod encoder;

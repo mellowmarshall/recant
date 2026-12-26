@@ -312,7 +312,11 @@ fn eval_bit(b: Bit, nodes: &[String]) -> Result<String, NetlistError> {
     }
 }
 
-fn encode_graph(s: &mut Script, net: &Netlist, x: &[String]) -> Result<Vec<String>, NetlistError> {
+pub(crate) fn encode_graph(
+    s: &mut Script,
+    net: &Netlist,
+    x: &[String],
+) -> Result<Vec<String>, NetlistError> {
     let mut nodes = Vec::with_capacity(net.graph.nodes.len());
     for (id, node) in net.graph.nodes.iter().enumerate() {
         let term = match &node.gate {
@@ -345,7 +349,7 @@ fn encode_graph(s: &mut Script, net: &Netlist, x: &[String]) -> Result<Vec<Strin
     Ok(nodes)
 }
 
-fn word_term(
+pub(crate) fn word_term(
     s: &mut Script,
     word: &[Bit],
     nodes: &[String],

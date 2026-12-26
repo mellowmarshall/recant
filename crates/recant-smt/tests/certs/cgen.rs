@@ -414,3 +414,40 @@ fn cgen_corrupted_c99_mutants_are_refuted_by_z3() {
         v_fir.outcome
     );
 }
+
+#[test]
+fn restrict_covers_writes_and_calls_before_the_declaration_in_its_block() {
+    let m = lower_src(CALL_MEM);
+    let c = wf::check(&m).unwrap();
+    let src = recant_cgen::emit(&m, 4).unwrap();
+    let insert = |stmts: &str| {
+        let head = "rc_main_f(uint32_t *restrict v)\n{\n    (void)v;";
+        let changed = src.replacen(head, &format!("{head}\n    {stmts}"), 1);
+        assert_ne!(changed, src);
+        changed
+    };
+    for before in [
+        "rc_m[0] = v[0];",
+        "{ rc_m[0] = v[0]; }",
+        "v[0] ^= rc_m[0];",
+        "rc_p0_f(v);",
+    ] {
+        let bad = insert(&format!(
+            "{{ {before} uint32_t *restrict a = rc_m; a[0] = v[1]; }}"
+        ));
+        assert!(
+            matches!(
+                cgen_cert::certificate(&c, &bad, 4, "pre-declaration"),
+                Err(CgenError::Unsupported(why)) if why.contains("restrict")
+            ),
+            "{before}"
+        );
+    }
+    let separate = insert("rc_m[0] = v[0]; { uint32_t *restrict a = rc_m; a[0] = v[1]; }");
+    cgen_cert::certificate(&c, &separate, 4, "separate blocks").unwrap();
+    let early = insert("{ a[0] = v[1]; uint32_t *restrict a = rc_m; }");
+    assert!(matches!(
+        cgen_cert::certificate(&c, &early, 4, "before scope"),
+        Err(CgenError::Unsupported(why)) if why.contains("non-memory pointer")
+    ));
+}

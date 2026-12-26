@@ -46,25 +46,22 @@ pub(crate) struct BoundedEnc<'a> {
     pub(crate) known: Known,
     pub(crate) stack: Vec<usize>,
     pub(crate) stops: Vec<Event>,
+    pub(crate) trace: Option<&'a mut crate::rmir_bounded::Trace>,
     pub(crate) loop_checks: Vec<String>,
     pub(crate) steps: usize,
     pub(crate) max_trips: usize,
 }
 
 impl BoundedEnc<'_> {
-    pub(crate) fn guard(&mut self, term: String) -> String {
-        match term.as_str() {
-            "true" | "false" => term,
-            _ => self.s.define("bg", Sort::Bool, &term),
-        }
-    }
-
     fn stop(&mut self, guard: &str, (cond, code): Event) {
         let g = match cond.as_str() {
             "false" => return,
             "true" => guard.to_string(),
             _ => self.guard(and(&[guard.to_string(), cond])),
         };
+        if let Some(t) = &mut self.trace {
+            t.stop(self.s, &g, &code);
+        }
         self.stops.push((g, code));
     }
 
@@ -99,6 +96,9 @@ impl BoundedEnc<'_> {
         }
         .expr(e)?;
         let sym = self.guard(truth(&word));
+        if let Some(t) = &mut self.trace {
+            t.observe(guard, sym.clone());
+        }
         let cv = eval(e, &|v| cenv.get(&v).copied()).map(|w| w != 0);
         Ok((sym, cv))
     }
@@ -183,29 +183,6 @@ impl BoundedEnc<'_> {
                         state: next,
                     });
                 }
-                Link::Fork(f) if f.region == Region::Loop => {
-                    let mut cside = next.side.clone();
-                    cside.put(vals.iter(), &next.parks);
-                    let (cond, cval) = self.eval_cond(
-                        &cfg.proc.name,
-                        &env,
-                        &cenv,
-                        &mut cside,
-                        &next.guard,
-                        &f.cond,
-                    )?;
-                    next.parks = cside.take(vals.iter());
-                    next.side = cside;
-                    return Ok(Step::Done(
-                        Exit::LoopCheck {
-                            out: f.labels[0],
-                            ret: f.labels[1],
-                            cond,
-                            cval,
-                        },
-                        next,
-                    ));
-                }
                 Link::Fork(f) => {
                     let mut cside = next.side.clone();
                     cside.put(vals.iter(), &next.parks);
@@ -219,6 +196,17 @@ impl BoundedEnc<'_> {
                     )?;
                     next.parks = cside.take(vals.iter());
                     next.side = cside;
+                    if f.region == Region::Loop {
+                        return Ok(Step::Done(
+                            Exit::LoopCheck {
+                                out: f.labels[0],
+                                ret: f.labels[1],
+                                cond,
+                                cval,
+                            },
+                            next,
+                        ));
+                    }
                     let (join_blk, join_vals, merged) = self.run_if(cfg, f, cond, cval, next)?;
                     blk = join_blk;
                     head_vals = join_vals;
@@ -244,6 +232,14 @@ impl BoundedEnc<'_> {
             results,
         } = i
         else {
+            if let (Some(t), Instr::Mem { addr, .. }) = (&mut self.trace, i) {
+                let words = Words {
+                    proc: &cfg.proc.name,
+                    env,
+                    flags: &self.known.flags,
+                };
+                t.observe(guard, words.expr(addr)?);
+            }
             let cnext = eval_instr_const(i, cenv);
             let evs = match side.instr(self.s, &mut self.known, &cfg.proc.name, env, i) {
                 Ok(evs) => evs,

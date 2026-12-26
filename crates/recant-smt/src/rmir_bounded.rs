@@ -3,7 +3,7 @@ use crate::rmir::{self, EncodeError, Run, Target};
 use crate::rmir_bounded_flow::BoundedEnc;
 use crate::rmir_state::Side;
 use crate::rmir_word::Known;
-use crate::smtlib::{Script, Sort, app, ite, not};
+use crate::smtlib::{Script, Sort, and, app, ite, not};
 use recant_mir::eval::eval;
 use recant_mir::ir::{
     BinOp, Dir, Expr, FlagOp, Instr, Label, Link, Module, Proc, Region, Value, Values,
@@ -101,6 +101,41 @@ pub(crate) fn encode_bounded(
     c: &Checked,
     opts: BoundedOpts<'_>,
 ) -> Result<BoundedRun, BoundedError> {
+    encode_observed(s, c, opts, None)
+}
+
+/// Observations in symbolic execution order. Path guards mask untaken
+/// arms. The first stop masks all subsequent events, even in callers.
+pub(crate) struct Trace {
+    live: String,
+    pub(crate) events: Vec<(String, String)>,
+}
+
+impl Trace {
+    pub(crate) fn new() -> Self {
+        Self {
+            live: "true".into(),
+            events: Vec::new(),
+        }
+    }
+
+    pub(crate) fn observe(&mut self, guard: &str, value: String) {
+        self.events
+            .push((and(&[self.live.clone(), guard.to_owned()]), value));
+    }
+
+    pub(crate) fn stop(&mut self, s: &mut Script, guard: &str, code: &str) {
+        self.observe(guard, code.to_owned());
+        self.live = s.define("live", Sort::Bool, &and(&[self.live.clone(), not(guard)]));
+    }
+}
+
+pub(crate) fn encode_observed(
+    s: &mut Script,
+    c: &Checked,
+    opts: BoundedOpts<'_>,
+    trace: Option<&mut Trace>,
+) -> Result<BoundedRun, BoundedError> {
     let BoundedOpts {
         target,
         dir,
@@ -110,7 +145,7 @@ pub(crate) fn encode_bounded(
         machine,
         max_trips,
     } = opts;
-    if !has_loop(c.module()) {
+    if trace.is_none() && !has_loop(c.module()) {
         let run = if machine {
             let parks = vec![machine::live(); start_words.len()];
             let side = Side::machine([], &[], mem);
@@ -160,6 +195,7 @@ pub(crate) fn encode_bounded(
     let mut enc = BoundedEnc {
         m,
         s,
+        trace,
         known: Known::default(),
         stack,
         stops: Vec::new(),
@@ -339,5 +375,14 @@ impl<'a> Cfg<'a> {
             .get(&l)
             .copied()
             .ok_or_else(|| malformed(&self.proc.name, format!("label L{} lands nowhere", l.0)))
+    }
+}
+
+impl BoundedEnc<'_> {
+    pub(crate) fn guard(&mut self, term: String) -> String {
+        match term.as_str() {
+            "true" | "false" => term,
+            _ => self.s.define("bg", Sort::Bool, &term),
+        }
     }
 }

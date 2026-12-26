@@ -63,9 +63,17 @@ pub fn verify_module(
     width: usize,
     zero: &[usize],
 ) -> Result<Verification, EquivMismatch> {
+    Ok(verify_targets(module, width, zero)?.0)
+}
+
+pub(crate) fn verify_targets<'a>(
+    module: &'a Module,
+    width: usize,
+    zero: &[usize],
+) -> Result<(Verification, Targets<'a>), EquivMismatch> {
     let targets = Targets::lower(module, width, zero)?;
     let vectors = Vectors::automatic(&targets.circuit);
-    targets.verify(vectors)
+    Ok((targets.verify(vectors)?, targets))
 }
 
 /// Replay a chosen seed and nonempty sample size at any word width.
@@ -82,13 +90,13 @@ pub fn verify_seeded(
     })
 }
 
-struct Targets<'a> {
+pub(crate) struct Targets<'a> {
     reference: Checked<'a>,
-    graph: Netlist,
-    circuit: RevCircuit,
-    lal2: AdiabaticNetlist,
-    s2lal: AdiabaticNetlist,
-    optical: OpticalEligibility<ClementsMesh>,
+    pub(crate) graph: Netlist,
+    pub(crate) circuit: RevCircuit,
+    pub(crate) lal2: AdiabaticNetlist,
+    pub(crate) s2lal: AdiabaticNetlist,
+    pub(crate) optical: OpticalEligibility<ClementsMesh>,
 }
 
 fn lowering(target: Target) -> impl FnOnce(String) -> EquivMismatch {
@@ -143,7 +151,7 @@ impl<'a> Targets<'a> {
         })
     }
 
-    fn verify(self, vectors: Vectors) -> Result<Verification, EquivMismatch> {
+    fn verify(&self, vectors: Vectors) -> Result<Verification, EquivMismatch> {
         let lal2 = timing(&self.lal2)?;
         let s2lal = timing(&self.s2lal)?;
         let name = &self.reference.module().main.name;
@@ -175,7 +183,7 @@ impl<'a> Targets<'a> {
                 max_amp_error = max_amp_error.max(trace.amp_err);
             }
         }
-        let optical = match self.optical {
+        let optical = match &self.optical {
             OpticalEligibility::Eligible(mesh) => OpticalEligibility::Eligible(OpticalResources {
                 modes: mesh.metrics.waveguide_count,
                 mzis: mesh.metrics.mzi_count,
@@ -183,7 +191,9 @@ impl<'a> Targets<'a> {
                 min_fidelity,
                 max_amp_error,
             }),
-            OpticalEligibility::Ineligible { reason } => OpticalEligibility::Ineligible { reason },
+            OpticalEligibility::Ineligible { reason } => OpticalEligibility::Ineligible {
+                reason: reason.clone(),
+            },
         };
         let report = MultiArchReport {
             name: name.clone(),

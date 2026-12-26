@@ -19,6 +19,8 @@
 //! scheduled bit graph, both four-phase CMOS families and eligible
 //! Clements meshes. [`multiarch_report`] renders the resulting resource
 //! comparison in JSON or Markdown.
+//! [`signoff`] combines these results with [`timing`] and supply budgets.
+//! [`testbench`] and [`spice_harness`] emit standalone simulation inputs.
 //!
 //! The crate joins R-MIR (`recant-mir`) and the SPICE toolchain
 //! (`recant-spice`); neither depends on the other.
@@ -52,5 +54,9 @@ pub mod report;
 pub mod report_tables;
 pub mod schedule;
 mod schedule_chain;
+pub mod signoff;
+pub mod spice_harness;
 pub mod structural;
+pub mod testbench;
+pub mod timing;
 pub mod verilog;

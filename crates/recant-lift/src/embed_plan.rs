@@ -31,16 +31,15 @@ pub(super) fn attempt(
     (pos, callees): (&Positions, &[crate::scall::Callee]),
     most: Contract,
     guarded: bool,
+    ranges: &crate::bound_facts::Ranges,
 ) -> Result<Lifted, Failed> {
     let other = |e: Error| (e, false);
     let large = |e: Error| (e, true);
     let mut plan = Vec::new();
-    // the loops of more than one block, the outermost first: unrolling a
-    // loop makes copies of the loops inside it loops of the result
     let mut g = f.clone();
     while let Some(lp) = unroll::outermost(&g, keep).map_err(other)? {
         let block = g.blocks[lp.header].label.clone();
-        let (times, steps) = bound::bound(&g, &lp).ok_or_else(|| {
+        let (times, steps) = bound::bound(&g, &lp, ranges).ok_or_else(|| {
             other(Error::Unstructured {
                 func: f.name.clone(),
                 msg: format!(
@@ -77,6 +76,7 @@ pub(super) fn attempt(
                 most,
                 (preserve, down, guarded),
                 keep,
+                ranges,
             )
         };
         let (e, at) = match walk(false, None) {
@@ -107,7 +107,7 @@ pub(super) fn attempt(
             if unroll::original(&block) != base || plan.iter().any(|u| u.block == block) {
                 continue;
             }
-            let Some((times, steps)) = bound::bound(&g, &lp) else {
+            let Some((times, steps)) = bound::bound(&g, &lp, ranges) else {
                 return Err(other(Error::NotInPlace {
                     func: func.clone(),
                     line: *line,
@@ -189,6 +189,7 @@ fn build(
     most: Contract,
     (preserve, down, guarded): (bool, Option<(String, String)>, bool),
     keep: &BTreeSet<String>,
+    ranges: &crate::bound_facts::Ranges,
 ) -> Result<(Lifted, bool), (Error, Option<usize>)> {
     let (store_loops, back) = crate::store_loop::kept(f, keep).map_err(|e| (e, None))?;
     let cfg = Cfg::looped(f, &back).map_err(|e| (e, None))?;
@@ -292,7 +293,7 @@ fn build(
         .chain(their.iter().map(String::as_str))
         .collect();
     let headers: Vec<_> = w.tops.iter().map(|t| t.header(&all)).collect();
-    let trips = crate::trips::state(f, &headers);
+    let trips = crate::trips::state(f, &headers, ranges);
     let whole = crate::trips::whole(f, &trips);
     let one = crate::erase::eligible(f, w.tops.len(), &trips)
         .filter(|_| unrolled.is_empty() && callees.is_empty());

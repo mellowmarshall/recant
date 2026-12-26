@@ -129,7 +129,7 @@ fn defined(p: &str, t: &[Tok]) -> Vec<(String, String)> {
 
 /// The local names line `t` of production `p` uses, each at its type.
 fn used(p: &str, t: &[Tok]) -> Vec<(String, String)> {
-    if p == "call" {
+    if p == "call" || p == "call_arr" {
         return crate::gate_call::uses(t);
     }
     let from = match t {

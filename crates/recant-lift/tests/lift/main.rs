@@ -33,6 +33,8 @@ mod aes_decrypt_ir;
 mod aes_encrypt_ir;
 #[path = "../support/aes_round_expand_ir.rs"]
 mod aes_round_expand_ir;
+#[path = "../support/arrays_recur_src.rs"]
+mod arrays_recur_src;
 #[path = "../support/beachhead_12_ir.rs"]
 mod beachhead_12_ir;
 #[path = "../support/clamp_r_ir.rs"]
@@ -139,8 +141,10 @@ mod aes_call;
 mod aes_decrypt;
 mod aes_encrypt;
 mod aes_round_expand;
+mod alloca_arrays;
 mod arrays;
 mod beachhead_12;
+mod bounded_recur;
 mod conv_qcnn;
 #[path = "../support/conv_qcnn_ir.rs"]
 mod conv_qcnn_ir;
@@ -212,6 +216,7 @@ mod qtensor_new;
 mod quant;
 #[path = "../support/quant_ir.rs"]
 mod quant_ir;
+mod r1_soundness;
 mod refused;
 mod round_sat;
 mod sha256;

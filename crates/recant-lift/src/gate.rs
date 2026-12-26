@@ -68,7 +68,7 @@ const NAMED: [&str; 7] = [
 pub(crate) type Production = (&'static str, bool, fn(&mut Cur) -> bool);
 
 /// The productions of a function's lines, in the order they are tried.
-pub(crate) const PRODUCTIONS: [Production; 51] = [
+pub(crate) const PRODUCTIONS: [Production; 52] = [
     ("define", false, crate::gate_define::define),
     ("label", false, crate::gate_flow::label),
     ("end", false, crate::gate_flow::end),
@@ -120,6 +120,7 @@ pub(crate) const PRODUCTIONS: [Production; 51] = [
     ("ret", true, crate::gate_flow::ret),
     ("unreachable", true, crate::gate_flow::unreachable),
     ("debug", true, crate::gate_flow::debug),
+    ("call_arr", true, crate::gate_call::call_arr),
 ];
 
 /// A cursor over a line's tokens, in a module of `target` (#511: the
@@ -400,7 +401,7 @@ pub(crate) fn function(
         let g = crate::line::text(raw)
             .and_then(|t| gate(t, target))
             .map_err(|e| (first + k, e))?;
-        has_call |= g.0 == "call";
+        has_call |= g.0 == "call" || g.0 == "call_arr";
         gated.push(g);
     }
     crate::gate_names::check(first, &gated)?;

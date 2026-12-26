@@ -1,6 +1,9 @@
 #![doc = include_str!("../README.md")]
 
 pub mod bound;
+mod bound_eval;
+mod bound_facts;
+mod bound_input;
 mod bound_slice;
 mod bound_wide;
 pub mod cfg;
@@ -60,13 +63,20 @@ pub(crate) mod gate_words;
 pub(crate) mod index_phi;
 pub mod index_zext;
 mod inline;
+mod inline_arr;
 mod inline_hoist;
+mod inline_val;
 pub mod inplace;
 pub(crate) mod lex;
 pub(crate) mod lex_line;
 pub(crate) mod line;
 pub mod llvm;
 pub(crate) mod local;
+mod local_array;
+mod local_array_scan;
+mod local_bounds;
+mod local_bounds_cmp;
+mod local_bounds_eval;
 mod local_cells;
 mod local_copy;
 mod local_region;
@@ -89,6 +99,7 @@ pub mod parse_ret;
 pub mod position;
 mod ptr_use;
 pub(crate) mod pure;
+mod recur;
 pub mod relation;
 pub mod rmw;
 pub mod rules;

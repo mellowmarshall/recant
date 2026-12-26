@@ -93,8 +93,8 @@ pub(crate) fn candidates(indented: bool, toks: &[Tok]) -> &'static [usize] {
             "sext" => &[7, 26],
             "trunc" => &[7, 19],
             "freeze" => &[8, 29],
-            "tail" => &[9, 30, 43],
-            "call" => &[43],
+            "tail" => &[9, 30, 43, 51],
+            "call" => &[43, 51],
             "extractvalue" => &[10],
             "phi" => &[11, 32],
             "load" => &[12, 14],
@@ -108,7 +108,7 @@ pub(crate) fn candidates(indented: bool, toks: &[Tok]) -> &'static [usize] {
         Some(Tok::Word(op)) => match op.as_str() {
             "store" => &[13, 16],
             "call" => &[36, 37, 38, 41, 42],
-            "tail" => &[37, 38, 39, 40, 41],
+            "tail" => &[37, 38, 39, 40, 41, 42],
             "br" => &[44],
             "switch" => &[45],
             "i8" | "i16" | "i32" => &[46],
@@ -131,7 +131,7 @@ mod tests {
 
     #[test]
     fn dispatch_matches_linear_scan_and_matches_printed() {
-        assert_eq!(PRODUCTIONS.len(), 51);
+        assert_eq!(PRODUCTIONS.len(), 52);
         let base = "define void @f(i32 noundef %a) unnamed_addr #0 {\nstart:\n}\n\n\
             \x20 %r = tail call noundef i32 @llvm.fshl.i32(i32 %a, i32 %a, i32 16)\n\
             \x20 %wb = tail call i128 @llvm.abs.i128(i128 %w, i1 false)\n\

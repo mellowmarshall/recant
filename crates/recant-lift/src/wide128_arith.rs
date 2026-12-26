@@ -348,9 +348,9 @@ pub(crate) fn lanes(numbered: &[(usize, String)]) -> Result<Vec<(usize, String)>
 /// recant-smt writes the same lines apart (`llvm_wide128_arith::lowered`).
 pub fn lowered(ir: &str, symbol: &str) -> Result<Vec<(usize, String)>, (usize, String)> {
     let target = crate::gate_text::gate(ir)?.target();
-    let lines = crate::inlined(ir, symbol)?;
+    let (lines, inlined_any) = crate::inline::inlined_info(ir, symbol)?;
     let numbered: Vec<(usize, String)> = (2..).zip(lines[1..].iter().cloned()).collect();
-    let numbered = match crate::fixed::rewrite(ir, &lines[0], &numbered, target)? {
+    let numbered = match crate::fixed::rewrite(ir, &lines[0], &numbered, target, inlined_any)? {
         Some(walked) => walked,
         None => crate::tag_join::rewrite(&lines[0], &numbered, target)?.unwrap_or(numbered),
     };

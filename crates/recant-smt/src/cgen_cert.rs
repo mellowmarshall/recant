@@ -80,7 +80,7 @@ pub fn certificate(
     msize: u32,
     name: &str,
 ) -> Result<Certificate, CgenError> {
-    build_dirs(c, c_src, msize, &[Dir::Forward, Dir::Backward], name)
+    build_dirs(c, c_src, msize, &[Dir::Forward, Dir::Backward], name, None)
 }
 
 #[doc = "Build a single-direction `QF_BV`/`QF_ABV` certificate proving `rc_main_f` or `rc_main_b` matches `c` in direction `dir`."]
@@ -91,7 +91,7 @@ pub fn certificate_dir(
     dir: Dir,
     name: &str,
 ) -> Result<Certificate, CgenError> {
-    build_dirs(c, c_src, msize, &[dir], name)
+    build_dirs(c, c_src, msize, &[dir], name, None)
 }
 
 #[doc = "Verify `c_src` against `c` (both forward and backward) using live Z3, soundly returning `Outcome::Unsupported` outside the modeled fragment."]
@@ -115,12 +115,13 @@ pub fn verify_emitted(z3: &Z3, c: &Checked, msize: u32, name: &str) -> Result<Ou
     verify(z3, c, &c_src, msize, name)
 }
 
-fn build_dirs(
+pub(crate) fn build_dirs(
     c: &Checked,
     c_src: &str,
     msize: u32,
     dirs: &[Dir],
     name: &str,
+    product: Option<crate::ed2027_fixed::Fixed>,
 ) -> Result<Certificate, CgenError> {
     let m = c.module();
     let machine = uses_machine(m);
@@ -157,6 +158,7 @@ fn build_dirs(
          claim: emitted C99 agrees bit-for-bit with source R-MIR (outputs, memory, stops) across all inputs"
     ));
     let mut claims = Vec::new();
+    let mut facts = Vec::new();
     let mut ends = Vec::new();
     let mut inputs = Vec::new();
     let no_consts = vec![None; m.vars.len()];
@@ -170,6 +172,9 @@ fn build_dirs(
             .map(|i| s.declare(&format!("{tag}{i}"), Sort::Bv(32)))
             .collect();
         inputs.extend(x.iter().cloned());
+        if let Some(f) = product {
+            facts.extend(f.c_facts(&x).map_err(CgenError::Unsupported)?);
+        }
         let (r_mem, c_mem) = if has_mem {
             let arr = s.declare(&format!("{tag}m"), Sort::Mem);
             let rm = Mem {
@@ -228,13 +233,16 @@ fn build_dirs(
     }
     let mut premises = s.clone();
     premises.assert_named("cgen_reachable", &and(&ends));
+    for fact in facts {
+        s.assert(&fact);
+    }
     s.assert_named("cgen_differs", &not(&and(&claims)));
     Ok(Certificate {
         claim: Claim::Cgen,
         name: name.to_string(),
         query: two_checks(&premises, &s),
         inputs,
-        lemmas: Vec::new(),
+        lemmas: product.map(|f| f.c_lemmas()).unwrap_or_default(),
         refine: None,
     })
 }

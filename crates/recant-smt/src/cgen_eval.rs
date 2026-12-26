@@ -32,7 +32,9 @@ pub(crate) struct CEval<'a> {
     pub(crate) v: Vec<String>,
     pub(crate) v_const: Vec<Option<u32>>,
     pub(crate) mem: Option<Mem>,
-    pub(crate) caller_restrict_mem: usize,
+    /// C99 §6.7.3.1 covers the entire executing block, including callees.
+    /// The alias name itself enters lexical scope only at its declaration.
+    pub(crate) restrict_mem: bool,
     pub(crate) scopes: Vec<HashMap<String, LocalVal>>,
     pub(crate) stops: Vec<Event>,
     pub(crate) prior_stop: String,
@@ -62,7 +64,7 @@ pub(crate) fn run_func(
         v: start_v.to_vec(),
         v_const: start_const.to_vec(),
         mem,
-        caller_restrict_mem: 0,
+        restrict_mem: false,
         scopes: Vec::new(),
         stops: Vec::new(),
         prior_stop: "false".to_string(),
@@ -108,16 +110,9 @@ impl CEval<'_> {
             .get(name)
             .ok_or_else(|| CgenError::Malformed(format!("missing C function `{name}`")))?;
         self.call_stack.push(name.to_string());
-        let caller_has_alias = self.has_mem_alias_in_frame();
-        if caller_has_alias {
-            self.caller_restrict_mem += 1;
-        }
         let saved_scopes = std::mem::replace(&mut self.scopes, vec![HashMap::new()]);
         let flow = self.exec_stmts(guard, body, false);
         self.scopes = saved_scopes;
-        if caller_has_alias {
-            self.caller_restrict_mem -= 1;
-        }
         self.call_stack.pop();
         match flow? {
             Flow::Continue => Ok(()),
@@ -133,13 +128,27 @@ impl CEval<'_> {
         stmts: &[CStmt],
         in_loop: bool,
     ) -> Result<Flow, CgenError> {
-        for st in stmts {
-            match self.exec_stmt(guard, st, in_loop)? {
-                Flow::Continue => {}
-                Flow::Break => return Ok(Flow::Break),
+        let enclosing = self.restrict_mem;
+        for stmt in stmts {
+            if matches!(stmt, CStmt::AliasMem(_)) {
+                if self.restrict_mem {
+                    return Err(CgenError::Unsupported(
+                        "overlapping restrict memory aliases are outside the modeled fragment"
+                            .into(),
+                    ));
+                }
+                self.restrict_mem = true;
             }
         }
-        Ok(Flow::Continue)
+        let mut flow = Flow::Continue;
+        for st in stmts {
+            flow = self.exec_stmt(guard, st, in_loop)?;
+            if matches!(flow, Flow::Break) {
+                break;
+            }
+        }
+        self.restrict_mem = enclosing;
+        Ok(flow)
     }
 
     fn exec_stmt(&mut self, guard: &str, stmt: &CStmt, in_loop: bool) -> Result<Flow, CgenError> {
@@ -158,12 +167,6 @@ impl CEval<'_> {
                 res
             }
             CStmt::AliasMem(alias) => {
-                if self.caller_restrict_mem > 0 || self.has_mem_alias_in_frame() {
-                    return Err(CgenError::Unsupported(
-                        "nested or callee restrict memory alias is outside the modeled fragment"
-                            .into(),
-                    ));
-                }
                 self.reserve_local(alias)?;
                 if let Some(top) = self.scopes.last_mut() {
                     top.insert(alias.clone(), LocalVal::MemAlias);

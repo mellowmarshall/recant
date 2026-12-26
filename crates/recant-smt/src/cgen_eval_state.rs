@@ -57,12 +57,6 @@ impl CEval<'_> {
         self.ub_checks.push(obl);
     }
 
-    pub(crate) fn has_mem_alias_in_frame(&self) -> bool {
-        self.scopes
-            .iter()
-            .any(|sc| sc.values().any(|v| matches!(v, LocalVal::MemAlias)))
-    }
-
     pub(crate) fn lookup_local(&self, name: &str) -> Option<&LocalVal> {
         self.scopes.iter().rev().find_map(|sc| sc.get(name))
     }
@@ -88,7 +82,7 @@ impl CEval<'_> {
     pub(crate) fn check_mem_write_base(&self, base: Option<&str>) -> Result<(), CgenError> {
         match base {
             None => {
-                if self.caller_restrict_mem > 0 || self.has_mem_alias_in_frame() {
+                if self.restrict_mem {
                     return Err(CgenError::Unsupported(
                         "direct rc_m write while restrict memory alias is active".into(),
                     ));
@@ -96,15 +90,7 @@ impl CEval<'_> {
                 Ok(())
             }
             Some(alias) => match self.lookup_local(alias) {
-                Some(LocalVal::MemAlias) => {
-                    if self.caller_restrict_mem > 0 {
-                        return Err(CgenError::Unsupported(
-                            "memory write inside callee while caller restrict alias is active"
-                                .into(),
-                        ));
-                    }
-                    Ok(())
-                }
+                Some(LocalVal::MemAlias) => Ok(()),
                 Some(LocalVal::Uninit) => Err(CgenError::Malformed(format!(
                     "uninitialized local `{alias}` written in own initializer"
                 ))),

@@ -162,8 +162,6 @@ procedure olenv
     olg ^= oln == 1 && olk2 == N_NAME && olp2 == 0 && olpo == 0 && ofd == 0 && (olki == K_CARR || olki == K_ARRAY || olki == K_CBYTES) && sk13 == 0;
     burn sk13;
     if oln == 1 && olk2 == N_NAME && olp2 != 0 && olpo == 0 && ofd == 0 && olki == K_REC && modern != 0 && (qcs == 0 || ofrp != 0) then
-      vf <=> ol_svf;
-      vtk <=> ol_svt;
       vpn ^= olx;
       call rpath;
       burn vpn;
@@ -171,9 +169,7 @@ procedure olenv
         orl ^= vrl;
         olg ^= 1
       fi vrk == 0 && vrc == 2;
-      call rpdone;
-      vtk <=> ol_svt;
-      vf <=> ol_svf
+      call rpdone
     fi oln == 1 && olk2 == N_NAME && olp2 != 0 && olpo == 0 && ofd == 0 && olki == K_REC && modern != 0 && (qcs == 0 || ofrp != 0)
   fi oln == 1 && olk2 == N_BSTR && olp2 == 0 && olpo == 0;
   if olg then

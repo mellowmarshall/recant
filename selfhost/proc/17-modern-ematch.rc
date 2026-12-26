@@ -14,6 +14,8 @@ procedure emx_tok_id
   wma_p ^= C_NAME;
   call sm_ar_tok;
   burn wma_p;
+  burn wma_l;
+  burn wma_s;
   burn wma_k
 
 procedure emx_classify
@@ -338,8 +340,6 @@ procedure emx_emit_ar
     wma_s ^= emx_s;
     wma_l ^= emx_l;
     call emx_tok_id;
-    burn wma_l;
-    burn wma_s;
     wma_p ^= T_XOR;
     call emx_kw;
     burn wma_p;
@@ -378,8 +378,6 @@ procedure emx_emit_mv
   wma_s ^= emx_s;
   wma_l ^= emx_l;
   call emx_tok_id;
-  burn wma_l;
-  burn wma_s;
   wma_p ^= T_EQ;
   call emx_kw;
   burn wma_p;
@@ -403,8 +401,6 @@ procedure emx_emit_mv
       wma_s ^= emx_ns[emx_j];
       wma_l ^= emx_nl[emx_j];
       call emx_tok_id;
-      burn wma_l;
-      burn wma_s;
       emx_t ^= emx_ar[emx_j];
       emx_p ^= emx_as[emx_j];
       emx_p ^= emx_t + 1;

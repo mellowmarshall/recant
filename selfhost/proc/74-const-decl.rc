@@ -216,7 +216,17 @@ procedure cword
     rt ^= czm - 1;
     call refuse_at
   fi czm != 0;
+  vf <=> ol_svf;
+  vtk <=> ol_svt;
+  vc <=> ol_svc;
+  vy <=> ol_svy;
+  vz <=> ol_svz;
   call ceval;
+  vz <=> ol_svz;
+  vy <=> ol_svy;
+  vc <=> ol_svc;
+  vtk <=> ol_svt;
+  vf <=> ol_svf;
   czq ^= crk == CK_WIDE || crk == 6 || crk == 10;
   if czq then
     rt ^= nfs[cx];

@@ -344,6 +344,7 @@ procedure cl_one
     cl_ln ^= ilen[krb];
     cl_ct ^= ict[krb];
     cl_ok ^= kru == 0 && krf == 1 && cl_on != 0 && cl_ln != 0 && cl_ct >= 2 && cl_ct <= 10 && (yzn != 0 || ctit <= 4096 - cl_cnt);
+    burn cl_ct;
     if cl_ok == 0 then
       rt ^= nt[krv];
       call refuse_at
@@ -353,6 +354,7 @@ procedure cl_one
     burn cl_ln;
     nkl[krv] ^= 1;
     nv[krv] ^= krb;
+    cl_ct ^= ict[krb];
     cl_ct -= 1;
     ny[krv] ^= cl_ct;
     burn cl_ct;

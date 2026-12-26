@@ -213,11 +213,6 @@ procedure ycargs
   from zk3 == 0 do
     skip
   loop
-    ix_y1 ^= nix[zn3];
-    if ix_y1 != 0 then
-      call ix_ycarg
-    fi ix_y1 != 0;
-    burn ix_y1;
     zg3 ^= nw[zn3];
     sk1 ^= pfw[zg3];
     sk2 ^= nk[zn3];

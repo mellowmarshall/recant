@@ -230,20 +230,6 @@ procedure ix_pw
   burn ix_p3;
   burn ix_p2
 
-procedure ix_ycarg
-  ix_y2 ^= ix_y1 - 1;
-  ix_y3 ^= ixp[ix_y2];
-  ix_y4 ^= ixx[ix_y2];
-  if ix_y3 == 0 && ix_y4 == 0 then
-    ix_y5 ^= ixan[ix_y2];
-    yv ^= nv[ix_y5];
-    call ytest;
-    burn ix_y5
-  fi ix_y3 == 0 && ix_y4 == 0;
-  burn ix_y4;
-  burn ix_y3;
-  burn ix_y2
-
 procedure ix_gcall
   ix_g1 ^= ixb[rnode];
   from ix_g3 == 0 do

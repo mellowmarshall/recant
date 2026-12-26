@@ -225,10 +225,14 @@ procedure yexcl1
   loop
     fry ^= nw[frx];
     frf ^= pbm[fry];
-    if frf != 1 then
+    frk ^= nk[frx];
+    fru ^= nsa[frx];
+    if frf != 1 && frk == N_NAME && fru == 0 then
       yv ^= nv[frx];
       call ytest
-    fi frf != 1;
+    fi frf != 1 && frk == N_NAME && fru == 0;
+    burn fru;
+    burn frk;
     burn frf;
     burn fry;
     frs += 1;

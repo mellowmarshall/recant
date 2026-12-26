@@ -30,10 +30,11 @@
 //! | `.word e` | a raw program word |
 //! | `.expect ...` | a checked expectation, see [`crate::check`] |
 
+use std::collections::HashMap;
 use std::fmt;
 
 use crate::asm_operand::{
-    Labels, count, eval, field, is_ident, mem, reg, reg_named, shamt, signed_field,
+    Labels, count, eval, eval_with, field, is_ident, mem, reg, reg_named, shamt, signed_field,
 };
 use crate::check::{Expect, parse_expect};
 use crate::code::{Code, Lazy};
@@ -81,14 +82,23 @@ impl Program {
     }
 }
 
-/// One statement after label stripping.
 struct Stmt<'a> {
     line: usize,
-    head: String,
+    head: &'a str,
     args: &'a str,
 }
 
-/// Split `a, b, c` into trimmed operands (none for an empty string).
+fn upper_head<'a>(head: &'a str, buf: &'a mut [u8; 16]) -> Option<&'a str> {
+    let bytes = head.as_bytes();
+    if bytes.len() > buf.len() {
+        return None;
+    }
+    for (dst, &b) in buf.iter_mut().zip(bytes) {
+        *dst = b.to_ascii_uppercase();
+    }
+    std::str::from_utf8(&buf[..bytes.len()]).ok()
+}
+
 fn operands(args: &str) -> Vec<&str> {
     if args.trim().is_empty() {
         vec![]
@@ -97,70 +107,85 @@ fn operands(args: &str) -> Vec<&str> {
     }
 }
 
-/// Exactly `n` operands.
-fn arity(args: &str, n: usize) -> Result<Vec<&str>, String> {
-    let ops = operands(args);
-    if ops.len() == n {
-        Ok(ops)
+fn arity_exact<const N: usize>(args: &str) -> Result<[&str; N], String> {
+    let trimmed = args.trim();
+    if trimmed.is_empty() {
+        return if N == 0 {
+            Ok([""; N])
+        } else {
+            Err(format!("expected {N} operand(s), found 0"))
+        };
+    }
+    let mut out = [""; N];
+    let mut count = 0usize;
+    for part in args.split(',') {
+        if count < N {
+            out[count] = part.trim();
+        }
+        count += 1;
+    }
+    if count == N {
+        Ok(out)
     } else {
-        Err(format!("expected {n} operand(s), found {}", ops.len()))
+        Err(format!("expected {N} operand(s), found {count}"))
     }
 }
 
-/// A branch or come-from offset: a lone label is relative (see module docs).
-/// A sign before a lone label (`+label`, `-label`) is an error: it would
-/// read as the absolute index, not the relative offset `label` gives.
-fn offset(s: &str, here: u32, come: bool, bits: u32, labels: &Labels) -> Result<u32, String> {
-    let bare = s
-        .trim()
-        .trim_start_matches(|c: char| c == '+' || c == '-' || c.is_whitespace());
-    if bare.len() < s.trim().len() && labels.contains_key(bare) {
+fn offset_with<F: Fn(&str) -> Option<u32>>(
+    s: &str,
+    here: u32,
+    come: bool,
+    bits: u32,
+    lookup: &F,
+) -> Result<u32, String> {
+    let trimmed = s.trim();
+    let bare = trimmed.trim_start_matches(|c: char| c == '+' || c == '-' || c.is_whitespace());
+    if bare.len() < trimmed.len() && lookup(bare).is_some() {
         return Err(format!(
-            "offset `{}`: a sign before a lone label is not allowed (`{bare}` alone is the relative offset; write `0 - {bare}` or `0 + {bare}` for its index)",
-            s.trim()
+            "offset `{trimmed}`: a sign before a lone label is not allowed (`{bare}` alone is the relative offset; write `0 - {bare}` or `0 + {bare}` for its index)",
         ));
     }
-    let v = match labels.get(s.trim()) {
-        Some(&l) if come => i64::from(here) - i64::from(l),
-        Some(&l) => i64::from(l) - i64::from(here),
-        None => eval(s, labels)?,
+    let v = match lookup(trimmed) {
+        Some(l) if come => i64::from(here) - i64::from(l),
+        Some(l) => i64::from(l) - i64::from(here),
+        None => eval_with(trimmed, lookup)?,
     };
     signed_field(v, bits, "offset")
 }
 
-/// Assemble one instruction at program index `here`.
-fn instr(op: &str, args: &str, here: u32, labels: &Labels) -> Result<Instr, String> {
+fn instr<F: Fn(&str) -> Option<u32>>(
+    op: &str,
+    args: &str,
+    here: u32,
+    lookup: &F,
+) -> Result<Instr, String> {
     let r = |s: &str| reg(s);
-    let imm = |s: &str| Ok::<u16, String>(field(eval(s, labels)?, 16, "immediate")? as u16);
-    let off16 =
-        |s: &str, come: bool| Ok::<u16, String>(offset(s, here, come, OFF16_BITS, labels)? as u16);
-    let off26 = |s: &str, come: bool| offset(s, here, come, 26, labels).map(Off26::from_bits);
+    let imm = |s: &str| Ok::<u16, String>(field(eval_with(s, lookup)?, 16, "immediate")? as u16);
+    let off16 = |s: &str, come: bool| {
+        Ok::<u16, String>(offset_with(s, here, come, OFF16_BITS, lookup)? as u16)
+    };
+    let off26 = |s: &str, come: bool| offset_with(s, here, come, 26, lookup).map(Off26::from_bits);
     let i = match op {
         "HALT" => {
-            arity(args, 0)?;
+            arity_exact::<0>(args)?;
             Instr::Halt
         }
         "ADD" | "SUB" | "XOR" | "SWAP" | "EXCH" | "MXOR" => {
-            let o = arity(args, 2)?;
-            let x = r(o[0])?;
+            let [o0, o1] = arity_exact::<2>(args)?;
+            let x = r(o0)?;
             match op {
-                "ADD" => Instr::Add { d: x, s: r(o[1])? },
-                "SUB" => Instr::Sub { d: x, s: r(o[1])? },
-                "XOR" => Instr::Xor { d: x, s: r(o[1])? },
-                "SWAP" => Instr::Swap { a: x, b: r(o[1])? },
-                "EXCH" => Instr::Exch {
-                    d: x,
-                    a: mem(o[1])?,
-                },
-                _ => Instr::Mxor {
-                    d: x,
-                    a: mem(o[1])?,
-                },
+                "ADD" => Instr::Add { d: x, s: r(o1)? },
+                "SUB" => Instr::Sub { d: x, s: r(o1)? },
+                "XOR" => Instr::Xor { d: x, s: r(o1)? },
+                "SWAP" => Instr::Swap { a: x, b: r(o1)? },
+                "EXCH" => Instr::Exch { d: x, a: mem(o1)? },
+                _ => Instr::Mxor { d: x, a: mem(o1)? },
             }
         }
         "NEG" | "SWAPBR" | "PARK" | "WAKE" | "PARKZ" | "WAKEZ" | "BURN" | "IN_EXCH"
         | "OUT_COMMIT" => {
-            let d = r(arity(args, 1)?[0])?;
+            let [o0] = arity_exact::<1>(args)?;
+            let d = r(o0)?;
             match op {
                 "NEG" => Instr::Neg { d },
                 "SWAPBR" => Instr::Swapbr { d },
@@ -174,8 +199,8 @@ fn instr(op: &str, args: &str, here: u32, labels: &Labels) -> Result<Instr, Stri
             }
         }
         "ADDI" | "XORI" => {
-            let o = arity(args, 2)?;
-            let (d, imm) = (r(o[0])?, imm(o[1])?);
+            let [o0, o1] = arity_exact::<2>(args)?;
+            let (d, imm) = (r(o0)?, imm(o1)?);
             if op == "ADDI" {
                 Instr::Addi { d, imm }
             } else {
@@ -183,8 +208,8 @@ fn instr(op: &str, args: &str, here: u32, labels: &Labels) -> Result<Instr, Stri
             }
         }
         "ANDX" | "ORX" | "MAC" | "SLTUX" | "CSWAP" => {
-            let o = arity(args, 3)?;
-            let (x, a, b) = (r(o[0])?, r(o[1])?, r(o[2])?);
+            let [o0, o1, o2] = arity_exact::<3>(args)?;
+            let (x, a, b) = (r(o0)?, r(o1)?, r(o2)?);
             match op {
                 "ANDX" => Instr::Andx { d: x, a, b },
                 "ORX" => Instr::Orx { d: x, a, b },
@@ -194,8 +219,8 @@ fn instr(op: &str, args: &str, here: u32, labels: &Labels) -> Result<Instr, Stri
             }
         }
         "SLLX" | "SRLX" => {
-            let o = arity(args, 3)?;
-            let (d, a, sh) = (r(o[0])?, r(o[1])?, shamt(eval(o[2], labels)?)?);
+            let [o0, o1, o2] = arity_exact::<3>(args)?;
+            let (d, a, sh) = (r(o0)?, r(o1)?, shamt(eval_with(o2, lookup)?)?);
             if op == "SLLX" {
                 Instr::Sllx { d, a, sh }
             } else {
@@ -203,8 +228,8 @@ fn instr(op: &str, args: &str, here: u32, labels: &Labels) -> Result<Instr, Stri
             }
         }
         "ROTL" | "ROTR" => {
-            let o = arity(args, 2)?;
-            let (d, sh) = (r(o[0])?, shamt(eval(o[1], labels)?)?);
+            let [o0, o1] = arity_exact::<2>(args)?;
+            let (d, sh) = (r(o0)?, shamt(eval_with(o1, lookup)?)?);
             if op == "ROTL" {
                 Instr::Rotl { d, sh }
             } else {
@@ -212,10 +237,10 @@ fn instr(op: &str, args: &str, here: u32, labels: &Labels) -> Result<Instr, Stri
             }
         }
         "BNZ" | "CBNZ" | "BGTZ" | "CBGTZ" => {
-            let o = arity(args, 2)?;
-            let s = r(o[0])?;
+            let [o0, o1] = arity_exact::<2>(args)?;
+            let s = r(o0)?;
             let come = op.starts_with('C');
-            let off = off16(o[1], come)?;
+            let off = off16(o1, come)?;
             match op {
                 "BNZ" => Instr::Bnz { s, off },
                 "CBNZ" => Instr::Cbnz { s, off },
@@ -223,26 +248,29 @@ fn instr(op: &str, args: &str, here: u32, labels: &Labels) -> Result<Instr, Stri
                 _ => Instr::Cbgtz { s, off },
             }
         }
-        "BRA" => Instr::Bra {
-            off: off26(arity(args, 1)?[0], false)?,
-        },
-        "CBRA" => Instr::Cbra {
-            off: off26(arity(args, 1)?[0], true)?,
-        },
+        "BRA" => {
+            let [o0] = arity_exact::<1>(args)?;
+            Instr::Bra {
+                off: off26(o0, false)?,
+            }
+        }
+        "CBRA" => {
+            let [o0] = arity_exact::<1>(args)?;
+            Instr::Cbra {
+                off: off26(o0, true)?,
+            }
+        }
         _ => return Err(format!("unknown mnemonic `{op}`")),
     };
     Ok(i)
 }
 
-/// Strip leading `name:` labels from a line, recording each at `here`.
 fn strip_labels<'a>(mut s: &'a str, here: u32, labels: &mut Labels) -> Result<&'a str, String> {
     while let Some(k) = s.find(':') {
         let name = s[..k].trim();
         if !is_ident(name) {
             break;
         }
-        // the mnemonics are upper case (`tests/asm_errors.rs`), so this is the
-        // upper-cased name's lookup, with no copy of the name
         if MNEMONICS.iter().any(|m| m.eq_ignore_ascii_case(name)) || reg_named(name).is_some() {
             return Err(format!("`{name}` cannot be a label"));
         }
@@ -254,11 +282,9 @@ fn strip_labels<'a>(mut s: &'a str, here: u32, labels: &mut Labels) -> Result<&'
     Ok(s)
 }
 
-/// Pass 1: labels and statements.
 fn pass1(src: &str) -> Result<(Labels, Vec<Stmt<'_>>, u32), AsmError> {
-    let mut stmts = Vec::new();
+    let mut stmts = Vec::with_capacity(src.len() / 16);
     let (labels, here) = scan(src, |line, head, args| {
-        let head = head.to_ascii_uppercase();
         stmts.push(Stmt { line, head, args });
     })?;
     Ok((labels, stmts, here))
@@ -311,15 +337,13 @@ fn word(s: &str, labels: &Labels) -> Result<u32, String> {
     field(eval(s, labels)?, 32, "word")
 }
 
-/// A register and a value: `rN, v`.
 fn reg_value(args: &str, labels: &Labels) -> Result<(Reg, u32), String> {
-    let o = arity(args, 2)?;
-    Ok((reg(o[0])?, word(o[1], labels)?))
+    let [o0, o1] = arity_exact::<2>(args)?;
+    Ok((reg(o0)?, word(o1, labels)?))
 }
 
-/// Apply one machine-setup directive.
 fn directive(st: &mut Setup, head: &str, args: &str, labels: &Labels) -> Result<(), String> {
-    let one = || arity(args, 1).map(|o| o[0]);
+    let one = || arity_exact::<1>(args).map(|[o0]| o0);
     match head {
         ".REGS" => st.nregs = count(eval(one()?, labels)?, "register count")?,
         ".PARKS" => st.nparks = Some(count(eval(one()?, labels)?, "park flag count")?),
@@ -399,9 +423,15 @@ pub fn extent(src: &str) -> Result<(Labels, u32), AsmError> {
     scan(src, |_, _, _| {})
 }
 
-/// Assemble a source file.
+#[doc = "Assemble a source file."]
 pub fn assemble(src: &str) -> Result<Program, AsmError> {
-    let (labels, stmts, _) = pass1(src)?;
+    let (labels, stmts, nwords) = pass1(src)?;
+    let label_map: Option<HashMap<&str, u32>> =
+        (labels.len() > 16).then(|| labels.iter().map(|(k, &v)| (k.as_str(), v)).collect());
+    let lookup = |name: &str| match &label_map {
+        Some(map) => map.get(name).copied(),
+        None => labels.get(name).copied(),
+    };
     let mut st = Setup {
         nregs: 32,
         nparks: None,
@@ -414,27 +444,40 @@ pub fn assemble(src: &str) -> Result<Program, AsmError> {
         br: 0,
         dir: Dir::Forward,
     };
-    let (mut prog, mut lines, mut expects) = (Vec::new(), Vec::new(), Vec::new());
+    let cap = nwords as usize;
+    let (mut prog, mut lines, mut expects) =
+        (Vec::with_capacity(cap), Vec::with_capacity(cap), Vec::new());
     let mut last_line = 0;
+    let mut head_buf = [0u8; 16];
     for s in &stmts {
         let err = |msg| AsmError { line: s.line, msg };
         last_line = s.line;
         let here = prog.len() as u32;
-        match s.head.as_str() {
+        let upper_owned;
+        let head = match upper_head(s.head, &mut head_buf) {
+            Some(h) => h,
+            None => {
+                upper_owned = s.head.to_ascii_uppercase();
+                upper_owned.as_str()
+            }
+        };
+        match head {
             ".WORD" => {
-                let w = arity(s.args, 1).and_then(|o| word(o[0], &labels));
+                let w = arity_exact::<1>(s.args)
+                    .and_then(|[o0]| field(eval_with(o0, &lookup)?, 32, "word"));
                 prog.push(w.map_err(err)?);
                 lines.push(s.line);
             }
             ".EXPECT" => expects.push(parse_expect(s.args, &labels).map_err(err)?),
             h if h.starts_with('.') => directive(&mut st, h, s.args, &labels).map_err(err)?,
             op => {
-                let i = instr(op, s.args, here, &labels).map_err(err)?;
+                let i = instr(op, s.args, here, &lookup).map_err(err)?;
                 prog.push(encode(i));
                 lines.push(s.line);
             }
         }
     }
+    drop(label_map);
     let machine = build(st, prog).map_err(|msg| AsmError {
         line: last_line,
         msg,

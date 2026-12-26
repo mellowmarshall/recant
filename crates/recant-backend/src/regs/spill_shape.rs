@@ -1,7 +1,9 @@
 //! Shape-changing and call-changing incremental updates for [`SpillModel`]
 //! when the module's reachable target list is unchanged.
 
-use super::pressure::K_COUNT;
+use super::MAX_RESIDENT;
+use super::pressure::{K_COUNT, MoveScratch, WIDEST};
+use super::proc_writes::{module_writes_fast, proc_writes_fast};
 use super::spill_cache::{
     BlockData, ResolvedTarget, SpillModel, TargetModel, analyze_block, block_moves_for_top,
     target_changed,
@@ -10,6 +12,7 @@ use super::weight_graph;
 use crate::Target;
 use recant_mir::ids::IdMap;
 use recant_mir::ir::{Dir, Module, Value};
+use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -102,6 +105,7 @@ impl SpillModel {
         let mut need_resum_moves = [false; K_COUNT];
         let mut touched = Vec::with_capacity(16);
         let mut val_to_var: IdMap<Value, usize> = IdMap::default();
+        let mut scratch = MoveScratch::new(self.nvars);
 
         for (ti, &new_pw) in new_pws.iter().enumerate() {
             let meta = changed_meta[ti].take();
@@ -168,7 +172,7 @@ impl SpillModel {
                             analyze_block(&blk, w, &mut touched, &mut val_to_var);
                         let stretches = Arc::new(stretches);
                         let moves_by_k =
-                            block_moves_for_top(&stretches, &self.ranked_top, self.nvars);
+                            block_moves_for_top(&stretches, &self.ranked_top, &mut scratch);
                         Arc::new(BlockData {
                             block: blk,
                             w,
@@ -244,7 +248,7 @@ impl SpillModel {
             (Some(_), None) => true,
             (Some(w), Some(i)) => {
                 !on_cycle_with(&self.callees, k, &callees_k, i)
-                    && recant_mir::cost::proc_writes(code, self.nvars, w) == w[i]
+                    && proc_writes_fast(code, self.nvars, w) == w[i]
             }
             (None, _) => false,
         };
@@ -257,7 +261,7 @@ impl SpillModel {
                 fwd_scan,
             });
         }
-        let writes = recant_mir::cost::writes(m);
+        let writes = module_writes_fast(m);
         if let Some(old) = &self.writes {
             let same =
                 |&(c, x): &(usize, usize)| writes.get(c).map(|w| w[x]) == old.get(c).map(|w| w[x]);
@@ -328,4 +332,43 @@ fn on_cycle_with(
         }
     }
     false
+}
+
+pub(super) fn top_ranked(scores: &[u64], parked_counts: &[u32]) -> ([usize; MAX_RESIDENT], usize) {
+    let n = scores.len();
+    let forced = parked_counts.iter().filter(|&&c| c > 0).count();
+    let mut idx: Vec<usize> = (0..n).collect();
+    let key = |&i: &usize| (Reverse(parked_counts[i] > 0), Reverse(scores[i]), i);
+    idx.select_nth_unstable_by_key(MAX_RESIDENT - 1, key);
+    let top = &mut idx[..MAX_RESIDENT];
+    top.sort_unstable_by_key(key);
+    let mut out = [0usize; MAX_RESIDENT];
+    out.copy_from_slice(top);
+    (out, forced)
+}
+
+pub(super) fn rank_affected_vars(
+    old: &[usize; MAX_RESIDENT],
+    new: &[usize; MAX_RESIDENT],
+) -> Vec<usize> {
+    let mut out = Vec::new();
+    for &v in &old[..WIDEST] {
+        if !new[..WIDEST].contains(&v) {
+            out.push(v);
+        }
+    }
+    for &v in &new[..WIDEST] {
+        if !old[..WIDEST].contains(&v) {
+            out.push(v);
+        }
+    }
+    for i in WIDEST..MAX_RESIDENT {
+        if old[i] != new[i] {
+            out.push(old[i]);
+            out.push(new[i]);
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
 }

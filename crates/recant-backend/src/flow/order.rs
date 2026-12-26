@@ -5,8 +5,9 @@
 //! out-of-line (`defer_return`, #743, #770, #784), so that the other arm
 //! or the loop's exit falls through.
 
+use recant_mir::ids::IdMap;
 use recant_mir::ir::{BinOp, Block, Expr, Label, Link, Proc, Region};
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 /// Whether `e` is cheaper to evaluate negated (`!e` cancels an outer `!` or
@@ -24,17 +25,17 @@ pub(crate) fn prefers_negate(e: &Expr) -> bool {
 }
 
 struct Index {
-    jump_head: HashMap<Label, usize>,
-    if_fork_l0: HashMap<Label, usize>,
-    if_fork_l1: HashMap<Label, usize>,
-    loop_tops: HashMap<Label, usize>,
+    jump_head: IdMap<Label, usize>,
+    if_fork_l0: IdMap<Label, usize>,
+    if_fork_l1: IdMap<Label, usize>,
+    loop_tops: IdMap<Label, usize>,
 }
 
 impl Index {
     fn of(blocks: &[Arc<Block>], base: &[usize]) -> Self {
-        let mut jump_head = HashMap::new();
-        let mut if_fork_l0 = HashMap::new();
-        let mut if_fork_l1 = HashMap::new();
+        let mut jump_head = IdMap::default();
+        let mut if_fork_l0 = IdMap::default();
+        let mut if_fork_l1 = IdMap::default();
         for (pos, &k) in base.iter().enumerate() {
             match &blocks[k].head {
                 Link::Jump(l, _) => {
@@ -51,7 +52,7 @@ impl Index {
             jump_head,
             if_fork_l0,
             if_fork_l1,
-            loop_tops: HashMap::new(),
+            loop_tops: IdMap::default(),
         }
     }
 
@@ -214,7 +215,7 @@ pub(super) fn defer_return(
     blocks: &[Arc<Block>],
     slice: &[usize],
     i: usize,
-    loop_tops: &HashMap<Label, usize>,
+    loop_tops: &IdMap<Label, usize>,
     stops: bool,
 ) -> Option<usize> {
     let Link::Fork(f) = &blocks[slice[i]].tail else {

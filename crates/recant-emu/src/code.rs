@@ -1,17 +1,14 @@
-//! Program memory decoded once (#282). A step fetches the instruction at
-//! the PC by the canonical [`decode`] of its word; no instruction writes
-//! program memory, so a run that keeps the words' decodings in a table
-//! fetches the same instruction at every step. [`crate::step::run_code`]
-//! runs from the table only when the machine's program memory is exactly
-//! the words the table was made of. An assembled program builds its table
-//! at its first run ([`Lazy`]): the optimizer assembles many programs it
-//! never runs, and a table built at each of those slowed it (#282).
+#![doc = "Program memory decoded once and lazily compiled into compact forward/backward bytecode tables."]
 
+use std::fmt;
 use std::sync::Arc;
 
 use crate::encoding::decode;
 use crate::isa::{Instr, Operands, Reg};
 use crate::machine::{Prog, Trap};
+use crate::vm_compile::compile_fwd;
+use crate::vm_compile_bwd::compile_bwd;
+use crate::vm_ir::CompiledDir;
 
 pub(crate) const WAKES_FWD: u8 = 1 << 0;
 pub(crate) const WAKES_BWD: u8 = 1 << 1;
@@ -33,7 +30,7 @@ fn op_mask(ops: Operands) -> u32 {
     mask
 }
 
-fn static_trap(instr: Instr) -> Option<Trap> {
+pub(crate) fn static_trap(instr: Instr) -> Option<Trap> {
     match instr {
         Instr::Add { d, s } | Instr::Sub { d, s } | Instr::Xor { d, s } => {
             if d == Reg::ZERO {
@@ -132,7 +129,7 @@ fn is_plain(instr: Instr) -> bool {
     )
 }
 
-fn entry(word: u32) -> Entry {
+pub(crate) fn entry(word: u32) -> Entry {
     let instr = decode(word);
     let mut flags = 0u8;
     if instr.wakes() {
@@ -152,16 +149,35 @@ fn entry(word: u32) -> Entry {
     }
 }
 
-/// Program words and their decodings with their operands
-/// ([`Instr::operands`]), index for index.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Code {
+struct CodeInner {
     words: Arc<[u32]>,
-    entries: Box<[Entry]>,
+    entries: recant_meter::Once<Box<[Entry]>>,
+    fwd: recant_meter::Once<CompiledDir>,
+    bwd: recant_meter::Once<CompiledDir>,
+}
+
+#[doc = "Program words and their lazily built decoded and compact-bytecode execution tables."]
+#[derive(Clone)]
+pub struct Code(Arc<CodeInner>);
+
+impl PartialEq for Code {
+    fn eq(&self, other: &Code) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) || self.0.words.as_ref() == other.0.words.as_ref()
+    }
+}
+
+impl Eq for Code {}
+
+impl fmt::Debug for Code {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Code")
+            .field("words", &self.0.words.len())
+            .finish()
+    }
 }
 
 impl Code {
-    /// The table of program memory `prog`.
+    #[doc = "The table of program memory `prog`."]
     pub fn new(prog: &[u32]) -> Code {
         Code::from_arc(Arc::from(prog))
     }
@@ -171,45 +187,57 @@ impl Code {
     }
 
     fn from_arc(words: Arc<[u32]>) -> Code {
-        let entries = words.iter().map(|&w| entry(w)).collect();
-        Code { words, entries }
+        Code(Arc::new(CodeInner {
+            words,
+            entries: recant_meter::Once::default(),
+            fwd: recant_meter::Once::default(),
+            bwd: recant_meter::Once::default(),
+        }))
     }
 
-    /// Is this the table of program memory `prog`, word for word?
+    #[doc = "Is this the table of program memory `prog`, word for word?"]
     pub fn is_of(&self, prog: &[u32]) -> bool {
-        self.words.as_ref() == prog
+        self.0.words.as_ref() == prog
     }
 
     pub(crate) fn is_of_prog(&self, prog: &Prog) -> bool {
         match prog.shared() {
-            Some(arc) => Arc::ptr_eq(&self.words, arc) || self.words.as_ref() == arc.as_ref(),
-            None => self.words.as_ref() == prog.as_slice(),
+            Some(arc) => Arc::ptr_eq(&self.0.words, arc) || self.0.words.as_ref() == arc.as_ref(),
+            None => self.0.words.as_ref() == prog.as_slice(),
         }
     }
 
-    /// `decode` of the word at `pc`, with its operands; `None` past the
-    /// end.
+    pub(crate) fn words(&self) -> &[u32] {
+        &self.0.words
+    }
+
     pub(crate) fn at(&self, pc: u32) -> Option<(Instr, Operands)> {
-        self.entries
+        self.entries()
             .get(pc as usize)
             .map(|e| (e.instr, e.instr.operands()))
     }
 
     pub(crate) fn entries(&self) -> &[Entry] {
-        &self.entries
+        self.0
+            .entries
+            .get_or_init(|| self.0.words.iter().map(|&w| entry(w)).collect())
+    }
+
+    pub(crate) fn fwd(&self) -> &CompiledDir {
+        self.0.fwd.get_or_init(|| compile_fwd(&self.0.words))
+    }
+
+    pub(crate) fn bwd(&self) -> &CompiledDir {
+        self.0.bwd.get_or_init(|| compile_bwd(&self.0.words))
     }
 }
 
-/// A program's [`Code`], built at its first [`Lazy::get`] and shared by
-/// every run after it, on any thread. A copy starts without one and builds
-/// its own, so a copy whose words are then changed never reads the
-/// original's table.
+#[doc = "A program's [`Code`], built at its first [`Lazy::get`] and shared across runs."]
 #[derive(Default)]
 pub struct Lazy(recant_meter::Once<Code>);
 
 impl Lazy {
-    /// The table of `prog`, built on the first call. A caller passes the
-    /// same words each time; [`crate::step::run_code`] checks them anyway.
+    #[doc = "The table of `prog`, built on the first call."]
     pub fn get(&self, prog: &[u32]) -> &Code {
         self.0.get_or_init(|| Code::new(prog))
     }
@@ -225,8 +253,8 @@ impl Clone for Lazy {
     }
 }
 
-impl std::fmt::Debug for Lazy {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for Lazy {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Lazy")
     }
 }
@@ -246,7 +274,7 @@ mod tests {
         let orig_arc = p.machine.prog.shared().expect("shared");
         let clone_arc = cloned.prog.shared().expect("shared");
         assert!(Arc::ptr_eq(orig_arc, clone_arc));
-        assert!(Arc::ptr_eq(&code.words, orig_arc));
+        assert!(Arc::ptr_eq(&code.0.words, orig_arc));
 
         let mut mutated = cloned;
         let d = Reg::from_bits(1);

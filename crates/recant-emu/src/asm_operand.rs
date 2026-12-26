@@ -40,10 +40,7 @@ pub fn mem(s: &str) -> Result<Reg, String> {
         .and_then(reg)
 }
 
-/// A number: decimal, `0x` hexadecimal or `0b` binary, with optional `_`
-/// separators. Its sign is part of the term (see [`eval`]).
-fn number(t: &str) -> Option<i64> {
-    let t = t.replace('_', "");
+fn parse_digits(t: &str) -> Option<i64> {
     if let Some(h) = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
         i64::from_str_radix(h, 16).ok()
     } else if let Some(b) = t.strip_prefix("0b").or_else(|| t.strip_prefix("0B")) {
@@ -55,30 +52,38 @@ fn number(t: &str) -> Option<i64> {
     }
 }
 
-/// An expression:
-///
-/// ```text
-/// expr := term (("+" | "-") term)*
-/// term := ("+" | "-")* atom
-/// atom := number | label
-/// ```
-///
-/// Whitespace may stand between any two symbols. Each unary `-` negates its
-/// term and a unary `+` does nothing, so `label + -4`, `+4`, `-label`,
-/// `label - -4` and `- -4` are expressions. A label stands for its program
-/// index; a number is as [`number`] reads it. An atom made only of digits
-/// and `_` (for example `_1` or `1_000`) reads as a number, never as a
-/// label, even where `_1` would be a valid label name.
+fn number(t: &str) -> Option<i64> {
+    if !t.as_bytes().contains(&b'_') {
+        return parse_digits(t);
+    }
+    let cleaned = t.replace('_', "");
+    parse_digits(&cleaned)
+}
+
+#[doc = "Evaluate an assembler arithmetic expression over numbers and labels."]
 pub fn eval(s: &str, labels: &Labels) -> Result<i64, String> {
+    eval_with(s, &|name| labels.get(name).copied())
+}
+
+pub(crate) fn eval_with<F: Fn(&str) -> Option<u32>>(s: &str, lookup: &F) -> Result<i64, String> {
     let s = s.trim();
     if s.is_empty() {
         return Err("missing operand".into());
     }
+    if !s.as_bytes().iter().any(|&b| b == b'+' || b == b'-') {
+        return number(s)
+            .or_else(|| lookup(s).map(i64::from))
+            .ok_or_else(|| {
+                if is_ident(s) {
+                    format!("unknown label `{s}`")
+                } else {
+                    format!("bad number or label `{s}` in `{s}`")
+                }
+            });
+    }
     let mut total: i64 = 0;
     let mut rest = s;
     while !rest.is_empty() {
-        // The signs before a term: the binary operator (none before the
-        // first term) and any unary signs, which multiply.
         let mut sign: i64 = 1;
         loop {
             rest = rest.trim_start();
@@ -97,7 +102,7 @@ pub fn eval(s: &str, labels: &Labels) -> Result<i64, String> {
             return Err(format!("missing number or label in `{s}`"));
         }
         let v = number(atom)
-            .or_else(|| labels.get(atom).map(|&i| i64::from(i)))
+            .or_else(|| lookup(atom).map(i64::from))
             .ok_or_else(|| {
                 if is_ident(atom) {
                     format!("unknown label `{atom}`")

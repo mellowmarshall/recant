@@ -81,7 +81,7 @@ mod shape;
 mod target;
 
 use crate::far::Far;
-use crate::flow::{Graph, ProcCode};
+use crate::flow::ProcCode;
 use crate::regs::{Layout, MAX_RESIDENT, SpillModel};
 use crate::{Error, Target, callees, compile};
 use long_index::LongIndex;
@@ -220,22 +220,7 @@ impl Sizes {
             };
             let zero = mem(layout_for(0)?)?;
             let none = Far::new();
-            let mut counted = Vec::with_capacity(targets.len());
-            let mut most = 0u32;
-            for (t, code, _) in &targets {
-                let graph = Arc::new(Graph::of(code, stops));
-                let mut pc = ProcCode::counting(code, &graph, *t, zero, (&none, crate::long::NONE));
-                let nblocks = pc.order().len();
-                let mut pieces = Vec::with_capacity(nblocks);
-                let mut slots_t = Vec::with_capacity(nblocks);
-                for k in 0..nblocks {
-                    let e = pc.block(k)?;
-                    most = most.max(e.slots);
-                    slots_t.push(e.slots);
-                    pieces.push(Arc::new(Piece::from_emitted(e)));
-                }
-                counted.push((graph, pieces, slots_t));
-            }
+            let (counted, most) = pass::count_targets(&targets, stops, zero)?;
             let l = mem(layout_for(most)?)?;
             let mut out = Vec::with_capacity(targets.len());
             for ((t, code, src_blocks), (graph, mut pieces, slots_t)) in targets.iter().zip(counted)

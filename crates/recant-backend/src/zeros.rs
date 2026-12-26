@@ -19,7 +19,7 @@
 
 use recant_mir::ids::IdMap;
 use recant_mir::ir::{Instr, Label, Link, Proc, Value, Values};
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::VecDeque;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Written {
@@ -135,6 +135,11 @@ impl SlotIndex {
     #[inline]
     pub(crate) fn at(&self, idx: usize) -> Value {
         self.slots[idx]
+    }
+
+    #[inline]
+    pub(crate) fn has_dups(&self) -> bool {
+        self.has_dups
     }
 
     #[inline]
@@ -285,15 +290,21 @@ enum BlockKill {
     Slots(Vec<usize>),
 }
 
-/// The zero set at a block's end, from `zero_in` at its start.
+#[doc = "The variables guaranteed 0 on exit from block `k` given entry-zero variables `zero_in`."]
 pub fn post_block(p: &Proc, k: usize, zero_in: &[usize]) -> Vec<usize> {
     if zero_in.is_empty() {
         return Vec::new();
     }
     let mut slots = SlotIndex::default();
     let kill = block_kill(p, k, &mut slots);
-    let out = post_with_kill(zero_in, &kill);
-    out.into_iter().collect()
+    if zero_in.windows(2).all(|w| w[0] < w[1]) {
+        post_with_kill(zero_in, &kill)
+    } else {
+        let mut sorted = zero_in.to_vec();
+        sorted.sort_unstable();
+        sorted.dedup();
+        post_with_kill(&sorted, &kill)
+    }
 }
 
 fn block_kill(p: &Proc, k: usize, slots: &mut SlotIndex) -> BlockKill {
@@ -311,16 +322,40 @@ fn block_kill(p: &Proc, k: usize, slots: &mut SlotIndex) -> BlockKill {
     BlockKill::Slots(out)
 }
 
-fn post_with_kill(zero_in: &[usize], kill: &BlockKill) -> BTreeSet<usize> {
+fn post_with_kill(zero_in: &[usize], kill: &BlockKill) -> Vec<usize> {
     let kill = match kill {
-        BlockKill::Pending | BlockKill::All => return BTreeSet::new(),
+        BlockKill::Pending | BlockKill::All => return Vec::new(),
         BlockKill::Slots(kill) => kill,
     };
-    let mut zero: BTreeSet<usize> = zero_in.iter().copied().collect();
-    for x in kill {
-        zero.remove(x);
+    let mut out = Vec::with_capacity(zero_in.len());
+    let mut ki = 0usize;
+    for &z in zero_in {
+        while ki < kill.len() && kill[ki] < z {
+            ki += 1;
+        }
+        if ki < kill.len() && kill[ki] == z {
+            continue;
+        }
+        out.push(z);
     }
-    zero
+    out
+}
+
+fn intersect_sorted(a: &[usize], b: &[usize]) -> Vec<usize> {
+    let mut out = Vec::with_capacity(a.len().min(b.len()));
+    let (mut i, mut j) = (0usize, 0usize);
+    while i < a.len() && j < b.len() {
+        match a[i].cmp(&b[j]) {
+            std::cmp::Ordering::Equal => {
+                out.push(a[i]);
+                i += 1;
+                j += 1;
+            }
+            std::cmp::Ordering::Less => i += 1,
+            std::cmp::Ordering::Greater => j += 1,
+        }
+    }
+    out
 }
 
 fn post_cached(
@@ -329,9 +364,9 @@ fn post_cached(
     zero_in: &[usize],
     kills: &mut [BlockKill],
     slots: &mut SlotIndex,
-) -> BTreeSet<usize> {
+) -> Vec<usize> {
     if zero_in.is_empty() {
-        return BTreeSet::new();
+        return Vec::new();
     }
     if matches!(kills[k], BlockKill::Pending) {
         kills[k] = block_kill(p, k, slots);
@@ -339,22 +374,22 @@ fn post_cached(
     post_with_kill(zero_in, &kills[k])
 }
 
-/// The `begin` block of `p` (its head is `begin`).
+#[doc = "The `begin` block of `p`."]
 pub fn begin(p: &Proc) -> Option<usize> {
     p.blocks
         .iter()
         .position(|b| matches!(b.head, Link::Ends(_)))
 }
 
-/// Every control-flow edge of `p`, `(pred, succ)` by block index.
+#[doc = "Every control-flow edge of `p`, `(pred, succ)` by block index."]
 pub fn edges(p: &Proc) -> Vec<(usize, usize)> {
-    let dst: HashMap<Label, usize> = p
-        .blocks
-        .iter()
-        .enumerate()
-        .flat_map(|(k, b)| b.head.labels().iter().map(move |l| (*l, k)))
-        .collect();
-    let mut out = Vec::new();
+    let mut dst: IdMap<Label, usize> = IdMap::default();
+    for (k, b) in p.blocks.iter().enumerate() {
+        for &l in b.head.labels() {
+            dst.insert(l, k);
+        }
+    }
+    let mut out = Vec::with_capacity(p.blocks.len());
     for (k, b) in p.blocks.iter().enumerate() {
         for l in b.tail.labels() {
             if let Some(&s) = dst.get(l) {
@@ -365,8 +400,7 @@ pub fn edges(p: &Proc) -> Vec<(usize, usize)> {
     out
 }
 
-/// Each block's must-zero set at its start (module doc): one sorted
-/// `Vec` per block of `p`, all empty when `zero` is.
+#[doc = "Each block's must-zero set at its start: one sorted `Vec` per block of `p`, empty when `zero` is."]
 pub fn must_zero(p: &Proc, zero: &[usize]) -> Vec<Vec<usize>> {
     let n = p.blocks.len();
     if zero.is_empty() {
@@ -381,13 +415,15 @@ pub fn must_zero(p: &Proc, zero: &[usize]) -> Vec<Vec<usize>> {
         preds[s].push(pr);
         succs[pr].push(s);
     }
-    // `None`: not reached yet (the top of the lattice)
     let mut zin: Vec<Option<Vec<usize>>> = vec![None; n];
-    let mut zout: Vec<Option<BTreeSet<usize>>> = vec![None; n];
+    let mut zout: Vec<Option<Vec<usize>>> = vec![None; n];
     let mut kills = vec![BlockKill::Pending; n];
     let mut slots = SlotIndex::default();
-    zin[b0] = Some(zero.to_vec());
-    zout[b0] = Some(post_cached(p, b0, zero, &mut kills, &mut slots));
+    let mut z0 = zero.to_vec();
+    z0.sort_unstable();
+    z0.dedup();
+    zout[b0] = Some(post_cached(p, b0, &z0, &mut kills, &mut slots));
+    zin[b0] = Some(z0);
     let mut todo = VecDeque::new();
     let mut queued = vec![false; n];
     for &s in &succs[b0] {
@@ -398,20 +434,19 @@ pub fn must_zero(p: &Proc, zero: &[usize]) -> Vec<Vec<usize>> {
     }
     while let Some(k) = todo.pop_front() {
         queued[k] = false;
-        let mut acc: Option<BTreeSet<usize>> = None;
+        let mut acc: Option<Vec<usize>> = None;
         for &pr in &preds[k] {
             let Some(post) = &zout[pr] else { continue };
             acc = Some(match acc {
                 None => post.clone(),
-                Some(a) => a.intersection(post).copied().collect(),
+                Some(a) => intersect_sorted(&a, post),
             });
         }
-        let new = acc.map(|a| a.into_iter().collect::<Vec<_>>());
-        if let Some(ref zs) = new
-            && new != zin[k]
+        if let Some(ref zs) = acc
+            && acc != zin[k]
         {
             zout[k] = Some(post_cached(p, k, zs, &mut kills, &mut slots));
-            zin[k] = new;
+            zin[k] = acc;
             for &s in &succs[k] {
                 if s != b0 && !queued[s] {
                     queued[s] = true;

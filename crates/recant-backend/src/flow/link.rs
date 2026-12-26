@@ -105,7 +105,12 @@ impl<'a> ProcCode<'a> {
     }
 
     pub(super) fn asm(&self, kind: char, l: Label) -> String {
-        self.target.link(kind, l)
+        let mut out = String::with_capacity(self.prefix.len() + 8);
+        out.push_str(&self.prefix);
+        out.push('_');
+        out.push(kind);
+        crate::rules::asm::push_u32(&mut out, l.0);
+        out
     }
 
     /// The asm labels of `l` in the far form.

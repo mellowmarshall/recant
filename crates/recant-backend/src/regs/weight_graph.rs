@@ -1,7 +1,8 @@
 //! Loop weights and inter-procedural call-site weight propagation for
 //! spilled register allocation ([`super::weight`]).
 
-use crate::zeros::{step_slots, written};
+use super::proc_writes::module_writes_fast;
+use crate::zeros::{SlotIndex, Written};
 use crate::{Target, callees};
 use recant_mir::ids::IdMap;
 use recant_mir::ir::{
@@ -59,28 +60,28 @@ fn steps_by_one(
     writes: &[Vec<bool>],
 ) -> bool {
     let mut steps = 0;
+    let mut slots = SlotIndex::default();
     for (b, own) in blocks {
-        let mut slots = p.blocks[b].head.values().to_vec();
+        slots.reset(p.blocks[b].head.values());
         for i in &p.blocks[b].body {
-            match written(i, &slots) {
-                None if matches!(i, Instr::Call { proc, .. } if !writes[*proc][x]) => {}
-                Some(w) if !w.contains(&x) => {}
-                Some(_)
-                    if own
-                        && matches!(
-                            i,
-                            Instr::Update {
-                                op: UpdateOp::Add | UpdateOp::Sub,
-                                e: Expr::Lit(1),
-                                ..
-                            }
-                        ) =>
+            match slots.step_written(i) {
+                Written::All if matches!(i, Instr::Call { proc, .. } if !writes[*proc][x]) => {}
+                w if w != Written::All && !w.contains(x) => {}
+                w if w != Written::All
+                    && own
+                    && matches!(
+                        i,
+                        Instr::Update {
+                            op: UpdateOp::Add | UpdateOp::Sub,
+                            e: Expr::Lit(1),
+                            ..
+                        }
+                    ) =>
                 {
                     steps += 1
                 }
                 _ => return false,
             }
-            step_slots(i, &mut slots);
         }
     }
     steps == 1
@@ -99,12 +100,11 @@ pub(crate) fn single_trip(cond: &Expr) -> bool {
 /// ([`trips`]).
 pub(super) struct Scan {
     loops: Vec<Vec<Label>>,
-    weight: HashMap<Label, u64>,
-    counters: HashMap<Label, (usize, u64)>,
+    weight: IdMap<Label, u64>,
+    counters: IdMap<Label, (usize, u64)>,
 }
 
 impl Scan {
-    /// The loops of `p`, walked from its `begin` block.
     pub(super) fn of(p: &Proc) -> Scan {
         let n = p.blocks.len();
         if n == 0 {
@@ -133,8 +133,8 @@ impl Scan {
             })
         };
         let mut loops: Vec<Option<Vec<Label>>> = vec![None; n];
-        let mut weight: HashMap<Label, u64> = HashMap::new();
-        let mut counters: HashMap<Label, (usize, u64)> = HashMap::new();
+        let mut weight: IdMap<Label, u64> = IdMap::default();
+        let mut counters: IdMap<Label, (usize, u64)> = IdMap::default();
         let mut work: Vec<(usize, Option<Label>, Vec<Label>)> = vec![(begin, None, Vec::new())];
         while let Some((b, via, mut inner)) = work.pop() {
             if loops[b].is_some() {
@@ -206,7 +206,7 @@ pub(super) fn block_loops(p: &Proc, writes: &[Vec<bool>]) -> Vec<u64> {
 }
 
 pub(super) fn block_loops_from(p: &Proc, scan: &Scan, writes: &[Vec<bool>]) -> Vec<u64> {
-    let mut counted_weights: HashMap<Label, u64> = HashMap::new();
+    let mut counted_weights: IdMap<Label, u64> = IdMap::default();
     for (&back, &(x, t)) in &scan.counters {
         if steps_by_one(p, scan.inside(back), x, writes) {
             counted_weights.insert(back, t);
@@ -259,7 +259,7 @@ pub(super) fn module_writes(m: &Module) -> Option<Vec<Vec<bool>>> {
         .iter()
         .chain([&m.main])
         .any(|p| !loop_deps(p).is_empty());
-    any.then(|| recant_mir::cost::writes(m))
+    any.then(|| module_writes_fast(m))
 }
 
 /// The procedures `p` calls, sorted.

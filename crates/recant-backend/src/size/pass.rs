@@ -78,6 +78,92 @@ impl Piece {
     }
 }
 
+pub(super) type CountedTarget = (Arc<Graph>, Vec<Arc<Piece>>, Vec<u32>);
+
+pub(super) fn count_targets(
+    targets: &[(Target, Proc, Vec<Arc<recant_mir::ir::Block>>)],
+    stops: bool,
+    layout: Layout,
+) -> Result<(Vec<CountedTarget>, u32), Error> {
+    let graphs: Vec<Arc<Graph>> = targets
+        .iter()
+        .map(|(_, code, _)| Arc::new(Graph::of(code, stops)))
+        .collect();
+    let total_blocks: usize = graphs.iter().map(|g| g.order().len()).sum();
+    let workers = crate::compile_par::par_workers(total_blocks);
+    let none = Far::new();
+    if workers <= 1 {
+        let mut counted = Vec::with_capacity(targets.len());
+        let mut most = 0u32;
+        for ((t, code, _), graph) in targets.iter().zip(graphs) {
+            let mut pc = ProcCode::counting(code, &graph, *t, layout, (&none, long::NONE));
+            let nblocks = pc.order().len();
+            let mut pieces = Vec::with_capacity(nblocks);
+            let mut slots_t = Vec::with_capacity(nblocks);
+            for k in 0..nblocks {
+                let e = pc.block(k)?;
+                most = most.max(e.slots);
+                slots_t.push(e.slots);
+                pieces.push(Arc::new(Piece::from_emitted(e)));
+            }
+            counted.push((graph, pieces, slots_t));
+        }
+        return Ok((counted, most));
+    }
+    let lengths: Vec<usize> = graphs.iter().map(|g| g.order().len()).collect();
+    let buckets = crate::compile_par::partition_lengths(&lengths, total_blocks, workers);
+    let run_bucket = |bucket: &[(usize, std::ops::Range<usize>)]| {
+        let mut out = Vec::with_capacity(bucket.len());
+        let mut max_slots = 0u32;
+        for (ti, range) in bucket {
+            let (t, code, _) = &targets[*ti];
+            let mut pc = ProcCode::counting(code, &graphs[*ti], *t, layout, (&none, long::NONE));
+            let mut pieces = Vec::with_capacity(range.len());
+            let mut slots_t = Vec::with_capacity(range.len());
+            for k in range.clone() {
+                let e = pc.block(k)?;
+                max_slots = max_slots.max(e.slots);
+                slots_t.push(e.slots);
+                pieces.push(Arc::new(Piece::from_emitted(e)));
+            }
+            out.push((*ti, pieces, slots_t));
+        }
+        Ok::<_, Error>((out, max_slots))
+    };
+    let results = std::thread::scope(|s| {
+        let mut handles = Vec::with_capacity(buckets.len().saturating_sub(1));
+        for bucket in &buckets[1..] {
+            handles.push(s.spawn(recant_meter::carry(move || run_bucket(bucket))));
+        }
+        let first = run_bucket(&buckets[0]);
+        let mut out = Vec::with_capacity(buckets.len());
+        out.push(first);
+        for h in handles {
+            out.push(h.join().expect("parallel count_targets worker panicked"));
+        }
+        out
+    });
+    let mut pieces_all: Vec<Vec<Arc<Piece>>> =
+        lengths.iter().map(|&n| Vec::with_capacity(n)).collect();
+    let mut slots_all: Vec<Vec<u32>> = lengths.iter().map(|&n| Vec::with_capacity(n)).collect();
+    let mut most = 0u32;
+    for r in results {
+        let (parts, slots) = r?;
+        most = most.max(slots);
+        for (ti, pieces, slots_t) in parts {
+            pieces_all[ti].extend(pieces);
+            slots_all[ti].extend(slots_t);
+        }
+    }
+    let counted = graphs
+        .into_iter()
+        .zip(pieces_all)
+        .zip(slots_all)
+        .map(|((g, p), s)| (g, p, s))
+        .collect();
+    Ok((counted, most))
+}
+
 /// A block emitted under a pass's far labels, charged as compiled
 /// instructions (so a target with far labels is charged once a pass).
 pub(super) fn charge(e: &Emitted) {
@@ -127,12 +213,56 @@ impl Pass {
         layout: Layout,
         far: &Far,
     ) -> Result<Pass, (Error, usize)> {
-        let mut pc = ProcCode::counting(code, graph, t, layout, (far, long::NONE));
-        let mut pieces = Vec::with_capacity(graph.order().len());
-        for k in 0..graph.order().len() {
-            let e = pc.block(k).map_err(|e| (e, k))?;
-            charge(&e);
-            pieces.push(Arc::new(Piece::from_emitted(e)));
+        let nb = graph.order().len();
+        let workers = crate::compile_par::par_workers(nb);
+        if workers <= 1 {
+            let mut pc = ProcCode::counting(code, graph, t, layout, (far, long::NONE));
+            let mut pieces = Vec::with_capacity(nb);
+            for k in 0..nb {
+                let e = pc.block(k).map_err(|e| (e, k))?;
+                charge(&e);
+                pieces.push(Arc::new(Piece::from_emitted(e)));
+            }
+            return Ok(Pass::new(Arc::new(far.clone()), pieces));
+        }
+        let chunk = nb.div_ceil(workers);
+        let run_range = |start: usize, end: usize| -> (Vec<Arc<Piece>>, Option<(Error, usize)>) {
+            let mut pc = ProcCode::counting(code, graph, t, layout, (far, long::NONE));
+            let mut out = Vec::with_capacity(end - start);
+            for k in start..end {
+                match pc.block(k) {
+                    Ok(e) => out.push(Arc::new(Piece::from_emitted(e))),
+                    Err(e) => return (out, Some((e, k))),
+                }
+            }
+            (out, None)
+        };
+        let ranges: Vec<(usize, usize)> = (0..workers)
+            .map(|w| (w * chunk, ((w + 1) * chunk).min(nb)))
+            .filter(|(s, e)| s < e)
+            .collect();
+        let results = std::thread::scope(|s| {
+            let mut handles = Vec::with_capacity(ranges.len().saturating_sub(1));
+            for &(start, end) in &ranges[1..] {
+                handles.push(s.spawn(recant_meter::carry(move || run_range(start, end))));
+            }
+            let first = run_range(ranges[0].0, ranges[0].1);
+            let mut out = Vec::with_capacity(ranges.len());
+            out.push(first);
+            for h in handles {
+                out.push(h.join().expect("parallel size worker panicked"));
+            }
+            out
+        });
+        let mut pieces = Vec::with_capacity(nb);
+        for (part, err) in results {
+            for p in part {
+                charge_len(p.len);
+                pieces.push(p);
+            }
+            if let Some(err) = err {
+                return Err(err);
+            }
         }
         Ok(Pass::new(Arc::new(far.clone()), pieces))
     }

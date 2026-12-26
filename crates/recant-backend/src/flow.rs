@@ -194,15 +194,36 @@ impl<'a> ProcCode<'a> {
         Ok(all)
     }
 
-    pub(crate) fn emit_into(
-        p: &'a Proc,
+    pub(crate) fn emit_range_into_graph(
+        (p, graph): (&'a Proc, &'a Graph),
         target: Target,
         layout: Layout,
         far: (&'a Far, &'a Long),
         (zeros, unmasked): (&'a [Vec<usize>], &'a [(usize, usize)]),
+        range: std::ops::Range<usize>,
         dst: &mut Emitted,
     ) -> Result<(), Error> {
-        ProcCode::emit_into_with(p, target, layout, far, (zeros, unmasked), false, dst)
+        let mut c = ProcCode::on(p, Cow::Borrowed(graph), target, layout, far, true, false);
+        c.zeros = zeros;
+        c.unmasked = unmasked;
+        for k in range {
+            c.block_into(k, dst)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn counting_under(
+        p: &'a Proc,
+        graph: &'a Graph,
+        target: Target,
+        layout: Layout,
+        far: (&'a Far, &'a Long),
+        (zeros, unmasked): (&'a [Vec<usize>], &'a [(usize, usize)]),
+    ) -> ProcCode<'a> {
+        let mut c = ProcCode::on(p, Cow::Borrowed(graph), target, layout, far, false, true);
+        c.zeros = zeros;
+        c.unmasked = unmasked;
+        c
     }
 
     fn emit_into_with(
@@ -327,9 +348,7 @@ impl<'a> ProcCode<'a> {
             self.live_zero.extend_from_slice(z);
         }
         self.head(&b.head)?;
-        // where the block's own code starts (cut points, crate README)
-        let (target, block) = (self.target, self.block);
-        self.out.label(|| target.body(block));
+        self.out.body_label(&self.prefix, self.block);
         self.body(&b.body)?;
         self.tail(&b.tail)?;
         Ok(true)
@@ -425,17 +444,21 @@ impl<'a> ProcCode<'a> {
 
     pub(super) fn step_with_len(&mut self, at: At, ops: &[Op], len: u32) {
         let (target, block) = (self.target, self.block);
-        self.out.step_ops(
-            || target.step(block, at),
-            ops,
-            len,
-            || Step {
+        self.out
+            .step_ops(&self.prefix, block, at, ops, len, || Step {
                 target,
                 block,
                 at,
                 insts: ops.iter().map(|o| o.inst()).collect::<Vec<Inst>>(),
-            },
-        );
+            });
+    }
+
+    pub(super) fn site_label(&self, n: usize) -> String {
+        let mut out = String::with_capacity(self.prefix.len() + 8);
+        out.push_str(&self.prefix);
+        out.push_str("_c");
+        crate::rules::asm::push_u32(&mut out, n as u32);
+        out
     }
 
     /// The register of a live value.

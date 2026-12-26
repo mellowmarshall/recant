@@ -21,33 +21,24 @@
 //! this against the assembler.
 
 use crate::op::Op;
-use crate::rules::asm::{count_flow_piece, write_flow_piece};
+use crate::rules::asm::{count_flow_piece, push_u32, write_flow_piece};
 use crate::rules::flows::FlowInst;
-use crate::{Error, FlowStep, Step, Target};
+use crate::{At, Error, FlowStep, Step, Target};
 
-/// What a writing emitter keeps besides the count.
 #[derive(Default)]
 pub(super) struct Written {
-    /// The assembly text.
     pub(super) text: String,
-    /// The rule instances of every statement and condition code.
     pub(super) steps: Vec<Step>,
-    /// The flow template instances.
     pub(super) flows: Vec<FlowStep>,
 }
 
-/// A block's code so far (module docs).
 pub(super) struct Out {
-    /// Its instructions.
     len: u32,
-    /// The labels its flow pieces define, at their instruction index.
     labels: Vec<(String, u32)>,
-    /// The rest, in a writing emitter.
     written: Option<Written>,
 }
 
 impl Out {
-    /// An empty block's code; `write`: with its text.
     pub(super) fn new(write: bool) -> Out {
         Out {
             len: 0,
@@ -56,10 +47,11 @@ impl Out {
         }
     }
 
-    /// A step or body label `name` (not counted: module docs).
-    pub(super) fn label(&mut self, name: impl FnOnce() -> String) {
+    pub(super) fn body_label(&mut self, prefix: &str, block: usize) {
         if let Some(w) = &mut self.written {
-            w.text.push_str(&name());
+            w.text.push_str(prefix);
+            w.text.push_str("_b");
+            push_u32(&mut w.text, block as u32);
             w.text.push_str(":\n");
         }
     }
@@ -94,14 +86,26 @@ impl Out {
 
     pub(super) fn step_ops(
         &mut self,
-        name: impl FnOnce() -> String,
+        prefix: &str,
+        block: usize,
+        at: At,
         ops: &[Op],
         len: u32,
         step: impl FnOnce() -> Step,
     ) {
         self.len += len;
         if let Some(w) = &mut self.written {
-            w.text.push_str(&name());
+            w.text.push_str(prefix);
+            w.text.push_str("_b");
+            push_u32(&mut w.text, block as u32);
+            match at {
+                At::Stmt(j) => {
+                    w.text.push_str("_s");
+                    push_u32(&mut w.text, j as u32);
+                }
+                At::Head => w.text.push_str("_h"),
+                At::Tail => w.text.push_str("_t"),
+            }
             w.text.push_str(":\n");
             for &o in ops {
                 o.write_asm(&mut w.text);

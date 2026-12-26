@@ -42,3 +42,4 @@ mod encoding;
 mod programs;
 mod spec_examples;
 mod step_fast;
+mod vm_fast_parity;

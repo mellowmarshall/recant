@@ -191,6 +191,26 @@ impl<'a> Sel<'a> {
         Ok(self.out)
     }
 
+    pub(crate) fn keep_peak_and_len(&self) -> (u32, usize) {
+        let mut peak = 0u32;
+        for o in &self.out {
+            for &v in o.regs_small().iter() {
+                if let V::Temp(j) = v {
+                    peak = peak.max(j + 1);
+                }
+            }
+        }
+        let mut undo_len = 0usize;
+        for o in &self.undo {
+            undo_len += match o {
+                Op::Addi(_, i16::MIN) => 2,
+                Op::Mac(..) => 3,
+                _ => 1,
+            };
+        }
+        (peak, self.out.len() + undo_len)
+    }
+
     /// The `XORI v, 0` that go first and last (module doc, Parked
     /// variables), for each variable `v` [`Sel::names`] listed: one first
     /// when no operation up to the first that writes another variable

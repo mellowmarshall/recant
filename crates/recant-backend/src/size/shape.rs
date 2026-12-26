@@ -2,14 +2,19 @@
 //! incremental target recounts ([`super::target`]).
 
 use super::Whole;
+use crate::Target;
 use crate::flow::Graph;
-use crate::{Target, callees};
-use recant_mir::ir::{Block, Link, Proc, Region};
+use recant_mir::ir::{Block, Instr, Link, Region};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-/// The emission positions of the blocks of `new` whose code may differ
-/// from `old`'s (module docs).
+fn block_calls(b: &Block) -> impl Iterator<Item = Target> + '_ {
+    b.body.iter().filter_map(|i| match i {
+        Instr::Call { dir, proc, .. } => Some(Target::Proc(*proc, *dir)),
+        _ => None,
+    })
+}
+
 pub(super) fn changed(
     old: &[Arc<Block>],
     new: &[Arc<Block>],
@@ -32,14 +37,6 @@ pub(super) fn changed(
         };
         (std::mem::discriminant(l), l.labels().to_vec(), fork)
     };
-    let calls = |b: &Arc<Block>| -> Vec<Target> {
-        callees(&Proc {
-            borrowed: Vec::new(),
-            name: String::new(),
-            blocks: vec![Arc::clone(b)],
-        })
-        .collect()
-    };
     if old.len() != new.len() {
         return Err(Whole::Shape);
     }
@@ -56,7 +53,7 @@ pub(super) fn changed(
     let mut out = BTreeSet::new();
     for k in &diff {
         let (a, b) = (a(k), b(k));
-        if calls(a) != calls(b) {
+        if !block_calls(a).eq(block_calls(b)) {
             return Err(Whole::Calls);
         }
         out.insert(graph.pos(*k));

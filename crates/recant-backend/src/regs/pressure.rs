@@ -1,62 +1,14 @@
-//! How many variables a spilled layout keeps resident (#731).
-//!
-//! A spilled layout splits r1 ..= r27 between k resident variables (and
-//! the condition register after them) and a pool of 27 − k registers that
-//! [`crate::spill`] gives temporaries and loaded frame variables. More
-//! residents save the moves of the variables they hold; a larger pool saves
-//! the moves of every other variable inside a straight-line stretch. Which
-//! wins depends on the program: a loop over a few hot variables wants all
-//! [`MAX_RESIDENT`] residents, and a long straight-line body over hundreds
-//! of single-use variables (a lifted, unrolled kernel) wants a wider pool.
-//!
-//! The pool is at most [`MAX_SPILL_POOL`] registers wide (k ≥ 15).
-//!
-//! [`resident_count`] estimates the moves of every such k from the R-MIR
-//! alone (so [`super::Layout::spilled_for`] stays a function of the
-//! module), with the residents the top k of [`super::weight::rank`], and
-//! keeps the cheapest. The estimate replays [`crate::spill`]'s policy on
-//! each straight-line stretch ([`Visit`]): a statement needs a pool register
-//! for each frame variable it touches and for each temporary its code needs
-//! ([`temps`]: the peak of [`crate::select`]'s code, linear or uncomputing
-//! as `select_vops` would pick it); a frame variable not in the pool is
-//! loaded (an `XORI r29` and an `EXCH`, 2 moves) and moved back once (2
-//! more), the variable used furthest ahead is moved out when the pool is
-//! full, a temporary that does not fit costs a slot round trip (4), and
-//! each move is weighted by the block's weight. The fewest estimated moves
-//! win, and ties keep the larger k, so a program whose estimate does not
-//! improve keeps [`MAX_RESIDENT`] residents. No bar on the size of the gain
-//! (#741): a bar is a step in a module's cost, and recant-opt's candidates
-//! of one program whose estimates straddle it flip between layouts (lifted
-//! `q16::wrap_angle`'s candidates estimate 6–10%: a 1/16 or 1/32 bar sent
-//! the e-graph passes past their work budget, and a 1/8 bar kept
-//! `crc32::checksum`'s 9.5% at [`MAX_RESIDENT`]). Without one, a small
-//! change in the estimate moves the cost only a little, and the narrower
-//! layouts it picks do save moves (`crc32::checksum` at cap 43 on Baseline
-//! A's inputs: 19,278 → 16,234 memory steps; `q16::wrap_angle` on one
-//! input: 1,722 → 1,459). The choice only moves
-//! registers between the two roles: every layout it can pick is a
-//! [`super::Layout`] the backend and its certificates already handle, so it
-//! changes cost, never meaning.
-
 use super::weight::Visit;
 use super::{LAST_FREE, MAX_RESIDENT, MAX_SPILL_POOL, POOL};
 use crate::select::{Mode, Sel};
 use crate::spill::V;
-use recant_mir::ir::{Expr, Instr, Value};
-use std::collections::HashMap;
+use recant_mir::ir::{Expr, Instr, UpdateOp, Value};
 
-/// The narrowest resident count considered by [`resident_count`].
 pub(super) const WIDEST: usize = MAX_RESIDENT - (MAX_SPILL_POOL - POOL) as usize;
-/// Number of distinct resident counts `WIDEST..=MAX_RESIDENT`.
 pub(super) const K_COUNT: usize = MAX_RESIDENT - WIDEST + 1;
 
-/// The moves of one load or one move-out (`XORI r29` and `EXCH`).
 const MOVE: u64 = 2;
 
-/// The temporaries a piece of code needs: in [`crate::select`]'s linear
-/// code ([`Mode::Keep`]), and in its uncomputing code (`Mode::Uncompute`,
-/// as few as it can), which `select_vops` takes when the linear code's do
-/// not fit the pool with room for two loaded variables.
 #[derive(Clone, Copy, Debug)]
 struct Temps {
     keep: u32,
@@ -64,16 +16,44 @@ struct Temps {
 }
 
 impl Temps {
-    /// The temporaries the code takes with a pool of `pool` registers.
+    #[inline(always)]
     fn with(self, pool: usize) -> usize {
-        match self.keep as usize <= pool.saturating_sub(2) {
-            true => self.keep as usize,
-            false => self.uncompute as usize,
+        if self.keep as usize <= pool.saturating_sub(2) {
+            self.keep as usize
+        } else {
+            self.uncompute as usize
         }
     }
 }
 
-/// The most temporaries live at once in `code`.
+#[derive(Clone, Debug)]
+enum SmallTouched {
+    Inline([u32; 4], u8),
+    Heap(Box<[u32]>),
+}
+
+impl SmallTouched {
+    fn from_slice(src: &[usize]) -> Self {
+        if src.len() <= 4 {
+            let mut arr = [0u32; 4];
+            for (dst, &v) in arr.iter_mut().zip(src) {
+                *dst = v as u32;
+            }
+            SmallTouched::Inline(arr, src.len() as u8)
+        } else {
+            SmallTouched::Heap(src.iter().map(|&v| v as u32).collect())
+        }
+    }
+
+    #[inline(always)]
+    fn as_slice(&self) -> &[u32] {
+        match self {
+            SmallTouched::Inline(arr, len) => &arr[..usize::from(*len)],
+            SmallTouched::Heap(boxed) => boxed,
+        }
+    }
+}
+
 fn peak_of(code: &[crate::op::Op<V>]) -> u32 {
     let mut max = 0u32;
     for o in code {
@@ -86,34 +66,66 @@ fn peak_of(code: &[crate::op::Op<V>]) -> u32 {
     max
 }
 
-/// The [`Temps`] of the code [`crate::select`] gives `sel` (the variables
-/// named by value index), bounded as `select_vops` bounds it.
 fn peak(sel: impl Fn(&mut Sel)) -> Temps {
     let reg = |v: Value| V::Var(v.0 as usize);
     let mut s = Sel::new(&reg, Mode::Keep);
     sel(&mut s);
     let with_temp_calls = s.with_temp_calls;
-    let kept = s.finish().unwrap_or_default();
-    let keep = peak_of(&kept);
+    let (keep, kept_len) = s.keep_peak_and_len();
     if with_temp_calls == 0 || keep <= 1 {
         return Temps {
             keep,
             uncompute: keep,
         };
     }
-    let most = kept.len().saturating_mul(4).max(64);
+    let most = kept_len.saturating_mul(4).max(64);
     let mut s = Sel::new(&reg, Mode::Uncompute { cap: keep }).with_max_ops(most);
     sel(&mut s);
     let uncompute = s.finish().map_or(keep, |c| peak_of(&c));
     Temps { keep, uncompute }
 }
 
-/// The temporaries of a statement's code (its variable named `V::Var(0)`).
 fn temps(i: &Instr) -> Temps {
     let d = V::Var(0);
     match i {
-        Instr::Update { op, e, .. } => peak(|s| s.update(*op, d, e)),
-        Instr::Mem { op, addr, .. } => peak(|s| s.mem(*op, d, addr, None)),
+        Instr::Update { op, e, .. } => match e {
+            Expr::Val(_) => match op {
+                UpdateOp::Add | UpdateOp::Sub | UpdateOp::Xor => Temps {
+                    keep: 0,
+                    uncompute: 0,
+                },
+                UpdateOp::Rotl | UpdateOp::Rotr => Temps {
+                    keep: 1,
+                    uncompute: 1,
+                },
+            },
+            Expr::Lit(k) => match op {
+                UpdateOp::Xor | UpdateOp::Rotl | UpdateOp::Rotr => Temps {
+                    keep: 0,
+                    uncompute: 0,
+                },
+                UpdateOp::Add | UpdateOp::Sub => {
+                    let v = if *op == UpdateOp::Sub {
+                        k.wrapping_neg()
+                    } else {
+                        *k
+                    };
+                    let t = u32::from(!(-32767..=32767).contains(&(v as i32)));
+                    Temps {
+                        keep: t,
+                        uncompute: t,
+                    }
+                }
+            },
+            _ => peak(|s| s.update(*op, d, e)),
+        },
+        Instr::Mem { op, addr, .. } => match addr {
+            Expr::Val(_) => Temps {
+                keep: 0,
+                uncompute: 0,
+            },
+            _ => peak(|s| s.mem(*op, d, addr, None)),
+        },
         Instr::Swap { .. } | Instr::Call { .. } | Instr::Flag { .. } => Temps {
             keep: 0,
             uncompute: 0,
@@ -121,28 +133,29 @@ fn temps(i: &Instr) -> Temps {
     }
 }
 
-/// The temporaries of a condition's code (it computes into the condition
-/// register).
 fn cond_temps(e: &Expr) -> Temps {
-    peak(|s| s.xor_into(V::Cond, e))
+    match e {
+        Expr::Lit(_) | Expr::Val(_) => Temps {
+            keep: 0,
+            uncompute: 0,
+        },
+        _ => peak(|s| s.xor_into(V::Cond, e)),
+    }
 }
 
-/// One piece of code as the estimate sees it: its weight, the variables it
-/// touches, and the temporaries it needs.
 #[derive(Clone, Debug)]
 pub(super) struct Piece {
     w: u64,
-    touched: Vec<usize>,
+    touched: SmallTouched,
     temps: Temps,
 }
 
-/// Push one visited piece into the stretch builder.
 pub(super) fn push_visit(out: &mut Vec<Vec<Piece>>, cur: &mut Vec<Piece>, v: Visit<'_>) {
     let (piece, straight) = match v {
         Visit::Cond { w, touched, cond } => (
             Piece {
                 w: w.saturating_mul(2),
-                touched: touched.to_vec(),
+                touched: SmallTouched::from_slice(touched),
                 temps: cond_temps(cond),
             },
             false,
@@ -155,7 +168,7 @@ pub(super) fn push_visit(out: &mut Vec<Vec<Piece>>, cur: &mut Vec<Piece>, v: Vis
         } => (
             Piece {
                 w,
-                touched: touched.to_vec(),
+                touched: SmallTouched::from_slice(touched),
                 temps: temps(instr),
             },
             straight,
@@ -177,75 +190,187 @@ pub(super) fn push_visit(out: &mut Vec<Vec<Piece>>, cur: &mut Vec<Piece>, v: Vis
     }
 }
 
-/// The estimated moves of one stretch with a pool of `pool` registers, where
-/// `resident[i]` says variable i is in a register.
-pub(super) fn stretch_moves(s: &[Piece], pool: usize, resident: &[bool]) -> u64 {
-    if let [p] = s {
-        let frame_len = p.touched.iter().filter(|&&i| !resident[i]).count();
-        let temps = p.temps.with(pool);
-        let over = (frame_len + temps).saturating_sub(pool) as u64;
-        let cost = (over + frame_len as u64) * 2 * MOVE;
-        return p.w.saturating_mul(cost);
-    }
-    // the positions of each frame variable's uses, last first
-    let mut uses: HashMap<usize, Vec<usize>> = HashMap::new();
-    for (k, p) in s.iter().enumerate().rev() {
-        for &i in p.touched.iter().filter(|i| !resident[**i]) {
-            uses.entry(i).or_default().push(k);
+pub(super) struct MoveScratch {
+    last_seen: Vec<u32>,
+    next_pos: Vec<u32>,
+    resident: Vec<bool>,
+    frame_overflow: Vec<(u32, u32)>,
+    held: Vec<(u32, u32)>,
+}
+
+impl MoveScratch {
+    pub(super) fn new(nvars: usize) -> Self {
+        Self {
+            last_seen: vec![u32::MAX; nvars],
+            next_pos: Vec::new(),
+            resident: vec![false; nvars],
+            frame_overflow: Vec::new(),
+            held: Vec::with_capacity(16),
         }
     }
-    if uses.is_empty() {
-        let mut moves = 0u64;
-        for p in s {
-            let over = p.temps.with(pool).saturating_sub(pool) as u64;
-            moves = moves.saturating_add(p.w.saturating_mul(over * 2 * MOVE));
-        }
-        return moves;
-    }
-    let mut held: Vec<usize> = Vec::with_capacity(pool);
-    let mut moves = 0u64;
-    for p in s {
-        let frame: Vec<usize> = p
-            .touched
-            .iter()
-            .copied()
-            .filter(|i| !resident[*i])
-            .collect();
-        let temps = p.temps.with(pool);
-        let room = pool.saturating_sub(temps).max(frame.len());
-        let over = (frame.len() + temps).saturating_sub(pool) as u64;
-        let mut cost = over * 2 * MOVE;
-        for &i in &frame {
-            if let Some(u) = uses.get_mut(&i) {
-                u.pop();
+
+    fn fill_next_pos(&mut self, s: &[Piece]) {
+        let total: usize = s.iter().map(|p| p.touched.as_slice().len()).sum();
+        self.next_pos.resize(total, u32::MAX);
+        let mut cursor = total;
+        for (k, p) in s.iter().enumerate().rev() {
+            let ts = p.touched.as_slice();
+            cursor -= ts.len();
+            let ku = k as u32;
+            for (j, &v) in ts.iter().enumerate() {
+                let vi = v as usize;
+                self.next_pos[cursor + j] = self.last_seen[vi];
+                self.last_seen[vi] = ku;
             }
         }
-        for &i in &frame {
-            if held.contains(&i) {
+        for p in s {
+            for &v in p.touched.as_slice() {
+                self.last_seen[v as usize] = u32::MAX;
+            }
+        }
+    }
+}
+
+fn sim_stretch(
+    s: &[Piece],
+    next_pos: &[u32],
+    pool: usize,
+    resident: &[bool],
+    frame_overflow: &mut Vec<(u32, u32)>,
+    held: &mut Vec<(u32, u32)>,
+) -> u64 {
+    held.clear();
+    let mut frame_buf = [(0u32, 0u32); 16];
+    let mut moves = 0u64;
+    let mut off = 0usize;
+    for p in s {
+        let ts = p.touched.as_slice();
+        let nexts = &next_pos[off..off + ts.len()];
+        off += ts.len();
+        let mut frame_len = 0usize;
+        let use_overflow = ts.len() > 16;
+        if use_overflow {
+            frame_overflow.clear();
+            for (&v, &nx) in ts.iter().zip(nexts) {
+                if !resident[v as usize] {
+                    frame_overflow.push((v, nx));
+                }
+            }
+            frame_len = frame_overflow.len();
+        } else {
+            for (&v, &nx) in ts.iter().zip(nexts) {
+                if !resident[v as usize] {
+                    frame_buf[frame_len] = (v, nx);
+                    frame_len += 1;
+                }
+            }
+        }
+        let frame: &[(u32, u32)] = if use_overflow {
+            frame_overflow.as_slice()
+        } else {
+            &frame_buf[..frame_len]
+        };
+        let temps = p.temps.with(pool);
+        let over = (frame_len + temps).saturating_sub(pool) as u64;
+        if frame_len == 0 && held.is_empty() {
+            if over != 0 {
+                moves = moves.saturating_add(p.w.saturating_mul(over * 2 * MOVE));
+            }
+            continue;
+        }
+        let room = pool.saturating_sub(temps).max(frame_len);
+        let mut cost = over * 2 * MOVE;
+        for &(i, nx) in frame {
+            if let Some(slot) = held.iter_mut().find(|(h, _)| *h == i) {
+                slot.1 = nx;
                 continue;
             }
             cost += 2 * MOVE;
             while held.len() >= room {
-                let far = |h: &usize| {
-                    uses.get(h)
-                        .and_then(|u| u.last())
-                        .map_or(usize::MAX, |n| *n)
-                };
-                let (pos, _) = held
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, h)| !frame.contains(h))
-                    .max_by_key(|(_, h)| far(h))
-                    .expect("room holds every variable of the statement");
-                held.swap_remove(pos);
+                let mut best_pos = 0usize;
+                let mut best_far = 0u32;
+                let mut found = false;
+                for (pos, &(h, far)) in held.iter().enumerate() {
+                    if frame.iter().any(|&(f, _)| f == h) {
+                        continue;
+                    }
+                    if !found || far >= best_far {
+                        best_pos = pos;
+                        best_far = far;
+                        found = true;
+                    }
+                }
+                debug_assert!(found);
+                held.swap_remove(best_pos);
             }
-            held.push(i);
+            held.push((i, nx));
         }
-        // a variable leaves the pool after its last use in the stretch
-        held.retain(|h| uses.get(h).is_some_and(|u| !u.is_empty()));
+        held.retain(|&(_, nx)| nx != u32::MAX);
         moves = moves.saturating_add(p.w.saturating_mul(cost));
     }
     moves
+}
+
+pub(super) fn eval_stretches_by_k(
+    stretches: &[Vec<Piece>],
+    ranked_top: &[usize; MAX_RESIDENT],
+    scratch: &mut MoveScratch,
+) -> [u64; K_COUNT] {
+    if stretches.is_empty() {
+        return [0u64; K_COUNT];
+    }
+    let mut out = [0u64; K_COUNT];
+    for &v in &ranked_top[..WIDEST] {
+        scratch.resident[v] = true;
+    }
+    for st in stretches {
+        if let [p] = st.as_slice() {
+            let ts = p.touched.as_slice();
+            let mut frame_len = ts
+                .iter()
+                .filter(|&&v| !scratch.resident[v as usize])
+                .count();
+            for (ki, slot) in out.iter_mut().enumerate() {
+                let k = WIDEST + ki;
+                if ki > 0 {
+                    let added = ranked_top[k - 1] as u32;
+                    if ts.contains(&added) {
+                        frame_len -= 1;
+                    }
+                }
+                let pool = (LAST_FREE as usize - 1) - (k + 1);
+                let temps = p.temps.with(pool);
+                let over = (frame_len + temps).saturating_sub(pool) as u64;
+                let cost = (over + frame_len as u64) * 2 * MOVE;
+                *slot = slot.saturating_add(p.w.saturating_mul(cost));
+            }
+            continue;
+        }
+        scratch.fill_next_pos(st);
+        for (ki, slot) in out.iter_mut().enumerate() {
+            let k = WIDEST + ki;
+            if ki > 0 {
+                scratch.resident[ranked_top[k - 1]] = true;
+            }
+            let pool = (LAST_FREE as usize - 1) - (k + 1);
+            let m = sim_stretch(
+                st,
+                &scratch.next_pos,
+                pool,
+                &scratch.resident,
+                &mut scratch.frame_overflow,
+                &mut scratch.held,
+            );
+            *slot = slot.saturating_add(m);
+        }
+        for &v in &ranked_top[WIDEST..MAX_RESIDENT] {
+            scratch.resident[v] = false;
+        }
+    }
+    for &v in &ranked_top[..WIDEST] {
+        scratch.resident[v] = false;
+    }
+    out
 }
 
 pub(super) fn resident_count_from(
@@ -254,24 +379,53 @@ pub(super) fn resident_count_from(
     ranked: &[usize],
     forced: usize,
 ) -> usize {
-    let widest = MAX_RESIDENT - (MAX_SPILL_POOL - POOL) as usize;
-    let lo = forced.max(widest).min(MAX_RESIDENT);
+    let lo = forced.clamp(WIDEST, MAX_RESIDENT);
+    let mut ranked_top = [0usize; MAX_RESIDENT];
+    let take = ranked.len().min(MAX_RESIDENT);
+    ranked_top[..take].copy_from_slice(&ranked[..take]);
+    let mut scratch = MoveScratch::new(nvars);
+    let totals = eval_stretches_by_k(s, &ranked_top, &mut scratch);
     let mut best = (u64::MAX, MAX_RESIDENT);
-    let mut resident = vec![false; nvars];
-    for &i in &ranked[..lo.min(ranked.len())] {
-        resident[i] = true;
-    }
     for k in lo..=MAX_RESIDENT {
-        if k > lo && k - 1 < ranked.len() {
-            resident[ranked[k - 1]] = true;
-        }
-        let pool = (LAST_FREE as usize - 1) - (k + 1);
-        let moves = s.iter().fold(0u64, |a, st| {
-            a.saturating_add(stretch_moves(st, pool, &resident))
-        });
+        let moves = totals[k - WIDEST];
         if moves <= best.0 {
             best = (moves, k);
         }
     }
     best.1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sim_stretch_handles_more_than_16_spilled_vars_in_one_stmt() {
+        let nvars = 45usize;
+        let ranked_top: [usize; MAX_RESIDENT] = std::array::from_fn(|i| i);
+        let spilled_a: Vec<usize> = (MAX_RESIDENT..MAX_RESIDENT + 20).collect();
+        let spilled_b: Vec<usize> = (MAX_RESIDENT..MAX_RESIDENT + 18).collect();
+        let stretch = vec![
+            Piece {
+                w: 3,
+                touched: SmallTouched::from_slice(&spilled_a),
+                temps: Temps {
+                    keep: 2,
+                    uncompute: 2,
+                },
+            },
+            Piece {
+                w: 5,
+                touched: SmallTouched::from_slice(&spilled_b),
+                temps: Temps {
+                    keep: 1,
+                    uncompute: 1,
+                },
+            },
+        ];
+        let mut scratch = MoveScratch::new(nvars);
+        let totals = eval_stretches_by_k(&[stretch], &ranked_top, &mut scratch);
+        assert!(totals.iter().all(|&m| m > 0));
+        assert!(scratch.held.capacity() >= 20);
+    }
 }

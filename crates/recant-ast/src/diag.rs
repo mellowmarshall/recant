@@ -148,6 +148,14 @@ pub enum Code {
     BorrowMutation,
     #[doc = "Overlapping accesses with at least one exclusive borrow."]
     BorrowConflict,
+    #[doc = "A cross-module reference to a non-pub item in a module that declares pub items."]
+    PrivateItem,
+    #[doc = "A procedure uses a capability omitted from its needs clause."]
+    UndeclaredCapability,
+    #[doc = "A procedure may trigger a trap domain omitted from its fails clause."]
+    UndeclaredTrap,
+    #[doc = "An unknown or duplicate effect token or clause in needs or fails."]
+    UnknownEffect,
 }
 
 /// The family of a code: the phase that reports it.
@@ -172,6 +180,10 @@ pub enum Kind {
     Limit,
     #[doc = "The edition declaration check (R-EDT)."]
     Edition,
+    #[doc = "The module visibility check (R-VIS)."]
+    Visibility,
+    #[doc = "The capability and failure effect check (R-EFF)."]
+    Effect,
 }
 
 impl Kind {
@@ -186,6 +198,8 @@ impl Kind {
             Kind::Energy => "NRG",
             Kind::Limit => "LIM",
             Kind::Edition => "EDT",
+            Kind::Visibility => "VIS",
+            Kind::Effect => "EFF",
         }
     }
 
@@ -200,6 +214,8 @@ impl Kind {
             Kind::Energy => "energy",
             Kind::Limit => "limit",
             Kind::Edition => "edition",
+            Kind::Visibility => "visibility",
+            Kind::Effect => "effect",
         }
     }
 }

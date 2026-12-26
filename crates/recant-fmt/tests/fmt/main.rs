@@ -12,3 +12,4 @@ mod json_output;
 mod round_trip;
 mod runtime_types;
 mod stdin_filepath;
+mod visibility_and_effects;

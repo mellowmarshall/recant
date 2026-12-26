@@ -63,8 +63,10 @@ impl Layout<'_> {
                         self.line(child.start, depth);
                         self.line(child.end, depth);
                     }
-                    if matches!(child.rule, Rule::ContractClause | Rule::LoopClause)
-                        && self.breaks_before(child.start)
+                    if matches!(
+                        child.rule,
+                        Rule::ContractClause | Rule::EffectClause | Rule::LoopClause
+                    ) && self.breaks_before(child.start)
                     {
                         self.line(child.start, depth + 1);
                         clauses = true;
@@ -132,6 +134,10 @@ impl Layout<'_> {
             Rule::ExclusiveRange | Rule::InclusiveRange => {
                 self.at[node.start].prefix = true;
                 self.at[node.start].tight_left = true;
+            }
+            Rule::NeedsClause | Rule::FailsClause => {
+                self.at[node.start + 1].space_left = true;
+                self.children(node, depth);
             }
             Rule::ArrayDeclaration | Rule::SliceDeclaration | Rule::TypeAlias => {
                 for i in node.start + 1..node.end {

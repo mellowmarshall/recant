@@ -286,3 +286,9 @@ mod composite_init_values;
 mod composite_local_lower;
 
 mod const_call_values;
+mod effects;
+mod effects_infer;
+mod effects_parse;
+mod visibility;
+mod visibility_check;
+mod visibility_isolate;

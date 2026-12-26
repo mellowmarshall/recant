@@ -61,6 +61,9 @@ pub fn modern_only(text: &str) -> bool {
             | "type"
             | "impl"
             | "self"
+            | "pub"
+            | "needs"
+            | "fails"
             | "rev"
             | "step_by"
             | "return"
@@ -180,4 +183,30 @@ pub fn editions_table() -> String {
         );
     }
     output
+}
+
+pub(crate) fn legacy_pub_modifier(src: &str, toks: &[Token]) -> Option<recant_ast::span::Span> {
+    let same_line = |a: &Token, b: &Token| {
+        src.get(a.span.end..b.span.start)
+            .is_some_and(|gap| !gap.contains(['\r', '\n']))
+    };
+    for i in 0..toks.len().saturating_sub(1) {
+        if toks[i].text != "pub" || !same_line(&toks[i], &toks[i + 1]) {
+            continue;
+        }
+        let line_start = i == 0 || !same_line(&toks[i - 1], &toks[i]) || toks[i - 1].text == "]";
+        if !line_start {
+            continue;
+        }
+        let is_item = match toks[i + 1].text.as_str() {
+            "procedure" | "struct" | "enum" | "const" => true,
+            "fn" => toks.get(i + 3).is_some_and(|t| t.text == "("),
+            "type" => toks.get(i + 3).is_some_and(|t| t.text == "="),
+            _ => false,
+        };
+        if is_item {
+            return Some(toks[i].span);
+        }
+    }
+    None
 }

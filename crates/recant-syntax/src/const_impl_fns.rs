@@ -80,6 +80,20 @@ pub(crate) fn method_name(
     layout: &StructLayout,
 ) -> Result<Name, Diagnostic> {
     let Some(method) = name.text.strip_prefix('.') else {
+        if let Some(module) = layout
+            .const_fns
+            .get(&name.text)
+            .and_then(|f| f.private_from.as_deref())
+        {
+            return Err(Diagnostic::new(
+                recant_ast::diag::Code::PrivateItem,
+                name.span,
+                format!(
+                    "cannot access private const function `{}` from module `{module}`",
+                    crate::imports_span::strip_private_scope(&name.text)
+                ),
+            ));
+        }
         return Ok(name.clone());
     };
     let Some(ConstValue::Record(owner, _) | ConstValue::Tag(owner, _)) = receiver else {
@@ -89,14 +103,20 @@ pub(crate) fn method_name(
         ));
     };
     let full = format!("{}::{method}", crate::const_enum_types::bare(owner));
-    if !layout
-        .const_fns
-        .get(&full)
-        .is_some_and(|f| f.receiver.is_some())
-    {
+    let Some(function) = layout.const_fns.get(&full).filter(|f| f.receiver.is_some()) else {
         return Err(invalid(
             name.span,
             format!("unknown const receiver method `{full}`"),
+        ));
+    };
+    if let Some(module) = &function.private_from {
+        return Err(Diagnostic::new(
+            recant_ast::diag::Code::PrivateItem,
+            name.span,
+            format!(
+                "cannot access private associated const function `{}` from module `{module}`",
+                crate::imports_span::strip_private_scope(&full)
+            ),
         ));
     }
     Ok(Name {

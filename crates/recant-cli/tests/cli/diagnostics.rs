@@ -42,7 +42,7 @@ fn library(path: &Path, src: &str) -> Vec<Diagnostic> {
 }
 
 /// The malformed programs: one mistake or more each, in real examples.
-fn malformed() -> Vec<(String, String)> {
+fn malformed() -> (Vec<Temp>, Vec<(String, String)>) {
     let deep = format!("x1 += {}1{}", "(".repeat(1200), ")".repeat(1200));
     let many: String = (0..120).map(|_| "x9 += 1; ").collect();
     let wake = "memory/park_wake.rc";
@@ -319,7 +319,37 @@ fn malformed() -> Vec<(String, String)> {
             include_str!("../../../recant-mir/tests/park/borrow_conflict.rc"),
         ),
     ];
-    cases
+    let vis_lib = Temp::with(
+        "vis-lib.rc",
+        "edition \"2027\"\npub fn open(x: &mut u32) { x += 1 }\nfn hidden(x: &mut u32) { x += 2 }\n",
+    );
+    let vis_name = vis_lib
+        .path()
+        .file_name()
+        .expect("file name")
+        .to_str()
+        .expect("UTF-8");
+    let extra_cases = [
+        (
+            "private-item",
+            format!(
+                "edition \"2027\"\nimport \"{vis_name}\"\nx: u32\nfn main() {{ cant hidden(&mut x) }}\n"
+            ),
+        ),
+        (
+            "undeclared-capability",
+            "edition \"2027\"\nx: u32\nfn main() needs [] { burn x }\n".to_string(),
+        ),
+        (
+            "undeclared-trap",
+            "edition \"2027\"\nx: u32\nfn main() fails [] { assert x == 0 }\n".to_string(),
+        ),
+        (
+            "unknown-effect",
+            "edition \"2027\"\nfn main() needs [UnknownCap] { skip }\n".to_string(),
+        ),
+    ];
+    let list = cases
         .iter()
         .map(|(tag, name, edits)| (tag.to_string(), edited(name, edits)))
         .chain(
@@ -327,13 +357,20 @@ fn malformed() -> Vec<(String, String)> {
                 .into_iter()
                 .map(|(tag, src)| (tag.into(), src.into())),
         )
-        .collect()
+        .chain(
+            extra_cases
+                .into_iter()
+                .map(|(tag, src)| (tag.to_string(), src)),
+        )
+        .collect();
+    (vec![vis_lib], list)
 }
 
 #[test]
 fn check_json_is_the_library_json_for_every_code() {
     let mut seen = BTreeSet::new();
-    for (tag, src) in malformed() {
+    let (_deps, list) = malformed();
+    for (tag, src) in list {
         let f = Temp::with(&format!("{tag}.rc"), &src);
         let ds = library(f.path(), &src);
         assert!(!ds.is_empty(), "{tag}");
@@ -355,7 +392,8 @@ fn check_json_is_the_library_json_for_every_code() {
 
 #[test]
 fn every_stage_reports_the_diagnostics_for_people() {
-    for (tag, src) in malformed() {
+    let (_deps, list) = malformed();
+    for (tag, src) in list {
         let f = Temp::with(&format!("human-{tag}.rc"), &src);
         let ds = library(f.path(), &src);
         let p = f.path().to_str().expect("UTF-8");

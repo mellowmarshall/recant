@@ -71,7 +71,13 @@ pub(crate) fn index(src: &str, tokens: &[Token]) -> Cst {
             kids.push(block);
             continue;
         }
-        if token.matches_terminal(KW_FN) || token.matches_terminal(HASH) {
+        if token.matches_terminal(KW_FN)
+            || token.matches_terminal(HASH)
+            || (token.matches_terminal("pub")
+                && tokens
+                    .get(at + 1)
+                    .is_some_and(|next| next.matches_terminal(KW_FN)))
+        {
             let proc = engine::run(&stream, Rule::ModernProcedure, at)
                 .ok()
                 .or_else(|| partial_proc(&stream, tokens, at, tokens.len()));
@@ -161,7 +167,13 @@ fn partial_impl(stream: &Tokens<'_>, tokens: &[Token], at: usize) -> Option<Cst>
             continue;
         }
         let token = &tokens[cursor];
-        if token.matches_terminal(KW_FN) || token.matches_terminal(HASH) {
+        if token.matches_terminal(KW_FN)
+            || token.matches_terminal(HASH)
+            || (token.matches_terminal("pub")
+                && tokens
+                    .get(cursor + 1)
+                    .is_some_and(|next| next.matches_terminal(KW_FN)))
+        {
             if let Ok(proc) = engine::run(stream, Rule::ModernProcedure, cursor) {
                 cursor = proc.end;
                 kids.push(proc);

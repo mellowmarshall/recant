@@ -24,6 +24,7 @@ pub(super) fn read_one_imported(
     imported_slots: &mut Vec<Name>,
     imported_structs: &mut StructLayout,
     unanchored_imported: &mut Vec<(usize, RawProc)>,
+    imported_effects: &mut HashMap<String, crate::effects::ProcEffects>,
     imported_suppressed: &mut HashSet<String>,
     errors: &mut Vec<Diagnostic>,
     had_import_errors: &mut bool,
@@ -118,6 +119,7 @@ pub(super) fn read_one_imported(
     }
     drop(found);
     if !root_proc_names.contains(&raw.name.text) {
+        imported_effects.extend(sub.proc_effects.take());
         unanchored_imported.push((mod_idx, raw));
     }
 }

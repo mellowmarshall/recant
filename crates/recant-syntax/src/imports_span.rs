@@ -148,9 +148,10 @@ pub(crate) fn strip_private_scope(msg: &str) -> String {
     while let Some(pos) = rest.find('$') {
         out.push_str(&rest[..pos]);
         let after = &rest[pos + 1..];
-        let digits = after.bytes().take_while(|b| b.is_ascii_digit()).count();
-        if digits > 0 && after[digits..].starts_with("::") {
-            rest = &after[digits + 2..];
+        let body = after.strip_prefix("priv").unwrap_or(after);
+        let digits = body.bytes().take_while(|b| b.is_ascii_digit()).count();
+        if digits > 0 && body[digits..].starts_with("::") {
+            rest = &body[digits + 2..];
         } else {
             out.push('$');
             rest = after;

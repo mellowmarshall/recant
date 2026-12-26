@@ -43,6 +43,11 @@ pub(crate) fn keyword_detail(word: &str) -> &'static str {
             "Declares or invokes a reversible procedure. The uncall form runs it backward."
         }
         "fn" => "Declares a reversible procedure.",
+        "pub" => "Marks an edition 2027 item visible to importing modules.",
+        "needs" => "Declares capabilities required by a procedure (Burn, Horizon, Memory, Park).",
+        "fails" => {
+            "Declares trap domains a procedure may trigger (Bounds, DivZero, Assert, Horizon, Frame)."
+        }
         "impl" => "Defines inherent methods on a struct or enum in this module.",
         "self" => "The receiver of an inherent method.",
         "cant" => "Runs a reversible procedure forward.",

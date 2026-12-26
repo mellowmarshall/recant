@@ -26,7 +26,11 @@ pub(crate) fn merge_exports(
             }
         } else if let Some(function) = m.visible_layout.const_fns.get(name) {
             origins.insert(name.clone(), m.display.clone());
-            target.const_fns.insert(name.clone(), function.clone());
+            let mut exported = function.clone();
+            if crate::visibility::is_pub_module(mod_idx) && !exported.is_pub {
+                exported.private_from = Some(m.display.clone());
+            }
+            target.const_fns.insert(name.clone(), exported);
         }
     }
     target

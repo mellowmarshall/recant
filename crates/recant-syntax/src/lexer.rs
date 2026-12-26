@@ -72,6 +72,8 @@ fn is_contextual(text: &str) -> bool {
             | "impl"
             | "self"
             | "retag"
+            | "needs"
+            | "fails"
             | "while"
             | "break"
             | "continue"

@@ -139,6 +139,18 @@ impl Code {
             Code::UnknownEdition => {
                 "use an edition listed by `recant editions`, or omit the declaration to use the default"
             }
+            Code::PrivateItem => {
+                "mark the item `pub` in its defining module, or remove the cross-module reference"
+            }
+            Code::UndeclaredCapability => {
+                "add the missing capability to the procedure's `needs [...]` clause, or remove the operation or call that requires it"
+            }
+            Code::UndeclaredTrap => {
+                "add the missing trap domain to the procedure's `fails [...]` clause, or remove the operation or call that can trigger it"
+            }
+            Code::UnknownEffect => {
+                "use valid `needs` capabilities (`Burn`, `Horizon`, `Memory`, `Park`) and `fails` trap domains (`Bounds`, `DivZero`, `Assert`, `Horizon`, `Frame`) without duplicates"
+            }
         }
     }
 }

@@ -116,6 +116,7 @@ impl Reader<'_> {
         let words: Vec<_> = (0..ty.words())
             .map(|_| locals.fresh_temp("$const_read", span))
             .collect();
+        self.record_bounds_trap(span);
         let mut setup = vec![desugar::assert(
             bin(
                 BinOp::Lt,

@@ -436,6 +436,38 @@ pub(crate) const TABLE: &[CodeInfo] = &[
         "two accesses overlap in a call or uncall and at least one requires an exclusive borrow",
         "R-CALL, R-UNCALL",
     ),
+    row(
+        Code::PrivateItem,
+        Kind::Visibility,
+        1,
+        "private-item",
+        "a module declares `pub` items and this item is private to that module",
+        "",
+    ),
+    row(
+        Code::UndeclaredCapability,
+        Kind::Effect,
+        1,
+        "undeclared-capability",
+        "a procedure uses a capability (`Burn`, `Horizon`, `Memory`, or `Park`), directly or through a call, that is not listed in its `needs [...]` clause",
+        "",
+    ),
+    row(
+        Code::UndeclaredTrap,
+        Kind::Effect,
+        2,
+        "undeclared-trap",
+        "a procedure may trigger a trap domain (`Bounds`, `DivZero`, `Assert`, `Horizon`, or `Frame`), directly or through a call, that is not listed in its `fails [...]` clause",
+        "",
+    ),
+    row(
+        Code::UnknownEffect,
+        Kind::Effect,
+        3,
+        "unknown-effect",
+        "a `needs [...]` or `fails [...]` clause names an unknown or duplicate effect token or repeats a clause",
+        "",
+    ),
 ];
 
 #[rustfmt::skip]
@@ -443,4 +475,4 @@ const fn row(code: Code, kind: Kind, number: u16, name: &'static str, meaning: &
     CodeInfo { code, kind, number, name, meaning, rule }
 }
 
-const _: () = assert!(TABLE.len() == Code::BorrowConflict as usize + 1);
+const _: () = assert!(TABLE.len() == Code::UnknownEffect as usize + 1);

@@ -75,16 +75,24 @@ fn build_program_inner(
     }
     let mut tokens = root.toks.to_vec();
     let mut tree = root_cst.clone();
+    let vis = crate::visibility::check_and_isolate(&tree, &tokens, &mut modules, &mut errors);
+    if errors.iter().any(|d| d.code == Code::PrivateItem) {
+        return Err(recant_ast::diag::sorted_unique(errors));
+    }
     let doc_types = crate::doc_surface::generic_names(file.capture_doc, &tree, &tokens, &modules);
     crate::const_generic_types::prepare(&mut tree, &mut tokens, &mut modules)?;
     crate::const_generic_impls::lower_modules(&mut tree, &mut tokens, &mut modules)?;
-    let mut initial_layout = resolve_module_decls(&mut modules, &mut errors);
+    let mut initial_layout = vis.around(|| resolve_module_decls(&mut modules, &mut errors));
     *origins = Origins::of(&modules);
     initial_layout.aliases =
         crate::type_alias::prepare(&mut tree, &mut tokens, &mut initial_layout)
             .map_err(|d| vec![d])?;
     let host = crate::host_layout::capture(Some(file), &tokens, &tree, &initial_layout, &modules);
     crate::method_calls::prepare(&mut tree, &mut tokens, &initial_layout, &mut modules)?;
+    vis.check_methods(&tree, &tokens, &modules, &mut errors);
+    if errors.iter().any(|d| d.code == Code::PrivateItem) {
+        return Err(recant_ast::diag::sorted_unique(errors));
+    }
     crate::const_generics::prepare(&mut tree, &mut tokens, &mut initial_layout, &mut modules)?;
     let reader = Reader::with_doc(&tokens, file.capture_doc, doc_types);
     let result = build_loaded(&reader, &tree, modules, initial_layout, errors);
@@ -156,6 +164,7 @@ fn build_loaded(
     let mut imported_slots: Vec<Name> = Vec::new();
     let mut imported_structs = StructLayout::default();
     let mut unanchored_imported: Vec<(usize, RawProc)> = Vec::new();
+    let mut imported_effects: HashMap<String, crate::effects::ProcEffects> = HashMap::new();
     let mut imported_suppressed: HashSet<String> = HashSet::new();
     let mut had_import_errors = !errors.is_empty();
     for pname in &reachable {
@@ -194,6 +203,7 @@ fn build_loaded(
             &mut imported_slots,
             &mut imported_structs,
             &mut unanchored_imported,
+            &mut imported_effects,
             &mut imported_suppressed,
             &mut errors,
             &mut had_import_errors,
@@ -242,6 +252,14 @@ fn build_loaded(
         let m = &modules[unanchored_imported[idx].0];
         errors.push(anchor(d, &m.display, &m.src, m.root_span));
     }
+    for (idx, d) in
+        crate::effects::check_imported(&check_raw, &layout, &imported_layout, &imported_effects)
+    {
+        had_import_errors = true;
+        let m = &modules[unanchored_imported[idx].0];
+        errors.push(anchor(d, &m.display, &m.src, m.root_span));
+    }
+    root.proc_effects.borrow_mut().extend(imported_effects);
     let mut imported_procs: Vec<RawProc> = Vec::with_capacity(unanchored_imported.len());
     for ((mod_idx, _), mut raw) in unanchored_imported.into_iter().zip(check_raw) {
         reanchor_proc(&mut raw, modules[mod_idx].root_span);

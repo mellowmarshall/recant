@@ -7,7 +7,7 @@
 //! `std/lz77.rc` parses `data[0..len]` into tokens; `std/deflate_codes.rc`
 //! builds frequencies, length-limited (15 and 7) canonical Huffman codes,
 //! and the code-length RLE header; `deflate_measure` counts exact bit sizes
-//! `[stored, fixed, dynamic]` at bit offset `0` and chooses the minimum
+//! `[stored, fixed, dynamic]` from a byte boundary and chooses the minimum
 //! with tie order `stored -> fixed -> dynamic`; `deflate_write_block`
 //! emits only the winning block LSB-first (with Huffman codes MSB-first).
 edition "2027"
@@ -127,7 +127,7 @@ fn dynamic_payload_bits<const N: u32>(toks: &[u32; N], count: &u32, t: &codes::D
   bits += t.lit_len[256] as u32
 }
 
-/// Measure exact bit sizes `[stored, fixed, dynamic]` at bit offset `0` for
+/// Measure exact bit sizes `[stored, fixed, dynamic]` from a byte boundary for
 /// a block of `raw_len` bytes with prepared tables `t`, and add the winning
 /// block kind (`0` stored, `1` fixed, `2` dynamic; tie order stored ->
 /// fixed -> dynamic) to `kind`. Requires `bits` and `kind` zero.
@@ -277,11 +277,12 @@ fn write_dynamic_block<const N: u32, const OUT: u32>(toks: &[u32; N], count: &u3
 }
 
 /// Write one final DEFLATE block of type `kind` (`0` stored, `1` fixed,
-/// `2` dynamic) into zeroed `out`, updating `nbits`. Requires `nbits == 0`,
-/// `kind <= 2`, and `raw_len <= N` (`SAssert` otherwise in both directions).
+/// `2` dynamic) into zeroed `out` from bit `nbits`, which grows by the size
+/// of the block. Requires a byte-aligned `nbits`, `kind <= 2`, and
+/// `raw_len <= N` (`SAssert` otherwise in both directions).
 #[budget(erased_bits <= 0)]
 fn deflate_write_block<const N: u32, const OUT: u32>(kind: &u32, data: &[u8; N], raw_len: &u32, toks: &[u32; N], count: &u32, t: &codes::DeflateTables, out: &mut [u8; OUT], nbits: &mut u32) {
-  assert nbits == 0 && kind <= 2 && raw_len <= N
+  assert (nbits & 7) == 0 && kind <= 2 && raw_len <= N
   with {
     let arg_b: u32 = 1
   } do {
@@ -320,17 +321,20 @@ fn deflate_write_block<const N: u32, const OUT: u32>(kind: &u32, data: &[u8; N],
   }
 }
 
-/// With C = 128, LAZY = 1 and OUT = N + 5, the unoptimized test wrapper
-/// fits N = 690. Its 31,740 data words and 1,022 frame words use 32,762
-/// of 32,767 addressable base words. The stack reserve adds 4,096 words
-/// to .mem (36,858 total). N = 691 needs 32,772 base words.
+/// Encode an empty block (`raw_len` zero) or the entire `N`-byte `data` as
+/// one final RFC 1951 DEFLATE block, bit-exact with
+/// `recant_workloads::deflate::compress` and `plan`, with chain limit `C`
+/// and lazy flag `LAZY` (`128, 1` for `Params::DEFAULT`). Writes the block
+/// into zeroed `out` from the byte-aligned bit `nbits` (`0` for a raw
+/// stream), which grows by the size of the block, `[stored, fixed, dynamic]`
+/// sizes into `bits`, and the chosen block kind into `kind`. `recant`
+/// restores `nbits` and all outputs. Requires `raw_len` zero or `N`
+/// (`SAssert` otherwise in both directions).
 ///
-/// Encode an empty block (raw_len zero) or the entire `N`-byte block `data` as one final RFC 1951 DEFLATE
-/// block, bit-exact with `recant_workloads::deflate::compress` and `plan`,
-/// with chain limit `C` and lazy flag `LAZY` (`128, 1` for
-/// `Params::DEFAULT`). Writes the stream into zeroed `out`, its bit length
-/// into `nbits`, `[stored, fixed, dynamic]` sizes into `bits`, and the
-/// chosen block kind into `kind`. `recant` restores all outputs to zero.
+/// With C = 128, LAZY = 1 and OUT = N + 5, an unoptimized wrapper with a
+/// local size fits N = 690. Its 31,740 data words and 1,022 frame words
+/// use 32,762 of 32,767 addressable base words. The stack reserve adds
+/// 4,096 words to .mem (36,858 total). N = 691 needs 32,772 base words.
 #[budget(erased_bits <= 0)]
 fn deflate_block<const N: u32, const C: u32, const LAZY: u32, const OUT: u32>(data: &[u8; N], raw_len: &u32, out: &mut [u8; OUT], nbits: &mut u32, bits: &mut [u32; 3], kind: &mut u32) {
   assert raw_len == N || raw_len == 0

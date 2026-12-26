@@ -323,8 +323,12 @@ fn rle_expand(t: &mut DeflateTables) {
 
 /// Populate `hlit`, `hdist`, the combined `seq`, the RLE stream, `cl_freq`,
 /// limit-7 `cl_len`, canonical `cl_code`, permuted `cl_ord`, and `hclen`
-/// inside `t` from `t.lit_len` and `t.dist_len`. Requires those header and
-/// RLE fields zero (`SAssert` otherwise in both directions).
+/// inside `t` from `t.lit_len` and `t.dist_len`. Requires `hlit`, `hdist`,
+/// `hclen`, `nruns` and `rle_count` zero (`SAssert` otherwise in both
+/// directions). The arrays that it fills must be zero too (`run_val`,
+/// `run_len`, `rle_sym`, and `rle_extra` are checked per slot in
+/// `rle_group`/`emit_rle`; `seq`, `cl_freq`, `cl_len`, `cl_code`, and
+/// `cl_ord` are not checked).
 #[budget(erased_bits <= 0)]
 fn deflate_rle(t: &mut DeflateTables) {
   assert t.hlit == 0 && t.hdist == 0 && t.hclen == 0 && t.nruns == 0 && t.rle_count == 0

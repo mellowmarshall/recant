@@ -1,0 +1,67 @@
+//! zlib streams (RFC 1950) of one DEFLATE block with zero erasure, bit-exact
+//! with `recant_workloads::zlib::compress`: the header bytes `0x78 0x9C`
+//! (DEFLATE, 32 KiB window, default level, no preset dictionary), one block
+//! of `std/deflate.rc`, and the Adler-32 of the data, big-endian.
+//!
+//! The block is written straight behind the header, so no second output
+//! buffer is needed.
+edition "2027"
+
+import "std/checksum.rc" as checksum
+import "std/deflate.rc" as deflate
+
+/// CMF: compression method 8 (DEFLATE) with a 32 KiB window.
+const ZLIB_CMF: u8 = 0x78
+/// FLG: default level, no preset dictionary, and the check bits.
+const ZLIB_FLG: u8 = 0x9C
+/// The bit length of the two header bytes.
+const ZLIB_HEADER_BITS: u32 = 16
+
+const assert ((ZLIB_CMF as u32) * 256 + (ZLIB_FLG as u32)) % 31 == 0
+
+/// Write the Adler-32 of `data[0..raw_len]`, most significant byte first,
+/// into the zeroed bytes `out[at..at + 4]`. Requires `raw_len <= N` and
+/// `at + 4 <= OUT` (`SAssert` otherwise in both directions).
+#[budget(erased_bits <= 0)]
+fn zlib_write_adler32<const N: u32, const OUT: u32>(data: &[u8; N], raw_len: &u32, at: &u32, out: &mut [u8; OUT]) {
+  assert at + 4 <= OUT
+  with {
+    let a: u32 = 1
+    let b: u32 = 0
+    cant checksum::adler32_block::<N>(&mut a, &mut b, data, raw_len)
+  } do {
+    out[at] ^= (b >> 8) as u8
+    out[at + 1] ^= (b & 0xFF) as u8
+    out[at + 2] ^= (a >> 8) as u8
+    out[at + 3] ^= (a & 0xFF) as u8
+  }
+}
+
+/// Encode the empty input (`raw_len` zero) or the entire `N`-byte `data` as
+/// one zlib stream, bit-exact with `recant_workloads::zlib::compress_with`
+/// for chain limit `C` and lazy flag `LAZY` (`128, 1` for
+/// `Params::DEFAULT`). Writes the stream into zeroed `out`, its byte length
+/// into `nbytes`, the DEFLATE sizes `[stored, fixed, dynamic]` in bits into
+/// `bits`, and the chosen block kind into `kind`. `OUT = N + 11` always
+/// fits. `recant` restores all outputs to zero. Requires `nbytes == 0` and
+/// `raw_len` zero or `N` (`SAssert` otherwise in both directions).
+///
+/// With C = 128, LAZY = 1 and OUT = N + 11, an unoptimized wrapper with a
+/// local size fits N = 688: 31,727 data words and 1,035 frame words use
+/// 32,762 of 32,767 addressable base words. N = 689 needs 32,772 base
+/// words.
+#[budget(erased_bits <= 0)]
+fn zlib_compress<const N: u32, const C: u32, const LAZY: u32, const OUT: u32>(data: &[u8; N], raw_len: &u32, out: &mut [u8; OUT], nbytes: &mut u32, bits: &mut [u32; 3], kind: &mut u32) {
+  assert nbytes == 0 && (raw_len == N || raw_len == 0)
+  out[0] ^= ZLIB_CMF
+  out[1] ^= ZLIB_FLG
+  local nbits: u32 = ZLIB_HEADER_BITS {
+    cant deflate::deflate_block::<N, C, LAZY, OUT>(data, raw_len, out, &mut nbits, bits, kind)
+    with {
+      let at: u32 = (nbits + 7) >> 3
+    } do {
+      cant zlib_write_adler32::<N, OUT>(data, raw_len, &at, out)
+      nbytes += at + 4
+    }
+  } delocal nbits = ZLIB_HEADER_BITS + bits[kind]
+}

@@ -307,12 +307,12 @@ mod indexed_field_match_retag;
 mod runtime_match_guards;
 mod with_composite_locals;
 
+mod engine_program;
 mod stdlib_aes;
 mod stdlib_beamform;
 mod stdlib_checksum;
 mod stdlib_cipher;
 mod stdlib_cordic;
-mod stdlib_deflate;
 mod stdlib_ekf;
 mod stdlib_fft;
 mod stdlib_filter;
@@ -337,6 +337,7 @@ mod stdlib_sponge;
 mod stdlib_wavelet;
 mod stdlib_x25519;
 mod stdlib_xcorr;
+mod stdlib_zlib;
 
 mod strided_loops;
 

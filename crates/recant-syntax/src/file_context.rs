@@ -31,6 +31,7 @@ pub(crate) struct FileContext<'a> {
     pub(crate) capture_consts: bool,
     pub(crate) capture_doc: bool,
     pub(crate) offline: bool,
+    pub(crate) parallel: crate::ParseParallelConfig,
 }
 
 impl<'a> FileContext<'a> {
@@ -116,6 +117,7 @@ impl<'a> FileContext<'a> {
             capture_consts: false,
             capture_doc,
             offline: false,
+            parallel: crate::ParseParallelConfig { threads: 1 },
         }
     }
 
@@ -153,6 +155,7 @@ impl<'a> FileContext<'a> {
             capture_consts: false,
             capture_doc: false,
             offline: self.offline,
+            parallel: self.parallel,
         })
     }
 }

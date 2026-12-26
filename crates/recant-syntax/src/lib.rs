@@ -61,6 +61,7 @@ mod const_enum_types;
 mod const_eq;
 mod const_expr;
 mod const_fixed;
+mod const_fold;
 pub mod const_typed;
 pub mod const_values;
 mod const_word;
@@ -177,12 +178,16 @@ mod wide_stmt;
 mod with_invert;
 mod with_uncompute;
 
+pub use const_fold::{FoldConfig, FoldReport, fold_program, parse_file_folded, parse_folded};
 pub use imports_path::{
     resolve_import, resolve_import_with_manifest, resolve_import_with_manifest_offline,
     resolve_import_with_manifest_overlay, stdlib_roots,
 };
 pub use literals::decode_byte_string;
-pub use parse::{parse, parse_file};
+pub use parse::{
+    ParseParallelConfig, parse, parse_batch_parallel, parse_file, parse_file_checked_with_config,
+    parse_file_snapshot_with_config, parse_file_with_config,
+};
 
 /// Parse `src` and run the static check: the program, or every diagnostic.
 /// A program with a lexical or syntax error is not checked.
@@ -200,9 +205,7 @@ pub fn parse_file_checked(
     path: &std::path::Path,
     src: &str,
 ) -> Result<recant_ast::ast::Program, Vec<recant_ast::diag::Diagnostic>> {
-    let p = parse_file(path, src)?;
-    recant_ast::check::check(&p)?;
-    Ok(p)
+    parse_file_checked_with_config(path, src, ParseParallelConfig::default())
 }
 
 mod imports_alias;

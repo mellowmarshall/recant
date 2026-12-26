@@ -32,6 +32,7 @@ pub(crate) fn parse_file_configured_with_maps(
             shared_manifests,
             shared_bad_manifests,
             bad,
+            crate::ParseParallelConfig { threads: 1 },
         )
     };
     let finish_stub = |mut parsed: ParsedFile, prev: ImportSnapshot| {

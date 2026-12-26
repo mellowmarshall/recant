@@ -26,7 +26,7 @@ impl Drop for ParseStackGuard {
     }
 }
 
-fn run_marked<T>(read: impl FnOnce() -> T) -> T {
+pub(super) fn run_marked<T>(read: impl FnOnce() -> T) -> T {
     let prev = ON_PARSE_STACK.with(|flag| flag.replace(true));
     let _guard = ParseStackGuard(prev);
     read()

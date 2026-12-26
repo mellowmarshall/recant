@@ -1,9 +1,12 @@
 //! Filesystem import graph loader and topological `const`/`struct` export
 //! resolver for [`crate::imports`] (#1023).
 
+#[path = "imports_par.rs"]
+mod parallel;
+
 use crate::engine::Cst;
 use crate::file_context::{FileContext, ManifestState};
-use crate::imports_identity::{Identity, Shared, Target, resolve_probed};
+use crate::imports_identity::{Identity, Shared, Target};
 use crate::imports_path::{ImportKey, directory, resolve_root_key};
 use crate::imports_span::anchor;
 use crate::imports_within::ResolveProbes;
@@ -84,6 +87,7 @@ struct Loader {
     by_key: HashMap<(ImportKey, String), usize>,
     identity: Identity,
     sources: HashMap<ImportKey, Result<String, String>>,
+    staged: HashMap<ImportKey, Result<String, String>>,
     parsed: HashMap<ImportKey, Result<Parsed, Vec<Diagnostic>>>,
     manifests: ManifestState,
     probes: ResolveProbes,
@@ -111,6 +115,7 @@ impl Loader {
             by_key: HashMap::new(),
             identity: Identity::new(file, root_dir, root_imports),
             sources: HashMap::new(),
+            staged: HashMap::new(),
             parsed: HashMap::new(),
             manifests: file.manifest_state(),
             probes: ResolveProbes::default(),
@@ -132,7 +137,11 @@ impl Loader {
         let mut deps = Vec::new();
         let mut flat = Vec::new();
         let mut private_aliases = HashMap::new();
+        let mut prepared = self.prepare(file, imports).into_iter();
         for (raw, span, alias) in imports {
+            let edge = prepared
+                .next()
+                .unwrap_or_else(|| parallel::Edge::resolve(file, &self.root_dir, raw));
             let namespace = match (alias, scope_id) {
                 (Some(a), Some(sid)) => format!("${sid}::{}::", a.text),
                 (Some(a), None) => format!("{prefix}{}::", a.text),
@@ -140,7 +149,7 @@ impl Loader {
             };
             let root_span = anchor_override.unwrap_or(*span);
             let shared = alias.is_some() && scope_id.is_some();
-            if let Some(id) = self.load_one(file, raw, root_span, &namespace, shared) {
+            if let Some(id) = self.load_one(file, edge, root_span, &namespace, shared) {
                 if !deps.contains(&id) {
                     deps.push(id);
                 }
@@ -162,20 +171,22 @@ impl Loader {
     fn load_one(
         &mut self,
         file: &FileContext<'_>,
-        raw: &str,
+        edge: parallel::Edge,
         root_span: Span,
         prefix: &str,
         shared: bool,
     ) -> Option<usize> {
-        let before_probes = self.probes.absent.len();
+        let untracked = edge.probes.absent.is_empty();
+        self.probes.absent.extend(edge.probes.absent);
+        self.probes.links.extend(edge.probes.links);
         let Target {
             path: target,
             display,
             key,
-        } = match resolve_probed(file, &self.root_dir, raw, &mut self.probes) {
+        } = match edge.target {
             Ok(target) => target,
             Err(e) => {
-                if self.probes.absent.len() == before_probes {
+                if untracked {
                     self.untracked_import_error = true;
                 }
                 self.errors
@@ -213,9 +224,19 @@ impl Loader {
             ));
             return None;
         }
-        let src = match self.sources.get(&key) {
-            Some(Ok(cached)) => cached.clone(),
-            Some(Err(err)) => {
+        let source = self.sources.entry(key.clone()).or_insert_with(|| {
+            let source = self
+                .staged
+                .remove(&key)
+                .unwrap_or_else(|| (file.read)(&target).map_err(|err| err.to_string()));
+            if let Ok(src) = &source {
+                recant_meter::charge(recant_meter::Unit::Parse, src.len() as u64);
+            }
+            source
+        });
+        let src = match source {
+            Ok(src) => src.clone(),
+            Err(err) => {
                 self.errors.push(Diagnostic::new(
                     Code::Import,
                     root_span,
@@ -223,48 +244,19 @@ impl Loader {
                 ));
                 return None;
             }
-            None => match (file.read)(&target) {
-                Ok(s) => {
-                    self.sources.insert(key.clone(), Ok(s.clone()));
-                    s
-                }
-                Err(e) => {
-                    let msg = e.to_string();
-                    self.errors.push(Diagnostic::new(
-                        Code::Import,
-                        root_span,
-                        format!("cannot read imported file `{display}`: {msg}"),
-                    ));
-                    self.sources.insert(key.clone(), Err(msg));
-                    return None;
-                }
-            },
         };
-        let parsed = match self.parsed.get(&key) {
-            Some(Ok(cached)) => cached.clone(),
-            Some(Err(ds)) => {
+        let parsed = match self
+            .parsed
+            .entry(key.clone())
+            .or_insert_with(|| parse_tokens(&src, true))
+        {
+            Ok(parsed) => parsed.clone(),
+            Err(ds) => {
                 for d in ds {
                     self.errors
                         .push(anchor(d.clone(), &display, &src, root_span));
                 }
                 return None;
-            }
-            None => {
-                recant_meter::charge(recant_meter::Unit::Parse, src.len() as u64);
-                match parse_tokens(&src, true) {
-                    Ok(parsed) => {
-                        self.parsed.insert(key.clone(), Ok(parsed.clone()));
-                        parsed
-                    }
-                    Err(ds) => {
-                        for d in &ds {
-                            self.errors
-                                .push(anchor(d.clone(), &display, &src, root_span));
-                        }
-                        self.parsed.insert(key.clone(), Err(ds));
-                        return None;
-                    }
-                }
             }
         };
         let child = match file

@@ -62,6 +62,7 @@ pub mod adiabatic;
 pub mod breakeven;
 pub mod calibrate;
 mod calibrate_render;
+pub mod dvfs;
 pub mod exch;
 pub mod headline;
 pub mod measured;
@@ -71,7 +72,6 @@ pub mod pareto_render;
 pub mod scenario;
 mod scenario_params;
 pub mod scenario_report;
-
 use std::collections::HashMap;
 
 pub use breakeven::{

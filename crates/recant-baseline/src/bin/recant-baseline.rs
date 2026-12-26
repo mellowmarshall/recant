@@ -5,6 +5,7 @@
 //! recant-baseline [OPTIONS] report          read the outputs, check them, print the tables
 //! recant-baseline crossover                 analytical RV32I CMOS vs 2LAL crossover table
 //! recant-baseline codesign [--format json|markdown]  multi-architecture co-design report
+//! recant-baseline dvfs [--format json|markdown]      verified-kernel DVFS thermal-corner report
 //! recant-baseline wires RUN OUT.tsv         the routed-net statistics of the run directory RUN
 //!                                           (one design's, holding pnr/), issue #17
 //! recant-baseline energy-tsv OUT.tsv [--read-by WHO] LABEL=REPORT.md...  the energy per
@@ -179,8 +180,26 @@ fn codesign_cmd(args: &[String]) -> Result<bool, String> {
     Ok(true)
 }
 
+fn dvfs_cmd(args: &[String]) -> Result<bool, String> {
+    let json = match args {
+        [] => false,
+        [flag, fmt] if flag == "--format" && (fmt == "markdown" || fmt == "md") => false,
+        [flag, fmt] if flag == "--format" && fmt == "json" => true,
+        _ => return Err("usage: recant-baseline dvfs [--format json|markdown]".into()),
+    };
+    let cfg = recant_baseline::dvfs_report::DvfsReportConfig::default_analytical();
+    let report =
+        recant_baseline::dvfs_report::evaluate_dvfs_report(&cfg).map_err(|e| e.to_string())?;
+    if json {
+        print!("{}", recant_baseline::dvfs_report::render_json(&report));
+    } else {
+        print!("{}", recant_baseline::dvfs_report::render_markdown(&report));
+    }
+    Ok(true)
+}
+
 fn main() -> ExitCode {
-    let usage = "usage: recant-baseline [--work DIR] [--core NAME] [--design NAME] [--workload NAME]... [--validate NAME]... [--jobs N] run [STEP...] | report | crossover | codesign [--format json|markdown] | wires RUN OUT.tsv | energy-tsv OUT.tsv [--read-by WHO] LABEL=REPORT.md...";
+    let usage = "usage: recant-baseline [--work DIR] [--core NAME] [--design NAME] [--workload NAME]... [--validate NAME]... [--jobs N] run [STEP...] | report | crossover | codesign [--format json|markdown] | dvfs [--format json|markdown] | wires RUN OUT.tsv | energy-tsv OUT.tsv [--read-by WHO] LABEL=REPORT.md...";
     let result = parse(std::env::args().skip(1).collect()).and_then(|(flow, args)| {
         match args.first().map(String::as_str) {
             Some("run") => {
@@ -203,6 +222,7 @@ fn main() -> ExitCode {
                 Ok(true)
             }
             Some("codesign") => codesign_cmd(&args[1..]),
+            Some("dvfs") => dvfs_cmd(&args[1..]),
             Some("wires") if args.len() == 3 => wires(&flow.tools, &args[1], &args[2]),
             Some("energy-tsv") if args.len() >= 3 => energy_tsv(&args[1], &args[2..]),
             _ => Err(usage.into()),

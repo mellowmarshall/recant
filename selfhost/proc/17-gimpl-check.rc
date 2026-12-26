@@ -1,0 +1,477 @@
+procedure gtparse_args
+  gtu0 ^= gts0;
+  gtu1 ^= T_LT;
+  gtu2 ^= T_GT;
+  call gtskip;
+  gts4 ^= gtu0;
+  burn gtu2;
+  burn gtu1;
+  burn gtu0;
+  gtsf ^= mbad == 0;
+  if gtsf then
+    gts5 ^= gts0 + 1;
+    gtst ^= gts5 >= gts4 - 1;
+    if gtst then
+      qI ^= gts5;
+      call imerr
+    else
+      from gts6 == 0 do
+        skip
+      loop
+        gts6 += 1;
+        gts7 ^= gts5;
+        gtsm ^= 0;
+        from gts8 == 0 do
+          skip
+        loop
+          gts8 += 1;
+          gts9 ^= tc[gts7];
+          gtsa ^= gts7 >= gts4 - 1 || (gtsb == 0 && gtsm == 0 && gts9 == T_COMMA);
+          if gtsa == 0 then
+            gtsb += gts9 == T_LP || gts9 == T_LB;
+            gtsc ^= (gts9 == T_RP || gts9 == T_RB) && gtsb != 0;
+            gtsb -= gtsc;
+            burn gtsc;
+            if gtsb == 0 then
+              gtsm += gts9 == T_LT;
+              gtsc ^= gts9 == T_GT && gtsm != 0;
+              gtsm -= gtsc;
+              burn gtsc
+            fi gtsb == 0;
+            gts7 += 1
+          fi gtsa == 0;
+          burn gts9
+        until gtsa != 0;
+        burn gtsa;
+        burn gts8;
+        burn gtsm;
+        burn gtsb;
+        if gts7 <= gts5 then
+          qI ^= gts5;
+          call imerr
+        else
+          if gtsd < GT_MAXP then
+            gtw0 ^= gts5;
+            gtw1 ^= gts7;
+            call gteval;
+            burn gtw1;
+            burn gtw0;
+            if gtr_ok != 0 then
+              gtav2[gtsd] ^= gtr_val
+            else
+              gtu0 ^= gtr_off;
+              call gtfail_boff;
+              burn gtu0
+            fi gtr_ok != 0;
+            burn gtr_off;
+            burn gtr_val;
+            burn gtr_ok
+          fi gtsd < GT_MAXP;
+          gtsd += 1
+        fi gts7 <= gts5;
+        gtse ^= gts7 < gts4 - 1;
+        if gtse && gts7 + 1 >= gts4 - 1 then
+          qI ^= gts7 + 1;
+          call imerr
+        fi gtse && gts7 + 1 >= gts4 - 1;
+        burn gtse;
+        burn gts5;
+        gts5 ^= gts7 + 1;
+        burn gts7
+      until gts5 >= gts4 || mbad != 0;
+      burn gts6
+    fi gtst;
+    burn gtst;
+    burn gts5;
+    gtse ^= mbad == 0 && gtsd != gts1;
+    if gtse then
+      qI ^= gts2;
+      call imerr
+    fi gtse;
+    burn gtse;
+    gts8 ^= (gtsd < GT_MAXP) * gtsd + (gtsd >= GT_MAXP) * GT_MAXP;
+    gts9 ^= mbad == 0 && gts8 != 0;
+    if gts9 then
+      from gts6 == 0 do
+        skip
+      loop
+        gts7 ^= gtav2[gts6];
+        gtav2[gts6] ^= gts7;
+        gtav[gts6] ^= gts7;
+        burn gts7;
+        gts6 += 1
+      until gts6 >= gts8;
+      burn gts6
+    else
+      if gts8 != 0 then
+        from gts6 == 0 do
+          skip
+        loop
+          gts7 ^= gtav2[gts6];
+          gtav2[gts6] ^= gts7;
+          burn gts7;
+          gts6 += 1
+        until gts6 >= gts8;
+        burn gts6
+      fi gts8 != 0
+    fi gts9;
+    burn gts9;
+    burn gts8;
+    burn gtsd;
+    burn gts0;
+    gts0 ^= gts4
+  fi gtsf;
+  burn gtsf;
+  burn gts4
+
+procedure gtclr_av
+  if gts3 != 0 then
+    from gts4 == 0 do
+      skip
+    loop
+      gts5 ^= gtav[gts4];
+      gtav[gts4] ^= gts5;
+      burn gts5;
+      gts4 += 1
+    until gts4 >= gts3;
+    burn gts4
+  fi gts3 != 0
+
+procedure gtchk_findm
+  gtsn ^= 0;
+  if gtmn_n != 0 then
+    gtb0 ^= gtik[gtsi];
+    from gtso == 0 do
+      skip
+    loop
+      gtsp ^= gtmk[gtso];
+      gtsq ^= gtmt[gtso];
+      gtsr ^= gtsn == 0 && gtsp == 1 && gtsq == gts5;
+      burn gtsq;
+      burn gtsp;
+      if gtsr then
+        gtb1 ^= gtmi[gtso];
+        gtb2 ^= gtik[gtb1];
+        gtb3 ^= 0;
+        if gtb0 == 1 then
+          gtb3 ^= gtb2 == 1
+        else
+          if gtb2 == 1 then
+            gtb3 ^= 1
+          else
+            gtb4 ^= gtip0[gtsi];
+            gtb5 ^= gtip0[gtb1];
+            gtb6 ^= gtipn[gtsi];
+            gtb7 ^= 0;
+            if gtb6 != 0 then
+              from gtb8 == 0 do
+                skip
+              loop
+                gtb9 ^= gtiv[gtb4 + gtb8];
+                gtba ^= gtiv[gtb5 + gtb8];
+                gtb7 += gtb9 != gtba;
+                burn gtba;
+                burn gtb9;
+                gtb8 += 1
+              until gtb8 >= gtb6;
+              burn gtb8
+            fi gtb6 != 0;
+            gtb3 ^= gtb7 == 0;
+            burn gtb7;
+            burn gtb6;
+            burn gtb5;
+            burn gtb4
+          fi gtb2 == 1
+        fi gtb0 == 1;
+        burn gtb2;
+        burn gtb1;
+        if gtb3 != 0 then
+          gtu0 ^= gtsm;
+          gtu1 ^= gtmn[gtso];
+          call gtteq;
+          if gtu2 != 0 then
+            gtsn ^= gtso + 1
+          fi gtu2 != 0;
+          burn gtu2;
+          burn gtu1;
+          burn gtu0
+        fi gtb3 != 0;
+        burn gtb3
+      fi gtsr;
+      burn gtsr;
+      gtso += 1
+    until gtso >= gtmn_n;
+    burn gtso;
+    burn gtb0
+  fi gtmn_n != 0
+
+procedure gtchk_cycle
+  if gtmn_n != 0 then
+    from gts5 == 0 do
+      skip
+    loop
+      from gts6 == 0 do
+        skip
+      loop
+        gts6 += 1;
+        burn gts7;
+        from gts8 == 0 do
+          skip
+        loop
+          gts9 ^= gtmk[gts8];
+          gtsa ^= gtmt[gts8];
+          gtsb ^= gtmfl[gts8];
+          gtsc ^= gts9 == 1 && gtsa == gts5 && gtsb == 0;
+          burn gtsb;
+          burn gtsa;
+          burn gts9;
+          if gtsc then
+            gtsd ^= gtms[gts8];
+            gtse ^= gtme[gts8];
+            gtsf ^= gtsd;
+            from gtsg == 0 do
+              skip
+            loop
+              gtsg += 1;
+              gtsh ^= tc[gtsf];
+              gtsi ^= gtsf >= gtse || gtsh == T_EQ;
+              burn gtsh;
+              gtsf += !gtsi
+            until gtsi;
+            burn gtsi;
+            burn gtsg;
+            gtsj ^= 0;
+            gtst ^= gtsf + 1 < gtse;
+            if gtst then
+              gtsf += 1;
+              from gtsg == 0 do
+                skip
+              loop
+                gtsg += 1;
+                gtsh ^= tc[gtsf];
+                gtsi ^= gtsf + 2 < gtse && gtsh == C_NAME;
+                gtsl ^= 0;
+                if gtsi then
+                  gtso ^= tc[gtsf + 1];
+                  gtsp ^= tc[gtsf + 2];
+                  gtsl ^= gtso == T_COLCOL && gtsp == C_NAME;
+                  burn gtsp;
+                  burn gtso
+                fi gtsi;
+                burn gtsi;
+                if gtsl then
+                  id ^= gtsf;
+                  call imw4;
+                  gtsk ^= ie == 3;
+                  burn ie;
+                  gtss ^= gtsk == 0;
+                  if gtss then
+                    gtu0 ^= gtsf;
+                    gtu1 ^= gttnm[gts5];
+                    call gtteq;
+                    gtsk ^= gtu2;
+                    burn gtu2;
+                    burn gtu1;
+                    burn gtu0
+                  fi gtss;
+                  burn gtss;
+                  if gtsk then
+                    gtsm ^= gtsf + 2;
+                    gtsi ^= gtmi[gts8];
+                    call gtchk_findm;
+                    burn gtsi;
+                    burn gtsm;
+                    if gtsn == 0 then
+                      qI ^= gtsf + 2;
+                      call imerr
+                    else
+                      gtsp ^= gtmfl[gtsn - 1];
+                      if gtsp == 0 then
+                        gtsj += 1
+                      fi gtsp == 0;
+                      burn gtsp
+                    fi gtsn == 0;
+                    burn gtsn
+                  fi gtsk;
+                  burn gtsk;
+                  gtsf += 3
+                else
+                  gtsf += 1
+                fi gtsl;
+                burn gtsl;
+                burn gtsh
+              until gtsf >= gtse || mbad != 0;
+              burn gtsg
+            fi gtst;
+            burn gtst;
+            if gtsj == 0 && mbad == 0 then
+              gtmfl[gts8] ^= 1;
+              gts7 += 1
+            fi gtsj == 0 && mbad == 0;
+            burn gtsj;
+            burn gtsf;
+            burn gtse;
+            burn gtsd
+          fi gtsc;
+          burn gtsc;
+          gts8 += 1
+        until gts8 >= gtmn_n || mbad != 0;
+        burn gts8
+      until gts6 != 0 && (gts7 == 0 || mbad != 0);
+      burn gts7;
+      burn gts6;
+      from gts8 == 0 do
+        skip
+      loop
+        gts9 ^= gtmk[gts8];
+        gtsa ^= gtmt[gts8];
+        gtsb ^= gtmfl[gts8];
+        gtsc ^= gts9 == 1 && gtsa == gts5 && gtsb == 0 && mbad == 0;
+        burn gtsb;
+        burn gtsa;
+        burn gts9;
+        if gtsc then
+          qI ^= gtms[gts8];
+          call imerr
+        fi gtsc;
+        burn gtsc;
+        gts8 += 1
+      until gts8 >= gtmn_n;
+      burn gts8;
+      gts5 += 1
+    until gts5 >= gttn || mbad != 0;
+    burn gts5;
+    from gts8 == 0 do
+      skip
+    loop
+      gts9 ^= gtmfl[gts8];
+      gtmfl[gts8] ^= gts9;
+      burn gts9;
+      gts8 += 1
+    until gts8 >= gtmn_n;
+    burn gts8
+  fi gtmn_n != 0
+
+procedure gtchk_rhs1
+  gtsd ^= gtms[gts8];
+  gtse ^= gtme[gts8];
+  gtsf ^= gtsd;
+  from gtsg == 0 do
+    skip
+  loop
+    gtsg += 1;
+    gtsh ^= tc[gtsf];
+    gtsi ^= gtsf >= gtse || gtsh == T_EQ;
+    burn gtsh;
+    gtsf += !gtsi
+  until gtsi;
+  burn gtsi;
+  burn gtsg;
+  gtst ^= gtsf + 1 < gtse;
+  if gtst then
+    gtsf += 1;
+    gtsh ^= tc[gtsf];
+    gtsi ^= gtsh != T_LB;
+    gtsk ^= gtsi;
+    if gtsi && gtsf + 1 < gtse then
+      gtsj ^= tc[gtsf + 1];
+      if gtsh == C_NAME && gtsj == T_LBR then
+        gtsk ^= 1
+      fi gtsh == C_NAME && gtsj == T_LBR;
+      burn gtsj
+    fi gtsi && gtsf + 1 < gtse;
+    burn gtsi;
+    burn gtsh;
+    gtsi <=> gtsk;
+    if gtsi then
+      gtsk ^= gtmi[gts8];
+      gtsl ^= gtik[gtsk];
+      gtsm ^= 0;
+      gtsn ^= gtsf;
+      from gtsg == 0 do
+        skip
+      loop
+        gtsg += 1;
+        gtsh ^= tc[gtsn];
+        if gtsh == C_NAME then
+          if gtsn + 1 < gtse then
+            gtso ^= tc[gtsn + 1];
+            if gtso == T_COLCOL || gtso == T_LP || gtso == T_LB || gtso == T_LBR then
+              gtsm += 1
+            fi gtso == T_COLCOL || gtso == T_LP || gtso == T_LB || gtso == T_LBR;
+            burn gtso
+          fi gtsn + 1 < gtse;
+          if gtsl == 1 then
+            gtso ^= gtip0[gtsk];
+            gtsp ^= gtipn[gtsk];
+            if gtsp != 0 then
+              from gtsq == 0 do
+                skip
+              loop
+                gtu0 ^= gtsn;
+                gtu1 ^= gtpar[gtso + gtsq];
+                call gtteq;
+                gtsm += gtu2;
+                burn gtu2;
+                burn gtu1;
+                burn gtu0;
+                gtsq += 1
+              until gtsq >= gtsp;
+              burn gtsq
+            fi gtsp != 0;
+            burn gtsp;
+            burn gtso
+          fi gtsl == 1
+        fi gtsh == C_NAME;
+        burn gtsh;
+        gtsn += 1
+      until gtsn >= gtse;
+      burn gtsg;
+      burn gtsn;
+      burn gtsl;
+      burn gtsk;
+      if gtsm == 0 then
+        gt_evbase ^= ntok;
+        gte0 ^= gtsf;
+        gte1 ^= gtse;
+        call gteval_simple;
+        burn gte1;
+        burn gte0;
+        burn gt_evbase;
+        if gtr_ok == 0 then
+          gtu0 ^= gtr_off;
+          call gtfail_boff;
+          burn gtu0
+        fi gtr_ok == 0;
+        burn gtr_off;
+        burn gtr_val;
+        burn gtr_ok
+      fi gtsm == 0;
+      burn gtsm
+    fi gtsi;
+    burn gtsi
+  fi gtst;
+  burn gtst;
+  burn gtsf;
+  burn gtse;
+  burn gtsd
+
+procedure gtcheckc
+  if gttn != 0 then
+    call gtchk_cycle;
+    gts0 ^= mbad == 0 && gtmn_n != 0;
+    if gts0 then
+      from gts8 == 0 do
+        skip
+      loop
+        gts9 ^= gtmk[gts8];
+        if gts9 == 1 then
+          call gtchk_rhs1
+        fi gts9 == 1;
+        burn gts9;
+        gts8 += 1
+      until gts8 >= gtmn_n || mbad != 0;
+      burn gts8
+    fi gts0;
+    burn gts0
+  fi gttn != 0

@@ -1,0 +1,305 @@
+procedure gtadd_nm
+  gtdq ^= gtnn + 1 < GT_N;
+  if gtdq then
+    gtnm[gtnn] ^= gtds;
+    gtnk[gtnn] ^= gtdt;
+    gtnt[gtnn] ^= gtdr;
+    gtnn += 1
+  else
+    qI ^= gtds;
+    call imerr
+  fi gtdq;
+  burn gtdq
+
+procedure gtscan_names
+  from gtd0 == 0 do
+    skip
+  loop
+    gtd1 ^= tc[gtd0];
+    if gtd2 == 0 then
+      gtd3 ^= 0;
+      gtu0 ^= gtd0;
+      call gtis_hash;
+      gtd4 ^= gtu1;
+      burn gtu1;
+      burn gtu0;
+      if gtd4 != 0 then
+        gtd3 ^= 1
+      fi gtd4 != 0;
+      burn gtd4;
+      if gtd1 == T_FN then
+        gtd4 ^= 0;
+        if gtd0 != 0 then
+          gtd5 ^= tc[gtd0 - 1];
+          gtd4 ^= gtd5 == T_CONST;
+          burn gtd5
+        fi gtd0 != 0;
+        if gtd4 == 0 then
+          gtd3 ^= 1;
+          if gtd0 + 1 < ntok then
+            gtd5 ^= tc[gtd0 + 1];
+            if gtd5 == C_NAME then
+              gtds ^= gtd0 + 1;
+              gtdt ^= 1;
+              call gtadd_nm;
+              burn gtdt;
+              burn gtds
+            fi gtd5 == C_NAME;
+            burn gtd5
+          fi gtd0 + 1 < ntok
+        fi gtd4 == 0;
+        burn gtd4
+      fi gtd1 == T_FN;
+      if gtd1 == C_NAME && gtd0 + 1 < ntok then
+        id ^= gtd0;
+        call imw4;
+        gtd4 ^= ie;
+        burn ie;
+        gtd5 ^= tc[gtd0 + 1];
+        if gtd4 == 1 then
+          gtd6 ^= gtd5 == T_LT;
+          if gtd5 == C_NAME && gtd0 + 2 < ntok then
+            gtd7 ^= tc[gtd0 + 2];
+            gtd6 += gtd7 != T_COLON;
+            burn gtd7
+          fi gtd5 == C_NAME && gtd0 + 2 < ntok;
+          if gtd6 != 0 then
+            gtd3 ^= 1
+          fi gtd6 != 0;
+          burn gtd6
+        fi gtd4 == 1;
+        if gtd4 == 4 && gth1 == 0 && gtd5 == C_NAME && gtd0 + 2 < ntok then
+          gtd6 ^= tc[gtd0 + 2];
+          if gtd6 == T_EQ then
+            gtds ^= gtd0 + 1;
+            gtdt ^= 1;
+            call gtadd_nm;
+            burn gtdt;
+            burn gtds
+          fi gtd6 == T_EQ;
+          burn gtd6
+        fi gtd4 == 4 && gth1 == 0 && gtd5 == C_NAME && gtd0 + 2 < ntok;
+        if gtd4 == 0 && gth1 == 0 && gtd5 == T_COLON then
+          gtd6 ^= 1;
+          if gtd0 != 0 then
+            gtd7 ^= tc[gtd0 - 1];
+            if gtd7 == T_CONST then
+              gtd6 ^= 1
+            fi gtd7 == T_CONST;
+            burn gtd7
+          fi gtd0 != 0;
+          if gtd6 != 0 then
+            gtds ^= gtd0;
+            gtdt ^= 1;
+            call gtadd_nm;
+            burn gtdt;
+            burn gtds
+          fi gtd6 != 0;
+          burn gtd6
+        fi gtd4 == 0 && gth1 == 0 && gtd5 == T_COLON;
+        burn gtd5;
+        burn gtd4
+      fi gtd1 == C_NAME && gtd0 + 1 < ntok;
+      gtd4 ^= gtd3 != 0 && gth1 == 0;
+      if gtd4 then
+        gth1 ^= gtd0
+      fi gtd4;
+      burn gtd4;
+      burn gtd3;
+      gtd7 ^= gth1 == 0 && gtd0 + 1 < ntok;
+      if gtd7 then
+        gtd4 ^= gtd1 == T_STRUCT || gtd1 == T_ENUM || gtd1 == T_CONST;
+        if gtd4 then
+          gtd5 ^= tc[gtd0 + 1];
+          if gtd5 == C_NAME then
+            gtds ^= gtd0 + 1;
+            gtdt ^= 1;
+            call gtadd_nm;
+            burn gtdt;
+            burn gtds;
+            gtd8 ^= (gtd1 == T_STRUCT || gtd1 == T_ENUM) && gtd0 + 2 < ntok;
+            if gtd8 then
+              gtd6 ^= tc[gtd0 + 2];
+              if gtd6 == T_LT then
+                gtu0 ^= gtd0 + 2;
+                gtu1 ^= T_LT;
+                gtu2 ^= T_GT;
+                call gtskip;
+                burn gtd0;
+                gtd0 ^= gtu0 - 1;
+                burn gtu2;
+                burn gtu1;
+                burn gtu0;
+                burn mbad
+              fi gtd6 == T_LT;
+              burn gtd6
+            fi gtd8;
+            burn gtd8
+          else
+            if gtd1 == T_CONST && gtd5 == T_FN && gtd0 + 2 < ntok then
+              gtd6 ^= tc[gtd0 + 2];
+              if gtd6 == C_NAME then
+                gtds ^= gtd0 + 2;
+                gtdt ^= 1;
+                call gtadd_nm;
+                burn gtdt;
+                burn gtds
+              fi gtd6 == C_NAME;
+              burn gtd6
+            fi gtd1 == T_CONST && gtd5 == T_FN && gtd0 + 2 < ntok
+          fi gtd5 == C_NAME;
+          burn gtd5
+        fi gtd4;
+        burn gtd4
+      fi gtd7;
+      burn gtd7
+    fi gtd2 == 0;
+    gtd2 += gtd1 == T_LBR || gtd1 == T_LP || gtd1 == T_LB;
+    gtd3 ^= (gtd1 == T_RBR || gtd1 == T_RP || gtd1 == T_RB) && gtd2 != 0;
+    gtd2 -= gtd3;
+    burn gtd3;
+    burn gtd1;
+    gtd0 += 1
+  until gtd0 >= ntok;
+  burn gtd2;
+  burn gtd0;
+  gtd0 ^= gth1 == 0;
+  if gtd0 then
+    gth1 ^= ntok
+  fi gtd0;
+  burn gtd0
+
+procedure gtscan_evars
+  gtb0 ^= gtd6 + 1;
+  gtb1 ^= 1;
+  gtb2 ^= 0;
+  from gtb3 == 0 do
+    skip
+  loop
+    gtb3 += 1;
+    gtb4 ^= gtb0 < gtd0 - 1;
+    if gtb4 then
+      gtb5 ^= tc[gtb0];
+      gtb6 ^= gtb2 == 0 && gtb1 != 0 && gtb5 == C_NAME;
+      if gtb6 then
+        gtds ^= gtb0;
+        gtdt ^= 2;
+        gtdr ^= gttn;
+        call gtadd_nm;
+        burn gtdr;
+        burn gtdt;
+        burn gtds;
+        gtb1 ^= 1
+      fi gtb6;
+      burn gtb6;
+      gtb7 ^= gtb2 == 0 && gtb1 == 0 && gtb5 == T_COMMA;
+      gtb1 += gtb7;
+      burn gtb7;
+      gtb2 += gtb5 == T_LP || gtb5 == T_LB || gtb5 == T_LBR;
+      gtb7 ^= (gtb5 == T_RP || gtb5 == T_RB || gtb5 == T_RBR) && gtb2 != 0;
+      gtb2 -= gtb7;
+      burn gtb7;
+      burn gtb5;
+      gtb0 += 1
+    fi gtb4;
+    burn gtb4
+  until gtb0 >= gtd0 - 1;
+  burn gtb3;
+  burn gtb2;
+  burn gtb1;
+  burn gtb0
+
+procedure gtscan_types
+  if gth1 != 0 then
+    from gtd0 == 0 do
+      skip
+    loop
+      gtd1 ^= tc[gtd0];
+      gtd3 ^= gtd2 == 0 && (gtd1 == T_STRUCT || gtd1 == T_ENUM) && gtd0 + 2 < gth1;
+      gtd4 ^= 0;
+      if gtd3 then
+        gtd5 ^= tc[gtd0 + 1];
+        gtd6 ^= tc[gtd0 + 2];
+        gtd4 ^= gtd5 == C_NAME && gtd6 == T_LT;
+        burn gtd6;
+        burn gtd5
+      fi gtd3;
+      burn gtd3;
+      if gtd4 then
+        gtd5 ^= gtd0;
+        gtd6 ^= gtd0 + 1;
+        gtu0 ^= gtd6;
+        call gtfindn;
+        gtd7 ^= gtu1 > 1 || gttn + 1 >= GT_T;
+        burn gtu1;
+        burn gtu0;
+        if gtd7 then
+          qI ^= gtd5;
+          call imerr
+        else
+          gts0 ^= gtd0 + 2;
+          gts1 ^= gtd5;
+          gts2 ^= gtparn;
+          call gtpconst;
+          burn gtd0;
+          gtd0 ^= gts0;
+          gtd8 ^= gts3;
+          burn gts3;
+          burn gts2;
+          burn gts1;
+          burn gts0;
+          gtd9 ^= mbad == 0;
+          if gtd9 then
+            gtda ^= tc[gtd0];
+            if gtda == T_LBR then
+              burn gtd6;
+              gtd6 ^= gtd0;
+              gtu0 ^= gtd0;
+              gtu1 ^= T_LBR;
+              gtu2 ^= T_RBR;
+              call gtskip;
+              burn gtd0;
+              gtd0 ^= gtu0;
+              burn gtu2;
+              burn gtu1;
+              burn gtu0;
+              gtdb ^= mbad == 0;
+              if gtdb then
+                gttk[gttn] ^= 1 + (gtd1 == T_ENUM);
+                gttnm[gttn] ^= gtd5 + 1;
+                gtts[gttn] ^= gtd5;
+                gtte[gttn] ^= gtd0;
+                gttbs[gttn] ^= gtd6;
+                gttp0[gttn] ^= gtparn - gtd8;
+                gttpn[gttn] ^= gtd8;
+                if gtd1 == T_ENUM then
+                  call gtscan_evars
+                fi gtd1 == T_ENUM;
+                gttn += 1
+              fi gtdb;
+              burn gtdb
+            else
+              qI ^= gtd0;
+              call imerr
+            fi gtda == T_LBR;
+            burn gtda
+          fi gtd9;
+          burn gtd9;
+          burn gtd8
+        fi gtd7;
+        burn gtd7;
+        burn gtd6;
+        burn gtd5
+      else
+        gtd2 += gtd1 == T_LBR || gtd1 == T_LP || gtd1 == T_LB;
+        gtd5 ^= (gtd1 == T_RBR || gtd1 == T_RP || gtd1 == T_RB) && gtd2 != 0;
+        gtd2 -= gtd5;
+        burn gtd5;
+        gtd0 += 1
+      fi gtd4;
+      burn gtd4;
+      burn gtd1
+    until gtd0 >= gth1 || mbad != 0;
+    burn gtd2;
+    burn gtd0
+  fi gth1 != 0

@@ -1,4 +1,4 @@
-const NODE_MAX = 262144
+const NODE_MAX = 524288
 const STK_MAX = 65536
 const KW_LAST = 133
 const T_CONST = 1

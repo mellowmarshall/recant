@@ -29,12 +29,24 @@ procedure imorig
 procedure immap
   i9 ^= imnr && i0 >= kmbase;
   if i9 then
-    call imorig;
-    if i2 then
-      burn i0;
-      i0 ^= i1
-    fi i2;
-    burn i1
+    from gmm0 == 0 do
+      skip
+    loop
+      gmm0 += 1;
+      call imorig;
+      if i2 then
+        burn i0;
+        i0 ^= i1;
+        gmm2 += 1
+      fi i2;
+      burn i1;
+      gmm1 ^= !i2 || i0 < kmbase || gmm0 >= 8;
+      burn i2
+    until gmm1;
+    burn gmm1;
+    burn gmm0;
+    i2 ^= gmm2 != 0;
+    burn gmm2
   fi i9;
   burn i9
 
@@ -67,10 +79,19 @@ procedure immvv
   i0 <=> mvv
 
 procedure imjgso
-  i0 <=> jgso;
-  call immap;
-  burn i2;
-  i0 <=> jgso;
+  i9 ^= imnr && jgso >= kmbase;
+  if i9 then
+    i0 <=> jgso;
+    call imorig;
+    if i2 then
+      burn i0;
+      i0 ^= i1
+    fi i2;
+    burn i1;
+    burn i2;
+    i0 <=> jgso
+  fi i9;
+  burn i9;
   jgso += 1
 
 procedure imtsx
@@ -291,8 +312,6 @@ procedure imsyn
       call imcpy
     fi qP;
     i0 ^= ts[qQ];
-    call immap;
-    burn i2;
     imrs[imnr] ^= qG;
     imro[imnr] ^= i0 + 1;
     imnr += 1;

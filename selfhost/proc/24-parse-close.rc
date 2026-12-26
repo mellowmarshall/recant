@@ -250,15 +250,26 @@ procedure parse
   call init_keywords;
   call init_lanes;
   call classify;
-  call bgstrip;
   if modern then
-    call imflat;
-    iqy ^= mbad == 0;
-    if iqy then
+    call gtpass
+  fi modern;
+  gtr_len ^= mbad == 0;
+  if gtr_len then
+    call bgstrip
+  fi gtr_len;
+  burn gtr_len;
+  if modern then
+    gtr_len ^= mbad == 0;
+    if gtr_len then
+      call imflat
+    fi gtr_len;
+    burn gtr_len;
+    gtr_len ^= mbad == 0;
+    if gtr_len then
       call halias;
       call imcalls
-    fi iqy;
-    burn iqy;
+    fi gtr_len;
+    burn gtr_len;
     iqx ^= mbad != 0;
     if iqx == 0 then
       call mrewrite

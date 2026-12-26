@@ -1,0 +1,97 @@
+const GT_T = 64
+const GT_I = 128
+const GT_P = 256
+const GT_IV = 1024
+const GT_M = 512
+const GT_INS = 256
+const GT_N = 1024
+const GT_PF = 64
+const GT_PINS = 256
+const GT_SC = 256
+const GT_AL = 64
+const GT_AC = 512
+const GT_STK = 256
+const GT_MAXP = 8
+
+array gttk[GT_T]
+array gttnm[GT_T]
+array gtts[GT_T]
+array gtte[GT_T]
+array gttbs[GT_T]
+array gttp0[GT_T]
+array gttpn[GT_T]
+array gttact[GT_T]
+array gtit[GT_I]
+array gtik[GT_I]
+array gtis[GT_I]
+array gtie[GT_I]
+array gtibs[GT_I]
+array gtip0[GT_I]
+array gtipn[GT_I]
+array gtpar[GT_P]
+array gtiv[GT_IV]
+array gtmt[GT_M]
+array gtmi[GT_M]
+array gtmn[GT_M]
+array gtmk[GT_M]
+array gtms[GT_M]
+array gtme[GT_M]
+array gtmfl[GT_M]
+array gtitp[GT_INS]
+array gtiv0[GT_INS]
+array gtins[GT_INS]
+array gtinl[GT_INS]
+array gtind[GT_INS]
+array gtnm[GT_N]
+array gtnk[GT_N]
+array gtnt[GT_N]
+array gtaci[GT_AC]
+array gtaco[GT_AC]
+array gtacn[GT_AC]
+array gtacs[GT_AC]
+array gtace[GT_AC]
+array gtacv[GT_AC]
+array gtacd[GT_AC]
+array gtaln[GT_AL]
+array gtali[GT_AL]
+array gtfnm[GT_PF]
+array gtfs[GT_PF]
+array gtfe[GT_PF]
+array gtfp0[GT_PF]
+array gtfpn[GT_PF]
+array gtflp[GT_PF]
+array gtpfp[GT_PINS]
+array gtpfv0[GT_PINS]
+array gtpfs[GT_PINS]
+array gtpfl[GT_PINS]
+array gtpfd[GT_PINS]
+array gtav[GT_MAXP]
+array gtav2[GT_MAXP]
+array gtaf[GT_MAXP]
+array gtsbn[GT_MAXP]
+array gtsbv[GT_MAXP]
+array gtsbs[GT_MAXP]
+array gtsbl[GT_MAXP]
+array gtstki[GT_STK]
+array gtstkp[GT_STK]
+array gtscn[GT_SC]
+array gtscd[GT_SC]
+array gtsci[GT_SC]
+array gtfdo[GT_M]
+array gtfdl[GT_M]
+array gtfdn[GT_M]
+array gtfdnl[GT_M]
+array gtfdi[GT_M]
+array gtdig[16]
+
+gmm0 gmm1 gmm2
+gthas gth1 gtv0 gttn gtin gtparn gtivn gtmn_n gti_n gtnn gtacn_n gtaln_n gtpfn gtpin gtscn_n gtfdn_n
+gtsbn_n gtown_t gtown_i gtmode gt_evbase gt_stkp gt_svn gt_svot gt_svoi gtr_ok gtr_val gtr_len gtr_off gtr_idx gtr_cnt
+gtu0 gtu1 gtu2 gtu3 gtu4 gtu5 gtu6 gtu7 gtu8 gtu9 gtua gtub gtuc gtud gtue gtuf gtug gtuh gtui gtuj
+gte0 gte1 gte2 gte3 gte4 gte5 gte6 gte7 gte8 gte9 gtea gteb gtec gted gtee gtef gteg gteh gtei gtej gtek gtel gtem gten gteo gtep gteq gter gtes gtet
+gta0 gta1 gta2 gta3 gta4 gta5 gta6 gta7 gta8 gta9 gtaa gtab gtac gtad gtae gtaf_s gtag gtah gtai gtaj gtak gtal gtam gtan gtao gtap gtaq gtar gtas gtat
+gts0 gts1 gts2 gts3 gts4 gts5 gts6 gts7 gts8 gts9 gtsa gtsb gtsc gtsd gtse gtsf gtsg gtsh gtsi gtsj gtsk gtsl gtsm gtsn gtso gtsp gtsq gtsr gtss gtst
+gtb0 gtb1 gtb2 gtb3 gtb4 gtb5 gtb6 gtb7 gtb8 gtb9 gtba gtbb gtbc gtbd gtbe gtbf gtbg gtbh gtbi gtbj gtbk gtbl gtbm gtbn gtbo gtbp gtbq gtbr gtbs gtbt
+gtw0 gtw1 gtw2 gtw3 gtw4 gtw5 gtw6 gtw7 gtw8 gtw9 gtwa gtwb gtwc gtwd gtwe gtwf gtwg gtwh gtwi gtwj gtwk gtwl gtwm gtwn gtwo gtwp gtwq gtwr gtws gtwt
+gtd0 gtd1 gtd2 gtd3 gtd4 gtd5 gtd6 gtd7 gtd8 gtd9 gtda gtdb gtdc gtdd gtde gtdf gtdg gtdh gtdi gtdj gtdk gtdl gtdm gtdn gtdo gtdp gtdq gtdr gtds gtdt
+gtr0 gtr1 gtr2 gtr3 gtr4 gtr5 gtr6 gtr7 gtr8 gtr9 gtra gtrb gtrc gtrd gtre gtrf gtrg gtrh gtri gtrj gtrk gtrl gtrm gtrn gtro gtrp gtrq

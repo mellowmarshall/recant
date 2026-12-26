@@ -1,0 +1,466 @@
+procedure gtscan_fn
+  gtd3 ^= gtd0;
+  gtd4 ^= gtd0 + 1;
+  gtd5 ^= gtd0 + 2;
+  gtd6 ^= 0;
+  if gtd5 < ntok then
+    gtd7 ^= tc[gtd4];
+    gtd8 ^= tc[gtd5];
+    gtd6 ^= gtd7 == C_NAME && gtd8 == T_LT;
+    burn gtd8;
+    burn gtd7
+  fi gtd5 < ntok;
+  if gtd6 then
+    gtu0 ^= gtd5;
+    gtu1 ^= T_LT;
+    gtu2 ^= T_GT;
+    call gtskip;
+    gtd7 ^= gtu0;
+    burn gtu2;
+    burn gtu1;
+    burn gtu0;
+    gtd8 ^= mbad == 0 && gtd7 < ntok;
+    gtd9 ^= gtd7;
+    if gtd8 then
+      gtda ^= tc[gtd9];
+      if gtda == T_LP then
+        gtu0 ^= gtd9;
+        gtu1 ^= T_LP;
+        gtu2 ^= T_RP;
+        call gtskip;
+        burn gtd9;
+        gtd9 ^= gtu0;
+        burn gtu2;
+        burn gtu1;
+        burn gtu0
+      fi gtda == T_LP;
+      burn gtda;
+      gtdb ^= mbad == 0;
+      if gtdb then
+        from gtdc == 0 do
+          skip
+        loop
+          gtdc += 1;
+          gtdd ^= tc[gtd9];
+          gtde ^= gtd9 >= ntok || gtdd == T_LBR;
+          burn gtdd;
+          gtd9 += !gtde
+        until gtde;
+        burn gtde;
+        burn gtdc;
+        gtdd ^= gtd9 < ntok;
+        if gtdd then
+          gtu0 ^= gtd9;
+          gtu1 ^= T_LBR;
+          gtu2 ^= T_RBR;
+          call gtskip;
+          burn gtd9;
+          gtd9 ^= gtu0;
+          burn gtu2;
+          burn gtu1;
+          burn gtu0
+        fi gtdd;
+        burn gtdd
+      fi gtdb;
+      burn gtdb
+    fi gtd8;
+    burn gtd8;
+    gtda ^= 0;
+    gtdb ^= mbad == 0 && gtd7 < gtd9 && gttn != 0;
+    if gtdb then
+      gtdc ^= gtd7;
+      from gtdd == 0 do
+        skip
+      loop
+        gtdd += 1;
+        gtde ^= tc[gtdc];
+        gtdf ^= gtde == C_NAME && gtda == 0;
+        if gtdf then
+          gtu0 ^= gtdc;
+          call gtfindt;
+          gtda ^= gtu1 != 0;
+          burn gtu1;
+          burn gtu0
+        fi gtdf;
+        burn gtdf;
+        burn gtde;
+        gtdc += 1
+      until gtdc >= gtd9 || gtda != 0;
+      burn gtdd;
+      burn gtdc
+    fi gtdb;
+    burn gtdb;
+    if gtda != 0 then
+      gts0 ^= gtd5;
+      gts1 ^= gtd3;
+      gts2 ^= gtparn;
+      call gtpconst;
+      gtdb ^= gts3;
+      burn gts3;
+      burn gts2;
+      burn gts1;
+      burn gts0;
+      gtdc ^= mbad == 0 && gtpfn + 1 < GT_PF;
+      if gtdc then
+        gtfnm[gtpfn] ^= gtd4;
+        gtfs[gtpfn] ^= gtd2;
+        gtfe[gtpfn] ^= gtd9;
+        gtfp0[gtpfn] ^= gtparn - gtdb;
+        gtfpn[gtpfn] ^= gtdb;
+        gtflp[gtpfn] ^= gtd7;
+        gtpfn += 1
+      else
+        gtdd ^= mbad == 0;
+        if gtdd then
+          qI ^= gtd3;
+          call imerr
+        fi gtdd;
+        burn gtdd
+      fi gtdc;
+      burn gtdc;
+      burn gtdb
+    fi gtda != 0;
+    burn gtda;
+    burn gtd0;
+    gtd0 ^= gtd9;
+    burn gtd9;
+    burn gtd7
+  else
+    from gtd7 == 0 do
+      skip
+    loop
+      gtd7 += 1;
+      gtd8 ^= tc[gtd0];
+      gtd9 ^= gtd0 >= ntok || gtd8 == T_LBR;
+      burn gtd8;
+      gtd0 += !gtd9
+    until gtd9;
+    burn gtd9;
+    burn gtd7;
+    gtd8 ^= gtd0 < ntok;
+    if gtd8 then
+      gtu0 ^= gtd0;
+      gtu1 ^= T_LBR;
+      gtu2 ^= T_RBR;
+      call gtskip;
+      burn gtd0;
+      gtd0 ^= gtu0;
+      burn gtu2;
+      burn gtu1;
+      burn gtu0
+    fi gtd8;
+    burn gtd8
+  fi gtd6;
+  burn gtd6;
+  burn gtd5;
+  burn gtd4;
+  burn gtd3
+
+procedure gtscan
+  call gtscan_names;
+  call gtscan_types;
+  gtdp ^= mbad == 0 && gth1 < ntok;
+  if gtdp then
+    gtd0 ^= gth1;
+    from gtdq == 0 do
+      skip
+    loop
+      gtdq += 1;
+      gtu0 ^= gtd0;
+      call gtis_hash;
+      gtdr ^= gtu1;
+      burn gtu1;
+      burn gtu0;
+      if gtdr != 0 then
+        gtds ^= gtdn == 0;
+        if gtds then
+          gtdn ^= 1;
+          gtdo ^= gtd0
+        fi gtds;
+        burn gtds;
+        gtd0 += 1;
+        gtds ^= gtd0 < ntok;
+        if gtds then
+          gtdt ^= tc[gtd0];
+          if gtdt == T_LB then
+            gtu0 ^= gtd0;
+            gtu1 ^= T_LB;
+            gtu2 ^= T_RB;
+            call gtskip;
+            burn gtd0;
+            gtd0 ^= gtu0;
+            burn gtu2;
+            burn gtu1;
+            burn gtu0
+          fi gtdt == T_LB;
+          burn gtdt
+        fi gtds;
+        burn gtds
+      else
+        gtd1 ^= tc[gtd0];
+        if gtd1 == T_FN then
+          gtd2 ^= (gtdn != 0) * gtdo + (gtdn == 0) * gtd0;
+          burn gtdo;
+          burn gtdn;
+          call gtscan_fn;
+          burn gtd2
+        else
+          gtds ^= 0;
+          if gtd1 == C_NAME && gtd0 + 1 < ntok then
+            id ^= gtd0;
+            call imw4;
+            gtds ^= ie == 1;
+            burn ie
+          fi gtd1 == C_NAME && gtd0 + 1 < ntok;
+          burn gtdo;
+          burn gtdn;
+          if gtds != 0 then
+            call gtscan_gi
+          else
+            gtd0 += 1
+          fi gtds != 0;
+          burn gtds
+        fi gtd1 == T_FN;
+        burn gtd1
+      fi gtdr != 0;
+      burn gtdr
+    until gtd0 >= ntok || mbad != 0;
+    burn gtdo;
+    burn gtdn;
+    burn gtdq;
+    burn gtd0
+  fi gtdp;
+  burn gtdp
+
+procedure gtfind_inst_by_src
+  gtua <=> gtu0;
+  gtub <=> gtu1;
+  gtuc ^= 0;
+  if gti_n != 0 then
+    from gtud == 0 do
+      skip
+    loop
+      gtue ^= gtuc == 0;
+      if gtue then
+        gtu0 ^= gtua;
+        gtu1 ^= gtub;
+        gtu2 ^= gtins[gtud];
+        gtu3 ^= gtinl[gtud];
+        call gtseq;
+        if gtu4 != 0 then
+          gtuc ^= gtud + 1
+        fi gtu4 != 0;
+        burn gtu4;
+        burn gtu3;
+        burn gtu2;
+        burn gtu1;
+        burn gtu0
+      fi gtue;
+      burn gtue;
+      gtud += 1
+    until gtud >= gti_n;
+    burn gtud
+  fi gti_n != 0;
+  gtug ^= gtuc == 0 && gtaln_n != 0;
+  if gtug then
+    from gtud == 0 do
+      skip
+    loop
+      gtue ^= gtuc == 0;
+      if gtue then
+        gtuf ^= gtaln[gtud];
+        gtu0 ^= gtua;
+        gtu1 ^= gtub;
+        gtu2 ^= ts[gtuf];
+        gtu3 ^= tl[gtuf];
+        burn gtuf;
+        call gtseq;
+        if gtu4 != 0 then
+          gtuc ^= gtali[gtud]
+        fi gtu4 != 0;
+        burn gtu4;
+        burn gtu3;
+        burn gtu2;
+        burn gtu1;
+        burn gtu0
+      fi gtue;
+      burn gtue;
+      gtud += 1
+    until gtud >= gtaln_n;
+    burn gtud
+  fi gtug;
+  burn gtug;
+  gtua <=> gtu0;
+  gtub <=> gtu1;
+  gtu2 <=> gtuc
+
+procedure gtfind_skip
+  gtd5 ^= 0;
+  if gtin != 0 then
+    from gtd6 == 0 do
+      skip
+    loop
+      gtd7 ^= gtis[gtd6];
+      gtd8 ^= gtd7 == gtd4 && gtd5 == 0;
+      if gtd8 then
+        gtd5 ^= gtie[gtd6]
+      fi gtd8;
+      burn gtd8;
+      burn gtd7;
+      gtd6 += 1
+    until gtd6 >= gtin;
+    burn gtd6
+  fi gtin != 0;
+  gtd9 ^= gtd5 == 0 && gtpfn != 0;
+  if gtd9 then
+    from gtd6 == 0 do
+      skip
+    loop
+      gtd7 ^= gtfs[gtd6];
+      gtd8 ^= gtd7 == gtd4 && gtd5 == 0;
+      if gtd8 then
+        gtd5 ^= gtfe[gtd6]
+      fi gtd8;
+      burn gtd8;
+      burn gtd7;
+      gtd6 += 1
+    until gtd6 >= gtpfn;
+    burn gtd6
+  fi gtd9;
+  burn gtd9
+
+procedure gtitem_span
+  gtd6 ^= gtd0;
+  from gtd7 == 0 do
+    skip
+  loop
+    gtd7 += 1;
+    burn gtd8;
+    gtu0 ^= gtd6;
+    call gtis_hash;
+    gtd8 ^= gtu1;
+    burn gtu1;
+    burn gtu0;
+    if gtd8 != 0 then
+      gtd6 += 1;
+      gtd9 ^= gtd6 < ntok;
+      if gtd9 then
+        gtda ^= tc[gtd6];
+        if gtda == T_LB then
+          gtu0 ^= gtd6;
+          gtu1 ^= T_LB;
+          gtu2 ^= T_RB;
+          call gtskip;
+          burn gtd6;
+          gtd6 ^= gtu0;
+          burn gtu2;
+          burn gtu1;
+          burn gtu0
+        fi gtda == T_LB;
+        burn gtda
+      fi gtd9;
+      burn gtd9
+    fi gtd8 != 0
+  until gtd7 != 0 && (gtd8 == 0 || gtd6 >= ntok || mbad != 0);
+  burn gtd8;
+  burn gtd7;
+  gtd3 ^= 3;
+  if gtd6 < ntok then
+    gtd7 ^= tc[gtd6];
+    if gtd7 == C_NAME then
+      id ^= gtd6;
+      call imw4;
+      if ie == 1 then
+        gtd3 ^= 1
+      fi ie == 1;
+      burn ie
+    fi gtd7 == C_NAME;
+    burn gtd7
+  fi gtd6 < ntok;
+  from gtd7 == 0 do
+    skip
+  loop
+    gtd7 += 1;
+    gtd8 ^= tc[gtd6];
+    gtd9 ^= gtd6 >= ntok || gtd8 == T_LBR || gtd8 == T_SEMI;
+    burn gtd8;
+    gtd6 += !gtd9
+  until gtd9;
+  burn gtd9;
+  burn gtd7;
+  gtd2 ^= gtd6;
+  gtd7 ^= gtd6 < ntok;
+  if gtd7 then
+    gtd8 ^= tc[gtd6];
+    if gtd8 == T_LBR then
+      gtu0 ^= gtd6;
+      gtu1 ^= T_LBR;
+      gtu2 ^= T_RBR;
+      call gtskip;
+      gtd1 ^= gtu0;
+      burn gtu2;
+      burn gtu1;
+      burn gtu0
+    else
+      gtd1 ^= gtd6 + 1
+    fi gtd8 == T_LBR;
+    burn gtd8
+  else
+    gtd1 ^= ntok
+  fi gtd7;
+  burn gtd7;
+  burn gtd6
+
+procedure gtnhdr
+  iE ^= iC;
+  z0 ^= iE < iD;
+  if z0 then
+    from iI == 0 do
+      skip
+    loop
+      iI += 1;
+      iF ^= tc[iE];
+      iG += iF == T_LP || iF == T_LB || iF == T_LBR;
+      z1 ^= (iF == T_RP || iF == T_RB || iF == T_RBR) && iG != 0;
+      iG -= z1;
+      burn z1;
+      iE += 1;
+      iH ^= tc[iE];
+      z1 ^= iE >= iD || (!iG && iF == T_SEMI && iH != T_SEMI);
+      z2 ^= !z1 && !iG && iF != T_EQ && iF != T_ARROW && iF != T_SEMI && iF != T_COLON && iF != T_CONST && iF != T_ASSERT && !(iF >= T_OROR && iF <= T_BIN_LAST) && iF != T_NOT && iF != T_TILDE && iH != T_LBR && iH != T_ARROW && iH != T_EQ && iH != T_COLON && !(iH >= T_OROR && iH <= T_BIN_LAST);
+      z5 ^= !z1 && !z2 && !iG && iF == T_GT;
+      if z5 then
+        z3 ^= iH == T_CONST || iH == T_STRUCT || iH == T_ENUM || iH == T_SECRET;
+        if iH == C_NAME && iE + 1 < iD then
+          z4 ^= tc[iE + 1];
+          z3 += z4 == T_COLON;
+          burn z4;
+          id ^= iE;
+          call imw4;
+          z3 += ie == 4;
+          burn ie
+        fi iH == C_NAME && iE + 1 < iD;
+        if z3 != 0 then
+          z2 ^= 1
+        fi z3 != 0;
+        burn z3
+      fi z5;
+      burn z5;
+      burn iH;
+      if z2 then
+        mi <=> iE;
+        call mline;
+        mi <=> iE;
+        z1 ^= mlb;
+        burn mlb
+      fi z2;
+      burn z2;
+      burn iF
+    until z1;
+    burn z1;
+    burn iG;
+    burn iI
+  fi z0;
+  burn z0;
+  burn iD;
+  burn iC

@@ -1,0 +1,243 @@
+procedure gte_sbfind
+  gte1 ^= 0;
+  if gtsbn_n != 0 then
+    from gte2 == 0 do
+      skip
+    loop
+      gte3 ^= gte1 == 0;
+      if gte3 then
+        gtu0 ^= gte0;
+        gtu1 ^= gtsbn[gte2];
+        call gtteq;
+        if gtu2 != 0 then
+          gte1 ^= gte2 + 1
+        fi gtu2 != 0;
+        burn gtu2;
+        burn gtu1;
+        burn gtu0
+      fi gte3;
+      burn gte3;
+      gte2 += 1
+    until gte2 >= gtsbn_n;
+    burn gte2
+  fi gtsbn_n != 0
+
+procedure gte_puttmp
+  gte6 ^= gte9 >= 256 || gt_evbase + gte9 + 2 >= TOK_MAX;
+  if gte6 then
+    qI ^= ntok;
+    call imerr
+  else
+    tk[gt_evbase + gte9] ^= gte2;
+    ts[gt_evbase + gte9] ^= gte3;
+    tl[gt_evbase + gte9] ^= gte4;
+    tc[gt_evbase + gte9] ^= gte5;
+    gte9 += 1
+  fi gte6;
+  burn gte6
+
+procedure gte_clrtmp
+  gte8 ^= gte9 != 0;
+  if gte8 then
+    from gte6 == 0 do
+      skip
+    loop
+      gte7 ^= tk[gt_evbase + gte6];
+      tk[gt_evbase + gte6] ^= gte7;
+      burn gte7;
+      gte7 ^= ts[gt_evbase + gte6];
+      ts[gt_evbase + gte6] ^= gte7;
+      burn gte7;
+      gte7 ^= tl[gt_evbase + gte6];
+      tl[gt_evbase + gte6] ^= gte7;
+      burn gte7;
+      gte7 ^= tc[gt_evbase + gte6];
+      tc[gt_evbase + gte6] ^= gte7;
+      burn gte7;
+      gte6 += 1
+    until gte6 >= gte9;
+    burn gte6;
+    burn gte9
+  fi gte8;
+  burn gte8
+
+procedure gteval_simple
+  burn gtr_ok;
+  burn gtr_val;
+  burn gtr_off;
+  gtei ^= gte0 < gte1 && mbad == 0;
+  if gtei then
+    gtea ^= gte0;
+    from gteb == 0 do
+      skip
+    loop
+      gteb += 1;
+      gtec ^= tc[gtea];
+      gted ^= gtec == C_NAME;
+      gtee ^= gted;
+      if gted && gtea > gte0 then
+        gtef ^= tc[gtea - 1];
+        if gtef == T_DOT then
+          gtee ^= 1
+        fi gtef == T_DOT;
+        burn gtef
+      fi gted && gtea > gte0;
+      burn gted;
+      if gtee then
+        gte0 <=> gtef;
+        gte1 <=> gteg;
+        gte0 ^= gtea;
+        call gte_sbfind;
+        gteh ^= gte1;
+        burn gte1;
+        burn gte0;
+        gte1 <=> gteg;
+        gte0 <=> gtef
+      fi gtee;
+      if gteh != 0 then
+        gte2 ^= K_NUMBER;
+        gte3 ^= gtsbs[gteh - 1];
+        gte4 ^= gtsbl[gteh - 1];
+        gte5 ^= C_NUM;
+        call gte_puttmp;
+        burn gte5;
+        burn gte4;
+        burn gte3;
+        burn gte2
+      else
+        gte2 ^= tk[gtea];
+        gte3 ^= ts[gtea];
+        gte4 ^= tl[gtea];
+        gte5 ^= gtec;
+        call gte_puttmp;
+        burn gte5;
+        burn gte4;
+        burn gte3;
+        burn gte2
+      fi gteh != 0;
+      burn gteh;
+      burn gtee;
+      burn gtec;
+      gtea += 1
+    until gtea >= gte1 || mbad != 0;
+    burn gteb;
+    burn gtea;
+    if mbad == 0 && gte9 != 0 then
+      jghe ^= gth1;
+      cw_s ^= gt_evbase;
+      cw_e ^= gt_evbase + gte9;
+      call cw_eval;
+      burn cw_s;
+      burn jghe;
+      if cw_err == 0 then
+        gtr_val ^= cw_val;
+        gtr_ok ^= 1
+      else
+        gtr_off ^= ts[cw_at]
+      fi cw_err == 0;
+      burn cw_err;
+      burn cw_at;
+      burn cw_val
+    fi mbad == 0 && gte9 != 0;
+    call gte_clrtmp
+  else
+    if gte0 < ntok then
+      gtr_off ^= ts[gte0]
+    else
+      gtr_off ^= kmbase
+    fi gte0 < ntok
+  fi gtei;
+  burn gtei
+
+procedure gtlen_eval
+  burn gtr_ok;
+  burn gtr_val;
+  gtb1 ^= 0;
+  if gth1 != 0 then
+    gtbd ^= 0;
+    from gtb2 == 0 do
+      skip
+    loop
+      gtb3 ^= tc[gtb2];
+      gtb4 ^= gtb1 == 0 && gtbd == 0 && gtb2 + 5 < gth1 && gtb3 == C_NAME;
+      if gtb4 then
+        gtb5 ^= tc[gtb2 + 1];
+        gtb6 ^= tc[gtb2 + 2];
+        gtb7 ^= gtb5 == T_COLON && gtb6 == T_LB;
+        burn gtb6;
+        burn gtb5;
+        if gtb7 then
+          gtu0 ^= gtb0;
+          gtu1 ^= gtb2;
+          call gtteq;
+          if gtu2 != 0 then
+            gtb1 ^= gtb2 + 1
+          fi gtu2 != 0;
+          burn gtu2;
+          burn gtu1;
+          burn gtu0
+        fi gtb7;
+        burn gtb7
+      fi gtb4;
+      burn gtb4;
+      gtbd += gtb3 == T_LBR || gtb3 == T_LP || gtb3 == T_LB;
+      gtbe ^= (gtb3 == T_RBR || gtb3 == T_RP || gtb3 == T_RB) && gtbd != 0;
+      gtbd -= gtbe;
+      burn gtbe;
+      burn gtb3;
+      gtb2 += 1
+    until gtb2 >= gth1 || gtb1 != 0;
+    burn gtb2;
+    burn gtbd
+  fi gth1 != 0;
+  if gtb1 != 0 then
+    gtb3 ^= gtb1 + 1;
+    gtu0 ^= gtb3;
+    gtu1 ^= T_LB;
+    gtu2 ^= T_RB;
+    call gtskip;
+    gtb4 ^= gtu0;
+    burn gtu2;
+    burn gtu1;
+    burn gtu0;
+    gtb9 ^= mbad == 0 && gtb4 > gtb3 + 2;
+    if gtb9 then
+      gtb5 ^= gtb3 + 1;
+      gtb6 ^= 0;
+      gtb7 ^= 0;
+      from gtb8 == 0 do
+        skip
+      loop
+        gtb8 += 1;
+        gtba ^= tc[gtb5];
+        gtbb ^= gtb6 == 0 && gtba == T_SEMI;
+        if gtbb then
+          gtb7 ^= gtb5 + 1
+        else
+          gtb6 += gtba == T_LB || gtba == T_LP;
+          gtbc ^= (gtba == T_RB || gtba == T_RP) && gtb6 != 0;
+          gtb6 -= gtbc;
+          burn gtbc
+        fi gtbb;
+        burn gtbb;
+        burn gtba;
+        gtb5 += 1
+      until gtb5 >= gtb4 - 1 || gtb7 != 0;
+      burn gtb8;
+      burn gtb6;
+      burn gtb5;
+      if gtb7 != 0 then
+        gte0 ^= gtb7;
+        gte1 ^= gtb4 - 1;
+        call gteval_simple;
+        burn gte1;
+        burn gte0;
+        burn gtr_off
+      fi gtb7 != 0;
+      burn gtb7
+    fi gtb9;
+    burn gtb9;
+    burn gtb4;
+    burn gtb3
+  fi gtb1 != 0;
+  burn gtb1

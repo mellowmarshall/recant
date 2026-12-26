@@ -1,11 +1,11 @@
 const PACK_IMPL = 0x696d706c
 const PACK_SELF = 0x73656c66
 const PACK_USELF = 0x53656c66
-const IMP_BK = 128
-const IMP_CN = 256
-const IMP_FN = 512
-const IMP_M = 2048
-const IMP_RF = 4096
+const IMP_BK = 256
+const IMP_CN = 512
+const IMP_FN = 1024
+const IMP_M = 4096
+const IMP_RF = 16384
 const IMP_SC = 512
 
 array imbs[IMP_BK]

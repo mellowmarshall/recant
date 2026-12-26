@@ -616,9 +616,6 @@ fn stage1_fails_closed_on_deferred_enum_forms() {
         format!(
             "{E}enum E {{ A(u32) }}\ne: E\nout: u32\nfn main() {{ if let E::A(x) = e {{ out += x }} }}\n"
         ),
-        format!(
-            "{E}enum E<const N: u32> {{ A, B }}\nimpl<const N: u32> E<N> {{ fn f(v: &E<N>) {{}} }}\nfn main() {{}}\n"
-        ),
         format!("{E}enum E {{ A, B }}\no: u32\nfn main() {{ o += E::A }}\n"),
         format!(
             "{E}enum E {{ A, B(u32) }}\ns: E\n#[budget(control <= 10)]\nfn main() {{ match s {{ E::A => {{}}, E::B(v) => {{ v += 1 }} }} }}\n"

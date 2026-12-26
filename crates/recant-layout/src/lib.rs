@@ -38,6 +38,9 @@ pub mod geometry;
 pub mod grid;
 pub mod grid_route;
 mod history_board;
+pub mod island_floorplan;
+pub mod island_floorplan_report;
+pub mod island_floorplan_svg;
 pub mod klayout;
 pub mod ladder;
 pub mod lane_plan;
@@ -65,6 +68,8 @@ mod spatial_board;
 pub mod stage_cell;
 pub mod tapcell;
 pub mod template;
+pub mod wdm_drc;
+pub mod wdm_router;
 
 use recant_spice::asap7::Flavor;
 use recant_spice::s2lal::Cell;
@@ -431,11 +436,11 @@ mod tests {
         assert_eq!(spent.get(recant_meter::Unit::Route), g.routing.work);
     }
 
+    /// Eight devices on six device columns plus two dummies.
     #[test]
     fn buffer_shapes_on_their_layers() {
         let r = Rules::asap7();
         let g = generate_in(&r, Cell::Buffer, Flavor::Sram, 2).expect("buffer");
-        // 8 devices on 6 device columns plus 2 dummies
         assert_eq!(g.layout.width, 8 * r.cpp);
         assert_eq!(g.layout.on(r.layers.active).count(), 2);
         assert_eq!(g.layout.on(r.layers.sram).count(), 1);

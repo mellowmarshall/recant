@@ -20,6 +20,8 @@ fn repo_root() -> PathBuf {
     find_workspace_root(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap()
 }
 
+/// Check clustered and flat module graphs, including grouped imports
+/// and modules with both a source file and a subdirectory.
 #[test]
 fn scans_real_recant_workspace_and_clusters_large_crates() {
     let root = repo_root();
@@ -38,14 +40,26 @@ fn scans_real_recant_workspace_and_clusters_large_crates() {
         ws.forward_edges
     );
 
-    let viz = arch.crates.iter().find(|c| c.name == "recant-viz").unwrap();
+    let grouped = arch.crates.iter().find(|c| c.name == "recant-viz").unwrap();
+    assert!(grouped.raw_module_count > CLUSTER_THRESHOLD);
+    assert!(grouped.clustered);
+    assert!(grouped.modules.len() < grouped.raw_module_count);
+    assert_eq!(crate_layout(grouped).unwrap().back_edges, 0);
+
+    let flat = scan_workspace(&root, true).unwrap();
+    let viz = flat.crates.iter().find(|c| c.name == "recant-viz").unwrap();
     assert!(!viz.clustered);
+    assert_eq!(viz.modules.len(), grouped.raw_module_count);
     let viz_mods: Vec<&str> = viz.modules.iter().map(|m| m.name.as_str()).collect();
     for expected in [
         "arch_scan",
         "arch_layout",
         "arch_view",
         "arch_page",
+        "gals_wdm_svg",
+        "tank_transient_svg",
+        "yield_hybrid_svg",
+        "multiarch_dashboard",
         "markup",
         "palette",
     ] {
@@ -69,7 +83,6 @@ fn scans_real_recant_workspace_and_clusters_large_crates() {
     assert!(spice.clustered);
     assert!(spice.modules.len() < spice.raw_module_count);
 
-    let flat = scan_workspace(&root, true).unwrap();
     let spice_flat = flat
         .crates
         .iter()
@@ -78,7 +91,6 @@ fn scans_real_recant_workspace_and_clusters_large_crates() {
     assert!(!spice_flat.clustered);
     assert_eq!(spice_flat.modules.len(), spice_flat.raw_module_count);
 
-    // Rust 2018+ modules with both `<name>.rs` and `<name>/*.rs` count both.
     let mir = arch.crates.iter().find(|c| c.name == "recant-mir").unwrap();
     let interp = mir.modules.iter().find(|m| m.name == "interp").unwrap();
     assert!(
@@ -87,7 +99,6 @@ fn scans_real_recant_workspace_and_clusters_large_crates() {
         interp.files
     );
 
-    // Real grouped `use crate::{...}` imports are extracted as edges.
     let baseline = flat
         .crates
         .iter()
@@ -114,7 +125,6 @@ fn scans_real_recant_workspace_and_clusters_large_crates() {
         tgate_tau.deps
     );
 
-    // Real edges in recant-viz (including modules with `"` char literals and raw strings).
     let arch_page = viz.modules.iter().find(|m| m.name == "arch_page").unwrap();
     for dep in [
         "arch_assets",
@@ -302,6 +312,7 @@ fn bitset_layout_reduces_transitive_edges_across_word_boundary() {
     }
 }
 
+/// HTML5 ignores self-closing slashes on non-void elements like spans.
 #[test]
 fn arch_html_is_deterministic_and_self_contained() {
     let root = repo_root();
@@ -316,7 +327,6 @@ fn arch_html_is_deterministic_and_self_contained() {
     }
     let ns = "http://www.w3.org/2000/svg";
     assert_eq!(ha.matches("://").count(), ha.matches(ns).count());
-    // HTML5 ignores self-closing `/` on non-void elements like <span>.
     let mut rest = ha.as_str();
     while let Some(i) = rest.find("<span") {
         let end = rest[i..].find('>').unwrap();

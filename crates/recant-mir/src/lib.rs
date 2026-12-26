@@ -1,7 +1,9 @@
 #![doc = include_str!("../README.md")]
 
 pub mod charge;
+pub mod charge_audit;
 pub mod cost;
+pub mod cost_report;
 pub mod cost_target;
 pub mod eval;
 pub mod ids;
@@ -13,6 +15,7 @@ pub mod park;
 pub mod parse;
 pub mod print;
 pub mod regions;
+mod report_json;
 pub mod target;
 mod target_models;
 pub mod wf;

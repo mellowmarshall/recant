@@ -4,14 +4,45 @@ use recant_syntax::lexer::Token;
 
 mod ed2027_fmt;
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 pub(crate) struct Placement {
-    pub(crate) line: Option<usize>,
-    pub(crate) leading: Option<usize>,
+    line: i32,
+    leading: i32,
     pub(crate) tight_left: bool,
     pub(crate) space_left: bool,
     pub(crate) prefix: bool,
     pub(crate) blank_before: bool,
+}
+
+impl Default for Placement {
+    fn default() -> Self {
+        Self {
+            line: -1,
+            leading: -1,
+            tight_left: false,
+            space_left: false,
+            prefix: false,
+            blank_before: false,
+        }
+    }
+}
+
+impl Placement {
+    pub(crate) fn line(self) -> Option<usize> {
+        usize::try_from(self.line).ok()
+    }
+
+    pub(crate) fn leading(self) -> Option<usize> {
+        usize::try_from(self.leading).ok()
+    }
+
+    fn set_line(&mut self, depth: usize) {
+        self.line = i32::try_from(depth).expect("layout depth fits in i32");
+    }
+
+    fn set_leading(&mut self, depth: usize) {
+        self.leading = i32::try_from(depth).expect("layout depth fits in i32");
+    }
 }
 
 pub(crate) struct Layout<'a> {
@@ -34,12 +65,12 @@ impl<'a> Layout<'a> {
     }
 
     fn line(&mut self, at: usize, depth: usize) {
-        self.at[at].line = Some(depth);
+        self.at[at].set_line(depth);
     }
 
     fn boundary(&mut self, at: usize, depth: usize) {
         self.line(at, depth);
-        self.at[at].leading = Some(depth + 1);
+        self.at[at].set_leading(depth + 1);
     }
 
     fn visit(&mut self, node: &Cst, depth: usize) {
@@ -153,9 +184,7 @@ impl<'a> Layout<'a> {
             .iter()
             .find(|kid| kid.rule == Rule::FieldList)
             .expect("struct definition has a field list");
-        let open = self.tokens[fields.start - 1].span.end;
-        let close = self.tokens[fields.end].span.start;
-        if self.source[open..close].contains(['\r', '\n']) {
+        if self.broken(fields.start - 1, fields.end) {
             for field in fields
                 .kids
                 .iter()
@@ -196,27 +225,29 @@ impl<'a> Layout<'a> {
         if !self.broken(node.start, node.end - 1) {
             return;
         }
-        let mut pending: Vec<&Cst> = node.kids.iter().collect();
-        while let Some(kid) = pending.pop() {
+        self.record_variant_fields(node, depth + 1);
+        self.boundary(node.end - 1, depth);
+    }
+
+    fn record_variant_fields(&mut self, node: &Cst, depth: usize) {
+        for kid in &node.kids {
             match kid.rule {
-                Rule::FieldList => pending.extend(&kid.kids),
-                Rule::VariantField | Rule::FieldDeclaration => self.line(kid.start, depth + 1),
+                Rule::FieldList => self.record_variant_fields(kid, depth),
+                Rule::VariantField | Rule::FieldDeclaration => self.line(kid.start, depth),
                 _ => {}
             }
         }
-        self.boundary(node.end - 1, depth);
     }
 
     fn broken(&self, open: usize, close: usize) -> bool {
         let from = self.tokens[open].span.end;
         let to = self.tokens[close].span.start;
-        self.source[from..to].contains(['\r', '\n'])
+        let bytes = &self.source.as_bytes()[from..to];
+        bytes.iter().any(|&b| matches!(b, b'\r' | b'\n'))
     }
 
     fn breaks_before(&self, at: usize) -> bool {
-        let from = self.tokens[at - 1].span.end;
-        let to = self.tokens[at].span.start;
-        self.source[from..to].contains(['\r', '\n'])
+        self.broken(at - 1, at)
     }
 
     fn block(&mut self, node: &Cst, depth: usize) {
@@ -241,5 +272,39 @@ impl<'a> Layout<'a> {
         }
         let last = body.expect("block has a statement list");
         self.boundary(last.end, depth);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn placement_is_compact_and_round_trips_depths() {
+        assert_eq!(std::mem::size_of::<Placement>(), 12);
+        let mut place = Placement::default();
+        assert_eq!(place.line(), None);
+        assert_eq!(place.leading(), None);
+        assert!(!place.tight_left);
+        assert!(!place.space_left);
+        assert!(!place.prefix);
+        assert!(!place.blank_before);
+        place.set_line(0);
+        place.set_leading(17);
+        assert_eq!(place.line(), Some(0));
+        assert_eq!(place.leading(), Some(17));
+    }
+
+    #[test]
+    fn broken_record_variant_formats_each_field_on_its_own_line() {
+        let source = concat!(
+            "enum E {\n  I,\n  A {\n u8 a,\n u8 b\n }\n}\n",
+            "E s\nprocedure main\n  skip\n"
+        );
+        let expected = concat!(
+            "enum E {\n  I,\n  A {\n    u8 a,\n    u8 b\n  }\n}\n",
+            "E s\nprocedure main\n  skip\n"
+        );
+        assert_eq!(crate::format_str(source).unwrap(), expected);
     }
 }

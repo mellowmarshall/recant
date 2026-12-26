@@ -41,6 +41,8 @@ mod debug_stop_invariants;
 mod debug_toggles;
 mod encoding;
 mod profile;
+mod profile_flame;
+mod profile_stack;
 mod programs;
 mod spec_examples;
 mod step_fast;

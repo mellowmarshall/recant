@@ -19,13 +19,13 @@ fn ref_run(limit: u64, mut m: Machine) -> (Res, u64) {
     (Res::Run(m), limit)
 }
 
-struct JsonParser<'a> {
+pub(super) struct JsonParser<'a> {
     bytes: &'a [u8],
     pos: usize,
 }
 
 impl<'a> JsonParser<'a> {
-    fn parse_strict(input: &'a str) -> Result<(), String> {
+    pub(super) fn parse_strict(input: &'a str) -> Result<(), String> {
         let mut p = JsonParser {
             bytes: input.as_bytes(),
             pos: 0,

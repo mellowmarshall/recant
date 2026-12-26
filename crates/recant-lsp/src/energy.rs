@@ -1,6 +1,8 @@
 use crate::symbols::contains;
 use recant_ast::span::Span;
+use recant_mir::charge_audit::{self, ChargeAudit};
 use recant_mir::cost::{self, CLASSES, Costs, ProcId, Worst};
+use recant_mir::cost_report::{self, CostReport};
 use recant_mir::interp::Site;
 use recant_mir::ir::Module;
 use recant_mir::lower::{Form, SourceMap};
@@ -14,6 +16,8 @@ pub(crate) struct Energy {
     module: Module,
     map: SourceMap,
     costs: RefCell<Option<Costs>>,
+    report: RefCell<Option<CostReport>>,
+    audit: RefCell<Option<ChargeAudit>>,
     origins: HashMap<String, String>,
 }
 
@@ -24,6 +28,8 @@ impl Energy {
             module,
             map,
             costs: RefCell::new(None),
+            report: RefCell::new(None),
+            audit: RefCell::new(None),
             origins,
         }
     }
@@ -33,6 +39,34 @@ impl Energy {
             *self.costs.borrow_mut() = Some(cost::infer(&self.module));
         }
         Ref::map(self.costs.borrow(), |costs| costs.as_ref().unwrap())
+    }
+
+    pub(crate) fn cost_report(&self) -> Ref<'_, CostReport> {
+        if self.report.borrow().is_none() {
+            *self.report.borrow_mut() = Some(cost_report::report(&self.module));
+        }
+        Ref::map(self.report.borrow(), |report| report.as_ref().unwrap())
+    }
+
+    pub(crate) fn charge_audit(&self) -> Ref<'_, ChargeAudit> {
+        if self.audit.borrow().is_none() {
+            *self.audit.borrow_mut() = Some(charge_audit::audit(&self.module));
+        }
+        Ref::map(self.audit.borrow(), |audit| audit.as_ref().unwrap())
+    }
+
+    pub(crate) fn origin_of<'a>(&'a self, lowered: &'a str) -> &'a str {
+        self.origins.get(lowered).map_or(lowered, String::as_str)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_cached_report(&self) -> bool {
+        self.report.borrow().is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_cached_audit(&self) -> bool {
+        self.audit.borrow().is_some()
     }
 
     fn procedures(&self) -> impl Iterator<Item = ProcId> {
@@ -76,10 +110,12 @@ impl Energy {
                 (Err(error), _) | (_, Err(error)) => Err(error),
             };
         }
-        Some(format!(
-            "Worst-case energy events: {}",
-            self.summary(&bound)
-        ))
+        let mut text = format!("Worst-case energy events: {}", self.summary(&bound));
+        if let Some(multiarch) = self.procedure_multiarch_hover(name) {
+            text.push_str("\n\n");
+            text.push_str(&multiarch);
+        }
+        Some(text)
     }
 
     pub(crate) fn lens(&self, name: &str) -> Option<String> {

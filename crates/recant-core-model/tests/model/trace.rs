@@ -2,7 +2,7 @@
 
 #[path = "../../../recant-syntax/tests/support/json.rs"]
 #[allow(dead_code)]
-mod json;
+pub(crate) mod json;
 
 use crate::support::{core, timing};
 use json::Value;

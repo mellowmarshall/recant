@@ -20,6 +20,7 @@ use crate::pipeline::{Core, CycleView};
 use crate::stop::breakeven;
 use crate::tank::{Recovery, TankBalance, core_bits, cycle_op_stages, reference_prices};
 pub use stages::{Attribution, Occupancy, Operation, Provenance};
+pub(crate) use symmetry::verify_forward_reverse_with_telemetry;
 pub use symmetry::{Comparison, LegTrace, Symmetry, verify_forward_reverse_symmetry};
 
 /// Memory ceiling for one leg, including when the requested limit is larger.

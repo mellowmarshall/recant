@@ -1,14 +1,22 @@
 //! Two checked legs, with an independent emulator and a continuous tank.
 
-use recant_emu::machine::{Dir, Trap};
+use recant_emu::machine::{Dir, PEAK, Trap};
 
 use super::{Trace, TraceCollector, TraceConfig};
 use crate::energy::{Gating, Hold, Ledger};
-use crate::events::Events;
+use crate::events::{Bits, Events};
 use crate::lockstep::{Leg, Reference};
 use crate::mem::Port;
 use crate::pipeline::Core;
 use crate::tank::core_bits;
+
+/// Aggregate cycle telemetry collected across both legs in constant memory.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SymmetryTelemetry {
+    pub stall_cycles: u64,
+    pub pair_blocked_cycles: u64,
+    pub peak_parked_regs: usize,
+}
 
 /// A drained run. Counts and prices include the omitted suffix.
 #[derive(Clone, Debug, PartialEq)]
@@ -70,10 +78,34 @@ fn run(
     limit: u64,
     config: TraceConfig,
     leg: usize,
+    telemetry: &mut SymmetryTelemetry,
 ) -> Result<LegTrace, String> {
     core.events = Events::default();
     let mut collector = TraceCollector::new(core, config, reference.balance())?;
-    let stats = reference.run_leg(core, limit, leg, |view, tank| collector.push(view, tank))?;
+    let stats = reference.run_leg(core, limit, leg, |view, tank| {
+        let cycle = view.snap.cycle;
+        let slot = (cycle % view.core.timing.threads as u64) as usize;
+        if view
+            .core
+            .threads
+            .get(slot)
+            .is_some_and(|t| t.runnable() && !t.ready_at(cycle))
+        {
+            telemetry.stall_cycles += 1;
+        }
+        if view.pair_blocked {
+            telemetry.pair_blocked_cycles += 1;
+        }
+        let parked_peak = view
+            .core
+            .threads
+            .iter()
+            .flat_map(|t| &t.m.park)
+            .filter(|&&f| f == PEAK)
+            .count();
+        telemetry.peak_parked_regs = telemetry.peak_parked_regs.max(parked_peak);
+        collector.push(view, tank);
+    })?;
     drained(core)?;
     let e = &core.events;
     if e.retired != stats.threads.iter().map(|s| s.retired).sum()
@@ -140,10 +172,18 @@ fn compare(f: &LegTrace, b: &LegTrace) -> Result<Comparison, String> {
 /// (PC underflow or a HALT sentinel). DIR alone is deliberately inverted.
 /// The core's issue policy, launch offsets and ROM are preserved.
 pub fn verify_forward_reverse_symmetry(
-    mut core: Core,
+    core: Core,
     limit: u64,
     config: TraceConfig,
 ) -> Result<Symmetry, String> {
+    verify_forward_reverse_with_telemetry(core, limit, config).map(|(sym, _, _)| sym)
+}
+
+pub(crate) fn verify_forward_reverse_with_telemetry(
+    mut core: Core,
+    limit: u64,
+    config: TraceConfig,
+) -> Result<(Symmetry, SymmetryTelemetry, Bits), String> {
     drained(&core)?;
     if core.threads.is_empty()
         || core
@@ -155,7 +195,8 @@ pub fn verify_forward_reverse_symmetry(
     }
     let initial: Vec<_> = core.threads.iter().map(|t| t.m.clone()).collect();
     let mut reference = Reference::new(&core)?;
-    let forward = run(&mut core, &mut reference, limit, config, 0)?;
+    let mut telemetry = SymmetryTelemetry::default();
+    let forward = run(&mut core, &mut reference, limit, config, 0, &mut telemetry)?;
     for (t, leg) in forward.threads.iter().enumerate() {
         if leg.trap != Some(Trap::THalt) {
             return Err(format!(
@@ -165,7 +206,7 @@ pub fn verify_forward_reverse_symmetry(
         }
     }
     reference.reverse(&mut core)?;
-    let reverse = run(&mut core, &mut reference, limit, config, 1)?;
+    let reverse = run(&mut core, &mut reference, limit, config, 1, &mut telemetry)?;
     for (t, mut expected) in initial.into_iter().enumerate() {
         let (a, b) = (forward.threads[t], reverse.threads[t]);
         if a.retired != b.retired {
@@ -184,12 +225,17 @@ pub fn verify_forward_reverse_symmetry(
             ));
         }
     }
+    let bits = core_bits(&core);
     let difference = compare(&forward, &reverse)?;
-    Ok(Symmetry {
-        forward,
-        reverse,
-        difference,
-    })
+    Ok((
+        Symmetry {
+            forward,
+            reverse,
+            difference,
+        },
+        telemetry,
+        bits,
+    ))
 }
 
 #[cfg(test)]

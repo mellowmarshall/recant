@@ -17,6 +17,8 @@
 pub mod kernels;
 mod laws;
 pub mod pipeline;
+pub mod smt_laws;
+mod smt_laws_hazards;
 mod text;
 
 pub use laws::{Generated, generate};

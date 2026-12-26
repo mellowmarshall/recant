@@ -40,7 +40,8 @@
 use crate::fold;
 use crate::pass::{self, Rewrite};
 use crate::pebble::{self, PebbleCost};
-use crate::pipeline_flags::{FlagGuard, block_skips, tracks_charge};
+use crate::pipeline_flags::{FlagGuard, tracks_charge};
+use crate::target_score::Strategy;
 use crate::updates::{self, Saturated};
 use recant_mir::ir::{Expr, Module};
 
@@ -115,6 +116,15 @@ fn both(
     accept: &mut dyn FnMut(&Module, &Module) -> bool,
     workers: Option<usize>,
 ) -> (Module, Report) {
+    run(m, zero, accept, Strategy::legacy(workers))
+}
+
+pub(crate) fn run(
+    m: &Module,
+    zero: &[u32],
+    accept: &mut dyn FnMut(&Module, &Module) -> bool,
+    strategy: Strategy,
+) -> (Module, Report) {
     let skip = |why| {
         let report = Report {
             skipped: Some(why),
@@ -126,7 +136,7 @@ fn both(
     let mut has_eligible = false;
     for b in m.procs.iter().chain([&m.main]).flat_map(|p| &p.blocks) {
         has_block = true;
-        if !block_skips(b) {
+        if !strategy.skips(b) {
             has_eligible = true;
             break;
         }
@@ -140,7 +150,7 @@ fn both(
         }
         return skip(Skip::ParkCheck);
     }
-    let guard = if tracks_charge(m) {
+    let guard = if tracks_charge(m) || (strategy.segmented && !m.main.borrowed.is_empty()) {
         let Some(g) = FlagGuard::new(m) else {
             return skip(Skip::ParkCheck);
         };
@@ -148,15 +158,15 @@ fn both(
     } else {
         None
     };
-    let (a, updates) = updates::optimize_parked(m, guard.as_ref(), accept, workers);
+    let (a, updates) = updates::optimize_parked(m, guard.as_ref(), accept, strategy);
     let (b, regions) = pass::optimize_parked(
         &a,
         zero,
         guard.as_ref(),
         &mut |before, c| accept(before, &c.module),
-        workers,
+        strategy,
     );
-    let (c, folds) = fold::optimize_parked(&b, guard.as_ref(), accept);
+    let (c, folds) = fold::optimize_parked(&b, guard.as_ref(), accept, strategy);
     (
         c,
         Report {

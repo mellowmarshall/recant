@@ -12,6 +12,7 @@ use crate::pipeline_flags::{self, FlagGuard};
 use crate::region::{self, Region};
 use crate::serial;
 use crate::synth::{self, Step};
+use crate::target_score::{Rank, Strategy, pisa_rank};
 use memo::{AgreesMemo, SynthMemo};
 use par::{MAX_COST_BATCH, PreparedRegion};
 use recant_mir::ir::{Instr, Module, Proc, Value};
@@ -249,7 +250,7 @@ pub fn optimize_with_workers(m: &Module, workers: usize) -> (Module, Vec<Rewrite
         None,
         &mut |_, _| {},
         &mut |_, _| true,
-        Some(workers.max(1)),
+        Strategy::legacy(Some(workers.max(1))),
     )
 }
 
@@ -261,7 +262,7 @@ pub fn optimize_checked(
     m: &Module,
     accept: &mut dyn FnMut(&Module, &Candidate) -> bool,
 ) -> (Module, Vec<Rewrite>) {
-    run(m, &[], None, &mut |_, _| {}, accept, None)
+    run(m, &[], None, &mut |_, _| {}, accept, Strategy::default())
 }
 
 /// [`optimize`] under `main`'s entry contract: bit `r` of variable `s` is
@@ -281,7 +282,7 @@ pub fn optimize_under_checked(
     zero: &[u32],
     accept: &mut dyn FnMut(&Module, &Candidate) -> bool,
 ) -> (Module, Vec<Rewrite>) {
-    run(m, zero, None, &mut |_, _| {}, accept, None)
+    run(m, zero, None, &mut |_, _| {}, accept, Strategy::default())
 }
 
 /// [`optimize_under_checked`] for `crate::pipeline` (#26): a module with
@@ -293,9 +294,9 @@ pub(crate) fn optimize_parked(
     zero: &[u32],
     guard: Option<&FlagGuard>,
     accept: &mut dyn FnMut(&Module, &Candidate) -> bool,
-    workers: Option<usize>,
+    strategy: Strategy,
 ) -> (Module, Vec<Rewrite>) {
-    run(m, zero, guard, &mut |_, _| {}, accept, workers)
+    run(m, zero, guard, &mut |_, _| {}, accept, strategy)
 }
 
 /// [`optimize`], showing `seen` every candidate with the module it
@@ -304,7 +305,7 @@ pub fn optimize_with(
     m: &Module,
     seen: &mut dyn FnMut(&Module, &Candidate),
 ) -> (Module, Vec<Rewrite>) {
-    run(m, &[], None, seen, &mut |_, _| true, None)
+    run(m, &[], None, seen, &mut |_, _| true, Strategy::default())
 }
 
 /// The acceptance rule on one region's candidates, each with its
@@ -319,20 +320,28 @@ pub fn optimize_with(
 /// does not.
 /// The candidate, and whether it is kept.
 pub fn pick<T>(
-    mut scored: Vec<T>,
+    scored: Vec<T>,
     cost: impl Fn(&T) -> Cost,
     before: &Cost,
     agrees: &mut dyn FnMut(&T) -> bool,
     accept: &mut dyn FnMut(&T) -> bool,
 ) -> (Option<T>, bool) {
-    let key = |k: &Cost| (!k.improves(before), k.pisa.unwrap_or(usize::MAX), k.rmir);
-    scored.sort_by_key(|t| key(&cost(t)));
+    pick_by(scored, |t| pisa_rank(*before, cost(t)), agrees, accept)
+}
+
+fn pick_by<T>(
+    mut scored: Vec<T>,
+    rank: impl Fn(&T) -> Rank,
+    agrees: &mut dyn FnMut(&T) -> bool,
+    accept: &mut dyn FnMut(&T) -> bool,
+) -> (Option<T>, bool) {
+    scored.sort_by_key(&rank);
     let mut best = None;
     for t in scored {
         if !agrees(&t) {
             continue;
         }
-        let improves = cost(&t).improves(before);
+        let improves = !rank(&t).rejected;
         if improves && accept(&t) {
             return (Some(t), true);
         }
@@ -351,19 +360,19 @@ fn run(
     guard: Option<&FlagGuard>,
     seen: &mut dyn FnMut(&Module, &Candidate),
     accept: &mut dyn FnMut(&Module, &Candidate) -> bool,
-    workers: Option<usize>,
+    strategy: Strategy,
 ) -> (Module, Vec<Rewrite>) {
     if pipeline_flags::tracks_charge(m) && guard.is_none() {
         return (m.clone(), Vec::new());
     }
     let mut log = Vec::new();
-    let Some(mut base) = cost::costed(m) else {
+    let Some(mut base) = cost::costed_for(m, strategy.weights.is_none()) else {
         return (m.clone(), log);
     };
     let total_module_blocks: usize = Place::all(m).iter().map(|p| p.of(m).blocks.len()).sum();
-    let regions_by_place = par::find_all_regions(m, zero, workers);
-    let mut synth_memo = SynthMemo::default();
-    synth_memo.precompute_regions(&regions_by_place, workers);
+    let regions_by_place = par::find_all_regions(m, zero, strategy);
+    let mut synth_memo = SynthMemo::new(strategy);
+    synth_memo.precompute_regions(&regions_by_place);
     let mut agrees_memo = AgreesMemo::default();
     let mut cur = Arc::new(m.clone());
     for (place, mut regions) in regions_by_place {
@@ -377,7 +386,12 @@ fn run(
                 let r = &regions[scan];
                 let (cands, aligned) = synth_memo.candidates_with_max(&cur, place, r, place_max);
                 let old = &place.of(&cur).blocks[r.block].body[r.start..r.end];
-                let cannot_improve = par::region_cannot_improve(old, r, &cands);
+                let cannot_improve = if let Some(w) = strategy.weights {
+                    let price = w.code(old);
+                    cands.iter().all(|c| w.code(&c.code) >= price)
+                } else {
+                    par::region_cannot_improve(old, r, &cands)
+                };
                 batch.push(PreparedRegion {
                     region: r.clone(),
                     cands,
@@ -389,7 +403,7 @@ fn run(
                 }
             }
             let scored_batch =
-                par::score_batch(&batch, &base, guard, place, total_module_blocks, workers);
+                par::score_batch(&batch, &base, guard, place, total_module_blocks, strategy);
             for (mut item, scored) in batch.into_iter().zip(scored_batch) {
                 let before = base.cost;
                 let r = item.region;
@@ -397,10 +411,9 @@ fn run(
                 let old = &place.of(&cur).blocks[r.block].body[r.start..r.end];
                 let (i, o) = (&r.inputs, &r.outputs);
                 let (picked, accepted) = {
-                    let (best, accepted) = pick(
+                    let (best, accepted) = pick_by(
                         scored,
-                        |(_, k, _)| k.cost,
-                        &before,
+                        |(idx, k, _)| strategy.rank(before, k.cost, old, &item.cands[*idx].code),
                         &mut |(idx, _, _)| {
                             let c = &item.cands[*idx];
                             agrees_memo.agrees_under(i, o, old, &c.code, &c.ends, &r.zero)

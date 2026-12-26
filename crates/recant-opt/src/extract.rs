@@ -15,6 +15,7 @@
 
 use crate::cost;
 use crate::egraph::{EGraph, Id, Node};
+use crate::target_score::Weights;
 use recant_mir::eval::apply;
 use recant_mir::ir::{BinOp, Expr, ShiftOp, UpdateOp};
 use std::collections::HashMap;
@@ -163,7 +164,27 @@ fn may_extract_zero_shift(g: &EGraph) -> bool {
     })
 }
 
-fn cheapest_vec(g: &EGraph, cap: u32) -> Vec<Option<(u32, usize, Expr)>> {
+#[derive(Clone, Copy)]
+struct Prices<'a> {
+    cap: u32,
+    weights: Option<Weights<'a>>,
+}
+
+impl Prices<'_> {
+    fn fresh(self, e: &Expr) -> u32 {
+        self.weights
+            .map_or_else(|| fresh_cost(self.cap, e), |w| w.expr(e))
+    }
+
+    fn update(self, op: UpdateOp, e: &Expr) -> u32 {
+        self.weights.map_or_else(
+            || cost::update_with_cap(self.cap, op, e),
+            |w| w.operand(op, e),
+        )
+    }
+}
+
+fn cheapest_vec(g: &EGraph, prices: Prices<'_>) -> Vec<Option<(u32, usize, Expr)>> {
     let slots = g.class_slots();
     let mut best: Vec<Option<(u32, usize, Expr)>> = vec![None; slots];
     let mut changed_at: Vec<u32> = vec![0; slots];
@@ -212,7 +233,7 @@ fn cheapest_vec(g: &EGraph, cap: u32) -> Vec<Option<(u32, usize, Expr)>> {
                 let Some((t, sz)) = term_from_vec(g, &best, n) else {
                     continue;
                 };
-                let k = (fresh_cost(cap, &t), sz);
+                let k = (prices.fresh(&t), sz);
                 if best[a].as_ref().is_none_or(|b| k < (b.0, b.1)) {
                     best[a] = Some((k.0, k.1, t));
                     tick += 1;
@@ -236,7 +257,7 @@ fn cheapest_vec(g: &EGraph, cap: u32) -> Vec<Option<(u32, usize, Expr)>> {
 /// variables.
 pub fn cheapest(g: &EGraph, vars: usize) -> Best {
     let cap = cost::update_cap(vars);
-    let table = cheapest_vec(g, cap);
+    let table = cheapest_vec(g, Prices { cap, weights: None });
     let mut out = Best::new();
     for (id, entry) in table.into_iter().enumerate() {
         if let Some(v) = entry {
@@ -251,7 +272,7 @@ type BestTable = Vec<Option<(u32, usize, Expr)>>;
 fn best_with_table(
     g: &EGraph,
     root: Id,
-    cap: u32,
+    prices: Prices<'_>,
     op: UpdateOp,
     old: &Expr,
     table: &mut Option<BestTable>,
@@ -261,17 +282,18 @@ fn best_with_table(
     {
         return Some(Choice::Drop);
     }
-    let old_cost = cost::update_with_cap(cap, op, old);
+    let old_cost = prices.update(op, old);
     if old_cost == 0 {
         return None;
     }
-    if old_cost == 1
+    if prices.weights.is_none()
+        && old_cost == 1
         && (op != UpdateOp::Xor || (g.facts(root).zeros != u32::MAX && !may_extract_zero_shift(g)))
     {
         return None;
     }
-    let best = table.get_or_insert_with(|| cheapest_vec(g, cap));
-    let cost = |e: &Expr, sz: usize| (cost::update_with_cap(cap, op, e), sz);
+    let best = table.get_or_insert_with(|| cheapest_vec(g, prices));
+    let cost = |e: &Expr, sz: usize| (prices.update(op, e), sz);
     let mut top = (old_cost, size(old));
     let mut out = None;
     for n in g.nodes(root) {
@@ -294,7 +316,7 @@ fn best_with_table(
 pub fn best(g: &EGraph, root: Id, vars: usize, op: UpdateOp, old: &Expr) -> Option<Choice> {
     let cap = cost::update_cap(vars);
     let mut table = None;
-    best_with_table(g, root, cap, op, old, &mut table)
+    best_with_table(g, root, Prices { cap, weights: None }, op, old, &mut table)
 }
 
 /// Extract choices for multiple update operators sharing one saturated
@@ -305,10 +327,11 @@ pub(crate) fn best_many(
     vars: usize,
     ops: &[UpdateOp],
     old: &Expr,
+    weights: Option<Weights<'_>>,
 ) -> Vec<Option<Choice>> {
     let cap = cost::update_cap(vars);
     let mut table = None;
     ops.iter()
-        .map(|&op| best_with_table(g, root, cap, op, old, &mut table))
+        .map(|&op| best_with_table(g, root, Prices { cap, weights }, op, old, &mut table))
         .collect()
 }

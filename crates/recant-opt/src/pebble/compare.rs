@@ -1,6 +1,7 @@
 #![doc = "Deterministic multi-architecture hybrid pebbling comparison across TargetCostModel profiles."]
 
 mod format;
+pub(crate) use format::push_json_str;
 
 use super::{pebble_with_model, pebble_with_park_model, resolve_callees};
 use crate::ancilla;

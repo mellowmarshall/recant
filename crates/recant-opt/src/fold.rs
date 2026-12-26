@@ -3,8 +3,10 @@
 
 use crate::cost;
 use crate::emit;
+use crate::park_safe::barrier;
 use crate::pass::Place;
 use crate::pipeline_flags::{self, FlagGuard};
+use crate::target_score::Strategy;
 use recant_mir::ir::{Block, Expr, Instr, Link, Module, UpdateOp, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -89,32 +91,26 @@ fn block_index(b: &Block) -> (HashMap<Value, Use>, Vec<u32>) {
     let mut span = Vec::with_capacity(b.body.len());
     let mut cur_span = 0u32;
     for (idx, ins) in b.body.iter().enumerate() {
+        cur_span += u32::from(barrier(ins));
+        span.push(cur_span);
         match ins {
             Instr::Update { src, e, .. } => {
                 record(*src, Some(idx));
                 e.each_value(&mut |v| record(v, None));
-                span.push(cur_span);
             }
             Instr::Swap { src, .. } => {
                 record(src.0, Some(idx));
                 record(src.1, Some(idx));
-                span.push(cur_span);
             }
             Instr::Call { args, .. } => {
                 args.iter().for_each(|v| record(v, None));
-                cur_span += 1;
-                span.push(cur_span);
             }
             Instr::Mem { src, addr, .. } => {
                 record(*src, None);
                 addr.each_value(&mut |v| record(v, None));
-                cur_span += 1;
-                span.push(cur_span);
             }
             Instr::Flag { src, .. } => {
                 record(*src, None);
-                cur_span += 1;
-                span.push(cur_span);
             }
         }
     }
@@ -192,6 +188,9 @@ fn try_fold_at(
     span: &[u32],
 ) -> Option<(Arc<Module>, FoldEffect)> {
     let b = &place.of(m).blocks[block];
+    if barrier(&b.body[i]) {
+        return None;
+    }
     match &b.body[i] {
         Instr::Update {
             op: op1,
@@ -318,11 +317,12 @@ pub(crate) fn optimize_parked(
     m: &Module,
     guard: Option<&FlagGuard>,
     accept: &mut dyn FnMut(&Module, &Module) -> bool,
+    strategy: Strategy,
 ) -> (Module, usize) {
     if pipeline_flags::tracks_charge(m) && guard.is_none() {
         return (m.clone(), 0);
     }
-    let Some(mut base) = cost::costed(m) else {
+    let Some(mut base) = cost::costed_for(m, strategy.weights.is_none()) else {
         return (m.clone(), 0);
     };
     let mut cur = Arc::new(m.clone());
@@ -330,7 +330,7 @@ pub(crate) fn optimize_parked(
     for place in Place::all(m) {
         let blocks = place.of(&cur).blocks.len();
         for block in 0..blocks {
-            if pipeline_flags::block_skips(&place.of(&cur).blocks[block]) {
+            if strategy.skips(&place.of(&cur).blocks[block]) {
                 continue;
             }
             let mut start_i = 0usize;
@@ -348,7 +348,14 @@ pub(crate) fn optimize_parked(
                         first_rejected.get_or_insert(i);
                         continue;
                     };
-                    let flags_ok = after.cost.improves(&base.cost)
+                    let flags_ok = !strategy
+                        .rank(
+                            base.cost,
+                            after.cost,
+                            &place.of(&cur).blocks[block].body,
+                            &place.of(&cand).blocks[block].body,
+                        )
+                        .rejected
                         && guard.is_none_or(|g| {
                             let preserved = place == Place::Main && !g.main_borrowed;
                             debug_assert!(!preserved || g.allows(&chk, place));

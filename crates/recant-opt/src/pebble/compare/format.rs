@@ -3,7 +3,7 @@
 use super::{ArchComparisonReport, COMPARISON_SCHEMA};
 use std::fmt::Write;
 
-fn push_json_str(out: &mut String, s: &str) {
+pub(crate) fn push_json_str(out: &mut String, s: &str) {
     out.push('"');
     let mut start = 0;
     for (i, byte) in s.bytes().enumerate() {

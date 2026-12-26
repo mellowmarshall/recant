@@ -25,6 +25,7 @@ use crate::pipeline_flags::{self, FlagGuard};
 use crate::sample;
 use crate::saturate::Stop;
 use crate::shape::Shape;
+use crate::target_score::Strategy;
 use crate::updates_memo::{self, Found};
 use recant_mir::ir::{Expr, Instr, Module, UpdateOp, Value};
 use std::collections::HashMap;
@@ -176,20 +177,16 @@ pub(crate) fn agrees(old: &Instr, code: &[Instr], end: Value) -> bool {
     sample::agrees(&inputs, &outputs, std::slice::from_ref(old), code, &ends)
 }
 
-/// [`admit`]'s verdict on a candidate whose sampled check gave `agrees`,
-/// costed as `after`.
-fn verdict(before: &Costed, agrees: bool, after: Option<&Costed>) -> Result<(), Refused> {
-    match (agrees, after.is_some_and(|a| a.cost.improves(&before.cost))) {
-        (false, _) => Err(Refused::Differs),
-        (true, false) => Err(Refused::Costs),
-        (true, true) => Ok(()),
-    }
-}
-
 /// [`optimize_with`] with no hook: the module, and what was done with each
 /// update. A module that is not well formed is given back as it is.
 pub fn optimize(m: &Module) -> (Module, Vec<Saturated>) {
-    run(m, None, &mut |_, _| {}, &mut |_, _| true, None)
+    run(
+        m,
+        None,
+        &mut |_, _| {},
+        &mut |_, _| true,
+        Strategy::default(),
+    )
 }
 
 /// [`optimize`] with an explicit worker-thread cap (`1` runs strictly
@@ -200,7 +197,7 @@ pub fn optimize_with_workers(m: &Module, workers: usize) -> (Module, Vec<Saturat
         None,
         &mut |_, _| {},
         &mut |_, _| true,
-        Some(workers.max(1)),
+        Strategy::legacy(Some(workers.max(1))),
     )
 }
 
@@ -210,7 +207,7 @@ pub fn optimize_with(
     m: &Module,
     seen: &mut dyn FnMut(&Module, &Module),
 ) -> (Module, Vec<Saturated>) {
-    run(m, None, seen, &mut |_, _| true, None)
+    run(m, None, seen, &mut |_, _| true, Strategy::default())
 }
 
 /// [`optimize`], keeping a candidate only when `accept` also takes it
@@ -219,7 +216,7 @@ pub fn optimize_checked(
     m: &Module,
     accept: &mut dyn FnMut(&Module, &Module) -> bool,
 ) -> (Module, Vec<Saturated>) {
-    run(m, None, &mut |_, _| {}, accept, None)
+    run(m, None, &mut |_, _| {}, accept, Strategy::default())
 }
 
 /// [`optimize_checked`] for `crate::pipeline` (#26): a module with a park
@@ -230,9 +227,9 @@ pub(crate) fn optimize_parked(
     m: &Module,
     guard: Option<&FlagGuard>,
     accept: &mut dyn FnMut(&Module, &Module) -> bool,
-    workers: Option<usize>,
+    strategy: Strategy,
 ) -> (Module, Vec<Saturated>) {
-    run(m, guard, &mut |_, _| {}, accept, workers)
+    run(m, guard, &mut |_, _| {}, accept, strategy)
 }
 
 /// [`agrees`] for candidate `c`, whose operand has shape `shape`: kept in
@@ -277,18 +274,19 @@ fn run(
     guard: Option<&FlagGuard>,
     seen: &mut dyn FnMut(&Module, &Module),
     accept: &mut dyn FnMut(&Module, &Module) -> bool,
-    workers: Option<usize>,
+    strategy: Strategy,
 ) -> (Module, Vec<Saturated>) {
     let mut log = Vec::new();
     if pipeline_flags::tracks_charge(m) && guard.is_none() {
         return (m.clone(), log);
     }
-    let Some(mut before) = cost::costed(m) else {
+    let Some(mut before) = cost::costed_for(m, strategy.weights.is_none()) else {
         return (m.clone(), log);
     };
-    let shapes = updates_memo::precompute_shapes(m, workers);
+    let shapes = updates_memo::precompute_shapes(m, strategy);
     let mut cur = Arc::new(m.clone());
     let mut sweep = Sweep {
+        strategy,
         vars: m.vars.len(),
         shapes,
         log: &mut log,
@@ -330,6 +328,7 @@ fn run(
 }
 
 struct Sweep<'a> {
+    strategy: Strategy<'a>,
     vars: usize,
     shapes: HashMap<(UpdateOp, Expr), Found>,
     log: &'a mut Vec<Saturated>,
@@ -348,7 +347,7 @@ impl Sweep<'_> {
     ) -> bool {
         let mut deferred = false;
         for k in 0..place.of(cur).blocks.len() {
-            if pipeline_flags::block_skips(&place.of(cur).blocks[k]) {
+            if self.strategy.skips(&place.of(cur).blocks[k]) {
                 continue;
             }
             for at in (0..place.of(cur).blocks[k].body.len()).rev() {
@@ -367,7 +366,7 @@ impl Sweep<'_> {
                     .entry((op, shape.expr.clone()))
                     .or_insert_with(|| match shape.expr {
                         Expr::Lit(k) => updates_memo::literal_found(op, k),
-                        _ => updates_memo::saturate_one(op, &shape.expr, vars),
+                        _ => updates_memo::saturate_one(op, &shape.expr, vars, self.strategy),
                     });
                 let (stop, nodes) = (found.stop, found.nodes);
                 let choice = found.choice.as_ref().map(|c| shape.back(c));
@@ -389,10 +388,19 @@ impl Sweep<'_> {
                 {
                     (self.seen)(cur, &c.module);
                     let agrees = agrees_as(&shape, found, &c);
-                    let verdict = verdict(before, agrees, Some(&after));
+                    let improves = !self
+                        .strategy
+                        .rank(
+                            before.cost,
+                            after.cost,
+                            std::slice::from_ref(&c.old),
+                            &c.code,
+                        )
+                        .rejected;
                     entry.after = Some(after.cost);
                     let mut defers = false;
-                    let flags_ok = verdict.is_ok()
+                    let flags_ok = agrees
+                        && improves
                         && guard.is_none_or(|(g, defer)| {
                             let preserved = choice.as_ref().is_some_and(|ch| {
                                 reads_preserved(place, &c.old, ch, g.main_borrowed)

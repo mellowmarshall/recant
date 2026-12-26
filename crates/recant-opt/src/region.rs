@@ -181,7 +181,7 @@ fn in_block(k: usize, b: &Block, vars: usize, zero: &[u32]) -> Option<Vec<Region
     let mut out = Vec::new();
     let mut open: Option<Open> = None;
     for (at, ins) in b.body.iter().enumerate() {
-        if maybe_linear(ins) {
+        if maybe_linear(ins) && !crate::park_safe::barrier(ins) {
             let mut run = open
                 .take()
                 .unwrap_or_else(|| Open::new(at, !zero.is_empty()));

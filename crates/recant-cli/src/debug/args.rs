@@ -15,6 +15,7 @@ pub(crate) const FLAGS: &[&str] = &[
     "--commands=",
     "--script=",
     "--json",
+    "--rpc",
     "--named",
 ];
 
@@ -32,6 +33,7 @@ pub struct Args {
     pub(crate) commands: Option<String>,
     pub(crate) script: Option<String>,
     pub(crate) json: bool,
+    pub(crate) rpc: bool,
     pub(crate) named: bool,
     pub(crate) zero_burn: bool,
 }
@@ -129,6 +131,14 @@ pub(crate) fn parse(args: &[String]) -> Result<Args, String> {
     if script.is_some() && commands.is_some() {
         return Err("--script and --commands cannot be combined".into());
     }
+    let json = values.contains_key("--json");
+    let rpc = values.contains_key("--rpc");
+    if rpc && json {
+        return Err("--rpc and --json cannot be combined".into());
+    }
+    if rpc && commands.is_some() {
+        return Err("--rpc and --commands cannot be combined".into());
+    }
     let commands_from_stdin = commands.is_none() && matches!(script.as_deref(), None | Some("-"));
     if stdin && commands_from_stdin {
         return Err(
@@ -158,7 +168,8 @@ pub(crate) fn parse(args: &[String]) -> Result<Args, String> {
         max_events,
         commands,
         script,
-        json: values.contains_key("--json"),
+        json,
+        rpc,
         named: values.contains_key("--named"),
         zero_burn: values.contains_key("--zero-burn"),
     })

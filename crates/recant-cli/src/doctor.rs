@@ -11,8 +11,10 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 const INSTALL: &str =
     "Extract the Recant release bundle and keep its bin and share directories together.";
 const STDLIB: &str = "spec/lang/examples/scoped";
-const USAGE: &str = "expected recant doctor [--json] [--project DIR] [--strict]";
+const USAGE: &str = "expected recant doctor [--json] [--project DIR] [--strict] [--agent]";
 
+#[path = "doctor_agent.rs"]
+mod agent;
 #[path = "doctor_project.rs"]
 mod project;
 
@@ -21,6 +23,7 @@ mod project;
 pub struct Args {
     json: bool,
     strict: bool,
+    agent: bool,
     project: Option<PathBuf>,
 }
 
@@ -28,6 +31,7 @@ pub(crate) fn parse(args: &[String]) -> Result<Option<Args>, String> {
     let mut out = Args {
         json: false,
         strict: false,
+        agent: false,
         project: None,
     };
     let mut rest = args.iter();
@@ -36,6 +40,7 @@ pub(crate) fn parse(args: &[String]) -> Result<Option<Args>, String> {
             "--help" | "-h" => return Ok(None),
             "--json" if !out.json => out.json = true,
             "--strict" if !out.strict => out.strict = true,
+            "--agent" if !out.agent => out.agent = true,
             "--project" if out.project.is_none() => {
                 let dir = rest
                     .next()
@@ -46,7 +51,9 @@ pub(crate) fn parse(args: &[String]) -> Result<Option<Args>, String> {
                 }
                 out.project = Some(PathBuf::from(dir));
             }
-            "--json" | "--strict" | "--project" => return Err(format!("duplicate {arg}; {USAGE}")),
+            "--json" | "--strict" | "--agent" | "--project" => {
+                return Err(format!("duplicate {arg}; {USAGE}"));
+            }
             _ => return Err(USAGE.into()),
         }
     }
@@ -368,8 +375,19 @@ pub(crate) fn command(args: Args) -> Result<Exit, Exit> {
     checks
         .extend(["recant-fmt", "recant-lsp", "recant-emu"].map(|name| companion(name, bin, &dirs)));
     checks.extend([stdlib(bin), z3()]);
+    let mut project_checked_agent_docs = false;
     if let Some(dir) = &args.project {
-        checks.extend(project::checks(dir));
+        let proj = project::checks(dir);
+        project_checked_agent_docs = proj.iter().any(|c| c.name == "agent_docs");
+        checks.extend(proj);
+    }
+    if args.agent {
+        checks.extend(agent::checks(
+            exe.as_deref(),
+            bin,
+            args.project.as_deref(),
+            project_checked_agent_docs,
+        ));
     }
     let required = checks.len();
     checks.extend(optional(&dirs));

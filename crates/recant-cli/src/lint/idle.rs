@@ -9,7 +9,7 @@ use recant_engine::prices::{Prices, Tables};
 use recant_mir::{park, wf};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) struct Price {
+pub(crate) struct Price {
     set: String,
     threshold: f64,
     pair: f64,

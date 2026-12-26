@@ -12,6 +12,9 @@ mod events;
 mod json;
 mod path;
 mod render;
+mod rpc;
+mod rpc_json;
+mod rpc_verbs;
 mod watch;
 
 use crate::{exit::Exit, stages};
@@ -99,7 +102,8 @@ pub(crate) fn command(args: &args::Args) -> Result<Exit, Exit> {
         }
         Some(Err(_)) | None => Err("the host layout of this program could not be read".into()),
     };
-    let mut session = Session::new(module.vars, procedures, report);
+    let declared = compiled.contracted.declared;
+    let mut session = Session::new(module.vars, declared, procedures, report);
     let view = View {
         host: &host,
         named: args.named,
@@ -121,6 +125,9 @@ pub(crate) fn command(args: &args::Args) -> Result<Exit, Exit> {
             None => None,
         },
     };
+    if args.rpc {
+        return rpc::run(&mut session, &view, script.as_deref(), args.run.backward);
+    }
     if args.json {
         stages::say(&format!(
             "{{\"event\":\"start\",{}}}\n",

@@ -15,6 +15,10 @@ name = "recant"
 path = "src/main.rs"
 
 [[bin]]
+name = "recant-agent-docs"
+path = "src/bin/recant-agent-docs.rs"
+
+[[bin]]
 name = "recant-bank"
 path = "src/bin/recant-bank.rs"
 

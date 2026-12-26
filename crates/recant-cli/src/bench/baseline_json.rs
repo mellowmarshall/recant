@@ -1,4 +1,6 @@
-//! A strict JSON reader (RFC 8259) for `recant.bench.v1` baseline files.
+//! A strict JSON reader (RFC 8259) shared by benchmark baselines, incremental cache, and debug RPC.
+
+use recant_syntax::render::string as escape_json;
 
 const MAX_DEPTH: usize = 64;
 
@@ -46,6 +48,16 @@ impl Json {
         match self {
             Json::Num(n) if n.bytes().all(|b| b.is_ascii_digit()) => n.parse().ok(),
             _ => None,
+        }
+    }
+
+    pub(crate) fn scalar_json(&self) -> Result<String, String> {
+        match self {
+            Json::Null => Ok("null".into()),
+            Json::Bool(b) => Ok(b.to_string()),
+            Json::Num(n) => Ok(n.clone()),
+            Json::Str(s) => Ok(escape_json(s)),
+            Json::Arr(_) | Json::Obj(_) => Err("request id must be a scalar or null".into()),
         }
     }
 }

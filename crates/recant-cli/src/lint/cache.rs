@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 #[derive(Default)]
-pub(super) struct LintCache {
+pub(crate) struct LintCache {
     manifests: HashMap<PathBuf, Manifest>,
     dir_manifests: HashMap<PathBuf, Result<Option<Manifest>, String>>,
     bad_manifests: HashMap<PathBuf, ManifestError>,
@@ -115,7 +115,7 @@ impl LintCache {
         }
     }
 
-    pub(super) fn replace_source(&mut self, canon: Option<PathBuf>, src: &str) {
+    pub(crate) fn replace_source(&mut self, canon: Option<PathBuf>, src: &str) {
         if let Some(canon) = canon {
             self.existing_errors.remove(&canon);
             self.missing_errors.remove(&canon);
@@ -147,7 +147,7 @@ impl LintCache {
         fs::read_to_string(path)
     }
 
-    pub(super) fn read_source(
+    pub(crate) fn read_source(
         &mut self,
         path: &Path,
     ) -> std::io::Result<(String, Option<PathBuf>)> {

@@ -1,6 +1,8 @@
 //! Shared CLI subcommand and flag registry for parsing, completions, and man pages.
 
-use crate::{args_check, args_cost, args_harness, args_lint, args_netlist, args_onnx, args_test};
+use crate::{
+    args_check, args_cost, args_fix, args_harness, args_lint, args_netlist, args_onnx, args_test,
+};
 
 /// Metadata for one `recant` subcommand.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,7 +41,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         name: "init",
         summary: "Initialize a Recant project from a minimal, crypto, dsp, ecc or lib template",
         choices: &[],
-        flags: &["--name=", "--edition=", "--template=", "--json"],
+        flags: &["--name=", "--edition=", "--template=", "--agent", "--json"],
     },
     CommandSpec {
         name: "check",
@@ -58,6 +60,12 @@ pub const COMMANDS: &[CommandSpec] = &[
         summary: "Check .rc sources for avoidable thermodynamic costs",
         choices: &[],
         flags: args_lint::FLAGS,
+    },
+    CommandSpec {
+        name: "fix",
+        summary: "Apply verified lint rewrites and canonical formatting in one idempotent pass",
+        choices: &[],
+        flags: args_fix::FLAGS,
     },
     CommandSpec {
         name: "doc",
@@ -87,7 +95,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         name: "doctor",
         summary: "Verify installed Recant toolchain binaries, stdlib, pinned Z3, and optional tools",
         choices: &[],
-        flags: &["--json", "--project=", "--strict"],
+        flags: &["--json", "--project=", "--strict", "--agent"],
     },
     CommandSpec {
         name: "mir",
@@ -319,7 +327,7 @@ pub fn flag_values(cmd: &str, flag: &str) -> &'static [&'static str] {
     match (cmd, flag) {
         ("check" | "lint", "--format") => &["human", "json", "sarif"],
         ("test", "--format") => &["human", "json", "sarif", "junit"],
-        ("lint", "--rule" | "--exclude") => &crate::lint::RULE_VALUES,
+        ("lint" | "fix", "--rule" | "--exclude") => &crate::lint::RULE_VALUES,
         ("doc", "--format") => &["md", "html", "both"],
         ("bindgen", "--lang") => &[
             "c",

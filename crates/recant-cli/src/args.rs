@@ -7,6 +7,7 @@
 
 use crate::args_check::{self, CheckCmd};
 use crate::args_cost::{self, CostCmd};
+use crate::args_fix::{self, FixCmd};
 use crate::args_harness::{self, HarnessCmd};
 use crate::args_lint::{self, LintCmd};
 use crate::args_netlist::{self, NetlistCmd};
@@ -85,6 +86,8 @@ pub enum Cmd {
     Check(CheckCmd),
     #[doc = "Check Recant source for avoidable thermodynamic costs."]
     Lint(LintCmd),
+    #[doc = "Apply verified lint rewrites and canonical formatting in one pass."]
+    Fix(FixCmd),
     /// `laws [--json]`.
     Laws {
         /// As spec/lang/laws.json.
@@ -184,6 +187,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
         "debug" => return crate::debug::args::parse(rest).map(|c| Some(Cmd::Debug(c))),
         "repl" => return crate::repl::args::parse(rest).map(|c| Some(Cmd::Repl(c))),
         "fmt" => return crate::fmt_cmd::parse(rest),
+        "fix" => return args_fix::parse(rest).map(|c| c.map(Cmd::Fix)),
         "init" => return crate::init::parse(rest),
         "diff" => return diff::parse(rest),
         "-h" | "--help" | "help" if rest.is_empty() => return Ok(None),

@@ -4,7 +4,7 @@
 #   scripts/generate/all.sh          regenerate every generated file
 #   scripts/generate/all.sh --check  write nothing; fail if any is stale
 #
-# emits: [spec/isa/DEFS.bend, spec/isa/DEFS_PROOF.bend, crates/recant-sim/src/presets_asap7.rs, crates/recant-sim/src/presets_tgate.rs, crates/recant-baseline/firmware/link.x, crates/recant-syntax/src/grammar.rs, spec/lang/DIAGNOSTICS.md, spec/lang/laws.json, spec/engine/MODEL.md, spec/engine/APPS.md, spec/engine/BATTERY.md, crates/recant-energy/model/bank_eta.tsv, crates/recant-energy/params/stage2_10mhz.params, crates/recant-energy/params/stage2_1mhz.params, crates/recant-energy/params/stage2_10mhz_ss125.params, crates/recant-energy/params/stage2_10mhz_ff_m40.params, crates/recant-layout/rules/asap7_r.rules, energy.lock, certs.lock, crates/recant-lift-kernels/ir32/kernels.ll, crates/recant-lift-kernels/ir32/suite.ll, crates/recant-lift-kernels/ir32/gaps.ll, crates/recant-lift-kernels/ir32/outputs.ll, crates/recant-lift/tests/data/clang_c99/kernels_rv32im.ll, crates/recant-lift/tests/data/clang_c99/refused_rv32im.ll, crates/recant-lift/tests/data/clang_c99/refused_rv32imf.ll, crates/recant-lift/tests/data/clang_c99/refused_dbg.ll, crates/recant-lift/tests/data/clang_c99/refused_x86_64.ll, crates/recant-lift/tests/data/clang_c99/arrays_rv32im.ll, crates/recant-lift/tests/data/clang_c99/arrays_refused_rv32im.ll, crates/recant-lift/tests/data/clang_c99/structs_rv32im.ll, crates/recant-lift/tests/data/clang_c99/structs_refused_rv32im.ll, crates/recant-lift/tests/data/clang_c99/tables_rv32im.ll, crates/recant-lift/tests/data/clang_c99/tables_refused_rv32im.ll, crates/recant-lift/tests/data/clang_c99/loops_rv32im.ll, crates/recant-lift/tests/data/clang_c99/loops_refused_rv32im.ll, crates/recant-lift/tests/data/clang_c99/scalars_rv32im.ll, crates/recant-lift/tests/data/clang_c99/scalars_refused_rv32im.ll, crates/recant-lift/tests/data/clang_c99/arrays_golden.tsv, crates/recant-lift/tests/data/clang_c99/structs_golden.tsv, crates/recant-lift/tests/data/clang_c99/tables_golden.tsv, crates/recant-lift/tests/data/clang_c99/loops_golden.tsv, crates/recant-lift/tests/data/clang_c99/scalars_golden.tsv]
+# emits: [spec/isa/DEFS.bend, spec/isa/DEFS_PROOF.bend, crates/recant-sim/src/presets_asap7.rs, crates/recant-sim/src/presets_tgate.rs, crates/recant-baseline/firmware/link.x, crates/recant-syntax/src/grammar.rs, spec/lang/DIAGNOSTICS.md, spec/lang/laws.json, spec/engine/MODEL.md, spec/engine/APPS.md, spec/engine/BATTERY.md, crates/recant-energy/model/bank_eta.tsv, crates/recant-energy/params/stage2_10mhz.params, crates/recant-energy/params/stage2_1mhz.params, crates/recant-energy/params/stage2_10mhz_ss125.params, crates/recant-energy/params/stage2_10mhz_ff_m40.params, crates/recant-layout/rules/asap7_r.rules, energy.lock, certs.lock, crates/recant-lift-kernels/ir32/kernels.ll, crates/recant-lift-kernels/ir32/suite.ll, crates/recant-lift-kernels/ir32/gaps.ll, crates/recant-lift-kernels/ir32/outputs.ll, crates/recant-lift/tests/data/clang_c99/kernels_rv32im.ll, crates/recant-lift/tests/data/clang_c99/refused_rv32im.ll, crates/recant-lift/tests/data/clang_c99/refused_rv32imf.ll, crates/recant-lift/tests/data/clang_c99/refused_dbg.ll, crates/recant-lift/tests/data/clang_c99/refused_x86_64.ll, crates/recant-lift/tests/data/clang_c99/arrays_rv32im.ll, crates/recant-lift/tests/data/clang_c99/arrays_refused_rv32im.ll, crates/recant-lift/tests/data/clang_c99/structs_rv32im.ll, crates/recant-lift/tests/data/clang_c99/structs_refused_rv32im.ll, crates/recant-lift/tests/data/clang_c99/tables_rv32im.ll, crates/recant-lift/tests/data/clang_c99/tables_refused_rv32im.ll, crates/recant-lift/tests/data/clang_c99/loops_rv32im.ll, crates/recant-lift/tests/data/clang_c99/loops_refused_rv32im.ll, crates/recant-lift/tests/data/clang_c99/scalars_rv32im.ll, crates/recant-lift/tests/data/clang_c99/scalars_refused_rv32im.ll, crates/recant-lift/tests/data/clang_c99/arrays_golden.tsv, crates/recant-lift/tests/data/clang_c99/structs_golden.tsv, crates/recant-lift/tests/data/clang_c99/tables_golden.tsv, crates/recant-lift/tests/data/clang_c99/loops_golden.tsv, crates/recant-lift/tests/data/clang_c99/scalars_golden.tsv, SKILL.md, llms.txt]
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -35,7 +35,8 @@ if [ "${1:-}" = "--check" ]; then
       --bin recant-energy-lock \
       --bin recant-certs-lock \
       --bin recant-ir32 \
-      --bin recant-clang-ir | python3 -c '
+      --bin recant-clang-ir \
+      --bin recant-agent-docs | python3 -c '
 import json, pathlib, sys
 dirs = set()
 for line in sys.stdin:
@@ -90,6 +91,7 @@ print(next(iter(dirs)))
   run_bg "$bin_dir/recant-certs-lock" certs.lock "$@"
   run_bg "$bin_dir/recant-ir32" crates/recant-lift-kernels/ir32 "$@"
   run_bg "$bin_dir/recant-clang-ir" crates/recant-lift/tests/data/clang_c99 "$@"
+  run_bg "$bin_dir/recant-agent-docs" SKILL.md llms.txt "$@"
   for pid in "${pids[@]}"; do
     wait "$pid" || status=1
   done
@@ -131,6 +133,7 @@ else
   cargo run --quiet --locked -p recant-smt --bin recant-certs-lock -- certs.lock "$@" || status=1
   cargo run --quiet --locked -p recant-lift --bin recant-ir32 -- crates/recant-lift-kernels/ir32 "$@" || status=1
   cargo run --quiet --locked -p recant-lift --bin recant-clang-ir -- crates/recant-lift/tests/data/clang_c99 "$@" || status=1
+  cargo run --quiet --locked -p recant-cli --bin recant-agent-docs -- SKILL.md llms.txt "$@" || status=1
 fi
 
 exit "$status"

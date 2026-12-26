@@ -7,6 +7,8 @@ mod arx256;
 mod bundle;
 mod chacha;
 mod chacha_reg;
+#[path = "../../../recant-lawgen/tests/kernels/compiled.rs"]
+mod compiled_laws;
 mod dual;
 mod emulator;
 mod energy;
@@ -15,6 +17,7 @@ mod front_measured;
 mod lifted;
 mod pass3_slice2_3;
 mod pass3_stagger;
+mod recovery;
 mod stop;
 mod table_crc;
 mod table_rom;

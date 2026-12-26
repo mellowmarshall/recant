@@ -7,13 +7,18 @@
 //! until a step stops; the back run flips DIR on the drained thread and
 //! runs until a step stops again (as `recant_emu::check` does).
 
+use std::cell::Cell;
+
 use recant_emu::encoding::decode;
+use recant_emu::isa::Instr;
 use recant_emu::machine::{Machine, Res, Trap};
 use recant_emu::step::run;
 use recant_emu::trace::step_pc;
 
 use crate::events::Events;
+use crate::invariants::{Invariant, Violation};
 use crate::pipeline::{Core, UnFetch};
+use crate::tank::{Recovery, TankBalance};
 use crate::timing::Timing;
 use crate::uop::Class;
 
@@ -38,6 +43,8 @@ pub struct Lockstep {
     pub emu_classes: [u64; 6],
     /// The emulator's EXCH and MXOR steps, both legs.
     pub emu_mem: u64,
+    #[doc = "Cumulative tank balances at the first and second stops, continuous across DIR."]
+    pub tank: [TankBalance; 2],
 }
 
 /// The emulator's next step from `m`: its machine after one step, or its
@@ -61,6 +68,7 @@ pub fn there_and_back(
 /// [`there_and_back`] on `core` as built (its read-only region, if any,
 /// included), against the emulator from its threads' machines.
 pub fn there_and_back_on(mut core: Core, limit: u64) -> Result<Lockstep, String> {
+    let mut recovery = Recovery::new(&core)?;
     let mut emus: Vec<Option<Machine>> = core.threads.iter().map(|t| Some(t.m.clone())).collect();
     let mut out = Lockstep {
         legs: vec![
@@ -73,6 +81,7 @@ pub fn there_and_back_on(mut core: Core, limit: u64) -> Result<Lockstep, String>
         events: Events::default(),
         emu_classes: [0; 6],
         emu_mem: 0,
+        tank: [TankBalance::default(); 2],
     };
     for leg in 0..2 {
         if leg == 1 {
@@ -86,12 +95,17 @@ pub fn there_and_back_on(mut core: Core, limit: u64) -> Result<Lockstep, String>
         let mut first: Option<String> = None;
         let mut counts = ([0u64; 6], 0u64);
         let mut retired = vec![0u64; emus.len()];
-        core.run(limit, |t, m| {
+        let burns = Cell::new(0u8);
+        let threads = core.timing.threads;
+        core.run_checked(limit, |t, m| {
             let e = emus[t].take().expect("emulator machine present");
             if let Some(&w) = e.prog.get(step_pc(&e) as usize) {
                 let i = decode(w);
                 counts.0[Class::of(i).index()] += 1;
                 counts.1 += u64::from(!crate::mem::sequence(i).is_empty());
+                if matches!(i, Instr::Burn { .. }) {
+                    burns.set(burns.get() + 1);
+                }
             }
             retired[t] += 1;
             emus[t] = Some(match emu_step(e) {
@@ -108,8 +122,20 @@ pub fn there_and_back_on(mut core: Core, limit: u64) -> Result<Lockstep, String>
                     e
                 }
             });
+        }, |snap| {
+            let expected = burns.replace(0);
+            if snap.wb_burns != expected {
+                return Err(Violation {
+                    invariant: Invariant::BurnDissipation,
+                    cycle: snap.cycle,
+                    thread: (snap.cycle % threads as u64) as usize,
+                    detail: format!("WB retired {} burns, emulator retired {expected}", snap.wb_burns),
+                });
+            }
+            recovery.push(snap)
         })
         .map_err(|v| v.to_string())?;
+        out.tank[leg] = recovery.balance();
         if let Some(f) = first {
             return Err(f);
         }

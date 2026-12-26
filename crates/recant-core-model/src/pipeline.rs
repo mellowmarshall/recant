@@ -48,6 +48,8 @@ pub struct CycleSnap {
     pub mem_ticks: u8,
     /// Instructions retired in WB this cycle (0, 1, or 2).
     pub wb_ops: u8,
+    #[doc = "BURN instructions retired in WB, excluding attempts stopped at a horizon."]
+    pub wb_burns: u8,
     /// Register-file source uncomputes performed in WB this cycle.
     pub wb_uncomputes: u8,
     /// Number of live thread contexts held this cycle.
@@ -278,7 +280,7 @@ impl Core {
         limit: u64,
         mut retired: impl FnMut(usize, &Machine),
     ) -> Result<(), Violation> {
-        self.run_inner(limit, &mut retired, false, &mut |_| {})
+        self.run_inner(limit, &mut retired, false, &mut |_| Ok(()))
     }
 
     /// [`Core::run`], additionally invoking `on_cycle` with a [`CycleSnap`]
@@ -286,8 +288,20 @@ impl Core {
     pub fn run_observed(
         &mut self,
         limit: u64,
-        mut retired: impl FnMut(usize, &Machine),
+        retired: impl FnMut(usize, &Machine),
         mut on_cycle: impl FnMut(&CycleSnap),
+    ) -> Result<(), Violation> {
+        self.run_checked(limit, retired, |snap| {
+            on_cycle(snap);
+            Ok(())
+        })
+    }
+
+    pub(crate) fn run_checked(
+        &mut self,
+        limit: u64,
+        mut retired: impl FnMut(usize, &Machine),
+        mut on_cycle: impl FnMut(&CycleSnap) -> Result<(), Violation>,
     ) -> Result<(), Violation> {
         self.run_inner(limit, &mut retired, true, &mut on_cycle)
     }
@@ -297,7 +311,7 @@ impl Core {
         limit: u64,
         retired: &mut impl FnMut(usize, &Machine),
         observe: bool,
-        on_cycle: &mut impl FnMut(&CycleSnap),
+        on_cycle: &mut impl FnMut(&CycleSnap) -> Result<(), Violation>,
     ) -> Result<(), Violation> {
         let start = self.cycle;
         for th in &mut self.threads {
@@ -314,7 +328,7 @@ impl Core {
         &mut self,
         retired: &mut impl FnMut(usize, &Machine),
         observe: bool,
-        on_cycle: &mut impl FnMut(&CycleSnap),
+        on_cycle: &mut impl FnMut(&CycleSnap) -> Result<(), Violation>,
     ) -> Result<(), Violation> {
         let dual = self.pairing.is_some();
         loop {
@@ -334,7 +348,7 @@ impl Core {
         &mut self,
         retired: &mut impl FnMut(usize, &Machine),
         observe: bool,
-        on_cycle: &mut impl FnMut(&CycleSnap),
+        on_cycle: &mut impl FnMut(&CycleSnap) -> Result<(), Violation>,
     ) -> Result<(), Violation> {
         let dual = self.pairing.is_some();
         self.cycle += 1;
@@ -382,10 +396,13 @@ impl Core {
         }
         let last = self.stages.len() - 1;
         let second = if dual { self.lane2[last].take() } else { None };
+        let mut wb_burns = 0;
         if let Some(u) = self.stages[last].take() {
+            wb_burns += u8::from(matches!(u.ctrl, Instr::Burn { .. }));
             self.writeback(u, retired, second.as_ref())?;
         }
         if let Some(u) = second {
+            wb_burns += u8::from(matches!(u.ctrl, Instr::Burn { .. }));
             self.writeback(u, retired, None)?;
         }
         let live = (0..self.timing.threads).map(|t| {
@@ -421,10 +438,11 @@ impl Core {
                 ex_ops,
                 mem_ticks: (self.events.mem_ticks - mem_ticks_before) as u8,
                 wb_ops: (self.events.retired - retired_before) as u8,
+                wb_burns,
                 wb_uncomputes: (self.events.wb_uncomputes - wb_uncomputes_before) as u8,
                 live_contexts: live_count,
             };
-            on_cycle(&snap);
+            on_cycle(&snap)?;
         }
         Ok(())
     }

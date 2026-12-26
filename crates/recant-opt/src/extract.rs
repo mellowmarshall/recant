@@ -246,18 +246,21 @@ pub fn cheapest(g: &EGraph, vars: usize) -> Best {
     out
 }
 
-/// The best operand for the update `x op= old` from the class `root` of
-/// `g` (which holds `old`), in a module of `vars` store variables: `Drop`
-/// when the class's word leaves `x` as it is (`op` with it maps 1 to 1,
-/// which for `+= -= ^=` is 0 and for the rotations a multiple of 32);
-/// else the cheapest operand when it costs less than `old`; else `None`.
-pub fn best(g: &EGraph, root: Id, vars: usize, op: UpdateOp, old: &Expr) -> Option<Choice> {
+type BestTable = Vec<Option<(u32, usize, Expr)>>;
+
+fn best_with_table(
+    g: &EGraph,
+    root: Id,
+    cap: u32,
+    op: UpdateOp,
+    old: &Expr,
+    table: &mut Option<BestTable>,
+) -> Option<Choice> {
     if let Some(w) = g.facts(root).word
         && apply(op, 1, w) == 1
     {
         return Some(Choice::Drop);
     }
-    let cap = cost::update_cap(vars);
     let old_cost = cost::update_with_cap(cap, op, old);
     if old_cost == 0 {
         return None;
@@ -267,12 +270,12 @@ pub fn best(g: &EGraph, root: Id, vars: usize, op: UpdateOp, old: &Expr) -> Opti
     {
         return None;
     }
-    let best = cheapest_vec(g, cap);
+    let best = table.get_or_insert_with(|| cheapest_vec(g, cap));
     let cost = |e: &Expr, sz: usize| (cost::update_with_cap(cap, op, e), sz);
     let mut top = (old_cost, size(old));
     let mut out = None;
     for n in g.nodes(root) {
-        if let Some((t, sz)) = term_from_vec(g, &best, n) {
+        if let Some((t, sz)) = term_from_vec(g, best, n) {
             let k = cost(&t, sz);
             if k.0 < top.0 || (k.0 == top.0 && out.is_some() && k.1 < top.1) {
                 top = k;
@@ -281,4 +284,31 @@ pub fn best(g: &EGraph, root: Id, vars: usize, op: UpdateOp, old: &Expr) -> Opti
         }
     }
     out
+}
+
+/// The best operand for the update `x op= old` from the class `root` of
+/// `g` (which holds `old`), in a module of `vars` store variables: `Drop`
+/// when the class's word leaves `x` as it is (`op` with it maps 1 to 1,
+/// which for `+= -= ^=` is 0 and for the rotations a multiple of 32);
+/// else the cheapest operand when it costs less than `old`; else `None`.
+pub fn best(g: &EGraph, root: Id, vars: usize, op: UpdateOp, old: &Expr) -> Option<Choice> {
+    let cap = cost::update_cap(vars);
+    let mut table = None;
+    best_with_table(g, root, cap, op, old, &mut table)
+}
+
+/// Extract choices for multiple update operators sharing one saturated
+/// canonical e-graph, computing the per-class cheapest table at most once.
+pub(crate) fn best_many(
+    g: &EGraph,
+    root: Id,
+    vars: usize,
+    ops: &[UpdateOp],
+    old: &Expr,
+) -> Vec<Option<Choice>> {
+    let cap = cost::update_cap(vars);
+    let mut table = None;
+    ops.iter()
+        .map(|&op| best_with_table(g, root, cap, op, old, &mut table))
+        .collect()
 }

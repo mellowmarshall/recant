@@ -4,7 +4,7 @@
 use crate::cost;
 use crate::emit;
 use crate::pass::Place;
-use crate::pipeline;
+use crate::pipeline_flags::{self, FlagGuard};
 use recant_mir::ir::{Block, Expr, Instr, Link, Module, UpdateOp, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -316,10 +316,10 @@ fn try_fold_at(
 
 pub(crate) fn optimize_parked(
     m: &Module,
-    guard: Option<&pipeline::FlagGuard>,
+    guard: Option<&FlagGuard>,
     accept: &mut dyn FnMut(&Module, &Module) -> bool,
 ) -> (Module, usize) {
-    if pipeline::tracks_charge(m) && guard.is_none() {
+    if pipeline_flags::tracks_charge(m) && guard.is_none() {
         return (m.clone(), 0);
     }
     let Some(mut base) = cost::costed(m) else {
@@ -330,7 +330,7 @@ pub(crate) fn optimize_parked(
     for place in Place::all(m) {
         let blocks = place.of(&cur).blocks.len();
         for block in 0..blocks {
-            if pipeline::block_skips(&place.of(&cur).blocks[block]) {
+            if pipeline_flags::block_skips(&place.of(&cur).blocks[block]) {
                 continue;
             }
             let mut start_i = 0usize;

@@ -18,21 +18,20 @@
 //! leaves the others' places.
 
 use crate::cost::{self, Cost, Costed};
-use crate::egraph::EGraph;
 use crate::emit;
-use crate::extract::{self, Choice};
+use crate::extract::Choice;
 use crate::pass::Place;
-use crate::pipeline;
-use crate::rules::rules;
+use crate::pipeline_flags::{self, FlagGuard};
 use crate::sample;
-use crate::saturate::{self, Stop};
-use crate::shape::{Check, Shape};
+use crate::saturate::Stop;
+use crate::shape::Shape;
+use crate::updates_memo::{self, Found};
 use recant_mir::ir::{Expr, Instr, Module, UpdateOp, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 /// What the pass did with one update.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Saturated {
     /// The procedure's name.
     pub proc: String,
@@ -95,8 +94,6 @@ pub fn rewrite(
     at: usize,
     choice: &Choice,
 ) -> Option<Candidate> {
-    // the one block it changes is copied, and only for an update there;
-    // the others stay shared with `m`
     let mut out = m.clone();
     let old = place.of_mut(&mut out).blocks[k].body.get(at).cloned()?;
     let Instr::Update { op, dst, src, .. } = old else {
@@ -192,7 +189,19 @@ fn verdict(before: &Costed, agrees: bool, after: Option<&Costed>) -> Result<(), 
 /// [`optimize_with`] with no hook: the module, and what was done with each
 /// update. A module that is not well formed is given back as it is.
 pub fn optimize(m: &Module) -> (Module, Vec<Saturated>) {
-    run(m, None, &mut |_, _| {}, &mut |_, _| true)
+    run(m, None, &mut |_, _| {}, &mut |_, _| true, None)
+}
+
+/// [`optimize`] with an explicit worker-thread cap (`1` runs strictly
+/// serially; higher values parallelize unique canonical shape saturation).
+pub fn optimize_with_workers(m: &Module, workers: usize) -> (Module, Vec<Saturated>) {
+    run(
+        m,
+        None,
+        &mut |_, _| {},
+        &mut |_, _| true,
+        Some(workers.max(1)),
+    )
 }
 
 /// [`optimize`], showing `seen` every well-formed candidate module with
@@ -201,7 +210,7 @@ pub fn optimize_with(
     m: &Module,
     seen: &mut dyn FnMut(&Module, &Module),
 ) -> (Module, Vec<Saturated>) {
-    run(m, None, seen, &mut |_, _| true)
+    run(m, None, seen, &mut |_, _| true, None)
 }
 
 /// [`optimize`], keeping a candidate only when `accept` also takes it
@@ -210,7 +219,7 @@ pub fn optimize_checked(
     m: &Module,
     accept: &mut dyn FnMut(&Module, &Module) -> bool,
 ) -> (Module, Vec<Saturated>) {
-    run(m, None, &mut |_, _| {}, accept)
+    run(m, None, &mut |_, _| {}, accept, None)
 }
 
 /// [`optimize_checked`] for `crate::pipeline` (#26): a module with a park
@@ -219,47 +228,11 @@ pub fn optimize_checked(
 /// park flags at every barrier (`crate::pipeline::flags_kept`, #1049).
 pub(crate) fn optimize_parked(
     m: &Module,
-    guard: Option<&pipeline::FlagGuard>,
+    guard: Option<&FlagGuard>,
     accept: &mut dyn FnMut(&Module, &Module) -> bool,
+    workers: Option<usize>,
 ) -> (Module, Vec<Saturated>) {
-    run(m, guard, &mut |_, _| {}, accept)
-}
-
-/// What the pass found for an operand's shape (`crate::shape`): why
-/// saturation stopped, the e-graph's size, the choice, and the last
-/// sampled check, renamed, with its result.
-struct Found {
-    stop: Stop,
-    nodes: usize,
-    choice: Option<Choice>,
-    checked: Option<(Check, bool)>,
-}
-
-/// Saturation and extraction of the update `x op= e` in a module of
-/// `vars` store variables.
-fn saturated(op: UpdateOp, e: &Expr, vars: usize) -> Found {
-    if let Expr::Lit(k) = *e {
-        let choice = (recant_mir::eval::apply(op, 1, k) == 1).then_some(Choice::Drop);
-        return Found {
-            stop: Stop::Saturated,
-            nodes: 1,
-            choice,
-            checked: None,
-        };
-    }
-    let mut g = EGraph::new();
-    let root = g.add_expr(e);
-    let stop = saturate::saturate(&mut g, rules());
-    let choice = match stop {
-        Stop::Conflict => None,
-        _ => extract::best(&g, root, vars, op, e),
-    };
-    Found {
-        stop,
-        nodes: g.size(),
-        choice,
-        checked: None,
-    }
+    run(m, guard, &mut |_, _| {}, accept, workers)
 }
 
 /// [`agrees`] for candidate `c`, whose operand has shape `shape`: kept in
@@ -296,29 +269,28 @@ fn reads_preserved(place: Place, old: &Instr, choice: &Choice, main_borrowed: bo
 }
 
 /// The pass, with the hooks of [`optimize_with`] and [`optimize_checked`].
-/// Each operand's shape is saturated once, and its sampled check run once
-/// (`crate::shape`).
+/// Each canonical operand shape is saturated once (precomputed in parallel
+/// when above threshold), and candidate rewrites are applied in exact
+/// reverse-body order.
 fn run(
     m: &Module,
-    guard: Option<&pipeline::FlagGuard>,
+    guard: Option<&FlagGuard>,
     seen: &mut dyn FnMut(&Module, &Module),
     accept: &mut dyn FnMut(&Module, &Module) -> bool,
+    workers: Option<usize>,
 ) -> (Module, Vec<Saturated>) {
     let mut log = Vec::new();
-    // the pass models no park flags: a module that parks is given back as
-    // it is (#319), but by the pipeline's entry, which rewrites it while
-    // the park-flag check finds no fault (`crate::pipeline`, #26)
-    if pipeline::tracks_charge(m) && guard.is_none() {
+    if pipeline_flags::tracks_charge(m) && guard.is_none() {
         return (m.clone(), log);
     }
     let Some(mut before) = cost::costed(m) else {
         return (m.clone(), log);
     };
-    // the module the candidates rewrite, shared with `before`'s check
+    let shapes = updates_memo::precompute_shapes(m, workers);
     let mut cur = Arc::new(m.clone());
     let mut sweep = Sweep {
         vars: m.vars.len(),
-        shapes: HashMap::new(),
+        shapes,
         log: &mut log,
         seen,
         accept,
@@ -369,31 +341,34 @@ impl Sweep<'_> {
     fn place(
         &mut self,
         place: Place,
-        guard: Option<(&pipeline::FlagGuard, bool)>,
+        guard: Option<(&FlagGuard, bool)>,
         cur: &mut Arc<Module>,
         before: &mut Costed,
         mut snapshot: Option<&mut Option<(Arc<Module>, Costed)>>,
     ) -> bool {
         let mut deferred = false;
         for k in 0..place.of(cur).blocks.len() {
-            if pipeline::block_skips(&place.of(cur).blocks[k]) {
+            if pipeline_flags::block_skips(&place.of(cur).blocks[k]) {
                 continue;
             }
             for at in (0..place.of(cur).blocks[k].body.len()).rev() {
-                let Some(Instr::Update { op, e, .. }) =
-                    place.of(cur).blocks[k].body.get(at).cloned()
-                else {
-                    continue;
+                let (op, e) = match place.of(cur).blocks[k].body.get(at) {
+                    Some(Instr::Update { op, e, .. })
+                        if !matches!(e, Expr::Val(_)) && !e.can_assert() =>
+                    {
+                        (*op, e.clone())
+                    }
+                    _ => continue,
                 };
-                if matches!(e, Expr::Val(_)) || e.can_assert() {
-                    continue;
-                }
                 let shape = Shape::of(&e);
                 let vars = self.vars;
                 let found = self
                     .shapes
                     .entry((op, shape.expr.clone()))
-                    .or_insert_with(|| saturated(op, &shape.expr, vars));
+                    .or_insert_with(|| match shape.expr {
+                        Expr::Lit(k) => updates_memo::literal_found(op, k),
+                        _ => updates_memo::saturate_one(op, &shape.expr, vars),
+                    });
                 let (stop, nodes) = (found.stop, found.nodes);
                 let choice = found.choice.as_ref().map(|c| shape.back(c));
                 let mut entry = Saturated {
@@ -409,7 +384,6 @@ impl Sweep<'_> {
                     accepted: false,
                 };
                 let cand = choice.as_ref().and_then(|c| rewrite(cur, place, k, at, c));
-                // costed once: `None` exactly where it is not well formed
                 if let Some(c) = cand
                     && let Some((after, chk)) = before.changed_checked(&c.module, c.place)
                 {

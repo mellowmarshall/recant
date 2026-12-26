@@ -59,21 +59,62 @@ pub struct Shape {
     names: Vec<Value>,
 }
 
+fn intern_value(names: &mut Vec<Value>, v: Value) -> Value {
+    if let Some(pos) = names.iter().position(|&seen| seen == v) {
+        Value(pos as u32)
+    } else {
+        let id = names.len() as u32;
+        names.push(v);
+        Value(id)
+    }
+}
+
+fn canon_expr(e: &Expr, names: &mut Vec<Value>) -> Expr {
+    match e {
+        Expr::Lit(k) => Expr::Lit(*k),
+        Expr::Val(v) => Expr::Val(intern_value(names, *v)),
+        Expr::Bin(op, a, b) => Expr::Bin(
+            *op,
+            Box::new(canon_expr(a, names)),
+            Box::new(canon_expr(b, names)),
+        ),
+        Expr::Not(a) => Expr::Not(Box::new(canon_expr(a, names))),
+        Expr::Shift(op, a, k) => Expr::Shift(*op, Box::new(canon_expr(a, names)), *k),
+        Expr::Wide(lane, args) => Expr::Wide(
+            *lane,
+            Box::new(args.each_ref().map(|a| canon_expr(a, names))),
+        ),
+    }
+}
+
+fn instantiate_expr(names: &[Value], e: &Expr) -> Expr {
+    match e {
+        Expr::Lit(k) => Expr::Lit(*k),
+        Expr::Val(v) => {
+            let idx = v.0 as usize;
+            debug_assert!(idx < names.len(), "{v:?} unmapped");
+            Expr::Val(names.get(idx).copied().unwrap_or(*v))
+        }
+        Expr::Bin(op, a, b) => Expr::Bin(
+            *op,
+            Box::new(instantiate_expr(names, a)),
+            Box::new(instantiate_expr(names, b)),
+        ),
+        Expr::Not(a) => Expr::Not(Box::new(instantiate_expr(names, a))),
+        Expr::Shift(op, a, k) => Expr::Shift(*op, Box::new(instantiate_expr(names, a)), *k),
+        Expr::Wide(lane, args) => Expr::Wide(
+            *lane,
+            Box::new(args.each_ref().map(|a| instantiate_expr(names, a))),
+        ),
+    }
+}
+
 impl Shape {
     /// The shape of `e`.
     pub fn of(e: &Expr) -> Shape {
         let mut names: Vec<Value> = Vec::new();
-        e.each_value(&mut |v| {
-            if !names.contains(&v) {
-                names.push(v);
-            }
-        });
-        let mut shape = Shape {
-            expr: e.clone(),
-            names,
-        };
-        emit::rename_expr(&shape.to(), &mut shape.expr);
-        shape
+        let expr = canon_expr(e, &mut names);
+        Shape { expr, names }
     }
 
     /// The renaming: each value of the operand to its name.
@@ -130,15 +171,7 @@ impl Shape {
     pub fn back(&self, c: &Choice) -> Choice {
         match c {
             Choice::Drop => Choice::Drop,
-            Choice::Operand(t) => {
-                let from: HashMap<Value, Value> =
-                    self.to().into_iter().map(|(v, i)| (i, v)).collect();
-                // a choice reads only the shape's own values (#254 review)
-                t.each_value(&mut |v| debug_assert!(from.contains_key(&v), "{v:?} unmapped"));
-                let mut t = t.clone();
-                emit::rename_expr(&from, &mut t);
-                Choice::Operand(t)
-            }
+            Choice::Operand(t) => Choice::Operand(instantiate_expr(&self.names, t)),
         }
     }
 }

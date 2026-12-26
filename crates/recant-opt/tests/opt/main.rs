@@ -7,6 +7,7 @@ mod contract;
 mod flags_fallback;
 mod fold;
 mod order;
+mod par_determinism;
 mod pebble;
 mod pebble_calibrated;
 mod pebble_calls;

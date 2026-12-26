@@ -4,15 +4,16 @@
 //! when the module's cost drops (`crate::cost::Cost::improves`).
 
 mod memo;
+mod par;
 
-use crate::cost::{self, Cost, Costed};
+use crate::cost::{self, Cost};
 use crate::emit;
-use crate::pipeline;
+use crate::pipeline_flags::{self, FlagGuard};
 use crate::region::{self, Region};
-use crate::sample;
 use crate::serial;
 use crate::synth::{self, Step};
-use memo::SynthMemo;
+use memo::{AgreesMemo, SynthMemo};
+use par::{MAX_COST_BATCH, PreparedRegion};
 use recant_mir::ir::{Instr, Module, Proc, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -87,7 +88,7 @@ pub struct Candidate {
 }
 
 /// What the pass did with one region.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rewrite {
     /// The procedure's name.
     pub proc: String,
@@ -125,22 +126,17 @@ fn max_value(p: &Proc) -> u32 {
     top
 }
 
-/// The candidate of `method` that replaces region `r` of `place` in `m`
-/// by `steps`: their instructions define fresh values, and the rest of
-/// the block reads each slot's last value.
-/// Not guarded against park flags: it makes what it is asked for, and
-/// only the optimizers (`optimize`, `optimize_with`, `optimize_checked`)
-/// refuse a module that parks.
-pub fn rewrite(
+pub(super) fn rewrite_from_max(
     m: &Module,
     place: Place,
     r: &Region,
     method: Method,
     steps: &[Step],
+    max_val: u32,
 ) -> Option<Candidate> {
     let mut out = m.clone();
     let p = place.of_mut(&mut out);
-    let mut next = max_value(p);
+    let mut next = max_val;
     let mut overflow = false;
     let mut fresh = || match next.checked_add(1) {
         Some(v) => {
@@ -163,7 +159,6 @@ pub fn rewrite(
         .filter(|(a, b)| a != b)
         .map(|(a, b)| (*a, *b))
         .collect();
-    // the one block it changes is copied; the others stay shared with `m`
     let b = Arc::make_mut(&mut p.blocks[r.block]);
     let at = r.start + code.len();
     b.body.splice(r.start..r.end, code.iter().cloned());
@@ -174,6 +169,22 @@ pub fn rewrite(
         code,
         ends,
     })
+}
+
+/// The candidate of `method` that replaces region `r` of `place` in `m`
+/// by `steps`: their instructions define fresh values, and the rest of
+/// the block reads each slot's last value.
+/// Not guarded against park flags: it makes what it is asked for, and
+/// only the optimizers (`optimize`, `optimize_with`, `optimize_checked`)
+/// refuse a module that parks.
+pub fn rewrite(
+    m: &Module,
+    place: Place,
+    r: &Region,
+    method: Method,
+    steps: &[Step],
+) -> Option<Candidate> {
+    rewrite_from_max(m, place, r, method, steps, max_value(place.of(m)))
 }
 
 /// The candidates for region `r` of `place` in `m`.
@@ -228,6 +239,20 @@ pub fn optimize(m: &Module) -> (Module, Vec<Rewrite>) {
     optimize_with(m, &mut |_, _| {})
 }
 
+/// [`optimize`] with an explicit worker-thread cap (`1` runs strictly
+/// serially; higher values parallelize region discovery, synthesis, and
+/// prefix candidate costing while preserving identical output).
+pub fn optimize_with_workers(m: &Module, workers: usize) -> (Module, Vec<Rewrite>) {
+    run(
+        m,
+        &[],
+        None,
+        &mut |_, _| {},
+        &mut |_, _| true,
+        Some(workers.max(1)),
+    )
+}
+
 /// [`optimize`], keeping a candidate only when `accept` also takes it
 /// (given the module it rewrites); the next cheapest that improves is
 /// tried when it does not. `recant ... --opt` passes the `rewrite`
@@ -236,7 +261,7 @@ pub fn optimize_checked(
     m: &Module,
     accept: &mut dyn FnMut(&Module, &Candidate) -> bool,
 ) -> (Module, Vec<Rewrite>) {
-    run(m, &[], None, &mut |_, _| {}, accept)
+    run(m, &[], None, &mut |_, _| {}, accept, None)
 }
 
 /// [`optimize`] under `main`'s entry contract: bit `r` of variable `s` is
@@ -256,7 +281,7 @@ pub fn optimize_under_checked(
     zero: &[u32],
     accept: &mut dyn FnMut(&Module, &Candidate) -> bool,
 ) -> (Module, Vec<Rewrite>) {
-    run(m, zero, None, &mut |_, _| {}, accept)
+    run(m, zero, None, &mut |_, _| {}, accept, None)
 }
 
 /// [`optimize_under_checked`] for `crate::pipeline` (#26): a module with
@@ -266,10 +291,11 @@ pub fn optimize_under_checked(
 pub(crate) fn optimize_parked(
     m: &Module,
     zero: &[u32],
-    guard: Option<&pipeline::FlagGuard>,
+    guard: Option<&FlagGuard>,
     accept: &mut dyn FnMut(&Module, &Candidate) -> bool,
+    workers: Option<usize>,
 ) -> (Module, Vec<Rewrite>) {
-    run(m, zero, guard, &mut |_, _| {}, accept)
+    run(m, zero, guard, &mut |_, _| {}, accept, workers)
 }
 
 /// [`optimize`], showing `seen` every candidate with the module it
@@ -278,7 +304,7 @@ pub fn optimize_with(
     m: &Module,
     seen: &mut dyn FnMut(&Module, &Candidate),
 ) -> (Module, Vec<Rewrite>) {
-    run(m, &[], None, seen, &mut |_, _| true)
+    run(m, &[], None, seen, &mut |_, _| true, None)
 }
 
 /// The acceptance rule on one region's candidates, each with its
@@ -322,67 +348,84 @@ pub fn pick<T>(
 fn run(
     m: &Module,
     zero: &[u32],
-    guard: Option<&pipeline::FlagGuard>,
+    guard: Option<&FlagGuard>,
     seen: &mut dyn FnMut(&Module, &Candidate),
     accept: &mut dyn FnMut(&Module, &Candidate) -> bool,
+    workers: Option<usize>,
 ) -> (Module, Vec<Rewrite>) {
-    // the pass models no park flags: a module that parks is given back as
-    // it is (#319), but by the pipeline's entry, which rewrites it while
-    // the park-flag check finds no fault (`crate::pipeline`, #26)
-    if pipeline::tracks_charge(m) && guard.is_none() {
+    if pipeline_flags::tracks_charge(m) && guard.is_none() {
         return (m.clone(), Vec::new());
     }
     let mut log = Vec::new();
     let Some(mut base) = cost::costed(m) else {
         return (m.clone(), log);
     };
-    // the module the candidates rewrite, shared with `base`'s check
-    let mut cur = Arc::new(m.clone());
+    let total_module_blocks: usize = Place::all(m).iter().map(|p| p.of(m).blocks.len()).sum();
+    let regions_by_place = par::find_all_regions(m, zero, workers);
     let mut synth_memo = SynthMemo::default();
-    for place in Place::all(m) {
-        let z = if place == Place::Main { zero } else { &[] };
-        let regions =
-            region::find_under_eligible(place.of(&cur), cur.vars.len(), z, pipeline::block_skips);
-        for r in regions.into_iter().rev() {
-            let before = base.cost;
-            let (mut all, aligned) = synth_memo.candidates(&cur, place, &r);
-            all.iter().for_each(|c| seen(&cur, c));
-            let old = &place.of(&cur).blocks[r.block].body[r.start..r.end];
-            let (i, o) = (&r.inputs, &r.outputs);
-            let (picked, accepted) = {
-                let scored: Vec<(usize, Costed, recant_mir::wf::Checked<'_>)> = all
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(idx, c)| {
-                        base.changed_checked(&c.module, place)
-                            .map(|(k, chk)| (idx, k, chk))
-                    })
-                    .collect();
-                let (best, accepted) = pick(
-                    scored,
-                    |(_, k, _)| k.cost,
-                    &before,
-                    &mut |(idx, _, _)| {
-                        let c = &all[*idx];
-                        sample::agrees_under(i, o, old, &c.code, &c.ends, &r.zero)
-                    },
-                    &mut |(idx, _, chk)| {
-                        guard.is_none_or(|g| g.allows(chk, place)) && accept(&cur, &all[*idx])
-                    },
-                );
-                (best.map(|(idx, k, _)| (idx, k)), accepted)
-            };
-            log.push(Rewrite {
-                proc: place.of(&cur).name.clone(),
-                aligned,
-                region: r,
-                before,
-                best: picked.as_ref().map(|(idx, k)| (all[*idx].method, k.cost)),
-                accepted,
-            });
-            if let (true, Some((idx, k))) = (accepted, picked) {
-                cur = all.swap_remove(idx).module;
-                base = k;
+    synth_memo.precompute_regions(&regions_by_place, workers);
+    let mut agrees_memo = AgreesMemo::default();
+    let mut cur = Arc::new(m.clone());
+    for (place, mut regions) in regions_by_place {
+        regions.reverse();
+        let mut place_max = max_value(place.of(&cur));
+        let mut pos = 0usize;
+        while pos < regions.len() {
+            let mut batch: Vec<PreparedRegion> = Vec::new();
+            let mut scan = pos;
+            while scan < regions.len() && batch.len() < MAX_COST_BATCH {
+                let r = &regions[scan];
+                let (cands, aligned) = synth_memo.candidates_with_max(&cur, place, r, place_max);
+                let old = &place.of(&cur).blocks[r.block].body[r.start..r.end];
+                let cannot_improve = par::region_cannot_improve(old, r, &cands);
+                batch.push(PreparedRegion {
+                    region: r.clone(),
+                    cands,
+                    aligned,
+                });
+                scan += 1;
+                if !cannot_improve {
+                    break;
+                }
+            }
+            let scored_batch =
+                par::score_batch(&batch, &base, guard, place, total_module_blocks, workers);
+            for (mut item, scored) in batch.into_iter().zip(scored_batch) {
+                let before = base.cost;
+                let r = item.region;
+                item.cands.iter().for_each(|c| seen(&cur, c));
+                let old = &place.of(&cur).blocks[r.block].body[r.start..r.end];
+                let (i, o) = (&r.inputs, &r.outputs);
+                let (picked, accepted) = {
+                    let (best, accepted) = pick(
+                        scored,
+                        |(_, k, _)| k.cost,
+                        &before,
+                        &mut |(idx, _, _)| {
+                            let c = &item.cands[*idx];
+                            agrees_memo.agrees_under(i, o, old, &c.code, &c.ends, &r.zero)
+                        },
+                        &mut |(idx, _, guard_ok)| *guard_ok && accept(&cur, &item.cands[*idx]),
+                    );
+                    (best.map(|(idx, k, _)| (idx, k)), accepted)
+                };
+                log.push(Rewrite {
+                    proc: place.of(&cur).name.clone(),
+                    aligned: item.aligned,
+                    region: r,
+                    before,
+                    best: picked
+                        .as_ref()
+                        .map(|(idx, k)| (item.cands[*idx].method, k.cost)),
+                    accepted,
+                });
+                pos += 1;
+                if let (true, Some((idx, k))) = (accepted, picked) {
+                    cur = item.cands.swap_remove(idx).module;
+                    base = k;
+                    place_max = max_value(place.of(&cur));
+                    break;
+                }
             }
         }
     }

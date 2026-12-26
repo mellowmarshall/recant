@@ -1,4 +1,6 @@
-use crate::compile_par::{CountedBlock, count_all, emit_all_writing, target_zs};
+use crate::compile_par::{
+    CountedBlock, count_all_with, emit_all_writing, emit_all_writing_with, target_zs,
+};
 use crate::emitted::Emitted;
 use crate::far::{self, Far};
 use crate::flow::{Graph, ProcCode};
@@ -112,17 +114,41 @@ fn emit_fast(
     graphs: &[Graph],
     layout: Layout,
     ranged: ranges::Under<'_>,
+    workers: Option<usize>,
 ) -> Result<(Emitted, Long), Error> {
     let none = Far::new();
-    let first = emit_all_writing(codes, graphs, layout, (&none, long::NONE), ranged, 0)?;
+    let first = emit_all_writing_with(
+        codes,
+        graphs,
+        layout,
+        (&none, long::NONE),
+        ranged,
+        0,
+        workers,
+    )?;
     let (add_far, add_long) = long::check_grows_emitted(&first, &none, long::NONE)?;
     if add_far.is_empty() && add_long.is_empty() {
         return Ok((first, Long::new()));
     }
-    let (counted, _) = count_all(codes, graphs, layout, (&add_far, &add_long), ranged)?;
+    let (counted, _) = count_all_with(
+        codes,
+        graphs,
+        layout,
+        (&add_far, &add_long),
+        ranged,
+        workers,
+    )?;
     let (far, long, est_len) =
         converge_counted(codes, graphs, layout, ranged, counted, add_far, add_long)?;
-    let out = emit_all_writing(codes, graphs, layout, (&far, &long), ranged, est_len)?;
+    let out = emit_all_writing_with(
+        codes,
+        graphs,
+        layout,
+        (&far, &long),
+        ranged,
+        est_len,
+        workers,
+    )?;
     Ok((out, long))
 }
 
@@ -135,6 +161,20 @@ pub(crate) fn compile_ranged(
         Vec<Vec<ranges::ExprFact>>,
         Vec<ranges::Called>,
     )>,
+) -> Result<Compiled, Error> {
+    compile_ranged_with_workers(c, msize, zero, forged, None)
+}
+
+pub(crate) fn compile_ranged_with_workers(
+    c: &Checked,
+    msize: u32,
+    zero: &[u32],
+    forged: Option<(
+        ranges::Ranged,
+        Vec<Vec<ranges::ExprFact>>,
+        Vec<ranges::Called>,
+    )>,
+    workers: Option<usize>,
 ) -> Result<Compiled, Error> {
     let m = c.module();
     let n = m.vars.len();
@@ -182,14 +222,14 @@ pub(crate) fn compile_ranged(
     let mem = |l: Layout| Ok(l.with_memory(msize, parks)?.with_stops(stops));
     if let Ok(l) = Layout::registers(n) {
         let l = mem(l)?;
-        match emit_fast(&codes, &graphs, l, ranged) {
+        match emit_fast(&codes, &graphs, l, ranged, workers) {
             Err(Error::TooManyTemporaries { .. }) => {}
             Err(e) => return Err(e),
             Ok(e) => return finish_compiled(l, e),
         }
         if let Some(l) = scratch::layout(m, msize) {
             let c = mem(l).and_then(|l| {
-                emit_fast(&codes, &graphs, l, ranged).and_then(|e| finish_compiled(l, e))
+                emit_fast(&codes, &graphs, l, ranged, workers).and_then(|e| finish_compiled(l, e))
             });
             match c {
                 Ok(c) if scratch::plain(&c.program) => return Ok(c),
@@ -202,7 +242,15 @@ pub(crate) fn compile_ranged(
         let first_l = mem(Layout::spilled_for_min(m, 0, min_res)?)?;
         let none = Far::new();
         if total_blocks <= 128 {
-            let first = emit_all_writing(&codes, &graphs, first_l, (&none, long::NONE), ranged, 0)?;
+            let first = emit_all_writing_with(
+                &codes,
+                &graphs,
+                first_l,
+                (&none, long::NONE),
+                ranged,
+                0,
+                workers,
+            )?;
             let slots = first.slots;
             let l = first_l.with_slots(slots)?;
             let main_calls = codes.first().is_some_and(|(_, mc)| {
@@ -234,8 +282,14 @@ pub(crate) fn compile_ranged(
                 }
             }
         }
-        let (mut counted, slots) =
-            count_all(&codes, &graphs, first_l, (&none, long::NONE), ranged)?;
+        let (mut counted, slots) = count_all_with(
+            &codes,
+            &graphs,
+            first_l,
+            (&none, long::NONE),
+            ranged,
+            workers,
+        )?;
         let l = first_l.with_slots(slots)?;
         if slots > 0
             && first_l.stack_start() == 0
@@ -262,7 +316,8 @@ pub(crate) fn compile_ranged(
         }
         let (far, long, est_len) =
             converge_counted(&codes, &graphs, l, ranged, counted, Far::new(), Long::new())?;
-        let out = emit_all_writing(&codes, &graphs, l, (&far, &long), ranged, est_len)?;
+        let out =
+            emit_all_writing_with(&codes, &graphs, l, (&far, &long), ranged, est_len, workers)?;
         assert_eq!(out.slots, slots, "the frame changed the code");
         finish_compiled(l, (out, long))
     };

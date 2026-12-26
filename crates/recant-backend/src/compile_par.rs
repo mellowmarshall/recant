@@ -190,6 +190,13 @@ fn merge_emitted(layout: Layout, chunks: Vec<Emitted>) -> Emitted {
     all
 }
 
+pub(crate) fn effective_workers(total_blocks: usize, workers_override: Option<usize>) -> usize {
+    match workers_override {
+        Some(w) => w.clamp(1, MAX_PAR_WORKERS).min(total_blocks.max(1)),
+        None => par_workers(total_blocks),
+    }
+}
+
 pub(crate) fn emit_all_writing(
     codes: &[(Target, Cow<'_, Proc>)],
     graphs: &[Graph],
@@ -198,8 +205,20 @@ pub(crate) fn emit_all_writing(
     ranged: ranges::Under<'_>,
     est_len: u32,
 ) -> Result<Emitted, Error> {
+    emit_all_writing_with(codes, graphs, layout, far, ranged, est_len, None)
+}
+
+pub(crate) fn emit_all_writing_with(
+    codes: &[(Target, Cow<'_, Proc>)],
+    graphs: &[Graph],
+    layout: Layout,
+    far: (&Far, &Long),
+    ranged: ranges::Under<'_>,
+    est_len: u32,
+    workers_override: Option<usize>,
+) -> Result<Emitted, Error> {
     let total_blocks: usize = graphs.iter().map(|g| g.order().len()).sum();
-    let workers = par_workers(total_blocks);
+    let workers = effective_workers(total_blocks, workers_override);
     if workers <= 1 {
         let mut all = Emitted::default();
         let cap = (est_len as usize).saturating_mul(26).max(256);
@@ -272,15 +291,16 @@ fn count_bucket(
     Ok((out, max_slots))
 }
 
-pub(crate) fn count_all(
+pub(crate) fn count_all_with(
     codes: &[(Target, Cow<'_, Proc>)],
     graphs: &[Graph],
     layout: Layout,
     far: (&Far, &Long),
     ranged: ranges::Under<'_>,
+    workers_override: Option<usize>,
 ) -> Result<(Vec<Vec<CountedBlock>>, u32), Error> {
     let total_blocks: usize = graphs.iter().map(|g| g.order().len()).sum();
-    let workers = par_workers(total_blocks);
+    let workers = effective_workers(total_blocks, workers_override);
     if workers <= 1 {
         let mut counted = Vec::with_capacity(codes.len());
         let mut max_slots = 0u32;

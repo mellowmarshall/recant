@@ -1,6 +1,7 @@
 //! Consolidated integration tests for `recant-backend`.
 
 mod andn;
+mod bounds_guard;
 mod branch_opt;
 mod cond_xordiff;
 mod count;

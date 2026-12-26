@@ -2,6 +2,7 @@
 
 mod asm_errors;
 mod asm_expr;
+mod checkpoint;
 mod cli_harness;
 mod cli_json_disasm;
 mod cli_round_trip;
@@ -43,4 +44,5 @@ mod profile;
 mod programs;
 mod spec_examples;
 mod step_fast;
+mod trace_diff;
 mod vm_fast_parity;

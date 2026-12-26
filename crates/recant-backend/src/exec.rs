@@ -219,6 +219,11 @@ impl Compiled {
                 at += r.code.iter().flat_map(|c| c.lines()).count() as u32;
             }
         }
+        for (label, &pc) in &self.program.labels {
+            if crate::bounds_guard::is_shared_trap_label(label) {
+                out.insert(pc);
+            }
+        }
         out
     }
 

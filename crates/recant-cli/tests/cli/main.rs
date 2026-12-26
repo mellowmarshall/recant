@@ -134,6 +134,7 @@ mod man_page_parity;
 mod narrow_contracts;
 mod native_run;
 mod netlist;
+mod netlist_optical;
 mod onnx;
 mod opt;
 mod opt_certify_incremental;

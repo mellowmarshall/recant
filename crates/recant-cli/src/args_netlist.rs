@@ -4,37 +4,66 @@
 
 use recant_netlist::verilog::is_top_module_name;
 
-/// Usage line for `recant --help`.
-pub const USAGE: &str = "  recant netlist FILE.rc [--width W] [--zero v1,v2] [--top NAME] [--verify] [--json] [-o OUT.v]\n";
+#[doc = "Usage line for `recant --help`."]
+pub const USAGE: &str = "  recant netlist FILE.rc [--target cmos|optical] [--width W] [--zero v1,v2] [--top NAME] [--verify] [--json] [-o OUT]\n";
 
-/// Flags accepted by `recant netlist`; a trailing `=` marks a value flag.
-pub const FLAGS: &[&str] = &["--width=", "--zero=", "--top=", "--verify", "--json", "-o="];
+#[doc = "Flags accepted by `recant netlist`; a trailing `=` marks a value flag."]
+pub const FLAGS: &[&str] = &[
+    "--target=",
+    "--width=",
+    "--zero=",
+    "--top=",
+    "--verify",
+    "--json",
+    "-o=",
+];
 
-/// Parsed `recant netlist` command.
+#[doc = "Netlist synthesis target backend."]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Target {
+    #[doc = "Scheduled 2LAL CMOS structural Verilog (default)."]
+    #[default]
+    Cmos,
+    #[doc = "Optical/photonic Clements rectangular MZI mesh."]
+    Optical,
+}
+
+#[doc = "Parsed `recant netlist` command."]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NetlistCmd {
-    /// Input `.rc` source path.
+    #[doc = "Input `.rc` source path."]
     pub file: String,
-    /// Word width in bits (`1..=32`, default `32`).
+    #[doc = "Synthesis target (`cmos` or `optical`)."]
+    pub target: Target,
+    #[doc = "Word width in bits (`1..=32`, default `32`)."]
     pub width: usize,
-    /// Store variables fixed to 0 at start (ancillas).
+    #[doc = "Store variables fixed to 0 at start (ancillas)."]
     pub zero: Vec<String>,
-    /// Optional explicit Verilog top module name (defaults to file stem).
+    #[doc = "Optional explicit top module name (defaults to file stem)."]
     pub top: Option<String>,
-    /// Verify forward and reverse netlist outputs against `// run:` vectors.
+    #[doc = "Verify forward and reverse netlist outputs against `// run:` vectors."]
     pub verify: bool,
-    /// Emit one `recant.netlist.v1` JSON object on stdout.
+    #[doc = "Emit one structured JSON object on stdout."]
     pub json: bool,
-    /// Optional output `.v` file path (defaults to stdout).
+    #[doc = "Optional output file path (defaults to stdout)."]
     pub out: Option<String>,
 }
 
-/// Build a [`NetlistCmd`] from its input file and parsed flag values.
+#[doc = "Build a [`NetlistCmd`] from its input file and parsed flag values."]
 pub fn parse<'a>(
     file: String,
     get: &impl Fn(&str) -> Option<Option<&'a str>>,
     val: &impl Fn(&str) -> Option<&'a str>,
 ) -> Result<NetlistCmd, String> {
+    let target = match val("--target") {
+        None | Some("cmos") => Target::Cmos,
+        Some("optical") => Target::Optical,
+        Some(other) => {
+            return Err(format!(
+                "--target: unknown target {other:?} (expected cmos or optical)"
+            ));
+        }
+    };
     let width = match val("--width") {
         Some(raw) => {
             if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
@@ -83,6 +112,7 @@ pub fn parse<'a>(
     };
     Ok(NetlistCmd {
         file,
+        target,
         width,
         zero,
         top,

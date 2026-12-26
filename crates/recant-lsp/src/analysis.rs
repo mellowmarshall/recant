@@ -281,23 +281,19 @@ impl Analysis {
                 .fields(file, index.checked_sub(2)?, token.span.start)?
                 .find(|field| field.symbol.name == token.text),
             Some("call" | "uncall") if !qualified_member && !receiver => {
-                self.named_matching(file, token.span.start, &token.text, |s| {
-                    matches!(s.class, Class::Procedure | Class::Law | Class::Proof)
-                })
+                self.named_matching(file, token.span.start, &token.text, Symbol::callable)
             }
             Some("cant" | "recant")
                 if recant_syntax::edition::is_modern(tokens) && !qualified_member && !receiver =>
             {
-                self.named_matching(file, token.span.start, &token.text, |s| {
-                    matches!(s.class, Class::Procedure | Class::Law | Class::Proof)
-                })
+                self.named_matching(file, token.span.start, &token.text, Symbol::callable)
             }
             Some("for")
                 if index >= 3
                     && tokens[index - 3].text == "proof"
                     && tokens[index - 2].kind == Kind::Identifier =>
             {
-                self.named(file, token.span.start, &token.text, Some(Class::Procedure))
+                self.named_matching(file, token.span.start, &token.text, Symbol::callable)
             }
             Some("as") => self.named(file, token.span.start, &token.text, Some(Class::TypeAlias)),
             Some("trait") => self.named(file, token.span.start, &token.text, Some(Class::Trait)),

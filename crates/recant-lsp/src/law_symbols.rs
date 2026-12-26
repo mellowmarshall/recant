@@ -47,6 +47,14 @@ impl Index<'_> {
                 }
             }
         }
+        if let Some(clause) = node
+            .kids
+            .iter()
+            .rev()
+            .find(|child| matches!(child.rule, Rule::EffectClause | Rule::ContractClause))
+        {
+            symbol.signature.end = self.tokens[clause.end - 1].span.end;
+        }
         crate::const_generics::index(node, self.tokens, symbol.span, &mut self.symbols);
         self.symbols.push(symbol);
         if let Some(body) = node.kids.iter().find(|n| n.rule == Rule::Statements) {

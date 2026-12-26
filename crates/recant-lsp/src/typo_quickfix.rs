@@ -40,28 +40,48 @@ pub(crate) fn fix(
         Code::UnknownField => owned.collect(),
         _ => visible.collect(),
     };
-    let limit = if typo.len() <= 3 { 1 } else { 2 };
-    let mut ranked: Vec<(usize, &str)> = symbols
+    let names = symbols
         .into_iter()
-        .filter(|symbol| wanted(symbol) && !symbol.name.starts_with('$'))
-        .map(|symbol| (distance(typo, &symbol.name), symbol.name.as_str()))
-        .filter(|(distance, _)| (1..=limit).contains(distance))
+        .filter(|symbol| wanted(symbol))
+        .map(|s| s.name.as_str());
+    Some(replacements(typo, report.span, names, code))
+}
+
+pub(crate) fn replacements<'a>(
+    typo: &str,
+    span: Span,
+    names: impl Iterator<Item = &'a str>,
+    code: Code,
+) -> Vec<(String, Span, String)> {
+    let trait_name = code == Code::UnknownTrait;
+    let limit = if typo.len() <= 3 && !trait_name { 1 } else { 2 };
+    let mut ranked: Vec<_> = names
+        .filter(|name| {
+            *name != typo && !name.starts_with('$') && name.len().abs_diff(typo.len()) <= limit
+        })
+        .map(|name| {
+            let edits = if trait_name && name.eq_ignore_ascii_case(typo) {
+                0
+            } else {
+                distance(typo, name)
+            };
+            (edits, name)
+        })
+        .filter(|(edits, _)| *edits <= limit)
         .collect();
-    ranked.sort();
+    ranked.sort_unstable();
     ranked.dedup();
-    Some(
-        ranked
-            .into_iter()
-            .take(CHECKED)
-            .map(|(_, name)| {
-                (
-                    format!("Replace `{typo}` with `{name}`"),
-                    report.span,
-                    name.to_owned(),
-                )
-            })
-            .collect(),
-    )
+    ranked
+        .into_iter()
+        .take(CHECKED)
+        .map(|(_, name)| {
+            (
+                format!("Replace `{typo}` with `{name}`"),
+                span,
+                name.to_owned(),
+            )
+        })
+        .collect()
 }
 
 fn identifier(text: &str) -> bool {
@@ -72,27 +92,31 @@ fn identifier(text: &str) -> bool {
         && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
-#[doc = "The optimal string alignment distance: an adjacent transposition is one edit."]
-fn distance(a: &str, b: &str) -> usize {
-    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
-    let mut rows = vec![vec![0usize; b.len() + 1]; a.len() + 1];
-    for (i, row) in rows.iter_mut().enumerate() {
-        row[0] = i;
+/// Optimal string alignment for ASCII identifiers. Only distances up to two
+/// can produce suggestions, so keep the two preceding rows and a narrow band.
+pub(crate) fn distance(a: &str, b: &str) -> usize {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len().abs_diff(b.len()) > 2 {
+        return 3;
     }
-    for (j, cell) in rows[0].iter_mut().enumerate() {
-        *cell = j;
-    }
+    let mut previous: Vec<_> = (0..=b.len()).collect();
+    let mut older = vec![3; b.len() + 1];
+    let mut row = vec![3; b.len() + 1];
     for i in 1..=a.len() {
-        for j in 1..=b.len() {
+        let first = i.saturating_sub(2).max(1);
+        row[first - 1] = i.min(3);
+        for j in first..=b.len().min(i + 2) {
             let cost = usize::from(a[i - 1] != b[j - 1]);
-            let mut best = (rows[i - 1][j] + 1)
-                .min(rows[i][j - 1] + 1)
-                .min(rows[i - 1][j - 1] + cost);
+            let mut best = (previous[j] + 1)
+                .min(row[j - 1] + 1)
+                .min(previous[j - 1] + cost);
             if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
-                best = best.min(rows[i - 2][j - 2] + 1);
+                best = best.min(older[j - 2] + 1);
             }
-            rows[i][j] = best;
+            row[j] = best;
         }
+        std::mem::swap(&mut older, &mut previous);
+        std::mem::swap(&mut previous, &mut row);
     }
-    rows[a.len()][b.len()]
+    previous[b.len()]
 }

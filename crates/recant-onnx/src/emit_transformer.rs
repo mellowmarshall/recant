@@ -5,6 +5,20 @@ use crate::emit_multi_head::{Writer, layout};
 use crate::rev_transformer::{Program, RevTransformer};
 
 pub(crate) fn lower(net: &RevTransformer) -> Result<Program, ImportError> {
+    let (writer, layout) = build(net, Writer::new())?;
+    let (source, rom) = writer.finish(&layout)?;
+    Ok(Program {
+        source,
+        rom,
+        layout,
+        net: net.clone(),
+    })
+}
+
+pub(crate) fn build(
+    net: &RevTransformer,
+    mut writer: Writer,
+) -> Result<(Writer, crate::emit::Layout), ImportError> {
     let workspace = net.validate()?;
     let (s, d) = (net.tokens, net.width);
     let layout = layout(2 * s * d, workspace, s, true, true);
@@ -14,7 +28,6 @@ pub(crate) fn lower(net: &RevTransformer) -> Result<Program, ImportError> {
         b.extend_from_slice(&row[d..]);
     }
     let (norm, hidden) = layout.vars[layout.hidden.clone()].split_at(s * d);
-    let mut writer = Writer::new();
     for (i, block) in net.blocks.iter().enumerate() {
         let f = format!("f{i}");
         let g = format!("g{i}");
@@ -29,11 +42,5 @@ pub(crate) fn lower(net: &RevTransformer) -> Result<Program, ImportError> {
         writer.steps.push(format!("uncall {g}up_proj"));
         writer.steps.push(format!("uncall {g}_norm"));
     }
-    let (source, rom) = writer.finish(&layout)?;
-    Ok(Program {
-        source,
-        rom,
-        layout,
-        net: net.clone(),
-    })
+    Ok((writer, layout))
 }

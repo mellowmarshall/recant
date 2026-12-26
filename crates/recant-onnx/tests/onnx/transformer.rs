@@ -334,7 +334,9 @@ fn qdq_projections_with_float_boundaries() {
     );
 }
 
+mod parked;
 mod refusal;
+mod roofline;
 
 fn stack(layers: usize, ty: i32) -> Vec<u8> {
     let mut g = Graph::new();

@@ -24,6 +24,7 @@ mod arx256;
 mod fft;
 mod grid_harmonic;
 mod hotpaths;
+mod hybrid_codesign;
 mod kernels;
 mod ledger;
 mod map;

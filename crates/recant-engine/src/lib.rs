@@ -55,6 +55,7 @@ pub mod cipher;
 pub mod config;
 pub mod controller;
 pub mod counters;
+pub mod hybrid_report;
 pub mod image;
 pub mod kernels;
 pub mod ledger;
@@ -63,6 +64,7 @@ pub mod ledger;
 /// fit one PE onto clusters of neighbouring edge PEs.
 pub mod map;
 pub mod op;
+pub mod optical_map;
 pub mod prices;
 pub mod report;
 pub mod report_energy;

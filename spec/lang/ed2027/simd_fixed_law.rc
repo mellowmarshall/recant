@@ -1,0 +1,96 @@
+edition "2027"
+
+pub trait SimdStep {
+  const GAIN: u32;
+  fn mix(&mut self);
+}
+
+const HALF_Q16: q16 = q16::from_raw(32768)
+const HALF_Q32: q32 = q32::from_raw(2147483648)
+
+lanes_a: simd<u32, 4>
+lanes_b: simd<u32, 4>
+sec_lanes: secret simd<u16, 4>
+left_q16: q16
+right_q16: q16
+sec_q16: secret q16
+sec_gain: secret q16
+left_q32: q32
+right_q32: q32
+raw_out: i32
+
+impl SimdStep for simd<u32, 4> {
+  const GAIN: u32 = 3
+  fn mix(&mut self) {
+    self += splat(Self::GAIN)
+    rotl_lanes(self, 1)
+  }
+}
+
+fn add_simd<T, const N: usize>(dst: &mut simd<T, N>, rhs: &simd<T, N>) {
+  dst += rhs
+}
+
+fn apply_simd_step<T: SimdStep>(target: &mut T) {
+  cant target.mix()
+}
+
+fn q16_lift(l: &mut q16, r: &q16) {
+  l += qmul(r, HALF_Q16)
+}
+
+fn q32_lift(l: &mut q32, r: &q32) {
+  l += qmul(r, HALF_Q32)
+}
+
+law simd_rot_roundtrip(v: &mut simd<u32, 4>) {
+  rotl_lanes(v, 1)
+  swap_lanes(v, 0, 2)
+  swap(v[0], v[2])
+  rotr_lanes(v, 1)
+}
+
+proof q16_lift_invertible for q16_lift(l: &mut q16, r: &q16) {
+  local snap: i32 = q16::to_raw(l) {
+    cant q16_lift(l, r)
+    recant q16_lift(l, r)
+    assert q16::to_raw(l) == snap
+  } delocal snap = q16::to_raw(l)
+}
+
+proof q32_lift_invertible for q32_lift(l: &mut q32, r: &q32) {
+  local snap: i64 = q32::to_raw(l) {
+    cant q32_lift(l, r)
+    recant q32_lift(l, r)
+    assert q32::to_raw(l) == snap
+  } delocal snap = q32::to_raw(l)
+}
+
+#[budget(erased_bits <= 0)]
+fn exercise() {
+  cant add_simd(&mut lanes_a, &lanes_b)
+  cant apply_simd_step(&mut lanes_a)
+  cant simd_rot_roundtrip(&mut lanes_a)
+  sec_lanes += splat(5)
+  sec_lanes -= splat(5)
+  sec_q16 += qmul(sec_gain, HALF_Q16)
+  sec_q16 -= qmul(sec_gain, HALF_Q16)
+  cant q16_lift_invertible(&mut left_q16, &right_q16)
+  cant q32_lift_invertible(&mut left_q32, &right_q32)
+  cant q16_lift(&mut left_q16, &right_q16)
+  cant q32_lift(&mut left_q32, &right_q32)
+  raw_out += q16::to_raw(left_q16)
+}
+
+#[budget(erased_bits <= 0)]
+fn main() {
+  cant exercise()
+  recant exercise()
+  cant add_simd(&mut lanes_a, &lanes_b)
+  cant q16_lift(&mut left_q16, &right_q16)
+  cant q32_lift(&mut left_q32, &right_q32)
+  raw_out += q16::to_raw(left_q16)
+  raw_out += q16::to_raw(q16::from_int(1))
+}
+
+// run: [65536, 196608, 65536, 131072, 0, 1, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [10, 20, 30, 40, 1, 2, 3, 4, 7, 8, 9, 10] -> [163840, 196608, 65536, 131072, 2147483648, 2, 0, 3, 229376, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [11, 22, 33, 44, 1, 2, 3, 4, 7, 8, 9, 10] with fuel 4096 with budget 4096

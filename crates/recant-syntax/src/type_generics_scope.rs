@@ -83,6 +83,7 @@ pub(crate) fn bind_decl_node(
                         | ModernScalarType
                         | ScalarType
                         | ModernArrayType
+                        | ModernSimdType
                         | ModernTupleType
                         | ModernNamedType
                 )
@@ -145,6 +146,10 @@ pub(crate) fn resolve_instantiated_name(env: &MonoEnv, ty: &TypeExpr) -> TypeExp
         TypeKind::Array(e, d) => TypeExpr {
             secret: ty.secret,
             kind: TypeKind::Array(Box::new(resolve_instantiated_name(env, e)), d.clone()),
+        },
+        TypeKind::Simd(e, d) => TypeExpr {
+            secret: ty.secret,
+            kind: TypeKind::Simd(Box::new(resolve_instantiated_name(env, e)), d.clone()),
         },
         TypeKind::Slice(e) => TypeExpr {
             secret: ty.secret,
@@ -294,7 +299,9 @@ pub(crate) fn arg_type(
         for _ in 0..idx_count {
             let outer_secret = ty.secret;
             ty = match ty.kind {
-                TypeKind::Array(mut elem, _) | TypeKind::Slice(mut elem) => {
+                TypeKind::Array(mut elem, _)
+                | TypeKind::Simd(mut elem, _)
+                | TypeKind::Slice(mut elem) => {
                     elem.secret |= outer_secret;
                     *elem
                 }
@@ -314,7 +321,9 @@ pub(crate) fn arg_type(
         let base = places.first()?;
         let (ty, _) = place_type(env, unit, base, scope)?;
         return match ty.kind {
-            TypeKind::Array(mut elem, _) | TypeKind::Slice(mut elem) => {
+            TypeKind::Array(mut elem, _)
+            | TypeKind::Simd(mut elem, _)
+            | TypeKind::Slice(mut elem) => {
                 elem.secret |= ty.secret;
                 Some(TypeExpr {
                     secret: false,

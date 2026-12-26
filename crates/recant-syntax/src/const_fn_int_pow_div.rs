@@ -70,8 +70,8 @@ macro_rules! at_width {
             ScalarType::U8 => $apply!(u8, $($arg),*),
             ScalarType::I16 => $apply!(i16, $($arg),*),
             ScalarType::U16 => $apply!(u16, $($arg),*),
-            ScalarType::I32 => $apply!(i32, $($arg),*),
-            ScalarType::I64 => $apply!(i64, $($arg),*),
+            ScalarType::I32 | ScalarType::Q16 => $apply!(i32, $($arg),*),
+            ScalarType::I64 | ScalarType::Q32 => $apply!(i64, $($arg),*),
             ScalarType::U64 => $apply!(u64, $($arg),*),
             ScalarType::U32 | ScalarType::Word | ScalarType::Bool => $apply!(u32, $($arg),*),
         }

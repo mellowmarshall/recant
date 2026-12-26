@@ -186,6 +186,8 @@ fn top_kind(rule: Rule) -> Option<&'static str> {
         StructDefinition => Some("struct"),
         EnumDefinition => Some("enum"),
         TraitDefinition => Some("trait"),
+        LawDefinition => Some("law"),
+        ProofDefinition => Some("proof"),
         _ => None,
     }
 }
@@ -223,7 +225,11 @@ fn collect_module(tree: &Cst, tokens: &[Token]) -> ModuleVis {
         has_pub |= pub_flag;
         all_top.push((name.text, "trait", pub_flag));
     }
-    for proc in kids(tree, Procedure) {
+    for proc in tree
+        .kids
+        .iter()
+        .filter(|n| matches!(n.rule, Procedure | LawDefinition | ProofDefinition))
+    {
         let Some(id) = kids(proc, Identifier).first().copied() else {
             continue;
         };
@@ -233,7 +239,8 @@ fn collect_module(tree: &Cst, tokens: &[Token]) -> ModuleVis {
         let pub_flag = is_pub(proc);
         has_pub |= pub_flag;
         if name.text != MAIN {
-            all_top.push((name.text, "function", pub_flag));
+            let kind = top_kind(proc.rule).unwrap_or("function");
+            all_top.push((name.text, kind, pub_flag));
         }
     }
     for block in kids(tree, ImplBlock) {
@@ -321,7 +328,11 @@ fn collect_own_decls(tree: &Cst, tokens: &[Token]) -> OwnDecls {
             own.types.insert(name.text);
         }
     }
-    for proc in kids(tree, Procedure) {
+    for proc in tree
+        .kids
+        .iter()
+        .filter(|n| matches!(n.rule, Procedure | LawDefinition | ProofDefinition))
+    {
         if let Some(id) = kids(proc, Identifier).first()
             && let Ok(name) = reader.name(id)
         {

@@ -83,6 +83,8 @@ pub(crate) fn enter_scope(
         node.rule,
         ConstFunction
             | Procedure
+            | LawDefinition
+            | ProofDefinition
             | StructDefinition
             | EnumDefinition
             | ImplBlock
@@ -149,6 +151,7 @@ pub(crate) fn is_reference(
         | ConstCall | CallStatement | UncallStatement | VariantTag => {
             id_index == 0 && !type_shadowed
         }
+        ProofDefinition => id_index == 1 && !type_shadowed,
         ConstWord | ConstAtom | ScalarPatternAtom => !shadowed,
         Place | ByteLength | MethodTarget | ConstReceiver | ConstFieldReceiver => {
             id_index == 0 && !indexed_method && !shadowed
@@ -224,6 +227,8 @@ pub(crate) fn isolate_private(
                         | EnumDefinition
                         | TraitDefinition
                         | Procedure
+                        | LawDefinition
+                        | ProofDefinition
                 ) && id_index == 0
                     && name.text != MAIN;
                 let reference = is_reference(

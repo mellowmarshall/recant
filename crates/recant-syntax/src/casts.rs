@@ -171,6 +171,9 @@ pub(crate) fn convert(value: Value, target: ScalarType, span: Span) -> Result<Va
         ExprType::Predicate => ScalarType::Bool,
         _ => ScalarType::Word,
     };
+    if source.is_fixed() || target.is_fixed() {
+        return crate::ed2027_fixed::convert_fixed(value, source, target, span);
+    }
     if target.is_wide() && source.is_signed() && value.hi.is_none() {
         crate::wide_expr::ensure_budget(&value, None, span)?;
     }
@@ -238,6 +241,9 @@ pub(crate) fn convert(value: Value, target: ScalarType, span: Span) -> Result<Va
 }
 
 pub(crate) fn convert_bits(bits: u64, source: ScalarType, target: ScalarType) -> u64 {
+    if source.is_fixed() || target.is_fixed() {
+        return crate::ed2027_fixed::convert_fixed_bits(bits, source, target).unwrap_or(0);
+    }
     if target == ScalarType::Bool {
         return u64::from(if source.is_wide() {
             bits != 0

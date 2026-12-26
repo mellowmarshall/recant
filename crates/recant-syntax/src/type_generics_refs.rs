@@ -239,7 +239,9 @@ pub(crate) fn subject_type(
 ) -> Option<TypeExpr> {
     let (place, is_array_el) = find_subject_place(node)?;
     let (mut ty, _) = place_type(env, unit, &place, scope)?;
-    if is_array_el && let TypeKind::Array(e, _) | TypeKind::Slice(e) = ty.kind {
+    if is_array_el
+        && let TypeKind::Array(e, _) | TypeKind::Simd(e, _) | TypeKind::Slice(e) = ty.kind
+    {
         ty = *e;
     }
     Some(ty)
@@ -259,7 +261,9 @@ pub(crate) fn rewrite_enum_patterns(
     let Some((mut ty, _)) = place_type(env, unit, &place, scope) else {
         return Ok(());
     };
-    if is_array_el && let TypeKind::Array(e, _) | TypeKind::Slice(e) = ty.kind {
+    if is_array_el
+        && let TypeKind::Array(e, _) | TypeKind::Simd(e, _) | TypeKind::Slice(e) = ty.kind
+    {
         ty = *e;
     }
     let resolved = env.resolve_type_aliases(unit, &ty, 0)?;

@@ -133,8 +133,23 @@ pub(crate) fn expand_type(
         };
         return Ok(());
     }
+    if let AliasKind::Simd(rule, length) = alias.kind {
+        let elem = crate::type_alias::scalar(tokens, rule, span);
+        let size = length.insert(tokens, span);
+        node.kids[at] = Cst {
+            rule: ModernArrayType,
+            start: elem.start,
+            end: size.end,
+            kids: vec![elem, size],
+        };
+        if !crate::ed2027_simd::is_simd_node(node) {
+            node.kids
+                .push(crate::ed2027_simd::simd_marker(node.start, node.end));
+        }
+        return Ok(());
+    }
     let AliasKind::Named(name, is_enum) = alias.kind else {
-        unreachable!()
+        return Err(Reader::new(tokens).odd(node));
     };
     let name = if is_enum {
         crate::enums::type_key(&name)

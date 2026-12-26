@@ -165,5 +165,9 @@ pub(crate) fn shape(
             }
             Ok(Shape::Array(Box::new(element), n as usize))
         }
+        AliasKind::Simd(..) => Err(invalid(
+            span,
+            "simd types are not supported in const values",
+        )),
     }
 }

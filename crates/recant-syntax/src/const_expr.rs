@@ -373,6 +373,7 @@ impl Reader<'_> {
             Rule::ConstArrayLiteral | Rule::ConstRecordLiteral | Rule::ConstTupleLiteral => {
                 return Ok((self.const_value_expr(n)?, 1));
             }
+            Rule::FixedMul => return Ok((self.const_fixed_mul(n)?, 1)),
             Rule::ConstCall => return Ok((self.const_call(n)?, 1)),
             Rule::Primary | Rule::ConstAtom if crate::const_postfix::is_postfix(n) => {
                 return self.const_postfix(n);

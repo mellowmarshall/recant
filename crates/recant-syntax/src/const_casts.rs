@@ -110,6 +110,21 @@ pub(crate) fn evaluate(
             return None;
         }
     };
+    if source.is_fixed() || ty.is_fixed() {
+        let Some(converted) = crate::ed2027_fixed::convert_fixed_bits(bits, source, ty) else {
+            errors.push(Diagnostic::new(
+                Code::TypeMismatch,
+                span,
+                format!(
+                    "unsupported cast from `{}` to `{}`; fixed-point casts support `q16 <-> i32`, `q32 <-> i64`, and `q16 <-> q32`",
+                    source.name(),
+                    ty.name()
+                ),
+            ));
+            return None;
+        };
+        return Some(ConstValue::Scalar(ty, converted));
+    }
     Some(ConstValue::Scalar(
         ty,
         crate::casts::convert_bits(bits, source, ty),

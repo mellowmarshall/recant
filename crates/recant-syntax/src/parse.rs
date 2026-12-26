@@ -410,7 +410,9 @@ pub(crate) fn parse_tokens(src: &str, allow_header_only: bool) -> Result<Parsed,
             "the parse stopped without a diagnostic",
         )]),
         _ => {
-            if let Some((span, message)) = edition::legacy_trait_or_generic(src, toks) {
+            if let Some((span, message)) = edition::legacy_trait_or_generic(src, toks)
+                .or_else(|| edition::legacy_ed2027_feature(src, toks))
+            {
                 return Err(vec![Diagnostic::new(Code::Syntax, span, message)]);
             }
             Err(bound(ds, r.too_many))

@@ -77,6 +77,14 @@ fn is_contextual(text: &str) -> bool {
             | "while"
             | "break"
             | "continue"
+            | "q16"
+            | "q32"
+            | "qmul"
+            | "splat"
+            | "swap"
+            | "rotl_lanes"
+            | "rotr_lanes"
+            | "swap_lanes"
     )
 }
 

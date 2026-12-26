@@ -54,6 +54,16 @@ pub(crate) fn build_type_inner(kind: &TypeKind, tokens: &mut Vec<Token>, span: S
                 kids: vec![elem_cst, dim_cst],
             }
         }
+        TypeKind::Simd(elem, dim) => {
+            let elem_cst = build_modern_type(elem, tokens, span);
+            let dim_cst = build_const_word(dim, tokens, span);
+            Cst {
+                rule: ModernSimdType,
+                start: elem_cst.start,
+                end: dim_cst.end,
+                kids: vec![elem_cst, dim_cst],
+            }
+        }
         TypeKind::Tuple(elems) => {
             let parts: Vec<Cst> = elems
                 .iter()
@@ -99,18 +109,48 @@ pub(crate) fn build_type_inner(kind: &TypeKind, tokens: &mut Vec<Token>, span: S
 }
 
 pub(crate) fn build_array_elem(ty: &TypeExpr, tokens: &mut Vec<Token>, span: Span) -> Cst {
-    match &ty.kind {
+    let secret = needs_outer_secret(ty);
+    let inner = match &ty.kind {
         TypeKind::Scalar(r) => scalar(tokens, *r, span),
-        TypeKind::Array(..) | TypeKind::Tuple(..) => build_type_inner(&ty.kind, tokens, span),
+        TypeKind::Array(..) | TypeKind::Simd(..) | TypeKind::Tuple(..) => {
+            build_type_inner(&ty.kind, tokens, span)
+        }
         _ => {
             let inner = build_type_inner(&ty.kind, tokens, span);
-            Cst {
-                rule: ModernScalarType,
-                start: inner.start,
-                end: inner.end,
-                kids: vec![inner],
+            let mut kids = Vec::new();
+            if secret {
+                kids.push(token_node(
+                    tokens,
+                    SecretQualifier,
+                    "secret".into(),
+                    Kind::Terminal,
+                    span,
+                ));
             }
+            kids.push(inner);
+            return Cst {
+                rule: ModernScalarType,
+                start: kids[0].start,
+                end: kids.last().unwrap().end,
+                kids,
+            };
         }
+    };
+    if !secret {
+        return inner;
+    }
+    let sec = token_node(
+        tokens,
+        SecretQualifier,
+        "secret".into(),
+        Kind::Terminal,
+        span,
+    );
+    Cst {
+        rule: ModernScalarType,
+        start: sec.start,
+        end: inner.end,
+        kids: vec![sec, inner],
     }
 }
 
@@ -221,6 +261,14 @@ pub(crate) fn rewrite_decl_node(
             parts.push(var_name);
             parts.push(build_array_elem(elem, tokens, span));
             parts.push(build_const_word(dim, tokens, span));
+        }
+        TypeKind::Simd(elem, dim) => {
+            decl.rule = ArrayDeclaration;
+            parts.push(var_name);
+            let elem_cst = build_array_elem(elem, tokens, span);
+            let dim_cst = build_const_word(dim, tokens, span);
+            let marker = crate::ed2027_simd::simd_marker(elem_cst.start, dim_cst.end);
+            parts.extend([elem_cst, dim_cst, marker]);
         }
         TypeKind::Tuple(_) => {
             decl.rule = VariableDeclaration;

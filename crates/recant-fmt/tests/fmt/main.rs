@@ -16,5 +16,7 @@ mod parallel;
 mod range;
 mod round_trip;
 mod runtime_types;
+mod simd_fixed_law;
+mod simd_fixed_law_exec;
 mod stdin_filepath;
 mod visibility_and_effects;

@@ -84,6 +84,10 @@ pub enum Rule {
     TypeI64,
     /// `type u64`
     TypeU64,
+    /// `type q16`
+    TypeQ16,
+    /// `type q32`
+    TypeQ32,
     /// `left brace`
     LeftBrace,
     /// `right brace`
@@ -348,6 +352,10 @@ pub enum Rule {
     Complement,
     /// `primary`
     Primary,
+    /// `fixed mul`
+    FixedMul,
+    /// `simd splat`
+    SimdSplat,
     /// `old value`
     OldValue,
     /// `declassify value`
@@ -384,6 +392,10 @@ pub enum Rule {
     ModernProgram,
     /// `modern item`
     ModernItem,
+    /// `law definition`
+    LawDefinition,
+    /// `proof definition`
+    ProofDefinition,
     /// `impl block`
     ImplBlock,
     /// `impl trait header`
@@ -554,6 +566,8 @@ pub enum Rule {
     ModernLet,
     /// `modern type`
     ModernType,
+    /// `modern simd type`
+    ModernSimdType,
     /// `modern array type`
     ModernArrayType,
     /// `modern named type`
@@ -590,6 +604,18 @@ pub enum Rule {
     ModernBlock,
     /// `modern statement`
     ModernStatement,
+    /// `swap statement`
+    SwapStatement,
+    /// `lane rotate statement`
+    LaneRotateStatement,
+    /// `lane rotate left`
+    LaneRotateLeft,
+    /// `lane rotate right`
+    LaneRotateRight,
+    /// `swap lanes statement`
+    SwapLanesStatement,
+    /// `lane swap op`
+    LaneSwapOp,
     /// `retag statement`
     RetagStatement,
     /// `thin arrow`
@@ -708,7 +734,7 @@ pub enum Rule {
 
 impl Rule {
     /// Every production, in the order of the grammar file.
-    pub const ALL: [Rule; 348] = [
+    pub const ALL: [Rule; 361] = [
         Rule::Program,
         Rule::ModuleHeader,
         Rule::EditionDeclaration,
@@ -747,6 +773,8 @@ impl Rule {
         Rule::TypeU32,
         Rule::TypeI64,
         Rule::TypeU64,
+        Rule::TypeQ16,
+        Rule::TypeQ32,
         Rule::LeftBrace,
         Rule::RightBrace,
         Rule::Dot,
@@ -879,6 +907,8 @@ impl Rule {
         Rule::Not,
         Rule::Complement,
         Rule::Primary,
+        Rule::FixedMul,
+        Rule::SimdSplat,
         Rule::OldValue,
         Rule::DeclassifyValue,
         Rule::LaneOperation,
@@ -897,6 +927,8 @@ impl Rule {
         Rule::RightParenthesis,
         Rule::ModernProgram,
         Rule::ModernItem,
+        Rule::LawDefinition,
+        Rule::ProofDefinition,
         Rule::ImplBlock,
         Rule::ImplTraitHeader,
         Rule::ImplItem,
@@ -982,6 +1014,7 @@ impl Rule {
         Rule::ModernTupleVariant,
         Rule::ModernLet,
         Rule::ModernType,
+        Rule::ModernSimdType,
         Rule::ModernArrayType,
         Rule::ModernNamedType,
         Rule::TypeConstArguments,
@@ -1000,6 +1033,12 @@ impl Rule {
         Rule::ModernSliceType,
         Rule::ModernBlock,
         Rule::ModernStatement,
+        Rule::SwapStatement,
+        Rule::LaneRotateStatement,
+        Rule::LaneRotateLeft,
+        Rule::LaneRotateRight,
+        Rule::SwapLanesStatement,
+        Rule::LaneSwapOp,
         Rule::RetagStatement,
         Rule::ThinArrow,
         Rule::MethodTarget,
@@ -1100,6 +1139,8 @@ impl Rule {
             Rule::TypeU32 => "type u32",
             Rule::TypeI64 => "type i64",
             Rule::TypeU64 => "type u64",
+            Rule::TypeQ16 => "type q16",
+            Rule::TypeQ32 => "type q32",
             Rule::LeftBrace => "left brace",
             Rule::RightBrace => "right brace",
             Rule::Dot => "dot",
@@ -1232,6 +1273,8 @@ impl Rule {
             Rule::Not => "not",
             Rule::Complement => "complement",
             Rule::Primary => "primary",
+            Rule::FixedMul => "fixed mul",
+            Rule::SimdSplat => "simd splat",
             Rule::OldValue => "old value",
             Rule::DeclassifyValue => "declassify value",
             Rule::LaneOperation => "lane operation",
@@ -1250,6 +1293,8 @@ impl Rule {
             Rule::RightParenthesis => "right parenthesis",
             Rule::ModernProgram => "modern program",
             Rule::ModernItem => "modern item",
+            Rule::LawDefinition => "law definition",
+            Rule::ProofDefinition => "proof definition",
             Rule::ImplBlock => "impl block",
             Rule::ImplTraitHeader => "impl trait header",
             Rule::ImplItem => "impl item",
@@ -1335,6 +1380,7 @@ impl Rule {
             Rule::ModernTupleVariant => "modern tuple variant",
             Rule::ModernLet => "modern let",
             Rule::ModernType => "modern type",
+            Rule::ModernSimdType => "modern simd type",
             Rule::ModernArrayType => "modern array type",
             Rule::ModernNamedType => "modern named type",
             Rule::TypeConstArguments => "type const arguments",
@@ -1353,6 +1399,12 @@ impl Rule {
             Rule::ModernSliceType => "modern slice type",
             Rule::ModernBlock => "modern block",
             Rule::ModernStatement => "modern statement",
+            Rule::SwapStatement => "swap statement",
+            Rule::LaneRotateStatement => "lane rotate statement",
+            Rule::LaneRotateLeft => "lane rotate left",
+            Rule::LaneRotateRight => "lane rotate right",
+            Rule::SwapLanesStatement => "swap lanes statement",
+            Rule::LaneSwapOp => "lane swap op",
             Rule::RetagStatement => "retag statement",
             Rule::ThinArrow => "thin arrow",
             Rule::MethodTarget => "method target",
@@ -1454,6 +1506,8 @@ impl Rule {
             Rule::TypeU32 => &BODY_TYPE_U32,
             Rule::TypeI64 => &BODY_TYPE_I64,
             Rule::TypeU64 => &BODY_TYPE_U64,
+            Rule::TypeQ16 => &BODY_TYPE_Q16,
+            Rule::TypeQ32 => &BODY_TYPE_Q32,
             Rule::LeftBrace => &BODY_LEFT_BRACE,
             Rule::RightBrace => &BODY_RIGHT_BRACE,
             Rule::Dot => &BODY_DOT,
@@ -1586,6 +1640,8 @@ impl Rule {
             Rule::Not => &BODY_NOT,
             Rule::Complement => &BODY_COMPLEMENT,
             Rule::Primary => &BODY_PRIMARY,
+            Rule::FixedMul => &BODY_FIXED_MUL,
+            Rule::SimdSplat => &BODY_SIMD_SPLAT,
             Rule::OldValue => &BODY_OLD_VALUE,
             Rule::DeclassifyValue => &BODY_DECLASSIFY_VALUE,
             Rule::LaneOperation => &BODY_LANE_OPERATION,
@@ -1604,6 +1660,8 @@ impl Rule {
             Rule::RightParenthesis => &BODY_RIGHT_PARENTHESIS,
             Rule::ModernProgram => &BODY_MODERN_PROGRAM,
             Rule::ModernItem => &BODY_MODERN_ITEM,
+            Rule::LawDefinition => &BODY_LAW_DEFINITION,
+            Rule::ProofDefinition => &BODY_PROOF_DEFINITION,
             Rule::ImplBlock => &BODY_IMPL_BLOCK,
             Rule::ImplTraitHeader => &BODY_IMPL_TRAIT_HEADER,
             Rule::ImplItem => &BODY_IMPL_ITEM,
@@ -1689,6 +1747,7 @@ impl Rule {
             Rule::ModernTupleVariant => &BODY_MODERN_TUPLE_VARIANT,
             Rule::ModernLet => &BODY_MODERN_LET,
             Rule::ModernType => &BODY_MODERN_TYPE,
+            Rule::ModernSimdType => &BODY_MODERN_SIMD_TYPE,
             Rule::ModernArrayType => &BODY_MODERN_ARRAY_TYPE,
             Rule::ModernNamedType => &BODY_MODERN_NAMED_TYPE,
             Rule::TypeConstArguments => &BODY_TYPE_CONST_ARGUMENTS,
@@ -1707,6 +1766,12 @@ impl Rule {
             Rule::ModernSliceType => &BODY_MODERN_SLICE_TYPE,
             Rule::ModernBlock => &BODY_MODERN_BLOCK,
             Rule::ModernStatement => &BODY_MODERN_STATEMENT,
+            Rule::SwapStatement => &BODY_SWAP_STATEMENT,
+            Rule::LaneRotateStatement => &BODY_LANE_ROTATE_STATEMENT,
+            Rule::LaneRotateLeft => &BODY_LANE_ROTATE_LEFT,
+            Rule::LaneRotateRight => &BODY_LANE_ROTATE_RIGHT,
+            Rule::SwapLanesStatement => &BODY_SWAP_LANES_STATEMENT,
+            Rule::LaneSwapOp => &BODY_LANE_SWAP_OP,
             Rule::RetagStatement => &BODY_RETAG_STATEMENT,
             Rule::ThinArrow => &BODY_THIN_ARROW,
             Rule::MethodTarget => &BODY_METHOD_TARGET,
@@ -1780,6 +1845,8 @@ impl Rule {
             Rule::TypeU32 => Some("u32"),
             Rule::TypeI64 => Some("i64"),
             Rule::TypeU64 => Some("u64"),
+            Rule::TypeQ16 => Some("q16"),
+            Rule::TypeQ32 => Some("q32"),
             Rule::LeftBrace => Some("{"),
             Rule::RightBrace => Some("}"),
             Rule::Dot => Some("."),
@@ -1855,6 +1922,9 @@ impl Rule {
             Rule::ConstBreak => Some("break"),
             Rule::ConstContinue => Some("continue"),
             Rule::Visibility => Some("pub"),
+            Rule::LaneRotateLeft => Some("rotl_lanes"),
+            Rule::LaneRotateRight => Some("rotr_lanes"),
+            Rule::LaneSwapOp => Some("swap_lanes"),
             Rule::ThinArrow => Some("->"),
             Rule::ExclusiveRange => Some(".."),
             Rule::InclusiveRange => Some("..="),
@@ -1878,7 +1948,7 @@ static BODY_CONST_SUM: Node = Node::Seq(&[Node::Ref(Rule::ConstProduct), Node::R
 static BODY_CONST_PRODUCT: Node = Node::Seq(&[Node::Ref(Rule::ConstCast), Node::Rep(&Node::Seq(&[Node::Alt(&[Node::Ref(Rule::Times), Node::Ref(Rule::Divide), Node::Ref(Rule::Remainder)]), Node::Ref(Rule::ConstCast)]))]);
 static BODY_CONST_CAST: Node = Node::Seq(&[Node::Ref(Rule::ConstUnary), Node::Rep(&Node::Seq(&[Node::Term("as"), Node::Ref(Rule::CastType)]))]);
 static BODY_CONST_UNARY: Node = Node::Alt(&[Node::Seq(&[Node::Alt(&[Node::Ref(Rule::Minus), Node::Ref(Rule::Complement)]), Node::Ref(Rule::ConstUnary)]), Node::Ref(Rule::ConstAtom)]);
-static BODY_CONST_ATOM: Node = Node::Alt(&[Node::Seq(&[Node::Ref(Rule::Number), Node::Rep(&Node::Ref(Rule::ConstPostfixSuffix))]), Node::Ref(Rule::CharacterLiteral), Node::Ref(Rule::ByteLength), Node::Ref(Rule::ConstCall), Node::Seq(&[Node::Ref(Rule::ScalarLimit), Node::Rep(&Node::Ref(Rule::ConstPostfixSuffix))]), Node::Ref(Rule::AssociatedTarget), Node::Ref(Rule::QualifiedName), Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Expression), Node::Ref(Rule::RightParenthesis), Node::Rep(&Node::Ref(Rule::ConstPostfixSuffix))])]);
+static BODY_CONST_ATOM: Node = Node::Alt(&[Node::Seq(&[Node::Ref(Rule::Number), Node::Rep(&Node::Ref(Rule::ConstPostfixSuffix))]), Node::Ref(Rule::CharacterLiteral), Node::Ref(Rule::ByteLength), Node::Ref(Rule::FixedMul), Node::Ref(Rule::ConstCall), Node::Seq(&[Node::Ref(Rule::ScalarLimit), Node::Rep(&Node::Ref(Rule::ConstPostfixSuffix))]), Node::Ref(Rule::AssociatedTarget), Node::Ref(Rule::QualifiedName), Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Expression), Node::Ref(Rule::RightParenthesis), Node::Rep(&Node::Ref(Rule::ConstPostfixSuffix))])]);
 static BODY_ENUM_DEFINITION: Node = Node::Seq(&[Node::Term("enum"), Node::Ref(Rule::Identifier), Node::Ref(Rule::LeftBrace), Node::Opt(&Node::Seq(&[Node::Ref(Rule::EnumVariant), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::EnumVariant)])), Node::Opt(&Node::Ref(Rule::Comma))])), Node::Ref(Rule::RightBrace)]);
 static BODY_ENUM_VARIANT: Node = Node::Seq(&[Node::Ref(Rule::Identifier), Node::Opt(&Node::Alt(&[Node::Ref(Rule::TupleVariant), Node::Ref(Rule::RecordVariant)]))]);
 static BODY_TUPLE_VARIANT: Node = Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::ScalarType), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::ScalarType)])), Node::Ref(Rule::RightParenthesis)]);
@@ -1892,7 +1962,7 @@ static BODY_STRUCT_DECLARATION: Node = Node::Seq(&[Node::Opt(&Node::Ref(Rule::Se
 static BODY_ARRAY_DECLARATION: Node = Node::Seq(&[Node::Opt(&Node::Ref(Rule::SecretQualifier)), Node::Term("array"), Node::Opt(&Node::Ref(Rule::ScalarType)), Node::Ref(Rule::Identifier), Node::Ref(Rule::LeftBracket), Node::Ref(Rule::ConstWord), Node::Ref(Rule::RightBracket)]);
 static BODY_VARIABLE_DECLARATION: Node = Node::Seq(&[Node::Opt(&Node::Ref(Rule::SecretQualifier)), Node::Opt(&Node::Ref(Rule::ScalarType)), Node::Ref(Rule::Identifier)]);
 static BODY_SECRET_QUALIFIER: Node = Node::Term("secret");
-static BODY_SCALAR_TYPE: Node = Node::Alt(&[Node::Ref(Rule::TypeBool), Node::Ref(Rule::TypeI8), Node::Ref(Rule::TypeU8), Node::Ref(Rule::TypeI16), Node::Ref(Rule::TypeU16), Node::Ref(Rule::TypeI32), Node::Ref(Rule::TypeU32), Node::Ref(Rule::TypeI64), Node::Ref(Rule::TypeU64)]);
+static BODY_SCALAR_TYPE: Node = Node::Alt(&[Node::Ref(Rule::TypeBool), Node::Ref(Rule::TypeI8), Node::Ref(Rule::TypeU8), Node::Ref(Rule::TypeI16), Node::Ref(Rule::TypeU16), Node::Ref(Rule::TypeI32), Node::Ref(Rule::TypeU32), Node::Ref(Rule::TypeI64), Node::Ref(Rule::TypeU64), Node::Seq(&[Node::Special(Special::ModernEdition), Node::Alt(&[Node::Ref(Rule::TypeQ16), Node::Ref(Rule::TypeQ32)])])]);
 static BODY_TYPE_BOOL: Node = Node::Term("bool");
 static BODY_TYPE_I8: Node = Node::Term("i8");
 static BODY_TYPE_U8: Node = Node::Term("u8");
@@ -1902,6 +1972,8 @@ static BODY_TYPE_I32: Node = Node::Term("i32");
 static BODY_TYPE_U32: Node = Node::Term("u32");
 static BODY_TYPE_I64: Node = Node::Term("i64");
 static BODY_TYPE_U64: Node = Node::Term("u64");
+static BODY_TYPE_Q16: Node = Node::Term("q16");
+static BODY_TYPE_Q32: Node = Node::Term("q32");
 static BODY_LEFT_BRACE: Node = Node::Term("{");
 static BODY_RIGHT_BRACE: Node = Node::Term("}");
 static BODY_DOT: Node = Node::Term(".");
@@ -2033,7 +2105,9 @@ static BODY_UNARY: Node = Node::Alt(&[Node::Seq(&[Node::Ref(Rule::PrefixOperator
 static BODY_PREFIX_OPERATOR: Node = Node::Alt(&[Node::Ref(Rule::Not), Node::Ref(Rule::Complement), Node::Ref(Rule::Minus)]);
 static BODY_NOT: Node = Node::Term("!");
 static BODY_COMPLEMENT: Node = Node::Term("~");
-static BODY_PRIMARY: Node = Node::Alt(&[Node::Ref(Rule::ConstIfExpression), Node::Ref(Rule::ConstMatchExpression), Node::Seq(&[Node::Ref(Rule::Number), Node::Rep(&Node::Ref(Rule::ConstPostfixSuffix))]), Node::Ref(Rule::CharacterLiteral), Node::Seq(&[Node::Ref(Rule::ByteLiteralRead), Node::Rep(&Node::Ref(Rule::ConstPostfixSuffix))]), Node::Ref(Rule::ByteLength), Node::Seq(&[Node::Ref(Rule::ByteStringLiteral), Node::Rep(&Node::Ref(Rule::ConstPostfixSuffix))]), Node::Ref(Rule::OldValue), Node::Ref(Rule::DeclassifyValue), Node::Ref(Rule::LaneOperation), Node::Ref(Rule::MemoryRead), Node::Ref(Rule::ConstCall), Node::Seq(&[Node::Ref(Rule::ScalarLimit), Node::Rep(&Node::Ref(Rule::ConstPostfixSuffix))]), Node::Ref(Rule::ArrayRead), Node::Seq(&[Node::Ref(Rule::ConstExpressionArray), Node::Rep(&Node::Ref(Rule::ConstPostfixSuffix))]), Node::Seq(&[Node::Ref(Rule::ConstExpressionRecord), Node::Rep(&Node::Ref(Rule::ConstPostfixSuffix))]), Node::Seq(&[Node::Ref(Rule::ConstTupleLiteral), Node::Rep(&Node::Ref(Rule::ConstPostfixSuffix))]), Node::Ref(Rule::AssociatedTarget), Node::Ref(Rule::RecordFieldRead), Node::Ref(Rule::VariantTag), Node::Ref(Rule::Place), Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Expression), Node::Ref(Rule::RightParenthesis), Node::Rep(&Node::Ref(Rule::ConstPostfixSuffix))])]);
+static BODY_PRIMARY: Node = Node::Alt(&[Node::Ref(Rule::ConstIfExpression), Node::Ref(Rule::ConstMatchExpression), Node::Seq(&[Node::Ref(Rule::Number), Node::Rep(&Node::Ref(Rule::ConstPostfixSuffix))]), Node::Ref(Rule::CharacterLiteral), Node::Seq(&[Node::Ref(Rule::ByteLiteralRead), Node::Rep(&Node::Ref(Rule::ConstPostfixSuffix))]), Node::Ref(Rule::ByteLength), Node::Seq(&[Node::Ref(Rule::ByteStringLiteral), Node::Rep(&Node::Ref(Rule::ConstPostfixSuffix))]), Node::Ref(Rule::OldValue), Node::Ref(Rule::DeclassifyValue), Node::Ref(Rule::LaneOperation), Node::Ref(Rule::MemoryRead), Node::Ref(Rule::FixedMul), Node::Ref(Rule::SimdSplat), Node::Ref(Rule::ConstCall), Node::Seq(&[Node::Ref(Rule::ScalarLimit), Node::Rep(&Node::Ref(Rule::ConstPostfixSuffix))]), Node::Ref(Rule::ArrayRead), Node::Seq(&[Node::Ref(Rule::ConstExpressionArray), Node::Rep(&Node::Ref(Rule::ConstPostfixSuffix))]), Node::Seq(&[Node::Ref(Rule::ConstExpressionRecord), Node::Rep(&Node::Ref(Rule::ConstPostfixSuffix))]), Node::Seq(&[Node::Ref(Rule::ConstTupleLiteral), Node::Rep(&Node::Ref(Rule::ConstPostfixSuffix))]), Node::Ref(Rule::AssociatedTarget), Node::Ref(Rule::RecordFieldRead), Node::Ref(Rule::VariantTag), Node::Ref(Rule::Place), Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Expression), Node::Ref(Rule::RightParenthesis), Node::Rep(&Node::Ref(Rule::ConstPostfixSuffix))])]);
+static BODY_FIXED_MUL: Node = Node::Seq(&[Node::Special(Special::ModernEdition), Node::Term("qmul"), Node::Ref(Rule::LeftParenthesis), Node::Opt(&Node::Seq(&[Node::Ref(Rule::Expression), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::Expression)])), Node::Opt(&Node::Ref(Rule::Comma))])), Node::Ref(Rule::RightParenthesis)]);
+static BODY_SIMD_SPLAT: Node = Node::Seq(&[Node::Special(Special::ModernEdition), Node::Term("splat"), Node::Ref(Rule::LeftParenthesis), Node::Opt(&Node::Seq(&[Node::Ref(Rule::Expression), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::Expression)])), Node::Opt(&Node::Ref(Rule::Comma))])), Node::Ref(Rule::RightParenthesis)]);
 static BODY_OLD_VALUE: Node = Node::Seq(&[Node::Term("old"), Node::Ref(Rule::LeftParenthesis), Node::Alt(&[Node::Ref(Rule::ArrayElement), Node::Ref(Rule::Place)]), Node::Ref(Rule::RightParenthesis)]);
 static BODY_DECLASSIFY_VALUE: Node = Node::Seq(&[Node::Term("declassify"), Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Expression), Node::Ref(Rule::RightParenthesis)]);
 static BODY_LANE_OPERATION: Node = Node::Seq(&[Node::Ref(Rule::LaneName), Node::Ref(Rule::Dot), Node::Ref(Rule::Identifier), Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Expression), Node::Ref(Rule::Comma), Node::Ref(Rule::Expression), Node::Ref(Rule::Comma), Node::Ref(Rule::Expression), Node::Ref(Rule::Comma), Node::Ref(Rule::Expression), Node::Ref(Rule::RightParenthesis)]);
@@ -2051,7 +2125,9 @@ static BODY_BYTE_LENGTH: Node = Node::Seq(&[Node::Term("len"), Node::Ref(Rule::L
 static BODY_LEFT_PARENTHESIS: Node = Node::Term("(");
 static BODY_RIGHT_PARENTHESIS: Node = Node::Term(")");
 static BODY_MODERN_PROGRAM: Node = Node::Seq(&[Node::Ref(Rule::ModernModuleHeader), Node::Ref(Rule::ModernItem), Node::Rep(&Node::Ref(Rule::ModernItem))]);
-static BODY_MODERN_ITEM: Node = Node::Alt(&[Node::Ref(Rule::TraitDefinition), Node::Ref(Rule::ImplBlock), Node::Ref(Rule::ModernProcedure)]);
+static BODY_MODERN_ITEM: Node = Node::Alt(&[Node::Ref(Rule::TraitDefinition), Node::Ref(Rule::ImplBlock), Node::Ref(Rule::LawDefinition), Node::Ref(Rule::ProofDefinition), Node::Ref(Rule::ModernProcedure)]);
+static BODY_LAW_DEFINITION: Node = Node::Seq(&[Node::Rep(&Node::Ref(Rule::Attribute)), Node::Opt(&Node::Ref(Rule::Visibility)), Node::Term("law"), Node::Ref(Rule::Identifier), Node::Opt(&Node::Ref(Rule::ConstParameters)), Node::Ref(Rule::ModernParameterList), Node::Rep(&Node::Alt(&[Node::Ref(Rule::EffectClause), Node::Ref(Rule::ContractClause)])), Node::Ref(Rule::ModernBlock)]);
+static BODY_PROOF_DEFINITION: Node = Node::Seq(&[Node::Rep(&Node::Ref(Rule::Attribute)), Node::Opt(&Node::Ref(Rule::Visibility)), Node::Term("proof"), Node::Ref(Rule::Identifier), Node::Term("for"), Node::Ref(Rule::QualifiedName), Node::Opt(&Node::Ref(Rule::ConstParameters)), Node::Ref(Rule::ModernParameterList), Node::Rep(&Node::Alt(&[Node::Ref(Rule::EffectClause), Node::Ref(Rule::ContractClause)])), Node::Ref(Rule::ModernBlock)]);
 static BODY_IMPL_BLOCK: Node = Node::Seq(&[Node::Term("impl"), Node::Opt(&Node::Ref(Rule::ConstParameters)), Node::Alt(&[Node::Seq(&[Node::Ref(Rule::ImplTraitHeader), Node::Ref(Rule::ModernType)]), Node::Seq(&[Node::Ref(Rule::QualifiedName), Node::Opt(&Node::Ref(Rule::TypeConstArguments))])]), Node::Ref(Rule::LeftBrace), Node::Rep(&Node::Seq(&[Node::Ref(Rule::ImplItem), Node::Rep(&Node::Ref(Rule::Semicolon))])), Node::Ref(Rule::RightBrace)]);
 static BODY_IMPL_TRAIT_HEADER: Node = Node::Seq(&[Node::Ref(Rule::QualifiedName), Node::Opt(&Node::Ref(Rule::TypeConstArguments)), Node::Term("for")]);
 static BODY_IMPL_ITEM: Node = Node::Alt(&[Node::Ref(Rule::ModernConstDeclaration), Node::Ref(Rule::ConstFunction), Node::Ref(Rule::ModernProcedure)]);
@@ -2131,13 +2207,14 @@ static BODY_FAILS_CLAUSE: Node = Node::Seq(&[Node::Term("fails"), Node::Ref(Rule
 static BODY_EFFECT_LIST: Node = Node::Seq(&[Node::Ref(Rule::Identifier), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::Identifier)])), Node::Opt(&Node::Ref(Rule::Comma))]);
 static BODY_MODERN_TYPED_DECLARATION: Node = Node::Seq(&[Node::Opt(&Node::Ref(Rule::SecretQualifier)), Node::Ref(Rule::Identifier), Node::Ref(Rule::Colon), Node::Ref(Rule::ModernType)]);
 static BODY_TYPE_ALIAS: Node = Node::Seq(&[Node::Opt(&Node::Ref(Rule::Visibility)), Node::Term("type"), Node::Ref(Rule::Identifier), Node::Ref(Rule::Assign), Node::Ref(Rule::ModernType)]);
-static BODY_MODERN_SCALAR_TYPE: Node = Node::Alt(&[Node::Ref(Rule::ScalarType), Node::Ref(Rule::ModernNamedType)]);
+static BODY_MODERN_SCALAR_TYPE: Node = Node::Alt(&[Node::Seq(&[Node::Ref(Rule::ScalarType), Node::Except(&Node::Opt(&Node::Ref(Rule::NamespaceSeparator)), &Node::Ref(Rule::NamespaceSeparator))]), Node::Ref(Rule::ModernNamedType)]);
 static BODY_TUPLE_INDEX: Node = Node::Seq(&[Node::Special(Special::ModernEdition), Node::Ref(Rule::Number)]);
 static BODY_MODERN_TUPLE_TYPE: Node = Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::ModernType), Node::Ref(Rule::Comma), Node::Ref(Rule::ModernType), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::ModernType)])), Node::Opt(&Node::Ref(Rule::Comma)), Node::Ref(Rule::RightParenthesis)]);
 static BODY_MODERN_TUPLE_VARIANT: Node = Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::ModernScalarType), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::ModernScalarType)])), Node::Ref(Rule::RightParenthesis)]);
 static BODY_MODERN_LET: Node = Node::Seq(&[Node::Term("let"), Node::Opt(&Node::Ref(Rule::SecretQualifier)), Node::Alt(&[Node::Seq(&[Node::Ref(Rule::ScalarType), Node::Ref(Rule::Identifier)]), Node::Seq(&[Node::Ref(Rule::Identifier), Node::Opt(&Node::Seq(&[Node::Ref(Rule::Colon), Node::Ref(Rule::ModernType)]))])]), Node::Opt(&Node::Seq(&[Node::Ref(Rule::Assign), Node::Ref(Rule::ConstArrayValue)]))]);
-static BODY_MODERN_TYPE: Node = Node::Seq(&[Node::Opt(&Node::Ref(Rule::SecretQualifier)), Node::Alt(&[Node::Ref(Rule::ModernTupleType), Node::Ref(Rule::ModernArrayType), Node::Ref(Rule::ScalarType), Node::Ref(Rule::ModernNamedType)])]);
-static BODY_MODERN_ARRAY_TYPE: Node = Node::Seq(&[Node::Ref(Rule::LeftBracket), Node::Alt(&[Node::Ref(Rule::ModernTupleType), Node::Ref(Rule::ModernArrayType), Node::Ref(Rule::ModernScalarType)]), Node::Ref(Rule::Semicolon), Node::Ref(Rule::ConstWord), Node::Ref(Rule::RightBracket)]);
+static BODY_MODERN_TYPE: Node = Node::Seq(&[Node::Opt(&Node::Ref(Rule::SecretQualifier)), Node::Alt(&[Node::Ref(Rule::ModernSimdType), Node::Ref(Rule::ModernTupleType), Node::Ref(Rule::ModernArrayType), Node::Seq(&[Node::Ref(Rule::ScalarType), Node::Except(&Node::Opt(&Node::Ref(Rule::NamespaceSeparator)), &Node::Ref(Rule::NamespaceSeparator))]), Node::Ref(Rule::ModernNamedType)])]);
+static BODY_MODERN_SIMD_TYPE: Node = Node::Seq(&[Node::Term("simd"), Node::Ref(Rule::Less), Node::Ref(Rule::ModernType), Node::Ref(Rule::Comma), Node::Ref(Rule::ConstWord), Node::Ref(Rule::Greater)]);
+static BODY_MODERN_ARRAY_TYPE: Node = Node::Seq(&[Node::Ref(Rule::LeftBracket), Node::Alt(&[Node::Ref(Rule::ModernSimdType), Node::Ref(Rule::ModernTupleType), Node::Ref(Rule::ModernArrayType), Node::Ref(Rule::ModernScalarType)]), Node::Ref(Rule::Semicolon), Node::Ref(Rule::ConstWord), Node::Ref(Rule::RightBracket)]);
 static BODY_MODERN_NAMED_TYPE: Node = Node::Seq(&[Node::Opt(&Node::Alt(&[Node::Term("struct"), Node::Term("enum")])), Node::Ref(Rule::QualifiedName), Node::Opt(&Node::Ref(Rule::TypeConstArguments))]);
 static BODY_TYPE_CONST_ARGUMENTS: Node = Node::Seq(&[Node::Ref(Rule::Less), Node::Alt(&[Node::Seq(&[Node::Ref(Rule::ConstWord), Node::Except(&Node::Opt(&Node::Ref(Rule::Less)), &Node::Ref(Rule::Less))]), Node::Ref(Rule::ModernType)]), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Alt(&[Node::Seq(&[Node::Ref(Rule::ConstWord), Node::Except(&Node::Opt(&Node::Ref(Rule::Less)), &Node::Ref(Rule::Less))]), Node::Ref(Rule::ModernType)])])), Node::Ref(Rule::Greater)]);
 static BODY_MODERN_STRUCT_DEFINITION: Node = Node::Seq(&[Node::Opt(&Node::Ref(Rule::Visibility)), Node::Term("struct"), Node::Ref(Rule::Identifier), Node::Opt(&Node::Ref(Rule::ConstParameters)), Node::Ref(Rule::LeftBrace), Node::Ref(Rule::ModernFields), Node::Ref(Rule::RightBrace)]);
@@ -2154,7 +2231,13 @@ static BODY_RECEIVER_PARAMETER: Node = Node::Seq(&[Node::Opt(&Node::Ref(Rule::Se
 static BODY_MODERN_PARAMETER: Node = Node::Alt(&[Node::Ref(Rule::ReceiverParameter), Node::Seq(&[Node::Opt(&Node::Ref(Rule::SecretQualifier)), Node::Ref(Rule::Identifier), Node::Ref(Rule::Colon), Node::Opt(&Node::Seq(&[Node::Ref(Rule::And), Node::Opt(&Node::Ref(Rule::MutableQualifier))])), Node::Alt(&[Node::Ref(Rule::ModernSliceType), Node::Ref(Rule::ModernType)])]), Node::Ref(Rule::Parameter)]);
 static BODY_MODERN_SLICE_TYPE: Node = Node::Seq(&[Node::Ref(Rule::LeftBracket), Node::Ref(Rule::ModernScalarType), Node::Ref(Rule::RightBracket)]);
 static BODY_MODERN_BLOCK: Node = Node::Seq(&[Node::Ref(Rule::LeftBrace), Node::Opt(&Node::Seq(&[Node::Ref(Rule::ModernStatement), Node::Rep(&Node::Seq(&[Node::Ref(Rule::ModernBoundary), Node::Ref(Rule::ModernStatement)])), Node::Rep(&Node::Ref(Rule::Semicolon))])), Node::Ref(Rule::RightBrace)]);
-static BODY_MODERN_STATEMENT: Node = Node::Alt(&[Node::Ref(Rule::RetagStatement), Node::Ref(Rule::IndexedSwap), Node::Ref(Rule::SkipStatement), Node::Ref(Rule::MemoryExchange), Node::Ref(Rule::MemoryXor), Node::Ref(Rule::ArrayExchange), Node::Ref(Rule::ArrayXor), Node::Ref(Rule::ArrayUpdate), Node::Ref(Rule::Update), Node::Ref(Rule::Swap), Node::Ref(Rule::ParkStatement), Node::Ref(Rule::WakeStatement), Node::Ref(Rule::BurnStatement), Node::Ref(Rule::InExchStatement), Node::Ref(Rule::InEndStatement), Node::Ref(Rule::OutCommitStatement), Node::Ref(Rule::AssertStatement), Node::Ref(Rule::ModernIf), Node::Ref(Rule::ModernMatch), Node::Ref(Rule::ModernCall), Node::Ref(Rule::ModernUncall), Node::Ref(Rule::ModernLoop), Node::Ref(Rule::ModernLocal), Node::Ref(Rule::ModernFor), Node::Ref(Rule::ModernWith), Node::Ref(Rule::ModernLet)]);
+static BODY_MODERN_STATEMENT: Node = Node::Alt(&[Node::Ref(Rule::RetagStatement), Node::Ref(Rule::SwapStatement), Node::Ref(Rule::LaneRotateStatement), Node::Ref(Rule::SwapLanesStatement), Node::Ref(Rule::IndexedSwap), Node::Ref(Rule::SkipStatement), Node::Ref(Rule::MemoryExchange), Node::Ref(Rule::MemoryXor), Node::Ref(Rule::ArrayExchange), Node::Ref(Rule::ArrayXor), Node::Ref(Rule::ArrayUpdate), Node::Ref(Rule::Update), Node::Ref(Rule::Swap), Node::Ref(Rule::ParkStatement), Node::Ref(Rule::WakeStatement), Node::Ref(Rule::BurnStatement), Node::Ref(Rule::InExchStatement), Node::Ref(Rule::InEndStatement), Node::Ref(Rule::OutCommitStatement), Node::Ref(Rule::AssertStatement), Node::Ref(Rule::ModernIf), Node::Ref(Rule::ModernMatch), Node::Ref(Rule::ModernCall), Node::Ref(Rule::ModernUncall), Node::Ref(Rule::ModernLoop), Node::Ref(Rule::ModernLocal), Node::Ref(Rule::ModernFor), Node::Ref(Rule::ModernWith), Node::Ref(Rule::ModernLet)]);
+static BODY_SWAP_STATEMENT: Node = Node::Seq(&[Node::Term("swap"), Node::Ref(Rule::LeftParenthesis), Node::Alt(&[Node::Ref(Rule::ArrayElement), Node::Ref(Rule::Place)]), Node::Ref(Rule::Comma), Node::Alt(&[Node::Ref(Rule::ArrayElement), Node::Ref(Rule::Place)]), Node::Ref(Rule::RightParenthesis)]);
+static BODY_LANE_ROTATE_STATEMENT: Node = Node::Seq(&[Node::Alt(&[Node::Ref(Rule::LaneRotateLeft), Node::Ref(Rule::LaneRotateRight)]), Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Place), Node::Ref(Rule::Comma), Node::Ref(Rule::Expression), Node::Ref(Rule::RightParenthesis)]);
+static BODY_LANE_ROTATE_LEFT: Node = Node::Term("rotl_lanes");
+static BODY_LANE_ROTATE_RIGHT: Node = Node::Term("rotr_lanes");
+static BODY_SWAP_LANES_STATEMENT: Node = Node::Seq(&[Node::Ref(Rule::LaneSwapOp), Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Place), Node::Ref(Rule::Comma), Node::Ref(Rule::Expression), Node::Ref(Rule::Comma), Node::Ref(Rule::Expression), Node::Ref(Rule::RightParenthesis)]);
+static BODY_LANE_SWAP_OP: Node = Node::Term("swap_lanes");
 static BODY_RETAG_STATEMENT: Node = Node::Seq(&[Node::Term("retag"), Node::Alt(&[Node::Ref(Rule::ArrayElement), Node::Ref(Rule::Place)]), Node::Ref(Rule::Colon), Node::Ref(Rule::VariantTag), Node::Ref(Rule::ThinArrow), Node::Ref(Rule::VariantTag)]);
 static BODY_THIN_ARROW: Node = Node::Term("->");
 static BODY_METHOD_TARGET: Node = Node::Alt(&[Node::Seq(&[Node::Ref(Rule::Place), Node::Ref(Rule::LeftBracket), Node::Ref(Rule::Expression), Node::Ref(Rule::RightBracket), Node::Ref(Rule::Dot), Node::Ref(Rule::Identifier), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Dot), Node::Ref(Rule::Identifier)]))]), Node::Seq(&[Node::Ref(Rule::QualifiedName), Node::Ref(Rule::Dot), Node::Ref(Rule::Identifier), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Dot), Node::Ref(Rule::Identifier)]))])]);
@@ -2214,9 +2297,12 @@ static BODY_SCALAR_LIMIT: Node = Node::Seq(&[Node::Special(Special::ModernEditio
 static BODY_STEP_KEYWORD: Node = Node::Term("step_by");
 
 /// The terminals of the syntactic productions, longest first.
-pub static TERMINALS: [&str; 139] = [
+pub static TERMINALS: [&str; 150] = [
     "declassify",
     "out_commit",
+    "rotl_lanes",
+    "rotr_lanes",
+    "swap_lanes",
     "decreases",
     "invariant",
     "procedure",
@@ -2249,9 +2335,11 @@ pub static TERMINALS: [&str; 139] = [
     "match",
     "needs",
     "parkz",
+    "proof",
     "retag",
     "rotl=",
     "rotr=",
+    "splat",
     "trait",
     "until",
     "wakez",
@@ -2266,8 +2354,11 @@ pub static TERMINALS: [&str; 139] = [
     "impl",
     "loop",
     "park",
+    "qmul",
     "self",
+    "simd",
     "skip",
+    "swap",
     "then",
     "type",
     "wake",
@@ -2285,11 +2376,14 @@ pub static TERMINALS: [&str; 139] = [
     "i16",
     "i32",
     "i64",
+    "law",
     "len",
     "let",
     "mut",
     "old",
     "pub",
+    "q16",
+    "q32",
     "rev",
     "rof",
     "u16",
@@ -2614,6 +2708,9 @@ pub const INPUT_EXCHANGE: &str = "in_exch";
 /// The terminal `invariant`.
 pub const KW_INVARIANT: &str = "invariant";
 
+/// The terminal `law`.
+pub const KW_LAW: &str = "law";
+
 /// The terminal `len`.
 pub const KW_LEN: &str = "len";
 
@@ -2653,8 +2750,20 @@ pub const PARK_ZERO: &str = "parkz";
 /// The terminal `procedure`.
 pub const KW_PROCEDURE: &str = "procedure";
 
+/// The terminal `proof`.
+pub const KW_PROOF: &str = "proof";
+
 /// The terminal `pub`.
 pub const VISIBILITY: &str = "pub";
+
+/// The terminal `q16`.
+pub const TYPE_Q16: &str = "q16";
+
+/// The terminal `q32`.
+pub const TYPE_Q32: &str = "q32";
+
+/// The terminal `qmul`.
+pub const KW_QMUL: &str = "qmul";
 
 /// The terminal `recant`.
 pub const KW_RECANT: &str = "recant";
@@ -2677,8 +2786,14 @@ pub const KW_ROF: &str = "rof";
 /// The terminal `rotl=`.
 pub const ROTATE_LEFT_ASSIGN: &str = "rotl=";
 
+/// The terminal `rotl_lanes`.
+pub const LANE_ROTATE_LEFT: &str = "rotl_lanes";
+
 /// The terminal `rotr=`.
 pub const ROTATE_RIGHT_ASSIGN: &str = "rotr=";
+
+/// The terminal `rotr_lanes`.
+pub const LANE_ROTATE_RIGHT: &str = "rotr_lanes";
 
 /// The terminal `sdiv64`.
 pub const LANE_SDIV: &str = "sdiv64";
@@ -2689,11 +2804,17 @@ pub const SECRET_QUALIFIER: &str = "secret";
 /// The terminal `self`.
 pub const KW_SELF: &str = "self";
 
+/// The terminal `simd`.
+pub const KW_SIMD: &str = "simd";
+
 /// The terminal `skip`.
 pub const SKIP_STATEMENT: &str = "skip";
 
 /// The terminal `smulhi64`.
 pub const LANE_SMULHI: &str = "smulhi64";
+
+/// The terminal `splat`.
+pub const KW_SPLAT: &str = "splat";
 
 /// The terminal `srem64`.
 pub const LANE_SREM: &str = "srem64";
@@ -2703,6 +2824,12 @@ pub const STEP_KEYWORD: &str = "step_by";
 
 /// The terminal `struct`.
 pub const KW_STRUCT: &str = "struct";
+
+/// The terminal `swap`.
+pub const KW_SWAP: &str = "swap";
+
+/// The terminal `swap_lanes`.
+pub const LANE_SWAP_OP: &str = "swap_lanes";
 
 /// The terminal `then`.
 pub const KW_THEN: &str = "then";

@@ -130,6 +130,7 @@ mod self_ref_const_lsp;
 mod semantic_tokens_delta;
 mod semantic_tokens_range;
 mod signature_help_inlay;
+mod simd_fixed_law;
 mod strided_loops;
 mod symbols_outline_and_workspace;
 mod transpose_flatten_chained_lsp;

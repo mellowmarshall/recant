@@ -24,8 +24,41 @@ fn bytes(ty: &str) -> Option<u32> {
     Some(match ty {
         "u8" | "i8" => 1,
         "u16" | "i16" => 2,
-        "u32" | "i32" => 4,
-        "u64" | "i64" => 8,
+        "u32" | "i32" | "q16" => 4,
+        "u64" | "i64" | "q32" => 8,
+        _ => return None,
+    })
+}
+
+fn fixed_member(ty: &str, name: &str) -> Option<(&'static str, String)> {
+    let raw = match ty {
+        "q16" => "i32",
+        "q32" => "i64",
+        _ => return None,
+    };
+    let frac = if ty == "q16" { 16 } else { 32 };
+    let one = if ty == "q16" { "65536" } else { "4294967296" };
+    Some(match name {
+        "ONE" => (
+            "const",
+            format!("const ONE: {ty} = {one} — unit 1.0 in fixed-point `{ty}`."),
+        ),
+        "FRAC_BITS" => (
+            "const",
+            format!("const FRAC_BITS: u32 = {frac} — fractional bit count of `{ty}`."),
+        ),
+        "from_raw" => (
+            "fn",
+            format!("fn from_raw(raw: {raw}) -> {ty} — reinterpret raw `{raw}` bits as `{ty}`."),
+        ),
+        "to_raw" => (
+            "fn",
+            format!("fn to_raw(val: {ty}) -> {raw} — extract raw `{raw}` bits from `{ty}`."),
+        ),
+        "from_int" => (
+            "fn",
+            format!("fn from_int(n: i32) -> {ty} — scale signed integer by 2^{frac} into `{ty}`."),
+        ),
         _ => return None,
     })
 }
@@ -51,6 +84,9 @@ pub(crate) fn complete(tokens: &[Token], base: usize, prefix: &str, items: &mut 
     let Some(ty) = tokens.get(base).map(|token| token.text.as_str()) else {
         return;
     };
+    if matches!(ty, "q16" | "q32") && !recant_syntax::edition::is_modern(tokens) {
+        return;
+    }
     if bytes(ty).is_none() {
         return;
     }
@@ -62,6 +98,17 @@ pub(crate) fn complete(tokens: &[Token], base: usize, prefix: &str, items: &mut 
         let detail = format!("const {name}: {shown}");
         let doc = prose(ty, name);
         items.push(completion_item(name, 21, &detail, doc.as_deref()));
+    }
+    if matches!(ty, "q16" | "q32") {
+        for name in ["ONE", "FRAC_BITS", "from_raw", "to_raw", "from_int"] {
+            if name.starts_with(prefix)
+                && let Some((kind, doc)) = fixed_member(ty, name)
+            {
+                let item_kind = if kind == "const" { 21 } else { 3 };
+                items.push(completion_item(name, item_kind, &doc, None));
+            }
+        }
+        return;
     }
     for (name, _) in CONSTRUCTORS {
         if let Some(label) = label(ty, name).filter(|_| name.starts_with(prefix)) {
@@ -76,7 +123,12 @@ fn prose(ty: &str, name: &str) -> Option<String> {
     let bytes = bytes(ty)?;
     let bits = bytes * 8;
     if let Some((_, unit)) = WIDTHS.into_iter().find(|(n, _)| *n == name) {
-        return Some(format!("{unit} width of the integer type `{ty}`."));
+        let noun = if ty.starts_with('q') {
+            "fixed-point"
+        } else {
+            "integer"
+        };
+        return Some(format!("{unit} width of the {noun} type `{ty}`."));
     }
     if let Some((_, doc)) = CONSTRUCTORS.into_iter().find(|(n, _)| *n == name) {
         return Some(format!(
@@ -87,13 +139,15 @@ fn prose(ty: &str, name: &str) -> Option<String> {
         "MIN" => "Smallest",
         _ => "Largest",
     };
-    let kind = if ty.starts_with('i') {
-        "signed"
+    let noun = if ty.starts_with('q') {
+        "signed fixed-point"
+    } else if ty.starts_with('i') {
+        "signed integer"
     } else {
-        "unsigned"
+        "unsigned integer"
     };
     Some(format!(
-        "{edge} value of the {bits}-bit {kind} integer type `{ty}`."
+        "{edge} value of the {bits}-bit {noun} type `{ty}`."
     ))
 }
 
@@ -103,6 +157,9 @@ fn limit(tokens: &[Token], index: usize) -> Option<String> {
         return None;
     }
     let ty = tokens[owner].text.as_str();
+    if matches!(ty, "q16" | "q32") && !recant_syntax::edition::is_modern(tokens) {
+        return None;
+    }
     let bits = bytes(ty)? * 8;
     let name = tokens[index].text.as_str();
     if let Some((name, unit)) = (WIDTHS.into_iter()).find(|(n, _)| *n == name) {
@@ -113,7 +170,7 @@ fn limit(tokens: &[Token], index: usize) -> Option<String> {
         ));
     }
     let name = LIMITS.into_iter().find(|n| *n == name)?;
-    let signed = ty.starts_with('i');
+    let signed = ty.starts_with('i') || ty.starts_with('q');
     let value = match (name, signed) {
         ("MIN", false) => "0".to_owned(),
         ("MIN", true) => (-(1i128 << (bits - 1))).to_string(),
@@ -127,6 +184,13 @@ fn limit(tokens: &[Token], index: usize) -> Option<String> {
 }
 
 pub(crate) fn hover(tokens: &[Token], index: usize) -> Option<String> {
+    if let Some(owner) = index.checked_sub(2)
+        && tokens.get(index - 1).is_some_and(|t| t.text == "::")
+        && recant_syntax::edition::is_modern(tokens)
+        && let Some((kind, doc)) = fixed_member(&tokens[owner].text, &tokens[index].text)
+    {
+        return Some(format!("**built-in fixed-point {kind}**\n\n{doc}"));
+    }
     if let Some(note) = limit(tokens, index) {
         return Some(note);
     }

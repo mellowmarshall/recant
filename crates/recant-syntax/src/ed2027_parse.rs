@@ -64,15 +64,9 @@ pub(crate) fn index(src: &str, tokens: &[Token]) -> Cst {
     let mut at = header.as_ref().map_or(0, |h| h.end);
     let mut kids: Vec<_> = header.into_iter().collect();
     while let Some(token) = tokens.get(at) {
-        if (token.matches_terminal("trait")
-            || (token.matches_terminal("pub")
-                && tokens
-                    .get(at + 1)
-                    .is_some_and(|next| next.matches_terminal("trait"))))
-            && let Ok(def) = engine::run(&stream, Rule::TraitDefinition, at)
-        {
-            at = def.end;
-            kids.push(def);
+        if let Some(item) = crate::ed2027_law::index_item(&stream, tokens, at) {
+            at = item.end;
+            kids.push(item);
             continue;
         }
         if token.matches_terminal("impl")
@@ -126,7 +120,7 @@ fn has_modern_item(tokens: &[Token]) -> bool {
         match token.text.as_str() {
             "{" => depth += 1,
             "}" => depth = depth.saturating_sub(1),
-            _ if depth == 0 && token.matches_terminal("impl") => {
+            _ if depth == 0 && matches!(token.text.as_str(), "impl" | "law" | "proof") => {
                 return true;
             }
             _ => {}

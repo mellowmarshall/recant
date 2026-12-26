@@ -134,7 +134,7 @@ impl Reader<'_> {
         }
     }
 
-    fn param(&self, n: &Cst) -> Result<Param, Diagnostic> {
+    fn param(&self, n: &Cst) -> Result<(Param, bool), Diagnostic> {
         let child = self.param_decl(n)?;
         let borrow = crate::borrow::Borrow::read(n);
         if self.secret(n) && self.secret(child) {
@@ -147,26 +147,33 @@ impl Reader<'_> {
         let secret = self.secret(n) || self.secret(child);
         match child.rule {
             Rule::ArrayDeclaration => {
+                let is_simd = crate::ed2027_simd::is_simd_node(child);
                 let (name, elem_ty, size) = self.array_decl(child)?;
                 let size_span = size.span();
                 let resolved = self.locals.borrow_mut().const_word(&size);
-                Ok(Param {
-                    name,
-                    kind: ParamKind::Array {
-                        dims: crate::multi_dim::dimensions(
-                            &size,
-                            &self.locals.borrow().structs,
-                            &mut Vec::new(),
-                        )
-                        .unwrap_or_default(),
-                        len: resolved.unwrap_or(0),
-                        elem_ty,
-                        valid_size: resolved.is_some(),
-                        size_span,
+                crate::simd_calls::validate_array_param(
+                    child, is_simd, elem_ty, resolved, self, size_span,
+                );
+                Ok((
+                    Param {
+                        name,
+                        kind: ParamKind::Array {
+                            dims: crate::multi_dim::dimensions(
+                                &size,
+                                &self.locals.borrow().structs,
+                                &mut Vec::new(),
+                            )
+                            .unwrap_or_default(),
+                            len: resolved.unwrap_or(0),
+                            elem_ty,
+                            valid_size: resolved.is_some(),
+                            size_span,
+                        },
+                        borrow,
+                        secret,
                     },
-                    borrow,
-                    secret,
-                })
+                    is_simd,
+                ))
             }
             Rule::StructDeclaration | Rule::EnumDeclaration => {
                 let (type_name, name) = self.struct_decl(child)?;
@@ -178,16 +185,19 @@ impl Reader<'_> {
                     .structs
                     .record_key(&type_name.text, infer_enum(child));
                 let valid_type = locals.structs.types.contains_key(key.as_ref());
-                Ok(Param {
-                    name,
-                    kind: ParamKind::Struct {
-                        type_name: key.into_owned(),
-                        valid_type,
-                        type_span: type_name.span,
+                Ok((
+                    Param {
+                        name,
+                        kind: ParamKind::Struct {
+                            type_name: key.into_owned(),
+                            valid_type,
+                            type_span: type_name.span,
+                        },
+                        borrow,
+                        secret,
                     },
-                    borrow,
-                    secret,
-                })
+                    false,
+                ))
             }
             Rule::VariableDeclaration | Rule::SliceDeclaration => {
                 let (name, ty) = self.var_decl(child)?;
@@ -195,12 +205,15 @@ impl Reader<'_> {
                     Rule::SliceDeclaration => ParamKind::Slice(ty),
                     _ => ParamKind::Scalar(ty),
                 };
-                Ok(Param {
-                    name,
-                    kind,
-                    borrow,
-                    secret,
-                })
+                Ok((
+                    Param {
+                        name,
+                        kind,
+                        borrow,
+                        secret,
+                    },
+                    false,
+                ))
             }
             _ => Err(self.odd(child)),
         }
@@ -334,15 +347,16 @@ impl Reader<'_> {
         decl_errors: &mut Vec<Diagnostic>,
     ) -> Result<RawProc, Diagnostic> {
         let param_lists = kids(p, Rule::ParameterList);
-        let (params, params_span) = match &param_lists[..] {
-            [] => (Vec::new(), None),
-            [pl] => (
-                kids(pl, Rule::Parameter)
+        let (params, param_simd, params_span) = match &param_lists[..] {
+            [] => (Vec::new(), Vec::new(), None),
+            [pl] => {
+                let pairs = kids(pl, Rule::Parameter)
                     .into_iter()
                     .map(|param| self.param(param))
-                    .collect::<Result<Vec<_>, _>>()?,
-                Some(self.span(pl)),
-            ),
+                    .collect::<Result<Vec<_>, _>>()?;
+                let (params, flags): (Vec<_>, Vec<_>) = pairs.into_iter().unzip();
+                (params, flags, Some(self.span(pl)))
+            }
             _ => return Err(self.odd(p)),
         };
         match (
@@ -354,7 +368,22 @@ impl Reader<'_> {
                 self.attributes(p, &name, decl_errors)?;
                 self.record_proc_effects(p, &name, decl_errors);
                 self.check_proc_name(&name, decl_errors);
-                self.locals.borrow_mut().open_params(&params);
+                {
+                    let mut locals = self.locals.borrow_mut();
+                    locals.open_params(&params);
+                    let mut expanded_flags = Vec::new();
+                    for (param, is_simd) in params.iter().zip(&param_simd) {
+                        if *is_simd {
+                            locals.simd.params.insert(param.name.text.clone());
+                        }
+                        let count = match param.kind {
+                            ParamKind::Scalar(ty) if ty.is_wide() => 2,
+                            _ => 1,
+                        };
+                        expanded_flags.extend(std::iter::repeat_n(*is_simd, count));
+                    }
+                    locals.simd.register_proc(&name.text, expanded_flags);
+                }
                 let clauses = self.clauses(p, decl_errors)?;
                 self.stray_contract_forms(body, decl_errors);
                 let body = self.stmts(body)?;
@@ -401,9 +430,16 @@ impl Reader<'_> {
                     .any(|p| proc_has_array_param(p, self.toks, &struct_layout)),
         );
         let secret = crate::secret::globals(&decls, &struct_layout);
-        self.locals
-            .replace(Locals::new(&layout.arrays, struct_layout));
-        self.locals.borrow_mut().secret = secret;
+        let mut locals = Locals::new(&layout.arrays, struct_layout);
+        locals.secret = secret;
+        crate::ed2027_simd::collect_decls(
+            n,
+            self.toks,
+            &locals.structs,
+            &mut locals.simd,
+            decl_errors,
+        );
+        self.locals.replace(locals);
         let procs = proc_csts
             .into_iter()
             .map(|p| self.read_proc(p, true, decl_errors))

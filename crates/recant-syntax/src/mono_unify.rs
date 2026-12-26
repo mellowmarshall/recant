@@ -51,7 +51,8 @@ pub(crate) fn unify_type(
                     .zip(ba)
                     .all(|(x, y)| unify_arg(x, y, type_vars, const_vars, type_out, const_out))
         }
-        (TypeKind::Array(ae, ad), TypeKind::Array(be, bd)) => {
+        (TypeKind::Array(ae, ad), TypeKind::Array(be, bd))
+        | (TypeKind::Simd(ae, ad), TypeKind::Simd(be, bd)) => {
             unify_type(ae, be, type_vars, const_vars, type_out, const_out)
                 && unify_dim(ad, bd, const_vars, const_out)
         }
@@ -181,6 +182,10 @@ fn rename_type_inner(
             Box::new(rename_type_inner(e, tnames, cnames, prefix)),
             rename_dim(d, cnames, prefix),
         ),
+        TypeKind::Simd(e, d) => TypeKind::Simd(
+            Box::new(rename_type_inner(e, tnames, cnames, prefix)),
+            rename_dim(d, cnames, prefix),
+        ),
         TypeKind::Tuple(es) => TypeKind::Tuple(
             es.iter()
                 .map(|e| rename_type_inner(e, tnames, cnames, prefix))
@@ -258,7 +263,9 @@ fn occurs_tvar(var: &str, ty: &TypeExpr, tmap: &HashMap<String, TypeExpr>) -> bo
             GenericArg::Type(t) => occurs_tvar(var, t, tmap),
             _ => false,
         }),
-        TypeKind::Array(e, _) | TypeKind::Slice(e) => occurs_tvar(var, e, tmap),
+        TypeKind::Array(e, _) | TypeKind::Simd(e, _) | TypeKind::Slice(e) => {
+            occurs_tvar(var, e, tmap)
+        }
         TypeKind::Tuple(es) => es.iter().any(|e| occurs_tvar(var, e, tmap)),
         _ => false,
     }
@@ -317,7 +324,8 @@ fn sym_unify_type(
                             .zip(ba)
                             .all(|(x, y)| sym_unify_arg(x, y, tmap, cmap))
                 }
-                (TypeKind::Array(ea, da), TypeKind::Array(eb, db)) => {
+                (TypeKind::Array(ea, da), TypeKind::Array(eb, db))
+                | (TypeKind::Simd(ea, da), TypeKind::Simd(eb, db)) => {
                     sym_unify_type(ea, eb, tmap, cmap) && sym_unify_dim(da, db, cmap)
                 }
                 (TypeKind::Tuple(ea), TypeKind::Tuple(eb)) => {

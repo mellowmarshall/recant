@@ -5,6 +5,20 @@ use recant_syntax::grammar::Rule;
 impl Layout<'_> {
     pub(super) fn modern_layout(&mut self, node: &Cst, depth: usize) -> bool {
         match node.rule {
+            Rule::ModernSimdType => {
+                self.at[node.start + 1].tight_left = true;
+                self.at[node.start + 1].prefix = true;
+                self.at[node.end - 1].tight_left = true;
+                self.children(node, depth);
+            }
+            Rule::FixedMul
+            | Rule::SimdSplat
+            | Rule::SwapStatement
+            | Rule::LaneRotateStatement
+            | Rule::SwapLanesStatement => {
+                self.at[node.start + 1].tight_left = true;
+                self.children(node, depth);
+            }
             Rule::ModernArrayType | Rule::ConstArrayLiteral | Rule::ConstArrayPattern => {
                 self.at[node.start].space_left = node.start > 0
                     && !matches!(self.tokens[node.start - 1].text.as_str(), "[" | "(" | "<");
@@ -71,6 +85,8 @@ impl Layout<'_> {
             | Rule::ConstFor
             | Rule::ConstWhile
             | Rule::Procedure
+            | Rule::LawDefinition
+            | Rule::ProofDefinition
             | Rule::IfStatement
             | Rule::ModernIfLet
             | Rule::LoopStatement
@@ -80,7 +96,13 @@ impl Layout<'_> {
             | Rule::MatchArm
             | Rule::ConstMatchArm
             | Rule::ConstMatchExprArm => {
-                if matches!(node.rule, Rule::Procedure | Rule::ConstFunction) {
+                if matches!(
+                    node.rule,
+                    Rule::Procedure
+                        | Rule::ConstFunction
+                        | Rule::LawDefinition
+                        | Rule::ProofDefinition
+                ) {
                     self.line(node.start, depth);
                 }
                 let mut clauses = false;
@@ -88,8 +110,13 @@ impl Layout<'_> {
                     if node.rule == Rule::ForStatement && child.rule == Rule::Dot {
                         self.at[child.start + 2].tight_left = true;
                     }
-                    if matches!(node.rule, Rule::Procedure | Rule::TraitMethodItem)
-                        && child.rule == Rule::Attribute
+                    if matches!(
+                        node.rule,
+                        Rule::Procedure
+                            | Rule::TraitMethodItem
+                            | Rule::LawDefinition
+                            | Rule::ProofDefinition
+                    ) && child.rule == Rule::Attribute
                     {
                         self.line(child.start, depth);
                         self.line(child.end, depth);

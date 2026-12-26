@@ -50,7 +50,10 @@ fn can_open_generic(tokens: &[Token], at: usize) -> bool {
     let Some(prev) = at.checked_sub(1).and_then(|p| tokens.get(p)) else {
         return false;
     };
-    prev.text == "::" || prev.matches_terminal("impl") || prev.kind == Kind::Identifier
+    prev.text == "::"
+        || prev.matches_terminal("impl")
+        || prev.matches_terminal("simd")
+        || prev.kind == Kind::Identifier
 }
 
 fn scan_generic(src: &str, tokens: &[Token], open: usize) -> Option<(usize, Vec<usize>)> {
@@ -125,6 +128,9 @@ fn allowed_in_generic(tok: &Token) -> bool {
             | "u32"
             | "i64"
             | "u64"
+            | "q16"
+            | "q32"
+            | "simd"
     )
 }
 
@@ -236,7 +242,7 @@ pub(crate) fn missing_const_param(tokens: &[Token], at: usize) -> Option<usize> 
     let tok = tokens.get(at)?;
     if !matches!(
         tok.text.as_str(),
-        "u8" | "u16" | "u32" | "u64" | "i8" | "i16" | "i32" | "i64" | "bool"
+        "u8" | "u16" | "u32" | "u64" | "i8" | "i16" | "i32" | "i64" | "bool" | "q16" | "q32"
     ) {
         return None;
     }

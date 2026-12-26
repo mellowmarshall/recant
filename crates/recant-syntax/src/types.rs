@@ -39,6 +39,10 @@ pub(crate) enum ScalarType {
     I64,
     #[doc = "Unsigned 64-bit integer."]
     U64,
+    #[doc = "Signed Q16.16 fixed-point scalar backed by i32 (16 fractional bits)."]
+    Q16,
+    #[doc = "Signed Q32.32 fixed-point scalar backed by i64 (32 fractional bits)."]
+    Q32,
 }
 
 impl ScalarType {
@@ -55,6 +59,8 @@ impl ScalarType {
             Rule::TypeU32 => Some(ScalarType::U32),
             Rule::TypeI64 => Some(ScalarType::I64),
             Rule::TypeU64 => Some(ScalarType::U64),
+            Rule::TypeQ16 => Some(ScalarType::Q16),
+            Rule::TypeQ32 => Some(ScalarType::Q32),
             _ => None,
         }
     }
@@ -72,6 +78,8 @@ impl ScalarType {
             ScalarType::U32 => "u32",
             ScalarType::I64 => "i64",
             ScalarType::U64 => "u64",
+            ScalarType::Q16 => "q16",
+            ScalarType::Q32 => "q32",
         }
     }
 
@@ -86,8 +94,17 @@ impl ScalarType {
     pub(crate) const fn is_signed(self) -> bool {
         matches!(
             self,
-            ScalarType::I8 | ScalarType::I16 | ScalarType::I32 | ScalarType::I64
+            ScalarType::I8
+                | ScalarType::I16
+                | ScalarType::I32
+                | ScalarType::I64
+                | ScalarType::Q16
+                | ScalarType::Q32
         )
+    }
+
+    pub(crate) const fn is_fixed(self) -> bool {
+        matches!(self, ScalarType::Q16 | ScalarType::Q32)
     }
 
     pub(crate) const fn is_unsigned(self) -> bool {
@@ -103,13 +120,13 @@ impl ScalarType {
             ScalarType::Bool => None,
             ScalarType::I8 | ScalarType::U8 => Some(8),
             ScalarType::I16 | ScalarType::U16 => Some(16),
-            ScalarType::I32 | ScalarType::U32 | ScalarType::Word => Some(32),
-            ScalarType::I64 | ScalarType::U64 => Some(64),
+            ScalarType::I32 | ScalarType::U32 | ScalarType::Word | ScalarType::Q16 => Some(32),
+            ScalarType::I64 | ScalarType::U64 | ScalarType::Q32 => Some(64),
         }
     }
 
     pub(crate) const fn is_wide(self) -> bool {
-        matches!(self, Self::I64 | Self::U64)
+        matches!(self, Self::I64 | Self::U64 | Self::Q32)
     }
 
     pub(crate) const fn words(self) -> u32 {
@@ -139,6 +156,7 @@ impl ScalarType {
             | ScalarType::I32
             | ScalarType::I64
             | ScalarType::U64 => true,
+            ScalarType::Q16 | ScalarType::Q32 => v == 0,
             ScalarType::Bool => v <= 1,
             ScalarType::U8 => v <= u8::MAX as u32,
             ScalarType::U16 => v <= u16::MAX as u32,
@@ -164,6 +182,8 @@ impl ScalarType {
             ScalarType::I32 => "-2147483648..=2147483647",
             ScalarType::I64 => "-9223372036854775808..=9223372036854775807",
             ScalarType::U64 => "0..=18446744073709551615",
+            ScalarType::Q16 => "0 (use q16::from_raw / q16::from_int for non-zero values)",
+            ScalarType::Q32 => "0 (use q32::from_raw / q32::from_int for non-zero values)",
         }
     }
 }

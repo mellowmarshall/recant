@@ -29,6 +29,13 @@ pub(crate) fn err(span: Span, msg: String, errors: &mut Vec<Diagnostic>) -> Expr
 }
 
 pub(crate) fn check_lit(t: ScalarType, v: u32, span: Span, errors: &mut Vec<Diagnostic>) -> bool {
+    if t.is_fixed() {
+        if let Err(d) = crate::ed2027_fixed::check_fixed_literal(t, u64::from(v), span) {
+            errors.push(d);
+            return false;
+        }
+        return true;
+    }
     if t.fits_literal(v) {
         true
     } else {
@@ -57,7 +64,7 @@ pub(crate) fn check_untyped_int(
     errors: &mut Vec<Diagnostic>,
 ) -> bool {
     let ok = match target {
-        ScalarType::Bool => false,
+        ScalarType::Bool | ScalarType::Q16 | ScalarType::Q32 => false,
         ScalarType::Word => true,
         _ => match signed {
             None => true,
@@ -142,6 +149,15 @@ pub(crate) fn check_complement(
             errors,
         ),
         ExprType::Known(t) if t.allows_complement() => ExprType::Known(t),
+        ExprType::Known(t) if t.is_fixed() => err(
+            span,
+            format!(
+                "bitwise `~` cannot be applied directly to fixed-point `{}`; convert via `{}::to_raw(...)` first",
+                t.name(),
+                t.name()
+            ),
+            errors,
+        ),
         ExprType::Known(t) => {
             let mask = if t == ScalarType::U8 {
                 "0xFF"
@@ -224,6 +240,10 @@ pub(crate) fn check_bin(
                     errors,
                 );
             }
+            if let Err(d) = crate::ed2027_fixed::check_fixed_bin_op(op, a, false, span) {
+                errors.push(d);
+                return ExprType::Error;
+            }
             ExprType::Known(a)
         }
         (ExprType::Known(t), ExprType::Literal(v)) | (ExprType::Literal(v), ExprType::Known(t)) => {
@@ -233,6 +253,11 @@ pub(crate) fn check_bin(
                     format!("arithmetic operator `{op_str}` cannot be used on `bool`"),
                     errors,
                 );
+            }
+            let rhs_zero = matches!(rhs, ExprType::Literal(0));
+            if let Err(d) = crate::ed2027_fixed::check_fixed_bin_op(op, t, rhs_zero, span) {
+                errors.push(d);
+                return ExprType::Error;
             }
             if check_lit(t, v, span, errors) {
                 ExprType::Known(t)
@@ -372,6 +397,10 @@ pub(crate) fn check_shift(
             errors,
         ),
         ExprType::Known(t) => {
+            if let Err(d) = crate::ed2027_fixed::check_fixed_bin_op(op, t, false, span) {
+                errors.push(d);
+                return ExprType::Error;
+            }
             if op == BinOp::Sar && t.is_unsigned() {
                 return err(
                     span,

@@ -385,7 +385,7 @@ pub(crate) fn collect_used_params_in_type(ty: &TypeExpr, used: &mut HashSet<Stri
                 collect_used_params_in_arg(a, used);
             }
         }
-        TypeKind::Array(e, d) => {
+        TypeKind::Array(e, d) | TypeKind::Simd(e, d) => {
             collect_used_params_in_type(e, used);
             collect_used_params_in_arg(&GenericArg::Const(d.clone()), used);
         }
@@ -411,7 +411,9 @@ fn collect_named_targets(ty: &TypeExpr, out: &mut HashSet<String>) {
                 }
             }
         }
-        TypeKind::Array(e, _) | TypeKind::Slice(e) => collect_named_targets(e, out),
+        TypeKind::Array(e, _) | TypeKind::Simd(e, _) | TypeKind::Slice(e) => {
+            collect_named_targets(e, out)
+        }
         TypeKind::Tuple(es) => {
             for e in es {
                 collect_named_targets(e, out);

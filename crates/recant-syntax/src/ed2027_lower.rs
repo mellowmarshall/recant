@@ -229,12 +229,21 @@ fn typed(mut node: Cst, tokens: &[Token]) -> Cst {
     }
     let form = normalize(ty.kids.pop().expect("type form"), tokens);
     let (rule, parts) = match form.rule {
+        ModernSimdType => (
+            ArrayDeclaration,
+            crate::ed2027_simd::normalize_simd_form(form, name, &mut ty.kids),
+        ),
         ModernArrayType => {
             let mut parts = vec![name];
             parts.extend(form.kids.into_iter().filter(|k| {
                 matches!(
                     k.rule,
-                    ScalarType | ModernScalarType | ModernArrayType | ModernTupleType | ConstWord
+                    ScalarType
+                        | ModernScalarType
+                        | ModernArrayType
+                        | ModernSimdType
+                        | ModernTupleType
+                        | ConstWord
                 )
             }));
             (ArrayDeclaration, parts)

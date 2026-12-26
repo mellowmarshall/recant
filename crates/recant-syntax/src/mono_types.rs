@@ -70,6 +70,7 @@ pub(crate) enum TypeKind {
         explicit_kind: Option<NamedKind>,
     },
     Array(Box<TypeExpr>, ConstArgExpr),
+    Simd(Box<TypeExpr>, ConstArgExpr),
     Tuple(Vec<TypeExpr>),
     Slice(Box<TypeExpr>),
 }
@@ -125,6 +126,13 @@ pub(crate) fn subst_type(
                 subst_dim(dim, const_map),
             ),
         },
+        TypeKind::Simd(elem, dim) => TypeExpr {
+            secret: false,
+            kind: TypeKind::Simd(
+                Box::new(subst_type(elem, type_map, const_map, self_ty)),
+                subst_dim(dim, const_map),
+            ),
+        },
         TypeKind::Tuple(elems) => TypeExpr {
             secret: false,
             kind: TypeKind::Tuple(
@@ -159,7 +167,7 @@ pub(crate) fn subst_arg(
 pub(crate) fn type_has_secret(ty: &TypeExpr) -> bool {
     ty.secret
         || match &ty.kind {
-            TypeKind::Array(e, _) | TypeKind::Slice(e) => type_has_secret(e),
+            TypeKind::Array(e, _) | TypeKind::Simd(e, _) | TypeKind::Slice(e) => type_has_secret(e),
             TypeKind::Tuple(es) => es.iter().any(type_has_secret),
             _ => false,
         }
@@ -168,7 +176,7 @@ pub(crate) fn type_has_secret(ty: &TypeExpr) -> bool {
 pub(crate) fn needs_outer_secret(ty: &TypeExpr) -> bool {
     ty.secret
         || match &ty.kind {
-            TypeKind::Array(e, _) | TypeKind::Slice(e) => type_has_secret(e),
+            TypeKind::Array(e, _) | TypeKind::Simd(e, _) | TypeKind::Slice(e) => type_has_secret(e),
             _ => false,
         }
 }
@@ -207,6 +215,15 @@ pub(crate) fn subst_type_with_const_exprs(
         TypeKind::Array(elem, dim) => TypeExpr {
             secret: false,
             kind: TypeKind::Array(
+                Box::new(subst_type_with_const_exprs(
+                    elem, type_map, const_map, self_ty,
+                )),
+                subst_dim_expr(dim, const_map),
+            ),
+        },
+        TypeKind::Simd(elem, dim) => TypeExpr {
+            secret: false,
+            kind: TypeKind::Simd(
                 Box::new(subst_type_with_const_exprs(
                     elem, type_map, const_map, self_ty,
                 )),
@@ -328,6 +345,9 @@ pub(crate) fn display_type(ty: &TypeExpr) -> String {
             }
         }
         TypeKind::Array(elem, dim) => format!("[{}; {}]", display_type(elem), display_dim(dim)),
+        TypeKind::Simd(elem, dim) => {
+            format!("simd<{}, {}>", display_type(elem), display_dim(dim))
+        }
         TypeKind::Tuple(elems) => {
             let list = elems
                 .iter()
@@ -402,6 +422,13 @@ pub(crate) fn mangle_type(ty: &TypeExpr) -> String {
         TypeKind::Array(elem, dim) => {
             format!(
                 "a_{}_{}",
+                mangle_type(elem),
+                mangle_segment(&display_dim(dim))
+            )
+        }
+        TypeKind::Simd(elem, dim) => {
+            format!(
+                "v_{}_{}",
                 mangle_type(elem),
                 mangle_segment(&display_dim(dim))
             )

@@ -4,7 +4,7 @@ use recant_syntax::engine::Cst;
 use recant_syntax::grammar::Rule;
 
 impl Index<'_> {
-    pub(super) fn body(&mut self, node: &Cst, with_end: Option<usize>) {
+    pub(crate) fn body(&mut self, node: &Cst, with_end: Option<usize>) {
         for stmt in node.kids.iter().filter(|node| node.rule == Rule::Statement) {
             let Some(form) = stmt.kids.first() else {
                 continue;

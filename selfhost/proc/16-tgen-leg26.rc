@@ -1,0 +1,250 @@
+procedure tg_leg26
+ if ntok > 2 then
+  from qf == 0 do skip
+  loop
+   jb ^= tc[qf];
+   if (jb == T_STRUCT || jb == T_ENUM || jb == T_PROC) && qf + 2 < ntok then
+    yc ^= tc[qf + 1];
+    qw ^= tc[qf + 2];
+    if yc == C_NAME && qw == T_LT then
+     vm_a ^= qf;
+     vm_b ^= qf + 1;
+     call vm_sameline;
+     jj ^= vm_sl;
+     burn vm_sl;
+     burn vm_b;
+     burn vm_a;
+     if jj != 0 then
+      rfo ^= ts[qf + 2];
+      rfo += 1;
+      call refuse
+     fi jj != 0;
+     burn jj
+    fi yc == C_NAME && qw == T_LT;
+    burn qw;
+    burn yc
+   fi (jb == T_STRUCT || jb == T_ENUM || jb == T_PROC) && qf + 2 < ntok;
+   if jb == C_NAME && qf + 2 < ntok then
+    if qf == 0 then
+     yc ^= 1
+    else
+     qw ^= tc[qf - 1];
+     if qw == T_RB then
+      yc ^= 1
+     else
+      vm_a ^= qf - 1;
+      vm_b ^= qf;
+      call vm_sameline;
+      yc ^= vm_sl == 0;
+      burn vm_sl;
+      burn vm_b;
+      burn vm_a
+     fi qw == T_RB;
+     burn qw
+    fi qf == 0;
+    if yc != 0 then
+     q3 ^= qf;
+     call ha;
+     burn q3;
+     qw <=> q8;
+     id ^= qf;
+     call imw4;
+     jj ^= ie == 1;
+     burn ie;
+     if qw != 0 then
+      yh ^= tc[qf + 1];
+      y6 ^= tc[qf + 2];
+      if yh == C_NAME && (y6 == T_LBR || y6 == T_LT) then
+       vm_a ^= qf;
+       vm_b ^= qf + 1;
+       call vm_sameline;
+       j4 ^= vm_sl;
+       burn vm_sl;
+       burn vm_b;
+       burn vm_a;
+       if j4 != 0 then
+        rfo ^= ts[qf];
+        rfo += 1;
+        call refuse
+       fi j4 != 0;
+       burn j4
+      fi yh == C_NAME && (y6 == T_LBR || y6 == T_LT);
+      burn y6;
+      burn yh
+     fi qw != 0;
+     if jj != 0 then
+      vm_a ^= qf;
+      vm_b ^= qf + 1;
+      call vm_sameline;
+      yh ^= vm_sl;
+      burn vm_sl;
+      burn vm_b;
+      burn vm_a;
+      if yh != 0 then
+       y6 ^= tc[qf + 1];
+       j4 ^= tc[qf + 2];
+       if y6 == C_NAME && (j4 == T_FOR || j4 == T_LBR) then
+        rfo ^= ts[qf];
+        rfo += 1;
+        call refuse
+       fi y6 == C_NAME && (j4 == T_FOR || j4 == T_LBR);
+       if y6 == T_LT then
+        q3 ^= qf + 1;
+        q5 ^= ntok;
+        call d4;
+        y1 <=> q8;
+        if y1 != 0 && y1 < ntok then
+         yx ^= tc[y1];
+         if yx == C_NAME || yx == T_LBR then
+          rfo ^= ts[qf];
+          rfo += 1;
+          call refuse
+         fi yx == C_NAME || yx == T_LBR;
+         burn yx
+        fi y1 != 0 && y1 < ntok;
+        burn y1
+       fi y6 == T_LT;
+       burn j4;
+       burn y6
+      fi yh != 0;
+      burn yh
+     fi jj != 0;
+     burn jj;
+     burn qw
+    fi yc != 0;
+    burn yc
+   fi jb == C_NAME && qf + 2 < ntok;
+   burn jb;
+   qf += 1
+  until qf >= ntok;
+  burn qf
+ fi ntok > 2
+
+procedure ne
+ r7 ^= q3 < q5 && mbad == 0;
+ if r7 != 0 then
+  hd ^= ntok;
+  k7 ^= q3;
+  from hm == 0 do skip
+  loop
+   hm += 1;
+   bh ^= tc[k7];
+   if bh == C_NAME && xr != 0 then
+    if k7 > q3 then
+     ko ^= tc[k7 - 1];
+     ue ^= ko == T_DOT;
+     burn ko
+    fi k7 > q3;
+    if ue == 0 then
+     from ko == 0 do skip
+     loop
+      dy ^= vv[w7 + ko];
+      fs ^= dx == 0 && dy == 2;
+      burn dy;
+      if fs != 0 then
+       q3 <=> p6;
+       q5 <=> p7;
+       q6 <=> qdd;
+       q9 <=> qde;
+       q3 ^= ts[k7];
+       q5 ^= tl[k7];
+       q6 ^= xx[w7 + ko];
+       q9 ^= xw[w7 + ko];
+       call xo;
+       if q8 != 0 then
+        dx ^= ko + 1
+       fi q8 != 0;
+       burn q8;
+       q9 <=> qde;
+       q6 <=> qdd;
+       q5 <=> p7;
+       q3 <=> p6
+      fi fs != 0;
+      burn fs;
+      ko += 1
+     until ko >= xr || dx != 0;
+     burn ko
+    fi ue == 0;
+    burn ue
+   fi bh == C_NAME && xr != 0;
+   ue ^= gs >= 250 || hd + gs + 2 >= TOK_MAX;
+   if ue == 0 then
+    if dx != 0 then
+     ko ^= nsrc;
+     dy ^= mbad != 0 || nsrc + 16 >= SRC_MAX;
+     if dy == 0 then
+      q3 <=> fs;
+      q3 ^= v3[w7 + dx - 1];
+      call nl;
+      q3 <=> fs;
+      tk[hd + gs] ^= K_NUMBER;
+      ts[hd + gs] ^= ko;
+      fs ^= nsrc - ko;
+      tl[hd + gs] ^= fs;
+      burn fs;
+      tc[hd + gs] ^= C_NUM;
+      gs += 1
+     fi dy == 0;
+     burn dy;
+     burn ko
+    else
+     ko ^= tk[k7];
+     tk[hd + gs] ^= ko;
+     burn ko;
+     ko ^= ts[k7];
+     ts[hd + gs] ^= ko;
+     burn ko;
+     ko ^= tl[k7];
+     tl[hd + gs] ^= ko;
+     burn ko;
+     tc[hd + gs] ^= bh;
+     gs += 1
+    fi dx != 0
+   fi ue == 0;
+   burn ue;
+   burn dx;
+   burn bh;
+   k7 += 1
+  until k7 >= q5 || mbad != 0;
+  burn hm;
+  burn k7;
+  if mbad == 0 && gs != 0 then
+   jghe ^= qav;
+   cw_s ^= hd;
+   cw_e ^= hd + gs;
+   call cw_eval;
+   burn cw_s;
+   burn jghe;
+   if cw_err == 0 then
+    qu ^= cw_val;
+    q8 ^= 1
+   fi cw_err == 0;
+   burn cw_err;
+   burn cw_at;
+   burn cw_val
+  fi mbad == 0 && gs != 0;
+  if gs != 0 then
+   from k7 == 0 do skip
+   loop
+    hm ^= tk[hd + k7];
+    tk[hd + k7] ^= hm;
+    burn hm;
+    hm ^= ts[hd + k7];
+    ts[hd + k7] ^= hm;
+    burn hm;
+    hm ^= tl[hd + k7];
+    tl[hd + k7] ^= hm;
+    burn hm;
+    hm ^= tc[hd + k7];
+    tc[hd + k7] ^= hm;
+    burn hm;
+    k7 += 1
+   until k7 >= gs;
+   burn k7
+  fi gs != 0;
+  burn gs;
+  burn hd
+ fi r7 != 0;
+ burn r7;
+ burn q5;
+ burn q3

@@ -1,0 +1,86 @@
+procedure nf
+ if hj != 0 then
+  from qg == 0 do skip
+  loop
+   q7 ^= q8 == 0;
+   if q7 then
+    qj ^= qe7[qg];
+    q4 ^= qj != 0;
+    burn qj
+   fi q7;
+   burn q7;
+   if q4 then
+    q7 ^= qfm[qg];
+    qc ^= q7 == q3;
+    burn q7
+   fi q4;
+   burn q4;
+   if qc then
+    q8 ^= 1
+   fi qc;
+   burn qc;
+   qg += 1
+  until qg >= hj || q8 != 0;
+  burn qg
+ fi hj != 0;
+ xv ^= q8 == 0 && ym != 0;
+ if xv then
+  from qg == 0 do skip
+  loop
+   q4 ^= q8 == 0;
+   if q4 then
+    q7 ^= db[qg];
+    qc ^= q7 == q3;
+    burn q7
+   fi q4;
+   burn q4;
+   if qc then
+    q8 ^= 1
+   fi qc;
+   burn qc;
+   qg += 1
+  until qg >= ym || q8 != 0;
+  burn qg
+ fi xv;
+ burn xv;
+ xv ^= q8 == 0 && kt != 0;
+ if xv then
+  from qg == 0 do skip
+  loop
+   q4 ^= q8 == 0;
+   if q4 then
+    q7 ^= qao[qg];
+    qc ^= q7 == q3;
+    burn q7
+   fi q4;
+   burn q4;
+   if qc then
+    q8 ^= 1
+   fi qc;
+   burn qc;
+   qg += 1
+  until qg >= kt || q8 != 0;
+  burn qg
+ fi xv;
+ burn xv;
+ xv ^= q8 == 0 && hx != 0;
+ if xv then
+  from qg == 0 do skip
+  loop
+   q4 ^= q8 == 0;
+   if q4 then
+    q7 ^= qc6[qg];
+    qc ^= q7 == q3;
+    burn q7
+   fi q4;
+   burn q4;
+   if qc then
+    q8 ^= 1
+   fi qc;
+   burn qc;
+   qg += 1
+  until qg >= hx || q8 != 0;
+  burn qg
+ fi xv;
+ burn xv;
+ burn q3

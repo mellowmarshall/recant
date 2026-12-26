@@ -11,10 +11,20 @@ procedure zqparams
     call mwant;
     burn mz;
     call mcopy;
-    mz ^= T_U32;
-    call mwant;
-    burn mz;
-    call mcopy
+    tg_a0 ^= mi;
+    call tg_is_usize;
+    burn tg_a0;
+    if tg_r != 0 then
+      mz ^= T_U32;
+      call mswapin;
+      burn mz
+    else
+      mz ^= T_U32;
+      call mwant;
+      burn mz;
+      call mcopy
+    fi tg_r != 0;
+    burn tg_r
   loop
     call mcopy
   until mk != T_COMMA;

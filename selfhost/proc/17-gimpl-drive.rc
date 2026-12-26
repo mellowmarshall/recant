@@ -430,15 +430,20 @@ procedure gtnhdr
       z2 ^= !z1 && !iG && iF != T_EQ && iF != T_ARROW && iF != T_SEMI && iF != T_COLON && iF != T_CONST && iF != T_ASSERT && !(iF >= T_OROR && iF <= T_BIN_LAST) && iF != T_NOT && iF != T_TILDE && iH != T_LBR && iH != T_ARROW && iH != T_EQ && iH != T_COLON && !(iH >= T_OROR && iH <= T_BIN_LAST);
       z5 ^= !z1 && !z2 && !iG && iF == T_GT;
       if z5 then
-        z3 ^= iH == T_CONST || iH == T_STRUCT || iH == T_ENUM || iH == T_SECRET;
+        z3 ^= iH == T_CONST || iH == T_STRUCT || iH == T_ENUM || iH == T_SECRET || iH == T_FN || iH == T_PUB;
         if iH == C_NAME && iE + 1 < iD then
           z4 ^= tc[iE + 1];
           z3 += z4 == T_COLON;
           burn z4;
           id ^= iE;
           call imw4;
-          z3 += ie == 4;
-          burn ie
+          z3 += ie == 1 || ie == 4;
+          burn ie;
+          tg_a0 ^= iE;
+          call tg_is_trait_at;
+          z3 += tg_r;
+          burn tg_r;
+          burn tg_a0
         fi iH == C_NAME && iE + 1 < iD;
         if z3 != 0 then
           z2 ^= 1

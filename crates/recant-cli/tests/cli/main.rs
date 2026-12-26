@@ -202,6 +202,8 @@ mod selfhost_crec;
 mod selfhost_emit;
 mod selfhost_enums;
 mod selfhost_expr_match;
+mod selfhost_generics_traits;
+mod selfhost_generics_traits_neg;
 mod selfhost_gimpl;
 mod selfhost_idxarg;
 mod selfhost_impl;

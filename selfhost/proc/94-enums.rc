@@ -127,7 +127,9 @@ procedure em_m_sc
   burn em_q2
 
 procedure em_m_titem
-  call em_m_sc
+  call s_mtype_sec;
+  call em_m_sc;
+  burn s_t
 
 procedure em_m_field
   em_q3 ^= (mk == C_NAME) + 2 * (mk >= T_BOOL && mk < T_BOOL + 9);

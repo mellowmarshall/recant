@@ -1,0 +1,363 @@
+procedure qfi
+ local l0 = 0 do
+ q7 ^= qn < xh;
+ if q7 then
+  qj ^= tc[qn];
+  q4 ^= qj == T_LP;
+  burn qj
+ fi q7;
+ burn q7;
+ l0 ^= q4 && mbad == 0;
+ burn q4;
+ if l0 then
+  q3 ^= qn;
+  q5 ^= T_LP;
+  q6 ^= T_RP;
+  q9 ^= xh;
+  call ja;
+  k1 <=> q8;
+  if k1 != 0 then
+   q3 ^= qn;
+   call y3;
+   qn += 1;
+   from un == 0 do skip
+   loop
+    un += 1;
+    f3 ^= qn >= k1 - 1 || mbad != 0;
+    if f3 == 0 then
+     q3 ^= qn;
+     q5 ^= k1 - 1;
+     q6 ^= T_COMMA;
+     q9 ^= T_RP;
+     call w8;
+     jh <=> q8;
+     local l1 = 0 do
+     l1 ^= jh > qn;
+     if l1 then
+      if uf != 0 then
+       q3 ^= T_COMMA;
+       q5 ^= qn;
+       call y7
+      fi uf != 0;
+      zs ^= qn;
+      q4 ^= zs < jh;
+      if q4 then
+       q7 ^= tc[zs];
+       qc ^= q7 == T_SECRET;
+       burn q7
+      fi q4;
+      burn q4;
+      if qc then
+       hg ^= 1;
+       zs += 1
+      fi qc;
+      burn qc;
+      q4 ^= zs < jh;
+      if q4 then
+       q7 ^= tc[zs];
+       xv ^= q7 == T_AMP;
+       burn q7
+      fi q4;
+      burn q4;
+      if xv then
+       wd ^= 1;
+       zs += 1;
+       q4 ^= zs < jh;
+       if q4 then
+        q7 ^= tc[zs];
+        qc ^= q7 == T_MUT;
+        burn q7
+       fi q4;
+       burn q4;
+       if qc then
+        burn wd;
+        wd ^= 2;
+        zs += 1
+       fi qc;
+       burn qc
+      fi xv;
+      burn xv;
+      q4 ^= zs < jh;
+      if q4 then
+       q7 ^= tc[zs];
+       xv ^= q7 == T_SECRET;
+       burn q7
+      fi q4;
+      burn q4;
+      if xv then
+       qc ^= hg == 0;
+       if qc then
+        hg ^= 1
+       fi qc;
+       burn qc;
+       zs += 1
+      fi xv;
+      burn xv;
+      local l2 = 0 do
+      q7 ^= zs + 1 == jh;
+      if q7 then
+       qj ^= tc[zs];
+       q4 ^= qj == C_NAME;
+       burn qj
+      fi q7;
+      burn q7;
+      if q4 then
+       q7 ^= tl[zs];
+       l2 ^= q7 == 4;
+       burn q7
+      fi q4;
+      burn q4;
+      if l2 then
+       id ^= zs;
+       call imw4;
+       k6 ^= ie == 2;
+       burn ie
+      fi l2;
+      burn l2
+      delocal l2 = 0;
+      if k6 != 0 then
+       wx ^= nsrc;
+       q3 ^= 83;
+       call j5;
+       q3 ^= 101;
+       call j5;
+       q3 ^= 108;
+       call j5;
+       q3 ^= 102;
+       call j5;
+       q3 ^= v1;
+       q5 ^= hg;
+       call x3;
+       ki <=> q8;
+       q3 ^= ts[zs];
+       q5 ^= tl[zs];
+       q6 ^= ki;
+       q9 ^= wx;
+       qh ^= 4;
+       y8 ^= 1;
+       call df;
+       if g7 != 0 then
+        q3 ^= ts[zs];
+        q5 ^= tl[zs];
+        q6 ^= ki;
+        q9 ^= zs;
+        qh ^= wd;
+        call h1
+       else
+        from jo == 0 do skip
+        loop
+         q3 ^= qn + jo;
+         call y3;
+         jo += 1
+        until qn + jo >= jh;
+        burn jo
+       fi g7 != 0;
+       burn ki;
+       burn wx
+      else
+       burn wd;
+       burn hg;
+       burn zs;
+       zs ^= qn;
+       q4 ^= zs < jh;
+       if q4 then
+        q7 ^= tc[zs];
+        qc ^= q7 == T_SECRET;
+        burn q7
+       fi q4;
+       burn q4;
+       if qc then
+        hg ^= 1;
+        zs += 1
+       fi qc;
+       burn qc;
+       q7 ^= zs + 2 < jh;
+       if q7 then
+        qj ^= tc[zs];
+        q4 ^= qj == C_NAME;
+        burn qj
+       fi q7;
+       burn q7;
+       if q4 then
+        q7 ^= tc[zs + 1];
+        wx ^= q7 == T_COLON;
+        burn q7
+       fi q4;
+       burn q4;
+       if wx != 0 then
+        ki ^= zs;
+        zs += 2;
+        q4 ^= zs < jh;
+        if q4 then
+         q7 ^= tc[zs];
+         xv ^= q7 == T_AMP;
+         burn q7
+        fi q4;
+        burn q4;
+        if xv then
+         wd ^= 1;
+         zs += 1;
+         q4 ^= zs < jh;
+         if q4 then
+          q7 ^= tc[zs];
+          qc ^= q7 == T_MUT;
+          burn q7
+         fi q4;
+         burn q4;
+         if qc then
+          burn wd;
+          wd ^= 2;
+          zs += 1
+         fi qc;
+         burn qc
+        fi xv;
+        burn xv;
+        q3 ^= zs;
+        q5 ^= jh;
+        call um;
+        jo <=> q8;
+        burn qu;
+        local l3 = 0 do
+        l3 ^= jo != 0 && mbad == 0;
+        if l3 then
+         local l2 = 0 do
+         qj ^= jp[jo];
+         q7 ^= qj == 4;
+         burn qj;
+         if q7 then
+          qj ^= zz[jo];
+          q4 ^= qj == 0;
+          burn qj
+         fi q7;
+         burn q7;
+         l2 ^= q4 && xr != 0;
+         burn q4;
+         if l2 then
+          q3 ^= yf[jo];
+          q5 ^= jc[jo];
+          q6 ^= w7;
+          q9 ^= xr;
+          qh ^= 1;
+          call qb8;
+          ho <=> q8;
+          kk <=> qu;
+          if ho != 0 then
+           x2 ^= yf[jo];
+           gv ^= jc[jo];
+           q3 ^= kk;
+           q5 ^= jv[jo];
+           call x3;
+           burn jo;
+           jo <=> q8
+          fi ho != 0;
+          burn kk;
+          burn ho
+         fi l2;
+         burn l2
+         delocal l2 = 0;
+         local l2 = 0 do
+         q4 ^= jp[jo];
+         l2 ^= q4 == 3;
+         burn q4;
+         if l2 then
+          x2 ^= nsrc;
+          q3 ^= 83;
+          call j5;
+          q3 ^= 101;
+          call j5;
+          q3 ^= 108;
+          call j5;
+          q3 ^= 102;
+          call j5;
+          gv ^= 4
+         fi l2;
+         burn l2
+         delocal l2 = 0;
+         q3 ^= jo;
+         q5 ^= hg;
+         call x3;
+         burn jo;
+         jo <=> q8;
+         q3 ^= jo;
+         q5 ^= w7;
+         q6 ^= xr;
+         q9 ^= v1;
+         qh ^= 1;
+         call jy;
+         burn jo;
+         jo <=> q8;
+         q3 ^= jo;
+         q5 ^= jx;
+         q6 ^= ki;
+         call nj;
+         burn jo;
+         jo <=> q8;
+         q3 ^= ts[ki];
+         q5 ^= tl[ki];
+         q6 ^= jo;
+         q9 ^= x2;
+         qh ^= gv;
+         y8 ^= 1;
+         call df;
+         q3 ^= ts[ki];
+         q5 ^= tl[ki];
+         q6 ^= jo;
+         q9 ^= ki;
+         qh ^= wd;
+         call h1;
+         burn gv;
+         burn x2
+        fi l3;
+        burn l3
+        delocal l3 = 0;
+        burn jo;
+        burn ki
+       else
+        from jo == 0 do skip
+        loop
+         q3 ^= qn + jo;
+         call y3;
+         jo += 1
+        until qn + jo >= jh;
+        burn jo
+       fi wx != 0;
+       burn wx
+      fi k6 != 0;
+      burn k6;
+      burn wd;
+      burn hg;
+      burn zs;
+      uf += 1;
+      burn qn;
+      qn ^= jh
+     fi l1;
+     burn l1
+     delocal l1 = 0;
+     q4 ^= qn < k1 - 1;
+     if q4 then
+      q7 ^= tc[qn];
+      qc ^= q7 == T_COMMA;
+      burn q7
+     fi q4;
+     burn q4;
+     if qc then
+      qn += 1
+     fi qc;
+     burn qc;
+     burn jh
+    fi f3 == 0;
+    jh ^= f3 != 0 || mbad != 0;
+    burn f3
+   until jh != 0;
+   burn jh;
+   burn un;
+   burn uf;
+   q3 ^= k1 - 1;
+   call y3;
+   burn qn;
+   qn ^= k1
+  fi k1 != 0;
+  burn k1
+ fi l0;
+ burn l0
+ delocal l0 = 0

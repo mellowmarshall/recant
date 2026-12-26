@@ -24,9 +24,7 @@ procedure rd_arrsize
   burn rd_b;
   rd_wa ^= rd_c;
   rd_d ^= rd_arn << rd_c;
-  rd_b ^= nsec[rd_s];
-  rd_e ^= rd_arn == 0 || rd_b != 0;
-  burn rd_b;
+  rd_e ^= rd_arn == 0;
   if rd_e then
     rt ^= nfs[rd_a];
     call refuse_at
@@ -75,6 +73,9 @@ procedure rd_words
   ival[rd_id + 1] ^= msize;
   ilen[rd_id + 1] ^= rd_arn * 2;
   ity[rd_id + 1] ^= 4;
+  rd_b ^= nsec[rd_s];
+  isec[rd_id + 1] ^= rd_b;
+  burn rd_b;
   ny[rd_s] ^= rd_a;
   ny[rd_s] ^= 4
 
@@ -90,6 +91,9 @@ procedure rd_arrbind
   ilen[rd_id] ^= rd_arn;
   rd_a ^= ny[rd_s];
   ity[rd_id] ^= rd_a;
+  rd_b ^= nsec[rd_s];
+  isec[rd_id] ^= rd_b;
+  burn rd_b;
   if rd_wa then
     call rd_words
   fi rd_wa;
@@ -171,6 +175,7 @@ procedure rd_probe
   rd_y <=> sn;
   call new_node;
   nk[sn] ^= S_ASSERT;
+  nrz[sn] ^= 1;
   nt[sn] ^= rd_dn;
   nst[sn] ^= rd_dn;
   na[sn] ^= rd_y;

@@ -56,7 +56,7 @@ procedure vm_walk_rbr
     burn vm_c4
   fi vm_l0 != 0;
   burn vm_l0;
-  vm_l0 ^= vm_c3 == 0 || (vm_c4 == 1 && vm_c3 == 1);
+  vm_l0 ^= vm_c3 == 0 || ((vm_c4 == 1 || vm_c4 == 3) && vm_c3 == 1);
   if vm_l0 != 0 then
     vm_c ^= vm_c3;
     call vs_pop;
@@ -101,6 +101,11 @@ procedure vm_walk_step
     burn vm_ce
   fi vm_l0 != 0;
   burn vm_l0;
+  if vm_cd == T_SEMI && vm_c4 == 3 && vm_c3 == 1 then
+    vm_c ^= 1;
+    call vs_pop;
+    burn vm_c
+  fi vm_cd == T_SEMI && vm_c4 == 3 && vm_c3 == 1;
   if vm_cd == T_LBR then
     vm_c3 += 1;
     vm_l0 ^= vm_cc != 0;
@@ -153,7 +158,27 @@ procedure vm_walk_kw
     if vm_ce != 0 then
       vm_cf ^= tc[vm_c1];
       if vm_cf == T_LT then
-        call vm_bind_cparams
+        call vm_bind_cparams;
+        vm_a ^= vm_c1;
+        vm_b ^= T_LT;
+        vm_c ^= T_GT;
+        vm_d ^= vm_c2;
+        call vm_skip_br;
+        vm_l0 ^= vm_a;
+        burn vm_d;
+        burn vm_c;
+        burn vm_b;
+        burn vm_a;
+        if vm_l0 < vm_c2 then
+          vm_l1 ^= tc[vm_l0];
+          if vm_l1 == T_LP then
+            vm_c1 <=> vm_l0;
+            call vm_bind_fparams;
+            vm_c1 <=> vm_l0
+          fi vm_l1 == T_LP;
+          burn vm_l1
+        fi vm_l0 < vm_c2;
+        burn vm_l0
       fi vm_cf == T_LT;
       burn vm_cf
     fi vm_ce != 0;

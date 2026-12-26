@@ -1,0 +1,470 @@
+procedure qdo
+ wc ^= tc[q3];
+ k3 ^= tl[q3];
+ if wc == C_NAME && k3 == 5 then
+  at ^= ts[q3];
+  cnt ^= 4;
+  call pack_bytes;
+  g9 ^= src[at + 4];
+  q8 ^= w == qi9 && g9 == 101;
+  burn g9;
+  burn w;
+  burn cnt;
+  burn at
+ fi wc == C_NAME && k3 == 5;
+ burn k3;
+ burn wc
+
+procedure tg_is_usize
+ tg_a0 <=> q3;
+ call qdo;
+ tg_r <=> q8;
+ tg_a0 <=> q3
+
+procedure ha
+ wc ^= tc[q3];
+ k3 ^= tl[q3];
+ if wc == C_NAME && k3 == 5 then
+  at ^= ts[q3];
+  cnt ^= 4;
+  call pack_bytes;
+  g9 ^= src[at + 4];
+  q8 ^= w == PACK_TRAI && g9 == 116;
+  burn g9;
+  burn w;
+  burn cnt;
+  burn at
+ fi wc == C_NAME && k3 == 5;
+ burn k3;
+ burn wc
+
+procedure tg_is_trait_at
+ tg_a0 <=> q3;
+ call ha;
+ tg_r <=> q8;
+ tg_a0 <=> q3
+
+procedure qhc
+ if q5 == q9 then
+  if q5 != 0 then
+   from wc == 0 do skip
+   loop
+    k3 ^= src[q3 + wc];
+    g9 ^= src[q6 + wc];
+    he += k3 != g9;
+    burn g9;
+    burn k3;
+    wc += 1
+   until wc >= q5;
+   burn wc;
+   q8 ^= he == 0;
+   burn he
+  else
+   q8 ^= 1
+  fi q5 != 0
+ fi q5 == q9
+
+procedure g3
+ tz ^= mbad == 0;
+ if tz != 0 then
+  if q3 < ntok then
+   qed ^= ts[q3]
+  else
+   qed ^= kmbase
+  fi q3 < ntok;
+  i0 ^= qed;
+  call immap;
+  burn i2;
+  burn qed;
+  qee ^= i0 >= kmbase && vm_nmod != 0;
+  if qee != 0 then
+   dv ^= i0;
+   call kremap;
+   burn i0;
+   i0 <=> dv
+  fi qee != 0;
+  burn qee;
+  mbad ^= i0 + 1;
+  burn i0
+ fi tz != 0;
+ burn tz
+
+procedure p0
+ wc ^= mbad != 0 || nsrc + 4 >= SRC_MAX;
+ if wc != 0 then
+  q3 <=> k3;
+  q3 ^= ntok;
+  call qt;
+  q3 <=> k3
+ else
+  src[nsrc] ^= q3;
+  nsrc += 1
+ fi wc != 0;
+ burn wc
+
+procedure qfx
+ x0 ^= q3;
+ from ze == 0 do
+  qh6[ze] ^= x0 % 10;
+  uy ^= x0 / 10;
+  burn x0;
+  x0 <=> uy;
+  ze += 1
+ loop
+  skip
+ until x0 == 0;
+ from uy == 0 do skip
+ loop
+  uy += 1;
+  ze -= 1;
+  x0 ^= qh6[ze];
+  qh6[ze] ^= x0;
+  q3 <=> hf;
+  q3 ^= x0 + 48;
+  call j5;
+  q3 <=> hf;
+  burn x0
+ until ze == 0;
+ burn uy;
+ burn ze
+
+procedure n5
+ if xd == 0 then
+  wc ^= qc0;
+  k3 ^= qc0 + 2 >= qbs
+ else
+  if xd == 1 then
+   wc ^= qbs + qa6;
+   k3 ^= qbs + qa6 + 2 >= qbt
+  else
+   wc ^= qbt + qem;
+   k3 ^= qbt + qem + 2 >= TOK_MAX
+  fi xd == 1
+ fi xd == 0;
+ g9 ^= mbad != 0 || k3 != 0;
+ if g9 != 0 then
+  he ^= mbad == 0;
+  if he != 0 then
+   q3 <=> ww;
+   q3 ^= ntok;
+   call qt;
+   q3 <=> ww
+  fi he != 0;
+  burn he
+ else
+  mok[wc] ^= q3;
+  mos[wc] ^= q5;
+  mol[wc] ^= q6;
+  moc[wc] ^= q9;
+  if xd == 0 then
+   qc0 += 1
+  else
+   if xd == 1 then
+    qa6 += 1
+   else
+    qem += 1
+   fi xd == 1
+  fi xd == 0
+ fi g9 != 0;
+ burn g9;
+ burn k3;
+ burn wc;
+ burn q9;
+ burn q6;
+ burn q5;
+ burn q3
+
+procedure y3
+ q3 <=> x0;
+ q3 ^= tk[x0];
+ q5 ^= ts[x0];
+ q6 ^= tl[x0];
+ q9 ^= tc[x0];
+ call n5;
+ q3 <=> x0;
+ burn q3
+
+procedure y7
+ local l0 = 0 do
+ local l1 = 0 do
+ q3 <=> x0;
+ q5 <=> ze;
+ q6 <=> l0;
+ q9 <=> l1;
+ q3 ^= K_WORD;
+ if ze < ntok then
+  q5 ^= ts[ze];
+  q6 ^= tl[ze]
+ else
+  q6 ^= 1
+ fi ze < ntok;
+ q9 ^= x0;
+ call n5;
+ q9 <=> l1;
+ q6 <=> l0;
+ q5 <=> ze;
+ q3 <=> x0
+ delocal l1 = 0
+ delocal l0 = 0;
+ burn q5;
+ burn q3
+
+procedure jq
+ ze ^= mbad != 0 || nsrc + q5 + 4 >= SRC_MAX || imnr + 1 >= IMP_RF;
+ if ze != 0 then
+  uy ^= mbad == 0;
+  if uy != 0 then
+   q3 <=> q6;
+   call g3;
+   q3 <=> q6
+  fi uy != 0;
+  burn uy
+ else
+  uy ^= nsrc;
+  if q5 != 0 then
+   from hf == 0 do skip
+   loop
+    x7 ^= src[q3 + hf];
+    src[nsrc] ^= x7;
+    burn x7;
+    nsrc += 1;
+    hf += 1
+   until hf >= q5;
+   burn hf
+  fi q5 != 0;
+  if q6 < ntok then
+   x7 ^= ts[q6]
+  else
+   x7 ^= kmbase
+  fi q6 < ntok;
+  imrs[imnr] ^= uy;
+  imro[imnr] ^= x7 + 1;
+  imnr += 1;
+  burn x7;
+  q3 <=> kq;
+  q5 <=> k2;
+  q6 <=> bn;
+  q3 ^= K_WORD;
+  q5 ^= uy;
+  q6 ^= k2;
+  q9 ^= C_NAME;
+  call n5;
+  q6 <=> bn;
+  q5 <=> k2;
+  q3 <=> kq;
+  burn uy
+ fi ze != 0;
+ burn ze;
+ burn q6;
+ burn q5;
+ burn q3
+
+procedure bb
+ ru ^= mbad != 0 || nsrc + 16 >= SRC_MAX || imnr + 1 >= IMP_RF;
+ if ru != 0 then
+  ty ^= mbad == 0;
+  if ty != 0 then
+   q3 <=> q5;
+   call g3;
+   q3 <=> q5
+  fi ty != 0;
+  burn ty
+ else
+  ty ^= nsrc;
+  call qfx;
+  qif ^= nsrc - ty;
+  if q5 < ntok then
+   qhq ^= ts[q5]
+  else
+   qhq ^= kmbase
+  fi q5 < ntok;
+  imrs[imnr] ^= ty;
+  imro[imnr] ^= qhq + 1;
+  imnr += 1;
+  burn qhq;
+  local l0 = 0 do
+  local l1 = 0 do
+  q3 <=> qgg;
+  q5 <=> qec;
+  q6 <=> l0;
+  q9 <=> l1;
+  q3 ^= K_NUMBER;
+  q5 ^= ty;
+  q6 ^= qif;
+  q9 ^= C_NUM;
+  call n5;
+  q9 <=> l1;
+  q6 <=> l0;
+  q5 <=> qec;
+  q3 <=> qgg
+  delocal l1 = 0
+  delocal l0 = 0;
+  burn qif;
+  burn ty
+ fi ru != 0;
+ burn ru;
+ burn q5;
+ burn q3
+
+procedure uj
+ ze ^= qem != 0;
+ if ze != 0 then
+  uy ^= xd;
+  burn xd;
+  from hf == 0 do skip
+  loop
+   x7 ^= qbt + hf;
+   q3 ^= mok[x7];
+   mok[x7] ^= q3;
+   q5 ^= mos[x7];
+   mos[x7] ^= q5;
+   q6 ^= mol[x7];
+   mol[x7] ^= q6;
+   q9 ^= moc[x7];
+   moc[x7] ^= q9;
+   call n5;
+   burn x7;
+   hf += 1
+  until hf >= qem;
+  burn hf;
+  burn qem;
+  xd ^= uy;
+  burn uy
+ fi ze != 0;
+ burn ze
+
+procedure rz
+ wc ^= q3 + 1;
+ k3 ^= 1;
+ from he == 0 do skip
+ loop
+  he += 1;
+  ww ^= wc < q5 && k3 != 0;
+  if ww != 0 then
+   x0 ^= tc[wc];
+   g9 += x0 == T_LP || x0 == T_LB;
+   ze ^= (x0 == T_RP || x0 == T_RB) && g9 != 0;
+   g9 -= ze;
+   burn ze;
+   if g9 == 0 then
+    k3 += x0 == T_LT;
+    ze ^= x0 == T_GT && k3 != 0;
+    k3 -= ze;
+    burn ze
+   fi g9 == 0;
+   burn x0;
+   wc += 1
+  fi ww != 0;
+  burn ww
+ until k3 == 0 || wc >= q5;
+ burn he;
+ burn g9;
+ if k3 != 0 then
+  q8 ^= 0
+ else
+  q8 ^= wc
+ fi k3 != 0;
+ burn k3;
+ burn wc
+
+procedure ja
+ wc ^= q3 + 1;
+ k3 ^= 1;
+ from g9 == 0 do skip
+ loop
+  g9 += 1;
+  he ^= wc < q9 && k3 != 0;
+  if he != 0 then
+   ww ^= tc[wc];
+   k3 += ww == q5;
+   x0 ^= ww == q6 && k3 != 0;
+   k3 -= x0;
+   burn x0;
+   burn ww;
+   wc += 1
+  fi he != 0;
+  burn he
+ until k3 == 0 || wc >= q9;
+ burn g9;
+ if k3 != 0 then
+  q8 ^= 0
+ else
+  q8 ^= wc
+ fi k3 != 0;
+ burn k3;
+ burn wc;
+ burn q9;
+ burn q6;
+ burn q5;
+ burn q3
+
+procedure fc
+ wc ^= ts[q3];
+ vm_a ^= wc;
+ call vm_orig;
+ burn vm_a;
+ q8 ^= vm_ow;
+ burn vm_ow;
+ burn vm_oo;
+ burn wc;
+ burn q3
+
+procedure qho
+ call m5;
+ burn q6;
+ burn q5;
+ burn q3
+
+procedure qt
+ call g3;
+ burn q3
+
+procedure qb8
+ call qdw;
+ burn q9;
+ burn q6;
+ burn q5;
+ burn q3
+
+procedure nj
+ call mx;
+ burn q6;
+ burn q5;
+ burn q3
+
+procedure qaa
+ call qaj;
+ burn q9;
+ burn q6;
+ burn q5;
+ burn q3
+
+procedure um
+ call tp;
+ burn q9;
+ burn q6
+
+procedure j5
+ call p0;
+ burn q3
+
+procedure qb9
+ call p1;
+ burn q5;
+ burn q3
+
+procedure nl
+ call qfx;
+ burn q3
+
+procedure xo
+ call qhc;
+ burn q9;
+ burn q6;
+ burn q5;
+ burn q3
+
+procedure d4
+ call rz;
+ burn q5;
+ burn q3

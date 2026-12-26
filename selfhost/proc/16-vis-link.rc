@@ -209,34 +209,48 @@ procedure vm_pass
 
 procedure vp_strip_const
   vm_m4 ^= vm_m2;
-  if vm_m2 > 8 then
+  if vm_m2 > 6 then
     from vm_m5 == 0 do
       skip
     loop
-      vm_m6 ^= vm_m4 == vm_m2 && vm_m5 + 8 <= vm_m2;
+      vm_m6 ^= vm_m4 == vm_m2 && vm_m5 + 6 <= vm_m2;
       if vm_m6 != 0 then
         at ^= vm_m1 + vm_m5;
         cnt ^= 4;
         call pack_bytes;
-        vm_m7 ^= w == 0x5f5f636f;
+        vm_m7 ^= (w == 0x5f5f636f) + 2 * (w == 0x5f5f6765);
         burn w;
-        at += 4;
-        call pack_bytes;
-        vm_m7 += w == 0x6e73745f;
-        burn w;
-        burn cnt;
-        burn at;
+        if vm_m7 == 1 && vm_m5 + 8 <= vm_m2 then
+          at += 4;
+          call pack_bytes;
+          if w == 0x6e73745f then
+            burn vm_m4;
+            vm_m4 ^= vm_m5
+          fi w == 0x6e73745f;
+          burn w;
+          at -= 4
+        fi vm_m7 == 1 && vm_m5 + 8 <= vm_m2;
         if vm_m7 == 2 then
-          burn vm_m4;
-          vm_m4 ^= vm_m5
+          at += 4;
+          cnt -= 2;
+          call pack_bytes;
+          if w == 0x6e5f then
+            burn vm_m4;
+            vm_m4 ^= vm_m5
+          fi w == 0x6e5f;
+          burn w;
+          cnt += 2;
+          at -= 4
         fi vm_m7 == 2;
-        burn vm_m7
+        burn vm_m7;
+        burn cnt;
+        burn at
       fi vm_m6 != 0;
       burn vm_m6;
       vm_m5 += 1
-    until vm_m5 + 8 > vm_m2;
+    until vm_m5 + 6 > vm_m2;
     burn vm_m5
-  fi vm_m2 > 8
+  fi vm_m2 > 6
 
 procedure vp_chk_pair
   call vp_strip_const;

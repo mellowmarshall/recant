@@ -254,7 +254,13 @@ procedure parse
     call vp_leg26
   fi modern == 0;
   if modern then
+    call tg_split_angles;
     call vm_pass;
+    vm_m0 ^= mbad == 0;
+    if vm_m0 then
+      call tg_pass
+    fi vm_m0;
+    burn vm_m0;
     vm_m0 ^= mbad == 0;
     if vm_m0 then
       call gtpass

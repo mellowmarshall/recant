@@ -1,0 +1,428 @@
+procedure qhi
+ qg ^= q3 / 16;
+ y0 ^= q3 % 16;
+ q3 <=> j8;
+ if qg < 10 then
+  q3 ^= 48 + qg
+ else
+  q3 ^= 87 + qg
+ fi qg < 10;
+ call j5;
+ if y0 < 10 then
+  q3 ^= 48 + y0
+ else
+  q3 ^= 87 + y0
+ fi y0 < 10;
+ call j5;
+ q3 <=> j8;
+ burn y0;
+ burn qg
+
+procedure f5
+ if q5 != 0 then
+  from w2 == 0 do skip
+  loop
+   w2 += 1;
+   jw ^= src[q3 + yg];
+   if yg + 1 < q5 then
+    q4 ^= jw == 58;
+    if q4 then
+     q7 ^= src[q3 + yg + 1];
+     h5 ^= q7 == 58;
+     burn q7
+    fi q4;
+    burn q4
+   fi yg + 1 < q5;
+   if h5 != 0 then
+    jf += 4;
+    yg += 2
+   else
+    w3 ^= (jw >= 48 && jw <= 57) || (jw >= 65 && jw <= 90) || (jw >= 97 && jw <= 122) || jw == 95;
+    if w3 != 0 then
+     jf += 1
+    else
+     jf += 4
+    fi w3 != 0;
+    burn w3;
+    yg += 1
+   fi h5 != 0;
+   burn h5;
+   burn jw
+  until yg >= q5;
+  burn w2;
+  burn yg
+ fi q5 != 0;
+ q3 <=> yg;
+ q3 ^= jf;
+ call nl;
+ q3 ^= 95;
+ call j5;
+ q3 <=> yg;
+ burn jf;
+ if q5 != 0 then
+  from w2 == 0 do skip
+  loop
+   w2 += 1;
+   jw ^= src[q3 + yg];
+   if yg + 1 < q5 then
+    q4 ^= jw == 58;
+    if q4 then
+     q7 ^= src[q3 + yg + 1];
+     h5 ^= q7 == 58;
+     burn q7
+    fi q4;
+    burn q4
+   fi yg + 1 < q5;
+   if h5 != 0 then
+    q3 <=> w3;
+    q3 ^= 95;
+    call j5;
+    q3 ^= 110;
+    call j5;
+    q3 ^= 115;
+    call j5;
+    q3 ^= 95;
+    call j5;
+    q3 <=> w3;
+    yg += 2
+   else
+    w3 ^= (jw >= 48 && jw <= 57) || (jw >= 65 && jw <= 90) || (jw >= 97 && jw <= 122) || jw == 95;
+    if w3 != 0 then
+     q3 <=> kf;
+     q3 ^= jw;
+     call j5;
+     q3 <=> kf
+    else
+     q3 <=> kf;
+     q3 ^= 95;
+     call j5;
+     q3 ^= jw;
+     call qhi;
+     burn q3;
+     q3 ^= 95;
+     call j5;
+     q3 <=> kf
+    fi w3 != 0;
+    burn w3;
+    yg += 1
+   fi h5 != 0;
+   burn h5;
+   burn jw
+  until yg >= q5;
+  burn w2;
+  burn yg
+ fi q5 != 0;
+ burn q5;
+ burn q3
+
+procedure p1
+ if q5 != 0 then
+  from qg == 0 do skip
+  loop
+   q3 <=> y0;
+   q3 ^= src[y0 + qg];
+   call j5;
+   q3 <=> y0;
+   qg += 1
+  until qg >= q5;
+  burn qg
+ fi q5 != 0
+
+procedure qfw
+ q3 <=> qg;
+ if qg == 0 then
+  q3 ^= 98;
+  call j5;
+  q3 ^= 111;
+  call p0;
+  call j5;
+  q3 ^= 108;
+  call j5
+ else
+  if qg <= 4 then
+   q3 ^= 117
+  else
+   q3 ^= 105
+  fi qg <= 4;
+  call j5;
+  if qg == 1 || qg == 5 then
+   q3 ^= 8
+  else
+   if qg == 2 || qg == 6 then
+    q3 ^= 16
+   else
+    if qg == 3 || qg == 7 then
+     q3 ^= 32
+    else
+     q3 ^= 64
+    fi qg == 3 || qg == 7
+   fi qg == 2 || qg == 6
+  fi qg == 1 || qg == 5;
+  call nl
+ fi qg == 0;
+ q3 <=> qg
+
+procedure qgb
+ qg ^= q3;
+ from j8 == 0 do
+  jf ^= qg / 10;
+  burn qg;
+  qg <=> jf;
+  y0 += 1;
+  j8 += 1
+ loop
+  skip
+ until qg == 0;
+ burn j8;
+ q3 <=> yg;
+ q3 ^= y0;
+ call nl;
+ q3 ^= 95;
+ call j5;
+ q3 ^= yg;
+ call nl;
+ q3 <=> yg;
+ burn y0
+
+procedure v9
+ local l0 = 0 do
+ l0 ^= yy + 1 >= y9;
+ if l0 then
+  q3 <=> x7;
+  q3 ^= ntok;
+  call qt;
+  q3 <=> x7
+ else
+  xy[yy] ^= q3;
+  xs[yy] ^= q5;
+  v4[yy] ^= q6;
+  yy += 1
+ fi l0;
+ burn l0
+ delocal l0 = 0;
+ burn q5;
+ burn q3
+
+procedure qax
+ from x1 == 0 do skip
+ loop
+  x1 += 1;
+  yy -= 1;
+  zm ^= xy[yy];
+  xy[yy] ^= zm;
+  qz ^= xs[yy];
+  xs[yy] ^= qz;
+  x4 ^= v4[yy];
+  v4[yy] ^= x4;
+  local l0 = 0 do
+  l0 ^= mbad == 0;
+  if l0 then
+   if zm == 1 then
+    q3 ^= qz;
+    call j5
+   fi zm == 1;
+   if zm == 4 then
+    q3 ^= qz;
+    q5 ^= x4;
+    call f5
+   fi zm == 4;
+   if zm == 5 then
+    q3 ^= qz;
+    call nl
+   fi zm == 5;
+   if zm == 2 then
+    jz ^= jv[qz];
+    if jz != 0 then
+     q3 ^= 107;
+     call j5;
+     q3 ^= 95;
+     call j5
+    fi jz != 0;
+    burn jz;
+    jz ^= jp[qz];
+    if jz == 1 then
+     q3 ^= 115;
+     call j5;
+     q3 ^= 95;
+     call j5;
+     q3 ^= yf[qz];
+     call qfw;
+     burn q3
+    fi jz == 1;
+    if jz == 2 then
+     q3 ^= 112;
+     call j5;
+     q3 ^= 95;
+     call j5;
+     q3 ^= yf[qz];
+     q5 ^= jc[qz];
+     call f5
+    fi jz == 2;
+    if jz == 3 then
+     q3 ^= 83;
+     call j5
+    fi jz == 3;
+    if jz == 4 then
+     w9 ^= zz[qz];
+     if w9 == 0 then
+      q3 ^= 110;
+      call j5;
+      q3 ^= 95;
+      call j5;
+      q3 ^= yf[qz];
+      q5 ^= jc[qz];
+      call f5
+     else
+      wu ^= k0[qz];
+      hn ^= w9;
+      from b3 == 0 do skip
+      loop
+       b3 += 1;
+       hn -= 1;
+       q3 ^= 3;
+       q5 ^= wu + hn;
+       call v9;
+       if hn != 0 then
+        q3 ^= 1;
+        q5 ^= 95;
+        call v9
+       fi hn != 0
+      until hn == 0;
+      burn b3;
+      burn wu;
+      q3 ^= 1;
+      q5 ^= 95;
+      call v9;
+      q3 ^= 5;
+      q5 ^= w9;
+      call v9;
+      q3 ^= 1;
+      q5 ^= 97;
+      call v9;
+      q3 ^= 1;
+      q5 ^= 95;
+      call v9;
+      q3 ^= 4;
+      q5 ^= yf[qz];
+      q6 ^= jc[qz];
+      call v9;
+      burn q6;
+      q3 ^= 103;
+      call j5;
+      q3 ^= 95;
+      call j5
+     fi w9 == 0;
+     burn w9
+    fi jz == 4;
+    if jz == 5 then
+     q3 ^= 7;
+     q5 ^= jc[qz];
+     call v9;
+     q3 ^= 1;
+     q5 ^= 95;
+     call v9;
+     q3 ^= 2;
+     q5 ^= yf[qz];
+     call v9;
+     q3 ^= 97;
+     call j5;
+     q3 ^= 95;
+     call j5
+    fi jz == 5;
+    if jz == 6 then
+     w9 ^= zz[qz];
+     wu ^= k0[qz];
+     if w9 != 0 then
+      hn ^= w9;
+      from b3 == 0 do skip
+      loop
+       b3 += 1;
+       hn -= 1;
+       q3 ^= 2;
+       q5 ^= y5[wu + hn];
+       call v9;
+       if hn != 0 then
+        q3 ^= 1;
+        q5 ^= 95;
+        call v9
+       fi hn != 0
+      until hn == 0;
+      burn b3
+     fi w9 != 0;
+     burn wu;
+     q3 ^= 116;
+     call j5;
+     q3 ^= w9;
+     call nl;
+     q3 ^= 95;
+     call j5;
+     burn w9
+    fi jz == 6;
+    if jz == 7 then
+     q3 ^= 2;
+     q5 ^= yf[qz];
+     call v9;
+     q3 ^= 108;
+     call j5;
+     q3 ^= 95;
+     call j5
+    fi jz == 7;
+    burn jz
+   fi zm == 2;
+   if zm == 3 then
+    jz ^= jg[qz];
+    if jz == 1 then
+     q3 ^= 2;
+     q5 ^= y5[qz];
+     call v9;
+     q3 ^= 84;
+     call j5;
+     q3 ^= 95;
+     call j5
+    else
+     if jz == 5 then
+      q3 ^= 72;
+      call j5
+     else
+      q3 ^= 7;
+      q5 ^= qz;
+      call v9;
+      q3 ^= 67;
+      call j5;
+      q3 ^= 95;
+      call j5
+     fi jz == 5
+    fi jz == 1;
+    burn jz
+   fi zm == 3;
+   if zm == 7 then
+    jz ^= jg[qz];
+    if jz == 2 then
+     q3 ^= y5[qz];
+     call qgb;
+     burn q3
+    fi jz == 2;
+    if jz == 3 then
+     q3 ^= y5[qz];
+     q5 ^= wi[qz];
+     call f5
+    fi jz == 3;
+    if jz == 4 then
+     q4 ^= y5[qz];
+     q3 ^= ts[q4];
+     burn q4;
+     q4 ^= y5[qz];
+     q5 ^= tl[q4];
+     burn q4;
+     call f5
+    fi jz == 4;
+    burn jz
+   fi zm == 7
+  fi l0;
+  burn l0
+  delocal l0 = 0;
+  burn x4;
+  burn qz;
+  burn zm
+ until yy == 0;
+ burn x1

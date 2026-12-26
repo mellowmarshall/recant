@@ -152,12 +152,19 @@ procedure vm_scan_top3
     call vm_word;
     vm_l4 ^= vm_r;
     burn vm_r;
+    vm_sf ^= vm_l4 == 0;
+    if vm_sf != 0 then
+      call vm_is_trait;
+      vm_l4 ^= vm_r * 7;
+      burn vm_r
+    fi vm_sf != 0;
+    burn vm_sf;
     burn vm_a
   fi vm_l3 == C_NAME;
   vm_l5 ^= 0;
   if vm_l4 == 1 && vm_s1 + 1 < vm_s2 then
     vm_sf ^= tc[vm_s1 + 1];
-    if vm_sf == T_LT then
+    if vm_sf == T_LT || vm_sf == T_LB || vm_sf == T_LP || vm_sf == T_SECRET || (vm_sf >= T_BOOL && vm_sf < T_BOOL + 9) then
       vm_l5 ^= 1
     else
       if vm_sf == C_NAME then
@@ -171,7 +178,7 @@ procedure vm_scan_top3
         fi vm_s6 != 0;
         burn vm_s6
       fi vm_sf == C_NAME
-    fi vm_sf == T_LT;
+    fi vm_sf == T_LT || vm_sf == T_LB || vm_sf == T_LP || vm_sf == T_SECRET || (vm_sf >= T_BOOL && vm_sf < T_BOOL + 9);
     burn vm_sf
   fi vm_l4 == 1 && vm_s1 + 1 < vm_s2;
   vm_l6 ^= 0;
@@ -182,6 +189,15 @@ procedure vm_scan_top3
     burn vm_s9;
     burn vm_s6
   fi vm_l4 == 2 && vm_s1 + 2 < vm_s2;
+  if vm_l4 == 7 && vm_s1 + 2 < vm_s2 then
+    vm_s6 ^= tc[vm_s1 + 1];
+    vm_s9 ^= tc[vm_s1 + 2];
+    if vm_s6 == C_NAME && (vm_s9 == T_LBR || vm_s9 == T_LT) then
+      vm_l6 ^= 2
+    fi vm_s6 == C_NAME && (vm_s9 == T_LBR || vm_s9 == T_LT);
+    burn vm_s9;
+    burn vm_s6
+  fi vm_l4 == 7 && vm_s1 + 2 < vm_s2;
   if vm_l5 != 0 then
     if vm_s8 != 0 then
       vm_a ^= vm_s8 - 1;
@@ -193,7 +209,7 @@ procedure vm_scan_top3
     burn vm_s8;
     call vm_scan_impl
   else
-    if vm_l6 != 0 then
+    if vm_l6 == 1 then
       burn vm_s3;
       burn vm_s8;
       vm_s6 ^= 1;
@@ -208,15 +224,21 @@ procedure vm_scan_top3
       burn vm_s6;
       vm_s1 += 3
     else
-      if vm_s8 != 0 then
-        vm_a ^= vm_s8 - 1;
-        call vm_err;
-        burn vm_a
-      fi vm_s8 != 0;
-      burn vm_s3;
-      burn vm_s8;
-      call vm_scan_tvar
-    fi vm_l6 != 0
+      if vm_l6 == 2 then
+        burn vm_s3;
+        burn vm_s8;
+        call vm_scan_tdef
+      else
+        if vm_s8 != 0 then
+          vm_a ^= vm_s8 - 1;
+          call vm_err;
+          burn vm_a
+        fi vm_s8 != 0;
+        burn vm_s3;
+        burn vm_s8;
+        call vm_scan_tvar
+      fi vm_l6 == 2
+    fi vm_l6 == 1
   fi vm_l5 != 0;
   burn vm_l6;
   burn vm_l5;

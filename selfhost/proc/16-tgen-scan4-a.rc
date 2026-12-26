@@ -1,0 +1,89 @@
+procedure t0
+ q8 ^= nsrc;
+ local l0 = 0 do
+ l0 ^= q5 + q9 + 4 >= SRC_MAX - nsrc;
+ if l0 then
+  q3 <=> w3;
+  q3 ^= ntok;
+  call qt;
+  q3 <=> w3
+ else
+  call p1;
+  q3 <=> w3;
+  q3 ^= 58;
+  call p0;
+  call j5;
+  q3 ^= q6;
+  q5 <=> kf;
+  q5 ^= q9;
+  call qb9;
+  q5 <=> kf;
+  q3 <=> w3;
+  qu ^= nsrc - q8
+ fi l0;
+ burn l0
+ delocal l0 = 0;
+ burn q9;
+ burn q6
+
+procedure m4
+ local l0 = 0 do
+ l0 ^= q9 != 0 && q3 < q5 && mbad == 0;
+ if l0 then
+  qd ^= q3;
+  from yj == 0 do skip
+  loop
+   yj += 1;
+   local l1 = 0 do
+   q4 ^= tc[qd];
+   l1 ^= q4 == C_NAME;
+   burn q4;
+   if l1 then
+    q3 <=> js;
+    q5 <=> jk;
+    q3 ^= ts[qd];
+    q5 ^= tl[qd];
+    call qa7;
+    yl <=> q8;
+    q5 <=> jk;
+    q3 <=> js;
+    if yl == 2 then
+     if qd + 1 < q5 then
+      yt ^= tc[qd + 1];
+      if yt >= T_ROTL && yt <= T_SWAP then
+       y4 ^= 1
+      fi yt >= T_ROTL && yt <= T_SWAP;
+      burn yt
+     fi qd + 1 < q5;
+     qc ^= y4 == 0 && qd > q3;
+     if qc then
+      yt ^= tc[qd - 1];
+      if yt == T_SWAP || yt == T_LOCAL || yt == T_LET || yt == T_FOR then
+       y4 ^= 1
+      fi yt == T_SWAP || yt == T_LOCAL || yt == T_LET || yt == T_FOR;
+      burn yt
+     fi qc;
+     burn qc;
+     if y4 != 0 then
+      q3 <=> js;
+      q3 ^= qd;
+      call qt;
+      q3 <=> js
+     fi y4 != 0;
+     burn y4
+    fi yl == 2;
+    burn yl
+   fi l1;
+   burn l1
+   delocal l1 = 0;
+   qd += 1
+  until qd >= q5 || mbad != 0;
+  burn yj;
+  burn qd
+ fi l0;
+ burn l0
+ delocal l0 = 0;
+ burn q9;
+ burn q6;
+ burn q5;
+ burn q3

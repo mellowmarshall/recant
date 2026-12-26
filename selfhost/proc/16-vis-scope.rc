@@ -80,6 +80,8 @@ procedure vs_has
 procedure vm_bind_cparams
   vm_q5 ^= vm_c1 + 1;
   vm_q6 ^= 1;
+  vm_q1 ^= 1;
+  vm_q2 ^= 0;
   from vm_q7 == 0 do
     skip
   loop
@@ -87,29 +89,58 @@ procedure vm_bind_cparams
     vm_q8 ^= vm_q5 >= vm_c2 || vm_q6 == 0;
     if vm_q8 == 0 then
       vm_q9 ^= tc[vm_q5];
-      vm_q6 += vm_q9 == T_LT;
-      vm_q0 ^= vm_q9 == T_GT && vm_q6 != 0;
-      vm_q6 -= vm_q0;
+      vm_q2 += vm_q9 == T_LP || vm_q9 == T_LB;
+      vm_q0 ^= (vm_q9 == T_RP || vm_q9 == T_RB) && vm_q2 != 0;
+      vm_q2 -= vm_q0;
       burn vm_q0;
-      if vm_q9 == T_CONST && vm_q6 == 1 && vm_q5 + 1 < vm_c2 then
-        vm_q0 ^= tc[vm_q5 + 1];
-        if vm_q0 == C_NAME then
-          vm_a ^= ts[vm_q5 + 1];
-          vm_b ^= tl[vm_q5 + 1];
-          vm_c ^= vm_c3;
-          call vs_push;
-          burn vm_c;
-          burn vm_b;
-          burn vm_a
-        fi vm_q0 == C_NAME;
-        burn vm_q0
-      fi vm_q9 == T_CONST && vm_q6 == 1 && vm_q5 + 1 < vm_c2;
+      if vm_q2 == 0 then
+        vm_q6 += vm_q9 == T_LT;
+        vm_q0 ^= vm_q9 == T_GT && vm_q6 != 0;
+        vm_q6 -= vm_q0;
+        burn vm_q0;
+        if vm_q6 == 1 && vm_q9 == T_COMMA then
+          burn vm_q1;
+          vm_q1 ^= 1
+        else
+          vm_q3 ^= vm_q6 == 1 && vm_q1 != 0;
+          if vm_q3 != 0 then
+            if vm_q9 == T_CONST && vm_q5 + 1 < vm_c2 then
+              vm_q0 ^= tc[vm_q5 + 1];
+              if vm_q0 == C_NAME then
+                vm_a ^= ts[vm_q5 + 1];
+                vm_b ^= tl[vm_q5 + 1];
+                vm_c ^= vm_c3;
+                call vs_push;
+                burn vm_c;
+                burn vm_b;
+                burn vm_a;
+                burn vm_q1
+              fi vm_q0 == C_NAME;
+              burn vm_q0
+            else
+              if vm_q9 == C_NAME then
+                vm_a ^= ts[vm_q5];
+                vm_b ^= tl[vm_q5];
+                vm_c ^= vm_c3;
+                call vs_push;
+                burn vm_c;
+                burn vm_b;
+                burn vm_a;
+                burn vm_q1
+              fi vm_q9 == C_NAME
+            fi vm_q9 == T_CONST && vm_q5 + 1 < vm_c2
+          fi vm_q3 != 0;
+          burn vm_q3
+        fi vm_q6 == 1 && vm_q9 == T_COMMA
+      fi vm_q2 == 0;
       burn vm_q9;
       vm_q5 += 1
     fi vm_q8 == 0;
     burn vm_q8
   until vm_q5 >= vm_c2 || vm_q6 == 0;
   burn vm_q7;
+  burn vm_q2;
+  burn vm_q1;
   burn vm_q6;
   burn vm_q5
 

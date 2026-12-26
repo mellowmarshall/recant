@@ -1,0 +1,436 @@
+procedure qdn
+ if q3 != 0 then
+  h6 ^= jp[q3];
+  if h6 == 5 then
+   q8 ^= 1
+  else
+   local l0 = 0 do
+   q4 ^= h6 == 4;
+   if q4 then
+    q7 ^= zz[q3];
+    l0 ^= q7 == 0;
+    burn q7
+   fi q4;
+   burn q4;
+   if l0 then
+    q3 <=> ky;
+    q5 <=> u5;
+    q3 ^= yf[ky];
+    q5 ^= jc[ky];
+    call px;
+    u6 <=> q8;
+    q5 <=> u5;
+    q3 <=> ky;
+    q8 ^= u6 == 0;
+    burn u6
+   fi l0;
+   burn l0
+   delocal l0 = 0
+  fi h6 == 5;
+  burn h6
+ fi q3 != 0;
+ burn q3
+
+procedure qa1
+ local l0 = 0 do
+ l0 ^= q3 != 0 && mbad == 0;
+ if l0 then
+  xy[0] ^= q3;
+  xs[0] ^= q5;
+  v4[0] ^= q6;
+  qd ^= 1;
+  from js == 0 do skip
+  loop
+   js += 1;
+   qd -= 1;
+   jk ^= xy[qd];
+   xy[qd] ^= jk;
+   yl ^= xs[qd];
+   xs[qd] ^= yl;
+   y4 ^= v4[qd];
+   v4[qd] ^= y4;
+   yt ^= jp[jk];
+   if yt == 1 then
+    yz ^= 1
+   fi yt == 1;
+   local l1 = 0 do
+   q4 ^= yt == 4;
+   if q4 then
+    q7 ^= zz[jk];
+    l1 ^= q7 == 0;
+    burn q7
+   fi q4;
+   burn q4;
+   if l1 then
+    q3 <=> ye;
+    q5 <=> ji;
+    q3 ^= yf[jk];
+    q5 ^= jc[jk];
+    call px;
+    yz <=> q8;
+    q5 <=> ji;
+    q3 <=> ye
+   fi l1;
+   burn l1
+   delocal l1 = 0;
+   q4 ^= yt == 5 && q9 != 0;
+   if q4 then
+    q7 ^= yf[jk];
+    qj ^= jp[q7];
+    qc ^= qj == 1;
+    burn qj;
+    burn q7
+   fi q4;
+   burn q4;
+   if qc then
+    yz ^= 1
+   fi qc;
+   burn qc;
+   if yz != 0 then
+    local l2 = 0 do
+    l2 ^= yj >= n4;
+    if l2 then
+     q3 <=> ye;
+     q3 ^= ntok;
+     call qt;
+     q3 <=> ye
+    else
+     qag[yj] ^= yl;
+     qah[yj] ^= y4;
+     qe1[yj] ^= jk;
+     yj += 1
+    fi l2;
+    burn l2
+    delocal l2 = 0
+   else
+    if yt == 5 then
+     ye ^= jc[jk];
+     local l1 = 0 do
+     qj ^= jg[ye];
+     q7 ^= qj != 2;
+     burn qj;
+     if q7 == 0 then
+      qj ^= y5[ye];
+      q4 ^= qj == 0;
+      burn qj
+     else
+      q4 ^= 1
+     fi q7 == 0;
+     burn q7;
+     if q4 == 0 then
+      q7 ^= y5[ye];
+      l1 ^= q7 > n4;
+      burn q7
+     else
+      l1 ^= 1
+     fi q4 == 0;
+     burn q4;
+     if l1 then
+      q3 <=> ji;
+      q3 ^= ntok;
+      call qt;
+      q3 <=> ji
+     else
+      ji ^= y5[ye];
+      q3 <=> yu;
+      q5 <=> j0;
+      q3 ^= yf[jk];
+      q5 ^= jv[jk];
+      call x3;
+      zq <=> q8;
+      q5 <=> j0;
+      q3 <=> yu;
+      from zu == 0 do skip
+      loop
+       zu += 1;
+       ji -= 1;
+       local l2 = 0 do
+       l2 ^= qd + 1 >= y9 || nsrc + y4 + 16 >= SRC_MAX;
+       if l2 then
+        q3 <=> yu;
+        q3 ^= ntok;
+        call qt;
+        q3 <=> yu
+       else
+        w5 ^= nsrc;
+        q3 <=> yu;
+        q5 <=> j0;
+        q3 ^= yl;
+        q5 ^= y4;
+        call qb9;
+        if q9 == 0 then
+         q3 ^= 91;
+         call j5;
+         q3 ^= ji;
+         call nl;
+         q3 ^= 93;
+         call j5
+        else
+         q3 ^= 95;
+         call j5;
+         q3 ^= ji;
+         call nl
+        fi q9 == 0;
+        q5 <=> j0;
+        q3 <=> yu;
+        xy[qd] ^= zq;
+        xs[qd] ^= w5;
+        v4[qd] ^= nsrc - w5;
+        qd += 1;
+        burn w5
+       fi l2;
+       burn l2
+       delocal l2 = 0
+      until ji == 0 || mbad != 0;
+      burn zu;
+      burn zq
+     fi l1;
+     burn l1
+     delocal l1 = 0;
+     burn ye
+    else
+     local l1 = 0 do
+     q7 ^= yt == 4;
+     if q7 then
+      qj ^= zz[jk];
+      q4 ^= qj == 0;
+      burn qj
+     fi q7;
+     burn q7;
+     l1 ^= q4 && yo != 0;
+     burn q4;
+     if l1 then
+      ye ^= yo;
+      from ji == 0 do skip
+      loop
+       ji += 1;
+       ye -= 1;
+       local l3 = 0 do
+       q4 ^= f4[ye];
+       l3 ^= q4 == 1;
+       burn q4;
+       if l3 then
+        q3 <=> yu;
+        q5 <=> j0;
+        q6 <=> zq;
+        q9 <=> zu;
+        q3 ^= yf[jk];
+        q5 ^= jc[jk];
+        q6 ^= bx[ye];
+        q9 ^= bw[ye];
+        call xo;
+        w5 <=> q8;
+        q9 <=> zu;
+        q6 <=> zq;
+        q5 <=> j0;
+        q3 <=> yu;
+        if w5 != 0 then
+         local l4 = 0 do
+         q4 ^= qd + 1 >= y9;
+         if q4 == 0 then
+          q7 ^= bv[ye];
+          l4 ^= nsrc + y4 + q7 + 4 >= SRC_MAX;
+          burn q7
+         else
+          l4 ^= 1
+         fi q4 == 0;
+         burn q4;
+         if l4 then
+          q3 <=> yu;
+          q3 ^= ntok;
+          call qt;
+          q3 <=> yu
+         else
+          q3 <=> yu;
+          q5 <=> j0;
+          q3 ^= gi[ye];
+          q5 ^= jv[jk];
+          call x3;
+          u4 <=> q8;
+          q5 <=> j0;
+          q3 <=> yu;
+          yu ^= nsrc;
+          q3 <=> j0;
+          q5 <=> zq;
+          q3 ^= yl;
+          q5 ^= y4;
+          call qb9;
+          if q9 == 0 then
+           q3 ^= 46
+          else
+           q3 ^= 95
+          fi q9 == 0;
+          call j5;
+          q3 ^= gg[ye];
+          q5 ^= bv[ye];
+          call qb9;
+          q5 <=> zq;
+          q3 <=> j0;
+          xy[qd] ^= u4;
+          xs[qd] ^= yu;
+          v4[qd] ^= nsrc - yu;
+          qd += 1;
+          burn yu;
+          burn u4
+         fi l4;
+         burn l4
+         delocal l4 = 0
+        fi w5 != 0;
+        burn w5
+       fi l3;
+       burn l3
+       delocal l3 = 0
+      until ye == 0 || mbad != 0;
+      burn ji;
+      burn ye
+     fi l1;
+     burn l1
+     delocal l1 = 0
+    fi yt == 5
+   fi yz != 0;
+   burn yz;
+   burn yt;
+   burn y4;
+   burn yl;
+   burn jk
+  until qd == 0 || mbad != 0;
+  burn js;
+  js ^= qd != 0;
+  if js != 0 then
+   from jk == 0 do skip
+   loop
+    jk += 1;
+    qd -= 1;
+    yl ^= xy[qd];
+    xy[qd] ^= yl;
+    burn yl;
+    yl ^= xs[qd];
+    xs[qd] ^= yl;
+    burn yl;
+    yl ^= v4[qd];
+    v4[qd] ^= yl;
+    burn yl
+   until qd == 0;
+   burn jk
+  fi js != 0;
+  burn js;
+  burn qd;
+  q8 ^= yj;
+  burn yj
+ fi l0;
+ burn l0
+ delocal l0 = 0;
+ burn q9;
+ burn q6;
+ burn q5;
+ burn q3
+
+procedure qez
+ local l0 = 0 do
+ l0 ^= q5 != 0 && mbad == 0;
+ if l0 then
+  from yy == 0 do skip
+  loop
+   yy += 1;
+   xp ^= src[q3 + je];
+   if xp == 46 then
+    q3 <=> x1;
+    q5 <=> zm;
+    q3 ^= T_DOT;
+    q5 ^= q6;
+    call y7;
+    q5 <=> zm;
+    q3 <=> x1;
+    je += 1;
+    x1 ^= je;
+    from zm == 0 do skip
+    loop
+     zm += 1;
+     qz ^= je >= q5;
+     qc ^= qz == 0;
+     if qc then
+      x4 ^= src[q3 + je];
+      if x4 == 46 || x4 == 91 then
+       qz ^= 1
+      else
+       je += 1
+      fi x4 == 46 || x4 == 91;
+      burn x4
+     fi qc;
+     burn qc
+    until qz != 0;
+    burn qz;
+    burn zm;
+    q3 <=> zm;
+    q5 <=> qz;
+    q6 <=> x4;
+    q3 ^= zm + x1;
+    q5 ^= je - x1;
+    q6 ^= x4;
+    call jq;
+    q6 <=> x4;
+    q5 <=> qz;
+    q3 <=> zm;
+    burn x1
+   else
+    if xp == 91 then
+     q3 <=> x1;
+     q5 <=> zm;
+     q3 ^= T_LB;
+     q5 ^= q6;
+     call y7;
+     q5 <=> zm;
+     q3 <=> x1;
+     je += 1;
+     from zm == 0 do skip
+     loop
+      zm += 1;
+      qz ^= je >= q5;
+      qc ^= qz == 0;
+      if qc then
+       x4 ^= src[q3 + je];
+       if x4 == 93 then
+        qz ^= 1
+       else
+        jz ^= x1 * 10 + (x4 - 48);
+        burn x1;
+        x1 ^= jz;
+        burn jz;
+        je += 1
+       fi x4 == 93;
+       burn x4
+      fi qc;
+      burn qc
+     until qz != 0;
+     burn qz;
+     burn zm;
+     qc ^= je < q5;
+     if qc then
+      je += 1
+     fi qc;
+     burn qc;
+     q3 <=> zm;
+     q5 <=> qz;
+     q3 ^= x1;
+     q5 ^= q6;
+     call bb;
+     q3 ^= T_RB;
+     q5 ^= q6;
+     call y7;
+     q5 <=> qz;
+     q3 <=> zm;
+     burn x1
+    else
+     je += 1
+    fi xp == 91
+   fi xp == 46;
+   burn xp
+  until je >= q5 || mbad != 0;
+  burn yy;
+  burn je
+ fi l0;
+ burn l0
+ delocal l0 = 0;
+ burn q6;
+ burn q5;
+ burn q3

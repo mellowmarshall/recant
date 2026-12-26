@@ -42,6 +42,7 @@ mod map_spread_if;
 mod map_stdlib;
 mod map_stdlib_dsp;
 mod map_suite;
+mod map_telemetry;
 mod parity;
 mod pool_add;
 mod requant;

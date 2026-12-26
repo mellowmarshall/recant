@@ -47,9 +47,11 @@ mod regs;
 mod select;
 mod spread;
 mod state;
+mod telemetry;
 mod walk;
 
 pub use error::{MapError, Unsupported};
+pub use telemetry::{MapFailure, MapTelemetry, StageTelemetry, map_with_telemetry};
 
 use crate::config::{Config, Segment, SegmentBuilder, Topology};
 use crate::kernels::{Plan, Run};
@@ -214,12 +216,19 @@ pub fn map_mem(
     recv: &[usize],
     lanes: &[Vec<Vec<u32>>],
 ) -> Result<Mapped, MapError> {
-    let one = map_mem_on(c, msize, recv, lanes, 1);
+    auto_sites(lanes.len(), |k| map_mem_on(c, msize, recv, lanes, k))
+}
+
+fn auto_sites(
+    lanes: usize,
+    mut attempt: impl FnMut(usize) -> Result<Mapped, MapError>,
+) -> Result<Mapped, MapError> {
+    let one = attempt(1);
     let Err(refusal @ MapError::Registers { .. }) = one else {
         return one;
     };
-    for k in 2..=AUTO_SITES.min(MAX_LANES / lanes.len().max(1)) {
-        match map_mem_on(c, msize, recv, lanes, k) {
+    for k in 2..=AUTO_SITES.min(MAX_LANES / lanes.max(1)) {
+        match attempt(k) {
             Ok(m) => return Ok(m),
             Err(MapError::Registers { .. } | MapError::TooLong { .. }) => {}
             Err(_) => break,

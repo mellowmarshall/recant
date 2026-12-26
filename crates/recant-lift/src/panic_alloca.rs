@@ -15,13 +15,14 @@
 //! - panic-only entry allocas (`%a = alloca [N x i8], align A` in the entry
 //!   block, used in at least one verified panic block, never mentioned in any
 //!   non-entry non-panic block, and in the entry block only allowed as the
-//!   destination of dead scalar stores `store iK <val>, ptr %a, align A` or
-//!   debug records).
+//!   destination of one whole-slot scalar spill or debug records).
+//!   A slot with a cold lifetime cannot have a live spill or lifetime marker.
 //!
 //! Inside a verified panic block, every instruction before the panic call must
 //! match a strict setup allow-list (lifetime markers on panic allocas, constant
 //! `i8` GEPs within a panic alloca's size, `ptrtoint` of a panic pointer to the
-//! target index type, stores whose destination is a panic pointer within bounds,
+//! target index type, sign extension of an `i16` parameter for formatting,
+//! stores whose destination is a panic pointer within bounds,
 //! or valid `#dbg_*` records). Any write to a non-panic pointer fails
 //! verification and leaves the function untouched so the gate/reader refuses it.
 //! Dropped lines are replaced with `""` to preserve exact 1-based line numbers;
@@ -31,8 +32,12 @@
 
 use crate::gate::{Cur, printed};
 use crate::lex::{Tok, lex};
-use crate::panic_alloca_check::is_valid_debug;
+use crate::panic_alloca_check::Outside;
+#[path = "panic_alloca_slots.rs"]
+mod slots;
 use crate::target::Target;
+pub(crate) use slots::refusal;
+use slots::{SelectedAllocas, select_panic_allocas};
 use std::collections::{HashMap, HashSet};
 
 /// A basic block's label and its 0-based line indices into `lines`.
@@ -48,10 +53,15 @@ pub(crate) struct Alloca {
     pub(crate) bytes: u64,
 }
 
+pub(crate) struct Rewritten {
+    pub(crate) lines: Vec<String>,
+    pub(crate) cold_only: bool,
+}
+
 /// Rewrite panic-only entry allocas and verified panic-block setup in `lines`
 /// (`lines[0]` is `define ... {`, up to `}`). Returns `None` when nothing is
 /// rewritten (leaving every error to the gate and readers).
-pub(crate) fn rewrite(lines: &[&str], noreturn: &[String], target: Target) -> Option<Vec<String>> {
+pub(crate) fn rewrite(lines: &[&str], noreturn: &[String], target: Target) -> Option<Rewritten> {
     if lines.len() < 3
         || !lines[1..].iter().any(|l| l.contains(" alloca "))
         || !lines[1..].iter().any(|l| l.contains("unreachable"))
@@ -66,7 +76,7 @@ pub(crate) fn rewrite(lines: &[&str], noreturn: &[String], target: Target) -> Op
     if blocks.len() < 2 {
         return None;
     }
-    let params = param_names(cleaned[0])?;
+    let (params, half_params) = param_names(cleaned[0])?;
     let phi_labels = collect_phi_labels(&cleaned);
     let entry_allocas = collect_entry_allocas(&cleaned, &blocks[0], target);
     if entry_allocas.is_empty() {
@@ -91,19 +101,15 @@ pub(crate) fn rewrite(lines: &[&str], noreturn: &[String], target: Target) -> Op
         .map(|(name, _)| name)
         .collect();
 
-    // Candidate panic blocks: non-entry, not in any phi, no def escapes,
-    // ending in `[tail] call void @<noreturn>(...) #N` + `unreachable`.
     let mut verified: HashSet<usize> = (1..blocks.len())
-        .filter(|&bi| {
-            !blocks[bi].label.is_empty()
-                && !phi_labels.contains(&blocks[bi].label)
-                && !defs_escape(bi, &block_info)
-                && ends_with_panic(&cleaned, &blocks[bi], noreturn, target)
-        })
+        .filter(|&bi| ends_with_panic(&cleaned, &blocks[bi], noreturn, target))
         .collect();
-    if verified.is_empty() {
-        return None;
-    }
+    let panic_blocks = verified.len();
+    verified.retain(|&bi| {
+        !blocks[bi].label.is_empty()
+            && !phi_labels.contains(&blocks[bi].label)
+            && !defs_escape(bi, &block_info)
+    });
 
     let panic_allocas: HashMap<String, usize>;
     let dead_entry_stores: HashSet<usize>;
@@ -151,7 +157,11 @@ pub(crate) fn rewrite(lines: &[&str], noreturn: &[String], target: Target) -> Op
                     &blocks[bi],
                     &entry_allocas,
                     &allocas,
-                    (&non_panic_non_alloca, &non_panic_sexts),
+                    Outside {
+                        defs: &non_panic_non_alloca,
+                        sexts: &non_panic_sexts,
+                        half_params: &half_params,
+                    },
                     noreturn,
                     target,
                 )
@@ -161,7 +171,6 @@ pub(crate) fn rewrite(lines: &[&str], noreturn: &[String], target: Target) -> Op
                 used_allocas.extend(touched);
             }
         }
-        // Only keep allocas actually touched by at least one verified panic block.
         let kept_allocas: HashMap<String, usize> = allocas
             .into_iter()
             .filter(|(_, idx)| used_allocas.contains(idx))
@@ -188,6 +197,7 @@ pub(crate) fn rewrite(lines: &[&str], noreturn: &[String], target: Target) -> Op
         return None;
     }
 
+    let cold_only = dead_entry_stores.is_empty() && verified.len() == panic_blocks;
     let mut out: Vec<String> = lines.iter().map(|l| (*l).to_string()).collect();
     for &idx in panic_allocas.values() {
         out[entry_allocas[idx].line].clear();
@@ -212,7 +222,10 @@ pub(crate) fn rewrite(lines: &[&str], noreturn: &[String], target: Target) -> Op
             }
         }
     }
-    Some(out)
+    Some(Rewritten {
+        lines: out,
+        cold_only,
+    })
 }
 
 /// Split body lines (`1..lines.len()`) into basic blocks, stopping at `}`.
@@ -247,17 +260,21 @@ fn split_blocks(cleaned: &[&str]) -> Option<Vec<RawBlock>> {
     Some(blocks)
 }
 
-/// Extract parameter local names from the `define` line.
-fn param_names(def: &str) -> Option<HashSet<String>> {
-    let open = def.find('(')?;
-    let (inner, _) = crate::parse::group(def, open)?;
-    let mut out = HashSet::new();
-    for (sigil, n) in crate::line::names(inner).ok()? {
-        if sigil == '%' {
-            out.insert(n);
+/// Extract all parameter names and the subset with type i16.
+fn param_names(def: &str) -> Option<(HashSet<String>, HashSet<String>)> {
+    let (_, signature) = def.split_once('@')?;
+    let (inner, _) = crate::parse::group(signature, signature.find('(')?)?;
+    let mut all = HashSet::new();
+    let mut halves = HashSet::new();
+    for arg in crate::parse::parts(inner) {
+        if let Some(('%', name)) = crate::line::operand(arg) {
+            if arg.starts_with("i16 ") {
+                halves.insert(name.clone());
+            }
+            all.insert(name);
         }
     }
-    Some(out)
+    Some((all, halves))
 }
 
 /// Collect every block label named by a `phi` instruction anywhere in the body.
@@ -436,141 +453,4 @@ fn ends_with_panic(
         return false;
     }
     matches!(c.global_name(), Some(cal) if noreturn.iter().any(|n| n == &cal))
-}
-
-/// Parse a dead scalar store in the entry block:
-/// `store iK <val>, ptr %a, align A` where `K ∈ {8, 16, 32, 64}`.
-fn parse_entry_store(
-    cleaned: &str,
-    defined_so_far: &HashSet<String>,
-    alloca_map: &HashMap<String, usize>,
-    allocas: &[Alloca],
-    target: Target,
-) -> Option<usize> {
-    let (ind, toks) = lex(cleaned).ok()?;
-    if !ind || cleaned != printed("  ", &toks, false) {
-        return None;
-    }
-    let mut c = Cur {
-        t: &toks,
-        i: 0,
-        target,
-    };
-    if !c.w("store") {
-        return None;
-    }
-    let w = c.ty_int().filter(|w| matches!(w, 8 | 16 | 32 | 64))?;
-    let val_idx = c.i;
-    if !(c.val(w) && c.p(',') && c.w("ptr")) {
-        return None;
-    }
-    let dst_idx = c.i;
-    if !(c.local() && c.p(',') && c.w("align") && c.pow2() && c.end()) {
-        return None;
-    }
-    if let Tok::Local(v) = &toks[val_idx]
-        && (!defined_so_far.contains(v) || alloca_map.contains_key(v))
-    {
-        return None;
-    }
-    let Tok::Local(dst) = &toks[dst_idx] else {
-        return None;
-    };
-    let &aidx = alloca_map.get(dst)?;
-    if u64::from(w / 8) > allocas[aidx].bytes {
-        return None;
-    }
-    Some(aidx)
-}
-
-struct SelectedAllocas {
-    allocas: HashMap<String, usize>,
-    entry_stores: Vec<(usize, usize)>,
-    entry_dbgs: Vec<(usize, Vec<usize>)>,
-}
-
-/// Determine which entry allocas are strictly panic-only given `verified`.
-#[allow(clippy::too_many_arguments)]
-fn select_panic_allocas(
-    cleaned: &[&str],
-    blocks: &[RawBlock],
-    entry_allocas: &[Alloca],
-    verified: &HashSet<usize>,
-    info: &[BlockInfo],
-    params: &HashSet<String>,
-    slot_lifetimes: &HashMap<usize, String>,
-    target: Target,
-) -> SelectedAllocas {
-    let mut candidates: HashMap<String, usize> = entry_allocas
-        .iter()
-        .enumerate()
-        .map(|(i, a)| (a.name.clone(), i))
-        .collect();
-    // Drop any alloca mentioned in any non-entry non-panic block.
-    for (bi, b) in info.iter().enumerate().skip(1) {
-        if !verified.contains(&bi) {
-            candidates.retain(|name, _| !b.uses.contains(name));
-        }
-    }
-    // Drop any alloca not mentioned in any verified panic block.
-    candidates.retain(|name, _| verified.iter().any(|&bi| info[bi].uses.contains(name)));
-
-    // Scan entry block: allow only the alloca definition itself, valid dead
-    // scalar stores into a candidate, or valid `#dbg_*` records.
-    let mut defined_so_far = params.clone();
-    let mut entry_stores: Vec<(usize, usize)> = Vec::new();
-    let mut entry_dbgs: Vec<(usize, Vec<usize>)> = Vec::new();
-    let alloca_lines: HashSet<usize> = entry_allocas.iter().map(|a| a.line).collect();
-
-    for &l in &blocks[0].lines {
-        let t = cleaned[l];
-        let trimmed = t.trim();
-        if trimmed.is_empty() || alloca_lines.contains(&l) || slot_lifetimes.contains_key(&l) {
-            continue;
-        }
-        if trimmed.starts_with("#dbg_") {
-            let refs: Vec<usize> = crate::line::names(trimmed)
-                .unwrap_or_default()
-                .into_iter()
-                .filter_map(|(s, n)| (s == '%').then(|| candidates.get(&n).copied()).flatten())
-                .collect();
-            if !refs.is_empty() {
-                if is_valid_debug(t, target) {
-                    entry_dbgs.push((l, refs));
-                } else {
-                    for idx in refs {
-                        candidates.remove(&entry_allocas[idx].name);
-                    }
-                }
-            }
-            continue;
-        }
-        if let Some(aidx) =
-            parse_entry_store(t, &defined_so_far, &candidates, entry_allocas, target)
-        {
-            entry_stores.push((l, aidx));
-            continue;
-        }
-        // Any other use of a candidate in the entry block disqualifies it.
-        if let Ok(names) = crate::line::names(trimmed) {
-            for (sigil, n) in names {
-                if sigil == '%' {
-                    candidates.remove(&n);
-                }
-            }
-        }
-        if let Some((def, _)) = crate::line::assignment(trimmed) {
-            defined_so_far.insert(def);
-        }
-    }
-    entry_stores.retain(|(_, idx)| candidates.contains_key(&entry_allocas[*idx].name));
-    entry_dbgs.retain(|(_, idxs)| {
-        idxs.iter()
-            .all(|idx| candidates.contains_key(&entry_allocas[*idx].name))
-    });
-    SelectedAllocas {
-        allocas: candidates,
-        entry_stores,
-        entry_dbgs,
-    }
 }

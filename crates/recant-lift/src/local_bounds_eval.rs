@@ -370,11 +370,7 @@ pub(crate) fn eval_def(
             }
         }
         "tail" | "call" => {
-            let line = if d.op == "tail" {
-                rest.strip_prefix("call ").unwrap_or("")
-            } else {
-                rest
-            };
+            let line = rest.strip_prefix("call ").unwrap_or(rest);
             changed |= eval_intrinsic(line, &d.name, map, nn, nz);
         }
         _ => {}
@@ -419,6 +415,10 @@ fn eval_intrinsic(
             changed |= record(map, nn, name, m, bits);
         }
         if is_nonzero(a, bits, nz) && is_nonzero(b, bits, nz) {
+            changed |= nz.insert(name.to_string());
+        }
+    } else if callee.starts_with("llvm.umax.") {
+        if is_nonzero(a, bits, nz) || is_nonzero(b, bits, nz) {
             changed |= nz.insert(name.to_string());
         }
     } else if callee.starts_with("llvm.smax.") {

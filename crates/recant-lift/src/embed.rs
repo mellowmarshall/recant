@@ -231,7 +231,8 @@ fn lift_in(
     most: Contract,
     stack: &[String],
 ) -> Result<Lifted, Error> {
-    let (f, counted) = parse::planned(gated, name, slices)?;
+    let (f, counted, guard_stack_panics) = parse::planned(gated, name, slices)?;
+    let guard_local = !stack.is_empty() || (guard_stack_panics && f.memory.is_none());
     let ranges = gated
         .index()
         .lines()
@@ -243,7 +244,7 @@ fn lift_in(
     {
         let non_self = crate::scall_module::non_self_callees(&f, stack, &lift)?;
         let guarded = !f.panics.is_empty()
-            && (!stack.is_empty() || non_self.iter().any(|c| !c.lifted.panics.is_empty()));
+            && (guard_local || non_self.iter().any(|c| !c.lifted.panics.is_empty()));
         if guarded && !unroll::loops(&f)?.is_empty() {
             return Err(Error::Unstructured {
                 func: f.name.clone(),
@@ -254,7 +255,7 @@ fn lift_in(
     }
     let callees = crate::scall_module::callees(&f, stack, &lift)?;
     let guarded = !f.panics.is_empty()
-        && (!stack.is_empty() || callees.iter().any(|c| !c.lifted.panics.is_empty()));
+        && (guard_local || callees.iter().any(|c| !c.lifted.panics.is_empty()));
     if guarded && !unroll::loops(&f)?.is_empty() {
         return Err(Error::Unstructured {
             func: f.name.clone(),
@@ -317,7 +318,6 @@ fn invert_stmt(s: &Stmt) -> Result<Stmt, String> {
             z: *z,
             x: x.clone(),
         },
-        // a memory access is its own inverse
         k @ (StmtKind::Skip | StmtKind::Swap(..) | StmtKind::Mem { .. }) => k.clone(),
         StmtKind::InExch(_) | StmtKind::InEnd(_) | StmtKind::OutCommit(_) => {
             return Err("an I/O horizon has no inverse statement".into());

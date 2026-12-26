@@ -18,7 +18,7 @@ use std::collections::{HashMap, HashSet};
 pub(crate) struct IndexBounds {
     global_max: HashMap<String, u32>,
     block_max: HashMap<String, HashMap<String, u32>>,
-    zext64: HashMap<String, (String, String)>,
+    zext_index: HashMap<String, (String, String)>,
 }
 
 impl IndexBounds {
@@ -29,15 +29,15 @@ impl IndexBounds {
         IndexBounds {
             global_max: a.global_max,
             block_max: a.block_max,
-            zext64: a.zext64,
+            zext_index: a.zext_index,
         }
     }
 
-    /// If `operand` is `%v` defined by `zext [nneg] iK %src to i64` (`K <= 32`),
-    /// return `("iK", "%src")` so dynamic index compares avoid eaten `i64` zexts.
-    pub(crate) fn unwrap_zext64(&self, operand: &str) -> Option<(String, String)> {
+    /// If `operand` is `%v` defined by `zext [nneg] iK %src to i32|i64` (`K <= 32`),
+    /// return `("iK", "%src")` so dynamic index compares use the original word when the memory reader absorbs the extension.
+    pub(crate) fn unwrap_zext_index(&self, operand: &str) -> Option<(String, String)> {
         let name = operand.trim().strip_prefix('%')?.trim_matches('"');
-        self.zext64.get(name).cloned()
+        self.zext_index.get(name).cloned()
     }
 
     /// Sound non-negative upper bound on `operand` in `block`, if proven.
@@ -79,7 +79,7 @@ struct Analyzer {
     global_nonneg: HashSet<String>,
     global_nonzero: HashSet<String>,
     block_max: HashMap<String, HashMap<String, u32>>,
-    zext64: HashMap<String, (String, String)>,
+    zext_index: HashMap<String, (String, String)>,
 }
 
 impl Analyzer {
@@ -100,7 +100,7 @@ impl Analyzer {
         let mut defs = Vec::new();
         let mut def_block = HashMap::new();
         let mut icmps = HashMap::new();
-        let mut zext64 = HashMap::new();
+        let mut zext_index = HashMap::new();
 
         fn push_block(
             blocks: &mut Vec<BlockInfo>,
@@ -149,11 +149,11 @@ impl Analyzer {
                         .strip_prefix("nneg ")
                         .unwrap_or(rest)
                         .split_once(" to ")
-                    && dst.trim() == "i64"
+                    && matches!(dst.trim(), "i32" | "i64")
                     && let Some((sty, src)) = lhs.trim().split_once(' ')
                     && matches!(sty, "i8" | "i16" | "i32")
                 {
-                    zext64.insert(v.clone(), (sty.to_string(), src.trim().to_string()));
+                    zext_index.insert(v.clone(), (sty.to_string(), src.trim().to_string()));
                 }
                 def_block.insert(v.clone(), cur);
                 defs.push(DefInst {
@@ -203,7 +203,7 @@ impl Analyzer {
             global_nonneg,
             global_nonzero,
             block_max: HashMap::new(),
-            zext64,
+            zext_index,
         }
     }
 
@@ -449,6 +449,7 @@ impl Analyzer {
             Pred::Ule if init <= i64::from(lim_max) => Some(lim_max),
             Pred::Slt if lim_nn && no_sover_slt && init < i64::from(lim_max) => Some(lim_max - 1),
             Pred::Sle if lim_nn && no_sover_sle && init <= i64::from(lim_max) => Some(lim_max),
+            Pred::Eq => Some(u32::try_from(init).ok()?.max(lim_max)),
             Pred::Ne if init == 0 && step == 1 && lim_max >= 1 && lim_nz => Some(lim_max - 1),
             _ => None,
         }

@@ -6,9 +6,10 @@ use recant_mir::interp::{Stop, run};
 use recant_mir::ir::Dir;
 use recant_workloads::quant::{Activation, Requant, multiply_by_quantized_multiplier, requantize};
 
-const CASES: [(i32, i32, i32); 18] = [
+const CASES: [(i32, i32, i32); 19] = [
     (0, i32::MIN, 31),
     (-1, i32::MIN, 31),
+    (505, i32::MIN, 20),
     (i32::MIN, i32::MIN, 0),
     (i32::MIN, i32::MAX, -31),
     (i32::MAX, i32::MAX, -31),
@@ -133,6 +134,10 @@ fn multiplier_matches_native_in_both_directions() {
         assert_eq!(lift.inputs, [32, 32, 32]);
         assert_eq!(lift.out_widths, [32]);
         assert_eq!(lift.panics.len(), 3);
+        assert!(
+            !lift.guarded_panics,
+            "{label}: mixed panic paths are preconditions"
+        );
         golden(&lift, &cases, label);
     }
 }
@@ -265,6 +270,10 @@ fn requantize_matches_native_in_both_directions() {
         assert_eq!(lift.panics.len(), 1);
         assert_eq!(lift.callees.len(), 1);
         assert_eq!(lift.callees[0].lifted.panics.len(), 3);
+        assert!(
+            lift.callees[0].lifted.guarded_panics,
+            "{label}: callee guards"
+        );
         golden(&lift, &cases, label);
     }
 }

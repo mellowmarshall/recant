@@ -1,4 +1,4 @@
-use crate::imports::TempDir;
+use crate::check_harness::TempDir;
 use recant_ast::contracts::Contracted;
 use recant_ast::diag::{Code, Diagnostic};
 use recant_syntax::contracts;

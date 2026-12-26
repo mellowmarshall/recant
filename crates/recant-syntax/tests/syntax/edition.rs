@@ -1,4 +1,4 @@
-use crate::imports::TempDir;
+use crate::check_harness::TempDir;
 use recant_ast::diag::{CODES, Code};
 use recant_ast::lower::lower;
 use recant_ast::span::Span;

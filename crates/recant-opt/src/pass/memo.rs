@@ -3,12 +3,12 @@
 //! accounting.
 
 use super::{Candidate, Method, Place, rewrite_from_max};
-use crate::cost;
 use crate::gf2::Affine;
 use crate::region::Region;
 use crate::sample;
 use crate::serial;
 use crate::synth::{self, Step};
+use crate::target_score::Strategy;
 use crate::updates_memo::resolve_workers;
 use recant_meter::Work;
 use recant_mir::ir::{Expr, Instr, Module, UpdateOp, Value};
@@ -85,8 +85,8 @@ impl SynthKey for RefSynthKey<'_> {
     }
 }
 
-fn synthesize_key(map: &Affine, zero: &[u32], n: usize) -> SynthCache {
-    let est: synth::Estimate = &cost::estimate;
+fn synthesize_key(map: &Affine, zero: &[u32], n: usize, strategy: Strategy) -> SynthCache {
+    let est: synth::Estimate = &|step| strategy.estimate(step);
     let slots = synth::by_slots(map, n, est);
     let pmh = (n <= 64).then(|| synth::pmh(map, n)).flatten();
     let serial = serial::steps(map, zero, est);
@@ -99,17 +99,20 @@ fn synthesize_key(map: &Affine, zero: &[u32], n: usize) -> SynthCache {
     }
 }
 
-#[derive(Default)]
-pub(super) struct SynthMemo {
+pub(super) struct SynthMemo<'a> {
+    strategy: Strategy<'a>,
     entries: HashMap<OwnedSynthKey, SynthCache>,
 }
 
-impl SynthMemo {
-    pub(super) fn precompute_regions(
-        &mut self,
-        regions_by_place: &[(Place, Vec<Region>)],
-        workers_override: Option<usize>,
-    ) {
+impl<'a> SynthMemo<'a> {
+    pub(super) fn new(strategy: Strategy<'a>) -> Self {
+        Self {
+            strategy,
+            entries: HashMap::new(),
+        }
+    }
+
+    pub(super) fn precompute_regions(&mut self, regions_by_place: &[(Place, Vec<Region>)]) {
         let mut seen: HashSet<OwnedSynthKey> = HashSet::new();
         let mut pending: Vec<(OwnedSynthKey, usize)> = Vec::new();
         for (_, regions) in regions_by_place {
@@ -127,10 +130,11 @@ impl SynthMemo {
         if pending.is_empty() {
             return;
         }
-        let workers = resolve_workers(pending.len(), PAR_SYNTH_THRESHOLD, workers_override);
+        let strategy = self.strategy;
+        let workers = resolve_workers(pending.len(), PAR_SYNTH_THRESHOLD, strategy.workers);
         if workers <= 1 {
             for (key, n) in pending {
-                let cache = synthesize_key(&key.0, &key.1, n);
+                let cache = synthesize_key(&key.0, &key.1, n, strategy);
                 self.entries.insert(key, cache);
             }
             return;
@@ -146,7 +150,7 @@ impl SynthMemo {
                     break;
                 };
                 let (key, n) = &pending[idx];
-                local.push((idx, synthesize_key(&key.0, &key.1, *n)));
+                local.push((idx, synthesize_key(&key.0, &key.1, *n, strategy)));
             }
             local
         };
@@ -183,7 +187,7 @@ impl SynthMemo {
     ) -> (Vec<Candidate>, bool) {
         let key = RefSynthKey(&r.map, &r.zero);
         if !self.entries.contains_key(&key as &dyn SynthKey) {
-            let cache = synthesize_key(&r.map, &r.zero, r.slots.len());
+            let cache = synthesize_key(&r.map, &r.zero, r.slots.len(), self.strategy);
             self.entries
                 .insert(OwnedSynthKey(r.map.clone(), r.zero.clone()), cache);
         }

@@ -120,8 +120,9 @@ pub fn of(m: &Module) -> Option<Cost> {
 pub struct Costed {
     /// The cost.
     pub cost: Cost,
-    /// The program's size by target (`None` when the backend refuses the
-    /// module).
+    /// Only the PISA-T objective needs backend sizes. A failed selection
+    /// may recover on a later candidate, so distinguish it from opting out.
+    count_pisa: bool,
     sizes: Option<Count>,
     /// What the module's check found out, to check a candidate.
     kept: wf::Kept,
@@ -130,15 +131,24 @@ pub struct Costed {
 
 /// [`of`], with the sizes (`None` when the module is not well formed).
 pub fn costed(m: &Module) -> Option<Costed> {
+    costed_for(m, true)
+}
+
+pub(crate) fn costed_for(m: &Module, count_pisa: bool) -> Option<Costed> {
     let c = wf::check(m).ok()?;
-    let sizes = Sizes::count_of(&c).ok();
-    Some(Costed::new(&c, sizes, c.kept()))
+    let sizes = if count_pisa {
+        Sizes::count_of(&c).ok()
+    } else {
+        None
+    };
+    Some(Costed::new(&c, sizes, c.kept(), count_pisa))
 }
 
 impl Costed {
-    fn new(c: &wf::Checked, sizes: Option<Count>, kept: wf::Kept) -> Costed {
+    fn new(c: &wf::Checked, sizes: Option<Count>, kept: wf::Kept, count_pisa: bool) -> Costed {
         let (rmir, procs_rmir) = all_proc_rmir(c.module());
         Costed {
+            count_pisa,
             cost: Cost {
                 rmir,
                 pisa: sizes.as_ref().and_then(Count::len),
@@ -177,11 +187,11 @@ impl Costed {
         let (res, path) = self.check(m, place);
         let c = res.ok()?;
         let sizes = match &self.sizes {
-            Some(s) => s.recount(&c, place.index()),
-            None => Sizes::count_of(&c),
+            Some(s) => s.recount(&c, place.index()).ok(),
+            None if self.count_pisa => Sizes::count_of(&c).ok(),
+            None => None,
         };
         let kept = self.kept.next(&c, Arc::clone(m));
-        let sizes = sizes.ok();
         let pisa = sizes.as_ref().and_then(Count::len);
         let (rmir, procs_rmir) = if matches!(path, wf::Path::Local(_)) {
             let idx = place.index().unwrap_or(m.procs.len());
@@ -218,6 +228,7 @@ impl Costed {
             all_proc_rmir(c.module())
         };
         let costed = Costed {
+            count_pisa: self.count_pisa,
             cost: Cost { rmir, pisa },
             sizes,
             kept,
@@ -234,6 +245,18 @@ impl Costed {
 /// (`Step::Masked`) as the sum of theirs; the module's real count decides
 /// (`crate::pass`).
 pub fn estimate(s: &Step) -> u32 {
+    estimate_with(s, |i| {
+        let Instr::Update { op, src, e, .. } = i else {
+            return 1;
+        };
+        let reg = |v: Value| V::Var(v.0 as usize);
+        let mut sel = Sel::new(&reg, Mode::Uncompute { cap: u32::MAX });
+        sel.update(*op, reg(*src), e);
+        sel.finish().map_or(u32::MAX, |ops| ops.len() as u32)
+    })
+}
+
+pub(crate) fn estimate_with(s: &Step, price: impl Fn(&Instr) -> u32) -> u32 {
     let slots = match s {
         Step::Xor { slot, terms, .. } => terms.iter().map(|(j, _)| *j).chain([*slot]).max(),
         Step::Rot { slot, .. } => Some(*slot),
@@ -252,19 +275,10 @@ pub fn estimate(s: &Step) -> u32 {
         next += 1;
         Value(next)
     };
-    let reg = |v: Value| V::Var(v.0 as usize);
-    let mut total = 0u32;
-    for i in emit::instr(s, &mut cur, &mut fresh) {
-        let Instr::Update { op, src, e, .. } = i else {
-            total = total.saturating_add(1);
-            continue;
-        };
-        let mut sel = Sel::new(&reg, Mode::Uncompute { cap: u32::MAX });
-        sel.update(op, reg(src), &e);
-        let n = sel.finish().map_or(u32::MAX, |ops| ops.len() as u32);
-        total = total.saturating_add(n);
-    }
-    total
+    emit::instr(s, &mut cur, &mut fresh)
+        .iter()
+        .map(price)
+        .fold(0, u32::saturating_add)
 }
 
 pub(crate) fn update_cap(vars: usize) -> u32 {

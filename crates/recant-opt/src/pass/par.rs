@@ -3,8 +3,9 @@
 
 use super::{Candidate, Place};
 use crate::cost::Costed;
-use crate::pipeline_flags::{self, FlagGuard};
+use crate::pipeline_flags::FlagGuard;
 use crate::region::{self, Region};
+use crate::target_score::Strategy;
 use crate::updates_memo::resolve_workers;
 use recant_mir::ir::{Expr, Instr, Module, UpdateOp, Value};
 use std::collections::HashMap;
@@ -22,11 +23,11 @@ pub(super) type ScoredCand = (usize, Costed, bool);
 pub(super) fn find_all_regions(
     m: &Module,
     zero: &[u32],
-    workers_override: Option<usize>,
+    strategy: Strategy,
 ) -> Vec<(Place, Vec<Region>)> {
     let places = Place::all(m);
     let total_blocks: usize = places.iter().map(|p| p.of(m).blocks.len()).sum();
-    let workers = match workers_override {
+    let workers = match strategy.workers {
         Some(n) => resolve_workers(places.len(), 2, Some(n)),
         None if total_blocks >= PAR_REGION_BLOCK_THRESHOLD => {
             resolve_workers(places.len(), 2, None)
@@ -35,7 +36,7 @@ pub(super) fn find_all_regions(
     };
     let find_one = |place: Place| {
         let z = if place == Place::Main { zero } else { &[] };
-        region::find_under_eligible(place.of(m), m.vars.len(), z, pipeline_flags::block_skips)
+        region::find_under_eligible(place.of(m), m.vars.len(), z, |b| strategy.skips(b))
     };
     if workers <= 1 {
         return places.into_iter().map(|p| (p, find_one(p))).collect();
@@ -202,9 +203,10 @@ fn score_one(
     place: Place,
     cand_idx: usize,
     cand: &Candidate,
+    strategy: Strategy,
 ) -> Option<ScoredCand> {
     let (k, chk) = base.changed_checked(&cand.module, place)?;
-    let guard_ok = if k.cost.improves(&base.cost) {
+    let guard_ok = if strategy.weights.is_some() || k.cost.improves(&base.cost) {
         guard.is_none_or(|g| g.allows(&chk, place))
     } else {
         true
@@ -222,7 +224,7 @@ pub(super) fn score_batch(
     guard: Option<&FlagGuard>,
     place: Place,
     total_module_blocks: usize,
-    workers_override: Option<usize>,
+    strategy: Strategy,
 ) -> Vec<Vec<ScoredCand>> {
     let tasks: Vec<(usize, usize)> = batch
         .iter()
@@ -234,7 +236,7 @@ pub(super) fn score_batch(
     }
     let worth_parallel = (tasks.len() >= 2 && total_module_blocks >= PAR_COST_BLOCK_THRESHOLD)
         || tasks.len() >= PAR_COST_CAND_THRESHOLD;
-    let workers = match workers_override {
+    let workers = match strategy.workers {
         Some(n) => resolve_workers(tasks.len(), 2, Some(n)),
         None if worth_parallel => resolve_workers(tasks.len(), 2, None),
         None => 1,
@@ -246,7 +248,7 @@ pub(super) fn score_batch(
                 item.cands
                     .iter()
                     .enumerate()
-                    .filter_map(|(ci, c)| score_one(base, guard, place, ci, c))
+                    .filter_map(|(ci, c)| score_one(base, guard, place, ci, c, strategy))
                     .collect()
             })
             .collect();
@@ -259,7 +261,8 @@ pub(super) fn score_batch(
             let Some(&(bi, ci)) = tasks.get(idx) else {
                 break;
             };
-            if let Some(scored) = score_one(base, guard, place, ci, &batch[bi].cands[ci]) {
+            if let Some(scored) = score_one(base, guard, place, ci, &batch[bi].cands[ci], strategy)
+            {
                 local.push((bi, scored));
             }
         }

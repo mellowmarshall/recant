@@ -55,6 +55,37 @@ has the tables).
 | `pebble` | Pass 2 (#26, opt-in): per ancilla (update chain or `call`/`uncall` pair), keep the uncompute or burn it, plus break-even parking (`pebble_with_park`), never worse than all-recant or all-burn; `pebble::calibrated` prices it from the CALIBRATED stage-2 set (#1000) |
 | `sched` | Pass 3, slice 1 (#879, #27, opt-in): intra-block reversible R-MIR DAG scheduler (`sched::dag`, `sched::beam`) maximizing Invariant-9 dual-issue pairs and spreading heavy sub-islands |
 
+## Barrier-local and target-aware optimization
+
+`park_safe::optimize_park_safe(&module)` runs the e-graph, GF(2) and fold
+passes inside pure segments. Each flag, call, uncall, memory operation or
+potentially asserting update ends a segment. A slot must be provably live
+on every incoming edge to be read or written, including as scratch. The
+report counts changed segments and preserved barriers. A failed check
+returns the original module with `refused` set.
+
+`target_opt::optimize_for_target(&module, arch, &config)` returns the
+optimized module and its metrics. PISA-T keeps the backend selection and
+two-count acceptance rule. The other profiles sum static prices across
+each block of each procedure once. They use MIR instruction and switch
+weights plus the cost of evaluating nested expressions. The native profile
+counts scalar operations with the model's latency surcharge. The adiabatic
+profile charges for carry logic and the optical profile also charges for
+shift and swap routing.
+
+`target_opt::compare_target_optimizations(&module, &config)` evaluates
+`TargetArch::ALL` in order. The lowest optimized score wins ties by that
+order. Scores are heuristic model units. Use the relative savings column
+to compare improvements within each profile. Reports provide `to_json()`
+(schema 1.0.0) and `to_markdown()`.
+
+Each target checks well-formedness and compares forward and backward
+interpreter results, including memory, park flags, I/O and stores at stops.
+A reverse burn must reach the same horizon. These are bounded samples.
+Set `TargetOptConfig.samples` to the program's flat input stores for
+workload-specific coverage. The default uses eight deterministic stores.
+Exhausting the step limit returns an error.
+
 ## Regions
 
 A *linear region* is a maximal run of a block's instructions that the

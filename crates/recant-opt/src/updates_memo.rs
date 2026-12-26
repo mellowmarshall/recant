@@ -4,10 +4,10 @@
 use crate::egraph::EGraph;
 use crate::extract::{self, Choice};
 use crate::pass::Place;
-use crate::pipeline_flags;
 use crate::rules::rules;
 use crate::saturate::{self, Stop};
 use crate::shape::{Check, Shape};
+use crate::target_score::Strategy;
 use recant_mir::ir::{Expr, Instr, Module, UpdateOp};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -56,24 +56,16 @@ pub(crate) fn literal_found(op: UpdateOp, k: u32) -> Found {
     }
 }
 
-/// Fallback single-entry saturation and extraction for one `(op, shape_expr)`.
-pub(crate) fn saturate_one(op: UpdateOp, e: &Expr, vars: usize) -> Found {
-    if let Expr::Lit(k) = *e {
-        return literal_found(op, k);
-    }
-    let mut g = EGraph::new();
-    let root = g.add_expr(e);
-    let stop = saturate::saturate(&mut g, rules());
-    let choice = match stop {
-        Stop::Conflict => None,
-        _ => extract::best(&g, root, vars, op, e),
+/// Saturate a shape missed by precomputation under the same prices.
+pub(crate) fn saturate_one(op: UpdateOp, e: &Expr, vars: usize, strategy: Strategy) -> Found {
+    let task = ShapeTask {
+        expr: e.clone(),
+        ops: vec![op],
     };
-    Found {
-        stop,
-        nodes: g.size(),
-        choice,
-        checked: None,
-    }
+    saturate_task(&task, vars, strategy)
+        .pop()
+        .expect("one operator")
+        .1
 }
 
 struct ShapeTask {
@@ -81,13 +73,13 @@ struct ShapeTask {
     ops: Vec<UpdateOp>,
 }
 
-fn collect_tasks(m: &Module) -> Vec<ShapeTask> {
+fn collect_tasks(m: &Module, strategy: Strategy) -> Vec<ShapeTask> {
     let mut index: HashMap<Expr, usize> = HashMap::new();
     let mut tasks: Vec<ShapeTask> = Vec::new();
     for place in Place::all(m) {
         let proc = place.of(m);
         for b in &proc.blocks {
-            if pipeline_flags::block_skips(b) {
+            if strategy.skips(b) {
                 continue;
             }
             for ins in b.body.iter().rev() {
@@ -118,7 +110,7 @@ fn collect_tasks(m: &Module) -> Vec<ShapeTask> {
 
 type ShapeResults = Vec<(UpdateOp, Found)>;
 
-fn saturate_task(task: &ShapeTask, vars: usize) -> ShapeResults {
+fn saturate_task(task: &ShapeTask, vars: usize, strategy: Strategy) -> ShapeResults {
     let mut g = EGraph::new();
     let root = g.add_expr(&task.expr);
     let (stop, work) = recant_meter::measure(|| saturate::saturate(&mut g, rules()));
@@ -128,7 +120,7 @@ fn saturate_task(task: &ShapeTask, vars: usize) -> ShapeResults {
     let nodes = g.size();
     let choices = match stop {
         Stop::Conflict => vec![None; task.ops.len()],
-        _ => extract::best_many(&g, root, vars, &task.ops, &task.expr),
+        _ => extract::best_many(&g, root, vars, &task.ops, &task.expr, strategy.weights),
     };
     task.ops
         .iter()
@@ -154,19 +146,19 @@ fn saturate_task(task: &ShapeTask, vars: usize) -> ShapeResults {
 /// exceeds [`PAR_SHAPE_THRESHOLD`].
 pub(crate) fn precompute_shapes(
     m: &Module,
-    workers_override: Option<usize>,
+    strategy: Strategy,
 ) -> HashMap<(UpdateOp, Expr), Found> {
-    let tasks = collect_tasks(m);
+    let tasks = collect_tasks(m, strategy);
     if tasks.is_empty() {
         return HashMap::new();
     }
     let vars = m.vars.len();
     let total_entries: usize = tasks.iter().map(|t| t.ops.len()).sum();
     let mut out = HashMap::with_capacity(total_entries);
-    let workers = resolve_workers(tasks.len(), PAR_SHAPE_THRESHOLD, workers_override);
+    let workers = resolve_workers(tasks.len(), PAR_SHAPE_THRESHOLD, strategy.workers);
     if workers <= 1 {
         for task in tasks {
-            let results = saturate_task(&task, vars);
+            let results = saturate_task(&task, vars, strategy);
             for (op, found) in results {
                 out.insert((op, task.expr.clone()), found);
             }
@@ -184,7 +176,7 @@ pub(crate) fn precompute_shapes(
             let Some(&idx) = order.get(pos) else {
                 break;
             };
-            local.push((idx, saturate_task(&tasks[idx], vars)));
+            local.push((idx, saturate_task(&tasks[idx], vars, strategy)));
         }
         local
     };

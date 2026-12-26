@@ -164,6 +164,15 @@ pub(crate) fn int(f: &Field<'_>, message: &'static str) -> Result<i64, ImportErr
     Ok(f.varint().map_err(wire(message))? as i64)
 }
 
+/// An int32 or enum field, refused when the varint passes i32.
+pub(crate) fn int32(f: &Field<'_>, message: &'static str) -> Result<i32, ImportError> {
+    let v = int(f, message)?;
+    i32::try_from(v).map_err(|_| ImportError::Wire {
+        message,
+        error: WireError::Mismatch(f.number, f.at),
+    })
+}
+
 /// Decode a `TensorProto`.
 pub(crate) fn tensor(buf: &[u8]) -> Result<Tensor, ImportError> {
     const T: &str = "TensorProto";
@@ -181,16 +190,25 @@ pub(crate) fn tensor(buf: &[u8]) -> Result<Tensor, ImportError> {
         let f = f.map_err(wire(T))?;
         match f.number {
             1 => varints(&f, &mut dims, MAX_DIMS).map_err(wire(T))?,
-            2 => t.dtype = int(&f, T)? as i32,
+            2 => t.dtype = int32(&f, T)?,
             3 => segment = true,
             4 => fixed32s(&f, &mut floats, MAX_ELEMENTS).map_err(wire(T))?,
             5 => varints(&f, &mut i32s, MAX_ELEMENTS).map_err(wire(T))?,
             7 => varints(&f, &mut i64s, MAX_ELEMENTS).map_err(wire(T))?,
             8 => t.name = text(&f, T)?,
-            9 if raw.is_none() => raw = Some(f.bytes().map_err(wire(T))?.to_vec()),
+            9 if raw.is_none() => {
+                let b = f.bytes().map_err(wire(T))?;
+                if b.len() > MAX_ELEMENTS * 8 {
+                    return Err(ImportError::TooMany {
+                        what: "raw tensor bytes",
+                        limit: MAX_ELEMENTS * 8,
+                    });
+                }
+                raw = Some(b.to_vec());
+            }
             6 | 9 | 10 | 11 => other = true,
             13 => external = true,
-            14 => external |= int(&f, T)? == 1,
+            14 => external |= int32(&f, T)? == 1,
             _ => {}
         }
     }
@@ -219,4 +237,71 @@ pub(crate) fn tensor(buf: &[u8]) -> Result<Tensor, ImportError> {
         _ => Data::Empty,
     };
     Ok(t)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn varint(mut v: u64, out: &mut Vec<u8>) {
+        while v >= 0x80 {
+            out.push(v as u8 | 0x80);
+            v >>= 7;
+        }
+        out.push(v as u8);
+    }
+
+    #[test]
+    fn tensor_rejects_truncated_dtype_varint() {
+        let encode = |v: u64| {
+            let mut buf = Vec::new();
+            varint(2 << 3, &mut buf);
+            varint(v, &mut buf);
+            buf
+        };
+        let ok = tensor(&encode(INT8 as u64)).expect("valid dtype");
+        assert_eq!(ok.dtype, INT8);
+        for bad in [(1u64 << 32) | INT8 as u64, (1u64 << 63) | INT8 as u64] {
+            let res = tensor(&encode(bad));
+            assert_eq!(
+                res,
+                Err(ImportError::Wire {
+                    message: "TensorProto",
+                    error: WireError::Mismatch(2, 0),
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn tensor_rejects_oversized_raw_data_before_copy() {
+        let len = MAX_ELEMENTS * 8 + 1;
+        let mut buf = Vec::with_capacity(len + 16);
+        varint((9 << 3) | 2, &mut buf);
+        varint(len as u64, &mut buf);
+        buf.resize(buf.len() + len, 0);
+        let res = tensor(&buf);
+        assert_eq!(
+            res,
+            Err(ImportError::TooMany {
+                what: "raw tensor bytes",
+                limit: MAX_ELEMENTS * 8,
+            })
+        );
+    }
+
+    #[test]
+    fn tensor_rejects_truncated_data_location_varint() {
+        let mut buf = Vec::new();
+        varint(14 << 3, &mut buf);
+        varint((1u64 << 32) | 1, &mut buf);
+        let res = tensor(&buf);
+        assert_eq!(
+            res,
+            Err(ImportError::Wire {
+                message: "TensorProto",
+                error: WireError::Mismatch(14, 0),
+            })
+        );
+    }
 }

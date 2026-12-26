@@ -70,18 +70,14 @@ pub struct Window {
     pub pads: Vec<usize>,
 }
 
-fn size(dims: &[usize]) -> usize {
-    dims.iter().product()
+struct PixelBounds {
+    r: usize,
+    o: [usize; MAX_SPATIAL],
+    spans: [(usize, usize); MAX_SPATIAL],
 }
 
-/// `flat` as coordinates in `dims`, row-major.
-fn coords(mut flat: usize, dims: &[usize]) -> Vec<usize> {
-    let mut c = vec![0; dims.len()];
-    for d in (0..dims.len()).rev() {
-        c[d] = flat % dims[d];
-        flat /= dims[d];
-    }
-    c
+fn size(dims: &[usize]) -> usize {
+    dims.iter().product()
 }
 
 impl Window {
@@ -108,62 +104,85 @@ impl Window {
         (a, b.max(a))
     }
 
-    /// The in-input taps of output pixel `p` (a flat spatial index): each
-    /// tap's flat input pixel and flat kernel offset, in kernel order. Only
-    /// the in-input offsets are visited, so the work is the tap count.
-    fn pixel(&self, p: usize) -> Vec<(usize, usize)> {
-        let o = coords(p, &self.output);
+    fn pixel_bounds(&self, p: usize) -> Option<PixelBounds> {
         let r = self.input.len();
-        let spans: Vec<(usize, usize)> = (0..r).map(|d| self.span(d, o[d])).collect();
-        let mut out = Vec::new();
-        if spans.iter().any(|(a, b)| a == b) {
-            return out;
+        assert!(r <= MAX_SPATIAL);
+        let mut o = [0; MAX_SPATIAL];
+        let mut flat = p;
+        for (slot, &dim) in o[..r].iter_mut().zip(&self.output[..r]).rev() {
+            *slot = flat % dim;
+            flat /= dim;
         }
-        let mut t: Vec<usize> = spans.iter().map(|s| s.0).collect();
-        loop {
-            let (mut at, mut k) = (0, 0);
-            for d in 0..r {
-                let i = o[d] * self.strides[d] + t[d] - self.pads[d];
-                at = at * self.input[d] + i;
-                k = k * self.kernel[d] + t[d];
+        let mut spans = [(0, 0); MAX_SPATIAL];
+        for (d, (slot, &coord)) in spans[..r].iter_mut().zip(&o[..r]).enumerate() {
+            let s = self.span(d, coord);
+            if s.0 == s.1 {
+                return None;
             }
-            out.push((at, k));
-            let mut d = r;
-            loop {
-                if d == 0 {
-                    return out;
+            *slot = s;
+        }
+        Some(PixelBounds { r, o, spans })
+    }
+
+    fn visit_pixel(&self, b: &PixelBounds, mut f: impl FnMut(usize, usize)) {
+        match b.r {
+            0 => f(0, 0),
+            1 => {
+                let (s0, p0) = (b.o[0] * self.strides[0], self.pads[0]);
+                for t0 in b.spans[0].0..b.spans[0].1 {
+                    f(s0 + t0 - p0, t0);
                 }
-                d -= 1;
-                t[d] += 1;
-                if t[d] < spans[d].1 {
-                    break;
-                }
-                t[d] = spans[d].0;
             }
+            _ => {
+                let (s0, p0) = (b.o[0] * self.strides[0], self.pads[0]);
+                let (s1, p1) = (b.o[1] * self.strides[1], self.pads[1]);
+                let (w_in, k1) = (self.input[1], self.kernel[1]);
+                for t0 in b.spans[0].0..b.spans[0].1 {
+                    let row = (s0 + t0 - p0) * w_in;
+                    let krow = t0 * k1;
+                    for t1 in b.spans[1].0..b.spans[1].1 {
+                        f(row + (s1 + t1 - p1), krow + t1);
+                    }
+                }
+            }
+        }
+    }
+
+    pub(crate) fn for_each_conv_tap(&self, j: usize, mut f: impl FnMut(usize, usize)) {
+        let (out, inp, ks) = (size(&self.output), size(&self.input), size(&self.kernel));
+        let Some(bounds) = self.pixel_bounds(j % out) else {
+            return;
+        };
+        let oc = j / out;
+        for ic in 0..self.c_in {
+            let ib = ic * inp;
+            let wb = (oc * self.c_in + ic) * ks;
+            self.visit_pixel(&bounds, |p, k| f(ib + p, wb + k));
         }
     }
 
     /// Output `j` of a convolution: each tap's input index and its index
     /// in the kernel `[c_out, c_in, kernel..]`.
     pub fn conv_taps(&self, j: usize) -> Vec<(usize, usize)> {
-        let (out, inp, ks) = (size(&self.output), size(&self.input), size(&self.kernel));
-        let (oc, taps) = (j / out, self.pixel(j % out));
-        (0..self.c_in)
-            .flat_map(|ic| {
-                taps.iter()
-                    .map(move |(f, t)| (ic * inp + f, (oc * self.c_in + ic) * ks + t))
-            })
-            .collect()
+        let mut taps = Vec::with_capacity(self.c_in * size(&self.kernel));
+        self.for_each_conv_tap(j, |i, t| taps.push((i, t)));
+        taps
+    }
+
+    pub(crate) fn for_each_pool_tap(&self, j: usize, mut f: impl FnMut(usize)) {
+        let (out, inp) = (size(&self.output), size(&self.input));
+        let Some(bounds) = self.pixel_bounds(j % out) else {
+            return;
+        };
+        let base = (j / out) * inp;
+        self.visit_pixel(&bounds, |p, _| f(base + p));
     }
 
     /// Output `j` of a MaxPool: the input indices of its window.
     pub fn pool_taps(&self, j: usize) -> Vec<usize> {
-        let (out, inp) = (size(&self.output), size(&self.input));
-        let c = j / out;
-        self.pixel(j % out)
-            .into_iter()
-            .map(|(f, _)| c * inp + f)
-            .collect()
+        let mut taps = Vec::with_capacity(size(&self.kernel));
+        self.for_each_pool_tap(j, |i| taps.push(i));
+        taps
     }
 }
 
@@ -177,15 +196,34 @@ impl QLayer {
             Some(w) => w.conv_taps(j),
         }
     }
+
+    pub(crate) fn for_each_tap(&self, j: usize, mut f: impl FnMut(usize, usize)) {
+        match &self.conv {
+            None => {
+                let base = j * self.k;
+                for i in 0..self.k {
+                    f(i, base + i);
+                }
+            }
+            Some(w) => w.for_each_conv_tap(j, f),
+        }
+    }
 }
 
 /// The MaxPool golden: each output is the greatest input of its window.
 /// (Every window holds an input: the matcher refuses a pad as large as its
 /// kernel; an empty window would give [`QMIN`], the padding's value.)
 pub fn max_pool(w: &Window, x: &[i32]) -> Vec<i32> {
-    (0..w.outputs())
-        .map(|j| w.pool_taps(j).iter().map(|i| x[*i]).max().unwrap_or(QMIN))
-        .collect()
+    let mut out = Vec::with_capacity(w.outputs());
+    for j in 0..w.outputs() {
+        let mut best: Option<i32> = None;
+        w.for_each_pool_tap(j, |i| {
+            let v = x[i];
+            best = Some(best.map_or(v, |m| m.max(v)));
+        });
+        out.push(best.unwrap_or(QMIN));
+    }
+    out
 }
 
 /// What reads the window: a convolution with its weight dims
@@ -389,5 +427,51 @@ pub(crate) fn same_params(n: &Node, a: QParams, y: QParams) -> Result<(), Import
             "{}: a requantizing MaxPool ({a:?} to {y:?}) is refused",
             label(n)
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stack_window_taps_match_reference_1d_and_2d() {
+        let w1 = Window {
+            c_in: 2,
+            c_out: 2,
+            input: vec![4],
+            output: vec![2],
+            kernel: vec![3],
+            strides: vec![2],
+            pads: vec![1],
+        };
+        assert_eq!(w1.conv_taps(0), [(0, 1), (1, 2), (4, 4), (5, 5)]);
+        assert_eq!(
+            w1.conv_taps(3),
+            [(1, 6), (2, 7), (3, 8), (5, 9), (6, 10), (7, 11)]
+        );
+        let mut got = Vec::new();
+        w1.for_each_conv_tap(3, |i, t| got.push((i, t)));
+        assert_eq!(got, w1.conv_taps(3));
+        assert_eq!(w1.pool_taps(0), [0, 1]);
+        assert_eq!(w1.pool_taps(3), [5, 6, 7]);
+        let x1 = [1, 5, -2, 3, -4, 7, 2, 9];
+        assert_eq!(max_pool(&w1, &x1), [5, 5, 7, 9]);
+
+        let w2 = Window {
+            c_in: 1,
+            c_out: 1,
+            input: vec![2, 3],
+            output: vec![2, 2],
+            kernel: vec![2, 2],
+            strides: vec![1, 2],
+            pads: vec![0, 1],
+        };
+        assert_eq!(w2.conv_taps(0), [(0, 1), (3, 3)]);
+        assert_eq!(w2.conv_taps(1), [(1, 0), (2, 1), (4, 2), (5, 3)]);
+        assert_eq!(w2.conv_taps(2), [(3, 1)]);
+        assert_eq!(w2.pool_taps(1), [1, 2, 4, 5]);
+        let x2 = [1, -3, 8, 4, 2, 6];
+        assert_eq!(max_pool(&w2, &x2), [4, 8, 4, 6]);
     }
 }

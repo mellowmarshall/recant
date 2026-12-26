@@ -21,7 +21,7 @@
 //!   of the input.
 
 use crate::ImportError;
-use crate::tensor::{MAX_DIMS, Tensor, int, tensor, text, wire};
+use crate::tensor::{MAX_DIMS, Tensor, int, int32, tensor, text, wire};
 use crate::wire::{Reader, varints};
 use std::collections::HashSet;
 
@@ -269,7 +269,7 @@ fn tensor_type(buf: &[u8], v: &mut Value) -> Result<(), ImportError> {
     for e in Reader::new(buf).map_err(wire(T))? {
         let e = e.map_err(wire(T))?;
         match e.number {
-            1 => v.elem = int(&e, T)? as i32,
+            1 => v.elem = int32(&e, T)?,
             2 => v.shape = Some(dims(e.bytes().map_err(wire(T))?)?),
             _ => {}
         }
@@ -370,7 +370,7 @@ fn attr(buf: &[u8], node: &str) -> Result<Attr, ImportError> {
             6 | 11 => refused = Some(true),
             22 | 23 => refused = Some(false),
             5 | 7 | 9 | 10 | 14 | 15 | 21 => a.other = true,
-            20 => match int(&f, A)? {
+            20 => match int32(&f, A)? {
                 5 | 10 => refused = Some(true),
                 11 | 12 => refused = Some(false),
                 _ => {}
@@ -388,5 +388,63 @@ fn attr(buf: &[u8], node: &str) -> Result<Attr, ImportError> {
             name: format!("{node}.{}", a.name),
         }),
         None => Ok(a),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wire::WireError;
+
+    fn varint(mut v: u64, out: &mut Vec<u8>) {
+        while v >= 0x80 {
+            out.push(v as u8 | 0x80);
+            v >>= 7;
+        }
+        out.push(v as u8);
+    }
+
+    fn elem_buf(val: u64) -> Vec<u8> {
+        let mut buf = Vec::new();
+        varint(1 << 3, &mut buf);
+        varint(val, &mut buf);
+        buf
+    }
+
+    #[test]
+    fn tensor_type_rejects_truncated_elem_type_varint() {
+        let mut v = Value::default();
+        assert!(tensor_type(&elem_buf(1), &mut v).is_ok());
+        assert_eq!(v.elem, 1);
+        for bad in [(1u64 << 32) | 1, (1u64 << 63) | 1] {
+            let mut out = Value::default();
+            let res = tensor_type(&elem_buf(bad), &mut out);
+            assert_eq!(
+                res,
+                Err(ImportError::Wire {
+                    message: "TypeProto.Tensor",
+                    error: WireError::Mismatch(1, 0),
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn attr_rejects_truncated_type_varint() {
+        let encode = |v: u64| {
+            let mut buf = Vec::new();
+            varint(20 << 3, &mut buf);
+            varint(v, &mut buf);
+            buf
+        };
+        assert!(attr(&encode(2), "n").is_ok());
+        let err = attr(&encode((1u64 << 32) | 5), "n").expect_err("refused");
+        assert_eq!(
+            err,
+            ImportError::Wire {
+                message: "AttributeProto",
+                error: WireError::Mismatch(20, 0),
+            }
+        );
     }
 }

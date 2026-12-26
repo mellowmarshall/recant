@@ -105,6 +105,7 @@ fn batch(v: &Value, d: &Dim) -> Result<(), ImportError> {
 
 /// The shape of one sample of the value flowing down the chain: its dims
 /// after the batch (`[width]` for a 2-D value).
+#[derive(Debug)]
 pub(crate) struct Flow {
     /// The dims after the batch.
     pub(crate) dims: Vec<usize>,
@@ -124,18 +125,21 @@ impl Flow {
         }
         batch(v, b)?;
         let mut dims: Vec<usize> = Vec::with_capacity(rest.len());
+        let mut width: usize = 1;
         for d in rest {
-            let width: usize = dims.iter().product();
-            match d {
-                Dim::Fixed(d)
-                    if *d > 0
-                        && width
-                            .checked_mul(*d as usize)
-                            .is_some_and(|n| n <= MAX_ELEMENTS) =>
-                {
-                    dims.push(*d as usize)
+            let valid = match d {
+                Dim::Fixed(d) if *d > 0 => usize::try_from(*d)
+                    .ok()
+                    .and_then(|dim| width.checked_mul(dim).map(|next| (dim, next)))
+                    .filter(|(_, next)| *next <= MAX_ELEMENTS),
+                _ => None,
+            };
+            match valid {
+                Some((dim, next)) => {
+                    dims.push(dim);
+                    width = next;
                 }
-                _ => return Err(shape_error(v, "a dim after the batch is not a fixed size")),
+                None => return Err(shape_error(v, "a dim after the batch is not a fixed size")),
             }
         }
         Ok(Flow { dims })
@@ -163,12 +167,61 @@ impl Flow {
         let Some(dims) = v.shape.as_ref().filter(|_| v.elem == FLOAT) else {
             return Err(shape_error(v, "it is not a float tensor of known shape"));
         };
-        match dims.as_slice() {
-            [b, Dim::Fixed(n)] if self.dims == [*n as usize] => batch(v, b),
+        match (dims.as_slice(), self.dims.as_slice()) {
+            ([b, Dim::Fixed(n)], [out]) if usize::try_from(*n) == Ok(*out) => batch(v, b),
             _ => Err(shape_error(
                 v,
                 "it is not [batch, the last layer's output count]",
             )),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn out_val(dims: Vec<Dim>) -> Value {
+        Value {
+            name: "y".to_string(),
+            elem: FLOAT,
+            shape: Some(dims),
+        }
+    }
+
+    #[test]
+    fn output_rejects_negative_fixed_dim_and_rank_mismatch() {
+        let flow = Flow { dims: vec![4] };
+        let ok = out_val(vec![Dim::Fixed(1), Dim::Fixed(4)]);
+        assert!(flow.output(&ok).is_ok());
+
+        for bad in [-1, i64::MIN, 5] {
+            let v = out_val(vec![Dim::Fixed(1), Dim::Fixed(bad)]);
+            let err = flow.output(&v).expect_err("refused");
+            assert!(matches!(err, ImportError::IoShape { .. }));
+        }
+
+        let rank2 = Flow { dims: vec![4, 2] };
+        let err = rank2.output(&ok).expect_err("refused");
+        assert!(matches!(err, ImportError::IoShape { .. }));
+    }
+
+    #[test]
+    fn input_preserves_spatial_dims_and_rejects_invalid_fixed_dims() {
+        let dims = Vec::from([1, 3, 4, 5].map(Dim::Fixed));
+        let flow = Flow::input(&out_val(dims)).expect("valid 4-D input");
+        assert_eq!(flow.dims, [3, 4, 5]);
+        assert_eq!(flow.width(), 60);
+
+        for bad in [
+            vec![Dim::Fixed(1), Dim::Fixed(0)],
+            vec![Dim::Fixed(1), Dim::Fixed(-1)],
+            vec![Dim::Fixed(1), Dim::Fixed(i64::MIN)],
+            vec![Dim::Fixed(1), Dim::Fixed(i64::MAX)],
+            vec![Dim::Fixed(1), Dim::Fixed(2048), Dim::Fixed(2048)],
+        ] {
+            let err = Flow::input(&out_val(bad)).expect_err("refused");
+            assert!(matches!(err, ImportError::IoShape { .. }));
         }
     }
 }

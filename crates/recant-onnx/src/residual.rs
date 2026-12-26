@@ -73,9 +73,16 @@ impl QAdd {
     /// The ROM table: entry `256 (a + 128) + (b + 128)` is
     /// [`QAdd::value`]`(a, b)`.
     pub fn table(&self) -> Vec<i32> {
-        (QMIN..=QMAX)
-            .flat_map(|a| (QMIN..=QMAX).map(move |b| self.value(a, b)))
-            .collect()
+        let (ra, rb, f) = self.ratios();
+        let mut out = Vec::with_capacity(TABLE);
+        for a in QMIN..=QMAX {
+            let af = a as f32;
+            for b in QMIN..=QMAX {
+                let t = af.mul_add(ra, (b as f32).mul_add(rb, f));
+                out.push(cvt(t).clamp(QMIN, QMAX));
+            }
+        }
+        out
     }
 }
 
@@ -209,4 +216,30 @@ pub(crate) fn add<'g>(
         ));
     }
     Ok((t, q))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn qp(scale: f32, zero: i32) -> QParams {
+        QParams { scale, zero }
+    }
+
+    #[test]
+    fn table_matches_value_for_all_int8_pairs() {
+        let add = QAdd {
+            inputs: [(0, qp(0.125, -5)), (1, qp(0.375, 11))],
+            y: qp(0.25, -3),
+            n: 4,
+        };
+        let table = add.table();
+        assert_eq!(table.len(), TABLE);
+        for a in QMIN..=QMAX {
+            for b in QMIN..=QMAX {
+                let idx = ((a - QMIN) * 256 + (b - QMIN)) as usize;
+                assert_eq!(table[idx], add.value(a, b));
+            }
+        }
+    }
 }

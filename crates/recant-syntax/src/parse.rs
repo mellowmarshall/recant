@@ -334,6 +334,13 @@ pub(crate) fn parse_tokens(src: &str, allow_header_only: bool) -> Result<Parsed,
             "const fn requires edition 2027",
         )]);
     }
+    if let Some(span) = edition::legacy_pub_modifier(src, toks) {
+        return Err(vec![Diagnostic::new(
+            Code::Syntax,
+            span,
+            "`pub` visibility requires edition 2027",
+        )]);
+    }
     let has_proc = toks
         .iter()
         .any(|t| t.kind == Kind::Terminal && (t.text == KW_PROCEDURE || t.text == HASH));

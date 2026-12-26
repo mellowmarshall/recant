@@ -123,6 +123,7 @@ mod systems_lang;
 mod type_aliases;
 mod types_aggregates;
 mod types_scalars;
+mod visibility_and_effects;
 mod wide_language;
 mod with_refusals;
 mod with_uncompute;

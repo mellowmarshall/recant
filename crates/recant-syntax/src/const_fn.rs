@@ -19,6 +19,8 @@ pub(crate) struct Function {
     pub(crate) result: Alias,
     pub(crate) body: Vec<Statement>,
     pub(crate) environment: Option<std::sync::Arc<StructLayout>>,
+    pub(crate) is_pub: bool,
+    pub(crate) private_from: Option<String>,
 }
 
 #[derive(Clone, Debug)]

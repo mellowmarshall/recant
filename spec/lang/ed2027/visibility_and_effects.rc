@@ -1,0 +1,24 @@
+edition "2027"
+
+pub const STEP: u32 = 3
+pub type Count = u32
+pub struct Counter { value: Count }
+pub enum Mode { Idle, Active }
+
+arr: [u32; 4]
+ctr: Counter
+idx: u32
+out: u32
+
+pub fn add_step(c: &mut Counter) needs [] fails [] {
+  c.value += STEP
+}
+
+pub fn load_item(i: &u32, dst: &mut u32) needs [Memory] fails [Bounds] {
+  dst ^= arr[i]
+}
+
+fn main() needs [Memory] fails [Bounds] {
+  cant add_step(&mut ctr)
+  cant load_item(&idx, &mut out)
+}

@@ -66,6 +66,8 @@ impl Reader<'_> {
             params,
             receiver,
             environment: None,
+            is_pub: !kids(node, Rule::Visibility).is_empty(),
+            private_from: None,
             result: self.const_type(type_node(node).ok_or_else(|| self.odd(node))?)?,
             body: self.const_block(kids(node, Rule::ConstBlock)[0])?,
         };

@@ -49,6 +49,8 @@ pub struct Law {
 
 /// The static check of the syntax tree (`R-LEX`, `R-SYN`, `R-WF`).
 pub const BY_CHECK: &str = "recant_syntax::check";
+#[doc = "The static capability and trap-domain effect check (R-EFF)."]
+pub const BY_EFFECTS: &str = "recant_syntax::effects";
 #[doc = "The module edition check (R-EDT)."]
 pub const BY_EDITION: &str = "recant_syntax::edition";
 /// The park-flag check on R-MIR (`R-CHG`).
@@ -106,7 +108,7 @@ pub const LAWS: &[Law] = &[
         name: "No undefined behavior",
         status: Status::Partial,
         summary: "every operation has a defined result or a defined stop (core.bend `exec`), and names, kinds, arities and constants are checked statically; that a procedure never stops is proved only for a procedure with a contract or an annotated `from` loop (`recant check --prove`; with `invariant` and `decreases` clauses on each loop, for every input)",
-        enforced_by: &[BY_CHECK, BY_SPEC],
+        enforced_by: &[BY_CHECK, BY_EFFECTS, BY_SPEC],
         codes: &[
             Code::Undeclared,
             Code::UnknownProcedure,
@@ -121,6 +123,7 @@ pub const LAWS: &[Law] = &[
             Code::EnumDefinition,
             Code::Import,
             Code::TypeMismatch,
+            Code::UndeclaredTrap,
         ],
     },
     Law {
@@ -128,8 +131,12 @@ pub const LAWS: &[Law] = &[
         name: "No hidden energy",
         status: Status::Enforced,
         summary: "every operation that costs energy (burn, fan-out, park, memory, control, and the `in_exch`, `in_end` and `out_commit` I/O horizons) is a statement in the source, with no overloading, exception or implicit conversion; `recant cost` gives each statement's events",
-        enforced_by: &["recant_syntax::grammar", BY_COST],
-        codes: &[Code::StatementEvents, Code::TypeMismatch],
+        enforced_by: &["recant_syntax::grammar", BY_EFFECTS, BY_COST],
+        codes: &[
+            Code::StatementEvents,
+            Code::TypeMismatch,
+            Code::UndeclaredCapability,
+        ],
     },
     Law {
         id: "L5",

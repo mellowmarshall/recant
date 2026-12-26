@@ -25,7 +25,7 @@ use recant_ast::ast::{Name, Program};
 use recant_ast::diag::{Code, Diagnostic};
 use recant_ast::span::Span;
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// The diagnostic of an expression that chains more than [`MAX_DEPTH`]
 /// operators, or of a program that nests deeper (`nesting`).
@@ -51,6 +51,8 @@ pub(crate) struct Reader<'a> {
     pub(crate) contract_memory: Cell<bool>,
     /// The contracts read, which the program erases ([`crate::contracts`]).
     pub(crate) contracts: RefCell<Found>,
+    pub(crate) proc_effects: RefCell<HashMap<String, crate::effects::ProcEffects>>,
+    pub(crate) lowered_traps: RefCell<crate::effects_parse::LoweredTraps>,
     pub(crate) array_reads: RefCell<Vec<crate::params::RawStmt>>,
 }
 
@@ -75,6 +77,8 @@ impl<'a> Reader<'a> {
             has_arrays: Cell::new(false),
             contract_memory: Cell::new(false),
             contracts: RefCell::default(),
+            proc_effects: RefCell::default(),
+            lowered_traps: RefCell::default(),
             array_reads: RefCell::default(),
         }
     }
@@ -266,6 +270,14 @@ impl<'a> Reader<'a> {
             imported_count,
             &struct_layout,
             &slot_names,
+            &mut errors,
+        );
+        crate::effects::check_from(
+            &raw_procs,
+            imported_count,
+            &layout,
+            &struct_layout,
+            &self.proc_effects.borrow(),
             &mut errors,
         );
         let homed = params::check(

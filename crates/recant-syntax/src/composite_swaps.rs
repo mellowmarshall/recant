@@ -103,6 +103,9 @@ impl Reader<'_> {
                 && a.lane == b.lane
                 && let (Some(i), Some(j)) = (&a.index, &b.index)
             {
+                if !matches!((&i.kind, &j.kind), (ExprKind::Lit(x), ExprKind::Lit(y)) if x != y) {
+                    self.record_assert_trap(span);
+                }
                 out.push(desugar::assert(
                     Expr {
                         kind: ExprKind::Not(Box::new(binary(
@@ -308,6 +311,9 @@ impl Reader<'_> {
         let mut out = Vec::new();
         for slot in [&a, &b] {
             if let (Some(index), Some(len)) = (&slot.index, slot.len) {
+                if !matches!(index.kind, ExprKind::Lit(k) if k < len) {
+                    self.record_bounds_trap(span);
+                }
                 out.push(desugar::assert(
                     binary(
                         BinOp::Lt,

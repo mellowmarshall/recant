@@ -601,7 +601,7 @@ modern declaration = ( const assert | const function | type alias | modern struc
 
 modern boundary = semicolon, { semicolon } | ? line boundary ? ;
 
-modern const declaration = "const", identifier, [ colon, modern type ], assign, const array value ;
+modern const declaration = [ visibility ], "const", identifier, [ colon, modern type ], assign, const array value ;
 const array literal = left bracket, ( const comprehension | const array value, semicolon, expression | [ const array value, { comma, const array value }, [ comma ] ] ), right bracket ;
 (* A composite literal stands alone only when no postfix or binary
    continuation follows it; otherwise the value is an expression, whose
@@ -629,7 +629,7 @@ const match expr arm = modern match pattern, [ match guard ], arrow, ( const blo
 match guard = "if", expression ;
 const match = "match", expression, left brace, [ const match arm, { comma, const match arm }, [ comma ] ], right brace ;
 const match arm = modern match pattern, [ match guard ], arrow, const block ;
-const function = "const", "fn", identifier, [ const parameters ], const function parameters, thin arrow, modern type, const block ;
+const function = [ visibility ], "const", "fn", identifier, [ const parameters ], const function parameters, thin arrow, modern type, const block ;
 const function parameters = left parenthesis, [ const function parameter, { comma, const function parameter }, [ comma ] ], right parenthesis ;
 const function parameter = const binding pattern, colon, modern type | const receiver parameter ;
 const receiver parameter = [ mutable qualifier ], "self" ;
@@ -677,8 +677,14 @@ const postfix suffix = ? modern edition ?, ( const method suffix
                      | dot, ( identifier | tuple index ) ) ;
 const comprehension = const array value, "for", const binding pattern, "in", const iterable ;
 
+visibility = "pub" ;
+effect clause = needs clause | fails clause ;
+needs clause = "needs", left bracket, [ effect list ], right bracket ;
+fails clause = "fails", left bracket, [ effect list ], right bracket ;
+effect list = identifier, { comma, identifier }, [ comma ] ;
+
 modern typed declaration = [ secret qualifier ], identifier, colon, modern type ;
-type alias = "type", identifier, assign, modern type ;
+type alias = [ visibility ], "type", identifier, assign, modern type ;
 modern scalar type = scalar type | modern named type ;
 tuple index = ? modern edition ?, number ;
 modern tuple type = left parenthesis, modern type, comma, modern type, { comma, modern type }, [ comma ], right parenthesis ;
@@ -691,11 +697,11 @@ modern array type = left bracket, ( modern tuple type | modern array type | mode
 modern named type = [ "struct" | "enum" ], qualified name, [ type const arguments ] ;
 type const arguments = less, const word, { comma, const word }, greater ;
 
-modern struct definition = "struct", identifier, [ const parameters ], left brace, modern fields, right brace ;
+modern struct definition = [ visibility ], "struct", identifier, [ const parameters ], left brace, modern fields, right brace ;
 modern fields = modern field, { comma, modern field }, [ comma ] ;
 modern field = modern typed declaration | field declaration ;
 
-modern enum definition = "enum", identifier, [ const parameters ], left brace,
+modern enum definition = [ visibility ], "enum", identifier, [ const parameters ], left brace,
                          [ modern enum variant, { comma, modern enum variant }, [ comma ] ],
                          right brace ;
 modern enum variant = identifier, [ modern tuple variant | modern record variant ] ;
@@ -703,7 +709,7 @@ modern record variant = left brace, modern variant field, { comma, modern varian
 modern variant field = ( identifier, colon, [ secret qualifier ], modern scalar type ) | variant field ;
 
 modern procedure = modern procedure head, modern block ;
-modern procedure head = { attribute }, "fn", identifier, [ const parameters ], modern parameter list, { contract clause } ;
+modern procedure head = { attribute }, [ visibility ], "fn", identifier, [ const parameters ], modern parameter list, { effect clause | contract clause } ;
 modern parameter list = left parenthesis, [ modern parameter, { comma, modern parameter }, [ comma ] ], right parenthesis ;
 receiver parameter = [ secret qualifier ], [ and, [ mutable qualifier ] ], [ secret qualifier ], "self" ;
 modern parameter = receiver parameter | [ secret qualifier ], identifier, colon, [ and, [ mutable qualifier ] ], ( modern slice type | modern type ) | parameter ;

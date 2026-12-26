@@ -252,9 +252,12 @@ impl Cycles {
     }
 
     /// Whether a call from `caller` to `callee` with `frame` open is framed.
+    pub(crate) fn on_cycle(&self, caller: usize, callee: &Name) -> bool {
+        (self.by_name.get(&callee.text)).is_some_and(|&j| self.reach[j].contains(&caller))
+    }
+
     fn framed(&self, caller: usize, callee: &Name, frame: &[String]) -> bool {
-        !frame.is_empty()
-            && (self.by_name.get(&callee.text)).is_some_and(|&j| self.reach[j].contains(&caller))
+        !frame.is_empty() && self.on_cycle(caller, callee)
     }
 
     fn sites(&self, caller: usize, body: &[RawStmt], out: &mut Vec<Span>) {

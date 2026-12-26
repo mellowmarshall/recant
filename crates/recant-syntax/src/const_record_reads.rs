@@ -134,6 +134,7 @@ impl Reader<'_> {
             }
             selection.values = values.into_iter().map(|v| v[i as usize].clone()).collect();
         } else {
+            self.record_bounds_trap(span);
             self.array_reads.borrow_mut().push(desugar::assert(
                 bin(BinOp::Lt, value.clone(), lit(len as u32, span), span),
                 span,

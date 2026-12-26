@@ -352,11 +352,13 @@ impl Reader<'_> {
             ([name], [body]) => {
                 let name = self.name(name)?;
                 self.attributes(p, &name, decl_errors)?;
+                self.record_proc_effects(p, &name, decl_errors);
                 self.check_proc_name(&name, decl_errors);
                 self.locals.borrow_mut().open_params(&params);
                 let clauses = self.clauses(p, decl_errors)?;
                 self.stray_contract_forms(body, decl_errors);
                 let body = self.stmts(body)?;
+                self.finish_proc_effects(&name);
                 self.locals.borrow_mut().close_params();
                 let raw = RawProc {
                     name,

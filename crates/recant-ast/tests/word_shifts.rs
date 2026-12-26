@@ -3,9 +3,12 @@
 use recant_ast::ast::{
     BinOp, Expr, ExprKind, Name, Procedure, Program, ShiftOp, Stmt, StmtKind, UpdateOp,
 };
-use recant_ast::corebend::{self, Exec, exec_all};
+#[cfg(feature = "opt-in")]
+use recant_ast::corebend::exec_all;
+use recant_ast::corebend::{self, Exec};
 use recant_ast::diag::Code;
 use recant_ast::lower::lower;
+#[cfg(feature = "opt-in")]
 use recant_ast::runs::Outcome;
 use recant_ast::span::Span;
 
@@ -182,6 +185,7 @@ fn preserves_refusals_for_unsupported_operators_and_io() {
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs Bend 2"]
 fn bend_executes_word_shifts_and_checks_parked_and_edge_counts() {

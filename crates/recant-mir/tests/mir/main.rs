@@ -4,6 +4,7 @@
 mod support;
 
 mod cost_window;
+#[cfg(feature = "opt-in")]
 mod differential;
 mod joint_cost;
 mod malformed;

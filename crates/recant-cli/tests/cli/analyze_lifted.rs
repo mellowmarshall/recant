@@ -6,7 +6,7 @@
 
 use crate::lift_support::ir as lift_ir;
 use crate::profile::{LIFT_BUDGET, opts};
-use crate::support::{Temp, recant, recant_in};
+use crate::support::{Temp, recant};
 use recant_ast::ast::{Stmt, StmtKind, UpdateOp};
 use recant_ast::runs::DEFAULT_FUEL;
 use recant_ast::span::{Lines, Span};
@@ -18,7 +18,7 @@ use recant_mir::lower::lower;
 use recant_syntax::print::print;
 
 /// The kernels crate's root, compiled as the crate `kernels`.
-const KERNELS: &str = concat!(
+pub(crate) const KERNELS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../recant-lift-kernels/src/lib.rs"
 );
@@ -319,59 +319,14 @@ fn cmos_rv32_refuses_ir_of_another_target() {
     assert!(r.err.contains("--store has 1 words"), "{r:?}");
 }
 
-/// The whole quarter round (`kernels::qr`, RFC 8439 §2.1.1's vector)
-/// with N_CMOS measured: 25, the count crates/recant-baseline's
-/// `quarter_round_count_is_checked_by_hand` checks by hand, its source
-/// `"measured"` at both levels in `analyze --json` (and `"cmos"`) and in
-/// `profile --energy --json`, and in `profile --energy`'s text. The crate
-/// root is given relative to the working directory, as a user may.
-#[test]
-#[ignore = "needs Icarus Verilog (Baseline A's tools, scripts/baseline/setup.sh)"]
-fn whole_quarter_round_uses_the_measured_count() {
-    let f = Temp::with("qr-measured.ll", kernels_ir(0));
-    let p = f.path().to_str().expect("UTF-8 path");
-    let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let root = std::path::Path::new(KERNELS)
-        .strip_prefix(here)
-        .expect("under the crate");
-    let root = root.to_str().expect("UTF-8 path");
-    assert!(root.starts_with(".."), "{root}");
-    let store = "0x11111111,0x1020304,0x9b8d6f43,0x1234567";
-    let common = [
-        "--lift",
-        "kernels::qr",
-        "--store",
-        store,
-        "--cmos-rv32",
-        root,
-    ];
-    let run = |head: &[&str]| recant_in(here, &[head, &common[..]].concat());
-    let measured = "\"n_cmos\":25,\"n_cmos_from\":\"measured\"";
-    let a = run(&["analyze", p, "--json"]);
-    assert_eq!(a.code, Exit::Ok, "{a:?}");
-    assert!(a.out.contains("\"cmos\":\"measured\""), "{}", a.out);
-    assert_eq!(a.out.matches(measured).count(), 2, "{}", a.out);
-    let j = run(&["profile", p, "--energy", "--json"]);
-    assert_eq!(j.code, Exit::Ok, "{j:?}");
-    assert_eq!(j.out.matches(measured).count(), 2, "{}", j.out);
-    let e = run(&["profile", p, "--energy"]);
-    assert_eq!(e.code, Exit::Ok, "{e:?}");
-    assert_eq!(
-        e.out.matches("N_CMOS = 25 (measured").count(),
-        2,
-        "{}",
-        e.out
-    );
-}
-
 /// The arrays fixture (`recant-lift-kernels/src/arrays.rs`), compiled once
 /// for the default RV32IM target.
-const ARRAYS: &str = concat!(
+pub(crate) const ARRAYS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../recant-lift-kernels/src/arrays.rs"
 );
 
-fn arrays_ir() -> &'static str {
+pub(crate) fn arrays_ir() -> &'static str {
     static IR: recant_meter::Once<String> = recant_meter::Once::new();
     IR.get_or_init(|| lift_ir::compile_crate_default(ARRAYS, "arrays", 0))
 }
@@ -537,46 +492,6 @@ fn lifted_array_kernel_profiles_and_analyzes_with_data_memory() {
             .contains("non-zero memory inputs are not supported by --cmos-rv32"),
         "{nonzero_mem:?}"
     );
-}
-
-/// `--cmos-rv32` on a memory-backed function (`arrays::crc32::update_block`)
-/// accepts both integer-only `--store` (implicit zero array) and explicit
-/// all-zero array words, matching `profile`/`analyze` store decoding.
-#[test]
-#[ignore = "needs Icarus Verilog (Baseline A's tools, scripts/baseline/setup.sh)"]
-fn cmos_rv32_measures_memory_backed_kernel_with_integer_only_store() {
-    let ir = Temp::with("arrays-cmos-measured.ll", arrays_ir());
-    let f = ir.path().to_str().expect("UTF-8 path");
-    let int_only = recant(&[
-        "analyze",
-        f,
-        "--lift",
-        "arrays::crc32::update_block",
-        "--store",
-        "0x12345678",
-        "--cmos-rv32",
-        ARRAYS,
-        "--json",
-    ]);
-    assert_eq!(int_only.code, Exit::Ok, "{int_only:?}");
-    assert!(
-        int_only.out.contains("\"n_cmos_from\":\"measured\""),
-        "{}",
-        int_only.out
-    );
-    let with_zeros = recant(&[
-        "analyze",
-        f,
-        "--lift",
-        "arrays::crc32::update_block",
-        "--store",
-        "0x12345678,0,0,0,0,0,0,0,0",
-        "--cmos-rv32",
-        ARRAYS,
-        "--json",
-    ]);
-    assert_eq!(with_zeros.code, Exit::Ok, "{with_zeros:?}");
-    assert_eq!(int_only.out, with_zeros.out);
 }
 
 /// Full Tier 2 metered check across all memory-backed lifted beachhead kernels

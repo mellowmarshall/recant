@@ -2,27 +2,33 @@
 //! restarts (issue #803; `src/bank_slow_block_uic.rs`, `src/s2lal_tran.rs`,
 //! `src/bank_slow_block_seg.rs`).
 
-use recant_spice::asap7::{self, Case, Flavor};
-use recant_spice::bank::{C_REF, Cx, Design, Load, ORDER, PICKS, QModel};
-use recant_spice::bank_ballast::{self as bb, FinBallast};
-use recant_spice::bank_ballast_deck as bbd;
-use recant_spice::bank_card_key::sample_card;
-use recant_spice::bank_cosim::{Drive, Pattern, Split, timing};
-use recant_spice::bank_cosim_coupled::{Banked, coupled_deck};
-use recant_spice::bank_even as be;
-use recant_spice::bank_slow_block_seg::{self as seg, KeySpec, SEGMENT};
-use recant_spice::bank_slow_block_uic::{self as uic, MAX_OP_DRIFT, UIC_TSTEP};
-use recant_spice::bank_trace::Stage;
-use recant_spice::clocks::TICKS;
-use recant_spice::deck::Tools;
-use recant_spice::devices::{Device, Pair};
-use recant_spice::lal2_chain_jobs::wiring;
-use recant_spice::lal2_chain_run as cr;
-use recant_spice::lal2_prefix as px;
-use recant_spice::lal2_wire::Quantile;
-use recant_spice::ngspice;
-use recant_spice::s2lal_tran::{Run, col, steered_threads, steered_uic};
-use recant_spice::vdd_flavor::Cond;
+#[cfg(feature = "opt-in")]
+use recant_spice::{
+    asap7::{self, Case, Flavor},
+    bank_slow_block_uic::UIC_TSTEP,
+    ngspice,
+    s2lal_tran::{col, steered_threads, steered_uic},
+};
+use recant_spice::{
+    bank::{C_REF, Cx, Design, Load, ORDER, PICKS, QModel},
+    bank_ballast::{self as bb, FinBallast},
+    bank_ballast_deck as bbd,
+    bank_card_key::sample_card,
+    bank_cosim::{Drive, Pattern, Split, timing},
+    bank_cosim_coupled::{Banked, coupled_deck},
+    bank_even as be,
+    bank_slow_block_seg::{self as seg, KeySpec, SEGMENT},
+    bank_slow_block_uic::{self as uic, MAX_OP_DRIFT},
+    bank_trace::Stage,
+    clocks::TICKS,
+    deck::Tools,
+    devices::{Device, Pair},
+    lal2_chain_jobs::wiring,
+    lal2_chain_run as cr, lal2_prefix as px,
+    lal2_wire::Quantile,
+    s2lal_tran::Run,
+    vdd_flavor::Cond,
+};
 
 fn dummy_tools() -> Tools {
     Tools {
@@ -356,6 +362,7 @@ fn start_continuity_reads_uic_first_row_and_flags_jump() {
 /// Tiny real-ngspice ASAP7 BSIM-CMG check: complete-OP `.ic` + `tran ... uic`
 /// agrees with the non-`uic` run within `1e-6 V`, dropping `.ic v(vdd)` breaks
 /// `uic`, and `ngspice::assert_budget_kept()` holds across all runs.
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools"]
 fn uic_complete_matches_baseline_on_tiny_bsimcmg_deck() {

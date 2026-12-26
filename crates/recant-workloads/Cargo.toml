@@ -26,6 +26,7 @@ std = ["dep:recant-meter"]
 # The CORE-V SIMD kernels (`xcv`) of the Baseline B firmware (#49); they
 # build on riscv32 only. The host golden models and Baseline A never set it.
 xcv = []
+opt-in = []
 
 [dev-dependencies]
 recant-meter-budgets = { path = "../recant-meter-budgets" }

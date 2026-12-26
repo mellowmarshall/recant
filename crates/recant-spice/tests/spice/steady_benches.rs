@@ -4,42 +4,61 @@
 //! - Rail-alone target search (`bank_target::search` using `cell_steady` `(t_trial, t_nom)`) judged
 //!   by the 8-phase steady block (`after_waves = 1`).
 
-use recant_spice::asap7::{self, Flavor};
-use recant_spice::bank::C_REF;
-use recant_spice::bank_card_key::model_text;
-use recant_spice::bank_cosim::Pattern;
-use recant_spice::bank_cosim_jobs::Ctx;
-use recant_spice::bank_margin::{Error, Point, RAMPS};
-use recant_spice::bank_margins as ms;
-use recant_spice::bank_one_mhz as om;
-use recant_spice::bank_phases::{self as ph, Drivers};
-use recant_spice::bank_step::{Step, kept_card};
-use recant_spice::bank_target::{self as bt, Params};
-use recant_spice::bank_trap_cap::CONTACT_OHM_FIN;
-use recant_spice::bank_trap_corners::{self as tco, CORNER_SAFE_BANK, TrappedEnv};
-use recant_spice::bank_trap_g::GBase;
-use recant_spice::bank_trap_rails as rl;
-use recant_spice::cell_steady::{self, Steady};
-use recant_spice::clocks::{Shape, TICKS, Timing};
-use recant_spice::harmonic::Bank;
-use recant_spice::lal2::Family;
-use recant_spice::lal2_sweep::{CELL, FLAVOR, VDD};
-use recant_spice::s2lal_cache::Cache;
-use recant_spice::s2lal_sweep::Bench;
-use recant_spice::steady_lvt as sl;
-use recant_spice::steady_margins::{self as sm, COST, LVT_ANCHOR, points};
-use recant_spice::vdd_flavor::{self as vf, Cond};
+#[cfg(feature = "opt-in")]
+use recant_spice::{
+    asap7::{self, Flavor},
+    bank::C_REF,
+    bank_card_key::model_text,
+    bank_cosim_jobs::Ctx,
+    bank_margin::{Error, Point},
+    bank_margins as ms, bank_one_mhz as om,
+    bank_phases::{self as ph, Drivers},
+    bank_step::kept_card,
+    bank_target::Params,
+    bank_trap_cap::CONTACT_OHM_FIN,
+    bank_trap_corners::{self as tco, CORNER_SAFE_BANK, TrappedEnv},
+    bank_trap_g::GBase,
+    bank_trap_rails as rl,
+    cell_steady::Steady,
+    clocks::TICKS,
+    lal2_sweep::{FLAVOR, VDD},
+    s2lal_cache::Cache,
+    s2lal_sweep::Bench,
+    steady_lvt as sl,
+    steady_margins::{self as sm, COST, LVT_ANCHOR, points},
+    vdd_flavor::{self as vf, Cond},
+};
+use recant_spice::{
+    bank_cosim::Pattern,
+    bank_margin::RAMPS,
+    bank_step::Step,
+    bank_target as bt, cell_steady,
+    clocks::{Shape, Timing},
+    harmonic::Bank,
+    lal2::Family,
+    lal2_sweep::CELL,
+};
+#[cfg(feature = "opt-in")]
 use std::path::Path;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+#[cfg(feature = "opt-in")]
+use std::sync::{
+    Mutex,
+    atomic::{AtomicUsize, Ordering},
+};
 
+#[cfg(feature = "opt-in")]
 const STORE: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/steady-margins");
+#[cfg(feature = "opt-in")]
 const COSIM: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/bank-cosim");
+#[cfg(feature = "opt-in")]
 const TRAP: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/bank-trap");
 const FINE: Step = Step::trap(3200);
+#[cfg(feature = "opt-in")]
 const SCREEN: Step = Step::trap(100);
+#[cfg(feature = "opt-in")]
 const TOP: usize = 4;
 
+#[cfg(feature = "opt-in")]
 fn run_fine(b: &Bench, vdd: f64, jobs: &[(f64, Option<Error>)]) -> Vec<(Point, Steady)> {
     let r = sm::measure(b, (vdd, true), Path::new(STORE), jobs, FINE).unwrap();
     for (p, s) in &r {
@@ -49,6 +68,7 @@ fn run_fine(b: &Bench, vdd: f64, jobs: &[(f64, Option<Error>)]) -> Vec<(Point, S
     r
 }
 
+#[cfg(feature = "opt-in")]
 fn screen_joint(
     b: &Bench,
     (vdd, ramp): (f64, f64),
@@ -101,6 +121,7 @@ fn screen_joint(
     (w100, w, at)
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools"]
 fn goal3_joint_nonequal_and_reading_c() {
@@ -234,6 +255,7 @@ fn goal3_joint_nonequal_and_reading_c() {
     }
 }
 
+#[cfg(feature = "opt-in")]
 fn eval_rail_alone(
     b: &Bench,
     vdd: f64,
@@ -275,6 +297,7 @@ fn eval_rail_alone(
         .collect()
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools"]
 fn goal3_rail_alone_target_search_and_block() {

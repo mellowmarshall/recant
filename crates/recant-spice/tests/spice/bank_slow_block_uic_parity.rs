@@ -6,7 +6,8 @@
 //!   [`recant_spice::lal2_chain_logic::check_logic`] verifying zero logic
 //!   regressions when `tran ... uic` starts at `t = 1e-16 s`.
 
-use crate::bank_slow_block::{CM, LAW, LOOP, setup, store};
+use crate::bank_slow_block::{setup, store};
+use crate::slow_block_fixtures::{CM, LAW, LOOP};
 use recant_spice::asap7::{self, Case, Flavor};
 use recant_spice::bank_ballast::{self as bb, FinBallast};
 use recant_spice::bank_ballast_cal as cal;

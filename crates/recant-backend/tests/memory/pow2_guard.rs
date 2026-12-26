@@ -314,6 +314,7 @@ fn crc32_table_pow2_1024_and_truncated_capacities_trap_on_mxor() {
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs Bend 2 (bun); run with --ignored"]
 fn pow2_guarded_programs_match_core_bend_both_ways() {

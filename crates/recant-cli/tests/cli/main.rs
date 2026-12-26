@@ -8,6 +8,8 @@
 mod analyze;
 mod analyze_diff_parity;
 mod analyze_lifted;
+#[cfg(feature = "opt-in")]
+mod analyze_lifted_cmos;
 mod app_authenticator;
 mod app_auv_nav_tick;
 mod app_beamformer;
@@ -142,6 +144,7 @@ mod opt_energy;
 mod opt_energy_lifted;
 mod opt_energy_pins;
 mod opt_park;
+#[cfg(feature = "opt-in")]
 mod opt_park_bend;
 mod opt_park_cli;
 mod opt_park_cli_z3;
@@ -225,6 +228,8 @@ mod source_budgets;
 mod stdin_cache_guards;
 mod stdin_parity;
 mod stdlib;
+#[cfg(feature = "opt-in")]
+mod stdlib_bend;
 mod stdlib_slice;
 mod stdlib_v2;
 mod support;
@@ -232,6 +237,7 @@ mod swaps_len;
 mod test_runner;
 mod test_v2;
 mod test_zero_burn;
+mod tier_opt_in;
 mod tier_targets;
 mod tiers;
 mod tuples;

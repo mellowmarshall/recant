@@ -4,6 +4,7 @@
 //! physical parasitics (contact TCR, ASAP7 M2–M7/M8–M9 wiring R, BEOL MOM
 //! `±10 %` / `±15 %` spread).
 
+#[cfg(feature = "opt-in")]
 use crate::bank_anchor_block_586::{finish_audit, store_root_env};
 use recant_spice::{
     bank::{C_REF, Cx, Design, Load},
@@ -14,7 +15,6 @@ use recant_spice::{
         WiringTier, actuator_rez_deck, mom_trim_coverage,
     },
     bank_corner_real_trap::CapMode,
-    bank_corner_real_trap_run::{run_multiseed, run_parasitics, run_real_trap_coupled},
     bank_cosim::{self as bc, Drive, Pattern, Split},
     bank_cosim_coupled::{
         Banked, cap_trapped_peak, cosim_meta, coupled_deck, coupled_deck_with_cap,
@@ -30,14 +30,23 @@ use recant_spice::{
     clocks::TICKS,
     coupled_steady::sines_periodic,
     devices::{Device, Pair},
-    lal2_prefix as px, ngspice,
+    lal2_prefix as px,
+};
+#[cfg(feature = "opt-in")]
+use recant_spice::{
+    bank_corner_real_trap_run::{run_multiseed, run_parasitics, run_real_trap_coupled},
+    ngspice,
     ngspice_budget::{Ledger, check as check_budget},
 };
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(feature = "opt-in")]
+use std::path::PathBuf;
 
+#[cfg(feature = "opt-in")]
 const STORE_VAR: &str = "RECANT_CORNER_REAL_TRAP_STORE";
 
+#[cfg(feature = "opt-in")]
 fn store_root() -> PathBuf {
     store_root_env(STORE_VAR)
 }
@@ -77,6 +86,7 @@ fn mock_rails(des: &Design, stage: &Stage) -> Vec<Banked> {
         .collect()
 }
 
+#[cfg(feature = "opt-in")]
 fn log_peaks(ledger: &Ledger) {
     let (peaks, _) = check_budget(ledger);
     for p in &peaks {
@@ -200,7 +210,9 @@ fn bank_corner_real_trap_586_unit_invariants() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "needs the ASAP7 SPICE tools: offline store replay"]
 fn bank_corner_real_trap_586_store_replay() {
     let Some(root) = std::env::var_os(STORE_VAR)
         .filter(|v| !v.is_empty())
@@ -220,6 +232,7 @@ fn bank_corner_real_trap_586_store_replay() {
     finish_audit("bank_corner_real_trap_586_store_replay", &ledger, audit0);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools: ngspice 45.2 (issue #1489 CORNER_SAFE_BANK parasitics)"]
 fn corner_parasitics_rez_and_trim() {
@@ -228,6 +241,7 @@ fn corner_parasitics_rez_and_trim() {
     finish_audit("corner_parasitics_rez_and_trim", &ledger, audit0);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools: ngspice 45.2 (issue #1489 real switched-CL coupled corners)"]
 fn corner_real_switch_trap_coupled() {
@@ -237,6 +251,7 @@ fn corner_real_switch_trap_coupled() {
     finish_audit("corner_real_switch_trap_coupled", &ledger, audit0);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools: ngspice 45.2 (issue #1489 multi-seed extreme corners)"]
 fn corner_multiseed_coupled_g() {

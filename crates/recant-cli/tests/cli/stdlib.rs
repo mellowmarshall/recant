@@ -22,11 +22,11 @@ use recant_workloads::{chacha20, iir, q16};
 /// One kernel: its lowered module, the backend's program for its data
 /// memory, and the fuel and budget its R-MIR runs need.
 pub(crate) struct Kernel {
-    file: &'static str,
+    pub(crate) file: &'static str,
     module: Module,
     emu: Compiled,
-    fuel: u32,
-    budget: u32,
+    pub(crate) fuel: u32,
+    pub(crate) budget: u32,
 }
 
 impl Kernel {
@@ -125,7 +125,7 @@ fn sat(r: Result<i32, q16::Q16Error>, exact: i128) -> [u32; 2] {
 /// their neighbours, and the products that sit on each rounding boundary
 /// (0x7FFF8000 · 0x10001 rounds past i32::MAX; -21004288 · 6700417 is
 /// -2^47 - 2^15, which rounds up to exactly i32::MIN).
-const Q16_CORNERS: [i32; 18] = [
+pub(crate) const Q16_CORNERS: [i32; 18] = [
     0,
     1,
     -1,
@@ -205,7 +205,7 @@ fn q16_sat_matches_q16_add_sub_mul_with_saturation_corners() {
 
 /// RFC 8439 section 2.3.2: the key 00:01:..:1f, counter 1, nonce
 /// 00:00:00:09:00:00:00:4a:00:00:00:00, and the block it states.
-const RFC_KEY_COUNTER_NONCE: ([u8; 32], u32, [u8; 12]) = (
+pub(crate) const RFC_KEY_COUNTER_NONCE: ([u8; 32], u32, [u8; 12]) = (
     [
         0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
         25, 26, 27, 28, 29, 30, 31,
@@ -220,7 +220,7 @@ const RFC_BLOCK: [u32; 16] = [
 
 /// `chacha20_block.rc`'s start store: key, counter, nonce, a zero block,
 /// a zero slot.
-fn chacha_start(key: &[u8; 32], counter: u32, nonce: &[u8; 12]) -> Vec<u32> {
+pub(crate) fn chacha_start(key: &[u8; 32], counter: u32, nonce: &[u8; 12]) -> Vec<u32> {
     let le = |b: &[u8]| u32::from_le_bytes(b.try_into().expect("4 bytes"));
     let mut s: Vec<u32> = key.chunks(4).map(le).collect();
     s.push(counter);
@@ -262,7 +262,7 @@ fn chacha20_block_matches_block_words_and_the_rfc_8439_vector() {
 // ---------------------------------------------------------------- Q14 IIR
 
 /// `iir_biquad_q14.rc`: 5 coefficients and 9 slots, then xs[6] and ys[6].
-const IIR_VARS: usize = 14;
+pub(crate) const IIR_VARS: usize = 14;
 
 /// Four samples through the kernel from the section state `x_prev`,
 /// `y_prev` (x[-2], x[-1] and y[-2], y[-1]); the four outputs.
@@ -522,91 +522,6 @@ fn each_kernel_runs_through_the_binary_both_ways_on_both_engines() {
             go(&end, &["--engine", "emu", "--backward"]),
             start,
             "{file}: emu back"
-        );
-    }
-}
-
-// ---------------------------------------------------------------- core.bend
-
-/// The same kernels on core.bend's own `exec` (Bend 2): each start runs
-/// forward and then its inverse, which must give the start back; the
-/// forward result is the workloads' (checked by the R-MIR engine, which the
-/// tests above hold to `recant_workloads`).
-#[test]
-#[ignore = "needs Bend 2 (bun); run with --ignored"]
-fn stdlib_kernels_hold_on_core_bend_forward_and_backward() {
-    use recant_ast::corebend::Exec;
-    use recant_ast::corebend::exec_all;
-    let mut execs = Vec::new();
-    let mut add = |k: &Kernel, start: Vec<u32>| {
-        let src = example(&format!("scoped/{}", k.file));
-        let t =
-            recant_ast::lower::lower(&recant_syntax::parse(&src).expect("parses")).expect("lowers");
-        let want = k.both_ways(&start);
-        execs.push((
-            k.file,
-            want,
-            Exec {
-                procs: t.procs,
-                prog: t.prog,
-                inverse: false,
-                and_back: true,
-                fuel: k.fuel,
-                budget: k.budget,
-                start,
-                vars: t.vars,
-            },
-        ));
-    };
-    let q16k = Kernel::new("q16_sat.rc", 0, 4, 0);
-    for (i, &a) in Q16_CORNERS.iter().enumerate() {
-        let b = Q16_CORNERS[(i * 7 + 3) % Q16_CORNERS.len()];
-        add(&q16k, vec![a as u32, b as u32, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-    }
-    let cha = Kernel::new("chacha20_block.rc", 0, 4, 9);
-    let (key, counter, nonce) = RFC_KEY_COUNTER_NONCE;
-    add(&cha, chacha_start(&key, counter, &nonce));
-    let iirk = Kernel::new("iir_biquad_q14.rc", 12, 5, 3);
-    for (c, x) in [
-        (
-            [0x2000, 0x4000, 0x2000, -29_491, 0x199A],
-            [1000, 2000, -1000, 0],
-        ),
-        (
-            [i16::MAX, i16::MAX, i16::MAX, i16::MIN, i16::MIN],
-            [i16::MAX, i16::MAX, i16::MIN, i16::MIN],
-        ),
-        ([i16::MIN; 5], [i16::MIN; 4]),
-    ] {
-        let mut s: Vec<u32> = c.map(|v: i16| i32::from(v) as u32).to_vec();
-        s.resize(IIR_VARS + 2, 0);
-        s.extend(x.map(|v| i32::from(v) as u32));
-        s.resize(IIR_VARS + 12, 0);
-        add(&iirk, s);
-    }
-    let bit = Kernel::new("bitonic8.rc", 0, 4, 0);
-    for n in 0..256u32 {
-        let mut s: Vec<u32> = (0..8).map(|i| n >> i & 1).collect();
-        s.push(0);
-        add(&bit, s);
-    }
-    add(&bit, vec![7, 0xFFFF_FFFF, 3, 0x8000_0000, 0, 9, 1, 2, 0]);
-    let root = crate::support::examples_dir().join("../../..");
-    let core = std::fs::read_to_string(root.join("spec/core/core.bend")).expect("core.bend");
-    let runs: Vec<Exec> = execs.iter().map(|(_, _, x)| x.clone()).collect();
-    let got = exec_all(&core, &runs, "recant-cli-stdlib-bend").unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(got.len(), execs.len());
-    for ((file, want, x), got) in execs.iter().zip(&got) {
-        let name = format!("{file} {:x?}", x.start);
-        assert_eq!(
-            got[0],
-            Outcome::Ok(want.clone()),
-            "{name}: core.bend forward"
-        );
-        assert_eq!(
-            got[1],
-            Outcome::Ok(x.start.clone()),
-            "{name}: core.bend inverse"
         );
     }
 }

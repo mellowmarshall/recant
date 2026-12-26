@@ -7,19 +7,25 @@
 //!
 //! Every count below is a regression pin: the two-way model's output on
 //! the committed tables at fixed seeds, measured once, not a forecast.
-use crate::bank_slow_block::{LAW, LOOP};
 use crate::bank_slow_block_symtree_g3_go::{G2_ACCS, G2_HELD, design, parse_accs};
+use crate::slow_block_fixtures::{LAW, LOOP};
 use recant_meter::Unit;
-use recant_spice::bank::{Cx, Design, ORDER};
+#[cfg(feature = "opt-in")]
+use recant_spice::bank::Design;
+use recant_spice::bank::{Cx, ORDER};
 use recant_spice::bank_ballast::{self as bb, FinBallast};
 use recant_spice::bank_block_cal::{self as bk, Clocks, rot_block_bytes};
 use recant_spice::bank_cosim::{self as bc, Drive};
 use recant_spice::bank_cosim_rot::STREAMS;
-use recant_spice::bank_g3_pass2b::{self as pb, DI_STEP, LEG_STREAMS, delta};
+#[cfg(feature = "opt-in")]
+use recant_spice::bank_g3_pass2b::delta;
+use recant_spice::bank_g3_pass2b::{self as pb, DI_STEP, LEG_STREAMS};
 use recant_spice::bank_g3_pass2b_run::{LEG, flat, leg_rails};
 use recant_spice::bank_g3_replay as rp;
 use recant_spice::bank_g3_replay_mc::{self as mc, Coupling, Rail2, Share2, alpha};
-use recant_spice::bank_slow_block_seg::{self as seg, PhaseCycle};
+use recant_spice::bank_slow_block_seg as seg;
+#[cfg(feature = "opt-in")]
+use recant_spice::bank_slow_block_seg::PhaseCycle;
 use recant_spice::clocks::{Shape, TICKS};
 use recant_spice::harmonic::Bank;
 use recant_spice::lal2_chain_rot::null_shorts;
@@ -34,19 +40,6 @@ pub(crate) const OLD_SEG0: &str = include_str!("../data/g3b_old_seg0.txt");
 /// Gate 2's Fix 8 closed-loop plant per rail: frozen SPICE store extract from
 /// the offline Gate 2 ngspice store (cross-checked by `g3b_cached`).
 pub(crate) const G2_TABLE: &str = include_str!("../data/g3b_g2_plant.txt");
-
-/// Fix 8's RMSE `(new, old)` on cycles `256 .. 1,536` per rail, V
-/// (pinned by the cached test).
-pub(crate) const G2_RMSE: [(f64, f64); TICKS] = [
-    (0.003567287534737794, 0.0019376679829541594),
-    (0.0001544118278461025, 0.00033378040818233574),
-    (9.358760808173999e-5, 0.000298018538211651),
-    (9.485189819493219e-5, 0.00034675532277221225),
-    (0.00014349238981007606, 0.0004307390835237962),
-    (9.170274614294826e-5, 0.0004165468551696425),
-    (0.0002484171341097716, 0.0005576415594874783),
-    (0.005914041297623668, 0.0013503535966597879),
-];
 
 /// A leg's kept nodes and meters (checked by `gate3b_precheck`).
 pub(crate) const KEPT: usize = 2697;
@@ -66,18 +59,6 @@ pub(crate) const SW_SEG0: [f64; TICKS] = [
 
 /// Block-cal Pass 1's measured peak (#774 Step 1, `VmHWM`), bytes.
 pub(crate) const PASS_PEAK: u64 = (4805 << 20) / 10;
-
-/// A table line: rail `p`, the scalars `s`, the harmonics `1 ..= 9`.
-pub(crate) fn rail_line(p: usize, s: &[f64], base: &[Cx; ORDER + 1]) -> String {
-    let mut w: Vec<String> = vec![p.to_string()];
-    w.extend(s.iter().map(|x| format!("{x:e}")));
-    w.extend(
-        base[1..]
-            .iter()
-            .flat_map(|z| [format!("{:e}", z.re), format!("{:e}", z.im)]),
-    );
-    w.join(" ") + "\n"
-}
 
 /// A table's rails: their scalars and harmonics.
 pub(crate) fn parse_table(text: &str) -> Vec<(Vec<f64>, [Cx; ORDER + 1])> {
@@ -102,6 +83,7 @@ pub(crate) fn parse_table(text: &str) -> Vec<(Vec<f64>, [Cx; ORDER + 1])> {
 /// `V_L` residual `v_res` (V), `v_res − sub H_odd` over the same cycles
 /// ([`mc::resting`]; Step 1.5 passes `sub = 1`, the measured resting
 /// error, and its `α_s` scales only the dynamic response).
+#[cfg(feature = "opt-in")]
 pub(crate) fn forecast_rails(
     d: &Design,
     cycles: &[Vec<PhaseCycle>],

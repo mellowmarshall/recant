@@ -224,15 +224,36 @@ fn external_mod_name(line: &str) -> Option<&str> {
         .then_some(name)
 }
 
-/// Recursively add `file` and all files reachable via `mod` / `#[path]` / `include!`.
-fn walk_file(file: &Path, is_root: bool, seen: &mut BTreeSet<PathBuf>) {
-    let canon = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
-    if !canon.is_file() || !seen.insert(canon.clone()) {
-        return;
+pub(crate) struct ReachableFiles {
+    pub(crate) ci: BTreeSet<PathBuf>,
+    pub(crate) opt_in: BTreeSet<PathBuf>,
+}
+
+fn is_inline_mod(line: &str) -> bool {
+    let mut s = line.trim();
+    if let Some(r) = s.strip_prefix("pub") {
+        let r = r.trim_start();
+        if let Some(r) = r.strip_prefix('(') {
+            let Some(end) = r.find(')') else {
+                return false;
+            };
+            s = r[end + 1..].trim_start();
+        } else if !r.is_empty() && !s.starts_with("pub_") {
+            s = r;
+        }
     }
-    let Ok(text) = std::fs::read_to_string(&canon) else {
-        return;
-    };
+    s.strip_prefix("mod ")
+        .is_some_and(|rest| rest.contains('{'))
+}
+
+pub(crate) fn walk_lines(
+    canon: &Path,
+    text: &str,
+    is_root: bool,
+    is_test_target: bool,
+    opt_in_ctx: bool,
+    out: &mut ReachableFiles,
+) {
     let dir = canon.parent().expect("file parent");
     let stem = canon.file_stem().and_then(|s| s.to_str()).unwrap_or("");
     let sub_dir = if is_root || stem == "mod" {
@@ -242,23 +263,45 @@ fn walk_file(file: &Path, is_root: bool, seen: &mut BTreeSet<PathBuf>) {
     };
 
     let mut pending_path: Option<String> = None;
-    for raw in text.lines() {
+    let mut pending_cfgs: Vec<(usize, String)> = Vec::new();
+    for (idx, raw) in text.lines().enumerate() {
         let line = raw.trim();
         if line.is_empty() || line.starts_with("//") {
             continue;
         }
+        if line.starts_with("#![cfg")
+            && line.contains("feature")
+            && (is_test_target || line.contains("\"opt-in\""))
+        {
+            panic!(
+                "{}:{}: inner feature cfg is unsupported: {line}",
+                canon.display(),
+                idx + 1
+            );
+        }
         if line.starts_with("#[") {
             if let Some(p) = path_attr(line) {
                 pending_path = Some(p.to_string());
+            } else if line.starts_with("#[cfg")
+                && line.contains("feature")
+                && (is_test_target || line.contains("\"opt-in\""))
+            {
+                pending_cfgs.push((idx + 1, line.to_string()));
             }
             continue;
         }
         if let Some(name) = external_mod_name(line) {
+            let mut mod_opt_in = false;
+            for (ln, attr) in pending_cfgs.drain(..) {
+                mod_opt_in |=
+                    crate::tier_opt_in::parse_feature_cfg(&canon.display().to_string(), ln, &attr);
+            }
+            let child_opt_in = opt_in_ctx || mod_opt_in;
             if let Some(rel) = pending_path.take() {
                 for base in [dir, sub_dir.as_path()] {
                     let cand = base.join(&rel);
                     if cand.is_file() {
-                        walk_file(&cand, false, seen);
+                        walk_file(&cand, false, is_test_target, child_opt_in, out);
                         break;
                     }
                 }
@@ -266,13 +309,22 @@ fn walk_file(file: &Path, is_root: bool, seen: &mut BTreeSet<PathBuf>) {
                 let f1 = sub_dir.join(format!("{name}.rs"));
                 let f2 = sub_dir.join(name).join("mod.rs");
                 if f1.is_file() {
-                    walk_file(&f1, false, seen);
+                    walk_file(&f1, false, is_test_target, child_opt_in, out);
                 } else if f2.is_file() {
-                    walk_file(&f2, true, seen);
+                    walk_file(&f2, true, is_test_target, child_opt_in, out);
                 }
             }
             continue;
         }
+        if let Some((ln, attr)) = pending_cfgs.first()
+            && is_inline_mod(line)
+        {
+            panic!(
+                "{}:{ln}: feature cfg on inline mod is unsupported: {attr}",
+                canon.display()
+            );
+        }
+        pending_cfgs.clear();
         pending_path = None;
         let mut rest = line;
         while let Some(at) = rest.find("include!(") {
@@ -286,16 +338,36 @@ fn walk_file(file: &Path, is_root: bool, seen: &mut BTreeSet<PathBuf>) {
             };
             let cand = dir.join(&rest[..q2]);
             if cand.is_file() {
-                walk_file(&cand, false, seen);
+                walk_file(&cand, false, is_test_target, opt_in_ctx, out);
             }
             rest = &rest[q2 + 1..];
         }
     }
 }
 
-/// Every `.rs` file compiled into a test target selected by `par-test.py`
-/// (`--lib`, `--test '*'`, plus every `--bin` in `tested_bins`).
-pub(crate) fn reachable_test_files(root: &Path, tested_bins: &[String]) -> BTreeSet<PathBuf> {
+fn walk_file(
+    file: &Path,
+    is_root: bool,
+    is_test_target: bool,
+    opt_in_ctx: bool,
+    out: &mut ReachableFiles,
+) {
+    let canon = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
+    let seen = if opt_in_ctx {
+        &mut out.opt_in
+    } else {
+        &mut out.ci
+    };
+    if !canon.is_file() || !seen.insert(canon.clone()) {
+        return;
+    }
+    let Ok(text) = std::fs::read_to_string(&canon) else {
+        return;
+    };
+    walk_lines(&canon, &text, is_root, is_test_target, opt_in_ctx, out);
+}
+
+pub(crate) fn reachable_test_files_split(root: &Path, tested_bins: &[String]) -> ReachableFiles {
     let out = Command::new("cargo")
         .current_dir(root)
         .args(["metadata", "--no-deps", "--locked", "--format-version", "1"])
@@ -316,7 +388,8 @@ pub(crate) fn reachable_test_files(root: &Path, tested_bins: &[String]) -> BTree
         .and_then(Json::as_arr)
         .expect("packages array in cargo metadata");
 
-    let mut roots = Vec::new();
+    let mut ci_roots = Vec::new();
+    let mut opt_in_roots = Vec::new();
     for pkg in pkgs {
         let targets = pkg
             .get("targets")
@@ -335,18 +408,40 @@ pub(crate) fn reachable_test_files(root: &Path, tested_bins: &[String]) -> BTree
                 .get("src_path")
                 .and_then(Json::as_str)
                 .expect("target src_path");
-            let selected = kinds.contains(&"lib")
-                || kinds.contains(&"test")
-                || (kinds.contains(&"bin") && tested_bins.iter().any(|b| b == name));
-            if selected {
-                roots.push(PathBuf::from(src));
+            let req: Vec<&str> = tgt
+                .get("required-features")
+                .and_then(Json::as_arr)
+                .map(|a| a.iter().filter_map(Json::as_str).collect())
+                .unwrap_or_default();
+            if kinds.contains(&"test") {
+                match req.as_slice() {
+                    [] => ci_roots.push((PathBuf::from(src), true)),
+                    ["opt-in"] => opt_in_roots.push((PathBuf::from(src), true)),
+                    other => panic!(
+                        "test target `{name}` ({src}) has unrecognized required-features: {other:?}"
+                    ),
+                }
+            } else if kinds.contains(&"lib")
+                || (kinds.contains(&"bin") && tested_bins.iter().any(|b| b == name))
+            {
+                assert!(
+                    req.is_empty(),
+                    "selected target `{name}` ({src}) must not set required-features: {req:?}"
+                );
+                ci_roots.push((PathBuf::from(src), false));
             }
         }
     }
 
-    let mut seen = BTreeSet::new();
-    for r in roots {
-        walk_file(&r, true, &mut seen);
+    let mut files = ReachableFiles {
+        ci: BTreeSet::new(),
+        opt_in: BTreeSet::new(),
+    };
+    for (r, is_test) in ci_roots {
+        walk_file(&r, true, is_test, false, &mut files);
     }
-    seen
+    for (r, is_test) in opt_in_roots {
+        walk_file(&r, true, is_test, true, &mut files);
+    }
+    files
 }

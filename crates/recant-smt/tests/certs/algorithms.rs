@@ -391,6 +391,7 @@ fn suite_lift_and_backend_certificates() {
 /// and none is refuted. Opt-in, named as such: the solver suite skips it
 /// (`--skip opt_in_`), since an undecided query need not stop at its
 /// rlimit (the crate README, The solver); it runs under the hang guard.
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "audit: the suite's undecided claims, run under the hang guard"]
 fn opt_in_suite_undecided_claims_stay_undecided() {

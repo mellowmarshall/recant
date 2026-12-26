@@ -11,9 +11,9 @@
 //!   after every run. Panics on NO-GO.
 //!
 //! Step 2 and Step 3 (`gate3_run`) start from [`exact_plant`].
-use crate::bank_slow_block::{LAW, LOOP};
-use crate::bank_slow_block_symtree_g3::{self as g3, GIB, PLAN};
+use crate::bank_slow_block_symtree_g3 as g3;
 use crate::bank_slow_block_symtree_g3b_pins::{KEPT, forecast_rails};
+use crate::slow_block_fixtures::{GIB, LAW, LOOP, PLAN};
 use recant_spice::bank::{Cx, Design};
 use recant_spice::bank_ballast::FinBallast;
 use recant_spice::bank_block_cal_run::{self as bcr, Frozen, Pass};

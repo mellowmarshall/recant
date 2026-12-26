@@ -5,29 +5,24 @@
 //! disclosures (live corner `C_stage(cond)` + true corner-derived even-trap
 //! vectors).
 
+#[cfg(feature = "opt-in")]
 use crate::bank_anchor_block_586::{finish_audit, store_root_env};
 use recant_spice::{
     asap7::Flavor,
     bank_card_key as bck,
-    bank_corner_evens::{fixed_stage_metal_f, measure_corner_c_stage, run_corner_evens},
+    bank_corner_evens::fixed_stage_metal_f,
     bank_corner_evens_pins as ep,
     bank_corner_g::BOUNDING_CORNERS,
     bank_corner_hot::{
         DERATED_1MHZ_SPECS, K3_SUBPCT_PROBES, LOOP_SIG05, SCHED_070_HOT, design_at, fit_k3_slope,
         live_hot_matrix, loop_energy_trade,
     },
-    bank_corner_hot_pins as hp,
-    bank_corner_hot_run::{run_1mhz_derating, run_k3_subpct_slopes, run_live_hot_cases},
     bank_corner_margins::FINE_STEP,
-    bank_corner_margins_pins::PINNED_CORNER_SETS,
     bank_corner_real_trap::EXTREME_CORNERS,
-    bank_corner_relock::{
-        LOOP, design_for_tau, measure_corner_taus, model_run_mismatched, model_seed, turned_law,
-    },
-    bank_corner_relock_pins::assert_part3a_taus,
+    bank_corner_relock::{LOOP, design_for_tau, model_run_mismatched, model_seed, turned_law},
     bank_corner_trim::{LogTauLut, SCHED_070_ON25},
     bank_corner_trim_pins as tp,
-    bank_corner_trim_run::{live_trim_matrix, run_live_trim_cases},
+    bank_corner_trim_run::live_trim_matrix,
     bank_cosim as bc,
     bank_cosim_deck::{self as deck, Rail},
     bank_cosim_wire as wire,
@@ -39,20 +34,35 @@ use recant_spice::{
     devices::{Device as MosDev, Pair, Tg},
     lal2_prefix as px,
     lal2_sweep::CELL,
-    ngspice,
-    ngspice_budget::{Ledger, check as check_budget},
     steady_key, steady_margins as sm, tgate_cap,
     vdd_flavor::Cond,
 };
+#[cfg(feature = "opt-in")]
+use recant_spice::{
+    bank_corner_evens::{measure_corner_c_stage, run_corner_evens},
+    bank_corner_hot_pins as hp,
+    bank_corner_hot_run::{run_1mhz_derating, run_k3_subpct_slopes, run_live_hot_cases},
+    bank_corner_margins_pins::PINNED_CORNER_SETS,
+    bank_corner_relock::measure_corner_taus,
+    bank_corner_relock_pins::assert_part3a_taus,
+    bank_corner_trim_run::run_live_trim_cases,
+    ngspice,
+    ngspice_budget::{Ledger, check as check_budget},
+};
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(feature = "opt-in")]
+use std::path::PathBuf;
 
+#[cfg(feature = "opt-in")]
 const STORE_VAR: &str = "RECANT_CORNER_CLOSURE_STORE";
 
+#[cfg(feature = "opt-in")]
 fn store_root() -> PathBuf {
     store_root_env(STORE_VAR)
 }
 
+#[cfg(feature = "opt-in")]
 fn verify_part1(root: &Path, check_det: bool) {
     let taus = measure_corner_taus(root).unwrap();
     assert_part3a_taus(&taus);
@@ -65,6 +75,7 @@ fn verify_part1(root: &Path, check_det: bool) {
     tp::assert_part1_live(&res);
 }
 
+#[cfg(feature = "opt-in")]
 fn verify_part2(root: &Path, ledger: &Ledger, check_det: bool) {
     let taus = measure_corner_taus(root).unwrap();
     assert_part3a_taus(&taus);
@@ -81,6 +92,7 @@ fn verify_part2(root: &Path, ledger: &Ledger, check_det: bool) {
     hp::assert_part2d_live(&res);
 }
 
+#[cfg(feature = "opt-in")]
 fn verify_part3(root: &Path, ledger: &Ledger) {
     let taus = measure_corner_taus(root).unwrap();
     assert_part3a_taus(&taus);
@@ -332,7 +344,9 @@ fn bank_corner_closure_586_store_keys_distinct() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "needs the ASAP7 SPICE tools: offline store replay"]
 fn bank_corner_closure_586_store_replay() {
     let Some(root) = std::env::var_os(STORE_VAR)
         .filter(|v| !v.is_empty())
@@ -357,6 +371,7 @@ fn bank_corner_closure_586_store_replay() {
     finish_audit("bank_corner_closure_586_store_replay", &ledger, audit0);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools: ngspice 45.2 (issue #1562 Part 1 trim tolerance, LUT, and outlier closure)"]
 fn corner_closure_part1_live() {
@@ -365,6 +380,7 @@ fn corner_closure_part1_live() {
     finish_audit("corner_closure_part1_live", &ledger, audit0);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools: ngspice 45.2 (issue #1562 Part 2 hot 125 C closure and 1 MHz derating)"]
 fn corner_closure_part2_live() {
@@ -373,6 +389,7 @@ fn corner_closure_part2_live() {
     finish_audit("corner_closure_part2_live", &ledger, audit0);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools: ngspice 45.2 (issue #1562 Part 3 corner C_stage and true corner evens)"]
 fn corner_closure_part3_live() {

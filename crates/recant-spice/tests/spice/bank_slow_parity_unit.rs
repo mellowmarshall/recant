@@ -3,8 +3,9 @@
 //! `HARM` from the law's steps (S5), the dead-banded hold (S4), the
 //! 8-cycle common steps, the run's plan, and S8: the 16-cycle leg is the
 //! segment chain and the 8-cycle leg is its first 8 cycles.
-use crate::bank_slow_block::{LAW, LOOP};
-use crate::bank_slow_block_symtree_g3_go::design;
+use crate::bank_slow_block_symtree_g2_rule::{Outcome, held_by, verdict};
+use crate::bank_slow_block_symtree_g3_go::{ETA_STEP1, design};
+use crate::slow_block_fixtures::{LAW, LOOP};
 use recant_spice::bank::Cx;
 use recant_spice::bank_cosim as bc;
 use recant_spice::bank_cosim_rot::{LEG_8, Leg, STREAMS, segment_chain};
@@ -391,6 +392,7 @@ fn bank_slow_parity_s8_legs_are_the_segment_chains() {
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools (reads the bench; no ngspice)"]
 fn bank_slow_parity_s8_decks_keep_the_state_nodes() {
@@ -421,7 +423,7 @@ fn bank_slow_parity_s8_decks_keep_the_state_nodes() {
 
 #[test]
 fn copy_missing_rejects_nested_destination_and_copies_sibling() {
-    use crate::bank_slow_block_symtree_g3::copy_missing;
+    use crate::slow_block_fixtures::copy_missing;
     let base = std::env::temp_dir().join(format!("recant-copy-missing-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let src = base.join("src");
@@ -445,4 +447,29 @@ fn copy_missing_rejects_nested_destination_and_copies_sibling() {
         "two"
     );
     let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn gate3c_law_b_c1536_recorded_outcome_is_criterion_3_primary_pass() {
+    let total = 1536;
+    let eta_g2 = (0.975, 0.986);
+    let loop_eta = Outcome {
+        cycles: total,
+        held: vec![Some(511); 8],
+        exits: (0, 0, 0),
+        logic: true,
+        eta: (0.98267, 0.98791),
+        integrity: true,
+    };
+    let real_4x = Outcome {
+        eta: (0.98192, 0.98717),
+        ..loop_eta.clone()
+    };
+    assert_eq!(held_by(&loop_eta.held, 1023), 8);
+    assert_eq!(held_by(&loop_eta.held, total - 1), 8);
+    for o in [&loop_eta, &real_4x] {
+        assert!(o.eta.0 >= eta_g2.0 && o.eta.1 >= eta_g2.1);
+        assert!(o.eta.0 >= ETA_STEP1.0 && o.eta.1 >= ETA_STEP1.1);
+        assert_eq!(verdict(o), "CRITERION 3 PRIMARY PASS");
+    }
 }

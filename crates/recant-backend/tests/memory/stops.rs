@@ -88,6 +88,7 @@ fn each_core_stop_is_its_pisa_t_trap_both_ways() {
 /// the same on the three machines, both ways. Light: one Bend file of 12
 /// runs, under 1 s. Run it with `cargo test -p recant-backend --test
 /// memory -- --ignored core_bend`.
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs Bend 2 (bun); run with --ignored"]
 fn each_core_stop_is_core_bends_stop_both_ways() {

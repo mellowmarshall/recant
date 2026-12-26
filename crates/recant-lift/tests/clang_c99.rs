@@ -12,16 +12,22 @@
 #[path = "support/clang_c99.rs"]
 mod clang_support;
 
-use clang_support::{Scratch, clang_ir, compile_native, mask, refused, rv32im_ir};
+use clang_support::refused;
+#[cfg(feature = "opt-in")]
+use clang_support::{Scratch, clang_ir, compile_native, rv32im_ir};
+#[cfg(feature = "opt-in")]
 use recant_lift::clang::normalize_ir;
 use recant_lift::wrap::FUEL;
 use recant_lift::{Contract, Lifted, lift_clang, lift_clang_copy};
 use recant_mir::interp::run;
 use recant_mir::ir::Dir;
+#[cfg(feature = "opt-in")]
 use std::path::{Path, PathBuf};
+#[cfg(feature = "opt-in")]
 use std::process::{Command, Stdio};
 
 /// The kernels: real C99, no test-only shapes.
+#[cfg(feature = "opt-in")]
 const KERNELS: &str = include_str!("data/clang_c99/kernels.c");
 
 /// Each kernel: its name, and the C call of it on `a[0..]` (`unsigned
@@ -49,6 +55,7 @@ const CALLS: [(&str, &str); 12] = [
 
 /// The native reference executable of [`KERNELS`]: it reads lines
 /// `name a0 a1 a2 a3` (hex) and prints each call's result (hex).
+#[cfg(feature = "opt-in")]
 fn native(s: &Scratch) -> PathBuf {
     s.file("kernels.c", KERNELS);
     let mut h = String::from(
@@ -63,6 +70,7 @@ fn native(s: &Scratch) -> PathBuf {
 }
 
 /// The compiled C's result for each `(name, args)` of `calls`.
+#[cfg(feature = "opt-in")]
 fn reference(exe: &Path, calls: &[(&str, Vec<u32>)]) -> Vec<u32> {
     let mut child = Command::new(exe)
         .stdin(Stdio::piped())
@@ -92,6 +100,7 @@ fn reference(exe: &Path, calls: &[(&str, Vec<u32>)]) -> Vec<u32> {
 }
 
 /// `n` deterministic words (splitmix64 from `seed`), after edge words.
+#[cfg(feature = "opt-in")]
 fn words(n: usize, seed: u64) -> Vec<u32> {
     let mut out = vec![0, 1, 2, 3, 0x7fff, 0x8000, 0xffff, 0x7fff_ffff, 0x8000_0000];
     out.extend([0xffff_fffe, 0xffff_ffff, 0xdead_beef, 0x0102_0304]);
@@ -126,6 +135,7 @@ fn check(l: &Lifted, name: &str, args: &[u32], want: u32) {
     );
 }
 
+#[cfg(feature = "opt-in")]
 const REFUSED_C: &str = include_str!("data/clang_c99/refused.c");
 
 const KERNELS_IR: &str = include_str!("data/clang_c99/kernels_rv32im.ll");
@@ -220,6 +230,7 @@ fn clang_constructs_outside_the_subset_are_refused() {
 /// recompiles both RV32IM IR and the native C99 reference binary, verifies
 /// bit-for-bit parity with the committed golden table, lifts every kernel
 /// forward and backward, and checks all refusal cases live.
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs clang with riscv32 target; run with --ignored"]
 fn live_clang_c99_matches_committed_ir_and_native_c() {
@@ -239,7 +250,15 @@ fn live_clang_c99_matches_committed_ir_and_native_c() {
         let w = words(48, 17 + k as u64);
         let calls: Vec<(&str, Vec<u32>)> = (0..w.len())
             .map(|i| {
-                let args = (0..arity).map(|j| mask(w[(i * 7 + j * 13) % w.len()], l.inputs[j]));
+                let args = (0..arity).map(|j| {
+                    let v = w[(i * 7 + j * 13) % w.len()];
+                    let width = l.inputs[j];
+                    if width >= 32 {
+                        v
+                    } else {
+                        v & ((1 << width) - 1)
+                    }
+                });
                 (*name, args.collect())
             })
             .collect();

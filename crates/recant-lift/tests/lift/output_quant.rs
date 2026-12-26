@@ -456,6 +456,7 @@ fn output_quant_near_misses_are_refused_and_mutants_disagree() {
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs Bend 2 (bun); run with --ignored"]
 fn output_quant_runs_on_core_bend() {

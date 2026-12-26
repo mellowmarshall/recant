@@ -148,6 +148,7 @@ fn rv32im_wrap_angle_runs_on_the_interpreter_and_the_emulator() {
 /// (then backward from its outcome) and backward from the golden end, the
 /// same stores as the interpreter. Run it with `cargo test -p recant-lift
 /// --test two64_div -- --ignored core_bend`.
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs Bend 2 (bun); run with --ignored"]
 fn wrap_angle_runs_on_core_bend() {

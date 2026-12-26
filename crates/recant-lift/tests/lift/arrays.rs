@@ -352,6 +352,7 @@ fn near_misses_of_the_memory_rules_are_refused() {
 /// R-MIR interpreter, the backend and the emulator (`check`): the golden
 /// model's words in the data memory, and the start back. Run it with
 /// `cargo test -p recant-lift --test arrays -- --ignored core_bend`.
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs Bend 2 (bun); run with --ignored"]
 fn chacha20_rounds_runs_on_core_bend() {
@@ -379,6 +380,7 @@ fn chacha20_rounds_runs_on_core_bend() {
 /// forward run and back gives the end then the start, the backward run
 /// from the end gives the start. `tag` names the run's files: each test
 /// needs its own, as tests run in parallel.
+#[cfg(feature = "opt-in")]
 fn on_core_bend(l: &Lifted, ends: &[(Vec<u32>, Vec<u32>)], tag: &str) {
     use recant_ast::corebend::Exec;
     use recant_ast::corebend::exec_all;
@@ -477,6 +479,7 @@ fn aes_states() -> Vec<[u8; 16]> {
 /// The byte-table kernel on core.bend: the FIPS-197 state and one swept
 /// state, as on the other machines. Run it with `cargo test -p
 /// recant-lift --test arrays -- --ignored core_bend`.
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs Bend 2 (bun); run with --ignored"]
 fn aes_sub_bytes_table_runs_on_core_bend() {
@@ -589,6 +592,7 @@ fn count_lengths_lifts_and_matches_the_golden_model() {
 
 /// The store kernel on core.bend: the fixed code lengths and one swept
 /// input, as on the other machines.
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs Bend 2 (bun); run with --ignored"]
 fn count_lengths_runs_on_core_bend() {

@@ -18,5 +18,8 @@ recant-emu = { path = "../recant-emu" }
 recant-meter-budgets = { path = "../recant-meter-budgets" }
 recant-workloads = { path = "../recant-workloads" }
 
+[features]
+opt-in = []
+
 [lints]
 workspace = true

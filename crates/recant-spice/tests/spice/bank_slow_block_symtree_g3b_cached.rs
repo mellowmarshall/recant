@@ -16,12 +16,12 @@
 //!   Leg B and `old_seg0` all read from the store, Gate 3c's diagnosis
 //!   passing on them, and `new_seg0`'s prediction against the tables
 //!   pinned on #774 (Gate 3c §3) within 0.0002 mV.
-use crate::bank_slow_block::{LAW, LOOP};
-use crate::bank_slow_block_symtree_g3::{self as g3, PLAN};
+use crate::bank_slow_block_symtree_g3 as g3;
 use crate::bank_slow_block_symtree_g3_cached::{GATE2_STORE, gate2_cycles};
 use crate::bank_slow_block_symtree_g3_go::{G2_ACCS, G2_HELD, design, parse_accs};
 use crate::bank_slow_block_symtree_g3_loop::{G_DC_G2, G2_DV0};
-use crate::bank_slow_block_symtree_g3b_pins::{G2_RMSE, G2_TABLE, OLD_SEG0, rail_line};
+use crate::bank_slow_block_symtree_g3b_pins::{G2_TABLE, OLD_SEG0};
+use crate::slow_block_fixtures::{LAW, LOOP, PLAN};
 use recant_spice::bank::{Cx, Design, ORDER};
 use recant_spice::bank_block_cal_run as bcr;
 use recant_spice::bank_cosim_rot::first_segment;
@@ -32,6 +32,28 @@ use recant_spice::clocks::TICKS;
 use recant_spice::ngspice::{audit, refuse_runs};
 use recant_spice::ngspice_budget::Ledger;
 use std::path::Path;
+
+const G2_RMSE: [(f64, f64); TICKS] = [
+    (0.003567287534737794, 0.0019376679829541594),
+    (0.0001544118278461025, 0.00033378040818233574),
+    (9.358760808173999e-5, 0.000298018538211651),
+    (9.485189819493219e-5, 0.00034675532277221225),
+    (0.00014349238981007606, 0.0004307390835237962),
+    (9.170274614294826e-5, 0.0004165468551696425),
+    (0.0002484171341097716, 0.0005576415594874783),
+    (0.005914041297623668, 0.0013503535966597879),
+];
+
+fn rail_line(p: usize, s: &[f64], base: &[Cx; ORDER + 1]) -> String {
+    let mut w: Vec<String> = vec![p.to_string()];
+    w.extend(s.iter().map(|x| format!("{x:e}")));
+    w.extend(
+        base[1..]
+            .iter()
+            .flat_map(|z| [format!("{:e}", z.re), format!("{:e}", z.im)]),
+    );
+    w.join(" ") + "\n"
+}
 
 /// Check the committed table `name` against `text` (written first
 /// under `RECANT_G3B_WRITE`).

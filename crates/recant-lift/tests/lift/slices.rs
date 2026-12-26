@@ -33,7 +33,7 @@ const WORKLOADS: &str = concat!(
     "/../recant-workloads/src/lib.rs"
 );
 
-fn arrays_ir() -> &'static str {
+pub(crate) fn arrays_ir() -> &'static str {
     static IR: recant_meter::Once<String> = recant_meter::Once::new();
     IR.get_or_init(|| ir::compile_crate_host(ARRAYS, "arrays", 0))
 }
@@ -150,7 +150,7 @@ const POINTER: &str = "that is not `noalias` and `dereferenceable`";
 
 /// Run wrapped slice program `l` forward and backward on R-MIR interpreter
 /// and PISA-T emulator, checking `want` and `cost::infer` finiteness.
-fn check_run(l: &Lifted, args: &[u32], mem: &[u32], want: u32) -> (Vec<u32>, Vec<u32>) {
+pub(crate) fn check_run(l: &Lifted, args: &[u32], mem: &[u32], want: u32) -> (Vec<u32>, Vec<u32>) {
     let w: &Wrapped = l.memory.as_ref().expect("wrapped data memory");
     assert_eq!(mem.len() as u32, w.msize());
     let mut start = w.store(l, args);
@@ -504,59 +504,5 @@ fn all_three_copies_of_crc32_checksum_and_checksum_table_lift_and_run() {
                 check_run(&l, &[len as u32], &mem, native(&rfc[..len]));
             }
         }
-    }
-}
-
-#[test]
-#[ignore = "needs Bend 2 (bun); run with --ignored"]
-fn crc32_slices_run_on_core_bend() {
-    use recant_ast::corebend::Exec;
-    use recant_ast::corebend::exec_all;
-    use recant_ast::runs::Outcome;
-
-    let rfc = b"123456789";
-    for (func, tag) in [
-        ("arrays::crc32::checksum", "recant-lift-crc32-slice"),
-        (
-            "arrays::crc32::checksum_table",
-            "recant-lift-crc32-table-slice",
-        ),
-    ] {
-        let l = lift_with(arrays_ir(), func, &[("data.0", 9)]).expect(func);
-        let w = l.memory.as_ref().expect("mem");
-        let table_words: Vec<u32> = w
-            .memory
-            .arrays
-            .iter()
-            .skip(1)
-            .flat_map(|a| a.init.clone().unwrap_or_default())
-            .collect();
-        let t = recant_ast::lower::lower(&w.program).expect("core terms");
-        let (mut execs, mut want) = (Vec::new(), Vec::new());
-        for len in [0usize, 4, 9] {
-            let mut mem = vec![0x5au32; 9];
-            for i in 0..len {
-                mem[i] = u32::from(rfc[i]);
-            }
-            mem.extend_from_slice(&table_words);
-            let (start, end) = check_run(&l, &[len as u32], &mem, crc32::checksum(&rfc[..len]));
-            let mk = |inverse: bool, and_back: bool, s: &[u32]| Exec {
-                procs: t.procs.clone(),
-                prog: t.prog.clone(),
-                inverse,
-                and_back,
-                fuel: FUEL,
-                budget: 64,
-                start: s.to_vec(),
-                vars: t.vars,
-            };
-            execs.push(mk(false, true, &start));
-            execs.push(mk(true, false, &end));
-            want.push(vec![Outcome::Ok(end), Outcome::Ok(start.clone())]);
-            want.push(vec![Outcome::Ok(start)]);
-        }
-        let core = include_str!("../../../../spec/core/core.bend");
-        let got = exec_all(core, &execs, tag).unwrap_or_else(|e| panic!("{func}: {e}"));
-        assert_eq!(got, want, "{func}");
     }
 }

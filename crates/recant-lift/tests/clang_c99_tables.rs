@@ -17,11 +17,16 @@ mod clang_mem;
 mod clang_support;
 
 use clang_golden::parse_golden;
-use clang_mem::{assert_inputs_match_golden, check_mem, run_reference};
-use clang_support::{Scratch, compile_native, mask, refused, rv32im_ir};
+#[cfg(feature = "opt-in")]
+use clang_mem::run_reference;
+use clang_mem::{assert_inputs_match_golden, check_mem, mask};
+use clang_support::refused;
+#[cfg(feature = "opt-in")]
+use clang_support::{Scratch, compile_native, rv32im_ir};
 use recant_backend::Compiled;
 use recant_backend::exec::Outcome;
 use recant_emu::machine::Dir as EmuDir;
+#[cfg(feature = "opt-in")]
 use recant_lift::clang::normalize_ir;
 use recant_lift::clang_golden::parse_inputs;
 use recant_lift::clang_golden_suites::TABLES_SUITE;
@@ -30,8 +35,11 @@ use recant_lift::{Contract, Lifted, lift_clang, lift_clang_copy};
 use recant_mir::interp::run;
 use recant_mir::ir::Dir;
 
+#[cfg(feature = "opt-in")]
 const TABLE_KERNELS: &str = include_str!("data/clang_c99/tables.c");
+#[cfg(feature = "opt-in")]
 const TABLE_REFUSED: &str = include_str!("data/clang_c99/tables_refused.c");
+
 const TABLES_INPUTS: &str = include_str!("data/clang_c99/tables_inputs.tsv");
 const TABLES_IR: &str = include_str!("data/clang_c99/tables_rv32im.ll");
 const TABLES_GOLDEN: &str = include_str!("data/clang_c99/tables_golden.tsv");
@@ -375,6 +383,7 @@ fn clang_c99_table_and_alloca_refusals_fail_closed_by_name() {
 /// single-source harness and authoritative inputs, checks exact parity against
 /// committed `.ll` fixtures and golden table, lifts every kernel on R-MIR and
 /// `recant-emu` forward and backward, and checks all refusal cases live.
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs clang (host C99 RV32IM parity)"]
 fn live_clang_c99_tables_match_committed_ir_and_native_c() {

@@ -124,9 +124,8 @@ runs it again (#551). The `UNDECIDED` lists are empty now; with an undecided
 claim left out, the solver suite still finishes. So the solver
 suite runs no claim of an `UNDECIDED` list: it checks only that each
 listed claim is built. The claims themselves, and their "stays undecided,
-never refuted" check, run in the opt-in tests
-`opt_in_suite_undecided_claims_stay_undecided` and
-`opt_in_gaps_undecided_claims_stay_undecided` (ignored as `audit:`, skipped by
+never refuted" check, run in the opt-in test
+`opt_in_suite_undecided_claims_stay_undecided` (ignored as `audit:`, skipped by
 `scripts/ship/tier3-solver.sh`), under the hang guard.
 
 ## The R-MIR encoding (`rmir`)

@@ -22,16 +22,14 @@
 //!   peak to peak over `16 .. 256`, logged), the Gate 2 rule from 1,536.
 //!   Its restart segments run #803's complete-OP `uic` ([`coupled_ctx`];
 //!   parity: `bank_slow_block_symtree_g3c_uic`).
-use crate::bank_slow_block::{LAW, LOOP};
 use crate::bank_slow_block_ballast_cal::status;
-pub(crate) use crate::bank_slow_block_symtree_g2::{
-    GATE2_STORE, PLAN, SEED, coupled_ctx_in, fets, seg_deck,
-};
+pub(crate) use crate::bank_slow_block_symtree_g2::{GATE2_STORE, SEED, coupled_ctx_in, seg_deck};
 use crate::bank_slow_block_symtree_g2_rule::{Outcome, bad, held_by, integrity, verdict};
 use crate::bank_slow_block_symtree_g3_go::{
     BY, G2_ACCS, G2_HELD, PASS1_BYTES, Step1, Step2, parse_accs, step1_go, step2_go,
 };
 use crate::bank_slow_block_symtree_g3_loop as lp;
+use crate::slow_block_fixtures::{GIB, LAW, LOOP, PLAN, copy_missing, fets, rot_logic};
 use recant_spice::bank_ballast::{self as bb, FinBallast};
 use recant_spice::bank_ballast_cal as cal;
 use recant_spice::bank_block_cal_run::{self as bcr, Frozen, NO_EVENS, Pass};
@@ -48,73 +46,9 @@ use std::path::{Path, PathBuf};
 
 const C3_CAL: &str = "/data/Dev/recant/bank-store-c3/bank-ballast-cal";
 pub(crate) const DEFAULT_STORE: &str = "/data/Dev/recant/bank-store-symtree-g3";
-pub(crate) const GIB: f64 = (1u64 << 30) as f64;
 
 pub(crate) fn store() -> PathBuf {
     recant_spice::harness_env::g3_store(DEFAULT_STORE)
-}
-
-/// Resolve `p` to an absolute canonical path even when its leaf directories do
-/// not exist yet, normalizing `.` and `..` in the non-existent tail.
-fn canonical_or_ancestor(p: &Path) -> PathBuf {
-    let abs = if p.is_absolute() {
-        p.to_path_buf()
-    } else {
-        std::env::current_dir().unwrap().join(p)
-    };
-    let mut norm = PathBuf::new();
-    for c in abs.components() {
-        match c {
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
-                norm.pop();
-            }
-            other => norm.push(other.as_os_str()),
-        }
-    }
-    let mut cur = norm.as_path();
-    let mut tail = Vec::new();
-    while !cur.exists() {
-        let Some(name) = cur.file_name() else {
-            break;
-        };
-        tail.push(name.to_os_string());
-        let Some(parent) = cur.parent() else {
-            break;
-        };
-        cur = parent;
-    }
-    let mut base = std::fs::canonicalize(cur).unwrap_or_else(|_| cur.to_path_buf());
-    for part in tail.into_iter().rev() {
-        base.push(part);
-    }
-    base
-}
-
-/// Copy `from` to `to` (recursively when `from` is a directory), skipping
-/// files that already exist at `to`. Rejects destinations equal to or nested
-/// inside `from` before creating any directory so recursive copies cannot loop.
-pub(crate) fn copy_missing(from: &Path, to: &Path) {
-    if from.is_dir() {
-        let src = std::fs::canonicalize(from).unwrap();
-        let dst = canonical_or_ancestor(to);
-        assert!(
-            !dst.starts_with(&src),
-            "copy_missing destination `{}` is inside source `{}`",
-            to.display(),
-            from.display()
-        );
-        std::fs::create_dir_all(to).unwrap();
-        for e in std::fs::read_dir(from).unwrap() {
-            let p = e.unwrap().path();
-            copy_missing(&p, &to.join(p.file_name().unwrap()));
-        }
-    } else if !to.exists() {
-        if let Some(parent) = to.parent() {
-            std::fs::create_dir_all(parent).unwrap();
-        }
-        std::fs::copy(from, to).unwrap();
-    }
 }
 
 /// The coupled context on the rotated block; Gate 2's bench copied in.
@@ -484,16 +418,4 @@ pub(crate) fn dc_signs(d: &recant_spice::bank::Design, r: &Looped) -> Vec<Vec<i6
             a.iter().map(|x| x.dc.signum()).collect()
         })
         .collect()
-}
-
-/// Every segment's logic covers the four rotated slices
-/// ([`covers_slices`]).
-pub(crate) fn rot_logic(r: &Looped) -> bool {
-    let c = segment_chain(0, PLAN).unwrap();
-    r.segments.iter().all(|s| {
-        s.logic.as_ref().is_some_and(|g| {
-            let n: Vec<String> = g.units.iter().map(|u| u.name.clone()).collect();
-            covers_slices(&c, &n)
-        })
-    })
 }

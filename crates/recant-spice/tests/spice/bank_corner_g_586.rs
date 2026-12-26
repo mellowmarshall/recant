@@ -3,44 +3,57 @@
 //! 8-phase `η` / `#142 G` verification (ideal even traps via `with_traps`;
 //! switched-`C_L` bank not in the coupled loop).
 
+#[cfg(feature = "opt-in")]
 use crate::bank_anchor_block_586::{LABELS, finish_audit, store_root_env};
+#[cfg(feature = "opt-in")]
 use recant_spice::{
     asap7::{self, Flavor},
-    bank::{self, C_REF, Cx, Design, Load},
-    bank_anchor as ba, bank_card_key as bck,
+    bank, bank_anchor as ba,
     bank_corner_g::{
-        self as bcg, BOUNDING_CORNERS, CornerCoupledG, MAX_RC26_OVER_RM, MAX_SERIES_R_OHM,
-        PINNED_SWITCH_MEAS, PINNED_SWITCH_REZ, PINNED_SWITCH_WORST_CODE, SWITCH_CORNERS,
+        self as bcg, CornerCoupledG, MAX_RC26_OVER_RM, MAX_SERIES_R_OHM, PINNED_SWITCH_MEAS,
+        PINNED_SWITCH_REZ, PINNED_SWITCH_WORST_CODE, SWITCH_CORNERS,
     },
-    bank_cosim::{self as bc, Drive, Pattern, Split},
-    bank_cosim_coupled::{Banked, cosim_meta, coupled_deck},
-    bank_cosim_jobs::{Block, Ctx, block_body, block_chain, cond_deck},
-    bank_cosim_run::{BLOCK_WAVES, COSIM_WAVES, design},
-    bank_even::with_traps,
-    bank_one_mhz as om,
+    bank_cosim_jobs::{Block, Ctx},
     bank_phases::{self as ph, Drivers},
-    bank_steady::not_periodic,
     bank_step::kept_card,
-    bank_trace::Stage,
-    bank_trap_cap::{self as tc, CapAct},
-    bank_trap_corners::{self as tco, CORNER_SAFE_BANK},
-    bank_trap_rails as rl, cell_steady,
-    clocks::TICKS,
-    coupled_steady::sines_periodic,
-    devices::{self, Device, Pair},
-    lal2_prefix as px, ngspice,
+    bank_trap_cap::CapAct,
+    bank_trap_corners::CORNER_SAFE_BANK,
+    bank_trap_rails as rl, ngspice,
     ngspice_budget::{Ledger, recording},
     s2lal_cache::Cache,
     vdd_flavor::{self as vf, Cond},
 };
+use recant_spice::{
+    bank::{C_REF, Cx, Design, Load},
+    bank_card_key as bck,
+    bank_corner_g::BOUNDING_CORNERS,
+    bank_cosim::{self as bc, Drive, Pattern, Split},
+    bank_cosim_coupled::{Banked, cosim_meta, coupled_deck},
+    bank_cosim_jobs::{block_body, block_chain, cond_deck},
+    bank_cosim_run::{BLOCK_WAVES, COSIM_WAVES, design},
+    bank_even::with_traps,
+    bank_one_mhz as om,
+    bank_steady::not_periodic,
+    bank_trace::Stage,
+    bank_trap_cap as tc, bank_trap_corners as tco, cell_steady,
+    clocks::TICKS,
+    coupled_steady::sines_periodic,
+    devices::{self, Device, Pair},
+    lal2_prefix as px,
+};
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(feature = "opt-in")]
+use std::path::PathBuf;
+#[cfg(feature = "opt-in")]
 use std::time::Instant;
 
+#[cfg(feature = "opt-in")]
 fn store_root() -> PathBuf {
     store_root_env("RECANT_CORNER_G_STORE")
 }
 
+#[cfg(feature = "opt-in")]
 fn ctx_at(cosim: &Path, pick: usize, cond: Cond) -> Ctx {
     let mut c = Ctx::new_at(&asap7::tools_dir(), cosim, pick, cond).unwrap();
     if cond == Cond::TYPICAL {
@@ -50,6 +63,7 @@ fn ctx_at(cosim: &Path, pick: usize, cond: Cond) -> Ctx {
     c
 }
 
+#[cfg(feature = "opt-in")]
 fn coupled_at_cond(
     cosim: &Path,
     pick: usize,
@@ -185,6 +199,7 @@ fn bank_corner_g_586_deck_periodicity_and_corner_cards() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools: ngspice 45.2 (issue #1435 9-corner 0.70V/0.60V switch Re Z decomposition)"]
 fn corner_switch_rez_decomposition() {
@@ -337,6 +352,7 @@ fn corner_switch_rez_decomposition() {
     finish_audit("corner_switch_rez_decomposition", &ledger, audit0);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools: ngspice 45.2 (issue #1435 bounding-corner coupled eta and G)"]
 fn bounding_corner_coupled_g() {

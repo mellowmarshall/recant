@@ -64,11 +64,8 @@
 //! - **η** with the loops (low loop energy): 0.97737/0.98899 (#724
 //!   0.97742/0.98903, no ballast 0.97747/0.98902).
 
-use crate::bank_slow_block::{
-    CM, LAW, LOOP, loop_energy, margin_exits, segments, setup, store, whole,
-};
-use crate::bank_slow_block_ballast::{fj, harmonics};
-use crate::bank_slow_block_symtree_g2_rule::Integrity;
+use crate::bank_slow_block::{loop_energy, margin_exits, segments, setup, store};
+use crate::slow_block_fixtures::{CM, LAW, LOOP, ballast_checks, fj, harmonics, whole};
 use recant_spice::bank::Design;
 use recant_spice::bank_ballast::{self as bb, FinBallast};
 use recant_spice::bank_ballast_cal::{self as cal, BallastCal};
@@ -150,52 +147,6 @@ fn plant<'a>(cx: &'a Ctx, blocks: &[Block], fb: Option<FinBallast>) -> Plant<'a>
     let mut p = Plant::new(cx, blocks, Pattern::Random).unwrap();
     p.ballast = fb;
     p
-}
-
-/// The failures of a ballasted run's restarts and meters (#724's checks:
-/// the ballast's `.ic`, non-negative gate energy, the same quiet-cycle gate
-/// energy on both sides of every restart).
-pub(crate) fn ballast_checks(r: &Looped, fb: &FinBallast, cycles: usize) -> Vec<String> {
-    let mut fails = Vec::new();
-    for s in &r.segments {
-        if let Some(j) = s.jump.filter(|j| j.ballast > Integrity::MAX_JUMP) {
-            fails.push(format!(
-                "the ballast's restart at {} jumped {:e}",
-                s.first, j.ballast
-            ));
-        }
-    }
-    if r.ballast.len() != 8 || r.ballast.iter().any(|c| c.len() != cycles) {
-        fails.push("a ballast cycle is missing".into());
-    }
-    for (ph, cs) in r.ballast.iter().enumerate() {
-        let mut quiet = vec![Vec::new(); cycles / 16];
-        for (i, y) in cs.iter().enumerate() {
-            if !(y.gate.is_finite() && y.gate >= 0.0) {
-                fails.push(format!("φ{ph} cycle {i}: gate {:e}", y.gate));
-            }
-            if fb.toggles(i as i64 + i64::from(ph < 2)) == 0 {
-                quiet[i / 16].push(y.gate);
-            }
-        }
-        let means: Vec<f64> = quiet
-            .iter()
-            .filter(|q| !q.is_empty())
-            .map(|q| q.iter().sum::<f64>() / q.len() as f64)
-            .collect();
-        for w in means.windows(2) {
-            let tol = 2.0e-16_f64.max(0.5 * w[0].max(w[1]));
-            if (w[1] - w[0]).abs() > tol {
-                fails.push(format!(
-                    "φ{ph}: quiet gate energy moved across a restart ({:.3} → {:.3} fJ, tol {:.3} fJ)",
-                    fj(w[0]),
-                    fj(w[1]),
-                    fj(tol)
-                ));
-            }
-        }
-    }
-    fails
 }
 
 /// η with the loops at the low loop energy.

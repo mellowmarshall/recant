@@ -3,8 +3,8 @@
 //! sign, the block-cal estimate, and the Step 1 / Step 2 GO rules with the
 //! replay of the slow loop's decisions. The cached-store checks:
 //! `bank_slow_block_symtree_g3_cached`.
-use crate::bank_slow_block::{CM, LAW, LOOP};
 use crate::bank_slow_block_symtree_g2_rule::held_by;
+use crate::slow_block_fixtures::{CM, LAW, LOOP};
 use recant_spice::bank::Design;
 use recant_spice::bank_block_cal::{self as bk, Clocks, rot_block_bytes, sin_sum_at};
 use recant_spice::bank_block_cal_run::{self as bcr, NO_EVENS};

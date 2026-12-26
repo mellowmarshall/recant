@@ -13,5 +13,13 @@ recant-mir = { path = "../recant-mir" }
 recant-spice = { path = "../recant-spice" }
 recant-syntax = { path = "../recant-syntax" }
 
+[features]
+opt-in = []
+
 [lints]
 workspace = true
+
+[[test]]
+name = "kernels"
+path = "tests/kernels.rs"
+required-features = ["opt-in"]

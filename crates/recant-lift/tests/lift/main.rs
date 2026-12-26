@@ -178,6 +178,7 @@ mod inv_sbox;
 mod kernels;
 mod key_gen;
 mod limbs;
+#[cfg(feature = "opt-in")]
 mod llvm_as;
 mod locals;
 mod low64;
@@ -218,6 +219,8 @@ mod sha256;
 mod sha256_ir;
 mod shifts;
 mod slices;
+#[cfg(feature = "opt-in")]
+mod slices_bend;
 mod slices_ptr;
 mod stores;
 mod suite_golden;
@@ -225,6 +228,8 @@ mod suite_tests;
 mod tables;
 mod target32;
 mod target32_machines;
+#[cfg(feature = "opt-in")]
+mod target32_machines_live;
 mod thumbv7em;
 #[path = "../support/thumbv7em_ir.rs"]
 mod thumbv7em_ir;

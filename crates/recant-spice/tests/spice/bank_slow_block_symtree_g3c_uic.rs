@@ -9,30 +9,49 @@
 //!   segment 1 read from the store (every run refused), then segment 1 on
 //!   `uic` (run once, after that read: Step 2 reads it), and the parity
 //!   and integrity bars of `uic` segment 1 against the stored one.
-use crate::bank_slow_block::{LAW, LOOP};
+#[cfg(feature = "opt-in")]
 use crate::bank_slow_block_ballast_cal::status;
-use crate::bank_slow_block_symtree_g3::{self as g3, PLAN, SEED, fets, seg_deck};
+#[cfg(feature = "opt-in")]
+use crate::bank_slow_block_symtree_g3::{self as g3, SEED, seg_deck};
 use crate::bank_slow_block_symtree_g3_go::{design, pair};
+#[cfg(feature = "opt-in")]
 use crate::bank_slow_block_uic_parity::parse_end_state;
+#[cfg(feature = "opt-in")]
+use crate::slow_block_fixtures::{GIB, LAW, LOOP};
+use crate::slow_block_fixtures::{PLAN, fets};
 use recant_spice::bank::{Cx, Load, ORDER};
 use recant_spice::bank_ballast::{self as bb, FinBallast};
 use recant_spice::bank_ballast_deck as bbd;
+#[cfg(feature = "opt-in")]
 use recant_spice::bank_card_key::{bench_fingerprint, model_text};
 use recant_spice::bank_cosim::{self as bc, Drive, Split};
-use recant_spice::bank_cosim_coupled::{Banked, cosim_tmax, coupled_deck};
-use recant_spice::bank_cosim_jobs::{Ctx, block_body, set_cells};
-use recant_spice::bank_cosim_rot::{LABEL, covers_slices, segment_chain};
+#[cfg(feature = "opt-in")]
+use recant_spice::bank_cosim_coupled::cosim_tmax;
+use recant_spice::bank_cosim_coupled::{Banked, coupled_deck};
+#[cfg(feature = "opt-in")]
+use recant_spice::bank_cosim_jobs::Ctx;
+use recant_spice::bank_cosim_jobs::{block_body, set_cells};
+use recant_spice::bank_cosim_rot::segment_chain;
+#[cfg(feature = "opt-in")]
+use recant_spice::bank_cosim_rot::{LABEL, covers_slices};
+#[cfg(feature = "opt-in")]
 use recant_spice::bank_g3_pass2b::reading;
+#[cfg(feature = "opt-in")]
 use recant_spice::bank_slow_block::{self as sb, Plant, seam};
-use recant_spice::bank_slow_block_seg::{self as seg, KeySpec, SEGMENT};
+#[cfg(feature = "opt-in")]
+use recant_spice::bank_slow_block_seg::KeySpec;
+use recant_spice::bank_slow_block_seg::{self as seg, SEGMENT};
 use recant_spice::bank_slow_block_uic as uic;
 use recant_spice::bank_trace::Stage;
 use recant_spice::clocks::TICKS;
 use recant_spice::lal2_chain_jobs::wiring;
 use recant_spice::lal2_prefix as px;
 use recant_spice::lal2_wire::Quantile;
+#[cfg(feature = "opt-in")]
 use recant_spice::ngspice;
+#[cfg(feature = "opt-in")]
 use recant_spice::ngspice_budget::{Ledger, check, recording};
+#[cfg(feature = "opt-in")]
 use std::path::PathBuf;
 
 /// The 8 rails of an R-C stand-in block on `d` (the deck's shape only).
@@ -89,6 +108,7 @@ fn gate3c_seg1_deck_passes_uic_check_deck() {
 
 /// The store file of segment `first`'s deck `deck` on `cx` (`uic` keyed
 /// as `use_uic`).
+#[cfg(feature = "opt-in")]
 fn seg_path(cx: &Ctx, (deck, first, use_uic): (&str, usize, bool)) -> PathBuf {
     let (t, b) = (&cx.timing, &cx.bench);
     let model = model_text(b.tools()).unwrap();
@@ -112,12 +132,14 @@ fn seg_path(cx: &Ctx, (deck, first, use_uic): (&str, usize, bool)) -> PathBuf {
 }
 
 /// `x`, asserted finite (a NaN would drop silently under `f64::max`/`>`).
+#[cfg(feature = "opt-in")]
 fn fin(x: f64, what: &str) -> f64 {
     assert!(x.is_finite(), "{what} is not finite: {x}");
     x
 }
 
 /// The max of `it`; every item must be finite.
+#[cfg(feature = "opt-in")]
 fn max_abs(it: impl Iterator<Item = f64>) -> f64 {
     it.fold(0.0, |m, x| m.max(fin(x, "max_abs item")))
 }
@@ -125,6 +147,7 @@ fn max_abs(it: impl Iterator<Item = f64>) -> f64 {
 /// The end-state group of node `n`: `0` the bank's rail and bus nodes
 /// (`bk*`, `l*`), `1` its motional and gyrator resonator nodes (`x*`,
 /// `b*`), `2` the block, `3` the ballast.
+#[cfg(feature = "opt-in")]
 fn group(n: &str, bank: &[String], held: &[String]) -> usize {
     let n_ = n.to_string();
     if bank.contains(&n_) {
@@ -142,6 +165,7 @@ fn group(n: &str, bank: &[String], held: &[String]) -> usize {
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools (Gate 3's store; runs uic segment 1 once)"]
 fn gate3c_uic_complete_seg1_parity() {
@@ -342,7 +366,7 @@ fn gate3c_uic_complete_seg1_parity() {
         s_b.amp_ratio,
         s_b.deg_ratio,
         wall_base / wall,
-        u.segments[1].meta.peak as f64 / g3::GIB
+        u.segments[1].meta.peak as f64 / GIB
     );
     assert!(
         e0.0.is_finite() && e0.0 <= 2e-4,

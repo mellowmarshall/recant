@@ -112,6 +112,7 @@ mod lift_ctpop;
 mod lift_div;
 mod lift_div_bound;
 mod lift_div_effect;
+#[cfg(feature = "opt-in")]
 mod lift_div_sweep;
 mod lift_erase;
 mod lift_euclid;
@@ -137,6 +138,8 @@ mod locals;
 mod long_calls;
 mod low64;
 mod lower;
+#[cfg(feature = "opt-in")]
+mod lower_bend_helpers;
 mod lower_memory;
 mod mac;
 mod mem_reader;

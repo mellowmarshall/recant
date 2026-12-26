@@ -14,10 +14,10 @@
 //! - `gate2_run`: `RECANT_G2_CYCLES` (default 1536) cycles through the store
 //!   `RECANT_G2_STORE` (default `/data/Dev/recant/bank-store-symtree-g2`),
 //!   then the pre-registered decision rule.
-use crate::bank_slow_block::{CM, LAW, LOOP, loop_energy, margin_exits};
-use crate::bank_slow_block_ballast::fj;
+use crate::bank_slow_block::{loop_energy, margin_exits};
 use crate::bank_slow_block_ballast_cal::status;
 use crate::bank_slow_block_symtree_g2_rule::{Outcome, bad, held_by, integrity, verdict};
+use crate::slow_block_fixtures::{CM, LAW, LOOP, PLAN, fets, fj};
 use recant_spice::asap7;
 use recant_spice::bank::Design;
 use recant_spice::bank_ballast::{self as bb, FinBallast};
@@ -43,9 +43,6 @@ pub(crate) const GATE1_STORE: &str = "/data/Dev/recant/symtree-store-752";
 pub(crate) const GATE2_STORE: &str = "/data/Dev/recant/bank-store-symtree-g2";
 /// #752's replicas: #729's 1350 Plain copies at SymTree's φ3 load.
 const REPLICAS: usize = 1539;
-/// The ballast plan's cycles (issue #754 A4: a 1,536-cycle run is the
-/// prefix of a 2,048-cycle one).
-pub(crate) const PLAN: usize = 2048;
 /// The pre-registered seed.
 pub(crate) const SEED: u64 = 0;
 
@@ -167,17 +164,6 @@ pub(crate) fn seg_deck(
         + seg::block_states(&body).len()
         + bbd::ballast_states(rails, fb).len();
     (own, names)
-}
-
-pub(crate) fn fets(deck: &str) -> usize {
-    deck.lines()
-        .map(|l| l.trim_start().to_ascii_lowercase())
-        .filter(|l| !l.starts_with('*') && !l.starts_with('.'))
-        .filter(|l| {
-            l.split_whitespace()
-                .any(|t| t.starts_with("nmos") || t.starts_with("pmos"))
-        })
-        .count()
 }
 
 #[test]

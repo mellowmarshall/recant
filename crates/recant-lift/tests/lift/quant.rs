@@ -146,6 +146,7 @@ fn real_ir_near_misses_are_refused() {
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs Bend 2 (bun); run with --ignored"]
 fn multiplier_runs_on_core_bend() {
@@ -322,6 +323,7 @@ fn requantize_reads_nsw_truncation_and_smax_range() {
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs Bend 2 (bun); run with --ignored"]
 fn requantize_runs_on_core_bend() {

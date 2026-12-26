@@ -23,17 +23,25 @@ mod clang_mem;
 mod clang_support;
 
 use clang_golden::{parse_golden, wrapped_start_and_expect};
-use clang_mem::{assert_inputs_match_golden, check_mem, run_reference};
-use clang_support::{Scratch, compile_native, mask, refused, rv32im_ir};
+#[cfg(feature = "opt-in")]
+use clang_mem::run_reference;
+use clang_mem::{assert_inputs_match_golden, check_mem, mask};
+use clang_support::refused;
+#[cfg(feature = "opt-in")]
+use clang_support::{Scratch, compile_native, rv32im_ir};
 use recant_backend::exec::Outcome;
 use recant_emu::machine::Dir as EmuDir;
+#[cfg(feature = "opt-in")]
 use recant_lift::clang::normalize_ir;
 use recant_lift::clang_golden::parse_inputs;
 use recant_lift::clang_golden_suites::SCALARS_SUITE;
 use recant_lift::{Lifted, lift_clang};
 
+#[cfg(feature = "opt-in")]
 const KERNELS_C: &str = include_str!("data/clang_c99/scalars.c");
+#[cfg(feature = "opt-in")]
 const REFUSED_C: &str = include_str!("data/clang_c99/scalars_refused.c");
+
 const INPUTS: &str = include_str!("data/clang_c99/scalars_inputs.tsv");
 const IR: &str = include_str!("data/clang_c99/scalars_rv32im.ll");
 const GOLDEN: &str = include_str!("data/clang_c99/scalars_golden.tsv");
@@ -130,6 +138,7 @@ fn clang_c99_scalar_pointer_refusals_fail_closed_by_name() {
 /// committed `.ll` fixtures and the golden table, lifts every kernel
 /// forward and backward against the live reference, and checks the
 /// refusals live.
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs clang (host C99 RV32IM parity)"]
 fn live_clang_c99_scalars_match_committed_ir_and_native_c() {

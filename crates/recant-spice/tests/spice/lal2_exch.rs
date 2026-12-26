@@ -23,23 +23,23 @@
 //! with `cargo test --release -p recant-spice --test spice lal2_exch --
 //! --ignored --nocapture --test-threads=1`.
 
+#[cfg(feature = "opt-in")]
 use recant_energy::WORD_BITS;
-use recant_spice::asap7;
-use recant_spice::asap7::Flavor;
-use recant_spice::clocks::Timing;
-use recant_spice::lal2_chain::{Kind, Op, Wave};
-use recant_spice::lal2_chain_jobs::wiring;
-use recant_spice::lal2_deck_record::cells;
-use recant_spice::lal2_exch::{self as x, Column};
-use recant_spice::lal2_exch_10mhz as study;
-use recant_spice::lal2_exch_report as rep;
-use recant_spice::lal2_exch_run::{self as xr, Setup};
-use recant_spice::lal2_prefix::PICKS;
-use recant_spice::lal2_ring as ring;
-use recant_spice::lal2_wire::{Mapping, Quantile, cell_width_um};
-use recant_spice::ngspice;
-use recant_spice::s2lal_cache::Cache;
-use recant_spice::wire::Rc;
+#[cfg(feature = "opt-in")]
+use recant_spice::{asap7, lal2_exch_run::Setup, ngspice, s2lal_cache::Cache};
+use recant_spice::{
+    asap7::Flavor,
+    clocks::Timing,
+    lal2_chain::{Kind, Op, Wave},
+    lal2_chain_jobs::wiring,
+    lal2_deck_record::cells,
+    lal2_exch::{self as x, Column},
+    lal2_exch_10mhz as study, lal2_exch_report as rep, lal2_exch_run as xr,
+    lal2_prefix::PICKS,
+    lal2_ring as ring,
+    lal2_wire::{Mapping, Quantile, cell_width_um},
+    wire::Rc,
+};
 
 fn t10() -> Timing {
     Timing::new(PICKS[0].vdd, PICKS[0].ramp)
@@ -321,6 +321,7 @@ fn exch_sub_column_decks_are_all_real_with_wired_lines() {
     );
 }
 
+#[cfg(feature = "opt-in")]
 fn env_or<T: std::str::FromStr>(k: &str, d: T) -> T {
     std::env::var(k)
         .ok()
@@ -328,6 +329,7 @@ fn env_or<T: std::str::FromStr>(k: &str, d: T) -> T {
         .unwrap_or(d)
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools (scripts/spice/setup.sh)"]
 fn exch_column_real_runs() {
@@ -424,8 +426,10 @@ fn exch_column_real_runs() {
 /// ring hold and held bit with column share (own, delivered each), and
 /// the word EXCH price at `ETAS[1]` (`0.9836` since #743; `0.9837` in
 /// #736; low r, high r), pJ.
+#[cfg(feature = "opt-in")]
 type Pin = (&'static str, [f64; 6], [f64; 2]);
 
+#[cfg(feature = "opt-in")]
 const PINS: [Pin; 7] = [
     (
         "N8/10MHz/median/x4",
@@ -466,6 +470,7 @@ const PINS: [Pin; 7] = [
 
 /// Check point `p`'s figures `f` against its pin, and for the cheapest
 /// functional point (N8, median, 4 fins) its same-clock-pick `M`.
+#[cfg(feature = "opt-in")]
 fn pin_10mhz(p: &xr::Point, f: &xr::Figures, pin: &Pin) {
     use recant_spice::lal2_exch_m::{CRC32, SHA256};
     assert!(f.functional, "{}: no longer functional", pin.0);
@@ -517,13 +522,16 @@ fn pin_10mhz(p: &xr::Point, f: &xr::Figures, pin: &Pin) {
 
 /// The real rings per column run: all 31 of the shortest; 31 of the
 /// taller ones, whose other rows keep every device on the lines.
+#[cfg(feature = "opt-in")]
 const REAL_CAP: usize = 31;
 
 /// The points also run with 4-fin line drivers.
+#[cfg(feature = "opt-in")]
 const DRIVEN: [&str; 3] = ["N31/1MHz/median", "N31/10MHz/median", "N64/1MHz/median"];
 
 /// The measured verdicts (functional or not), MSIGaming 2026-11-23
 /// (#730 and #736).
+#[cfg(feature = "opt-in")]
 const MEASURED: [(&str, bool); 29] = [
     ("N31/10MHz/median", false),
     ("N31/10MHz/p90", false),

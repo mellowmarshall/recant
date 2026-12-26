@@ -329,5 +329,4 @@ Baseline measurement from #557/#574:
 - **Tests that ask the shared cache nothing** (each run alone, #574): the
   6 `cache` tests, `two64_whole::an_undecided_case_leaves_the_claim_undecided`
   and `backend_split::undecided_premises_leave_the_claim_undecided` use a
-  cache of their own, as meant; `gaps::opt_in_gaps_undecided_claims_stay_undecided`
-  checks no claim, because its list `UNDECIDED` is empty.
+  cache of their own, as meant.

@@ -13,7 +13,7 @@ mod fixture;
 
 use crate::support::{demangled, gaps_ir, gaps_lifted as lifted, prove, solved, z3};
 use recant_lift::{Lifted, Unrolled};
-use recant_smt::cert::{self, Certificate, Claim, LiftError, Outcome};
+use recant_smt::cert::{self, Certificate, LiftError, Outcome};
 use recant_smt::model::{Response, Val, responses};
 use recant_smt::smtlib::{Script, eq, lit};
 use recant_smt::{llvm_ir, llvm_walk, sim_backend, sim_lift};
@@ -178,15 +178,6 @@ fn llvm_reading_of_the_new_operators_agrees_with_native_code() {
     }
 }
 
-/// The claims Z3 decides in neither form within its limits, by function
-/// and simulation claim. `ops_divide`'s lift: a 32-bit and a 16-bit
-/// restoring division by a run-time divisor against `bvurem`/`bvudiv`
-/// (alone, at 12 bits it takes Z3 15 s, at 14 bits more than 50 s).
-/// (`ops_divide8`'s backend proves since its statements' code runs as
-/// their checked effect, #170.) Each stays here only while it is
-/// undecided: the test fails if one is refuted, or proves.
-const UNDECIDED: &[(&str, Claim)] = &[];
-
 /// The fixture's wrong bound guess (`a_wrong_bound_guess_is_refuted`).
 const WRONG: &str = "gaps::wrong_bound";
 
@@ -287,41 +278,18 @@ fn proved(z3: &recant_smt::solver::Z3, c: &Certificate) -> bool {
 /// then run only where it can help (#196); its cross-check of the
 /// simulation form is the audit run's
 /// (`backend_audit::gaps_whole_run_backend_certificates_agree_with_the_simulation_forms`).
-/// The [`UNDECIDED`] ones are
-/// only checked to exist here (`opt_in_gaps_undecided_claims_stay_undecided`
-/// runs them).
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn gaps_lift_and_backend_certificates() {
-    gaps_claims(false);
-}
-
-/// The [`UNDECIDED`] claims of the fixture, run (#170): each stays
-/// undecided in both forms, and none is refuted. Opt-in, named as such
-/// (the solver suite skips `opt_in_`): an undecided query need not stop at
-/// its rlimit; it runs under the hang guard.
-#[test]
-#[ignore = "audit: the fixture's undecided claims, run under the hang guard"]
-fn opt_in_gaps_undecided_claims_stay_undecided() {
-    gaps_claims(true);
-}
-
-/// The fixture's claims: every one but the [`UNDECIDED`] ones, which are
-/// only counted (`only_undecided` false), or only those (true).
-fn gaps_claims(only_undecided: bool) {
     let z3 = z3();
-    // the functions at once (#194), each one's claims in order
     let one = |(sym, f, l): &(String, recant_smt::llvm_ir::Func, Lifted)| {
-        let (mut done, mut undecided) = (0, Vec::new());
         let what = demangled(sym);
         if what == WRONG {
-            return (0, Vec::new());
+            return 0;
         }
         let c = l.checked().expect("checked");
         let p = recant_backend::compile(&c).unwrap_or_else(|e| panic!("{what}: {e}"));
         let free = l.headers.is_empty();
-        // the lift by the structural check, loops included (#180); the
-        // whole-function and `lift-sim` forms are the audit's
         let wholes: [Option<Certificate>; 3] = match free {
             true => [
                 None,
@@ -335,49 +303,19 @@ fn gaps_claims(only_undecided: bool) {
             sim_backend::backend(&c, &p, &what).unwrap_or_else(|e| panic!("{what}: {e}")),
             sim_backend::backend_back(&c, &p, &what).unwrap_or_else(|e| panic!("{what}: {e}")),
         ];
-        // each claim with whether it is listed UNDECIDED
-        let forms: Vec<(&Option<Certificate>, &Certificate, bool)> = (wholes.iter().zip(&sims))
-            .map(|(w, s)| {
-                let listed = UNDECIDED.iter().any(|(n, k)| *n == what && *k == s.claim);
-                (w, s, listed)
-            })
-            .collect();
-        // the three claims at once too (#218), read in order
-        let tried = recant_smt::cert_par::each(&forms, |(w, s, listed)| {
-            // the listed ones run only in the opt-in test, the rest only here;
-            // the simulation form first (#196): the whole-run form can help
-            // only where it is not proved, and is tried only there
-            (*listed == only_undecided)
-                .then(|| proved(&z3, s) || w.as_ref().is_some_and(|w| proved(&z3, w)))
+        let forms: Vec<(&Option<Certificate>, &Certificate)> = wholes.iter().zip(&sims).collect();
+        let tried = recant_smt::cert_par::each(&forms, |(w, s)| {
+            proved(&z3, s) || w.as_ref().is_some_and(|w| proved(&z3, w))
         });
-        for ((_, s, listed), ok) in forms.iter().zip(tried) {
-            let listed = *listed;
-            let Some(ok) = ok else {
-                if listed {
-                    undecided.push(format!("{what} {:?}", s.claim));
-                }
-                continue;
-            };
-            match (ok, listed) {
-                (true, false) => done += 1,
-                (false, true) => undecided.push(format!("{what} {:?}", s.claim)),
-                (true, true) => panic!("{what} {:?} proves now: take it off UNDECIDED", s.claim),
-                (false, false) => panic!("{what} {:?}: neither form proved", s.claim),
-            }
+        let mut done = 0;
+        for ((_, s), ok) in forms.iter().zip(tried) {
+            assert!(ok, "{what} {:?}: neither form proved", s.claim);
+            done += 1;
         }
-        (done, undecided)
+        done
     };
-    let (mut done, mut undecided) = (0, Vec::new());
-    for (d, u) in recant_smt::cert_par::each(&lifted(), one) {
-        done += d;
-        undecided.extend(u);
-    }
-    assert_eq!(
-        undecided.len(),
-        UNDECIDED.len(),
-        "every listed claim exists"
-    );
-    println!("gaps: {done} claims proved; undecided: {undecided:?}");
+    let done: usize = recant_smt::cert_par::each(&lifted(), one).into_iter().sum();
+    println!("gaps: {done} claims proved");
 }
 
 /// Two arguments of a fixture function.

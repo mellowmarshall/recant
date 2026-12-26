@@ -59,5 +59,8 @@ recant-workloads = { path = "../recant-workloads" }
 recant-lift-kernels = { path = "../recant-lift-kernels" }
 recant-meter-budgets = { path = "../recant-meter-budgets" }
 
+[features]
+opt-in = []
+
 [lints]
 workspace = true

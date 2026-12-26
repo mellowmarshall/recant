@@ -17,5 +17,8 @@ recant-ast = { path = "../recant-ast" }
 recant-meter-budgets = { path = "../recant-meter-budgets" }
 recant-syntax = { path = "../recant-syntax" }
 
+[features]
+opt-in = []
+
 [lints]
 workspace = true

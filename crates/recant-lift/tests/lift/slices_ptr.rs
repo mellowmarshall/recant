@@ -425,6 +425,7 @@ fn outside_min_refuses_wrapping_add_on_i32_and_narrow_widths() {
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs Bend 2 (bun); run with --ignored"]
 fn adler32_slices_run_on_core_bend() {

@@ -3,43 +3,24 @@
 //! even-ripple immunity, non-breaking `CornerEvenPolicy`), Part 2 (real-`C_stage`
 //! + `±15%` BEOL `τ` LUT closure), and Part 3 (`125 °C` hot closure completion).
 
+#[cfg(feature = "opt-in")]
 use crate::bank_anchor_block_586::{finish_audit, store_root_env};
 use recant_spice::{
     asap7::Flavor,
     bank::Cx,
     bank_anchor as ba, bank_card_key as bck,
     bank_corner_beol_lut::{BeolState, LutSpec},
-    bank_corner_beol_lut_pins::{assert_part2_live_beol, verify_part2_deterministic},
-    bank_corner_beol_lut_run::{live_beol_matrix, run_live_beol_cases},
-    bank_corner_even_policy::{
-        CORNER_EVEN_POLICY, CornerEvenEvidence, antipodal_odd_sample, check_corner_even_admissible,
-        scale_phasors,
-    },
-    bank_corner_even_signoff::{
-        MULTI_SEED_EVEN_SPECS, extract_worst_even_phasors, run_even_cancellation_and_multiseed,
-    },
-    bank_corner_even_signoff_pins::{
-        assert_part1_cancel, assert_part1_live_even_slow, assert_part1_multiseed,
-        assert_part1_ripple_model, pinned_worst_even_cx,
-    },
-    bank_corner_even_slow_run::{
-        live_even_slow_matrix, run_even_ripple_model_sweeps, run_live_even_slow_cases,
-    },
-    bank_corner_evens::measure_corner_c_stage,
-    bank_corner_evens_pins::assert_part3a_c_stage,
+    bank_corner_beol_lut_run::live_beol_matrix,
+    bank_corner_even_policy::{CORNER_EVEN_POLICY, antipodal_odd_sample, scale_phasors},
+    bank_corner_even_signoff::MULTI_SEED_EVEN_SPECS,
+    bank_corner_even_signoff_pins::pinned_worst_even_cx,
+    bank_corner_even_slow_run::live_even_slow_matrix,
     bank_corner_hot::{K3_SUBPCT_PROBES, LOOP_SIG05, SCHED_060_HOT, design_at},
     bank_corner_hot_signoff::{DERATED_SS_SPECS, OFFSET_GRID_V, SIGMA_ABL_V, true_k3_corner_sets},
-    bank_corner_hot_signoff_pins::{
-        assert_part3_live_hot, assert_part3_ss_derated, verify_part3_deterministic,
-    },
-    bank_corner_hot_signoff_run::{
-        live_hot_signoff_matrix, run_live_hot_signoff_cases, run_ss_1mhz_derating,
-    },
+    bank_corner_hot_signoff_run::live_hot_signoff_matrix,
     bank_corner_margins::FINE_STEP,
-    bank_corner_margins_pins::PINNED_CORNER_SETS,
     bank_corner_real_trap::EXTREME_CORNERS,
-    bank_corner_relock::{LOOP, design_for_tau, measure_corner_taus, model_seed, turned_law},
-    bank_corner_relock_pins::assert_part3a_taus,
+    bank_corner_relock::{LOOP, design_for_tau, model_seed, turned_law},
     bank_corner_signoff_model::{FastTables, fast_model_run_even},
     bank_corner_trim::LogTauLut,
     bank_cosim as bc,
@@ -48,20 +29,46 @@ use recant_spice::{
     bank_slow_run::{CASES, Plant},
     bank_slow_segment as seg, lal2_prefix as px,
     lal2_sweep::CELL,
-    ngspice,
-    ngspice_budget::{Ledger, check as check_budget},
     steady_key, steady_margins as sm,
     vdd_flavor::Cond,
 };
+#[cfg(feature = "opt-in")]
+use recant_spice::{
+    bank_corner_beol_lut_pins::{assert_part2_live_beol, verify_part2_deterministic},
+    bank_corner_beol_lut_run::run_live_beol_cases,
+    bank_corner_even_policy::{CornerEvenEvidence, check_corner_even_admissible},
+    bank_corner_even_signoff::{extract_worst_even_phasors, run_even_cancellation_and_multiseed},
+    bank_corner_even_signoff_pins::{
+        assert_part1_cancel, assert_part1_live_even_slow, assert_part1_multiseed,
+        assert_part1_ripple_model,
+    },
+    bank_corner_even_slow_run::{run_even_ripple_model_sweeps, run_live_even_slow_cases},
+    bank_corner_evens::measure_corner_c_stage,
+    bank_corner_evens_pins::assert_part3a_c_stage,
+    bank_corner_hot_signoff_pins::{
+        assert_part3_live_hot, assert_part3_ss_derated, verify_part3_deterministic,
+    },
+    bank_corner_hot_signoff_run::{run_live_hot_signoff_cases, run_ss_1mhz_derating},
+    bank_corner_margins_pins::PINNED_CORNER_SETS,
+    bank_corner_relock::measure_corner_taus,
+    bank_corner_relock_pins::assert_part3a_taus,
+    ngspice,
+    ngspice_budget::{Ledger, check as check_budget},
+};
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(feature = "opt-in")]
+use std::path::PathBuf;
 
+#[cfg(feature = "opt-in")]
 const STORE_VAR: &str = "RECANT_CORNER_SIGNOFF_STORE";
 
+#[cfg(feature = "opt-in")]
 fn store_root() -> PathBuf {
     store_root_env(STORE_VAR)
 }
 
+#[cfg(feature = "opt-in")]
 fn run_part1(root: &Path, ledger: &Ledger) {
     let taus = measure_corner_taus(root).unwrap();
     assert_part3a_taus(&taus);
@@ -108,6 +115,7 @@ fn run_part1(root: &Path, ledger: &Ledger) {
     }
 }
 
+#[cfg(feature = "opt-in")]
 fn run_part2(root: &Path) {
     let taus = measure_corner_taus(root).unwrap();
     assert_part3a_taus(&taus);
@@ -120,6 +128,7 @@ fn run_part2(root: &Path) {
     verify_part2_deterministic(&taus, &cstage, 12);
 }
 
+#[cfg(feature = "opt-in")]
 fn run_part3(root: &Path, ledger: &Ledger) {
     let taus = measure_corner_taus(root).unwrap();
     assert_part3a_taus(&taus);
@@ -361,7 +370,9 @@ fn bank_corner_signoff_586_store_keys_distinct() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "needs the ASAP7 SPICE tools: offline store replay"]
 fn bank_corner_signoff_586_store_replay() {
     let Some(root) = std::env::var_os(STORE_VAR)
         .filter(|v| !v.is_empty())
@@ -386,6 +397,7 @@ fn bank_corner_signoff_586_store_replay() {
     finish_audit("bank_corner_signoff_586_store_replay", &ledger, audit0);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools: ngspice 45.2 (issue #1601 Part 1 corner even cancellation, multi-seed block, and slow-loop ripple)"]
 fn corner_signoff_part1_live() {
@@ -394,6 +406,7 @@ fn corner_signoff_part1_live() {
     finish_audit("corner_signoff_part1_live", &ledger, audit0);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools: ngspice 45.2 (issue #1601 Part 2 real-C_stage BEOL tau LUT closure)"]
 fn corner_signoff_part2_live() {
@@ -402,6 +415,7 @@ fn corner_signoff_part2_live() {
     finish_audit("corner_signoff_part2_live", &ledger, audit0);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools: ngspice 45.2 (issue #1601 Part 3 hot 125 C true-k3, deadband ablation, and SS/FF 1 MHz derating)"]
 fn corner_signoff_part3_live() {

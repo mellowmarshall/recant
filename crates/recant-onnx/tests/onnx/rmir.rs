@@ -5,6 +5,7 @@
 //! NullZero.
 
 use crate::{CHAIN_ORT, DIGITS_ORT, Row, TIE_ORT, chain, conv_tie, digits, pools, rows, tie};
+#[cfg(feature = "opt-in")]
 use recant_ast::corebend::{Exec, exec_all};
 use recant_ast::runs::{DEFAULT_BUDGET, DEFAULT_FUEL, MEMORY, Outcome, runs};
 use recant_backend::exec::Outcome as Pisa;
@@ -288,6 +289,7 @@ fn tier2_run_lines_pass_on_rmir_and_pisa_t() {
 /// The tie program's run lines on core.bend's own `exec` (Bend 2), forward
 /// and then the inverse back to the start. (The digits program's terms
 /// pass Bend's bracket-depth limit, `corebend`.)
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs Bend 2 (bun); run with --ignored"]
 fn tie_run_lines_hold_on_core_bend() {

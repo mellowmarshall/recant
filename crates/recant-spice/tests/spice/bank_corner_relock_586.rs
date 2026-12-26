@@ -2,33 +2,39 @@
 //! block admissibility, and corner stage `τ(cond)` + slow-loop relock/hold
 //! (`SS`/`FF` × `{−40, 125 °C}`) on `10 MHz SRAM 0.70 V` and `1 MHz SRAM 0.60 V`.
 
+#[cfg(feature = "opt-in")]
 use crate::bank_anchor_block_586::{finish_audit, store_root_env};
 use recant_spice::{
     bank_anchor as ba,
-    bank_corner_block::{CornerBlockRow, run_corner_block_admissibility},
     bank_corner_g::BOUNDING_CORNERS,
-    bank_corner_margins::{CornerMarginRow, LABELS, fmt_set, run_corner_margins},
     bank_corner_margins_pins as mp,
     bank_corner_real_trap::EXTREME_CORNERS,
-    bank_corner_relock::{
-        UNSEEN_SEEDS, bounding_cases, corner_device, design_for_tau, measure_corner_taus,
-        sweep_corner_model,
-    },
+    bank_corner_relock::{UNSEEN_SEEDS, bounding_cases},
     bank_corner_relock_pins as rp,
-    bank_corner_relock_run::{live_relock_matrix, run_live_relock_cases},
-    bank_margins as ms,
+    bank_corner_relock_run::live_relock_matrix,
     bank_trace::Stage,
-    ngspice,
+};
+#[cfg(feature = "opt-in")]
+use recant_spice::{
+    bank_corner_block::{CornerBlockRow, run_corner_block_admissibility},
+    bank_corner_margins::{CornerMarginRow, LABELS, fmt_set, run_corner_margins},
+    bank_corner_relock::{corner_device, design_for_tau, measure_corner_taus, sweep_corner_model},
+    bank_corner_relock_run::run_live_relock_cases,
+    bank_margins as ms, ngspice,
     ngspice_budget::{Ledger, check as check_budget},
 };
+#[cfg(feature = "opt-in")]
 use std::path::{Path, PathBuf};
 
+#[cfg(feature = "opt-in")]
 const STORE_VAR: &str = "RECANT_CORNER_RELOCK_STORE";
 
+#[cfg(feature = "opt-in")]
 fn store_root() -> PathBuf {
     store_root_env(STORE_VAR)
 }
 
+#[cfg(feature = "opt-in")]
 fn csets_from_rows(mrows: &[Vec<CornerMarginRow>; 2]) -> [[ms::Set; 4]; 2] {
     [
         std::array::from_fn(|ci| mrows[0][ci].set),
@@ -36,6 +42,7 @@ fn csets_from_rows(mrows: &[Vec<CornerMarginRow>; 2]) -> [[ms::Set; 4]; 2] {
     ]
 }
 
+#[cfg(feature = "opt-in")]
 fn verify_part1(root: &Path, ledger: &Ledger) -> [Vec<CornerMarginRow>; 2] {
     let rows = run_corner_margins(root, ledger, true);
     for (pick, rvec) in rows.iter().enumerate() {
@@ -75,6 +82,7 @@ fn verify_part1(root: &Path, ledger: &Ledger) -> [Vec<CornerMarginRow>; 2] {
     rows
 }
 
+#[cfg(feature = "opt-in")]
 fn verify_part2(
     root: &Path,
     csets: &[[ms::Set; 4]; 2],
@@ -114,6 +122,7 @@ fn verify_part2(
     rows
 }
 
+#[cfg(feature = "opt-in")]
 fn verify_part3ab(
     root: &Path,
     csets: &[[ms::Set; 4]; 2],
@@ -236,6 +245,7 @@ fn verify_part3ab(
     taus
 }
 
+#[cfg(feature = "opt-in")]
 fn verify_part3c(
     root: &Path,
     taus: &[[recant_spice::bank_corner_relock::CornerTau; 5]; 2],
@@ -290,7 +300,9 @@ fn bank_corner_relock_586_unit_invariants() {
     assert!(stage.tau > 5e-12 && stage.tau < 15e-12);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "needs the ASAP7 SPICE tools: offline store replay"]
 fn bank_corner_relock_586_store_replay() {
     let Some(root) = std::env::var_os(STORE_VAR)
         .filter(|v| !v.is_empty())
@@ -320,6 +332,7 @@ fn bank_corner_relock_586_store_replay() {
     finish_audit("bank_corner_relock_586_store_replay", &ledger, audit0);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools: ngspice 45.2 (issue #1537 Part 1 steady corner harmonic margins)"]
 fn corner_steady_harmonic_margins() {
@@ -328,6 +341,7 @@ fn corner_steady_harmonic_margins() {
     finish_audit("corner_steady_harmonic_margins", &ledger, audit0);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools: ngspice 45.2 (issue #1537 Part 2 corner 8-phase block admissibility)"]
 fn corner_block_admissibility() {
@@ -338,6 +352,7 @@ fn corner_block_admissibility() {
     finish_audit("corner_block_admissibility", &ledger, audit0);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools: ngspice 45.2 (issue #1537 Part 3 corner tau and envelope model sweeps)"]
 fn corner_tau_and_model_sweeps() {
@@ -348,6 +363,7 @@ fn corner_tau_and_model_sweeps() {
     finish_audit("corner_tau_and_model_sweeps", &ledger, audit0);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools: ngspice 45.2 (issue #1537 Part 3 live ngspice slow-loop validation)"]
 fn corner_slow_loop_live_validation() {

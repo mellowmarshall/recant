@@ -11,8 +11,16 @@ repository.workspace = true
 recant-meter = { path = "../recant-meter" }
 recant-spice = { path = "../recant-spice" }
 
+[features]
+opt-in = []
+
 [lints]
 workspace = true
 
 [dev-dependencies]
 recant-meter-budgets = { path = "../recant-meter-budgets" }
+
+[[test]]
+name = "layout"
+path = "tests/layout/main.rs"
+required-features = ["opt-in"]

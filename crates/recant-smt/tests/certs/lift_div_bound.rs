@@ -279,11 +279,13 @@ fn a_chain_the_checkers_bound_does_not_cover_is_refused() {
 
 /// A cold cache of its own per test (`tag`), deleted on drop so parallel
 /// tests never collide and no temp directory is left behind.
+#[cfg(feature = "opt-in")]
 struct ColdCache {
     cache: Cache,
     dir: std::path::PathBuf,
 }
 
+#[cfg(feature = "opt-in")]
 impl ColdCache {
     fn new(tag: &str) -> Self {
         let dir = std::env::temp_dir().join(format!("recant-797-{tag}-{}", std::process::id()));
@@ -293,6 +295,7 @@ impl ColdCache {
     }
 }
 
+#[cfg(feature = "opt-in")]
 impl Drop for ColdCache {
     fn drop(&mut self) {
         std::fs::remove_dir_all(&self.dir).ok();
@@ -363,6 +366,7 @@ fn shorter_chains_are_certified_from_a_cold_cache() {
 
 /// Opt-in cold-cache Z3 proof of `adler32::checksum` at capacity 43 (1
 /// step per `% 65521`, 82 `lift-struct` lemmas, 128 effects, ~298 s).
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "audit: cold-cache Z3 proof of adler32::checksum at cap 43 (~298 s)"]
 fn opt_in_adler32_checksum_cap43_is_certified_from_a_cold_cache() {

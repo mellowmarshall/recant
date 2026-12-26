@@ -220,6 +220,7 @@ fn near_misses_of_the_index_rules_are_refused() {
 /// model's end, gives the same stores as the R-MIR interpreter, the
 /// backend and the emulator (`check`). Run it with `cargo test -p
 /// recant-lift --test tables -- --ignored core_bend`.
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "needs Bend 2 (bun); run with --ignored"]
 fn crc32_table_block_runs_on_core_bend() {

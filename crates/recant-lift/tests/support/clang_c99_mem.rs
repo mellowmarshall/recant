@@ -3,11 +3,18 @@
 
 use super::clang_golden::{GoldenRow, wrapped_start_and_expect};
 use recant_lift::Lifted;
-use recant_lift::clang_golden::{InputRow, exec_harness, parse_hex_words};
+use recant_lift::clang_golden::InputRow;
+#[cfg(feature = "opt-in")]
+use recant_lift::clang_golden::{exec_harness, parse_hex_words};
 use recant_lift::wrap::FUEL;
 use recant_mir::interp::run;
 use recant_mir::ir::Dir;
+#[cfg(feature = "opt-in")]
 use std::path::Path;
+
+pub fn mask(v: u32, w: u32) -> u32 {
+    if w >= 32 { v } else { v & ((1 << w) - 1) }
+}
 
 /// Run lifted pointer/memory kernel `l` forward and backward in
 /// `recant_mir::interp`, verifying scalar outputs, updated memory words, and
@@ -42,6 +49,7 @@ pub fn assert_inputs_match_golden(inputs: &[InputRow], golden: &[GoldenRow]) {
 
 /// Run the compiled C99 native reference binary on every authoritative `InputRow`
 /// via the single-source [`exec_harness`] runner.
+#[cfg(feature = "opt-in")]
 pub fn run_reference(exe: &Path, rows: &[InputRow], width: usize) -> Vec<(Vec<u32>, Vec<u32>)> {
     exec_harness(exe, rows, width)
         .expect("reference exe")

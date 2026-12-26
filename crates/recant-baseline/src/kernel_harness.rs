@@ -275,7 +275,7 @@ pub(crate) fn validate_checked_params(
                 )
             });
         }
-        if !crate::kernel::symbol_matches_target(cf.symbol(), path, is_extern) {
+        if !crate::kernel_sym::symbol_matches_target(cf.symbol(), path, is_extern, CRATE) {
             return Err(format!(
                 "checked fields for `{}` do not match call target `{path}`",
                 cf.symbol()

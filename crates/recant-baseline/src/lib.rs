@@ -64,6 +64,10 @@ pub mod flow_sim;
 pub mod glitch;
 pub mod kernel;
 pub mod kernel_harness;
+mod kernel_ir;
+mod kernel_ir_spine;
+mod kernel_rv32;
+mod kernel_sym;
 pub mod markdown;
 #[path = "../firmware/src/memory_map.rs"]
 pub mod memory_map;

@@ -10,6 +10,8 @@
 
 pub mod advantage;
 pub mod ballast;
+pub mod co_sim_3d;
+pub mod co_sim_3d_report;
 pub mod delivery;
 pub mod harmonic;
 pub mod optical_budget;
@@ -23,6 +25,7 @@ pub mod presets;
 pub mod presets_asap7;
 pub mod presets_tgate;
 pub mod ramp;
+mod report;
 pub mod retune;
 pub mod rtwo_ring;
 pub mod rtwo_wdm_report;

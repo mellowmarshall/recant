@@ -24,6 +24,12 @@ fn deterministic_sweeps_and_matching_report_rows() {
     for (index, p) in report.rtwo.iter().enumerate() {
         assert_eq!(p.imbalance, [0.0, 0.02, 0.07, 0.15, 0.35, 0.55][index]);
         assert!(json.contains(&format!("\"eta_rtwo\":{:?}", p.metrics.eta_rtwo)));
+        assert!(json.contains(&format!("\"q_ohmic\":{:?}", p.metrics.q_ohmic.unwrap())));
+        assert!(json.contains(&format!("\"eta_ohmic\":{:?}", p.metrics.eta_ohmic)));
+        assert!(json.contains(&format!(
+            "\"bragg_attenuation_half\":{:?}",
+            p.metrics.bragg_attenuation_half
+        )));
         assert!(rows[index].ends_with(&format!(" {:.6} |", p.metrics.eta_rtwo)));
     }
     for (i, point) in report.wdm.iter().enumerate() {

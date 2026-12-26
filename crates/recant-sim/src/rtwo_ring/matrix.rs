@@ -5,7 +5,7 @@
 use super::{RtwoConfig, TapLoad};
 use crate::photonic::Complex;
 
-fn div(x: Complex, y: Complex) -> Complex {
+pub(super) fn div(x: Complex, y: Complex) -> Complex {
     crate::delivery::div(x.into(), y.into()).into()
 }
 
@@ -31,11 +31,20 @@ pub(super) struct Matrix {
 }
 
 impl Matrix {
-    pub fn segment(cfg: &RtwoConfig, omega: f64) -> Result<Self, &'static str> {
+    pub fn line(cfg: &RtwoConfig, omega: f64) -> (Complex, Complex) {
         let z = Complex::new(cfg.r_per_m, omega * cfg.l_per_m);
         let y = Complex::new(cfg.g_per_m, omega * cfg.c_per_m);
         let p = sqrt(z * y).scale(cfg.segment_m);
         let z0 = sqrt(div(z, y));
+        (p, z0)
+    }
+
+    pub fn segment(cfg: &RtwoConfig, omega: f64) -> Result<Self, &'static str> {
+        let (p, z0) = Self::line(cfg, omega);
+        Self::propagate(p, z0)
+    }
+
+    pub fn propagate(p: Complex, z0: Complex) -> Result<Self, &'static str> {
         let (sin, cos) = p.im.sin_cos();
         let (sh, ch) = (p.re.sinh(), p.re.cosh());
         let a = Complex::new(ch * cos, sh * sin);

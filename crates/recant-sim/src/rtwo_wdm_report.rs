@@ -1,13 +1,13 @@
 //! Fixed-order RFC 8259 and Markdown views of the same RTWO and WDM sweeps.
 
+use crate::report::{Format, json_text, markdown_text};
 use crate::rtwo_ring::{RtwoPoint, sweep_rtwo_imbalance};
 use crate::wdm_link::{WdmPoint, sweep_wdm_link};
-use std::fmt::Write;
 
 /// Model boundary for every reported quantity.
 pub const PROVENANCE: &str = "[I] UNCALIBRATED analytical RTWO and Kerr microcomb WDM estimates";
 /// Version of the four ordered tables.
-pub const SCHEMA_VERSION: &str = "1.0.0";
+pub const SCHEMA_VERSION: &str = "1.1.0";
 
 /// One reproducible set of sweeps, with an optional caller-supplied caption.
 #[derive(Clone, Debug, PartialEq)]
@@ -29,118 +29,6 @@ pub fn rtwo_wdm_report(title: &str) -> Result<RtwoWdmReport, &'static str> {
     })
 }
 
-fn json_text(text: &str) -> String {
-    let mut out = String::from("\"");
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\0'..='\x1f' => {
-                let _ = write!(out, "\\u{:04x}", c as u32);
-            }
-            _ => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
-
-fn markdown_text(text: &str) -> String {
-    let mut out = String::new();
-    for c in text.chars() {
-        if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') {
-            let _ = write!(out, "\\u{{{:x}}}", c as u32);
-        } else if c.is_ascii_punctuation() {
-            let _ = write!(out, "&#{};", c as u32);
-        } else {
-            out.push(c);
-        }
-    }
-    out
-}
-
-#[derive(Clone, Copy)]
-enum Format {
-    Json,
-    Markdown,
-}
-
-type Field = (&'static str, &'static str, Option<f64>);
-
-impl Format {
-    fn table<const N: usize>(
-        self,
-        out: &mut String,
-        key: &str,
-        heading: &str,
-        rows: impl Iterator<Item = [Field; N]>,
-    ) {
-        match self {
-            Self::Json => {
-                let _ = write!(out, ",\"{key}\":[");
-            }
-            Self::Markdown => {
-                let _ = writeln!(out, "\n## {heading}\n");
-            }
-        }
-        for (index, row) in rows.enumerate() {
-            match self {
-                Self::Json => {
-                    if index > 0 {
-                        out.push(',');
-                    }
-                    out.push('{');
-                }
-                Self::Markdown => {
-                    if index == 0 {
-                        out.push('|');
-                        for (_, label, _) in row {
-                            let _ = write!(out, " {label} |");
-                        }
-                        let _ = writeln!(out, "\n|{}", "---:|".repeat(N));
-                    }
-                    out.push('|');
-                }
-            }
-            for (j, (name, _, value)) in row.into_iter().enumerate() {
-                let finite = value.filter(|v| v.is_finite());
-                match self {
-                    Self::Json => {
-                        if j > 0 {
-                            out.push(',');
-                        }
-                        let _ = write!(out, "\"{name}\":");
-                        if let Some(v) = finite {
-                            let _ = write!(out, "{v:?}");
-                        } else {
-                            out.push_str("null");
-                        }
-                    }
-                    Self::Markdown => match finite {
-                        None => out.push_str(" — |"),
-                        Some(v) if v.fract() == 0.0 && v.abs() < 1e5 => {
-                            let _ = write!(out, " {v:.0} |");
-                        }
-                        Some(v) if (1e-3..1e5).contains(&v.abs()) => {
-                            let _ = write!(out, " {v:.6} |");
-                        }
-                        Some(v) => {
-                            let _ = write!(out, " {v:.6e} |");
-                        }
-                    },
-                }
-            }
-            out.push(match self {
-                Self::Json => '}',
-                Self::Markdown => '\n',
-            });
-        }
-        if matches!(self, Self::Json) {
-            out.push(']');
-        }
-    }
-}
-
 impl RtwoWdmReport {
     /// Round-trip finite numbers. Absent crossings, unbounded Q or non-finite
     /// values in edited reports become null.
@@ -157,7 +45,7 @@ impl RtwoWdmReport {
     /// Human-readable summary, with missing or non-finite entries marked by a dash.
     pub fn to_markdown(&self) -> String {
         let mut out = format!(
-            "# {}\n\n{PROVENANCE} · schema {SCHEMA_VERSION}\n\nFixed-pump equality is an energy comparison. A negative margin misses the target BER. The last two lengths use the minimum pump for that BER.\n",
+            "# {}\n\n{PROVENANCE} · schema {SCHEMA_VERSION}\n\nThe fraction m moves capacitance from tap one to tap zero. Ohmic Q uses stored energy and heat. Floquet Q also reflects back-scattering. Fixed-pump equality is an energy comparison. A negative margin misses the target BER. The last two lengths use the minimum pump for that BER.\n",
             markdown_text(&self.title)
         );
         self.tables(Format::Markdown, &mut out);
@@ -187,9 +75,28 @@ impl RtwoWdmReport {
                         "Ripple",
                         Some(m.amplitude_ripple_frac),
                     ),
-                    ("alpha_half", "Loss (Np)", Some(m.alpha_half)),
-                    ("q_ring", "Q", m.q_ring),
-                    ("eta_rtwo", "Recovery", Some(m.eta_rtwo)),
+                    ("alpha_half", "Floquet (Np)", Some(m.alpha_half)),
+                    ("q_ring", "Floquet Q", m.q_ring),
+                    (
+                        "rotation_invariant_skew_deg",
+                        "Optimal (°)",
+                        Some(m.rotation_invariant_skew_deg),
+                    ),
+                    (
+                        "rotation_invariant_skew_ps",
+                        "Optimal (ps)",
+                        Some(m.rotation_invariant_skew_ps),
+                    ),
+                    ("e_stored_j", "Stored (J)", Some(m.e_stored_j)),
+                    ("p_diss_w", "Heat (W)", Some(m.p_diss_w)),
+                    ("q_ohmic", "Ohmic Q", m.q_ohmic),
+                    ("eta_ohmic", "Ohmic recovery", Some(m.eta_ohmic)),
+                    (
+                        "bragg_attenuation_half",
+                        "Bragg estimate (Np)",
+                        Some(m.bragg_attenuation_half),
+                    ),
+                    ("eta_rtwo", "Floquet recovery", Some(m.eta_rtwo)),
                 ]
             }),
         );

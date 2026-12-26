@@ -248,7 +248,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "netlist",
-        summary: "Emit tool-free scheduled 2LAL structural Verilog from a Recant program",
+        summary: "Emit tool-free 2LAL CMOS Verilog or optical Clements MZI netlists from a Recant program",
         choices: &[],
         flags: args_netlist::FLAGS,
     },
@@ -340,6 +340,7 @@ pub fn flag_values(cmd: &str, flag: &str) -> &'static [&'static str] {
         ("bench", "--engine") => &["mir", "emu", "both", "native"],
         ("fuzz" | "doc", "--engine") => &["mir", "emu", "both"],
         ("repl", "--engine") => &["mir", "emu"],
+        ("netlist", "--target") => &["cmos", "optical"],
         _ => &[],
     }
 }
@@ -471,6 +472,7 @@ pub fn flag_summary(flag: &str) -> &'static str {
         "--cmos-rv32" => "Measure CMOS ops on RV32IM from crate root",
         "--deny-thermodynamic-loss" => "Refuse Tier B procedures with R-NRG-004",
         "--emit-rc" => "Write emitted reversible .rc source to path",
+        "--target" => "Select netlist synthesis target (cmos or optical; default cmos)",
         "--width" => "Netlist word width in bits (1..=32, default 32)",
         "--zero" => "Comma-separated ancilla variables fixed to 0 at start",
         "--top" => "Override top-level Verilog module name",

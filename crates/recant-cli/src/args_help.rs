@@ -239,6 +239,10 @@ pub fn usage() -> String {
              bounded and erase no bit (R-NRG-002, R-NRG-003, exit 1); - reads the one
              source from stdin, after -- it is a file named -; --stdin-filepath PATH names
              stdin in the report and resolves its imports and project from PATH's directory
+  netlist    emit a tool-free reversible hardware netlist: --target cmos (default) writes
+             scheduled 2LAL structural Verilog (recant.netlist.v1); --target optical synthesizes
+             a Clements rectangular MZI mesh with silicon-photonics loss metrics and unitary
+             forward/reverse verification (recant.netlist.optical.v1)
   onnx       import a QDQ-quantized ONNX model (recant-onnx): its input and output quantization,
              its stages, ROM and store, and its R-MIR checked well formed; --json: one object
              (src/onnx_json.rs states the schema); exit 1 when a check against the record fails

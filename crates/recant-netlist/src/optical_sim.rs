@@ -348,32 +348,9 @@ pub fn simulate_reverse(mesh: &ClementsMesh, store: &[u32]) -> Result<Vec<u32>, 
     back.decode_store(mesh)
 }
 
-#[doc = "Run full forward + conjugate-transpose round-trip verification, returning `(forward_words, max_amp_err)`."]
-pub fn verify_roundtrip(mesh: &ClementsMesh, store: &[u32]) -> Result<(Vec<u32>, f64), String> {
-    let start_state = OpticalState::encode_store(mesh, store)?;
-    let mid_state = simulate_forward_state(mesh, &start_state)?;
-    let mid_words = mid_state.decode_store(mesh)?;
-    let back_coherent = simulate_reverse_state(mesh, &mid_state)?;
-    let amp_err = start_state.max_amplitude_diff(&back_coherent);
-    if !amp_err.is_finite() || amp_err > AMP_TOL {
-        return Err(format!(
-            "{store:?}: conjugate-transpose unitary error {amp_err:.3e} exceeds {AMP_TOL:.1e}"
-        ));
-    }
-    let back_words = back_coherent.decode_store(mesh)?;
-    if back_words != store {
-        return Err(format!(
-            "{store:?}: coherent reverse optical output {back_words:?} != start {store:?}"
-        ));
-    }
-    let fresh_back = simulate_reverse(mesh, &mid_words)?;
-    if fresh_back != store {
-        return Err(format!(
-            "{store:?}: basis reverse optical output {fresh_back:?} != start {store:?}"
-        ));
-    }
-    Ok((mid_words, amp_err))
-}
+mod roundtrip;
+pub(crate) use roundtrip::simulate_roundtrip;
+pub use roundtrip::verify_roundtrip;
 
 fn verify_one_against_module(
     mesh: &ClementsMesh,

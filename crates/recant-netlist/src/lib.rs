@@ -15,6 +15,11 @@
 //! the tool-free `.rc` -> Verilog flow. The kernels are [`kernels`]; their
 //! runs at the 1 MHz pick and the report are [`report`].
 //!
+//! [`equiv`] checks the same module against the reversible sequence,
+//! scheduled bit graph, both four-phase CMOS families and eligible
+//! Clements meshes. [`multiarch_report`] renders the resulting resource
+//! comparison in JSON or Markdown.
+//!
 //! The crate joins R-MIR (`recant-mir`) and the SPICE toolchain
 //! (`recant-spice`); neither depends on the other.
 
@@ -29,8 +34,10 @@ pub mod adiabatic_verify;
 pub mod bits;
 pub mod control;
 pub mod emit_rc;
+pub mod equiv;
 pub mod gates;
 pub mod kernels;
+pub mod multiarch_report;
 pub mod netlist;
 pub mod optical;
 mod optical_builder;

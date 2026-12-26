@@ -17,10 +17,112 @@
 //!   last stage's output count.
 
 use crate::ImportError;
-use crate::proto::{Dim, Graph, Value};
+use crate::proto::{Dim, Graph, Model, Value};
 use crate::qparams::{label, refuse};
-use crate::tensor::{FLOAT, MAX_ELEMENTS};
+use crate::tensor::{FLOAT, INT8, INT32, MAX_ELEMENTS};
 use std::collections::HashSet;
+
+pub(crate) type OpSpec = (&'static str, usize, usize, usize, usize);
+
+pub(crate) fn check_opset(m: &Model) -> Result<(), ImportError> {
+    let opset = m
+        .opsets
+        .iter()
+        .find(|(d, _)| d.is_empty() || d == "ai.onnx")
+        .map_or(0, |o| o.1);
+    if opset < 13 {
+        return Err(ImportError::Opset(opset));
+    }
+    Ok(())
+}
+
+pub(crate) fn check_nodes(g: &Graph, ops: &[OpSpec]) -> Result<(), ImportError> {
+    let inits: HashSet<&str> = g.initializers.iter().map(|t| t.name.as_str()).collect();
+    let mut given = inits.clone();
+    for v in &g.inputs {
+        if inits.contains(v.name.as_str()) {
+            return refuse(format!(
+                "graph input {:?} also names an initializer",
+                v.name
+            ));
+        }
+        if !given.insert(v.name.as_str()) {
+            return Err(dup(&v.name));
+        }
+    }
+    for n in &g.nodes {
+        if !(n.domain.is_empty() || n.domain == "ai.onnx") {
+            return Err(ImportError::Domain {
+                node: label(n),
+                domain: n.domain.clone(),
+            });
+        }
+        let Some(&(_, in_lo, in_hi, out_lo, out_hi)) = ops.iter().find(|o| o.0 == n.op) else {
+            return Err(ImportError::Op {
+                node: label(n),
+                op: n.op.clone(),
+            });
+        };
+        let req_in = n.inputs.iter().take(in_lo).all(|i| !i.is_empty());
+        let req_out = n.outputs.iter().all(|o| !o.is_empty());
+        let ok_in = (in_lo..=in_hi).contains(&n.inputs.len()) && req_in;
+        let ok_out = (out_lo..=out_hi).contains(&n.outputs.len()) && req_out;
+        if !ok_in || !ok_out {
+            return Err(ImportError::Arity {
+                node: label(n),
+                inputs: n.inputs.len(),
+                outputs: n.outputs.len(),
+            });
+        }
+        for out in &n.outputs {
+            if !given.insert(out.as_str()) {
+                return Err(dup(out));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn value_shape(
+    v: &Value,
+    allow_int8: bool,
+    allow_int32: bool,
+) -> Result<(usize, usize, usize, i32), ImportError> {
+    let ok_elem =
+        v.elem == FLOAT || (allow_int8 && v.elem == INT8) || (allow_int32 && v.elem == INT32);
+    let Some(dims) = v.shape.as_ref().filter(|_| ok_elem) else {
+        return Err(shape_error(
+            v,
+            "unsupported tensor element type or missing shape",
+        ));
+    };
+    let fixed = |d: &Dim| match d {
+        Dim::Fixed(x) if *x > 0 => usize::try_from(*x).ok(),
+        _ => None,
+    };
+    let ok_batch = |d: &Dim| matches!(d, Dim::Fixed(1) | Dim::Symbolic(_));
+    let (rank, tokens, width) = match dims.as_slice() {
+        [b, w] if ok_batch(b) => (
+            2,
+            1,
+            fixed(w).ok_or_else(|| shape_error(v, "width must be fixed"))?,
+        ),
+        [b, s, w] if ok_batch(b) => (
+            3,
+            fixed(s).ok_or_else(|| shape_error(v, "sequence length must be fixed"))?,
+            fixed(w).ok_or_else(|| shape_error(v, "width must be fixed"))?,
+        ),
+        _ => return Err(shape_error(v, "expected [1, W] or [1, S, W] shape")),
+    };
+    let total = tokens
+        .checked_mul(width)
+        .filter(|t| *t <= MAX_ELEMENTS)
+        .ok_or_else(|| shape_error(v, "tensor element count exceeds limit"))?;
+    if total == 0 {
+        return Err(shape_error(v, "tensor element count must be positive"));
+    }
+    Ok((rank, tokens, width, v.elem))
+}
 
 /// Each op the matcher knows, with its least and greatest input count.
 const OPS: &[(&str, usize, usize)] = &[

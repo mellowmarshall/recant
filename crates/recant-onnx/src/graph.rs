@@ -38,7 +38,7 @@ use crate::ImportError;
 use crate::conv::{Reader, Window, kernel, per_output, same_params, window};
 use crate::pool::{self, AvgPool};
 use crate::proto::{Model, Node};
-use crate::qparams::{Matcher, Rows, attr, bias, int8, label, output, refuse, weights};
+use crate::qparams::{Matcher, Rows, attr, bias, bias_dense, int8, label, output, refuse, weights};
 use crate::requant::QMIN;
 use crate::residual::{self, QAdd, Skips};
 use crate::tensor::{INT8, INT32, Tensor};
@@ -358,9 +358,14 @@ fn float_side<'g>(
             return Ok((Some(stage), (output(q)?, y)));
         }
         "Gemm" => {
+            let has_bias = n.inputs.get(2).is_some_and(|s| !s.is_empty());
             for at in &n.attrs {
                 let ok = match at.name.as_str() {
-                    "alpha" | "beta" => at.f == Some(1.0),
+                    "alpha" => at.f == Some(1.0),
+                    "beta" => {
+                        has_bias && at.f == Some(1.0)
+                            || !has_bias && at.f.is_some_and(f32::is_finite)
+                    }
                     "transA" => at.i == Some(0),
                     "transB" => matches!(at.i, Some(0 | 1)),
                     _ => false,
@@ -455,7 +460,7 @@ fn dense(
 ) -> Result<Parts, ImportError> {
     flow.layer(&label(n), rows.2, rows.1)?;
     let bias = match b {
-        Some(t) => bias(&t, rows.1)?,
+        Some(t) => bias_dense(&t, rows.1)?,
         None => vec![0; rows.1],
     };
     Ok(Parts {

@@ -400,3 +400,23 @@ pub(super) fn evaluate_point_with_anchor(
         provenance_note,
     })
 }
+
+impl crate::system_envelope::DvfsTerms {
+    pub(crate) fn at(temp_k: f64, q: f64) -> Result<Self, String> {
+        let a = load_stage2_anchor().map_err(|e| e.to_string())?;
+        let swing = a.tank_total_f / a.tank_load_f * FRAC_PI_4;
+        let loss = a.loss_tank_ref_norm * swing / a.tank_frac_ref;
+        let tt = ProcessCorner::Tt;
+        let v = STAGE2_ANCHOR_VDD_V;
+        Ok(Self {
+            d_j: a.d_ref_j,
+            leak_w: a.p_leak_2lal_ref_w,
+            leak_scale: leakage_multiplier(tt, v, temp_k),
+            k: a.x_ref * derived_rc_scale(tt, v, temp_k) / STAGE2_ANCHOR_FREQ_HZ,
+            loss_zero: loss / q,
+            loss_slope: loss * 2.0 * PI * a.tank_path_ohm * a.tank_load_f,
+            clamp_hz: tank_loss_clamp_freq_hz(q, &a),
+            s2lal: S2LAL_RAIL_MULT,
+        })
+    }
+}

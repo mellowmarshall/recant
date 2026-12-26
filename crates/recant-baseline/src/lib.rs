@@ -95,6 +95,10 @@ pub mod spef_nets;
 pub mod suite;
 pub mod summary;
 pub mod synth;
+/// Shared system solver with the local verified-kernel DVFS anchor.
+#[path = "../../recant-energy/src/system_envelope.rs"]
+pub mod system_envelope;
+pub mod system_report;
 pub mod tools;
 pub mod vcd;
 pub mod windows;

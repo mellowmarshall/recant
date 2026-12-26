@@ -461,3 +461,23 @@ pub(super) fn evaluate_kernel_corner(
         provenance_tag: "[I]",
     })
 }
+
+impl crate::system_envelope::DvfsTerms {
+    pub(crate) fn at(temp_k: f64, q: f64) -> Result<Self, String> {
+        let a = stage2_anchor();
+        let loss =
+            a.loss_tank_ref_norm * (TANK_TOTAL_F / TANK_LOAD_F) * FRAC_PI_4 / a.tank_frac_ref;
+        let tt = ProcessCorner::Tt;
+        let v = STAGE2_ANCHOR_VDD_V;
+        Ok(Self {
+            d_j: a.d_ref_j,
+            leak_w: a.p_leak_2lal_ref_w,
+            leak_scale: leak_scale(tt, v, temp_k),
+            k: a.x_ref * rc_scale(tt, v, temp_k) / STAGE2_ANCHOR_FREQ_HZ,
+            loss_zero: loss / q,
+            loss_slope: loss * 2.0 * PI * TANK_PATH_OHM * TANK_LOAD_F,
+            clamp_hz: tank_loss_clamp_freq_hz(q, &a),
+            s2lal: 1.85,
+        })
+    }
+}

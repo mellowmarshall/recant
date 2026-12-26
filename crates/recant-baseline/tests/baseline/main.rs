@@ -10,5 +10,6 @@ mod flow;
 #[cfg(feature = "opt-in")]
 mod kernel;
 mod parsers;
+mod system_report;
 #[cfg(feature = "opt-in")]
 mod wires;

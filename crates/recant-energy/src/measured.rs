@@ -20,6 +20,33 @@
 
 use std::collections::HashMap;
 
+/// The measured tables the stage-2 sets are made of, as
+/// committed, for a reader that prices events from the same sources
+/// (the Recant-Core model, #36): the #20 datapath runs.
+pub const DATAPATH_TSV: &str = include_str!("../data/lal2_datapath.tsv");
+
+/// Baseline A's energy per workload (#22).
+pub const BASELINE_A_TSV: &str = include_str!("../data/baseline_a.tsv");
+
+/// Baseline A's table-driven crc32 (#341), in a table of its own: its
+/// run's `crc32_table` row and that run's bitwise `crc32` row (a check
+/// against [`BASELINE_A_TSV`]'s). The stage-2 sets are not made from it.
+pub const BASELINE_A_CRC32_TABLE_TSV: &str = include_str!("../data/baseline_a_crc32_table.tsv");
+
+/// The #301 2LAL domain's stop and restart energies at TT 25 °C (the
+/// switches' part [I]).
+pub const RESTART_TSV: &str = include_str!("../data/lal2_restart.tsv");
+
+/// The #419 decks of the front end: the register file's ports, thread
+/// select and shared bit line, the index decoder and ID's comparators
+/// (the row select in the arm a design choice [I]). No stage-2 set reads
+/// it yet: wiring it into the core model is a follow-up.
+pub const FRONT_TSV: &str = include_str!("../data/lal2_front.tsv");
+
+/// The #740 hierarchical EXCH-RAM bank slices at 10 MHz (PR #745): the
+/// `memory` class of a stage-2 set at a pick that has them ([`crate::exch`]).
+pub const EXCH_HIER_TSV: &str = include_str!("../data/lal2_exch_hier.tsv");
+
 const STACK_KEYS: usize = 8;
 
 enum Keys<'a> {

@@ -285,7 +285,10 @@ impl Op {
     /// written register distinct from the ones it is computed from, and
     /// `sh < 32`.
     pub fn check(self) -> Result<(), &'static str> {
-        if self.writes().contains(&Reg::ZERO) {
+        if self == Op::Nop {
+            return Ok(());
+        }
+        if self.write_regs().contains(&Some(Reg::ZERO)) {
             return Err("writes r0");
         }
         let alias = match self {

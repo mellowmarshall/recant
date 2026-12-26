@@ -31,10 +31,12 @@
 //! first that fits every PE, else gives the one-PE refusal; [`map_on`]
 //! maps on a given `K` up to [`MAX_SITES`].
 
+mod branch;
 mod clean;
 mod cluster;
 mod error;
 mod guard;
+mod loop_classify;
 mod loops;
 mod mem;
 mod mesh;
@@ -430,12 +432,15 @@ fn close(ops: &[Op]) -> Result<Vec<Op>, MapError> {
     let mut ops = pad(ops);
     let mut ready = [0u64; NREGS];
     for (i, &op) in ops.iter().enumerate() {
+        if op == Op::Nop {
+            continue;
+        }
         let port = if matches!(op, Op::Recv { .. }) {
             PORT_TICKS
         } else {
             0
         };
-        for r in op.writes() {
+        for r in op.write_regs().into_iter().flatten() {
             ready[r.index()] = i as u64 * TICKS_PER_CYCLE + latency(op.class()) + port;
         }
     }

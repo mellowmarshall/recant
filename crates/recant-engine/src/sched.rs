@@ -9,11 +9,16 @@ use crate::timing::{TICKS_PER_CYCLE, latency};
 /// register is valid at the start. The array checks the result again.
 pub fn pad(ops: &[Op]) -> Vec<Op> {
     let mut ready = [0u64; NREGS];
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(ops.len());
     for &op in ops {
+        if op == Op::Nop {
+            out.push(Op::Nop);
+            continue;
+        }
         let need = op
-            .reads()
-            .iter()
+            .read_regs()
+            .into_iter()
+            .flatten()
             .map(|r| ready[r.index()])
             .max()
             .unwrap_or(0);
@@ -21,7 +26,7 @@ pub fn pad(ops: &[Op]) -> Vec<Op> {
             out.push(Op::Nop);
         }
         let now = out.len() as u64 * TICKS_PER_CYCLE;
-        for r in op.writes() {
+        for r in op.write_regs().into_iter().flatten() {
             ready[r.index()] = now + latency(op.class());
         }
         out.push(op);

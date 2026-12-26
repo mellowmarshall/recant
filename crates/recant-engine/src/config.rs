@@ -30,14 +30,21 @@ impl Topology {
         r * self.cols + c
     }
 
-    /// (row, column) of PE `pe`.
+    /// (row, column) of PE `pe`; panics if `self.cols == 0`.
     pub fn pos(&self, pe: usize) -> (usize, usize) {
+        assert!(self.cols > 0, "topology has zero columns");
         (pe / self.cols, pe % self.cols)
     }
 
     /// The neighbour of `pe` toward `dir`, if it is on the array.
     pub fn neighbour(&self, pe: usize, dir: Dir) -> Option<usize> {
+        if self.rows == 0 || self.cols == 0 {
+            return None;
+        }
         let (r, c) = self.pos(pe);
+        if r >= self.rows {
+            return None;
+        }
         let (r, c) = match dir {
             Dir::N => (r.checked_sub(1)?, c),
             Dir::S => (r + 1, c),
@@ -56,16 +63,20 @@ impl Topology {
     /// array. Numbering: north ports by column, then east by row, south by
     /// column, west by row.
     pub fn port(&self, pe: usize, dir: Dir) -> Option<usize> {
-        if self.neighbour(pe, dir).is_some() {
+        if self.rows == 0 || self.cols == 0 {
             return None;
         }
         let (r, c) = self.pos(pe);
-        Some(match dir {
-            Dir::N => c,
-            Dir::E => self.cols + r,
-            Dir::S => self.cols + self.rows + c,
-            Dir::W => 2 * self.cols + self.rows + r,
-        })
+        if r >= self.rows {
+            return None;
+        }
+        match dir {
+            Dir::N if r == 0 => Some(c),
+            Dir::E if c + 1 == self.cols => Some(self.cols + r),
+            Dir::S if r + 1 == self.rows => Some(self.cols + self.rows + c),
+            Dir::W if c == 0 => Some(2 * self.cols + self.rows + r),
+            _ => None,
+        }
     }
 
     /// The first edge port of `pe` in N, E, S, W order, with its direction.
@@ -175,13 +186,15 @@ impl Config {
     /// The park state of every register of `pe`.
     pub fn park_flags(&self, pe: usize) -> [Park; NREGS] {
         let mut flags = [Park::NullZero; NREGS];
-        let ops = self
-            .segments
-            .iter()
-            .flat_map(|s| s.slots.iter().map(move |slot| slot[pe]));
-        for op in ops {
-            for r in op.reads() {
-                flags[r.index()] = Park::Live;
+        for seg in &self.segments {
+            for slot in &seg.slots {
+                let op = slot[pe];
+                if op == Op::Nop {
+                    continue;
+                }
+                for r in op.read_regs().into_iter().flatten() {
+                    flags[r.index()] = Park::Live;
+                }
             }
         }
         for &(p, r, _) in &self.live {
@@ -209,17 +222,21 @@ impl Config {
         if self.repeat == 0 {
             return err("repeat count is zero".into());
         }
-        let mut seen = std::collections::BTreeSet::new();
+        let mut seen = vec![0u32; n];
         for &(pe, r, _) in self.live.iter().chain(&self.consts) {
-            if pe >= n || r == Reg::ZERO || !seen.insert((pe, r)) {
+            let bit = 1u32 << r.index();
+            if pe >= n || r == Reg::ZERO || seen[pe] & bit != 0 {
                 return err(format!(
                     "bad or repeated initial value for PE {pe} r{}",
                     r.index()
                 ));
             }
+            seen[pe] |= bit;
         }
-        let consts: std::collections::BTreeSet<_> =
-            self.consts.iter().map(|&(p, r, _)| (p, r)).collect();
+        let mut const_mask = vec![0u32; n];
+        for &(pe, r, _) in &self.consts {
+            const_mask[pe] |= 1u32 << r.index();
+        }
         let mut pass = 0u64;
         for (si, seg) in self.segments.iter().enumerate() {
             if seg.slots.is_empty() || seg.repeat == 0 {
@@ -236,10 +253,20 @@ impl Config {
                         slot.len()
                     ));
                 }
-                for (pe, op) in slot.iter().enumerate() {
+                for (pe, &op) in slot.iter().enumerate() {
+                    if op == Op::Nop {
+                        continue;
+                    }
                     op.check()
                         .map_err(|m| ConfigError(format!("segment {si} slot {i} PE {pe}: {m}")))?;
-                    if op.writes().iter().any(|&r| consts.contains(&(pe, r))) {
+                    let mask = const_mask[pe];
+                    if mask != 0
+                        && op
+                            .write_regs()
+                            .into_iter()
+                            .flatten()
+                            .any(|r| mask & (1u32 << r.index()) != 0)
+                    {
                         return err(format!("segment {si} slot {i} PE {pe}: writes a constant"));
                     }
                 }
@@ -248,11 +275,13 @@ impl Config {
         if pass.checked_mul(u64::from(self.repeat)).is_none() {
             return err("cycle count overflow".into());
         }
-        let mut latches = std::collections::BTreeSet::new();
+        let mut latches = vec![0u8; n];
         for &(pe, dir, _) in &self.tokens {
-            if pe >= n || self.topo.neighbour(pe, dir).is_none() || !latches.insert((pe, dir)) {
+            let bit = 1u8 << dir.bits();
+            if pe >= n || self.topo.neighbour(pe, dir).is_none() || latches[pe] & bit != 0 {
                 return err(format!("bad or repeated token at PE {pe} {dir:?}"));
             }
+            latches[pe] |= bit;
         }
         Ok(())
     }

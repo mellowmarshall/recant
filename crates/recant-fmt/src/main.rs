@@ -2,7 +2,7 @@
 
 mod walk;
 
-use recant_fmt::JsonEntry;
+use recant_fmt::{JsonEntry, TextEdit, par};
 use recant_syntax::render::human_all;
 use std::collections::BTreeSet;
 use std::env;
@@ -31,8 +31,24 @@ enum Target {
 struct Options {
     mode: Mode,
     json: bool,
+    edits: bool,
+    jobs: usize,
+    lines: Option<(usize, usize)>,
     stdin_label: String,
     targets: Vec<Target>,
+}
+
+fn positive(value: &str) -> Option<usize> {
+    if !value.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    value.parse().ok().filter(|&n| n > 0)
+}
+
+fn parse_lines(value: &str) -> Option<(usize, usize)> {
+    let (a, b) = value.split_once(':')?;
+    let (start, end) = (positive(a)?, positive(b)?);
+    (start <= end).then_some((start, end))
 }
 
 fn options() -> Result<Option<Options>, String> {
@@ -41,6 +57,9 @@ fn options() -> Result<Option<Options>, String> {
     let mut stdin_label = None;
     let mut flags = true;
     let mut json = false;
+    let mut edits = false;
+    let mut jobs = None;
+    let mut lines = None;
     let mut args = env::args_os().skip(1);
     while let Some(arg) = args.next() {
         match (flags, arg.to_str()) {
@@ -60,6 +79,35 @@ fn options() -> Result<Option<Options>, String> {
                     return Err("use --json once".into());
                 }
                 json = true;
+            }
+            (true, Some("--edits")) => {
+                if edits {
+                    return Err("use --edits once".into());
+                }
+                edits = true;
+            }
+            (true, Some(flag)) if matches!(flag.split('=').next(), Some("--jobs" | "--lines")) => {
+                let (name, value) = match flag.split_once('=') {
+                    Some((name, value)) => (name, value.to_owned()),
+                    None => (
+                        flag,
+                        args.next()
+                            .and_then(|v| v.into_string().ok())
+                            .unwrap_or_default(),
+                    ),
+                };
+                if name == "--jobs" {
+                    let count = positive(&value).ok_or("--jobs requires an integer >= 1")?;
+                    if jobs.replace(count).is_some() {
+                        return Err("use --jobs once".into());
+                    }
+                } else {
+                    let range = parse_lines(&value)
+                        .ok_or("--lines requires START:END with 1 <= START <= END")?;
+                    if lines.replace(range).is_some() {
+                        return Err("use --lines once".into());
+                    }
+                }
             }
             (true, _) if is_stdin_filepath(&arg) => {
                 let text = arg.to_string_lossy();
@@ -96,6 +144,15 @@ fn options() -> Result<Option<Options>, String> {
     if stdin_label.is_some() && stdin_count == 0 {
         return Err("--stdin-filepath requires -".into());
     }
+    if edits && !json {
+        return Err("--edits requires --json".into());
+    }
+    if lines.is_some() && targets.len() != 1 {
+        return Err("--lines requires exactly one file or -".into());
+    }
+    if lines.is_some() && matches!(targets.as_slice(), [Target::File(path)] if path.is_dir()) {
+        return Err("--lines cannot be used with a directory".into());
+    }
     let mode = mode.unwrap_or(Mode::Rewrite);
     if json && mode == Mode::Stdout {
         return Err("--json cannot be combined with --stdout".into());
@@ -109,6 +166,13 @@ fn options() -> Result<Option<Options>, String> {
     Ok(Some(Options {
         mode,
         json,
+        edits,
+        jobs: jobs.unwrap_or_else(|| {
+            std::thread::available_parallelism()
+                .map(usize::from)
+                .unwrap_or(1)
+        }),
+        lines,
         stdin_label: stdin_label.unwrap_or_else(|| "-".into()),
         targets,
     }))
@@ -121,19 +185,21 @@ fn is_stdin_filepath(arg: &OsStr) -> bool {
 struct Prepared {
     path: Option<PathBuf>,
     label: String,
-    source: String,
     formatted: String,
+    changed: bool,
+    diff: Option<String>,
+    edits: Vec<TextEdit>,
 }
 
 fn run(options: Options) -> u8 {
     let mut files = BTreeSet::new();
     let mut stdin = false;
     let mut failed = false;
-    for target in options.targets {
+    for target in &options.targets {
         match target {
             Target::Stdin => stdin = true,
             Target::File(path) => {
-                if let Err(error) = walk::collect(&path, &mut files) {
+                if let Err(error) = walk::collect(path, &mut files) {
                     eprintln!("{}: {error}", path.display());
                     failed = true;
                 }
@@ -150,23 +216,29 @@ fn run(options: Options) -> u8 {
             return 2;
         }
     };
-    let mut inputs: Vec<_> = files.into_iter().map(Some).collect();
+    let mut inputs = par::map(files, options.jobs, |path| prepare(Some(path), &options));
     if stdin {
-        inputs.push(None);
+        inputs.push(prepare(None, &options));
     }
-    let prepared: Vec<_> = inputs
-        .into_iter()
-        .map(|path| prepare(path, &options.stdin_label))
-        .collect();
-    if prepared.iter().any(Option::is_none) {
+    let mut prepared = Vec::with_capacity(inputs.len());
+    for input in inputs {
+        match input {
+            Ok(input) => prepared.push(input),
+            Err(error) => {
+                eprint!("{error}");
+                failed = true;
+            }
+        }
+    }
+    if failed {
         return 2;
     }
     let mut output = io::stdout().lock();
     let mut status = 0;
     if options.json {
-        status = report(prepared.iter().flatten(), options.mode, &mut output);
+        status = report(&prepared, options.mode, options.edits, &mut output);
     } else {
-        for input in prepared.iter().flatten() {
+        for input in &prepared {
             status = status.max(apply(input, options.mode, &mut output));
         }
     }
@@ -177,59 +249,59 @@ fn run(options: Options) -> u8 {
     status
 }
 
-fn prepare(path: Option<PathBuf>, stdin_label: &str) -> Option<Prepared> {
-    let label = path
+fn prepare(path: Option<PathBuf>, options: &Options) -> Result<Prepared, String> {
+    let label = path.as_ref().map_or_else(
+        || options.stdin_label.clone(),
+        |path| path.display().to_string(),
+    );
+    let source = path
         .as_ref()
-        .map_or_else(|| stdin_label.to_owned(), |path| path.display().to_string());
-    let source = match path.as_ref().map_or_else(
-        || io::read_to_string(io::stdin().lock()),
-        fs::read_to_string,
-    ) {
-        Ok(source) => source,
-        Err(error) => {
-            eprintln!("{label}: {error}");
-            return None;
-        }
-    };
-    match recant_fmt::format_str(&source) {
-        Ok(formatted) => Some(Prepared {
-            path,
-            label,
-            source,
-            formatted,
-        }),
-        Err(diagnostics) => {
-            eprint!("{label}:\n{}", human_all(&diagnostics, &source));
-            None
-        }
+        .map_or_else(
+            || io::read_to_string(io::stdin().lock()),
+            fs::read_to_string,
+        )
+        .map_err(|error| format!("{label}: {error}\n"))?;
+    let formatted = match options.lines {
+        Some((start, end)) => recant_fmt::format_lines(&source, start, end),
+        None => recant_fmt::format_str(&source),
     }
+    .map_err(|diagnostics| format!("{label}:\n{}", human_all(&diagnostics, &source)))?;
+    let changed = source != formatted;
+    let diff = (options.mode == Mode::Diff && changed)
+        .then(|| recant_fmt::unified_diff(&label, &source, &formatted));
+    let edits = if options.edits && changed {
+        recant_fmt::format_edits(&source, &formatted)
+    } else {
+        Vec::new()
+    };
+    Ok(Prepared {
+        path,
+        label,
+        formatted,
+        changed,
+        diff,
+        edits,
+    })
 }
 
 fn apply(input: &Prepared, mode: Mode, output: &mut impl Write) -> u8 {
-    let Prepared {
-        path,
-        label,
-        source,
-        formatted,
-    } = input;
-    let changed = formatted != source;
-    let (result, differs) = match (mode, path) {
+    let label = &input.label;
+    let (result, differs) = match (mode, &input.path) {
         (Mode::Check, _) => {
-            if changed {
+            if input.changed {
                 eprintln!("{label}");
             }
-            (Ok(()), changed)
+            (Ok(()), input.changed)
         }
-        (Mode::Diff, _) if changed => {
-            let diff = recant_fmt::unified_diff(label, source, formatted);
-            (output.write_all(diff.as_bytes()), true)
+        (Mode::Diff, _) => {
+            let diff = input.diff.as_deref().unwrap_or_default();
+            (output.write_all(diff.as_bytes()), input.changed)
         }
-        (Mode::Diff, _) => (Ok(()), false),
         (Mode::Stdout, _) | (Mode::Rewrite, None) => {
-            (output.write_all(formatted.as_bytes()), false)
+            (output.write_all(input.formatted.as_bytes()), false)
         }
-        (Mode::Rewrite, Some(path)) if changed => {
-            (recant_fmt::replace_file(path, formatted), false)
+        (Mode::Rewrite, Some(path)) if input.changed => {
+            (recant_fmt::replace_file(path, &input.formatted), false)
         }
         (Mode::Rewrite, Some(_)) => (Ok(()), false),
     };
@@ -240,44 +312,37 @@ fn apply(input: &Prepared, mode: Mode, output: &mut impl Write) -> u8 {
     u8::from(differs)
 }
 
-fn report<'a>(
-    inputs: impl Iterator<Item = &'a Prepared>,
-    mode: Mode,
-    output: &mut impl Write,
-) -> u8 {
-    let mut files = Vec::new();
-    for input in inputs {
-        let changed = input.formatted != input.source;
-        if let (Mode::Rewrite, Some(path), true) = (mode, &input.path, changed)
-            && let Err(error) = recant_fmt::replace_file(path, &input.formatted)
-        {
-            eprintln!("{}: {error}", input.label);
-            return 2;
+fn report(inputs: &[Prepared], mode: Mode, edits: bool, output: &mut impl Write) -> u8 {
+    if mode == Mode::Rewrite {
+        for input in inputs {
+            if apply(input, mode, output) != 0 {
+                return 2;
+            }
         }
-        let diff = (mode == Mode::Diff && changed)
-            .then(|| recant_fmt::unified_diff(&input.label, &input.source, &input.formatted));
-        files.push((input.label.as_str(), changed, diff));
     }
-    let changed = files.iter().filter(|f| f.1).count();
-    let entries: Vec<JsonEntry<'_>> = files
-        .iter()
-        .map(|(path, changed, diff)| JsonEntry {
-            path,
-            changed: *changed,
-            diff: diff.as_deref(),
-        })
-        .collect();
+    let entries = inputs.iter().map(|input| JsonEntry {
+        path: &input.label,
+        changed: input.changed,
+        diff: input.diff.as_deref(),
+    });
     let name = match mode {
         Mode::Check => "check",
         Mode::Diff => "diff",
         Mode::Rewrite | Mode::Stdout => "write",
     };
-    let json = recant_fmt::format_json(name, &entries);
+    let json = if edits {
+        let files: Vec<_> = entries
+            .zip(inputs.iter().map(|input| input.edits.as_slice()))
+            .collect();
+        recant_fmt::format_json_with_edits(name, &files)
+    } else {
+        recant_fmt::format_json(name, &entries.collect::<Vec<_>>())
+    };
     if let Err(error) = output.write_all(json.as_bytes()) {
         eprintln!("stdout: {error}");
         return 2;
     }
-    u8::from(changed > 0 && mode != Mode::Rewrite)
+    u8::from(mode != Mode::Rewrite && inputs.iter().any(|input| input.changed))
 }
 
 fn main() -> ExitCode {
@@ -289,6 +354,9 @@ fn main() -> ExitCode {
         Ok(Some(options)) => run(options),
         Ok(None) => {
             println!("{USAGE}");
+            println!("  --jobs N           Use up to N workers for file inputs");
+            println!("  --lines START:END  Format an inclusive line range in one file or -");
+            println!("  --edits            Include replacement spans in --json reports");
             0
         }
         Err(error) => {

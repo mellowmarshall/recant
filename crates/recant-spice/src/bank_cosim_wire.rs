@@ -34,28 +34,42 @@ pub fn key(kind: &str, label: &str, deck: &str) -> String {
 }
 
 fn put(b: &mut Vec<u8>, x: u64) {
-    b.extend(x.to_le_bytes());
+    b.extend_from_slice(&x.to_le_bytes());
 }
 
 /// The bytes of the outcome `o` and the columns `cols` of `tab`.
 pub fn encode(o: &Outcome, tab: &Table, cols: &[String]) -> Result<Vec<u8>, String> {
-    let mut b = MAGIC.to_vec();
     let n = to_numbers(o);
-    put(&mut b, n.len() as u64);
-    n.iter().for_each(|x| b.extend(x.to_le_bytes()));
-    put(&mut b, cols.len() as u64);
+    let mut col_vecs = Vec::with_capacity(cols.len());
+    let mut total = MAGIC.len() + 8 + n.len() * 8 + 8;
     for c in cols {
-        let v = tab.get(c).ok_or(format!("no {c} in the waveform"))?;
-        put(&mut b, c.len() as u64);
-        b.extend(c.as_bytes());
+        let Some(v) = tab.get(c) else {
+            return Err(format!("no {c} in the waveform"));
+        };
         let wide = c == "time";
+        let width = if wide { 8 } else { 4 };
+        total += 8 + c.len() + 8 + 1 + v.len() * width;
+        col_vecs.push((c, v, wide));
+    }
+    let mut b = Vec::with_capacity(total);
+    b.extend_from_slice(MAGIC);
+    put(&mut b, n.len() as u64);
+    for x in &n {
+        b.extend_from_slice(&x.to_le_bytes());
+    }
+    put(&mut b, cols.len() as u64);
+    for (c, v, wide) in col_vecs {
+        put(&mut b, c.len() as u64);
+        b.extend_from_slice(c.as_bytes());
         put(&mut b, v.len() as u64);
         b.push(if wide { 8 } else { 4 });
-        for x in v {
-            if wide {
-                b.extend(x.to_le_bytes());
-            } else {
-                b.extend((*x as f32).to_le_bytes());
+        if wide {
+            for x in v {
+                b.extend_from_slice(&x.to_le_bytes());
+            }
+        } else {
+            for x in v {
+                b.extend_from_slice(&(*x as f32).to_le_bytes());
             }
         }
     }
@@ -74,14 +88,6 @@ impl Rd<'_> {
     fn u64(&mut self) -> Option<u64> {
         Some(u64::from_le_bytes(self.take(8)?.try_into().ok()?))
     }
-    fn f64(&mut self) -> Option<f64> {
-        Some(f64::from_le_bytes(self.take(8)?.try_into().ok()?))
-    }
-    fn f32(&mut self) -> Option<f64> {
-        Some(f64::from(f32::from_le_bytes(
-            self.take(4)?.try_into().ok()?,
-        )))
-    }
 }
 
 /// The outcome (units `names`) and the columns from bytes (`None`: not a
@@ -89,18 +95,40 @@ impl Rd<'_> {
 pub fn decode(b: &[u8], names: &[String]) -> Option<(Outcome, Table)> {
     let mut r = Rd(b);
     (r.take(8)? == MAGIC).then_some(())?;
-    let n = r.u64()? as usize;
-    let nums = (0..n).map(|_| r.f64()).collect::<Option<Vec<_>>>()?;
+    let n = usize::try_from(r.u64()?).ok()?;
+    if n > r.0.len() / 8 {
+        return None;
+    }
+    let mut nums = Vec::with_capacity(n);
+    for &c in r.take(n * 8)?.as_chunks::<8>().0 {
+        nums.push(f64::from_le_bytes(c));
+    }
     let o = from_numbers(&nums, names)?;
     let mut tab = Table::new();
     for _ in 0..r.u64()? {
-        let len = r.u64()? as usize;
-        let name = String::from_utf8(r.take(len)?.to_vec()).ok()?;
-        let rows = r.u64()? as usize;
-        let wide = r.take(1)?[0] == 8;
-        let v = (0..rows)
-            .map(|_| if wide { r.f64() } else { r.f32() })
-            .collect::<Option<Vec<_>>>()?;
+        let len = usize::try_from(r.u64()?).ok()?;
+        let name = std::str::from_utf8(r.take(len)?).ok()?.to_owned();
+        let rows = usize::try_from(r.u64()?).ok()?;
+        let wide = match r.take(1)?[0] {
+            8 => true,
+            4 => false,
+            _ => return None,
+        };
+        let width = if wide { 8 } else { 4 };
+        if rows > r.0.len() / width {
+            return None;
+        }
+        let mut v = Vec::with_capacity(rows);
+        let bytes = r.take(rows * width)?;
+        if wide {
+            for &c in bytes.as_chunks::<8>().0 {
+                v.push(f64::from_le_bytes(c));
+            }
+        } else {
+            for &c in bytes.as_chunks::<4>().0 {
+                v.push(f64::from(f32::from_le_bytes(c)));
+            }
+        }
         tab.insert(name, v);
     }
     r.0.is_empty().then_some((o, tab))
@@ -220,5 +248,47 @@ mod tests {
         assert!(encode(&outcome(), &tab, &["v(l)".to_string()]).is_err());
         // the key follows the deck
         assert_ne!(key("cosim", "all-0", "a"), key("cosim", "all-0", "b"));
+    }
+
+    #[test]
+    fn decode_rejects_bad_width_and_oversized_counts_without_oom() {
+        let names = vec!["g_".to_string()];
+        let huge_counts = [1_000_000_000u64, (isize::MAX as u64) / 8 + 1];
+
+        for huge in huge_counts {
+            let mut huge_n = MAGIC.to_vec();
+            put(&mut huge_n, huge);
+            assert!(decode(&huge_n, &names).is_none(), "n {huge}");
+        }
+
+        let nums = to_numbers(&outcome());
+        let mut prefix = MAGIC.to_vec();
+        put(&mut prefix, nums.len() as u64);
+        for x in &nums {
+            prefix.extend_from_slice(&x.to_le_bytes());
+        }
+        put(&mut prefix, 1);
+        put(&mut prefix, 4);
+        prefix.extend_from_slice(b"time");
+
+        for width_byte in [0u8, 1, 7, 9, 99] {
+            let mut bad_width = prefix.clone();
+            put(&mut bad_width, 1);
+            bad_width.push(width_byte);
+            bad_width.extend_from_slice(&0.0f32.to_le_bytes());
+            assert!(decode(&bad_width, &names).is_none(), "width {width_byte}");
+        }
+
+        for width_byte in [4u8, 8] {
+            for huge in huge_counts {
+                let mut huge_rows = prefix.clone();
+                put(&mut huge_rows, huge);
+                huge_rows.push(width_byte);
+                assert!(
+                    decode(&huge_rows, &names).is_none(),
+                    "rows {width_byte} {huge}"
+                );
+            }
+        }
     }
 }

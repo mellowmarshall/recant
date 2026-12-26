@@ -38,12 +38,18 @@ pub fn parse(text: &str) -> Result<Table, String> {
             "waveform header does not start with time: {header:?}"
         ));
     }
+    let est = text.len() / header.len().saturating_mul(16).max(1);
     let mut cols = vec![Vec::new(); header.len()];
+    for c in &mut cols {
+        c.reserve(est);
+    }
+    let mut row = Vec::with_capacity(header.len());
     for (k, line) in lines.enumerate() {
-        let row: Vec<f64> = line
-            .split_whitespace()
-            .map(|w| w.parse::<f64>().map_err(|e| format!("row {k}: {w:?}: {e}")))
-            .collect::<Result<_, _>>()?;
+        row.clear();
+        for w in line.split_whitespace() {
+            let v: f64 = w.parse().map_err(|e| format!("row {k}: {w:?}: {e}"))?;
+            row.push(v);
+        }
         if row.len() != header.len() {
             return Err(format!(
                 "row {k} has {} values, header {}",
@@ -51,7 +57,7 @@ pub fn parse(text: &str) -> Result<Table, String> {
                 header.len()
             ));
         }
-        for (c, v) in cols.iter_mut().zip(row) {
+        for (c, &v) in cols.iter_mut().zip(&row) {
             c.push(v);
         }
     }
@@ -61,20 +67,36 @@ pub fn parse(text: &str) -> Result<Table, String> {
     Ok(header.into_iter().zip(cols).collect())
 }
 
-/// Linear interpolation of `y(x)` at `x0` (clamped to the ends).
-pub fn interp(x: &[f64], y: &[f64], x0: f64) -> f64 {
-    let k = x.partition_point(|&v| v < x0);
+fn interp_at(x: &[f64], y: &[f64], x0: f64, k: usize) -> f64 {
     if k == 0 {
         return y[0];
     }
     if k >= x.len() {
-        return y[y.len() - 1];
+        return y[x.len() - 1];
     }
     let (xa, xb) = (x[k - 1], x[k]);
     if xb == xa {
         return y[k];
     }
     y[k - 1] + (y[k] - y[k - 1]) * (x0 - xa) / (xb - xa)
+}
+
+fn after(t: &[f64], k0: usize, t0: f64) -> usize {
+    if t.get(k0) != Some(&t0) {
+        k0
+    } else if t.get(k0 + 1) != Some(&t0) {
+        k0 + 1
+    } else {
+        k0 + 2 + t[k0 + 2..].partition_point(|&x| x <= t0)
+    }
+}
+
+/// Linear interpolation of `y(x)` at `x0` (clamped to the ends).
+pub fn interp(x: &[f64], y: &[f64], x0: f64) -> f64 {
+    if x.is_empty() || y.len() < x.len() {
+        return 0.0;
+    }
+    interp_at(x, y, x0, x.partition_point(|&v| v < x0))
 }
 
 /// Energy that flowed out of an element (delivered, positive) and back into
@@ -110,21 +132,35 @@ impl std::ops::Add for Flow {
 /// For a source `V n 0`, ngspice's `i(v)` flows into its `+` node from the
 /// circuit, so the source's delivered power is `−v · i`: use `sign = −1`.
 pub fn integrate(t: &[f64], v: &[f64], i: &[f64], sign: f64, t0: f64, t1: f64) -> Flow {
-    let mut pts: Vec<(f64, f64, f64)> = vec![(t0, interp(t, v, t0), interp(t, i, t0))];
-    let lo = t.partition_point(|&x| x <= t0);
+    if t.is_empty()
+        || v.len() < t.len()
+        || i.len() < t.len()
+        || !(t0.is_finite() && t1.is_finite())
+        || t1 <= t0
+    {
+        return Flow::default();
+    }
+    let k0 = t.partition_point(|&x| x < t0);
+    let lo = after(t, k0, t0);
     let hi = t.partition_point(|&x| x < t1);
-    pts.extend((lo..hi).map(|k| (t[k], v[k], i[k])));
-    pts.push((t1, interp(t, v, t1), interp(t, i, t1)));
     let mut f = Flow::default();
-    for w in pts.windows(2) {
-        let ((ta, va, ia), (tb, vb, ib)) = (w[0], w[1]);
+    let mut prev = (t0, interp_at(t, v, t0, k0), interp_at(t, i, t0, k0));
+    let mut step = |tb: f64, vb: f64, ib: f64| {
+        let (ta, va, ia) = prev;
         let e = sign * (tb - ta) * 0.5 * (va + vb) * 0.5 * (ia + ib);
         if e >= 0.0 {
             f.delivered += e;
         } else {
             f.returned -= e;
         }
+        prev = (tb, vb, ib);
+    };
+    if lo < hi {
+        for ((&tk, &vk), &ik) in t[lo..hi].iter().zip(&v[lo..hi]).zip(&i[lo..hi]) {
+            step(tk, vk, ik);
+        }
     }
+    step(t1, interp_at(t, v, t1, hi), interp_at(t, i, t1, hi));
     f
 }
 
@@ -135,24 +171,28 @@ pub fn integrate_sq(t: &[f64], i: &[f64], t0: f64, t1: f64) -> f64 {
     if t.is_empty() || i.len() < t.len() || !(t0.is_finite() && t1.is_finite()) || t1 <= t0 {
         return 0.0;
     }
-    let mut pts: Vec<(f64, f64)> = vec![(t0, interp(t, i, t0))];
-    let lo = t.partition_point(|&x| x <= t0);
+    let k0 = t.partition_point(|&x| x < t0);
+    let lo = after(t, k0, t0);
     let hi = t.partition_point(|&x| x < t1);
-    pts.extend((lo..hi).map(|k| (t[k], i[k])));
-    pts.push((t1, interp(t, i, t1)));
-    pts.windows(2)
-        .map(|w| {
-            let ((ta, ia), (tb, ib)) = (w[0], w[1]);
-            let m = ia.abs().max(ib.abs());
-            if m == 0.0 {
-                0.0
-            } else {
-                let a = ia / m;
-                let b = ib / m;
-                ((tb - ta) * m) * m * ((a * a + a * b + b * b) / 3.0)
-            }
-        })
-        .sum()
+    let mut sum = 0.0;
+    let mut prev = (t0, interp_at(t, i, t0, k0));
+    let mut step = |tb: f64, ib: f64| {
+        let (ta, ia) = prev;
+        let m = ia.abs().max(ib.abs());
+        if m != 0.0 {
+            let a = ia / m;
+            let b = ib / m;
+            sum += ((tb - ta) * m) * m * ((a * a + a * b + b * b) / 3.0);
+        }
+        prev = (tb, ib);
+    };
+    if lo < hi {
+        for (&tk, &ik) in t[lo..hi].iter().zip(&i[lo..hi]) {
+            step(tk, ik);
+        }
+    }
+    step(t1, interp_at(t, i, t1, hi));
+    sum
 }
 
 /// Dissipation of one linear ramp of duration `ramp` and height `v` into a
@@ -273,6 +313,17 @@ mod tests {
         assert!((f.delivered - 2.0).abs() < 1e-12 && f.returned == 0.0);
         assert_eq!(interp(&t, &[0.0, 10.0, 20.0], 1.25), 12.5);
         assert_eq!(interp(&t, &[0.0, 10.0, 20.0], 5.0), 20.0);
+        assert_eq!(interp(&[0.0, 1.0], &[0.0, 10.0, 99.0], 2.0), 10.0);
+        assert_eq!(interp(&[], &[], 0.5), 0.0);
+        assert_eq!(interp(&t, &[0.0, 10.0], 0.5), 0.0);
+        let one = [1.0, 1.0, 1.0];
+        let zero = Flow::default();
+        assert_eq!(integrate(&[], &[], &[], 1.0, 0.0, 1.0), zero);
+        assert_eq!(integrate(&t, &[1.0], &one, 1.0, 0.0, 1.0), zero);
+        assert_eq!(integrate(&t, &one, &[1.0], 1.0, 0.0, 1.0), zero);
+        assert_eq!(integrate(&t, &one, &one, 1.0, 1.5, 0.5), zero);
+        assert_eq!(integrate(&t, &one, &one, 1.0, f64::NAN, 1.0), zero);
+        assert_eq!(integrate(&t, &one, &one, 1.0, 0.0, f64::INFINITY), zero);
     }
 
     #[test]

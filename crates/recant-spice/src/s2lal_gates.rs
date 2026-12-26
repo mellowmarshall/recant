@@ -153,21 +153,41 @@ impl Netlist {
     /// Only for netlists without metering sources (one line per device).
     pub fn retap(&mut self, from: usize, map: &dyn Fn(&str) -> Option<String>) {
         assert!(!self.meter, "retap needs an unmetered netlist");
-        let mut lines: Vec<String> = self.text.lines().map(String::from).collect();
-        for (k, line) in lines.iter_mut().enumerate().skip(from) {
-            let mut w: Vec<String> = line.split(' ').map(String::from).collect();
-            for x in &mut w[1..5] {
-                if let Some(y) = map(x) {
-                    *x = y;
+        let mut out = String::with_capacity(self.text.len());
+        let mut line_count = 0u64;
+        for (k, line) in self.text.lines().enumerate() {
+            line_count += 1;
+            if k < from {
+                out.push_str(line);
+                out.push('\n');
+                continue;
+            }
+            let mut words = line.split(' ');
+            if let Some(inst) = words.next() {
+                out.push_str(inst);
+            }
+            for dev in &mut self.devices[k] {
+                let word = words.next().expect("retap device terminal");
+                out.push(' ');
+                if let Some(y) = map(word) {
+                    out.push_str(&y);
+                    *dev = y;
+                } else {
+                    out.push_str(word);
+                    if dev.as_str() != word {
+                        dev.clear();
+                        dev.push_str(word);
+                    }
                 }
             }
-            *line = w.join(" ");
-            for (d, x) in self.devices[k].iter_mut().zip(&w[1..5]) {
-                *d = x.clone();
+            for rest in words {
+                out.push(' ');
+                out.push_str(rest);
             }
+            out.push('\n');
         }
-        self.text = lines.iter().map(|l| format!("{l}\n")).collect();
-        recant_meter::charge(recant_meter::Unit::DeckScan, lines.len() as u64);
+        self.text = out;
+        recant_meter::charge(recant_meter::Unit::DeckScan, line_count);
     }
 
     /// An NMOS between `x` and `y`, gate `g`.
@@ -419,5 +439,21 @@ N5 q0c a0c ph5 vdd pmos_lvt L=2e-8 nfin=1\n"
 N0 m0d m0g m0s m0b nmos_lvt L=2e-8 nfin=1\n"
         );
         assert_eq!(m.devices()[0], ["x", "g", "0", "0"].map(String::from));
+    }
+
+    #[test]
+    fn retap_renames_from_index_in_text_and_devices() {
+        let mut n = Netlist::new(&pair(), false).of_family(Family::Lal2);
+        n.buffer(1, &Family::Lal2.control("a", 0), &Rails::of("q", 0));
+        n.retap(1, &|node| (node == "ph1").then(|| "ph1_t".into()));
+        assert_eq!(
+            n.text(),
+            "N0 ph1 a0h q0h 0 nmos_lvt L=2e-8 nfin=1\n\
+N1 ph1_t a1h q0h vdd pmos_lvt L=2e-8 nfin=1\n\
+N2 q0h a1h 0 0 nmos_lvt L=2e-8 nfin=1\n\
+N3 q0h cl1 0 0 nmos_lvt L=2e-8 nfin=1\n"
+        );
+        assert_eq!(n.devices()[0][0], "ph1");
+        assert_eq!(n.devices()[1][0], "ph1_t");
     }
 }

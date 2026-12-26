@@ -55,6 +55,7 @@ pub mod cipher;
 pub mod config;
 pub mod controller;
 pub mod counters;
+pub mod hybrid_partition;
 pub mod hybrid_report;
 pub mod image;
 pub mod kernels;

@@ -5,34 +5,21 @@ use std::f64::consts::PI;
 use crate::photonic::{Complex, MziGate, MziNoiseModel, PhotonicError, quantize_phase_rad};
 use crate::photonic_mesh::PhotonicMesh;
 use crate::photonic_mzi::MziMatrix2x2;
+use crate::splitmix::SplitMix64;
 
 use super::YieldConfig;
 
-/// SplitMix64 with a fixed four draws per MZI, including zero-variance axes.
-struct Process(u64);
-
-impl Process {
-    /// Center a 53-bit uniform draw and scale to the requested standard deviation.
-    fn offset(&mut self, sigma: f64) -> f64 {
-        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        let u = ((z ^ (z >> 31)) >> 11) as f64 / (1_u64 << 53) as f64;
-        (2.0 * u - 1.0) * 3.0_f64.sqrt() * sigma
-    }
-
-    fn draw(&mut self, cfg: YieldConfig) -> MziNoiseModel {
-        MziNoiseModel {
-            delta_theta_rad: self.offset(cfg.sigma_phase_rad),
-            delta_phi_rad: self.offset(cfg.sigma_phase_rad),
-            coupler_in_split: 0.5 + self.offset(cfg.sigma_kappa),
-            coupler_out_split: 0.5 + self.offset(cfg.sigma_kappa),
-            phase_dac_bits: Some(cfg.phase_dac_bits),
-            d_phi_d_t_rad_per_k: cfg.tech.default_d_phi_d_t_rad_per_k(),
-            delta_temp_k: cfg.delta_temp_k,
-            ..MziNoiseModel::ideal()
-        }
+/// Four draws per MZI, including zero-variance axes.
+fn draw(process: &mut SplitMix64, cfg: YieldConfig) -> MziNoiseModel {
+    MziNoiseModel {
+        delta_theta_rad: process.offset(cfg.sigma_phase_rad),
+        delta_phi_rad: process.offset(cfg.sigma_phase_rad),
+        coupler_in_split: 0.5 + process.offset(cfg.sigma_kappa),
+        coupler_out_split: 0.5 + process.offset(cfg.sigma_kappa),
+        phase_dac_bits: Some(cfg.phase_dac_bits),
+        d_phi_d_t_rad_per_k: cfg.tech.default_d_phi_d_t_rad_per_k(),
+        delta_temp_k: cfg.delta_temp_k,
+        ..MziNoiseModel::ideal()
     }
 }
 
@@ -83,7 +70,7 @@ pub(super) fn sample(
     ideal: &[Vec<Complex>],
     cfg: YieldConfig,
 ) -> Result<(Vec<f64>, Vec<f64>, f64), PhotonicError> {
-    let mut process = Process(cfg.seed);
+    let mut process = SplitMix64(cfg.seed);
     let mut raw = Vec::with_capacity(cfg.samples);
     let mut trimmed = Vec::with_capacity(cfg.samples);
     let mut trim_rad = 0.0;
@@ -96,7 +83,7 @@ pub(super) fn sample(
         }
         b.clone_from(&a);
         for gate in mesh.stages().iter().flat_map(|stage| &stage.mzis) {
-            let noise = process.draw(cfg);
+            let noise = draw(&mut process, cfg);
             let (corrected, cost) = trim(gate, &noise)?;
             trim_rad += cost;
             apply(&mut a, gate, &noise)?;

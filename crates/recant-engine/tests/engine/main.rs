@@ -25,6 +25,7 @@ mod fft;
 mod grid_harmonic;
 mod hotpaths;
 mod hybrid_codesign;
+mod hybrid_partition;
 mod kernels;
 mod ledger;
 mod map;

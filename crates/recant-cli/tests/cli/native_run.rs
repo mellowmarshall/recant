@@ -341,3 +341,117 @@ fn run_native_stops_a_tail_recursion_with_sfuel_as_mir_does() {
         }
     }
 }
+
+fn is_cache_binary(name: &std::ffi::OsStr) -> bool {
+    let Some(s) = name.to_str() else {
+        return false;
+    };
+    s.len() == 16 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn cached_binaries(dir: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(dir)
+        .expect("read tmp")
+        .filter_map(Result::ok)
+        .filter(|e| e.path().is_dir())
+        .flat_map(|d| {
+            std::fs::read_dir(d.path())
+                .expect("read cache")
+                .filter_map(Result::ok)
+        })
+        .filter(|e| is_cache_binary(&e.file_name()))
+        .map(|e| e.path())
+        .collect()
+}
+
+#[cfg(unix)]
+fn file_id(path: &Path) -> (u64, u64) {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::symlink_metadata(path).expect("binary metadata");
+    (meta.dev(), meta.ino())
+}
+
+#[test]
+fn run_native_round_trip_matches_mir_and_reuses_cached_binary() {
+    let dir = tmp(&format!("round-trip-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("a fresh directory");
+
+    let mem = spec("examples/memory/memory_xor.rc");
+    let mem_args = [
+        "run",
+        mem.as_str(),
+        "--engine",
+        "native",
+        "--round-trip",
+        "--store",
+        "0,0,0,5,6,7",
+    ];
+    let mir = recant(&[
+        "run",
+        mem.as_str(),
+        "--engine",
+        "mir",
+        "--round-trip",
+        "--store",
+        "0,0,0,5,6,7",
+    ]);
+    assert_eq!(mir.code, Exit::Ok, "{mir:?}");
+    let first = recant_native(&mem_args, &dir, Some("cc"));
+    assert_eq!(first.code, Exit::Ok, "{first:?}");
+    assert_eq!(first.out, "[12, 0, 0, 5, 6, 7]\nroundtrip: ok\n");
+    assert_eq!(first.out, mir.out);
+    let bins = cached_binaries(&dir);
+    assert_eq!(bins.len(), 1, "{bins:?}");
+    #[cfg(unix)]
+    let first_id = file_id(&bins[0]);
+
+    let second = recant_native(&mem_args, &dir, Some("cc"));
+    assert_eq!((second.code, &second.out), (first.code, &first.out));
+    let bins_after = cached_binaries(&dir);
+    assert_eq!(bins_after, bins);
+    #[cfg(unix)]
+    assert_eq!(file_id(&bins_after[0]), first_id);
+
+    let assert_file = spec("examples/assert_call.rc");
+    let fwd_stop = recant_native(
+        &[
+            "run",
+            assert_file.as_str(),
+            "--engine",
+            "native",
+            "--round-trip",
+            "--store",
+            "0,5",
+        ],
+        &dir,
+        Some("cc"),
+    );
+    assert_eq!(fwd_stop.code, Exit::Diagnostics, "{fwd_stop:?}");
+    assert_eq!(
+        fwd_stop.out,
+        "stop SAssert\nroundtrip: failed (forward: stop SAssert)\n"
+    );
+
+    let burn = spec("examples/memory/burn.rc");
+    let back_stop = recant_native(
+        &[
+            "run",
+            burn.as_str(),
+            "--engine",
+            "native",
+            "--round-trip",
+            "--store",
+            "3,0",
+        ],
+        &dir,
+        Some("cc"),
+    );
+    assert_eq!(back_stop.code, Exit::Diagnostics, "{back_stop:?}");
+    assert_eq!(
+        back_stop.out,
+        "[0, 3]\nroundtrip: failed (backward: stop SHorizon)\n"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

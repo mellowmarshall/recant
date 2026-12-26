@@ -171,3 +171,25 @@ impl<'a> Weights<'a> {
             })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use recant_mir::target::OpticalMziCostModel;
+
+    #[test]
+    fn passive_crossing_has_no_active_depth_or_surcharge() {
+        let model = OpticalMziCostModel::default();
+        let w = Weights::new(&model);
+        let crossing = Instr::Swap {
+            src: (Value(0), Value(1)),
+            dst: (Value(2), Value(3)),
+        };
+        let xor = update(UpdateOp::Xor, Expr::Val(Value(2)));
+        let active = 3 * w.instr(&xor);
+        assert_eq!(model.instr_depth(&crossing), 0);
+        assert_eq!(w.instr(&crossing), model.passive_swap);
+        assert_eq!((w.instr(&crossing), active), (2, 72));
+        assert!(w.instr(&crossing) < active);
+    }
+}

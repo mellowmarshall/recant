@@ -15,7 +15,7 @@ use crate::synth::{self, Step};
 use crate::target_score::{Rank, Strategy, pisa_rank};
 use memo::{AgreesMemo, SynthMemo};
 use par::{MAX_COST_BATCH, PreparedRegion};
-use recant_mir::ir::{Instr, Module, Proc, Value};
+use recant_mir::ir::{Instr, Module, Proc, Value, Values};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -106,11 +106,16 @@ pub struct Rewrite {
 }
 
 /// The largest value of `p`, defined or read.
-fn max_value(p: &Proc) -> u32 {
+pub(crate) fn max_value(p: &Proc) -> u32 {
+    fn ends(values: &Values) -> impl Iterator<Item = Value> + '_ {
+        values
+            .spans()
+            .map(|(first, len)| Value(first.0 + (len - 1) as u32))
+    }
     let mut top = 0;
     let mut see = |v: Value| top = top.max(v.0);
     for b in &p.blocks {
-        b.head.values().iter().for_each(&mut see);
+        ends(b.head.values()).for_each(&mut see);
         for i in &b.body {
             match i {
                 Instr::Update { dst, .. } | Instr::Mem { dst, .. } | Instr::Flag { dst, .. } => {
@@ -120,7 +125,7 @@ fn max_value(p: &Proc) -> u32 {
                     see(dst.0);
                     see(dst.1);
                 }
-                Instr::Call { results, .. } => results.iter().for_each(&mut see),
+                Instr::Call { results, .. } => ends(results).for_each(&mut see),
             }
         }
     }

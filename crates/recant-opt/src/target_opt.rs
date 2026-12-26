@@ -5,6 +5,7 @@ use crate::park_safe;
 use crate::target_score::Strategy;
 use recant_mir::interp::{self, State, Stop, Streams};
 use recant_mir::ir::{Dir, Module};
+use recant_mir::target::TargetCostModel;
 use recant_mir::wf;
 use std::fmt;
 
@@ -158,6 +159,43 @@ pub fn optimize_for_target(
     let model = target.default_model();
     let strategy = Strategy::target(Some(config.workers.max(1)), model.as_ref());
     let (out, report) = park_safe::run(m, strategy, |a, b| verify(a, b, target, config))?;
+    Ok((out, TargetOptMetrics::new(target, report)))
+}
+
+/// Try bounded leaf expansion and commuting cancellation before target
+/// extraction. Charge the complete result against the original input and
+/// check both directions against that input, including traps and streams.
+pub fn optimize_for_target_extended(
+    m: &Module,
+    target: TargetArch,
+    config: &TargetOptConfig,
+) -> Result<(Module, TargetOptMetrics), TargetOptError> {
+    extended_with_model(m, target.default_model().as_ref(), config)
+}
+
+pub(crate) fn extended_with_model(
+    m: &Module,
+    model: &dyn TargetCostModel,
+    config: &TargetOptConfig,
+) -> Result<(Module, TargetOptMetrics), TargetOptError> {
+    let target = model.arch();
+    let strategy = Strategy::target(Some(config.workers.max(1)), model);
+    let (expanded, sites) = crate::inline_opt::inline_leaves(m);
+    let (candidate, edits) = crate::swap_cancel::swap_cancel(&expanded);
+    let (mut out, mut report) = park_safe::run(&candidate, strategy, |_, _| Ok(()))?;
+    let costs = park_safe::prices(m, &out, strategy);
+    if let Ok((before, after)) = costs
+        && after <= before
+    {
+        report.cost_before = before;
+        report.cost_after = after;
+        report.rewrites_applied += sites + edits;
+    } else {
+        (out, report) = park_safe::run(m, strategy, |_, _| Ok(()))?;
+    }
+    let original = wf::check(m).map_err(|_| TargetOptError::InvalidInput)?;
+    let optimized = wf::check(&out).map_err(|_| TargetOptError::InvalidOutput)?;
+    verify(&original, &optimized, target, config)?;
     Ok((out, TargetOptMetrics::new(target, report)))
 }
 

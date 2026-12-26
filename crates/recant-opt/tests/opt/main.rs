@@ -4,8 +4,10 @@
 mod pebble_fixtures;
 
 mod contract;
+mod extended;
 mod flags_fallback;
 mod fold;
+mod opt_bench;
 mod order;
 mod par_determinism;
 mod park_safe;

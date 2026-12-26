@@ -159,6 +159,33 @@ impl Scan {
     }
 }
 
+/// Validate both sides of a structural rewrite. Inlining can remove call
+/// barriers, so check live slots independently of the barrier indices and
+/// require unchanged forward and backward procedure summaries.
+pub(crate) fn checked_rewrite(
+    m: &Module,
+    rewrite: impl FnOnce(&mut Module) -> usize,
+) -> (Module, usize) {
+    fn validate(m: &Module) -> Result<Option<park::Sums>, ()> {
+        let c = wf::check(m).map_err(|_| ())?;
+        if !tracks_charge(m) && m.main.borrowed.is_empty() {
+            return Ok(None);
+        }
+        let (sums, _) = park::barriers_main(&c).map_err(|_| ())?;
+        Scan::checked(&c, &sums).ok_or(())?;
+        Ok(Some(sums))
+    }
+
+    if let Ok(before) = validate(m) {
+        let mut candidate = m.clone();
+        let count = rewrite(&mut candidate);
+        if count > 0 && validate(&candidate) == Ok(before) {
+            return (candidate, count);
+        }
+    }
+    (m.clone(), 0)
+}
+
 /// Eliminate SSA use renaming when comparing barriers. Definitions of a
 /// barrier must still be exactly the original definitions.
 fn by_slot(b: &Block) -> Block {
@@ -201,6 +228,26 @@ fn changed_segments(a: &Module, b: &Module) -> Option<usize> {
     Some(changed)
 }
 
+pub(crate) fn prices(
+    m: &Module,
+    out: &Module,
+    strategy: Strategy,
+) -> Result<(u64, u64), TargetOptError> {
+    Ok(if let Some(w) = strategy.weights {
+        (w.module(m), w.module(out))
+    } else {
+        let a = cost::of(m).ok_or(TargetOptError::InvalidInput)?;
+        let b = cost::of(out).ok_or(TargetOptError::InvalidOutput)?;
+        match a.pisa {
+            Some(n) => (
+                n as u64,
+                b.pisa.ok_or(TargetOptError::InvalidOutput)? as u64,
+            ),
+            None => (a.rmir as u64, b.rmir as u64),
+        }
+    })
+}
+
 pub(crate) fn run(
     m: &Module,
     strategy: Strategy,
@@ -222,19 +269,7 @@ pub(crate) fn run(
     report.rewrites_applied = log.updates.iter().filter(|u| u.accepted).count()
         + log.regions.iter().filter(|r| r.accepted).count()
         + log.folds;
-    (report.cost_before, report.cost_after) = if let Some(w) = strategy.weights {
-        (w.module(m), w.module(&out))
-    } else {
-        let a = cost::of(m).ok_or(TargetOptError::InvalidInput)?;
-        let b = cost::of(&out).ok_or(TargetOptError::InvalidOutput)?;
-        match a.pisa {
-            Some(n) => (
-                n as u64,
-                b.pisa.ok_or(TargetOptError::InvalidOutput)? as u64,
-            ),
-            None => (a.rmir as u64, b.rmir as u64),
-        }
-    };
+    (report.cost_before, report.cost_after) = prices(m, &out, strategy)?;
     if report.cost_after > report.cost_before {
         return Err(TargetOptError::InvalidOutput);
     }

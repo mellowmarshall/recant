@@ -18,6 +18,14 @@
 //! The crate joins R-MIR (`recant-mir`) and the SPICE toolchain
 //! (`recant-spice`); neither depends on the other.
 
+pub mod adiabatic;
+mod adiabatic_builder;
+pub mod adiabatic_emit;
+mod adiabatic_error;
+pub mod adiabatic_lower;
+mod adiabatic_prop;
+pub mod adiabatic_sim;
+pub mod adiabatic_verify;
 pub mod bits;
 pub mod control;
 pub mod emit_rc;

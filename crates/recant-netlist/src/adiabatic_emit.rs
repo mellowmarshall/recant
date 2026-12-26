@@ -132,7 +132,7 @@ pub fn to_spice(net: &AdiabaticNetlist) -> String {
     out
 }
 
-fn push_json_escaped(out: &mut String, text: &str) {
+pub(crate) fn push_json_escaped(out: &mut String, text: &str) {
     out.push('"');
     for ch in text.chars() {
         match ch {

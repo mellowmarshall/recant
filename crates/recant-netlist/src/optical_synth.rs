@@ -208,6 +208,24 @@ pub(crate) fn step_instr(
 
 #[doc = "Synthesize an R-MIR module at `width` bits with `zero` ancilla indices into a reversible gate circuit."]
 pub fn synthesize_module(m: &Module, width: usize, zero: &[usize]) -> Result<RevCircuit, String> {
+    let validated_total = validate_module(m, width, zero)?.is_some();
+    synthesize_gates(m, width, zero, validated_total)
+}
+
+/// Retain the validation graph for comparisons. Absorption and its inverse
+/// have no reversible graph, even if an optical-only run can model a sink.
+pub(crate) fn synthesize_with_netlist(
+    m: &Module,
+    width: usize,
+    zero: &[usize],
+) -> Result<Option<(RevCircuit, Netlist)>, String> {
+    let Some(net) = validate_module(m, width, zero)? else {
+        return Ok(None);
+    };
+    Ok(Some((synthesize_gates(m, width, zero, true)?, net)))
+}
+
+fn validate_module(m: &Module, width: usize, zero: &[usize]) -> Result<Option<Netlist>, String> {
     if width == 0 || width > 32 {
         return Err(format!("width {width} is out of range 1..=32"));
     }
@@ -222,10 +240,17 @@ pub fn synthesize_module(m: &Module, width: usize, zero: &[usize]) -> Result<Rev
             return Err(format!("duplicate zero variable index {z}"));
         }
     }
-    let has_burn = module_has_burn(m);
-    if !has_burn {
-        let _ = netlist::generate(m, width, zero)?;
-    }
+    (!module_has_burn(m))
+        .then(|| netlist::generate(m, width, zero))
+        .transpose()
+}
+
+fn synthesize_gates(
+    m: &Module,
+    width: usize,
+    zero: &[usize],
+    validated_total: bool,
+) -> Result<RevCircuit, String> {
     let mut builder = RevBuilder::new(m.vars.clone(), width, zero.to_vec());
     let start: Vec<Vec<usize>> = (0..m.vars.len())
         .map(|v| (0..width).map(|b| v * width + b).collect())
@@ -235,7 +260,7 @@ pub fn synthesize_module(m: &Module, width: usize, zero: &[usize]) -> Result<Rev
         procs: &m.procs,
         stack: Vec::new(),
         block_steps: 0,
-        validated_total: !has_burn,
+        validated_total,
     };
     let _ = expand_proc(&mut ctx, &m.main, start)?;
     builder.finish()

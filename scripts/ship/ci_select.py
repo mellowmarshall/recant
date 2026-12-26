@@ -316,6 +316,8 @@ def select_paths(
             select_closure(["crates/recant-smt"], "scripts/smt")
         elif p in ("energy.lock", "config/energy.budgets"):
             select_closure(["crates/recant-cli"], p)
+        elif p in ("SKILL.md", "llms.txt"):
+            select_seeds_or_all(("crates/recant-cli",), p)
         elif p == "certs.lock":
             select_closure(["crates/recant-smt"], p)
         elif p == "config/tools-dir":

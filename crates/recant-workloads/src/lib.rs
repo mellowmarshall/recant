@@ -78,6 +78,7 @@ pub mod ekf_nav;
 pub mod ekf_q16;
 pub mod fft;
 pub mod fir;
+pub mod fixed;
 pub mod gzip;
 pub mod harmonic;
 pub mod hmac;
@@ -97,9 +98,13 @@ pub mod qmatrix;
 pub mod quant;
 pub mod sha256;
 pub mod spike;
+pub mod swar;
 pub mod wavelet;
 pub mod x25519;
 pub mod xcorr;
 #[cfg(all(feature = "xcv", target_arch = "riscv32"))]
 pub mod xcv;
 pub mod zlib;
+
+#[cfg(test)]
+mod reversible_tests;

@@ -52,6 +52,7 @@
 
 pub mod activity;
 pub mod core;
+pub mod crossover;
 pub mod cv32_wrap;
 pub mod def_routes;
 pub mod design;

@@ -162,7 +162,7 @@ fn parse(mut args: Vec<String>) -> Result<(Flow, Vec<String>), String> {
 }
 
 fn main() -> ExitCode {
-    let usage = "usage: recant-baseline [--work DIR] [--core NAME] [--design NAME] [--workload NAME]... [--validate NAME]... [--jobs N] run [STEP...] | report | wires RUN OUT.tsv | energy-tsv OUT.tsv [--read-by WHO] LABEL=REPORT.md...";
+    let usage = "usage: recant-baseline [--work DIR] [--core NAME] [--design NAME] [--workload NAME]... [--validate NAME]... [--jobs N] run [STEP...] | report | crossover | wires RUN OUT.tsv | energy-tsv OUT.tsv [--read-by WHO] LABEL=REPORT.md...";
     let result = parse(std::env::args().skip(1).collect()).and_then(|(flow, args)| {
         match args.first().map(String::as_str) {
             Some("run") => {
@@ -180,6 +180,10 @@ fn main() -> ExitCode {
                     .and_then(|()| report(&flow))
             }
             Some("report") => report(&flow),
+            Some("crossover") if args.len() == 1 => {
+                print!("{}", recant_baseline::crossover::tsv()?);
+                Ok(true)
+            }
             Some("wires") if args.len() == 3 => wires(&flow.tools, &args[1], &args[2]),
             Some("energy-tsv") if args.len() >= 3 => energy_tsv(&args[1], &args[2..]),
             _ => Err(usage.into()),

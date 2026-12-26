@@ -22,6 +22,9 @@
 //! [`signoff`] combines these results with [`timing`] and supply budgets.
 //! [`testbench`] and [`spice_harness`] emit standalone simulation inputs.
 //!
+//! [`balanced_signoff`] compares phase-balanced and original pipelines with
+//! [`balanced_verilog`] and [`balanced_spice`] on the same physical clocks.
+//!
 //! The crate joins R-MIR (`recant-mir`) and the SPICE toolchain
 //! (`recant-spice`); neither depends on the other.
 
@@ -33,6 +36,10 @@ pub mod adiabatic_lower;
 mod adiabatic_prop;
 pub mod adiabatic_sim;
 pub mod adiabatic_verify;
+pub mod balanced_signoff;
+mod balanced_signoff_render;
+pub mod balanced_spice;
+pub mod balanced_verilog;
 pub mod bits;
 pub mod control;
 pub mod emit_rc;

@@ -155,6 +155,8 @@ pub enum AttnSpec {
     Qkv(AttnConfig),
     #[doc = "Single-input X self-attention with W_Q, W_K, W_V and optional W_O."]
     SelfAttn(Box<SelfAttnBlock>),
+    /// Multi-head attention with a shared output projection.
+    MultiHead(Box<MultiHeadAttention>),
 }
 
 #[doc = "A lowered zero-burn reversible quantized attention Recant program."]
@@ -384,4 +386,73 @@ pub(crate) fn check_self_attn(block: &SelfAttnBlock) -> Result<(), ImportError> 
             })?;
     }
     Ok(())
+}
+
+/// Four token-wise square projections and a shared per-head attention rule.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MultiHeadAttention {
+    /// Query, key and value projections in that order.
+    pub qkv: [LinearLayer; 3],
+    /// Projection after concatenating the head contexts.
+    pub wo: LinearLayer,
+    /// Number of contiguous feature groups.
+    pub num_heads: usize,
+    /// Dimensions and score scaling for one head.
+    pub attn: AttnConfig,
+}
+
+impl MultiHeadAttention {
+    pub(crate) fn validate(&self) -> Result<usize, ImportError> {
+        let c = &self.attn;
+        let d = self.wo.k;
+        let h = self.num_heads;
+        if !(1..=128).contains(&d)
+            || h == 0
+            || !d.is_multiple_of(h)
+            || c.d_k != d / h
+            || c.d_v != d / h
+            || self.wo.za != c.zv
+            || self.qkv.each_ref().map(|l| l.zy) != [c.zq, c.zk, c.zv]
+            || self.qkv.iter().any(|l| l.za != self.qkv[0].za)
+        {
+            return refuse("invalid multi-head dimensions or zero points".into());
+        }
+        let mut ops = check_attn_bounds(c)? * h;
+        for (idx, l) in self.qkv.iter().chain([&self.wo]).enumerate() {
+            if l.k != d || l.n != d || matches!(l.requant, LinearRequant::Exact) {
+                return refuse("expected square quantized attention projections".into());
+            }
+            ops += validate_linear_chain(std::slice::from_ref(l), c.seq_len)?;
+            crate::emit_linear::acc_range_for(l, (QMIN, QMAX), idx)?;
+        }
+        if ops > MAX_EMIT_OPS {
+            return Err(ImportError::TooMany {
+                what: "attention operations",
+                limit: MAX_EMIT_OPS,
+            });
+        }
+        Ok(ops)
+    }
+}
+
+/// Evaluate token-major projections, independent heads and the joined output.
+pub fn eval_multi_head(block: &MultiHeadAttention, x: &[i32]) -> Vec<i32> {
+    let projections = block.qkv.each_ref().map(|l| eval_layer(l, x));
+    let d = block.wo.k;
+    let width = block.attn.d_k;
+    let mut joined = vec![0; block.attn.seq_len * d];
+    for head in 0..block.num_heads {
+        let start = head * width;
+        let range = start..start + width;
+        let [q, k, v] = projections.each_ref().map(|p| {
+            p.chunks_exact(d)
+                .flat_map(|row| row[range.clone()].iter().copied())
+                .collect::<Vec<_>>()
+        });
+        let context = eval_qkv(&block.attn, &q, &k, &v);
+        for (row, part) in joined.chunks_exact_mut(d).zip(context.chunks_exact(width)) {
+            row[range.clone()].copy_from_slice(part);
+        }
+    }
+    eval_layer(&block.wo, &joined)
 }

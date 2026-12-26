@@ -96,6 +96,7 @@ pub mod qconv;
 pub mod qgemm;
 pub mod qmatrix;
 pub mod quant;
+pub mod rev_transformer;
 pub mod sha256;
 pub mod spike;
 pub mod swar;

@@ -132,7 +132,7 @@ const CORE: &[Entry] = &[
             (Lift, 230),
             // 916_000 before #2022 (31_978_300 spent × 1.25)
             (Core, 39_972_875),
-            (LiftIr, 9_280_459),
+            (LiftIr, 11_725_934),
             (Child, 2),
         ],
     ),

@@ -12,7 +12,7 @@ use crate::proto::{Model, Node};
 use crate::qparams::{Matcher, label, output, refuse};
 use crate::wellformed::{OpSpec, check_nodes, check_opset, value_shape};
 
-const ATTN_OPS: &[OpSpec] = &[
+pub(crate) const ATTN_OPS: &[OpSpec] = &[
     ("QuantizeLinear", 2, 3, 1, 1),
     ("DequantizeLinear", 2, 3, 1, 1),
     ("Gemm", 2, 3, 1, 1),
@@ -20,6 +20,9 @@ const ATTN_OPS: &[OpSpec] = &[
     ("QLinearMatMul", 8, 8, 1, 1),
     ("Add", 2, 2, 1, 1),
     ("Relu", 1, 1, 1, 1),
+    ("Reshape", 2, 2, 1, 1),
+    ("Split", 1, 2, 1, 16),
+    ("Concat", 1, 16, 1, 1),
     ("Transpose", 1, 1, 1, 1),
     ("Mul", 2, 2, 1, 1),
     ("Div", 2, 2, 1, 1),
@@ -66,7 +69,7 @@ fn parse_core_attn<'g>(
     };
     let qk_mm = mt.sole(q_first.0)?;
     check_no_attrs(qk_mm)?;
-    let (mut cur, eff_base, zq, zk) = match qk_mm.op.as_str() {
+    let (cur, eff_base, zq, zk) = match qk_mm.op.as_str() {
         "MatMul" => {
             let (q_f, qp) = ensure_float(mt, q_first.0, q_first.1)?;
             let (kt_f, kp) = ensure_float(mt, kt_v, kt_kind)?;
@@ -98,45 +101,7 @@ fn parse_core_attn<'g>(
             ));
         }
     };
-    let mut factor = 1.0f32;
-    let next = mt.sole(cur)?;
-    let sm_node = match next.op.as_str() {
-        "Div" => {
-            check_no_attrs(next)?;
-            if next.inputs[0].as_str() != cur {
-                return refuse(format!(
-                    "{}: Div divisor must be input 1, not input 0",
-                    label(next)
-                ));
-            }
-            factor = 1.0 / scalar_factor(mt, &next.inputs[1])?;
-            cur = output(next)?;
-            mt.sole(cur)?
-        }
-        "Mul" => {
-            check_no_attrs(next)?;
-            let other = next
-                .inputs
-                .iter()
-                .find(|s| s.as_str() != cur)
-                .ok_or_else(|| ImportError::Graph(format!("{} missing scale", label(next))))?
-                .clone();
-            factor = scalar_factor(mt, &other)?;
-            cur = output(next)?;
-            mt.sole(cur)?
-        }
-        "Softmax" => next,
-        _ => {
-            return refuse(format!(
-                "expected Mul, Div, or Softmax after Q*K^T, got {}",
-                label(next)
-            ));
-        }
-    };
-    if sm_node.op != "Softmax" {
-        return refuse(format!("expected Softmax, got {}", label(sm_node)));
-    }
-    check_softmax(sm_node, rank)?;
+    let (sm_node, factor) = scaled_softmax(mt, cur, rank, false)?;
     let sm_out = output(sm_node)?;
     let (attn_v, attn_kind) = match mt.live(sm_out).as_slice() {
         [q_idx] if mt.g.nodes[*q_idx].op == "QuantizeLinear" => {
@@ -225,6 +190,54 @@ fn parse_core_attn<'g>(
     Ok((cfg, ctx_v, ctx_kind))
 }
 
+pub(crate) fn scaled_softmax<'g>(
+    mt: &mut Matcher<'g>,
+    mut cur: &'g str,
+    rank: usize,
+    require_scale: bool,
+) -> Result<(&'g Node, f32), ImportError> {
+    let mut factor = 1.0f32;
+    let next = mt.sole(cur)?;
+    let sm_node = match next.op.as_str() {
+        "Div" => {
+            check_no_attrs(next)?;
+            if next.inputs[0].as_str() != cur {
+                return refuse(format!(
+                    "{}: Div divisor must be input 1, not input 0",
+                    label(next)
+                ));
+            }
+            factor = 1.0 / scalar_factor(mt, &next.inputs[1])?;
+            cur = output(next)?;
+            mt.sole(cur)?
+        }
+        "Mul" => {
+            check_no_attrs(next)?;
+            let other = next
+                .inputs
+                .iter()
+                .find(|s| s.as_str() != cur)
+                .ok_or_else(|| ImportError::Graph(format!("{} missing scale", label(next))))?
+                .clone();
+            factor = scalar_factor(mt, &other)?;
+            cur = output(next)?;
+            mt.sole(cur)?
+        }
+        "Softmax" if !require_scale => next,
+        _ => {
+            return refuse(format!(
+                "expected Mul, Div, or Softmax after Q*K^T, got {}",
+                label(next)
+            ));
+        }
+    };
+    if sm_node.op != "Softmax" {
+        return refuse(format!("expected Softmax, got {}", label(sm_node)));
+    }
+    check_softmax(sm_node, rank)?;
+    Ok((sm_node, factor))
+}
+
 fn next_op_after<'g>(mt: &Matcher<'g>, val: &'g str) -> Option<&'g Node> {
     let idx = mt.live(val).into_iter().next()?;
     let n = &mt.g.nodes[idx];
@@ -304,6 +317,48 @@ fn parse_proj_branch<'g>(
     }
 }
 
+pub(crate) type Projection<'g> = (LinearLayer, &'g str, QParams);
+
+pub(crate) fn projections<'g>(
+    mt: &mut Matcher<'g>,
+    x_q: &'g str,
+    x_kind: ValKind,
+    (rank, seq_len, d_in): (usize, usize, usize),
+) -> Result<Vec<Projection<'g>>, ImportError> {
+    let mut xp = require_int8(x_q, x_kind)?;
+    let (branch_src, shared_float) = match mt.live(x_q).as_slice() {
+        [idx] if mt.g.nodes[*idx].op == "DequantizeLinear" => {
+            let (f, q) = to_float(mt, x_q, x_kind)?;
+            (f, Some(q))
+        }
+        _ => (x_q, None),
+    };
+    let readers = mt.live(branch_src);
+    if readers.len() != 3 {
+        return refuse(format!(
+            "self-attention input {branch_src:?} must have 3 projections (Q, K, V), found {}",
+            readers.len()
+        ));
+    }
+    for &r in &readers {
+        if mt.g.nodes[r].inputs[0] != branch_src || mt.used[r] {
+            return refuse("projection must read the activation at input zero".into());
+        }
+        mt.defer(branch_src, r);
+    }
+    let mut raw = Vec::with_capacity(3);
+    for r in readers {
+        raw.push(parse_proj_branch(
+            mt,
+            &mut xp,
+            r,
+            (rank, seq_len, d_in),
+            shared_float,
+        )?);
+    }
+    Ok(raw)
+}
+
 fn parse_self_attn(model: &Model) -> Result<AttnSpec, ImportError> {
     let g = &model.graph;
     let ([x], [out]) = (g.inputs.as_slice(), g.outputs.as_slice()) else {
@@ -319,34 +374,7 @@ fn parse_self_attn(model: &Model) -> Result<AttnSpec, ImportError> {
     }
     let mut mt = Matcher::new(g);
     let (x_q, x_kind) = enter_input(&mut mt, &x.name, in_elem)?;
-    let mut xp = require_int8(x_q, x_kind)?;
-    let (branch_src, shared_float) = match mt.live(x_q).as_slice() {
-        [idx] if mt.g.nodes[*idx].op == "DequantizeLinear" => {
-            let (f, q) = to_float(&mut mt, x_q, x_kind)?;
-            (f, Some(q))
-        }
-        _ => (x_q, None),
-    };
-    let readers = mt.live(branch_src);
-    if readers.len() != 3 {
-        return refuse(format!(
-            "self-attention input {branch_src:?} must have 3 projections (Q, K, V), found {}",
-            readers.len()
-        ));
-    }
-    for &r in &readers {
-        mt.defer(branch_src, r);
-    }
-    let mut raw = Vec::with_capacity(3);
-    for r in readers {
-        raw.push(parse_proj_branch(
-            &mut mt,
-            &mut xp,
-            r,
-            (rank, seq_len, d_in),
-            shared_float,
-        )?);
-    }
+    let raw = projections(&mut mt, x_q, x_kind, (rank, seq_len, d_in))?;
     let [(wq, q_v, q_p), (wk, k_v, k_p), (wv, v_v, v_p)] = order_qkv(&mt, raw)?;
     if wq.n != wk.n {
         return refuse("Q and K projection widths must match".into());
@@ -416,6 +444,12 @@ pub(crate) fn parse(model: &Model) -> Result<AttnSpec, ImportError> {
     let g = &model.graph;
     check_nodes(g, ATTN_OPS)?;
     if g.inputs.len() == 1 {
+        if g.nodes
+            .iter()
+            .any(|n| matches!(n.op.as_str(), "Reshape" | "Split"))
+        {
+            return crate::parse_multi_head::parse(model);
+        }
         return parse_self_attn(model);
     }
     let ([q_in, k_in, v_in], [out]) = (g.inputs.as_slice(), g.outputs.as_slice()) else {

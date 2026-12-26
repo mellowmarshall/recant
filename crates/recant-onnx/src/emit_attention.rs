@@ -20,7 +20,7 @@ fn shifted_var(var: &str, zero: i32) -> String {
     }
 }
 
-fn push_lut_rom(cfg: &AttnConfig, rom: &mut Rom) -> Result<u32, ImportError> {
+pub(crate) fn push_lut_rom(cfg: &AttnConfig, rom: &mut Rom) -> Result<u32, ImportError> {
     let next = rom.words.len() + cfg.lut.table.len();
     if next > MAX_ROM_WORDS {
         return Err(ImportError::RomSize(next));
@@ -37,7 +37,7 @@ fn push_lut_rom(cfg: &AttnConfig, rom: &mut Rom) -> Result<u32, ImportError> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn emit_proj(
+pub(crate) fn emit_proj(
     macs: &mut String,
     procs: &mut String,
     tag: &str,
@@ -46,6 +46,7 @@ fn emit_proj(
     rom: &Rom,
     ins: &[String],
     outs: &[String],
+    residual: bool,
 ) {
     let has_req = !matches!(l.requant, LinearRequant::Exact);
     if has_req {
@@ -72,6 +73,9 @@ fn emit_proj(
             if has_req {
                 ppw.stmt(format_args!("call {tag}_req"));
                 ppw.stmt(format_args!("{o} += q"));
+                if residual {
+                    crate::emit_multi_head::wrap_byte(&mut ppw, o);
+                }
                 ppw.stmt(format_args!("uncall {tag}_req"));
             } else {
                 ppw.stmt(format_args!("{o} += acc"));
@@ -83,9 +87,10 @@ fn emit_proj(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn emit_attn_core(
+pub(crate) fn emit_attn_core(
     macs: &mut String,
     procs: &mut String,
+    tag: &str,
     cfg: &AttnConfig,
     lut_base: u32,
     q_vars: &[String],
@@ -95,7 +100,7 @@ fn emit_attn_core(
 ) {
     let s_names: Vec<String> = (0..cfg.seq_len).map(|j| format!("as{j}")).collect();
     let s_refs: Vec<&str> = s_names.iter().map(String::as_str).collect();
-    let mut sm_pw = ProcWriter::start(procs, format_args!("attn_softmax"));
+    let mut sm_pw = ProcWriter::start(procs, format_args!("{tag}_softmax"));
     let mut cond = String::new();
     write_select(&mut sm_pw, "amx", &s_refs, &mut cond);
     let last_addr = lut_base + (LUT_SIZE as u32 - 1);
@@ -116,7 +121,7 @@ fn emit_attn_core(
     }
     sm_pw.finish();
     for c in 0..cfg.d_v {
-        let mut vpw = ProcWriter::start(macs, format_args!("attn_vmac_{c}"));
+        let mut vpw = ProcWriter::start(macs, format_args!("{tag}_vmac_{c}"));
         for j in 0..cfg.seq_len {
             let vv = shifted_var(&v_vars[j * cfg.d_v + c], cfg.zv);
             vpw.stmt(format_args!("acc += aa{j} * {vv}"));
@@ -125,16 +130,16 @@ fn emit_attn_core(
     }
     let half = 1i32 << (ATTN_SHIFT - 1);
     for i in 0..cfg.seq_len {
-        let mut sc_pw = ProcWriter::start(procs, format_args!("attn_score_{i}"));
+        let mut sc_pw = ProcWriter::start(procs, format_args!("{tag}_score_{i}"));
         for j in 0..cfg.seq_len {
-            let mut dpw = ProcWriter::start(macs, format_args!("attn_dot_{i}_{j}"));
+            let mut dpw = ProcWriter::start(macs, format_args!("{tag}_dot_{i}_{j}"));
             for u in 0..cfg.d_k {
                 let qv = shifted_var(&q_vars[i * cfg.d_k + u], cfg.zq);
                 let kv = shifted_var(&k_vars[j * cfg.d_k + u], cfg.zk);
                 dpw.stmt(format_args!("acc += {qv} * {kv}"));
             }
             dpw.finish();
-            sc_pw.stmt(format_args!("call attn_dot_{i}_{j}"));
+            sc_pw.stmt(format_args!("call {tag}_dot_{i}_{j}"));
             let out_s = sc_pw.next_stmt();
             match (cfg.scale.mul, cfg.scale.shift) {
                 (1, 0) => {
@@ -150,13 +155,13 @@ fn emit_attn_core(
                     let _ = write!(out_s, "as{j} += (acc * {m}) >>$ {sh}");
                 }
             }
-            sc_pw.stmt(format_args!("uncall attn_dot_{i}_{j}"));
+            sc_pw.stmt(format_args!("uncall {tag}_dot_{i}_{j}"));
         }
         sc_pw.finish();
-        let mut vp = ProcWriter::start(procs, format_args!("attn_val_{i}"));
+        let mut vp = ProcWriter::start(procs, format_args!("{tag}_val_{i}"));
         for c in 0..cfg.d_v {
             let dst = &out_vars[i * cfg.d_v + c];
-            vp.stmt(format_args!("call attn_vmac_{c}"));
+            vp.stmt(format_args!("call {tag}_vmac_{c}"));
             let out_s = vp.next_stmt();
             match cfg.zv {
                 0 => {
@@ -169,25 +174,31 @@ fn emit_attn_core(
                     let _ = write!(out_s, "{dst} += ((acc + {half}) >>$ {ATTN_SHIFT}) - {}", -z);
                 }
             }
-            vp.stmt(format_args!("uncall attn_vmac_{c}"));
+            vp.stmt(format_args!("uncall {tag}_vmac_{c}"));
         }
         vp.finish();
     }
 }
 
-fn push_attn_scratch(vars: &mut Vec<String>, seq_len: usize, with_q: bool) {
-    vars.extend((0..seq_len).map(|j| format!("as{j}")));
-    vars.push("amx".to_string());
-    vars.extend((0..seq_len).map(|j| format!("ae{j}")));
-    vars.push("az".to_string());
-    vars.extend((0..seq_len).map(|j| format!("aa{j}")));
-    vars.extend(["acc".to_string(), "ad".to_string()]);
-    if with_q {
-        vars.extend(["q".to_string(), "t".to_string()]);
+pub(crate) fn push_rows(vars: &mut Vec<String>, seq_len: usize) {
+    for prefix in ["as", "ae", "aa"] {
+        vars.extend((0..seq_len).map(|j| format!("{prefix}{j}")));
     }
 }
 
-fn finish_program(
+pub(crate) fn push_scalars(vars: &mut Vec<String>, with_q: bool) {
+    vars.extend(["amx", "az", "acc", "ad"].map(String::from));
+    if with_q {
+        vars.extend(["q", "t"].map(String::from));
+    }
+}
+
+fn push_attn_scratch(vars: &mut Vec<String>, seq_len: usize, with_q: bool) {
+    push_rows(vars, seq_len);
+    push_scalars(vars, with_q);
+}
+
+pub(crate) fn finish_program(
     vars: &[String],
     macs: &str,
     procs: &str,
@@ -251,6 +262,7 @@ fn lower_qkv(cfg: &AttnConfig) -> Result<AttnProgram, ImportError> {
     emit_attn_core(
         &mut macs,
         &mut procs,
+        "attn",
         cfg,
         lut_base,
         &layout.vars[0..q_len],
@@ -336,10 +348,18 @@ fn lower_self_attn(block: &SelfAttnBlock) -> Result<AttnProgram, ImportError> {
         &layout.vars[output.clone()]
     };
     let (mut macs, mut procs) = (String::new(), String::new());
-    emit_proj(&mut macs, &mut procs, "wq", &block.wq, bq, &rom, x_v, q_v);
-    emit_proj(&mut macs, &mut procs, "wk", &block.wk, bk, &rom, x_v, k_v);
-    emit_proj(&mut macs, &mut procs, "wv", &block.wv, bv, &rom, x_v, v_v);
-    emit_attn_core(&mut macs, &mut procs, cfg, lut_base, q_v, k_v, v_v, ctx_v);
+    emit_proj(
+        &mut macs, &mut procs, "wq", &block.wq, bq, &rom, x_v, q_v, false,
+    );
+    emit_proj(
+        &mut macs, &mut procs, "wk", &block.wk, bk, &rom, x_v, k_v, false,
+    );
+    emit_proj(
+        &mut macs, &mut procs, "wv", &block.wv, bv, &rom, x_v, v_v, false,
+    );
+    emit_attn_core(
+        &mut macs, &mut procs, "attn", cfg, lut_base, q_v, k_v, v_v, ctx_v,
+    );
     if let (Some(wo), Some(b)) = (&block.wo, bo) {
         emit_proj(
             &mut macs,
@@ -350,6 +370,7 @@ fn lower_self_attn(block: &SelfAttnBlock) -> Result<AttnProgram, ImportError> {
             &rom,
             ctx_v,
             &layout.vars[output],
+            false,
         );
     }
     let mut infer_stmts = vec![
@@ -399,6 +420,7 @@ fn lower_self_attn(block: &SelfAttnBlock) -> Result<AttnProgram, ImportError> {
 
 pub(crate) fn lower(spec: &AttnSpec) -> Result<AttnProgram, ImportError> {
     match spec {
+        AttnSpec::MultiHead(block) => crate::emit_multi_head::lower(block),
         AttnSpec::Qkv(cfg) => lower_qkv(cfg),
         AttnSpec::SelfAttn(blk) => lower_self_attn(blk),
     }

@@ -21,7 +21,7 @@ const REVNET_OPS: &[OpSpec] = &[
     ("QLinearMatMul", 8, 8, 1, 1),
 ];
 
-fn check_split(
+pub(crate) fn check_split(
     mt: &Matcher<'_>,
     n: &Node,
     rank: usize,
@@ -70,7 +70,7 @@ fn check_split(
     Ok(half)
 }
 
-fn check_concat(n: &Node, rank: usize) -> Result<(), ImportError> {
+pub(crate) fn check_concat(n: &Node, rank: usize) -> Result<(), ImportError> {
     let last_axis = (rank - 1) as i64;
     let mut axis = None;
     for a in &n.attrs {

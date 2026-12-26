@@ -67,6 +67,11 @@
 //!   generates the τ_stage wire term and the total k_C.
 
 pub mod asap7;
+pub mod audit;
+mod audit_balance;
+mod audit_checks;
+mod audit_parse;
+mod audit_pdk;
 pub mod bank;
 pub mod bank_anchor;
 pub mod bank_ballast;

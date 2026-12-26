@@ -35,7 +35,12 @@ pub(crate) fn check_softmax(n: &Node, rank: usize) -> Result<(), ImportError> {
     let last = (rank - 1) as i64;
     for a in &n.attrs {
         match a.name.as_str() {
-            "axis" if a.i == Some(-1) || a.i == Some(last) => {}
+            "axis"
+                if (a.i == Some(-1) || a.i == Some(last))
+                    && !a.other
+                    && a.f.is_none()
+                    && a.s.is_none()
+                    && a.ints.is_empty() => {}
             _ => {
                 return Err(attr(
                     n,
@@ -50,6 +55,12 @@ pub(crate) fn check_softmax(n: &Node, rank: usize) -> Result<(), ImportError> {
 
 pub(crate) fn scalar_factor(mt: &Matcher<'_>, name: &str) -> Result<f32, ImportError> {
     if let Ok(t) = mt.init(name) {
+        if !t.dims.is_empty() && t.dims != [1] {
+            return Err(ImportError::Shape {
+                tensor: t.name.clone(),
+                dims: t.dims.clone(),
+            });
+        }
         let fs = t.floats()?;
         if let [v] = fs.as_slice()
             && v.is_finite()
@@ -86,7 +97,7 @@ pub(crate) fn enter_input<'g>(
     match elem {
         FLOAT => {
             let n = mt.sole(v)?;
-            if n.op != "QuantizeLinear" {
+            if n.op != "QuantizeLinear" || n.inputs[0] != v {
                 return refuse(format!(
                     "float input {v:?} is read by {}, not QuantizeLinear",
                     label(n)
@@ -113,7 +124,7 @@ pub(crate) fn to_float<'g>(
         ));
     };
     let dq = mt.sole(v)?;
-    if dq.op != "DequantizeLinear" {
+    if dq.op != "DequantizeLinear" || dq.inputs[0] != v {
         return refuse(format!(
             "expected DequantizeLinear on {v:?}, got {}",
             label(dq)
@@ -154,7 +165,7 @@ pub(crate) fn exit_output<'g>(
         (INT8, ValKind::Int8(_)) => {
             if v != out_name || !mt.live(v).is_empty() {
                 return refuse(format!(
-                    "attention output {v:?} does not match int8 graph output {out_name:?}"
+                    "tensor {v:?} does not match int8 graph output {out_name:?}"
                 ));
             }
             Ok(())
@@ -162,7 +173,7 @@ pub(crate) fn exit_output<'g>(
         (FLOAT, ValKind::Float(_)) => {
             if v != out_name || !mt.live(v).is_empty() {
                 return refuse(format!(
-                    "attention output {v:?} does not match float graph output {out_name:?}"
+                    "tensor {v:?} does not match float graph output {out_name:?}"
                 ));
             }
             Ok(())
@@ -189,7 +200,7 @@ pub(crate) fn exit_output<'g>(
 pub(crate) fn check_all_used(mt: &Matcher<'_>) -> Result<(), ImportError> {
     if let Some(i) = mt.used.iter().position(|u| !u) {
         return refuse(format!(
-            "{} is not on the matched attention graph",
+            "{} is not on the matched graph",
             label(&mt.g.nodes[i])
         ));
     }

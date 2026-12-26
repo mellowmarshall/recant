@@ -13,6 +13,7 @@ mod residual;
 mod rev_linear;
 mod revnet;
 mod rmir;
+mod transformer;
 
 use recant_onnx::Imported;
 use recant_onnx::graph::{QLayer, Stage};
@@ -84,7 +85,8 @@ fn ints(s: &str) -> Vec<i32> {
     s.split(',').map(|v| v.parse().expect("an int")).collect()
 }
 
-/// The rows of a record: `#` lines and the column header skipped.
+/// Skip the header and comment lines. Convolution rows give kind, id, label,
+/// float input, each byte tensor in order and the float output.
 pub fn rows(tsv: &str) -> Vec<Row> {
     let data = tsv.lines().filter(|l| !l.starts_with('#')).skip(1);
     data.map(|l| {
@@ -114,8 +116,6 @@ pub fn rows(tsv: &str) -> Vec<Row> {
                 q: vec![ints(c[2]), ints(c[3])],
                 y: floats(c[4]),
             },
-            // the convolution records: kind, id, label, x, the int8
-            // tensors (input, then each stage's output), the output
             n if n >= 9 => Row {
                 kind: c[0].to_string(),
                 id: c[1].parse().expect("id"),

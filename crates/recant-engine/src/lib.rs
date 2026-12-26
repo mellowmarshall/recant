@@ -55,6 +55,16 @@ pub mod cipher;
 pub mod config;
 pub mod controller;
 pub mod counters;
+/// Bounded, reversible single-producer single-consumer channels.
+pub mod gals_channel;
+/// Deterministic edge scheduling for independently clocked arrays.
+pub mod gals_exec;
+/// Portability checks on the automatically mapped eight-point Q15 FFT.
+pub mod gals_fft_demo;
+mod gals_island;
+mod gals_render;
+/// Electrical and optical crossings and their analytical costs.
+pub mod gals_wdm;
 pub mod hybrid_partition;
 pub mod hybrid_report;
 pub mod image;

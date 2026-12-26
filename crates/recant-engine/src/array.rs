@@ -160,6 +160,12 @@ impl Array {
         &self.state
     }
 
+    /// Stage or collect one word at a port exclusively bound to a GALS
+    /// channel. The bridge empties the bound side even on a cycle fault.
+    pub(crate) fn port_fifos(&mut self, port: usize) -> (&mut VecDeque<u32>, &mut Vec<u32>) {
+        (&mut self.state.inputs[port], &mut self.state.outputs[port])
+    }
+
     /// The counters.
     pub fn counters(&self) -> &Counters {
         &self.counters

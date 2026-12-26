@@ -91,6 +91,32 @@ impl Bounds {
         self.facts.clear();
     }
 
+    /// A proof independent of any prior assertions. The counted
+    /// induction word stays in range for the entire body, including
+    /// when the body runs backwards. Refuse any possible underflow.
+    pub(crate) fn in_range(&self, addr: &Expr, vars: &Vars, msize: u64) -> bool {
+        let (idx, offset) = match addr {
+            Expr::Lit(a) => return u64::from(*a) < msize,
+            Expr::Val(v) => (*v, 0),
+            Expr::Bin(op, a, b) => match (op, &**a, &**b) {
+                (BinOp::Sub, Expr::Val(v), Expr::Lit(k)) => (*v, -i64::from(*k)),
+                (BinOp::Add, Expr::Val(v), Expr::Lit(k))
+                | (BinOp::Add, Expr::Lit(k), Expr::Val(v)) => (*v, i64::from(*k)),
+                _ => return false,
+            },
+            _ => return false,
+        };
+        vars.get(idx).is_ok_and(|w| {
+            self.ranges
+                .iter()
+                .rev()
+                .find(|&&(r, _, _)| r == w)
+                .is_some_and(|&(_, lo, hi)| {
+                    i64::from(lo) + offset >= 0 && (i64::from(hi) + offset) < msize as i64
+                })
+        })
+    }
+
     pub(crate) fn in_bounds(
         &self,
         addr: &Expr,
@@ -101,8 +127,8 @@ impl Bounds {
         if addr.can_assert() {
             return Ok(false);
         }
-        if let Expr::Lit(a) = addr {
-            return Ok(u64::from(*a) < msize);
+        if self.in_range(addr, vars, msize) {
+            return Ok(true);
         }
         let mut forms = [(0u64, addr); 2];
         let mut count = 1;
@@ -116,17 +142,6 @@ impl Bounds {
             }
         }
         for &(base, idx) in &forms[..count] {
-            if let Expr::Val(v) = idx
-                && let Ok(var) = vars.get(*v)
-                && self
-                    .ranges
-                    .iter()
-                    .rev()
-                    .find(|&&(r, _, _)| r == var)
-                    .is_some_and(|&(_, _, hi)| base + u64::from(hi) < msize)
-            {
-                return Ok(true);
-            }
             let text = c_with(idx, vars, locals)?;
             if self
                 .facts

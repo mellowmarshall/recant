@@ -160,6 +160,9 @@ impl Body<'_, '_> {
         match i {
             Instr::Update { op, src, e, .. } => {
                 let x = self.vars.get(*src)?;
+                if matches!(e, Expr::Lit(0)) {
+                    return Ok(());
+                }
                 let name = self.locals.var_name(x);
                 self.indent();
                 match op {

@@ -1,0 +1,17 @@
+edition "2027"
+acc: q16
+x0: q16
+x1: q16
+x2: q16
+x3: q16
+h0: q16
+h1: q16
+h2: q16
+h3: q16
+
+fn main() {
+  acc += qmul(x0, h0)
+  acc += qmul(x1, h1)
+  acc += qmul(x2, h2)
+  acc += qmul(x3, h3)
+}

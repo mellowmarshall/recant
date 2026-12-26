@@ -23,6 +23,13 @@ impl Fixed {
         }
     }
 
+    fn operand_high(self, words: &[String]) -> String {
+        match self {
+            Self::Q16 => app("bvashr", &[&words[0], &lit(32, 31)]),
+            Self::Q32 => words[1].clone(),
+        }
+    }
+
     fn pair(self, words: &[String]) -> String {
         match self {
             Self::Q16 => words[0].clone(),
@@ -56,11 +63,8 @@ pub fn qmul(c: &Checked, format: Fixed) -> Result<Certificate, String> {
     let expected = app("bvxor", &[&format.pair(&x[2 * n..]), &rounded]);
     let mut claims = vec![r.ok, eq(&format.pair(&r.store[2 * n..]), &expected)];
     claims.extend((0..2 * n).map(|i| eq(&r.store[i], &x[i])));
-    let high = |i: usize| match format {
-        Fixed::Q16 => app("bvashr", &[&x[i], &lit(32, 31)]),
-        Fixed::Q32 => x[i + 1].clone(),
-    };
-    let (al, ah, bl, bh) = (&x[0], high(0), &x[n], high(n));
+    let (al, bl) = (&x[0], &x[n]);
+    let (ah, bh) = (format.operand_high(&x), format.operand_high(&x[n..]));
     let mut lemmas = vec![product_lemma(), rounding_lemma(w)];
     s.assert(&product_fact(al, &ah, bl, &bh));
     if w == 64 {
@@ -281,7 +285,7 @@ fn packed_round(a: &str, b: &str, cross: &str, hi: &str, bit: &str) -> String {
 
 impl Fixed {
     pub(crate) fn c_lemmas(self) -> Vec<Certificate> {
-        let mut lemmas = vec![high_lemma()];
+        let mut lemmas = vec![high_lemma(), words_lemma()];
         if self == Self::Q32 {
             let mut s = Script::new();
             let [a, b, c, h, r] = ["a", "b", "c", "h", "r"].map(|n| s.declare(n, Sort::Bv(32)));
@@ -317,6 +321,12 @@ impl Fixed {
                 &shr(&mul(32, a, b), 31),
             ));
         }
+        facts.push(words_fact(
+            a,
+            &self.operand_high(x),
+            b,
+            &self.operand_high(&x[n..]),
+        ));
         Ok(facts)
     }
 }

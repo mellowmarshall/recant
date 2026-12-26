@@ -122,48 +122,47 @@ fn write_simplified_bin(
     vars: &Vars,
     locals: &Locals,
 ) -> Result<bool, String> {
-    match op {
-        BinOp::And => {
-            if (const_zero(b) && !a.can_assert()) || (const_zero(a) && !b.can_assert()) {
+    if op == BinOp::Or
+        && let (Expr::Shift(ShiftOp::Left, x, k), Expr::Shift(ShiftOp::Right, y, j)) = (a, b)
+        && (1..32).contains(k)
+        && *j == 32 - k
+        && x == y
+        && !x.can_assert()
+    {
+        out.push_str("rc_rotl(");
+        write_c_with(out, x, vars, locals)?;
+        let _ = write!(out, ", {k}u)");
+        return Ok(true);
+    }
+    if matches!(op, BinOp::Sub | BinOp::Shl | BinOp::Shr | BinOp::Sar) {
+        if !const_zero(b) {
+            return Ok(false);
+        }
+        write_c_with(out, a, vars, locals)?;
+        return Ok(true);
+    }
+    for (x, k) in [(a, b), (b, a)] {
+        let identity = match op {
+            BinOp::Or | BinOp::Xor | BinOp::Add => const_zero(k),
+            BinOp::And => constant(k) == Some(u32::MAX),
+            BinOp::Mul => constant(k) == Some(1),
+            _ => return Ok(false),
+        };
+        if identity {
+            write_c_with(out, x, vars, locals)?;
+            return Ok(true);
+        }
+        match op {
+            BinOp::And | BinOp::Mul if const_zero(k) && !x.can_assert() => {
                 out.push_str("0u");
                 return Ok(true);
             }
-            if constant(b) == Some(u32::MAX) {
-                write_c_with(out, a, vars, locals)?;
-                return Ok(true);
-            }
-            if constant(a) == Some(u32::MAX) {
-                write_c_with(out, b, vars, locals)?;
-                return Ok(true);
-            }
-        }
-        BinOp::Or => {
-            if const_zero(b) {
-                write_c_with(out, a, vars, locals)?;
-                return Ok(true);
-            }
-            if const_zero(a) {
-                write_c_with(out, b, vars, locals)?;
-                return Ok(true);
-            }
-            if (constant(b) == Some(u32::MAX) && !a.can_assert())
-                || (constant(a) == Some(u32::MAX) && !b.can_assert())
-            {
+            BinOp::Or if constant(k) == Some(u32::MAX) && !x.can_assert() => {
                 out.push_str("4294967295u");
                 return Ok(true);
             }
+            _ => {}
         }
-        BinOp::Xor => {
-            if const_zero(b) {
-                write_c_with(out, a, vars, locals)?;
-                return Ok(true);
-            }
-            if const_zero(a) {
-                write_c_with(out, b, vars, locals)?;
-                return Ok(true);
-            }
-        }
-        _ => {}
     }
     Ok(false)
 }
@@ -246,6 +245,9 @@ pub(crate) fn write_c_with(
             if *op == BinOp::Sub
                 && let Some((x, j)) = unbiased_sar(e)
             {
+                if j == 0 {
+                    return write_c_with(out, &x, vars, locals);
+                }
                 out.push_str("rc_sar(");
                 write_c_with(out, &x, vars, locals)?;
                 let _ = write!(out, ", {j}u)");

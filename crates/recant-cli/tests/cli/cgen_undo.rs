@@ -20,7 +20,7 @@ fn native_c_restores_the_memory_of_a_looping_callee_and_checks_the_words_between
         "if (v[3] == rc_s7c[0]) {",
         "memcpy(rc_m + 0, rc_s14m + 0, (size_t)8 * sizeof *rc_m);",
         "memcpy(rc_m + 16, rc_s18m + 0, (size_t)8 * sizeof *rc_m);",
-        "memcpy(rc_m + 24, rc_s25m + 0, (size_t)8 * sizeof *rc_m);",
+        "memcpy(rc_m + 24, rc_s24m + 0, (size_t)8 * sizeof *rc_m);",
     ] {
         assert!(main.contains(form), "no `{form}` in {main}");
     }

@@ -56,7 +56,7 @@ pub struct Symmetry {
     pub difference: Comparison,
 }
 
-fn drained(core: &Core) -> Result<(), String> {
+pub(crate) fn drained(core: &Core) -> Result<(), String> {
     if core.fetch.is_some()
         || core.fetch2.is_some()
         || core.stages.iter().chain(&core.lane2).any(Option::is_some)

@@ -17,6 +17,7 @@
 pub mod kernels;
 mod laws;
 pub mod pipeline;
+pub mod pipeline_equiv_laws;
 pub mod smt_laws;
 mod smt_laws_hazards;
 mod text;

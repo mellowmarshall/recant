@@ -25,3 +25,4 @@ mod table_crc;
 mod table_rom;
 mod trace;
 mod trace_laws;
+mod workload_suite;

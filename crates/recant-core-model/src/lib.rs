@@ -68,3 +68,4 @@ pub mod tank_stream;
 pub mod timing;
 pub mod trace;
 pub mod uop;
+pub mod workload_suite;

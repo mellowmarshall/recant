@@ -69,9 +69,13 @@ mod charge_quickfix;
 mod const_match_quickfix;
 mod const_mut_quickfix;
 mod control_charge_quickfix;
+mod ed2027_completions;
+mod effect_clause;
+mod effect_quickfix;
 mod match_quickfix;
 mod secret_quickfix;
 mod struct_quickfix;
+mod trait_quickfix;
 mod typo_quickfix;
 
 mod const_combinator_types;

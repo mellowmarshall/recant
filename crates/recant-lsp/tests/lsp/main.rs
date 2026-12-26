@@ -60,6 +60,8 @@ mod contract_consts;
 mod contract_enums;
 mod contract_indexed_enums;
 mod control_charge_quickfix;
+mod ed2027_editor;
+mod ed2027_quickfix;
 mod edition_hygiene_lsp;
 mod enum_in_enum_aliases;
 mod enum_in_enum_payloads;

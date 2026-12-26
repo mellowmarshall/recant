@@ -79,6 +79,7 @@ pub(crate) fn actions(doc: &Analysis, params: &Json, (start, end): (Position, Po
                 Code::UnknownEdition
                 | Code::Undeclared
                 | Code::UnknownProcedure
+                | Code::UnknownTrait
                 | Code::UnknownStruct
                 | Code::UnknownField,
             ) => 3,
@@ -132,6 +133,9 @@ fn fix(doc: &Analysis, report: &Report) -> Vec<(String, Span, String)> {
     let Some(code) = report.code else {
         return Vec::new();
     };
+    if matches!(code, Code::MissingTraitItem | Code::UnknownTrait) {
+        return crate::trait_quickfix::fix(doc, report, code);
+    }
     if code == Code::InvalidConst {
         return if crate::const_match_quickfix::reported(report) {
             crate::const_match_quickfix::missing(doc, report)
@@ -216,36 +220,32 @@ fn single(doc: &Analysis, report: &Report, code: Code) -> Option<(String, Span, 
         Code::BorrowMutation => borrow(doc, report),
         Code::UnmatchedDelocal => delocal(doc, report),
         Code::WakeMode => wake(doc, report),
-        Code::Syntax
-            if !source.tokens.iter().any(|t| t.text == "edition")
-                && source.tokens.iter().any(|t| {
-                    matches!(
-                        t.text.as_str(),
-                        "fn" | "cant" | "recant" | "impl" | "retag" | "let" | "for"
-                    )
-                }) =>
-        {
-            Some((
-                "Add edition \"2027\" header".into(),
-                Span::new(0, 0),
-                "edition \"2027\"\n".into(),
-            ))
+        Code::UndeclaredCapability | Code::UndeclaredTrap | Code::UnknownEffect => {
+            crate::effect_quickfix::fix(doc, report, code)
+        }
+        Code::Syntax if recant_syntax::edition::is_modern(&source.tokens) => {
+            crate::effect_quickfix::fix(doc, report, code)
         }
         Code::Syntax
             if source.tokens.iter().any(|t| {
-                matches!(
-                    t.text.as_str(),
-                    "fn" | "cant" | "recant" | "impl" | "retag" | "let" | "for"
-                )
+                recant_syntax::edition::modern_only(&t.text)
+                    || matches!(t.text.as_str(), "let" | "for")
             }) =>
         {
-            let [t0, t1] = source.tokens.get(0..2)? else {
+            if !source.tokens.iter().any(|t| t.text == "edition") {
+                return Some((
+                    "Add edition \"2027\" header".into(),
+                    Span::point(0),
+                    "edition \"2027\"\n".into(),
+                ));
+            }
+            let [keyword, literal, ..] = source.tokens.as_slice() else {
                 return None;
             };
-            (t0.text == "edition" && t1.text == "\"2026\"").then(|| {
+            (keyword.text == "edition" && literal.text == "\"2026\"").then(|| {
                 (
                     "Change edition to \"2027\"".into(),
-                    t1.span,
+                    literal.span,
                     "\"2027\"".into(),
                 )
             })
@@ -264,7 +264,9 @@ fn valid(doc: &Analysis, report: &Report, span: Span, replacement: &str) -> bool
     if after.is_empty() {
         return true;
     }
-    if matches!(report.code, Some(Code::Syntax | Code::UnknownEdition)) {
+    if report.code == Some(Code::UnknownEdition)
+        || (report.code == Some(Code::Syntax) && !recant_syntax::edition::is_modern(&root.tokens))
+    {
         return !after
             .iter()
             .any(|d| matches!(d.code, Some(Code::Syntax | Code::UnknownEdition)));

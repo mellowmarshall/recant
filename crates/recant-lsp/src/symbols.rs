@@ -94,6 +94,10 @@ pub(crate) struct Symbol {
 }
 
 impl Symbol {
+    pub(crate) fn callable(&self) -> bool {
+        matches!(self.class, Class::Procedure | Class::Law | Class::Proof)
+    }
+
     pub(crate) fn record_field(&self) -> bool {
         self.class == Class::Field || (self.class == Class::Array && self.owner.is_some())
     }
@@ -141,7 +145,7 @@ pub(crate) fn scalar(word: &str) -> bool {
     )
 }
 
-struct Tokens<'a>(&'a [Token]);
+pub(crate) struct Tokens<'a>(pub(crate) &'a [Token]);
 
 impl Stream for Tokens<'_> {
     fn size(&self) -> usize {

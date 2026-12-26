@@ -247,6 +247,9 @@ pub(crate) fn outline(doc: &Analysis) -> Json {
                     ("range", range(doc, 0, symbol.span)),
                     ("selectionRange", range(doc, 0, symbol.selection)),
                 ];
+                if matches!(symbol.class, Class::Law | Class::Proof) {
+                    fields.push(("detail", string(signature(doc, 0, symbol))));
+                }
                 let mut members = Vec::new();
                 if let Some(scoped) = by_scope.get(&symbol.span) {
                     for &idx in scoped {
@@ -309,10 +312,11 @@ pub(crate) fn completion(doc: &Analysis, offset: usize) -> Json {
         .trim_end_matches(|ch: char| ch.is_ascii_alphanumeric() || ch == '_')
         .len();
     let prefix = &root.text[start..offset];
-    let previous = root
-        .tokens
-        .partition_point(|token| token.span.end <= start)
-        .checked_sub(1);
+    let at = root.tokens.partition_point(|token| token.span.end <= start);
+    if let Some(items) = crate::ed2027_completions::complete(doc, at, offset, prefix) {
+        return items;
+    }
+    let previous = at.checked_sub(1);
     let context = previous.map(|index| root.tokens[index].text.as_str());
     let mut seen = BTreeSet::new();
     let mut items = Vec::new();
@@ -370,10 +374,7 @@ pub(crate) fn completion(doc: &Analysis, offset: usize) -> Json {
             };
             for hit in doc.visible(0, offset) {
                 let ok = if callable {
-                    matches!(
-                        hit.symbol.class,
-                        Class::Procedure | Class::Law | Class::Proof
-                    )
+                    hit.symbol.callable()
                 } else {
                     class.is_none_or(|class| hit.symbol.class == class)
                 };

@@ -222,10 +222,6 @@ procedure ra_step0
   burn ra_q
 
 procedure ra_ensure
-  if ra_ln == 0 then
-    rt ^= ra_err;
-    call refuse_at
-  fi ra_ln == 0;
   ra_v ^= ra_vt;
   call ra_find;
   burn ra_v;

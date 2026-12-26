@@ -367,6 +367,19 @@ fn stage1_refuses_bad_array_aliases_where_check_does_even_when_unused() {
         "const A = @A\ntype T = [u32; A + 1]",
         "type T = [u32; (1 < 2 @< 3)]",
         "type T = [Point; (1 == 1 @== 1)]\npts: T",
+        "const A = 4294967296 - 1\ntype T = [Point; @A]\npts: T",
+        "const B: u64 = 9\nconst A = B\ntype T = [Point; @A]\npts: T",
+        "const B: i64 = 9\nconst A = B\ntype T = [Point; @A]\npts: T",
+        "type T = [Point; @A]\npts: T\nconst A = 4294967296 - 1",
+        "const A = 4294967296 - 1\ntype T = [Point; @A]\nfn f(p: &mut T) { skip }",
+        "const A = 4294967296 - 1\ntype T = [Point; 1 + @A]\npts: T",
+        "type S = Point\nconst A = 4294967296 - 1\ntype T = [S; @A]\npts: T",
+        "const B: u8 = 2\nconst A = B - 2\ntype T = [Point; @A]\npts: T",
+        "const A = 4294967296 - 1\npts: [@Point; 1 / 0]\ntype T = [Point; A]",
+        "const A = 4294967296 - 1\ntype T = [Point; @A]\npts: [Point; 1 / 0]",
+        "const A = 4294967296 - 1\ntype T = [Point; @A]\npts: T\nfn f(p: &mut [Point; 0]) { skip }",
+        "const B = 7 @/ 0\nconst A = 4294967296 - 1\ntype T = [Point; A]\npts: T",
+        "const A = 7 @/ 0\ntype T = [Point; A]\npts: T",
     ]
     .iter()
     .map(|d| format!("{E}{POINT}{d}\n{SKIP}"))

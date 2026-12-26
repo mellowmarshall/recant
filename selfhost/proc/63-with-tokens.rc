@@ -7,7 +7,19 @@ procedure wctx
     jzg ^= npp[jzd];
     jzh ^= nk[jzf];
     jzc ^= (jzh == S_WITH && jzg == 1) * jzf;
-    jzi ^= jzf == 0 || jzh == S_FROM || jzc != 0;
+    if jzh == S_FOR then
+      jzk ^= nrt[jzf];
+      jzl ^= sj[jzf];
+      jzn ^= nct[jzf];
+      jzk += (jzl & 3) == 2 || jzn != 0;
+      if jzn != 0 && (jzl & 1) != 0 then
+        jzm ^= 1
+      fi jzn != 0 && (jzl & 1) != 0;
+      burn jzn;
+      burn jzl
+    fi jzh == S_FOR;
+    jzi ^= jzf == 0 || jzh == S_FROM || jzc != 0 || jzk != 0;
+    burn jzk;
     if jzh == S_FOR && jzi == 0 && jzj then
       wlp[jzp] ^= jzf;
       jzp += 1
@@ -18,8 +30,37 @@ procedure wctx
     jzd <=> jzf
   until jzi;
   burn jzi;
-  burn jzd;
-  burn jze
+  burn jze;
+  jzk ^= jzj == 0 && jzm == 0 && jzd != 0;
+  if jzk then
+    from jze == 0 do
+      skip
+    loop
+      jze += 1;
+      jzf ^= npt[jzd];
+      jzh ^= nk[jzf];
+      if jzh == S_FOR then
+        jzl ^= sj[jzf];
+        jzn ^= nct[jzf];
+        if jzn != 0 && (jzl & 1) != 0 then
+          jzm ^= 1
+        fi jzn != 0 && (jzl & 1) != 0;
+        burn jzn;
+        burn jzl
+      fi jzh == S_FOR;
+      jzi ^= jzf == 0 || jzm != 0;
+      burn jzh;
+      burn jzd;
+      jzd <=> jzf
+    until jzi;
+    burn jzi;
+    burn jze;
+    if jzm != 0 then
+      burn jzc
+    fi jzm != 0
+  fi jzk;
+  burn jzk;
+  burn jzd
 
 procedure znew
   call new_node;
@@ -69,6 +110,24 @@ procedure zloop
   jzh ^= nv[jzg];
   burn jzg;
   jzh -= jzi;
+  burn jzi;
+  jzi ^= sj[jzf];
+  if (jzi & 1) != 0 then
+    kza ^= zqv[jzf];
+    if kza >= 2 then
+      kzp <=> jzr;
+      jzq ^= kza;
+      call zlit;
+      jzm <=> jzr;
+      jzl <=> kzp;
+      jzu ^= 7;
+      call zbin;
+      jzg ^= jzh / kza;
+      burn jzh;
+      jzh <=> jzg
+    fi kza >= 2;
+    burn kza
+  fi (jzi & 1) != 0;
   burn jzi;
   jzi ^= jzh > MAX_BITS;
   if jzi then
@@ -200,7 +259,7 @@ procedure zbit
   burn kzb
 
 procedure zinit
-  lim ^= ntok + 8 >= TOK_MAX;
+  lim ^= ntok + 9 >= TOK_MAX;
   if lim then
     rt ^= ntok;
     call refuse_at
@@ -213,7 +272,8 @@ procedure zinit
   tc[jzt + 3] ^= T_SHL;
   tc[jzt + 4] ^= T_PLUS;
   tc[jzt + 5] ^= T_MINUS;
-  tc[jzt + 6] ^= T_STAR
+  tc[jzt + 6] ^= T_STAR;
+  tc[jzt + 7] ^= T_STAR + 1
 
 procedure wpebble
   kzo ^= jzt == 0;
@@ -288,4 +348,7 @@ procedure wtokens
     jzb += 1
   until jzb >= nifo;
   burn jzb;
+  if jzt != 0 then
+    call wlimits
+  fi jzt != 0;
   burn jzt

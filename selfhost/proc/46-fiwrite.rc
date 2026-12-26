@@ -132,29 +132,47 @@ procedure yquery
   if yhit != 0 then
     jzd ^= yk;
     call wctx;
-    if jzc == 0 then
-      ywt ^= nfi[yk];
-      wfm ^= wfk[ywt];
-      wfs ^= wfmi[ywt];
-      if wfs != 0 then
-        wfz ^= mmk[wfs - 1]
-      fi wfs != 0;
-      burn wfs;
+    if jzm == 0 then
+      yq ^= na[yk];
+      ywt ^= nt[yq];
+      burn yq;
+      wfm ^= tpm[ywt];
+      burn ywt;
       if wfm != 0 then
-        burn ywt;
-        ywt ^= wfm - 1
+        wfs ^= pek[wfm - 1];
+        wfz ^= wfs == WK_DEP;
+        burn wfs
       fi wfm != 0;
       burn wfm;
-      ywb ^= wfz == 0 && (yfm == 0 || ywt + 1 < yfm);
+      ywb ^= jzc == 0 || wfz != 0;
       burn wfz;
       if ywb then
-        burn yfm;
-        yfm ^= ywt + 1
+        ywt ^= nfi[yk];
+        wfm ^= wfk[ywt];
+        wfs ^= wfmi[ywt];
+        if wfs != 0 then
+          wfz ^= mmk[wfs - 1]
+        fi wfs != 0;
+        burn wfs;
+        if wfm != 0 then
+          burn ywt;
+          ywt ^= wfm - 1
+        fi wfm != 0;
+        burn wfm;
+        wfm ^= wfz == 0 && (yfm == 0 || ywt + 1 < yfm);
+        burn wfz;
+        if wfm then
+          burn yfm;
+          yfm ^= ywt + 1
+        fi wfm;
+        burn wfm;
+        burn ywt
+      else
+        nbt[yk] ^= 1
       fi ywb;
-      burn ywb;
-      burn ywt
-    fi jzc == 0;
-    nbt[yk] ^= 1;
+      burn ywb
+    fi jzm == 0;
+    burn jzm;
     burn jzc
   fi yhit != 0;
   burn yhit

@@ -139,7 +139,10 @@ pub(crate) fn md_cell(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for ch in s.chars() {
         match ch {
-            '|' => out.push_str("\\|"),
+            '|' | '\\' | '`' => {
+                out.push('\\');
+                out.push(ch);
+            }
             '\n' | '\r' => out.push(' '),
             c => out.push(c),
         }

@@ -15,7 +15,7 @@
 //! - **Structure.** Control flow is structured ([`crate::regions`]).
 //!
 //! A checked module is a [`Checked`]: the interpreter runs only these, and
-//! the check also gives each value its [`Lifetime`]. A candidate that
+#![doc = "the check also gives each value its [`Lifetime`](crate::charge::Lifetime). A candidate that"]
 //! changes some blocks of a checked module is checked by [`Kept::recheck`]
 //! (`local`), with the same verdict. A diagnostic-only pass that reads only
 //! block links uses [`check_links`] and [`CheckedLinks`].

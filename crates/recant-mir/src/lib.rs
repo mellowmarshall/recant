@@ -2,6 +2,7 @@
 
 pub mod charge;
 pub mod cost;
+pub mod cost_target;
 pub mod eval;
 pub mod ids;
 pub mod interp;

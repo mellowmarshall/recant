@@ -382,8 +382,7 @@ impl Loop {
 
     /// `(round, clean_last, full_last)` events of class `k`.
     pub(crate) fn parts<const N: usize>(&self, own: &[[u64; N]], k: usize) -> (u64, u64, u64) {
-        let w = self.inside.weights(own);
-        let into = self.inside.longest(&w, k).0;
+        let into = self.inside.longest(own, k).0;
         let most = |vs: &[usize]| vs.iter().filter_map(|v| into[*v]).max().unwrap_or(0);
         let stops = self.exits_and_stops();
         let (round, out) = (most(&self.backs), most(&stops));
@@ -416,8 +415,7 @@ impl Loop {
         if self.unreached() || p == 0 {
             return;
         }
-        let w = self.inside.weights(own);
-        let (into, from) = self.inside.longest(&w, k);
+        let (into, from) = self.inside.longest(own, k);
         let best = |vs: &[usize]| {
             vs.iter()
                 .copied()

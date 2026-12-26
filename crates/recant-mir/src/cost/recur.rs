@@ -1,13 +1,11 @@
-//! The recursion rule of the worst case (#417, slice 3 of #24; #483;
-//! `crate::cost`, module doc, The recursion rule): a procedure that calls
-//! itself, bounded either by an odd-step counter past an equality or
-//! negated-equality guard (`k == L` / `!(k == L)`), or by a uniform
-//! nonzero-step counter past a non-wrapping window guard (`k < L`).
-//! The rule reads the procedure's blocks only; its bound is a number of
-//! activations, nested in one chain.
+#![doc = r"Self-recursion bounds for a chain of activations in one direction.
+Equality and negated equality require one common odd step. Unsigned
+windows allow different monotone strides at distinct self calls
+when no stride can wrap back into the guarded interval."]
 
 use super::bound::{Delta, Side, equalities, order, span};
 use super::graph::{Graph, ends};
+use super::window::Strides;
 use super::{Refused, Unbounded};
 use crate::interp::Site;
 use crate::ir::{BinOp, Block, Dir, Expr, Instr, Label, Link, Proc, Values};
@@ -198,28 +196,25 @@ fn past_windows(g: &Graph, cuts: &[WindowGuard], calls: &[bool]) -> bool {
     true
 }
 
-fn self_step(
+fn self_steps(
     p: &Proc,
     writes: &[Vec<bool>],
     dir: Dir,
     sites: &[(usize, usize, Dir)],
     at: &[Option<Option<u32>>],
     k: usize,
-) -> Option<u32> {
-    let n = p.blocks.first().map_or(0, |b| b.head.values().len());
-    let mut step = None;
+) -> Option<(u32, u32)> {
+    let n = p.blocks.first()?.head.values().len();
+    let (mut lo, mut hi) = (u32::MAX, 0);
     for &(b, j, _) in sites {
-        let d = match (at[b], before(&p.blocks[b], n, writes, j, dir, k)) {
-            (Some(Some(o)), Delta::Off(d)) => Some(o.wrapping_add(d)),
-            _ => None,
+        let Delta::Off(delta) = before(&p.blocks[b], n, writes, j, dir, k) else {
+            return None;
         };
-        step = match (step, d) {
-            (None, Some(d)) => Some(Some(d)),
-            (Some(Some(x)), Some(d)) if x == d => Some(Some(d)),
-            _ => Some(None),
-        };
+        let step = at[b]??.wrapping_add(delta);
+        lo = lo.min(step);
+        hi = hi.max(step);
     }
-    step.flatten()
+    Some((lo, hi))
 }
 
 fn window_bound(
@@ -257,13 +252,12 @@ fn window_bound(
         }
         saw_guard = true;
         let (at, pass) = flow(p, g, writes, k);
-        let Some(d) = self_step(p, writes, g.dir, sites, &at, k) else {
+        let Some((lo, hi)) = self_steps(p, writes, g.dir, sites, &at, k) else {
             continue;
         };
-        let step = d.min(d.wrapping_neg());
-        if step == 0 {
+        let Some(steps) = Strides::new(lo, hi) else {
             continue;
-        }
+        };
         let raw_len = raw.len();
         let mut by_off: Vec<(u32, Vec<WindowGuard>)> = Vec::new();
         for w in raw {
@@ -273,9 +267,6 @@ fn window_bound(
                 _ => None,
             };
             let Some(off) = off else { continue };
-            if u64::from(w.limit - 1) + u64::from(step) > u64::from(u32::MAX) {
-                continue;
-            }
             if let Some((_, list)) = by_off.iter_mut().find(|(o, _)| *o == off) {
                 list.push(w);
             } else {
@@ -292,9 +283,9 @@ fn window_bound(
                     i += 1;
                 }
                 if (all_same_off && i == group.len()) || past_windows(g, &group[..i], calls) {
-                    let outer_max = u64::from(limit).div_ceil(u64::from(step));
-                    let acts = outer_max + 1;
-                    best = Some(best.map_or(acts, |b| b.min(acts)));
+                    if let Some(acts) = steps.passes(u64::from(limit)) {
+                        best = Some(best.map_or(acts, |b| b.min(acts)));
+                    }
                     break;
                 }
             }
@@ -354,7 +345,8 @@ pub(crate) fn chain(
             }
             why = Refused::Step;
             let (at, _) = flow(p, &g, writes, k);
-            if let Some(d) = self_step(p, writes, dir, &sites, &at, k)
+            if let Some((d, hi)) = self_steps(p, writes, dir, &sites, &at, k)
+                && d == hi
                 && d % 2 == 1
             {
                 eq_activations = eq_activations.min(order(d));

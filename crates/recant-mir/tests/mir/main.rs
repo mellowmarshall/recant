@@ -3,6 +3,8 @@
 #[path = "../support/mod.rs"]
 mod support;
 
+mod cost_bounds;
+mod cost_projection;
 mod cost_window;
 #[cfg(feature = "opt-in")]
 mod differential;

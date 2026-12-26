@@ -247,6 +247,7 @@ version = "0.1.0"
 dependencies = [
  "recant-ast",
  "recant-backend",
+ "recant-cgen",
  "recant-emu",
  "recant-lift",
  "recant-lift-kernels",
@@ -254,7 +255,9 @@ dependencies = [
  "recant-meter",
  "recant-meter-budgets",
  "recant-mir",
+ "recant-netlist",
  "recant-opt",
+ "recant-spice",
  "recant-syntax",
 ]
 

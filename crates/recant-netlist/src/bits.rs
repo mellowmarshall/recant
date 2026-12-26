@@ -22,10 +22,12 @@
 //! in R-MIR, e.g. a literal `< 2^width`, an AND with one, a right shift of
 //! one, or a Boolean `!`/`==`/`<` result).
 
+use std::borrow::{Borrow, Cow};
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 
 use recant_mir::invert;
-use recant_mir::ir::{BinOp, Dir, Expr, Instr, Proc, ShiftOp, UpdateOp, Value};
+use recant_mir::ir::{BinOp, Dir, Expr, Instr, Proc, ShiftOp, UpdateOp, Value, Values};
 
 use crate::control;
 use crate::gates::{Bit, Graph, MAX_NODES};
@@ -59,7 +61,11 @@ pub fn ripple(g: &mut Graph, x: &[Bit], y: &[Bit], cin: bool) -> Word {
 /// `x` turned left by `k` (bit `i` moves to bit `i + k`).
 pub fn rotl(x: &[Bit], k: usize) -> Word {
     let n = x.len();
-    (0..n).map(|i| x[(i + n - k % n) % n]).collect()
+    if n == 0 {
+        return Vec::new();
+    }
+    let off = n - k % n;
+    (0..n).map(|i| x[(i + off) % n]).collect()
 }
 
 /// Whether every bit of `e` from `width` up is 0 in R-MIR: a literal
@@ -81,10 +87,82 @@ fn shift(x: &[Bit], op: ShiftOp, k: u32) -> Word {
     (0..n)
         .map(|i| match op {
             ShiftOp::Left if i >= k => x[i - k],
-            ShiftOp::Right if i + k < n => x[i + k],
+            ShiftOp::Right if k < n && i < n - k => x[i + k],
             _ => Bit::Const(false),
         })
         .collect()
+}
+
+trait WordPairKey {
+    fn pair(&self) -> (&[Bit], &[Bit]);
+}
+
+impl PartialEq for dyn WordPairKey + '_ {
+    fn eq(&self, other: &Self) -> bool {
+        self.pair() == other.pair()
+    }
+}
+
+impl Eq for dyn WordPairKey + '_ {}
+
+impl Hash for dyn WordPairKey + '_ {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.pair().hash(state);
+    }
+}
+
+struct OwnedWordPair(Word, Word);
+
+impl PartialEq for OwnedWordPair {
+    fn eq(&self, other: &Self) -> bool {
+        self.pair() == other.pair()
+    }
+}
+
+impl Eq for OwnedWordPair {}
+
+impl Hash for OwnedWordPair {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.pair().hash(state);
+    }
+}
+
+impl WordPairKey for OwnedWordPair {
+    fn pair(&self) -> (&[Bit], &[Bit]) {
+        (&self.0, &self.1)
+    }
+}
+
+impl<'a> Borrow<dyn WordPairKey + 'a> for OwnedWordPair {
+    fn borrow(&self) -> &(dyn WordPairKey + 'a) {
+        self
+    }
+}
+
+struct WordPairRef<'a>(&'a [Bit], &'a [Bit]);
+
+impl WordPairKey for WordPairRef<'_> {
+    fn pair(&self) -> (&[Bit], &[Bit]) {
+        (self.0, self.1)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum WordEnv<'a> {
+    Map(&'a HashMap<Value, Word>),
+    Slice(&'a Values, &'a [Word]),
+}
+
+impl<'a> WordEnv<'a> {
+    fn get(self, v: Value) -> Option<&'a [Bit]> {
+        match self {
+            WordEnv::Map(m) => m.get(&v).map(Vec::as_slice),
+            WordEnv::Slice(vals, words) => {
+                let i = vals.position(v)?;
+                words.get(i).map(Vec::as_slice)
+            }
+        }
+    }
 }
 
 pub(crate) struct ExpandCtx<'a> {
@@ -93,8 +171,8 @@ pub(crate) struct ExpandCtx<'a> {
     stack: Vec<usize>,
     width: usize,
     pub(crate) block_steps: usize,
-    add_cancel: HashMap<(Word, Word), Word>,
-    sub_cancel: HashMap<(Word, Word), Word>,
+    add_cancel: HashMap<OwnedWordPair, Word>,
+    sub_cancel: HashMap<OwnedWordPair, Word>,
 }
 
 impl ExpandCtx<'_> {
@@ -107,29 +185,39 @@ impl ExpandCtx<'_> {
     }
 
     fn word_add(&mut self, a: &[Bit], b: &[Bit]) -> Word {
-        let key = (a.to_vec(), b.to_vec());
-        if let Some(orig) = self.add_cancel.get(&key) {
+        let pair = WordPairRef(a, b);
+        let key: &dyn WordPairKey = &pair;
+        if let Some(orig) = self.add_cancel.get(key) {
             return orig.clone();
         }
         let sum = prefix::add(self.g, a, b, false);
         self.sub_cancel
-            .insert((sum.clone(), b.to_vec()), a.to_vec());
+            .insert(OwnedWordPair(sum.clone(), b.to_vec()), a.to_vec());
         self.sub_cancel
-            .insert((sum.clone(), a.to_vec()), b.to_vec());
+            .insert(OwnedWordPair(sum.clone(), a.to_vec()), b.to_vec());
         sum
     }
 
     fn word_sub(&mut self, a: &[Bit], b: &[Bit]) -> Word {
-        let key = (a.to_vec(), b.to_vec());
-        if let Some(orig) = self.sub_cancel.get(&key) {
+        let pair = WordPairRef(a, b);
+        let key: &dyn WordPairKey = &pair;
+        if let Some(orig) = self.sub_cancel.get(key) {
             return orig.clone();
         }
-        let nb: Word = b.iter().map(|x| !*x).collect();
-        let diff = prefix::add(self.g, a, &nb, true);
+        let diff = if b.len() <= 32 {
+            let mut nb = [Bit::Const(false); 32];
+            for (dst, &x) in nb.iter_mut().zip(b) {
+                *dst = !x;
+            }
+            prefix::add(self.g, a, &nb[..b.len()], true)
+        } else {
+            let nb: Word = b.iter().map(|x| !*x).collect();
+            prefix::add(self.g, a, &nb, true)
+        };
         self.add_cancel
-            .insert((diff.clone(), b.to_vec()), a.to_vec());
+            .insert(OwnedWordPair(diff.clone(), b.to_vec()), a.to_vec());
         self.add_cancel
-            .insert((b.to_vec(), diff.clone()), a.to_vec());
+            .insert(OwnedWordPair(b.to_vec(), diff.clone()), a.to_vec());
         diff
     }
 
@@ -147,21 +235,40 @@ impl ExpandCtx<'_> {
         e: &Expr,
         what: &str,
     ) -> Result<Bit, String> {
+        self.eval_cond_in(WordEnv::Map(words), e, what)
+    }
+
+    pub(crate) fn eval_cond_slice(
+        &mut self,
+        vals: &Values,
+        words: &[Word],
+        e: &Expr,
+        what: &str,
+    ) -> Result<Bit, String> {
+        self.eval_cond_in(WordEnv::Slice(vals, words), e, what)
+    }
+
+    fn eval_cond_in(&mut self, env: WordEnv<'_>, e: &Expr, what: &str) -> Result<Bit, String> {
         if !narrow(e, self.width) {
             self.full(what)?;
         }
-        let w = self.eval_expr(words, e)?;
+        let w = self.eval_expr(env, e)?;
         let bit = prefix::or_tree(self.g, &w);
         self.check_nodes()?;
         Ok(bit)
     }
 
-    fn eval_expr(&mut self, words: &HashMap<Value, Word>, e: &Expr) -> Result<Word, String> {
+    fn eval_expr<'a>(&mut self, env: WordEnv<'a>, e: &Expr) -> Result<Cow<'a, [Bit]>, String> {
         Ok(match e {
-            Expr::Lit(v) => (0..self.width)
-                .map(|i| Bit::Const(v >> i & 1 == 1))
-                .collect(),
-            Expr::Val(v) => words.get(v).ok_or(format!("{v:?} not live"))?.clone(),
+            Expr::Lit(v) => Cow::Owned(
+                (0..self.width)
+                    .map(|i| Bit::Const(v >> i & 1 == 1))
+                    .collect(),
+            ),
+            Expr::Val(v) => {
+                let w = env.get(*v).ok_or_else(|| format!("{v:?} not live"))?;
+                Cow::Borrowed(w)
+            }
             Expr::Bin(op, a_expr, b_expr) => {
                 if matches!(op, BinOp::Eq | BinOp::Lt)
                     && !(narrow(a_expr, self.width) && narrow(b_expr, self.width))
@@ -172,18 +279,17 @@ impl ExpandCtx<'_> {
                     };
                     self.full(what)?;
                 }
-                let (a, b) = (
-                    self.eval_expr(words, a_expr)?,
-                    self.eval_expr(words, b_expr)?,
-                );
-                match op {
-                    BinOp::Add => self.word_add(&a, &b),
-                    BinOp::Sub => self.word_sub(&a, &b),
-                    BinOp::Xor => a.iter().zip(&b).map(|(x, y)| self.g.xor(*x, *y)).collect(),
-                    BinOp::And => a.iter().zip(&b).map(|(x, y)| self.g.and(*x, *y)).collect(),
-                    BinOp::Or => a.iter().zip(&b).map(|(x, y)| self.g.or(*x, *y)).collect(),
-                    BinOp::Eq => prefix::equal(self.g, &a, &b),
-                    BinOp::Lt => prefix::less_than(self.g, &a, &b),
+                let a = self.eval_expr(env, a_expr)?;
+                let b = self.eval_expr(env, b_expr)?;
+                let (a, b): (&[Bit], &[Bit]) = (&a, &b);
+                let out = match op {
+                    BinOp::Add => self.word_add(a, b),
+                    BinOp::Sub => self.word_sub(a, b),
+                    BinOp::Xor => a.iter().zip(b).map(|(x, y)| self.g.xor(*x, *y)).collect(),
+                    BinOp::And => a.iter().zip(b).map(|(x, y)| self.g.and(*x, *y)).collect(),
+                    BinOp::Or => a.iter().zip(b).map(|(x, y)| self.g.or(*x, *y)).collect(),
+                    BinOp::Eq => prefix::equal(self.g, a, b),
+                    BinOp::Lt => prefix::less_than(self.g, a, b),
                     BinOp::Mul
                     | BinOp::Shl
                     | BinOp::Shr
@@ -194,20 +300,21 @@ impl ExpandCtx<'_> {
                     | BinOp::SRem => {
                         return Err(format!("operator {op:?} is not expanded"));
                     }
-                }
+                };
+                Cow::Owned(out)
             }
             Expr::Shift(op, a, k) => {
                 if *op == ShiftOp::Right && !narrow(a, self.width) {
                     self.full("a right shift")?;
                 }
-                shift(&self.eval_expr(words, a)?, *op, *k)
+                Cow::Owned(shift(&self.eval_expr(env, a)?, *op, *k))
             }
             Expr::Not(a) => {
                 if !narrow(a, self.width) {
                     self.full("logical not")?;
                 }
-                let bits = self.eval_expr(words, a)?;
-                prefix::is_zero(self.g, &bits)
+                let bits = self.eval_expr(env, a)?;
+                Cow::Owned(prefix::is_zero(self.g, &bits))
             }
             Expr::Wide(..) => return Err("a 64-bit lane operation is not expanded".into()),
         })
@@ -220,14 +327,17 @@ impl ExpandCtx<'_> {
     ) -> Result<(), String> {
         match i {
             Instr::Update { op, dst, src, e } => {
-                let h = words.remove(src).ok_or(format!("{src:?} not live"))?;
+                let h = words
+                    .remove(src)
+                    .ok_or_else(|| format!("{src:?} not live"))?;
                 let out = match op {
                     UpdateOp::Add | UpdateOp::Sub | UpdateOp::Xor => {
-                        let k = self.eval_expr(words, e)?;
+                        let k = self.eval_expr(WordEnv::Map(words), e)?;
+                        let k: &[Bit] = &k;
                         match op {
-                            UpdateOp::Add => self.word_add(&h, &k),
-                            UpdateOp::Sub => self.word_sub(&h, &k),
-                            _ => h.iter().zip(&k).map(|(x, y)| self.g.xor(*x, *y)).collect(),
+                            UpdateOp::Add => self.word_add(&h, k),
+                            UpdateOp::Sub => self.word_sub(&h, k),
+                            _ => h.iter().zip(k).map(|(x, y)| self.g.xor(*x, *y)).collect(),
                         }
                     }
                     UpdateOp::Rotl | UpdateOp::Rotr => {
@@ -336,42 +446,4 @@ pub fn expand_with(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn word(g: &mut Graph, var: usize, w: usize) -> Word {
-        (0..w).map(|i| g.input(var, i)).collect()
-    }
-
-    fn value(w: &[Bit], vals: &[bool]) -> u32 {
-        w.iter()
-            .enumerate()
-            .map(|(i, b)| u32::from(b.value(vals)) << i)
-            .sum()
-    }
-
-    /// The adder and the subtractor at 4 bits on every pair, and the
-    /// rotations and shifts as wiring.
-    #[test]
-    fn ripple_adds_and_subtracts_and_wiring_moves_bits() {
-        let mut g = Graph::default();
-        let (x, y) = (word(&mut g, 0, 4), word(&mut g, 1, 4));
-        let sum = ripple(&mut g, &x, &y, false);
-        let ny: Word = y.iter().map(|b| !*b).collect();
-        let diff = ripple(&mut g, &x, &ny, true);
-        for a in 0..16u32 {
-            for b in 0..16u32 {
-                let vals = g.eval(&|v, i| [a, b][v] >> i & 1 == 1);
-                assert_eq!(value(&sum, &vals), (a + b) & 15, "{a} + {b}");
-                assert_eq!(value(&diff, &vals), a.wrapping_sub(b) & 15, "{a} - {b}");
-            }
-        }
-        let mut g = Graph::default();
-        let x = word(&mut g, 0, 32);
-        let v = 0x8000_0001u32;
-        let vals = g.eval(&|_, i| v >> i & 1 == 1);
-        assert_eq!(value(&rotl(&x, 7), &vals), v.rotate_left(7));
-        assert_eq!(value(&shift(&x, ShiftOp::Right, 25), &vals), v >> 25);
-        assert_eq!(value(&shift(&x, ShiftOp::Left, 7), &vals), v << 7);
-    }
-}
+mod tests;

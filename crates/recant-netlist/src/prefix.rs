@@ -9,6 +9,52 @@
 use crate::bits::{Word, ripple};
 use crate::gates::{Bit, Graph};
 
+fn add_prefix(
+    g: &mut Graph,
+    x: &[Bit],
+    y: &[Bit],
+    cin: bool,
+    p0: &mut [Bit],
+    gp: &mut [(Bit, Bit)],
+) -> Word {
+    let n = x.len();
+    let m = n - 1;
+    let (mut cur, mut next) = gp.split_at_mut(m);
+    for i in 0..n {
+        let pi = g.xor(x[i], y[i]);
+        p0[i] = pi;
+        if i < m {
+            let gi = if i == 0 && cin {
+                g.or(x[0], y[0])
+            } else {
+                g.and(x[i], y[i])
+            };
+            cur[i] = (gi, pi);
+        }
+    }
+    let mut step = 1;
+    while step < m {
+        next[..step].copy_from_slice(&cur[..step]);
+        for i in step..m {
+            let g_i = g.mux(cur[i].1, cur[i - step].0, cur[i].0);
+            let p_i = if i >= 2 * step {
+                g.and(cur[i].1, cur[i - step].1)
+            } else {
+                cur[i].1
+            };
+            next[i] = (g_i, p_i);
+        }
+        std::mem::swap(&mut cur, &mut next);
+        step <<= 1;
+    }
+    let mut out = Vec::with_capacity(n);
+    out.push(if cin { !p0[0] } else { p0[0] });
+    for i in 1..n {
+        out.push(g.xor(p0[i], cur[i - 1].0));
+    }
+    out
+}
+
 /// Sum `x + y + cin` over `x.len()` bits (no carry out).
 ///
 /// Uses [`ripple`] when `x.len() <= 4` and a Kogge-Stone parallel-prefix
@@ -19,62 +65,46 @@ pub fn add(g: &mut Graph, x: &[Bit], y: &[Bit], cin: bool) -> Word {
     if n <= 4 {
         return ripple(g, x, y, cin);
     }
-    let mut p0 = Vec::with_capacity(n);
-    let mut g_cur = Vec::with_capacity(n - 1);
-    let mut p_cur = Vec::with_capacity(n - 1);
-    for i in 0..n {
-        let pi = g.xor(x[i], y[i]);
-        p0.push(pi);
-        if i + 1 < n {
-            let gi = if i == 0 && cin {
-                g.or(x[0], y[0])
-            } else {
-                g.and(x[i], y[i])
-            };
-            g_cur.push(gi);
-            p_cur.push(pi);
+    if n <= 32 {
+        let mut p0 = [Bit::Const(false); 32];
+        let mut gp = [(Bit::Const(false), Bit::Const(false)); 62];
+        add_prefix(g, x, y, cin, &mut p0[..n], &mut gp[..2 * (n - 1)])
+    } else {
+        let mut p0 = vec![Bit::Const(false); n];
+        let mut gp = vec![(Bit::Const(false), Bit::Const(false)); 2 * (n - 1)];
+        add_prefix(g, x, y, cin, &mut p0, &mut gp)
+    }
+}
+
+fn or_tree_in_place(g: &mut Graph, buf: &mut [Bit]) -> Bit {
+    let mut len = buf.len();
+    while len > 1 {
+        let pairs = len / 2;
+        for i in 0..pairs {
+            buf[i] = g.or(buf[2 * i], buf[2 * i + 1]);
         }
-    }
-    let mut step = 1;
-    while step < n - 1 {
-        let mut g_next = g_cur.clone();
-        let mut p_next = p_cur.clone();
-        for i in step..(n - 1) {
-            g_next[i] = g.mux(p_cur[i], g_cur[i - step], g_cur[i]);
-            if i >= 2 * step {
-                p_next[i] = g.and(p_cur[i], p_cur[i - step]);
-            }
+        if len & 1 == 1 {
+            buf[pairs] = buf[len - 1];
         }
-        g_cur = g_next;
-        p_cur = p_next;
-        step <<= 1;
+        len = len.div_ceil(2);
     }
-    let mut out = Vec::with_capacity(n);
-    out.push(if cin { !p0[0] } else { p0[0] });
-    for i in 1..n {
-        out.push(g.xor(p0[i], g_cur[i - 1]));
-    }
-    out
+    buf[0]
 }
 
 /// Balanced `O(log n)` binary OR tree over `bits`.
 pub fn or_tree(g: &mut Graph, bits: &[Bit]) -> Bit {
-    if bits.is_empty() {
+    let n = bits.len();
+    if n == 0 {
         return Bit::Const(false);
     }
-    let mut cur = bits.to_vec();
-    while cur.len() > 1 {
-        let mut next = Vec::with_capacity(cur.len().div_ceil(2));
-        for pair in cur.chunks(2) {
-            if pair.len() == 2 {
-                next.push(g.or(pair[0], pair[1]));
-            } else {
-                next.push(pair[0]);
-            }
-        }
-        cur = next;
+    if n <= 32 {
+        let mut buf = [Bit::Const(false); 32];
+        buf[..n].copy_from_slice(bits);
+        or_tree_in_place(g, &mut buf[..n])
+    } else {
+        let mut buf = bits.to_vec();
+        or_tree_in_place(g, &mut buf)
     }
-    cur[0]
 }
 
 fn bool_word(bit: Bit, width: usize) -> Word {
@@ -93,8 +123,44 @@ pub fn is_zero(g: &mut Graph, a: &[Bit]) -> Word {
 /// Equality: `u32::from(a == b)` in `a.len()` bits.
 pub fn equal(g: &mut Graph, a: &[Bit], b: &[Bit]) -> Word {
     debug_assert_eq!(a.len(), b.len());
-    let diffs: Vec<Bit> = a.iter().zip(b).map(|(&x, &y)| g.xor(x, y)).collect();
-    bool_word(!or_tree(g, &diffs), a.len())
+    let n = a.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    let any = if n <= 32 {
+        let mut diffs = [Bit::Const(false); 32];
+        for ((dst, &x), &y) in diffs.iter_mut().zip(a).zip(b) {
+            *dst = g.xor(x, y);
+        }
+        or_tree_in_place(g, &mut diffs[..n])
+    } else {
+        let mut diffs: Vec<Bit> = a.iter().zip(b).map(|(&x, &y)| g.xor(x, y)).collect();
+        or_tree_in_place(g, &mut diffs)
+    };
+    bool_word(!any, n)
+}
+
+fn less_than_in_place(g: &mut Graph, buf: &mut [(Bit, Bit)]) -> Bit {
+    let mut len = buf.len();
+    while len > 1 {
+        let final_round = len == 2;
+        let pairs = len / 2;
+        for i in 0..pairs {
+            let (lo, hi) = (buf[2 * i], buf[2 * i + 1]);
+            let g_out = g.mux(hi.1, lo.0, hi.0);
+            let p_out = if final_round {
+                Bit::Const(false)
+            } else {
+                g.and(hi.1, lo.1)
+            };
+            buf[i] = (g_out, p_out);
+        }
+        if len & 1 == 1 {
+            buf[pairs] = buf[len - 1];
+        }
+        len = len.div_ceil(2);
+    }
+    buf[0].0
 }
 
 /// Unsigned less-than: `u32::from(a < b)` in `a.len()` bits via a balanced
@@ -108,29 +174,19 @@ pub fn less_than(g: &mut Graph, a: &[Bit], b: &[Bit]) -> Word {
     if n == 1 {
         return vec![g.and(!a[0], b[0])];
     }
-    let mut cur: Vec<(Bit, Bit)> = a
-        .iter()
-        .zip(b)
-        .map(|(&ai, &bi)| (g.and(!ai, bi), !g.xor(ai, bi)))
-        .collect();
-    while cur.len() > 1 {
-        let final_round = cur.len() == 2;
-        let mut next = Vec::with_capacity(cur.len().div_ceil(2));
-        for pair in cur.chunks(2) {
-            if pair.len() == 2 {
-                let (lo, hi) = (pair[0], pair[1]);
-                let g_out = g.mux(hi.1, lo.0, hi.0);
-                let p_out = if final_round {
-                    Bit::Const(false)
-                } else {
-                    g.and(hi.1, lo.1)
-                };
-                next.push((g_out, p_out));
-            } else {
-                next.push(pair[0]);
-            }
+    let bit = if n <= 32 {
+        let mut buf = [(Bit::Const(false), Bit::Const(false)); 32];
+        for ((dst, &ai), &bi) in buf.iter_mut().zip(a).zip(b) {
+            *dst = (g.and(!ai, bi), !g.xor(ai, bi));
         }
-        cur = next;
-    }
-    bool_word(cur[0].0, n)
+        less_than_in_place(g, &mut buf[..n])
+    } else {
+        let mut buf: Vec<(Bit, Bit)> = a
+            .iter()
+            .zip(b)
+            .map(|(&ai, &bi)| (g.and(!ai, bi), !g.xor(ai, bi)))
+            .collect();
+        less_than_in_place(g, &mut buf)
+    };
+    bool_word(bit, n)
 }

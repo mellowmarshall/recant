@@ -52,7 +52,12 @@ impl SpiceHarnessConfig {
 /// Differential inputs select which output rail tracks the power clock.
 /// The opposite rail discharges to ground. Each load models 1 fF per FET
 /// divided among the cell's output rails.
-fn cell_model(out: &mut String, family: AdiabaticFamily, kind: Cell) {
+pub(crate) fn cell_model(
+    out: &mut String,
+    family: AdiabaticFamily,
+    kind: Cell,
+    hold_vdd: Option<f64>,
+) {
     let name = kind.spice_cell_name(family);
     let _ = write!(out, ".subckt {name}");
     for a in ["a", "b", "c"].iter().take(kind.input_arity()) {
@@ -80,7 +85,12 @@ fn cell_model(out: &mut String, family: AdiabaticFamily, kind: Cell) {
     };
     let cap = kind.transistor_count(family) as f64 * 1e-15 / (2 * kind.output_arity()) as f64;
     for (i, expr) in logic.iter().enumerate() {
-        let _ = writeln!(out, "Bsel{i} sel{i} vss V=({expr}) ? 1 : -1");
+        let _ = write!(out, "Bsel{i} sel{i} vss V=");
+        if let Some(peak) = hold_vdd {
+            let _ = writeln!(out, "V(vdd,clk)/{peak:e}*(({expr}) ? 1 : -1)");
+        } else {
+            let _ = writeln!(out, "({expr}) ? 1 : -1");
+        }
         let _ = writeln!(out, "St{i} clk q{i} sel{i} vss pass_gate");
         let _ = writeln!(out, "Sf{i} clk qb{i} vss sel{i} pass_gate");
         let _ = writeln!(out, "Sdt{i} q{i} vss vss sel{i} pass_gate");
@@ -90,7 +100,7 @@ fn cell_model(out: &mut String, family: AdiabaticFamily, kind: Cell) {
     let _ = writeln!(out, ".ends {name}");
 }
 
-fn stimulus(out: &mut String, net: &AdiabaticNetlist, cfg: SpiceHarnessConfig) {
+pub(crate) fn stimulus(out: &mut String, net: &AdiabaticNetlist, cfg: SpiceHarnessConfig) {
     let period = cfg.freq_hz.recip();
     let rise = period / 4.0;
     let high = period - rise;
@@ -138,7 +148,7 @@ pub fn emit_adiabatic_spice_harness(
             if name.eq_ignore_ascii_case(cell.kind.spice_cell_name(net.family)) {
                 name.insert_str(0, "dut_");
             }
-            cell_model(&mut out, net.family, cell.kind);
+            cell_model(&mut out, net.family, cell.kind, None);
         }
     }
     out.push_str(&spice_subcircuit(net, &name, clocks));

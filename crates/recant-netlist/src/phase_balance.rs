@@ -176,7 +176,17 @@ pub fn schedule_phase_balanced(
     if measured != predicted || !after.feasible {
         return Err("no schedule met the verified phase load and skew limits".into());
     }
-    let report = PhaseBalanceReport {
+    Ok((scheduled, comparison_report(net, spec, before, after)))
+}
+
+fn comparison_report(
+    net: &AdiabaticNetlist,
+    spec: &PhysicalTargetSpec,
+    before: Score,
+    after: Score,
+) -> PhaseBalanceReport {
+    let n = spec.phase_count;
+    PhaseBalanceReport {
         name: net.name.clone(),
         spec: *spec,
         before: before.histogram(n),
@@ -189,6 +199,30 @@ pub fn schedule_phase_balanced(
         added_alignment_buffers: after.buffers.saturating_sub(before.buffers),
         skew_passed: after.skew <= spec.max_skew_s,
         functional_equivalence_verified: true,
-    };
-    Ok((scheduled, report))
+    }
+}
+
+impl PhaseBalanceReport {
+    /// Bind the physical evidence to both graphs before using it for emission.
+    pub(crate) fn check_pair(
+        &self,
+        base: &AdiabaticNetlist,
+        balanced: &AdiabaticNetlist,
+    ) -> Result<(), String> {
+        let spec = &self.spec;
+        spec.validate()?;
+        if spec.target != PhysicalTarget::RtwoResonantMesh8Tap && spec.family() != Some(base.family)
+        {
+            return Err("target does not drive this cell library".into());
+        }
+        verify_retiming(base, balanced).map_err(|e| e.to_string())?;
+        let score = |net: &AdiabaticNetlist| {
+            Loads::measure(net, spec.phase_count).assess(spec, net.terminal_stage())
+        };
+        let after = score(balanced);
+        if !after.feasible || *self != comparison_report(base, spec, score(base), after) {
+            return Err("phase report disagrees with the pipelines or load limits".into());
+        }
+        Ok(())
+    }
 }

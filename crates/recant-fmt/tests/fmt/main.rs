@@ -1,0 +1,14 @@
+#![doc = "Consolidated integration tests for `recant-fmt`."]
+
+mod atomic_walk;
+mod cli_fixture;
+mod const_functions;
+mod const_values;
+mod control_patterns;
+mod corpus;
+mod dash_replace;
+mod ed2027_layout;
+mod json_output;
+mod round_trip;
+mod runtime_types;
+mod stdin_filepath;

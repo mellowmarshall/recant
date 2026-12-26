@@ -1,62 +1,10 @@
-#![doc = "The formatter binary's `--stdin-filepath` label and its strict mode flags."]
-
+use crate::cli_fixture::{DIRTY, Temp, USAGE, piped, status, text};
 use recant_fmt::{format_str, unified_diff};
 use std::fs;
-use std::io::Write;
-use std::path::PathBuf;
-use std::process::{Command, Output, Stdio};
-
-const DIRTY: &str = "edition \"2027\"\nx:u32\nfn main(){\n  x+=1\n}\n";
-
-struct Temp(PathBuf);
-
-impl Temp {
-    fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!(
-            "recant-fmt-stdin-filepath-{name}-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        Self(dir)
-    }
-
-    fn empty(&self) -> bool {
-        fs::read_dir(&self.0).unwrap().next().is_none()
-    }
-}
-
-impl Drop for Temp {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-fn piped(temp: &Temp, args: &[&str], source: &str) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_recant-fmt"))
-        .args(args)
-        .current_dir(&temp.0)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let _ = child.stdin.take().unwrap().write_all(source.as_bytes());
-    child.wait_with_output().unwrap()
-}
-
-#[track_caller]
-fn status(output: &Output, code: i32) {
-    assert_eq!(output.status.code(), Some(code), "{output:?}");
-}
-
-fn text(bytes: &[u8]) -> &str {
-    std::str::from_utf8(bytes).unwrap()
-}
 
 #[test]
 fn diff_headers_carry_the_stdin_filepath() {
-    let temp = Temp::new("diff");
+    let temp = Temp::new();
     let formatted = format_str(DIRTY).unwrap();
     assert_ne!(formatted, DIRTY);
     for args in [
@@ -96,7 +44,7 @@ fn diff_headers_carry_the_stdin_filepath() {
 
 #[test]
 fn diff_output_equals_the_library_diff() {
-    let temp = Temp::new("parity");
+    let temp = Temp::new();
     let formatted = format_str(DIRTY).unwrap();
     let output = piped(&temp, &["--diff", "--stdin-filepath", "x.rc", "-"], DIRTY);
     status(&output, 1);
@@ -115,7 +63,7 @@ fn diff_output_equals_the_library_diff() {
 
 #[test]
 fn check_and_errors_name_the_stdin_filepath() {
-    let temp = Temp::new("check");
+    let temp = Temp::new();
     let formatted = format_str(DIRTY).unwrap();
     let args = ["--check", "--stdin-filepath", "virtual/check.rc", "-"];
     let output = piped(&temp, &args, DIRTY);
@@ -142,7 +90,7 @@ fn check_and_errors_name_the_stdin_filepath() {
 
 #[test]
 fn stdout_and_default_modes_write_stdin_to_stdout_only() {
-    let temp = Temp::new("out");
+    let temp = Temp::new();
     let formatted = format_str(DIRTY).unwrap();
     for args in [
         &["--stdout", "--stdin-filepath", "virtual/out.rc", "-"][..],
@@ -159,7 +107,7 @@ fn stdout_and_default_modes_write_stdin_to_stdout_only() {
 
 #[test]
 fn stdin_filepath_labels_only_stdin_beside_files() {
-    let temp = Temp::new("mixed");
+    let temp = Temp::new();
     fs::write(temp.0.join("real.rc"), DIRTY).unwrap();
     let output = piped(
         &temp,
@@ -174,7 +122,7 @@ fn stdin_filepath_labels_only_stdin_beside_files() {
 
 #[test]
 fn stdin_filepath_after_the_separator_is_a_file_name() {
-    let temp = Temp::new("literal");
+    let temp = Temp::new();
     let output = piped(&temp, &["--check", "--", "--stdin-filepath"], DIRTY);
     status(&output, 2);
     let error = text(&output.stderr);
@@ -189,7 +137,7 @@ fn stdin_filepath_after_the_separator_is_a_file_name() {
 
 #[test]
 fn usage_errors_exit_two_without_output() {
-    let temp = Temp::new("usage");
+    let temp = Temp::new();
     fs::write(temp.0.join("foo.rc"), DIRTY).unwrap();
     for (args, message) in [
         (
@@ -231,12 +179,7 @@ fn usage_errors_exit_two_without_output() {
         assert!(output.stdout.is_empty(), "{args:?} {output:?}");
         let error = text(&output.stderr);
         assert!(error.contains(message), "{args:?} {error}");
-        assert!(
-            error.ends_with(
-                "Usage: recant-fmt [--check | --diff | --stdout] [--json] [--stdin-filepath PATH] [PATH...]\n"
-            ),
-            "{args:?} {error}"
-        );
+        assert!(error.ends_with(USAGE), "{args:?} {error}");
     }
     assert_eq!(fs::read_to_string(temp.0.join("foo.rc")).unwrap(), DIRTY);
 }

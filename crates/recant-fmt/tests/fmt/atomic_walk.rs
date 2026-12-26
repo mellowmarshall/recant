@@ -1,78 +1,6 @@
-#![doc = "The formatter binary's all-or-nothing runs, hidden directory skips, and path deduplication."]
-
+use crate::cli_fixture::{BROKEN, DIRTY, Temp, piped, run, status, text};
 use recant_fmt::{format_str, unified_diff};
 use std::fs;
-use std::io::Write;
-use std::path::PathBuf;
-use std::process::{Command, Output, Stdio};
-
-const DIRTY: &str = "edition \"2027\"\nx:u32\nfn main(){\n  x+=1\n}\n";
-const BROKEN: &str = "edition \"2027\"\nfn main() { if }\n";
-
-struct Temp(PathBuf);
-
-impl Temp {
-    fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!(
-            "recant-fmt-atomic-walk-{name}-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        Self(dir)
-    }
-
-    fn put(&self, name: &str, source: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, source).unwrap();
-    }
-
-    fn read(&self, name: &str) -> String {
-        fs::read_to_string(self.0.join(name)).unwrap()
-    }
-
-    fn names(&self, dir: &str) -> Vec<String> {
-        let mut names: Vec<_> = fs::read_dir(self.0.join(dir))
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-            .collect();
-        names.sort();
-        names
-    }
-}
-
-impl Drop for Temp {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-fn piped(temp: &Temp, args: &[&str], source: &str) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_recant-fmt"))
-        .args(args)
-        .current_dir(&temp.0)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let _ = child.stdin.take().unwrap().write_all(source.as_bytes());
-    child.wait_with_output().unwrap()
-}
-
-fn run(temp: &Temp, args: &[&str]) -> Output {
-    piped(temp, args, "")
-}
-
-#[track_caller]
-fn status(output: &Output, code: i32) {
-    assert_eq!(output.status.code(), Some(code), "{output:?}");
-}
-
-fn text(bytes: &[u8]) -> &str {
-    std::str::from_utf8(bytes).unwrap()
-}
 
 #[test]
 fn a_broken_file_stops_every_mode_before_any_write() {
@@ -83,7 +11,7 @@ fn a_broken_file_stops_every_mode_before_any_write() {
         ("check", &["--check"][..], &["a.rc", "broken.rc"][..]),
         ("dir", &[][..], &["."][..]),
     ] {
-        let temp = Temp::new(&format!("broken-{name}"));
+        let temp = Temp::new();
         temp.put("a.rc", DIRTY);
         temp.put("broken.rc", BROKEN);
         let output = run(&temp, &[flags, paths].concat());
@@ -103,7 +31,7 @@ fn a_broken_file_stops_every_mode_before_any_write() {
 
 #[test]
 fn every_broken_input_is_reported() {
-    let temp = Temp::new("all-errors");
+    let temp = Temp::new();
     temp.put("a.rc", DIRTY);
     temp.put("b.rc", BROKEN);
     temp.put("c.rc", BROKEN);
@@ -120,7 +48,7 @@ fn every_broken_input_is_reported() {
 #[test]
 fn broken_stdin_stops_file_writes() {
     for (name, flags) in [("rewrite", &[][..]), ("stdout", &["--stdout"][..])] {
-        let temp = Temp::new(&format!("stdin-{name}"));
+        let temp = Temp::new();
         temp.put("a.rc", DIRTY);
         let output = piped(&temp, &[flags, &["a.rc", "-"][..]].concat(), BROKEN);
         status(&output, 2);
@@ -137,7 +65,7 @@ fn broken_stdin_stops_file_writes() {
 
 #[test]
 fn clean_inputs_rewrite_files_and_print_stdin() {
-    let temp = Temp::new("clean");
+    let temp = Temp::new();
     let formatted = format_str(DIRTY).unwrap();
     temp.put("a.rc", DIRTY);
     temp.put("b.rc", &formatted);
@@ -160,7 +88,7 @@ fn clean_inputs_rewrite_files_and_print_stdin() {
 
 #[test]
 fn recursive_walk_skips_hidden_directories_and_target() {
-    let temp = Temp::new("hidden");
+    let temp = Temp::new();
     let formatted = format_str(DIRTY).unwrap();
     temp.put("a.rc", DIRTY);
     temp.put("sub/b.rc", DIRTY);
@@ -172,7 +100,7 @@ fn recursive_walk_skips_hidden_directories_and_target() {
         "sub/.deep",
         "sub/target",
     ] {
-        temp.put(&format!("{dir}/bad.rc"), BROKEN);
+        temp.put(format!("{dir}/bad.rc"), BROKEN);
     }
     let check = run(&temp, &["--check"]);
     status(&check, 1);
@@ -185,7 +113,7 @@ fn recursive_walk_skips_hidden_directories_and_target() {
 
 #[test]
 fn explicit_hidden_and_target_roots_are_walked() {
-    let temp = Temp::new("explicit");
+    let temp = Temp::new();
     let formatted = format_str(DIRTY).unwrap();
     temp.put(".hidden/a.rc", DIRTY);
     temp.put(".hidden/.nested/bad.rc", BROKEN);
@@ -210,7 +138,7 @@ fn overlapping_paths_select_a_file_once() {
         ("dir", ["dir/a.rc", "dir"], "dir/a.rc"),
         ("up", ["dir/a.rc", "dir/../dir/a.rc"], "dir/../dir/a.rc"),
     ] {
-        let temp = Temp::new(&format!("overlap-{name}"));
+        let temp = Temp::new();
         let file = paths[0];
         temp.put(file, DIRTY);
         let check = run(&temp, &["--check", paths[0], paths[1]]);
@@ -237,7 +165,7 @@ fn overlapping_paths_select_a_file_once() {
 
 #[test]
 fn a_missing_path_stops_the_run_before_any_write() {
-    let temp = Temp::new("missing");
+    let temp = Temp::new();
     temp.put("a.rc", DIRTY);
     let output = run(&temp, &["a.rc", "missing.rc"]);
     status(&output, 2);

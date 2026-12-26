@@ -1,10 +1,17 @@
+use crate::cli_fixture::comments;
 use recant_ast::runs::runs_with_io;
 use recant_fmt::format_str;
 use recant_syntax::grammar::Rule;
-use recant_syntax::lexer::{Kind, lex};
+use recant_syntax::lexer::Kind;
 use recant_syntax::parse::with_concrete;
+use std::cmp::Reverse;
 use std::fs;
 use std::path::{Path, PathBuf};
+
+struct Concrete {
+    tokens: Vec<(Kind, String)>,
+    tree: Vec<(Rule, usize, usize, usize)>,
+}
 
 fn corpus(root: &Path, files: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(root).unwrap() {
@@ -18,14 +25,7 @@ fn corpus(root: &Path, files: &mut Vec<PathBuf>) {
     }
 }
 
-pub fn comments(source: &str) -> Vec<&str> {
-    source
-        .lines()
-        .filter_map(|line| line.find("//").map(|start| line[start..].trim_end()))
-        .collect()
-}
-
-pub fn run_lines(source: &str) -> Vec<&str> {
+pub(crate) fn run_lines(source: &str) -> Vec<&str> {
     source
         .lines()
         .filter(|line| line.starts_with("// run:"))
@@ -33,35 +33,42 @@ pub fn run_lines(source: &str) -> Vec<&str> {
         .collect()
 }
 
-pub fn spellings(source: &str) -> Vec<(Kind, String)> {
-    let lexed = lex(source);
-    assert!(lexed.errors.is_empty(), "{:?}", lexed.errors);
-    lexed.tokens.into_iter().map(|t| (t.kind, t.text)).collect()
-}
-
-fn concrete_tree(source: &str) -> Vec<(Rule, usize, usize, usize)> {
-    with_concrete(source, |_, tree| {
+fn tokens_and_tree(source: &str) -> Concrete {
+    with_concrete(source, |tokens, tree| {
+        let tokens = tokens.into_iter().map(|t| (t.kind, t.text)).collect();
         let mut nodes = Vec::new();
         let mut pending = vec![&tree];
         while let Some(node) = pending.pop() {
             nodes.push((node.rule, node.start, node.end, node.kids.len()));
             pending.extend(node.kids.iter().rev());
         }
-        nodes
+        Concrete {
+            tokens,
+            tree: nodes,
+        }
     })
     .unwrap()
 }
 
-pub fn assert_source_round_trips(root: &Path) -> Vec<(PathBuf, String, String)> {
-    let mut files = Vec::new();
-    corpus(root, &mut files);
-    files.sort();
-    assert!(!files.is_empty());
-    let mut programs = Vec::new();
-    for path in files {
-        let source = fs::read_to_string(&path).unwrap();
-        let formatted =
-            format_str(&source).unwrap_or_else(|err| panic!("{}: {err:?}", path.display()));
+fn round_trip_file(path: &Path) -> (PathBuf, String, String) {
+    let source = fs::read_to_string(path).unwrap();
+    let formatted = format_str(&source).unwrap_or_else(|err| panic!("{}: {err:?}", path.display()));
+    assert!(
+        formatted.ends_with('\n') && !formatted.ends_with("\n\n"),
+        "{}: EOF",
+        path.display()
+    );
+    assert!(
+        !formatted.contains("\n\n\n"),
+        "{}: blank lines",
+        path.display()
+    );
+    assert!(
+        formatted.lines().all(|line| line == line.trim_end()),
+        "{}: trailing space",
+        path.display()
+    );
+    if formatted != source {
         assert_eq!(
             format_str(&formatted).unwrap(),
             formatted,
@@ -86,33 +93,30 @@ pub fn assert_source_round_trips(root: &Path) -> Vec<(PathBuf, String, String)> 
             "{}: run vectors",
             path.display()
         );
+        let before = tokens_and_tree(&source);
+        let after = tokens_and_tree(&formatted);
         assert_eq!(
-            spellings(&source),
-            spellings(&formatted),
+            before.tokens,
+            after.tokens,
             "{}: token stream",
             path.display()
         );
         assert!(
-            concrete_tree(&source) == concrete_tree(&formatted),
+            before.tree == after.tree,
             "{}: concrete syntax tree",
             path.display()
         );
-        assert!(
-            formatted.ends_with('\n') && !formatted.ends_with("\n\n"),
-            "{}: EOF",
-            path.display()
-        );
-        assert!(
-            !formatted.contains("\n\n\n"),
-            "{}: blank lines",
-            path.display()
-        );
-        assert!(
-            formatted.lines().all(|line| line == line.trim_end()),
-            "{}: trailing space",
-            path.display()
-        );
-        programs.push((path, source, formatted));
+    } else {
+        runs_with_io(&source).unwrap();
     }
-    programs
+    (path.to_path_buf(), source, formatted)
+}
+
+pub(crate) fn assert_source_round_trips(root: &Path) -> Vec<(PathBuf, String, String)> {
+    let mut files = Vec::new();
+    corpus(root, &mut files);
+    files.sort();
+    files.sort_by_cached_key(|p| Reverse(fs::metadata(p).map_or(0, |m| m.len())));
+    assert!(!files.is_empty());
+    recant_meter::par::each(&files, |path| round_trip_file(path.as_path()))
 }

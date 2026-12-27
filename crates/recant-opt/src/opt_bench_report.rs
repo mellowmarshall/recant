@@ -211,11 +211,11 @@ pub fn run_opt_bench_suite(cases: &[OptBenchCase]) -> Result<OptBenchReport, Str
     Ok(OptBenchReport { rows })
 }
 
-fn cell(text: &str) -> String {
+pub(crate) fn cell(text: &str) -> String {
     let mut result = String::new();
     for c in text.chars() {
         match c {
-            c if c.is_control() => {
+            c if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') => {
                 let _ = write!(result, "\\u{:04x}", c as u32);
             }
             '|' | '`' | '&' | '<' | '>' | '\\' | '[' | ']' | '*' | '~' => {

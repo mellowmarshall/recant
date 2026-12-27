@@ -23,6 +23,7 @@ mod sched;
 mod serial;
 mod shapes;
 mod shared;
+mod spatial;
 mod swap_cap;
 mod target_opt;
 mod track1_parity;

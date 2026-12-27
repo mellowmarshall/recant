@@ -24,14 +24,14 @@ _BUDGET_NAME_RE = re.compile(r'^\(\s*"([A-Za-z_][A-Za-z0-9_]*)"\s*,')
 def is_per_crate_budget_path(path: str) -> bool:
     """True for `crates/recant-meter-budgets/src/<crate>.rs` (excluding `lib.rs`)."""
     return (
-        path.startswith("crates/recant-meter-budgets/src/")
+        posixpath.dirname(path) == "crates/recant-meter-budgets/src"
         and path.endswith(".rs")
         and posixpath.basename(path) != "lib.rs"
     )
 
 
 def _strip_rust_line_comments(text: str) -> str | None:
-    """Strip `//` comments outside string literals; return None on block comments or raw strings."""
+    """Strip `//` comments outside string literals; fail closed on multi-line/raw strings, char literals, or block comments."""
     out: list[str] = []
     for raw in text.splitlines():
         in_str = False
@@ -51,7 +51,7 @@ def _strip_rust_line_comments(text: str) -> str | None:
                     in_str = False
                 i += 1
                 continue
-            if ch == "r" and i + 1 < len(raw) and raw[i + 1] in ('"', "#"):
+            if ch == "'" or (ch == "r" and i + 1 < len(raw) and raw[i + 1] in ('"', "#")):
                 return None
             if ch == '"':
                 in_str = True
@@ -65,6 +65,8 @@ def _strip_rust_line_comments(text: str) -> str | None:
                 if nxt == "*":
                     return None
             i += 1
+        if in_str or escaped:
+            return None
         out.append(raw[:cut])
     return "\n".join(out)
 

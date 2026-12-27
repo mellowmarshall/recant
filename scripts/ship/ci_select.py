@@ -504,14 +504,16 @@ def _read_tree_files(
         header = raw[pos:nl].decode("utf-8", errors="replace")
         pos = nl + 1
         parts = header.split()
-        if len(parts) != 3 or parts[1] != "blob":
-            if strict:
-                raise RuntimeError(f"git cat-file missing {ref}:{p}")
-            continue
-        size = int(parts[2])
-        body = raw[pos : pos + size]
-        pos += size + 1
-        out[p] = body.decode("utf-8", errors="replace")
+        if len(parts) == 3 and parts[2].isdigit():
+            size = int(parts[2])
+            body = raw[pos : pos + size]
+            pos += size + 1
+            if parts[1] == "blob":
+                out[p] = body.decode("utf-8", errors="replace")
+            elif strict:
+                raise RuntimeError(f"git cat-file non-blob {ref}:{p}: {parts[1]}")
+        elif strict:
+            raise RuntimeError(f"git cat-file missing {ref}:{p}")
     return out
 
 

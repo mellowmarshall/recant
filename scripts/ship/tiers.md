@@ -11,12 +11,15 @@ via [ci_budget.py](ci_budget.py) (honoring `SHIP_QUEUE_CI_WORKERS` when provided
 by `ship-queue`), and builds the selected test binaries first when any test tier
 is selected so a tier's time is its tests. It then runs `playbook check --ship`
 alone and fails fast.
-Selected Tier 1 shards (`tier1-0`/`tier1-1`) run first as a fail-fast gate;
-once Tier 1 passes, selected Tier 2 (`tier2-0`/`tier2-1`) and Tier 3
-(`tier3-0`/`tier3-1`, using 2-slot LPT per shard: `certs` alongside a sequential
-chain of the 5 lighter tracks) execute concurrently while sharing the adaptive
-worker budget and host-wide Z3 `SolverGate`. A failed shard stops all active
-siblings immediately. Tests are partitioned deterministically across shards and
+When Tier 3 is selected, selected Tier 1 shards (`tier1-0`/`tier1-1`) run first
+as a fail-fast gate, and once Tier 1 passes, selected Tier 2 (`tier2-0`/`tier2-1`)
+and Tier 3 (`tier3-0`/`tier3-1`, using 2-slot LPT per shard: `certs` alongside a
+sequential chain of the 5 lighter tracks) execute concurrently while sharing the
+adaptive worker budget and host-wide Z3 `SolverGate`. When only Tier 1 and Tier 2
+are selected (no Tier 3), all four shards (`tier1-0/1` and `tier2-0/1`) overlap
+in one parallel phase under the adaptive worker budget (#2668). A failed shard
+stops all active siblings immediately. Tests are partitioned deterministically
+across shards and
 chunks via duration-weighted Longest Processing Time (LPT) scheduling
 ([par_shard.py](par_shard.py), [test_weights.py](test_weights.py)), zeroing
 weights on `#[ignore]` tests during Tier 1 so skipped Tier 2/3 tests never skew

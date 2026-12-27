@@ -282,7 +282,8 @@ class CiSelectGraphRepoTests(unittest.TestCase):
             self.assertEqual(sel.get("targets"), {"recant-cli": ["cli", "recant_cli"]}, paths)
             self.assertNotIn("tier3-0", sel["suites"], paths)
 
-        # Soundness guard: every Rust reference to SKILL.md / llms.txt must live
+        # Soundness guard: every Rust reference to SKILL.md / llms.txt (and
+        # transitive agent_docs/doctor_agent/doctor/init callers) must live
         # under crates/recant-cli/src/ or crates/recant-cli/tests/cli/.
         for path, text in self.rs_sources.items():
             if path.startswith(("crates/recant-cli/src/", "crates/recant-cli/tests/cli/")):
@@ -291,6 +292,13 @@ class CiSelectGraphRepoTests(unittest.TestCase):
             for doc in ("SKILL.md", "llms.txt"):
                 if doc in code:
                     self.fail(f"{path} references {doc!r} outside narrowed cli/recant_cli targets")
+            if path.startswith("crates/recant-cli/tests/"):
+                for mod in ("agent_docs", "doctor_agent"):
+                    if f"recant_cli::{mod}" in code:
+                        self.fail(f"{path} imports recant_cli::{mod} outside narrowed cli target")
+                for sub in ('"doctor"', '"init"'):
+                    if re.search(rf"(?:\[\s*|\.arg\(\s*){re.escape(sub)}(?=\s*[,\]\)])", code):
+                        self.fail(f"{path} invokes CLI subcommand {sub} outside narrowed cli target")
 
     def test_budget_diff_preserves_target_narrowing_and_fails_closed(self) -> None:
         cli_budget_path = "crates/recant-meter-budgets/src/cli.rs"
@@ -340,11 +348,14 @@ class CiSelectGraphRepoTests(unittest.TestCase):
         self.assertEqual(sel_cmt["packages"], ["recant-meter-budgets"])
         self.assertEqual(sel_cmt["suites"], ["tier1-0", "tier1-1"])
 
-        # 4. Scaffold, block comment, raw string, or unknown test name must fail closed to all recant-cli targets.
+        # 4. Scaffold, block comment, raw string, multi-line string, char literal,
+        # nested budget path, or unknown test name must fail closed to all recant-cli targets.
         for label, bad_new in (
             ("scaffold", "const X: u64 = 1;\n" + orig),
             ("block_comment", "/* comment */\n" + orig),
             ("raw_string", orig.replace('"tier2_zlib_streams"', 'r#"tier2_zlib_streams"#', 1)),
+            ("multiline_string", 'const NOTE: &str = "line 1\n// line 2"; const S: u64 = 1;\n' + orig),
+            ("char_literal", 'const A: u8 = b\'"\'; /*\n// hidden */ const S: u64 = 1;\n' + orig),
             ("unknown_test", orig.replace('"tier2_zlib_streams"', '"nonexistent_test_xyz"', 1)),
         ):
             rs_bad = dict(self.rs_sources)
@@ -358,6 +369,34 @@ class CiSelectGraphRepoTests(unittest.TestCase):
             )
             self.assertNotIn("recant-cli", sel_bad.get("targets") or {}, label)
             self.assertIn("tier3-0", sel_bad["suites"], label)
+
+        # Mutating code hidden after multi-line string or char literal must fail closed (never empty).
+        for label, old_trick, new_trick in (
+            (
+                "multiline_const",
+                'const NOTE: &str = "line 1\n// line 2"; const SCALE: u64 = 1;\n' + orig,
+                'const NOTE: &str = "line 1\n// line 2"; const SCALE: u64 = 999;\n' + orig,
+            ),
+            (
+                "char_block_const",
+                'const A: u8 = b\'"\'; /*\n// hidden */ const SCALE: u64 = 1;\n' + orig,
+                'const A: u8 = b\'"\'; /*\n// hidden */ const SCALE: u64 = 999;\n' + orig,
+            ),
+        ):
+            self.assertIsNone(
+                ci_select_budgets.diff_budget_targets(
+                    old_trick, new_trick, "crates/recant-cli", "recant-cli", self.rs_sources
+                ),
+                label,
+            )
+
+        # Nested subdir under recant-meter-budgets/src/ must NOT route as per-crate budget module.
+        nested_budget = "crates/recant-meter-budgets/src/sub/cli.rs"
+        self.assertFalse(ci_select_budgets.is_per_crate_budget_path(nested_budget))
+        sel_nested = self._select([nested_budget])
+        self.assertIn("recant-smt", sel_nested["packages"])
+        self.assertIn("recant-cli", sel_nested["packages"])
+        self.assertNotIn("recant-cli", sel_nested.get("targets") or {})
 
     def test_budget_diff_cross_target_inclusion_and_merge_base(self) -> None:
         # Same-crate #[path] inclusion pulls in the including target too; cross-crate fails closed.
@@ -424,6 +463,16 @@ class CiSelectGraphRepoTests(unittest.TestCase):
             sel = ci_select.select_from_repo(td, "main")
             self.assertEqual(sel.get("targets"), {"recant-demo": ["a"]})
             self.assertEqual(sel["suites"], ["tier1-0", "tier1-1"])
+
+            # Non-blob (tree/dir) entries in git cat-file --batch must not desync later blobs.
+            (p / "dir_a").mkdir()
+            (p / "dir_a/x.txt").write_text("x\n")
+            (p / "b.txt").write_text("line1\nline2\n")
+            (p / "c.txt").write_text("hello\n")
+            git("add", "dir_a", "b.txt", "c.txt")
+            git("commit", "-q", "-m", "add dir and files")
+            got = ci_select._read_tree_files(td, "HEAD", ["dir_a", "missing.txt", "b.txt", "c.txt"], strict=False)
+            self.assertEqual(got, {"b.txt": "line1\nline2\n", "c.txt": "hello\n"})
 
 
 if __name__ == "__main__":

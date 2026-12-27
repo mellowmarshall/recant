@@ -390,6 +390,43 @@ slice of reports. The three targets use the compiler's full static slot
 bounds in `[I] UNCALIBRATED analytical model` units. The duty measurement
 does not discount those bounds.
 
+## Edition 2028 spatial inference
+
+Use `spatial_map::SpatialAiPlan::for_tcn`, `for_watcher` or
+`for_transformer` with a `Mapping`. The default assigns convolution and
+QKV accumulators to optical meshes. Requantization, residual updates,
+softmax, the feed-forward block, priority arbitration and bank control
+stay electrical. The electrical variants share the adiabatic MIR model,
+including the proxy for `rtwo`.
+
+`program()` exposes the Law L13 communication trace. Each FIFO holds one
+burst of packed byte values or 32-bit words. Separate ports carry residual
+copies. A bank schedule takes one control word per destination. Only the
+output region commits, once per word of the class ID or token tensor.
+The `.rc` skeleton from `source()` describes the transfers. The arithmetic
+runs separately in the existing parked R-MIR classifier or transformer.
+
+`roofline()` compares four uniform fabrics and recommends the minimum
+energy per inference. **[I] UNCALIBRATED** projections assume one fJ per
+MIR cost unit. They count each executed step on the padded classifier
+window or supplied transformer sample. Each linear tap runs four times
+including uncomputation. A parked weight word-step costs one eighth of
+an awake one. Retention covers the compute trace, excluding link stalls.
+
+Mixed-domain channels pay 100 fJ per bit for one conversion per word on
+every fabric. Two electrical endpoints on WDM or two optical endpoints
+on electrical links pay two adapters per word, separately from the
+mixed-domain count. SerDes transceivers are in the transfer price.
+Throughput serializes computation and channel bursts with one flight
+per burst and an issue interval bounded by both clocks and serialization.
+
+Run the following command with an output directory to write JSON and
+Markdown comparisons for six cases and both default topology skeletons.
+
+```sh
+cargo run -p recant-onnx --example spatial_ai_roofline -- output
+```
+
 ## Tests
 
 `cargo test -p recant-onnx`:

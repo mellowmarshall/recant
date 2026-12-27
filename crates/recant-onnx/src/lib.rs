@@ -53,6 +53,7 @@ pub mod requant;
 pub mod residual;
 pub mod rev_transformer;
 pub mod revnet;
+pub mod spatial_map;
 pub mod tcn;
 pub mod tcn_parked;
 pub mod tcn_proto;

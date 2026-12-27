@@ -22,6 +22,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -80,32 +81,41 @@ def package_name(manifest_path: Path) -> str:
 
 
 def _compile_test_artifacts(cmd: list[str]) -> list[dict[str, object]]:
-    proc = subprocess.run(
+    proc = subprocess.Popen(
         cmd,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
-        check=False,
     )
-    if proc.returncode != 0:
-        for line in proc.stdout.splitlines():
-            if not line.startswith("{"):
-                continue
-            msg = json.loads(line)
-            if msg.get("reason") == "compiler-message":
-                rendered = (msg.get("message") or {}).get("rendered")
-                if rendered:
-                    sys.stderr.write(rendered)
-        sys.stderr.write(proc.stderr)
-        sys.exit(proc.returncode)
+    stderr_chunks: list[str] = []
+
+    def _drain_stderr() -> None:
+        assert proc.stderr is not None
+        for chunk in proc.stderr:
+            stderr_chunks.append(chunk)
+
+    err_thread = threading.Thread(target=_drain_stderr, daemon=True)
+    err_thread.start()
 
     seen: set[str] = set()
     binaries: list[dict[str, object]] = []
-    for line in proc.stdout.splitlines():
+    compiler_messages: list[str] = []
+    t0 = time.monotonic()
+    last_report = t0
+
+    assert proc.stdout is not None
+    for line in proc.stdout:
+        line = line.rstrip("\r\n")
         if not line.startswith("{"):
             continue
         msg = json.loads(line)
-        if msg.get("reason") != "compiler-artifact":
+        reason = msg.get("reason")
+        if reason == "compiler-message":
+            rendered = (msg.get("message") or {}).get("rendered")
+            if rendered:
+                compiler_messages.append(str(rendered))
+            continue
+        if reason != "compiler-artifact":
             continue
         exe = msg.get("executable")
         profile = msg.get("profile") or {}
@@ -130,6 +140,19 @@ def _compile_test_artifacts(cmd: list[str]) -> list[dict[str, object]]:
             "exe": str(exe),
             "cwd": str(cwd),
         })
+        now = time.monotonic()
+        if now - last_report >= 15.0:
+            sys.stderr.write(f"par-test: compiling ({len(binaries)} binaries ready, {now - t0:.0f}s)\n")
+            sys.stderr.flush()
+            last_report = now
+
+    rc = proc.wait()
+    err_thread.join()
+    if rc != 0:
+        for rendered in compiler_messages:
+            sys.stderr.write(rendered)
+        sys.stderr.write("".join(stderr_chunks))
+        sys.exit(rc)
     return binaries
 
 

@@ -100,8 +100,13 @@
       "apps": [],
       "tooling": true
     },
+    "SHIP_QUEUE_CI_CORES": {
+      "why": "read in scripts/ship/ci_budget.py (#2632): optional load-adjusted CPU core budget passed by ship-queue for CI jobs; preferred over SHIP_QUEUE_CI_WORKERS for total build/test thread allocation before falling back to local load- and memory-aware 2..N scaling; not set by the fleet",
+      "apps": [],
+      "tooling": true
+    },
     "SHIP_QUEUE_CI_WORKERS": {
-      "why": "read in scripts/ship/ci_budget.py (#2632): optional host-provided adaptive CI worker budget from ship-queue / marscode (PLAYBOOK §14.2); when unset, ci_budget.py computes load- and memory-aware 2..N concurrency from live host headroom; not set by the fleet",
+      "why": "read in scripts/ship/ci_budget.py (#2632): optional host-provided adaptive CI worker budget from ship-queue / marscode (PLAYBOOK §14.2); used as fallback when SHIP_QUEUE_CI_CORES is unset before computing load- and memory-aware 2..N concurrency from live host headroom; not set by the fleet",
       "apps": [],
       "tooling": true
     }

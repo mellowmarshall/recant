@@ -149,9 +149,11 @@ aux_threads="$test_threads"
 
 # 2-slot LPT thread split: Slot 1 (`certs`) gets the bulk of the budget while
 # Slot 2 runs the 5 lighter tracks sequentially with `aux_threads`, so peak
-# concurrent threads == test_threads and peak RSS stays bounded.
+# concurrent threads == test_threads and peak RSS stays bounded. Below 3
+# threads, run Slot 1 and Slot 2 sequentially so `certs` gets all 2 threads
+# instead of starving at 1 thread.
 if [ -n "$test_threads" ] && [ "$sel_certs" -eq 1 ] && [ "$aux_tracks" -gt 0 ]; then
-  if [ "$test_threads" -lt 2 ]; then
+  if [ "$test_threads" -lt 3 ]; then
     sequential_slots=1
   else
     aux_threads=$((test_threads / 3))

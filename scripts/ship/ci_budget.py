@@ -69,14 +69,25 @@ def compute_total_budget(
     avail_mem_mb: int | None,
     env_workers: str | None = None,
     runnable_other: int | None = None,
+    env_cores: str | None = None,
 ) -> tuple[int, str]:
     """Return (total_budget, source) bounded to [min(2, cores), min(cores, MAX_WORKERS)]."""
     cap = max(1, min(cores, MAX_WORKERS))
     floor = min(2, cap)
 
-    provided = parse_positive_int(env_workers)
-    if provided is not None:
-        return max(floor, min(cap, provided)), "env:SHIP_QUEUE_CI_WORKERS"
+    mem_cap = cap
+    if avail_mem_mb is not None and avail_mem_mb > 0:
+        mem_cap = max(floor, avail_mem_mb // MB_PER_WORKER)
+
+    # Prefer `SHIP_QUEUE_CI_CORES` (total load-adjusted CPU core budget from
+    # ship-queue) over `SHIP_QUEUE_CI_WORKERS` (per-phase suite worker count).
+    provided_cores = parse_positive_int(env_cores)
+    if provided_cores is not None:
+        return max(floor, min(cap, mem_cap, provided_cores)), "env:SHIP_QUEUE_CI_CORES"
+
+    provided_workers = parse_positive_int(env_workers)
+    if provided_workers is not None:
+        return max(floor, min(cap, mem_cap, provided_workers)), "env:SHIP_QUEUE_CI_WORKERS"
 
     eff_load: float | None = None
     if load1 is not None and load1 >= 0.0:
@@ -92,10 +103,6 @@ def compute_total_budget(
         # Smooth fair-share scaling: C / (1 + eff_load / C).
         # Idle -> C; 50% load -> 0.67*C; 100% load -> 0.50*C; extreme overload -> floor.
         headroom = max(floor, int(round(cap / (1.0 + eff_load / cap))))
-
-    mem_cap = cap
-    if avail_mem_mb is not None and avail_mem_mb > 0:
-        mem_cap = max(floor, avail_mem_mb // MB_PER_WORKER)
 
     total = max(floor, min(cap, headroom, mem_cap))
     return total, "load-aware"
@@ -202,9 +209,12 @@ def main(argv: list[str] | None = None) -> int:
             load1 = None
         runnable = read_runnable_other()
     avail_mem = args.avail_mem_mb if args.avail_mem_mb is not None else read_avail_mem_mb()
+    env_cores = os.environ.get("SHIP_QUEUE_CI_CORES")
     env_workers = os.environ.get("SHIP_QUEUE_CI_WORKERS")
 
-    total, source = compute_total_budget(cores, load1, avail_mem, env_workers, runnable_other=runnable)
+    total, source = compute_total_budget(
+        cores, load1, avail_mem, env_workers, runnable_other=runnable, env_cores=env_cores
+    )
     build_jobs = compute_build_jobs(cores, total, avail_mem)
     alloc = allocate_tiers(total, overlap_t2_t3=args.overlap_t2_t3, build_jobs=build_jobs)
 

@@ -401,12 +401,12 @@ class ParTestFailFastTests(unittest.TestCase):
                 self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
                 recorded = [int(x) for x in log_file.read_text(encoding="utf-8").splitlines() if x]
                 self.assertEqual(len(recorded), 6, f"budget={budget}: {recorded}")
-                if budget < 2:
+                if budget < 3:
                     self.assertTrue(all(t == budget for t in recorded), f"budget={budget}: {recorded}")
                 else:
                     # 2-slot LPT: Slot 1 (`certs`) + Slot 2 (5 sequential aux tracks)
-                    # share `budget` so max(certs) + max(aux) == budget.
-                    self.assertEqual(len(set(recorded)), 2 if budget != 2 else 1, f"budget={budget}: {recorded}")
+                    # share `budget` so max(certs) + min(aux) == budget.
+                    self.assertEqual(len(set(recorded)), 2, f"budget={budget}: {recorded}")
                     self.assertEqual(max(recorded) + min(recorded), budget, f"budget={budget}: {recorded}")
 
 
@@ -505,8 +505,12 @@ class ParTestFailFastTests(unittest.TestCase):
                 {"reason": "compiler-artifact", "executable": "/x/skipbin", "profile": {"test": True}, "target": {"name": "other_bin", "kind": ["bin"]}, "manifest_path": str(manifest)},
                 {"reason": "compiler-artifact", "executable": "/x/nontest", "profile": {"test": False}, "target": {"name": "workloads", "kind": ["bin"]}, "manifest_path": str(manifest)},
             ]
-            fake_proc = mock.Mock(returncode=0, stdout="\n".join(json.dumps(e) for e in events) + "\n", stderr="")
-            with mock.patch.object(par_test.subprocess, "run", return_value=fake_proc):
+            fake_proc = mock.Mock(
+                stdout=io.StringIO("\n".join(json.dumps(e) for e in events) + "\n"),
+                stderr=io.StringIO(""),
+            )
+            fake_proc.wait.return_value = 0
+            with mock.patch.object(par_test.subprocess, "Popen", return_value=fake_proc):
                 bins = par_test._compile_test_artifacts(["cargo", "test"])
         labels = [b["label"] for b in bins]
         self.assertEqual(labels, ["demo-pkg::demo_lib", "demo-pkg::it", "demo-pkg::workloads"])

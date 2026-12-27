@@ -14,10 +14,22 @@ import ci_budget  # noqa: E402
 
 
 class CiBudgetTests(unittest.TestCase):
-    def test_honors_ship_queue_ci_workers_env_bounded_by_cores(self) -> None:
-        total, src = ci_budget.compute_total_budget(20, load1=18.0, avail_mem_mb=2048, env_workers="12")
-        self.assertEqual(total, 12)
-        self.assertEqual(src, "env:SHIP_QUEUE_CI_WORKERS")
+    def test_honors_ship_queue_ci_cores_over_workers_bounded_by_cores_and_ram(self) -> None:
+        # SHIP_QUEUE_CI_CORES takes precedence over SHIP_QUEUE_CI_WORKERS (suite count).
+        total, src = ci_budget.compute_total_budget(
+            16, load1=4.3, avail_mem_mb=48362, env_workers="4", env_cores="9"
+        )
+        self.assertEqual(total, 9)
+        self.assertEqual(src, "env:SHIP_QUEUE_CI_CORES")
+
+        # Falls back to SHIP_QUEUE_CI_WORKERS when SHIP_QUEUE_CI_CORES is unset.
+        total_w, src_w = ci_budget.compute_total_budget(20, load1=18.0, avail_mem_mb=16384, env_workers="12")
+        self.assertEqual(total_w, 12)
+        self.assertEqual(src_w, "env:SHIP_QUEUE_CI_WORKERS")
+
+        # Memory cap still protects RAM-constrained hosts even with env override.
+        mem_capped, _ = ci_budget.compute_total_budget(20, load1=0.0, avail_mem_mb=2048, env_cores="12")
+        self.assertEqual(mem_capped, 4)
 
         capped, _ = ci_budget.compute_total_budget(8, load1=0.0, avail_mem_mb=32768, env_workers="32")
         self.assertEqual(capped, 8)
@@ -97,7 +109,8 @@ class CiBudgetTests(unittest.TestCase):
             self.assertEqual(ci_budget.read_runnable_other(la), 4)
 
         env = dict(os.environ)
-        env["SHIP_QUEUE_CI_WORKERS"] = "12"
+        env["SHIP_QUEUE_CI_CORES"] = "12"
+        env["SHIP_QUEUE_CI_WORKERS"] = "4"
         proc = subprocess.run(
             [
                 sys.executable,
@@ -116,7 +129,7 @@ class CiBudgetTests(unittest.TestCase):
         kv = dict(line.split("=", 1) for line in proc.stdout.strip().splitlines())
         self.assertEqual(int(kv["total_budget"]), 12)
         self.assertEqual(int(kv["build_jobs"]), 6)
-        self.assertIn("env:SHIP_QUEUE_CI_WORKERS", proc.stderr)
+        self.assertIn("env:SHIP_QUEUE_CI_CORES", proc.stderr)
 
 
 if __name__ == "__main__":

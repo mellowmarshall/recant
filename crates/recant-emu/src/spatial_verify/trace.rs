@@ -172,6 +172,9 @@ pub(super) fn execute(
         })?
     {
         if session.tick() >= MAX_TRACE_CYCLES {
+            if trial.is_some() {
+                return Err(ClusterError::StepLimit(spec.islands[issue.index].id).into());
+            }
             return Err(VerifyError::CycleLimit);
         }
         let island = &spec.islands[issue.index];

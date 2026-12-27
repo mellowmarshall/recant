@@ -163,6 +163,13 @@ pub struct FaultReport {
     pub residual: Option<Locations>,
 }
 
+impl FaultReport {
+    #[doc = "True when the verifier detected the injected fault."]
+    pub fn passed(&self) -> bool {
+        self.outcome != Outcome::Masked
+    }
+}
+
 pub(super) struct Trial<'a> {
     clean: &'a Trace,
     fault: Fault,
@@ -262,10 +269,14 @@ impl Trial<'_> {
     }
 
     pub fn observe(&mut self, tick: &Cycle) {
-        if tick.cycle >= self.cycle
-            && let Some(expected) = self.clean.cycles.get(tick.cycle - 1)
-        {
+        if tick.cycle < self.cycle {
+            return;
+        }
+        if let Some(expected) = self.clean.cycles.get(tick.cycle - 1) {
             self.affected.observe(expected, tick);
+        } else {
+            self.affected.islands.insert(tick.island);
+            self.affected.channels.extend(tick.action.channel());
         }
     }
 }
@@ -300,7 +311,7 @@ pub(super) fn verify(
                     trial.affected.islands.insert(id);
                     trial.affected.registers.insert((id, reg));
                 }
-                ClusterError::Pisa(id, ..) => {
+                ClusterError::Pisa(id, ..) | ClusterError::StepLimit(id) => {
                     trial.affected.islands.insert(id);
                 }
                 ClusterError::WordTooWide(id, _) => {

@@ -120,14 +120,47 @@ fn commit_refuses_the_exact_inverse_and_keeps_receipts() {
     }
 }
 
+fn reversible_loop() -> SpatialClusterSpec {
+    image(".br -2\n.reg r1, 3\ntop: CBNZ r1, back\nADDI r1, -1\nback: BNZ r1, top\nHALT")
+}
+
 #[test]
 fn shortening_a_reversible_loop_leaves_only_a_backward_residual() {
-    let spec =
-        image(".br -2\n.reg r1, 3\ntop: CBNZ r1, back\nADDI r1, -1\nback: BNZ r1, top\nHALT");
+    let spec = reversible_loop();
     let result = inject_fault(&spec, ClockDriven, register(A, 1, 1, 1)).unwrap();
     assert_eq!(result.outcome, BackwardResidual);
     assert!(result.terminal.unwrap().is_empty());
     assert_eq!(result.residual.unwrap().registers, [(A, 1)].into());
+}
+
+fn assert_step_limit(report: &FaultReport) {
+    assert_eq!(report.outcome, DetectedError);
+    assert_eq!(report.error, Some(ClusterError::StepLimit(A)));
+    assert!(report.affected.islands.contains(&A));
+    assert!(report.terminal.is_none());
+    assert!(report.residual.is_none());
+    assert!(report.passed());
+}
+
+#[test]
+fn high_bit_flip_extending_a_loop_reports_step_limit() {
+    let report =
+        inject_fault(&reversible_loop(), ClockDriven, register(A, 1, 1, 0x1_0000)).unwrap();
+    assert_step_limit(&report);
+}
+
+#[test]
+fn even_stride_loop_reports_step_limit_for_every_policy() {
+    let spec =
+        image(".br -2\n.reg r1, 4\ntop: CBNZ r1, back\nADDI r1, -2\nback: BNZ r1, top\nHALT");
+    let suite = run_suite([("even-stride-loop", spec)]).unwrap();
+    for policy in SchedulePolicy::ALL {
+        let faults = &suite.cases["even-stride-loop"].policies[&policy].faults;
+        assert_eq!(faults.len(), 1);
+        assert_eq!(faults[0].fault, register(A, 1, 1, 1));
+        assert_step_limit(&faults[0]);
+    }
+    assert!(suite.passed());
 }
 
 #[test]
@@ -208,8 +241,7 @@ fn preexisting_deadlock_is_never_attributed_to_the_fault() {
 #[test]
 fn a_masked_loop_change_before_a_commit_fails_the_suite() {
     let mut spec = cases::horizon();
-    let mut source =
-        image(".br -2\n.reg r1, 3\ntop: CBNZ r1, back\nADDI r1, -1\nback: BNZ r1, top\nHALT");
+    let mut source = reversible_loop();
     spec.islands[0] = source.islands.remove(0);
     spec.islands[0].actions.push(Send {
         channel: LINK,

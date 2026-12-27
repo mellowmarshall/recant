@@ -1,4 +1,4 @@
-use super::{Comparison, Fault, FaultReport, Locations, Metrics, Outcome, SchedulePolicy};
+use super::{Comparison, Fault, FaultReport, Locations, Metrics, SchedulePolicy};
 use crate::profile_flame::markdown_text;
 use crate::profile_format::{escape_json_str, push_finite_f64};
 use crate::spatial_cluster::{ChannelId, ClusterLinkKind};
@@ -191,10 +191,7 @@ impl SuiteReport {
         self.cases
             .values()
             .flat_map(|case| case.policies.values())
-            .all(|row| {
-                row.comparison.equivalent()
-                    && row.faults.iter().all(|f| f.outcome != Outcome::Masked)
-            })
+            .all(|row| row.comparison.equivalent() && row.faults.iter().all(FaultReport::passed))
     }
 
     #[doc = "Stable RFC 8259 JSON with ordered coordinates and no wall-clock fields."]

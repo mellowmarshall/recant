@@ -152,6 +152,12 @@ impl Grid {
                     let lane = offset_polyline(&g.points_um, shift);
                     require(lane.len() == g.points_um.len(), "wire lane collapsed")?;
                     for (pair, s) in lane.windows(2).zip(&g.segments) {
+                        require(
+                            (pair[1].0 - pair[0].0) * (s.end_um.0 - s.start_um.0)
+                                + (pair[1].1 - pair[0].1) * (s.end_um.1 - s.start_um.1)
+                                > 0.0,
+                            "wire lane inverted",
+                        )?;
                         out.traces.push(self.trace(
                             self.mask(s.layer, tier),
                             g.wire_width_um,

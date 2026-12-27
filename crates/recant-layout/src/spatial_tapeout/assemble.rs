@@ -86,7 +86,14 @@ fn cell(
     let local = |p: Point| (i64::from(p.0 - origin.0), i64::from(p.1 - origin.1));
     let mut clocks = Vec::new();
     let (rows, cols) = site.spec.clock_grid;
-    let root_mask = grid.mask(if cols >= rows { "M5" } else { "M4" }, tier);
+    let root_mask = grid.mask(
+        if cols >= rows && (rows > 1 || cols > 1) {
+            "M5"
+        } else {
+            "M4"
+        },
+        tier,
+    );
     for phase in &clock.phases {
         let mut metal = Vec::new();
         for shape in &phase.metal {

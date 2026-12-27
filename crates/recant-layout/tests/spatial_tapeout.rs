@@ -57,6 +57,24 @@ fn canonical_files_round_trip_every_fabric_and_match_extraction() {
         let record_list = records(bytes);
         assert_eq!(gds.records, record_list.len());
         assert_eq!(gds.records, [2721, 4821, 5293][idx]);
+        let value = |at: usize| u16::from_be_bytes([bytes[at + 4], bytes[at + 5]]);
+        let mut guides = Vec::new();
+        for path in record_list.windows(6) {
+            if let [
+                (_, 9),
+                (layer, 13),
+                (tier, 14),
+                (_, 15),
+                (xy, 16),
+                (end, 17),
+            ] = *path
+                && value(layer) == 126
+            {
+                guides.push((value(tier), (end - xy - 4) / 8));
+            }
+        }
+        let vertices = [36, 19, 19][idx];
+        assert_eq!(guides, [(0, vertices), (1, vertices)]);
         assert_eq!(gds.layers.len(), 27);
         assert_eq!(gds.cells.len(), reference.spatial().islands().len() + 1);
         assert!(gds.cells.contains(name));
@@ -114,7 +132,12 @@ fn canonical_files_round_trip_every_fabric_and_match_extraction() {
                 .iter()
                 .map(|l| l.parasitics.pi_segments.len())
                 .sum::<usize>();
-            assert!(md.contains(&format!("| {count} | 2 | 2 | {r} | {} |", r + 2)));
+            let ohms: f64 = channels.iter().map(|l| l.parasitics.r_total_ohm).sum();
+            let ff: f64 = channels.iter().map(|l| l.parasitics.c_total_ff).sum();
+            assert!(md.contains(&format!(
+                "| {count} | 2 | 2 | {r} | {} | {ohms:.2} | {ff:.2} |",
+                r + 2
+            )));
             assert_eq!(
                 manifest
                     .matches(&format!("\"fabric\":\"{}\"", kind.as_str()))
@@ -218,6 +241,21 @@ fn co_drc_tier_macro_and_grid_faults_stop_assembly() {
 }
 
 #[test]
+fn short_detour_rejects_inverted_sync_wire_lanes() {
+    let mut spec = ed2028_hetero_3d_2island();
+    let stack = assemble_full_die_3d(&spec).unwrap();
+    let wire = &stack.spatial().links()[0].spec;
+    assert_eq!((wire.kind, wire.lanes), (SpatialLinkType::SyncWire, 8));
+    spec.links[0].overrides.detour_y_um = Some(wire.src.y_um + 20.);
+    assemble(&spec).unwrap();
+    spec.links[0].overrides.detour_y_um = Some(wire.src.y_um + 3.);
+    assert_eq!(
+        assemble(&spec).err(),
+        Some(SpatialLinkError::Invalid("wire lane inverted".into()))
+    );
+}
+
+#[test]
 fn import_rejects_missing_disconnected_stale_or_nonphysical_routes() {
     let spec = ed2028_hetero_3d_2island();
     let stack = assemble_full_die_3d(&spec).unwrap();
@@ -296,6 +334,59 @@ fn gds_rejects_broken_framing_units_shapes_and_dangling_references() {
     let mut trailing = original;
     trailing.extend([0, 4, 4, 0]);
     assert!(die.verify_gds(&trailing).is_err());
+}
+
+#[test]
+fn single_tap_and_tall_clock_grids_land_on_their_own_m4_metal() {
+    fn coordinates<const N: usize>(s: &str) -> [i32; N] {
+        s.split_whitespace()
+            .filter_map(|v| v.parse::<i32>().ok())
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap()
+    }
+
+    let mut spec = ed2028_hetero_3d_2island();
+    for tier in &mut spec.tiers {
+        tier.design.islands[0].clock_grid = (1, 1);
+        let tall = &mut tier.design.islands[1];
+        tall.clock_grid = (4, 2);
+        let profile = tier.profiles.get_mut(&tall.name).unwrap();
+        for load in profile
+            .unbalanced_ff
+            .iter_mut()
+            .chain(&mut profile.phase_balanced_ff)
+        {
+            *load /= 2.;
+        }
+    }
+    let die = assemble(&spec).unwrap();
+    let def = die.def();
+    die.verify_def(&def).unwrap();
+    let (pins, nets) = def.split_once("END PINS").unwrap();
+    for tier in [0, 1] {
+        let prefix = format!("- CLK_T{tier}_");
+        let pins: Vec<_> = pins.lines().filter(|p| p.starts_with(&prefix)).collect();
+        assert_eq!(pins.len(), 12);
+        let rect = format!("  + RECT T{tier}_M4 ");
+        for pin in pins {
+            let (name, _) = pin.split_once(" + NET ").unwrap();
+            assert!(pin.contains(&format!(" + LAYER T{tier}_M4 ")), "{pin}");
+            let [x, y] = coordinates(pin.split_once(" + FIXED ").unwrap().1);
+            let (_, net) = nets.split_once(&format!("{name} ( PIN ")).unwrap();
+            let (metal, _) = net.split_once(';').unwrap();
+            assert!(
+                metal
+                    .lines()
+                    .filter_map(|l| l.strip_prefix(&rect))
+                    .any(|r| {
+                        let [x0, y0, x1, y1] = coordinates(r);
+                        (x0..=x1).contains(&x) && (y0..=y1).contains(&y)
+                    }),
+                "{pin}"
+            );
+        }
+    }
 }
 
 #[test]

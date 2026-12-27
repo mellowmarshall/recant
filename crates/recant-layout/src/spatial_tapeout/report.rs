@@ -26,7 +26,12 @@ fn summary(die: &Tapeout, gds: &GdsStats, spef: &[NetTotals], md: &mut String) -
         }
         require(r.is_finite() && c.is_finite(), "fabric total overflow")?;
         let layers = layers.len();
-        writeln!(md,"| {} | {layers} | {records} | {nets} | {nets} | {resistors} | {capacitors} | {r} | {c} |",kind.label()).unwrap();
+        writeln!(
+            md,
+            "| {} | {layers} | {records} | {nets} | {nets} | {resistors} | {capacitors} | {r:.2} | {c:.2} |",
+            kind.label()
+        )
+        .unwrap();
         groups.push(format!(r#"{{"fabric":"{}","layers":{layers},"gds_records":{records},"nets":{nets},"resistors":{resistors},"capacitors":{capacitors},"r_ohm":{r},"c_ff":{c}}}"#,kind.as_str()));
     }
     md.push('\n');

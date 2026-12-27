@@ -56,6 +56,25 @@ impl From<SpatialError> for SpatialCgenError {
 /// and the MIR analytical cost of one traversal. A round trip reports both
 /// traversals separately. Costs count launches, including words equal to zero.
 pub fn emit_spatial(program: &SpatialProgram) -> Result<String, SpatialCgenError> {
+    let mut out = String::from(include_str!("spatial/types.h"));
+    write_tables(&mut out, program, Runtime::Scheduled)?;
+    out.push_str(include_str!("spatial/common.c"));
+    out.push_str(include_str!("spatial/runtime.c"));
+    out.push_str(include_str!("spatial/io.c"));
+    out.push_str(include_str!("spatial/cli.c"));
+    Ok(out)
+}
+
+pub(crate) enum Runtime {
+    Scheduled,
+    Threaded,
+}
+
+pub(crate) fn write_tables(
+    out: &mut String,
+    program: &SpatialProgram,
+    runtime: Runtime,
+) -> Result<(), SpatialCgenError> {
     wf::check(program)?;
     for body in &program.regions {
         for &op in &body.ops {
@@ -67,9 +86,6 @@ pub fn emit_spatial(program: &SpatialProgram) -> Result<String, SpatialCgenError
         }
     }
     let costs = cost::report(program)?;
-    let mut out = String::from(include_str!("spatial/types.h"));
-    tables::write(&mut out, program, &costs)?;
-    out.push_str(include_str!("spatial/runtime.c"));
-    out.push_str(include_str!("spatial/cli.c"));
-    Ok(out)
+    tables::write(out, program, &costs, runtime)?;
+    Ok(())
 }

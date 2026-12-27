@@ -1,4 +1,5 @@
 #![doc = "Native C99 from R-MIR. Each procedure that `main` reaches in either direction becomes a C function over the store, with its `if` and loop regions as C `if` and `for`; `main` reads `--store` and `--input`, runs forward or `--backward`, and prints the run line `recant run` prints."]
+#![doc = "For spatial programs, see [`spatial`] for scheduled C99 and [`spatial_mt`] for concurrent C11 with POSIX threads."]
 
 mod bounds;
 mod counted;
@@ -14,6 +15,7 @@ mod scratch;
 mod select;
 mod shape;
 pub mod spatial;
+pub mod spatial_mt;
 mod stmt;
 mod undo;
 mod undo_emit;

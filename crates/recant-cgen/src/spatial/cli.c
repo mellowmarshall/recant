@@ -10,94 +10,25 @@ static Policy parse_policy(const char *s) {
     return ROUND;
 }
 
-static uint32_t decimal(const char **s) {
-    uint32_t word = 0;
-    if (**s < '0' || **s > '9') fail("expected an unsigned decimal word");
-    while (**s >= '0' && **s <= '9') {
-        unsigned digit = (unsigned)(*(*s)++ - '0');
-        if (word > (UINT32_MAX - digit) / 10) fail("decimal word overflow");
-        word = word * 10 + digit;
-    }
-    return word;
-}
-
-static void seed(const char *s, int queue) {
-    for (;;) {
-        if (*s++ != (queue ? 'c' : 'r')) fail("invalid input prefix");
-        uint32_t id = decimal(&s);
-        if (*s++ != ':') fail("missing input separator");
-        size_t i = 0, n = 0;
-        if (queue) {
-            while (i < channel_count && channels[i].id != id) ++i;
-            if (i == channel_count || channels[i].len) fail("unknown or repeated channel");
-        } else {
-            while (i < region_count && regions[i].id != id) ++i;
-            if (i == region_count || regions[i].seeded) fail("unknown or repeated region");
-            regions[i].seeded = 1;
-        }
-        for (;;) {
-            uint32_t word = decimal(&s);
-            if (queue) {
-                push(&channels[i], &word, 0);
-                channels[i].initial_len = channels[i].len;
-            } else {
-                if (n >= regions[i].words) fail("too many registers");
-                regions[i].regs[n++] = word;
-            }
-            if (*s != ',') break;
-            ++s;
-        }
-        if (!*s) return;
-        if (*s++ != ';') fail("invalid input delimiter");
-    }
-}
-
-static void strings(const char *const *parts) {
-    while (*parts) fputs(*parts++, stdout);
-}
-
-static void words(const uint32_t *data, size_t len, size_t start, size_t cap) {
-    putchar('[');
-    for (size_t i = 0; i < len; ++i) {
-        if (i) putchar(',');
-        printf("%" PRIu32, data[start]);
-        start = next_slot(start, cap);
-    }
-    putchar(']');
-}
-
 static void report(int json) {
     size_t transfers = 0;
     if (json) fputs("{\"regions\":[", stdout);
     for (size_t i = 0; i < region_count; ++i) {
         const Region *r = &regions[i];
         if (json && i) putchar(',');
-        printf(json ? "{\"id\":%" PRIu32 ",\"name\":" : "r%" PRIu32 " ", r->id);
-        strings(r->name);
-        printf(json ? ",\"arch\":\"%s\",\"clock_period_ps\":%" PRIu64 ",\"registers\":"
-                    : " %s %" PRIu64 " ps registers ", r->arch, r->period);
-        words(r->regs, r->words, 0, r->words);
-        putchar(json ? '}' : '\n');
+        report_region(json, r, 0);
     }
     if (json) fputs("],\"channels\":[", stdout);
     for (size_t i = 0; i < channel_count; ++i) {
         const Channel *ch = &channels[i];
         if (json && i) putchar(',');
-        printf(json ? "{\"id\":%" PRIu32 ",\"name\":" : "c%" PRIu32 " ", ch->id);
-        strings(ch->name);
-        printf(json ? ",\"src\":%" PRIu32 ",\"dst\":%" PRIu32 ",\"capacity\":%zu,\"queue\":"
-                    : " r%" PRIu32 " -> r%" PRIu32 " capacity %zu queue ", ch->src, ch->dst, ch->cap);
-        words(ch->buf, ch->len, ch->head, ch->cap);
-        fputs(json ? ",\"transfers\":" : " transfers ", stdout);
-        words(ch->log, ch->transfers, 0, ch->limit);
+        report_channel(json, ch, ch->head);
         transfers += ch->transfers;
-        putchar(json ? '}' : '\n');
     }
     if (json) fputs("],\"commits\":[", stdout);
     for (size_t i = 0; i < commit_limit; ++i) {
         if (json && i) putchar(',');
-        printf(json ? "{\"channel_id\":%" PRIu32 ",\"word\":%" PRIu32 "}"
-                    : "commit c%" PRIu32 " %" PRIu32 "\n", receipts[i].channel_id, receipts[i].word);
+        report_commit(json, receipts[i].channel_id, receipts[i].word);
     }
     printf(json ? "],\"steps\":%zu,\"transfers\":%zu,\"schedule\":"
                 : "steps %zu transfers %zu schedule ", step_count, transfers);

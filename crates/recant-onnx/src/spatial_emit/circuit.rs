@@ -8,14 +8,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 #[derive(Default)]
-pub(super) struct Island {
-    state: String,
-    functions: String,
+pub(crate) struct Island {
+    pub(crate) state: String,
+    pub(crate) functions: String,
+    pub(crate) symbols: BTreeSet<String>,
+    pub(crate) scalar_words: usize,
     staging: usize,
 }
 
 impl Island {
     pub fn scalar(&mut self, name: &str) {
+        self.scalar_words += 1;
+        self.symbols.insert(name.into());
         let _ = writeln!(self.state, "    {name}: u32");
     }
 
@@ -30,6 +34,7 @@ impl Island {
     }
 
     pub fn function(&mut self, name: &str, body: &str) {
+        self.symbols.insert(name.into());
         let _ = writeln!(self.functions, "\n    fn {name}() {{");
         for line in body.lines() {
             let _ = writeln!(self.functions, "        {line}");
@@ -39,7 +44,7 @@ impl Island {
 
     /// Each port trades scalars with an initially empty local array.
     /// A region reuses that array only after a whole route has returned.
-    fn port(&mut self, edge: &str, places: &[String], sending: bool) {
+    pub(crate) fn port(&mut self, edge: &str, places: &[String], sending: bool) {
         let n = places.len();
         let action = if sending { "push" } else { "pull" };
         if n == 1 {
@@ -70,7 +75,7 @@ impl Island {
         self.function(&format!("finish_{edge}"), &finish);
     }
 
-    fn render(mut self, out: &mut String, name: &str, arch: Arch) {
+    pub(crate) fn render(mut self, out: &mut String, name: &str, arch: Arch) {
         let _ = writeln!(out, "\nregion {name} at {} {{", arch.name());
         if self.staging > 0 {
             self.scalar("payload");
@@ -81,6 +86,14 @@ impl Island {
         out.push_str(&self.functions);
         out.push_str("}\n");
     }
+}
+
+pub(crate) trait Builder {
+    fn island(&mut self, name: &str) -> &mut Island;
+    fn parameter(&mut self, edge: &str, value: u32) -> Result<(), String>;
+    fn route(&mut self, edge: &str, from: &[String], to: &[String]) -> Result<(), String>;
+    fn functions(&mut self) -> &mut String;
+    fn main(&mut self) -> &mut String;
 }
 
 pub(super) struct Circuit {
@@ -119,14 +132,23 @@ impl Circuit {
             main: String::new(),
         })
     }
+}
 
-    pub fn island(&mut self, name: &str) -> &mut Island {
+impl Builder for Circuit {
+    fn functions(&mut self) -> &mut String {
+        &mut self.functions
+    }
+    fn main(&mut self) -> &mut String {
+        &mut self.main
+    }
+
+    fn island(&mut self, name: &str) -> &mut Island {
         self.islands.entry(name.to_owned()).or_default()
     }
 
     /// Use the controller's one-word schedule to supply a kernel parameter.
     /// The inverse route recovers the parameter after its last use.
-    pub fn parameter(&mut self, edge: &str, value: u32) -> Result<(), String> {
+    fn parameter(&mut self, edge: &str, value: u32) -> Result<(), String> {
         let ch = self
             .plan
             .topology
@@ -152,7 +174,7 @@ impl Circuit {
     /// physical capacity, including a possible final short burst.
     /// The plan's capacity is the logical tensor width. Config selects
     /// the smaller or larger physical ring used in the emitted source.
-    pub fn route(&mut self, edge: &str, from: &[String], to: &[String]) -> Result<(), String> {
+    fn route(&mut self, edge: &str, from: &[String], to: &[String]) -> Result<(), String> {
         let ch = self
             .plan
             .topology
@@ -177,49 +199,69 @@ impl Circuit {
         } else {
             self.island(&dst).port(edge, to, false);
         }
-        let out = &mut self.functions;
-        let effect = if commit {
-            " needs(Memory, Horizon)"
-        } else {
-            ""
-        };
-        let _ = writeln!(out, "\nfn route_{edge}(){effect} {{");
-        if n > 1 {
-            let _ = writeln!(out, "    cant {src}::pack_{edge}()");
-        }
-        let depth = self.config.capacity;
-        for (count, width) in [(n / depth, depth), (1, n % depth)] {
-            if width == 0 || count == 0 {
-                continue;
-            }
-            let indent = if count > 1 {
-                let _ = writeln!(out, "    for batch in 0..{count} {{");
-                "        "
-            } else {
-                "    "
-            };
-            for (owner, op) in [(&src, "push"), (&dst, "pull")] {
-                let call = format!("cant {owner}::{op}_{edge}()");
-                if width == 1 {
-                    let _ = writeln!(out, "{indent}{call}");
-                } else {
-                    let _ = writeln!(out, "{indent}for lane in 0..{width} {{ {call} }}");
-                }
-            }
-            if count > 1 {
-                out.push_str("    }\n");
-            }
-        }
-        if n > 1 {
-            let _ = writeln!(out, "    cant {src}::finish_{edge}()");
-            if !commit {
-                let _ = writeln!(out, "    cant {dst}::finish_{edge}()");
-            }
-        }
-        out.push_str("}\n");
+        schedule(
+            &mut self.functions,
+            edge,
+            &src,
+            &dst,
+            n,
+            self.config.capacity,
+            commit,
+        );
         Ok(())
     }
+}
 
+pub(crate) fn schedule(
+    out: &mut String,
+    edge: &str,
+    src: &str,
+    dst: &str,
+    n: usize,
+    depth: usize,
+    commit: bool,
+) {
+    let effect = if commit {
+        " needs(Memory, Horizon)"
+    } else {
+        ""
+    };
+    let _ = writeln!(out, "\nfn route_{edge}(){effect} {{");
+    if n > 1 {
+        let _ = writeln!(out, "    cant {src}::pack_{edge}()");
+    }
+    for (count, width) in [(n / depth, depth), (1, n % depth)] {
+        if width == 0 || count == 0 {
+            continue;
+        }
+        let indent = if count > 1 {
+            let _ = writeln!(out, "    for batch in 0..{count} {{");
+            "        "
+        } else {
+            "    "
+        };
+        for (owner, op) in [(&src, "push"), (&dst, "pull")] {
+            let call = format!("cant {owner}::{op}_{edge}()");
+            if width == 1 {
+                let _ = writeln!(out, "{indent}{call}");
+            } else {
+                let _ = writeln!(out, "{indent}for lane in 0..{width} {{ {call} }}");
+            }
+        }
+        if count > 1 {
+            out.push_str("    }\n");
+        }
+    }
+    if n > 1 {
+        let _ = writeln!(out, "    cant {src}::finish_{edge}()");
+        if !commit {
+            let _ = writeln!(out, "    cant {dst}::finish_{edge}()");
+        }
+    }
+    out.push_str("}\n");
+}
+
+impl Circuit {
     pub fn finish(
         mut self,
         model: Model<'_>,

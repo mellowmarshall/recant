@@ -30,7 +30,7 @@ fn push_u64(out: &mut Vec<u8>, field: u32, v: u64) {
     push_varint(out, v);
 }
 
-fn encode_value_info(name: &str, elem: i32, dims: &[i64]) -> Vec<u8> {
+pub(crate) fn encode_value_info(name: &str, elem: i32, dims: &[i64]) -> Vec<u8> {
     let mut shape = Vec::new();
     for &d in dims {
         let mut dim = Vec::new();
@@ -59,12 +59,12 @@ fn encode_tensor_raw(name: &str, dtype: i32, dims: &[i64], raw: &[u8]) -> Vec<u8
     out
 }
 
-fn tensor_f32(name: &str, dims: &[i64], vals: &[f32]) -> Vec<u8> {
+pub(crate) fn tensor_f32(name: &str, dims: &[i64], vals: &[f32]) -> Vec<u8> {
     let raw: Vec<u8> = vals.iter().flat_map(|v| v.to_le_bytes()).collect();
     encode_tensor_raw(name, FLOAT, dims, &raw)
 }
 
-fn tensor_i8(name: &str, dims: &[i64], vals: &[i8]) -> Vec<u8> {
+pub(crate) fn tensor_i8(name: &str, dims: &[i64], vals: &[i8]) -> Vec<u8> {
     let raw: Vec<u8> = vals.iter().map(|&v| v as u8).collect();
     encode_tensor_raw(name, INT8, dims, &raw)
 }
@@ -108,20 +108,27 @@ fn attr_ints(name: &str, vals: &[i64]) -> Vec<u8> {
     out
 }
 
-struct GraphBuilder {
+pub(crate) struct GraphBuilder {
     nodes: Vec<Vec<u8>>,
-    inits: Vec<Vec<u8>>,
+    pub(crate) inits: Vec<Vec<u8>>,
 }
 
 impl GraphBuilder {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             nodes: Vec::new(),
             inits: Vec::new(),
         }
     }
 
-    fn node(&mut self, op: &str, name: &str, ins: &[&str], outs: &[&str], attrs: &[Vec<u8>]) {
+    pub(crate) fn node(
+        &mut self,
+        op: &str,
+        name: &str,
+        ins: &[&str],
+        outs: &[&str],
+        attrs: &[Vec<u8>],
+    ) {
         let mut out = Vec::new();
         for i in ins {
             push_str(&mut out, 1, i);
@@ -137,7 +144,7 @@ impl GraphBuilder {
         self.nodes.push(out);
     }
 
-    fn qdq(&mut self, prefix: &str, src: &str, dst: &str, qp: QParams, quantize: bool) {
+    pub(crate) fn qdq(&mut self, prefix: &str, src: &str, dst: &str, qp: QParams, quantize: bool) {
         let s = format!("{prefix}_scale");
         let z = format!("{prefix}_zp");
         self.inits.push(tensor_f32(&s, &[], &[qp.scale]));
@@ -240,7 +247,7 @@ impl GraphBuilder {
         Ok(res_q)
     }
 
-    fn finish(self, in_channels: usize, window_len: usize) -> Vec<u8> {
+    pub(crate) fn finish(self, x_info: Vec<u8>, y_info: Vec<u8>) -> Vec<u8> {
         let mut graph = Vec::new();
         for n in &self.nodes {
             push_bytes(&mut graph, 1, n);
@@ -248,9 +255,8 @@ impl GraphBuilder {
         for t in &self.inits {
             push_bytes(&mut graph, 5, t);
         }
-        let x_info = encode_value_info("x", FLOAT, &[1, in_channels as i64, window_len as i64]);
         push_bytes(&mut graph, 11, &x_info);
-        push_bytes(&mut graph, 12, &encode_value_info("class_id", INT64, &[1]));
+        push_bytes(&mut graph, 12, &y_info);
         let mut opset = Vec::new();
         push_str(&mut opset, 1, "");
         push_u64(&mut opset, 2, 13);
@@ -358,5 +364,12 @@ pub fn encode_tcn_onnx(spec: &TcnStreamSpec) -> Result<Vec<u8>, TcnError> {
             attr_i("select_last_index", 0),
         ],
     );
-    Ok(gb.finish(spec.in_channels, spec.window_len))
+    Ok(gb.finish(
+        encode_value_info(
+            "x",
+            FLOAT,
+            &[1, spec.in_channels as i64, spec.window_len as i64],
+        ),
+        encode_value_info("class_id", INT64, &[1]),
+    ))
 }

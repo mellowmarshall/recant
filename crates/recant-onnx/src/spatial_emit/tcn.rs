@@ -1,7 +1,7 @@
 //! A causal NCL window through the classifier partition. The class is
 //! copied before reversing the entire feature path, including all skips.
 
-use super::circuit::{Circuit, Island};
+use super::circuit::{Builder, Island};
 use super::kernels::{tap, winner};
 use crate::requant::{QMAX, QMIN, thresholds_by};
 use crate::tcn::{TcnHeadRequant, TcnLayer, TcnStreamSpec};
@@ -110,7 +110,7 @@ fn head(island: &mut Island, spec: &TcnStreamSpec, features: &[String]) -> Resul
     Ok(())
 }
 
-pub(super) fn build(c: &mut Circuit, spec: &TcnStreamSpec) -> Result<(), String> {
+pub(crate) fn build(c: &mut impl Builder, spec: &TcnStreamSpec) -> Result<(), String> {
     let n = spec.window_len;
     let mut prev = String::from("Input");
     let mut x = c.island(&prev).tensor("x", n * spec.in_channels);
@@ -149,9 +149,9 @@ pub(super) fn build(c: &mut Circuit, spec: &TcnStreamSpec) -> Result<(), String>
     c.route("features0", &x, &features)?;
     head(c.island("EnumWatcher"), spec, &features)?;
     let _ = writeln!(
-        c.functions,
+        c.functions(),
         "\nfn compute_logits() {{\n{run}    cant route_features0()\n    cant supply_head_schedule()\n    cant EnumWatcher::predict()\n}}"
     );
-    c.main.push_str("    cant compute_logits()\n    cant EnumWatcher::classify()\n    recant compute_logits()\n");
+    c.main().push_str("    cant compute_logits()\n    cant EnumWatcher::classify()\n    recant compute_logits()\n");
     Ok(())
 }

@@ -55,6 +55,7 @@ pub mod rev_transformer;
 pub mod revnet;
 pub mod spatial_emit;
 pub mod spatial_map;
+pub mod spatial_partition;
 pub mod tcn;
 pub mod tcn_parked;
 pub mod tcn_proto;

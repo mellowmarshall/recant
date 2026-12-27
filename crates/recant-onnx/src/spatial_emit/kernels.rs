@@ -26,7 +26,7 @@ impl Island {
     }
 }
 
-pub(super) fn tap(body: &mut String, dst: &str, x: &str, weight: i32) {
+pub(crate) fn tap(body: &mut String, dst: &str, x: &str, weight: i32) {
     if weight != 0 {
         let op = if weight < 0 { "-=" } else { "+=" };
         let _ = writeln!(body, "{dst} {op} {x} * {}", weight.unsigned_abs());
@@ -35,7 +35,7 @@ pub(super) fn tap(body: &mut String, dst: &str, x: &str, weight: i32) {
 
 /// First maximum wins. Comparing sign-flipped words also handles exact
 /// i32 logits whose difference would overflow.
-pub(super) fn winner(values: &[String], i: usize) -> String {
+pub(crate) fn winner(values: &[String], i: usize) -> String {
     values
         .iter()
         .enumerate()

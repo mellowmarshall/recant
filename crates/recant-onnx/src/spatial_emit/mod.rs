@@ -3,11 +3,11 @@
 //! needs only the input words and otherwise zero-initialized storage.
 
 mod attention;
-mod circuit;
-mod kernels;
+pub(crate) mod circuit;
+pub(crate) mod kernels;
 pub mod report;
-mod tcn;
-mod transformer;
+pub(crate) mod tcn;
+pub(crate) mod transformer;
 mod verify;
 
 use crate::rev_transformer::RevTransformer;

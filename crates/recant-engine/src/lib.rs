@@ -90,6 +90,8 @@ pub mod sched;
 pub mod spatial_bridge;
 /// Unified 4-link physical spatial channel fabric and commit-horizon tracking.
 pub mod spatial_fabric;
+/// Workload-driven GALS activity and coupled physical signoff.
+pub mod spatial_thermal;
 pub mod stages;
 pub mod tank_trace;
 pub mod timing;

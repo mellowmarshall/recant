@@ -21,6 +21,7 @@ mod optical_svg_guards;
 mod page;
 mod pareto_svg;
 mod signoff;
+mod spatial;
 mod spice;
 mod spice_audit_svg;
 mod sweep;

@@ -48,7 +48,7 @@ impl Code {
         }
     }
 
-    fn constant(&mut self, d: Reg, value: u32, body: impl FnOnce(&mut Self)) {
+    pub(crate) fn constant(&mut self, d: Reg, value: u32, body: impl FnOnce(&mut Self)) {
         let start = self.ops.len();
         self.materialize(d, value);
         let end = self.ops.len();

@@ -147,33 +147,7 @@ impl LoweredSpatialPisa {
         cost: cost::CostReport,
         occupied: impl Fn(ChannelId) -> usize,
     ) -> Result<Self, SpatialBackendError> {
-        let mut rings = memory
-            .channels
-            .keys()
-            .map(|&id| {
-                (
-                    id,
-                    Ring {
-                        head: 0,
-                        len: occupied(id),
-                    },
-                )
-            })
-            .collect();
-        let mut order = schedule::plan(&program, &memory, policy, &mut rings)?;
-        if optimized {
-            crate::spatial_opt::layout::compact(&mut memory, &rings, &order);
-        }
-        for step in &mut order {
-            if let Some((id, _)) = step.traffic() {
-                step.slot = Some(
-                    rings
-                        .get_mut(&id)
-                        .unwrap()
-                        .issue(&memory.channels[&id], step.op),
-                );
-            }
-        }
+        let (order, rings) = memory.schedule(&program, policy, optimized, occupied)?;
         let image = emit::emit(&program, &memory, &rings, &order, optimized)?;
         Ok(Self {
             asm: image.asm,
@@ -215,4 +189,43 @@ pub(crate) fn lower(
         cost::report(program)?,
         |_| 0,
     )
+}
+
+impl SpatialMemoryMap {
+    pub(crate) fn schedule(
+        &mut self,
+        program: &SpatialProgram,
+        policy: SchedulePolicy,
+        optimized: bool,
+        occupied: impl Fn(ChannelId) -> usize,
+    ) -> Result<(Vec<Issue>, BTreeMap<ChannelId, Ring>), SpatialBackendError> {
+        let mut rings = self
+            .channels
+            .keys()
+            .map(|&id| {
+                (
+                    id,
+                    Ring {
+                        head: 0,
+                        len: occupied(id),
+                    },
+                )
+            })
+            .collect();
+        let mut order = schedule::plan(program, self, policy, &mut rings)?;
+        if optimized {
+            crate::spatial_opt::layout::compact(self, &rings, &order);
+        }
+        for step in &mut order {
+            if let Some((id, _)) = step.traffic() {
+                step.slot = Some(
+                    rings
+                        .get_mut(&id)
+                        .unwrap()
+                        .issue(&self.channels[&id], step.op),
+                );
+            }
+        }
+        Ok((order, rings))
+    }
 }

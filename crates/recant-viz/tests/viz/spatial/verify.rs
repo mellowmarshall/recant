@@ -1,8 +1,55 @@
 use recant_viz::spatial_dashboard::SpatialDashboardOutput;
+use recant_viz::spatial_live::LiveSpatialCapture;
 use std::io::Write;
 use std::process::{Command, Stdio};
 
 pub(super) fn strict_verify(out: &SpatialDashboardOutput) {
+    verify(
+        &out.html,
+        &out.json,
+        &out.topo_svg,
+        &out.timeline_svg,
+        "",
+        "",
+    );
+}
+
+pub(super) fn strict_live(out: &LiveSpatialCapture, flame: &str, profile: &str) {
+    let page = &out.dashboard_html;
+    for svg in [&out.topology_svg, &out.timeline_svg, flame] {
+        assert!(page.contains(svg));
+    }
+    let stripped = page.replace(r#"xmlns="http://www.w3.org/2000/svg""#, "");
+    for forbidden in [
+        "http:",
+        "https:",
+        "<script",
+        "src=",
+        "href=",
+        "url(",
+        "@font-face",
+        "-0.0",
+    ] {
+        assert!(!stripped.contains(forbidden), "unexpected {forbidden}");
+    }
+    assert!(!out.summary_json.contains(['<', '>', '&']));
+    assert!(out.summary_json.contains("[I] UNCALIBRATED"));
+    assert!(out.summary_json.contains(r#""execution":{"policy":"#));
+    assert!(
+        out.summary_json
+            .contains(&format!(r#""restored":{}"#, out.restored))
+    );
+    verify(
+        page,
+        &out.summary_json,
+        &out.topology_svg,
+        &out.timeline_svg,
+        flame,
+        profile,
+    );
+}
+
+fn verify(html: &str, json: &str, topo: &str, timeline: &str, flame: &str, profile: &str) {
     let script = r#"
 import json, math, sys
 from xml.etree import ElementTree as ET
@@ -17,7 +64,7 @@ def unique(pairs):
 def same(a, b):
     assert math.isfinite(float(a)) and float(a).hex() == float(b).hex(), (a, b)
 
-html, raw, topo_svg, tl_svg = sys.stdin.buffer.read().decode().split('\0')
+html, raw, topo_svg, tl_svg, flame, profile = sys.stdin.buffer.read().decode().split('\0')
 assert "-0.0" not in raw, "negative zero in JSON"
 assert "-0.0" not in topo_svg, "negative zero in topo SVG"
 assert "-0.0" not in tl_svg, "negative zero in timeline SVG"
@@ -29,7 +76,14 @@ assert data['schema'] == 'recant.viz.spatial.v1'
 assert data['note'] == page.find('.//p').text
 assert page.find(".//strong[@class='prov']").text == data['provenance']
 a, b = ET.fromstring(topo_svg), ET.fromstring(tl_svg)
-assert len(page.findall('.//{*}svg')) == 2
+assert len(page.findall('.//{*}svg')) == 2 + bool(flame)
+if flame:
+    assert ET.fromstring(flame).tag == a.tag
+    assert data['cluster_profile'] == json.loads(profile)
+    assert data['cluster_profile']['model'] == '[I] UNCALIBRATED'
+    assert 'stack_path=' in flame
+else:
+    assert 'cluster_profile' not in data
 assert a.tag == b.tag == '{http://www.w3.org/2000/svg}svg'
 assert a.get('data-provenance') == data['provenance']
 assert b.get('data-provenance') == data['provenance']
@@ -78,6 +132,8 @@ for i, st in enumerate(data['timeline']['steps']):
         tile = next(e for e in b.findall(f".//{{*}}rect[@data-index='{i}']")
                     if e.get("data-series") == "region-op-" + ev["region_id"])
         assert tile.get("data-op") == ev["op"]
+        assert tile.get("data-direction") == st["direction"]
+        assert int(tile.get("data-tick")) == st["tick"]
         assert tile.get("data-channel-id") == (ev["channel_id"] or "")
         if ev["channel_id"]:
             assert tile.find("{*}title").text.endswith(" · " + ev["channel_id"])
@@ -91,6 +147,54 @@ badge = b.find(".//*[@data-series='conservation-residual-pj'][@data-index='0']")
 same(badge.get('data-source'), cons['residual_pj'])
 assert badge.get('data-zero-residual') == ('true' if cons['zero_residual'] else 'false')
 assert badge.get('data-bit-conserved') == ('true' if cons['bit_conserved'] else 'false')
+if 'execution' in data:
+    meta = data['execution']
+    edges = {ch['id']: ch for ch in data['topology']['channels']}
+    levels = meta['initial_occupancies'].copy()
+    assert levels.keys() == edges.keys()
+    sent = undone = committed = 0
+    steps = data['timeline']['steps']
+    assert len(steps) == meta['forward_ticks'] * (2 if meta['restored'] else 1)
+    for tick, step in enumerate(steps):
+        assert step['tick'] == tick
+        delta = dict.fromkeys(edges, 0)
+        stalled = set()
+        issued = 0
+        for ev in step['region_events']:
+            op, cid = ev['op'], ev['channel_id']
+            issued += not op.endswith('_stall')
+            if op == 'compute':
+                assert cid is None
+                continue
+            edge = edges[cid]
+            owner = 'src' if op in ('send', 'unsend', 'send_stall') else 'dst'
+            assert ev['region_id'] == edge[owner]
+            if op.endswith('_stall'):
+                stalled.add(cid)
+                full = (op == 'send_stall') == (step['direction'] == 'forward')
+                assert levels[cid] == (edge['capacity'] if full else 0)
+                continue
+            delta[cid] += {'send':1, 'unrecv':1, 'recv':-1, 'unsend':-1, 'commit':-1}[op]
+            sent += op == 'send'
+            undone += op == 'unsend'
+            committed += op == 'commit'
+            if op == 'commit':
+                assert edge['has_commit_horizon']
+        assert issued == 1
+        samples = step['channel_occupancies']
+        assert len(samples) == len(edges) and {o['channel_id'] for o in samples} == edges.keys()
+        for sample in samples:
+            cid = sample['channel_id']
+            levels[cid] += delta[cid]
+            assert 0 <= levels[cid] == sample['occupancy'] <= edges[cid]['capacity']
+            assert sample['stalled'] == (cid in stalled)
+    assert (cons['forward_tokens'], cons['reverse_tokens'], cons['committed_tokens']) == (sent, undone, committed)
+    assert cons['residual_words'] == sum(levels.values())
+    assert cons['residual_pj'] == 0
+    assert cons['zero_residual'] == (cons['bit_conserved'] and sent == undone + committed and not sum(levels.values()))
+    if meta['restored']:
+        assert levels == meta['initial_occupancies'] and committed == 0 and sent == undone
+        assert cons['bit_conserved']
 "#;
     let mut child = Command::new("python3")
         .args(["-I", "-B", "-c", script])
@@ -99,11 +203,7 @@ assert badge.get('data-bit-conserved') == ('true' if cons['bit_conserved'] else 
         .expect("start independent XML and JSON parsers");
     write!(
         child.stdin.take().unwrap(),
-        "{}\0{}\0{}\0{}",
-        out.html,
-        out.json,
-        out.topo_svg,
-        out.timeline_svg
+        "{html}\0{json}\0{topo}\0{timeline}\0{flame}\0{profile}"
     )
     .unwrap();
     assert!(child.wait().unwrap().success());

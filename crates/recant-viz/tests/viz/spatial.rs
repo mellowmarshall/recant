@@ -2,6 +2,7 @@
 
 mod geometry;
 mod guards;
+mod live;
 mod replay;
 
 mod verify;

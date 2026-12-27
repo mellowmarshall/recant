@@ -2,8 +2,8 @@
 //! libraries, `--opt`, `--doc`, `--list`, `--fail-fast` and every report format.
 
 use crate::cli_json::{Json, parse};
+use crate::junit_xml::parse_junit;
 use crate::support::{Ran, Temp, example, examples_dir, recant, recant_in};
-use crate::test_v2::parse_junit;
 use recant_cli::exit::Exit;
 use std::collections::BTreeMap;
 use std::fs;

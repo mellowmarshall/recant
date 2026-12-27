@@ -227,6 +227,8 @@ fn clipped_metal_and_invalid_balance_fail_closed() {
 
 #[path = "../src/report_validate.rs"]
 mod report_validate;
+#[path = "../src/report_validate_xml.rs"]
+mod report_validate_xml;
 
 #[path = "full_die_3d/exports.rs"]
 mod exports;

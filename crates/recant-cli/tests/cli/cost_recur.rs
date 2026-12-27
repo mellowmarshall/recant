@@ -65,12 +65,68 @@ fn the_recursion_bound_is_met_by_runs() {
 /// from k = 3), not the j + 1 of a chain.
 #[test]
 fn each_recursion_near_miss_is_refuted_by_a_run() {
-    let even = "k a\nprocedure r\n  if k == 0 then\n    skip\n  else\n    k -= 2147483648;\n    call r;\n    k += 2147483648\n  fi k == 0\nprocedure main\n  call r\n";
-    let c = costed_src("rec_even", even);
-    refused(&c, "rec_even", Refused::Step);
-    for fuel in [8, 16] {
-        let (n, _, done) = run(&c, Dir::Forward, &[1, 0], fuel);
-        assert!(!done && n == fuel as usize - 1, "rec_even: {n} at {fuel}");
+    for (name, src, start, why) in [
+        (
+            "rec_even",
+            "k a\nprocedure r\n  if k == 0 then skip else k -= 2147483648; call r; k += 2147483648 fi k == 0\nprocedure main\n  call r\n",
+            [1, 0],
+            Refused::Step,
+        ),
+        (
+            "rec_arm",
+            "k a\nprocedure r\n  if k == 0 then k -= 1; call r; k += 1 else k -= 1; call r; k += 1 fi k == 0\nprocedure main\n  call r\n",
+            [0, 0],
+            Refused::Guard,
+        ),
+        (
+            "rec_split",
+            "k a\nprocedure r\n  if k == 0 then skip else if (k & 1) == 0 then k -= 1 else k -= 3 fi (k & 1) == 1; call r fi k == 0\nprocedure main\n  call r\n",
+            [1, 0],
+            Refused::Step,
+        ),
+        (
+            "rec_flip",
+            "k a\nprocedure r\n  if k == 0 then skip else if (k & 1) == 0 then k -= 1 else k += 1 fi (k & 1) == 1; call r fi k == 0\nprocedure main\n  call r\n",
+            [2, 0],
+            Refused::Step,
+        ),
+        (
+            "rec_bump",
+            "k a\nprocedure bump\n  k += 1\nprocedure r\n  if k == 0 then skip else k -= 1; call bump; call r fi k == 0\nprocedure main\n  call r\n",
+            [5, 0],
+            Refused::Step,
+        ),
+        (
+            "rec_uncall",
+            "k a\nprocedure r\n  if k == 0 then skip else k -= 1; uncall r; k -= 1 fi a == 0\nprocedure main\n  call r\n",
+            [5, 1],
+            Refused::Uncall,
+        ),
+        (
+            "rec_moving",
+            "k a\nprocedure r\n  if k == a then skip else k -= 1; a -= 1; call r; a += 1; k += 1 fi k == a\nprocedure main\n  call r\n",
+            [5, 0],
+            Refused::Guard,
+        ),
+        (
+            "rec_steps",
+            "k a\nprocedure r\n  if k == 0 then skip else if a == 0 then k -= 1; call r else k -= 2; call r fi a == 0 fi k == 0\nprocedure main\n  call r\n",
+            [1, 1],
+            Refused::Step,
+        ),
+        (
+            "rec_swap_guard",
+            "k a\nprocedure r\n  k <=> a; if k == 0 then skip else k <=> a; k -= 1; call r; k += 1; k <=> a fi k == 0; k <=> a\nprocedure main\n  call r\n",
+            [1, 5],
+            Refused::Step,
+        ),
+    ] {
+        let c = costed_src(name, src);
+        refused(&c, name, why);
+        for fuel in [8, 16] {
+            let (n, _, done) = run(&c, Dir::Forward, &start, fuel);
+            assert!(!done && n == fuel as usize - 1, "{name}: {n} at {fuel}");
+        }
     }
     let twice = "k a\nprocedure r\n  if k == 0 then\n    skip\n  else\n    k -= 1;\n    call r;\n    call r;\n    k += 1\n  fi k == 0\nprocedure main\n  call r\n";
     let c = costed_src("rec_twice", twice);

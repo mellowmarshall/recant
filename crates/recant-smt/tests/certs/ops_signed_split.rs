@@ -1,25 +1,36 @@
 //! Split-claim lock recording (`recant_smt::cert_split`, #596) and Z3 `ops_signed`
 //! proofs and near-miss refutations.
 
+#[cfg(feature = "opt-in")]
 use crate::backend_memory_near::changed;
+#[cfg(feature = "opt-in")]
 use crate::grammar::symbol;
-use crate::ops_signed_lemmas::{mk_cert, ops_signed_lift, replay_with};
+#[cfg(feature = "opt-in")]
+use crate::ops_signed_lemmas::ops_signed_lift;
+use crate::ops_signed_lemmas::{mk_cert, replay_with};
+#[cfg(feature = "opt-in")]
 use crate::support::{demangled, edit::edited, ir, prove as sprove};
+#[cfg(feature = "opt-in")]
 use crate::target32::target32_ir::KERNELS32;
-use recant_smt::cert::{self, Claim, Outcome};
+use recant_smt::cert::Claim;
+#[cfg(feature = "opt-in")]
+use recant_smt::cert::{self, Outcome};
+#[cfg(feature = "opt-in")]
 use recant_smt::cert_cache::Cache;
+#[cfg(feature = "opt-in")]
 use recant_smt::cert_lift::{self, Io};
 use recant_smt::cert_lock::{Status, cert_hash};
 use recant_smt::cert_lock_record::merge;
 use recant_smt::cert_lock_rules::check;
 use recant_smt::cert_split::{self, Parts};
+#[cfg(feature = "opt-in")]
 use recant_smt::mul_lemmas::universal_mul32_check;
 use recant_smt::solver::{ATTEMPT_RLIMIT as RLIM, LONG_RLIMIT};
+#[cfg(feature = "opt-in")]
 use recant_smt::{backend_cert, llvm_ir, sim_lift};
 
 #[test]
-#[ignore = "audit: periodic kernel SMT proof"]
-fn opt_in_prove_by_cases_records_valid_lock_rows_across_verdicts() {
+fn prove_by_cases_records_valid_lock_rows_across_verdicts() {
     let empty_and = mk_cert(
         Claim::Backend,
         "empty-and",
@@ -140,6 +151,7 @@ fn opt_in_prove_by_cases_records_valid_lock_rows_across_verdicts() {
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "audit: periodic kernel SMT proof"]
 fn opt_in_ops_signed_proves_and_refutes_near_misses_with_z3() {

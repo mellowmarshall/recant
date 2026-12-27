@@ -74,6 +74,15 @@ fn header(path: &str) -> String {
     format!("--- a/{path}\n+++ b/{path}\n")
 }
 
+#[cfg(unix)]
+fn leftovers(root: &Path) -> usize {
+    fs::read_dir(root)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .filter(|name| name.to_string_lossy().starts_with(".recant-fmt-"))
+        .count()
+}
+
 #[test]
 fn fmt_diff_and_stdin_filepath_cover_manifest_roots_and_hunks() {
     let dir = Directory::new();
@@ -190,4 +199,64 @@ fn fmt_v2_rejects_conflicting_flags_and_handles_dash_separator() {
     let result = stdin(dir.root(), &["fmt", "--", "-"], "fn other( {");
     assert_eq!(result.status.code(), Some(0), "{result:?}");
     assert_eq!(text(&result.stdout), FORMATTED);
+}
+
+#[cfg(unix)]
+#[test]
+fn fmt_write_preserves_mode_and_symlinks_refuses_readonly_and_leaves_no_temps() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let dir = Directory::new();
+    let root = dir.root();
+    dir.write("exec.rc", RAW);
+    let exec = root.join("exec.rc");
+    fs::set_permissions(&exec, fs::Permissions::from_mode(0o755)).unwrap();
+    dir.write("target.rc", RAW);
+    symlink(root.join("target.rc"), root.join("link.rc")).unwrap();
+    let ok = recant_in(root, &["fmt", "--write", "exec.rc", "link.rc"]);
+    assert_eq!(ok.code, Exit::Ok, "{ok:?}");
+    assert_eq!(dir.read("exec.rc"), FORMATTED);
+    assert_eq!(
+        fs::metadata(&exec).unwrap().permissions().mode() & 0o777,
+        0o755
+    );
+    assert!(
+        fs::symlink_metadata(root.join("link.rc"))
+            .unwrap()
+            .is_symlink()
+    );
+    assert_eq!(dir.read("target.rc"), FORMATTED);
+    assert_eq!(leftovers(root), 0);
+
+    dir.write("ro.rc", RAW);
+    dir.write("clean.rc", FORMATTED);
+    symlink(root.join("ro.rc"), root.join("ro_link.rc")).unwrap();
+    let chmod = |bits| {
+        for name in ["ro.rc", "clean.rc"] {
+            fs::set_permissions(root.join(name), fs::Permissions::from_mode(bits)).unwrap();
+        }
+    };
+    chmod(0o444);
+    for args in [
+        &["fmt", "--write", "ro.rc"][..],
+        &["fmt", "--write", "--json", "ro.rc"][..],
+        &["fmt", "--write", "ro_link.rc"][..],
+        &["fmt", "--write", "--json", "ro_link.rc"][..],
+    ] {
+        let result = recant_in(root, args);
+        assert_eq!(result.code, Exit::Io, "{args:?} {result:?}");
+        assert!(result.out.is_empty(), "{args:?} {result:?}");
+        assert!(result.err.contains(": permission denied"), "{result:?}");
+        assert_eq!(dir.read("ro.rc"), RAW, "{args:?}");
+        assert_eq!(leftovers(root), 0, "{args:?}");
+    }
+    assert!(
+        fs::symlink_metadata(root.join("ro_link.rc"))
+            .unwrap()
+            .is_symlink()
+    );
+    let clean = recant_in(root, &["fmt", "--write", "clean.rc"]);
+    assert_eq!(clean.code, Exit::Ok, "{clean:?}");
+    assert!(clean.out.is_empty(), "{clean:?}");
+    assert_eq!(dir.read("clean.rc"), FORMATTED);
+    chmod(0o644);
 }

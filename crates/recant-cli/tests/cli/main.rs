@@ -122,6 +122,7 @@ mod init_manifest;
 mod init_v2;
 mod io;
 mod io_energy;
+mod junit_xml;
 mod lifted_opt;
 mod lifted_opt_mem;
 #[cfg(feature = "opt-in")]
@@ -261,8 +262,9 @@ mod selfhost_records;
 mod selfhost_recursion;
 #[cfg(feature = "opt-in")]
 mod selfhost_scalar_match;
-#[cfg(feature = "opt-in")]
 mod selfhost_secret;
+#[cfg(feature = "opt-in")]
+mod selfhost_secret_matrix;
 #[cfg(feature = "opt-in")]
 mod selfhost_simd_fixed_law;
 #[cfg(feature = "opt-in")]

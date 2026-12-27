@@ -6,7 +6,7 @@ pub mod mutants;
 use crate::cert::{self, Certificate, Claim, First, Verdict, two_checks};
 use crate::cert_cache::Cache;
 use crate::smtlib::{Script, Sort, and, eq, not};
-use crate::solver::{ATTEMPT_RLIMIT, Z3};
+use crate::solver::Z3;
 use crate::spatial_l13_fifo::{
     RecvFault, SendFault, UnsendFault, bv_ugt, bv_ult, declare_fifo, fifo_eq, fifo_wf,
     flip_head_state, idx_lit, step_commit, step_recv, step_send, step_unrecv, step_unsend,
@@ -400,12 +400,25 @@ pub fn suite_for_capacity(cfg: FifoConfig) -> Result<Vec<Certificate>, String> {
     Ok(out)
 }
 
-/// Decide a Law L13 certificate using the pinned Z3 solver through the standard cache at [`ATTEMPT_RLIMIT`].
+/// Per-proof Z3 resource limit enforced on Law L13 and spatial program certificates.
+pub const SPATIAL_RLIMIT: u64 = 2_000_000;
+
+/// Decide a Law L13 certificate using the pinned Z3 solver through `cache` at `rlimit`.
+pub fn decide_in(
+    z3: &Z3,
+    cache: &Cache,
+    cert: &Certificate,
+    rlimit: u64,
+) -> Result<Verdict, String> {
+    cert::prove_first(z3, cache, cert, rlimit, First::Exact)
+}
+
+/// Decide a Law L13 certificate using the pinned Z3 solver through the standard cache at [`SPATIAL_RLIMIT`].
 pub fn decide(z3: &Z3, cert: &Certificate) -> Result<Verdict, String> {
-    decide_with_rlimit(z3, cert, ATTEMPT_RLIMIT)
+    decide_with_rlimit(z3, cert, SPATIAL_RLIMIT)
 }
 
 /// Decide a Law L13 certificate using the pinned Z3 solver through the standard cache at `rlimit`.
 pub fn decide_with_rlimit(z3: &Z3, cert: &Certificate, rlimit: u64) -> Result<Verdict, String> {
-    cert::prove_first(z3, &Cache::standard(), cert, rlimit, First::Exact)
+    decide_in(z3, &Cache::standard(), cert, rlimit)
 }

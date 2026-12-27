@@ -21,8 +21,7 @@ pub(crate) fn mk_each(name: &str, claim: Claim, lemmas: Vec<Certificate>) -> Cer
 }
 
 #[test]
-#[ignore = "audit: periodic kernel SMT proof"]
-fn opt_in_each_check_split_records_valid_lock_rows_and_preserves_disagreement_rules() {
+fn each_check_split_records_valid_lock_rows_and_preserves_disagreement_rules() {
     let lemma = mk_cert(
         Claim::LiftRule,
         "each-lemma",
@@ -289,8 +288,7 @@ fn opt_in_each_check_split_records_valid_lock_rows_and_preserves_disagreement_ru
 }
 
 #[test]
-#[ignore = "audit: periodic kernel SMT proof"]
-fn opt_in_derive_rejects_fallback_unknown_part_kinds_and_dangling_asked_with_unproved_lemma() {
+fn derive_rejects_non_first_fallback_unknown_part_kinds_and_dangling_asked_with_unproved_lemma() {
     let q_unk = (hash("q-unk"), RLIM);
     let q_prv = (hash("q-prv"), RLIM);
     let q_bad = (hash("q-bad"), RLIM);

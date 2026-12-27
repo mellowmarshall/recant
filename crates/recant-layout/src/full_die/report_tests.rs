@@ -2,7 +2,8 @@
 
 use super::benchmarks::{adder, fft8_q15, hetero_pipeline};
 use super::*;
-use crate::report_validate::{parse_json, parse_svg};
+use crate::report_validate::parse_json;
+use crate::report_validate_xml::parse_svg;
 
 fn parse(die: &FullDie) {
     let d = parse_json(&die.json()).unwrap();
@@ -153,4 +154,32 @@ fn hostile_names_stay_in_their_cells() {
             .all(|s| matches!(s.matches('|').count(), 6 | 8 | 9))
     );
     assert!(!die.spice(Schedule::Unbalanced).contains("<script>"));
+}
+
+#[test]
+fn svg_validator_rejects_malformed_and_forbidden_xml() {
+    let ns = "xmlns=\"http://www.w3.org/2000/svg\"";
+    for bad in [
+        format!("<svg {ns}>\0</svg>"),
+        format!("<svg {ns}>\x01</svg>"),
+        format!("<svg {ns}>\u{fffe}</svg>"),
+        format!("<svg {ns}>\u{ffff}</svg>"),
+        format!("<svg {ns}>&#0;</svg>"),
+        format!("<svg {ns}>&#x0;</svg>"),
+        format!("<svg {ns}>&#1;</svg>"),
+        format!("<svg {ns}>&#xFFFF;</svg>"),
+        format!("<svg {ns} a=\"1\" a=\"2\"/>"),
+        format!("<svg {ns} a=\"1\"b=\"2\"/>"),
+        format!("<svg {ns} a=1/>"),
+        format!("<svg {ns}><g></svg>"),
+        format!("<svg {ns}><!-- -- --></svg>"),
+        format!("<svg {ns}><!-- unterminated"),
+        format!("<svg {ns}><![CDATA[unterminated"),
+        format!("<svg {ns}>]]></svg>"),
+        format!("<svg {ns}><?pi unterminated"),
+        format!("<svg {ns}/>junk"),
+    ] {
+        assert!(parse_svg(&bad).is_err(), "accepted {bad:?}");
+    }
+    assert!(parse_svg(&format!("<svg {ns} a='1' b=\"&#39;&amp;\"/>")).is_ok());
 }

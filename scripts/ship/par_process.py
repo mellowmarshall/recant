@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import os
 import signal
 import subprocess
@@ -9,7 +10,13 @@ import time
 from pathlib import Path
 
 def _env_float(raw: str | None, default: float) -> float:
-    return float(raw) if raw else default
+    if not raw:
+        return default
+    try:
+        val = float(raw)
+    except ValueError:
+        return default
+    return val if math.isfinite(val) and val > 0 else default
 
 
 KILL_GRACE_SECS = _env_float(os.environ.get("RECANT_PAR_KILL_GRACE_SECS"), 2.0)

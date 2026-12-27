@@ -2,7 +2,8 @@
 
 use super::benchmarks::{edition_2028_3d_stack, four_link_minimal};
 use super::*;
-use crate::report_validate::{parse_json, parse_svg};
+use crate::report_validate::parse_json;
+use crate::report_validate_xml::parse_svg;
 
 fn verify_json_and_svg(assembly: &SpatialLinkAssembly) {
     let jtxt = assembly.json();

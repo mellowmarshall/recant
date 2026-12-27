@@ -12,6 +12,7 @@ use recant_smt::cert::Outcome;
 use recant_smt::cert_cache::Cache;
 use recant_smt::smtlib::{and, eq, lit, not};
 use recant_smt::solver::ATTEMPT_RLIMIT;
+use recant_smt::spatial_l13_cert::SPATIAL_RLIMIT;
 use recant_smt::spatial_prog::{
     SchedulePolicy::{self, *},
     encode, prove_rewrite_equivalence, prove_roundtrip_identity, prove_schedule_invariance,
@@ -24,7 +25,7 @@ use suite::networks::*;
 #[test]
 #[ignore = "needs Z3: spatial program certificates"]
 fn live_certificates_and_independent_mir_replays() {
-    let rows = suite::run().unwrap();
+    let rows = suite::run_in(&Cache::standard(), false).unwrap();
     let mut totals = BTreeMap::new();
     let mut mutants = mutants().into_iter();
     for row in rows {
@@ -32,7 +33,7 @@ fn live_certificates_and_independent_mir_replays() {
         assert!(v.query.starts_with("(set-logic QF_BV)\n"));
         assert_eq!(v.query.matches("(check-sat)\n").count(), 2);
         assert_eq!(v.query.matches("(reset)\n").count(), 1);
-        assert!(v.rlimit <= 2_000_000);
+        assert!(v.rlimit <= SPATIAL_RLIMIT);
         *totals.entry(row.claim).or_insert(0) += 1;
         if row.claim != "mutant" {
             assert_eq!(

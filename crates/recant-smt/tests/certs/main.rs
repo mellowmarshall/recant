@@ -177,7 +177,6 @@ mod mut_scalars;
 mod names;
 mod netlist;
 mod ops_signed_lemmas;
-#[cfg(feature = "opt-in")]
 mod ops_signed_split;
 mod optimized;
 #[cfg(feature = "opt-in")]
@@ -290,9 +289,7 @@ mod support;
 mod tables;
 mod tables_pad;
 mod target32;
-#[cfg(feature = "opt-in")]
 mod target32_claims;
-#[cfg(feature = "opt-in")]
 mod target32_claims_route;
 #[cfg(feature = "opt-in")]
 mod target32_fold;

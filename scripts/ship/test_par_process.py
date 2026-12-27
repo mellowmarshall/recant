@@ -368,6 +368,22 @@ class SignalSafetyTests(unittest.TestCase):
         )
         self.assert_ends([(tree, self.start([sys.executable, "-c", code]))], 143, GRACE_SECS)
 
+    def test_invalid_env_timeouts_fall_back_to_safe_defaults(self) -> None:
+        probe = DRIVER_PRELUDE.format(ship=str(PAR_TEST.parent)) + (
+            "assert par_process.KILL_GRACE_SECS == 2.0, par_process.KILL_GRACE_SECS\n"
+            "assert par_process.WAIT_SLICE_SECS == 1.0, par_process.WAIT_SLICE_SECS\n"
+            "assert par_process._env_float('0.25', 2.0) == 0.25\n"
+        )
+        for bad in ("", "abc", "0", "-1", "-0.0", "nan", "inf", "-inf"):
+            with self.subTest(bad=bad):
+                env = os.environ.copy()
+                env["RECANT_PAR_KILL_GRACE_SECS"] = bad
+                env["RECANT_PAR_WAIT_SLICE_SECS"] = bad
+                out = subprocess.run(
+                    [sys.executable, "-c", probe], env=env, capture_output=True, text=True, timeout=SLACK_SECS
+                )
+                self.assertEqual(out.returncode, 0, out.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

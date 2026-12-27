@@ -11,7 +11,7 @@ use recant_smt::spatial_l13_cert::{self as l13, FifoConfig, mutants};
 
 const CAPACITIES: [usize; 3] = [1, 2, 3];
 
-const MAX_EXPECTED_RLIMIT: u64 = 2_000_000;
+const MAX_EXPECTED_RLIMIT: u64 = l13::SPATIAL_RLIMIT;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct SimFifo {
@@ -146,8 +146,17 @@ fn law_l13_theorems_prove_across_power_and_non_power_capacities() {
         }
     }
     let narrow = FifoConfig::with_word_bits(3, 16);
-    for cert in &l13::suite_for_capacity(narrow).expect("16-bit capacity 3") {
+    let narrow_suite = l13::suite_for_capacity(narrow).expect("16-bit capacity 3");
+    for cert in &narrow_suite {
         prove_theorem(&z3, cert);
+    }
+    for _ in 0..2 {
+        let low = l13::decide_with_rlimit(&z3, &narrow_suite[0], 1).expect("low rlimit decides");
+        assert!(
+            matches!(low.outcome, Outcome::Unknown(_)),
+            "warm cache must not bypass low rlimit cap: {:?}",
+            low.outcome
+        );
     }
 }
 

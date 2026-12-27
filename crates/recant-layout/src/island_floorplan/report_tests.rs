@@ -3,7 +3,8 @@
 use super::benchmarks::{fft8_q15, mesh8, producer_consumer};
 use super::*;
 use crate::island_floorplan_report::{FloorplanReport, render_floorplan_report};
-use crate::report_validate::{parse_json, parse_svg};
+use crate::report_validate::parse_json;
+use crate::report_validate_xml::parse_svg;
 use crate::wdm_router::{PROVENANCE, route_wdm};
 
 fn parse(report: &FloorplanReport) {

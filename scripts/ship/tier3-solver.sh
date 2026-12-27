@@ -234,6 +234,7 @@ run_tier3 -p recant-cli --test cli -- --ignored --exact \
   harness::with_the_solver_harness_proves_and_refuses_on_a_fresh_cache \
   lifted_opt::with_the_solver_a_wrong_candidate_is_refused \
   lifted_opt_mem::with_the_solver_memory_wrappers_are_proved_and_near_misses_refused \
+  narrow_contracts::narrow_contract_terms_prove_what_the_body_runs \
   opt::with_the_solver_every_kept_rewrite_is_proved \
   opt::with_the_solver_a_rewrite_that_does_not_prove_is_refused \
   opt_park_z3::with_the_solver_parked_programs_prove_cold_both_ways_and_mutants_are_refuted \

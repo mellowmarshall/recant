@@ -1,5 +1,5 @@
 use super::*;
-use crate::cli_stack_profile::xml;
+use crate::xml;
 use recant_emu::profile::ProfileConfig;
 use recant_emu::profile_arch::ArchKind;
 use recant_emu::profile_stack::profile_stack_program;

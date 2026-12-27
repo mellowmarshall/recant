@@ -1,5 +1,6 @@
 use super::*;
-use crate::report_validate::{XmlEl, parse_json, parse_svg};
+use crate::report_validate::parse_json;
+use crate::report_validate_xml::{XmlEl, parse_svg};
 
 struct WdmArc {
     x0: f64,

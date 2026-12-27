@@ -2,16 +2,24 @@
 //! `target32::listed_name`) and Z3 proofs + near-miss refutations for the 3
 //! claims decided in #607.
 
+#[cfg(feature = "opt-in")]
 use crate::grammar::symbol;
 use crate::ops_signed_lemmas::{mk_cert, replay_with};
-use crate::support::{edit::edited, prove_cases};
-use crate::target32::{listed_name, target32_ir::OTHERS32};
+#[cfg(feature = "opt-in")]
+use crate::support::edit::edited;
+use crate::support::prove_cases;
+use crate::target32::listed_name;
+#[cfg(feature = "opt-in")]
+use crate::target32::target32_ir::OTHERS32;
 use crate::target32_claims::mk_each;
 use recant_smt::cert::{Certificate, Claim, Outcome};
+#[cfg(feature = "opt-in")]
 use recant_smt::cert_cache::Cache;
+#[cfg(feature = "opt-in")]
 use recant_smt::cert_lift::{self, Io};
 use recant_smt::cert_split;
 use recant_smt::solver::{ATTEMPT_RLIMIT as RLIM, LONG_RLIMIT};
+#[cfg(feature = "opt-in")]
 use recant_smt::{llvm_ir, sim_lift};
 
 fn assert_routes_proved(
@@ -27,8 +35,7 @@ fn assert_routes_proved(
 }
 
 #[test]
-#[ignore = "audit: periodic kernel SMT proof"]
-fn opt_in_listed_name_and_prove_cases_route_rv32im_claims_to_their_plans() {
+fn listed_name_and_prove_cases_route_rv32im_claims_to_their_plans() {
     for (what, claim, want) in [
         (
             "kernels::refused_wide",
@@ -171,6 +178,7 @@ fn opt_in_listed_name_and_prove_cases_route_rv32im_claims_to_their_plans() {
     );
 }
 
+#[cfg(feature = "opt-in")]
 fn cex_rmir_pair(v: &recant_smt::cert::Verdict, l: &recant_lift::Lifted) -> (u32, u32) {
     let Outcome::Refuted(cex) = &v.outcome else {
         panic!("expected Refuted, got {:?}", v.outcome);
@@ -189,6 +197,7 @@ fn cex_rmir_pair(v: &recant_smt::cert::Verdict, l: &recant_lift::Lifted) -> (u32
     (arg as u32, end[l.out()])
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "audit: periodic kernel SMT proof"]
 fn opt_in_rv32im_newly_decided_claims_prove_and_refute_near_misses_with_z3() {

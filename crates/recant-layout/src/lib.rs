@@ -58,6 +58,8 @@ pub mod place;
 pub mod postlayout;
 #[cfg(test)]
 mod report_validate;
+#[cfg(test)]
+mod report_validate_xml;
 pub mod resist;
 pub mod rfit;
 pub mod route;

@@ -20,6 +20,9 @@ pub mod replay;
 mod ring;
 mod schedule;
 
-pub use certs::{prove_rewrite_equivalence, prove_roundtrip_identity, prove_schedule_invariance};
+pub use certs::{
+    prove_rewrite_equivalence, prove_rewrite_equivalence_in, prove_roundtrip_identity,
+    prove_roundtrip_identity_in, prove_schedule_invariance, prove_schedule_invariance_in,
+};
 pub use encode::encode;
 pub use schedule::{SchedulePolicy, schedule};

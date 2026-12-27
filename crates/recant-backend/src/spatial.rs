@@ -5,14 +5,16 @@ mod layout;
 mod schedule;
 mod verify;
 
+pub(crate) use emit::Code;
 use emit::Pop;
-use layout::Ring;
+pub(crate) use layout::Ring;
 pub use layout::SpatialMemoryMap;
 use recant_emu::asm::AsmError;
 use recant_emu::machine::Trap;
 use recant_mir::spatial::{
     ChannelId, RegionId, SchedulePolicy, SpatialError, SpatialProgram, SpatialState, cost, wf,
 };
+pub(crate) use schedule::Issue;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt;
@@ -89,6 +91,7 @@ pub struct LoweredSpatialPisa {
     memory: SpatialMemoryMap,
     program: Arc<SpatialProgram>,
     policy: SchedulePolicy,
+    optimized: bool,
     /// Final heads and lengths. Law L13 balances pushes and pops per
     /// channel, so these lengths also describe the required input counts.
     rings: BTreeMap<ChannelId, Ring>,
@@ -115,18 +118,21 @@ impl LoweredSpatialPisa {
     /// the new token and credit dependencies and return the specialized
     /// image. Neither scheduling nor emission inspects any payload bits.
     pub fn for_input(&self, initial: &SpatialState) -> Result<Cow<'_, Self>, SpatialBackendError> {
-        self.memory.check_shape(initial)?;
         if initial
             .channels
             .iter()
-            .all(|(id, q)| self.rings[id].len == q.len())
+            .all(|(id, q)| self.rings.get(id).is_some_and(|ring| ring.len == q.len()))
         {
+            self.memory.check_shape(initial)?;
             return Ok(Cow::Borrowed(self));
         }
+        let declared = SpatialMemoryMap::new(&self.program)?;
+        declared.check_shape(initial)?;
         Self::build(
             Arc::clone(&self.program),
             self.policy,
-            self.memory.clone(),
+            self.optimized,
+            declared,
             self.cost.clone(),
             |id| initial.channels[&id].len(),
         )
@@ -136,7 +142,8 @@ impl LoweredSpatialPisa {
     fn build(
         program: Arc<SpatialProgram>,
         policy: SchedulePolicy,
-        memory: SpatialMemoryMap,
+        optimized: bool,
+        mut memory: SpatialMemoryMap,
         cost: cost::CostReport,
         occupied: impl Fn(ChannelId) -> usize,
     ) -> Result<Self, SpatialBackendError> {
@@ -153,8 +160,21 @@ impl LoweredSpatialPisa {
                 )
             })
             .collect();
-        let order = schedule::plan(&program, &memory, policy, &mut rings)?;
-        let image = emit::emit(&program, &memory, &rings, &order)?;
+        let mut order = schedule::plan(&program, &memory, policy, &mut rings)?;
+        if optimized {
+            crate::spatial_opt::layout::compact(&mut memory, &rings, &order);
+        }
+        for step in &mut order {
+            if let Some((id, _)) = step.traffic() {
+                step.slot = Some(
+                    rings
+                        .get_mut(&id)
+                        .unwrap()
+                        .issue(&memory.channels[&id], step.op),
+                );
+            }
+        }
+        let image = emit::emit(&program, &memory, &rings, &order, optimized)?;
         Ok(Self {
             asm: image.asm,
             words: image.words,
@@ -163,6 +183,7 @@ impl LoweredSpatialPisa {
             memory,
             program,
             policy,
+            optimized,
             rings,
             pops: image.pops,
         })
@@ -176,11 +197,20 @@ pub fn lower_spatial_to_pisa(
     program: &SpatialProgram,
     policy: SchedulePolicy,
 ) -> Result<LoweredSpatialPisa, SpatialBackendError> {
+    lower(program, policy, false)
+}
+
+pub(crate) fn lower(
+    program: &SpatialProgram,
+    policy: SchedulePolicy,
+    optimized: bool,
+) -> Result<LoweredSpatialPisa, SpatialBackendError> {
     wf::check(program)?;
     let memory = SpatialMemoryMap::new(program)?;
     LoweredSpatialPisa::build(
         Arc::new(program.clone()),
         policy,
+        optimized,
         memory,
         cost::report(program)?,
         |_| 0,

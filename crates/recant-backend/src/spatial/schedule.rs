@@ -4,10 +4,16 @@ use recant_mir::spatial::{ChannelId, ChannelOp, RegionId, SchedulePolicy, Spatia
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug)]
-pub(super) struct Issue {
+pub(crate) struct Issue {
     pub region: RegionId,
     pub op: ChannelOp,
     pub slot: Option<usize>,
+}
+
+impl Issue {
+    pub(crate) fn traffic(&self) -> Option<(ChannelId, bool)> {
+        traffic(self.op)
+    }
 }
 
 fn traffic(op: ChannelOp) -> Option<(ChannelId, bool)> {
@@ -67,7 +73,8 @@ impl Frontier<'_> {
     }
 }
 
-/// Resolve all token and credit dependencies before emitting any code.
+/// Resolve dependencies using declared capacities. Balanced flow leaves
+/// the initial lengths intact, ready for physical slot assignment.
 pub(super) fn plan(
     program: &SpatialProgram,
     memory: &SpatialMemoryMap,
@@ -121,16 +128,20 @@ pub(super) fn plan(
         let body = &program.regions[rank];
         let op = body.ops[frontier.pc[rank]];
         frontier.pc[rank] += 1;
-        let slot = traffic(op).map(|(id, _)| {
-            let addr = rings.get_mut(&id).unwrap().issue(&memory.channels[&id], op);
+        if let Some((id, push)) = traffic(op) {
+            let ring = rings.get_mut(&id).unwrap();
+            if push {
+                ring.len += 1;
+            } else {
+                ring.len -= 1;
+            }
             let (src, dst) = peers[&id];
             frontier.offer(if rank == src { dst } else { src }, time, rings);
-            addr
-        });
+        }
         order.push(Issue {
             region: body.region,
             op,
-            slot,
+            slot: None,
         });
         frontier.offer(rank, time, rings);
     }

@@ -5,14 +5,15 @@ use recant_mir::spatial::{
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-/// Disjoint half-open word ranges in EXCH-RAM. Index a region by local
+/// Half-open word ranges in EXCH-RAM. Index a region by local
 /// register, a channel by physical slot and a receipt by commitment number.
-/// Each group is allocated in ascending ID order, independent of scheduling.
+/// Baseline ranges are disjoint and sorted by ID. Optimized images may share
+/// one empty slot across queues with disjoint lifetimes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SpatialMemoryMap {
     /// Local register files, including unused words.
     pub regions: BTreeMap<RegionId, Range<usize>>,
-    /// Exactly one ring per declared link.
+    /// Physical ring per link. An unused, empty queue can have zero slots.
     pub channels: BTreeMap<ChannelId, Range<usize>>,
     /// Append-only storage for channels that cross the horizon.
     pub receipts: BTreeMap<ChannelId, Range<usize>>,
@@ -77,7 +78,7 @@ impl SpatialMemoryMap {
 
 /// Physical head and current token count. A zero word still uses one slot.
 #[derive(Clone, Copy, Debug, Default)]
-pub(super) struct Ring {
+pub(crate) struct Ring {
     pub head: usize,
     pub len: usize,
 }
@@ -85,12 +86,24 @@ pub(super) struct Ring {
 impl Ring {
     /// Offset from the logical head with wraparound, even on 32-bit hosts.
     pub fn slot(&self, slots: &Range<usize>, offset: usize) -> usize {
-        slots.start + (self.head + offset) % slots.len()
+        slots.start + Self::wrap(self.head + offset, slots.len())
+    }
+
+    fn wrap(index: usize, capacity: usize) -> usize {
+        if capacity.is_power_of_two() {
+            index & (capacity - 1)
+        } else {
+            index % capacity
+        }
     }
 
     /// Advance one end of a ready queue and return the affected address.
     pub fn issue(&mut self, slots: &Range<usize>, op: ChannelOp) -> usize {
         use ChannelOp::*;
+        if slots.len() == 1 {
+            self.len = usize::from(matches!(op, Send { .. } | Unrecv { .. }));
+            return slots.start;
+        }
         match op {
             Send { .. } => {
                 let tail = self.slot(slots, self.len);
@@ -98,13 +111,13 @@ impl Ring {
                 tail
             }
             Unrecv { .. } => {
-                self.head = (self.head + slots.len() - 1) % slots.len();
+                self.head = Self::wrap(self.head + slots.len() - 1, slots.len());
                 self.len += 1;
                 slots.start + self.head
             }
             Recv { .. } | Commit { .. } => {
                 let front = slots.start + self.head;
-                self.head = (self.head + 1) % slots.len();
+                self.head = Self::wrap(self.head + 1, slots.len());
                 self.len -= 1;
                 front
             }

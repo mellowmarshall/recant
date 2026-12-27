@@ -184,6 +184,7 @@ mod presets_gen;
 #[cfg(feature = "opt-in")]
 mod s2lal;
 mod schedule_signoff;
+mod schedule_signoff_bounds;
 #[cfg(feature = "opt-in")]
 mod schedule_signoff_live;
 mod slow_block_fixtures;

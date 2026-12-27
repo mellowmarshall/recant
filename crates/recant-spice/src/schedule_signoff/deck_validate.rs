@@ -30,7 +30,15 @@ fn contains_non_finite_token(line: &str) -> bool {
             let lower = tok.to_ascii_lowercase();
             matches!(
                 lower.as_str(),
-                "nan" | "-nan" | "+nan" | "inf" | "-inf" | "+inf" | "infinity" | "-infinity"
+                "nan"
+                    | "-nan"
+                    | "+nan"
+                    | "inf"
+                    | "-inf"
+                    | "+inf"
+                    | "infinity"
+                    | "-infinity"
+                    | "+infinity"
             )
         })
 }
@@ -171,7 +179,7 @@ pub fn validate_deck(deck: &str) -> Result<DeckSummary, SignoffError> {
                 }
                 match elem_id.as_bytes().first().map(u8::to_ascii_uppercase) {
                     Some(b'R') => {
-                        if tokens.len() < 4 || tokens[1] == tokens[2] {
+                        if tokens.len() < 4 || tokens[1].eq_ignore_ascii_case(tokens[2]) {
                             return Err(SignoffError::DeckValidation(format!(
                                 "invalid resistor `{elem_id}`"
                             )));
@@ -180,7 +188,7 @@ pub fn validate_deck(deck: &str) -> Result<DeckSummary, SignoffError> {
                         summary.resistor_count += 1;
                     }
                     Some(b'C') => {
-                        if tokens.len() < 4 || tokens[1] == tokens[2] {
+                        if tokens.len() < 4 || tokens[1].eq_ignore_ascii_case(tokens[2]) {
                             return Err(SignoffError::DeckValidation(format!(
                                 "invalid capacitor `{elem_id}`"
                             )));
@@ -189,7 +197,7 @@ pub fn validate_deck(deck: &str) -> Result<DeckSummary, SignoffError> {
                         summary.capacitor_count += 1;
                     }
                     Some(b'L') => {
-                        if tokens.len() < 4 || tokens[1] == tokens[2] {
+                        if tokens.len() < 4 || tokens[1].eq_ignore_ascii_case(tokens[2]) {
                             return Err(SignoffError::DeckValidation(format!(
                                 "invalid inductor `{elem_id}`"
                             )));

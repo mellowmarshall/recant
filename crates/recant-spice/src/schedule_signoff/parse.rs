@@ -9,16 +9,19 @@ use super::deck::EmittedDeck;
 use super::model::{ResonantTankSpec, ScheduleCandidate, SignoffBenchmark};
 use super::{SPICE_PROVENANCE, SignoffError};
 
+/// Maximum fraction of steady-window input energy that may remain as stored-energy drift.
+pub const MAX_STORED_ENERGY_DRIFT_RATIO: f64 = 0.01;
+
 /// Live `[S] SPICE-SIMULATED (ngspice 45.2)` transient electrical measurements.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SpiceMetrics {
     /// Explicit simulation provenance (`"[S] SPICE-SIMULATED (ngspice 45.2)"`).
     pub provenance: &'static str,
-    /// Steady-window adiabatic energy recovery efficiency in `[0.0, 1.0]`.
+    /// Steady-window resonant tank energy recovery efficiency in `[0.0, 1.0)`.
     pub eta_recovery: f64,
     /// Cycle-averaged DC supply current `-avg(I(Vsup))`, microamperes.
     pub i_sup_avg_ua: f64,
-    /// Peak DC supply current `-max(I(Vsup))`, microamperes.
+    /// Peak forward DC supply current `max(-I(Vsup))`, microamperes.
     pub i_sup_peak_ua: f64,
     /// RMS DC supply current, microamperes.
     pub i_sup_rms_ua: f64,
@@ -28,7 +31,8 @@ pub struct SpiceMetrics {
     pub skew_ps: f64,
     /// Net dissipation per clock cycle over the steady window, femtojoules.
     pub e_diss_fj: f64,
-    /// Conventional non-adiabatic `sum(C_tot * V_dd^2)` reference energy per cycle, femtojoules.
+    /// Tank reference energy `sum(C_tot * V_dd^2)` per cycle, femtojoules.
+    /// `C_tot` includes ballast, so recovery describes the full resonant tank.
     pub e_cmos_ref_fj: f64,
     /// Total tank stored energy at start of steady window, femtojoules.
     pub stored_energy_start_fj: f64,
@@ -156,7 +160,12 @@ pub fn parse_spice_measurements(
     let i_avg = require_meas(&vals, cname, "i_sup_avg")?;
     let i_peak = require_meas(&vals, cname, "i_sup_peak")?;
     let i_rms = require_meas(&vals, cname, "i_sup_rms")?;
-    if i_avg <= 0.0 || i_peak < 0.0 || i_rms <= 0.0 {
+    if i_avg <= 0.0
+        || i_peak <= 0.0
+        || i_rms <= 0.0
+        || i_peak < 0.999 * i_avg
+        || i_rms < 0.999 * i_avg
+    {
         return Err(SignoffError::NonFiniteMeasurement {
             candidate: cname.clone(),
             metric: "i_sup_avg/peak/rms".into(),
@@ -165,7 +174,14 @@ pub fn parse_spice_measurements(
 
     let mut cycle_supply_energy_fj = Vec::with_capacity(emitted.window_cycles);
     for c in 0..emitted.window_cycles {
-        let e_c = require_meas(&vals, cname, &format!("e_cyc_{c}"))?;
+        let metric = format!("e_cyc_{c}");
+        let e_c = require_meas(&vals, cname, &metric)?;
+        if e_c <= 0.0 {
+            return Err(SignoffError::NonFiniteMeasurement {
+                candidate: cname.clone(),
+                metric,
+            });
+        }
         cycle_supply_energy_fj.push(e_c * 1e15);
     }
 
@@ -197,7 +213,15 @@ pub fn parse_spice_measurements(
         )?;
         let mut hb_sum_j = 0.0_f64;
         for k in 0..emitted.hybrid_bridge_links {
-            hb_sum_j += require_meas(&vals, cname, &format!("e_hb_{k}"))?;
+            let metric = format!("e_hb_{k}");
+            let e_hb = require_meas(&vals, cname, &metric)?;
+            if e_hb < 0.0 {
+                return Err(SignoffError::NonFiniteMeasurement {
+                    candidate: cname.clone(),
+                    metric,
+                });
+            }
+            hb_sum_j += e_hb;
         }
         acc.e_cmos += emitted.hybrid_bridge_links as f64
             * hb.c_bridge_f
@@ -216,6 +240,21 @@ pub fn parse_spice_measurements(
         });
     }
 
+    let drift_ratio = delta_stored.abs() / e_in.abs();
+    if !drift_ratio.is_finite() || drift_ratio > MAX_STORED_ENERGY_DRIFT_RATIO {
+        return Err(SignoffError::NonFiniteMeasurement {
+            candidate: cname.clone(),
+            metric: "stored_energy_drift_ratio".into(),
+        });
+    }
+    let eta_recovery = 1.0 - e_diss_cyc / acc.e_cmos;
+    if !eta_recovery.is_finite() || !(0.0..1.0).contains(&eta_recovery) {
+        return Err(SignoffError::NonFiniteMeasurement {
+            candidate: cname.clone(),
+            metric: "eta_recovery".into(),
+        });
+    }
+
     let min_delta = acc.deltas_ps.iter().copied().fold(f64::INFINITY, f64::min);
     let max_delta = acc
         .deltas_ps
@@ -223,14 +262,9 @@ pub fn parse_spice_measurements(
         .copied()
         .fold(f64::NEG_INFINITY, f64::max);
     let skew_ps = (max_delta - min_delta).max(0.0);
-    let eta_recovery = (1.0 - e_diss_cyc / acc.e_cmos).clamp(0.0, 1.0);
     let papr = i_peak / i_avg;
-    let drift_ratio = delta_stored.abs() / e_in.abs();
 
-    if ![eta_recovery, papr, skew_ps, drift_ratio]
-        .iter()
-        .all(|v| v.is_finite())
-    {
+    if !papr.is_finite() || !skew_ps.is_finite() {
         return Err(SignoffError::NonFiniteMeasurement {
             candidate: cname.clone(),
             metric: "aggregate_metrics".into(),

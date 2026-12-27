@@ -258,7 +258,7 @@ fn emit_island_measures(out: &mut String, prefix: &str, n_phases: usize, w: &Mea
             fmt_sci(w.t2)
         );
         let t_nom = (cross_cycle as f64 + p as f64 / n_phases as f64) * w.period;
-        let td_meas = (t_nom - 0.25 * w.period).max(0.0);
+        let td_meas = t_nom - 0.25 * w.period;
         let _ = writeln!(
             out,
             ".meas tran tc_{prefix}{p} when v(leaf{prefix}{p})={} td={} rise=1",
@@ -460,12 +460,14 @@ pub fn emit_deck(
     if let Some(hb) = &bench.hybrid_bridge {
         emit_island_measures(&mut out, "b", s_phases, &window);
         let ratio = s_phases / p_phases;
+        let r_half = fmt_sci(0.5 * hb.r_bridge_ohm);
         for k in 0..p_phases {
             let b_idx = k * ratio;
+            let va = format!("(v(leafa{k})-v(xhb{k}.mid))");
+            let vb = format!("(v(xhb{k}.mid)-v(leafb{b_idx}))");
             let _ = writeln!(
                 out,
-                ".meas tran e_hb_{k} integ par('(v(leafa{k})-v(leafb{b_idx}))*(v(leafa{k})-v(leafb{b_idx}))/{}') from={} to={}",
-                fmt_sci(hb.r_bridge_ohm),
+                ".meas tran e_hb_{k} integ par('{va}*{va}/{r_half}+{vb}*{vb}/{r_half}') from={} to={}",
                 fmt_sci(t1),
                 fmt_sci(t2)
             );

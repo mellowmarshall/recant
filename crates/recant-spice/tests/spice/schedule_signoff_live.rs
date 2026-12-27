@@ -6,8 +6,11 @@
 
 use recant_spice::ngspice;
 use recant_spice::schedule_signoff::{
-    ANALYTICAL_PROVENANCE, SPICE_PROVENANCE, ScheduleKind, canonical_benchmarks, locate_ngspice,
-    run_suite_spice, suite_to_json, suite_to_markdown,
+    ANALYTICAL_PROVENANCE, SPICE_PROVENANCE, ScheduleKind, SignoffError, canonical_benchmarks,
+    emit_deck, locate_ngspice, multi_island_hybrid_bond, ripple_carry_adder_2lal,
+    run_benchmark_spice, run_suite_spice,
+    runner::{SIGNOFF_RUN_BYTES, SIGNOFF_WALL_LIMIT},
+    suite_to_json, suite_to_markdown,
 };
 
 #[test]
@@ -18,6 +21,7 @@ fn live_ngspice_confirms_phase_balanced_beats_unbalanced_across_all_four_benchma
     let report = run_suite_spice(&benchmarks, &tools).expect("live spice signoff suite");
 
     assert!(report.spice_executed);
+    assert_eq!(report.spice_provenance, Some(SPICE_PROVENANCE));
     assert_eq!(report.benchmarks.len(), 4);
 
     for b in &report.benchmarks {
@@ -141,8 +145,87 @@ fn live_ngspice_confirms_phase_balanced_beats_unbalanced_across_all_four_benchma
     assert_eq!(md1, md2, "live Markdown report must be byte-identical");
     assert!(json1.contains(ANALYTICAL_PROVENANCE));
     assert!(json1.contains(SPICE_PROVENANCE));
+    assert!(json1.contains(&format!("\"spice_provenance\": \"{SPICE_PROVENANCE}\"")));
     assert!(md1.contains(ANALYTICAL_PROVENANCE));
     assert!(md1.contains(SPICE_PROVENANCE));
 
+    ngspice::assert_budget_kept();
+}
+
+#[test]
+#[ignore = "needs ngspice 45.2"]
+fn live_measurements_reject_corrupt_telemetry_and_unsettled_runs() {
+    let tools = locate_ngspice().expect("ngspice");
+    let bench = multi_island_hybrid_bond();
+    let candidate = &bench.candidates[1];
+    let deck = emit_deck(&bench, candidate).expect("hybrid deck");
+    let raw = ngspice::sized(SIGNOFF_RUN_BYTES, || {
+        ngspice::with_wall_limit(SIGNOFF_WALL_LIMIT, || {
+            ngspice::run(&tools.ngspice, &tools.lib_dir, &deck.deck)
+        })
+    })
+    .expect("live hybrid telemetry");
+    super::schedule_signoff_bounds::check_measurements(&bench, candidate, &deck, &raw);
+
+    let mut short = ripple_carry_adder_2lal();
+    short.sim_cycles = 4;
+    short.steady_window_cycles = 2;
+    short.candidates.truncate(1);
+    let error = run_benchmark_spice(&short, &tools).expect_err("unsettled run");
+    assert_eq!(
+        error,
+        SignoffError::NonFiniteMeasurement {
+            candidate: "unbalanced".into(),
+            metric: "stored_energy_drift_ratio".into(),
+        }
+    );
+    ngspice::assert_budget_kept();
+}
+
+#[test]
+#[ignore = "needs ngspice 45.2"]
+fn live_identical_islands_still_dissipate_energy_charging_the_bridge_midpoint() {
+    let tools = locate_ngspice().expect("ngspice");
+    let mut bench = multi_island_hybrid_bond();
+    let hb = bench.hybrid_bridge.as_mut().expect("bridge");
+    hb.secondary_family = bench.family;
+    hb.secondary_tank = bench.tank;
+    hb.secondary_htree = bench.htree;
+    bench
+        .candidates
+        .retain(|c| c.kind == ScheduleKind::PhaseBalanced);
+    let balanced = &mut bench.candidates[0];
+    balanced.secondary_c_phase_f.clone_from(&balanced.c_phase_f);
+    let report = run_benchmark_spice(&bench, &tools).expect("identical islands");
+    let measured = report.candidates[0]
+        .spice
+        .as_ref()
+        .expect("live measurement");
+    assert!(measured.hybrid_bridge_loss_fj.expect("bridge loss") > 0.0);
+    ngspice::assert_budget_kept();
+}
+
+#[test]
+#[ignore = "needs ngspice 45.2"]
+fn live_markdown_shows_signed_deltas_when_the_candidate_regresses() {
+    let tools = locate_ngspice().expect("ngspice");
+    let mut bench = ripple_carry_adder_2lal();
+    bench.candidates.truncate(2);
+    let [unb, bal] = bench.candidates.as_mut_slice() else {
+        unreachable!()
+    };
+    std::mem::swap(&mut unb.c_phase_f, &mut bal.c_phase_f);
+    let report = run_suite_spice(&[bench], &tools).expect("reversed schedule loads");
+    let ranking = &report.benchmarks[0].ranking;
+    assert_eq!(ranking.spice_beats_unbalanced, Some(false));
+    let markdown = suite_to_markdown(&report);
+    let delta = markdown
+        .lines()
+        .find(|line| line.contains("PhaseBalanced vs Unbalanced Delta"))
+        .unwrap();
+    for signed in ["E_diss +", "PAPR +", "Skew +", "eta -"] {
+        assert!(delta.contains(signed), "{delta}");
+    }
+    assert!(!delta.contains("--") && !delta.contains("+-"), "{delta}");
     ngspice::assert_budget_kept();
 }

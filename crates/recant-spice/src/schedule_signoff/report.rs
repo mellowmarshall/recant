@@ -285,7 +285,9 @@ pub fn suite_to_json(report: &SuiteSignoffReport) -> String {
     let _ = writeln!(
         out,
         "  \"spice_provenance\": {},",
-        escape_json_str(report.spice_provenance)
+        report
+            .spice_provenance
+            .map_or_else(|| "null".into(), escape_json_str)
     );
     let _ = writeln!(out, "  \"spice_executed\": {},", report.spice_executed);
     if report.benchmarks.is_empty() {

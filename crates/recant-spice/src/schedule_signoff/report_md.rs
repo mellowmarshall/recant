@@ -3,6 +3,7 @@
 
 use std::fmt::Write as _;
 
+use super::SPICE_PROVENANCE;
 use super::runner::{BenchmarkSignoffReport, SuiteSignoffReport};
 
 fn md_cell(s: &str) -> String {
@@ -51,16 +52,9 @@ fn write_md_benchmark(out: &mut String, b: &BenchmarkSignoffReport) {
     }
     out.push('\n');
 
-    let _ = writeln!(
-        out,
-        "### Live Transient Signoff (`[S] SPICE-SIMULATED (ngspice 45.2)`)\n"
-    );
-    if b.candidates.iter().all(|c| c.spice.is_none()) {
-        let _ = writeln!(
-            out,
-            "Live `ngspice 45.2` measurements were not executed in analytical-only mode.\n"
-        );
-    } else {
+    let has_spice = b.candidates.iter().any(|c| c.spice.is_some());
+    if has_spice {
+        let _ = writeln!(out, "### Live Transient Signoff (`{SPICE_PROVENANCE}`)\n");
         let _ = writeln!(
             out,
             "| Candidate | Kind | eta_recovery | PAPR (I_pk/I_avg) | Leaf Skew (ps) | E_diss (fJ/cyc) | dE_stored/E_in | Bridge Loss (fJ) |"
@@ -90,6 +84,8 @@ fn write_md_benchmark(out: &mut String, b: &BenchmarkSignoffReport) {
             }
         }
         out.push('\n');
+    } else {
+        let _ = writeln!(out, "### Live Transient Signoff (Not Executed)\n");
     }
 
     let r = &b.ranking;
@@ -112,9 +108,14 @@ fn write_md_benchmark(out: &mut String, b: &BenchmarkSignoffReport) {
             "FAIL"
         }
     );
+    if !has_spice {
+        let _ = writeln!(out, "- **SPICE Ranking**: not executed");
+        let _ = writeln!(out, "- **Ranking Agreement**: n/a\n");
+        return;
+    }
     let _ = writeln!(
         out,
-        "- **SPICE Ranking (`[S] SPICE-SIMULATED (ngspice 45.2)`)**: {spice_rank}"
+        "- **SPICE Ranking (`{SPICE_PROVENANCE}`)**: {spice_rank}"
     );
     let _ = writeln!(out, "- **Ranking Agreement**: {agreement}");
     if let (Some(dr), Some(pr), Some(sr), Some(eg)) = (
@@ -125,7 +126,8 @@ fn write_md_benchmark(out: &mut String, b: &BenchmarkSignoffReport) {
     ) {
         let _ = writeln!(
             out,
-            "- **PhaseBalanced vs Unbalanced Delta (`[S]`)**: E_diss -{dr:.2}%, PAPR -{pr:.2}%, Skew -{sr:.2}%, eta +{eg:.3} pp"
+            "- **PhaseBalanced vs Unbalanced Delta (`[S]`)**: E_diss {:+.2}%, PAPR {:+.2}%, Skew {:+.2}%, eta {eg:+.3} pp",
+            -dr, -pr, -sr
         );
     }
     out.push('\n');
@@ -150,11 +152,11 @@ pub fn suite_to_markdown(report: &SuiteSignoffReport) -> String {
         "| Analytical Provenance | `{}` |",
         md_cell(report.analytical_provenance)
     );
-    let _ = writeln!(
-        out,
-        "| SPICE Provenance | `{}` |",
-        md_cell(report.spice_provenance)
-    );
+    if let Some(tag) = report.spice_provenance {
+        let _ = writeln!(out, "| SPICE Provenance | `{}` |", md_cell(tag));
+    } else {
+        let _ = writeln!(out, "| SPICE Provenance | not executed |");
+    }
     let _ = writeln!(
         out,
         "| Live SPICE Executed | {} |",

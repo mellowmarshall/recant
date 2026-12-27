@@ -9,8 +9,8 @@ use recant_spice::schedule_signoff::{
     ScheduleKind, SignoffBenchmark, SignoffError, analyze_candidate, canonical_benchmarks,
     emit_deck, fft8_q15_butterfly_2lal, fft8_q15_butterfly_s2lal, locate_ngspice_in,
     multi_island_hybrid_bond, parse_spice_measurements, ripple_carry_adder_2lal,
-    run_benchmark_analytical, run_suite_analytical, suite_to_json, suite_to_markdown,
-    validate_deck,
+    run_benchmark_analytical, run_suite_analytical, run_suite_spice, suite_to_json,
+    suite_to_markdown, validate_deck,
 };
 
 fn synth_spice_output(bench: &SignoffBenchmark, cand: &ScheduleCandidate, scale: f64) -> String {
@@ -330,6 +330,18 @@ fn deck_emission_is_deterministic_and_validator_rejects_corruptions() {
     let ic_nan = valid.deck.replacen(".ic ", ".ic v(tanka0)=NaN ", 1);
     assert!(validate_deck(&ic_nan).is_err());
 
+    let ic_inf = valid.deck.replacen(".ic ", ".ic v(tanka0)=+Infinity ", 1);
+    assert!(validate_deck(&ic_inf).is_err());
+    for prefix in ["R", "C", "L"] {
+        let shorted = valid
+            .deck
+            .replace(".end\n", &format!("{prefix}extra leafA0 leafa0 1\n.end\n"));
+        assert!(
+            validate_deck(&shorted).is_err(),
+            "{prefix} with identical pins"
+        );
+    }
+
     let vsup_inf = valid
         .deck
         .replacen("Vsup vsup 0 DC ", "Vsup vsup 0 DC Inf ", 1);
@@ -387,16 +399,13 @@ fn spice_measurement_parser_validates_physics_and_fails_closed() {
         Err(SignoffError::MissingMeasurement { ref metric, .. }) if metric == "e_sup"
     ));
 
-    let zero_iavg = bal_raw.replace("i_sup_avg = 2.000000000e-5", "i_sup_avg = 0.0");
+    super::schedule_signoff_bounds::check_measurements(&hb, bal_cand, &bal_deck, &bal_raw);
+    let rounded_to_one = bal_raw
+        .replace("e_sup = 5.000000000e-12", "e_sup = 1e-30")
+        .replace("e_mid = 1.000000000e-13", "e_mid = 0");
     assert!(matches!(
-        parse_spice_measurements(&hb, bal_cand, &bal_deck, &zero_iavg),
-        Err(SignoffError::NonFiniteMeasurement { ref metric, .. }) if metric == "i_sup_avg/peak/rms"
-    ));
-
-    let zero_irms = bal_raw.replace("i_sup_rms = 1.500000000e-4", "i_sup_rms = 0.0");
-    assert!(matches!(
-        parse_spice_measurements(&hb, bal_cand, &bal_deck, &zero_irms),
-        Err(SignoffError::NonFiniteMeasurement { ref metric, .. }) if metric == "i_sup_avg/peak/rms"
+        parse_spice_measurements(&hb, bal_cand, &bal_deck, &rounded_to_one),
+        Err(SignoffError::NonFiniteMeasurement { ref metric, .. }) if metric == "eta_recovery"
     ));
 
     let collapsed_swing = bal_raw.replace("vpk_a0 = 0.702", "vpk_a0 = 0.01");
@@ -431,6 +440,13 @@ fn locator_prefers_tools_dir_over_path_and_fails_closed_when_absent() {
         .expect("found in tools_dir");
     assert_eq!(found_tools.source, "tools_dir");
     assert_eq!(found_tools.ngspice, tools_ng);
+    assert!(matches!(
+        run_suite_spice(&[], &found_tools),
+        Err(SignoffError::InvalidParameter {
+            field: "benchmarks",
+            ..
+        })
+    ));
 
     let missing_tools = tmp.join("no_tools");
     let found_path =
@@ -462,12 +478,18 @@ fn json_and_markdown_reports_escape_and_separate_provenance_deterministically() 
     assert_eq!(m1, m2, "Markdown output must be deterministic");
     assert!(j1.contains(&format!("\"schema_version\": \"{SCHEMA_VERSION}\"")));
     assert!(j1.contains(ANALYTICAL_PROVENANCE));
-    assert!(j1.contains(SPICE_PROVENANCE));
+    assert_eq!(r1.spice_provenance, None);
+    assert!(!j1.contains(SPICE_PROVENANCE));
+    assert!(j1.contains("\"spice_provenance\": null"));
     assert!(j1.contains("\"spice_executed\": false"));
     assert!(j1.contains("\\\"quote\\\"\\\\\\nctrl\\u0007"));
     assert!(!j1.contains('\x07'));
 
     assert!(m1.contains(ANALYTICAL_PROVENANCE));
-    assert!(m1.contains(SPICE_PROVENANCE));
+    assert!(!m1.contains(SPICE_PROVENANCE));
+    assert!(!m1.contains("[S]"));
+    assert!(m1.contains("| SPICE Provenance | not executed |"));
+    assert!(m1.contains("### Live Transient Signoff (Not Executed)"));
+    assert!(m1.contains("- **SPICE Ranking**: not executed"));
     assert!(m1.contains("bench\\|"));
 }

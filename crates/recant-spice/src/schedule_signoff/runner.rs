@@ -134,8 +134,8 @@ pub struct SuiteSignoffReport {
     pub schema_version: &'static str,
     /// Analytical provenance tag.
     pub analytical_provenance: &'static str,
-    /// Live SPICE provenance tag.
-    pub spice_provenance: &'static str,
+    /// Live SPICE provenance tag when the suite ran.
+    pub spice_provenance: Option<&'static str>,
     /// True when live `ngspice 45.2` simulations populated every candidate.
     pub spice_executed: bool,
     /// Per-benchmark signoff reports.
@@ -285,7 +285,7 @@ pub fn run_suite_analytical(
     Ok(SuiteSignoffReport {
         schema_version: SCHEMA_VERSION,
         analytical_provenance: ANALYTICAL_PROVENANCE,
-        spice_provenance: SPICE_PROVENANCE,
+        spice_provenance: None,
         spice_executed: false,
         benchmarks: reports,
     })
@@ -296,6 +296,12 @@ pub fn run_suite_spice(
     benchmarks: &[SignoffBenchmark],
     tools: &SpiceTools,
 ) -> Result<SuiteSignoffReport, SignoffError> {
+    if benchmarks.is_empty() {
+        return Err(SignoffError::InvalidParameter {
+            field: "benchmarks",
+            detail: "live signoff requires at least one benchmark".into(),
+        });
+    }
     let mut reports = Vec::with_capacity(benchmarks.len());
     for bench in benchmarks {
         reports.push(run_benchmark_spice(bench, tools)?);
@@ -303,7 +309,7 @@ pub fn run_suite_spice(
     Ok(SuiteSignoffReport {
         schema_version: SCHEMA_VERSION,
         analytical_provenance: ANALYTICAL_PROVENANCE,
-        spice_provenance: SPICE_PROVENANCE,
+        spice_provenance: Some(SPICE_PROVENANCE),
         spice_executed: true,
         benchmarks: reports,
     })

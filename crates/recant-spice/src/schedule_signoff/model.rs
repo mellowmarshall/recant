@@ -296,25 +296,31 @@ impl SignoffBenchmark {
                 detail: "kernel name must not be empty".into(),
             });
         }
+        if self.edition.trim().is_empty() {
+            return Err(SignoffError::InvalidParameter {
+                field: "edition",
+                detail: "edition must not be empty".into(),
+            });
+        }
         self.tank.validate("tank")?;
         self.htree.validate("htree")?;
         if let Some(hb) = &self.hybrid_bridge {
             hb.validate(self.family, &self.tank)?;
         }
-        if self.sim_cycles < 2 || self.sim_cycles > MAX_SIM_CYCLES {
+        if self.sim_cycles < 3 || self.sim_cycles > MAX_SIM_CYCLES {
             return Err(SignoffError::InvalidParameter {
                 field: "sim_cycles",
                 detail: format!(
-                    "sim_cycles {} outside 2..={MAX_SIM_CYCLES}",
+                    "sim_cycles {} outside 3..={MAX_SIM_CYCLES}",
                     self.sim_cycles
                 ),
             });
         }
-        if self.steady_window_cycles == 0 || self.steady_window_cycles >= self.sim_cycles {
+        if self.steady_window_cycles < 2 || self.steady_window_cycles >= self.sim_cycles {
             return Err(SignoffError::InvalidParameter {
                 field: "steady_window_cycles",
                 detail: format!(
-                    "steady_window_cycles {} must be in 1..{}",
+                    "steady_window_cycles {} must be in 2..{}",
                     self.steady_window_cycles, self.sim_cycles
                 ),
             });

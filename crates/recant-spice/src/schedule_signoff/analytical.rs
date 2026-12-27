@@ -31,7 +31,7 @@ pub struct AnalyticalMetrics {
     pub elmore_skew_ps: f64,
     /// Worst-case fractional resonant frequency detuning `max |f_p - f_clk| / f_clk`.
     pub max_detuning_frac: f64,
-    /// Analytical adiabatic energy recovery efficiency in `[0.0, 1.0]`.
+    /// Analytical recovery efficiency. Negative values mean losses exceed reference energy.
     pub analytical_eta_recovery: f64,
     /// Analytical per-cycle dissipation across all islands and hybrid bridges, fJ.
     pub analytical_dissipation_fj: f64,
@@ -178,7 +178,13 @@ pub fn analyze_candidate(
     let max_detuning_frac = all_detuning.iter().copied().fold(0.0_f64, f64::max);
 
     let total_loss_j = all_losses.iter().sum::<f64>() + bridge_loss_j;
-    let analytical_eta_recovery = (1.0 - total_loss_j / cmos_ref_j).clamp(0.0, 1.0);
+    let analytical_eta_recovery = 1.0 - total_loss_j / cmos_ref_j;
+    if !analytical_eta_recovery.is_finite() {
+        return Err(SignoffError::InvalidParameter {
+            field: "analytical_eta_recovery",
+            detail: "non-finite analytical energy recovery".into(),
+        });
+    }
     let analytical_dissipation_fj = total_loss_j * 1e15;
     let mean_phase_loss = all_losses.iter().sum::<f64>() / all_losses.len() as f64;
     let max_phase_loss = all_losses.iter().copied().fold(0.0_f64, f64::max);

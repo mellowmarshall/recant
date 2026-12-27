@@ -36,6 +36,16 @@ pub enum Target {
     S2lal,
 }
 
+/// Direct synthesis backends, independent of the optional extraction model.
+pub(crate) fn backend(arch: Arch) -> Option<Target> {
+    match arch {
+        Arch::Lal2 => Some(Target::Cmos),
+        Arch::S2lal => Some(Target::S2lal),
+        Arch::Optical => Some(Target::Optical),
+        Arch::Pisa | Arch::Native => None,
+    }
+}
+
 #[doc = "Parsed `recant netlist` command."]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NetlistCmd {
@@ -89,13 +99,12 @@ pub fn parse<'a>(
         return Err("--target-arch requires --opt with --signoff or --multi-arch-report".into());
     }
     let target = match val("--target") {
-        None => match arch {
-            Some(Arch::S2lal) => Target::S2lal,
-            Some(Arch::Optical) => Target::Optical,
-            Some(Arch::Pisa | Arch::Native) if !opt => {
+        None => match arch.and_then(backend) {
+            Some(target) => target,
+            None if arch.is_some() && !opt => {
                 return Err("pisa and native require --opt on netlist".into());
             }
-            _ => Target::Cmos,
+            None => Target::Cmos,
         },
         Some("cmos") => Target::Cmos,
         Some("optical") => Target::Optical,

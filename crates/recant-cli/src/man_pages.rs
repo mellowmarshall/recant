@@ -6,7 +6,12 @@ use crate::man::Tool;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-const STDIN_NOTES: &[(&str, &str)] = &[
+const COMMAND_NOTES: &[(&str, &str)] = &[
+    (
+        "targets",
+        "recant targets [\\-\\-json] emits a table or a recant.targets.v1 object.\n\
+         Only rows with commands accept \\-\\-target\\-arch. RTWO is a physical preset only.\n",
+    ),
     (
         "lint",
         "Passing \\- instead of a path reads one source from standard input\n\
@@ -212,7 +217,7 @@ pub(crate) fn render_recant() -> String {
             escape_roff(spec.name),
             escape_roff(spec.summary)
         );
-        if let Some((_, note)) = STDIN_NOTES.iter().find(|(name, _)| *name == spec.name) {
+        if let Some((_, note)) = COMMAND_NOTES.iter().find(|(name, _)| *name == spec.name) {
             out += note;
         }
     }

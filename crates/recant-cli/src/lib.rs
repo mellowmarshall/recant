@@ -166,6 +166,7 @@ pub mod source_budget;
 mod source_entry;
 pub mod stages;
 mod target_arch;
+mod targets_cmd;
 pub mod test_runner;
 mod test_runner_json;
 mod zero_burn;
@@ -225,6 +226,7 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
             stages::say(&text)?;
             Ok(Exit::Ok)
         }
+        Cmd::Targets { json } => targets_cmd::command(json),
         Cmd::Mir(a) => mir_export::command(&a),
         Cmd::Build(a) => build_cmd::command(&a),
         Cmd::Run {

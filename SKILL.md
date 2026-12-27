@@ -3,6 +3,28 @@
 
 Machine-first reference for building, verifying, formatting, and reversibly debugging Recant (`.rc`) programs.
 
+## Edition 2027 and workspace capabilities
+
+- Rotate and swap reversible `simd<T, N>` lanes. Use `qmul` for rounded `q16` or `q32` products, and `law` and `proof` blocks for reversible checks. The self-hosted compiler lowers these constructs to C.
+- Export with `pub`, declare effects with `needs` and `fails`, and specialize `<T>` generics and static `trait`/`impl` methods at compile time.
+
+### Rust workspace libraries and examples
+
+- `recant-engine` runs heterogeneous GALS systems with 2LAL and photonic islands connected by WDM links.
+- `recant-sim` uses closed-ring RTWO losses, leakage and optical tuning to estimate junction temperature in 3D electro-thermal co-simulation (`[I] UNCALIBRATED`).
+- `recant-energy` sweeps energy across process, voltage and temperature corners. It reports PVT yield and Sobol sensitivity estimates (`[I] UNCALIBRATED`).
+- `recant-layout` places multiple islands and routes WDM buses. Use `check_co_drc` to check full-die clock and WDM clearances and `FullDie::spice` to export distributed clock RC networks.
+- `recant-netlist` compares original and phase-balanced schedules at signoff and emits Verilog and SPICE simulation inputs.
+- `recant-viz` renders SVG charts for the multi-architecture dashboard. Use `render_sobol_tornado_svg` to plot PVT sensitivity.
+- `recant-onnx` lowers parked-weight TCN stream classifiers and RevTransformer stacks.
+- The `recant-emu` Rust library renders call-stack flamegraphs with `StackProfile::to_flamegraph_svg`.
+- The `native_bench` example in `recant-workloads` uses handwritten C as the `1.0x` baseline for C99 benchmarks.
+
+### Recant CLI
+
+- Use `recant targets [--json]` to find valid `--target-arch` values for `recant cost` and `recant netlist`. For `recant run`, `recant build` and `recant cgen`, use `--target-arch` with `--opt`.
+- Use `recant bench FILE.rc --engine native --against REF.c` to compare a native build with a C99 reference.
+
 ## Edition 2027 Syntax & Reversibility Idioms
 
 Start every new kernel with `edition "2027"`. Modules without an edition header default to legacy edition `"2026"` (`procedure`/`call`/`uncall`).
@@ -14,7 +36,7 @@ Start every new kernel with `edition "2027"`. Modules without an edition header 
 - **Procedures, generics, traits, visibility & effects**:
   - Use `law` for reversible specifications and `proof` for round-trip checks.
   - Declare `fn name(a: &u32, b: &mut u32) { ... }` or `impl Type { fn m(&mut self, ...) { ... } }` (with compile-time monomorphized `<T>` / `<const N: usize>` generics and static `trait Name` / `impl Trait for Type`).
-  - Mark exported items and `impl` members `pub`; declare capability/failure effects with `needs(...)` and `fails(...)` (`R-VIS-*`, `R-EFF-*`).
+  - Mark exported items and `impl` members `pub`; declare capability/failure effects with `needs [Memory]` and `fails [Bounds]` (`R-VIS-*`, `R-EFF-*`).
   - Invoke forward with `cant f(&a, &mut b)` or `cant p.m(...)`; invoke exact inverse with `recant f(&a, &mut b)` or `recant p.m(...)`.
 - **Packages & incremental cache**:
   - `recant.toml` resolves local and content-verified remote git/URL dependencies pinned in `recant.lock`; `.recant/store` accelerates `check`/`lint`/`test` (`--fast`, `--affected`, `--trace-phases`, `--no-cache`).
@@ -106,6 +128,7 @@ recant debug FILE.rc --rpc
 | `recant harness` | Gate a candidate kernel on static checks, golden vectors, proofs, and budgets | `--vectors --budgets --params --prove --json --zero-burn --stdin-filepath` |
 | `recant laws` | List the built-in Recant laws L1 through L12 | `--json` |
 | `recant editions` | List supported Recant language editions and the default edition | `--json` |
+| `recant targets` | List target architectures, aliases, clock phases, commands and provenance | `--json` |
 | `recant doctor` | Verify installed Recant toolchain binaries, stdlib, pinned Z3, and optional tools | `--json --project --strict --agent` |
 | `recant mir` | Print a program's lowered R-MIR representation | `--opt --opt-pebble --opt-park --opt-sched --dot --json --proc --stats --callgraph --invert --zero-burn -o --stdin-filepath` |
 | `recant bindgen` | Generate C99, C++20, Go, safe Rust or Python 3 host bindings for a Recant kernel | `--lang --target --out --name --opt --consts --check --json --zero-burn --diff --stdin-filepath` |
@@ -140,7 +163,10 @@ recant debug FILE.rc --rpc
 
 ## Target architectures
 
-- `--target-arch` accepts `pisa` (`pisa-t`), `2lal` (`adiabatic-2lal`), `s2lal` (`adiabatic-s2lal`), `optical` (`optical-mzi`) and `native` (`native-host`). Both adiabatic families use the 2LAL R-MIR model.
+- `recant editions [--json]` lists language editions and the default. `recant targets [--json]` lists architectures, aliases, phases, commands and provenance (`recant.targets.v1`, default `pisa`).
+- `--target-arch` accepts `pisa` (`pisa-t`), `2lal` (`adiabatic-2lal`), `s2lal` (`adiabatic-s2lal`), `optical` (`optical-mzi`), `native` (`native-host`). Both adiabatic selectors use the 2LAL R-MIR model.
+- [A] marks the analytical R-MIR static model. [I] UNCALIBRATED marks physical preset estimates.
+- `rtwo` is an eight-tap physical preset only. Its command and alias lists are empty. A null phase count means no physical preset, while zero denotes passive optics. In `commands`, `opt` means `--opt` and `netlist` means direct synthesis.
 - `recant cost FILE.rc --target-arch all --json` ranks four analytical models on one module. `--multi-arch` is equivalent. Use one target for a single projection. Costs are dimensionless (`measured_hardware_energy: false`).
 - `recant cost FILE.rc --charge-audit --json` checks inversion and lists park, wake and burn sites. `ZeroBurn` and `BoundedBurn` are sound. `ChargeFault` exits 1. Both reports cover the whole module and exclude `--proc`.
 - `recant run FILE.rc --opt --target-arch optical` selects an extraction model independently of `--engine`. Use `--opt` with a single target for bounded forward and backward validation on `run`, `build`, `cgen`, `cost` or `netlist`. `cgen` aliases `build --emit c`.

@@ -18,6 +18,72 @@ fn ok_out(r: crate::support::Ran) -> String {
 }
 
 #[test]
+fn generated_references_distinguish_workspace_apis_from_cli_commands() {
+    let repo = root();
+    for reference in [
+        render_skill_md(&repo).unwrap(),
+        render_llms_txt(&repo).unwrap(),
+    ] {
+        let (language, rest) = reference
+            .split_once("### Rust workspace libraries and examples\n")
+            .unwrap();
+        assert!(language.contains("The self-hosted compiler lowers these constructs to C."));
+        let (workspace, rest) = rest.split_once("### Recant CLI\n").unwrap();
+        for (name, terms) in [
+            ("recant-engine", &["GALS", "2LAL", "photonic", "WDM"][..]),
+            ("recant-sim", &["closed-ring RTWO", "3D electro-thermal"]),
+            (
+                "recant-energy",
+                &["PVT", "yield", "Sobol", "[I] UNCALIBRATED"],
+            ),
+            (
+                "recant-layout",
+                &["islands", "WDM", "check_co_drc", "FullDie::spice"],
+            ),
+            ("recant-netlist", &["phase-balanced", "Verilog", "SPICE"]),
+            (
+                "recant-viz",
+                &["SVG", "multi-architecture", "render_sobol_tornado_svg"],
+            ),
+            ("recant-onnx", &["parked-weight TCN", "RevTransformer"]),
+            (
+                "recant-emu",
+                &[
+                    "Rust library",
+                    "call-stack flamegraphs",
+                    "StackProfile::to_flamegraph_svg",
+                ],
+            ),
+            (
+                "recant-workloads",
+                &["`native_bench` example", "C99", "1.0x"],
+            ),
+        ] {
+            let label = format!("`{name}`");
+            let line = workspace
+                .lines()
+                .find(|line| line.contains(&label))
+                .unwrap_or_else(|| panic!("missing workspace crate {name}"));
+            for term in terms {
+                assert!(line.contains(term), "{name} missing {term}");
+            }
+        }
+        let cli = rest.split_once("\n## ").unwrap().0;
+        for term in [
+            "recant targets [--json]",
+            "recant cost",
+            "recant netlist",
+            "--opt",
+            "--target-arch",
+            "recant bench FILE.rc --engine native --against REF.c",
+        ] {
+            assert!(cli.contains(term), "CLI missing {term}");
+        }
+        assert!(!cli.contains("flamegraph"));
+    }
+}
+
+#[test]
 fn root_skill_md_and_llms_txt_stay_in_exact_sync_with_live_compiler_tables() {
     let repo = root();
     let summary = check_sync(&repo).expect("SKILL.md and llms.txt match live compiler tables");
@@ -43,6 +109,34 @@ fn root_skill_md_and_llms_txt_stay_in_exact_sync_with_live_compiler_tables() {
         let cmd = format!("`recant {}`", spec.name);
         assert!(skill.contains(&cmd), "SKILL.md missing {cmd}");
         assert!(llms.contains(&cmd), "llms.txt missing {cmd}");
+    }
+    for reference in [&skill, &llms] {
+        for term in [
+            "recant editions [--json]",
+            "recant targets [--json]",
+            "recant.targets.v1",
+            "--target-arch",
+            "`rtwo`",
+            "simd<T, N>",
+            "`qmul`",
+            "`q16`",
+            "`q32`",
+            "`law`",
+            "`proof`",
+            "`pub`",
+            "`needs`",
+            "`fails`",
+            "`<T>`",
+            "`trait`",
+            "`impl`",
+            "[A] marks the analytical R-MIR static model",
+            "[I] UNCALIBRATED marks physical preset estimates",
+        ] {
+            assert!(
+                reference.contains(term),
+                "missing {term} in agent reference"
+            );
+        }
     }
     for code in CODES {
         let id = code.code.id();

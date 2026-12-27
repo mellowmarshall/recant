@@ -92,6 +92,12 @@ pub const COMMANDS: &[CommandSpec] = &[
         flags: &["--json"],
     },
     CommandSpec {
+        name: "targets",
+        summary: "List target architectures, aliases, clock phases, commands and provenance",
+        choices: &[],
+        flags: &["--json"],
+    },
+    CommandSpec {
         name: "doctor",
         summary: "Verify installed Recant toolchain binaries, stdlib, pinned Z3, and optional tools",
         choices: &[],

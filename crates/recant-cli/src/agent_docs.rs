@@ -136,6 +136,7 @@ pub fn render_skill_md(repo_root: &Path) -> Result<String, String> {
     out.push_str(HEADER);
     out.push_str("# Recant Agent Skill Reference\n\n");
     out.push_str("Machine-first reference for building, verifying, formatting, and reversibly debugging Recant (`.rc`) programs.\n\n");
+    out.push_str(crate::agent_docs_ref::CAPABILITIES);
     out.push_str(EDITION_2027_SYNTAX);
     out.push('\n');
     out.push_str(DEBUG_RPC_SPEC);
@@ -173,7 +174,7 @@ pub fn render_skill_md(repo_root: &Path) -> Result<String, String> {
         let _ = writeln!(out, "| `{}` | {} |", exit as u8, desc.replace('|', "\\|"));
     }
 
-    out.push_str(crate::agent_docs_ref::TARGET_ARCH);
+    crate::agent_docs_ref::write_target_arch(&mut out);
     out.push_str("\n## Diagnostic Code Families\n\n");
     out.push_str("| Family | Prefix | Count | Codes |\n|---|---|---|---|\n");
     for kind in diagnostic_families() {
@@ -255,6 +256,7 @@ pub fn render_llms_txt(repo_root: &Path) -> Result<String, String> {
     out.push_str("> Reversible programming language, compiler, formal verifier, thermodynamic cost analyzer, and PISA-T toolchain.\n\n");
     out.push_str("Generated deterministically by `recant-agent-docs` (`scripts/generate/all.sh`). Start new kernels with `edition \"2027\"`.\n\n");
 
+    out.push_str(crate::agent_docs_ref::CAPABILITIES);
     out.push_str("## Verification & Agent Loop\n\n");
     out.push_str("- `recant init DIR --agent`: scaffold an Edition 2027 project with `AGENTS.md`, `SKILL.md`, and starter tests.\n");
     out.push_str("- `recant doctor --agent --json`: verify toolchain binaries, stdlib, Z3, debug RPC, `recant fix`, and `SKILL.md`/`llms.txt` sync.\n");
@@ -282,7 +284,7 @@ pub fn render_llms_txt(repo_root: &Path) -> Result<String, String> {
         let _ = writeln!(out, "- `recant {}`: {}{flag_part}", spec.name, spec.summary);
     }
 
-    out.push_str(crate::agent_docs_ref::TARGET_ARCH);
+    crate::agent_docs_ref::write_target_arch(&mut out);
     let _ = writeln!(
         out,
         "\n## Diagnostic Code Families ({} Codes)\n",

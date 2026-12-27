@@ -98,6 +98,11 @@ pub enum Cmd {
         #[doc = "Write JSON output."]
         json: bool,
     },
+    /// Target architectures and their CLI support.
+    Targets {
+        /// Write JSON output.
+        json: bool,
+    },
     #[doc = "`mir FILE|- [--opt] [--dot | --json] [--proc NAME] [--stats | --callgraph]`."]
     Mir(crate::mir_export::Args),
     #[doc = "`build FILE|- ...` (`crate::build_cmd`)."]
@@ -191,7 +196,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
         "init" => return crate::init::parse(rest),
         "diff" => return diff::parse(rest),
         "-h" | "--help" | "help" if rest.is_empty() => return Ok(None),
-        "check" | "lint" | "doc" | "test" if matches!(rest, [flag] if flag == "--help" || flag == "-h") =>
+        "check" | "lint" | "doc" | "test" | "editions" | "targets" if matches!(rest, [flag] if flag == "--help" || flag == "-h") =>
         {
             return Ok(None);
         }
@@ -200,6 +205,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
         "bindgen" => return crate::bindgen::args::parse(rest).map(|c| Some(Cmd::Bindgen(c))),
         "laws" => return listing(cmd, rest).map(|json| Some(Cmd::Laws { json })),
         "editions" => return listing(cmd, rest).map(|json| Some(Cmd::Editions { json })),
+        "targets" => return listing(cmd, rest).map(|json| Some(Cmd::Targets { json })),
         "doctor" => return doctor::parse(rest).map(|args| args.map(Cmd::Doctor)),
         "completions" => return completions::parse(rest).map(|c| Some(Cmd::Completions(c))),
         "man" => return man::parse(rest).map(|c| Some(Cmd::Man(c))),

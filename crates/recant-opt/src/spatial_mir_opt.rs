@@ -28,6 +28,7 @@ pub use crate::spatial_opt::Objective;
 use crate::spatial_opt::{Partition, buffer::BufferSizing};
 use recant_mir::spatial::{ChannelId, RegionId, SpatialError, SpatialProgram, SpatialState};
 pub use report::{SpatialMirReport, SpatialMirRow};
+pub(crate) use rewrite::fixed_placement;
 pub use rewrite::optimize_spatial_program;
 pub use verify::{RewriteProof, prove_tight_liveness, verify_rewrite_equivalence};
 

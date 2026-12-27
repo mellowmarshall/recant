@@ -184,3 +184,12 @@ pub fn optimize_spatial_program(
         channels: work.channels,
     })
 }
+
+/// Price the declared clocks and links without searching or resizing them.
+pub(crate) fn fixed_placement(p: &SpatialProgram) -> Result<Partition, Error> {
+    wf::check(p)?;
+    let work = Work::extract(p)?;
+    Prices::measure(p)?
+        .solve(p, &work, Objective::MinEnergy, true)
+        .map(|(placement, _)| placement)
+}

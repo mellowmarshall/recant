@@ -487,3 +487,36 @@ input samples are public because the static audit finds a branch dependency
 for secret `x0r`. The null and division probes separately check both stop
 reasons and full stopped stores in each direction. These finite checks
 cover the supplied inputs.
+
+## Edition 2028 spatial rewrites
+
+`spatial_rewrite::rewrite_spatial_program` takes a finite spatial MIR DAG
+and a `SpatialOptConfig`. Supply the concrete input in `initial` or use
+the zero state. Run the returned `placement.optimized` from the returned
+`initial`. The original guards must succeed before rewriting. Recheck
+new inputs against the original program because a widened link no longer
+enforces the individual lane widths.
+
+The first pass folds adjacent adds and rotations and cancels register XORs
+and swaps within a trace. Every channel operation is a barrier. A relay
+can disappear only if it has exactly two incident FIFOs, both empty, and
+its entire register file starts and ends at zero. Each receive must be
+immediately followed by a send of that register. The output FIFO keeps
+its ID so a downstream commit still reports the original channel.
+
+On SerDes, WDM and hybrid bonds, the optimizer tries complete groups of
+two 16-bit or four 8-bit transfers. The first lane occupies the least
+significant bits. The inverse codec restores the lanes without additional
+registers. A symbolic test checks every bit for all 2³² possible frames.
+Packing requires a strict improvement on the link and across the batch,
+including the codec and the placement search. The current MIR cost model
+charges by bit, so link energy ties preclude packing under `MinEnergy`.
+Under `MinEdp`, removing flights can pay for packing when adjacent codecs
+cancel. The optimizer considers streams in declaration order and reruns
+exact placement and FIFO sizing for candidates that improve the link.
+
+The execution proof compares preserved registers, queues, logical streams
+and commit receipts, then checks all sixteen schedule pairs for restoration
+or refusal at the same horizon. The `spatial_rewrite` example writes JSON
+and Markdown reports for both objectives and FIFO modes. Their energy and
+delay estimates are **[I] UNCALIBRATED**.

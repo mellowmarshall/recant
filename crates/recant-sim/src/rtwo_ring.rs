@@ -1,15 +1,17 @@
-//! `[I]` UNCALIBRATED differential rotary traveling-wave oscillator (RTWO).
-//!
-//! The Möbius crossover inverts the voltage after one half-lap. The
-//! passive Floquet mode gives the required sustaining gain. An ideal
-//! distributed sustainer replaces this loss uniformly along the line,
-//! preserving phase and the periodic part of the mode. Both passive and
-//! sustained magnitudes are reported relative to tap zero. Energy and
-//! dissipation use the sustained mode over one half-lap.
+#![doc = r#"`[I]` UNCALIBRATED differential rotary traveling-wave oscillator (RTWO).
+
+The Möbius crossover inverts the voltage after one half-lap. The
+passive Floquet mode gives the required sustaining gain. An ideal
+distributed sustainer replaces this loss uniformly along the line,
+preserving phase and the periodic part of the mode. Both passive and
+sustained magnitudes are reported relative to tap zero. Energy and
+dissipation use the sustained mode over one half-lap."#]
 
 mod matrix;
 mod ohmic;
+mod sensitivity;
 mod solve;
+pub(crate) use sensitivity::inverse_q_slope;
 
 use crate::photonic::Complex;
 use crate::presets_asap7::INVX1_INPUT_F;

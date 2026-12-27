@@ -184,9 +184,11 @@ impl Default for SpatialConfig {
 }
 
 impl SpatialConfig {
+    pub(crate) const COPPER_PER_K: f64 = 0.00393;
+
     /// Linear copper resistivity relative to the trim point.
-    pub(super) fn copper(&self, t_c: f64) -> f64 {
-        1.0 + 0.00393 * (t_c - self.t_ref_c)
+    pub(crate) fn copper(&self, t_c: f64) -> f64 {
+        1.0 + Self::COPPER_PER_K * (t_c - self.t_ref_c)
     }
 }
 
@@ -201,11 +203,11 @@ pub struct SpatialSimTopology {
     pub config: SpatialConfig,
 }
 
-pub(super) fn positive(x: f64) -> bool {
+pub(crate) fn positive(x: f64) -> bool {
     x.is_normal() && x > 0.0
 }
 
-pub(super) fn temperature(t: f64) -> bool {
+pub(crate) fn temperature(t: f64) -> bool {
     t.is_finite() && t > -273.15
 }
 

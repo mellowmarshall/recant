@@ -1,4 +1,4 @@
-//! Consolidated integration tests for `recant-sim`.
+#![doc = r#"Consolidated integration tests for `recant-sim`."#]
 
 mod co_sim_3d;
 mod co_sim_3d_report;
@@ -13,6 +13,7 @@ mod rtwo_ohmic;
 mod rtwo_ring;
 mod rtwo_wdm_report;
 mod spatial_cosim;
+mod spatial_transient;
 mod stack_3d;
 mod tank_transient;
 mod waveform_ballast;

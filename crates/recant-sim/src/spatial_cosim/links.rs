@@ -60,7 +60,7 @@ impl LinkBudget {
 }
 
 /// [I] UNCALIBRATED bends cost 0.02 dB each in addition to the mux.
-pub(super) fn wdm_config(link: &SpatialLinkChannel) -> WdmConfig {
+pub(crate) fn wdm_config(link: &SpatialLinkChannel) -> WdmConfig {
     let mut cfg = WdmConfig {
         num_channels: link.lanes as usize,
         bit_rate_hz: link.bit_rate() / f64::from(link.lanes),
@@ -94,6 +94,15 @@ fn rc(link: &SpatialLinkChannel, copper: f64) -> (f64, f64) {
     (delay, cap + load)
 }
 
+/// Each continuously tuned bank sees its own local junction. Use the
+/// right derivative of absolute detuning at fabrication trim.
+pub(crate) fn tracking(cfg: &WdmConfig, delta: f64) -> (f64, f64) {
+    (
+        0.5 * cfg.heater_power_w(delta.abs()).1,
+        0.5 * cfg.heater_power_w(1.0).1 * delta.signum(),
+    )
+}
+
 /// Every end whose native domain differs from the channel needs one bridge.
 /// Thermal tracking uses absolute excursion from a fixed fabrication trim,
 /// with half of the two-bank tuning coefficient at each local junction.
@@ -101,7 +110,7 @@ fn rc(link: &SpatialLinkChannel, copper: f64) -> (f64, f64) {
 /// The SerDes estimate uses a 1 mW launch and kTB matched noise at RX.
 /// The SNR threshold is the BER proxy. Wire and pad switching use a 1/4
 /// charging probability for independent equiprobable bits.
-pub(super) fn evaluate(
+pub(crate) fn evaluate(
     link: &SpatialLinkChannel,
     nodes: [&IslandNode; 2],
     temps: [f64; 2],
@@ -159,8 +168,7 @@ pub(super) fn evaluate(
             let electronics = [wdm.energy.e_mod_j_per_bit, wdm.energy.e_rx_j_per_bit];
             for i in 0..2 {
                 let delta = temps[i] - c.t_ref_c;
-                heaters_w[i] = 0.5 * cfg.heater_power_w(delta.abs()).1;
-                slopes[i] = 0.5 * cfg.heater_power_w(1.0).1 * delta.signum();
+                (heaters_w[i], slopes[i]) = tracking(&cfg, delta);
                 endpoint_w[i] += heaters_w[i] + f64::from(bridges[i]) * electronics[i] * bits;
             }
             Signal::Optical {

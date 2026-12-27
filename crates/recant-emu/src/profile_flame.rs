@@ -25,9 +25,9 @@ fn folded_path(path: &StackPath) -> String {
     out
 }
 
-fn markdown_path(path: &StackPath) -> String {
+pub(crate) fn markdown_text(text: &str) -> String {
     let mut out = String::new();
-    for ch in path.join(";").chars() {
+    for ch in text.chars() {
         match ch {
             c if c.is_control() => out.push(' '),
             '&' => out.push_str("&amp;"),
@@ -75,20 +75,23 @@ fn path_json(out: &mut String, path: &StackPath, row: &StackCounts) {
     out.push_str("}}");
 }
 
+pub(crate) fn folded<'a>(rows: impl IntoIterator<Item = (&'a StackPath, u128)>) -> String {
+    let mut lines = BTreeMap::<String, u128>::new();
+    for (path, value) in rows {
+        if value > 0 {
+            *lines.entry(folded_path(path)).or_default() += value;
+        }
+    }
+    let mut out = String::new();
+    for (path, count) in lines {
+        let _ = writeln!(out, "{path} {count}");
+    }
+    out
+}
+
 impl StackProfile {
     fn folded(&self, weight: impl Fn(&StackCounts) -> u128) -> String {
-        let mut lines = BTreeMap::<String, u128>::new();
-        for (path, row) in &self.paths {
-            let value = weight(row);
-            if value > 0 {
-                *lines.entry(folded_path(path)).or_default() += value;
-            }
-        }
-        let mut out = String::new();
-        for (path, count) in lines {
-            let _ = writeln!(out, "{path} {count}");
-        }
-        out
+        folded(self.paths.iter().map(|(path, row)| (path, weight(row))))
     }
 
     /// Lexically sorted nonzero self steps. Sanitized collisions are summed.
@@ -188,7 +191,7 @@ impl StackProfile {
                 let _ = writeln!(
                     out,
                     "| {} | {} | {} | {} | {} |",
-                    markdown_path(item.path),
+                    markdown_text(&item.path.join(";")),
                     row.self_steps,
                     row.inclusive_steps,
                     item.self_cost,

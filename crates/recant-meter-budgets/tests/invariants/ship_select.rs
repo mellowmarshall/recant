@@ -26,13 +26,16 @@ fn discover_ship_test_modules() -> Vec<String> {
 import sys, unittest
 loader = unittest.TestLoader()
 suite = loader.discover('scripts/ship', pattern='test_*.py')
+if loader.errors:
+    sys.stderr.write('\\n'.join(loader.errors) + '\\n')
+    sys.exit(1)
 mods = set()
 def walk(s):
     for item in s:
         if isinstance(item, unittest.TestSuite):
             walk(item)
         else:
-            mods.add(item.__class__.__module__.split('.', 1)[0])
+            mods.add(item.__class__.__module__)
 walk(suite)
 for m in sorted(mods):
     print(m)
@@ -95,7 +98,8 @@ fn ship_ci_selector_unit_tests_pass() {
     }
 
     let mut failures = Vec::new();
-    for (module, mut child, log_path) in guard.children.drain(..) {
+    guard.children.reverse();
+    while let Some((module, mut child, log_path)) = guard.children.pop() {
         let status = child.wait().expect("wait for scripts/ship unit test");
         if !status.success() {
             let output = fs::read_to_string(&log_path).unwrap_or_default();

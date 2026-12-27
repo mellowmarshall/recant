@@ -208,6 +208,7 @@ class ParBuildTests(unittest.TestCase):
         self.assertEqual(test_weights.infer_tier(["--ignored", "--skip", "::tier2_", "--skip", "::audit_"]), "tier3")
         self.assertEqual(test_weights.infer_tier(["--ignored", "--skip=::tier2_"]), "tier3")
         self.assertEqual(test_weights.infer_tier(["--ignored", "--logfile", "/tmp/tier2_.log"]), "tier3")
+        self.assertEqual(test_weights.infer_tier(["--ignored", "--report-time", "tier2_"]), "tier2")
 
         # Invariants start first (including when explicitly selected) and cli_selfhost stays unchunked.
         self.assertEqual(par_plan.PRIORITY["recant-meter-budgets::invariants"], 0)

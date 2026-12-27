@@ -64,7 +64,7 @@ def list_ignored_tests(entry: dict[str, object]) -> set[str]:
     except OSError:
         cache_key = None
     if cache_key is not None and cache_key in _IGNORED_CACHE:
-        return _IGNORED_CACHE[cache_key]
+        return set(_IGNORED_CACHE[cache_key])
     cwd = Path(str(entry["cwd"]))
     env = os.environ.copy()
     env["CARGO_MANIFEST_DIR"] = str(cwd)
@@ -81,7 +81,7 @@ def list_ignored_tests(entry: dict[str, object]) -> set[str]:
     res = {line[:-6] for line in proc.stdout.splitlines() if line.endswith(": test")}
     if cache_key is not None:
         _IGNORED_CACHE[cache_key] = res
-    return res
+    return set(res)
 
 
 def shard_tests(

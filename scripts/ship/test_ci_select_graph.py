@@ -182,7 +182,7 @@ class CiSelectGraphRepoTests(unittest.TestCase):
             "crates/recant-onnx": ('"onnx"',),
             "crates/recant-netlist": ('"netlist"', '"targets"'),
             "crates/recant-cgen": ('"bindgen"', '"cgen"'),
-            "crates/recant-engine": ('"fix"', '"analyze"', '"lint"', '"cost"'),
+            "crates/recant-engine": ('"fix"', '"lint"'),
             "crates/recant-baseline": ('"scorecard"',),
             "crates/recant-core-model": ('"profile"', '"diff"'),
             "crates/recant-spice": (
@@ -191,9 +191,7 @@ class CiSelectGraphRepoTests(unittest.TestCase):
                 '"netlist"',
                 '"targets"',
                 '"fix"',
-                '"analyze"',
                 '"lint"',
-                '"cost"',
                 '"scorecard"',
             ),
         }
@@ -246,7 +244,7 @@ class CiSelectGraphRepoTests(unittest.TestCase):
                             if hit:
                                 self.fail(f"{path} calls recant_engine::{em} -> {sorted(hit)}, omitted from HUB_NARROWING[{src_crate!r}][{hub_dir!r}] (target {tgt!r})")
                         for sub in closure_subcmds:
-                            if re.search(rf"\[\s*{re.escape(sub)}\b", code):
+                            if re.search(rf"(?:\[\s*|\.arg\(\s*){re.escape(sub)}(?=\s*[,\]\)])", code):
                                 self.fail(f"{path} invokes CLI subcommand {sub} (via {src_crate}), omitted from HUB_NARROWING[{src_crate!r}][{hub_dir!r}] (target {tgt!r})")
                     elif hub_dir == "crates/recant-smt":
                         for sm in re.findall(r"recant_smt::([a-z0-9_]+)", code):

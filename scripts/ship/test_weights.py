@@ -227,7 +227,8 @@ _LIBTEST_VALUE_FLAGS: frozenset[str] = frozenset({
     "--format",
     "--color",
     "--logfile",
-    "--report-time",
+    "--shuffle-seed",
+    "-Z",
 })
 
 

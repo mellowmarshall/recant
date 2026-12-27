@@ -146,7 +146,7 @@ pub struct StackSymmetry {
 
 /// The compiler names boundaries pN_entry / pN_exit. The handwritten
 /// examples also use f / fexit. Explicit spans take precedence.
-fn program_config(program: &Program, config: &ProfileConfig) -> ProfileConfig {
+pub(crate) fn program_config(program: &Program, config: &ProfileConfig) -> ProfileConfig {
     if !config.proc_spans.is_empty() {
         return config.clone();
     }

@@ -42,6 +42,7 @@ mod profile_flame_svg;
 mod profile_format;
 pub mod profile_stack;
 mod profile_symmetry;
+pub mod spatial_cluster;
 pub mod step;
 mod step_fast;
 mod step_slow;

@@ -116,41 +116,15 @@ impl StackProfile {
     /// all models, even when a label is too narrow to fit.
     pub fn to_flamegraph_svg(&self, arch: ArchKind) -> String {
         let rows = display_rows(self);
-        let levels = rows.keys().map(Vec::len).max().unwrap_or(1);
-        let height = HEADER + levels * PITCH + MARGIN;
         let total = arch.cost(&self.root().inclusive_opcodes);
-        let mut out = format!(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {WIDTH} {height}" width="{WIDTH}" height="{height}">
-<g font-family="monospace" font-size="13" fill="#182334">
-<text x="{MARGIN}" y="23" font-size="17" font-weight="bold">{} &#183; {} steps &#183; {total} cost units</text>
-<text x="{MARGIN}" y="44">[I] UNCALIBRATED &#183; width by inclusive cost &#183; callers below callees</text>
-"##,
+        render_svg(
+            &rows,
             arch.name(),
-            self.total_steps
-        );
-        if total == 0 {
-            let message = if self.total_steps == 0 {
-                "No completed steps"
-            } else {
-                "No active cost"
-            };
-            let _ = writeln!(out, r#"<text x="{MARGIN}" y="78">{message}</text>"#);
-        } else {
-            let scale = (WIDTH - 2 * MARGIN) as f64 / total as f64;
-            let mut next = vec![0u128; levels + 1];
-            for (path, row) in rows.iter() {
-                let depth = path.len() - 1;
-                let cost = arch.cost(&row.inclusive_opcodes);
-                let start = next[depth];
-                next[depth] += cost;
-                next[depth + 1] = start;
-                let x = MARGIN as f64 + start as f64 * scale;
-                let y = HEADER + (levels - path.len()) * PITCH;
-                let width = cost as f64 * scale;
-                let name = path.last().unwrap();
-                let fill = color(name, arch);
-                out.push_str("<g><title>stack_path=");
-                xml(&mut out, &path.join(";"));
+            "callers below callees",
+            self.total_steps,
+            total,
+            |row| (arch.cost(&row.inclusive_opcodes), arch),
+            |out, row, cost| {
                 let _ = write!(
                     out,
                     " | inclusive_steps={} | self_steps={} | {:.2}% of total steps | {:.2}% of total cost",
@@ -167,15 +141,64 @@ impl StackProfile {
                         model.cost(&row.inclusive_opcodes)
                     );
                 }
-                let _ = write!(
-                    out,
-                    r##"</title><rect x="{x:.3}" y="{y}" width="{width:.6}" height="23" fill="{fill}" stroke="#fff" stroke-width="0.5"/>"##
-                );
-                label(&mut out, name, x, y, width);
-                out.push_str("</g>\n");
-            }
-        }
-        out.push_str("</g>\n</svg>\n");
-        out
+            },
+        )
     }
+}
+
+/// Lay out a sorted, prefix-closed forest. All data-dependent labels pass
+/// through the same XML encoder. Detail writers supply numeric fields.
+pub(crate) fn render_svg<T>(
+    rows: &BTreeMap<StackPath, T>,
+    title: &'static str,
+    hierarchy: &'static str,
+    steps: u64,
+    total: u128,
+    style: impl Fn(&T) -> (u128, ArchKind),
+    detail: impl Fn(&mut String, &T, u128),
+) -> String {
+    let levels = rows.keys().map(Vec::len).max().unwrap_or(1);
+    let height = HEADER + levels * PITCH + MARGIN;
+    let mut out = format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {WIDTH} {height}" width="{WIDTH}" height="{height}">
+<g font-family="monospace" font-size="13" fill="#182334">
+<text x="{MARGIN}" y="23" font-size="17" font-weight="bold">{} &#183; {} steps &#183; {total} cost units</text>
+<text x="{MARGIN}" y="44">[I] UNCALIBRATED &#183; width by inclusive cost &#183; {hierarchy}</text>
+"##,
+        title, steps
+    );
+    if total == 0 {
+        let message = if steps == 0 {
+            "No completed steps"
+        } else {
+            "No active cost"
+        };
+        let _ = writeln!(out, r#"<text x="{MARGIN}" y="78">{message}</text>"#);
+    } else {
+        let scale = (WIDTH - 2 * MARGIN) as f64 / total as f64;
+        let mut next = vec![0u128; levels + 1];
+        for (path, row) in rows.iter() {
+            let depth = path.len() - 1;
+            let (cost, arch) = style(row);
+            let start = next[depth];
+            next[depth] += cost;
+            next[depth + 1] = start;
+            let x = MARGIN as f64 + start as f64 * scale;
+            let y = HEADER + (levels - path.len()) * PITCH;
+            let width = cost as f64 * scale;
+            let name = path.last().unwrap();
+            let fill = color(name, arch);
+            out.push_str("<g><title>stack_path=");
+            xml(&mut out, &path.join(";"));
+            detail(&mut out, row, cost);
+            let _ = write!(
+                out,
+                r##"</title><rect x="{x:.3}" y="{y}" width="{width:.6}" height="23" fill="{fill}" stroke="#fff" stroke-width="0.5"/>"##
+            );
+            label(&mut out, name, x, y, width);
+            out.push_str("</g>\n");
+        }
+    }
+    out.push_str("</g>\n</svg>\n");
+    out
 }

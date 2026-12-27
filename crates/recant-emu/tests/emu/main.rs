@@ -45,6 +45,7 @@ mod profile;
 mod profile_flame;
 mod profile_stack;
 mod programs;
+mod spatial_cluster;
 mod spec_examples;
 mod step_fast;
 mod trace_diff;

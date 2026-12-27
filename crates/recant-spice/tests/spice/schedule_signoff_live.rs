@@ -153,7 +153,7 @@ fn live_ngspice_confirms_phase_balanced_beats_unbalanced_across_all_four_benchma
 }
 
 #[test]
-#[ignore = "needs ngspice 45.2"]
+#[ignore = "needs the ASAP7 SPICE tools (scripts/spice/setup.sh)"]
 fn live_measurements_reject_corrupt_telemetry_and_unsettled_runs() {
     let tools = locate_ngspice().expect("ngspice");
     let bench = multi_island_hybrid_bond();
@@ -183,7 +183,7 @@ fn live_measurements_reject_corrupt_telemetry_and_unsettled_runs() {
 }
 
 #[test]
-#[ignore = "needs ngspice 45.2"]
+#[ignore = "needs the ASAP7 SPICE tools (scripts/spice/setup.sh)"]
 fn live_identical_islands_still_dissipate_energy_charging_the_bridge_midpoint() {
     let tools = locate_ngspice().expect("ngspice");
     let mut bench = multi_island_hybrid_bond();
@@ -206,7 +206,7 @@ fn live_identical_islands_still_dissipate_energy_charging_the_bridge_midpoint() 
 }
 
 #[test]
-#[ignore = "needs ngspice 45.2"]
+#[ignore = "needs the ASAP7 SPICE tools (scripts/spice/setup.sh)"]
 fn live_markdown_shows_signed_deltas_when_the_candidate_regresses() {
     let tools = locate_ngspice().expect("ngspice");
     let mut bench = ripple_carry_adder_2lal();

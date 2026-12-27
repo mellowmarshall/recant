@@ -65,6 +65,7 @@ pub mod report_tables;
 pub mod schedule;
 mod schedule_chain;
 pub mod signoff;
+pub mod spatial_bridge;
 pub mod spice_harness;
 pub mod structural;
 pub mod testbench;

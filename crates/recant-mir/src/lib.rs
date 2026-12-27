@@ -19,6 +19,7 @@ pub mod print;
 pub mod regions;
 mod report_json;
 pub mod spatial;
+pub mod spatial_ast;
 pub mod target;
 mod target_models;
 pub mod wf;

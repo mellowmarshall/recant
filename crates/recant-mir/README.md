@@ -10,6 +10,8 @@ crate root includes it).
 |---|---|
 | `ir` | The data structures |
 | `lower` | Lowering from the recant-syntax AST |
+| [`spatial_ast`] | Edition 2028 regions and typed channels from the checked AST |
+| [`spatial`] | Bounded FIFO execution, inversion, scheduling and analytical link costs |
 | `wf`, `regions` | The well-formedness check |
 | `charge` | Value lifetimes and charge states (live, clean) |
 | `park` | The park-flag check: no run stops with `SParked` (#350) |

@@ -19,7 +19,7 @@ pub(crate) fn emitted(file: &Path) -> Option<String> {
     emitted_with(stage1(Main::Emit), file)
 }
 
-fn emitted_with(s1: &Stage1, file: &Path) -> Option<String> {
+pub(crate) fn emitted_with(s1: &Stage1, file: &Path) -> Option<String> {
     let o = run(s1, file);
     if o.status.code() == Some(0) {
         assert!(

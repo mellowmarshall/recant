@@ -3,21 +3,21 @@
 //! backward compatibility.
 
 use crate::cgen_helpers::{padded, width};
-use crate::selfhost::root;
+use crate::selfhost::{Main, Stage1, root, stage1};
 use crate::selfhost_consts::rust_run;
-use crate::selfhost_emit::{emitted, exec, native};
-use crate::selfhost_impl::run_parity;
+use crate::selfhost_emit::{emitted_with, exec, native};
+use crate::selfhost_impl::{run_parity, run_parity_with};
 use crate::support::{Temp, csv, recant};
 use recant_ast::runs::{IoRun, Outcome, runs_with_io};
 use recant_cli::exit::Exit;
 
-fn check_spec_file(rel: &str) {
+fn check_spec_file(s1: &Stage1, rel: &str) {
     let path = root().join(rel);
     let src = std::fs::read_to_string(&path).expect("read spec");
     let chk = recant(&["check".as_ref(), "--zero-burn".as_ref(), path.as_os_str()]);
     assert_eq!(chk.code, Exit::Ok, "{rel}: {}", chk.err);
 
-    let part = emitted(&path).unwrap_or_else(|| panic!("stage 1 refused {rel}"));
+    let part = emitted_with(s1, &path).unwrap_or_else(|| panic!("stage 1 refused {rel}"));
     let n = native(&part);
     let w = width(&part);
     let io = runs_with_io(&src).expect("run lines");
@@ -64,12 +64,12 @@ fn check_spec_file(rel: &str) {
     }
 }
 
-fn check_horizon_run(src: &str, init: &[u32]) {
+fn check_horizon_run(s1: &Stage1, src: &str, init: &[u32]) {
     let f = Temp::with("ed2028_horizon.rc", src);
     let path = f.path().to_str().expect("path");
     let chk = recant(&["check", "--zero-burn", path]);
     assert_eq!(chk.code, Exit::Ok, "{src}\n{}", chk.err);
-    let part = emitted(f.path()).unwrap_or_else(|| panic!("stage 1 refused:\n{src}"));
+    let part = emitted_with(s1, f.path()).unwrap_or_else(|| panic!("stage 1 refused:\n{src}"));
     let w = width(&part);
     let n = native(&part);
     let mut store = init.to_vec();
@@ -92,19 +92,29 @@ fn check_horizon_run(src: &str, init: &[u32]) {
 }
 
 #[test]
-fn ed2028_specs_match_rust_forward_backward_stops_and_zero_burn() {
+#[ignore = "tier2"]
+fn tier2_ed2028_spatial_parity() {
+    let _budget = recant_meter_budgets::budget!();
+    let s1 = stage1(Main::Emit);
+    ed2028_specs_match_rust_forward_backward_stops_and_zero_burn(s1);
+    ed2028_all_scalar_types_and_wide_commits_match_rust(s1);
+    ed2028_indexed_slice_and_recant_transfers_match_rust(s1);
+    ed2028_shadowing_methods_generics_and_receipts_match_rust(s1);
+    ed2028_large_balanced_loop_and_simd_match_rust(s1);
+}
+
+fn ed2028_specs_match_rust_forward_backward_stops_and_zero_burn(s1: &Stage1) {
     for rel in [
         "spec/lang/ed2028/pipeline_2stage.rc",
         "spec/lang/ed2028/fft_islands.rc",
         "spec/lang/ed2028/hetero_links.rc",
         "spec/lang/ed2028/commit_horizon.rc",
     ] {
-        check_spec_file(rel);
+        check_spec_file(s1, rel);
     }
 }
 
-#[test]
-fn ed2028_all_scalar_types_and_wide_commits_match_rust() {
+fn ed2028_all_scalar_types_and_wide_commits_match_rust(s1: &Stage1) {
     let all_types = r#"edition "2028"
 region A {
     b: bool
@@ -157,7 +167,8 @@ channel cq16: Stream<q16, 1> from A to B
 channel cq32: Stream<q32, 1> from A to B
 fn main() { cant A::emit(); cant B::take() }
 "#;
-    run_parity(
+    run_parity_with(
+        s1,
         all_types,
         14,
         &[(
@@ -195,13 +206,13 @@ channel cq: Stream<q32, 2> from Src to Sink
 fn main() needs [Horizon] { cant Src::emit(); cant Sink::flush() }
 "#;
     check_horizon_run(
+        s1,
         wide_commit,
         &[0x1122_3344, 0x5566_7788, 0x0001_0000, 0x0002_0000],
     );
 }
 
-#[test]
-fn ed2028_indexed_slice_and_recant_transfers_match_rust() {
+fn ed2028_indexed_slice_and_recant_transfers_match_rust(s1: &Stage1) {
     let indexed = r#"edition "2028"
 region A {
     xs: [u32; 3]
@@ -218,7 +229,7 @@ region B {
 channel q: Stream<u32, 4> from A to B
 fn main() { cant A::put(); cant B::take() }
 "#;
-    run_parity(indexed, 10, &[(&[], &[11, 22, 33, 0, 0, 0])]);
+    run_parity_with(s1, indexed, 10, &[(&[], &[11, 22, 33, 0, 0, 0])]);
 
     let sliced = r#"edition "2028"
 region A {
@@ -233,7 +244,7 @@ region B { y: u32; fn take() { recv q, y } }
 channel q: Stream<u32, 2> from A to B
 fn main() { cant A::put(); cant B::take() }
 "#;
-    run_parity(sliced, 5, &[(&[], &[10, 20, 30])]);
+    run_parity_with(s1, sliced, 5, &[(&[], &[10, 20, 30])]);
 
     let recanted = r#"edition "2028"
 region A { x: u32; fn put() { send q, x } }
@@ -246,11 +257,10 @@ fn main() {
     recant A::put()
 }
 "#;
-    run_parity(recanted, 2, &[(&[77, 0], &[])]);
+    run_parity_with(s1, recanted, 2, &[(&[77, 0], &[])]);
 }
 
-#[test]
-fn ed2028_shadowing_methods_generics_and_receipts_match_rust() {
+fn ed2028_shadowing_methods_generics_and_receipts_match_rust(s1: &Stage1) {
     let with_shadow = r#"edition "2028"
 region A {
     x: u32
@@ -264,7 +274,7 @@ region B { y: u32; fn take() { recv q, y } }
 channel q: Stream<u32, 1> from A to B
 fn main() { cant A::put(); cant B::take() }
 "#;
-    run_parity(with_shadow, 1, &[(&[99, 0, 0], &[])]);
+    run_parity_with(s1, with_shadow, 1, &[(&[99, 0, 0], &[])]);
 
     let match_shadow = r#"edition "2028"
 enum Value { One(u32), Pair { x: u32, z: u32 } }
@@ -283,7 +293,7 @@ region B {
 }
 fn main() { cant A::send_one(); cant B::take() }
 "#;
-    run_parity(match_shadow, 4, &[(&[12, 0, 5, 0, 0], &[])]);
+    run_parity_with(s1, match_shadow, 4, &[(&[12, 0, 5, 0, 0], &[])]);
 
     let const_shadow = r#"edition "2028"
 const k = 4
@@ -305,7 +315,7 @@ region B {
 channel q: Stream<u32, 1> from A to B
 fn main() { cant A::put(); cant B::take() }
 "#;
-    run_parity(const_shadow, 1, &[(&[100, 200, 1, 0], &[])]);
+    run_parity_with(s1, const_shadow, 1, &[(&[100, 200, 1, 0], &[])]);
 
     let receipts = r#"edition "2028"
 struct Runner { value: u32 }
@@ -323,11 +333,10 @@ region B { fn flush() needs(Horizon) { commit q } }
 channel q: Stream<u32, 1> from A to B
 fn main() needs(Horizon) { cant r.step(); cant r.step(); cant r.step() }
 "#;
-    check_horizon_run(receipts, &[]);
+    check_horizon_run(s1, receipts, &[]);
 }
 
-#[test]
-fn ed2028_large_balanced_loop_and_simd_match_rust() {
+fn ed2028_large_balanced_loop_and_simd_match_rust(s1: &Stage1) {
     let big_loop = r#"edition "2028"
 flag: u32
 region A { x: u32; fn put() { x += 1; send q, x } }
@@ -342,7 +351,7 @@ fn main() {
     }
 }
 "#;
-    run_parity(big_loop, 1, &[(&[0, 11, 0], &[])]);
+    run_parity_with(s1, big_loop, 1, &[(&[0, 11, 0], &[])]);
 
     let with_simd = r#"edition "2028"
 v: simd<u32, 4>
@@ -360,7 +369,7 @@ region B {
 channel q: Stream<q16, 2> from A to B
 fn main() { cant A::put(); cant B::take() }
 "#;
-    run_parity(with_simd, 6, &[(&[65536, 0], &[1, 2, 3, 4])]);
+    run_parity_with(s1, with_simd, 6, &[(&[65536, 0], &[1, 2, 3, 4])]);
 }
 
 #[test]

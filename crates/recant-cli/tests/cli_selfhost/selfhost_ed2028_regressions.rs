@@ -1,8 +1,10 @@
 use crate::selfhost_ed2028_neg::SIMPLE;
+#[cfg(feature = "opt-in")]
 use crate::selfhost_impl::run_parity;
 use crate::selfhost_params::refused_at;
 use crate::support::{Temp, recant};
 use recant_cli::exit::Exit;
+#[cfg(feature = "opt-in")]
 use std::fmt::Write;
 
 fn check_limit(src: &str, at: usize) {
@@ -12,14 +14,18 @@ fn check_limit(src: &str, at: usize) {
     assert_eq!(refused_at(src), Some(at));
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn spatial_scratch_compiles_four_thousand_updates_and_refuses_exhaustion() {
     let updates = |n| SIMPLE.replace("send q, x", &("x += 1; ".repeat(n) + "send q, x"));
     run_parity(&updates(4000), 1, &[(&[7], &[])]);
     check_limit(&updates(16000), 0);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn spatial_module_tables_refuse_the_first_unrecorded_name() {
     for (prefix, suffix) in [
         ("", ": u32"),
@@ -41,7 +47,9 @@ fn spatial_module_tables_refuse_the_first_unrecorded_name() {
     check_limit(&src, src.find("extra").unwrap());
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn spatial_parameters_and_secret_locals_refuse_overflow() {
     let params = (0..129)
         .map(|i| format!("p{i}: u32"))
@@ -58,7 +66,9 @@ fn spatial_parameters_and_secret_locals_refuse_overflow() {
     check_limit(&src, src.find("h: u32").unwrap() + 511 * local.len());
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn const_argument_storage_is_bounded_across_endpoints() {
     let params = (0..410)
         .map(|i| format!("const N{i}: u32"))

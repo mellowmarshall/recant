@@ -1,4 +1,5 @@
 use crate::cgen_helpers::width;
+use crate::selfhost::Stage1;
 #[cfg(feature = "opt-in")]
 use crate::selfhost::root;
 #[cfg(feature = "opt-in")]
@@ -6,7 +7,7 @@ use crate::selfhost_budget::refused_at_hash;
 #[cfg(feature = "opt-in")]
 use crate::selfhost_cgen::{accept_all, refuse_all};
 use crate::selfhost_consts::rust_run;
-use crate::selfhost_emit::{emitted, exec, native};
+use crate::selfhost_emit::{emitted, emitted_with, exec, native};
 #[cfg(feature = "opt-in")]
 use crate::selfhost_params::{first_diagnostic, refused_at};
 use crate::support::{Temp, csv, recant};
@@ -39,11 +40,23 @@ fn c_nvars(c: &str) -> usize {
 }
 
 pub(crate) fn run_parity(src: &str, mem: usize, stores: &[(&[u32], &[u32])]) {
+    run_parity_core(None, src, mem, stores);
+}
+
+pub(crate) fn run_parity_with(s1: &Stage1, src: &str, mem: usize, stores: &[(&[u32], &[u32])]) {
+    run_parity_core(Some(s1), src, mem, stores);
+}
+
+fn run_parity_core(s1: Option<&Stage1>, src: &str, mem: usize, stores: &[(&[u32], &[u32])]) {
     let f = Temp::with("selfhost_impl.rc", src);
     let chk = recant(&["check".as_ref(), f.path().as_os_str()]);
     assert_eq!(chk.code, Exit::Ok, "{src}\n{}", chk.err);
     let want_nvars = mir_nvars(f.path());
-    let part = emitted(f.path()).unwrap_or_else(|| panic!("stage 1 refused:\n{src}"));
+    let part = match s1 {
+        Some(s1) => emitted_with(s1, f.path()),
+        None => emitted(f.path()),
+    }
+    .unwrap_or_else(|| panic!("stage 1 refused:\n{src}"));
     assert_eq!(c_nvars(&part), want_nvars, "RC_NVARS mismatch:\n{src}");
     assert_eq!(width(&part), want_nvars + mem, "memory mismatch:\n{src}");
     let n = native(&part);

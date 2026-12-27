@@ -32,13 +32,20 @@ rejection(net.run_forward, 1, None)
 rejection(net.run_forward, 6, [1 << 32])
 rejection(net.run_forward, 6, [-1])
 assert net._runs["forward"](None, ctypes.byref(net.Telemetry())) == 1
-if meta["register_count"]:
+registers = [0] * meta["register_count"]
+if registers:
     rejection(net.run_forward, 2, [])
+    for value in (True, False):
+        rejection(net.run_forward, 6, [value, *registers[1:]])
 if meta["channel_count"]:
-    registers = [0] * meta["register_count"]
-    rejection(net.run_forward, 2, registers, [], [0] * meta["channel_count"])
-    rejection(net.run_forward, 2, registers, [0] * meta["queue_capacity"], [])
-    rejection(net.run_forward, 2, registers, [0] * meta["queue_capacity"], [-1])
+    queues = [0] * meta["queue_capacity"]
+    lengths = [0] * meta["channel_count"]
+    rejection(net.run_forward, 2, registers, [], lengths)
+    rejection(net.run_forward, 2, registers, queues, [])
+    rejection(net.run_forward, 2, registers, queues, [-1])
+    for value in (True, False):
+        rejection(net.run_forward, 2, registers, queues, [value, *lengths[1:]])
+        rejection(net.run_forward, 6, registers, [value, *queues[1:]], [1, *lengths[1:]])
 
 
 def verify(case):

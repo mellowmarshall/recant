@@ -132,7 +132,7 @@ def _array(values, element, code):
         raise NullError(1)
     items = list(values)
     limit = 1 << (8 * c.sizeof(element))
-    if any(not isinstance(x, int) or x < 0 or x >= limit for x in items):
+    if any(isinstance(x, bool) or not isinstance(x, int) or x < 0 or x >= limit for x in items):
         raise _errors[code](code)
     return (element * len(items))(*items)
 

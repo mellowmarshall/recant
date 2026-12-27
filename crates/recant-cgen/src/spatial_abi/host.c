@@ -13,7 +13,7 @@ const char *@_status_str(int status) {
 
 static @_status validate(const @_state *s, const @_telemetry *out, int inverse) {
     if (!s || !out) return @_ERR_NULL;
-    if (inverse && commit_limit) return @_ERR_COMMIT_IRREVERSIBLE;
+    if (inverse && commit_limit != 0) return @_ERR_COMMIT_IRREVERSIBLE;
     if ((metadata.register_count && !s->registers) ||
         (channel_count && (!s->lengths || !s->queues)) ||
         (commit_limit && !s->receipts)) return @_ERR_NULL;

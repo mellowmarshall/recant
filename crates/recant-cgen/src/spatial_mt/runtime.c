@@ -136,6 +136,7 @@ static const char *channel_error(const Channel *rings) {
    Joining the whole phase precedes reporting, reset and all inverse work. */
 static int execute_phase(Context *ctx, int backward, const size_t *order) {
     ctx->inverse = backward;
+    atomic_store(&ctx->abort_flag, OK);
     atomic_store(&ctx->started, 0);
     atomic_store(&ctx->inactive, 0);
     atomic_store(&ctx->wakeups, 0);

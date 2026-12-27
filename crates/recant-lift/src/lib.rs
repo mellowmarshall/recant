@@ -118,6 +118,7 @@ mod slice_field_i16_loop;
 mod slice_field_wide;
 mod slice_field_wide_guard;
 pub(crate) mod slice_ptr;
+pub mod spatial;
 pub mod store;
 mod store_loop;
 mod store_loop_index;

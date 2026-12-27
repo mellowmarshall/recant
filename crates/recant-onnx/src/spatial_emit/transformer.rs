@@ -3,7 +3,7 @@
 //! Only the updated pair crosses the next block boundary.
 
 use super::attention;
-use super::circuit::{Circuit, Island};
+use super::circuit::{Builder, Island};
 use super::kernels::{couple, tap};
 use crate::emit_linear::{folded_layer, layer_table};
 use crate::linear::LinearLayer;
@@ -138,7 +138,7 @@ fn add_branch(island: &mut Island, name: &str, x: &[String], delta: &[String]) {
     island.function(name, &body);
 }
 
-pub(super) fn build(c: &mut Circuit, net: &RevTransformer) -> Result<(), String> {
+pub(crate) fn build(c: &mut impl Builder, net: &RevTransformer) -> Result<(), String> {
     let n = net.tokens * net.width;
     let mut prev = c.island("Input").tensor("x", 2 * n);
     for (i, block) in net.blocks.iter().enumerate() {
@@ -185,7 +185,7 @@ pub(super) fn build(c: &mut Circuit, net: &RevTransformer) -> Result<(), String>
         c.route(&format!("residual{i}"), &pair, &prev)?;
 
         let _ = writeln!(
-            c.functions,
+            c.functions(),
             "
 fn branch_f{i}() {{
     cant {norm}::normalize()
@@ -206,7 +206,7 @@ fn branch_g{i}() {{
 }}"
         );
         let _ = writeln!(
-            c.main,
+            c.main(),
             "    cant route_streams{i}()
     cant branch_f{i}()
     cant route_residual{i}()

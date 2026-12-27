@@ -385,3 +385,17 @@ fn pisa_t_full_store_matches_rmir_in_both_directions() {
         assert_eq!(run(&end, Dir::Backward), start);
     }
 }
+
+#[test]
+fn partition_serialized_transformer() {
+    use recant_onnx::spatial_partition::{Network, Policy};
+    let model = proto::model(&crate::transformer::stack(2, INT8)).unwrap();
+    let net = rev_transformer::parse(&model).unwrap();
+    let network = Network::transformer(&net, &INPUT).unwrap();
+    let p = network.emit(6, Policy::default()).unwrap();
+    for x in [INPUT, WINDOW] {
+        let y = p.verify(&x).unwrap().output;
+        assert_eq!(y, rev_transformer::forward(&net, &x));
+        assert_eq!(rev_transformer::inverse(&net, &y), x);
+    }
+}

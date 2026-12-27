@@ -2,6 +2,10 @@
 
 pub(crate) fn summary(flag: &str) -> &'static str {
     match flag {
+        "--fabric" => "Override the link medium on all spatial channels",
+        "--pipeline" => "Select a spatial golden pipeline to report",
+        "--roundtrip" => "Verify that spatial execution restores the complete input store",
+        "--reverse" => "Run the inverse from the supplied spatial end store",
         "--max-events" => "Maximum retained debugger events (default 100000)",
         "--commands" => "Run debugger or REPL commands separated by semicolons or newlines",
         "--script" => "Read debugger or REPL commands from FILE, or - for stdin",

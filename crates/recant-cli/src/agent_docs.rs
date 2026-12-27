@@ -137,6 +137,7 @@ pub fn render_skill_md(repo_root: &Path) -> Result<String, String> {
     out.push_str("# Recant Agent Skill Reference\n\n");
     out.push_str("Machine-first reference for building, verifying, formatting, and reversibly debugging Recant (`.rc`) programs.\n\n");
     out.push_str(crate::agent_docs_ref::CAPABILITIES);
+    out.push_str(crate::agent_docs_ref::EDITION_2028_SPATIAL);
     out.push_str(EDITION_2027_SYNTAX);
     out.push('\n');
     out.push_str(DEBUG_RPC_SPEC);
@@ -199,7 +200,7 @@ pub fn render_skill_md(repo_root: &Path) -> Result<String, String> {
         let _ = writeln!(out, "| `{code}` | `{name}` | `{law}` |");
     }
 
-    out.push_str("\n## Recant Laws (L1-L12)\n\n| Law | Status | Name | Codes | Summary |\n|---|---|---|---|---|\n");
+    out.push_str("\n## Recant Laws (L1-L13)\n\n| Law | Status | Name | Codes | Summary |\n|---|---|---|---|---|\n");
     for law in LAWS {
         let codes: Vec<String> = law.codes.iter().map(|c| format!("`{}`", c.id())).collect();
         let code_cell = if codes.is_empty() {
@@ -254,9 +255,10 @@ pub fn render_llms_txt(repo_root: &Path) -> Result<String, String> {
     let mut out = String::with_capacity(16 * 1024);
     out.push_str("# Recant\n\n");
     out.push_str("> Reversible programming language, compiler, formal verifier, thermodynamic cost analyzer, and PISA-T toolchain.\n\n");
-    out.push_str("Generated deterministically by `recant-agent-docs` (`scripts/generate/all.sh`). Start new kernels with `edition \"2027\"`.\n\n");
+    out.push_str("Generated deterministically by `recant-agent-docs` (`scripts/generate/all.sh`). Start non-spatial kernels with `edition \"2027\"`.\n\n");
 
     out.push_str(crate::agent_docs_ref::CAPABILITIES);
+    out.push_str(crate::agent_docs_ref::EDITION_2028_SPATIAL);
     out.push_str("## Verification & Agent Loop\n\n");
     out.push_str("- `recant init DIR --agent`: scaffold an Edition 2027 project with `AGENTS.md`, `SKILL.md`, and starter tests.\n");
     out.push_str("- `recant doctor --agent --json`: verify toolchain binaries, stdlib, Z3, debug RPC, `recant fix`, and `SKILL.md`/`llms.txt` sync.\n");
@@ -358,7 +360,7 @@ pub fn render_llms_txt(repo_root: &Path) -> Result<String, String> {
     );
     out.push_str("- [spec/lang/DIAGNOSTICS.md](spec/lang/DIAGNOSTICS.md): Full diagnostic code reference with fix hints.\n");
     out.push_str(
-        "- [spec/lang/laws.json](spec/lang/laws.json): Machine-readable Recant laws L1-L12.\n",
+        "- [spec/lang/laws.json](spec/lang/laws.json): Machine-readable Recant laws L1-L13.\n",
     );
     out.push_str("- [spec/lang/grammar.ebnf](spec/lang/grammar.ebnf): Formal Recant grammar.\n");
     out.push_str("- [crates/recant-cli/README.md](crates/recant-cli/README.md): CLI driver architecture and schemas.\n");

@@ -318,6 +318,12 @@ pub const COMMANDS: &[CommandSpec] = &[
         flags: crate::bench::args::FLAGS,
     },
     CommandSpec {
+        name: "spatial",
+        summary: "Check, lower, run, emit C11 or benchmark Edition 2028 spatial programs",
+        choices: crate::spatial::args::ACTIONS,
+        flags: crate::spatial::args::FLAGS,
+    },
+    CommandSpec {
         name: "repl",
         summary: "Evaluate, define and run edition 2027 code forward and backward in a live scratchpad",
         choices: &[],
@@ -348,6 +354,8 @@ pub fn flags(cmd: &str) -> &'static [&'static str] {
 /// Return discrete value choices for a value-taking flag on `cmd`.
 pub fn flag_values(cmd: &str, flag: &str) -> &'static [&'static str] {
     match (cmd, flag) {
+        ("spatial", "--fabric") => crate::spatial::args::FABRICS,
+        ("spatial", "--pipeline") => crate::spatial::args::PIPELINES,
         ("check" | "lint", "--format") => &["human", "json", "sarif"],
         ("test", "--format") => &["human", "json", "sarif", "junit"],
         ("lint" | "fix", "--rule" | "--exclude") => &crate::lint::RULE_VALUES,

@@ -208,7 +208,7 @@ pub(crate) fn render_recant() -> String {
             .SH DESCRIPTION\n\
             .B recant\n\
             parses, checks, proves, compiles, executes, profiles, and analyzes Recant\n\
-            (.rc) reversible programs against the Recant laws L1\\-L12 and the PISA\\-T\n\
+            (.rc) reversible programs against the Recant laws L1\\-L13 and the PISA\\-T\n\
             reversible architecture.\n\
             .SH COMMANDS\n";
     for spec in COMMANDS {
@@ -217,6 +217,11 @@ pub(crate) fn render_recant() -> String {
             escape_roff(spec.name),
             escape_roff(spec.summary)
         );
+        if spec.name == "spatial" {
+            out += ".nf\n";
+            out += &escape_roff(crate::spatial::args::USAGE);
+            out += ".fi\n";
+        }
         if let Some((_, note)) = COMMAND_NOTES.iter().find(|(name, _)| *name == spec.name) {
             out += note;
         }

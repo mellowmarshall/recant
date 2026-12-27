@@ -158,6 +158,7 @@ mod self_and_slices;
 mod short_stores;
 mod slices;
 mod source_budgets;
+mod spatial_cmd;
 mod stdin_cache_guards;
 mod stdin_parity;
 mod strided_loops;

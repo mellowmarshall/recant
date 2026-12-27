@@ -164,6 +164,7 @@ mod scorecard_spec;
 pub mod scorecard_types;
 pub mod source_budget;
 mod source_entry;
+mod spatial;
 pub mod stages;
 mod target_arch;
 mod targets_cmd;
@@ -203,6 +204,7 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
         Cmd::Diff(c) => diff::command(&c),
         Cmd::Fuzz(c) => fuzz::command(&c),
         Cmd::Bench(c) => bench::command(&c),
+        Cmd::Spatial(c) => spatial::command(c),
         Cmd::Repl(c) => repl::command(&c),
         Cmd::Doctor(c) => args::doctor::command(c),
         Cmd::Bindgen(c) => bindgen::command(&c),

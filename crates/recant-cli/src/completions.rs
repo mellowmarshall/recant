@@ -176,6 +176,12 @@ fn bash_command(out: &mut String, spec: &CommandSpec) {
             all_flags.join(" ")
         );
     }
+    if spec.name == "spatial" {
+        *out += "      if [[ \"${COMP_WORDS[2]}\" == bench ]]; then return 0; fi\n";
+        *out += "      if (( COMP_CWORD > 2 )); then\n";
+        *out += &bash_paths("        ", 'f');
+        *out += "        return 0\n      fi\n";
+    }
     if !spec.choices.is_empty() {
         *out += &format!(
             "      COMPREPLY=($(compgen -W \"{}\" -- \"$cur\"))\n",
@@ -255,6 +261,9 @@ fn zsh_command(out: &mut String, spec: &CommandSpec) {
     } else if takes_files(spec.name) {
         *out += " \\\n            '*:file:_files'";
     }
+    if spec.name == "spatial" {
+        *out += " \\\n            '2:file:_files'";
+    }
     *out += "\n          ;;\n";
 }
 
@@ -275,6 +284,9 @@ fn fish() -> String {
         let cond = format!("__fish_seen_subcommand_from {}", spec.name);
         for choice in spec.choices {
             out += &format!("complete -c recant -f -n '{cond}' -a '{choice}'\n");
+        }
+        if spec.name == "spatial" {
+            out += "complete -c recant -F -n '__fish_seen_subcommand_from spatial; and __fish_seen_subcommand_from check mir run cgen'\n";
         }
         let no_files = spec.choices.is_empty() && !takes_files(spec.name);
         if no_files {

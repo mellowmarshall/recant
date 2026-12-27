@@ -338,7 +338,7 @@ mod parked;
 mod refusal;
 mod roofline;
 
-fn stack(layers: usize, ty: i32) -> Vec<u8> {
+pub(super) fn stack(layers: usize, ty: i32) -> Vec<u8> {
     let mut g = Graph::new();
     let src = if ty == FLOAT {
         g.op("QuantizeLinear", &["x", "a_s", "a_z"], "head", vec![])

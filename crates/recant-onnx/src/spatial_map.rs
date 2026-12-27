@@ -13,7 +13,7 @@ use crate::tcn_stream::TCN_RMIR_FUEL;
 use crate::tcn_watcher::{WatcherSpec, lower_watcher};
 use crate::transformer_parked::{TransformerParkPolicy, lower_transformer_parked};
 use compute::Work;
-use graph::Graph;
+pub(crate) use graph::Graph;
 use recant_mir::spatial::{LinkKind, SpatialProgram};
 use recant_mir::target::TargetArch;
 

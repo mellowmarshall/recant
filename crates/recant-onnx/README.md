@@ -427,6 +427,39 @@ Markdown comparisons for six cases and both default topology skeletons.
 cargo run -p recant-onnx --example spatial_ai_roofline -- output
 ```
 
+### Executable spatial source
+
+`spatial_emit::emit_tcn` and `spatial_emit::emit_transformer` use the
+same partition to generate standalone Edition 2028 programs. Each embeds
+its model parameters and executes the arithmetic in the regions.
+`Config` selects the mapping, FIFO depth in words and terminal commit.
+Tensors travel in bursts of at most that depth, one value per word.
+Depth must be positive, with at most 1,048,576 FIFO slots in total.
+
+`Program::source()` returns the checked source. Initialize the store to
+zero and place sign-extended bytes in `Program::input()` in NCL order for
+the TCN or token-major order for the transformer. The TCN retains its
+input and returns the winning class. The transformer moves both streams
+through the coupling blocks and clears each branch's temporary values.
+Its inverse reconstructs the original input from the final streams.
+
+`Program::verify` runs the lowered R-MIR in both directions with a limit
+of 50 million steps each. It compares the full store and output against
+the quantized reference and checks exact restoration. With `commit`
+enabled, it checks the output stream and receipts and requires reversal
+to stop at `SHorizon`.
+
+Generate the source files and JSON and Markdown evidence for both models,
+all four fabrics, depths 1, 2 and 4, and both output policies with
+
+```sh
+cargo run -p recant-onnx --example spatial_emit_report -- output
+```
+
+**[I] UNCALIBRATED** link energy and serial throughput use observed word
+counts and the R-MIR link profiles. The rate excludes compute and overlap.
+FIFO SRAM counts payload slots only.
+
 ## Tests
 
 `cargo test -p recant-onnx`:

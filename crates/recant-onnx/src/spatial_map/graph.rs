@@ -23,7 +23,7 @@ impl Stage {
     }
 }
 
-pub(super) struct Graph {
+pub(crate) struct Graph {
     mapping: Mapping,
     stages: Vec<Stage>,
     program: SpatialProgram,
@@ -172,14 +172,20 @@ impl Graph {
         Ok(g)
     }
 
-    pub fn finish(self, name: String, work: Work) -> Result<SpatialAiPlan, String> {
+    pub(crate) fn partition(self) -> Result<(Vec<Stage>, SpatialProgram), String> {
         check(&self.program, &self.stages)?;
+        Ok((self.stages, self.program))
+    }
+
+    pub(super) fn finish(self, name: String, work: Work) -> Result<SpatialAiPlan, String> {
+        let mapping = self.mapping;
+        let (stages, program) = self.partition()?;
         Ok(SpatialAiPlan {
             name,
             work,
-            mapping: self.mapping,
-            stages: self.stages,
-            program: self.program,
+            mapping,
+            stages,
+            program,
         })
     }
 }

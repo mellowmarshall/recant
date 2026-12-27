@@ -1,7 +1,9 @@
 use super::args::Args;
 use crate::{exit::Exit, stages::fail};
 use recant_mir::spatial::{SpatialProgram, SpatialState};
-use recant_opt::spatial_retime::{Error, Timing, minimum_capacities, optimize};
+use recant_opt::spatial_retime::{
+    Error, Optimization, Timing, measure, minimum_capacities, optimize, retime, verify,
+};
 use recant_syntax::render::string;
 use std::fmt::Write;
 
@@ -21,6 +23,26 @@ fn words(program: &SpatialProgram) -> usize {
     program.topology.channels.iter().map(|c| c.capacity).sum()
 }
 
+fn at_minimum(program: &SpatialProgram, initial: &SpatialState) -> Result<Optimization, Error> {
+    let sized = minimum_capacities(program, initial)?;
+    let minimum = sized
+        .topology
+        .channels
+        .iter()
+        .map(|c| (c.id, c.capacity))
+        .collect();
+    let optimized = retime(&sized, initial)?;
+    let after = measure(&optimized, initial)?;
+    let proof = verify(program, &optimized, initial)?;
+    Ok(Optimization {
+        minimum,
+        before: measure(program, initial)?,
+        after,
+        optimized,
+        proof,
+    })
+}
+
 fn timing(t: Timing) -> String {
     format!(
         r#"{{"makespan_ps":{},"send_stalls":{},"stalls":{}}}"#,
@@ -33,12 +55,13 @@ pub(super) fn render(
     initial: &SpatialState,
     args: &Args,
 ) -> Result<String, Exit> {
-    let budget = match args.budget {
-        Some(n) => n,
-        None => words(&minimum_capacities(program, initial).map_err(reject)?),
-    };
-    let result = optimize(program, initial, budget).map_err(reject)?;
+    let result = match args.budget {
+        Some(budget) => optimize(program, initial, budget),
+        None => at_minimum(program, initial),
+    }
+    .map_err(reject)?;
     let minimum: usize = result.minimum.values().sum();
+    let budget = args.budget.unwrap_or(minimum);
     let allocated = words(&result.optimized);
     let proof = result.proof;
     let roundtrip = proof.refused_pairs == 0;

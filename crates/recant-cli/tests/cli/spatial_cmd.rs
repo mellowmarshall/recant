@@ -455,3 +455,36 @@ fn spatial_actions_are_discoverable_and_the_agent_references_are_current() {
         }
     }
 }
+
+#[test]
+fn spatial_completions_offer_files_only_for_file_actions() {
+    let bash = Temp::with("spatial.bash", &ok(&["completions", "bash"]));
+    let probe = r#"source "$1" || exit 1
+for action in bench signoff retime abi netlist; do
+    COMP_WORDS=(recant spatial "$action" pipeline_2)
+    COMP_CWORD=3
+    _recant_completions
+    printf '%s=%s\n' "$action" "${COMPREPLY[*]}"
+done"#;
+    let result = Command::new("bash")
+        .args(["--noprofile", "--norc", "-c", probe, "probe"])
+        .arg(bash.path())
+        .current_dir(root().join("spec/lang/ed2028"))
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success() && result.stderr.is_empty(),
+        "{result:?}"
+    );
+    assert_eq!(
+        String::from_utf8(result.stdout).unwrap(),
+        "bench=\nsignoff=\nretime=pipeline_2stage.rc\nabi=pipeline_2stage.rc\nnetlist=pipeline_2stage.rc\n"
+    );
+
+    let fish = ok(&["completions", "fish"]);
+    assert!(fish.contains(concat!(
+        "complete -c recant -F -n '__fish_seen_subcommand_from spatial; ",
+        "and __fish_seen_subcommand_from check mir run cgen retime abi netlist'"
+    )));
+    assert!(fish.contains("-f -n '__fish_seen_subcommand_from spatial' -a 'signoff'"));
+}

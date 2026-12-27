@@ -67,6 +67,24 @@ fn retime_checks_minimum_budget_and_inverse_matrix() {
 }
 
 #[test]
+fn retime_default_matches_the_exact_minimum_in_every_format() {
+    for name in super::PROGRAMS {
+        let path = file(name);
+        let minimum = json(&["retime", &path])
+            .at("minimum_words")
+            .as_i64()
+            .to_string();
+        for format in [&[][..], &["--json"], &["--markdown"]] {
+            let mut args = vec!["spatial", "retime", &path];
+            args.extend_from_slice(format);
+            let default = ok(&args);
+            args.extend(["--budget", &minimum]);
+            assert_eq!(default, ok(&args), "{args:?}");
+        }
+    }
+}
+
+#[test]
 fn retime_spends_an_extra_word_to_remove_backpressure() {
     let tree = Tree::new("spatial-retime");
     let src = fs::read_to_string(file(PIPE))

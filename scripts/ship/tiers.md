@@ -1,20 +1,27 @@
 # Test tiers
 
-The tiers of PLAYBOOK §15 for recant's tests. The bounds are on the whole
+The tiers of PLAYBOOK §14 for recant's tests. The bounds are on the whole
 command, as `ci()` in [ship-steps.sh](ship-steps.sh) runs it, not on each
-test binary. `ci()` selects the required suites and workspace package closure
-(`packages`) from the committed diff via [ci_select.py](ci_select.py)
-(`playbook.json` `ci.select`), prints `ci-select: <JSON>` once, builds the
-selected test binaries first when any test tier is selected so a tier's time
-is its tests. It then runs `playbook check --ship` alone and fails fast.
-Selected tiers run in order: Tier 1, then Tier 2, then Tier 3. Each tier runs
-two parallel shards at normal priority: `tier1-0`/`tier1-1`,
-`tier2-0`/`tier2-1`, or `tier3-0`/`tier3-1`. Both shards must pass before the
-next tier starts. A failed shard stops its sibling. Each shard owns half the
-CPU budget; no tiers overlap. Each binary's matching tests are sorted and
-split by index modulo two. Single-test binaries alternate between shards;
-empty selections run nothing. Doc tests run in shard 0; scoped CLI invariants
-run in shard 1.
+test binary. `ci()` selects the required suites, workspace package closure
+(`packages`), and narrowed hub test targets (`targets`) from the committed diff
+via [ci_select.py](ci_select.py) (`playbook.json` `ci.select`, `ci.adaptive: true`,
+`ci.parallel: 4`, `ci.planner`, and `ci.probes`), prints `ci-select: <JSON>` once,
+computes load-aware `2..N` test concurrency and RAM-bounded `CARGO_BUILD_JOBS`
+via [ci_budget.py](ci_budget.py) (honoring `SHIP_QUEUE_CI_WORKERS` when provided
+by `ship-queue`), and builds the selected test binaries first when any test tier
+is selected so a tier's time is its tests. It then runs `playbook check --ship`
+alone and fails fast.
+Selected Tier 1 shards (`tier1-0`/`tier1-1`) run first as a fail-fast gate;
+once Tier 1 passes, selected Tier 2 (`tier2-0`/`tier2-1`) and Tier 3
+(`tier3-0`/`tier3-1`, using 2-slot LPT per shard: `certs` alongside a sequential
+chain of the 5 lighter tracks) execute concurrently while sharing the adaptive
+worker budget and host-wide Z3 `SolverGate`. A failed shard stops all active
+siblings immediately. Tests are partitioned deterministically across shards and
+chunks via duration-weighted Longest Processing Time (LPT) scheduling
+([par_shard.py](par_shard.py), [test_weights.py](test_weights.py)), zeroing
+weights on `#[ignore]` tests during Tier 1 so skipped Tier 2/3 tests never skew
+Tier 1 balance. Doc tests run in shard 0; scoped workspace invariants
+(`recant-meter-budgets::invariants`) run in shard 1.
 
 Under `ship-queue` (`SHIP_QUEUE_CI=1` with `SHIP_QUEUE_JOB`), CI honors the
 exclusively leased `CARGO_TARGET_DIR` (`slot-0` warm target — guarded by
@@ -33,12 +40,13 @@ on exit, and other worktrees use their own `target/`, overriding any ambient
 `CARGO_TARGET_DIR`.
 
 When `ci_select.py` returns
-a scoped package list that omits `recant-cli`, Stage 1 still pre-builds
-`recant-cli --test cli` and Tier 1 runs the workspace-wide invariants
-(`tiers::`, `budgets::`, `cert_trust::`, `fleet_reads::`, `ship_select::`)
-from the manifest so tier, budget, and certificate-trust invariants hold on
-every run without compiling inside Tier 1. §15 names its tiers by kind of
-check; recant treats the compile as setup, not as a tier (#171).
+a scoped package list that omits `recant-meter-budgets`, Stage 1 pre-builds
+`recant-meter-budgets --test invariants` (which depends only on `recant-meter`,
+avoiding rebuilding `recant-cli`) and Tier 1 runs all workspace-wide invariants
+(`tiers::`, `budgets::`, `cert_trust::`, `fleet_reads::`, `ship_select::`,
+`tier_opt_in::`) from the manifest so tier, budget, and certificate-trust
+invariants hold on every run without compiling inside Tier 1. §14 names its
+tiers by kind of check; recant treats the compile as setup, not as a tier (#171).
 
 | Tier | What | Command (in `ci()`) | Bound |
 |------|------|---------------------|-------|
@@ -60,10 +68,10 @@ check; recant treats the compile as setup, not as a tier (#171).
   `crates/recant-smt/src/cert_cache.rs`), with no multi-megabyte lock file
   and without `ship_ci_path=recant-tools` (so remote x86-64 hosts qualify
   immediately and fetch only the Z3 archive rather than syncing SPICE tools).
-  `crates/recant-cli/tests/cli/tiers.rs` verifies exact bijection between
+  `crates/recant-meter-budgets/tests/invariants/tiers.rs` verifies exact bijection between
   all `#[ignore = "needs Z3..."]` tests and `scripts/ship/tier3-solver.sh`.
 - The opt-in set is declared once, by ignore reason, in `OPT_IN` of
-  [crates/recant-cli/tests/cli/tiers.rs](../../crates/recant-cli/tests/cli/tiers.rs).
+  [crates/recant-meter-budgets/tests/invariants/tiers.rs](../../crates/recant-meter-budgets/tests/invariants/tiers.rs).
   It holds the `audit:` tests (`tests/audit.rs`, `tests/backend_audit`,
   `costing::audit_*`, and undecided-claim audits), the 2 Bend 2 (`bun`)
   tests in `lower.rs` (`needs Bend 2 and Z3`), and the SPICE/Baseline/layout
@@ -137,7 +145,7 @@ place of §15's seconds:
   (`recant_meter::Once`) charges its building to each test that reads it.
 - **Tier limits.** Each tier's limit, per unit, is stated once, in
   `TIER_LIMITS` of the same crate. The Tier 1 check
-  [budgets.rs](../../crates/recant-cli/tests/cli/budgets.rs) sums the
+  [budgets.rs](../../crates/recant-meter-budgets/tests/invariants/budgets.rs) sums the
   budgets of each tier (a test's tier is read from its ignore reason, as
   above) and fails when a sum passes its tier's limit, when a Tier 2 test
   has no budget or no positive unit value, or when a thread spawn without `carry` or a `OnceLock`

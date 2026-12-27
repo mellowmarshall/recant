@@ -1,6 +1,7 @@
 //! R-MIR through every hardware target, with independent resource expectations.
 
-#[path = "../../recant-cli/tests/cli/cli_json.rs"]
+#[allow(dead_code)]
+#[path = "../../recant-cli/tests/common/cli_json.rs"]
 mod json;
 
 #[path = "multiarch/signoff.rs"]

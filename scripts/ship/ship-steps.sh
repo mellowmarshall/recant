@@ -5,8 +5,9 @@
 #
 #   ship-steps.sh body BODYFILE   refuse a body with no Closes #N, and a
 #                                 branch whose PR already merged
-#   ship-steps.sh ci              adaptive selection (ci_select.py), fmt +
-#                                 test-binary build when any tier is selected,
+#   ship-steps.sh ci              adaptive selection (ci_select.py), load-aware
+#                                 2..N worker budgeting (ci_budget.py), weighted
+#                                 LPT sharding, and overlapped Tier 2 + Tier 3
 #                                 (the tiers: scripts/ship/tiers.md)
 #   ship-steps.sh merge PR        squash-merge the gated head: 0 merged,
 #                                 75 the base moved, 76 transient
@@ -31,25 +32,25 @@ tier1_guard() { # CORES
 }
 
 ci() (
-  local rc=0 ci_data_root tools work manifest cores
-  local shard_budget shard_workers shard_threads t1_helpers t1_guard ci_target=""
-  local sel_json sel_suites sel_packages suite need_t1=0 need_t2=0 need_t3=0
-  local setup_log
-  local setup_pid="" shard0_pid="" shard1_pid=""
-  local setup_rc=0
-  local pkg_args=()
+  local rc=0 ci_data_root tools work manifest cores build_jobs=4
+  local t1_workers=2 t1_threads=2 t1_helpers=2 t2_workers=2 t2_threads=2 t3_shard_budget=2
+  local t1_guard ci_target="" budget_lines bk bv
+  local sel_json sel_suites sel_packages sel_targets suite need_t1=0 need_t2=0 need_t3=0
+  local setup_log setup_pid="" setup_rc=0
+  local shard_pids=()
+  local pkg_args=() budget_args=()
 
   # Skip DWARF debuginfo on CI dev/test builds to cut compile and link time
-  # without altering incremental compilation or workload IR emission.
+  # without altering incremental compilation or workload IR emission (#2632).
   export CARGO_PROFILE_DEV_DEBUG=0
   # Under ship-queue (`SHIP_QUEUE_CI=1` + `SHIP_QUEUE_JOB`), honor the leased
   # `CARGO_TARGET_DIR` (`slot-0` or ephemeral) and clean workspace members on
   # worktree path changes so third-party crates stay warm with zero stale hits.
   ci_data_root="${SHIP_QUEUE_DATA_ROOT:-/data/Dev}"
 
-  # Adaptive selection (PLAYBOOK §15, #750, #887): select suites and affected
-  # package closure from the committed diff against the queue's pinned base ref
-  # and print `ci-select:` once.
+  # Adaptive selection (PLAYBOOK §14, #750, #887, #2632): select suites,
+  # affected package closure, and narrowed hub targets from the committed diff
+  # against the queue's pinned base ref and print `ci-select:` once.
   sel_json=$(PLAYBOOK_BASE="${SHIP_QUEUE_BASE_REF:-origin/main}" python3 scripts/ship/ci_select.py) || return $?
   printf 'ci-select: %s\n' "$sel_json"
   sel_suites=$(python3 -c 'import json, sys
@@ -59,6 +60,10 @@ for s in json.loads(sys.argv[1]).get("suites", []):
 pkgs = json.loads(sys.argv[1]).get("packages")
 if isinstance(pkgs, list) and pkgs:
     print(",".join(pkgs))' "$sel_json") || return $?
+  sel_targets=$(python3 -c 'import json, sys
+tgts = json.loads(sys.argv[1]).get("targets")
+if isinstance(tgts, dict) and tgts:
+    print(json.dumps(tgts, separators=(",", ":")))' "$sel_json") || return $?
   while IFS= read -r suite; do
     case "$suite" in
       tier1-*) need_t1=1 ;;
@@ -69,13 +74,16 @@ if isinstance(pkgs, list) and pkgs:
   if [ -n "$sel_packages" ]; then
     pkg_args=(--packages "$sel_packages")
   fi
+  if [ -n "$sel_targets" ]; then
+    pkg_args+=(--targets "$sel_targets")
+  fi
 
   work=$(mktemp -d)
   # shellcheck disable=SC2329
   kill_pids() {
     local p
     [ -z "$setup_pid" ] || kill "$setup_pid" 2>/dev/null || true
-    for p in "$shard0_pid" "$shard1_pid"; do
+    for p in "${shard_pids[@]}"; do
       if [ -n "$p" ]; then
         pkill -P "$p" 2>/dev/null || true
         kill "$p" 2>/dev/null || true
@@ -84,8 +92,22 @@ if isinstance(pkgs, list) and pkgs:
   }
   # shellcheck disable=SC2329
   cleanup() {
+    local p
+    trap '' INT TERM
     kill_pids
-    [ -z "$setup_pid" ] || wait "$setup_pid" 2>/dev/null || true
+    if [ -n "$setup_pid" ]; then
+      while kill -0 "$setup_pid" 2>/dev/null; do
+        wait "$setup_pid" 2>/dev/null || true
+      done
+    fi
+    for p in "${shard_pids[@]}"; do
+      if [ -n "$p" ]; then
+        while kill -0 "$p" 2>/dev/null; do
+          wait "$p" 2>/dev/null || true
+        done
+      fi
+    done
+    shard_pids=()
     rm -rf "$work"
     if [ -n "$ci_target" ]; then
       rm -rf "$ci_target" 2>/dev/null || { chmod -R u+rwX "$ci_target" 2>/dev/null || true; rm -rf "$ci_target"; }
@@ -114,19 +136,28 @@ if isinstance(pkgs, list) and pkgs:
   setup_log="$work/setup.log"
   tools="$ci_data_root/recant-tools"
   cores=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
-  shard_budget=$((cores / 2))
-  [ "$shard_budget" -lt 1 ] && shard_budget=1
-  shard_workers=$((shard_budget >= 4 ? 2 : 1))
-  shard_threads=$((shard_budget / shard_workers))
-  [ "$shard_threads" -lt 1 ] && shard_threads=1
-  t1_helpers=$((cores >= 8 ? 3 : 2))
   t1_guard=$(tier1_guard "$cores")
+
+  if [ "$need_t2" -eq 1 ] && [ "$need_t3" -eq 1 ]; then
+    budget_args=(--overlap-t2-t3)
+  fi
+  budget_lines=$(python3 scripts/ship/ci_budget.py "${budget_args[@]}") || return $?
+  while IFS='=' read -r bk bv; do
+    case "$bk" in
+      build_jobs) build_jobs="$bv" ;;
+      t1_workers) t1_workers="$bv" ;;
+      t1_threads) t1_threads="$bv" ;;
+      t1_helpers) t1_helpers="$bv" ;;
+      t2_workers) t2_workers="$bv" ;;
+      t2_threads) t2_threads="$bv" ;;
+      t3_shard_budget) t3_shard_budget="$bv" ;;
+    esac
+  done <<< "$budget_lines"
+  export CARGO_BUILD_JOBS="$build_jobs"
 
   # Stage 1 (when at least one test tier is selected): overlap Z3 setup
   # with scoped test-binary compilation.
   # Build test binaries first, so each tier's time is its tests only.
-  # §15 names its tiers by kind of check; recant treats the compile as
-  # setup, not as a tier (#171, scripts/ship/tiers.md).
   if [ "$need_t1" -eq 1 ] || [ "$need_t2" -eq 1 ] || [ "$need_t3" -eq 1 ]; then
     if [ "${SHIP_QUEUE_CI:-}" = "1" ] && [ -n "${SHIP_QUEUE_JOB:-}" ] && [ -n "${CARGO_TARGET_DIR:-}" ]; then
       local last_wt=""
@@ -172,24 +203,21 @@ for p in meta.get("packages", []):
   runlog --ci-suite playbook -- playbook check --ship || return $?
 
   wait_shards() {
-    local done_pid done_rc live=()
-    while [ -n "$shard0_pid" ] || [ -n "$shard1_pid" ]; do
-      live=()
-      [ -n "$shard0_pid" ] && live+=("$shard0_pid")
-      [ -n "$shard1_pid" ] && live+=("$shard1_pid")
+    local done_pid done_rc p next_pids=()
+    while [ "${#shard_pids[@]}" -gt 0 ]; do
       done_pid=""
       done_rc=0
-      wait -n -p done_pid "${live[@]}" || done_rc=$?
+      wait -n -p done_pid "${shard_pids[@]}" || done_rc=$?
       if [ -z "${done_pid:-}" ]; then
-        done_pid="${live[0]}"
+        done_pid="${shard_pids[0]}"
         done_rc=0
         wait "$done_pid" || done_rc=$?
       fi
-      if [ "$done_pid" = "$shard0_pid" ]; then
-        shard0_pid=""
-      else
-        shard1_pid=""
-      fi
+      next_pids=()
+      for p in "${shard_pids[@]}"; do
+        [ "$p" != "$done_pid" ] && next_pids+=("$p")
+      done
+      shard_pids=("${next_pids[@]}")
       if [ "$done_rc" -ne 0 ]; then
         case "$done_rc" in
           124) echo "Test shard reached its hang guard (timeout)" ;;
@@ -197,31 +225,37 @@ for p in meta.get("packages", []):
         esac
         kill_pids
         wait 2>/dev/null || true
-        shard0_pid="" shard1_pid=""
+        shard_pids=()
         return "$done_rc"
       fi
     done
   }
 
+  # Phase 1: Tier 1 fail-fast gate across 2 weighted-LPT shards.
   if [ "$need_t1" -eq 1 ]; then
-    runlog --ci-suite tier1-0 -- runlog --name tier1-0 -- timeout -k 30 "$t1_guard" env RECANT_TOOLS="$tools" RECANT_CERT_HELPERS="$t1_helpers" python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$shard_workers" --test-threads "$shard_threads" --shard 0/2 "${pkg_args[@]}" &
-    shard0_pid=$!
-    runlog --ci-suite tier1-1 -- runlog --name tier1-1 -- timeout -k 30 "$t1_guard" env RECANT_TOOLS="$tools" RECANT_CERT_HELPERS="$t1_helpers" python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$shard_workers" --test-threads "$shard_threads" --shard 1/2 "${pkg_args[@]}" &
-    shard1_pid=$!
+    shard_pids=()
+    runlog --ci-suite tier1-0 -- runlog --name tier1-0 -- timeout -k 30 "$t1_guard" env RECANT_TOOLS="$tools" RECANT_CERT_HELPERS="$t1_helpers" python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$t1_workers" --test-threads "$t1_threads" --shard 0/2 "${pkg_args[@]}" &
+    shard_pids+=("$!")
+    runlog --ci-suite tier1-1 -- runlog --name tier1-1 -- timeout -k 30 "$t1_guard" env RECANT_TOOLS="$tools" RECANT_CERT_HELPERS="$t1_helpers" python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$t1_workers" --test-threads "$t1_threads" --shard 1/2 "${pkg_args[@]}" &
+    shard_pids+=("$!")
     wait_shards || return $?
   fi
+
+  # Phase 2: Overlap independent Tier 2 and Tier 3 execution once Tier 1 passes (#2632).
+  shard_pids=()
   if [ "$need_t2" -eq 1 ]; then
-    runlog --ci-suite tier2-0 -- runlog --name tier2-0 -- timeout -k 30 900 env RECANT_TOOLS="$tools" RECANT_CERT_HELPERS=2 python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$shard_workers" --test-threads "$shard_threads" --shard 0/2 "${pkg_args[@]}" -- --ignored tier2_ &
-    shard0_pid=$!
-    runlog --ci-suite tier2-1 -- runlog --name tier2-1 -- timeout -k 30 900 env RECANT_TOOLS="$tools" RECANT_CERT_HELPERS=2 python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$shard_workers" --test-threads "$shard_threads" --shard 1/2 "${pkg_args[@]}" -- --ignored tier2_ &
-    shard1_pid=$!
-    wait_shards || return $?
+    runlog --ci-suite tier2-0 -- runlog --name tier2-0 -- timeout -k 30 900 env RECANT_TOOLS="$tools" RECANT_CERT_HELPERS=2 python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$t2_workers" --test-threads "$t2_threads" --shard 0/2 "${pkg_args[@]}" -- --ignored tier2_ &
+    shard_pids+=("$!")
+    runlog --ci-suite tier2-1 -- runlog --name tier2-1 -- timeout -k 30 900 env RECANT_TOOLS="$tools" RECANT_CERT_HELPERS=2 python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$t2_workers" --test-threads "$t2_threads" --shard 1/2 "${pkg_args[@]}" -- --ignored tier2_ &
+    shard_pids+=("$!")
   fi
   if [ "$need_t3" -eq 1 ]; then
-    runlog --ci-suite tier3-0 -- runlog --name tier3-0 -- timeout -k 30 1500 env RECANT_TOOLS="$tools" bash scripts/ship/tier3-solver.sh --manifest "$manifest" --test-threads "$shard_budget" --shard 0/2 "${pkg_args[@]}" &
-    shard0_pid=$!
-    runlog --ci-suite tier3-1 -- runlog --name tier3-1 -- timeout -k 30 1500 env RECANT_TOOLS="$tools" bash scripts/ship/tier3-solver.sh --manifest "$manifest" --test-threads "$shard_budget" --shard 1/2 "${pkg_args[@]}" &
-    shard1_pid=$!
+    runlog --ci-suite tier3-0 -- runlog --name tier3-0 -- timeout -k 30 1500 env RECANT_TOOLS="$tools" bash scripts/ship/tier3-solver.sh --manifest "$manifest" --test-threads "$t3_shard_budget" --shard 0/2 "${pkg_args[@]}" &
+    shard_pids+=("$!")
+    runlog --ci-suite tier3-1 -- runlog --name tier3-1 -- timeout -k 30 1500 env RECANT_TOOLS="$tools" bash scripts/ship/tier3-solver.sh --manifest "$manifest" --test-threads "$t3_shard_budget" --shard 1/2 "${pkg_args[@]}" &
+    shard_pids+=("$!")
+  fi
+  if [ "${#shard_pids[@]}" -gt 0 ]; then
     wait_shards || return $?
   fi
   return 0

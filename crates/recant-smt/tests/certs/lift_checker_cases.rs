@@ -3,9 +3,8 @@
 
 use crate::algorithms::{LARGE, Which, claims, digest, routine};
 use crate::lift_checker::{phis, refuse_in};
-use crate::support::opt_programs::Real;
 use crate::support::suite::{Expect, algos};
-use crate::support::{Accepted, accepted, demangled, examples, ir, words};
+use crate::support::{Accepted, accepted, ir};
 use recant_ast::ast::{BinOp, Expr, ExprKind, Stmt, StmtKind, UpdateOp};
 use recant_lift::Lifted;
 use recant_lift::rules::{Form, Pre, RULES, Rule, rule};
@@ -14,49 +13,7 @@ use recant_smt::lift_rules::{self, matched_in};
 use recant_smt::lift_struct::{Found, check};
 use recant_smt::llvm_ir::{self, Func};
 
-/// Lift a single function by demangled name from `ir_text`.
-pub(super) fn lift_sym(ir_text: &str, name: &str) -> (String, Func, Lifted) {
-    let sym = llvm_ir::defines(ir_text)
-        .into_iter()
-        .find(|s| demangled(s) == name)
-        .unwrap_or_else(|| panic!("no symbol {name}"));
-    let f = llvm_ir::read(ir_text, &sym).unwrap_or_else(|e| panic!("{name}: {e}"));
-    let l = recant_lift::lift(ir_text, &sym).unwrap_or_else(|e| panic!("{name}: {e}"));
-    (format!("lifted {name}"), f, l)
-}
-
-/// Fast representative set of `Real` programs: every example plus 2 lifted kernels.
-pub(super) fn sample_real_programs() -> Vec<Real> {
-    let mut out = Vec::new();
-    for ex in examples() {
-        let n = ex.module.vars.len();
-        let mut starts: Vec<Vec<u32>> = ex.runs.iter().map(|r| r.start.clone()).collect();
-        starts.extend(
-            words(8 * n + 1, 31)
-                .chunks_exact(n)
-                .take(4)
-                .map(<[u32]>::to_vec),
-        );
-        out.push(Real {
-            name: ex.file,
-            module: ex.module,
-            starts,
-        });
-    }
-    for name in ["kernels::qr", "kernels::ops_inplace"] {
-        let (label, _, l) = lift_sym(ir::ir_host(), name);
-        let n = l.inputs.len() as u32;
-        out.push(Real {
-            name: label,
-            module: l.module.clone(),
-            starts: vec![
-                l.store(&vec![1; n as usize]),
-                l.store(&(2..n + 2).collect::<Vec<u32>>()),
-            ],
-        });
-    }
-    out
-}
+pub(super) use crate::proof_helpers::lift_sym;
 
 pub(super) fn check_suite_queries(all: &[&Accepted], full: bool) {
     let mut order: Vec<usize> = (0..all.len()).collect();

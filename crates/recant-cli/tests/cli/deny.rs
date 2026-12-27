@@ -187,7 +187,7 @@ fn a_burning_run_is_refused_at_its_exact_lines_by_the_flag_and_the_attribute() {
     assert!(cj.out.contains("\"laws\":[\"L5\"]}"), "{}", cj.out);
     // --params picks the set the gate judges under
     let mhz = "crates/recant-energy/params/stage2_1mhz.params";
-    let p = crate::support::recant_in(&crate::tiers::root(), &["check", &f, "--params", mhz]);
+    let p = crate::support::recant_in(&crate::support::root(), &["check", &f, "--params", mhz]);
     assert_eq!(p.code, Exit::Diagnostics, "{p:?}");
     assert!(
         p.err.contains("under stage2-1MHz (UNCALIBRATED)"),

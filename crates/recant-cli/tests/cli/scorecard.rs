@@ -6,8 +6,8 @@
 //! `--cmos-rv32`, and (opt-in with Z3) reports `--opt` figures only when Z3
 //! proves them (#714).
 
+use crate::support::root;
 use crate::support::{Temp, recant_scorecard_in};
-use crate::tiers::root;
 use recant_cli::scorecard::emit_workloads_ir;
 use std::path::PathBuf;
 use std::process::Command;

@@ -9,7 +9,6 @@
 use crate::support::{Temp, csv, examples, examples_dir, recant};
 use recant_ast::runs::Outcome;
 use recant_backend::compile;
-use recant_cli::args::{Engine, RunOpts};
 use recant_cli::exit::Exit;
 use recant_cli::profile::{CLASSES, Class, Level, Profile, Stopped, profile};
 use recant_cli::profile_json::{SCHEMA, json};
@@ -22,36 +21,7 @@ use recant_mir::ir::{Dir, Module};
 use recant_mir::wf;
 use recant_syntax::render::string;
 
-/// The lift tests' IR compiler (one source: crates/recant-lift/tests).
-use crate::lift_support::ir as lift_ir;
-
-/// The suite crate's root, compiled as the crate `suite` (the paths of
-/// crates/recant-lift/tests/support/suite.rs).
-const SUITE: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../recant-lift-suite/src/lib.rs"
-);
-
-/// The iteration budget of a lifted run (stated once, in the library).
-pub(crate) use recant_cli::profile_trace::LIFT_BUDGET;
-
-/// The suite's IR, compiled once per test binary.
-pub(crate) fn suite_ir() -> &'static str {
-    static IR: recant_meter::Once<String> = recant_meter::Once::new();
-    IR.get_or_init(|| lift_ir::compile_crate_default(SUITE, "suite", 0))
-}
-
-/// The options of a forward profile from `store`.
-pub(crate) fn opts(store: &[u32], fuel: u32, budget: u32) -> RunOpts {
-    RunOpts {
-        store: Some(store.to_vec()),
-        backward: false,
-        engine: Engine::Mir,
-        fuel,
-        budget,
-        steps: DEFAULT_STEPS,
-    }
-}
+pub(crate) use crate::lift_helpers::{LIFT_BUDGET, opts, suite_ir};
 
 /// The steps the interpreter and the emulator count for a forward run of
 /// `m` from `store`, measured here.

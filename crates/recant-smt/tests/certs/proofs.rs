@@ -9,7 +9,7 @@
 
 use crate::support::{
     BY_PARTS, EXAMPLE_LOOPS, EXAMPLE_PROCEDURES, LIFTED_FUNCTIONS, LIFTED_LOOPS, demangled,
-    examples, ir, lifted, prove, prove_cases, solved, targets, z3,
+    examples, ir, lifted, prove_cases, solved, targets, z3,
 };
 use crate::target32::target32_ir::KERNELS32;
 use recant_lift_kernels as k;
@@ -20,54 +20,10 @@ use recant_smt::cert::{self, Certificate, Claim, LiftError, Outcome};
 use recant_smt::llvm_ir;
 use recant_smt::llvm_unroll;
 use recant_smt::llvm_walk;
-use recant_smt::model::Val;
 use recant_smt::rmir::{EncodeError, Target, encode};
 use recant_smt::smtlib::{Script, Sort, and, eq, not};
 
-/// What the real programs do on a counterexample, for the failure message.
-pub type Confirm<'a> = &'a dyn Fn(&Certificate, &[(String, Val)]) -> String;
-
-/// Prove every certificate; print a line per certificate and a summary; gives how many were proved. A
-/// refuted one fails with its counterexample and what `confirm` says the
-/// real programs do on it.
-pub fn prove_all(test: &str, certs: &[Certificate], confirm: Confirm) -> usize {
-    let z3 = z3();
-    let (mut total, mut largest) = (0.0, (0, String::new()));
-    // decided at once (#194), read in order
-    let verdicts = recant_smt::cert_par::each(certs, |c| prove(&z3, c));
-    for (c, v) in certs.iter().zip(verdicts) {
-        let v = v.unwrap_or_else(|e| panic!("{}: {e}", c.name));
-        match &v.outcome {
-            Outcome::Proved => {}
-            Outcome::Refuted(cex) => panic!(
-                "{}: refuted; counterexample {cex:x?}\n{}",
-                c.name,
-                confirm(c, cex)
-            ),
-            Outcome::Vacuous => panic!("{}: the premises contradict each other", c.name),
-            Outcome::Unknown(why) => panic!("{}: undecided ({why})", c.name),
-        }
-        let form = if v.abstracted { "abstract" } else { "exact" };
-        println!(
-            "{test}: {:<44} proved ({form:<8}) in {:>6.3} s, rlimit {:>11}, {:>7} bytes",
-            c.name,
-            v.secs,
-            v.rlimit,
-            v.query.len()
-        );
-        total += v.secs;
-        if v.query.len() > largest.0 {
-            largest = (v.query.len(), c.name.clone());
-        }
-    }
-    println!(
-        "{test}: {} certificates proved, {total:.3} s in all; largest query {} ({} bytes)",
-        certs.len(),
-        largest.1,
-        largest.0,
-    );
-    certs.len()
-}
+pub use crate::proof_helpers::{prove_all, word};
 
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
@@ -251,14 +207,6 @@ fn lift_preconditions_exclude_no_valid_input() {
             guarded, want_guarded,
             "{tag} the functions with a guarded panic"
         );
-    }
-}
-
-/// The word of a counterexample value.
-pub fn word(cex: &[(String, Val)], i: usize) -> u32 {
-    match cex[i].1 {
-        Val::Bv(b) => b as u32,
-        Val::Bool(_) => panic!("a word"),
     }
 }
 

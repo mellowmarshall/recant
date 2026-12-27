@@ -4,7 +4,7 @@
 //! tiers are bounded by this work, not by seconds: a heavy test declares
 //! its budget once, in `recant_meter_budgets::BUDGETS`, and starts it with
 //! `recant_meter_budgets::budget!`; it fails when it spends more, or less
-//! than half. The tier check (`crates/recant-cli/tests/cli/budgets.rs`) sums
+//! than half. The tier check (`crates/recant-meter-budgets/tests/invariants/budgets.rs`) sums
 //! the budgets of each tier against `recant_meter_budgets::TIER_LIMITS`.
 //!
 //! **Accounts.** The work is charged to the account of the thread that
@@ -89,7 +89,7 @@ pub enum Unit {
     /// by `recant_spice::bank_steady::pwl_points`, charged once a call.
     DeckScan,
     /// A child `recant` process started by the CLI test helper
-    /// (`recant-cli/tests/cli/support.rs::ran`), charged once a run when the
+    /// (`recant-cli/tests/common/support.rs::ran`), charged once a run when the
     /// calling test has an account.
     Child,
 }

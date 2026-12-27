@@ -19,10 +19,9 @@
 //!   make it vacuous; a part or premises that are undecided leave it
 //!   undecided.
 
-use crate::backend_backward_sim::backward_certificates;
 use crate::backend_kernel::kernel;
-use crate::backend_memory_near::{changed, module, outcome};
 use crate::clauses::{clauses, read};
+use crate::proof_helpers::{backward_certificates, changed, memory_module as module, outcome};
 use crate::support::z3;
 use recant_backend::{Compiled, compile, compile_mem};
 use recant_mir::ir::Module;

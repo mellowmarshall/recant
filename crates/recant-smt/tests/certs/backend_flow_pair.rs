@@ -8,7 +8,7 @@
 //! refuted: the registers swapped, the offset wrong, a block with code
 //! threaded, and a pair in a words-only module.
 
-use crate::backend_memory_near::{changed, refuted};
+use crate::proof_helpers::{changed, refuted};
 use crate::proofs::prove_all;
 use recant_backend::exec::Outcome;
 use recant_backend::{Compiled, FlowStep, Target, compile_mem};

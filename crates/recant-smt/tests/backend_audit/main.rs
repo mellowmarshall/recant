@@ -14,7 +14,7 @@
 //! `cargo test -p recant-smt --test backend_audit -- --ignored --nocapture`.
 
 #[allow(dead_code)]
-#[path = "../certs/support.rs"]
+#[path = "../certs_common/support.rs"]
 mod support;
 #[allow(unused_imports)]
 pub(crate) use support::{ir, pid_fft_ir};

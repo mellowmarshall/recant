@@ -1,8 +1,8 @@
 #![doc = "End-to-end verification of SKILL.md, llms.txt zero-drift sync, `recant init --agent`, and `recant doctor --agent`."]
 
 use crate::script_flag::parse_json;
+use crate::support::root;
 use crate::support::{Temp, TempDir, recant, recant_in};
-use crate::tiers::root;
 use recant_ast::diag::CODES;
 use recant_cli::agent_docs::{check_sync, collect_stdlib, render_llms_txt, render_skill_md};
 use recant_cli::args_flags::{COMMANDS, flag_values};

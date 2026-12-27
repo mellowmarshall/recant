@@ -40,6 +40,8 @@ pub struct CycleSnap {
     pub if_fetches: u8,
     /// Classes of instructions decoded in ID this cycle (lane 0, optional lane 1).
     pub id_ops: [Option<Class>; 2],
+    #[doc = "Decode attempts, including a trapping word that never enters EX."]
+    pub id_decodes: u8,
     /// Register-file operand reads issued by ID this cycle.
     pub id_reads: u8,
     /// Active EX sub-cycles (`ex_ops[k]` holds lane 0 and lane 1 in `EX(k)`).
@@ -48,6 +50,8 @@ pub struct CycleSnap {
     pub mem_ticks: u8,
     /// Instructions retired in WB this cycle (0, 1, or 2).
     pub wb_ops: u8,
+    #[doc = "Register writes retired by both lanes on this clock."]
+    pub wb_writes: u8,
     #[doc = "BURN instructions retired in WB, excluding attempts stopped at a horizon."]
     pub wb_burns: u8,
     /// Register-file source uncomputes performed in WB this cycle.
@@ -377,6 +381,7 @@ impl Core {
         let mem_ticks_before = self.events.mem_ticks;
         let wb_uncomputes_before = self.events.wb_uncomputes;
         let retired_before = self.events.retired;
+        let writes_before = self.events.rf_writes;
 
         self.fetch_stage()?;
         if let Some(f) = incoming {
@@ -446,10 +451,12 @@ impl Core {
                         None
                     },
                 ],
+                id_decodes: (self.events.decodes - decodes_before) as u8,
                 id_reads: (self.events.id_reads - id_reads_before) as u8,
                 ex_ops,
                 mem_ticks: (self.events.mem_ticks - mem_ticks_before) as u8,
                 wb_ops: (self.events.retired - retired_before) as u8,
+                wb_writes: (self.events.rf_writes - writes_before) as u8,
                 wb_burns,
                 wb_uncomputes: (self.events.wb_uncomputes - wb_uncomputes_before) as u8,
                 live_contexts: live_count,

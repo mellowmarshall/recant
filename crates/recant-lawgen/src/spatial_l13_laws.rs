@@ -20,8 +20,10 @@ mod verify;
 use std::collections::BTreeMap;
 
 pub use bend::generate_spatial_l13_bend_laws;
+pub(crate) use fifo::pack;
 pub use report::Report;
 pub use verify::verify_spatial_l13_laws;
+pub(crate) use verify::{Model, parse_model, solve};
 
 /// Widths of the physical FIFO cells.
 pub const WIDTHS: [usize; 3] = [8, 16, 32];

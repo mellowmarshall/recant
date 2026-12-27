@@ -4,7 +4,7 @@
 use super::Law;
 use std::fmt::Write;
 
-pub(super) fn pack(parts: impl DoubleEndedIterator<Item = String>) -> String {
+pub(crate) fn pack(parts: impl DoubleEndedIterator<Item = String>) -> String {
     parts
         .rev()
         .reduce(|tail, head| format!("(concat {head} {tail})"))

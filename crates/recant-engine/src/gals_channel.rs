@@ -36,6 +36,7 @@ pub(crate) struct Channel {
     forward: Transit,
     backward: Transit,
     tokens: VecDeque<Token>,
+    received: Option<Vec<u32>>,
     pub(crate) stats: LinkStats,
 }
 
@@ -47,8 +48,31 @@ impl Channel {
             forward,
             backward,
             tokens: VecDeque::new(),
+            received: None,
             stats: LinkStats::default(),
         }
+    }
+
+    /// Checked MIR input tokens are already resident and consume credits.
+    /// Only differential runs retain a transcript of successful dequeues.
+    pub(crate) fn seed(&mut self, words: &[u32]) {
+        self.received = Some(Vec::new());
+        self.tokens
+            .extend(words.iter().map(|&word| Token { word, arrival: 0 }));
+    }
+
+    pub(crate) fn received(&self) -> &[u32] {
+        self.received.as_deref().unwrap_or_default()
+    }
+
+    pub(crate) fn last_arrival(&self) -> u128 {
+        self.tokens
+            .front()
+            .into_iter()
+            .chain(self.tokens.back())
+            .map(|t| t.arrival)
+            .max()
+            .unwrap_or_default()
     }
 
     pub(crate) fn snapshot(&self, now: u128) -> Vec<PendingWord> {
@@ -64,6 +88,9 @@ impl Channel {
     /// Restart the edge calendar on a direction change. Outstanding
     /// launches keep their remaining delay and their FIFO credits.
     pub(crate) fn turn(&mut self, now: u128) {
+        if let Some(log) = &mut self.received {
+            log.clear();
+        }
         for token in &mut self.tokens {
             token.arrival = token.arrival.saturating_sub(now);
         }
@@ -139,10 +166,13 @@ impl Channel {
     }
 
     pub(crate) fn recv(&mut self, dir: Dir) {
-        match dir {
+        let token = match dir {
             Dir::Forward => self.tokens.pop_front(),
             Dir::Backward => self.tokens.pop_back(),
         }
         .expect("receive preflight");
+        if let Some(log) = &mut self.received {
+            log.push(token.word);
+        }
     }
 }

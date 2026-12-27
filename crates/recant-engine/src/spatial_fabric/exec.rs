@@ -6,95 +6,24 @@ use std::collections::BTreeSet;
 use crate::gals_exec::{Dir, GalsError, GalsExecutor, GalsState};
 use crate::hetero_bridge::{IslandSpec, valid_price};
 use crate::kernels::Plan;
-use crate::op::Op;
+mod build;
+use build::{Programs, build_gals, check_ports};
 
-use super::channel::{LinkProfile, build_profile, link_stats};
+use super::channel::{LinkProfile, link_stats};
 use super::horizon::{
     CommitHorizon, HorizonEvent, HorizonTracker, ReplayStep, SpatialIslandRun, SpatialRunStats,
 };
+use super::region::RegionImage;
 use super::{SpatialChannel, SpatialFabricError};
 
 type Port = (usize, usize);
-
-fn check_ports(
-    plans: &[(IslandSpec, Plan)],
-    channels: &[SpatialChannel],
-) -> Result<(), SpatialFabricError> {
-    let mut required = BTreeSet::<(Port, bool)>::new();
-    for ch in channels {
-        if ch.from.0 == ch.to.0 {
-            return Err(SpatialFabricError::SelfLoop { island: ch.from.0 });
-        }
-        required.insert((ch.from, true));
-        required.insert((ch.to, false));
-    }
-    let mut missing = required.clone();
-    for (id, (_, plan)) in plans.iter().enumerate() {
-        let config = &plan.config;
-        for slot in config.segments.iter().flat_map(|s| &s.slots) {
-            for (pe, &op) in slot.iter().enumerate() {
-                let Some(port) = op.dir().and_then(|d| config.topo.port(pe, d)) else {
-                    continue;
-                };
-                let side = (
-                    (id, port),
-                    matches!(op, Op::Send { .. } | Op::Unsend { .. }),
-                );
-                if matches!(op, Op::Unsend { .. } | Op::Unrecv { .. }) && required.contains(&side) {
-                    return Err(SpatialFabricError::Invalid("inverse move on channel"));
-                }
-                if matches!(op, Op::Unsend { .. }) {
-                    return Err(SpatialFabricError::Invalid("unsend on external output"));
-                }
-                missing.remove(&side);
-            }
-        }
-    }
-    if !missing.is_empty() {
-        return Err(SpatialFabricError::Invalid(
-            "missing or misdirected channel port",
-        ));
-    }
-    Ok(())
-}
-
-fn build_gals(
-    islands: &[IslandSpec],
-    plans: &[Plan],
-    channels: &[SpatialChannel],
-) -> Result<(GalsExecutor, Vec<LinkProfile>), SpatialFabricError> {
-    let mut profiles = Vec::with_capacity(channels.len());
-    let mut prebuilt = Vec::with_capacity(channels.len());
-    for ch in channels {
-        if ch.from.0 == ch.to.0 {
-            return Err(SpatialFabricError::SelfLoop { island: ch.from.0 });
-        }
-        if ch.from.0 >= islands.len() || ch.to.0 >= islands.len() {
-            return Err(SpatialFabricError::Invalid("channel island index"));
-        }
-        let (channel, profile) = build_profile(ch.spec, &islands[ch.from.0], &islands[ch.to.0])?;
-        profiles.push(profile);
-        prebuilt.push(channel);
-    }
-    let gals_plans = islands
-        .iter()
-        .zip(plans.iter().cloned())
-        .map(|(spec, plan)| (spec.clock, plan))
-        .collect();
-    let routes = channels
-        .iter()
-        .zip(prebuilt)
-        .map(|(ch, built)| (ch.from, ch.to, built));
-    let machine = GalsExecutor::connect(gals_plans, routes, |built, _, _| Ok(built))?;
-    Ok((machine, profiles))
-}
 
 /// Reversible multi-island spatial fabric executor enforcing swappable
 /// 4-link physical descriptors and explicit irreversible [`CommitHorizon`]s.
 pub struct SpatialFabricExecutor {
     machine: GalsExecutor,
     islands: Vec<IslandSpec>,
-    plans: Vec<Plan>,
+    plans: Programs,
     channels: Vec<SpatialChannel>,
     profiles: Vec<LinkProfile>,
     island_port_counts: Vec<usize>,
@@ -128,6 +57,29 @@ impl SpatialFabricExecutor {
         check_ports(&specs_and_plans, channels)?;
         let (islands, plans): (Vec<_>, Vec<_>) = specs_and_plans.into_iter().unzip();
         let island_port_counts = plans.iter().map(|p| p.config.topo.ports()).collect();
+        Self::assemble(
+            islands,
+            Programs::Arrays(plans),
+            channels,
+            island_port_counts,
+        )
+    }
+
+    pub(crate) fn from_regions(
+        islands: Vec<IslandSpec>,
+        image: RegionImage,
+        channels: &[SpatialChannel],
+    ) -> Result<Self, SpatialFabricError> {
+        let ports = image.programs.iter().map(|p| p.ports).collect();
+        Self::assemble(islands, Programs::Regions(image), channels, ports)
+    }
+
+    fn assemble(
+        islands: Vec<IslandSpec>,
+        plans: Programs,
+        channels: &[SpatialChannel],
+        island_port_counts: Vec<usize>,
+    ) -> Result<Self, SpatialFabricError> {
         let bound_tx_ports = channels.iter().map(|c| c.from).collect();
         let (machine, profiles) = build_gals(&islands, &plans, channels)?;
         Ok(Self {
@@ -143,8 +95,20 @@ impl SpatialFabricExecutor {
         })
     }
 
+    pub(crate) fn export(&self) -> Option<(Port, u64)> {
+        self.machine.export.map(|port| (port, self.machine.ticks()))
+    }
+
+    pub(crate) fn received(&self) -> impl Iterator<Item = &[u32]> {
+        self.machine.received()
+    }
+
+    pub(crate) fn settle(&mut self) {
+        self.machine.settle();
+    }
+
     fn current_dir_internal_words(&self) -> u64 {
-        self.machine.stats().links.iter().map(|l| l.words).sum()
+        self.machine.launched()
     }
 
     /// Inspect full reversible island and channel state without draining ports.
@@ -206,16 +170,13 @@ impl SpatialFabricExecutor {
             .ok_or(SpatialFabricError::Invalid("horizon island index"))?;
         self.tracker
             .sync_internal_words(self.current_dir_internal_words());
-        let state = self.machine.state();
-        let elapsed_ps = self.machine.stats().elapsed_ps;
         self.tracker.commit_port(
             label.into(),
             island,
             port,
             port_count,
             &self.bound_tx_ports,
-            &state,
-            elapsed_ps,
+            &self.machine,
             &self.history,
         )
     }
@@ -463,7 +424,10 @@ mod tests {
         exec.run(Dir::Forward, 64).unwrap();
         let end = exec.state();
         let committed = exec.horizon().clone();
-        exec.plans[0].inputs[0].1[0] ^= 1;
+        let Programs::Arrays(plans) = &mut exec.plans else {
+            unreachable!()
+        };
+        plans[0].inputs[0].1[0] ^= 1;
         assert_eq!(
             exec.restore_pre_commit(),
             Err(SpatialFabricError::Invalid(
@@ -472,7 +436,10 @@ mod tests {
         );
         assert_eq!(exec.state(), end);
         assert_eq!(exec.horizon(), &committed);
-        exec.plans[0].inputs[0].1[0] ^= 1;
+        let Programs::Arrays(plans) = &mut exec.plans else {
+            unreachable!()
+        };
+        plans[0].inputs[0].1[0] ^= 1;
         assert_eq!(exec.restore_pre_commit().unwrap(), state);
         assert_eq!(exec.stats(), stats);
     }

@@ -45,6 +45,12 @@ from par_shard import (
 # Binary targets that contain unit #[test]s (no [lib] target).
 # Verified against `cargo metadata` + `mod` reachability in tiers.rs.
 TESTED_BINS: tuple[str, ...] = ("workloads",)
+# Exact (package, target) pairs for tested binary harnesses so integration
+# test targets sharing a bin name (e.g. `recant-workloads --test workloads`)
+# still compile via `--test` rather than `--bin`.
+TESTED_BIN_PKGS: frozenset[tuple[str, str]] = frozenset({
+    ("recant-baseline-firmware", "workloads"),
+})
 
 # Dedicated workspace-wide Tier 1 invariant test target decoupled from
 # `recant-cli` so leaf/scoped runs verify every invariant without rebuilding
@@ -135,7 +141,7 @@ def _compile_narrow_package(pkg: str, allowed_targets: list[str]) -> list[dict[s
         if tgt == lib_name:
             cmd.append("--lib")
             selected_any = True
-        elif tgt in TESTED_BINS:
+        elif (pkg, tgt) in TESTED_BIN_PKGS:
             cmd.extend(["--bin", tgt])
             selected_any = True
         else:

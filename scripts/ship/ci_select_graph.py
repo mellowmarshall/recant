@@ -1,8 +1,8 @@
 """Static crate graph, cross-crate file inclusions, and hub-target scoping (#2632).
 
 Extracted from `ci_select.py` to keep graph parsing, static `#[path]` /
-`include*!` dependency tracking, and sound hub-crate test-target narrowing
-compact and testable.
+`include*!` / `mod` dependency tracking, `opt-in` `[[test]]` filtering, and
+sound hub-crate test-target narrowing compact and testable.
 """
 
 from __future__ import annotations
@@ -13,23 +13,24 @@ import re
 HEADER_RE = re.compile(r"^\s*\[{1,2}\s*(.+?)\s*\]{1,2}\s*$")
 PATH_RE = re.compile(r'\bpath\s*=\s*"([^"]+)"')
 PKG_NAME_RE = re.compile(r'^\s*name\s*=\s*"([^"]+)"')
+REQ_FEATURES_RE = re.compile(r"^\s*required-features\s*=\s*\[(.*)\]\s*$")
 WORKSPACE_DEP_RE = re.compile(r"\bworkspace\s*=\s*true\b")
-INCLUDE_REF_RE = re.compile(
-    r'(?:#\[path\s*=\s*|include(?:_str|_bytes)?!\(\s*)"([^"]+)"'
-)
+PATH_ATTR_RE = re.compile(r'#\[path\s*=\s*"([^"]+)"\s*\]')
+INCLUDE_MACRO_RE = re.compile(r'include(?:_str|_bytes)?!\(\s*"([^"]+)"')
+MOD_DECL_RE = re.compile(r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;")
 TIER2_MARKER = '#[ignore = "tier2"]'
 TIER3_PREFIX = '#[ignore = "needs Z3'
 
 # Sound target-level narrowing when a single mid/leaf crate changes and feeds
 # into a multi-binary hub crate (`recant-cli` or `recant-smt`). Verified by
-# `test_ci_select.py` against all actual `src/` and `tests/` imports so no new
-# cross-crate usage can bypass tests silently.
+# `test_ci_select_graph.py` against direct imports, transitive hub library
+# modules, and CLI subcommand callers so no cross-crate usage can bypass tests.
 HUB_NARROWING: dict[str, dict[str, tuple[str, ...]]] = {
     "crates/recant-fmt": {
         "crates/recant-cli": ("recant_cli", "cli_fmt", "cli_bindgen_cgen", "cli_stdlib", "cli"),
     },
     "crates/recant-onnx": {
-        "crates/recant-cli": ("recant_cli", "cli_netlist_onnx"),
+        "crates/recant-cli": ("recant_cli", "cli_netlist_onnx", "cli_stdlib"),
     },
     "crates/recant-netlist": {
         "crates/recant-smt": ("recant_smt", "certs_cgen_netlist"),
@@ -37,19 +38,26 @@ HUB_NARROWING: dict[str, dict[str, tuple[str, ...]]] = {
     },
     "crates/recant-cgen": {
         "crates/recant-smt": ("recant_smt", "certs_cgen_netlist"),
-        "crates/recant-cli": ("recant_cli", "cli_bindgen_cgen", "cli_selfhost", "cli_prove", "cli"),
+        "crates/recant-cli": (
+            "recant_cli",
+            "cli_bindgen_cgen",
+            "cli_selfhost",
+            "cli_stdlib",
+            "cli_prove",
+            "cli",
+        ),
     },
     "crates/recant-spice": {
         "crates/recant-smt": ("recant_smt", "certs_cgen_netlist"),
     },
     "crates/recant-engine": {
-        "crates/recant-cli": ("recant_cli", "cli_stdlib", "cli"),
+        "crates/recant-cli": ("recant_cli", "cli_fmt", "cli_stdlib", "cli"),
     },
     "crates/recant-baseline": {
-        "crates/recant-cli": ("recant_cli", "cli_prove", "cli"),
+        "crates/recant-cli": ("recant_cli", "cli_prove", "cli_stdlib", "cli"),
     },
     "crates/recant-baseline/firmware": {
-        "crates/recant-cli": ("recant_cli", "cli_prove", "cli"),
+        "crates/recant-cli": ("recant_cli", "cli_prove", "cli_stdlib", "cli"),
     },
     "crates/recant-opt": {
         "crates/recant-smt": ("recant_smt", "certs", "certs_opt", "rewrite_cert_incremental"),
@@ -124,6 +132,41 @@ def package_name(manifest_text: str, fallback: str) -> str:
     return posixpath.basename(fallback)
 
 
+def opt_in_test_targets(manifest_text: str) -> set[str]:
+    """Return `[[test]]` target names in Cargo.toml gated by `required-features`."""
+    gated: set[str] = set()
+    in_test = False
+    cur_name: str | None = None
+    has_req = False
+
+    def flush() -> None:
+        if in_test and cur_name and has_req:
+            gated.add(cur_name)
+
+    for raw in manifest_text.splitlines():
+        line = strip_comment(raw).strip()
+        if not line:
+            continue
+        m = HEADER_RE.match(line)
+        if m:
+            flush()
+            in_test = header_segments(m.group(1)) == ["test"]
+            cur_name = None
+            has_req = False
+            continue
+        if not in_test:
+            continue
+        nm = PKG_NAME_RE.match(line)
+        if nm:
+            cur_name = nm.group(1)
+            continue
+        rm = REQ_FEATURES_RE.match(line)
+        if rm and rm.group(1).strip():
+            has_req = True
+    flush()
+    return gated
+
+
 def longest_manifest(path: str, manifest_dirs: set[str]) -> str | None:
     cur = posixpath.dirname(path)
     while cur:
@@ -136,8 +179,14 @@ def longest_manifest(path: str, manifest_dirs: set[str]) -> str | None:
     return None
 
 
-def target_of_rs(path: str, owner: str, pkg: str) -> str | None:
-    """Return the Cargo test target name owning `path` under `owner`, or None if shared/unknown."""
+def target_of_rs(
+    path: str,
+    owner: str,
+    pkg: str,
+    rs_sources: dict[str, str] | None = None,
+    opt_in_targets: set[str] | None = None,
+) -> str | None:
+    """Return the Cargo test target name owning `path` under `owner`, or None if shared/opt-in/unknown."""
     prefix = owner + "/"
     if not path.startswith(prefix):
         return None
@@ -147,26 +196,87 @@ def target_of_rs(path: str, owner: str, pkg: str) -> str | None:
     if rel.startswith("tests/"):
         rest = rel[len("tests/"):]
         if "/" not in rest:
-            return rest[:-3] if rest.endswith(".rs") else None
+            if not rest.endswith(".rs"):
+                return None
+            tgt = rest[:-3]
+            if opt_in_targets and tgt in opt_in_targets:
+                return None
+            return tgt
         first = rest.split("/", 1)[0]
-        if first in ("common", "certs_common", "support", "fixtures", "data", "programs", "cost"):
+        if opt_in_targets and first in opt_in_targets:
+            return None
+        if rs_sources is not None:
+            # Only treat `tests/<dir>/...` as Cargo integration target `<dir>`
+            # when an actual Cargo test root (`tests/<dir>/main.rs` or
+            # `tests/<dir>.rs`) exists; helper directories fail closed to None.
+            has_root = (
+                f"{owner}/tests/{first}/main.rs" in rs_sources
+                or f"{owner}/tests/{first}.rs" in rs_sources
+            )
+            return first if has_root else None
+        if first in ("common", "certs_common", "support", "fixtures", "fixture", "data", "programs", "cost"):
             return None
         return first
     return None
 
 
+def _is_mod_root(src_path: str) -> bool:
+    base = posixpath.basename(src_path)
+    if base in ("lib.rs", "main.rs", "mod.rs"):
+        return True
+    # Standalone `tests/<name>.rs` integration roots resolve `mod foo;` under `tests/`.
+    parts = src_path.split("/")
+    return len(parts) >= 2 and parts[-2] == "tests"
+
+
 def build_inclusion_readers(rs_sources: dict[str, str]) -> dict[str, set[str]]:
-    """Map included file path -> set of .rs files referencing it via #[path]/include*!."""
+    """Map included file path -> set of .rs files referencing it via #[path]/include*!/mod."""
     readers: dict[str, set[str]] = {}
     for src_path, text in rs_sources.items():
         base_dir = posixpath.dirname(src_path)
-        for m in INCLUDE_REF_RE.finditer(text):
-            rel = m.group(1)
-            if "{" in rel or "}" in rel:
+        stem = posixpath.basename(src_path).removesuffix(".rs")
+        sub_dir = base_dir if _is_mod_root(src_path) else posixpath.join(base_dir, stem)
+        pending_path: str | None = None
+
+        for raw in text.splitlines():
+            line = raw.strip()
+            if not line or line.startswith("//"):
                 continue
-            target = posixpath.normpath(posixpath.join(base_dir, rel))
-            if not target.startswith(".."):
-                readers.setdefault(target, set()).add(src_path)
+            pm = PATH_ATTR_RE.search(line)
+            if pm:
+                pending_path = pm.group(1)
+                if "mod " not in line:
+                    continue
+            for im in INCLUDE_MACRO_RE.finditer(line):
+                rel = im.group(1)
+                if "{" not in rel and "}" not in rel:
+                    target = posixpath.normpath(posixpath.join(base_dir, rel))
+                    if not target.startswith(".."):
+                        readers.setdefault(target, set()).add(src_path)
+            mm = MOD_DECL_RE.match(line)
+            if mm:
+                mod_name = mm.group(1)
+                if pending_path is not None:
+                    rel = pending_path
+                    pending_path = None
+                    if "{" not in rel and "}" not in rel:
+                        for anchor in (base_dir, sub_dir):
+                            cand = posixpath.normpath(posixpath.join(anchor, rel))
+                            if not cand.startswith("..") and (cand in rs_sources or anchor == base_dir):
+                                readers.setdefault(cand, set()).add(src_path)
+                                if cand in rs_sources:
+                                    break
+                else:
+                    for cand in (
+                        posixpath.normpath(posixpath.join(sub_dir, f"{mod_name}.rs")),
+                        posixpath.normpath(posixpath.join(sub_dir, mod_name, "mod.rs")),
+                    ):
+                        if not cand.startswith("..") and cand in rs_sources:
+                            readers.setdefault(cand, set()).add(src_path)
+                            break
+                continue
+            if not line.startswith("#["):
+                pending_path = None
     return readers
 
 
@@ -177,12 +287,13 @@ def build_target_suites(
     """Map crate_dir -> {target_name: set of tiers ('tier1'|'tier2'|'tier3')}."""
     manifest_dirs = set(manifests)
     pkg_names = {d: package_name(txt, d) for d, txt in manifests.items()}
+    opt_in_by_crate = {d: opt_in_test_targets(txt) for d, txt in manifests.items()}
     out: dict[str, dict[str, set[str]]] = {d: {} for d in manifest_dirs}
     for path, text in rs_sources.items():
         owner = longest_manifest(path, manifest_dirs)
         if owner is None:
             continue
-        tgt = target_of_rs(path, owner, pkg_names[owner])
+        tgt = target_of_rs(path, owner, pkg_names[owner], rs_sources, opt_in_by_crate[owner])
         if tgt is None:
             continue
         suites = out[owner].setdefault(tgt, {"tier1"})

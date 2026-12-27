@@ -66,7 +66,7 @@
       "tooling": true
     },
     "RECANT_METER_OUT": {
-      "why": "read in crates/recant-cli/src/main.rs (#554): optional file path where the recant binary writes its recant-meter work account when set; set only by the CLI test helper (crates/recant-cli/tests/cli/support.rs) for budgeted tests, not by the fleet",
+      "why": "read in crates/recant-cli/src/main.rs (#554): optional file path where the recant binary writes its recant-meter work account when set; set only by the CLI test helper (crates/recant-cli/tests/common/support.rs) for budgeted tests, not by the fleet",
       "apps": [],
       "tooling": true
     },

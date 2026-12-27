@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Callable
 
 from par_process import WAIT_SLICE_SECS, _Runner
-from par_shard import list_binary_tests, shard_tests, shard_weighted_commands
+from par_shard import list_binary_tests, list_ignored_tests, shard_tests, shard_weighted_commands
 from test_weights import infer_tier, test_weight
 
 # Legacy tie-breaker priority for unweighted binaries (global LPT duration
@@ -115,11 +115,12 @@ def build_work_items(
         if selections is None:
             if workers > 1 and label in SPLIT_BINARIES:
                 names = list_binary_tests(entry, libtest_args)
-                total_w = sum(test_weight(tier, label, n) for n in names)
+                ign = list_ignored_tests(entry) if tier == "tier1" else set()
+                total_w = sum(0.0 if n in ign else test_weight(tier, label, n) for n in names)
                 n_chunks = chunk_count(label, workers, total_w, len(names))
                 if n_chunks > 1:
                     wcmds = shard_weighted_commands(
-                        names, libtest_args, test_threads or 1, chunks=n_chunks, label=label
+                        names, libtest_args, test_threads or 1, chunks=n_chunks, label=label, ignored=ign
                     )
                     for idx, (cw, cmd) in enumerate(wcmds):
                         clbl = f"{label}[{idx + 1}/{len(wcmds)}]" if len(wcmds) > 1 else label
@@ -129,10 +130,11 @@ def build_work_items(
             work_items.append((est_w, prio, label, "bin", (entry, run_args)))
         else:
             names = selections[label]
-            total_w = sum(test_weight(tier, label, n) for n in names)
+            ign = list_ignored_tests(entry) if (tier == "tier1" and names) else set()
+            total_w = sum(0.0 if n in ign else test_weight(tier, label, n) for n in names)
             n_chunks = chunk_count(label, workers, total_w, len(names))
             wcmds = shard_weighted_commands(
-                names, libtest_args, test_threads or 1, chunks=n_chunks, label=label
+                names, libtest_args, test_threads or 1, chunks=n_chunks, label=label, ignored=ign
             )
             for idx, (cw, cmd) in enumerate(wcmds):
                 clbl = f"{label}[{idx + 1}/{len(wcmds)}]" if len(wcmds) > 1 else label

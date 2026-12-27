@@ -35,6 +35,7 @@ from ci_select_graph import (
     header_segments,
     is_test_only_path,
     longest_manifest,
+    opt_in_test_targets,
     package_name,
     strip_comment,
     target_of_rs,
@@ -223,6 +224,7 @@ def select_paths(
     normal_rev_deps, dev_rev_deps, direct_suites, has_workspace_dep = graph
     manifest_dirs = set(manifests)
     pkg_names = {d: package_name(txt, d) for d, txt in manifests.items()}
+    opt_in_by_crate = {d: opt_in_test_targets(txt) for d, txt in manifests.items()}
 
     # selected_targets[crate_dir] == None means ALL targets in crate_dir;
     # a set[str] means ONLY those specific Cargo targets in crate_dir.
@@ -280,9 +282,16 @@ def select_paths(
             select_all(label)
 
     def select_including_readers(path: str) -> bool:
-        """Select every crate/target whose .rs statically includes `path`. Returns True if any src/ reads it."""
+        """Transitively select every crate/target whose .rs includes `path` via #[path]/include*!/mod."""
         src_read = False
-        for reader in sorted(inclusion_readers.get(path, ())):
+        visited: set[str] = {path}
+        queue = list(inclusion_readers.get(path, ()))
+        while queue:
+            reader = queue.pop()
+            if reader in visited:
+                continue
+            visited.add(reader)
+            queue.extend(inclusion_readers.get(reader, ()))
             r_owner = longest_manifest(reader, manifest_dirs)
             if r_owner is None:
                 continue
@@ -290,8 +299,9 @@ def select_paths(
                 src_read = True
                 select_closure([r_owner], r_owner.removeprefix("crates/"), HUB_NARROWING.get(r_owner))
             else:
-                r_tgt = target_of_rs(reader, r_owner, pkg_names[r_owner])
-                add_crate_targets(r_owner, {r_tgt} if r_tgt else None)
+                r_tgt = target_of_rs(reader, r_owner, pkg_names[r_owner], rs_sources, opt_in_by_crate[r_owner])
+                avail = target_suites.get(r_owner, {})
+                add_crate_targets(r_owner, {r_tgt} if (r_tgt and r_tgt in avail) else None)
         return src_read
 
     for p in sorted(set(changed)):
@@ -369,7 +379,7 @@ def select_paths(
                 if src_read:
                     select_closure([owner], owner.removeprefix("crates/"), HUB_NARROWING.get(owner))
                 else:
-                    tgt = target_of_rs(p, owner, pkg_names[owner])
+                    tgt = target_of_rs(p, owner, pkg_names[owner], rs_sources, opt_in_by_crate[owner])
                     avail = target_suites.get(owner, {})
                     if tgt and tgt in avail:
                         add_crate_targets(owner, {tgt})

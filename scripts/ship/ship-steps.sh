@@ -92,8 +92,22 @@ if isinstance(tgts, dict) and tgts:
   }
   # shellcheck disable=SC2329
   cleanup() {
+    local p
+    trap '' INT TERM
     kill_pids
-    [ -z "$setup_pid" ] || wait "$setup_pid" 2>/dev/null || true
+    if [ -n "$setup_pid" ]; then
+      while kill -0 "$setup_pid" 2>/dev/null; do
+        wait "$setup_pid" 2>/dev/null || true
+      done
+    fi
+    for p in "${shard_pids[@]}"; do
+      if [ -n "$p" ]; then
+        while kill -0 "$p" 2>/dev/null; do
+          wait "$p" 2>/dev/null || true
+        done
+      fi
+    done
+    shard_pids=()
     rm -rf "$work"
     if [ -n "$ci_target" ]; then
       rm -rf "$ci_target" 2>/dev/null || { chmod -R u+rwX "$ci_target" 2>/dev/null || true; rm -rf "$ci_target"; }

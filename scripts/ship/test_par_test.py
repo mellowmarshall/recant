@@ -457,9 +457,11 @@ class ParTestFailFastTests(unittest.TestCase):
         with mock.patch.object(par_test, "_compile_test_artifacts", side_effect=fake_compile):
             par_test.discover_binaries(None)
             par_test.discover_binaries(["recant-cli"], {"recant-cli": ["recant_cli", "cli_fmt"]})
+            par_test.discover_binaries(["recant-workloads"], {"recant-workloads": ["workloads"]})
+            par_test.discover_binaries(["recant-baseline-firmware"], {"recant-baseline-firmware": ["workloads"]})
 
-        self.assertEqual(len(recorded), 3)
-        ws_cmd, narrow_cmd, inv_cmd = recorded
+        self.assertEqual(len(recorded), 7)
+        ws_cmd, narrow_cmd, inv_cmd = recorded[:3]
         self.assertIn("--workspace", ws_cmd)
         self.assertIn("--tests", ws_cmd)
         self.assertIn("-p", narrow_cmd)
@@ -470,6 +472,25 @@ class ParTestFailFastTests(unittest.TestCase):
         self.assertNotIn("--tests", narrow_cmd)
         self.assertIn("recant-meter-budgets", inv_cmd)
         self.assertIn("invariants", inv_cmd)
+        wl_cmd = next(c for c in recorded if "recant-workloads" in c)
+        self.assertIn("--test", wl_cmd)
+        self.assertNotIn("--bin", wl_cmd)
+        fw_cmd = next(c for c in recorded if "recant-baseline-firmware" in c)
+        self.assertIn("--bin", fw_cmd)
+        self.assertNotIn("--test", fw_cmd)
+
+        ign = {"q16_round_div::z3_ignored"}
+        wcmds = par_test.shard_weighted_commands(
+            ["q16_round_div::z3_ignored", "fast::unit_a"],
+            [],
+            2,
+            chunks=2,
+            label="recant-smt::certs",
+            ignored=ign,
+        )
+        weights_by_test = {cmd[-1]: w for w, cmd in wcmds}
+        self.assertEqual(weights_by_test["q16_round_div::z3_ignored"], 0.0)
+        self.assertGreater(weights_by_test["fast::unit_a"], 0.0)
 
     def test_compile_test_artifacts_filters_bins_and_non_test_profiles(self) -> None:
         with tempfile.TemporaryDirectory() as td:

@@ -66,9 +66,9 @@ def shard_tests(
     for entry in ordered_bins:
         label = str(entry["label"])
         tests = list_binary_tests(entry, args)
-        ignored = list_ignored_tests(entry) if tier == "tier1" and len(tests) > 1 else set()
+        ignored = list_ignored_tests(entry) if tier == "tier1" else set()
         if len(tests) == 1:
-            w = 0.0 if (tier == "tier1" and tests[0] in ignored) else test_weight(tier, label, tests[0])
+            w = 0.0 if tests[0] in ignored else test_weight(tier, label, tests[0])
             singles.append((w, label, tests[0]))
         else:
             for name in tests:
@@ -78,13 +78,15 @@ def shard_tests(
                 all_items.append((w, label, name))
 
     loads = [0.0] * count
+    assigned = [0] * count
 
-    # Balance single-test binaries first by LPT (for equal-weight singles this
-    # reduces cleanly to alternating index % count by label order).
+    # Balance single-test binaries first by LPT (breaking equal-weight ties,
+    # including 0.0s ignored tests, by fewest assigned items -> exact round-robin).
     singles.sort(key=lambda item: (-item[0], item[1], item[2]))
     for weight, label, name in singles:
-        best = min(range(count), key=lambda k: (loads[k], k))
+        best = min(range(count), key=lambda k: (loads[k], assigned[k], k))
         loads[best] += weight
+        assigned[best] += 1
         if best == index:
             selected[label].append(name)
 
@@ -92,8 +94,9 @@ def shard_tests(
     # and modules spread evenly across shards rather than colliding by modulo.
     all_items.sort(key=lambda item: (-item[0], item[1], item[2]))
     for weight, label, name in all_items:
-        best = min(range(count), key=lambda k: (loads[k], k))
+        best = min(range(count), key=lambda k: (loads[k], assigned[k], k))
         loads[best] += weight
+        assigned[best] += 1
         if best == index:
             selected[label].append(name)
 
@@ -107,6 +110,7 @@ def weighted_chunk_groups(
     args: list[str],
     chunks: int,
     label: str = "",
+    ignored: set[str] | None = None,
 ) -> list[tuple[float, list[str]]]:
     """Partition `names` into up to `chunks` LPT-balanced groups, heaviest first.
 
@@ -117,8 +121,9 @@ def weighted_chunk_groups(
     if not names:
         return []
     tier = infer_tier(args)
+    ign = ignored or set()
     weighted = sorted(
-        ((test_weight(tier, label, name), name) for name in names),
+        (((0.0 if (tier == "tier1" and name in ign) else test_weight(tier, label, name)), name) for name in names),
         key=lambda item: (-item[0], item[1]),
     )
     if chunks <= 1 or len(names) <= 1:
@@ -155,13 +160,15 @@ def shard_weighted_commands(
     threads: int,
     chunks: int = 1,
     label: str = "",
+    ignored: set[str] | None = None,
 ) -> list[tuple[float, list[str]]]:
     """Return [(estimated_weight, libtest_cmd_args), ...] ordered heaviest-first."""
     if not names:
         return []
     prefix = (["--ignored"] if "--ignored" in args else []) + ["--exact", "--test-threads", str(threads)]
-    groups = weighted_chunk_groups(names, args, chunks, label=label)
+    groups = weighted_chunk_groups(names, args, chunks, label=label, ignored=ignored)
     tier = infer_tier(args)
+    ign = ignored or set()
     out: list[tuple[float, list[str]]] = []
     for _group_weight, group in groups:
         chunk: list[str] = []
@@ -175,7 +182,7 @@ def shard_weighted_commands(
                 chunk_w = 0.0
                 size = 0
             chunk.append(name)
-            chunk_w += test_weight(tier, label, name)
+            chunk_w += 0.0 if (tier == "tier1" and name in ign) else test_weight(tier, label, name)
             size += length
         if chunk:
             out.append((chunk_w, prefix + chunk))

@@ -48,7 +48,7 @@ pub(crate) fn sanitize_ident(raw: &str) -> String {
     }
 }
 
-fn subckt_suffix(design: &str, link: &str) -> u64 {
+pub(crate) fn subckt_suffix(design: &str, link: &str) -> u64 {
     design
         .bytes()
         .chain([0xff])
@@ -62,7 +62,7 @@ fn valid_identifier(name: &str) -> bool {
     !name.is_empty() && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
 }
 
-fn sanitize_comment(raw: &str) -> String {
+pub(crate) fn sanitize_comment(raw: &str) -> String {
     raw.chars()
         .map(|c| {
             if c.is_control() || matches!(c, '<' | '>' | '\u{2028}' | '\u{2029}') {
@@ -118,15 +118,21 @@ impl SpatialLinkAssembly {
     /// Emit a deterministic, collision-free SPICE `.subckt` deck covering all routed links.
     pub fn spice(&self) -> String {
         let bench_slug = sanitize_ident(&self.name);
+        self.link_spice(|idx, name| {
+            let link_slug = sanitize_ident(name);
+            let suffix = subckt_suffix(&self.name, name);
+            format!("sl_{bench_slug}_{link_slug}_l{idx}_{suffix:016x}")
+        })
+    }
+
+    pub(crate) fn link_spice(&self, name_for: impl Fn(usize, &str) -> String) -> String {
         let bench_comment = sanitize_comment(&self.name);
         let mut out = format!(
             "* {PROVENANCE} 4-link spatial interconnect distributed RC subcircuits\n* benchmark {bench_comment} | links={} | units: ohms and farads\n\n",
             self.links.len()
         );
         for (idx, link) in self.links.iter().enumerate() {
-            let link_slug = sanitize_ident(&link.spec.name);
-            let suffix = subckt_suffix(&self.name, &link.spec.name);
-            let subckt_name = format!("sl_{bench_slug}_{link_slug}_l{idx}_{suffix:016x}");
+            let subckt_name = name_for(idx, &link.spec.name);
             let p: &LinkParasitics = &link.parasitics;
             let _ = writeln!(
                 out,
@@ -179,13 +185,13 @@ impl SpatialLinkAssembly {
     }
 }
 
-struct OpenCircuit {
-    name: String,
-    pins: Vec<String>,
+pub(crate) struct OpenCircuit {
+    pub(crate) name: String,
+    pub(crate) pins: Vec<String>,
     elements: BTreeSet<String>,
-    edges: BTreeMap<String, Vec<(String, f64)>>,
-    caps: BTreeMap<String, Vec<f64>>,
-    nodes: BTreeSet<String>,
+    pub(crate) edges: BTreeMap<String, Vec<(String, f64)>>,
+    pub(crate) caps: BTreeMap<String, Vec<f64>>,
+    pub(crate) nodes: BTreeSet<String>,
     resistor_count: usize,
     capacitor_count: usize,
 }
@@ -306,6 +312,14 @@ pub fn validate_spice_deck(
     deck: &str,
     expected_subckts: usize,
 ) -> Result<Vec<ParsedSubckt>, String> {
+    parse_deck(deck, expected_subckts, OpenCircuit::finalize)
+}
+
+pub(crate) fn parse_deck<T>(
+    deck: &str,
+    expected_subckts: usize,
+    mut verify: impl FnMut(OpenCircuit) -> Result<T, String>,
+) -> Result<Vec<T>, String> {
     if !deck.starts_with(&format!("* {PROVENANCE}")) {
         return Err("SPICE deck missing [I] UNCALIBRATED provenance header".into());
     }
@@ -356,7 +370,7 @@ pub fn validate_spice_deck(
                         circuit.name
                     ));
                 }
-                parsed.push(circuit.finalize()?);
+                parsed.push(verify(circuit)?);
             }
             _ => {
                 let circuit = open

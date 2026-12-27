@@ -194,13 +194,17 @@ impl From<ClockTreeError> for FullDieError {
 /// Place, route and extract both schedules. No exportable assembly is
 /// returned on a placement, metal, optical or cross-domain DRC failure.
 pub fn assemble_full_die(spec: &FullDieSpec) -> Result<FullDie, FullDieError> {
+    if spec.design.links.is_empty() {
+        return Err(FullDieError::Invalid("expected optical links".into()));
+    }
+    assemble_plane(spec)
+}
+
+/// A stack supplies its optical links through the spatial router.
+pub(crate) fn assemble_plane(spec: &FullDieSpec) -> Result<FullDie, FullDieError> {
     let b = &spec.design;
     spec.clearances.validate()?;
-    if b.name.trim().is_empty()
-        || b.islands.len() < 2
-        || b.links.is_empty()
-        || spec.profiles.len() != b.islands.len()
-    {
+    if b.name.trim().is_empty() || b.islands.len() < 2 || spec.profiles.len() != b.islands.len() {
         return Err(FullDieError::Invalid(
             "expected a named multi-island design with profiles and links".into(),
         ));

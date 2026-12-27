@@ -27,31 +27,54 @@ fn real8(v: f64) -> [u8; 8] {
     out
 }
 
-struct Stream(Vec<u8>);
+pub(crate) struct Stream(Vec<u8>);
 
 impl Stream {
+    pub(crate) fn library(dbu: Dbu) -> Self {
+        let mut s = Stream(Vec::new());
+        s.i16s(0x00, &[600]);
+        s.i16s(0x01, &DATE);
+        s.text(0x02, "recant");
+        let um = dbu.um();
+        let mut units = Vec::new();
+        units.extend(real8(um));
+        units.extend(real8(um * 1e-6));
+        s.rec(0x03, 5, &units);
+        s
+    }
+
+    pub(crate) fn structure(&mut self, name: &str) {
+        self.i16s(0x05, &DATE);
+        self.text(0x06, name);
+    }
+
+    pub(crate) fn finish(mut self) -> Vec<u8> {
+        self.none(0x04);
+        self.0
+    }
+
     fn rec(&mut self, kind: u8, dtype: u8, data: &[u8]) {
-        let len = (4 + data.len()) as u16;
+        let len = u16::try_from(4 + data.len()).expect("GDSII record length");
         self.0.extend(len.to_be_bytes());
         self.0.extend([kind, dtype]);
         self.0.extend(data);
     }
-    fn i16s(&mut self, kind: u8, v: &[i16]) {
+    pub(crate) fn i16s(&mut self, kind: u8, v: &[i16]) {
         let d: Vec<u8> = v.iter().flat_map(|x| x.to_be_bytes()).collect();
         self.rec(kind, 2, &d);
     }
-    fn i32s(&mut self, kind: u8, v: &[i32]) {
+    pub(crate) fn i32s(&mut self, kind: u8, v: &[i32]) {
         let d: Vec<u8> = v.iter().flat_map(|x| x.to_be_bytes()).collect();
         self.rec(kind, 3, &d);
     }
-    fn text(&mut self, kind: u8, s: &str) {
+    pub(crate) fn text(&mut self, kind: u8, s: &str) {
         let mut d = s.as_bytes().to_vec();
         if d.len() % 2 == 1 {
             d.push(0);
         }
         self.rec(kind, 6, &d);
     }
-    fn none(&mut self, kind: u8) {
+    pub(crate) fn none(&mut self, kind: u8) {
         self.rec(kind, 0, &[]);
     }
 }
@@ -61,50 +84,46 @@ const DATE: [i16; 12] = [2026, 1, 1, 0, 0, 0, 2026, 1, 1, 0, 0, 0];
 /// The GDSII bytes of `layout` (one structure, library `recant`), with
 /// database unit `dbu`. Coordinates must fit in 32 bits.
 pub fn write(layout: &Layout, dbu: Dbu) -> Vec<u8> {
-    let mut s = Stream(Vec::new());
-    s.i16s(0x00, &[600]);
-    s.i16s(0x01, &DATE);
-    s.text(0x02, "recant");
-    let um = dbu.um();
-    let mut units = Vec::new();
-    units.extend(real8(um));
-    units.extend(real8(um * 1e-6));
-    s.rec(0x03, 5, &units);
-    s.i16s(0x05, &DATE);
-    s.text(0x06, &layout.name);
-    let c = |v: i64| i32::try_from(v).expect("coordinate fits in 32 bits");
-    for (layer, r) in &layout.rects {
-        s.none(0x08);
-        s.i16s(0x0D, &[layer.0 as i16]);
-        s.i16s(0x0E, &[layer.1 as i16]);
-        s.i32s(
-            0x10,
-            &[
-                c(r.x0),
-                c(r.y0),
-                c(r.x1),
-                c(r.y0),
-                c(r.x1),
-                c(r.y1),
-                c(r.x0),
-                c(r.y1),
-                c(r.x0),
-                c(r.y0),
-            ],
-        );
-        s.none(0x11);
+    let mut s = Stream::library(dbu);
+    s.layout(layout);
+    s.finish()
+}
+
+impl Stream {
+    pub(crate) fn layout(&mut self, layout: &Layout) {
+        self.structure(&layout.name);
+        let c = |v: i64| i32::try_from(v).expect("coordinate fits in 32 bits");
+        for (layer, r) in &layout.rects {
+            self.none(0x08);
+            self.i16s(0x0D, &[layer.0 as i16]);
+            self.i16s(0x0E, &[layer.1 as i16]);
+            self.i32s(
+                0x10,
+                &[
+                    c(r.x0),
+                    c(r.y0),
+                    c(r.x1),
+                    c(r.y0),
+                    c(r.x1),
+                    c(r.y1),
+                    c(r.x0),
+                    c(r.y1),
+                    c(r.x0),
+                    c(r.y0),
+                ],
+            );
+            self.none(0x11);
+        }
+        for l in &layout.labels {
+            self.none(0x0C);
+            self.i16s(0x0D, &[l.layer.0 as i16]);
+            self.i16s(0x16, &[l.layer.1 as i16]);
+            self.i32s(0x10, &[c(l.x), c(l.y)]);
+            self.text(0x19, &l.text);
+            self.none(0x11);
+        }
+        self.none(0x07);
     }
-    for l in &layout.labels {
-        s.none(0x0C);
-        s.i16s(0x0D, &[l.layer.0 as i16]);
-        s.i16s(0x16, &[l.layer.1 as i16]);
-        s.i32s(0x10, &[c(l.x), c(l.y)]);
-        s.text(0x19, &l.text);
-        s.none(0x11);
-    }
-    s.none(0x07);
-    s.none(0x04);
-    s.0
 }
 
 #[cfg(test)]

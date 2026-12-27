@@ -17,7 +17,7 @@ fn display(x: Option<f64>) -> String {
     x.map_or_else(|| "—".into(), |v| format!("{v:.6}"))
 }
 
-fn verdict(run: &TransientResult) -> &'static str {
+pub(crate) fn verdict(run: &TransientResult) -> &'static str {
     match run.verdict {
         TransientVerdict::Pass => "pass",
         TransientVerdict::ThermalCapViolation => "thermal_cap_violation",

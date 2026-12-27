@@ -4,12 +4,22 @@ use crate::spatial_cosim::links::{evaluate, tracking, wdm_config};
 use crate::spatial_cosim::model::{positive, temperature};
 use crate::spatial_cosim::solver::{IslandBudget, RunawayCause, local_power};
 use crate::spatial_cosim::thermal::{Cholesky, ThermalNetwork};
-use crate::spatial_cosim::{LinkKind, SpatialLinkChannel, SpatialSimTopology};
+use crate::spatial_cosim::{
+    IslandNode, LinkKind, SpatialConfig, SpatialLinkChannel, SpatialSimTopology,
+};
+
+pub(crate) struct Drive {
+    pub frequency: Vec<f64>,
+    pub credit: Vec<f64>,
+    pub parked: Vec<bool>,
+}
 
 struct System<'a> {
     topology: &'a SpatialSimTopology,
     cfg: &'a TransientConfig,
     net: ThermalNetwork,
+    drive: Drive,
+    nodes: Vec<IslandNode>,
     links: Vec<SpatialLinkChannel>,
     mass: Vec<f64>,
     implicit: Cholesky,
@@ -40,6 +50,12 @@ impl<'a> System<'a> {
             topology,
             cfg,
             net,
+            drive: Drive {
+                frequency: vec![1.0; topology.islands.len()],
+                credit: vec![1.0; topology.links.len()],
+                parked: vec![false; topology.links.len()],
+            },
+            nodes: topology.islands.clone(),
             links: topology.links.clone(),
             mass,
             implicit: Cholesky::new(a)?,
@@ -47,11 +63,35 @@ impl<'a> System<'a> {
         })
     }
 
-    fn schedule(&mut self, time: f64) {
+    fn supply(&self, i: usize) -> SpatialConfig {
+        let mut c = self.topology.config;
+        c.vdd_v *= self.drive.frequency[i];
+        c
+    }
+
+    fn schedule(&mut self, time: f64) -> Result<(), &'static str> {
+        for (i, node) in self.nodes.iter_mut().enumerate() {
+            let nominal = &self.topology.islands[i];
+            let scale = self.drive.frequency[i];
+            node.frequency_hz = nominal.frequency_hz * scale;
+            node.leak_ref_w = nominal.leak_ref_w * scale;
+            let voltage = self.topology.config.vdd_v * scale;
+            if !positive(node.frequency_hz * node.capacitance_f * voltage.powi(2)) {
+                return Err("invalid scaled clock power");
+            }
+        }
         for (k, link) in self.links.iter_mut().enumerate() {
             let scale = self.cfg.link_duty[k].scale_at(time);
-            link.words_per_sec = self.topology.links[k].words_per_sec * scale;
+            link.words_per_sec =
+                self.topology.links[k].words_per_sec * scale * self.drive.credit[k];
+            if scale > 0.0 && !positive(link.bit_rate()) {
+                return Err("invalid scaled payload rate");
+            }
+            if self.drive.parked[k] {
+                link.words_per_sec = 0.0;
+            }
         }
+        Ok(())
     }
 
     fn channels(
@@ -62,7 +102,8 @@ impl<'a> System<'a> {
     ) -> Result<Vec<ChannelSample>, &'static str> {
         let mut samples = Vec::with_capacity(self.links.len());
         let c = &self.topology.config;
-        for (link, &(i, j)) in self.links.iter().zip(&self.net.endpoints) {
+        for (k, &(i, j)) in self.net.endpoints.iter().enumerate() {
+            let link = &self.links[k];
             let ends = [temps[i], temps[j]];
             let mut sample = ChannelSample {
                 signal: None,
@@ -75,20 +116,20 @@ impl<'a> System<'a> {
                 for row in [i, j] {
                     let delta = temps[row] - c.t_ref_c;
                     sample.shift_nm = sample.shift_nm.max(cfg.dlambda_dt_nm_per_k * delta.abs());
-                    if !active {
+                    if !active && !self.drive.parked[k] {
                         let (watts, slope) = tracking(&cfg, delta);
                         islands[row].links_w += watts;
                         slopes[row] += slope;
                         sample.heater_w += watts;
                     }
                 }
-                if !active {
+                if !active && !self.drive.parked[k] {
                     islands[i].links_w += cfg.p_pump_opt_w / cfg.wall_plug_eff;
                 }
             }
             if active {
-                let nodes = [&self.topology.islands[i], &self.topology.islands[j]];
-                let (budget, slope) = evaluate(link, nodes, ends, c)?;
+                let nodes = [&self.nodes[i], &self.nodes[j]];
+                let (budget, slope) = evaluate(link, nodes, ends, &self.supply(i))?;
                 for (end, row) in [i, j].into_iter().enumerate() {
                     islands[row].links_w += budget.endpoint_w[end];
                     slopes[row] += slope[end];
@@ -116,7 +157,7 @@ impl<'a> System<'a> {
             if !temperature(t) || !positive(c.copper(t)) {
                 return Err("nonphysical Newton iterate");
             }
-            let (mut p, slope) = local_power(&self.topology.islands[i], t, c)?;
+            let (mut p, slope) = local_power(&self.nodes[i], t, &self.supply(i))?;
             p.active_w *= self.cfg.island_duty[i].scale_at(time);
             islands.push(p);
             slopes.push(slope);
@@ -255,19 +296,51 @@ pub fn solve_with(
     cfg: &TransientConfig,
     mut observe: impl FnMut(&TransientStep),
 ) -> Result<TransientResult, &'static str> {
+    integrate(
+        topology,
+        cfg,
+        cfg.t_runaway_c,
+        |_, _, _| {},
+        |_, s, _| {
+            if s.time_s > 0.0 {
+                observe(s);
+            }
+        },
+    )
+}
+
+pub(crate) fn integrate(
+    topology: &SpatialSimTopology,
+    cfg: &TransientConfig,
+    limit_c: f64,
+    mut update: impl FnMut(&[f64], &[(usize, usize)], &mut Drive),
+    mut observe: impl FnMut(&Drive, &TransientStep, Energy),
+) -> Result<TransientResult, &'static str> {
     let mut system = System::new(topology, cfg)?;
     let mut trace = Trace::new(topology, cfg);
     let mut temps = cfg.t0_c.clone();
-    let cutoff = |t: &[f64]| t.iter().any(|&x| x >= cfg.t_runaway_c);
+    let cutoff = |t: &[f64]| t.iter().any(|&x| x >= cfg.t_runaway_c.min(limit_c));
     if cutoff(&temps) {
         return trace.finish(Some((RunawayCause::Cutoff, 0.0)));
     }
-    system.schedule(0.0);
+    system.schedule(0.0)?;
     let initial = system.evaluate(&vec![0.0; temps.len()], &temps, 0.0)?;
     trace.observe(topology, &initial.islands, &initial.links);
+    observe(
+        &system.drive,
+        &TransientStep {
+            time_s: 0.0,
+            iterations: 0,
+            islands: initial.islands,
+            links: initial.links,
+            energy: Energy::default(),
+        },
+        trace.result.energy,
+    );
     for k in 1..=cfg.steps {
         let time = k as f64 * cfg.dt_s;
-        system.schedule(time);
+        update(&temps, &system.net.endpoints, &mut system.drive);
+        system.schedule(time)?;
         let sample = match system.step(&temps, time) {
             Ok(sample) => sample,
             Err(cause) => return trace.finish(Some((cause, time))),
@@ -276,8 +349,11 @@ pub fn solve_with(
             *t = a.junction_c;
         }
         trace.accept(sample.energy);
+        if !trace.result.energy.balanced() {
+            return Err("cumulative energy imbalance");
+        }
         trace.observe(topology, &sample.islands, &sample.links);
-        observe(&sample);
+        observe(&system.drive, &sample, trace.result.energy);
         if cutoff(&temps) {
             return trace.finish(Some((RunawayCause::Cutoff, time)));
         }
@@ -299,7 +375,7 @@ mod tests {
             cfg.link_duty.fill(DutySchedule::Constant(scale));
             cfg.island_duty.fill(DutySchedule::Constant(scale));
             let mut system = System::new(&topology, &cfg).unwrap();
-            system.schedule(cfg.dt_s);
+            system.schedule(cfg.dt_s).unwrap();
             let temps = [45.0, 15.0, 60.0, 80.0];
             let at = system.evaluate(&[0.0; 4], &temps, cfg.dt_s).unwrap();
             for i in 0..temps.len() {

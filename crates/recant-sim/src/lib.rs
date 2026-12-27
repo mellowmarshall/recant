@@ -32,6 +32,7 @@ pub mod rtwo_wdm_report;
 pub mod scenario;
 /// [I] UNCALIBRATED coupled island, channel and thermal simulation.
 pub mod spatial_cosim;
+pub mod spatial_governor;
 /// [I] UNCALIBRATED transient spatial electro-thermal-optical simulation.
 pub mod spatial_transient;
 mod splitmix;

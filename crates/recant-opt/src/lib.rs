@@ -27,6 +27,7 @@ pub mod saturate;
 pub mod sched;
 pub mod serial;
 pub mod shape;
+pub mod spatial_mir_opt;
 pub mod spatial_opt;
 pub mod swap_cancel;
 pub mod synth;

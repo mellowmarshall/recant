@@ -8,4 +8,5 @@ mod dvfs;
 mod pareto;
 mod pvt_yield;
 mod scenario;
+mod spatial_yield;
 mod system_envelope;

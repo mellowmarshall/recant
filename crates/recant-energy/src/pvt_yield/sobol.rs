@@ -1,7 +1,7 @@
-/// Joe and Kuo, new-joe-kuo-6.21201, rows 2 through 10.
+/// Joe and Kuo, new-joe-kuo-6.21201, rows 2 through 12.
 /// Each row stores the middle polynomial coefficients and the odd
 /// starting numerators. Their count is the polynomial degree.
-const SEEDS: [(u32, &[u32]); 9] = [
+const SEEDS: [(u32, &[u32]); 11] = [
     (0, &[1]),
     (1, &[1, 3]),
     (1, &[1, 3, 1]),
@@ -11,6 +11,8 @@ const SEEDS: [(u32, &[u32]); 9] = [
     (2, &[1, 1, 5, 5, 17]),
     (4, &[1, 1, 5, 5, 5]),
     (7, &[1, 1, 7, 11, 19]),
+    (11, &[1, 1, 5, 1, 1]),
+    (13, &[1, 1, 1, 3, 11]),
 ];
 
 fn directions(column: usize) -> [u32; 32] {
@@ -59,6 +61,12 @@ impl<const D: usize> Sobol<D> {
             state: [0; D],
             index: Some(0),
         }
+    }
+}
+
+impl Sobol<6> {
+    pub(crate) fn spatial_pairs() -> impl Iterator<Item = ([f64; 6], [f64; 6])> {
+        Self::columns(0).zip(Self::columns(6))
     }
 }
 

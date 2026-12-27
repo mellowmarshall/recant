@@ -94,6 +94,7 @@ pub(crate) struct LegStats {
 }
 
 /// The emulator machines and tank remain continuous across the direction change.
+#[derive(Clone, Debug)]
 pub(crate) struct Reference {
     emus: Vec<Option<Machine>>,
     recovery: Recovery,
@@ -249,5 +250,46 @@ fn diff(a: &Machine, b: &Machine) -> String {
             a.pc, a.br, a.regs, b.pc, b.br, b.regs
         ),
         None => "equal".into(),
+    }
+}
+
+impl Reference {
+    /// Mutable emulator state for a host action on a drained thread.
+    pub(crate) fn host_machine(&mut self, t: usize) -> &mut Machine {
+        self.emus[t].as_mut().expect("emulator machine present")
+    }
+
+    /// Clock an idle barrel between segments. All loaded contexts retain their state.
+    pub(crate) fn idle(
+        &mut self,
+        core: &mut Core,
+        cycles: u64,
+        mut observe: impl FnMut(&crate::pipeline::CycleSnap),
+    ) -> Result<(), String> {
+        crate::trace::drained(core)?;
+        for thread in &mut core.threads {
+            thread.limit = 0;
+            thread.issued = 0;
+            thread.ready_cycle = 0;
+        }
+        for _ in 0..cycles {
+            core.step(
+                &mut |_, _| unreachable!("idle retirement"),
+                true,
+                &mut |view| {
+                    self.recovery.push(view.snap)?;
+                    observe(view.snap);
+                    Ok(())
+                },
+            )
+            .map_err(|v| v.to_string())?;
+            for (thread, slot) in core.threads.iter().zip(&self.emus) {
+                if Some(&thread.m) != slot.as_ref() {
+                    return Err(format!("idle state differs at cycle {}", core.cycle));
+                }
+            }
+        }
+        recant_meter::charge(recant_meter::Unit::Core, cycles);
+        Ok(())
     }
 }

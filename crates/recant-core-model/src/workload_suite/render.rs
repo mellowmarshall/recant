@@ -97,7 +97,7 @@ fn components(p: &EnergyPoint) -> String {
         .join(",")
 }
 
-fn point(p: &EnergyPoint) -> String {
+pub(crate) fn point(p: &EnergyPoint) -> String {
     format!(
         concat!(
             r#"{{"clock_hz":{},"eta":{},"stage2":{},"restated":{},"measured":{},"#,

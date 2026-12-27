@@ -290,3 +290,34 @@ impl Core {
         Ok(())
     }
 }
+
+impl Core {
+    /// Compare every pipeline latch, the barrel phase and the scheduler.
+    /// Elapsed clocks, retirements, memory high-water marks and energy
+    /// counters are cumulative observations outside the reversible state.
+    pub(crate) fn same_pipeline(&self, other: &Self) -> bool {
+        let slots = self.timing.threads as u64;
+        self.timing == other.timing
+            && self.unfetch == other.unfetch
+            && self.dual_issue() == other.dual_issue()
+            && self.rom == other.rom
+            && self.cycle % slots == other.cycle % slots
+            && self.released == other.released
+            && self.fetch == other.fetch
+            && self.fetch2 == other.fetch2
+            && self.stages == other.stages
+            && self.lane2 == other.lane2
+            && self.threads.len() == other.threads.len()
+            && self.threads.iter().zip(&other.threads).all(|(a, b)| {
+                a.stop == b.stop
+                    && a.resolved == b.resolved
+                    && a.in_flight == b.in_flight
+                    && a.pending == b.pending
+                    && a.port == b.port
+                    && a.launch_delay == b.launch_delay
+                    && a.ready_cycle == b.ready_cycle
+                    && a.limit == b.limit
+                    && a.issued == b.issued
+            })
+    }
+}

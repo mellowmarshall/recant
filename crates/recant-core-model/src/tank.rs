@@ -246,16 +246,19 @@ pub fn cycle_op_stages(snap: &CycleSnap) -> [f64; PHASES] {
     phases
 }
 
+pub(crate) fn whole_stages(x: f64) -> f64 {
+    (x - 1e-9).ceil().max(0.0)
+}
+
 /// One cycle's peak active and peak total data loads, F, over the 8
 /// phases of its operation stages `op`, with `hold_stages` held-bit ring
 /// stages on every phase, each rounded up to whole stages of capacitance
 /// `c`.
 pub fn cycle_loads(op: &[f64; PHASES], hold_stages: u64, c: f64) -> (f64, f64) {
-    let whole = |x: f64| (x - 1e-9).ceil().max(0.0);
-    let active = op.iter().map(|&x| whole(x)).fold(0.0, f64::max) * c;
+    let active = op.iter().map(|&x| whole_stages(x)).fold(0.0, f64::max) * c;
     let data = op
         .iter()
-        .map(|&x| whole(x + hold_stages as f64))
+        .map(|&x| whole_stages(x + hold_stages as f64))
         .fold(0.0, f64::max)
         * c;
     (active, data)

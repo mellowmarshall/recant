@@ -23,6 +23,7 @@ pub use render::{render_json, render_markdown};
 pub const CODESIGN_SCHEMA_VERSION: &str = "1.0.0";
 
 const MAX_SYMBOL_RATE_HZ: f64 = 1.0e14;
+pub(crate) const LAL2_AREA_MM2: f64 = 0.008_385;
 
 /// Architecture family evaluated for each verified reversible kernel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -366,7 +367,7 @@ pub fn evaluate_codesign(cfg: &CodesignConfig) -> Result<CodesignReport, Codesig
             latency_s: lal2_latency_s,
             power_w: lal2_power_w,
             fidelity: 1.0,
-            area_proxy_mm2: 0.008_385,
+            area_proxy_mm2: LAL2_AREA_MM2,
             mode_count: None,
             mzi_count: None,
             insertion_loss_db: None,

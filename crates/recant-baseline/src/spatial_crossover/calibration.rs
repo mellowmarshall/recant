@@ -21,10 +21,14 @@ pub struct Anchor {
 }
 
 impl Anchor {
-    pub(super) fn load(kernel: &'static str) -> Result<Self, String> {
+    pub(crate) fn load(kernel: &'static str) -> Result<Self, String> {
         if SIMD_WORKLOADS.contains(&kernel) {
             return simd(kernel);
         }
+        Self::baseline_a(kernel)
+    }
+
+    pub(crate) fn baseline_a(kernel: &'static str) -> Result<Self, String> {
         let row = system_report::workloads::anchor(kernel, 1)?;
         Ok(Self {
             core: Core::PicoRV32,

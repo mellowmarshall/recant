@@ -30,6 +30,8 @@ pub mod retune;
 pub mod rtwo_ring;
 pub mod rtwo_wdm_report;
 pub mod scenario;
+/// [I] UNCALIBRATED coupled island, channel and thermal simulation.
+pub mod spatial_cosim;
 mod splitmix;
 pub mod stack_3d;
 pub mod tank;

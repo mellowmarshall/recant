@@ -12,6 +12,7 @@ mod retune_harmonic;
 mod rtwo_ohmic;
 mod rtwo_ring;
 mod rtwo_wdm_report;
+mod spatial_cosim;
 mod stack_3d;
 mod tank_transient;
 mod waveform_ballast;

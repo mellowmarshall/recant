@@ -95,7 +95,45 @@ impl<'a> Session<'a> {
         self.step_backward(max_ticks)
     }
 
-    fn forward_frame(&self) -> Result<Option<Frame>, ClusterError> {
+    pub(crate) fn pending(&self, index: usize) -> Option<IslandAction> {
+        self.scheduler.pending(index)
+    }
+
+    pub(crate) fn state_mut(&mut self) -> &mut ClusterState {
+        &mut self.state
+    }
+
+    pub(crate) fn issue(&mut self, index: usize) -> Result<bool, ClusterError> {
+        let frame = self
+            .forward_frame(Some(index))?
+            .ok_or(ClusterError::Deadlock)?;
+        let id = self.spec.islands[frame.index].id;
+        self.apply(frame, id, false, &mut Vec::new())?;
+        Ok(self.history.last().unwrap().cursor.is_some())
+    }
+
+    pub(crate) fn rewind_one(&mut self) -> Result<bool, ClusterError> {
+        let Some(frame) = self.backward_frame()? else {
+            return Ok(false);
+        };
+        let id = self.spec.islands[frame.index].id;
+        self.apply(frame, id, true, &mut Vec::new())?;
+        Ok(true)
+    }
+
+    fn backward_frame(&self) -> Result<Option<Frame>, ClusterError> {
+        let frame = self.history.last().copied();
+        if let Some(Frame {
+            action: IslandAction::Commit { channel },
+            ..
+        }) = frame
+        {
+            return Err(ClusterError::IrreversibleCommit(channel));
+        }
+        Ok(frame)
+    }
+
+    fn forward_frame(&self, selected: Option<usize>) -> Result<Option<Frame>, ClusterError> {
         if let Some(last) = self.history.last()
             && last.cursor.is_none()
         {
@@ -104,16 +142,17 @@ impl<'a> Session<'a> {
                 ..*last
             }));
         }
-        Ok(self
-            .scheduler
-            .select(&self.state)?
-            .map(|(index, action)| Frame {
-                index,
-                action,
-                offset: 0,
-                cursor: None,
-                instruction: false,
-            }))
+        let next = match selected {
+            Some(i) => self.scheduler.pending(i).map(|op| (i, op)),
+            None => self.scheduler.select(&self.state)?,
+        };
+        Ok(next.map(|(index, action)| Frame {
+            index,
+            action,
+            offset: 0,
+            cursor: None,
+            instruction: false,
+        }))
     }
 
     fn walk(&mut self, direction: Dir, mut remaining: usize) -> Result<Stop, ClusterError> {
@@ -130,19 +169,22 @@ impl<'a> Session<'a> {
             observations.clear();
             let backward = direction == Dir::Backward;
             let frame = if backward {
-                let Some(&frame) = self.history.last() else {
-                    stop.reason = ReachedStart;
-                    break;
-                };
-                if matches!(frame.action, IslandAction::Commit { .. }) {
-                    stop.island = Some(self.spec.islands[frame.index].id);
-                    stop.channel = frame.action.channel();
-                    stop.reason = HorizonFence;
-                    break;
+                match self.backward_frame() {
+                    Ok(Some(frame)) => frame,
+                    Ok(None) => {
+                        stop.reason = ReachedStart;
+                        break;
+                    }
+                    Err(ClusterError::IrreversibleCommit(channel)) => {
+                        stop.island = Some(self.links[&channel].dst);
+                        stop.channel = Some(channel);
+                        stop.reason = HorizonFence;
+                        break;
+                    }
+                    Err(error) => return Err(error),
                 }
-                frame
             } else {
-                match self.forward_frame() {
+                match self.forward_frame(None) {
                     Ok(Some(frame)) => frame,
                     Ok(None) => {
                         stop.reason = Halted;
@@ -249,6 +291,9 @@ impl<'a> Session<'a> {
         };
         let finished = if let Some(key) = channel {
             let ring = self.state.channels.get_mut(&key).unwrap();
+            if !ring.ready(frame.action, backward) {
+                return Err(ClusterError::Deadlock);
+            }
             let slot = ring.transfer(self.links[&key], island, machine, frame.action, backward)?;
             use IslandAction::*;
             observe(match (frame.action, backward) {

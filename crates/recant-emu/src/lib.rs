@@ -44,6 +44,7 @@ pub mod profile_stack;
 mod profile_symmetry;
 pub mod spatial_cluster;
 pub mod spatial_debug;
+pub mod spatial_verify;
 pub mod step;
 mod step_fast;
 mod step_slow;

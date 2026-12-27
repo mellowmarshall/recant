@@ -141,7 +141,14 @@ class Tree:
 
     def tier3(self, solver: Path = TIER3_SOLVER) -> list[str]:
         path = self.dir / "manifest.json"
-        tracks = [("recant-smt", "certs"), ("recant-cli", "cli"), ("recant-core-model", "model")]
+        tracks = [
+            ("recant-smt", "certs"),
+            ("recant-smt", "certs_backend"),
+            ("recant-smt", "certs_opt"),
+            ("recant-smt", "certs_cgen_netlist"),
+            ("recant-cli", "cli_prove"),
+            ("recant-core-model", "model"),
+        ]
         entries = []
         for pkg, target in tracks:
             exe = self.script(target, STUBBORN_TRACK)
@@ -332,9 +339,10 @@ class SignalSafetyTests(unittest.TestCase):
             self.addCleanup(proc.kill)
         deadline = time.monotonic() + SLACK_SECS
         for tree in (repeated, forced):
-            while len(tree.live(settle=0.0)) < 6 and time.monotonic() < deadline:
+            # 2 concurrent slots (certs + aux chain) x 2 pids each = 4 live processes.
+            while len(tree.live(settle=0.0)) < 4 and time.monotonic() < deadline:
                 time.sleep(0.01)
-            self.assertEqual(len(tree.live(settle=0.0)), 6, "the tracks never started")
+            self.assertEqual(len(tree.live(settle=0.0)), 4, "the tracks never started")
         os.killpg(procs[2].pid, signal.SIGTERM)
         for _ in range(3):
             os.killpg(procs[1].pid, signal.SIGTERM)

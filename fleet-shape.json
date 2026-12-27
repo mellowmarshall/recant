@@ -99,6 +99,11 @@
       "why": "read in crates/recant-cli/src/bin/recant-energy-lock.rs (ratchet, #390) and crates/recant-smt/src/bin/recant-certs-lock.rs (ratchet, #556): the PR body file whose '## Energy Intent' lines declare energy.lock raises and whose '## Certificate Intent' lines declare certs.lock drops, when no --pr-body is given; set by ship-queue before CI, not by the fleet",
       "apps": [],
       "tooling": true
+    },
+    "SHIP_QUEUE_CI_WORKERS": {
+      "why": "read in scripts/ship/ci_budget.py (#2632): optional host-provided adaptive CI worker budget from ship-queue / marscode (PLAYBOOK §14.2); when unset, ci_budget.py computes load- and memory-aware 2..N concurrency from live host headroom; not set by the fleet",
+      "apps": [],
+      "tooling": true
     }
   },
   "stores": {},

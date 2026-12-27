@@ -1,80 +1,57 @@
 #!/usr/bin/env python3
-"""Run pre-built Cargo workspace test binaries in parallel across CPU cores.
+"""Run pre-built Cargo workspace test binaries in parallel via weighted LPT.
 
 Usage:
-  python3 scripts/ship/par-test.py [--manifest FILE] [--workers N] [--test-threads N] [-- <libtest-args>...]
-  python3 scripts/ship/par-test.py --write-manifest FILE
-  python3 scripts/ship/par-test.py --run-one [--manifest FILE] -p PKG --test TARGET -- [<libtest-args>...]
+  python3 scripts/ship/par-test.py [--manifest FILE] [--workers N] [--test-threads N] [--packages P1,P2] [--targets JSON] [-- <libtest-args>...]
+  python3 scripts/ship/par-test.py --write-manifest FILE [--packages P1,P2] [--targets JSON]
+  python3 scripts/ship/par-test.py --run-one [--manifest FILE] -p PKG --test TARGET [--shard K/N] [--test-threads N] -- [<libtest-args>...]
 
 Compiles workspace `--tests` targets (respecting `required-features` such as
 `opt-in`, and filtering `bin` harnesses to `TESTED_BINS`, guarded by
-`crates/recant-cli/tests/cli/tiers.rs` against `cargo metadata` `src_path`
-reachability so no `#[test]` in any crate can be missed) or reuses a pre-built
-manifest written by `--write-manifest`, then executes binaries concurrently
-longest-first with each binary's `cwd` and `CARGO_MANIFEST_DIR` set to its
-package directory (matching `cargo test`). When `--ignored` is not passed, also
-runs doc tests in parallel (`cargo test --workspace --locked --doc`).
+`crates/recant-meter-budgets/tests/invariants/tiers.rs` against `cargo metadata`
+`src_path` reachability so no `#[test]` in any crate can be missed) or reuses a
+pre-built manifest written by `--write-manifest`, then executes binaries and
+weighted LPT chunks concurrently heaviest-first with each binary's `cwd` and
+`CARGO_MANIFEST_DIR` set to its package directory (matching `cargo test`).
 """
 
 from __future__ import annotations
 
-import concurrent.futures
 import json
 import os
 import re
-import signal
 import subprocess
 import sys
 import time
 from pathlib import Path
 
-from par_process import WAIT_SLICE_SECS, _Runner, _run_passthrough
-from par_shard import parse_shard, shard_commands, shard_tests
-
-# Heaviest test binaries start first so tail latency is minimized.
-PRIORITY: dict[str, int] = {
-    "recant-smt::certs": 0,
-    "recant-lift::lift": 1,
-    "recant-cli::cli": 2,
-    "recant-layout::recant_layout": 3,
-    "recant-engine::engine": 4,
-    "recant-core-model::model": 5,
-    "recant-smt::backend_audit": 6,
-    "recant-backend::backend": 7,
-    "recant-workloads::workloads": 8,
-}
-
-# Sharded binaries whose tests split round-robin across worker chunks so no
-# worker sits idle while a single slow binary drains the shard tail (#1355).
-SPLIT_BINARIES: frozenset[str] = frozenset({"recant-cli::cli"})
-MAX_SPLIT_CHUNKS = 4
-
-
-def chunk_count(label: str, workers: int) -> int:
-    return min(workers * 2, MAX_SPLIT_CHUNKS) if workers > 1 and label in SPLIT_BINARIES else 1
+from par_plan import (
+    MAX_SPLIT_CHUNKS as MAX_SPLIT_CHUNKS,
+    PRIORITY as PRIORITY,
+    SPLIT_BINARIES as SPLIT_BINARIES,
+    build_work_items,
+    chunk_count as chunk_count,
+    execute_work_items,
+    filter_binaries,
+)
+from par_process import _Runner, _run_passthrough
+from par_shard import (
+    parse_shard,
+    shard_commands as shard_commands,
+    shard_tests,
+    shard_weighted_commands,
+)
 
 # Binary targets that contain unit #[test]s (no [lib] target).
 # Verified against `cargo metadata` + `mod` reachability in tiers.rs.
 TESTED_BINS: tuple[str, ...] = ("workloads",)
 
-# Workspace-wide Tier 1 invariant test filters in `recant-cli --test cli`
-# that scan sources across all crates and must run even when a scoped
-# `--packages` selection omits `recant-cli` (PLAYBOOK §15, #902).
-# Note: libtest matches substrings, so `budgets::` would otherwise hijack
-# `energy_budgets::` and `source_budgets::`; `CLI_INVARIANT_SKIPS` excludes them.
-CLI_INVARIANT_FILTERS: tuple[str, ...] = (
-    "tiers::",
-    "budgets::",
-    "cert_trust::",
-    "fleet_reads::",
-    "ship_select::",
-)
-CLI_INVARIANT_SKIPS: tuple[str, ...] = (
-    "--skip",
-    "energy_budgets::",
-    "--skip",
-    "source_budgets::",
-)
+# Dedicated workspace-wide Tier 1 invariant test target decoupled from
+# `recant-cli` so leaf/scoped runs verify every invariant without rebuilding
+# the CLI crate or its 19 dependencies (#2632).
+INVARIANT_PKG = "recant-meter-budgets"
+INVARIANT_TARGET = "invariants"
+INVARIANT_LABEL = f"{INVARIANT_PKG}::{INVARIANT_TARGET}"
 
 _PKG_NAME_RE = re.compile(r'^\s*name\s*=\s*"([^"]+)"')
 
@@ -150,29 +127,60 @@ def _compile_test_artifacts(cmd: list[str]) -> list[dict[str, object]]:
     return binaries
 
 
-def discover_binaries(packages: list[str] | None = None) -> list[dict[str, object]]:
-    cmd = ["cargo", "test"]
-    if packages:
-        for pkg in packages:
-            cmd.extend(["-p", pkg])
+def _compile_narrow_package(pkg: str, allowed_targets: list[str]) -> list[dict[str, object]]:
+    lib_name = pkg.replace("-", "_")
+    cmd = ["cargo", "test", "-p", pkg]
+    selected_any = False
+    for tgt in allowed_targets:
+        if tgt == lib_name:
+            cmd.append("--lib")
+            selected_any = True
+        elif tgt in TESTED_BINS:
+            cmd.extend(["--bin", tgt])
+            selected_any = True
+        else:
+            cmd.extend(["--test", tgt])
+            selected_any = True
+    if not selected_any:
+        return []
+    cmd.extend(["--locked", "--no-run", "--message-format=json"])
+    return _compile_test_artifacts(cmd)
+
+
+def discover_binaries(
+    packages: list[str] | None = None,
+    targets: dict[str, list[str]] | None = None,
+) -> list[dict[str, object]]:
+    binaries: list[dict[str, object]] = []
+    narrow = targets or {}
+
+    if not packages:
+        cmd = ["cargo", "test", "--workspace", "--tests", "--locked", "--no-run", "--message-format=json"]
+        binaries.extend(_compile_test_artifacts(cmd))
     else:
-        cmd.append("--workspace")
-    # `--tests` builds every lib, integration test whose required-features are
-    # enabled (skipping opt-in targets), and bin test harness; `_compile_test_artifacts`
-    # filters bin harnesses to `TESTED_BINS`.
-    cmd.extend(["--tests", "--locked", "--no-run", "--message-format=json"])
-    binaries = _compile_test_artifacts(cmd)
-    # Pre-build `recant-cli --test cli` during Stage 1 when a scoped run omits
-    # `recant-cli`, so Tier 1 runs `CLI_INVARIANT_FILTERS` directly from the
-    # manifest without compiling inside Tier 1's hang guard.
-    if packages and "recant-cli" not in packages:
+        full_pkgs = [p for p in packages if p not in narrow]
+        if full_pkgs:
+            cmd = ["cargo", "test"]
+            for pkg in full_pkgs:
+                cmd.extend(["-p", pkg])
+            cmd.extend(["--tests", "--locked", "--no-run", "--message-format=json"])
+            binaries.extend(_compile_test_artifacts(cmd))
+        for pkg in packages:
+            if pkg in narrow:
+                binaries.extend(_compile_narrow_package(pkg, narrow[pkg]))
+
+    # Always ensure workspace-wide invariants (`recant-meter-budgets --test invariants`)
+    # are pre-built during Stage 1 when a scoped run omits them, so Tier 1 runs
+    # all workspace invariants without compiling inside Tier 1 or rebuilding `recant-cli`.
+    has_invariants = any(str(b.get("label")) == INVARIANT_LABEL for b in binaries)
+    if packages and not has_invariants:
         inv_cmd = [
             "cargo",
             "test",
             "-p",
-            "recant-cli",
+            INVARIANT_PKG,
             "--test",
-            "cli",
+            INVARIANT_TARGET,
             "--locked",
             "--no-run",
             "--message-format=json",
@@ -180,8 +188,13 @@ def discover_binaries(packages: list[str] | None = None) -> list[dict[str, objec
         for item in _compile_test_artifacts(inv_cmd):
             item["invariants_only"] = True
             binaries.append(item)
-    binaries.sort(key=lambda item: str(item["label"]))
-    return binaries
+
+    dedup: dict[str, dict[str, object]] = {}
+    for b in binaries:
+        key = str(b["label"])
+        if key not in dedup or not b.get("invariants_only"):
+            dedup[key] = b
+    return sorted(dedup.values(), key=lambda item: str(item["label"]))
 
 
 def load_manifest(path: Path) -> list[dict[str, object]]:
@@ -226,21 +239,21 @@ def run_doctests(
     return runner.run("workspace::doc", cmd)
 
 
-def run_cli_invariants(runner: _Runner, test_threads: int | None = None) -> tuple[str, int, float, str, str, bool]:
-    """Run workspace-wide tier, budget, and trust invariants when a scoped run omits recant-cli."""
+def run_workspace_invariants(
+    runner: _Runner, test_threads: int | None = None
+) -> tuple[str, int, float, str, str, bool]:
+    """Run workspace-wide tier, budget, trust, fleet, and selector invariants."""
     return runner.run(
-        "recant-cli::invariants",
+        INVARIANT_LABEL,
         [
             "cargo",
             "test",
             "--locked",
             "-p",
-            "recant-cli",
+            INVARIANT_PKG,
             "--test",
-            "cli",
+            INVARIANT_TARGET,
             "--",
-            *CLI_INVARIANT_FILTERS,
-            *CLI_INVARIANT_SKIPS,
             *(["--test-threads", str(test_threads)] if test_threads is not None else []),
         ],
     )
@@ -284,29 +297,45 @@ def run_one(
     entry = matches[0]
     cwd = Path(str(entry["cwd"]))
     exe = str(entry["exe"])
+    label = str(entry["label"])
     env = os.environ.copy()
     env["CARGO_MANIFEST_DIR"] = str(cwd)
-    commands = [run_args]
-    if shard is not None:
-        names = shard_tests(matches, libtest_args, shard)[str(entry["label"])]
-        commands = shard_commands(names, libtest_args, test_threads or 1)
-    for command in commands:
-        rc = _run_passthrough([exe, *command], cwd=cwd, env=env)
-        if rc:
+
+    if shard is None:
+        return _run_passthrough([exe, *run_args], cwd=cwd, env=env)
+
+    names = shard_tests(matches, libtest_args, shard)[label]
+    if not names:
+        return 0
+    threads = test_threads or 1
+    for _w, cmd in shard_weighted_commands(names, libtest_args, threads, chunks=1, label=label):
+        rc = _run_passthrough([exe, *cmd], cwd=cwd, env=env)
+        if rc != 0:
             return rc
     return 0
 
 
-def schedule_order(binaries: list[dict[str, object]]) -> list[dict[str, object]]:
-    def key(entry: dict[str, object]) -> tuple[int, int, str]:
-        label = str(entry["label"])
-        try:
-            size = -os.path.getsize(str(entry["exe"]))
-        except OSError:
-            size = 0
-        return (PRIORITY.get(label, 100), size, label)
-
-    return sorted(binaries, key=key)
+def _print_results(results: list[tuple[str, int, float, str, str]], wall: float) -> int:
+    slowest = sorted(results, key=lambda r: r[2], reverse=True)[:5]
+    results.sort(key=lambda r: r[0])
+    failed = 0
+    for label, rc, _elapsed, out, err in results:
+        if rc != 0:
+            failed += 1
+            sys.stdout.write(f"     Running {label} (exit {rc})\n")
+            sys.stdout.write(out)
+            if err:
+                sys.stderr.write(err)
+        else:
+            sys.stdout.write(f"     Running {label}\n")
+            for line in out.splitlines():
+                if line.startswith(("test result:", "running ")):
+                    sys.stdout.write(f"{line}\n")
+    if slowest:
+        top = " ".join(f"{label}={elapsed:.1f}s" for label, _, elapsed, _, _ in slowest)
+        sys.stderr.write(f"par-test: slowest targets: {top} (wall={wall:.1f}s)\n")
+        sys.stderr.flush()
+    return 1 if failed else 0
 
 
 def main(argv: list[str]) -> int:
@@ -319,6 +348,7 @@ def main(argv: list[str]) -> int:
     workers_arg: int | None = None
     test_threads_arg: int | None = None
     packages_arg: list[str] | None = None
+    targets_arg: dict[str, list[str]] | None = None
     libtest_args: list[str] = []
 
     i = 1
@@ -350,6 +380,10 @@ def main(argv: list[str]) -> int:
             raw_pkgs = [p.strip() for p in argv[i + 1].split(",") if p.strip()]
             packages_arg = raw_pkgs or None
             i += 2
+        elif arg == "--targets" and i + 1 < len(argv):
+            raw_tgts = json.loads(argv[i + 1])
+            targets_arg = {str(k): [str(t) for t in v] for k, v in raw_tgts.items()} if raw_tgts else None
+            i += 2
         elif arg == "--run-one":
             one_mode = True
             i += 1
@@ -365,7 +399,7 @@ def main(argv: list[str]) -> int:
 
     if write_path is not None:
         t0 = time.monotonic()
-        binaries = discover_binaries(packages_arg)
+        binaries = discover_binaries(packages_arg, targets_arg)
         write_manifest(write_path, binaries)
         elapsed = time.monotonic() - t0
         sys.stderr.write(
@@ -379,14 +413,15 @@ def main(argv: list[str]) -> int:
             return 2
         return run_one(manifest, one_pkg, one_target, libtest_args, test_threads_arg, shard)
 
-    all_binaries = load_manifest(manifest) if manifest is not None else discover_binaries(packages_arg)
+    all_binaries = load_manifest(manifest) if manifest is not None else discover_binaries(packages_arg, targets_arg)
     invariants_entry = next(
-        (b for b in all_binaries if b.get("invariants_only") or b.get("label") == "recant-cli::cli"), None
+        (b for b in all_binaries if b.get("invariants_only") or b.get("label") == INVARIANT_LABEL), None
     )
-    binaries = [b for b in all_binaries if not b.get("invariants_only")]
-    if packages_arg:
-        pkg_set = set(packages_arg)
-        binaries = [b for b in binaries if str(b.get("pkg")) in pkg_set]
+    binaries = filter_binaries(
+        [b for b in all_binaries if not b.get("invariants_only")],
+        packages_arg,
+        targets_arg,
+    )
     include_docs = "--ignored" not in libtest_args
     workers = workers_arg if workers_arg is not None else max(1, os.cpu_count() or 1)
     run_args = list(libtest_args)
@@ -395,106 +430,29 @@ def main(argv: list[str]) -> int:
     ):
         run_args.extend(["--test-threads", str(test_threads_arg)])
 
-    t_run0 = time.monotonic()
-    results: list[tuple[str, int, float, str, str]] = []
-    ordered = schedule_order(binaries)
-    selections = shard_tests(binaries, libtest_args, shard) if shard is not None else None
-    runner = _Runner()
-    prev_term = signal.getsignal(signal.SIGTERM)
-    prev_int = signal.getsignal(signal.SIGINT)
-
-    def _on_signal(signum: int, _frame: object) -> None:
-        runner.abort_all()
-        sys.exit(128 + signum)
-
-    signal.signal(signal.SIGTERM, _on_signal)
-    signal.signal(signal.SIGINT, _on_signal)
-    try:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-            futures: list[concurrent.futures.Future[tuple[str, int, float, str, str, bool]]] = []
-            if include_docs and (shard is None or shard[0] == 0):
-                futures.append(pool.submit(run_doctests, runner, packages_arg))
-            if include_docs and (shard is None or shard[0] == shard[1] - 1):
-                if packages_arg and "recant-cli" not in packages_arg:
-                    if invariants_entry is not None:
-                        futures.append(
-                            pool.submit(
-                                run_binary,
-                                runner,
-                                "recant-cli::invariants",
-                                str(invariants_entry["exe"]),
-                                Path(str(invariants_entry["cwd"])),
-                                [
-                                    *CLI_INVARIANT_FILTERS,
-                                    *CLI_INVARIANT_SKIPS,
-                                    "--test-threads",
-                                    str(test_threads_arg or 1),
-                                ],
-                            )
-                        )
-                    else:
-                        futures.append(pool.submit(run_cli_invariants, runner, test_threads_arg))
-            for entry in ordered:
-                label = str(entry["label"])
-                commands = (
-                    [run_args]
-                    if selections is None
-                    else shard_commands(
-                        selections[label],
-                        libtest_args,
-                        test_threads_arg or 1,
-                        chunk_count(label, workers),
-                    )
-                )
-                for idx, command in enumerate(commands):
-                    chunk_label = f"{label}[{idx + 1}/{len(commands)}]" if len(commands) > 1 else label
-                    futures.append(
-                        pool.submit(
-                            run_binary,
-                            runner,
-                            chunk_label,
-                            str(entry["exe"]),
-                            Path(str(entry["cwd"])),
-                            command,
-                        )
-                    )
-            pending = set(futures)
-            while pending:
-                done, pending = concurrent.futures.wait(
-                    pending, timeout=WAIT_SLICE_SECS, return_when=concurrent.futures.FIRST_COMPLETED
-                )
-                for fut in done:
-                    label, rc, elapsed, out, err, was_aborted = fut.result()
-                    if was_aborted:
-                        continue
-                    results.append((label, rc, elapsed, out, err))
-                    if rc != 0:
-                        runner.abort_all()
-    finally:
-        signal.signal(signal.SIGTERM, prev_term)
-        signal.signal(signal.SIGINT, prev_int)
-
-    wall = time.monotonic() - t_run0
-    slowest = sorted(results, key=lambda r: r[2], reverse=True)[:5]
-    results.sort(key=lambda r: r[0])
-    failed = 0
-    for label, rc, _elapsed, out, err in results:
-        if rc != 0:
-            failed += 1
-            sys.stdout.write(f"     Running {label} (exit {rc})\n")
-            sys.stdout.write(out)
-            if err:
-                sys.stderr.write(err)
-        else:
-            sys.stdout.write(f"     Running {label}\n")
-            for line in out.splitlines():
-                if line.startswith(("test result:", "running ")):
-                    sys.stdout.write(f"{line}\n")
-    if slowest:
-        top = " ".join(f"{label}={elapsed:.1f}s" for label, _, elapsed, _, _ in slowest)
-        sys.stderr.write(f"par-test: slowest targets: {top} (wall={wall:.1f}s)\n")
-        sys.stderr.flush()
-    return 1 if failed else 0
+    work_items = build_work_items(
+        binaries,
+        libtest_args,
+        run_args,
+        shard,
+        workers,
+        test_threads_arg,
+        include_docs,
+        packages_arg,
+        invariants_entry,
+        INVARIANT_LABEL,
+    )
+    results, wall = execute_work_items(
+        work_items,
+        workers,
+        test_threads_arg,
+        packages_arg,
+        INVARIANT_LABEL,
+        run_binary,
+        run_doctests,
+        run_workspace_invariants,
+    )
+    return _print_results(results, wall)
 
 
 if __name__ == "__main__":

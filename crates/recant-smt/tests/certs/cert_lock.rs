@@ -3,7 +3,7 @@
 //! (a miss is an error; it runs no solver), the recording replay of the
 //! reproduction (#562), and the ratchet. The workspace-wide trust check
 //! (that only test support and the lock tool make a replay or recording handle)
-//! lives in `crates/recant-cli/tests/cli/cert_trust.rs` so scoped CI runs
+//! lives in `crates/recant-meter-budgets/tests/invariants/cert_trust.rs` so scoped CI runs
 //! execute it on every crate change (#902).
 
 use recant_smt::cert::{self, Certificate, Claim, Outcome};

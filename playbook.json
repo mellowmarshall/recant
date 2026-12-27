@@ -1,7 +1,127 @@
 {
   "ci": {
-    "parallel": 2,
+    "adaptive": true,
+    "parallel": 4,
     "select": "python3 scripts/ship/ci_select.py",
+    "planner": "python3 scripts/ship/ci_select.py --plan",
+    "probes": [
+      {
+        "name": "docs-only",
+        "files": [
+          "README.md"
+        ],
+        "maxChecks": 1,
+        "maxTier": 1,
+        "require": [
+          "playbook"
+        ],
+        "forbid": [
+          "tier1-*",
+          "tier2-*",
+          "tier3-*"
+        ]
+      },
+      {
+        "name": "leaf-lsp",
+        "files": [
+          "crates/recant-lsp/src/lib.rs"
+        ],
+        "maxChecks": 3,
+        "maxTier": 1,
+        "require": [
+          "playbook",
+          "tier1-0",
+          "tier1-1"
+        ],
+        "forbid": [
+          "tier2-*",
+          "tier3-*"
+        ]
+      },
+      {
+        "name": "fleet-script",
+        "files": [
+          "scripts/fleet/env_reads.py"
+        ],
+        "maxChecks": 3,
+        "maxTier": 1,
+        "require": [
+          "playbook",
+          "tier1-0",
+          "tier1-1"
+        ],
+        "forbid": [
+          "tier2-*",
+          "tier3-*"
+        ]
+      },
+      {
+        "name": "mid-crate-onnx-no-z3",
+        "files": [
+          "crates/recant-onnx/src/lib.rs"
+        ],
+        "maxChecks": 5,
+        "maxTier": 2,
+        "require": [
+          "playbook",
+          "tier1-0",
+          "tier1-1",
+          "tier2-0",
+          "tier2-1"
+        ],
+        "forbid": [
+          "tier3-*"
+        ]
+      },
+      {
+        "name": "mid-crate-fmt-no-z3",
+        "files": [
+          "crates/recant-fmt/src/lib.rs"
+        ],
+        "maxChecks": 5,
+        "maxTier": 2,
+        "require": [
+          "playbook",
+          "tier1-0",
+          "tier1-1"
+        ],
+        "forbid": [
+          "tier3-*"
+        ]
+      },
+      {
+        "name": "test-only-mir-tier1",
+        "files": [
+          "crates/recant-mir/tests/borrows.rs"
+        ],
+        "maxChecks": 3,
+        "maxTier": 1,
+        "require": [
+          "playbook",
+          "tier1-0",
+          "tier1-1"
+        ],
+        "forbid": [
+          "tier2-*",
+          "tier3-*"
+        ]
+      },
+      {
+        "name": "root-pin-full",
+        "files": [
+          "Cargo.toml"
+        ],
+        "require": [
+          "playbook",
+          "tier1-0",
+          "tier1-1",
+          "tier2-0",
+          "tier2-1",
+          "tier3-0",
+          "tier3-1"
+        ]
+      }
+    ],
     "full": [
       "Cargo.toml",
       "Cargo.lock",

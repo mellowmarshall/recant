@@ -443,7 +443,7 @@ fn invalid_selectors_fail_before_reading_input() {
 
 #[test]
 fn agent_docs_and_command_reference_cover_target_flags() {
-    let root = crate::tiers::root();
+    let root = crate::support::root();
     recant_cli::agent_docs::check_sync(&root).unwrap();
     let mut docs = vec![
         ok(&["--help"]),

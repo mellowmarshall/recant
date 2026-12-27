@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
-"""Adaptive CI suite selector for recant (PLAYBOOK §15, #750).
+"""Adaptive CI suite selector and planner for recant (PLAYBOOK §14, #750, #2632).
 
 Reads committed changes from `git diff --name-only --no-renames -z <base>...HEAD`
 (defaulting `<base>` to `$PLAYBOOK_BASE` or `origin/main`), builds the workspace
-crate reverse-dependency graph and tier inventory directly from tracked files at
-`HEAD`, and prints exactly one JSON line on stdout:
+crate reverse-dependency graph, cross-crate static inclusion map, and target
+tier inventory directly from tracked files at `HEAD`, and prints exactly one
+JSON line on stdout:
 
-    {"suites": ["tier1-0", "tier1-1", ...], "full": bool, "reason": "..."}
+    {"suites": ["tier1-0", ...], "full": bool, "packages": [...], "targets": {...}, "reason": "..."}
+
+With `--plan`, reads changed file paths on stdin (one per line) and emits the
+PLAYBOOK §14.2 planner JSON (`{"checks": [{"name", "tier", "always"}]}`) used
+by `playbook ci-probes`.
 """
 
 from __future__ import annotations
@@ -15,9 +20,25 @@ import argparse
 import json
 import os
 import posixpath
-import re
 import subprocess
 import sys
+
+from ci_select_graph import (
+    HEADER_RE,
+    HUB_NARROWING,
+    PATH_RE,
+    TIER2_MARKER,
+    TIER3_PREFIX,
+    WORKSPACE_DEP_RE,
+    build_inclusion_readers,
+    build_target_suites,
+    header_segments,
+    is_test_only_path,
+    longest_manifest,
+    package_name,
+    strip_comment,
+    target_of_rs,
+)
 
 TIERS = ("tier1", "tier2", "tier3")
 ALL_SUITES = tuple(f"{tier}-{shard}" for tier in TIERS for shard in range(2))
@@ -68,92 +89,21 @@ TIER3_SOLVER_SEEDS: tuple[str, ...] = (
     "crates/recant-cli",
     "crates/recant-core-model",
 )
-HEADER_RE = re.compile(r"^\s*\[{1,2}\s*(.+?)\s*\]{1,2}\s*$")
-PATH_RE = re.compile(r'\bpath\s*=\s*"([^"]+)"')
-PKG_NAME_RE = re.compile(r'^\s*name\s*=\s*"([^"]+)"')
-WORKSPACE_DEP_RE = re.compile(r"\bworkspace\s*=\s*true\b")
-TIER2_MARKER = '#[ignore = "tier2"]'
-TIER3_PREFIX = '#[ignore = "needs Z3'
 
 
 def _package_name(manifest_text: str, fallback: str) -> str:
-    in_pkg = False
-    for raw in manifest_text.splitlines():
-        line = _strip_comment(raw).strip()
-        if not line:
-            continue
-        m = HEADER_RE.match(line)
-        if m:
-            in_pkg = _header_segments(m.group(1)) == ["package"]
-            continue
-        if in_pkg:
-            nm = PKG_NAME_RE.match(line)
-            if nm:
-                return nm.group(1)
-    return posixpath.basename(fallback)
-
-
-def _strip_comment(line: str) -> str:
-    in_str = False
-    quote = ""
-    escaped = False
-    for i, ch in enumerate(line):
-        if escaped:
-            escaped = False
-            continue
-        if in_str:
-            if ch == "\\" and quote == '"':
-                escaped = True
-            elif ch == quote:
-                in_str = False
-        elif ch in ('"', "'"):
-            in_str = True
-            quote = ch
-        elif ch == "#":
-            return line[:i]
-    return line
-
-
-def _header_segments(header: str) -> list[str]:
-    segs: list[str] = []
-    cur: list[str] = []
-    in_str = False
-    quote = ""
-    for ch in header:
-        if in_str:
-            if ch == quote:
-                in_str = False
-            else:
-                cur.append(ch)
-        elif ch in ('"', "'"):
-            in_str = True
-            quote = ch
-        elif ch == ".":
-            segs.append("".join(cur).strip())
-            cur = []
-        else:
-            cur.append(ch)
-    segs.append("".join(cur).strip())
-    return segs
-
-
-def _is_dep_section(header: str) -> bool:
-    segs = _header_segments(header)
-    return any(
-        s in ("dependencies", "dev-dependencies", "build-dependencies") for s in segs
-    )
+    return package_name(manifest_text, fallback)
 
 
 def _longest_manifest(path: str, manifest_dirs: set[str]) -> str | None:
-    cur = posixpath.dirname(path)
-    while cur:
-        if cur in manifest_dirs:
-            return cur
-        parent = posixpath.dirname(cur)
-        if parent == cur:
-            break
-        cur = parent
-    return None
+    return longest_manifest(path, manifest_dirs)
+
+
+def _is_dep_section(header: str) -> bool:
+    segs = header_segments(header)
+    return any(
+        s in ("dependencies", "dev-dependencies", "build-dependencies") for s in segs
+    )
 
 
 def build_graph(
@@ -170,7 +120,7 @@ def build_graph(
     # Link any nested manifest directory (e.g. crates/recant-baseline/firmware)
     # to its enclosing parent manifest so edits trigger the parent closure.
     for d in manifest_dirs:
-        parent = _longest_manifest(d, manifest_dirs - {d})
+        parent = longest_manifest(d, manifest_dirs - {d})
         if parent is not None:
             normal_rev_deps[d].add(parent)
 
@@ -178,13 +128,13 @@ def build_graph(
         in_dep = False
         is_dev = False
         for raw in text.splitlines():
-            line = _strip_comment(raw).strip()
+            line = strip_comment(raw).strip()
             if not line:
                 continue
             m = HEADER_RE.match(line)
             if m:
                 in_dep = _is_dep_section(m.group(1))
-                is_dev = "dev-dependencies" in _header_segments(m.group(1))
+                is_dev = "dev-dependencies" in header_segments(m.group(1))
                 continue
             if not in_dep:
                 continue
@@ -197,7 +147,7 @@ def build_graph(
                     graph[target].add(d)
 
     for path, text in rs_sources.items():
-        owner = _longest_manifest(path, manifest_dirs)
+        owner = longest_manifest(path, manifest_dirs)
         if owner is None:
             continue
         suites = direct_suites[owner]
@@ -225,36 +175,35 @@ def _closure_dirs(
     return seen | {dependent for d in seen for dependent in dev_rev_deps[d]}
 
 
-def _closure_suites(
-    seeds: list[str],
-    normal_rev_deps: dict[str, set[str]],
-    dev_rev_deps: dict[str, set[str]],
-    direct_suites: dict[str, set[str]],
-) -> tuple[set[str], set[str]]:
-    seen = _closure_dirs(seeds, normal_rev_deps, dev_rev_deps)
-    out: set[str] = set()
-    for d in seen:
-        out.update(direct_suites[d])
-    return out, seen
-
-
 def _ordered(suites: set[str]) -> list[str]:
     return [f"{t}-{k}" for t in TIERS if t in suites for k in range(2)]
+
+
+def prepare_graph(
+    manifests: dict[str, str],
+    rs_sources: dict[str, str],
+) -> tuple[
+    tuple[dict[str, set[str]], dict[str, set[str]], dict[str, set[str]], set[str]],
+    dict[str, dict[str, set[str]]],
+    dict[str, set[str]],
+]:
+    return (
+        build_graph(manifests, rs_sources),
+        build_target_suites(manifests, rs_sources),
+        build_inclusion_readers(rs_sources),
+    )
 
 
 def select_paths(
     changed: list[str],
     manifests: dict[str, str],
     rs_sources: dict[str, str],
+    precomputed: tuple[object, ...] | None = None,
 ) -> dict[str, object]:
     """Compute the selection dict for CHANGED paths against the HEAD crate graph."""
     if not changed:
         return {"suites": [], "full": False, "packages": [], "reason": "no changes"}
 
-    # PLAYBOOK §15 (`pb_ci.py:113`) requires a diff of only `*.md` files to
-    # select no test suites; `ci.always` (`playbook`) still guards
-    # `spec/lang/README.md`, `spec/lang/DIAGNOSTICS.md`, and included crate
-    # README doctests via `playbook.json` contracts.
     if all(p.endswith(".md") for p in changed):
         return {"suites": [], "full": False, "packages": [], "reason": "docs only"}
 
@@ -267,11 +216,18 @@ def select_paths(
             "reason": f"root pin: {', '.join(full_hits)}",
         }
 
-    normal_rev_deps, dev_rev_deps, direct_suites, has_workspace_dep = build_graph(manifests, rs_sources)
+    if precomputed is not None:
+        graph, target_suites, inclusion_readers = precomputed  # type: ignore[misc]
+    else:
+        graph, target_suites, inclusion_readers = prepare_graph(manifests, rs_sources)
+    normal_rev_deps, dev_rev_deps, direct_suites, has_workspace_dep = graph
     manifest_dirs = set(manifests)
-    pkg_names = {d: _package_name(txt, d) for d, txt in manifests.items()}
-    suites: set[str] = set()
-    selected_dirs: set[str] | None = set()
+    pkg_names = {d: package_name(txt, d) for d, txt in manifests.items()}
+
+    # selected_targets[crate_dir] == None means ALL targets in crate_dir;
+    # a set[str] means ONLY those specific Cargo targets in crate_dir.
+    selected_targets: dict[str, set[str] | None] | None = {}
+    forced_suites: set[str] = set()
     reasons: list[str] = []
 
     def add_reason(label: str) -> None:
@@ -279,31 +235,79 @@ def select_paths(
             reasons.append(label)
 
     def select_all(label: str) -> None:
-        nonlocal selected_dirs
-        suites.update(TIERS)
-        selected_dirs = None
+        nonlocal selected_targets
+        forced_suites.update(TIERS)
+        selected_targets = None
         add_reason(label)
 
-    def select_closure(seeds: list[str], label: str) -> None:
-        s_suites, s_dirs = _closure_suites(seeds, normal_rev_deps, dev_rev_deps, direct_suites)
-        suites.update(s_suites)
-        if selected_dirs is not None:
-            selected_dirs.update(s_dirs)
+    def add_crate_targets(crate_dir: str, targets: set[str] | None) -> None:
+        if selected_targets is None or crate_dir not in manifest_dirs:
+            return
+        if targets is None:
+            selected_targets[crate_dir] = None
+            return
+        if crate_dir not in selected_targets:
+            selected_targets[crate_dir] = set(targets)
+        elif selected_targets[crate_dir] is not None:
+            selected_targets[crate_dir].update(targets)
+
+    def select_closure(
+        seeds: list[str],
+        label: str,
+        hub_narrow: dict[str, tuple[str, ...]] | None = None,
+    ) -> None:
+        s_dirs = _closure_dirs(seeds, normal_rev_deps, dev_rev_deps)
+        for d in s_dirs:
+            if hub_narrow and d in hub_narrow:
+                avail = target_suites.get(d, {})
+                valid = {t for t in hub_narrow[d] if t in avail}
+                # Fail closed to all targets if a declared narrowed target is absent
+                # (e.g. synthetic test manifests without split targets).
+                if valid and len(valid) == len(hub_narrow[d]):
+                    add_crate_targets(d, valid)
+                    continue
+            add_crate_targets(d, None)
         add_reason(label)
 
-    def select_seeds_or_all(seeds: tuple[str, ...], label: str) -> None:
+    def select_seeds_or_all(
+        seeds: tuple[str, ...],
+        label: str,
+        hub_narrow: dict[str, tuple[str, ...]] | None = None,
+    ) -> None:
         if all(s in manifest_dirs for s in seeds):
-            select_closure(list(seeds), label)
+            select_closure(list(seeds), label, hub_narrow=hub_narrow)
         else:
             select_all(label)
+
+    def select_including_readers(path: str) -> bool:
+        """Select every crate/target whose .rs statically includes `path`. Returns True if any src/ reads it."""
+        src_read = False
+        for reader in sorted(inclusion_readers.get(path, ())):
+            r_owner = longest_manifest(reader, manifest_dirs)
+            if r_owner is None:
+                continue
+            if not is_test_only_path(reader, r_owner):
+                src_read = True
+                select_closure([r_owner], r_owner.removeprefix("crates/"), HUB_NARROWING.get(r_owner))
+            else:
+                r_tgt = target_of_rs(reader, r_owner, pkg_names[r_owner])
+                add_crate_targets(r_owner, {r_tgt} if r_tgt else None)
+        return src_read
 
     for p in sorted(set(changed)):
         if p in PLAYBOOK_ONLY_FILES or p.startswith(PLAYBOOK_ONLY_PREFIXES):
             continue
         if p.startswith("scripts/fleet/"):
-            suites.add("tier1")
-            if selected_dirs is not None and "crates/recant-cli" in manifest_dirs:
-                selected_dirs.add("crates/recant-cli")
+            forced_suites.add("tier1")
+            if "crates/recant-meter-budgets" in manifest_dirs:
+                inv_avail = "invariants" in target_suites.get("crates/recant-meter-budgets", {})
+                add_crate_targets(
+                    "crates/recant-meter-budgets",
+                    {"invariants"} if inv_avail else None,
+                )
+            elif "crates/recant-cli" in manifest_dirs:
+                # Synthetic fallback when recant-meter-budgets is absent: tier1 only.
+                add_crate_targets("crates/recant-cli", set())
             add_reason("scripts/fleet")
         elif p.startswith("scripts/ship/"):
             if p.endswith(".md"):
@@ -322,11 +326,7 @@ def select_paths(
             select_closure(["crates/recant-smt"], p)
         elif p == "config/tools-dir":
             select_closure(
-                [
-                    "crates/recant-spice",
-                    "crates/recant-baseline",
-                    "crates/recant-smt",
-                ],
+                ["crates/recant-spice", "crates/recant-baseline", "crates/recant-smt"],
                 p,
             )
         elif (
@@ -334,17 +334,18 @@ def select_paths(
         ) is not None:
             select_seeds_or_all(SPEC_SEEDS[spec_prefix], spec_prefix.rstrip("/"))
         elif p.startswith("selfhost/"):
-            select_seeds_or_all(SELFHOST_SEEDS, "selfhost")
+            selfhost_narrow = {"crates/recant-cli": ("cli_selfhost",)}
+            select_seeds_or_all(SELFHOST_SEEDS, "selfhost", hub_narrow=selfhost_narrow)
         elif p.startswith("crates/"):
             if has_workspace_dep:
                 select_all("workspace-dep-fallback")
                 continue
-            owner = _longest_manifest(p, manifest_dirs)
+            owner = longest_manifest(p, manifest_dirs)
             if owner is None:
                 select_all("unowned-crate-path")
                 continue
             # Per-crate budget module under recant-meter-budgets only affects
-            # its owning crate (plus recant-cli's Tier 1 budget check).
+            # its owning crate (plus workspace invariants in Tier 1).
             if (
                 owner == "crates/recant-meter-budgets"
                 and p.startswith("crates/recant-meter-budgets/src/")
@@ -354,34 +355,92 @@ def select_paths(
                 stem = posixpath.basename(p).removesuffix(".rs").replace("_", "-")
                 target_dir = f"crates/recant-{stem}"
                 if target_dir in manifest_dirs:
-                    # Only the owning crate's own tests + recant-cli Tier 1 budgets check.
-                    suites.update(direct_suites[target_dir])
-                    suites.add("tier1")
-                    if selected_dirs is not None:
-                        selected_dirs.add(owner)
-                        selected_dirs.add(target_dir)
+                    add_crate_targets(owner, None)
+                    add_crate_targets(target_dir, None)
+                    forced_suites.add("tier1")
                     add_reason(f"recant-meter-budgets/{stem}")
                     continue
-            select_closure([owner], owner.removeprefix("crates/"))
+            # Test-only files (`crates/<pkg>/tests|benches|examples/...`) do not
+            # compile into the library rlib, so unless a `src/` file reads them
+            # via `#[path]`/`include*!`, they only affect their own target/crate
+            # plus any test file that statically includes them.
+            if is_test_only_path(p, owner):
+                src_read = select_including_readers(p)
+                if src_read:
+                    select_closure([owner], owner.removeprefix("crates/"), HUB_NARROWING.get(owner))
+                else:
+                    tgt = target_of_rs(p, owner, pkg_names[owner])
+                    avail = target_suites.get(owner, {})
+                    if tgt and tgt in avail:
+                        add_crate_targets(owner, {tgt})
+                    else:
+                        add_crate_targets(owner, None)
+                    add_reason(f"{owner.removeprefix('crates/')}/tests")
+                continue
+            # Source/manifest edit: also catch any out-of-Cargo-graph #[path] readers
+            # (e.g. `recant-smt` testing `recant-engine/src/arx256.rs`).
+            select_including_readers(p)
+            select_closure([owner], owner.removeprefix("crates/"), HUB_NARROWING.get(owner))
         elif p.endswith(".md"):
             continue
         else:
             select_all(f"unmapped:{p}")
 
+    # Compute required suites from selected crates/targets.
+    suites = set(forced_suites)
+    if selected_targets is None:
+        suites.update(TIERS)
+    else:
+        for d, tgts in selected_targets.items():
+            if tgts is None:
+                suites.update(direct_suites[d])
+            else:
+                avail = target_suites.get(d, {})
+                for t in tgts:
+                    suites.update(avail.get(t, {"tier1"}))
+
     ordered = _ordered(suites)
     if not ordered:
-        reason = "docs/playbook only"
-        packages: list[str] | None = []
-    else:
-        shown = reasons[:4]
-        suffix = f" (+{len(reasons) - 4} more)" if len(reasons) > 4 else ""
-        reason = ", ".join(shown) + suffix
-        packages = (
-            None
-            if selected_dirs is None
-            else sorted({pkg_names[d] for d in selected_dirs if d in pkg_names})
-        )
-    return {"suites": ordered, "full": False, "packages": packages, "reason": reason}
+        return {"suites": [], "full": False, "packages": [], "reason": "docs/playbook only"}
+
+    shown = reasons[:4]
+    suffix = f" (+{len(reasons) - 4} more)" if len(reasons) > 4 else ""
+    reason = ", ".join(shown) + suffix
+    if selected_targets is None:
+        return {"suites": ordered, "full": False, "packages": None, "reason": reason}
+
+    packages = sorted({pkg_names[d] for d in selected_targets if d in pkg_names})
+    narrow_targets = {
+        pkg_names[d]: sorted(tgts)
+        for d, tgts in sorted(selected_targets.items())
+        if tgts is not None and len(tgts) > 0 and d in pkg_names
+    }
+    res: dict[str, object] = {
+        "suites": ordered,
+        "full": False,
+        "packages": packages,
+        "reason": reason,
+    }
+    if narrow_targets:
+        res["targets"] = narrow_targets
+    return res
+
+
+def plan_paths(
+    changed: list[str],
+    manifests: dict[str, str],
+    rs_sources: dict[str, str],
+    precomputed: tuple[object, ...] | None = None,
+) -> dict[str, object]:
+    """Emit PLAYBOOK §14.2 planner JSON (`{"checks": [...]}`) for `playbook ci-probes`."""
+    sel = select_paths(changed, manifests, rs_sources, precomputed=precomputed)
+    checks: list[dict[str, object]] = [{"name": "playbook", "tier": 1, "always": True}]
+    tier_map = {"tier1": 1, "tier2": 2, "tier3": 3}
+    for suite in sel.get("suites", []):
+        s = str(suite)
+        tier_num = tier_map.get(s.split("-", 1)[0], 1)
+        checks.append({"name": s, "tier": tier_num, "always": False})
+    return {"checks": checks}
 
 
 def _git(root: str, args: list[str], stdin: bytes | None = None) -> bytes:
@@ -413,25 +472,26 @@ def _read_head_files(root: str, paths: list[str]) -> dict[str, str]:
             raise RuntimeError(f"git cat-file missing HEAD:{p}")
         size = int(parts[2])
         body = raw[pos : pos + size]
-        pos += size + 1  # trailing newline after object body
+        pos += size + 1
         out[p] = body.decode("utf-8", errors="replace")
     return out
 
 
-def select_from_repo(root: str, base: str) -> dict[str, object]:
-    diff_raw = _git(root, ["diff", "--name-only", "--no-renames", "-z", f"{base}...HEAD"])
-    changed = [
-        x.decode("utf-8", errors="replace") for x in diff_raw.split(b"\0") if x
-    ]
+def _load_head_tree(root: str) -> tuple[dict[str, str], dict[str, str]]:
     tree_raw = _git(root, ["ls-tree", "-r", "-z", "--name-only", "HEAD", "crates"])
-    tracked = [
-        x.decode("utf-8", errors="replace") for x in tree_raw.split(b"\0") if x
-    ]
+    tracked = [x.decode("utf-8", errors="replace") for x in tree_raw.split(b"\0") if x]
     manifest_paths = [p for p in tracked if posixpath.basename(p) == "Cargo.toml"]
     rs_paths = [p for p in tracked if p.endswith(".rs")]
     blobs = _read_head_files(root, manifest_paths + rs_paths)
     manifests = {posixpath.dirname(p): blobs[p] for p in manifest_paths}
     rs_sources = {p: blobs[p] for p in rs_paths}
+    return manifests, rs_sources
+
+
+def select_from_repo(root: str, base: str) -> dict[str, object]:
+    diff_raw = _git(root, ["diff", "--name-only", "--no-renames", "-z", f"{base}...HEAD"])
+    changed = [x.decode("utf-8", errors="replace") for x in diff_raw.split(b"\0") if x]
+    manifests, rs_sources = _load_head_tree(root)
     return select_paths(changed, manifests, rs_sources)
 
 
@@ -447,13 +507,23 @@ def main(argv: list[str] | None = None) -> int:
         default=".",
         help="Repository root directory (default: current directory)",
     )
+    parser.add_argument(
+        "--plan",
+        action="store_true",
+        help="Read changed paths on stdin (one per line) and emit PLAYBOOK §14.2 planner JSON.",
+    )
     args = parser.parse_args(argv)
     try:
-        sel = select_from_repo(args.root, args.base)
+        if args.plan:
+            changed = [line.strip() for line in sys.stdin.read().splitlines() if line.strip()]
+            manifests, rs_sources = _load_head_tree(args.root)
+            out = plan_paths(changed, manifests, rs_sources)
+        else:
+            out = select_from_repo(args.root, args.base)
     except Exception as exc:
         print(f"ci_select.py: {exc}", file=sys.stderr)
         return 1
-    print(json.dumps(sel, separators=(",", ":")))
+    print(json.dumps(out, separators=(",", ":")))
     return 0
 
 

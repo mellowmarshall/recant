@@ -328,9 +328,9 @@ error; a closed stderr loses the message, never the exit code.
 
 ## Tests
 
-`tests/cli/` is one test binary that runs the real `recant`
-(`CARGO_BIN_EXE_recant`), with its temporary files in
-`CARGO_TARGET_TMPDIR`:
+`tests/cli/` and its sibling integration suites (`tests/cli_*/`, sharing helpers
+under `tests/common/`) run the real `recant` (`CARGO_BIN_EXE_recant`), with their
+temporary files in `CARGO_TARGET_TMPDIR`:
 
 - `examples.rs`: every `// run:` line of `spec/lang/examples`, read with
   `recant_syntax::runs` (the one source of the results), as written and

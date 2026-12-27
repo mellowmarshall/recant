@@ -12,7 +12,7 @@
 //! (scripts/smt/setup.sh).
 
 #[cfg(feature = "opt-in")]
-use crate::rewrite::certs;
+use crate::proof_helpers::rewrite_certs as certs;
 use crate::support::suite::{Algo, sweep};
 #[cfg(feature = "opt-in")]
 use crate::support::suite::{Expect, algo, algos};

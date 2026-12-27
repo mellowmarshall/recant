@@ -2,12 +2,12 @@
 //! proofs and near-miss refutations.
 
 #[cfg(feature = "opt-in")]
-use crate::backend_memory_near::changed;
-#[cfg(feature = "opt-in")]
 use crate::grammar::symbol;
 #[cfg(feature = "opt-in")]
 use crate::ops_signed_lemmas::ops_signed_lift;
 use crate::ops_signed_lemmas::{mk_cert, replay_with};
+#[cfg(feature = "opt-in")]
+use crate::proof_helpers::changed;
 #[cfg(feature = "opt-in")]
 use crate::support::{demangled, edit::edited, ir, prove as sprove};
 #[cfg(feature = "opt-in")]

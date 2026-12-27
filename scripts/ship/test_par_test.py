@@ -132,7 +132,7 @@ class ParShardTests(unittest.TestCase):
         for k in range(2):
             result = ("extra", 0, 0, "", "", False)
             with mock.patch.object(par_test, "run_doctests", return_value=result) as docs, \
-                    mock.patch.object(par_test, "run_cli_invariants", return_value=result) as invariants, \
+                    mock.patch.object(par_test, "run_workspace_invariants", return_value=result) as invariants, \
                     redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
                 rc = par_test.main([str(PAR_TEST), "--manifest", str(self.manifest),
                                     "--packages", "absent", "--shard", f"{k}/2"])
@@ -304,9 +304,9 @@ class ParTestFailFastTests(unittest.TestCase):
                             "cwd": str(root),
                         },
                         {
-                            "label": "recant-cli::cli",
+                            "label": "recant-cli::cli_prove",
                             "pkg": "recant-cli",
-                            "target": "cli",
+                            "target": "cli_prove",
                             "kind": ["test"],
                             "exe": str(fast_cli),
                             "cwd": str(root),
@@ -324,6 +324,8 @@ class ParTestFailFastTests(unittest.TestCase):
                     str(manifest),
                     "--packages",
                     "recant-smt,recant-cli",
+                    "--targets",
+                    json.dumps({"recant-smt": ["certs"], "recant-cli": ["cli_prove"]}),
                 ],
                 cwd=str(repo_root),
                 capture_output=True,
@@ -370,14 +372,17 @@ class ParTestFailFastTests(unittest.TestCase):
                         }
                         for label, pkg, target in [
                             ("recant-smt::certs", "recant-smt", "certs"),
-                            ("recant-cli::cli", "recant-cli", "cli"),
+                            ("recant-smt::certs_backend", "recant-smt", "certs_backend"),
+                            ("recant-smt::certs_opt", "recant-smt", "certs_opt"),
+                            ("recant-smt::certs_cgen_netlist", "recant-smt", "certs_cgen_netlist"),
+                            ("recant-cli::cli_prove", "recant-cli", "cli_prove"),
                             ("recant-core-model::model", "recant-core-model", "model"),
                         ]
                     ]
                 ),
                 encoding="utf-8",
             )
-            for budget in (1, 2, 4, 8, 10):
+            for budget in (1, 2, 6, 12):
                 log_file.unlink(missing_ok=True)
                 proc = subprocess.run(
                     [
@@ -395,23 +400,29 @@ class ParTestFailFastTests(unittest.TestCase):
                 )
                 self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
                 recorded = [int(x) for x in log_file.read_text(encoding="utf-8").splitlines() if x]
-                self.assertEqual(len(recorded), 3, f"budget={budget}: {recorded}")
-                if budget < 3:
+                self.assertEqual(len(recorded), 6, f"budget={budget}: {recorded}")
+                if budget < 2:
                     self.assertTrue(all(t == budget for t in recorded), f"budget={budget}: {recorded}")
                 else:
-                    self.assertEqual(sum(recorded), budget, f"budget={budget}: {recorded}")
+                    # 2-slot LPT: Slot 1 (`certs`) + Slot 2 (5 sequential aux tracks)
+                    # share `budget` so max(certs) + max(aux) == budget.
+                    self.assertEqual(len(set(recorded)), 2 if budget != 2 else 1, f"budget={budget}: {recorded}")
+                    self.assertEqual(max(recorded) + min(recorded), budget, f"budget={budget}: {recorded}")
 
 
-    def test_split_chunks_preserve_exact_coverage_and_cli_priority(self) -> None:
+    def test_split_chunks_preserve_exact_coverage_and_weighted_lpt(self) -> None:
         self.assertLess(
             par_test.PRIORITY["recant-cli::cli"],
             par_test.PRIORITY["recant-layout::recant_layout"],
         )
         self.assertIn("recant-cli::cli", par_test.SPLIT_BINARIES)
+        self.assertNotIn("recant-smt::certs", par_test.SPLIT_BINARIES)
         self.assertEqual(par_test.chunk_count("recant-cli::cli", 1), 1)
-        self.assertEqual(par_test.chunk_count("recant-cli::cli", 2), 4)
+        self.assertEqual(par_test.chunk_count("recant-cli::cli", 2), 2)
         self.assertEqual(par_test.chunk_count("recant-cli::cli", 8), par_test.MAX_SPLIT_CHUNKS)
-        self.assertEqual(par_test.chunk_count("recant-lift::lift", 4), 1)
+        self.assertEqual(par_test.chunk_count("recant-smt::certs", 8, total_weight=100.0, test_count=100), 1)
+        self.assertEqual(par_test.chunk_count("recant-ast::recant_ast", 4), 1)
+        self.assertGreater(par_test.chunk_count("recant-ast::recant_ast", 4, total_weight=25.0, test_count=10), 1)
         names = [f"mod_{i // 3}::test_{i}" for i in range(15)]
         cmds = par_test.shard_commands(names, [], 3, chunks=4)
         self.assertEqual(len(cmds), 4)
@@ -421,28 +432,44 @@ class ParTestFailFastTests(unittest.TestCase):
         self.assertEqual(len(par_test.shard_commands(["a", "b"], [], 2, chunks=4)), 2)
         self.assertEqual(par_test.shard_commands([], [], 2, chunks=4), [])
 
-    def test_discover_binaries_uses_tests_flag_for_workspace_and_scoped(self) -> None:
+        # Weighted LPT isolates stragglers into dedicated earliest chunks so
+        # alphabetical order never delays them behind lighter tests.
+        t2_names = [
+            "a_fast::tier2_a",
+            "b_fast::tier2_b",
+            "selfhost_emit::tier2_stage1_c_matches_every_run_line_and_compiles_its_own_source",
+            "cost_pisa::tier2_pisa_worst_cases_cover_the_core_on_every_example_run",
+        ]
+        wcmds = par_test.shard_weighted_commands(t2_names, ["--ignored", "tier2_"], 2, chunks=3, label="recant-cli::cli")
+        self.assertEqual(len(wcmds), 3)
+        self.assertEqual(wcmds[0][1][-1], "selfhost_emit::tier2_stage1_c_matches_every_run_line_and_compiles_its_own_source")
+        self.assertEqual(wcmds[1][1][-1], "cost_pisa::tier2_pisa_worst_cases_cover_the_core_on_every_example_run")
+
+    def test_discover_binaries_uses_tests_flag_and_supports_narrow_targets(self) -> None:
         recorded: list[list[str]] = []
 
         def fake_compile(cmd: list[str]) -> list[dict[str, object]]:
             recorded.append(list(cmd))
+            if "--test" in cmd and "invariants" in cmd:
+                return [{"label": "recant-meter-budgets::invariants", "pkg": "recant-meter-budgets", "target": "invariants", "kind": ["test"], "exe": "/x/inv", "cwd": "/x"}]
             return []
 
         with mock.patch.object(par_test, "_compile_test_artifacts", side_effect=fake_compile):
             par_test.discover_binaries(None)
-            par_test.discover_binaries(["recant-cli"])
+            par_test.discover_binaries(["recant-cli"], {"recant-cli": ["recant_cli", "cli_fmt"]})
 
-        self.assertEqual(len(recorded), 2)
-        ws_cmd, scoped_cmd = recorded
+        self.assertEqual(len(recorded), 3)
+        ws_cmd, narrow_cmd, inv_cmd = recorded
         self.assertIn("--workspace", ws_cmd)
         self.assertIn("--tests", ws_cmd)
-        self.assertNotIn("*", ws_cmd)
-        self.assertNotIn("--test", ws_cmd)
-        self.assertNotIn("--lib", ws_cmd)
-        self.assertNotIn("--bin", ws_cmd)
-        self.assertIn("-p", scoped_cmd)
-        self.assertIn("recant-cli", scoped_cmd)
-        self.assertIn("--tests", scoped_cmd)
+        self.assertIn("-p", narrow_cmd)
+        self.assertIn("recant-cli", narrow_cmd)
+        self.assertIn("--lib", narrow_cmd)
+        self.assertIn("--test", narrow_cmd)
+        self.assertIn("cli_fmt", narrow_cmd)
+        self.assertNotIn("--tests", narrow_cmd)
+        self.assertIn("recant-meter-budgets", inv_cmd)
+        self.assertIn("invariants", inv_cmd)
 
     def test_compile_test_artifacts_filters_bins_and_non_test_profiles(self) -> None:
         with tempfile.TemporaryDirectory() as td:

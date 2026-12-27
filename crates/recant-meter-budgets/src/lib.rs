@@ -10,7 +10,7 @@
 //! the sum of its tests' budgets times 1.25, rounded up the same way; a
 //! unit a tier does not list has the limit 0. A test's tier is not written
 //! here: the tier check reads it from the test's ignore reason
-//! (`crates/recant-cli/tests/cli/budgets.rs`).
+//! (`crates/recant-meter-budgets/tests/invariants/budgets.rs`).
 //!
 //! The Tier 1 tests budgeted (the heavy ones) are those that took 2.5 s
 //! or more on the reference host, with their work in the test's process
@@ -43,7 +43,7 @@ use recant_meter::{
 pub type Entry = (&'static str, &'static [(Unit, u64)]);
 
 /// Each crate's budget module entries, keyed by workspace crate directory name
-/// (verified by `crates/recant-cli/tests/cli/budgets.rs` so per-module CI
+/// (verified by `crates/recant-meter-budgets/tests/invariants/budgets.rs` so per-module CI
 /// selection in `scripts/ship/ci_select.py` never misses an owning crate).
 /// Both `TOTAL` and `BUDGETS` are derived from this single table (§4).
 pub const BY_CRATE: &[(&str, &[Entry])] = &[

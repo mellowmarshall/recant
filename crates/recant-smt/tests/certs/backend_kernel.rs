@@ -29,8 +29,7 @@
 //!   but not the pool register's word (`backend_struct_back`): the stop
 //!   machine held the word nowhere, and the backward form was refuted.
 
-use crate::backend_memory_near::{changed, outcome, refuted};
-use crate::backend_memory_sim_near::parsed;
+use crate::proof_helpers::{changed, memory_module, outcome, parsed, refuted};
 use crate::proofs::prove_all;
 use crate::stores::{KERNEL, both_in};
 use crate::support::arrays_ir;
@@ -165,7 +164,7 @@ fn a_backward_stop_with_a_word_in_a_pool_register_proves() {
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn a_wake_that_needs_a_live_flag_after_a_call_is_refuted() {
-    let m = crate::backend_memory_near::module("call_park.rc");
+    let m = memory_module("call_park.rc");
     let c = wf::check(&m).expect("checked");
     let p = compile_mem(&c, 0).expect("compiles");
     let near = changed(&p, &|a: &str| a.replace("WAKE r2", "WAKEZ r2"));

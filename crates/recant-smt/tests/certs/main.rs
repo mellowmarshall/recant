@@ -3,10 +3,16 @@
 // `sha256_rv32` reads the workload's own source (`alloc::vec::Vec`).
 extern crate alloc;
 
-// The test harness starts the tests in the order of their names, so the
-// published algorithms' tests, the solver suite's longest (#288), are in
-// the module whose name sorts first, so they start first (before #288
-// they started last and ran alone at the end of the suite).
+#[allow(dead_code)]
+#[path = "../certs_common/clauses.rs"]
+mod clauses;
+#[allow(dead_code)]
+#[path = "../certs_common/proof_helpers.rs"]
+mod proof_helpers;
+#[allow(dead_code)]
+#[path = "../certs_common/support.rs"]
+mod support;
+
 mod aarch64;
 #[cfg(feature = "opt-in")]
 mod aes_decrypt;
@@ -17,49 +23,18 @@ mod algorithms;
 // #1026's tests sort after the published algorithms' (a module name
 // after `algorithms`), and `-- aes_call` still selects them
 mod arrays;
-mod arx256;
-mod backend;
 mod backend_andn;
-mod backend_backward_ends;
-mod backend_backward_sim;
-mod backend_backward_stops;
-mod backend_call_links;
-mod backend_call_transfers;
-mod backend_cancel;
-mod backend_cond_xordiff;
 mod backend_disjoint_or;
-mod backend_far_join;
-mod backend_far_sim;
 mod backend_flow_pair;
-mod backend_flow_park;
 mod backend_kernel;
-mod backend_memory;
-mod backend_memory_effect;
-mod backend_memory_flow;
-mod backend_memory_near;
-mod backend_memory_rules;
-mod backend_memory_sim;
-mod backend_memory_sim_near;
-mod backend_memory_stop;
-mod backend_pow2_guard;
 mod backend_range;
 mod backend_range_called;
 mod backend_range_closed;
 mod backend_range_expr;
-mod backend_shift;
 mod backend_split;
-mod backend_wide_stop;
-mod backend_zero;
-mod backend_zero_kernels;
 mod beachhead_12;
 mod cache;
 mod cert_lock;
-mod cgen;
-mod chacha20_block_rv32;
-#[cfg(feature = "opt-in")]
-mod chacha20_reg;
-mod checker;
-mod clauses;
 mod constant;
 mod consume;
 #[cfg(feature = "opt-in")]
@@ -72,13 +47,9 @@ mod conv_qcnn_ir;
 mod conv_qcnn_near;
 #[cfg(feature = "opt-in")]
 mod cordic;
-mod costing;
 mod crc32_rv32;
 #[cfg(feature = "opt-in")]
 mod deflate_dist;
-mod ed2027;
-mod egraph;
-mod egraph_certs;
 mod encoder;
 #[cfg(feature = "opt-in")]
 mod fft_twiddle;
@@ -162,7 +133,6 @@ mod lift_wavelet;
 #[cfg(feature = "opt-in")]
 mod limbs;
 mod locals;
-mod long_calls;
 mod low64;
 mod lower;
 #[cfg(feature = "opt-in")]
@@ -175,10 +145,8 @@ mod mem_reader;
 mod mul_mod;
 mod mut_scalars;
 mod names;
-mod netlist;
 mod ops_signed_lemmas;
 mod ops_signed_split;
-mod optimized;
 #[cfg(feature = "opt-in")]
 mod output_quant;
 #[cfg(feature = "opt-in")]
@@ -187,8 +155,6 @@ mod output_quant_ir;
 #[cfg(feature = "opt-in")]
 #[path = "../../../recant-lift/tests/support/output_quant_near.rs"]
 mod output_quant_near;
-mod pebble;
-mod pebble_calibrated;
 #[cfg(feature = "opt-in")]
 mod pid_fft;
 #[cfg(feature = "opt-in")]
@@ -202,7 +168,6 @@ mod pid_quant_ret_ir;
 #[path = "../../../recant-lift/tests/support/pid_quant_ret_near.rs"]
 mod pid_quant_ret_near;
 mod pid_step;
-mod pisa;
 mod proofs;
 mod pure_fold_bitwise;
 mod q16_div;
@@ -244,21 +209,15 @@ mod quant_ir;
 mod quant_whole;
 mod refused;
 mod ret_reader;
-mod rewrite;
-mod rewrite_frame;
 #[cfg(feature = "opt-in")]
 mod round_sat;
 #[cfg(feature = "opt-in")]
 #[path = "../../../recant-lift/tests/support/round_sat_ir.rs"]
 mod round_sat_ir;
-mod rules;
 #[path = "aes_call.rs"]
 mod scall_aes_call;
 mod scall_domain;
-mod sched;
-mod sched_live;
 mod segments;
-mod select_cswap;
 #[cfg(feature = "opt-in")]
 mod sha256;
 mod sha256_rv32;
@@ -285,7 +244,6 @@ mod stores_sim_poison;
 mod stores_struct;
 mod struct_widths;
 mod structural;
-mod support;
 mod tables;
 mod tables_pad;
 mod target32;

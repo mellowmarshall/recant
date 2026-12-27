@@ -17,20 +17,7 @@ use recant_lift::position::{Debug, RustLine};
 use recant_mir::lower::lower;
 use recant_syntax::print::print;
 
-/// The kernels crate's root, compiled as the crate `kernels`.
-pub(crate) const KERNELS: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../recant-lift-kernels/src/lib.rs"
-);
-
-/// The kernels' IR with debug info (`-C debuginfo=2`) and without,
-/// compiled once per test binary each.
-pub(crate) fn kernels_ir(debuginfo: u8) -> &'static str {
-    static WITH: recant_meter::Once<String> = recant_meter::Once::new();
-    static WITHOUT: recant_meter::Once<String> = recant_meter::Once::new();
-    let once = if debuginfo == 0 { &WITHOUT } else { &WITH };
-    once.get_or_init(|| lift_ir::compile_crate_default(KERNELS, "kernels", debuginfo))
-}
+pub(crate) use crate::lift_helpers::{KERNELS, kernels_ir};
 
 /// The ChaCha source the kernels include.
 const CHACHA: &str = include_str!("../../../recant-workloads/src/chacha20.rs");

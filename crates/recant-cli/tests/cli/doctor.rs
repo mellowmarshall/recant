@@ -1,6 +1,6 @@
 use crate::cli_json::{self, Json};
+use crate::support::root;
 use crate::support::{TempDir, run_metered};
-use crate::tiers::root;
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};

@@ -59,7 +59,7 @@ fn instruction(out: &mut String, op: ChannelOp, indices: &BTreeMap<ChannelId, us
     );
 }
 
-pub(super) fn write(
+pub(crate) fn write(
     out: &mut String,
     p: &SpatialProgram,
     costs: &CostReport,
@@ -82,10 +82,11 @@ pub(super) fn write(
         }
     }
     let commits: usize = receipts.values().sum();
-    let _ = writeln!(
-        out,
-        "static const size_t step_count = {steps}u, commit_limit = {commits}u;"
-    );
+    let library = matches!(runtime, super::Runtime::Library);
+    if !library {
+        let _ = writeln!(out, "static const size_t step_count = {steps}u;");
+    }
+    let _ = writeln!(out, "static const size_t commit_limit = {commits}u;");
     if matches!(runtime, super::Runtime::Scheduled) {
         let _ = writeln!(out, "static Receipt receipts[{}];", commits.max(1));
         let _ = writeln!(out, "static uint32_t schedule[{}];", steps.max(1));
@@ -111,7 +112,8 @@ pub(super) fn write(
         }
         out.push_str("};\n");
     }
-    out.push_str("static Region regions[] = {\n");
+    let qualifier = if library { "static const" } else { "static" };
+    let _ = writeln!(out, "{qualifier} Region regions[] = {{");
     for (i, body) in p.regions.iter().enumerate() {
         let r = regions[&body.region];
         let _ = writeln!(
@@ -131,10 +133,12 @@ pub(super) fn write(
     for (i, ch) in channels.iter().enumerate() {
         strings(out, &format!("rc_ch{i}_name"), &json_string(&ch.name));
     }
-    out.push_str("static Channel channels[] = {\n");
+    let _ = writeln!(out, "{qualifier} Channel channels[] = {{");
     for (i, (ch, cost)) in channels.iter().zip(&costs.links).enumerate() {
         let limit = match (&runtime, receipts.get(&ch.id)) {
-            (super::Runtime::Threaded, Some(n)) => format!(", .receipt_limit = {n}u"),
+            (super::Runtime::Threaded | super::Runtime::Library, Some(n)) => {
+                format!(", .receipt_limit = {n}u")
+            }
             _ => String::new(),
         };
         let _ = writeln!(
@@ -144,7 +148,9 @@ pub(super) fn write(
         );
     }
     out.push_str("    {0}\n};\nstatic const size_t channel_count = sizeof channels / sizeof *channels - 1;\n");
-    strings(out, "cost_json", &costs.to_json());
-    strings(out, "cost_text", &costs.to_markdown());
+    if !library {
+        strings(out, "cost_json", &costs.to_json());
+        strings(out, "cost_text", &costs.to_markdown());
+    }
     Ok(())
 }

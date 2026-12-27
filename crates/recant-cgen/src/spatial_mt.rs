@@ -25,7 +25,9 @@ pub fn emit_spatial_mt(program: &SpatialProgram) -> Result<String, SpatialCgenEr
     let mut out = String::from(include_str!("spatial_mt/types.h"));
     write_tables(&mut out, program, Runtime::Threaded)?;
     out.push_str(include_str!("spatial/common.c"));
+    out.push_str(include_str!("spatial/local.c"));
     out.push_str(include_str!("spatial_mt/runtime.c"));
+    out.push_str(include_str!("spatial_mt/driver.c"));
     out.push_str(include_str!("spatial/io.c"));
     out.push_str(include_str!("spatial_mt/cli.c"));
     Ok(out)

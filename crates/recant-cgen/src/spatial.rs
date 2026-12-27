@@ -1,6 +1,6 @@
 #![doc = "Standalone ISO C99 for finite Law L13 networks."]
 
-mod tables;
+pub(crate) mod tables;
 
 use recant_mir::spatial::{ChannelOp, RegionId, SpatialError, SpatialProgram, cost, wf};
 use std::fmt;
@@ -59,6 +59,7 @@ pub fn emit_spatial(program: &SpatialProgram) -> Result<String, SpatialCgenError
     let mut out = String::from(include_str!("spatial/types.h"));
     write_tables(&mut out, program, Runtime::Scheduled)?;
     out.push_str(include_str!("spatial/common.c"));
+    out.push_str(include_str!("spatial/local.c"));
     out.push_str(include_str!("spatial/runtime.c"));
     out.push_str(include_str!("spatial/io.c"));
     out.push_str(include_str!("spatial/cli.c"));
@@ -68,6 +69,7 @@ pub fn emit_spatial(program: &SpatialProgram) -> Result<String, SpatialCgenError
 pub(crate) enum Runtime {
     Scheduled,
     Threaded,
+    Library,
 }
 
 pub(crate) fn write_tables(
@@ -75,6 +77,14 @@ pub(crate) fn write_tables(
     program: &SpatialProgram,
     runtime: Runtime,
 ) -> Result<(), SpatialCgenError> {
+    let costs = checked_costs(program)?;
+    tables::write(out, program, &costs, runtime)?;
+    Ok(())
+}
+
+pub(crate) fn checked_costs(
+    program: &SpatialProgram,
+) -> Result<cost::CostReport, SpatialCgenError> {
     wf::check(program)?;
     for body in &program.regions {
         for &op in &body.ops {
@@ -85,7 +95,5 @@ pub(crate) fn write_tables(
             }
         }
     }
-    let costs = cost::report(program)?;
-    tables::write(out, program, &costs, runtime)?;
-    Ok(())
+    Ok(cost::report(program)?)
 }

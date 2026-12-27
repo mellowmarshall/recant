@@ -91,7 +91,7 @@ pub fn to_json(rows: &[Comparison]) -> String {
     out
 }
 
-fn cell(name: &str) -> String {
+pub(crate) fn cell(name: &str) -> String {
     let mut out = String::new();
     for c in name.chars() {
         match c {

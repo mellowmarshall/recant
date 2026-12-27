@@ -38,7 +38,7 @@ fn allocate<K: Ord>(
 }
 
 impl SpatialMemoryMap {
-    pub(super) fn new(p: &SpatialProgram) -> Result<Self, SpatialBackendError> {
+    pub(crate) fn new(p: &SpatialProgram) -> Result<Self, SpatialBackendError> {
         let regions = p.topology.regions.iter().map(|r| (r.id, r.local_words));
         let channels = p.topology.channels.iter().map(|c| (c.id, c.capacity));
         let mut receipts = BTreeMap::new();
@@ -56,7 +56,7 @@ impl SpatialMemoryMap {
         })
     }
 
-    pub(super) fn check_shape(&self, state: &SpatialState) -> Result<(), SpatialError> {
+    pub(crate) fn check_shape(&self, state: &SpatialState) -> Result<(), SpatialError> {
         if self.regions.keys().ne(state.registers.keys())
             || self.channels.keys().ne(state.channels.keys())
         {

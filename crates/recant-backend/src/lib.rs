@@ -28,6 +28,7 @@ pub mod scratch;
 pub mod select;
 pub mod size;
 pub mod spatial;
+pub mod spatial_alloc;
 pub mod spatial_opt;
 pub mod spill;
 mod spill_run;

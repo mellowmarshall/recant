@@ -354,7 +354,7 @@ impl Core {
     }
 
     /// One clock cycle.
-    fn step(
+    pub(crate) fn step(
         &mut self,
         retired: &mut impl FnMut(usize, &Machine),
         observe: bool,

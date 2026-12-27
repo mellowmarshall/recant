@@ -62,6 +62,7 @@ pub mod report;
 pub mod report_front;
 pub mod sched;
 pub mod smt_sweep;
+pub mod spatial_cluster;
 pub mod stop;
 pub mod tank;
 pub mod tank_stream;

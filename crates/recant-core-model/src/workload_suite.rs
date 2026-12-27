@@ -9,6 +9,7 @@
 
 mod metrics;
 mod render;
+pub(crate) use render::point as energy_json;
 
 use recant_emu::machine::{Dir, Machine, Trap};
 

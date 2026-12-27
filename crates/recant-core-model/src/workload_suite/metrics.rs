@@ -98,7 +98,7 @@ pub struct EnergyPoint {
 }
 
 impl EnergyPoint {
-    pub(super) fn price(
+    pub(crate) fn price(
         events: &Events,
         bits: &Bits,
         (p, fp): &(Prices, FrontPrices),

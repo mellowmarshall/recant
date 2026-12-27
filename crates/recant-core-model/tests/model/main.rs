@@ -20,6 +20,7 @@ mod pass3_stagger;
 mod recovery;
 mod smt_laws;
 mod smt_sweep;
+mod spatial_cluster;
 mod stop;
 mod table_crc;
 mod table_rom;

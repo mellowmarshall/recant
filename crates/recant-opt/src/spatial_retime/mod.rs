@@ -13,7 +13,7 @@ mod verify;
 pub use budget::allocate;
 pub use report::{Report, Row, run_suite};
 pub use schedule::retime;
-pub use sizing::minimum_capacities;
+pub use sizing::{MAX_SEARCH_STATES, minimum_capacities};
 pub use verify::verify;
 
 use crate::spatial_mir_opt::RewriteProof;
@@ -35,6 +35,11 @@ pub enum Error {
         #[doc = "Requested upper bound in words."]
         available: usize,
     },
+    #[doc = "Exact FIFO sizing exceeded the search state limit."]
+    SearchLimit {
+        #[doc = "Maximum number of capacity states allowed."]
+        limit: usize,
+    },
     #[doc = "A smaller assignment was unexpectedly executable."]
     NotTight(ChannelId),
     #[doc = "Clock timing exceeds the integer range."]
@@ -53,7 +58,12 @@ impl From<SpatialError> for Error {
 
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "spatial retiming {self:?}")
+        match self {
+            Self::SearchLimit { limit } => {
+                write!(f, "exact FIFO search exceeded the limit of {limit} states")
+            }
+            _ => write!(f, "spatial retiming {self:?}"),
+        }
     }
 }
 

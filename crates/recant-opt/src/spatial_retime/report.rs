@@ -106,6 +106,14 @@ fn number(value: f64) -> String {
     }
 }
 
+fn markdown_edp(value: f64) -> String {
+    if value.is_finite() {
+        format!("{value:.4e}")
+    } else {
+        "null".into()
+    }
+}
+
 fn metrics(t: Timing, words: usize, steps: usize, edp: f64) -> String {
     format!(
         "{{\"fifo_words\":{words},\"makespan_ps\":{},\"send_stalls\":{},\"stalls\":{},\"pisa_steps\":{steps},\"edp_js\":{}}}",
@@ -180,10 +188,10 @@ impl Report {
             let b = row.result.after;
             let proof = &row.result.proof;
             writeln!(out,
-                "| {} | {} → {} | {} | {} → {} | {} → {} | {} → {} | {} → {} | {} | {:.4e} → {:.4e} | {} / {} |",
+                "| {} | {} → {} | {} | {} → {} | {} → {} | {} → {} | {} → {} | {} | {} → {} | {} / {} |",
                 cell(&row.workload), row.before.values().sum::<usize>(), row.after().values().sum::<usize>(),
                 row.budget, a.stalls, b.stalls, a.send_stalls, b.send_stalls, a.makespan_ps, b.makespan_ps,
-                row.steps[0], row.steps[1], number(row.energy_pj), row.edp_js[0], row.edp_js[1],
+                row.steps[0], row.steps[1], number(row.energy_pj), markdown_edp(row.edp_js[0]), markdown_edp(row.edp_js[1]),
                 proof.backward_pairs, proof.refused_pairs
             ).unwrap();
         }

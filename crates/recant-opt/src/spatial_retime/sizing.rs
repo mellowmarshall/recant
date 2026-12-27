@@ -5,9 +5,13 @@ use recant_mir::spatial::{
 };
 use std::collections::BTreeSet;
 
+#[doc = "Maximum number of replayed states and distinct candidates in the next layer combined."]
+pub const MAX_SEARCH_STATES: usize = 65_536;
+
 #[doc = "Find the least total FIFO storage for both empty queues and the supplied
 input. Equal totals favor the smallest maximum depth, then forward timing,
-then the depth vector in ascending channel ID order. Search can be exponential.
+then the depth vector in ascending channel ID order. If the search exceeds
+[`MAX_SEARCH_STATES`], it returns [`Error::SearchLimit`].
 
 Each deadlock supplies a dependency cycle. Every live extension must
 increase at least one FIFO whose credit edge lies on that cycle. Branching
@@ -19,11 +23,18 @@ pub fn minimum_capacities(
 ) -> Result<SpatialProgram, Error> {
     validate(program, initial)?;
     let trace = Trace::new(program, initial);
+    let mut explored = 0usize;
     let mut layer = BTreeSet::from([trace.floor()]);
     while !layer.is_empty() {
         let mut next = BTreeSet::new();
         let mut best: Option<(usize, Timing, Vec<usize>)> = None;
         for caps in layer {
+            explored += 1;
+            if explored > MAX_SEARCH_STATES {
+                return Err(Error::SearchLimit {
+                    limit: MAX_SEARCH_STATES,
+                });
+            }
             match trace.replay(&caps)? {
                 Replay::Live(timing) => {
                     let peak = caps.iter().copied().max().unwrap_or(0);
@@ -36,7 +47,11 @@ pub fn minimum_capacities(
                     for i in blocked {
                         let mut larger = caps.clone();
                         larger[i] += 1;
-                        next.insert(larger);
+                        if next.insert(larger) && explored + next.len() > MAX_SEARCH_STATES {
+                            return Err(Error::SearchLimit {
+                                limit: MAX_SEARCH_STATES,
+                            });
+                        }
                     }
                 }
                 Replay::Blocked(_) => {}

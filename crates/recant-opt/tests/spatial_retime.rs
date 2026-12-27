@@ -1,5 +1,8 @@
 #![doc = "Edition 2028 FIFO, clock, retiming and reversal checks against MIR and PISA-T."]
 
+#[path = "support/spatial_bursts.rs"]
+mod spatial_bursts;
+
 use recant_ast::runs::{Outcome, runs_with_io};
 use recant_backend::spatial_opt;
 use recant_mir::spatial::{
@@ -10,7 +13,8 @@ use recant_mir::spatial_ast::{SpatialAstError, lower_program};
 use recant_mir::spatial_declarations;
 use recant_opt::spatial_mir_opt::{Objective, SpatialOptConfig, suite};
 use recant_opt::spatial_retime::{
-    Error, Timing, allocate, measure, minimum_capacities, optimize, retime, run_suite, verify,
+    Error, MAX_SEARCH_STATES, Timing, allocate, measure, minimum_capacities, optimize, retime,
+    run_suite, verify,
 };
 use recant_opt::spatial_rewrite::{benchmarks, rewrite_spatial_program};
 
@@ -72,6 +76,18 @@ fn every_critical_depth_has_a_deadlock_witness() {
             }
         }
     }
+}
+
+#[test]
+fn independent_burst_pairs_exceed_the_exact_search_limit() {
+    let (p, s) = spatial_bursts::simultaneous_bursts();
+    wf::check(&p).unwrap();
+    exec_forward(&p, &s, SchedulePolicy::ClockDriven).unwrap();
+    let expected = Error::SearchLimit {
+        limit: MAX_SEARCH_STATES,
+    };
+    assert_eq!(minimum_capacities(&p, &s).unwrap_err(), expected);
+    assert_eq!(optimize(&p, &s, usize::MAX).unwrap_err(), expected);
 }
 
 #[test]
@@ -410,9 +426,11 @@ fn deterministic_reports_include_real_costs_and_execution_proofs() {
     assert!(a.to_markdown().contains("2450 → 1250"));
     a.rows[0].workload = "a|b\"\n".into();
     a.rows[0].energy_pj = f64::INFINITY;
+    a.rows[0].edp_js = [f64::NAN, f64::NEG_INFINITY];
     assert!(a.to_json().contains("a|b\\\"\\n"));
     assert!(a.to_json().contains("\"energy_pj\":null"));
     assert!(a.to_markdown().contains("a&#124;b"));
+    assert!(a.to_markdown().contains("| null | null → null |"));
 }
 
 #[test]

@@ -1,0 +1,258 @@
+procedure sp_i64_cmp_fn
+ sp_i64_cmp ^= ((sp_i64_ahi <$ sp_i64_bhi) || (sp_i64_ahi == sp_i64_bhi && sp_i64_alo < sp_i64_blo)) + 2 * ((sp_i64_ahi >$ sp_i64_bhi) || (sp_i64_ahi == sp_i64_bhi && sp_i64_alo > sp_i64_blo))
+
+procedure sp_i64_add
+ local sl_lo = 0 do
+  local sl_hi = 0 do
+   local sl_ov = 0 do
+    sl_lo ^= sp_i64_alo + sp_i64_blo;
+    sl_hi ^= sp_i64_ahi + sp_i64_bhi + (sl_lo < sp_i64_alo);
+    sl_ov ^= (((sp_i64_ahi ^ sp_i64_bhi) & 0x80000000) == 0) && (((sp_i64_ahi ^ sl_hi) & 0x80000000) != 0);
+    if sl_ov != 0 then
+    if sp_i64_ahi <$ 0 then
+    sp_i64_rlo ^= 0;
+    sp_i64_rhi ^= 0x80000000
+    else
+    sp_i64_rlo ^= 0xffffffff;
+    sp_i64_rhi ^= 0x7fffffff
+    fi sp_i64_ahi <$ 0
+    else
+    sp_i64_rlo ^= sl_lo;
+    sp_i64_rhi ^= sl_hi
+    fi sl_ov != 0;
+    sp_cv <=> sl_ov;
+    call sp_clr;
+    sp_cv <=> sl_hi;
+    call sp_clr;
+    sp_cv <=> sl_lo;
+    call sp_clr
+   delocal sl_ov = 0
+  delocal sl_hi = 0
+ delocal sl_lo = 0
+
+procedure sp_i64_neg
+ if sp_i64_alo == 0 && sp_i64_ahi == 0x80000000 then
+  sp_i64_rlo ^= 0xffffffff;
+  sp_i64_rhi ^= 0x7fffffff
+ else
+  sp_i64_rlo ^= 0 - sp_i64_alo;
+  sp_i64_rhi ^= 0 - sp_i64_ahi - (sp_i64_alo != 0)
+ fi sp_i64_alo == 0 && sp_i64_ahi == 0x80000000
+
+procedure sp_i64_sub
+ local sl_ismin = 0 do
+  sl_ismin ^= sp_i64_blo == 0 && sp_i64_bhi == 0x80000000;
+  if sl_ismin != 0 then
+   if sp_i64_ahi <$ 0 then
+    sp_i64_rlo ^= sp_i64_alo;
+    sp_i64_rhi ^= sp_i64_ahi ^ 0x80000000
+   else
+    sp_i64_rlo ^= 0xffffffff;
+    sp_i64_rhi ^= 0x7fffffff
+   fi sp_i64_ahi <$ 0
+  else
+   local sl_nlo = 0 do
+    local sl_nhi = 0 do
+    sl_nlo ^= 0 - sp_i64_blo;
+    sl_nhi ^= 0 - sp_i64_bhi - (sp_i64_blo != 0);
+    sp_i64_blo <=> sl_nlo;
+    sp_i64_bhi <=> sl_nhi;
+    call sp_i64_add;
+    sp_i64_bhi <=> sl_nhi;
+    sp_i64_blo <=> sl_nlo;
+    sp_cv <=> sl_nhi;
+    call sp_clr;
+    sp_cv <=> sl_nlo;
+    call sp_clr
+    delocal sl_nhi = 0
+   delocal sl_nlo = 0
+  fi sl_ismin != 0;
+  sp_cv <=> sl_ismin;
+  call sp_clr
+ delocal sl_ismin = 0
+
+procedure sp_i64_mul_u32
+ local sl_alo = 0 do
+  local sl_ahi = 0 do
+   local sl_k = 0 do
+    local sl_rlo = 0 do
+    local sl_rhi = 0 do
+    local sl_i = 0 do
+    local sl_tlo = 0 do
+    local sl_thi = 0 do
+    sl_alo ^= sp_i64_alo;
+    sl_ahi ^= sp_i64_ahi;
+    sl_k ^= sp_a0;
+    from sl_i == 0 do
+    skip
+    loop
+    if (sl_k & 1) != 0 then
+    sp_i64_alo <=> sl_rlo;
+    sp_i64_ahi <=> sl_rhi;
+    sp_i64_blo <=> sl_alo;
+    sp_i64_bhi <=> sl_ahi;
+    sp_i64_rlo <=> sl_tlo;
+    sp_i64_rhi <=> sl_thi;
+    call sp_i64_add;
+    sp_i64_rhi <=> sl_thi;
+    sp_i64_rlo <=> sl_tlo;
+    sp_i64_bhi <=> sl_ahi;
+    sp_i64_blo <=> sl_alo;
+    sp_i64_ahi <=> sl_rhi;
+    sp_i64_alo <=> sl_rlo;
+    sp_cv <=> sl_rlo;
+    call sp_clr;
+    sp_cv <=> sl_rhi;
+    call sp_clr;
+    sl_rlo <=> sl_tlo;
+    sl_rhi <=> sl_thi
+    fi (sl_k & 1) != 0;
+    if sl_i < 31 then
+    sp_i64_alo <=> sl_alo;
+    sp_i64_ahi <=> sl_ahi;
+    sp_i64_blo ^= sp_i64_alo;
+    sp_i64_bhi ^= sp_i64_ahi;
+    sp_i64_rlo <=> sl_tlo;
+    sp_i64_rhi <=> sl_thi;
+    call sp_i64_add;
+    sp_i64_rhi <=> sl_thi;
+    sp_i64_rlo <=> sl_tlo;
+    sp_i64_bhi ^= sp_i64_ahi;
+    sp_i64_blo ^= sp_i64_alo;
+    sp_i64_ahi <=> sl_ahi;
+    sp_i64_alo <=> sl_alo;
+    sp_cv <=> sl_alo;
+    call sp_clr;
+    sp_cv <=> sl_ahi;
+    call sp_clr;
+    sl_alo <=> sl_tlo;
+    sl_ahi <=> sl_thi
+    fi sl_i < 31;
+    sl_tlo ^= sl_k >> 1;
+    sp_cv <=> sl_k;
+    call sp_clr;
+    sl_k <=> sl_tlo;
+    sl_i += 1
+    until sl_i == 32;
+    sl_i -= 32;
+    sp_i64_rlo <=> sl_rlo;
+    sp_i64_rhi <=> sl_rhi;
+    sp_cv <=> sl_k;
+    call sp_clr;
+    sp_cv <=> sl_ahi;
+    call sp_clr;
+    sp_cv <=> sl_alo;
+    call sp_clr
+    delocal sl_thi = 0
+    delocal sl_tlo = 0
+    delocal sl_i = 0
+    delocal sl_rhi = 0
+    delocal sl_rlo = 0
+   delocal sl_k = 0
+  delocal sl_ahi = 0
+ delocal sl_alo = 0
+
+procedure sp_u64_add
+ local sl_lo = 0 do
+  local sl_c = 0 do
+   local sl_hi = 0 do
+    sl_lo ^= sp_i64_alo + sp_i64_blo;
+    sl_c ^= sl_lo < sp_i64_alo;
+    sl_hi ^= sp_i64_ahi + sp_i64_bhi + sl_c;
+    if sl_hi < sp_i64_ahi || (sl_c != 0 && sp_i64_ahi + sp_i64_bhi == 0xffffffff) then
+    sp_i64_rlo ^= 0xffffffff;
+    sp_i64_rhi ^= 0xffffffff
+    else
+    sp_i64_rlo ^= sl_lo;
+    sp_i64_rhi ^= sl_hi
+    fi sl_hi < sp_i64_ahi || (sl_c != 0 && sp_i64_ahi + sp_i64_bhi == 0xffffffff);
+    sp_cv <=> sl_hi;
+    call sp_clr;
+    sp_cv <=> sl_c;
+    call sp_clr;
+    sp_cv <=> sl_lo;
+    call sp_clr
+   delocal sl_hi = 0
+  delocal sl_c = 0
+ delocal sl_lo = 0
+
+procedure sp_u64_mul_u32
+ local sl_alo = 0 do
+  local sl_ahi = 0 do
+   local sl_k = 0 do
+    local sl_rlo = 0 do
+    local sl_rhi = 0 do
+    local sl_i = 0 do
+    local sl_tlo = 0 do
+    local sl_thi = 0 do
+    sl_alo ^= sp_i64_alo;
+    sl_ahi ^= sp_i64_ahi;
+    sl_k ^= sp_a0;
+    from sl_i == 0 do
+    skip
+    loop
+    if (sl_k & 1) != 0 then
+    sp_i64_alo <=> sl_rlo;
+    sp_i64_ahi <=> sl_rhi;
+    sp_i64_blo <=> sl_alo;
+    sp_i64_bhi <=> sl_ahi;
+    sp_i64_rlo <=> sl_tlo;
+    sp_i64_rhi <=> sl_thi;
+    call sp_u64_add;
+    sp_i64_rhi <=> sl_thi;
+    sp_i64_rlo <=> sl_tlo;
+    sp_i64_bhi <=> sl_ahi;
+    sp_i64_blo <=> sl_alo;
+    sp_i64_ahi <=> sl_rhi;
+    sp_i64_alo <=> sl_rlo;
+    sp_cv <=> sl_rlo;
+    call sp_clr;
+    sp_cv <=> sl_rhi;
+    call sp_clr;
+    sl_rlo <=> sl_tlo;
+    sl_rhi <=> sl_thi
+    fi (sl_k & 1) != 0;
+    if sl_i < 31 then
+    sp_i64_alo <=> sl_alo;
+    sp_i64_ahi <=> sl_ahi;
+    sp_i64_blo ^= sp_i64_alo;
+    sp_i64_bhi ^= sp_i64_ahi;
+    sp_i64_rlo <=> sl_tlo;
+    sp_i64_rhi <=> sl_thi;
+    call sp_u64_add;
+    sp_i64_rhi <=> sl_thi;
+    sp_i64_rlo <=> sl_tlo;
+    sp_i64_bhi ^= sp_i64_ahi;
+    sp_i64_blo ^= sp_i64_alo;
+    sp_i64_ahi <=> sl_ahi;
+    sp_i64_alo <=> sl_alo;
+    sp_cv <=> sl_alo;
+    call sp_clr;
+    sp_cv <=> sl_ahi;
+    call sp_clr;
+    sl_alo <=> sl_tlo;
+    sl_ahi <=> sl_thi
+    fi sl_i < 31;
+    sl_tlo ^= sl_k >> 1;
+    sp_cv <=> sl_k;
+    call sp_clr;
+    sl_k <=> sl_tlo;
+    sl_i += 1
+    until sl_i == 32;
+    sl_i -= 32;
+    sp_i64_rlo <=> sl_rlo;
+    sp_i64_rhi <=> sl_rhi;
+    sp_cv <=> sl_k;
+    call sp_clr;
+    sp_cv <=> sl_ahi;
+    call sp_clr;
+    sp_cv <=> sl_alo;
+    call sp_clr
+    delocal sl_thi = 0
+    delocal sl_tlo = 0
+    delocal sl_i = 0
+    delocal sl_rhi = 0
+    delocal sl_rlo = 0
+   delocal sl_k = 0
+  delocal sl_ahi = 0
+ delocal sl_alo = 0

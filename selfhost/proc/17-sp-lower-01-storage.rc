@@ -1,0 +1,361 @@
+procedure sp_emit_elem_type
+ local sl_c = 0 do
+  local sl_off = 0 do
+   sl_c <=> sp_a0;
+   sl_off <=> sp_a1;
+   local sl_el = 0 do
+    sl_el ^= sp_c_el[sl_c];
+    if sl_el <= 9 then
+    sp_a0 ^= T_BOOL + sl_el - 1;
+    sp_a1 ^= sl_off;
+    call sp_put_kw_off;
+    sp_a1 ^= sl_off;
+    sp_a0 ^= T_BOOL + sl_el - 1
+    else
+    if mo + 2 >= TOK_MAX then
+    sp_a0 ^= sl_off;
+    call sp_fail_off
+    fi mo + 2 >= TOK_MAX;
+    mok[mo] ^= K_WORD;
+    local sl_v = 0 do
+    sl_v ^= sp_c_ets[sl_c];
+    mos[mo] ^= sl_v;
+    sl_v ^= sp_c_ets[sl_c];
+    sl_v ^= sp_c_etl[sl_c];
+    mol[mo] ^= sl_v;
+    sl_v ^= sp_c_etl[sl_c]
+    delocal sl_v = 0;
+    if sl_el == 10 then
+    moc[mo] ^= T_BOOL + 7
+    else
+    moc[mo] ^= T_BOOL + 8
+    fi sl_el == 10;
+    mo += 1
+    fi sl_el <= 9;
+    sl_el ^= sp_c_el[sl_c]
+   delocal sl_el = 0;
+   sl_off <=> sp_a1;
+   sl_c <=> sp_a0
+  delocal sl_off = 0
+ delocal sl_c = 0
+
+procedure sp_emit_storage
+ if sp_nc != 0 then
+  local sl_c = 0 do
+   local sl_tot = 0 do
+    from sl_c == 0 do
+    skip
+    loop
+    local sl_cap = 0 do
+    local sl_rc = 0 do
+    local sl_cm = 0 do
+    local sl_el = 0 do
+    local sl_ew = 0 do
+    local sl_off = 0 do
+    local sl_sum = 0 do
+    local sl_w = 0 do
+    local sl_nt = 0 do
+    sl_cap ^= sp_c_cap[sl_c];
+    sl_rc ^= sp_c_rcpt[sl_c];
+    sl_cm ^= sp_c_com[sl_c];
+    sl_el ^= sp_c_el[sl_c];
+    sl_off ^= sp_c_off[sl_c];
+    local sl_qrc = 0 do
+     sl_qrc ^= sl_cm != 0 && sl_rc == 0;
+     if sl_qrc != 0 then
+    sp_c_rcpt[sl_c] ^= 1;
+    sl_rc ^= 1
+     fi sl_qrc != 0;
+     sp_cv <=> sl_qrc;
+     call sp_clr
+    delocal sl_qrc = 0;
+    sl_ew ^= 1 + (sl_el == 5 || sl_el == 9 || sl_el == 11);
+    sl_sum ^= sl_cap + sl_rc;
+    if sl_sum < sl_cap then
+    sp_a0 ^= sl_off;
+    call sp_fail_off
+    fi sl_sum < sl_cap;
+    if sl_ew == 2 && sl_sum > 0x7fffffff then
+    sp_a0 ^= sl_off;
+    call sp_fail_off
+    fi sl_ew == 2 && sl_sum > 0x7fffffff;
+    sl_w ^= sl_sum * sl_ew;
+    sl_nt ^= sl_tot + sl_w;
+    if sl_nt < sl_tot then
+    sp_a0 ^= sl_off;
+    call sp_fail_off
+    fi sl_nt < sl_tot;
+    sp_cv <=> sl_tot;
+    call sp_clr;
+    sl_tot <=> sl_nt;
+    sp_a0 ^= sl_c;
+    sp_a1 ^= 1;
+    sp_a2 ^= sl_off;
+    call sp_emit_stream_field;
+    sp_a2 ^= sl_off;
+    sp_a1 ^= 1;
+    sp_a0 ^= sl_c;
+    sp_a0 ^= T_COLON;
+    sp_a1 ^= sl_off;
+    call sp_put_kw_off;
+    sp_a0 ^= T_COLON ^ T_LB;
+    call sp_put_kw_off;
+    sp_a1 ^= sl_off;
+    sp_a0 ^= T_LB;
+    sp_a0 ^= sl_c;
+    sp_a1 ^= sl_off;
+    call sp_emit_elem_type;
+    sp_a1 ^= sl_off;
+    sp_a0 ^= sl_c;
+    sp_a0 ^= T_SEMI;
+    sp_a1 ^= sl_off;
+    call sp_put_kw_off;
+    sp_a1 ^= sl_off;
+    sp_a0 ^= T_SEMI;
+    sp_a0 ^= sl_cap;
+    sp_a1 ^= sl_off;
+    call sp_emit_num_off;
+    sp_a1 ^= sl_off;
+    sp_a0 ^= sl_cap;
+    sp_a0 ^= T_RB;
+    sp_a1 ^= sl_off;
+    call sp_put_kw_off;
+    sp_a0 ^= T_RB ^ T_SEMI;
+    call sp_put_kw_off;
+    sp_a1 ^= sl_off;
+    sp_a0 ^= T_SEMI;
+    local sl_fi = 0 do
+    sl_fi ^= 2;
+    from sl_fi == 2 do
+    skip
+    loop
+    sp_a0 ^= sl_c;
+    sp_a1 ^= sl_fi;
+    sp_a2 ^= sl_off;
+    call sp_emit_stream_field;
+    sp_a2 ^= sl_off;
+    sp_a1 ^= sl_fi;
+    sp_a0 ^= sl_c;
+    sp_a0 ^= T_COLON;
+    sp_a1 ^= sl_off;
+    call sp_put_kw_off;
+    sp_a0 ^= T_COLON ^ T_U32;
+    call sp_put_kw_off;
+    sp_a0 ^= T_U32 ^ T_SEMI;
+    call sp_put_kw_off;
+    sp_a1 ^= sl_off;
+    sp_a0 ^= T_SEMI;
+    sl_fi += 1
+    until sl_fi == 5;
+    sl_fi -= 5
+    delocal sl_fi = 0;
+    if sl_rc != 0 then
+    sp_a0 ^= sl_c;
+    sp_a1 ^= 5;
+    sp_a2 ^= sl_off;
+    call sp_emit_stream_field;
+    sp_a2 ^= sl_off;
+    sp_a1 ^= 5;
+    sp_a0 ^= sl_c;
+    sp_a0 ^= T_COLON;
+    sp_a1 ^= sl_off;
+    call sp_put_kw_off;
+    sp_a0 ^= T_COLON ^ T_LB;
+    call sp_put_kw_off;
+    sp_a1 ^= sl_off;
+    sp_a0 ^= T_LB;
+    sp_a0 ^= sl_c;
+    sp_a1 ^= sl_off;
+    call sp_emit_elem_type;
+    sp_a1 ^= sl_off;
+    sp_a0 ^= sl_c;
+    sp_a0 ^= T_SEMI;
+    sp_a1 ^= sl_off;
+    call sp_put_kw_off;
+    sp_a1 ^= sl_off;
+    sp_a0 ^= T_SEMI;
+    sp_a0 ^= sl_rc;
+    sp_a1 ^= sl_off;
+    call sp_emit_num_off;
+    sp_a1 ^= sl_off;
+    sp_a0 ^= sl_rc;
+    sp_a0 ^= T_RB;
+    sp_a1 ^= sl_off;
+    call sp_put_kw_off;
+    sp_a0 ^= T_RB ^ T_SEMI;
+    call sp_put_kw_off;
+    sp_a1 ^= sl_off;
+    sp_a0 ^= T_SEMI;
+    sp_a0 ^= sl_c;
+    sp_a1 ^= 6;
+    sp_a2 ^= sl_off;
+    call sp_emit_stream_field;
+    sp_a2 ^= sl_off;
+    sp_a1 ^= 6;
+    sp_a0 ^= sl_c;
+    sp_a0 ^= T_COLON;
+    sp_a1 ^= sl_off;
+    call sp_put_kw_off;
+    sp_a0 ^= T_COLON ^ T_U32;
+    call sp_put_kw_off;
+    sp_a0 ^= T_U32 ^ T_SEMI;
+    call sp_put_kw_off;
+    sp_a1 ^= sl_off;
+    sp_a0 ^= T_SEMI
+    fi sl_rc != 0;
+    sp_cv <=> sl_w;
+    call sp_clr;
+    sp_cv <=> sl_sum;
+    call sp_clr;
+    sp_cv <=> sl_off;
+    call sp_clr;
+    sp_cv <=> sl_ew;
+    call sp_clr;
+    sp_cv <=> sl_el;
+    call sp_clr;
+    sp_cv <=> sl_cm;
+    call sp_clr;
+    sp_cv <=> sl_rc;
+    call sp_clr;
+    sp_cv <=> sl_cap;
+    call sp_clr
+    delocal sl_nt = 0
+    delocal sl_w = 0
+    delocal sl_sum = 0
+    delocal sl_off = 0
+    delocal sl_ew = 0
+    delocal sl_el = 0
+    delocal sl_cm = 0
+    delocal sl_rc = 0
+    delocal sl_cap = 0;
+    sl_c += 1
+    until sl_c == sp_nc;
+    sl_c -= sp_nc;
+    sp_cv <=> sl_tot;
+    call sp_clr
+   delocal sl_tot = 0
+  delocal sl_c = 0
+ fi sp_nc != 0
+
+procedure sp_emit_advance
+ local sl_c = 0 do
+  local sl_fld = 0 do
+   local sl_off = 0 do
+    sl_c <=> sp_a0;
+    sl_fld <=> sp_a1;
+    sl_off <=> sp_a2;
+    local sl_cm1 = 0 do
+    sl_cm1 ^= sp_c_cap[sl_c];
+    sl_cm1 -= 1;
+    sp_a0 ^= T_IF;
+    sp_a1 ^= sl_off;
+    call sp_put_kw_off;
+    sp_a1 ^= sl_off;
+    sp_a0 ^= T_IF;
+    sp_a0 ^= sl_c;
+    sp_a1 ^= sl_fld;
+    sp_a2 ^= sl_off;
+    call sp_emit_stream_field;
+    sp_a2 ^= sl_off;
+    sp_a1 ^= sl_fld;
+    sp_a0 ^= sl_c;
+    sp_a0 ^= T_EQEQ;
+    sp_a1 ^= sl_off;
+    call sp_put_kw_off;
+    sp_a1 ^= sl_off;
+    sp_a0 ^= T_EQEQ;
+    sp_a0 ^= sl_cm1;
+    sp_a1 ^= sl_off;
+    call sp_emit_num_off;
+    sp_a1 ^= sl_off;
+    sp_a0 ^= sl_cm1;
+    sp_a0 ^= T_LBR;
+    sp_a1 ^= sl_off;
+    call sp_put_kw_off;
+    sp_a1 ^= sl_off;
+    sp_a0 ^= T_LBR;
+    sp_a0 ^= sl_c;
+    sp_a1 ^= sl_fld;
+    sp_a2 ^= sl_off;
+    call sp_emit_stream_field;
+    sp_a2 ^= sl_off;
+    sp_a1 ^= sl_fld;
+    sp_a0 ^= sl_c;
+    sp_a0 ^= 27;
+    sp_a1 ^= sl_off;
+    call sp_put_kw_off;
+    sp_a1 ^= sl_off;
+    sp_a0 ^= 27;
+    sp_a0 ^= sl_cm1;
+    sp_a1 ^= sl_off;
+    call sp_emit_num_off;
+    sp_a1 ^= sl_off;
+    sp_a0 ^= sl_cm1;
+    sp_a0 ^= T_SEMI;
+    sp_a1 ^= sl_off;
+    call sp_put_kw_off;
+    sp_a0 ^= T_SEMI ^ T_RBR;
+    call sp_put_kw_off;
+    sp_a0 ^= T_RBR ^ T_ELSE;
+    call sp_put_kw_off;
+    sp_a0 ^= T_ELSE ^ T_LBR;
+    call sp_put_kw_off;
+    sp_a1 ^= sl_off;
+    sp_a0 ^= T_LBR;
+    sp_a0 ^= sl_c;
+    sp_a1 ^= sl_fld;
+    sp_a2 ^= sl_off;
+    call sp_emit_stream_field;
+    sp_a2 ^= sl_off;
+    sp_a1 ^= sl_fld;
+    sp_a0 ^= sl_c;
+    sp_a0 ^= 26;
+    sp_a1 ^= sl_off;
+    call sp_put_kw_off;
+    sp_a1 ^= sl_off;
+    sp_a0 ^= 26;
+    sp_a0 ^= 1;
+    sp_a1 ^= sl_off;
+    call sp_emit_num_off;
+    sp_a1 ^= sl_off;
+    sp_a0 ^= 1;
+    sp_a0 ^= T_SEMI;
+    sp_a1 ^= sl_off;
+    call sp_put_kw_off;
+    sp_a0 ^= T_SEMI ^ T_RBR;
+    call sp_put_kw_off;
+    sp_a0 ^= T_RBR ^ T_FI;
+    call sp_put_kw_off;
+    sp_a1 ^= sl_off;
+    sp_a0 ^= T_FI;
+    sp_a0 ^= sl_c;
+    sp_a1 ^= sl_fld;
+    sp_a2 ^= sl_off;
+    call sp_emit_stream_field;
+    sp_a2 ^= sl_off;
+    sp_a1 ^= sl_fld;
+    sp_a0 ^= sl_c;
+    sp_a0 ^= T_EQEQ;
+    sp_a1 ^= sl_off;
+    call sp_put_kw_off;
+    sp_a1 ^= sl_off;
+    sp_a0 ^= T_EQEQ;
+    sp_a0 ^= 0;
+    sp_a1 ^= sl_off;
+    call sp_emit_num_off;
+    sp_a1 ^= sl_off;
+    sp_a0 ^= 0;
+    sp_a0 ^= T_SEMI;
+    sp_a1 ^= sl_off;
+    call sp_put_kw_off;
+    sp_a1 ^= sl_off;
+    sp_a0 ^= T_SEMI;
+    sp_cv <=> sl_cm1;
+    call sp_clr
+    delocal sl_cm1 = 0;
+    sl_off <=> sp_a2;
+    sl_fld <=> sp_a1;
+    sl_c <=> sp_a0
+   delocal sl_off = 0
+  delocal sl_fld = 0
+ delocal sl_c = 0

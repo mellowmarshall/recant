@@ -140,6 +140,10 @@ pub(super) const ENTRIES: &[Entry] = &[
         &[(Parse, 2_077_500), (Child, 2)],
     ),
     (
+        "tier2_ed2028_spatial_parity",
+        &[(Interp, 3_200), (Parse, 2_700_000), (Child, 70)],
+    ),
+    (
         "tier2_zlib_streams",
         &[
             (Emu, 170_000_000),

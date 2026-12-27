@@ -74,6 +74,13 @@ procedure putw
   burn pi
 
 procedure refuse
+  sp_ref_scan ^= sp_ed == 0 && sp_in_parse != 0 && lxe == 0 && sp_ed_err == 0 && rfo == 0;
+  if sp_ref_scan != 0 then
+    call sp_scan_ed_err
+  fi sp_ref_scan != 0;
+  call refuse_final
+
+procedure refuse_final
   osx ^= ospd != 0 && ospd - 1 < pp;
   if osx then
     burn pp;
@@ -145,6 +152,10 @@ procedure refuse
   if rzero != 0 then
     burn dv
   fi rzero != 0;
+  sp_ref_first ^= sp_ed == 0 && sp_in_parse != 0 && lxe == 0 && sp_ed_err != 0 && rfo == 0 && sp_ed_err - 1 <= dv;
+  if sp_ref_first != 0 then
+    rfo ^= sp_ed_err
+  fi sp_ref_first != 0;
   if rfo != 0 then
     burn dv;
     dv ^= rfo - 1

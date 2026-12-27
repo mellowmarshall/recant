@@ -1,0 +1,127 @@
+procedure sp_scan_ed_err
+ if ntok >= 2 then
+  local sl_i = 0 do
+   local sl_kw = 0 do
+    local sl_nc = 0 do
+    local sl_hit = 0 do
+    local sl_c2 = 0 do
+    local sl_k2 = 0 do
+    local sl_sl = 0 do
+    local sl_ok = 0 do
+    local sl_c0 = 0 do
+    local sl_l0 = 0 do
+    from sl_i == 0 do
+    skip
+    loop
+    sl_c0 ^= tc[sl_i];
+    sl_l0 ^= tl[sl_i];
+    if sl_c0 == C_NAME && sl_l0 >= 4 && sl_l0 <= 7 && sl_i + 1 < ntok then
+    sl_nc ^= tc[sl_i + 1];
+    if sl_nc == C_NAME then
+    local sl_q = 0 do
+    sl_q ^= sp_ed_err == 0;
+    if sl_q != 0 then
+    sp_a0 ^= sl_i;
+    call sp_kw_at;
+    sl_kw <=> sp_r0;
+    sp_a0 ^= sl_i;
+    if sl_kw == SP_KW_REGION && sl_i + 2 < ntok then
+    sl_c2 ^= tc[sl_i + 2];
+    sp_a0 ^= sl_i + 2;
+    call sp_kw_at;
+    sl_k2 <=> sp_r0;
+    sp_a0 ^= sl_i + 2;
+    sl_hit ^= sl_c2 == T_LBR || sl_k2 == SP_KW_AT;
+    sp_cv <=> sl_k2;
+    call sp_clr;
+    sl_c2 ^= tc[sl_i + 2]
+    fi sl_kw == SP_KW_REGION && sl_i + 2 < ntok;
+    if sl_kw == SP_KW_CHANNEL && sl_i + 3 < ntok then
+    sl_c2 ^= tc[sl_i + 2];
+    sp_a0 ^= sl_i + 3;
+    call sp_kw_at;
+    sl_k2 <=> sp_r0;
+    sp_a0 ^= sl_i + 3;
+    sl_hit ^= sl_c2 == T_COLON && sl_k2 == SP_KW_STREAM;
+    sp_cv <=> sl_k2;
+    call sp_clr;
+    sl_c2 ^= tc[sl_i + 2]
+    fi sl_kw == SP_KW_CHANNEL && sl_i + 3 < ntok;
+    if (sl_kw == SP_KW_SEND || sl_kw == SP_KW_RECV) && sl_i + 2 < ntok then
+    sl_c2 ^= tc[sl_i + 2];
+    sl_hit ^= sl_c2 == T_COMMA;
+    sl_c2 ^= tc[sl_i + 2]
+    fi (sl_kw == SP_KW_SEND || sl_kw == SP_KW_RECV) && sl_i + 2 < ntok;
+    if sl_kw == SP_KW_COMMIT then
+    sp_a0 ^= sl_i;
+    sp_a1 ^= sl_i + 1;
+    call sp_sameline;
+    sl_sl <=> sp_r0;
+    sp_a1 ^= sl_i + 1;
+    sp_a0 ^= sl_i;
+    if sl_sl != 0 then
+    if sl_i == 0 then
+    sl_ok ^= 1
+    else
+    sl_c2 ^= tc[sl_i - 1];
+    if sl_c2 == T_LBR || sl_c2 == T_SEMI || sl_c2 == T_THEN || sl_c2 == T_ELSE || sl_c2 == T_DO || sl_c2 == T_LOOP then
+    sl_ok ^= 1
+    else
+    sp_a0 ^= sl_i - 1;
+    sp_a1 ^= sl_i;
+    call sp_sameline;
+    sl_ok ^= sp_r0 == 0;
+    sp_cv <=> sp_r0;
+    call sp_clr;
+    sp_a1 ^= sl_i;
+    sp_a0 ^= sl_i - 1
+    fi sl_c2 == T_LBR || sl_c2 == T_SEMI || sl_c2 == T_THEN || sl_c2 == T_ELSE || sl_c2 == T_DO || sl_c2 == T_LOOP;
+    sl_c2 ^= tc[sl_i - 1]
+    fi sl_i == 0;
+    sl_hit ^= sl_ok;
+    sp_cv <=> sl_ok;
+    call sp_clr
+    fi sl_sl != 0;
+    sp_cv <=> sl_sl;
+    call sp_clr
+    fi sl_kw == SP_KW_COMMIT;
+    if sl_hit != 0 then
+    local sl_ro = 0 do
+    sl_c2 ^= ts[sl_i];
+    sp_a0 ^= sl_c2;
+    call sp_orig_off;
+    sl_ro <=> sp_r0;
+    sp_a0 ^= sl_c2;
+    sp_ed_err ^= sl_ro + 1;
+    sp_cv <=> sl_ro;
+    call sp_clr;
+    sl_c2 ^= ts[sl_i]
+    delocal sl_ro = 0
+    fi sl_hit != 0;
+    sp_cv <=> sl_hit;
+    call sp_clr;
+    sp_cv <=> sl_kw;
+    call sp_clr
+    fi sl_q != 0;
+    sp_cv <=> sl_q;
+    call sp_clr
+    delocal sl_q = 0
+    fi sl_nc == C_NAME;
+    sl_nc ^= tc[sl_i + 1]
+    fi sl_c0 == C_NAME && sl_l0 >= 4 && sl_l0 <= 7 && sl_i + 1 < ntok;
+    sl_l0 ^= tl[sl_i];
+    sl_c0 ^= tc[sl_i];
+    sl_i += 1
+    until sl_i == ntok;
+    sl_i -= ntok
+    delocal sl_l0 = 0
+    delocal sl_c0 = 0
+    delocal sl_ok = 0
+    delocal sl_sl = 0
+    delocal sl_k2 = 0
+    delocal sl_c2 = 0
+    delocal sl_hit = 0
+    delocal sl_nc = 0
+   delocal sl_kw = 0
+  delocal sl_i = 0
+ fi ntok >= 2

@@ -1,0 +1,223 @@
+const PACK_8Q = 0x3822
+const SP_REG_MAX = 128
+const SP_ST_MAX = 1024
+const SP_PR_MAX = 1024
+const SP_CH_MAX = 128
+const SP_PROC_MAX = 512
+const SP_EDGE_MAX = 2048
+const SP_SITE_MAX = 1024
+const SP_MV_MAX = 4096
+const SP_BIND_MAX = 512
+const SP_GLOB_MAX = 1024
+const SP_BIN_MAX = 1048576
+const SP_Q_MAX = 1024
+const SP_STK_MAX = 128
+const SP_BAL_MAX = 4096
+const SP_PAR_MAX = 128
+const SP_CG_VAL_MAX = 4096
+const SP_MULTI = 255
+const SP_KW_REGION = 1
+const SP_KW_CHANNEL = 2
+const SP_KW_STREAM = 3
+const SP_KW_VIA = 4
+const SP_KW_SEND = 5
+const SP_KW_RECV = 6
+const SP_KW_COMMIT = 7
+const SP_KW_AT = 8
+const SP_A_SEND = 1
+const SP_A_RECV = 2
+const SP_A_PARK = 4
+const SP_A_WAKE = 8
+const SP_A_WRITE = 16
+
+array sp_branch_at[TOK_MAX]
+array sp_bin[SP_BIN_MAX]
+array sp_wout_ts[SP_SITE_MAX]
+
+array sp_r_ns[SP_REG_MAX]
+array sp_r_nl[SP_REG_MAX]
+array sp_r_arch[SP_REG_MAX]
+array sp_r_s0[SP_REG_MAX]
+array sp_r_sn[SP_REG_MAX]
+array sp_r_p0[SP_REG_MAX]
+array sp_r_pn[SP_REG_MAX]
+array sp_r_ts[SP_REG_MAX]
+array sp_r_te[SP_REG_MAX]
+
+array sp_st_ns[SP_ST_MAX]
+array sp_st_nl[SP_ST_MAX]
+array sp_st_reg[SP_ST_MAX]
+array sp_st_s[SP_ST_MAX]
+array sp_st_e[SP_ST_MAX]
+array sp_st_nt[SP_ST_MAX]
+
+array sp_pr_ns[SP_PR_MAX]
+array sp_pr_nl[SP_PR_MAX]
+array sp_pr_reg[SP_PR_MAX]
+array sp_pr_s[SP_PR_MAX]
+array sp_pr_e[SP_PR_MAX]
+
+array sp_c_ns[SP_CH_MAX]
+array sp_c_nl[SP_CH_MAX]
+array sp_c_el[SP_CH_MAX]
+array sp_c_ets[SP_CH_MAX]
+array sp_c_etl[SP_CH_MAX]
+array sp_c_cap[SP_CH_MAX]
+array sp_c_src[SP_CH_MAX]
+array sp_c_dst[SP_CH_MAX]
+array sp_c_link[SP_CH_MAX]
+array sp_c_ts[SP_CH_MAX]
+array sp_c_te[SP_CH_MAX]
+array sp_c_off[SP_CH_MAX]
+array sp_c_so_s[SP_CH_MAX]
+array sp_c_so_l[SP_CH_MAX]
+array sp_c_ro_s[SP_CH_MAX]
+array sp_c_ro_l[SP_CH_MAX]
+array sp_c_site[SP_CH_MAX]
+array sp_c_soff[SP_CH_MAX]
+array sp_c_com[SP_CH_MAX]
+array sp_c_rcpt[SP_CH_MAX]
+
+array sp_mv_ns[SP_GLOB_MAX]
+array sp_mv_nl[SP_GLOB_MAX]
+array sp_gl_ns[SP_GLOB_MAX]
+array sp_gl_nl[SP_GLOB_MAX]
+array sp_cn_ns[SP_GLOB_MAX]
+array sp_cn_nl[SP_GLOB_MAX]
+array sp_cn_s[SP_GLOB_MAX]
+array sp_cn_e[SP_GLOB_MAX]
+array sp_bd_ns[SP_BIND_MAX]
+array sp_bd_nl[SP_BIND_MAX]
+array sp_bd_mk[SP_STK_MAX]
+
+array sp_sec_ns[SP_GLOB_MAX]
+array sp_sec_nl[SP_GLOB_MAX]
+array sp_p2_ns[SP_PROC_MAX]
+array sp_p2_nl[SP_PROC_MAX]
+array sp_p2_s[SP_PROC_MAX]
+array sp_p2_b[SP_PROC_MAX]
+array sp_p2_e[SP_PROC_MAX]
+array sp_p2_ps[SP_PROC_MAX]
+array sp_p2_pe[SP_PROC_MAX]
+array sp_p2_own[SP_PROC_MAX]
+array sp_p2_cg[SP_PROC_MAX]
+array sp_p2_ctok[SP_PROC_MAX]
+array sp_p2_snd[SP_CH_MAX]
+array sp_p2_rcv[SP_CH_MAX]
+
+array sp_cg_off[SP_PROC_MAX]
+array sp_cg_n[SP_PROC_MAX]
+array sp_cg_vals[SP_CG_VAL_MAX]
+
+array sp_e_head[SP_PROC_MAX]
+array sp_e_next[SP_EDGE_MAX]
+array sp_e_cal[SP_EDGE_MAX]
+array sp_e_tok[SP_EDGE_MAX]
+array sp_p2_deg[SP_PROC_MAX]
+array sp_p2_rch[SP_PROC_MAX]
+array sp_q[SP_Q_MAX]
+array sp_rdy[SP_PROC_MAX]
+array sp_blk[SP_PROC_MAX]
+array sp_p2_rdy[SP_PROC_MAX]
+array sp_p2_seen[SP_PROC_MAX]
+
+array sp_p2_b0[SP_PROC_MAX]
+array sp_p2_bn[SP_PROC_MAX]
+array sp_p2_m0[SP_PROC_MAX]
+array sp_p2_mn[SP_PROC_MAX]
+
+array sp_b_ch[SP_BAL_MAX]
+array sp_b_min_lo[SP_BAL_MAX]
+array sp_b_min_hi[SP_BAL_MAX]
+array sp_b_max_lo[SP_BAL_MAX]
+array sp_b_max_hi[SP_BAL_MAX]
+array sp_b_del_lo[SP_BAL_MAX]
+array sp_b_del_hi[SP_BAL_MAX]
+array sp_b_com_lo[SP_BAL_MAX]
+array sp_b_com_hi[SP_BAL_MAX]
+array sp_b_low[SP_BAL_MAX]
+array sp_b_high[SP_BAL_MAX]
+
+array sp_m_ps[SP_MV_MAX]
+array sp_m_pl[SP_MV_MAX]
+array sp_m_fm[SP_MV_MAX]
+array sp_m_lm[SP_MV_MAX]
+array sp_m_t0[SP_MV_MAX]
+array sp_m_t1[SP_MV_MAX]
+array sp_m_lt0[SP_MV_MAX]
+array sp_m_lt1[SP_MV_MAX]
+array sp_m_opt[SP_MV_MAX]
+array sp_m_tr[SP_MV_MAX]
+
+array sp_wb_ch[SP_BAL_MAX]
+array sp_wb_min_lo[SP_BAL_MAX]
+array sp_wb_min_hi[SP_BAL_MAX]
+array sp_wb_max_lo[SP_BAL_MAX]
+array sp_wb_max_hi[SP_BAL_MAX]
+array sp_wb_del_lo[SP_BAL_MAX]
+array sp_wb_del_hi[SP_BAL_MAX]
+array sp_wb_com_lo[SP_BAL_MAX]
+array sp_wb_com_hi[SP_BAL_MAX]
+array sp_wb_low[SP_BAL_MAX]
+array sp_wb_high[SP_BAL_MAX]
+
+array sp_wm_ps[SP_MV_MAX]
+array sp_wm_pl[SP_MV_MAX]
+array sp_wm_fm[SP_MV_MAX]
+array sp_wm_lm[SP_MV_MAX]
+array sp_wm_t0[SP_MV_MAX]
+array sp_wm_t1[SP_MV_MAX]
+array sp_wm_lt0[SP_MV_MAX]
+array sp_wm_lt1[SP_MV_MAX]
+array sp_wm_opt[SP_MV_MAX]
+array sp_wm_tr[SP_MV_MAX]
+
+array sp_ls_ns[SP_BIND_MAX]
+array sp_ls_nl[SP_BIND_MAX]
+
+array sp_f_kind[SP_STK_MAX]
+array sp_f_b0[SP_STK_MAX]
+array sp_f_m0[SP_STK_MAX]
+array sp_f_b1[SP_STK_MAX]
+array sp_f_m1[SP_STK_MAX]
+array sp_f_p0[SP_STK_MAX]
+array sp_f_p1[SP_STK_MAX]
+array sp_f_p2[SP_STK_MAX]
+array sp_f_p3[SP_STK_MAX]
+array sp_f_aux[SP_STK_MAX]
+array sp_f_tok[SP_STK_MAX]
+array sp_f_bind_s[SP_STK_MAX]
+array sp_f_bind_l[SP_STK_MAX]
+
+array sp_pa_ns[SP_PAR_MAX]
+array sp_pa_nl[SP_PAR_MAX]
+array sp_pa_sh[SP_PAR_MAX]
+array sp_pa_tok[SP_PAR_MAX]
+array sp_pa_as[SP_PAR_MAX]
+array sp_pa_al[SP_PAR_MAX]
+array sp_pa_os[SP_PAR_MAX]
+array sp_pa_ol[SP_PAR_MAX]
+array sp_pa_fs[SP_PAR_MAX]
+array sp_pa_fl[SP_PAR_MAX]
+array sp_pa_at[SP_PAR_MAX]
+
+array sp_cv_os[64]
+array sp_cv_v[64]
+array sp_cv_p[16]
+array sp_cv_e[16]
+array sp_cv_ob[16]
+array sp_cv_vb[16]
+array sp_cv_st[16]
+
+array sp_dig[16]
+
+sp_ref_scan sp_ref_first sp_ed sp_in_parse sp_ed_err sp_has_any sp_st_hit sp_wout_hit sp_nwout sp_bp sp_cv sp_tmp_id
+sp_nr sp_nst sp_npr sp_nc sp_nmv sp_ngl sp_ncn sp_nbind sp_hdr_end sp_bmk_sp
+sp_p2_n sp_p2_hdr sp_p2_main sp_e_n sp_rdy_n sp_blk_n sp_sec_n sp_cg_used
+sp_bal_n sp_mv_n sp_wb_n sp_wm_n sp_fsp sp_npa sp_ls_n
+sp_a0 sp_a1 sp_a2 sp_a3 sp_a4 sp_a5 sp_a6 sp_a7 sp_a8 sp_a9
+sp_r0 sp_r1 sp_r2 sp_r3 sp_r4 sp_r5 sp_r6 sp_r7 sp_r8 sp_r9
+sp_main_own sp_cur_own sp_cur_hor sp_cur_ps sp_cur_pl sp_cur_impl sp_cur_ims sp_cur_iml
+sp_cur_p2 sp_cur_with_bd sp_cur_blk_sp
+sp_ce_dep sp_ce_err sp_ce_val sp_ce_sp sp_ce_vp
+sp_i64_alo sp_i64_ahi sp_i64_blo sp_i64_bhi sp_i64_rlo sp_i64_rhi sp_i64_cmp

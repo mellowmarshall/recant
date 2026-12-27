@@ -1,0 +1,135 @@
+procedure sp_emit_stream_field
+ local sl_s = 0 do
+  local sl_l = 0 do
+   local sl_ns = 0 do
+    local sl_nl = 0 do
+    sl_ns ^= sp_c_ns[sp_a0];
+    sl_nl ^= sp_c_nl[sp_a0];
+    if nsrc + sl_nl + 24 >= SRC_MAX || imnr + 1 >= IMP_RF || mo + 2 >= TOK_MAX then
+    sp_a0 <=> sp_a2;
+    call sp_fail_off
+    fi nsrc + sl_nl + 24 >= SRC_MAX || imnr + 1 >= IMP_RF || mo + 2 >= TOK_MAX;
+    sl_s ^= nsrc;
+    src[nsrc] ^= 36;
+    src[nsrc + 1] ^= 115;
+    src[nsrc + 2] ^= 116;
+    src[nsrc + 3] ^= 114;
+    src[nsrc + 4] ^= 101;
+    src[nsrc + 5] ^= 97;
+    src[nsrc + 6] ^= 109;
+    src[nsrc + 7] ^= 36;
+    nsrc += 8;
+    sp_a0 <=> sl_ns;
+    sp_a1 <=> sl_nl;
+    call sp_copy_bytes;
+    sp_a1 <=> sl_nl;
+    sp_a0 <=> sl_ns;
+    src[nsrc] ^= 36;
+    nsrc += 1;
+    if sp_a1 == 1 then
+    src[nsrc] ^= 98;
+    src[nsrc + 1] ^= 117;
+    src[nsrc + 2] ^= 102;
+    nsrc += 3
+    fi sp_a1 == 1;
+    if sp_a1 == 2 then
+    src[nsrc] ^= 104;
+    src[nsrc + 1] ^= 101;
+    src[nsrc + 2] ^= 97;
+    src[nsrc + 3] ^= 100;
+    nsrc += 4
+    fi sp_a1 == 2;
+    if sp_a1 == 3 then
+    src[nsrc] ^= 116;
+    src[nsrc + 1] ^= 97;
+    src[nsrc + 2] ^= 105;
+    src[nsrc + 3] ^= 108;
+    nsrc += 4
+    fi sp_a1 == 3;
+    if sp_a1 == 4 then
+    src[nsrc] ^= 99;
+    src[nsrc + 1] ^= 111;
+    src[nsrc + 2] ^= 117;
+    src[nsrc + 3] ^= 110;
+    src[nsrc + 4] ^= 116;
+    nsrc += 5
+    fi sp_a1 == 4;
+    if sp_a1 == 5 then
+    src[nsrc] ^= 114;
+    src[nsrc + 1] ^= 101;
+    src[nsrc + 2] ^= 99;
+    src[nsrc + 3] ^= 101;
+    src[nsrc + 4] ^= 105;
+    src[nsrc + 5] ^= 112;
+    src[nsrc + 6] ^= 116;
+    src[nsrc + 7] ^= 115;
+    nsrc += 8
+    fi sp_a1 == 5;
+    if sp_a1 == 6 then
+    src[nsrc] ^= 119;
+    src[nsrc + 1] ^= 114;
+    src[nsrc + 2] ^= 105;
+    src[nsrc + 3] ^= 116;
+    src[nsrc + 4] ^= 116;
+    src[nsrc + 5] ^= 101;
+    src[nsrc + 6] ^= 110;
+    nsrc += 7
+    fi sp_a1 == 6;
+    sl_l ^= nsrc - sl_s;
+    sp_a0 <=> sl_s;
+    sp_a1 <=> sp_a2;
+    call sp_reg_origin_off;
+    sp_a1 <=> sp_a2;
+    sp_a0 <=> sl_s;
+    sp_a0 <=> sl_s;
+    sp_a1 <=> sl_l;
+    call sp_emit_ident_raw;
+    sp_a1 <=> sl_l;
+    sp_a0 <=> sl_s;
+    sp_cv <=> sl_l;
+    call sp_clr;
+    sp_cv <=> sl_s;
+    call sp_clr;
+    sl_nl ^= sp_c_nl[sp_a0];
+    sl_ns ^= sp_c_ns[sp_a0]
+    delocal sl_nl = 0
+   delocal sl_ns = 0
+  delocal sl_l = 0
+ delocal sl_s = 0
+
+procedure sp_emit_temp_name
+ if nsrc + 24 >= SRC_MAX || imnr + 1 >= IMP_RF || mo + 2 >= TOK_MAX then
+  sp_a0 <=> sp_a1;
+  call sp_fail_off
+ fi nsrc + 24 >= SRC_MAX || imnr + 1 >= IMP_RF || mo + 2 >= TOK_MAX;
+ local sl_s = 0 do
+  local sl_l = 0 do
+   sl_s ^= nsrc;
+   src[nsrc] ^= 36;
+   src[nsrc + 1] ^= 116;
+   src[nsrc + 2] ^= 114;
+   src[nsrc + 3] ^= 97;
+   src[nsrc + 4] ^= 110;
+   src[nsrc + 5] ^= 115;
+   src[nsrc + 6] ^= 102;
+   src[nsrc + 7] ^= 101;
+   src[nsrc + 8] ^= 114;
+   src[nsrc + 9] ^= 36;
+   nsrc += 10;
+   call sp_write_dec;
+   sl_l ^= nsrc - sl_s;
+   sp_a0 <=> sl_s;
+   call sp_reg_origin_off;
+   sp_a0 <=> sl_s;
+   sp_a0 <=> sl_s;
+   sp_a1 <=> sl_l;
+   call sp_emit_ident_raw;
+   sp_a1 <=> sl_l;
+   sp_a0 <=> sl_s;
+   sp_r0 ^= sl_s;
+   sp_cv <=> sl_l;
+   call sp_clr;
+   sp_cv <=> sl_s;
+   call sp_clr
+  delocal sl_l = 0
+ delocal sl_s = 0

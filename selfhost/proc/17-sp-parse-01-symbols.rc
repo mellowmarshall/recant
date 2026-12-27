@@ -1,0 +1,351 @@
+procedure sp_find_reg
+ if sp_nr != 0 then
+  local sl_i = 0 do
+   local sl_h = 0 do
+    local sl_eq = 0 do
+    from sl_i == 0 do
+    skip
+    loop
+    local sl_q = 0 do
+    sl_q ^= sl_h == 0;
+    if sl_q != 0 then
+    sp_a2 ^= sp_r_ns[sl_i];
+    sp_a3 ^= sp_r_nl[sl_i];
+    call sp_seq;
+    sl_eq <=> sp_r0;
+    sp_a3 ^= sp_r_nl[sl_i];
+    sp_a2 ^= sp_r_ns[sl_i];
+    if sl_eq != 0 then
+    sl_h ^= sl_i + 1
+    fi sl_eq != 0;
+    sp_cv <=> sl_eq;
+    call sp_clr
+    fi sl_q != 0;
+    sp_cv <=> sl_q;
+    call sp_clr
+    delocal sl_q = 0;
+    sl_i += 1
+    until sl_i == sp_nr;
+    sl_i -= sp_nr;
+    sp_r0 <=> sl_h
+    delocal sl_eq = 0
+   delocal sl_h = 0
+  delocal sl_i = 0
+ fi sp_nr != 0
+
+procedure sp_find_ch
+ if sp_nc != 0 then
+  local sl_i = 0 do
+   local sl_h = 0 do
+    local sl_eq = 0 do
+    from sl_i == 0 do
+    skip
+    loop
+    local sl_q = 0 do
+    sl_q ^= sl_h == 0;
+    if sl_q != 0 then
+    sp_a2 ^= sp_c_ns[sl_i];
+    sp_a3 ^= sp_c_nl[sl_i];
+    call sp_seq;
+    sl_eq <=> sp_r0;
+    sp_a3 ^= sp_c_nl[sl_i];
+    sp_a2 ^= sp_c_ns[sl_i];
+    if sl_eq != 0 then
+    sl_h ^= sl_i + 1
+    fi sl_eq != 0;
+    sp_cv <=> sl_eq;
+    call sp_clr
+    fi sl_q != 0;
+    sp_cv <=> sl_q;
+    call sp_clr
+    delocal sl_q = 0;
+    sl_i += 1
+    until sl_i == sp_nc;
+    sl_i -= sp_nc;
+    sp_r0 <=> sl_h
+    delocal sl_eq = 0
+   delocal sl_h = 0
+  delocal sl_i = 0
+ fi sp_nc != 0
+
+procedure sp_find_st_in_reg
+ local sl_s0 = 0 do
+  local sl_sn = 0 do
+   local sl_i = 0 do
+    local sl_h = 0 do
+    local sl_eq = 0 do
+    sl_s0 ^= sp_r_s0[sp_a4];
+    sl_sn ^= sp_r_sn[sp_a4];
+    if sl_sn != 0 then
+    from sl_i == 0 do
+    skip
+    loop
+    local sl_q = 0 do
+    sl_q ^= sl_h == 0;
+    if sl_q != 0 then
+    sp_a2 ^= sp_st_ns[sl_s0 + sl_i];
+    sp_a3 ^= sp_st_nl[sl_s0 + sl_i];
+    call sp_seq;
+    sl_eq <=> sp_r0;
+    sp_a3 ^= sp_st_nl[sl_s0 + sl_i];
+    sp_a2 ^= sp_st_ns[sl_s0 + sl_i];
+    if sl_eq != 0 then
+    sl_h ^= sl_s0 + sl_i + 1
+    fi sl_eq != 0;
+    sp_cv <=> sl_eq;
+    call sp_clr
+    fi sl_q != 0;
+    sp_cv <=> sl_q;
+    call sp_clr
+    delocal sl_q = 0;
+    sl_i += 1
+    until sl_i == sl_sn;
+    sl_i -= sl_sn
+    fi sl_sn != 0;
+    sl_sn ^= sp_r_sn[sp_a4];
+    sl_s0 ^= sp_r_s0[sp_a4];
+    sp_r0 <=> sl_h
+    delocal sl_eq = 0
+    delocal sl_h = 0
+   delocal sl_i = 0
+  delocal sl_sn = 0
+ delocal sl_s0 = 0
+
+procedure sp_find_st_any
+ if sp_nst != 0 then
+  local sl_i = 0 do
+   local sl_h = 0 do
+    local sl_eq = 0 do
+    from sl_i == 0 do
+    skip
+    loop
+    local sl_q = 0 do
+    sl_q ^= sl_h == 0;
+    if sl_q != 0 then
+    sp_a2 ^= sp_st_ns[sl_i];
+    sp_a3 ^= sp_st_nl[sl_i];
+    call sp_seq;
+    sl_eq <=> sp_r0;
+    sp_a3 ^= sp_st_nl[sl_i];
+    sp_a2 ^= sp_st_ns[sl_i];
+    if sl_eq != 0 then
+    sl_h ^= sp_st_reg[sl_i];
+    sl_h += 1
+    fi sl_eq != 0;
+    sp_cv <=> sl_eq;
+    call sp_clr
+    fi sl_q != 0;
+    sp_cv <=> sl_q;
+    call sp_clr
+    delocal sl_q = 0;
+    sl_i += 1
+    until sl_i == sp_nst;
+    sl_i -= sp_nst;
+    sp_r0 <=> sl_h
+    delocal sl_eq = 0
+   delocal sl_h = 0
+  delocal sl_i = 0
+ fi sp_nst != 0
+
+procedure sp_find_pr_in_reg
+ local sl_p0 = 0 do
+  local sl_pn = 0 do
+   local sl_i = 0 do
+    local sl_h = 0 do
+    local sl_eq = 0 do
+    sl_p0 ^= sp_r_p0[sp_a4];
+    sl_pn ^= sp_r_pn[sp_a4];
+    if sl_pn != 0 then
+    from sl_i == 0 do
+    skip
+    loop
+    local sl_q = 0 do
+    sl_q ^= sl_h == 0;
+    if sl_q != 0 then
+    sp_a2 ^= sp_pr_ns[sl_p0 + sl_i];
+    sp_a3 ^= sp_pr_nl[sl_p0 + sl_i];
+    call sp_seq;
+    sl_eq <=> sp_r0;
+    sp_a3 ^= sp_pr_nl[sl_p0 + sl_i];
+    sp_a2 ^= sp_pr_ns[sl_p0 + sl_i];
+    if sl_eq != 0 then
+    sl_h ^= sl_p0 + sl_i + 1
+    fi sl_eq != 0;
+    sp_cv <=> sl_eq;
+    call sp_clr
+    fi sl_q != 0;
+    sp_cv <=> sl_q;
+    call sp_clr
+    delocal sl_q = 0;
+    sl_i += 1
+    until sl_i == sl_pn;
+    sl_i -= sl_pn
+    fi sl_pn != 0;
+    sl_pn ^= sp_r_pn[sp_a4];
+    sl_p0 ^= sp_r_p0[sp_a4];
+    sp_r0 <=> sl_h
+    delocal sl_eq = 0
+    delocal sl_h = 0
+   delocal sl_i = 0
+  delocal sl_pn = 0
+ delocal sl_p0 = 0
+
+procedure sp_find_mv
+ if sp_nmv != 0 then
+  local sl_i = 0 do
+   local sl_h = 0 do
+    local sl_eq = 0 do
+    from sl_i == 0 do
+    skip
+    loop
+    local sl_q = 0 do
+    sl_q ^= sl_h == 0;
+    if sl_q != 0 then
+    sp_a2 ^= sp_mv_ns[sl_i];
+    sp_a3 ^= sp_mv_nl[sl_i];
+    call sp_seq;
+    sl_eq <=> sp_r0;
+    sp_a3 ^= sp_mv_nl[sl_i];
+    sp_a2 ^= sp_mv_ns[sl_i];
+    if sl_eq != 0 then
+    sl_h ^= 1
+    fi sl_eq != 0;
+    sp_cv <=> sl_eq;
+    call sp_clr
+    fi sl_q != 0;
+    sp_cv <=> sl_q;
+    call sp_clr
+    delocal sl_q = 0;
+    sl_i += 1
+    until sl_i == sp_nmv;
+    sl_i -= sp_nmv;
+    sp_r0 <=> sl_h
+    delocal sl_eq = 0
+   delocal sl_h = 0
+  delocal sl_i = 0
+ fi sp_nmv != 0
+
+procedure sp_find_gl
+ if sp_ngl != 0 then
+  local sl_i = 0 do
+   local sl_h = 0 do
+    local sl_eq = 0 do
+    from sl_i == 0 do
+    skip
+    loop
+    local sl_q = 0 do
+    sl_q ^= sl_h == 0;
+    if sl_q != 0 then
+    sp_a2 ^= sp_gl_ns[sl_i];
+    sp_a3 ^= sp_gl_nl[sl_i];
+    call sp_seq;
+    sl_eq <=> sp_r0;
+    sp_a3 ^= sp_gl_nl[sl_i];
+    sp_a2 ^= sp_gl_ns[sl_i];
+    if sl_eq != 0 then
+    sl_h ^= 1
+    fi sl_eq != 0;
+    sp_cv <=> sl_eq;
+    call sp_clr
+    fi sl_q != 0;
+    sp_cv <=> sl_q;
+    call sp_clr
+    delocal sl_q = 0;
+    sl_i += 1
+    until sl_i == sp_ngl;
+    sl_i -= sp_ngl;
+    sp_r0 <=> sl_h
+    delocal sl_eq = 0
+   delocal sl_h = 0
+  delocal sl_i = 0
+ fi sp_ngl != 0
+
+procedure sp_find_bind
+ if sp_nbind != 0 then
+  local sl_i = 0 do
+   local sl_h = 0 do
+    local sl_eq = 0 do
+    from sl_i == 0 do
+    skip
+    loop
+    local sl_q = 0 do
+    sl_q ^= sl_h == 0;
+    if sl_q != 0 then
+    sp_a2 ^= sp_bd_ns[sl_i];
+    sp_a3 ^= sp_bd_nl[sl_i];
+    call sp_seq;
+    sl_eq <=> sp_r0;
+    sp_a3 ^= sp_bd_nl[sl_i];
+    sp_a2 ^= sp_bd_ns[sl_i];
+    if sl_eq != 0 then
+    sl_h ^= 1
+    fi sl_eq != 0;
+    sp_cv <=> sl_eq;
+    call sp_clr
+    fi sl_q != 0;
+    sp_cv <=> sl_q;
+    call sp_clr
+    delocal sl_q = 0;
+    sl_i += 1
+    until sl_i == sp_nbind;
+    sl_i -= sp_nbind;
+    sp_r0 <=> sl_h
+    delocal sl_eq = 0
+   delocal sl_h = 0
+  delocal sl_i = 0
+ fi sp_nbind != 0
+
+procedure sp_push_bind
+ if sp_nbind + 1 >= SP_BIND_MAX then
+  call refuse
+ fi sp_nbind + 1 >= SP_BIND_MAX;
+ sp_bd_ns[sp_nbind] ^= sp_a0;
+ sp_bd_nl[sp_nbind] ^= sp_a1;
+ sp_nbind += 1
+
+procedure sp_pop_bind_to
+ local sl_q = 0 do
+  local sl_cnt = 0 do
+   local sl_v = 0 do
+    sl_q ^= sp_nbind > sp_a0;
+    if sl_q != 0 then
+    from sl_cnt == 0 do
+    skip
+    loop
+    sl_cnt += 1;
+    sp_nbind -= 1;
+    sl_v ^= sp_bd_ns[sp_nbind];
+    sp_bd_ns[sp_nbind] ^= sl_v;
+    sp_cv <=> sl_v;
+    call sp_clr;
+    sl_v ^= sp_bd_nl[sp_nbind];
+    sp_bd_nl[sp_nbind] ^= sl_v;
+    sp_cv <=> sl_v;
+    call sp_clr
+    until sp_nbind == sp_a0;
+    sp_cv <=> sl_cnt;
+    call sp_clr
+    fi sl_q != 0;
+    sp_cv <=> sl_q;
+    call sp_clr
+   delocal sl_v = 0
+  delocal sl_cnt = 0
+ delocal sl_q = 0
+
+procedure sp_check_not_kw
+ if sp_a0 >= ntok then
+  call sp_fail_tok
+ fi sp_a0 >= ntok;
+ local sl_c = 0 do
+  local sl_k = 0 do
+   sl_c ^= tc[sp_a0];
+   call sp_kw_at;
+   sl_k <=> sp_r0;
+   if sl_c != C_NAME || (sl_k >= 1 && sl_k <= 7) then
+    call sp_fail_tok
+   fi sl_c != C_NAME || (sl_k >= 1 && sl_k <= 7);
+   sp_cv <=> sl_k;
+   call sp_clr;
+   sl_c ^= tc[sp_a0]
+  delocal sl_k = 0
+ delocal sl_c = 0

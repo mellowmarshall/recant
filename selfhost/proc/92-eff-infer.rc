@@ -121,9 +121,13 @@ procedure fx_scan_idx
   fx_tok ^= nst[fx_b];
   call fx_tok_off;
   burn fx_tok;
+  call sp_is_stream_idx;
   fx_cap ^= 2;
-  call fx_add_cap;
-  burn fx_cap;
+  if sp_st_hit == 0 then
+    call fx_add_cap
+  fi sp_st_hit == 0;
+  fx_cap ^= 2;
+  call sp_is_stream_idx;
   fx_d ^= nt[fx_a];
   fx_y ^= tc[fx_d];
   burn fx_d;

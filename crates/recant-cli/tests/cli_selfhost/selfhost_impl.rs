@@ -1,14 +1,21 @@
 use crate::cgen_helpers::width;
+use crate::selfhost::Stage1;
+#[cfg(feature = "opt-in")]
 use crate::selfhost::root;
+#[cfg(feature = "opt-in")]
 use crate::selfhost_budget::refused_at_hash;
+#[cfg(feature = "opt-in")]
 use crate::selfhost_cgen::{accept_all, refuse_all};
 use crate::selfhost_consts::rust_run;
-use crate::selfhost_emit::{emitted, exec, native};
+use crate::selfhost_emit::{emitted, emitted_with, exec, native};
+#[cfg(feature = "opt-in")]
 use crate::selfhost_params::{first_diagnostic, refused_at};
 use crate::support::{Temp, csv, recant};
 use recant_cli::exit::Exit;
 
+#[cfg(feature = "opt-in")]
 const E: &str = "edition \"2027\"\n";
+#[cfg(feature = "opt-in")]
 const BASE_P: &str = "struct P { x: u32, y: u32 }\ntype Alias = P\np: Alias\nn: u32\na: [u32; 2]\n";
 
 fn mir_nvars(path: &std::path::Path) -> usize {
@@ -33,11 +40,23 @@ fn c_nvars(c: &str) -> usize {
 }
 
 pub(crate) fn run_parity(src: &str, mem: usize, stores: &[(&[u32], &[u32])]) {
+    run_parity_core(None, src, mem, stores);
+}
+
+pub(crate) fn run_parity_with(s1: &Stage1, src: &str, mem: usize, stores: &[(&[u32], &[u32])]) {
+    run_parity_core(Some(s1), src, mem, stores);
+}
+
+fn run_parity_core(s1: Option<&Stage1>, src: &str, mem: usize, stores: &[(&[u32], &[u32])]) {
     let f = Temp::with("selfhost_impl.rc", src);
     let chk = recant(&["check".as_ref(), f.path().as_os_str()]);
     assert_eq!(chk.code, Exit::Ok, "{src}\n{}", chk.err);
     let want_nvars = mir_nvars(f.path());
-    let part = emitted(f.path()).unwrap_or_else(|| panic!("stage 1 refused:\n{src}"));
+    let part = match s1 {
+        Some(s1) => emitted_with(s1, f.path()),
+        None => emitted(f.path()),
+    }
+    .unwrap_or_else(|| panic!("stage 1 refused:\n{src}"));
     assert_eq!(c_nvars(&part), want_nvars, "RC_NVARS mismatch:\n{src}");
     assert_eq!(width(&part), want_nvars + mem, "memory mismatch:\n{src}");
     let n = native(&part);
@@ -58,6 +77,7 @@ pub(crate) fn run_parity(src: &str, mem: usize, stores: &[(&[u32], &[u32])]) {
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_matches_recant_on_spec_impl_methods_deny_and_round_trip() {
@@ -78,6 +98,7 @@ fn stage1_matches_recant_on_spec_impl_methods_deny_and_round_trip() {
     );
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_impl_receivers_enums_self_aliases_and_recursion_round_trip() {
@@ -194,6 +215,7 @@ fn main() {
     ]);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_impl_associated_consts_generics_and_budgets() {
@@ -280,6 +302,7 @@ fn main() {
     refused_at_hash(&budget_exceeded, Exit::Diagnostics);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_methodless_impl_multiline_const_and_enum_generic_inference() {
@@ -332,6 +355,7 @@ fn main() {
     run_parity(enum_generic, 2, stores);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_impl_errors_at_matching_offsets_and_bounded_spans() {

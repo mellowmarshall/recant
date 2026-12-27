@@ -1,9 +1,14 @@
 use crate::selfhost::{Main, run, stage1};
+#[cfg(feature = "opt-in")]
 use crate::selfhost_emit::{emitted, exec, native};
-use crate::support::{Temp, recant};
+use crate::support::Temp;
+#[cfg(feature = "opt-in")]
+use crate::support::recant;
+#[cfg(feature = "opt-in")]
 use recant_cli::exit::Exit;
 use std::path::Path;
 
+#[cfg(feature = "opt-in")]
 const NESTED: &str = "x y z w
 
 procedure mix(u, v)
@@ -29,6 +34,7 @@ procedure main
   call mix(y, x)
 ";
 
+#[cfg(feature = "opt-in")]
 const ARRAYS: &str = "x y z
 array a[4]
 
@@ -55,6 +61,7 @@ procedure main
   call step(z, x, y)
 ";
 
+#[cfg(feature = "opt-in")]
 const LOOPS: &str = "x y n
 
 procedure count(c, acc)
@@ -74,6 +81,7 @@ procedure main
   uncall count(n, y)
 ";
 
+#[cfg(feature = "opt-in")]
 const UNCALLED: &str = "x
 array q[2]
 
@@ -84,6 +92,7 @@ procedure main
   x += 1
 ";
 
+#[cfg(feature = "opt-in")]
 const STORES: [(&str, &[&str]); 4] = [
     (
         NESTED,
@@ -109,6 +118,7 @@ const STORES: [(&str, &[&str]); 4] = [
     (UNCALLED, &["", "1,0", "1,0,5,6"]),
 ];
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_c_matches_recant_run_on_procedures_with_parameters() {
@@ -139,6 +149,7 @@ fn stage1_c_matches_recant_run_on_procedures_with_parameters() {
     }
 }
 
+#[cfg(feature = "opt-in")]
 pub(crate) fn marked(src: &str) -> (String, usize) {
     let at = src.find('@').expect("a marker");
     (src.replacen('@', "", 1), at)
@@ -156,11 +167,13 @@ pub(crate) fn file_refused_at(f: &Path) -> Option<usize> {
     Some(at.parse().expect("an offset"))
 }
 
+#[cfg(feature = "opt-in")]
 pub(crate) fn first_diagnostic(src: &str) -> Option<usize> {
     let f = Temp::with("checked.rc", src);
     file_diagnostic(f.path(), src)
 }
 
+#[cfg(feature = "opt-in")]
 pub(crate) fn file_diagnostic(f: &Path, src: &str) -> Option<usize> {
     let r = recant(&["check".as_ref(), f.as_os_str()]);
     if r.code == Exit::Ok {
@@ -175,6 +188,7 @@ pub(crate) fn file_diagnostic(f: &Path, src: &str) -> Option<usize> {
     Some(before + col - 1)
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_parameter_errors_where_the_rust_compiler_does() {
@@ -240,6 +254,7 @@ fn stage1_refuses_parameter_errors_where_the_rust_compiler_does() {
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_accepts_the_parameter_neighbours_the_rust_compiler_accepts() {

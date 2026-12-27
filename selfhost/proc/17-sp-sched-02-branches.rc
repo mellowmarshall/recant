@@ -1,0 +1,343 @@
+procedure sp_bal_invert
+ local sl_b0 = 0 do
+  local sl_tok = 0 do
+   sl_b0 <=> sp_a0;
+   sl_tok <=> sp_a1;
+   if sl_b0 < sp_wb_n then
+    local sl_i = 0 do
+    sl_i ^= sl_b0;
+    from sl_i == sl_b0 do
+    skip
+    loop
+    local sl_cl = 0 do
+    local sl_ch = 0 do
+    sl_cl ^= sp_wb_com_lo[sl_i];
+    sl_ch ^= sp_wb_com_hi[sl_i];
+    if sl_cl != 0 || sl_ch != 0 then
+    sp_a0 ^= sl_tok;
+    call sp_fail_tok
+    fi sl_cl != 0 || sl_ch != 0;
+    sl_ch ^= sp_wb_com_hi[sl_i];
+    sl_cl ^= sp_wb_com_lo[sl_i]
+    delocal sl_ch = 0
+    delocal sl_cl = 0;
+    local sl_dl = 0 do
+    local sl_dh = 0 do
+    local sl_vl = 0 do
+    local sl_vh = 0 do
+    sl_dl ^= sp_wb_del_lo[sl_i];
+    sl_dh ^= sp_wb_del_hi[sl_i];
+    sl_vl ^= sp_wb_min_lo[sl_i];
+    sl_vh ^= sp_wb_min_hi[sl_i];
+    sp_i64_alo ^= sl_vl;
+    sp_i64_ahi ^= sl_vh;
+    sp_i64_blo ^= sl_dl;
+    sp_i64_bhi ^= sl_dh;
+    call sp_i64_sub;
+    sp_wb_min_lo[sl_i] ^= sl_vl ^ sp_i64_rlo;
+    sp_wb_min_hi[sl_i] ^= sl_vh ^ sp_i64_rhi;
+    sp_cv <=> sp_i64_rhi;
+    call sp_clr;
+    sp_cv <=> sp_i64_rlo;
+    call sp_clr;
+    sp_i64_bhi ^= sl_dh;
+    sp_i64_blo ^= sl_dl;
+    sp_i64_ahi ^= sl_vh;
+    sp_i64_alo ^= sl_vl;
+    sp_cv <=> sl_vh;
+    call sp_clr;
+    sp_cv <=> sl_vl;
+    call sp_clr;
+    sl_vl ^= sp_wb_max_lo[sl_i];
+    sl_vh ^= sp_wb_max_hi[sl_i];
+    sp_i64_alo ^= sl_vl;
+    sp_i64_ahi ^= sl_vh;
+    sp_i64_blo ^= sl_dl;
+    sp_i64_bhi ^= sl_dh;
+    call sp_i64_sub;
+    sp_wb_max_lo[sl_i] ^= sl_vl ^ sp_i64_rlo;
+    sp_wb_max_hi[sl_i] ^= sl_vh ^ sp_i64_rhi;
+    sp_cv <=> sp_i64_rhi;
+    call sp_clr;
+    sp_cv <=> sp_i64_rlo;
+    call sp_clr;
+    sp_i64_bhi ^= sl_dh;
+    sp_i64_blo ^= sl_dl;
+    sp_i64_ahi ^= sl_vh;
+    sp_i64_alo ^= sl_vl;
+    sp_cv <=> sl_vh;
+    call sp_clr;
+    sp_cv <=> sl_vl;
+    call sp_clr;
+    sp_i64_alo ^= sl_dl;
+    sp_i64_ahi ^= sl_dh;
+    call sp_i64_neg;
+    sp_wb_del_lo[sl_i] ^= sl_dl ^ sp_i64_rlo;
+    sp_wb_del_hi[sl_i] ^= sl_dh ^ sp_i64_rhi;
+    sp_cv <=> sp_i64_rhi;
+    call sp_clr;
+    sp_cv <=> sp_i64_rlo;
+    call sp_clr;
+    sp_i64_ahi ^= sl_dh;
+    sp_i64_alo ^= sl_dl;
+    local sl_t = 0 do
+    sl_t ^= sp_wb_low[sl_i];
+    sp_wb_low[sl_i] ^= sl_t ^ sl_tok;
+    sp_cv <=> sl_t;
+    call sp_clr;
+    sl_t ^= sp_wb_high[sl_i];
+    sp_wb_high[sl_i] ^= sl_t ^ sl_tok;
+    sp_cv <=> sl_t;
+    call sp_clr
+    delocal sl_t = 0;
+    sp_cv <=> sl_dh;
+    call sp_clr;
+    sp_cv <=> sl_dl;
+    call sp_clr
+    delocal sl_vh = 0
+    delocal sl_vl = 0
+    delocal sl_dh = 0
+    delocal sl_dl = 0;
+    sl_i += 1
+    until sl_i == sp_wb_n;
+    sl_i -= sp_wb_n
+    delocal sl_i = 0
+   fi sl_b0 < sp_wb_n;
+   sl_tok <=> sp_a1;
+   sl_b0 <=> sp_a0
+  delocal sl_tok = 0
+ delocal sl_b0 = 0
+
+procedure sp_bal_branch
+ local sl_b0 = 0 do
+  local sl_b1 = 0 do
+   local sl_tok = 0 do
+    sl_b0 <=> sp_a0;
+    sl_b1 <=> sp_a1;
+    sl_tok <=> sp_a2;
+    local sl_end = 0 do
+    local sl_i = 0 do
+    local sl_out = 0 do
+    sl_end ^= sp_wb_n;
+    if sl_b0 < sl_b1 then
+    sl_i ^= sl_b0;
+    from sl_i == sl_b0 do
+    skip
+    loop
+    local sl_ch = 0 do
+    local sl_hit = 0 do
+    sl_ch ^= sp_wb_ch[sl_i];
+    sp_a0 ^= sl_b1;
+    sp_a1 ^= sl_end;
+    sp_a2 ^= sl_ch;
+    call sp_bal_find;
+    sl_hit <=> sp_r0;
+    sp_a2 ^= sl_ch;
+    sp_a1 ^= sl_end;
+    sp_a0 ^= sl_b1;
+    sl_ch ^= sp_wb_ch[sl_i];
+    if sl_hit == 0 then
+    local sl_dl = 0 do
+    local sl_dh = 0 do
+    sl_dl ^= sp_wb_del_lo[sl_i];
+    sl_dh ^= sp_wb_del_hi[sl_i];
+    if sl_dl != 0 || sl_dh != 0 then
+    sp_a0 ^= sl_tok;
+    call sp_fail_tok
+    fi sl_dl != 0 || sl_dh != 0;
+    sl_dh ^= sp_wb_del_hi[sl_i];
+    sl_dl ^= sp_wb_del_lo[sl_i]
+    delocal sl_dh = 0
+    delocal sl_dl = 0
+    fi sl_hit == 0;
+    sp_cv <=> sl_hit;
+    call sp_clr
+    delocal sl_hit = 0
+    delocal sl_ch = 0;
+    sl_i += 1
+    until sl_i == sl_b1;
+    sl_i -= sl_b1
+    fi sl_b0 < sl_b1;
+    sl_out ^= sl_b1;
+    if sl_b1 < sl_end then
+    sl_i ^= sl_b1;
+    from sl_i == sl_b1 do
+    skip
+    loop
+    local sl_ch = 0 do
+    local sl_hit = 0 do
+    sl_ch ^= sp_wb_ch[sl_i];
+    sp_a0 ^= sl_b0;
+    sp_a1 ^= sl_b1;
+    sp_a2 ^= sl_ch;
+    call sp_bal_find;
+    sl_hit <=> sp_r0;
+    sp_a2 ^= sl_ch;
+    sp_a1 ^= sl_b1;
+    sp_a0 ^= sl_b0;
+    sl_ch ^= sp_wb_ch[sl_i];
+    if sl_hit == 0 then
+    local sl_dl = 0 do
+    local sl_dh = 0 do
+    sl_dl ^= sp_wb_del_lo[sl_i];
+    sl_dh ^= sp_wb_del_hi[sl_i];
+    if sl_dl != 0 || sl_dh != 0 then
+    sp_a0 ^= sl_tok;
+    call sp_fail_tok
+    fi sl_dl != 0 || sl_dh != 0;
+    sl_dh ^= sp_wb_del_hi[sl_i];
+    sl_dl ^= sp_wb_del_lo[sl_i]
+    delocal sl_dh = 0
+    delocal sl_dl = 0;
+    sp_a0 ^= sl_out;
+    sp_a1 ^= sl_i;
+    call sp_bal_move_slot;
+    sp_a1 ^= sl_i;
+    sp_a0 ^= sl_out;
+    sl_out += 1
+    else
+    local sl_li = 0 do
+    local sl_al = 0 do
+    local sl_ah = 0 do
+    local sl_bl = 0 do
+    local sl_bh = 0 do
+    sl_li ^= sl_hit - 1;
+    sl_al ^= sp_wb_del_lo[sl_li];
+    sl_ah ^= sp_wb_del_hi[sl_li];
+    sl_bl ^= sp_wb_del_lo[sl_i];
+    sl_bh ^= sp_wb_del_hi[sl_i];
+    if sl_al != sl_bl || sl_ah != sl_bh then
+    sp_a0 ^= sl_tok;
+    call sp_fail_tok
+    fi sl_al != sl_bl || sl_ah != sl_bh;
+    sp_cv <=> sl_bh;
+    call sp_clr;
+    sp_cv <=> sl_bl;
+    call sp_clr;
+    sp_cv <=> sl_ah;
+    call sp_clr;
+    sp_cv <=> sl_al;
+    call sp_clr;
+    sl_al ^= sp_wb_min_lo[sl_i];
+    sl_ah ^= sp_wb_min_hi[sl_i];
+    sl_bl ^= sp_wb_min_lo[sl_li];
+    sl_bh ^= sp_wb_min_hi[sl_li];
+    sp_i64_alo ^= sl_al;
+    sp_i64_ahi ^= sl_ah;
+    sp_i64_blo ^= sl_bl;
+    sp_i64_bhi ^= sl_bh;
+    call sp_i64_cmp_fn;
+    sp_i64_bhi ^= sl_bh;
+    sp_i64_blo ^= sl_bl;
+    sp_i64_ahi ^= sl_ah;
+    sp_i64_alo ^= sl_al;
+    if sp_i64_cmp == 1 then
+    sp_wb_min_lo[sl_li] ^= sl_bl ^ sl_al;
+    sp_wb_min_hi[sl_li] ^= sl_bh ^ sl_ah;
+    local sl_t = 0 do
+    sl_t ^= sp_wb_low[sl_li];
+    sp_wb_low[sl_li] ^= sl_t;
+    sp_cv <=> sl_t;
+    call sp_clr;
+    sl_t ^= sp_wb_low[sl_i];
+    sp_wb_low[sl_li] ^= sl_t;
+    sl_t ^= sp_wb_low[sl_i]
+    delocal sl_t = 0
+    fi sp_i64_cmp == 1;
+    sp_cv <=> sp_i64_cmp;
+    call sp_clr;
+    sp_cv <=> sl_bh;
+    call sp_clr;
+    sp_cv <=> sl_bl;
+    call sp_clr;
+    sp_cv <=> sl_ah;
+    call sp_clr;
+    sp_cv <=> sl_al;
+    call sp_clr;
+    sl_al ^= sp_wb_max_lo[sl_i];
+    sl_ah ^= sp_wb_max_hi[sl_i];
+    sl_bl ^= sp_wb_max_lo[sl_li];
+    sl_bh ^= sp_wb_max_hi[sl_li];
+    sp_i64_alo ^= sl_al;
+    sp_i64_ahi ^= sl_ah;
+    sp_i64_blo ^= sl_bl;
+    sp_i64_bhi ^= sl_bh;
+    call sp_i64_cmp_fn;
+    sp_i64_bhi ^= sl_bh;
+    sp_i64_blo ^= sl_bl;
+    sp_i64_ahi ^= sl_ah;
+    sp_i64_alo ^= sl_al;
+    if sp_i64_cmp == 2 then
+    sp_wb_max_lo[sl_li] ^= sl_bl ^ sl_al;
+    sp_wb_max_hi[sl_li] ^= sl_bh ^ sl_ah;
+    local sl_t = 0 do
+    sl_t ^= sp_wb_high[sl_li];
+    sp_wb_high[sl_li] ^= sl_t;
+    sp_cv <=> sl_t;
+    call sp_clr;
+    sl_t ^= sp_wb_high[sl_i];
+    sp_wb_high[sl_li] ^= sl_t;
+    sl_t ^= sp_wb_high[sl_i]
+    delocal sl_t = 0
+    fi sp_i64_cmp == 2;
+    sp_cv <=> sp_i64_cmp;
+    call sp_clr;
+    sp_cv <=> sl_bh;
+    call sp_clr;
+    sp_cv <=> sl_bl;
+    call sp_clr;
+    sp_cv <=> sl_ah;
+    call sp_clr;
+    sp_cv <=> sl_al;
+    call sp_clr;
+    sl_al ^= sp_wb_com_lo[sl_i];
+    sl_ah ^= sp_wb_com_hi[sl_i];
+    sl_bl ^= sp_wb_com_lo[sl_li];
+    sl_bh ^= sp_wb_com_hi[sl_li];
+    if sl_ah > sl_bh || (sl_ah == sl_bh && sl_al > sl_bl) then
+    sp_wb_com_lo[sl_li] ^= sl_bl ^ sl_al;
+    sp_wb_com_hi[sl_li] ^= sl_bh ^ sl_ah
+    fi sl_ah > sl_bh || (sl_ah == sl_bh && sl_al > sl_bl);
+    sp_cv <=> sl_bh;
+    call sp_clr;
+    sp_cv <=> sl_bl;
+    call sp_clr;
+    sp_cv <=> sl_ah;
+    call sp_clr;
+    sp_cv <=> sl_al;
+    call sp_clr;
+    sp_a0 ^= sl_i;
+    call sp_bal_clear_at;
+    sp_a0 ^= sl_i;
+    sp_cv <=> sl_li;
+    call sp_clr
+    delocal sl_bh = 0
+    delocal sl_bl = 0
+    delocal sl_ah = 0
+    delocal sl_al = 0
+    delocal sl_li = 0
+    fi sl_hit == 0;
+    sp_cv <=> sl_hit;
+    call sp_clr
+    delocal sl_hit = 0
+    delocal sl_ch = 0;
+    sl_i += 1
+    until sl_i == sl_end;
+    sl_i -= sl_end
+    fi sl_b1 < sl_end;
+    sp_cv <=> sp_wb_n;
+    call sp_clr;
+    sp_wb_n ^= sl_out;
+    sp_cv <=> sl_out;
+    call sp_clr;
+    sp_cv <=> sl_end;
+    call sp_clr
+    delocal sl_out = 0
+    delocal sl_i = 0
+    delocal sl_end = 0;
+    sl_tok <=> sp_a2;
+    sl_b1 <=> sp_a1;
+    sl_b0 <=> sp_a0
+   delocal sl_tok = 0
+  delocal sl_b1 = 0
+ delocal sl_b0 = 0

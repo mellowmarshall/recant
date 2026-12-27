@@ -1,0 +1,303 @@
+procedure sp_p2_callgraph
+ if sp_p2_n != 0 then
+  local sl_pi = 0 do
+   from sl_pi == 0 do
+    skip
+   loop
+    local sl_b0 = 0 do
+    local sl_t = 0 do
+    local sl_e = 0 do
+    sl_b0 ^= sp_p2_b[sl_pi];
+    sl_t ^= sl_b0;
+    sl_e ^= sp_p2_e[sl_pi];
+    from sl_t == sl_b0 do
+    skip
+    loop
+    local sl_c = 0 do
+    sl_c ^= tc[sl_t];
+    if (sl_c == T_CANT || sl_c == T_CALL || sl_c == T_RECANT || sl_c == T_UNCALL) && sl_t + 1 < sl_e then
+    local sl_c1 = 0 do
+    sl_c1 ^= tc[sl_t + 1];
+    if sl_c1 == C_NAME then
+    local sl_cal = 0 do
+    local sl_ns = 0 do
+    local sl_nl = 0 do
+    sl_ns ^= ts[sl_t + 1];
+    sl_nl ^= tl[sl_t + 1];
+    sp_a0 ^= sl_ns;
+    sp_a1 ^= sl_nl;
+    call sp_p2_find_proc;
+    sl_cal <=> sp_r0;
+    sp_a1 ^= sl_nl;
+    sp_a0 ^= sl_ns;
+    sl_nl ^= tl[sl_t + 1];
+    sl_ns ^= ts[sl_t + 1];
+    if sl_cal != 0 then
+    local sl_sn = 0 do
+    sl_sn ^= sp_p2_seen[sl_cal - 1];
+    if sl_sn != sl_pi + 1 then
+    sp_p2_seen[sl_cal - 1] ^= sl_sn ^ (sl_pi + 1);
+    if sp_e_n + 1 >= SP_EDGE_MAX then
+    sp_a0 ^= sl_t + 1;
+    call sp_fail_tok
+    fi sp_e_n + 1 >= SP_EDGE_MAX;
+    local sl_ei = 0 do
+    local sl_hd = 0 do
+    sl_ei ^= sp_e_n + 1;
+    sp_e_n += 1;
+    sl_hd ^= sp_e_head[sl_cal - 1];
+    sp_e_next[sl_ei] ^= sl_hd;
+    sp_e_cal[sl_ei] ^= sl_pi;
+    sp_e_tok[sl_ei] ^= sl_t + 1;
+    sp_e_head[sl_cal - 1] ^= sl_hd ^ sl_ei;
+    sp_p2_deg[sl_pi] += 1;
+    sp_cv <=> sl_hd;
+    call sp_clr;
+    sp_cv <=> sl_ei;
+    call sp_clr
+    delocal sl_hd = 0
+    delocal sl_ei = 0
+    fi sl_sn != sl_pi + 1;
+    sp_cv <=> sl_sn;
+    call sp_clr
+    delocal sl_sn = 0
+    fi sl_cal != 0;
+    sp_cv <=> sl_cal;
+    call sp_clr
+    delocal sl_nl = 0
+    delocal sl_ns = 0
+    delocal sl_cal = 0
+    fi sl_c1 == C_NAME;
+    sl_c1 ^= tc[sl_t + 1]
+    delocal sl_c1 = 0
+    fi (sl_c == T_CANT || sl_c == T_CALL || sl_c == T_RECANT || sl_c == T_UNCALL) && sl_t + 1 < sl_e;
+    sl_c ^= tc[sl_t]
+    delocal sl_c = 0;
+    sl_t += 1
+    until sl_t == sl_e;
+    sl_t -= sl_e;
+    sl_e ^= sp_p2_e[sl_pi];
+    sl_b0 ^= sp_p2_b[sl_pi]
+    delocal sl_e = 0
+    delocal sl_t = 0
+    delocal sl_b0 = 0;
+    sl_pi += 1
+   until sl_pi == sp_p2_n;
+   sl_pi -= sp_p2_n;
+   local sl_qh = 0 do
+    local sl_qt = 0 do
+    from sl_pi == 0 do
+    skip
+    loop
+    local sl_ow = 0 do
+    sl_ow ^= sp_p2_own[sl_pi];
+    if sl_ow != 0 then
+    sp_p2_rch[sl_pi] ^= sl_ow;
+    sp_q[sl_qt] ^= sl_pi;
+    sl_qt += 1
+    fi sl_ow != 0;
+    sl_ow ^= sp_p2_own[sl_pi]
+    delocal sl_ow = 0;
+    sl_pi += 1
+    until sl_pi == sp_p2_n;
+    sl_pi -= sp_p2_n;
+    local sl_qb = 0 do
+    local sl_cnt = 0 do
+    sl_qb ^= sl_qh < sl_qt;
+    if sl_qb != 0 then
+    from sl_cnt == 0 do
+    skip
+    loop
+    sl_cnt += 1;
+    local sl_u = 0 do
+    local sl_reg = 0 do
+    local sl_ei = 0 do
+    sl_u ^= sp_q[sl_qh];
+    sp_q[sl_qh] ^= sl_u;
+    sl_qh += 1;
+    if sl_qh == SP_Q_MAX then
+    sl_qh -= SP_Q_MAX
+    fi sl_qh == 0;
+    sl_reg ^= sp_p2_rch[sl_u];
+    sl_ei ^= sp_e_head[sl_u];
+    local sl_qe = 0 do
+    sl_qe ^= sl_ei != 0;
+    if sl_qe != 0 then
+    local sl_ec = 0 do
+    from sl_ec == 0 do
+    skip
+    loop
+    sl_ec += 1;
+    local sl_cal = 0 do
+    local sl_tok = 0 do
+    local sl_cow = 0 do
+    local sl_cur = 0 do
+    local sl_nxt = 0 do
+    sl_cal ^= sp_e_cal[sl_ei];
+    sl_tok ^= sp_e_tok[sl_ei];
+    sl_cow ^= sp_p2_own[sl_cal];
+    if sl_cow != 0 && sl_reg != sl_cow then
+    sp_a0 ^= sl_tok;
+    call sp_fail_tok
+    fi sl_cow != 0 && sl_reg != sl_cow;
+    sl_cur ^= sp_p2_rch[sl_cal];
+    if sl_cur == 0 then
+    sl_nxt ^= sl_reg
+    else
+    if sl_cur != SP_MULTI && sl_cur != sl_reg then
+    sl_nxt ^= SP_MULTI
+    fi sl_cur != SP_MULTI && sl_cur != sl_reg
+    fi sl_cur == 0;
+    if sl_nxt != 0 then
+    sp_p2_rch[sl_cal] ^= sl_cur ^ sl_nxt;
+    sp_q[sl_qt] ^= sl_cal;
+    sl_qt += 1;
+    if sl_qt == SP_Q_MAX then
+    sl_qt -= SP_Q_MAX
+    fi sl_qt == 0
+    fi sl_nxt != 0;
+    sp_cv <=> sl_nxt;
+    call sp_clr;
+    sp_cv <=> sl_cur;
+    call sp_clr;
+    sl_cow ^= sp_p2_own[sl_cal];
+    sl_tok ^= sp_e_tok[sl_ei];
+    sl_cal ^= sp_e_cal[sl_ei]
+    delocal sl_nxt = 0
+    delocal sl_cur = 0
+    delocal sl_cow = 0
+    delocal sl_tok = 0
+    delocal sl_cal = 0;
+    local sl_ne = 0 do
+    sl_ne ^= sp_e_next[sl_ei];
+    sp_cv <=> sl_ei;
+    call sp_clr;
+    sl_ei <=> sl_ne
+    delocal sl_ne = 0
+    until sl_ei == 0;
+    sp_cv <=> sl_ec;
+    call sp_clr
+    delocal sl_ec = 0
+    fi sl_qe != 0;
+    sp_cv <=> sl_qe;
+    call sp_clr
+    delocal sl_qe = 0;
+    sp_cv <=> sl_reg;
+    call sp_clr;
+    sp_cv <=> sl_u;
+    call sp_clr
+    delocal sl_ei = 0
+    delocal sl_reg = 0
+    delocal sl_u = 0
+    until sl_qh == sl_qt;
+    sp_cv <=> sl_cnt;
+    call sp_clr
+    fi sl_qb != 0;
+    sp_cv <=> sl_qb;
+    call sp_clr
+    delocal sl_cnt = 0
+    delocal sl_qb = 0;
+    sp_cv <=> sl_qt;
+    call sp_clr;
+    sp_cv <=> sl_qh;
+    call sp_clr;
+    from sl_pi == 0 do
+    skip
+    loop
+    local sl_dg = 0 do
+    sl_dg ^= sp_p2_deg[sl_pi];
+    if sl_dg == 0 then
+    sp_q[sl_qt] ^= sl_pi;
+    sl_qt += 1
+    fi sl_dg == 0;
+    sl_dg ^= sp_p2_deg[sl_pi]
+    delocal sl_dg = 0;
+    sl_pi += 1
+    until sl_pi == sp_p2_n;
+    sl_pi -= sp_p2_n;
+    local sl_qb = 0 do
+    local sl_cnt = 0 do
+    sl_qb ^= sl_qh < sl_qt;
+    if sl_qb != 0 then
+    from sl_cnt == 0 do
+    skip
+    loop
+    sl_cnt += 1;
+    local sl_u = 0 do
+    local sl_ei = 0 do
+    sl_u ^= sp_q[sl_qh];
+    sp_q[sl_qh] ^= sl_u;
+    sl_qh += 1;
+    sp_rdy[sp_rdy_n] ^= sl_u;
+    sp_rdy_n += 1;
+    sp_p2_rdy[sl_u] ^= 1;
+    sl_ei ^= sp_e_head[sl_u];
+    local sl_qe = 0 do
+    sl_qe ^= sl_ei != 0;
+    if sl_qe != 0 then
+    local sl_ec = 0 do
+    from sl_ec == 0 do
+    skip
+    loop
+    sl_ec += 1;
+    local sl_cal = 0 do
+    local sl_dg = 0 do
+    sl_cal ^= sp_e_cal[sl_ei];
+    sp_p2_deg[sl_cal] -= 1;
+    sl_dg ^= sp_p2_deg[sl_cal];
+    if sl_dg == 0 then
+    sp_q[sl_qt] ^= sl_cal;
+    sl_qt += 1
+    fi sl_dg == 0;
+    sl_dg ^= sp_p2_deg[sl_cal];
+    sl_cal ^= sp_e_cal[sl_ei]
+    delocal sl_dg = 0
+    delocal sl_cal = 0;
+    local sl_ne = 0 do
+    sl_ne ^= sp_e_next[sl_ei];
+    sp_cv <=> sl_ei;
+    call sp_clr;
+    sl_ei <=> sl_ne
+    delocal sl_ne = 0
+    until sl_ei == 0;
+    sp_cv <=> sl_ec;
+    call sp_clr
+    delocal sl_ec = 0
+    fi sl_qe != 0;
+    sp_cv <=> sl_qe;
+    call sp_clr
+    delocal sl_qe = 0;
+    sp_cv <=> sl_u;
+    call sp_clr
+    delocal sl_ei = 0
+    delocal sl_u = 0
+    until sl_qh == sl_qt;
+    sp_cv <=> sl_cnt;
+    call sp_clr
+    fi sl_qb != 0;
+    sp_cv <=> sl_qb;
+    call sp_clr
+    delocal sl_cnt = 0
+    delocal sl_qb = 0;
+    sp_cv <=> sl_qt;
+    call sp_clr;
+    sp_cv <=> sl_qh;
+    call sp_clr
+    delocal sl_qt = 0
+   delocal sl_qh = 0;
+   from sl_pi == 0 do
+    skip
+   loop
+    local sl_r = 0 do
+    sl_r ^= sp_p2_rdy[sl_pi];
+    if sl_r == 0 then
+    sp_blk[sp_blk_n] ^= sl_pi;
+    sp_blk_n += 1
+    fi sl_r == 0;
+    sl_r ^= sp_p2_rdy[sl_pi]
+    delocal sl_r = 0;
+    sl_pi += 1
+   until sl_pi == sp_p2_n;
+   sl_pi -= sp_p2_n
+  delocal sl_pi = 0
+ fi sp_p2_n != 0

@@ -33,12 +33,14 @@ mod selfhost_cgen_infer;
 mod selfhost_cloop;
 #[cfg(feature = "opt-in")]
 mod selfhost_const_exprs;
-#[cfg(feature = "opt-in")]
 mod selfhost_consts;
 #[cfg(feature = "opt-in")]
 mod selfhost_contracts;
 #[cfg(feature = "opt-in")]
 mod selfhost_crec;
+mod selfhost_ed2028;
+mod selfhost_ed2028_neg;
+mod selfhost_ed2028_regressions;
 mod selfhost_emit;
 #[cfg(feature = "opt-in")]
 mod selfhost_enums;
@@ -52,7 +54,6 @@ mod selfhost_generics_traits_neg;
 mod selfhost_gimpl;
 #[cfg(feature = "opt-in")]
 mod selfhost_idxarg;
-#[cfg(feature = "opt-in")]
 mod selfhost_impl;
 #[cfg(feature = "opt-in")]
 mod selfhost_imports;
@@ -67,7 +68,6 @@ mod selfhost_match;
 #[cfg(feature = "opt-in")]
 mod selfhost_mempark;
 mod selfhost_modern;
-#[cfg(feature = "opt-in")]
 mod selfhost_params;
 #[cfg(feature = "opt-in")]
 mod selfhost_rcasts;

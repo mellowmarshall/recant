@@ -1,4 +1,4 @@
-const SRC_MAX = 2097152
+const SRC_MAX = 4194304
 const TOK_MAX = 1048576
 const K_WORD = 1
 const K_NUMBER = 2

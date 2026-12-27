@@ -104,10 +104,12 @@ procedure rpidx
     call rd_slice;
     call refuse_at
   fi sxz && mqw != 0;
-  if sxz && modern && rk == S_SWAP then
+  call sp_is_xfer_swap;
+  if sxz && modern && rk == S_SWAP && sp_st_hit == 0 then
     rt ^= rtok;
     call refuse_at
-  fi sxz && modern && rk == S_SWAP;
+  fi sxz && modern && rk == S_SWAP && sp_st_hit == 0;
+  call sp_is_xfer_swap;
   nslk[rpn] ^= sxz;
   burn sxz;
   burn rkd;

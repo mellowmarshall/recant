@@ -1,0 +1,433 @@
+procedure sp_method_endpoint
+ local sl_s0 = 0 do
+  local sl_e0 = 0 do
+   sl_s0 <=> sp_a0;
+   sl_e0 <=> sp_a1;
+   local sl_p = 0 do
+    local sl_kw = 0 do
+    local sl_ns = 0 do
+    local sl_nl = 0 do
+    local sl_ch = 0 do
+    local sl_h = 0 do
+    local sl_q = 0 do
+    sl_q ^= sl_s0 < sl_e0;
+    if sl_q != 0 then
+    sl_p ^= sl_s0;
+    from sl_p == sl_s0 do
+    skip
+    loop
+    local sl_q1 = 0 do
+    sl_q1 ^= sl_h == 0 && sl_p + 1 < sl_e0;
+    if sl_q1 != 0 then
+    sp_a0 ^= sl_p;
+    call sp_kw_at;
+    sl_kw <=> sp_r0;
+    sp_a0 ^= sl_p;
+    if sl_kw == SP_KW_SEND || sl_kw == SP_KW_RECV || sl_kw == SP_KW_COMMIT then
+    sl_ns ^= ts[sl_p + 1];
+    sl_nl ^= tl[sl_p + 1];
+    sp_a0 ^= sl_ns;
+    sp_a1 ^= sl_nl;
+    call sp_find_ch;
+    sl_ch <=> sp_r0;
+    sp_a1 ^= sl_nl;
+    sp_a0 ^= sl_ns;
+    if sl_ch != 0 then
+    if sl_kw == SP_KW_SEND then
+    sl_h ^= sp_c_src[sl_ch - 1];
+    sl_h += 1
+    else
+    sl_h ^= sp_c_dst[sl_ch - 1];
+    sl_h += 1
+    fi sl_kw == SP_KW_SEND
+    fi sl_ch != 0;
+    sp_cv <=> sl_ch;
+    call sp_clr;
+    sl_nl ^= tl[sl_p + 1];
+    sl_ns ^= ts[sl_p + 1]
+    fi sl_kw == SP_KW_SEND || sl_kw == SP_KW_RECV || sl_kw == SP_KW_COMMIT;
+    sp_cv <=> sl_kw;
+    call sp_clr
+    fi sl_q1 != 0;
+    sp_cv <=> sl_q1;
+    call sp_clr
+    delocal sl_q1 = 0;
+    sl_p += 1
+    until sl_p == sl_e0;
+    sl_p -= sl_e0
+    fi sl_q != 0;
+    sp_cv <=> sl_q;
+    call sp_clr;
+    sp_r0 <=> sl_h
+    delocal sl_q = 0
+    delocal sl_h = 0
+    delocal sl_ch = 0
+    delocal sl_nl = 0
+    delocal sl_ns = 0
+    delocal sl_kw = 0
+   delocal sl_p = 0;
+   sl_e0 <=> sp_a1;
+   sl_s0 <=> sp_a0
+  delocal sl_e0 = 0
+ delocal sl_s0 = 0
+
+procedure sp_record_endpoint
+ local sl_ch = 0 do
+  local sl_iss = 0 do
+   local sl_tok = 0 do
+    sl_ch <=> sp_a0;
+    sl_iss <=> sp_a1;
+    sl_tok <=> sp_a2;
+    local sl_exp = 0 do
+    local sl_os = 0 do
+    local sl_ol = 0 do
+    local sl_eq = 0 do
+    if sl_iss != 0 then
+    sl_exp ^= sp_c_src[sl_ch];
+    sl_exp += 1
+    else
+    sl_exp ^= sp_c_dst[sl_ch];
+    sl_exp += 1
+    fi sl_iss != 0;
+    if sp_cur_own != sl_exp then
+    sp_a0 ^= sl_tok;
+    call sp_fail_tok
+    fi sp_cur_own != sl_exp;
+    if sl_iss != 0 then
+    sl_os ^= sp_c_so_s[sl_ch];
+    sl_ol ^= sp_c_so_l[sl_ch];
+    if sl_ol == 0 then
+    sp_c_so_s[sl_ch] ^= sp_cur_ps;
+    sp_c_so_l[sl_ch] ^= sp_cur_pl
+    else
+    sp_a0 ^= sl_os;
+    sp_a1 ^= sl_ol;
+    sp_a2 ^= sp_cur_ps;
+    sp_a3 ^= sp_cur_pl;
+    call sp_seq;
+    sl_eq <=> sp_r0;
+    sp_a3 ^= sp_cur_pl;
+    sp_a2 ^= sp_cur_ps;
+    sp_a1 ^= sl_ol;
+    sp_a0 ^= sl_os;
+    if sl_eq == 0 then
+    sp_a0 ^= sl_tok;
+    call sp_fail_tok
+    fi sl_eq == 0;
+    sp_cv <=> sl_eq;
+    call sp_clr
+    fi sl_ol == 0
+    else
+    sl_os ^= sp_c_ro_s[sl_ch];
+    sl_ol ^= sp_c_ro_l[sl_ch];
+    if sl_ol == 0 then
+    sp_c_ro_s[sl_ch] ^= sp_cur_ps;
+    sp_c_ro_l[sl_ch] ^= sp_cur_pl
+    else
+    sp_a0 ^= sl_os;
+    sp_a1 ^= sl_ol;
+    sp_a2 ^= sp_cur_ps;
+    sp_a3 ^= sp_cur_pl;
+    call sp_seq;
+    sl_eq <=> sp_r0;
+    sp_a3 ^= sp_cur_pl;
+    sp_a2 ^= sp_cur_ps;
+    sp_a1 ^= sl_ol;
+    sp_a0 ^= sl_os;
+    if sl_eq == 0 then
+    sp_a0 ^= sl_tok;
+    call sp_fail_tok
+    fi sl_eq == 0;
+    sp_cv <=> sl_eq;
+    call sp_clr
+    fi sl_ol == 0
+    fi sl_iss != 0;
+    local sl_st = 0 do
+    sl_st ^= sp_c_site[sl_ch];
+    if sl_st == 0 then
+    sp_c_site[sl_ch] ^= 1;
+    local sl_o = 0 do
+    sl_o ^= ts[sl_tok];
+    sp_c_soff[sl_ch] ^= sl_o;
+    sl_o ^= ts[sl_tok]
+    delocal sl_o = 0
+    fi sl_st == 0;
+    sp_cv <=> sl_st;
+    call sp_clr
+    delocal sl_st = 0;
+    sp_cv <=> sl_ol;
+    call sp_clr;
+    sp_cv <=> sl_os;
+    call sp_clr;
+    sp_cv <=> sl_exp;
+    call sp_clr
+    delocal sl_eq = 0
+    delocal sl_ol = 0
+    delocal sl_os = 0
+    delocal sl_exp = 0;
+    sl_tok <=> sp_a2;
+    sl_iss <=> sp_a1;
+    sl_ch <=> sp_a0
+   delocal sl_tok = 0
+  delocal sl_iss = 0
+ delocal sl_ch = 0
+
+procedure sp_bind_generics
+ local sl_s0 = 0 do
+  local sl_e0 = 0 do
+   sl_s0 <=> sp_a0;
+   sl_e0 <=> sp_a1;
+   local sl_end = 0 do
+    local sl_p = 0 do
+    local sl_c = 0 do
+    local sl_want = 0 do
+    local sl_q = 0 do
+    sp_a0 ^= sl_s0;
+    sp_a1 ^= T_LT;
+    sp_a2 ^= T_GT;
+    sp_a3 ^= sl_e0;
+    call sp_skip_delim;
+    sl_end <=> sp_r0;
+    sp_a3 ^= sl_e0;
+    sp_a2 ^= T_GT;
+    sp_a1 ^= T_LT;
+    sp_a0 ^= sl_s0;
+    sl_p ^= sl_s0 + 1;
+    sl_want ^= 1;
+    sl_q ^= sl_p + 1 < sl_end;
+    if sl_q != 0 then
+    local sl_lim = 0 do
+    sl_lim ^= sl_end - 1;
+    from sl_p == sl_s0 + 1 do
+    skip
+    loop
+    sl_c ^= tc[sl_p];
+    local sl_qw = 0 do
+    sl_qw ^= sl_want != 0;
+    if sl_qw != 0 then
+    if sl_c == T_CONST then
+    skip
+    else
+    if sl_c == C_NAME then
+    local sl_ns = 0 do
+    local sl_nl = 0 do
+    sl_ns ^= ts[sl_p];
+    sl_nl ^= tl[sl_p];
+    sp_a0 ^= sl_ns;
+    sp_a1 ^= sl_nl;
+    call sp_push_bind;
+    sp_a1 ^= sl_nl;
+    sp_a0 ^= sl_ns;
+    sl_nl ^= tl[sl_p];
+    sl_ns ^= ts[sl_p]
+    delocal sl_nl = 0
+    delocal sl_ns = 0;
+    sl_want ^= 1
+    fi sl_c == C_NAME
+    fi sl_c == T_CONST
+    else
+    if sl_c == T_COMMA then
+    sl_want ^= 1
+    fi sl_c == T_COMMA
+    fi sl_qw != 0;
+    sp_cv <=> sl_qw;
+    call sp_clr
+    delocal sl_qw = 0;
+    sl_c ^= tc[sl_p];
+    sl_p += 1
+    until sl_p == sl_lim;
+    sl_p -= sl_lim;
+    sp_cv <=> sl_lim;
+    call sp_clr
+    delocal sl_lim = 0
+    else
+    sp_cv <=> sl_p;
+    call sp_clr
+    fi sl_q != 0;
+    sp_cv <=> sl_q;
+    call sp_clr;
+    sp_cv <=> sl_want;
+    call sp_clr;
+    sp_r0 <=> sl_end
+    delocal sl_q = 0
+    delocal sl_want = 0
+    delocal sl_c = 0
+    delocal sl_p = 0
+   delocal sl_end = 0;
+   sl_e0 <=> sp_a1;
+   sl_s0 <=> sp_a0
+  delocal sl_e0 = 0
+ delocal sl_s0 = 0
+
+procedure sp_bind_params
+ local sl_s0 = 0 do
+  local sl_e0 = 0 do
+   sl_s0 <=> sp_a0;
+   sl_e0 <=> sp_a1;
+   local sl_end = 0 do
+    local sl_p = 0 do
+    local sl_c = 0 do
+    local sl_want = 0 do
+    local sl_dep = 0 do
+    local sl_q = 0 do
+    sp_a0 ^= sl_s0;
+    sp_a1 ^= T_LP;
+    sp_a2 ^= T_RP;
+    sp_a3 ^= sl_e0;
+    call sp_skip_delim;
+    sl_end <=> sp_r0;
+    sp_a3 ^= sl_e0;
+    sp_a2 ^= T_RP;
+    sp_a1 ^= T_LP;
+    sp_a0 ^= sl_s0;
+    sl_p ^= sl_s0 + 1;
+    sl_want ^= 1;
+    sl_q ^= sl_p + 1 < sl_end;
+    if sl_q != 0 then
+    local sl_lim = 0 do
+    sl_lim ^= sl_end - 1;
+    from sl_p == sl_s0 + 1 do
+    skip
+    loop
+    sl_c ^= tc[sl_p];
+    local sl_qw = 0 do
+    sl_qw ^= sl_want != 0 && sl_dep == 0;
+    if sl_qw != 0 then
+    if sl_c == T_SECRET || sl_c == T_AMP || sl_c == T_MUT || sl_c == T_ARRAY || sl_c == T_STRUCT || sl_c == T_ENUM || (sl_c >= T_BOOL && sl_c < T_BOOL + 9) then
+    skip
+    else
+    if sl_c == C_NAME then
+    local sl_ns = 0 do
+    local sl_nl = 0 do
+    sl_ns ^= ts[sl_p];
+    sl_nl ^= tl[sl_p];
+    sp_a0 ^= sl_ns;
+    sp_a1 ^= sl_nl;
+    call sp_push_bind;
+    sp_a1 ^= sl_nl;
+    sp_a0 ^= sl_ns;
+    sl_nl ^= tl[sl_p];
+    sl_ns ^= ts[sl_p]
+    delocal sl_nl = 0
+    delocal sl_ns = 0;
+    sl_want ^= 1
+    fi sl_c == C_NAME
+    fi sl_c == T_SECRET || sl_c == T_AMP || sl_c == T_MUT || sl_c == T_ARRAY || sl_c == T_STRUCT || sl_c == T_ENUM || (sl_c >= T_BOOL && sl_c < T_BOOL + 9)
+    else
+    if sl_dep == 0 && sl_c == T_COMMA then
+    sl_want ^= 1
+    else
+    sl_dep += sl_c == T_LP || sl_c == T_LB || sl_c == T_LBR || sl_c == T_LT;
+    local sl_dec = 0 do
+    sl_dec ^= (sl_c == T_RP || sl_c == T_RB || sl_c == T_RBR || sl_c == T_GT) && sl_dep != 0;
+    sl_dep -= sl_dec;
+    sp_cv <=> sl_dec;
+    call sp_clr
+    delocal sl_dec = 0
+    fi sl_dep == 0 && sl_c == T_COMMA
+    fi sl_qw != 0;
+    sp_cv <=> sl_qw;
+    call sp_clr
+    delocal sl_qw = 0;
+    sl_c ^= tc[sl_p];
+    sl_p += 1
+    until sl_p == sl_lim;
+    sl_p -= sl_lim;
+    sp_cv <=> sl_lim;
+    call sp_clr
+    delocal sl_lim = 0
+    else
+    sp_cv <=> sl_p;
+    call sp_clr
+    fi sl_q != 0;
+    sp_cv <=> sl_q;
+    call sp_clr;
+    sp_cv <=> sl_dep;
+    call sp_clr;
+    sp_cv <=> sl_want;
+    call sp_clr;
+    sp_r0 <=> sl_end
+    delocal sl_q = 0
+    delocal sl_dep = 0
+    delocal sl_want = 0
+    delocal sl_c = 0
+    delocal sl_p = 0
+   delocal sl_end = 0;
+   sl_e0 <=> sp_a1;
+   sl_s0 <=> sp_a0
+  delocal sl_e0 = 0
+ delocal sl_s0 = 0
+
+procedure sp_bind_pattern
+ local sl_s0 = 0 do
+  local sl_e0 = 0 do
+   sl_s0 <=> sp_a0;
+   sl_e0 <=> sp_a1;
+   if sl_s0 < sl_e0 then
+    local sl_p = 0 do
+    local sl_dep = 0 do
+    local sl_c = 0 do
+    sl_p ^= sl_s0;
+    from sl_p == sl_s0 do
+    skip
+    loop
+    sl_c ^= tc[sl_p];
+    if sl_c == T_LP || sl_c == T_LBR then
+    sl_dep += 1
+    else
+    if sl_c == T_RP || sl_c == T_RBR then
+    local sl_dec = 0 do
+    sl_dec ^= sl_dep != 0;
+    sl_dep -= sl_dec;
+    sp_cv <=> sl_dec;
+    call sp_clr
+    delocal sl_dec = 0
+    else
+    if sl_dep != 0 && sl_c == C_NAME then
+    local sl_ns = 0 do
+    local sl_nl = 0 do
+    local sl_b0 = 0 do
+    local sl_fc = 0 do
+    sl_ns ^= ts[sl_p];
+    sl_nl ^= tl[sl_p];
+    sl_b0 ^= src[sl_ns];
+    if sl_p + 1 < sl_e0 then
+    local sl_nc = 0 do
+    sl_nc ^= tc[sl_p + 1];
+    sl_fc ^= sl_nc == T_COLON;
+    sl_nc ^= tc[sl_p + 1]
+    delocal sl_nc = 0
+    fi sl_p + 1 < sl_e0;
+    if !(sl_nl == 1 && sl_b0 == 95) && sl_fc == 0 then
+    sp_a0 ^= sl_ns;
+    sp_a1 ^= sl_nl;
+    call sp_push_bind;
+    sp_a1 ^= sl_nl;
+    sp_a0 ^= sl_ns
+    fi !(sl_nl == 1 && sl_b0 == 95) && sl_fc == 0;
+    sp_cv <=> sl_fc;
+    call sp_clr;
+    sl_b0 ^= src[sl_ns];
+    sl_nl ^= tl[sl_p];
+    sl_ns ^= ts[sl_p]
+    delocal sl_fc = 0
+    delocal sl_b0 = 0
+    delocal sl_nl = 0
+    delocal sl_ns = 0
+    fi sl_dep != 0 && sl_c == C_NAME
+    fi sl_c == T_RP || sl_c == T_RBR
+    fi sl_c == T_LP || sl_c == T_LBR;
+    sl_c ^= tc[sl_p];
+    sl_p += 1
+    until sl_p == sl_e0;
+    sl_p -= sl_e0;
+    sp_cv <=> sl_dep;
+    call sp_clr
+    delocal sl_c = 0
+    delocal sl_dep = 0
+    delocal sl_p = 0
+   fi sl_s0 < sl_e0;
+   sl_e0 <=> sp_a1;
+   sl_s0 <=> sp_a0
+  delocal sl_e0 = 0
+ delocal sl_s0 = 0

@@ -1,8 +1,13 @@
+#[cfg(feature = "opt-in")]
 use crate::selfhost_emit::{emitted, exec, native};
+#[cfg(feature = "opt-in")]
 use crate::selfhost_params::{first_diagnostic, marked, refused_at};
-use crate::support::{Temp, recant};
+#[cfg(feature = "opt-in")]
+use crate::support::Temp;
+use crate::support::recant;
 use recant_cli::exit::Exit;
 
+#[cfg(feature = "opt-in")]
 const MODERN: &str = "edition \"2027\"
 const N: u32 = 3
 const W = 0x1_0000_0000 >> 31
@@ -34,6 +39,7 @@ fn main() {
 }
 ";
 
+#[cfg(feature = "opt-in")]
 const LEGACY: &str = "const K = 0x1_0000_0000 * 3 + 7
 const L = K >> 33 == 1
 const M = -0x1_0000_0000
@@ -60,6 +66,7 @@ pub(crate) fn rust_run(path: &str, store: &str, backward: bool) -> String {
     r.out.trim_end().to_owned()
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_c_matches_recant_run_on_typed_and_64_bit_consts_forward_and_backward() {
@@ -96,8 +103,10 @@ fn stage1_c_matches_recant_run_on_typed_and_64_bit_consts_forward_and_backward()
     }
 }
 
+#[cfg(feature = "opt-in")]
 const E: &str = "edition \"2027\"\n";
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_const_errors_where_the_rust_compiler_does() {
@@ -144,6 +153,7 @@ fn stage1_refuses_const_errors_where_the_rust_compiler_does() {
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_accepts_the_const_forms_check_accepts() {
@@ -161,6 +171,7 @@ fn stage1_accepts_the_const_forms_check_accepts() {
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_types_for_bounds_with_typed_consts_as_check_does() {

@@ -7,7 +7,7 @@ use crate::symbols::{Class, Index, Symbol};
 use recant_ast::span::Span;
 use recant_syntax::engine::Cst;
 use recant_syntax::grammar::Rule;
-use recant_syntax::lexer::Kind;
+use recant_syntax::lexer::{Kind, Token};
 
 impl Index<'_> {
     pub(crate) fn region_definition(&mut self, node: &Cst) {
@@ -269,11 +269,17 @@ fn resolve_region_procedure<'a>(
     })
 }
 
+pub(crate) fn member_call(rest: &[Token]) -> bool {
+    matches!(rest, [open, ..] if matches!(open.text.as_str(), "(" | "<"))
+        || matches!(rest, [sep, open, ..] if sep.text == "::" && open.text == "<")
+}
+
 pub(crate) fn region_member<'a>(
     doc: &'a Analysis,
     file: usize,
     region: &Symbol,
     member: &str,
+    rest: &[Token],
 ) -> Option<Resolved<'a>> {
     let symbols = &doc.indexes[file];
     let symbol = doc
@@ -282,9 +288,11 @@ pub(crate) fn region_member<'a>(
         .iter()
         .map(|&idx| &symbols[idx])
         .find(|s| {
-            (s.class == Class::Procedure && s.owner.as_deref() == Some(region.name.as_str()))
-                || (matches!(s.class, Class::Variable | Class::Array)
-                    && s.scope == Some(region.span))
+            s.scope == Some(region.span)
+                && (matches!(s.class, Class::Variable | Class::Array)
+                    || (s.class == Class::Procedure
+                        && s.owner.as_deref() == Some(region.name.as_str())
+                        && member_call(rest)))
         })?;
     Some(Resolved {
         file,
@@ -309,7 +317,7 @@ pub(crate) fn region_members<'a>(doc: &'a Analysis, file: usize, base: usize) ->
         .by_owner(region.file, &region.symbol.name)
         .iter()
         .map(|&idx| &symbols[idx])
-        .filter(|s| s.class == Class::Procedure)
+        .filter(|s| s.class == Class::Procedure && s.scope == Some(region.symbol.span))
         .map(|symbol| Resolved {
             file: region.file,
             symbol,

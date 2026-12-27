@@ -214,10 +214,10 @@ fn complete_channel_op(doc: &Analysis, op: ChannelOpKind, offset: usize, prefix:
         }
         if let Some(region) = enclosing {
             let matches_endpoint = match op {
-                ChannelOpKind::Send => {
+                ChannelOpKind::Send | ChannelOpKind::Unsend => {
                     ch.from.is_none() || ch.from.as_deref() == Some(region.name.as_str())
                 }
-                ChannelOpKind::Recv | ChannelOpKind::Commit => {
+                ChannelOpKind::Recv | ChannelOpKind::Unrecv | ChannelOpKind::Commit => {
                     ch.to.is_none() || ch.to.as_deref() == Some(region.name.as_str())
                 }
             };

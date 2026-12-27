@@ -1,5 +1,6 @@
 #![doc = "Edition 2028 spatial model for regions, channels, and channel operations."]
 
+use crate::analysis::Analysis;
 use crate::imports::Source;
 use recant_ast::span::Span;
 use recant_syntax::engine::Cst;
@@ -95,6 +96,17 @@ impl ChannelInfo {
         self.link.as_deref().unwrap_or("wire")
     }
 
+    pub(crate) fn route(&self) -> String {
+        let from = self.from.as_deref().unwrap_or("?");
+        let to = self.to.as_deref().unwrap_or("?");
+        let elem = self.elem_type.as_deref().unwrap_or("?");
+        let cap = self.capacity.map_or_else(|| "?".into(), |n| n.to_string());
+        format!(
+            "{from} -> {to} · Stream<{elem}, {cap}> · {}",
+            self.effective_link()
+        )
+    }
+
     pub(crate) fn detail(&self) -> String {
         let elem = self.elem_type.as_deref().unwrap_or("?");
         let cap = self.capacity_expr.as_deref().unwrap_or("?");
@@ -111,6 +123,8 @@ impl ChannelInfo {
 pub(crate) enum ChannelOpKind {
     Send,
     Recv,
+    Unsend,
+    Unrecv,
     Commit,
 }
 
@@ -119,6 +133,8 @@ impl ChannelOpKind {
         match self {
             Self::Send => "send",
             Self::Recv => "recv",
+            Self::Unsend => "unsend",
+            Self::Unrecv => "unrecv",
             Self::Commit => "commit",
         }
     }
@@ -142,6 +158,36 @@ pub(crate) struct SpatialModel {
     pub(crate) regions: Vec<RegionInfo>,
     pub(crate) channels: Vec<ChannelInfo>,
     pub(crate) ops: Vec<ChannelOpInfo>,
+}
+
+impl Analysis {
+    pub(crate) fn resolve_capacities(&mut self) {
+        if !self.diagnostics.is_empty()
+            || self.spatial.channels.iter().all(|ch| ch.capacity.is_some())
+        {
+            return;
+        }
+        let evaluated: std::collections::BTreeMap<_, _> =
+            recant_syntax::spatial::parse(&self.graph.files[0].text)
+                .map(|graph| {
+                    graph
+                        .channels
+                        .into_iter()
+                        .map(|ch| (ch.name, ch.capacity))
+                        .collect()
+                })
+                .unwrap_or_default();
+        for index in 0..self.spatial.channels.len() {
+            let ch = &self.spatial.channels[index];
+            if ch.capacity.is_none() {
+                self.spatial.channels[index].capacity =
+                    evaluated.get(&ch.name).copied().or_else(|| {
+                        let value = self.const_value(0, ch.capacity_expr.as_deref()?)?;
+                        value.parse().ok()
+                    });
+            }
+        }
+    }
 }
 
 impl SpatialModel {

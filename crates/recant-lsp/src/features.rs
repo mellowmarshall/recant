@@ -20,8 +20,7 @@ pub(crate) fn definition(doc: &Analysis, offset: usize) -> Json {
     {
         return location(&doc.graph.files[target].uri, utf16::point());
     }
-    let Some(hit) = symbols::token_at(&root.tokens, offset).and_then(|index| doc.resolve(0, index))
-    else {
+    let Some((_, hit)) = crate::spatial_nav::target(doc, offset) else {
         return Json::Null;
     };
     location(

@@ -1,7 +1,7 @@
 use crate::analysis::{Analysis, Resolved};
 use crate::imports::path_key;
 use crate::json::{Json, object, string};
-use crate::symbols;
+use crate::spatial_nav;
 use crate::utf16::{file_path, file_uri};
 use recant_ast::span::Span;
 use std::collections::BTreeMap;
@@ -95,12 +95,27 @@ pub(crate) fn find(
     analyses: &BTreeMap<String, Analysis>,
     declaration: bool,
 ) -> Json {
-    let target = symbols::token_at(&doc.graph.files[0].tokens, offset)
-        .and_then(|index| doc.resolve(0, index));
-    Json::Array(target.map_or_else(Vec::new, |target| {
+    let Some((_, target)) = spatial_nav::target(doc, offset) else {
+        return Json::Array(Vec::new());
+    };
+    if let Some(sites) = spatial_nav::spans(doc, &target, declaration) {
+        let source = &doc.graph.files[0];
+        return Json::Array(
+            sites
+                .into_iter()
+                .map(|span| {
+                    object([
+                        ("uri", string(&source.uri)),
+                        ("range", doc.lines[0].range(&source.text, span)),
+                    ])
+                })
+                .collect(),
+        );
+    }
+    Json::Array(
         collect(doc, &target, analyses, declaration)
             .into_iter()
             .map(|hit| object([("uri", string(hit.uri)), ("range", hit.range)]))
-            .collect()
-    }))
+            .collect(),
+    )
 }

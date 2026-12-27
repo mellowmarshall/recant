@@ -28,6 +28,7 @@ pub(crate) fn find(doc: &Analysis, start: Position, end: Position) -> Json {
             hints.push((position, label.clone(), hint));
         }
     };
+    crate::spatial_inlay::collect(doc, |offset, label| push(offset, label, 0));
     if let Some(tree) = syntax_nodes::tree(source) {
         syntax_nodes::walk(tree, &mut |node| {
             if node.rule == Rule::ConstDeclaration

@@ -33,13 +33,14 @@ pub(crate) fn identifier(name: &str) -> bool {
 }
 
 fn target(doc: &Analysis, offset: usize) -> Option<(&Token, Resolved<'_>)> {
-    let source = &doc.graph.files[0];
-    let index = symbols::token_at(&source.tokens, offset)?;
-    let token = &source.tokens[index];
-    if token.kind != Kind::Identifier || !identifier(&token.text) {
+    let (token, hit) = crate::spatial_nav::target(doc, offset)?;
+    if matches!(hit.symbol.class, Class::Region | Class::Channel) {
+        if !crate::spatial_rename::unambiguous(doc, hit.symbol) {
+            return None;
+        }
+    } else if token.kind != Kind::Identifier || !identifier(&token.text) {
         return None;
     }
-    let hit = doc.resolve(0, index)?;
     let spelling = doc.graph.files[hit.file]
         .text
         .get(hit.symbol.selection.start..hit.symbol.selection.end)?;
@@ -144,6 +145,9 @@ pub(crate) fn edits(
     let (_, hit) = target(doc, offset)?;
     if name == hit.symbol.name {
         return Some(empty());
+    }
+    if let Some(sites) = crate::spatial_nav::spans(doc, &hit, true) {
+        return crate::spatial_rename::edits(doc, hit.symbol, name, sites);
     }
     let symbols = &doc.indexes[hit.file];
     if symbols.iter().any(|other| {

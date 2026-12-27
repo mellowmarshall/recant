@@ -1,7 +1,7 @@
 use crate::analysis::{Analysis, Resolved};
 use crate::json::{Json, number, object};
 use crate::symbols::Class;
-use crate::{symbols, syntax_nodes};
+use crate::{spatial_nav, syntax_nodes};
 use recant_syntax::engine::Cst;
 use recant_syntax::grammar::Rule;
 use std::collections::BTreeSet;
@@ -9,9 +9,23 @@ use std::collections::BTreeSet;
 pub(crate) fn find(doc: &Analysis, offset: usize) -> Json {
     let source = &doc.graph.files[0];
     let resolve = |index: usize| doc.resolve(0, index);
-    let Some(target) = symbols::token_at(&source.tokens, offset).and_then(resolve) else {
+    let Some((_, target)) = spatial_nav::target(doc, offset) else {
         return Json::Array(Vec::new());
     };
+    let highlight = |span, write| {
+        object([
+            ("range", doc.lines[0].range(&source.text, span)),
+            ("kind", number(if write { 3 } else { 2 })),
+        ])
+    };
+    if let Some(sites) = spatial_nav::spans(doc, &target, true) {
+        return Json::Array(
+            sites
+                .into_iter()
+                .map(|span| highlight(span, span == target.symbol.selection))
+                .collect(),
+        );
+    }
     let mut writes = BTreeSet::new();
     if matches!(
         target.symbol.class,
@@ -45,17 +59,10 @@ pub(crate) fn find(doc: &Analysis, offset: usize) -> Json {
                     return None;
                 }
                 let declaration = hit.file == 0 && hit.symbol.selection == token.span;
-                Some(object([
-                    ("range", doc.lines[0].range(&source.text, token.span)),
-                    (
-                        "kind",
-                        number(if declaration || writes.contains(&index) {
-                            3
-                        } else {
-                            2
-                        }),
-                    ),
-                ]))
+                Some(highlight(
+                    token.span,
+                    declaration || writes.contains(&index),
+                ))
             })
             .collect(),
     )

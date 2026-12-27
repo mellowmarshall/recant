@@ -1,6 +1,7 @@
 use crate::analysis_index::AnalysisIndex;
 use crate::energy::Energy;
 use crate::imports::{Buffers, Graph};
+use crate::spatial_symbols::region_member;
 use crate::symbols::{self, Class, Symbol};
 use crate::utf16::Lines;
 use recant_ast::contracts::Contracted;
@@ -147,7 +148,7 @@ impl Analysis {
         let index = AnalysisIndex::new(&graph, &indexes);
         let (stage, diagnostics, energy) = diagnose(&graph);
         let consts = crate::const_values::Cache::new(graph.files.len());
-        Self {
+        let mut doc = Self {
             graph,
             spatial,
             indexes,
@@ -158,7 +159,9 @@ impl Analysis {
             energy,
             consts,
             nesting: Cell::new(0),
-        }
+        };
+        doc.resolve_capacities();
+        doc
     }
 
     pub(crate) fn reachable(&self, file: usize) -> &[usize] {
@@ -296,6 +299,7 @@ impl Analysis {
             }
             Some("for")
                 if index >= 3
+                    && !qualified_member
                     && tokens[index - 3].text == "proof"
                     && tokens[index - 2].kind == Kind::Identifier =>
             {
@@ -311,19 +315,30 @@ impl Analysis {
             _ if next == Some("for") => self
                 .named(file, token.span.start, &token.text, Some(Class::Trait))
                 .or_else(|| self.named(file, token.span.start, &token.text, None)),
-            _ if qualified_member => self
-                .named(file, token.span.start, &token.text, Some(Class::Enum))
-                .or_else(|| self.named(file, token.span.start, &token.text, Some(Class::Struct)))
-                .or_else(|| self.named(file, token.span.start, &token.text, Some(Class::Trait)))
-                .or_else(|| self.named(file, token.span.start, &token.text, Some(Class::TypeAlias)))
-                .or_else(|| self.named(file, token.span.start, &token.text, Some(Class::TypeParam)))
-                .or_else(|| {
-                    recant_syntax::edition::is_spatial(tokens)
-                        .then(|| {
-                            self.named(file, token.span.start, &token.text, Some(Class::Region))
-                        })
-                        .flatten()
-                }),
+            _ if qualified_member => {
+                let named = |class| self.named(file, token.span.start, &token.text, Some(class));
+                let mut region = None;
+                if recant_syntax::edition::is_spatial(tokens) {
+                    let (member, rest) = tokens[index + 2..].split_first()?;
+                    if let Some(target) = self.module(file, &token.text)
+                        && self.exported_in(target, &member.text, &[]).is_some()
+                    {
+                        return None;
+                    }
+                    region = named(Class::Region);
+                    if let Some(hit) = &region
+                        && region_member(self, file, hit.symbol, &member.text, rest).is_some()
+                    {
+                        return region;
+                    }
+                }
+                named(Class::Enum)
+                    .or_else(|| named(Class::Struct))
+                    .or_else(|| named(Class::Trait))
+                    .or_else(|| named(Class::TypeAlias))
+                    .or_else(|| named(Class::TypeParam))
+                    .or(region)
+            }
             _ if receiver => self.named_matching(file, token.span.start, &token.text, |symbol| {
                 matches!(symbol.class, Class::Variable | Class::Array | Class::Const)
             }),

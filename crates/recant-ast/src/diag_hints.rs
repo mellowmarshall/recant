@@ -169,6 +169,26 @@ impl Code {
             Code::TraitMismatch => {
                 "match the trait item's parameter count, borrow modes, secrecy, types, return type, and `needs`/`fails` effects"
             }
+            Code::SpatialEditionRequired => "declare edition \"2028\" at the start of the module",
+            Code::UnknownRegion => "declare both endpoint regions and check their spelling",
+            Code::InvalidChannelSpec => {
+                "choose distinct regions, a supported architecture and link, and a positive capacity that fits in memory"
+            }
+            Code::ChannelEndpointAliasing => {
+                "send from one procedure in the source region and receive or commit from one procedure in the destination"
+            }
+            Code::CrossRegionAccess => {
+                "move the operation into the owning region and transfer data through a channel"
+            }
+            Code::ChannelOwnershipViolation => {
+                "transfer a live, public, exclusively owned place outside a with setup and receive into zero"
+            }
+            Code::ChannelImbalance => {
+                "order sends before receives and drain every channel without exceeding its capacity"
+            }
+            Code::ChannelHorizonRequired => {
+                "declare needs(Horizon) on the procedure that commits the channel"
+            }
             Code::DuplicateTraitImpl => {
                 "keep at most one `impl Trait for Type` for each concrete type and remove overlapping generic trait implementations"
             }

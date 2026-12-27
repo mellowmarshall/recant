@@ -39,8 +39,13 @@ fn printable_slots(p: &Program, text: String) -> String {
     let private = p
         .vars
         .iter()
-        .chain(p.procs.iter().map(|proc| &proc.name))
-        .filter(|name| name.text.contains('$'));
+        .filter(|name| name.text.contains('$') || name.text.contains("::"))
+        .chain(
+            p.procs
+                .iter()
+                .map(|proc| &proc.name)
+                .filter(|name| name.text.contains('$')),
+        );
     if private.clone().next().is_none() {
         return text;
     }

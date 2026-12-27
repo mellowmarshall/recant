@@ -1,0 +1,36 @@
+edition "2028"
+
+region StageA at s2lal {
+    even: q16
+    odd: q16
+    sum: q16
+    difference: q16
+
+    fn butterfly() {
+        sum += even
+        sum += odd
+        difference += even
+        difference -= odd
+        send spectrum, sum
+        send spectrum, difference
+    }
+}
+
+channel spectrum: Stream<q16, 2> from StageA to StageB via wdm
+
+region StageB at optical {
+    dc: q16
+    nyquist: q16
+
+    fn collect() {
+        recv spectrum, dc
+        recv spectrum, nyquist
+    }
+}
+
+fn main() {
+    cant StageA::butterfly()
+    cant StageB::collect()
+}
+
+// run: [131072, 65536, 0, 0, 0, 0, 0, 0, 0] m [0, 0] -> [131072, 65536, 0, 0, 196608, 65536, 0, 0, 0] m [0, 0] with fuel 32

@@ -441,4 +441,4 @@ const fn row(code: Code, kind: Kind, number: u16, name: &'static str, meaning: &
     CodeInfo { code, kind, number, name, meaning, rule }
 }
 
-const _: () = assert!(TABLE.len() == Code::DuplicateTraitImpl as usize + 1);
+const _: () = assert!(TABLE.len() == Code::ChannelHorizonRequired as usize + 1);

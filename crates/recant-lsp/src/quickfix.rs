@@ -76,8 +76,7 @@ pub(crate) fn actions(doc: &Analysis, params: &Json, (start, end): (Position, Po
         }
         let limit = match report.code {
             Some(
-                Code::UnknownEdition
-                | Code::Undeclared
+                Code::Undeclared
                 | Code::UnknownProcedure
                 | Code::UnknownTrait
                 | Code::UnknownStruct
@@ -176,7 +175,6 @@ fn editions(doc: &Analysis, report: &Report) -> Vec<(String, Span, String)> {
     }
     recant_syntax::edition::EDITIONS
         .iter()
-        .rev()
         .filter(|edition| recant_syntax::edition::is_supported(edition.name))
         .map(|edition| {
             let name = edition.name;
@@ -267,9 +265,12 @@ fn valid(doc: &Analysis, report: &Report, span: Span, replacement: &str) -> bool
     if report.code == Some(Code::UnknownEdition)
         || (report.code == Some(Code::Syntax) && !recant_syntax::edition::is_modern(&root.tokens))
     {
-        return !after
-            .iter()
-            .any(|d| matches!(d.code, Some(Code::Syntax | Code::UnknownEdition)));
+        return !after.iter().any(|d| {
+            matches!(
+                d.code,
+                Some(Code::Syntax | Code::UnknownEdition | Code::SpatialEditionRequired)
+            )
+        });
     }
     if after_stage > doc.stage {
         let edited = Span::new(span.start, span.start + replacement.len());

@@ -20,7 +20,7 @@ fn l12_is_enforced_and_every_law_has_an_implementation() {
         LAWS.iter()
             .filter(|law| law.status == Status::Enforced)
             .count(),
-        7
+        8
     );
     assert_eq!(
         LAWS.iter()
@@ -60,7 +60,7 @@ fn unsupported_editions_point_to_the_literal_and_list_the_supported_editions() {
         };
         assert_eq!(diagnostic.code, Code::UnknownEdition);
         assert_eq!(diagnostic.span, Span::new(start, start + literal.len()));
-        assert_eq!(diagnostic.expected, ["2026", "2027"]);
+        assert_eq!(diagnostic.expected, ["2026", "2027", "2028"]);
     }
 
     for future in [
@@ -73,7 +73,7 @@ fn unsupported_editions_point_to_the_literal_and_list_the_supported_editions() {
         };
         assert_eq!(diagnostic.code, Code::UnknownEdition);
         assert_eq!(diagnostic.span, Span::new(8, 14));
-        assert_eq!(diagnostic.expected, ["2026", "2027"]);
+        assert_eq!(diagnostic.expected, ["2026", "2027", "2028"]);
     }
 }
 
@@ -178,7 +178,7 @@ fn each_imported_module_validates_its_own_edition() {
                 panic!("{diagnostics:?}");
             };
             assert_eq!(diagnostic.code, Code::UnknownEdition);
-            assert_eq!(diagnostic.expected, ["2026", "2027"]);
+            assert_eq!(diagnostic.expected, ["2026", "2027", "2028"]);
             assert_eq!(
                 &root[diagnostic.span.start..diagnostic.span.end],
                 "import \"lib.rc\""

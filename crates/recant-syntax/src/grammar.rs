@@ -392,6 +392,20 @@ pub enum Rule {
     ModernProgram,
     /// `modern item`
     ModernItem,
+    /// `region definition`
+    RegionDefinition,
+    /// `architecture`
+    Architecture,
+    /// `two phase architecture`
+    TwoPhaseArchitecture,
+    /// `stream type`
+    StreamType,
+    /// `region state`
+    RegionState,
+    /// `channel declaration`
+    ChannelDeclaration,
+    /// `channel statement`
+    ChannelStatement,
     /// `law definition`
     LawDefinition,
     /// `proof definition`
@@ -734,7 +748,7 @@ pub enum Rule {
 
 impl Rule {
     /// Every production, in the order of the grammar file.
-    pub const ALL: [Rule; 361] = [
+    pub const ALL: [Rule; 368] = [
         Rule::Program,
         Rule::ModuleHeader,
         Rule::EditionDeclaration,
@@ -927,6 +941,13 @@ impl Rule {
         Rule::RightParenthesis,
         Rule::ModernProgram,
         Rule::ModernItem,
+        Rule::RegionDefinition,
+        Rule::Architecture,
+        Rule::TwoPhaseArchitecture,
+        Rule::StreamType,
+        Rule::RegionState,
+        Rule::ChannelDeclaration,
+        Rule::ChannelStatement,
         Rule::LawDefinition,
         Rule::ProofDefinition,
         Rule::ImplBlock,
@@ -1293,6 +1314,13 @@ impl Rule {
             Rule::RightParenthesis => "right parenthesis",
             Rule::ModernProgram => "modern program",
             Rule::ModernItem => "modern item",
+            Rule::RegionDefinition => "region definition",
+            Rule::Architecture => "architecture",
+            Rule::TwoPhaseArchitecture => "two phase architecture",
+            Rule::StreamType => "stream type",
+            Rule::RegionState => "region state",
+            Rule::ChannelDeclaration => "channel declaration",
+            Rule::ChannelStatement => "channel statement",
             Rule::LawDefinition => "law definition",
             Rule::ProofDefinition => "proof definition",
             Rule::ImplBlock => "impl block",
@@ -1660,6 +1688,13 @@ impl Rule {
             Rule::RightParenthesis => &BODY_RIGHT_PARENTHESIS,
             Rule::ModernProgram => &BODY_MODERN_PROGRAM,
             Rule::ModernItem => &BODY_MODERN_ITEM,
+            Rule::RegionDefinition => &BODY_REGION_DEFINITION,
+            Rule::Architecture => &BODY_ARCHITECTURE,
+            Rule::TwoPhaseArchitecture => &BODY_TWO_PHASE_ARCHITECTURE,
+            Rule::StreamType => &BODY_STREAM_TYPE,
+            Rule::RegionState => &BODY_REGION_STATE,
+            Rule::ChannelDeclaration => &BODY_CHANNEL_DECLARATION,
+            Rule::ChannelStatement => &BODY_CHANNEL_STATEMENT,
             Rule::LawDefinition => &BODY_LAW_DEFINITION,
             Rule::ProofDefinition => &BODY_PROOF_DEFINITION,
             Rule::ImplBlock => &BODY_IMPL_BLOCK,
@@ -1912,6 +1947,8 @@ impl Rule {
             Rule::LaneSmulhi => Some("smulhi64"),
             Rule::LeftParenthesis => Some("("),
             Rule::RightParenthesis => Some(")"),
+            Rule::TwoPhaseArchitecture => Some("2lal"),
+            Rule::StreamType => Some("Stream"),
             Rule::MultiplyAssign => Some("*="),
             Rule::DivideAssign => Some("/="),
             Rule::RemainderAssign => Some("%="),
@@ -2125,7 +2162,14 @@ static BODY_BYTE_LENGTH: Node = Node::Seq(&[Node::Term("len"), Node::Ref(Rule::L
 static BODY_LEFT_PARENTHESIS: Node = Node::Term("(");
 static BODY_RIGHT_PARENTHESIS: Node = Node::Term(")");
 static BODY_MODERN_PROGRAM: Node = Node::Seq(&[Node::Ref(Rule::ModernModuleHeader), Node::Ref(Rule::ModernItem), Node::Rep(&Node::Ref(Rule::ModernItem))]);
-static BODY_MODERN_ITEM: Node = Node::Alt(&[Node::Ref(Rule::TraitDefinition), Node::Ref(Rule::ImplBlock), Node::Ref(Rule::LawDefinition), Node::Ref(Rule::ProofDefinition), Node::Ref(Rule::ModernProcedure)]);
+static BODY_MODERN_ITEM: Node = Node::Alt(&[Node::Ref(Rule::RegionDefinition), Node::Ref(Rule::ChannelDeclaration), Node::Ref(Rule::TraitDefinition), Node::Ref(Rule::ImplBlock), Node::Ref(Rule::LawDefinition), Node::Ref(Rule::ProofDefinition), Node::Ref(Rule::ModernProcedure)]);
+static BODY_REGION_DEFINITION: Node = Node::Seq(&[Node::Special(Special::SpatialEdition), Node::Term("region"), Node::Ref(Rule::Identifier), Node::Opt(&Node::Seq(&[Node::Term("at"), Node::Ref(Rule::Architecture)])), Node::Ref(Rule::LeftBrace), Node::Rep(&Node::Alt(&[Node::Ref(Rule::RegionState), Node::Ref(Rule::ModernProcedure)])), Node::Ref(Rule::RightBrace), Node::Rep(&Node::Ref(Rule::Semicolon))]);
+static BODY_ARCHITECTURE: Node = Node::Alt(&[Node::Ref(Rule::TwoPhaseArchitecture), Node::Ref(Rule::Identifier)]);
+static BODY_TWO_PHASE_ARCHITECTURE: Node = Node::Term("2lal");
+static BODY_STREAM_TYPE: Node = Node::Term("Stream");
+static BODY_REGION_STATE: Node = Node::Seq(&[Node::Alt(&[Node::Ref(Rule::ModernTypedDeclaration), Node::Ref(Rule::ArrayDeclaration), Node::Ref(Rule::VariableDeclaration)]), Node::Rep(&Node::Ref(Rule::Semicolon))]);
+static BODY_CHANNEL_DECLARATION: Node = Node::Seq(&[Node::Special(Special::SpatialEdition), Node::Term("channel"), Node::Ref(Rule::Identifier), Node::Ref(Rule::Colon), Node::Ref(Rule::StreamType), Node::Ref(Rule::Less), Node::Ref(Rule::ScalarType), Node::Ref(Rule::Comma), Node::Ref(Rule::ConstWord), Node::Ref(Rule::Greater), Node::Term("from"), Node::Ref(Rule::Identifier), Node::Term("to"), Node::Ref(Rule::Identifier), Node::Opt(&Node::Seq(&[Node::Term("via"), Node::Ref(Rule::Identifier)])), Node::Rep(&Node::Ref(Rule::Semicolon))]);
+static BODY_CHANNEL_STATEMENT: Node = Node::Seq(&[Node::Special(Special::SpatialEdition), Node::Alt(&[Node::Seq(&[Node::Alt(&[Node::Term("send"), Node::Term("recv")]), Node::Ref(Rule::Identifier), Node::Ref(Rule::Comma), Node::Alt(&[Node::Ref(Rule::ArrayElement), Node::Ref(Rule::Place)])]), Node::Seq(&[Node::Term("commit"), Node::Ref(Rule::Identifier)])])]);
 static BODY_LAW_DEFINITION: Node = Node::Seq(&[Node::Rep(&Node::Ref(Rule::Attribute)), Node::Opt(&Node::Ref(Rule::Visibility)), Node::Term("law"), Node::Ref(Rule::Identifier), Node::Opt(&Node::Ref(Rule::ConstParameters)), Node::Ref(Rule::ModernParameterList), Node::Rep(&Node::Alt(&[Node::Ref(Rule::EffectClause), Node::Ref(Rule::ContractClause)])), Node::Ref(Rule::ModernBlock)]);
 static BODY_PROOF_DEFINITION: Node = Node::Seq(&[Node::Rep(&Node::Ref(Rule::Attribute)), Node::Opt(&Node::Ref(Rule::Visibility)), Node::Term("proof"), Node::Ref(Rule::Identifier), Node::Term("for"), Node::Ref(Rule::QualifiedName), Node::Opt(&Node::Ref(Rule::ConstParameters)), Node::Ref(Rule::ModernParameterList), Node::Rep(&Node::Alt(&[Node::Ref(Rule::EffectClause), Node::Ref(Rule::ContractClause)])), Node::Ref(Rule::ModernBlock)]);
 static BODY_IMPL_BLOCK: Node = Node::Seq(&[Node::Term("impl"), Node::Opt(&Node::Ref(Rule::ConstParameters)), Node::Alt(&[Node::Seq(&[Node::Ref(Rule::ImplTraitHeader), Node::Ref(Rule::ModernType)]), Node::Seq(&[Node::Ref(Rule::QualifiedName), Node::Opt(&Node::Ref(Rule::TypeConstArguments))])]), Node::Ref(Rule::LeftBrace), Node::Rep(&Node::Seq(&[Node::Ref(Rule::ImplItem), Node::Rep(&Node::Ref(Rule::Semicolon))])), Node::Ref(Rule::RightBrace)]);
@@ -2202,7 +2246,7 @@ static BODY_CONST_POSTFIX_SUFFIX: Node = Node::Seq(&[Node::Special(Special::Mode
 static BODY_CONST_COMPREHENSION: Node = Node::Seq(&[Node::Ref(Rule::ConstArrayValue), Node::Term("for"), Node::Ref(Rule::ConstBindingPattern), Node::Term("in"), Node::Ref(Rule::ConstIterable)]);
 static BODY_VISIBILITY: Node = Node::Term("pub");
 static BODY_EFFECT_CLAUSE: Node = Node::Alt(&[Node::Ref(Rule::NeedsClause), Node::Ref(Rule::FailsClause)]);
-static BODY_NEEDS_CLAUSE: Node = Node::Seq(&[Node::Term("needs"), Node::Ref(Rule::LeftBracket), Node::Opt(&Node::Ref(Rule::EffectList)), Node::Ref(Rule::RightBracket)]);
+static BODY_NEEDS_CLAUSE: Node = Node::Seq(&[Node::Term("needs"), Node::Alt(&[Node::Seq(&[Node::Ref(Rule::LeftBracket), Node::Opt(&Node::Ref(Rule::EffectList)), Node::Ref(Rule::RightBracket)]), Node::Seq(&[Node::Special(Special::SpatialEdition), Node::Ref(Rule::LeftParenthesis), Node::Opt(&Node::Ref(Rule::EffectList)), Node::Ref(Rule::RightParenthesis)])])]);
 static BODY_FAILS_CLAUSE: Node = Node::Seq(&[Node::Term("fails"), Node::Ref(Rule::LeftBracket), Node::Opt(&Node::Ref(Rule::EffectList)), Node::Ref(Rule::RightBracket)]);
 static BODY_EFFECT_LIST: Node = Node::Seq(&[Node::Ref(Rule::Identifier), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Comma), Node::Ref(Rule::Identifier)])), Node::Opt(&Node::Ref(Rule::Comma))]);
 static BODY_MODERN_TYPED_DECLARATION: Node = Node::Seq(&[Node::Opt(&Node::Ref(Rule::SecretQualifier)), Node::Ref(Rule::Identifier), Node::Ref(Rule::Colon), Node::Ref(Rule::ModernType)]);
@@ -2231,7 +2275,7 @@ static BODY_RECEIVER_PARAMETER: Node = Node::Seq(&[Node::Opt(&Node::Ref(Rule::Se
 static BODY_MODERN_PARAMETER: Node = Node::Alt(&[Node::Ref(Rule::ReceiverParameter), Node::Seq(&[Node::Opt(&Node::Ref(Rule::SecretQualifier)), Node::Ref(Rule::Identifier), Node::Ref(Rule::Colon), Node::Opt(&Node::Seq(&[Node::Ref(Rule::And), Node::Opt(&Node::Ref(Rule::MutableQualifier))])), Node::Alt(&[Node::Ref(Rule::ModernSliceType), Node::Ref(Rule::ModernType)])]), Node::Ref(Rule::Parameter)]);
 static BODY_MODERN_SLICE_TYPE: Node = Node::Seq(&[Node::Ref(Rule::LeftBracket), Node::Ref(Rule::ModernScalarType), Node::Ref(Rule::RightBracket)]);
 static BODY_MODERN_BLOCK: Node = Node::Seq(&[Node::Ref(Rule::LeftBrace), Node::Opt(&Node::Seq(&[Node::Ref(Rule::ModernStatement), Node::Rep(&Node::Seq(&[Node::Ref(Rule::ModernBoundary), Node::Ref(Rule::ModernStatement)])), Node::Rep(&Node::Ref(Rule::Semicolon))])), Node::Ref(Rule::RightBrace)]);
-static BODY_MODERN_STATEMENT: Node = Node::Alt(&[Node::Ref(Rule::RetagStatement), Node::Ref(Rule::SwapStatement), Node::Ref(Rule::LaneRotateStatement), Node::Ref(Rule::SwapLanesStatement), Node::Ref(Rule::IndexedSwap), Node::Ref(Rule::SkipStatement), Node::Ref(Rule::MemoryExchange), Node::Ref(Rule::MemoryXor), Node::Ref(Rule::ArrayExchange), Node::Ref(Rule::ArrayXor), Node::Ref(Rule::ArrayUpdate), Node::Ref(Rule::Update), Node::Ref(Rule::Swap), Node::Ref(Rule::ParkStatement), Node::Ref(Rule::WakeStatement), Node::Ref(Rule::BurnStatement), Node::Ref(Rule::InExchStatement), Node::Ref(Rule::InEndStatement), Node::Ref(Rule::OutCommitStatement), Node::Ref(Rule::AssertStatement), Node::Ref(Rule::ModernIf), Node::Ref(Rule::ModernMatch), Node::Ref(Rule::ModernCall), Node::Ref(Rule::ModernUncall), Node::Ref(Rule::ModernLoop), Node::Ref(Rule::ModernLocal), Node::Ref(Rule::ModernFor), Node::Ref(Rule::ModernWith), Node::Ref(Rule::ModernLet)]);
+static BODY_MODERN_STATEMENT: Node = Node::Alt(&[Node::Ref(Rule::ChannelStatement), Node::Ref(Rule::RetagStatement), Node::Ref(Rule::SwapStatement), Node::Ref(Rule::LaneRotateStatement), Node::Ref(Rule::SwapLanesStatement), Node::Ref(Rule::IndexedSwap), Node::Ref(Rule::SkipStatement), Node::Ref(Rule::MemoryExchange), Node::Ref(Rule::MemoryXor), Node::Ref(Rule::ArrayExchange), Node::Ref(Rule::ArrayXor), Node::Ref(Rule::ArrayUpdate), Node::Ref(Rule::Update), Node::Ref(Rule::Swap), Node::Ref(Rule::ParkStatement), Node::Ref(Rule::WakeStatement), Node::Ref(Rule::BurnStatement), Node::Ref(Rule::InExchStatement), Node::Ref(Rule::InEndStatement), Node::Ref(Rule::OutCommitStatement), Node::Ref(Rule::AssertStatement), Node::Ref(Rule::ModernIf), Node::Ref(Rule::ModernMatch), Node::Ref(Rule::ModernCall), Node::Ref(Rule::ModernUncall), Node::Ref(Rule::ModernLoop), Node::Ref(Rule::ModernLocal), Node::Ref(Rule::ModernFor), Node::Ref(Rule::ModernWith), Node::Ref(Rule::ModernLet)]);
 static BODY_SWAP_STATEMENT: Node = Node::Seq(&[Node::Term("swap"), Node::Ref(Rule::LeftParenthesis), Node::Alt(&[Node::Ref(Rule::ArrayElement), Node::Ref(Rule::Place)]), Node::Ref(Rule::Comma), Node::Alt(&[Node::Ref(Rule::ArrayElement), Node::Ref(Rule::Place)]), Node::Ref(Rule::RightParenthesis)]);
 static BODY_LANE_ROTATE_STATEMENT: Node = Node::Seq(&[Node::Alt(&[Node::Ref(Rule::LaneRotateLeft), Node::Ref(Rule::LaneRotateRight)]), Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Place), Node::Ref(Rule::Comma), Node::Ref(Rule::Expression), Node::Ref(Rule::RightParenthesis)]);
 static BODY_LANE_ROTATE_LEFT: Node = Node::Term("rotl_lanes");
@@ -2297,7 +2341,7 @@ static BODY_SCALAR_LIMIT: Node = Node::Seq(&[Node::Special(Special::ModernEditio
 static BODY_STEP_KEYWORD: Node = Node::Term("step_by");
 
 /// The terminals of the syntactic productions, longest first.
-pub static TERMINALS: [&str; 150] = [
+pub static TERMINALS: [&str; 159] = [
     "declassify",
     "out_commit",
     "rotl_lanes",
@@ -2310,15 +2354,19 @@ pub static TERMINALS: [&str; 150] = [
     "requires",
     "smulhi64",
     "umulhi64",
+    "channel",
     "delocal",
     "edition",
     "ensures",
     "in_exch",
     "step_by",
+    "Stream",
     "assert",
+    "commit",
     "import",
     "in_end",
     "recant",
+    "region",
     "return",
     "sdiv64",
     "secret",
@@ -2344,6 +2392,7 @@ pub static TERMINALS: [&str; 150] = [
     "until",
     "wakez",
     "while",
+    "2lal",
     "bool",
     "burn",
     "call",
@@ -2355,7 +2404,9 @@ pub static TERMINALS: [&str; 150] = [
     "loop",
     "park",
     "qmul",
+    "recv",
     "self",
+    "send",
     "simd",
     "skip",
     "swap",
@@ -2389,6 +2440,7 @@ pub static TERMINALS: [&str; 150] = [
     "u16",
     "u32",
     "u64",
+    "via",
     "!=",
     "%$",
     "%=",
@@ -2413,6 +2465,7 @@ pub static TERMINALS: [&str; 150] = [
     ">>",
     "^=",
     "as",
+    "at",
     "do",
     "fi",
     "fn",
@@ -2531,6 +2584,9 @@ pub const SIGNED_DIVIDE: &str = "/$";
 /// The terminal `/=`.
 pub const DIVIDE_ASSIGN: &str = "/=";
 
+/// The terminal `2lal`.
+pub const TWO_PHASE_ARCHITECTURE: &str = "2lal";
+
 /// The terminal `:`.
 pub const COLON: &str = ":";
 
@@ -2591,6 +2647,9 @@ pub const ARITHMETIC_SHIFT_RIGHT: &str = ">>$";
 /// The terminal `>>=`.
 pub const SHIFT_RIGHT_ASSIGN: &str = ">>=";
 
+/// The terminal `Stream`.
+pub const STREAM_TYPE: &str = "Stream";
+
 /// The terminal `[`.
 pub const LEFT_BRACKET: &str = "[";
 
@@ -2612,6 +2671,9 @@ pub const KW_AS: &str = "as";
 /// The terminal `assert`.
 pub const KW_ASSERT: &str = "assert";
 
+/// The terminal `at`.
+pub const KW_AT: &str = "at";
+
 /// The terminal `bool`.
 pub const TYPE_BOOL: &str = "bool";
 
@@ -2626,6 +2688,12 @@ pub const KW_CALL: &str = "call";
 
 /// The terminal `cant`.
 pub const KW_CANT: &str = "cant";
+
+/// The terminal `channel`.
+pub const KW_CHANNEL: &str = "channel";
+
+/// The terminal `commit`.
+pub const KW_COMMIT: &str = "commit";
 
 /// The terminal `const`.
 pub const KW_CONST: &str = "const";
@@ -2768,6 +2836,12 @@ pub const KW_QMUL: &str = "qmul";
 /// The terminal `recant`.
 pub const KW_RECANT: &str = "recant";
 
+/// The terminal `recv`.
+pub const KW_RECV: &str = "recv";
+
+/// The terminal `region`.
+pub const KW_REGION: &str = "region";
+
 /// The terminal `requires`.
 pub const KW_REQUIRES: &str = "requires";
 
@@ -2803,6 +2877,9 @@ pub const SECRET_QUALIFIER: &str = "secret";
 
 /// The terminal `self`.
 pub const KW_SELF: &str = "self";
+
+/// The terminal `send`.
+pub const KW_SEND: &str = "send";
 
 /// The terminal `simd`.
 pub const KW_SIMD: &str = "simd";
@@ -2869,6 +2946,9 @@ pub const KW_UNTIL: &str = "until";
 
 /// The terminal `urem64`.
 pub const LANE_UREM: &str = "urem64";
+
+/// The terminal `via`.
+pub const KW_VIA: &str = "via";
 
 /// The terminal `wake`.
 pub const WAKE: &str = "wake";

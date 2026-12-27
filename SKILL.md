@@ -189,6 +189,7 @@ recant debug FILE.rc --rpc
 | effect | `R-EFF-*` | 3 | `R-EFF-001` (`undeclared-capability`), `R-EFF-002` (`undeclared-trap`), `R-EFF-003` (`unknown-effect`) |
 | generic | `R-GEN-*` | 3 | `R-GEN-001` (`generic-arity`), `R-GEN-002` (`generic-recursion`), `R-GEN-003` (`generic-bound`) |
 | trait | `R-TRT-*` | 4 | `R-TRT-001` (`unknown-trait`), `R-TRT-002` (`missing-trait-item`), `R-TRT-003` (`trait-mismatch`), `R-TRT-004` (`duplicate-trait-impl`) |
+| spatial | `R-SPT-*` | 8 | `R-SPT-001` (`spatial-edition-required`), `R-SPT-002` (`unknown-region`), `R-SPT-003` (`invalid-channel-spec`), `R-SPT-004` (`channel-endpoint-aliasing`), `R-SPT-005` (`cross-region-access`), `R-SPT-006` (`channel-ownership-violation`), `R-SPT-007` (`channel-imbalance`), `R-SPT-008` (`channel-horizon-required`) |
 
 ## Lint Rules
 
@@ -237,7 +238,8 @@ recant debug FILE.rc --rpc
 | `L9` | partial | Hardware fidelity | `R-LEX-002` | words are 32-bit and modular as on PISA-T, with no floating point; the backend certificates prove compiled programs against the R-MIR and recant-emu runs PISA-T bit for bit, but not every program's build is certified |
 | `L10` | partial | Termination and bounded resources | `R-WF-009`, `R-WF-010`, `R-WF-013`, `R-NRG-002`, `R-GEN-002` | a `for` loop has constant bounds and owns its index, a procedure with a fixed-size array parameter does not recurse, a recursion stops when its frames pass 64 words, the cost inference names every loop with no proven bound, and a contract proof shows its run ends within its fuel; a `from` loop with `invariant` and `decreases` clauses is proved to end for every input (its measure falls on each return, so at most 2^32 returns) by `recant check --prove`; an unannotated `from` loop's termination is not proved, and a run is bounded by fuel |
 | `L11` | partial | Semantic preservation | - | the lowering, backend, rewrite, lift, cgen, and netlist certificates are proved by the pinned Z3 (core proofs recorded in certs.lock), and `--opt-pebble`/`--opt-park`/`--opt-sched` certify rewrites live with Z3; edition-2027 elaboration does not emit certificates yet |
-| `L12` | enforced | Edition stability | `R-EDT-001` | each module may declare edition "2026" or "2027" and defaults to "2026" when omitted; an unsupported edition is rejected with R-EDT-001; diagnostic codes are permanent and their numbers are never reused |
+| `L12` | enforced | Edition stability | `R-EDT-001` | each module may declare edition "2026", "2027", or "2028" and defaults to "2026" when omitted; an unsupported edition is rejected with R-EDT-001; diagnostic codes are permanent and their numbers are never reused |
+| `L13` | enforced | Spatial & channel linearity | `R-SPT-001`, `R-SPT-002`, `R-SPT-003`, `R-SPT-004`, `R-SPT-005`, `R-SPT-006`, `R-SPT-007`, `R-SPT-008` | edition 2028 regions own their state and communicate through typed bounded channels with one producer and one consumer. Transfers move public words exclusively, the schedule respects capacity and drains every channel, and commit requires an explicit Horizon capability |
 
 ## Standard Library Index (81 Modules)
 

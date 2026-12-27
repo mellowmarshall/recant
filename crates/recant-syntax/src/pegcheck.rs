@@ -62,12 +62,16 @@ fn nullable(prods: &[Production]) -> BTreeSet<String> {
     }
 }
 
+fn predicate(name: &str) -> bool {
+    matches!(name, "line boundary" | "modern edition" | "spatial edition")
+}
+
 fn empty(e: &Expr, set: &BTreeSet<String>) -> bool {
     match e {
         Expr::Seq(xs) => xs.iter().all(|x| empty(x, set)),
         Expr::Alt(xs) => xs.iter().any(|x| empty(x, set)),
         Expr::Opt(_) | Expr::Rep(_) => true,
-        Expr::Special(s) => matches!(s.as_str(), "line boundary" | "modern edition"),
+        Expr::Special(s) => predicate(s),
         Expr::Term(_) => false,
         Expr::Ref(n) => set.contains(n),
         Expr::Except(a, _) => empty(a, set),
@@ -174,10 +178,10 @@ fn specials(e: &Expr, lex: bool, except_right: bool) -> Result<(), String> {
         Expr::Special(s) if s == "keyword" && !(lex && except_right) => Err(String::from(
             "? keyword ? stands only on the right of \"-\" in a lexical production",
         )),
-        Expr::Special(s) if matches!(s.as_str(), "line boundary" | "modern edition") && lex => Err(
-            String::from("? line boundary ? stands only in a syntactic production"),
-        ),
-        Expr::Special(s) if matches!(s.as_str(), "line boundary" | "modern edition") => Ok(()),
+        Expr::Special(s) if predicate(s) && lex => {
+            Err(format!("? {s} ? stands only in a syntactic production"))
+        }
+        Expr::Special(s) if predicate(s) => Ok(()),
         Expr::Special(s) if !lex => Err(format!(
             "? {s} ? stands only in a lexical production (the syntactic level reads tokens)"
         )),

@@ -1,9 +1,7 @@
-//! The built-in laws L1 to L12 (issue #56): [`LAWS`] is the one table of
-//! them. Each law says how far it is enforced today, by which passes, and
-//! which codes of [`recant_ast::diag::CODES`] report a break of it. spec/lang/laws.json
-//! is [`laws_json`] (`recant-codes --laws`, run by `scripts/generate/all.sh`),
-//! `recant laws` prints it, and each diagnostic's JSON names its laws
-//! ([`laws_of`]).
+#![doc = "The built-in laws L1 to L13 and their diagnostics."]
+#![doc = "Each entry in [`LAWS`] records its enforcement status, passes and codes from"]
+#![doc = "[`recant_ast::diag::CODES`]. [`laws_json`] supplies the generated law table"]
+#![doc = "and [`laws_of`] supplies the law identifiers in each diagnostic."]
 
 use crate::render::string;
 use recant_ast::diag::Code;
@@ -33,7 +31,7 @@ impl Status {
 /// One law.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Law {
-    /// `L1` .. `L12`.
+    /// `L1` .. `L13`.
     pub id: &'static str,
     /// Its name.
     pub name: &'static str,
@@ -57,6 +55,8 @@ pub const BY_GENERICS: &str = "recant_syntax::type_generics";
 pub const BY_TRAITS: &str = "recant_syntax::traits";
 #[doc = "The module edition check (R-EDT)."]
 pub const BY_EDITION: &str = "recant_syntax::edition";
+/// The spatial ownership and schedule check.
+pub const BY_SPATIAL: &str = "recant_syntax::spatial";
 /// The park-flag check on R-MIR (`R-CHG`).
 pub const BY_PARK: &str = "recant_mir::park";
 /// The worst-case event counts (`R-NRG`).
@@ -228,9 +228,26 @@ pub const LAWS: &[Law] = &[
         id: "L12",
         name: "Edition stability",
         status: Status::Enforced,
-        summary: "each module may declare edition \"2026\" or \"2027\" and defaults to \"2026\" when omitted; an unsupported edition is rejected with R-EDT-001; diagnostic codes are permanent and their numbers are never reused",
+        summary: "each module may declare edition \"2026\", \"2027\", or \"2028\" and defaults to \"2026\" when omitted; an unsupported edition is rejected with R-EDT-001; diagnostic codes are permanent and their numbers are never reused",
         enforced_by: &[BY_EDITION],
         codes: &[Code::UnknownEdition],
+    },
+    Law {
+        id: "L13",
+        name: "Spatial & channel linearity",
+        status: Status::Enforced,
+        summary: "edition 2028 regions own their state and communicate through typed bounded channels with one producer and one consumer. Transfers move public words exclusively, the schedule respects capacity and drains every channel, and commit requires an explicit Horizon capability",
+        enforced_by: &[BY_SPATIAL],
+        codes: &[
+            Code::SpatialEditionRequired,
+            Code::UnknownRegion,
+            Code::InvalidChannelSpec,
+            Code::ChannelEndpointAliasing,
+            Code::CrossRegionAccess,
+            Code::ChannelOwnershipViolation,
+            Code::ChannelImbalance,
+            Code::ChannelHorizonRequired,
+        ],
     },
 ];
 

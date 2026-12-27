@@ -1,0 +1,19 @@
+edition "2028"
+
+region Source {
+    value: u32
+    fn emit() { send output, value }
+}
+
+region Port at native {
+    fn flush() needs(Horizon) { commit output }
+}
+
+channel output: Stream<u32, 2> from Source to Port
+
+fn main() needs(Horizon) {
+    cant Source::emit()
+    cant Port::flush()
+}
+
+// run: [37, 0, 0, 0, 0, 0] m [0, 0, 0] -> [0, 1, 1, 0, 1, 0] m [0, 0, 37] out [37] with fuel 32 with horizon

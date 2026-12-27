@@ -11,13 +11,10 @@
 //! longest-token rule, literal radixes, statement roles, left grouping, the
 //! depth limit) are in the code; spec/lang/README.md lists them.
 //!
-//! A syntax error does not stop the parse: it recovers at statement and
-//! procedure boundaries and reports every independent error
-//! (`engine/recover.rs`). Every token and AST node has a byte [`recant_ast::span`];
-//! every diagnostic has a stable code from the one table
-//! [`recant_ast::diag::CODES`], with a fix hint, and [`render`] writes diagnostics for
-//! people and as JSON. [`laws`] is the table of the built-in laws L1 to L12
-//! and the codes that report a break of each.
+#![doc = "The parser recovers at statement and procedure boundaries to report independent errors."]
+#![doc = "Every token and AST node has a byte [`recant_ast::span`]. [`recant_ast::diag::CODES`]"]
+#![doc = "assigns stable codes and fix hints. [`render`] formats diagnostics for people and as JSON."]
+#![doc = "[`laws`] maps the built-in laws L1 to L13 to their diagnostic codes."]
 //!
 //! [`recant_ast::check`] is core.bend's static well-formedness `wf` on the named
 //! program, reporting every violation, [`print`](mod@print) writes a program back as source, and [`recant_ast::lower`] writes
@@ -159,6 +156,13 @@ mod signed;
 mod slice_calls;
 mod slice_check;
 mod slice_read;
+pub mod spatial;
+mod spatial_calls;
+mod spatial_check;
+mod spatial_lower;
+mod spatial_moves;
+mod spatial_parse;
+mod spatial_schedule;
 mod specialize;
 mod strided_loops;
 mod strided_range;

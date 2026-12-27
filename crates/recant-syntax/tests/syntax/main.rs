@@ -127,6 +127,7 @@ mod simd_fixed_law_law;
 mod simd_fixed_law_r2;
 mod simd_fixed_law_simd;
 mod spans;
+mod spatial;
 mod structs;
 mod systems_lang;
 mod type_aliases;

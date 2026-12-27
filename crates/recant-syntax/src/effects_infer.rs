@@ -132,7 +132,9 @@ impl CollectCtx<'_> {
                     span,
                     ..
                 } => {
-                    self.cap(Cap::Memory, *span);
+                    if !crate::spatial_lower::channel_storage(&array.text) {
+                        self.cap(Cap::Memory, *span);
+                    }
                     self.expr(index);
                     if let ArrayAccessKind::Update { rhs, .. } = kind {
                         self.expr(rhs);

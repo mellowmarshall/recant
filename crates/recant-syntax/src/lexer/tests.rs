@@ -45,6 +45,8 @@ fn fast_lexer_matches_reference_on_representative_inputs() {
     }
 
     let cases = [
+        "edition \"2028\"\nregion Stage at 2lal {} channel ch: Stream<u32, 2> from Stage to B via wire",
+        "edition \"2027\"\nregion channel Stream via send recv commit at 2lal",
         "",
         " \t\r\n ",
         "x0 x1\nprocedure main\n  x0 += x1; x0 -= 1; x0 ^= 2; x0 rotl= 3; x0 rotr= 4; x0 <=> x1\n",

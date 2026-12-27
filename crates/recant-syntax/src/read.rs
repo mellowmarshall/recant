@@ -174,6 +174,7 @@ impl<'a> Reader<'a> {
         &self,
         n: &Cst,
         file: Option<&FileContext<'_>>,
+        spatial: &crate::spatial::SpatialGraph,
     ) -> Result<Program, Vec<Diagnostic>> {
         let imports = self.import_decls(n).map_err(|d| vec![d])?;
         if !imports.is_empty() {
@@ -192,7 +193,7 @@ impl<'a> Reader<'a> {
                     .collect();
                 return Err(ds);
             };
-            return crate::imports::build_program(self, n, &imports, file);
+            return crate::imports::build_program(self, n, &imports, file, spatial);
         }
         let mut tree = n.clone();
         let mut tokens = self.toks.to_vec();
@@ -208,6 +209,7 @@ impl<'a> Reader<'a> {
         let host = crate::host_layout::capture(file, &tokens, &tree, &initial, &[]);
         crate::method_calls::prepare(&mut tree, &mut tokens, &initial, &mut [])?;
         crate::const_generics::prepare(&mut tree, &mut tokens, &mut initial, &mut [], &mut laws)?;
+        spatial.lower(&mut tree, &mut tokens).map_err(|d| vec![d])?;
         let reader = Reader::with_doc(&tokens, capture_doc, doc_types);
         reader.laws.replace(laws);
         let result = reader.prepared_program(&tree, initial);

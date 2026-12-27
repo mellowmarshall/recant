@@ -4,7 +4,7 @@ use super::{FullDieSpec, IslandProfile, UmRect};
 use crate::island_floorplan::Edge::{East, West};
 use crate::island_floorplan::benchmarks::{self, Benchmark};
 
-fn profile(design: Benchmark, means: &[f64]) -> FullDieSpec {
+pub(crate) fn profile(design: Benchmark, means: &[f64]) -> FullDieSpec {
     let profiles = design
         .islands
         .iter()

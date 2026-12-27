@@ -8,11 +8,19 @@ impl FullDie {
     /// Emit an includable subcircuit library. Node zero of each phase maps
     /// to its input pin. All other nets are scoped by phase and island.
     pub fn spice(&self, schedule: Schedule) -> String {
+        self.clock_spice(schedule, |i| format!("die_{schedule:?}_i{i}"))
+    }
+
+    pub(crate) fn clock_spice(
+        &self,
+        schedule: Schedule,
+        name_for: impl Fn(usize) -> String,
+    ) -> String {
         let mut out = format!(
             "* {CLOCK_TREE_PROVENANCE} analytical sheet resistance and fringe capacitance\n* {schedule:?} distributed RC, ohms and farads, islands in floorplan order\n"
         );
         for (i, clock) in self.clocks.iter().enumerate() {
-            let name = format!("die_{schedule:?}_i{i}");
+            let name = name_for(i);
             let _ = write!(out, ".subckt {name}");
             for p in &clock.phases {
                 let _ = write!(out, " {}", p.name);

@@ -11,7 +11,7 @@ mod report;
 pub mod router;
 pub mod rules;
 pub mod spice;
-mod svg;
+pub(crate) mod svg;
 pub mod types;
 
 use std::collections::BTreeSet;
@@ -192,16 +192,23 @@ fn validate_inputs<'a>(
 /// Route all 4 spatial interconnect classes, extract distributed parasitics,
 /// and enforce independent multi-domain Co-DRC before returning the assembly.
 pub fn route_spatial_links(spec: &SpatialDieSpec) -> Result<SpatialLinkAssembly, SpatialLinkError> {
+    let assembly = route_for_drc(spec)?;
+    check_spatial_co_drc(&assembly)?;
+    Ok(assembly)
+}
+
+/// Let the stack verifier collect spatial and clock witnesses together.
+pub(crate) fn route_for_drc(
+    spec: &SpatialDieSpec,
+) -> Result<SpatialLinkAssembly, SpatialLinkError> {
     validate_spec(spec)?;
     let links = router::route_all(spec)?;
-    let assembly = SpatialLinkAssembly {
+    Ok(SpatialLinkAssembly {
         name: spec.name.clone(),
         rules: spec.rules,
         islands: spec.islands.clone(),
         links,
-    };
-    check_spatial_co_drc(&assembly)?;
-    Ok(assembly)
+    })
 }
 
 #[cfg(test)]

@@ -18,12 +18,20 @@ fn cardinal(d: f64) -> f64 {
     }
 }
 
+fn coordinate(value: f64) -> String {
+    if (value * 100.).round() / 100. == value {
+        fixed(value, 2)
+    } else {
+        value.to_string()
+    }
+}
+
 pub(super) fn polyline_d(points: &[(f64, f64)], radius: f64) -> String {
     let (x0, y0) = points[0];
-    let mut d = format!("M{} {}", fixed(x0, 2), fixed(y0, 2));
+    let mut d = format!("M{} {}", coordinate(x0), coordinate(y0));
     if radius <= 0.0 || points.len() <= 2 {
         for &(x, y) in &points[1..] {
-            let _ = write!(d, " L{} {}", fixed(x, 2), fixed(y, 2));
+            let _ = write!(d, " L{} {}", coordinate(x), coordinate(y));
         }
         return d;
     }
@@ -36,20 +44,132 @@ pub(super) fn polyline_d(points: &[(f64, f64)], radius: f64) -> String {
         let _ = write!(
             d,
             " L{} {} A{} {} 0 0 {sweep} {} {}",
-            fixed(x + radius * u, 2),
-            fixed(y + radius * v, 2),
-            fixed(radius, 2),
-            fixed(radius, 2),
-            fixed(x + radius * s, 2),
-            fixed(y + radius * t, 2),
+            coordinate(x + radius * u),
+            coordinate(y + radius * v),
+            coordinate(radius),
+            coordinate(radius),
+            coordinate(x + radius * s),
+            coordinate(y + radius * t),
         );
     }
     let (xe, ye) = points[points.len() - 1];
-    let _ = write!(d, " L{} {}", fixed(xe, 2), fixed(ye, 2));
+    let _ = write!(d, " L{} {}", coordinate(xe), coordinate(ye));
     d
 }
 
+pub(crate) const LINK_STYLES: &str = r".sync-wire { fill: none; stroke: #1d4ed8; stroke-width: 3 }
+.hybrid-koz { fill: #fef3c7; fill-opacity: .55; stroke: #b45309; stroke-dasharray: 4 3; stroke-width: 1.5 }
+.hybrid-rdl { fill: none; stroke: #b45309; stroke-width: 2 }
+.hybrid-bond { fill: #f59e0b; stroke: #92400e; stroke-width: 1.2 }
+.hybrid-bump { fill: #78350f }
+.serdes-p { fill: none; stroke: #7c3aed; stroke-width: 2 }
+.serdes-n { fill: none; stroke: #a855f7; stroke-width: 2; stroke-dasharray: 4 2 }
+.optical-wdm { fill: none; stroke: #0f766e; stroke-width: 3 }
+.mrr-halo { fill: #be185d; fill-opacity: .09; stroke: #be185d; stroke-dasharray: 3 2; stroke-width: 1.2 }
+.crossing { fill: white; stroke: #0f766e; stroke-width: 2 }";
+
 impl SpatialLinkAssembly {
+    pub(crate) fn draw_links(&self, tier: u8, out: &mut String) {
+        let mut crossings = BTreeSet::new();
+        for link in &self.links {
+            let lname = label(&link.spec.name);
+            match &link.geometry {
+                RoutedGeometry::SyncWire(g) if g.tier == tier => {
+                    let d = polyline_d(&g.points_um, 0.0);
+                    let _ = writeln!(
+                        out,
+                        r#"<path class="sync-wire" d="{d}"><title>{lname} · SyncWire · {} ps</title></path>"#,
+                        fixed(link.parasitics.elmore_ps, 2),
+                    );
+                }
+                RoutedGeometry::HybridBond(g) if tier >= g.tier_low && tier <= g.tier_high => {
+                    if tier == link.spec.src.tier && !g.rdl_points_um.is_empty() {
+                        let d = polyline_d(&g.rdl_points_um, 0.0);
+                        let _ = writeln!(
+                            out,
+                            r#"<path class="hybrid-rdl" d="{d}"><title>{lname} · RDL</title></path>"#
+                        );
+                    }
+                    let k = g.koz_bbox_um;
+                    let a = g.array_bbox_um;
+                    let _ = writeln!(
+                        out,
+                        r#"<rect class="hybrid-koz" x="{}" y="{}" width="{}" height="{}"/>"#,
+                        fixed(k.x0_um, 2),
+                        fixed(k.y0_um, 2),
+                        fixed(k.width_um(), 2),
+                        fixed(k.height_um(), 2),
+                    );
+                    let _ = writeln!(
+                        out,
+                        r#"<rect class="hybrid-bond" x="{}" y="{}" width="{}" height="{}"><title>{lname} · 3D HybridBond T{}-T{}</title></rect>"#,
+                        fixed(a.x0_um, 2),
+                        fixed(a.y0_um, 2),
+                        fixed(a.width_um(), 2),
+                        fixed(a.height_um(), 2),
+                        g.tier_low,
+                        g.tier_high,
+                    );
+                    let bump_r = (0.4 * g.tsv_diameter_um).max(0.8);
+                    for &(bx, by) in &g.bump_centers_um {
+                        let _ = writeln!(
+                            out,
+                            r#"<circle class="hybrid-bump" cx="{}" cy="{}" r="{}"/>"#,
+                            fixed(bx, 2),
+                            fixed(by, 2),
+                            fixed(bump_r, 2),
+                        );
+                    }
+                }
+                RoutedGeometry::SerDes(g) if g.tier == tier => {
+                    for lane in &g.lanes_geom {
+                        let dp = polyline_d(&lane.p_points_um, 0.0);
+                        let dn = polyline_d(&lane.n_points_um, 0.0);
+                        let _ = writeln!(
+                            out,
+                            r#"<path class="serdes-p" d="{dp}"><title>{lname} · SerDes lane {} P</title></path>"#,
+                            lane.lane_index,
+                        );
+                        let _ = writeln!(
+                            out,
+                            r#"<path class="serdes-n" d="{dn}"><title>{lname} · SerDes lane {} N</title></path>"#,
+                            lane.lane_index,
+                        );
+                    }
+                }
+                RoutedGeometry::OpticalWdm(g) if g.tier == tier => {
+                    let d = polyline_d(&g.points_um, g.bend_radius_um);
+                    let _ = writeln!(
+                        out,
+                        r#"<path class="optical-wdm" d="{d}"><title>{lname} · OpticalWdm · {} dB</title></path>"#,
+                        fixed(link.parasitics.insertion_loss_db, 4),
+                    );
+                    for &(mx, my) in &[g.points_um[0], g.points_um[g.points_um.len() - 1]] {
+                        let _ = writeln!(
+                            out,
+                            r#"<circle class="mrr-halo" cx="{}" cy="{}" r="{}"/>"#,
+                            fixed(mx, 2),
+                            fixed(my, 2),
+                            fixed(g.mrr_keepout_um, 2),
+                        );
+                    }
+                    for &(cx, cy) in &g.crossing_points_um {
+                        crossings.insert((cx.to_bits(), cy.to_bits()));
+                    }
+                }
+                _ => {}
+            }
+        }
+        for (x, y) in crossings {
+            let _ = writeln!(
+                out,
+                r#"<circle class="crossing" cx="{}" cy="{}" r="5"/>"#,
+                fixed(f64::from_bits(x), 2),
+                fixed(f64::from_bits(y), 2),
+            );
+        }
+    }
+
     /// Render a standalone valid XML/SVG multi-tier overlay covering all 4 interconnect fabrics.
     pub fn svg(&self) -> String {
         let r = self.rules;
@@ -74,16 +194,7 @@ impl SpatialLinkAssembly {
 text {{ font-family: sans-serif; fill: #142f44 }}
 .die {{ fill: #f8fafc; stroke: #64748b; stroke-width: 2 }}
 .island {{ fill: #e2eef8; stroke: #476c8e; stroke-width: 1.5 }}
-.sync-wire {{ fill: none; stroke: #1d4ed8; stroke-width: 3 }}
-.hybrid-koz {{ fill: #fef3c7; fill-opacity: .55; stroke: #b45309; stroke-dasharray: 4 3; stroke-width: 1.5 }}
-.hybrid-rdl {{ fill: none; stroke: #b45309; stroke-width: 2 }}
-.hybrid-bond {{ fill: #f59e0b; stroke: #92400e; stroke-width: 1.2 }}
-.hybrid-bump {{ fill: #78350f }}
-.serdes-p {{ fill: none; stroke: #7c3aed; stroke-width: 2 }}
-.serdes-n {{ fill: none; stroke: #a855f7; stroke-width: 2; stroke-dasharray: 4 2 }}
-.optical-wdm {{ fill: none; stroke: #0f766e; stroke-width: 3 }}
-.mrr-halo {{ fill: #be185d; fill-opacity: .09; stroke: #be185d; stroke-dasharray: 3 2; stroke-width: 1.2 }}
-.crossing {{ fill: white; stroke: #0f766e; stroke-width: 2 }}
+{LINK_STYLES}
 </style>
 <rect width="100%" height="100%" fill="white"/>
 <text x="40" y="42" font-size="24" font-weight="bold">{title}</text>
@@ -149,104 +260,7 @@ text {{ font-family: sans-serif; fill: #142f44 }}
                     label(&island.name),
                 );
             }
-            let mut crossings = BTreeSet::new();
-            for link in &self.links {
-                let lname = label(&link.spec.name);
-                match &link.geometry {
-                    RoutedGeometry::SyncWire(g) if g.tier == tier => {
-                        let d = polyline_d(&g.points_um, 0.0);
-                        let _ = writeln!(
-                            out,
-                            r#"<path class="sync-wire" d="{d}"><title>{lname} · SyncWire · {} ps</title></path>"#,
-                            fixed(link.parasitics.elmore_ps, 2),
-                        );
-                    }
-                    RoutedGeometry::HybridBond(g) if tier >= g.tier_low && tier <= g.tier_high => {
-                        if tier == link.spec.src.tier && !g.rdl_points_um.is_empty() {
-                            let d = polyline_d(&g.rdl_points_um, 0.0);
-                            let _ = writeln!(
-                                out,
-                                r#"<path class="hybrid-rdl" d="{d}"><title>{lname} · RDL</title></path>"#
-                            );
-                        }
-                        let k = g.koz_bbox_um;
-                        let a = g.array_bbox_um;
-                        let _ = writeln!(
-                            out,
-                            r#"<rect class="hybrid-koz" x="{}" y="{}" width="{}" height="{}"/>"#,
-                            fixed(k.x0_um, 2),
-                            fixed(k.y0_um, 2),
-                            fixed(k.width_um(), 2),
-                            fixed(k.height_um(), 2),
-                        );
-                        let _ = writeln!(
-                            out,
-                            r#"<rect class="hybrid-bond" x="{}" y="{}" width="{}" height="{}"><title>{lname} · 3D HybridBond T{}-T{}</title></rect>"#,
-                            fixed(a.x0_um, 2),
-                            fixed(a.y0_um, 2),
-                            fixed(a.width_um(), 2),
-                            fixed(a.height_um(), 2),
-                            g.tier_low,
-                            g.tier_high,
-                        );
-                        let bump_r = (0.4 * g.tsv_diameter_um).max(0.8);
-                        for &(bx, by) in &g.bump_centers_um {
-                            let _ = writeln!(
-                                out,
-                                r#"<circle class="hybrid-bump" cx="{}" cy="{}" r="{}"/>"#,
-                                fixed(bx, 2),
-                                fixed(by, 2),
-                                fixed(bump_r, 2),
-                            );
-                        }
-                    }
-                    RoutedGeometry::SerDes(g) if g.tier == tier => {
-                        for lane in &g.lanes_geom {
-                            let dp = polyline_d(&lane.p_points_um, 0.0);
-                            let dn = polyline_d(&lane.n_points_um, 0.0);
-                            let _ = writeln!(
-                                out,
-                                r#"<path class="serdes-p" d="{dp}"><title>{lname} · SerDes lane {} P</title></path>"#,
-                                lane.lane_index,
-                            );
-                            let _ = writeln!(
-                                out,
-                                r#"<path class="serdes-n" d="{dn}"><title>{lname} · SerDes lane {} N</title></path>"#,
-                                lane.lane_index,
-                            );
-                        }
-                    }
-                    RoutedGeometry::OpticalWdm(g) if g.tier == tier => {
-                        let d = polyline_d(&g.points_um, g.bend_radius_um);
-                        let _ = writeln!(
-                            out,
-                            r#"<path class="optical-wdm" d="{d}"><title>{lname} · OpticalWdm · {} dB</title></path>"#,
-                            fixed(link.parasitics.insertion_loss_db, 4),
-                        );
-                        for &(mx, my) in &[g.points_um[0], g.points_um[g.points_um.len() - 1]] {
-                            let _ = writeln!(
-                                out,
-                                r#"<circle class="mrr-halo" cx="{}" cy="{}" r="{}"/>"#,
-                                fixed(mx, 2),
-                                fixed(my, 2),
-                                fixed(g.mrr_keepout_um, 2),
-                            );
-                        }
-                        for &(cx, cy) in &g.crossing_points_um {
-                            crossings.insert((cx.to_bits(), cy.to_bits()));
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            for (x, y) in crossings {
-                let _ = writeln!(
-                    out,
-                    r#"<circle class="crossing" cx="{}" cy="{}" r="5"/>"#,
-                    fixed(f64::from_bits(x), 2),
-                    fixed(f64::from_bits(y), 2),
-                );
-            }
+            self.draw_links(tier, &mut out);
             out.push_str("</g>\n");
         }
         let legend_y = bottom + 45.0;

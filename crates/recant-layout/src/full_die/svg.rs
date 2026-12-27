@@ -41,6 +41,52 @@ fn path(points: &[Point], r: i64) -> String {
 }
 
 impl FullDie {
+    pub(crate) fn draw_clock_islands(&self, out: &mut String) {
+        let f = &self.floorplan;
+        for (site, clock) in f.islands.iter().zip(&self.clocks) {
+            for (class, r) in [("guard", site.keepout()), ("core", site.core)] {
+                let _ = writeln!(
+                    out,
+                    r#"<rect class="{class}" x="{}" y="{}" width="{}" height="{}"/>"#,
+                    r.x0,
+                    r.y0,
+                    r.w(),
+                    r.h()
+                );
+            }
+            for &hot in &clock.hotspots_um {
+                rect(out, "hotspot", hot);
+            }
+            for phase in &clock.phases {
+                let _ = writeln!(
+                    out,
+                    r#"<g class="clock"><title>{} · {}</title>"#,
+                    label(&site.spec.name),
+                    phase.name
+                );
+                for m in &phase.metal {
+                    rect(out, m.layer, m.bounds);
+                }
+                for &id in &phase.taps {
+                    let (x, y) = phase.nodes_um[id];
+                    let _ = writeln!(out, r#"<circle cx="{x}" cy="{y}" r="2"/>"#);
+                }
+                out.push_str("</g>\n");
+            }
+            let x = (site.core.x0 + site.core.x1) as f64 * 0.5;
+            let y = site.core.y1 as f64 - site.core.h() as f64 * 0.14;
+            let chars = site.spec.name.chars().count() + 5;
+            let size =
+                (site.core.w() as f64 / chars.max(10) as f64).min(site.core.h() as f64 / 10.);
+            let _ = writeln!(
+                out,
+                r#"<text transform="translate({x} {y}) scale(1 -1)" text-anchor="middle" font-size="{size}" font-weight="bold">{} · {}φ</text>"#,
+                label(&site.spec.name),
+                clock.phases.len()
+            );
+        }
+    }
+
     /// Emit all metal layers, optical routes, coupler squares, microring
     /// halos and hot regions. Thin metal gets a visible outline at die scale.
     pub fn svg(&self) -> String {
@@ -76,46 +122,7 @@ text {{ font-family: sans-serif; fill: #142f44 }}
             self.link_count_label(),
             self.worst_loss_db()
         );
-        for (site, clock) in f.islands.iter().zip(&self.clocks) {
-            for (class, r) in [("guard", site.keepout()), ("core", site.core)] {
-                let _ = writeln!(
-                    out,
-                    r#"<rect class="{class}" x="{}" y="{}" width="{}" height="{}"/>"#,
-                    r.x0,
-                    r.y0,
-                    r.w(),
-                    r.h()
-                );
-            }
-            for &hot in &clock.hotspots_um {
-                rect(&mut out, "hotspot", hot);
-            }
-            for phase in &clock.phases {
-                let _ = writeln!(
-                    out,
-                    r#"<g class="clock"><title>{} · {}</title>"#,
-                    label(&site.spec.name),
-                    phase.name
-                );
-                for m in &phase.metal {
-                    rect(&mut out, m.layer, m.bounds);
-                }
-                for &id in &phase.taps {
-                    let (x, y) = phase.nodes_um[id];
-                    let _ = writeln!(out, r#"<circle cx="{x}" cy="{y}" r="2"/>"#);
-                }
-                out.push_str("</g>\n");
-            }
-            let x = (site.core.x0 + site.core.x1) as f64 * 0.5;
-            let y = site.core.y1 as f64 - site.core.h() as f64 * 0.14;
-            let size = (site.core.w() as f64 / 16.).min(site.core.h() as f64 / 12.);
-            let _ = writeln!(
-                out,
-                r#"<text transform="translate({x} {y}) scale(1 -1)" text-anchor="middle" font-size="{size}" font-weight="bold">{} · {}φ</text>"#,
-                label(&site.spec.name),
-                clock.phases.len()
-            );
-        }
+        self.draw_clock_islands(&mut out);
         for g in &self.routing.links {
             let d = path(&g.points, f.rules.min_bend_radius_um);
             let _ = writeln!(

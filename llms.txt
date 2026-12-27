@@ -42,9 +42,13 @@ Each action accepts `--json`. Use `-` for standard input. MIR, execution and C11
 
 1. `recant spatial check FILE.rc` checks Law L13 and lists regions, links, streams and commit gates.
 2. `recant spatial mir FILE.rc [--store WORDS]` checks four schedules and verifies restoration when reversible.
-3. `recant spatial run FILE.rc [--store WORDS] [--reverse | --roundtrip] [--fabric LINK]` runs the timed GALS model. Use all flat words in register then memory order, separated by commas. The default is all zeros. MIR and run accept at most 16,777,216 words. Reverse takes the end store. A link override applies to every channel. Timing and energy are `[I] UNCALIBRATED`.
+3. `recant spatial run FILE.rc [--store WORDS] [--reverse | --roundtrip] [--fabric LINK]` runs the timed GALS model. Use all flat words in register then memory order, separated by commas. The default is all zeros. MIR, run and retime accept at most 16,777,216 words. Reverse takes the end store. A link override applies to every channel. Timing and energy are `[I] UNCALIBRATED`.
 4. `recant spatial cgen FILE.rc [--out FILE.c]` emits concurrent C11 actors with lock-free SPSC rings. Compile with `cc -std=c11 -pthread FILE.c`.
 5. `recant spatial bench [--pipeline NAME] [--markdown]` verifies five golden pipelines. The filter selects one result. The separate thermal summary uses 64 Sobol samples per reference topology (`[I] UNCALIBRATED`). Choose Markdown or JSON.
+6. `recant spatial retime FILE.rc [--budget N] [--store WORDS] [--markdown]` optimizes FIFO depths and instruction order. The total word budget defaults to the deadlock-free minimum. Exit 3 indicates a shortfall. Exit 5 indicates a search limit. The report checks four schedules and distinguishes reversal from refusal at a commit horizon. Timing is `[I] UNCALIBRATED`.
+7. `recant spatial abi FILE.rc --out DIR` writes the C11 header and source, C++20 header and Python ctypes module. Build the library beside the module with `cc -shared -fPIC -O2 -std=c11 -pthread NAME.c -o libNAME.so`.
+8. `recant spatial netlist FILE.rc --out DIR` writes checked 2LAL Verilog, a self-checking testbench with zero inputs and a SPICE deck. Bridges support up to 16 slots. Exit 5 indicates that cluster expansion exceeds the 500,000-wire limit. Both package commands use the source file stem as NAME (`spatial` for stdin). Use a valid identifier and a directory without symlinks or parent components. Existing files are preserved.
+9. `recant spatial signoff [--fabric LINK] [--markdown]` projects all four fabrics by default. For each fabric, the thermal sweep supplies the peak temperature for device aging and the minimum clock Q for the CMOS to 2LAL crossover. The SerDes crossover uses the 2.5D interposer model. All projections are `[I] UNCALIBRATED`.
 
 ## Verification & Agent Loop
 
@@ -83,7 +87,7 @@ Each action accepts `--json`. Use `-` for standard input. MIR, execution and C11
 - `recant onnx`: Import and verify a QDQ-quantized ONNX model as reversible R-MIR [flags: --json, --emit-rc, --verify-ort, --row]
 - `recant fuzz`: Fuzz contracts, reversal, engines and optimizer equivalence with shrinking [flags: --opt, --replay, --set, --named, --iterations, --seed, --engine, --max-steps, --corpus, --no-shrink, --max-attempts, --json, --zero-burn, --stdin-filepath]
 - `recant bench`: Verify and time a program on R-MIR, PISA-T or natively, optionally against the optimizer or C [flags: --store, --set, --input, --engine, --against, --iterations, --warmup, --fuel, --budget, --steps, --opt, --compare-opt, --round-trip, --zero-burn, --json, --markdown, --save-baseline, --baseline, --fail-on-regression, --max-regression-pct, --stdin-filepath]
-- `recant spatial`: Check, lower, run, emit C11 or benchmark Edition 2028 spatial programs [choices: check|mir|run|cgen|bench; flags: --json, --store, --reverse, --roundtrip, --fabric, --out, --pipeline, --markdown]
+- `recant spatial`: Check, run, retime or benchmark Edition 2028 programs, emit C11, bindings or netlists, or report spatial signoff [choices: check|mir|run|cgen|bench|retime|abi|netlist|signoff; flags: --json, --store, --reverse, --roundtrip, --fabric, --out, --pipeline, --budget, --markdown]
 - `recant repl`: Evaluate, define and run edition 2027 code forward and backward in a live scratchpad [flags: --load, --commands, --script, --opt, --fuel, --budget, --engine, --steps, --json]
 - `recant completions`: Generate shell completion scripts for bash, zsh, or fish [choices: bash|zsh|fish]
 - `recant man`: Generate roff man(7) manual pages for Recant CLI tools [choices: recant|recant-emu|recant-fmt|recant-lsp; flags: --out]

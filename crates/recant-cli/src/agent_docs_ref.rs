@@ -141,9 +141,13 @@ Each action accepts `--json`. Use `-` for standard input. MIR, execution and C11
 
 1. `recant spatial check FILE.rc` checks Law L13 and lists regions, links, streams and commit gates.
 2. `recant spatial mir FILE.rc [--store WORDS]` checks four schedules and verifies restoration when reversible.
-3. `recant spatial run FILE.rc [--store WORDS] [--reverse | --roundtrip] [--fabric LINK]` runs the timed GALS model. Use all flat words in register then memory order, separated by commas. The default is all zeros. MIR and run accept at most 16,777,216 words. Reverse takes the end store. A link override applies to every channel. Timing and energy are `[I] UNCALIBRATED`.
+3. `recant spatial run FILE.rc [--store WORDS] [--reverse | --roundtrip] [--fabric LINK]` runs the timed GALS model. Use all flat words in register then memory order, separated by commas. The default is all zeros. MIR, run and retime accept at most 16,777,216 words. Reverse takes the end store. A link override applies to every channel. Timing and energy are `[I] UNCALIBRATED`.
 4. `recant spatial cgen FILE.rc [--out FILE.c]` emits concurrent C11 actors with lock-free SPSC rings. Compile with `cc -std=c11 -pthread FILE.c`.
 5. `recant spatial bench [--pipeline NAME] [--markdown]` verifies five golden pipelines. The filter selects one result. The separate thermal summary uses 64 Sobol samples per reference topology (`[I] UNCALIBRATED`). Choose Markdown or JSON.
+6. `recant spatial retime FILE.rc [--budget N] [--store WORDS] [--markdown]` optimizes FIFO depths and instruction order. The total word budget defaults to the deadlock-free minimum. Exit 3 indicates a shortfall. Exit 5 indicates a search limit. The report checks four schedules and distinguishes reversal from refusal at a commit horizon. Timing is `[I] UNCALIBRATED`.
+7. `recant spatial abi FILE.rc --out DIR` writes the C11 header and source, C++20 header and Python ctypes module. Build the library beside the module with `cc -shared -fPIC -O2 -std=c11 -pthread NAME.c -o libNAME.so`.
+8. `recant spatial netlist FILE.rc --out DIR` writes checked 2LAL Verilog, a self-checking testbench with zero inputs and a SPICE deck. Bridges support up to 16 slots. Exit 5 indicates that cluster expansion exceeds the 500,000-wire limit. Both package commands use the source file stem as NAME (`spatial` for stdin). Use a valid identifier and a directory without symlinks or parent components. Existing files are preserved.
+9. `recant spatial signoff [--fabric LINK] [--markdown]` projects all four fabrics by default. For each fabric, the thermal sweep supplies the peak temperature for device aging and the minimum clock Q for the CMOS to 2LAL crossover. The SerDes crossover uses the 2.5D interposer model. All projections are `[I] UNCALIBRATED`.
 
 "#;
 

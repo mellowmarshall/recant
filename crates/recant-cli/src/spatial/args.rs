@@ -1,7 +1,9 @@
 use recant_mir::spatial::LinkKind;
 use std::collections::BTreeSet;
 
-pub(crate) const ACTIONS: &[&str] = &["check", "mir", "run", "cgen", "bench"];
+pub(crate) const ACTIONS: &[&str] = &[
+    "check", "mir", "run", "cgen", "bench", "retime", "abi", "netlist", "signoff",
+];
 pub(crate) const FLAGS: &[&str] = &[
     "--json",
     "--store=",
@@ -10,6 +12,7 @@ pub(crate) const FLAGS: &[&str] = &[
     "--fabric=",
     "--out=",
     "--pipeline=",
+    "--budget=",
     "--markdown",
 ];
 pub(crate) const FABRICS: &[&str] = &["wire", "hybrid_bond", "serdes", "wdm"];
@@ -26,6 +29,12 @@ pub(crate) const USAGE: &str = "  recant spatial check FILE.rc|- [--json]
                      [--fabric wire|hybrid_bond|serdes|wdm] [--json]
   recant spatial cgen FILE.rc|- [--out FILE] [--json]
   recant spatial bench [--pipeline NAME] [--json | --markdown]
+  recant spatial retime FILE.rc|- [--budget N] [--store W,W,...] [--json | --markdown]
+  recant spatial abi FILE.rc|- --out DIR [--json]
+  recant spatial netlist FILE.rc|- --out DIR [--json]
+  recant spatial signoff [--fabric wire|hybrid_bond|serdes|wdm] [--json | --markdown]
+    Retime limits total FIFO words. The default is the deadlock-free minimum.
+    ABI and netlist use the source stem (spatial for stdin) and require new files.
     Use the full flat store (default all zeros, limit 16777216 words).
     Reverse starts at the end store.
     Pipelines: fft8_q15, fir_q15, chacha20_arx, haar_lift, rev_transformer.
@@ -46,6 +55,10 @@ pub(super) enum Action {
     Run,
     Cgen,
     Bench,
+    Retime,
+    Abi,
+    Netlist,
+    Signoff,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -58,6 +71,7 @@ pub struct Args {
     pub(super) direction: Direction,
     pub(super) fabric: Option<LinkKind>,
     pub(super) out: Option<String>,
+    pub(super) budget: Option<usize>,
     pub(super) pipeline: Option<String>,
     pub(super) markdown: bool,
 }
@@ -71,11 +85,16 @@ pub(crate) fn parse(args: &[String]) -> Result<Option<Args>, String> {
         "run" => Action::Run,
         "cgen" => Action::Cgen,
         "bench" => Action::Bench,
+        "retime" => Action::Retime,
+        "abi" => Action::Abi,
+        "netlist" => Action::Netlist,
+        "signoff" => Action::Signoff,
         _ => return Err(format!("unknown spatial action '{name}'")),
     };
     if matches!(rest, [flag] if flag == "-h" || flag == "--help") {
         return Ok(None);
     }
+    let needs_file = !matches!(action, Action::Bench | Action::Signoff);
     let mut parsed = Args {
         action,
         file: String::new(),
@@ -85,6 +104,7 @@ pub(crate) fn parse(args: &[String]) -> Result<Option<Args>, String> {
         direction: Direction::Forward,
         fabric: None,
         out: None,
+        budget: None,
         pipeline: None,
         markdown: false,
     };
@@ -97,7 +117,7 @@ pub(crate) fn parse(args: &[String]) -> Result<Option<Args>, String> {
             continue;
         }
         if files_only || !token.starts_with('-') || token == "-" {
-            if parsed.action == Action::Bench || !parsed.file.is_empty() || token.is_empty() {
+            if !needs_file || !parsed.file.is_empty() || token.is_empty() {
                 return Err(format!("unexpected argument '{token}' for spatial {name}"));
             }
             parsed.stdin = !files_only && token == "-";
@@ -116,7 +136,7 @@ pub(crate) fn parse(args: &[String]) -> Result<Option<Args>, String> {
         };
         match (&parsed.action, flag) {
             (_, "--json") => parsed.json = true,
-            (Action::Mir | Action::Run, "--store") => {
+            (Action::Mir | Action::Run | Action::Retime, "--store") => {
                 parsed.store =
                     Some(recant_ast::runs::store(value()?).map_err(|e| format!("--store: {e}"))?);
             }
@@ -130,14 +150,25 @@ pub(crate) fn parse(args: &[String]) -> Result<Option<Args>, String> {
                     Direction::Roundtrip
                 };
             }
-            (Action::Run, "--fabric") => {
+            (Action::Run | Action::Signoff, "--fabric") => {
                 let key = value()?;
                 parsed.fabric = Some(LinkKind::parse(key).ok_or_else(|| {
                     format!("unknown fabric '{key}', expected {}", FABRICS.join(", "))
                 })?);
             }
-            (Action::Cgen, "--out") => parsed.out = Some(value()?.to_owned()),
-            (Action::Bench, "--markdown") => parsed.markdown = true,
+            (Action::Retime, "--budget") => {
+                parsed.budget = Some(
+                    value()?
+                        .parse()
+                        .map_err(|_| "--budget needs a nonnegative FIFO word count")?,
+                );
+            }
+            (Action::Cgen | Action::Abi | Action::Netlist, "--out") => {
+                parsed.out = Some(value()?.to_owned())
+            }
+            (Action::Bench | Action::Retime | Action::Signoff, "--markdown") => {
+                parsed.markdown = true
+            }
             (Action::Bench, "--pipeline") => {
                 let key = value()?;
                 if !PIPELINES.contains(&key) {
@@ -151,8 +182,11 @@ pub(crate) fn parse(args: &[String]) -> Result<Option<Args>, String> {
             _ => return Err(format!("spatial {name} takes no flag '{flag}'")),
         }
     }
-    if parsed.action != Action::Bench && parsed.file.is_empty() {
+    if needs_file && parsed.file.is_empty() {
         return Err(format!("spatial {name} needs a file"));
+    }
+    if matches!(parsed.action, Action::Abi | Action::Netlist) && parsed.out.is_none() {
+        return Err(format!("spatial {name} needs --out DIR"));
     }
     if parsed.json && parsed.markdown {
         return Err("--json and --markdown are mutually exclusive".into());

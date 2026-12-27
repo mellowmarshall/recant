@@ -5,6 +5,8 @@ mod demo;
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
+use recant_emu::spatial_cluster::ClusterProfile;
+
 use crate::VizError;
 use crate::markup::{Doc, exact, push_json_str};
 use crate::panel::{bounded_label, canon_zero, invalid, short};
@@ -81,7 +83,49 @@ fn verify_alignment(topo: &CanonicalTopology, tl: &SpatialTimeline) -> Result<()
     Ok(())
 }
 
-fn build_json(note: &str, topo: &CanonicalTopology, tl: &SpatialTimeline) -> String {
+pub(crate) struct LiveRun<'a> {
+    pub policy: &'a str,
+    pub forward_ticks: usize,
+    pub restored: bool,
+    pub initial: Vec<(u32, usize)>,
+    pub cluster: Option<(&'a ClusterProfile, &'a str)>,
+}
+
+impl LiveRun<'_> {
+    fn append_json(&self, out: &mut String) {
+        out.push_str(r#","execution":{"policy":"#);
+        push_json_str(out, self.policy);
+        let _ = write!(
+            out,
+            r#","forward_ticks":{},"restored":{},"initial_occupancies":{{"#,
+            self.forward_ticks, self.restored
+        );
+        for (i, (id, level)) in self.initial.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            let _ = write!(out, r#""{id}":{level}"#);
+        }
+        out.push_str("}}");
+        if let Some((profile, _)) = self.cluster {
+            out.push_str(r#","cluster_profile":"#);
+            out.push_str(
+                &profile
+                    .to_json()
+                    .replace('<', r"\u003c")
+                    .replace('>', r"\u003e")
+                    .replace('&', r"\u0026"),
+            );
+        }
+    }
+}
+
+fn build_json(
+    note: &str,
+    topo: &CanonicalTopology,
+    tl: &SpatialTimeline,
+    live: Option<&LiveRun<'_>>,
+) -> String {
     let mut out = String::from(r#"{"schema":"recant.viz.spatial.v1","provenance":"#);
     push_json_str(&mut out, topo.provenance.badge());
     out.push_str(r#","note":"#);
@@ -179,7 +223,7 @@ fn build_json(note: &str, topo: &CanonicalTopology, tl: &SpatialTimeline) -> Str
     let c = &tl.conservation;
     let _ = write!(
         out,
-        r#"],"conservation":{{"forward_tokens":{},"reverse_tokens":{},"committed_tokens":{},"residual_words":{},"residual_pj":{},"bit_conserved":{},"zero_residual":{}}}}}}}"#,
+        r#"],"conservation":{{"forward_tokens":{},"reverse_tokens":{},"committed_tokens":{},"residual_words":{},"residual_pj":{},"bit_conserved":{},"zero_residual":{}}}}}"#,
         c.forward_tokens,
         c.reverse_tokens,
         c.committed_tokens,
@@ -188,6 +232,10 @@ fn build_json(note: &str, topo: &CanonicalTopology, tl: &SpatialTimeline) -> Str
         c.bit_conserved,
         c.is_zero_residual()
     );
+    if let Some(run) = live {
+        run.append_json(&mut out);
+    }
+    out.push('}');
     out
 }
 
@@ -213,6 +261,13 @@ impl SpatialDashboard {
     /// Validate topology, timeline, and alignment, then emit standalone SVGs,
     /// strict RFC 8259 JSON, and a zero-external-resource HTML5 page.
     pub fn render(&self) -> Result<SpatialDashboardOutput, VizError> {
+        self.render_with(None)
+    }
+
+    pub(crate) fn render_with(
+        &self,
+        live: Option<&LiveRun<'_>>,
+    ) -> Result<SpatialDashboardOutput, VizError> {
         bounded_label(&self.note, "spatial note", MAX_SPATIAL_NOTE_LEN)?;
         let canon_topo = self.topology.canonical()?;
         let canon_tl = self.timeline.canonical()?;
@@ -226,14 +281,16 @@ impl SpatialDashboard {
         }
         let topo_svg = topo::draw(&canon_topo);
         let timeline_svg = timeline::draw(&canon_tl);
-        let json = build_json(&self.note, &canon_topo, &canon_tl);
+        let json = build_json(&self.note, &canon_topo, &canon_tl, live);
 
         let commits = canon_topo
             .channels
             .iter()
             .filter(|c| c.has_commit_horizon)
             .count();
-        let verdict = if canon_tl.conservation.is_zero_residual() {
+        let verdict = if live.is_some_and(|run| !run.restored) {
+            "FORWARD ONLY"
+        } else if canon_tl.conservation.is_zero_residual() {
             "ZERO-RESIDUAL"
         } else {
             "RESIDUAL"
@@ -300,6 +357,17 @@ impl SpatialDashboard {
         ] {
             doc.open("section", &[("aria-label", &label)]);
             doc.raw(svg);
+            doc.close();
+        }
+        if let Some((_, flamegraph)) = live.and_then(|run| run.cluster) {
+            doc.open(
+                "section",
+                &[
+                    ("aria-label", &"Spatial flamegraph"),
+                    ("style", &"background:#fff"),
+                ],
+            );
+            doc.raw(flamegraph);
             doc.close();
         }
         doc.text_el("template", &[("id", &"spatial-summary")], &json);

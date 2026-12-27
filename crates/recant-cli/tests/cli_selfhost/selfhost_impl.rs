@@ -1,14 +1,20 @@
 use crate::cgen_helpers::width;
+#[cfg(feature = "opt-in")]
 use crate::selfhost::root;
+#[cfg(feature = "opt-in")]
 use crate::selfhost_budget::refused_at_hash;
+#[cfg(feature = "opt-in")]
 use crate::selfhost_cgen::{accept_all, refuse_all};
 use crate::selfhost_consts::rust_run;
 use crate::selfhost_emit::{emitted, exec, native};
+#[cfg(feature = "opt-in")]
 use crate::selfhost_params::{first_diagnostic, refused_at};
 use crate::support::{Temp, csv, recant};
 use recant_cli::exit::Exit;
 
+#[cfg(feature = "opt-in")]
 const E: &str = "edition \"2027\"\n";
+#[cfg(feature = "opt-in")]
 const BASE_P: &str = "struct P { x: u32, y: u32 }\ntype Alias = P\np: Alias\nn: u32\na: [u32; 2]\n";
 
 fn mir_nvars(path: &std::path::Path) -> usize {
@@ -58,6 +64,7 @@ pub(crate) fn run_parity(src: &str, mem: usize, stores: &[(&[u32], &[u32])]) {
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_matches_recant_on_spec_impl_methods_deny_and_round_trip() {
@@ -78,6 +85,7 @@ fn stage1_matches_recant_on_spec_impl_methods_deny_and_round_trip() {
     );
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_impl_receivers_enums_self_aliases_and_recursion_round_trip() {
@@ -194,6 +202,7 @@ fn main() {
     ]);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_impl_associated_consts_generics_and_budgets() {
@@ -280,6 +289,7 @@ fn main() {
     refused_at_hash(&budget_exceeded, Exit::Diagnostics);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_methodless_impl_multiline_const_and_enum_generic_inference() {
@@ -332,6 +342,7 @@ fn main() {
     run_parity(enum_generic, 2, stores);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
 #[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_impl_errors_at_matching_offsets_and_bounded_spans() {

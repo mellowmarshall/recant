@@ -156,7 +156,7 @@ procedure vm_chk_ed
       at += 4;
       cnt -= 2;
       call pack_bytes;
-      vm_q6 += w == PACK_7Q;
+      vm_q6 += w == PACK_7Q || w == PACK_8Q;
       burn w;
       burn cnt;
       burn at;

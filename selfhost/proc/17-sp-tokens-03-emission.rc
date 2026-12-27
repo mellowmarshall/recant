@@ -1,0 +1,277 @@
+procedure sp_put_tok
+ if mo + 2 >= TOK_MAX then
+  call sp_fail_tok
+ fi mo + 2 >= TOK_MAX;
+ local sl_v = 0 do
+  sl_v ^= tk[sp_a0];
+  mok[mo] ^= sl_v;
+  sl_v ^= tk[sp_a0];
+  sl_v ^= ts[sp_a0];
+  mos[mo] ^= sl_v;
+  sl_v ^= ts[sp_a0];
+  sl_v ^= tl[sp_a0];
+  mol[mo] ^= sl_v;
+  sl_v ^= tl[sp_a0];
+  sl_v ^= tc[sp_a0];
+  moc[mo] ^= sl_v;
+  sl_v ^= tc[sp_a0];
+  mo += 1
+ delocal sl_v = 0
+
+procedure sp_put_kw
+ if mo + 2 >= TOK_MAX then
+  sp_a0 <=> sp_a1;
+  call sp_fail_tok
+ fi mo + 2 >= TOK_MAX;
+ local sl_v = 0 do
+  mok[mo] ^= K_WORD;
+  if sp_a1 < ntok then
+   sl_v ^= ts[sp_a1];
+   mos[mo] ^= sl_v;
+   sl_v ^= ts[sp_a1];
+   sl_v ^= tl[sp_a1];
+   mol[mo] ^= sl_v;
+   sl_v ^= tl[sp_a1]
+  else
+   mol[mo] ^= 1
+  fi sp_a1 < ntok;
+  moc[mo] ^= sp_a0;
+  mo += 1
+ delocal sl_v = 0
+
+procedure sp_put_span
+ if sp_a0 < sp_a1 then
+  local sl_i = 0 do
+   sl_i ^= sp_a0;
+   from sl_i == sp_a0 do
+    skip
+   loop
+    sp_a0 <=> sl_i;
+    call sp_put_tok;
+    sp_a0 <=> sl_i;
+    sl_i += 1
+   until sl_i == sp_a1;
+   sl_i -= sp_a1
+  delocal sl_i = 0
+ fi sp_a0 < sp_a1
+
+procedure sp_copy_bytes
+ if sp_a1 != 0 then
+  if nsrc + sp_a1 + 8 >= SRC_MAX then
+   call refuse
+  fi nsrc + sp_a1 + 8 >= SRC_MAX;
+  local sl_i = 0 do
+   local sl_b = 0 do
+    from sl_i == 0 do
+    skip
+    loop
+    sl_b ^= src[sp_a0 + sl_i];
+    src[nsrc] ^= sl_b;
+    sl_b ^= src[sp_a0 + sl_i];
+    nsrc += 1;
+    sl_i += 1
+    until sl_i == sp_a1;
+    sl_i -= sp_a1
+   delocal sl_b = 0
+  delocal sl_i = 0
+ fi sp_a1 != 0
+
+procedure sp_reg_origin_off
+ if imnr + 1 >= IMP_RF then
+  call refuse
+ fi imnr + 1 >= IMP_RF;
+ imrs[imnr] ^= sp_a0;
+ imro[imnr] ^= sp_a1 + 1;
+ imnr += 1
+
+procedure sp_reg_origin
+ if imnr + 1 >= IMP_RF then
+  call refuse
+ fi imnr + 1 >= IMP_RF;
+ local sl_o = 0 do
+  if sp_a1 < ntok then
+   sl_o ^= ts[sp_a1]
+  else
+   sl_o ^= kmbase
+  fi sp_a1 < ntok;
+  imrs[imnr] ^= sp_a0;
+  imro[imnr] ^= sl_o + 1;
+  imnr += 1;
+  if sp_a1 < ntok then
+   sl_o ^= ts[sp_a1]
+  else
+   sl_o ^= kmbase
+  fi sp_a1 < ntok
+ delocal sl_o = 0
+
+procedure sp_emit_ident_raw
+ if mo + 2 >= TOK_MAX then
+  call refuse
+ fi mo + 2 >= TOK_MAX;
+ mok[mo] ^= K_WORD;
+ mos[mo] ^= sp_a0;
+ mol[mo] ^= sp_a1;
+ moc[mo] ^= C_NAME;
+ mo += 1
+
+procedure sp_syn_pair
+ if nsrc + sp_a1 + sp_a3 + 8 >= SRC_MAX || imnr + 1 >= IMP_RF || mo + 2 >= TOK_MAX then
+  sp_a0 <=> sp_a4;
+  call sp_fail_tok
+ fi nsrc + sp_a1 + sp_a3 + 8 >= SRC_MAX || imnr + 1 >= IMP_RF || mo + 2 >= TOK_MAX;
+ local sl_s = 0 do
+  local sl_l = 0 do
+   sl_s ^= nsrc;
+   call sp_copy_bytes;
+   src[nsrc] ^= 58;
+   src[nsrc + 1] ^= 58;
+   nsrc += 2;
+   sp_a0 <=> sp_a2;
+   sp_a1 <=> sp_a3;
+   call sp_copy_bytes;
+   sp_a1 <=> sp_a3;
+   sp_a0 <=> sp_a2;
+   sl_l ^= nsrc - sl_s;
+   sp_a0 <=> sl_s;
+   sp_a1 <=> sp_a4;
+   call sp_reg_origin;
+   sp_a1 <=> sp_a4;
+   sp_a0 <=> sl_s;
+   sp_a0 <=> sl_s;
+   sp_a1 <=> sl_l;
+   call sp_emit_ident_raw;
+   sp_a1 <=> sl_l;
+   sp_a0 <=> sl_s;
+   sp_r0 <=> sl_s;
+   sp_r1 <=> sl_l
+  delocal sl_l = 0
+ delocal sl_s = 0
+
+procedure sp_write_dec
+ if nsrc + 16 >= SRC_MAX then
+  call refuse
+ fi nsrc + 16 >= SRC_MAX;
+ local sl_v = 0 do
+  local sl_n = 0 do
+   local sl_q = 0 do
+    local sl_d = 0 do
+    sl_v ^= sp_a0;
+    from sl_n == 0 do
+    sp_dig[sl_n] ^= sl_v % 10;
+    sl_q ^= sl_v / 10;
+    sp_cv <=> sl_v;
+    call sp_clr;
+    sl_v <=> sl_q;
+    sl_n += 1
+    loop
+    skip
+    until sl_v == 0;
+    from sl_q == 0 do
+    skip
+    loop
+    sl_q += 1;
+    sl_n -= 1;
+    sl_d ^= sp_dig[sl_n];
+    sp_dig[sl_n] ^= sl_d;
+    src[nsrc] ^= sl_d + 48;
+    nsrc += 1;
+    sp_cv <=> sl_d;
+    call sp_clr
+    until sl_n == 0;
+    sp_cv <=> sl_q;
+    call sp_clr
+    delocal sl_d = 0
+   delocal sl_q = 0
+  delocal sl_n = 0
+ delocal sl_v = 0
+
+procedure sp_emit_num_off
+ if mo + 2 >= TOK_MAX || nsrc + 16 >= SRC_MAX || imnr + 1 >= IMP_RF then
+  sp_a0 <=> sp_a1;
+  call sp_fail_off
+ fi mo + 2 >= TOK_MAX || nsrc + 16 >= SRC_MAX || imnr + 1 >= IMP_RF;
+ local sl_s = 0 do
+  local sl_l = 0 do
+   sl_s ^= nsrc;
+   call sp_write_dec;
+   sl_l ^= nsrc - sl_s;
+   sp_a0 <=> sl_s;
+   call sp_reg_origin_off;
+   sp_a0 <=> sl_s;
+   mok[mo] ^= K_NUMBER;
+   mos[mo] ^= sl_s;
+   mol[mo] ^= sl_l;
+   moc[mo] ^= C_NUM;
+   mo += 1;
+   sp_cv <=> sl_l;
+   call sp_clr;
+   sp_cv <=> sl_s;
+   call sp_clr
+  delocal sl_l = 0
+ delocal sl_s = 0
+
+procedure sp_put_kw_off
+ if mo + 2 >= TOK_MAX then
+  sp_a0 <=> sp_a1;
+  call sp_fail_off
+ fi mo + 2 >= TOK_MAX;
+ mok[mo] ^= K_WORD;
+ mos[mo] ^= sp_a1;
+ mol[mo] ^= 1;
+ moc[mo] ^= sp_a0;
+ mo += 1
+
+procedure sp_emit_num
+ if mo + 2 >= TOK_MAX || nsrc + 16 >= SRC_MAX || imnr + 1 >= IMP_RF then
+  sp_a0 <=> sp_a1;
+  call sp_fail_tok
+ fi mo + 2 >= TOK_MAX || nsrc + 16 >= SRC_MAX || imnr + 1 >= IMP_RF;
+ local sl_s = 0 do
+  local sl_l = 0 do
+   sl_s ^= nsrc;
+   call sp_write_dec;
+   sl_l ^= nsrc - sl_s;
+   sp_a0 <=> sl_s;
+   call sp_reg_origin;
+   sp_a0 <=> sl_s;
+   mok[mo] ^= K_NUMBER;
+   mos[mo] ^= sl_s;
+   mol[mo] ^= sl_l;
+   moc[mo] ^= C_NUM;
+   mo += 1;
+   sp_cv <=> sl_l;
+   call sp_clr;
+   sp_cv <=> sl_s;
+   call sp_clr
+  delocal sl_l = 0
+ delocal sl_s = 0
+
+procedure sp_skip_delim
+ local sl_p = 0 do
+  local sl_d = 0 do
+   local sl_c = 0 do
+    local sl_cnt = 0 do
+    sl_p ^= sp_a0 + 1;
+    sl_d ^= 1;
+    if sp_a0 + 1 < sp_a3 then
+    from sl_cnt == 0 do
+    skip
+    loop
+    sl_cnt += 1;
+    sl_c ^= tc[sl_p];
+    sl_d += sl_c == sp_a1;
+    sl_d -= sl_c == sp_a2;
+    sl_c ^= tc[sl_p];
+    sl_p += 1
+    until sl_d == 0 || sl_p == sp_a3;
+    sp_cv <=> sl_cnt;
+    call sp_clr
+    fi sp_a0 + 1 < sp_a3;
+    if sl_d != 0 then
+    call sp_fail_tok
+    fi sl_d != 0;
+    sp_r0 <=> sl_p
+    delocal sl_cnt = 0
+   delocal sl_c = 0
+  delocal sl_d = 0
+ delocal sl_p = 0

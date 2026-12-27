@@ -250,14 +250,21 @@ procedure parse
   call init_keywords;
   call init_lanes;
   call classify;
+  sp_in_parse ^= 1;
   if modern == 0 then
     call vp_leg26
   fi modern == 0;
   if modern then
+    if sp_ed == 0 then
+      call sp_scan_ed_err
+    fi sp_ed == 0;
     call tg_split_angles;
     if ed_any != 0 then
       call ed_keywords
     fi ed_any != 0;
+    if sp_ed != 0 then
+      call sp_prepare
+    fi sp_ed != 0;
     call vm_pass;
     vm_m0 ^= mbad == 0;
     if vm_m0 then
@@ -304,6 +311,9 @@ procedure parse
     burn gtr_len;
     iqx ^= mbad != 0;
     if iqx == 0 then
+      if sp_ed != 0 then
+        call sp_lower
+      fi sp_ed != 0;
       if ed_any != 0 then
         call ed_lower
       fi ed_any != 0;
@@ -393,4 +403,5 @@ procedure parse
     rfo ^= jgval;
     call refuse
   fi jgval != 0;
+  sp_in_parse ^= 1;
   kmroot ^= ntok

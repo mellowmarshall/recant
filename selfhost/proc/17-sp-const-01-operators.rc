@@ -1,0 +1,225 @@
+procedure sp_ce_prec
+ sp_r0 ^= (sp_a0 >= 52 && sp_a0 <= 62) * (1 + (sp_a0 >= 53) + (sp_a0 >= 54) + (sp_a0 >= 55) + (sp_a0 >= 58) + (sp_a0 >= 60))
+
+procedure sp_ce_apply
+ local sl_op = 0 do
+  local sl_kd = 0 do
+   local sl_b = 0 do
+    local sl_a = 0 do
+    local sl_r = 0 do
+    local sl_ok = 0 do
+    sl_op ^= sp_a0 >> 2;
+    sl_kd ^= sp_a0 & 3;
+    sp_ce_vp -= 1;
+    sl_b ^= sp_cv_v[sp_ce_vp];
+    sp_cv_v[sp_ce_vp] ^= sl_b;
+    if sl_kd == 1 then
+    if sl_op == 58 then
+    sl_r ^= sl_b;
+    sl_ok ^= 1
+    fi sl_op == 58;
+    if sl_op == 59 && sl_b == 0 then
+    sl_ok ^= 1
+    fi sl_op == 59 && sl_b == 0
+    else
+    sp_ce_vp -= 1;
+    sl_a ^= sp_cv_v[sp_ce_vp];
+    sp_cv_v[sp_ce_vp] ^= sl_a;
+    if sl_op == 58 then
+    sl_r ^= sl_a + sl_b;
+    sl_ok ^= sl_r >= sl_a
+    fi sl_op == 58;
+    if sl_op == 59 then
+    if sl_a >= sl_b then
+    sl_r ^= sl_a - sl_b;
+    sl_ok ^= 1
+    fi sl_a >= sl_b
+    fi sl_op == 59;
+    if sl_op == 60 then
+    if sl_a == 0 || sl_b <= 0xffffffff / (sl_a + (sl_a == 0)) then
+    sl_r ^= sl_a * sl_b;
+    sl_ok ^= 1
+    fi sl_a == 0 || sl_b <= 0xffffffff / (sl_a + (sl_a == 0))
+    fi sl_op == 60;
+    if sl_op == 61 then
+    if sl_b != 0 then
+    sl_r ^= sl_a / sl_b;
+    sl_ok ^= 1
+    fi sl_b != 0
+    fi sl_op == 61;
+    if sl_op == 62 then
+    if sl_b != 0 then
+    sl_r ^= sl_a % sl_b;
+    sl_ok ^= 1
+    fi sl_b != 0
+    fi sl_op == 62;
+    if sl_op == 52 then
+    sl_r ^= sl_a | sl_b;
+    sl_ok ^= 1
+    fi sl_op == 52;
+    if sl_op == 53 then
+    sl_r ^= sl_a ^ sl_b;
+    sl_ok ^= 1
+    fi sl_op == 53;
+    if sl_op == 54 then
+    sl_r ^= sl_a & sl_b;
+    sl_ok ^= 1
+    fi sl_op == 54;
+    if sl_op == 55 then
+    if sl_b < 32 then
+    sl_r ^= sl_a << sl_b;
+    sl_ok ^= (sl_r >> sl_b) == sl_a
+    fi sl_b < 32
+    fi sl_op == 55;
+    if sl_op == 56 then
+    if sl_b < 32 then
+    sl_r ^= sl_a >> sl_b;
+    sl_ok ^= 1
+    fi sl_b < 32
+    fi sl_op == 56;
+    sp_cv <=> sl_a;
+    call sp_clr
+    fi sl_kd == 1;
+    if sl_ok == 0 then
+    sp_ce_err += 1
+    fi sl_ok == 0;
+    sp_cv_v[sp_ce_vp] ^= sl_r;
+    sp_ce_vp += 1;
+    sp_cv <=> sl_ok;
+    call sp_clr;
+    sp_cv <=> sl_r;
+    call sp_clr;
+    sp_cv <=> sl_b;
+    call sp_clr;
+    sp_cv <=> sl_kd;
+    call sp_clr;
+    sp_cv <=> sl_op;
+    call sp_clr
+    delocal sl_ok = 0
+    delocal sl_r = 0
+    delocal sl_a = 0
+   delocal sl_b = 0
+  delocal sl_kd = 0
+ delocal sl_op = 0
+
+procedure sp_ce_find_const
+ if sp_ncn != 0 then
+  local sl_i = 0 do
+   local sl_h = 0 do
+    local sl_ns = 0 do
+    local sl_nl = 0 do
+    local sl_eq = 0 do
+    sl_ns ^= ts[sp_a0];
+    sl_nl ^= tl[sp_a0];
+    from sl_i == 0 do
+    skip
+    loop
+    local sl_q = 0 do
+    sl_q ^= sl_h == 0;
+    if sl_q != 0 then
+    sp_a0 <=> sl_ns;
+    sp_a1 ^= sl_nl;
+    sp_a2 ^= sp_cn_ns[sl_i];
+    sp_a3 ^= sp_cn_nl[sl_i];
+    call sp_seq;
+    sl_eq <=> sp_r0;
+    sp_a3 ^= sp_cn_nl[sl_i];
+    sp_a2 ^= sp_cn_ns[sl_i];
+    sp_a1 ^= sl_nl;
+    sp_a0 <=> sl_ns;
+    if sl_eq != 0 then
+    sl_h ^= sl_i + 1
+    fi sl_eq != 0;
+    sp_cv <=> sl_eq;
+    call sp_clr
+    fi sl_q != 0;
+    sp_cv <=> sl_q;
+    call sp_clr
+    delocal sl_q = 0;
+    sl_i += 1
+    until sl_i == sp_ncn;
+    sl_i -= sp_ncn;
+    sl_nl ^= tl[sp_a0];
+    sl_ns ^= ts[sp_a0];
+    sp_r0 <=> sl_h
+    delocal sl_eq = 0
+    delocal sl_nl = 0
+    delocal sl_ns = 0
+   delocal sl_h = 0
+  delocal sl_i = 0
+ fi sp_ncn != 0
+
+procedure sp_ce_cleanup
+ local sl_q = 0 do
+  local sl_go = 0 do
+   local sl_t = 0 do
+    sl_q ^= sp_ce_sp != 0;
+    if sl_q != 0 then
+    from sl_go == 0 do
+    skip
+    loop
+    sl_go += 1;
+    sp_ce_sp -= 1;
+    sl_t ^= sp_cv_os[sp_ce_sp];
+    sp_cv_os[sp_ce_sp] ^= sl_t;
+    sp_cv <=> sl_t;
+    call sp_clr
+    until sp_ce_sp == 0;
+    sp_cv <=> sl_go;
+    call sp_clr
+    fi sl_q != 0;
+    sp_cv <=> sl_q;
+    call sp_clr;
+    sl_q ^= sp_ce_vp != 0;
+    if sl_q != 0 then
+    from sl_go == 0 do
+    skip
+    loop
+    sl_go += 1;
+    sp_ce_vp -= 1;
+    sl_t ^= sp_cv_v[sp_ce_vp];
+    sp_cv_v[sp_ce_vp] ^= sl_t;
+    sp_cv <=> sl_t;
+    call sp_clr
+    until sp_ce_vp == 0;
+    sp_cv <=> sl_go;
+    call sp_clr
+    fi sl_q != 0;
+    sp_cv <=> sl_q;
+    call sp_clr;
+    sl_q ^= sp_ce_dep != 0;
+    if sl_q != 0 then
+    from sl_go == 0 do
+    skip
+    loop
+    sl_go += 1;
+    sp_ce_dep -= 1;
+    sl_t ^= sp_cv_p[sp_ce_dep];
+    sp_cv_p[sp_ce_dep] ^= sl_t;
+    sp_cv <=> sl_t;
+    call sp_clr;
+    sl_t ^= sp_cv_e[sp_ce_dep];
+    sp_cv_e[sp_ce_dep] ^= sl_t;
+    sp_cv <=> sl_t;
+    call sp_clr;
+    sl_t ^= sp_cv_ob[sp_ce_dep];
+    sp_cv_ob[sp_ce_dep] ^= sl_t;
+    sp_cv <=> sl_t;
+    call sp_clr;
+    sl_t ^= sp_cv_vb[sp_ce_dep];
+    sp_cv_vb[sp_ce_dep] ^= sl_t;
+    sp_cv <=> sl_t;
+    call sp_clr;
+    sl_t ^= sp_cv_st[sp_ce_dep];
+    sp_cv_st[sp_ce_dep] ^= sl_t;
+    sp_cv <=> sl_t;
+    call sp_clr
+    until sp_ce_dep == 0;
+    sp_cv <=> sl_go;
+    call sp_clr
+    fi sl_q != 0;
+    sp_cv <=> sl_q;
+    call sp_clr
+   delocal sl_t = 0
+  delocal sl_go = 0
+ delocal sl_q = 0

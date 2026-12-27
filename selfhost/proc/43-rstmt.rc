@@ -123,8 +123,12 @@ procedure rsimple
     if rk == S_OUT then
       tyk ^= vty[rv];
       if tyk == 5 || tyk == 9 then
-        rt ^= rtok - 1;
-        call x7die
+        call sp_is_wout;
+        if sp_wout_hit == 0 then
+          rt ^= rtok - 1;
+          call x7die
+        fi sp_wout_hit == 0;
+        call sp_is_wout
       fi tyk == 5 || tyk == 9;
       burn tyk
     fi rk == S_OUT;

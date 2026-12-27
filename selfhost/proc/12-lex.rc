@@ -79,10 +79,11 @@ procedure check_edition
   call pack_bytes;
   hit += w == PACK_7Q;
   hk6 ^= w == PACK_6Q;
+  sp_ed ^= hit == 6 && w == PACK_8Q;
   burn w;
   burn cnt;
   burn at;
-  modern ^= hit == 7;
+  modern ^= hit == 7 || sp_ed;
   e26 ^= hit == 6 && hk6;
   burn hk6;
   burn hit

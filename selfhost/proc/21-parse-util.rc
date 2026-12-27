@@ -145,6 +145,20 @@ procedure refuse
   if rzero != 0 then
     burn dv
   fi rzero != 0;
+  local sl_re = 0 do
+    sl_re ^= sp_ed == 0 && sp_in_parse != 0 && lxe == 0 && sp_ed_err == 0 && rfo == 0;
+    if sl_re != 0 then
+      call sp_scan_ed_err
+    fi sl_re != 0;
+    sp_cv <=> sl_re;
+    call sp_clr;
+    sl_re ^= sp_ed == 0 && sp_in_parse != 0 && lxe == 0 && sp_ed_err != 0 && rfo == 0 && sp_ed_err - 1 <= dv;
+    if sl_re != 0 then
+      rfo ^= sp_ed_err
+    fi sl_re != 0;
+    sp_cv <=> sl_re;
+    call sp_clr
+  delocal sl_re = 0;
   if rfo != 0 then
     burn dv;
     dv ^= rfo - 1

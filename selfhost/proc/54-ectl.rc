@@ -374,7 +374,10 @@ procedure esimple
     env ^= nv[rnode];
     call cnum;
     qs ^= Q_OUT2;
-    call cputs
+    call cputs;
+    if sp_nwout != 0 then
+      call sp_emit_wout
+    fi sp_nwout != 0
   fi rk == S_OUT && !edir;
   if rk == S_ASSERT && rph == 0 then
     qs ^= Q_ASSERT;

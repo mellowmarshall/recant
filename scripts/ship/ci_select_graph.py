@@ -276,7 +276,7 @@ def build_inclusion_readers(rs_sources: dict[str, str]) -> dict[str, set[str]]:
                 pm = PATH_ATTR_RE.search(line)
                 if pm:
                     pending_path = pm.group(1)
-            if "mod " in line:
+            if "mod " in line or "mod\t" in line:
                 rest = LEADING_ATTRS_RE.sub("", line).strip() if line.startswith("#[") else line
                 if not rest:
                     continue

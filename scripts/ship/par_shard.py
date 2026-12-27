@@ -17,15 +17,16 @@ def parse_shard(value: str) -> tuple[int, int]:
     return index, count
 
 
-_LIST_CACHE: dict[tuple[str, int, int, tuple[str, ...]], list[str]] = {}
+_LIST_CACHE: dict[tuple[str, int, int, int, tuple[str, ...]], list[str]] = {}
 
 
 def list_binary_tests(entry: dict[str, object], args: list[str]) -> list[str]:
     exe = str(entry["exe"])
     try:
         st = os.stat(exe)
-        cache_key: tuple[str, int, int, tuple[str, ...]] | None = (
+        cache_key: tuple[str, int, int, int, tuple[str, ...]] | None = (
             exe,
+            st.st_ino,
             st.st_mtime_ns,
             st.st_size,
             tuple(args),
@@ -51,15 +52,15 @@ def list_binary_tests(entry: dict[str, object], args: list[str]) -> list[str]:
     return list(res)
 
 
-_IGNORED_CACHE: dict[tuple[str, int, int], set[str]] = {}
+_IGNORED_CACHE: dict[tuple[str, int, int, int], set[str]] = {}
 
 
 def list_ignored_tests(entry: dict[str, object]) -> set[str]:
-    """Return the set of #[ignore] tests in `entry`, cached by (exe, mtime, size)."""
+    """Return the set of #[ignore] tests in `entry`, cached by (exe, ino, mtime, size)."""
     exe = str(entry["exe"])
     try:
         st = os.stat(exe)
-        cache_key: tuple[str, int, int] | None = (exe, st.st_mtime_ns, st.st_size)
+        cache_key: tuple[str, int, int, int] | None = (exe, st.st_ino, st.st_mtime_ns, st.st_size)
     except OSError:
         cache_key = None
     if cache_key is not None and cache_key in _IGNORED_CACHE:

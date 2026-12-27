@@ -133,6 +133,8 @@ def build_work_items(
                         work_items.append((cw, prio, clbl, "bin", (entry, cmd)))
                     continue
             est_w = max(0.0, float(100 - prio)) if prio < 100 else 0.0
+            if label == invariant_label and include_docs:
+                est_w = max(est_w, 200.0)
             work_items.append((est_w, prio, label, "bin", (entry, run_args)))
         else:
             names = selections[label]
@@ -144,7 +146,8 @@ def build_work_items(
             )
             for idx, (cw, cmd) in enumerate(wcmds):
                 clbl = f"{label}[{idx + 1}/{len(wcmds)}]" if len(wcmds) > 1 else label
-                work_items.append((cw, prio, clbl, "bin", (entry, cmd)))
+                item_w = max(cw, 200.0) if (label == invariant_label and include_docs) else cw
+                work_items.append((item_w, prio, clbl, "bin", (entry, cmd)))
 
     invariants_already_selected = any(str(b.get("label")) == invariant_label for b in binaries)
     if include_docs and (shard is None or shard[0] == 0):

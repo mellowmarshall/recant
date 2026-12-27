@@ -15,15 +15,33 @@ from pathlib import Path
 from typing import Callable
 
 
+LIB_KINDS: frozenset[str] = frozenset({"lib", "proc-macro", "rlib", "dylib", "cdylib", "staticlib"})
+
+
 @dataclass(frozen=True)
 class PkgTargets:
     lib_name: str | None
     tests: frozenset[str]
     bins: frozenset[str]
+    any_lib: bool = False
+    all_tests: frozenset[str] = frozenset()
+    all_bins: frozenset[str] = frozenset()
 
     @property
     def has_lib(self) -> bool:
         return self.lib_name is not None
+
+    @property
+    def collision_lib(self) -> bool:
+        return self.has_lib or self.any_lib
+
+    @property
+    def collision_tests(self) -> frozenset[str]:
+        return self.tests | self.all_tests
+
+    @property
+    def collision_bins(self) -> frozenset[str]:
+        return self.bins | self.all_bins
 
 
 @dataclass(frozen=True)
@@ -54,27 +72,36 @@ def load_workspace_targets(
         if not name:
             continue
         lib_name: str | None = None
+        any_lib = False
         tests: set[str] = set()
+        all_tests: set[str] = set()
         bins: set[str] = set()
+        all_bins: set[str] = set()
         for tgt in pkg.get("targets", ()):
-            if tgt.get("required-features"):
-                continue
-            if tgt.get("test") is False:
-                continue
             kinds = set(tgt.get("kind") or ())
             tname = str(tgt.get("name", ""))
             if not tname:
                 continue
-            if "lib" in kinds or "proc-macro" in kinds:
-                lib_name = tname
+            default_testable = not tgt.get("required-features") and tgt.get("test") is not False
+            if kinds & LIB_KINDS:
+                any_lib = True
+                if default_testable:
+                    lib_name = tname
             elif "test" in kinds:
-                tests.add(tname)
+                all_tests.add(tname)
+                if default_testable:
+                    tests.add(tname)
             elif "bin" in kinds:
-                bins.add(tname)
+                all_bins.add(tname)
+                if default_testable:
+                    bins.add(tname)
         out[name] = PkgTargets(
             lib_name=lib_name,
             tests=frozenset(tests),
             bins=frozenset(bins),
+            any_lib=any_lib,
+            all_tests=frozenset(all_tests),
+            all_bins=frozenset(all_bins),
         )
     return out
 
@@ -120,27 +147,29 @@ def _can_merge(
     wanted: dict[str, tuple[bool, set[str], set[str]]],
     invariant_pkg: str,
 ) -> bool:
-    """True when merging `pkg` into `group_pkgs` compiles zero unwanted heavy targets."""
+    """True when merging `pkg` into `group_pkgs` compiles zero unwanted/gated targets."""
     p_avail = meta[pkg]
-    # Check --test collisions in both directions.
-    if (group_tests & p_avail.tests) - want_tests:
+    # Check --test and --bin collisions against ALL targets (including
+    # required-features and test=false targets) so Cargo never fails with
+    # feature-gate errors or compiles disabled harnesses.
+    if (group_tests & p_avail.collision_tests) - want_tests:
         return False
-    # Check --bin collisions in both directions.
-    if (group_bins & p_avail.bins) - want_bins:
+    if (group_bins & p_avail.collision_bins) - want_bins:
         return False
     for existing in group_pkgs:
         e_avail = meta[existing]
         e_lib, e_tests, e_bins = wanted[existing]
-        if (want_tests & e_avail.tests) - e_tests:
+        if (want_tests & e_avail.collision_tests) - e_tests:
             return False
-        if (want_bins & e_avail.bins) - e_bins:
+        if (want_bins & e_avail.collision_bins) - e_bins:
             return False
-        # Avoid compiling an unwanted non-trivial --lib test harness; allow
-        # `invariant_pkg` (`recant-meter-budgets`, tiny lib) to piggyback on a
-        # group's `--lib` flag so invariants compile in the same Cargo DAG.
-        if want_lib and not e_lib and e_avail.has_lib and existing != invariant_pkg:
+        # Avoid compiling an unwanted non-trivial, gated, or test=false --lib
+        # harness; allow `invariant_pkg` only when its lib is default-testable.
+        allow_e_inv = existing == invariant_pkg and e_avail.has_lib
+        if want_lib and not e_lib and e_avail.collision_lib and not allow_e_inv:
             return False
-    if group_lib and not want_lib and p_avail.has_lib and pkg != invariant_pkg:
+    allow_p_inv = pkg == invariant_pkg and p_avail.has_lib
+    if group_lib and not want_lib and p_avail.collision_lib and not allow_p_inv:
         return False
     return True
 

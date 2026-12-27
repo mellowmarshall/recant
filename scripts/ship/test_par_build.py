@@ -28,7 +28,17 @@ INV_TGT = "invariants"
 
 def _sample_meta() -> dict[str, par_build.PkgTargets]:
     return {
-        "recant-netlist": par_build.PkgTargets("recant_netlist", frozenset({"adiabatic", "control_flow"}), frozenset()),
+        "recant-netlist": par_build.PkgTargets(
+            "recant_netlist",
+            frozenset({"adiabatic", "control_flow"}),
+            frozenset(),
+            all_tests=frozenset({"adiabatic", "control_flow", "kernels"}),
+        ),
+        "recant-lawgen": par_build.PkgTargets(
+            "recant_lawgen",
+            frozenset({"kernels", "lawgen"}),
+            frozenset(),
+        ),
         "recant-core-model": par_build.PkgTargets("recant_core_model", frozenset({"model"}), frozenset()),
         "recant-cli": par_build.PkgTargets(
             "recant_cli",
@@ -149,17 +159,77 @@ class ParBuildTests(unittest.TestCase):
         self.assertEqual(len(bad), 2, bad)
         self.assertIn("nonexistent_target", bad[0].cmd)
 
+        # required-features target-name collision (`recant-lawgen::kernels` vs
+        # opt-in `recant-netlist::kernels`) must split into separate Cargo passes.
+        gated = par_build.plan_scoped_builds(
+            ["recant-lawgen", "recant-netlist"],
+            None,
+            TESTED_BINS,
+            INV_PKG,
+            INV_TGT,
+            meta_loader=lambda: meta,
+        )
+        self.assertEqual(len(gated), 2, gated)
+        for spec in gated:
+            self.assertFalse("recant-lawgen" in spec.cmd and "recant-netlist" in spec.cmd, spec.cmd)
+
+        # Verify against real workspace cargo metadata as well.
+        real_gated = par_build.plan_scoped_builds(
+            ["recant-lawgen", "recant-netlist"],
+            None,
+            TESTED_BINS,
+            INV_PKG,
+            INV_TGT,
+            meta_loader=par_build.load_workspace_targets,
+        )
+        self.assertGreaterEqual(len(real_gated), 2, real_gated)
+        for spec in real_gated:
+            self.assertFalse("recant-lawgen" in spec.cmd and "recant-netlist" in spec.cmd, spec.cmd)
+
+        # test=false lib on invariant_pkg must not piggyback on a group's --lib flag.
+        disabled_meta = dict(meta)
+        disabled_meta[INV_PKG] = par_build.PkgTargets(
+            None, frozenset({INV_TGT}), frozenset(), any_lib=True
+        )
+        dis_specs = par_build.plan_scoped_builds(
+            ["recant-core-model"],
+            None,
+            TESTED_BINS,
+            INV_PKG,
+            INV_TGT,
+            meta_loader=lambda: disabled_meta,
+        )
+        self.assertEqual(len(dis_specs), 2, dis_specs)
+
         # Tier 3 passes `--ignored --skip ::tier2_`; infer_tier must classify it as tier3, not tier2.
         import test_weights
         self.assertEqual(test_weights.infer_tier([]), "tier1")
         self.assertEqual(test_weights.infer_tier(["--ignored", "tier2_"]), "tier2")
         self.assertEqual(test_weights.infer_tier(["--ignored", "--skip", "::tier2_", "--skip", "::audit_"]), "tier3")
         self.assertEqual(test_weights.infer_tier(["--ignored", "--skip=::tier2_"]), "tier3")
+        self.assertEqual(test_weights.infer_tier(["--ignored", "--logfile", "/tmp/tier2_.log"]), "tier3")
 
-        # Invariants start first and cli_selfhost stays unchunked (shares stage-1 lock).
+        # Invariants start first (including when explicitly selected) and cli_selfhost stays unchunked.
         self.assertEqual(par_plan.PRIORITY["recant-meter-budgets::invariants"], 0)
         self.assertEqual(par_plan.chunk_count("recant-cli::cli_selfhost", 4, total_weight=80.0, test_count=6), 1)
         self.assertEqual(par_plan.chunk_count("recant-meter-budgets::invariants", 4, total_weight=80.0, test_count=13), 1)
+        items = par_plan.build_work_items(
+            [
+                {"label": "recant-smt::certs", "pkg": "recant-smt", "target": "certs", "exe": "/x/c", "cwd": "/x"},
+                {"label": "recant-meter-budgets::invariants", "pkg": INV_PKG, "target": INV_TGT, "exe": "/x/i", "cwd": "/x"},
+            ],
+            [],
+            [],
+            None,
+            2,
+            2,
+            True,
+            None,
+            None,
+            f"{INV_PKG}::{INV_TGT}",
+        )
+        self.assertEqual(items[0][2], f"{INV_PKG}::{INV_TGT}")
+        self.assertGreaterEqual(items[0][0], 200.0)
 
     def test_discover_binaries_fallback_and_artifact_filtering(self) -> None:
         recorded: list[list[str]] = []

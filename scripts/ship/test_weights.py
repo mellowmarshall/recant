@@ -221,6 +221,16 @@ TIER1_TARGETS: dict[str, float] = {
 }
 
 
+_LIBTEST_VALUE_FLAGS: frozenset[str] = frozenset({
+    "--skip",
+    "--test-threads",
+    "--format",
+    "--color",
+    "--logfile",
+    "--report-time",
+})
+
+
 def infer_tier(libtest_args: list[str]) -> str:
     if "--ignored" in libtest_args:
         skip_next = False
@@ -228,12 +238,12 @@ def infer_tier(libtest_args: list[str]) -> str:
             if skip_next:
                 skip_next = False
                 continue
-            if a == "--skip":
+            if a in _LIBTEST_VALUE_FLAGS:
                 skip_next = True
                 continue
-            if a.startswith("--skip="):
+            if a.startswith("-"):
                 continue
-            if not a.startswith("-") and "tier2_" in a:
+            if "tier2_" in a:
                 return "tier2"
         return "tier3"
     return "tier1"

@@ -1,57 +1,105 @@
 //! Tier 1 check for `scripts/ship/ci_select.py` (#750, #2653).
 
 use crate::tiers::root;
-use std::process::{Command, Stdio};
+use std::fs::{self, File};
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+struct ChildGuard {
+    dir: PathBuf,
+    children: Vec<(String, Child, PathBuf)>,
+}
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        for (_, child, _) in &mut self.children {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn discover_ship_test_modules() -> Vec<String> {
+    let discover_py = "\
+import sys, unittest
+loader = unittest.TestLoader()
+suite = loader.discover('scripts/ship', pattern='test_*.py')
+mods = set()
+def walk(s):
+    for item in s:
+        if isinstance(item, unittest.TestSuite):
+            walk(item)
+        else:
+            mods.add(item.__class__.__module__.split('.', 1)[0])
+walk(suite)
+for m in sorted(mods):
+    print(m)
+";
+    let out = Command::new("python3")
+        .args(["-B", "-c", discover_py])
+        .current_dir(root())
+        .output()
+        .expect("python3 discovers scripts/ship unittest modules");
+    assert!(
+        out.status.success(),
+        "unittest discovery failed ({}):\n{}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr),
+    );
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
 
 #[test]
 fn ship_ci_selector_unit_tests_pass() {
     let ship_dir = root().join("scripts/ship");
-    let mut test_files: Vec<String> = std::fs::read_dir(&ship_dir)
-        .expect("read scripts/ship")
-        .filter_map(|e| e.ok())
-        .filter_map(|e| {
-            let name = e.file_name().into_string().ok()?;
-            let is_unit_file = name.starts_with("test_")
-                && name.ends_with(".py")
-                && std::fs::read_to_string(e.path()).is_ok_and(|text| text.contains("unittest"));
-            is_unit_file.then_some(name)
-        })
-        .collect();
-    test_files.sort();
+    let modules = discover_ship_test_modules();
     assert!(
-        test_files.len() >= 6,
-        "expected >= 6 scripts/ship/test_*.py unittest files, found: {test_files:?}"
+        modules.len() >= 6,
+        "expected >= 6 scripts/ship unittest modules, found: {modules:?}"
     );
 
-    // Run each Python unittest module in parallel as independent child processes
-    // so `invariants` finishes in ~2s instead of serializing 6+ modules.
-    let children: Vec<_> = test_files
-        .into_iter()
-        .map(|file| {
-            let child = Command::new("python3")
-                .args(["-B", "-m", "unittest", &format!("scripts/ship/{file}")])
-                .current_dir(root())
-                .env("PYTHONPATH", &ship_dir)
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .expect("python3 runs scripts/ship unit tests");
-            (file, child)
-        })
-        .collect();
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "recant-ship-select-{}-{}",
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    fs::create_dir_all(&tmp_dir).expect("create ship_select temp dir");
+    let mut guard = ChildGuard {
+        dir: tmp_dir.clone(),
+        children: Vec::with_capacity(modules.len()),
+    };
+
+    // Run each discovered Python unittest module in parallel, redirecting
+    // stdout/stderr to per-module files to avoid pipe deadlocks without threads.
+    for module in modules {
+        let log_path = tmp_dir.join(format!("{module}.log"));
+        let out_file = File::create(&log_path).expect("create unittest log");
+        let err_file = out_file.try_clone().expect("clone unittest log handle");
+        let child = Command::new("python3")
+            .args(["-B", "-m", "unittest", &module])
+            .current_dir(root())
+            .env("PYTHONPATH", &ship_dir)
+            .stdout(Stdio::from(out_file))
+            .stderr(Stdio::from(err_file))
+            .spawn()
+            .expect("python3 runs scripts/ship unit tests");
+        guard.children.push((module, child, log_path));
+    }
 
     let mut failures = Vec::new();
-    for (file, child) in children {
-        let out = child
-            .wait_with_output()
-            .expect("wait for scripts/ship unit test");
-        if !out.status.success() {
-            failures.push(format!(
-                "{file} failed ({}):\nstdout:\n{}\nstderr:\n{}",
-                out.status,
-                String::from_utf8_lossy(&out.stdout),
-                String::from_utf8_lossy(&out.stderr),
-            ));
+    for (module, mut child, log_path) in guard.children.drain(..) {
+        let status = child.wait().expect("wait for scripts/ship unit test");
+        if !status.success() {
+            let output = fs::read_to_string(&log_path).unwrap_or_default();
+            failures.push(format!("{module} failed ({status}):\n{output}"));
         }
     }
     assert!(

@@ -120,7 +120,7 @@ impl SpatialCluster {
             out.push_str(&emit_bridge_verilog(s).map_err(Error::Bridge)?);
             let c = &s.name;
             if s.allow_commit_horizon {
-                commits.push(format!("({c}_commit && {c}_accepted)"));
+                commits.push(format!("({c}_commit && {c}_accepted && !bad)"));
             }
             self.bridge(&mut top, link);
             errors.push(format!("({c}_request && !{c}_accepted)"));

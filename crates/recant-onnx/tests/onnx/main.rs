@@ -15,6 +15,7 @@ mod residual;
 mod rev_linear;
 mod revnet;
 mod rmir;
+mod spatial_emit;
 mod spatial_map;
 mod tcn;
 mod transformer;

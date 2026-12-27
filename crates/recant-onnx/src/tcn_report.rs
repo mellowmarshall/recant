@@ -46,7 +46,7 @@ fn push_i8_array(out: &mut String, vals: &[i8]) {
     out.push(']');
 }
 
-fn push_i32_array(out: &mut String, vals: &[i32]) {
+pub(crate) fn push_i32_array(out: &mut String, vals: &[i32]) {
     out.push('[');
     for (idx, &v) in vals.iter().enumerate() {
         if idx != 0 {

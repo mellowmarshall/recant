@@ -79,6 +79,7 @@ pub mod spatial_dashboard;
 pub mod spatial_live;
 pub mod spatial_timeline_svg;
 pub mod spatial_topo_svg;
+pub mod spatial_transient_atlas;
 pub mod spice_audit_svg;
 pub mod spice_records;
 pub mod spice_view;

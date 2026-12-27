@@ -77,6 +77,7 @@ pub mod signoff_dashboard;
 pub mod sobol_tornado_svg;
 pub mod spatial_dashboard;
 pub mod spatial_live;
+pub mod spatial_signoff_atlas;
 pub mod spatial_timeline_svg;
 pub mod spatial_topo_svg;
 pub mod spatial_transient_atlas;

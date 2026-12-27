@@ -1,5 +1,7 @@
 //! The `recant-emu` command line: options, their values and conflicts.
 
+use std::path::{PathBuf, absolute};
+
 use recant_emu::step::DEFAULT_STEPS;
 
 use crate::overrides::Overrides;
@@ -39,6 +41,24 @@ In debug mode, --steps sets the limit per execution command."
     )
 }
 
+/// Include profiling options in help without changing existing usage errors.
+pub fn help() -> String {
+    format!(
+        "{}
+
+Call-stack profiling (forward or --backward, respects --steps):
+  --stack-profile           show the top 10 stacks by self steps and architecture costs
+                            in text or in the stack_profile field with --json
+  --flamegraph-folded PATH  write folded stacks weighted by completed self steps
+  --flamegraph-svg PATH     write a standalone SVG sized by inclusive steps
+Use distinct input and output files. Exports alone leave stdout unchanged.
+PISA counts instructions. 2LAL, S2LAL, RTWO and optical costs are uncalibrated.
+2LAL and S2LAL share the same opcode weights.
+Profiling conflicts with --debug, --trace, --stats, --check, --disasm and --round-trip.",
+        usage()
+    )
+}
+
 /// Where the program source comes from.
 #[derive(Default)]
 pub enum Input {
@@ -62,6 +82,9 @@ pub struct Opts {
     pub steps: u64,
     pub stats: bool,
     pub json: bool,
+    pub stack_profile: bool,
+    pub flamegraph_folded: Option<PathBuf>,
+    pub flamegraph_svg: Option<PathBuf>,
     pub check: bool,
     pub disasm: bool,
     pub round_trip: bool,
@@ -85,6 +108,9 @@ const FLAGS: &[&str] = &[
     "--steps",
     "--stats",
     "--json",
+    "--stack-profile",
+    "--flamegraph-folded",
+    "--flamegraph-svg",
     "--reg",
     "--mem",
     "--input",
@@ -99,6 +125,11 @@ const FLAGS: &[&str] = &[
 ];
 
 impl Opts {
+    /// Collect a single profile for any combination of reports.
+    pub fn profiling(&self) -> bool {
+        self.stack_profile || self.flamegraph_folded.is_some() || self.flamegraph_svg.is_some()
+    }
+
     /// The name of the program source in messages.
     pub fn source_name(&self) -> &str {
         match &self.input {
@@ -151,6 +182,27 @@ pub fn parse(args: &[String]) -> Result<Opts, String> {
             "--backward" => o.backward = true,
             "--stats" => o.stats = true,
             "--json" => o.json = true,
+            "--stack-profile" => {
+                if o.stack_profile {
+                    return Err("--stack-profile can only be given once".into());
+                }
+                o.stack_profile = true;
+            }
+            "--flamegraph-folded" | "--flamegraph-svg" => {
+                let target = if a == "--flamegraph-folded" {
+                    &mut o.flamegraph_folded
+                } else {
+                    &mut o.flamegraph_svg
+                };
+                if target.is_some() {
+                    return Err(format!("{a} can only be given once"));
+                }
+                let path = it
+                    .next()
+                    .filter(|p| !p.trim().is_empty() && !p.starts_with('-'))
+                    .ok_or_else(|| format!("{a} needs a non-empty PATH"))?;
+                *target = Some(PathBuf::from(path));
+            }
             "--check" => o.check = true,
             "--disasm" => o.disasm = true,
             "--round-trip" => o.round_trip = true,
@@ -219,6 +271,35 @@ pub fn parse(args: &[String]) -> Result<Opts, String> {
 
 /// Reject flags that conflict. `stdin_program` is true when the program is read from stdin.
 fn validate(o: &Opts, stdin_program: bool) -> Result<(), String> {
+    if o.profiling() {
+        let bad = set(&[
+            (o.debug, "--debug"),
+            (o.check, "--check"),
+            (o.disasm, "--disasm"),
+            (o.round_trip, "--round-trip"),
+            (o.trace, "--trace"),
+            (o.trace_limit.is_some(), "--trace-limit"),
+            (o.stats, "--stats"),
+        ]);
+        if !bad.is_empty() {
+            let requested = set(&[
+                (o.stack_profile, "--stack-profile"),
+                (o.flamegraph_folded.is_some(), "--flamegraph-folded"),
+                (o.flamegraph_svg.is_some(), "--flamegraph-svg"),
+            ]);
+            return Err(format!(
+                "{} conflicts with {}",
+                requested.join(", "),
+                bad.join(", ")
+            ));
+        }
+        if let (Some(folded), Some(svg)) = (&o.flamegraph_folded, &o.flamegraph_svg)
+            && absolute(folded).map_err(|e| e.to_string())?
+                == absolute(svg).map_err(|e| e.to_string())?
+        {
+            return Err("--flamegraph-folded and --flamegraph-svg need distinct paths".into());
+        }
+    }
     if o.script.is_some() && o.commands.is_some() {
         return Err("--script and --commands cannot be combined".into());
     }

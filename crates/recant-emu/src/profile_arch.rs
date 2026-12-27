@@ -57,7 +57,8 @@ impl ArchKind {
         std::array::from_fn(|i| u128::from(counts[i]) * u128::from(weights[i]))
     }
 
-    pub(crate) fn cost(self, counts: &[u64; 10]) -> u128 {
+    /// Exact relative cost of an opcode histogram in [`OpcodeClass::ALL`] order.
+    pub fn cost(self, counts: &[u64; 10]) -> u128 {
         self.contributions(counts).iter().sum()
     }
 }

@@ -4,6 +4,9 @@
 use std::fmt::{Display, Write};
 
 use recant_emu::machine::{Dir, Machine, Trap};
+use recant_emu::profile_stack::StackProfile;
+
+use crate::cli_flame::{TARGETS, top_stacks};
 
 /// `s` as a JSON string literal.
 pub fn string(s: &str) -> String {
@@ -98,4 +101,33 @@ pub fn machine(o: Obj, m: &Machine) -> Obj {
         .raw("mem", nonzero(&m.mem, |k| k.to_string()))
         .raw("input", array(m.input.iter().map(|v| *v as i32)))
         .raw("output", array(m.output.iter().map(|v| *v as i32)))
+}
+
+/// The bounded stack summary uses integer steps and exact relative costs.
+pub fn stack_profile(p: &StackProfile) -> String {
+    let top = top_stacks(p).into_iter().map(|(path, row)| {
+        Obj::default()
+            .raw("stack_path", array(path.iter().map(|name| string(name))))
+            .raw("self_steps", row.self_steps)
+            .raw("inclusive_steps", row.inclusive_steps)
+            .raw("calls", row.calls)
+            .end()
+    });
+    let mut architectures = Obj::default();
+    for (name, arch, provenance) in TARGETS {
+        let cost = Obj::default()
+            .raw("total_cost", arch.cost(&p.root().inclusive_opcodes))
+            .str("model", arch.name())
+            .str("provenance", provenance);
+        architectures = architectures.raw(name, cost.end());
+    }
+    Obj::default()
+        .raw("total_steps", p.total_steps)
+        .raw("max_stack_depth", p.max_stack_depth)
+        .raw("final_stack_depth", p.final_stack_depth)
+        .raw("frame_count", p.paths.len())
+        .raw("truncated_paths", p.truncated_paths)
+        .raw("top_stacks", array(top))
+        .raw("architectures", architectures.end())
+        .end()
 }

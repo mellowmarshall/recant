@@ -13,6 +13,7 @@ use recant_emu::isa::Instr;
 use recant_emu::machine::Dir;
 
 mod cli_args;
+mod cli_flame;
 mod cli_json;
 mod cli_run;
 mod overrides;
@@ -164,7 +165,7 @@ fn main_inner(o: &Opts) -> Result<bool, String> {
     if o.round_trip {
         return Ok(round_trip::round_trip(o, p.machine));
     }
-    cli_run::run_mode(o, p.machine);
+    cli_run::run_mode(o, p)?;
     Ok(true)
 }
 
@@ -177,7 +178,7 @@ fn main() -> ExitCode {
     let o = match parse(&args) {
         Ok(o) => o,
         Err(e) if e.is_empty() => {
-            println!("{}", usage());
+            println!("{}", cli_args::help());
             return ExitCode::SUCCESS;
         }
         Err(e) => {

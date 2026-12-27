@@ -1,12 +1,16 @@
 //! Runs for the command line: the step loop with its bounded trace and
 //! statistics, and the output of a plain run.
 
+use recant_emu::asm::Program;
 use recant_emu::disasm::word_text;
 use recant_emu::machine::{Dir, Machine, Res, Trap};
+use recant_emu::profile::ProfileConfig;
+use recant_emu::profile_stack::profile_stack_program;
 use recant_emu::step::{run_counted, step};
 use recant_emu::trace;
 
 use crate::cli_args::Opts;
+use crate::cli_flame;
 use crate::cli_json::{self as json, Obj};
 use crate::stats::{Stats, StepCapture};
 
@@ -178,10 +182,26 @@ pub fn run(m: &mut Machine, limit: u64, mut tracer: Option<&mut Tracer>, stats: 
     Outcome { trap, steps, stats }
 }
 
-/// A plain run: trace, stop, final state and statistics.
-pub fn run_mode(o: &Opts, mut m: Machine) {
+/// A profile supplies the run's stop and machine, so each step is charged once.
+pub fn run_mode(o: &Opts, program: Program) -> Result<(), String> {
     let mut tracer = Tracer::of(o);
-    let out = run(&mut m, o.steps, tracer.as_mut(), o.stats);
+    let (m, out, profile) = if o.profiling() {
+        cli_flame::check_paths(o)?;
+        let config = ProfileConfig::default().with_step_limit(o.steps);
+        let run = profile_stack_program(&program, &config);
+        cli_flame::export(o, &run.report)?;
+        let (Res::Run(m) | Res::Stop(_, m)) = run.result;
+        let out = Outcome {
+            trap: run.report.stop_trap,
+            steps: run.report.total_steps,
+            stats: None,
+        };
+        (m, out, o.stack_profile.then_some(run.report))
+    } else {
+        let mut m = program.machine;
+        let out = run(&mut m, o.steps, tracer.as_mut(), o.stats);
+        (m, out, None)
+    };
     if o.json {
         let status = if out.trap.is_some() {
             "stopped"
@@ -200,8 +220,11 @@ pub fn run_mode(o: &Opts, mut m: Machine) {
         if let Some(s) = &out.stats {
             obj = obj.raw("stats", s.json());
         }
+        if let Some(p) = &profile {
+            obj = obj.raw("stack_profile", json::stack_profile(p));
+        }
         println!("{}", obj.end());
-        return;
+        return Ok(());
     }
     if let Some(t) = &tracer {
         t.print();
@@ -218,4 +241,8 @@ pub fn run_mode(o: &Opts, mut m: Machine) {
     if let Some(s) = &out.stats {
         print!("{}", s.human("stats"));
     }
+    if let Some(p) = &profile {
+        cli_flame::print(p);
+    }
+    Ok(())
 }

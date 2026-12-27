@@ -6,6 +6,7 @@ mod checkpoint;
 mod cli_harness;
 mod cli_json_disasm;
 mod cli_round_trip;
+mod cli_stack_profile;
 mod cli_stats_io;
 mod cli_stats_memory;
 mod cli_stdin;

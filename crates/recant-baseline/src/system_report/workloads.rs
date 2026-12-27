@@ -1,7 +1,7 @@
 use crate::energy_tsv::COLUMNS;
 use crate::suite::{crypto, dsp};
 use crate::system_envelope::SystemConfig;
-use recant_spice::tank_schema::{ADDER_SE, MUL_HIGH_SE, PHASES};
+use recant_spice::tank_schema::{ADDER_SE, MUL_HIGH_SE};
 use recant_workloads::{qgemm, rev_transformer};
 
 /// Measured PicoRV32 gate-level input. A workload projection using it
@@ -10,9 +10,9 @@ use recant_workloads::{qgemm, rev_transformer};
 pub struct MeasuredAnchor {
     pub(super) kernel: &'static str,
     pub(super) cycles: u64,
-    pub(super) retired: u64,
+    pub(crate) retired: u64,
     pub(super) energy_j: f64,
-    pub(super) clock_hz: f64,
+    pub(crate) clock_hz: f64,
     pub(super) logical_ops: u64,
 }
 
@@ -46,7 +46,7 @@ pub struct WorkloadProfile {
     pub config: SystemConfig,
 }
 
-fn anchor(kernel: &'static str, logical_ops: u64) -> Result<MeasuredAnchor, String> {
+pub(crate) fn anchor(kernel: &'static str, logical_ops: u64) -> Result<MeasuredAnchor, String> {
     let table = include_str!("../../../recant-energy/data/baseline_a.tsv");
     let mut rows = table.lines().filter(|s| !s.starts_with('#'));
     let clock = rows
@@ -151,7 +151,7 @@ fn mac_profile(
     let tile_macs = 4 * 4 * qgemm::TILE.1 as u64;
     let issued = macs * passes;
     let copy = passes - 1;
-    let cycles = issued * (25_u64.div_ceil(PHASES as u64) + 1) + copy;
+    let cycles = issued * (crate::crossover::PRODUCT_CYCLES as u64 + 1) + copy;
     let mut row = profile(
         name,
         basis,

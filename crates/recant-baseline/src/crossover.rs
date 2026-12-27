@@ -22,6 +22,8 @@ mod run;
 #[doc = "Input pairs per row, each containing all lanes of the kernel."]
 pub const BATCH: usize = 64;
 
+pub(crate) const PRODUCT_CYCLES: usize = 25_usize.div_ceil(PHASES);
+
 #[doc = "Matched workloads in report order."]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kernel {
@@ -116,7 +118,7 @@ fn lal2_pass(kernel: Kernel) -> (u64, u64) {
         Kernel::Haar4x32 | Kernel::Haar8x16 => (0, 4 * 2, 4 * 2, 32),
         Kernel::Residual4x32 | Kernel::Residual8x16 => (0, 4 * 2, 4 * 4, 64),
     };
-    let cycles = products * 25_u64.div_ceil(PHASES as u64) + adds + logic;
+    let cycles = products * PRODUCT_CYCLES as u64 + adds + logic;
     let stages = products * MUL_HIGH_SE + adds * ADDER_SE + logic * logic_stages;
     (cycles, stages)
 }

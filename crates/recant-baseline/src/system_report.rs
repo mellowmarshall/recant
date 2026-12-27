@@ -4,7 +4,7 @@ The transferable part is its energy and cycles per proxy operation. Architecture
 comparisons, including the RV32I proxy, are [I] UNCALIBRATED."]
 
 mod render;
-mod workloads;
+pub(crate) mod workloads;
 
 use crate::system_envelope::{
     FrequencyEnvelope, SystemArchKind, SystemConfig, SystemEnvelope, SystemPoint, ThermalCorner,

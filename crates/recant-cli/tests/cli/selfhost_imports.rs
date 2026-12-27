@@ -66,6 +66,7 @@ const F: &str = "procedure f(a)\n  a += 1\n";
 const DUP: &str = "procedure g(a)\n  a += 1\nprocedure g(a)\n  a += 3\n";
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_a_procedure_declared_twice_in_an_aliased_module_where_check_does() {
     let one = "@import \"{0}\" as a\nx\nprocedure main\n  x += 1\n";
     let flat = "@import \"{0}\" as a\nimport \"{1}\"\nx\nprocedure main\n  call f(x)\n";
@@ -80,6 +81,7 @@ fn stage1_refuses_a_procedure_declared_twice_in_an_aliased_module_where_check_do
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_import_and_module_errors_where_check_does() {
     let late = "x\n@import \"{0}\"\nprocedure main\n  skip\n";
     let self_import = "@import \"{r}\"\nx\nprocedure main\n  skip\n";
@@ -165,6 +167,7 @@ fn many(n: usize) -> (String, Vec<String>) {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_takes_256_modules_and_refuses_the_257th_where_check_does() {
     let (root, mods) = many(256);
     let (s, _) = set(&root, &mods);
@@ -188,6 +191,7 @@ fn runs(cases: &[(&str, &[&str])]) -> usize {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_links_imported_modules_and_matches_runs_forward_and_backward() {
     let root = ROOT.replacen('@', "", 1);
     let root2 = ROOT2.replacen('@', "", 1);

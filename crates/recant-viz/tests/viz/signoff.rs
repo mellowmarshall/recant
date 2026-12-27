@@ -2,15 +2,217 @@
 
 mod guards;
 
-use std::io::Write;
-use std::process::{Command, Stdio};
-
 use recant_viz::signoff_dashboard::{SignoffDashboard, SignoffOutput};
 use recant_viz::sobol_tornado_svg::{ARCHITECTURES, render_sobol_tornado_svg};
 use recant_viz::thermal_bifurcation_svg::{Stability, render_thermal_bifurcation_svg};
 
 use crate::expect::{Expect, check};
 use crate::xml::{El, parse};
+
+pub(crate) mod strict_json {
+    use std::collections::BTreeMap;
+
+    type Res<T> = Result<T, &'static str>;
+    const WS: [char; 4] = [' ', '\t', '\n', '\r'];
+
+    #[derive(Debug, PartialEq)]
+    pub(crate) enum Json {
+        Null,
+        Bool(bool),
+        Num(String),
+        Str(String),
+        Arr(Vec<Json>),
+        Obj(BTreeMap<String, Json>),
+    }
+
+    macro_rules! unpack {
+        ($f:ident, $v:ident, $t:ty) => {
+            pub(crate) fn $f(&self) -> $t {
+                match self {
+                    Json::$v(x) => x,
+                    _ => panic!("{self:?}"),
+                }
+            }
+        };
+        ($f:ident, $t:ty) => {
+            pub(crate) fn $f(&self) -> $t {
+                match self {
+                    Json::Num(s) => s.parse().unwrap(),
+                    _ => panic!("{self:?}"),
+                }
+            }
+        };
+    }
+
+    impl Json {
+        pub(crate) fn get(&self, k: &str) -> &Json {
+            &self.as_obj()[k]
+        }
+        pub(crate) fn opt(&self, k: &str) -> Option<&Json> {
+            self.as_obj().get(k)
+        }
+        pub(crate) fn is_null(&self) -> bool {
+            matches!(self, Json::Null)
+        }
+        pub(crate) fn as_bool(&self) -> bool {
+            match self {
+                Json::Bool(b) => *b,
+                _ => panic!("{self:?}"),
+            }
+        }
+        unpack!(as_str, Str, &str);
+        unpack!(as_arr, Arr, &[Json]);
+        unpack!(as_obj, Obj, &BTreeMap<String, Json>);
+        unpack!(as_f64, f64);
+        unpack!(as_u64, u64);
+        unpack!(as_u128, u128);
+    }
+
+    pub(crate) fn same(a: &str, b: f64) {
+        let fa: f64 = a.parse().unwrap();
+        assert!(
+            fa.is_finite() && b.is_finite() && fa.to_bits() == b.to_bits(),
+            "{a} vs {b}"
+        );
+    }
+
+    fn digs(s: &mut &str) -> Res<()> {
+        let n = s.bytes().take_while(u8::is_ascii_digit).count();
+        (n > 0).then(|| *s = &s[n..]).ok_or("digit")
+    }
+
+    fn hex4(s: &mut &str) -> Res<u16> {
+        let h = s
+            .get(..4)
+            .filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit()))
+            .ok_or("u")?;
+        *s = &s[4..];
+        u16::from_str_radix(h, 16).map_err(|_| "u")
+    }
+
+    fn parse_str(s: &mut &str) -> Res<String> {
+        *s = s.strip_prefix('"').ok_or("quote")?;
+        let mut out = String::new();
+        while let Some(c) = s.chars().next() {
+            *s = &s[c.len_utf8()..];
+            match c {
+                '"' => return Ok(out),
+                '\0'..='\x1f' => return Err("ctrl"),
+                '\\' => {
+                    let e = s.chars().next().ok_or("eof")?;
+                    *s = &s[e.len_utf8()..];
+                    if let Some(i) = "\"\\/bfnrt".find(e) {
+                        out.push(b"\"\\/\x08\x0c\n\r\t"[i] as char);
+                    } else if e == 'u' {
+                        let hi = hex4(s)?;
+                        let cp = if (0xD800..=0xDBFF).contains(&hi) {
+                            *s = s.strip_prefix("\\u").ok_or("sur")?;
+                            let lo = hex4(s)?;
+                            if !(0xDC00..=0xDFFF).contains(&lo) {
+                                return Err("sur");
+                            }
+                            0x10000 + ((u32::from(hi) - 0xD800) << 10) + (u32::from(lo) - 0xDC00)
+                        } else {
+                            u32::from(hi)
+                        };
+                        out.push(char::from_u32(cp).ok_or("sur")?);
+                    } else {
+                        return Err("esc");
+                    }
+                }
+                _ => out.push(c),
+            }
+        }
+        Err("eof")
+    }
+
+    fn seq(s: &mut &str, end: char, mut f: impl FnMut(&mut &str) -> Res<()>) -> Res<()> {
+        *s = s.trim_start_matches(WS);
+        if let Some(r) = s.strip_prefix(end) {
+            *s = r;
+            return Ok(());
+        }
+        loop {
+            *s = s.trim_start_matches(WS);
+            f(s)?;
+            *s = s.trim_start_matches(WS);
+            if let Some(r) = s.strip_prefix(',') {
+                *s = r;
+            } else {
+                *s = s.strip_prefix(end).ok_or("delim")?;
+                return Ok(());
+            }
+        }
+    }
+
+    fn parse_val(s: &mut &str) -> Res<Json> {
+        *s = s.trim_start_matches(WS);
+        if let Some(r) = s.strip_prefix('{') {
+            *s = r;
+            let mut m = BTreeMap::new();
+            seq(s, '}', |s| {
+                let k = parse_str(s)?;
+                *s = s.trim_start_matches(WS).strip_prefix(':').ok_or(":")?;
+                m.insert(k, parse_val(s)?)
+                    .is_none()
+                    .then_some(())
+                    .ok_or("dup")
+            })?;
+            return Ok(Json::Obj(m));
+        }
+        if let Some(r) = s.strip_prefix('[') {
+            *s = r;
+            let mut a = Vec::new();
+            seq(s, ']', |s| {
+                a.push(parse_val(s)?);
+                Ok(())
+            })?;
+            return Ok(Json::Arr(a));
+        }
+        if s.starts_with('"') {
+            return parse_str(s).map(Json::Str);
+        }
+        for (lit, out) in [
+            ("true", Json::Bool(true)),
+            ("false", Json::Bool(false)),
+            ("null", Json::Null),
+        ] {
+            if let Some(r) = s.strip_prefix(lit) {
+                *s = r;
+                return Ok(out);
+            }
+        }
+        let orig = *s;
+        *s = s.strip_prefix('-').unwrap_or(s);
+        if let Some(r) = s.strip_prefix('0') {
+            *s = r;
+        } else {
+            digs(s)?;
+        }
+        if let Some(r) = s.strip_prefix('.') {
+            *s = r;
+            digs(s)?;
+        }
+        if let Some(r) = s.strip_prefix(['e', 'E']) {
+            *s = r.strip_prefix(['+', '-']).unwrap_or(r);
+            digs(s)?;
+        }
+        let slice = &orig[..orig.len() - s.len()];
+        slice
+            .parse::<f64>()
+            .is_ok_and(f64::is_finite)
+            .then(|| Json::Num(slice.into()))
+            .ok_or("inf")
+    }
+
+    pub(crate) fn parse_strict(mut src: &str) -> Res<Json> {
+        let v = parse_val(&mut src)?;
+        src.trim_start_matches(WS)
+            .is_empty()
+            .then_some(v)
+            .ok_or("tail")
+    }
+}
 
 fn svg(doc: &str) -> El {
     let root = parse(doc).unwrap();
@@ -173,83 +375,127 @@ fn equilibrium_lines_exclude_the_failed_solve_and_keep_exact_margins() {
     }
 }
 
+fn series<'a>(root: &'a El, name: &str, idx: Option<usize>) -> Vec<&'a El> {
+    let mut all = Vec::new();
+    root.walk(None, &mut all);
+    let idx_s = idx.map(|i| i.to_string());
+    all.into_iter()
+        .map(|(e, _)| e)
+        .filter(|e| {
+            e.attr("data-series") == Some(name)
+                && idx_s
+                    .as_deref()
+                    .is_none_or(|s| e.attr("data-index") == Some(s))
+        })
+        .collect()
+}
+
 fn strict(output: &SignoffOutput) {
-    let script = r#"
-import json, math, sys
-from xml.etree import ElementTree as ET
-
-def reject(token):
-    raise ValueError(token)
-
-def unique(pairs):
-    assert len(pairs) == len(dict(pairs))
-    return dict(pairs)
-
-def same(a, b):
-    assert math.isfinite(float(a)) and float(a).hex() == float(b).hex(), (a, b)
-
-html, raw, sobol, thermal = sys.stdin.buffer.read().decode().split('\0')
-page = ET.fromstring(html)
-assert page.find('.//template').text == raw
-data = json.loads(raw, parse_constant=reject, object_pairs_hook=unique)
-json.dumps(data, allow_nan=False)
-assert data['schema'] == 'recant.viz.signoff.v1'
-assert data['provenance'] == '[I] UNCALIBRATED'
-assert data['note'] == page.find('.//p').text
-a, b = ET.fromstring(sobol), ET.fromstring(thermal)
-assert len(page.findall('.//{*}svg')) == 2
-assert a.tag == b.tag == '{http://www.w3.org/2000/svg}svg'
-assert b.find('{*}desc').text == data['thermal']['label']
-for root in (a, b):
-    for el in root.findall('.//*[@data-series]'):
-        assert {'data-index','data-source'} <= el.attrib.keys()
-rows = data['workloads']
-for j, rate in enumerate(data['mean_win_rates']):
-    bar = a.find(f".//*[@data-series='win-rate-{j}'][@data-index='{len(rows)}']")
-    same(bar.get('data-source'), rate)
-for idx, row in enumerate(rows):
-    group = a.findall('.//{*}g[@data-workload]')[idx]
-    assert group.get('data-workload') == row['name']
-    for el in group.findall('.//*[@data-factor]'):
-        key, number = el.get('data-series').rsplit('-', 1)
-        assert int(number) == idx
-        factor = row['factors'][int(el.get('data-index'))]
-        assert el.get('data-factor') == factor['factor']
-        same(el.get('data-source'), factor[key.replace('-', '_')])
-    for j, rate in enumerate(row['win_rates']):
-        bar = a.find(f".//*[@data-series='win-rate-{j}'][@data-index='{idx}']")
-        assert bar.get('data-architecture') == data['architectures'][j]
-        same(bar.get('data-source'), rate)
-t = data['thermal']
-for name, field in [('r-crit','r_crit_k_per_w'), ('r-nominal','nominal_r_th_k_per_w'), ('t-max','t_max_k')]:
-    same(b.find(f".//*[@data-series='{name}']").get('data-source'), t[field])
-for i, curve in enumerate(t['curves']):
-    for key, field in [('junction-k','junction_k'), ('gain','loop_gain')]:
-        series = key + '-' + str(curve['tiers'])
-        dots = b.findall(f".//*[@data-series='{series}']")
-        for dot, p in zip(dots, curve['points'], strict=True):
-            same(dot.get('data-r-th-k-per-w'), p['r_th_k_per_w'])
-            same(dot.get('data-source'), p[field])
-            assert dot.get('data-state') == p['state']
-    point, = [p for p in curve['points'] if p['r_th_k_per_w'] == t['nominal_r_th_k_per_w']]
-    same(curve['stability_margin'], 1.0 - point['loop_gain'])
-    same(b.find(f".//*[@data-series='stability-margin'][@data-index='{i}']").get('data-source'), curve['stability_margin'])
-"#;
-    let mut child = Command::new("python3")
-        .args(["-I", "-B", "-c", script])
-        .stdin(Stdio::piped())
-        .spawn()
-        .expect("start independent XML and JSON parsers");
-    write!(
-        child.stdin.take().unwrap(),
-        "{}\0{}\0{}\0{}",
-        output.html,
-        output.json,
-        output.sobol_svg,
-        output.thermal_svg
-    )
-    .unwrap();
-    assert!(child.wait().unwrap().success());
+    use strict_json::same;
+    fn src(el: &El) -> &str {
+        el.attr("data-source").unwrap()
+    }
+    let page = parse(&output.html).unwrap();
+    let raw = &page.find("template")[0].text;
+    assert_eq!(raw, &output.json);
+    let data = strict_json::parse_strict(raw).unwrap();
+    assert_eq!(data.get("schema").as_str(), "recant.viz.signoff.v1");
+    assert_eq!(data.get("provenance").as_str(), "[I] UNCALIBRATED");
+    assert_eq!(data.get("note").as_str(), page.find("p")[0].text);
+    let (a, b) = (
+        parse(&output.sobol_svg).unwrap(),
+        parse(&output.thermal_svg).unwrap(),
+    );
+    assert_eq!(page.find("svg").len(), 2);
+    for root in [&a, &b] {
+        assert_eq!(root.name, "svg");
+        assert_eq!(root.attr("xmlns"), Some("http://www.w3.org/2000/svg"));
+        let mut all = Vec::new();
+        root.walk(None, &mut all);
+        for (el, _) in all {
+            if el.attr("data-series").is_some() {
+                assert!(el.attr("data-index").is_some() && el.attr("data-source").is_some());
+            }
+        }
+    }
+    assert_eq!(
+        b.find("desc")[0].text,
+        data.get("thermal").get("label").as_str()
+    );
+    let (rows, archs) = (
+        data.get("workloads").as_arr(),
+        data.get("architectures").as_arr(),
+    );
+    for (j, rate) in data.get("mean_win_rates").as_arr().iter().enumerate() {
+        same(
+            src(series(&a, &format!("win-rate-{j}"), Some(rows.len()))[0]),
+            rate.as_f64(),
+        );
+    }
+    let groups: Vec<_> = a
+        .find("g")
+        .into_iter()
+        .filter(|e| e.attr("data-workload").is_some())
+        .collect();
+    for (idx, row) in rows.iter().enumerate() {
+        assert_eq!(
+            groups[idx].attr("data-workload"),
+            Some(row.get("name").as_str())
+        );
+        let factors = row.get("factors").as_arr();
+        let mut sub = Vec::new();
+        groups[idx].walk(None, &mut sub);
+        for (el, _) in sub
+            .into_iter()
+            .filter(|(e, _)| e.attr("data-factor").is_some())
+        {
+            let (key, num) = el.attr("data-series").unwrap().rsplit_once('-').unwrap();
+            assert_eq!(num.parse::<usize>().unwrap(), idx);
+            let f = &factors[el.attr("data-index").unwrap().parse::<usize>().unwrap()];
+            assert_eq!(el.attr("data-factor"), Some(f.get("factor").as_str()));
+            same(src(el), f.get(&key.replace('-', "_")).as_f64());
+        }
+        for (j, rate) in row.get("win_rates").as_arr().iter().enumerate() {
+            let bar = series(&a, &format!("win-rate-{j}"), Some(idx))[0];
+            assert_eq!(bar.attr("data-architecture"), Some(archs[j].as_str()));
+            same(src(bar), rate.as_f64());
+        }
+    }
+    let t = data.get("thermal");
+    for (name, field) in [
+        ("r-crit", "r_crit_k_per_w"),
+        ("r-nominal", "nominal_r_th_k_per_w"),
+        ("t-max", "t_max_k"),
+    ] {
+        same(src(series(&b, name, None)[0]), t.get(field).as_f64());
+    }
+    let nominal = t.get("nominal_r_th_k_per_w").as_f64();
+    for (i, curve) in t.get("curves").as_arr().iter().enumerate() {
+        let (tiers, points) = (curve.get("tiers").as_u64(), curve.get("points").as_arr());
+        for (key, field) in [("junction-k", "junction_k"), ("gain", "loop_gain")] {
+            let dots = series(&b, &format!("{key}-{tiers}"), None);
+            assert_eq!(dots.len(), points.len());
+            for (dot, p) in dots.into_iter().zip(points) {
+                same(
+                    dot.attr("data-r-th-k-per-w").unwrap(),
+                    p.get("r_th_k_per_w").as_f64(),
+                );
+                same(src(dot), p.get(field).as_f64());
+                assert_eq!(dot.attr("data-state"), Some(p.get("state").as_str()));
+            }
+        }
+        let nom: Vec<_> = points
+            .iter()
+            .filter(|p| p.get("r_th_k_per_w").as_f64() == nominal)
+            .collect();
+        assert_eq!(nom.len(), 1);
+        let margin = curve.get("stability_margin").as_f64();
+        assert_eq!(
+            margin.to_bits(),
+            (1.0 - nom[0].get("loop_gain").as_f64()).to_bits()
+        );
+        same(src(series(&b, "stability-margin", Some(i))[0]), margin);
+    }
 }
 
 #[test]
@@ -298,14 +544,8 @@ fn hostile_text_round_trips_and_cannot_create_markup() {
     d.thermal.label = raw.into();
     d.note = raw.into();
     let out = d.render().unwrap();
-    assert!(
-        out.sobol_svg
-            .contains("&lt;/template&gt;&lt;script&gt;&amp;&quot;&#39;")
-    );
-    assert!(
-        out.thermal_svg
-            .contains("&lt;/template&gt;&lt;script&gt;&amp;&quot;&#39;")
-    );
+    let esc = "&lt;/template&gt;&lt;script&gt;&amp;&quot;&#39;";
+    assert!(out.sobol_svg.contains(esc) && out.thermal_svg.contains(esc));
     assert!(!out.html.contains("<script"));
     assert!(!out.json.contains(['<', '>', '&']));
     assert!(out.json.contains(r#"\u003cscript\u003e\u0026\"'\\"#));

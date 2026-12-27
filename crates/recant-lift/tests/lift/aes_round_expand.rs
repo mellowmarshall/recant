@@ -142,6 +142,7 @@ fn bytes<const N: usize>(hex: &str) -> [u8; N] {
 
 /// FIPS-197 Appendix A.1's and C.1's keys.
 const KEY_A1: &str = "2b7e151628aed2a6abf7158809cf4f3c";
+#[cfg(feature = "opt-in")]
 const KEY_C1: &str = "000102030405060708090a0b0c0d0e0f";
 
 /// The procedures of `l` and the calls in its `main`.
@@ -161,7 +162,9 @@ fn calls(l: &Lifted) -> (Vec<String>, usize) {
 }
 
 /// FIPS-197 Appendix B's and C.1's plaintexts and the state at round 1's start.
+#[cfg(feature = "opt-in")]
 const PLAIN_B: &str = "3243f6a8885a308d313198a2e0370734";
+#[cfg(feature = "opt-in")]
 const PLAIN_C1: &str = "00112233445566778899aabbccddeeff";
 const ROUND1_B: &str = "193de3bea0f4e22b9ac68d2ae9f84808";
 
@@ -186,10 +189,10 @@ fn round_runs_fips_197_appendix_b_round_1_on_both_engines() {
     );
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_aes128_round_runs_fips_197_appendix_b_and_c1_on_both_engines() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic lifter workload sweep"]
+fn aes128_round_runs_fips_197_appendix_b_and_c1_on_both_engines() {
     let ir = ir();
     let l = lift(ir, "round");
     assert!(l.stats.llvm_instructions < recant_lift::embed::MAX_UNROLLED);
@@ -264,10 +267,10 @@ fn tier2_aes128_round_runs_fips_197_appendix_b_and_c1_on_both_engines() {
     );
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_aes128_expand_key_runs_fips_197_appendix_a1_and_c1_on_both_engines() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic lifter workload sweep"]
+fn aes128_expand_key_runs_fips_197_appendix_a1_and_c1_on_both_engines() {
     let ir = ir();
     let l = lift(ir, "expand_key");
     let (_, n) = calls(&l);

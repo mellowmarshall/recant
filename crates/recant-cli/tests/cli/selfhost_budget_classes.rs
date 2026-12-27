@@ -56,6 +56,7 @@ fn runs_match(src: &str, memory: usize, heads: &[&[u32]]) {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_accepts_class_budgets_at_check_worst_case_and_its_runs_match() {
     let main = format!(
         "{}\n#[budget(parks <= 0, io <= 0, erased_bits <= 0)]",
@@ -68,6 +69,7 @@ fn stage1_accepts_class_budgets_at_check_worst_case_and_its_runs_match() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_accepts_class_budgets_with_const_and_spare_limits() {
     let f = "fn f() {\n  x += 1\n}\nfn main() {\n  cant f()\n}\n";
     accept_all(&[
@@ -92,6 +94,7 @@ fn stage1_accepts_class_budgets_with_const_and_spare_limits() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_class_budgets_one_under_check_worst_case_at_the_attribute() {
     let mut cases = Vec::new();
     for (d, m, c) in [(2, 1, 9), (3, 0, 9), (3, 1, 8)] {
@@ -110,6 +113,7 @@ fn stage1_refuses_class_budgets_one_under_check_worst_case_at_the_attribute() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_class_budgets_it_cannot_prove_at_the_attribute() {
     let lf = "procedure f\n  x += 1\nprocedure main\n  call f\n";
     let ef = "fn f() {\n  x += 1\n}\nfn main() {\n  cant f()\n}\n";
@@ -138,6 +142,7 @@ fn stage1_refuses_class_budgets_it_cannot_prove_at_the_attribute() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_deny_where_check_refuses_at_the_attribute() {
     refused_at_hash(
         &[
@@ -159,6 +164,7 @@ fn stage1_refuses_deny_where_check_refuses_at_the_attribute() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_accepts_deny_on_a_straight_line_main_and_its_runs_match() {
     let legacy = "// run: [1, 2, 0x80000000] -> [3, 2, 0]\n// run: [0, 0, 0] -> stop SAssert\nx y z\n#[deny(thermodynamic_loss)]\nprocedure main\n  x += y;\n  z ^= x <$ y;\n  y <=> z;\n  x -= z >>$ 3\n";
     runs_match(
@@ -184,6 +190,7 @@ fn token(setup: &str, d: u32, c: u32) -> String {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_with_setup_ifs_whose_branches_write_the_condition_at_the_attribute() {
     let t = "    let t: u32 = y\n";
     let mut cases = vec![

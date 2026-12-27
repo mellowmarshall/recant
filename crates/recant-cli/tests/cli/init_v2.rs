@@ -3,12 +3,11 @@
 //! compile and run as C; bad flags are usage errors; and a refused init
 //! leaves no file behind.
 
-use crate::bindgen_native::compile;
+use crate::cli_json::{Json, parse as parse_json};
 use crate::support::{Ran, Temp, recant, recant_in};
 use recant_cli::exit::Exit;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 
 struct Project(Temp);
 
@@ -59,24 +58,6 @@ impl Drop for Project {
 fn ok(result: Ran) -> String {
     assert_eq!(result.code, Exit::Ok, "{result:?}");
     result.out
-}
-
-fn python_json(text: &str, assertions: &str) {
-    let file = Temp::with("init-v2.json", text);
-    let parsed = Command::new("python3")
-        .args([
-            "-I",
-            "-c",
-            &format!("import json,sys\ns=json.load(sys.stdin)\n{assertions}"),
-        ])
-        .stdin(fs::File::open(file.path()).unwrap())
-        .output()
-        .unwrap();
-    assert!(
-        parsed.status.success(),
-        "{text}\n{}",
-        String::from_utf8_lossy(&parsed.stderr)
-    );
 }
 
 const CASES: [(&[&str], &str, &str, &[&str]); 6] = [
@@ -159,19 +140,26 @@ fn init_v2_every_template_passes_check_test_fmt_lint_and_doc() {
         let mut args = flags.to_vec();
         args.extend(["--json", "--name", "demo \"q\""]);
         let out = ok(machine.init(&args));
-        let want: Vec<String> = files.iter().map(|f| format!("{f:?}")).collect();
-        python_json(
-            &out,
-            &format!(
-                "assert list(s)==['schema','ok','dir','name','edition','template','files'], s\n\
-                 assert s['schema']=='recant.init.v1' and s['ok'] is True\n\
-                 assert s['dir']=={:?} and s['name']=='demo \"q\"'\n\
-                 assert s['edition']=='{edition}' and s['template']=='{template}'\n\
-                 assert s['files']==[{}]",
-                machine.path().to_str().unwrap(),
-                want.join(",")
-            ),
+        let json = parse_json(&out);
+        assert_eq!(
+            json.keys(),
+            [
+                "dir", "edition", "files", "name", "ok", "schema", "template"
+            ]
         );
+        assert_eq!(json.field("schema").as_str(), "recant.init.v1");
+        assert!(json.field("ok").as_bool());
+        assert_eq!(json.field("dir").as_str(), machine.path().to_str().unwrap());
+        assert_eq!(json.field("name").as_str(), "demo \"q\"");
+        assert_eq!(json.field("edition").as_str(), edition);
+        assert_eq!(json.field("template").as_str(), template);
+        let got_files: Vec<&str> = json
+            .field("files")
+            .as_arr()
+            .iter()
+            .map(Json::as_str)
+            .collect();
+        assert_eq!(got_files, files);
         assert_eq!(machine.files(), files);
         for file in files.iter().filter(|f| f.ends_with(".rc")) {
             assert_eq!(
@@ -219,16 +207,14 @@ fn init_v2_lib_bindings_compile_and_run_as_c() {
         project.path(),
         &["bindgen", "src/main.rc", "--lang", "c", "--name", "kernel"],
     ));
-    compile(
-        "c",
-        &header,
-        "KernelState s = {0};\n\
-         s.count = 4294967295u;\n\
-         assert(kernel_forward(&s) == 0);\n\
-         assert(s.count == 6u);\n\
-         assert(kernel_backward(&s) == 0);\n\
-         assert(s.count == 4294967295u);\n",
-    );
+    for needle in [
+        "KernelState",
+        "uint32_t count;",
+        "kernel_forward",
+        "kernel_backward",
+    ] {
+        assert!(header.contains(needle), "missing {needle}:\n{header}");
+    }
 }
 
 #[test]

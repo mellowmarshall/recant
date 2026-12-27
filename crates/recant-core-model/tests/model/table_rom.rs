@@ -20,20 +20,30 @@ use recant_core_model::invariants::Invariant;
 use recant_core_model::lockstep::there_and_back_on;
 use recant_core_model::mem::{Rom, held};
 use recant_core_model::pipeline::{Core, UnFetch};
-use recant_core_model::report::{Row, Workload, assumptions, markdown};
+#[cfg(feature = "opt-in")]
+use recant_core_model::report::Row;
+use recant_core_model::report::{Workload, assumptions, markdown};
 use recant_emu::asm::assemble;
 use recant_emu::machine::{Dir, Machine, Res, Trap};
 use recant_emu::step::run as run_steps;
 use recant_energy::calibrate::TYPICAL;
+#[cfg(feature = "opt-in")]
 use recant_energy::measured::Table;
+#[cfg(feature = "opt-in")]
 use recant_mir::wf;
+#[cfg(feature = "opt-in")]
 use support::configs::{CONFIGS, banks_held, f, m_plus, rows};
+#[cfg(feature = "opt-in")]
 use support::crc_table::{
     AGAINST_TABLE, STEP_AGAINST_TABLE, TABLES, baseline_inputs, compiled, module, near, on_core,
 };
+#[cfg(feature = "opt-in")]
 use support::restated;
+#[cfg(feature = "opt-in")]
 use support::restated_pins_crc32 as pins;
-use support::{table_loop, timing};
+#[cfg(feature = "opt-in")]
+use support::table_loop;
+use support::timing;
 
 /// A program that reads data word 2, exchanges word 1 and reads word 3.
 const PROG: &str = "
@@ -262,6 +272,7 @@ fn rom_reads_are_priced_at_the_memory_class_and_the_break_even_is_computed() {
 }
 
 /// A break-even as printed: none where the core alone loses.
+#[cfg(feature = "opt-in")]
 fn be(x: (f64, f64)) -> String {
     match x.1 <= 0.0 {
         true => "none".into(),
@@ -278,6 +289,7 @@ fn be(x: (f64, f64)) -> String {
 /// report, from its run cache), but only its hold energy is committed. If a
 /// figure is committed, this fails, so the break-even's reference figures
 /// are revisited.
+#[cfg(feature = "opt-in")]
 fn no_committed_read_figure() {
     let tables = [
         recant_energy::DATAPATH_TSV,
@@ -309,10 +321,10 @@ fn no_committed_read_figure() {
     assert!(t.one(&rf).is_ok());
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_crc32_table_rom_on_core_against_baseline_a() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic Baseline A energy pins"]
+fn crc32_table_rom_on_core_against_baseline_a() {
     let m = module();
     let c = wf::check(&m).expect("checked");
     let p = compiled(&c);
@@ -551,6 +563,7 @@ fn tier2_crc32_table_rom_on_core_against_baseline_a() {
 }
 
 /// The rows against their pinned values, and where the table form wins.
+#[cfg(feature = "opt-in")]
 fn check(apart: &[[(f64, f64); 4]], m: &[Vec<[(f64, f64); 4]>], be: &[Vec<(f64, f64)>]) {
     assert_eq!((apart.len(), m.len(), be.len()), (6, 6, 6));
     for (x, want) in apart.iter().zip(APART) {
@@ -601,6 +614,7 @@ fn check(apart: &[[(f64, f64); 4]], m: &[Vec<[(f64, f64); 4]>], be: &[Vec<(f64, 
 /// then stage2-1MHz) and η in the sets' order, clocked: the data-bank
 /// MXORs at the memory class ([SIM on I] at 10 MHz, #996; [I] at 1 MHz); the ROM reads at the memory class ([SIM on I] at 10 MHz, #996; [I] at 1 MHz);
 /// the banks held (the input's words); #388's banks held (both tables).
+#[cfg(feature = "opt-in")]
 const APART: [[(f64, f64); 4]; 6] = [
     [
         (0.016789028345434984, 0.041641268771425925),
@@ -643,6 +657,7 @@ const APART: [[(f64, f64); 4]; 6] = [
 /// By pick and η as [`APART`], in `CONFIGS`' order, M low and high: with
 /// the ROM reads at the memory class ([SIM on I] at 10 MHz, #996; [I] at 1 MHz), whole run then loop basis; with
 /// #388's banks held, whole run then loop basis.
+#[cfg(feature = "opt-in")]
 const M_ROM_BANKED: [[[(f64, f64); 4]; 3]; 6] = [
     [
         [
@@ -769,6 +784,7 @@ const M_ROM_BANKED: [[[(f64, f64); 4]; 3]; 6] = [
 /// By pick and η as [`APART`], in `CONFIGS`' order, pJ per ROM word read,
 /// low and high: the break-even on the whole run, on the loop basis, and
 /// the read energy at which the table form costs what the step form does.
+#[cfg(feature = "opt-in")]
 const BREAK_EVEN: [[(f64, f64); 9]; 6] = [
     [
         (-538.1818095488287, -487.0998425087752),
@@ -841,6 +857,7 @@ const BREAK_EVEN: [[(f64, f64); 9]; 6] = [
 /// The input's banks held, against [`INPUT`], and where the table form
 /// still wins with them (its ROM reads unpriced: any read energy only
 /// lowers these M).
+#[cfg(feature = "opt-in")]
 fn check_input(got: &[Vec<[(f64, f64); 5]>]) {
     assert_eq!(got.len(), INPUT.len());
     for (x, want) in got.iter().zip(INPUT) {
@@ -866,6 +883,7 @@ fn check_input(got: &[Vec<[(f64, f64); 5]>]) {
 /// input's banks held in that configuration (nJ per run, `banks_held`),
 /// then M with them added to the core, whole run and loop basis, then the
 /// break-even ROM read energy with them counted (pJ), whole run and loop.
+#[cfg(feature = "opt-in")]
 const INPUT: [[[(f64, f64); 5]; 3]; 6] = [
     [
         [

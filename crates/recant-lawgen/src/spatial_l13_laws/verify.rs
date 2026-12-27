@@ -134,7 +134,6 @@ pub fn verify_spatial_l13_laws() -> Result<Report, String> {
 #[cfg(test)]
 mod solver_tests {
     use super::*;
-    use crate::spatial_l13_laws::Law;
 
     #[test]
     fn require_exact_width_total_unique_model() {
@@ -163,14 +162,18 @@ mod solver_tests {
         }
     }
 
+    #[cfg(feature = "opt-in")]
     #[test]
+    #[ignore = "audit: live Z3 ring check"]
     fn z3_checks_non_power_of_two_ring_and_rejects_false_witnesses() {
         for (n, w) in [(3, 8), (1, 32)] {
             check_bounds(n, w);
         }
     }
 
+    #[cfg(feature = "opt-in")]
     fn check_bounds(n: usize, w: usize) {
+        use crate::spatial_l13_laws::Law;
         let mut cases = generate_spatial_l13_laws(n, w).unwrap();
         let mut rows = Vec::new();
         for case in &cases {

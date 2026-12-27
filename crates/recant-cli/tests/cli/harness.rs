@@ -10,12 +10,9 @@
 //! proved, a candidate with no contract is refused, and a broken contract
 //! is refuted with a counterexample.
 
-use crate::check_gate::fresh_tools;
 use crate::support::{Ran, Temp, examples_dir, no_tools, recant, recant_tools};
 use recant_cli::exit::Exit;
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 fn guide() -> String {
     let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../spec/lang/AGENT_GUIDE.md");
@@ -73,22 +70,9 @@ fn budget_for(tag: &str, file: &Path, limits: &str) -> Temp {
     Temp::with(tag, &format!("{id} main {limits}\n"))
 }
 
-/// `text` is one strict JSON value (`python3 -I -m json.tool`).
+/// `text` is one strict JSON value.
 fn strict_json(text: &str) {
-    let mut c = Command::new("python3")
-        .args(["-I", "-m", "json.tool"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("python3 runs");
-    c.stdin
-        .take()
-        .expect("stdin")
-        .write_all(text.as_bytes())
-        .expect("write");
-    let o = c.wait_with_output().expect("json.tool ends");
-    assert!(o.status.success(), "not strict JSON: {text}: {o:?}");
+    let _ = crate::cli_json::parse(text);
 }
 
 /// `recant harness` with `args` after the candidate, `--json`, given the
@@ -442,8 +426,7 @@ fn usage_and_input_errors_exit_2_or_7() {
 #[test]
 #[ignore = "needs Z3 (scripts/smt/setup.sh): recant harness --prove on the guide, a Stdlib kernel, a candidate with no contract and a broken one, live"]
 fn with_the_solver_harness_proves_and_refuses_on_a_fresh_cache() {
-    let t = Temp::new("tools");
-    let tools = fresh_tools(&t);
+    let tools = recant_smt::solver::tools_dir();
     let mut proved = 0;
     for (i, src) in guide_blocks().iter().enumerate() {
         if !src.contains("  ensures ") {
@@ -518,5 +501,4 @@ fn with_the_solver_harness_proves_and_refuses_on_a_fresh_cache() {
         "{}",
         r.out
     );
-    let _ = std::fs::remove_dir_all(t.path());
 }

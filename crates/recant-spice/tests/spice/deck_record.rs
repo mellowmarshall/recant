@@ -64,10 +64,10 @@ fn front_decks_sample_are_the_measured_ones() {
     fresh_sampled(Table::Front, recant_energy::FRONT_TSV, false, 20);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_front_decks_are_the_measured_ones() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic SPICE deck/bank sweep"]
+fn front_decks_are_the_measured_ones() {
     fresh(Table::Front, recant_energy::FRONT_TSV, false);
 }
 

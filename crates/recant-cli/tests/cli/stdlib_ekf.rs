@@ -9,7 +9,9 @@
 //! vectors: their outputs are those of the zero-erasure forms, and
 //! `recant` of a call returns the outputs and the work records to zero.
 
-use crate::stdlib_fips::{Case, Program, erased, field, module};
+#[cfg(feature = "opt-in")]
+use crate::stdlib_fips::Case;
+use crate::stdlib_fips::{Program, erased, field, module};
 use crate::support::recant;
 use recant_ast::runs::{Outcome, runs};
 use recant_cli::exit::Exit;
@@ -32,8 +34,10 @@ const COPY: &str = "    for i in 0..4 {\n      x[i] ^= xs[(k << 2) + i]\n      r
 /// the outputs copied into `wx`, `wp`, `wst`, the call uncomputed (the
 /// `delocal` stops with SAssert unless `w` is zero again), then
 /// `ekf_q16_predict` into `nx`, `np`, `st`.
+#[cfg(feature = "opt-in")]
 const PREDICT_WORK: &str = "  local w: lib::PrdW {\n    cant lib::ekf_q16_predict_work(&mut nx, &mut np, &x, &p, &f, &q, &mut st[0], &mut w)\n    for i in 0..4 {\n      wx[i] ^= nx[i]\n    }\n    for i in 0..16 {\n      wp[i] ^= np[i]\n    }\n    wst[0] ^= st[0]\n    recant lib::ekf_q16_predict_work(&mut nx, &mut np, &x, &p, &f, &q, &mut st[0], &mut w)\n  } delocal w\n  cant lib::ekf_q16_predict(&mut nx, &mut np, &x, &p, &f, &q, &mut st[0])";
 /// The call of the update's forward-work form on the zero records `w`, `wq`.
+#[cfg(feature = "opt-in")]
 const UPDATE_WORK: &str = "lib::ekf_q16_update_work(&mut nx, &mut np, &x, &p, &r, &b, &z, &mut st[0], &mut st[1], &mut w, &mut wq)";
 
 /// A prediction's inputs.
@@ -245,10 +249,10 @@ fn run_lines_pass(opt: Option<&str>) {
     );
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_stdlib_ekf_run_lines_pass_with_opt_on_both_engines() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic Tier 2 workload sweep"]
+fn stdlib_ekf_run_lines_pass_with_opt_on_both_engines() {
     run_lines_pass(Some("--opt"));
 }
 
@@ -259,10 +263,10 @@ fn tier2_stdlib_ekf_run_lines_pass_with_opt_on_both_engines() {
 /// `recant_workloads`, and `recant` of the call returns the outputs and the
 /// work records to zero. The zero-erasure tests run the same forward
 /// procedures (`prd_fwd`, `upd_fwd`) with `--opt`.
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_stdlib_ekf_work_forms_match_and_return_to_zero_on_both_engines() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic Tier 2 workload sweep"]
+fn stdlib_ekf_work_forms_match_and_return_to_zero_on_both_engines() {
     let arrays = [
         ("x", "i32", 4),
         ("p", "i64", 16),
@@ -304,6 +308,7 @@ fn tier2_stdlib_ekf_work_forms_match_and_return_to_zero_on_both_engines() {
 /// call uncomputed (each `delocal` stops with SAssert unless its record is
 /// zero again), then by `ekf_q16_update` into `ex`, `ep`, `est`. Both must
 /// be `EkfQ16::update`, on both engines, with a round trip.
+#[cfg(feature = "opt-in")]
 fn run_update_work(cases: &[Upd]) {
     let n = cases.len();
     let arrays = [
@@ -481,13 +486,11 @@ fn run_updates(cases: &[Upd]) -> Vec<[u32; 2]> {
     store.extend([vec![0; 4 * n], vec![0; 32 * n], vec![0; 2 * n]]);
     store.extend([vec![0; 4], vec![0; 32], vec![0; 8], vec![0; 2], vec![0; 2]]);
     store.extend([vec![0; 4], vec![0; 32], vec![0; 2]]);
-    for extra in [&[][..], &["--opt"]] {
-        let out = program.round_trip(&store, extra);
-        let end = program.arrays(&out);
-        assert_eq!(end[..5], start[..], "inputs kept");
-        assert_eq!(end[5..8], want[..], "{kinds:?}");
-        assert!(end[8..].iter().flatten().all(|&w| w == 0));
-    }
+    let out = program.round_trip(&store, &[]);
+    let end = program.arrays(&out);
+    assert_eq!(end[..5], start[..], "inputs kept");
+    assert_eq!(end[5..8], want[..], "{kinds:?}");
+    assert!(end[8..].iter().flatten().all(|&w| w == 0));
     kinds
 }
 

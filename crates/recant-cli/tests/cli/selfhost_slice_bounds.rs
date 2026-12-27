@@ -110,6 +110,7 @@ fn check_refuse_both(src: &str, code: Option<&str>) {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_runs_slice_fns_with_turbofish_and_compound_slice_bounds() {
     let spec_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../spec/lang/examples/scoped/slice_fns.rc");
@@ -263,6 +264,7 @@ procedure main
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_invalid_for_len_and_compound_slice_bounds() {
     let both: &[(&str, Option<&str>)] = &[
         (

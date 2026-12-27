@@ -5,7 +5,8 @@
 //! work escapes its test's account (a thread spawned without
 //! `recant_meter::carry`, a shared value built outside `recant_meter::Once`).
 
-use crate::tiers::{Test, root, sources, tests, tier, tier2_step};
+use crate::cert_trust::crate_sources;
+use crate::tiers::{Test, root, tests, tier, tier2_step};
 use recant_meter::{UNITS, Unit};
 use recant_meter_budgets::{BUDGETS, BY_CRATE, TIER_LIMITS};
 
@@ -58,8 +59,11 @@ fn over(budgets: &[(u8, &[(Unit, u64)])], limits: &[(u8, &[(Unit, u64)])]) -> Ve
 /// `crates/`, the `fn` line).
 fn first_line(at: &str) -> String {
     let (file, line) = at.rsplit_once(':').expect("file:line");
-    let path = root().join("crates").join(file);
-    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path:?}: {e}"));
+    let text = crate_sources()
+        .iter()
+        .find(|s| s.rel == file)
+        .map(|s| s.text.as_str())
+        .unwrap_or_else(|| panic!("missing source for {file}"));
     let n: usize = line.parse().expect("a line");
     text.lines().nth(n).unwrap_or("").trim().to_string()
 }
@@ -106,7 +110,6 @@ fn every_heavy_test_has_its_budget_within_its_tier() {
         );
     }
     let starts: usize = workspace_sources()
-        .iter()
         .map(|(_, text)| text.matches("recant_meter_budgets::budget!()").count())
         .sum();
     assert_eq!(starts, BUDGETS.len(), "a budget started outside BUDGETS");
@@ -147,23 +150,18 @@ fn every_heavy_test_has_its_budget_within_its_tier() {
 
 /// Every source file of the workspace's crates but recant-meter's own
 /// and this one (its near misses): its path under `crates/` and its text.
-fn workspace_sources() -> Vec<(String, String)> {
+fn workspace_sources() -> impl Iterator<Item = (&'static str, &'static str)> {
     let crates = root().join("crates");
-    let mut files = Vec::new();
-    sources(&crates, &mut files);
-    files
+    let meter = crates.join("recant-meter");
+    let meter_budgets = crates.join("recant-meter-budgets");
+    crate_sources()
         .iter()
-        .filter(|f| {
-            !f.starts_with(crates.join("recant-meter"))
-                && !f.starts_with(crates.join("recant-meter-budgets"))
-                && !f.ends_with(file!())
+        .filter(move |s| {
+            !s.path.starts_with(&meter)
+                && !s.path.starts_with(&meter_budgets)
+                && !s.path.ends_with(file!())
         })
-        .map(|f| {
-            let text = std::fs::read_to_string(f).unwrap_or_else(|e| panic!("{f:?}: {e}"));
-            let at = f.strip_prefix(&crates).unwrap_or(f).display().to_string();
-            (at, text)
-        })
-        .collect()
+        .map(|s| (s.rel.as_str(), s.text.as_str()))
 }
 
 /// `rest` past its first argument: after the first comma outside
@@ -237,7 +235,6 @@ fn escapes(text: &str) -> Vec<String> {
 #[test]
 fn no_work_escapes_its_account() {
     let found: Vec<String> = workspace_sources()
-        .iter()
         .flat_map(|(at, text)| escapes(text).into_iter().map(move |e| format!("{at}: {e}")))
         .collect();
     assert!(found.is_empty(), "{found:#?}");

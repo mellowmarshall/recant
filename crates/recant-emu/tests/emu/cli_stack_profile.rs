@@ -1,9 +1,9 @@
 #![doc = "End-to-end reversible stack reports and flamegraph exports."]
 
+use crate::xml;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 
 use crate::cli_harness::{
     ScratchDir, emu_in, emu_pipe, emu_program, emu_stdin, fail_output, ok_text,
@@ -139,28 +139,33 @@ fn top_ten_keeps_the_full_recursive_frame_count() {
 }
 
 fn parse_svg(path: &Path) {
-    let script = r#"
-import sys
-from xml.etree import ElementTree as ET
-root = ET.parse(sys.argv[1]).getroot()
-ns = "{http://www.w3.org/2000/svg}"
-assert root.tag == ns + "svg"
-titles = [e.text.split(" | ")[0] for e in root.iter(ns + "title")]
-assert titles == ["stack_path=main", "stack_path=main;f", "stack_path=main;f;g"]
-rects = [float(e.attrib["width"]) for e in root.iter(ns + "rect")]
-assert len(rects) == 3 and rects[0] > 0
-assert [round(23 * w / rects[0], 5) for w in rects] == [23, 18, 5]
-"#;
-    let result = Command::new("python3")
-        .args(["-I", "-S", "-B", "-c", script])
-        .arg(path)
-        .output()
-        .unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
+    let root = xml::parse(&fs::read_to_string(path).unwrap()).unwrap();
+    assert_eq!(root.name, "svg");
+    assert_eq!(root.attr("xmlns"), Some("http://www.w3.org/2000/svg"));
+    let titles: Vec<_> = root
+        .find("title")
+        .into_iter()
+        .map(|e| e.text.split(" | ").next().unwrap())
+        .collect();
+    assert_eq!(
+        titles,
+        [
+            "stack_path=main",
+            "stack_path=main;f",
+            "stack_path=main;f;g"
+        ]
     );
+    let rects: Vec<f64> = root
+        .find("rect")
+        .into_iter()
+        .map(|e| e.attr("width").unwrap().parse().unwrap())
+        .collect();
+    assert!(rects.len() == 3 && rects[0] > 0.0);
+    let scaled: Vec<f64> = rects
+        .iter()
+        .map(|&w| ((23.0 * w / rects[0]) * 1e5).round() / 1e5)
+        .collect();
+    assert_eq!(scaled, [23.0, 18.0, 5.0]);
 }
 
 #[test]

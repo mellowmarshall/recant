@@ -6,6 +6,7 @@ use recant_cli::exit::Exit;
 use std::process::Command;
 
 #[test]
+#[ignore = "audit: periodic CLI completions/man/onboarding parity"]
 fn recant_man_page_keeps_the_debugger_block_and_every_flag_summary() {
     let page = recant(&["man", "recant"]);
     assert_eq!((page.code, page.err.as_str()), (Exit::Ok, ""), "{page:?}");
@@ -77,6 +78,7 @@ fn recant_man_page_keeps_the_debugger_block_and_every_flag_summary() {
 }
 
 #[test]
+#[ignore = "audit: periodic CLI completions/man/onboarding parity"]
 fn all_four_man_pages_render_without_groff_warnings() {
     let found = Command::new("groff").arg("--version").output();
     let installed = found.is_ok_and(|o| o.status.success());

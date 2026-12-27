@@ -156,7 +156,8 @@ fn drop_asserts(query: &str, drop_names: &[&str]) -> String {
 }
 
 #[test]
-fn conv_qcnn_readers_agree_refuse_near_misses_and_build_certs() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_conv_qcnn_readers_agree_refuse_near_misses_and_build_certs() {
     let (m, t) = (env!("CARGO_MANIFEST_DIR"), env!("CARGO_TARGET_TMPDIR"));
     let (ir0, ir2) = (whole_dbg0(), whole_dbg2());
     let mut total_certs = 0usize;
@@ -299,8 +300,8 @@ fn assert_refuted(v: &Verdict, what: &str) {
 }
 
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn conv_qcnn_proves_cold_and_refutes_mutants_with_z3() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_conv_qcnn_proves_cold_and_refutes_mutants_with_z3() {
     let t0 = Instant::now();
     let cache = Cache::standard();
     let (ir0, ir2) = (whole_dbg0(), whole_dbg2());

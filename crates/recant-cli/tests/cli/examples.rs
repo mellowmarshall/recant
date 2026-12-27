@@ -39,42 +39,42 @@ fn run(file: &Path, start: &[u32], flags: &[&str]) -> Outcome {
     got
 }
 
+/// Representative Tier 1 example files covering calls/swaps, crypto,
+/// arithmetic, expressions, recursion/fuel, and assertion/fuel stops.
+const TIER1_SAMPLE: &[&str] = &[
+    "call_swap.rc",
+    "chacha_quarter_round.rc",
+    "dot_product.rc",
+    "expressions.rc",
+    "fibonacci.rc",
+    "loop_stops.rc",
+];
+
 /// A representative sample of run lines as written;
 /// `tier2_every_run_line_holds_with_opt_on_both_engines_forward_and_backward`
-/// runs every run line as written and with `--opt` (`recant_opt::pipeline`).
+/// runs every run line with `--opt` (`recant_opt::pipeline`).
 #[test]
 fn every_run_line_sample_holds_on_both_engines_forward_and_backward() {
-    run_lines(&[], Some(3));
+    run_lines(&[], Some(TIER1_SAMPLE));
 }
 
-/// Every run line, as written and with `--opt` (optimized by
-/// `recant_opt::pipeline`).
+/// Every run line with `--opt` (optimized by `recant_opt::pipeline`).
 #[test]
 #[ignore = "tier2"]
 fn tier2_every_run_line_holds_with_opt_on_both_engines_forward_and_backward() {
     let _budget = recant_meter_budgets::budget!();
-    for opt in [&[][..], &["--opt"]] {
-        run_all_lines(opt);
-    }
+    run_lines(&["--opt"], None);
 }
 
-/// Every run line with the extra flags `opt`.
-fn run_all_lines(opt: &[&str]) {
-    run_lines(opt, None);
-}
-
-/// Run lines (all or every `step`-th) with the extra flags `opt`.
-fn run_lines(opt: &[&str], step: Option<usize>) {
+/// Run lines (all or only those in `only`) with the extra flags `opt`.
+fn run_lines(opt: &[&str], only: Option<&[&str]>) {
     let (mut lines, mut finished, mut fuel, mut stops) = (0, 0, 0, 0);
     let emu = [&["--engine", "emu"][..], opt].concat();
-    let mut idx = 0usize;
     for ex in examples() {
+        if only.is_some_and(|files| !files.contains(&ex.file.as_str())) {
+            continue;
+        }
         for r in &ex.runs {
-            let take = step.is_none_or(|s| idx.is_multiple_of(s));
-            idx += 1;
-            if !take {
-                continue;
-            }
             let name = format!("{} {:?} {opt:?}", ex.file, r.start);
             let (f, b) = (r.fuel.to_string(), r.budget.to_string());
             let mir = [&["--fuel", f.as_str(), "--budget", b.as_str()][..], opt].concat();

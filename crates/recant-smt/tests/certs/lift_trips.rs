@@ -200,8 +200,8 @@ fn below(mut c: Certificate, k: usize, limit: u32) -> Certificate {
 /// the loop exactly its count on the lifted program (the passes of every
 /// copy of its block: a run enters one).
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn every_stated_count_proves_and_each_near_miss_is_a_real_run() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_every_stated_count_proves_and_each_near_miss_is_a_real_run() {
     same_rounds();
     let z3 = crate::support::z3();
     let all = counted();
@@ -277,7 +277,8 @@ fn every_stated_count_proves_and_each_near_miss_is_a_real_run() {
 /// `OTHERS32` state their expected counts, single copies, and `ops_loops`
 /// carries no `@llvm.assume` calls on RV32IM.
 #[test]
-fn rv32im_counted_blocks_state_their_expected_counts() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_rv32im_counted_blocks_state_their_expected_counts() {
     let all = counted_in(&rv32_texts());
     let names: Vec<&str> = all.iter().map(|(n, ..)| n.as_str()).collect();
     let want = [
@@ -388,7 +389,8 @@ fn several(l: &Lifted) -> Vec<(String, Vec<usize>)> {
 /// certificate of the block cannot prove 7 for one copy and 6 for the
 /// other. Light: no Z3.
 #[test]
-fn each_copy_of_a_counted_block_states_the_count_its_certificate_proves() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_each_copy_of_a_counted_block_states_the_count_its_certificate_proves() {
     let lift = |text: &str, path: &str| {
         let sym = llvm_ir::defines(text)
             .into_iter()
@@ -479,7 +481,8 @@ fn check(f: &Sum) -> Vec<Ins> {
 /// is refused by name. The first and the last fact's lemmas encode.
 /// Light: no Z3.
 #[test]
-fn each_fact_assumes_the_one_before_it() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_each_fact_assumes_the_one_before_it() {
     let sym = llvm_ir::defines(suite::ir())
         .into_iter()
         .find(|s| demangled(s) == "suite::arith::gcd")

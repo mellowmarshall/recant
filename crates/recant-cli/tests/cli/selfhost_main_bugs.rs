@@ -103,6 +103,7 @@ fn check_refused_bounded(src: &str) -> usize {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_fixes_main_bug_1a_and_1b_wmk_and_oob() {
     let idx_in_if_and_for = "\
 edition \"2027\"
@@ -170,6 +171,7 @@ fn main() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_fixes_main_bug_2_cloop_cl_ct_clobber() {
     let src = "\
 edition \"2027\"
@@ -196,6 +198,7 @@ fn main() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_fixes_main_bug_3_strided_for_s2_clobber() {
     let src = "\
 edition \"2027\"
@@ -223,6 +226,7 @@ fn main() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_fixes_main_bug_4_and_7b_cfn_ofncheck_clobbers() {
     let bug4 = "\
 edition \"2027\"
@@ -263,6 +267,7 @@ fn main() { out += f1(true) + f2(true) + f2(false) }
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_fixes_main_bug_5_and_7a_cword_and_ematch_span() {
     let bug5 = "\
 edition \"2027\"
@@ -315,6 +320,7 @@ fn main() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_main_bug_neighbors_with_exact_offsets() {
     let exact_cases = [
         "\

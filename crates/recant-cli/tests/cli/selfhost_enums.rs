@@ -109,6 +109,7 @@ fn check_fail_closed(src: &str) {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_compiles_pipeline_spec_unmodified() {
     let file = root().join("spec/lang/ed2027/pipeline.rc");
     let src = std::fs::read_to_string(&file).expect("read pipeline.rc");
@@ -141,6 +142,7 @@ fn stage1_compiles_pipeline_spec_unmodified() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_compiles_ed26_and_ed27_enums_and_payload_match() {
     let cases: &[(&str, &[&[u32]])] = &[
         (

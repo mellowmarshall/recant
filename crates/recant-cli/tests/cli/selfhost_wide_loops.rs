@@ -68,6 +68,7 @@ fn runs_match(src: &str) -> usize {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_runtime_for_errors_where_check_does() {
     refuse_all(&[
         e("for i in @0..n {\n    n += 1\n  }"),
@@ -102,6 +103,7 @@ fn stage1_refuses_runtime_for_errors_where_check_does() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_budget_procedures_with_runtime_loops() {
     for budget in ["control <= 64", "data <= 64"] {
         let src = ef(
@@ -134,6 +136,7 @@ fn stage1_refuses_budget_procedures_with_runtime_loops() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_wide_division_and_cast_errors_where_check_does() {
     refuse_all(&[
         e("q ^= @a /$ b"),
@@ -154,6 +157,7 @@ fn stage1_refuses_wide_division_and_cast_errors_where_check_does() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_lane_errors_where_check_does() {
     refuse_all(&[
         l("q ^= udiv64.@mid(a0, a1, b0, b1)"),
@@ -168,6 +172,7 @@ fn stage1_refuses_lane_errors_where_check_does() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_compiles_runtime_for_loops_and_matches_runs_forward_and_backward() {
     let programs = [
         e("for i in 0..(n & 7) {\n    x += i;\n    w[i & 3] += i * 3\n  }"),
@@ -193,6 +198,7 @@ fn stage1_compiles_runtime_for_loops_and_matches_runs_forward_and_backward() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_compiles_wide_division_casts_and_lanes_and_matches_runs_forward_and_backward() {
     let programs = [
         e("q ^= a / b;\n  q += a % (b | 1);\n  a ^= b *^ q"),
@@ -292,6 +298,7 @@ fn mrec_matches(src: &str, want_nvars: Option<usize>) -> usize {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_bool_runtime_for_bounds() {
     for src in [
         e("for i in false..true {\n    x += 1\n  }"),
@@ -311,6 +318,7 @@ fn stage1_refuses_bool_runtime_for_bounds() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_frames_runtime_for_in_mutual_recursion() {
     let mrec_2loop = "\
 edition \"2027\"

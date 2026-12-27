@@ -60,13 +60,20 @@ TESTED_BINS: tuple[str, ...] = ("workloads",)
 # Workspace-wide Tier 1 invariant test filters in `recant-cli --test cli`
 # that scan sources across all crates and must run even when a scoped
 # `--packages` selection omits `recant-cli` (PLAYBOOK §15, #902).
-# Note: libtest matches substrings, so `budgets::` also includes `energy_budgets::`.
+# Note: libtest matches substrings, so `budgets::` would otherwise hijack
+# `energy_budgets::` and `source_budgets::`; `CLI_INVARIANT_SKIPS` excludes them.
 CLI_INVARIANT_FILTERS: tuple[str, ...] = (
     "tiers::",
     "budgets::",
     "cert_trust::",
     "fleet_reads::",
     "ship_select::",
+)
+CLI_INVARIANT_SKIPS: tuple[str, ...] = (
+    "--skip",
+    "energy_budgets::",
+    "--skip",
+    "source_budgets::",
 )
 
 _PKG_NAME_RE = re.compile(r'^\s*name\s*=\s*"([^"]+)"')
@@ -233,6 +240,7 @@ def run_cli_invariants(runner: _Runner, test_threads: int | None = None) -> tupl
             "cli",
             "--",
             *CLI_INVARIANT_FILTERS,
+            *CLI_INVARIANT_SKIPS,
             *(["--test-threads", str(test_threads)] if test_threads is not None else []),
         ],
     )
@@ -416,7 +424,12 @@ def main(argv: list[str]) -> int:
                                 "recant-cli::invariants",
                                 str(invariants_entry["exe"]),
                                 Path(str(invariants_entry["cwd"])),
-                                [*CLI_INVARIANT_FILTERS, "--test-threads", str(test_threads_arg or 1)],
+                                [
+                                    *CLI_INVARIANT_FILTERS,
+                                    *CLI_INVARIANT_SKIPS,
+                                    "--test-threads",
+                                    str(test_threads_arg or 1),
+                                ],
                             )
                         )
                     else:

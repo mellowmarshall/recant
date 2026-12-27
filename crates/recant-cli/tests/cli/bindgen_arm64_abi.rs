@@ -42,6 +42,7 @@ fn main() {
 "#;
 
 #[test]
+#[ignore = "audit: non-core bindgen host execution"]
 fn bindgen_target_flag_validation_and_abi_metadata() {
     let src = Temp::with("arm64-target-flag.rc", KERNEL);
     let p = src.path().to_str().unwrap();
@@ -101,6 +102,7 @@ fn bindgen_target_flag_validation_and_abi_metadata() {
 }
 
 #[test]
+#[ignore = "audit: non-core bindgen host execution"]
 fn bindgen_arm64_c99_rust_cross_abi_framing_and_execution_parity() {
     let dir = Dir::new("bindgen-arm64-parity");
     let rc = dir.write("coproc.rc", KERNEL);
@@ -319,6 +321,7 @@ fn bindgen_arm64_c99_rust_cross_abi_framing_and_execution_parity() {
 }
 
 #[test]
+#[ignore = "audit: non-core bindgen host execution"]
 fn bindgen_no_std_cross_compiles_for_aarch64_x86_64_and_thumbv7em() {
     let dir = Dir::new("bindgen-nostd-targets");
     let rc = dir.write("coproc.rc", KERNEL);

@@ -1,11 +1,9 @@
 //! Work budgets for `recant-cli` tests.
 
-mod stdlib_apps;
-
 use super::Entry;
 use recant_meter::Unit::*;
 
-const CORE: &[Entry] = &[
+pub(super) const ENTRIES: &[Entry] = &[
     // Tier 2
     (
         "tier2_pisa_worst_cases_cover_the_core_on_every_example_run",
@@ -41,10 +39,6 @@ const CORE: &[Entry] = &[
         &[(Interp, 580_000), (Lift, 37_000), (LiftIr, 490_000)],
     ),
     (
-        "tier2_a_program_that_does_not_compile",
-        &[(Interp, 3), (Parse, 2_000_000), (Child, 7)],
-    ),
-    (
         "tier2_bank_holds_lock_over_the_gcd_trace_only_with_ballast",
         &[
             (Emu, 3_900),
@@ -56,38 +50,14 @@ const CORE: &[Entry] = &[
         ],
     ),
     (
-        "tier2_gcd_joint_plan_heaviest_and_passes_match_worst",
-        &[(Lift, 37_000), (LiftIr, 490_000)],
-    ),
-    (
-        "tier2_usage_errors_say_one_line",
-        &[(Parse, 1_200), (Child, 30)],
-    ),
-    (
-        "tier2_json_schema_every_example",
-        &[
-            // 2_800 before #770's deferred `until a == b` returns (1_250
-            // spent × 1.25)
-            (Emu, 1_563),
-            (Interp, 550),
-            (Parse, 30_000),
-            // 1_900 before #770 (848 spent × 1.25)
-            (Compile, 1_060),
-            (Child, 19),
-        ],
-    ),
-    (
         "tier2_every_run_line_holds_with_opt_on_both_engines_forward_and_backward",
         &[
-            // 11_000 before #770's deferred `until a == b` returns (4_292
-            // spent × 1.25)
-            (Emu, 5_365),
+            (Emu, 2_700),
             (Interp, 680_000),
             (Egraph, 2_600),
-            (Parse, 260_000),
-            // 28_000 before #770 (13_059 spent × 1.25)
+            (Parse, 130_000),
             (Compile, 16_324),
-            (Child, 310),
+            (Child, 165),
         ],
     ),
     (
@@ -114,26 +84,6 @@ const CORE: &[Entry] = &[
             (Lift, 68_543),
             (LiftIr, 20_000_000),
             (Child, 4),
-        ],
-    ),
-    (
-        "tier2_auv_tick_runs_lifted_pid_on_the_core_against_native_and_baseline_a",
-        // 32 `PidQ15::step` calls on the core model, each in lockstep
-        // there and back, traced forward and run back, and from #2022 the
-        // first EKF step of `std/ekf_q16.rc` the same way, counted (spent ×
-        // 1.25)
-        &[
-            // 91_600 before #2022 (3_197_830 spent × 1.25)
-            (Emu, 3_997_288),
-            // none before #2022 (99_557 spent × 1.25)
-            (Parse, 124_447),
-            // 1_431 before #2022 (349_941 spent × 1.25)
-            (Compile, 437_426),
-            (Lift, 230),
-            // 916_000 before #2022 (31_978_300 spent × 1.25)
-            (Core, 39_972_875),
-            (LiftIr, 11_725_934),
-            (Child, 2),
         ],
     ),
     (
@@ -186,44 +136,17 @@ const CORE: &[Entry] = &[
         &[(Parse, 802_303), (Child, 140)],
     ),
     (
-        "tier2_native_bench_corpus_stays_near_c",
-        &[(Interp, 190_000), (Parse, 670_000), (Child, 13)],
-    ),
-    (
         "tier2_stage1_c_matches_every_run_line_and_compiles_its_own_source",
         &[(Parse, 2_077_500), (Child, 2)],
     ),
     (
-        "tier2_doctor_checks_extracted_release_bundle_and_path_fallback",
-        &[(Parse, 1_800), (Child, 4)],
-    ),
-    (
-        "tier2_bindgen_go_and_ts_hosts",
+        "tier2_zlib_streams",
         &[
-            (Interp, 81_000),
-            (Egraph, 34),
-            (Parse, 170_000),
-            (Compile, 110),
-            (Child, 54),
+            (Emu, 170_000_000),
+            (Interp, 19_000_000),
+            (Parse, 80_000),
+            (Compile, 650_000),
+            (Deflate, 300),
         ],
     ),
 ];
-
-const TOTAL: usize = CORE.len() + stdlib_apps::ENTRIES.len();
-
-const ALL: [Entry; TOTAL] = {
-    let mut out: [Entry; TOTAL] = [("", &[]); TOTAL];
-    let mut i = 0;
-    while i < CORE.len() {
-        out[i] = CORE[i];
-        i += 1;
-    }
-    let mut j = 0;
-    while j < stdlib_apps::ENTRIES.len() {
-        out[i + j] = stdlib_apps::ENTRIES[j];
-        j += 1;
-    }
-    out
-};
-
-pub(super) const ENTRIES: &[Entry] = &ALL;

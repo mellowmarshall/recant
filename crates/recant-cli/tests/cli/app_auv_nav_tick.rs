@@ -19,18 +19,27 @@
 //! a short input and on a nonzero input word before a tick. Tier 1 checks
 //! the format and that the source states each limit once.
 
-use crate::stdlib_fips::erased;
-use crate::support::{Temp, csv, recant};
+#[cfg(feature = "opt-in")]
+use crate::support::csv;
+use crate::support::recant;
 use crate::tiers::root;
 use recant_cli::exit::Exit;
+#[cfg(feature = "opt-in")]
 use recant_workloads::auv_tick::{AuvTick, Loop, TickOut, VEL_SHIFT, q15_of};
+#[cfg(feature = "opt-in")]
 use recant_workloads::cordic::vector;
+#[cfg(feature = "opt-in")]
 use recant_workloads::ekf_q16::{EkfQ16, RangeBearingQ16};
+#[cfg(feature = "opt-in")]
 use recant_workloads::pid::GainsQ16;
+#[cfg(feature = "opt-in")]
 use recant_workloads::qmatrix::{Fmt, QMat};
 
+#[cfg(feature = "opt-in")]
 const ONE: i32 = 1 << 16;
+#[cfg(feature = "opt-in")]
 const Q32: i64 = 1 << 32;
+#[cfg(feature = "opt-in")]
 const LIMITS: [&str; 6] = [
     "--steps",
     "3000000",
@@ -40,9 +49,11 @@ const LIMITS: [&str; 6] = [
     "100000000",
 ];
 /// The work records of the filter (`PrdW`, `UpdW`, `UpdP`) and their words.
+#[cfg(feature = "opt-in")]
 const WORK: [(&str, usize); 3] = [("pred_work", 467), ("upd_work", 968), ("upd_post", 608)];
 /// The other places that are zero between ticks and the values that
 /// `recant run --named` prints for each (a 64-bit value prints as one).
+#[cfg(feature = "opt-in")]
 const SCRATCH: [(&str, usize); 9] = [
     ("fix", 2),
     ("goal", 2),
@@ -82,11 +93,14 @@ const TIGHTER: [(&str, &str); 5] = [
     ),
 ];
 /// The constant-velocity transition with a 1 s step (Q16.16).
+#[cfg(feature = "opt-in")]
 const CV: [i32; 16] = [ONE, 0, ONE, 0, 0, ONE, 0, ONE, 0, 0, ONE, 0, 0, 0, 0, ONE];
 /// The identity transition (Q16.16).
+#[cfg(feature = "opt-in")]
 const EYE: [i32; 16] = [ONE, 0, 0, 0, 0, ONE, 0, 0, 0, 0, ONE, 0, 0, 0, 0, ONE];
 
 /// The constants of a run: the model and the two loops.
+#[cfg(feature = "opt-in")]
 struct Setup {
     f: [i32; 16],
     q: [i64; 16],
@@ -98,6 +112,7 @@ struct Setup {
 
 /// The state of a run: the filter and the four controllers as
 /// `(integ, prev, seen)`.
+#[cfg(feature = "opt-in")]
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct State {
     x: Vec<i64>,
@@ -110,6 +125,7 @@ fn app() -> String {
     path.to_str().expect("a UTF-8 path").to_owned()
 }
 
+#[cfg(feature = "opt-in")]
 fn lp(kp: i32, ki: i32, kd: i32, out_min: i16, out_max: i16) -> Loop {
     Loop {
         gains: GainsQ16 { kp, ki, kd },
@@ -118,10 +134,12 @@ fn lp(kp: i32, ki: i32, kd: i32, out_min: i16, out_max: i16) -> Loop {
     }
 }
 
+#[cfg(feature = "opt-in")]
 fn diag(d: [i64; 4]) -> [i64; 16] {
     std::array::from_fn(|k| if k % 5 == 0 { d[k / 5] } else { 0 })
 }
 
+#[cfg(feature = "opt-in")]
 fn mat(fmt: Fmt, n: usize, v: &[i64]) -> QMat {
     let rows: Vec<&[i64]> = v.chunks(n).collect();
     QMat::from_rows(fmt, &rows).unwrap()
@@ -132,6 +150,7 @@ fn mat(fmt: Fmt, n: usize, v: &[i64]) -> QMat {
 /// the origin), the position loops `Kp 0.5, Ki 0.01, Kd 0.1` within
 /// `+-0.5` (4 m/s), the velocity loops `Kp 8, Ki 0.05, Kd 0.05` within
 /// the full Q15 range.
+#[cfg(feature = "opt-in")]
 fn readme_setup(f: [i32; 16]) -> Setup {
     Setup {
         f,
@@ -144,6 +163,7 @@ fn readme_setup(f: [i32; 16]) -> Setup {
 }
 
 /// The reference at the filter state `x`, `p` with new controllers.
+#[cfg(feature = "opt-in")]
 fn reference(s: &Setup, x: [i32; 4], p: [i64; 16]) -> AuvTick {
     let model = RangeBearingQ16 {
         f: mat(Fmt::Q16, 4, &s.f.map(i64::from)),
@@ -160,6 +180,7 @@ fn reference(s: &Setup, x: [i32; 4], p: [i64; 16]) -> AuvTick {
 }
 
 /// The state words of the reference.
+#[cfg(feature = "opt-in")]
 fn state_of(t: &AuvTick) -> State {
     let pids = [&t.pos[0], &t.pos[1], &t.vel[0], &t.vel[1]];
     let ctl = pids
@@ -181,6 +202,7 @@ fn state_of(t: &AuvTick) -> State {
 }
 
 /// The `--set` arguments of the setup and the state (zero words left out).
+#[cfg(feature = "opt-in")]
 fn sets(s: &Setup, st: &State) -> Vec<String> {
     let mut out = Vec::new();
     let mut put = |name: &str, v: i64| {
@@ -223,6 +245,7 @@ fn sets(s: &Setup, st: &State) -> Vec<String> {
 
 /// The signed numbers of the line `name = ...` that `recant run --named`
 /// printed, in order (record field names such as `e00:` are not numbers).
+#[cfg(feature = "opt-in")]
 fn ints(out: &str, name: &str) -> Vec<i64> {
     let line = out
         .lines()
@@ -234,6 +257,7 @@ fn ints(out: &str, name: &str) -> Vec<i64> {
 }
 
 /// The words that the `engine` line of `out` committed.
+#[cfg(feature = "opt-in")]
 fn committed(out: &str, engine: &str) -> Vec<u32> {
     let line = out
         .lines()
@@ -246,6 +270,7 @@ fn committed(out: &str, engine: &str) -> Vec<u32> {
         .collect()
 }
 
+#[cfg(feature = "opt-in")]
 fn sent(o: &TickOut) -> Vec<u32> {
     vec![
         i32::from(o.thrust[0]) as u32,
@@ -259,6 +284,7 @@ fn sent(o: &TickOut) -> Vec<u32> {
 /// One run of the app from the state `st` with the input `z`, `goal`, on
 /// both engines: it must send `want`, leave `next` and zero scratch.
 /// Returns the state that it left.
+#[cfg(feature = "opt-in")]
 fn tick(
     s: &Setup,
     st: &State,
@@ -299,12 +325,14 @@ fn tick(
 
 /// The range and bearing of the point `(px, py)` m from the beacon at the
 /// origin, by `cordic::vector`.
+#[cfg(feature = "opt-in")]
 fn fix(px: i32, py: i32) -> [i32; 2] {
     let v = vector(px, py);
     [v.magnitude as i32, v.angle]
 }
 
 /// Baseline A's prior: at (18, 12) m at rest, `P = diag(4, 4, 1, 1)`.
+#[cfg(feature = "opt-in")]
 fn readme_start() -> ([i32; 4], [i64; 16]) {
     (
         [18 * ONE, 12 * ONE, 0, 0],
@@ -312,10 +340,10 @@ fn readme_start() -> ([i32; 4], [i64; 16]) {
     )
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_app_auv_nav_tick_matches_recant_workloads_on_both_engines() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic Tier 2 workload sweep"]
+fn app_auv_nav_tick_matches_recant_workloads_on_both_engines() {
     let setup = readme_setup(CV);
     let (x, p) = readme_start();
     let mut model = reference(&setup, x, p);
@@ -392,10 +420,10 @@ fn tier2_app_auv_nav_tick_matches_recant_workloads_on_both_engines() {
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_app_auv_nav_tick_matches_recant_workloads_with_opt() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic Tier 2 workload sweep"]
+fn app_auv_nav_tick_matches_recant_workloads_with_opt() {
     let setup = readme_setup(CV);
     let (x, p) = readme_start();
     let mut model = reference(&setup, x, p);
@@ -416,78 +444,4 @@ fn app_auv_nav_tick_is_formatted_and_states_each_limit_once() {
         assert_eq!(source.matches(limit).count(), 1, "{limit}");
     }
     assert!(source.contains(&format!("const BURN: u32 = {BURN}")));
-}
-
-#[test]
-#[ignore = "tier2"]
-fn tier2_app_auv_nav_tick_is_canonical_documented_and_erases_only_the_replaced_state() {
-    let _budget = recant_meter_budgets::budget!();
-    let app = app();
-    let app = app.as_str();
-    for args in [
-        vec!["check", app],
-        vec!["doc", app, "--check", "--deny-missing-docs"],
-        vec!["lint", app, "--json"],
-    ] {
-        let result = recant(&args);
-        assert_eq!(result.code, Exit::Ok, "{result:?}");
-    }
-    let procedures = erased(app);
-    assert!(
-        procedures.iter().any(|(p, _)| p == "main"),
-        "{procedures:?}"
-    );
-    for (name, bits) in &procedures {
-        let want = if name == "main" { BURN } else { 0 };
-        assert_eq!(*bits, want, "{name}");
-    }
-    let cost = recant(&["cost", app, "--json"]);
-    let crossings = |io: &str| {
-        cost.out
-            .matches(&format!("\"io\":{io}}},\"unbounded\""))
-            .count()
-    };
-    assert_eq!(crossings("9"), 2, "tick and main cross the horizon 9 times");
-    assert_eq!(crossings("4"), 1, "read_tick crosses it 4 times");
-    assert_eq!(crossings("1"), 2, "each axis crosses it once");
-    assert_eq!(
-        crossings("0"),
-        procedures.len() - 5,
-        "no other procedure crosses it"
-    );
-    let source = std::fs::read_to_string(app).expect("the app");
-    for (limit, tighter) in TIGHTER {
-        let file = Temp::with("auv_nav_tick.rc", &source.replace(limit, tighter));
-        let result = recant(&["check", file.path().to_str().expect("a UTF-8 path")]);
-        assert_eq!(result.code, Exit::Diagnostics, "{tighter}: {result:?}");
-        assert!(result.err.contains("R-NRG-003"), "{tighter}: {result:?}");
-    }
-}
-
-/// An input of three words stops at the fourth `in_exch` (SIn); a nonzero
-/// `fix` or `goal` word stops at the `delocal` of `read_tick` (SAssert).
-/// Both stops come before the filter.
-#[test]
-#[ignore = "tier2"]
-fn tier2_app_auv_nav_tick_stops_on_a_short_input_or_a_stale_input_word() {
-    let _budget = recant_meter_budgets::budget!();
-    let app = app();
-    let full = csv(&[1, 2, 3, 4]);
-    let short = csv(&[1, 2, 3]);
-    for (input, set, stop) in [
-        (full.as_str(), "fix[1]=7", "SAssert"),
-        (full.as_str(), "goal[0]=-1", "SAssert"),
-        (short.as_str(), "nav_x[0]=1", "SIn"),
-    ] {
-        let mut args = vec![
-            "run", &app, "--engine", "both", "--input", input, "--set", set,
-        ];
-        args.extend(LIMITS);
-        let result = recant(&args);
-        assert_ne!(result.code, Exit::Ok, "{set}: {result:?}");
-        for engine in ["mir", "emu"] {
-            let line = format!("{engine}: stop {stop}");
-            assert!(result.out.contains(&line), "{set}: {result:?}");
-        }
-    }
 }

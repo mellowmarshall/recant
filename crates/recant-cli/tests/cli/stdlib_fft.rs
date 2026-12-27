@@ -271,6 +271,7 @@ fn stdlib_fft_bfly_q15_matches_the_scaled_butterfly_with_saturation() {
 /// Every length on all five inputs at once, the plain form with and without
 /// `--opt` and the kept form without, forward or with `inverse`, with round
 /// trips on both engines.
+#[cfg(feature = "opt-in")]
 fn sweep(inverse: bool) {
     for n in RUN_LINE_LENGTHS.into_iter().chain(STEPS_LENGTHS) {
         let inputs = inputs(n);
@@ -300,17 +301,17 @@ fn sweep(inverse: bool) {
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_stdlib_fft_q15_matches_recant_workloads_for_every_length_with_and_without_opt() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic Tier 2 workload sweep"]
+fn stdlib_fft_q15_matches_recant_workloads_for_every_length_with_and_without_opt() {
     sweep(false);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_stdlib_fft_ifft_q15_matches_recant_workloads_for_every_length_with_and_without_opt() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic Tier 2 workload sweep"]
+fn stdlib_fft_ifft_q15_matches_recant_workloads_for_every_length_with_and_without_opt() {
     sweep(true);
 }
 

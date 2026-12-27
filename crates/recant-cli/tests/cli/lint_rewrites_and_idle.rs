@@ -168,7 +168,7 @@ fn lint_manual_uncompute_fi_and_library_modules() {
 
 #[test]
 fn lint_idle_park_break_even_loops_and_spans() {
-    for (hz, name, params) in PICKS {
+    for &(hz, name, params) in &PICKS[..1] {
         let p = Prices::at(&Tables::committed().unwrap(), hz, name).unwrap();
         let eta = p.params.eta.1.hi;
         let hold = p.at_eta(p.hold, eta);

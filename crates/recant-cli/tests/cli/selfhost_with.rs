@@ -121,6 +121,7 @@ fn rust_run(file: &std::path::Path, args: &[&str]) -> crate::support::Ran {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_c_matches_recant_run_on_with_blocks_forward_and_backward() {
     for (src, globals, memory) in [(FEISTEL, 2, 4usize), (TOKENS, 5, 3), (CALLS, 5, 4)] {
         let file = Temp::with("with.rc", src);
@@ -165,6 +166,7 @@ fn stage1_c_matches_recant_run_on_with_blocks_forward_and_backward() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_lays_out_let_slots_and_branch_tokens_as_the_rust_compiler_does() {
     for (src, names) in [
         (
@@ -194,6 +196,7 @@ fn stage1_lays_out_let_slots_and_branch_tokens_as_the_rust_compiler_does() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_with_programs_where_the_rust_compiler_does() {
     let g = "x y z\nu8 c\narray a[2]\n";
     let m = format!("{g}procedure main\n");
@@ -268,6 +271,7 @@ fn stage1_refuses_with_programs_where_the_rust_compiler_does() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_accepts_the_with_neighbours_the_rust_compiler_accepts() {
     let g = "x y z\nu8 c\narray a[2]\n";
     let m = format!("{g}procedure main\n");
@@ -309,6 +313,7 @@ fn stage1_accepts_the_with_neighbours_the_rust_compiler_accepts() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_prints_with_blocks_that_read_back_to_the_same_rmir() {
     for src in [FEISTEL, TOKENS, CALLS] {
         let file = Temp::with("with.rc", src);

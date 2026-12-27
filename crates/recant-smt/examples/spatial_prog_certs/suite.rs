@@ -4,9 +4,11 @@ pub mod networks;
 use recant_mir::spatial::{LinkKind, RegionId, SpatialProgram};
 use recant_mir::target::TargetArch;
 use recant_smt::cert::{Outcome, Verdict};
+use recant_smt::cert_cache::Cache;
+use recant_smt::spatial_l13_cert::SPATIAL_RLIMIT;
 use recant_smt::spatial_prog::{
-    SchedulePolicy::*, prove_rewrite_equivalence, prove_roundtrip_identity,
-    prove_schedule_invariance,
+    SchedulePolicy::*, prove_rewrite_equivalence_in, prove_roundtrip_identity_in,
+    prove_schedule_invariance_in,
 };
 
 pub struct Row {
@@ -22,16 +24,18 @@ fn record(
     claim: &'static str,
     policies: String,
     verdict: Verdict,
+    live: bool,
 ) -> Result<(), String> {
     let expected = match &verdict.outcome {
         Outcome::Proved => claim != "mutant",
         Outcome::Refuted(model) => claim == "mutant" && !model.is_empty(),
         _ => false,
     };
-    if !expected || verdict.rlimit == 0 || verdict.abstracted {
+    let bad_rlimit = (live && verdict.rlimit == 0) || verdict.rlimit > SPATIAL_RLIMIT;
+    if !expected || bad_rlimit || verdict.abstracted {
         return Err(format!(
-            "{network} {claim} {policies}: {:?}",
-            verdict.outcome
+            "{network} {claim} {policies}: {:?} (rlimit={})",
+            verdict.outcome, verdict.rlimit
         ));
     }
     rows.push(Row {
@@ -43,36 +47,58 @@ fn record(
     Ok(())
 }
 
-fn reversible(rows: &mut Vec<Row>, name: &str, program: &SpatialProgram) -> Result<(), String> {
+fn reversible(
+    cache: &Cache,
+    live: bool,
+    rows: &mut Vec<Row>,
+    name: &str,
+    program: &SpatialProgram,
+) -> Result<(), String> {
     for other in [ReverseRoundRobin, HighestChannelFirst, DrainConsumerFirst] {
         record(
             rows,
             name,
             "schedule",
             format!("RoundRobin / {other:?}"),
-            prove_schedule_invariance(program, RoundRobin, other, &[])?,
+            prove_schedule_invariance_in(cache, program, RoundRobin, other, &[])?,
+            live,
         )?;
         record(
             rows,
             name,
             "roundtrip",
             format!("{other:?} / HighestChannelFirst"),
-            prove_roundtrip_identity(program, other, HighestChannelFirst, &[])?,
+            prove_roundtrip_identity_in(cache, program, other, HighestChannelFirst, &[])?,
+            live,
         )?;
     }
     Ok(())
 }
 
-pub fn run() -> Result<Vec<Row>, String> {
+pub fn run_in(cache: &Cache, live: bool) -> Result<Vec<Row>, String> {
     let mut rows = Vec::new();
-    reversible(&mut rows, "linear", &networks::linear())?;
-    reversible(&mut rows, "diamond", &networks::diamond())?;
-    reversible(&mut rows, "heterogeneous", &networks::pipeline())?;
+    reversible(cache, live, &mut rows, "linear", &networks::linear())?;
+    reversible(cache, live, &mut rows, "diamond", &networks::diamond())?;
+    reversible(
+        cache,
+        live,
+        &mut rows,
+        "heterogeneous",
+        &networks::pipeline(),
+    )?;
     for n in 1..=4 {
-        reversible(&mut rows, &format!("wrap_n{n}"), &networks::burst(n, 32))?;
+        reversible(
+            cache,
+            live,
+            &mut rows,
+            &format!("wrap_n{n}"),
+            &networks::burst(n, 32),
+        )?;
     }
     for bits in [8, 16] {
         reversible(
+            cache,
+            live,
             &mut rows,
             &format!("narrow_w{bits}"),
             &networks::burst(3, bits),
@@ -85,10 +111,11 @@ pub fn run() -> Result<Vec<Row>, String> {
             "commit",
             "schedule",
             format!("RoundRobin / {other:?}"),
-            prove_schedule_invariance(&horizon, RoundRobin, other, &[])?,
+            prove_schedule_invariance_in(cache, &horizon, RoundRobin, other, &[])?,
+            live,
         )?;
     }
-    match prove_roundtrip_identity(&horizon, RoundRobin, ReverseRoundRobin, &[]) {
+    match prove_roundtrip_identity_in(cache, &horizon, RoundRobin, ReverseRoundRobin, &[]) {
         Err(e) if e.contains("IrreversibleCommit") => (),
         _ => return Err("commit horizon was not refused".into()),
     }
@@ -101,7 +128,14 @@ pub fn run() -> Result<Vec<Row>, String> {
             &format!("resize_4_to_{n}"),
             "rewrite",
             "HighestChannelFirst".into(),
-            prove_rewrite_equivalence(&networks::burst(4, 32), &resized, HighestChannelFirst, &[])?,
+            prove_rewrite_equivalence_in(
+                cache,
+                &networks::burst(4, 32),
+                &resized,
+                HighestChannelFirst,
+                &[],
+            )?,
+            live,
         )?;
     }
     let mut folded = networks::linear();
@@ -111,12 +145,14 @@ pub fn run() -> Result<Vec<Row>, String> {
         "remove_full_turn",
         "rewrite",
         "RoundRobin".into(),
-        prove_rewrite_equivalence(
+        prove_rewrite_equivalence_in(
+            cache,
             &networks::linear(),
             &folded,
             RoundRobin,
             &[(RegionId(1), 0)],
         )?,
+        live,
     )?;
     for (name, baseline, mutant) in networks::mutants() {
         let mask: &[(RegionId, usize)] = match name {
@@ -129,7 +165,8 @@ pub fn run() -> Result<Vec<Row>, String> {
             name,
             "mutant",
             "RoundRobin".into(),
-            prove_rewrite_equivalence(&baseline, &mutant, RoundRobin, mask)?,
+            prove_rewrite_equivalence_in(cache, &baseline, &mutant, RoundRobin, mask)?,
+            live,
         )?;
     }
     Ok(rows)

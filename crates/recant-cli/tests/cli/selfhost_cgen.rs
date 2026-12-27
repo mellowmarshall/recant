@@ -29,6 +29,7 @@ pub(crate) fn accept_all(cases: &[String]) {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_a_const_array_index_in_an_array_size_where_check_does() {
     let cases: Vec<String> = [
         "const R: [u32; A[2]@] = [1, 2, 3]",
@@ -62,6 +63,7 @@ fn stage1_refuses_a_const_array_index_in_an_array_size_where_check_does() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_accepts_a_parenthesized_const_array_index_in_an_array_size() {
     let cases: Vec<String> = [
         "a: [u32; (A[2])]",

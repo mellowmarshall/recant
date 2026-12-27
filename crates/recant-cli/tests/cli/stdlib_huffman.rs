@@ -25,6 +25,7 @@ const CODE_LENGTHS: (usize, u8) = (19, 7);
 /// The distance alphabet of DEFLATE.
 const DISTANCES: (usize, u8) = (30, 15);
 /// The literal/length alphabet of DEFLATE.
+#[cfg(feature = "opt-in")]
 const LITERALS: (usize, u8) = (286, 15);
 /// Alphabets of `2^LIMIT` symbols, where every symbol can be used.
 const FULL: [(usize, u8); 2] = [(8, 3), (16, 4)];
@@ -185,6 +186,7 @@ fn check_run(program: &Program, before: &[Vec<u32>], after: &[Vec<u32>], extra: 
 
 /// Each form of `program(n, limit, freqs.len(), _)` on `freqs` with `extra`
 /// flags, through `check_run`.
+#[cfg(feature = "opt-in")]
 fn check_forms(n: usize, limit: u8, freqs: &[Vec<u32>], extra: &[&str]) {
     let (before, after) = case(n, limit, freqs);
     for form in FORMS {
@@ -220,10 +222,10 @@ fn stdlib_huffman_distance_alphabet_matches_recant_workloads_on_both_engines() {
     check_run(&program, &before, &after, &[], "(30, 15), Plain");
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_stdlib_huffman_19_and_30_symbols_match_recant_workloads_with_and_without_opt() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic Tier 2 workload sweep"]
+fn stdlib_huffman_19_and_30_symbols_match_recant_workloads_with_and_without_opt() {
     for (n, limit) in [CODE_LENGTHS, DISTANCES] {
         let mut freqs = inputs(n, limit, 2163);
         freqs.extend(inputs(n, limit, 2164).split_off(6));
@@ -239,10 +241,10 @@ fn tier2_stdlib_huffman_19_and_30_symbols_match_recant_workloads_with_and_withou
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_stdlib_huffman_literal_alphabet_matches_recant_workloads() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic Tier 2 workload sweep"]
+fn stdlib_huffman_literal_alphabet_matches_recant_workloads() {
     let (n, limit) = LITERALS;
     let freqs = inputs(n, limit, 2163);
     let (before, after) = case(n, limit, &freqs);

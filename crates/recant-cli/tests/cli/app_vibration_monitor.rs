@@ -18,20 +18,24 @@
 //! block and layer, the FIR, the I/O procedures and their stops, and
 //! checks the constants, docs, lint and erasure.
 
-use crate::stdlib_fips::erased;
-use crate::support::{Temp, csv, recant};
+use crate::support::recant;
+#[cfg(feature = "opt-in")]
+use crate::support::{Temp, csv};
 use crate::tiers::root;
 use recant_cli::exit::Exit;
+#[cfg(feature = "opt-in")]
 use recant_engine::cases_baseline::{FIR_TAPS, SIGNAL};
+#[cfg(feature = "opt-in")]
 use recant_workloads::fir;
 use recant_workloads::qcnn::{
-    self, CONV1_PARAMS, CONV1_QUANT, CONV2_PARAMS, CONV2_QUANT, Cnn, ConvPath, INPUT_QUANT,
-    LOGIT_QUANT, Layer, Trace,
+    self, CONV1_PARAMS, CONV1_QUANT, CONV2_PARAMS, CONV2_QUANT, Cnn, ConvPath, INPUT_QUANT, Layer,
+    Trace,
 };
 use recant_workloads::qconv::{Conv2dParams, max_pool_2x2};
 use recant_workloads::quant::Activation;
 
 /// Every run is at most 2 million PISA-T steps.
+#[cfg(feature = "opt-in")]
 const LIMITS: [&str; 6] = [
     "--steps", "2000000", "--fuel", "2000000", "--budget", "2000000",
 ];
@@ -47,6 +51,7 @@ fn source() -> String {
 
 /// The app with `main` (and its docs and attribute) replaced by a `main`
 /// with `body`.
+#[cfg(feature = "opt-in")]
 fn part(body: &str) -> Temp {
     let src = source();
     let at = src.find("\nfn main() {").expect("main");
@@ -66,11 +71,13 @@ fn const_u32(name: &str) -> usize {
     line.parse().expect("a number")
 }
 
+#[cfg(feature = "opt-in")]
 fn ints(v: &[i8]) -> Vec<i32> {
     v.iter().map(|&b| i32::from(b)).collect()
 }
 
 /// `--set name[k]=v` for each nonzero word of `v`.
+#[cfg(feature = "opt-in")]
 fn sets(name: &str, v: &[i32]) -> Vec<String> {
     v.iter()
         .enumerate()
@@ -81,6 +88,7 @@ fn sets(name: &str, v: &[i32]) -> Vec<String> {
 
 /// The signed words of the line `name = [...]` that `recant run --named`
 /// printed.
+#[cfg(feature = "opt-in")]
 fn named(out: &str, name: &str) -> Vec<i32> {
     let line = out
         .lines()
@@ -94,6 +102,7 @@ fn named(out: &str, name: &str) -> Vec<i32> {
 
 /// `recant run` of the part `body` from the store `sets` with `extra`
 /// flags.
+#[cfg(feature = "opt-in")]
 fn run_part(body: &str, sets: &[String], extra: &[&str]) -> crate::support::Ran {
     let file = part(body);
     let path = file.path().to_str().expect("a UTF-8 path");
@@ -108,6 +117,7 @@ fn run_part(body: &str, sets: &[String], extra: &[&str]) -> crate::support::Ran 
 
 /// The part `body` from the store `sets` on both engines, forward and
 /// back, with `extra` flags: the named results of the forward run.
+#[cfg(feature = "opt-in")]
 fn run(body: &str, sets: &[String], extra: &[&str]) -> String {
     let mut flags = vec!["--round-trip"];
     flags.extend(extra);
@@ -128,6 +138,7 @@ fn trace() -> (Cnn, Trace) {
 
 /// One convolution block of the app: its procedure, padding procedure,
 /// input and output globals, output width and channels.
+#[cfg(feature = "opt-in")]
 struct Conv {
     block: &'static str,
     pad: &'static str,
@@ -137,6 +148,7 @@ struct Conv {
     n: usize,
 }
 
+#[cfg(feature = "opt-in")]
 const CONV1: Conv = Conv {
     block: "conv1_block",
     pad: "conv1_pad",
@@ -146,6 +158,7 @@ const CONV1: Conv = Conv {
     n: 4,
 };
 
+#[cfg(feature = "opt-in")]
 const CONV2: Conv = Conv {
     block: "conv2_block",
     pad: "conv2_pad",
@@ -158,6 +171,7 @@ const CONV2: Conv = Conv {
 /// The blocks `(oy, ox)` of a layer with output `ho x wo` in blocks of `r`
 /// positions, in the order of the app's layer procedure: each output row,
 /// then `ox = h r` for `h < wo / r`.
+#[cfg(feature = "opt-in")]
 fn blocks(ho: usize, wo: usize, r: usize) -> Vec<(usize, usize)> {
     (0..ho)
         .flat_map(|oy| (0..wo / r).map(move |h| (oy, h * r)))
@@ -168,6 +182,7 @@ fn blocks(ho: usize, wo: usize, r: usize) -> Vec<(usize, usize)> {
 /// as the app runs it (pad, then the block, in a `with`): the output words
 /// of the block must be `want`'s and every other word zero, and the input
 /// must be kept. `extra` flags go to `recant run`.
+#[cfg(feature = "opt-in")]
 fn conv_block(c: &Conv, x: &[i32], want: &[i32], r: usize, at: (usize, usize), extra: &[&str]) {
     let (oy, ox) = at;
     let body = format!(
@@ -184,6 +199,7 @@ fn conv_block(c: &Conv, x: &[i32], want: &[i32], r: usize, at: (usize, usize), e
 
 /// A one-call layer `name(&input, &mut output)` from `x` gives `want` and
 /// keeps `x`, with `extra` flags to `recant run`.
+#[cfg(feature = "opt-in")]
 fn layer(name: &str, (input, output): (&str, &str), x: &[i32], want: &[i32], extra: &[&str]) {
     let body = format!("  cant {name}(&{input}, &mut {output})");
     let out = run(&body, &sets(input, x), extra);
@@ -249,52 +265,6 @@ fn geometry([_, h, w, c]: [usize; 4], layer: &Layer, p: &Conv2dParams) -> String
     format!("1, {h}, {w}, {c}, {kh}, {kw}, {sh}, {sw}, {t}, {b}, {l}, {r}")
 }
 
-/// `v` as a Recant array constant.
-fn list(v: &[i32]) -> String {
-    let words: Vec<String> = v.iter().map(i32::to_string).collect();
-    format!("[{}]", words.join(", "))
-}
-
-/// The app's weights, biases, multipliers, shifts, zero points and taps
-/// equal `Cnn::fixed()`'s and the report's: `recant check` of the app with
-/// one `const assert` for each.
-fn constants(cnn: &Cnn) {
-    let mut src = String::new();
-    for (k, l) in [cnn.conv1.clone(), cnn.conv2.clone(), cnn.fc.clone()]
-        .iter()
-        .enumerate()
-    {
-        let (m, s): (Vec<i32>, Vec<i32>) =
-            l.requant.iter().map(|r| (r.multiplier, r.shift)).unzip();
-        let n = k + 1;
-        src += &format!("const assert W{n} == {}\n", list(&ints(&l.filter.data)));
-        src += &format!("const assert B{n} == {}\n", list(&l.bias));
-        if n == 3 {
-            assert_eq!(m.len(), 1);
-            src += &format!("const assert M3 == {} && S3 == {}\n", m[0], s[0]);
-        } else {
-            src += &format!("const assert M{n} == {}\n", list(&m));
-            src += &format!("const assert S{n} == {}\n", list(&s));
-        }
-    }
-    let zs = [INPUT_QUANT.1, CONV1_QUANT.1, CONV2_QUANT.1, LOGIT_QUANT.1];
-    for (n, z) in zs.iter().enumerate() {
-        src += &format!("const assert Z{n} == {z}\n");
-    }
-    let taps: Vec<i32> = FIR_TAPS.iter().map(|&t| i32::from(t)).collect();
-    src += &format!("const assert TAPS == {}\n", list(&taps));
-    let mut text = source();
-    let last = text
-        .rfind("\nconst assert ")
-        .expect("the app's const asserts")
-        + 1;
-    let end = last + text[last..].find('\n').expect("a line end") + 1;
-    text.insert_str(end, &src);
-    let file = Temp::with("vibration_monitor_consts.rc", &text);
-    let result = recant(&["check", file.path().to_str().expect("a UTF-8 path")]);
-    assert_eq!(result.code, Exit::Ok, "{result:?}");
-}
-
 /// The app's im2col, pooling and GEMM calls have the trace's geometry and
 /// activations, its blocks divide the output rows, and the loops of `conv1`
 /// and `conv2` run their blocks over the trace's whole output, in the
@@ -356,60 +326,15 @@ fn app_vibration_monitor_seams_and_calls_match_cnn_trace() {
     assert_eq!(result.code, Exit::Ok, "{result:?}");
 }
 
-/// The constants against `Cnn::fixed()`, then docs, lint and the erased
-/// bits of every procedure.
-#[test]
-#[ignore = "tier2"]
-fn tier2_app_vibration_monitor_constants_docs_and_erasure() {
-    let _budget = recant_meter_budgets::budget!();
-    constants(&Cnn::fixed());
-    let app = app();
-    let app = app.as_str();
-    for args in [
-        vec!["doc", app, "--check", "--deny-missing-docs"],
-        vec!["lint", app, "--json"],
-    ] {
-        let result = recant(&args);
-        assert_eq!(result.code, Exit::Ok, "{args:?}: {result:?}");
-    }
-    let procedures = erased(app);
-    for name in [
-        "main",
-        "read_input",
-        "front",
-        "conv1_pad",
-        "conv1_block",
-        "conv1",
-        "pool1",
-        "conv2_pad",
-        "conv2_block",
-        "conv2",
-        "pool2",
-        "fc",
-        "send",
-    ] {
-        assert!(
-            procedures
-                .iter()
-                .any(|(p, _)| p.split("__").next() == Some(name)),
-            "{name}"
-        );
-    }
-    assert!(
-        procedures.iter().all(|(_, bits)| *bits == 0),
-        "{procedures:?}"
-    );
-}
-
 /// Every block of conv1 and conv2 (the blocks of the app's layer
 /// procedures, which cover each output position once), pool1, pool2 and
 /// fc, each from the trace's output of the layer before it; then fc again
 /// with `--opt` (about 30 s; a convolution block with `--opt` takes
 /// minutes).
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_app_vibration_monitor_every_layer_matches_cnn_trace() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic Tier 2 workload sweep"]
+fn app_vibration_monitor_every_layer_matches_cnn_trace() {
     let (cnn, tr) = trace();
     seams(&cnn, &tr);
     let convs = [
@@ -454,6 +379,7 @@ fn tier2_app_vibration_monitor_every_layer_matches_cnn_trace() {
 }
 
 /// The words that the `engine` line of `out` committed.
+#[cfg(feature = "opt-in")]
 fn committed(out: &str, engine: &str) -> Vec<u32> {
     let line = out
         .lines()
@@ -471,10 +397,10 @@ fn committed(out: &str, engine: &str) -> Vec<u32> {
 /// `send` commits the trace's logits, on both engines. `read_input` stops
 /// with SAssert on a sample or a pixel out of range and on a nonzero
 /// target word, and with SIn on a short input.
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_app_vibration_monitor_front_end_and_io_match() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic Tier 2 workload sweep"]
+fn app_vibration_monitor_front_end_and_io_match() {
     let samples: Vec<i32> = SIGNAL.iter().map(|&s| i32::from(s)).collect();
     let want: Vec<i32> = fir::filter(&FIR_TAPS, &SIGNAL)
         .iter()

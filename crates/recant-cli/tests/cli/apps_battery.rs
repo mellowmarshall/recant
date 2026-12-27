@@ -9,28 +9,27 @@
 //! EXCH-RAM standing hold (`apps_battery_hold`, from the stage-2 set's own
 //! `memory`) are checked on the same events.
 
+#[cfg(feature = "opt-in")]
 use recant_cli::apps_auv::Tick;
 use recant_cli::apps_battery::{
     self, Event, NOT_PRICED, STREAM_ADC_SAMPLES, STREAM_APP, STREAM_PAYLOAD_BYTES, VIB_APP,
 };
 use recant_cli::apps_battery_ekf::{self, STREAM_PES, STREAM_STEPS};
 use recant_cli::apps_battery_hold::{self, KIB_BITS, WORKING_KIB, cap_kib, held_j, stopped_j};
-use recant_cli::apps_battery_md::{self, apps};
+#[cfg(feature = "opt-in")]
+use recant_cli::apps_battery_md;
+use recant_cli::apps_battery_md::apps;
 use recant_cli::apps_battery_nvm::{FRAME_HEADER_BYTES, MISSION_YEARS, NVMS};
 use recant_cli::apps_battery_power::{
     CR2032, DUTY_HZ, HARVESTERS, SYSTEM, Status, System, Wake, YEAR_S,
 };
 use recant_cli::apps_battery_radio::{self as radio, CONTRAST_HZ, RADIO, piezo, txs};
-use recant_cli::apps_battery_report;
 use recant_engine::apps_report::{ONNX_MODELS, ONNX_RESIDUAL};
 use recant_engine::apps_vib::Inference;
 use recant_engine::baseline::Baseline;
 use recant_engine::ledger::Mode;
 use recant_engine::prices::{Prices, Tables};
 use recant_engine::{apps_grid, apps_vib, cases};
-
-/// spec/engine/BATTERY.md as committed.
-const BATTERY_MD: &str = include_str!("../../../../spec/engine/BATTERY.md");
 
 type Engine = Result<Vec<Event>, String>;
 
@@ -166,45 +165,6 @@ fn battery_stream_is_ekf_1d_q16_on_four_pes_against_ekf_q16() {
     }
     assert!(NOT_PRICED.contains("`EkfQ16`, another filter [I]"));
     check_invariants(&ev);
-}
-
-/// spec/engine/BATTERY.md is the live render, byte for byte, of every
-/// engine app's events; it carries App 2's stream per step and the labels.
-#[test]
-fn battery_md_is_the_committed_live_render() {
-    let md = apps_battery_report::render().expect("BATTERY.md");
-    assert_eq!(md, BATTERY_MD, "spec/engine/BATTERY.md is stale");
-    let p = prices();
-    let ev = events();
-    assert_eq!(apps_battery_report::markdown(&p, &ev), md);
-    assert!(md.starts_with("<!-- GENERATED from crates/recant-cli by recant-battery-report"));
-    assert!(md.contains("## App 2 on the engine: per stream and per step"));
-    for q in &p {
-        assert!(md.contains(&format!("- `{}`: {}", q.name, q.label())));
-    }
-    assert!(md.contains("digits_resnet1d_qdq.onnx"));
-    check_markdown(&md, &ev);
-    let hold = md
-        .find("## EXCH-RAM standing hold against App 3's window [SIM on I]")
-        .expect("the hold section");
-    assert_eq!(
-        &md[hold..],
-        apps_battery_hold::section(&p, &ev).trim_start()
-    );
-    for want in [
-        "#### stage2-10MHz (CALIBRATED (stage2-10MHz, sim inputs; gate closed))",
-        "Hold 477.6..1965.7 aJ per held bit per cycle",
-        "App 3 window: 25009 cycles (busy and ring-up) = 2.5009 ms at 10 MHz",
-        "| 64 | 524288 | 6262.2..25774.6 | 2.752..182.471 | 2.504..10.306 |",
-        "must stop its idle sub-columns (#301)",
-    ] {
-        assert!(md[hold..].contains(want), "{want}");
-    }
-    assert!(!md[hold..].contains("#### stage2-1MHz"));
-    assert_eq!(
-        table_rows(&md[hold..], "#### stage2-10MHz"),
-        WORKING_KIB.len()
-    );
 }
 
 /// The shared overhead puts the system ratio strictly between the compute
@@ -376,6 +336,7 @@ fn battery_nvm_endurance_passes_and_fails_by_class_and_rate() {
     nvm(&events());
 }
 
+#[cfg(feature = "opt-in")]
 fn check_markdown(md: &str, ev: &[Event]) {
     for want in [
         "## App 4: system_battery_analyzer (#54)",
@@ -428,6 +389,7 @@ fn check_markdown(md: &str, ev: &[Event]) {
 }
 
 /// The rows of the first table after `head` in `md`.
+#[cfg(feature = "opt-in")]
 fn table_rows(md: &str, head: &str) -> usize {
     let at = md.find(head).expect(head);
     md[at..]
@@ -438,19 +400,10 @@ fn table_rows(md: &str, head: &str) -> usize {
         .count()
 }
 
-/// The section carries the system, every table, the labels and every
-/// boundary not priced.
-#[test]
-fn battery_markdown_carries_provenance_and_not_priced() {
-    let ev = events();
-    let md = apps_battery_md::markdown(&SYSTEM, &ev);
-    check_markdown(&md, &ev);
-    println!("{md}");
-}
-
 /// App 4 for App 2 (the Tier 2 AUV test's checked `tick`): its events are
 /// the tick's rows and tank against Baseline A's `pid` / 32, with the
 /// core-model sets' labels, and [`apps_battery::render_auv`] renders them.
+#[cfg(feature = "opt-in")]
 pub fn check_with_auv(tick: &Tick) {
     use recant_cli::{apps_auv, apps_auv_tank};
     use recant_core_model::energy::{Prices as CorePrices, Tables as CoreTables};

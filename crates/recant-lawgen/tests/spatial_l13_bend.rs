@@ -2,7 +2,6 @@
 
 use recant_lawgen::{Generated, generate, spatial_l13_laws::generate_spatial_l13_bend_laws};
 use std::collections::{BTreeMap, BTreeSet};
-use std::{fs, process::Command};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Term<'a> {
@@ -174,8 +173,11 @@ fn match_trees_reduce_all_inverse_and_kahn_equations() {
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "needs Bend 2: Law L13 proof check"]
 fn check_proofs_with_bend_when_installed() {
+    use std::{fs, process::Command};
     for n in 1..=4 {
         let g = generate_spatial_l13_bend_laws(n).unwrap();
         let dir =

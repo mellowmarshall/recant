@@ -94,6 +94,7 @@ fn vars(file: &std::path::Path) -> Vec<String> {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_c_matches_recant_run_on_records_forward_and_backward() {
     for (src, memory, locals) in [
         (NESTED, 9, &[][..]),
@@ -154,6 +155,7 @@ fn stage1_c_matches_recant_run_on_records_forward_and_backward() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_record_programs_where_the_rust_compiler_does() {
     let g = "struct H { u, array t[2] }\nstruct S { a, struct H h, u8 b }\nstruct T { a, struct H h, u8 b }\nstruct S v\nstruct T w\nx\nu8 c\narray g[2]\n";
     let main = format!("{g}procedure main\n");
@@ -274,6 +276,7 @@ fn stage1_refuses_record_programs_where_the_rust_compiler_does() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_accepts_the_record_neighbours_the_rust_compiler_accepts() {
     let g = "struct H { u, array t[2] }\nstruct S { a, struct H h, u8 b }\nstruct T { a, struct H h, u8 b }\nstruct S v\nstruct T w\nx\nu8 c\narray g[2]\n";
     let calls = format!(
@@ -304,6 +307,7 @@ fn stage1_accepts_the_record_neighbours_the_rust_compiler_accepts() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_prints_records_that_read_back_to_the_same_rmir() {
     let file = Temp::with("records.rc", NESTED);
     let o = run(stage1(Main::Print), file.path());
@@ -330,6 +334,7 @@ fn stage1_prints_records_that_read_back_to_the_same_rmir() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_runs_ed27_len_on_record_array_fields_like_recant_run() {
     let src = "edition \"2027\"
 struct Inner {
@@ -435,6 +440,7 @@ fn main() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_invalid_record_len_forms_and_keeps_unsupported_fail_closed() {
     let head = "edition \"2027\"\nstruct Inner { d: [u32; 4], x: u32 }\nstruct Outer { inner: Inner, a: [u64; 3] }\nv: Outer\nout: u32\n";
     let refused = [

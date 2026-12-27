@@ -1,4 +1,5 @@
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_needs_and_fails_clauses_compile_and_match_recant_forward_and_backward() {
     let pure_and_caps = r#"edition "2027"
 a: [u32; 4]
@@ -173,6 +174,7 @@ fn main() { skip }
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_ed2026_pub_and_effects_and_preserves_legacy_identifiers() {
     for legacy_ok in [
         "edition \"2026\"\npub\nprocedure main\n  pub += 1\n",
@@ -206,6 +208,7 @@ fn stage1_refuses_ed2026_pub_and_effects_and_preserves_legacy_identifiers() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_cross_module_visibility_violations_at_exact_offsets() {
     let dir = ModDir::new("vis-refuse");
     dir.write(
@@ -400,6 +403,7 @@ pub enum Opt { None, Some(u32) }
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_effect_errors_at_exact_offsets() {
     refuse_marked(&[
         "edition \"2027\"\nfn main() needs [@Quantum] { skip }\n",

@@ -144,6 +144,7 @@ fn rust_run(file: &Path, args: &[&str]) -> Ran {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_lays_out_64_bit_words_as_the_rust_compiler_does() {
     for (src, names) in [
         (
@@ -206,6 +207,7 @@ fn stage1_lays_out_64_bit_words_as_the_rust_compiler_does() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_c_matches_recant_run_on_64_bit_words_forward_and_backward() {
     let mut runs = 0;
     for (src, globals, memory) in [
@@ -255,6 +257,7 @@ fn stage1_c_matches_recant_run_on_64_bit_words_forward_and_backward() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_64_bit_programs_where_the_rust_compiler_does() {
     let g = "x\nu8 b\nbool f\nu64 w\nu64 v\ni64 s\ni64 r\narray u64 a[3]\narray i64 c[3]\n";
     let m = format!("{g}procedure main\n");
@@ -341,6 +344,7 @@ fn stage1_refuses_64_bit_programs_where_the_rust_compiler_does() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_accepts_the_64_bit_neighbours_the_rust_compiler_accepts() {
     let g = "x\nu8 b\nbool f\nu64 w\nu64 v\ni64 s\ni64 r\narray u64 a[3]\narray i64 c[3]\n";
     for body in [

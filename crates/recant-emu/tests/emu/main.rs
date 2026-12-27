@@ -50,3 +50,4 @@ mod spec_examples;
 mod step_fast;
 mod trace_diff;
 mod vm_fast_parity;
+mod xml;

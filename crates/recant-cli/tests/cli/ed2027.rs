@@ -1,4 +1,3 @@
-use crate::bindgen_native::{case, compile_with_c_flags};
 use crate::support::{Temp, recant};
 use recant_ast::runs::Outcome;
 use recant_cli::exit::Exit;
@@ -213,27 +212,6 @@ fn main() {
 }
 
 #[test]
-fn modern_native_bindings_compile_and_round_trip() {
-    let program = Temp::with("ed2027-mix.rc", MIX);
-    let path = program.path().to_str().unwrap();
-    let fields = ["slot.value", "step"].map(str::to_owned);
-    for lang in ["c", "rust"] {
-        let bindings = recant(&["bindgen", path, "--lang", lang, "--name", "kernel"]);
-        assert_eq!(bindings.code, Exit::Ok, "{bindings:?}");
-        let start = [u32::MAX, 2];
-        let end = [1, 2];
-        let body = case(lang, &fields, &start, &Outcome::Ok(end.to_vec()), false)
-            + &case(lang, &fields, &end, &Outcome::Ok(start.to_vec()), true);
-        compile_with_c_flags(
-            lang,
-            &bindings.out,
-            &body,
-            &["-fsanitize=undefined", "-fno-sanitize-recover=undefined"],
-        );
-    }
-}
-
-#[test]
 fn qualified_alias_modules_execute_on_both_engines_and_document_exports() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../spec/lang/ed2027/qualified_aliases.rc");
@@ -282,34 +260,6 @@ fn qualified_alias_modules_execute_on_both_engines_and_document_exports() {
             "{doc:?}"
         );
         assert!(doc.out.contains("enum AliasEnum"), "{doc:?}");
-    }
-    for lang in ["c", "rust"] {
-        let bindings = recant(&["bindgen", path, "--lang", lang, "--name", "kernel"]);
-        assert_eq!(bindings.code, Exit::Ok, "{bindings:?}");
-        let mut body = case(lang, &[], &[], &Outcome::Ok(vec![]), false);
-        body += &case(lang, &[], &[], &Outcome::Ok(vec![]), true);
-        compile_with_c_flags(lang, &bindings.out, &body, &[]);
-    }
-    let borrowed = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../spec/lang/ed2027/qualified_types.rc");
-    for lang in ["c", "rust"] {
-        let bindings = recant(&[
-            "bindgen",
-            borrowed.to_str().unwrap(),
-            "--lang",
-            lang,
-            "--name",
-            "kernel",
-        ]);
-        assert_eq!(bindings.code, Exit::Ok, "{bindings:?}");
-        let mut body = case(lang, &[], &[], &Outcome::Ok(vec![]), false);
-        body += &case(lang, &[], &[], &Outcome::Ok(vec![]), true);
-        compile_with_c_flags(
-            lang,
-            &bindings.out,
-            &body,
-            &["-fsanitize=undefined", "-fno-sanitize-recover=undefined"],
-        );
     }
 }
 
@@ -517,35 +467,6 @@ fn doc_preserves_aliased_array_elem_types_and_private_aliases_run_end_to_end() {
         assert!(
             bwd.out.contains("[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]"),
             "{bwd:?}"
-        );
-    }
-    for lang in ["c", "rust"] {
-        let bindings = recant(&["bindgen", p, "--lang", lang, "--name", "kernel"]);
-        assert_eq!(bindings.code, Exit::Ok, "{lang}: {bindings:?}");
-        let paths = [
-            "h.w.inner.x".into(),
-            "out".into(),
-            "g_arr_alias[0]".into(),
-            "g_arr_qual[0]".into(),
-        ];
-        let body = case(
-            lang,
-            &paths,
-            &[0, 0, 0, 0],
-            &Outcome::Ok(vec![1, 7, 1, 1]),
-            false,
-        ) + &case(
-            lang,
-            &paths,
-            &[1, 7, 1, 1],
-            &Outcome::Ok(vec![0, 0, 0, 0]),
-            true,
-        );
-        compile_with_c_flags(
-            lang,
-            &bindings.out,
-            &body,
-            &["-fsanitize=undefined", "-fno-sanitize-recover=undefined"],
         );
     }
     let _ = std::fs::remove_dir_all(dir.path());

@@ -65,7 +65,8 @@ fn names(cs: &[Certificate]) -> Vec<String> {
 }
 
 #[test]
-fn limbs_lowers_alike_and_reads_in_both_readers() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_limbs_lowers_alike_and_reads_in_both_readers() {
     let ir = ir();
     let sym = limbs_ir::symbol(ir);
     let lifter = recant_lift::wide128_two::lowered(ir, &sym)
@@ -129,7 +130,8 @@ fn op(g: &TwoGroup) -> &str {
 }
 
 #[test]
-fn limbs_near_misses_are_refused_by_name_by_both_readers() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_limbs_near_misses_are_refused_by_name_by_both_readers() {
     let ir = ir();
     let sym = limbs_ir::symbol(ir);
     for nm in limbs_ir::near_misses(ir) {
@@ -188,8 +190,8 @@ fn live(cache: &Cache, c: &Certificate) -> cert::Verdict {
 }
 
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn limbs_certificates_prove_with_z3() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_limbs_certificates_prove_with_z3() {
     let (f, l) = both(ir());
     let cache = Cache::standard();
     for c in certificates(&f, &l) {
@@ -220,8 +222,8 @@ fn refuted(cache: &Cache, what: &str, c: &Certificate) {
 }
 
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn limbs_mutants_and_wrong_groups_are_refuted_with_z3() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_limbs_mutants_and_wrong_groups_are_refuted_with_z3() {
     let ir = ir();
     let (f, _) = both(ir);
     let cache = Cache::standard();

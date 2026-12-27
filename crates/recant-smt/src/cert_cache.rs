@@ -113,8 +113,8 @@ impl Cache {
         Cache::at(&solver::tools_dir().join("cert-cache"), &solver::pin())
     }
 
-    /// Always ask the solver, without consulting or populating the disk cache.
-    pub(crate) fn live() -> Cache {
+    /// Always ask the solver directly, without consulting or populating the disk cache.
+    pub fn live() -> Cache {
         Cache {
             live: true,
             ..Self::standard()

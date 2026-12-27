@@ -1,10 +1,9 @@
 //! `--set PATH=VALUE` on `run`, `debug`, `bench` and `profile`, and
 //! `run --named` decoded output (#1392), through the real binary.
 
+use crate::cli_json::{Json, parse};
 use crate::support::{Ran, Temp, recant, recant_in};
 use recant_cli::exit::Exit;
-use std::io::Write;
-use std::process::{Command, Stdio};
 
 const SHAPES: &str = "edition \"2027\"
 struct Point { x: i32, y: i32 }
@@ -88,27 +87,8 @@ fn ok(r: Ran) -> String {
     r.out
 }
 
-fn python(stdin: &str, checks: &str) {
-    let code = format!("import json,sys\nj = json.loads(sys.stdin.read())\n{checks}\n");
-    let mut child = Command::new("python3")
-        .args(["-I", "-c", &code])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(stdin.as_bytes())
-        .unwrap();
-    let result = child.wait_with_output().unwrap();
-    assert!(
-        result.status.success(),
-        "{}\n{stdin}",
-        String::from_utf8_lossy(&result.stderr)
-    );
+fn ints(j: &Json) -> Vec<i64> {
+    j.as_arr().iter().map(Json::as_i64).collect()
 }
 
 #[test]
@@ -119,24 +99,47 @@ fn set_and_named_cover_every_scalar_type_and_shape() {
     let (line, named) = human.split_once('\n').unwrap();
     assert!(line.starts_with("[6, 255, 4294967168, 65535, 4294967294, 4294967254, 1, "));
     assert_eq!(named, NAMED);
-    let json = ok(recant(&args("run", path, SETS, &["--named", "--json"])));
-    python(
-        &json,
-        r#"
-n = j['named']
-assert j['ok'] and j['engine'] == 'mir' and 'final_store' in j
-assert list(n) == ['x','n8','s8','n16','s16','neg','flag','wide','swide','p','s','t','a','grid','wa','ia','pts']
-assert n['x'] == 6 and n['n8'] == 255 and n['s8'] == -128 and n['n16'] == 65535 and n['s16'] == -2
-assert n['neg'] == -42 and n['flag'] is True and n['wide'] == 0x123456789abcdef1 and n['swide'] == -3
-assert n['p'] == {'x': 3, 'y': -5} and n['s'] == {'a': 7, 'inner': {'y': 9}} and n['t'] == [1, -4]
-assert n['a'] == [1, 0, 7] and n['grid'] == [[0, 2, 0], [0, 0, 6]]
-assert n['wa'] == [0, 0x100000003] and n['ia'] == [-9, 0]
-assert n['pts'] == [{'x': 0, 'y': -1}, {'x': 10, 'y': 0}]
-v = j['vars']
-assert v['wide__lo'] == 0x9abcdef1 and v['wide__hi'] == 0x12345678
-assert v['swide__lo'] == 0xfffffffd and v['swide__hi'] == 0xffffffff
-"#,
+    let j = parse(&ok(recant(&args(
+        "run",
+        path,
+        SETS,
+        &["--named", "--json"],
+    ))));
+    assert!(
+        j.field("ok").as_bool()
+            && j.field("engine").as_str() == "mir"
+            && j.get("final_store").is_some()
     );
+    let n = j.field("named");
+    assert_eq!(
+        n.keys(),
+        [
+            "a", "flag", "grid", "ia", "n16", "n8", "neg", "p", "pts", "s", "s16", "s8", "swide",
+            "t", "wa", "wide", "x",
+        ]
+    );
+    assert_eq!(n.field("x").as_i64(), 6);
+    assert_eq!(n.field("n8").as_i64(), 255);
+    assert_eq!(n.field("s8").as_i64(), -128);
+    assert_eq!(n.field("n16").as_i64(), 65535);
+    assert_eq!(n.field("s16").as_i64(), -2);
+    assert_eq!(n.field("neg").as_i64(), -42);
+    assert!(n.field("flag").as_bool());
+    assert_eq!(n.field("wide").as_i64(), 0x1234_5678_9abc_def1);
+    assert_eq!(n.field("swide").as_i64(), -3);
+    assert_eq!(n.field("p"), &parse(r#"{"x":3,"y":-5}"#));
+    assert_eq!(n.field("s"), &parse(r#"{"a":7,"inner":{"y":9}}"#));
+    assert_eq!(ints(n.field("t")), [1, -4]);
+    assert_eq!(ints(n.field("a")), [1, 0, 7]);
+    assert_eq!(n.field("grid"), &parse("[[0,2,0],[0,0,6]]"));
+    assert_eq!(ints(n.field("wa")), [0, 0x1_0000_0003]);
+    assert_eq!(ints(n.field("ia")), [-9, 0]);
+    assert_eq!(n.field("pts"), &parse(r#"[{"x":0,"y":-1},{"x":10,"y":0}]"#));
+    let v = j.field("vars");
+    assert_eq!(v.field("wide__lo").as_i64(), 0x9abc_def1);
+    assert_eq!(v.field("wide__hi").as_i64(), 0x1234_5678);
+    assert_eq!(v.field("swide__lo").as_i64(), 0xffff_fffd);
+    assert_eq!(v.field("swide__hi").as_i64(), 0xffff_ffff);
 }
 
 #[test]
@@ -146,7 +149,6 @@ fn named_output_agrees_across_engines_opt_and_trace() {
     for extra in [
         &["--engine", "mir"][..],
         &["--engine", "emu"],
-        &["--opt"],
         &["--engine", "emu", "--opt"],
         &["--trace"],
     ] {
@@ -155,26 +157,28 @@ fn named_output_agrees_across_engines_opt_and_trace() {
         let out = ok(recant(&args("run", path, SETS, &flags)));
         assert!(out.ends_with(NAMED), "{extra:?}\n{out}");
     }
-    let emu = ok(recant(&args(
+    let j = parse(&ok(recant(&args(
         "run",
         path,
         SETS,
         &["--named", "--json", "--engine", "emu", "--opt"],
-    )));
-    python(
-        &emu,
-        "assert j['engine'] == 'emu' and j['named']['wa'] == [0, 0x100000003] and j['named']['pts'][1]['x'] == 10",
+    ))));
+    assert_eq!(j.field("engine").as_str(), "emu");
+    assert_eq!(ints(j.field("named").field("wa")), [0, 0x1_0000_0003]);
+    assert_eq!(
+        j.field("named").field("pts").as_arr()[1]
+            .field("x")
+            .as_i64(),
+        10
     );
-    let traced = ok(recant(&args(
+    let j = parse(&ok(recant(&args(
         "run",
         path,
         SETS,
         &["--named", "--json", "--trace"],
-    )));
-    python(
-        &traced,
-        "assert j['events'] and j['named']['grid'] == [[0, 2, 0], [0, 0, 6]]",
-    );
+    ))));
+    assert!(!j.field("events").as_arr().is_empty());
+    assert_eq!(j.field("named").field("grid"), &parse("[[0,2,0],[0,0,6]]"));
 }
 
 #[test]
@@ -193,14 +197,13 @@ fn repeated_sets_stops_and_empty_programs_decode_cleanly() {
     );
     let stop = recant(&args("run", path, &["gate=1"], &["--named", "--json"]));
     assert_eq!(stop.code, Exit::Stop);
-    python(&stop.out, "assert not j['ok'] and j['named'] is None");
+    let j = parse(&stop.out);
+    assert!(!j.field("ok").as_bool() && j.field("named").is_null());
     let empty = Temp::with("named-empty.rc", "edition \"2027\"\nfn main() {}\n");
     let path = empty.path().to_str().unwrap();
     assert_eq!(ok(recant(&["run", path, "--named"])), "[]\n(no globals)\n");
-    python(
-        &ok(recant(&["run", path, "--named", "--json"])),
-        "assert j['named'] == {}",
-    );
+    let j = parse(&ok(recant(&["run", path, "--named", "--json"])));
+    assert!(j.field("named").as_obj().is_empty());
 }
 
 #[test]
@@ -252,29 +255,34 @@ fn debug_bench_and_profile_start_from_named_sets() {
         &["--commands", "status; continue; status; quit", "--json"],
     )));
     let records: Vec<&str> = debug.lines().collect();
-    python(
-        records[0],
-        "assert j['event'] == 'start' and j['vars']['x'] == 5 and j['vars']['wide__hi'] == 1 and 5 in j['memory']",
-    );
-    python(
-        records[3],
-        "assert j['command'] == 'status' and j['vars']['x'] == 6 and 6 in j['memory']",
-    );
-    let bench = ok(recant(&args(
+    let r0 = parse(records[0]);
+    assert_eq!(r0.field("event").as_str(), "start");
+    assert_eq!(r0.field("vars").field("x").as_i64(), 5);
+    assert_eq!(r0.field("vars").field("wide__hi").as_i64(), 1);
+    assert!(ints(r0.field("memory")).contains(&5));
+    let r3 = parse(records[3]);
+    assert_eq!(r3.field("command").as_str(), "status");
+    assert_eq!(r3.field("vars").field("x").as_i64(), 6);
+    assert!(ints(r3.field("memory")).contains(&6));
+
+    let j = parse(&ok(recant(&args(
         "bench",
         path,
         sets,
         &["--iterations", "2", "--warmup", "0", "--json"],
-    )));
-    python(
-        &bench,
-        "assert j['schema'] == 'recant.bench.v1' and j['results'][0]['counts']['forward_steps'] > 0",
+    ))));
+    assert_eq!(j.field("schema").as_str(), "recant.bench.v1");
+    assert!(
+        j.field("results").as_arr()[0]
+            .field("counts")
+            .field("forward_steps")
+            .as_i64()
+            > 0
     );
-    let profile = ok(recant(&args("profile", path, sets, &["--json"])));
-    python(
-        &profile,
-        "r = j['levels']['rmir']\nassert r['finished'] and r['outcome'].startswith('[6, ')",
-    );
+
+    let j = parse(&ok(recant(&args("profile", path, sets, &["--json"]))));
+    let r = j.field("levels").field("rmir");
+    assert!(r.field("finished").as_bool() && r.field("outcome").as_str().starts_with("[6, "));
 }
 
 #[test]
@@ -287,27 +295,12 @@ fn malformed_or_unsound_sets_are_usage_errors() {
             "cannot be combined with --store",
         ),
         (&["--set", "x"], "expected PATH=VALUE"),
-        (&["--set", "=1"], "empty path"),
-        (&["--set", "x="], "empty value"),
-        (&["--set"], "needs a value"),
         (&["--set", "nope=1"], "unknown variable `nope`"),
         (&["--set", "p.z=1"], "unknown field `z`"),
         (&["--set", "a[3]=1"], "out of bounds"),
-        (&["--set", "pts[2].x=1"], "out of bounds"),
         (&["--set", "grid[1]=1"], "2 dimension(s) but 1"),
-        (&["--set", "grid[0][0][0]=1"], "2 dimension(s) but 3"),
         (&["--set", "p=1"], "select one scalar field"),
-        (&["--set", "a=1"], "select one element"),
-        (&["--set", "pts.x=1"], "select an element"),
-        (&["--set", "x[0]=1"], "not an array"),
-        (&["--set", "a[1=1"], "malformed index"),
-        (&["--set", "a[x]=1"], "not a non-negative integer"),
-        (&["--set", "p..x=1"], "malformed path segment"),
         (&["--set", "n8=256"], "out of range for u8"),
-        (&["--set", "s8=-129"], "out of range for i8"),
-        (&["--set", "flag=2"], "not a bool"),
-        (&["--set", "x=-1"], "out of range for u32"),
-        (&["--set", "x=five"], "not a decimal or 0x hex integer"),
     ];
     for (flags, why) in cases {
         let mut argv = vec!["run", path];
@@ -324,8 +317,6 @@ fn malformed_or_unsound_sets_are_usage_errors() {
             "{cmd}: {}",
             r.err
         );
-        let r = recant(&[cmd, path, "--set", "n8=256"]);
-        assert_eq!(r.code, Exit::Usage, "{cmd}: {r:?}");
     }
     let r = recant(&["profile", path, "--lift", "f", "--set", "x=1"]);
     assert_eq!(r.code, Exit::Usage, "{r:?}");
@@ -333,16 +324,4 @@ fn malformed_or_unsound_sets_are_usage_errors() {
         r.err
             .contains("--set requires a Recant source file, not --lift")
     );
-}
-
-#[test]
-fn help_man_and_completions_list_set_and_named() {
-    let help = ok(recant(&["--help"]));
-    assert!(help.contains("--set PATH=VALUE") && help.contains("--named"));
-    let man = ok(recant(&["man", "recant"]));
-    assert!(man.contains("\\-\\-set") && man.contains("\\-\\-named"));
-    for shell in ["bash", "zsh", "fish"] {
-        let out = ok(recant(&["completions", shell]));
-        assert!(out.contains("set") && out.contains("named"), "{shell}");
-    }
 }

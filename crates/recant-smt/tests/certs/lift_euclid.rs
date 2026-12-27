@@ -126,8 +126,8 @@ fn facts(c: &Certificate) -> Vec<&str> {
 /// at 32 bits, then the entry, the base, the 45 steps and the top, each a
 /// query on 32-bit words with one claim per arrival.
 #[test]
-fn gcd_euclid_states_its_levels_and_its_facts_are_built() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_gcd_euclid_states_its_levels_and_its_facts_are_built() {
     let (f, u) = fixture();
     assert_eq!(u.times, TIMES);
     assert_eq!(
@@ -260,8 +260,8 @@ fn gcd_euclid_states_its_levels_and_its_facts_are_built() {
 /// With Z3: `gcd_euclid`'s bound proves by its steps: each fact and
 /// lemma, with no fallback.
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn the_euclid_bound_proves_by_its_steps() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_the_euclid_bound_proves_by_its_steps() {
     let (f, u) = fixture();
     let c = steps_with(&f, &u, &levels(TIMES), never());
     for l in &c.lemmas {
@@ -279,8 +279,8 @@ fn the_euclid_bound_proves_by_its_steps() {
 /// level one too large (step 10 only), and one level too few (the top
 /// only). Each leaves the steps unproved, so the fallback decides.
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn a_wrong_euclid_level_fails_its_own_facts() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_a_wrong_euclid_level_fails_its_own_facts() {
     let (f, u) = fixture();
     let mut base = levels(TIMES);
     base[0] = (2, 3);

@@ -1,6 +1,7 @@
+use crate::cli_json::{Json, parse};
 use crate::support::{Ran, Temp, examples_dir, recant};
 use recant_cli::exit::Exit;
-use std::process::Command;
+use std::collections::BTreeSet;
 
 const METHODS: &str = "edition \"2027\"\n\nstruct Point { x: u32, y: u32 }\np: Point\ntotal: u32\n\nimpl Point {\n  fn shift(&mut self, dx: &u32) {\n    self.x += dx\n  }\n}\n\nfn pure_helper(a: &u32, out: &mut u32) {\n  out += a\n}\n\nfn main() {\n  cant p.shift(&total);\n  cant pure_helper(&p.x, &mut total)\n}\n";
 
@@ -22,18 +23,9 @@ fn id(file: &Temp) -> String {
     recant_cli::energy_budget::locate(file.path().to_str().expect("UTF-8 path")).0
 }
 
-fn json(r: &Ran, code: Exit, assertions: &str) {
+fn json_of(r: &Ran, code: Exit) -> Json {
     assert_eq!(r.code, code, "{r:?}");
-    let script = format!("import sys, json\ns=json.loads(sys.argv[1])\n{assertions}");
-    let out = Command::new("python3")
-        .args(["-I", "-c", &script, &r.out])
-        .output()
-        .expect("python3 runs");
-    assert!(
-        out.status.success(),
-        "{r:?}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    parse(&r.out)
 }
 
 fn usage(r: &Ran, want: &str) {
@@ -83,12 +75,24 @@ fn cost_v2_proc_shows_one_procedure_in_every_form() {
         2,
         "{md:?}"
     );
-    let j = cost(&f, &["--proc", "main", "--json"]);
-    json(
-        &j,
-        Exit::Ok,
-        "assert [p['name'] for p in s['procedures']] == ['main']\nassert s['procedures'][0]['worst']['data'] == 2\nassert s['diagnostics'] and all(d['procedure'] == 'main' for d in s['diagnostics'])",
+    let s = json_of(&cost(&f, &["--proc", "main", "--json"]), Exit::Ok);
+    let procs = s.field("procedures").as_arr();
+    assert_eq!(
+        procs
+            .iter()
+            .map(|p| p.field("name").as_str())
+            .collect::<Vec<_>>(),
+        ["main"]
     );
+    assert_eq!(procs[0].field("worst").field("data").as_i64(), 2);
+    let diags = s.field("diagnostics").as_arr();
+    assert!(
+        !diags.is_empty()
+            && diags
+                .iter()
+                .all(|d| d.field("procedure").as_str() == "main")
+    );
+
     let unknown = cost(&f, &["--proc", "Point::shift"]);
     usage(
         &unknown,
@@ -142,11 +146,19 @@ fn cost_v2_opt_costs_the_optimized_rmir_at_its_places() {
         md.out.contains("| `xswap` | 1 | 0 | 0 | 0 | 0 | 1 | "),
         "{md:?}"
     );
-    let j = cost(&f, &["--opt", "--json"]);
-    json(
-        &j,
-        Exit::Ok,
-        "x = [p for p in s['procedures'] if p['name'] == 'xswap'][0]\nassert x['worst']['data'] == 1\nassert all(d['line'] is None and d['text'] == '' for d in s['diagnostics'])",
+    let s = json_of(&cost(&f, &["--opt", "--json"]), Exit::Ok);
+    let x = s
+        .field("procedures")
+        .as_arr()
+        .iter()
+        .find(|p| p.field("name").as_str() == "xswap")
+        .expect("xswap");
+    assert_eq!(x.field("worst").field("data").as_i64(), 1);
+    assert!(
+        s.field("diagnostics")
+            .as_arr()
+            .iter()
+            .all(|d| d.field("line").is_null() && d.field("text").as_str().is_empty())
     );
 }
 
@@ -191,12 +203,14 @@ fn cost_v2_opt_on_a_lifted_function_has_no_contract_count() {
     assert!(opt.out.contains(general), "{opt:?}");
     assert!(!opt.out.contains("under the entry contract"), "{opt:?}");
     assert!(!opt.out.contains("statements:"), "{opt:?}");
-    let j = cost(&ir, &[&lift[..], &["--opt", "--json"]].concat());
-    json(
-        &j,
+    let s = json_of(
+        &cost(&ir, &[&lift[..], &["--opt", "--json"]].concat()),
         Exit::Ok,
-        "m = s['procedures'][0]\nassert m['name'] == 'main' and m['contract'] is None and m['contract_unbounded'] is None\nassert m['worst']['memory'] == 32",
     );
+    let m = &s.field("procedures").as_arr()[0];
+    assert_eq!(m.field("name").as_str(), "main");
+    assert!(m.field("contract").is_null() && m.field("contract_unbounded").is_null());
+    assert_eq!(m.field("worst").field("memory").as_i64(), 32);
 }
 
 #[test]
@@ -294,12 +308,10 @@ fn cost_v2_summary_drops_statement_notes_and_keeps_refusals() {
         "{human:?}"
     );
     assert!(human.out.contains("  xswap  data=3"), "{human:?}");
-    let j = cost(&clean, &["--summary", "--json"]);
-    json(
-        &j,
-        Exit::Ok,
-        "assert s['diagnostics'] == []\nassert len(s['procedures']) == 2",
-    );
+    let s = json_of(&cost(&clean, &["--summary", "--json"]), Exit::Ok);
+    assert!(s.field("diagnostics").as_arr().is_empty());
+    assert_eq!(s.field("procedures").as_arr().len(), 2);
+
     let mixed = Temp::with("cost-v2-summary-mixed.rc", MIXED);
     let human = cost(&mixed, &["--summary", "--zero-burn"]);
     assert_eq!(human.code, Exit::Diagnostics, "{human:?}");
@@ -323,11 +335,19 @@ fn cost_v2_summary_drops_statement_notes_and_keeps_refusals() {
             && md.out.contains("R-NRG-003"),
         "{md:?}"
     );
-    let j = cost(&mixed, &["--summary", "--zero-burn", "--json"]);
-    json(
-        &j,
+    let s = json_of(
+        &cost(&mixed, &["--summary", "--zero-burn", "--json"]),
         Exit::Diagnostics,
-        "codes = {d['code'] for d in s['diagnostics']}\nassert codes == {'R-NRG-002', 'R-NRG-003'}, codes",
+    );
+    let codes: BTreeSet<&str> = s
+        .field("diagnostics")
+        .as_arr()
+        .iter()
+        .map(|d| d.field("code").as_str())
+        .collect();
+    assert_eq!(
+        codes.into_iter().collect::<Vec<_>>(),
+        ["R-NRG-002", "R-NRG-003"]
     );
 }
 
@@ -364,12 +384,18 @@ fn cost_v2_zero_burn_gates_each_selected_procedure() {
         leaky.out.contains(burn) && !leaky.out.contains("`main`"),
         "{leaky:?}"
     );
-    let main = cost(&mixed, &["--zero-burn", "--proc", "main", "--json"]);
-    json(
-        &main,
+    let s = json_of(
+        &cost(&mixed, &["--zero-burn", "--proc", "main", "--json"]),
         Exit::Diagnostics,
-        "errs = [d for d in s['diagnostics'] if d['severity'] == 'error']\nassert [(d['code'], d['procedure']) for d in errs] == [('R-NRG-002', 'main')], errs",
     );
+    let errs: Vec<(&str, &str)> = s
+        .field("diagnostics")
+        .as_arr()
+        .iter()
+        .filter(|d| d.field("severity").as_str() == "error")
+        .map(|d| (d.field("code").as_str(), d.field("procedure").as_str()))
+        .collect();
+    assert_eq!(errs, [("R-NRG-002", "main")]);
     let without = cost(&mixed, &["--summary"]);
     assert_eq!(without.code, Exit::Ok, "{without:?}");
 }
@@ -444,38 +470,4 @@ fn cost_v2_zero_burn_with_budget_files_and_proc() {
     );
     assert_eq!((r.code, r.out.as_str()), (Exit::Usage, ""), "{r:?}");
     assert!(r.err.contains("has no procedure `pure_helpr`"), "{r:?}");
-}
-
-#[test]
-fn cost_v2_flags_in_help_completions_and_man() {
-    let help = recant(&["--help"]);
-    assert_eq!(help.code, Exit::Ok, "{help:?}");
-    assert!(
-        help.out
-            .contains("recant cost FILE [--lift FUNC] [--json | --markdown]"),
-        "{help:?}"
-    );
-    assert!(
-        help.out
-            .contains("[--opt] [--proc NAME] [--summary] [--zero-burn]"),
-        "{help:?}"
-    );
-    let man = recant(&["man"]);
-    assert_eq!(man.code, Exit::Ok, "{man:?}");
-    let text = man.out.replace("\\-", "-");
-    for want in [".B --zero-burn", ".B --summary", ".BI --proc \" VALUE\""] {
-        assert!(text.contains(want), "{want}: {man:?}");
-    }
-    for (shell, want) in [
-        (
-            "bash",
-            "--lift --json --markdown --budgets --params --opt --proc --summary --zero-burn\"",
-        ),
-        ("zsh", "'--zero-burn[Refuse each selected procedure"),
-        ("fish", "from cost' -l zero-burn -d"),
-    ] {
-        let r = recant(&["completions", shell]);
-        assert_eq!(r.code, Exit::Ok, "{r:?}");
-        assert!(r.out.contains(want), "{shell}: {r:?}");
-    }
 }

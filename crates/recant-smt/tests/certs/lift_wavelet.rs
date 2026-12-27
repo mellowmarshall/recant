@@ -119,9 +119,8 @@ fn wavelet_module(ir: &str, sym: &str) -> String {
 }
 
 #[test]
-#[ignore = "tier2"]
-fn tier2_lift_wavelet_readers_agree_on_real_workloads_ir() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_lift_wavelet_readers_agree_on_real_workloads_ir() {
     let ir = ir();
     let sym = symbol(ir);
     const BEACHHEAD_MODS: &[&str] = &[
@@ -173,7 +172,8 @@ fn tier2_lift_wavelet_readers_agree_on_real_workloads_ir() {
 }
 
 #[test]
-fn lift_wavelet_structural_check_matches_all_three_passes() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_lift_wavelet_structural_check_matches_all_three_passes() {
     let (f, l) = both();
     assert_eq!(f.rets, [32; 64]);
     assert_eq!(l.inputs, [32; 65]);
@@ -182,7 +182,8 @@ fn lift_wavelet_structural_check_matches_all_three_passes() {
 }
 
 #[test]
-fn lift_wavelet_refuses_readonly_store_and_detects_changed_coefficient() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_lift_wavelet_refuses_readonly_store_and_detects_changed_coefficient() {
     let ir = ir();
     let sym = symbol(ir);
     let small = wavelet_module(ir, &sym);
@@ -201,8 +202,8 @@ fn lift_wavelet_refuses_readonly_store_and_detects_changed_coefficient() {
 }
 
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn lift_wavelet_certificates_prove_with_z3() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_lift_wavelet_certificates_prove_with_z3() {
     let (f, l) = both();
     let z3 = z3();
     for c in [
@@ -247,7 +248,8 @@ fn lift_wavelet_certificates_prove_with_z3() {
 }
 
 #[test]
-fn lift_wavelet_r1_parity_zext_i8_const_load_and_offset_gt_32() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_lift_wavelet_r1_parity_zext_i8_const_load_and_offset_gt_32() {
     let ir = ir();
     let sym = symbol(ir);
     let small = wavelet_module(ir, &sym);

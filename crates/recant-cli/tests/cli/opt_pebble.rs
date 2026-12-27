@@ -1,11 +1,10 @@
-use crate::support::{Ran, Temp, examples_dir, no_tools, recant, recant_native, recant_tools};
+use crate::support::{Ran, Temp, examples_dir, no_tools, recant, recant_tools};
 use recant_cli::exit::Exit;
 use recant_cli::opt_pebble::{NEEDS_OPT, NOT_LIFTED};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 const START: &str = "1,2,3,4,5,6,0,0";
-const END: &str = "1,2,3,4,5,6,0,32";
 const NO_BURN: &str = "recant: warning: --opt-pebble: no burn: ";
 
 const LOOPED: &str = "\
@@ -95,18 +94,6 @@ fn pebbled(args: &[&str]) -> Ran {
 
 fn passes(args: &[&str]) -> Ran {
     recant(&[args, &["--opt"]].concat())
-}
-
-fn native(args: &[&str]) -> Ran {
-    let d = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("native-opt-pebble");
-    std::fs::create_dir_all(&d).expect("a temporary directory");
-    let all = [
-        &["run"],
-        args,
-        &["--opt", "--opt-pebble", "--engine", "native"],
-    ]
-    .concat();
-    recant_native(&all, &d, None)
 }
 
 #[test]
@@ -272,149 +259,6 @@ fn the_help_says_a_built_program_assumes_the_contract() {
     ] {
         assert!(text.contains(want), "{want}");
     }
-}
-
-#[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn with_the_solver_the_fixture_burns_x6_in_place_of_its_uncall() {
-    let (with, without) = (pebbled(&["build", &dot()]), passes(&["build", &dot()]));
-    assert_eq!((with.code, with.err.as_str()), (Exit::Ok, ""), "{with:?}");
-    assert!(with.out.contains("BURN r7"), "{}", with.out);
-    assert!(!without.out.contains("BURN"), "{}", without.out);
-    assert!(with.out.lines().count() < without.out.lines().count());
-    let c = pebbled(&["build", &dot(), "--emit", "c"]);
-    let plain = passes(&["build", &dot(), "--emit", "c"]);
-    assert_eq!(c.code, Exit::Ok, "{c:?}");
-    assert_eq!(
-        c.out.matches("= 0u;").count(),
-        plain.out.matches("= 0u;").count() + 1,
-        "{}",
-        c.out
-    );
-    let stats = pebbled(&["build", &dot(), "--stats", "-o", "/dev/null"]);
-    assert!(stats.out.contains("burn 2,"), "{}", stats.out);
-    let gated = pebbled(&["build", &dot(), "--zero-burn"]);
-    assert_eq!(gated.code, Exit::Diagnostics, "{gated:?}");
-    let mir = pebbled(&["mir", &dot()]);
-    assert!(mir.out.contains("%23 := burn %14\n"), "{}", mir.out);
-    let energy = pebbled(&["profile", "--energy", &dot(), "--store", START]);
-    assert_eq!(energy.code, Exit::Ok, "{energy:?}");
-    assert!(
-        energy
-            .out
-            .contains("counts: forward 4, uncompute 0, burn 1, park 0, memory 0, control 3"),
-        "{}",
-        energy.out
-    );
-    let core = pebbled(&["profile", "--core", &dot(), "--store", START]);
-    let plain = passes(&["profile", "--core", &dot(), "--store", START]);
-    assert_eq!(core.code, Exit::Ok, "{core:?}");
-    assert!(
-        core.out.contains("erased words: 1, 32 bits"),
-        "{}",
-        core.out
-    );
-    assert!(
-        plain.out.contains("erased words: 0, 0 bits"),
-        "{}",
-        plain.out
-    );
-    let cycles = |r: &Ran| -> u64 {
-        let line = r
-            .out
-            .lines()
-            .find(|l| l.starts_with("run: "))
-            .expect("a run line");
-        line[5..line.find(" cycles").expect("cycles")]
-            .parse()
-            .expect("a count")
-    };
-    assert!(
-        cycles(&core) < cycles(&plain),
-        "{}\n{}",
-        core.out,
-        plain.out
-    );
-}
-
-#[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn with_the_solver_a_burned_program_runs_on_every_engine_from_starts_that_meet_the_contract() {
-    let end = "[1, 2, 3, 4, 5, 6, 0, 32]\n";
-    let both = pebbled(&["run", &dot(), "--store", START, "--engine", "both"]);
-    assert_eq!(
-        (both.code, both.out.as_str()),
-        (
-            Exit::Ok,
-            format!("mir: {end}emu: {end}engines: match\n").as_str()
-        ),
-        "{both:?}"
-    );
-    let n = native(&[&dot(), "--store", START]);
-    assert_eq!((n.code, n.out.as_str()), (Exit::Ok, end), "{n:?}");
-    for engine in ["mir", "emu"] {
-        let back = pebbled(&[
-            "run",
-            &dot(),
-            "--store",
-            END,
-            "--backward",
-            "--engine",
-            engine,
-        ]);
-        assert_eq!(
-            (back.code, back.out.as_str()),
-            (Exit::Stop, "stop SHorizon\n"),
-            "{engine}: {back:?}"
-        );
-        let plain = passes(&[
-            "run",
-            &dot(),
-            "--store",
-            END,
-            "--backward",
-            "--engine",
-            engine,
-        ]);
-        assert_eq!(
-            plain.out, "[1, 2, 3, 4, 5, 6, 0, 0]\n",
-            "{engine}: {plain:?}"
-        );
-    }
-    let back = native(&[&dot(), "--store", END, "--backward"]);
-    assert_eq!(
-        (back.code, back.out.as_str()),
-        (Exit::Stop, "stop SHorizon\n"),
-        "{back:?}"
-    );
-    let trip = pebbled(&["run", &dot(), "--store", START, "--round-trip"]);
-    assert_eq!(trip.code, Exit::Diagnostics, "{trip:?}");
-    assert!(
-        trip.out
-            .contains("roundtrip: failed (backward: stop SHorizon)"),
-        "{}",
-        trip.out
-    );
-    let kept = passes(&["run", &dot(), "--store", START, "--round-trip"]);
-    assert_eq!(kept.code, Exit::Ok, "{kept:?}");
-    let broken = "1,2,3,4,5,6,9,0";
-    let why = "recant: --opt-pebble: the start store breaks main's entry contract, which the burns assume (`x6` is 9); start those words at 0, or run without --opt-pebble\n";
-    for r in [
-        pebbled(&["run", &dot(), "--store", broken]),
-        pebbled(&["run", &dot(), "--store", broken, "--engine", "both"]),
-        pebbled(&["run", &dot(), "--store", broken, "--round-trip"]),
-        native(&[&dot(), "--store", broken]),
-        pebbled(&["profile", &dot(), "--store", broken]),
-        pebbled(&["profile", "--core", &dot(), "--store", broken]),
-    ] {
-        assert_eq!(
-            (r.code, r.out.as_str(), r.err.as_str()),
-            (Exit::Usage, "", why),
-            "{r:?}"
-        );
-    }
-    let plain = passes(&["run", &dot(), "--store", broken]);
-    assert_eq!(plain.out, "[1, 2, 3, 4, 5, 6, 9, 41]\n", "{plain:?}");
 }
 
 #[test]

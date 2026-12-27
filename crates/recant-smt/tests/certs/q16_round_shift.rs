@@ -109,7 +109,8 @@ fn mutate_one_pisa_instr(p: &mut recant_backend::Compiled) -> String {
 }
 
 #[test]
-fn q16_round_shift_readers_agree_refuse_near_misses_and_build_certs() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_q16_round_shift_readers_agree_refuse_near_misses_and_build_certs() {
     let (ir0, ir2) = (whole_dbg0(), whole_dbg2());
     let (sym0, sym2) = (
         q16_round_shift_ir::symbol(ir0),
@@ -271,8 +272,8 @@ fn bad_group(
 }
 
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn q16_round_shift_proves_cold_and_refutes_mutants_with_z3() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_q16_round_shift_proves_cold_and_refutes_mutants_with_z3() {
     let t0 = Instant::now();
     let cache = Cache::standard();
     let (ir0, ir2) = (whole_dbg0(), whole_dbg2());

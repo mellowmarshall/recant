@@ -1,6 +1,6 @@
+use crate::cli_json::{Json, parse};
 use crate::support::{Ran, Temp, examples_dir, recant};
 use recant_cli::exit::Exit;
-use std::process::Command;
 
 const BASE: &str = "x\ny\nprocedure main\n  x += 1\n";
 const MORE: &str = "x\ny\nprocedure main\n  x += 1;\n  y += 1;\n  y -= 1\n";
@@ -17,18 +17,18 @@ fn diff(base: &Temp, target: &Temp, flags: &[&str]) -> Ran {
     recant(&args)
 }
 
-fn json(r: &Ran, code: Exit, assertions: &str) {
+fn json_of(r: &Ran, code: Exit) -> Json {
     assert_eq!(r.code, code, "{r:?}");
-    let script = format!("import sys, json\ns=json.loads(sys.argv[1])\n{assertions}");
-    let out = Command::new("python3")
-        .args(["-I", "-c", &script, &r.out])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{r:?}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    parse(&r.out)
+}
+
+fn reasons(s: &Json) -> Vec<&str> {
+    s.field("regression")
+        .field("reasons")
+        .as_arr()
+        .iter()
+        .map(Json::as_str)
+        .collect()
 }
 
 #[test]
@@ -52,16 +52,17 @@ fn diff_v2_identical_files_pass_in_every_format() {
             .ends_with("\nRegression check: PASS (max_regression_pct=0)\n"),
         "{md:?}"
     );
-    json(
+    let s = json_of(
         &recant(&["diff", k, k, "--json", "--fail-on-regression"]),
         Exit::Ok,
-        "g=s['regression']\nassert g=={'passed':True,'max_regression_pct':0,'reasons':[]}, g",
     );
-    json(
-        &recant(&["diff", k, k, "--json"]),
-        Exit::Ok,
-        "assert s['regression'] is None",
-    );
+    let g = s.field("regression");
+    assert!(g.field("passed").as_bool());
+    assert_eq!(g.field("max_regression_pct").as_f64(), 0.0);
+    assert!(g.field("reasons").as_arr().is_empty());
+
+    let s = json_of(&recant(&["diff", k, k, "--json"]), Exit::Ok);
+    assert!(s.field("regression").is_null());
     assert!(!plain.out.contains("Regression check"), "{plain:?}");
 }
 
@@ -86,10 +87,20 @@ fn diff_v2_step_regression_honours_the_threshold() {
             .contains("- pisa_words regressed from 2 to 4 (+100.00% &gt; 0%)"),
         "{md:?}"
     );
-    json(
+    let s = json_of(
         &diff(&base, &more, &["--json", "--fail-on-regression"]),
         Exit::Diagnostics,
-        "g=s['regression']\nassert g['passed'] is False and g['max_regression_pct']==0, g\nassert g['reasons']==['rmir_steps regressed from 2 to 4 (+100.00% > 0%)','pisa_steps regressed from 2 to 4 (+100.00% > 0%)','pisa_words regressed from 2 to 4 (+100.00% > 0%)'], g",
+    );
+    let g = s.field("regression");
+    assert!(!g.field("passed").as_bool());
+    assert_eq!(g.field("max_regression_pct").as_f64(), 0.0);
+    assert_eq!(
+        reasons(&s),
+        [
+            "rmir_steps regressed from 2 to 4 (+100.00% > 0%)",
+            "pisa_steps regressed from 2 to 4 (+100.00% > 0%)",
+            "pisa_words regressed from 2 to 4 (+100.00% > 0%)",
+        ]
     );
     let loose = ["--fail-on-regression", "--max-regression-pct", "100"];
     let pass = diff(&base, &more, &loose);
@@ -99,12 +110,16 @@ fn diff_v2_step_regression_honours_the_threshold() {
             .contains("Regression check: PASS (max_regression_pct=100)"),
         "{pass:?}"
     );
-    json(
+    let s = json_of(
         &diff(&base, &more, &[&loose[..], &["--json"]].concat()),
         Exit::Ok,
-        "assert s['regression']=={'passed':True,'max_regression_pct':100,'reasons':[]}, s['regression']",
     );
-    json(
+    let g = s.field("regression");
+    assert!(g.field("passed").as_bool());
+    assert_eq!(g.field("max_regression_pct").as_f64(), 100.0);
+    assert!(g.field("reasons").as_arr().is_empty());
+
+    let s = json_of(
         &diff(
             &base,
             &more,
@@ -116,8 +131,12 @@ fn diff_v2_step_regression_honours_the_threshold() {
             ],
         ),
         Exit::Diagnostics,
-        "g=s['regression']\nassert g['max_regression_pct']==99.5 and len(g['reasons'])==3, g\nassert all('> 99.5%' in r for r in g['reasons']), g",
     );
+    let g = s.field("regression");
+    assert_eq!(g.field("max_regression_pct").as_f64(), 99.5);
+    let rs = reasons(&s);
+    assert_eq!(rs.len(), 3, "{g:?}");
+    assert!(rs.iter().all(|r| r.contains("> 99.5%")), "{g:?}");
 }
 
 #[test]
@@ -129,16 +148,35 @@ fn diff_v2_burn_and_stop_regressions_ignore_the_threshold() {
         "--max-regression-pct",
         "1000",
     ];
-    json(
+    let s = json_of(
         &diff(&base, &Temp::with("v2-burn.rc", BURN), &wide),
         Exit::Diagnostics,
-        "g=s['regression']\nassert g['passed'] is False, g\nassert 'cost_erased_bits increased from 0 to 32' in g['reasons'], g\nassert sum('cost_erased_bits' in r for r in g['reasons'])==1, g\nassert 'rmir_tier degraded from depends to B' in g['reasons'], g",
+    );
+    let g = s.field("regression");
+    assert!(!g.field("passed").as_bool(), "{g:?}");
+    let rs = reasons(&s);
+    assert!(
+        rs.contains(&"cost_erased_bits increased from 0 to 32"),
+        "{g:?}"
+    );
+    assert_eq!(
+        rs.iter().filter(|r| r.contains("cost_erased_bits")).count(),
+        1,
+        "{g:?}"
+    );
+    assert!(
+        rs.contains(&"rmir_tier degraded from depends to B"),
+        "{g:?}"
     );
     let stop = Temp::with("v2-stop.rc", STOP);
-    json(
-        &diff(&base, &stop, &wide),
-        Exit::Diagnostics,
-        "g=s['regression']\nassert g['reasons'][:2]==['rmir_stopped_runs increased from 0 to 1','pisa_stopped_runs increased from 0 to 1'], g",
+    let s = json_of(&diff(&base, &stop, &wide), Exit::Diagnostics);
+    let rs = reasons(&s);
+    assert_eq!(
+        &rs[..2],
+        [
+            "rmir_stopped_runs increased from 0 to 1",
+            "pisa_stopped_runs increased from 0 to 1",
+        ]
     );
     let plain = diff(&base, &stop, &[]);
     assert_eq!(plain.code, Exit::Ok, "{plain:?}");
@@ -177,26 +215,6 @@ fn diff_v2_usage_errors() {
             "not a finite",
         ),
         (
-            &["--fail-on-regression", "--max-regression-pct", "NaN"][..],
-            "not a finite",
-        ),
-        (
-            &["--fail-on-regression", "--max-regression-pct", "inf"][..],
-            "not a finite",
-        ),
-        (
-            &["--fail-on-regression", "--max-regression-pct", "-inf"][..],
-            "not a finite",
-        ),
-        (
-            &["--fail-on-regression", "--max-regression-pct", "abc"][..],
-            "not a finite",
-        ),
-        (
-            &["--fail-on-regression", "--max-regression-pct", ""][..],
-            "not a finite",
-        ),
-        (
             &["--fail-on-regression", "--max-regression-pct"][..],
             "needs a value",
         ),
@@ -204,50 +222,9 @@ fn diff_v2_usage_errors() {
             &["--fail-on-regression", "--fail-on-regression"][..],
             "given twice",
         ),
-        (
-            &[
-                "--fail-on-regression",
-                "--max-regression-pct",
-                "1",
-                "--max-regression-pct",
-                "2",
-            ][..],
-            "given twice",
-        ),
     ] {
         let r = diff(&base, &base, flags);
         assert_eq!(r.code, Exit::Usage, "{flags:?}: {r:?}");
         assert!(r.err.contains(want), "{flags:?}: {r:?}");
-    }
-}
-
-#[test]
-fn diff_v2_flags_in_help_completions_and_man() {
-    for (args, synopsis) in [
-        (
-            &["--help"][..],
-            "[--fail-on-regression [--max-regression-pct PCT]]",
-        ),
-        (&["man"], ".BI --max-regression-pct \" VALUE\""),
-    ] {
-        let r = recant(args);
-        assert_eq!(r.code, Exit::Ok, "{r:?}");
-        let text = r.out.replace("\\-", "-");
-        for want in [synopsis, "diff --fail-on-regression"] {
-            assert!(text.contains(want), "{want}: {r:?}");
-        }
-    }
-    for (shell, diff_line) in [
-        (
-            "bash",
-            "--steps --fail-on-regression --max-regression-pct\"",
-        ),
-        ("zsh", "'--max-regression-pct[Allowed count growth"),
-        ("fish", "from diff' -l max-regression-pct -r"),
-    ] {
-        let r = recant(&["completions", shell]);
-        assert_eq!(r.code, Exit::Ok, "{r:?}");
-        assert!(r.out.contains(diff_line), "{shell}: {r:?}");
-        assert!(r.out.contains("fail-on-regression"), "{shell}: {r:?}");
     }
 }

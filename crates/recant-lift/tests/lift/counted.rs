@@ -13,34 +13,39 @@ fn ir() -> &'static str {
 }
 
 fn compile(extra: &[&str]) -> String {
-    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
-    std::fs::create_dir_all(dir).unwrap();
-    let path = dir.join(format!("counted-{}-{}.ll", std::process::id(), extra.len()));
-    let out = std::process::Command::new("rustc")
-        .args(recant_lift::llvm::RUSTC_FLAGS)
-        .args([
-            "--crate-type=lib",
-            "--target",
-            recant_lift::llvm::HOST_TARGET,
-            "--emit=llvm-ir",
-            "-o",
-        ])
-        .arg(&path)
-        .args(extra)
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../recant-lift-kernels/src/counted.rs"
-        ))
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let text = std::fs::read_to_string(&path).unwrap();
-    std::fs::remove_file(path).unwrap();
-    text
+    let mut key_parts: Vec<&[u8]> = vec![recant_lift::llvm::HOST_TARGET.as_bytes()];
+    key_parts.extend(extra.iter().map(|s| s.as_bytes()));
+    crate::ir::cached_build("counted", &key_parts, || {
+        let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
+        std::fs::create_dir_all(dir).unwrap();
+        let path = dir.join(format!("counted-{}-{}.ll", std::process::id(), extra.len()));
+        let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
+        let out = std::process::Command::new(rustc)
+            .args(recant_lift::llvm::RUSTC_FLAGS)
+            .args([
+                "--crate-type=lib",
+                "--target",
+                recant_lift::llvm::HOST_TARGET,
+                "--emit=llvm-ir",
+                "-o",
+            ])
+            .arg(&path)
+            .args(extra)
+            .arg(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../recant-lift-kernels/src/counted.rs"
+            ))
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        text
+    })
 }
 
 fn lift(name: &str, caps: &[(&str, u32)], times: usize) -> Lifted {

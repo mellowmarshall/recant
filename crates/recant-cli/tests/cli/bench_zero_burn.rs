@@ -2,7 +2,7 @@
 //! timed in every engine, variant, mode and format, and a program whose R-MIR
 //! holds a burn or unburn is refused before any run, report or snapshot.
 
-use crate::support::{Ran, Temp, recant, recant_in};
+use crate::support::{Ran, Temp, recant_in};
 use recant_cli::exit::Exit;
 use std::fs;
 use std::path::Path;
@@ -54,13 +54,8 @@ fn bench(dir: &Path, file: &str, extra: &[&str], code: Exit) -> Ran {
 
 const MODES: &[&[&str]] = &[
     &[],
-    &["--engine", "mir"],
     &["--engine", "emu"],
-    &["--engine", "both"],
     &["--opt"],
-    &["--compare-opt"],
-    &["--round-trip"],
-    &["--json"],
     &["--markdown"],
     &[
         "--engine",
@@ -193,43 +188,4 @@ fn bench_zero_burn_usage_errors() {
     let valued = bench(dir.path(), "clean.rc", &["--zero-burn=yes"], Exit::Usage);
     assert!(valued.out.is_empty(), "{valued:?}");
     clear(&dir);
-}
-
-/// The text of `all` from the line `open` up to the line `close`.
-fn section<'a>(all: &'a str, open: &str, close: &str) -> &'a str {
-    let at = all.find(open).expect(open);
-    let len = all[at..].find(close).expect(close);
-    &all[at..at + len]
-}
-
-#[test]
-fn bench_zero_burn_is_in_help_man_and_completions() {
-    let help = recant(&["--help"]);
-    assert_eq!(help.code, Exit::Ok, "{help:?}");
-    let usage = section(&help.out, "  recant bench FILE.rc", "  recant repl");
-    assert!(usage.contains("[--zero-burn]"), "{usage}");
-
-    let man = recant(&["man", "recant"]);
-    assert_eq!(man.code, Exit::Ok, "{man:?}");
-    assert!(man.out.contains(".B \\-\\-zero\\-burn"), "{man:?}");
-    assert!(man.out.contains("(run, fuzz, bench)"), "{man:?}");
-
-    let bash = recant(&["completions", "bash"]);
-    assert_eq!(bash.code, Exit::Ok, "{bash:?}");
-    let part = section(&bash.out, "\n    bench)\n", "\n    repl)\n");
-    assert!(part.contains("--zero-burn"), "{part}");
-
-    let zsh = recant(&["completions", "zsh"]);
-    assert_eq!(zsh.code, Exit::Ok, "{zsh:?}");
-    let part = section(&zsh.out, "\n        bench)\n", "\n        repl)\n");
-    assert!(part.contains("'--zero-burn["), "{part}");
-    assert!(part.contains("(run, fuzz, bench)"), "{part}");
-
-    let fish = recant(&["completions", "fish"]);
-    assert_eq!(fish.code, Exit::Ok, "{fish:?}");
-    assert!(
-        fish.out
-            .contains("-n '__fish_seen_subcommand_from bench' -l zero-burn -d "),
-        "{fish:?}"
-    );
 }

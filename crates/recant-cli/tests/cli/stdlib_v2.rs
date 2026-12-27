@@ -1,12 +1,17 @@
+#[cfg(feature = "opt-in")]
 use crate::bindgen_native::NativeBatch;
 use crate::support::recant;
 use recant_cli::exit::Exit;
 
+#[cfg(feature = "opt-in")]
 #[path = "stdlib_v2_harness.rs"]
 mod harness;
+#[cfg(feature = "opt-in")]
 use harness::{bad, good, suite};
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: heavy stdlib vector and bindgen sweep"]
 fn stdlib_v2_chacha_rfc8439_block() {
     let key = [
         0x03020100, 0x07060504, 0x0b0a0908, 0x0f0e0d0c, 0x13121110, 0x17161514, 0x1b1a1918,
@@ -46,7 +51,9 @@ fn stdlib_v2_chacha_rfc8439_block() {
     batch.finish();
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: heavy stdlib vector and bindgen sweep"]
 fn stdlib_v2_crc_ieee_and_present() {
     let mut batch = NativeBatch::default();
     suite(
@@ -95,7 +102,9 @@ fn stdlib_v2_crc_ieee_and_present() {
     batch.finish();
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: heavy stdlib vector and bindgen sweep"]
 fn stdlib_v2_wavelets_and_fir() {
     let mut batch = NativeBatch::default();
     let input = [5i32, -2, -7, 8, 11, -6, -3, 4];
@@ -168,7 +177,9 @@ fn stdlib_v2_wavelets_and_fir() {
     batch.finish();
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: heavy stdlib vector and bindgen sweep"]
 fn stdlib_v2_rotation_angles_and_exact_inverse() {
     let angles = [0.0_f64, 15.0, 30.0, 45.0, 60.0, 75.0, 90.0, -45.0];
     let tangent = [0, 8628, 17560, 27146, 37837, 50288, 65536, -27146];
@@ -205,7 +216,9 @@ fn stdlib_v2_rotation_angles_and_exact_inverse() {
     batch.finish();
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: heavy stdlib vector and bindgen sweep"]
 fn stdlib_v2_prefix_queries() {
     let mut sorted = Vec::new();
     let mut counts = Vec::new();
@@ -279,7 +292,9 @@ fn stdlib_v2_prefix_queries() {
     batch.finish();
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: heavy stdlib vector and bindgen sweep"]
 fn stdlib_v2_binary_search_boundaries() {
     let mut batch = NativeBatch::default();
     for capacity in [1usize, 8, 1024] {
@@ -333,7 +348,9 @@ fn stdlib_v2_binary_search_boundaries() {
     batch.finish();
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: heavy stdlib vector and bindgen sweep"]
 fn stdlib_v2_comparators_all_permutations() {
     let mut batch = NativeBatch::default();
     suite(

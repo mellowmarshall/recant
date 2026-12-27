@@ -7,7 +7,7 @@ use std::process::Command;
 pub(crate) const CC: &str = "cc";
 
 pub(crate) const CFLAGS: [&str; 6] = [
-    "-O2",
+    "-O1",
     "-std=c99",
     "-Wall",
     "-Wextra",

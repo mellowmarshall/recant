@@ -23,6 +23,7 @@ use recant_lift::llvm::Div;
 use recant_lift::ops::{self, Arg};
 
 /// Every width checked.
+#[cfg(feature = "opt-in")]
 const WIDTHS: [u32; 14] = [1, 2, 3, 5, 7, 8, 9, 12, 15, 16, 17, 24, 31, 32];
 
 fn mask(w: u32) -> u32 {
@@ -157,10 +158,10 @@ fn constant_divisions_sample_agree_with_the_reference() {
     check_constant_divisions(&[1, 8, 16, 32], 4, 4, 20);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_every_division_by_a_constant_agrees_with_the_reference() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic lifter workload sweep"]
+fn every_division_by_a_constant_agrees_with_the_reference() {
     check_constant_divisions(&WIDTHS, 40, 24, 1);
 }
 
@@ -223,10 +224,10 @@ fn restoring_divisions_sample_agrees_with_the_reference_and_undoes() {
     check_restoring_divisions(&[1, 8, 16, 32], 2, 2, 20);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_every_restoring_division_agrees_with_the_reference_and_undoes() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic lifter workload sweep"]
+fn every_restoring_division_agrees_with_the_reference_and_undoes() {
     check_restoring_divisions(&WIDTHS, 12, 6, 1);
 }
 

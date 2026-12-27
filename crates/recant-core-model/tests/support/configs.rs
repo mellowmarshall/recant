@@ -3,8 +3,11 @@
 //! crc32's input) and `chacha.rs` (#401, ChaCha20's state and the run's
 //! other words).
 
+#[cfg(feature = "opt-in")]
 use recant_core_model::energy::{Baseline, Gating, Hold, Prices};
+#[cfg(feature = "opt-in")]
 use recant_core_model::events::Events;
+#[cfg(feature = "opt-in")]
 use recant_core_model::report::{Row, Workload};
 
 /// The configurations of each row: as run (clocked, every context held),
@@ -12,6 +15,7 @@ use recant_core_model::report::{Row, Workload};
 pub const CONFIGS: [&str; 3] = ["as run", "idle stopped", "full barrel"];
 
 /// `w`'s core rows at `p` and `eta` against `b`, in [`CONFIGS`]' order.
+#[cfg(feature = "opt-in")]
 pub fn rows(w: &Workload, b: &Baseline, p: &Prices, eta: f64) -> [Row; 3] {
     [
         w.row(b, p, eta, Gating::Clocked, Hold::All),
@@ -22,6 +26,7 @@ pub fn rows(w: &Workload, b: &Baseline, p: &Prices, eta: f64) -> [Row; 3] {
 
 /// M against `b` of a core energy per run `run` with `extra` joules per
 /// run added (each end with the same end), low to high.
+#[cfg(feature = "opt-in")]
 pub fn m_plus(b: &Baseline, run: (f64, f64), extra: (f64, f64)) -> (f64, f64) {
     (b.energy / (run.1 + extra.1), b.energy / (run.0 + extra.0))
 }
@@ -33,6 +38,7 @@ pub fn m_plus(b: &Baseline, run: (f64, f64), extra: (f64, f64)) -> (f64, f64) {
 /// context is released (the host took its result; its stop charge left
 /// out); a full barrel, every one of the N contexts holding a bank of the
 /// run's mean words per thread, one cycle per instruction.
+#[cfg(feature = "opt-in")]
 pub fn banks_held(
     ev: &Events,
     words: &[usize],

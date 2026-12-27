@@ -1,4 +1,5 @@
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn vector_instances_have_separate_temporaries() {
     run_parity(
         r#"edition "2027"
@@ -25,6 +26,7 @@ fn main() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn scalar_instances_preserve_fixed_types() {
     run_parity(
         r#"edition "2027"
@@ -47,6 +49,7 @@ fn main() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn aliases_and_const_only_vectors() {
     run_parity(
         r#"edition "2027"
@@ -67,6 +70,7 @@ fn main() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn generic_law_and_proof_target() {
     run_parity(
         r#"edition "2027"
@@ -90,6 +94,7 @@ fn main() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn imported_law_and_qualified_proof_target() {
     let dir = TempDir::new("law");
     dir.write(
@@ -115,6 +120,7 @@ fn main() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn public_and_secret_instances_do_not_share_reads() {
     run_parity(
         r#"edition "2027"
@@ -134,6 +140,7 @@ fn main() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn const_generic_vector_structs() {
     run_parity(
         r#"edition "2027"
@@ -147,6 +154,7 @@ fn main() { x.lanes += splat(5) }
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn unused_generic_laws_and_targets_keep_their_effects() {
     run_parity(
         r#"edition "2027"
@@ -163,6 +171,7 @@ fn main() { x ^= 1 }
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn vector_array_fields_keep_both_dimensions() {
     run_parity(
         r#"edition "2027"
@@ -180,6 +189,7 @@ fn main() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn fixed_trait_methods_keep_local_types() {
     run_parity(
         r#"edition "2027"

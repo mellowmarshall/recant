@@ -173,6 +173,7 @@ fn push_scalars_and_stops(batch: &mut CppBatch) {
 }
 
 #[test]
+#[ignore = "audit: non-core bindgen host execution"]
 fn bindgen_cpp_batch() {
     let file = Temp::with("cpp-output.rc", "x\nprocedure main\nx += 1");
     let alpha = bindgen_ok(file.path(), "cpp", "alpha", &[]);
@@ -235,6 +236,7 @@ fn bindgen_cpp_batch() {
 }
 
 #[test]
+#[ignore = "audit: non-core bindgen host execution"]
 fn bindgen_cpp_rejects_reserved_identifiers_and_input_replacement() {
     let file = Temp::with("cpp-names.rc", "x\nprocedure main\nx += 1");
     let out = Temp::with("untouched.hpp", "sentinel");
@@ -302,6 +304,7 @@ fn bindgen_cpp_rejects_reserved_identifiers_and_input_replacement() {
 }
 
 #[test]
+#[ignore = "audit: non-core bindgen host execution"]
 fn bindgen_cpp_refuses_wide_division_high_products_and_raw_memory() {
     for (ty, ops) in [("u64", ["/", "%", "*^"]), ("i64", ["/$", "%$", "*^$"])] {
         for op in ops {

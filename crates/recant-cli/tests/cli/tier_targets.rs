@@ -361,75 +361,118 @@ fn walk_file(
     if !canon.is_file() || !seen.insert(canon.clone()) {
         return;
     }
-    let Ok(text) = std::fs::read_to_string(&canon) else {
-        return;
-    };
-    walk_lines(&canon, &text, is_root, is_test_target, opt_in_ctx, out);
+    if let Some(text) = crate::cert_trust::read_cached_source(&canon) {
+        walk_lines(&canon, text, is_root, is_test_target, opt_in_ctx, out);
+    } else if let Ok(text) = std::fs::read_to_string(&canon) {
+        walk_lines(&canon, &text, is_root, is_test_target, opt_in_ctx, out);
+    }
+}
+
+struct MetaTarget {
+    kinds: Vec<String>,
+    name: String,
+    src: PathBuf,
+    req: Vec<String>,
+}
+
+static META_TARGETS: recant_meter::Once<(PathBuf, Vec<MetaTarget>)> = recant_meter::Once::new();
+
+fn metadata_targets(root: &Path) -> &'static [MetaTarget] {
+    let (cached_root, targets) = META_TARGETS.get_or_init(|| {
+        let out = Command::new("cargo")
+            .current_dir(root)
+            .args(["metadata", "--no-deps", "--locked", "--format-version", "1"])
+            .output()
+            .expect("cargo metadata runs");
+        assert!(
+            out.status.success(),
+            "cargo metadata failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let mut p = Parser {
+            b: &out.stdout,
+            i: 0,
+        };
+        let meta = p.parse();
+        let pkgs = meta
+            .get("packages")
+            .and_then(Json::as_arr)
+            .expect("packages array in cargo metadata");
+        let mut targets = Vec::new();
+        for pkg in pkgs {
+            for tgt in pkg
+                .get("targets")
+                .and_then(Json::as_arr)
+                .expect("targets array")
+            {
+                let kinds = tgt
+                    .get("kind")
+                    .and_then(Json::as_arr)
+                    .expect("target kind")
+                    .iter()
+                    .filter_map(Json::as_str)
+                    .map(str::to_owned)
+                    .collect();
+                let name = tgt
+                    .get("name")
+                    .and_then(Json::as_str)
+                    .expect("target name")
+                    .to_owned();
+                let src = PathBuf::from(
+                    tgt.get("src_path")
+                        .and_then(Json::as_str)
+                        .expect("target src_path"),
+                );
+                let req = tgt
+                    .get("required-features")
+                    .and_then(Json::as_arr)
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(Json::as_str)
+                            .map(str::to_owned)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                targets.push(MetaTarget {
+                    kinds,
+                    name,
+                    src,
+                    req,
+                });
+            }
+        }
+        (root.to_path_buf(), targets)
+    });
+    assert_eq!(cached_root, root, "cargo metadata cache root mismatch");
+    targets
 }
 
 pub(crate) fn reachable_test_files_split(root: &Path, tested_bins: &[String]) -> ReachableFiles {
-    let out = Command::new("cargo")
-        .current_dir(root)
-        .args(["metadata", "--no-deps", "--locked", "--format-version", "1"])
-        .output()
-        .expect("cargo metadata runs");
-    assert!(
-        out.status.success(),
-        "cargo metadata failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let mut p = Parser {
-        b: &out.stdout,
-        i: 0,
-    };
-    let meta = p.parse();
-    let pkgs = meta
-        .get("packages")
-        .and_then(Json::as_arr)
-        .expect("packages array in cargo metadata");
-
     let mut ci_roots = Vec::new();
     let mut opt_in_roots = Vec::new();
-    for pkg in pkgs {
-        let targets = pkg
-            .get("targets")
-            .and_then(Json::as_arr)
-            .expect("targets array");
-        for tgt in targets {
-            let kinds: Vec<&str> = tgt
-                .get("kind")
-                .and_then(Json::as_arr)
-                .expect("target kind")
-                .iter()
-                .filter_map(Json::as_str)
-                .collect();
-            let name = tgt.get("name").and_then(Json::as_str).expect("target name");
-            let src = tgt
-                .get("src_path")
-                .and_then(Json::as_str)
-                .expect("target src_path");
-            let req: Vec<&str> = tgt
-                .get("required-features")
-                .and_then(Json::as_arr)
-                .map(|a| a.iter().filter_map(Json::as_str).collect())
-                .unwrap_or_default();
-            if kinds.contains(&"test") {
-                match req.as_slice() {
-                    [] => ci_roots.push((PathBuf::from(src), true)),
-                    ["opt-in"] => opt_in_roots.push((PathBuf::from(src), true)),
-                    other => panic!(
-                        "test target `{name}` ({src}) has unrecognized required-features: {other:?}"
-                    ),
-                }
-            } else if kinds.contains(&"lib")
-                || (kinds.contains(&"bin") && tested_bins.iter().any(|b| b == name))
-            {
-                assert!(
-                    req.is_empty(),
-                    "selected target `{name}` ({src}) must not set required-features: {req:?}"
-                );
-                ci_roots.push((PathBuf::from(src), false));
+    for tgt in metadata_targets(root) {
+        let kinds = &tgt.kinds;
+        let name = tgt.name.as_str();
+        let src = &tgt.src;
+        let req: Vec<&str> = tgt.req.iter().map(String::as_str).collect();
+        if kinds.iter().any(|k| k == "test") {
+            match req.as_slice() {
+                [] => ci_roots.push((src.clone(), true)),
+                ["opt-in"] => opt_in_roots.push((src.clone(), true)),
+                other => panic!(
+                    "test target `{name}` ({}) has unrecognized required-features: {other:?}",
+                    src.display()
+                ),
             }
+        } else if kinds.iter().any(|k| k == "lib")
+            || (kinds.iter().any(|k| k == "bin") && tested_bins.iter().any(|b| b == name))
+        {
+            assert!(
+                req.is_empty(),
+                "selected target `{name}` ({}) must not set required-features: {req:?}",
+                src.display()
+            );
+            ci_roots.push((src.clone(), false));
         }
     }
 

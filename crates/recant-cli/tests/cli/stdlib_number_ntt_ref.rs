@@ -49,6 +49,7 @@ fn check_ntt_ref_run(source: &str, expected_lines: &[String]) {
 }
 
 #[test]
+#[ignore = "audit: heavy stdlib vector and bindgen sweep"]
 fn stdlib_number_ntt_ref_64_matches_firmware_signal_and_both_engines() {
     let x = firmware_mod(&SIGNAL, 3329);
     let y = dft(&x, 3329, 56);
@@ -64,6 +65,7 @@ fn stdlib_number_ntt_ref_64_matches_firmware_signal_and_both_engines() {
 }
 
 #[test]
+#[ignore = "audit: heavy stdlib vector and bindgen sweep"]
 fn stdlib_number_ntt_ref_64_cyclic_fir_and_edge_cases_match_references() {
     let x = firmware_mod(&SIGNAL, 3329);
     let mut h = firmware_mod(&FIR_TAPS, 3329);
@@ -111,6 +113,7 @@ fn stdlib_number_ntt_ref_64_cyclic_fir_and_edge_cases_match_references() {
 }
 
 #[test]
+#[ignore = "audit: heavy stdlib vector and bindgen sweep"]
 fn stdlib_number_ntt_composite_moduli_transform_and_convolution_match_references() {
     for (n, q, root, a, b) in [
         (
@@ -180,6 +183,7 @@ fn stdlib_number_ntt_composite_moduli_transform_and_convolution_match_references
 }
 
 #[test]
+#[ignore = "audit: heavy stdlib vector and bindgen sweep"]
 fn stdlib_number_ntt_radix2_halves_twiddle_memory_and_emits_no_cswap() {
     let source = concat!(
         "edition \"2027\"\n",

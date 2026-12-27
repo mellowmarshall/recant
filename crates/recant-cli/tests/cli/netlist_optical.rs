@@ -1,8 +1,8 @@
 #![doc = "End-to-end CLI and cross-engine (R-MIR + recant-emu) parity tests for `recant netlist --target optical`."]
 
 use std::path::Path;
-use std::process::{Command, Stdio};
 
+use crate::cli_json::parse;
 use crate::support::{Temp, no_tools, recant, recant_tools};
 use recant_cli::exit::Exit;
 use recant_netlist::emit_rc::load_module;
@@ -15,34 +15,6 @@ fn repo_root() -> &'static Path {
         .unwrap()
         .parent()
         .unwrap()
-}
-
-fn check_json(raw: &str, expr: &str) {
-    let mut child = Command::new("python3")
-        .args([
-            "-c",
-            &format!("import json, sys; d = json.load(sys.stdin); assert {expr}, d"),
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("python3 starts");
-    {
-        use std::io::Write;
-        child
-            .stdin
-            .as_mut()
-            .unwrap()
-            .write_all(raw.as_bytes())
-            .expect("stdin write");
-    }
-    let out = child.wait_with_output().expect("python3 exits");
-    assert!(
-        out.status.success(),
-        "json assertion failed: stderr={} input={raw:.400}",
-        String::from_utf8_lossy(&out.stderr)
-    );
 }
 
 #[test]
@@ -68,10 +40,26 @@ fn netlist_optical_emits_json_summary_and_mesh_file_for_real_kernels() {
     );
     assert_eq!(r.code, Exit::Ok, "stderr: {}", r.err);
     assert_eq!(r.out.lines().count(), 1);
-    check_json(
-        &r.out,
-        "d['schema']=='recant.netlist.optical.v1' and d['target']=='optical' and d['top']=='adder4' and d['width']==4 and d['metrics']['waveguide_count']==16 and d['metrics']['data_waveguides']==16 and d['metrics']['ancilla_waveguides']==0 and d['metrics']['mzi_count']>0 and d['metrics']['phase_shifter_count']==2*d['metrics']['mzi_count'] and d['metrics']['optical_depth']>0 and d['metrics']['insertion_loss_db']>0 and d['metrics']['garbage_bits']==0 and d['metrics']['oeo_absorptions']==0 and d['zero_garbage'] is True and d['verified_vectors']==2 and d['reverse_verified'] is True and d['out'] is None and 'clements_mesh adder4' in d['mesh']",
-    );
+    let d = parse(&r.out);
+    assert_eq!(d.field("schema").as_str(), "recant.netlist.optical.v1");
+    assert_eq!(d.field("target").as_str(), "optical");
+    assert_eq!(d.field("top").as_str(), "adder4");
+    assert_eq!(d.field("width").as_i64(), 4);
+    let m = d.field("metrics");
+    assert_eq!(m.field("waveguide_count").as_i64(), 16);
+    assert_eq!(m.field("data_waveguides").as_i64(), 16);
+    assert_eq!(m.field("ancilla_waveguides").as_i64(), 0);
+    let mzi = m.field("mzi_count").as_i64();
+    assert!(mzi > 0 && m.field("phase_shifter_count").as_i64() == 2 * mzi);
+    assert!(m.field("optical_depth").as_i64() > 0);
+    assert!(m.field("insertion_loss_db").as_f64() > 0.0);
+    assert_eq!(m.field("garbage_bits").as_i64(), 0);
+    assert_eq!(m.field("oeo_absorptions").as_i64(), 0);
+    assert!(d.field("zero_garbage").as_bool());
+    assert_eq!(d.field("verified_vectors").as_i64(), 2);
+    assert!(d.field("reverse_verified").as_bool());
+    assert!(d.field("out").is_null());
+    assert!(d.field("mesh").as_str().contains("clements_mesh adder4"));
 
     let r_sum = recant_tools(
         &[
@@ -117,10 +105,15 @@ fn netlist_optical_emits_json_summary_and_mesh_file_for_real_kernels() {
         &tools,
     );
     assert_eq!(r_mux.code, Exit::Ok, "stderr: {}", r_mux.err);
-    check_json(
-        &r_mux.out,
-        "d['schema']=='recant.netlist.optical.v1' and d['gates']['fredkin']==16 and d['metrics']['crossing_count']>0 and d['metrics']['ancilla_waveguides']==16 and d['zero_garbage'] is True and d['verified_vectors']==2 and d['reverse_verified'] is True and d['out'] is not None and d['mesh'] is None",
-    );
+    let d = parse(&r_mux.out);
+    assert_eq!(d.field("schema").as_str(), "recant.netlist.optical.v1");
+    assert_eq!(d.field("gates").field("fredkin").as_i64(), 16);
+    assert!(d.field("metrics").field("crossing_count").as_i64() > 0);
+    assert_eq!(d.field("metrics").field("ancilla_waveguides").as_i64(), 16);
+    assert!(d.field("zero_garbage").as_bool());
+    assert_eq!(d.field("verified_vectors").as_i64(), 2);
+    assert!(d.field("reverse_verified").as_bool());
+    assert!(!d.field("out").is_null() && d.field("mesh").is_null());
     let mesh_txt = std::fs::read_to_string(&mux_out).unwrap();
     assert!(mesh_txt.starts_with("clements_mesh mux4\n"));
     assert!(mesh_txt.contains("mzi fredkin "));
@@ -140,10 +133,16 @@ fn netlist_optical_emits_json_summary_and_mesh_file_for_real_kernels() {
         &tools,
     );
     assert_eq!(r_bit.code, Exit::Ok, "stderr: {}", r_bit.err);
-    check_json(
-        &r_bit.out,
-        "d['schema']=='recant.netlist.optical.v1' and d['top']=='bitonic8' and d['width']==32 and d['gates']['fredkin']>=768 and d['metrics']['optical_depth']>0 and d['metrics']['insertion_loss_db']>0 and d['zero_garbage'] is True and d['verified_vectors']==5 and d['reverse_verified'] is True",
-    );
+    let d = parse(&r_bit.out);
+    assert_eq!(d.field("schema").as_str(), "recant.netlist.optical.v1");
+    assert_eq!(d.field("top").as_str(), "bitonic8");
+    assert_eq!(d.field("width").as_i64(), 32);
+    assert!(d.field("gates").field("fredkin").as_i64() >= 768);
+    assert!(d.field("metrics").field("optical_depth").as_i64() > 0);
+    assert!(d.field("metrics").field("insertion_loss_db").as_f64() > 0.0);
+    assert!(d.field("zero_garbage").as_bool());
+    assert_eq!(d.field("verified_vectors").as_i64(), 5);
+    assert!(d.field("reverse_verified").as_bool());
 
     let qr = root.join("spec/lang/examples/chacha_quarter_round.rc");
     let r_cmos_default = recant_tools(
@@ -202,10 +201,14 @@ fn netlist_optical_matches_recant_emu_and_stdlib_kernels_forward_and_backward() 
         &tools,
     );
     assert_eq!(r_opt.code, Exit::Ok, "stderr: {}", r_opt.err);
-    check_json(
-        &r_opt.out,
-        "d['schema']=='recant.netlist.optical.v1' and d['width']==32 and d['zero_garbage'] is True and d['verified_vectors']==1 and d['reverse_verified'] is True and d['metrics']['mzi_count']>0 and d['metrics']['insertion_loss_db']>0",
-    );
+    let d = parse(&r_opt.out);
+    assert_eq!(d.field("schema").as_str(), "recant.netlist.optical.v1");
+    assert_eq!(d.field("width").as_i64(), 32);
+    assert!(d.field("zero_garbage").as_bool());
+    assert_eq!(d.field("verified_vectors").as_i64(), 1);
+    assert!(d.field("reverse_verified").as_bool());
+    assert!(d.field("metrics").field("mzi_count").as_i64() > 0);
+    assert!(d.field("metrics").field("insertion_loss_db").as_f64() > 0.0);
 
     let r_emu_both = recant(&[
         "run",
@@ -316,8 +319,11 @@ fn netlist_optical_handles_burn_oeo_and_usage_errors() {
         &tools,
     );
     assert_eq!(r.code, Exit::Ok, "stderr: {}", r.err);
-    check_json(
-        &r.out,
-        "d['schema']=='recant.netlist.optical.v1' and d['metrics']['oeo_absorptions']==32 and d['metrics']['garbage_bits']==32 and d['zero_garbage'] is False and d['verified_vectors']==1 and d['reverse_verified'] is False",
-    );
+    let d = parse(&r.out);
+    assert_eq!(d.field("schema").as_str(), "recant.netlist.optical.v1");
+    assert_eq!(d.field("metrics").field("oeo_absorptions").as_i64(), 32);
+    assert_eq!(d.field("metrics").field("garbage_bits").as_i64(), 32);
+    assert!(!d.field("zero_garbage").as_bool());
+    assert_eq!(d.field("verified_vectors").as_i64(), 1);
+    assert!(!d.field("reverse_verified").as_bool());
 }

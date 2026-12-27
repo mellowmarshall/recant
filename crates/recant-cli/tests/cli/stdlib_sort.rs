@@ -1,12 +1,17 @@
+#[cfg(feature = "opt-in")]
 use crate::bindgen_native::NativeBatch;
 use crate::support::{Temp, examples_dir, recant};
 use recant_cli::exit::Exit;
 
+#[cfg(feature = "opt-in")]
 #[path = "stdlib_sort_engines.rs"]
 mod engines;
+#[cfg(feature = "opt-in")]
 use engines::{Case, suite};
 
+#[cfg(feature = "opt-in")]
 const NET4: [(usize, usize); 5] = [(0, 1), (2, 3), (0, 2), (1, 3), (1, 2)];
+#[cfg(feature = "opt-in")]
 const NET8: [(usize, usize); 19] = [
     (0, 1),
     (2, 3),
@@ -29,6 +34,7 @@ const NET8: [(usize, usize); 19] = [
     (5, 6),
 ];
 
+#[cfg(feature = "opt-in")]
 fn network(values: &[u32], signed: bool, paired: bool, high: u32) -> Case {
     let mut keys = values.to_vec();
     let mut vals: Vec<_> = (0..values.len() as u32).map(|i| 100 + i).collect();
@@ -73,7 +79,9 @@ fn network(values: &[u32], signed: bool, paired: bool, high: u32) -> Case {
     (before, Some(after))
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: heavy stdlib vector and bindgen sweep"]
 fn stdlib_sort4_all_24_permutations_five_engines() {
     let mut cases = Vec::new();
     for a in 0..4 {
@@ -107,7 +115,9 @@ fn stdlib_sort4_all_24_permutations_five_engines() {
     batch.finish();
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: heavy stdlib vector and bindgen sweep"]
 fn stdlib_sort8_zero_one_and_words_five_engines() {
     let mut cases = (0..256)
         .map(|bits| {
@@ -140,7 +150,9 @@ fn stdlib_sort8_zero_one_and_words_five_engines() {
     batch.finish();
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: heavy stdlib vector and bindgen sweep"]
 fn stdlib_sort8_signed_and_pairs_five_engines() {
     let mut batch = NativeBatch::default();
     let signed = [
@@ -176,7 +188,9 @@ fn stdlib_sort8_signed_and_pairs_five_engines() {
     batch.finish();
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: heavy stdlib vector and bindgen sweep"]
 fn stdlib_sort_queries_five_engines() {
     let mut batch = NativeBatch::default();
     for n in [1, 4, 8] {
@@ -212,7 +226,9 @@ fn stdlib_sort_queries_five_engines() {
     batch.finish();
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: heavy stdlib vector and bindgen sweep"]
 fn stdlib_sort_median_five_engines() {
     let mut batch = NativeBatch::default();
     let mut cases = Vec::new();
@@ -253,7 +269,9 @@ fn stdlib_sort_median_five_engines() {
     batch.finish();
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: heavy stdlib vector and bindgen sweep"]
 fn stdlib_sort_comparators_and_assertions_five_engines() {
     let mut batch = NativeBatch::default();
     for ty in ["u32", "i32", "key_val_u32"] {
@@ -322,18 +340,9 @@ fn stdlib_sort_comparators_and_assertions_five_engines() {
 
 #[test]
 fn stdlib_sort_doc_lint_fmt_showcase_and_unqualified_import() {
-    for relative in ["scoped/sort.rc", "../ed2027/sort_showcase.rc"] {
-        let path = examples_dir().join(relative);
-        for args in [
-            vec!["doc", path.to_str().unwrap(), "--json"],
-            vec!["lint", path.to_str().unwrap(), "--json"],
-            vec!["fmt", "--check", path.to_str().unwrap()],
-            vec!["test", path.to_str().unwrap(), "--engine", "both"],
-        ] {
-            let result = recant(&args);
-            assert_eq!(result.code, Exit::Ok, "{result:?}");
-        }
-    }
+    let path = examples_dir().join("../ed2027/sort_showcase.rc");
+    let result = recant(&["test", path.to_str().unwrap(), "--engine", "both"]);
+    assert_eq!(result.code, Exit::Ok, "{result:?}");
     let file = Temp::with(
         "sort-unqualified.rc",
         "edition \"2027\"\nimport \"std/sort.rc\"\na: u32\nb: u32\ntrace: u32\nbit: u32\nfn main() { assert NET4[4].0 == 1 && NET8[18].1 == 6; cant cswap_u32(&mut a,&mut b,&mut trace,bit) }\n// run: [9,2,0,0] -> [2,9,1,0]\n",

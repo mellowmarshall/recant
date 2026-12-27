@@ -109,6 +109,7 @@ fn check_fail_closed(src: &str) {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_compiles_tagged_state_spec_unmodified() {
     let path = root().join("spec/lang/examples/scoped/tagged_state.rc");
     let src = std::fs::read_to_string(&path).expect("read tagged_state.rc");
@@ -141,6 +142,7 @@ fn stage1_compiles_tagged_state_spec_unmodified() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_compiles_ed26_and_ed27_bytes_and_chars() {
     let ed26_escapes = r#"const ESC = b"\n\r\t\0\\\"\x00\x7f\xff'"
 const EMPTY = b""
@@ -255,6 +257,7 @@ procedure main
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_matches_recant_check_on_byte_and_char_errors() {
     let cases: &[(&str, &str)] = &[
         ("const X = b\"\\'\"\nprocedure main\n  skip\n", "R-SYN-001"),
@@ -385,6 +388,7 @@ fn stage1_matches_recant_check_on_byte_and_char_errors() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_fails_closed_on_deferred_byte_forms() {
     let cases = [
         "array a[2]\nprocedure main\n  a += b\"OK\"\n".to_string(),

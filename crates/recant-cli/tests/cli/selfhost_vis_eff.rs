@@ -118,6 +118,7 @@ fn refuse_marked(cases: &[&str]) {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_compiles_ed2027_visibility_and_effects_spec_and_matches_runs() {
     let spec = root().join("spec/lang/ed2027/visibility_and_effects.rc");
     let src = std::fs::read_to_string(&spec).expect("read spec file");
@@ -147,6 +148,7 @@ fn stage1_compiles_ed2027_visibility_and_effects_spec_and_matches_runs() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_pub_visibility_and_private_isolation_match_recant_forward_and_backward() {
     let dir = ModDir::new("pub-vis");
     dir.write(

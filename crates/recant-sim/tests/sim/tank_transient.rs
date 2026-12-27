@@ -2,6 +2,172 @@
 
 use recant_sim::tank::tank_loss_per_cycle_j;
 use recant_sim::tank_transient::*;
+use std::collections::{BTreeMap, BTreeSet};
+
+type Res<T> = Result<T, &'static str>;
+
+fn parse_json(mut src: &str) -> Res<BTreeMap<String, String>> {
+    const WS: [char; 4] = [' ', '\t', '\n', '\r'];
+    fn digs(s: &mut &str) -> Res<()> {
+        let n = s.bytes().take_while(u8::is_ascii_digit).count();
+        (n > 0).then(|| *s = &s[n..]).ok_or("digit")
+    }
+    fn jstr(s: &mut &str) -> Res<String> {
+        *s = s.strip_prefix('"').ok_or("quote")?;
+        let mut out = String::new();
+        while let Some(c) = s.chars().next() {
+            *s = &s[c.len_utf8()..];
+            match c {
+                '"' => return Ok(out),
+                '\0'..='\x1f' => return Err("ctrl"),
+                '\\' => {
+                    let e = s.chars().next().ok_or("eof")?;
+                    *s = &s[e.len_utf8()..];
+                    if let Some(i) = "\"\\/bfnrt".find(e) {
+                        out.push(b"\"\\/\x08\x0c\n\r\t"[i] as char);
+                    } else if e == 'u' {
+                        let h = s.get(..4).ok_or("u")?;
+                        if !h.bytes().all(|b| b.is_ascii_hexdigit()) {
+                            return Err("u");
+                        }
+                        *s = &s[4..];
+                        let cp = u32::from_str_radix(h, 16).map_err(|_| "u")?;
+                        out.push(char::from_u32(cp).ok_or("cp")?);
+                    } else {
+                        return Err("esc");
+                    }
+                }
+                _ => out.push(c),
+            }
+        }
+        Err("eof")
+    }
+    fn val(s: &mut &str, path: &str, out: &mut BTreeMap<String, String>) -> Res<()> {
+        *s = s.trim_start_matches(WS);
+        if let Some(r) = s.strip_prefix('{') {
+            *s = r.trim_start_matches(WS);
+            let mut seen = BTreeSet::new();
+            while !s.starts_with('}') {
+                if !seen.is_empty() {
+                    *s = s.strip_prefix(',').ok_or(",")?.trim_start_matches(WS);
+                }
+                let k = jstr(s)?;
+                if !seen.insert(k.clone()) {
+                    return Err("dup");
+                }
+                *s = s.trim_start_matches(WS).strip_prefix(':').ok_or(":")?;
+                let next = if path.is_empty() {
+                    k
+                } else {
+                    format!("{path}.{k}")
+                };
+                val(s, &next, out)?;
+                *s = s.trim_start_matches(WS);
+            }
+            *s = &s[1..];
+            return Ok(());
+        }
+        if let Some(r) = s.strip_prefix('[') {
+            *s = r.trim_start_matches(WS);
+            let mut idx = 0usize;
+            while !s.starts_with(']') {
+                if idx > 0 {
+                    *s = s.strip_prefix(',').ok_or(",")?;
+                }
+                val(s, &format!("{path}.{idx}"), out)?;
+                idx += 1;
+                *s = s.trim_start_matches(WS);
+            }
+            *s = &s[1..];
+            out.insert(format!("{path}.#"), idx.to_string());
+            return Ok(());
+        }
+        if s.starts_with('"') {
+            out.insert(path.to_owned(), format!("\"{}\"", jstr(s)?));
+            return Ok(());
+        }
+        for lit in ["true", "false", "null"] {
+            if let Some(r) = s.strip_prefix(lit) {
+                *s = r;
+                out.insert(path.to_owned(), lit.to_owned());
+                return Ok(());
+            }
+        }
+        let orig = *s;
+        *s = s.strip_prefix('-').unwrap_or(s);
+        if let Some(r) = s.strip_prefix('0') {
+            *s = r;
+        } else {
+            digs(s)?;
+        }
+        if let Some(r) = s.strip_prefix('.') {
+            *s = r;
+            digs(s)?;
+        }
+        if let Some(r) = s.strip_prefix(['e', 'E']) {
+            *s = r.strip_prefix(['+', '-']).unwrap_or(r);
+            digs(s)?;
+        }
+        let slice = &orig[..orig.len() - s.len()];
+        if !slice.parse::<f64>().is_ok_and(f64::is_finite) {
+            return Err("inf");
+        }
+        out.insert(path.to_owned(), slice.to_owned());
+        Ok(())
+    }
+    let mut out = BTreeMap::new();
+    val(&mut src, "", &mut out)?;
+    src.trim_start_matches(WS)
+        .is_empty()
+        .then_some(out)
+        .ok_or("tail")
+}
+
+fn simpson_charge_err(
+    cfg: &TankTransientConfig,
+    samples: &[(usize, f64, f64, f64)],
+    steps: usize,
+    scale_by_peak: bool,
+) -> f64 {
+    let period = cfg.freq_hz.recip();
+    let w = std::f64::consts::TAU * cfg.freq_hz;
+    let h = period / steps as f64;
+    let q0 = cfg.c_base_f * samples[0].2;
+    let (mut q_int, mut scale, mut max_diff) = (0.0, cfg.c_base_f * cfg.vdd_v, 0.0_f64);
+    for idx in (0..samples.len() - 2).step_by(2) {
+        q_int += (h / 3.0) * (samples[idx].3 + 4.0 * samples[idx + 1].3 + samples[idx + 2].3);
+        let t_loc = samples[idx + 2].1 - samples[idx + 2].0 as f64 * period;
+        let cap = cfg.c_base_f * (1.0 - cfg.load_modulation_frac * (2.0 * w * t_loc).sin());
+        let q_cur = cap * samples[idx + 2].2;
+        if scale_by_peak {
+            scale = scale.max(q_cur.abs());
+        }
+        max_diff = max_diff.max((q_cur - q0 - q_int).abs());
+    }
+    max_diff / scale
+}
+
+fn cycled_energy(v: &[f64], steps: usize, cycles: usize, c_base_f: f64) -> f64 {
+    (0..cycles)
+        .map(|c| {
+            let sl = &v[c * steps..(c + 1) * steps];
+            let lo = sl.iter().copied().fold(f64::INFINITY, f64::min);
+            let hi = sl.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            c_base_f * (hi - lo).powi(2)
+        })
+        .sum()
+}
+
+fn p0_run(cfg: &TankTransientConfig) -> (TankTransientReport, Vec<(usize, f64, f64, f64)>) {
+    let mut samples = Vec::new();
+    let report = simulate_with_samples(cfg, |s| {
+        if s.phase == 0 {
+            samples.push((s.cycle, s.time_s, s.voltage_v, s.current_a));
+        }
+    })
+    .unwrap();
+    (report, samples)
+}
 
 fn close(actual: f64, expected: f64, rel: f64) {
     assert!(
@@ -55,13 +221,7 @@ fn independent_load_work_closes_the_energy_ledger_and_converges() {
     };
     let coarse = simulate_tank_transient(&cfg).unwrap();
     cfg.dt_s *= 0.5;
-    let mut fine_samples = Vec::new();
-    let fine = simulate_with_samples(&cfg, |s| {
-        if s.phase == 0 {
-            fine_samples.push((s.cycle, s.time_s, s.voltage_v, s.current_a));
-        }
-    })
-    .unwrap();
+    let (fine, fine_samples) = p0_run(&cfg);
     let m = fine.overall;
     for p in fine.phases.iter().map(|p| p.metrics).chain([m]) {
         assert!(p.load_dissipation_j > 0.0);
@@ -72,28 +232,10 @@ fn independent_load_work_closes_the_energy_ledger_and_converges() {
         );
         assert!(p.energy_balance_rel_err < 1e-8);
     }
-    let period = cfg.freq_hz.recip();
-    let w = std::f64::consts::TAU * cfg.freq_hz;
-    let h = period / fine.steps_per_cycle as f64;
-    let q0 = cfg.c_base_f * fine_samples[0].2;
-    let mut q_int = 0.0;
-    let mut max_q_err = 0.0_f64;
-    for idx in (0..fine_samples.len() - 2).step_by(2) {
-        q_int += (h / 3.0)
-            * (fine_samples[idx].3 + 4.0 * fine_samples[idx + 1].3 + fine_samples[idx + 2].3);
-        let t_loc = fine_samples[idx + 2].1 - fine_samples[idx + 2].0 as f64 * period;
-        let cap = cfg.c_base_f * (1.0 - cfg.load_modulation_frac * (2.0 * w * t_loc).sin());
-        let dq = cap * fine_samples[idx + 2].2 - q0;
-        max_q_err = max_q_err.max((dq - q_int).abs() / (cfg.c_base_f * cfg.vdd_v));
-    }
+    let max_q_err = simpson_charge_err(&cfg, &fine_samples, fine.steps_per_cycle, false);
     assert!(max_q_err < 1e-8, "charge conservation err {max_q_err}");
-    let mut cycled_p0 = 0.0;
-    for cycle in 0..cfg.cycles {
-        let slice = &fine_samples[cycle * fine.steps_per_cycle..(cycle + 1) * fine.steps_per_cycle];
-        let v_min = slice.iter().map(|x| x.2).fold(f64::INFINITY, f64::min);
-        let v_max = slice.iter().map(|x| x.2).fold(f64::NEG_INFINITY, f64::max);
-        cycled_p0 += cfg.c_base_f * (v_max - v_min).powi(2);
-    }
+    let v_p0: Vec<f64> = fine_samples.iter().map(|x| x.2).collect();
+    let cycled_p0 = cycled_energy(&v_p0, fine.steps_per_cycle, cfg.cycles, cfg.c_base_f);
     let p0 = fine.phases[0].metrics;
     close(
         p0.effective_eta,
@@ -135,12 +277,11 @@ fn esr_and_modulated_load_reduce_recovery() {
     }
     let mut previous = nominal;
     for load in [0.01, 0.03, 0.06] {
-        let m = simulate_tank_transient(&TankTransientConfig {
+        let cfg = TankTransientConfig {
             load_modulation_frac: load,
             ..Default::default()
-        })
-        .unwrap()
-        .overall;
+        };
+        let m = simulate_tank_transient(&cfg).unwrap().overall;
         assert!(m.load_dissipation_j > previous.load_dissipation_j);
         assert!(m.effective_eta < previous.effective_eta && m.loaded_q < previous.loaded_q);
         assert!(m.peak_voltage_droop_v > previous.peak_voltage_droop_v);
@@ -220,34 +361,29 @@ fn reject_nonphysical_inputs_and_numeric_overflow() {
         }
     }
     for x in [f64::NAN, f64::INFINITY, -1.0, 0.5_f64.next_up()] {
-        assert!(
-            TankTransientConfig {
-                load_modulation_frac: x,
-                ..d
-            }
-            .validate()
-            .is_err()
-        );
+        let cfg = TankTransientConfig {
+            load_modulation_frac: x,
+            ..d
+        };
+        assert!(cfg.validate().is_err());
     }
     for family in [ClockFamily::Lal2, ClockFamily::S2lal] {
         let bound = d.freq_hz.recip() / (2 * family.phases()) as f64;
         for x in [f64::NAN, f64::INFINITY, -1.0, bound] {
-            assert!(
-                TankTransientConfig {
-                    family,
-                    jitter_rms_s: x,
-                    ..d
-                }
-                .validate()
-                .is_err()
-            );
+            let cfg = TankTransientConfig {
+                family,
+                jitter_rms_s: x,
+                ..d
+            };
+            assert!(cfg.validate().is_err());
         }
     }
+    let over = TankTransientConfig {
+        vdd_v: f64::MAX,
+        ..d
+    };
     assert_eq!(
-        simulate_tank_transient(&TankTransientConfig {
-            vdd_v: f64::MAX,
-            ..d
-        }),
+        simulate_tank_transient(&over),
         Err(TankTransientError::NumericOverflow)
     );
 }
@@ -269,29 +405,30 @@ fn deterministic_rendering_guards_every_numeric_section() {
     let text = r.to_json();
     assert_eq!(text.matches(":null").count(), 4);
     assert!(!text.contains("NaN") && !text.contains("inf"));
-    let script = r#"
-import json, sys
-def reject(value):
-    raise ValueError(value)
-def unique(pairs):
-    assert len(pairs) == len(dict(pairs))
-    return dict(pairs)
-a, b = [json.loads(x, parse_constant=reject, object_pairs_hook=unique) for x in sys.argv[1:]]
-assert a['schema_version'] == '1.0.0' and a['config']['family'] == 'Lal2'
-assert a['config']['drive_q'] == 120.0
-assert len(a['phases']) == 4
-assert a['overall']['esr_loss_j'] == sum(p['metrics']['esr_loss_j'] for p in a['phases'])
-assert all('[I] UNCALIBRATED' in p['metrics']['provenance'] for p in a['phases'])
-assert b['config']['dt_s'] is None and b['overall']['loaded_q'] is None
-assert b['phases'][1]['lag_s'] is None and b['phases'][2]['metrics']['esr_loss_j'] is None
-"#;
-    assert!(
-        std::process::Command::new("python3")
-            .args(["-I", "-B", "-c", script, &original, &text])
-            .status()
-            .unwrap()
-            .success()
-    );
+    let (a, b) = (parse_json(&original).unwrap(), parse_json(&text).unwrap());
+    assert_eq!(a["schema_version"], "\"1.0.0\"");
+    assert_eq!(a["config.family"], "\"Lal2\"");
+    assert_eq!(a["config.drive_q"].parse::<f64>().unwrap(), 120.0);
+    assert_eq!(a["phases.#"], "4");
+    let esr_sum: f64 = (0..4)
+        .map(|i| {
+            a[&format!("phases.{i}.metrics.esr_loss_j")]
+                .parse::<f64>()
+                .unwrap()
+        })
+        .sum();
+    assert_eq!(a["overall.esr_loss_j"].parse::<f64>().unwrap(), esr_sum);
+    for i in 0..4 {
+        assert!(a[&format!("phases.{i}.metrics.provenance")].contains("[I] UNCALIBRATED"));
+    }
+    for path in [
+        "config.dt_s",
+        "overall.loaded_q",
+        "phases.1.lag_s",
+        "phases.2.metrics.esr_loss_j",
+    ] {
+        assert_eq!(b[path], "null");
+    }
 }
 
 #[test]
@@ -341,15 +478,13 @@ fn configurable_drive_q_sustains_high_q_steady_state_without_ringup() {
     close(p.unloaded_q, 240.0, 1e-13);
     close(p.loaded_q, 240.0, 1e-13);
     let mut overdriven_peak = 0.0_f64;
-    let _ = simulate_with_samples(
-        &TankTransientConfig {
-            drive_q: 120.0,
-            ..cfg
-        },
-        |s| {
-            overdriven_peak = overdriven_peak.max(s.voltage_v);
-        },
-    )
+    let over = TankTransientConfig {
+        drive_q: 120.0,
+        ..cfg
+    };
+    let _ = simulate_with_samples(&over, |s| {
+        overdriven_peak = overdriven_peak.max(s.voltage_v)
+    })
     .unwrap();
     assert!(overdriven_peak > cfg.vdd_v + 0.05);
 }
@@ -379,22 +514,16 @@ fn high_esr_collapse_and_parametric_runaway_report_honest_metrics() {
         cycles: 64,
         ..base
     };
-    let mut sub_v = Vec::new();
-    let sub_report = simulate_with_samples(&sub_cfg, |s| {
-        if s.phase == 0 {
-            sub_v.push(s.voltage_v);
-        }
-    })
-    .unwrap();
+    let (sub_report, sub_samples) = p0_run(&sub_cfg);
+    let sub_v: Vec<f64> = sub_samples.iter().map(|x| x.2).collect();
     let sub = sub_report.phases[0].metrics;
     assert!(sub.load_dissipation_j < 0.0 && sub.esr_loss_j + sub.load_dissipation_j > 0.0);
-    let mut sub_cycled = 0.0;
-    for cyc in 0..sub_cfg.cycles {
-        let sl = &sub_v[cyc * sub_report.steps_per_cycle..(cyc + 1) * sub_report.steps_per_cycle];
-        let lo = sl.iter().copied().fold(f64::INFINITY, f64::min);
-        let hi = sl.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-        sub_cycled += sub_cfg.c_base_f * (hi - lo).powi(2);
-    }
+    let sub_cycled = cycled_energy(
+        &sub_v,
+        sub_report.steps_per_cycle,
+        sub_cfg.cycles,
+        sub_cfg.c_base_f,
+    );
     let credited = 1.0 - (sub.esr_loss_j + sub.load_dissipation_j) / sub_cycled;
     assert!(sub.effective_eta < credited - 1e-3);
     assert!(sub.effective_eta < 1.0);
@@ -405,13 +534,7 @@ fn high_esr_collapse_and_parametric_runaway_report_honest_metrics() {
             cycles,
             ..base
         };
-        let mut p0_samples = Vec::new();
-        let report = simulate_with_samples(&cfg, |s| {
-            if s.phase == 0 {
-                p0_samples.push((s.cycle, s.time_s, s.voltage_v, s.current_a));
-            }
-        })
-        .unwrap();
+        let (report, p0_samples) = p0_run(&cfg);
         let m = report.overall;
         assert!(m.load_dissipation_j < 0.0);
         assert!(m.esr_loss_j + m.load_dissipation_j <= 0.0);
@@ -419,22 +542,6 @@ fn high_esr_collapse_and_parametric_runaway_report_honest_metrics() {
         assert_eq!(m.loaded_q, 0.0);
         assert!(m.loaded_q < m.unloaded_q);
         assert!(m.energy_balance_rel_err < 1e-7);
-        let period = cfg.freq_hz.recip();
-        let w = std::f64::consts::TAU * cfg.freq_hz;
-        let h = period / report.steps_per_cycle as f64;
-        let q0 = cfg.c_base_f * p0_samples[0].2;
-        let mut q_int = 0.0;
-        let mut max_q_scale = cfg.c_base_f * cfg.vdd_v;
-        let mut max_q_diff = 0.0_f64;
-        for idx in (0..p0_samples.len() - 2).step_by(2) {
-            q_int += (h / 3.0)
-                * (p0_samples[idx].3 + 4.0 * p0_samples[idx + 1].3 + p0_samples[idx + 2].3);
-            let t_loc = p0_samples[idx + 2].1 - p0_samples[idx + 2].0 as f64 * period;
-            let cap = cfg.c_base_f * (1.0 - m_frac * (2.0 * w * t_loc).sin());
-            let q_cur = cap * p0_samples[idx + 2].2;
-            max_q_scale = max_q_scale.max(q_cur.abs());
-            max_q_diff = max_q_diff.max((q_cur - q0 - q_int).abs());
-        }
-        assert!(max_q_diff / max_q_scale < 1e-6);
+        assert!(simpson_charge_err(&cfg, &p0_samples, report.steps_per_cycle, true) < 1e-6);
     }
 }

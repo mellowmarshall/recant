@@ -9,6 +9,7 @@ use recant_cli::exit::Exit;
 const E: &str = "edition \"2027\"\n";
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_generic_impl_single_and_multi_param_round_trip() {
     let single = r#"edition "2027"
 struct Ring<const N: u32> { buf: [u32; N], head: u32 }
@@ -110,6 +111,7 @@ fn main() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_generic_impl_specialization_enums_nested_fns_and_type_args() {
     let specialized = r#"edition "2027"
 struct Ring<const N: u32> { buf: [u32; N], tag: u32 }
@@ -255,6 +257,7 @@ fn main() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_generic_impl_budgets_print_refusal_and_over_1mib_headroom() {
     let budgeted = r#"edition "2027"
 struct Ring<const N: u32> { buf: [u32; N], x: u32 }
@@ -306,6 +309,7 @@ fn main() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_generic_impl_errors_at_matching_offsets() {
     let exact: Vec<String> = [
         format!("{E}struct R<const N: u32> {{ x: [u32; N] }}\nr: @R<4, 8>\nfn main() {{}}\n"),

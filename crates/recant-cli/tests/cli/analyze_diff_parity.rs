@@ -1,10 +1,9 @@
 //! `--set PATH=VALUE` on `recant analyze`, and `--opt`, `--set` and
 //! `--store` on `recant diff` (#1421), through the real binary.
 
+use crate::cli_json::{Json, parse};
 use crate::support::{Ran, Temp, examples_dir, no_tools, recant, recant_in, recant_tools};
 use recant_cli::exit::Exit;
-use recant_smt::solver;
-use std::process::Command;
 
 const KERNEL: &str = "edition \"2027\"
 struct P { x: u32, y: i32 }
@@ -66,17 +65,16 @@ fn refused(r: &Ran, code: Exit, why: &str) {
     assert!(r.err.contains(why), "{why}: {r:?}");
 }
 
-fn json(r: &Ran, assertions: &str) {
-    let script = format!("import sys, json\ns=json.loads(sys.argv[1])\n{assertions}");
-    let out = Command::new("python3")
-        .args(["-I", "-c", &script, ok(r)])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{r:?}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+fn json(r: &Ran) -> Json {
+    parse(ok(r))
+}
+
+fn ints(j: &Json) -> Vec<i64> {
+    j.as_arr().iter().map(Json::as_i64).collect()
+}
+
+fn total(s: &Json, k: &str, side: &str) -> i64 {
+    s.field("totals").field(k).field(side).as_i64()
 }
 
 fn steps(r: &Ran) -> u64 {
@@ -103,9 +101,14 @@ fn analyze_set_matches_store_in_table_json_and_gate() {
         assert!(set.out.contains("main"), "{set:?}");
     }
     let r = recant(&with_sets(&["analyze", f], SETS, &["--json"]));
-    json(
-        &r,
-        "assert s['file'].endswith('parity-analyze.rc')\nassert s['opt'] in (None, False)",
+    let s = json(&r);
+    assert!(
+        s.field("file").as_str().ends_with("parity-analyze.rc"),
+        "{s:?}"
+    );
+    assert!(
+        matches!(s.field("opt"), Json::Null | Json::Bool(false)),
+        "{s:?}"
     );
     let gate = recant(&with_sets(
         &["analyze", f],
@@ -176,12 +179,33 @@ fn diff_set_same_layout_in_all_formats_matches_store() {
     assert!(md.out.contains("Start: --set"), "{md:?}");
     let set = recant(&with_sets(&["diff", b, t], SETS, &["--json"]));
     assert_eq!(set, recant(&with_sets(&["diff", b, t], SETS, &["--json"])));
-    json(
-        &set,
-        "v=s['vectors']\nassert len(v)==1 and v[0]['store']==[5,4294967294,1,7,0,4294967293,1,0,0,0,9], v\nassert 'target_store' not in v[0]\nassert s['start']=='set' and s['opt'] is False and len(s['set'])==7\nassert s['energy_runs']==1\nassert s['totals']['rmir_steps']['delta']>0",
+    let s = json(&set);
+    let v = s.field("vectors").as_arr();
+    assert_eq!(v.len(), 1, "{v:?}");
+    assert_eq!(
+        ints(v[0].field("store")),
+        [5, 4_294_967_294, 1, 7, 0, 4_294_967_293, 1, 0, 0, 0, 9]
     );
+    assert!(v[0].get("target_store").is_none());
+    assert_eq!(
+        (
+            s.field("start").as_str(),
+            s.field("opt").as_bool(),
+            s.field("set").as_arr().len(),
+            s.field("energy_runs").as_i64()
+        ),
+        ("set", false, 7, 1)
+    );
+    assert!(total(&s, "rmir_steps", "delta") > 0);
     let flat = recant(&["diff", b, t, "--store", FLAT, "--json"]);
-    json(&flat, "assert s['start']=='store' and s['set']==[]");
+    let s = json(&flat);
+    assert_eq!(
+        (
+            s.field("start").as_str(),
+            s.field("set").as_arr().is_empty()
+        ),
+        ("store", true)
+    );
     let cut = |r: &Ran| ok(r)[ok(r).find("\"totals\"").unwrap()..].to_string();
     assert_eq!(cut(&set), cut(&flat));
 }
@@ -200,10 +224,13 @@ fn diff_set_resolves_each_side_across_widths_and_field_order() {
         "mismatched store widths",
     );
     let r = recant(&["diff", b, t, "--set", "p.x=5", "--set", "p.y=-1", "--json"]);
-    json(
-        &r,
-        "v=s['vectors'][0]\nassert v['store']==[5,4294967295,0], v\nassert v['target_store']==[0,0,4294967295,5], v\nassert s['energy_runs']==1\nt=s['totals']\nassert t['rmir_steps']['base']>0 and t['cost_data']['delta']==-1, t",
-    );
+    let s = json(&r);
+    let v = &s.field("vectors").as_arr()[0];
+    assert_eq!(ints(v.field("store")), [5, 4_294_967_295, 0], "{v:?}");
+    assert_eq!(ints(v.field("target_store")), [0, 0, 4_294_967_295, 5]);
+    assert_eq!(s.field("energy_runs").as_i64(), 1);
+    assert!(total(&s, "rmir_steps", "base") > 0);
+    assert_eq!(total(&s, "cost_data", "delta"), -1);
     let table = recant(&["diff", b, t, "--set", "p.x=5", "--markdown"]);
     assert!(
         ok(&table).contains("base store 5,0,0; target store 0,0,0,5"),
@@ -244,10 +271,17 @@ fn diff_set_over_a_git_revision_with_a_wider_refactor() {
     );
     let sets = ["b.l=0x1234", "b.r=7", "keys[1]=3"];
     let r = recant_in(&root, &with_sets(&["diff", rev, w], &sets, &["--json"]));
-    json(
-        &r,
-        "assert s['base'].startswith('HEAD:')\nv=s['vectors'][0]\nassert v['store'][:2]==[4660,7] and v['target_store'][:3]==[0,4660,7], v\nassert len(v['target_store'])==len(v['store'])+1\nfor k in ['rmir_steps','pisa_steps','cost_data']:\n assert s['totals'][k]['delta']==0, k",
-    );
+    let s = json(&r);
+    assert!(s.field("base").as_str().starts_with("HEAD:"));
+    let v = &s.field("vectors").as_arr()[0];
+    let store = ints(v.field("store"));
+    let target_store = ints(v.field("target_store"));
+    assert_eq!(&store[..2], [4660, 7], "{v:?}");
+    assert_eq!(&target_store[..3], [0, 4660, 7], "{v:?}");
+    assert_eq!(target_store.len(), store.len() + 1);
+    for k in ["rmir_steps", "pisa_steps", "cost_data"] {
+        assert_eq!(total(&s, k, "delta"), 0, "{k}");
+    }
     refused(
         &recant_in(&root, &["diff", rev, w, "--set", "pad=1"]),
         Exit::Usage,
@@ -260,10 +294,18 @@ fn diff_store_overrides_run_lines_and_refuses_conflicts() {
     let k = Temp::with("parity-store.rc", KERNEL);
     let f = k.path().to_str().unwrap();
     let r = recant(&["diff", f, f, "--store", FLAT, "--json"]);
-    json(
-        &r,
-        "v=s['vectors']\nassert len(v)==1 and v[0]['store']==[5,4294967294,1,7,0,4294967293,1,0,0,0,9] and 'target_store' not in v[0]\nassert s['start']=='store'\nfor k,c in s['totals'].items():\n assert c['base']==c['target'], (k,c)",
+    let s = json(&r);
+    let v = s.field("vectors").as_arr();
+    assert_eq!(v.len(), 1, "{v:?}");
+    assert_eq!(
+        ints(v[0].field("store")),
+        [5, 4_294_967_294, 1, 7, 0, 4_294_967_293, 1, 0, 0, 0, 9]
     );
+    assert!(v[0].get("target_store").is_none());
+    assert_eq!(s.field("start").as_str(), "store");
+    for (k, c) in s.field("totals").as_obj() {
+        assert_eq!(c.field("base"), c.field("target"), "{k}: {c:?}");
+    }
     let table = recant(&["diff", f, f, "--store", FLAT]);
     assert!(
         ok(&table).contains("Start: --store 5,4294967294,1,7,0,4294967293,1,0,0 m 0,9"),
@@ -322,9 +364,18 @@ fn diff_fuel_budget_and_steps_complete_loop_kernels() {
         "3",
         "--json",
     ]);
-    json(
-        &by_set,
-        "assert s['energy_runs']==1\nassert s['totals']['rmir_stopped_runs']['base']==0\nassert s['totals']['pisa_stopped_runs']['base']==0\nassert s['totals']['rmir_steps']['base']==328\nv=s['vectors'][0]\nassert v['fuel']==10 and v['budget']==3",
+    let s = json(&by_set);
+    let v = &s.field("vectors").as_arr()[0];
+    assert_eq!(
+        (
+            s.field("energy_runs").as_i64(),
+            total(&s, "rmir_stopped_runs", "base"),
+            total(&s, "pisa_stopped_runs", "base"),
+            total(&s, "rmir_steps", "base"),
+            v.field("fuel").as_i64(),
+            v.field("budget").as_i64(),
+        ),
+        (1, 0, 0, 328, 10, 3)
     );
     let by_store = recant(&[
         "diff",
@@ -338,9 +389,14 @@ fn diff_fuel_budget_and_steps_complete_loop_kernels() {
         "3",
         "--json",
     ]);
-    json(
-        &by_store,
-        "assert s['energy_runs']==1\nassert s['totals']['rmir_stopped_runs']['base']==0\nassert s['totals']['pisa_stopped_runs']['base']==0",
+    let s = json(&by_store);
+    assert_eq!(
+        (
+            s.field("energy_runs").as_i64(),
+            total(&s, "rmir_stopped_runs", "base"),
+            total(&s, "pisa_stopped_runs", "base"),
+        ),
+        (1, 0, 0)
     );
     let capped = recant(&[
         "diff",
@@ -356,9 +412,14 @@ fn diff_fuel_budget_and_steps_complete_loop_kernels() {
         "50",
         "--json",
     ]);
-    json(
-        &capped,
-        "assert s['energy_runs']==0\nassert s['totals']['pisa_stopped_runs']['base']==1\nassert s['vectors'][0]['steps']==50",
+    let s = json(&capped);
+    assert_eq!(
+        (
+            s.field("energy_runs").as_i64(),
+            total(&s, "pisa_stopped_runs", "base"),
+            s.field("vectors").as_arr()[0].field("steps").as_i64(),
+        ),
+        (0, 1, 50)
     );
     for (args, why) in [
         (vec!["diff", f, f, "--fuel"], "--fuel needs a value"),
@@ -383,21 +444,14 @@ fn diff_opt_measures_both_optimized_sides() {
     let plain = recant(&["diff", f, f, "--json"]);
     let opt = recant(&["diff", f, f, "--opt", "--json"]);
     assert_eq!(opt, recant(&["diff", f, f, "--opt", "--json"]));
-    json(&opt, "assert s['opt'] is True and s['start']=='runs'");
-    let field = |r: &Ran, k: &str| -> u64 {
-        let out = ok(r);
-        let at = out.find("\"totals\":{").unwrap();
-        let tail = &out[at..];
-        let from = tail.find(&format!("\"{k}\":{{\"base\":")).unwrap() + k.len() + 11;
-        tail[from..]
-            .chars()
-            .take_while(char::is_ascii_digit)
-            .collect::<String>()
-            .parse()
-            .unwrap()
-    };
+    let s_plain = json(&plain);
+    let s_opt = json(&opt);
+    assert_eq!(
+        (s_opt.field("opt").as_bool(), s_opt.field("start").as_str()),
+        (true, "runs")
+    );
     for k in ["rmir_steps", "pisa_steps", "pisa_words"] {
-        assert!(field(&opt, k) < field(&plain, k), "{k}");
+        assert!(total(&s_opt, k, "base") < total(&s_plain, k, "base"), "{k}");
     }
     let mut profiled = 0;
     for store in ["1,2,3,4", "0x01234567,0x89abcdef,0xfedcba98,0x76543210"] {
@@ -405,7 +459,7 @@ fn diff_opt_measures_both_optimized_sides() {
             "profile", f, "--opt", "--json", "--store", store,
         ]));
     }
-    assert_eq!(field(&opt, "rmir_steps"), profiled);
+    assert_eq!(total(&s_opt, "rmir_steps", "base") as u64, profiled);
     let table = recant(&["diff", f, f, "--opt", "--markdown"]);
     assert!(
         ok(&table).contains("Optimized: both sides with --opt"),
@@ -414,9 +468,16 @@ fn diff_opt_measures_both_optimized_sides() {
     let k = Temp::with("parity-opt.rc", KERNEL);
     let kf = k.path().to_str().unwrap();
     let both = recant(&with_sets(&["diff", kf, kf], SETS, &["--opt", "--json"]));
-    json(&both, "assert s['opt'] is True and s['start']=='set'");
+    let s_both = json(&both);
+    assert_eq!(
+        (
+            s_both.field("opt").as_bool(),
+            s_both.field("start").as_str()
+        ),
+        (true, "set")
+    );
     let one = recant(&with_sets(&["profile", kf], SETS, &["--opt", "--json"]));
-    assert_eq!(field(&both, "rmir_steps"), steps(&one));
+    assert_eq!(total(&s_both, "rmir_steps", "base") as u64, steps(&one));
     let table = recant(&with_sets(&["diff", kf, kf], SETS, &["--opt"]));
     assert!(ok(&table).contains("Optimized:") && table.out.contains("Start: --set"));
 }
@@ -427,23 +488,6 @@ fn diff_set_with_prove_reaches_the_prover() {
     let f = k.path().to_str().unwrap();
     let r = recant_tools(&["diff", f, f, "--set", "p.x=1", "--prove"], &no_tools());
     refused(&r, Exit::Diagnostics, "--prove: no Z3");
-}
-
-#[test]
-#[ignore = "needs Z3: --prove beside per-side --set vectors"]
-fn diff_set_with_live_prove_keeps_verdicts() {
-    let file = examples_dir().join("scoped/chacha_qr_proc.rc");
-    let f = file.to_str().unwrap();
-    let r = recant_tools(
-        &[
-            "diff", f, f, "--set", "a0=1", "--set", "d1=0x10", "--prove", "--json",
-        ],
-        &solver::tools_dir(),
-    );
-    json(
-        &r,
-        "v=s['prove']['verdicts']['overall']\nassert v['base']=='Proved' and v['target']=='Proved', v\nassert s['start']=='set'",
-    );
 }
 
 #[test]

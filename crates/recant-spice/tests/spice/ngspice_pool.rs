@@ -19,10 +19,10 @@ use std::process::{Child, Command};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Each run's sleep, seconds.
-const RUN_S: &str = "0.2";
+const RUN_S: &str = "0.03";
 
 /// The orphaned run's sleep, seconds.
-const ORPHAN_S: &str = "1.5";
+const ORPHAN_S: &str = "0.15";
 
 /// A tools directory of a test's own: the stand-in for ngspice (logging
 /// its start and end to `log`, sleeping `sleep` seconds in between) and
@@ -60,7 +60,7 @@ impl Tools {
     fn until(&self, want: impl Fn(&Event) -> bool) {
         let start = Instant::now();
         while !events(&self.log()).iter().any(&want) && start.elapsed() < Duration::from_secs(60) {
-            std::thread::sleep(Duration::from_millis(10));
+            std::thread::sleep(Duration::from_millis(5));
         }
     }
 
@@ -163,11 +163,11 @@ fn a_killed_process_run_holds_its_slot_until_ngspice_exits() {
     // the stand-in exits after its last line; a child that another test
     // forks meanwhile can hold the slot's lock until its `exec` (#371).
     // At most 1000 readings, 10 ms apart: a count, not a time.
-    for _ in 0..1000 {
+    for _ in 0..2000 {
         if t.running() == 0 {
             break;
         }
-        std::thread::sleep(Duration::from_millis(10));
+        std::thread::sleep(Duration::from_millis(5));
     }
     let ev = events(&t.log());
     let end = ev.iter().find(|e| !e.1).expect("the stand-in ended").2;
@@ -216,7 +216,7 @@ fn two_processes_share_one_pool() {
     // the late process comes once the busy one runs
     let start = Instant::now();
     while events(&log).is_empty() && start.elapsed() < Duration::from_secs(60) {
-        std::thread::sleep(Duration::from_millis(10));
+        std::thread::sleep(Duration::from_millis(5));
     }
     let mut late = child(dir, "pool_child_late");
     assert!(

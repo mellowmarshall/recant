@@ -525,10 +525,10 @@ fn scmp_and_ctpop_agree_on_the_three_engines_on_edge_words() {
 /// Every accepted algorithm on the sweep: the three engines agree, and
 /// the output is not one constant word over the sweep (the comparison is
 /// not vacuous).
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_every_accepted_algorithm_agrees_on_the_sweep() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic lifter workload sweep"]
+fn every_accepted_algorithm_agrees_on_the_sweep() {
     let all = built();
     let mut items: Vec<(usize, &Algo, &Built)> = algos()
         .iter()

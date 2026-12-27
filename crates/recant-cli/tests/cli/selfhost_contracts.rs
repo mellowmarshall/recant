@@ -60,6 +60,7 @@ fn vars(file: &std::path::Path) -> usize {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_c_matches_recant_run_on_contract_programs_forward_and_backward() {
     let file = Temp::with("contracts.rc", LEDGER);
     let part = emitted(file.path()).expect("stage 1 accepts the program");
@@ -103,6 +104,7 @@ const G: &str =
     "x y\nu8 b\narray a[4]\nstruct S { u32 f, u8 g, array h[2] }\nstruct S s\nconst K = 3\n";
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_contract_errors_where_the_rust_compiler_does() {
     let m = format!("{G}procedure main\n");
     let p = format!("{G}procedure p(u)\n");
@@ -176,6 +178,7 @@ fn stage1_refuses_contract_errors_where_the_rust_compiler_does() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_accepts_the_contract_neighbours_the_rust_compiler_accepts() {
     let m = format!("{G}procedure main\n");
     let p = format!("{G}procedure p(u)\n");
@@ -215,6 +218,7 @@ fn stage1_accepts_the_contract_neighbours_the_rust_compiler_accepts() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_prints_contract_programs_without_the_clauses_and_the_same_rmir() {
     let file = Temp::with("contracts.rc", LEDGER);
     let o = run(stage1(Main::Print), file.path());
@@ -233,6 +237,7 @@ fn stage1_prints_contract_programs_without_the_clauses_and_the_same_rmir() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_matches_ed27_contracts_with_len_const_fn_and_record_len() {
     let head = "edition \"2027\"\nstruct Inner { d: [u32; 4], x: u32 }\nstruct Outer { inner: Inner, a: [u64; 3] }\nv: Outer\ng: [u32; 6]\nx: u32\nout: u32\nconst fn f() -> u32 { 6 }\nconst fn rlen() -> u32 { len(v.a) }\n";
     let accepted = [

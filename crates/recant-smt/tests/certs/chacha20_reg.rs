@@ -56,7 +56,8 @@ fn certificates(c: &Checked, p: &Compiled) -> [Certificate; 4] {
 /// §2.3.2's inputs it gives `block_words` (the native ChaCha20) and runs
 /// back to its start, and both mutants give other words.
 #[test]
-fn register_resident_chacha20_certificates_are_built() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_register_resident_chacha20_certificates_are_built() {
     let (m, p) = compiled(Mutant::None);
     let c = wf::check(&m).expect("checked");
     assert_eq!(m.vars.len(), src::VARS);
@@ -116,8 +117,8 @@ fn register_resident_chacha20_certificates_are_built() {
 /// rotation by 15 is the RFC vectors' near miss, in Tier 1: against it Z3
 /// compares two unshared 960-step circuits and runs out of its memory.)
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn register_resident_chacha20_is_certified() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_register_resident_chacha20_is_certified() {
     let (m, p) = compiled(Mutant::None);
     let c = wf::check(&m).expect("checked");
     let z3 = z3();

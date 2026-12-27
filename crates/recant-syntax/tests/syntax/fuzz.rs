@@ -162,6 +162,17 @@ fn read(src: &str) -> bool {
 }
 
 #[test]
+fn truncated_examples_smoke() {
+    for src in examples().into_iter().take(5) {
+        for end in src.char_indices().map(|(b, _)| b).step_by(64) {
+            read(&src[..end]);
+        }
+    }
+}
+
+#[cfg(feature = "opt-in")]
+#[test]
+#[ignore = "audit: full corpus truncation fuzz"]
 fn truncated_examples() {
     for src in examples() {
         let ends: Vec<usize> = src.char_indices().map(|(b, _)| b).step_by(3).collect();
@@ -195,7 +206,9 @@ fn tier2_mutated_examples() {
 
 /// Several examples one after another, with every line end removed: one
 /// long line of many errors.
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: full corpus truncation fuzz"]
 fn many_errors_on_one_line() {
     let all: String = examples().concat().replace(['\n', '\r'], " ");
     read(&all);

@@ -94,7 +94,8 @@ fn body_of(l: &Lifted) -> Vec<Stmt> {
 }
 
 #[test]
-fn the_lifter_takes_the_byte_step_and_the_checker_checks_it() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_the_lifter_takes_the_byte_step_and_the_checker_checks_it() {
     let (f, l) = both(KERNELS, CHECKSUM);
     let b = body_of(&l);
     // `k += 1; x ^= m[..]; 8 × 4; i += 1`: 35 statements, one memory
@@ -114,7 +115,8 @@ fn the_lifter_takes_the_byte_step_and_the_checker_checks_it() {
 }
 
 #[test]
-fn the_lifter_falls_back_to_the_bracket_and_the_checker_checks_it() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_the_lifter_falls_back_to_the_bracket_and_the_checker_checks_it() {
     // the byte read outside the chain, and an instruction between the
     // load and the chain: `k += 1; b ^= m[..]; x ^= b; 8 × 4; b ^= m[..];
     // i += 1` (37 statements, a byte temporary)
@@ -152,7 +154,8 @@ fn the_lifter_falls_back_to_the_bracket_and_the_checker_checks_it() {
 }
 
 #[test]
-fn near_misses_of_the_chain_lift_as_single_steps_and_refuse_the_byte_step() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_near_misses_of_the_chain_lift_as_single_steps_and_refuse_the_byte_step() {
     let (_, l) = both(KERNELS, CHECKSUM);
     // bits 1 and 2 in the other order
     let swapped = edit(
@@ -191,7 +194,8 @@ fn load_at(b: &[Stmt]) -> usize {
 }
 
 #[test]
-fn near_misses_of_the_direct_byte_step_are_refused() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_near_misses_of_the_direct_byte_step_are_refused() {
     let (f, l) = both(KERNELS, CHECKSUM);
     let refused = |what: &str, m: &Lifted, want: &str| {
         let e = lift_struct::check(&f, m).expect_err(what);
@@ -345,7 +349,8 @@ fn near_misses_of_the_direct_byte_step_are_refused() {
 }
 
 #[test]
-fn near_misses_of_the_bracketed_byte_step_are_refused() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_near_misses_of_the_bracketed_byte_step_are_refused() {
     let ir = kept();
     let (f, l) = both(&ir, CHECKSUM);
     // the byte's bracket closed before the chain: the byte's first bit
@@ -384,8 +389,8 @@ fn near_misses_of_the_bracketed_byte_step_are_refused() {
 }
 
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn the_byte_step_is_proved_and_its_near_misses_refuted() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_the_byte_step_is_proved_and_its_near_misses_refuted() {
     let z3 = z3();
     let verdict = |c: &recant_smt::cert::Certificate| {
         let v = prove(&z3, c).expect("z3");

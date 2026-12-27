@@ -5,24 +5,13 @@
 //! needs Z3); the CLI's label without Z3, the halves dropped, and the
 //! usage errors (Tier 1).
 
-use crate::profile::{LIFT_BUDGET, opts, suite_ir};
 use crate::support::{Temp, no_tools, recant, recant_tools};
 use recant_cli::args::ANALYZE_OPT_NEEDS_LIFT;
 use recant_cli::certify::NO_Z3;
 use recant_cli::exit::Exit;
-use recant_cli::profile::{Class, Profile, profile_lifted_runs};
 use recant_cli::profile_opt::{Proof, running, verdict};
-use recant_cli::profile_pisa;
-use recant_emu::step::DEFAULT_STEPS;
-use recant_lift::Lifted;
-use recant_mir::ir::Module;
-use recant_opt::pass::Method;
-use recant_opt::pipeline::{optimize, optimize_under};
-use recant_smt::cert::{self, Outcome};
-use recant_smt::cert_lift::{self, Io};
+use recant_opt::pipeline::optimize_under;
 use recant_smt::solver::Z3;
-use recant_smt::{llvm_ir, llvm_unroll};
-use std::collections::BTreeMap;
 
 /// The kernels' IR without debug info (one source, shared with
 /// analyze_lifted.rs: a second `Once` would compile into the same
@@ -31,350 +20,367 @@ fn kernels_ir() -> &'static str {
     crate::analyze_lifted::kernels_ir(0)
 }
 
-/// The R-MIR fuel of every run: #266 ran `gcd` and `qr_rounds_a` (n = 10)
-/// with `--fuel 64` (the emulator has no fuel, so PISA-T is the same).
-const FUEL: u32 = 64;
-
-/// The RFC 8439 §2.1.1 quarter-round input.
-const QR: [u32; 4] = [0x1111_1111, 0x0102_0304, 0x9b8d_6f43, 0x0123_4567];
-
-/// The default inputs, cut to the arity (#142 stage 2, which #266 kept).
-const DEFAULT: [u32; 3] = [0x1234_5678, 0x9abc_def0, 7];
-
-/// Every lifted run of #52's tiers, in #266's order (comment on #52,
-/// "All 80 runs"): the function and its inputs (empty: [`DEFAULT`]). 77
-/// have a measured N_CMOS; `isqrt_newton`'s 3 are refused by the count
-/// (its RV32 code calls a panic) and are measured here all the same.
-const RUNS: &[(&str, &[u32])] = &[
-    ("suite::bits::pop", &[]),
-    ("suite::bits::parity", &[]),
-    ("suite::bits::nlz", &[]),
-    ("suite::bits::ntz", &[]),
-    ("suite::bits::ilog2", &[]),
-    ("suite::bits::rev", &[]),
-    ("suite::bits::gray_encode", &[]),
-    ("suite::bits::gray_decode", &[]),
-    ("suite::bits::morton", &[]),
-    ("suite::bits::clp2", &[]),
-    ("suite::bits::flp2", &[]),
-    ("suite::bits::haszero", &[]),
-    ("suite::arith::abs", &[]),
-    ("suite::arith::avg_floor", &[]),
-    ("suite::arith::isqrt", &[0]),
-    ("suite::arith::isqrt", &[0x18]),
-    ("suite::arith::isqrt", &[0xffff_ffff]),
-    ("suite::arith::gcd", &[0x9fc6, 0x5e4c]),
-    ("suite::arith::gcd", &[1, 0xffff_ffff]),
-    ("suite::arith::modexp16", &[3, 7, 0xb]),
-    ("suite::arith::modexp16", &[0xffff, 0xffff, 0xfff1]),
-    ("suite::arith::fix16_mul", &[]),
-    ("suite::arith::fix16_sadd", &[]),
-    ("suite::arith::fix16_div", &[]),
-    ("suite::hash::xorshift32", &[]),
-    ("suite::hash::pcg_rxs_m_xs", &[]),
-    ("suite::hash::pcg_step", &[0]),
-    ("suite::hash::pcg_hash", &[]),
-    ("suite::hash::fmix32", &[]),
-    ("suite::hash::murmur3_word", &[0x7473_6574, 0]),
-    ("suite::hash::murmur3_word", &[0x7473_6574, 0x9747_b28c]),
-    ("suite::hash::lowbias32", &[]),
-    ("suite::hash::lowbias32_r", &[]),
-    ("suite::hash::triple32", &[]),
-    ("suite::hash::triple32_r", &[]),
-    ("suite::hash::fnv1a_byte", &[0x811c_9dc5, 0x61]),
-    ("suite::hash::oaat_byte", &[0, 0x61]),
-    ("suite::hash::oaat_final", &[]),
-    ("suite::checksum::crc32c_word", &[0xffff_ffff, 0]),
-    ("suite::checksum::crc32c_byte", &[0xffff_ffff, 0]),
-    ("suite::checksum::adler32_byte", &[1, 0x57]),
-    ("suite::checksum::fletcher16_byte", &[0, 0x61]),
-    ("suite::bits::shuffle", &[]),
-    ("suite::bits::unshuffle", &[]),
-    ("suite::bits::hasvalue", &[]),
-    ("suite::bits::hasless", &[]),
-    ("suite::arith::icbrt", &[0]),
-    ("suite::arith::icbrt", &[0x1d]),
-    ("suite::arith::icbrt", &[0xffff_ffff]),
-    ("suite::arith::ilog10", &[]),
-    ("suite::arith::divu10", &[]),
-    ("suite::arith::isqrt_newton", &[0]),
-    ("suite::arith::isqrt_newton", &[0x18]),
-    ("suite::arith::isqrt_newton", &[0xffff_ffff]),
-    ("suite::arith::gcd_euclid", &[0x9fc6, 0x5e4c]),
-    ("suite::arith::gcd_euclid", &[1, 0xffff_ffff]),
-    ("suite::compare::sign", &[]),
-    ("suite::compare::sign_bth", &[]),
-    ("suite::compare::is_pow2", &[]),
-    ("suite::compare::cmp3", &[]),
-    ("suite::compare::add_overflows", &[]),
-    ("suite::compare::sub_overflows", &[]),
-    ("suite::compare::add_carries", &[]),
-    ("suite::compare::le_signed", &[]),
-    ("suite::compare::doz", &[]),
-    ("suite::compare::max_doz", &[]),
-    ("suite::compare::abs_diff", &[]),
-    ("suite::compare::in_bounds", &[]),
-    ("suite::compare::in_bounds_direct", &[]),
-    ("kernels::qr_a", &QR),
-    ("kernels::qr_b", &QR),
-    ("kernels::qr_c", &QR),
-    ("kernels::qr_d", &QR),
-    ("kernels::qr_rounds_a", &[QR[0], QR[1], QR[2], QR[3], 1]),
-    ("kernels::qr_rounds_a", &[QR[0], QR[1], QR[2], QR[3], 2]),
-    ("kernels::qr_rounds_a", &[QR[0], QR[1], QR[2], QR[3], 10]),
-    ("kernels::crc32_step", &[0xffff_ffff, 0]),
-    ("kernels::crc32_step", &[0xffff_ffff, 1]),
-    ("kernels::crc32_byte", &[0xffff_ffff, 0x31]),
-    ("kernels::qr", &QR),
-];
-
-/// The IR files of both crates, written once per test.
-struct Files {
-    kernels: Temp,
-    suite: Temp,
-}
-
-impl Files {
-    fn new() -> Files {
-        Files {
-            kernels: Temp::with("kernels.ll", kernels_ir()),
-            suite: Temp::with("suite.ll", suite_ir()),
-        }
-    }
-
-    /// The IR file and text of `func`'s crate.
-    fn of(&self, func: &str) -> (&str, &'static str) {
-        let (t, ir) = match func.starts_with("kernels::") {
-            true => (&self.kernels, kernels_ir()),
-            false => (&self.suite, suite_ir()),
-        };
-        (t.path().to_str().expect("UTF-8 path"), ir)
-    }
-}
-
-/// `func`'s inputs for a run: given, or [`DEFAULT`] cut to its arity.
-fn inputs(given: &[u32], arity: usize) -> Vec<u32> {
-    match given {
-        [] => DEFAULT[..arity].to_vec(),
-        g => g.to_vec(),
-    }
-}
-
-/// The PISA-T steps of a precompiled module `b` / `m` from `store` (no halves).
-fn pisa_steps(b: &recant_backend::Compiled, m: &Module, store: &[u32]) -> u64 {
-    let (l, _, _) = profile_pisa::run(b, m, store, DEFAULT_STEPS, None, &mut ());
-    assert!(l.finished());
-    l.steps
-}
-
-/// One run's row.
-struct Row {
-    name: String,
-    before: u64,
-    after: u64,
-    kept: BTreeMap<&'static str, usize>,
-    updates: usize,
-    proof: Proof,
-}
-
-/// Per-function precomputed oracle state shared across repeated input runs
-/// of the same function (`modexp16`, `isqrt`, `icbrt`, `gcd`, etc.).
-struct FuncOracle {
-    opt_module: Module,
-    compiled_opt: Option<recant_backend::Compiled>,
-    proved: Option<bool>,
-    kept: BTreeMap<&'static str, usize>,
-    updates: usize,
-}
-
-/// No-contract `optimize` check state built in parallel with [`FuncOracle`].
-struct PlainOracle {
-    module: Module,
-    compiled: recant_backend::Compiled,
-}
-
-/// The method's name in the table.
-fn method(m: Method) -> &'static str {
-    match m {
-        Method::Slots => "slots",
-        Method::Pmh => "PMH",
-        Method::Serial => "step form",
-    }
-}
-
-/// The test's own oracle: does `cert::prove` prove the `lift` certificate
-/// of `m` as `l`'s module (the function `func` of `ir`)? Built here, not
-/// through `profile_opt::proves`, so the CLI's verdict is checked against
-/// the solver's own outcome on whichever side of the rlimit a run lands.
-fn certificate_proves(ir: &str, func: &str, l: &Lifted, m: &Module) -> bool {
-    let syms: Vec<String> = llvm_ir::defines(ir)
-        .into_iter()
-        .filter(|s| recant_lift::parse::names(s, func))
-        .collect();
-    let f = llvm_ir::read(ir, &syms[0]).expect("reads");
-    let f = llvm_unroll::by(&f, &l.unrolled).expect("unrolls");
-    let c = recant_mir::wf::check(m).expect("well formed");
-    let Ok(cert) = cert_lift::lift(&f, &c, &Io::of(l), func) else {
-        return false;
-    };
-    let z3 = Z3::from_env().unwrap_or_else(|e| panic!("{e}"));
-    let v = cert::prove(&z3, &cert).expect("decided or not");
-    v.outcome == Outcome::Proved
-}
-
-fn build_plain(lifted: &Lifted) -> PlainOracle {
-    let (module, _) = optimize(&lifted.module);
-    let wf = recant_mir::wf::check(&module).expect("well formed");
-    let compiled = recant_backend::compile(&wf).expect("compiles");
-    PlainOracle { module, compiled }
-}
-
-fn build_oracle(files: &Files, func: &str, lifted: &Lifted) -> FuncOracle {
-    let (_, ir) = files.of(func);
-    let (opt_module, report) = optimize_under(&lifted.module, &lifted.contract());
-    let proved = if opt_module != lifted.module {
-        Some(certificate_proves(ir, func, lifted, &opt_module))
-    } else {
-        None
-    };
-    let compiled_opt = if proved == Some(true) {
-        let c = recant_mir::wf::check(&opt_module).expect("well formed");
-        Some(recant_backend::compile(&c).expect("compiles"))
-    } else {
-        None
-    };
-    let mut kept = BTreeMap::new();
-    for r in report.regions.iter().filter(|r| r.accepted) {
-        let (m, _) = r.best.expect("a kept region has a method");
-        *kept.entry(method(m)).or_insert(0) += 1;
-    }
-    let updates = report.updates.iter().filter(|u| u.accepted).count();
-    FuncOracle {
-        opt_module,
-        compiled_opt,
-        proved,
-        kept,
-        updates,
-    }
-}
-
-/// Profile every input row of `func` before and after `--opt`, preparing the
-/// lifted function (and its `--opt` proof + PISA-T compilation) once per
-/// function instead of re-reading/re-gating IR and re-certifying per input row.
-fn run_func_profiles(
-    files: &Files,
-    lifted: &Lifted,
-    func: &str,
-    givens: &[&[u32]],
-) -> Vec<(Profile, Profile)> {
-    let (file, ir) = files.of(func);
-    let run_opts: Vec<_> = givens
-        .iter()
-        .map(|given| {
-            let args = inputs(given, lifted.inputs.len());
-            opts(&args, FUEL, LIFT_BUDGET)
-        })
-        .collect();
-    let before = profile_lifted_runs(file, ir, func, lifted, &run_opts, false).expect(func);
-    let after = profile_lifted_runs(file, ir, func, lifted, &run_opts, true).expect(func);
-    before
-        .into_iter()
-        .zip(after)
-        .map(|((b, _), (a, _))| (b, a))
-        .collect()
-}
-
-/// Check `(before, after)` for `(func, given)` against its oracle and format `Row`.
-fn check_row(
-    lifted: &Lifted,
-    plain: &PlainOracle,
-    oracle: &FuncOracle,
-    case: (&str, &[u32], usize),
-    profiles: (Profile, Profile),
-) -> Row {
-    let (func, given, n) = case;
-    let (before, after) = profiles;
-    let args = inputs(given, lifted.inputs.len());
-    let proof = after.opt.clone().expect("a verdict");
-    if let Some(proved) = oracle.proved {
-        assert_eq!(
-            proof.optimized(),
-            proved,
-            "{func}: run optimized <=> proved"
-        );
-        assert_eq!(matches!(proof, Proof::Proved { .. }), proved, "{func}");
-    }
-    let store = lifted.store(&args);
-    let _ = pisa_steps(&plain.compiled, &plain.module, &store);
-    match proof.optimized() {
-        true => {
-            assert_eq!(after.pisa.get(Class::Uncompute), 0, "{func}: no halves");
-            let compiled = oracle
-                .compiled_opt
-                .as_ref()
-                .expect("proved module compiled");
-            assert_eq!(
-                after.pisa.steps,
-                pisa_steps(compiled, &oracle.opt_module, &store),
-                "{func}: m is measured"
-            );
-        }
-        false => assert_eq!(after.pisa, before.pisa, "{func}: run as lifted"),
-    }
-    Row {
-        name: format!("{func} #{n}"),
-        before: before.pisa.steps,
-        after: after.pisa.steps,
-        kept: oracle.kept.clone(),
-        updates: oracle.updates,
-        proof,
-    }
-}
-
-/// The table, as markdown.
-fn table(rows: &[Row]) -> String {
-    let mut o = String::from(
-        "| run | PISA-T as lifted | under the contract | ratio | regions kept (method) | e-graph rewrites kept | lift certificate |\n|---|---|---|---|---|---|---|\n",
-    );
-    for r in rows {
-        let kept: Vec<String> = r.kept.iter().map(|(m, n)| format!("{n} {m}")).collect();
-        let proof = match &r.proof {
-            Proof::Proved { rlimit } => format!("proved (rlimit {rlimit})"),
-            Proof::Refused(why) => format!("refused: {}", why.replace('|', "/")),
-            p => p.name().to_string(),
-        };
-        o += &format!(
-            "| {} | {} | {} | {:.2}× | {} | {} | {proof} |\n",
-            r.name,
-            r.before,
-            r.after,
-            r.before as f64 / r.after as f64,
-            kept.join(", "),
-            r.updates,
-        );
-    }
-    o
-}
-
-/// Schedule the slowest lifted functions first so worker threads finish evenly.
-fn priority(func: &str) -> u8 {
-    match func {
-        "suite::arith::modexp16" => 0,
-        "suite::arith::fix16_div" => 1,
-        "suite::arith::isqrt_newton" | "suite::arith::icbrt" | "suite::arith::isqrt" => 2,
-        "suite::arith::gcd" | "suite::arith::gcd_euclid" => 3,
-        _ => 4,
-    }
-}
-
 /// Every lifted run of the tiers, before and after `--opt` under the
 /// contract, each optimized program through the CLI's own path
 /// (`profile_opt::optimized`: proved by the `lift` certificate, or
 /// refused and run as lifted). The table is printed; the summary is
 /// pinned.
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "needs Z3 (scripts/smt/setup.sh): every lifted tier run under --lift --opt, each optimized program proved by the lift certificate"]
+#[ignore = "audit: periodic 80-run lifted --opt sweep"]
 fn lifted_tier_runs_under_the_contract() {
+    use crate::profile::{LIFT_BUDGET, opts, suite_ir};
+    use recant_cli::{
+        profile::{Class, Profile, profile_lifted_runs},
+        profile_pisa,
+    };
+    use recant_emu::step::DEFAULT_STEPS;
+    use recant_lift::Lifted;
+    use recant_mir::ir::Module;
+    use recant_opt::{pass::Method, pipeline::optimize};
+    use recant_smt::{
+        cert::{self, Outcome},
+        cert_lift::{self, Io},
+        llvm_ir, llvm_unroll,
+    };
+    use std::collections::BTreeMap;
+
+    /// The R-MIR fuel of every run: #266 ran `gcd` and `qr_rounds_a` (n = 10)
+    /// with `--fuel 64` (the emulator has no fuel, so PISA-T is the same).
+    const FUEL: u32 = 64;
+
+    /// The RFC 8439 §2.1.1 quarter-round input.
+    const QR: [u32; 4] = [0x1111_1111, 0x0102_0304, 0x9b8d_6f43, 0x0123_4567];
+
+    /// The default inputs, cut to the arity (#142 stage 2, which #266 kept).
+    const DEFAULT: [u32; 3] = [0x1234_5678, 0x9abc_def0, 7];
+
+    /// Every lifted run of #52's tiers, in #266's order (comment on #52,
+    /// "All 80 runs"): the function and its inputs (empty: [`DEFAULT`]). 77
+    /// have a measured N_CMOS; `isqrt_newton`'s 3 are refused by the count
+    /// (its RV32 code calls a panic) and are measured here all the same.
+    const RUNS: &[(&str, &[u32])] = &[
+        ("suite::bits::pop", &[]),
+        ("suite::bits::parity", &[]),
+        ("suite::bits::nlz", &[]),
+        ("suite::bits::ntz", &[]),
+        ("suite::bits::ilog2", &[]),
+        ("suite::bits::rev", &[]),
+        ("suite::bits::gray_encode", &[]),
+        ("suite::bits::gray_decode", &[]),
+        ("suite::bits::morton", &[]),
+        ("suite::bits::clp2", &[]),
+        ("suite::bits::flp2", &[]),
+        ("suite::bits::haszero", &[]),
+        ("suite::arith::abs", &[]),
+        ("suite::arith::avg_floor", &[]),
+        ("suite::arith::isqrt", &[0]),
+        ("suite::arith::isqrt", &[0x18]),
+        ("suite::arith::isqrt", &[0xffff_ffff]),
+        ("suite::arith::gcd", &[0x9fc6, 0x5e4c]),
+        ("suite::arith::gcd", &[1, 0xffff_ffff]),
+        ("suite::arith::modexp16", &[3, 7, 0xb]),
+        ("suite::arith::modexp16", &[0xffff, 0xffff, 0xfff1]),
+        ("suite::arith::fix16_mul", &[]),
+        ("suite::arith::fix16_sadd", &[]),
+        ("suite::arith::fix16_div", &[]),
+        ("suite::hash::xorshift32", &[]),
+        ("suite::hash::pcg_rxs_m_xs", &[]),
+        ("suite::hash::pcg_step", &[0]),
+        ("suite::hash::pcg_hash", &[]),
+        ("suite::hash::fmix32", &[]),
+        ("suite::hash::murmur3_word", &[0x7473_6574, 0]),
+        ("suite::hash::murmur3_word", &[0x7473_6574, 0x9747_b28c]),
+        ("suite::hash::lowbias32", &[]),
+        ("suite::hash::lowbias32_r", &[]),
+        ("suite::hash::triple32", &[]),
+        ("suite::hash::triple32_r", &[]),
+        ("suite::hash::fnv1a_byte", &[0x811c_9dc5, 0x61]),
+        ("suite::hash::oaat_byte", &[0, 0x61]),
+        ("suite::hash::oaat_final", &[]),
+        ("suite::checksum::crc32c_word", &[0xffff_ffff, 0]),
+        ("suite::checksum::crc32c_byte", &[0xffff_ffff, 0]),
+        ("suite::checksum::adler32_byte", &[1, 0x57]),
+        ("suite::checksum::fletcher16_byte", &[0, 0x61]),
+        ("suite::bits::shuffle", &[]),
+        ("suite::bits::unshuffle", &[]),
+        ("suite::bits::hasvalue", &[]),
+        ("suite::bits::hasless", &[]),
+        ("suite::arith::icbrt", &[0]),
+        ("suite::arith::icbrt", &[0x1d]),
+        ("suite::arith::icbrt", &[0xffff_ffff]),
+        ("suite::arith::ilog10", &[]),
+        ("suite::arith::divu10", &[]),
+        ("suite::arith::isqrt_newton", &[0]),
+        ("suite::arith::isqrt_newton", &[0x18]),
+        ("suite::arith::isqrt_newton", &[0xffff_ffff]),
+        ("suite::arith::gcd_euclid", &[0x9fc6, 0x5e4c]),
+        ("suite::arith::gcd_euclid", &[1, 0xffff_ffff]),
+        ("suite::compare::sign", &[]),
+        ("suite::compare::sign_bth", &[]),
+        ("suite::compare::is_pow2", &[]),
+        ("suite::compare::cmp3", &[]),
+        ("suite::compare::add_overflows", &[]),
+        ("suite::compare::sub_overflows", &[]),
+        ("suite::compare::add_carries", &[]),
+        ("suite::compare::le_signed", &[]),
+        ("suite::compare::doz", &[]),
+        ("suite::compare::max_doz", &[]),
+        ("suite::compare::abs_diff", &[]),
+        ("suite::compare::in_bounds", &[]),
+        ("suite::compare::in_bounds_direct", &[]),
+        ("kernels::qr_a", &QR),
+        ("kernels::qr_b", &QR),
+        ("kernels::qr_c", &QR),
+        ("kernels::qr_d", &QR),
+        ("kernels::qr_rounds_a", &[QR[0], QR[1], QR[2], QR[3], 1]),
+        ("kernels::qr_rounds_a", &[QR[0], QR[1], QR[2], QR[3], 2]),
+        ("kernels::qr_rounds_a", &[QR[0], QR[1], QR[2], QR[3], 10]),
+        ("kernels::crc32_step", &[0xffff_ffff, 0]),
+        ("kernels::crc32_step", &[0xffff_ffff, 1]),
+        ("kernels::crc32_byte", &[0xffff_ffff, 0x31]),
+        ("kernels::qr", &QR),
+    ];
+
+    /// The IR files of both crates, written once per test.
+    struct Files {
+        kernels: Temp,
+        suite: Temp,
+    }
+
+    impl Files {
+        fn new() -> Files {
+            Files {
+                kernels: Temp::with("kernels.ll", kernels_ir()),
+                suite: Temp::with("suite.ll", suite_ir()),
+            }
+        }
+
+        /// The IR file and text of `func`'s crate.
+        fn of(&self, func: &str) -> (&str, &'static str) {
+            let (t, ir) = match func.starts_with("kernels::") {
+                true => (&self.kernels, kernels_ir()),
+                false => (&self.suite, suite_ir()),
+            };
+            (t.path().to_str().expect("UTF-8 path"), ir)
+        }
+    }
+
+    /// `func`'s inputs for a run: given, or [`DEFAULT`] cut to its arity.
+    fn inputs(given: &[u32], arity: usize) -> Vec<u32> {
+        match given {
+            [] => DEFAULT[..arity].to_vec(),
+            g => g.to_vec(),
+        }
+    }
+
+    /// The PISA-T steps of a precompiled module `b` / `m` from `store` (no halves).
+    fn pisa_steps(b: &recant_backend::Compiled, m: &Module, store: &[u32]) -> u64 {
+        let (l, _, _) = profile_pisa::run(b, m, store, DEFAULT_STEPS, None, &mut ());
+        assert!(l.finished());
+        l.steps
+    }
+
+    /// One run's row.
+    struct Row {
+        name: String,
+        before: u64,
+        after: u64,
+        kept: BTreeMap<&'static str, usize>,
+        updates: usize,
+        proof: Proof,
+    }
+
+    /// Per-function precomputed oracle state shared across repeated input runs
+    /// of the same function (`modexp16`, `isqrt`, `icbrt`, `gcd`, etc.).
+    struct FuncOracle {
+        opt_module: Module,
+        compiled_opt: Option<recant_backend::Compiled>,
+        proved: Option<bool>,
+        kept: BTreeMap<&'static str, usize>,
+        updates: usize,
+    }
+
+    /// No-contract `optimize` check state built in parallel with [`FuncOracle`].
+    struct PlainOracle {
+        module: Module,
+        compiled: recant_backend::Compiled,
+    }
+
+    /// The method's name in the table.
+    fn method(m: Method) -> &'static str {
+        match m {
+            Method::Slots => "slots",
+            Method::Pmh => "PMH",
+            Method::Serial => "step form",
+        }
+    }
+
+    /// The test's own oracle: does `cert::prove` prove the `lift` certificate
+    /// of `m` as `l`'s module (the function `func` of `ir`)? Built here, not
+    /// through `profile_opt::proves`, so the CLI's verdict is checked against
+    /// the solver's own outcome on whichever side of the rlimit a run lands.
+    fn certificate_proves(ir: &str, func: &str, l: &Lifted, m: &Module) -> bool {
+        let syms: Vec<String> = llvm_ir::defines(ir)
+            .into_iter()
+            .filter(|s| recant_lift::parse::names(s, func))
+            .collect();
+        let f = llvm_ir::read(ir, &syms[0]).expect("reads");
+        let f = llvm_unroll::by(&f, &l.unrolled).expect("unrolls");
+        let c = recant_mir::wf::check(m).expect("well formed");
+        let Ok(cert) = cert_lift::lift(&f, &c, &Io::of(l), func) else {
+            return false;
+        };
+        let z3 = Z3::from_env().unwrap_or_else(|e| panic!("{e}"));
+        let v = cert::prove(&z3, &cert).expect("decided or not");
+        v.outcome == Outcome::Proved
+    }
+
+    fn build_plain(lifted: &Lifted) -> PlainOracle {
+        let (module, _) = optimize(&lifted.module);
+        let wf = recant_mir::wf::check(&module).expect("well formed");
+        let compiled = recant_backend::compile(&wf).expect("compiles");
+        PlainOracle { module, compiled }
+    }
+
+    fn build_oracle(files: &Files, func: &str, lifted: &Lifted) -> FuncOracle {
+        let (_, ir) = files.of(func);
+        let (opt_module, report) = optimize_under(&lifted.module, &lifted.contract());
+        let proved = if opt_module != lifted.module {
+            Some(certificate_proves(ir, func, lifted, &opt_module))
+        } else {
+            None
+        };
+        let compiled_opt = if proved == Some(true) {
+            let c = recant_mir::wf::check(&opt_module).expect("well formed");
+            Some(recant_backend::compile(&c).expect("compiles"))
+        } else {
+            None
+        };
+        let mut kept = BTreeMap::new();
+        for r in report.regions.iter().filter(|r| r.accepted) {
+            let (m, _) = r.best.expect("a kept region has a method");
+            *kept.entry(method(m)).or_insert(0) += 1;
+        }
+        let updates = report.updates.iter().filter(|u| u.accepted).count();
+        FuncOracle {
+            opt_module,
+            compiled_opt,
+            proved,
+            kept,
+            updates,
+        }
+    }
+
+    /// Profile every input row of `func` before and after `--opt`, preparing the
+    /// lifted function (and its `--opt` proof + PISA-T compilation) once per
+    /// function instead of re-reading/re-gating IR and re-certifying per input row.
+    fn run_func_profiles(
+        files: &Files,
+        lifted: &Lifted,
+        func: &str,
+        givens: &[&[u32]],
+    ) -> Vec<(Profile, Profile)> {
+        let (file, ir) = files.of(func);
+        let run_opts: Vec<_> = givens
+            .iter()
+            .map(|given| {
+                let args = inputs(given, lifted.inputs.len());
+                opts(&args, FUEL, LIFT_BUDGET)
+            })
+            .collect();
+        let before = profile_lifted_runs(file, ir, func, lifted, &run_opts, false).expect(func);
+        let after = profile_lifted_runs(file, ir, func, lifted, &run_opts, true).expect(func);
+        before
+            .into_iter()
+            .zip(after)
+            .map(|((b, _), (a, _))| (b, a))
+            .collect()
+    }
+
+    /// Check `(before, after)` for `(func, given)` against its oracle and format `Row`.
+    fn check_row(
+        lifted: &Lifted,
+        plain: &PlainOracle,
+        oracle: &FuncOracle,
+        case: (&str, &[u32], usize),
+        profiles: (Profile, Profile),
+    ) -> Row {
+        let (func, given, n) = case;
+        let (before, after) = profiles;
+        let args = inputs(given, lifted.inputs.len());
+        let proof = after.opt.clone().expect("a verdict");
+        if let Some(proved) = oracle.proved {
+            assert_eq!(
+                proof.optimized(),
+                proved,
+                "{func}: run optimized <=> proved"
+            );
+            assert_eq!(matches!(proof, Proof::Proved { .. }), proved, "{func}");
+        }
+        let store = lifted.store(&args);
+        let _ = pisa_steps(&plain.compiled, &plain.module, &store);
+        match proof.optimized() {
+            true => {
+                assert_eq!(after.pisa.get(Class::Uncompute), 0, "{func}: no halves");
+                let compiled = oracle
+                    .compiled_opt
+                    .as_ref()
+                    .expect("proved module compiled");
+                assert_eq!(
+                    after.pisa.steps,
+                    pisa_steps(compiled, &oracle.opt_module, &store),
+                    "{func}: m is measured"
+                );
+            }
+            false => assert_eq!(after.pisa, before.pisa, "{func}: run as lifted"),
+        }
+        Row {
+            name: format!("{func} #{n}"),
+            before: before.pisa.steps,
+            after: after.pisa.steps,
+            kept: oracle.kept.clone(),
+            updates: oracle.updates,
+            proof,
+        }
+    }
+
+    /// The table, as markdown.
+    fn table(rows: &[Row]) -> String {
+        let mut o = String::from(
+            "| run | PISA-T as lifted | under the contract | ratio | regions kept (method) | e-graph rewrites kept | lift certificate |\n|---|---|---|---|---|---|---|\n",
+        );
+        for r in rows {
+            let kept: Vec<String> = r.kept.iter().map(|(m, n)| format!("{n} {m}")).collect();
+            let proof = match &r.proof {
+                Proof::Proved { rlimit } => format!("proved (rlimit {rlimit})"),
+                Proof::Refused(why) => format!("refused: {}", why.replace('|', "/")),
+                p => p.name().to_string(),
+            };
+            o += &format!(
+                "| {} | {} | {} | {:.2}× | {} | {} | {proof} |\n",
+                r.name,
+                r.before,
+                r.after,
+                r.before as f64 / r.after as f64,
+                kept.join(", "),
+                r.updates,
+            );
+        }
+        o
+    }
+
+    /// Schedule the slowest lifted functions first so worker threads finish evenly.
+    fn priority(func: &str) -> u8 {
+        match func {
+            "suite::arith::modexp16" => 0,
+            "suite::arith::fix16_div" => 1,
+            "suite::arith::isqrt_newton" | "suite::arith::icbrt" | "suite::arith::isqrt" => 2,
+            "suite::arith::gcd" | "suite::arith::gcd_euclid" => 3,
+            _ => 4,
+        }
+    }
+
     let files = Files::new();
     let mut seen: BTreeMap<&str, usize> = BTreeMap::new();
     // RECANT_344_RUNS=FROM..TO measures a part (a long run split by hand)

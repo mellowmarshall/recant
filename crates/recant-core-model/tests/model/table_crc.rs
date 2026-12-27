@@ -11,7 +11,9 @@
 use crate::support;
 
 use recant_backend::Compiled;
+#[cfg(feature = "opt-in")]
 use recant_core_model::energy::{Baseline, Gating, Hold, Ledger, Prices, Tables};
+#[cfg(feature = "opt-in")]
 use recant_core_model::report::{Workload, assumptions, markdown};
 use recant_core_model::uop::Class;
 use recant_emu::encoding::decode;
@@ -19,16 +21,23 @@ use recant_emu::machine::Dir as EmuDir;
 use recant_mir::interp;
 use recant_mir::ir::Dir;
 use recant_mir::wf::{self, Checked};
-use recant_smt::cert::{self, Certificate, Outcome};
+use recant_smt::cert::Certificate;
+#[cfg(feature = "opt-in")]
+use recant_smt::cert::{self, Outcome};
 use recant_smt::rmir::Target;
+#[cfg(feature = "opt-in")]
 use recant_smt::solver::Z3;
 use recant_workloads::crc32::checksum;
+#[cfg(feature = "opt-in")]
+use support::crc_table::{AGAINST_TABLE, near, on_core};
 use support::crc_table::{
-    AGAINST_TABLE, BUDGET, FUEL, LIMIT, MSIZE, SRC, T2, baseline_inputs, by_pc, compiled, module,
-    near, on_core, store,
+    BUDGET, FUEL, LIMIT, MSIZE, SRC, T2, baseline_inputs, by_pc, compiled, module, store,
 };
+#[cfg(feature = "opt-in")]
 use support::restated;
+#[cfg(feature = "opt-in")]
 use support::restated_pins_crc32 as pins;
+#[cfg(feature = "opt-in")]
 use support::{TABLE_LOOP_PER_BYTE, table_loop};
 
 /// Baseline A's inputs, the standard vectors, and every byte value once.
@@ -214,6 +223,17 @@ fn its_certificates_build() {
     let c = wf::check(&m).expect("checked");
     let p = compiled(&c);
     assert!(p.uses_memory());
+    let a = certificates(&c, &p);
+    assert_eq!(a.len(), CERTIFICATES);
+}
+
+#[cfg(feature = "opt-in")]
+#[test]
+#[ignore = "audit: periodic table_crc32 certificate determinism check"]
+fn its_certificates_build_deterministically() {
+    let m = module();
+    let c = wf::check(&m).expect("checked");
+    let p = compiled(&c);
     let (a, b) = (certificates(&c, &p), certificates(&c, &p));
     assert_eq!(a.len(), b.len());
     for (x, y) in a.iter().zip(&b) {
@@ -227,8 +247,9 @@ fn its_certificates_build() {
 /// loop branches directly on a resident variable, which leaves 15).
 const CERTIFICATES: usize = 15;
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "needs Z3 (scripts/smt/setup.sh): the table crc32's 15 certificates proved"]
+#[ignore = "audit: periodic Z3 proof of table_crc32 certificates"]
 fn the_table_crc32_certificates_prove() {
     let m = module();
     let c = wf::check(&m).expect("checked");
@@ -245,10 +266,10 @@ fn the_table_crc32_certificates_prove() {
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_crc32_table_on_core_against_baseline_a() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic Baseline A energy pins"]
+fn crc32_table_on_core_against_baseline_a() {
     let m = module();
     let c = wf::check(&m).expect("checked");
     let p = compiled(&c);
@@ -358,6 +379,7 @@ fn tier2_crc32_table_on_core_against_baseline_a() {
 /// if held every cycle (`Ledger::hold_mem`, the same at every hold); and
 /// the banks over the core in each configuration: clocked with every
 /// context held, idle stopped, and a full barrel. Printed as a table.
+#[cfg(feature = "opt-in")]
 fn apart_rows(w: &Workload, prices: &[Prices]) -> Vec<[(f64, f64); 5]> {
     let (ev, bits) = (w.events, &w.bits);
     println!(
@@ -400,10 +422,13 @@ fn apart_rows(w: &Workload, prices: &[Prices]) -> Vec<[(f64, f64); 5]> {
 }
 
 /// PISA-T instructions retired per run (both inputs), and by input.
+#[cfg(feature = "opt-in")]
 const RETIRED: u64 = 2_020;
+#[cfg(feature = "opt-in")]
 const PER_INPUT: [u64; 2] = [364, 1_656];
 
 /// [`apart_rows`], pinned, by pick and η as [`AGAINST_TABLE`].
+#[cfg(feature = "opt-in")]
 const APART: [[(f64, f64); 5]; 6] = [
     [
         (0.05036708503630496, 0.12492380631427777),

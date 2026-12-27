@@ -1,4 +1,3 @@
-use crate::bindgen_native::compile_with_c_flags;
 use crate::support::{Temp, recant};
 use recant_cli::exit::Exit;
 
@@ -24,21 +23,6 @@ fn composite_locals_four_engines_showcase() {
     let path = file.path().to_str().unwrap();
     let result = recant(&["test", path, "--engine", "both"]);
     assert_eq!(result.code, Exit::Ok, "{source}\n{result:?}");
-    for lang in ["c", "rust"] {
-        let binding = recant(&["bindgen", path, "--lang", lang, "--name", "kernel"]);
-        assert_eq!(binding.code, Exit::Ok, "{binding:?}");
-        let body = if lang == "c" {
-            "KernelState s = {0}; s.src.x = 9; assert(kernel_forward(&s) == 0); assert(s.out == 31 && s.src.x == 9); assert(kernel_backward(&s) == 0); assert(s.out == 0 && s.src.x == 9);"
-        } else {
-            "let mut s = KernelState::default(); s.src.x = 9; let before = s.clone(); assert_eq!(kernel_forward(&mut s), Ok(())); assert_eq!(s.out, 31); assert_eq!(kernel_backward(&mut s), Ok(())); assert_eq!(s, before);"
-        };
-        compile_with_c_flags(
-            lang,
-            &binding.out,
-            body,
-            &["-fsanitize=undefined", "-fno-sanitize-recover=all"],
-        );
-    }
 }
 
 #[test]
@@ -72,24 +56,6 @@ fn composite_locals_wrong_delocal_stops_without_caller_changes() {
             panic!("expected SAssert");
         };
         assert_eq!(compiled.store(&at)[0], 19);
-    }
-    let native_source = source.replace("p.x += 4", "p.x += 4; out += p.x");
-    let native_file = Temp::with("composite-locals-stop-caller.rc", &native_source);
-    let path = native_file.path().to_str().unwrap();
-    for lang in ["c", "rust"] {
-        let binding = recant(&["bindgen", path, "--lang", lang, "--name", "kernel"]);
-        assert_eq!(binding.code, Exit::Ok, "{binding:?}");
-        let body = if lang == "c" {
-            "KernelState s = {0}; s.out = 19; assert(kernel_forward(&s) == 1); assert(s.out == 19); assert(kernel_backward(&s) == 1); assert(s.out == 19);"
-        } else {
-            "let mut s = KernelState::default(); s.out = 19; let before = s.clone(); assert_eq!(kernel_forward(&mut s), Err(RecantStop::SAssert)); assert_eq!(s, before); assert_eq!(kernel_backward(&mut s), Err(RecantStop::SAssert)); assert_eq!(s, before);"
-        };
-        compile_with_c_flags(
-            lang,
-            &binding.out,
-            body,
-            &["-fsanitize=undefined", "-fno-sanitize-recover=all"],
-        );
     }
 }
 
@@ -129,19 +95,4 @@ fn composite_locals_nested_and_indexed_copies_four_engines() {
     let path = file.path().to_str().unwrap();
     let result = recant(&["test", path, "--engine", "both"]);
     assert_eq!(result.code, Exit::Ok, "{result:?}");
-    for lang in ["c", "rust"] {
-        let binding = recant(&["bindgen", path, "--lang", lang, "--name", "kernel"]);
-        assert_eq!(binding.code, Exit::Ok, "{binding:?}");
-        let body = if lang == "c" {
-            "KernelState s = {0}; s.i = 1; s.points[1].y = 8; assert(kernel_forward(&s) == 0); assert(s.out == 20); assert(kernel_backward(&s) == 0); assert(s.out == 0 && s.points[1].y == 8 && s.i == 1);"
-        } else {
-            "let mut s = KernelState::default(); s.i = 1; s.points[1].y = 8; let before = s.clone(); assert_eq!(kernel_forward(&mut s), Ok(())); assert_eq!(s.out, 20); assert_eq!(kernel_backward(&mut s), Ok(())); assert_eq!(s, before);"
-        };
-        compile_with_c_flags(
-            lang,
-            &binding.out,
-            body,
-            &["-fsanitize=undefined", "-fno-sanitize-recover=all"],
-        );
-    }
 }

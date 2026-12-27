@@ -69,6 +69,7 @@ fn runs_match(src: &str, hidden: &[usize]) -> (usize, usize) {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_runs_bool_narrow_and_literal_casts_like_recant_run_forward_and_backward() {
     let narrow = format!(
         "{E}a: u8\nb: u8\nc: u16\nd: u16\ne: i8\nf: i8\ng: i16\nh: i16\no1: u32\no2: u32\no3: u32\no4: u32\no5: u32\no6: u32\no7: u32\no8: u32\nfn main() {{\n  o1 ^= ((a + b) / 2) as u32\n  o2 ^= ((a - b) as i8) as u32\n  o3 ^= ((c * d) as u8) as u32\n  o4 ^= (e as u16) as u32\n  o5 ^= ((e + f) as i16) as u32\n  o6 ^= ((g << 3) as u8) as u32\n  o7 ^= (a as bool) as u32 + (g as bool) as u32\n  o8 ^= (-e <$ f) as u32 + (h as u8 as i16) as u32\n}}\n"
@@ -94,6 +95,7 @@ fn stage1_runs_bool_narrow_and_literal_casts_like_recant_run_forward_and_backwar
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_cast_errors_where_check_does() {
     let m = |decls: &str, body: &str| format!("{E}{decls}fn main() {{\n  {body}\n}}\n");
     refuse_all(&[
@@ -123,6 +125,7 @@ fn stage1_refuses_cast_errors_where_check_does() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_keeps_accepting_the_casts_it_builds() {
     let m = |decls: &str, body: &str| format!("{E}{decls}fn main() {{\n  {body}\n}}\n");
     accept_all(&[
@@ -143,6 +146,7 @@ fn stage1_keeps_accepting_the_casts_it_builds() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_valid_cast_and_secret_forms_it_does_not_build() {
     for case in [
         format!("{E}q: u64\no: u32\nfn main() {{\n  o ^= (q as @u8) as u32\n}}\n"),

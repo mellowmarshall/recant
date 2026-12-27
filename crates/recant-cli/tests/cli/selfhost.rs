@@ -19,14 +19,18 @@ pub(crate) fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+#[cfg(feature = "opt-in")]
 const DUMP_MAIN: &str =
     "procedure main\n  call init_tables;\n  call read_source;\n  call lex;\n  call dump\n";
 
+#[cfg(feature = "opt-in")]
 const PRINT_MAIN: &str = "procedure main\n  call init_tables;\n  call read_source;\n  call lex;\n  call parse;\n  call print\n";
 
 #[derive(Clone, Copy)]
 pub(crate) enum Main {
+    #[cfg(feature = "opt-in")]
     Dump,
+    #[cfg(feature = "opt-in")]
     Print,
     Emit,
 }
@@ -34,7 +38,9 @@ pub(crate) enum Main {
 impl Main {
     fn text(self) -> Option<&'static str> {
         match self {
+            #[cfg(feature = "opt-in")]
             Main::Dump => Some(DUMP_MAIN),
+            #[cfg(feature = "opt-in")]
             Main::Print => Some(PRINT_MAIN),
             Main::Emit => None,
         }
@@ -62,11 +68,15 @@ pub(crate) struct Stage1 {
 }
 
 pub(crate) fn stage1(main: Main) -> &'static Stage1 {
+    #[cfg(feature = "opt-in")]
     static DUMP: recant_meter::Once<Stage1> = recant_meter::Once::new();
+    #[cfg(feature = "opt-in")]
     static PRINT: recant_meter::Once<Stage1> = recant_meter::Once::new();
     static EMIT: recant_meter::Once<Stage1> = recant_meter::Once::new();
     let cell = match main {
+        #[cfg(feature = "opt-in")]
         Main::Dump => &DUMP,
+        #[cfg(feature = "opt-in")]
         Main::Print => &PRINT,
         Main::Emit => &EMIT,
     };
@@ -174,6 +184,21 @@ pub(crate) fn run(s: &Stage1, file: &Path) -> std::process::Output {
         .expect("run stage 1")
 }
 
+#[test]
+fn stage1_emit_smoke_accepts_core_and_refuses_invalid() {
+    let s = stage1(Main::Emit);
+    let ok = Temp::with("smoke-ok.rc", "x y\nprocedure main\n  x += y + 1\n");
+    let out = run(s, ok.path());
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(out.stderr.is_empty(), "{out:?}");
+    assert!(!out.stdout.is_empty());
+    let bad = Temp::with("smoke-bad.rc", "x\nprocedure main\n  y += 1\n");
+    let err = run(s, bad.path());
+    assert_ne!(err.status.code(), Some(0), "{err:?}");
+    assert!(err.stdout.starts_with(b"refused "), "{err:?}");
+}
+
+#[cfg(feature = "opt-in")]
 fn tokens(s: &Stage1, file: &Path) -> Vec<String> {
     let o = run(s, file);
     assert_eq!(
@@ -188,7 +213,9 @@ fn tokens(s: &Stage1, file: &Path) -> Vec<String> {
     text.lines().map(String::from).collect()
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn the_selfhost_lexer_splits_every_spec_program_as_the_rust_lexer_does() {
     let s = stage1(Main::Dump);
     let mut files = Vec::new();
@@ -204,6 +231,7 @@ fn the_selfhost_lexer_splits_every_spec_program_as_the_rust_lexer_does() {
     assert!(checked >= 130, "only {checked} programs");
 }
 
+#[cfg(feature = "opt-in")]
 fn rust_tokens(src: &str) -> Vec<String> {
     recant_syntax::lexer::lex(src)
         .tokens
@@ -212,7 +240,9 @@ fn rust_tokens(src: &str) -> Vec<String> {
         .collect()
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn the_selfhost_lexer_matches_the_rust_lexer_on_hard_inputs_in_both_editions() {
     let s = stage1(Main::Dump);
     let empty = Temp::with("empty.rc", "");
@@ -244,6 +274,7 @@ fn the_selfhost_lexer_matches_the_rust_lexer_on_hard_inputs_in_both_editions() {
     }
 }
 
+#[cfg(feature = "opt-in")]
 fn printed(s: &Stage1, file: &Path) -> Option<Vec<u8>> {
     let o = run(s, file);
     if o.status.code() == Some(0) {
@@ -260,7 +291,9 @@ fn printed(s: &Stage1, file: &Path) -> Option<Vec<u8>> {
     None
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn the_selfhost_parser_prints_programs_with_the_same_rmir_as_the_rust_compiler() {
     let s = stage1(Main::Print);
     let own = Temp::with("recantc-src.rc", &bundle(None));
@@ -304,6 +337,7 @@ fn the_selfhost_parser_prints_programs_with_the_same_rmir_as_the_rust_compiler()
     assert!(refused > 0);
 }
 
+#[cfg(feature = "opt-in")]
 const SAMPLE: &str = "const N = 2 + 1
 array a[N]
 x y z
@@ -319,6 +353,7 @@ procedure p
   skip
 ";
 
+#[cfg(feature = "opt-in")]
 const SAMPLE_PRINTED: &str = "const N = (2 + 1)
 array a[N]
 x
@@ -351,7 +386,9 @@ procedure p
   skip
 ";
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn the_selfhost_parser_writes_explicit_core_syntax_and_refuses_other_forms() {
     let s = stage1(Main::Print);
     let src = Temp::with("sample.rc", SAMPLE);

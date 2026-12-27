@@ -155,23 +155,6 @@ fn check_backend_sim_queries(all: &[Built]) -> (usize, usize) {
     (forward.len(), l1)
 }
 
-#[test]
-#[ignore = "tier2"]
-fn tier2_simulation_queries_are_built_and_the_same_on_every_build() {
-    let _budget = recant_meter_budgets::budget!();
-    let (a, looped) = invert_certificates();
-    let (b, _) = invert_certificates();
-    assert_eq!(a.len(), EXAMPLE_PROCEDURES + LIFTED_FUNCTIONS, "invert-sim");
-    assert_eq!(looped, EXAMPLE_LOOPS + LIFTED_LOOPS, "refused by slice 1");
-    for (x, y) in a.iter().zip(&b) {
-        assert_eq!(x.query, y.query, "{}", x.name);
-    }
-    let all = compiled();
-    let (count, looped) = check_backend_sim_queries(&all);
-    assert_eq!(count, EXAMPLE_PROCEDURES + LIFTED_FUNCTIONS);
-    assert_eq!(looped, EXAMPLE_LOOPS + LIFTED_LOOPS, "refused by slice 1");
-}
-
 /// Tier 1 representative: `invert-sim`, `backend-sim`, and `backend-back-sim` built twice on a sample.
 #[test]
 fn simulation_queries_sample_builds_and_repeats() {

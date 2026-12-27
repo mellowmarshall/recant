@@ -50,6 +50,7 @@ fn main() {
 ";
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_c_matches_recant_run_on_aliases_casts_and_len_forward_and_backward() {
     let file = Temp::with("casts.rc", PROGRAM);
     let part = emitted(file.path()).expect("stage 1 accepts the program");
@@ -69,6 +70,7 @@ fn stage1_c_matches_recant_run_on_aliases_casts_and_len_forward_and_backward() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_const_word_bounds_and_array_sizes_where_the_rust_compiler_does() {
     let mut cases = Vec::new();
     for bound in [
@@ -109,6 +111,7 @@ fn stage1_refuses_const_word_bounds_and_array_sizes_where_the_rust_compiler_does
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_len_alias_cast_and_assert_errors_where_the_rust_compiler_does() {
     let a = "const A: [u32; 3] = [1, 2, 3]\nconst N = 3\n";
     let cases = [
@@ -170,6 +173,7 @@ fn stage1_refuses_len_alias_cast_and_assert_errors_where_the_rust_compiler_does(
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_accepts_the_len_alias_cast_and_assert_forms_check_accepts() {
     let a = "const A: [u32; 3] = [1, 2, 3]\narray g[5]\n";
     for body in [

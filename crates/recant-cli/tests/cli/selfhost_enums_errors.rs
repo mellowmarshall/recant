@@ -1,4 +1,5 @@
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_matches_recant_check_on_enum_and_match_errors() {
     let cases: &[(&str, &str)] = &[
         (&format!("{E}enum E {{}}\nfn main() {{}}\n"), "R-WF-029"),
@@ -195,6 +196,7 @@ fn stage1_matches_recant_check_on_enum_and_match_errors() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_fails_closed_on_deferred_enum_forms() {
     let cases = [
         format!("{E}struct P {{ x: u32 }}\nenum E {{ A(P) }}\nfn main() {{}}\n"),

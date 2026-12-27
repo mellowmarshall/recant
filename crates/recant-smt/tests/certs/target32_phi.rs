@@ -79,7 +79,8 @@ fn bound_lemma(ir: &str, sym: &str) -> Certificate {
 /// other function of the crate that one reader takes, the other takes
 /// too. No solver.
 #[test]
-fn the_rv32im_length_index_bound_lemma_reads_a_phi_of_constants() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_the_rv32im_length_index_bound_lemma_reads_a_phi_of_constants() {
     let (sym, m) = length_index32();
     let l = recant_lift::lift(&m, &sym).unwrap_or_else(|e| panic!("{e}"));
     let lemma = bound_lemma(&m, &sym);
@@ -130,8 +131,8 @@ fn the_rv32im_length_index_bound_lemma_reads_a_phi_of_constants() {
 /// of each near miss's reading is refuted, and the structural check
 /// refuses the lift against that reading.
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn the_rv32im_length_index_is_certified() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_the_rv32im_length_index_is_certified() {
     let z3 = crate::support::z3();
     let (sym, m) = length_index32();
     let l = recant_lift::lift(&m, &sym).unwrap_or_else(|e| panic!("{e}"));

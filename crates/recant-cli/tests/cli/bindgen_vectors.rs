@@ -2,10 +2,13 @@ use crate::bindgen_native::golden;
 use crate::support::{Temp, no_tools, recant, recant_tools};
 use recant_ast::runs::Outcome;
 use recant_cli::exit::Exit;
-use recant_syntax::host_layout::{Kind, Layout};
+#[cfg(feature = "opt-in")]
+use recant_syntax::host_layout::Kind;
+use recant_syntax::host_layout::Layout;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+#[cfg(feature = "opt-in")]
 pub(crate) const COMMITTED: [&str; 13] = [
     "../ed2027/const_records.rc",
     "../ed2027/tuples.rc",
@@ -188,6 +191,7 @@ pub(crate) fn file_layout(file: &Path) -> (Layout, Vec<Option<Lane>>) {
     (layout, paths)
 }
 
+#[cfg(feature = "opt-in")]
 pub(crate) fn scalar_type<'a>(path: &str, layout: &'a Layout) -> &'a str {
     let mut fields = &layout.globals;
     for part in path.split('.') {
@@ -249,6 +253,7 @@ pub(crate) fn eval_golden(file: &Path, starts: &[(Vec<u32>, u32, u32)]) -> Vec<G
         .collect()
 }
 
+#[cfg(feature = "opt-in")]
 pub(crate) fn mir_layout(file: &Path) -> (recant_mir::ir::Module, Layout, Vec<Option<Lane>>) {
     let src = std::fs::read_to_string(file).unwrap();
     let parsed = recant_syntax::contracts::parse_file(file, &src).unwrap();
@@ -258,11 +263,13 @@ pub(crate) fn mir_layout(file: &Path) -> (recant_mir::ir::Module, Layout, Vec<Op
     (module, layout, paths)
 }
 
+#[cfg(feature = "opt-in")]
 pub(crate) fn mir_module(file: &Path) -> (recant_mir::ir::Module, Vec<Option<Lane>>) {
     let (module, _, paths) = mir_layout(file);
     (module, paths)
 }
 
+#[cfg(feature = "opt-in")]
 pub(crate) fn mir_run(
     checked: &recant_mir::wf::Checked<'_>,
     start: &[u32],

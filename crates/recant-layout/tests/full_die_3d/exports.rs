@@ -1,85 +1,241 @@
 use super::*;
-use std::process::Command;
+use crate::report_validate::parse_json;
+use crate::report_validate_xml::{XmlEl, parse_svg};
+
+struct WdmArc {
+    x0: f64,
+    y0: f64,
+    r: f64,
+    s: f64,
+    sweep: u8,
+    x1: f64,
+    y1: f64,
+}
+
+fn elements<'a>(parent: &'a XmlEl, cls: &str) -> Vec<&'a XmlEl> {
+    parent
+        .descendants()
+        .into_iter()
+        .filter(|e| e.attr("class") == Some(cls))
+        .collect()
+}
+
+fn positions(e: &XmlEl) -> Vec<f64> {
+    let bytes = e.attr("transform").unwrap().as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        let start = i;
+        if bytes[i] == b'-'
+            && bytes
+                .get(i + 1)
+                .is_some_and(|b| matches!(b, b'0'..=b'9' | b'.'))
+        {
+            i += 1;
+        }
+        if matches!(bytes[i], b'0'..=b'9' | b'.') {
+            while i < bytes.len() && matches!(bytes[i], b'0'..=b'9' | b'.') {
+                i += 1;
+            }
+            let tok = std::str::from_utf8(&bytes[start..i]).unwrap();
+            out.push(tok.parse::<f64>().unwrap());
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+fn is_pos_num(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'.'))
+}
+
+fn parse_wdm_arcs(d: &str) -> Vec<WdmArc> {
+    let toks: Vec<&str> = d.split(' ').collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + 8 < toks.len() {
+        let Some(lx) = toks[i].strip_prefix('L') else {
+            i += 1;
+            continue;
+        };
+        let Some(ar) = toks[i + 2].strip_prefix('A') else {
+            i += 1;
+            continue;
+        };
+        let valid = is_pos_num(lx)
+            && is_pos_num(toks[i + 1])
+            && is_pos_num(ar)
+            && is_pos_num(toks[i + 3])
+            && toks[i + 4] == "0"
+            && toks[i + 5] == "0"
+            && matches!(toks[i + 6], "0" | "1")
+            && is_pos_num(toks[i + 7])
+            && is_pos_num(toks[i + 8]);
+        if valid {
+            out.push(WdmArc {
+                x0: lx.parse().unwrap(),
+                y0: toks[i + 1].parse().unwrap(),
+                r: ar.parse().unwrap(),
+                s: toks[i + 3].parse().unwrap(),
+                sweep: toks[i + 6].parse().unwrap(),
+                x1: toks[i + 7].parse().unwrap(),
+                y1: toks[i + 8].parse().unwrap(),
+            });
+            i += 9;
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
 
 fn verify_outputs(die: &FullDie3d) {
-    let code = r#"
-import json, math, re, sys, xml.etree.ElementTree as ET
-def unique(items):
-    assert len(items) == len(dict(items))
-    return dict(items)
-def reject(n):
-    raise ValueError(n)
-def number(s):
-    n = float(s)
-    assert math.isfinite(n) and (n or not s.startswith('-'))
-    return n
-data = json.loads(sys.argv[1], object_pairs_hook=unique, parse_constant=reject,
-                  parse_float=number, parse_int=number)
-json.dumps(data, allow_nan=False)
-assert data['schema'] == 'recant.layout.full_die_3d.v1'
-assert data['provenance'] == '[I] UNCALIBRATED' and data['co_drc'] == 'pass'
-sp = data['spatial']
-assert len(data['tiers']) == sp['tier_count'] == 2
-islands = {i['name'] for i in sp['islands']}
-assert len(data['connections']) == len(sp['links'])
-for c, link in zip(data['connections'], sp['links']):
-    assert c['link'] == link['name']
-    assert c['source'] in islands and c['destination'] in islands
-assert [s['schedule'] for s in data['schedules']] == ['Unbalanced', 'PhaseBalanced']
-for s in data['schedules']:
-    clocks = [c[s['schedule']] for plane in data['tiers'] for c in plane['clocks']]
-    assert all(c['timing'] == 'pass' for c in clocks)
-    assert s['worst_skew_ps'] == max(c['skew_ps'] for c in clocks)
-    assert s['subcircuits'] == len(clocks) + len(sp['links'])
-root = ET.fromstring(sys.argv[2])
-ns = '{http://www.w3.org/2000/svg}'
-assert root.tag == ns + 'svg' and not list(root.iter(ns+'script'))
-_, _, w, h = map(float, root.attrib['viewBox'].split())
-assert [0.,0.,w,h] == list(map(float,root.attrib['viewBox'].split()))
-assert (w,h) == (float(root.get('width')),float(root.get('height')))
-def elements(parent, cls):
-    return [e for e in parent.iter() if e.get('class') == cls]
-def positions(e):
-    return list(map(float, re.findall(r'-?[0-9.]+', e.get('transform'))))
-legends = elements(root,'legend')
-assert len(legends) == 8
-for legend in legends:
-    x,y = positions(legend)
-    assert 0 < x and x + 280 < w and 16 < y < h-8
-panels = elements(root,'tier-panel')
-assert [p.get('data-tier') for p in panels] == ['0','1']
-right = 0
-for t, panel in enumerate(panels):
-    x,y,k,ky = positions(panel)
-    assert x > right and 0 < k == -ky
-    right = x + k*sp['die_width_um']
-    assert right < w and 120 < y+ky*sp['die_height_um'] < y < 620
-    clocks = data['tiers'][t]['clocks']
-    assert len(elements(panel,'core')) == len(elements(panel,'guard')) == len(clocks)
-    assert len(elements(panel,'clock')) == sum(len(c['Unbalanced']['phases']) for c in clocks)
-    for cls in ['M4','M5','V4','sync-wire','serdes-p','serdes-n','hybrid-koz','hybrid-rdl','mrr-halo']:
-        assert elements(panel,cls), cls
-    assert len(elements(panel,'hybrid-bump')) == sum(l['lanes'] for l in sp['links'] if l['kind']=='hybrid_bond')
-    guide, = [l['geometry'] for l in sp['links'] if l['kind']=='wdm' and l['src']['tier']==t]
-    path, = elements(panel,'optical-wdm')
-    pts = guide['points_um']
-    arcs = re.findall(r'L([0-9.]+) ([0-9.]+) A([0-9.]+) ([0-9.]+) 0 0 ([01]) ([0-9.]+) ([0-9.]+)',path.get('d'))
-    assert len(arcs) == len(pts)-2 == guide['bend_count'] > 0
-    for arc, a, (x,y), b in zip(arcs, pts, pts[1:], pts[2:]):
-        x0,y0,r,s,sweep,x1,y1 = map(float,arc)
-        assert r == s == guide['bend_radius_um']
-        def unit(d):
-            return (d>0)-(d<0)
-        u,v = unit(a[0]-x),unit(a[1]-y)
-        p,q = unit(b[0]-x),unit(b[1]-y)
-        assert (x0,y0,x1,y1) == (x+r*u,y+r*v,x+r*p,y+r*q)
-        assert u*p+v*q == 0 and sweep == (v*p-u*q>0)
-"#;
-    let status = Command::new("python3")
-        .args(["-B", "-c", code, &die.json(), &die.svg()])
-        .status()
-        .unwrap();
-    assert!(status.success());
+    let data = parse_json(&die.json()).unwrap();
+    assert_eq!(data.get("schema").as_str(), "recant.layout.full_die_3d.v1");
+    assert_eq!(data.get("provenance").as_str(), "[I] UNCALIBRATED");
+    assert_eq!(data.get("co_drc").as_str(), "pass");
+    let sp = data.get("spatial");
+    let tiers = data.get("tiers").as_arr();
+    assert_eq!(tiers.len(), 2);
+    assert_eq!(sp.get("tier_count").as_usize(), 2);
+    let islands: BTreeSet<&str> = sp
+        .get("islands")
+        .as_arr()
+        .iter()
+        .map(|i| i.get("name").as_str())
+        .collect();
+    let conns = data.get("connections").as_arr();
+    let links = sp.get("links").as_arr();
+    assert_eq!(conns.len(), links.len());
+    for (c, link) in conns.iter().zip(links) {
+        assert_eq!(c.get("link").as_str(), link.get("name").as_str());
+        assert!(islands.contains(c.get("source").as_str()));
+        assert!(islands.contains(c.get("destination").as_str()));
+    }
+    let schedules = data.get("schedules").as_arr();
+    let sched_names: Vec<&str> = schedules
+        .iter()
+        .map(|s| s.get("schedule").as_str())
+        .collect();
+    assert_eq!(sched_names, ["Unbalanced", "PhaseBalanced"]);
+    for s in schedules {
+        let sched = s.get("schedule").as_str();
+        let clocks: Vec<_> = tiers
+            .iter()
+            .flat_map(|plane| plane.get("clocks").as_arr())
+            .map(|c| c.get(sched))
+            .collect();
+        assert!(clocks.iter().all(|c| c.get("timing").as_str() == "pass"));
+        let worst = clocks
+            .iter()
+            .map(|c| c.get("skew_ps").as_f64())
+            .fold(f64::NEG_INFINITY, f64::max);
+        let declared = s.get("worst_skew_ps").as_f64();
+        assert!((declared - worst).abs() == 0.0, "{declared} != {worst}");
+        assert_eq!(s.get("subcircuits").as_usize(), clocks.len() + links.len());
+    }
+    let root = parse_svg(&die.svg()).unwrap();
+    let vb: Vec<f64> = root
+        .attr("viewBox")
+        .unwrap()
+        .split_whitespace()
+        .map(|s| s.parse::<f64>().unwrap())
+        .collect();
+    assert_eq!(vb.len(), 4);
+    let (w, h) = (vb[2], vb[3]);
+    assert!(vb[0] == 0.0 && vb[1] == 0.0);
+    let rw: f64 = root.attr("width").unwrap().parse().unwrap();
+    let rh: f64 = root.attr("height").unwrap().parse().unwrap();
+    assert!((w - rw).abs() == 0.0 && (h - rh).abs() == 0.0);
+    let legends = elements(&root, "legend");
+    assert_eq!(legends.len(), 8);
+    for legend in legends {
+        let pos = positions(legend);
+        assert_eq!(pos.len(), 2);
+        let (x, y) = (pos[0], pos[1]);
+        assert!(0.0 < x && x + 280.0 < w && 16.0 < y && y < h - 8.0);
+    }
+    let panels = elements(&root, "tier-panel");
+    let panel_tiers: Vec<Option<&str>> = panels.iter().map(|p| p.attr("data-tier")).collect();
+    assert_eq!(panel_tiers, [Some("0"), Some("1")]);
+    let mut right = 0.0;
+    let die_w = sp.get("die_width_um").as_f64();
+    let die_h = sp.get("die_height_um").as_f64();
+    let hybrid_lanes: usize = links
+        .iter()
+        .filter(|l| l.get("kind").as_str() == "hybrid_bond")
+        .map(|l| l.get("lanes").as_usize())
+        .sum();
+    for (t, panel) in panels.iter().enumerate() {
+        let pos = positions(panel);
+        assert_eq!(pos.len(), 4);
+        let (x, y, k, ky) = (pos[0], pos[1], pos[2], pos[3]);
+        assert!(x > right && k > 0.0 && (k + ky).abs() == 0.0);
+        right = x + k * die_w;
+        let top = y + ky * die_h;
+        assert!(right < w && 120.0 < top && top < y && y < 620.0);
+        let clocks = tiers[t].get("clocks").as_arr();
+        assert_eq!(elements(panel, "core").len(), clocks.len());
+        assert_eq!(elements(panel, "guard").len(), clocks.len());
+        let phase_count: usize = clocks
+            .iter()
+            .map(|c| c.get("Unbalanced").get("phases").as_arr().len())
+            .sum();
+        assert_eq!(elements(panel, "clock").len(), phase_count);
+        for cls in [
+            "M4",
+            "M5",
+            "V4",
+            "sync-wire",
+            "serdes-p",
+            "serdes-n",
+            "hybrid-koz",
+            "hybrid-rdl",
+            "mrr-halo",
+        ] {
+            assert!(!elements(panel, cls).is_empty(), "{cls}");
+        }
+        assert_eq!(elements(panel, "hybrid-bump").len(), hybrid_lanes);
+        let guides: Vec<_> = links
+            .iter()
+            .filter(|l| l.get("kind").as_str() == "wdm" && l.get("src").get("tier").as_usize() == t)
+            .map(|l| l.get("geometry"))
+            .collect();
+        assert_eq!(guides.len(), 1);
+        let guide = guides[0];
+        let paths = elements(panel, "optical-wdm");
+        assert_eq!(paths.len(), 1);
+        let pts: Vec<(f64, f64)> = guide
+            .get("points_um")
+            .as_arr()
+            .iter()
+            .map(|pt| {
+                let pair = pt.as_arr();
+                assert_eq!(pair.len(), 2);
+                (pair[0].as_f64(), pair[1].as_f64())
+            })
+            .collect();
+        let arcs = parse_wdm_arcs(paths[0].attr("d").unwrap());
+        let bend_count = guide.get("bend_count").as_usize();
+        assert!(bend_count > 0);
+        assert_eq!(arcs.len(), pts.len() - 2);
+        assert_eq!(arcs.len(), bend_count);
+        let bend_r = guide.get("bend_radius_um").as_f64();
+        let unit = |d: f64| i8::from(d > 0.0) - i8::from(d < 0.0);
+        for (arc, win) in arcs.iter().zip(pts.windows(3)) {
+            assert!((arc.r - arc.s).abs() == 0.0 && (arc.r - bend_r).abs() == 0.0);
+            let (a, (px, py), b) = (win[0], win[1], win[2]);
+            let (u, v) = (unit(a.0 - px), unit(a.1 - py));
+            let (p, q) = (unit(b.0 - px), unit(b.1 - py));
+            assert!((arc.x0 - (px + arc.r * f64::from(u))).abs() == 0.0);
+            assert!((arc.y0 - (py + arc.r * f64::from(v))).abs() == 0.0);
+            assert!((arc.x1 - (px + arc.r * f64::from(p))).abs() == 0.0);
+            assert!((arc.y1 - (py + arc.r * f64::from(q))).abs() == 0.0);
+            assert_eq!(u * p + v * q, 0);
+            assert_eq!(arc.sweep, u8::from(v * p - u * q > 0));
+        }
+    }
 }
 
 #[test]

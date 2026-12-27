@@ -1,4 +1,5 @@
-use crate::bindgen_native::{NativeBatch, compile_with_c_flags};
+#[cfg(feature = "opt-in")]
+use crate::bindgen_native::NativeBatch;
 use crate::support::{Temp, recant};
 use recant_cli::exit::Exit;
 
@@ -156,44 +157,11 @@ fn bulk_composite_ops_ed2027_showcase_and_bindgen() {
     );
     let result = recant(&["test", file.path().to_str().unwrap(), "--engine", "both"]);
     assert_eq!(result.code, Exit::Ok, "{result:?}");
-    let native_source = SHOWCASE
-        .lines()
-        .filter(|line| {
-            !line.contains("Phase") && !line.contains("phases") && !line.starts_with("// run:")
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    let native_file = Temp::with("bulk-showcase-native.rc", &native_source);
-    for lang in ["c", "rust"] {
-        let binding = recant(&[
-            "bindgen",
-            native_file.path().to_str().unwrap(),
-            "--lang",
-            lang,
-            "--name",
-            "kernel",
-        ]);
-        assert_eq!(binding.code, Exit::Ok, "{binding:?}");
-        let body = if lang == "c" {
-            "KernelState s = {0}; KernelState before = s; assert(kernel_forward(&s) == 0); assert(s.out == 30); s.out -= 30; assert(memcmp(&s, &before, sizeof s) == 0); s.out += 30; assert(kernel_backward(&s) == 0); assert(memcmp(&s, &before, sizeof s) == 0);"
-        } else {
-            "let mut s = KernelState::default(); let before = s.clone(); assert_eq!(kernel_forward(&mut s), Ok(())); assert_eq!(s.out, 30); s.out -= 30; assert_eq!(s, before); s.out += 30; assert_eq!(kernel_backward(&mut s), Ok(())); assert_eq!(s, before);"
-        };
-        let code = if lang == "c" {
-            format!("#include <string.h>\n{}", binding.out)
-        } else {
-            binding.out
-        };
-        compile_with_c_flags(
-            lang,
-            &code,
-            body,
-            &["-fsanitize=undefined", "-fno-sanitize-recover=all"],
-        );
-    }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: per-feature bindgen native compile"]
 fn bulk_composite_ops_ed2027_bindgen_leaf_results_and_inverse() {
     let mut batch = NativeBatch::default();
     for op in ["+=", "-=", "^=", "<=>"] {

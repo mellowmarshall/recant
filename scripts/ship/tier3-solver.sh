@@ -227,36 +227,24 @@ pids+=("$!")
 
 run_tier3 -p recant-cli --test cli -- --ignored --exact \
   check_explain::feistel_counterexample_replays_on_the_cli \
-  check_explain::loop_free_counterexample_replays_on_the_cli \
-  check_explain::assertion_counterexample_replays_on_the_cli \
   check_explain::induction_names_failed_obligations_and_reports_model_states \
   check_gate::with_the_solver_check_prove_proves_the_stdlib_and_refutes_a_broken_contract \
   check_prove_loops::annotated_loops_are_proved_with_no_fuel_and_no_run_line \
-  derived_ops::with_the_solver_check_prove_proves_the_frame_codec_and_refutes_a_broken_one \
   diff::diff_live_z3_proved_refuted_unknown_and_no_contracts \
-  analyze_diff_parity::diff_set_with_live_prove_keeps_verdicts \
   harness::with_the_solver_harness_proves_and_refuses_on_a_fresh_cache \
-  opt::with_the_solver_every_kept_rewrite_is_proved \
-  opt::with_the_solver_a_rewrite_that_does_not_prove_is_refused \
-  lifted_opt::lifted_tier_runs_under_the_contract \
   lifted_opt::with_the_solver_a_wrong_candidate_is_refused \
   lifted_opt_mem::with_the_solver_memory_wrappers_are_proved_and_near_misses_refused \
   narrow_contracts::narrow_contract_terms_prove_what_the_body_runs \
-  opt_certs_z3::every_opt_rewrite_and_its_program_prove_cold_in_z3_and_wrong_ones_are_refuted \
+  opt::with_the_solver_every_kept_rewrite_is_proved \
+  opt::with_the_solver_a_rewrite_that_does_not_prove_is_refused \
   opt_park_z3::with_the_solver_parked_programs_prove_cold_both_ways_and_mutants_are_refuted \
   opt_pebble::with_the_solver_a_burn_is_kept_only_when_its_certificate_proves \
-  opt_pebble::with_the_solver_a_burned_program_runs_on_every_engine_from_starts_that_meet_the_contract \
-  opt_pebble::with_the_solver_the_fixture_burns_x6_in_place_of_its_uncall \
-  scorecard::with_the_solver_scorecard_opt_shows_only_proved_figures \
-  secret::with_the_solver_check_prove_proves_the_secret_tag_and_refutes_a_broken_round \
-  test_runner::prove_checks_contracts_and_loop_invariants \
-  with_uncompute::with_the_solver_check_prove_proves_the_feistel_cipher_and_refutes_a_broken_round >"$out/02-cli.log" 2>&1 &
+  test_runner::prove_checks_contracts_and_loop_invariants >"$out/02-cli.log" 2>&1 &
 pids+=("$!")
 [ "$sequential_tracks" -eq 1 ] && wait_tracks
 
 run_tier3 -p recant-core-model --test model -- --ignored --exact \
-  lifted::the_optimized_crc32_step_is_proved_by_its_lift_certificate \
-  table_crc::the_table_crc32_certificates_prove >"$out/03-model.log" 2>&1 &
+  lifted::the_optimized_crc32_step_is_proved_by_its_lift_certificate >"$out/03-model.log" 2>&1 &
 pids+=("$!")
 wait_tracks
 

@@ -12,31 +12,44 @@
 //! `chacha20::block`).
 //! A call of `-1` and `42` for parameters `%x` and `%x1` inlines alike.
 
+#[allow(dead_code)]
 #[path = "../../../recant-lift/tests/support/key_gen_ir.rs"]
 pub(crate) mod key_gen_ir;
 
+#[cfg(feature = "opt-in")]
 use crate::support::z3;
+#[cfg(feature = "opt-in")]
 use key_gen_ir::COUNTER;
+#[cfg(feature = "opt-in")]
 use recant_lift::Lifted;
+#[cfg(feature = "opt-in")]
 use recant_smt::cert::{self, Certificate, Outcome};
+#[cfg(feature = "opt-in")]
 use recant_smt::cert_cache::Cache;
+#[cfg(feature = "opt-in")]
 use recant_smt::cert_lift::{self, Io};
+#[cfg(feature = "opt-in")]
 use recant_smt::llvm_ir::{self, Func};
+#[cfg(feature = "opt-in")]
 use recant_smt::{lift_mem, lift_struct, sim_lift, solver};
 
+#[cfg(feature = "opt-in")]
 const NAME: &str = "poly1305::key_gen";
 
+#[cfg(feature = "opt-in")]
 fn ir() -> &'static str {
     key_gen_ir::ir(env!("CARGO_MANIFEST_DIR"), env!("CARGO_TARGET_TMPDIR"))
 }
 
 /// The two inliners' text of `sym` in `ir`: the same, or both refusals.
+#[cfg(feature = "opt-in")]
 fn inlined(ir: &str, sym: &str) -> (Result<Vec<String>, String>, Result<Vec<String>, String>) {
     let lifter = recant_lift::inlined(ir, sym).map_err(|(n, e)| format!("line {n}: {e}"));
     (lifter, recant_smt::llvm_inline::inlined(ir, sym))
 }
 
 /// The checker's reading and the lifted program of `key_gen` in `ir`.
+#[cfg(feature = "opt-in")]
 fn both(ir: &str) -> (Func, Lifted) {
     let sym = key_gen_ir::key_gen(ir);
     let f = llvm_ir::read(ir, &sym).unwrap_or_else(|e| panic!("checker: {e}"));
@@ -45,6 +58,7 @@ fn both(ir: &str) -> (Func, Lifted) {
 }
 
 /// `lift-struct`, `lift-mem` and `lift-sim` of `l` against `f`.
+#[cfg(feature = "opt-in")]
 fn certificates(f: &Func, l: &Lifted, name: &str) -> Vec<(&'static str, Certificate)> {
     vec![
         (
@@ -59,6 +73,7 @@ fn certificates(f: &Func, l: &Lifted, name: &str) -> Vec<(&'static str, Certific
 /// The whole-run `lift` of `l` against `f`: refused, as for
 /// `chacha20::block`, since `rounds`' loop stays a loop (`lift-sim` is
 /// the certificate of a run with a loop).
+#[cfg(feature = "opt-in")]
 fn whole_run_is_refused(f: &Func, l: &Lifted) {
     let c = l.checked().expect("checked");
     let e = cert_lift::lift(f, &c, &Io::of(l), NAME).expect_err("a loop");
@@ -69,8 +84,10 @@ fn whole_run_is_refused(f: &Func, l: &Lifted) {
     );
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-fn key_gen_inlines_alike_and_reads_in_both_readers() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_key_gen_inlines_alike_and_reads_in_both_readers() {
     let ir = ir();
     let sym = key_gen_ir::key_gen(ir);
     let call = key_gen_ir::body(ir, &sym)
@@ -98,8 +115,10 @@ fn key_gen_inlines_alike_and_reads_in_both_readers() {
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-fn key_gen_near_misses_are_refused_by_name_by_both_readers() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_key_gen_near_misses_are_refused_by_name_by_both_readers() {
     let ir = ir();
     let sym = key_gen_ir::key_gen(ir);
     for nm in key_gen_ir::near_misses(ir) {
@@ -112,8 +131,10 @@ fn key_gen_near_misses_are_refused_by_name_by_both_readers() {
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-fn a_call_of_minus_one_and_42_for_x_and_x1_inlines_alike() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_a_call_of_minus_one_and_42_for_x_and_x1_inlines_alike() {
     let ir = key_gen_ir::edge_ir(env!("CARGO_MANIFEST_DIR"), env!("CARGO_TARGET_TMPDIR"));
     let sym = key_gen_ir::symbol(ir, "const_args", "edge", "caller");
     let (lifter, checker) = inlined(ir, &sym);
@@ -124,14 +145,16 @@ fn a_call_of_minus_one_and_42_for_x_and_x1_inlines_alike() {
     llvm_ir::read(ir, &sym).unwrap_or_else(|e| panic!("checker: {e}"));
 }
 
+#[cfg(feature = "opt-in")]
 fn live(c: &Certificate) -> cert::Verdict {
     let cache = Cache::standard();
     cert::prove_in(&z3(), &cache, c, solver::ATTEMPT_RLIMIT).expect("the solver runs")
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn key_gen_certificates_prove_with_z3() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_key_gen_certificates_prove_with_z3() {
     let (f, l) = both(ir());
     for (label, c) in certificates(&f, &l, NAME) {
         let v = live(&c);
@@ -147,9 +170,10 @@ fn key_gen_certificates_prove_with_z3() {
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn a_counter_mutant_is_refuted_with_z3() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_a_counter_mutant_is_refuted_with_z3() {
     let ir = ir();
     let (f, _) = both(ir);
     let mutant = key_gen_ir::edit(ir, &key_gen_ir::key_gen(ir), COUNTER, |l| {

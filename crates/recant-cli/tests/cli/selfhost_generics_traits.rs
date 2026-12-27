@@ -7,6 +7,7 @@ use crate::support::{Temp, csv, recant};
 use recant_cli::exit::Exit;
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_compiles_ed2027_generics_and_traits_spec_and_matches_runs() {
     let spec = root().join("spec/lang/ed2027/generics_and_traits.rc");
     let src = std::fs::read_to_string(&spec).expect("read spec file");
@@ -32,6 +33,7 @@ fn stage1_compiles_ed2027_generics_and_traits_spec_and_matches_runs() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_monomorphizes_generic_structs_enums_mixed_and_const_fns() {
     let src = r#"edition "2027"
 struct Pair<T> { a: T, b: T }
@@ -178,6 +180,7 @@ fn main() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_lowers_static_traits_defaults_bounds_ufcs_and_generic_methods() {
     let traits_src = r#"edition "2027"
 trait Step {
@@ -364,6 +367,7 @@ fn main() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_preserves_secret_effects_pub_traits_and_ed2026_compat() {
     let secret_src = r#"edition "2027"
 struct Wrap<T> { pair: ([T; 2], u32) }

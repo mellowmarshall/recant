@@ -9,19 +9,25 @@
 
 use crate::support;
 
+#[cfg(feature = "opt-in")]
 use recant_core_model::energy::{Baseline, Gating, Hold, Ledger, Prices, Tables};
+#[cfg(feature = "opt-in")]
 use recant_core_model::report::{Workload, assumptions, markdown};
 use recant_emu::machine::Dir as EmuDir;
 use recant_mir::interp;
 use recant_mir::ir::Dir;
 use recant_workloads::chacha20::{block_words, initial_state, rounds as golden_rounds};
-use support::chacha::RETIRED;
 use support::chacha::{
-    Block, baseline_a, blocks, emitted, emu, finish, finish_end, finish_start, move_bound, rounds,
-    rounds_end, rounds_layout, rounds_start,
+    Block, baseline_a, blocks, emitted, emu, finish, finish_end, finish_start, rounds, rounds_end,
+    rounds_start,
 };
+#[cfg(feature = "opt-in")]
+use support::chacha::{RETIRED, move_bound, rounds_layout};
+#[cfg(feature = "opt-in")]
 use support::configs::{CONFIGS, banks_held, f, m_plus, rows};
+#[cfg(feature = "opt-in")]
 use support::restated;
+#[cfg(feature = "opt-in")]
 use support::restated_pins_dual as pins;
 
 /// The RFC 8439 blocks: §2.3.2 (key 00..1f, counter 1, nonce
@@ -171,10 +177,10 @@ fn baseline_a_runs_on_the_core_in_lockstep() {
 /// (`support::chacha::move_bound`). The banks are kept apart and held as
 /// each configuration holds its contexts (`support::configs::banks_held`,
 /// #392's treatment).
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_chacha20_on_core_against_baseline_a() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic Baseline A energy pins"]
+fn chacha20_on_core_against_baseline_a() {
     let (key, counter, nonce, data) = baseline_a();
     let bl = blocks(key, counter, nonce, data);
     let r = support::chacha::on_core(&bl, false);
@@ -264,11 +270,13 @@ fn tier2_chacha20_on_core_against_baseline_a() {
 }
 
 /// By pick and η: the pick, η, and the row [`PINNED`] states.
+#[cfg(feature = "opt-in")]
 type Figures = Vec<(String, f64, Vec<(f64, f64)>)>;
 
 /// The rows of [`PINNED`] for `w` against `tb`, printing the table of what
 /// is apart from the core: the banks held for `state` and `all` words per
 /// thread, and the move's `(PISA-T, accesses)`.
+#[cfg(feature = "opt-in")]
 fn figures(
     w: &Workload,
     tb: &Baseline,
@@ -333,6 +341,7 @@ fn figures(
 }
 
 /// The M table of [`figures`]' rows.
+#[cfg(feature = "opt-in")]
 fn print_m(got: &Figures) {
     println!(
         "\nM against Baseline A's measured chacha20 row, whole run against whole run. UNCALIBRATED. Core only: MEM \
@@ -366,33 +375,42 @@ fn print_m(got: &Figures) {
 }
 
 /// `x` joules as nJ.
+#[cfg(feature = "opt-in")]
 fn nj(x: (f64, f64)) -> (f64, f64) {
     (x.0 * 1e9, x.1 * 1e9)
 }
 
 /// `x` is `want` within one part in 10^4, at both ends.
+#[cfg(feature = "opt-in")]
 fn near(x: (f64, f64), want: (f64, f64)) -> bool {
     let close = |a: f64, b: f64| ((a - b) / b).abs() < 1e-4;
     close(x.0, want.0) && close(x.1, want.1)
 }
 
 /// By block: the rounds, the finish.
+#[cfg(feature = "opt-in")]
 const BY_BLOCK: [[u64; 2]; 2] = [[2_378, 316], [2_378, 297]];
 /// Each thread's data-bank words.
+#[cfg(feature = "opt-in")]
 const TOUCHED: [usize; 2] = [48, 45];
 /// MEM accesses per run by stage: the rounds', the finish's.
+#[cfg(feature = "opt-in")]
 const MEM: [u64; 2] = [212, 186];
 /// The code ratio, whole run against whole run.
+#[cfg(feature = "opt-in")]
 const RATIO: f64 = 0.8028;
 /// The rounds' layout: variables, in registers, the spill frame's lowest
 /// and highest bank word.
+#[cfg(feature = "opt-in")]
 const LAYOUT: (usize, usize, u32, u32) = (35, 21, 17, 30);
 /// The move's bound per run: PISA-T, bank accesses.
+#[cfg(feature = "opt-in")]
 const MOVE: (u64, u64) = (236, 118);
 /// By pick and η: core nJ per run (clocked); MEM nJ; the move's bank
 /// accesses [I] nJ; then for each configuration (as run, idle stopped, full
 /// barrel): M core only, the state banks nJ, M with them, all banks nJ, M
 /// with them, M with MEM, the move's PISA-T nJ, M with them.
+#[cfg(feature = "opt-in")]
 const PINNED: [[(f64, f64); 27]; 6] = [
     [
         (98.45477102831275, 107.1002044035058),

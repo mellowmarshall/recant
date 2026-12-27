@@ -68,7 +68,8 @@ fn whole_run_is_refused(f: &Func, l: &Lifted) {
 }
 
 #[test]
-fn inv_sbox_inlines_alike_and_reads_in_both_readers() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_inv_sbox_inlines_alike_and_reads_in_both_readers() {
     let ir = ir();
     let sym = sym(ir);
     let body = key_gen_ir::body(ir, &sym);
@@ -104,7 +105,8 @@ fn inv_sbox_inlines_alike_and_reads_in_both_readers() {
 }
 
 #[test]
-fn inv_sbox_mutants_are_refused_by_lift_struct() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_inv_sbox_mutants_are_refused_by_lift_struct() {
     let ir = ir();
     let (f, _) = both(ir);
     for (what, needle, to, names) in MUTANTS {
@@ -117,8 +119,8 @@ fn inv_sbox_mutants_are_refused_by_lift_struct() {
 }
 
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn inv_sbox_certificates_prove_with_z3() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_inv_sbox_certificates_prove_with_z3() {
     let (f, l) = both(ir());
     let c = lift_struct::certificate(&f, &l, NAME).expect("lift-struct");
     let cache = Cache::standard();

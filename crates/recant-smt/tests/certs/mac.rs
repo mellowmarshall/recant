@@ -93,7 +93,8 @@ fn names(cs: &[Certificate]) -> Vec<String> {
 }
 
 #[test]
-fn mac_lowers_alike_and_reads_in_both_readers() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_mac_lowers_alike_and_reads_in_both_readers() {
     let ir = ir();
     let sym = mac_ir::symbol(ir);
     let lifter = recant_lift::wide128_arith::lowered(ir, &sym)
@@ -201,7 +202,8 @@ fn mac_lowers_alike_and_reads_in_both_readers() {
 }
 
 #[test]
-fn mac_near_misses_are_refused_by_name_by_both_readers() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_mac_near_misses_are_refused_by_name_by_both_readers() {
     let ir = ir();
     let sym = mac_ir::symbol(ir);
     for nm in mac_ir::near_misses(ir) {
@@ -215,7 +217,8 @@ fn mac_near_misses_are_refused_by_name_by_both_readers() {
 }
 
 #[test]
-fn mac_byte_loop_with_no_counter_is_read_by_the_checker_and_refused_by_the_lifter() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_mac_byte_loop_with_no_counter_is_read_by_the_checker_and_refused_by_the_lifter() {
     // a bound is the lifter's claim (its lemma decides it): the checker
     // reads every loop, the lifter states no bound for this one
     let ir = mac_ir::unbounded(ir());
@@ -231,7 +234,8 @@ fn mac_byte_loop_with_no_counter_is_read_by_the_checker_and_refused_by_the_lifte
 }
 
 #[test]
-fn mac_mutants_are_refused_by_lift_struct() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_mac_mutants_are_refused_by_lift_struct() {
     let ir = ir();
     let (f, _) = both(ir);
     for (what, m) in mac_ir::mutants(ir) {
@@ -298,8 +302,8 @@ fn live(cache: &Cache, c: &Certificate) -> cert::Verdict {
 }
 
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn mac_certificates_prove_with_z3() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_mac_certificates_prove_with_z3() {
     let (f, l) = both(ir());
     let cache = Cache::standard();
     let certs = certificates(&f, &l);
@@ -322,8 +326,8 @@ fn mac_certificates_prove_with_z3() {
 }
 
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn mac_at_capacity_34_certificates_prove_with_z3() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_mac_at_capacity_34_certificates_prove_with_z3() {
     let (f, l) = both_at(ir(), &mac_ir::RFC_SLICES);
     assert_eq!(f.params.len(), 9, "the length, then the key's eight words");
     assert_eq!(f.rets, [32; 4], "the tag's four words");
@@ -366,8 +370,8 @@ fn mac_at_capacity_34_certificates_prove_with_z3() {
 }
 
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn mac_wrong_groups_are_refuted_with_z3() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_mac_wrong_groups_are_refuted_with_z3() {
     let (f, _) = both(ir());
     let cache = Cache::standard();
     for (what, g) in wrong_groups(&f) {

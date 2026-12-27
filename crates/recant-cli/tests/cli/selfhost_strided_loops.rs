@@ -101,6 +101,7 @@ fn check_refuse_both(src: &str, code: Option<&str>) {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_matches_strided_loops_spec_and_variants() {
     let spec_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../spec/lang/ed2027/strided_loops.rc");

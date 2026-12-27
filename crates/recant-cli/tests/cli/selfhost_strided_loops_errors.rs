@@ -1,4 +1,5 @@
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_matches_recant_check_on_strided_loop_errors() {
     let cases = [
         "edition \"2027\"\nacc: u32\nfn main() {\n  for i in (0..10).step_by(0) { acc += i }\n}\n",

@@ -13,6 +13,7 @@ const P: &str = "procedure f(array d[4], array s[4])\n  y ^= s[2];\n  d[1] += y;
 const REC: &str = "  if x < 3 then\n    x += 1;\n    call @h(s)\n  fi x < 4\n";
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_array_parameter_errors_where_check_does() {
     let m = |body: &str| format!("{E}{F}fn main() {{\n{body}\n}}\n");
     let l = |body: &str| format!("{L}{P}procedure main\n{body}\n");
@@ -56,6 +57,7 @@ fn stage1_refuses_array_parameter_errors_where_check_does() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_compiles_array_parameters_and_matches_their_runs() {
     let file = root().join("spec/lang/ed2027/array_params.rc");
     let part = emitted(&file).expect("stage 1 accepts the program");

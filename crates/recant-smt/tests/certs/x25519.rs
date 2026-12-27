@@ -10,6 +10,7 @@
 //! (`lift-struct`, `lift-mem`, `backend-sim`, `backend-back-sim`) and refutes
 //! real semantic IR mutants plus corrupted `Op::MulU64Pair` lemmas live in Z3.
 
+#[allow(dead_code)] // shared support module also serves recant-lift and opt-in mutant tests
 #[path = "../../../recant-lift/tests/support/x25519_ir.rs"]
 pub(crate) mod x25519_ir;
 
@@ -20,10 +21,12 @@ use recant_lift::Lifted;
 use recant_smt::cert::{self, Certificate, Outcome};
 use recant_smt::cert_cache::Cache;
 use recant_smt::cert_lift::{self, Io};
+#[cfg(feature = "opt-in")]
+use recant_smt::lift_wide128;
 use recant_smt::llvm_ir::{self, Func};
 use recant_smt::llvm_wide128::Op as WideOp;
 use recant_smt::sim_backend::{self, Fallbacks};
-use recant_smt::{lift_mem, lift_struct, lift_wide128, sim_lift, solver};
+use recant_smt::{lift_mem, lift_struct, sim_lift, solver};
 
 fn workloads_ir() -> &'static str {
     key_gen_ir::ir(env!("CARGO_MANIFEST_DIR"), env!("CARGO_TARGET_TMPDIR"))
@@ -307,9 +310,10 @@ fn x25519_certificates_prove_with_z3() {
     );
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "needs Z3 (scripts/smt/setup.sh): x25519 mutant refutation"]
-fn x25519_mutants_refute_with_z3() {
+#[ignore = "audit: extended x25519 mutant refutations"]
+fn opt_in_x25519_mutants_refute_with_z3() {
     let cache = Cache::standard();
     let solver = z3();
     let wk_ir = workloads_ir();

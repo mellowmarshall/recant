@@ -189,7 +189,9 @@ procedure main
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: per-feature bindgen native compile"]
 fn native_host_bindings_pack_wide_records_arrays_and_carry() {
     let example = Temp::with(
         "wide-host.rc",
@@ -238,7 +240,9 @@ assert_eq!((s.value, s.packet.signed_word, s.packet.cells[1]), (u64::from(u32::M
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: per-feature bindgen native compile"]
 fn bindgen_wide_comparisons_and_high_carry_compile_strictly() {
     let example = Temp::with(
         "wide-cmp-carry.rc",

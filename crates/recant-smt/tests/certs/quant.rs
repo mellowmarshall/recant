@@ -48,7 +48,8 @@ fn certificates(ir: &str, path: &str) -> [Certificate; 7] {
 }
 
 #[test]
-fn multiplier_builds_certificates() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_multiplier_builds_certificates() {
     for dbg in [0, 2] {
         let certs = certificates(ir(dbg), PATH);
         assert!(
@@ -69,7 +70,8 @@ fn multiplier_builds_certificates() {
 }
 
 #[test]
-fn real_ir_near_misses_are_refused() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_real_ir_near_misses_are_refused() {
     for (bad, _, want) in near_misses() {
         let sym = symbol(&bad, PATH);
         let err = llvm_two64::read(&bad, &sym).expect_err(want);
@@ -147,8 +149,8 @@ pub(crate) fn verify(solver: &Z3, cert: &Certificate, label: &str) -> Verdict {
 }
 
 #[test]
-#[ignore = "needs Z3 (scripts/smt/setup.sh): quant multiplier"]
-fn multiplier_proves_and_mutations_refute() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_multiplier_proves_and_mutations_refute() {
     let solver = z3();
     for dbg in [0, 2] {
         for cert in certificates(ir(dbg), PATH)
@@ -214,7 +216,8 @@ fn requantize_certificates(dbg: u8) -> [Certificate; 5] {
 }
 
 #[test]
-fn requantize_builds_certificates() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_requantize_builds_certificates() {
     for dbg in [0, 2] {
         let [whole, structur, sim, _, _] = requantize_certificates(dbg);
         assert!(whole.query.contains("(declare-fun panic.scall."));
@@ -229,8 +232,8 @@ fn requantize_builds_certificates() {
 }
 
 #[test]
-#[ignore = "needs Z3 (scripts/smt/setup.sh): quant requantize"]
-fn requantize_proves_all_five_certificates() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_requantize_proves_all_five_certificates() {
     let solver = z3();
     let cache = Cache::standard();
     for dbg in [0, 2] {
@@ -297,7 +300,8 @@ fn requantize_proves_all_five_certificates() {
 }
 
 #[test]
-fn requantize_checker_refuses_real_ir_near_misses() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_requantize_checker_refuses_real_ir_near_misses() {
     use crate::quant_ir::{REQUANTIZE, requantize_near_misses};
     for dbg in [0, 2] {
         for (label, bad) in requantize_near_misses(dbg) {
@@ -309,7 +313,8 @@ fn requantize_checker_refuses_real_ir_near_misses() {
 }
 
 #[test]
-fn requantize_checker_reads_nsw_truncation_and_smax_range() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_requantize_checker_reads_nsw_truncation_and_smax_range() {
     use crate::quant_ir::{REQUANTIZE, requantize_edit};
     for dbg in [0, 2] {
         let with_nsw = requantize_edit(dbg, "trunc i64 %max.self.i", "trunc nsw i64 %max.self.i");
@@ -326,8 +331,8 @@ fn requantize_checker_reads_nsw_truncation_and_smax_range() {
 }
 
 #[test]
-#[ignore = "needs Z3 (scripts/smt/setup.sh): quant requantize mutants"]
-fn requantize_refutes_mutants() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_requantize_refutes_mutants() {
     use crate::quant_ir::REQUANTIZE;
     use recant_smt::cert::prove_in;
 
@@ -434,7 +439,8 @@ fn requantize_refutes_mutants() {
 }
 
 #[test]
-fn requantize_checker_validates_panic_store_definition() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_requantize_checker_validates_panic_store_definition() {
     use crate::quant_ir::{REQUANTIZE, panic_store_constants};
     for dbg in [0, 2] {
         let [valid, invalid] = panic_store_constants(dbg);

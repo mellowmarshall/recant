@@ -123,6 +123,7 @@ fn check_fail_closed(src: &str) {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_compiles_scalar_match_spec_unmodified() {
     let path = root().join("spec/lang/ed2027/scalar_match.rc");
     let src = std::fs::read_to_string(&path).expect("read spec");
@@ -155,6 +156,7 @@ fn stage1_compiles_scalar_match_spec_unmodified() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_compiles_char_atoms_scalar_limits_and_indexed_arrays() {
     let chars_and_limits = format!(
         "{E}\

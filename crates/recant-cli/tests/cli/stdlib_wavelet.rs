@@ -19,6 +19,7 @@ use recant_workloads::wavelet::{
 
 const RUN_LINE_LENGTHS: [usize; 5] = [4, 6, 8, 16, 64];
 const RUN_LINE_LEVELS: [(usize, u32); 4] = [(8, 2), (24, 3), (32, 4), (64, 5)];
+#[cfg(feature = "opt-in")]
 const STEPS_LEVELS: [(usize, u32); 3] = [(256, 6), (1024, 8), (4096, 10)];
 
 struct Lcg(u64);
@@ -152,10 +153,10 @@ fn stdlib_wavelet_d4_forward_levels_matches_recant_workloads_on_both_engines() {
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_stdlib_wavelet_long_signals_match_recant_workloads_with_and_without_opt() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic Tier 2 workload sweep"]
+fn stdlib_wavelet_long_signals_match_recant_workloads_with_and_without_opt() {
     for (n, levels) in STEPS_LEVELS {
         for l in [1, levels] {
             let call = format!("cant lib::d4_forward_levels::<{n}, {l}>(&mut x)");

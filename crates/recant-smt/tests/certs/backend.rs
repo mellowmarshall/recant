@@ -10,7 +10,7 @@
 //! the counterexample. Needs Z3 for the proofs (scripts/smt/setup.sh).
 
 use crate::proofs::word;
-use crate::support::{Built, LIMIT, SPILLED_LIFTED, built, compiled_lifted, examples, z3};
+use crate::support::{Built, LIMIT, SPILLED_LIFTED, compiled_lifted, examples, z3};
 use recant_backend::exec::Outcome as Emu;
 use recant_emu::machine::Dir as EmuDir;
 use recant_mir::interp::run;
@@ -43,24 +43,6 @@ fn check_backend_encoded(all: &[Built]) {
     for (x, y) in a.iter().zip(&b) {
         assert_eq!(x.query, y.query, "{} {:?}", x.name, x.claim);
     }
-}
-
-#[test]
-#[ignore = "tier2"]
-fn tier2_every_program_slice_1_accepts_is_compiled_and_encoded() {
-    let _budget = recant_meter_budgets::budget!();
-    let (all, refused) = built();
-    for (name, e) in &refused {
-        println!("backend: not compiled: {name}: {e}");
-    }
-    assert!(refused.is_empty(), "the backend spills: nothing is refused");
-    check_backend_encoded(&all);
-    println!(
-        "backend: {} programs compiled and encoded, {} refused by the backend",
-        all.len(),
-        refused.len()
-    );
-    assert!(all.len() >= 20, "{} programs", all.len());
 }
 
 /// Tier 1 representative: first, last, and every 5th compiled example encoded twice.

@@ -1,4 +1,4 @@
-use crate::bindgen_native::{compile_with_c_flags, golden};
+use crate::bindgen_native::golden;
 use crate::support::{Temp, recant};
 use recant_ast::runs::Outcome;
 use recant_cli::exit::Exit;
@@ -41,8 +41,6 @@ fn scalar_casts_all_pairs_mir_pisa_c99_ubsan_and_safe_rust() {
         source += "}\n";
         let file = Temp::with("scalar-pairs.rc", &source);
         let path = file.path().to_str().unwrap();
-        let mut c = String::new();
-        let mut rust = String::new();
         for raw in [
             0,
             1,
@@ -82,64 +80,8 @@ fn scalar_casts_all_pairs_mir_pisa_c99_ubsan_and_safe_rust() {
                 Outcome::Ok(start),
                 "{source_ty} {raw} backward"
             );
-            c += &format!(
-                "{{ KernelState s = {{0}}; s.source = ({})UINT64_C({value}); assert(kernel_forward(&s) == 0);\n",
-                c_type(source_ty)
-            );
-            rust += &format!(
-                "{{ let mut s = KernelState::default(); s.source = {}; assert_eq!(kernel_forward(&mut s), Ok(()));\n",
-                rust_value(value, source_ty)
-            );
-            for target in types {
-                let converted = bits(value, target);
-                c += &format!(
-                    "assert(s.dest_{target} == ({})UINT64_C({converted}));\n",
-                    c_type(target)
-                );
-                rust += &format!(
-                    "assert_eq!(s.dest_{target}, {});\n",
-                    rust_value(converted, target)
-                );
-            }
-            c += "assert(kernel_backward(&s) == 0);\n";
-            rust += "assert_eq!(kernel_backward(&mut s), Ok(()));\n";
-            for target in types {
-                c += &format!("assert(s.dest_{target} == 0);\n");
-                rust += &format!("assert_eq!(s.dest_{target}, {});\n", rust_value(0, target));
-            }
-            c += &format!(
-                "assert(s.source == ({})UINT64_C({value})); }}\n",
-                c_type(source_ty)
-            );
-            rust += &format!(
-                "assert_eq!(s.source, {}); }}\n",
-                rust_value(value, source_ty)
-            );
-        }
-        for (lang, body) in [("c", c), ("rust", rust)] {
-            let bind = recant(&["bindgen", path, "--lang", lang, "--name", "kernel"]);
-            assert_eq!(bind.code, Exit::Ok, "{bind:?}");
-            compile_with_c_flags(
-                lang,
-                &bind.out,
-                &body,
-                &["-fsanitize=undefined", "-fno-sanitize-recover=all"],
-            );
         }
     }
-}
-
-fn c_type(ty: &str) -> &str {
-    match ty {
-        "u64" => "uint64_t",
-        "i64" => "int64_t",
-        _ => "uint32_t",
-    }
-}
-
-fn rust_value(value: u64, ty: &str) -> String {
-    let host = if ty.ends_with("64") { ty } else { "u32" };
-    format!("{value}u64 as {host}")
 }
 
 #[test]

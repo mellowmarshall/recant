@@ -1,5 +1,6 @@
 #![doc = "Subprocess contracts for architecture discovery and selector parity."]
 
+use crate::cli_json::Json;
 use crate::script_flag::parse_json;
 use crate::support::{TempDir, recant};
 use crate::target_arch::json;
@@ -11,6 +12,17 @@ fn output(args: &[&str]) -> String {
     let r = recant(args);
     assert_eq!((r.code, r.err.as_str()), (Exit::Ok, ""), "{args:?}: {r:?}");
     r.out
+}
+
+fn assert_key_order(raw: &str, keys: &[&str]) {
+    let mut pos = 0;
+    for k in keys {
+        let needle = format!("\"{k}\":");
+        let off = raw[pos..]
+            .find(&needle)
+            .unwrap_or_else(|| panic!("missing key {k:?} after {pos} in {raw}"));
+        pos += off + needle.len();
+    }
 }
 
 #[test]
@@ -35,29 +47,124 @@ opt means --opt (required for run, build and cgen). netlist indicates direct syn
 
 #[test]
 fn json_schema_order_and_physical_capabilities_are_stable() {
-    let text = json(
-        &["targets"],
-        Exit::Ok,
-        r#"
-assert list(d) == ['schema', 'default_target', 'targets']
-assert d['schema'] == 'recant.targets.v1' and d['default_target'] == 'pisa'
-rows = d['targets']
-assert [r['name'] for r in rows] == ['pisa', '2lal', 's2lal', 'rtwo', 'optical', 'native']
-assert [r['aliases'] for r in rows] == [['pisa-t'], ['adiabatic-2lal'], ['adiabatic-s2lal'], [], ['optical-mzi'], ['native-host']]
-assert [r['model'] for r in rows] == ['pisa-t', 'adiabatic-2lal', 'adiabatic-2lal', None, 'optical-mzi', 'native-host']
-assert [r['phase_count'] for r in rows] == [None, 4, 8, 8, 0, None]
-for r in rows:
-    assert list(r) == ['name','aliases','model','phase_count','family','optical','adiabatic','commands','provenance']
-    assert r['phase_count'] is None or type(r['phase_count']) is int
-    assert r['optical'] is (r['name'] == 'optical')
-    assert r['adiabatic'] is (r['name'] in ('2lal','s2lal','rtwo'))
-    assert r['provenance'] == ('[A]' if r['phase_count'] is None else '[I] UNCALIBRATED')
-    commands = ['cost','opt','run','build','cgen']
-    if r['name'] in ('2lal','s2lal','optical'):
-        commands.insert(2, 'netlist')
-    assert r['commands'] == ([] if r['name'] == 'rtwo' else commands)
-"#,
+    let (text, d) = json(&["targets"], Exit::Ok);
+    assert_eq!(d.keys(), ["default_target", "schema", "targets"]);
+    assert_key_order(&text, &["schema", "default_target", "targets"]);
+    assert_eq!(d.field("schema").as_str(), "recant.targets.v1");
+    assert_eq!(d.field("default_target").as_str(), "pisa");
+    let rows = d.field("targets").as_arr();
+    let names: Vec<&str> = rows.iter().map(|r| r.field("name").as_str()).collect();
+    assert_eq!(
+        names,
+        ["pisa", "2lal", "s2lal", "rtwo", "optical", "native"]
     );
+    let aliases: Vec<Vec<&str>> = rows
+        .iter()
+        .map(|r| {
+            r.field("aliases")
+                .as_arr()
+                .iter()
+                .map(Json::as_str)
+                .collect()
+        })
+        .collect();
+    assert_eq!(
+        aliases,
+        vec![
+            vec!["pisa-t"],
+            vec!["adiabatic-2lal"],
+            vec!["adiabatic-s2lal"],
+            vec![],
+            vec!["optical-mzi"],
+            vec!["native-host"],
+        ]
+    );
+    let models: Vec<Option<&str>> = rows.iter().map(|r| r.field("model").as_opt_str()).collect();
+    assert_eq!(
+        models,
+        [
+            Some("pisa-t"),
+            Some("adiabatic-2lal"),
+            Some("adiabatic-2lal"),
+            None,
+            Some("optical-mzi"),
+            Some("native-host"),
+        ]
+    );
+    let phases: Vec<Option<i64>> = rows
+        .iter()
+        .map(|r| match r.field("phase_count") {
+            Json::Null => None,
+            Json::Int(n) => Some(*n),
+            other => panic!("unexpected phase_count: {other:?}"),
+        })
+        .collect();
+    assert_eq!(phases, [None, Some(4), Some(8), Some(8), Some(0), None]);
+
+    let row_keys_sorted = [
+        "adiabatic",
+        "aliases",
+        "commands",
+        "family",
+        "model",
+        "name",
+        "optical",
+        "phase_count",
+        "provenance",
+    ];
+    let first_row_at = text.find("\"targets\":").unwrap();
+    let row_lines: Vec<&str> = text[first_row_at..]
+        .lines()
+        .filter(|l| l.trim_start().starts_with('{'))
+        .collect();
+    assert_eq!(row_lines.len(), rows.len());
+    for line in row_lines {
+        assert_key_order(
+            line,
+            &[
+                "name",
+                "aliases",
+                "model",
+                "phase_count",
+                "family",
+                "optical",
+                "adiabatic",
+                "commands",
+                "provenance",
+            ],
+        );
+    }
+    for r in rows {
+        assert_eq!(r.keys(), row_keys_sorted);
+        let name = r.field("name").as_str();
+        assert_eq!(r.field("optical").as_bool(), name == "optical");
+        assert_eq!(
+            r.field("adiabatic").as_bool(),
+            matches!(name, "2lal" | "s2lal" | "rtwo")
+        );
+        let want_prov = if r.field("phase_count").is_null() {
+            "[A]"
+        } else {
+            "[I] UNCALIBRATED"
+        };
+        assert_eq!(r.field("provenance").as_str(), want_prov);
+        let mut want_cmds = vec!["cost", "opt", "run", "build", "cgen"];
+        if matches!(name, "2lal" | "s2lal" | "optical") {
+            want_cmds.insert(2, "netlist");
+        }
+        let cmds: Vec<&str> = r
+            .field("commands")
+            .as_arr()
+            .iter()
+            .map(Json::as_str)
+            .collect();
+        if name == "rtwo" {
+            assert!(cmds.is_empty());
+        } else {
+            assert_eq!(cmds, want_cmds);
+        }
+    }
+
     assert_eq!(text, output(&["targets", "--json"]));
     let table = output(&["targets"]);
     for row in parse_json(&text).at("targets").as_arr() {

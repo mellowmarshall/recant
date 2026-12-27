@@ -7,17 +7,26 @@
 //! interpreter and on PISA-T, and the CLI without Z3 runs it fewer steps,
 //! labelled not certified. Tier 3: Z3 proves both and refuses near misses.
 
+#[cfg(feature = "opt-in")]
 use crate::support::{Temp, no_tools, recant_tools};
+#[cfg(feature = "opt-in")]
 use recant_backend::exec::Outcome;
+#[cfg(feature = "opt-in")]
 use recant_cli::certify::NO_Z3;
+#[cfg(feature = "opt-in")]
 use recant_cli::exit::Exit;
 use recant_cli::profile_opt::{Proof, verdict_mem, wrapped_contract};
+#[cfg(feature = "opt-in")]
 use recant_emu::machine::Dir as EmuDir;
 use recant_lift::Lifted;
+#[cfg(feature = "opt-in")]
 use recant_mir::interp::run;
-use recant_mir::ir::{Dir, Expr, Instr, Module};
+#[cfg(feature = "opt-in")]
+use recant_mir::ir::Dir;
+use recant_mir::ir::{Expr, Instr, Module};
 use recant_opt::pipeline::optimize_under;
 use recant_smt::solver::Z3;
+#[cfg(feature = "opt-in")]
 use recant_workloads::{poly1305, sha256};
 use std::sync::Arc;
 
@@ -29,6 +38,7 @@ const ROUND: &str = "workloads::sha256::round";
 /// `poly1305::carry`, as the CLI names it.
 const CARRY: &str = "workloads::poly1305::carry";
 /// The R-MIR fuel of every run.
+#[cfg(feature = "opt-in")]
 const FUEL: u32 = 64;
 
 /// The workloads' RV32IM IR (no debug info), compiled once per binary.
@@ -52,6 +62,7 @@ fn lifted(func: &str) -> (Lifted, Module) {
 }
 
 /// `sha256::round`'s cases: the state and `kw`, and the `--store` text.
+#[cfg(feature = "opt-in")]
 fn round_cases() -> Vec<([u32; 8], u32)> {
     let iv = [
         0x6a09_e667,
@@ -81,6 +92,7 @@ fn round_cases() -> Vec<([u32; 8], u32)> {
 }
 
 /// `poly1305::carry`'s cases.
+#[cfg(feature = "opt-in")]
 const CARRY_CASES: [[u64; 5]; 3] = [
     [0, 0, 0, 0, 0],
     [1 << 26, 0, 0, 0, 1 << 26],
@@ -91,6 +103,7 @@ const CARRY_CASES: [[u64; 5]; 3] = [
 /// data memory `mem` forward and back, on R-MIR and PISA-T: the data
 /// memory it ends with, after checking both engines agree, the lifted
 /// wrapped program ends the same, and the backward runs give the start.
+#[cfg(feature = "opt-in")]
 fn both_ways(l: &Lifted, m: &Module, args: &[u32], mem: &[u32], what: &str) -> Vec<u32> {
     let w = l.memory.as_ref().expect("uses memory");
     let mut start = w.store(l, args);
@@ -122,7 +135,9 @@ fn both_ways(l: &Lifted, m: &Module, args: &[u32], mem: &[u32], what: &str) -> V
 /// The optimized wrapped programs of both kernels are not the lifted ones,
 /// and compute native Rust's `sha256::round` and `poly1305::carry` forward
 /// and give back the start backward, on R-MIR and PISA-T.
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: lifted workloads rustc LLVM IR compilation"]
 fn optimized_memory_wrappers_match_native_both_ways() {
     let (l, m) = lifted(ROUND);
     assert_ne!(
@@ -158,6 +173,7 @@ fn optimized_memory_wrappers_match_native_both_ways() {
 }
 
 /// The steps of `level` (`R-MIR` or `PISA-T`) in a text profile.
+#[cfg(feature = "opt-in")]
 fn steps(out: &str, level: &str) -> u64 {
     let line = out
         .lines()
@@ -175,7 +191,9 @@ fn steps(out: &str, level: &str) -> u64 {
 /// JSON `unproved`), in fewer R-MIR and PISA-T steps; `analyze` takes it
 /// too. The verdict without Z3 is unproved, and on the wrapped program
 /// itself unchanged.
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: lifted workloads rustc LLVM IR compilation"]
 fn without_the_solver_memory_opt_is_unproved_and_shrinks() {
     let ir = Temp::with("workloads.ll", workloads_ir());
     let file = ir.path().to_str().expect("UTF-8 path");

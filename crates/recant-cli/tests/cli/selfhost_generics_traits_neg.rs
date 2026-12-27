@@ -95,6 +95,7 @@ fn assert_both_refuse(cases: &[(&str, &str)]) {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_ed2026_generics_and_traits_and_invalid_impl_targets() {
     assert_both_refuse(&[
         (
@@ -150,6 +151,7 @@ fn stage1_refuses_ed2026_generics_and_traits_and_invalid_impl_targets() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_trait_coherence_signature_bound_and_effect_errors() {
     assert_both_refuse(&[
         (
@@ -244,6 +246,7 @@ fn stage1_refuses_trait_coherence_signature_bound_and_effect_errors() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_law_l8_secret_leaks_and_generic_arity_and_depth_caps() {
     assert_both_refuse(&[
         (

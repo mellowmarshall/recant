@@ -8,23 +8,32 @@
 //! refuted in its one changed block, the others proved. Each certificate's
 //! time and rlimit is printed, with a summary per kind.
 
+#[cfg(feature = "opt-in")]
 use crate::opt_certs::{Built, INVERT_UNMADE, all_built, counts};
+#[cfg(feature = "opt-in")]
 use crate::opt_corpus::{UNDECIDED, certs};
+#[cfg(feature = "opt-in")]
 use recant_mir::ir::Module;
+#[cfg(feature = "opt-in")]
 use recant_opt::pipeline::optimize_checked;
+#[cfg(feature = "opt-in")]
 use recant_smt::cert::{self, Certificate, Outcome, Verdict};
+#[cfg(feature = "opt-in")]
 use recant_smt::cert_cache::Cache;
+#[cfg(feature = "opt-in")]
 use recant_smt::solver::{self, Z3};
 
 /// The simulation certificates of the optimized programs skipped in Tier 3
 /// (kernel, claim, index in `Built::sims`): the pinned Z3 runs out of its
 /// memory limit on them, and `Cache::solved` does not cache errors.
+#[cfg(feature = "opt-in")]
 const SIM_UNPROVED: [(&str, &str, usize); 1] = [("suite::arith::fix16_div", "InvertSim", 2)];
 
 /// Each wrong rewrite's verdict (`opt_certs::wrong`; the interpreter
 /// shows each changes a run): `refuted`, or `undecided` within
 /// `solver::ATTEMPT_RLIMIT`, which `--opt` refuses all the same (it keeps
 /// only proved rewrites).
+#[cfg(feature = "opt-in")]
 const WRONG: [(&str, &str); 18] = [
     ("siphash_round", "refuted"),
     ("fft8_q15", "refuted"),
@@ -50,12 +59,14 @@ const WRONG: [(&str, &str); 18] = [
 ];
 
 /// The pinned solver.
+#[cfg(feature = "opt-in")]
 fn z3() -> Z3 {
     Z3::from_env().unwrap_or_else(|e| panic!("{e}"))
 }
 
 /// Decide `cs` in `cache`, printing each verdict as `kind`: the verdict,
 /// or the solver's error (out of its memory limit, `solver::MEMORY_MB`).
+#[cfg(feature = "opt-in")]
 fn decide(kind: &str, cache: &Cache, cs: &[Certificate]) -> Vec<Result<Verdict, String>> {
     let z3 = z3();
     let vs = recant_smt::cert_par::each(cs, |c| {
@@ -84,6 +95,7 @@ fn decide(kind: &str, cache: &Cache, cs: &[Certificate]) -> Vec<Result<Verdict, 
 }
 
 /// Is `v` a proof?
+#[cfg(feature = "opt-in")]
 fn proved(v: &Result<Verdict, String>) -> bool {
     matches!(
         v,
@@ -96,6 +108,7 @@ fn proved(v: &Result<Verdict, String>) -> bool {
 
 /// One line for `vs`: how many, the solver time, the summed and largest
 /// rlimit.
+#[cfg(feature = "opt-in")]
 fn summary(kind: &str, vs: &[Verdict]) {
     let secs: f64 = vs.iter().map(|v| v.secs).sum();
     let sum: u64 = vs.iter().map(|v| v.rlimit).sum();
@@ -110,6 +123,7 @@ fn summary(kind: &str, vs: &[Verdict]) {
 /// candidate kept only when its certificates are made and proved in
 /// `cache`. The module, and each made candidate's number (from 1, as
 /// `opt_corpus::certified` counts) with its verdicts.
+#[cfg(feature = "opt-in")]
 fn cli_opt(b: &Built, cache: &Cache) -> (Module, Vec<(usize, String, Verdict)>) {
     let z3 = z3();
     let (mut out, mut n) = (Vec::new(), 0);
@@ -129,8 +143,9 @@ fn cli_opt(b: &Built, cache: &Cache) -> (Module, Vec<(usize, String, Verdict)>) 
     (m, out)
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
+#[ignore = "audit: periodic full --opt corpus Z3"]
 fn every_opt_rewrite_and_its_program_prove_cold_in_z3_and_wrong_ones_are_refuted() {
     let start = std::time::Instant::now();
     let bs = all_built(false);

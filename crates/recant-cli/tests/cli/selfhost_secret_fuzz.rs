@@ -98,6 +98,7 @@ fn gen_program(rng: &mut Rng, ed27: bool) -> String {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_differential_fuzz_secret_ed26_and_ed27() {
     let mut rng = Rng(0x2262_cafe_babe_0001);
     let mut accepted = 0usize;

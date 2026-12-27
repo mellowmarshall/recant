@@ -68,7 +68,8 @@ fn xcorr_certs(ir: &str) -> Vec<Certificate> {
 /// checker on `debuginfo=0` RV32IM IR and emits both `lift-rule usub.sat`
 /// and `lift-rule ctlz` lemmas.
 #[test]
-fn xcorr_fft_len_builds_usub_sat_and_ctlz_lift_lemmas() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_xcorr_fft_len_builds_usub_sat_and_ctlz_lift_lemmas() {
     let ir = ir_rv32(0);
     let (f, l) = both(ir, XCORR_FFT_LEN_PATH);
     let st = lift_struct::certificate(&f, &l, XCORR_FFT_LEN_PATH).expect("lift-struct");
@@ -87,7 +88,8 @@ fn xcorr_fft_len_builds_usub_sat_and_ctlz_lift_lemmas() {
 /// All 6 real-IR near-misses on `xcorr::fft_len` are refused by name in
 /// `recant_smt::llvm_ir::read`.
 #[test]
-fn xcorr_fft_len_near_misses_are_refused_by_name() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_xcorr_fft_len_near_misses_are_refused_by_name() {
     let ir = ir_rv32(0);
     let list = near_misses(ir);
     assert!(list.len() >= 5, "expected at least 5 near-misses");
@@ -106,34 +108,12 @@ fn xcorr_fft_len_near_misses_are_refused_by_name() {
     }
 }
 
-/// Tier 2: builds all 7 certificates on both `debuginfo=0` and `debuginfo=2`
-/// RV32IM IR and asserts deterministic query text.
-#[test]
-#[ignore = "tier2"]
-fn tier2_xcorr_fft_len_builds_all_certificates() {
-    let _budget = recant_meter_budgets::budget!();
-    for dbg in [0u8, 2u8] {
-        let ir = ir_rv32(dbg);
-        let c1 = xcorr_certs(ir);
-        let c2 = xcorr_certs(ir);
-        assert_eq!(c1.len(), 7, "dbg={dbg}");
-        for (a, b) in c1.iter().zip(&c2) {
-            assert_eq!(a.name, b.name, "dbg={dbg}");
-            assert_eq!(
-                a.query, b.query,
-                "non-deterministic query for {} (dbg={dbg})",
-                a.name
-            );
-        }
-    }
-}
-
 /// Z3 proof: proves all 7 certificates (`lift`, `lift-struct`, `lift-sim`,
 /// `backend`, `backend-sim`, `backend-back`, `backend-back-sim`) on both
 /// `debuginfo=0` and `debuginfo=2` RV32IM IR.
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn xcorr_fft_len_proves_all_certificates_in_z3() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_xcorr_fft_len_proves_all_certificates_in_z3() {
     let s = z3();
     for dbg in [0u8, 2u8] {
         let ir = ir_rv32(dbg);

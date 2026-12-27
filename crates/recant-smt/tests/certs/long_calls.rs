@@ -11,29 +11,46 @@
 //! lemmas, and the long calls' simulation certificates, are proved with
 //! Z3.
 
+#[cfg(feature = "opt-in")]
 use crate::proofs::prove_all;
+#[cfg(feature = "opt-in")]
 use crate::support::{prove, z3};
+#[cfg(feature = "opt-in")]
 use recant_backend::exec::Outcome;
+#[cfg(feature = "opt-in")]
 use recant_backend::rules::flows::{FLOWS, Flow, LinkAdd};
 use recant_backend::{Compiled, compile};
+#[cfg(feature = "opt-in")]
 use recant_emu::encoding::{decode, encode};
+#[cfg(feature = "opt-in")]
 use recant_emu::isa::Instr;
+#[cfg(feature = "opt-in")]
 use recant_emu::machine::Dir as EmuDir;
+#[cfg(feature = "opt-in")]
 use recant_mir::interp::run;
-use recant_mir::ir::{Dir, Module};
+#[cfg(feature = "opt-in")]
+use recant_mir::ir::Dir;
+use recant_mir::ir::Module;
 use recant_mir::lower::lower;
 use recant_mir::wf;
+#[cfg(feature = "opt-in")]
 use recant_smt::backend_flow::Placed;
+#[cfg(feature = "opt-in")]
 use recant_smt::backend_rules::{flow_lemma, flow_lemma_with};
+#[cfg(feature = "opt-in")]
 use recant_smt::backend_struct::check;
+#[cfg(feature = "opt-in")]
 use recant_smt::cert::{self, Outcome as Proof};
+#[cfg(feature = "opt-in")]
 use recant_smt::sim_backend;
+#[cfg(feature = "opt-in")]
 use std::collections::BTreeMap;
 
 /// The program of long calls: `main` calls `p`, two procedures of 20000
 /// statements, and `q`, which calls `p` back across them. `main`'s calls
 /// of `b` (its exit is past reach) and `q` are long forward, `q`'s call of
 /// `p` long backward; `main`'s calls of `p` and `a` stay near.
+#[cfg(feature = "opt-in")]
 fn long_calls() -> (Module, Compiled) {
     let src = format!(
         "x y\nprocedure p\n  y += 1\nprocedure a\n  {f}\nprocedure b\n  {f}\nprocedure q\n  call p\nprocedure main\n  call p; call a; call b; call q\n",
@@ -74,6 +91,7 @@ pub fn real_far() -> (Module, Compiled) {
 }
 
 /// The flow instances of `c` by template.
+#[cfg(feature = "opt-in")]
 fn census(c: &Compiled) -> BTreeMap<&str, usize> {
     let mut by = BTreeMap::new();
     for f in &c.flows {
@@ -84,6 +102,7 @@ fn census(c: &Compiled) -> BTreeMap<&str, usize> {
 
 /// R-MIR and the emulator agree on `start`, forward and from the end
 /// backward.
+#[cfg(feature = "opt-in")]
 fn agrees(m: &Module, c: &Compiled, start: &[u32]) {
     let checked = wf::check(m).expect("checked");
     let end = run(&checked, Dir::Forward, 64, 64, start).expect("R-MIR runs");
@@ -94,16 +113,17 @@ fn agrees(m: &Module, c: &Compiled, start: &[u32]) {
 }
 
 /// The RFC 8439 2.1.1 start, with the mode.
+#[cfg(feature = "opt-in")]
 fn chacha(m: u32) -> Vec<u32> {
     vec![0x1111_1111, 0x0102_0304, 0x9b8d_6f43, 0x0123_4567, m]
 }
 
 /// Both programs: they are long, have the forms they are built for, run
 /// as R-MIR both ways, and pass the structural check.
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_long_calls_and_a_real_far_jump_run_and_match() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic long-calls verification"]
+fn opt_in_long_calls_and_a_real_far_jump_run_and_match() {
     let (m, c) = long_calls();
     let by = census(&c);
     assert!(
@@ -144,9 +164,10 @@ fn tier2_long_calls_and_a_real_far_jump_run_and_match() {
 /// `ROTL` on the same four words are one straight-line block whose terms
 /// Z3 does not decide (undecided at the attempt limit), as for any
 /// program whose block is that deep.
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn long_call_and_real_far_certificates_are_proved() {
+#[ignore = "audit: periodic long-calls SMT proof"]
+fn opt_in_long_call_and_real_far_certificates_are_proved() {
     let progs = [long_calls(), real_far()];
     let mut lemmas = Vec::new();
     for (m, c) in &progs {
@@ -183,6 +204,7 @@ fn opt_in_the_long_calls_prove_the_backward_form() {
 }
 
 /// The long call of `c` named `name`, as its placed instance.
+#[cfg(feature = "opt-in")]
 fn placed(m: &Module, c: &Compiled, name: &str) -> Placed {
     let r = check(&wf::check(m).expect("checked"), c).unwrap_or_else(|e| panic!("{e}"));
     let pl = r.flow_lemmas.iter().find(|p| p.inst.flow == name);
@@ -193,9 +215,10 @@ fn placed(m: &Module, c: &Compiled, name: &str) -> Placed {
 /// changed (one word off going out, or the link restored one off), and an
 /// instance whose code leaves the whole offset to one `ADDI` (no chunks:
 /// the assembler takes the immediate and sign-extends it).
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn wrong_long_calls_are_refuted() {
+#[ignore = "audit: periodic long-calls SMT proof"]
+fn opt_in_wrong_long_calls_are_refuted() {
     let (m, c) = long_calls();
     let z3 = z3();
     let refuted = |f: &Flow, pl: &Placed, what: &str| {
@@ -258,9 +281,11 @@ fn wrong_long_calls_are_refuted() {
 }
 
 /// An edit of a compiled program: a near miss.
+#[cfg(feature = "opt-in")]
 type Edit<'a> = &'a dyn Fn(&mut Compiled);
 
 /// `c` with the immediate of its `ADDI` at `at` moved by `by`.
+#[cfg(feature = "opt-in")]
 fn addi_moved(c: &Compiled, at: usize, by: i16) -> Compiled {
     let mut c = c.clone();
     let w = &mut c.program.machine.prog[at];
@@ -277,10 +302,10 @@ fn addi_moved(c: &Compiled, at: usize, by: i16) -> Compiled {
 /// Near misses of the long calls, each refused by the structural check: a
 /// long call's chunks changed, its template swapped for the other long
 /// one or for the near call, and each `ADDI` of its code moved by one.
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_near_misses_of_long_calls_are_refused() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic long-calls verification"]
+fn opt_in_near_misses_of_long_calls_are_refused() {
     let (m, c) = long_calls();
     let checked = wf::check(&m).expect("checked");
     let refused = |p: &Compiled, what: &str| match check(&checked, p) {

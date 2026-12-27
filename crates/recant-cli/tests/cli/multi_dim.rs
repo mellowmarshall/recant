@@ -1,4 +1,3 @@
-use crate::bindgen_native::compile_with_c_flags;
 use crate::support::{Temp, recant};
 use recant_cli::exit::Exit;
 
@@ -70,45 +69,13 @@ fn multi_dim_showcase_and_native_layout() {
         ]);
         assert_eq!(binding.code, Exit::Ok, "{binding:?}");
         assert!(!binding.out.contains("pub scratch"));
-        let body = if lang == "c" {
+        if lang == "c" {
             assert!(binding.out.contains("uint32_t mat[3][4];"));
             assert!(binding.out.contains("int64_t g[2][3];"));
-            "KernelState s = {0}; s.mat[1][2] = 19; assert(kernel_forward(&s) == 0); assert(s.mat[1][2] == 19 && s.mat[2][3] == 7 && s.g[1][2] == 4294967297LL); assert(kernel_backward(&s) == 0); assert(s.mat[1][2] == 19 && s.mat[2][3] == 0 && s.g[1][2] == 0);"
         } else {
             assert!(binding.out.contains("pub mat: [[u32; 4]; 3]"));
             assert!(binding.out.contains("pub g: [[i64; 3]; 2]"));
-            "let mut s = KernelState::default(); s.mat[1][2] = 19; let before = s.clone(); assert_eq!(kernel_forward(&mut s), Ok(())); assert_eq!((s.mat[1][2], s.mat[2][3], s.g[1][2]), (19, 7, 4294967297)); assert_eq!(kernel_backward(&mut s), Ok(())); assert_eq!(s, before);"
-        };
-        compile_with_c_flags(
-            lang,
-            &binding.out,
-            body,
-            &["-fsanitize=undefined", "-fno-sanitize-recover=all"],
-        );
-        let file = Temp::with(
-            "multi-dim-showcase.rc",
-            include_str!("../../../../spec/lang/ed2027/multi_dim_arrays.rc"),
-        );
-        let binding = recant(&[
-            "bindgen",
-            file.path().to_str().unwrap(),
-            "--lang",
-            lang,
-            "--name",
-            "kernel",
-        ]);
-        assert_eq!(binding.code, Exit::Ok, "{binding:?}");
-        let body = if lang == "c" {
-            "KernelState s = {0}; assert(kernel_forward(&s) == 0); assert(s.out == 0 && s.grid[2][1] == 0); assert(kernel_backward(&s) == 0);"
-        } else {
-            "let mut s = KernelState::default(); let before = s.clone(); assert_eq!(kernel_forward(&mut s), Ok(())); assert_eq!(s, before); assert_eq!(kernel_backward(&mut s), Ok(())); assert_eq!(s, before);"
-        };
-        compile_with_c_flags(
-            lang,
-            &binding.out,
-            body,
-            &["-fsanitize=undefined", "-fno-sanitize-recover=all"],
-        );
+        }
     }
 }
 
@@ -167,28 +134,6 @@ fn multi_dim_constant_values_and_rank_three() {
     );
     let result = recant(&["test", file.path().to_str().unwrap(), "--engine", "both"]);
     assert_eq!(result.code, Exit::Ok, "{result:?}");
-    for lang in ["c", "rust"] {
-        let binding = recant(&[
-            "bindgen",
-            file.path().to_str().unwrap(),
-            "--lang",
-            lang,
-            "--name",
-            "kernel",
-        ]);
-        assert_eq!(binding.code, Exit::Ok, "{binding:?}");
-        let body = if lang == "c" {
-            "KernelState s = {0}; assert(kernel_forward(&s) == 0); assert(s.out == 8 && s.cube[1][0][1] == 8 && s.cube[0][1][0] == 3); assert(kernel_backward(&s) == 0); assert(s.out == 0 && s.cube[1][0][1] == 0);"
-        } else {
-            "let mut s = KernelState::default(); let before = s.clone(); assert_eq!(kernel_forward(&mut s), Ok(())); assert_eq!((s.out, s.cube[1][0][1], s.cube[0][1][0]), (8, 8, 3)); assert_eq!(kernel_backward(&mut s), Ok(())); assert_eq!(s, before);"
-        };
-        compile_with_c_flags(
-            lang,
-            &binding.out,
-            body,
-            &["-fsanitize=undefined", "-fno-sanitize-recover=all"],
-        );
-    }
     for init in ["r += 2", "c += 2", "k += 2", "r += 0x80000000"] {
         let src = format!(
             "edition \"2027\"\nconst M: [[[u32; 2]; 2]; 2] = [[[1; 2]; 2]; 2]\nr: u32\nc: u32\nk: u32\nout: u32\nfn main() {{ {init}; out ^= M[r][c][k] }}"

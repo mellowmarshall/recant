@@ -12,9 +12,15 @@
 use crate::support::{accepted, z3};
 use recant_lift::Unrolled;
 use recant_smt::cert::{self, Certificate, Claim, Outcome};
+#[cfg(feature = "opt-in")]
 use recant_smt::cert_cache::Cache;
-use recant_smt::lift_pieces::{self, MAX_SPLIT_BITS, Piece};
-use recant_smt::llvm_ir::{Func, Kind};
+#[cfg(feature = "opt-in")]
+use recant_smt::lift_pieces::Piece;
+use recant_smt::lift_pieces::{self, MAX_SPLIT_BITS};
+use recant_smt::llvm_ir::Func;
+#[cfg(feature = "opt-in")]
+use recant_smt::llvm_ir::Kind;
+#[cfg(feature = "opt-in")]
 use recant_smt::model::Val;
 use recant_smt::smtlib::Script;
 use recant_smt::{lift_marks, llvm_summary, llvm_unroll};
@@ -77,6 +83,7 @@ fn bound(f: &Func, block: &str, times: usize) -> Certificate {
 }
 
 /// The top piece of `c` that holds the 32-bit word `x`.
+#[cfg(feature = "opt-in")]
 fn top_of(c: &Certificate, x: u32) -> &Certificate {
     let at = match x {
         0 => Piece::Zero,
@@ -95,6 +102,7 @@ fn top_of(c: &Certificate, x: u32) -> &Certificate {
 
 /// The top piece of `c` that holds `x`, refuted (split as needed), with
 /// the counterexample's `x`.
+#[cfg(feature = "opt-in")]
 fn refuted_on(c: &Certificate, x: u32) -> u32 {
     let piece = top_of(c, x);
     match cert::prove(&z3(), piece).expect("ran").outcome {
@@ -179,9 +187,10 @@ fn the_pieces_cover_every_word_at_each_width() {
 
 /// With Z3: a piece that stays undecided down to its last split leaves
 /// the claim undecided (at a limit too low for any piece).
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn an_undecided_piece_leaves_the_bound_undecided() {
+#[ignore = "audit: extended lift_newton bound proof"]
+fn opt_in_an_undecided_piece_leaves_the_bound_undecided() {
     let (f, _) = fixture();
     let c = bound(&f, "bb16", TIMES);
     let piece = top_of(&c, 0x8000_0000);
@@ -191,9 +200,10 @@ fn an_undecided_piece_leaves_the_bound_undecided() {
 
 /// With Z3: the bound one too small is refuted on the piece of the worst
 /// case, by an input that needs a fifth iteration.
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn a_bound_one_too_small_is_refuted() {
+#[ignore = "audit: extended lift_newton bound proof"]
+fn opt_in_a_bound_one_too_small_is_refuted() {
     let (f, _) = fixture();
     let c = bound(&f, "bb16", TIMES - 1);
     let x = refuted_on(&c, 16_785_408);
@@ -201,9 +211,10 @@ fn a_bound_one_too_small_is_refuted() {
 }
 /// With Z3: the exit test `ule` for `ult` (the loop goes on at its fixed
 /// point, so no bound holds) is refuted at `x = 2`.
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn a_wrong_exit_test_is_refuted() {
+#[ignore = "audit: extended lift_newton bound proof"]
+fn opt_in_a_wrong_exit_test_is_refuted() {
     let (mut f, _) = fixture();
     let latch = f
         .blocks

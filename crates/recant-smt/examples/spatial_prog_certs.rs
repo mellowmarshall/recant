@@ -4,6 +4,7 @@
 mod suite;
 
 use recant_smt::cert::Outcome;
+use recant_smt::cert_cache::Cache;
 use recant_smt::model::Val;
 use recant_smt::{sha256, solver};
 use std::fmt::Write;
@@ -83,7 +84,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .nth(1)
         .map(PathBuf::from)
         .unwrap_or_else(|| env::temp_dir().join("scratch-smt-spatial-prog"));
-    let (json, md) = reports(&suite::run()?);
+    let (json, md) = reports(&suite::run_in(&Cache::live(), true)?);
     fs::create_dir_all(&dir)?;
     fs::write(dir.join("spatial_prog_certs.json"), json)?;
     fs::write(dir.join("spatial_prog_certs.md"), md)?;

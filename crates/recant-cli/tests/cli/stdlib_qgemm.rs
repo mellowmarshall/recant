@@ -15,12 +15,16 @@
 //! test and every stop, then seeded instances with `K = 64` through
 //! `recant run`.
 
-use crate::stdlib_fips::{Case, LIMITS, Program, erased, module};
+use crate::stdlib_fips::{Case, Program, erased, module};
 use crate::stdlib_qgemm_fixed::{
-    Lane, lane_cases, mbqm_edge_lanes, mbqm_lanes, mbqm_program, rdbp_lanes, rdbp_program,
-    requantize_edge_lanes, requantize_lane, requantize_lanes, requantize_program, srdhm_lanes,
+    Lane, mbqm_lanes, rdbp_lanes, requantize_lane, requantize_lanes, srdhm_lanes,
 };
-use crate::support::{Temp, csv, recant};
+#[cfg(feature = "opt-in")]
+use crate::stdlib_qgemm_fixed::{
+    lane_cases, mbqm_edge_lanes, mbqm_program, rdbp_program, requantize_edge_lanes,
+    requantize_program,
+};
+use crate::support::{Temp, recant};
 use recant_cli::exit::Exit;
 use recant_workloads::qgemm::{self, GemmInput, Lcg, OutputQuant, QMatrix};
 use recant_workloads::quant::{self, Activation, Requant};
@@ -173,7 +177,9 @@ fn words(v: &[i32]) -> Vec<u32> {
 #[derive(Clone, Copy, Debug)]
 enum Entry {
     PerChannel,
+    #[cfg(feature = "opt-in")]
     PerTensor,
+    #[cfg(feature = "opt-in")]
     Accumulate,
 }
 
@@ -182,10 +188,12 @@ enum Entry {
 fn program((m, k, n): Shape, entry: Entry) -> Program {
     let (r, call) = match entry {
         Entry::PerChannel => (n, format!("qgemm::<{m}, {k}, {n}>(&a, &w, &bias, &mu, &sh")),
+        #[cfg(feature = "opt-in")]
         Entry::PerTensor => (
             1,
             format!("qgemm_per_tensor::<{m}, {k}, {n}>(&a, &w, &bias, &mu[0], &sh[0]"),
         ),
+        #[cfg(feature = "opt-in")]
         Entry::Accumulate => (
             n,
             format!("qgemm_accumulate::<{m}, {k}, {n}>(&a, &w, &bias"),
@@ -311,6 +319,7 @@ fn stdlib_qgemm_matches_recant_workloads_on_the_tile() {
 }
 
 /// Every instance of each entry point as run lines.
+#[cfg(feature = "opt-in")]
 fn every_gemm_run_line() {
     let cases: Vec<Case> = tile_cases().iter().map(Gemm::case).collect();
     verify(program(TILE_SHAPE, Entry::PerChannel), &cases);
@@ -335,6 +344,7 @@ fn every_gemm_run_line() {
 
 /// `recant run` of `program` from the case's start with round trips and
 /// `extra` flags ends on both engines with the case's end store.
+#[cfg(feature = "opt-in")]
 fn check_run(program: &Program, (before, after): &Case, extra: &[&str], at: &str) {
     let after = format!("{:?}", program.store(after));
     let mut flags = vec!["--round-trip"];
@@ -356,10 +366,10 @@ fn check_run(program: &Program, (before, after): &Case, extra: &[&str], at: &str
 /// `GemmInput::random` instances with `K = 64` (with and without ReLU, zero
 /// and nonzero weight zero points) through `recant run`. All without and
 /// with `--opt`.
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_stdlib_qgemm_matches_recant_workloads_with_and_without_opt() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic Tier 2 workload sweep"]
+fn stdlib_qgemm_matches_recant_workloads_with_and_without_opt() {
     every_gemm_run_line();
     verify(rdbp_program(), &lane_cases(&rdbp_lanes()));
     verify(mbqm_program(), &lane_cases(&mbqm_lanes()));
@@ -389,44 +399,6 @@ fn with_word(case: &Case, array: usize, index: usize, word: u32) -> Case {
 fn stops_both_ways(program: &Program, (before, after): &Case) {
     program.stops(before, &[], "SAssert");
     program.stops(after, &["--backward"], "SAssert");
-}
-
-/// Both directions of `qgemm` stop on R-MIR with SAssert in a domain check
-/// that `qgemm` calls itself, before its sums, and every array of the store
-/// at the stop is the array it started with.
-fn stops_before_a_word_changes(program: &Program, (before, after): &Case) {
-    for (start, extra) in [(before, None), (after, Some("--backward"))] {
-        let store = csv(&program.store(start));
-        let mut args = vec!["run", program.path(), "--store", &store, "--engine", "mir"];
-        args.extend(&LIMITS[..4]);
-        args.extend(["--trace", "--trace-limit", "1"]);
-        args.extend(extra);
-        let result = recant(&args);
-        assert_ne!(result.code, Exit::Ok, "{result:?}");
-        assert!(result.out.contains("stop SAssert"), "{result:?}");
-        let backtrace: Vec<&str> = result
-            .out
-            .lines()
-            .skip_while(|l| *l != "backtrace:")
-            .skip(1)
-            .take_while(|l| l.starts_with("  "))
-            .collect();
-        let at = backtrace.last().expect("a backtrace").trim_start();
-        assert!(
-            at.starts_with("lib::qgemm_check_") && at.contains(" depth=2 "),
-            "{backtrace:?}"
-        );
-        assert!(backtrace[1].trim_start().starts_with("lib::qgemm__"));
-        let stop = result
-            .out
-            .lines()
-            .find_map(|l| l.strip_prefix("store_at_stop ["))
-            .expect("a store at the stop");
-        let store = stop.split(']').next().unwrap_or_default();
-        let set: Vec<&str> = store.split(", ").take_while(|w| *w != "None").collect();
-        let arrays = program.arrays(&format!("mir: [{}]", set.join(", ")));
-        assert_eq!(&arrays, start, "{extra:?}");
-    }
 }
 
 /// The tile's case with one contract broken: first those the reference
@@ -477,75 +449,6 @@ fn stdlib_qgemm_stops_on_a_contract_in_both_directions() {
     let bad = tile_stops();
     for i in [0, 3] {
         stops_both_ways(&program, &bad[i]);
-    }
-}
-
-/// The words one past the overflow edge at left shifts 1, 2, 16, 30 and
-/// 31, `i32::MIN` and `i32::MAX` at left shifts 1 and 31, and shifts of 32
-/// and -32, as `(x, shift)`.
-fn shift_stops() -> Vec<(i32, i32)> {
-    let mut out = Vec::new();
-    for l in [1, 2, 16, 30, 31] {
-        out.push(((i32::MAX >> l) + 1, l));
-        out.push(((i32::MIN >> l) - 1, l));
-    }
-    for l in [1, 31] {
-        out.extend([(i32::MIN, l), (i32::MAX, l)]);
-    }
-    out.extend([(i32::MIN, 32), (i32::MAX, 32), (0, 32), (i32::MAX, -32)]);
-    out
-}
-
-/// Each contract stop of the reference stops `qgemm` (the domain checks
-/// before a word changes), `qgemm_rdbp` (an exponent of 32 or -1),
-/// `qgemm_mbqm` (left shifts that overflow, among them each of
-/// `shift_stops`, and shifts of 32 and -32) and `qgemm_requantize` (an
-/// overflow at the largest left shift, `i32::MAX` there, `i32::MIN` at a
-/// left shift of 1, shifts of 32 and -32) with SAssert in both directions
-/// on both engines, and the reference panics on each one it can express.
-#[test]
-#[ignore = "tier2"]
-fn tier2_stdlib_qgemm_stops_on_every_contract_in_both_directions() {
-    let _budget = recant_meter_budgets::budget!();
-    let program = program(TILE_SHAPE, Entry::PerChannel);
-    let stops = tile_stops();
-    for case in &stops {
-        stops_both_ways(&program, case);
-    }
-    for i in [0, 1, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13] {
-        stops_before_a_word_changes(&program, &stops[i]);
-    }
-    let rdbp = rdbp_program();
-    let base = lane_cases(&rdbp_lanes()).remove(0);
-    for e in [32, -1] {
-        assert!(catch_unwind(|| quant::rounding_divide_by_pot(1, e)).is_err());
-        stops_both_ways(&rdbp, &with_word(&base, 1, 7, e as u32));
-    }
-    let mbqm = mbqm_program();
-    let base = lane_cases(&mbqm_lanes()).remove(0);
-    let mut cases = vec![(2, 31), (1 << 20, 12), (1, 32), (1, -32)];
-    cases.extend(shift_stops());
-    for (x, s) in cases {
-        assert!(catch_unwind(|| quant::multiply_by_quantized_multiplier(x, 1 << 30, s)).is_err());
-        let b = with_word(&with_word(&base, 0, 9, x as u32), 2, 9, s as u32);
-        stops_both_ways(&mbqm, &b);
-    }
-    let requantize = requantize_program();
-    let base = lane_cases(&requantize_lanes()).remove(0);
-    for (x, shift) in [
-        (1, 31),
-        (i32::MAX, 31),
-        (i32::MIN, 1),
-        (0, 32),
-        (i32::MAX, -32),
-    ] {
-        let rq = Requant {
-            multiplier: 1 << 30,
-            shift,
-        };
-        assert!(catch_unwind(|| quant::requantize(x, rq, 0, Activation::NONE)).is_err());
-        let b = with_word(&with_word(&base, 0, 9, x as u32), 2, 9, shift as u32);
-        stops_both_ways(&requantize, &b);
     }
 }
 

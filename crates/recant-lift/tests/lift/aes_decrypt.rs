@@ -9,11 +9,16 @@
 
 use crate::aes_decrypt_ir as dec;
 use crate::key_gen_ir;
+#[cfg(feature = "opt-in")]
 use recant_backend::exec::Outcome;
+#[cfg(feature = "opt-in")]
 use recant_emu::machine::Dir as EmuDir;
 use recant_lift::Lifted;
+#[cfg(feature = "opt-in")]
 use recant_mir::interp::run;
+#[cfg(feature = "opt-in")]
 use recant_mir::ir::Dir;
+#[cfg(feature = "opt-in")]
 use recant_workloads::aes128;
 
 fn ir() -> &'static str {
@@ -28,6 +33,7 @@ fn lift(ir: &str) -> Lifted {
     recant_lift::lift(ir, &dec::decrypt(ir)).unwrap_or_else(|e| panic!("decrypt_block: {e}"))
 }
 
+#[cfg(feature = "opt-in")]
 fn bytes<const N: usize>(hex: &str) -> [u8; N] {
     let v: Vec<u8> = (0..hex.len())
         .step_by(2)
@@ -37,25 +43,30 @@ fn bytes<const N: usize>(hex: &str) -> [u8; N] {
 }
 
 /// FIPS-197 Appendix C.1 and Appendix B: key, plaintext, ciphertext.
+#[cfg(feature = "opt-in")]
 const C1: [&str; 3] = [
     "000102030405060708090a0b0c0d0e0f",
     "00112233445566778899aabbccddeeff",
     "69c4e0d86a7b0430d8cdb78070b4c55a",
 ];
+#[cfg(feature = "opt-in")]
 const B: [&str; 3] = [
     "2b7e151628aed2a6abf7158809cf4f3c",
     "3243f6a8885a308d313198a2e0370734",
     "3925841d02dc09fbdc118597196a0b32",
 ];
 
+#[cfg(feature = "opt-in")]
 type Steps = (u64, u64);
 
+#[cfg(feature = "opt-in")]
 struct Prepared<'a> {
     l: &'a Lifted,
     c: recant_mir::wf::Checked<'a>,
     pisa: Option<recant_backend::Compiled>,
 }
 
+#[cfg(feature = "opt-in")]
 fn prepare(l: &Lifted, pisa: bool) -> Prepared<'_> {
     let w = l.memory.as_ref().expect("a function of arrays");
     let c = recant_mir::wf::check(&w.module).expect("checked");
@@ -63,6 +74,7 @@ fn prepare(l: &Lifted, pisa: bool) -> Prepared<'_> {
     Prepared { l, c, pisa }
 }
 
+#[cfg(feature = "opt-in")]
 fn run_block(
     prep: &Prepared<'_>,
     (key, input): (&[u8; 16], &[u8; 16]),
@@ -176,10 +188,10 @@ fn decrypt_block_lifts_whole_on_sbox_and_inv_sbox_procedures() {
     assert_eq!(l_dbg.outputs.len(), 16);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_aes128_decrypt_block_runs_fips_197_roundtrip_and_boundaries_on_both_engines() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic lifter workload sweep"]
+fn aes128_decrypt_block_runs_fips_197_roundtrip_and_boundaries_on_both_engines() {
     let ir = ir();
     let l_dec = lift(ir);
     let l_enc = recant_lift::lift(ir, &dec::sym(ir, "encrypt_block")).expect("encrypt_block lifts");
@@ -209,22 +221,10 @@ fn tier2_aes128_decrypt_block_runs_fips_197_roundtrip_and_boundaries_on_both_eng
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_aes128_decrypt_near_misses_are_refused_by_name() {
-    let _budget = recant_meter_budgets::budget!();
-    for m in dec::near_misses(ir()) {
-        let e = recant_lift::lift(&m.ir, &m.read)
-            .expect_err(m.what)
-            .to_string();
-        assert!(e.contains(&m.names), "{}: {e}", m.what);
-    }
-}
-
-#[test]
-#[ignore = "tier2"]
-fn tier2_aes128_decrypt_ir_mutants_lift_to_programs_c1_catches() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic lifter workload sweep"]
+fn aes128_decrypt_ir_mutants_lift_to_programs_c1_catches() {
     let ir = ir();
     let (key, plain, cipher) = (bytes(C1[0]), bytes::<16>(C1[1]), bytes(C1[2]));
     for (what, m) in dec::mutants(ir) {

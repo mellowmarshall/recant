@@ -67,6 +67,7 @@ fn runs_match(src: &str, globals: usize) -> (usize, usize) {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_runs_slice_arguments_like_recant_run() {
     let ranged = format!(
         "{HEAD}procedure f(array x[], array y[])\n  local i = 0 do\n    from i == 0 do\n      skip\n    loop\n      x[i] += b;\n      a <=> y[i & 1];\n      i += 1\n    until i >= len(x)\n  delocal i = len(x)\nprocedure main\n  call f(g[lo..hi], h);\n  uncall f(h[1..3], g[2..4])\n"
@@ -96,6 +97,7 @@ fn stage1_runs_slice_arguments_like_recant_run() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_slice_errors_where_check_does() {
     let modern =
         |body: &str| format!("edition \"2027\"\n\na: u32\ng: [u32; 4]\nb: [u8; 4]\n\n{body}");
@@ -118,6 +120,7 @@ fn stage1_refuses_slice_errors_where_check_does() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_edition_2027_slice_swaps_and_self_updates_where_check_does() {
     let head = "edition \"2027\"\n\na: u32\nlo: u32\ng: [u32; 4]\nh: [u32; 4]\n\n";
     let slice = |body: &str| {
@@ -140,6 +143,7 @@ fn stage1_refuses_edition_2027_slice_swaps_and_self_updates_where_check_does() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_valid_slice_forms_it_does_not_build() {
     for case in [
         "edition \"2027\"\n\nlo: u32\ng: [u32; 4]\nh: [u32; 4]\n\nfn f(s: &mut [u32]) {\n  @s[0] ^= h[1]\n}\n\nfn main() {\n  cant f(&mut g[0..lo])\n}\n".to_string(),

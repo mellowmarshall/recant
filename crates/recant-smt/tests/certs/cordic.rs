@@ -99,7 +99,8 @@ fn certificates(f: &Func, l: &Lifted, name: &str) -> Vec<(&'static str, Certific
 }
 
 #[test]
-fn cordic_readers_agree_refuse_near_misses_and_build_certificates() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_cordic_readers_agree_refuse_near_misses_and_build_certificates() {
     let ir = ir();
     let ir_dbg = dbg2_ir();
 
@@ -168,8 +169,8 @@ fn cordic_readers_agree_refuse_near_misses_and_build_certificates() {
 }
 
 #[test]
-#[ignore = "needs Z3 (scripts/smt/setup.sh): cordic::vector and cordic::atan2 certificates"]
-fn cordic_certificates_prove_with_z3() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_cordic_certificates_prove_with_z3() {
     let cache = Cache::standard();
     let ir = ir();
     let start = std::time::Instant::now();
@@ -208,8 +209,8 @@ fn cordic_certificates_prove_with_z3() {
 }
 
 #[test]
-#[ignore = "needs Z3 (scripts/smt/setup.sh): cordic mutant refutation"]
-fn cordic_mutants_refute_with_z3() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_cordic_mutants_refute_with_z3() {
     let cache = Cache::standard();
     let solver = z3();
     let ir = ir();

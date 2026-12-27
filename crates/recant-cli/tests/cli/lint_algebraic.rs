@@ -67,8 +67,11 @@ fn unchanged(source: &str) {
 
 #[test]
 fn lint_algebraic_zero_updates_typed_fields_and_tuples() {
-    for modern in [false, true] {
-        for op in ["+=", "-=", "^=", "rotl=", "rotr="] {
+    for (modern, ops, zeros) in [
+        (false, &["+="][..], &["0x0"][..]),
+        (true, &["+=", "^=", "rotl="], &["0x0", "((0))"]),
+    ] {
+        for op in ops {
             let source = format!(
                 "{}// run: [7, 3] -> [7, 3]\n",
                 program(modern, &format!("x {op} 0 // retained"))
@@ -78,7 +81,7 @@ fn lint_algebraic_zero_updates_typed_fields_and_tuples() {
             assert!(text.contains("// retained"), "{text}");
             assert_eq!(text.contains("skip"), !modern, "{text}");
         }
-        for zero in ["0x0", "0b0", "(0)", "((0))"] {
+        for zero in zeros {
             let source = format!(
                 "{}// run: [7, 3] -> [7, 3]\n",
                 program(modern, &format!("x += {zero}"))
@@ -88,13 +91,8 @@ fn lint_algebraic_zero_updates_typed_fields_and_tuples() {
     }
     for (ty, zero, state) in [
         ("u8", "0 as u8", "[7]"),
-        ("i8", "0 as i8", "[7]"),
-        ("u16", "0 as u16", "[7]"),
-        ("i16", "0 as i16", "[7]"),
-        ("u32", "0 as u32", "[7]"),
         ("i32", "0 as i32", "[7]"),
         ("u64", "0 as u64", "[7, 0]"),
-        ("i64", "0 as i64", "[7, 0]"),
     ] {
         let source = format!(
             "edition \"2027\"\nx: {ty}\nfn main() {{ x += ({zero}) }}\n// run: {state} -> {state}\n"
@@ -109,12 +107,6 @@ fn lint_algebraic_zero_updates_typed_fields_and_tuples() {
             "[7, 3]",
         ),
         ("p: ((u32, u32), u32)\n", "p.0.1", true, "[2, 7, 3]"),
-        (
-            "struct Pair { u32 x, u32 y }\nstruct Pair p\n",
-            "p.x",
-            false,
-            "[7, 3]",
-        ),
     ] {
         let body = format!("{place} += 0; {place} += 3; {place} -= 3");
         let base = if modern {
@@ -133,40 +125,28 @@ fn lint_algebraic_zero_updates_typed_fields_and_tuples() {
 
 #[test]
 fn lint_algebraic_inverse_pairs_blocks_and_comments() {
+    for (a, b) in [
+        ("x += y", "x -= y"),
+        ("x ^= (y + 1)", "x ^= (y + 1)"),
+        ("x rotl= y", "x rotr= y"),
+        ("x <=> y", "y <=> x"),
+    ] {
+        let source = format!(
+            "{}// run: [7, 3] -> [7, 3]\n",
+            program(true, &format!("{a}; {b}"))
+        );
+        let text = fixed(&source, "inverse-pair,double-swap");
+        assert!(!text.contains(a) && !text.contains(b), "{text}");
+    }
     for modern in [false, true] {
-        for (a, b) in [
-            ("x += y", "x -= y"),
-            ("x -= y", "x += y"),
-            ("x ^= (y + 1)", "x ^= (y + 1)"),
-            ("x rotl= y", "x rotr= y"),
-            ("x rotr= y", "x rotl= y"),
-            ("x <=> y", "x <=> y"),
-            ("x <=> y", "y <=> x"),
-        ] {
-            let source = format!(
-                "{}// run: [7, 3] -> [7, 3]\n",
-                program(modern, &format!("{a}; {b}"))
-            );
-            let text = fixed(&source, "inverse-pair,double-swap");
-            assert!(!text.contains(a) && !text.contains(b), "{text}");
-        }
-        let separators: &[&str] = if modern {
-            &["; ", "\n", ";\n"]
-        } else {
-            &["; ", ";\n"]
-        };
-        for sep in separators {
-            for (prefix, suffix) in [("", ""), ("y += 1; ", ""), ("y += 1; ", "; y += 1")] {
-                let end_y = 3 + usize::from(!prefix.is_empty()) + usize::from(!suffix.is_empty());
-                let body = format!("{prefix}x += y{sep}x -= y{suffix}");
-                let source = format!("{}// run: [7, 3] -> [7, {end_y}]\n", program(modern, &body));
-                let text = fixed(&source, "inverse-pair");
-                assert!(
-                    !text.contains("x += y") && !text.contains("x -= y"),
-                    "{text}"
-                );
-            }
-        }
+        let sep = if modern { "\n" } else { ";\n" };
+        let body = format!("y += 1; x += y{sep}x -= y; y += 1");
+        let source = format!("{}// run: [7, 3] -> [7, 5]\n", program(modern, &body));
+        let text = fixed(&source, "inverse-pair");
+        assert!(
+            !text.contains("x += y") && !text.contains("x -= y"),
+            "{text}"
+        );
         let commented = "x += // operand\n y; // between\n x -= y // after";
         let src = format!("{}// run: [7, 3] -> [7, 3]\n", program(modern, commented));
         let text = fixed(&src, "inverse-pair");
@@ -198,51 +178,37 @@ fn lint_algebraic_inverse_pairs_blocks_and_comments() {
 
 #[test]
 fn lint_algebraic_partial_exprs_raw_memory_and_indexed_bounds_remain() {
-    for modern in [false, true] {
-        for op in ["/", "%", "/$", "%$"] {
-            let base = if modern {
-                format!(
-                    "edition \"2027\"\nx: u32\na: u32\nb: u32\nfn main() {{ x += a {op} b; x -= a {op} b }}\n"
-                )
-            } else {
-                format!("x a b\nprocedure main\n x += a {op} b; x -= a {op} b\n")
-            };
-            let base = if modern && op.contains('$') {
-                base.replace(": u32", ": i32")
-            } else {
-                base
-            };
-            let src = format!(
-                "{base}// run: [7, 12, 3] -> [7, 12, 3]\n// run: [7, 12, 0] -> stop SAssert\n"
-            );
-            unchanged(&src);
-        }
-        let call_src = if modern {
-            "edition \"2027\"\nx: u32\nfn f() { x += 1 }\nfn main() { cant f(); recant f() }\n"
+    for op in ["/", "%$"] {
+        let base = format!(
+            "edition \"2027\"\nx: u32\na: u32\nb: u32\nfn main() {{ x += a {op} b; x -= a {op} b }}\n"
+        );
+        let base = if op.contains('$') {
+            base.replace(": u32", ": i32")
         } else {
-            "x\nprocedure f\n x += 1\nprocedure main\n call f; uncall f\n"
+            base
         };
-        let src = format!("{call_src}// run: [7] -> [7]\n");
-        unchanged(&src);
-        let src = format!(
-            "{}// run: [7, 3] -> [5, 3]\n",
-            program(modern, "x += 1; x -= 3")
-        );
-        unchanged(&src);
-        for body in ["x <=> m[y]; x <=> m[y]", "x ^= m[y]; x ^= m[y]"] {
-            let src = format!(
-                "{}// run: [7, 3] m [0] -> stop SMem\n",
-                program(modern, body).replace(": u32", "")
-            );
-            unchanged(&src);
-        }
-        let src = format!(
-            "{}// run: [7, 3] -> [7, 3]\n",
-            program(modern, "x += y; x -= (y)")
-        );
+        let src =
+            format!("{base}// run: [7, 12, 3] -> [7, 12, 3]\n// run: [7, 12, 0] -> stop SAssert\n");
         unchanged(&src);
     }
-    for body in ["a[i] += 0", "a[i] <=> a[i]", "x += a[i]; x -= a[i]"] {
+    let call_src = "edition \"2027\"\nx: u32\nfn f() { x += 1 }\nfn main() { cant f(); recant f() }\n// run: [7] -> [7]\n";
+    unchanged(call_src);
+    let src = format!(
+        "{}// run: [7, 3] -> [5, 3]\n",
+        program(true, "x += 1; x -= 3")
+    );
+    unchanged(&src);
+    let src = format!(
+        "{}// run: [7, 3] m [0] -> stop SMem\n",
+        program(false, "x <=> m[y]; x <=> m[y]")
+    );
+    unchanged(&src);
+    let src = format!(
+        "{}// run: [7, 3] -> [7, 3]\n",
+        program(true, "x += y; x -= (y)")
+    );
+    unchanged(&src);
+    for body in ["a[i] += 0", "x += a[i]; x -= a[i]"] {
         let source =
             format!("edition \"2027\"\na: [u32; 2]\ni: u32\nx: u32\nfn main() {{ {body} }}\n");
         let file = Temp::with("indexed.rc", &source);

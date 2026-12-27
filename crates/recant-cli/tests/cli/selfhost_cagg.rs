@@ -64,6 +64,7 @@ fn spin_arr(n: u32) -> String {
 const CLASSIFY: &str = "const fn classify(x: u32) -> u32 {\n  let mut t: u32 = 0\n  match x {\n    0 => {\n      t += 10\n    },\n    1 | 2 => {\n      t += 20\n    },\n    _ => {\n      t += 30\n    },\n  }\n  t\n}\n";
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_runs_const_tables_comprehensions_match_and_array_params_like_recant_run() {
     let tables = format!(
         "{E}const N = 8\nconst SQ: [u32; N] = [i * i + 1 for i in 0..N]\nconst W: [u8; 4] = [i * 60 for i in 0..4]\nconst S: [i32; 4] = [i * 3 for i in -2..2]\nconst M: [[u32; 3]; 2] = [[r * 10 + c for c in 0..3] for r in 0..2]\nconst fn pick(i: u32) -> u32 {{\n  SQ[i] + SQ[7 - i]\n}}\nconst P: [u32; 4] = [pick(i) for i in 0..4]\nconst assert SQ[3] == 10\nconst assert len(P) == 4\nconst assert W[3] == 180\nconst assert S[0] == -6\nout: u32\no2: u32\nfn main() {{\n  out += SQ[5] + P[2] + M[1][2]\n  o2 ^= M[0][1] + P[3]\n}}\n"
@@ -84,6 +85,7 @@ fn stage1_runs_const_tables_comprehensions_match_and_array_params_like_recant_ru
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_const_aggregate_errors_where_check_does() {
     let main = "out: u32\nfn main() {\n  out += 1\n}\n";
     let c = |decls: &str| format!("{E}{decls}{main}");
@@ -185,6 +187,7 @@ fn stage1_refuses_const_aggregate_errors_where_check_does() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_constant_out_of_bounds_indexes_and_shadowed_bindings_where_check_does() {
     let main = "out: u32\nfn main() {\n  out += 1\n}\n";
     let t = |body: &str| {
@@ -231,6 +234,7 @@ fn stage1_refuses_constant_out_of_bounds_indexes_and_shadowed_bindings_where_che
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_failing_closed_index_reads_where_check_does() {
     let main = "out: u32\nfn main() {\n  out += 1\n}\n";
     let t = |decls: &str, body: &str| {
@@ -273,6 +277,7 @@ fn stage1_refuses_failing_closed_index_reads_where_check_does() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_keeps_accepting_the_const_aggregate_forms_it_builds() {
     let main = "out: u32\nfn main() {\n  out += X\n}\n";
     let c = |decls: &str| format!("{E}{decls}{main}");
@@ -309,6 +314,7 @@ fn stage1_keeps_accepting_the_const_aggregate_forms_it_builds() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_valid_const_aggregate_forms_it_does_not_build() {
     let main = "out: u32\nfn main() {\n  out += 1\n}\n";
     let arm = |arms: &str| {

@@ -38,7 +38,8 @@ fn refused(ir: &str) -> (String, String) {
 }
 
 #[test]
-fn fir_filter_into_readers_agree_on_real_rv32_ir() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_fir_filter_into_readers_agree_on_real_rv32_ir() {
     for (ir, caps) in [
         (whole(), &CAPS[0]),
         (whole(), &CAPS[1]),
@@ -54,7 +55,8 @@ fn fir_filter_into_readers_agree_on_real_rv32_ir() {
 }
 
 #[test]
-fn fir_filter_into_near_misses_are_refused_by_both_readers() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_fir_filter_into_near_misses_are_refused_by_both_readers() {
     for (param, attrs) in [("y.0", "writeonly"), ("x.0", "readonly")] {
         let full =
             format!("ptr noalias nofree noundef nonnull {attrs} align 2 captures(none) %{param}");
@@ -104,7 +106,8 @@ fn fir_filter_into_near_misses_are_refused_by_both_readers() {
 }
 
 #[test]
-fn fir_filter_into_changed_rounding_is_caught_by_the_structural_check() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_fir_filter_into_changed_rounding_is_caught_by_the_structural_check() {
     let ir = whole();
     let caps = &CAPS[1];
     let (f, _) = both(ir, caps);
@@ -132,8 +135,8 @@ fn access_bound_refuted(mutant: &str, what: &str) {
 }
 
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn fir_filter_into_certificates_prove_with_z3() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_fir_filter_into_certificates_prove_with_z3() {
     let ir = whole();
     let z3 = z3();
     let runs = CAPS

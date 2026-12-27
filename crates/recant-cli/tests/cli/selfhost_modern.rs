@@ -1,4 +1,5 @@
 use crate::selfhost_emit::{emitted, exec, native};
+#[cfg(feature = "opt-in")]
 use crate::selfhost_params::{first_diagnostic, marked, refused_at};
 use crate::support::{Temp, recant};
 use recant_cli::exit::Exit;
@@ -109,9 +110,12 @@ fn stage1_c_matches_recant_run_on_edition_2027_programs_forward_and_backward() {
     }
 }
 
+#[cfg(feature = "opt-in")]
 const E: &str = "edition \"2027\"\nx: u32\n";
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_edition_2027_errors_where_the_rust_compiler_does() {
     let main = format!("{E}fn main() {{\n");
     let f = format!("{E}fn f(a: &u32) {{\n");
@@ -159,7 +163,9 @@ fn stage1_refuses_edition_2027_errors_where_the_rust_compiler_does() {
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_the_edition_2026_offsets_that_check_reports() {
     let cases = [
         "x z\nu8 c\nprocedure main\n  z += c as @word\n",
@@ -176,7 +182,9 @@ fn stage1_refuses_the_edition_2026_offsets_that_check_reports() {
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_accepts_borrow_modes_and_the_forms_check_accepts() {
     for src in [
         "u32 x\nu32 y\nprocedure f(&u32 a, &u32 b)\n  skip\nprocedure main\n  call f(&x, &x)\n",

@@ -1,4 +1,5 @@
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_compiles_64_bit_record_array_fields_with_mir_and_run_parity() {
     let ed26_mixed = "struct T { u32 tag, u64 a, array u64 d[4], array u32 e[2], array i64 s[3] }
 struct O { u64 head, struct T t, array u64 tail[2] }
@@ -160,6 +161,7 @@ procedure main
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_prints_64_bit_forms_that_read_back_to_the_same_rmir() {
     for src in [ARRAYS, RECORDS] {
         let file = Temp::with("wide.rc", src);
@@ -178,6 +180,7 @@ fn stage1_prints_64_bit_forms_that_read_back_to_the_same_rmir() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_matches_exact_wide_record_name_collisions() {
     let long_f = "f".repeat(120);
     for case in [

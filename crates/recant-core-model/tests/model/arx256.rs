@@ -15,7 +15,9 @@
 use crate::support;
 
 use recant_backend::regs::Home;
+#[cfg(feature = "opt-in")]
 use recant_core_model::energy::{Baseline, Gating, Hold, Prices, Tables};
+#[cfg(feature = "opt-in")]
 use recant_core_model::report::{Row, Workload};
 use recant_emu::encoding::decode;
 use recant_emu::machine::Dir as EmuDir;
@@ -24,9 +26,13 @@ use recant_mir::ir::Dir;
 use support::arx256_reg::{baseline_a_starts, compile, out, program};
 use support::arx256_src::{self as arx, Mutant, ROUNDS, STATUS, WORDS};
 use support::chacha::{baseline_a, emu};
-use support::chacha_reg::{self, OnCore, lifted, lifted_keystream, lifted_start, on_core};
+use support::chacha_reg::on_core;
+#[cfg(feature = "opt-in")]
+use support::chacha_reg::{self, OnCore, lifted, lifted_keystream, lifted_start};
+#[cfg(feature = "opt-in")]
 use support::chacha_reg_src::{keystream, start};
 use support::cipher::{CHACHA20, CipherStatus};
+#[cfg(feature = "opt-in")]
 use support::configs::{CONFIGS, f, rows};
 
 /// Statements of `main`: 13 key layers of 8, 12 rounds of 2 quarter
@@ -161,6 +167,7 @@ fn baseline_a_blocks_run_on_the_core_in_lockstep_there_and_back() {
 }
 
 /// A run's workload: the message's bytes.
+#[cfg(feature = "opt-in")]
 fn work<'a, const N: usize>(r: &'a OnCore<N>, bytes: usize, how: &'static str) -> Workload<'a> {
     Workload {
         name: "chacha20",
@@ -174,6 +181,7 @@ fn work<'a, const N: usize>(r: &'a OnCore<N>, bytes: usize, how: &'static str) -
 
 /// `w`'s rows at `p` and `eta` against `b`: [`CONFIGS`], then as run with
 /// idle datapath stages gated.
+#[cfg(feature = "opt-in")]
 fn all_rows(w: &Workload, b: &Baseline, p: &Prices, eta: f64) -> Vec<Row> {
     let mut r = rows(w, b, p, eta).to_vec();
     r.push(w.row(b, p, eta, Gating::Ideal, Hold::All));
@@ -187,10 +195,10 @@ fn all_rows(w: &Workload, b: &Baseline, p: &Prices, eta: f64) -> Vec<Row> {
 /// gated): core energy, and M against Baseline A's `chacha20` row (the
 /// same message, whole run; the row also runs `encrypt`'s harness [I])
 /// and its `aes128` row (one AES-128 block).
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_research_only_arx256_against_chacha20_and_baseline_a() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic Baseline A energy pins"]
+fn research_only_arx256_against_chacha20_and_baseline_a() {
     let (key, counter, nonce, data) = baseline_a();
     let arx = on_core(&program().1, &baseline_a_starts(), out);
     let cs: Vec<Vec<u32>> = (0..2).map(|j| start(&key, counter + j, &nonce)).collect();
@@ -298,11 +306,14 @@ const MIX: [(&str, usize); 4] = [("ADD", 96), ("HALT", 1), ("ROTL", 96), ("XOR",
 /// PISA-T retired per block forward on the core (the `HALT` left out).
 const RETIRED: u64 = STATEMENTS as u64;
 /// Core cycles of the four-block run.
+#[cfg(feature = "opt-in")]
 const CYCLES: u64 = 1_966;
 /// A figure's low and high end.
+#[cfg(feature = "opt-in")]
 type Range = (f64, f64);
 /// M per run by pick, η and configuration: ARX-256 against `chacha20`,
 /// against `aes128`; the register-resident ChaCha20 against `chacha20`.
+#[cfg(feature = "opt-in")]
 const PINNED: [(Range, Range, Range); 24] = [
     (
         (6.736947351989319, 7.328526905478481),

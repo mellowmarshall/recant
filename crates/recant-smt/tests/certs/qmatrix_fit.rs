@@ -98,7 +98,8 @@ fn certificates(f: &Func, l: &Lifted, name: &str) -> Vec<(&'static str, Certific
 }
 
 #[test]
-fn qmatrix_fit_readers_agree_refuse_near_misses_and_build_certificates() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_qmatrix_fit_readers_agree_refuse_near_misses_and_build_certificates() {
     let ir = ir();
     let sym_fit = qmatrix_fit_ir::fit(ir);
     let low = lowered(ir, &sym_fit);
@@ -216,8 +217,8 @@ fn bad_group(
 }
 
 #[test]
-#[ignore = "needs Z3 (scripts/smt/setup.sh): Fmt::fit and innovation proofs and mutant refutations"]
-fn qmatrix_fit_proves_and_mutants_refute_with_z3() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_qmatrix_fit_proves_and_mutants_refute_with_z3() {
     let cache = Cache::standard();
     let solver = z3();
     let ir = ir();

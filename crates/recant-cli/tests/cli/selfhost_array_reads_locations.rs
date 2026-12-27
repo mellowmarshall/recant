@@ -1,4 +1,5 @@
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_reports_moved_tokens_of_generic_procedures_inside_the_source() {
     let chain = " + 1".repeat(997);
     let src = program(
@@ -17,6 +18,7 @@ fn stage1_reports_moved_tokens_of_generic_procedures_inside_the_source() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_unbuilt_array_forms_with_an_offset() {
     for (decls, body, at) in [
         (
@@ -51,6 +53,7 @@ fn stage1_refuses_unbuilt_array_forms_with_an_offset() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_places_array_locals_in_source_order() {
     let src = "edition \"2027\"
 n: u32
@@ -85,6 +88,7 @@ fn sized<const Q: u32>() { local v: [u32; Q] { out += 1 } delocal v }
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_keeps_fields_and_procedures_named_like_an_array_local() {
     all_agree(
         "fn step(o: &mut u32) { o += 1 }\n",
@@ -98,6 +102,7 @@ fn stage1_keeps_fields_and_procedures_named_like_an_array_local() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_reads_matrices_in_generic_procedures() {
     let cell = "fn cell<const Q: u32>(o: &mut u32, c: &u32) {
 o += grid[Q][c] + grid[0][1]
@@ -119,6 +124,7 @@ for r in 0..Q { o += grid[r][c] }
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_keeps_borrow_conflicts_on_moved_reads() {
     let nested = "fn g(q: &mut u32) { q += a[0] }\nfn f(p: &mut u32) { cant g(p) }\n";
     let cycle = "fn rd() { out += a[0] }
@@ -162,6 +168,7 @@ if k != 0 { cant rd()\nk -= 1\ncant f(k, s)\nk += 1 } fi k != 0
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_bad_arrays_where_check_does() {
     for (body, code) in [
         ("out += (0].x", "R-SYN-001"),
@@ -219,6 +226,7 @@ fn stage1_refuses_bad_arrays_where_check_does() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_counts_array_reads_and_locals_like_check() {
     let forms = [
         "out += a[i]",

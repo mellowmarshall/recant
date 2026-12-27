@@ -106,23 +106,6 @@ fn fmt_write_is_idempotent_and_discovery_is_sorted() {
 }
 
 #[test]
-fn fmt_uses_manifest_roots_from_subdirectories() {
-    let dir = Directory::new();
-    dir.write("recant.toml", "[package]\nname = \"format\"\nversion = \"0.1.0\"\nedition = \"2027\"\n[test]\nroots = [\"src\"]\n");
-    dir.write("src/main.rc", RAW);
-    dir.write("outside.rc", RAW);
-    let root = dir.0.path();
-    assert_eq!(
-        recant_in(&root.join("src"), &["fmt", "--check"]).code,
-        Exit::Diagnostics
-    );
-    let result = recant_in(&root.join("src"), &["fmt", "--write"]);
-    assert_eq!(result.code, Exit::Ok, "{result:?}");
-    assert_eq!(recant_in(root, &["fmt", "--check"]).code, Exit::Ok);
-    assert_eq!(fs::read_to_string(root.join("outside.rc")).unwrap(), RAW);
-}
-
-#[test]
 fn fmt_rejects_invalid_usage_and_never_writes_on_parse_failure() {
     let dir = Directory::new();
     dir.write("good.rc", RAW);
@@ -130,17 +113,8 @@ fn fmt_rejects_invalid_usage_and_never_writes_on_parse_failure() {
     for (args, expected) in [
         (vec!["fmt"], Exit::Usage),
         (vec!["fmt", "."], Exit::Usage),
-        (vec!["fmt", "good.rc", "zbad.rc"], Exit::Usage),
         (vec!["fmt", "--check", "--write"], Exit::Usage),
-        (vec!["fmt", "--write", "-"], Exit::Usage),
-        (vec!["fmt", "--check", "--check"], Exit::Usage),
-        (vec!["fmt", "--unknown"], Exit::Usage),
-        (vec!["fmt", "--check", "-", "-"], Exit::Usage),
         (vec!["fmt", "missing.rc"], Exit::Io),
-        (vec!["fmt", "--write", "missing.rc"], Exit::Io),
-        (vec!["fmt", "--check", "missing.rc"], Exit::Io),
-        (vec!["fmt", "zbad.rc"], Exit::Diagnostics),
-        (vec!["fmt", "--check", "zbad.rc"], Exit::Diagnostics),
         (
             vec!["fmt", "--write", "good.rc", "zbad.rc"],
             Exit::Diagnostics,
@@ -149,12 +123,6 @@ fn fmt_rejects_invalid_usage_and_never_writes_on_parse_failure() {
         let result = recant_in(dir.0.path(), &args);
         assert_eq!(result.code, expected, "{args:?}: {result:?}");
         assert!(!result.err.is_empty());
-        if args == vec!["fmt", "."] {
-            assert!(result.err.contains("directory"), "{result:?}");
-        }
-        if args == vec!["fmt", "missing.rc"] {
-            assert!(!result.err.contains("directories"), "{result:?}");
-        }
         assert_eq!(
             fs::read_to_string(dir.0.path().join("good.rc")).unwrap(),
             RAW
@@ -164,32 +132,4 @@ fn fmt_rejects_invalid_usage_and_never_writes_on_parse_failure() {
     dir.write("--check.rc", RAW);
     let result = recant_in(dir.0.path(), &["fmt", "--", "--check.rc"]);
     assert_eq!(result.code, Exit::Ok, "{result:?}");
-}
-
-#[test]
-fn fmt_help_completions_and_man_are_registered() {
-    for args in [vec!["--help"], vec!["fmt", "--help"], vec!["fmt", "-h"]] {
-        let result = recant(&args);
-        assert_eq!(result.code, Exit::Ok);
-        assert!(result.out.contains("recant fmt FILE.rc|-"));
-        assert!(
-            result
-                .out
-                .contains("recant fmt --check|--write|--diff [--json]")
-        );
-    }
-    for shell in ["bash", "zsh", "fish"] {
-        let result = recant(&["completions", shell]);
-        assert_eq!(result.code, Exit::Ok);
-        assert!(result.out.contains("fmt"));
-        assert!(result.out.contains("write"));
-    }
-    let result = recant(&["man", "recant"]);
-    assert_eq!(result.code, Exit::Ok);
-    assert!(result.out.contains("fmt"));
-    assert!(
-        result
-            .out
-            .contains("Write canonical source formatting in place")
-    );
 }

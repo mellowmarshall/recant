@@ -42,6 +42,7 @@ fn check_both(src: &str, stores: &[&str], expected_nvars: Option<usize>) {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_compiles_scalar_casts_spec_and_for_table_reads_without_extra_slots() {
     let spec = std::fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -194,6 +195,7 @@ fn main() {{
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_invalid_and_unsupported_for_table_reads() {
     let rust_refuses = [
         format!(
@@ -341,6 +343,7 @@ fn stage1_refuses_invalid_and_unsupported_for_table_reads() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_matches_recant_run_on_seeded_for_table_read_corpus() {
     let mut seed: u64 = 0x51a7_c001_2264_0001;
     let mut next = || {

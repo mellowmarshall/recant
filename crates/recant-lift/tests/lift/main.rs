@@ -27,8 +27,16 @@ mod aes128 {
 mod aes_call_ir;
 #[path = "../support/aes_call_src.rs"]
 mod aes_call_src;
+#[allow(
+    dead_code,
+    reason = "near misses and mutants serve recant-smt and opt-in"
+)]
 #[path = "../support/aes_decrypt_ir.rs"]
 mod aes_decrypt_ir;
+#[allow(
+    dead_code,
+    reason = "near misses and mutants serve recant-smt and opt-in"
+)]
 #[path = "../support/aes_encrypt_ir.rs"]
 mod aes_encrypt_ir;
 #[path = "../support/aes_round_expand_ir.rs"]

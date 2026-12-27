@@ -7,7 +7,7 @@
 //! and Tier 3) and verifies exact bijection between Tier 3 tests and
 //! `scripts/ship/tier3-solver.sh`.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// The ignore reasons of the opt-in tests, by the start of the reason:
 /// the tests that no ship step runs, each with why.
@@ -208,22 +208,6 @@ pub(crate) struct Test {
     pub(crate) opt_in_gated: bool,
 }
 
-/// Every `.rs` file under `dir`.
-pub(crate) fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
-    let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
-        .unwrap_or_else(|e| panic!("{dir:?}: {e}"))
-        .map(|e| e.expect("a directory entry").path())
-        .collect();
-    entries.sort();
-    for p in entries {
-        if p.is_dir() {
-            sources(&p, out);
-        } else if p.extension().is_some_and(|x| x == "rs") {
-            out.push(p);
-        }
-    }
-}
-
 /// The function name of a `fn` line (`fn name(`, `pub fn name<`).
 fn fn_name(line: &str) -> Option<&str> {
     let rest = line.strip_prefix("pub ").unwrap_or(line);
@@ -283,18 +267,17 @@ pub(crate) fn tests_of(file: &str, text: &str) -> Vec<Test> {
     out
 }
 
+static WORKSPACE_TESTS: recant_meter::Once<Vec<Test>> = recant_meter::Once::new();
+
 /// Every `#[test]` function of the workspace's crates.
-pub(crate) fn tests() -> Vec<Test> {
-    let crates = root().join("crates");
-    let mut files = Vec::new();
-    sources(&crates, &mut files);
-    let mut out = Vec::new();
-    for f in files {
-        let text = std::fs::read_to_string(&f).unwrap_or_else(|e| panic!("{f:?}: {e}"));
-        let file = f.strip_prefix(&crates).unwrap_or(&f).display().to_string();
-        out.extend(tests_of(&file, &text));
-    }
-    out
+pub(crate) fn tests() -> &'static [Test] {
+    WORKSPACE_TESTS.get_or_init(|| {
+        let mut out = Vec::new();
+        for s in crate::cert_trust::crate_sources() {
+            out.extend(tests_of(&s.rel, &s.text));
+        }
+        out
+    })
 }
 
 /// The tier of a test: 1, 2, 3 (Z3 solver suite), or 0 for opt-in; `None`
@@ -529,15 +512,18 @@ fn every_ignored_test_has_a_tier() {
         wrong.is_empty(),
         "tests in no tier (Tier 2 is {filter}*, ignored as {TIER2:?}; Tier 3 is {TIER3_PREFIX:?}; or OPT_IN): {wrong:#?}"
     );
-    crate::tier_opt_in::assert_opt_in_bijection(&root(), &all, &filter, &reachable, &tested_bins);
+    crate::tier_opt_in::assert_opt_in_bijection(&root(), all, &filter, &reachable, &tested_bins);
 
     let mut checked_inline = std::collections::BTreeSet::new();
     for t in all.iter().filter(|t| tier(t, &filter) == Some(3)) {
         let file = t.at.rsplit_once(':').map_or(t.at.as_str(), |(f, _)| f);
         if checked_inline.insert(file.to_string()) {
-            let path = root().join("crates").join(file);
-            let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path:?}: {e}"));
-            assert_no_inline_mod_in_tier3_file(file, &text);
+            let text = crate::cert_trust::crate_sources()
+                .iter()
+                .find(|s| s.rel == file)
+                .map(|s| s.text.as_str())
+                .unwrap_or_else(|| panic!("missing source for {file}"));
+            assert_no_inline_mod_in_tier3_file(file, text);
         }
     }
 
@@ -553,7 +539,7 @@ fn every_ignored_test_has_a_tier() {
     let mut missing_from_tier3 = Vec::new();
     let mut duplicate_in_tier3 = Vec::new();
     let mut stray_in_tier3 = Vec::new();
-    for t in &all {
+    for t in all {
         if t.ignore.is_none() {
             continue;
         }

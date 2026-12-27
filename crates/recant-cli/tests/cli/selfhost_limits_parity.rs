@@ -72,6 +72,7 @@ include!("selfhost_limits_parity_expressions.rs");
 include!("selfhost_limits_parity_initializers.rs");
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_matches_rust_depth_thresholds_on_p1_and_p2_constructs() {
     for &(name, make, lo, hi) in EXPRESSIONS.iter().chain(INITIALIZERS) {
         let rt = bsearch(name, "rust", make, rust_depth_ok, lo, hi);
@@ -104,6 +105,7 @@ fn plus(n: usize) -> String {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_ed2026_contract_lane_calls() {
     for op in [
         "udiv64", "urem64", "sdiv64", "srem64", "umulhi64", "smulhi64",
@@ -178,6 +180,7 @@ include!("selfhost_limits_parity_calls.rs");
 include!("selfhost_limits_parity_record_calls.rs");
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_matches_called_const_fn_depth_thresholds() {
     for &(name, make, lo, hi) in CALLS.iter().chain(RECORD_CALLS) {
         let rt = bsearch(name, "rust", make, rust_const_depth_ok, lo, hi);

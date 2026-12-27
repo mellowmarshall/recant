@@ -49,6 +49,7 @@ fn refuse_both(cases: &[String]) {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_runs_const_fn_records_and_tuples_like_recant_run() {
     let updates_and_copies = format!(
         "{E}struct P {{ x: i32, y: i32 }}\nstruct Q {{ p: P, z: u32 }}\nstruct Pair {{ a: P, b: P }}\nconst fn mk(a: i32, b: i32) -> P {{ P {{ x: a, y: b }} }}\nconst fn update_base(seed: P) -> P {{\n  let mut p = P {{ x: 4653, ..seed }}\n  p.x += 5\n  p.x -= 2\n  p.x *= 1\n  p.x &= 0xffff\n  p.x |= 4\n  p.x ^= 2\n  let mut q = Q {{ p: p, z: 3 }}\n  q.p.y ^= q.p.y & 1\n  P {{ y: q.p.y, ..q.p }}\n}}\nconst fn field_copy() -> u32 {{\n  let mut q = Pair {{ a: P {{ x: 915, y: 134 }}, b: P {{ x: 905, y: 141 }} }}\n  let tmp = q.a\n  q.a = q.b\n  q.b = P {{ x: q.a.x, y: tmp.y }}\n  q.a.x as u32 + q.b.y as u32\n}}\nconst fn shifts() -> u32 {{\n  let mut v = Q {{ p: P {{ x: 1, y: 2 }}, z: 17 }}\n  v.z /= 1\n  v.z %= 16\n  v.z <<= 3\n  v.z >>= 1\n  v.z rotl= 5\n  v.z rotr= 2\n  v.z\n}}\nconst BASE: P = mk(4484, -1944)\nconst R: P = update_base(BASE)\nconst assert BASE.x == 4484\nout: u32\nfn main() {{ out += R.x as u32 + R.y as u32 + field_copy() + shifts() }}\n"
@@ -78,6 +79,7 @@ fn stage1_runs_const_fn_records_and_tuples_like_recant_run() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_const_fn_record_and_tuple_errors_like_check() {
     let p_q = format!("{E}struct P {{ x: u32, y: u32 }}\nstruct Q {{ x: u32, y: u32 }}\n");
     let fn_ret_p =

@@ -1,9 +1,11 @@
 //! End-to-end verification of `recant completions`, `recant man`, and
 //! `--format sarif` on `recant check` and `recant test` using the real binary.
 
+use crate::cli_json::{Json, parse};
 use crate::support::{Ran, Temp, example, examples_dir, recant, recant_in};
 use recant_cli::args_flags::COMMANDS;
 use recant_cli::exit::Exit;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
@@ -13,49 +15,78 @@ fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-const SARIF_CHECK_PREFIX: &str = r#"import json, sys
-doc = json.loads(sys.argv[1])
-assert doc['$schema'] == 'https://json.schemastore.org/sarif-2.1.0.json'
-assert doc['version'] == '2.1.0'
-assert isinstance(doc['runs'], list) and len(doc['runs']) == 1
-run = doc['runs'][0]
-driver = run['tool']['driver']
-assert driver['name'] == 'recant'
-rules = {r['id']: r for r in driver['rules']}
-for prefix in ('R-LEX-', 'R-SYN-', 'R-WF-', 'R-CHG-', 'R-SEC-', 'R-NRG-'):
-    assert any(k.startswith(prefix) for k in rules), prefix
-all_tags = {t for r in rules.values() for t in r['properties']['tags']}
-for n in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12):
-    assert f'L{n}' in all_tags, f'missing L{n}'
-for rule in rules.values():
-    assert rule['help']['text'], rule['id']
-results = run['results']
-for res in results:
-    assert res['ruleId'] in rules, res['ruleId']
-    assert res['level'] in ('error', 'warning', 'note')
-    assert res['message']['text']
-    for loc in res.get('locations', []):
-        phys = loc['physicalLocation']
-        uri = phys['artifactLocation']['uri']
-        assert uri and '\\' not in uri and '/..' not in uri and not uri.startswith('./'), uri
-        reg = phys['region']
-        assert reg['startLine'] >= 1 and reg['startColumn'] >= 1
-        assert reg['endLine'] >= reg['startLine']
-        if reg['endLine'] == reg['startLine']:
-            assert reg['endColumn'] >= reg['startColumn']
-"#;
+struct SarifDoc {
+    rules: BTreeMap<String, Json>,
+    results: Vec<Json>,
+}
 
-fn assert_sarif(r: &Ran, assertions: &str) {
-    let script = format!("{SARIF_CHECK_PREFIX}{assertions}\n");
-    let output = Command::new("python3")
-        .args(["-I", "-c", &script, &r.out])
-        .output()
-        .expect("python3 runs");
-    assert!(
-        output.status.success(),
-        "{r:?}\n{}",
-        String::from_utf8_lossy(&output.stderr)
+fn parse_sarif(r: &Ran) -> SarifDoc {
+    let doc = parse(&r.out);
+    assert_eq!(
+        doc.field("$schema").as_str(),
+        "https://json.schemastore.org/sarif-2.1.0.json",
+        "{r:?}"
     );
+    assert_eq!(doc.field("version").as_str(), "2.1.0", "{r:?}");
+    let runs = doc.field("runs").as_arr();
+    assert_eq!(runs.len(), 1, "{r:?}");
+    let run = &runs[0];
+    let driver = run.field("tool").field("driver");
+    assert_eq!(driver.field("name").as_str(), "recant", "{r:?}");
+    let mut rules = BTreeMap::new();
+    let mut all_tags = BTreeSet::new();
+    for rule in driver.field("rules").as_arr() {
+        let id = rule.field("id").as_str().to_owned();
+        assert!(
+            !rule.field("help").field("text").as_str().is_empty(),
+            "{id}"
+        );
+        for tag in rule.field("properties").field("tags").as_arr() {
+            all_tags.insert(tag.as_str().to_owned());
+        }
+        rules.insert(id, rule.clone());
+    }
+    for prefix in ["R-LEX-", "R-SYN-", "R-WF-", "R-CHG-", "R-SEC-", "R-NRG-"] {
+        assert!(rules.keys().any(|k| k.starts_with(prefix)), "{prefix}");
+    }
+    for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12] {
+        assert!(all_tags.contains(&format!("L{n}")), "missing L{n}");
+    }
+    let results = run.field("results").as_arr().to_vec();
+    for res in &results {
+        let rule_id = res.field("ruleId").as_str();
+        assert!(rules.contains_key(rule_id), "{rule_id}");
+        let level = res.field("level").as_str();
+        assert!(matches!(level, "error" | "warning" | "note"), "{level}");
+        assert!(!res.field("message").field("text").as_str().is_empty());
+        if let Some(locs) = res.get("locations") {
+            for loc in locs.as_arr() {
+                let phys = loc.field("physicalLocation");
+                let uri = phys.field("artifactLocation").field("uri").as_str();
+                assert!(
+                    !uri.is_empty()
+                        && !uri.contains('\\')
+                        && !uri.contains("/..")
+                        && !uri.starts_with("./"),
+                    "{uri}"
+                );
+                let reg = phys.field("region");
+                let sl = reg.field("startLine").as_i64();
+                let sc = reg.field("startColumn").as_i64();
+                let el = reg.field("endLine").as_i64();
+                let ec = reg.field("endColumn").as_i64();
+                assert!(sl >= 1 && sc >= 1 && el >= sl, "{reg:?}");
+                if el == sl {
+                    assert!(ec >= sc, "{reg:?}");
+                }
+            }
+        }
+    }
+    SarifDoc { rules, results }
+}
+
+fn has_str(arr: &Json, want: &str) -> bool {
+    arr.as_arr().iter().any(|x| x.as_str() == want)
 }
 
 #[test]
@@ -160,97 +191,6 @@ fn man_pages_render_valid_roff_for_all_four_tools_and_out_dir() {
             spec.name
         );
     }
-    for needle in [
-        ".SH DEBUGGER\n.nf\n",
-        "return, rreturn: run to the next or previous procedure return step (hit return).",
-        "returns [PROC]: list every return step of the trace, or only those in PROC,",
-        ".SH REPL\n.nf\n",
-        ":horizons [PROC]",
-        ":ins [PROC]",
-        ":outs [PROC]",
-        ":zero\\-burn",
-    ] {
-        assert!(
-            rendered[0].1.contains(needle),
-            "recant.1 missing `{needle}`"
-        );
-    }
-
-    assert!(
-        rendered[1]
-            .1
-            .contains(&format!("(default {})", recant_emu::step::DEFAULT_STEPS)),
-        "recant-emu.1 must document recant_emu::step::DEFAULT_STEPS"
-    );
-    for needle in [
-        "\\-\\-commands",
-        ".SH DEBUGGER",
-        "rburn",
-        "rpark",
-        "runtil PC|LABEL",
-        "stats",
-        ".IR FILE.s \" | \" \\-\n.br\n",
-        ".RB [ \\-\\-zero\\-burn ]\n.RB [ \\-\\-check \" | \" \\-\\-disasm \" | \" \\-\\-round\\-trip ]\n.RB [ \\-\\-stdin\\-filepath\n.IR PATH ]\n.RB [ \\-\\- ]\n.IR FILE.s",
-        ".IR W,W,... ]\n.RB [ \\-\\-zero\\-burn ]\n.RB [ \\-\\-stdin\\-filepath\n.IR PATH ]\n.RB [ \\-\\- ]\n.IR FILE.s \" | \" \\-\n.SH DESCRIPTION",
-        ".TP\n.B \\-\\-zero\\-burn\nRefuse any assembled program containing a BURN instruction",
-        ".TP\n.BI \\-\\-stdin\\-filepath \" PATH\"\nName standard input (\\-) as PATH in diagnostics",
-        ".IR FILE.s \" | \" \\-\n.SH DESCRIPTION",
-        "Passing \\- instead of FILE.s reads the assembly from standard input.",
-        "When FILE is \\-, read debugger commands from standard input in non\\-interactive script mode.",
-        ".TP\n.B \\-\\-\nEnd of options: the next argument is the path of the assembly file, even when it is \\-.",
-        ".TP\n.B \\-\nRead the assembly from standard input. Standard input cannot also supply debugger commands",
-        ".TP\n.B \\-\\-version\n",
-    ] {
-        assert!(
-            rendered[1].1.contains(needle),
-            "recant-emu.1 missing `{needle}`"
-        );
-    }
-    for needle in [
-        "\\-\\-diff",
-        "\\-\\-stdin\\-filepath",
-        "under \\-\\-check or \\-\\-diff",
-        ".RB [ \\-\\-json ]\n",
-        ".TP\n.B \\-\\-json\n",
-        "recant.fmt.v1",
-        ".TP\n.B \\-\\-version\n",
-    ] {
-        assert!(
-            rendered[2].1.contains(needle),
-            "recant-fmt.1 missing `{needle}`"
-        );
-    }
-    assert!(
-        !rendered[2].1.contains("\n.rc"),
-        "recant-fmt.1 must not start a roff line with `.rc`"
-    );
-    for needle in [
-        ".B recant\\-lsp\n.RB [ \\-\\-stdio \" | \" \\-\\-version \" | \" \\-\\-help ]\n",
-        ".TP\n.B \\-\\-stdio\n",
-        ".TP\n.B \\-\\-version\n",
-        ".TP\n.BR \\-h \", \" \\-\\-help\n",
-        ".SH CAPABILITIES\n",
-        "textDocument/diagnostic",
-        "workspace/diagnostic",
-        "textDocument/onTypeFormatting",
-        "textDocument/semanticTokens/full/delta",
-        "workspace/didChangeWatchedFiles",
-        "textDocument/inlayHint",
-        "callHierarchy/incomingCalls",
-        "callHierarchy/outgoingCalls",
-        ".TP\n.B 0\n",
-        ".TP\n.B 1\n",
-        ".TP\n.B 2\nCommand\\-line usage error",
-    ] {
-        assert!(
-            rendered[3].1.contains(needle),
-            "recant-lsp.1 missing `{needle}`"
-        );
-    }
-    assert!(
-        !rendered[3].1.contains("takes no command"),
-        "recant-lsp.1 must not claim that the server takes no options"
-    );
     for (tool, page) in &rendered {
         for line in page.lines().filter(|line| line.starts_with('.')) {
             let request = line[1..].split(' ').next().unwrap_or_default();
@@ -315,7 +255,7 @@ fn check_sarif_clean_and_failing_diagnostics_and_flag_conflicts() {
     ] {
         let r = recant_in(&root, &["check", rel, "--format", "sarif"]);
         assert_eq!((r.code, r.err.as_str()), (Exit::Ok, ""), "{rel}: {r:?}");
-        assert_sarif(&r, "assert results == []");
+        assert!(parse_sarif(&r).results.is_empty());
     }
 
     let syn_src = example("scoped/with_feistel.rc").replacen("s.l ^= f", "s.l ^=", 1);
@@ -331,12 +271,21 @@ fn check_sarif_clean_and_failing_diagnostics_and_flag_conflicts() {
         (Exit::Diagnostics, ""),
         "{syn:?}"
     );
-    assert_sarif(
-        &syn,
-        "assert any(x['ruleId'].startswith('R-SYN-') for x in results)\n\
-         r = next(x for x in results if x['ruleId'].startswith('R-SYN-'))\n\
-         assert r['locations'][0]['physicalLocation']['region']['startLine'] == 55\n\
-         assert r['locations'][0]['physicalLocation']['region']['startColumn'] == 3",
+    let sd = parse_sarif(&syn);
+    let r = sd
+        .results
+        .iter()
+        .find(|x| x.field("ruleId").as_str().starts_with("R-SYN-"))
+        .expect("R-SYN-");
+    let reg = r.field("locations").as_arr()[0]
+        .field("physicalLocation")
+        .field("region");
+    assert_eq!(
+        (
+            reg.field("startLine").as_i64(),
+            reg.field("startColumn").as_i64()
+        ),
+        (55, 3)
     );
 
     let sec_src = example("scoped/secret_arx_mac.rc").replacen(
@@ -356,12 +305,25 @@ fn check_sarif_clean_and_failing_diagnostics_and_flag_conflicts() {
         (Exit::Diagnostics, ""),
         "{sec:?}"
     );
-    assert_sarif(
-        &sec,
-        "r, = [x for x in results if x['ruleId'] == 'R-SEC-004']\n\
-         assert 'L8' in r['properties']['laws']\n\
-         assert 'L8' in rules['R-SEC-004']['properties']['tags']\n\
-         assert r['locations'][0]['physicalLocation']['region']['startLine'] == 73",
+    let sd = parse_sarif(&sec);
+    let sec_hits: Vec<&Json> = sd
+        .results
+        .iter()
+        .filter(|x| x.field("ruleId").as_str() == "R-SEC-004")
+        .collect();
+    assert_eq!(sec_hits.len(), 1);
+    assert!(has_str(sec_hits[0].field("properties").field("laws"), "L8"));
+    assert!(has_str(
+        sd.rules["R-SEC-004"].field("properties").field("tags"),
+        "L8"
+    ));
+    assert_eq!(
+        sec_hits[0].field("locations").as_arr()[0]
+            .field("physicalLocation")
+            .field("region")
+            .field("startLine")
+            .as_i64(),
+        73
     );
 
     let chg = recant_in(
@@ -378,12 +340,25 @@ fn check_sarif_clean_and_failing_diagnostics_and_flag_conflicts() {
         (Exit::Diagnostics, ""),
         "{chg:?}"
     );
-    assert_sarif(
-        &chg,
-        "assert results and all(x['ruleId'].startswith('R-CHG-') for x in results)\n\
-         assert results[0]['locations'][0]['physicalLocation']['artifactLocation']['uri'] == 'spec/lang/examples/memory/park_stops.rc'\n\
-         assert 'L2' in results[0]['properties']['laws']",
+    let sd = parse_sarif(&chg);
+    assert!(!sd.results.is_empty());
+    assert!(
+        sd.results
+            .iter()
+            .all(|x| x.field("ruleId").as_str().starts_with("R-CHG-"))
     );
+    assert_eq!(
+        sd.results[0].field("locations").as_arr()[0]
+            .field("physicalLocation")
+            .field("artifactLocation")
+            .field("uri")
+            .as_str(),
+        "spec/lang/examples/memory/park_stops.rc"
+    );
+    assert!(has_str(
+        sd.results[0].field("properties").field("laws"),
+        "L2"
+    ));
 
     let nrg_src = example("scoped/with_feistel.rc").replacen(
         "#[budget(data <= 173)]",
@@ -402,12 +377,13 @@ fn check_sarif_clean_and_failing_diagnostics_and_flag_conflicts() {
         (Exit::Diagnostics, ""),
         "{nrg:?}"
     );
-    assert_sarif(
-        &nrg,
-        "assert any(x['ruleId'] == 'R-NRG-003' for x in results)\n\
-         r = next(x for x in results if x['ruleId'] == 'R-NRG-003')\n\
-         assert 'L5' in r['properties']['laws']",
-    );
+    let sd = parse_sarif(&nrg);
+    let r = sd
+        .results
+        .iter()
+        .find(|x| x.field("ruleId").as_str() == "R-NRG-003")
+        .expect("R-NRG-003");
+    assert!(has_str(r.field("properties").field("laws"), "L5"));
 
     let feistel = examples_dir().join("scoped/with_feistel.rc");
     let f = feistel.to_str().unwrap();
@@ -439,7 +415,7 @@ fn test_runner_sarif_covers_clean_and_failing_suites() {
         (Exit::Ok, ""),
         "{clean:?}"
     );
-    assert_sarif(&clean, "assert results == []");
+    assert!(parse_sarif(&clean).results.is_empty());
 
     let syn_file = Temp::with(
         "test-sarif-syn.rc",
@@ -472,17 +448,29 @@ fn test_runner_sarif_covers_clean_and_failing_suites() {
         ],
     );
     assert_eq!(mixed.code, Exit::Diagnostics, "{mixed:?}");
-    assert_sarif(
-        &mixed,
-        "ids = [x['ruleId'] for x in results]\n\
-         assert any(i.startswith('R-SYN-') for i in ids), ids\n\
-         assert any(i.startswith('R-SEC-') for i in ids), ids\n\
-         assert any(i.startswith('R-CHG-') for i in ids), ids\n\
-         assert 'R-NRG-003' in ids, ids\n\
-         nrg = next(x for x in results if x['ruleId'] == 'R-NRG-003')\n\
-         assert nrg['locations'][0]['physicalLocation']['artifactLocation']['uri'] == 'spec/lang/examples/chacha_quarter_round.rc'\n\
-         assert 'L5' in nrg['properties']['laws']",
+    let sd = parse_sarif(&mixed);
+    let ids: Vec<&str> = sd
+        .results
+        .iter()
+        .map(|x| x.field("ruleId").as_str())
+        .collect();
+    for prefix in ["R-SYN-", "R-SEC-", "R-CHG-"] {
+        assert!(ids.iter().any(|i| i.starts_with(prefix)), "{ids:?}");
+    }
+    let nrg = sd
+        .results
+        .iter()
+        .find(|x| x.field("ruleId").as_str() == "R-NRG-003")
+        .expect("R-NRG-003");
+    assert_eq!(
+        nrg.field("locations").as_arr()[0]
+            .field("physicalLocation")
+            .field("artifactLocation")
+            .field("uri")
+            .as_str(),
+        "spec/lang/examples/chacha_quarter_round.rc"
     );
+    assert!(has_str(nrg.field("properties").field("laws"), "L5"));
 }
 
 #[test]
@@ -506,12 +494,17 @@ fn sarif_uri_rfc3986_and_test_keeps_budget_errors_after_vector_failures() {
         "sarif",
     ]);
     assert_eq!((r.code, r.err.as_str()), (Exit::Diagnostics, ""), "{r:?}");
-    assert_sarif(
-        &r,
-        "msgs = [x['message']['text'] for x in results]\n\
-         assert len(msgs) == 2, msgs\n\
-         assert any('a run line needs a procedure main' in m for m in msgs), msgs\n\
-         assert any('budget names a library' in m for m in msgs), msgs",
+    let sd = parse_sarif(&r);
+    let msgs: Vec<&str> = sd
+        .results
+        .iter()
+        .map(|x| x.field("message").field("text").as_str())
+        .collect();
+    assert_eq!(msgs.len(), 2, "{msgs:?}");
+    assert!(
+        msgs.iter()
+            .any(|m| m.contains("a run line needs a procedure main"))
     );
+    assert!(msgs.iter().any(|m| m.contains("budget names a library")));
     let _ = fs::remove_dir_all(dir.path());
 }

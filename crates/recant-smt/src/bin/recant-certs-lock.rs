@@ -236,7 +236,6 @@ fn check(lock: &Path, only: bool) -> Result<bool, String> {
         );
         return Ok(false);
     }
-    // `--check` proves the rows current too (#571, PLAYBOOK §4)
     if only { reproduce(lock) } else { Ok(true) }
 }
 
@@ -245,10 +244,7 @@ fn check(lock: &Path, only: bool) -> Result<bool, String> {
 /// rows again from a replay and compare them with the lock
 /// (`tier2_audit_reproduces_certs_lock`,
 /// `tier2_lift_sim_tops_reproduces_certs_lock`), through `runlog` under
-/// the hang guard [`REPRODUCE_TIMEOUT_SECS`]. So the bodies run under
-/// their `recant_meter` budgets here as in Tier 2 (PLAYBOOK §15). Those
-/// tests read the repository's lock ([`PATH`]), so only that file is
-/// reproduced.
+/// the hang guard [`REPRODUCE_TIMEOUT_SECS`].
 fn reproduce(lock: &Path) -> Result<bool, String> {
     let real = |p: &Path| std::fs::canonicalize(p).map_err(|e| format!("{}: {e}", p.display()));
     if real(lock)? != real(Path::new(PATH))? {

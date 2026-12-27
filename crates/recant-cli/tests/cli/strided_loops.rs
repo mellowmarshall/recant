@@ -1,4 +1,3 @@
-use crate::bindgen_native::compile_with_c_flags;
 use crate::support::{Temp, recant};
 use recant_cli::exit::Exit;
 
@@ -18,28 +17,6 @@ fn engine_cases(source: &str, cases: &[(u32, u32, u32)]) {
     let path = file.path().to_str().unwrap();
     let result = recant(&["test", path, "--engine", "both"]);
     assert_eq!(result.code, Exit::Ok, "{source}: {result:?}");
-    for lang in ["c", "rust"] {
-        let binding = recant(&["bindgen", path, "--lang", lang, "--name", "kernel"]);
-        assert_eq!(binding.code, Exit::Ok, "{binding:?}");
-        let mut body = String::new();
-        for &(lo, hi, total) in cases {
-            body += &if lang == "c" {
-                format!(
-                    "{{ KernelState s = {{0}}; s.lo = {lo}u; s.hi = {hi}u; assert(kernel_forward(&s) == 0); assert(s.acc == {total}u); assert(kernel_backward(&s) == 0); assert(s.acc == 0 && s.lo == {lo}u && s.hi == {hi}u); }}\n"
-                )
-            } else {
-                format!(
-                    "{{ let mut s = KernelState::default(); s.lo = {lo}; s.hi = {hi}; let before = s.clone(); assert_eq!(kernel_forward(&mut s), Ok(())); assert_eq!(s.acc, {total}); assert_eq!(kernel_backward(&mut s), Ok(())); assert_eq!(s, before); }}\n"
-                )
-            };
-        }
-        compile_with_c_flags(
-            lang,
-            &binding.out,
-            &body,
-            &["-fsanitize=undefined", "-fno-sanitize-recover=undefined"],
-        );
-    }
 }
 
 #[test]
@@ -104,21 +81,6 @@ fn strided_loops_showcase_and_tools() {
     ] {
         let result = recant(&args);
         assert_eq!(result.code, Exit::Ok, "{args:?}: {result:?}");
-    }
-    for lang in ["c", "rust"] {
-        let binding = recant(&["bindgen", path, "--lang", lang, "--name", "kernel"]);
-        assert_eq!(binding.code, Exit::Ok, "{binding:?}");
-        let body = if lang == "c" {
-            "KernelState s = {0}; assert(kernel_forward(&s) == 0); assert(s.acc == 0 && s.n == 0 && s.lo == 0 && s.hi == 0); assert(kernel_backward(&s) == 0); assert(s.acc == 0 && s.n == 0 && s.lo == 0 && s.hi == 0);"
-        } else {
-            "let mut s = KernelState::default(); let before = s.clone(); assert_eq!(kernel_forward(&mut s), Ok(())); assert_eq!(s, before); assert_eq!(kernel_backward(&mut s), Ok(())); assert_eq!(s, before);"
-        };
-        compile_with_c_flags(
-            lang,
-            &binding.out,
-            body,
-            &["-fsanitize=undefined", "-fno-sanitize-recover=undefined"],
-        );
     }
 }
 

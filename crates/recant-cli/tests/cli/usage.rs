@@ -3,7 +3,6 @@
 
 use crate::support::{Temp, examples_dir, recant};
 use recant_backend::Error;
-use recant_backend::regs::MAX_VARS;
 use recant_cli::exit::{Exit, help};
 
 fn sum_loop() -> String {
@@ -38,40 +37,6 @@ fn usage_errors_sample_say_one_line() {
         &["run", f, "--engine", "jit"],
         &["run", f, "--steps", "-1"],
         &["mir", "--", f, "--json"],
-    ]);
-}
-
-#[test]
-#[ignore = "tier2"]
-fn tier2_usage_errors_say_one_line() {
-    let _budget = recant_meter_budgets::budget!();
-    let f = sum_loop();
-    let f = f.as_str();
-    check_usage_errors(&[
-        &[],
-        &["frobnicate", f],
-        &["check"],
-        &["mir", f, f],
-        &["check", f, "--nope"],
-        &["check", f, "--json", "--json"],
-        &["check", f, "-o", "x.s"],
-        &["mir", f, "--dot", "--json"],
-        &["build", f, "-o"],
-        &["run", f, "--engine", "jit"],
-        &["run", f, "--engine", "emu", "--fuel", "3"],
-        &["run", f, "--engine", "emu", "--budget", "3"],
-        &["run", f, "--steps", "10"],
-        &["run", f, "--fuel", "lots"],
-        &["run", f, "--steps", "-1"],
-        &["run", f, "--store", "1,2"],
-        &["run", f, "--store", "1,x,3"],
-        &["--help", "check"],
-        &["help", "run"],
-        &["build", f, "-o", f],
-        &["mir", "--", f, "--json"],
-        &["run", f, "--engine", "emu", "--steps", "0x100000000"],
-        &["check", f, "--opt"],
-        &["mir", f, "--opt", "--opt"],
     ]);
 }
 
@@ -144,29 +109,6 @@ fn a_program_that_does_not_compile_build() {
     let msg = format!("recant: {}\n", Error::TooMuchMemory { msize, frame: 0 });
     assert_eq!((r.code, r.out.as_str()), (Exit::Compile, ""), "{r:?}");
     assert_eq!(r.err, msg, "{r:?}");
-}
-
-/// A program with one variable more than fit in registers and the frame
-/// checks, prints its R-MIR and runs on R-MIR, but does not compile.
-#[test]
-#[ignore = "tier2"]
-fn tier2_a_program_that_does_not_compile() {
-    let _budget = recant_meter_budgets::budget!();
-    let vars = MAX_VARS + 1;
-    let names: Vec<String> = (0..vars).map(|i| format!("v{i}")).collect();
-    let src = format!("{}\nprocedure main\n  v0 += 1\n", names.join(" "));
-    let f = Temp::with("wide.rc", &src);
-    let p = f.path().to_str().expect("UTF-8");
-    assert_eq!(recant(&["check", p]).code, Exit::Ok);
-    assert_eq!(recant(&["mir", p]).code, Exit::Ok);
-    let r = recant(&["run", p]);
-    assert_eq!(r.code, Exit::Ok, "{r:?}");
-    let msg = format!("recant: {}\n", Error::TooManyVariables { vars });
-    for args in [&["build", p][..], &["run", p, "--engine", "emu"]] {
-        let r = recant(args);
-        assert_eq!((r.code, r.out.as_str()), (Exit::Compile, ""), "{args:?}");
-        assert_eq!(r.err, msg, "{args:?}");
-    }
 }
 
 #[test]

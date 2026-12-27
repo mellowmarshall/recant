@@ -14,7 +14,7 @@ use crate::energy_lock::root;
 use crate::profile::suite_ir;
 use crate::support::{Temp, recant};
 use recant_cli::energy_lock::{Entry, judge, parse, parse_under, raises, render};
-use recant_cli::energy_programs::{Costed, functions, native};
+use recant_cli::energy_programs::{Costed, native};
 use recant_cli::exit::Exit;
 use recant_mir::cost::Events;
 
@@ -192,35 +192,4 @@ fn gcd_joint_plan_heaviest_and_passes_match_worst_single() {
     let l = recant_lift::lift(suite_ir(), "suite::arith::gcd").expect("gcd lifts");
     let gcd = Costed::lifted(GCD.to_string(), l);
     check_gcd_under_contract(&gcd);
-}
-
-#[test]
-#[ignore = "tier2"]
-fn tier2_gcd_joint_plan_heaviest_and_passes_match_worst() {
-    let _budget = recant_meter_budgets::budget!();
-    let mut entries = Vec::new();
-    for (source, name, ir) in [
-        ("crates/recant-lift-suite/src/lib.rs", "suite", suite_ir()),
-        (
-            "crates/recant-lift-kernels/src/lib.rs",
-            "kernels",
-            kernels_ir(0),
-        ),
-    ] {
-        let Ok(gated) = recant_lift::gate(ir) else {
-            continue;
-        };
-        let funcs = functions(ir, name);
-        let lifted_items = recant_meter::par::each(&funcs, |f| {
-            recant_lift::lift_gated(&gated, f)
-                .ok()
-                .map(|l| Costed::lifted(format!("{source}@{f}"), l))
-        });
-        entries.extend(lifted_items.into_iter().flatten());
-    }
-    let gcd = entries
-        .iter()
-        .find(|p| p.id == GCD)
-        .expect("suite::arith::gcd is in lifted energy programs");
-    check_gcd_under_contract(gcd);
 }

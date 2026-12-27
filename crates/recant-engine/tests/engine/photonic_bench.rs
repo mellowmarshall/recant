@@ -1,7 +1,6 @@
 //! Cross-check physical mappings, execution costs, selection and serialization.
 
-use std::io::Write;
-use std::process::{Command, Stdio};
+use crate::spatial_fabric_report::strict_json::parse_strict;
 
 use recant_engine::optical_map::HybridTarget;
 use recant_engine::photonic_bench::{BenchConfig, Kernel, run_benchmarks};
@@ -142,45 +141,74 @@ fn strict_json_escapes_labels_and_replaces_nonfinite_fields() {
     report.config.f_sym_hz = f64::NAN;
     let edited = report.to_json();
     assert!(!edited.contains("NaN") && !edited.contains("inf"));
-    let script = r#"
-import json, sys
-def reject(token):
-    raise ValueError(token)
-def unique(pairs):
-    assert len(pairs) == len(dict(pairs))
-    return dict(pairs)
-a, b = [json.loads(line, parse_constant=reject, object_pairs_hook=unique) for line in sys.stdin.buffer]
-assert '[I] UNCALIBRATED' in a['provenance'] and '[SIM on I]' in a['provenance']
-assert a['seed'] == 2**64 - 1 and a['samples'] == 64
-assert len(a['kernels']) == 5
-for k in a['kernels']:
-    assert k['digital_energy_j'] > 0 and len(k['points']) == 6
-    for p in k['points']:
-        for policy in ('trimmed', 'untrimmed'):
-            eligible = [(k['digital_energy_j'], 'adiabatic_2lal')]
-            for tech, target in [('si', 'photonic_thermo_optic'), ('ln', 'photonic_electro_optic')]:
-                m = p[tech][policy]
-                f = m['fidelity']
-                assert 0 <= f['min'] <= f['p10'] <= f['p50'] <= f['p90'] <= f['max'] <= 1
-                assert 0 <= f['yield_99'] <= f['yield_95'] <= f['yield_90'] <= 1
-                assert m['energy_per_vector_j'] == m['total_power_w'] / a['f_sym_hz']
-                if f['yield_99'] >= 0.90:
-                    eligible.append((m['energy_per_vector_j'], target))
-            assert p['best_' + policy] == min(eligible, key=lambda pair: pair[0])[1]
-k = b['kernels'][0]
-assert k['adiabatic_2lal']['provenance_label'] == 'quote"\\\r\n\t\x00\x1fπ'
-assert b['f_sym_hz'] is None and k['adiabatic_2lal']['clock_hz'] is None
-assert k['points'][0]['ln']['trimmed']['fidelity']['p50'] is None
-assert k['points'][0]['si']['untrimmed']['total_power_w'] is None
-"#;
-    let mut child = Command::new("python3")
-        .args(["-I", "-c", script])
-        .stdin(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut input = child.stdin.take().unwrap();
-    input.write_all(canonical.as_bytes()).unwrap();
-    input.write_all(edited.as_bytes()).unwrap();
-    drop(input);
-    assert!(child.wait().unwrap().success());
+    let a = parse_strict(&canonical).unwrap();
+    let b = parse_strict(&edited).unwrap();
+    let prov = a.get("provenance").as_str();
+    assert!(prov.contains("[I] UNCALIBRATED") && prov.contains("[SIM on I]"));
+    assert_eq!(a.get("seed").as_u64(), u64::MAX);
+    assert_eq!(a.get("samples").as_u64(), 64);
+    let f_sym_hz = a.get("f_sym_hz").as_f64();
+    let kernels = a.get("kernels").as_arr();
+    assert_eq!(kernels.len(), 5);
+    for k in kernels {
+        let digital = k.get("digital_energy_j").as_f64();
+        let points = k.get("points").as_arr();
+        assert!(digital > 0.0 && points.len() == 6);
+        for p in points {
+            for policy in ["trimmed", "untrimmed"] {
+                let mut best = (digital, "adiabatic_2lal");
+                for (tech, target) in [
+                    ("si", "photonic_thermo_optic"),
+                    ("ln", "photonic_electro_optic"),
+                ] {
+                    let m = p.get(tech).get(policy);
+                    let f = m.get("fidelity");
+                    let chain = [
+                        0.0,
+                        f.get("min").as_f64(),
+                        f.get("p10").as_f64(),
+                        f.get("p50").as_f64(),
+                        f.get("p90").as_f64(),
+                        f.get("max").as_f64(),
+                        1.0,
+                    ];
+                    assert!(chain.windows(2).all(|w| w[0] <= w[1]));
+                    let yields = [
+                        0.0,
+                        f.get("yield_99").as_f64(),
+                        f.get("yield_95").as_f64(),
+                        f.get("yield_90").as_f64(),
+                        1.0,
+                    ];
+                    assert!(yields.windows(2).all(|w| w[0] <= w[1]));
+                    let epv = m.get("energy_per_vector_j").as_f64();
+                    assert_eq!(epv, m.get("total_power_w").as_f64() / f_sym_hz);
+                    if yields[1] >= 0.90 && epv < best.0 {
+                        best = (epv, target);
+                    }
+                }
+                assert_eq!(p.get(&format!("best_{policy}")).as_str(), best.1);
+            }
+        }
+    }
+    let k = &b.get("kernels").as_arr()[0];
+    assert_eq!(
+        k.get("adiabatic_2lal").get("provenance_label").as_str(),
+        "quote\"\\\r\n\t\u{0000}\u{001f}π"
+    );
+    assert!(b.get("f_sym_hz").is_null() && k.get("adiabatic_2lal").get("clock_hz").is_null());
+    let pt0 = &k.get("points").as_arr()[0];
+    assert!(
+        pt0.get("ln")
+            .get("trimmed")
+            .get("fidelity")
+            .get("p50")
+            .is_null()
+    );
+    assert!(
+        pt0.get("si")
+            .get("untrimmed")
+            .get("total_power_w")
+            .is_null()
+    );
 }

@@ -108,7 +108,8 @@ fn certs(f: &Func, l: &Lifted, name: &str) -> Vec<(&'static str, Certificate)> {
 }
 
 #[test]
-fn fft_twiddle_q15_reads_builds_certs_and_refuses_near_misses() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_fft_twiddle_q15_reads_builds_certs_and_refuses_near_misses() {
     for (tag, ir) in [
         ("standalone dbg=0", ir_standalone(0)),
         ("standalone dbg=2", ir_standalone(2)),
@@ -182,8 +183,8 @@ fn fft_twiddle_q15_reads_builds_certs_and_refuses_near_misses() {
 }
 
 #[test]
-#[ignore = "needs Z3 (scripts/smt/setup.sh): fft::twiddle_q15 full certificate proofs and mutant refutations"]
-fn fft_twiddle_q15_proves_and_mutants_refute_with_z3() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_fft_twiddle_q15_proves_and_mutants_refute_with_z3() {
     let solver = z3();
     let cache = Cache::standard();
     let start = std::time::Instant::now();

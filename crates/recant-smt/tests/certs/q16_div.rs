@@ -40,11 +40,15 @@ use recant_lift::Lifted;
 use recant_smt::cert::{self, Certificate, Outcome};
 use recant_smt::cert_cache::Cache;
 use recant_smt::cert_lift::{self, Io};
+#[cfg(feature = "opt-in")]
+use recant_smt::lift_wide128;
 use recant_smt::llvm_ir::{self, Func};
-use recant_smt::llvm_wide128::{Group, Op};
+#[cfg(feature = "opt-in")]
+use recant_smt::llvm_wide128::Group;
+use recant_smt::llvm_wide128::Op;
 use recant_smt::rmir_div::Chains;
 use recant_smt::sim_backend::{self, Fallbacks};
-use recant_smt::{lift_struct, lift_wide128, lift_wide128_div_plan, sim_lift, solver};
+use recant_smt::{lift_struct, lift_wide128_div_plan, sim_lift, solver};
 
 fn ir() -> &'static str {
     key_gen_ir::ir(env!("CARGO_MANIFEST_DIR"), env!("CARGO_TARGET_TMPDIR"))
@@ -326,6 +330,7 @@ fn q16_div_certificates_prove_with_z3() {
 }
 
 /// `f`'s first group that `pick` takes, with `change` made to it.
+#[cfg(feature = "opt-in")]
 fn bad(
     f: &Func,
     what: &str,
@@ -342,9 +347,10 @@ fn bad(
     (what.to_string(), g)
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "needs Z3 (scripts/smt/setup.sh): q16::div mutants and group refutations"]
-fn q16_div_mutants_and_bad_groups_refute_with_z3() {
+#[ignore = "audit: extended q16::div mutant and group refutations"]
+fn opt_in_q16_div_mutants_and_bad_groups_refute_with_z3() {
     let ir = ir();
     let (f, l) = both(ir, &q16_div_ir::div(ir));
     for m in q16_div_ir::mutants(ir) {
@@ -407,9 +413,10 @@ fn q16_div_mutants_and_bad_groups_refute_with_z3() {
 /// code is not the generator's) and is refuted, and so is a program with
 /// the result's copy outside every group changed; the real `lift` with its
 /// `sub_from` group lemma replaced by a refuted one is not proved.
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "needs Z3 (scripts/smt/setup.sh): q16::div summaries never prove a broken lift"]
-fn q16_div_summaries_refute_broken_walks_and_lemmas_with_z3() {
+#[ignore = "audit: extended q16::div summary refutations"]
+fn opt_in_q16_div_summaries_refute_broken_walks_and_lemmas_with_z3() {
     let ir = ir();
     let (f, l) = both(ir, &q16_div_ir::div(ir));
     let refuted = |what: &str, v: &cert::Verdict| {

@@ -1,41 +1,63 @@
 //! Parse the actual standalone exports with independent standard-library readers.
 
-use std::process::Command;
-
 use super::benchmarks::{fft8_q15, mesh8, producer_consumer};
 use super::*;
 use crate::island_floorplan_report::{FloorplanReport, render_floorplan_report};
+use crate::report_validate::parse_json;
+use crate::report_validate_xml::parse_svg;
 use crate::wdm_router::{PROVENANCE, route_wdm};
 
 fn parse(report: &FloorplanReport) {
-    let code = r#"
-import json, math, sys, xml.etree.ElementTree as ET
-def reject(value):
-    raise ValueError(value)
-doc = json.loads(sys.argv[1], parse_constant=reject)
-root = ET.fromstring(sys.argv[2])
-ns = '{http://www.w3.org/2000/svg}'
-assert root.tag == ns + 'svg'
-assert not list(root.iter(ns + 'script'))
-assert len(list(root.iter(ns + 'polyline'))) == len(doc['links'])
-markers = [e for e in root.iter(ns + 'circle') if e.get('class') == 'crossing']
-assert len(markers) == doc['crossing_count'] == len(doc['crossings_um'])
-assert [[int(e.get('cx')), doc['height_um'] - int(e.get('cy'))] for e in markers] == doc['crossings_um']
-for key in ['core', 'guard']:
-    assert sum(e.get('class') == key for e in root.iter(ns + 'rect')) == len(doc['islands'])
-for link in doc['links']:
-    assert math.isfinite(link['loss_db'])
-    assert len(link['points_um']) == link['bends'] + 2
-"#;
-    let result = Command::new("python3")
-        .args(["-c", code, &report.json, &report.svg])
-        .output()
-        .unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
+    let doc = parse_json(&report.json).unwrap();
+    let root = parse_svg(&report.svg).unwrap();
+    let all = root.descendants();
+    let links = doc.get("links").as_arr();
+    assert_eq!(
+        all.iter().filter(|e| e.name == "polyline").count(),
+        links.len()
     );
+    let markers: Vec<_> = all
+        .iter()
+        .copied()
+        .filter(|e| e.name == "circle" && e.attr("class") == Some("crossing"))
+        .collect();
+    let crossings = doc.get("crossings_um").as_arr();
+    assert_eq!(markers.len(), doc.get("crossing_count").as_usize());
+    assert_eq!(markers.len(), crossings.len());
+    let h = doc.get("height_um").as_usize() as i64;
+    let actual: Vec<[i64; 2]> = markers
+        .iter()
+        .map(|e| {
+            let cx: i64 = e.attr("cx").unwrap().parse().unwrap();
+            let cy: i64 = e.attr("cy").unwrap().parse().unwrap();
+            [cx, h - cy]
+        })
+        .collect();
+    let expected: Vec<[i64; 2]> = crossings
+        .iter()
+        .map(|pt| {
+            let pair = pt.as_arr();
+            assert_eq!(pair.len(), 2);
+            [pair[0].as_usize() as i64, pair[1].as_usize() as i64]
+        })
+        .collect();
+    assert_eq!(actual, expected);
+    let islands = doc.get("islands").as_arr().len();
+    for key in ["core", "guard"] {
+        assert_eq!(
+            all.iter()
+                .filter(|e| e.name == "rect" && e.attr("class") == Some(key))
+                .count(),
+            islands
+        );
+    }
+    for link in links {
+        assert!(link.get("loss_db").as_f64().is_finite());
+        assert_eq!(
+            link.get("points_um").as_arr().len(),
+            link.get("bends").as_usize() + 2
+        );
+    }
 }
 
 #[test]

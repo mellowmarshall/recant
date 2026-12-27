@@ -14,6 +14,7 @@ fn marked_chain(leaf: &str) -> String {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_operator_chains_past_1000_where_the_rust_compiler_does() {
     let m = format!("{H}procedure main\n");
     let (k, one) = (marked_chain("k"), marked_chain("1"));
@@ -68,6 +69,7 @@ fn stage1_refuses_operator_chains_past_1000_where_the_rust_compiler_does() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_reports_a_bad_literal_before_type_errors_as_the_lexer_runs_first() {
     let m = format!("{H}procedure main\n");
     let mut cases = Vec::new();
@@ -113,6 +115,7 @@ fn assert_depth_ok(src: &str) {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_deep_nesting_past_1000_where_the_rust_compiler_does() {
     let e = "edition \"2027\"\n";
     let parens = |n: usize, atom: &str| format!("{}{atom}{}", "(".repeat(n), ")".repeat(n));

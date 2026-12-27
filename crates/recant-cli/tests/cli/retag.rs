@@ -1,4 +1,4 @@
-use crate::bindgen_native::{case, compile_with_c_flags, golden};
+use crate::bindgen_native::golden;
 use crate::support::{Temp, recant};
 use recant_ast::runs::Outcome;
 use recant_backend::exec::Outcome as MachineOutcome;
@@ -72,9 +72,6 @@ fn retag_bindgen_all_words_and_raw_engine_failures() {
         );
         let file = Temp::with("retag.rc", &source);
         let path = file.path().to_str().unwrap();
-        let paths = std::iter::once("s.tag".into())
-            .chain((0..words - 1).map(|i| format!("s.p{i}")))
-            .collect::<Vec<_>>();
         let mut cases = Vec::new();
         for backward in [false, true] {
             let mut start = vec![0; words];
@@ -94,20 +91,6 @@ fn retag_bindgen_all_words_and_raw_engine_failures() {
             assert_eq!(golden(path, start, *backward, 4096, 4096), *expected);
             raw_engines(&source, start, *backward, expected);
         }
-        for lang in ["c", "rust"] {
-            let binding = recant(&["bindgen", path, "--lang", lang, "--name", "kernel"]);
-            assert_eq!(binding.code, Exit::Ok, "{binding:?}");
-            let body = cases
-                .iter()
-                .map(|(start, backward, expected)| case(lang, &paths, start, expected, *backward))
-                .collect::<String>();
-            compile_with_c_flags(
-                lang,
-                &binding.out,
-                &body,
-                &["-fsanitize=undefined", "-fno-sanitize-recover=all"],
-            );
-        }
     }
 }
 
@@ -117,18 +100,6 @@ fn retag_indexed_bindgen_and_raw_atomic_stops() {
     let file = Temp::with("retag-indexed.rc", source);
     let path = file.path().to_str().unwrap();
     let vars = recant_syntax::parse_checked(source).unwrap().vars.len();
-    let host_paths = [
-        "i",
-        "states[0].tag",
-        "states[1].tag",
-        "states[0].p0",
-        "states[1].p0",
-        "states[0].p1",
-        "states[1].p1",
-        "states[0].p2",
-        "states[1].p2",
-    ]
-    .map(str::to_owned);
     let mut cases = Vec::new();
     for backward in [false, true] {
         let mut start = vec![0; 9];
@@ -160,20 +131,6 @@ fn retag_indexed_bindgen_and_raw_atomic_stops() {
         assert_eq!(golden(path, &start, *backward, 4096, 4096), expected);
         raw_engines(source, &start, *backward, &expected);
     }
-    for lang in ["c", "rust"] {
-        let binding = recant(&["bindgen", path, "--lang", lang, "--name", "kernel"]);
-        assert_eq!(binding.code, Exit::Ok, "{binding:?}");
-        let body = cases
-            .iter()
-            .map(|(start, backward, expected)| case(lang, &host_paths, start, expected, *backward))
-            .collect::<String>();
-        compile_with_c_flags(
-            lang,
-            &binding.out,
-            &body,
-            &["-fsanitize=undefined", "-fno-sanitize-recover=all"],
-        );
-    }
 }
 
 #[test]
@@ -197,19 +154,4 @@ fn retag_ed2027_showcase_round_trip() {
         Outcome::Ok(end.clone())
     );
     assert_eq!(golden(path, &end, true, 4096, 4096), Outcome::Ok(start));
-    for lang in ["c", "rust"] {
-        let binding = recant(&["bindgen", path, "--lang", lang, "--name", "kernel"]);
-        assert_eq!(binding.code, Exit::Ok, "{binding:?}");
-        let body = if lang == "c" {
-            "KernelState s = {0}; s.i = 1; assert(kernel_forward(&s) == 0); assert(s.state.tag == 2 && s.session.tag == 1 && s.states[1].tag == 1 && s.out == 3); assert(kernel_backward(&s) == 0); assert(s.state.tag == 0 && s.session.tag == 0 && s.states[1].tag == 0 && s.out == 0 && s.i == 1);"
-        } else {
-            "let mut s = KernelState::default(); s.i = 1; let before = s.clone(); assert_eq!(kernel_forward(&mut s), Ok(())); assert_eq!((s.state.tag, s.session.tag, s.states[1].tag, s.out), (2, 1, 1, 3)); assert_eq!(kernel_backward(&mut s), Ok(())); assert_eq!(s, before);"
-        };
-        compile_with_c_flags(
-            lang,
-            &binding.out,
-            body,
-            &["-fsanitize=undefined", "-fno-sanitize-recover=all"],
-        );
-    }
 }

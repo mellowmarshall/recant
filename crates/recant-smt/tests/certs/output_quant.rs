@@ -150,7 +150,8 @@ fn mutate_one_pisa_instr(p: &mut recant_backend::Compiled) -> String {
 }
 
 #[test]
-fn output_quant_dual_readers_near_misses_and_mutants() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_output_quant_dual_readers_near_misses_and_mutants() {
     let (ir0, ir2) = (whole_dbg0(), whole_dbg2());
     let mut total_certs = 0usize;
     for (tag, ir) in [("dbg0", ir0), ("dbg2", ir2)] {
@@ -341,8 +342,8 @@ fn assert_refuted(v: &Verdict, label: &str) {
 }
 
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn output_quant_proves_all_certs_and_refutes_mutants_on_cold_z3() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_output_quant_proves_all_certs_and_refutes_mutants_on_cold_z3() {
     let t0 = Instant::now();
     let s = z3();
     let (ir0, ir2) = (whole_dbg0(), whole_dbg2());

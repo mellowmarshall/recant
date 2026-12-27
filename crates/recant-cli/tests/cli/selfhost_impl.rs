@@ -59,6 +59,7 @@ pub(crate) fn run_parity(src: &str, mem: usize, stores: &[(&[u32], &[u32])]) {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_matches_recant_on_spec_impl_methods_deny_and_round_trip() {
     let file = root().join("spec/lang/ed2027/impl_methods.rc");
     let src = std::fs::read_to_string(&file).expect("read impl_methods.rc");
@@ -78,6 +79,7 @@ fn stage1_matches_recant_on_spec_impl_methods_deny_and_round_trip() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_impl_receivers_enums_self_aliases_and_recursion_round_trip() {
     let combined = r#"edition "2027"
 struct Point { x: u32, y: u32 }
@@ -193,6 +195,7 @@ fn main() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_impl_associated_consts_generics_and_budgets() {
     let assoc = r#"edition "2027"
 const BASE = 1
@@ -278,6 +281,7 @@ fn main() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_methodless_impl_multiline_const_and_enum_generic_inference() {
     let empty = format!("{E}struct P {{ x: u32 }}\np: P\nimpl P {{}}\nfn main() {{ p.x += 1 }}\n");
     accept_all(&[empty]);
@@ -329,6 +333,7 @@ fn main() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_impl_errors_at_matching_offsets_and_bounded_spans() {
     let exact: Vec<String> = [
         format!("{E}{BASE_P}impl @Missing {{ fn f(&self) {{}} }}\nfn main() {{}}\n"),

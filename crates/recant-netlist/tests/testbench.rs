@@ -1,9 +1,6 @@
 //! Evaluate emitted gate equations independently and exercise IEEE 1364 tools when installed.
 
 use std::collections::HashMap;
-use std::fs;
-use std::io::ErrorKind;
-use std::process::Command;
 
 use recant_mir::ir::Dir;
 use recant_netlist::gates::Bit;
@@ -216,8 +213,13 @@ fn malformed_names_vectors_and_ports_are_rejected_before_evaluation() {
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "needs Icarus Verilog: netlist bridge testbench"]
 fn icarus_checks_good_and_faulty_inverse_when_available() {
+    use std::fs;
+    use std::io::ErrorKind;
+    use std::process::Command;
     for tool in ["iverilog", "vvp"] {
         if Command::new(tool)
             .arg("-V")

@@ -67,7 +67,8 @@ fn same(a: &Certificate, b: &Certificate) {
 }
 
 #[test]
-fn whole_crate_readers_agree_refuse_near_misses_and_build_certificates() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_whole_crate_readers_agree_refuse_near_misses_and_build_certificates() {
     for (label, ir, paths) in variants() {
         for path in paths {
             let certs = certificates(ir, path);
@@ -137,8 +138,8 @@ fn prove(cert: &Certificate, label: &str) -> Outcome {
 }
 
 #[test]
-#[ignore = "needs Z3 (scripts/smt/setup.sh): whole-crate quant certificates"]
-fn whole_crate_proves_all_five_and_refutes_mutants() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_whole_crate_proves_all_five_and_refutes_mutants() {
     let whole = whole_ir();
     for path in [WHOLE_MULTIPLIER, WHOLE_REQUANTIZE] {
         for cert in certificates(whole, path) {

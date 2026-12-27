@@ -34,9 +34,12 @@ use crate::clauses::{clauses, read};
 use crate::support::{demangled, ir, lifted, prove, prove_cases, z3};
 use recant_lift::Lifted;
 use recant_smt::cert::{self, Certificate, Outcome};
+#[cfg(feature = "opt-in")]
 use recant_smt::cert_cache::Cache;
 use recant_smt::cert_lift::{self, Io};
-use recant_smt::cert_split::{self, Parts};
+#[cfg(feature = "opt-in")]
+use recant_smt::cert_split;
+use recant_smt::cert_split::Parts;
 use recant_smt::llvm_ir::{self, Func};
 use recant_smt::model::Val;
 use recant_smt::rmir::Target;
@@ -288,9 +291,10 @@ fn the_whole_runs_prove_by_parts_and_their_near_misses_are_refuted() {
 /// cases (1 premise + 168 cases since #672) at rlimit 1,000 (1,000,000 and
 /// even 10,000 now prove every case since #656), in a cache of its own
 /// (removed after). Every check is decided.
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn an_undecided_case_leaves_the_claim_undecided() {
+#[ignore = "audit: heavy two64_whole undecided-case check"]
+fn opt_in_an_undecided_case_leaves_the_claim_undecided() {
     let (inv, cases) = invert(PATHS[0]);
     let cache = Cache::standard();
     let got = cert_split::prove_by_cases_in(&z3(), &cache, &inv, &cases, 1_000);
@@ -342,9 +346,10 @@ fn the_whole_runs_are_proved_by_parts() {
 /// and all 17 ancillas (the forward and backward 16-bit-limb products)
 /// in one conjunction. Its 23 parts, one clause each, take 108,317 rlimit
 /// in all.
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh (whole-run single-query check)"]
-fn whole_run_single_query_behavior() {
+#[ignore = "audit: heavy two64_whole single-query 100M rlimit check"]
+fn opt_in_whole_run_single_query_behavior() {
     let z3 = z3();
     let one = |c: &Certificate| cert::prove(&z3, c).expect("z3").outcome;
     let v = one(&lift(ir::ir_host(), PATHS[0]));

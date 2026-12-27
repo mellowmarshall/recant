@@ -1,4 +1,5 @@
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_matches_ed2026_untyped_for_bound_rules() {
     for src in [
         "x\nprocedure main\n  for i = 0 | (-1 ^ 255 + 65536 < 3)..4 do x += i rof\n",

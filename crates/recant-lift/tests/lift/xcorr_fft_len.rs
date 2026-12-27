@@ -141,10 +141,10 @@ fn xcorr_fft_len_near_misses_are_refused_by_name() {
 
 /// Tier 2 full sweep: both `debuginfo=0` and `debuginfo=2` across edge cases
 /// and every power-of-two boundary `2^k - 1`, `2^k`, `2^k + 1` (`k = 0..=30`).
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_xcorr_fft_len_full_sweep() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic lifter workload sweep"]
+fn xcorr_fft_len_full_sweep() {
     let mut cases: Vec<(u32, u32)> = EDGE_CASES.to_vec();
     for k in 0..=30u32 {
         let p = 1u32 << k;

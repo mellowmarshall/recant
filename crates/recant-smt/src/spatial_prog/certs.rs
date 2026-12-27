@@ -3,9 +3,10 @@
 use super::encode::{Encoding, Registers, Trace, encode};
 use super::{SchedulePolicy, replay, schedule};
 use crate::cert::{Cex, Outcome, Verdict};
+use crate::cert_cache::Cache;
 use crate::smtlib::{Script, and, app, eq, lit, not};
 use crate::solver::Z3;
-use crate::spatial_l13_cert::{decide, make_cert};
+use crate::spatial_l13_cert::{SPATIAL_RLIMIT, decide_in, make_cert};
 use recant_mir::spatial::{RegionId, SpatialProgram};
 use std::collections::BTreeMap;
 
@@ -39,6 +40,7 @@ fn equal_words<K: Ord>(a: &BTreeMap<K, Vec<String>>, b: &BTreeMap<K, Vec<String>
 }
 
 fn prove(
+    cache: &Cache,
     name: &str,
     inputs: Registers,
     premises: &Script,
@@ -49,7 +51,7 @@ fn prove(
     script.assert_named("spatial_divergence", &not(&claim));
     let names = inputs.into_values().flatten().collect();
     let cert = make_cert(name.into(), premises, &script, names);
-    let result = decide(&Z3::from_env()?, &cert)?;
+    let result = decide_in(&Z3::from_env()?, cache, &cert, SPATIAL_RLIMIT)?;
     if let Outcome::Refuted(model) = &result.outcome {
         verify(model)?;
     }
@@ -57,6 +59,7 @@ fn prove(
 }
 
 fn compare(
+    cache: &Cache,
     name: &str,
     left: (&SpatialProgram, SchedulePolicy),
     right: (&SpatialProgram, SchedulePolicy),
@@ -90,7 +93,7 @@ fn compare(
         equal_words(&a.committed, &b.committed),
     ]);
     let claim = and(&[eq(&ok, &b.no_trap()), app("=>", &[&ok, &same])]);
-    prove(name, inputs, &premises, script, claim, |model| {
+    prove(cache, name, inputs, &premises, script, claim, |model| {
         replay::compare(left, right, model, zero_mask)
     })
 }
@@ -103,7 +106,19 @@ pub fn prove_schedule_invariance(
     policy_b: SchedulePolicy,
     zero_mask: &[(RegionId, usize)],
 ) -> Result<Verdict, String> {
+    prove_schedule_invariance_in(&Cache::standard(), program, policy_a, policy_b, zero_mask)
+}
+
+/// [`prove_schedule_invariance`] using an explicit certificate cache (such as [`Cache::live`]).
+pub fn prove_schedule_invariance_in(
+    cache: &Cache,
+    program: &SpatialProgram,
+    policy_a: SchedulePolicy,
+    policy_b: SchedulePolicy,
+    zero_mask: &[(RegionId, usize)],
+) -> Result<Verdict, String> {
     compare(
+        cache,
         "spatial_schedule",
         (program, policy_a),
         (program, policy_b),
@@ -120,7 +135,19 @@ pub fn prove_rewrite_equivalence(
     policy: SchedulePolicy,
     zero_mask: &[(RegionId, usize)],
 ) -> Result<Verdict, String> {
+    prove_rewrite_equivalence_in(&Cache::standard(), baseline, optimized, policy, zero_mask)
+}
+
+/// [`prove_rewrite_equivalence`] using an explicit certificate cache (such as [`Cache::live`]).
+pub fn prove_rewrite_equivalence_in(
+    cache: &Cache,
+    baseline: &SpatialProgram,
+    optimized: &SpatialProgram,
+    policy: SchedulePolicy,
+    zero_mask: &[(RegionId, usize)],
+) -> Result<Verdict, String> {
     compare(
+        cache,
         "spatial_rewrite",
         (baseline, policy),
         (optimized, policy),
@@ -131,6 +158,23 @@ pub fn prove_rewrite_equivalence(
 /// Prove that every successful forward run admits its inverse and restores
 /// the registers and the complete empty rings. A commit has no inverse.
 pub fn prove_roundtrip_identity(
+    program: &SpatialProgram,
+    fwd_policy: SchedulePolicy,
+    bwd_policy: SchedulePolicy,
+    zero_mask: &[(RegionId, usize)],
+) -> Result<Verdict, String> {
+    prove_roundtrip_identity_in(
+        &Cache::standard(),
+        program,
+        fwd_policy,
+        bwd_policy,
+        zero_mask,
+    )
+}
+
+/// [`prove_roundtrip_identity`] using an explicit certificate cache (such as [`Cache::live`]).
+pub fn prove_roundtrip_identity_in(
+    cache: &Cache,
     program: &SpatialProgram,
     fwd_policy: SchedulePolicy,
     bwd_policy: SchedulePolicy,
@@ -153,6 +197,7 @@ pub fn prove_roundtrip_identity(
         output.restored(),
     ]);
     prove(
+        cache,
         "spatial_roundtrip",
         inputs,
         &premises,

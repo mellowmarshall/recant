@@ -1,4 +1,6 @@
-use crate::support::{Temp, recant};
+#[cfg(feature = "opt-in")]
+use crate::support::Temp;
+use crate::support::recant;
 use recant_cli::exit::Exit;
 
 fn example() -> String {
@@ -9,7 +11,9 @@ fn example() -> String {
         .to_owned()
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: per-feature bindgen native compile"]
 fn tuples_bindgen_nested_wide_arrays() {
     let file = Temp::with(
         "tuple-wide-arrays.rc",
@@ -34,7 +38,9 @@ fn tuples_bindgen_nested_wide_arrays() {
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: per-feature bindgen native compile"]
 fn tuples_bindgen_avoids_user_struct_name_collisions() {
     let file = Temp::with(
         "tuple-collision.rc",
@@ -65,7 +71,9 @@ fn tuples_ed2027_run_vectors_on_mir_and_pisa_t() {
     assert_eq!(result.code, Exit::Ok, "{result:?}");
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: per-feature bindgen native compile"]
 fn tuples_bindgen_native_forward_and_reverse() {
     for lang in ["c", "rust"] {
         let bindings = recant(&["bindgen", &example(), "--lang", lang, "--name", "kernel"]);
@@ -79,6 +87,7 @@ fn tuples_bindgen_native_forward_and_reverse() {
     }
 }
 
+#[cfg(feature = "opt-in")]
 fn native_host(lang: &str, bindings: &str, body: &str) {
     if lang == "c" {
         crate::bindgen_native::compile_with_c_flags(

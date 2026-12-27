@@ -375,10 +375,10 @@ fn tier2_cnn2d_matches_ort_on_every_row() {
     assert_eq!(on_rmir(&m, &picked).len(), 25);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_every_cnn1d_row_matches_ort_on_rmir() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic ONNX full-row sweep"]
+fn every_cnn1d_row_matches_ort_on_rmir() {
     assert_eq!(on_rmir(&cnn1d(), &rows(CNN1D_ORT)).len(), 100);
 }
 

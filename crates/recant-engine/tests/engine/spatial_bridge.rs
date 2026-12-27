@@ -1,5 +1,6 @@
 #![doc = "Differential timed spatial execution, checkpoint and report contracts."]
 
+use crate::spatial_fabric_report::strict_json::parse_strict;
 use recant_engine::gals_exec::Dir;
 use recant_engine::hetero_bridge::IslandTech;
 use recant_engine::spatial_bridge::{
@@ -16,8 +17,6 @@ use recant_mir::spatial::{
     SpatialState, exec_forward,
 };
 use recant_mir::target::TargetArch::{self, *};
-use std::io::Write;
-use std::process::{Command, Stdio};
 
 const RATIOS: [(u64, u64); 5] = [(1, 1), (1, 3), (2, 3), (5, 7), (13, 29)];
 
@@ -347,33 +346,44 @@ fn canonical_onnx_and_strict_replay() {
     assert!(report::to_markdown(&cases).contains("bad&#124;&lt;&amp;"));
     let edited = report::to_json(&cases);
     assert!(!edited.contains("-0.0"));
-    let script = r#"
-import json,sys
-def unique(pairs):
-    assert len(dict(pairs)) == len(pairs)
-    return dict(pairs)
-def reject(value):
-    raise ValueError(value)
-clean,edit = [json.loads(line,object_pairs_hook=unique,parse_constant=reject) for line in sys.stdin]
-assert '[I] UNCALIBRATED' in clean['provenance']
-assert len(clean['cases']) == 15
-assert edit['cases'][0]['forward']['total_pj'] is None
-for c in clean['cases']:
-    assert c['parity'] and c['restored']
-    assert c['post_commit_refused'] == bool(c['committed_words'])
-    assert c['forward']['internal_words'] == sum(l['words'] for l in c['forward']['links'])
-    assert c['forward']['total_send_stalls'] == sum(i['send_stalls'] for i in c['islands'])
-"#;
-    let mut child = Command::new("python3")
-        .args(["-I", "-B", "-c", script])
-        .stdin(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut stdin = child.stdin.take().unwrap();
-    stdin.write_all(json.as_bytes()).unwrap();
-    stdin.write_all(edited.as_bytes()).unwrap();
-    drop(stdin);
-    assert!(child.wait().unwrap().success());
+    let clean = parse_strict(&json).unwrap();
+    let edit = parse_strict(&edited).unwrap();
+    assert!(
+        clean
+            .get("provenance")
+            .as_str()
+            .contains("[I] UNCALIBRATED")
+    );
+    let clean_cases = clean.get("cases").as_arr();
+    assert_eq!(clean_cases.len(), 15);
+    assert!(
+        edit.get("cases").as_arr()[0]
+            .get("forward")
+            .get("total_pj")
+            .is_null()
+    );
+    for c in clean_cases {
+        assert!(c.get("parity").as_bool() && c.get("restored").as_bool());
+        assert_eq!(
+            c.get("post_commit_refused").as_bool(),
+            c.get("committed_words").as_u64() != 0
+        );
+        let fwd = c.get("forward");
+        let link_words: u64 = fwd
+            .get("links")
+            .as_arr()
+            .iter()
+            .map(|l| l.get("words").as_u64())
+            .sum();
+        assert_eq!(fwd.get("internal_words").as_u64(), link_words);
+        let send_stalls: u64 = c
+            .get("islands")
+            .as_arr()
+            .iter()
+            .map(|i| i.get("send_stalls").as_u64())
+            .sum();
+        assert_eq!(fwd.get("total_send_stalls").as_u64(), send_stalls);
+    }
 }
 
 #[test]

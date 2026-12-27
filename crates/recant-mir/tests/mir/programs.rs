@@ -84,69 +84,98 @@ fn form_holds(name: &str, m: &Module) {
     }
 }
 
-/// Did the forward run from `start` run a burn? (Its inverse then stops
-/// at that horizon, core.bend R-HORIZON; a burn the run never reached
-/// does not.)
-fn burned(c: &wf::Checked, fuel: u32, budget: u32, start: &[u32]) -> bool {
-    let mut seen = false;
-    let st = State::flat(c.module().vars.len(), start).expect("the program's width");
-    let _ = run_seen(c, Dir::Forward, fuel, budget, st, |s| {
+pub(crate) const HEAVY_SCOPED: &[&str] =
+    &["aead.rc", "aes.rc", "ekf_q16.rc", "poly1305.rc", "sha2.rc"];
+
+pub(crate) fn is_heavy_scoped(ex: &support::Example) -> bool {
+    ex.path
+        .parent()
+        .and_then(|p| p.file_name())
+        .is_some_and(|n| n == "scoped")
+        && HEAVY_SCOPED.contains(&ex.file.as_str())
+}
+
+fn run_forward_checked(
+    c: &wf::Checked,
+    fuel: u32,
+    budget: u32,
+    start: &[u32],
+) -> (Result<Vec<u32>, Stop>, bool) {
+    let Some(st) = State::flat(c.module().vars.len(), start) else {
+        return (Err(Stop::Check), false);
+    };
+    let mut burned = false;
+    let fwd = run_seen(c, Dir::Forward, fuel, budget, st, |s| {
         if let Ran::Instr(Oriented::Flag {
             op: FlagOp::Burn, ..
         }) = s.ran
         {
-            seen = true;
+            burned = true;
         }
-    });
-    seen
+    })
+    .map(|s| s.words());
+    (fwd, burned)
+}
+
+fn check_example_runs(ex: &support::Example) -> usize {
+    let m = module_file(&ex.file, &ex.path, &ex.src);
+    form_holds(&ex.file, &m);
+    let c = wf::check(&m).expect("checked");
+    for r in &ex.runs {
+        let (fwd, saw_burn) = run_forward_checked(&c, r.fuel, r.budget, &r.start);
+        assert_eq!(
+            outcome(fwd.clone()),
+            r.want,
+            "{}: forward from {:?}",
+            ex.file,
+            r.start
+        );
+        assert!(
+            fwd.is_ok() || !r.horizon,
+            "{}: `with horizon` on a run that stops, from {:?}",
+            ex.file,
+            r.start
+        );
+        if let Ok(end) = fwd {
+            assert_eq!(
+                r.horizon, saw_burn,
+                "{}: `with horizon` from {:?}",
+                ex.file, r.start
+            );
+            let want = match r.horizon {
+                false => Ok(r.start.clone()),
+                true => Err(Stop::Horizon),
+            };
+            let back = run(&c, Dir::Backward, r.fuel, r.budget, &end);
+            assert_eq!(back, want, "{}: backward to the start", ex.file);
+        }
+    }
+    ex.runs.len()
 }
 
 #[test]
 fn every_example_runs_to_its_stated_result_and_back() {
     let mut count = 0;
-    for ex in all_examples() {
-        let m = module_file(&ex.file, &ex.path, &ex.src);
-        form_holds(&ex.file, &m);
-        let c = wf::check(&m).expect("checked");
-        for r in &ex.runs {
-            let fwd = run(&c, Dir::Forward, r.fuel, r.budget, &r.start);
-            assert_eq!(
-                outcome(fwd.clone()),
-                r.want,
-                "{}: forward from {:?}",
-                ex.file,
-                r.start
-            );
-            // `with horizon` belongs to a run that ends (`runs` refuses it on
-            // a stop; checked here too)
-            assert!(
-                fwd.is_ok() || !r.horizon,
-                "{}: `with horizon` on a run that stops, from {:?}",
-                ex.file,
-                r.start
-            );
-            if let Ok(end) = fwd {
-                // back to the start, or, past a burn, to its horizon
-                // (core.bend R-HORIZON: the inverse of a burn stops)
-                // the run line's `with horizon` is whether the run burned
-                assert_eq!(
-                    r.horizon,
-                    burned(&c, r.fuel, r.budget, &r.start),
-                    "{}: `with horizon` from {:?}",
-                    ex.file,
-                    r.start
-                );
-                let want = match r.horizon {
-                    false => Ok(r.start.clone()),
-                    true => Err(Stop::Horizon),
-                };
-                let back = run(&c, Dir::Backward, r.fuel, r.budget, &end);
-                assert_eq!(back, want, "{}: backward to the start", ex.file);
-            }
-            count += 1;
-        }
+    for ex in all_examples().into_iter().filter(|ex| !is_heavy_scoped(ex)) {
+        count += check_example_runs(&ex);
     }
     assert!(count >= 17, "every example states a result: {count}");
+}
+
+#[cfg(feature = "opt-in")]
+#[test]
+#[ignore = "audit: heavy scoped example sweep"]
+fn heavy_scoped_examples_run_to_their_stated_results_and_back() {
+    let mut seen = 0;
+    for ex in all_examples().into_iter().filter(is_heavy_scoped) {
+        assert!(
+            check_example_runs(&ex) > 0,
+            "{}: expected run lines",
+            ex.file
+        );
+        seen += 1;
+    }
+    assert_eq!(seen, HEAVY_SCOPED.len());
 }
 
 /// The fibonacci example stops for lack of fuel at fuel 5 (its run line);

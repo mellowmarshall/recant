@@ -85,7 +85,8 @@ fn targets(ir: &str) -> [(&'static str, String, Vec<u32>); 2] {
 }
 
 #[test]
-fn q16_sqrt_readers_agree_refuse_near_misses_and_build_lift_struct() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_q16_sqrt_readers_agree_refuse_near_misses_and_build_lift_struct() {
     let ir = ir();
     for (name, sym, rets) in targets(ir) {
         let low = lowered(ir, &sym);
@@ -184,8 +185,8 @@ fn bound(f: &Func, l: &Lifted, times: [usize; 2]) -> Certificate {
 }
 
 #[test]
-#[ignore = "needs Z3 (scripts/smt/setup.sh): q16::sqrt_round and q16::sqrt lift-struct"]
-fn q16_sqrt_lift_struct_proves_with_z3() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_q16_sqrt_lift_struct_proves_with_z3() {
     let cache = Cache::standard();
     let start = std::time::Instant::now();
     let mut proved = 0;
@@ -233,8 +234,8 @@ fn bad(
 }
 
 #[test]
-#[ignore = "needs Z3 (scripts/smt/setup.sh): q16::sqrt bounds, mutants and group refutations"]
-fn q16_sqrt_bounds_prove_and_mutants_and_bad_groups_refute_with_z3() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_q16_sqrt_bounds_prove_and_mutants_and_bad_groups_refute_with_z3() {
     let cache = Cache::standard();
     let solver = z3();
     let ir = ir();

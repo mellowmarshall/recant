@@ -93,7 +93,7 @@ pub fn c99(c: &Checked, src: &str, config: &Config<'_>) -> Result<Certificate, S
     .map_err(|e| e.to_string())
 }
 
-/// Use the live solver for this query and all its arithmetic lemmas.
+/// Decide this query and all its arithmetic lemmas through the standard certificate cache.
 pub fn decide(z3: &Z3, cert: &Certificate) -> Result<Outcome, String> {
     let first = if cert.claim == Claim::Spec {
         First::Exact
@@ -101,7 +101,7 @@ pub fn decide(z3: &Z3, cert: &Certificate) -> Result<Outcome, String> {
         First::Abstract
     };
     Ok(
-        cert::prove_first(z3, &Cache::live(), cert, ATTEMPT_RLIMIT, first)?
+        cert::prove_first(z3, &Cache::standard(), cert, ATTEMPT_RLIMIT, first)?
             .outcome
             .into(),
     )

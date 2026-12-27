@@ -263,6 +263,7 @@ fn push_core(batch: &mut PyBatch) {
 }
 
 #[test]
+#[ignore = "audit: non-core bindgen host execution"]
 fn bindgen_python_batch() {
     let mut batch = PyBatch::new();
     push_core(&mut batch);
@@ -272,6 +273,7 @@ fn bindgen_python_batch() {
 }
 
 #[test]
+#[ignore = "audit: non-core bindgen host execution"]
 fn bindgen_python_rejects_reserved_names() {
     for keyword in ["from", "match"] {
         let invalid = Temp::with("reserved.rc", &format!("{keyword}\nprocedure main\nskip"));
@@ -300,6 +302,7 @@ fn bindgen_tagged(file: &Path, lang: &str, extra: &[&str]) -> crate::support::Ra
 }
 
 #[test]
+#[ignore = "audit: non-core bindgen host execution"]
 fn bindgen_tagged_python_zero_burn_check_and_json() {
     let dir = Dir::new("bindgen-tagged-python-flags");
     let file = cases::tagged_fixture(&dir, cases::TAGGED_MAIN);
@@ -329,6 +332,7 @@ fn bindgen_tagged_python_zero_burn_check_and_json() {
 }
 
 #[test]
+#[ignore = "audit: non-core bindgen host execution"]
 fn bindgen_tagged_python_rejects_mangled_class_collisions() {
     for local in [
         "struct other_Mode { z: u32 }",

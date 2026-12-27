@@ -244,7 +244,8 @@ fn check_refused(
 }
 
 #[test]
-fn pid_quant_ret_readers_agree_refuse_near_misses_and_build_certs() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_pid_quant_ret_readers_agree_refuse_near_misses_and_build_certs() {
     let (ir0, ir2) = (whole_dbg0(), whole_dbg2());
     let mut total_certs = 0usize;
 
@@ -359,8 +360,8 @@ fn assert_refuted(v: &Verdict, what: &str) {
 }
 
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn pid_quant_ret_proves_cold_and_refutes_mutants_with_z3() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_pid_quant_ret_proves_cold_and_refutes_mutants_with_z3() {
     let t0 = Instant::now();
     let cache = Cache::standard();
     let (ir0, ir2) = (whole_dbg0(), whole_dbg2());

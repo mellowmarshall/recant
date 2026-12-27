@@ -1,5 +1,6 @@
 //! Independent enumeration of every placement and pricing cross-checks.
 
+use crate::spatial_fabric_report::strict_json::{Json, parse_strict};
 use recant_engine::hybrid_partition::Domain::*;
 use recant_engine::hybrid_partition::PartitionObjective::*;
 use recant_engine::hybrid_partition::StageKind::*;
@@ -337,30 +338,36 @@ fn strict_json_and_markdown_preserve_boundaries_and_escape_labels() {
     r.prices[0].si.as_mut().unwrap().fidelity = f64::INFINITY;
     r.optimal_hybrid.total_latency_s = f64::NEG_INFINITY;
     let edited = r.to_json();
-    let script = r#"
-import sys, json
-def reject(value):
-    raise ValueError(value)
-def unique(pairs):
-    assert len(pairs) == len(dict(pairs))
-    return dict(pairs)
-a, b = [json.loads(x, parse_constant=reject, object_pairs_hook=unique) for x in sys.argv[1:]]
-assert a['schema_version'] == '1.0.0'
-assert '[S]' in a['provenance'] and '[I] UNCALIBRATED' in a['provenance']
-assert a['stages'][0]['name'] == 'Ω|<>`code`\u2028\u2029\n"\\\t\r\0\x1f'
-assert a['stages'][1]['photonic_ln'] is None and a['all_photonic_si'] is None
-p = a['optimal_hybrid']
-assert p['assignment'] == ['PhotonicLn', 'Adiabatic2Lal'] and p['eoe_crossings'] == 2
-assert p['edp_js'] == p['total_energy_j'] * p['total_latency_s']
-assert b['overhead']['e_to_o_energy_j'] is None
-assert b['stages'][0]['photonic_si']['fidelity'] is None
-assert b['optimal_hybrid']['total_latency_s'] is None
-"#;
-    assert!(
-        std::process::Command::new("python3")
-            .args(["-I", "-B", "-c", script, &original, &edited])
-            .status()
-            .unwrap()
-            .success()
+    let a = parse_strict(&original).unwrap();
+    let b = parse_strict(&edited).unwrap();
+    assert_eq!(a.get("schema_version").as_str(), "1.0.0");
+    let prov = a.get("provenance").as_str();
+    assert!(prov.contains("[S]") && prov.contains("[I] UNCALIBRATED"));
+    let stages = a.get("stages").as_arr();
+    assert_eq!(
+        stages[0].get("name").as_str(),
+        "Ω|<>`code`\u{2028}\u{2029}\n\"\\\t\r\0\x1f"
     );
+    assert!(stages[1].get("photonic_ln").is_null() && a.get("all_photonic_si").is_null());
+    let p = a.get("optimal_hybrid");
+    let assign: Vec<&str> = p
+        .get("assignment")
+        .as_arr()
+        .iter()
+        .map(Json::as_str)
+        .collect();
+    assert_eq!(assign, ["PhotonicLn", "Adiabatic2Lal"]);
+    assert_eq!(p.get("eoe_crossings").as_u64(), 2);
+    assert_eq!(
+        p.get("edp_js").as_f64(),
+        p.get("total_energy_j").as_f64() * p.get("total_latency_s").as_f64()
+    );
+    assert!(b.get("overhead").get("e_to_o_energy_j").is_null());
+    assert!(
+        b.get("stages").as_arr()[0]
+            .get("photonic_si")
+            .get("fidelity")
+            .is_null()
+    );
+    assert!(b.get("optimal_hybrid").get("total_latency_s").is_null());
 }

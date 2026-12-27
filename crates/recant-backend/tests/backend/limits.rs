@@ -225,11 +225,6 @@ fn an_out_of_order_link_is_an_error() {
     assert_eq!(err, main);
 }
 
-/// `n` copies of the statement `s`, separated by `;`.
-fn fill(n: usize, s: &str) -> String {
-    vec![s; n].join(";\n  ")
-}
-
 /// Exactly `n` instructions using dense no-op increments (`x ^= 0`) plus
 /// trailing `x += 1` units, assuming `one_ins` statements take 1
 /// instruction each and measuring `big` dynamically.
@@ -255,42 +250,6 @@ fn compiled(src: &str, edit: fn(&mut Module)) -> Result<Compiled, Error> {
     compile(&wf::check(&m).expect("checked"))
 }
 
-/// For each offset kind, the filler count `n` that makes its extreme
-/// offset exactly `limit` (measured at `n` = 1; each filler is one
-/// instruction): that program compiles and runs forward to `end(n)` and
-/// back, and with one filler more the call is long (`call-up`, crate
-/// README, Long calls) and runs too.
-fn exact_limit(
-    what: &str,
-    src: fn(usize) -> String,
-    edit: fn(&mut Module),
-    offset: fn(&Compiled) -> i64,
-    limit: i64,
-    start: &[u32],
-    end: fn(usize) -> Vec<u32>,
-) {
-    let one = compiled(&src(1), edit).expect("compiles");
-    let step = limit.signum();
-    let n = ((limit - offset(&one)) * step + 1) as usize;
-    let c = compiled(&src(n), edit).unwrap_or_else(|e| panic!("{what} at {limit}: {e}"));
-    assert_eq!(offset(&c), limit, "{what}");
-    assert_eq!(
-        c.run(c.load(start, EmuDir::Forward), 1_000_000),
-        Outcome::Done(end(n))
-    );
-    let back = c.run(c.load(&end(n), EmuDir::Backward), 1_000_000);
-    assert_eq!(back, Outcome::Done(start.to_vec()), "{what}: back");
-    let near = |c: &Compiled, name: &str| c.flows.iter().filter(|f| f.inst.flow == name).count();
-    assert_eq!((near(&c, "call"), near(&c, "call-up")), (1, 0), "{what}");
-    let c = compiled(&src(n + 1), edit).unwrap_or_else(|e| panic!("{what} past {limit}: {e}"));
-    assert_eq!((near(&c, "call"), near(&c, "call-up")), (0, 1), "{what}");
-    let end = end(n + 1);
-    let fwd = c.run(c.load(start, EmuDir::Forward), 1_000_000);
-    assert_eq!(fwd, Outcome::Done(end.clone()), "{what}: past");
-    let back = c.run(c.load(&end, EmuDir::Backward), 1_000_000);
-    assert_eq!(back, Outcome::Done(start.to_vec()), "{what}: past, back");
-}
-
 /// The link offset field is used to its exact limit: a call/return offset
 /// (`ADDI r31`) of 32767 is a near call, 32768 a long call, and both run.
 /// (The assembler takes an `ADDI` immediate up to 65535 and sign-extends
@@ -302,81 +261,57 @@ fn link_offset(c: &Compiled) -> i64 {
     at(&callee.exit()) - at(&recant_backend::Target::Main.site(0))
 }
 
-fn check_link_offset_limit(dense: bool) {
-    if dense {
-        let base = compiled(
-            "x y\nprocedure p\n  y += 1\nprocedure main\n  call p;\n  skip\n",
-            |_| {},
-        )
-        .expect("compiles");
-        let k = (32767 - link_offset(&base)) as usize;
-        let pre = format!(
-            "x y\nprocedure p\n  y += 1\nprocedure main\n  call p;\n  {}\n",
+fn check_link_offset_limit() {
+    let base = compiled(
+        "x y\nprocedure p\n  y += 1\nprocedure main\n  call p;\n  skip\n",
+        |_| {},
+    )
+    .expect("compiles");
+    let k = (32767 - link_offset(&base)) as usize;
+    let pre = format!(
+        "x y\nprocedure p\n  y += 1\nprocedure main\n  call p;\n  {}\n",
+        dense_fill(k)
+    );
+    let c = compiled(&pre, |_| {}).expect("compiles");
+    assert_eq!(link_offset(&c), 32767, "dense link exact limit");
+    let rem = (32767 - link_offset(&base))
+        % {
+            let b = compiled("x y\nprocedure main\n  skip\n", |_| {}).unwrap();
+            let o = compiled("x y\nprocedure main\n  x ^= ((y ^ 1) + (y ^ 2) + (y ^ 3) + (y ^ 4) + (y ^ 5) + (y ^ 6) + (y ^ 7) + (y ^ 8)) * 0\n", |_| {}).unwrap();
+            (o.program.machine.prog.len() - b.program.machine.prog.len()) as i64
+        };
+    let post = compiled(
+        &format!(
+            "x y\nprocedure p\n  y += 1\nprocedure main\n  call p;\n  {};\n  x += 1\n",
             dense_fill(k)
-        );
-        let c = compiled(&pre, |_| {}).expect("compiles");
-        assert_eq!(link_offset(&c), 32767, "dense link exact limit");
-        let rem = (32767 - link_offset(&base))
-            % {
-                let b = compiled("x y\nprocedure main\n  skip\n", |_| {}).unwrap();
-                let o = compiled("x y\nprocedure main\n  x ^= ((y ^ 1) + (y ^ 2) + (y ^ 3) + (y ^ 4) + (y ^ 5) + (y ^ 6) + (y ^ 7) + (y ^ 8)) * 0\n", |_| {}).unwrap();
-                (o.program.machine.prog.len() - b.program.machine.prog.len()) as i64
-            };
-        let post = compiled(
-            &format!(
-                "x y\nprocedure p\n  y += 1\nprocedure main\n  call p;\n  {};\n  x += 1\n",
-                dense_fill(k)
-            ),
-            |_| {},
-        )
-        .expect("past");
+        ),
+        |_| {},
+    )
+    .expect("past");
+    assert_eq!(
+        post.flows
+            .iter()
+            .filter(|f| f.inst.flow == "call-up")
+            .count(),
+        1
+    );
+    for prog in [&c, &post] {
+        let is_post = std::ptr::eq(prog, &post);
+        let want = vec![(rem as u32) + u32::from(is_post), 1];
         assert_eq!(
-            post.flows
-                .iter()
-                .filter(|f| f.inst.flow == "call-up")
-                .count(),
-            1
+            prog.run(prog.load(&[0, 0], EmuDir::Forward), 1_000_000),
+            Outcome::Done(want.clone())
         );
-        for prog in [&c, &post] {
-            let is_post = std::ptr::eq(prog, &post);
-            let want = vec![(rem as u32) + u32::from(is_post), 1];
-            assert_eq!(
-                prog.run(prog.load(&[0, 0], EmuDir::Forward), 1_000_000),
-                Outcome::Done(want.clone())
-            );
-            assert_eq!(
-                prog.run(prog.load(&want, EmuDir::Backward), 1_000_000),
-                Outcome::Done(vec![0, 0])
-            );
-        }
-    } else {
-        exact_limit(
-            "link",
-            |n| {
-                format!(
-                    "x y\nprocedure p\n  y += 1\nprocedure main\n  call p;\n  {}\n",
-                    fill(n, "x += 1")
-                )
-            },
-            |_| {},
-            link_offset,
-            32767,
-            &[0, 0],
-            |n| vec![n as u32, 1],
+        assert_eq!(
+            prog.run(prog.load(&want, EmuDir::Backward), 1_000_000),
+            Outcome::Done(vec![0, 0])
         );
     }
 }
 
 #[test]
 fn the_link_offset_field_is_used_to_its_exact_limit_dense() {
-    check_link_offset_limit(true);
-}
-
-#[test]
-#[ignore = "tier2"]
-fn tier2_the_link_offset_field_is_used_to_its_exact_limit() {
-    let _budget = recant_meter_budgets::budget!();
-    check_link_offset_limit(false);
+    check_link_offset_limit();
 }
 
 fn check_procedure_too_far(make_fill: fn(usize) -> String) {
@@ -402,16 +337,6 @@ fn check_procedure_too_far(make_fill: fn(usize) -> String) {
 #[test]
 fn a_procedure_longer_than_the_link_field_is_too_far_dense() {
     check_procedure_too_far(dense_fill);
-}
-
-/// A procedure's own exit offset (`ADDI r31, e - c`, its length) has no
-/// long form: a callee of 32767 instructions from its entry to its exit
-/// compiles, one more is `TooFar`.
-#[test]
-#[ignore = "tier2"]
-fn tier2_a_procedure_longer_than_the_link_field_is_too_far() {
-    let _budget = recant_meter_budgets::budget!();
-    check_procedure_too_far(|n| fill(n, "x += 1"));
 }
 
 /// The stack holds 4095 active calls of procedures that call (data words

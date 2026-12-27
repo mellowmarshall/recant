@@ -104,6 +104,23 @@ class CiBudgetTests(unittest.TestCase):
                     self.assertEqual(ov["t2_workers"], 3)
                     self.assertEqual(ov["t2_threads"], 1)
 
+                ov12 = ci_budget.allocate_tiers(total, overlap_t2_t3=False, overlap_t1_t2=True)
+                self.assertLessEqual(ov12["t1_workers"] * ov12["t1_threads"], ov12["t1_shard_budget"])
+                self.assertLessEqual(ov12["t2_workers"] * ov12["t2_threads"], ov12["t2_shard_budget"])
+                self.assertEqual(ov12["t2_threads"], 1)
+                if total >= 4:
+                    self.assertLessEqual(2 * (ov12["t1_shard_budget"] + ov12["t2_shard_budget"]), total)
+                if total >= 22:
+                    self.assertEqual(ov12["t2_workers"], 3)
+                elif total >= 12:
+                    self.assertEqual(ov12["t2_workers"], 2)
+                else:
+                    self.assertEqual(ov12["t2_workers"], 1)
+
+                # overlap_t2_t3 takes precedence if both flags are passed.
+                both = ci_budget.allocate_tiers(total, overlap_t2_t3=True, overlap_t1_t2=True)
+                self.assertEqual(both, ov)
+
     def test_read_meminfo_loadavg_and_cli_output(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             mi = Path(td) / "meminfo"
@@ -136,6 +153,26 @@ class CiBudgetTests(unittest.TestCase):
         self.assertEqual(int(kv["total_budget"]), 12)
         self.assertEqual(int(kv["build_jobs"]), 8)
         self.assertIn("env:SHIP_QUEUE_CI_CORES", proc.stderr)
+
+        proc12 = subprocess.run(
+            [
+                sys.executable,
+                str(Path(__file__).with_name("ci_budget.py")),
+                "--cores",
+                "20",
+                "--avail-mem-mb",
+                "12288",
+                "--overlap-t1-t2",
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        kv12 = dict(line.split("=", 1) for line in proc12.stdout.strip().splitlines())
+        self.assertEqual(int(kv12["t1_shard_budget"]), 4)
+        self.assertEqual(int(kv12["t2_shard_budget"]), 2)
+        self.assertIn("overlap_t1_t2=1", proc12.stderr)
 
 
 if __name__ == "__main__":

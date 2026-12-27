@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ci_select  # noqa: E402
+import ci_select_budgets  # noqa: E402
 import ci_select_graph  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -271,6 +274,156 @@ class CiSelectGraphRepoTests(unittest.TestCase):
                 for n in names:
                     if (pref is not None and n.startswith(pref)) or n == forb:
                         self.fail(f"{probe['name']} selected forbidden check {n!r} ({forb!r})")
+
+    def test_skill_and_llms_narrow_to_cli_and_soundness_guard(self) -> None:
+        for paths in (["llms.txt"], ["SKILL.md", "scripts/lint/size.py"]):
+            sel = self._select(paths)
+            self.assertEqual(sel["packages"], ["recant-cli"], paths)
+            self.assertEqual(sel.get("targets"), {"recant-cli": ["cli", "recant_cli"]}, paths)
+            self.assertNotIn("tier3-0", sel["suites"], paths)
+
+        # Soundness guard: every Rust reference to SKILL.md / llms.txt must live
+        # under crates/recant-cli/src/ or crates/recant-cli/tests/cli/.
+        for path, text in self.rs_sources.items():
+            if path.startswith(("crates/recant-cli/src/", "crates/recant-cli/tests/cli/")):
+                continue
+            code = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("//"))
+            for doc in ("SKILL.md", "llms.txt"):
+                if doc in code:
+                    self.fail(f"{path} references {doc!r} outside narrowed cli/recant_cli targets")
+
+    def test_budget_diff_preserves_target_narrowing_and_fails_closed(self) -> None:
+        cli_budget_path = "crates/recant-meter-budgets/src/cli.rs"
+        orig = self.rs_sources[cli_budget_path]
+
+        # 1. Single cli_selfhost entry edit (+ selfhost/ edit) keeps narrow cli_selfhost and drops Tier 3.
+        selfhost_edited = orig.replace("2_077_500", "2_100_000", 1)
+        self.assertNotEqual(selfhost_edited, orig)
+        rs_sh = dict(self.rs_sources)
+        rs_sh[cli_budget_path] = selfhost_edited
+        sel_sh = ci_select.select_paths(
+            ["selfhost/decl/01-empty.rc", cli_budget_path],
+            self.manifests,
+            rs_sh,
+            precomputed=self.pre,
+            budget_base_blobs={cli_budget_path: orig},
+        )
+        self.assertEqual(sel_sh["packages"], ["recant-cli", "recant-meter-budgets"])
+        self.assertEqual(sel_sh.get("targets"), {"recant-cli": ["cli_selfhost"]})
+        self.assertEqual(sel_sh["suites"], ["tier1-0", "tier1-1", "tier2-0", "tier2-1"])
+
+        # 2. Entry with inline // comments resolves cleanly to cli_bindgen_cgen.
+        cgen_edited = orig.replace("802_303", "805_000", 1)
+        self.assertNotEqual(cgen_edited, orig)
+        rs_cg = dict(self.rs_sources)
+        rs_cg[cli_budget_path] = cgen_edited
+        sel_cg = ci_select.select_paths(
+            [cli_budget_path],
+            self.manifests,
+            rs_cg,
+            precomputed=self.pre,
+            budget_base_blobs={cli_budget_path: orig},
+        )
+        self.assertEqual(sel_cg.get("targets"), {"recant-cli": ["cli_bindgen_cgen"]})
+        self.assertNotIn("tier3-0", sel_cg["suites"])
+
+        # 3. Comment-only edit selects only recant-meter-budgets (tier1).
+        rs_cmt = dict(self.rs_sources)
+        rs_cmt[cli_budget_path] = "// doc note\n" + orig
+        sel_cmt = ci_select.select_paths(
+            [cli_budget_path],
+            self.manifests,
+            rs_cmt,
+            precomputed=self.pre,
+            budget_base_blobs={cli_budget_path: orig},
+        )
+        self.assertEqual(sel_cmt["packages"], ["recant-meter-budgets"])
+        self.assertEqual(sel_cmt["suites"], ["tier1-0", "tier1-1"])
+
+        # 4. Scaffold, block comment, raw string, or unknown test name must fail closed to all recant-cli targets.
+        for label, bad_new in (
+            ("scaffold", "const X: u64 = 1;\n" + orig),
+            ("block_comment", "/* comment */\n" + orig),
+            ("raw_string", orig.replace('"tier2_zlib_streams"', 'r#"tier2_zlib_streams"#', 1)),
+            ("unknown_test", orig.replace('"tier2_zlib_streams"', '"nonexistent_test_xyz"', 1)),
+        ):
+            rs_bad = dict(self.rs_sources)
+            rs_bad[cli_budget_path] = bad_new
+            sel_bad = ci_select.select_paths(
+                [cli_budget_path],
+                self.manifests,
+                rs_bad,
+                precomputed=self.pre,
+                budget_base_blobs={cli_budget_path: orig},
+            )
+            self.assertNotIn("recant-cli", sel_bad.get("targets") or {}, label)
+            self.assertIn("tier3-0", sel_bad["suites"], label)
+
+    def test_budget_diff_cross_target_inclusion_and_merge_base(self) -> None:
+        # Same-crate #[path] inclusion pulls in the including target too; cross-crate fails closed.
+        old_b = 'pub(super) const ENTRIES: &[Entry] = &[("t_a", &[(Parse, 10)])];\n'
+        new_b = 'pub(super) const ENTRIES: &[Entry] = &[("t_a", &[(Parse, 20)])];\n'
+        rs = {
+            "crates/recant-demo/tests/a.rs": "#[test]\nfn t_a() {}\n",
+            "crates/recant-demo/tests/b.rs": '#[path = "a.rs"]\nmod a;\n',
+        }
+        readers = ci_select_graph.build_inclusion_readers(rs)
+        tgts = ci_select_budgets.diff_budget_targets(
+            old_b, new_b, "crates/recant-demo", "recant-demo", rs, set(), readers
+        )
+        self.assertEqual(tgts, {"a", "b"})
+
+        rs_cross = dict(rs)
+        rs_cross["crates/recant-other/tests/c.rs"] = '#[path = "../../recant-demo/tests/a.rs"]\nmod a;\n'
+        readers_cross = ci_select_graph.build_inclusion_readers(rs_cross)
+        self.assertIsNone(
+            ci_select_budgets.diff_budget_targets(
+                old_b, new_b, "crates/recant-demo", "recant-demo", rs_cross, set(), readers_cross
+            )
+        )
+
+        # Diverged base branch: select_from_repo must compare against merge-base, not tip of base.
+        with tempfile.TemporaryDirectory() as td:
+            def git(*args: str) -> None:
+                subprocess.run(["git", "-C", td, *args], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+            git("init", "-q", "-b", "main")
+            git("config", "user.email", "test@example.com")
+            git("config", "user.name", "Test")
+            p = Path(td)
+            (p / "crates/recant-meter-budgets/src").mkdir(parents=True)
+            (p / "crates/recant-meter-budgets/Cargo.toml").write_text('[package]\nname = "recant-meter-budgets"\n')
+            (p / "crates/recant-meter-budgets/src/lib.rs").write_text("")
+            (p / "crates/recant-meter-budgets/src/demo.rs").write_text(
+                'pub(super) const ENTRIES: &[Entry] = &[("t_a", &[(Parse, 10)]), ("t_b", &[(Parse, 10)])];\n'
+            )
+            (p / "crates/recant-demo/tests").mkdir(parents=True)
+            (p / "crates/recant-demo/Cargo.toml").write_text('[package]\nname = "recant-demo"\n')
+            (p / "crates/recant-demo/tests/a.rs").write_text("#[test]\nfn t_a() {}\n")
+            (p / "crates/recant-demo/tests/b.rs").write_text('#[test]\n#[ignore = "needs Z3"]\nfn t_b() {}\n')
+            git("add", ".")
+            git("commit", "-q", "-m", "base")
+
+            # Feature branch edits t_a -> 20.
+            git("checkout", "-q", "-b", "feat")
+            (p / "crates/recant-meter-budgets/src/demo.rs").write_text(
+                'pub(super) const ENTRIES: &[Entry] = &[("t_a", &[(Parse, 20)]), ("t_b", &[(Parse, 10)])];\n'
+            )
+            git("add", ".")
+            git("commit", "-q", "-m", "feat edit t_a")
+
+            # Advance main with BOTH same t_a -> 20 AND unrelated t_b -> 30.
+            git("checkout", "-q", "main")
+            (p / "crates/recant-meter-budgets/src/demo.rs").write_text(
+                'pub(super) const ENTRIES: &[Entry] = &[("t_a", &[(Parse, 20)]), ("t_b", &[(Parse, 30)])];\n'
+            )
+            git("add", ".")
+            git("commit", "-q", "-m", "main diverged")
+
+            git("checkout", "-q", "feat")
+            sel = ci_select.select_from_repo(td, "main")
+            self.assertEqual(sel.get("targets"), {"recant-demo": ["a"]})
+            self.assertEqual(sel["suites"], ["tier1-0", "tier1-1"])
 
 
 if __name__ == "__main__":

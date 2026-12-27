@@ -128,55 +128,70 @@ def allocate_tiers(
     total_budget: int,
     overlap_t2_t3: bool,
     build_jobs: int | None = None,
+    overlap_t1_t2: bool = False,
 ) -> dict[str, int]:
     """Partition total_budget across Tier 1 (2 shards) and Tier 2/3 (2 or 4 shards)."""
     total = max(1, total_budget)
 
-    # Tier 1: 2 parallel shards. Give heavy unchunked `Once` binaries (`certs`)
-    # 3..4 threads so they finish quickly in 1 process while scaling concurrent
-    # binary workers from 2..8 across host size without multiplying process RSS.
-    t1_shard_budget = max(1, total // 2) if total >= 2 else 1
-    if t1_shard_budget >= 12:
-        t1_threads = 4
-        t1_workers = min(8, t1_shard_budget // 4)
-    elif t1_shard_budget >= 9:
-        t1_threads = 3
-        t1_workers = min(6, t1_shard_budget // 3)
-    elif t1_shard_budget >= 8:
-        t1_threads = 4
-        t1_workers = 2
-    elif t1_shard_budget >= 6:
-        t1_threads = 3
-        t1_workers = 2
-    elif t1_shard_budget >= 4:
-        t1_threads = 2
-        t1_workers = 2
-    else:
-        t1_workers = t1_shard_budget
-        t1_threads = 1
-    t1_helpers = min(3, max(2, t1_threads)) if total >= 4 else 2
+    def _tier1_split(shard_budget: int) -> tuple[int, int]:
+        if shard_budget >= 12:
+            return min(8, shard_budget // 4), 4
+        if shard_budget >= 9:
+            return min(6, shard_budget // 3), 3
+        if shard_budget >= 8:
+            return 2, 4
+        if shard_budget >= 6:
+            return 2, 3
+        if shard_budget >= 4:
+            return 2, 2
+        return shard_budget, 1
 
-    if overlap_t2_t3:
-        # 4 concurrent shards (tier2-0, tier2-1, tier3-0, tier3-1).
-        # Tier 2 long poles (selfhost_emit, cost_pisa, cgen) are single-threaded
-        # tests split into dedicated chunks: give Tier 2 1..3 parallel 1-thread
-        # workers per shard so every long pole starts at t=0, and give all
-        # remaining headroom to Tier 3 solver tracks.
-        if total >= 14:
+    if overlap_t1_t2 and not overlap_t2_t3:
+        # 4 concurrent shards (tier1-0, tier1-1, tier2-0, tier2-1) when Tier 3
+        # is not selected (#2668): give single-threaded Tier 2 long poles 1..3
+        # workers per shard and all remaining budget to Tier 1.
+        if total >= 22:
             t2_shard_budget = 3
-        elif total >= 6:
+        elif total >= 12:
             t2_shard_budget = 2
         else:
             t2_shard_budget = 1
         t2_workers = t2_shard_budget
         t2_threads = 1
-        t3_total = max(2, total - 2 * t2_shard_budget) if total >= 4 else max(1, total - t2_shard_budget)
-        t3_shard_budget = max(1, t3_total // 2)
-    else:
-        t2_shard_budget = max(1, total // 2) if total >= 2 else 1
+        t1_total = max(2, total - 2 * t2_shard_budget) if total >= 4 else max(1, total - t2_shard_budget)
+        t1_shard_budget = max(1, t1_total // 2) if total >= 4 else 1
+        t1_workers, t1_threads = _tier1_split(t1_shard_budget)
+        t1_helpers = min(3, max(2, t1_threads)) if total >= 4 else 2
         t3_shard_budget = max(1, total // 2) if total >= 2 else 1
-        t2_workers = min(4, max(1, t2_shard_budget))
-        t2_threads = max(1, t2_shard_budget // t2_workers)
+    else:
+        # Tier 1: 2 parallel shards. Give heavy unchunked `Once` binaries (`certs`)
+        # 3..4 threads so they finish quickly in 1 process while scaling concurrent
+        # binary workers from 2..8 across host size without multiplying process RSS.
+        t1_shard_budget = max(1, total // 2) if total >= 2 else 1
+        t1_workers, t1_threads = _tier1_split(t1_shard_budget)
+        t1_helpers = min(3, max(2, t1_threads)) if total >= 4 else 2
+
+        if overlap_t2_t3:
+            # 4 concurrent shards (tier2-0, tier2-1, tier3-0, tier3-1).
+            # Tier 2 long poles (selfhost_emit, cost_pisa, cgen) are single-threaded
+            # tests split into dedicated chunks: give Tier 2 1..3 parallel 1-thread
+            # workers per shard so every long pole starts at t=0, and give all
+            # remaining headroom to Tier 3 solver tracks.
+            if total >= 14:
+                t2_shard_budget = 3
+            elif total >= 6:
+                t2_shard_budget = 2
+            else:
+                t2_shard_budget = 1
+            t2_workers = t2_shard_budget
+            t2_threads = 1
+            t3_total = max(2, total - 2 * t2_shard_budget) if total >= 4 else max(1, total - t2_shard_budget)
+            t3_shard_budget = max(1, t3_total // 2)
+        else:
+            t2_shard_budget = max(1, total // 2) if total >= 2 else 1
+            t3_shard_budget = max(1, total // 2) if total >= 2 else 1
+            t2_workers = min(4, max(1, t2_shard_budget))
+            t2_threads = max(1, t2_shard_budget // t2_workers)
 
     return {
         "total_budget": total,
@@ -195,6 +210,7 @@ def allocate_tiers(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Compute load-aware CI worker budgets.")
     parser.add_argument("--overlap-t2-t3", action="store_true", help="Split budget across overlapped Tier 2 + Tier 3.")
+    parser.add_argument("--overlap-t1-t2", action="store_true", help="Split budget across overlapped Tier 1 + Tier 2.")
     parser.add_argument("--cores", type=int, default=None, help="Override CPU count (for testing).")
     parser.add_argument("--load1", type=float, default=None, help="Override 1-min load average (for testing).")
     parser.add_argument("--avail-mem-mb", type=int, default=None, help="Override available memory in MiB.")
@@ -218,14 +234,20 @@ def main(argv: list[str] | None = None) -> int:
         cores, load1, avail_mem, env_workers, runnable_other=runnable, env_cores=env_cores
     )
     build_jobs = compute_build_jobs(cores, total, avail_mem)
-    alloc = allocate_tiers(total, overlap_t2_t3=args.overlap_t2_t3, build_jobs=build_jobs)
+    alloc = allocate_tiers(
+        total,
+        overlap_t2_t3=args.overlap_t2_t3,
+        build_jobs=build_jobs,
+        overlap_t1_t2=args.overlap_t1_t2,
+    )
 
     load_str = f"{load1:.2f}" if load1 is not None else "n/a"
     run_str = str(runnable) if runnable is not None else "n/a"
     mem_str = str(avail_mem) if avail_mem is not None else "n/a"
     sys.stderr.write(
         f"ci-budget: total={total} build_jobs={build_jobs} ({source}; cores={cores} load1={load_str} "
-        f"runnable={run_str} avail_mb={mem_str} overlap_t2_t3={int(args.overlap_t2_t3)}) "
+        f"runnable={run_str} avail_mb={mem_str} overlap_t2_t3={int(args.overlap_t2_t3)} "
+        f"overlap_t1_t2={int(args.overlap_t1_t2)}) "
         f"t1={alloc['t1_workers']}x{alloc['t1_threads']} "
         f"t2={alloc['t2_workers']}x{alloc['t2_threads']} "
         f"t3_threads={alloc['t3_shard_budget']}\n"

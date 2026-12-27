@@ -8,6 +8,7 @@ mod control_patterns;
 mod corpus;
 mod dash_replace;
 mod ed2027_layout;
+mod ed2028_layout;
 mod edits;
 mod generics_and_traits;
 mod json_edits;

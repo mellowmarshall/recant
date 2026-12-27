@@ -1,0 +1,41 @@
+//! A reversible queue with a separate audit stream.
+edition "2028"; // spatial
+
+/// Capture two words.
+region Source at 2lal { // producer
+  /// Live until the send.
+  sample: u32; // payload
+  tag: u32;;
+
+  /// Transfer both words in order.
+  fn emit() {
+    // Deliver the sample first.
+    send data, sample; // moved
+    send audit, tag;;
+    // End of batch.
+  }
+  // End of island.
+};; // source
+
+region Sink at native {
+  value: u32
+  fn take()
+    needs(Horizon,) // output
+  {
+    recv data, value; // retained
+    commit audit; // emitted
+  }
+}
+region Spare {
+  // λ
+}
+
+/// Direct connection.
+channel data: Stream<u32, 1> from Source to Sink via wire;; // fast
+/// Off-chip audit log.
+channel audit: Stream<u32, 2> from Source to Sink via serdes;
+
+fn main() needs [Horizon] {
+  cant Source::emit();
+  cant Sink::take()
+}

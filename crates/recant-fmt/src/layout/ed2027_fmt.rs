@@ -31,26 +31,25 @@ impl Layout<'_> {
                 self.at[node.end - 1].tight_left = true;
                 self.children(node, depth);
             }
-            Rule::TraitDefinition => {
+            Rule::ChannelDeclaration => {
                 self.line(node.start, depth);
-                let mut has_items = false;
                 for child in &node.kids {
-                    let is_item = matches!(
-                        child.rule,
-                        Rule::TraitConstItem | Rule::TraitMethodItem | Rule::TraitConstFnItem
-                    );
-                    if is_item {
-                        self.line(child.start, depth + 1);
-                        has_items = true;
+                    match child.rule {
+                        Rule::Less => {
+                            self.at[child.start].tight_left = true;
+                            self.at[child.start].prefix = true;
+                        }
+                        Rule::ConstWord => self.channel_capacity(child, depth),
+                        Rule::Greater => {
+                            let prev_ends_gt =
+                                child.start > 0 && self.tokens[child.start - 1].text.ends_with('>');
+                            self.at[child.start].tight_left = !prev_ends_gt;
+                        }
+                        _ => self.visit(child, depth),
                     }
-                    self.visit(child, depth + usize::from(is_item));
-                }
-                if has_items {
-                    self.boundary(node.end - 1, depth);
-                } else {
-                    self.at[node.end - 1].tight_left = true;
                 }
             }
+            Rule::RegionDefinition | Rule::TraitDefinition => self.item_block(node, depth),
             Rule::TraitConstItem
             | Rule::ImplTraitHeader
             | Rule::TypeParameter
@@ -75,7 +74,9 @@ impl Layout<'_> {
                 }
                 self.boundary(node.end - 1, depth);
             }
-            Rule::ConstAssert | Rule::ConstAssertStatement => self.children(node, depth),
+            Rule::ChannelStatement | Rule::ConstAssert | Rule::ConstAssertStatement => {
+                self.children(node, depth);
+            }
             Rule::ModuleHeader => self.modern_header(node),
             Rule::ConstFunction
             | Rule::TraitConstFnItem
@@ -194,7 +195,12 @@ impl Layout<'_> {
                 self.at[node.start].tight_left = true;
             }
             Rule::NeedsClause | Rule::FailsClause => {
-                self.at[node.start + 1].space_left = true;
+                let open = node.start + 1;
+                if self.tokens[open].text == "(" {
+                    self.at[open].tight_left = true;
+                } else {
+                    self.at[open].space_left = true;
+                }
                 self.children(node, depth);
             }
             Rule::ArrayDeclaration | Rule::SliceDeclaration | Rule::TypeAlias => {
@@ -213,6 +219,43 @@ impl Layout<'_> {
             _ => return false,
         }
         true
+    }
+
+    fn channel_capacity(&mut self, node: &Cst, depth: usize) {
+        self.visit(node, depth);
+        for i in node.start + 1..node.end {
+            let prev = &self.tokens[i - 1];
+            let token = &self.tokens[i];
+            if token.text == ">" && prev.text.ends_with('>') && prev.span.end < token.span.start {
+                self.at[i].tight_left = false;
+            }
+        }
+    }
+
+    fn item_block(&mut self, node: &Cst, depth: usize) {
+        self.line(node.start, depth);
+        let mut has_items = false;
+        for child in &node.kids {
+            match child.rule {
+                Rule::Declaration
+                | Rule::Procedure
+                | Rule::TraitConstItem
+                | Rule::TraitMethodItem
+                | Rule::TraitConstFnItem => {
+                    self.line(child.start, depth + 1);
+                    self.visit(child, depth + 1);
+                    has_items = true;
+                }
+                Rule::RightBrace if has_items => self.boundary(child.start, depth),
+                Rule::RightBrace => {
+                    self.at[child.start].tight_left = true;
+                    if node.rule == Rule::RegionDefinition {
+                        self.at[child.start].set_leading(depth + 1);
+                    }
+                }
+                _ => self.visit(child, depth),
+            }
+        }
     }
 
     fn modern_header(&mut self, node: &Cst) {

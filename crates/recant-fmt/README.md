@@ -63,3 +63,11 @@ input. The formatter preserves tokens, comments, and the column-one status of
 `// run:` directives. It uses two spaces per block level, keeps inline structs
 compact, and keeps at most one blank line between paragraphs. Output ends with
 one line feed.
+
+In Edition `"2028"`, each region and channel starts on its own line. Region
+state and functions are indented one level, with another level for statements
+such as `send samples, data[i]`, `recv samples, value`, and `commit output`.
+Empty regions use `{}`. Channel declarations keep the stream type compact,
+as in `channel samples: Stream<u32, N + 1> from A to B via wire`. The formatter
+preserves the chosen effect syntax, spelling it `needs(Horizon)` or
+`needs [Horizon]`.

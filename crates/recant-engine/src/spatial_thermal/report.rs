@@ -10,9 +10,9 @@ use crate::spatial_fabric::{
 use std::fmt::Write;
 
 const LABEL: &str = "[I] UNCALIBRATED";
-const MODEL: &str = "Steady state at 25 °C ambient with 1 mm² islands, 1200 µm pitch, 20 pF rails and 20 mW reference leakage. HybridBond uses two tiers, 32 TSVs and 64 pads per link. Same-tier ONNX edges use timed relays on the opposite die. Other fabrics are planar. WDM includes local ring trim. ONNX activity covers reference tensor and control transfers, excluding parked arithmetic. The four-island MIR streams eight records. FFT uses three timed butterfly stages between host relays, with two words per FIFO at full depth.";
+const MODEL: &str = "Steady state at 25 °C ambient with 1 mm² islands, 1200 µm pitch, 20 pF rails and 20 mW reference leakage. HybridBond uses two tiers, 32 TSVs and 64 pads per link. Same-tier ONNX edges use timed relays on the opposite die. Other fabrics are planar. SerDes uses 4 parallel lanes per link. WDM includes local ring trim. ONNX activity covers reference tensor and control transfers, excluding parked arithmetic. The four-island MIR streams eight records. FFT uses three timed butterfly stages between host relays, with two words per FIFO at full depth.";
 const CHECKS: &str = "All rows matched forward references bit for bit. ONNX outputs matched committed tensor receipts in reversible storage. Inverse execution restored the full initial image. The commit workload refused reversal after eight exports and reversed from its first pre-commit checkpoint.";
-const MEASURES: &str = "Duty uses each island’s active and blocked cycles through its last issue. Rates divide payload bits by the shared makespan. Full reserves one whole burst per FIFO. GALS energy includes compute, transport and conversions. Physical power prices links independently. EDP uses coupled watts times squared elapsed seconds. Ambient headroom is the last passing ambient rise, zero for failed signoff.";
+const MEASURES: &str = "Active and stall duties divide each island’s active and blocked times by the shared forward makespan. Time after halt is idle. Rates divide payload bits by the same makespan. Full reserves one whole burst per FIFO. GALS energy includes compute, transport and conversions. Physical power prices links independently. EDP uses coupled watts times squared elapsed seconds. Ambient headroom is the last passing ambient rise, zero for failed signoff.";
 
 fn unit(fabric: SpatialLinkKind) -> &'static str {
     match fabric {
@@ -234,7 +234,7 @@ pub fn to_markdown(suite: &Suite) -> String {
         let show = |x: Option<f64>| x.map_or_else(|| "—".into(), |v| md(v, 5));
         writeln!(
             out,
-            "| {} | {:?} | {} | {} | {} | {} | {} | {} | {} | {} | {} {} | {} |",
+            "| {} | {:?} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |",
             label(row),
             s.verdict,
             show(m.map(|p| p.peak_temp_c)),
@@ -245,8 +245,10 @@ pub fn to_markdown(suite: &Suite) -> String {
             show(m.map(|p| p.coupled_over_decoupled_ratio)),
             show(m.map(|p| p.min_clock_q)),
             show(m.map(|p| p.clock_q_margin)),
-            show(m.map(|p| p.worst_link_margin)),
-            unit(row.fabric),
+            m.map_or_else(
+                || "—".into(),
+                |p| format!("{} {}", md(p.worst_link_margin, 5), unit(row.fabric))
+            ),
             show(m.map(|p| p.edp_j_s * 1e18))
         )
         .unwrap();
@@ -289,11 +291,16 @@ pub fn to_markdown(suite: &Suite) -> String {
         }
     }
     if let Some(row) = suite.rows.get(suite.probe_index) {
+        let equilibrium = suite.probe.metrics.map_or_else(
+            || "No stable operating point.".into(),
+            |m| format!("Peak junction temperature was {} °C.", md(m.peak_temp_c, 5)),
+        );
         writeln!(
             out,
-            "\n## Overdrive probe\n\n{} on {} with a full FIFO, {} °C ambient and {} W added per island produced **{:?}** with no stable operating point.",
+            "\n## Overdrive probe\n\n{} on {} with FIFO depth {}, {} °C ambient and {} W added per island produced **{:?}**. {equilibrium}",
             cell(row.workload),
             row.fabric.label(),
+            row.depth.key(),
             md(suite.stress.config.ambient_c, 1),
             md(suite.stress.fixed_w, 1),
             suite.probe.verdict

@@ -10,9 +10,9 @@ pub struct Duty {
     pub tier: u8,
     /// Active cycles plus blocked sends and receives on this local clock.
     pub elapsed_cycles: u64,
-    /// Fraction of local edges that issued, including scheduled padding.
+    /// Fraction of the forward makespan spent issuing, including scheduled padding.
     pub active: f64,
-    /// Fraction of local edges blocked by the fabric.
+    /// Fraction of the forward makespan blocked by the fabric.
     pub stalled: f64,
 }
 
@@ -44,8 +44,11 @@ impl Activity {
         self.run.transport_pj + self.run.conversion_pj
     }
 
-    /// Unweighted mean of local active duties.
+    /// Unweighted mean active duty across islands, or zero for an empty set.
     pub fn mean_duty(&self) -> f64 {
+        if self.islands.is_empty() {
+            return 0.0;
+        }
         self.islands.iter().map(|i| i.active).sum::<f64>() / self.islands.len() as f64
     }
 
@@ -55,6 +58,48 @@ impl Activity {
     }
 }
 
+pub(super) fn validate_forward(run: &SpatialRunStats) -> Result<(), &'static str> {
+    if run.direction != Dir::Forward || run.elapsed_ps == 0 || run.internal_burn != 0 {
+        return Err("invalid forward trace");
+    }
+    if !run.islands.iter().any(|i| i.ticks.active_ticks > 0) {
+        return Err("traffic without active islands");
+    }
+    let energies = [
+        run.compute_pj,
+        run.transport_pj,
+        run.conversion_pj,
+        run.total_pj,
+    ];
+    if energies
+        .into_iter()
+        .chain(run.islands.iter().map(|i| i.compute_pj))
+        .chain(
+            run.links
+                .iter()
+                .flat_map(|l| [l.transport_pj, l.conversion_pj, l.traffic.energy_pj]),
+        )
+        .any(|pj| !pj.is_finite() || pj < 0.0)
+    {
+        return Err("invalid GALS energy");
+    }
+    for island in &run.islands {
+        island
+            .spec
+            .clock
+            .validate()
+            .map_err(|_| "invalid island clock")?;
+    }
+    for link in &run.links {
+        if link.traffic.words == 0
+            || !(1..=link.channel.spec.depth()).contains(&link.traffic.max_occupancy)
+        {
+            return Err("invalid channel traffic or occupancy");
+        }
+    }
+    Ok(())
+}
+
 /// Normalize a completed forward run against its declared tiers and payload
 /// widths. Idle islands have zero duty. Reject partial or misaligned ledgers.
 pub fn extract(
@@ -62,10 +107,8 @@ pub fn extract(
     tiers: &[u8],
     widths: &[u16],
 ) -> Result<Activity, &'static str> {
-    if run.direction != Dir::Forward
-        || run.elapsed_ps == 0
-        || run.internal_burn != 0
-        || tiers.len() < 2
+    validate_forward(&run)?;
+    if tiers.len() < 2
         || tiers.len() != run.islands.len()
         || widths.is_empty()
         || widths.len() != run.links.len()
@@ -86,15 +129,25 @@ pub fn extract(
         } else {
             u128::from(elapsed_cycles) * u128::from(clock.period_ps) + u128::from(clock.phase_ps)
         };
-        if clock.validate().is_err() || elapsed != island.elapsed_ps || elapsed > run.elapsed_ps {
+        if elapsed != island.elapsed_ps || elapsed > run.elapsed_ps {
             return Err("inconsistent island elapsed time");
         }
-        let ratio = |cycles: u64| (cycles as f64 / elapsed_cycles.max(1) as f64).clamp(0.0, 1.0);
+        let ratio = |cycles: u64| {
+            (u128::from(cycles) * u128::from(clock.period_ps)) as f64 / run.elapsed_ps as f64
+        };
+        let active = ratio(t.active_ticks);
+        let stalled = ratio(stalls);
+        if !(0.0..=1.0).contains(&active)
+            || !(0.0..=1.0).contains(&stalled)
+            || active + stalled > 1.0 + 1e-12
+        {
+            return Err("invalid island duty");
+        }
         islands.push(Duty {
             tier,
             elapsed_cycles,
-            active: ratio(t.active_ticks),
-            stalled: ratio(stalls),
+            active,
+            stalled,
         });
     }
     let mut channels = Vec::with_capacity(widths.len());
@@ -102,12 +155,10 @@ pub fn extract(
     for (link, &word_bits) in run.links.iter().zip(widths) {
         let ch = link.channel;
         if !(1..=64).contains(&word_bits)
-            || link.traffic.words == 0
             || ch.from.0 >= tiers.len()
             || ch.to.0 >= tiers.len()
             || ch.from.0 == ch.to.0
             || ch.spec.kind() != link.kind
-            || link.traffic.max_occupancy > ch.spec.depth()
         {
             return Err("invalid channel binding or traffic");
         }

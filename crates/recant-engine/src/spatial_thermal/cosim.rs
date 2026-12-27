@@ -1,6 +1,6 @@
 //! [I] UNCALIBRATED spatial floorplan, thermal feedback and signoff.
 
-use super::Activity;
+use super::{Activity, activity::validate_forward};
 use crate::{hetero_bridge::IslandTech, spatial_fabric::SpatialLinkKind};
 use recant_sim::spatial_cosim::{
     ClockArch, IslandNode, LinkKind, SignoffVerdict, SpatialConfig, SpatialLinkChannel,
@@ -39,11 +39,11 @@ impl Default for Floorplan {
 /// independent estimate. The simulator prices traffic once at its measured
 /// payload rate, including endpoint conversion and local MRR heater trim.
 pub fn topology(a: &Activity, floor: Floorplan) -> Result<SpatialSimTopology, &'static str> {
+    validate_forward(&a.run)?;
     if !floor.area_mm2.is_normal()
         || floor.area_mm2 <= 0.0
         || !(3.0 * floor.pitch_um).is_finite()
         || floor.pitch_um < 1000.0 * floor.area_mm2.sqrt()
-        || a.run.elapsed_ps == 0
         || a.run.islands.len() != a.islands.len()
         || a.run.links.len() != a.channels.len()
         || a.channels.is_empty()
@@ -84,7 +84,12 @@ pub fn topology(a: &Activity, floor: Floorplan) -> Result<SpatialSimTopology, &'
         });
         *slot += 1;
     }
+    let mut eo_events = 0u128;
+    let mut oe_events = 0u128;
     for (i, (link, traffic)) in a.run.links.iter().zip(&a.channels).enumerate() {
+        if !(1..=64).contains(&traffic.word_bits) {
+            return Err("invalid payload width");
+        }
         let ch = link.channel;
         let src = t.islands.get(ch.from.0).ok_or("unknown source")?;
         let dst = t.islands.get(ch.to.0).ok_or("unknown destination")?;
@@ -98,6 +103,19 @@ pub fn topology(a: &Activity, floor: Floorplan) -> Result<SpatialSimTopology, &'
             SpatialLinkKind::HybridBond => (LinkKind::HybridBond, physical_lanes),
             SpatialLinkKind::OpticalWdm => (LinkKind::OpticalWdm, physical_lanes),
         };
+        let src_optical = src.arch == ClockArch::OpticalMzi;
+        let dst_optical = dst.arch == ClockArch::OpticalMzi;
+        let (eo, oe) = if kind == LinkKind::OpticalWdm {
+            (!src_optical, !dst_optical)
+        } else {
+            (dst_optical, src_optical)
+        };
+        let words = link.traffic.words;
+        if (link.eo_events, link.oe_events) != (u64::from(eo) * words, u64::from(oe) * words) {
+            return Err("physical conversion count differs from GALS");
+        }
+        eo_events += u128::from(link.eo_events);
+        oe_events += u128::from(link.oe_events);
         let bond = kind == LinkKind::HybridBond;
         let dx = (src.x_um - dst.x_um).abs();
         let dy = (src.y_um - dst.y_um).abs();
@@ -117,6 +135,9 @@ pub fn topology(a: &Activity, floor: Floorplan) -> Result<SpatialSimTopology, &'
             tsvs: if bond { lanes / 2 } else { 0 },
             cu_bumps: if bond { lanes } else { 0 },
         });
+    }
+    if (eo_events, oe_events) != (a.run.eo_events, a.run.oe_events) {
+        return Err("inconsistent GALS conversion totals");
     }
     t.validate()?;
     Ok(t)
@@ -227,13 +248,6 @@ pub fn signoff(a: &Activity, floor: Floorplan) -> Result<Signoff, &'static str> 
         0.0
     };
     let metrics = if let Some(p) = simulation.point {
-        for (budget, link) in p.links.iter().zip(&a.run.links) {
-            if u128::from(budget.conversions) * u128::from(link.traffic.words)
-                != u128::from(link.eo_events) + u128::from(link.oe_events)
-            {
-                return Err("physical conversion count differs from GALS");
-            }
-        }
         let min_clock_q = p
             .islands
             .iter()

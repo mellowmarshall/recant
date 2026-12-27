@@ -50,7 +50,7 @@ static void execute(Region *r) {
         pop(&channels[b], NULL, 0);
         break;
     default:
-        execute_local(r, op);
+        if (!execute_local(r, op)) fail("expected a local operation");
     }
 }
 

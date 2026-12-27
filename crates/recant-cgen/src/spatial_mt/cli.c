@@ -1,7 +1,7 @@
 
 static void allocate(void) {
-    if (!atomic_is_lock_free(&inactive) || !atomic_is_lock_free(&wakeups) ||
-        !atomic_is_lock_free(&abort_flag) || !atomic_is_lock_free(&started)) fail("lock-free atomics required");
+    if (!atomic_is_lock_free(&cli.inactive) || !atomic_is_lock_free(&cli.wakeups) ||
+        !atomic_is_lock_free(&cli.abort_flag) || !atomic_is_lock_free(&cli.started)) fail("lock-free atomics required");
     for (size_t i = 0; i < region_count; ++i) {
         Region *r = &regions[i];
         if (!atomic_is_lock_free(&r->parked_pc)) fail("lock-free actor positions required");
@@ -38,7 +38,7 @@ static void report(int json, uint32_t repeat) {
     for (size_t i = 0; i < region_count; ++i) {
         const Region *r = &regions[i];
         if (json && i) putchar(',');
-        report_region(json, r, r->launches[inverse]);
+        report_region(json, r, r->launches[cli.inverse]);
     }
     if (json) fputs("],\"channels\":[", stdout);
     for (size_t i = 0; i < channel_count; ++i) {
@@ -59,7 +59,7 @@ static void report(int json, uint32_t repeat) {
                   ",\"total_transfers\":%" PRIu64 ",\"backpressure_spins\":%" PRIu64 ",\"cost\":"
                 : "steps %zu transfers %zu repeat %" PRIu32
                   " total transfers %" PRIu64 " backpressure spins %" PRIu64 "\n",
-           step_count, transfers, repeat, (uint64_t)transfers * repeat, spins[inverse]);
+           step_count, transfers, repeat, (uint64_t)transfers * repeat, cli.spins[cli.inverse]);
     strings(json ? cost_json : cost_text);
     if (json) putchar('}');
 }

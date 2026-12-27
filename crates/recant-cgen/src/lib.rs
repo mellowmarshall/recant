@@ -15,6 +15,7 @@ mod scratch;
 mod select;
 mod shape;
 pub mod spatial;
+pub mod spatial_abi;
 pub mod spatial_mt;
 mod stmt;
 mod undo;

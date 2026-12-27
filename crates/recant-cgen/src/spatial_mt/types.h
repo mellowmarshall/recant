@@ -25,6 +25,8 @@ typedef struct {
     uint32_t *regs, *initial;
     int seeded;
     pthread_t thread;
+    struct Context *ctx;
+    atomic_int done;
     uint64_t spins, launches[2];
 } Region;
 
@@ -37,3 +39,12 @@ typedef struct {
     size_t transfers, limit, committed, receipt_limit;
     atomic_size_t produced, consumed;
 } Channel;
+
+typedef struct Context {
+    Region *actors;
+    Channel *rings;
+    atomic_int abort_flag, started;
+    atomic_size_t inactive, wakeups;
+    int inverse;
+    uint64_t spins[2];
+} Context;

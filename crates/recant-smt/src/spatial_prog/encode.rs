@@ -1,6 +1,6 @@
 #![doc = "Symbolic execution of a checked static firing order."]
 
-use super::{SchedulePolicy, ring::Ring, schedule};
+use super::{SchedulePolicy, ring::Ring, schedule::schedule_marked};
 use crate::smtlib::{MAX_QUERY_BYTES, Script, Sort, and, app, eq, lit};
 use crate::spatial_l13_fifo::{bv_add, bv_xor};
 use recant_mir::spatial::{ChannelId, ChannelOp, RegionId, SpatialError, SpatialProgram};
@@ -38,7 +38,17 @@ pub(super) fn input_name(region: RegionId, index: usize) -> String {
 /// Validate before declaring any input. Each arithmetic result has a fresh
 /// definition to bound script growth even when registers are read repeatedly.
 pub fn encode(program: &SpatialProgram, policy: SchedulePolicy) -> Result<Encoding, String> {
-    let order = schedule(program, policy).map_err(|e| e.to_string())?;
+    Ok(encode_marked(program, policy, &BTreeMap::new())?.0)
+}
+
+pub(crate) type Tokens = BTreeMap<ChannelId, Vec<String>>;
+
+pub(crate) fn encode_marked(
+    program: &SpatialProgram,
+    policy: SchedulePolicy,
+    occupied: &BTreeMap<ChannelId, usize>,
+) -> Result<(Encoding, Tokens), String> {
+    let order = schedule_marked(program, policy, occupied).map_err(|e| e.to_string())?;
     let mut script = Script::new();
     let mut inputs = Registers::new();
     for r in &program.topology.regions {
@@ -53,12 +63,28 @@ pub fn encode(program: &SpatialProgram, policy: SchedulePolicy) -> Result<Encodi
         inputs.insert(r.id, words);
     }
     let mut output = Trace::new(program, &inputs);
+    let mut tokens = Tokens::new();
+    let mut guards = Vec::new();
+    for (&id, &len) in occupied {
+        let ring = output.channels.get_mut(&id).ok_or("unknown FIFO")?;
+        for index in 0..len {
+            let word = script.declare(&format!("fifo_init_{}_{index}", id.0), Sort::Bv(32));
+            check_size(&script)?;
+            ring.push(false, word.clone(), &mut guards)
+                .map_err(|e| e.to_string())?;
+            tokens.entry(id).or_default().push(word);
+        }
+    }
     output.run(&mut script, program, policy, order)?;
-    Ok(Encoding {
-        script,
-        inputs,
-        output,
-    })
+    output.guards.extend(guards);
+    Ok((
+        Encoding {
+            script,
+            inputs,
+            output,
+        },
+        tokens,
+    ))
 }
 
 fn check_size(script: &Script) -> Result<(), String> {

@@ -1,6 +1,6 @@
 #![doc = "Live spatial PISA-T translation validation and emulator replays."]
 
-#[path = "../examples/spatial_pisa_certs/suite.rs"]
+#[path = "../../examples/spatial_pisa_certs/suite.rs"]
 mod suite;
 
 use recant_backend::spatial::{

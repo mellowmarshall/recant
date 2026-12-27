@@ -22,3 +22,4 @@ mod rewrite_frame;
 mod rules;
 mod sched;
 mod sched_live;
+mod spatial_pisa;

@@ -15,6 +15,7 @@
 
 mod certs;
 mod encode;
+pub mod format;
 mod mutants;
 mod replay;
 mod rings;

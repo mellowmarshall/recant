@@ -64,7 +64,7 @@ fn region_rename_includes_qualified_state_updates() {
 fn check_shared_name(client: &mut Client, uri: &str, text: &str, name: &str) {
     let decl = text.find(&format!("region {name}")).unwrap() + "region ".len();
     let endpoint = text.find(&format!("from {name}")).unwrap() + "from ".len();
-    let call = text.find(&format!("{name}::emit")).unwrap();
+    let call = text.find(&format!("{name}::emit()")).unwrap();
     let location = |start| {
         object([
             ("uri", string(uri)),
@@ -130,6 +130,94 @@ fn region_members_take_precedence_over_same_named_types() {
         check_shared_name(&mut client, URI, &text, "Left");
         client.close();
     }
+}
+
+fn shared_flow(declaration: &str, local: &str) -> String {
+    FLOW.replace("Emitter", "Left")
+        .replace("region Left", &format!("{declaration}\nregion Left"))
+        .replace(
+            "cant Left::emit()",
+            &format!("{local}\n    cant Left::emit()"),
+        )
+}
+
+fn check_type_rename(client: &mut Client, text: &str, name: &str, expected: &str) {
+    let output = renamed(client, text, text.find("Left").unwrap(), name);
+    assert_eq!(output, expected);
+    client.did_change(URI, 2, &output);
+    let diagnostics = client.published(URI, Some(2));
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}
+
+#[test]
+fn impl_method_qualifier_belongs_to_the_struct() {
+    let declaration = "struct Left { x: u32 }\nimpl Left { fn bump(&mut self) { self.x += 1 } }";
+    let local =
+        "local s: Left = Left { x: 0 } { cant Left::bump(&mut s) } delocal s = Left { x: 1 }";
+    let text = shared_flow(declaration, local);
+    let mut client = started();
+    assert_clean(&mut client, URI, &text);
+    let call = text.find("Left::bump").unwrap();
+    let decl = text.find("Left").unwrap();
+    let def = client.result("textDocument/definition", at(URI, &text, call));
+    assert_eq!(field(&def, "uri").str(), Some(URI));
+    assert_eq!(field(&def, "range"), &range_between(&text, decl, decl + 4));
+    check_shared_name(&mut client, URI, &text, "Left");
+    let expected = shared_flow(
+        &declaration.replace("Left", "Boxed"),
+        &local.replace("Left", "Boxed"),
+    );
+    check_type_rename(&mut client, &text, "Boxed", &expected);
+    client.close();
+}
+
+const ENUM: &str = "enum Left { emit, B }";
+const VARIANTS: &str = "local e: Left = Left::emit { skip } delocal e = Left::emit";
+
+fn check_variants(client: &mut Client, uri: &str, text: &str, target: &str, source: &str) {
+    let decl = source.find("Left { emit").unwrap();
+    let variant = source.find("emit, B").unwrap();
+    let local = text.find(VARIANTS).unwrap();
+    for offset in occurrences(VARIANTS, "Left::emit") {
+        let site = local + offset;
+        for (usage, definition) in [(site, decl), (site + "Left::".len(), variant)] {
+            let def = client.result("textDocument/definition", at(uri, text, usage));
+            assert_eq!(field(&def, "uri").str(), Some(target));
+            assert_eq!(
+                field(&def, "range"),
+                &range_between(source, definition, definition + 4)
+            );
+        }
+    }
+}
+
+#[test]
+fn unaliased_enum_import_blocks_region_rename() {
+    let dir = TempDir::new("spatial", "enum");
+    let source = format!("edition \"2028\"\npub {ENUM}\n");
+    let (_, lib) = dir.write("lib.rc", &source);
+    let text = shared_flow("import \"lib.rc\"", VARIANTS);
+    let (_, uri) = dir.write("main.rc", &text);
+    let mut client = started();
+    assert_clean(&mut client, &uri, &text);
+    check_shared_name(&mut client, &uri, &text, "Left");
+    check_variants(&mut client, &uri, &text, &lib, &source);
+    client.close();
+}
+
+#[test]
+fn enum_rename_includes_bare_variants_and_preserves_region_calls() {
+    let text = shared_flow(ENUM, VARIANTS);
+    let mut client = started();
+    assert_clean(&mut client, URI, &text);
+    check_variants(&mut client, URI, &text, URI, &text);
+    check_shared_name(&mut client, URI, &text, "Left");
+    let expected = shared_flow(
+        &ENUM.replace("Left", "Kind"),
+        &VARIANTS.replace("Left", "Kind"),
+    );
+    check_type_rename(&mut client, &text, "Kind", &expected);
+    client.close();
 }
 
 fn generic_run() -> String {

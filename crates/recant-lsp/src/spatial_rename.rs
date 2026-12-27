@@ -8,12 +8,19 @@ fn shared_qualifier(doc: &Analysis, name: &str) -> bool {
         .imports
         .iter()
         .any(|import| import.alias.as_deref() == Some(name))
-        || doc.index.by_name(0, name).iter().any(|&index| {
-            matches!(
-                doc.indexes[0][index].class,
-                Class::Struct | Class::Enum | Class::Trait | Class::TypeAlias | Class::TypeParam
-            )
-        })
+        || doc
+            .index
+            .by_name(0, name)
+            .iter()
+            .any(|&index| doc.indexes[0][index].class == Class::TypeParam)
+        || doc
+            .named_matching(0, 0, name, |symbol| {
+                matches!(
+                    symbol.class,
+                    Class::Struct | Class::Enum | Class::Trait | Class::TypeAlias
+                )
+            })
+            .is_some()
 }
 
 pub(crate) fn unambiguous(doc: &Analysis, symbol: &Symbol) -> bool {

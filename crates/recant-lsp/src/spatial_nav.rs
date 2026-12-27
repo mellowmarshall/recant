@@ -1,4 +1,5 @@
 use crate::analysis::{Analysis, Resolved};
+use crate::spatial_symbols::{member_call, region_member};
 use crate::symbols::{self, Class, Symbol};
 use recant_ast::span::Span;
 use recant_syntax::lexer::{Kind, Token};
@@ -10,11 +11,7 @@ fn qualifier(doc: &Analysis, index: usize, region: &Symbol) -> bool {
     };
     separator.text == "::"
         && member.kind == Kind::Identifier
-        && (rest
-            .first()
-            .is_some_and(|next| matches!(next.text.as_str(), "(" | "<"))
-            || matches!(rest, [sep, open, ..] if sep.text == "::" && open.text == "<")
-            || crate::spatial_symbols::region_member(doc, 0, region, &member.text).is_some())
+        && (member_call(rest) || region_member(doc, 0, region, &member.text, rest).is_some())
 }
 
 pub(crate) fn target(doc: &Analysis, offset: usize) -> Option<(&Token, Resolved<'_>)> {

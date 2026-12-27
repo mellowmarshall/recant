@@ -1,4 +1,5 @@
 use crate::analysis::{Analysis, Resolved};
+use crate::spatial_symbols::region_member;
 use crate::symbols::Class;
 
 impl Analysis {
@@ -83,10 +84,11 @@ impl Analysis {
                 {
                     return Some(export);
                 }
-                if recant_syntax::edition::is_spatial(&self.graph.files[file].tokens)
+                let tokens = &self.graph.files[file].tokens;
+                let rest = &tokens[end + 1..];
+                if recant_syntax::edition::is_spatial(tokens)
                     && let Some(region) = self.named(file, offset, first, Some(Class::Region))
-                    && let Some(member) =
-                        crate::spatial_symbols::region_member(self, file, region.symbol, second)
+                    && let Some(member) = region_member(self, file, region.symbol, second, rest)
                 {
                     return Some(member);
                 }

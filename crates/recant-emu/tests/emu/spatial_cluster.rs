@@ -1,4 +1,6 @@
 mod contracts;
+mod debug;
+mod debug_reports;
 #[path = "../../examples/spatial_cluster/networks.rs"]
 mod networks;
 mod reports;

@@ -10,6 +10,7 @@ mod report;
 mod topology;
 
 pub use channel::ChannelState;
+pub(crate) use exec::Scheduler;
 pub use exec::{ClusterState, SchedulePolicy, SpatialCluster, exec_backward, exec_forward};
 pub use profile::{ClusterProfile, IslandProfile, LinkProfile};
 pub use topology::{ClusterError, validate_cluster};
@@ -55,7 +56,7 @@ impl ProfileArch {
         }
     }
 
-    /// [I] UNCALIBRATED per-opcode model used by the stack profiler.
+    /// `[I]` UNCALIBRATED per-opcode model used by the stack profiler.
     pub const fn model(self) -> ArchKind {
         match self {
             Self::Pisa => ArchKind::PisaT,
@@ -128,7 +129,7 @@ pub enum IslandAction {
 }
 
 impl IslandAction {
-    fn channel(self) -> Option<ChannelId> {
+    pub(crate) fn channel(self) -> Option<ChannelId> {
         match self {
             Self::Send { channel, .. } | Self::Recv { channel, .. } | Self::Commit { channel } => {
                 Some(channel)

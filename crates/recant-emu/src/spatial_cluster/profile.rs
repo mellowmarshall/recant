@@ -8,7 +8,7 @@ use crate::profile_stack::StackPath;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-/// [I] UNCALIBRATED relative work and logical time for one clock domain.
+/// `[I]` UNCALIBRATED relative work and logical time for one clock domain.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IslandProfile {
     /// Island label.
@@ -41,7 +41,7 @@ impl IslandProfile {
     }
 }
 
-/// [I] UNCALIBRATED relative work on both ends of one channel.
+/// `[I]` UNCALIBRATED relative work on both ends of one channel.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinkProfile {
     /// Channel declaration, including endpoints and width.
@@ -77,7 +77,7 @@ pub struct ClusterProfile {
     pub(super) leaves: BTreeMap<StackPath, Frame>,
 }
 
-/// [I] UNCALIBRATED relative units per endpoint. Scale the MIR spatial link
+/// `[I]` UNCALIBRATED relative units per endpoint. Scale the MIR spatial link
 /// ratios to one unit for a 32-bit hybrid bond. SerDes includes its electrical
 /// transceiver. Each change of optical domain adds a separate conversion.
 fn endpoint_cost(ch: &ClusterChannelSpec, arch: ProfileArch) -> (u128, u128) {
@@ -251,7 +251,7 @@ impl ClusterProfile {
         self.islands.values().map(|i| i.steps).sum()
     }
 
-    /// [I] UNCALIBRATED relative units across all leaves.
+    /// `[I]` UNCALIBRATED relative units across all leaves.
     pub fn total_cost(&self) -> u128 {
         self.leaves.values().map(|frame| frame.cost).sum()
     }

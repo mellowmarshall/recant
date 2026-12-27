@@ -36,6 +36,11 @@ impl ChannelState {
         })
     }
 
+    /// Index of the next write, including the full-ring case.
+    pub fn tail(&self) -> usize {
+        (self.head + self.len) % self.slots.len()
+    }
+
     /// Payload in receive order, including any zero words.
     pub fn words(&self) -> impl Iterator<Item = u32> + '_ {
         self.slots[self.head..]
@@ -45,7 +50,7 @@ impl ChannelState {
             .copied()
     }
 
-    pub(super) fn ready(&self, op: IslandAction, backward: bool) -> bool {
+    pub(crate) fn ready(&self, op: IslandAction, backward: bool) -> bool {
         let push = matches!(op, IslandAction::Send { .. }) != backward;
         if push {
             self.len < self.slots.len()
@@ -57,7 +62,7 @@ impl ChannelState {
     /// Reverse the direction of each move while keeping its original ring end.
     /// The scheduler has established data/credit availability. Return the slot
     /// index for clock synchronization with the next user of that slot.
-    pub(super) fn transfer(
+    pub(crate) fn transfer(
         &mut self,
         ch: &ClusterChannelSpec,
         owner: IslandId,
@@ -69,7 +74,7 @@ impl ChannelState {
         use IslandAction::*;
         debug_assert!(self.ready(op, backward));
         let n = self.slots.len();
-        let tail = (self.head + self.len) % n;
+        let tail = self.tail();
         let (slot, push, reg) = match (op, backward) {
             (Send { reg, .. }, false) => (tail, true, Some(reg)),
             (Send { reg, .. }, true) => ((tail + n - 1) % n, false, Some(reg)),

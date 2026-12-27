@@ -53,6 +53,14 @@ pub fn schedule(
     program: &SpatialProgram,
     policy: SchedulePolicy,
 ) -> Result<Vec<(RegionId, ChannelOp)>, SpatialError> {
+    schedule_marked(program, policy, &BTreeMap::new())
+}
+
+pub(super) fn schedule_marked(
+    program: &SpatialProgram,
+    policy: SchedulePolicy,
+    occupied: &BTreeMap<ChannelId, usize>,
+) -> Result<Vec<(RegionId, ChannelOp)>, SpatialError> {
     wf::check(program)?;
     let mut traces: Vec<_> = program.regions.iter().collect();
     if policy == SchedulePolicy::ReverseRoundRobin {
@@ -64,6 +72,15 @@ pub fn schedule(
         .iter()
         .map(|ch| (ch.id, (0usize, ch.capacity)))
         .collect();
+    for (&id, &len) in occupied {
+        let (count, capacity) = channels
+            .get_mut(&id)
+            .ok_or(SpatialError::UnknownChannel(id))?;
+        if len > *capacity {
+            return Err(SpatialError::CapacityExceeded(id));
+        }
+        *count = len;
+    }
     let mut ready = BTreeSet::new();
     let mut blocked = BTreeMap::new();
     let mut pending: Vec<_> = (0..traces.len()).collect();

@@ -192,7 +192,7 @@ fn left_normal(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
 
 const MAX_JOG_UM: f64 = 1.5;
 
-fn offset_polyline(points: &[(f64, f64)], offset_um: f64) -> Vec<(f64, f64)> {
+pub(crate) fn offset_polyline(points: &[(f64, f64)], offset_um: f64) -> Vec<(f64, f64)> {
     let mut shifted = Vec::with_capacity(points.len());
     for (i, &(x, y)) in points.iter().enumerate() {
         let (nx, ny) = if i == 0 {

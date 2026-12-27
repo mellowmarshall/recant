@@ -73,6 +73,7 @@ pub mod slice_report;
 pub mod slice_stage;
 mod spatial_board;
 pub mod spatial_links;
+pub mod spatial_tapeout;
 pub mod stage_cell;
 pub mod tapcell;
 pub mod template;

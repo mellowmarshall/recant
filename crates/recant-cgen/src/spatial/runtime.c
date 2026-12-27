@@ -1,24 +1,8 @@
 
 typedef enum { ROUND, PRODUCER, CONSUMER, CLOCK, REVERSE, HIGHEST } Policy;
 
-static void fail(const char *reason) {
-    fprintf(stderr, "spatial: %s\n", reason);
-    exit(EXIT_FAILURE);
-}
-
-static uint32_t *storage(size_t count) {
-    if (count > SIZE_MAX / sizeof(uint32_t)) fail("storage size overflow");
-    uint32_t *data = calloc(count ? count : 1, sizeof(uint32_t));
-    if (!data) fail("storage allocation failed");
-    return data;
-}
-
 static size_t prev_slot(size_t pos, size_t cap) {
     return pos ? pos - 1 : cap - 1;
-}
-
-static size_t next_slot(size_t pos, size_t cap) {
-    return (pos + 1) % cap;
 }
 
 static void push(Channel *ch, uint32_t *src, int front) {
@@ -65,23 +49,8 @@ static void execute(Region *r) {
     case COMMIT:
         pop(&channels[b], NULL, 0);
         break;
-    case ADD:
-        *reg = (uint32_t)((uint64_t)*reg + op->imm);
-        break;
-    case XOR:
-        *reg ^= r->regs[b];
-        break;
-    case SWAP: {
-        uint32_t tmp = *reg;
-        *reg = r->regs[b];
-        r->regs[b] = tmp;
-        break;
-    }
-    case ROTL: {
-        unsigned n = op->imm % 32;
-        if (n) *reg = (uint32_t)(((uint64_t)*reg << n) | (*reg >> (32 - n)));
-        break;
-    }
+    default:
+        execute_local(r, op);
     }
 }
 
@@ -171,4 +140,9 @@ static void run(Policy policy, int backward) {
         for (size_t j = 0; j < ch->cap; ++j)
             if (ch->buf[j]) fail("non-zero empty FIFO slot");
     }
+}
+
+static void seed_word(Channel *ch, uint32_t word) {
+    push(ch, &word, 0);
+    ch->initial_len = ch->len;
 }

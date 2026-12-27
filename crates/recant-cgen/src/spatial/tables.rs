@@ -63,6 +63,7 @@ pub(super) fn write(
     out: &mut String,
     p: &SpatialProgram,
     costs: &CostReport,
+    runtime: super::Runtime,
 ) -> Result<(), SpatialError> {
     let mut channels: Vec<_> = p.topology.channels.iter().collect();
     channels.sort_by_key(|ch| ch.id);
@@ -74,15 +75,21 @@ pub(super) fn write(
     let regions: BTreeMap<_, _> = p.topology.regions.iter().map(|r| (r.id, r)).collect();
     let ops = p.regions.iter().flat_map(|r| &r.ops);
     let steps = ops.clone().count();
-    let commits = ops
-        .filter(|op| matches!(op, ChannelOp::Commit { .. }))
-        .count();
+    let mut receipts = BTreeMap::new();
+    for op in ops {
+        if let ChannelOp::Commit { channel } = op {
+            *receipts.entry(*channel).or_insert(0usize) += 1;
+        }
+    }
+    let commits: usize = receipts.values().sum();
     let _ = writeln!(
         out,
         "static const size_t step_count = {steps}u, commit_limit = {commits}u;"
     );
-    let _ = writeln!(out, "static Receipt receipts[{}];", commits.max(1));
-    let _ = writeln!(out, "static uint32_t schedule[{}];", steps.max(1));
+    if matches!(runtime, super::Runtime::Scheduled) {
+        let _ = writeln!(out, "static Receipt receipts[{}];", commits.max(1));
+        let _ = writeln!(out, "static uint32_t schedule[{}];", steps.max(1));
+    }
 
     for (i, body) in p.regions.iter().enumerate() {
         strings(
@@ -126,9 +133,13 @@ pub(super) fn write(
     }
     out.push_str("static Channel channels[] = {\n");
     for (i, (ch, cost)) in channels.iter().zip(&costs.links).enumerate() {
+        let limit = match (&runtime, receipts.get(&ch.id)) {
+            (super::Runtime::Threaded, Some(n)) => format!(", .receipt_limit = {n}u"),
+            _ => String::new(),
+        };
         let _ = writeln!(
             out,
-            "    {{ .id = {}u, .src = {}u, .dst = {}u, .name = rc_ch{i}_name,\n      .cap = {}u, .word_bits = {}u, .limit = {}u }},",
+            "    {{ .id = {}u, .src = {}u, .dst = {}u, .name = rc_ch{i}_name,\n      .cap = {}u, .word_bits = {}u, .limit = {}u{limit} }},",
             ch.id.0, ch.src.0, ch.dst.0, ch.capacity, ch.word_bits, cost.words
         );
     }

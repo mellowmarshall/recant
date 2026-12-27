@@ -86,6 +86,8 @@ pub mod prices;
 pub mod report;
 pub mod report_energy;
 pub mod sched;
+/// Unified 4-link physical spatial channel fabric and commit-horizon tracking.
+pub mod spatial_fabric;
 pub mod stages;
 pub mod tank_trace;
 pub mod timing;

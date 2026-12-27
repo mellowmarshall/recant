@@ -73,6 +73,7 @@ pub mod pvt_yield;
 pub mod scenario;
 mod scenario_params;
 pub mod scenario_report;
+pub mod spatial_pvt;
 pub mod spatial_reliability;
 pub mod spatial_thermal_yield;
 pub mod spatial_yield;

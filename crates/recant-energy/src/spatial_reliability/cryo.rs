@@ -47,16 +47,17 @@ impl Regime {
 /// retuning overhead, carrier freeze-out and low-temperature slope saturation.
 pub fn regime(temperature_k: f64) -> Result<Regime, String> {
     positive(temperature_k, "ambient temperature")?;
-    let r = 0.05 + 0.95 * temperature_k / STAGE2_ANCHOR_TEMP_K;
+    let r = copper_ratio(temperature_k);
     let tank_q = STAGE2_ANCHOR_TANK_Q / r;
     if tank_q <= 0.5 {
         return Err("overdamped LC tank".into());
     }
-    let slope = |k| N_ID * std::f64::consts::LN_10 * K_EV * k;
     let slope_v_dec = positive(slope(temperature_k), "subthreshold swing")?;
-    let exponent = VTH_V * (slope(STAGE2_ANCHOR_TEMP_K).recip() - slope_v_dec.recip());
     let mut rail = Calibration::asap7();
-    rail.leakage_w = positive(rail.leakage_w * 10.0_f64.powf(exponent), "rail leakage")?;
+    rail.leakage_w = positive(
+        rail.leakage_w * leakage_ratio(temperature_k),
+        "rail leakage",
+    )?;
     rail.resistance_ohm = TG_R_ON_MIN_OHM + r * (rail.resistance_ohm - TG_R_ON_MIN_OHM);
     let cap = WORD_BITS as f64 * rail.capacitance_f;
     let cmos_j = cap * rail.vdd_v.powi(2) / K_C_TOTAL_LOW;
@@ -86,4 +87,17 @@ pub fn regime(temperature_k: f64) -> Result<Regime, String> {
         min_energy_j: positive(energy, "minimum energy")?,
         cmos_j,
     })
+}
+
+pub(crate) fn copper_ratio(temperature_k: f64) -> f64 {
+    0.05 + 0.95 * temperature_k / STAGE2_ANCHOR_TEMP_K
+}
+
+fn slope(k: f64) -> f64 {
+    N_ID * std::f64::consts::LN_10 * K_EV * k
+}
+
+pub(crate) fn leakage_ratio(temperature_k: f64) -> f64 {
+    let exponent = VTH_V * (slope(STAGE2_ANCHOR_TEMP_K).recip() - slope(temperature_k).recip());
+    10.0_f64.powf(exponent)
 }

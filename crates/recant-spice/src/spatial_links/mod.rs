@@ -8,7 +8,7 @@ mod report;
 use std::fmt;
 
 use crate::ngspice;
-use crate::schedule_signoff::runner::{SIGNOFF_RUN_BYTES, SIGNOFF_WALL_LIMIT, SpiceTools};
+use crate::schedule_signoff::runner::{SIGNOFF_WALL_LIMIT, SpiceTools};
 
 pub use crate::schedule_signoff::ANALYTICAL_PROVENANCE;
 pub use deck::build_deck;
@@ -71,12 +71,14 @@ fn tools() -> Result<SpiceTools, LinkSignoffError> {
         .map_err(|e| LinkSignoffError::Simulation(e.to_string()))
 }
 
+const SPATIAL_LINKS_RUN_BYTES: u64 = 128 << 20;
+
 fn simulate(
     spec: &LinkSpec,
     deck: &str,
     tools: &SpiceTools,
 ) -> Result<LinkTransientMetrics, LinkSignoffError> {
-    let log = ngspice::sized(SIGNOFF_RUN_BYTES, || {
+    let log = ngspice::sized(SPATIAL_LINKS_RUN_BYTES, || {
         ngspice::with_wall_limit(SIGNOFF_WALL_LIMIT, || {
             ngspice::run(&tools.ngspice, &tools.lib_dir, deck)
         })

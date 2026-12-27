@@ -433,6 +433,7 @@ fn live_four_fabrics() {
     let expected = 2.0 * s.vdd_v * s.termination_ohm
         / (s.termination_ohm + 2.0 * (s.driver_ohm + s.length_mm * s.r_ohm_per_mm));
     assert!((suite["serdes"].transient.unwrap().swing_v / expected - 1.0).abs() < 0.02);
+    recant_spice::ngspice::assert_budget_kept();
 }
 
 #[cfg(feature = "opt-in")]
@@ -451,6 +452,7 @@ fn live_geometry_and_loss_response() {
             _ => assert!(b.swing_v < a.swing_v),
         }
     }
+    recant_spice::ngspice::assert_budget_kept();
 }
 
 #[cfg(feature = "opt-in")]
@@ -469,4 +471,5 @@ fn live_termination_and_attenuation_can_exceed_limits() {
     assert!(w.transient.unwrap().swing_v < 0.1 * w.spec.vdd_v);
     assert_eq!(s.verdict(), LinkSignoffVerdict::Fail);
     assert_eq!(w.verdict(), LinkSignoffVerdict::Fail);
+    recant_spice::ngspice::assert_budget_kept();
 }

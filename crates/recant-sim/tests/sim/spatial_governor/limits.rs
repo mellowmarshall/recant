@@ -192,4 +192,14 @@ fn unrepresentable_scales_and_scheduled_work_are_rejected() {
     c.island_duty.fill(DutySchedule::Constant(0.0));
     c.link_duty.fill(DutySchedule::Constant(0.0));
     assert_eq!(solve(&t, &c, &p).unwrap().delivered_work_fraction, 0.0);
+
+    let (wt, mut wc) = photonic_wdm_burst();
+    wc.t0_c = vec![55.0, 25.0, 25.0];
+    let wp = GovernorPolicy {
+        ramp_down: 1.0,
+        wdm_park_c: 80.0,
+        min_credit_scale: 1e-11,
+        ..Default::default()
+    };
+    assert!(solve(&wt, &wc, &wp).is_err());
 }

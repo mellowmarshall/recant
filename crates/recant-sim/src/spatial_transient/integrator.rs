@@ -90,6 +90,9 @@ impl<'a> System<'a> {
             if self.drive.parked[k] {
                 link.words_per_sec = 0.0;
             }
+            if link.words_per_sec > 0.0 && link.kind == LinkKind::OpticalWdm {
+                wdm_config(link).validate()?;
+            }
         }
         Ok(())
     }

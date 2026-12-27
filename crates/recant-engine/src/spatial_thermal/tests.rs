@@ -5,13 +5,13 @@ use crate::spatial_fabric::{
     SpatialLinkKind::{self, *},
     SpatialLinkSpec, SpatialRunStats,
 };
+use recant_meter::Once;
 use recant_sim::spatial_cosim::{ClockArch, solve};
-use std::sync::OnceLock;
 
 mod solver;
 
 fn suite() -> &'static Suite {
-    static SUITE: OnceLock<Suite> = OnceLock::new();
+    static SUITE: Once<Suite> = Once::new();
     SUITE.get_or_init(|| run_suite().unwrap())
 }
 

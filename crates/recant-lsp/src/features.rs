@@ -101,8 +101,7 @@ pub(crate) fn hover(doc: &Analysis, offset: usize) -> Json {
                 .tokens
                 .get(1)
                 .is_some_and(|next| next.kind == Kind::String)))
-        && crate::keyword_docs::keywords(recant_syntax::edition::is_modern(&root.tokens))
-            .any(|keyword| keyword == token.text)
+        && crate::keyword_docs::keywords(&root.tokens).any(|keyword| keyword == token.text)
     {
         notes.push(format!(
             "**{}**\n\n{}",
@@ -400,8 +399,8 @@ pub(crate) fn completion(doc: &Analysis, offset: usize) -> Json {
                         });
                     items.push(completion_item("Self", 22, &owner.name, comment.as_deref()));
                 }
-                for keyword in
-                    crate::keyword_docs::keywords(modern).filter(|word| word.starts_with(prefix))
+                for keyword in crate::keyword_docs::keywords(&root.tokens)
+                    .filter(|word| word.starts_with(prefix))
                 {
                     if seen.insert(keyword.into()) {
                         let kind = if symbols::scalar(keyword) { 25 } else { 14 };

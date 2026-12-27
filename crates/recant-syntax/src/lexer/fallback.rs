@@ -9,6 +9,7 @@ use super::{Kind, Lexed, Next, Token, is_contextual, run_on, value};
 struct Chars<'a> {
     chars: &'a [char],
     modern: bool,
+    spatial: bool,
     source: &'a str,
     offsets: &'a [usize],
 }
@@ -49,7 +50,10 @@ impl Stream for Chars<'_> {
             Special::LineFeed => c == '\n',
             Special::CarriageReturn => c == '\r',
             Special::AnyExceptLineEnd => c != '\n' && c != '\r',
-            Special::Keyword | Special::LineBoundary | Special::ModernEdition => false,
+            Special::Keyword
+            | Special::LineBoundary
+            | Special::ModernEdition
+            | Special::SpatialEdition => false,
         };
         hit.then_some(i + 1)
     }
@@ -59,6 +63,7 @@ impl Stream for Chars<'_> {
         !is_contextual(text)
             && !self.is_method(i, text)
             && (self.modern || !crate::edition::modern_only(text))
+            && (self.spatial || !crate::edition::spatial_only(text))
             && TERMINALS.contains(&text)
     }
 }
@@ -98,6 +103,7 @@ pub(super) fn match_quoted_rule(src: &str, start: usize, end: usize, byte_string
     let input = Chars {
         chars: &chars,
         modern: false,
+        spatial: false,
         source: slice,
         offsets: &offsets,
     };
@@ -145,6 +151,7 @@ impl RefLexer<'_> {
             .iter()
             .filter(|t| t.starts_with(chars[i]))
             .filter(|t| input.modern || !crate::edition::modern_only(t))
+            .filter(|t| input.spatial || (!crate::edition::spatial_only(t) && **t != "2lal"))
             .filter_map(|t| input.terminal(i, t))
             .max()
             .unwrap_or(i);
@@ -230,6 +237,7 @@ pub(super) fn lex_reference(src: &str) -> Lexed {
         input: Chars {
             chars: &chars,
             modern: false,
+            spatial: false,
             source: src,
             offsets: &offset,
         },
@@ -263,6 +271,7 @@ pub(super) fn lex_reference(src: &str) -> Lexed {
             span,
         });
         if out.tokens.len() == 2 {
+            lx.input.spatial = crate::edition::is_spatial(&out.tokens);
             lx.input.modern = crate::edition::is_modern(&out.tokens);
         }
         out.end = span.end;

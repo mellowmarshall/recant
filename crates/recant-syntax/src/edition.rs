@@ -15,6 +15,9 @@ pub const DEFAULT_EDITION: &str = "2026";
 #[doc = "The edition with brace-delimited blocks."]
 pub const MODERN_EDITION: &str = "2027";
 
+/// The first edition with regions and reversible channels.
+pub const SPATIAL_EDITION: &str = "2028";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[doc = "One edition in the Recant registry."]
 pub struct Edition {
@@ -40,16 +43,43 @@ pub const EDITIONS: &[Edition] = &[
         status: SUPPORTED,
         summary: "Brace-delimited syntax with fn, cant, recant, and optional semicolons.",
     },
+    Edition {
+        name: SPATIAL_EDITION,
+        status: SUPPORTED,
+        summary: "Spatial reversible systems edition extending 2027 with regions, bounded Kahn-reversible channels, and Law L13.",
+    },
 ];
 
 #[doc = "Whether the leading tokens declare the brace-delimited edition."]
 pub fn is_modern(tokens: &[Token]) -> bool {
-    matches!(tokens, [first, literal, ..]
-        if first.matches_terminal(KW_EDITION) && literal.kind == Kind::String
-            && literal.text.strip_prefix('"').and_then(|s| s.strip_suffix('"')) == Some(MODERN_EDITION))
+    matches!(leading(tokens), Some(MODERN_EDITION | SPATIAL_EDITION))
 }
 
-#[doc = "Whether this terminal is reserved in edition 2027 only."]
+/// Whether spatial declarations and statements are enabled.
+pub fn is_spatial(tokens: &[Token]) -> bool {
+    leading(tokens) == Some(SPATIAL_EDITION)
+}
+
+fn leading(tokens: &[Token]) -> Option<&str> {
+    match tokens {
+        [first, literal, ..]
+            if first.matches_terminal(KW_EDITION) && literal.kind == Kind::String =>
+        {
+            literal.text.strip_prefix('"')?.strip_suffix('"')
+        }
+        _ => None,
+    }
+}
+
+/// Keywords reserved only by the spatial edition.
+pub fn spatial_only(text: &str) -> bool {
+    matches!(
+        text,
+        "region" | "channel" | "Stream" | "via" | "send" | "recv" | "commit"
+    )
+}
+
+#[doc = "Whether this terminal is reserved from edition 2027 onward."]
 pub fn modern_only(text: &str) -> bool {
     matches!(
         text,

@@ -1,0 +1,33 @@
+edition "2028"
+
+region Producer at 2lal {
+    first: u32
+    second: u32
+
+    fn emit() {
+        send samples, first
+        send samples, second
+    }
+}
+
+region Consumer at optical {
+    first: u32
+    second: u32
+
+    fn take() {
+        recv samples, first
+        recv samples, second
+    }
+}
+
+channel samples: Stream<u32, 4> from Producer to Consumer via wdm
+
+fn main() {
+    cant Producer::emit()
+    cant Consumer::take()
+}
+
+// run: [17, 4294967295, 0, 0, 0, 0, 0] m [0, 0, 0, 0] -> [0, 0, 17, 4294967295, 2, 2, 0] m [0, 0, 0, 0] with fuel 32
+// run: [9, 44, 0, 0, 3, 3, 0] m [0, 0, 0, 0] -> [0, 0, 9, 44, 1, 1, 0] m [0, 0, 0, 0] with fuel 32
+// run: [8, 13, 1, 0, 0, 0, 0] m [0, 0, 0, 0] -> stop SAssert with fuel 32
+// run: [8, 13, 0, 0, 0, 0, 4] m [0, 0, 0, 0] -> stop SAssert with fuel 32

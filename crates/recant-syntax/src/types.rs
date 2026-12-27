@@ -17,7 +17,7 @@ use crate::grammar::Rule;
 /// operation reads its high bits ([`crate::narrow_wrap`]). Stored narrow-type
 /// and `bool` value ranges are enforced by contracts or explicit `assert`s.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub(crate) enum ScalarType {
+pub enum ScalarType {
     /// Untyped 32-bit word (default when no type annotation is written).
     #[default]
     Word,
@@ -66,7 +66,7 @@ impl ScalarType {
     }
 
     /// Surface spelling for diagnostics.
-    pub(crate) const fn name(self) -> &'static str {
+    pub const fn name(self) -> &'static str {
         match self {
             ScalarType::Word => "word",
             ScalarType::Bool => "bool",

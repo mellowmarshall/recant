@@ -66,6 +66,7 @@ fn is_contextual(text: &str) -> bool {
     matches!(
         text,
         KW_EDITION
+            | "at"
             | KW_LEN
             | MUTABLE_QUALIFIER
             | "as"
@@ -156,6 +157,7 @@ struct Lexer<'a> {
     src: &'a str,
     bytes: &'a [u8],
     modern: bool,
+    spatial: bool,
     tables: &'static Tables,
 }
 
@@ -171,7 +173,7 @@ impl Lexer<'_> {
         }
         let rest = &self.bytes[i..];
         for &entry in &self.tables.by_byte[usize::from(lead)] {
-            if !self.modern && entry.modern_only {
+            if !self.modern && entry.modern_only || !self.spatial && entry.spatial_only {
                 continue;
             }
             if rest.starts_with(entry.text.as_bytes()) {
@@ -267,7 +269,7 @@ impl Lexer<'_> {
                 if len < name_len {
                     break;
                 }
-                if !self.modern && entry.modern_only {
+                if !self.modern && entry.modern_only || !self.spatial && entry.spatial_only {
                     continue;
                 }
                 if len == name_len {
@@ -385,6 +387,7 @@ pub fn lex(src: &str) -> Lexed {
         src,
         bytes,
         modern: false,
+        spatial: false,
         tables: t,
     };
     let mut out = Lexed {
@@ -419,6 +422,7 @@ pub fn lex(src: &str) -> Lexed {
             span,
         });
         if out.tokens.len() == 2 {
+            lx.spatial = crate::edition::is_spatial(&out.tokens);
             lx.modern = crate::edition::is_modern(&out.tokens);
         }
         out.end = span.end;

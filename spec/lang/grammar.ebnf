@@ -596,7 +596,34 @@ right parenthesis = ")" ;
 (* ---------------------------------------------------------------- *)
 
 modern program = modern module header, modern item, { modern item } ;
-modern item = trait definition | impl block | law definition | proof definition | modern procedure ;
+modern item = region definition | channel declaration | trait definition | impl block | law definition | proof definition | modern procedure ;
+
+(* Edition 2028. Region state is addressed within its owner. A qualified
+   call such as cant A::produce() schedules the region from main. Each
+   Stream is a bounded FIFO with a single producer and a single consumer.
+   The architecture defaults to pisa and the link defaults to wire.
+   Architecture names are pisa, 2lal, s2lal, rtwo, optical and native.
+   Link names are wire, hybrid_bond, serdes and wdm. Descriptors are
+   checked by L13 so an unknown descriptor gets a specific diagnostic.
+   send exchanges a live place with an empty slot. recv requires a zero
+   destination. commit consumes the head at an explicit output horizon.
+   Each committed word remains in a bounded receipt array, since out_commit
+   preserves its operand. The array has room for the maximum number of
+   commits along any path from main. The inverse stops at this horizon.
+   Blocking operations have a deterministic order. There is no select,
+   try_recv or try_send. A schedule that can block is rejected. *)
+region definition = ? spatial edition ?, "region", identifier, [ "at", architecture ],
+                    left brace, { region state | modern procedure }, right brace, { semicolon } ;
+architecture = two phase architecture | identifier ;
+two phase architecture = "2lal" ;
+stream type = "Stream" ;
+region state = ( modern typed declaration | array declaration | variable declaration ),
+               { semicolon } ;
+channel declaration = ? spatial edition ?, "channel", identifier, colon, stream type, less,
+                      scalar type, comma, const word, greater, "from", identifier, "to", identifier,
+                      [ "via", identifier ], { semicolon } ;
+channel statement = ? spatial edition ?, ( ( "send" | "recv" ), identifier, comma, ( array element | place )
+                                         | "commit", identifier ) ;
 
 law definition = { attribute }, [ visibility ], "law", identifier, [ const parameters ], modern parameter list, { effect clause | contract clause }, modern block ;
 
@@ -701,7 +728,8 @@ const comprehension = const array value, "for", const binding pattern, "in", con
 
 visibility = "pub" ;
 effect clause = needs clause | fails clause ;
-needs clause = "needs", left bracket, [ effect list ], right bracket ;
+needs clause = "needs", ( left bracket, [ effect list ], right bracket
+                        | ? spatial edition ?, left parenthesis, [ effect list ], right parenthesis ) ;
 fails clause = "fails", left bracket, [ effect list ], right bracket ;
 effect list = identifier, { comma, identifier }, [ comma ] ;
 
@@ -742,7 +770,7 @@ modern block = left brace,
                [ modern statement, { modern boundary, modern statement }, { semicolon } ],
                right brace ;
 
-modern statement = retag statement | swap statement | lane rotate statement | swap lanes statement
+modern statement = channel statement | retag statement | swap statement | lane rotate statement | swap lanes statement
                  | indexed swap | skip statement | memory exchange | memory xor | array exchange | array xor
                  | array update | update | swap | park statement | wake statement
                  | burn statement | in exch statement | in end statement | out commit statement

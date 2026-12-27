@@ -329,6 +329,17 @@ fn malformed() -> (Vec<Temp>, Vec<(String, String)>) {
         .expect("file name")
         .to_str()
         .expect("UTF-8");
+    let output = include_str!("../../../../spec/lang/ed2028/commit_horizon.rc");
+    let spatial_cases = [
+        ("edition", "2028", "2027"),
+        ("region", "to Port", "to Missing"),
+        ("capacity", "u32, 2", "u32, 0"),
+        ("endpoint", "from Source to Port", "from Port to Source"),
+        ("access", "commit output", "value += 1"),
+        ("ownership", "value: u32", "secret value: u32"),
+        ("residue", "cant Port::flush()", "skip"),
+        ("horizon", "needs(Horizon)", ""),
+    ];
     let extra_cases = [
         (
             "private-item",
@@ -391,6 +402,11 @@ fn malformed() -> (Vec<Temp>, Vec<(String, String)>) {
             borrow_cases
                 .into_iter()
                 .map(|(tag, src)| (tag.into(), src.into())),
+        )
+        .chain(
+            spatial_cases
+                .into_iter()
+                .map(|(tag, from, to)| (format!("spatial-{tag}"), output.replacen(from, to, 1))),
         )
         .chain(
             extra_cases

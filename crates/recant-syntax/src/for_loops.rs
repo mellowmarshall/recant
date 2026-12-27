@@ -240,7 +240,7 @@ impl Reader<'_> {
     }
 }
 
-fn literal_integer(expr: &ConstExpr, structs: &StructLayout) -> Option<i128> {
+pub(crate) fn literal_integer(expr: &ConstExpr, structs: &StructLayout) -> Option<i128> {
     match expr {
         ConstExpr::Unary(Rule::Minus, _, a) => literal_integer(a, structs)?.checked_neg(),
         ConstExpr::Bin(rule, _, a, b)

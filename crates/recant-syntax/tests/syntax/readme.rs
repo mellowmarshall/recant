@@ -3,7 +3,7 @@
 //! `tests/grammar.rs`) and the expression levels read from the generated
 //! productions (`recant_syntax::levels`).
 
-use recant_syntax::edition::modern_only;
+use recant_syntax::edition::{modern_only, spatial_only};
 use recant_syntax::grammar::{KW_EDITION, MUTABLE_QUALIFIER, TERMINALS};
 use recant_syntax::levels::levels;
 use std::collections::BTreeSet;
@@ -68,7 +68,7 @@ fn keywords_and_symbols_are_the_2026_terminals() {
         .iter()
         .copied()
         .filter(|t| !matches!(*t, KW_EDITION | MUTABLE_QUALIFIER | "as"))
-        .filter(|t| !modern_only(t))
+        .filter(|t| !modern_only(t) && !spatial_only(t) && !matches!(*t, "at" | "2lal"))
         .partition(|t| {
             t.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
                 && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')

@@ -3,6 +3,10 @@ use crate::grammar::Rule::{self, *};
 use crate::lexer::Token;
 
 pub(crate) fn normalize(mut node: Cst, tokens: &[Token]) -> Cst {
+    if node.rule == RegionState {
+        node.rule = Declaration;
+        node.kids.truncate(1);
+    }
     if node.rule == ConstShorthandField {
         let name = node.kids[0].clone();
         node.rule = ConstRecordField;

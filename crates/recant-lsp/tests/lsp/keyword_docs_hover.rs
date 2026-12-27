@@ -190,6 +190,19 @@ fn every_keyword_completion_item_has_a_dedicated_detail() {
     }
     let legacy = s.complete(LEGACY, "  out_commit x", "  out_commit x\n  ");
     documented(&legacy);
+    let spatial = s.complete(
+        "edition \"2028\"\nfn main() {}",
+        "fn main() {",
+        "fn main() {\n  ",
+    );
+    documented(&spatial);
+    for word in [
+        "region", "at", "2lal", "channel", "Stream", "via", "send", "recv", "commit",
+    ] {
+        assert!(find(&modern, word).is_none(), "{word}");
+        assert!(find(&legacy, word).is_none(), "{word}");
+        assert!(find(&spatial, word).is_some(), "{word}");
+    }
     for label in ["step_by", "type", "rev", "return", "break", "continue"] {
         assert!(find(&legacy, label).is_none(), "{label}: {legacy:?}");
     }

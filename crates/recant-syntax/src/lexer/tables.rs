@@ -20,6 +20,7 @@ impl AsciiSet {
 pub(super) struct TerminalEntry {
     pub(super) text: &'static str,
     pub(super) modern_only: bool,
+    pub(super) spatial_only: bool,
     pub(super) pure_name: bool,
 }
 
@@ -128,6 +129,7 @@ impl Tables {
             by_byte[usize::from(bytes[0])].push(TerminalEntry {
                 text,
                 modern_only: crate::edition::modern_only(text),
+                spatial_only: crate::edition::spatial_only(text) || text == "2lal",
                 pure_name,
             });
         }

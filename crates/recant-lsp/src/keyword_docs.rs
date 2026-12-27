@@ -1,7 +1,9 @@
 use recant_syntax::grammar::{KW_LEN, TERMINALS};
 use recant_syntax::lexer::{Kind, Token};
 
-pub(crate) fn keywords(modern: bool) -> impl Iterator<Item = &'static str> {
+pub(crate) fn keywords(tokens: &[Token]) -> impl Iterator<Item = &'static str> {
+    let modern = recant_syntax::edition::is_modern(tokens);
+    let spatial = recant_syntax::edition::is_spatial(tokens);
     TERMINALS
         .into_iter()
         .filter(|word| {
@@ -9,6 +11,9 @@ pub(crate) fn keywords(modern: bool) -> impl Iterator<Item = &'static str> {
                 .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
         })
         .filter(move |word| {
+            if recant_syntax::edition::spatial_only(word) || matches!(*word, "at" | "2lal") {
+                return spatial;
+            }
             if modern {
                 !matches!(
                     *word,
@@ -23,6 +28,15 @@ pub(crate) fn keywords(modern: bool) -> impl Iterator<Item = &'static str> {
 
 pub(crate) fn keyword_detail(word: &str) -> &'static str {
     match word {
+        "region" => "Declares a region with its own state and procedures.",
+        "at" => "Selects the target architecture for a region.",
+        "2lal" => "Selects the two-level adiabatic logic architecture.",
+        "channel" => "Connects a producer region to a consumer region.",
+        "Stream" => "Specifies the element type and capacity of a channel.",
+        "via" => "Selects a channel link.",
+        "send" => "Moves a value to the tail of a channel.",
+        "recv" => "Moves the head of a channel into a zeroed destination.",
+        "commit" => "Consumes the head of a channel at an output horizon.",
         "as" => {
             "Converts a scalar value explicitly in edition 2027. Preserves secret data and the source value. Also names an import alias."
         }

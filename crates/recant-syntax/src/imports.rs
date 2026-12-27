@@ -57,8 +57,11 @@ pub(crate) fn build_program(
     root_cst: &Cst,
     root_imports: &[crate::imports_alias::Import],
     file: &FileContext<'_>,
+    spatial: &crate::spatial::SpatialGraph,
 ) -> Result<Program, Vec<Diagnostic>> {
-    Origins::around(|origins| build_program_inner(root, root_cst, root_imports, file, origins))
+    Origins::around(|origins| {
+        build_program_inner(root, root_cst, root_imports, file, origins, spatial)
+    })
 }
 
 fn build_program_inner(
@@ -67,6 +70,7 @@ fn build_program_inner(
     root_imports: &[crate::imports_alias::Import],
     file: &FileContext<'_>,
     origins: &mut Origins,
+    spatial: &crate::spatial::SpatialGraph,
 ) -> Result<Program, Vec<Diagnostic>> {
     crate::imports_alias::check(root_cst, root.toks, root_imports).map_err(|d| vec![d])?;
     let (mut modules, mut errors, snap) = load_graph_snapshot(file, root_imports);
@@ -103,6 +107,12 @@ fn build_program_inner(
         &mut modules,
         &mut laws,
     )?;
+    spatial.lower(&mut tree, &mut tokens).map_err(|d| vec![d])?;
+    for m in &mut modules {
+        m.spatial
+            .lower(&mut m.cst, &mut m.tokens)
+            .map_err(|d| vec![anchor(d, &m.display, &m.src, m.root_span)])?;
+    }
     let reader = Reader::with_doc(&tokens, file.capture_doc, doc_types);
     reader.laws.replace(laws);
     let result = build_loaded(&reader, &tree, modules, initial_layout, errors);

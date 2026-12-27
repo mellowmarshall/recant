@@ -1,4 +1,4 @@
-use crate::edition::MODERN_EDITION;
+use crate::edition;
 use crate::engine::{self, Cst};
 use crate::grammar::{HASH, KW_FN, Rule};
 use crate::lexer::{Kind, Lexed, Token};
@@ -26,8 +26,13 @@ pub(crate) fn parse(
     };
     let tree = match engine::run_complete(&stream, start) {
         Ok(tree) if errors.is_empty() => tree,
-        Ok(_) => return Err(bound(errors, false)),
+        Ok(tree) => return Err(crate::spatial::lexical_errors(&tokens, &tree, errors)),
         Err(failure) => {
+            if !edition::is_spatial(&tokens)
+                && let Some(err) = crate::spatial::edition_error(src, &tokens)
+            {
+                return Err(vec![err]);
+            }
             if let Some(at) = failure.too_deep {
                 let span = tokens.get(at).map_or(Span::point(src.len()), |t| t.span);
                 errors.push(too_deep(span, true));
@@ -48,10 +53,14 @@ pub(crate) fn parse(
     crate::assoc_consts::check_self_context(&tree, &tokens).map_err(|d| vec![d])?;
     crate::const_generics_check::validate(&tree, &tokens, &crate::structs::StructLayout::default())
         .map_err(|d| vec![d])?;
+    let selected = edition::check_leading(&tokens)
+        .map_err(|d| vec![d])?
+        .map(|ed| ed.name);
     Ok(Parsed {
         tokens,
         tree,
-        edition: Some(MODERN_EDITION),
+        edition: selected,
+        spatial: Default::default(),
     })
 }
 
@@ -112,7 +121,7 @@ fn has_modern_item(tokens: &[Token]) -> bool {
     for (index, token) in tokens.iter().enumerate() {
         if depth == 0
             && token.kind == Kind::Terminal
-            && matches!(token.text.as_str(), KW_FN | HASH)
+            && matches!(token.text.as_str(), KW_FN | HASH | "region" | "channel")
             && (index == 0 || tokens[index - 1].text != "const")
         {
             return true;

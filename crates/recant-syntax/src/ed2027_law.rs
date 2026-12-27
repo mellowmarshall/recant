@@ -397,12 +397,16 @@ fn check_proof_cycles(registry: &LawRegistry, errors: &mut Vec<Diagnostic>) {
     }
 }
 
-#[doc = "Index a `trait`, `law`, or `proof` item during incomplete-buffer editor indexing (`ed2027_parse::index`)."]
+#[doc = "Index a complete declaration in an incomplete editor buffer."]
 pub(crate) fn index_item(stream: &Tokens<'_>, tokens: &[Token], at: usize) -> Option<Cst> {
     let tok = tokens.get(at)?;
     let is_pub = tok.matches_terminal("pub");
     let kw = if is_pub { tokens.get(at + 1)? } else { tok };
-    let rule = if kw.matches_terminal("trait") {
+    let rule = if kw.matches_terminal("region") {
+        RegionDefinition
+    } else if kw.matches_terminal("channel") {
+        ChannelDeclaration
+    } else if kw.matches_terminal("trait") {
         TraitDefinition
     } else if kw.matches_terminal("law") {
         LawDefinition

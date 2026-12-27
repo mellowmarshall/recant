@@ -161,6 +161,9 @@ impl Reader<'_> {
             return Err(self.odd(n));
         };
         let span = self.span(n);
+        if s.rule == Rule::ChannelStatement {
+            return self.channel_stmt(s);
+        }
         if s.rule == Rule::RetagStatement {
             return self.retag(s);
         }

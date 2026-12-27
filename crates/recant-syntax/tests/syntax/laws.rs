@@ -1,6 +1,4 @@
-//! The law table L1 to L12 and the fix hints: every code has a hint, every
-//! code a law lists is in the code table, every pass a law names is a module
-//! of the workspace, and spec/lang/laws.json is written from the table.
+#![doc = "Check the codes, fix hints, enforcement passes and generated table for laws L1 to L13."]
 
 use crate::json::{Value, parse};
 use recant_ast::diag::CODES;
@@ -33,9 +31,9 @@ fn every_code_has_a_hint() {
 }
 
 #[test]
-fn the_laws_are_l1_to_l12_and_list_only_codes_of_the_table() {
+fn the_laws_are_l1_to_l13_and_list_only_codes_of_the_table() {
     let ids: Vec<&str> = LAWS.iter().map(|l| l.id).collect();
-    let want: Vec<String> = (1..=12).map(|n| format!("L{n}")).collect();
+    let want: Vec<String> = (1..=13).map(|n| format!("L{n}")).collect();
     assert_eq!(ids, want);
     let names: BTreeSet<&str> = LAWS.iter().map(|l| l.name).collect();
     assert_eq!(names.len(), LAWS.len());

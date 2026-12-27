@@ -138,6 +138,13 @@ fn unknown_edition_offers_the_edition_the_body_parses_in() {
         TO_2026,
     );
     assert_eq!(done, "edition \"2026\"\nprocedure main\n  skip\n");
+    let done = only(
+        &mut c,
+        "edition \"2025\"\nregion A {}\nfn main() {}\n",
+        "R-EDT-001",
+        "Change edition to \"2028\"",
+    );
+    assert_eq!(done, "edition \"2028\"\nregion A {}\nfn main() {}\n");
     c.close();
 }
 

@@ -16,6 +16,7 @@ fn examples() -> Vec<(String, PathBuf, String)> {
         dir.join("memory"),
         dir.join("scoped"),
         dir.join("../ed2027"),
+        dir.join("../ed2028"),
     ]
     .iter()
     .flat_map(|d| std::fs::read_dir(d).expect("spec/lang/examples exists"))

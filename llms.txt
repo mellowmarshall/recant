@@ -79,7 +79,7 @@ Generated deterministically by `recant-agent-docs` (`scripts/generate/all.sh`). 
 - `recant netlist FILE.rc --target-arch s2lal` emits an uncalibrated eight-clock SPICE verification deck (1 V, 1 MHz, two cycles at 1 ns). Use `2lal` for Verilog or `optical` for an MZI mesh. `--signoff` or `--multi-arch-report` compares eligible targets, input coverage, resources, timing and phase loads in Markdown or `--json`. Failed checks exit 1.
 - For cross-target reports, omit `--target`. Use `--target-arch` only with `--opt` to optimize the input before comparison.
 
-## Diagnostic Code Families (65 Codes)
+## Diagnostic Code Families (73 Codes)
 
 - `R-LEX-*` (lexical, 2): R-LEX-001 (bad-character), R-LEX-002 (bad-literal; L9)
 - `R-SYN-*` (syntax, 2): R-SYN-001 (syntax), R-SYN-002 (too-deep)
@@ -93,6 +93,7 @@ Generated deterministically by `recant-agent-docs` (`scripts/generate/all.sh`). 
 - `R-EFF-*` (effect, 3): R-EFF-001 (undeclared-capability; L4), R-EFF-002 (undeclared-trap; L3), R-EFF-003 (unknown-effect)
 - `R-GEN-*` (generic, 3): R-GEN-001 (generic-arity; L3), R-GEN-002 (generic-recursion; L10), R-GEN-003 (generic-bound; L3)
 - `R-TRT-*` (trait, 4): R-TRT-001 (unknown-trait; L3), R-TRT-002 (missing-trait-item; L3), R-TRT-003 (trait-mismatch; L3), R-TRT-004 (duplicate-trait-impl; L3)
+- `R-SPT-*` (spatial, 8): R-SPT-001 (spatial-edition-required; L13), R-SPT-002 (unknown-region; L13), R-SPT-003 (invalid-channel-spec; L13), R-SPT-004 (channel-endpoint-aliasing; L13), R-SPT-005 (cross-region-access; L13), R-SPT-006 (channel-ownership-violation; L13), R-SPT-007 (channel-imbalance; L13), R-SPT-008 (channel-horizon-required; L13)
 
 ## Lint Rules (27)
 
@@ -124,7 +125,7 @@ Generated deterministically by `recant-agent-docs` (`scripts/generate/all.sh`). 
 - `LINT-026` `redundant-bool-logic` [L1]
 - `LINT-027` `noop-const-assign` [L1]
 
-## Built-in Laws (12)
+## Built-in Laws (13)
 
 - `L1` (enforced) Reversibility: every statement has an inverse: an update does not read its own word, a swap names two words, an `if` and a loop carry exit assertions, a `delocal` uncomputes its `local`, and `uncall` runs a procedure backward; a run whose assertion fails stops with a defined reason [codes: R-WF-004, R-WF-005, R-WF-008, R-WF-009, R-WF-026, R-WF-030]
 - `L2` (enforced) Linear charge: each word has one owner: live places may have overlapping shared read-only borrows or one exclusive borrow; a parked word must be woken in its parking mode before use, memory words move by swap or XOR, and erasure is only burn [codes: R-WF-012, R-WF-024, R-CHG-001, R-CHG-002, R-CHG-003, R-CHG-004, R-CHG-005, R-CHG-006, R-CHG-007, R-CHG-008, R-CHG-009, R-CHG-010]
@@ -137,7 +138,8 @@ Generated deterministically by `recant-agent-docs` (`scripts/generate/all.sh`). 
 - `L9` (partial) Hardware fidelity: words are 32-bit and modular as on PISA-T, with no floating point; the backend certificates prove compiled programs against the R-MIR and recant-emu runs PISA-T bit for bit, but not every program's build is certified [codes: R-LEX-002]
 - `L10` (partial) Termination and bounded resources: a `for` loop has constant bounds and owns its index, a procedure with a fixed-size array parameter does not recurse, a recursion stops when its frames pass 64 words, the cost inference names every loop with no proven bound, and a contract proof shows its run ends within its fuel; a `from` loop with `invariant` and `decreases` clauses is proved to end for every input (its measure falls on each return, so at most 2^32 returns) by `recant check --prove`; an unannotated `from` loop's termination is not proved, and a run is bounded by fuel [codes: R-WF-009, R-WF-010, R-WF-013, R-NRG-002, R-GEN-002]
 - `L11` (partial) Semantic preservation: the lowering, backend, rewrite, lift, cgen, and netlist certificates are proved by the pinned Z3 (core proofs recorded in certs.lock), and `--opt-pebble`/`--opt-park`/`--opt-sched` certify rewrites live with Z3; edition-2027 elaboration does not emit certificates yet
-- `L12` (enforced) Edition stability: each module may declare edition "2026" or "2027" and defaults to "2026" when omitted; an unsupported edition is rejected with R-EDT-001; diagnostic codes are permanent and their numbers are never reused [codes: R-EDT-001]
+- `L12` (enforced) Edition stability: each module may declare edition "2026", "2027", or "2028" and defaults to "2026" when omitted; an unsupported edition is rejected with R-EDT-001; diagnostic codes are permanent and their numbers are never reused [codes: R-EDT-001]
+- `L13` (enforced) Spatial & channel linearity: edition 2028 regions own their state and communicate through typed bounded channels with one producer and one consumer. Transfers move public words exclusively, the schedule respects capacity and drains every channel, and commit requires an explicit Horizon capability [codes: R-SPT-001, R-SPT-002, R-SPT-003, R-SPT-004, R-SPT-005, R-SPT-006, R-SPT-007, R-SPT-008]
 
 ## Standard Library Index (81 Modules)
 

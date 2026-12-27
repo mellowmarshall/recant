@@ -40,6 +40,9 @@ impl Stream for Tokens<'_> {
         if special == Special::ModernEdition {
             return edition::is_modern(self.toks).then_some(i);
         }
+        if special == Special::SpatialEdition {
+            return edition::is_spatial(self.toks).then_some(i);
+        }
         let src = self.source?;
         if special != Special::LineBoundary {
             return None;

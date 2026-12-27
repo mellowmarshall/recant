@@ -239,7 +239,7 @@ pub fn with_concrete<T: Send>(
     visit: impl Fn(Vec<Token>, Cst) -> T + Send + Copy,
 ) -> Result<T, Vec<Diagnostic>> {
     stack::on_parse_stack(src, false, move || {
-        parse_tokens(src, true).map(|p| visit(p.tokens, p.tree))
+        source_tree(src, true).map(|p| visit(p.tokens, p.tree))
     })
 }
 
@@ -255,6 +255,7 @@ pub(crate) struct Parsed {
     pub(crate) tokens: Vec<Token>,
     pub(crate) tree: Cst,
     pub(crate) edition: Option<&'static str>,
+    pub(crate) spatial: crate::spatial::SpatialGraph,
 }
 
 impl Parsed {
@@ -290,6 +291,15 @@ pub fn split_modern_angles(src: &str, tokens: Vec<Token>) -> Vec<Token> {
 /// `allow_header_only` is true (an imported library file), a file with only
 /// imports and declarations (`Rule::ModuleHeader`) is also accepted.
 pub(crate) fn parse_tokens(src: &str, allow_header_only: bool) -> Result<Parsed, Vec<Diagnostic>> {
+    let mut parsed = source_tree(src, allow_header_only)?;
+    if parsed.edition == Some(edition::SPATIAL_EDITION) {
+        parsed.spatial =
+            crate::spatial::prepare(&mut parsed.tree, &mut parsed.tokens).map_err(|d| vec![d])?;
+    }
+    Ok(parsed)
+}
+
+fn source_tree(src: &str, allow_header_only: bool) -> Result<Parsed, Vec<Diagnostic>> {
     let mut lexed = {
         let _lex = crate::phases::lex_guard();
         lex(src)
@@ -357,6 +367,7 @@ pub(crate) fn parse_tokens(src: &str, allow_header_only: bool) -> Result<Parsed,
                 tree: crate::ed2027_lower::normalize(tree, toks),
                 tokens: lexed.tokens,
                 edition,
+                spatial: Default::default(),
             })
         }
         (None, true) => Err(vec![Diagnostic::new(
@@ -365,6 +376,9 @@ pub(crate) fn parse_tokens(src: &str, allow_header_only: bool) -> Result<Parsed,
             "the parse stopped without a diagnostic",
         )]),
         _ => {
+            if let Some(err) = crate::spatial::edition_error(src, toks) {
+                return Err(vec![err]);
+            }
             if let Some((span, message)) = edition::legacy_trait_or_generic(src, toks)
                 .or_else(|| edition::legacy_ed2027_feature(src, toks))
             {
@@ -396,7 +410,7 @@ fn parse_here_full(
         .project_edition(file.and_then(|s| s.manifest.as_ref()))
         .map_err(|d| fail_with(vec![d], base_snapshot()))?;
     let reader = Reader::new(&parsed.tokens);
-    let p = match reader.program(&parsed.tree, file) {
+    let p = match reader.program(&parsed.tree, file, &parsed.spatial) {
         Ok(p) => p,
         Err(ds) => {
             let mut snap = reader.contracts.take().imported_sources;

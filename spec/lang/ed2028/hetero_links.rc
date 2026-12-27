@@ -1,0 +1,48 @@
+edition "2028"
+
+region Sensor at native {
+    sample: u32
+    reply: u32
+
+    fn emit() { send raw, sample }
+    fn finish() { recv feedback, reply }
+}
+
+region Filter at rtwo {
+    recorded: u32
+    fn record() { recv copy, recorded }
+    value: u32
+
+    fn transform() {
+        recv raw, value
+        value += 1
+        send filtered, value
+    }
+}
+
+region Sink {
+    value: u32
+    audit: u32
+
+    fn reflect() {
+        recv filtered, value
+        audit ^= value
+        send feedback, value
+        send copy, audit
+    }
+}
+
+channel raw: Stream<u32, 1> from Sensor to Filter via wire
+channel filtered: Stream<u32, 2> from Filter to Sink via hybrid_bond
+channel feedback: Stream<u32, 3> from Sink to Sensor via serdes
+channel copy: Stream<u32, 4> from Sink to Filter via wdm
+
+fn main() {
+    cant Sensor::emit()
+    cant Filter::transform()
+    cant Sink::reflect()
+    cant Sensor::finish()
+    cant Filter::record()
+}
+
+// run: [41, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] m [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [0, 42, 42, 0, 0, 0, 0, 0, 0, 1, 1, 0, 1, 1, 0, 1, 1, 0] m [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] with fuel 32

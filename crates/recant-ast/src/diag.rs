@@ -170,6 +170,22 @@ pub enum Code {
     TraitMismatch,
     #[doc = "Duplicate or overlapping trait implementations for the same trait and type."]
     DuplicateTraitImpl,
+    /// Spatial declarations and transfers require edition 2028.
+    SpatialEditionRequired,
+    /// A channel endpoint names an undeclared region.
+    UnknownRegion,
+    /// Invalid channel type, capacity, endpoints, architecture or link.
+    InvalidChannelSpec,
+    /// A channel endpoint has more than one owner or is used from the wrong region.
+    ChannelEndpointAliasing,
+    /// A procedure accesses state owned by another region.
+    CrossRegionAccess,
+    /// A channel transfer violates exclusive ownership, secrecy or setup isolation.
+    ChannelOwnershipViolation,
+    /// The schedule can block, exceed capacity or leave undrained channel data.
+    ChannelImbalance,
+    /// A channel commit lacks its explicit horizon capability.
+    ChannelHorizonRequired,
 }
 
 /// The family of a code: the phase that reports it.
@@ -202,6 +218,8 @@ pub enum Kind {
     Generic,
     #[doc = "The static trait declaration and implementation check (R-TRT)."]
     Trait,
+    /// Spatial ownership and channel linearity (Law L13).
+    Spatial,
 }
 
 impl Kind {
@@ -220,6 +238,7 @@ impl Kind {
             Kind::Effect => "EFF",
             Kind::Generic => "GEN",
             Kind::Trait => "TRT",
+            Kind::Spatial => "SPT",
         }
     }
 
@@ -238,6 +257,7 @@ impl Kind {
             Kind::Effect => "effect",
             Kind::Generic => "generic",
             Kind::Trait => "trait",
+            Kind::Spatial => "spatial",
         }
     }
 }

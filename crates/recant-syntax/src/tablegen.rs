@@ -31,7 +31,7 @@ const CLASSES: [&str; 5] = [
 const LAYOUT: &str = "layout";
 
 /// The special sequences and the engine's names for them.
-const SPECIALS: [(&str, &str); 7] = [
+const SPECIALS: [(&str, &str); 8] = [
     ("tab", "Tab"),
     ("line feed", "LineFeed"),
     ("carriage return", "CarriageReturn"),
@@ -39,6 +39,7 @@ const SPECIALS: [(&str, &str); 7] = [
     ("keyword", "Keyword"),
     ("line boundary", "LineBoundary"),
     ("modern edition", "ModernEdition"),
+    ("spatial edition", "SpatialEdition"),
 ];
 
 /// The text of `grammar.rs` for the grammar `src`, read from `path` (named

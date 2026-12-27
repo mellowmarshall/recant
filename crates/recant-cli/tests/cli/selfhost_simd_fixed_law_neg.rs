@@ -18,6 +18,7 @@ fn reject_both(cases: &[&str]) {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn fixed_requires_explicit_width_and_scale() {
     reject_both(&[
         "a: q16\nb: i32\nfn main() { a += b }",
@@ -35,6 +36,7 @@ fn fixed_requires_explicit_width_and_scale() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn reject_invalid_lane_count_and_shape() {
     reject_both(&[
         "v: simd<u32, 3>\nfn main() { skip }",
@@ -58,6 +60,7 @@ fn reject_invalid_lane_count_and_shape() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn reject_secret_lanes_in_control_or_addresses() {
     reject_both(&[
         "v: [simd<secret u32, 4>; 2]\nx: u32\nfn main() { if v[0][1] == 0 { x += 1 } }",
@@ -68,6 +71,7 @@ fn reject_secret_lanes_in_control_or_addresses() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn refuse_burning_laws_and_proof_targets() {
     reject_both(&[
         "x: u32\nlaw bad() { burn x }\nfn main() { skip }",
@@ -86,6 +90,7 @@ fn refuse_burning_laws_and_proof_targets() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn fixed_shifts_rotations_and_lanes_are_invalid() {
     for ty in ["q16", "q32"] {
         for op in ["<<", ">>", ">>$"] {
@@ -101,6 +106,7 @@ fn fixed_shifts_rotations_and_lanes_are_invalid() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn vector_rhs_must_end_at_the_statement_boundary() {
     for rhs in ["w + 1", "splat(1) + 2", "w ^ 2", "splat(3) as u32"] {
         reject_both(&[&format!(
@@ -110,6 +116,7 @@ fn vector_rhs_must_end_at_the_statement_boundary() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn edition_2026_refuses_new_forms() {
     for body in [
         "x: q16\nprocedure main\n  skip",
@@ -122,6 +129,7 @@ fn edition_2026_refuses_new_forms() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn declaration_capacity_overflow_refuses_cleanly() {
     let mut source = String::from("edition \"2027\"\n");
     for i in 0..1024 {
@@ -132,6 +140,7 @@ fn declaration_capacity_overflow_refuses_cleanly() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn literal_ranges_match_for_constants_and_runtime_calls() {
     for (ty, method, value) in [
         ("q16", "from_int", "32768"),
@@ -151,6 +160,7 @@ fn literal_ranges_match_for_constants_and_runtime_calls() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn fixed_constants_retain_nominal_types() {
     reject_both(&[
         "const A: q16 = q16::from_raw(1)\nconst B: i32 = A\nfn main() { skip }",
@@ -166,6 +176,7 @@ fn fixed_constants_retain_nominal_types() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn lane_rotation_needs_an_unsigned_amount() {
     reject_both(&[
         "v: simd<u32, 4>\nk: i32\nfn main() { rotl_lanes(v, k) }",
@@ -174,6 +185,7 @@ fn lane_rotation_needs_an_unsigned_amount() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn constant_functions_require_fixed_operands_and_results() {
     reject_both(&[
         "const fn f() -> q16 { return 5 }\nconst X: q16 = f()\nfn main() { skip }",
@@ -185,6 +197,7 @@ fn constant_functions_require_fixed_operands_and_results() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn unused_generic_laws_and_targets_cannot_hide_burn() {
     reject_both(&[
         "law g<T>(v: &mut T) { burn v }\nfn main() { skip }",
@@ -194,6 +207,7 @@ fn unused_generic_laws_and_targets_cannot_hide_burn() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn generic_arguments_follow_fixed_and_secret_inference() {
     reject_both(&[
         "a: q16\nb: q16\nfn add<T>(dst: &mut T, rhs: &T) { dst += rhs }\nfn main() { cant add::<q16>(&mut a, &b) }",

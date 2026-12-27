@@ -152,6 +152,7 @@ fn fish_flag<'a>(text: &'a str, cmd: &str, flag: &str) -> &'a str {
 }
 
 #[test]
+#[ignore = "audit: periodic CLI completions/man/onboarding parity"]
 fn discovery_commands_complete_json() {
     let (bash, zsh, fish) = (script("bash"), script("zsh"), script("fish"));
     for cmd in ["editions", "targets"] {
@@ -162,6 +163,7 @@ fn discovery_commands_complete_json() {
 }
 
 #[test]
+#[ignore = "audit: periodic CLI completions/man/onboarding parity"]
 fn every_registered_flag_has_a_dedicated_summary() {
     for spec in COMMANDS {
         for raw in spec.flags {
@@ -177,6 +179,7 @@ fn every_registered_flag_has_a_dedicated_summary() {
 }
 
 #[test]
+#[ignore = "audit: periodic CLI completions/man/onboarding parity"]
 fn engine_values_match_each_real_parser() {
     let mut seen = Vec::new();
     for spec in COMMANDS.iter().filter(|s| s.flags.contains(&"--engine=")) {
@@ -202,6 +205,7 @@ fn engine_values_match_each_real_parser() {
 }
 
 #[test]
+#[ignore = "audit: periodic CLI completions/man/onboarding parity"]
 fn lint_rule_values_cover_every_rule_the_parser_accepts() {
     let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../spec/lang/examples/scoped/with_feistel.rc");
@@ -233,6 +237,7 @@ fn lint_rule_values_cover_every_rule_the_parser_accepts() {
 }
 
 #[test]
+#[ignore = "audit: periodic CLI completions/man/onboarding parity"]
 fn every_value_flag_has_an_explicit_kind() {
     let flags = value_flags();
     for table in [&FILE_FLAGS[..], &FREE_FLAGS[..]] {
@@ -261,6 +266,7 @@ fn every_value_flag_has_an_explicit_kind() {
 }
 
 #[test]
+#[ignore = "audit: periodic CLI completions/man/onboarding parity"]
 fn bash_completions_match_the_parsers() {
     let bash = script("bash");
     let file = Temp::with("completions-parity.bash", &bash);
@@ -316,6 +322,7 @@ fn bash_completions_match_the_parsers() {
 }
 
 #[test]
+#[ignore = "audit: periodic CLI completions/man/onboarding parity"]
 fn bash_completions_answer_live_probes() {
     let file = Temp::with("completions-live.bash", &script("bash"));
     let dir = Temp::new("completions-live");
@@ -392,6 +399,7 @@ fn bash_completions_answer_live_probes() {
 }
 
 #[test]
+#[ignore = "audit: periodic CLI completions/man/onboarding parity"]
 fn zsh_completions_match_the_parsers() {
     let zsh = script("zsh");
     for (cmd, flag, kind) in value_flags() {
@@ -437,6 +445,7 @@ fn zsh_completions_match_the_parsers() {
 }
 
 #[test]
+#[ignore = "audit: periodic CLI completions/man/onboarding parity"]
 fn fish_completions_match_the_parsers() {
     let fish = script("fish");
     for spec in COMMANDS {
@@ -483,6 +492,7 @@ fn fish_completions_match_the_parsers() {
 }
 
 #[test]
+#[ignore = "audit: periodic CLI completions/man/onboarding parity"]
 fn repl_and_debug_help_and_man_list_flags() {
     let (help, man) = (recant(&["--help"]), recant(&["man", "recant"]));
     assert_eq!((help.code, man.code), (Exit::Ok, Exit::Ok));

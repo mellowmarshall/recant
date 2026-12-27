@@ -3,7 +3,132 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
+
+pub(crate) mod xml {
+    use std::collections::BTreeMap;
+
+    type Res<T> = Result<T, &'static str>;
+
+    pub(crate) struct El {
+        pub(crate) name: String,
+        pub(crate) attrs: BTreeMap<String, String>,
+        pub(crate) children: Vec<El>,
+        pub(crate) text: String,
+    }
+
+    impl El {
+        pub(crate) fn attr(&self, k: &str) -> Option<&str> {
+            self.attrs.get(k).map(String::as_str)
+        }
+        pub(crate) fn all(&self) -> Vec<&El> {
+            let mut out = vec![self];
+            self.children.iter().for_each(|c| out.extend(c.all()));
+            out
+        }
+        pub(crate) fn find(&self, name: &str) -> Vec<&El> {
+            self.all().into_iter().filter(|e| e.name == name).collect()
+        }
+    }
+
+    fn unescape(mut rest: &str) -> Res<String> {
+        let mut out = String::new();
+        while let Some(i) = rest.find('&') {
+            out.push_str(&rest[..i]);
+            let end = rest[i..].find(';').ok_or("bare &")?;
+            let ent = &rest[i..i + end + 1];
+            let ch = match ent {
+                "&amp;" => '&',
+                "&lt;" => '<',
+                "&gt;" => '>',
+                "&quot;" => '"',
+                "&apos;" => '\'',
+                _ => {
+                    let b = ent
+                        .strip_prefix("&#")
+                        .and_then(|s| s.strip_suffix(';'))
+                        .ok_or("entity")?;
+                    let cp = b
+                        .strip_prefix(['x', 'X'])
+                        .map_or_else(|| b.parse(), |h| u32::from_str_radix(h, 16))
+                        .map_err(|_| "entity")?;
+                    char::from_u32(cp).ok_or("char")?
+                }
+            };
+            out.push(ch);
+            rest = &rest[i + end + 1..];
+        }
+        out.push_str(rest);
+        Ok(out)
+    }
+
+    fn take_name(s: &mut &str) -> Res<String> {
+        let n = s
+            .bytes()
+            .take_while(|b| b.is_ascii_alphanumeric() || b"-:_".contains(b))
+            .count();
+        let name = (n > 0).then(|| s[..n].to_string()).ok_or("name")?;
+        *s = &s[n..];
+        Ok(name)
+    }
+
+    fn element(s: &mut &str) -> Res<El> {
+        *s = s.strip_prefix('<').ok_or("<")?;
+        let (name, mut attrs) = (take_name(s)?, BTreeMap::new());
+        let (mut children, mut text) = (Vec::new(), String::new());
+        let self_closing = loop {
+            *s = s.trim_start();
+            if let Some(rest) = s.strip_prefix("/>") {
+                *s = rest;
+                break true;
+            }
+            if let Some(rest) = s.strip_prefix('>') {
+                *s = rest;
+                break false;
+            }
+            let k = take_name(s)?;
+            *s = s.strip_prefix("=\"").ok_or("=\"")?;
+            let (raw, rest) = s.split_once('"').ok_or("attr")?;
+            if raw.contains('<') {
+                return Err("raw <");
+            }
+            *s = rest;
+            attrs
+                .insert(k, unescape(raw)?)
+                .is_none()
+                .then_some(())
+                .ok_or("dup")?;
+        };
+        if !self_closing {
+            loop {
+                let lt = s.find('<').ok_or("unclosed")?;
+                text.push_str(&unescape(&s[..lt])?);
+                *s = &s[lt..];
+                if let Some(rest) = s.strip_prefix("</") {
+                    *s = rest;
+                    let close = take_name(s)?;
+                    *s = s.strip_prefix('>').ok_or(">")?;
+                    if close != name {
+                        return Err("mismatch");
+                    }
+                    break;
+                }
+                children.push(element(s)?);
+            }
+        }
+        Ok(El {
+            name,
+            attrs,
+            children,
+            text,
+        })
+    }
+
+    pub(crate) fn parse(mut doc: &str) -> Res<El> {
+        doc = doc.trim_start();
+        let root = element(&mut doc)?;
+        doc.trim_start().is_empty().then_some(root).ok_or("tail")
+    }
+}
 
 use crate::cli_harness::{
     ScratchDir, emu_in, emu_pipe, emu_program, emu_stdin, fail_output, ok_text,
@@ -139,28 +264,33 @@ fn top_ten_keeps_the_full_recursive_frame_count() {
 }
 
 fn parse_svg(path: &Path) {
-    let script = r#"
-import sys
-from xml.etree import ElementTree as ET
-root = ET.parse(sys.argv[1]).getroot()
-ns = "{http://www.w3.org/2000/svg}"
-assert root.tag == ns + "svg"
-titles = [e.text.split(" | ")[0] for e in root.iter(ns + "title")]
-assert titles == ["stack_path=main", "stack_path=main;f", "stack_path=main;f;g"]
-rects = [float(e.attrib["width"]) for e in root.iter(ns + "rect")]
-assert len(rects) == 3 and rects[0] > 0
-assert [round(23 * w / rects[0], 5) for w in rects] == [23, 18, 5]
-"#;
-    let result = Command::new("python3")
-        .args(["-I", "-S", "-B", "-c", script])
-        .arg(path)
-        .output()
-        .unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
+    let root = xml::parse(&fs::read_to_string(path).unwrap()).unwrap();
+    assert_eq!(root.name, "svg");
+    assert_eq!(root.attr("xmlns"), Some("http://www.w3.org/2000/svg"));
+    let titles: Vec<_> = root
+        .find("title")
+        .into_iter()
+        .map(|e| e.text.split(" | ").next().unwrap())
+        .collect();
+    assert_eq!(
+        titles,
+        [
+            "stack_path=main",
+            "stack_path=main;f",
+            "stack_path=main;f;g"
+        ]
     );
+    let rects: Vec<f64> = root
+        .find("rect")
+        .into_iter()
+        .map(|e| e.attr("width").unwrap().parse().unwrap())
+        .collect();
+    assert!(rects.len() == 3 && rects[0] > 0.0);
+    let scaled: Vec<f64> = rects
+        .iter()
+        .map(|&w| ((23.0 * w / rects[0]) * 1e5).round() / 1e5)
+        .collect();
+    assert_eq!(scaled, [23.0, 18.0, 5.0]);
 }
 
 #[test]

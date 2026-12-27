@@ -20,6 +20,7 @@ use recant_workloads::fir;
 const SIZES: [(usize, usize); 4] = [(16, 15), (5, 9), (8, 1), (16, 4)];
 
 /// `(N, K)` in Tier 2: the app's window and filter, and 32 taps.
+#[cfg(feature = "opt-in")]
 const TIER2_SIZES: [(usize, usize); 2] = [(32, 13), (32, 32)];
 
 /// The two ways a program filters.
@@ -164,6 +165,7 @@ fn test_run_lines(mut program: Program, cases: &[Case], at: &str) {
 
 /// `recant run` of `program` from `before` with round trips and `extra`
 /// flags ends on both engines with the store `after`.
+#[cfg(feature = "opt-in")]
 fn check_run(program: &Program, before: &[Vec<u32>], after: &[Vec<u32>], extra: &[&str], at: &str) {
     let after = format!("{:?}", program.store(after));
     let mut flags = vec!["--round-trip"];
@@ -209,10 +211,10 @@ fn stdlib_fir_q15_run_lines_match_recant_workloads_on_both_engines() {
     );
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_stdlib_fir_q15_matches_recant_workloads_with_and_without_opt() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic Tier 2 workload sweep"]
+fn stdlib_fir_q15_matches_recant_workloads_with_and_without_opt() {
     for (n, k) in TIER2_SIZES {
         let mut pairs = inputs(n, k);
         pairs.extend((0..4).map(|s| random(n, k, 2171 + s)));

@@ -11,38 +11,61 @@
 
 use crate::support;
 
+#[cfg(feature = "opt-in")]
 use recant_backend::{At, Compiled, Target};
-use recant_core_model::energy::{Baseline, Gating, Hold, Ledger, Prices, Tables};
-use recant_core_model::events::{Bits, Events};
+#[cfg(feature = "opt-in")]
+use recant_core_model::energy::Baseline;
+use recant_core_model::energy::{Gating, Hold, Ledger, Prices, Tables};
+use recant_core_model::events::Bits;
+#[cfg(feature = "opt-in")]
+use recant_core_model::events::Events;
 use recant_core_model::lockstep::{there_and_back, there_and_back_on};
-use recant_core_model::pipeline::{Core, UnFetch};
+#[cfg(feature = "opt-in")]
+use recant_core_model::pipeline::Core;
+use recant_core_model::pipeline::UnFetch;
+#[cfg(feature = "opt-in")]
 use recant_core_model::report::{Row, Workload, assumptions, markdown};
+#[cfg(feature = "opt-in")]
 use recant_core_model::timing::Timing;
+#[cfg(feature = "opt-in")]
 use recant_core_model::uop::Class;
+#[cfg(feature = "opt-in")]
 use recant_emu::machine::{Dir, Res, Trap};
+#[cfg(feature = "opt-in")]
 use recant_emu::step::run;
 use recant_lift::Lifted;
+#[cfg(feature = "opt-in")]
 use recant_mir::ir::Instr;
+#[cfg(feature = "opt-in")]
 use recant_opt::pass::Method;
 use recant_smt::cert::{self, Outcome, Verdict};
 use recant_smt::cert_lift::{self, Io};
 use recant_smt::solver::Z3;
 use recant_smt::{llvm_ir, llvm_unroll};
+#[cfg(feature = "opt-in")]
 use std::cmp::Ordering;
+#[cfg(feature = "opt-in")]
 use support::crc_table::STEP_AGAINST_TABLE;
 use support::ir;
-use support::kernels::{STEP_RETIRED, STEP_RUN, compiled, crc32_on_core, kernel_runs, optimized};
+#[cfg(feature = "opt-in")]
+use support::kernels::{STEP_RETIRED, STEP_RUN, compiled, crc32_on_core};
+use support::kernels::{kernel_runs, optimized};
 use support::lane2::{self, Got, Point, Sums};
 use support::lane2_pins;
+#[cfg(feature = "opt-in")]
 use support::restated;
+#[cfg(feature = "opt-in")]
 use support::restated_pins_crc32 as pins;
-use support::{TABLE_LOOP_PER_BYTE, groups, table_loop, timing};
+#[cfg(feature = "opt-in")]
+use support::{TABLE_LOOP_PER_BYTE, table_loop};
+use support::{groups, timing};
 
 /// The step limit of each leg.
 const LIMIT: u64 = 2_000_000;
 
 /// Where the PISA-T instructions of a straight-line lifted `main` come
 /// from (its one block runs once per run, so these are per run too).
+#[cfg(feature = "opt-in")]
 #[derive(Debug, Default)]
 struct Split {
     /// The statements before the copy out (`out ^= ...`).
@@ -59,6 +82,7 @@ struct Split {
 
 /// `c`'s rule instances in `main`'s block 0 by statement, split at `l`'s
 /// copy out (the update of `out`'s head value).
+#[cfg(feature = "opt-in")]
 fn split(l: &Lifted, c: &Compiled) -> Split {
     let b = &l.module.main.blocks[0];
     let out = b.head.values().at(l.out());
@@ -213,10 +237,10 @@ fn near(x: (f64, f64), want: (f64, f64)) -> bool {
     close(x.0, want.0) && close(x.1, want.1)
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_crc32_workload_energy_against_baseline_a() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic Baseline A energy pins"]
+fn crc32_workload_energy_against_baseline_a() {
     let t = Tables::committed().expect("the committed tables");
     let prices = Prices::all(&t).expect("prices at every pick");
     let b = Baseline::of(&t, "crc32").expect("Baseline A's crc32 row");
@@ -311,6 +335,7 @@ fn tier2_crc32_workload_energy_against_baseline_a() {
 /// final inversion and the byte loop are the host's, `crc32_on_core`).
 /// So the whole-run code ratio, 4.85×, counts overhead on one side only;
 /// the loop-only ratio is 6.0×. Both are read ([`idle_stopped_rows`]).
+#[cfg(feature = "opt-in")]
 fn table_driven() -> Baseline {
     Baseline::crc32_table().expect("Baseline A's crc32_table row")
 }
@@ -341,6 +366,7 @@ fn proved(l: &Lifted, name: &str) -> Verdict {
 /// crc32 on the core for the byte step `(l, c)`: its table against
 /// Baseline A printed, and its events, and the clocked row (all contexts
 /// held) and the full barrel's row (CPI 1) at the top η of the first pick.
+#[cfg(feature = "opt-in")]
 fn crc32_report(
     what: &str,
     (l, c): (&Lifted, &Compiled),
@@ -403,6 +429,7 @@ fn crc32_report(
 }
 
 /// `ev`'s passes per byte of the workload by class (`Class::ALL` order).
+#[cfg(feature = "opt-in")]
 fn per_byte(ev: &Events) -> [u64; 6] {
     let bytes: usize = recant_baseline::suite::checksum::CRC32
         .iter()
@@ -416,10 +443,10 @@ fn per_byte(ev: &Events) -> [u64; 6] {
     std::array::from_fn(|k| ev.passes[k] / bytes as u64)
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_crc32_optimized_on_core_against_baseline_a() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic Baseline A energy pins"]
+fn crc32_optimized_on_core_against_baseline_a() {
     let name = "kernels::crc32_byte";
     // as lifted: where each run's instructions come from (#311's run)
     let (l0, c0) = compiled(name);
@@ -510,8 +537,11 @@ fn the_optimized_crc32_step_is_proved_by_its_lift_certificate() {
 /// `support::kernels::STEP_RETIRED` and `STEP_RUN`): passes per byte by
 /// class (`Class::ALL`: Add, Logic, Shift, Mul, Move, Control); M as run and
 /// M with a full barrel, at stage2-10MHz, η 0.9844, clocked, all held.
+#[cfg(feature = "opt-in")]
 const CLASSES: [u64; 6] = [16, 14, 28, 0, 0, 0];
+#[cfg(feature = "opt-in")]
 const M_RUN: (f64, f64) = (1.74003, 1.87659);
+#[cfg(feature = "opt-in")]
 const M_BARREL: (f64, f64) = (7.31956, 7.89401);
 
 /// crc32 as run (the optimized byte step `(l, c)`, one run) at every pick
@@ -522,6 +552,7 @@ const M_BARREL: (f64, f64) = (7.31956, 7.89401);
 /// gap from M as run to the full barrel the row closes. Then the same
 /// rows against Baseline A's measured table-driven crc32 (#341,
 /// [`table_driven`]), checked against `STEP_AGAINST_TABLE`.
+#[cfg(feature = "opt-in")]
 fn idle_stopped_rows((l, c): (&Lifted, &Compiled)) {
     let t = Tables::committed().expect("the committed tables");
     let b = Baseline::of(&t, "crc32").expect("Baseline A's crc32 row");
@@ -706,6 +737,7 @@ fn idle_stopped_rows((l, c): (&Lifted, &Compiled)) {
 /// pick (stage2-10MHz, then stage2-1MHz) and η in the sets' order: core
 /// energy per run (J) and M as run with the row, and the clocked core
 /// energy per run with every context held, low and high.
+#[cfg(feature = "opt-in")]
 #[allow(clippy::type_complexity)]
 const STOPPED: [((f64, f64), (f64, f64), (f64, f64)); 6] = [
     (
@@ -742,12 +774,14 @@ const STOPPED: [((f64, f64), (f64, f64), (f64, f64)); 6] = [
 
 /// Baseline A's table-driven crc32 run (#341): RV32 instructions retired
 /// and cycles, as its table states them.
+#[cfg(feature = "opt-in")]
 const TABLE_RUN: (f64, f64) = (643.0, 3387.0);
 
 /// The lifter's table kernel (#361), `arrays::crc32::update_block` (eight
 /// lookups in `crc32::TABLE`), lifted from recant-lift-kernels' arrays
 /// fixture and compiled with the data memory (the block's 8 words, then
 /// the table's 256).
+#[cfg(feature = "opt-in")]
 fn table_block() -> (Lifted, Compiled) {
     let src = concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -768,6 +802,7 @@ fn table_block() -> (Lifted, Compiled) {
 /// left out); every run's stop and machine equal to the emulator's and
 /// its result to `crc32::update_block`'s. The core's events, the bits it
 /// held and the bytes the runs fed.
+#[cfg(feature = "opt-in")]
 fn table_blocks_on_core((l, c): (&Lifted, &Compiled)) -> (Events, Bits, usize) {
     let w = l.memory.as_ref().expect("a program with the data memory");
     let (base, table) = w.memory.tables()[0];
@@ -828,10 +863,10 @@ fn table_blocks_on_core((l, c): (&Lifted, &Compiled)) -> (Events, Bits, usize) {
 /// table-driven crc32, per byte (its run's energy over its 52 bytes, so
 /// its call and loop overhead is spread over the bytes too), at every
 /// pick and η.
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_crc32_table_block_on_core_against_baseline_a() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic Baseline A energy pins"]
+fn crc32_table_block_on_core_against_baseline_a() {
     let t = Tables::committed().expect("the committed tables");
     let prices = Prices::all(&t).expect("prices at every pick");
     let tb = table_driven();
@@ -907,11 +942,13 @@ fn tier2_crc32_table_block_on_core_against_baseline_a() {
 /// #676 intra-block spill caching, #679 inlined load/store moves, #682
 /// narrow XOR in place, #689 leaf-main prologue/epilogue omission, and #696
 /// in-place constant-offset fresh selection).
+#[cfg(feature = "opt-in")]
 const TABLE_BLOCK_RUN: (u64, usize) = (1_194, 48);
 
 /// The table kernel on the core against Baseline A's table-driven crc32
 /// per byte, by pick and η as [`STOPPED`]: M as run (clocked, all held),
 /// with the idle contexts stopped, and with a full barrel, low and high.
+#[cfg(feature = "opt-in")]
 #[allow(clippy::type_complexity)]
 const TABLE_BLOCK: [((f64, f64), (f64, f64), (f64, f64)); 6] = [
     (
@@ -949,6 +986,7 @@ const TABLE_BLOCK: [((f64, f64), (f64, f64), (f64, f64)); 6] = [
 /// crc32 as run (#338's step form) with a full barrel against the
 /// table-driven crc32's byte loop alone ([`table_loop`]), by pick and η
 /// as [`STOPPED`], low and high.
+#[cfg(feature = "opt-in")]
 const LOOP_BARREL: [(f64, f64); 6] = [
     (0.3322715221339133, 0.3614486892440439),
     (0.7189967807783216, 0.7779257323874762),

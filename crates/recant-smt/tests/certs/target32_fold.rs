@@ -77,7 +77,8 @@ fn folds((head, lines): (String, Vec<(usize, String)>)) -> (Folded, Folded) {
 /// name but the step that reads a load, which it reads as before (the
 /// lifter refuses that one by the counter's bound).
 #[test]
-fn both_readers_fold_count_lengths_alike() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_both_readers_fold_count_lengths_alike() {
     for ir in [deflate32(), huffman32()] {
         let (l, c) = folds(body(ir, COUNT_LENGTHS));
         assert_eq!(l, c);
@@ -168,8 +169,8 @@ fn both_readers_fold_count_lengths_alike() {
 /// `lift-struct`, `lift-sim`, `lift-mem` and the whole-run `lift` prove,
 /// as the host's lift of the same function.
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn the_rv32im_count_lengths_is_certified() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_the_rv32im_count_lengths_is_certified() {
     let z3 = crate::support::z3();
     for ir in [deflate32(), huffman32()] {
         let sym = symbol(ir, COUNT_LENGTHS);

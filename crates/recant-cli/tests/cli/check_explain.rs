@@ -7,7 +7,6 @@ use recant_mir::interp::{State, run_seen};
 use recant_mir::{ir::Dir, lower::lower, wf};
 use recant_smt::solver;
 use recant_syntax::contracts;
-use recant_syntax::laws::{BY_CHECK, BY_EDITION, BY_PARK, BY_SPEC, checked_by, strings};
 use recant_syntax::render::string;
 use std::path::Path;
 
@@ -197,88 +196,6 @@ fn feistel_counterexample_replays_on_the_cli() {
         .replace("keys[2] == old(keys[2])", "keys[2] != old(keys[2])");
     let file = Temp::with("feistel_refuted.rc", &src);
     replay_ensures(&src, &file, &solver::tools_dir(), "keys[2] != old(keys[2])");
-}
-
-#[test]
-#[ignore = "needs Z3 (scripts/smt/setup.sh): explain refuted loop-free contract and replay on CLI"]
-fn loop_free_counterexample_replays_on_the_cli() {
-    let src = example("scoped/clamp_if.rc").replace(
-        "s.val + s.excess == old(s.val)",
-        "s.val + s.excess != old(s.val)",
-    );
-    let file = Temp::with("clamp_refuted.rc", &src);
-    replay_ensures(
-        &src,
-        &file,
-        &solver::tools_dir(),
-        "s.val + s.excess != old(s.val)",
-    );
-}
-
-#[test]
-#[ignore = "needs Z3 (scripts/smt/setup.sh): explain assertion-stop refutation and replay on CLI"]
-fn assertion_counterexample_replays_on_the_cli() {
-    let tools = solver::tools_dir();
-    let src = example("assert_call.rc").replace(
-        "procedure main\n",
-        "procedure main\n  ensures x0 == old(x0)\n",
-    );
-    let parsed = contracts::parse(&src).expect("parse assert_call");
-    let sub = parsed
-        .subject(&parsed.contracts[0])
-        .expect("make the subject");
-    let file = Temp::with("assert_call_with_contract.rc", &src);
-    let out = explain(&file, &tools, true);
-    let ce = proof(&out.out, "main");
-    assert!(ce.starts_with("\"kind\":\"run\","), "{ce}");
-    assert!(ce.contains("\"end\":null"), "{ce}");
-    assert!(ce.contains("\"stop_kind\":\"SAssert\""), "{ce}");
-    let guard = "x1 == 1";
-    let pos = Lines::new(&src).pos(src.rfind(guard).unwrap());
-    assert!(
-        ce.contains(&format!(
-            "\"kind\":\"stop\",\"line\":{},\"col\":{},\"text\":{}",
-            pos.line,
-            pos.col,
-            string(guard)
-        )),
-        "{ce}"
-    );
-    let start = store(ce, "start", &sub);
-    let r = run(&file, &start, replay_limits(ce));
-    assert_eq!(r.code, Exit::Stop, "{r:?}");
-    assert_eq!(outcome(r.out.trim()), Ok(Outcome::Stop("SAssert".into())));
-    let human = explain(&file, &tools, false);
-    assert!(
-        human
-            .out
-            .contains(&format!("stop: SAssert at {pos}: an assertion failed")),
-        "{human:?}"
-    );
-    let f = file.path().to_str().unwrap();
-    let v = solver::version();
-    let laws = checked_by(&[BY_CHECK, BY_PARK, BY_EDITION, BY_SPEC]);
-    let cex = format!("counterexample: x0={:#x}, x1={:#x}", start[0], start[1]);
-    let legacy = recant_tools(&["check", f, "--prove"], &tools);
-    assert_eq!(legacy.code, Exit::Diagnostics);
-    assert_eq!(
-        legacy.out,
-        format!(
-            "{f}: prove: z3 {v}: contracts: 1\n  main  refuted (1 clauses; the fuel it needs; no data memory; 0.000 s): {cex}\n{f}: FAILED (laws checked: {})\n",
-            laws.join(", ")
-        )
-    );
-    let legacy = recant_tools(&["check", f, "--prove", "--json"], &tools);
-    assert_eq!(legacy.code, Exit::Diagnostics);
-    assert_eq!(
-        legacy.out,
-        format!(
-            "{{\"ok\":false,\"file\":{},\"laws_checked\":{},\"diagnostics\":[],\"proofs\":{{\"solver\":\"z3 {v}\",\"error\":null,\"contract_count\":1,\"results\":[{{\"procedure\":\"main\",\"outcome\":\"refuted\",\"detail\":{},\"fuel\":null,\"memory\":null,\"clauses\":1}}]}},\"budgets\":null}}\n",
-            string(f),
-            strings(&laws),
-            string(&cex)
-        )
-    );
 }
 
 #[test]

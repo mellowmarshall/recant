@@ -1,44 +1,138 @@
 //! `recant test` v2 on the real binary: `--opt` differential runs, `--list`
 //! discovery, `--format junit` and `--fail-fast` / `-x`.
 
+use crate::cli_json::{Json, parse};
 use crate::support::{Ran, Temp, example, examples_dir, recant, recant_in};
 use recant_cli::exit::Exit;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 
-fn python(r: &Ran, prelude: &str, assertions: &str) {
-    let code =
-        format!("import sys, json\nimport xml.etree.ElementTree as ET\n{prelude}\n{assertions}");
-    let output = Command::new("python3")
-        .args(["-I", "-c", &code, &r.out])
-        .output()
-        .unwrap();
+pub(crate) struct JunitCase {
+    pub(crate) name: String,
+    pub(crate) classname: String,
+    pub(crate) skipped: Option<String>,
+    pub(crate) failure: Option<(String, String)>,
+}
+
+pub(crate) struct JunitSuite {
+    pub(crate) failures: usize,
+    pub(crate) skipped: usize,
+    pub(crate) cases: Vec<JunitCase>,
+}
+
+fn unescape_xml(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(amp) = rest.find('&') {
+        out.push_str(&rest[..amp]);
+        rest = &rest[amp + 1..];
+        let semi = rest
+            .find(';')
+            .unwrap_or_else(|| panic!("unterminated XML entity in {s:?}"));
+        match &rest[..semi] {
+            "amp" => out.push('&'),
+            "lt" => out.push('<'),
+            "gt" => out.push('>'),
+            "quot" => out.push('"'),
+            "apos" => out.push('\''),
+            "#9" => out.push('\t'),
+            "#10" => out.push('\n'),
+            "#13" => out.push('\r'),
+            other => panic!("unexpected XML entity `&{other};` in {s:?}"),
+        }
+        rest = &rest[semi + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn xml_attr(tag: &str, key: &str) -> String {
+    let needle = format!("{key}=\"");
+    let mut offset = 0;
+    let start = loop {
+        let rel = tag[offset..]
+            .find(&needle)
+            .unwrap_or_else(|| panic!("missing {key} in {tag:?}"));
+        let pos = offset + rel;
+        if pos == 0 || tag.as_bytes()[pos - 1].is_ascii_whitespace() {
+            break pos + needle.len();
+        }
+        offset = pos + 1;
+    };
+    let end = start
+        + tag[start..]
+            .find('"')
+            .unwrap_or_else(|| panic!("unclosed {key} in {tag:?}"));
+    unescape_xml(&tag[start..end])
+}
+
+pub(crate) fn parse_junit(raw: &str) -> JunitSuite {
     assert!(
-        output.status.success(),
-        "{r:?}\n{}",
-        String::from_utf8_lossy(&output.stderr)
+        raw.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites "),
+        "{raw}"
     );
-}
-
-fn json(r: &Ran, assertions: &str) {
-    python(r, "s = json.loads(sys.argv[1])", assertions);
-}
-
-fn junit(r: &Ran, assertions: &str) {
-    python(
-        r,
-        "assert sys.argv[1].startswith('<?xml version=\"1.0\" encoding=\"UTF-8\"?>\\n<testsuites ')
-root = ET.fromstring(sys.argv[1].encode())
-assert root.tag == 'testsuites'
-suite, = root
-cases = suite.findall('testcase')
-for el in (root, suite):
-    assert int(el.get('tests')) == len(cases)
-    assert int(el.get('failures')) == sum(1 for c in cases if c.find('failure') is not None)
-    assert int(el.get('skipped')) == sum(1 for c in cases if c.find('skipped') is not None)",
-        assertions,
-    );
+    assert!(raw.ends_with("  </testsuite>\n</testsuites>\n"), "{raw}");
+    let lines: Vec<&str> = raw.lines().collect();
+    assert!(lines.len() >= 5, "{raw}");
+    let root_tag = lines[1];
+    let suite_tag = lines[2].trim();
+    assert!(suite_tag.starts_with("<testsuite "), "{raw}");
+    let mut cases = Vec::new();
+    for line in &lines[3..lines.len() - 2] {
+        let t = line.trim();
+        let rest = t
+            .strip_prefix("<testcase ")
+            .and_then(|s| s.strip_suffix("</testcase>"))
+            .unwrap_or_else(|| panic!("bad testcase line: {t:?}"));
+        let (open, body) = rest
+            .split_once('>')
+            .unwrap_or_else(|| panic!("unclosed testcase tag: {t:?}"));
+        let classname = xml_attr(open, "classname");
+        let name = xml_attr(open, "name");
+        let (skipped, failure) = if body.is_empty() {
+            (None, None)
+        } else if let Some(sk) = body.strip_prefix("<skipped ") {
+            assert!(sk.ends_with("/>"), "{body:?}");
+            (Some(xml_attr(sk, "message")), None)
+        } else if let Some(fl) = body.strip_prefix("<failure ") {
+            let fl = fl
+                .strip_suffix("</failure>")
+                .unwrap_or_else(|| panic!("bad failure: {body:?}"));
+            let (fopen, ftext) = fl
+                .split_once('>')
+                .unwrap_or_else(|| panic!("unclosed failure: {body:?}"));
+            (
+                None,
+                Some((xml_attr(fopen, "message"), unescape_xml(ftext))),
+            )
+        } else {
+            panic!("unexpected testcase body: {body:?}");
+        };
+        cases.push(JunitCase {
+            name,
+            classname,
+            skipped,
+            failure,
+        });
+    }
+    let failures = cases.iter().filter(|c| c.failure.is_some()).count();
+    let skipped = cases.iter().filter(|c| c.skipped.is_some()).count();
+    for tag in [root_tag, suite_tag] {
+        assert_eq!(
+            xml_attr(tag, "tests").parse::<usize>().unwrap(),
+            cases.len()
+        );
+        assert_eq!(
+            xml_attr(tag, "failures").parse::<usize>().unwrap(),
+            failures
+        );
+        assert_eq!(xml_attr(tag, "skipped").parse::<usize>().unwrap(), skipped);
+    }
+    JunitSuite {
+        failures,
+        skipped,
+        cases,
+    }
 }
 
 fn path(p: &Path) -> &str {
@@ -67,6 +161,14 @@ fn failing() -> String {
     example("memory/burn.rc").replace("-> [0, 3]", "-> [0, 4]")
 }
 
+fn errs(file: &Json) -> Vec<&str> {
+    file.field("errors")
+        .as_arr()
+        .iter()
+        .map(Json::as_str)
+        .collect()
+}
+
 #[test]
 fn opt_verifies_forward_backward_io_and_fuel_on_every_engine() {
     let dir = examples_dir();
@@ -77,14 +179,14 @@ fn opt_verifies_forward_backward_io_and_fuel_on_every_engine() {
         dir.join("chacha_quarter_round.rc"),
         stream,
     ];
-    let vectors: usize = files
+    let vectors: i64 = files
         .iter()
         .map(|f| {
             fs::read_to_string(f)
                 .unwrap()
                 .lines()
                 .filter(|l| l.starts_with("// run:"))
-                .count()
+                .count() as i64
         })
         .sum();
     for engine in ["mir", "emu", "both"] {
@@ -92,13 +194,13 @@ fn opt_verifies_forward_backward_io_and_fuel_on_every_engine() {
         args.extend(files.iter().map(|f| path(f)));
         let r = recant(&args);
         assert_eq!(r.code, Exit::Ok, "{r:?}");
-        json(
-            &r,
-            &format!(
-                "assert s['passed'] and s['schema'] == 'recant.test.v1' and s['engine'] == '{engine}'
-assert s['files_total'] == 4 and s['vectors_total'] == s['vectors_passed'] == {vectors}"
-            ),
-        );
+        let s = parse(&r.out);
+        assert!(s.field("passed").as_bool());
+        assert_eq!(s.field("schema").as_str(), "recant.test.v1");
+        assert_eq!(s.field("engine").as_str(), engine);
+        assert_eq!(s.field("files_total").as_i64(), 4);
+        assert_eq!(s.field("vectors_total").as_i64(), vectors);
+        assert_eq!(s.field("vectors_passed").as_i64(), vectors);
     }
 }
 
@@ -114,17 +216,20 @@ fn opt_reports_baseline_and_optimized_mismatches_once_per_vector() {
         "--json",
     ]);
     assert_eq!(r.code, Exit::Diagnostics, "{r:?}");
-    json(
-        &r,
-        "assert s['vectors_total'] == 2 and s['vectors_failed'] == 1
-errors = s['files'][0]['errors']
-for engine in ('mir', 'emu', 'mir-opt', 'emu-opt'):
-    assert f'line 7 vector 1: {engine} forward: want [0, 4], got [0, 3]' in errors, errors",
-    );
+    let s = parse(&r.out);
+    assert_eq!(s.field("vectors_total").as_i64(), 2);
+    assert_eq!(s.field("vectors_failed").as_i64(), 1);
+    let errors = errs(&s.field("files").as_arr()[0]);
+    for engine in ["mir", "emu", "mir-opt", "emu-opt"] {
+        let want = format!("line 7 vector 1: {engine} forward: want [0, 4], got [0, 3]");
+        assert!(errors.contains(&want.as_str()), "{errors:?}");
+    }
     let r = recant(&["test", path(bad.path()), "--json"]);
-    json(
-        &r,
-        "assert not any('-opt' in e for e in s['files'][0]['errors'])",
+    let s = parse(&r.out);
+    assert!(
+        !errs(&s.field("files").as_arr()[0])
+            .iter()
+            .any(|e| e.contains("-opt"))
     );
 }
 
@@ -148,16 +253,37 @@ fn list_discovers_files_and_counts_vectors_without_running_them() {
     ] {
         let r = recant_in(dir.path(), args);
         assert_eq!(r.code, Exit::Ok, "{r:?}");
-        json(
-            &r,
-            "assert s['files_total'] == 3 and s['vectors_total'] == 5 and s['errors'] == []
-assert [(f['path'], f['kind'], f['vectors']) for f in s['files']] == [('./a_prog.rc', 'program', 2), ('./b_lib.rc', 'library', 0), ('./c_io.rc', 'program', 3)]",
+        let s = parse(&r.out);
+        assert_eq!(s.field("files_total").as_i64(), 3);
+        assert_eq!(s.field("vectors_total").as_i64(), 5);
+        assert!(s.field("errors").as_arr().is_empty());
+        let rows: Vec<(&str, &str, i64)> = s
+            .field("files")
+            .as_arr()
+            .iter()
+            .map(|f| {
+                (
+                    f.field("path").as_str(),
+                    f.field("kind").as_str(),
+                    f.field("vectors").as_i64(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("./a_prog.rc", "program", 2),
+                ("./b_lib.rc", "library", 0),
+                ("./c_io.rc", "program", 3),
+            ]
         );
     }
     let r = recant_in(dir.path(), &["test", "--list", "--json", "--filter", "lib"]);
-    json(
-        &r,
-        "assert s['files_total'] == 1 and s['files'][0]['kind'] == 'library'",
+    let s = parse(&r.out);
+    assert_eq!(s.field("files_total").as_i64(), 1);
+    assert_eq!(
+        s.field("files").as_arr()[0].field("kind").as_str(),
+        "library"
     );
     for args in [
         &["test", "--list", "--json", "--filter", "absent"][..],
@@ -165,9 +291,11 @@ assert [(f['path'], f['kind'], f['vectors']) for f in s['files']] == [('./a_prog
     ] {
         let r = recant_in(dir.path(), args);
         assert_eq!(r.code, Exit::Diagnostics, "{r:?}");
-        json(
-            &r,
-            "assert not s['passed'] and s['files_total'] == 0 and len(s['errors']) == 1",
+        let s = parse(&r.out);
+        assert!(
+            !s.field("passed").as_bool()
+                && s.field("files_total").as_i64() == 0
+                && s.field("errors").as_arr().len() == 1
         );
     }
     for format in ["sarif", "junit"] {
@@ -186,28 +314,27 @@ fn junit_reports_passes_failures_skipped_libraries_and_escapes_text() {
     ]);
     let r = recant_in(dir.path(), &["test", "--format", "junit"]);
     assert_eq!(r.code, Exit::Diagnostics, "{r:?}");
-    junit(
-        &r,
-        "assert [c.get('name') for c in cases] == ['./a_ok.rc', './b_lib.rc', './c<&>\"\\'\\ufffd.rc']
-assert [c.get('classname') for c in cases] == ['recant.test.mir'] * 3
-assert int(suite.get('failures')) == 1 and int(suite.get('skipped')) == 1
-assert cases[1].find('skipped').get('message') == 'library (no main)'
-fail = cases[2].find('failure')
-assert fail.get('message') == 'line 7 vector 1: mir forward: want [0, 4], got [0, 3]'
-assert fail.text.startswith('FAIL ./c<&>') and 'mir forward' in fail.text",
-    );
+    let j = parse_junit(&r.out);
+    let names: Vec<&str> = j.cases.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["./a_ok.rc", "./b_lib.rc", "./c<&>\"'\u{fffd}.rc"]);
+    assert!(j.cases.iter().all(|c| c.classname == "recant.test.mir"));
+    assert_eq!((j.failures, j.skipped), (1, 1));
+    assert_eq!(j.cases[1].skipped.as_deref(), Some("library (no main)"));
+    let (msg, body) = j.cases[2].failure.as_ref().expect("failure");
+    assert_eq!(msg, "line 7 vector 1: mir forward: want [0, 4], got [0, 3]");
+    assert!(body.starts_with("FAIL ./c<&>") && body.contains("mir forward"));
+
     let r = recant_in(dir.path(), &["test", "--format", "junit", "--filter", "_"]);
     assert_eq!(r.code, Exit::Ok, "{r:?}");
-    junit(
-        &r,
-        "assert len(cases) == 2 and suite.get('failures') == '0' and suite.get('skipped') == '1'",
-    );
+    let j = parse_junit(&r.out);
+    assert_eq!((j.cases.len(), j.failures, j.skipped), (2, 0, 1));
+
     let r = recant_in(dir.path(), &["test", "--format", "junit", "absent.rc"]);
     assert_eq!(r.code, Exit::Diagnostics, "{r:?}");
-    junit(
-        &r,
-        "assert cases[0].get('name') == 'discovery' and cases[0].find('failure') is not None",
-    );
+    let j = parse_junit(&r.out);
+    assert_eq!(j.cases[0].name, "discovery");
+    assert!(j.cases[0].failure.is_some());
+
     let feistel = examples_dir().join("scoped/with_feistel.rc");
     let r = recant(&["check", path(&feistel), "--format", "junit"]);
     assert_eq!(r.code, Exit::Usage, "{r:?}");
@@ -223,10 +350,9 @@ fn fail_fast_stops_after_the_first_failing_file_in_every_format() {
         ("d_ok.rc", example("memory/burn.rc")),
     ]);
     let r = recant_in(dir.path(), &["test", "--json"]);
-    json(
-        &r,
-        "assert s['files_total'] == 4 and s['files_failed'] == 2",
-    );
+    let s = parse(&r.out);
+    assert_eq!(s.field("files_total").as_i64(), 4);
+    assert_eq!(s.field("files_failed").as_i64(), 2);
     for flag in ["--fail-fast", "-x"] {
         let r = recant_in(dir.path(), &["test", flag]);
         assert_eq!(r.code, Exit::Diagnostics, "{r:?}");
@@ -234,27 +360,47 @@ fn fail_fast_stops_after_the_first_failing_file_in_every_format() {
         assert_eq!(rows.len(), 3, "{r:?}");
         assert!(rows[0].starts_with("PASS ./a_ok.rc") && rows[1].starts_with("FAIL ./b_bad.rc"));
         assert!(rows[2].starts_with("FAIL  2 files (1 failed)"), "{r:?}");
+
         let r = recant_in(dir.path(), &["test", flag, "--json"]);
         assert_eq!(r.code, Exit::Diagnostics, "{r:?}");
-        json(
-            &r,
-            "assert not s['passed'] and s['files_total'] == 2 and s['files_failed'] == 1
-assert [f['path'] for f in s['files']] == ['./a_ok.rc', './b_bad.rc']",
+        let s = parse(&r.out);
+        assert!(
+            !s.field("passed").as_bool()
+                && s.field("files_total").as_i64() == 2
+                && s.field("files_failed").as_i64() == 1
         );
+        let paths: Vec<&str> = s
+            .field("files")
+            .as_arr()
+            .iter()
+            .map(|f| f.field("path").as_str())
+            .collect();
+        assert_eq!(paths, ["./a_ok.rc", "./b_bad.rc"]);
+
         let r = recant_in(dir.path(), &["test", flag, "--format", "sarif"]);
         assert_eq!(r.code, Exit::Diagnostics, "{r:?}");
-        json(
-            &r,
-            "results = s['runs'][0]['results']
-uris = {l['physicalLocation']['artifactLocation']['uri'] for x in results for l in x.get('locations', [])}
-assert results and all('b_bad.rc' in u for u in uris) and uris",
-        );
+        let s = parse(&r.out);
+        let results = s.field("runs").as_arr()[0].field("results").as_arr();
+        assert!(!results.is_empty());
+        let uris: Vec<&str> = results
+            .iter()
+            .filter_map(|x| x.get("locations"))
+            .flat_map(|locs| locs.as_arr())
+            .map(|l| {
+                l.field("physicalLocation")
+                    .field("artifactLocation")
+                    .field("uri")
+                    .as_str()
+            })
+            .collect();
+        assert!(!uris.is_empty() && uris.iter().all(|u| u.contains("b_bad.rc")));
+
         let r = recant_in(dir.path(), &["test", flag, "--format", "junit"]);
         assert_eq!(r.code, Exit::Diagnostics, "{r:?}");
-        junit(
-            &r,
-            "assert [c.get('name') for c in cases] == ['./a_ok.rc', './b_bad.rc'] and suite.get('failures') == '1'",
-        );
+        let j = parse_junit(&r.out);
+        let names: Vec<&str> = j.cases.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["./a_ok.rc", "./b_bad.rc"]);
+        assert_eq!(j.failures, 1);
     }
     let r = recant_in(dir.path(), &["test", "-x", "--filter", "ok"]);
     assert_eq!(r.code, Exit::Ok, "{r:?}");
@@ -275,7 +421,7 @@ fn conflicting_and_unknown_flags_are_usage_errors() {
         &["check", f, "--format", "junit"],
         &["run", f, "--fail-fast"],
     ] {
-        let r = recant(bad);
+        let r: Ran = recant(bad);
         assert_eq!(r.code, Exit::Usage, "{bad:?} {r:?}");
     }
 }

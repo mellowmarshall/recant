@@ -98,7 +98,8 @@ fn mutate_one_pisa_instr(p: &mut recant_backend::Compiled) -> String {
 }
 
 #[test]
-fn qgemm_lcg_dual_readers_and_near_misses() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_qgemm_lcg_dual_readers_and_near_misses() {
     let ir0 = whole_dbg0();
     let ir2 = whole_dbg2();
     let shapes: [(&str, u32); 3] = [("next_u32", 32), ("next_i16", 16), ("next_i8", 8)];
@@ -190,8 +191,8 @@ fn qgemm_lcg_dual_readers_and_near_misses() {
 }
 
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn qgemm_lcg_proves_and_mutants_refute_with_z3() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_qgemm_lcg_proves_and_mutants_refute_with_z3() {
     let t0 = Instant::now();
     let s = z3();
     let mut proved = 0usize;

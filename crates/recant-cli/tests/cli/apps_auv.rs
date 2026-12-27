@@ -7,17 +7,31 @@
 //! its run scaled from it (#2022); the #18 bank tank on the core's own
 //! traces.
 
+#[cfg(feature = "opt-in")]
 use crate::tiers::root;
-use recant_cli::apps_auv::{self, EKF_STEPS, MODES, NOT_PRICED, TICK_HZ};
+use recant_cli::apps_auv::{self, EKF_STEPS};
+#[cfg(feature = "opt-in")]
+use recant_cli::apps_auv::{MODES, NOT_PRICED, TICK_HZ};
+#[cfg(feature = "opt-in")]
 use recant_cli::apps_auv_ekf::{self, PRIOR, PRIOR_VAR, TRUTH};
+#[cfg(feature = "opt-in")]
 use recant_cli::apps_auv_tank;
+#[cfg(feature = "opt-in")]
 use recant_cli::scorecard::emit_workloads_ir;
-use recant_core_model::energy::{Baseline, Hold, Prices, Tables};
+use recant_core_model::energy::{Baseline, Tables};
+#[cfg(feature = "opt-in")]
+use recant_core_model::energy::{Hold, Prices};
+#[cfg(feature = "opt-in")]
 use recant_core_model::timing::Timing;
+#[cfg(feature = "opt-in")]
 use recant_workloads::cordic::vector;
+#[cfg(feature = "opt-in")]
 use recant_workloads::ekf_q16::EkfQ16;
+#[cfg(feature = "opt-in")]
 use recant_workloads::pid::{GainsQ16, PidQ15};
+#[cfg(feature = "opt-in")]
 use recant_workloads::qmatrix::{Fmt, QMat};
+#[cfg(feature = "opt-in")]
 use std::path::PathBuf;
 
 /// Baseline A's per-tick figures are its measured rows over their own run
@@ -33,10 +47,10 @@ fn auv_baseline_a_tick_is_ekf_over_its_steps_and_pid_over_its_samples() {
     assert!(ekf > 100.0 * pid, "{ekf} {pid}");
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_auv_tick_runs_lifted_pid_on_the_core_against_native_and_baseline_a() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic Tier 2 workload sweep"]
+fn auv_tick_runs_lifted_pid_on_the_core_against_native_and_baseline_a() {
     let tmp = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("apps-auv");
     let ir_path = tmp.join("recant_workloads.ll");
     emit_workloads_ir(&root(), &ir_path, &tmp.join("target")).expect("RV32IM IR");

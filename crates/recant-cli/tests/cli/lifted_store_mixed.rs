@@ -54,6 +54,7 @@ const BASE: GainsQ16 = GainsQ16 {
 /// `profile --lift step` from each case's state: both runs end at native
 /// `step`'s `u` and state, and the inputs the old cut lost are in play.
 #[test]
+#[ignore = "audit: lifted workloads rustc LLVM IR compilation"]
 fn mixed_width_store_words_keep_their_field_widths() {
     let ir_text = pid_ir();
     let sym = pid_step_ir::step_symbol(&ir_text);

@@ -18,7 +18,8 @@ use recant_smt::solver::{ATTEMPT_RLIMIT as RLIM, LONG_RLIMIT};
 use recant_smt::{backend_cert, llvm_ir, sim_lift};
 
 #[test]
-fn prove_by_cases_records_valid_lock_rows_across_verdicts() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_prove_by_cases_records_valid_lock_rows_across_verdicts() {
     let empty_and = mk_cert(
         Claim::Backend,
         "empty-and",
@@ -140,8 +141,8 @@ fn prove_by_cases_records_valid_lock_rows_across_verdicts() {
 }
 
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn ops_signed_proves_and_refutes_near_misses_with_z3() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_ops_signed_proves_and_refutes_near_misses_with_z3() {
     let z3 = crate::support::z3();
     let cache = Cache::standard();
     let univ = cache

@@ -138,6 +138,7 @@ fn main() {
 ";
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_c_matches_recant_run_on_const_fn_programs_forward_and_backward() {
     let file = Temp::with("const_fn.rc", PROGRAM);
     let part = emitted(file.path()).expect("stage 1 accepts the program");
@@ -157,6 +158,7 @@ fn stage1_c_matches_recant_run_on_const_fn_programs_forward_and_backward() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_c_wraps_narrow_const_fn_and_typed_const_results_as_recant_run_does() {
     let file = Temp::with("narrow_const.rc", NARROW);
     let part = emitted(file.path()).expect("stage 1 accepts the program");
@@ -178,6 +180,7 @@ fn stage1_c_wraps_narrow_const_fn_and_typed_const_results_as_recant_run_does() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_const_fn_and_bound_errors_where_the_rust_compiler_does() {
     let cases = [
         format!(
@@ -307,6 +310,7 @@ fn stage1_refuses_const_fn_and_bound_errors_where_the_rust_compiler_does() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_accepts_the_const_fn_forms_check_accepts() {
     for body in [
         "const fn f(a: u8) -> bool {\n  a < 3 && 1\n}\nconst K = f(2)\nx: bool\nfn main() {\n  x ^= K\n}\n",
@@ -412,6 +416,7 @@ fn main() {
 ";
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_c_matches_recant_run_on_const_fn_ranges_at_the_type_limits() {
     let file = Temp::with("ranges.rc", RANGES);
     let part = emitted(file.path()).expect("stage 1 accepts the program");

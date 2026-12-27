@@ -402,10 +402,10 @@ mod tests {
         check_error_waves_periodic(&[(0.7, 1e-8)], true);
     }
 
+    #[cfg(feature = "opt-in")]
     #[test]
-    #[ignore = "tier2"]
-    fn tier2_every_error_wave_of_the_margins_and_the_evens_is_periodic_too() {
-        let _budget = recant_meter_budgets::budget!();
+    #[ignore = "audit: periodic SPICE deck/bank sweep"]
+    fn every_error_wave_of_the_margins_and_the_evens_is_periodic_too() {
         check_error_waves_periodic(&[(0.7, 1e-8), (0.6, 1e-7)], false);
     }
 

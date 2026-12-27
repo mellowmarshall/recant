@@ -1,45 +1,34 @@
 #![doc = "Independent RFC 8259 JSON, XML/SVG, and escaped Markdown round-trip tests."]
 
-use std::process::Command;
-
 use super::benchmarks::{edition_2028_3d_stack, four_link_minimal};
 use super::*;
+use crate::report_validate::{parse_json, parse_svg};
 
 fn verify_json_and_svg(assembly: &SpatialLinkAssembly) {
-    let code = r#"
-import json, sys, xml.etree.ElementTree as ET
-def reject(val):
-    raise ValueError(val)
-def unique(pairs):
-    assert len(dict(pairs)) == len(pairs)
-    return dict(pairs)
-jtxt = sys.argv[1]
-stxt = sys.argv[2]
-assert "-0.0" not in jtxt and "-0.0" not in stxt
-d = json.loads(jtxt, parse_constant=reject, object_pairs_hook=unique)
-json.dumps(d, allow_nan=False)
-assert d["schema"] == "recant.layout.spatial_links.v1"
-assert d["provenance"] == "[I] UNCALIBRATED"
-assert d["co_drc"] == "pass"
-assert len(d["summary"]) == 4
-assert sum(s["count"] for s in d["summary"]) == len(d["links"])
-root = ET.fromstring(stxt)
-ns = "{http://www.w3.org/2000/svg}"
-assert root.tag == ns + "svg"
-assert not list(root.iter(ns + "script"))
-panels = [e for e in root.iter(ns + "g") if e.get("class") == "tier-panel"]
-assert len(panels) == d["tier_count"]
-islands = [e for e in root.iter(ns + "rect") if e.get("class") == "island"]
-assert len(islands) == len(d["islands"])
-"#;
-    let out = Command::new("python3")
-        .args(["-B", "-c", code, &assembly.json(), &assembly.svg()])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    let jtxt = assembly.json();
+    let stxt = assembly.svg();
+    assert!(!jtxt.contains("-0.0") && !stxt.contains("-0.0"));
+    let d = parse_json(&jtxt).unwrap();
+    assert_eq!(d.get("schema").as_str(), "recant.layout.spatial_links.v1");
+    assert_eq!(d.get("provenance").as_str(), "[I] UNCALIBRATED");
+    assert_eq!(d.get("co_drc").as_str(), "pass");
+    let summary = d.get("summary").as_arr();
+    assert_eq!(summary.len(), 4);
+    let total: usize = summary.iter().map(|s| s.get("count").as_usize()).sum();
+    assert_eq!(total, d.get("links").as_arr().len());
+    let root = parse_svg(&stxt).unwrap();
+    let all = root.descendants();
+    assert_eq!(
+        all.iter()
+            .filter(|e| e.name == "g" && e.attr("class") == Some("tier-panel"))
+            .count(),
+        d.get("tier_count").as_usize()
+    );
+    assert_eq!(
+        all.iter()
+            .filter(|e| e.name == "rect" && e.attr("class") == Some("island"))
+            .count(),
+        d.get("islands").as_arr().len()
     );
 }
 

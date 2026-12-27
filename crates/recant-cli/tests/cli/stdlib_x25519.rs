@@ -22,7 +22,6 @@
 use crate::stdlib_fips::{erased, module, named};
 use crate::support::{Temp, recant};
 use recant_cli::exit::Exit;
-use recant_workloads::x25519;
 
 /// A number below `2^256` as four little-endian 64-bit words.
 type U256 = [u64; 4];
@@ -47,24 +46,8 @@ const OFFSET: [u32; 22] = [
     8190, 8190, 8190, 8190, 8190, 8318,
 ];
 
-/// The R-MIR limits of a run, and the PISA-T step limit of one scalar
-/// multiplication (about 130 million steps).
-const FUEL: [&str; 4] = ["--fuel", "4000000", "--budget", "4000000"];
-const STEPS: [&str; 2] = ["--steps", "1000000000"];
-
-/// `--engine engine` with the limits of one scalar multiplication.
-fn limits(engine: &str) -> Vec<&str> {
-    let mut args = vec!["--engine", engine];
-    args.extend(FUEL);
-    if engine != "mir" {
-        args.extend(STEPS);
-    }
-    args
-}
-
-/// The words of the work of one scalar multiplication, and the first words
-/// of the last ladder state and of the last row of the inversion chain.
-const WORK: usize = 28380;
+/// The first words of the last ladder state and of the last row of the
+/// inversion chain.
 const LAST_X2: usize = 22440;
 const LAST_ROW: usize = 28358;
 
@@ -77,10 +60,6 @@ impl Lcg {
             .wrapping_mul(6_364_136_223_846_793_005)
             .wrapping_add(1_442_695_040_888_963_407);
         (self.0 >> 32) as u32
-    }
-
-    fn bytes(&mut self) -> [u8; 32] {
-        std::array::from_fn(|_| self.next() as u8)
     }
 }
 
@@ -145,21 +124,6 @@ fn words(v: U256) -> Vec<u32> {
     v.iter()
         .flat_map(|w| [*w as u32, (w >> 32) as u32])
         .collect()
-}
-
-/// The eight little-endian 32-bit words of 32 bytes.
-fn le_words(b: &[u8; 32]) -> Vec<u32> {
-    b.chunks(4)
-        .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
-        .collect()
-}
-
-fn hex(s: &str) -> [u8; 32] {
-    let v: Vec<u8> = (0..s.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
-        .collect();
-    v.try_into().unwrap()
 }
 
 /// The digits of the record line `name = { d0: .., d21: .. }` that `recant
@@ -435,18 +399,58 @@ fn stdlib_x25519_is_canonical_lint_clean_documented_and_its_field_erases_nothing
     assert!(costs.iter().all(|(_, bits)| *bits == 0), "{costs:?}");
 }
 
-/// A program that runs `x25519` on `n` scalars and u-coordinates in turn,
-/// each into its eight zero words of `shared`.
-fn batch(n: usize) -> String {
-    let w = 8 * n;
-    let swaps = "            for k in 0..8 {
+#[cfg(feature = "opt-in")]
+#[test]
+#[ignore = "audit: periodic Tier 2 workload sweep"]
+fn stdlib_x25519_matches_recant_workloads_on_both_engines_with_and_without_opt() {
+    use recant_workloads::x25519;
+
+    const FUEL: [&str; 4] = ["--fuel", "4000000", "--budget", "4000000"];
+    const STEPS: [&str; 2] = ["--steps", "1000000000"];
+    const WORK: usize = 28380;
+    const STOPS: &str = "edition \"2027\"
+import \"std/x25519.rc\" as lib
+secret scalar: [u32; 8]
+u: [u32; 8]
+secret work: [u32; 28380]
+fn main() {
+  cant lib::x25519_work(&mut work, &scalar, &u)
+}
+";
+
+    fn limits(engine: &str) -> Vec<&str> {
+        let mut args = vec!["--engine", engine];
+        args.extend(FUEL);
+        if engine != "mir" {
+            args.extend(STEPS);
+        }
+        args
+    }
+
+    fn le_words(b: &[u8; 32]) -> Vec<u32> {
+        b.chunks(4)
+            .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
+            .collect()
+    }
+
+    fn hex(s: &str) -> [u8; 32] {
+        let v: Vec<u8> = (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .collect();
+        v.try_into().unwrap()
+    }
+
+    fn batch(n: usize) -> String {
+        let w = 8 * n;
+        let swaps = "            for k in 0..8 {
               s[k] <=> scalars[at + (k as u32)]
               p[k] <=> points[at + (k as u32)]
               o[k] <=> shared[at + (k as u32)]
             }
 ";
-    format!(
-        "edition \"2027\"
+        format!(
+            "edition \"2027\"
 import \"std/x25519.rc\" as lib
 secret scalars: [u32; {w}]
 points: [u32; {w}]
@@ -467,126 +471,104 @@ fn main() {{
   }}
 }}
 "
-    )
-}
+        )
+    }
 
-/// `recant run` of `batch` on the scalars and u-coordinates of `cases` on
-/// `engine` with `args`: `shared` holds `recant_workloads::x25519::x25519` of each.
-/// The output, and the program for its costs.
-fn run_batch(cases: &[([u8; 32], [u8; 32])], engine: &str, args: &[&str]) -> (String, Temp) {
-    let file = Temp::with("std-x25519-batch.rc", &batch(cases.len()));
-    let mut sets = Vec::new();
-    for (i, (k, u)) in cases.iter().enumerate() {
-        for (j, (a, b)) in le_words(k).iter().zip(le_words(u)).enumerate() {
-            sets.push(format!("scalars[{}]={a}", 8 * i + j));
-            sets.push(format!("points[{}]={b}", 8 * i + j));
+    fn run_batch(cases: &[([u8; 32], [u8; 32])], engine: &str, args: &[&str]) -> (String, Temp) {
+        let file = Temp::with("std-x25519-batch.rc", &batch(cases.len()));
+        let mut sets = Vec::new();
+        for (i, (k, u)) in cases.iter().enumerate() {
+            for (j, (a, b)) in le_words(k).iter().zip(le_words(u)).enumerate() {
+                sets.push(format!("scalars[{}]={a}", 8 * i + j));
+                sets.push(format!("points[{}]={b}", 8 * i + j));
+            }
+        }
+        let mut all = vec!["run", file.path().to_str().unwrap(), "--named"];
+        all.extend(limits(engine));
+        all.extend(args);
+        for set in &sets {
+            all.extend(["--set", set]);
+        }
+        let result = recant(&all);
+        assert_eq!(result.code, Exit::Ok, "{args:?}: {}", result.err);
+        let want: Vec<u32> = cases
+            .iter()
+            .flat_map(|(k, u)| le_words(&x25519::x25519(k, u)))
+            .collect();
+        assert_eq!(named(&result.out, "shared"), want, "{args:?}");
+        (result.out, file)
+    }
+
+    fn vectors() -> Vec<([u8; 32], [u8; 32])> {
+        let rfc = [
+            (
+                "a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4",
+                "e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1c4c",
+                "c3da55379de9c6908e94ea4df28d084f32eccf03491c71f754b4075577a28552",
+            ),
+            (
+                "4b66e9d4d1b4673c5ad22691957d6af5c11b6421e0ea01d42ca4169e7918ba0d",
+                "e5210f12786811d3f4b7959d0538ae2c31dbe7106fc03c3efc4cd549c715a493",
+                "95cbde9476e8907d7aade45cb4b873f88b595a68799fa152e6f8f7647aac7957",
+            ),
+        ];
+        let mut cases = Vec::new();
+        for (k, u, out) in rfc {
+            assert_eq!(x25519::x25519(&hex(k), &hex(u)), hex(out));
+            cases.push((hex(k), hex(u)));
+        }
+        let nine = x25519::BASEPOINT;
+        let once = "422c8e7a6227d7bca1350b3e2bb7279f7897b87bb6854b783c60e80311ae3079";
+        assert_eq!(x25519::x25519(&nine, &nine), hex(once));
+        cases.push((nine, nine));
+        let alice = hex("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a");
+        let bob = hex("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb");
+        let (alice_pub, bob_pub) = (x25519::public_key(&alice), x25519::public_key(&bob));
+        let alice_hex = "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a";
+        let bob_hex = "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f";
+        let shared = "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742";
+        assert_eq!((alice_pub, bob_pub), (hex(alice_hex), hex(bob_hex)));
+        assert_eq!(x25519::x25519(&alice, &bob_pub), hex(shared));
+        assert_eq!(x25519::x25519(&bob, &alice_pub), hex(shared));
+        cases.extend([
+            (alice, nine),
+            (bob, nine),
+            (alice, bob_pub),
+            (bob, alice_pub),
+        ]);
+        let mut lcg = Lcg(7748);
+        let bytes = |v: U256| -> [u8; 32] {
+            let w: Vec<u8> = v.iter().flat_map(|x| x.to_le_bytes()).collect();
+            w.try_into().unwrap()
+        };
+        let next_bytes = |g: &mut Lcg| std::array::from_fn(|_| g.next() as u8);
+        cases.push((next_bytes(&mut lcg), bytes(P)));
+        cases.push((next_bytes(&mut lcg), bytes([P[0] + 1, P[1], P[2], P[3]])));
+        cases.push(([0xFF; 32], [0xFF; 32]));
+        for _ in 0..3 {
+            cases.push((next_bytes(&mut lcg), next_bytes(&mut lcg)));
+        }
+        cases
+    }
+
+    fn dirty_work_stops(at: usize, engine: &str) {
+        let file = Temp::with("std-x25519-stops.rc", STOPS);
+        let set = format!("work[{at}]=1");
+        let mut args = vec!["run", file.path().to_str().unwrap()];
+        args.extend(limits(engine));
+        args.extend(["--set", &set]);
+        let result = recant(&args);
+        assert_ne!(result.code, Exit::Ok, "{at} {engine}: {result:?}");
+        let stops: &[&str] = if engine == "both" {
+            &["mir: stop SAssert", "emu: stop SAssert"]
+        } else {
+            &["stop SAssert"]
+        };
+        for stop in stops {
+            assert!(result.out.contains(stop), "{at} {engine}: {result:?}");
         }
     }
-    let mut all = vec!["run", file.path().to_str().unwrap(), "--named"];
-    all.extend(limits(engine));
-    all.extend(args);
-    for set in &sets {
-        all.extend(["--set", set]);
-    }
-    let result = recant(&all);
-    assert_eq!(result.code, Exit::Ok, "{args:?}: {}", result.err);
-    let want: Vec<u32> = cases
-        .iter()
-        .flat_map(|(k, u)| le_words(&x25519::x25519(k, u)))
-        .collect();
-    assert_eq!(named(&result.out, "shared"), want, "{args:?}");
-    (result.out, file)
-}
 
-/// RFC 7748: the two vectors of section 5.2, the iterated vector after one
-/// iteration, and the public keys and shared secret of section 6.1, each
-/// checked against the RFC text; then u-coordinates from `p` up and random
-/// scalars and u-coordinates.
-fn vectors() -> Vec<([u8; 32], [u8; 32])> {
-    let rfc = [
-        (
-            "a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4",
-            "e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1c4c",
-            "c3da55379de9c6908e94ea4df28d084f32eccf03491c71f754b4075577a28552",
-        ),
-        (
-            "4b66e9d4d1b4673c5ad22691957d6af5c11b6421e0ea01d42ca4169e7918ba0d",
-            "e5210f12786811d3f4b7959d0538ae2c31dbe7106fc03c3efc4cd549c715a493",
-            "95cbde9476e8907d7aade45cb4b873f88b595a68799fa152e6f8f7647aac7957",
-        ),
-    ];
-    let mut cases = Vec::new();
-    for (k, u, out) in rfc {
-        assert_eq!(x25519::x25519(&hex(k), &hex(u)), hex(out));
-        cases.push((hex(k), hex(u)));
-    }
-    let nine = x25519::BASEPOINT;
-    let once = "422c8e7a6227d7bca1350b3e2bb7279f7897b87bb6854b783c60e80311ae3079";
-    assert_eq!(x25519::x25519(&nine, &nine), hex(once));
-    cases.push((nine, nine));
-    let alice = hex("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a");
-    let bob = hex("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb");
-    let (alice_pub, bob_pub) = (x25519::public_key(&alice), x25519::public_key(&bob));
-    let alice_hex = "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a";
-    let bob_hex = "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f";
-    let shared = "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742";
-    assert_eq!((alice_pub, bob_pub), (hex(alice_hex), hex(bob_hex)));
-    assert_eq!(x25519::x25519(&alice, &bob_pub), hex(shared));
-    assert_eq!(x25519::x25519(&bob, &alice_pub), hex(shared));
-    cases.extend([
-        (alice, nine),
-        (bob, nine),
-        (alice, bob_pub),
-        (bob, alice_pub),
-    ]);
-    let mut lcg = Lcg(7748);
-    let bytes = |v: U256| -> [u8; 32] {
-        let w: Vec<u8> = v.iter().flat_map(|x| x.to_le_bytes()).collect();
-        w.try_into().unwrap()
-    };
-    cases.push((lcg.bytes(), bytes(P)));
-    cases.push((lcg.bytes(), bytes([P[0] + 1, P[1], P[2], P[3]])));
-    cases.push(([0xFF; 32], [0xFF; 32]));
-    for _ in 0..3 {
-        cases.push((lcg.bytes(), lcg.bytes()));
-    }
-    cases
-}
-
-const STOPS: &str = "edition \"2027\"
-import \"std/x25519.rc\" as lib
-secret scalar: [u32; 8]
-u: [u32; 8]
-secret work: [u32; 28380]
-fn main() {
-  cant lib::x25519_work(&mut work, &scalar, &u)
-}
-";
-
-/// `x25519_work` stops with SAssert on `engine` when word `at` of its work
-/// is 1.
-fn dirty_work_stops(at: usize, engine: &str) {
-    let file = Temp::with("std-x25519-stops.rc", STOPS);
-    let set = format!("work[{at}]=1");
-    let mut args = vec!["run", file.path().to_str().unwrap()];
-    args.extend(limits(engine));
-    args.extend(["--set", &set]);
-    let result = recant(&args);
-    assert_ne!(result.code, Exit::Ok, "{at} {engine}: {result:?}");
-    let stops: &[&str] = if engine == "both" {
-        &["mir: stop SAssert", "emu: stop SAssert"]
-    } else {
-        &["stop SAssert"]
-    };
-    for stop in stops {
-        assert!(result.out.contains(stop), "{at} {engine}: {result:?}");
-    }
-}
-
-#[test]
-#[ignore = "tier2"]
-fn tier2_stdlib_x25519_matches_recant_workloads_on_both_engines_with_and_without_opt() {
-    let _budget = recant_meter_budgets::budget!();
     let cases = vectors();
     let (_, program) = run_batch(&cases, "mir", &[]);
     let (out, _) = run_batch(&[cases[0], cases[6]], "both", &["--round-trip"]);

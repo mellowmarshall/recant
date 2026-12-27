@@ -160,13 +160,6 @@ fn each_case_that_may_change_the_rest_takes_the_whole_compile_dense() {
     check_whole_compile_cases(dense_fill(33_000));
 }
 
-#[test]
-#[ignore = "tier2"]
-fn tier2_each_case_that_may_change_the_rest_takes_the_whole_compile() {
-    let _budget = recant_meter_budgets::budget!();
-    check_whole_compile_cases(fill(33_000));
-}
-
 /// `main` of two variables: `if v0 == 0` with `then` and `else` code.
 fn branch(then: &str, other: &str) -> Module {
     module(&format!(
@@ -287,13 +280,6 @@ fn a_change_with_far_labels_is_recounted_locally_dense() {
     check_change_with_far_labels(dense_fill);
 }
 
-#[test]
-#[ignore = "tier2"]
-fn tier2_a_change_with_far_labels_is_recounted_locally() {
-    let _budget = recant_meter_budgets::budget!();
-    check_change_with_far_labels(fill);
-}
-
 /// A change that puts a pair out of reach, or back in reach, makes the far
 /// fixpoint take other passes: the recount takes them too, locally, and
 /// emits again under the new far labels only the changed block and the
@@ -320,13 +306,6 @@ fn check_change_of_far_labels(make_fill: fn(usize) -> String) {
 #[test]
 fn a_change_of_the_far_labels_is_recounted_locally_dense() {
     check_change_of_far_labels(dense_fill);
-}
-
-#[test]
-#[ignore = "tier2"]
-fn tier2_a_change_of_the_far_labels_is_recounted_locally() {
-    let _budget = recant_meter_budgets::budget!();
-    check_change_of_far_labels(fill);
 }
 
 /// A change of the blocks or their links, or of the calls a block makes,
@@ -447,13 +426,6 @@ fn a_block_whose_own_label_becomes_far_is_emitted_again_dense() {
     check_own_label_becomes_far(&dense_fill(33_000));
 }
 
-#[test]
-#[ignore = "tier2"]
-fn tier2_a_block_whose_own_label_becomes_far_is_emitted_again() {
-    let _budget = recant_meter_budgets::budget!();
-    check_own_label_becomes_far(&fill(33_000));
-}
-
 /// Each block's emission depends on the far labels and long calls only
 /// through its reads: under long calls that answer them the same it is
 /// the same code, and making its own call site long changes its code
@@ -501,13 +473,6 @@ fn a_block_with_one_of_its_reads_changed_is_emitted_again_dense() {
     check_read_changed_emitted_again(&dense_fill(33_000));
 }
 
-#[test]
-#[ignore = "tier2"]
-fn tier2_a_block_with_one_of_its_reads_changed_is_emitted_again() {
-    let _budget = recant_meter_budgets::budget!();
-    check_read_changed_emitted_again(&fill(33_000));
-}
-
 /// The count's own far fixpoint takes as many rounds as the whole
 /// compile's (#230): a far label can push another pair out of reach. The
 /// layout is that of `tests/far.rs`'s
@@ -544,13 +509,6 @@ fn check_far_label_pushes_another(make_fill: fn(usize) -> String, base_e: usize)
 #[test]
 fn a_far_label_that_pushes_another_pair_out_is_counted_as_compiled_dense() {
     check_far_label_pushes_another(dense_fill, 0);
-}
-
-#[test]
-#[ignore = "tier2"]
-fn tier2_a_far_label_that_pushes_another_pair_out_is_counted_as_compiled() {
-    let _budget = recant_meter_budgets::budget!();
-    check_far_label_pushes_another(fill, 1);
 }
 
 /// A block at the jump end of a near pair at the edge of reach grows
@@ -592,13 +550,6 @@ fn a_pairs_ends_are_found_again_in_a_grown_block_dense() {
     check_pairs_ends_in_grown_block(dense_fill);
 }
 
-#[test]
-#[ignore = "tier2"]
-fn tier2_a_pairs_ends_are_found_again_in_a_grown_block() {
-    let _budget = recant_meter_budgets::budget!();
-    check_pairs_ends_in_grown_block(fill);
-}
-
 /// A far label that pushes another pair out of reach: the recount itself
 /// takes the cascade to its fixpoint, not one or two passes (#185 review).
 fn check_recount_far_cascade(make_fill: fn(usize) -> String, base_e: usize) {
@@ -614,11 +565,4 @@ fn check_recount_far_cascade(make_fill: fn(usize) -> String, base_e: usize) {
 #[test]
 fn a_recount_takes_the_far_cascade_to_its_fixpoint_dense() {
     check_recount_far_cascade(dense_fill, 0);
-}
-
-#[test]
-#[ignore = "tier2"]
-fn tier2_a_recount_takes_the_far_cascade_to_its_fixpoint() {
-    let _budget = recant_meter_budgets::budget!();
-    check_recount_far_cascade(fill, 1);
 }

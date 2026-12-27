@@ -1,4 +1,5 @@
 use crate::bindgen_vectors::{Dir, bindgen_ok, bindgen_ok_no_tools};
+#[cfg(feature = "opt-in")]
 use crate::stdlib_prng_ecc_transform::{correct, haar, mix, secded, shuffle, weyl, xs32, xs64};
 
 pub(crate) const OPT_CONSTS_SRC: &str = r#"edition "2027"
@@ -52,6 +53,7 @@ x: u32
 fn main() { x += 1 }
 ";
 
+#[cfg(feature = "opt-in")]
 pub(crate) const PRNG_ECC_TR_KERNEL: &str = "edition \"2027\"
 import \"std/prng.rc\" as prng
 import \"std/ecc.rc\" as ecc
@@ -82,6 +84,7 @@ fn main() {
 }
 ";
 
+#[cfg(feature = "opt-in")]
 pub(crate) const PRNG_ECC_TR_PRIVATE: [&str; 8] = [
     "const fn",
     "const assert",
@@ -93,6 +96,7 @@ pub(crate) const PRNG_ECC_TR_PRIVATE: [&str; 8] = [
     "feistel_f",
 ];
 
+#[cfg(feature = "opt-in")]
 pub(crate) type HostState = Vec<(&'static str, String)>;
 
 pub(crate) fn comp_consts_src(enums: bool) -> String {
@@ -142,6 +146,7 @@ pub(crate) fn opt_consts_pair(
     (plain, opt)
 }
 
+#[cfg(feature = "opt-in")]
 pub(crate) fn prng_ecc_tr_states() -> Vec<(HostState, HostState)> {
     let mut out = Vec::new();
     for (s, w, lo, hi, key, a, b, data, flip, d, h) in [
@@ -227,6 +232,7 @@ pub(crate) fn prng_ecc_tr_states() -> Vec<(HostState, HostState)> {
     out
 }
 
+#[cfg(feature = "opt-in")]
 pub(crate) fn host_assignments(state: &HostState, target: &str, bigint: &str, sep: &str) -> String {
     state
         .iter()

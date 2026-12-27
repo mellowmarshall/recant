@@ -111,7 +111,7 @@ fn every_example_is_accepted_but_the_parked_stops() {
     for (file, _) in REJECTED {
         assert!(all.iter().any(|e| e.file == *file), "{file} is there");
     }
-    for e in &all {
+    for e in all.iter().filter(|e| !crate::programs::is_heavy_scoped(e)) {
         let got = diagnosed_with(&e.file, Some(&e.path), &e.src);
         match REJECTED.iter().find(|(f, _)| *f == e.file) {
             Some((_, codes)) => {
@@ -127,6 +127,23 @@ fn every_example_is_accepted_but_the_parked_stops() {
             }
         }
     }
+}
+
+#[cfg(feature = "opt-in")]
+#[test]
+#[ignore = "audit: heavy scoped example sweep"]
+fn heavy_scoped_examples_are_accepted_by_park_check() {
+    let mut seen = 0;
+    for e in all_examples()
+        .into_iter()
+        .filter(crate::programs::is_heavy_scoped)
+    {
+        let got = diagnosed_with(&e.file, Some(&e.path), &e.src);
+        assert_eq!(got, [], "{}: accepted", e.file);
+        runs_hold_with(&e.file, Some(&e.path), &e.src, &e.runs);
+        seen += 1;
+    }
+    assert_eq!(seen, crate::programs::HEAVY_SCOPED.len());
 }
 
 fn stop(why: &str) -> Outcome {
@@ -499,16 +516,13 @@ begin(%0, %1)
     let (sums, moved) = park::summaries(&c);
     assert!(moved.is_empty());
     assert_eq!(park::round(&c, &sums), sums);
-    assert_eq!(sums.call[0].needs, [park::Need::Is(None), park::Need::Any]);
-    assert_eq!(
-        sums.call[0].gives,
-        [park::Gives::Is(Some(false)), park::Gives::Keeps(1)]
-    );
-    assert_eq!(sums.call[1].needs, [park::Need::Is(None), park::Need::Any]);
-    assert_eq!(
-        sums.call[1].gives,
-        [park::Gives::Is(Some(false)), park::Gives::Keeps(1)]
-    );
+    for call in &sums.call {
+        assert_eq!(call.needs, [park::Need::Is(None), park::Need::Any]);
+        assert_eq!(
+            call.gives,
+            [park::Gives::Is(Some(false)), park::Gives::Keeps(1)]
+        );
+    }
     let faults = park::check(&c).expect_err("main ends parked");
     assert_eq!(park::check_links(&cl), Err(faults.clone()));
     assert_eq!(park::trace_main(&c), Err(faults.clone()));
@@ -543,24 +557,17 @@ begin(%0, %1)
     assert_eq!(park::mirror(&bc), []);
     let trace = park::trace_main(&bc).expect("trace");
     assert_eq!(trace.sums, sums);
+    let live = vec![None, None];
+    let parked = vec![Some(false), None];
     assert_eq!(
         trace.blocks[0],
-        Some(vec![
-            vec![None, None],
-            vec![Some(false), None],
-            vec![None, None],
-        ])
+        Some(vec![live.clone(), parked.clone(), live.clone()])
     );
     let (bar_sums, bars) = park::barriers_main(&bc).expect("barriers");
     assert_eq!(bar_sums, sums);
     assert_eq!(
         bars[0],
-        Some(vec![
-            vec![None, None],
-            vec![Some(false), None],
-            vec![None, None],
-            vec![None, None],
-        ])
+        Some(vec![live.clone(), parked, live.clone(), live])
     );
 
     let single_borrow_fault = r#"
@@ -651,16 +658,11 @@ begin(%0, %1)
     );
     let itrace = park::trace_main(&ic).expect("trace");
     assert_eq!(itrace.sums, isums);
-    assert_eq!(
-        itrace.blocks[0],
-        Some(vec![vec![None, None], vec![None, None]])
-    );
+    let live = vec![None, None];
+    assert_eq!(itrace.blocks[0], Some(vec![live.clone(), live.clone()]));
     let (ibsums, ibars) = park::barriers_main(&ic).expect("barriers");
     assert_eq!(ibsums, isums);
-    assert_eq!(
-        ibars[0],
-        Some(vec![vec![None, None], vec![None, None], vec![None, None]])
-    );
+    assert_eq!(ibars[0], Some(vec![live.clone(), live.clone(), live]));
 }
 
 #[test]

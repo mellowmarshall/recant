@@ -110,6 +110,7 @@ const STORES: [(&str, &[&str]); 4] = [
 ];
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_c_matches_recant_run_on_procedures_with_parameters() {
     for (src, stores) in STORES {
         let file = Temp::with("params.rc", src);
@@ -175,6 +176,7 @@ pub(crate) fn file_diagnostic(f: &Path, src: &str) -> Option<usize> {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_parameter_errors_where_the_rust_compiler_does() {
     let two = "x y\nprocedure p(a, b)\n  a += b\nprocedure main\n";
     let one = "x y\nprocedure p(a)\n  a += 1\nprocedure main\n";
@@ -239,6 +241,7 @@ fn stage1_refuses_parameter_errors_where_the_rust_compiler_does() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_accepts_the_parameter_neighbours_the_rust_compiler_accepts() {
     for src in [
         "x y\nprocedure p(a, b)\n  a += b\nprocedure main\n  call p(x, y);\n  uncall p(y, x)\n",

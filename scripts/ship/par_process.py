@@ -8,8 +8,12 @@ import threading
 import time
 from pathlib import Path
 
-KILL_GRACE_SECS = 2.0
-WAIT_SLICE_SECS = 1.0
+def _env_float(raw: str | None, default: float) -> float:
+    return float(raw) if raw else default
+
+
+KILL_GRACE_SECS = _env_float(os.environ.get("RECANT_PAR_KILL_GRACE_SECS"), 2.0)
+WAIT_SLICE_SECS = _env_float(os.environ.get("RECANT_PAR_WAIT_SLICE_SECS"), 1.0)
 
 
 def _signal_group(pid: int, signum: int) -> None:

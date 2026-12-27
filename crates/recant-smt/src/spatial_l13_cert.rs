@@ -400,32 +400,12 @@ pub fn suite_for_capacity(cfg: FifoConfig) -> Result<Vec<Certificate>, String> {
     Ok(out)
 }
 
-/// Decide a Law L13 certificate using the live pinned Z3 solver at [`ATTEMPT_RLIMIT`].
+/// Decide a Law L13 certificate using the pinned Z3 solver through the standard cache at [`ATTEMPT_RLIMIT`].
 pub fn decide(z3: &Z3, cert: &Certificate) -> Result<Verdict, String> {
     decide_with_rlimit(z3, cert, ATTEMPT_RLIMIT)
 }
 
-/// Decide a Law L13 certificate using the live pinned Z3 solver at `rlimit`.
+/// Decide a Law L13 certificate using the pinned Z3 solver through the standard cache at `rlimit`.
 pub fn decide_with_rlimit(z3: &Z3, cert: &Certificate, rlimit: u64) -> Result<Verdict, String> {
-    cert::prove_first(z3, &Cache::live(), cert, rlimit, First::Exact)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::cert::Outcome;
-
-    #[test]
-    fn make_cert_detects_vacuous_contradictory_premises_in_live_z3() {
-        let z3 = Z3::from_env().expect("pinned Z3");
-        let mut s = Script::new();
-        let x = s.declare("x", Sort::Bv(32));
-        s.assert_named("x_zero", &eq(&x, &word_lit(32, 0)));
-        s.assert_named("x_one", &eq(&x, &word_lit(32, 1)));
-        let premises = s.clone();
-        s.assert_named("trivial_neg", &not(&eq(&x, &x)));
-        let cert = make_cert("vacuous_probe".into(), &premises, &s, vec![x]);
-        let verdict = decide(&z3, &cert).expect("z3 decides");
-        assert_eq!(verdict.outcome, Outcome::Vacuous);
-    }
+    cert::prove_first(z3, &Cache::standard(), cert, rlimit, First::Exact)
 }

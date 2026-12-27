@@ -111,6 +111,7 @@ fn strided_inner_with(count: usize, mark: bool) -> String {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_if_cond_write_in_uncounted_for_inside_with_setup() {
     let cases: Vec<String> = [
         "with { for h in 0..i { if v0 == 1 { v0 += 1 @} } } do { out += v0 }",
@@ -128,6 +129,7 @@ fn stage1_refuses_if_cond_write_in_uncounted_for_inside_with_setup() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_accepts_valid_for_neighbors_in_with_setup_with_run_parity() {
     let const_for = format!(
         "{E}{VARS}fn main() {{\n  with {{ for h in 0..3 {{ if v0 == 1 {{ v0 += 1 }} }} }} do {{ out += v0 }}\n}}\n"
@@ -188,6 +190,7 @@ fn stage1_accepts_valid_for_neighbors_in_with_setup_with_run_parity() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_match_writing_subject_in_with_setup_and_accepts_guard_controls() {
     refuse_all(&[
         format!(
@@ -230,6 +233,7 @@ fn stage1_refuses_match_writing_subject_in_with_setup_and_accepts_guard_controls
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_matches_with_expansion_limits_for_branch_tokens_runtime_for_and_wide_lets() {
     accept_all(&[
         nested_with("if v0 == 1 { v0 += 1 }", 495, false),
@@ -279,6 +283,7 @@ fn stage1_matches_with_expansion_limits_for_branch_tokens_runtime_for_and_wide_l
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_accepts_empty_strided_for_wrapping_inner_loop_and_with() {
     let empty_wrap_if = format!(
         "{E}{VARS}fn main() {{\n  with {{ for h in (5..2).step_by(2) {{ if v0 == 1 {{ v0 += 1 }} }} }} do {{ out += v0 }}\n}}\n"

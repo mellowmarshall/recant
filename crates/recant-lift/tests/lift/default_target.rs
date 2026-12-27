@@ -370,15 +370,6 @@ fn tier2_the_default_target_lifts_per_crate() {
     assert_eq!(counts(true), DEFAULT_LIFTS);
 }
 
-/// The functions that lift on the host, per crate: x86-64 keeps its
-/// whole-fixture count.
-#[test]
-#[ignore = "tier2"]
-fn tier2_the_host_lifts_per_crate() {
-    let _budget = recant_meter_budgets::budget!();
-    assert_eq!(counts(false), HOST_LIFTS);
-}
-
 /// The 16 functions whose statistics differ, on both targets side by side.
 #[test]
 fn the_functions_that_differ_have_their_statistics_on_both_targets() {

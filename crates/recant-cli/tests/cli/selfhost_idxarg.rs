@@ -104,6 +104,7 @@ fn assert_refused_cleanly(path: &std::path::Path, src: &str) {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_matches_mir_and_run_on_indexed_scalar_call_args() {
     let cases: &[(&str, &[Vec<u32>])] = &[
         (
@@ -169,6 +170,7 @@ fn stage1_matches_mir_and_run_on_indexed_scalar_call_args() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_aliasing_borrow_secret_type_budget_and_fail_closed_shapes() {
     let both: &[(&str, Option<&str>)] = &[
         (
@@ -275,6 +277,7 @@ fn stage1_refuses_aliasing_borrow_secret_type_budget_and_fail_closed_shapes() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_seeded_fuzz_indexed_scalar_calls() {
     let mut seed: u64 = 0x2266_2026_1219;
     let mut next = || {

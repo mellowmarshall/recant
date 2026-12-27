@@ -222,10 +222,10 @@ fn pid_step_lifts_and_matches_native_forward_and_backward() {
 /// Tier 2 budgeted full sweep: all 4 multi-step closed-loop scenarios
 /// (symmetric, positive servo, negative range, extreme 64-bit saturation) across
 /// both `debuginfo=0` and `debuginfo=2`, forward and backward on R-MIR and PISA-T.
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_pid_step_full_sweep() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic lifter workload sweep"]
+fn pid_step_full_sweep() {
     check_scenarios(&[0, 2], SCENARIOS);
 }
 

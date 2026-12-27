@@ -32,7 +32,8 @@ fn next_of_n(ir: &str) -> String {
 }
 
 #[test]
-fn fir_filter_into_as_a_loop_readers_agree_at_the_baseline_profile() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_fir_filter_into_as_a_loop_readers_agree_at_the_baseline_profile() {
     for ir in [whole(), standalone()] {
         let (f, l) = both(ir);
         assert_eq!(l.unrolled.len(), 1);
@@ -65,7 +66,8 @@ fn refused_by_the_lifter(ir: &str) -> String {
 }
 
 #[test]
-fn fir_filter_into_as_a_loop_near_misses_are_refused_by_both_readers() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_fir_filter_into_as_a_loop_near_misses_are_refused_by_both_readers() {
     let (_, real) = both(whole());
     let next = next_of_n(whole());
     let by_two = edit(whole(), &format!("{next} = add nuw nsw i32 %n."), |line| {
@@ -152,8 +154,8 @@ fn refuted(mutant: &str, lemma: &str, what: &str) {
 }
 
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn fir_filter_into_as_a_loop_certificates_prove_with_z3() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_fir_filter_into_as_a_loop_certificates_prove_with_z3() {
     let z3 = z3();
     for ir in [whole(), standalone()] {
         let (f, l) = both(ir);

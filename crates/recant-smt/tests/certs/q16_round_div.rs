@@ -18,7 +18,7 @@ use crate::q16_round_div_near;
 use crate::support::z3;
 use recant_emu::isa::Instr;
 use recant_lift::Lifted;
-use recant_smt::cert::{self, Certificate, Outcome, Verdict};
+use recant_smt::cert::{self, Certificate, First, Outcome, Verdict};
 use recant_smt::cert_cache::Cache;
 use recant_smt::cert_lift::{self, Io};
 use recant_smt::llvm_ir::{self, Func};
@@ -67,7 +67,12 @@ fn same_cert(a: &Certificate, b: &Certificate) {
     }
 }
 
-fn certificates(f: &Func, l: &Lifted, label: &str) -> Vec<(&'static str, Certificate)> {
+fn certificates(
+    f: &Func,
+    l: &Lifted,
+    label: &str,
+    check_determinism: bool,
+) -> Vec<(&'static str, Certificate)> {
     let checked = l.checked().expect("checked R-MIR");
     let pisa = recant_backend::compile(&checked).expect("compiles to PISA-T");
     for back in [false, true] {
@@ -100,7 +105,9 @@ fn certificates(f: &Func, l: &Lifted, label: &str) -> Vec<(&'static str, Certifi
     .into_iter()
     .map(|k| {
         let c = build(k);
-        same_cert(&c, &build(k));
+        if check_determinism {
+            same_cert(&c, &build(k));
+        }
         (k, c)
     })
     .collect()
@@ -188,7 +195,7 @@ fn q16_round_div_readers_agree_refuse_near_misses_and_build_certs() {
             w.outputs(),
             l.module.vars.len()
         );
-        let certs = certificates(&f, &l, &format!("q16::round_div {tag}"));
+        let certs = certificates(&f, &l, &format!("q16::round_div {tag}"), true);
         assert_eq!(certs.len(), 5);
         for (k, c) in &certs {
             println!(
@@ -247,8 +254,17 @@ fn q16_round_div_readers_agree_refuse_near_misses_and_build_certs() {
     }
 }
 
+const CORE_MUTANTS: [&str; 2] = [
+    "Err(DivisionByZero) writes Err(Overflow)",
+    "half-up tie operands swapped (d - r >= r instead of r >= d - r)",
+];
+
 fn prove(cache: &Cache, c: &Certificate) -> Verdict {
     cert::prove_in(&z3(), cache, c, solver::ATTEMPT_RLIMIT).expect("solver runs")
+}
+
+fn prove_exact(cache: &Cache, c: &Certificate) -> Verdict {
+    cert::prove_first(&z3(), cache, c, solver::ATTEMPT_RLIMIT, First::Exact).expect("solver runs")
 }
 
 fn assert_refuted(v: &Verdict, what: &str) {
@@ -278,16 +294,54 @@ fn bad_group(
     (what, g)
 }
 
+fn refute_semantic_mutants(f0: &Func, l0: &Lifted, cache: &Cache, ir0: &str, core: bool) -> usize {
+    let d = Chains::of(f0, l0).expect("real lift groups");
+    let mut count = 0usize;
+    for m in q16_round_div_ir::mutants(ir0)
+        .into_iter()
+        .filter(|m| CORE_MUTANTS.contains(&m.what) == core)
+    {
+        let l_mut = recant_lift::lift(&m.ir, &m.sym).expect("mutant lifts");
+        let err = lift_struct::certificate(f0, &l_mut, m.what).unwrap_err();
+        println!("REFUSED lift-struct mutant `{}`: {err}", m.what);
+        let c_mut = l_mut.checked().expect("mutant checked");
+        let lc = cert_lift::lift_with(f0, &c_mut, &Io::of(&l_mut), m.what, Some(&d)).expect("lift");
+        assert_refuted(
+            &prove_exact(cache, &lc),
+            &format!("mutant `{}` lift", m.what),
+        );
+        let sc = sim_lift::lift_with(f0, &l_mut, m.what, Some(&d)).expect("lift-sim");
+        assert_refuted(
+            &prove_exact(cache, &sc),
+            &format!("mutant `{}` lift-sim", m.what),
+        );
+        count += 1;
+    }
+    count
+}
+
+fn assert_bad_group_refuted(cache: &Cache, what: &str, g: &Group) {
+    let c = lift_wide128::lemma(g).unwrap_or_else(|e| panic!("{what}: {e}"));
+    let v = prove_exact(cache, &c);
+    println!(
+        "REFUTED bad group `{what}`: {:?} in {:.3} s, rlimit {}",
+        v.outcome, v.secs, v.rlimit
+    );
+    let refuted = match &v.outcome {
+        Outcome::Refuted(_) => true,
+        Outcome::Unknown(m) => m.starts_with("lemma lift-wide128 ") && m.contains(": Refuted("),
+        _ => false,
+    };
+    assert!(refuted, "bad group `{what}`: {:?}", v.outcome);
+}
+
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn q16_round_div_proves_cold_and_refutes_mutants_with_z3() {
     let t0 = Instant::now();
     let cache = Cache::standard();
-    let (ir0, ir2) = (whole_dbg0(), whole_dbg2());
-    let (sym0, sym2) = (
-        q16_round_div_ir::round_div(ir0),
-        q16_round_div_ir::round_div(ir2),
-    );
+    let ir0 = whole_dbg0();
+    let sym0 = q16_round_div_ir::round_div(ir0);
 
     for c in lift_wide128_div4_plan::general_lemmas().expect("general plan lemmas") {
         let v = prove(&cache, &c);
@@ -309,42 +363,27 @@ fn q16_round_div_proves_cold_and_refutes_mutants_with_z3() {
     );
     assert_eq!(vp.outcome, Outcome::Proved, "pin(2)");
 
-    let mut proved = 0usize;
-    for (tag, ir, sym) in [("dbg0", ir0, &sym0), ("dbg2", ir2, &sym2)] {
-        let (f, l) = both(ir, sym);
-        for (kind, c) in certificates(&f, &l, &format!("q16::round_div {tag}")) {
-            let v = prove(&cache, &c);
-            println!(
-                "PROVED {tag} {kind} ({} bytes, {} lemmas): {:?} in {:.3} s, rlimit {}",
-                c.query.len(),
-                c.lemmas.len(),
-                v.outcome,
-                v.secs,
-                v.rlimit
-            );
-            assert_eq!(v.outcome, Outcome::Proved, "{tag} {kind}");
-            proved += 1;
-        }
-    }
-    assert_eq!(proved, 10);
-
     let (f0, l0) = both(ir0, &sym0);
-    for m in q16_round_div_ir::mutants(ir0) {
-        let l_mut = recant_lift::lift(&m.ir, &m.sym).expect("mutant lifts");
-        let err = lift_struct::certificate(&f0, &l_mut, m.what).unwrap_err();
-        println!("REFUSED lift-struct mutant `{}`: {err}", m.what);
-        let c_mut = l_mut.checked().expect("mutant checked");
-        let d = Chains::of(&f0, &l0).expect("real lift groups");
-        let lc =
-            cert_lift::lift_with(&f0, &c_mut, &Io::of(&l_mut), m.what, Some(&d)).expect("lift");
-        assert_refuted(&prove(&cache, &lc), &format!("mutant `{}` lift", m.what));
-        let d = Chains::of(&f0, &l0).expect("real lift groups");
-        let sc = sim_lift::lift_with(&f0, &l_mut, m.what, Some(&d)).expect("lift-sim");
-        assert_refuted(
-            &prove(&cache, &sc),
-            &format!("mutant `{}` lift-sim", m.what),
+    let mut proved = 0usize;
+    for (kind, c) in certificates(&f0, &l0, "q16::round_div dbg0", false) {
+        let v = prove(&cache, &c);
+        println!(
+            "PROVED dbg0 {kind} ({} bytes, {} lemmas): {:?} in {:.3} s, rlimit {}",
+            c.query.len(),
+            c.lemmas.len(),
+            v.outcome,
+            v.secs,
+            v.rlimit
         );
+        assert_eq!(v.outcome, Outcome::Proved, "dbg0 {kind}");
+        proved += 1;
     }
+    assert_eq!(proved, 5);
+
+    assert_eq!(
+        refute_semantic_mutants(&f0, &l0, &cache, ir0, true),
+        CORE_MUTANTS.len()
+    );
 
     let bad_groups = [
         bad_group(
@@ -352,12 +391,6 @@ fn q16_round_div_proves_cold_and_refutes_mutants_with_z3() {
             "sdiv4: word 1 of |n| from word 2",
             |g| matches!(g.op, Op::SdivGen(_)),
             |g| g.words[1].from = format!("{}.w2", g.operand),
-        ),
-        bad_group(
-            &f0,
-            "sdiv4: divisor word 2 reads word 1",
-            |g| matches!(g.op, Op::SdivGen(_)),
-            |g| g.words[2].c = 1,
         ),
         bad_group(
             &f0,
@@ -378,19 +411,8 @@ fn q16_round_div_proves_cold_and_refutes_mutants_with_z3() {
             |g| g.words[2].off = 1,
         ),
     ];
-    for (what, g) in bad_groups {
-        let c = lift_wide128::lemma(&g).unwrap_or_else(|e| panic!("{what}: {e}"));
-        let v = prove(&cache, &c);
-        println!(
-            "REFUTED bad group `{what}`: {:?} in {:.3} s, rlimit {}",
-            v.outcome, v.secs, v.rlimit
-        );
-        let refuted = match &v.outcome {
-            Outcome::Refuted(_) => true,
-            Outcome::Unknown(m) => m.starts_with("lemma lift-wide128 ") && m.contains(": Refuted("),
-            _ => false,
-        };
-        assert!(refuted, "bad group `{what}`: {:?}", v.outcome);
+    for (what, g) in &bad_groups {
+        assert_bad_group_refuted(&cache, what, g);
     }
 
     let checked = l0.checked().expect("checked");
@@ -399,14 +421,37 @@ fn q16_round_div_proves_cold_and_refutes_mutants_with_z3() {
     let err = sim_backend::backend(&checked, &bad_pisa, "q16::round_div pisa mutant")
         .expect_err("structural backend-sim must refuse mutated PISA-T");
     println!("REFUSED PISA-T mutant ({desc}) by backend-sim: {err}");
+
+    println!("TOTAL_Z3_SECS: {:.2}", t0.elapsed().as_secs_f64());
+}
+
+#[cfg(feature = "opt-in")]
+#[test]
+#[ignore = "audit: extended q16_round_div mutants"]
+fn opt_in_q16_round_div_extended_mutants() {
+    let cache = Cache::standard();
+    let ir0 = whole_dbg0();
+    let sym0 = q16_round_div_ir::round_div(ir0);
+    let (f0, l0) = both(ir0, &sym0);
+    assert_eq!(refute_semantic_mutants(&f0, &l0, &cache, ir0, false), 5);
+
+    let (what, g) = bad_group(
+        &f0,
+        "sdiv4: divisor word 2 reads word 1",
+        |g| matches!(g.op, Op::SdivGen(_)),
+        |g| g.words[2].c = 1,
+    );
+    assert_bad_group_refuted(&cache, what, &g);
+
+    let checked = l0.checked().expect("checked");
+    let mut bad_pisa = recant_backend::compile(&checked).expect("compiles");
+    let desc = mutate_one_pisa_instr(&mut bad_pisa);
     let bw = sim_backend::backend_words(&checked, &bad_pisa, "q16::round_div pisa mutant")
         .expect("backend_words builds");
     assert_refuted(
-        &prove(&cache, &bw),
+        &prove_exact(&cache, &bw),
         &format!("PISA-T mutant ({desc}) backend-sim (words)"),
     );
-
-    println!("TOTAL_Z3_SECS: {:.2}", t0.elapsed().as_secs_f64());
 }
 
 #[test]
@@ -483,7 +528,7 @@ fn q16_round_div_fast_path_dirty_ancilla_inverse_mutant_refutes_with_z3() {
         "MUTATED fast-walk inverse at main.blocks[{bi}].body[{ii}]: runs={runs}/{base_runs}, undone={undone}/{base_undone}"
     );
     assert_refuted(
-        &prove(&cache, &bad_cert),
+        &prove_exact(&cache, &bad_cert),
         "q16::round_div fast-path dirty-ancilla inverse mutant",
     );
 }

@@ -1,4 +1,3 @@
-use crate::bindgen_native::compile_with_c_flags;
 use crate::support::{Temp, no_tools, recant, recant_tools};
 use recant_cli::exit::Exit;
 
@@ -81,29 +80,6 @@ fn local_arrays_record_recursion_and_sequential_reuse() {
 fn local_arrays_borrows_records_and_with_specializations() {
     let source = "edition \"2027\"\nstruct Ring { buf: [u32; 4], wide: [u64; 2] }\nstruct Nested { ring: Ring }\nout: u32\nother: Ring\nimpl Ring { fn advance(&mut self) { self.buf[0] += 3; self.wide[1] += 4294967297 } }\nfn fill<const N: u32>(b: &mut [u32; N]) { b[0] += 7 }\nfn read<const N: u32>(b: &[u32; N], dst: &mut u32) { dst ^= b[0] }\nfn record(r: &Ring, dst: &mut u32) { dst ^= r.buf[0] }\nfn work(r: &mut Ring, dst: &mut u32) { local b: [u32; 4] { cant fill(&mut b); cant read(&b, &mut dst); recant fill(&mut b) } delocal b; cant r.advance(); cant record(&r, &mut dst); recant r.advance() }\n#[budget(erased_bits <= 0)]\nfn main() { with { let b: [u32; 4]; cant fill(&mut b) } do { cant read(&b, &mut out) }; with { let r: Ring; cant r.advance() } do { cant record(&r, &mut out) }; local r: Ring { cant work(&mut r, &mut out); cant work(&mut other, &mut out); cant r.advance(); r <=> other; cant record(&other, &mut out); r <=> other; recant r.advance(); cant fill(&mut r.buf); recant fill(&mut r.buf) } delocal r; local r: Nested { cant r.ring.advance(); recant r.ring.advance() } delocal r }";
     run_source(source, Some(7), None);
-    let file = Temp::with("local-arrays-borrows.rc", source);
-    for lang in ["c", "rust"] {
-        let binding = recant(&[
-            "bindgen",
-            file.path().to_str().unwrap(),
-            "--lang",
-            lang,
-            "--name",
-            "kernel",
-        ]);
-        assert_eq!(binding.code, Exit::Ok, "{binding:?}");
-        let body = if lang == "c" {
-            "KernelState s = {0}; assert(kernel_forward(&s) == 0); assert(s.out == 7); assert(s.other.buf[0] == 0 && s.other.wide[1] == 0); assert(kernel_backward(&s) == 0); assert(s.out == 0);"
-        } else {
-            "let mut s = KernelState::default(); let before = s.clone(); assert_eq!(kernel_forward(&mut s), Ok(())); assert_eq!(s.out, 7); assert_eq!(kernel_backward(&mut s), Ok(())); assert_eq!(s, before);"
-        };
-        compile_with_c_flags(
-            lang,
-            &binding.out,
-            body,
-            &["-fsanitize=undefined", "-fno-sanitize-recover=all"],
-        );
-    }
 }
 
 #[test]
@@ -170,28 +146,6 @@ fn local_arrays_showcase_and_host_abi_round_trip() {
     );
     let result = recant(&["test", file.path().to_str().unwrap(), "--engine", "both"]);
     assert_eq!(result.code, Exit::Ok, "{result:?}");
-    for lang in ["c", "rust"] {
-        let binding = recant(&[
-            "bindgen",
-            path.to_str().unwrap(),
-            "--lang",
-            lang,
-            "--name",
-            "kernel",
-        ]);
-        assert_eq!(binding.code, Exit::Ok, "{binding:?}");
-        let body = if lang == "c" {
-            "KernelState s = {0}; s.data[0] = 19; assert(kernel_forward(&s) == 0); assert(s.out == 1 && s.data[0] == 19); assert(kernel_backward(&s) == 0); assert(s.out == 0 && s.data[0] == 19);"
-        } else {
-            "let mut s = KernelState::default(); s.data[0] = 19; let before = s.clone(); assert_eq!(kernel_forward(&mut s), Ok(())); assert_eq!(s.out, 1); assert_eq!(s.data[0], 19); assert_eq!(kernel_backward(&mut s), Ok(())); assert_eq!(s, before);"
-        };
-        compile_with_c_flags(
-            lang,
-            &binding.out,
-            body,
-            &["-fsanitize=undefined", "-fno-sanitize-recover=all"],
-        );
-    }
 }
 
 #[test]

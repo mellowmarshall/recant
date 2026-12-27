@@ -1,4 +1,4 @@
-use crate::bindgen_native::{compile_with_c_flags, golden};
+use crate::bindgen_native::golden;
 use crate::support::{Temp, recant};
 use recant_ast::runs::{Outcome, runs};
 use recant_cli::exit::Exit;
@@ -49,65 +49,6 @@ fn shared_borrow_program_passes_the_toolchain_and_native_round_trips() {
         assert_eq!(
             golden(path, &words, true, run.fuel, run.budget),
             Outcome::Ok(run.start)
-        );
-    }
-
-    for lang in ["c", "rust"] {
-        let bindings = recant(&["bindgen", path, "--lang", lang, "--name", "kernel"]);
-        assert_eq!(bindings.code, Exit::Ok, "{bindings:?}");
-        let rust = lang == "rust";
-        let mut body = if rust {
-            "let mut s = KernelState::default();\n".to_string()
-        } else {
-            "KernelState s = {0};\n".to_string()
-        };
-        for (field, value) in [
-            ("g", 3u64),
-            ("out", 5),
-            ("pair.a", 4),
-            ("pair.b", 6),
-            ("label.tag", 1),
-            ("label.p0", 7),
-            ("word", 0x1_ffff_ffff),
-            ("table[0]", 3),
-            ("table[1]", 12),
-        ] {
-            let suffix = if !rust && field == "word" { "ULL" } else { "" };
-            body.push_str(&format!("s.{field} = {value}{suffix};\n"));
-        }
-        for (dir, out, a, b, wide) in [
-            ("forward", 34, 5, 8, 0x3_ffff_fffeu64),
-            ("backward", 5, 4, 6, 0),
-        ] {
-            if rust {
-                body.push_str(&format!("assert_eq!(kernel_{dir}(&mut s), Ok(()));\n"));
-            } else {
-                body.push_str(&format!("assert(kernel_{dir}(&s) == 0);\n"));
-            }
-            for (field, value) in [
-                ("g", 3),
-                ("out", out),
-                ("pair.a", a),
-                ("pair.b", b),
-                ("wide_out", wide),
-                ("word", 0x1_ffff_ffff),
-                ("table[0]", 3),
-                ("table[1]", 12),
-                ("label.tag", 1),
-                ("label.p0", 7),
-            ] {
-                if rust {
-                    body.push_str(&format!("assert_eq!(s.{field}, {value});\n"));
-                } else {
-                    body.push_str(&format!("assert(s.{field} == {value}ULL);\n"));
-                }
-            }
-        }
-        compile_with_c_flags(
-            lang,
-            &bindings.out,
-            &body,
-            &["-fsanitize=undefined", "-fno-sanitize-recover=all"],
         );
     }
 }

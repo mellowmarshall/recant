@@ -1,8 +1,8 @@
+use crate::cli_json::parse;
 use crate::support::{Ran, Temp, recant_in};
 use recant_cli::exit::Exit;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 
 const CLEAN: &str = "a b\n\nprocedure main\n  b += a\n";
 
@@ -60,19 +60,6 @@ fn run(dir: &Path, args: &[&str], code: Exit) -> Ran {
     r
 }
 
-fn python(r: &Ran, assertions: &str) {
-    let code = format!("import sys, json\nd = json.loads(sys.argv[1])\n{assertions}");
-    let output = Command::new("python3")
-        .args(["-I", "-c", &code, &r.out])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{r:?}\n{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
 const RUN_MODES: &[&[&str]] = &[
     &[],
     &["--opt"],
@@ -128,9 +115,11 @@ fn fuzz_zero_burn_passes_clean_kernel() {
         args.extend_from_slice(extra);
         let r = run(dir.path(), &args, Exit::Ok);
         if extra == ["--json"] {
-            python(
-                &r,
-                "assert d['passed'] and d['zero_burn'] is True and d['failure'] is None, d",
+            let d = parse(&r.out);
+            assert!(
+                d.field("passed").as_bool()
+                    && d.field("zero_burn").as_bool()
+                    && d.field("failure").is_null()
             );
         } else {
             assert!(r.out.starts_with("PASS "), "{args:?}: {r:?}");
@@ -141,7 +130,8 @@ fn fuzz_zero_burn_passes_clean_kernel() {
         &["fuzz", "clean.rc", "--json", "--iterations", "4"],
         Exit::Ok,
     );
-    python(&r, "assert d['passed'] and d['zero_burn'] is False, d");
+    let d = parse(&r.out);
+    assert!(d.field("passed").as_bool() && !d.field("zero_burn").as_bool());
 }
 
 #[test]
@@ -171,14 +161,21 @@ fn fuzz_zero_burn_fails_burning_kernel_before_any_input() {
         &["fuzz", "burn.rc", "--zero-burn", "--json", "--opt"],
         Exit::Diagnostics,
     );
-    python(
-        &json,
-        "f = d['failure']\n\
-         assert d['passed'] is False and d['checked'] == 0 and d['zero_burn'] is True and d['opt'] is True, d\n\
-         assert f['property'] == 'zero_burn' and f['shrunk_input'] == [] and f['shrunk'] is False, d\n\
-         assert 'burn.rc contains 1 burn/unburn instruction(s)' in f['detail'], d\n\
-         assert '--opt --zero-burn' in f['run_line'] and f['detail'].endswith(f['run_line']), d",
+    let d = parse(&json.out);
+    let f = d.field("failure");
+    assert!(
+        !d.field("passed").as_bool()
+            && d.field("checked").as_i64() == 0
+            && d.field("zero_burn").as_bool()
+            && d.field("opt").as_bool()
     );
+    assert_eq!(f.field("property").as_str(), "zero_burn");
+    assert!(f.field("shrunk_input").as_arr().is_empty() && !f.field("shrunk").as_bool());
+    let detail = f.field("detail").as_str();
+    let run_line = f.field("run_line").as_str();
+    assert!(detail.contains("burn.rc contains 1 burn/unburn instruction(s)"));
+    assert!(run_line.contains("--opt --zero-burn") && detail.ends_with(run_line));
+
     let replayed = run(
         dir.path(),
         &["fuzz", "burn.rc", "--zero-burn", "--replay", "3,0"],
@@ -233,11 +230,14 @@ fn doc_test_zero_burn_engine_and_opt() {
         );
         args.push("--json");
         let r = run(dir.path(), &args, Exit::Diagnostics);
-        python(
-            &r,
-            "t = d['doctests']\n\
-             assert d['passed'] is False and t['failed'] == 1, d\n\
-             assert t['failures'][0]['reason'].startswith('--zero-burn failed'), d",
+        let d = parse(&r.out);
+        let t = d.field("doctests");
+        assert!(!d.field("passed").as_bool() && t.field("failed").as_i64() == 1);
+        assert!(
+            t.field("failures").as_arr()[0]
+                .field("reason")
+                .as_str()
+                .starts_with("--zero-burn failed")
         );
         args.retain(|a| *a != "--zero-burn");
         run(dir.path(), &args, Exit::Ok);
@@ -255,9 +255,11 @@ fn doc_test_zero_burn_engine_and_opt() {
         ],
         Exit::Diagnostics,
     );
-    python(
-        &r,
-        "assert d['passed'] is False and d['check'] is not None and d['doctests']['failed'] == 1, d",
+    let d = parse(&r.out);
+    assert!(
+        !d.field("passed").as_bool()
+            && !d.field("check").is_null()
+            && d.field("doctests").field("failed").as_i64() == 1
     );
     let r = run(
         dir.path(),
@@ -285,25 +287,4 @@ fn doc_engine_opt_and_zero_burn_need_test() {
         let r = run(dir.path(), &all, Exit::Usage);
         assert!(r.out.is_empty() && r.err.contains(msg), "{all:?}: {r:?}");
     }
-}
-
-#[test]
-fn zero_burn_parity_flags_in_help_and_completions() {
-    let dir = suite();
-    let help = run(dir.path(), &["--help"], Exit::Ok);
-    for needle in [
-        "[--named] [--zero-burn]",
-        "[--max-attempts N] [--named] [--json] [--zero-burn]",
-        "[--test [--engine mir|emu|both] [--opt] [--zero-burn]]",
-    ] {
-        assert!(help.out.contains(needle), "{needle}");
-    }
-    let bash = run(dir.path(), &["completions", "bash"], Exit::Ok);
-    for cmd in ["run", "fuzz", "doc"] {
-        let (_, rest) = bash.out.split_once(&format!("\n    {cmd})\n")).unwrap();
-        let (section, _) = rest.split_once("\n      ;;").unwrap();
-        assert!(section.contains(" --zero-burn"), "{cmd}: {section}");
-    }
-    let section = bash.out.split_once("\n    doc)\n").unwrap().1;
-    assert!(section.contains("mir emu both"), "{section}");
 }

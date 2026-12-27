@@ -75,6 +75,16 @@
       "apps": [],
       "tooling": true
     },
+    "RECANT_PAR_KILL_GRACE_SECS": {
+      "why": "read in scripts/ship/par_process.py (#2629): optional SIGTERM-to-SIGKILL escalation grace period in seconds for parallel test runners (default 2.0), overridden by scripts/ship/test_par_process.py to avoid multi-second unit-test sleeps; not set by the fleet",
+      "apps": [],
+      "tooling": true
+    },
+    "RECANT_PAR_WAIT_SLICE_SECS": {
+      "why": "read in scripts/ship/par_process.py (#2629): optional poll slice in seconds while waiting on passthrough child processes (default 1.0), overridden by scripts/ship/test_par_process.py to keep signal-handling unit tests fast; not set by the fleet",
+      "apps": [],
+      "tooling": true
+    },
     "RECANT_STDLIB": {
       "why": "read by the Recant import resolver for std/ imports; an optional path to the standard library directory, set by the caller",
       "apps": [],

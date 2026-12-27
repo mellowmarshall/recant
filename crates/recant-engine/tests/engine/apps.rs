@@ -31,6 +31,7 @@ use recant_engine::kernels::fir;
 use recant_engine::ledger::{Ledger, Mode, Shape};
 use recant_engine::prices::{Prices, Tables};
 use recant_engine::{baseline, tank_trace};
+use recant_meter::Once;
 use recant_sim::stack_3d::MAX_STACK_TIERS;
 use recant_spice::bank::{self, Design, Load, QModel};
 use recant_spice::bank_lock_ballast::{BALLAST, Ballast};
@@ -39,21 +40,31 @@ use recant_workloads::fir as golden_fir;
 use recant_workloads::qcnn::{self, Cnn, ConvPath};
 
 struct Apps {
-    prices: Vec<Prices>,
     orbital: Vec<OrbitalRow>,
     stack: Vec<StackRow>,
 }
 
-fn apps() -> Apps {
-    let t = Tables::committed().expect("tables");
-    let prices = Prices::all(&t).expect("prices");
-    let cs = cases::all().expect("cases");
-    assert!(cs.iter().all(|c| c.matches_golden));
-    Apps {
-        orbital: apps_orbital::rows(&t, &cs, &prices).expect("App A"),
-        stack: apps_stack3d::rows(&cs, &prices).expect("App B"),
-        prices,
-    }
+static BASE: Once<(Tables, Vec<Prices>, Vec<cases::Case>)> = Once::new();
+static APPS: Once<Apps> = Once::new();
+
+fn base() -> &'static (Tables, Vec<Prices>, Vec<cases::Case>) {
+    BASE.get_or_init(|| {
+        let t = Tables::committed().expect("tables");
+        let ps = Prices::all(&t).expect("prices");
+        let cs = cases::all().expect("cases");
+        assert!(cs.iter().all(|c| c.matches_golden));
+        (t, ps, cs)
+    })
+}
+
+fn apps() -> &'static Apps {
+    APPS.get_or_init(|| {
+        let (t, ps, cs) = base();
+        Apps {
+            orbital: apps_orbital::rows(t, cs, ps).expect("App A"),
+            stack: apps_stack3d::rows(cs, ps).expect("App B"),
+        }
+    })
 }
 
 const WINNERS: [&str; 4] = ["ChaCha20", "Q15 FIR", "Q15 FFT", "INT8 GEMM tile"];
@@ -68,21 +79,16 @@ fn ten_clocked<T>(rows: &[T], set: impl Fn(&T) -> (&str, Mode)) -> Vec<&T> {
 #[test]
 fn orbital_covers_every_kernel_pick_and_mode() {
     let a = apps();
-    let names: Vec<&str> = cases::all()
-        .expect("cases")
-        .iter()
-        .map(|c| c.name)
-        .collect();
-    for p in &a.prices {
+    let names: Vec<&str> = base().2.iter().map(|c| c.name).collect();
+    for p in &base().1 {
         for mode in Mode::ALL {
-            for n in &names {
+            for &n in &names {
                 let k = a
                     .orbital
                     .iter()
-                    .filter(|r| r.set == p.name && r.mode == mode && r.kernel == *n)
+                    .filter(|r| r.set == p.name && r.mode == mode && r.kernel == n)
                     .count();
-                // CRC-32 has two Baseline A rows (`crc32`, `crc32_table`).
-                assert_eq!(k, if *n == "CRC-32" { 2 } else { 1 }, "{n} {mode:?}");
+                assert_eq!(k, if n == "CRC-32" { 2 } else { 1 }, "{n} {mode:?}");
             }
         }
     }
@@ -170,32 +176,32 @@ fn stack_tiers_are_sustainable_and_winners_stack_taller() {
 #[test]
 fn stack_derating_reprices_the_ledger() {
     let a = apps();
-    let t = Tables::committed().expect("tables");
-    let p = Prices::all(&t).expect("prices").remove(0);
-    let cs = cases::all().expect("cases");
-    let fft = cs.iter().find(|c| c.name == "Q15 FFT").expect("FFT");
+    let p = &base().1[0];
+    let fft = base().2.iter().find(|c| c.name == "Q15 FFT").expect("FFT");
     let (k, sh) = apps_orbital::run_of(fft);
     let r = a
         .stack
         .iter()
         .find(|r| r.kernel == "Q15 FFT" && r.set == p.name && r.mode == Mode::Clocked)
         .expect("row");
-    let one = Ledger::of(k, &sh, &p, r.eta, Mode::Clocked).total();
-    let top = Ledger::of(k, &sh, &p, r.eta_3d, Mode::Clocked).total();
+    let one = Ledger::of(k, &sh, p, r.eta, Mode::Clocked).total();
+    let top = Ledger::of(k, &sh, p, r.eta_3d, Mode::Clocked).total();
     assert!(
         top.1 >= one.1,
         "a derated stack costs at least one tier's energy"
     );
     let area = apps_orbital::array_area_cm2(sh.pes).expect("area");
-    let w = one.1 / apps_orbital::run_seconds(k, &p) / area;
+    let w = one.1 / apps_orbital::run_seconds(k, p) / area;
     assert!((w / r.w_per_cm2_per_tier.1 - 1.0).abs() < 1e-12);
 }
 
 #[test]
 fn gated_stack_load_includes_clocked_null_regs_below_breakeven() {
     let a = apps();
-    let qr = cases::one("chacha20-qr")
-        .expect("runs")
+    let qr = base()
+        .2
+        .iter()
+        .find(|c| c.key == "chacha20-qr")
         .expect("chacha20-qr");
     let cfg = qr.run.engine.array().config();
     let load_held = tank_trace::rows_with_null_stopped(cfg, Mode::Gated, false)
@@ -235,7 +241,7 @@ fn every_rendered_table_carries_its_set_label() {
     let a = apps();
     let orbital = apps_orbital::markdown(&a.orbital);
     let stack = apps_stack3d::markdown(&a.stack);
-    for p in &a.prices {
+    for p in &base().1 {
         let label = p.label();
         assert_eq!(label, crate::want_label(&p.name));
         assert!(
@@ -261,25 +267,24 @@ fn every_rendered_table_carries_its_set_label() {
 }
 
 struct Grid {
-    prices: Vec<Prices>,
     runs: GridRuns,
     rows: Vec<GridRow>,
     tank: Vec<TankProfile>,
     verdicts: Vec<Verdict>,
 }
 
-fn grid() -> Grid {
-    let t = Tables::committed().expect("tables");
-    let prices = Prices::all(&t).expect("prices");
-    let cs = cases::all().expect("cases");
-    assert!(cs.iter().all(|c| c.matches_golden));
-    Grid {
-        rows: apps_grid::rows(&cs, &prices).expect("App 1"),
-        tank: apps_grid::tank(&cs, &prices).expect("App 1 tank"),
-        runs: GridRuns::of(&cs).expect("App 1 runs"),
-        verdicts: det::verdicts().expect("App 1 verdicts"),
-        prices,
-    }
+static GRID: Once<Grid> = Once::new();
+
+fn grid() -> &'static Grid {
+    GRID.get_or_init(|| {
+        let (_, ps, cs) = base();
+        Grid {
+            rows: apps_grid::rows(cs, ps).expect("App 1"),
+            tank: apps_grid::tank(cs, ps).expect("App 1 tank"),
+            runs: GridRuns::of(cs).expect("App 1 runs"),
+            verdicts: det::verdicts().expect("App 1 verdicts"),
+        }
+    })
 }
 
 /// The harmonic detector's two runs' cycles.
@@ -299,7 +304,7 @@ fn grid_row<'a>(g: &'a Grid, set: &str, mode: Mode, eta: f64) -> &'a GridRow {
 #[test]
 fn grid_cycle_is_the_sum_of_its_runs_ledgers_at_every_operating_point() {
     let g = grid();
-    let points: usize = g.prices.iter().map(|p| p.etas().len()).sum();
+    let points: usize = base().1.iter().map(|p| p.etas().len()).sum();
     assert_eq!(g.rows.len(), points * Mode::ALL.len());
     let runs = g.runs.runs();
     let names: Vec<&str> = runs.iter().map(|r| r.0).collect();
@@ -326,10 +331,10 @@ fn grid_cycle_is_the_sum_of_its_runs_ledgers_at_every_operating_point() {
     let bitwise = a("Q15 FFT", "fft") + a("ChaCha20", "chacha20") + a("CRC-32", "crc32");
     let table = a("Q15 FFT", "fft") + a("ChaCha20", "chacha20") + a("CRC-32", "crc32_table");
     assert!(close(bitwise, 895.375e-9, 1e-12) && close(table, 843.954e-9, 1e-12));
-    for p in &g.prices {
+    for p in &base().1 {
         for mode in Mode::ALL {
             for &eta in p.etas() {
-                let r = grid_row(&g, &p.name, mode, eta);
+                let r = grid_row(g, &p.name, mode, eta);
                 assert_eq!((r.cycles, r.label.clone()), (cycles, p.label()));
                 assert_eq!(r.detector_cycles, detector);
                 let mut sum = (0.0, 0.0);
@@ -378,20 +383,20 @@ fn grid_cycle_energies_and_baseline_a_ratios_are_pinned() {
         ("stage2-1MHz", Mode::Gated, 0.9768, (24.776, 26.743)),
     ];
     for (set, mode, eta, (lo, hi)) in pins {
-        let r = grid_row(&g, set, mode, eta);
+        let r = grid_row(g, set, mode, eta);
         let e = (r.energy_j.0 * 1e9, r.energy_j.1 * 1e9);
         assert!(
             close(e.0, lo, 2e-5) && close(e.1, hi, 2e-5),
             "{set} {mode:?} {e:?}"
         );
     }
-    let r = grid_row(&g, "stage2-10MHz", Mode::Clocked, 0.977);
+    let r = grid_row(g, "stage2-10MHz", Mode::Clocked, 0.977);
     let (fft, det) = (r.parts[0].1, r.parts[1].1);
     assert!(close(fft.0 * 1e9, 115.459, 2e-5) && close(fft.1 * 1e9, 155.606, 2e-5));
     // The harmonic detector: 574 cycles, about 8 % of the Clocked cycle.
     assert_eq!(r.parts[1].0, HARMONIC_DETECTOR);
     assert!(close(det.0 * 1e9, 22.443, 5e-5) && close(det.1 * 1e9, 30.246, 5e-5));
-    let gd = grid_row(&g, "stage2-10MHz", Mode::Gated, 0.977).parts[1].1;
+    let gd = grid_row(g, "stage2-10MHz", Mode::Gated, 0.977).parts[1].1;
     assert!(close(gd.0 * 1e9, 1.333, 5e-4) && close(gd.1 * 1e9, 1.464, 5e-4));
     // The grid cycle, detector included, costs less than Baseline A's
     // three stages at every operating point; the worst is 10 MHz Clocked
@@ -402,7 +407,7 @@ fn grid_cycle_energies_and_baseline_a_ratios_are_pinned() {
         .flat_map(|r| r.baseline.iter().map(|b| b.ratio.1))
         .fold(0.0, f64::max);
     assert!(close(worst, 0.930981, 1e-5) && worst < 1.0, "{worst}");
-    let r = grid_row(&g, "stage2-10MHz", Mode::Gated, 0.977);
+    let r = grid_row(g, "stage2-10MHz", Mode::Gated, 0.977);
     assert!(close(r.baseline[0].ratio.0, 0.0308165, 1e-5));
     assert!(close(r.baseline[1].ratio.1, 0.0361195, 1e-5));
 }
@@ -410,12 +415,12 @@ fn grid_cycle_energies_and_baseline_a_ratios_are_pinned() {
 #[test]
 fn grid_cycle_falls_with_eta_and_with_gating() {
     let g = grid();
-    for p in &g.prices {
+    for p in &base().1 {
         for mode in Mode::ALL {
             let rows: Vec<&GridRow> = p
                 .etas()
                 .iter()
-                .map(|&e| grid_row(&g, &p.name, mode, e))
+                .map(|&e| grid_row(g, &p.name, mode, e))
                 .collect();
             for w in rows.windows(2) {
                 assert!(w[0].eta < w[1].eta);
@@ -429,8 +434,8 @@ fn grid_cycle_falls_with_eta_and_with_gating() {
             }
         }
         for &eta in p.etas() {
-            let c = grid_row(&g, &p.name, Mode::Clocked, eta);
-            let gt = grid_row(&g, &p.name, Mode::Gated, eta);
+            let c = grid_row(g, &p.name, Mode::Clocked, eta);
+            let gt = grid_row(g, &p.name, Mode::Gated, eta);
             assert!(gt.energy_j.1 < c.energy_j.0, "{} {eta}", p.name);
         }
     }
@@ -439,10 +444,10 @@ fn grid_cycle_falls_with_eta_and_with_gating() {
 #[test]
 fn grid_burst_beats_continuous_on_the_real_bank_and_tank_trace() {
     let g = grid();
-    assert_eq!(g.tank.len(), g.prices.len() * Mode::ALL.len());
+    assert_eq!(g.tank.len(), base().1.len() * Mode::ALL.len());
     let runs = g.runs.runs();
     for t in &g.tank {
-        let p = g.prices.iter().find(|p| p.name == t.set).expect("set");
+        let p = base().1.iter().find(|p| p.name == t.set).expect("set");
         let traces: Vec<tank_trace::Trace> = runs
             .iter()
             .map(|r| tank_trace::rows(r.1.engine.array().config(), t.mode).expect("trace"))
@@ -489,7 +494,7 @@ fn grid_burst_beats_continuous_on_the_real_bank_and_tank_trace() {
         assert!((5000.0..7000.0).contains(&t.breakeven_idle_cycles), "{t:?}");
         assert!(idle > t.breakeven_idle_cycles && t.burst_j < t.continuous_j);
         assert!(t.burst_fits && t.startup_cycles + n <= t.period_cycles as f64);
-        assert_eq!(t.ledger_j, grid_row(&g, &t.set, t.mode, t.eta).energy_j);
+        assert_eq!(t.ledger_j, grid_row(g, &t.set, t.mode, t.eta).energy_j);
         match t.mode {
             // Clocked: a flat load, no ballast.
             Mode::Clocked => {
@@ -528,7 +533,7 @@ fn grid_burst_beats_continuous_on_the_real_bank_and_tank_trace() {
 fn grid_tables_carry_their_set_labels_and_the_harmonic_detector_disclosures() {
     let g = grid();
     let md = apps_grid::markdown(&g.rows, &g.tank, &g.verdicts);
-    for p in &g.prices {
+    for p in &base().1 {
         let label = p.label();
         assert_eq!(label, crate::want_label(&p.name));
         assert!(md.contains(&format!("### {} ({label})", p.name)), "{label}");
@@ -586,23 +591,23 @@ fn grid_tables_carry_their_set_labels_and_the_harmonic_detector_disclosures() {
 }
 
 struct Vib {
-    prices: Vec<Prices>,
     inf: Inference,
     rows: Vec<VibRow>,
     tank: Vec<TankProfile>,
 }
 
-fn vib() -> Vib {
-    let t = Tables::committed().expect("tables");
-    let prices = Prices::all(&t).expect("prices");
-    let cs = cases::all().expect("cases");
-    let inf = Inference::run(&cs).expect("App 3 inference");
-    Vib {
-        rows: apps_vib::rows(&inf, &prices).expect("App 3"),
-        tank: apps_vib::tank(&inf, &prices).expect("App 3 tank"),
-        inf,
-        prices,
-    }
+static VIB: Once<Vib> = Once::new();
+
+fn vib() -> &'static Vib {
+    VIB.get_or_init(|| {
+        let (_, ps, cs) = base();
+        let inf = Inference::run(cs).expect("App 3 inference");
+        Vib {
+            rows: apps_vib::rows(&inf, ps).expect("App 3"),
+            tank: apps_vib::tank(&inf, ps).expect("App 3 tank"),
+            inf,
+        }
+    })
 }
 
 fn vib_row<'a>(v: &'a Vib, set: &str, mode: Mode, eta: f64) -> &'a VibRow {
@@ -717,7 +722,7 @@ fn vib_every_run_reverses_to_its_clean_initial_state() {
 #[test]
 fn vib_inference_is_the_sum_of_its_runs_ledgers_against_both_baseline_a_sums() {
     let v = vib();
-    let points: usize = v.prices.iter().map(|p| p.etas().len()).sum();
+    let points: usize = base().1.iter().map(|p| p.etas().len()).sum();
     assert_eq!(v.rows.len(), points * Mode::ALL.len());
     let cycles: u64 = v
         .inf
@@ -733,10 +738,10 @@ fn vib_inference_is_the_sum_of_its_runs_ledgers_against_both_baseline_a_sums() {
     };
     let sums = [a("fir") + a("qcnn"), a("fir") + a("qcnn_im2col")];
     assert!(close(sums[0], 14506.470e-9, 1e-12) && close(sums[1], 10540.758e-9, 1e-12));
-    for p in &v.prices {
+    for p in &base().1 {
         for mode in Mode::ALL {
             for &eta in p.etas() {
-                let r = vib_row(&v, &p.name, mode, eta);
+                let r = vib_row(v, &p.name, mode, eta);
                 assert_eq!((r.cycles, r.label.clone()), (cycles, p.label()));
                 let mut want = KERNELS.map(|k| (k, (0.0, 0.0)));
                 for (name, run) in v.inf.runs() {
@@ -769,18 +774,18 @@ fn vib_inference_is_the_sum_of_its_runs_ledgers_against_both_baseline_a_sums() {
             }
         }
     }
-    for p in &v.prices {
+    for p in &base().1 {
         for mode in Mode::ALL {
             let es: Vec<_> = p
                 .etas()
                 .iter()
-                .map(|&e| vib_row(&v, &p.name, mode, e).energy_j)
+                .map(|&e| vib_row(v, &p.name, mode, e).energy_j)
                 .collect();
             assert!(es.windows(2).all(|w| w[1].0 < w[0].0 && w[1].1 < w[0].1));
         }
         for &eta in p.etas() {
-            let c = vib_row(&v, &p.name, Mode::Clocked, eta);
-            let g = vib_row(&v, &p.name, Mode::Gated, eta);
+            let c = vib_row(v, &p.name, Mode::Clocked, eta);
+            let g = vib_row(v, &p.name, Mode::Gated, eta);
             assert!(g.energy_j.1 < c.energy_j.0, "{} {eta}", p.name);
         }
     }
@@ -789,9 +794,9 @@ fn vib_inference_is_the_sum_of_its_runs_ledgers_against_both_baseline_a_sums() {
 #[test]
 fn vib_tank_is_the_real_bank_physics_and_a_burst_beats_ringing_on() {
     let v = vib();
-    assert_eq!(v.tank.len(), v.prices.len() * Mode::ALL.len());
+    assert_eq!(v.tank.len(), base().1.len() * Mode::ALL.len());
     for t in &v.tank {
-        let p = v.prices.iter().find(|p| p.name == t.set).expect("set");
+        let p = base().1.iter().find(|p| p.name == t.set).expect("set");
         let traces: Vec<tank_trace::Trace> = v
             .inf
             .runs()
@@ -839,7 +844,7 @@ fn vib_tank_is_the_real_bank_physics_and_a_burst_beats_ringing_on() {
         // An inference a second idles far past the break-even.
         assert!(idle > 10.0 * t.breakeven_idle_cycles && t.burst_j < t.continuous_j);
         assert!(t.burst_fits);
-        let mid = vib_row(&v, &t.set, t.mode, t.eta);
+        let mid = vib_row(v, &t.set, t.mode, t.eta);
         assert_eq!(t.ledger_j, mid.energy_j);
         assert_eq!(t.eta, apps_orbital::mid_eta(p));
         match t.mode {
@@ -853,7 +858,7 @@ fn vib_tank_is_the_real_bank_physics_and_a_burst_beats_ringing_on() {
 fn vib_tables_carry_their_set_labels_and_mark_what_is_not_priced() {
     let v = vib();
     let md = apps_vib::markdown(&v.inf, &v.rows, &v.tank);
-    for p in &v.prices {
+    for p in &base().1 {
         let label = p.label();
         assert_eq!(label, crate::want_label(&p.name));
         assert!(md.contains(&format!("### {} ({label})", p.name)), "{label}");
@@ -912,14 +917,14 @@ fn vib_inference_energies_baseline_a_ratios_and_tank_are_pinned() {
         ("stage2-1MHz", Mode::Gated, 0.9768, (160.092, 176.325)),
     ];
     for (set, mode, eta, (lo, hi)) in pins {
-        let r = vib_row(&v, set, mode, eta);
+        let r = vib_row(v, set, mode, eta);
         let e = (r.energy_j.0 * 1e9, r.energy_j.1 * 1e9);
         assert!(
             close(e.0, lo, 2e-5) && close(e.1, hi, 2e-5),
             "{set} {mode:?} {e:?}"
         );
     }
-    let r = vib_row(&v, "stage2-10MHz", Mode::Clocked, 0.977);
+    let r = vib_row(v, "stage2-10MHz", Mode::Clocked, 0.977);
     let conv1 = r.parts[1].1;
     assert!(close(conv1.0 * 1e9, 507.975, 2e-5) && close(conv1.1 * 1e9, 684.601, 2e-5));
     let [pool1, pool2] = [2, 4].map(|i| r.parts[i].1);

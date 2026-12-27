@@ -541,10 +541,10 @@ mod tests {
         check_block_window_steady(2);
     }
 
+    #[cfg(feature = "opt-in")]
     #[test]
-    #[ignore = "tier2"]
-    fn tier2_the_block_window_ends_steady_because_its_sources_run_one_wave_past_it() {
-        let _budget = recant_meter_budgets::budget!();
+    #[ignore = "audit: periodic SPICE deck/bank sweep"]
+    fn the_block_window_ends_steady_because_its_sources_run_one_wave_past_it() {
         check_block_window_steady(BLOCK_WAVES);
     }
 

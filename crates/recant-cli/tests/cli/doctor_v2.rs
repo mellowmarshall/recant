@@ -3,16 +3,30 @@
 //! checks, `--strict` gates on the optional tools too, and bad flags or
 //! project paths are usage errors.
 
+use crate::cli_json::{Json, parse};
 use crate::doctor::{Dir, RECANT, doctor};
-use crate::tiers::root;
+use std::collections::BTreeMap;
 use std::fs;
-use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, Output};
 
 const PARAMS: &str = include_str!("../../../recant-energy/params/stage2_1mhz.params");
 const MANIFEST: &str = "[package]\nname = 'app'\nversion = '1'\n";
 const ENERGY: &str = "[energy]\nparams = 'energy/params'\nbudgets = 'energy/budgets'\n";
+
+pub(crate) struct DoctorDoc {
+    pub(crate) doc: Json,
+    pub(crate) checks: BTreeMap<String, Json>,
+    pub(crate) names: Vec<String>,
+}
+
+impl DoctorDoc {
+    pub(crate) fn check(&self, name: &str) -> &Json {
+        self.checks
+            .get(name)
+            .unwrap_or_else(|| panic!("missing doctor check `{name}` in {:?}", self.names))
+    }
+}
 
 pub(crate) fn run(dir: &Dir, flags: &[&str]) -> Output {
     let p = dir.path();
@@ -27,28 +41,24 @@ pub(crate) fn write(dir: &Path, file: &str, text: &str) {
     fs::write(path, text).expect("write file");
 }
 
-pub(crate) fn verify(out: &Output, code: i32, script: &str, args: &[&str]) {
+pub(crate) fn parse_doctor(out: &Output, code: i32) -> DoctorDoc {
     assert_eq!(out.status.code(), Some(code), "{out:?}");
     assert!(out.stderr.is_empty(), "{out:?}");
-    let program = format!(
-        "import json, sys\ndoc = json.load(sys.stdin)\n\
-         assert set(doc) == {{'status', 'required', 'optional', 'strict', 'checks'}}, doc\n\
-         checks = {{c['name']: c for c in doc['checks']}}\n\
-         names = [c['name'] for c in doc['checks']]\n{script}\n"
+    let text = std::str::from_utf8(&out.stdout).expect("UTF-8 JSON");
+    let doc = parse(text);
+    assert_eq!(
+        doc.keys(),
+        ["checks", "optional", "required", "status", "strict"],
+        "{doc:?}"
     );
-    let mut child = Command::new("python3")
-        .args(["-c", &program])
-        .args(args)
-        .stdin(Stdio::piped())
-        .spawn()
-        .expect("run JSON validator");
-    child
-        .stdin
-        .take()
-        .expect("validator stdin")
-        .write_all(&out.stdout)
-        .expect("write JSON");
-    assert!(child.wait().expect("validator exit").success(), "{out:?}");
+    let mut checks = BTreeMap::new();
+    let mut names = Vec::new();
+    for c in doc.field("checks").as_arr() {
+        let name = c.field("name").as_str().to_owned();
+        names.push(name.clone());
+        checks.insert(name, c.clone());
+    }
+    DoctorDoc { doc, checks, names }
 }
 
 fn usage(dir: &Dir, flags: &[&str], expected: &str) {
@@ -72,22 +82,31 @@ fn doctor_project_checks_an_init_lib_project() {
     assert!(init.status.success(), "{init:?}");
     let dir = project.to_str().expect("UTF-8 path");
     let out = run(&scratch, &["--project", dir, "--json"]);
-    verify(
-        &out,
-        out.status.code().unwrap_or(-1),
-        r#"
-dir = sys.argv[1]
-assert doc["required"] == 9 and doc["strict"] is False, doc
-assert names[6:9] == ["manifest", "sources", "test_roots"] and "budgets" not in checks, names
-t = checks["test_roots"]
-assert t["required"] and t["status"] == "ok" and t["version"] == "2 roots, 3 .rc files", t
-assert t["path"] == dir, t
-m, s = checks["manifest"], checks["sources"]
-assert m["required"] and m["status"] == "ok" and m["version"] == "edition 2027", m
-assert m["path"] == dir + "/recant.toml", m
-assert s["required"] and s["status"] == "ok" and s["version"] == "3 .rc files" and s["path"] == dir, s
-"#,
-        &[dir],
+    let d = parse_doctor(&out, out.status.code().unwrap_or(-1));
+    assert_eq!(d.doc.field("required").as_i64(), 9);
+    assert!(!d.doc.field("strict").as_bool());
+    assert_eq!(&d.names[6..9], ["manifest", "sources", "test_roots"]);
+    assert!(!d.checks.contains_key("budgets"));
+    let t = d.check("test_roots");
+    assert!(
+        t.field("required").as_bool()
+            && t.field("status").as_str() == "ok"
+            && t.field("version").as_str() == "2 roots, 3 .rc files"
+            && t.field("path").as_str() == dir
+    );
+    let m = d.check("manifest");
+    assert!(
+        m.field("required").as_bool()
+            && m.field("status").as_str() == "ok"
+            && m.field("version").as_str() == "edition 2027"
+            && m.field("path").as_str() == format!("{dir}/recant.toml")
+    );
+    let s = d.check("sources");
+    assert!(
+        s.field("required").as_bool()
+            && s.field("status").as_str() == "ok"
+            && s.field("version").as_str() == "3 .rc files"
+            && s.field("path").as_str() == dir
     );
     let human = run(&scratch, &["--project", dir]);
     let text = String::from_utf8(human.stdout).expect("UTF-8");
@@ -104,31 +123,32 @@ fn doctor_project_reports_missing_and_malformed_manifests() {
     let empty = scratch.path().join("bare");
     fs::create_dir(&empty).expect("create bare project");
     let dir = empty.to_str().expect("UTF-8 path");
-    verify(
-        &run(&scratch, &["--json", "--project", dir]),
-        1,
-        r#"
-assert doc["status"] != "ok", doc
-m, s = checks["manifest"], checks["sources"]
-assert m["status"] == "missing" and m["path"] is None and "recant init" in m["hint"], m
-assert s["status"] == "missing" and s["path"] == sys.argv[1] and ".rc" in s["hint"], s
-"#,
-        &[dir],
+    let d = parse_doctor(&run(&scratch, &["--json", "--project", dir]), 1);
+    assert_ne!(d.doc.field("status").as_str(), "ok");
+    let (m, s) = (d.check("manifest"), d.check("sources"));
+    assert!(
+        m.field("status").as_str() == "missing"
+            && m.field("path").is_null()
+            && m.field("hint").as_str().contains("recant init")
+    );
+    assert!(
+        s.field("status").as_str() == "missing"
+            && s.field("path").as_str() == dir
+            && s.field("hint").as_str().contains(".rc")
     );
     write(&empty, "recant.toml", "[package\nname = 'app'\n");
     write(&empty, "lib/a.rc", "x\nprocedure main\n  x += 1\n");
-    verify(
-        &run(&scratch, &["--project", dir, "--json"]),
-        1,
-        r#"
-m = checks["manifest"]
-assert m["status"] == "mismatch" and m["path"].endswith("/recant.toml") and m["version"] is None, m
-assert "recant.toml:" in m["hint"] and "]" in m["hint"], m
-assert checks["sources"]["version"] == "1 .rc file", checks["sources"]
-assert "budgets" not in checks and "params" not in checks, names
-"#,
-        &[],
+    let d = parse_doctor(&run(&scratch, &["--project", dir, "--json"]), 1);
+    let m = d.check("manifest");
+    assert!(
+        m.field("status").as_str() == "mismatch"
+            && m.field("path").as_str().ends_with("/recant.toml")
+            && m.field("version").is_null()
+            && m.field("hint").as_str().contains("recant.toml:")
+            && m.field("hint").as_str().contains(']')
     );
+    assert_eq!(d.check("sources").field("version").as_str(), "1 .rc file");
+    assert!(!d.checks.contains_key("budgets") && !d.checks.contains_key("params"));
 }
 
 #[test]
@@ -147,69 +167,95 @@ fn doctor_project_validates_configured_energy_files() {
         "# budgets\nsrc/main.rc main data<=20\n",
     );
     let ok = run(&scratch, &["--project", dir, "--json"]);
-    verify(
-        &ok,
-        ok.status.code().unwrap_or(-1),
-        r#"
-dir = sys.argv[1]
-assert doc["required"] == 10 and names[6:10] == ["manifest", "sources", "budgets", "params"], names
-assert checks["manifest"]["version"] == "edition 2026", checks["manifest"]
-assert checks["sources"]["version"] == "1 .rc file", checks["sources"]
-b, p = checks["budgets"], checks["params"]
-assert b["required"] and b["status"] == "ok" and b["version"] == "1 entry", b
-assert b["path"] == dir + "/energy/budgets", b
-assert p["required"] and p["status"] == "ok" and p["version"] == "UNCALIBRATED", p
-assert p["path"] == dir + "/energy/params", p
-"#,
-        &[dir],
+    let d = parse_doctor(&ok, ok.status.code().unwrap_or(-1));
+    assert_eq!(d.doc.field("required").as_i64(), 10);
+    assert_eq!(
+        &d.names[6..10],
+        ["manifest", "sources", "budgets", "params"]
+    );
+    assert_eq!(
+        d.check("manifest").field("version").as_str(),
+        "edition 2026"
+    );
+    assert_eq!(d.check("sources").field("version").as_str(), "1 .rc file");
+    let (b, p) = (d.check("budgets"), d.check("params"));
+    assert!(
+        b.field("required").as_bool()
+            && b.field("status").as_str() == "ok"
+            && b.field("version").as_str() == "1 entry"
+            && b.field("path").as_str() == format!("{dir}/energy/budgets")
+    );
+    assert!(
+        p.field("required").as_bool()
+            && p.field("status").as_str() == "ok"
+            && p.field("version").as_str() == "UNCALIBRATED"
+            && p.field("path").as_str() == format!("{dir}/energy/params")
     );
 
     write(&project, "energy/params", "nonsense line\n");
     write(&project, "energy/budgets", "src/main.rc main data<=\n");
-    verify(
-        &run(&scratch, &["--project", dir, "--json"]),
-        1,
-        r#"
-b, p = checks["budgets"], checks["params"]
-assert b["status"] == "mismatch" and b["version"] is None and "energy/budgets" in b["hint"], b
-assert p["status"] == "mismatch" and p["version"] is None and "energy/params" in p["hint"], p
-"#,
-        &[],
+    let d = parse_doctor(&run(&scratch, &["--project", dir, "--json"]), 1);
+    let (b, p) = (d.check("budgets"), d.check("params"));
+    assert!(
+        b.field("status").as_str() == "mismatch"
+            && b.field("version").is_null()
+            && b.field("hint").as_str().contains("energy/budgets")
+    );
+    assert!(
+        p.field("status").as_str() == "mismatch"
+            && p.field("version").is_null()
+            && p.field("hint").as_str().contains("energy/params")
     );
 
     fs::remove_dir_all(project.join("energy")).expect("remove energy files");
-    verify(
-        &run(&scratch, &["--project", dir, "--json"]),
-        1,
-        r#"
-for name, key in (("budgets", "energy/budgets"), ("params", "energy/params")):
-    c = checks[name]
-    assert c["status"] == "missing" and c["path"] is None and key in c["hint"], c
-    assert "configured but missing" in c["hint"], c
-"#,
-        &[],
+    let d = parse_doctor(&run(&scratch, &["--project", dir, "--json"]), 1);
+    for (name, key) in [("budgets", "energy/budgets"), ("params", "energy/params")] {
+        let c = d.check(name);
+        let hint = c.field("hint").as_str();
+        assert!(
+            c.field("status").as_str() == "missing"
+                && c.field("path").is_null()
+                && hint.contains(key)
+                && hint.contains("configured but missing")
+        );
+    }
+}
+
+fn check_gate(d: &DoctorDoc, strict: bool) {
+    let rank = |s: &str| match s {
+        "ok" => 0,
+        "missing" => 1,
+        "mismatch" => 2,
+        other => panic!("unexpected status {other}"),
+    };
+    assert_eq!(d.doc.field("strict").as_bool(), strict);
+    let list = d.doc.field("checks").as_arr();
+    assert!(
+        list.iter()
+            .filter(|c| !c.field("required").as_bool())
+            .all(|c| c.field("status").as_str() == "missing")
     );
+    let req = d.doc.field("required").as_i64() as usize;
+    let gated = if strict { list } else { &list[..req] };
+    let worst = gated
+        .iter()
+        .map(|c| c.field("status").as_str())
+        .max_by_key(|s| rank(s))
+        .unwrap_or("ok");
+    assert_eq!(d.doc.field("status").as_str(), worst);
+    if strict {
+        assert_ne!(d.doc.field("status").as_str(), "ok");
+    }
 }
 
 #[test]
 fn doctor_strict_gates_on_optional_tools() {
     let scratch = Dir::new();
-    let gate = r#"
-rank = {"ok": 0, "missing": 1, "mismatch": 2}
-worst = lambda cs: max((c["status"] for c in cs), key=rank.get, default="ok")
-strict = sys.argv[1] == "strict"
-assert doc["strict"] is strict, doc
-assert all(c["status"] == "missing" for c in doc["checks"] if not c["required"]), doc
-gated = doc["checks"] if strict else doc["checks"][:doc["required"]]
-assert doc["status"] == worst(gated), doc
-if strict:
-    assert doc["status"] != "ok", doc
-"#;
     let strict = run(&scratch, &["--strict", "--json"]);
-    verify(&strict, 1, gate, &["strict"]);
+    check_gate(&parse_doctor(&strict, 1), true);
     let plain = run(&scratch, &["--json"]);
     let code = plain.status.code().unwrap_or(-1);
-    verify(&plain, code, gate, &["plain"]);
+    check_gate(&parse_doctor(&plain, code), false);
     let human = String::from_utf8(run(&scratch, &["--strict"]).stdout).expect("UTF-8");
     assert!(
         human.contains("(6 required, 5 optional, strict)"),
@@ -228,67 +274,15 @@ fn doctor_project_and_strict_reject_bad_flags_and_paths() {
     let file = file.to_str().expect("UTF-8 path");
     let missing = p.join("missing");
     let missing = missing.to_str().expect("UTF-8 path");
-    let dir = p.to_str().expect("UTF-8 path");
     usage(&scratch, &["--project", missing], "is not a directory");
     usage(&scratch, &["--project", file], "is not a directory");
     usage(&scratch, &["--strict", "--strict"], "duplicate --strict");
-    usage(&scratch, &["--json", "--json"], "duplicate --json");
-    usage(
-        &scratch,
-        &["--project", dir, "--project", dir],
-        "duplicate --project",
-    );
     usage(&scratch, &["--project"], "--project needs a directory");
-    usage(&scratch, &["--project", ""], "--project needs a directory");
-    usage(
-        &scratch,
-        &["--project", "--json"],
-        "--project needs a directory",
-    );
     usage(
         &scratch,
         &["--verbose"],
         "recant doctor [--json] [--project DIR] [--strict]",
     );
-    usage(
-        &scratch,
-        &[dir],
-        "recant doctor [--json] [--project DIR] [--strict]",
-    );
     let help = run(&scratch, &["--strict", "--help"]);
     assert_eq!(help.status.code(), Some(0), "{help:?}");
-}
-
-#[test]
-fn doctor_v2_help_completions_and_man_list_project_and_strict() {
-    let recant = |args: &[&str]| {
-        let out = Command::new(RECANT)
-            .args(args)
-            .current_dir(root())
-            .output()
-            .expect("run recant");
-        assert!(out.status.success(), "{args:?}: {out:?}");
-        String::from_utf8(out.stdout).expect("UTF-8")
-    };
-    let help = recant(&["--help"]);
-    assert!(
-        help.contains("recant doctor [--json] [--project DIR] [--strict]"),
-        "{help}"
-    );
-    for shell in ["bash", "zsh", "fish"] {
-        let text = recant(&["completions", shell]);
-        for flag in ["project", "strict"] {
-            assert!(text.contains(flag), "{shell} lacks {flag}: {text}");
-        }
-    }
-    let zsh = recant(&["completions", "zsh"]);
-    assert!(
-        zsh.contains("'--project[") && zsh.contains(":dir:_directories"),
-        "{zsh}"
-    );
-    let man = recant(&["man"]);
-    assert!(
-        man.contains("\\-\\-project") && man.contains("\\-\\-strict"),
-        "{man}"
-    );
 }

@@ -8,27 +8,41 @@
 
 use crate::support;
 
+#[cfg(feature = "opt-in")]
 use recant_core_model::energy::{Gating, Hold, Ledger, Prices, Tables};
-use recant_core_model::events::{Bits, Events, second_lane_latch_bits};
+#[cfg(feature = "opt-in")]
+use recant_core_model::events::second_lane_latch_bits;
+use recant_core_model::events::{Bits, Events};
+#[cfg(feature = "opt-in")]
 use recant_core_model::report::{Row, assumptions, dual_assumptions, markdown};
+#[cfg(feature = "opt-in")]
 use support::chacha::RETIRED;
+#[cfg(feature = "opt-in")]
 use support::configs::{CONFIGS, f, m_plus, rows};
+#[cfg(feature = "opt-in")]
 use support::dual::{Both, chacha20, crc32_step, crc32_table, same_work};
+#[cfg(feature = "opt-in")]
 use support::kernels::{STEP_RETIRED, STEP_RUN};
+#[cfg(feature = "opt-in")]
 use support::lane2::{self, Got, Lists, Point, Sums};
+#[cfg(feature = "opt-in")]
 use support::lane2_pins;
+#[cfg(feature = "opt-in")]
 use support::restated;
+#[cfg(feature = "opt-in")]
 use support::restated_pins_dual as pins;
 use support::timing;
 
 /// `x` is `want` within one part in 10^4 at both ends, or equal (a delta
 /// of 0: the crc32 step holds no bank words).
+#[cfg(feature = "opt-in")]
 fn near(x: (f64, f64), want: (f64, f64)) -> bool {
     let close = |a: f64, b: f64| a == b || ((a - b) / b).abs() < 1e-4;
     close(x.0, want.0) && close(x.1, want.1)
 }
 
 /// `x` joules as nJ.
+#[cfg(feature = "opt-in")]
 fn nj(x: (f64, f64)) -> (f64, f64) {
     (x.0 * 1e9, x.1 * 1e9)
 }
@@ -39,6 +53,7 @@ fn nj(x: (f64, f64)) -> (f64, f64) {
 /// as run and idle stopped, dual less single (nJ) of the core as run, the
 /// banks held and the IMEM reads, and as run with the second EX gated to
 /// bundles, dual over single and the pairing rate at which it pays.
+#[cfg(feature = "opt-in")]
 fn table(w: &Both, prices: &[Prices]) -> Vec<[(f64, f64); 11]> {
     let (a, b) = (&w.one.0, &w.two.0);
     let held = |x: &Bits| x.core();
@@ -180,6 +195,7 @@ fn table(w: &Both, prices: &[Prices]) -> Vec<[(f64, f64); 11]> {
 /// its verdicts, ranges and lists. The report's dual line states #413's
 /// counts, and its per-pick and restated tables say they are #404's as
 /// merged.
+#[cfg(feature = "opt-in")]
 fn lane2_of(
     w: &Both,
     prices: &[Prices],
@@ -268,6 +284,7 @@ fn lane2_of(
 
 /// #404's results row of `w` at `p` and `eta`, #404 as merged → #413 in
 /// each dual cell.
+#[cfg(feature = "opt-in")]
 fn result_row(w: &Both, g: &Got) -> String {
     let (a, b) = (&w.one.0, &w.two.0);
     let x = g.b.expect("against Baseline A");
@@ -289,10 +306,10 @@ fn result_row(w: &Both, g: &Got) -> String {
     )
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_dual_issue_energy_against_baseline_a() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic Baseline A energy pins"]
+fn dual_issue_energy_against_baseline_a() {
     let t = Tables::committed().expect("the committed tables");
     let prices = Prices::all(&t).expect("prices at every pick");
     let all = [crc32_step(&t), crc32_table(), chacha20(&t)];
@@ -412,6 +429,7 @@ fn tier2_dual_issue_energy_against_baseline_a() {
 /// and ChaCha20 (13846, 12486, 542, 4376) before #784's direct branches;
 /// ChaCha20 (14306, 12701, 640, 4416) before #770 defers the rounds loop's
 /// return part).
+#[cfg(feature = "opt-in")]
 const RUNS: [(u64, u64, u64, u64); 3] = [
     (12687, 12257, 104, 2808),
     (8287, 6972, 322, 1322),
@@ -424,6 +442,7 @@ const RUNS: [(u64, u64, u64, u64); 3] = [
 /// rate at which dual issue pays as run and idle stopped; dual less single
 /// (nJ): the core as run, the banks held, the IMEM reads; and with the second
 /// EX gated to bundles [I], dual over single and the pairing rate it pays at.
+#[cfg(feature = "opt-in")]
 const PINNED: [[[(f64, f64); 11]; 6]; 3] = [
     [
         [

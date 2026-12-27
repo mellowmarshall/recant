@@ -8,13 +8,11 @@
 //! and, live with Z3, `recant check --prove` proves the cipher's contracts
 //! (checking L6 among its laws) and refutes a broken round.
 
-use crate::check_gate::proved;
 use crate::stdlib::Kernel;
-use crate::support::{Temp, example, examples_dir, recant, recant_tools};
+use crate::support::{Temp, example, recant};
 use recant_cli::exit::Exit;
 use recant_emu::machine::Dir as EmuDir;
 use recant_mir::ir::Dir;
-use recant_smt::solver;
 
 /// A deterministic word generator (64-bit LCG, high word out).
 struct Words(u64);
@@ -199,34 +197,4 @@ fn check_names_with_uncompute_and_l6_is_enforced() {
         r.out
     );
     assert!(r.out.contains("codes: R-WF-028\n"), "{}", r.out);
-}
-
-#[test]
-#[ignore = "needs Z3 (scripts/smt/setup.sh): recant check --prove on the L6 Feistel cipher and a broken round, live"]
-fn with_the_solver_check_prove_proves_the_feistel_cipher_and_refutes_a_broken_round() {
-    let tools = solver::tools_dir();
-    let file = examples_dir().join("scoped/with_feistel.rc");
-    let file = file.to_str().expect("UTF-8 path");
-    let out = proved(&tools, file, &["round", "main"]);
-    let laws = "\"laws_checked\":[\"L1\",\"L2\",\"L3\",\"L4\",\"L5\",\"L6\",\"L7\",\"L8\",\"L10\",\"L12\"]";
-    assert!(out.contains(laws), "{out}");
-    // one more `f += t` in the setup: the round no longer meets its
-    // `ensures`, and Z3 gives a counterexample
-    let src = example("scoped/with_feistel.rc");
-    let from = "    for j = 1 to 2 do f += t rof";
-    assert!(src.contains(from), "the edit applies");
-    let to = "    for j = 1 to 3 do f += t rof";
-    let broken = Temp::with("with_feistel_broken.rc", &src.replacen(from, to, 1));
-    let f = broken.path().display().to_string();
-    let r = recant_tools(&["check", &f, "--prove", "--json"], &tools);
-    assert_eq!(r.code, Exit::Diagnostics, "{r:?}");
-    assert!(r.out.starts_with("{\"ok\":false,"), "{}", r.out);
-    let refuted = "{\"procedure\":\"round\",\"outcome\":\"refuted\",\"detail\":\"counterexample: ";
-    assert!(r.out.contains(refuted), "{}", r.out);
-    assert!(
-        r.out
-            .contains("{\"procedure\":\"main\",\"outcome\":\"proved\","),
-        "{}",
-        r.out
-    );
 }

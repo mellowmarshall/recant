@@ -408,10 +408,10 @@ fn stdlib_spike_run_lines_match_recant_workloads_on_both_engines() {
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_stdlib_spike_matches_recant_workloads_with_and_without_opt() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic Tier 2 workload sweep"]
+fn stdlib_spike_matches_recant_workloads_with_and_without_opt() {
     reaches_its_cases();
     let s = app_size();
     let mut xs = all_inputs(&s);

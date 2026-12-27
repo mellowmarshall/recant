@@ -74,7 +74,6 @@ pub const MAX_BYTES: u64 = 16 << 30;
 pub struct Cache {
     dir: PathBuf,
     pin: String,
-    live: bool,
 }
 
 /// The `(check-sat)` answers of `query` from the solver itself (no cache),
@@ -111,14 +110,6 @@ impl Cache {
     /// directory.
     pub fn standard() -> Cache {
         Cache::at(&solver::tools_dir().join("cert-cache"), &solver::pin())
-    }
-
-    /// Always ask the solver, without consulting or populating the disk cache.
-    pub(crate) fn live() -> Cache {
-        Cache {
-            live: true,
-            ..Self::standard()
-        }
     }
 
     /// Keep at most `max` bytes of entries: when they are more, remove
@@ -160,7 +151,6 @@ impl Cache {
         Cache {
             dir: dir.to_path_buf(),
             pin: pin.to_string(),
-            live: false,
         }
     }
 
@@ -311,9 +301,6 @@ impl Cache {
 
     /// [`Cache::output`] from the cache or the solver.
     fn solved(&self, z3: &Z3, query: &str, rlimit: u64) -> Result<Answer, String> {
-        if self.live {
-            return z3.run_for(query, rlimit);
-        }
         let fresh = z3.recorder().is_some_and(|r| r.fresh());
         let key = self.key(query, rlimit);
         let look = || {

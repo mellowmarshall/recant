@@ -102,6 +102,7 @@ fn check_refuse_both(src: &str, code: Option<&str>) {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_runs_ed2027_homed_recursion_with_wide_secret_and_indexed_args() {
     let wide_scalar = "\
 edition \"2027\";
@@ -270,6 +271,7 @@ fn main() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_ed2027_rchg010_and_recursive_limits() {
     let both: &[(&str, Option<&str>)] = &[
         (

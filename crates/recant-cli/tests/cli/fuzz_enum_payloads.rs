@@ -134,7 +134,16 @@ fn project(tag: &str, files: &[(&str, &str)]) -> Temp {
 }
 
 fn fuzz(dir: &Path, extra: &[&str]) -> Ran {
-    let mut args = vec!["fuzz", "main.rc", "--seed", "7", "--engine", "both"];
+    let mut args = vec![
+        "fuzz",
+        "main.rc",
+        "--seed",
+        "7",
+        "--iterations",
+        "32",
+        "--engine",
+        "both",
+    ];
     args.extend_from_slice(extra);
     recant_in(dir, &args)
 }

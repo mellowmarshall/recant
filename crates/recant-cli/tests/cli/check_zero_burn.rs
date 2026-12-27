@@ -2,11 +2,12 @@
 //! each burn or unburn of a program, library, imported helper or unlowered
 //! procedure, in every report format, for one file and for a directory.
 
-use crate::support::{Ran, Temp, recant, recant_in};
+use crate::cli_json::{Json, parse};
+use crate::support::{Ran, Temp, recant_in};
 use recant_cli::exit::Exit;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 
 const CLEAN: &str = "// run: [3, 0] -> [3, 3]\na b\n\nprocedure main\n  b += a\n";
 
@@ -122,19 +123,6 @@ fn main() {
 }
 "#;
 
-fn python(r: &Ran, assertions: &str) {
-    let code = format!("import sys, json\nout = sys.argv[1]\n{assertions}");
-    let output = Command::new("python3")
-        .args(["-I", "-c", &code, &r.out])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{r:?}\n{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
 fn run(dir: &Path, args: &[&str], code: Exit) -> Ran {
     let r = recant_in(dir, args);
     assert_eq!(r.code, code, "{args:?}: {r:?}");
@@ -143,7 +131,7 @@ fn run(dir: &Path, args: &[&str], code: Exit) -> Ran {
 
 /// `file` (with `extra` flags) under `--zero-burn` in the human, JSON and
 /// SARIF forms: one R-NRG-003 per `(line, procedure)` of `want`.
-fn formats(dir: &Path, file: &str, extra: &[&str], want: &[(u32, &str)]) {
+fn formats(dir: &Path, file: &str, extra: &[&str], want: &[(i64, &str)]) {
     let code = [Exit::Ok, Exit::Diagnostics][usize::from(!want.is_empty())];
     let args = |more: &[&'static str]| {
         let mut a = vec!["check", "--zero-burn", file];
@@ -165,31 +153,49 @@ fn formats(dir: &Path, file: &str, extra: &[&str], want: &[(u32, &str)]) {
             "{row} {msg}: {text}"
         );
     }
-    let pairs: Vec<String> = want.iter().map(|(l, p)| format!("({l}, {p:?})")).collect();
-    let pairs = pairs.join(", ");
+    let mut want_sorted = want.to_vec();
+    want_sorted.sort();
     let json = run(dir, &args(&["--json"]), code);
-    python(
-        &json,
-        &format!(
-            "ds = json.loads(out)
-got = sorted((d['line'], d['message'].split('`')[1]) for d in ds)
-assert got == sorted([{pairs}]), got
-assert all(d['code'] == 'R-NRG-003' and d['severity'] == 'error' for d in ds)"
-        ),
-    );
+    let ds = parse(&json.out);
+    let mut got: Vec<(i64, &str)> = ds
+        .as_arr()
+        .iter()
+        .map(|d| {
+            assert_eq!(d.field("code").as_str(), "R-NRG-003");
+            assert_eq!(d.field("severity").as_str(), "error");
+            (
+                d.field("line").as_i64(),
+                d.field("message").as_str().split('`').nth(1).unwrap(),
+            )
+        })
+        .collect();
+    got.sort();
+    assert_eq!(got, want_sorted, "{json:?}");
+
     let sarif = run(dir, &args(&["--format", "sarif"]), code);
-    python(
-        &sarif,
-        &format!(
-            "s = json.loads(out)
-assert s['version'] == '2.1.0'
-rs = s['runs'][0]['results']
-got = sorted((r['locations'][0]['physicalLocation']['region']['startLine'], r['message']['text'].split('`')[1]) for r in rs)
-assert got == sorted([{pairs}]), got
-assert all(r['ruleId'] == 'R-NRG-003' and r['level'] == 'error' for r in rs)
-assert all(r['locations'][0]['physicalLocation']['artifactLocation']['uri'] == {file:?} for r in rs)"
-        ),
-    );
+    let s = parse(&sarif.out);
+    assert_eq!(s.field("version").as_str(), "2.1.0");
+    let rs = s.field("runs").as_arr()[0].field("results").as_arr();
+    let mut sgot: Vec<(i64, &str)> = rs
+        .iter()
+        .map(|r| {
+            assert_eq!(r.field("ruleId").as_str(), "R-NRG-003");
+            assert_eq!(r.field("level").as_str(), "error");
+            let phys = r.field("locations").as_arr()[0].field("physicalLocation");
+            assert_eq!(phys.field("artifactLocation").field("uri").as_str(), file);
+            (
+                phys.field("region").field("startLine").as_i64(),
+                r.field("message")
+                    .field("text")
+                    .as_str()
+                    .split('`')
+                    .nth(1)
+                    .unwrap(),
+            )
+        })
+        .collect();
+    sgot.sort();
+    assert_eq!(sgot, want_sorted, "{sarif:?}");
 }
 
 fn suite(files: &[(&str, &str)]) -> Temp {
@@ -267,74 +273,61 @@ fn check_zero_burn_directory() {
         &["check", ".", "--zero-burn", "--json"],
         Exit::Diagnostics,
     );
-    python(
-        &json,
-        "s = json.loads(out)
-assert not s['ok'] and s['files_checked'] == 3 and s['files_failed'] == 2
-by = {f['file'].split('/')[-1]: f for f in s['files']}
-assert by['a_clean.rc']['ok'] and by['a_clean.rc']['diagnostics'] == []
-assert [d['line'] for d in by['b_helper.rc']['diagnostics']] == [9]
-assert sorted(d['line'] for d in by['c_siblings.rc']['diagnostics']) == [8, 13, 14]",
+    let s = parse(&json.out);
+    assert!(
+        !s.field("ok").as_bool()
+            && s.field("files_checked").as_i64() == 3
+            && s.field("files_failed").as_i64() == 2
     );
+    let by: BTreeMap<&str, &Json> = s
+        .field("files")
+        .as_arr()
+        .iter()
+        .map(|f| (f.field("file").as_str().rsplit('/').next().unwrap(), f))
+        .collect();
+    assert!(
+        by["a_clean.rc"].field("ok").as_bool()
+            && by["a_clean.rc"].field("diagnostics").as_arr().is_empty()
+    );
+    let b_lines: Vec<i64> = by["b_helper.rc"]
+        .field("diagnostics")
+        .as_arr()
+        .iter()
+        .map(|d| d.field("line").as_i64())
+        .collect();
+    assert_eq!(b_lines, [9]);
+    let mut c_lines: Vec<i64> = by["c_siblings.rc"]
+        .field("diagnostics")
+        .as_arr()
+        .iter()
+        .map(|d| d.field("line").as_i64())
+        .collect();
+    c_lines.sort();
+    assert_eq!(c_lines, [8, 13, 14]);
+
     let sarif = run(
         d,
         &["check", ".", "--zero-burn", "--format", "sarif"],
         Exit::Diagnostics,
     );
-    python(
-        &sarif,
-        "rs = json.loads(out)['runs'][0]['results']
-assert len(rs) == 4 and all(r['ruleId'] == 'R-NRG-003' for r in rs)",
-    );
+    let s = parse(&sarif.out);
+    let rs = s.field("runs").as_arr()[0].field("results").as_arr();
+    assert_eq!(rs.len(), 4);
+    assert!(rs.iter().all(|r| r.field("ruleId").as_str() == "R-NRG-003"));
+
     let proved = run(
         d,
         &["check", "b_helper.rc", "--zero-burn", "--prove", "--json"],
         Exit::Diagnostics,
     );
-    python(
-        &proved,
-        "s = json.loads(out)
-assert not s['ok'] and [d['code'] for d in s['diagnostics']] == ['R-NRG-003']",
-    );
+    let s = parse(&proved.out);
+    assert!(!s.field("ok").as_bool());
+    let codes: Vec<&str> = s
+        .field("diagnostics")
+        .as_arr()
+        .iter()
+        .map(|d| d.field("code").as_str())
+        .collect();
+    assert_eq!(codes, ["R-NRG-003"]);
     fs::remove_dir_all(d).unwrap();
-}
-
-#[test]
-fn check_zero_burn_help_completions_and_man() {
-    let help = recant(&["--help"]);
-    assert_eq!(help.code, Exit::Ok, "{help:?}");
-    assert!(
-        help.out.contains("[--fail-fast] [--zero-burn]"),
-        "{}",
-        help.out
-    );
-    assert!(
-        help.out
-            .contains("--zero-burn refuses each burn or unburn (R-NRG-003).")
-    );
-    let bash = recant(&["completions", "bash"]).out;
-    assert!(
-        bash.contains("--library --fail-fast --zero-burn\""),
-        "{bash}"
-    );
-    for shell in ["zsh", "fish"] {
-        let r = recant(&["completions", shell]);
-        assert_eq!(r.code, Exit::Ok, "{r:?}");
-        assert!(
-            r.out.contains("burn or unburn as R-NRG-003 (check)"),
-            "{shell}"
-        );
-    }
-    let fish = recant(&["completions", "fish"]).out;
-    assert!(
-        fish.contains("__fish_seen_subcommand_from check' -l zero-burn"),
-        "{fish}"
-    );
-    let man = recant(&["man", "recant"]);
-    assert_eq!(man.code, Exit::Ok, "{man:?}");
-    assert!(
-        man.out.contains("burn or unburn as R\\-NRG\\-003 (check)"),
-        "{}",
-        man.out
-    );
 }

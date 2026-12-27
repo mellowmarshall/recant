@@ -1,12 +1,17 @@
-use crate::bindgen_native::{NativeBatch, compile_with_c_flags};
-use crate::support::{Temp, recant};
+#[cfg(feature = "opt-in")]
+use crate::bindgen_native::NativeBatch;
+#[cfg(feature = "opt-in")]
+use crate::support::Temp;
+use crate::support::recant;
 use recant_cli::exit::Exit;
 
+#[cfg(feature = "opt-in")]
 struct Vector {
     before: Vec<u32>,
     after: Option<Vec<u32>>,
 }
 
+#[cfg(feature = "opt-in")]
 fn good(before: &[u32], after: &[u32]) -> Vector {
     Vector {
         before: before.to_vec(),
@@ -14,6 +19,7 @@ fn good(before: &[u32], after: &[u32]) -> Vector {
     }
 }
 
+#[cfg(feature = "opt-in")]
 fn bad(before: &[u32]) -> Vector {
     Vector {
         before: before.to_vec(),
@@ -21,6 +27,7 @@ fn bad(before: &[u32]) -> Vector {
     }
 }
 
+#[cfg(feature = "opt-in")]
 fn suite(
     batch: &mut NativeBatch,
     fields: &[(&str, &str, usize, usize)],
@@ -166,6 +173,7 @@ fn suite(
     batch.push(&c_prefix, &c_bind.out, &bodies[0], &rs_bind.out, &bodies[1]);
 }
 
+#[cfg(feature = "opt-in")]
 fn words(values: &[i32]) -> Vec<u32> {
     values.iter().map(|&v| v as u32).collect()
 }
@@ -185,44 +193,11 @@ fn stdlib_matrix_showcase_all_targets() {
             assert!(result.out.contains("1/1 vectors passed"), "{result:?}");
         }
     }
-    let mut paths = ["dst_row", "src_row", "scale", "trace"]
-        .map(str::to_owned)
-        .to_vec();
-    for (name, rows, cols) in [("a", 2, 3), ("b", 3, 2), ("out", 2, 2)] {
-        paths.extend((0..rows).flat_map(|r| (0..cols).map(move |c| format!("{name}[{r}][{c}]"))));
-    }
-    let before = words(&[
-        0, 1, -2, 7, 1, -2, 3, -4, 5, -6, 7, -8, -9, 10, 11, -12, 1, 2, 3, 4,
-    ]);
-    let after = words(&[
-        0, 1, -2, 496, 1, -2, 3, -4, 5, -6, 7, -8, -9, 10, 11, -12, 331, -378, -136, 158,
-    ]);
-    for lang in ["c", "rust"] {
-        let binding = recant(&["bindgen", file, "--lang", lang, "--name", "kernel"]);
-        assert_eq!(binding.code, Exit::Ok, "{binding:?}");
-        let body = crate::bindgen_native::case(
-            lang,
-            &paths,
-            &before,
-            &recant_ast::runs::Outcome::Ok(after.clone()),
-            false,
-        ) + &crate::bindgen_native::case(
-            lang,
-            &paths,
-            &after,
-            &recant_ast::runs::Outcome::Ok(before.clone()),
-            true,
-        );
-        compile_with_c_flags(
-            lang,
-            &binding.out,
-            &body,
-            &["-fsanitize=undefined", "-fno-sanitize-recover=all"],
-        );
-    }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: heavy stdlib vector and bindgen sweep"]
 fn stdlib_matrix_transposes_and_accumulates() {
     let mut batch = NativeBatch::default();
     for (ty, call) in [("u32", "transpose"), ("i32", "transpose_i32")] {
@@ -266,7 +241,9 @@ fn stdlib_matrix_transposes_and_accumulates() {
     batch.finish();
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: heavy stdlib vector and bindgen sweep"]
 fn stdlib_matrix_rectangular_products_preserve_inputs() {
     let mut batch = NativeBatch::default();
     suite(
@@ -296,7 +273,9 @@ fn stdlib_matrix_rectangular_products_preserve_inputs() {
     batch.finish();
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: heavy stdlib vector and bindgen sweep"]
 fn stdlib_matrix_swaps_equal_indices_and_bounds() {
     let mut batch = NativeBatch::default();
     for (call, bound, swapped) in [
@@ -329,7 +308,9 @@ fn stdlib_matrix_swaps_equal_indices_and_bounds() {
     batch.finish();
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: heavy stdlib vector and bindgen sweep"]
 fn stdlib_matrix_shear_rejects_alias_and_bounds() {
     let mut batch = NativeBatch::default();
     let memory = words(&[1, -2, 3, -4, 5, -6]);

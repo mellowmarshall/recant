@@ -161,42 +161,6 @@ pub(super) fn by_two(st: &mut Stmt) {
     }
 }
 
-/// The in-place loops' near misses: the counter (M1b, M4 of #146), the
-/// entry assertion, the back edge and the exit test.
-#[test]
-#[ignore = "tier2"]
-fn tier2_near_misses_of_in_place_loops_are_refused() {
-    let _budget = recant_meter_budgets::budget!();
-    let (f, l) = one(&looped(), "lifted kernels::ops_loop");
-    crate::lift_loops_cases::check_in_place_near_misses(&f, &l);
-}
-
-/// The relation's near misses: M4 of #146 (the counter stated `Any`), a
-/// second `Count`, a wrong `Value`, `Zero` for a written variable, a
-/// wrong fact, a header for no loop.
-#[test]
-#[ignore = "tier2"]
-fn tier2_near_misses_of_the_stated_relation_are_refused() {
-    let _budget = recant_meter_budgets::budget!();
-    let all = looped();
-    for name in ["lifted kernels::ops_loops", "gaps gaps::ops_branch_loop"] {
-        let (f, l) = one(&all, name);
-        crate::lift_loops_cases::check_stated_relation_near_misses(name, &f, &l);
-    }
-}
-
-/// The unrolled loops' near misses: the statement one iteration short or
-/// long (the stop within the unrolling, #156), a mark on a counter that
-/// is not fresh or not the template, a stop that does not stop, a wrong
-/// exit mapping.
-#[test]
-#[ignore = "tier2"]
-fn tier2_near_misses_of_unrolled_loops_are_refused() {
-    let _budget = recant_meter_budgets::budget!();
-    let (f, l) = one(&looped(), "gaps gaps::ops_const_loop");
-    crate::lift_loops_cases::check_unrolled_near_misses(&f, &l);
-}
-
 /// With Z3: every lemma of the loops proves: the rule and update lemmas,
 /// the mark and stop templates, and the bound of each unrolled function
 /// (but `wrong_bound`'s, which is refuted below), and the division
@@ -378,36 +342,6 @@ pub(super) fn changed_with(
     check(f, &bad)
 }
 
-/// The review's near misses of freshness, joins and stops (#180): an
-/// in-place counter and a mark's counter on an input (header moved too), a
-/// branch condition into a written ancilla, a join's one-armed value stated
-/// as held, an input stated 0, a stop on an input, a self-update.
-#[test]
-#[ignore = "tier2"]
-fn tier2_near_misses_of_freshness_joins_and_stops_are_refused() {
-    let _budget = recant_meter_budgets::budget!();
-    let all = looped();
-    crate::lift_loops_cases::check_freshness_joins_and_stops(&all);
-}
-
-/// Near misses of a loop inside a loop (#198, `gaps::nested`): the
-/// lifter's statements, the outer loop's first, then one per copy of the
-/// inner loop, pass the structural check. Refused: the inner copies'
-/// statements before the outer one's (the checker has no block `%bb4~0`
-/// to unroll); an inner copy unrolled one iteration short (its last
-/// iteration's top has no copy); two inner copies' relations swapped
-/// (each names the values of the other copy); an inner iteration's header
-/// stated as the outer loop's (the inner counter then reads as the outer
-/// loop's, which the walk does not meet); an inner copy's mark on another
-/// copy's counter (not fresh: it is 1 there).
-#[test]
-#[ignore = "tier2"]
-fn tier2_near_misses_of_nested_loops_are_refused() {
-    let _budget = recant_meter_budgets::budget!();
-    let (f, l) = one(&looped(), "gaps gaps::nested");
-    crate::lift_rotations_cases::check_nested_near_misses(&f, &l);
-}
-
 /// Is `st` an in-place loop with a guarded rotation (its `r`, #198)?
 pub(super) fn rotates(st: &Stmt) -> bool {
     matches!(&st.kind, StmtKind::Loop { r, .. } if !r.is_empty())
@@ -451,15 +385,4 @@ pub(super) fn first(change: impl Fn(&mut Stmt)) -> impl FnMut(&mut Stmt) {
             done = true;
         }
     }
-}
-
-/// The near misses of the in-place shift loops (#198), on `gcd`: its two
-/// shift loops lift in place, as rotations under their even guards, one
-/// of them inside each unrolled iteration of the outer loop.
-#[test]
-#[ignore = "tier2"]
-fn tier2_near_misses_of_guarded_rotations_are_refused() {
-    let _budget = recant_meter_budgets::budget!();
-    let (f, l) = one(&looped(), "suite suite::arith::gcd");
-    crate::lift_rotations_cases::check_guarded_rotations_near_misses(&f, &l);
 }

@@ -13,8 +13,9 @@ from test_par_test import PAR_TEST, gone
 
 TIER3_SOLVER = PAR_TEST.parent / "tier3-solver.sh"
 
-GUARD_SECS = 3
-GRACE_SECS = 2
+GUARD_SECS = 0.60
+GRACE_SECS = 0.05
+WAIT_SLICE_SECS = 0.05
 SLACK_SECS = 10
 BACKSTOP_SECS = 30
 
@@ -98,8 +99,8 @@ import runpy, threading, time
 
 def notify():
     while not os.path.exists({pids!r}):
-        time.sleep(0.02)
-    time.sleep(0.3)
+        time.sleep(0.01)
+    time.sleep(0.05)
     signal.pthread_kill(threading.get_ident(), signal.SIGTERM)
 
 threading.Thread(target=notify, daemon=True).start()
@@ -182,11 +183,25 @@ class Tree:
         path.write_text(json.dumps(entries), encoding="utf-8")
         return [sys.executable, str(PAR_TEST), "--manifest", str(path)]
 
-    def live(self) -> list[int]:
+    def live(self, settle: float = 0.05) -> list[int]:
         if not self.pids.exists():
             return []
         pids = map(int, self.pids.read_text(encoding="utf-8").split())
-        return [pid for pid in pids if not gone(pid, timeout=0.05)]
+        if settle <= 0:
+            out = []
+            for pid in pids:
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    continue
+                try:
+                    state = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()[0]
+                except (OSError, IndexError):
+                    state = ""
+                if state != "Z":
+                    out.append(pid)
+            return out
+        return [pid for pid in pids if not gone(pid, timeout=settle)]
 
 
 class SignalSafetyTests(unittest.TestCase):
@@ -217,8 +232,16 @@ class SignalSafetyTests(unittest.TestCase):
             ),
         ]
 
-    def start(self, cmd: list[str]) -> subprocess.Popen[bytes]:
-        proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    def _test_env(self, grace: float = GRACE_SECS) -> dict[str, str]:
+        env = os.environ.copy()
+        env["RECANT_PAR_KILL_GRACE_SECS"] = str(grace)
+        env["RECANT_PAR_WAIT_SLICE_SECS"] = str(WAIT_SLICE_SECS)
+        return env
+
+    def start(self, cmd: list[str], grace: float = GRACE_SECS) -> subprocess.Popen[bytes]:
+        proc = subprocess.Popen(
+            cmd, env=self._test_env(grace), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        )
         self.addCleanup(proc.wait)
         self.addCleanup(proc.kill)
         return proc
@@ -253,14 +276,15 @@ class SignalSafetyTests(unittest.TestCase):
         self.assert_ends(runs, 143, GRACE_SECS)
 
     def test_repeated_signals_end_the_tree_without_a_deadlock(self) -> None:
-        runs = [(tree, self.start(cmd)) for tree, cmd in self.both_paths(STUBBORN)]
+        grace = 0.20
+        runs = [(tree, self.start(cmd, grace=grace)) for tree, cmd in self.both_paths(STUBBORN)]
         for tree, _ in runs:
             self.wait_for(tree)
-        for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGTERM, signal.SIGTERM):
+        for i, signum in enumerate((signal.SIGTERM, signal.SIGINT, signal.SIGTERM, signal.SIGTERM)):
             for _, proc in runs:
                 proc.send_signal(signum)
-            time.sleep(0.2)
-        self.assert_ends(runs, 143, GRACE_SECS)
+            time.sleep(0.06 if i == 0 else 0.015)
+        self.assert_ends(runs, 143, grace)
 
     def test_failing_binary_ends_a_sibling_that_ignores_sigterm(self) -> None:
         tree = Tree(self.root, "fail-fast", STUBBORN)
@@ -296,6 +320,7 @@ class SignalSafetyTests(unittest.TestCase):
             subprocess.Popen(
                 cmd,
                 cwd=PAR_TEST.parents[2],
+                env=self._test_env(),
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 start_new_session=True,
@@ -307,13 +332,13 @@ class SignalSafetyTests(unittest.TestCase):
             self.addCleanup(proc.kill)
         deadline = time.monotonic() + SLACK_SECS
         for tree in (repeated, forced):
-            while len(tree.live()) < 6 and time.monotonic() < deadline:
-                time.sleep(0.02)
-            self.assertEqual(len(tree.live()), 6, "the tracks never started")
+            while len(tree.live(settle=0.0)) < 6 and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertEqual(len(tree.live(settle=0.0)), 6, "the tracks never started")
         os.killpg(procs[2].pid, signal.SIGTERM)
         for _ in range(3):
             os.killpg(procs[1].pid, signal.SIGTERM)
-            time.sleep(0.3)
+            time.sleep(0.02)
         for (tree, rc, _), proc in reversed(list(zip(runs, procs))):
             with self.subTest(case=tree.dir.name):
                 self.assertEqual(proc.wait(timeout=GUARD_SECS + GRACE_SECS + SLACK_SECS), rc)

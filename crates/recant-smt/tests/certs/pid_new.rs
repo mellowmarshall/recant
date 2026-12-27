@@ -62,7 +62,8 @@ fn all_certs(ir: &str, label: &str) -> Vec<Certificate> {
 }
 
 #[test]
-fn pid_new_reads_refuses_near_misses_and_builds_certs() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_pid_new_reads_refuses_near_misses_and_builds_certs() {
     for (label, ir) in [
         ("whole dbg0", whole_dbg0()),
         ("whole dbg2", whole_dbg2()),
@@ -143,8 +144,8 @@ fn pid_new_reads_refuses_near_misses_and_builds_certs() {
 }
 
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn pid_new_proves_and_mutants_refute_with_z3() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_pid_new_proves_and_mutants_refute_with_z3() {
     let t0 = Instant::now();
     let s = z3();
     let mut proved = 0usize;

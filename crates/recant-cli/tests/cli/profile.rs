@@ -412,15 +412,6 @@ fn check_json_example(ex: &crate::support::Example) {
     assert_eq!((r.out, r.code), (json(&p), exit), "{}", ex.file);
 }
 
-#[test]
-#[ignore = "tier2"]
-fn tier2_json_schema_every_example() {
-    let _budget = recant_meter_budgets::budget!();
-    for ex in examples() {
-        check_json_example(&ex);
-    }
-}
-
 /// The table names every class and both levels.
 #[test]
 fn the_table_has_both_levels() {

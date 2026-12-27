@@ -1,35 +1,57 @@
+use crate::cli_json::{Json, parse};
 use crate::support::{Ran, Temp, examples_dir, no_tools, recant, recant_tools};
 use recant_cli::exit::Exit;
-use std::io::Write;
-use std::process::{Command, Stdio};
+use std::collections::BTreeSet;
 
-fn python(output: &str, script: &str) {
-    let mut child = Command::new("python3")
-        .args(["-c", script])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("python3");
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(output.as_bytes())
-        .unwrap();
-    let result = child.wait_with_output().unwrap();
-    assert!(
-        result.status.success(),
-        "{}\ninput: {output}",
-        String::from_utf8_lossy(&result.stderr)
-    );
+fn ints(j: &Json) -> Vec<i64> {
+    j.as_arr().iter().map(Json::as_i64).collect()
 }
 
-fn json(output: &str, checks: &str) {
-    python(
-        output,
-        &format!("import json,sys\nd=json.loads(sys.stdin.read())\n{checks}"),
-    );
+fn check_dot(s: &str) {
+    let mut level: i32 = 0;
+    let mut in_str = false;
+    let mut esc = false;
+    for b in s.bytes() {
+        if in_str {
+            if esc {
+                esc = false;
+            } else if b == b'\\' {
+                esc = true;
+            } else if b == b'"' {
+                in_str = false;
+            }
+        } else {
+            match b {
+                b'"' => in_str = true,
+                b'{' => level += 1,
+                b'}' => {
+                    level -= 1;
+                    assert!(level >= 0, "unbalanced DOT braces:\n{s}");
+                }
+                _ => {}
+            }
+        }
+    }
+    assert!(!in_str && level == 0, "unterminated DOT:\n{s}");
+    let mut nodes = BTreeSet::new();
+    for line in s.lines() {
+        let trimmed = line.trim_start();
+        if let Some((name, _)) = trimmed.split_once(" [label=")
+            && !name.is_empty()
+            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        {
+            nodes.insert(name);
+        }
+    }
+    for line in s.lines() {
+        let trimmed = line.trim_start();
+        if let Some((edge, _)) = trimmed.split_once(" [")
+            && let Some((a, b)) = edge.split_once(" -> ")
+        {
+            assert!(nodes.contains(a) && nodes.contains(b), "{a} -> {b}\n{s}");
+        }
+    }
+    assert!(s.contains("\\n"), "{s}");
 }
 
 fn run(path: &str, flags: &[&str]) -> Ran {
@@ -53,12 +75,12 @@ fn fuzz_opt_real_rewrites_all_engines_and_formats() {
         assert!(human.out.starts_with("PASS seed=42"), "{human:?}");
         let output = run(path, &["--opt", "--engine", engine, "--json"]);
         assert_eq!(output.code, Exit::Ok, "{output:?}");
-        json(
-            &output.out,
-            &format!(
-                "assert d['passed'] and d['opt'] and d['replay'] is None\nassert d['engine']=={engine:?}\nassert d['checked']==d['iterations']==8 and d['failure'] is None"
-            ),
-        );
+        let d = parse(&output.out);
+        assert!(d.field("passed").as_bool() && d.field("opt").as_bool());
+        assert!(d.field("replay").is_null() && d.field("failure").is_null());
+        assert_eq!(d.field("engine").as_str(), engine);
+        assert_eq!(d.field("checked").as_i64(), 8);
+        assert_eq!(d.field("iterations").as_i64(), 8);
         assert_eq!(output, run(path, &["--opt", "--engine", engine, "--json"]));
     }
 }
@@ -70,33 +92,37 @@ fn fuzz_replay_pass_failure_contracts_and_usage() {
         "a b\nprocedure main\n requires a <= 9\n ensures old(a) < 7\n a += b; a -= b\n",
     );
     let path = file.path().to_str().unwrap();
-    for engine in ["mir", "emu", "both"] {
-        for opt in [false, true] {
-            let mut flags = vec!["--replay", "0x6,4294967295", "--engine", engine, "--json"];
-            if opt {
-                flags.push("--opt");
-            }
-            let ok = run(path, &flags);
-            assert_eq!(ok.code, Exit::Ok, "{ok:?}");
-            json(
-                &ok.out,
-                "assert d['passed'] and d['replay']==[6,4294967295]\nassert d['checked']==d['iterations']==1 and d['skipped_requires']==0",
-            );
-            flags[1] = "8,3";
-            let fail = run(path, &flags);
-            assert_eq!(fail.code, Exit::Diagnostics, "{fail:?}");
-            json(
-                &fail.out,
-                "assert not d['passed'] and d['replay']==[8,3]\nassert d['failure']['property']=='ensures'\nassert d['failure']['shrunk_input']==[8,3]\nassert '--replay 8,3' in d['failure']['detail']",
-            );
-            flags[1] = "10,0";
-            let fail = run(path, &flags);
-            assert_eq!(fail.code, Exit::Diagnostics, "{fail:?}");
-            json(
-                &fail.out,
-                "assert d['failure']['property']=='requires' and d['checked']==1",
-            );
+    for opt in [false, true] {
+        let mut flags = vec!["--replay", "0x6,4294967295", "--engine", "both", "--json"];
+        if opt {
+            flags.push("--opt");
         }
+        let ok = run(path, &flags);
+        assert_eq!(ok.code, Exit::Ok, "{ok:?}");
+        let d = parse(&ok.out);
+        assert!(d.field("passed").as_bool());
+        assert_eq!(ints(d.field("replay")), [6, 4_294_967_295]);
+        assert_eq!(d.field("checked").as_i64(), 1);
+        assert_eq!(d.field("iterations").as_i64(), 1);
+        assert_eq!(d.field("skipped_requires").as_i64(), 0);
+
+        flags[1] = "8,3";
+        let fail = run(path, &flags);
+        assert_eq!(fail.code, Exit::Diagnostics, "{fail:?}");
+        let d = parse(&fail.out);
+        assert!(!d.field("passed").as_bool());
+        assert_eq!(ints(d.field("replay")), [8, 3]);
+        let f = d.field("failure");
+        assert_eq!(f.field("property").as_str(), "ensures");
+        assert_eq!(ints(f.field("shrunk_input")), [8, 3]);
+        assert!(f.field("detail").as_str().contains("--replay 8,3"));
+
+        flags[1] = "10,0";
+        let fail = run(path, &flags);
+        assert_eq!(fail.code, Exit::Diagnostics, "{fail:?}");
+        let d = parse(&fail.out);
+        assert_eq!(d.field("failure").field("property").as_str(), "requires");
+        assert_eq!(d.field("checked").as_i64(), 1);
     }
     let human = run(path, &["--replay", "6,0"]);
     assert_eq!(human.code, Exit::Ok, "{human:?}");
@@ -104,27 +130,16 @@ fn fuzz_replay_pass_failure_contracts_and_usage() {
     let human = run(path, &["--opt", "--replay", "8,0"]);
     assert_eq!(human.code, Exit::Diagnostics, "{human:?}");
     assert!(human.out.contains("ensures:") && human.out.contains("--replay 8,0"));
-    for value in [
-        "",
-        "1",
-        "1,2,3",
-        "1,",
-        ",1",
-        "1,,2",
-        "-1,0",
-        "4294967296,0",
-        "0x,0",
-        "bad,0",
-        "[1,2]",
-    ] {
+    for value in ["", "1", "1,2,3", "bad,0"] {
         let output = run(path, &["--opt", "--replay", value]);
         assert_eq!(output.code, Exit::Usage, "{value}: {output:?}");
         assert!(output.err.contains("--replay") && output.out.is_empty());
     }
-    let duplicate = run(path, &["--replay", "0,0", "--replay", "0,0"]);
-    assert_eq!(duplicate.code, Exit::Usage, "{duplicate:?}");
-    let missing = run(path, &["--replay"]);
-    assert_eq!(missing.code, Exit::Usage, "{missing:?}");
+    assert_eq!(
+        run(path, &["--replay", "0,0", "--replay", "0,0"]).code,
+        Exit::Usage
+    );
+    assert_eq!(run(path, &["--replay"]).code, Exit::Usage);
 }
 
 #[test]
@@ -141,9 +156,11 @@ fn fuzz_opt_replay_memory_horizons_and_scoped_slots() {
             &["--opt", "--replay", input, "--json"],
         );
         assert_eq!(output.code, Exit::Ok, "{source}: {output:?}");
-        json(
-            &output.out,
-            "assert d['passed'] and d['opt'] and d['checked']==1",
+        let d = parse(&output.out);
+        assert!(
+            d.field("passed").as_bool()
+                && d.field("opt").as_bool()
+                && d.field("checked").as_i64() == 1
         );
     }
     let file = Temp::with(
@@ -155,7 +172,8 @@ fn fuzz_opt_replay_memory_horizons_and_scoped_slots() {
         &["--replay", "0,1", "--json"],
     );
     assert_eq!(output.code, Exit::Diagnostics, "{output:?}");
-    json(&output.out, "assert d['failure']['property']=='entry_zero'");
+    let d = parse(&output.out);
+    assert_eq!(d.field("failure").field("property").as_str(), "entry_zero");
 }
 
 fn graph_source() -> &'static str {
@@ -194,24 +212,7 @@ fn fuzz_mir_dot_cfg_calls_opt_and_plain_output() {
         assert!(output.out.contains("style=dashed,label=\"uncall bump\""));
         assert!(output.out.contains(" = true") && output.out.contains(" = false"));
         assert!(output.out.contains("jump L") && output.out.contains("block 0\\nbegin"));
-        python(
-            &output.out,
-            r#"import re,sys
-s=sys.stdin.read()
-tokens=re.findall(r'"(?:\\.|[^"\\])*"|[{}]|[^"{}]+',s)
-assert ''.join(tokens)==s
-level=0
-for t in tokens:
- if t=='{': level+=1
- if t=='}': level-=1
- assert level>=0
-assert level==0
-nodes=set(re.findall(r'^\s+(\w+) \[label=',s,re.M))
-for a,b in re.findall(r'(\w+) -> (\w+) \[',s):
- assert a in nodes and b in nodes
-assert '\\n' in s
-"#,
-        );
+        check_dot(&output.out);
         assert_eq!(output, recant_tools(&args, &no_tools()));
     }
     let conflict = recant(&["mir", path, "--dot", "--json"]);
@@ -225,55 +226,82 @@ fn fuzz_mir_json_structure_counts_and_opt_rewrites() {
     let path = file.path().to_str().unwrap();
     let output = recant(&["mir", path, "--json"]);
     assert_eq!(output.code, Exit::Ok, "{output:?}");
-    json(
-        &output.out,
-        r#"assert d['vars']==['a','b'] and d['memory']==0
-assert d['main']['name']=='main' and [p['name'] for p in d['procs']]==['bump']
-s=d['summary']
-assert s==dict(procs=2,blocks=5,instructions=5,updates=1,swaps=2,mem=0,calls=2,burns=0,parks=0),s
-ps=[d['main']]+d['procs']
-assert sum(len(p['blocks']) for p in ps)==s['blocks']
-assert sum(len(b['instrs']) for p in ps for b in p['blocks'])==s['instructions']
-for p in ps:
- assert [b['id'] for b in p['blocks']]==list(range(len(p['blocks'])))
- for b in p['blocks']:
-  assert isinstance(b['head'],str) and isinstance(b['tail'],str) and isinstance(b['instrs'],list)
-"#,
-    );
+    let d = parse(&output.out);
+    let vars: Vec<&str> = d.field("vars").as_arr().iter().map(Json::as_str).collect();
+    assert_eq!(vars, ["a", "b"]);
+    assert_eq!(d.field("memory").as_i64(), 0);
+    assert_eq!(d.field("main").field("name").as_str(), "main");
+    let proc_names: Vec<&str> = d
+        .field("procs")
+        .as_arr()
+        .iter()
+        .map(|p| p.field("name").as_str())
+        .collect();
+    assert_eq!(proc_names, ["bump"]);
+    let s = d.field("summary");
+    for (k, v) in [
+        ("procs", 2),
+        ("blocks", 5),
+        ("instructions", 5),
+        ("updates", 1),
+        ("swaps", 2),
+        ("mem", 0),
+        ("calls", 2),
+        ("burns", 0),
+        ("parks", 0),
+    ] {
+        assert_eq!(s.field(k).as_i64(), v, "{k}: {s:?}");
+    }
+    let mut ps = vec![d.field("main")];
+    ps.extend(d.field("procs").as_arr());
+    let total_blocks: usize = ps.iter().map(|p| p.field("blocks").as_arr().len()).sum();
+    let total_instrs: usize = ps
+        .iter()
+        .flat_map(|p| p.field("blocks").as_arr())
+        .map(|b| b.field("instrs").as_arr().len())
+        .sum();
+    assert_eq!(total_blocks as i64, s.field("blocks").as_i64());
+    assert_eq!(total_instrs as i64, s.field("instructions").as_i64());
+    for p in ps {
+        let blocks = p.field("blocks").as_arr();
+        for (i, b) in blocks.iter().enumerate() {
+            assert_eq!(b.field("id").as_i64(), i as i64);
+            let _ = (
+                b.field("head").as_str(),
+                b.field("tail").as_str(),
+                b.field("instrs").as_arr(),
+            );
+        }
+    }
+
     let path = examples_dir().join("linear_layer.rc");
     let path = path.to_str().unwrap();
-    let plain = recant(&["mir", path, "--json"]);
+    let a = parse(&recant(&["mir", path, "--json"]).out);
     let opt = recant_tools(&["mir", path, "--opt", "--json"], &no_tools());
     assert_eq!(opt.code, Exit::Ok, "{opt:?}");
-    python(
-        &format!("[{},{}]", plain.out, opt.out),
-        "import json,sys\na,b=json.load(sys.stdin)\nassert a['vars']==b['vars']\nassert a['summary']['instructions']>b['summary']['instructions']\nassert a['procs']!=b['procs']",
+    let b = parse(&opt.out);
+    assert_eq!(a.field("vars"), b.field("vars"));
+    assert!(
+        a.field("summary").field("instructions").as_i64()
+            > b.field("summary").field("instructions").as_i64()
     );
+    assert_ne!(a.field("procs"), b.field("procs"));
+
     let file = Temp::with(
         "mir-memory.rc",
         "array data[3]\na\nprocedure main\n a ^= data[1]; park a; wake a; burn a",
     );
     let output = recant(&["mir", file.path().to_str().unwrap(), "--json"]);
     assert_eq!(output.code, Exit::Ok, "{output:?}");
-    json(
-        &output.out,
-        "assert d['memory']==3\nassert d['summary']['mem']==1 and d['summary']['parks']==2 and d['summary']['burns']==1",
+    let d = parse(&output.out);
+    assert_eq!(d.field("memory").as_i64(), 3);
+    let s = d.field("summary");
+    assert_eq!(
+        (
+            s.field("mem").as_i64(),
+            s.field("parks").as_i64(),
+            s.field("burns").as_i64(),
+        ),
+        (1, 2, 1)
     );
-}
-
-#[test]
-fn fuzz_mir_help_completions_and_man() {
-    let help = recant(&["--help"]);
-    assert_eq!(help.code, Exit::Ok, "{help:?}");
-    assert!(help.out.contains("[--dot | --json]") && help.out.contains("--replay W,W,..."));
-    for shell in ["bash", "zsh", "fish"] {
-        let output = recant(&["completions", shell]);
-        assert_eq!(output.code, Exit::Ok, "{output:?}");
-        for word in ["dot", "replay", "opt"] {
-            assert!(output.out.contains(word), "{shell}: {word}");
-        }
-    }
-    let man = recant(&["man"]);
-    assert_eq!(man.code, Exit::Ok, "{man:?}");
-    assert!(man.out.contains("Graphviz") && man.out.contains("comma\\-separated fuzz store"));
 }

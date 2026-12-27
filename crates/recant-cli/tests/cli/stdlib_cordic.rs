@@ -22,6 +22,7 @@ type Input = (i32, i32, i32);
 /// The inputs of one run line.
 const RUN_LINE_INPUTS: usize = 8;
 /// The random inputs of the Tier 2 run.
+#[cfg(feature = "opt-in")]
 const TIER2_RANDOM: usize = 232;
 /// round(π/2·2^16), the Q16.16 π/2.
 const Q_HALF_PI: i32 = 102_944;
@@ -303,10 +304,10 @@ fn stdlib_cordic_is_canonical_lint_clean_documented_and_erases_nothing() {
     );
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_stdlib_cordic_matches_recant_workloads_on_random_inputs_with_and_without_opt() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic Tier 2 workload sweep"]
+fn stdlib_cordic_matches_recant_workloads_on_random_inputs_with_and_without_opt() {
     let mut inputs = edges();
     inputs.extend(random(TIER2_RANDOM));
     let program = program(inputs.len());

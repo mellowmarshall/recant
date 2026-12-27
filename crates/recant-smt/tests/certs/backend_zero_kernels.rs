@@ -14,11 +14,14 @@
 //! Section 2b entry compiled under its contract, proved the same way
 //! with no fallback (on an empty cache, 0.9 s for both, 19 queries).
 
+#[cfg(feature = "opt-in")]
 use recant_backend::exec::Outcome;
 use recant_backend::{Compiled, compile_mem, compile_mem_under};
+#[cfg(feature = "opt-in")]
 use recant_emu::machine::Dir as EmuDir;
 use recant_lift::Lifted;
 use recant_mir::ir::Module;
+#[cfg(feature = "opt-in")]
 use recant_smt::backend_struct;
 use recant_smt::cert::Outcome as Outcome3;
 use recant_smt::llvm_ir;
@@ -90,10 +93,12 @@ pub(crate) struct Kernel {
     pub(crate) module: Module,
     pub(crate) msize: u32,
     pub(crate) contract: Vec<u32>,
+    #[cfg(feature = "opt-in")]
     pub(crate) starts: Vec<Vec<u32>>,
 }
 
 /// A deterministic word stream (xorshift32).
+#[cfg(feature = "opt-in")]
 fn words(seed: u32, n: usize) -> Vec<u32> {
     let mut x = seed | 1;
     (0..n)
@@ -126,37 +131,45 @@ pub(crate) fn kernel(path: &'static str) -> Kernel {
     let name = path.trim_start_matches("recant_workloads::");
     match &l.memory {
         Some(w) => {
-            let scalars = l.inputs.len() - w.memory.words.len();
-            let starts = (1..=3)
-                .map(|seed| {
-                    let args = words(seed * 7919, scalars);
-                    let mut s = w.store(&l, &args);
-                    let mut mem = words(seed * 104_729, w.msize() as usize);
-                    for (base, ws) in w.memory.tables() {
-                        mem[base as usize..][..ws.len()].copy_from_slice(ws);
-                    }
-                    s.extend(mem);
-                    s
-                })
-                .collect();
+            #[cfg(feature = "opt-in")]
+            let starts = {
+                let scalars = l.inputs.len() - w.memory.words.len();
+                (1..=3)
+                    .map(|seed| {
+                        let args = words(seed * 7919, scalars);
+                        let mut s = w.store(&l, &args);
+                        let mut mem = words(seed * 104_729, w.msize() as usize);
+                        for (base, ws) in w.memory.tables() {
+                            mem[base as usize..][..ws.len()].copy_from_slice(ws);
+                        }
+                        s.extend(mem);
+                        s
+                    })
+                    .collect()
+            };
             Kernel {
                 name,
                 module: w.module.clone(),
                 msize: w.msize(),
                 contract: w.contract(&l),
+                #[cfg(feature = "opt-in")]
                 starts,
             }
         }
         None => {
-            let n = l.inputs.len();
-            let starts = (1..=3)
-                .map(|seed| l.store(&words(seed * 7919, n)))
-                .collect();
+            #[cfg(feature = "opt-in")]
+            let starts = {
+                let n = l.inputs.len();
+                (1..=3)
+                    .map(|seed| l.store(&words(seed * 7919, n)))
+                    .collect()
+            };
             Kernel {
                 name,
                 module: l.module.clone(),
                 msize: 0,
                 contract: l.contract(),
+                #[cfg(feature = "opt-in")]
                 starts,
             }
         }
@@ -164,6 +177,7 @@ pub(crate) fn kernel(path: &'static str) -> Kernel {
 }
 
 /// Run `p` from `from` in `dir`: the store it ends with and its steps.
+#[cfg(feature = "opt-in")]
 pub(crate) fn run(p: &Compiled, from: &[u32], dir: EmuDir) -> (Vec<u32>, u64) {
     let mut steps = 0u64;
     let m = p.try_load(from, dir).expect("meets the contract");
@@ -183,6 +197,7 @@ pub(crate) fn both(k: &Kernel) -> (Compiled, Compiled) {
 
 /// The steps of the first start, plain and under the contract, after
 /// checking the contract program and its parity on every start.
+#[cfg(feature = "opt-in")]
 pub(crate) fn measure(k: &Kernel) -> (u64, u64, bool) {
     let c = recant_mir::wf::check(&k.module).expect("checked");
     let (plain, under) = both(k);
@@ -206,6 +221,7 @@ pub(crate) fn measure(k: &Kernel) -> (u64, u64, bool) {
 /// contract: pinned (`chacha20::block` 2515 and 2476 before #784 branches
 /// directly on its resident loop variables; before #786's cancels,
 /// `compress` 8970, `step` 1246, `wrap_angle` 4225, `sbox` 30966).
+#[cfg(feature = "opt-in")]
 const STEPS: [(&str, u64, u64); 5] = [
     ("sha256::compress", 9495, 8569),
     ("pid::PidQ15::step", 1364, 1145),
@@ -214,10 +230,10 @@ const STEPS: [(&str, u64, u64); 5] = [
     ("aes128::sbox", 32852, 30962),
 ];
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_real_kernels_compile_under_their_contract_check_and_run_alike() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic kernel entry-zero contract check"]
+fn opt_in_real_kernels_compile_under_their_contract_check_and_run_alike() {
     let _ = rv32_ir();
     let ks: Vec<Kernel> = recant_smt::cert_par::each(&PATHS, |p| kernel(p));
     let got = recant_smt::cert_par::each(&ks, measure);
@@ -270,20 +286,23 @@ pub(crate) fn certified(k: &Kernel) -> usize {
     2
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn pid_step_under_its_contract_is_certified() {
+#[ignore = "audit: periodic kernel entry-zero contract SMT proof"]
+fn opt_in_pid_step_under_its_contract_is_certified() {
     assert_eq!(certified(&kernel(PATHS[1])), 2);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn sha256_compress_under_its_contract_is_certified() {
+#[ignore = "audit: periodic kernel entry-zero contract SMT proof"]
+fn opt_in_sha256_compress_under_its_contract_is_certified() {
     assert_eq!(certified(&kernel(PATHS[0])), 2);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn chacha20_block_under_its_contract_is_certified() {
+#[ignore = "audit: periodic kernel entry-zero contract SMT proof"]
+fn opt_in_chacha20_block_under_its_contract_is_certified() {
     assert_eq!(certified(&kernel(PATHS[3])), 2);
 }

@@ -90,6 +90,7 @@ fn check_refused_both(src: &str) {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_matches_recant_run_on_all_scalar_types_and_indexed_swap_shapes() {
     for ty in TYPES {
         let hi = if ty == "bool" { 1 } else { 7 };
@@ -155,6 +156,7 @@ fn stage1_matches_recant_run_on_all_scalar_types_and_indexed_swap_shapes() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_matches_bounds_before_skip_and_temp_zero_checks() {
     let same = "edition \"2027\"\na: [u32; 4]\ni: u32\nj: u32\nfn main() {\n  a[i] <=> a[j]\n}\n";
     check_case(
@@ -184,6 +186,7 @@ fn stage1_matches_bounds_before_skip_and_temp_zero_checks() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_handles_records_params_and_control_flow_with_indexed_swaps() {
     let rec = "edition \"2027\"
 struct Inner { d: [u32; 4], x: u32 }
@@ -348,6 +351,7 @@ fn main() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_matches_budget_and_refusal_parity_for_indexed_swaps() {
     for src in [
         "edition \"2027\"\na: [u32; 4]\nx: u32\n#[budget(data <= 0, memory <= 1, control <= 3)]\nfn main() {\n  a[0] <=> x\n}\n",

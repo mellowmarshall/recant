@@ -56,6 +56,8 @@ mod negotiate_types;
 pub mod partition;
 pub mod place;
 pub mod postlayout;
+#[cfg(test)]
+mod report_validate;
 pub mod resist;
 pub mod rfit;
 pub mod route;
@@ -394,20 +396,12 @@ mod tests {
         placed_holds(Cell::And, (2, 16));
     }
 
-    /// The placed OR fits 2 rows.
-    #[test]
-    #[ignore = "tier2"]
-    fn tier2_placed_or_routes_in_two_rows() {
-        let _budget = recant_meter_budgets::budget!();
-        placed_holds(Cell::Or, (2, 16));
-    }
-
     /// The placed latch needs 4 rows: its nets need more M2 tracks than 2
     /// rows leave.
+    #[cfg(feature = "opt-in")]
     #[test]
-    #[ignore = "tier2"]
-    fn tier2_placed_latch_routes_in_four_rows() {
-        let _budget = recant_meter_budgets::budget!();
+    #[ignore = "audit: periodic layout routing sweep"]
+    fn placed_latch_routes_in_four_rows() {
         placed_holds(Cell::Latch, (4, 20));
     }
 

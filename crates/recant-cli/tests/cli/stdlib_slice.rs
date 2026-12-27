@@ -1,7 +1,9 @@
+#[cfg(feature = "opt-in")]
 use crate::bindgen_native::NativeBatch;
 use crate::support::{Temp, recant};
 use recant_cli::exit::Exit;
 
+#[cfg(feature = "opt-in")]
 #[derive(Clone, Copy, Debug)]
 enum Op {
     Reverse,
@@ -12,6 +14,7 @@ enum Op {
     Xor,
 }
 
+#[cfg(feature = "opt-in")]
 impl Op {
     fn call(self) -> &'static str {
         match self {
@@ -81,6 +84,26 @@ impl Op {
 }
 
 #[test]
+fn stdlib_slice_smoke_both_engines() {
+    let source = "edition \"2027\"\nimport \"std/slice.rc\" as slice\nlo: u32\nhi: u32\na: [u32; 4]\n#[budget(erased_bits <= 0)]\nfn main() { cant slice::reverse(&mut a, &lo, &hi) }\n";
+    let file = Temp::with("stdlib-slice-smoke.rc", source);
+    let program = recant_syntax::parse_file_checked(file.path(), source).unwrap();
+    let mut store = vec![0, 4];
+    store.resize(program.vars.len(), 0);
+    std::fs::write(
+        file.path(),
+        format!(
+            "{source}// run: {store:?} m [1, 2, 3, 4] -> {store:?} m [4, 3, 2, 1] with fuel 4096 with budget 4096\n"
+        ),
+    )
+    .unwrap();
+    let result = recant(&["test", file.path().to_str().unwrap(), "--engine", "both"]);
+    assert_eq!(result.code, Exit::Ok, "{result:?}");
+}
+
+#[cfg(feature = "opt-in")]
+#[test]
+#[ignore = "audit: heavy stdlib vector and bindgen sweep"]
 fn stdlib_slice_all_engines_boundaries_and_stops() {
     let mut batch = NativeBatch::default();
     for n in [1usize, 4] {

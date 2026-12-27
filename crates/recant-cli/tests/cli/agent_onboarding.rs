@@ -18,6 +18,7 @@ fn ok_out(r: crate::support::Ran) -> String {
 }
 
 #[test]
+#[ignore = "audit: periodic CLI completions/man/onboarding parity"]
 fn generated_references_distinguish_workspace_apis_from_cli_commands() {
     let repo = root();
     for reference in [
@@ -84,6 +85,7 @@ fn generated_references_distinguish_workspace_apis_from_cli_commands() {
 }
 
 #[test]
+#[ignore = "audit: periodic CLI completions/man/onboarding parity"]
 fn root_skill_md_and_llms_txt_stay_in_exact_sync_with_live_compiler_tables() {
     let repo = root();
     let summary = check_sync(&repo).expect("SKILL.md and llms.txt match live compiler tables");
@@ -238,6 +240,7 @@ fn root_skill_md_and_llms_txt_stay_in_exact_sync_with_live_compiler_tables() {
 }
 
 #[test]
+#[ignore = "audit: periodic CLI completions/man/onboarding parity"]
 fn init_agent_scaffolds_checkable_testable_edition_2027_project() {
     let dir = TempDir::new("init-agent");
     let proj = dir.path().join("agent_app");
@@ -351,6 +354,7 @@ fn find_check<'a>(doc: &'a crate::script_flag::Json, name: &str) -> &'a crate::s
 }
 
 #[test]
+#[ignore = "audit: periodic CLI completions/man/onboarding parity"]
 fn doctor_agent_verifies_repo_sync_and_project_readiness_and_catches_drift() {
     let repo = root();
     let out = recant_in(&repo, &["doctor", "--agent", "--json"]);

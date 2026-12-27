@@ -123,6 +123,7 @@ fn check_fail_closed(src: &str) {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_compiles_expr_match_showcase_unmodified() {
     let path = root().join("spec/lang/ed2027/expr_match_showcase.rc");
     let src = std::fs::read_to_string(&path).expect("read spec");
@@ -155,6 +156,7 @@ fn stage1_compiles_expr_match_showcase_unmodified() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_compiles_expr_match_types_wraps_and_arrays() {
     let wrap_and_pred = format!(
         "{E}\
@@ -327,6 +329,7 @@ fn stage1_compiles_expr_match_types_wraps_and_arrays() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_matches_recant_check_on_expr_match_errors() {
     let cases: &[(&str, &str)] = &[
         (
@@ -446,6 +449,7 @@ fn stage1_matches_recant_check_on_expr_match_errors() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_fails_closed_on_deferred_expr_match_forms() {
     let cases = [
         format!(

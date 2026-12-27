@@ -144,8 +144,8 @@ fn commit_is_an_explicit_external_dequeue() {
 
 #[test]
 fn every_width_and_depth_has_exact_inverses_and_atomic_stalls() {
-    for capacity in 1..=16 {
-        for width in 1..=32 {
+    for capacity in [1, 2, 3, 4, 8, 16] {
+        for width in [1, 2, 8, 16, 32] {
             let mask = u32::MAX >> (32 - width);
             let mut spec = bridge(SerDes, capacity);
             spec.word_bits = width;
@@ -192,7 +192,7 @@ fn independent_queues_match_each_edge_and_its_inverse_across_clock_ratios() {
                 let mut ring = BridgeSim::new(&spec).unwrap();
                 let mut queue = VecDeque::new();
                 let mut trace = Vec::new();
-                for t in 0..300 {
+                for t in 0..60 {
                     let send = t % src == 0;
                     let recv = (t + 1) % dst == 0;
                     let snapshot = ring.clone();

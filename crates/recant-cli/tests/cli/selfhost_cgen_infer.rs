@@ -95,6 +95,7 @@ fn assert_refused_cleanly(path: &std::path::Path, src: &str) {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_infers_const_generic_array_lengths_with_mir_and_run_parity() {
     let spec_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../spec/lang/examples/scoped/slice_fns.rc");
@@ -280,6 +281,7 @@ fn main() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_invalid_const_generic_inference_with_check_parity() {
     let both: &[&str] = &[
         "edition \"2027\";\ng4: [u32; 4];\ng8: [u32; 8];\nfn f<const N: u32>(a: &[u32; N], b: &[u32; N]) {\n  skip\n}\nfn main() {\n  cant f(&g4, &g8)\n}\n",

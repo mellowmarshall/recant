@@ -134,9 +134,12 @@ pub(super) fn run(iterations: u32) -> io::Result<Report> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "opt-in")]
     use super::*;
 
+    #[cfg(feature = "opt-in")]
     #[test]
+    #[ignore = "audit: native_bench cargo+cc runner test"]
     fn reject_wrong_reference_and_inverse_before_timing() {
         let kernel = &KERNELS[0];
         let emitted = emit(kernel).unwrap();

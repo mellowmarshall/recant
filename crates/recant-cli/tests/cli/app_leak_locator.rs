@@ -18,15 +18,23 @@
 //! stop on a sample word of either window that is not a sign-extended Q15
 //! value.
 
-use crate::stdlib_fips::{Program, erased, named};
-use crate::support::{Temp, csv, recant};
+use crate::stdlib_fips::erased;
+#[cfg(feature = "opt-in")]
+use crate::stdlib_fips::{Program, named};
+#[cfg(feature = "opt-in")]
+use crate::support::csv;
+use crate::support::{Temp, recant};
 use crate::tiers::root;
 use recant_cli::exit::Exit;
+#[cfg(feature = "opt-in")]
 use recant_workloads::{aead, fir, xcorr};
 
 const N: usize = 32;
+#[cfg(feature = "opt-in")]
 const REC: usize = 9;
+#[cfg(feature = "opt-in")]
 const REC_TAG: u32 = 0x0001_0020;
+#[cfg(feature = "opt-in")]
 const TAPS: [i16; 13] = [
     -144, 0, -840, -3709, -2578, 7385, 14313, 7385, -2578, -3709, -840, 0, -144,
 ];
@@ -34,6 +42,7 @@ const LIMITS: [&str; 6] = [
     "--steps", "10000000", "--fuel", "10000000", "--budget", "10000000",
 ];
 
+#[cfg(feature = "opt-in")]
 struct Frame {
     a: Vec<i16>,
     b: Vec<i16>,
@@ -48,10 +57,12 @@ fn app() -> String {
     path.to_str().expect("a UTF-8 path").to_owned()
 }
 
+#[cfg(feature = "opt-in")]
 fn bytes(words: &[u32]) -> Vec<u8> {
     words.iter().flat_map(|w| w.to_le_bytes()).collect()
 }
 
+#[cfg(feature = "opt-in")]
 fn words(bytes: &[u8]) -> Vec<u32> {
     bytes
         .chunks(4)
@@ -59,8 +70,10 @@ fn words(bytes: &[u8]) -> Vec<u32> {
         .collect()
 }
 
+#[cfg(feature = "opt-in")]
 struct Lcg(u64);
 
+#[cfg(feature = "opt-in")]
 impl Lcg {
     fn next(&mut self) -> u32 {
         self.0 = self
@@ -78,6 +91,7 @@ impl Lcg {
 
 /// The windows of sensors A and B on a noise burst of 16 samples from
 /// `seed`: B sees it from sample 8, and A `delay` samples later.
+#[cfg(feature = "opt-in")]
 fn burst(delay: isize, seed: u64) -> (Vec<i16>, Vec<i16>) {
     let noise = Lcg(seed).noise(16, 1);
     let at = |start: isize| -> Vec<i16> {
@@ -93,6 +107,7 @@ fn burst(delay: isize, seed: u64) -> (Vec<i16>, Vec<i16>) {
     (at(8 + delay), at(8))
 }
 
+#[cfg(feature = "opt-in")]
 fn frames() -> Vec<Frame> {
     let key = std::array::from_fn(|i| {
         let b = 4 * i as u32;
@@ -131,17 +146,20 @@ fn frames() -> Vec<Frame> {
 }
 
 /// The filtered windows of the frame.
+#[cfg(feature = "opt-in")]
 fn filtered(f: &Frame) -> (Vec<i16>, Vec<i16>) {
     (fir::filter(&TAPS, &f.a), fir::filter(&TAPS, &f.b))
 }
 
 /// The sum of the squares of a filtered window.
+#[cfg(feature = "opt-in")]
 fn energy(v: &[i16]) -> u64 {
     v.iter()
         .map(|&s| (i64::from(s) * i64::from(s)) as u64)
         .sum()
 }
 
+#[cfg(feature = "opt-in")]
 fn record(f: &Frame) -> Vec<u32> {
     let (fa, fb) = filtered(f);
     let c = xcorr::direct(&fa, &fb);
@@ -163,12 +181,14 @@ fn record(f: &Frame) -> Vec<u32> {
 
 /// The AEAD nonce of the frame: `link_nonce` with the frame number XORed
 /// into word 2.
+#[cfg(feature = "opt-in")]
 fn nonce(f: &Frame) -> [u32; 3] {
     [f.link[0], f.link[1], f.link[2] ^ f.seq]
 }
 
 /// The packet of the frame: the ciphertext words of its record, then the
 /// four tag words.
+#[cfg(feature = "opt-in")]
 fn packet(f: &Frame) -> Vec<u32> {
     let key: [u8; 32] = bytes(&f.key).try_into().expect("32 bytes");
     let iv: [u8; 12] = bytes(&nonce(f)).try_into().expect("12 bytes");
@@ -180,10 +200,12 @@ fn packet(f: &Frame) -> Vec<u32> {
 
 /// The packets that the receiver opens in one run: as sent, with one
 /// ciphertext bit changed, and with one tag bit changed (word, bit).
+#[cfg(feature = "opt-in")]
 const CHANGES: [Option<(usize, u32)>; 3] = [None, Some((4, 13)), Some((REC + 2, 31))];
 
 /// A receiver: `std/aead.rc` `aead_open` on three packets of the app's
 /// shape, under one key and nonce.
+#[cfg(feature = "opt-in")]
 fn receiver() -> Program {
     let names: Vec<[String; 4]> = (0..CHANGES.len())
         .map(|p| {
@@ -218,6 +240,7 @@ fn receiver() -> Program {
 /// The receiver opens the packet of the frame to its record, and refuses
 /// it, with `ok = 0` and a zero plaintext, when one ciphertext bit or one
 /// tag bit is changed: one run on both engines.
+#[cfg(feature = "opt-in")]
 fn opens_and_refuses_a_changed_bit(receiver: &Program, f: &Frame) {
     let sent = packet(f);
     let mut start = vec![
@@ -247,6 +270,7 @@ fn opens_and_refuses_a_changed_bit(receiver: &Program, f: &Frame) {
     }
 }
 
+#[cfg(feature = "opt-in")]
 fn run(f: &Frame, opt: Option<&str>) -> String {
     let app = app();
     let samples: Vec<u32> =
@@ -281,10 +305,10 @@ fn run(f: &Frame, opt: Option<&str>) -> String {
     result.out
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_app_leak_locator_matches_recant_workloads_on_both_engines_with_and_without_opt() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic Tier 2 workload sweep"]
+fn app_leak_locator_matches_recant_workloads_on_both_engines_with_and_without_opt() {
     let frames = frames();
     for f in &frames {
         let lag = record(f)[2] as i32 as isize;

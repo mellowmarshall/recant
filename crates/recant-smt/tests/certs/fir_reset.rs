@@ -124,7 +124,8 @@ fn mutate_one_pisa_instr(p: &mut recant_backend::Compiled) -> String {
 }
 
 #[test]
-fn fir_reset_dual_readers_certs_near_misses_and_mutants() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_fir_reset_dual_readers_certs_near_misses_and_mutants() {
     let mut dbg0_certs: Vec<(u32, Vec<(&'static str, Certificate)>)> = Vec::new();
     for (tag, ir) in [
         ("whole dbg0", whole_dbg0()),
@@ -279,8 +280,8 @@ fn assert_refuted(v: &Verdict, what: &str) {
 }
 
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn fir_reset_proves_cold_and_refutes_mutants_with_z3() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_fir_reset_proves_cold_and_refutes_mutants_with_z3() {
     let t0 = Instant::now();
     let cache = Cache::standard();
     let z3 = z3();

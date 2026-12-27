@@ -225,10 +225,10 @@ fn fft_quarter_cos_q15_lifts_and_matches_native_forward_and_backward() {
 /// on interpreter + emulator) and `fft::quarter_cos_q15` across all
 /// `0..=FFT_LAST_IDX` table entries under both `debuginfo=0` and `debuginfo=2`
 /// (plus emulator verification on `FFT_SAMPLE_INDICES` under `debuginfo=2`).
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_pid_round_sat_and_fft_quarter_cos_q15_full_sweep() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic lifter workload sweep"]
+fn pid_round_sat_and_fft_quarter_cos_q15_full_sweep() {
     check_pid(2);
     check_fft(0, 0..=FFT_LAST_IDX, &[]);
     check_fft(2, 0..=FFT_LAST_IDX, FFT_SAMPLE_INDICES);

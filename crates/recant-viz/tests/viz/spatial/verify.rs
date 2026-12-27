@@ -1,7 +1,8 @@
+use crate::signoff::strict_json::{Json, parse_strict, same};
+use crate::xml::{El, parse};
 use recant_viz::spatial_dashboard::SpatialDashboardOutput;
 use recant_viz::spatial_live::LiveSpatialCapture;
-use std::io::Write;
-use std::process::{Command, Stdio};
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn strict_verify(out: &SpatialDashboardOutput) {
     verify(
@@ -49,162 +50,338 @@ pub(super) fn strict_live(out: &LiveSpatialCapture, flame: &str, profile: &str) 
     );
 }
 
+fn parse_xml(doc: &str, allow_flame_entities: bool) -> El {
+    if allow_flame_entities {
+        let norm = doc.replace("&apos;", "&#39;").replace("&#183;", "·");
+        parse(&norm).unwrap()
+    } else {
+        parse(doc).unwrap()
+    }
+}
+
+fn all_els(root: &El) -> Vec<&El> {
+    let mut out = Vec::new();
+    root.walk(None, &mut out);
+    out.into_iter().map(|(e, _)| e).collect()
+}
+
+fn find_series<'a>(root: &'a El, series: &str, index: usize) -> &'a El {
+    let idx = index.to_string();
+    all_els(root)
+        .into_iter()
+        .find(|e| e.attr("data-series") == Some(series) && e.attr("data-index") == Some(&idx))
+        .unwrap_or_else(|| panic!("missing data-series={series:?} data-index={idx}"))
+}
+
+fn columns(text: &str) -> usize {
+    text.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum()
+}
+
 fn verify(html: &str, json: &str, topo: &str, timeline: &str, flame: &str, profile: &str) {
-    let script = r#"
-import json, math, sys
-from xml.etree import ElementTree as ET
+    assert!(!json.contains("-0.0"), "negative zero in JSON");
+    assert!(!topo.contains("-0.0"), "negative zero in topo SVG");
+    assert!(!timeline.contains("-0.0"), "negative zero in timeline SVG");
+    let page = parse_xml(html, !flame.is_empty());
+    assert_eq!(page.find("template")[0].text, json);
+    let data = parse_strict(json).unwrap();
+    assert_eq!(data.get("schema").as_str(), "recant.viz.spatial.v1");
+    assert_eq!(data.get("note").as_str(), page.find("p")[0].text);
+    let prov = data.get("provenance").as_str();
+    let prov_el = page
+        .find("strong")
+        .into_iter()
+        .find(|e| e.attr("class") == Some("prov"))
+        .unwrap();
+    assert_eq!(prov_el.text, prov);
+    let (a, b) = (parse_xml(topo, false), parse_xml(timeline, false));
+    assert_eq!(page.find("svg").len(), 2 + usize::from(!flame.is_empty()));
+    if !flame.is_empty() {
+        let fl = parse_xml(flame, true);
+        assert_eq!(
+            (fl.name.as_str(), fl.attr("xmlns")),
+            ("svg", a.attr("xmlns"))
+        );
+        let cp = data.get("cluster_profile");
+        assert_eq!(cp, &parse_strict(profile).unwrap());
+        assert_eq!(cp.get("model").as_str(), "[I] UNCALIBRATED");
+        assert!(flame.contains("stack_path="));
+    } else {
+        assert!(data.opt("cluster_profile").is_none());
+    }
+    for root in [&a, &b] {
+        assert_eq!(root.name, "svg");
+        assert_eq!(root.attr("xmlns"), Some("http://www.w3.org/2000/svg"));
+        assert_eq!(root.attr("data-provenance"), Some(prov));
+        for el in all_els(root) {
+            if el.attr("data-series").is_some() {
+                assert!(el.attr("data-index").is_some() && el.attr("data-source").is_some());
+            }
+        }
+    }
+    for (i, r) in data
+        .get("topology")
+        .get("regions")
+        .as_arr()
+        .iter()
+        .enumerate()
+    {
+        let node = find_series(&a, "region-clock-ps", i);
+        assert_eq!(node.attr("data-region-id"), Some(r.get("id").as_str()));
+        assert_eq!(node.attr("data-region-name"), Some(r.get("name").as_str()));
+        assert_eq!(node.attr("data-arch"), Some(r.get("arch").as_str()));
+        same(
+            node.attr("data-source").unwrap(),
+            r.get("clock_ps").as_f64(),
+        );
+        let words = find_series(&a, "region-local-words", i);
+        same(
+            words.attr("data-source").unwrap(),
+            r.get("local_words").as_f64(),
+        );
+    }
+    for (i, c) in data
+        .get("topology")
+        .get("channels")
+        .as_arr()
+        .iter()
+        .enumerate()
+    {
+        let ch = find_series(&a, "channel-pj-per-word", i);
+        assert_eq!(ch.attr("data-channel-id"), Some(c.get("id").as_str()));
+        assert_eq!(ch.attr("data-from"), Some(c.get("src").as_str()));
+        assert_eq!(ch.attr("data-to"), Some(c.get("dst").as_str()));
+        assert_eq!(ch.attr("data-link"), Some(c.get("link").as_str()));
+        same(
+            ch.attr("data-source").unwrap(),
+            c.get("pj_per_word").as_f64(),
+        );
+        let cap = find_series(&a, "channel-capacity", i);
+        let stream = format!(
+            "Stream<{}, {}>",
+            c.get("elem_type").as_str(),
+            c.get("capacity").as_u64()
+        );
+        assert!(ch.find("title")[0].text.contains(&stream));
+        let mut visible = stream.clone();
+        if columns(&stream) > 25 {
+            while columns(&visible) > 23 {
+                visible.pop();
+            }
+            visible.push('…');
+        }
+        assert_eq!(cap.text, visible);
+        same(cap.attr("data-source").unwrap(), c.get("capacity").as_f64());
+        let eoe = find_series(&a, "channel-eoe", i);
+        same(
+            eoe.attr("data-source").unwrap(),
+            c.get("eoe_conversions").as_f64(),
+        );
+        let has_badge = all_els(ch)
+            .into_iter()
+            .any(|e| e.attr("data-commit-badge") == Some("true"));
+        assert_eq!(has_badge, c.get("has_commit_horizon").as_bool());
+    }
+    let steps = data.get("timeline").get("steps").as_arr();
+    for (i, st) in steps.iter().enumerate() {
+        let tick_el = find_series(&b, "step-time-ps", i);
+        assert_eq!(
+            tick_el.attr("data-tick").unwrap().parse::<u64>().unwrap(),
+            st.get("tick").as_u64()
+        );
+        same(
+            tick_el.attr("data-source").unwrap(),
+            st.get("time_ps").as_f64(),
+        );
+        let idx_s = i.to_string();
+        let rects: Vec<&El> = b
+            .find("rect")
+            .into_iter()
+            .filter(|e| e.attr("data-index") == Some(&idx_s))
+            .collect();
+        for ev in st.get("region_events").as_arr() {
+            let want_series = format!("region-op-{}", ev.get("region_id").as_str());
+            let tile = rects
+                .iter()
+                .copied()
+                .find(|e| e.attr("data-series") == Some(&want_series))
+                .unwrap();
+            assert_eq!(tile.attr("data-op"), Some(ev.get("op").as_str()));
+            assert_eq!(
+                tile.attr("data-direction"),
+                Some(st.get("direction").as_str())
+            );
+            assert_eq!(
+                tile.attr("data-tick").unwrap().parse::<u64>().unwrap(),
+                st.get("tick").as_u64()
+            );
+            let cid = ev.get("channel_id");
+            let cid_str = if cid.is_null() { "" } else { cid.as_str() };
+            assert_eq!(tile.attr("data-channel-id"), Some(cid_str));
+            if !cid_str.is_empty() {
+                assert!(
+                    tile.find("title")[0]
+                        .text
+                        .ends_with(&format!(" · {cid_str}"))
+                );
+            }
+        }
+        let circles: Vec<&El> = b
+            .find("circle")
+            .into_iter()
+            .filter(|e| e.attr("data-index") == Some(&idx_s))
+            .collect();
+        for occ in st.get("channel_occupancies").as_arr() {
+            let want_series = format!("fifo-occ-{}", occ.get("channel_id").as_str());
+            let dot = circles
+                .iter()
+                .copied()
+                .find(|e| e.attr("data-series") == Some(&want_series))
+                .unwrap();
+            same(
+                dot.attr("data-source").unwrap(),
+                occ.get("occupancy").as_f64(),
+            );
+            let want_stalled = if occ.get("stalled").as_bool() {
+                "true"
+            } else {
+                "false"
+            };
+            assert_eq!(dot.attr("data-stalled"), Some(want_stalled));
+        }
+    }
+    let cons = data.get("timeline").get("conservation");
+    let badge = find_series(&b, "conservation-residual-pj", 0);
+    same(
+        badge.attr("data-source").unwrap(),
+        cons.get("residual_pj").as_f64(),
+    );
+    assert_eq!(
+        badge.attr("data-zero-residual"),
+        Some(if cons.get("zero_residual").as_bool() {
+            "true"
+        } else {
+            "false"
+        })
+    );
+    assert_eq!(
+        badge.attr("data-bit-conserved"),
+        Some(if cons.get("bit_conserved").as_bool() {
+            "true"
+        } else {
+            "false"
+        })
+    );
+    if let Some(meta) = data.opt("execution") {
+        verify_execution(&data, meta, steps, cons);
+    }
+}
 
-def reject(token):
-    raise ValueError(token)
-
-def unique(pairs):
-    assert len(pairs) == len(dict(pairs)), "duplicate JSON key"
-    return dict(pairs)
-
-def same(a, b):
-    assert math.isfinite(float(a)) and float(a).hex() == float(b).hex(), (a, b)
-
-html, raw, topo_svg, tl_svg, flame, profile = sys.stdin.buffer.read().decode().split('\0')
-assert "-0.0" not in raw, "negative zero in JSON"
-assert "-0.0" not in topo_svg, "negative zero in topo SVG"
-assert "-0.0" not in tl_svg, "negative zero in timeline SVG"
-page = ET.fromstring(html)
-assert page.find('.//template').text == raw
-data = json.loads(raw, parse_constant=reject, object_pairs_hook=unique)
-json.dumps(data, allow_nan=False)
-assert data['schema'] == 'recant.viz.spatial.v1'
-assert data['note'] == page.find('.//p').text
-assert page.find(".//strong[@class='prov']").text == data['provenance']
-a, b = ET.fromstring(topo_svg), ET.fromstring(tl_svg)
-assert len(page.findall('.//{*}svg')) == 2 + bool(flame)
-if flame:
-    assert ET.fromstring(flame).tag == a.tag
-    assert data['cluster_profile'] == json.loads(profile)
-    assert data['cluster_profile']['model'] == '[I] UNCALIBRATED'
-    assert 'stack_path=' in flame
-else:
-    assert 'cluster_profile' not in data
-assert a.tag == b.tag == '{http://www.w3.org/2000/svg}svg'
-assert a.get('data-provenance') == data['provenance']
-assert b.get('data-provenance') == data['provenance']
-for root in (a, b):
-    for el in root.findall('.//*[@data-series]'):
-        assert {'data-index', 'data-source'} <= el.attrib.keys()
-for i, r in enumerate(data['topology']['regions']):
-    node = a.find(f".//*[@data-series='region-clock-ps'][@data-index='{i}']")
-    assert node.get('data-region-id') == r['id']
-    assert node.get('data-region-name') == r['name']
-    assert node.get('data-arch') == r['arch']
-    same(node.get('data-source'), r['clock_ps'])
-    words = a.find(f".//*[@data-series='region-local-words'][@data-index='{i}']")
-    same(words.get('data-source'), r['local_words'])
-for i, c in enumerate(data['topology']['channels']):
-    ch = a.find(f".//*[@data-series='channel-pj-per-word'][@data-index='{i}']")
-    assert ch.get('data-channel-id') == c['id']
-    assert ch.get('data-from') == c['src']
-    assert ch.get('data-to') == c['dst']
-    assert ch.get('data-link') == c['link']
-    same(ch.get('data-source'), c['pj_per_word'])
-    cap = a.find(f".//*[@data-series='channel-capacity'][@data-index='{i}']")
-    stream = f"Stream<{c['elem_type']}, {c['capacity']}>"
-    assert stream in ch.find('{*}title').text
-    def columns(text):
-        return sum(1 if c.isascii() else 2 for c in text)
-    visible = stream
-    if columns(stream) > 25:
-        while columns(visible) > 23:
-            visible = visible[:-1]
-        visible += '…'
-    assert cap.text == visible
-    same(cap.get('data-source'), c['capacity'])
-    eoe = a.find(f".//*[@data-series='channel-eoe'][@data-index='{i}']")
-    same(eoe.get('data-source'), c['eoe_conversions'])
-    commit_badge = ch.find(".//*[@data-commit-badge='true']")
-    if c['has_commit_horizon']:
-        assert commit_badge is not None
-    else:
-        assert commit_badge is None
-for i, st in enumerate(data['timeline']['steps']):
-    tick_el = b.find(f".//*[@data-series='step-time-ps'][@data-index='{i}']")
-    assert int(tick_el.get('data-tick')) == st['tick']
-    same(tick_el.get('data-source'), st['time_ps'])
-    for ev in st["region_events"]:
-        tile = next(e for e in b.findall(f".//{{*}}rect[@data-index='{i}']")
-                    if e.get("data-series") == "region-op-" + ev["region_id"])
-        assert tile.get("data-op") == ev["op"]
-        assert tile.get("data-direction") == st["direction"]
-        assert int(tile.get("data-tick")) == st["tick"]
-        assert tile.get("data-channel-id") == (ev["channel_id"] or "")
-        if ev["channel_id"]:
-            assert tile.find("{*}title").text.endswith(" · " + ev["channel_id"])
-    for occ in st['channel_occupancies']:
-        dot = next(e for e in b.findall(f".//{{*}}circle[@data-index='{i}']")
-                   if e.get("data-series") == "fifo-occ-" + occ["channel_id"])
-        same(dot.get('data-source'), occ['occupancy'])
-        assert dot.get('data-stalled') == ('true' if occ['stalled'] else 'false')
-cons = data['timeline']['conservation']
-badge = b.find(".//*[@data-series='conservation-residual-pj'][@data-index='0']")
-same(badge.get('data-source'), cons['residual_pj'])
-assert badge.get('data-zero-residual') == ('true' if cons['zero_residual'] else 'false')
-assert badge.get('data-bit-conserved') == ('true' if cons['bit_conserved'] else 'false')
-if 'execution' in data:
-    meta = data['execution']
-    edges = {ch['id']: ch for ch in data['topology']['channels']}
-    levels = meta['initial_occupancies'].copy()
-    assert levels.keys() == edges.keys()
-    sent = undone = committed = 0
-    steps = data['timeline']['steps']
-    assert len(steps) == meta['forward_ticks'] * (2 if meta['restored'] else 1)
-    for tick, step in enumerate(steps):
-        assert step['tick'] == tick
-        delta = dict.fromkeys(edges, 0)
-        stalled = set()
-        issued = 0
-        for ev in step['region_events']:
-            op, cid = ev['op'], ev['channel_id']
-            issued += not op.endswith('_stall')
-            if op == 'compute':
-                assert cid is None
-                continue
-            edge = edges[cid]
-            owner = 'src' if op in ('send', 'unsend', 'send_stall') else 'dst'
-            assert ev['region_id'] == edge[owner]
-            if op.endswith('_stall'):
-                stalled.add(cid)
-                full = (op == 'send_stall') == (step['direction'] == 'forward')
-                assert levels[cid] == (edge['capacity'] if full else 0)
-                continue
-            delta[cid] += {'send':1, 'unrecv':1, 'recv':-1, 'unsend':-1, 'commit':-1}[op]
-            sent += op == 'send'
-            undone += op == 'unsend'
-            committed += op == 'commit'
-            if op == 'commit':
-                assert edge['has_commit_horizon']
-        assert issued == 1
-        samples = step['channel_occupancies']
-        assert len(samples) == len(edges) and {o['channel_id'] for o in samples} == edges.keys()
-        for sample in samples:
-            cid = sample['channel_id']
-            levels[cid] += delta[cid]
-            assert 0 <= levels[cid] == sample['occupancy'] <= edges[cid]['capacity']
-            assert sample['stalled'] == (cid in stalled)
-    assert (cons['forward_tokens'], cons['reverse_tokens'], cons['committed_tokens']) == (sent, undone, committed)
-    assert cons['residual_words'] == sum(levels.values())
-    assert cons['residual_pj'] == 0
-    assert cons['zero_residual'] == (cons['bit_conserved'] and sent == undone + committed and not sum(levels.values()))
-    if meta['restored']:
-        assert levels == meta['initial_occupancies'] and committed == 0 and sent == undone
-        assert cons['bit_conserved']
-"#;
-    let mut child = Command::new("python3")
-        .args(["-I", "-B", "-c", script])
-        .stdin(Stdio::piped())
-        .spawn()
-        .expect("start independent XML and JSON parsers");
-    write!(
-        child.stdin.take().unwrap(),
-        "{html}\0{json}\0{topo}\0{timeline}\0{flame}\0{profile}"
-    )
-    .unwrap();
-    assert!(child.wait().unwrap().success());
+fn verify_execution(data: &Json, meta: &Json, steps: &[Json], cons: &Json) {
+    let edges: BTreeMap<&str, &Json> = data
+        .get("topology")
+        .get("channels")
+        .as_arr()
+        .iter()
+        .map(|ch| (ch.get("id").as_str(), ch))
+        .collect();
+    let initial: BTreeMap<&str, i64> = meta
+        .get("initial_occupancies")
+        .as_obj()
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_u64() as i64))
+        .collect();
+    assert_eq!(
+        initial.keys().copied().collect::<BTreeSet<_>>(),
+        edges.keys().copied().collect::<BTreeSet<_>>()
+    );
+    let mut levels = initial.clone();
+    let (mut sent, mut undone, mut committed) = (0u64, 0u64, 0u64);
+    let restored = meta.get("restored").as_bool();
+    let fwd_ticks = meta.get("forward_ticks").as_u64() as usize;
+    assert_eq!(steps.len(), fwd_ticks * if restored { 2 } else { 1 });
+    for (tick, step) in steps.iter().enumerate() {
+        assert_eq!(step.get("tick").as_u64(), tick as u64);
+        let mut delta: BTreeMap<&str, i64> = edges.keys().map(|&k| (k, 0)).collect();
+        let mut stalled: BTreeSet<&str> = BTreeSet::new();
+        let mut issued = 0u64;
+        for ev in step.get("region_events").as_arr() {
+            let op = ev.get("op").as_str();
+            let cid_val = ev.get("channel_id");
+            if !op.ends_with("_stall") {
+                issued += 1;
+            }
+            if op == "compute" {
+                assert!(cid_val.is_null());
+                continue;
+            }
+            let cid = cid_val.as_str();
+            let edge = edges[cid];
+            let owner = if matches!(op, "send" | "unsend" | "send_stall") {
+                "src"
+            } else {
+                "dst"
+            };
+            assert_eq!(ev.get("region_id").as_str(), edge.get(owner).as_str());
+            if op.ends_with("_stall") {
+                stalled.insert(cid);
+                let full = (op == "send_stall") == (step.get("direction").as_str() == "forward");
+                assert_eq!(
+                    levels[cid],
+                    if full {
+                        edge.get("capacity").as_u64() as i64
+                    } else {
+                        0
+                    }
+                );
+                continue;
+            }
+            *delta.get_mut(cid).unwrap() += match op {
+                "send" | "unrecv" => 1,
+                "recv" | "unsend" | "commit" => -1,
+                other => panic!("unexpected op {other}"),
+            };
+            sent += u64::from(op == "send");
+            undone += u64::from(op == "unsend");
+            committed += u64::from(op == "commit");
+            if op == "commit" {
+                assert!(edge.get("has_commit_horizon").as_bool());
+            }
+        }
+        assert_eq!(issued, 1);
+        let samples = step.get("channel_occupancies").as_arr();
+        assert_eq!(samples.len(), edges.len());
+        let sample_ids: BTreeSet<&str> = samples
+            .iter()
+            .map(|o| o.get("channel_id").as_str())
+            .collect();
+        assert_eq!(sample_ids, edges.keys().copied().collect());
+        for sample in samples {
+            let cid = sample.get("channel_id").as_str();
+            let lvl = levels.get_mut(cid).unwrap();
+            *lvl += delta[cid];
+            let occ = sample.get("occupancy").as_u64() as i64;
+            let cap = edges[cid].get("capacity").as_u64() as i64;
+            assert!(*lvl >= 0 && *lvl == occ && occ <= cap);
+            assert_eq!(sample.get("stalled").as_bool(), stalled.contains(cid));
+        }
+    }
+    assert_eq!(
+        (
+            cons.get("forward_tokens").as_u64(),
+            cons.get("reverse_tokens").as_u64(),
+            cons.get("committed_tokens").as_u64()
+        ),
+        (sent, undone, committed)
+    );
+    let total_lvl: i64 = levels.values().sum();
+    assert_eq!(cons.get("residual_words").as_u64() as i64, total_lvl);
+    assert_eq!(cons.get("residual_pj").as_f64(), 0.0);
+    let bit_conserved = cons.get("bit_conserved").as_bool();
+    assert_eq!(
+        cons.get("zero_residual").as_bool(),
+        bit_conserved && sent == undone + committed && total_lvl == 0
+    );
+    if restored {
+        assert!(levels == initial && committed == 0 && sent == undone && bit_conserved);
+    }
 }

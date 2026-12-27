@@ -14,12 +14,16 @@ pub mod chacha_reg_src;
 pub mod cipher;
 pub mod configs;
 pub mod crc_table;
+#[cfg(feature = "opt-in")]
 pub mod dual;
 pub mod kernels;
 pub mod lane2;
 pub mod lane2_pins;
+#[cfg(feature = "opt-in")]
 pub mod restated;
+#[cfg(feature = "opt-in")]
 pub mod restated_pins_crc32;
+#[cfg(feature = "opt-in")]
 pub mod restated_pins_dual;
 
 /// rustc's LLVM IR of the lifter's fixtures, read by `chacha` and

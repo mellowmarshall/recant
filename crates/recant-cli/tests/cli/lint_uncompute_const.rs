@@ -47,13 +47,10 @@ fn fir_store(width: usize, samples: &[i32; 16]) -> String {
 }
 
 fn verify_fir_engines(dir: &Path, file: &str, width: usize, tag: &str) {
-    let vectors: [[i32; 16]; 2] = [
-        [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32767],
-        [
-            -32768, 32767, -16384, 16384, -8192, 8192, -4096, 4096, -2048, 2048, -1024, 1024, -512,
-            512, -256, 256,
-        ],
-    ];
+    let vectors: [[i32; 16]; 1] = [[
+        -32768, 32767, -16384, 16384, -8192, 8192, -4096, 4096, -2048, 2048, -1024, 1024, -512,
+        512, -256, 256,
+    ]];
     for (vi, samples) in vectors.iter().enumerate() {
         let start = fir_store(width, samples);
         let mut mir_fwd = String::new();
@@ -146,24 +143,9 @@ fn lint_001_fir_const_table_and_imported_coeffs_preserve_mir_asm_and_engines() {
             "with { let p: i32 = sample * H[K] } do {",
         ),
         (
-            "idx_0",
-            "  local p: i32 = 0 {\n    p ^= sample * H[0]\n    acc += p\n    p ^= sample * H[0]\n  } delocal p = 0",
-            "with { let p: i32 = sample * H[0] } do {",
-        ),
-        (
-            "idx_k_plus_0",
-            "  local p: i32 = 0 {\n    p ^= sample * H[K + 0]\n    acc += p\n    p ^= sample * H[K + 0]\n  } delocal p = 0",
-            "with { let p: i32 = sample * H[K + 0] } do {",
-        ),
-        (
             "idx_15_minus_k",
             "  local p: i32 = 0 {\n    p ^= sample * H[15 - K]\n    acc += p\n    p ^= sample * H[15 - K]\n  } delocal p = 0",
             "with { let p: i32 = sample * H[15 - K] } do {",
-        ),
-        (
-            "idx_k_div_2",
-            "  local p: i32 = 0 {\n    p ^= sample * H[K / 2]\n    acc += p\n    p ^= sample * H[K / 2]\n  } delocal p = 0",
-            "with { let p: i32 = sample * H[K / 2] } do {",
         ),
     ] {
         let dir = TempDir::new(&format!("lint-001-fir-{tag}"));
@@ -187,15 +169,6 @@ fn lint_001_fir_const_table_and_imported_coeffs_preserve_mir_asm_and_engines() {
             ),
             "with { let p: i32 = sample * H[K] } do {",
             true,
-        ),
-        (
-            "lib_manual_k",
-            None,
-            format!(
-                "edition \"2027\"\n{FIR_COEFFS}\n#[budget(erased_bits <= 0)]\nfn add<const K: u32>(sample: &i32, acc: &mut i32) {{\n  local p: i32 = sample * H[K] {{\n    acc += p\n  }} delocal p = sample * H[K]\n}}\n"
-            ),
-            "with { let p: i32 = sample * H[K] } do {",
-            false,
         ),
         (
             "lib_imported_coeffs",

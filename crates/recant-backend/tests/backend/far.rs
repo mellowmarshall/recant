@@ -258,30 +258,28 @@ fn tier2_each_conditional_pair_is_near_at_its_limit_and_far_past_it() {
 /// through); the far `BNZ` of an `if` entry, backward, on its `BNZ` (the
 /// inverse program's entry assertion, by both labels). R-MIR stops with
 /// `SAssert` on the same stores.
-fn check_false_assertion_far(dense: bool) {
+fn check_false_assertion_far() {
     let [fwd_bnz, _, fwd_cbnz, _] = kinds();
     let n = at_limit(&fwd_cbnz) + 1;
-    let delta = if dense {
-        let big = "y ^= ((x ^ 1) + (x ^ 2) + (x ^ 3) + (x ^ 4) + (x ^ 5) + (x ^ 6) + (x ^ 7) + (x ^ 8)) * 0";
-        let base = compile(
-            &wf::check(
-                &lower(&recant_syntax::parse("x y\nprocedure main\n  skip\n").unwrap()).unwrap(),
-            )
-            .unwrap(),
+    let big =
+        "y ^= ((x ^ 1) + (x ^ 2) + (x ^ 3) + (x ^ 4) + (x ^ 5) + (x ^ 6) + (x ^ 7) + (x ^ 8)) * 0";
+    let base = compile(
+        &wf::check(
+            &lower(&recant_syntax::parse("x y\nprocedure main\n  skip\n").unwrap()).unwrap(),
         )
-        .unwrap();
-        let one = compile(
-            &wf::check(
-                &lower(&recant_syntax::parse(&format!("x y\nprocedure main\n  {big}\n")).unwrap())
-                    .unwrap(),
-            )
-            .unwrap(),
+        .unwrap(),
+    )
+    .unwrap();
+    let one = compile(
+        &wf::check(
+            &lower(&recant_syntax::parse(&format!("x y\nprocedure main\n  {big}\n")).unwrap())
+                .unwrap(),
         )
-        .unwrap();
-        n % (one.program.machine.prog.len() - base.program.machine.prog.len())
-    } else {
-        n
-    };
+        .unwrap(),
+    )
+    .unwrap();
+    let stride = one.program.machine.prog.len() - base.program.machine.prog.len();
+    let delta = n % stride;
     let cbnz_kind = Kind {
         what: "forward CBNZ",
         src: |k| {
@@ -292,8 +290,7 @@ fn check_false_assertion_far(dense: bool) {
         },
         ..fwd_cbnz
     };
-    let active_cbnz = if dense { &cbnz_kind } else { &fwd_cbnz };
-    let (m, c) = build(active_cbnz, n);
+    let (m, c) = build(&cbnz_kind, n);
     assert!(!far_labels(&c).is_empty(), "cbnz far");
     let checked = wf::check(&m).expect("checked");
     // then (far, y stays 5: `y == 0` false); else (y wraps to 0: true)
@@ -306,63 +303,20 @@ fn check_false_assertion_far(dense: bool) {
             "far CBNZ from {s:x?}: {got:?}"
         );
     }
-    let n = at_limit(&fwd_bnz) + 1;
-    let bnz_kind = Kind {
-        what: "forward BNZ",
-        src: |k| {
-            format!(
-                "x y\nprocedure main\n  if x == 0 then {} else skip fi y == {k}\n",
-                fill(k, "y += 1")
-            )
-        },
-        ..fwd_bnz
-    };
-    if dense {
-        // backward far BNZ check via dense branch
-        let d_n = at_limit(&fwd_bnz) + 1;
-        let big = "y ^= ((x ^ 1) + (x ^ 2) + (x ^ 3) + (x ^ 4) + (x ^ 5) + (x ^ 6) + (x ^ 7) + (x ^ 8)) * 0";
-        let base = compile(
-            &wf::check(
-                &lower(&recant_syntax::parse("x y\nprocedure main\n  skip\n").unwrap()).unwrap(),
-            )
-            .unwrap(),
-        )
-        .unwrap();
-        let one = compile(
-            &wf::check(
-                &lower(&recant_syntax::parse(&format!("x y\nprocedure main\n  {big}\n")).unwrap())
-                    .unwrap(),
-            )
-            .unwrap(),
-        )
-        .unwrap();
-        let d_rem = d_n % (one.program.machine.prog.len() - base.program.machine.prog.len());
-        let d_src = format!(
-            "x y\nprocedure main\n  if x == 0 then {} else skip fi y == {d_rem}\n",
-            dense_noop(d_n)
-        );
-        let dm = lower(&recant_syntax::parse(&d_src).unwrap()).unwrap();
-        let dchecked = wf::check(&dm).unwrap();
-        let dc = compile(&dchecked).unwrap();
-        assert!(!far_labels(&dc).is_empty(), "bnz far");
-        for s in [vec![0, 0], vec![1, d_rem as u32]] {
-            let want = run(&dchecked, Dir::Backward, 64, 64, &s);
-            assert_eq!(want, Err(Stop::Assert), "R-MIR back from {s:x?}");
-            let got = dc.run(dc.load(&s, EmuDir::Backward), LIMIT);
-            assert!(
-                matches!(got, Outcome::Assert(_)),
-                "far BNZ back from {s:x?}: {got:?}"
-            );
-        }
-        return;
-    }
-    let (m, c) = build(&bnz_kind, n);
-    let checked = wf::check(&m).expect("checked");
-    // back by else (far: `x == 0` true but the else arm); back by then
-    for s in [vec![0, 0], vec![1, n as u32]] {
-        let want = run(&checked, Dir::Backward, 64, 64, &s);
+    let d_n = at_limit(&fwd_bnz) + 1;
+    let d_rem = d_n % stride;
+    let d_src = format!(
+        "x y\nprocedure main\n  if x == 0 then {} else skip fi y == {d_rem}\n",
+        dense_noop(d_n)
+    );
+    let dm = lower(&recant_syntax::parse(&d_src).unwrap()).unwrap();
+    let dchecked = wf::check(&dm).unwrap();
+    let dc = compile(&dchecked).unwrap();
+    assert!(!far_labels(&dc).is_empty(), "bnz far");
+    for s in [vec![0, 0], vec![1, d_rem as u32]] {
+        let want = run(&dchecked, Dir::Backward, 64, 64, &s);
         assert_eq!(want, Err(Stop::Assert), "R-MIR back from {s:x?}");
-        let got = c.run(c.load(&s, EmuDir::Backward), LIMIT);
+        let got = dc.run(dc.load(&s, EmuDir::Backward), LIMIT);
         assert!(
             matches!(got, Outcome::Assert(_)),
             "far BNZ back from {s:x?}: {got:?}"
@@ -372,14 +326,7 @@ fn check_false_assertion_far(dense: bool) {
 
 #[test]
 fn a_false_assertion_in_a_far_form_stops_on_the_condition_register_dense() {
-    check_false_assertion_far(true);
-}
-
-#[test]
-#[ignore = "tier2"]
-fn tier2_a_false_assertion_in_a_far_form_stops_on_the_condition_register() {
-    let _budget = recant_meter_budgets::budget!();
-    check_false_assertion_far(false);
+    check_false_assertion_far();
 }
 
 /// The program `c` with the offset of its instruction at asm label `at`
@@ -448,13 +395,6 @@ fn a_far_label_can_push_another_pair_out_of_reach_dense() {
     check_far_label_cascade(dense_noop);
 }
 
-#[test]
-#[ignore = "tier2"]
-fn tier2_a_far_label_can_push_another_pair_out_of_reach() {
-    let _budget = recant_meter_budgets::budget!();
-    check_far_label_cascade(|e| fill(e, "y += 1"));
-}
-
 /// An `if` laid out so that no label falls through (block order is
 /// layout only): entry, join, the long else arm, then. The entry's `BNZ`
 /// to `then` jumps over the else arm, with a `BRA` to `else` after it; the
@@ -502,13 +442,8 @@ fn both_with(make_fill: fn(usize) -> String) -> (Module, Compiled, usize) {
     (m, c, end[1] as usize)
 }
 
-fn check_both_stub(dense: bool) {
-    let (m, c, delta) = if dense {
-        both_with(dense_noop)
-    } else {
-        let (m, c) = both();
-        (m, c, BOTH)
-    };
+fn check_both_stub() {
+    let (m, c, delta) = both_with(dense_noop);
     let checked = wf::check(&m).expect("checked");
     assert_eq!(far_labels(&c).len(), 2);
     for s in [vec![0, 0], vec![1, 0]] {
@@ -530,14 +465,7 @@ fn check_both_stub(dense: bool) {
 
 #[test]
 fn far_labels_beside_a_stub_dense_run_and_assert_as_r_mir() {
-    check_both_stub(true);
-}
-
-#[test]
-#[ignore = "tier2"]
-fn tier2_far_labels_beside_a_stub_run_and_assert_as_r_mir() {
-    let _budget = recant_meter_budgets::budget!();
-    check_both_stub(false);
+    check_both_stub();
 }
 
 /// Near misses: in every far form (the four pairs one filler past their

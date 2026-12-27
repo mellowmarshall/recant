@@ -5,6 +5,7 @@
 //! and exit codes; and the workspace's test tiers (`tiers`), their work budgets
 //! (`budgets`), and certificate replay trust (`cert_trust`).
 
+#[cfg(feature = "opt-in")]
 mod agent_onboarding;
 mod analyze;
 mod analyze_diff_parity;
@@ -29,13 +30,17 @@ mod bench_baseline;
 mod bench_native;
 mod bench_zero_burn;
 mod bindgen;
+#[cfg(feature = "opt-in")]
 mod bindgen_arm64_abi;
+#[cfg(feature = "opt-in")]
 mod bindgen_cpp;
 mod bindgen_fixtures;
 mod bindgen_go_reject;
 mod bindgen_go_ts_tier2;
+#[cfg(feature = "opt-in")]
 mod bindgen_js;
 mod bindgen_native;
+#[cfg(feature = "opt-in")]
 mod bindgen_python;
 mod bindgen_v2;
 mod bindgen_vectors;
@@ -57,6 +62,7 @@ mod check_snapshot;
 mod check_v2;
 mod check_zero_burn;
 mod cli_json;
+#[cfg(feature = "opt-in")]
 mod completions_parity;
 mod completions_sarif;
 mod const_cli_e2e;
@@ -66,9 +72,6 @@ mod cost_contract;
 mod cost_loops;
 mod cost_pisa;
 mod cost_recur;
-mod cost_recur_facts;
-mod cost_recur_more;
-mod cost_recur_tight;
 mod cost_v2;
 mod debug_core;
 mod debug_nav_audit;
@@ -121,6 +124,7 @@ mod io;
 mod io_energy;
 mod lifted_opt;
 mod lifted_opt_mem;
+#[cfg(feature = "opt-in")]
 mod lifted_store_mixed;
 mod lint_algebraic;
 mod lint_cli_and_gates;
@@ -134,6 +138,7 @@ mod lint_uncompute;
 mod lint_uncompute_const;
 mod local_arrays;
 mod local_records;
+#[cfg(feature = "opt-in")]
 mod man_page_parity;
 mod narrow_contracts;
 mod native_run;
@@ -181,57 +186,106 @@ mod script_flag;
 mod secret;
 mod self_and_slices;
 mod selfhost;
+#[cfg(feature = "opt-in")]
 mod selfhost_aparams;
+#[cfg(feature = "opt-in")]
 mod selfhost_array_reads;
+#[cfg(feature = "opt-in")]
 mod selfhost_budget;
+#[cfg(feature = "opt-in")]
 mod selfhost_budget_classes;
+#[cfg(feature = "opt-in")]
 mod selfhost_bytes;
 mod selfhost_cache;
+#[cfg(feature = "opt-in")]
 mod selfhost_cagg;
+#[cfg(feature = "opt-in")]
 mod selfhost_casts;
+#[cfg(feature = "opt-in")]
 mod selfhost_cfn;
+#[cfg(feature = "opt-in")]
 mod selfhost_cfn_rec;
+#[cfg(feature = "opt-in")]
 mod selfhost_cgen;
+#[cfg(feature = "opt-in")]
 mod selfhost_cgen_fn;
+#[cfg(feature = "opt-in")]
 mod selfhost_cgen_infer;
+#[cfg(feature = "opt-in")]
 mod selfhost_cloop;
+#[cfg(feature = "opt-in")]
 mod selfhost_const_exprs;
+#[cfg(feature = "opt-in")]
 mod selfhost_consts;
+#[cfg(feature = "opt-in")]
 mod selfhost_contracts;
+#[cfg(feature = "opt-in")]
 mod selfhost_crec;
 mod selfhost_emit;
+#[cfg(feature = "opt-in")]
 mod selfhost_enums;
+#[cfg(feature = "opt-in")]
 mod selfhost_expr_match;
+#[cfg(feature = "opt-in")]
 mod selfhost_generics_traits;
+#[cfg(feature = "opt-in")]
 mod selfhost_generics_traits_neg;
+#[cfg(feature = "opt-in")]
 mod selfhost_gimpl;
+#[cfg(feature = "opt-in")]
 mod selfhost_idxarg;
+#[cfg(feature = "opt-in")]
 mod selfhost_impl;
+#[cfg(feature = "opt-in")]
 mod selfhost_imports;
+#[cfg(feature = "opt-in")]
 mod selfhost_limits;
+#[cfg(feature = "opt-in")]
 mod selfhost_limits_parity;
+#[cfg(feature = "opt-in")]
 mod selfhost_main_bugs;
+#[cfg(feature = "opt-in")]
 mod selfhost_match;
+#[cfg(feature = "opt-in")]
 mod selfhost_mempark;
 mod selfhost_modern;
+#[cfg(feature = "opt-in")]
 mod selfhost_params;
+#[cfg(feature = "opt-in")]
 mod selfhost_rcasts;
+#[cfg(feature = "opt-in")]
 mod selfhost_rec_ed27;
+#[cfg(feature = "opt-in")]
 mod selfhost_records;
+#[cfg(feature = "opt-in")]
 mod selfhost_recursion;
+#[cfg(feature = "opt-in")]
 mod selfhost_scalar_match;
+#[cfg(feature = "opt-in")]
 mod selfhost_secret;
+#[cfg(feature = "opt-in")]
 mod selfhost_simd_fixed_law;
+#[cfg(feature = "opt-in")]
 mod selfhost_simd_fixed_law_neg;
+#[cfg(feature = "opt-in")]
 mod selfhost_slice_bounds;
+#[cfg(feature = "opt-in")]
 mod selfhost_slices;
+#[cfg(feature = "opt-in")]
 mod selfhost_strided_loops;
+#[cfg(feature = "opt-in")]
 mod selfhost_swaps;
+#[cfg(feature = "opt-in")]
 mod selfhost_types;
+#[cfg(feature = "opt-in")]
 mod selfhost_vis_eff;
+#[cfg(feature = "opt-in")]
 mod selfhost_wide;
+#[cfg(feature = "opt-in")]
 mod selfhost_wide_loops;
+#[cfg(feature = "opt-in")]
 mod selfhost_with;
+#[cfg(feature = "opt-in")]
 mod selfhost_with_scalar;
 mod ship_select;
 mod short_stores;
@@ -288,6 +342,7 @@ mod fix_cmd;
 mod fmt_cmd;
 mod fmt_v2;
 mod stdlib_codec;
+#[cfg(feature = "opt-in")]
 mod stdlib_codec_targets;
 mod stdlib_matrix;
 

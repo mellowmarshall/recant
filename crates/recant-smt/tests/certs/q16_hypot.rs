@@ -101,7 +101,8 @@ fn certificates(f: &Func, l: &Lifted, name: &str) -> Vec<(&'static str, Certific
 }
 
 #[test]
-fn q16_and_hypot_readers_agree_refuse_near_misses_and_build_certificates() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_q16_and_hypot_readers_agree_refuse_near_misses_and_build_certificates() {
     let ir = ir();
     let ir_dbg = dbg2_ir();
 
@@ -181,8 +182,8 @@ fn q16_and_hypot_readers_agree_refuse_near_misses_and_build_certificates() {
 }
 
 #[test]
-#[ignore = "needs Z3 (scripts/smt/setup.sh): q16::{add,sub,narrow,mul} and cordic::hypot certificates"]
-fn q16_and_hypot_certificates_prove_with_z3() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_q16_and_hypot_certificates_prove_with_z3() {
     let cache = Cache::standard();
     let ir = ir();
     let start = std::time::Instant::now();
@@ -237,8 +238,8 @@ fn q16_and_hypot_certificates_prove_with_z3() {
 }
 
 #[test]
-#[ignore = "needs Z3 (scripts/smt/setup.sh): q16 and hypot mutant refutation"]
-fn q16_and_hypot_mutants_refute_with_z3() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_q16_and_hypot_mutants_refute_with_z3() {
     let cache = Cache::standard();
     let solver = z3();
     let ir = ir();

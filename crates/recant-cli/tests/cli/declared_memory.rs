@@ -1,3 +1,4 @@
+use crate::cli_json::{Json, parse};
 use crate::support::{Ran, Temp, examples_dir, recant};
 use recant_cli::exit::Exit;
 use std::io::Write;
@@ -30,18 +31,13 @@ fn ok(r: &Ran) {
     assert!(!r.out.contains("SMem") && !r.err.contains("SMem"), "{r:?}");
 }
 
-fn json(r: &Ran, assertions: &str) {
+fn json_of(r: &Ran) -> Json {
     ok(r);
-    let script = format!("import sys, json\ns=json.loads(sys.argv[1])\n{assertions}");
-    let out = Command::new("python3")
-        .args(["-I", "-c", &script, &r.out])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{r:?}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    parse(&r.out)
+}
+
+fn ints(j: &Json) -> Vec<i64> {
+    j.as_arr().iter().map(Json::as_i64).collect()
 }
 
 fn showcase(name: &str) -> String {
@@ -66,10 +62,18 @@ fn declared_arrays_run_on_both_engines_with_a_zero_store() {
     assert!(r.out.contains("roundtrip: ok"), "{r:?}");
     assert!(r.out.contains("engines: match"), "{r:?}");
     let r = recant(&["run", f, "--round-trip", "--engine", "both", "--json"]);
-    json(
-        &r,
-        "assert s['match'] and s['passed']\nassert s['start']==[0]*12\nfor e in ['mir','emu']:\n assert s[e]['store']==[5,0,0,0,0,5,0,0,0,0,0,7], s[e]\n assert s[e]['roundtrip']['ok'] and s[e]['roundtrip']['store']==[0]*12",
-    );
+    let s = json_of(&r);
+    assert!(s.field("match").as_bool() && s.field("passed").as_bool());
+    assert_eq!(ints(s.field("start")), [0; 12]);
+    for e in ["mir", "emu"] {
+        let row = s.field(e);
+        assert_eq!(
+            ints(row.field("store")),
+            [5, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 7]
+        );
+        let rt = row.field("roundtrip");
+        assert!(rt.field("ok").as_bool() && ints(rt.field("store")) == [0; 12]);
+    }
 }
 
 #[test]
@@ -85,10 +89,10 @@ fn declared_arrays_named_and_trace_views() {
     );
     assert!(r.out.contains("total = 5"), "{r:?}");
     let r = recant(&["run", f, "--trace", "--json"]);
-    json(
-        &r,
-        "assert s['ok']\nassert s['memory']==[0,5,0,0,0,0,0,7]\nassert s['vars']['total']==5",
-    );
+    let s = json_of(&r);
+    assert!(s.field("ok").as_bool());
+    assert_eq!(ints(s.field("memory")), [0, 5, 0, 0, 0, 0, 0, 7]);
+    assert_eq!(s.field("vars").field("total").as_i64(), 5);
 }
 
 #[test]
@@ -113,17 +117,26 @@ fn declared_arrays_build_without_msize() {
 fn declared_arrays_bench_profile_diff_and_debug() {
     let t = prog();
     let f = t.path().to_str().unwrap();
-    json(
-        &recant(&["bench", f, "--iterations", "1", "--json"]),
-        "assert s['results'][0]['counts']['forward_steps']>0",
+    let s = json_of(&recant(&["bench", f, "--iterations", "1", "--json"]));
+    assert!(
+        s.field("results").as_arr()[0]
+            .field("counts")
+            .field("forward_steps")
+            .as_i64()
+            > 0
     );
-    json(
-        &recant(&["profile", f, "--json"]),
-        "for l in ['rmir','pisa']:\n assert s['levels'][l]['finished'], s['levels'][l]",
-    );
-    json(
-        &recant(&["diff", f, f, "--json"]),
-        "assert s['energy_runs']==1\nassert s['totals']['rmir_stopped_runs']['base']==0",
+    let s = json_of(&recant(&["profile", f, "--json"]));
+    for l in ["rmir", "pisa"] {
+        assert!(s.field("levels").field(l).field("finished").as_bool());
+    }
+    let s = json_of(&recant(&["diff", f, f, "--json"]));
+    assert_eq!(s.field("energy_runs").as_i64(), 1);
+    assert_eq!(
+        s.field("totals")
+            .field("rmir_stopped_runs")
+            .field("base")
+            .as_i64(),
+        0
     );
     let mut child = Command::new(env!("CARGO_BIN_EXE_recant"))
         .args(["debug", f])

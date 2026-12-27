@@ -5,19 +5,25 @@
 //! the non-vacuous `beyond` guard of `0`-pass `certificate`, and `validate`
 //! refusals (`PASS_HI`, missing loops, mismatched unrolls).
 
+#[cfg(feature = "opt-in")]
 use super::lift_trips::passes;
 use crate::support::{demangled, suite};
+#[cfg(feature = "opt-in")]
 use recant_lift::Lifted;
 use recant_lift::trips::Step;
+#[cfg(feature = "opt-in")]
 use recant_smt::cert::{self, Outcome};
 use recant_smt::lift_trips::{
     certificate, near_miss, stated, step_lemma, step_lemma_func, whole_certificate, whole_func,
 };
-use recant_smt::llvm_ir::{self, Arg, Func, Ins, Kind, Term};
+#[cfg(feature = "opt-in")]
+use recant_smt::llvm_ir::Func;
+use recant_smt::llvm_ir::{self, Arg, Ins, Kind, Term};
 
 /// With Z3: when `l` states a whole-run pass cap (#470), each step fact
 /// proves and its bound one tighter is refuted, and the whole-run cap
 /// proves and one pass smaller is refuted (and exceeded by a real run).
+#[cfg(feature = "opt-in")]
 pub(super) fn whole_proves(z3: &recant_smt::solver::Z3, f: &Func, l: &Lifted, name: &str) {
     let Some(w) = &l.whole else {
         assert_ne!(name, "suite::arith::gcd");

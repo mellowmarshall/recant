@@ -150,6 +150,7 @@ fn in_contract(x: i32, shift: i32) -> bool {
 /// For each left shift `l` in `0..=31`, the largest `x` and the smallest
 /// `x` whose `x 2^l` is an `i32` (`2^(31 - l) - 1` and `-2^(31 - l)`), as
 /// `(x, l)`: the words one past them leave the contract.
+#[cfg(feature = "opt-in")]
 pub fn shift_edges() -> Vec<(i32, i32)> {
     let mut edges = Vec::new();
     for l in 0..=31 {
@@ -168,6 +169,7 @@ pub fn shift_edges() -> Vec<(i32, i32)> {
 
 /// `multiply_by_quantized_multiplier` lanes on every edge of
 /// [`shift_edges`].
+#[cfg(feature = "opt-in")]
 pub fn mbqm_edge_lanes() -> Vec<Lane> {
     shift_edges()
         .into_iter()
@@ -182,6 +184,7 @@ pub fn mbqm_edge_lanes() -> Vec<Lane> {
 }
 
 /// `requantize` lanes on every edge of [`shift_edges`].
+#[cfg(feature = "opt-in")]
 pub fn requantize_edge_lanes() -> Vec<Lane> {
     shift_edges()
         .into_iter()
@@ -290,6 +293,7 @@ fn srdhm_program() -> Program {
 }
 
 /// The lane program of `qgemm_rdbp`: inputs `xs` and `xe`.
+#[cfg(feature = "opt-in")]
 pub fn rdbp_program() -> Program {
     lanes(
         &[("xs", 1), ("xe", 1)],
@@ -298,6 +302,7 @@ pub fn rdbp_program() -> Program {
 }
 
 /// The lane program of `qgemm_mbqm`: inputs `xs`, `xm` and `xh`.
+#[cfg(feature = "opt-in")]
 pub fn mbqm_program() -> Program {
     lanes(
         &[("xs", 1), ("xm", 1), ("xh", 1)],
@@ -307,6 +312,7 @@ pub fn mbqm_program() -> Program {
 
 /// The lane program of `qgemm_requantize`, its params record built from
 /// `xz`, `xl` and `xu` in a `with` setup.
+#[cfg(feature = "opt-in")]
 pub fn requantize_program() -> Program {
     let call = "    with {\n      let p: lib::QgemmParams\n      p.zout ^= xz[i]\n      p.act_min ^= xl[i]\n      p.act_max ^= xu[i]\n    } do {\n      cant lib::qgemm_requantize(&xs[i], &xm[i], &xh[i], &p, &mut o[i])\n    }";
     let ins = ["xs", "xm", "xh", "xz", "xl", "xu"].map(|n| (n, 1));

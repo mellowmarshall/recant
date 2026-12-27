@@ -151,6 +151,7 @@ fn refused_at(src: &str, code: &str) {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_runs_the_array_read_showcase_both_ways() {
     let starts = [[0, 1], [1, 1], [1, 0], [2, 1]];
     let (done, stopped) = agrees(SHOWCASE, |_, all| {
@@ -167,6 +168,7 @@ fn stage1_runs_the_array_read_showcase_both_ways() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_reads_array_elements_in_every_statement() {
     all_agree(
         "",
@@ -189,6 +191,7 @@ fn stage1_reads_array_elements_in_every_statement() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_checks_each_matrix_axis_and_flattens_rows() {
     all_agree(
         "",
@@ -216,6 +219,7 @@ fn stage1_checks_each_matrix_axis_and_flattens_rows() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_types_each_matrix_axis_alone() {
     for body in [
         "wide_row[x8][150] += 7\nout += wide_row[x8][x8]",
@@ -234,6 +238,7 @@ fn stage1_types_each_matrix_axis_alone() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_repeats_a_condition_without_fi() {
     all_agree(
         "",
@@ -259,6 +264,7 @@ fn stage1_repeats_a_condition_without_fi() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_allocates_and_checks_array_locals() {
     all_agree(
         "",
@@ -302,6 +308,7 @@ local z: [u32; Q] { z[1] += Q\no += z[1]\nz[1] -= Q } delocal z }
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_keeps_a_branch_in_a_with_setup_beside_array_forms() {
     let branch = "with { if i == 1 { i += 1 } } do { out += i }";
     let forms = [
@@ -338,6 +345,7 @@ with { let r: u32 = a[1]\nif i == 1 { i += 1 } else { i += 2 } } do { out += r +
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_keeps_casts_in_repeated_expressions() {
     let wide = |vars: usize, all: usize| {
         (0..6)
@@ -380,6 +388,7 @@ grid[(i as {ty})][0] <=> out"
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_reports_hidden_types_where_check_does() {
     for body in [
         "if w[0] { out += 1 }",
@@ -405,6 +414,7 @@ fn with_modes(body: &str) -> String {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_sees_condition_writes_in_enum_match_arms() {
     let arms = |first: &str, second: &str| {
         format!("match mode {{ Mode::A => {{ {first} }}, _ => {{ {second} }} }}")

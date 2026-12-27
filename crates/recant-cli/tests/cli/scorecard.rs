@@ -6,7 +6,7 @@
 //! `--cmos-rv32`, and (opt-in with Z3) reports `--opt` figures only when Z3
 //! proves them (#714).
 
-use crate::support::{Temp, no_tools, recant_scorecard_in};
+use crate::support::{Temp, recant_scorecard_in};
 use crate::tiers::root;
 use recant_cli::scorecard::emit_workloads_ir;
 use std::path::PathBuf;
@@ -484,62 +484,59 @@ fn beachhead_scorecard_measures_kernel_cmos_on_picorv32() {
     assert!(json.contains("\"status\":\"unavailable\""), "{json}");
 }
 
-/// Run `recant-scorecard` in `dir` with `args`, and with `RECANT_TOOLS` set
-/// to `tools` when given (inherited otherwise).
-fn scorecard_with_tools(
-    dir: &std::path::Path,
-    args: &[&str],
-    tools: Option<&std::path::Path>,
-) -> String {
-    let mut c = Command::new(env!("CARGO_BIN_EXE_recant-scorecard"));
-    c.args(args).current_dir(dir);
-    if let Some(t) = tools {
-        c.env("RECANT_TOOLS", t);
-    }
-    let out = c.output().expect("runs recant-scorecard");
-    assert!(
-        out.status.success(),
-        "recant-scorecard {args:?} failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stdout).expect("utf-8 output")
-}
-
-/// The JSON object text of kernel `func` (up to the next kernel).
-fn kernel_json<'a>(json: &'a str, func: &str) -> &'a str {
-    let needle = format!("\"func\":\"recant_workloads::{func}\"");
-    let pos = json
-        .find(&needle)
-        .unwrap_or_else(|| panic!("missing {func}"));
-    let rest = &json[pos + needle.len()..];
-    let end = rest.find("\"func\":").unwrap_or(rest.len());
-    &json[pos..pos + needle.len() + end]
-}
-
-/// The first `"pisa":{"steps":N` in `text`.
-fn pisa_steps(text: &str) -> u64 {
-    let key = "\"pisa\":{\"steps\":";
-    let at = text.find(key).expect("pisa steps") + key.len();
-    let digits: String = text[at..]
-        .chars()
-        .take_while(char::is_ascii_digit)
-        .collect();
-    digits.parse().expect("a step count")
-}
-
 /// `--opt` with the pinned Z3 proves the optimized pure kernels and the
 /// #705 memory kernels and shows their fewer PISA-T steps; with `--opt`
 /// and no Z3 every verdict is NOT certified and no optimized figure is shown.
 /// Markdown formatting of `Proof::Unproved` is unit-tested in
 /// `scorecard_opt_md::tests::only_proved_rows_show_optimized_counts`, so one
 /// no-Z3 end-to-end JSON subprocess suffices (CI-PRUNING.md).
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "needs Z3 (scripts/smt/setup.sh): recant-scorecard --opt proves pure and memory kernels, and shows no optimized figure without Z3"]
+#[ignore = "audit: periodic scorecard --opt Z3 verification"]
 fn with_the_solver_scorecard_opt_shows_only_proved_figures() {
+    fn scorecard_with_tools(
+        dir: &std::path::Path,
+        args: &[&str],
+        tools: Option<&std::path::Path>,
+    ) -> String {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_recant-scorecard"));
+        c.args(args).current_dir(dir);
+        if let Some(t) = tools {
+            c.env("RECANT_TOOLS", t);
+        }
+        let out = c.output().expect("runs recant-scorecard");
+        assert!(
+            out.status.success(),
+            "recant-scorecard {args:?} failed:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).expect("utf-8 output")
+    }
+
+    fn kernel_json<'a>(json: &'a str, func: &str) -> &'a str {
+        let needle = format!("\"func\":\"recant_workloads::{func}\"");
+        let pos = json
+            .find(&needle)
+            .unwrap_or_else(|| panic!("missing {func}"));
+        let rest = &json[pos + needle.len()..];
+        let end = rest.find("\"func\":").unwrap_or(rest.len());
+        &json[pos..pos + needle.len() + end]
+    }
+
+    fn pisa_steps(text: &str) -> u64 {
+        let key = "\"pisa\":{\"steps\":";
+        let at = text.find(key).expect("pisa steps") + key.len();
+        let digits: String = text[at..]
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        digits.parse().expect("a step count")
+    }
+
     let repo = root();
     let ir_path = shared_ir("scorecard-opt-tier3");
     let ir = ir_path.to_str().expect("UTF-8 IR path");
-    let empty = no_tools();
+    let empty = crate::support::no_tools();
     let (json, bare_json) = std::thread::scope(|s| {
         let bj = s.spawn(recant_meter::carry(|| {
             scorecard_with_tools(&repo, &["--opt", "--json", "--ir", ir], Some(&empty))

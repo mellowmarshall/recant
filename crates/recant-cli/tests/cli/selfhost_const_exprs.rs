@@ -56,6 +56,7 @@ fn run_parity(src: &str, mem: usize, stores: &[(&[u32], &[u32])]) {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_matches_recant_run_on_spec_const_exprs_forward_and_backward() {
     let file = root().join("spec/lang/ed2027/const_exprs.rc");
     let src = std::fs::read_to_string(&file).expect("read const_exprs.rc");
@@ -71,6 +72,7 @@ fn stage1_matches_recant_run_on_spec_const_exprs_forward_and_backward() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_accepts_const_expr_operators_aliases_generics_and_budgets() {
     let ops = r#"edition "2027"
 const A = 2
@@ -202,6 +204,7 @@ fn generic(consts: &str, arg: &str) -> String {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_folds_generic_arguments_to_the_values_recant_run_uses() {
     let args = [
         "1 + 2 * 3",
@@ -244,6 +247,7 @@ const RECORDS: &str =
     "struct Q { v: u32, w: u8 }\nstruct Point { x: u32, q: Q }\ng: [Point; 4]\nout: u32\n";
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_writes_through_a_shared_record_array_where_check_does() {
     let bodies = [
         "@p[0].x += 1",
@@ -281,6 +285,7 @@ fn stage1_refuses_writes_through_a_shared_record_array_where_check_does() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_writes_through_a_mutable_record_array_as_recant_run_does() {
     let src = format!(
         "{E}{RECORDS}fn f(p: &mut [Point; 4]) {{
@@ -304,6 +309,7 @@ fn main() {{ cant f(&mut g) }}
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_chained_comparisons_at_the_second_operator() {
     let ops = ["==", "!=", "<", "<=", ">", ">=", "<$", "<=$", ">$", ">=$"];
     let mut cases = Vec::new();
@@ -318,6 +324,7 @@ fn stage1_refuses_chained_comparisons_at_the_second_operator() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_bad_record_array_lengths_and_elements_where_check_does() {
     let mut cases: Vec<String> = [
         "pts: [@Point; 0]",
@@ -346,6 +353,7 @@ fn stage1_refuses_bad_record_array_lengths_and_elements_where_check_does() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_bad_array_aliases_where_check_does_even_when_unused() {
     let cases: Vec<String> = [
         "type T = [u32; 1 @/ 0]",
@@ -388,6 +396,7 @@ fn stage1_refuses_bad_array_aliases_where_check_does_even_when_unused() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_bad_generic_arguments_at_the_operator_check_names() {
     refuse_all(&[
         generic("", "1 @/ 0"),
@@ -410,6 +419,7 @@ fn budget(consts: &str, limit: &str) -> String {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_bad_const_expr_budgets_at_their_attribute() {
     refused_at_hash(
         &[
@@ -440,6 +450,7 @@ fn stage1_refuses_bad_const_expr_budgets_at_their_attribute() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_valid_const_forms_it_cannot_evaluate_yet() {
     let array = "const A: [u32; 2] = [7, 9]\n";
     let point_alias = "const W = 260 as u8\nstruct Point { x: u32 }\ntype T = [Point; W]\nx: T\n";

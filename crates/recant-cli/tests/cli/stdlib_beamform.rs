@@ -61,6 +61,7 @@ fn sizes() -> Vec<Size> {
 
 /// The app's size on its steering table, and on a random table with a zero
 /// row and a delay of `N - 1`.
+#[cfg(feature = "opt-in")]
 fn tier2_sizes() -> Vec<Size> {
     let mut g = Lcg(2176);
     let mut random: Vec<Vec<usize>> = (0..9)
@@ -116,6 +117,7 @@ fn random(m: usize, n: usize, seed: u64) -> Windows {
 
 /// A plane wave of noise at a quarter of full scale that reaches sensor `k`
 /// `k s` samples after sensor 0.
+#[cfg(feature = "opt-in")]
 fn plane_wave(m: usize, n: usize, s: isize, seed: u64) -> Windows {
     let mut g = Lcg(seed);
     let pad = (m - 1) * s.unsigned_abs();
@@ -262,6 +264,7 @@ fn test_run_lines(mut program: Program, cases: &[Case], at: &str) {
 
 /// `recant run` of `program` from `before` with round trips and `extra`
 /// flags ends on both engines with the store `after`.
+#[cfg(feature = "opt-in")]
 fn check_run(program: &Program, before: &[Vec<u32>], after: &[Vec<u32>], extra: &[&str], at: &str) {
     let after = format!("{:?}", program.store(after));
     let mut flags = vec!["--round-trip"];
@@ -298,10 +301,10 @@ fn stdlib_beamform_run_lines_match_recant_workloads_on_both_engines() {
     assert!(tie, "an input ties two beams at a nonzero peak");
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_stdlib_beamform_matches_recant_workloads_with_and_without_opt() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic Tier 2 workload sweep"]
+fn stdlib_beamform_matches_recant_workloads_with_and_without_opt() {
     for (k, s) in tier2_sizes().iter().enumerate() {
         reaches_the_bounds(s);
         let mut xs = inputs(s.m, s.n);

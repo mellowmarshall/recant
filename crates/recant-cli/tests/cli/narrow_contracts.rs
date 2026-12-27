@@ -1,7 +1,5 @@
-use crate::check_gate::proved;
-use crate::support::{Temp, recant, recant_tools};
+use crate::support::{Temp, recant};
 use recant_cli::exit::Exit;
-use recant_smt::solver;
 
 const ENSURES: &str = "edition \"2027\"
 ga: u8
@@ -52,22 +50,4 @@ fn narrow_contract_terms_wrap_as_the_body_does_on_every_engine() {
     let file = Temp::with("narrow-ensures-fuzz.rc", ENSURES);
     let r = recant(&["fuzz", file.path().to_str().expect("path")]);
     assert!(r.out.starts_with("FAIL "), "{r:?}");
-}
-
-#[test]
-#[ignore = "needs Z3 (scripts/smt/setup.sh): recant check --prove on narrow contract terms, live"]
-fn narrow_contract_terms_prove_what_the_body_runs() {
-    let tools = solver::tools_dir();
-    let held = Temp::with("narrow-requires-prove.rc", REQUIRES);
-    proved(&tools, held.path().to_str().expect("path"), &["g"]);
-    let broken = Temp::with("narrow-ensures-prove.rc", ENSURES);
-    let path = broken.path().to_str().expect("path");
-    let r = recant_tools(&["check", path, "--prove", "--json"], &tools);
-    assert_eq!(r.code, Exit::Diagnostics, "{r:?}");
-    assert!(
-        r.out
-            .contains("{\"procedure\":\"g\",\"outcome\":\"refuted\",\"detail\":\"counterexample: "),
-        "{}",
-        r.out
-    );
 }

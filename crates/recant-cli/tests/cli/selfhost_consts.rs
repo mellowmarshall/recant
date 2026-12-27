@@ -61,6 +61,7 @@ pub(crate) fn rust_run(path: &str, store: &str, backward: bool) -> String {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_c_matches_recant_run_on_typed_and_64_bit_consts_forward_and_backward() {
     for (src, stores) in [
         (
@@ -98,6 +99,7 @@ fn stage1_c_matches_recant_run_on_typed_and_64_bit_consts_forward_and_backward()
 const E: &str = "edition \"2027\"\n";
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_const_errors_where_the_rust_compiler_does() {
     let fns = "fn main() {\n  skip\n}\n";
     let use32 = "x: u32\ny\nfn main() {\n";
@@ -143,6 +145,7 @@ fn stage1_refuses_const_errors_where_the_rust_compiler_does() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_accepts_the_const_forms_check_accepts() {
     for src in [
         format!("{E}const K: u64 = 0x1_0000_0003 - 0x1_0000_0000\nconst true = 5\nconst T: u32 = true\nfn main() {{\n  skip\n}}\n"),
@@ -159,6 +162,7 @@ fn stage1_accepts_the_const_forms_check_accepts() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_types_for_bounds_with_typed_consts_as_check_does() {
     let cases = [
         ("u8", "0..@K * 256"),

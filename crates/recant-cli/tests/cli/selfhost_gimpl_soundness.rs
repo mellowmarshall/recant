@@ -1,4 +1,5 @@
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_generic_impl_r2_soundness_regressions() {
     let nongen_cmp = r#"edition "2027"
 struct Mix { f: bool }

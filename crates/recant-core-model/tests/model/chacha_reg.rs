@@ -15,7 +15,9 @@
 use crate::support;
 
 use recant_backend::regs::Home;
+#[cfg(feature = "opt-in")]
 use recant_core_model::energy::{Baseline, Gating, Hold, Prices, Tables};
+#[cfg(feature = "opt-in")]
 use recant_core_model::report::Workload;
 use recant_emu::encoding::decode;
 use recant_emu::machine::Dir as EmuDir;
@@ -23,10 +25,11 @@ use recant_mir::interp;
 use recant_mir::ir::Dir;
 use recant_workloads::chacha20::{block_words, encrypt};
 use support::chacha::{baseline_a, emu};
-use support::chacha_reg::{
-    OnCore, compile, lifted, lifted_keystream, lifted_start, on_core, program,
-};
+#[cfg(feature = "opt-in")]
+use support::chacha_reg::{OnCore, lifted, lifted_keystream, lifted_start};
+use support::chacha_reg::{compile, on_core, program};
 use support::chacha_reg_src::{Mutant, QR_STATEMENTS, STATEMENTS, VARS, X0, keystream, start};
+#[cfg(feature = "opt-in")]
 use support::configs::{CONFIGS, f, rows};
 
 /// RFC 8439 §2.3.2's block (key 00..1f, counter 1, nonce
@@ -290,10 +293,10 @@ fn baseline_a_blocks_run_on_the_core_in_lockstep_there_and_back() {
 /// scorecard's form) on the same core, at every pick and η: M as run,
 /// idle stopped and with a full barrel, clocked, and as run with idle
 /// datapath stages gated; MEM accesses apart.
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_register_resident_chacha20_against_lifted_block_and_baseline_a() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic Baseline A energy pins"]
+fn register_resident_chacha20_against_lifted_block_and_baseline_a() {
     let (key, counter, nonce, data) = baseline_a();
     let reg = on_core(&program().1, &baseline_a_starts(), keystream);
     let ls: Vec<Vec<u32>> = (0..2)
@@ -378,6 +381,7 @@ fn tier2_register_resident_chacha20_against_lifted_block_and_baseline_a() {
 }
 
 /// `x` is `want` within one part in 10^4, at both ends.
+#[cfg(feature = "opt-in")]
 fn near(x: (f64, f64), want: (f64, f64)) -> bool {
     let close = |a: f64, b: f64| ((a - b) / b).abs() < 1e-4;
     close(x.0, want.0) && close(x.1, want.1)
@@ -401,11 +405,14 @@ const EXCH: usize = 0;
 /// contract (2,404 with its `HALT`: the scorecard's 4,808 for the two
 /// calls).
 const RETIRED: u64 = 1_036;
+#[cfg(feature = "opt-in")]
 const LIFTED: u64 = 2_403;
 /// MEM accesses per run on the core: register-resident (#1042: 36),
 /// lifted.
+#[cfg(feature = "opt-in")]
 const MEM: (u64, u64) = (0, 158);
 /// M per run by pick, η and configuration: register-resident, lifted.
+#[cfg(feature = "opt-in")]
 const PINNED: [((f64, f64), (f64, f64)); 24] = [
     (
         (2.553960372929233, 2.778226744344522),

@@ -8,18 +8,32 @@
 #[path = "../../../recant-lift/tests/support/beachhead_12_ir.rs"]
 pub(crate) mod beachhead_12_ir;
 
+#[cfg(feature = "opt-in")]
 use crate::support::{prove, z3};
-use beachhead_12_ir::{carry_near_misses, compile_workloads, find_symbol};
+#[cfg(feature = "opt-in")]
+use beachhead_12_ir::carry_near_misses;
+use beachhead_12_ir::{compile_workloads, find_symbol};
+#[cfg(feature = "opt-in")]
 use recant_backend::{compile, compile_mem};
 use recant_lift::Lifted;
+#[cfg(feature = "opt-in")]
 use recant_mir::wf;
+#[cfg(feature = "opt-in")]
 use recant_smt::backend_cert;
+#[cfg(feature = "opt-in")]
 use recant_smt::cert::{Certificate, Outcome};
+#[cfg(feature = "opt-in")]
 use recant_smt::lift_mem;
+#[cfg(feature = "opt-in")]
 use recant_smt::lift_struct;
+#[cfg(feature = "opt-in")]
 use recant_smt::lift_two64;
-use recant_smt::llvm_ir::{self, Arg, Func, Kind};
+use recant_smt::llvm_ir::{self, Func};
+#[cfg(feature = "opt-in")]
+use recant_smt::llvm_ir::{Arg, Kind};
+#[cfg(feature = "opt-in")]
 use recant_smt::llvm_two64;
+#[cfg(feature = "opt-in")]
 use recant_smt::sim_backend;
 
 pub(crate) fn ir_rv32(debuginfo: u8) -> &'static str {
@@ -45,6 +59,7 @@ pub(crate) fn both(ir: &str, module: &str, func: &str) -> (String, Func, Lifted)
     (sym, f, l)
 }
 
+#[cfg(feature = "opt-in")]
 fn kernel_certs(ir: &str, module: &str, func: &str) -> Vec<Certificate> {
     let (_sym, f, l) = both(ir, module, func);
     let name = format!("{module}::{func}");
@@ -71,6 +86,7 @@ fn kernel_certs(ir: &str, module: &str, func: &str) -> Vec<Certificate> {
     }
 }
 
+#[cfg(feature = "opt-in")]
 const KERNELS: &[(&str, &str)] = &[
     ("poly1305", "carry"),
     ("wavelet", "haar_step_int"),
@@ -80,11 +96,13 @@ const KERNELS: &[(&str, &str)] = &[
     ("sha256", "round"),
 ];
 
-/// Fast Tier 1 check: `poly1305::carry` reads cleanly in both readers, emits
+/// Opt-in check: `poly1305::carry` reads cleanly in both readers, emits
 /// the new `lshr` and `and` two-word rule lemmas, and refuses all 4 single-line
 /// `poly1305::carry` near-misses by name.
+#[cfg(feature = "opt-in")]
 #[test]
-fn beachhead_12_two64_lemmas_and_near_misses() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_beachhead_12_two64_lemmas_and_near_misses() {
     let ir = ir_rv32(0);
 
     // Confirm the two new two-word group lemmas (`lshr` and `and`) appear on `poly1305::carry`.
@@ -120,28 +138,12 @@ fn beachhead_12_two64_lemmas_and_near_misses() {
     }
 }
 
-/// Budgeted Tier 2 check: all 6 new beachhead kernels read cleanly in both
-/// readers and build deterministic end-to-end certificates.
-#[test]
-#[ignore = "tier2"]
-fn tier2_beachhead_12_builds_all_certificates() {
-    let _budget = recant_meter_budgets::budget!();
-    let ir = ir_rv32(0);
-    for &(m, k) in KERNELS {
-        let a = kernel_certs(ir, m, k);
-        let b = kernel_certs(ir, m, k);
-        assert_eq!(a.len(), b.len());
-        for (x, y) in a.iter().zip(&b) {
-            assert_eq!(x.query, y.query, "{m}::{k} {:?} {}", x.claim, x.name);
-        }
-    }
-}
-
 /// End-to-end Z3 proofs for all 6 new beachhead kernels, plus Z3 refutation
 /// of corrupted `lshr` and `and` two-word group decompositions.
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn beachhead_12_certificates_prove_with_z3() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_beachhead_12_certificates_prove_with_z3() {
     let s = z3();
     let ir = ir_rv32(0);
     for &(m, k) in KERNELS {

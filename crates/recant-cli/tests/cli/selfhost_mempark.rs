@@ -63,6 +63,7 @@ pub(crate) fn file_runs_match(f: &Path, src: &str) -> usize {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_memory_park_and_in_end_errors_where_check_does() {
     refuse_all(&[
         m("a <=> m[@a]"),
@@ -110,6 +111,7 @@ fn stage1_refuses_memory_park_and_in_end_errors_where_check_does() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_compiles_memory_park_and_in_end_and_matches_runs_forward_and_backward() {
     let programs = [
         m("a <=> m[b];\n  c ^= m[b + 1];\n  d += a * c;\n  c ^= m[b + 1];\n  a <=> m[b]"),

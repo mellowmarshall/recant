@@ -95,66 +95,35 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
     (
         1,
         &[
-            (Emu, 3_600_000),
+            (Emu, 1_500_000),
             (Interp, 240_000),
-            (Query, 69_000_000),
-            (Parse, 8_700),
-            (Compile, 5_500_000),
-            (Lift, 40_000),
+            (Query, 36_000_000),
+            (Parse, 5_800),
+            (Compile, 2_900_000),
+            (Lift, 35_000),
             (Sweep, 32_000),
             (LiftIr, 860_000),
-            (SmtIr, 380_000),
+            (SmtIr, 300_000),
         ],
     ),
     (
         2,
         &[
-            // #732 raised Emu, Parse, Compile, Lift, Core and LiftIr by its
-            // register-resident ChaCha20 comparison's budget alone, and
-            // #1056 by its research-only ARX-256 comparison's budget alone
-            // #1025 S3 raised Emu, Interp, Lift, LiftIr and SmtIr by its
-            // new and raised budgets alone (whole `aes128::encrypt_block`);
-            // #1179 raised Emu, Interp, Lift, LiftIr and SmtIr by its
-            // new budgets alone (whole `aes128::decrypt_block`)
-            (Emu, 6_089_681_588),
-            // #53 raised Interp by its differential η report's budget
-            // alone (2_800_000)
-            // #25 raised Emu, Interp, Query, Egraph, Compile, Lift, Core and
-            // LiftIr by its lifted `--opt` energy test's budget alone
-            // #2000 raised Parse, Compile and Core by its example-run sweep's
-            // raise alone (scoped/sha2.rc and scoped/aes.rc), and #2020 Core
-            // (scoped/recursive_params.rc and scoped/recursive_fns.rc)
-            // #2005 raised Compile by that sweep's raise alone (the aes.rc
-            // block run lines)
-            // #2009 raised Emu, Interp, Query, Egraph, Parse, Compile and Child
-            // by its `std/fft.rc` sweep's budget alone
-            // #2022 raised Emu, Parse, Compile and Core by the raises of its
-            // example-run sweep (scoped/ekf_q16.rc), its native C sweep
-            // (Parse) and its AUV tick (one EKF step on the core) alone
-            // #2046 and #2056 raised Emu, Interp, Parse, Compile and Child
-            // by its `spec/apps/grid_phasor.rc` frames' budget alone
-            // #2055 raised Parse, Compile and Core by the raises of its
-            // example-run sweep and its native C sweep (Parse) alone
-            // (scoped/poly1305.rc and scoped/aead.rc), and Emu, Interp,
-            // Egraph, Parse, Compile and Child by its `std/poly1305.rc` and
-            // `std/aead.rc` test's budget alone
-            (Interp, 984_870_210),
-            (Query, 3_020_800_000),
-            (Egraph, 19_114_800),
-            (Parse, 161_644_851),
-            (Compile, 5_954_806_634),
-            (Lift, 800_100),
-            (Deflate, 1_400_000),
-            (Extern, 2_200_000),
-            (Core, 93_605_971),
-            (Route, 110_000_000),
-            (Sweep, 27_000_000),
-            (LiftIr, 1_125_500_000),
-            (SmtIr, 730_000_000),
+            (Emu, 510_000_000),
+            (Interp, 85_000_000),
+            (Query, 890_000_000),
+            (Egraph, 3_900_000),
+            (Parse, 27_000_000),
+            (Compile, 77_000_000),
+            (Lift, 530_000),
+            (Deflate, 380),
+            (Core, 65_000_000),
+            (Route, 31_000_000),
+            (Sweep, 2_000),
+            (LiftIr, 390_000_000),
+            (SmtIr, 420_000_000),
             (Bank, 1_200_000),
-            (Deck, 150_000_000),
-            (DeckScan, 45_000_000),
-            (Child, 1_590),
+            (Child, 420),
         ],
     ),
 ];

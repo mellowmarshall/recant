@@ -9,6 +9,7 @@ const H: &str = "edition \"2027\"\nconst T = 2\nconst B: u8 = 3\nconst W: u64 = 
 const ADD: &str = "fn add<const N: u32>(o: &mut u32) {\n  o += N\n}\n";
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_c_matches_recant_run_on_const_generic_fn_instances_forward_and_backward() {
     let file = root().join("spec/lang/ed2027/const_generic_fns.rc");
     let part = emitted(&file).expect("stage 1 accepts the program");
@@ -31,6 +32,7 @@ fn stage1_c_matches_recant_run_on_const_generic_fn_instances_forward_and_backwar
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_const_generic_errors_where_the_rust_compiler_does() {
     let m = |body: &str| format!("fn main() {{\n{body}\n}}\n");
     let cases = [
@@ -140,6 +142,7 @@ fn stage1_refuses_const_generic_errors_where_the_rust_compiler_does() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_valid_const_generic_forms_it_cannot_specialize_yet() {
     let m = |body: &str| format!("fn main() {{\n{body}\n}}\n");
     for src in [

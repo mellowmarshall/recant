@@ -46,6 +46,7 @@ fn main() {
 ";
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_c_matches_recant_run_on_record_consts_and_run_time_table_reads_forward_and_backward() {
     let file = Temp::with("crec.rc", PROGRAM);
     let part = emitted(file.path()).expect("stage 1 accepts the program");
@@ -65,6 +66,7 @@ fn stage1_c_matches_recant_run_on_record_consts_and_run_time_table_reads_forward
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_record_const_and_table_read_errors_where_the_rust_compiler_does() {
     let m = |body: &str| format!("{V}fn main() {{\n{body}\n}}\n");
     let main = m("  out += 1");
@@ -146,6 +148,7 @@ fn stage1_refuses_record_const_and_table_read_errors_where_the_rust_compiler_doe
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_accepts_the_record_const_and_table_read_forms_check_accepts() {
     let m = |body: &str| format!("{V}fn main() {{\n{body}\n}}\n");
     let l = "const L: Line = Line { a: O, b: Point { x: 3, y: 4 } }\n";
@@ -213,6 +216,7 @@ fn stage1_accepts_the_record_const_and_table_read_forms_check_accepts() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_table_loops_that_rust_unrolls_with_their_own_slots() {
     let ok_src =
         format!("{E}{T}out: u32\nfn main() {{\n  for k in 0..4 {{\n    out ^= A[k]\n  }}\n}}\n");

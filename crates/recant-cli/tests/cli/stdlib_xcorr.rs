@@ -31,11 +31,13 @@ const FFT_RUN_LINES: [(usize, usize, &[u32]); 2] = [(5, 4, &[0, 9, 40]), (4, 9, 
 /// `(NX, NY, shifts)` of the FFT form in Tier 2: the reference size of
 /// `recant-baseline` with its shift 0 and a typical one, and FFT length 16
 /// with every branch of the rounding (`S = 0`, `1`, `2..=31`, `32`, `>= 33`).
+#[cfg(feature = "opt-in")]
 const FFT_TIER2: [(usize, usize, &[u32]); 2] = [(32, 16, &[0, 15]), (5, 9, &[0, 1, 9, 32, 47])];
 
 /// `(NX, NY, shifts)` of the FFT form with `--opt`: one shift at FFT length
 /// 8. `FFT_TIER2` with `--opt` is about 3.5 billion units of compile work,
 /// twice the whole Tier 2 limit.
+#[cfg(feature = "opt-in")]
 const FFT_OPT: (usize, usize, &[u32]) = (5, 4, &[9]);
 
 /// The three ways a program computes the correlation and its peak lag.
@@ -217,6 +219,7 @@ fn test_run_lines(mut program: Program, cases: &[Case], at: &str) {
 
 /// `recant run` of `program` from `before` with round trips and `extra`
 /// flags ends on both engines with the store `after`.
+#[cfg(feature = "opt-in")]
 fn check_run(program: &Program, before: &[Vec<u32>], after: &[Vec<u32>], extra: &[&str], at: &str) {
     let after = format!("{:?}", program.store(after));
     let mut flags = vec!["--round-trip"];
@@ -343,10 +346,10 @@ fn stdlib_xcorr_via_fft_run_lines_match_recant_workloads_on_both_engines() {
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_stdlib_xcorr_via_fft_matches_recant_workloads_with_and_without_opt() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic Tier 2 workload sweep"]
+fn stdlib_xcorr_via_fft_matches_recant_workloads_with_and_without_opt() {
     for (nx, ny, shifts) in FFT_TIER2 {
         let mut pairs = inputs(nx, ny);
         pairs.extend((0..2).map(|s| random(nx, ny, 2132 + s)));
@@ -371,10 +374,10 @@ fn tier2_stdlib_xcorr_via_fft_matches_recant_workloads_with_and_without_opt() {
     check_run(&program, &before, &after, &[], "(128, 128), FFT length 256");
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_stdlib_xcorr_matches_recant_workloads_with_and_without_opt() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic Tier 2 workload sweep"]
+fn stdlib_xcorr_matches_recant_workloads_with_and_without_opt() {
     for (nx, ny) in SIZES {
         let mut pairs = inputs(nx, ny);
         pairs.extend((0..4).map(|s| random(nx, ny, 2128 + s)));

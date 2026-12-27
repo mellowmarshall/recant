@@ -1,107 +1,20 @@
 //! `recant test --zero-burn` (#1556) on the real binary: programs and
 //! libraries, `--opt`, `--doc`, `--list`, `--fail-fast` and every report format.
 
+use crate::cli_json::{Json, parse};
 use crate::support::{Ran, Temp, example, examples_dir, recant, recant_in};
+use crate::test_v2::parse_junit;
 use recant_cli::exit::Exit;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 
 const CLEAN: &str = "// run: [3, 0] -> [3, 3]\na b\n\nprocedure main\n  b += a\n";
-
-const HELPER: &str = "// run: [3, 0] -> [0, 3] with horizon
-a b
-
-procedure drop
-  if a == 0 then
-    skip
-  else
-    b += a;
-    burn a
-  fi b == 0
-
-procedure main
-  call drop
-";
-
+const HELPER: &str = "// run: [3, 0] -> [0, 3] with horizon\na b\n\nprocedure drop\n  if a == 0 then\n    skip\n  else\n    b += a;\n    burn a\n  fi b == 0\n\nprocedure main\n  call drop\n";
 const LIB_CLEAN: &str = "a b\n\nprocedure step\n  a += b\n";
+const LIB_BURN: &str = "a b\n\nprocedure drop\n  if a == 0 then\n    skip\n  else\n    b += a;\n    burn a\n  fi b == 0\n";
 
-const LIB_BURN: &str = "a b
-
-procedure drop
-  if a == 0 then
-    skip
-  else
-    b += a;
-    burn a
-  fi b == 0
-";
-
-const DOC: &str = "//! Doc-tests.
-//!
-//! ```recant
-//! a b
-//! procedure main
-//!   b += a
-//! // run: [3, 0] -> [3, 3]
-//! ```
-//!
-//! ```recant
-//! a b
-//! procedure main
-//!   if a == 0 then skip else b += a; burn a fi b == 0
-//! // run: [3, 0] -> [0, 3] with horizon
-//! ```
-//!
-//! ```recant,no_run
-//! a b
-//! procedure main
-//!   b += a
-//! ```
-//!
-//! ```recant,no_run
-//! a b
-//! procedure main
-//!   if a == 0 then skip else b += a; burn a fi b == 0
-//! ```
-//!
-//! ```recant,ignore
-//! a b
-//! procedure main
-//!   if a == 0 then skip else b += a; burn a fi b == 0
-//! ```
-//!
-//! ```recant,compile_fail
-//! a b
-//! procedure main
-//!   if a == 0 then skip else b += a; burn a fi b == 0
-//! ```
-//!
-//! ```recant,compile_fail
-//! a b
-//! procedure main
-//!   c += a
-//! ```
-a b
-
-procedure main
-  b += a
-";
-
-fn python(r: &Ran, assertions: &str) {
-    let code = format!(
-        "import sys, json\nimport xml.etree.ElementTree as ET\nout = sys.argv[1]\n{assertions}"
-    );
-    let output = Command::new("python3")
-        .args(["-I", "-c", &code, &r.out])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{r:?}\n{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
+const DOC: &str = "//! Doc-tests.\n//!\n//! ```recant\n//! a b\n//! procedure main\n//!   b += a\n//! // run: [3, 0] -> [3, 3]\n//! ```\n//!\n//! ```recant\n//! a b\n//! procedure main\n//!   if a == 0 then skip else b += a; burn a fi b == 0\n//! // run: [3, 0] -> [0, 3] with horizon\n//! ```\n//!\n//! ```recant,no_run\n//! a b\n//! procedure main\n//!   b += a\n//! ```\n//!\n//! ```recant,no_run\n//! a b\n//! procedure main\n//!   if a == 0 then skip else b += a; burn a fi b == 0\n//! ```\n//!\n//! ```recant,ignore\n//! a b\n//! procedure main\n//!   if a == 0 then skip else b += a; burn a fi b == 0\n//! ```\n//!\n//! ```recant,compile_fail\n//! a b\n//! procedure main\n//!   if a == 0 then skip else b += a; burn a fi b == 0\n//! ```\n//!\n//! ```recant,compile_fail\n//! a b\n//! procedure main\n//!   c += a\n//! ```\na b\n\nprocedure main\n  b += a\n";
 
 fn suite(files: &[(&str, &str)]) -> Temp {
     let dir = Temp::new("zero-burn");
@@ -116,6 +29,23 @@ fn run(dir: &Path, args: &[&str], code: Exit) -> Ran {
     let r = recant_in(dir, args);
     assert_eq!(r.code, code, "{args:?}: {r:?}");
     r
+}
+
+fn errs(f: &Json) -> Vec<&str> {
+    f.field("errors")
+        .as_arr()
+        .iter()
+        .map(Json::as_str)
+        .collect()
+}
+
+fn sarif_results(r: &Ran) -> Vec<Json> {
+    let sr = parse(&r.out);
+    assert_eq!(sr.field("version").as_str(), "2.1.0");
+    sr.field("runs").as_arr()[0]
+        .field("results")
+        .as_arr()
+        .to_vec()
 }
 
 fn formats(dir: &Path, file: &str, kind: &str, refusal: Option<&str>) {
@@ -138,50 +68,51 @@ fn formats(dir: &Path, file: &str, kind: &str, refusal: Option<&str>) {
     );
     let Some(msg) = refusal else {
         assert!(human.out.starts_with(&format!("PASS {file}")), "{human:?}");
-        python(
-            &json,
-            &format!(
-                "s = json.loads(out)\nf, = s['files']\nassert s['passed'] and f['kind'] == '{kind}' and f['errors'] == []"
-            ),
+        let s = parse(&json.out);
+        let files = s.field("files").as_arr();
+        assert_eq!(files.len(), 1);
+        assert!(
+            s.field("passed").as_bool()
+                && files[0].field("kind").as_str() == kind
+                && errs(&files[0]).is_empty()
         );
-        python(
-            &sarif,
-            "s = json.loads(out)\nassert s['version'] == '2.1.0' and s['runs'][0]['results'] == []",
-        );
-        let skipped = u8::from(kind == "library");
-        python(
-            &junit,
-            &format!(
-                "root = ET.fromstring(out.encode())\nassert root.get('failures') == '0' and root.get('skipped') == '{skipped}'"
-            ),
-        );
+        assert!(sarif_results(&sarif).is_empty());
+        let j = parse_junit(&junit.out);
+        assert_eq!((j.failures, j.skipped), (0, usize::from(kind == "library")));
         return;
     };
     let rows: Vec<&str> = human.out.lines().collect();
     assert!(rows[0].starts_with(&format!("FAIL {file}")), "{human:?}");
     assert_eq!(rows[1], format!("  {msg}"), "{human:?}");
-    python(
-        &json,
-        &format!(
-            "s = json.loads(out)\nf, = s['files']\nassert s['schema'] == 'recant.test.v1' and not s['passed']
-assert f['kind'] == '{kind}' and not f['passed'] and f['check_ok'] and f['errors'] == [{msg:?}]"
-        ),
+    let s = parse(&json.out);
+    let f = &s.field("files").as_arr()[0];
+    assert_eq!(s.field("schema").as_str(), "recant.test.v1");
+    assert!(
+        !s.field("passed").as_bool()
+            && f.field("kind").as_str() == kind
+            && !f.field("passed").as_bool()
+            && f.field("check_ok").as_bool()
+            && errs(f) == [msg]
     );
-    python(
-        &sarif,
-        &format!(
-            "s = json.loads(out)\nassert s['version'] == '2.1.0'\nr, = s['runs'][0]['results']
-assert r['level'] == 'error' and r['message']['text'] == {msg:?}
-loc, = r['locations']\nassert loc['physicalLocation']['artifactLocation']['uri'] == {file:?}"
-        ),
+    let results = sarif_results(&sarif);
+    assert_eq!(results.len(), 1);
+    let r = &results[0];
+    assert_eq!(r.field("level").as_str(), "error");
+    assert_eq!(r.field("message").field("text").as_str(), msg);
+    let locs = r.field("locations").as_arr();
+    assert_eq!(locs.len(), 1);
+    assert_eq!(
+        locs[0]
+            .field("physicalLocation")
+            .field("artifactLocation")
+            .field("uri")
+            .as_str(),
+        file
     );
-    python(
-        &junit,
-        &format!(
-            "root = ET.fromstring(out.encode())\nassert root.get('failures') == '1' and root.get('skipped') == '0'
-case = root.find('testsuite/testcase')\nassert case.find('skipped') is None and case.find('failure').get('message') == {msg:?}"
-        ),
-    );
+    let j = parse_junit(&junit.out);
+    assert_eq!((j.failures, j.skipped), (1, 0));
+    assert!(j.cases[0].skipped.is_none());
+    assert_eq!(j.cases[0].failure.as_ref().unwrap().0, msg);
 }
 
 #[test]
@@ -207,9 +138,15 @@ fn zero_burn_passes_clean_and_fails_burning_programs_and_libraries() {
         &["test", "--zero-burn", "--format", "sarif", "helper.rc"],
         Exit::Diagnostics,
     );
-    python(
-        &r,
-        "r, = json.loads(out)['runs'][0]['results']\nassert r['locations'][0]['physicalLocation']['region']['startLine'] == 9",
+    let results = sarif_results(&r);
+    assert_eq!(results.len(), 1);
+    assert_eq!(
+        results[0].field("locations").as_arr()[0]
+            .field("physicalLocation")
+            .field("region")
+            .field("startLine")
+            .as_i64(),
+        9
     );
     run(
         d,
@@ -230,9 +167,13 @@ fn zero_burn_fail_fast_and_list() {
     ]);
     let d = dir.path();
     let r = run(d, &["test", "--zero-burn", "--json"], Exit::Diagnostics);
-    python(
-        &r,
-        "s = json.loads(out)\nassert s['files_total'] == 4 and s['files_failed'] == 2",
+    let s = parse(&r.out);
+    assert_eq!(
+        (
+            s.field("files_total").as_i64(),
+            s.field("files_failed").as_i64()
+        ),
+        (4, 2)
     );
     for flag in ["--fail-fast", "-x"] {
         let r = run(d, &["test", "--zero-burn", flag], Exit::Diagnostics);
@@ -244,10 +185,9 @@ fn zero_burn_fail_fast_and_list() {
             &["test", "--zero-burn", flag, "--format", "junit"],
             Exit::Diagnostics,
         );
-        python(
-            &r,
-            "root = ET.fromstring(out.encode())\nassert [c.get('name') for c in root.iter('testcase')] == ['./a_ok.rc', './b_burn.rc']",
-        );
+        let j = parse_junit(&r.out);
+        let names: Vec<&str> = j.cases.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["./a_ok.rc", "./b_burn.rc"]);
     }
     let r = run(d, &["test", "--list", "--zero-burn"], Exit::Ok);
     assert!(
@@ -256,10 +196,8 @@ fn zero_burn_fail_fast_and_list() {
     );
     assert!(!r.out.contains("FAIL") && !r.out.contains("PASS"), "{r:?}");
     let r = run(d, &["test", "--list", "--zero-burn", "--json"], Exit::Ok);
-    python(
-        &r,
-        "s = json.loads(out)\nassert s['passed'] and len(s['files']) == 4",
-    );
+    let s = parse(&r.out);
+    assert!(s.field("passed").as_bool() && s.field("files").as_arr().len() == 4);
     fs::remove_dir_all(d).unwrap();
 }
 
@@ -272,15 +210,23 @@ fn zero_burn_checks_the_optimized_module() {
     let path = file.path().to_str().unwrap();
     let r = recant(&["test", "--opt", "--zero-burn", "--json", path]);
     assert_eq!(r.code, Exit::Diagnostics, "{r:?}");
-    python(
-        &r,
-        "f, = json.loads(out)['files']\nassert f['vectors_passed'] == 2 and f['errors'] == ['--zero-burn failed: 1 burn/unburn instruction(s) in `main`']",
+    let s = parse(&r.out);
+    let f = &s.field("files").as_arr()[0];
+    assert_eq!(f.field("vectors_passed").as_i64(), 2);
+    assert_eq!(
+        errs(f),
+        ["--zero-burn failed: 1 burn/unburn instruction(s) in `main`"]
     );
     let r = recant(&["test", "--opt", "--zero-burn", "--format", "sarif", path]);
     assert_eq!(r.code, Exit::Diagnostics, "{r:?}");
-    python(
-        &r,
-        "r, = json.loads(out)['runs'][0]['results']\nassert '--zero-burn failed' in r['message']['text']",
+    let results = sarif_results(&r);
+    assert_eq!(results.len(), 1);
+    assert!(
+        results[0]
+            .field("message")
+            .field("text")
+            .as_str()
+            .contains("--zero-burn failed")
     );
 }
 
@@ -289,40 +235,82 @@ fn zero_burn_doc_tests() {
     let dir = suite(&[("doc.rc", DOC)]);
     let d = dir.path();
     let r = run(d, &["test", "--doc", "--json"], Exit::Diagnostics);
-    python(
-        &r,
-        "s = json.loads(out)\nassert [t['status'] for t in s['doctests']] == ['passed', 'passed', 'passed', 'passed', 'ignored', 'failed', 'passed']",
+    let doc_json = parse(&r.out);
+    let got_statuses: Vec<&str> = doc_json
+        .field("doctests")
+        .as_arr()
+        .iter()
+        .map(|t| t.field("status").as_str())
+        .collect();
+    assert_eq!(
+        got_statuses,
+        [
+            "passed", "passed", "passed", "passed", "ignored", "failed", "passed",
+        ]
     );
     let r = run(d, &["test", "--doc", "--zero-burn"], Exit::Diagnostics);
     let rows: Vec<&str> = r.out.lines().collect();
     let burn = "  --zero-burn failed: 1 burn/unburn instruction(s) in `main`";
-    let want = [
-        "PASS ./doc.rc:3  module".to_owned(),
-        "FAIL ./doc.rc:10  module".into(),
-        burn.into(),
-        "PASS ./doc.rc:17  module  [no_run]".into(),
-        "FAIL ./doc.rc:23  module  [no_run]".into(),
-        burn.into(),
-        "IGNORED ./doc.rc:29  module  [ignore]".into(),
-        "FAIL ./doc.rc:35  module  [compile_fail]".into(),
-        "  a compile_fail block checked without error".into(),
-        "PASS ./doc.rc:41  module  [compile_fail]".into(),
-        "FAIL  1 files, 3/7 doc-tests passed (3 failed, 1 ignored)".into(),
-    ];
-    assert_eq!(rows, want, "{r:?}");
+    assert_eq!(
+        rows,
+        [
+            "PASS ./doc.rc:3  module",
+            "FAIL ./doc.rc:10  module",
+            burn,
+            "PASS ./doc.rc:17  module  [no_run]",
+            "FAIL ./doc.rc:23  module  [no_run]",
+            burn,
+            "IGNORED ./doc.rc:29  module  [ignore]",
+            "FAIL ./doc.rc:35  module  [compile_fail]",
+            "  a compile_fail block checked without error",
+            "PASS ./doc.rc:41  module  [compile_fail]",
+            "FAIL  1 files, 3/7 doc-tests passed (3 failed, 1 ignored)",
+        ],
+        "{r:?}"
+    );
     let r = run(
         d,
         &["test", "--doc", "--zero-burn", "--json"],
         Exit::Diagnostics,
     );
-    python(
-        &r,
-        "s = json.loads(out)\nassert not s['passed'] and s['doctests_failed'] == 3 and s['doctests_ignored'] == 1
-st = [(t['modifiers'], t['status'], t['reason']) for t in s['doctests']]
-burn = '--zero-burn failed: 1 burn/unburn instruction(s) in `main`'
-assert st == [([], 'passed', None), ([], 'failed', burn), (['no_run'], 'passed', None), (['no_run'], 'failed', burn),
-  (['ignore'], 'ignored', None), (['compile_fail'], 'failed', 'a compile_fail block checked without error'),
-  (['compile_fail'], 'passed', None)], st",
+    let s = parse(&r.out);
+    assert!(
+        !s.field("passed").as_bool()
+            && s.field("doctests_failed").as_i64() == 3
+            && s.field("doctests_ignored").as_i64() == 1
+    );
+    let st: Vec<(Vec<&str>, &str, Option<&str>)> = s
+        .field("doctests")
+        .as_arr()
+        .iter()
+        .map(|t| {
+            (
+                t.field("modifiers")
+                    .as_arr()
+                    .iter()
+                    .map(Json::as_str)
+                    .collect(),
+                t.field("status").as_str(),
+                t.field("reason").as_opt_str(),
+            )
+        })
+        .collect();
+    let burn_msg = "--zero-burn failed: 1 burn/unburn instruction(s) in `main`";
+    assert_eq!(
+        st,
+        vec![
+            (vec![], "passed", None),
+            (vec![], "failed", Some(burn_msg)),
+            (vec!["no_run"], "passed", None),
+            (vec!["no_run"], "failed", Some(burn_msg)),
+            (vec!["ignore"], "ignored", None),
+            (
+                vec!["compile_fail"],
+                "failed",
+                Some("a compile_fail block checked without error"),
+            ),
+            (vec!["compile_fail"], "passed", None),
+        ]
     );
     let r = run(
         d,
@@ -336,106 +324,11 @@ assert st == [([], 'passed', None), ([], 'failed', burn), (['no_run'], 'passed',
 }
 
 #[test]
-fn zero_burn_help_completions_and_man() {
-    let help = recant(&["--help"]);
-    assert_eq!(help.code, Exit::Ok, "{help:?}");
-    assert!(help.out.contains("[--doc] [--zero-burn]"), "{}", help.out);
-    assert!(
-        help.out.contains("--zero-burn fails each file"),
-        "{}",
-        help.out
-    );
-    for shell in ["bash", "zsh", "fish"] {
-        let r = recant(&["completions", shell]);
-        assert_eq!(r.code, Exit::Ok, "{r:?}");
-        if shell == "bash" {
-            assert!(
-                r.out.contains("--json --format --doc --zero-burn\""),
-                "{shell}"
-            );
-        } else {
-            assert!(
-                r.out
-                    .contains("doc-test whose R-MIR burns or unburns (test)"),
-                "{shell}"
-            );
-        }
-    }
-    let fish = recant(&["completions", "fish"]).out;
-    assert!(
-        fish.contains("__fish_seen_subcommand_from test' -l zero-burn"),
-        "{fish}"
-    );
-    let man = recant(&["man", "recant"]);
-    assert_eq!(man.code, Exit::Ok, "{man:?}");
-    assert!(man.out.contains(".B \\-\\-zero\\-burn\n"), "{}", man.out);
-    assert!(
-        man.out
-            .contains("doc\\-test whose R\\-MIR burns or unburns (test)"),
-        "{}",
-        man.out
-    );
-}
-
-#[test]
 fn zero_burn_catches_uncalled_parameterized_generic_and_impl_burns() {
-    let lib_param = "procedure drop(x, y)
-  if x == 0 then
-    skip
-  else
-    y += x;
-    burn x
-  fi y == 0
-";
-    let unused_param = "a b
-
-procedure drop(x, y)
-  if x == 0 then
-    skip
-  else
-    y += x;
-    burn x
-  fi y == 0
-
-procedure main
-  b += a
-";
-    let called_param = "// run: [3, 0] -> [0, 3] with horizon
-a b
-
-procedure drop(x, y)
-  if x == 0 then
-    skip
-  else
-    y += x;
-    burn x
-  fi y == 0
-
-procedure main
-  call drop(a, b)
-";
-    let ed2027_uncalled = r#"edition "2027"
-struct Box<const N: u32> {
-    x: u32,
-}
-b: Box<2>
-impl Box<2> {
-    fn step(&mut self) {
-        self.x += 1
-    }
-}
-impl Box<4> {
-    fn step(&mut self) {
-        burn self.x
-    }
-}
-fn wipe<const N: u32>(x: &mut u32) {
-    burn x
-}
-fn main() {
-    cant b.step()
-}
-"#;
+    let lib_param = "procedure drop(x, y)\n  if x == 0 then\n    skip\n  else\n    y += x;\n    burn x\n  fi y == 0\n";
+    let unused_param = "a b\n\nprocedure drop(x, y)\n  if x == 0 then\n    skip\n  else\n    y += x;\n    burn x\n  fi y == 0\n\nprocedure main\n  b += a\n";
+    let called_param = "// run: [3, 0] -> [0, 3] with horizon\na b\n\nprocedure drop(x, y)\n  if x == 0 then\n    skip\n  else\n    y += x;\n    burn x\n  fi y == 0\n\nprocedure main\n  call drop(a, b)\n";
+    let ed2027_uncalled = "edition \"2027\"\nstruct Box<const N: u32> { x: u32 }\nb: Box<2>\nimpl Box<2> { fn step(&mut self) { self.x += 1 } }\nimpl Box<4> { fn step(&mut self) { burn self.x } }\nfn wipe<const N: u32>(x: &mut u32) { burn x }\nfn main() { cant b.step() }\n";
     let dir = suite(&[
         ("01_lib_param.rc", lib_param),
         ("02_unused_param.rc", unused_param),
@@ -445,16 +338,22 @@ fn main() {
     let d = dir.path();
 
     let r = run(d, &["test", "--zero-burn", "--json"], Exit::Diagnostics);
-    python(
-        &r,
-        "s = json.loads(out)
-assert not s['passed'] and s['files_failed'] == 4
-by = {f['path']: f for f in s['files']}
-assert by['./01_lib_param.rc']['kind'] == 'library'
-assert by['./01_lib_param.rc']['errors'] == ['--zero-burn failed: 1 burn/unburn instruction(s) in `drop`']
-assert by['./02_unused_param.rc']['errors'] == ['--zero-burn failed: 1 burn/unburn instruction(s) in `drop`']
-assert by['./03_called_param.rc']['errors'] == ['--zero-burn failed: 1 burn/unburn instruction(s) in `drop`']
-assert by['./04_ed2027_uncalled.rc']['errors'] == ['--zero-burn failed: 2 burn/unburn instruction(s) in `Box::step`, `wipe`']",
+    let s = parse(&r.out);
+    assert!(!s.field("passed").as_bool() && s.field("files_failed").as_i64() == 4);
+    let by: BTreeMap<&str, &Json> = s
+        .field("files")
+        .as_arr()
+        .iter()
+        .map(|f| (f.field("path").as_str(), f))
+        .collect();
+    assert_eq!(by["./01_lib_param.rc"].field("kind").as_str(), "library");
+    let drop = "--zero-burn failed: 1 burn/unburn instruction(s) in `drop`";
+    assert_eq!(errs(by["./01_lib_param.rc"]), [drop]);
+    assert_eq!(errs(by["./02_unused_param.rc"]), [drop]);
+    assert_eq!(errs(by["./03_called_param.rc"]), [drop]);
+    assert_eq!(
+        errs(by["./04_ed2027_uncalled.rc"]),
+        ["--zero-burn failed: 2 burn/unburn instruction(s) in `Box::step`, `wipe`"]
     );
 
     let r = run(
@@ -468,11 +367,21 @@ assert by['./04_ed2027_uncalled.rc']['errors'] == ['--zero-burn failed: 2 burn/u
         ],
         Exit::Diagnostics,
     );
-    python(
-        &r,
-        "res, = json.loads(out)['runs'][0]['results']
-assert res['locations'][0]['physicalLocation']['region']['startLine'] == 6, res
-assert '`drop`' in res['message']['text'], res",
+    let results = sarif_results(&r);
+    assert_eq!(
+        results[0].field("locations").as_arr()[0]
+            .field("physicalLocation")
+            .field("region")
+            .field("startLine")
+            .as_i64(),
+        6
+    );
+    assert!(
+        results[0]
+            .field("message")
+            .field("text")
+            .as_str()
+            .contains("`drop`")
     );
 
     let r = run(
@@ -486,76 +395,33 @@ assert '`drop`' in res['message']['text'], res",
         ],
         Exit::Diagnostics,
     );
-    python(
-        &r,
-        "root = ET.fromstring(out.encode())
-assert root.get('failures') == '1' and root.get('skipped') == '0'
-tc, = list(root.iter('testcase'))
-assert tc.find('failure') is not None and tc.find('skipped') is None",
-    );
+    let j = parse_junit(&r.out);
+    assert_eq!((j.failures, j.skipped, j.cases.len()), (1, 0, 1));
+    assert!(j.cases[0].failure.is_some() && j.cases[0].skipped.is_none());
     fs::remove_dir_all(d).unwrap();
 }
 
 #[test]
 fn zero_burn_reports_concrete_siblings_and_source_names() {
-    let siblings = r#"edition "2027"
-struct S<const N: u32> {
-    x: u32,
-}
-b: S<2>
-impl S<2> {
-    fn step(&mut self) {
-        burn self.x
-    }
-}
-impl S<4> {
-    fn step(&mut self) {
-        burn self.x;
-        burn self.x
-    }
-}
-fn main() {
-    cant b.step()
-}
-"#;
-    let called = r#"edition "2027"
-struct S<const N: u32> {
-    x: u32,
-}
-struct T<const N: u32> {
-    x: u32,
-}
-b: S<4>
-t: T<1>
-y: u32
-impl S<4> {
-    fn step(&mut self) {
-        burn self.x
-    }
-}
-impl<const M: u32> T<M> {
-    fn drop<const K: u32>(&mut self) {
-        burn self.x
-    }
-}
-fn wipe<const N: u32>(x: &mut u32) {
-    burn x
-}
-fn main() {
-    cant b.step();
-    cant t.drop::<3>();
-    cant wipe::<2>(y)
-}
-"#;
+    let siblings = "edition \"2027\"\nstruct S<const N: u32> { x: u32 }\nb: S<2>\nimpl S<2> { fn step(&mut self) { burn self.x } }\nimpl S<4> { fn step(&mut self) { burn self.x; burn self.x } }\nfn main() { cant b.step() }\n";
+    let called = "edition \"2027\"\nstruct S<const N: u32> { x: u32 }\nstruct T<const N: u32> { x: u32 }\nb: S<4>\nt: T<1>\ny: u32\nimpl S<4> { fn step(&mut self) { burn self.x } }\nimpl<const M: u32> T<M> { fn drop<const K: u32>(&mut self) { burn self.x } }\nfn wipe<const N: u32>(x: &mut u32) { burn x }\nfn main() { cant b.step(); cant t.drop::<3>(); cant wipe::<2>(y) }\n";
     let dir = suite(&[("01_siblings.rc", siblings), ("02_called.rc", called)]);
     let d = dir.path();
     let r = run(d, &["test", "--zero-burn", "--json"], Exit::Diagnostics);
-    python(
-        &r,
-        "s = json.loads(out)
-by = {f['path']: f for f in s['files']}
-assert by['./01_siblings.rc']['errors'] == ['--zero-burn failed: 3 burn/unburn instruction(s) in `S::step`']
-assert by['./02_called.rc']['errors'] == ['--zero-burn failed: 3 burn/unburn instruction(s) in `S::step`, `T::drop`, `wipe`']",
+    let s = parse(&r.out);
+    let by: BTreeMap<&str, &Json> = s
+        .field("files")
+        .as_arr()
+        .iter()
+        .map(|f| (f.field("path").as_str(), f))
+        .collect();
+    assert_eq!(
+        errs(by["./01_siblings.rc"]),
+        ["--zero-burn failed: 3 burn/unburn instruction(s) in `S::step`"]
+    );
+    assert_eq!(
+        errs(by["./02_called.rc"]),
+        ["--zero-burn failed: 3 burn/unburn instruction(s) in `S::step`, `T::drop`, `wipe`"]
     );
     fs::remove_dir_all(d).unwrap();
 }

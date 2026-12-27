@@ -99,7 +99,8 @@ fn certs(f: &Func, l: &Lifted, name: &str) -> Vec<(&'static str, Certificate)> {
 }
 
 #[test]
-fn deflate_dist_index_reads_builds_certs_and_refuses_near_misses() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_deflate_dist_index_reads_builds_certs_and_refuses_near_misses() {
     for (tag, ir) in [
         ("whole-crate dbg=0", ir_whole()),
         ("deflate-crate dbg=0", deflate32()),
@@ -162,8 +163,8 @@ fn deflate_dist_index_reads_builds_certs_and_refuses_near_misses() {
 }
 
 #[test]
-#[ignore = "needs Z3 (scripts/smt/setup.sh): deflate::dist_index full certificate proofs and mutant refutations"]
-fn deflate_dist_index_proves_and_mutants_refute_with_z3() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_deflate_dist_index_proves_and_mutants_refute_with_z3() {
     let solver = z3();
     let cache = Cache::standard();
     let start = std::time::Instant::now();

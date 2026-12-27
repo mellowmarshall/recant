@@ -1,8 +1,7 @@
+use crate::cli_json::{Json, parse};
 use crate::support::{Ran, Temp, recant};
 use recant_cli::exit::Exit;
-use std::io::Write;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
 
 const ARRAYS: &str = "edition \"2027\"
 
@@ -35,33 +34,18 @@ fn assembles(asm: &str) {
     recant_emu::asm::assemble(asm).unwrap_or_else(|e| panic!("{e:?}\n{asm}"));
 }
 
-fn json(r: &Ran, assertions: &str) {
-    let mut tool = Command::new("python3")
-        .args(["-I", "-m", "json.tool"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .spawn()
-        .unwrap();
-    tool.stdin
-        .take()
-        .unwrap()
-        .write_all(r.out.as_bytes())
-        .unwrap();
-    assert!(tool.wait().unwrap().success(), "{r:?}");
-    let script = format!(
-        "import sys, json\ns=json.loads(sys.argv[1])\nassert s['schema']=='recant.build.v1'\n\
-         assert sum(s['families'].values())==s['instructions']\n\
-         assert s['burn_instructions']==s['families']['burn']\n{assertions}"
+fn json_of(r: &Ran) -> Json {
+    let s = parse(&r.out);
+    assert_eq!(s.field("schema").as_str(), "recant.build.v1", "{r:?}");
+    let fams = s.field("families").as_obj();
+    let total: i64 = fams.values().map(Json::as_i64).sum();
+    assert_eq!(total, s.field("instructions").as_i64(), "{s:?}");
+    assert_eq!(
+        s.field("burn_instructions").as_i64(),
+        s.field("families").field("burn").as_i64(),
+        "{s:?}"
     );
-    let out = Command::new("python3")
-        .args(["-I", "-c", &script, &r.out])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{r:?}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    s
 }
 
 fn path(t: &Temp) -> &str {
@@ -76,7 +60,8 @@ fn build_infers_msize_from_declared_and_local_arrays() {
     let t = Temp::with("build-v2-arrays.rc", ARRAYS);
     let r = recant(&["build", path(&t), "--json"]);
     assert_eq!(r.code, Exit::Ok, "{r:?}");
-    json(&r, "assert s['ok'] and s['msize']==7, s['msize']");
+    let s = json_of(&r);
+    assert!(s.field("ok").as_bool() && s.field("msize").as_i64() == 7);
     let r = recant(&["build", path(&t), "--msize", "6"]);
     assert_eq!(r.code, Exit::Usage, "{r:?}");
     assert!(
@@ -85,9 +70,11 @@ fn build_infers_msize_from_declared_and_local_arrays() {
         "{r:?}"
     );
     let r = recant(&["build", path(&t), "--msize", "7", "--json"]);
-    json(&r, "assert s['ok'] and s['msize']==7");
+    let s = json_of(&r);
+    assert!(s.field("ok").as_bool() && s.field("msize").as_i64() == 7);
     let r = recant(&["build", path(&t), "--msize", "32", "--json"]);
-    json(&r, "assert s['ok'] and s['msize']==32");
+    let s = json_of(&r);
+    assert!(s.field("ok").as_bool() && s.field("msize").as_i64() == 32);
 }
 
 #[test]
@@ -127,20 +114,19 @@ fn build_stats_keep_stdout_assembly() {
 fn build_json_with_and_without_out() {
     let t = Temp::with("build-v2-json.rc", ARRAYS);
     let r = recant(&["build", path(&t), "--json", "--stats"]);
-    json(
-        &r,
-        "assert s['ok'] and s['out'] is None and s['opt'] is False\n\
-         assert s['vars']==s['registers']+s['spills'] and s['zero_burn']\nassert 'main_b0:' in s['asm']",
+    let s = json_of(&r);
+    assert!(s.field("ok").as_bool() && s.field("out").is_null() && !s.field("opt").as_bool());
+    assert_eq!(
+        s.field("vars").as_i64(),
+        s.field("registers").as_i64() + s.field("spills").as_i64()
     );
+    assert!(s.field("zero_burn").as_bool());
+    assert!(s.field("asm").as_str().contains("main_b0:"));
     let out = Temp::new("build-v2-json.s");
     let r = recant(&["build", path(&t), "--json", "--opt", "-o", path(&out)]);
-    json(
-        &r,
-        &format!(
-            "assert s['ok'] and s['opt'] and s['asm'] is None\nassert s['out']=={:?}",
-            path(&out)
-        ),
-    );
+    let s = json_of(&r);
+    assert!(s.field("ok").as_bool() && s.field("opt").as_bool() && s.field("asm").is_null());
+    assert_eq!(s.field("out").as_str(), path(&out));
     assembles(&std::fs::read_to_string(out.path()).unwrap());
 }
 
@@ -158,10 +144,9 @@ fn build_zero_burn_gate() {
     assert!(!out.path().exists());
     let r = recant(&["build", path(&burn), "--zero-burn", "--opt", "--json"]);
     assert_eq!(r.code, Exit::Diagnostics, "{r:?}");
-    json(
-        &r,
-        "assert not s['ok'] and not s['zero_burn']\nassert s['burn_instructions']>=1 and s['asm'] is None",
-    );
+    let s = json_of(&r);
+    assert!(!s.field("ok").as_bool() && !s.field("zero_burn").as_bool());
+    assert!(s.field("burn_instructions").as_i64() >= 1 && s.field("asm").is_null());
     let r = recant(&[
         "build",
         path(&burn),

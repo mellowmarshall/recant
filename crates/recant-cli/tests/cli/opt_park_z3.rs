@@ -8,8 +8,10 @@
 //! and mutants decided. Each certificate's time and rlimit is printed.
 
 use crate::opt_corpus::certs;
+#[cfg(feature = "opt-in")]
+use crate::opt_park::real;
 use crate::opt_park::{
-    MERGED, MOVED, NEAR, backend_certs, kernel, lowered, real, wrong_in_the_parked_span,
+    MERGED, MOVED, NEAR, Parked, backend_certs, kernel, lowered, wrong_in_the_parked_span,
 };
 use recant_mir::ir::Module;
 use recant_opt::pipeline::{optimize, optimize_checked};
@@ -55,13 +57,9 @@ fn outcomes(z3: &Z3, cache: &Cache, before: &Module, after: &Module, name: &str)
         .collect()
 }
 
-#[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn with_the_solver_parked_programs_prove_cold_both_ways_and_mutants_are_refuted() {
-    let z3 = Z3::from_env().unwrap_or_else(|e| panic!("{e}"));
-    let cache = Cache::standard();
+fn prove_parked_programs(z3: &Z3, cache: &Cache, programs: &[Parked]) -> (usize, usize) {
     let (mut made, mut kept) = (0, 0);
-    for p in real() {
+    for p in programs {
         let mut n = 0;
         let (m, _) = optimize_checked(&p.module, &mut |before, after| {
             n += 1;
@@ -69,7 +67,7 @@ fn with_the_solver_parked_programs_prove_cold_both_ways_and_mutants_are_refuted(
             made += cs.len();
             let ok = cs
                 .iter()
-                .all(|c| decide(&z3, &cache, c).outcome == Outcome::Proved);
+                .all(|c| decide(z3, cache, c).outcome == Outcome::Proved);
             kept += usize::from(ok);
             ok
         });
@@ -78,11 +76,20 @@ fn with_the_solver_parked_programs_prove_cold_both_ways_and_mutants_are_refuted(
             "{}: every rewrite proves",
             p.name
         );
-        let whole = outcomes(&z3, &cache, &p.module, &m, &format!("{} whole", p.name));
+        let whole = outcomes(z3, cache, &p.module, &m, &format!("{} whole", p.name));
         assert!(whole.chars().all(|c| c == 'P'), "{}: {whole}", p.name);
     }
     println!("{kept} rewrites kept, {made} certificates proved");
-    assert_eq!((kept, made), (34, 68));
+    (kept, made)
+}
+
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn with_the_solver_parked_programs_prove_cold_both_ways_and_mutants_are_refuted() {
+    let z3 = Z3::from_env().unwrap_or_else(|e| panic!("{e}"));
+    let cache = Cache::standard();
+    let sample = [kernel("siphash_round", true), kernel("fft8_q15", true)];
+    assert_eq!(prove_parked_programs(&z3, &cache, &sample), (7, 14));
     // a merge across `burn` changes the words forward (the inverse stops at
     // the horizon either way); across `park b`/`wake b` it is right
     for (src, merged, want) in [(NEAR[1], MERGED[0], "RP"), (NEAR[2], MERGED[1], "PP")] {
@@ -106,7 +113,7 @@ fn with_the_solver_parked_programs_prove_cold_both_ways_and_mutants_are_refuted(
     assert_eq!(got.matches('R').count(), 2, "{got}");
     assert_eq!(got.matches('P').count(), got.len() - 2, "{got}");
 
-    let fft = kernel("fft8_q15", true);
+    let fft = &sample[1];
     let (fft_opt, _) = optimize(&fft.module);
     for (tag, md) in [
         ("fft8_q15 parked", &fft.module),
@@ -119,4 +126,13 @@ fn with_the_solver_parked_programs_prove_cold_both_ways_and_mutants_are_refuted(
     }
     crate::opt_park_cli_z3::verify_with_solver();
     crate::rewrite_frame::verify_with_solver();
+}
+
+#[cfg(feature = "opt-in")]
+#[test]
+#[ignore = "audit: periodic full parked --opt rewrite sweep"]
+fn parked_programs_full_sweep_proves_both_ways() {
+    let z3 = Z3::from_env().unwrap_or_else(|e| panic!("{e}"));
+    let cache = Cache::standard();
+    assert_eq!(prove_parked_programs(&z3, &cache, &real()), (34, 68));
 }

@@ -266,20 +266,20 @@ fn stdlib_lz77_64_byte_blocks_match_recant_workloads_on_both_engines() {
     check_blocks(64, &blocks, &PARAMS, &[Form::Plain], &[]);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_stdlib_lz77_64_byte_blocks_match_recant_workloads_with_and_without_opt() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic Tier 2 workload sweep"]
+fn stdlib_lz77_64_byte_blocks_match_recant_workloads_with_and_without_opt() {
     let blocks = inputs(64, 2169);
     for opt in [&[][..], &["--opt"]] {
         check_blocks(64, &blocks, &PARAMS, &FORMS, opt);
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_stdlib_lz77_large_blocks_match_recant_workloads() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic Tier 2 workload sweep"]
+fn stdlib_lz77_large_blocks_match_recant_workloads() {
     let equal = [vec![b'z'; 300]];
     check_blocks(300, &equal, &[Params::DEFAULT], &[Form::Plain], &[]);
     let random = [Lcg(2168).bytes(1024)];

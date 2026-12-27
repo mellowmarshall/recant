@@ -1,18 +1,27 @@
+#[cfg(feature = "opt-in")]
 use crate::bindgen_native::native;
+#[cfg(feature = "opt-in")]
 use crate::bindgen_vectors::{COMMITTED, Dir, Lane, bindgen_ok, mir_module, mir_run};
+#[cfg(feature = "opt-in")]
 use crate::support::{Temp, examples_dir};
+#[cfg(feature = "opt-in")]
 use recant_ast::runs::{Outcome, runs};
+#[cfg(feature = "opt-in")]
 use std::path::Path;
+#[cfg(feature = "opt-in")]
 use std::process::Command;
 
+#[cfg(feature = "opt-in")]
 #[path = "bindgen_go_ts_cases.rs"]
 mod cases;
 
+#[cfg(feature = "opt-in")]
 pub(super) struct GoSuite {
     pub(super) root: Dir,
     next: usize,
 }
 
+#[cfg(feature = "opt-in")]
 impl GoSuite {
     fn new() -> Self {
         let root = Dir::new("go-tier2-module");
@@ -72,6 +81,7 @@ impl GoSuite {
     }
 }
 
+#[cfg(feature = "opt-in")]
 fn go_path(raw: &str) -> String {
     raw.split('.')
         .map(|p| {
@@ -87,6 +97,7 @@ fn go_path(raw: &str) -> String {
         .join(".")
 }
 
+#[cfg(feature = "opt-in")]
 fn assign(paths: &[Option<Lane>], words: &[u32]) -> String {
     assert_eq!(paths.len(), words.len());
     let mut body = "{ var s State\n".to_string();
@@ -105,6 +116,7 @@ fn assign(paths: &[Option<Lane>], words: &[u32]) -> String {
     body + "before := s\n"
 }
 
+#[cfg(feature = "opt-in")]
 fn compare(paths: &[Option<Lane>], words: &[u32]) -> String {
     assert_eq!(paths.len(), words.len());
     let mut body = String::new();
@@ -122,6 +134,7 @@ fn compare(paths: &[Option<Lane>], words: &[u32]) -> String {
     body
 }
 
+#[cfg(feature = "opt-in")]
 fn case(
     checked: &recant_mir::wf::Checked<'_>,
     paths: &[Option<Lane>],
@@ -164,6 +177,7 @@ fn case(
     body + "}\n"
 }
 
+#[cfg(feature = "opt-in")]
 fn add_committed_file(suite: &mut GoSuite, file: &Path, forbidden: &[&str]) {
     let src = std::fs::read_to_string(file).unwrap();
     let (module, paths) = mir_module(file);
@@ -187,6 +201,7 @@ fn add_committed_file(suite: &mut GoSuite, file: &Path, forbidden: &[&str]) {
     suite.add(&generated, &body);
 }
 
+#[cfg(feature = "opt-in")]
 fn add_arithmetic_and_wide(suite: &mut GoSuite) {
     for (ty, ops) in [("u32", ["/", "%"]), ("i32", ["/$", "%$"])] {
         for op in ops {
@@ -281,10 +296,10 @@ fn add_arithmetic_and_wide(suite: &mut GoSuite) {
     suite.add(&bindgen_ok(file.path(), "go", "recant", &[]), &body);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_bindgen_go_and_ts_hosts() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic Tier 2 workload sweep"]
+fn bindgen_go_and_ts_hosts() {
     let mut suite = GoSuite::new();
     for relative in COMMITTED {
         add_committed_file(&mut suite, &examples_dir().join(relative), &[]);

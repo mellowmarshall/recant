@@ -309,6 +309,7 @@ pub fn want_label(name: &str) -> String {
     }
 }
 
+#[cfg(feature = "opt-in")]
 pub(crate) fn go_cache() -> PathBuf {
     let cache = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("go-cache");
     std::fs::create_dir_all(&cache).expect("shared Go cache directory");

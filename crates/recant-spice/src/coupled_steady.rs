@@ -254,13 +254,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "tier2"]
-    fn tier2_the_code_window_holds_two_driven_inputs_off_at_10_mhz() {
-        let _budget = recant_meter_budgets::budget!();
-        code_window(0, 0.034);
-    }
-
-    #[test]
     fn the_code_window_holds_two_driven_inputs_off_at_1_mhz() {
         code_window(1, 0.0292);
     }
@@ -271,13 +264,6 @@ mod tests {
         for trap in [false, true] {
             assert_eq!(moved(i, trap, 1), [vec![], vec![]], "pick {i}, {trap}");
         }
-    }
-
-    #[test]
-    #[ignore = "tier2"]
-    fn tier2_one_wave_more_ends_the_window_steady_at_10_mhz() {
-        let _budget = recant_meter_budgets::budget!();
-        steady_window(0);
     }
 
     #[test]

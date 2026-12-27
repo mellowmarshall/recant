@@ -3,6 +3,7 @@ use crate::support::{Ran, recant};
 use recant_cli::exit::Exit;
 use std::fs;
 use std::path::Path;
+#[cfg(feature = "opt-in")]
 use std::process::Command;
 
 pub(crate) const LIBRARY: &str = "edition \"2027\"\n/// Base value.\nconst BASE: u32 = 7\n";
@@ -53,11 +54,13 @@ impl Op { const fn eval(self) -> u32 { return match self { Op::Add { a, b } => a
 fn main() { x += TOTAL }
 "#;
 pub(crate) const GENERIC_SRC: &str = "edition \"2027\"\n/// Word alias.\ntype Alias = u32\ntable: [u32; 4]\nstruct Buf<const K: u32> { data: [u32; K] }\nimpl<const K: u32> Buf<K> {\n    /// Capacity.\n    const fn cap(self) -> u32 { return K }\n}\nfn main() {}\n";
+#[cfg(feature = "opt-in")]
 const VARIANTS_SRC: &str = "//! Variant search.\nedition \"2027\"\n/// Mode.\nenum Mode { Idle, Active }\n/// Shape.\nenum Shape { Dot, Circle(u32), Rect { w: u32, h: u32 } }\n/// Buffer.\nstruct Buf<const N: u32> { a: u32 }\n/// Op.\nenum Op { Lt(Buf<4>), Note }\nfn main() {}\n";
 const STD_PRNG: &str = "edition \"2027\"\n/// Weyl increment.\nconst WEYL: u32 = 0x9E3779B9\n";
 const LEAF: &str = "edition \"2027\"\n/// Deep.\nconst DEEP: u32 = 1\n/// Mode.\nenum Mode { Idle, Active }\n/// Point.\nstruct Point { x: u32, y: u32 }\nimpl Point {\n    /// Sum.\n    const fn sum(self) -> u32 { return self.x + self.y }\n}\n";
 const TOP: &str = "//! Links: [`DEEP`], [`Mode::Active`], [`Point::sum`], [`NEAR`], [`SIDE`], [`LOCAL`], [`WEYL`].\nedition \"2027\"\nimport \"mid.rc\"\nimport \"side.rc\"\nimport \"std/prng.rc\"\n/// Local.\nconst LOCAL: u32 = 6\nx: u32\nfn main() { x += 1 }\n";
 
+#[cfg(feature = "opt-in")]
 const NODE_SEARCH_ALL: &str = r#"const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
@@ -292,7 +295,9 @@ fn doc_labeled_links_render_escape_and_check() {
     has(&ok.out, &["doc links: 7 checked, 0 broken"]);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: non-core node doc search execution"]
 fn doc_search_index_items_and_variants_in_single_node_run() {
     let dir = tree(
         "doc-search",

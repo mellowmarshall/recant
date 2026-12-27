@@ -129,7 +129,8 @@ fn mutate_one_pisa_instr(p: &mut recant_backend::Compiled) -> String {
 }
 
 #[test]
-fn qconv_at_dual_readers_near_misses_and_mutants() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_qconv_at_dual_readers_near_misses_and_mutants() {
     let ir0 = whole_dbg0();
     let ir2 = whole_dbg2();
 
@@ -274,8 +275,8 @@ fn qconv_at_dual_readers_near_misses_and_mutants() {
 }
 
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn qconv_at_proves_all_certs_and_refutes_mutants_on_cold_z3() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_qconv_at_proves_all_certs_and_refutes_mutants_on_cold_z3() {
     let t0 = Instant::now();
     let s = z3();
     let ir0 = whole_dbg0();

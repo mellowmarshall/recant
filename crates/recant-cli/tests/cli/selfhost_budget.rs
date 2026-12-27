@@ -31,6 +31,7 @@ pub(crate) fn refused_at_hash(cases: &[String], check: Exit) {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_budget_attribute_errors_where_the_rust_compiler_does() {
     let m = |attr: &str| format!("{E}{attr}\n{F}{MAIN}");
     let l = |attr: &str| format!("{L}{attr}\n{P}{LMAIN}");
@@ -77,6 +78,7 @@ fn stage1_refuses_budget_attribute_errors_where_the_rust_compiler_does() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_accepts_erased_bits_budgets_that_check_proves_and_matches_its_runs() {
     let file = root().join("spec/lang/ed2027/static_budgets.rc");
     let part = emitted(&file).expect("stage 1 accepts the program");
@@ -117,6 +119,7 @@ fn stage1_accepts_erased_bits_budgets_that_check_proves_and_matches_its_runs() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_every_budget_that_check_refuses_at_its_attribute() {
     let rec = "fn f() {\n  if x == 0 {\n    cant g()\n  }\n}\nfn g() {\n  cant f()\n}\n";
     let big = "fn f() {\n  for i in 0..65536 {\n    for j in 0..65536 {\n      for k in 0..65536 {\n        for l in 0..65536 {\n          x += 1\n        }\n      }\n    }\n  }\n}\n";
@@ -146,6 +149,7 @@ fn stage1_refuses_every_budget_that_check_refuses_at_its_attribute() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_valid_budgets_it_cannot_prove_at_their_attribute() {
     let from = "procedure f\n  from x == 0 do\n    skip\n  loop\n    x += 1\n  until x == 10\n";
     let rec = "procedure f\n  if x == 0 then\n    skip\n  else\n    x -= 1;\n    call f;\n    x += 1\n  fi x == 0\n";

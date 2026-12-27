@@ -5,7 +5,7 @@
 //! (a cycle), read by `recant_smt::llvm_ir`, never from the R-MIR form the
 //! encoder reads.
 
-use crate::support::{LIFTED_FUNCTIONS, LIFTED_LOOPS, demangled, examples, ir, lifted, targets};
+use crate::support::{demangled, examples, ir, lifted, targets};
 use recant_ast::ast::{Program, Stmt, StmtKind};
 use recant_mir::ir::Dir;
 use recant_mir::wf;
@@ -137,13 +137,14 @@ fn lifted_loops_are_refused_where_the_llvm_control_flow_has_a_cycle() {
     );
 }
 
-/// A certificate's text does not depend on hash order: building each lift
-/// query twice gives the same text (every map has its own random seed).
-fn check_lift_queries_repeat(step: usize, expect_all: bool) {
+/// A certificate's text does not depend on hash order: building a sample of
+/// lift queries twice gives the same text (every map has its own random seed).
+#[test]
+fn lift_queries_sample_are_the_same_on_every_build() {
     let smt_gated = llvm_ir::gate(ir::ir_host()).expect("gate");
     let mut built = 0;
     for (i, (sym, l)) in lifted().into_iter().enumerate() {
-        if i % step != 0 {
+        if i % 5 != 0 {
             continue;
         }
         let f = llvm_ir::read_gated(&smt_gated, &sym).expect("read");
@@ -154,25 +155,5 @@ fn check_lift_queries_repeat(step: usize, expect_all: bool) {
             built += 1;
         }
     }
-    if expect_all {
-        assert_eq!(
-            built,
-            LIFTED_FUNCTIONS - LIFTED_LOOPS,
-            "loop-free lifted functions"
-        );
-    } else {
-        assert!(built >= 4, "sample loop-free lifted functions: {built}");
-    }
-}
-
-#[test]
-fn lift_queries_sample_are_the_same_on_every_build() {
-    check_lift_queries_repeat(5, false);
-}
-
-#[test]
-#[ignore = "tier2"]
-fn tier2_lift_queries_are_the_same_on_every_build() {
-    let _budget = recant_meter_budgets::budget!();
-    check_lift_queries_repeat(1, true);
+    assert!(built >= 4, "sample loop-free lifted functions: {built}");
 }

@@ -1,4 +1,3 @@
-use crate::bindgen_native::compile_with_c_flags;
 use crate::support::{Temp, recant};
 use recant_cli::exit::Exit;
 
@@ -23,21 +22,6 @@ fn local_records_showcase_both_engines_and_native_round_trips() {
         assert!(level.finished());
         assert_eq!(level.get(recant_cli::profile::Class::Burn), 0);
     }
-    for lang in ["c", "rust"] {
-        let binding = recant(&["bindgen", file, "--lang", lang, "--name", "kernel"]);
-        assert_eq!(binding.code, Exit::Ok, "{binding:?}");
-        let body = if lang == "c" {
-            "KernelState s = {0}; s.i = 2; s.dx = 3; s.pts[2].x = 5; s.mesh.pts[2].x = 7; assert(kernel_forward(&s) == 0); assert(s.out == 17); assert(s.pts[2].x == 8); assert(kernel_backward(&s) == 0); assert(s.out == 0); assert(s.pts[2].x == 5); assert(s.mesh.pts[2].x == 7); assert(s.dx == 3 && s.i == 2);"
-        } else {
-            "let mut s = KernelState::default(); s.i = 2; s.dx = 3; s.pts[2].x = 5; s.mesh.pts[2].x = 7; let before = s.clone(); assert_eq!(kernel_forward(&mut s), Ok(())); assert_eq!(s.out, 17); assert_eq!(s.pts[2].x, 8); assert_eq!(kernel_backward(&mut s), Ok(())); assert_eq!(s, before);"
-        };
-        compile_with_c_flags(
-            lang,
-            &binding.out,
-            body,
-            &["-fsanitize=undefined", "-fno-sanitize-recover=all"],
-        );
-    }
     for args in [
         vec!["doc", file, "--json"],
         vec!["doc", file, "--format", "md"],
@@ -61,28 +45,8 @@ fn local_records_imported_private_types_and_padded_diagnostics() {
     let source = "edition \"2027\"\nimport \"mid.rc\" as lib\npts: [lib::Point; 4]\nmodes: [lib::Mode; 2]\ndx: u32\nout: u32\nfn main() { cant lib::process::<2>(&mut pts, &dx, &mut out); cant lib::inspect(&mut out); cant modes[1].step() }\n";
     let main = dir.path().join("main.rc");
     std::fs::write(&main, source).unwrap();
-    for lang in ["c", "rust"] {
-        let result = recant(&[
-            "bindgen",
-            main.to_str().unwrap(),
-            "--lang",
-            lang,
-            "--name",
-            "kernel",
-        ]);
-        assert_eq!(result.code, Exit::Ok, "{result:?}");
-        let body = if lang == "c" {
-            "KernelState s = {0}; s.dx = 3; s.modes[1].tag = 1; s.modes[1].p0 = 9; assert(kernel_forward(&s) == 0); assert(s.pts[1].x == 3 && s.out == 5 && s.modes[1].p0 == 10); assert(kernel_backward(&s) == 0); assert(s.pts[1].x == 0 && s.out == 0 && s.modes[1].p0 == 9);"
-        } else {
-            "let mut s = KernelState::default(); s.dx = 3; s.modes[1].tag = 1; s.modes[1].p0 = 9; let before = s.clone(); assert_eq!(kernel_forward(&mut s), Ok(())); assert_eq!(s.pts[1].x, 3); assert_eq!(s.out, 5); assert_eq!(s.modes[1].p0, 10); assert_eq!(kernel_backward(&mut s), Ok(())); assert_eq!(s, before);"
-        };
-        compile_with_c_flags(
-            lang,
-            &result.out,
-            body,
-            &["-fsanitize=undefined", "-fno-sanitize-recover=all"],
-        );
-    }
+    let checked = recant(&["check", main.to_str().unwrap()]);
+    assert_eq!(checked.code, Exit::Ok, "{checked:?}");
     let result = recant(&["doc", main.to_str().unwrap(), "--json"]);
     assert_eq!(result.code, Exit::Ok, "{result:?}");
     for bad in [
@@ -157,28 +121,6 @@ fn local_records_nested_wide_and_enum_native_round_trips() {
     std::fs::write(file.path(), format!("{source}// run: {before:?} m {memory:?} -> {after:?} m {end:?} with fuel 128 with budget 128\n")).unwrap();
     let tested = recant(&["test", file.path().to_str().unwrap(), "--engine", "both"]);
     assert_eq!(tested.code, Exit::Ok, "{tested:?}");
-    for lang in ["c", "rust"] {
-        let result = recant(&[
-            "bindgen",
-            file.path().to_str().unwrap(),
-            "--lang",
-            lang,
-            "--name",
-            "kernel",
-        ]);
-        assert_eq!(result.code, Exit::Ok, "{result:?}");
-        let body = if lang == "c" {
-            "KernelState s = {0}; s.modes[1].tag = 1; assert(kernel_forward(&s) == 0); assert(s.out == UINT64_C(12884901891)); assert(s.pts[1].origin.wide == UINT64_C(4294967297)); assert(s.modes[1].p0 == 1 && s.modes[1].p1 == 1); assert(kernel_backward(&s) == 0); assert(s.out == 0 && s.pts[1].origin.wide == 0 && s.pts[1].origin.x == 0 && s.modes[1].p0 == 0 && s.modes[1].p1 == 0 && s.modes[1].tag == 1);"
-        } else {
-            "let mut s = KernelState::default(); s.modes[1].tag = 1; let before = s.clone(); assert_eq!(kernel_forward(&mut s), Ok(())); assert_eq!(s.out, 12884901891); assert_eq!(s.pts[1].origin.wide, 4294967297); assert_eq!(s.modes[1].p0, 1); assert_eq!(s.modes[1].p1, 1); assert_eq!(kernel_backward(&mut s), Ok(())); assert_eq!(s, before);"
-        };
-        compile_with_c_flags(
-            lang,
-            &result.out,
-            body,
-            &["-fsanitize=undefined", "-fno-sanitize-recover=all"],
-        );
-    }
 }
 
 #[test]

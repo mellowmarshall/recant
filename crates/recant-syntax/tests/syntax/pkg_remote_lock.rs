@@ -52,9 +52,34 @@ struct BareFixture {
     alt_oid: String,
 }
 
-fn create_bare_repo(root: &TempDir, name: &str) -> BareFixture {
-    let bare_dir = root.path.join(format!("{name}.git"));
-    let work_dir = root.path.join(format!("{name}-work"));
+static SHARED_REPO: recant_meter::Once<BareFixture> = recant_meter::Once::new();
+
+fn shared_bare_repo() -> &'static BareFixture {
+    SHARED_REPO.get_or_init(|| {
+        let root =
+            std::env::temp_dir().join(format!("recant-syntax-shared-bare-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        create_bare_repo(&root, "shared")
+    })
+}
+
+fn copy_dir(src: &Path, dst: &Path) {
+    fs::create_dir_all(dst).unwrap();
+    for entry in fs::read_dir(src).unwrap() {
+        let entry = entry.unwrap();
+        let target = dst.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+fn create_bare_repo(root: &Path, name: &str) -> BareFixture {
+    let bare_dir = root.join(format!("{name}.git"));
+    let work_dir = root.join(format!("{name}-work"));
     fs::create_dir_all(&bare_dir).unwrap();
     fs::create_dir_all(&work_dir).unwrap();
     run_git(&bare_dir, &["init", "--bare", "--initial-branch=main"]);
@@ -228,8 +253,11 @@ fn manifest_parses_git_and_url_dependencies_and_rejects_invalid_tables() {
 
 #[test]
 fn git_and_url_dependencies_lock_deterministically_and_reuse_cache_offline() {
+    let shared = shared_bare_repo();
     let up = TempDir::new("remote-upstream");
-    let repo = create_bare_repo(&up, "lib");
+    let bare_copy = up.path.join("lib.git");
+    copy_dir(&shared.bare_dir, &bare_copy);
+    let bare_url = file_url(&bare_copy);
     let url_file = up.write("extra_mod.rc", "edition \"2027\"\nconst EXTRA: u32 = 99\n");
     let url_sha = file_sha256(&url_file).unwrap();
     let mod_url = file_url(&url_file);
@@ -244,7 +272,7 @@ fn git_and_url_dependencies_lock_deterministically_and_reuse_cache_offline() {
              g_rev = {{ git = \"{0}\", rev = \"{1}\" }}\n\
              g_branch = {{ git = \"{0}\", branch = \"alt\" }}\n\
              u_mod = {{ url = \"{mod_url}\", sha256 = \"{url_sha}\" }}\n",
-            repo.url, repo.v1_oid
+            bare_url, shared.v1_oid
         ),
     );
     let main_src = "edition \"2027\"\n\
@@ -273,9 +301,9 @@ fn git_and_url_dependencies_lock_deterministically_and_reuse_cache_offline() {
         .map(String::as_str)
         .collect();
     assert_eq!(keys, ["g_branch", "g_head", "g_rev", "g_tag", "u_mod"]);
-    assert!(first_lock.contains(&repo.v1_oid));
-    assert!(first_lock.contains(&repo.v2_oid));
-    assert!(first_lock.contains(&repo.alt_oid));
+    assert!(first_lock.contains(&shared.v1_oid));
+    assert!(first_lock.contains(&shared.v2_oid));
+    assert!(first_lock.contains(&shared.alt_oid));
     assert!(first_lock.contains(&url_sha));
 
     let manifest = Manifest::discover(&proj.path).unwrap().unwrap();
@@ -287,8 +315,7 @@ fn git_and_url_dependencies_lock_deterministically_and_reuse_cache_offline() {
         "recant.lock must be byte-deterministic"
     );
 
-    fs::remove_dir_all(&repo.bare_dir).unwrap();
-    fs::remove_dir_all(&repo.work_dir).unwrap();
+    fs::remove_dir_all(&bare_copy).unwrap();
     fs::remove_file(&url_file).unwrap();
 
     let offline_paths = resolve_all(&manifest, &cache_dir, LockMode::Offline)
@@ -300,8 +327,8 @@ fn git_and_url_dependencies_lock_deterministically_and_reuse_cache_offline() {
 
 #[test]
 fn tampered_cache_lockfile_and_url_digests_are_refused() {
+    let repo = shared_bare_repo();
     let up = TempDir::new("tamper-upstream");
-    let repo = create_bare_repo(&up, "pkg");
     let url_file = up.write("single.rc", "edition \"2027\"\nconst K: u32 = 5\n");
     let url_sha = file_sha256(&url_file).unwrap();
     let mod_url = file_url(&url_file);
@@ -394,15 +421,21 @@ fn tampered_cache_lockfile_and_url_digests_are_refused() {
 
 #[test]
 fn cold_cache_rehydrates_exact_pinned_commit_from_recant_lock() {
+    let shared = shared_bare_repo();
     let up = TempDir::new("cold-cache-upstream");
-    let repo = create_bare_repo(&up, "cold");
+    let bare_copy = up.path.join("cold.git");
+    let work_copy = up.path.join("cold-work");
+    copy_dir(&shared.bare_dir, &bare_copy);
+    copy_dir(&shared.work_dir, &work_copy);
+    run_git(
+        &work_copy,
+        &["remote", "set-url", "origin", bare_copy.to_str().unwrap()],
+    );
+    let bare_url = file_url(&bare_copy);
     let proj = TempDir::new("cold-cache-project");
     proj.write(
         "recant.toml",
-        &format!(
-            "{PKG_HEADER}[dependencies]\ng = {{ git = \"{}\" }}\n",
-            repo.url
-        ),
+        &format!("{PKG_HEADER}[dependencies]\ng = {{ git = \"{bare_url}\" }}\n"),
     );
     let main_src = "edition \"2027\"\nimport \"g/lib.rc\" as g\nconst assert g::VER == 2\nx: u32\nfn main() { x += g::VER }\n";
     let main_rc = proj.write("src/main.rc", main_src);
@@ -410,13 +443,13 @@ fn cold_cache_rehydrates_exact_pinned_commit_from_recant_lock() {
     contracts::parse_file(&main_rc, main_src).expect("initial lock at v2");
 
     fs::write(
-        repo.work_dir.join("src/lib.rc"),
+        work_copy.join("src/lib.rc"),
         "edition \"2027\"\nconst VER: u32 = 999\nfn bump(x: &mut u32) { x += VER }\n",
     )
     .unwrap();
-    run_git(&repo.work_dir, &["add", "."]);
-    run_git(&repo.work_dir, &["commit", "-m", "v3"]);
-    run_git(&repo.work_dir, &["push", "origin", "main"]);
+    run_git(&work_copy, &["add", "."]);
+    run_git(&work_copy, &["commit", "-m", "v3"]);
+    run_git(&work_copy, &["push", "origin", "main"]);
 
     let cache_dir = default_cache_dir(&proj.path);
     fs::remove_dir_all(&cache_dir).unwrap();

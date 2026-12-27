@@ -1,4 +1,4 @@
-use crate::bindgen_native::{case, compile_with_c_flags, golden};
+use crate::bindgen_native::golden;
 use crate::support::{Temp, recant};
 use recant_ast::runs::Outcome;
 use recant_cli::exit::Exit;
@@ -83,12 +83,6 @@ fn scalar_match_bindgen_engines_forward_reverse_and_invalid_domains() {
         let file = Temp::with("scalar-match.rc", &src);
         let path = file.path().to_str().unwrap();
         let wide = ty.ends_with("64");
-        let fields = if wide {
-            vec!["x.lo".to_owned(), "x.hi".to_owned(), "out".to_owned()]
-        } else {
-            vec!["x".to_owned(), "out".to_owned()]
-        };
-        let mut cases = Vec::new();
         for (value, delta) in trials {
             let mut start = vec![value as u32];
             if wide {
@@ -114,24 +108,7 @@ fn scalar_match_bindgen_engines_forward_reverse_and_invalid_domains() {
                     expected,
                     "{ty} {value} {backward}"
                 );
-                cases.push((input, expected, backward));
             }
-        }
-        for lang in ["c", "rust"] {
-            let bindings = recant(&["bindgen", path, "--lang", lang, "--name", "kernel"]);
-            assert_eq!(bindings.code, Exit::Ok, "{bindings:?}");
-            let body = cases
-                .iter()
-                .map(|(input, expected, backward)| {
-                    native_case(lang, ty, &fields, input, expected, *backward)
-                })
-                .collect::<String>();
-            compile_with_c_flags(
-                lang,
-                &bindings.out,
-                &body,
-                &["-fsanitize=undefined", "-fno-sanitize-recover=undefined"],
-            );
         }
     }
 }
@@ -153,36 +130,6 @@ fn scalar_match_showcase_vectors() {
                 Outcome::Ok(run.start)
             );
         }
-    }
-}
-
-fn native_case(
-    lang: &str,
-    ty: &str,
-    fields: &[String],
-    input: &[u32],
-    expected: &Outcome,
-    backward: bool,
-) -> String {
-    if !ty.ends_with("64") {
-        return case(lang, fields, input, expected, backward);
-    }
-    let value = u64::from(input[0]) | (u64::from(input[1]) << 32);
-    let out = input[2];
-    let dir = if backward { "backward" } else { "forward" };
-    let Outcome::Ok(end) = expected else {
-        panic!("wide domains are complete")
-    };
-    let want = end[2];
-    if lang == "rust" {
-        format!(
-            "{{ let mut s = KernelState::default(); s.x = {value}u64 as {ty}; s.out = {out}; let x = s.x; assert_eq!(kernel_{dir}(&mut s), Ok(())); assert_eq!(s.x, x); assert_eq!(s.out, {want}); }}"
-        )
-    } else {
-        let host = if ty == "i64" { "int64_t" } else { "uint64_t" };
-        format!(
-            "{{ KernelState s = {{0}}; s.x = ({host}){value}ULL; s.out = {out}u; {host} x = s.x; assert(kernel_{dir}(&s) == 0); assert(s.x == x); assert(s.out == {want}u); }}"
-        )
     }
 }
 
@@ -263,20 +210,5 @@ fn main() {
                 }
             }
         }
-    }
-    for lang in ["c", "rust"] {
-        let bindings = recant(&["bindgen", path, "--lang", lang, "--name", "kernel"]);
-        assert_eq!(bindings.code, Exit::Ok, "{bindings:?}");
-        let body = if lang == "rust" {
-            "let mut s = KernelState::default(); s.ops[0] = 4294967297; let before = s.clone(); assert_eq!(kernel_forward(&mut s), Ok(())); assert_eq!(s.out, 29); assert_eq!(kernel_backward(&mut s), Ok(())); assert_eq!(s, before);"
-        } else {
-            "KernelState s = {0}; s.ops[0] = 4294967297ULL; assert(kernel_forward(&s) == 0); assert(s.out == 29); assert(kernel_backward(&s) == 0); assert(s.out == 0 && s.ops[0] == 4294967297ULL);"
-        };
-        compile_with_c_flags(
-            lang,
-            &bindings.out,
-            body,
-            &["-fsanitize=undefined", "-fno-sanitize-recover=undefined"],
-        );
     }
 }

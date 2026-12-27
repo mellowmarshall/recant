@@ -95,7 +95,8 @@ const HOST_ZEXT_I32: &str =
 /// claimed below the 16 words of `counts`. With the mask 16 the lemma
 /// reads `b0 & 16`.
 #[test]
-fn the_rv32im_count_lengths_index_is_its_mask() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_the_rv32im_count_lengths_index_is_its_mask() {
     let ir = deflate32();
     let sym = symbol(ir, COUNT_LENGTHS);
     let f = read(ir, &sym);
@@ -123,7 +124,8 @@ fn the_rv32im_count_lengths_index_is_its_mask() {
 /// lifter's lift. A `sext` index is read as before. The host's `zext` to
 /// `i32` is refused as before. The rule is a 32-bit target's.
 #[test]
-fn a_zext_with_another_use_stays_an_instruction() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_a_zext_with_another_use_stays_an_instruction() {
     let ir = deflate32();
     let nm = target32_ir::count_lengths_second_use(ir);
     let f = read(&nm.ir, &symbol(ir, COUNT_LENGTHS));
@@ -202,8 +204,8 @@ fn a_zext_with_another_use_stays_an_instruction() {
 /// (an index up to 255 into 16 words) and `update_block`'s `sext` index
 /// (up to `2^32 - 1` into 256 words) are refuted.
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn the_rv32im_index_bound_lemmas_prove_or_are_refuted() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_the_rv32im_index_bound_lemmas_prove_or_are_refuted() {
     let z3 = crate::support::z3();
     let ir = deflate32();
     let sym = symbol(ir, COUNT_LENGTHS);

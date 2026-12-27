@@ -1,7 +1,6 @@
 //! Independent workload oracles, exact placement checks and portable reports.
 
-use std::io::Write;
-use std::process::{Command, Stdio};
+use crate::spatial_fabric_report::strict_json::parse_strict;
 
 use recant_ast::runs::{Outcome, runs};
 use recant_engine::gals_exec::{Dir, IslandClock};
@@ -208,35 +207,52 @@ fn strict_json_and_safe_markdown_are_deterministic() {
     assert_eq!(md.lines().count(), again.to_markdown().lines().count());
     assert!(md.chars().all(|c| c == '\n' || !c.is_control()));
     assert!(!md.contains(['`', '<', '>', '\u{2028}', '\u{2029}']));
-    let script = r#"
-import json, sys
-def reject(value):
-    raise ValueError(value)
-def unique(pairs):
-    assert len(pairs) == len(dict(pairs))
-    return dict(pairs)
-a, b = [json.loads(line, parse_constant=reject, object_pairs_hook=unique) for line in sys.stdin]
-assert len(a['rows']) == 12 and '[I] UNCALIBRATED' in a['provenance']
-for row in a['rows']:
-    for direction in ('forward', 'backward'):
-        run = row[direction]
-        assert run['eoe_events'] == row['static_dp_eoe_crossings'] * row['words_per_crossing']
-        assert run['eoe_events'] == sum(x['eo_events']+x['oe_events'] for x in run['bridges'])
-        assert run['total_pj'] == sum(i['compute_pj'] for i in run['islands']) + sum(x['energy_pj'] for x in run['bridges'])
-r = b['rows'][0]
-assert r['workload'] == r['forward']['islands'][0]['name']
-assert ''.join(map(chr, range(32))) + chr(127) in r['workload']
-assert b['eo_pj_per_word'] is None and r['forward']['total_pj'] is None
-assert r['backward']['bridges'][0]['conversion_pj'] is None
-"#;
-    let mut child = Command::new("python3")
-        .args(["-I", "-B", "-c", script])
-        .stdin(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut stdin = child.stdin.take().unwrap();
-    stdin.write_all(again.to_json().as_bytes()).unwrap();
-    stdin.write_all(report.to_json().as_bytes()).unwrap();
-    drop(stdin);
-    assert!(child.wait().unwrap().success());
+    let a = parse_strict(&again.to_json()).unwrap();
+    let b = parse_strict(&report.to_json()).unwrap();
+    let a_rows = a.get("rows").as_arr();
+    assert_eq!(a_rows.len(), 12);
+    assert!(a.get("provenance").as_str().contains("[I] UNCALIBRATED"));
+    for row in a_rows {
+        let dp_events =
+            row.get("static_dp_eoe_crossings").as_u64() * row.get("words_per_crossing").as_u64();
+        for direction in ["forward", "backward"] {
+            let run = row.get(direction);
+            let eoe = run.get("eoe_events").as_u64();
+            assert_eq!(eoe, dp_events);
+            let bridges = run.get("bridges").as_arr();
+            let bridge_eoe: u64 = bridges
+                .iter()
+                .map(|x| x.get("eo_events").as_u64() + x.get("oe_events").as_u64())
+                .sum();
+            assert_eq!(eoe, bridge_eoe);
+            let islands_pj: f64 = run
+                .get("islands")
+                .as_arr()
+                .iter()
+                .map(|i| i.get("compute_pj").as_f64())
+                .sum();
+            let bridges_pj: f64 = bridges.iter().map(|x| x.get("energy_pj").as_f64()).sum();
+            assert_eq!(run.get("total_pj").as_f64(), islands_pj + bridges_pj);
+        }
+    }
+    let r = &b.get("rows").as_arr()[0];
+    let workload = r.get("workload").as_str();
+    assert_eq!(
+        workload,
+        r.get("forward").get("islands").as_arr()[0]
+            .get("name")
+            .as_str()
+    );
+    let ctrl: String = (0..32u8)
+        .map(char::from)
+        .chain(std::iter::once('\x7f'))
+        .collect();
+    assert!(workload.contains(&ctrl));
+    assert!(b.get("eo_pj_per_word").is_null());
+    assert!(r.get("forward").get("total_pj").is_null());
+    assert!(
+        r.get("backward").get("bridges").as_arr()[0]
+            .get("conversion_pj")
+            .is_null()
+    );
 }

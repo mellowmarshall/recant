@@ -27,16 +27,6 @@ pub(super) const ENTRIES: &[Entry] = &[
         ],
     ),
     (
-        "gcd_euclid_states_its_levels_and_its_facts_are_built",
-        &[
-            (Query, 130_000),
-            (Compile, 380_000),
-            (Lift, 4_200),
-            (LiftIr, 89_000),
-            (SmtIr, 89_000),
-        ],
-    ),
-    (
         "the_newton_loop_is_unrolled_five_times_and_its_bound_is_in_pieces",
         &[
             (Query, 1_100_000),
@@ -61,16 +51,6 @@ pub(super) const ENTRIES: &[Entry] = &[
         &[(LiftIr, 1_700_000), (SmtIr, 1_700_000)],
     ),
     (
-        "tier2_pid_step_builds_all_certificates_deterministically",
-        &[
-            (Query, 24_000_000),
-            (Compile, 9_300),
-            (Lift, 920),
-            (LiftIr, 320_000),
-            (SmtIr, 320_000),
-        ],
-    ),
-    (
         "tier2_every_lifted_loop_passes_the_structural_check",
         &[
             (Query, 49_000_000),
@@ -84,66 +64,6 @@ pub(super) const ENTRIES: &[Entry] = &[
         "tier2_near_misses_of_reads_and_back_edges_are_refused",
         &[
             (Query, 9_200_000),
-            (Compile, 380_000),
-            (Lift, 11_000),
-            (LiftIr, 540_000),
-            (SmtIr, 540_000),
-        ],
-    ),
-    (
-        "tier2_near_misses_of_freshness_joins_and_stops_are_refused",
-        &[
-            (Query, 1_500_000),
-            (Compile, 380_000),
-            (Lift, 11_000),
-            (LiftIr, 540_000),
-            (SmtIr, 540_000),
-        ],
-    ),
-    (
-        "tier2_near_misses_of_guarded_rotations_are_refused",
-        &[
-            (Query, 1_200_000),
-            (Compile, 380_000),
-            (Lift, 8_400),
-            (LiftIr, 540_000),
-            (SmtIr, 540_000),
-        ],
-    ),
-    (
-        "tier2_near_misses_of_nested_loops_are_refused",
-        &[
-            (Query, 1_100_000),
-            (Compile, 380_000),
-            (Lift, 11_000),
-            (LiftIr, 540_000),
-            (SmtIr, 540_000),
-        ],
-    ),
-    (
-        "tier2_near_misses_of_in_place_loops_are_refused",
-        &[
-            (Query, 77_000),
-            (Compile, 380_000),
-            (Lift, 11_000),
-            (LiftIr, 540_000),
-            (SmtIr, 540_000),
-        ],
-    ),
-    (
-        "tier2_near_misses_of_the_stated_relation_are_refused",
-        &[
-            (Query, 8_500_000),
-            (Compile, 380_000),
-            (Lift, 11_000),
-            (LiftIr, 540_000),
-            (SmtIr, 540_000),
-        ],
-    ),
-    (
-        "tier2_near_misses_of_unrolled_loops_are_refused",
-        &[
-            (Query, 3_200_000),
             (Compile, 380_000),
             (Lift, 11_000),
             (LiftIr, 540_000),
@@ -180,16 +100,6 @@ pub(super) const ENTRIES: &[Entry] = &[
         ],
     ),
     (
-        "tier2_suite_certificate_queries_are_built_and_the_same_on_every_build",
-        &[
-            (Query, 440_000_000),
-            (Compile, 380_000),
-            (Lift, 3_800),
-            (LiftIr, 89_000),
-            (SmtIr, 89_000),
-        ],
-    ),
-    (
         "tier2_the_pass_on_every_real_program",
         &[
             (Interp, 3_800_000),
@@ -213,28 +123,6 @@ pub(super) const ENTRIES: &[Entry] = &[
     (
         "tier2_every_line_mutant_is_refused_by_both_gates_or_read_alike",
         &[(Lift, 25_000), (LiftIr, 93_000_000), (SmtIr, 93_000_000)],
-    ),
-    (
-        "tier2_long_calls_and_a_real_far_jump_run_and_match",
-        &[
-            (Emu, 300_000),
-            (Interp, 150_000),
-            (Parse, 670_000),
-            (Compile, 96_000),
-        ],
-    ),
-    (
-        "tier2_near_misses_of_long_calls_are_refused",
-        &[(Parse, 260_000), (Compile, 51_000)],
-    ),
-    (
-        "tier2_real_kernels_compile_under_their_contract_check_and_run_alike",
-        &[
-            (Emu, 750_000),
-            (Compile, 180_000),
-            (Lift, 9_100),
-            (LiftIr, 2_700_000),
-        ],
     ),
     (
         "tier2_the_cost_by_procedure_is_the_whole_compiles_on_the_real_programs",
@@ -297,27 +185,8 @@ pub(super) const ENTRIES: &[Entry] = &[
         &[(Lift, 8_100), (LiftIr, 1_700_000), (SmtIr, 1_700_000)],
     ),
     (
-        "tier2_every_program_slice_1_accepts_is_compiled_and_encoded",
-        &[
-            (Query, 9_000_000),
-            (Parse, 15_000),
-            (Compile, 18_000),
-            (Lift, 2_100),
-            (LiftIr, 420_000),
-        ],
-    ),
-    (
         "tier2_every_real_line_changed_by_a_token_is_refused_by_the_checker",
         &[(SmtIr, 82_000_000)],
-    ),
-    (
-        "tier2_lift_simulation_queries_are_built_and_the_same_on_every_build",
-        &[
-            (Query, 14_000_000),
-            (Lift, 2_100),
-            (LiftIr, 420_000),
-            (SmtIr, 840_000),
-        ],
     ),
     (
         "tier2_near_misses_of_local_arrays_and_copies_are_refused_by_the_checker",
@@ -343,25 +212,6 @@ pub(super) const ENTRIES: &[Entry] = &[
             (SmtIr, 2_200_000),
         ],
     ),
-    (
-        "tier2_simulation_queries_are_built_and_the_same_on_every_build",
-        &[
-            (Query, 41_000_000),
-            (Parse, 44_000),
-            (Compile, 22_000),
-            (Lift, 6_100),
-            (LiftIr, 1_300_000),
-        ],
-    ),
-    (
-        "tier2_lift_queries_are_the_same_on_every_build",
-        &[
-            (Query, 15_000_000),
-            (Lift, 2_000),
-            (LiftIr, 420_000),
-            (SmtIr, 420_000),
-        ],
-    ),
     // the reproductions of certs.lock with no solver (#564): the 5 bodies
     // of the audit tier, and #551's 3 solver tests, each on a replay that
     // records, compared with the lock's rows of those tests
@@ -384,65 +234,5 @@ pub(super) const ENTRIES: &[Entry] = &[
             (LiftIr, 240_000),
             (SmtIr, 240_000),
         ],
-    ),
-    (
-        "tier2_pid_round_sat_and_fft_quarter_cos_build_all_certificates",
-        &[
-            (Query, 5_400_000),
-            (Compile, 850),
-            (Lift, 180),
-            (LiftIr, 2_500_000),
-            (SmtIr, 2_500_000),
-        ],
-    ),
-    (
-        "tier2_xcorr_fft_len_builds_all_certificates",
-        &[
-            (Query, 2_700_000),
-            (Compile, 2_000),
-            (Lift, 60),
-            (LiftIr, 4_500_000),
-            (SmtIr, 4_500_000),
-        ],
-    ),
-    (
-        "tier2_beachhead_12_builds_all_certificates",
-        &[
-            (Query, 7_500_000),
-            (Compile, 2_600),
-            (Lift, 630),
-            (LiftIr, 24_000_000),
-            (SmtIr, 24_000_000),
-        ],
-    ),
-    (
-        "tier2_aes128_encrypt_near_misses_and_mutants_in_both_readers",
-        &[(LiftIr, 1_700_000), (SmtIr, 1_700_000)],
-    ),
-    (
-        "tier2_aes128_encrypt_certificates_and_lifted_mutants",
-        &[
-            (Query, 67_000_000),
-            (Lift, 15_000),
-            (LiftIr, 20_000_000),
-            (SmtIr, 20_000_000),
-        ],
-    ),
-    (
-        "tier2_aes128_decrypt_near_misses_and_mutants_in_both_readers",
-        &[(LiftIr, 2_500_000), (SmtIr, 2_500_000)],
-    ),
-    (
-        "tier2_aes128_decrypt_certificates_and_lifted_mutants",
-        &[
-            (Query, 130_000_000),
-            (Lift, 28_000),
-            (LiftIr, 30_000_000),
-            (SmtIr, 30_000_000),
-        ],
-    ),
-    (
-        "tier2_lift_wavelet_readers_agree_on_real_workloads_ir",
-        &[(LiftIr, 930_000), (SmtIr, 930_000)],
     ),
 ];

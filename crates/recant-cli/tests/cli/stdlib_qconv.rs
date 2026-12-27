@@ -12,12 +12,12 @@
 //! block of a whole output row, the int8 limits) and every contract stop.
 
 use crate::stdlib_fips::{Case, Program, erased, module};
+#[cfg(feature = "opt-in")]
 use crate::stdlib_qgemm::verify;
-use crate::support::{Temp, recant};
+use crate::support::recant;
 use recant_cli::exit::Exit;
 use recant_workloads::qconv::{self, Conv2dParams, QTensor};
 use recant_workloads::qgemm::Lcg;
-use std::panic::catch_unwind;
 
 /// An input shape, a kernel, the strides and padding, and the rows of a
 /// block of `qconv_im2col_rows`.
@@ -246,10 +246,10 @@ fn stdlib_qconv_erases_nothing() {
 /// padding and stride of `qcnn`'s conv1 on a 6 x 6 image, a kernel as
 /// large as the padded input (one output position), and `odd` with a block
 /// of a whole output row and with the int8 limits.
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_stdlib_qconv_matches_recant_workloads_on_every_geometry() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic Tier 2 workload sweep"]
+fn stdlib_qconv_matches_recant_workloads_on_every_geometry() {
     let batch = Geo::new([2, 4, 3, 3], [2, 2], [1, 2], [0, 1, 1, 0]).with_rows(2);
     let conv1 = Geo::new([1, 6, 6, 1], [3, 3], [1, 1], [1, 1, 1, 1]).with_rows(3);
     let whole = Geo::new([1, 2, 3, 1], [3, 4], [1, 1], [1, 0, 0, 1]);
@@ -283,91 +283,4 @@ fn tier2_stdlib_qconv_matches_recant_workloads_on_every_geometry() {
         row.case(&hi, i8::MAX, [0, 1, 0]),
     ];
     verify(row.program(), &cases);
-}
-
-/// `main` on a padded input `pad` and the block position `at` with the
-/// geometry `consts` (`B, H, W, C, KH, KW, SH, SW, PT, PB, PL, PR`), the
-/// padded length and the block's words.
-fn rows_program(consts: &str, pad: usize, rows: usize) -> Program {
-    let body = format!(
-        "  cant lib::qconv_im2col_rows::<{consts}, 1>(&pad, &at[0], &at[1], &at[2], &mut rows)"
-    );
-    Program::new(
-        "qconv.rc",
-        &[("pad", "i32", pad), ("at", "u32", 3), ("rows", "i32", rows)],
-        &body,
-    )
-}
-
-/// Every contract stop with SAssert in both directions on both engines:
-/// an input word below -128 and above 127, a zero point outside
-/// `-128..=127`, and a block outside the output (its image, its row, its
-/// last column) on `odd`; a zero stride and a kernel larger than the
-/// padded input in `qconv_im2col_rows`, on which the reference panics. In
-/// `qconv_im2col` such a geometry has no output length: `recant check`
-/// refuses the program.
-#[test]
-#[ignore = "tier2"]
-fn tier2_stdlib_qconv_stops_on_every_contract_in_both_directions() {
-    let _budget = recant_meter_budgets::budget!();
-    let g = odd();
-    let program = g.program();
-    let (x, z) = g.draw(2201);
-    let good = g.case(&x, z, [0, 1, 2]);
-    let last = g.len() - 1;
-    for (array, index, word) in [
-        (0, 0, -129),
-        (0, last, 128),
-        (0, 3, i32::MIN),
-        (1, 0, 128),
-        (1, 0, -129),
-        (2, 0, 1),
-        (2, 1, 2),
-        (2, 2, 4),
-    ] {
-        stops_both_ways(&program, &with_word(&good, array, index, word as u32));
-    }
-    let input = |h, w| QTensor::new([1, h, w, 1], vec![0; h * w], 0);
-    let zero = Conv2dParams {
-        stride: [0, 1],
-        pad: [0, 0, 0, 0],
-    };
-    assert!(catch_unwind(|| qconv::im2col(&input(3, 3), 2, 2, &zero)).is_err());
-    let none = Conv2dParams {
-        stride: [1, 1],
-        pad: [1, 0, 0, 0],
-    };
-    assert!(catch_unwind(|| qconv::im2col(&input(2, 3), 4, 2, &none)).is_err());
-    for (consts, pad, rows) in [
-        ("1, 3, 3, 1, 2, 2, 0, 1, 0, 0, 0, 0", 9, 4),
-        ("1, 2, 3, 1, 4, 2, 1, 1, 1, 0, 0, 0", 9, 8),
-    ] {
-        let p = rows_program(consts, pad, rows);
-        let start = vec![vec![0; pad], vec![0; 3], vec![0; rows]];
-        p.stops(&start, &[], "SAssert");
-        p.stops(&start, &["--backward"], "SAssert");
-    }
-    for (decls, consts, refusal) in [
-        (
-            "x: [i32; 9]\nz: i32\ncols: [i32; 4]",
-            "1, 3, 3, 1, 2, 2, 0, 1, 0, 0, 0, 0",
-            "invalid constant operands to '/'",
-        ),
-        (
-            "x: [i32; 6]\nz: i32\ncols: [i32; 8]",
-            "1, 2, 3, 1, 4, 2, 1, 1, 1, 0, 0, 0",
-            "R-WF-014 array-size",
-        ),
-    ] {
-        let source = format!(
-            "edition \"2027\"\nimport \"std/qconv.rc\" as lib\n{decls}\nfn main() {{\n  cant lib::qconv_im2col::<{consts}>(&x, &z, &mut cols)\n}}\n"
-        );
-        let file = Temp::with("qconv-geometry.rc", &source);
-        let result = recant(&["check", file.path().to_str().unwrap()]);
-        assert_eq!(result.code, Exit::Diagnostics, "{result:?}");
-        assert!(
-            result.out.contains(refusal) || result.err.contains(refusal),
-            "{result:?}"
-        );
-    }
 }

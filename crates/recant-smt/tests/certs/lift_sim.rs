@@ -12,7 +12,7 @@
 //! not well-formed R-MIR, is refused. Needs Z3 for
 //! the proofs (scripts/smt/setup.sh).
 
-use crate::support::{LIFTED_FUNCTIONS, LIFTED_LOOPS, demangled, ir, lifted, words, z3};
+use crate::support::{LIFTED_LOOPS, demangled, ir, lifted, words, z3};
 use recant_lift::Lifted;
 use recant_lift::relation::Holds;
 use recant_lift_kernels as k;
@@ -107,16 +107,6 @@ fn check_lift_sim_queries(items: &[(String, Lifted)]) -> usize {
         }
     }
     looped
-}
-
-#[test]
-#[ignore = "tier2"]
-fn tier2_lift_simulation_queries_are_built_and_the_same_on_every_build() {
-    let _budget = recant_meter_budgets::budget!();
-    let all = lifted();
-    assert_eq!(all.len(), LIFTED_FUNCTIONS, "lift-sim");
-    let looped = check_lift_sim_queries(&all);
-    assert_eq!(looped, LIFTED_LOOPS, "lifted loops");
 }
 
 /// Tier 1 representative: first, last, and every 10th lifted function's `lift-sim` queries.

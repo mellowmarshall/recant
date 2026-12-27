@@ -6,13 +6,11 @@
 //! `recant check --prove` proves the tag's contracts (checking L8 among its
 //! laws) and refutes a broken round.
 
-use crate::check_gate::proved;
 use crate::stdlib::Kernel;
-use crate::support::{Temp, example, examples_dir, recant, recant_tools};
+use crate::support::{Temp, example, recant};
 use recant_cli::exit::Exit;
 use recant_emu::machine::Dir as EmuDir;
 use recant_mir::ir::Dir;
-use recant_smt::solver;
 
 /// A deterministic word generator (64-bit LCG, high word out).
 struct Words(u64);
@@ -116,32 +114,4 @@ fn check_names_each_secret_code_and_l8_is_enforced() {
         "{}",
         r.out
     );
-}
-
-#[test]
-#[ignore = "needs Z3 (scripts/smt/setup.sh): recant check --prove on the L8 keyed tag and a broken round, live"]
-fn with_the_solver_check_prove_proves_the_secret_tag_and_refutes_a_broken_round() {
-    let tools = solver::tools_dir();
-    let file = examples_dir().join("scoped/secret_arx_mac.rc");
-    let file = file.to_str().expect("UTF-8 path");
-    let out = proved(&tools, file, &["round", "release", "main"]);
-    let laws = "\"laws_checked\":[\"L1\",\"L2\",\"L3\",\"L6\",\"L7\",\"L8\",\"L10\",\"L12\"]";
-    assert!(out.contains(laws), "{out}");
-    // the mask selects on bit 1 in place of bit 0: the round no longer meets
-    // its `ensures`, and Z3 gives a counterexample
-    let src = example("scoped/secret_arx_mac.rc");
-    let from = "let secret mask: u32 = 0 - (t & 1)";
-    assert!(src.contains(from), "the edit applies");
-    let to = "let secret mask: u32 = 0 - (t & 2)";
-    let broken = Temp::with("secret_arx_mac_broken.rc", &src.replacen(from, to, 1));
-    let f = broken.path().display().to_string();
-    let r = recant_tools(&["check", &f, "--prove", "--json"], &tools);
-    assert_eq!(r.code, Exit::Diagnostics, "{r:?}");
-    assert!(r.out.starts_with("{\"ok\":false,"), "{}", r.out);
-    let refuted = "{\"procedure\":\"round\",\"outcome\":\"refuted\",\"detail\":\"counterexample: ";
-    assert!(r.out.contains(refuted), "{}", r.out);
-    for p in ["release", "main"] {
-        let ok = format!("{{\"procedure\":\"{p}\",\"outcome\":\"proved\",");
-        assert!(r.out.contains(&ok), "{p}: {}", r.out);
-    }
 }

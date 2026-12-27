@@ -93,7 +93,8 @@ fn folds(ir: &str) -> Folds {
 }
 
 #[test]
-fn mul_mod_folds_alike_and_reads_in_both_readers() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_mul_mod_folds_alike_and_reads_in_both_readers() {
     let (lifter, checker) = folds(ir());
     assert_eq!(lifter, checker, "the folds agree");
     let folded = checker.expect("folds").expect("the loop of five blocks");
@@ -132,7 +133,8 @@ fn mul_mod_folds_alike_and_reads_in_both_readers() {
 }
 
 #[test]
-fn mul_mod_near_misses_are_refused_by_name_by_both_readers() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_mul_mod_near_misses_are_refused_by_name_by_both_readers() {
     let ir = ir();
     let sym = mul_mod_ir::symbol(ir);
     for nm in mul_mod_ir::near_misses(ir) {
@@ -258,8 +260,8 @@ fn live(cache: &Cache, c: &Certificate) -> cert::Verdict {
 }
 
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn mul_mod_certificates_prove_with_z3() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_mul_mod_certificates_prove_with_z3() {
     let (f, l) = both(ir());
     let cache = Cache::standard();
     for c in recant_smt::lift_two64_mul::lemmas()
@@ -281,7 +283,8 @@ fn mul_mod_certificates_prove_with_z3() {
 }
 
 #[test]
-fn mul_mod_mutants_are_refused_by_lift_struct() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_mul_mod_mutants_are_refused_by_lift_struct() {
     let ir = ir();
     let (f, _) = both(ir);
     let want = [
@@ -317,8 +320,8 @@ fn refuted(cache: &Cache, what: &str, c: &Certificate) {
 }
 
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn mul_mod_mutants_and_wrong_groups_are_refuted_with_z3() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_mul_mod_mutants_and_wrong_groups_are_refuted_with_z3() {
     let ir = ir();
     let (f, _) = both(ir);
     let cache = Cache::standard();
@@ -345,7 +348,8 @@ fn same_cert(a: &Certificate, b: &Certificate) {
 /// its effect), each certificate carries the check's lemmas once, and no
 /// group of a lift the structural check refuses runs as its effect.
 #[test]
-fn mul_mod_groups_run_as_their_effect() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_mul_mod_groups_run_as_their_effect() {
     let ir = ir();
     let (f, l) = both(ir);
     let checked = l.checked().expect("checked");
@@ -410,8 +414,8 @@ fn mul_mod_groups_run_as_their_effect() {
 /// `lift-sim`; the real `lift` with its two-word `add` lemma replaced by a
 /// refuted one (a sum's carry signed) is not proved.
 #[test]
-#[ignore = "needs Z3 (scripts/smt/setup.sh): mul_mod summaries never prove a broken lift"]
-fn mul_mod_summaries_refute_broken_walks_and_lemmas_with_z3() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_mul_mod_summaries_refute_broken_walks_and_lemmas_with_z3() {
     let (f, l) = both(ir());
     let cache = Cache::standard();
     let broken = [

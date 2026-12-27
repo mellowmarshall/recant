@@ -45,7 +45,8 @@ fn both(ir: &str) -> (Func, Lifted) {
 }
 
 #[test]
-fn encrypt_walks_write_one_text_and_read_one_callee() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_encrypt_walks_write_one_text_and_read_one_callee() {
     let ir = ir();
     let text = walked(ir, &enc::encrypt(ir));
     let body = &text[1..];
@@ -78,9 +79,8 @@ fn encrypt_walks_write_one_text_and_read_one_callee() {
 }
 
 #[test]
-#[ignore = "tier2"]
-fn tier2_aes128_encrypt_near_misses_and_mutants_in_both_readers() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_aes128_encrypt_near_misses_and_mutants_in_both_readers() {
     let ir = ir();
     for m in enc::near_misses(ir) {
         let lifter = recant_lift::lift(&m.ir, &m.read)
@@ -121,9 +121,8 @@ fn certificates(ir: &str, (f, l): (&Func, &Lifted)) -> Vec<(&'static str, Certif
 }
 
 #[test]
-#[ignore = "tier2"]
-fn tier2_aes128_encrypt_certificates_and_lifted_mutants() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_aes128_encrypt_certificates_and_lifted_mutants() {
     let ir = ir();
     let (f, l) = both(ir);
     let certs = certificates(ir, (&f, &l));
@@ -140,8 +139,8 @@ fn tier2_aes128_encrypt_certificates_and_lifted_mutants() {
 }
 
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn aes_encrypt_certificates_prove_with_z3() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_aes_encrypt_certificates_prove_with_z3() {
     let ir = ir();
     let cache = Cache::standard();
     let (f, l) = both(ir);

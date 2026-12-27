@@ -1,4 +1,5 @@
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_matches_recant_check_on_scalar_match_errors() {
     let cases: &[(&str, &str)] = &[
         (
@@ -109,6 +110,7 @@ fn stage1_matches_recant_check_on_scalar_match_errors() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_fails_closed_on_deferred_scalar_match_forms() {
     let cases = [
         format!(

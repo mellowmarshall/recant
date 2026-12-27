@@ -6,6 +6,7 @@ use crate::support::{Temp, TempDir, recant};
 use recant_cli::exit::Exit;
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn spec_with_trait_instances_budgets_and_executable_proofs() {
     let path = root().join("spec/lang/ed2027/simd_fixed_law.rc");
     let source = std::fs::read_to_string(path).expect("read the SIMD spec");
@@ -26,6 +27,7 @@ fn spec_with_trait_instances_budgets_and_executable_proofs() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn qmul_rounds_signed_halves_and_wraps_full_products() {
     let source = r#"edition "2027"
 a: q16
@@ -55,6 +57,7 @@ fn main() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn fixed_arrays_structs_locals_and_conversions() {
     run_parity(
         r#"edition "2027"
@@ -82,6 +85,7 @@ fn main() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn lane_rotations_swaps_and_updates() {
     run_parity(
         r#"edition "2027"
@@ -113,6 +117,7 @@ fn main() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn nested_secret_lanes_and_public_indices() {
     run_parity(
         r#"edition "2027"
@@ -130,6 +135,7 @@ fn main() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn law_and_proof_bodies_execute_in_both_directions() {
     run_parity(
         r#"edition "2027"
@@ -144,6 +150,7 @@ fn main() { cant go(&mut x) }
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn modulo_rotations_preserve_effects_and_store_layout() {
     let source = r#"edition "2027"
 v: simd<u32, 4>
@@ -169,6 +176,7 @@ fn main() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn laws_can_declare_burn_and_horizon() {
     run_parity(
         r#"edition "2027"
@@ -183,6 +191,7 @@ fn main() { x += 1 }
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn vector_places_and_lane_arguments() {
     run_parity(
         r#"edition "2027"
@@ -211,6 +220,7 @@ fn main() { cant inc(&mut v[0]) }
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn fixed_constants_and_vector_fields() {
     run_parity(
         r#"edition "2027"
@@ -245,6 +255,7 @@ fn main() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn constant_lane_index_traps_only_when_executed() {
     let source = "edition \"2027\"\nv: simd<u32, 4>\nfn main() { v[4] += 1 }\n";
     let f = Temp::with("bounds.rc", source);
@@ -269,6 +280,7 @@ fn constant_lane_index_traps_only_when_executed() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn compound_fixed_constants_and_rounding() {
     run_parity(
         r#"edition "2027"
@@ -302,6 +314,7 @@ fn main() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn signed_narrow_inputs_wrap_before_conversion() {
     run_parity(
         r#"edition "2027"
@@ -324,6 +337,7 @@ fn main() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn fixed_casts_and_limits() {
     run_parity(
         r#"edition "2027"
@@ -357,6 +371,7 @@ fn main() {
 include!("selfhost_simd_fixed_law_generics.rs");
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn generic_rotl_lanes_shares_indexed_reads_per_instance() {
     run_parity(
         r#"edition "2027"
@@ -380,6 +395,7 @@ fn main() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn generic_rotl_lanes_rejects_signed_amount_in_second_instance() {
     let source = r#"edition "2027"
 a: simd<u32, 4>
@@ -402,6 +418,7 @@ fn main() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn vector_tuple_fields_and_indexed_rotations() {
     run_parity(
         r#"edition "2027"
@@ -426,6 +443,7 @@ fn main() { rotl_lanes(v, w[0]) }
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn constant_function_keeps_fixed_scale() {
     run_parity(
         r#"edition "2027"
@@ -440,6 +458,7 @@ fn main() { x += C }
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn swap_vectors_and_distinct_lanes() {
     run_parity(
         r#"edition "2027"

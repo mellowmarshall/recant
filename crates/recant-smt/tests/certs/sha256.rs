@@ -98,7 +98,8 @@ fn certificates(f: &Func, l: &Lifted) -> Vec<(&'static str, Certificate)> {
 }
 
 #[test]
-fn sha256_compress_fixed_walks_agree_and_refuse_near_misses() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_sha256_compress_fixed_walks_agree_and_refuse_near_misses() {
     let ir = opt2_ir();
     let sym = sha256_ir::compress(ir);
     let text = walked(ir, &sym);
@@ -172,8 +173,8 @@ fn sha256_compress_fixed_walks_agree_and_refuse_near_misses() {
 }
 
 #[test]
-#[ignore = "needs Z3 (scripts/smt/setup.sh): sha256::compress fixed-walk certificates"]
-fn sha256_compress_fixed_certificates_prove_with_z3() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_sha256_compress_fixed_certificates_prove_with_z3() {
     let cache = Cache::standard();
     let (f, l) = both(opt2_ir());
     let certs = certificates(&f, &l);
@@ -204,8 +205,8 @@ fn sha256_compress_fixed_certificates_prove_with_z3() {
 }
 
 #[test]
-#[ignore = "needs Z3 (scripts/smt/setup.sh): sha256::compress fixed-walk mutant refutation"]
-fn sha256_compress_fixed_mutants_refute_with_z3() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_sha256_compress_fixed_mutants_refute_with_z3() {
     let cache = Cache::standard();
     let solver = z3();
     let ir = opt2_ir();

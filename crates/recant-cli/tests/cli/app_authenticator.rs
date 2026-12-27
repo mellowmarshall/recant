@@ -16,18 +16,23 @@
 //! and I/O crossings of every procedure, the stop on a nonzero challenge
 //! word before a run and the stop when the input has fewer than 8 words.
 
-use crate::stdlib_fips::{Program, erased, named};
+use crate::stdlib_fips::erased;
+#[cfg(feature = "opt-in")]
+use crate::stdlib_fips::{Program, named};
 use crate::support::{Temp, csv, recant};
 use crate::tiers::root;
 use recant_cli::exit::Exit;
+#[cfg(feature = "opt-in")]
 use recant_workloads::hmac;
 
 const CH: usize = 8;
+#[cfg(feature = "opt-in")]
 const MSG: usize = 11;
 const LIMITS: [&str; 6] = [
     "--steps", "10000000", "--fuel", "10000000", "--budget", "10000000",
 ];
 
+#[cfg(feature = "opt-in")]
 struct Auth {
     key: Vec<u8>,
     id: [u32; 2],
@@ -40,6 +45,7 @@ fn app() -> String {
     path.to_str().expect("a UTF-8 path").to_owned()
 }
 
+#[cfg(feature = "opt-in")]
 fn be_words(bytes: &[u8]) -> Vec<u32> {
     bytes
         .chunks(4)
@@ -47,8 +53,10 @@ fn be_words(bytes: &[u8]) -> Vec<u32> {
         .collect()
 }
 
+#[cfg(feature = "opt-in")]
 struct Lcg(u64);
 
+#[cfg(feature = "opt-in")]
 impl Lcg {
     fn next(&mut self) -> u32 {
         self.0 = self
@@ -60,6 +68,7 @@ impl Lcg {
 }
 
 /// The key of the run of `spec/apps/README.md`: the 32 bytes 0x00 to 0x1F.
+#[cfg(feature = "opt-in")]
 fn readme_key() -> Vec<u8> {
     (0..32).collect()
 }
@@ -67,6 +76,7 @@ fn readme_key() -> Vec<u8> {
 /// The challenge of the run of `spec/apps/README.md`: 1 to 8.
 const README_CHALLENGE: [u32; CH] = [1, 2, 3, 4, 5, 6, 7, 8];
 
+#[cfg(feature = "opt-in")]
 fn auths() -> Vec<Auth> {
     let mut g = Lcg(2183);
     let id = [0x0011_2233, 0x4455_6677];
@@ -120,6 +130,7 @@ fn auths() -> Vec<Auth> {
 
 /// The message of the run: the identifier, the counter `counter` and the
 /// challenge, 44 bytes.
+#[cfg(feature = "opt-in")]
 fn message(a: &Auth, counter: u32) -> Vec<u32> {
     let mut m = a.id.to_vec();
     m.push(counter);
@@ -127,11 +138,13 @@ fn message(a: &Auth, counter: u32) -> Vec<u32> {
     m
 }
 
+#[cfg(feature = "opt-in")]
 fn msg_bytes(m: &[u32]) -> Vec<u8> {
     m.iter().flat_map(|w| w.to_be_bytes()).collect()
 }
 
 /// The response of the run: the counter, then the eight tag words.
+#[cfg(feature = "opt-in")]
 fn response(a: &Auth) -> Vec<u32> {
     let tag = hmac::hmac_sha256(&a.key, &msg_bytes(&message(a, a.counter)));
     let mut out = vec![a.counter];
@@ -139,6 +152,7 @@ fn response(a: &Auth) -> Vec<u32> {
     out
 }
 
+#[cfg(feature = "opt-in")]
 fn run(a: &Auth, opt: Option<&str>) -> String {
     let app = app();
     let input = csv(&a.challenge);
@@ -168,6 +182,7 @@ fn run(a: &Auth, opt: Option<&str>) -> String {
 }
 
 /// The words that the `engine` line of `out` committed.
+#[cfg(feature = "opt-in")]
 fn committed(out: &str, engine: &str) -> Vec<u32> {
     let line = out
         .lines()
@@ -182,6 +197,7 @@ fn committed(out: &str, engine: &str) -> Vec<u32> {
 
 /// A verifier: `std/hmac.rc` `hmac_sha256_verify` on three responses of
 /// one run, under the device key.
+#[cfg(feature = "opt-in")]
 fn verifier() -> Program {
     let mut arrays = vec![("secret k0", "u32", 16), ("len", "u32", 1)];
     let names: Vec<[String; 3]> = (0..3)
@@ -203,6 +219,7 @@ fn verifier() -> Program {
 /// The verifier accepts the response of the run, and refuses it with tag
 /// bit 0 of word 1 changed and with the counter changed by 1: the verifier
 /// builds the message from the received counter. One run on both engines.
+#[cfg(feature = "opt-in")]
 fn verifies_and_refuses(verifier: &Program, a: &Auth) {
     let sent = response(a);
     let mut bit = sent.clone();
@@ -218,10 +235,10 @@ fn verifies_and_refuses(verifier: &Program, a: &Auth) {
     assert_eq!(oks, [1, 0, 0], "counter {}", a.counter);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_app_authenticator_matches_recant_workloads_on_both_engines_with_and_without_opt() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic Tier 2 workload sweep"]
+fn app_authenticator_matches_recant_workloads_on_both_engines_with_and_without_opt() {
     let auths = auths();
     let random = 6;
     assert_eq!(auths[1].key.len(), 64);

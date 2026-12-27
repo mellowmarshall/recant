@@ -8,13 +8,11 @@
 //! `recant check` diagnostics for bad literals and `const`s; and, live
 //! with Z3, `recant check --prove` on the codec's contracts.
 
-use crate::check_gate::proved;
 use crate::stdlib::Kernel;
-use crate::support::{Temp, example, examples_dir, recant, recant_tools};
+use crate::support::{Temp, example, examples_dir, recant};
 use recant_cli::exit::Exit;
 use recant_emu::machine::Dir as EmuDir;
 use recant_mir::ir::Dir;
-use recant_smt::solver;
 
 /// The corner words: 0, 1, i32::MAX, i32::MIN and u32::MAX.
 const CORNERS: [u32; 5] = [0, 1, 0x7FFF_FFFF, 0x8000_0000, 0xFFFF_FFFF];
@@ -203,26 +201,4 @@ fn check_reports_bad_literals_and_bad_consts_with_their_codes() {
     let clean = examples_dir().join("scoped/frame_codec.rc");
     let r = recant(&["check", &clean.display().to_string()]);
     assert_eq!((r.code, r.err.as_str()), (Exit::Ok, ""), "{r:?}");
-}
-
-#[test]
-#[ignore = "needs Z3 (scripts/smt/setup.sh): recant check --prove on frame_codec.rc and a broken copy, live"]
-fn with_the_solver_check_prove_proves_the_frame_codec_and_refutes_a_broken_one() {
-    let tools = solver::tools_dir();
-    let file = examples_dir().join("scoped/frame_codec.rc");
-    proved(&tools, &file.display().to_string(), &["encode", "decode"]);
-    let src = example("scoped/frame_codec.rc");
-    let from = "  ensures x >> VER_SHIFT == f.ver";
-    assert!(src.contains(from), "the edit applies");
-    let broken = Temp::with(
-        "frame_codec_broken.rc",
-        &src.replacen(from, "  ensures x >> KIND_SHIFT == f.ver", 1),
-    );
-    let f = broken.path().display().to_string();
-    let r = recant_tools(&["check", &f, "--prove", "--json"], &tools);
-    assert_eq!(r.code, Exit::Diagnostics, "{r:?}");
-    let refuted = "{\"procedure\":\"encode\",\"outcome\":\"refuted\",\"detail\":\"counterexample: ";
-    assert!(r.out.contains(refuted), "{}", r.out);
-    let one = "{\"procedure\":\"decode\",\"outcome\":\"proved\",";
-    assert!(r.out.contains(one), "{}", r.out);
 }

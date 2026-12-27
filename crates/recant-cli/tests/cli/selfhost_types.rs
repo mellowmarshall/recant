@@ -160,6 +160,7 @@ const STORES: [(&str, &[&str]); 3] = [
 ];
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_c_matches_recant_run_on_typed_scalars() {
     for (src, stores) in STORES {
         let file = Temp::with("typed.rc", src);
@@ -189,6 +190,7 @@ fn stage1_c_matches_recant_run_on_typed_scalars() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_typed_programs_where_the_rust_compiler_does() {
     let g = "u8 x\ni8 y\nbool f\nu16 h\ni16 k\nu32 r\ni32 s\nw\narray u8 a[4]\narray i16 b[4]\n";
     let main = format!("{g}procedure main\n");
@@ -277,6 +279,7 @@ fn stage1_refuses_typed_programs_where_the_rust_compiler_does() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_accepts_the_typed_neighbours_the_rust_compiler_accepts() {
     let g = "u8 x\ni8 y\nbool f\nu16 h\ni16 k\nu32 r\ni32 s\nw\narray u8 a[4]\narray i16 b[4]\n";
     let main = format!("{g}procedure main\n");
@@ -325,6 +328,7 @@ fn stage1_accepts_the_typed_neighbours_the_rust_compiler_accepts() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_prints_typed_forms_that_read_back_to_the_same_rmir() {
     let src = "edition \"2026\"\nu8 x\nbool f\narray i16 b[2]\nprocedure p(u8 c, d)\n  local i16 t = 0 do\n    t <=> b[1]\n  delocal t = 0;\n  c += 1\nprocedure main\n  local g = 1 do\n    call p(x, g)\n  delocal g = 1\n";
     let file = Temp::with("typed.rc", src);

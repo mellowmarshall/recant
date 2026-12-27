@@ -35,6 +35,7 @@ use recant_spice::lal2_prefix as px;
 /// offline Gate 3 ngspice store (same upstream measurement input category as
 /// `tests/data/bank_traces.tsv`; cross-checked against the store by the opt-in
 /// `bank_slow_block_symtree_g3b_cached` test).
+#[cfg(feature = "opt-in")]
 pub(crate) const OLD_SEG0: &str = include_str!("../data/g3b_old_seg0.txt");
 
 /// Gate 2's Fix 8 closed-loop plant per rail: frozen SPICE store extract from
@@ -46,6 +47,7 @@ pub(crate) const KEPT: usize = 2697;
 
 /// `old_seg0`'s switching part per rail, V (#774 forensics C1,
 /// `vectors.json` `C1_sw_seg0`): the rail error after a DC calibration.
+#[cfg(feature = "opt-in")]
 pub(crate) const SW_SEG0: [f64; TICKS] = [
     -0.008504830131e-3,
     -0.021122243396e-3,
@@ -111,12 +113,14 @@ pub(crate) fn forecast_rails(
 }
 
 /// Gate 3's conductance per rail at `scale`, S.
+#[cfg(feature = "opt-in")]
 fn g3(scale: f64) -> [f64; TICKS] {
     std::array::from_fn(|p| scale * [0.880e-3, 0.953e-3][p % 2])
 }
 
 /// Gate 3's rails on `old_seg0`'s base at `g`: each rail's error from
 /// `dv0`, its surplus from `ires`.
+#[cfg(feature = "opt-in")]
 fn g3_rails(
     g: &[f64; TICKS],
     dv0: impl Fn(usize, &[Cx; ORDER + 1]) -> f64,
@@ -308,12 +312,13 @@ fn tier2_gate3b_step0b_fix8_gate2_closed_loop_pins() {
 /// regression bars hold on this reading (996 / 980 / 772 / 17). On the
 /// `V_L` reading ([`FALSIFY_V_L`]: 1000 / 1000 / 964 / 505) both +0.20 mV
 /// (96.4 %) and +0.398 mV (50.5 %) still fail Step 1.5's 98 % GO bar.
+#[cfg(feature = "opt-in")]
 const FALSIFY: [(f64, usize); 4] = [(0.0, 996), (0.05e-3, 980), (0.20e-3, 772), (0.398e-3, 17)];
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_gate3b_falsifiability_pins() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic SPICE deck/bank sweep"]
+fn gate3b_falsifiability_pins() {
     let cp = coupling(mc::sigma_of_fwhm(10.0), 0.0);
     let mut got = Vec::new();
     for (dv, _) in FALSIFY {
@@ -338,6 +343,7 @@ fn tier2_gate3b_falsifiability_pins() {
 /// The same pins from a `V_L` residual (V): each rail's resting error is
 /// [`mc::resting`] of it at `α_s = 1` (the function Step 1.5 calls), so
 /// it sits `H_odd` of `old_seg0`'s base (about 0.12 mV) lower.
+#[cfg(feature = "opt-in")]
 const FALSIFY_V_L: [(f64, usize); 4] = [
     (0.0, 1000),
     (0.05e-3, 1000),
@@ -345,10 +351,10 @@ const FALSIFY_V_L: [(f64, usize); 4] = [
     (0.398e-3, 505),
 ];
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_gate3b_falsifiability_v_l_pins() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic SPICE deck/bank sweep"]
+fn gate3b_falsifiability_v_l_pins() {
     let cp = coupling(mc::sigma_of_fwhm(10.0), 0.0);
     let mut got = Vec::new();
     for (v, _) in FALSIFY_V_L {
@@ -374,12 +380,13 @@ fn tier2_gate3b_falsifiability_v_l_pins() {
 /// The 1.5× `G` pins (resting errors `SW_SEG0` as they are): seeds of
 /// 1,000 passing with the calibration's harmonic share `2 α_k ΔI_cal`
 /// in the drive, and with DC only.
+#[cfg(feature = "opt-in")]
 const COUPLED: (usize, usize) = (999, 0);
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_gate3b_coupled_vs_dc_only_pins() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic SPICE deck/bank sweep"]
+fn gate3b_coupled_vs_dc_only_pins() {
     let sigma = mc::sigma_of_fwhm(10.0);
     let (g, t) = (g3(1.5), parse_table(OLD_SEG0));
     let one = |coupled| {

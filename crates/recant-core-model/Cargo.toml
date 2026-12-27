@@ -25,5 +25,8 @@ recant-smt = { path = "../recant-smt" }
 recant-syntax = { path = "../recant-syntax" }
 recant-workloads = { path = "../recant-workloads" }
 
+[features]
+opt-in = []
+
 [lints]
 workspace = true

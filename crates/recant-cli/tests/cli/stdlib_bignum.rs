@@ -1,12 +1,17 @@
+#[cfg(feature = "opt-in")]
 use crate::bindgen_native::{NativeBatch, emit_field_check, emit_field_init};
-use crate::support::{Temp, recant};
+#[cfg(feature = "opt-in")]
+use crate::support::Temp;
+use crate::support::recant;
 use recant_cli::exit::Exit;
 
+#[cfg(feature = "opt-in")]
 struct Vector {
     before: Vec<u32>,
     after: Option<Vec<u32>>,
 }
 
+#[cfg(feature = "opt-in")]
 fn good(before: &[u32], after: &[u32]) -> Vector {
     Vector {
         before: before.to_vec(),
@@ -14,6 +19,7 @@ fn good(before: &[u32], after: &[u32]) -> Vector {
     }
 }
 
+#[cfg(feature = "opt-in")]
 fn bad(before: &[u32]) -> Vector {
     Vector {
         before: before.to_vec(),
@@ -21,6 +27,7 @@ fn bad(before: &[u32]) -> Vector {
     }
 }
 
+#[cfg(feature = "opt-in")]
 fn suite(batch: &mut NativeBatch, fields: &[(&str, usize)], call: &str, cases: &[Vector]) {
     run_suite(batch, fields, "cant", call, cases);
     let inverse: Vec<_> = cases
@@ -32,6 +39,7 @@ fn suite(batch: &mut NativeBatch, fields: &[(&str, usize)], call: &str, cases: &
     }
 }
 
+#[cfg(feature = "opt-in")]
 fn run_suite(
     batch: &mut NativeBatch,
     fields: &[(&str, usize)],
@@ -155,6 +163,7 @@ fn run_suite(
     batch.push(&c_prefix, &c_bind.out, &bodies[0], &rs_bind.out, &bodies[1]);
 }
 
+#[cfg(feature = "opt-in")]
 fn pisa_product(parsed: &recant_ast::contracts::Contracted, source: &str, words: u32) {
     use recant_ast::runs::{Outcome as RunOutcome, runs};
     use recant_backend::exec::Outcome;
@@ -186,10 +195,12 @@ fn pisa_product(parsed: &recant_ast::contracts::Contracted, source: &str, words:
         }
     }
 }
+#[cfg(feature = "opt-in")]
 fn pair(flag: u32, a: &[u32], b: &[u32]) -> Vec<u32> {
     [vec![flag], a.to_vec(), b.to_vec()].concat()
 }
 
+#[cfg(feature = "opt-in")]
 fn check_add_sub_wrap_and_predicates(batch: &mut NativeBatch, n: usize) {
     let zero = vec![0; n];
     let max = vec![u32::MAX; n];
@@ -280,7 +291,9 @@ fn check_add_sub_wrap_and_predicates(batch: &mut NativeBatch, n: usize) {
     );
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: heavy stdlib vector and bindgen sweep"]
 fn stdlib_bignum_add_sub_wrap_and_predicates_1_4() {
     let mut batch = NativeBatch::default();
     check_add_sub_wrap_and_predicates(&mut batch, 1);
@@ -288,14 +301,18 @@ fn stdlib_bignum_add_sub_wrap_and_predicates_1_4() {
     batch.finish();
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: heavy stdlib vector and bindgen sweep"]
 fn stdlib_bignum_add_sub_wrap_and_predicates_8() {
     let mut batch = NativeBatch::default();
     check_add_sub_wrap_and_predicates(&mut batch, 8);
     batch.finish();
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: heavy stdlib vector and bindgen sweep"]
 fn stdlib_bignum_rotate_every_limb_boundary() {
     let mut batch = NativeBatch::default();
     for n in [1, 4, 8] {
@@ -318,7 +335,9 @@ fn stdlib_bignum_rotate_every_limb_boundary() {
     batch.finish();
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: heavy stdlib vector and bindgen sweep"]
 fn stdlib_bignum_widening_product_accumulates() {
     let mut batch = NativeBatch::default();
     for n in [1, 4, 8] {
@@ -367,6 +386,7 @@ fn stdlib_bignum_widening_product_accumulates() {
     batch.finish();
 }
 
+#[cfg(feature = "opt-in")]
 fn check_modular_add_and_inverse(batch: &mut NativeBatch, n: usize) {
     let mut modulus = vec![u32::MAX; n];
     modulus[n - 1] >>= 1;
@@ -418,7 +438,9 @@ fn check_modular_add_and_inverse(batch: &mut NativeBatch, n: usize) {
     );
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: heavy stdlib vector and bindgen sweep"]
 fn stdlib_bignum_modular_add_and_inverse_1_4() {
     let mut batch = NativeBatch::default();
     check_modular_add_and_inverse(&mut batch, 1);
@@ -426,7 +448,9 @@ fn stdlib_bignum_modular_add_and_inverse_1_4() {
     batch.finish();
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: heavy stdlib vector and bindgen sweep"]
 fn stdlib_bignum_modular_add_and_inverse_8() {
     let mut batch = NativeBatch::default();
     check_modular_add_and_inverse(&mut batch, 8);

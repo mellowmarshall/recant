@@ -1,12 +1,9 @@
 //! `recant run --round-trip` and `recant run --engine both` (#1462)
 //! through the real binary.
 
+use crate::cli_json::{Json, parse};
 use crate::support::{Ran, Temp, examples_dir, recant};
 use recant_cli::exit::Exit;
-use std::{
-    io::Write,
-    process::{Command, Stdio},
-};
 
 const NAMED: &str = "edition \"2027\"\nx: u32\ny: u32\nfn main() { x += 1; y += x }\n";
 
@@ -20,27 +17,8 @@ fn run(args: &[&str], code: Exit) -> Ran {
     r
 }
 
-fn json(r: &Ran, checks: &str) {
-    let code = format!("import json,sys\nj = json.loads(sys.stdin.read())\n{checks}\n");
-    let mut child = Command::new("python3")
-        .args(["-c", &code])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(r.out.as_bytes())
-        .unwrap();
-    let result = child.wait_with_output().unwrap();
-    assert!(
-        result.status.success(),
-        "{}\n{r:?}",
-        String::from_utf8_lossy(&result.stderr)
-    );
+fn ints(j: &Json) -> Vec<i64> {
+    j.as_arr().iter().map(Json::as_i64).collect()
 }
 
 #[test]
@@ -80,15 +58,19 @@ fn round_trip_passes_on_a_reversible_kernel() {
             ],
             Exit::Ok,
         );
-        json(
-            &r,
-            &format!(
-                "assert j['schema'] == 'recant.run.v1' and j['engine'] == '{engine}'
-assert j['direction'] == 'forward' and j['opt'] is False and j['start'] == [4, 0]
-assert j['outcome'] == 'ok' and j['store'] == [5, 5] and j['output'] == []
-assert j['named'] == {{'x': 5, 'y': 5}}
-assert j['roundtrip'] == {{'ok': True, 'reason': None, 'store': [4, 0]}}"
-            ),
+        let j = parse(&r.out);
+        assert_eq!(j.field("schema").as_str(), "recant.run.v1");
+        assert_eq!(j.field("engine").as_str(), engine);
+        assert_eq!(j.field("direction").as_str(), "forward");
+        assert!(!j.field("opt").as_bool());
+        assert_eq!(ints(j.field("start")), [4, 0]);
+        assert_eq!(j.field("outcome").as_str(), "ok");
+        assert_eq!(ints(j.field("store")), [5, 5]);
+        assert!(j.field("output").as_arr().is_empty());
+        assert_eq!(j.field("named"), &parse(r#"{"x":5,"y":5}"#));
+        assert_eq!(
+            j.field("roundtrip"),
+            &parse(r#"{"ok":true,"reason":null,"store":[4,0]}"#)
         );
     }
 }
@@ -117,10 +99,12 @@ fn round_trip_fails_past_a_burn() {
             ],
             Exit::Diagnostics,
         );
-        json(
-            &r,
-            "assert j['outcome'] == 'ok' and j['store'] == [0, 3]
-assert j['roundtrip'] == {'ok': False, 'reason': 'backward: stop SHorizon', 'store': None}",
+        let j = parse(&r.out);
+        assert_eq!(j.field("outcome").as_str(), "ok");
+        assert_eq!(ints(j.field("store")), [0, 3]);
+        assert_eq!(
+            j.field("roundtrip"),
+            &parse(r#"{"ok":false,"reason":"backward: stop SHorizon","store":null}"#)
         );
     }
     run(&[&burn, "--store", "0,0", "--round-trip"], Exit::Ok);
@@ -157,10 +141,12 @@ fn round_trip_reports_a_failed_forward_run() {
             ],
             Exit::Diagnostics,
         );
-        json(
-            &r,
-            "assert j['outcome'] == 'stop SAssert' and j['store'] is None
-assert j['roundtrip'] == {'ok': False, 'reason': 'forward: stop SAssert', 'store': None}",
+        let j = parse(&r.out);
+        assert_eq!(j.field("outcome").as_str(), "stop SAssert");
+        assert!(j.field("store").is_null());
+        assert_eq!(
+            j.field("roundtrip"),
+            &parse(r#"{"ok":false,"reason":"forward: stop SAssert","store":null}"#)
         );
     }
     let sum = example("sum_loop.rc");
@@ -218,14 +204,19 @@ fn both_engines_match_on_a_reversible_kernel() {
         ],
         Exit::Ok,
     );
-    json(
-        &r,
-        "assert j['schema'] == 'recant.run.v1' and j['engine'] == 'both'
-assert j['direction'] == 'backward' and j['match'] is True and j['passed'] is True
-for e in ('mir', 'emu'):
-    assert j[e]['outcome'] == 'ok' and j[e]['store'] == [4, 0] and j[e]['output'] == []
-    assert j[e]['named'] == {'x': 4, 'y': 0} and 'roundtrip' not in j[e]",
-    );
+    let j = parse(&r.out);
+    assert_eq!(j.field("schema").as_str(), "recant.run.v1");
+    assert_eq!(j.field("engine").as_str(), "both");
+    assert_eq!(j.field("direction").as_str(), "backward");
+    assert!(j.field("match").as_bool() && j.field("passed").as_bool());
+    for e in ["mir", "emu"] {
+        let row = j.field(e);
+        assert_eq!(row.field("outcome").as_str(), "ok");
+        assert_eq!(ints(row.field("store")), [4, 0]);
+        assert!(row.field("output").as_arr().is_empty());
+        assert_eq!(row.field("named"), &parse(r#"{"x":4,"y":0}"#));
+        assert!(row.get("roundtrip").is_none());
+    }
     let sum = example("sum_loop.rc");
     let r = run(
         &[
@@ -241,13 +232,16 @@ for e in ('mir', 'emu'):
         ],
         Exit::Ok,
     );
-    json(
-        &r,
-        "assert j['match'] is True and j['passed'] is True and j['reason'] is None
-for e in ('mir', 'emu'):
-    assert j[e]['store'] == [5, 15, 5]
-    assert j[e]['roundtrip'] == {'ok': True, 'reason': None, 'store': [0, 0, 5]}",
+    let j = parse(&r.out);
+    assert!(
+        j.field("match").as_bool() && j.field("passed").as_bool() && j.field("reason").is_null()
     );
+    let want_rt = parse(r#"{"ok":true,"reason":null,"store":[0,0,5]}"#);
+    for e in ["mir", "emu"] {
+        let row = j.field(e);
+        assert_eq!(ints(row.field("store")), [5, 15, 5]);
+        assert_eq!(row.field("roundtrip"), &want_rt);
+    }
 }
 
 #[test]
@@ -275,10 +269,11 @@ engines: match\ncheck: failed (both roundtrip: backward: stop SHorizon)\n"
         ],
         Exit::Diagnostics,
     );
-    json(
-        &r,
-        "assert j['match'] is True and j['passed'] is False
-assert j['reason'] == 'both roundtrip: backward: stop SHorizon'",
+    let j = parse(&r.out);
+    assert!(j.field("match").as_bool() && !j.field("passed").as_bool());
+    assert_eq!(
+        j.field("reason").as_str(),
+        "both roundtrip: backward: stop SHorizon"
     );
     let assert_fail = Temp::with(
         "assert_fail.rc",
@@ -291,10 +286,9 @@ assert j['reason'] == 'both roundtrip: backward: stop SHorizon'",
         "mir: stop SAssert\nemu: stop SAssert\nengines: match\ncheck: failed (both: stop SAssert)\n"
     );
     let r = run(&[ap, "--engine", "both", "--json"], Exit::Diagnostics);
-    json(
-        &r,
-        "assert j['match'] is True and j['passed'] is False and j['reason'] == 'both: stop SAssert'",
-    );
+    let j = parse(&r.out);
+    assert!(j.field("match").as_bool() && !j.field("passed").as_bool());
+    assert_eq!(j.field("reason").as_str(), "both: stop SAssert");
 }
 
 #[test]
@@ -317,11 +311,16 @@ fn both_engines_diverge_when_mir_runs_out_of_fuel() {
         "mir: stop SFuel\nemu: [5, 15, 5]\nengines: diverge (mir: stop SFuel)\n"
     );
     let r = run(&[&args[..], &["--json"]].concat(), Exit::Diagnostics);
-    json(
-        &r,
-        "assert j['match'] is False and j['passed'] is False and j['reason'] == 'mir: stop SFuel'
-assert j['mir'] == {'outcome': 'stop SFuel', 'store': None, 'output': []}
-assert j['emu'] == {'outcome': 'ok', 'store': [5, 15, 5], 'output': []}",
+    let j = parse(&r.out);
+    assert!(!j.field("match").as_bool() && !j.field("passed").as_bool());
+    assert_eq!(j.field("reason").as_str(), "mir: stop SFuel");
+    assert_eq!(
+        j.field("mir"),
+        &parse(r#"{"outcome":"stop SFuel","store":null,"output":[]}"#)
+    );
+    assert_eq!(
+        j.field("emu"),
+        &parse(r#"{"outcome":"ok","store":[5,15,5],"output":[]}"#)
     );
     let r = run(
         &[
@@ -336,11 +335,9 @@ assert j['emu'] == {'outcome': 'ok', 'store': [5, 15, 5], 'output': []}",
         ],
         Exit::Diagnostics,
     );
-    json(
-        &r,
-        "assert j['match'] is False and j['passed'] is False
-assert j['reason'] == 'mir: stop SFuel; emu: limit 2'",
-    );
+    let j = parse(&r.out);
+    assert!(!j.field("match").as_bool() && !j.field("passed").as_bool());
+    assert_eq!(j.field("reason").as_str(), "mir: stop SFuel; emu: limit 2");
 }
 
 #[test]
@@ -380,5 +377,6 @@ fn plain_runs_are_unchanged() {
         &[&sum, "--store", "0,0,5", "--budget", "8", "--json"],
         Exit::Ok,
     );
-    json(&r, "assert 'schema' not in j and j['ok'] is True");
+    let j = parse(&r.out);
+    assert!(j.get("schema").is_none() && j.field("ok").as_bool());
 }

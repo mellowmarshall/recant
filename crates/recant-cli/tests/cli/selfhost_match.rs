@@ -50,6 +50,7 @@ fn runs_match(src: &str) {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_scalar_match_errors_where_check_does() {
     refuse_all(&[
         m("  match x {\n    1 => {},\n    @300 => {},\n    _ => {},\n  }"),
@@ -89,6 +90,7 @@ fn stage1_refuses_scalar_match_errors_where_check_does() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_compiles_scalar_match_and_matches_its_runs_forward_and_backward() {
     let arms = "  match x {\n    1 => {\n      z += 1\n    },\n    2 | N => {\n      z += 2\n    },\n    0x10..=0x1F => {\n      z += 4\n    },\n    32..64 | K => {\n      z += 8\n    },\n    _ => {},\n  }";
     let signed = "  match s {\n    -2147483648..=-11 => {\n      z += 16\n    },\n    -10..=-1 if y > 2 => {\n      z += 32\n    },\n    -10..0 => {\n      z += 8\n    },\n    0 => {\n      z += 64\n    },\n    1..=2147483647 => {\n      z += 128\n    },\n  }";

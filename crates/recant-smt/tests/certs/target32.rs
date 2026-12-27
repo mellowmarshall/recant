@@ -5,6 +5,7 @@
 //! near miss of the target lines and of the production alternatives
 //! RV32IM added by name (`tests/support/target32_ir.rs`). No solver.
 
+#[allow(dead_code)] // opt-in RV32IM near-miss helpers
 #[path = "../../../recant-lift/tests/support/target32_ir.rs"]
 pub(super) mod target32_ir;
 

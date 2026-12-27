@@ -20,8 +20,10 @@ pub mod opt_programs;
 pub mod pid_fft_ir;
 #[path = "../../../recant-lift/tests/support/stores_ir.rs"]
 pub mod stores_ir;
+#[allow(dead_code)] // suite helpers also serve recant-lift and opt-in sweeps
 #[path = "../../../recant-lift/tests/support/suite.rs"]
 pub mod suite;
+#[cfg(feature = "opt-in")]
 #[path = "../../../recant-lift/tests/support/suite_vectors.rs"]
 pub mod suite_vectors;
 #[path = "support_lists.rs"]
@@ -35,6 +37,7 @@ pub mod two64_div_ir;
 #[allow(dead_code)] // the lifter's refusals serve recant-lift
 #[path = "../../../recant-lift/tests/support/two64_ir.rs"]
 pub mod two64_ir;
+#[cfg(feature = "opt-in")]
 #[path = "../../../recant-lift/tests/support/xcorr_ir.rs"]
 pub mod xcorr_ir;
 pub use support_lists::*;

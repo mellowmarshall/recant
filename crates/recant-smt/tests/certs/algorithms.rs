@@ -11,8 +11,12 @@
 //! not from constants here. Needs Z3 for the proofs
 //! (scripts/smt/setup.sh).
 
+#[cfg(feature = "opt-in")]
 use crate::rewrite::certs;
-use crate::support::suite::{Algo, Expect, algo, algos, sweep};
+use crate::support::suite::{Algo, sweep};
+#[cfg(feature = "opt-in")]
+use crate::support::suite::{Expect, algo, algos};
+#[cfg(feature = "opt-in")]
 use crate::support::suite_vectors::vectors;
 use crate::support::{Accepted, LIMIT, SIM_FIRST, accepted, prove, z3};
 use recant_backend::exec::Outcome as Emu;
@@ -20,7 +24,10 @@ use recant_emu::machine::Dir as EmuDir;
 use recant_lift::FUEL;
 use recant_mir::interp::run;
 use recant_mir::ir::Dir;
-use recant_mir::wf::{self, Checked};
+#[cfg(feature = "opt-in")]
+use recant_mir::wf;
+use recant_mir::wf::Checked;
+#[cfg(feature = "opt-in")]
 use recant_opt::{cost, pipeline};
 use recant_smt::cert::{Certificate, Claim, Outcome};
 use recant_smt::solver::Z3;
@@ -207,18 +214,6 @@ pub(super) fn digest(fs: &[Forms]) -> Vec<u64> {
             h.finish()
         })
         .collect()
-}
-
-/// Every certificate of the suite is built, twice with the same text (no
-/// solver): per accepted algorithm, three claims in the simulation form,
-/// and in the whole-run form when it has no loop (but the backend claims
-/// of [`LARGE`]). The refusals are printed for the record.
-#[test]
-#[ignore = "tier2"]
-fn tier2_suite_certificate_queries_are_built_and_the_same_on_every_build() {
-    let _budget = recant_meter_budgets::budget!();
-    let all: Vec<&Accepted> = accepted().iter().collect();
-    crate::lift_checker_cases::check_suite_queries(&all, true);
 }
 
 /// The claims Z3 decides in neither form within its limits (the
@@ -424,6 +419,7 @@ fn opt_in_suite_undecided_claims_stay_undecided() {
 
 /// Collect each algorithm's vector input tuples once for `op_counts`, verifying
 /// every vector against native code.
+#[cfg(feature = "opt-in")]
 fn vector_tuples() -> std::collections::HashMap<String, Vec<Vec<u32>>> {
     let mut by_path: std::collections::HashMap<String, Vec<Vec<u32>>> =
         std::collections::HashMap::new();
@@ -445,6 +441,7 @@ fn vector_tuples() -> std::collections::HashMap<String, Vec<Vec<u32>>> {
 /// interpreter and the emulator, forward and backward; and its outputs
 /// meet the algorithm's independent check. The tuples at once (#222).
 /// Gives how many tuples ran.
+#[cfg(feature = "opt-in")]
 fn runs_as_native(
     x: &Accepted,
     c: &Checked,
@@ -490,19 +487,22 @@ fn runs_as_native(
 /// The accepted algorithm whose `--opt` run has a test of its own, so the
 /// suite's other programs run in parallel with it (#194): its pipeline
 /// alone takes most of the whole run.
+#[cfg(feature = "opt-in")]
 const OPT_ALONE: &str = "suite::arith::fix16_div";
 
 /// `--opt` on the suite, except [`OPT_ALONE`]: [`op_counts`].
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn suite_op_counts_with_and_without_opt() {
+#[ignore = "audit: periodic whole-suite --opt SMT proof"]
+fn opt_in_suite_op_counts_with_and_without_opt() {
     op_counts(|p| p != OPT_ALONE);
 }
 
 /// `--opt` on [`OPT_ALONE`]: [`op_counts`].
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn suite_op_counts_with_and_without_opt_alone() {
+#[ignore = "audit: periodic whole-suite --opt SMT proof"]
+fn opt_in_suite_op_counts_with_and_without_opt_alone() {
     op_counts(|p| p == OPT_ALONE);
 }
 
@@ -510,6 +510,7 @@ fn suite_op_counts_with_and_without_opt_alone() {
 /// its original program run as native code. The two at once, so the
 /// longest algorithm's native run of its original is not after its
 /// pipeline. In [`longest_first`]'s order: the pipeline is the longer.
+#[cfg(feature = "opt-in")]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Half {
     Original,
@@ -517,6 +518,7 @@ enum Half {
 }
 
 /// What an item of [`op_counts`] gave.
+#[cfg(feature = "opt-in")]
 enum Ran {
     /// The original program: how many tuples ran ([`runs_as_native`]).
     Original(usize),
@@ -533,6 +535,7 @@ enum Ran {
 /// programs run as native code, on as many tuples. The two tests' parts
 /// are every accepted algorithm, each once, and each part prints a row
 /// for every algorithm in it: none is skipped (modexp16 was until #282).
+#[cfg(feature = "opt-in")]
 fn op_counts(part: fn(&str) -> bool) {
     let all = accepted();
     assert!(

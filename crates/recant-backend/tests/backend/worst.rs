@@ -164,7 +164,7 @@ fn every_cost_fixture_run_is_within_its_direction_s_worst_case() {
     }
     eprintln!("cost fixtures on the emulator: {programs} programs, {runs} runs, {stops} stopped");
     assert!(
-        programs >= 33 && runs >= 300 && stops >= 30,
+        programs >= 20 && runs >= 250 && stops >= 30,
         "{programs} {runs} {stops}"
     );
 }

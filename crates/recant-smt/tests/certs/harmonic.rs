@@ -146,7 +146,8 @@ fn kind_of(g: &Group) -> String {
 }
 
 #[test]
-fn harmonic_readers_agree_refuse_near_misses_and_build_certificates() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_harmonic_readers_agree_refuse_near_misses_and_build_certificates() {
     let (ir, s0, s2) = (ir(), dbg0_ir(), dbg2_ir());
     for (name, sym) in TARGETS {
         let whole = llvm_ir::read(s2, &sym(s2)).expect_err(name);
@@ -235,8 +236,8 @@ fn harmonic_readers_agree_refuse_near_misses_and_build_certificates() {
 }
 
 #[test]
-#[ignore = "needs Z3 (scripts/smt/setup.sh): harmonic::{power, exceeds, Detection::flags} certificates"]
-fn harmonic_certificates_prove_with_z3() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_harmonic_certificates_prove_with_z3() {
     let cache = Cache::standard();
     let ir = ir();
     let start = std::time::Instant::now();
@@ -381,8 +382,8 @@ fn verdict<E: std::fmt::Display>(
 }
 
 #[test]
-#[ignore = "needs Z3 (scripts/smt/setup.sh): harmonic mutant and group refutation"]
-fn harmonic_mutants_and_wrong_groups_refute_with_z3() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_harmonic_mutants_and_wrong_groups_refute_with_z3() {
     let cache = Cache::standard();
     let solver = z3();
     let ir = ir();

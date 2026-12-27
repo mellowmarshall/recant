@@ -42,7 +42,8 @@ fn both(ir: &str) -> (Func, Lifted) {
 }
 
 #[test]
-fn decrypt_walks_write_one_text_and_read_both_sbox_callees() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_decrypt_walks_write_one_text_and_read_both_sbox_callees() {
     let ir = ir();
     let text = walked(ir, &dec::decrypt(ir));
     let body = &text[1..];
@@ -80,9 +81,8 @@ fn decrypt_walks_write_one_text_and_read_both_sbox_callees() {
 }
 
 #[test]
-#[ignore = "tier2"]
-fn tier2_aes128_decrypt_near_misses_and_mutants_in_both_readers() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_aes128_decrypt_near_misses_and_mutants_in_both_readers() {
     let ir = ir();
     for m in dec::near_misses(ir) {
         let lifter = recant_lift::lift(&m.ir, &m.read)
@@ -130,9 +130,8 @@ fn certificates(ir: &str, (f, l): (&Func, &Lifted)) -> Vec<(&'static str, Certif
 }
 
 #[test]
-#[ignore = "tier2"]
-fn tier2_aes128_decrypt_certificates_and_lifted_mutants() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_aes128_decrypt_certificates_and_lifted_mutants() {
     let ir = ir();
     let (f, l) = both(ir);
     let certs = certificates(ir, (&f, &l));
@@ -149,8 +148,8 @@ fn tier2_aes128_decrypt_certificates_and_lifted_mutants() {
 }
 
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn aes_decrypt_certificates_prove_with_z3() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_aes_decrypt_certificates_prove_with_z3() {
     let ir = ir();
     let cache = Cache::standard();
     let (f, l) = both(ir);

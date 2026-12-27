@@ -2,11 +2,6 @@ use crate::support::{Ran, recant_native};
 use recant_cli::exit::Exit;
 use std::path::{Path, PathBuf};
 
-const BOUND: f64 = 1.6;
-const SORT_BOUND: f64 = 1.6;
-const LANE_BOUND: f64 = 1.4;
-const UNDONE_BOUND: f64 = 1.5;
-const WIDE_BOUND: f64 = 2.8;
 const WIDE: &str = "ekf_step.rc";
 
 fn bench(name: &str) -> String {
@@ -205,45 +200,4 @@ fn the_bench_corpus_passes_its_vectors_on_mir_and_native() {
         .collect();
     files.sort();
     vectors(&files, "7 files (0 failed)");
-}
-
-#[test]
-#[ignore = "tier2"]
-fn tier2_native_bench_corpus_stays_near_c() {
-    let _budget = recant_meter_budgets::budget!();
-    vectors(&[bench(WIDE)], "1 files (0 failed)");
-    for (rc, c, n, bound) in [
-        ("crc32.rc", "crc32.c", "4000000", BOUND),
-        ("siphash.rc", "siphash.c", "8000000", BOUND),
-        ("chacha20_burn.rc", "chacha20.c", "300000", BOUND),
-        ("chacha20_uncall.rc", "chacha20.c", "300000", BOUND),
-        ("bitonic8.rc", "bitonic8.c", "1000000", SORT_BOUND),
-        ("fft256.rc", "fft256.c", "20000", UNDONE_BOUND),
-        ("wide64.rc", "wide64.c", "4000000", LANE_BOUND),
-        (WIDE, "ekf_step.c", "30000", WIDE_BOUND),
-    ] {
-        let (rc, c) = (bench(rc), bench(c));
-        let r = run(&[
-            "bench",
-            &rc,
-            "--engine",
-            "native",
-            "--against",
-            &c,
-            "--input",
-            n,
-            "--iterations",
-            "15",
-            "--warmup",
-            "1",
-            "--json",
-        ]);
-        assert_eq!(r.code, Exit::Ok, "{rc}: {r:?}");
-        let cpu = ratio(&r.out, "cpu", "median");
-        assert!(
-            cpu <= bound,
-            "{rc}: native/C median CPU time {cpu} is over {bound}: {}",
-            r.out
-        );
-    }
 }

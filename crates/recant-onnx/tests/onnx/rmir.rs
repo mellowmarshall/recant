@@ -153,10 +153,10 @@ fn first_digit_tie_and_chain_rows_forward_and_back_on_rmir() {
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_every_digits_row_matches_ort_on_rmir() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic ONNX full-row sweep"]
+fn every_digits_row_matches_ort_on_rmir() {
     let m = digits();
     let md = module(&m.source);
     let c = recant_mir::wf::check(&md).expect("well-formed");

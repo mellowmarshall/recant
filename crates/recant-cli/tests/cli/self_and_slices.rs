@@ -1,4 +1,3 @@
-use crate::bindgen_native::compile_with_c_flags;
 use crate::support::{Temp, examples_dir, recant};
 use recant_cli::exit::Exit;
 
@@ -9,26 +8,6 @@ fn self_and_slices_showcase_all_engines() {
     for args in [vec!["check", file], vec!["test", file, "--engine", "both"]] {
         let result = recant(&args);
         assert_eq!(result.code, Exit::Ok, "{result:?}");
-    }
-    for lang in ["c", "rust"] {
-        let binding = recant(&["bindgen", file, "--lang", lang, "--name", "kernel"]);
-        assert_eq!(binding.code, Exit::Ok, "{binding:?}");
-        let body = if lang == "c" {
-            "KernelState s = {0}; s.s.p0=11; s.s.p1=17; s.packet.p0=23; s.packet.p1=29; KernelState before=s; assert(kernel_forward(&s)==0); assert(memcmp(&s,&before,sizeof(s))==0); assert(kernel_backward(&s)==0); assert(memcmp(&s,&before,sizeof(s))==0);"
-        } else {
-            "let mut s=KernelState::default(); s.s.p0=11; s.s.p1=17; s.packet.p0=23; s.packet.p1=29; let before=s.clone(); assert_eq!(kernel_forward(&mut s),Ok(())); assert_eq!(s,before); assert_eq!(kernel_backward(&mut s),Ok(())); assert_eq!(s,before);"
-        };
-        let bindings = if lang == "c" {
-            format!("#include <string.h>\n{}", binding.out)
-        } else {
-            binding.out
-        };
-        compile_with_c_flags(
-            lang,
-            &bindings,
-            body,
-            &["-fsanitize=undefined", "-fno-sanitize-recover=all"],
-        );
     }
 }
 

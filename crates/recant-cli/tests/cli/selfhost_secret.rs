@@ -65,6 +65,7 @@ fn check_refuse(src: &str, code: Option<&str>) {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_matches_recant_run_on_secret_and_declassify_forms() {
     for (src, store) in [
         (
@@ -194,6 +195,7 @@ fn stage1_matches_recant_run_on_secret_and_declassify_forms() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_all_rsec_codes_and_placement_errors() {
     for (src, code) in [
         (

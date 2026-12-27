@@ -16,7 +16,9 @@
 //! HMAC does not run with `--opt` here; `app_authenticator.rs` runs it once
 //! with `--opt`.
 
-use crate::stdlib_fips::{Case, Program, erased, module, named};
+#[cfg(feature = "opt-in")]
+use crate::stdlib_fips::named;
+use crate::stdlib_fips::{Case, Program, erased, module};
 use crate::support::{Temp, recant};
 use recant_cli::exit::Exit;
 use recant_workloads::{hmac, sha256};
@@ -273,10 +275,10 @@ fn stdlib_hmac_is_canonical_lint_clean_documented_and_erases_nothing() {
     );
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_stdlib_hmac_matches_recant_workloads_on_both_engines() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic Tier 2 workload sweep"]
+fn stdlib_hmac_matches_recant_workloads_on_both_engines() {
     let macs = macs();
     let rfc4231_tag_5 = [0xa3b6_1674, 0x7310_0ee0, 0x6e0c_796c, 0x2955_552b];
     assert_eq!(macs[4].tag()[..4], rfc4231_tag_5);

@@ -1,3 +1,4 @@
+use crate::cert_cache::Cache;
 use crate::core_exec::Out;
 use crate::machine::Code;
 use crate::model::{Response, Val, responses};
@@ -205,7 +206,7 @@ impl<'a> Query<'a> {
         if script.len() > crate::smtlib::MAX_QUERY_BYTES {
             return Err("the explanation exceeds the solver query size limit".into());
         }
-        let answer = z3.run_for(&script, LONG_RLIMIT)?;
+        let answer = Cache::standard().output(z3, &script, LONG_RLIMIT)?;
         let mut read = responses(&answer.stdout)?.into_iter();
         match (read.next(), read.next(), read.next()) {
             (Some(Response::Status(status)), Some(Response::Values(values)), None)

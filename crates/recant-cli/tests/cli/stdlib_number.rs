@@ -4,15 +4,19 @@
 //! exact `recant` round trips, a cyclic convolution through the NTT,
 //! SAssert stops, zero-erasure cost, formatting, lint and docs.
 
-use crate::support::{Temp, csv, examples_dir, recant};
+#[cfg(feature = "opt-in")]
+use crate::support::{Temp, csv};
+use crate::support::{examples_dir, recant};
 use recant_cli::exit::Exit;
 
 const FUEL: [&str; 4] = ["--fuel", "10000000", "--budget", "10000000"];
 
 /// Zero words after the arrays: the NTT's local twiddle tables.
+#[cfg(feature = "opt-in")]
 const PAD: usize = 32;
 
 /// Odd moduli from the smallest to the largest the library takes.
+#[cfg(feature = "opt-in")]
 const MODULI: [u64; 5] = [3, 3329, 65537, 998_244_353, 0x7FFF_FFFF];
 
 /// `(N, Q, ROOT)`: a primitive `N`-th root of unity modulo `Q`.
@@ -91,6 +95,7 @@ fn stdlib_number_references_match_hand_vectors() {
 
 /// A generated program: scalars first, compiler slots, then the arrays and
 /// the local tables.
+#[cfg(feature = "opt-in")]
 struct Harness {
     file: Temp,
     vars: usize,
@@ -98,6 +103,7 @@ struct Harness {
     array: usize,
 }
 
+#[cfg(feature = "opt-in")]
 impl Harness {
     fn new(scalars: &[&str], arrays: &[(&str, usize)], body: &str) -> Self {
         let mut source = "edition \"2027\"\nimport \"std/number.rc\" as lib\n".to_owned();
@@ -180,13 +186,16 @@ impl Harness {
     }
 }
 
+#[cfg(feature = "opt-in")]
 const SCALARS: [&str; 15] = [
     "q", "a1", "b1", "a2", "a3", "d4", "c4", "x4", "x5", "c5", "i5", "u6", "v6", "w6", "i6",
 ];
 
+#[cfg(feature = "opt-in")]
 const SCALAR_BODY: &str = "  cant lib::mod_add(&mut a1, &b1, &q)\n  cant lib::mod_neg(&mut a2, &q)\n  cant lib::mod_dbl(&mut a3, &q)\n  cant lib::mod_mul_add(&mut d4, &c4, &x4, &q)\n  cant lib::mod_mul_inplace(&mut x5, &c5, &i5, &q)\n  cant lib::ntt_butterfly(&mut u6, &mut v6, &w6, &i6, &q)";
 
 /// The fifteen scalars for modulus `q` from four boundary words.
+#[cfg(feature = "opt-in")]
 fn scalar_case(q: u64, k: usize) -> [u64; 15] {
     let edge = [0, 1, q / 2, q - 1];
     let e = |i: usize| edge[(k + i) % 4];
@@ -211,6 +220,7 @@ fn scalar_case(q: u64, k: usize) -> [u64; 15] {
     ]
 }
 
+#[cfg(feature = "opt-in")]
 fn scalar_forward(s: [u64; 15]) -> [u64; 15] {
     let q = s[0];
     let mut o = s;
@@ -225,7 +235,9 @@ fn scalar_forward(s: [u64; 15]) -> [u64; 15] {
     o
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: heavy stdlib vector and bindgen sweep"]
 fn stdlib_number_scalar_ops_match_references_on_both_engines_with_opt() {
     let h = Harness::new(&SCALARS, &[], SCALAR_BODY);
     let mut rows = Vec::new();
@@ -239,6 +251,7 @@ fn stdlib_number_scalar_ops_match_references_on_both_engines_with_opt() {
     h.verify(&rows, true);
 }
 
+#[cfg(feature = "opt-in")]
 fn ntt_program(q: u64) -> (Harness, Vec<(usize, u64)>) {
     let roots: Vec<(usize, u64)> = ROOTS
         .iter()
@@ -255,6 +268,7 @@ fn ntt_program(q: u64) -> (Harness, Vec<(usize, u64)>) {
     (Harness::new(&[], &arrays, &body.join("\n")), roots)
 }
 
+#[cfg(feature = "opt-in")]
 fn xorshift(seed: &mut u64) -> u64 {
     *seed ^= *seed << 13;
     *seed ^= *seed >> 7;
@@ -262,7 +276,9 @@ fn xorshift(seed: &mut u64) -> u64 {
     *seed
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: heavy stdlib vector and bindgen sweep"]
 fn stdlib_number_ntt_matches_the_dft_and_recant_inverts_it() {
     let mut seed = 0x1523_2027;
     for q in [3329, 65537, 998_244_353] {
@@ -285,7 +301,9 @@ fn stdlib_number_ntt_matches_the_dft_and_recant_inverts_it() {
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: heavy stdlib vector and bindgen sweep"]
 fn stdlib_number_ntt_pointwise_product_gives_the_cyclic_convolution() {
     for (n, q, r) in [ROOTS[2], ROOTS[7]] {
         let body = format!(
@@ -304,7 +322,9 @@ fn stdlib_number_ntt_pointwise_product_gives_the_cyclic_convolution() {
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: heavy stdlib vector and bindgen sweep"]
 fn stdlib_number_domain_errors_stop_with_sassert_in_both_directions() {
     let h = Harness::new(&["q", "a", "b"], &[], "  cant lib::mod_add(&mut a, &b, &q)");
     for s in [[0, 0, 0], [7, 7, 1], [7, 1, 9]] {
@@ -359,6 +379,7 @@ fn showcase() -> String {
     path.to_str().unwrap().to_owned()
 }
 
+#[cfg(feature = "opt-in")]
 fn module() -> String {
     let path = examples_dir().join("scoped/number.rc");
     path.to_str().unwrap().to_owned()
@@ -386,7 +407,9 @@ fn stdlib_number_showcase_checks_runs_and_erases_nothing() {
     assert!(result.out.contains("[671, 2095, 671, 355, 355, 95, 105, "));
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: heavy stdlib vector and bindgen sweep"]
 fn stdlib_number_sources_are_canonical_lint_clean_and_documented() {
     let (lib, show) = (module(), showcase());
     let result = recant(&["fmt", "--check", &lib, &show]);
@@ -426,5 +449,6 @@ fn stdlib_number_sources_are_canonical_lint_clean_and_documented() {
     assert!(source.lines().count() <= 300 && source.len() <= 9700);
 }
 
+#[cfg(feature = "opt-in")]
 #[path = "stdlib_number_ntt_ref.rs"]
 mod ntt_ref;

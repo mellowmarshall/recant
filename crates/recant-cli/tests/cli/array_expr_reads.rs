@@ -1,5 +1,7 @@
+#[cfg(feature = "opt-in")]
 use crate::bindgen_native::{case, compile_with_c_flags};
 use crate::support::{Temp, recant, recant_native};
+#[cfg(feature = "opt-in")]
 use recant_ast::runs::Outcome;
 use recant_cli::exit::Exit;
 
@@ -136,7 +138,9 @@ fn array_expr_reads_nested_bounds_and_fi_run_forward_and_reverse() {
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: per-feature bindgen native compile"]
 fn array_expr_reads_bindgen_c99_ubsan_and_safe_rust() {
     let source = "edition \"2027\"\na: [u32; 2]\nb: [u32; 2]\ndst: [u32; 2]\ni: u32\nout: u32\nfn main() { out += b[a[i]]; dst[i] += a[i] * b[i]; if a[i] { out += 1 } fi b[i] }";
     let file = Temp::with("array-expr-bindgen.rc", source);
@@ -181,7 +185,9 @@ fn array_expr_reads_bindgen_c99_ubsan_and_safe_rust() {
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: per-feature bindgen native compile"]
 fn array_expr_reads_bindgen_showcase_wide_locals_shared_and_conditions() {
     let file = Temp::with("array-expr-showcase-native.rc", SHOWCASE);
     for lang in ["c", "rust"] {

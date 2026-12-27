@@ -16,7 +16,9 @@ use recant_workloads::gzip::{self, Header};
 use recant_workloads::inflate::{self, BlockKind};
 use recant_workloads::lz77::{Params, Token};
 use recant_workloads::{crc32, zlib};
+#[cfg(feature = "opt-in")]
 use std::io::Write;
+#[cfg(feature = "opt-in")]
 use std::process::{Command, Stdio};
 
 /// The parameter sets every case runs with.
@@ -310,10 +312,10 @@ fn full_header() -> Header {
 /// GNU gzip decodes the deflater's gzip output, for every case, parameter
 /// set, and with every optional header field. Requires /usr/bin/gzip and
 /// fails without it.
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_gnu_gzip_decodes_deflater_output() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic workloads deflate sweep"]
+fn gnu_gzip_decodes_deflater_output() {
     let gzip_path = std::path::Path::new("/usr/bin/gzip");
     assert!(
         gzip_path.exists(),

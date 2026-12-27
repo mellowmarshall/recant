@@ -1,4 +1,6 @@
-use crate::support::{Temp, recant};
+#[cfg(feature = "opt-in")]
+use crate::support::Temp;
+use crate::support::recant;
 use recant_cli::exit::Exit;
 
 fn example() -> String {
@@ -43,7 +45,9 @@ fn pattern_matching_showcase_vectors() {
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: per-feature bindgen native compile"]
 fn pattern_matching_native_bindings() {
     for lang in ["c", "rust"] {
         let bindings = recant(&["bindgen", &example(), "--lang", lang, "--name", "kernel"]);
@@ -100,7 +104,9 @@ assert(s.states[0].p1 == 11 && s.s.p1 == 9);
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "audit: per-feature bindgen native compile"]
 fn pattern_matching_wide_nested_payloads_round_trip() {
     let source = Temp::with(
         "pattern-wide.rc",

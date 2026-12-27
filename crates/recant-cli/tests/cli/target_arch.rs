@@ -1,9 +1,8 @@
 #![doc = "Subprocess tests of target selection, extraction, charge and hardware reports."]
 
+use crate::cli_json::{Json, parse};
 use crate::support::{Temp, recant};
 use recant_cli::exit::Exit;
-use std::io::Write;
-use std::process::{Command, Stdio};
 
 const SWAP: &str =
     "edition \"2026\"\nx y\nprocedure main\n x ^= y; y ^= x; x ^= y\n// run: [1, 2] -> [2, 1]\n";
@@ -28,64 +27,72 @@ fn ok(args: &[&str]) -> String {
     result.out
 }
 
-pub(super) fn json(args: &[&str], exit: Exit, check: &str) -> String {
+pub(super) fn json(args: &[&str], exit: Exit) -> (String, Json) {
     let mut cmd = args.to_vec();
     cmd.push("--json");
     let result = recant(&cmd);
     assert_eq!(result.code, exit, "{cmd:?}: {result:?}");
-    let script = format!(
-        "import json, sys
-def reject(value):
-    raise ValueError(value)
-def unique(pairs):
-    obj = dict(pairs)
-    if len(obj) != len(pairs):
-        raise ValueError('duplicate JSON key')
-    return obj
-d = json.load(sys.stdin, parse_constant=reject, object_pairs_hook=unique)
-json.dumps(d, allow_nan=False)
-{check}"
+    let doc = parse(&result.out);
+    (result.out, doc)
+}
+
+fn is_truthy(j: &Json) -> bool {
+    match j {
+        Json::Null => false,
+        Json::Bool(b) => *b,
+        Json::Int(n) => *n != 0,
+        Json::Float(f) => *f != 0.0,
+        Json::Str(s) => !s.is_empty(),
+        Json::Arr(a) => !a.is_empty(),
+        Json::Obj(o) => !o.is_empty(),
+    }
+}
+
+fn check_all_models(d: &Json) {
+    assert_eq!(d.field("schema").as_str(), "recant.mir.cost_report.v1");
+    let prov = d.field("provenance");
+    assert!(!prov.field("measured_hardware_energy").as_bool());
+    assert_eq!(prov.field("kind").as_str(), "analytical_static_model");
+    let projections = d.field("main").field("projections").as_arr();
+    let arches: Vec<&str> = projections
+        .iter()
+        .map(|p| p.field("arch").as_str())
+        .collect();
+    assert_eq!(
+        arches,
+        ["pisa-t", "adiabatic-2lal", "optical-mzi", "native-host"]
     );
-    let mut child = Command::new("python3")
-        .args(["-c", &script])
-        .stdin(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(result.out.as_bytes())
-        .unwrap();
-    let validation = child.wait_with_output().unwrap();
-    assert!(
-        validation.status.success(),
-        "{cmd:?}: {}\n{}",
-        String::from_utf8_lossy(&validation.stderr),
-        result.out
-    );
-    result.out
+    assert!(projections.iter().all(|p| {
+        p.field("breakdown")
+            .field("xor_swap")
+            .field("count")
+            .as_i64()
+            == 3
+    }));
+    assert_eq!(d.field("main_ranking"), d.field("main").field("ranking"));
+    let ranking = d.field("main_ranking").as_arr();
+    let ranks: Vec<i64> = ranking.iter().map(|r| r.field("rank").as_i64()).collect();
+    assert_eq!(ranks, [1, 2, 3, 4]);
+    let mut by_cost: Vec<(f64, &str)> = projections
+        .iter()
+        .map(|p| (p.field("total_cost").as_f64(), p.field("arch").as_str()))
+        .collect();
+    by_cost.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let want_arches: Vec<&str> = by_cost.into_iter().map(|(_, a)| a).collect();
+    let got_arches: Vec<&str> = ranking.iter().map(|r| r.field("arch").as_str()).collect();
+    assert_eq!(got_arches, want_arches);
 }
 
 #[test]
 fn cost_ranks_all_four_models_and_labels_the_units() {
     let file = Temp::with("swap.rc", SWAP);
     let p = file.path().to_str().unwrap();
-    let check = r#"
-assert d['schema'] == 'recant.mir.cost_report.v1'
-assert d['provenance']['measured_hardware_energy'] is False
-assert d['provenance']['kind'] == 'analytical_static_model'
-projections = d['main']['projections']
-assert [p['arch'] for p in projections] == ['pisa-t','adiabatic-2lal','optical-mzi','native-host']
-assert all(p['breakdown']['xor_swap']['count'] == 3 for p in projections)
-assert d['main_ranking'] == d['main']['ranking']
-assert [r['rank'] for r in d['main_ranking']] == [1,2,3,4]
-assert [r['arch'] for r in d['main_ranking']] == [p['arch'] for p in sorted(projections,key=lambda p:p['total_cost'])]
-"#;
-    let expected = json(&["cost", p, "--target-arch", "all"], Exit::Ok, check);
+    let (expected, d) = json(&["cost", p, "--target-arch", "all"], Exit::Ok);
+    check_all_models(&d);
     for selector in ["--multi-arch", "--target-arch=all"] {
-        assert_eq!(json(&["cost", p, selector], Exit::Ok, check), expected);
+        let (out, d) = json(&["cost", p, selector], Exit::Ok);
+        check_all_models(&d);
+        assert_eq!(out, expected);
     }
     let text = ok(&["cost", p, "--target-arch", "all"]);
     assert!(text.contains("measured_hardware_energy: false"));
@@ -103,17 +110,33 @@ fn cost_selects_one_model_across_procedures_and_aliases() {
         ("optical", "optical-mzi", "optical-mzi"),
         ("native", "native-host", "native-host"),
     ] {
-        let check = format!(
-            r#"
-assert d['provenance']['measured_hardware_energy'] is False
-assert len(d['procs']) == 1
-assert d['main_ranking'] == d['main']['ranking']
-for proc in [d['main'], *d['procs']]:
-    assert [p['arch'] for p in proc['projections']] == ['{model}']
-    assert [(r['arch'], r['rank']) for r in proc['ranking']] == [('{model}',1)]
-"#
-        );
-        let one = |v: &str| json(&["cost", p, "--target-arch", v], Exit::Ok, &check);
+        let one = |v: &str| {
+            let (raw, d) = json(&["cost", p, "--target-arch", v], Exit::Ok);
+            assert!(
+                !d.field("provenance")
+                    .field("measured_hardware_energy")
+                    .as_bool()
+            );
+            assert_eq!(d.field("procs").as_arr().len(), 1);
+            assert_eq!(d.field("main_ranking"), d.field("main").field("ranking"));
+            for proc in std::iter::once(d.field("main")).chain(d.field("procs").as_arr()) {
+                let projs: Vec<&str> = proc
+                    .field("projections")
+                    .as_arr()
+                    .iter()
+                    .map(|p| p.field("arch").as_str())
+                    .collect();
+                assert_eq!(projs, [model]);
+                let ranks: Vec<(&str, i64)> = proc
+                    .field("ranking")
+                    .as_arr()
+                    .iter()
+                    .map(|r| (r.field("arch").as_str(), r.field("rank").as_i64()))
+                    .collect();
+                assert_eq!(ranks, [(model, 1)]);
+            }
+            raw
+        };
         assert_eq!(one(short), one(full));
     }
 }
@@ -137,26 +160,34 @@ fn markdown_escapes_paths_and_keeps_single_target_ranking() {
 fn charge_inventory_distinguishes_burns_and_faults() {
     let modern = Temp::with("modern.rc", MODERN);
     let clean = modern.path().to_str().unwrap();
-    json(
-        &["cost", clean, "--charge-audit"],
-        Exit::Ok,
-        "assert d['classification']=='ZeroBurn' and d['sound'] and d['involution']['holds'] and not d['sites']",
-    );
+    let (_, d) = json(&["cost", clean, "--charge-audit"], Exit::Ok);
+    assert_eq!(d.field("classification").as_str(), "ZeroBurn");
+    assert!(d.field("sound").as_bool() && d.field("involution").field("holds").as_bool());
+    assert!(!is_truthy(d.field("sites")));
+
     let burn = Temp::with("burn.rc", BURN);
     let p = burn.path().to_str().unwrap();
-    json(
-        &["cost", p, "--charge-audit"],
-        Exit::Ok,
-        r#"
-assert d['classification'] == 'BoundedBurn' and d['involution']['holds']
-assert [s['kind'] for s in d['sites']] == ['park','burn','wake']
-assert d['op_ratios']['worst_case_erased_bits'] == 32
-"#,
+    let (_, d) = json(&["cost", p, "--charge-audit"], Exit::Ok);
+    assert_eq!(d.field("classification").as_str(), "BoundedBurn");
+    assert!(d.field("involution").field("holds").as_bool());
+    let kinds: Vec<&str> = d
+        .field("sites")
+        .as_arr()
+        .iter()
+        .map(|s| s.field("kind").as_str())
+        .collect();
+    assert_eq!(kinds, ["park", "burn", "wake"]);
+    assert_eq!(
+        d.field("op_ratios")
+            .field("worst_case_erased_bits")
+            .as_i64(),
+        32
     );
+
     let text = ok(&["cost", p, "--charge-audit"]);
     assert!(text.contains("BoundedBurn") && text.contains("involution holds: true"));
     assert!(text.contains("park=1 wake=1 burn=1"));
-    json(
+    let (_, d) = json(
         &[
             "cost",
             p,
@@ -165,15 +196,21 @@ assert d['op_ratios']['worst_case_erased_bits'] == 32
             "--zero-burn",
         ],
         Exit::Diagnostics,
-        "assert d['charge_audit']['classification']=='BoundedBurn' and len(d['cost_report']['main_ranking'])==4",
     );
+    assert_eq!(
+        d.field("charge_audit").field("classification").as_str(),
+        "BoundedBurn"
+    );
+    assert_eq!(
+        d.field("cost_report").field("main_ranking").as_arr().len(),
+        4
+    );
+
     let invalid = Temp::with("fault.rc", "x y\nprocedure main\n park x; y ^= x; wake x\n");
     let p = invalid.path().to_str().unwrap();
-    json(
-        &["cost", p, "--charge-audit"],
-        Exit::Diagnostics,
-        "assert d['classification']=='ChargeFault' and not d['sound'] and d['park_violations']",
-    );
+    let (_, d) = json(&["cost", p, "--charge-audit"], Exit::Diagnostics);
+    assert_eq!(d.field("classification").as_str(), "ChargeFault");
+    assert!(!d.field("sound").as_bool() && is_truthy(d.field("park_violations")));
     assert_eq!(recant(&["cost", p]).code, Exit::Diagnostics);
 }
 
@@ -217,37 +254,44 @@ fn target_extraction_changes_cost_cgen_and_netlist() {
         [("pisa", "pisa-t", 2, 1), ("optical", "optical-mzi", 0, 37)]
     {
         let opts = ["--opt", "--target-arch", target];
-        let check = |file: &Temp, (count, depth, total), (swaps, cnots)| {
-            let p = file.path().to_str().unwrap();
-            json(
-                &[&["cost", p][..], &opts].concat(),
-                Exit::Ok,
-                &format!(
-                    r#"
-assert d['main']['instr_count'] == {count}
-row, = d['main']['projections']
-assert row['arch'] == '{model}'
-assert row['breakdown']['xor_swap']['count'] == {count}
-assert (row['depth'], row['total_cost']) == ({depth}, {total})
-"#
-                ),
-            );
-            let c = ok(&[&["cgen", p][..], &opts].concat());
-            assert_eq!(c, ok(&[&["build", p, "--emit", "c"][..], &opts].concat()));
-            json(
-                &[&["netlist", p, "--signoff", "--width", "2"][..], &opts].concat(),
-                Exit::Ok,
-                &format!(
-                    r#"
-assert d['verdict'] == 'Pass' and d['equivalence_passed']
-assert d['resources']['coverage'] == 'exhaustive'
-gates = d['resources']['structural']['gates']
-assert (gates['swap'], gates['cnot']) == ({swaps}, {cnots})
-"#
-                ),
-            );
-            c
-        };
+        let check =
+            |file: &Temp, (count, depth, total): (i64, i64, i64), (swaps, cnots): (i64, i64)| {
+                let p = file.path().to_str().unwrap();
+                let (_, d) = json(&[&["cost", p][..], &opts].concat(), Exit::Ok);
+                assert_eq!(d.field("main").field("instr_count").as_i64(), count);
+                let projs = d.field("main").field("projections").as_arr();
+                assert_eq!(projs.len(), 1);
+                let row = &projs[0];
+                assert_eq!(row.field("arch").as_str(), model);
+                assert_eq!(
+                    row.field("breakdown")
+                        .field("xor_swap")
+                        .field("count")
+                        .as_i64(),
+                    count
+                );
+                assert_eq!(row.field("depth").as_i64(), depth);
+                assert_eq!(row.field("total_cost").as_f64(), total as f64);
+
+                let c = ok(&[&["cgen", p][..], &opts].concat());
+                assert_eq!(c, ok(&[&["build", p, "--emit", "c"][..], &opts].concat()));
+                let (_, d) = json(
+                    &[&["netlist", p, "--signoff", "--width", "2"][..], &opts].concat(),
+                    Exit::Ok,
+                );
+                assert_eq!(d.field("verdict").as_str(), "Pass");
+                assert!(d.field("equivalence_passed").as_bool());
+                assert_eq!(
+                    d.field("resources").field("coverage").as_str(),
+                    "exhaustive"
+                );
+                let gates = d.field("resources").field("structural").field("gates");
+                assert_eq!(
+                    (gates.field("swap").as_i64(), gates.field("cnot").as_i64()),
+                    (swaps, cnots)
+                );
+                c
+            };
         let c = check(&swap, (1, swap_depth, swap_cost), (2, 0));
         assert!(c.contains("v[0] = v[1]; v[1] = rc_w;"));
         assert!(!c.contains("v[0] ^= v[1];"));
@@ -265,21 +309,8 @@ assert (gates['swap'], gates['cnot']) == ({swaps}, {cnots})
 fn netlist_backend_and_phase_selection_verify_source_vectors() {
     let file = Temp::with("swap.rc", SWAP);
     let p = file.path().to_str().unwrap();
-    for (arch, check) in [
-        (
-            "2lal",
-            "assert d['schema']=='recant.netlist.v1' and 'module dut' in d['verilog']",
-        ),
-        (
-            "optical-mzi",
-            "assert d['reverse_verified'] and d['gates']['swap']==2 and d['gates']['cnot']==0",
-        ),
-        (
-            "adiabatic-s2lal",
-            "assert d['netlist']['family']=='S2LAL' and [p['phase'] for p in d['phases']]==['ph'+str(i) for i in range(1,9)]",
-        ),
-    ] {
-        json(
+    let run_arch = |arch: &str| {
+        let (_, d) = json(
             &[
                 "netlist",
                 p,
@@ -293,9 +324,30 @@ fn netlist_backend_and_phase_selection_verify_source_vectors() {
                 "--verify",
             ],
             Exit::Ok,
-            &format!("assert d['verified_vectors']==1\n{check}"),
         );
-    }
+        assert_eq!(d.field("verified_vectors").as_i64(), 1);
+        d
+    };
+    let d = run_arch("2lal");
+    assert_eq!(d.field("schema").as_str(), "recant.netlist.v1");
+    assert!(d.field("verilog").as_str().contains("module dut"));
+    let d = run_arch("optical-mzi");
+    assert!(d.field("reverse_verified").as_bool());
+    assert_eq!(d.field("gates").field("swap").as_i64(), 2);
+    assert_eq!(d.field("gates").field("cnot").as_i64(), 0);
+    let d = run_arch("adiabatic-s2lal");
+    assert_eq!(d.field("netlist").field("family").as_str(), "S2LAL");
+    let phases: Vec<&str> = d
+        .field("phases")
+        .as_arr()
+        .iter()
+        .map(|ph| ph.field("phase").as_str())
+        .collect();
+    assert_eq!(
+        phases,
+        ["ph1", "ph2", "ph3", "ph4", "ph5", "ph6", "ph7", "ph8"]
+    );
+
     let deck = ok(&[
         "netlist",
         p,
@@ -315,30 +367,33 @@ fn signoff_reports_equivalence_coverage_timing_and_failure() {
     let file = Temp::with("swap.rc", SWAP);
     let p = file.path().to_str().unwrap();
     for flag in ["--multi-arch-report", "--signoff"] {
-        json(
-            &["netlist", p, flag, "--width", "2"],
-            Exit::Ok,
-            r#"
-assert d['verdict']=='Pass' and d['equivalence_passed'] is True
-r = d['resources']
-assert r['coverage']=='exhaustive' and r['vectors']==16
-s = r['structural']
-assert s['gates']['verilog_lines']>0 and s['optical']['eligible']
-assert s['2LAL_dual_rail'] and s['S2LAL_quad_rail']
-t = d['timing']
-assert t['verilog']['gate_count']>0 and t['optical']['mzi_count']>0
-assert len(t['2LAL']['phases'])==4 and len(t['S2LAL']['phases'])==8
-"#,
-        );
+        let (_, d) = json(&["netlist", p, flag, "--width", "2"], Exit::Ok);
+        assert_eq!(d.field("verdict").as_str(), "Pass");
+        assert!(d.field("equivalence_passed").as_bool());
+        let r = d.field("resources");
+        assert_eq!(r.field("coverage").as_str(), "exhaustive");
+        assert_eq!(r.field("vectors").as_i64(), 16);
+        let s = r.field("structural");
+        assert!(s.field("gates").field("verilog_lines").as_i64() > 0);
+        assert!(s.field("optical").field("eligible").as_bool());
+        assert!(is_truthy(s.field("2LAL_dual_rail")));
+        assert!(is_truthy(s.field("S2LAL_quad_rail")));
+        let t = d.field("timing");
+        assert!(t.field("verilog").field("gate_count").as_i64() > 0);
+        assert!(t.field("optical").field("mzi_count").as_i64() > 0);
+        assert_eq!(t.field("2LAL").field("phases").as_arr().len(), 4);
+        assert_eq!(t.field("S2LAL").field("phases").as_arr().len(), 8);
     }
     let md = ok(&["netlist", p, "--width", "2", "--signoff", "--markdown"]);
     assert!(md.contains("Cross-target equivalence") && md.contains("## Timing"));
     let burn = Temp::with("burn.rc", BURN);
-    json(
+    let (_, d) = json(
         &["netlist", burn.path().to_str().unwrap(), "--signoff"],
         Exit::Diagnostics,
-        "assert d['verdict']=='Fail' and not d['equivalence_passed'] and d['reasons'] and d['timing'] is None",
     );
+    assert_eq!(d.field("verdict").as_str(), "Fail");
+    assert!(!d.field("equivalence_passed").as_bool());
+    assert!(is_truthy(d.field("reasons")) && d.field("timing").is_null());
 }
 
 #[test]

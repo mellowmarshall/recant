@@ -28,7 +28,7 @@ fn record(
         Outcome::Refuted(model) => claim == "mutant" && !model.is_empty(),
         _ => false,
     };
-    if !expected || verdict.rlimit == 0 || verdict.abstracted {
+    if !expected || verdict.rlimit > 2_000_000 || verdict.abstracted {
         return Err(format!(
             "{network} {claim} {policies}: {:?}",
             verdict.outcome

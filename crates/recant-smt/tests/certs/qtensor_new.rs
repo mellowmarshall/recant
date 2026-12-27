@@ -59,7 +59,8 @@ fn all_certs(ir: &str, label: &str) -> Vec<Certificate> {
 }
 
 #[test]
-fn qtensor_new_dual_readers_and_near_misses() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_qtensor_new_dual_readers_and_near_misses() {
     let ir = whole_dbg0();
     let (sym, f_orig, mut l_no_panic) = both(ir);
     let (_, f_dbg2, l_dbg2) = both(whole_dbg2());
@@ -128,8 +129,8 @@ fn qtensor_new_dual_readers_and_near_misses() {
 }
 
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn qtensor_new_proves_and_mutants_refute_with_z3() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_qtensor_new_proves_and_mutants_refute_with_z3() {
     let t0 = Instant::now();
     let s = z3();
     let mut proved = 0usize;

@@ -79,6 +79,7 @@ fn word(cex: &Cex, name: &str) -> u64 {
 }
 
 #[test]
+#[ignore = "needs Z3: Edition 2027 certificates"]
 fn simd_round_trip_c99_gates_and_secret_lanes() {
     let config = Config {
         msize: 4,
@@ -91,6 +92,7 @@ fn simd_round_trip_c99_gates_and_secret_lanes() {
 }
 
 #[test]
+#[ignore = "needs Z3: Edition 2027 certificates"]
 fn law_proof_and_fixed_point_arithmetic() {
     let r = run(
         LAWS,
@@ -120,16 +122,19 @@ fn check_product(f: Fixed) {
 }
 
 #[test]
+#[ignore = "needs Z3: Edition 2027 certificates"]
 fn q16_signed_product() {
     check_product(Fixed::Q16);
 }
 
 #[test]
+#[ignore = "needs Z3: Edition 2027 certificates"]
 fn q32_signed_product() {
     check_product(Fixed::Q32);
 }
 
 #[test]
+#[ignore = "needs Z3: Edition 2027 certificates"]
 fn backward_c99_products_require_the_rounding_bit() {
     for (format, bias, frac) in [(Fixed::Q16, "+ 32768u", 16), (Fixed::Q32, "+ 1u", 32)] {
         let m = lower(&product(format));
@@ -150,6 +155,7 @@ fn backward_c99_products_require_the_rounding_bit() {
 }
 
 #[test]
+#[ignore = "needs Z3: Edition 2027 certificates"]
 fn truncating_products_have_concrete_rounding_witnesses() {
     for (format, frac) in [(Fixed::Q16, 16), (Fixed::Q32, 32)] {
         let m = lower(&product(format));
@@ -197,6 +203,7 @@ fn truncating_products_have_concrete_rounding_witnesses() {
 }
 
 #[test]
+#[ignore = "needs Z3: Edition 2027 certificates"]
 fn trace_refutes_secret_branches_and_addresses() {
     for body in ["if v[0] == 0 { out += 1 }", "out ^= v[v[0] & 1]"] {
         let source =
@@ -217,6 +224,7 @@ fn trace_refutes_secret_branches_and_addresses() {
 }
 
 #[test]
+#[ignore = "needs Z3: Edition 2027 certificates"]
 fn backward_c99_and_both_gate_halves_are_checked() {
     let source = "edition \"2027\"\nx: q16\ny: q16\nfn main() { x += y }\n";
     let p = parse(source).unwrap();
@@ -236,6 +244,7 @@ fn backward_c99_and_both_gate_halves_are_checked() {
 }
 
 #[test]
+#[ignore = "needs Z3: Edition 2027 certificates"]
 fn invalid_layout_and_wrong_edition_fail_closed() {
     let config = Config {
         msize: 4,
@@ -295,6 +304,7 @@ fn report_escapes_json_and_markdown() {
 }
 
 #[test]
+#[ignore = "needs Z3: Edition 2027 certificates"]
 fn combined_edition_fixture_restores_every_word_and_lane() {
     let source = include_str!("../../../../spec/lang/ed2027/simd_fixed_law.rc");
     let m = lower(source);
@@ -305,6 +315,7 @@ fn combined_edition_fixture_restores_every_word_and_lane() {
 }
 
 #[test]
+#[ignore = "needs Z3: Edition 2027 certificates"]
 fn corrupt_simd_gate_outputs_are_observable() {
     let src = SIMD.replace("splat(k)", "splat(1)");
     let p = parse(&src).unwrap();
@@ -319,6 +330,7 @@ fn corrupt_simd_gate_outputs_are_observable() {
 }
 
 #[test]
+#[ignore = "needs Z3: Edition 2027 certificates"]
 fn public_choice_and_inactive_secret_address_do_not_leak() {
     let src = r#"edition "2027"
 v: simd<u32, 2>

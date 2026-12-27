@@ -19,13 +19,15 @@
 //!   and [`MIXED`] are measured and pinned; Step 1's GO rule fails below
 //!   95 % there.
 use crate::bank_slow_block_symtree_g2_rule::held_by;
-use crate::bank_slow_block_symtree_g3_go::{
-    BY, G2_HELD, MC_SHARE, MC_SHARE_HIGH, Step1, design, step1_go,
-};
+use crate::bank_slow_block_symtree_g3_go::{BY, MC_SHARE_HIGH, Step1, design, step1_go};
+#[cfg(feature = "opt-in")]
+use crate::bank_slow_block_symtree_g3_go::{G2_HELD, MC_SHARE};
 use crate::slow_block_fixtures::{LAW, LOOP};
 use recant_meter::Unit;
 use recant_spice::bank::Design;
-use recant_spice::bank_g3_replay::{self as rp, G_DC_G3, G_DC_G3_HIGH};
+#[cfg(feature = "opt-in")]
+use recant_spice::bank_g3_replay::G_DC_G3_HIGH;
+use recant_spice::bank_g3_replay::{self as rp, G_DC_G3};
 use recant_spice::clocks::TICKS;
 
 /// Gate 2's cycles.
@@ -62,11 +64,13 @@ pub(crate) const G2_DV0: [f64; TICKS] = [
 ];
 
 /// The seeds of each statistical check.
+#[cfg(feature = "opt-in")]
 const SEEDS: u64 = 200;
 
 /// Gate 2's closed-loop back-test (module notes): over 200 seeds, the
 /// share with 8/8 by 1,535, per rail its share, and the rails whose
 /// majority outcome is Gate 2's. Panics on a miss.
+#[cfg(feature = "opt-in")]
 pub(crate) fn gate2_back_test(d: &Design, tau: f64) -> (f64, Vec<f64>, usize) {
     let by = G2_CYCLES - 1;
     let gs = (&G2_DV0[..], &G_DC_G2[..]);
@@ -99,11 +103,13 @@ pub(crate) fn gate3_holds(d: &Design, tau: f64, dv0: &[f64], seed: u64) -> Vec<O
 
 /// Over seeds `0 .. 200`, [`gate3_holds`]'s share of 8/8 by [`BY`] and
 /// per rail.
+#[cfg(feature = "opt-in")]
 pub(crate) fn gate3_share(d: &Design, tau: f64, dv0: &[f64]) -> (f64, Vec<f64>) {
     gate3_share_at(d, tau, dv0, &G_DC_G3)
 }
 
 /// [`gate3_share`] at the conductances `g` (S) per rail.
+#[cfg(feature = "opt-in")]
 pub(crate) fn gate3_share_at(d: &Design, tau: f64, dv0: &[f64], g: &[f64]) -> (f64, Vec<f64>) {
     recant_meter::charge(Unit::Sweep, SEEDS * dv0.len() as u64);
     rp::static_share(d, (&LOOP, &LAW), tau, (dv0, g), (0..SEEDS, BY))
@@ -144,18 +150,18 @@ fn gate3_step0_closed_loop_seed0_smoke() {
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_gate3_step0_closed_loop_gate2_back_test() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic SPICE deck/bank sweep"]
+fn gate3_step0_closed_loop_gate2_back_test() {
     let (d, tau) = design();
     gate2_back_test(&d, tau);
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_gate3_step0_closed_loop_gate3_falsifiable() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic SPICE deck/bank sweep"]
+fn gate3_step0_closed_loop_gate3_falsifiable() {
     let (d, tau) = design();
     for dv in [0.0, 0.04e-3, -0.04e-3, 0.20e-3, -0.20e-3] {
         let held = gate3_holds(&d, tau, &[dv; TICKS], 0);
@@ -177,6 +183,7 @@ fn tier2_gate3_step0_closed_loop_gate3_falsifiable() {
 
 /// Step 1.5's sweep: `dV0(0)` per rail (V), and the seeds of 200 with
 /// 8/8 held by [`BY`] at 1.0× and 1.5× `G_dc` (measured, pinned).
+#[cfg(feature = "opt-in")]
 const SWEEP: [(&str, f64, (u32, u32)); 7] = [
     ("0", 0.0, (200, 200)),
     ("+0.04", 0.04e-3, (199, 200)),
@@ -187,10 +194,10 @@ const SWEEP: [(&str, f64, (u32, u32)); 7] = [
     ("-0.10", -0.10e-3, (117, 29)),
 ];
 
+#[cfg(feature = "opt-in")]
 #[test]
-#[ignore = "tier2"]
-fn tier2_gate3_step1_5_sensitivity_pins() {
-    let _budget = recant_meter_budgets::budget!();
+#[ignore = "audit: periodic SPICE deck/bank sweep"]
+fn gate3_step1_5_sensitivity_pins() {
     let (d, tau) = design();
     let mut cases: Vec<(&str, [f64; TICKS], (u32, u32))> = SWEEP
         .iter()

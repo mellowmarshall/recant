@@ -1,7 +1,4 @@
 use super::*;
-use std::fs;
-use std::io::ErrorKind;
-use std::process::Command;
 
 fn cases() -> Vec<BridgeSpec> {
     let mut cases = Vec::new();
@@ -66,8 +63,13 @@ fn differential_traces_cover_all_transfers_and_both_credit_stalls() {
     }
 }
 
+#[cfg(feature = "opt-in")]
 #[test]
+#[ignore = "needs Icarus Verilog: netlist bridge testbench"]
 fn live_verilog_round_trips_and_detects_transfer_and_storage_faults() {
+    use std::fs;
+    use std::io::ErrorKind;
+    use std::process::Command;
     for tool in ["iverilog", "vvp"] {
         match Command::new(tool).arg("-V").output() {
             Err(e) if e.kind() == ErrorKind::NotFound => return,

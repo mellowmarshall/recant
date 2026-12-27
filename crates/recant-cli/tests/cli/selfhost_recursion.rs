@@ -67,6 +67,7 @@ fn local(call: &str) -> String {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_runs_recursive_calls_with_frames_like_recant_run() {
     let index = format!(
         "n branch\n{REC}    n -= 1;\n    for i = 1 to 2 do\n      branch += i;\n      uncall r\n    rof;\n    n += 1\n{FI}procedure main\n  call r\n"
@@ -99,6 +100,7 @@ fn stage1_runs_recursive_calls_with_frames_like_recant_run() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_runs_recursion_through_parameter_homes_like_recant_run() {
     let tri = "n acc z\nprocedure tri(k, a)\n  if k == 0 then\n    skip\n  else\n    local j = k - 1 do\n      call tri(j, a);\n      a += k\n    delocal j = k - 1\n  fi k == 0\nprocedure main\n  call tri(n, acc);\n  z ^= acc;\n  uncall tri(n, acc)\n";
     let flip = "n x y\nprocedure flip(c, u, v)\n  if c == 0 then\n    skip\n  else\n    u += c;\n    c -= 1;\n    call flip(c, v, u);\n    c += 1\n  fi c == 0\nprocedure main\n  call flip(n, x, y)\n";
@@ -122,6 +124,7 @@ fn stage1_runs_recursion_through_parameter_homes_like_recant_run() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_recursion_errors_where_check_does() {
     refuse_all(&[
         format!(
@@ -140,6 +143,7 @@ fn stage1_refuses_recursion_errors_where_check_does() {
 }
 
 #[test]
+#[ignore = "audit: periodic selfhost parity matrix"]
 fn stage1_refuses_a_framed_recursive_call_inside_a_with_block() {
     let src = format!(
         "n a b\n{REC}    local k = n do\n      n -= 1;\n      with let t = a do\n        call r\n      end;\n      n += 1;\n      b += k\n    delocal k = n\n{FI}procedure main\n  call r\n"

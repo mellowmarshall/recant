@@ -5,6 +5,70 @@
 //! execute it on every crate change (`scripts/ship/par-test.py`).
 
 use crate::tiers::root;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+pub(crate) struct CrateSource {
+    pub(crate) path: PathBuf,
+    pub(crate) rel: String,
+    pub(crate) text: String,
+}
+
+struct CachedSources {
+    files: Vec<CrateSource>,
+    by_canon: BTreeMap<PathBuf, usize>,
+}
+
+static WORKSPACE_SOURCES: recant_meter::Once<CachedSources> = recant_meter::Once::new();
+
+fn walk_rs(dir: &Path, out: &mut Vec<PathBuf>) {
+    let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
+        .unwrap_or_else(|e| panic!("{dir:?}: {e}"))
+        .map(|e| e.expect("a directory entry").path())
+        .collect();
+    entries.sort();
+    for p in entries {
+        if p.is_dir() {
+            walk_rs(&p, out);
+        } else if p.extension().is_some_and(|x| x == "rs") {
+            out.push(p);
+        }
+    }
+}
+
+fn cached_sources() -> &'static CachedSources {
+    WORKSPACE_SOURCES.get_or_init(|| {
+        let crates = root().join("crates");
+        let mut paths = Vec::new();
+        walk_rs(&crates, &mut paths);
+        let mut files = Vec::with_capacity(paths.len());
+        let mut by_canon = BTreeMap::new();
+        for path in paths {
+            let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path:?}: {e}"));
+            let rel = path
+                .strip_prefix(&crates)
+                .unwrap_or(&path)
+                .display()
+                .to_string();
+            let canon = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+            by_canon.insert(canon, files.len());
+            files.push(CrateSource { path, rel, text });
+        }
+        CachedSources { files, by_canon }
+    })
+}
+
+pub(crate) fn crate_sources() -> &'static [CrateSource] {
+    &cached_sources().files
+}
+
+pub(crate) fn read_cached_source(canon: &Path) -> Option<&'static str> {
+    let cache = cached_sources();
+    cache
+        .by_canon
+        .get(canon)
+        .map(|&idx| cache.files[idx].text.as_str())
+}
 
 /// Trust (#556): only `recant-smt`'s own solver module and the lock tool
 /// may name the replay or recording constructors or the record run's
@@ -12,7 +76,6 @@ use crate::tiers::root;
 /// the lock. Test support (`tests/`) makes them.
 #[test]
 fn only_test_support_and_the_lock_tool_make_a_replay_or_recording_handle() {
-    let root = root();
     let allowed = [
         "crates/recant-smt/src/solver.rs",
         "crates/recant-smt/src/bin/recant-certs-lock.rs",
@@ -25,30 +88,20 @@ fn only_test_support_and_the_lock_tool_make_a_replay_or_recording_handle() {
         "RECANT_CERT_LOCK",
     ];
     let mut found = Vec::new();
-    let mut stack = vec![root.join("crates")];
     let mut files = 0;
-    while let Some(d) = stack.pop() {
-        for e in std::fs::read_dir(&d).expect("a directory").flatten() {
-            let p = e.path();
-            let rel = p
-                .strip_prefix(&root)
-                .expect("under the root")
-                .to_string_lossy()
-                .into_owned();
-            if p.is_dir() && !rel.contains("/tests") && !rel.ends_with("/target") {
-                stack.push(p);
-            } else if rel.contains("/src/") && rel.ends_with(".rs") {
-                files += 1;
-                let text = std::fs::read_to_string(&p).expect("a source");
-                for (n, l) in text.lines().enumerate() {
-                    let code = l.trim_start();
-                    if !code.starts_with("//")
-                        && names.iter().any(|x| code.contains(x))
-                        && !allowed.contains(&rel.as_str())
-                    {
-                        found.push(format!("{rel}:{}: {code}", n + 1));
-                    }
-                }
+    for src in crate_sources() {
+        let rel = format!("crates/{}", src.rel);
+        if rel.contains("/tests") || rel.contains("/target/") || !rel.contains("/src/") {
+            continue;
+        }
+        files += 1;
+        for (n, l) in src.text.lines().enumerate() {
+            let code = l.trim_start();
+            if !code.starts_with("//")
+                && names.iter().any(|x| code.contains(x))
+                && !allowed.contains(&rel.as_str())
+            {
+                found.push(format!("{rel}:{}: {code}", n + 1));
             }
         }
     }

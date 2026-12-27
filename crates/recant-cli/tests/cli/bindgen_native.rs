@@ -101,10 +101,12 @@ pub(super) fn case(
     text + "}\n"
 }
 
+#[cfg(feature = "opt-in")]
 pub(super) fn compile(lang: &str, bindings: &str, body: &str) {
     compile_with_c_flags(lang, bindings, body, &[]);
 }
 
+#[cfg(feature = "opt-in")]
 pub(super) fn compile_with_c_flags(lang: &str, bindings: &str, body: &str, c_flags: &[&str]) {
     let binary = Temp::new("bindgen-native");
     if lang == "c" {
@@ -231,6 +233,7 @@ impl NativeBatch {
     }
 }
 
+#[cfg(feature = "opt-in")]
 fn format_u32_list(vals: &[u32], rust: bool) -> String {
     let mut out = String::new();
     for (i, v) in vals.iter().enumerate() {
@@ -250,6 +253,7 @@ fn format_u32_list(vals: &[u32], rust: bool) -> String {
     out
 }
 
+#[cfg(feature = "opt-in")]
 pub(super) fn emit_field_init(
     body: &mut String,
     fields: &[(&str, usize)],
@@ -276,6 +280,7 @@ pub(super) fn emit_field_init(
     }
 }
 
+#[cfg(feature = "opt-in")]
 pub(super) fn emit_field_check(
     body: &mut String,
     fields: &[(&str, usize)],

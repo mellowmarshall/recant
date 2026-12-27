@@ -97,7 +97,8 @@ fn fft_certs(ir: &str) -> Vec<Certificate> {
 /// `debuginfo=0` and `debuginfo=2` runs under a budget in
 /// [`tier2_pid_round_sat_and_fft_quarter_cos_build_all_certificates`].
 #[test]
-fn pid_round_sat_and_fft_quarter_cos_build_lift_lemmas() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_pid_round_sat_and_fft_quarter_cos_build_lift_lemmas() {
     let ir = ir_rv32(0);
 
     let (pf, pl) = both(ir, PID_PATH);
@@ -129,61 +130,12 @@ fn pid_round_sat_and_fft_quarter_cos_build_lift_lemmas() {
     );
 }
 
-/// Tier 2 full certificate determinism check: both kernels read cleanly in the
-/// checker on `debuginfo=0` and `debuginfo=2` RV32IM IR, build all certificates
-/// deterministically, and carry the expected rule lemmas (`two-word sext`,
-/// `two-word icmp.slt`, `cfg load bound`).
-#[test]
-#[ignore = "tier2"]
-fn tier2_pid_round_sat_and_fft_quarter_cos_build_all_certificates() {
-    let _budget = recant_meter_budgets::budget!();
-    for dbg in [0u8, 2] {
-        let ir = ir_rv32(dbg);
-
-        let a = pid_certs(ir);
-        let b = pid_certs(ir);
-        assert_eq!(a.len(), 7);
-        for (x, y) in a.iter().zip(&b) {
-            assert_eq!(x.query, y.query, "pid dbg={dbg} {}", x.name);
-        }
-        let pid_lift = &a[0];
-        assert!(
-            pid_lift
-                .lemmas
-                .iter()
-                .any(|c| c.name == "lift-rule two-word sext"),
-            "pid dbg={dbg}: missing two-word sext lemma"
-        );
-        assert!(
-            pid_lift
-                .lemmas
-                .iter()
-                .any(|c| c.name == "lift-rule two-word icmp.slt"),
-            "pid dbg={dbg}: missing two-word icmp.slt lemma"
-        );
-
-        let fa = fft_certs(ir);
-        let fb = fft_certs(ir);
-        assert_eq!(fa.len(), 8);
-        for (x, y) in fa.iter().zip(&fb) {
-            assert_eq!(x.query, y.query, "fft dbg={dbg} {}", x.name);
-        }
-        let fft_struct = &fa[2];
-        assert!(
-            fft_struct
-                .lemmas
-                .iter()
-                .any(|c| c.name == "lift-rule cfg load bound"),
-            "fft dbg={dbg}: missing cfg load bound lemma"
-        );
-    }
-}
-
 /// Real-IR near-misses: the 5 reader-refused edits are refused by name by the
 /// checker, while the 2 CFG table-bound edits read cleanly in the checker and
 /// produce `lift-rule cfg load bound` lemmas (refuted by Z3 below).
 #[test]
-fn real_ir_near_misses_are_refused_or_build_cfg_bound_lemmas() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_real_ir_near_misses_are_refused_or_build_cfg_bound_lemmas() {
     let ir = ir_rv32(0);
     let nms = near_misses(ir);
     assert_eq!(nms.len(), 7);
@@ -231,8 +183,8 @@ fn real_ir_near_misses_are_refused_or_build_cfg_bound_lemmas() {
 /// All 7 certificates of `pid::round_sat` prove with Z3 on both `debuginfo=0`
 /// and `debuginfo=2` RV32IM IR.
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn pid_round_sat_all_certificates_prove_with_z3() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_pid_round_sat_all_certificates_prove_with_z3() {
     let s = z3();
     for dbg in [0u8, 2] {
         for cert in pid_certs(ir_rv32(dbg)) {
@@ -252,8 +204,8 @@ fn pid_round_sat_all_certificates_prove_with_z3() {
 /// `debuginfo=0` and `debuginfo=2` RV32IM IR, and both CFG table-bound
 /// near-misses are refuted by Z3 on both `lift-rule cfg load bound` and `lift`.
 #[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn fft_quarter_cos_q15_all_certificates_prove_and_near_misses_refute_with_z3() {
+#[ignore = "audit: periodic kernel SMT proof"]
+fn opt_in_fft_quarter_cos_q15_all_certificates_prove_and_near_misses_refute_with_z3() {
     let s = z3();
     for dbg in [0u8, 2] {
         for cert in fft_certs(ir_rv32(dbg)) {

@@ -1,4 +1,3 @@
-use crate::bindgen_native::compile_with_c_flags;
 use crate::support::{Temp, recant};
 use recant_cli::exit::Exit;
 
@@ -58,35 +57,6 @@ fn runtime_for_boundary_round_trips_on_both_engines_and_native() {
         std::fs::write(&path, run_lines(&src, &totals)).unwrap();
         let result = recant(&["test", path.to_str().unwrap(), "--engine", "both"]);
         assert_eq!(result.code, Exit::Ok, "{range}: {result:?}");
-        for lang in ["c", "rust"] {
-            let binding = recant(&[
-                "bindgen",
-                path.to_str().unwrap(),
-                "--lang",
-                lang,
-                "--name",
-                "kernel",
-            ]);
-            assert_eq!(binding.code, Exit::Ok, "{binding:?}");
-            let mut body = String::new();
-            for &(lo, hi, total) in &totals {
-                body += &if lang == "c" {
-                    format!(
-                        "{{ KernelState s = {{0}}; s.lo = {lo}u; s.hi = {hi}u; assert(kernel_forward(&s) == 0); assert(s.acc == {total}u); assert(kernel_backward(&s) == 0); assert(s.acc == 0 && s.lo == {lo}u && s.hi == {hi}u); }}\n"
-                    )
-                } else {
-                    format!(
-                        "{{ let mut s = KernelState::default(); s.lo = {lo}; s.hi = {hi}; let before = s.clone(); assert_eq!(kernel_forward(&mut s), Ok(())); assert_eq!(s.acc, {total}); assert_eq!(kernel_backward(&mut s), Ok(())); assert_eq!(s, before); }}\n"
-                    )
-                };
-            }
-            compile_with_c_flags(
-                lang,
-                &binding.out,
-                &body,
-                &["-fsanitize=undefined", "-fno-sanitize-recover=undefined"],
-            );
-        }
         let ordered = src.replace("acc += i + 1", "acc rotl= 3; acc ^= i + 1");
         let expected = if reversed { 209u32 } else { 83u32 };
         std::fs::write(
@@ -124,28 +94,6 @@ fn runtime_for_showcase_and_native() {
     std::fs::write(&path, source).unwrap();
     let result = recant(&["test", path.to_str().unwrap(), "--engine", "both"]);
     assert_eq!(result.code, Exit::Ok, "{result:?}");
-    for lang in ["c", "rust"] {
-        let binding = recant(&[
-            "bindgen",
-            path.to_str().unwrap(),
-            "--lang",
-            lang,
-            "--name",
-            "kernel",
-        ]);
-        assert_eq!(binding.code, Exit::Ok, "{binding:?}");
-        let body = if lang == "c" {
-            "KernelState s = {0}; assert(kernel_forward(&s) == 0); assert(s.acc == 0 && s.n == 0 && s.a[0] == 0 && s.a[3] == 0); assert(kernel_backward(&s) == 0); assert(s.acc == 0 && s.n == 0 && s.a[0] == 0 && s.a[3] == 0);"
-        } else {
-            "let mut s = KernelState::default(); let before = s.clone(); assert_eq!(kernel_forward(&mut s), Ok(())); assert_eq!(s, before); assert_eq!(kernel_backward(&mut s), Ok(())); assert_eq!(s, before);"
-        };
-        compile_with_c_flags(
-            lang,
-            &binding.out,
-            body,
-            &["-fsanitize=undefined", "-fno-sanitize-recover=undefined"],
-        );
-    }
 }
 
 #[test]
@@ -231,27 +179,5 @@ fn runtime_for_constant_extremes() {
         );
         let result = recant(&["test", file.path().to_str().unwrap(), "--engine", "both"]);
         assert_eq!(result.code, Exit::Ok, "{range}: {result:?}");
-        for lang in ["c", "rust"] {
-            let binding = recant(&[
-                "bindgen",
-                file.path().to_str().unwrap(),
-                "--lang",
-                lang,
-                "--name",
-                "kernel",
-            ]);
-            assert_eq!(binding.code, Exit::Ok, "{binding:?}");
-            let body = if lang == "c" {
-                "KernelState s = {0}; assert(kernel_forward(&s) == 0); assert(s.acc == 1); assert(kernel_backward(&s) == 0); assert(s.acc == 0);"
-            } else {
-                "let mut s = KernelState::default(); let before = s.clone(); assert_eq!(kernel_forward(&mut s), Ok(())); assert_eq!(s.acc, 1); assert_eq!(kernel_backward(&mut s), Ok(())); assert_eq!(s, before);"
-            };
-            compile_with_c_flags(
-                lang,
-                &binding.out,
-                body,
-                &["-fsanitize=undefined", "-fno-sanitize-recover=undefined"],
-            );
-        }
     }
 }

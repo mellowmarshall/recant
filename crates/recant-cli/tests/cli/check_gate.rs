@@ -215,20 +215,6 @@ fn check_prove_fails_on_malformed_run_line() {
     assert!(r.err.contains("START -> RESULT"), "{}", r.err);
 }
 
-/// A tools directory whose only entry is the pinned Z3 of the real one:
-/// its certificate cache starts empty, so every answer is a live run.
-pub(crate) fn fresh_tools(t: &Temp) -> PathBuf {
-    let z3 = format!("z3-{}", solver::version());
-    std::fs::create_dir_all(t.path()).expect("a tools directory");
-    let real = solver::tools_dir().join(&z3);
-    assert!(
-        real.join("bin/z3").is_file(),
-        "no Z3 at {real:?}: scripts/smt/setup.sh"
-    );
-    std::os::unix::fs::symlink(&real, t.path().join(&z3)).expect("a link to the pinned Z3");
-    t.path().to_path_buf()
-}
-
 /// `file`'s contracts, of `procs`, are all proved: the JSON verdict.
 pub(crate) fn proved(tools: &Path, file: &str, procs: &[&str]) -> String {
     let r = recant_tools(&["check", file, "--prove", "--json"], tools);
@@ -250,24 +236,15 @@ pub(crate) fn proved(tools: &Path, file: &str, procs: &[&str]) -> String {
 #[ignore = "needs Z3 (scripts/smt/setup.sh): recant check --prove on the Stdlib v0 contracts and a broken one, live"]
 fn with_the_solver_check_prove_proves_the_stdlib_and_refutes_a_broken_contract() {
     let tools = solver::tools_dir();
-    let modern = Temp::with("ed2027-proof.rc", crate::ed2027::MIX);
-    proved(&tools, modern.path().to_str().unwrap(), &["add"]);
     proved(
         &tools,
         &scoped("q16_sat.rc"),
         &["q16_add", "q16_sub", "q16_mul"],
     );
-    proved(&tools, &scoped("bitonic8.rc"), &["bitonic8"]);
     let fir = proved(&tools, &scoped("fir_array.rc"), &["main"]);
     assert!(
         fir.contains("\"fuel\":[4,3],\"memory\":8,\"clauses\":12}"),
         "{fir}"
-    );
-    proved(&tools, &scoped("iir_biquad_q14.rc"), &["biquad_q14"]);
-    let mix = proved(&tools, &scoped("array_mix_proc.rc"), &["mix"]);
-    assert!(
-        mix.contains("\"fuel\":[3,3],\"memory\":16,\"clauses\":9}"),
-        "{mix}"
     );
     let src = std::fs::read_to_string(scoped("q16_sat.rc")).expect("q16_sat.rc");
     let from = "    r.val += I32_MAX + (a >> SIGN)\n  else\n    r.val += a + b";

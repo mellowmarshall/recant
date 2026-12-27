@@ -253,6 +253,7 @@ fn native_types_and_stops(suite: &mut Suite) {
 }
 
 #[test]
+#[ignore = "audit: non-core bindgen host execution"]
 fn bindgen_js_real_node_and_engines() {
     let mut suite = Suite::new();
     cases::vectors(&mut suite);
@@ -262,6 +263,7 @@ fn bindgen_js_real_node_and_engines() {
 }
 
 #[test]
+#[ignore = "audit: non-core bindgen host execution"]
 fn bindgen_js_cli_names_and_rejections() {
     let file = Temp::with("js-names.rc", "x\nprocedure main\nx += 1");
     let out = Temp::with("js-untouched.mjs", "sentinel");

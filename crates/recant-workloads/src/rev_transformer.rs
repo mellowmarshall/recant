@@ -301,7 +301,15 @@ impl RevTransformer {
         }
     }
 
-    fn check_state(&self, state: &[i8]) -> Result<(), Error> {
+    pub(crate) fn config(&self) -> Config {
+        self.config
+    }
+
+    pub(crate) fn coupling(&self, layer: usize, state: &mut [i8], ffn: bool, inverse: bool) {
+        self.branch(&self.layers[layer], state, ffn, inverse);
+    }
+
+    pub(crate) fn check_state(&self, state: &[i8]) -> Result<(), Error> {
         if state.len() != 2 * self.config.d_model * self.config.seq_len {
             return Err(Error::Shape);
         }

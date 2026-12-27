@@ -173,6 +173,22 @@ fn a_contradictory_trace_cannot_prove_lowering_or_reversal() {
 }
 
 #[test]
+fn dirty_spare_slot_is_refuted_with_three_resident_words() {
+    let p = burst(4, 32);
+    let mut initial = SpatialState::zeroed(&p.topology).unwrap();
+    initial
+        .channels
+        .get_mut(&ChannelId(0))
+        .unwrap()
+        .extend(0..3);
+    let t = Translation::new(&p, &initial, ProducerFirst, None).unwrap();
+    assert!(matches!(
+        t.challenge(Mutant::DirtySlot).unwrap().outcome,
+        Outcome::Refuted(_)
+    ));
+}
+
+#[test]
 fn guard_queries_require_a_rejection_and_mutants_require_an_edit() {
     let mut p = commit();
     p.regions[1].ops[0] = ChannelOp::Commit {
@@ -184,6 +200,11 @@ fn guard_queries_require_a_rejection_and_mutants_require_an_edit() {
     assert_eq!(t.prove(Backward).unwrap().outcome, Outcome::Proved);
     assert!(t.challenge(Mutant::DropWidth).is_err());
     assert!(t.challenge(Mutant::Subtract).is_err());
+
+    let p = linear();
+    let initial = SpatialState::zeroed(&p.topology).unwrap();
+    let t = Translation::new(&p, &initial, RoundRobin, None).unwrap();
+    assert!(t.challenge(Mutant::BypassCommit).is_err());
 }
 
 #[test]

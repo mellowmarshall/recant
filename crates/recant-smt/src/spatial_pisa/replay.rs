@@ -69,9 +69,16 @@ fn dirty(t: &Translation<'_>, initial: &SpatialState, expected: &SpatialState) -
             Err(Trap::THalt) if pc + 1 == t.image.words.len() => {
                 return machine.regs != [0; 32]
                     || machine.park != [0; 32]
+                    || machine.br != 0
+                    || !machine.output.is_empty()
                     || t.image.memory().channels.iter().any(|(id, slots)| {
-                        expected.channels[id].is_empty()
-                            && machine.mem[slots.clone()].iter().any(|&v| v != 0)
+                        let want = &expected.channels[id];
+                        let n = slots.len();
+                        !(0..n).any(|head| {
+                            let word = |i: usize| machine.mem[slots.start + (head + i) % n];
+                            (0..want.len()).all(|i| word(i) == want[i])
+                                && (want.len()..n).all(|i| word(i) == 0)
+                        })
                     });
             }
             _ => return false,

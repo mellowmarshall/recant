@@ -40,7 +40,12 @@ impl Translation<'_> {
         use Mutant::*;
         let mut changed = self.image.clone();
         match fault {
-            BypassCommit => return self.check(Obligation::Backward, &changed, true),
+            BypassCommit => {
+                if self.image.memory().receipts.is_empty() {
+                    return Err("missing commit receipt gate".into());
+                }
+                return self.check(Obligation::Backward, &changed, true);
+            }
             Subtract | BackwardSubtract => replace(&mut changed, |i| match i {
                 Instr::Add { d, s } => Some(Instr::Sub { d, s }),
                 _ => None,

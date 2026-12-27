@@ -102,6 +102,8 @@ pub enum Claim {
     Netlist,
     #[doc = "A Pass 3 `--opt-sched` scheduled module equals its pre-pass R-MIR ([`crate::sched_cert`])."]
     Sched,
+    #[doc = "Law L13 bounded SPSC FIFO reversibility, Kahn confluence, spatial isolation, and commit horizon non-reversibility ([`crate::spatial_l13_cert`])."]
+    SpatialL13,
 }
 
 /// A certificate's query, before it is proved.

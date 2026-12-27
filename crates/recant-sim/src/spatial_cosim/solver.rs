@@ -4,7 +4,7 @@ use super::model::{
 };
 use super::thermal::{Cholesky, ThermalNetwork};
 use crate::delivery::loaded_q;
-use crate::rtwo_ring::{RtwoConfig, solve_rtwo};
+use crate::rtwo_ring::{RtwoConfig, inverse_q_slope, solve_rtwo};
 use crate::thermal::leakage;
 use std::f64::consts::TAU;
 
@@ -119,7 +119,7 @@ fn runaway(cause: RunawayCause, iterations: usize) -> Simulation {
 /// bundle plus 0.05 mΩ per vertical hop. RTWO operation uses the local
 /// temperature-dependent Ohmic mode. Workload clocks are ideal divisions
 /// of the carrier. Multiply the two surviving energy fractions as in co_sim_3d.
-fn clock(a: &IslandNode, copper: f64) -> Result<(f64, f64), &'static str> {
+fn clock(a: &IslandNode, copper: f64) -> Result<(f64, f64, f64), &'static str> {
     let tank = match a.arch {
         ClockArch::TwoLal => 150.0,
         ClockArch::S2Lal => 200.0,
@@ -129,26 +129,37 @@ fn clock(a: &IslandNode, copper: f64) -> Result<(f64, f64), &'static str> {
     let path = (0.00025 + 0.00005 * f64::from(a.tier)) * copper;
     let q = loaded_q(tank / copper, a.frequency_hz, path, a.capacitance_f);
     let eta = (-TAU / q).exp();
+    let inverse_slope = SpatialConfig::COPPER_PER_K / (q * copper);
     if a.arch == ClockArch::Rtwo {
         let mut line = RtwoConfig::default();
+        let dr_dt = line.r_per_m * SpatialConfig::COPPER_PER_K;
         line.r_per_m *= copper;
         let ring = solve_rtwo(&line)?;
         let ohmic = ring.q_ohmic.ok_or("missing RTWO Ohmic Q")?;
-        return Ok((1.0 / (q.recip() + ohmic.recip()), eta * ring.eta_ohmic));
+        let slope = inverse_slope + inverse_q_slope(&line, &ring, dr_dt)?;
+        return Ok((
+            1.0 / (q.recip() + ohmic.recip()),
+            eta * ring.eta_ohmic,
+            slope,
+        ));
     }
-    Ok((q, eta))
+    Ok((q, eta, inverse_slope))
 }
 
-fn local_power(
+pub(crate) fn workload(a: &IslandNode, c: &SpatialConfig) -> (f64, f64) {
+    let circulating = a.frequency_hz * a.capacitance_f * c.vdd_v.powi(2);
+    (circulating, circulating * a.activity + a.fixed_w)
+}
+
+pub(crate) fn local_power(
     a: &IslandNode,
     t: f64,
     c: &SpatialConfig,
 ) -> Result<(IslandBudget, f64), &'static str> {
-    let circulating = a.frequency_hz * a.capacitance_f * c.vdd_v.powi(2);
-    let (q, eta) = clock(a, c.copper(t))?;
+    let (circulating, active_w) = workload(a, c);
+    let (q, eta, inverse_slope) = clock(a, c.copper(t))?;
     let (leakage_w, leak_slope) = leakage(a.leak_ref_w, t - c.t_ref_c, c.doubling_k);
-    let step = 1e-4;
-    let slope = (eta - clock(a, c.copper(t + step))?.1) / step;
+    let slope = TAU * eta * inverse_slope;
     Ok((
         IslandBudget {
             id: a.id,
@@ -156,7 +167,7 @@ fn local_power(
             q,
             eta,
             clock_w: circulating * (1.0 - eta),
-            active_w: circulating * a.activity + a.fixed_w,
+            active_w,
             leakage_w,
             links_w: 0.0,
         },

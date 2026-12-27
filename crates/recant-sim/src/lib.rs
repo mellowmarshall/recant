@@ -1,12 +1,12 @@
-//! Analytic energy model for adiabatic S2LAL logic driven by a resonant power clock.
-//!
-//! This is the exploration model of issue #2 §4 (task #13). Its outputs are
-//! **uncalibrated** until the SPICE simulation gate (#23) closes; no number it
-//! produces is a published target.
-//!
-//! All quantities are SI base units (volts, farads, ohms, seconds, hertz,
-//! joules, watts, kelvin) unless a name says otherwise. Energies "per cycle"
-//! are for one full power-clock cycle of one node swinging `0 → Vdd → 0`.
+#![doc = r#"Analytic energy model for adiabatic S2LAL logic driven by a resonant power clock.
+
+This is the exploration model of issue #2 §4 (task #13). Its outputs are
+**uncalibrated** until the SPICE simulation gate (#23) closes; no number it
+produces is a published target.
+
+All quantities are SI base units (volts, farads, ohms, seconds, hertz,
+joules, watts, kelvin) unless a name says otherwise. Energies "per cycle"
+are for one full power-clock cycle of one node swinging `0 → Vdd → 0`."#]
 
 pub mod advantage;
 pub mod ballast;
@@ -32,6 +32,8 @@ pub mod rtwo_wdm_report;
 pub mod scenario;
 /// [I] UNCALIBRATED coupled island, channel and thermal simulation.
 pub mod spatial_cosim;
+/// [I] UNCALIBRATED transient spatial electro-thermal-optical simulation.
+pub mod spatial_transient;
 mod splitmix;
 pub mod stack_3d;
 pub mod tank;

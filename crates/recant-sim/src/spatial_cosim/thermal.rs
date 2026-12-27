@@ -8,7 +8,7 @@ pub struct ThermalNetwork {
     g: Vec<Vec<f64>>,
     sink: Vec<f64>,
     factor: Cholesky,
-    pub(super) endpoints: Vec<(usize, usize)>,
+    pub(crate) endpoints: Vec<(usize, usize)>,
 }
 
 fn overlap(a: &IslandNode, b: &IslandNode) -> f64 {
@@ -104,10 +104,10 @@ impl ThermalNetwork {
 }
 
 #[derive(Debug)]
-pub(super) struct Cholesky(Vec<Vec<f64>>);
+pub(crate) struct Cholesky(Vec<Vec<f64>>);
 
 impl Cholesky {
-    pub(super) fn new(mut a: Vec<Vec<f64>>) -> Result<Self, &'static str> {
+    pub(crate) fn new(mut a: Vec<Vec<f64>>) -> Result<Self, &'static str> {
         for i in 0..a.len() {
             for j in 0..=i {
                 let mut v = a[i][j];
@@ -127,7 +127,7 @@ impl Cholesky {
         Ok(Self(a))
     }
 
-    pub(super) fn solve(&self, rhs: &[f64]) -> Result<Vec<f64>, &'static str> {
+    pub(crate) fn solve(&self, rhs: &[f64]) -> Result<Vec<f64>, &'static str> {
         let a = &self.0;
         if rhs.len() != a.len() {
             return Err("thermal vector length mismatch");

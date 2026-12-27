@@ -38,7 +38,7 @@ fn reasons(v: &[Violation]) -> String {
 }
 
 /// Shortest round-tripping finite number with unsigned zero.
-fn number(x: f64) -> String {
+pub(crate) fn number(x: f64) -> String {
     if x == 0.0 {
         "0".into()
     } else {

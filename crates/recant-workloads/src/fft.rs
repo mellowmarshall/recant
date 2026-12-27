@@ -65,8 +65,6 @@
 
 use alloc::vec::Vec;
 
-// `MAX_LOG2` and the quarter-wave table `QUARTER_COS_Q15`, evaluated on
-// the host by the build script (build.rs), which defines them.
 include!(concat!(env!("OUT_DIR"), "/fft_table.rs"));
 
 /// The largest supported length, 4096. The twiddle table is for this length.
@@ -180,7 +178,7 @@ fn log2_len(n: usize) -> u32 {
 }
 
 /// Put `v` in bit-reversed index order.
-fn bit_reverse<T>(v: &mut [T]) {
+pub(crate) fn bit_reverse<T>(v: &mut [T]) {
     let bits = log2_len(v.len());
     for i in 0..v.len() {
         let j = if bits == 0 {
@@ -221,7 +219,7 @@ fn round_half_sat(v: i64) -> i16 {
 }
 
 /// One Q15 butterfly with the ½ stage scale (module docs).
-fn butterfly_q15(a: Cq15, b: Cq15, w: (i16, i16)) -> (Cq15, Cq15) {
+pub(crate) fn butterfly_q15(a: Cq15, b: Cq15, w: (i16, i16)) -> (Cq15, Cq15) {
     let (ar, ai) = (i64::from(a.re) << 15, i64::from(a.im) << 15);
     let (br, bi) = (i64::from(b.re), i64::from(b.im));
     let (wr, wi) = (i64::from(w.0), i64::from(w.1));
@@ -238,7 +236,7 @@ fn butterfly_q15(a: Cq15, b: Cq15, w: (i16, i16)) -> (Cq15, Cq15) {
 }
 
 /// The Q15 twiddle W_L^j = e^(sign·2πi·j/L), sign = −1 forward, +1 inverse.
-fn q15_twiddle(j: usize, len: usize, inverse: bool) -> (i16, i16) {
+pub(crate) fn q15_twiddle(j: usize, len: usize, inverse: bool) -> (i16, i16) {
     let (c, s) = twiddle_q15(j * (MAX_LEN / len));
     if inverse { (c, s) } else { (c, -s) }
 }

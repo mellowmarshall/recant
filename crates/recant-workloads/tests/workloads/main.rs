@@ -48,4 +48,5 @@ mod rev_transformer;
 mod rfc4231_vectors;
 mod rfc7748_vectors;
 mod rfc8439_vectors;
+mod spatial_pipelines;
 mod standard_vectors;

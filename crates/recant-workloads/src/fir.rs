@@ -21,7 +21,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 /// Fewer taps than this keep the `i64` accumulator exact.
-const MAX_TAPS: u64 = 1 << 33;
+pub(crate) const MAX_TAPS: u64 = 1 << 33;
 
 /// Refuse an empty tap list or one too long for the exact accumulator.
 fn check_taps(taps: &[i16]) {

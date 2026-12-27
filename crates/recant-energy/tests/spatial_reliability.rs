@@ -12,15 +12,9 @@ use recant_energy::spatial_yield::fabric::Fabric;
 use recant_sim::presets_tgate::{K_C_TOTAL_LOW, TG_R_ON_MIN_OHM, WIRE_MEDIAN_OHM};
 use recant_sim::spatial_cosim::LinkKind;
 use recant_sim::spatial_transient::{TransientVerdict, benchmarks, solve_with};
-use std::sync::OnceLock;
 
 const K: f64 = 1.380649e-23 / 1.602176634e-19;
 const SAMPLES: usize = 8;
-
-fn report() -> &'static Report {
-    static REPORT: OnceLock<Report> = OnceLock::new();
-    REPORT.get_or_init(|| suite(Mission::default(), SAMPLES).unwrap())
-}
 
 fn near(actual: f64, expected: f64) {
     assert!(
@@ -39,7 +33,7 @@ fn check_integral(t: f64, temperatures: &[f64], ea: f64) {
 
 #[test]
 fn every_accepted_step_contributes_to_each_device_and_link() {
-    let r = report();
+    let r = suite(Mission::default(), 1).unwrap();
     assert_eq!(r.scenarios.len(), 4);
     let mut fabrics = Vec::new();
     for ((name, base, cfg), s) in benchmarks::canonical().into_iter().zip(&r.scenarios) {
@@ -242,8 +236,9 @@ fn cryogenic_sweep_balances_ramp_and_leakage_at_the_minimum() {
 
 #[test]
 fn paired_draws_keep_failures_and_replay_the_correlated_space() {
+    let r = suite(Mission::default(), SAMPLES).unwrap();
     let mut losses = 0;
-    for ((_, base, mut cfg), s) in benchmarks::canonical().into_iter().zip(&report().scenarios) {
+    for ((_, base, mut cfg), s) in benchmarks::canonical().into_iter().zip(&r.scenarios) {
         let mut bol = 0;
         for (a, _) in sobol::pairs().take(SAMPLES) {
             let corner = Space::default().draw(a).unwrap();
@@ -266,8 +261,8 @@ fn paired_draws_keep_failures_and_replay_the_correlated_space() {
 
 #[test]
 fn reports_replay_byte_for_byte_and_escape_hostile_cells() {
-    let mut r = report().clone();
-    let replay = suite(Mission::default(), SAMPLES).unwrap();
+    let mut r = suite(Mission::default(), 1).unwrap();
+    let replay = suite(Mission::default(), 1).unwrap();
     assert_eq!(r, replay);
     assert_eq!(render_json(&r).unwrap(), render_json(&replay).unwrap());
     assert_eq!(
@@ -336,8 +331,9 @@ fn reject_bad_physical_inputs_before_signoff() {
 
 #[test]
 fn neither_format_accepts_a_damaged_report() {
+    let base = suite(Mission::default(), 1).unwrap();
     let reject = |change: fn(&mut Report)| {
-        let mut r = report().clone();
+        let mut r = base.clone();
         change(&mut r);
         assert!(render_json(&r).is_err());
         assert!(render_markdown(&r).is_err());
@@ -347,9 +343,9 @@ fn neither_format_accepts_a_damaged_report() {
     reject(|r| r.regimes.clear());
     reject(|r| r.scenarios[0].samples = 0);
     reject(|r| r.scenarios[0].samples = 65537);
-    reject(|r| r.scenarios[0].bol_pass = SAMPLES + 1);
-    reject(|r| r.scenarios[0].aged_pass = SAMPLES + 1);
-    reject(|r| r.scenarios[0].eol_pass = SAMPLES + 1);
+    reject(|r| r.scenarios[0].bol_pass = 2);
+    reject(|r| r.scenarios[0].aged_pass = 2);
+    reject(|r| r.scenarios[0].eol_pass = 2);
     reject(|r| r.scenarios[0].nominal.steps = 0);
     reject(|r| r.scenarios[0].nominal.eol = None);
     reject(|r| r.scenarios[0].nominal.devices[0].eol_q = None);

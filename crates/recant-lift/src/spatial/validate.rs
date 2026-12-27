@@ -10,7 +10,7 @@ const RESERVED: &str = "Stream array assert bool burn call cant channel commit c
     step_by struct then to trait type u16 u32 u64 u8 udiv64 umulhi64 uncall until urem64
     via wake wakez with main";
 
-fn identifier(name: &str) -> Result<(), Error> {
+pub(crate) fn identifier(name: &str) -> Result<(), Error> {
     if !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
         || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
         || RESERVED.split_ascii_whitespace().any(|w| w == name)
@@ -49,11 +49,7 @@ impl<'a> Graph<'a> {
                 id,
                 name: stage.name.into(),
                 arch: stage.arch,
-                clock_period_ps: match stage.arch {
-                    TargetArch::PisaT | TargetArch::NativeHost => 1000,
-                    TargetArch::Adiabatic2Lal => 200,
-                    TargetArch::OpticalMzi => 40,
-                },
+                clock_period_ps: clock_period(stage.arch),
                 local_words: 0,
             });
         }
@@ -142,7 +138,7 @@ impl<'a> Graph<'a> {
     }
 }
 
-fn ordered(topology: &SpatialTopology) -> Result<Vec<RegionId>, Error> {
+pub(crate) fn ordered(topology: &SpatialTopology) -> Result<Vec<RegionId>, Error> {
     let n = topology.regions.len();
     let mut incident = vec![Vec::new(); n];
     let mut degree = vec![0; n];
@@ -186,4 +182,12 @@ fn ordered(topology: &SpatialTopology) -> Result<Vec<RegionId>, Error> {
         return Err(Error::Cycle);
     }
     Ok(order)
+}
+
+pub(crate) fn clock_period(arch: TargetArch) -> u64 {
+    match arch {
+        TargetArch::PisaT | TargetArch::NativeHost => 1000,
+        TargetArch::Adiabatic2Lal => 200,
+        TargetArch::OpticalMzi => 40,
+    }
 }

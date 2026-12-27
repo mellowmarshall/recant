@@ -3,6 +3,8 @@
 //! their headers; no Python runs here).
 
 mod attention;
+#[path = "../../fixtures/baby_jev.rs"]
+mod baby_jev;
 mod conv;
 mod edges;
 mod import;
@@ -13,8 +15,11 @@ mod residual;
 mod rev_linear;
 mod revnet;
 mod rmir;
+mod spatial_map;
 mod tcn;
 mod transformer;
+#[path = "../../fixtures/transformer.rs"]
+mod transformer_fixture;
 
 use recant_onnx::Imported;
 use recant_onnx::graph::{QLayer, Stage};

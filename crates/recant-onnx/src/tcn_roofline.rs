@@ -1,8 +1,8 @@
 #![doc = "Analytical storage, erasure horizon and target costs per classification."]
 
 use crate::tcn::{TcnError, TcnStreamSpec, ceil_log2};
-use crate::tcn_parked::{ParkedWeightConfig, WeightLifecycle, lower_tcn_parked};
-use crate::tcn_watcher::{WatcherSpec, lower_watcher};
+use crate::tcn_parked::{ParkedTcnProgram, ParkedWeightConfig, WeightLifecycle, lower_tcn_parked};
+use crate::tcn_watcher::{WatcherProgram, WatcherSpec, lower_watcher};
 use recant_mir::cost::WORD_BITS;
 use recant_mir::cost_report::{self, ArchCostProjection, ReportProvenance};
 use recant_mir::ir::Module;
@@ -49,26 +49,36 @@ pub struct TcnRoofline {
 impl TcnRoofline {
     /// Project one parked classifier.
     pub fn for_tcn(spec: &TcnStreamSpec, config: &ParkedWeightConfig) -> Result<Self, TcnError> {
-        let parked = lower_tcn_parked(spec, config)?;
+        Self::from_classifier(&lower_tcn_parked(spec, config)?)
+    }
+
+    pub(crate) fn from_classifier(parked: &ParkedTcnProgram) -> Result<Self, TcnError> {
+        let spec = &parked.program.spec;
         Self::project(
             &[spec],
             spec.class_labels.clone(),
             &parked.module,
             parked.program.rom.words.len(),
-            parked.lifecycle,
+            parked.lifecycle.clone(),
         )
     }
 
     /// Project the combined step, including all priorities, assertions and uncomputation.
     pub fn for_watcher(spec: &WatcherSpec, config: &ParkedWeightConfig) -> Result<Self, TcnError> {
-        let program = lower_watcher(spec, config)?;
+        Self::from_watcher(spec, &lower_watcher(spec, config)?)
+    }
+
+    pub(crate) fn from_watcher(
+        spec: &WatcherSpec,
+        program: &WatcherProgram,
+    ) -> Result<Self, TcnError> {
         let models: Vec<_> = spec.classifiers.iter().map(|c| &c.model).collect();
         Self::project(
             &models,
             spec.priority.iter().map(|a| format!("{a:?}")).collect(),
             &program.module,
             program.initial_store.len() - program.module.vars.len(),
-            program.lifecycle,
+            program.lifecycle.clone(),
         )
     }
 

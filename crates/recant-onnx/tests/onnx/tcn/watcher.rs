@@ -1,39 +1,10 @@
 #![doc = "Priority arbitration, reversible dispatch, and atomic window updates."]
 
-use super::{
-    baby_jev_spec,
-    parked::{entering, frames},
-};
+use super::parked::{entering, frames};
+pub(super) use crate::baby_jev::watcher;
 use recant_mir::{interp, ir::Dir, wf};
 use recant_onnx::tcn::eval_tcn_reference;
-use recant_onnx::tcn_watcher::{
-    WatcherAction::*, WatcherClassifier, WatcherSpec, WatcherState, lower_watcher,
-};
-
-pub(super) fn watcher() -> WatcherSpec {
-    let one = baby_jev_spec();
-    let mut two = one.clone();
-    two.name = "reversed".into();
-    two.head.weights.reverse();
-    two.head.biases.reverse();
-    let handlers: Vec<_> = [Running, Succeeded, Failed, NeedsInput, StuckLoop]
-        .into_iter()
-        .enumerate()
-        .collect();
-    WatcherSpec {
-        classifiers: vec![
-            WatcherClassifier {
-                model: one,
-                handlers: handlers.clone(),
-            },
-            WatcherClassifier {
-                model: two,
-                handlers,
-            },
-        ],
-        priority: vec![Failed, StuckLoop, NeedsInput, Succeeded, Running],
-    }
-}
+use recant_onnx::tcn_watcher::{WatcherAction::*, WatcherSpec, WatcherState, lower_watcher};
 
 #[test]
 fn watcher_single_fire_dispatch_is_exhaustive_and_reversible() {

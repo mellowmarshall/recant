@@ -14,9 +14,13 @@ use recant_onnx::transformer_parked::{
 use recant_onnx::{proto, tensor::INT8};
 use std::collections::BTreeMap;
 
-pub(super) const INPUT: [i32; 16] = [
-    127, -128, 3, 2, 127, -128, 3, 1, 4, 1, -128, 127, -128, 127, 5, -12,
-];
+pub(super) use crate::transformer_fixture::INPUT;
+
+#[test]
+fn spatial_sample_stack_matches_parsed_onnx() {
+    assert_eq!(crate::transformer_fixture::stack(2, 2), stack(2));
+}
+
 pub(super) const POLICIES: [TransformerParkPolicy; 2] = [
     TransformerParkPolicy::SharedBank,
     TransformerParkPolicy::PerLayer,

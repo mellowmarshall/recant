@@ -2,9 +2,10 @@
 
 use super::{Translation, encode, replay};
 use crate::cert::{Outcome, Verdict};
+use crate::cert_cache::Cache;
 use crate::smtlib::{and, eq, not};
 use crate::solver::Z3;
-use crate::spatial_l13_cert::{decide, make_cert};
+use crate::spatial_l13_cert::{SPATIAL_RLIMIT, decide_in, make_cert};
 use crate::spatial_prog::{SchedulePolicy, encode::encode_marked};
 use recant_backend::spatial::{LoweredSpatialPisa, SpatialBackendError, run_lowered_roundtrip};
 
@@ -88,7 +89,7 @@ impl Translation<'_> {
             script,
             inputs,
         );
-        let verdict = decide(&Z3::from_env()?, &cert)?;
+        let verdict = decide_in(&Z3::from_env()?, &Cache::live(), &cert, SPATIAL_RLIMIT)?;
         if let Outcome::Refuted(model) = &verdict.outcome {
             replay::verify(self, obligation, backward, bypass, &tokens, model)?;
         }

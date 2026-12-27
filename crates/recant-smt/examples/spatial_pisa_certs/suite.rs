@@ -30,7 +30,10 @@ pub fn run() -> Result<Vec<Row>, String> {
                     _ => false,
                 };
                 if !expected || verdict.abstracted || verdict.rlimit == 0 {
-                    return Err(format!("{label}: {:?}", verdict.outcome));
+                    return Err(format!(
+                        "{label}: {:?} (abstracted={}, rlimit={})",
+                        verdict.outcome, verdict.abstracted, verdict.rlimit
+                    ));
                 }
                 rows.push(Row {
                     network: case.name,

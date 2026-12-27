@@ -13,6 +13,7 @@ use recant_mir::spatial::{
 use recant_opt::spatial_mir_opt::{Objective::*, SpatialOptConfig, optimize_spatial_program};
 use recant_smt::cert::Outcome;
 use recant_smt::solver;
+use recant_smt::spatial_l13_cert::SPATIAL_RLIMIT;
 use recant_smt::spatial_pisa::{Mutant, Obligation::*, Translation};
 use std::collections::BTreeMap;
 use suite::networks::{burst, cases, commit, linear};
@@ -34,7 +35,7 @@ fn live_certificates_and_replayed_binary_mutants() {
                 .unwrap()
                 .starts_with("(assert (! (not ")
         );
-        assert!(v.rlimit > 0 && v.rlimit < solver::ATTEMPT_RLIMIT);
+        assert!(v.rlimit > 0 && v.rlimit <= SPATIAL_RLIMIT);
         let key = match v.outcome {
             Outcome::Proved => row.pipeline,
             Outcome::Refuted(model) => {

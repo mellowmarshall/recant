@@ -23,6 +23,10 @@ pub struct BridgeReport {
 }
 
 impl BridgeReport {
+    pub(crate) fn word_energy_j(&self) -> f64 {
+        self.energy_j
+    }
+
     /// Evaluate the same loads as the subcircuit. Labels are display text.
     pub fn new(label: &str, spec: &BridgeSpec, cfg: BridgePhysical) -> Result<Self, &'static str> {
         let path = Path::new(spec, cfg)?;

@@ -26,6 +26,7 @@ import threading
 import time
 from pathlib import Path
 
+from par_build import filter_artifacts, load_workspace_targets, plan_scoped_builds
 from par_plan import (
     MAX_SPLIT_CHUNKS as MAX_SPLIT_CHUNKS,
     PRIORITY as PRIORITY,
@@ -156,67 +157,27 @@ def _compile_test_artifacts(cmd: list[str]) -> list[dict[str, object]]:
     return binaries
 
 
-def _compile_narrow_package(pkg: str, allowed_targets: list[str]) -> list[dict[str, object]]:
-    lib_name = pkg.replace("-", "_")
-    cmd = ["cargo", "test", "-p", pkg]
-    selected_any = False
-    for tgt in allowed_targets:
-        if tgt == lib_name:
-            cmd.append("--lib")
-            selected_any = True
-        elif (pkg, tgt) in TESTED_BIN_PKGS:
-            cmd.extend(["--bin", tgt])
-            selected_any = True
-        else:
-            cmd.extend(["--test", tgt])
-            selected_any = True
-    if not selected_any:
-        return []
-    cmd.extend(["--locked", "--no-run", "--message-format=json"])
-    return _compile_test_artifacts(cmd)
-
-
 def discover_binaries(
     packages: list[str] | None = None,
     targets: dict[str, list[str]] | None = None,
 ) -> list[dict[str, object]]:
     binaries: list[dict[str, object]] = []
-    narrow = targets or {}
 
     if not packages:
         cmd = ["cargo", "test", "--workspace", "--tests", "--locked", "--no-run", "--message-format=json"]
         binaries.extend(_compile_test_artifacts(cmd))
     else:
-        full_pkgs = [p for p in packages if p not in narrow]
-        if full_pkgs:
-            cmd = ["cargo", "test"]
-            for pkg in full_pkgs:
-                cmd.extend(["-p", pkg])
-            cmd.extend(["--tests", "--locked", "--no-run", "--message-format=json"])
-            binaries.extend(_compile_test_artifacts(cmd))
-        for pkg in packages:
-            if pkg in narrow:
-                binaries.extend(_compile_narrow_package(pkg, narrow[pkg]))
-
-    # Always ensure workspace-wide invariants (`recant-meter-budgets --test invariants`)
-    # are pre-built during Stage 1 when a scoped run omits them, so Tier 1 runs
-    # all workspace invariants without compiling inside Tier 1 or rebuilding `recant-cli`.
-    has_invariants = any(str(b.get("label")) == INVARIANT_LABEL for b in binaries)
-    if packages and not has_invariants:
-        inv_cmd = [
-            "cargo",
-            "test",
-            "-p",
+        specs = plan_scoped_builds(
+            packages,
+            targets,
+            TESTED_BIN_PKGS,
             INVARIANT_PKG,
-            "--test",
             INVARIANT_TARGET,
-            "--locked",
-            "--no-run",
-            "--message-format=json",
-        ]
-        for item in _compile_test_artifacts(inv_cmd):
-            item["invariants_only"] = True
-            binaries.append(item)
+            meta_loader=load_workspace_targets,
+        )
+        for spec in specs:
+            built = _compile_test_artifacts(spec.cmd)
+            binaries.extend(filter_artifacts(built, spec.allowed_keys, spec.invariants_only_key))
 
     dedup: dict[str, dict[str, object]] = {}
     for b in binaries:

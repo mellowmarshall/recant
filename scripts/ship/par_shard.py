@@ -17,34 +17,54 @@ def parse_shard(value: str) -> tuple[int, int]:
     return index, count
 
 
+_LIST_CACHE: dict[tuple[str, int, int, int, tuple[str, ...]], list[str]] = {}
+
+
 def list_binary_tests(entry: dict[str, object], args: list[str]) -> list[str]:
+    exe = str(entry["exe"])
+    try:
+        st = os.stat(exe)
+        cache_key: tuple[str, int, int, int, tuple[str, ...]] | None = (
+            exe,
+            st.st_ino,
+            st.st_mtime_ns,
+            st.st_size,
+            tuple(args),
+        )
+    except OSError:
+        cache_key = None
+    if cache_key is not None and cache_key in _LIST_CACHE:
+        return list(_LIST_CACHE[cache_key])
     cwd = Path(str(entry["cwd"]))
     env = os.environ.copy()
     env["CARGO_MANIFEST_DIR"] = str(cwd)
     proc = subprocess.run(
-        [str(entry["exe"]), "--list", *args],
+        [exe, "--list", *args],
         cwd=cwd,
         env=env,
         capture_output=True,
         text=True,
         check=True,
     )
-    return sorted(line[:-6] for line in proc.stdout.splitlines() if line.endswith(": test"))
+    res = sorted(line[:-6] for line in proc.stdout.splitlines() if line.endswith(": test"))
+    if cache_key is not None:
+        _LIST_CACHE[cache_key] = res
+    return list(res)
 
 
-_IGNORED_CACHE: dict[tuple[str, int, int], set[str]] = {}
+_IGNORED_CACHE: dict[tuple[str, int, int, int], set[str]] = {}
 
 
 def list_ignored_tests(entry: dict[str, object]) -> set[str]:
-    """Return the set of #[ignore] tests in `entry`, cached by (exe, mtime, size)."""
+    """Return the set of #[ignore] tests in `entry`, cached by (exe, ino, mtime, size)."""
     exe = str(entry["exe"])
     try:
         st = os.stat(exe)
-        cache_key: tuple[str, int, int] | None = (exe, st.st_mtime_ns, st.st_size)
+        cache_key: tuple[str, int, int, int] | None = (exe, st.st_ino, st.st_mtime_ns, st.st_size)
     except OSError:
         cache_key = None
     if cache_key is not None and cache_key in _IGNORED_CACHE:
-        return _IGNORED_CACHE[cache_key]
+        return set(_IGNORED_CACHE[cache_key])
     cwd = Path(str(entry["cwd"]))
     env = os.environ.copy()
     env["CARGO_MANIFEST_DIR"] = str(cwd)
@@ -61,7 +81,7 @@ def list_ignored_tests(entry: dict[str, object]) -> set[str]:
     res = {line[:-6] for line in proc.stdout.splitlines() if line.endswith(": test")}
     if cache_key is not None:
         _IGNORED_CACHE[cache_key] = res
-    return res
+    return set(res)
 
 
 def shard_tests(

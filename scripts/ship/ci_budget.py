@@ -19,7 +19,8 @@ from pathlib import Path
 
 MAX_WORKERS = 64
 MB_PER_WORKER = 512
-MB_PER_BUILD_JOB = 2048
+RESERVE_BUILD_MB = 2048
+MB_PER_BUILD_JOB = 1280
 
 
 def read_avail_mem_mb(meminfo_path: Path = Path("/proc/meminfo")) -> int | None:
@@ -118,7 +119,8 @@ def compute_build_jobs(
     floor = min(2, cap)
     if avail_mem_mb is None or avail_mem_mb <= 0:
         return cap
-    mem_cap = max(floor, avail_mem_mb // MB_PER_BUILD_JOB)
+    usable = max(0, avail_mem_mb - RESERVE_BUILD_MB)
+    mem_cap = max(floor, usable // MB_PER_BUILD_JOB)
     return max(floor, min(cap, mem_cap))
 
 
@@ -160,7 +162,7 @@ def allocate_tiers(
         # tests split into dedicated chunks: give Tier 2 1..3 parallel 1-thread
         # workers per shard so every long pole starts at t=0, and give all
         # remaining headroom to Tier 3 solver tracks.
-        if total >= 12:
+        if total >= 14:
             t2_shard_budget = 3
         elif total >= 6:
             t2_shard_budget = 2

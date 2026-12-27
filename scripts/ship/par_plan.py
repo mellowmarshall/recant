@@ -17,32 +17,38 @@ from test_weights import infer_tier, test_weight
 # Legacy tie-breaker priority for unweighted binaries (global LPT duration
 # weights from `test_weights` take precedence for all measured targets).
 PRIORITY: dict[str, int] = {
-    "recant-smt::certs": 0,
-    "recant-smt::certs_backend": 1,
-    "recant-lift::lift": 2,
-    "recant-cli::cli": 3,
-    "recant-cli::cli_stdlib": 4,
+    "recant-meter-budgets::invariants": 0,
+    "recant-smt::certs": 1,
+    "recant-smt::certs_backend": 2,
+    "recant-lift::lift": 3,
+    "recant-cli::cli": 4,
     "recant-cli::cli_selfhost": 5,
-    "recant-cli::cli_bindgen_cgen": 6,
-    "recant-cli::cli_prove": 7,
-    "recant-mir::mir": 8,
-    "recant-layout::recant_layout": 9,
-    "recant-engine::engine": 10,
-    "recant-core-model::model": 11,
-    "recant-smt::backend_audit": 12,
-    "recant-backend::backend": 13,
-    "recant-workloads::workloads": 14,
+    "recant-cli::cli_stdlib": 6,
+    "recant-cli::cli_bindgen_cgen": 7,
+    "recant-cli::cli_prove": 8,
+    "recant-mir::mir": 9,
+    "recant-layout::recant_layout": 10,
+    "recant-engine::engine": 11,
+    "recant-core-model::model": 12,
+    "recant-smt::backend_audit": 13,
+    "recant-backend::backend": 14,
+    "recant-workloads::workloads": 15,
 }
 
 # Binaries with cheap per-process startup where 2 LPT chunks overlap cleanly
 # without multiplying expensive `Once` LLVM-IR / solver fixture setup or RAM.
-# Heavy `Once` binaries (`recant-smt::certs*`, `recant-lift::lift`) stay in 1
-# process per shard and parallelize via `--test-threads` sharing one `Once`.
+# Heavy `Once` / stage-1-lock binaries (`recant-smt::certs*`, `recant-lift::lift`,
+# `recant-cli::cli_selfhost`) stay in 1 process per shard and parallelize via
+# `--test-threads` sharing one cache.
 SPLIT_BINARIES: frozenset[str] = frozenset({
     "recant-cli::cli",
     "recant-cli::cli_stdlib",
 })
 NO_CHUNK_PREFIXES: tuple[str, ...] = ("recant-smt::", "recant-lift::")
+NO_CHUNK_LABELS: frozenset[str] = frozenset({
+    "recant-cli::cli_selfhost",
+    "recant-meter-budgets::invariants",
+})
 SPLIT_WEIGHT_THRESHOLD_SECS = 20.0
 MAX_SPLIT_CHUNKS = 2
 
@@ -52,7 +58,7 @@ RunResult = tuple[str, int, float, str, str, bool]
 def chunk_count(label: str, workers: int, total_weight: float = 0.0, test_count: int = 0) -> int:
     if workers <= 1 or (test_count and test_count <= 1):
         return 1
-    if label.startswith(NO_CHUNK_PREFIXES):
+    if label.startswith(NO_CHUNK_PREFIXES) or label in NO_CHUNK_LABELS:
         return 1
     if label in SPLIT_BINARIES or total_weight >= SPLIT_WEIGHT_THRESHOLD_SECS:
         return min(workers, MAX_SPLIT_CHUNKS)
@@ -127,6 +133,8 @@ def build_work_items(
                         work_items.append((cw, prio, clbl, "bin", (entry, cmd)))
                     continue
             est_w = max(0.0, float(100 - prio)) if prio < 100 else 0.0
+            if label == invariant_label and include_docs:
+                est_w = max(est_w, 200.0)
             work_items.append((est_w, prio, label, "bin", (entry, run_args)))
         else:
             names = selections[label]
@@ -138,14 +146,17 @@ def build_work_items(
             )
             for idx, (cw, cmd) in enumerate(wcmds):
                 clbl = f"{label}[{idx + 1}/{len(wcmds)}]" if len(wcmds) > 1 else label
-                work_items.append((cw, prio, clbl, "bin", (entry, cmd)))
+                item_w = max(cw, 200.0) if (label == invariant_label and include_docs) else cw
+                work_items.append((item_w, prio, clbl, "bin", (entry, cmd)))
 
     invariants_already_selected = any(str(b.get("label")) == invariant_label for b in binaries)
     if include_docs and (shard is None or shard[0] == 0):
         work_items.append((6.0, 50, "workspace::doc", "doc", None))
     if include_docs and (shard is None or shard[0] == shard[1] - 1):
         if packages_arg and not invariants_already_selected:
-            work_items.append((8.0, 40, invariant_label, "inv", invariants_entry))
+            # Start fast workspace invariants at t=0 on shard 1 so tier/budget
+            # regressions fail in ~2s instead of waiting behind heavy binaries.
+            work_items.append((200.0, 0, invariant_label, "inv", invariants_entry))
 
     work_items.sort(key=lambda item: (-item[0], item[1], item[2]))
     return work_items

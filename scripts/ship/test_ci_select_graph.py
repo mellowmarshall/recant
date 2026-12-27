@@ -98,15 +98,25 @@ class CiSelectGraphRepoTests(unittest.TestCase):
                 '#[path = "../src/x.rs"] mod x;\n'
                 "mod y;\n"
                 "#[allow(dead_code)] mod z;\n"
+                "mod\ttabbed;\n"
+                '#[path = "../src/unused.rs"]\n'
+                "#[allow(dead_code)] fn not_a_mod() {}\n"
+                "mod after_fn;\n"
             ),
             "crates/a/src/x.rs": "",
+            "crates/a/src/unused.rs": "",
             "crates/a/tests/y.rs": "",
             "crates/a/tests/z.rs": "",
+            "crates/a/tests/tabbed.rs": "",
+            "crates/a/tests/after_fn.rs": "",
         }
         readers = ci_select_graph.build_inclusion_readers(rs)
         self.assertIn("crates/a/tests/t.rs", readers.get("crates/a/src/x.rs", set()))
         self.assertIn("crates/a/tests/t.rs", readers.get("crates/a/tests/y.rs", set()))
         self.assertIn("crates/a/tests/t.rs", readers.get("crates/a/tests/z.rs", set()))
+        self.assertIn("crates/a/tests/t.rs", readers.get("crates/a/tests/tabbed.rs", set()))
+        self.assertIn("crates/a/tests/t.rs", readers.get("crates/a/tests/after_fn.rs", set()))
+        self.assertNotIn("crates/a/tests/t.rs", readers.get("crates/a/src/unused.rs", set()))
 
     def test_hub_narrowing_soundness_including_transitive_cli_callers(self) -> None:
         # Hub narrowing drops Tier 3 Z3 for recant-onnx, recant-fmt, and recant-engine.
@@ -128,34 +138,86 @@ class CiSelectGraphRepoTests(unittest.TestCase):
                 f"{path}: {sel}",
             )
 
-        # Build transitive module -> crate dependency map inside recant-cli/src/ and recant-engine/src/.
-        engine_mod_deps: dict[str, set[str]] = {}
-        for path, text in self.rs_sources.items():
-            if path.startswith("crates/recant-engine/src/"):
-                mod = path.removeprefix("crates/recant-engine/src/").removesuffix(".rs").replace("/mod", "").split("/")[0]
-                engine_mod_deps.setdefault(mod, set()).update(re.findall(r"\b(recant_[a-z0-9_]+)\b", text))
+        # recant-core-model and recant-spice soundly exclude cli_selfhost and cli_bindgen_cgen.
+        for path in ("crates/recant-core-model/src/lib.rs", "crates/recant-spice/src/lib.rs"):
+            sel = self._select([path])
+            cli_tgts = (sel.get("targets") or {}).get("recant-cli")
+            self.assertIsNotNone(cli_tgts, f"{path}: {sel}")
+            self.assertNotIn("cli_selfhost", cli_tgts, f"{path}: {sel}")
+            self.assertNotIn("cli_bindgen_cgen", cli_tgts, f"{path}: {sel}")
+            self.assertIn("cli", cli_tgts, f"{path}: {sel}")
+            self.assertIn("cli_prove", cli_tgts, f"{path}: {sel}")
+            self.assertIn("cli_stdlib", cli_tgts, f"{path}: {sel}")
 
-        cli_mod_deps: dict[str, set[str]] = {}
+        # Build module -> crate dependency maps inside recant-cli/src/,
+        # recant-engine/src/, and recant-smt/src/.
+        def _mod_deps(crate_src_prefix: str) -> dict[str, set[str]]:
+            out: dict[str, set[str]] = {}
+            for path, text in self.rs_sources.items():
+                if not path.startswith(crate_src_prefix):
+                    continue
+                rel = path.removeprefix(crate_src_prefix)
+                if rel in ("main.rs", "lib.rs") or rel.startswith("bin/"):
+                    continue
+                mod = rel.removesuffix(".rs").replace("/mod", "").split("/")[0]
+                code = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("//"))
+                out.setdefault(mod, set()).update(re.findall(r"\b(recant_[a-z0-9_]+)\b", code))
+            return out
+
+        engine_mod_deps = _mod_deps("crates/recant-engine/src/")
+        smt_mod_deps = _mod_deps("crates/recant-smt/src/")
+        cli_mod_deps = _mod_deps("crates/recant-cli/src/")
         for path, text in self.rs_sources.items():
             if path.startswith("crates/recant-cli/src/"):
-                mod = path.removeprefix("crates/recant-cli/src/").removesuffix(".rs").replace("/mod", "").split("/")[0]
-                deps = set(re.findall(r"\b(recant_[a-z0-9_]+)\b", text))
+                rel = path.removeprefix("crates/recant-cli/src/")
+                if rel in ("main.rs", "lib.rs") or rel.startswith("bin/"):
+                    continue
+                mod = rel.removesuffix(".rs").replace("/mod", "").split("/")[0]
                 for em in re.findall(r"recant_engine::([a-z0-9_]+)", text):
-                    deps.update(engine_mod_deps.get(em, ()))
-                cli_mod_deps.setdefault(mod, set()).update(deps)
+                    cli_mod_deps.setdefault(mod, set()).update(engine_mod_deps.get(em, ()))
 
         # CLI binary subcommands that execute a narrowed crate at runtime.
         cli_subcmds: dict[str, tuple[str, ...]] = {
             "crates/recant-fmt": ('"fmt"', '"fix"'),
             "crates/recant-onnx": ('"onnx"',),
-            "crates/recant-netlist": ('"netlist"',),
+            "crates/recant-netlist": ('"netlist"', '"targets"'),
             "crates/recant-cgen": ('"bindgen"', '"cgen"'),
-            "crates/recant-engine": ('"fix"',),
+            "crates/recant-engine": ('"fix"', '"lint"'),
             "crates/recant-baseline": ('"scorecard"',),
+            "crates/recant-core-model": ('"profile"', '"diff"'),
+            "crates/recant-spice": (
+                '"profile"',
+                '"diff"',
+                '"netlist"',
+                '"targets"',
+                '"fix"',
+                '"lint"',
+                '"scorecard"',
+            ),
         }
 
+        normal_rev_deps = self.pre[0][0]
+        hub_dirs = {"crates/recant-cli", "crates/recant-smt"}
+
         for src_crate, hub_map in ci_select_graph.HUB_NARROWING.items():
-            rust_dep = src_crate.removeprefix("crates/").split("/")[0].replace("-", "_")
+            # Walk the full normal reverse-dependency closure (excluding hub crates
+            # themselves) so downstream crates (e.g. recant-spice -> recant-netlist)
+            # are audited alongside src_crate. `recant-engine` is audited at module
+            # granularity via `engine_mod_deps` unless it is `src_crate` itself.
+            closure: set[str] = set()
+            stack = [src_crate]
+            while stack:
+                cur = stack.pop()
+                if cur in closure or cur in hub_dirs:
+                    continue
+                closure.add(cur)
+                stack.extend(normal_rev_deps.get(cur, ()))
+            whole_crate_closure = closure if src_crate == "crates/recant-engine" else (closure - {"crates/recant-engine"})
+            closure_deps = {
+                d.removeprefix("crates/").split("/")[0].replace("-", "_") for d in whole_crate_closure
+            }
+            closure_subcmds = sorted({sub for d in whole_crate_closure for sub in cli_subcmds.get(d, ())})
+
             for hub_dir, allowed_targets in hub_map.items():
                 hub_pkg = ci_select_graph.package_name(self.manifests[hub_dir], hub_dir)
                 opt_in = ci_select_graph.opt_in_test_targets(self.manifests[hub_dir])
@@ -167,20 +229,28 @@ class CiSelectGraphRepoTests(unittest.TestCase):
                         continue
                     code_lines = [line.lstrip() for line in text.splitlines() if not line.lstrip().startswith("//")]
                     code = "\n".join(code_lines)
-                    # 1. Direct crate import.
-                    if f"{rust_dep}::" in code or f"use {rust_dep};" in code:
-                        self.fail(f"{path} directly imports {rust_dep}, omitted from HUB_NARROWING[{src_crate!r}][{hub_dir!r}] (target {tgt!r})")
-                    # 2. Transitive recant_cli::<mod> or recant_engine::<mod> import.
+                    # 1. Direct crate import for src_crate or any downstream crate in its closure.
+                    for dep in sorted(closure_deps):
+                        if f"{dep}::" in code or f"use {dep};" in code:
+                            self.fail(f"{path} directly imports {dep} (via {src_crate}), omitted from HUB_NARROWING[{src_crate!r}][{hub_dir!r}] (target {tgt!r})")
+                    # 2. Transitive hub-library module imports and CLI subcommand invocations.
                     if hub_dir == "crates/recant-cli":
                         for cm in re.findall(r"recant_cli::([a-z0-9_]+)", code):
-                            if rust_dep in cli_mod_deps.get(cm, ()):
-                                self.fail(f"{path} calls recant_cli::{cm} -> {rust_dep}, omitted from HUB_NARROWING[{src_crate!r}][{hub_dir!r}] (target {tgt!r})")
+                            hit = closure_deps & cli_mod_deps.get(cm, set())
+                            if hit:
+                                self.fail(f"{path} calls recant_cli::{cm} -> {sorted(hit)}, omitted from HUB_NARROWING[{src_crate!r}][{hub_dir!r}] (target {tgt!r})")
                         for em in re.findall(r"recant_engine::([a-z0-9_]+)", code):
-                            if rust_dep in engine_mod_deps.get(em, ()):
-                                self.fail(f"{path} calls recant_engine::{em} -> {rust_dep}, omitted from HUB_NARROWING[{src_crate!r}][{hub_dir!r}] (target {tgt!r})")
-                        for sub in cli_subcmds.get(src_crate, ()):
-                            if sub in code and ("recant(" in code or "recant_in(" in code):
-                                self.fail(f"{path} invokes CLI subcommand {sub} ({src_crate}), omitted from HUB_NARROWING[{src_crate!r}][{hub_dir!r}] (target {tgt!r})")
+                            hit = closure_deps & engine_mod_deps.get(em, set())
+                            if hit:
+                                self.fail(f"{path} calls recant_engine::{em} -> {sorted(hit)}, omitted from HUB_NARROWING[{src_crate!r}][{hub_dir!r}] (target {tgt!r})")
+                        for sub in closure_subcmds:
+                            if re.search(rf"(?:\[\s*|\.arg\(\s*){re.escape(sub)}(?=\s*[,\]\)])", code):
+                                self.fail(f"{path} invokes CLI subcommand {sub} (via {src_crate}), omitted from HUB_NARROWING[{src_crate!r}][{hub_dir!r}] (target {tgt!r})")
+                    elif hub_dir == "crates/recant-smt":
+                        for sm in re.findall(r"recant_smt::([a-z0-9_]+)", code):
+                            hit = closure_deps & smt_mod_deps.get(sm, set())
+                            if hit:
+                                self.fail(f"{path} calls recant_smt::{sm} -> {sorted(hit)}, omitted from HUB_NARROWING[{src_crate!r}][{hub_dir!r}] (target {tgt!r})")
 
     def test_playbook_probes_all_pass_against_real_tree(self) -> None:
         pb = json.loads((REPO_ROOT / "playbook.json").read_text(encoding="utf-8"))

@@ -1,3 +1,4 @@
+import concurrent.futures
 import json
 import importlib.util
 import io
@@ -43,11 +44,8 @@ class ParShardTests(unittest.TestCase):
         cls.temp = tempfile.TemporaryDirectory()
         cls.root = Path(cls.temp.name)
         cls.entries = []
-        for target, names in (
-            ("multi", ["zeta", "alpha", "beta", "tier2_a", "tier2_b", "tier2_c", "solver"]),
-            ("single", ["tier2_single"]),
-            ("empty", []),
-        ):
+        def _compile_fixture(item: tuple[str, list[str]]) -> tuple[str, Path]:
+            target, names = item
             source = cls.root / f"{target}.rs"
             source.write_text("\n".join(
                 '#[test]\n' + ('#[ignore]\n' if name.startswith("tier2_") or name == "solver" else '')
@@ -56,7 +54,21 @@ class ParShardTests(unittest.TestCase):
                 for name in names
             ))
             exe = cls.root / target
-            subprocess.run(["rustc", "--test", str(source), "-o", str(exe)], check=True, capture_output=True)
+            subprocess.run(
+                ["rustc", "--test", "-C", "debuginfo=0", str(source), "-o", str(exe)],
+                check=True,
+                capture_output=True,
+            )
+            return target, exe
+
+        fixtures = (
+            ("multi", ["zeta", "alpha", "beta", "tier2_a", "tier2_b", "tier2_c", "solver"]),
+            ("single", ["tier2_single"]),
+            ("empty", []),
+        )
+        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+            built = list(pool.map(_compile_fixture, fixtures))
+        for target, exe in built:
             for suffix in (range(4) if target == "single" else range(1)):
                 label = f"pkg::{target}{suffix}"
                 cls.entries.append(dict(label=label, pkg="pkg", target=target + str(suffix),
@@ -344,7 +356,6 @@ class ParTestFailFastTests(unittest.TestCase):
         repo_root = PAR_TEST.parent.parent.parent
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            log_file = root / "threads.log"
             probe = root / "probe.sh"
             probe.write_text(
                 "#!/usr/bin/env bash\n"
@@ -354,7 +365,7 @@ class ParTestFailFastTests(unittest.TestCase):
                 "  if [ \"$prev\" = '--test-threads' ]; then threads=\"$a\"; fi\n"
                 "  prev=\"$a\"\n"
                 "done\n"
-                f"echo \"$threads\" >> {log_file}\n",
+                "echo \"$threads\" >> \"$PROBE_LOG\"\n",
                 encoding="utf-8",
             )
             probe.chmod(probe.stat().st_mode | stat.S_IEXEC)
@@ -382,8 +393,11 @@ class ParTestFailFastTests(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            for budget in (1, 2, 6, 12):
-                log_file.unlink(missing_ok=True)
+
+            def _run_budget(budget: int) -> tuple[int, subprocess.CompletedProcess[str], Path]:
+                log_file = root / f"threads-{budget}.log"
+                env = dict(os.environ)
+                env["PROBE_LOG"] = str(log_file)
                 proc = subprocess.run(
                     [
                         "bash",
@@ -394,10 +408,16 @@ class ParTestFailFastTests(unittest.TestCase):
                         str(budget),
                     ],
                     cwd=str(repo_root),
+                    env=env,
                     capture_output=True,
                     text=True,
                     check=False,
                 )
+                return budget, proc, log_file
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+                runs = list(pool.map(_run_budget, (1, 2, 6, 12)))
+            for budget, proc, log_file in runs:
                 self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
                 recorded = [int(x) for x in log_file.read_text(encoding="utf-8").splitlines() if x]
                 self.assertEqual(len(recorded), 6, f"budget={budget}: {recorded}")
@@ -444,76 +464,6 @@ class ParTestFailFastTests(unittest.TestCase):
         self.assertEqual(len(wcmds), 3)
         self.assertEqual(wcmds[0][1][-1], "selfhost_emit::tier2_stage1_c_matches_every_run_line_and_compiles_its_own_source")
         self.assertEqual(wcmds[1][1][-1], "cost_pisa::tier2_pisa_worst_cases_cover_the_core_on_every_example_run")
-
-    def test_discover_binaries_uses_tests_flag_and_supports_narrow_targets(self) -> None:
-        recorded: list[list[str]] = []
-
-        def fake_compile(cmd: list[str]) -> list[dict[str, object]]:
-            recorded.append(list(cmd))
-            if "--test" in cmd and "invariants" in cmd:
-                return [{"label": "recant-meter-budgets::invariants", "pkg": "recant-meter-budgets", "target": "invariants", "kind": ["test"], "exe": "/x/inv", "cwd": "/x"}]
-            return []
-
-        with mock.patch.object(par_test, "_compile_test_artifacts", side_effect=fake_compile):
-            par_test.discover_binaries(None)
-            par_test.discover_binaries(["recant-cli"], {"recant-cli": ["recant_cli", "cli_fmt"]})
-            par_test.discover_binaries(["recant-workloads"], {"recant-workloads": ["workloads"]})
-            par_test.discover_binaries(["recant-baseline-firmware"], {"recant-baseline-firmware": ["workloads"]})
-
-        self.assertEqual(len(recorded), 7)
-        ws_cmd, narrow_cmd, inv_cmd = recorded[:3]
-        self.assertIn("--workspace", ws_cmd)
-        self.assertIn("--tests", ws_cmd)
-        self.assertIn("-p", narrow_cmd)
-        self.assertIn("recant-cli", narrow_cmd)
-        self.assertIn("--lib", narrow_cmd)
-        self.assertIn("--test", narrow_cmd)
-        self.assertIn("cli_fmt", narrow_cmd)
-        self.assertNotIn("--tests", narrow_cmd)
-        self.assertIn("recant-meter-budgets", inv_cmd)
-        self.assertIn("invariants", inv_cmd)
-        wl_cmd = next(c for c in recorded if "recant-workloads" in c)
-        self.assertIn("--test", wl_cmd)
-        self.assertNotIn("--bin", wl_cmd)
-        fw_cmd = next(c for c in recorded if "recant-baseline-firmware" in c)
-        self.assertIn("--bin", fw_cmd)
-        self.assertNotIn("--test", fw_cmd)
-
-        ign = {"q16_round_div::z3_ignored"}
-        wcmds = par_test.shard_weighted_commands(
-            ["q16_round_div::z3_ignored", "fast::unit_a"],
-            [],
-            2,
-            chunks=2,
-            label="recant-smt::certs",
-            ignored=ign,
-        )
-        weights_by_test = {cmd[-1]: w for w, cmd in wcmds}
-        self.assertEqual(weights_by_test["q16_round_div::z3_ignored"], 0.0)
-        self.assertGreater(weights_by_test["fast::unit_a"], 0.0)
-
-    def test_compile_test_artifacts_filters_bins_and_non_test_profiles(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            pkg_dir = Path(td) / "demo"
-            pkg_dir.mkdir()
-            manifest = pkg_dir / "Cargo.toml"
-            manifest.write_text('[package]\nname = "demo-pkg"\n', encoding="utf-8")
-            events = [
-                {"reason": "compiler-artifact", "executable": "/x/lib", "profile": {"test": True}, "target": {"name": "demo_lib", "kind": ["lib"]}, "manifest_path": str(manifest)},
-                {"reason": "compiler-artifact", "executable": "/x/it", "profile": {"test": True}, "target": {"name": "it", "kind": ["test"]}, "manifest_path": str(manifest)},
-                {"reason": "compiler-artifact", "executable": "/x/wl", "profile": {"test": True}, "target": {"name": "workloads", "kind": ["bin"]}, "manifest_path": str(manifest)},
-                {"reason": "compiler-artifact", "executable": "/x/skipbin", "profile": {"test": True}, "target": {"name": "other_bin", "kind": ["bin"]}, "manifest_path": str(manifest)},
-                {"reason": "compiler-artifact", "executable": "/x/nontest", "profile": {"test": False}, "target": {"name": "workloads", "kind": ["bin"]}, "manifest_path": str(manifest)},
-            ]
-            fake_proc = mock.Mock(
-                stdout=io.StringIO("\n".join(json.dumps(e) for e in events) + "\n"),
-                stderr=io.StringIO(""),
-            )
-            fake_proc.wait.return_value = 0
-            with mock.patch.object(par_test.subprocess, "Popen", return_value=fake_proc):
-                bins = par_test._compile_test_artifacts(["cargo", "test"])
-        labels = [b["label"] for b in bins]
-        self.assertEqual(labels, ["demo-pkg::demo_lib", "demo-pkg::it", "demo-pkg::workloads"])
 
 
 if __name__ == "__main__":

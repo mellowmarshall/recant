@@ -7,7 +7,7 @@ procedure sp_resolve_body
     local sl_cnt = 0 do
      local sl_c = 0 do
       local sl_kw = 0 do
-       local sl_q = 0 do
+       if sl_s0 < sl_e0 then
         local sl_sp = 0 do
          local sl_pend_k = 0 do
           local sl_pend_s = 0 do
@@ -22,8 +22,6 @@ procedure sp_resolve_body
                   skip
                  loop
                   sl_cnt += 1;
-                  sl_q ^= sl_p < sl_e0;
-                  if sl_q != 0 then
                    sl_c ^= tc[sl_p];
                    local sl_fl = 0 do
                     sl_fl ^= sl_let_k != 0 && sl_let_d == 0;
@@ -72,8 +70,7 @@ procedure sp_resolve_body
                       if sl_tk == 3 && sl_c != T_RBR && sl_c != T_COMMA && sl_pend_k != 6 then
                        sl_in_m ^= 1
                       fi sl_tk == 3 && sl_c != T_RBR && sl_c != T_COMMA && sl_pend_k != 6;
-                      sp_cv <=> sl_tk;
-                      call sp_clr
+                      sl_tk ^= sp_f_kind[sl_sp - 1]
                      delocal sl_tk = 0
                     fi sl_sp != 0;
                     if sl_in_m != 0 then
@@ -241,12 +238,7 @@ procedure sp_resolve_body
                    delocal sl_in_m = 0;
                    sp_cv <=> sl_prev_c;
                    call sp_clr;
-                   sl_prev_c ^= sl_c;
-                   sp_cv <=> sl_c;
-                   call sp_clr
-                  fi sl_q != 0;
-                  sp_cv <=> sl_q;
-                  call sp_clr
+                   sl_prev_c <=> sl_c
                  until sl_p >= sl_e0;
                  sp_cv <=> sl_prev_c;
                  call sp_clr;
@@ -279,7 +271,7 @@ procedure sp_resolve_body
           delocal sl_pend_s = 0
          delocal sl_pend_k = 0
         delocal sl_sp = 0
-       delocal sl_q = 0
+       fi sl_s0 < sl_e0
       delocal sl_kw = 0
      delocal sl_c = 0
     delocal sl_cnt = 0

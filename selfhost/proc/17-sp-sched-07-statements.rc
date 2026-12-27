@@ -21,8 +21,7 @@ procedure sp_sched_simple
     sp_a2 ^= sl_wb0;
     sp_a1 ^= sl_lim;
     sp_a0 ^= sl_p;
-    sp_cv <=> sl_t;
-    call sp_clr;
+    sl_t ^= sl_p;
     sl_t <=> sp_r0
     else
     if (sl_c >= T_PARK && sl_c <= T_WAKEZ) || sl_c == T_IN || sl_c == T_BURN then
@@ -442,8 +441,7 @@ procedure sp_sched_simple
     call sp_scan_stmt_end;
     sp_a1 ^= sl_lim;
     sp_a0 ^= sl_p;
-    sp_cv <=> sl_t;
-    call sp_clr;
+    sl_t ^= sl_p;
     sl_t <=> sp_r0;
     sp_cv <=> sl_pe;
     call sp_clr
@@ -462,8 +460,7 @@ procedure sp_sched_simple
     call sp_scan_stmt_end;
     sp_a1 ^= sl_lim;
     sp_a0 ^= sl_p;
-    sp_cv <=> sl_t;
-    call sp_clr;
+    sl_t ^= sl_p;
     sl_t <=> sp_r0
     fi sl_c == C_NAME
     fi (sl_c >= T_PARK && sl_c <= T_WAKEZ) || sl_c == T_IN || sl_c == T_BURN

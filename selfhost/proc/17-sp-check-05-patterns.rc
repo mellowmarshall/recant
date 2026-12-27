@@ -218,62 +218,53 @@ procedure sp_resolve_if_let(sl_p, sl_e0, sl_pend_k, sl_pend_s, sl_pend_l)
  sp_a0 ^= sl_p;
  sl_p += 1;
  local sl_ps = 0 do
-  local sl_pc = 0 do
-   local sl_pd = 0 do
-    local sl_pe = 0 do
-     sl_ps ^= sl_p;
-     from sl_pc == 0 do
-      skip
-     loop
-      sl_pc += 1;
-      local sl_qp = 0 do
-       sl_qp ^= sl_p < sl_e0;
-       if sl_qp != 0 then
-        local sl_px = 0 do
-         sl_px ^= tc[sl_p];
-         if sl_pd == 0 && sl_px == T_EQ then
-          sl_pe ^= 1
-         else
-          sl_pd += sl_px == T_LP || sl_px == T_LBR;
-          local sl_dec = 0 do
-           sl_dec ^= (sl_px == T_RP || sl_px == T_RBR) && sl_pd != 0;
-           sl_pd -= sl_dec;
-           sp_cv <=> sl_dec;
-           call sp_clr
-          delocal sl_dec = 0;
-          sp_a0 ^= sl_p;
-          call sp_put_tok;
-          sp_a0 ^= sl_p;
-          sl_p += 1
-         fi sl_pd == 0 && sl_px == T_EQ;
-         sp_cv <=> sl_px;
-         call sp_clr
-        delocal sl_px = 0
-       else
-        sl_pe ^= 1
-       fi sl_qp != 0;
-       sp_cv <=> sl_qp;
-       call sp_clr
-      delocal sl_qp = 0
-     until sl_pe != 0;
-     sp_cv <=> sl_pe;
-     call sp_clr;
-     sp_cv <=> sl_pd;
-     call sp_clr;
-     sp_cv <=> sl_pc;
-     call sp_clr;
-     sp_cv <=> sl_pend_k;
-     call sp_clr;
-     sp_cv <=> sl_pend_s;
-     call sp_clr;
-     sp_cv <=> sl_pend_l;
-     call sp_clr;
-     sl_pend_k ^= 5;
-     sl_pend_s ^= sl_ps;
-     sl_pend_l ^= sl_p;
-     sp_cv <=> sl_ps;
-     call sp_clr
-    delocal sl_pe = 0
-   delocal sl_pd = 0
-  delocal sl_pc = 0
+  sl_ps ^= sl_p;
+  call sp_pattern_end(sl_p, sl_e0);
+  sp_a0 ^= sl_ps;
+  sp_a1 ^= sl_p;
+  call sp_put_span;
+  sp_a1 ^= sl_p;
+  sp_a0 ^= sl_ps;
+  sp_cv <=> sl_pend_k;
+  call sp_clr;
+  sp_cv <=> sl_pend_s;
+  call sp_clr;
+  sp_cv <=> sl_pend_l;
+  call sp_clr;
+  sl_pend_k ^= 5;
+  sl_pend_s ^= sl_ps;
+  sl_pend_l ^= sl_p;
+  sl_ps ^= sl_pend_s
  delocal sl_ps = 0
+
+procedure sp_pattern_end(sl_p, sl_e0)
+ local sl_pc = 0 do
+  local sl_pd = 0 do
+   local sl_pe = 0 do
+    from sl_pc == 0 do
+     skip
+    loop
+     sl_pc += 1;
+     if sl_p >= sl_e0 then
+      sp_a0 ^= sl_p;
+      call sp_fail_tok
+     fi sl_p >= sl_e0;
+     local sl_px = 0 do
+      sl_px ^= tc[sl_p];
+      if sl_pd == 0 && sl_px == T_EQ then
+       sl_pe ^= 1
+      else
+       sl_pd += sl_px == T_LP || sl_px == T_LBR || sl_px == T_LB;
+       sl_pd -= sl_px == T_RP || sl_px == T_RBR || sl_px == T_RB;
+       sl_p += 1
+      fi sl_pd == 0 && sl_px == T_EQ;
+      sp_cv <=> sl_px;
+      call sp_clr
+     delocal sl_px = 0
+    until sl_pe != 0;
+    sl_pe ^= 1;
+    sp_cv <=> sl_pc;
+    call sp_clr
+   delocal sl_pe = 0
+  delocal sl_pd = 0
+ delocal sl_pc = 0

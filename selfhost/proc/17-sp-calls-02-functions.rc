@@ -205,15 +205,20 @@ procedure sp_p2_scan_fn(sl_p, sl_s0)
                 sp_cv <=> sl_qow;
                 call sp_clr
                delocal sl_qow = 0;
-               sp_p2_own[sl_pi] ^= sl_ow;
                sp_a0 ^= sl_ns;
                sp_a1 ^= sl_nl;
                call sp_is_main_slice;
                if sp_r0 != 0 then
+                if sp_main_own != 0 then
+                 sp_cv <=> sl_ow;
+                 call sp_clr;
+                 sl_ow ^= sp_main_own
+                fi sp_main_own != 0;
                 sp_cv <=> sp_p2_main;
                 call sp_clr;
                 sp_p2_main ^= sl_pi + 1
                fi sp_r0 != 0;
+               sp_p2_own[sl_pi] ^= sl_ow;
                sp_cv <=> sp_r0;
                call sp_clr;
                sp_a1 ^= sl_nl;

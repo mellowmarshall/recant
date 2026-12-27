@@ -67,6 +67,50 @@ procedure sp_f_pop
   call sp_clr
  delocal sl_v = 0
 
+procedure sp_if_lbr
+ local sl_p = 0 do
+  local sl_lim = 0 do
+   sl_p <=> sp_a0;
+   sl_lim <=> sp_a1;
+   if sl_p >= sl_lim then
+    sp_a0 ^= sl_p;
+    call sp_fail_tok
+   fi sl_p >= sl_lim;
+   local sl_c = 0 do
+    sl_c ^= tc[sl_p];
+    if sl_c == T_LET then
+     local sl_if = 0 do
+      sl_if ^= sl_p - 1;
+      sl_p += 1;
+      call sp_pattern_end(sl_p, sl_lim);
+      if sl_p + 2 >= sl_lim then
+       sp_a0 ^= sl_p;
+       call sp_fail_tok
+      fi sl_p + 2 >= sl_lim;
+      sp_branch_at[sl_if] ^= sl_p;
+      sl_p += 1;
+      sp_cv <=> sl_if;
+      call sp_clr
+     delocal sl_if = 0
+    fi sl_c == T_LET;
+    sp_cv <=> sl_c;
+    call sp_clr
+   delocal sl_c = 0;
+   sp_a0 ^= sl_p;
+   sp_a1 ^= sl_lim;
+   call sp_find_lbr;
+   sp_a1 ^= sl_lim;
+   sp_a0 ^= sl_p;
+   if sp_r0 >= sl_lim then
+    sp_a0 ^= sl_lim;
+    call sp_fail_tok
+   fi sp_r0 >= sl_lim;
+   sp_cv <=> sl_p;
+   call sp_clr;
+   sl_lim <=> sp_a1
+  delocal sl_lim = 0
+ delocal sl_p = 0
+
 procedure sp_sched_enter_if(sl_ti, sl_p, sl_lim, sl_wb0, sl_wm0)
  local sl_b0 = 0 do
   local sl_b1 = 0 do
@@ -74,10 +118,9 @@ procedure sp_sched_enter_if(sl_ti, sl_p, sl_lim, sl_wb0, sl_wm0)
     local sl_nwm = 0 do
      sp_a0 ^= sl_p + 1;
      sp_a1 ^= sl_lim;
-     call sp_find_lbr;
+     call sp_if_lbr;
      sl_b0 <=> sp_r0;
      sp_a1 ^= sl_lim;
-     sp_a0 ^= sl_p + 1;
      sp_a0 ^= sl_b0;
      sp_a1 ^= T_LBR;
      sp_a2 ^= T_RBR;
@@ -104,6 +147,11 @@ procedure sp_sched_enter_if(sl_ti, sl_p, sl_lim, sl_wb0, sl_wm0)
      sp_a2 ^= sl_wm0;
      sp_a1 ^= sl_wb0;
      sp_a0 ^= 2;
+     local sl_frame = 0 do
+      sl_frame ^= sp_fsp - 1;
+      call sp_mark_if(sl_p, sl_b1, sl_frame);
+      sl_frame ^= sp_fsp - 1
+     delocal sl_frame = 0;
      sp_f_b1[sp_fsp - 1] ^= sl_nwb;
      sp_f_m1[sp_fsp - 1] ^= sl_nwm;
      sp_a0 ^= 1;

@@ -1,4 +1,4 @@
-procedure sp_resolve_impl
+procedure sp_resolve_methods(sl_trait)
  local sl_s0 = 0 do
   local sl_e0 = 0 do
    sl_s0 <=> sp_a0;
@@ -158,13 +158,19 @@ procedure sp_resolve_impl
     local sl_fe = 0 do
     sp_a0 ^= sl_p;
     sp_a1 ^= sl_lim;
-    call sp_skip_fn_item;
+    if sl_trait != 0 then
+     call sp_trait_method_end
+    else
+     call sp_skip_fn_item
+    fi sl_trait != 0;
     sl_fe <=> sp_r0;
     sp_a1 ^= sl_lim;
     sp_a0 ^= sl_p;
     sp_a0 ^= sl_is0;
     sp_a1 ^= sl_fe;
-    call sp_method_endpoint;
+    if sl_trait == 0 then
+     call sp_method_endpoint
+    fi sl_trait == 0;
     sp_cur_own <=> sp_r0;
     sp_cur_impl ^= 1;
     sp_cur_ims ^= sl_ks;
@@ -284,3 +290,58 @@ procedure sp_resolve_impl
    sl_s0 <=> sp_a0
   delocal sl_e0 = 0
  delocal sl_s0 = 0
+
+procedure sp_trait_method_end
+ local sl_t = 0 do
+  local sl_done = 0 do
+   local sl_count = 0 do
+    sl_t ^= sp_a0 + 1;
+    from sl_count == 0 do
+     skip
+    loop
+     sl_count += 1;
+     local sl_limit = 0 do
+     sl_limit ^= sl_t >= sp_a1;
+     if sl_limit != 0 then
+      sl_done ^= 1
+     else
+      local sl_k = 0 do
+       local sl_attr = 0 do
+        sl_k ^= tc[sl_t];
+        sp_a0 <=> sl_t;
+        call sp_is_hash;
+        sp_a0 <=> sl_t;
+        sl_attr <=> sp_r0;
+        if sl_k == T_LBR then
+         call sp_skip_fn_item;
+         sl_done ^= 2
+        else
+         if sl_k == T_FN || sl_k == T_PUB || sl_k == T_SEMI || sl_attr != 0 then
+          sl_done ^= 1
+         else
+          sl_t += 1
+         fi sl_k == T_FN || sl_k == T_PUB || sl_k == T_SEMI || sl_attr != 0
+        fi sl_k == T_LBR;
+        sp_cv <=> sl_attr;
+        call sp_clr;
+        sp_cv <=> sl_k;
+        call sp_clr
+       delocal sl_attr = 0
+      delocal sl_k = 0
+     fi sl_limit != 0;
+     sp_cv <=> sl_limit;
+     call sp_clr
+     delocal sl_limit = 0
+    until sl_done != 0;
+    sp_cv <=> sl_count;
+    call sp_clr;
+    if sl_done == 1 then
+     sp_r0 ^= sl_t
+    fi sl_done == 1;
+    sp_cv <=> sl_done;
+    call sp_clr;
+    sp_cv <=> sl_t;
+    call sp_clr
+   delocal sl_count = 0
+  delocal sl_done = 0
+ delocal sl_t = 0

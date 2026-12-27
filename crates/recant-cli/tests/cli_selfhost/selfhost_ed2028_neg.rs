@@ -6,7 +6,7 @@ use crate::selfhost_params::refused_at;
 use crate::support::{Temp, recant};
 use recant_cli::exit::Exit;
 
-const SIMPLE: &str = r#"edition "2028"
+pub(crate) const SIMPLE: &str = r#"edition "2028"
 region A { x: u32; fn put() { send q, x } }
 region B { y: u32; fn take() { recv q, y } }
 channel q: Stream<u32, 1> from A to B
@@ -319,4 +319,115 @@ fn main() { cant A::p(); cant B::p() }
     ] {
         assert_code_and_offset(&src, "R-SPT-008");
     }
+}
+
+#[test]
+fn spatial_keywords_are_reserved_in_every_declaration_position() {
+    for kw in [
+        "region", "channel", "Stream", "via", "send", "recv", "commit",
+    ] {
+        for decl in [
+            format!("{kw}: u32"),
+            format!("struct S {{ {kw}: u32 }}"),
+            format!("enum E {{ {kw}(u32), Other(u32) }}"),
+            format!("const {kw} = 1"),
+            format!("fn {kw}() {{ skip }}"),
+            format!("fn f({kw}: u32) {{ skip }}"),
+            format!("fn f<const {kw}: u32>() {{ skip }}"),
+            format!("struct S {{ n: u32 }}\nimpl S {{ fn f({kw}: u32) {{ skip }} }}"),
+        ] {
+            let src = format!("edition \"2028\"\n{decl}\nfn main() {{ skip }}\n");
+            assert_code_and_offset(&src, "R-SYN-001");
+        }
+    }
+}
+
+#[test]
+fn transfer_like_names_cannot_swap_with_slice_elements() {
+    for name in ["_transfer_x", "_transfer_0", "_transfexx"] {
+        let src = format!(
+            "edition \"2028\"\n{name}: u32\narr: [u32; 4]\nfn f(s: &mut [u32]) {{ {name} <=> s[0] }}\nfn main() {{ cant f(&mut arr[0..4]) }}\n"
+        );
+        assert_code_and_offset(&src, "R-WF-027");
+    }
+}
+
+#[test]
+fn trait_defaults_and_regional_main_keep_their_owner() {
+    for (body, code) in [
+        ("send q, self.v", "R-SPT-004"),
+        ("recv q, self.v", "R-SPT-004"),
+        ("commit q", "R-SPT-004"),
+        ("self.v ^= x", "R-SPT-005"),
+    ] {
+        let src = SIMPLE.replace(
+            "region A",
+            &format!(
+                "struct Boxed {{ v: u32 }}\ntrait T1 {{ fn good(&mut self); fn bad(&mut self) {{ {body} }} }}\nimpl T1 for Boxed {{ fn good(&mut self) {{ skip }} }}\nregion A"
+            ),
+        );
+        assert_code_and_offset(&src, code);
+    }
+    let main = r#"edition "2028"
+region A { x: u32; fn main() { cant bridge() } }
+region B { y: u32; fn leak() { y += 1 } }
+channel q: Stream<u32, 1> from A to B
+fn bridge() { cant B::leak() }
+"#;
+    assert_code_and_offset(main, "R-SPT-005");
+}
+
+#[test]
+fn endpoint_ownership_checks_each_evaluated_const_argument() {
+    let src = r#"edition "2028"
+region A {
+    x: u32; y: u32
+    fn put<const A1: u32, const A2: u32, const A3: u32, const A4: u32, const A5: u32>(v: u32) {
+        v += A1 + A2 + A3 + A4 + A5
+        send q, v
+    }
+    fn start() { cant put::<1, 2, 3, 4, 5>(x); cant put::<1, 2, 3, 4, 6>(y) }
+}
+region B { a: u32; b: u32; fn take() { recv q, a; recv q, b } }
+channel q: Stream<u32, 2> from A to B
+fn main() { cant A::start(); cant B::take() }
+"#;
+    assert_code_and_offset(src, "R-SPT-004");
+    assert_code_and_offset(&src.replace("4, 6>", "4, N>"), "R-WF-017");
+    assert_code_and_offset(&src.replace("4, 6>", "4, 4294967296>"), "R-WF-027");
+    crate::selfhost_impl::run_parity(&src.replace("4, 6>", "4, (2 + 3)>"), 2, &[(&[7, 9], &[])]);
+}
+
+#[test]
+fn capacity_shifts_require_parentheses_and_patterns_keep_their_offsets() {
+    for shift in ["1 << 2", "8 >> 1"] {
+        let src = SIMPLE.replace("u32, 1>", &format!("u32, {shift}>"));
+        assert_code_and_offset(&src, "R-SYN-001");
+    }
+    let src = SIMPLE
+        .replace(
+            "region A",
+            "enum Value { One(u32), Pair { x: u32, z: u32 } }\nregion A",
+        )
+        .replace("x: u32; fn put", "v: Value; a: u32; fn put")
+        .replace("send q, x", "if let Value::Pair { x, z } = v { send q, a }");
+    assert_code_and_offset(&src, "R-SPT-007");
+    let guard = crate::selfhost_ed2028::GUARDED;
+    for place in ["x", "A::x"] {
+        assert_code_and_offset(&guard.replace("s.x", place), "R-SPT-005");
+    }
+}
+
+#[test]
+fn parameter_at_the_spatial_limit_cannot_hide_a_shared_transfer() {
+    let mut parameters = (0..127).map(|i| format!("p{i}: u32")).collect::<Vec<_>>();
+    parameters.push("p127: &u32".to_owned());
+    let src = SIMPLE.replace(
+        "fn put() { send q, x }",
+        &format!(
+            "fn test({}) {{ send q, p127 }} fn put() {{ skip }}",
+            parameters.join(", ")
+        ),
+    );
+    assert_code_and_offset(&src, "R-SPT-006");
 }

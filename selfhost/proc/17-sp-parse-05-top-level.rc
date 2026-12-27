@@ -186,6 +186,7 @@ procedure sp_scan_top
     call sp_skip_fn_item;
     sp_a1 ^= ntok;
     sp_a0 <=> sl_p;
+    call sp_add_const_fn(sl_p);
     sp_cv <=> sl_p;
     call sp_clr;
     sl_p <=> sp_r0
@@ -277,22 +278,7 @@ procedure sp_scan_top
     call sp_clr;
     sp_cv <=> sl_ed;
     call sp_clr;
-    sl_q1 ^= sp_ncn + 1 < SP_GLOB_MAX;
-    if sl_q1 != 0 then
-    local sl_v = 0 do
-    sl_v ^= ts[sl_cn_t];
-    sp_cn_ns[sp_ncn] ^= sl_v;
-    sl_v ^= ts[sl_cn_t];
-    sl_v ^= tl[sl_cn_t];
-    sp_cn_nl[sp_ncn] ^= sl_v;
-    sl_v ^= tl[sl_cn_t]
-    delocal sl_v = 0;
-    sp_cn_s[sp_ncn] ^= sl_eq_p;
-    sp_cn_e[sp_ncn] ^= sl_p;
-    sp_ncn += 1
-    fi sl_q1 != 0;
-    sp_cv <=> sl_q1;
-    call sp_clr
+    call sp_add_const(sl_cn_t, sl_eq_p, sl_p)
     fi sl_eq_p != 0;
     sp_cv <=> sl_eq_p;
     call sp_clr;

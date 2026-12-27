@@ -66,12 +66,11 @@ procedure sp_sched_if_branch(sl_ti, sl_fk)
                   sl_nc ^= tc[sl_p + 1]
                  delocal sl_nc = 0
                 fi sl_p + 1 < sl_lim;
-                sp_a0 ^= sl_p + 1;
+                sp_a0 ^= sl_p + 1 + sl_ei;
                 sp_a1 ^= sl_lim;
-                call sp_find_lbr;
+                call sp_if_lbr;
                 sl_b0 <=> sp_r0;
                 sp_a1 ^= sl_lim;
-                sp_a0 ^= sl_p + 1;
                 sp_a0 ^= sl_b0;
                 sp_a1 ^= T_LBR;
                 sp_a2 ^= T_RBR;
@@ -82,6 +81,13 @@ procedure sp_sched_if_branch(sl_ti, sl_fk)
                 sp_a2 ^= T_RBR;
                 sp_a1 ^= T_LBR;
                 sp_a0 ^= sl_b0;
+                if sl_ei != 0 then
+                 local sl_if = 0 do
+                  sl_if ^= sl_p + 1;
+                  call sp_mark_if(sl_if, sl_b1, sl_ti);
+                  sl_if ^= sl_p + 1
+                 delocal sl_if = 0
+                fi sl_ei != 0;
                 sl_nwb ^= sp_wb_n;
                 sl_nwm ^= sp_wm_n;
                 sp_f_kind[sl_ti] ^= sl_fk ^ 3;
@@ -145,6 +151,11 @@ procedure sp_sched_if_branch(sl_ti, sl_fk)
              delocal sl_em = 0
             delocal sl_eb = 0
            fi sl_aux == 0;
+           local sl_closes = 0 do
+            sl_closes ^= sp_f_bind_s[sl_ti];
+            sp_branch_at[sl_p - 1] += sl_closes * 2;
+            sl_closes ^= sp_f_bind_s[sl_ti]
+           delocal sl_closes = 0;
            local sl_aft = 0 do
             sp_a0 ^= sl_p;
             sp_a1 ^= sl_lim;
@@ -288,6 +299,7 @@ procedure sp_sched_match_arm(sl_ti, sl_fk)
            local sl_fd = 0 do
             local sl_fc = 0 do
              local sl_ff = 0 do
+              local sl_guard = 0 do
               sl_fa ^= sl_p;
               from sl_fc == 0 do
                skip
@@ -298,6 +310,13 @@ procedure sp_sched_match_arm(sl_ti, sl_fk)
                 if sl_qp != 0 then
                  local sl_xc = 0 do
                   sl_xc ^= tc[sl_fa];
+                  if sl_fd == 0 && sl_xc == T_IF then
+                   if sl_guard != 0 then
+                    sp_a0 ^= sl_fa;
+                    call sp_fail_tok
+                   fi sl_guard != 0;
+                   sl_guard ^= sl_fa
+                  fi sl_fd == 0 && sl_xc == T_IF;
                   if sl_fd == 0 && sl_xc == T_FATARR then
                    sl_fa += 1;
                    sl_ff ^= 1
@@ -342,6 +361,9 @@ procedure sp_sched_match_arm(sl_ti, sl_fk)
                   sp_a2 ^= T_RBR;
                   sp_a1 ^= T_LBR;
                   sp_a0 ^= sl_b0;
+                  if sl_guard != 0 then
+                   call sp_mark_guard(sl_p, sl_guard, sl_b0, sl_b1, sl_lim)
+                  fi sl_guard != 0;
                   sl_nwb ^= sp_wb_n;
                   sl_nwm ^= sp_wm_n;
                   local sl_op = 0 do
@@ -397,7 +419,10 @@ procedure sp_sched_match_arm(sl_ti, sl_fk)
                delocal sl_b1 = 0
               delocal sl_b0 = 0;
               sp_cv <=> sl_fa;
+              call sp_clr;
+              sp_cv <=> sl_guard;
               call sp_clr
+              delocal sl_guard = 0
              delocal sl_ff = 0
             delocal sl_fc = 0
            delocal sl_fd = 0

@@ -1,4 +1,22 @@
 procedure sp_put_tok
+ local sl_kind = 0 do
+  sl_kind ^= tc[sp_a0];
+  if sl_kind == C_NAME then
+   local sl_end = 0 do
+    local sl_res = 0 do
+     sl_end <=> sp_a1;
+     sl_res <=> sp_r0;
+     call sp_check_not_kw;
+     sl_res <=> sp_r0;
+     sl_end <=> sp_a1
+    delocal sl_res = 0
+   delocal sl_end = 0
+  fi sl_kind == C_NAME;
+  sl_kind ^= tc[sp_a0]
+ delocal sl_kind = 0;
+ call sp_copy_tok
+
+procedure sp_copy_tok
  if mo + 2 >= TOK_MAX then
   call sp_fail_tok
  fi mo + 2 >= TOK_MAX;

@@ -402,3 +402,81 @@ fn main() {
 "#;
     run_parity(ed27, 0, &[(&[10, 20, 30, 40, 50, 60, 70, 80], &[])]);
 }
+
+pub(crate) const GUARDED: &str = r#"edition "2028"
+enum Value { One(u32), Pair { x: u32, z: u32 } }
+struct S { x: u32 }
+region A { x: u32; fn put() { send q, x } }
+region B {
+    s: S; v: Value; y: u32
+    fn take() {
+        recv q, y
+        match v { Value::One(a) if s.x == 0 => { y ^= a }, _ => { skip } }
+    }
+}
+channel q: Stream<u32, 1> from A to B
+fn main() { cant A::put(); cant B::take() }
+"#;
+
+#[test]
+fn enum_guards_and_record_conditions_round_trip() {
+    run_parity(
+        GUARDED,
+        1,
+        &[
+            (&[3, 0, 0, 7], &[]),
+            (&[3, 1, 0, 7], &[]),
+            (&[3, 0, 1, 7, 8], &[]),
+        ],
+    );
+    let record = r#"edition "2028"
+enum Value { One(u32), Pair { x: u32, z: u32 } }
+region A {
+    v: Value; a: u32
+    fn put() { if let Value::Pair { x, z } = v { a += x + z; send q, a } else { send q, a } }
+}
+region B { y: u32; fn take() { recv q, y } }
+channel q: Stream<u32, 1> from A to B
+fn main() { cant A::put(); cant B::take() }
+"#;
+    let chain = record.replace(
+        "if let Value::Pair",
+        "if let Value::One(n) = v { a += n; send q, a } else if let Value::Pair",
+    );
+    for src in [record, &chain] {
+        run_parity(src, 1, &[(&[0, 4, 0, 9], &[]), (&[1, 4, 5, 9], &[])]);
+    }
+}
+
+#[test]
+fn stream_capacity_and_range_expressions_round_trip() {
+    let simple = crate::selfhost_ed2028_neg::SIMPLE;
+    for expr in ["(1 << 2)", "(8 >> 1)"] {
+        let src = simple.replace("u32, 1>", &format!("u32, {expr}>"));
+        run_parity(&src, 4, &[(&[9], &[])]);
+    }
+    let loops = simple
+        .replace("u32, 1>", "u32, 3>")
+        .replace("send q, x", "for i in (0 + 1)..4 { x += 1; send q, x }")
+        .replace("recv q, y", "for i in 0..3 { recv q, y; y -= 1 }");
+    run_parity(&loops, 3, &[(&[], &[])]);
+    for expr in ["C", "cap()"] {
+        let src = loops
+            .replace(
+                "region A",
+                "const fn cap() -> u32 { 1 + 2 }\nconst C = cap()\nregion A",
+            )
+            .replace("u32, 3>", &format!("u32, {expr}>"))
+            .replace("0..3", &format!("0..{expr}"));
+        run_parity(&src, 3, &[(&[], &[])]);
+    }
+}
+
+#[test]
+fn valid_trait_default_and_contextual_at_round_trip() {
+    let src = crate::selfhost_ed2028_neg::SIMPLE.replace(
+        "region A",
+        "struct Boxed { v: u32 }\nat: u32\ntrait T1 { fn good(&mut self); fn inc(&mut self) { self.v += 1 } }\nimpl T1 for Boxed { fn good(&mut self) { skip } }\nregion A",
+    );
+    run_parity(&src, 1, &[(&[0, 6], &[])]);
+}

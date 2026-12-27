@@ -400,7 +400,7 @@ procedure sp_resolve_ch_op
     call sp_clr
     delocal sl_cm = 0;
     sp_a0 ^= sl_p;
-    call sp_put_tok;
+    call sp_copy_tok;
     sp_a0 ^= sl_p;
     sl_p += 1;
     sp_a0 ^= sl_p;
@@ -421,7 +421,7 @@ procedure sp_resolve_ch_op
     sl_cm ^= tc[sl_p + 2]
     delocal sl_cm = 0;
     sp_a0 ^= sl_p;
-    call sp_put_tok;
+    call sp_copy_tok;
     sp_a0 ^= sl_p;
     sl_p += 1;
     sp_a0 ^= sl_p;

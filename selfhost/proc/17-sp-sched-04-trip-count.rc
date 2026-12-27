@@ -27,6 +27,17 @@ procedure sp_for_trips
     sp_a2 ^= T_RP;
     sp_a1 ^= T_LP;
     sp_a0 ^= sl_s;
+    local sl_wrap = 0 do
+    if sl_pe == sl_e then
+     sl_wrap ^= 1
+    else
+     local sl_next = 0 do
+      sl_next ^= tc[sl_pe];
+      sl_wrap ^= sl_next == T_DOT;
+      sl_next ^= tc[sl_pe]
+     delocal sl_next = 0
+    fi sl_pe == sl_e;
+    if sl_wrap != 0 then
     local sl_mp = 0 do
     local sl_mc = 0 do
     sl_mp ^= sl_pe;
@@ -152,7 +163,11 @@ procedure sp_for_trips
     sl_s += 1;
     sp_cv <=> sl_e;
     call sp_clr;
-    sl_e ^= sl_pe - 1;
+    sl_e ^= sl_pe - 1
+    fi sl_wrap != 0;
+    sp_cv <=> sl_wrap;
+    call sp_clr
+    delocal sl_wrap = 0;
     sp_cv <=> sl_pe;
     call sp_clr
     delocal sl_pe = 0

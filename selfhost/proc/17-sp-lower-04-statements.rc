@@ -89,26 +89,18 @@ procedure sp_clear_ls
  delocal sl_q = 0
 
 procedure sp_add_ls
- local sl_t = 0 do
-  sl_t <=> sp_a0;
-  local sl_ok = 0 do
-   sl_ok ^= sp_ls_n + 1 < SP_BIND_MAX;
-   if sl_ok != 0 then
-    local sl_v = 0 do
-    sl_v ^= ts[sl_t];
-    sp_ls_ns[sp_ls_n] ^= sl_v;
-    sl_v ^= ts[sl_t];
-    sl_v ^= tl[sl_t];
-    sp_ls_nl[sp_ls_n] ^= sl_v;
-    sl_v ^= tl[sl_t];
-    sp_ls_n += 1
-    delocal sl_v = 0
-   fi sl_ok != 0;
-   sp_cv <=> sl_ok;
-   call sp_clr
-  delocal sl_ok = 0;
-  sl_t <=> sp_a0
- delocal sl_t = 0
+ if sp_ls_n + 1 >= SP_BIND_MAX then
+  call sp_fail_tok
+ fi sp_ls_n + 1 >= SP_BIND_MAX;
+ local sl_v = 0 do
+  sl_v ^= ts[sp_a0];
+  sp_ls_ns[sp_ls_n] ^= sl_v;
+  sl_v ^= ts[sp_a0];
+  sl_v ^= tl[sp_a0];
+  sp_ls_nl[sp_ls_n] ^= sl_v;
+  sl_v ^= tl[sp_a0];
+  sp_ls_n += 1
+ delocal sl_v = 0
 
 procedure sp_emit_procs
  if sp_p2_hdr < ntok then
@@ -120,11 +112,13 @@ procedure sp_emit_procs
     skip
     loop
     sl_cnt += 1;
-    local sl_q = 0 do
-    sl_q ^= sl_p < ntok;
-    if sl_q != 0 then
     local sl_c = 0 do
     sl_c ^= tc[sl_p];
+    local sl_meta = 0 do
+    sl_meta ^= sp_branch_at[sl_p];
+    if sl_meta != 0 then
+     call sp_emit_branch(sl_p, sl_c, sl_meta)
+    else
     if sl_c == T_FN then
     call sp_clear_ls;
     sp_a0 ^= sl_p;
@@ -132,9 +126,11 @@ procedure sp_emit_procs
     sp_a0 ^= sl_p;
     sl_p += 1
     else
-    local sl_qsec = 0 do
-     sl_qsec ^= sl_c == T_SECRET && sl_p + 1 < ntok;
-     if sl_qsec != 0 then
+    if sl_c == T_SECRET then
+    if sl_p + 1 >= ntok then
+     sp_a0 ^= sl_p;
+     call sp_fail_tok
+    fi sl_p + 1 >= ntok;
     sp_a0 ^= sl_p;
     call sp_put_tok;
     sp_a0 ^= sl_p;
@@ -230,18 +226,15 @@ procedure sp_emit_procs
     sp_a0 ^= sl_p;
     sl_p += 1
     fi sl_c == C_NAME
-     fi sl_qsec != 0;
-     sp_cv <=> sl_qsec;
-     call sp_clr
-    delocal sl_qsec = 0
-    fi sl_c == T_FN;
+    fi sl_c == T_SECRET
+    fi sl_c == T_FN
+    fi sl_meta != 0;
+    sp_cv <=> sl_meta;
+    call sp_clr
+    delocal sl_meta = 0;
     sp_cv <=> sl_c;
     call sp_clr
     delocal sl_c = 0
-    fi sl_q != 0;
-    sp_cv <=> sl_q;
-    call sp_clr
-    delocal sl_q = 0
     until sl_p >= ntok;
     sp_cv <=> sl_dep;
     call sp_clr;
@@ -261,7 +254,7 @@ procedure sp_lower
   call sp_p2_check_endpoints;
   call sp_p2_callgraph;
   call sp_check_schedule;
-  if sp_nc != 0 then
+  if sp_p2_n != 0 then
    sp_a0 ^= 0;
    sp_a1 ^= sp_p2_hdr;
    call sp_put_span;
@@ -270,5 +263,5 @@ procedure sp_lower
    call sp_emit_storage;
    call sp_emit_procs;
    call hswap
-  fi sp_nc != 0
+  fi sp_p2_n != 0
  fi sp_has_any != 0

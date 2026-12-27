@@ -182,26 +182,18 @@ procedure sp_p2_is_sec
  delocal sl_ns = 0
 
 procedure sp_add_sec
- local sl_t = 0 do
-  sl_t <=> sp_a0;
-  local sl_ok = 0 do
-   sl_ok ^= sp_sec_n + 1 < SP_GLOB_MAX;
-   if sl_ok != 0 then
-    local sl_v = 0 do
-    sl_v ^= ts[sl_t];
-    sp_sec_ns[sp_sec_n] ^= sl_v;
-    sl_v ^= ts[sl_t];
-    sl_v ^= tl[sl_t];
-    sp_sec_nl[sp_sec_n] ^= sl_v;
-    sl_v ^= tl[sl_t];
-    sp_sec_n += 1
-    delocal sl_v = 0
-   fi sl_ok != 0;
-   sp_cv <=> sl_ok;
-   call sp_clr
-  delocal sl_ok = 0;
-  sl_t <=> sp_a0
- delocal sl_t = 0
+ if sp_sec_n + 1 >= SP_GLOB_MAX then
+  call sp_fail_tok
+ fi sp_sec_n + 1 >= SP_GLOB_MAX;
+ local sl_v = 0 do
+  sl_v ^= ts[sp_a0];
+  sp_sec_ns[sp_sec_n] ^= sl_v;
+  sl_v ^= ts[sp_a0];
+  sl_v ^= tl[sp_a0];
+  sp_sec_nl[sp_sec_n] ^= sl_v;
+  sl_v ^= tl[sp_a0];
+  sp_sec_n += 1
+ delocal sl_v = 0
 
 procedure sp_clear_consts
  local sl_q = 0 do

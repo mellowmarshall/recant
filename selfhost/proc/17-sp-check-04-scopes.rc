@@ -70,21 +70,26 @@ procedure sp_resolve_match_arm(sl_p, sl_e0, sl_pend_k, sl_pend_s)
             sl_p += 1;
             sl_apf ^= 1
            else
-            if sl_px == C_NAME then
-             sp_a0 ^= sl_p;
-             sp_a1 ^= sl_e0;
-             call sp_resolve_place;
-             sp_a1 ^= sl_e0;
-             sp_a0 ^= sl_p;
-             sp_cv <=> sl_p;
-             call sp_clr;
-             sl_p <=> sp_r0
-            else
-             sp_a0 ^= sl_p;
-             call sp_put_tok;
-             sp_a0 ^= sl_p;
-             sl_p += 1
-            fi sl_px == C_NAME
+            local sl_prev_c = 0 do
+             sl_prev_c ^= tc[sl_p - 1];
+             if sl_px == C_NAME && sl_prev_c != T_DOT && sl_prev_c != T_COLCOL && sl_prev_c != T_AS then
+              sp_a0 ^= sl_p;
+              sp_a1 ^= sl_e0;
+              call sp_resolve_place;
+              sp_a1 ^= sl_e0;
+              sp_a0 ^= sl_p;
+              sp_cv <=> sl_p;
+              call sp_clr;
+              sl_p <=> sp_r0
+             else
+              sp_a0 ^= sl_p;
+              call sp_put_tok;
+              sp_a0 ^= sl_p;
+              sl_p += 1
+             fi sl_px == C_NAME && sl_prev_c != T_DOT && sl_prev_c != T_COLCOL && sl_prev_c != T_AS;
+             sp_cv <=> sl_prev_c;
+             call sp_clr
+            delocal sl_prev_c = 0
            fi sl_px == T_FATARR;
            sp_cv <=> sl_px;
            call sp_clr

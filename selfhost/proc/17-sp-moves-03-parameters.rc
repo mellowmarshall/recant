@@ -279,9 +279,10 @@ procedure sp_mv_parse_params
     local sl_qw = 0 do
     sl_qw ^= sl_want != 0 && sl_col == 0 && sl_c == C_NAME;
     if sl_qw != 0 then
-    local sl_qpa = 0 do
-     sl_qpa ^= sp_npa + 1 < SP_PAR_MAX;
-     if sl_qpa != 0 then
+    if sp_npa + 1 >= SP_PAR_MAX then
+     sp_a0 ^= sl_p;
+     call sp_fail_tok
+    fi sp_npa + 1 >= SP_PAR_MAX;
     local sl_v = 0 do
     sl_v ^= ts[sl_p];
     sp_pa_ns[sp_npa] ^= sl_v;
@@ -291,11 +292,7 @@ procedure sp_mv_parse_params
     sl_v ^= tl[sl_p]
     delocal sl_v = 0;
     sp_pa_tok[sp_npa] ^= sl_ptok;
-    sp_npa += 1
-     fi sl_qpa != 0;
-     sp_cv <=> sl_qpa;
-     call sp_clr
-    delocal sl_qpa = 0;
+    sp_npa += 1;
     sl_want ^= 1
     fi sl_qw != 0;
     sp_cv <=> sl_qw;

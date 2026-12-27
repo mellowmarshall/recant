@@ -40,6 +40,7 @@ mod selfhost_contracts;
 mod selfhost_crec;
 mod selfhost_ed2028;
 mod selfhost_ed2028_neg;
+mod selfhost_ed2028_regressions;
 mod selfhost_emit;
 #[cfg(feature = "opt-in")]
 mod selfhost_enums;

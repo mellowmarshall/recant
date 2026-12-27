@@ -1,6 +1,6 @@
 procedure sp_clr
  if sp_bp + 1 >= SP_BIN_MAX then
-  assert 0
+  call refuse_final
  fi sp_bp + 1 >= SP_BIN_MAX;
  sp_bin[sp_bp] ^= sp_cv;
  sp_cv ^= sp_bin[sp_bp];
@@ -52,7 +52,7 @@ procedure sp_is_xfer_swap
            sp_a0 -= 4;
            sp_a1 ^= 4;
            sp_a0 <=> sl_s;
-           sp_st_hit ^= sl_w0 == 0x5f747261 && sl_w1 == 0x6e736665;
+           sp_st_hit ^= sl_w0 == 0x24747261 && sl_w1 == 0x6e736665;
            sp_cv <=> sl_w1;
            call sp_clr;
            sp_cv <=> sl_w0;

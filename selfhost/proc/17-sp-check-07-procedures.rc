@@ -106,6 +106,9 @@ procedure sp_resolve_proc
     sp_a0 ^= sl_fn_t;
     call sp_put_tok;
     sp_a0 ^= sl_fn_t;
+    if sl_ism != 0 && sp_cur_own != 0 then
+     sp_main_own ^= sp_cur_own
+    fi sl_ism != 0 && sp_cur_own != 0;
     sp_cur_ps ^= sl_ns;
     sp_cur_pl ^= sl_nl
     fi sp_cur_own != 0 && sl_ism == 0

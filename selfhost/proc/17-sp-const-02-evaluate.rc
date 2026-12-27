@@ -101,7 +101,7 @@ procedure sp_eval_const
     if sl_q2 != 0 then
     sp_ce_err += 1
     else
-    sp_cv_p[sp_ce_dep] ^= sl_p + 1;
+    call sp_const_resume(sl_p, sl_e, sl_t);
     sp_cv_e[sp_ce_dep] ^= sl_e;
     sp_cv_ob[sp_ce_dep] ^= sl_ob;
     sp_cv_vb[sp_ce_dep] ^= sl_vb;

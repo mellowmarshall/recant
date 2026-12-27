@@ -223,3 +223,91 @@ procedure sp_ce_cleanup
    delocal sl_t = 0
   delocal sl_go = 0
  delocal sl_q = 0
+
+procedure sp_add_const(sl_tok, sl_start, sl_end)
+ if sp_ncn + 1 >= SP_GLOB_MAX then
+  sp_a0 ^= sl_tok;
+  call sp_fail_tok
+ fi sp_ncn + 1 >= SP_GLOB_MAX;
+ local sl_v = 0 do
+  sl_v ^= ts[sl_tok];
+  sp_cn_ns[sp_ncn] ^= sl_v;
+  sl_v ^= ts[sl_tok];
+  sl_v ^= tl[sl_tok];
+  sp_cn_nl[sp_ncn] ^= sl_v;
+  sl_v ^= tl[sl_tok]
+ delocal sl_v = 0;
+ sp_cn_s[sp_ncn] ^= sl_start;
+ sp_cn_e[sp_ncn] ^= sl_end;
+ sp_ncn += 1
+
+procedure sp_add_const_fn(sl_start)
+ if sl_start + 9 < sp_r0 then
+  local sl_c = 0 do
+   local sl_bad = 0 do
+    sl_c ^= tc[sl_start + 3];
+    sl_bad += sl_c != T_LP;
+    sl_c ^= tc[sl_start + 3];
+    sl_c ^= tc[sl_start + 4];
+    sl_bad += sl_c != T_RP;
+    sl_c ^= tc[sl_start + 4];
+    sl_c ^= tc[sl_start + 5];
+    sl_bad += sl_c != T_ARROW;
+    sl_c ^= tc[sl_start + 5];
+    sl_c ^= tc[sl_start + 6];
+    sl_bad += sl_c != T_U32;
+    sl_c ^= tc[sl_start + 6];
+    sl_c ^= tc[sl_start + 7];
+    sl_bad += sl_c != T_LBR;
+    sl_c ^= tc[sl_start + 7];
+    if sl_bad == 0 then
+     local sl_name = 0 do
+      local sl_body = 0 do
+       local sl_end = 0 do
+        sl_name ^= sl_start + 2;
+        sl_body ^= sl_start + 8;
+        sl_end ^= sp_r0 - 1;
+        call sp_add_const(sl_name, sl_body, sl_end);
+        sl_end ^= sp_r0 - 1;
+        sl_body ^= sl_start + 8;
+        sl_name ^= sl_start + 2
+       delocal sl_end = 0
+      delocal sl_body = 0
+     delocal sl_name = 0
+    fi sl_bad == 0;
+    sp_cv <=> sl_bad;
+    call sp_clr
+   delocal sl_bad = 0
+  delocal sl_c = 0
+ fi sl_start + 9 < sp_r0
+
+procedure sp_const_resume(sl_p, sl_e, sl_t)
+ local sl_start = 0 do
+  local sl_op = 0 do
+   sl_start ^= sp_cn_s[sl_t - 1];
+   sl_op ^= tc[sl_start - 1];
+   if sl_op == T_LBR then
+    if sl_p + 2 >= sl_e then
+     sp_a0 ^= sl_p;
+     call sp_fail_tok
+    fi sl_p + 2 >= sl_e;
+    local sl_lp = 0 do
+     local sl_rp = 0 do
+      sl_lp ^= tc[sl_p + 1];
+      sl_rp ^= tc[sl_p + 2];
+      if sl_lp != T_LP || sl_rp != T_RP then
+       sp_a0 ^= sl_p;
+       call sp_fail_tok
+      fi sl_lp != T_LP || sl_rp != T_RP;
+      sl_rp ^= tc[sl_p + 2];
+      sl_lp ^= tc[sl_p + 1]
+     delocal sl_rp = 0
+    delocal sl_lp = 0;
+    sp_cv_p[sp_ce_dep] ^= sl_p + 3
+   else
+    sp_cv_p[sp_ce_dep] ^= sl_p + 1
+   fi sl_op == T_LBR;
+   sl_op ^= tc[sl_start - 1];
+   sl_start ^= sp_cn_s[sl_t - 1]
+  delocal sl_op = 0
+ delocal sl_start = 0

@@ -13,6 +13,7 @@ mod memzero;
 mod scratch;
 mod select;
 mod shape;
+pub mod spatial;
 mod stmt;
 mod undo;
 mod undo_emit;

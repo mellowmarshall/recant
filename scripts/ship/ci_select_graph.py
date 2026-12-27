@@ -16,7 +16,14 @@ PKG_NAME_RE = re.compile(r'^\s*name\s*=\s*"([^"]+)"')
 REQ_FEATURES_RE = re.compile(r"^\s*required-features\s*=\s*\[(.*)\]\s*$")
 WORKSPACE_DEP_RE = re.compile(r"\bworkspace\s*=\s*true\b")
 PATH_ATTR_RE = re.compile(r'#\[path\s*=\s*"([^"]+)"\s*\]')
-INCLUDE_MACRO_RE = re.compile(r'include(?:_str|_bytes)?!\(\s*"([^"]+)"')
+LEADING_ATTRS_RE = re.compile(r"^(?:#\[[^\]]*\]\s*)+")
+INCLUDE_MACRO_RE = re.compile(
+    r'include(?:_str|_bytes)?!\s*\(\s*(?:concat!\s*\(\s*)?"([^"]+)"'
+)
+CROSS_CRATE_TEST_REF_RE = re.compile(
+    r'"(?:\{\})?/?(?:\.\./)+(recant-[a-z0-9-]+/tests(?:/[^"{}\s]+)?)"'
+    r'|"(crates/recant-[a-z0-9-]+/tests(?:/[^"{}\s]+)?)"'
+)
 MOD_DECL_RE = re.compile(r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;")
 TIER2_MARKER = '#[ignore = "tier2"]'
 TIER3_PREFIX = '#[ignore = "needs Z3'
@@ -230,30 +237,27 @@ def _is_mod_root(src_path: str) -> bool:
 
 
 def build_inclusion_readers(rs_sources: dict[str, str]) -> dict[str, set[str]]:
-    """Map included file path -> set of .rs files referencing it via #[path]/include*!/mod."""
+    """Map included file/dir path -> set of .rs files referencing it via #[path]/include*!/mod/CARGO_MANIFEST_DIR."""
     readers: dict[str, set[str]] = {}
     for src_path, text in rs_sources.items():
         base_dir = posixpath.dirname(src_path)
         stem = posixpath.basename(src_path).removesuffix(".rs")
         sub_dir = base_dir if _is_mod_root(src_path) else posixpath.join(base_dir, stem)
-        pending_path: str | None = None
 
+        code_lines: list[str] = []
+        pending_path: str | None = None
         for raw in text.splitlines():
             line = raw.strip()
             if not line or line.startswith("//"):
                 continue
+            code_lines.append(line)
             pm = PATH_ATTR_RE.search(line)
             if pm:
                 pending_path = pm.group(1)
-                if "mod " not in line:
-                    continue
-            for im in INCLUDE_MACRO_RE.finditer(line):
-                rel = im.group(1)
-                if "{" not in rel and "}" not in rel:
-                    target = posixpath.normpath(posixpath.join(base_dir, rel))
-                    if not target.startswith(".."):
-                        readers.setdefault(target, set()).add(src_path)
-            mm = MOD_DECL_RE.match(line)
+            rest = LEADING_ATTRS_RE.sub("", line).strip()
+            if not rest:
+                continue
+            mm = MOD_DECL_RE.match(rest)
             if mm:
                 mod_name = mm.group(1)
                 if pending_path is not None:
@@ -275,8 +279,22 @@ def build_inclusion_readers(rs_sources: dict[str, str]) -> dict[str, set[str]]:
                             readers.setdefault(cand, set()).add(src_path)
                             break
                 continue
-            if not line.startswith("#["):
-                pending_path = None
+            pending_path = None
+
+        code_text = "\n".join(code_lines)
+        for im in INCLUDE_MACRO_RE.finditer(code_text):
+            rel = im.group(1)
+            if "{" not in rel and "}" not in rel:
+                target = posixpath.normpath(posixpath.join(base_dir, rel)).rstrip("/")
+                if target and not target.startswith(".."):
+                    readers.setdefault(target, set()).add(src_path)
+
+        for cm in CROSS_CRATE_TEST_REF_RE.finditer(code_text):
+            rel_ref = cm.group(1)
+            abs_ref = cm.group(2)
+            target = posixpath.normpath(abs_ref if abs_ref else f"crates/{rel_ref}").rstrip("/")
+            if target and not target.startswith(".."):
+                readers.setdefault(target, set()).add(src_path)
     return readers
 
 

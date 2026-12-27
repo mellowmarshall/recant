@@ -282,10 +282,17 @@ def select_paths(
             select_all(label)
 
     def select_including_readers(path: str) -> bool:
-        """Transitively select every crate/target whose .rs includes `path` via #[path]/include*!/mod."""
+        """Transitively select every crate/target whose .rs includes `path` (or an ancestor dir)."""
         src_read = False
         visited: set[str] = {path}
-        queue = list(inclusion_readers.get(path, ()))
+        queue: list[str] = list(inclusion_readers.get(path, ()))
+        cur = posixpath.dirname(path)
+        while cur:
+            queue.extend(inclusion_readers.get(cur, ()))
+            parent = posixpath.dirname(cur)
+            if parent == cur:
+                break
+            cur = parent
         while queue:
             reader = queue.pop()
             if reader in visited:

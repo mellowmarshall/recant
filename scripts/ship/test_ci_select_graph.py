@@ -82,6 +82,32 @@ class CiSelectGraphRepoTests(unittest.TestCase):
             if require_t3:
                 self.assertIn("tier3-0", sel["suites"], f"{path}: {sel}")
 
+        # Multi-line include_str!(concat!(...)) and cross-crate CARGO_MANIFEST_DIR test fixtures.
+        for path, required_pkg in (
+            ("crates/recant-lift/tests/data/clang_c99/tables_golden.tsv", "recant-cli"),
+            ("crates/recant-lift/tests/data/clang_c99/kernels_rv32im.ll", "recant-cli"),
+            ("crates/recant-mir/tests/park/call_chain_park.rc", "recant-opt"),
+            ("crates/recant-cli/tests/cost/uncall_literal_if.rc", "recant-backend"),
+        ):
+            sel = self._select([path])
+            self.assertIn(required_pkg, sel["packages"], f"{path}: {sel}")
+
+    def test_same_line_attributes_and_path_mod_do_not_drop_or_leak(self) -> None:
+        rs = {
+            "crates/a/tests/t.rs": (
+                '#[path = "../src/x.rs"] mod x;\n'
+                "mod y;\n"
+                "#[allow(dead_code)] mod z;\n"
+            ),
+            "crates/a/src/x.rs": "",
+            "crates/a/tests/y.rs": "",
+            "crates/a/tests/z.rs": "",
+        }
+        readers = ci_select_graph.build_inclusion_readers(rs)
+        self.assertIn("crates/a/tests/t.rs", readers.get("crates/a/src/x.rs", set()))
+        self.assertIn("crates/a/tests/t.rs", readers.get("crates/a/tests/y.rs", set()))
+        self.assertIn("crates/a/tests/t.rs", readers.get("crates/a/tests/z.rs", set()))
+
     def test_hub_narrowing_soundness_including_transitive_cli_callers(self) -> None:
         # Hub narrowing drops Tier 3 Z3 for recant-onnx, recant-fmt, and recant-engine.
         for path, forbidden_suite in (

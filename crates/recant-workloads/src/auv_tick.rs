@@ -86,7 +86,7 @@ pub struct TickOut {
 }
 
 /// The state of the tick: the filter, its model and the four controllers.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AuvTick {
     /// The filter.
     pub ekf: EkfQ16,
@@ -119,10 +119,23 @@ impl AuvTick {
     /// and the position setpoint `setpoint`, all Q16.16.
     pub fn tick(&mut self, z: [i32; 2], setpoint: [i32; 2]) -> TickOut {
         let predict = status(self.ekf.predict(&self.model));
-        let (update, kind) = match self.ekf.update(&self.model, &z) {
+        let (update, kind) = self.measure(z);
+        TickOut {
+            thrust: self.control(setpoint),
+            predict,
+            update,
+            kind,
+        }
+    }
+
+    pub(crate) fn measure(&mut self, z: [i32; 2]) -> (u32, u32) {
+        match self.ekf.update(&self.model, &z) {
             Ok(u) => (0, u32::from(u.range_used) + u32::from(u.bearing_used)),
             Err(e) => (status(Err(e)), 0),
-        };
+        }
+    }
+
+    pub(crate) fn control(&mut self, setpoint: [i32; 2]) -> [i16; 2] {
         let mut thrust = [0; 2];
         for (a, t) in thrust.iter_mut().enumerate() {
             let pos = q15_of(self.ekf.x[a], POS_SHIFT);
@@ -132,11 +145,6 @@ impl AuvTick {
             self.last[a] = Some(pos);
             self.last[2 + a] = Some(vel);
         }
-        TickOut {
-            thrust,
-            predict,
-            update,
-            kind,
-        }
+        thrust
     }
 }

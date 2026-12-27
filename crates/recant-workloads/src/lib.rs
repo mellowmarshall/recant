@@ -100,6 +100,8 @@ pub mod qmatrix;
 pub mod quant;
 pub mod rev_transformer;
 pub mod sha256;
+#[cfg(feature = "std")]
+pub mod spatial_apps;
 pub mod spatial_pipelines;
 pub mod spike;
 pub mod swar;

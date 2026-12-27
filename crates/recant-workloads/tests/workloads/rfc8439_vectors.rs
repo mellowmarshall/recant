@@ -383,3 +383,23 @@ fn aead_open_rejects_tampering_rfc8439() {
         }
     }
 }
+
+#[test]
+fn spatial_seal_matches_both_published_packets() {
+    use recant_workloads::spatial_apps::{Policy, Schedule, aead_island};
+
+    for v in [vector_2_8_2(), vector_a5()] {
+        for capacity in [1, 2, 4, v.plaintext.len()] {
+            for policy in [
+                Policy::RoundRobin,
+                Policy::DrainConsumer,
+                Policy::ProducerFirst,
+            ] {
+                let schedule = Schedule { capacity, policy };
+                let run = aead_island(&v.key, &v.nonce, &v.aad, &v.plaintext, schedule).unwrap();
+                assert_eq!(run.output.0, v.ciphertext);
+                assert_eq!(run.output.1, v.tag);
+            }
+        }
+    }
+}

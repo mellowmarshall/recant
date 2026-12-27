@@ -21,6 +21,7 @@ pub(crate) fn find(doc: &Analysis) -> Json {
             if matches!(
                 node.rule,
                 Procedure
+                    | RegionDefinition
                     | LawDefinition
                     | ProofDefinition
                     | ConstMatch

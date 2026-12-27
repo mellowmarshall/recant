@@ -255,6 +255,9 @@ impl Session {
             crate::multiarch_rpc::CHARGE_AUDIT => {
                 crate::multiarch_rpc::charge_audit(&self.analyses, params)
             }
+            crate::spatial_rpc::SPATIAL_TOPOLOGY => {
+                crate::spatial_rpc::spatial_topology(&self.analyses, params)
+            }
             _ => Err(Fault(-32601, "Method not found")),
         }
     }

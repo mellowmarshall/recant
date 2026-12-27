@@ -3,6 +3,7 @@ use crate::const_array_shape::{annotates, member};
 use crate::const_let_methods::{
     BYTES, UNTYPED, ascii, fits, item, merge, resized, returns, signed, stores, typed,
 };
+use crate::const_let_operators::{arithmetic, split, top_level};
 use crate::const_receiver::{opener, operand};
 use crate::let_annotation::spaced;
 use crate::symbols::{Class, Symbol};
@@ -77,55 +78,6 @@ fn words(tokens: &[Token]) -> String {
 fn predicate(tokens: &[Token], ops: &[usize]) -> bool {
     ops.iter()
         .any(|o| PREDICATES.contains(&tokens[*o].text.as_str()))
-}
-
-fn top_level(tokens: &[Token], start: usize, end: usize) -> Option<Vec<usize>> {
-    let mut found = Vec::new();
-    let mut nesting = 0usize;
-    let mut angles = 0usize;
-    let mut signed = false;
-    for index in start..end {
-        let token = &tokens[index];
-        let unary = index == start || signed || found.last() == Some(&(index - 1));
-        signed = false;
-        match token.text.as_str() {
-            "(" | "[" | "{" => nesting += 1,
-            ")" | "]" | "}" => nesting = nesting.checked_sub(1)?,
-            "<" if index > 0 && tokens[index - 1].text == "::" => angles += 1,
-            ">" if angles > 0 => angles -= 1,
-            "." | "::" => {}
-            _ if nesting > 0 || angles > 0 => {}
-            "-" | "!" | "~" if unary => signed = true,
-            _ if token.matches_terminal("as") => found.push(index),
-            text if token.kind == Kind::Terminal
-                && !text.chars().all(|c| c.is_alphanumeric() || c == '_') =>
-            {
-                found.push(index)
-            }
-            _ => {}
-        }
-    }
-    Some(found)
-}
-
-fn arithmetic(token: &Token) -> bool {
-    matches!(
-        token.text.as_str(),
-        "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>"
-    )
-}
-
-fn split(start: usize, end: usize, commas: &[usize]) -> Vec<(usize, usize)> {
-    let mut parts = Vec::new();
-    let mut from = start;
-    for comma in commas {
-        parts.push((from, *comma));
-        from = comma + 1;
-    }
-    if from < end {
-        parts.push((from, end));
-    }
-    parts
 }
 
 fn expression(doc: &Analysis, start: usize, end: usize, depth: usize) -> Shape {

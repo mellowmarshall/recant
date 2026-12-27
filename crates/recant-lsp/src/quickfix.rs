@@ -80,7 +80,9 @@ pub(crate) fn actions(doc: &Analysis, params: &Json, (start, end): (Position, Po
                 | Code::UnknownProcedure
                 | Code::UnknownTrait
                 | Code::UnknownStruct
-                | Code::UnknownField,
+                | Code::UnknownField
+                | Code::UnknownRegion
+                | Code::InvalidChannelSpec,
             ) => 3,
             Some(Code::JoinFlags) => 2,
             _ => 1,
@@ -153,6 +155,9 @@ fn fix(doc: &Analysis, report: &Report) -> Vec<(String, Span, String)> {
     }
     if code == Code::UnknownEdition {
         return editions(doc, report);
+    }
+    if let Some(fixes) = crate::spatial_quickfix::fix(doc, report, code) {
+        return fixes;
     }
     if let Some(fixes) = crate::charge_quickfix::fix(doc, report, code) {
         return fixes;
@@ -262,6 +267,12 @@ fn valid(doc: &Analysis, report: &Report, span: Span, replacement: &str) -> bool
     if after.is_empty() {
         return true;
     }
+    if let Some(code) = report.code
+        && let Some(ok) =
+            crate::spatial_quickfix::accepts_after(code, report, span, replacement.len(), &after)
+    {
+        return ok;
+    }
     if report.code == Some(Code::UnknownEdition)
         || (report.code == Some(Code::Syntax) && !recant_syntax::edition::is_modern(&root.tokens))
     {
@@ -350,7 +361,7 @@ fn leaves_parked(report: &Report, place: &str) -> bool {
     })
 }
 
-fn shift_span(target: Span, edit: Span, rep_len: usize) -> Option<Span> {
+pub(crate) fn shift_span(target: Span, edit: Span, rep_len: usize) -> Option<Span> {
     let del = edit.end - edit.start;
     if target.end <= edit.start {
         Some(target)

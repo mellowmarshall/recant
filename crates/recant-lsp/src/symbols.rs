@@ -12,6 +12,8 @@ pub(crate) enum Class {
     Procedure,
     Law,
     Proof,
+    Region,
+    Channel,
     ConstFunction,
     Impl,
     Trait,
@@ -30,6 +32,8 @@ impl Class {
     pub(crate) fn outline(self) -> u8 {
         match self {
             Self::Procedure | Self::Law | Self::Proof | Self::ConstFunction => 12,
+            Self::Region => 3,
+            Self::Channel => 24,
             Self::Impl => 5,
             Self::Trait => 11,
             Self::TypeParam => 26,
@@ -46,6 +50,8 @@ impl Class {
     pub(crate) fn completion(self) -> u8 {
         match self {
             Self::Procedure | Self::Law | Self::Proof | Self::ConstFunction => 3,
+            Self::Region => 9,
+            Self::Channel => 23,
             Self::Impl => 22,
             Self::Trait => 8,
             Self::TypeParam => 25,
@@ -63,6 +69,8 @@ impl Class {
             Self::Procedure => "procedure",
             Self::Law => "law",
             Self::Proof => "proof",
+            Self::Region => "region",
+            Self::Channel => "channel",
             Self::ConstFunction => "const fn",
             Self::Impl => "impl",
             Self::Trait => "trait",
@@ -213,6 +221,12 @@ pub(crate) fn index(source: &Source) -> Vec<Symbol> {
     }
     if let Some(tree) = tree {
         for node in &tree.kids {
+            if node.rule == Rule::RegionDefinition {
+                index.region_definition(node);
+            }
+            if node.rule == Rule::ChannelDeclaration {
+                index.channel_declaration(node);
+            }
             if node.rule == Rule::TraitDefinition {
                 index.trait_definition(node);
             }
@@ -229,6 +243,7 @@ pub(crate) fn index(source: &Source) -> Vec<Symbol> {
         crate::tuple_symbols::index(tree, &source.tokens, &mut index.symbols);
     }
     crate::symbol_recovery::procedures(&mut index, source);
+    index.recover_spatial(source);
     index.symbols
 }
 
@@ -238,7 +253,7 @@ pub(crate) struct Index<'a> {
 }
 
 impl Index<'_> {
-    fn span(&self, node: &Cst) -> Option<Span> {
+    pub(crate) fn span(&self, node: &Cst) -> Option<Span> {
         if node.start >= node.end {
             return None;
         }
@@ -250,7 +265,7 @@ impl Index<'_> {
         )
     }
 
-    fn token(&self, node: &Cst) -> Option<&Token> {
+    pub(crate) fn token(&self, node: &Cst) -> Option<&Token> {
         self.tokens.get(node.start)
     }
 
@@ -298,7 +313,7 @@ impl Index<'_> {
         }
     }
 
-    fn declaration(&mut self, node: &Cst, scope: Option<Span>, owner: Option<&str>) {
+    pub(crate) fn declaration(&mut self, node: &Cst, scope: Option<Span>, owner: Option<&str>) {
         if node.rule == Rule::TraitDefinition {
             self.trait_definition(node);
             return;

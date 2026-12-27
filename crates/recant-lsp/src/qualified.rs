@@ -80,6 +80,16 @@ impl Analysis {
                 if let Some(target) = self.module(file, first) {
                     return self.exported_in(target, second, &[]);
                 }
+                if recant_syntax::edition::is_spatial(&self.graph.files[file].tokens)
+                    && let Some(region) = self.named(file, offset, first, Some(Class::Region))
+                {
+                    return crate::spatial_symbols::region_member(
+                        self,
+                        file,
+                        region.symbol,
+                        second,
+                    );
+                }
                 let (ty, _) = self
                     .resolve_record(file, offset, first, false)
                     .or_else(|| {

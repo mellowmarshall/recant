@@ -67,7 +67,7 @@ fn write_targets(node: &Cst, writes: &mut BTreeSet<usize>) {
         Swap | IndexedSwap | ArrayExchange => 2,
         Update | ArrayUpdate | ArrayXor | MemoryExchange | MemoryXor | ConstAssignment
         | RetagStatement | InExchStatement | InEndStatement | BurnStatement | ParkStatement
-        | WakeStatement => 1,
+        | WakeStatement | ChannelStatement => 1,
         Argument if node.kids.iter().any(|k| k.rule == MutableQualifier) => 1,
         _ => 0,
     };

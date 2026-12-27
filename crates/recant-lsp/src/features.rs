@@ -56,7 +56,10 @@ pub(crate) fn hover(doc: &Analysis, offset: usize) -> Json {
         notes.push(note);
     } else if let Some(mut hit) = resolved {
         hit.secret = doc.tainted(&hit);
-        notes.push(describe(doc, &hit));
+        notes.push(
+            crate::spatial_hover::hover_symbol(doc, &hit).unwrap_or_else(|| describe(doc, &hit)),
+        );
+        notes.extend(crate::spatial_hover::hover_owner_note(doc, &hit));
         if let Some(comment) =
             crate::doc_comments::for_symbol(&doc.graph.files[hit.file], hit.symbol)
         {
@@ -83,6 +86,8 @@ pub(crate) fn hover(doc: &Analysis, offset: usize) -> Json {
                 notes.push(summary);
             }
         }
+    } else if let Some(note) = crate::spatial_hover::hover_token(doc, index) {
+        notes.push(note);
     } else if (token.kind == Kind::Terminal
         || token.matches_terminal("as")
         || crate::keyword_docs::retag(&root.tokens, index)
@@ -221,9 +226,9 @@ pub(crate) fn outline(doc: &Analysis) -> Json {
     let mut by_owner: HashMap<&str, Vec<usize>> = HashMap::new();
     for (idx, child) in symbols.iter().enumerate() {
         if let Some(scope) = child.scope
-            && matches!(
+            && !matches!(
                 child.class,
-                Class::Const | Class::Procedure | Class::ConstFunction
+                Class::Field | Class::Variant | Class::TypeParam
             )
         {
             by_scope.entry(scope).or_default().push(idx);
@@ -246,16 +251,16 @@ pub(crate) fn outline(doc: &Analysis) -> Json {
                     ("range", range(doc, 0, symbol.span)),
                     ("selectionRange", range(doc, 0, symbol.selection)),
                 ];
-                if matches!(symbol.class, Class::Law | Class::Proof) {
+                if let Some(detail) = crate::spatial_symbols::outline_detail(doc, symbol) {
+                    fields.push(("detail", string(detail)));
+                } else if matches!(symbol.class, Class::Law | Class::Proof) {
                     fields.push(("detail", string(signature(doc, 0, symbol))));
                 }
                 let mut members = Vec::new();
                 if let Some(scoped) = by_scope.get(&symbol.span) {
                     for &idx in scoped {
                         let child = &symbols[idx];
-                        if child.class == Class::Const
-                            || matches!(symbol.class, Class::Impl | Class::Trait)
-                        {
+                        if crate::spatial_symbols::outline_scoped(symbol.class, child.class) {
                             members.push((child.selection.start, idx, child));
                         }
                     }
@@ -312,7 +317,9 @@ pub(crate) fn completion(doc: &Analysis, offset: usize) -> Json {
         .len();
     let prefix = &root.text[start..offset];
     let at = root.tokens.partition_point(|token| token.span.end <= start);
-    if let Some(items) = crate::ed2027_completions::complete(doc, at, offset, prefix) {
+    if let Some(items) = crate::ed2027_completions::complete(doc, at, offset, prefix)
+        .or_else(|| crate::spatial_completions::complete(doc, at, offset, prefix))
+    {
         return items;
     }
     let previous = at.checked_sub(1);
@@ -335,6 +342,9 @@ pub(crate) fn completion(doc: &Analysis, offset: usize) -> Json {
         Some("::") => {
             if let Some(base) = previous.and_then(|i| i.checked_sub(1)) {
                 for hit in doc.module_members(0, base) {
+                    push_symbol(hit);
+                }
+                for hit in crate::spatial_symbols::region_members(doc, 0, base) {
                     push_symbol(hit);
                 }
             }

@@ -55,6 +55,9 @@ fn classify(doc: &Analysis, index: usize) -> Option<(usize, usize)> {
     if token.text == "simd" && modern {
         return Some((1, 0));
     }
+    if let Some(spatial) = crate::spatial_symbols::semantic_token(doc, index) {
+        return Some(spatial);
+    }
     if crate::tuple_symbols::positional(&source.tokens, index) {
         return Some((
             8,
@@ -83,7 +86,10 @@ fn classify(doc: &Analysis, index: usize) -> Option<(usize, usize)> {
                     Class::Struct => (2, false),
                     Class::Enum => (3, false),
                     Class::Variant => (4, false),
-                    Class::Trait | Class::TypeParam | Class::TypeAlias => (1, false),
+                    Class::Trait | Class::TypeParam | Class::TypeAlias | Class::Region => {
+                        (1, false)
+                    }
+                    Class::Channel => (7, true),
                     Class::Procedure | Class::Law | Class::Proof => {
                         (if hit.symbol.owner.is_some() { 6 } else { 5 }, false)
                     }

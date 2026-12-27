@@ -1,4 +1,4 @@
-#![doc = "Generator binary `recant-agent-docs SKILL.md llms.txt [--check]` for root agent onboarding docs."]
+#![doc = "Generator binary `recant-agent-docs [SKILL.md llms.txt] [--check]` for root agent onboarding docs."]
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -6,10 +6,18 @@ use std::process::ExitCode;
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let check = args.iter().any(|a| a == "--check");
-    let files: Vec<&String> = args.iter().filter(|a| *a != "--check").collect();
-    let [skill_out, llms_out] = files[..] else {
-        eprintln!("usage: recant-agent-docs SKILL.md llms.txt [--check]");
-        return ExitCode::from(2);
+    let files: Vec<_> = args
+        .iter()
+        .map(String::as_str)
+        .filter(|a| *a != "--check")
+        .collect();
+    let (skill_out, llms_out) = match files.as_slice() {
+        [] => ("SKILL.md", "llms.txt"),
+        [skill, llms] => (*skill, *llms),
+        _ => {
+            eprintln!("usage: recant-agent-docs [SKILL.md llms.txt] [--check]");
+            return ExitCode::from(2);
+        }
     };
     let root = Path::new(".");
     let skill = match recant_cli::agent_docs::render_skill_md(root) {

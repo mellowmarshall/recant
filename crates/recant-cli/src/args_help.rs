@@ -11,6 +11,7 @@ use crate::completions::USAGE as COMPLETIONS_USAGE;
 use crate::doc::USAGE as DOC_USAGE;
 use crate::man::USAGE as MAN_USAGE;
 use crate::repl::args::USAGE as REPL_USAGE;
+use crate::spatial::args::USAGE as SPATIAL_USAGE;
 use recant_ast::runs::{DEFAULT_BUDGET, DEFAULT_FUEL};
 use recant_emu::step::DEFAULT_STEPS;
 use recant_energy::DEFAULT_PATH;
@@ -70,7 +71,7 @@ pub fn usage() -> String {
                      [--set PATH=VALUE ... | --replay W,W,... | --replay '{{ PATH = VALUE, ... }}']
                      [--corpus DIR] [--no-shrink] [--max-attempts N] [--named] [--json] [--zero-burn]
                      [--stdin-filepath PATH] (input: FILE.rc|-)
-{BENCH_USAGE}{REPL_USAGE}{COMPLETIONS_USAGE}{MAN_USAGE}  recant --help
+{BENCH_USAGE}{SPATIAL_USAGE}{REPL_USAGE}{COMPLETIONS_USAGE}{MAN_USAGE}  recant --help
 
   After `--` every argument is a path; `fmt` reads stdin for `-`.
   debug      reversible trace session; default max-events is 100000. Type help for commands.

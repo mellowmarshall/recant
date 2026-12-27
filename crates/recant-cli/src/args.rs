@@ -76,6 +76,8 @@ pub enum Cmd {
     Fuzz(crate::fuzz::Args),
     #[doc = "Verified, timed executions with an optional optimizer comparison."]
     Bench(crate::bench::args::Args),
+    #[doc = "Check, lower, execute, emit or benchmark a spatial program."]
+    Spatial(crate::spatial::args::Args),
     #[doc = "An interactive or scripted reversible scratchpad."]
     Repl(crate::repl::args::Args),
     #[doc = "Check the installed Recant toolchain."]
@@ -189,6 +191,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
     };
     let cmd = cmd.as_str();
     match cmd {
+        "spatial" => return crate::spatial::args::parse(rest).map(|c| c.map(Cmd::Spatial)),
         "debug" => return crate::debug::args::parse(rest).map(|c| Some(Cmd::Debug(c))),
         "repl" => return crate::repl::args::parse(rest).map(|c| Some(Cmd::Repl(c))),
         "fmt" => return crate::fmt_cmd::parse(rest),

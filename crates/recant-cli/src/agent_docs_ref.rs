@@ -1,4 +1,4 @@
-#![doc = "Compact Edition 2027 syntax, reversibility, and debug-RPC reference sections for agent onboarding."]
+#![doc = "Compact Edition 2027 and 2028 syntax, reversibility, and debug-RPC reference sections for agent onboarding."]
 
 use crate::args_flags::COMMANDS;
 use crate::lint::Rule;
@@ -125,6 +125,28 @@ pub(crate) const CAPABILITIES: &str = "\
 
 ";
 
+pub(crate) const EDITION_2028_SPATIAL: &str = r#"## Edition 2028 spatial programs
+
+Start a spatial module with `edition "2028"`. See `spec/lang/ed2028/pipeline_2stage.rc`.
+
+- Use `region <Name> [at <arch>] { ... }` for local state and procedures. The default is `pisa`. Other targets are `2lal`, `s2lal`, `rtwo`, `optical`, and `native`.
+- Declare `channel <name>: Stream<T, N> from <Src> to <Dst> [via <link>]`. Use a positive capacity and one producer and consumer. Links are `wire` (default), `hybrid_bond`, `serdes`, and `wdm`.
+- `send samples, x` moves a public word and clears `x`. `recv samples, y` moves the oldest word into a zero destination. Schedule calls such as `cant Producer::emit()` in `fn main()`. Keep each FIFO within capacity and drain it.
+- `commit output` exports the oldest word. Declare `needs(Horizon)` on the committing procedure and its callers. Execution cannot reverse across a commit.
+- Law L13 diagnostics `R-SPT-001`..`R-SPT-008` cover edition, region names, channel specifications, endpoint aliasing, cross-region access, transfer ownership, schedule balance, and commit permission, in that order.
+
+### Spatial CLI
+
+Each action accepts `--json`. Use `-` for standard input. MIR, execution and C11 output require finite traces and single-word transfers.
+
+1. `recant spatial check FILE.rc` checks Law L13 and lists regions, links, streams and commit gates.
+2. `recant spatial mir FILE.rc [--store WORDS]` checks four schedules and verifies restoration when reversible.
+3. `recant spatial run FILE.rc [--store WORDS] [--reverse | --roundtrip] [--fabric LINK]` runs the timed GALS model. Use all flat words in register then memory order, separated by commas. The default is all zeros. MIR and run accept at most 16,777,216 words. Reverse takes the end store. A link override applies to every channel. Timing and energy are `[I] UNCALIBRATED`.
+4. `recant spatial cgen FILE.rc [--out FILE.c]` emits concurrent C11 actors with lock-free SPSC rings. Compile with `cc -std=c11 -pthread FILE.c`.
+5. `recant spatial bench [--pipeline NAME] [--markdown]` verifies five golden pipelines. The filter selects one result. The separate thermal summary uses 64 Sobol samples per reference topology (`[I] UNCALIBRATED`). Choose Markdown or JSON.
+
+"#;
+
 pub(crate) fn write_target_arch(out: &mut String) {
     out.push_str("
 ## Target architectures
@@ -154,7 +176,7 @@ pub(crate) fn write_target_arch(out: &mut String) {
 pub(crate) const EDITION_2027_SYNTAX: &str = "\
 ## Edition 2027 Syntax & Reversibility Idioms
 
-Start every new kernel with `edition \"2027\"`. Modules without an edition header default to legacy edition `\"2026\"` (`procedure`/`call`/`uncall`).
+Start a non-spatial kernel with `edition \"2027\"`. Modules without an edition header default to legacy edition `\"2026\"` (`procedure`/`call`/`uncall`).
 
 - **Types**: `bool`, `i8`, `u8`, `i16`, `u16`, `i32`, `u32`, `i64`, `u64`, fixed-point `q16` and `q32`, `simd<u32, 4>`, fixed arrays `[T; N]`, matrices `[[T; M]; N]`, tuples `(A, B)`, `struct`, `enum`, `type` aliases, and `const` / `const fn` / `const assert`.
 - **Reversible updates only** (no destructive `=` on runtime state):

@@ -52,6 +52,32 @@ Run `cargo run --locked -p recant-backend --example spatial_pisa -- OUTPUT_DIR`
 to write the JSON and Markdown differential reports. Link estimates come
 from the MIR cost model and are **`[I] UNCALIBRATED`**.
 
+### Optimized spatial images
+
+`spatial_opt::lower_spatial_to_pisa` uses the same MIR policy and logical
+credits. Both lowerings resolve ring positions at compile time. A one-slot
+ring always uses its only address. Larger power-of-two rings wrap with a
+mask. The optimized image sizes each FIFO to its peak scheduled occupancy.
+Two initially empty one-word rings can share an address if the last use of
+one precedes the first use of the other. Resident queues and commitment
+receipts always have private storage. Call `for_input` before loading an
+image by hand, since different initial lengths can change the memory map.
+
+The optimized image holds frequently reused slot addresses in r4 through
+r15. It can use r16 through r31 for consecutive local operations, keeping
+the shorter of register and direct expansions. Register-only peepholes
+stop at memory accesses, guards, pop observations and commit boundaries.
+All temporary registers return to zero at HALT.
+
+`spatial_opt::verify` compares both binaries against MIR and checks machine
+restoration or commit refusal. Run
+`cargo run --locked -p recant-backend --example spatial_pisa_opt -- OUTPUT_DIR`
+to generate `spatial_pisa_opt.json` and `spatial_pisa_opt.md`. The
+**[I] UNCALIBRATED** energy comparison counts active rail pulses for one
+32-bit stage per successful forward or reverse step. It assumes one pulse
+per bit for 2LAL and two for S2LAL and excludes clock, leakage, RAM and
+link energy.
+
 ## Register allocation
 
 The `regs` module documentation gives the layout, the one place that says

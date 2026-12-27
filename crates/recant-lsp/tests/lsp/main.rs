@@ -64,6 +64,7 @@ mod ed2027_editor;
 mod ed2027_quickfix;
 mod ed2028_spatial_actions_rpc;
 mod ed2028_spatial_lsp;
+mod ed2028_spatial_nav;
 mod ed2028_spatial_topology;
 mod edition_hygiene_lsp;
 mod enum_in_enum_aliases;

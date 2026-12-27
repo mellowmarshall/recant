@@ -147,7 +147,7 @@ impl Analysis {
         let index = AnalysisIndex::new(&graph, &indexes);
         let (stage, diagnostics, energy) = diagnose(&graph);
         let consts = crate::const_values::Cache::new(graph.files.len());
-        Self {
+        let mut doc = Self {
             graph,
             spatial,
             indexes,
@@ -158,7 +158,9 @@ impl Analysis {
             energy,
             consts,
             nesting: Cell::new(0),
-        }
+        };
+        doc.resolve_capacities();
+        doc
     }
 
     pub(crate) fn reachable(&self, file: usize) -> &[usize] {

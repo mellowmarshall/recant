@@ -173,7 +173,7 @@ impl Session {
                 .flatten()
                 .map_or_else(empty, |doc| crate::code_lens::find(doc, &self.analyses))),
             "textDocument/prepareRename" => Ok(self
-                .positioned(params)?
+                .rename_position(params)?
                 .map_or(Json::Null, |(doc, offset)| rename::prepare(doc, offset))),
             "textDocument/rename" => {
                 let name = params
@@ -181,7 +181,7 @@ impl Session {
                     .and_then(Json::str)
                     .filter(|name| rename::identifier(name))
                     .ok_or(INVALID_PARAMS)?;
-                self.positioned(params)?.map_or_else(
+                self.rename_position(params)?.map_or_else(
                     || Ok(rename::empty()),
                     |(doc, offset)| {
                         rename::edits(doc, offset, name, &self.analyses).ok_or(INVALID_PARAMS)
@@ -279,6 +279,19 @@ impl Session {
             .offset(&doc.graph.files[0].text, position)
             .ok_or(INVALID_PARAMS)?;
         Ok(feature(doc, offset))
+    }
+
+    fn rename_position(&self, params: &Json) -> Result<Option<(&Analysis, usize)>, Fault> {
+        if self
+            .document(params)?
+            .is_some_and(|doc| doc.spatial.spatial)
+        {
+            return self
+                .strict_positioned(params)
+                .map(Some)
+                .ok_or(INVALID_PARAMS);
+        }
+        self.positioned(params)
     }
 
     fn strict_positioned(&self, params: &Json) -> Option<(&Analysis, usize)> {

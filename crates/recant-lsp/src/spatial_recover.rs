@@ -306,25 +306,37 @@ fn recover_channel(source: &Source, start: usize) -> Option<(ChannelInfo, usize)
     ))
 }
 
+fn operation(tokens: &[Token], i: usize) -> Option<ChannelOpKind> {
+    let tok = tokens.get(i)?;
+    let inverse = || {
+        tokens
+            .get(i + 1)
+            .is_some_and(|t| t.kind == Kind::Identifier)
+            && tokens
+                .get(i + 2)
+                .is_none_or(|t| matches!(t.text.as_str(), "," | ";" | "}"))
+    };
+    match (tok.kind, tok.text.as_str()) {
+        (Kind::Terminal, "send") => Some(ChannelOpKind::Send),
+        (Kind::Terminal, "recv") => Some(ChannelOpKind::Recv),
+        (Kind::Terminal, "commit") => Some(ChannelOpKind::Commit),
+        (Kind::Identifier, "unsend") if inverse() => Some(ChannelOpKind::Unsend),
+        (Kind::Identifier, "unrecv") if inverse() => Some(ChannelOpKind::Unrecv),
+        _ => None,
+    }
+}
+
 pub(crate) fn collect_ops(source: &Source, model: &mut SpatialModel) {
     let tokens = &source.tokens;
     let proc_spans = collect_proc_spans(source, model);
     for (i, tok) in tokens.iter().enumerate() {
-        if tok.kind != Kind::Terminal {
+        let Some(kind) = operation(tokens, i) else {
             continue;
-        }
-        let kind = match tok.text.as_str() {
-            "send" => ChannelOpKind::Send,
-            "recv" => ChannelOpKind::Recv,
-            "commit" => ChannelOpKind::Commit,
-            _ => continue,
         };
-        let chan_tok = tokens
-            .get(i + 1)
-            .filter(|t| t.kind == Kind::Identifier && !line_break(source, tok, t));
+        let chan_tok = tokens.get(i + 1).filter(|t| t.kind == Kind::Identifier);
         let mut end_span = chan_tok.map_or(tok.span, |t| t.span);
         let mut place = None;
-        if matches!(kind, ChannelOpKind::Send | ChannelOpKind::Recv)
+        if kind != ChannelOpKind::Commit
             && chan_tok.is_some()
             && tokens.get(i + 2).is_some_and(|t| t.text == ",")
             && let Some(place_start) = tokens.get(i + 3)
@@ -337,7 +349,7 @@ pub(crate) fn collect_ops(source: &Source, model: &mut SpatialModel) {
                 if brackets == 0
                     && (t.text == ";"
                         || t.text == "}"
-                        || matches!(t.text.as_str(), "send" | "recv" | "commit")
+                        || operation(tokens, cursor).is_some()
                         || (cursor > i + 3 && line_break(source, &tokens[cursor - 1], t)))
                 {
                     break;

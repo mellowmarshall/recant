@@ -211,13 +211,7 @@ fn describe_channel(doc: &Analysis, ch: &ChannelInfo) -> String {
     let sig = text.get(ch.span.start..ch.span.end).unwrap_or(&ch.name);
     let elem = ch.elem_type.as_deref().unwrap_or("?");
     let cap_expr = ch.capacity_expr.as_deref().unwrap_or("?");
-    let cap_resolved = ch.capacity.or_else(|| {
-        ch.capacity_expr
-            .as_deref()
-            .and_then(|expr| doc.const_value(0, expr))
-            .and_then(|val| val.parse::<u32>().ok())
-    });
-    let cap_line = match cap_resolved {
+    let cap_line = match ch.capacity {
         Some(n) if cap_expr != n.to_string() => format!("`{cap_expr}` (= `{n}` elements)"),
         Some(n) => format!("`{n}` elements"),
         None => format!("`{cap_expr}`"),
@@ -266,6 +260,8 @@ fn describe_op(doc: &Analysis, op: &ChannelOpInfo) -> String {
                 let place = op.place.as_deref().unwrap_or("place");
                 format!("Consumer endpoint (`to {to}`): moves channel head into zeroed `{place}`.")
             }
+            ChannelOpKind::Unsend => format!("Producer endpoint (`from {from}`): inverse send."),
+            ChannelOpKind::Unrecv => format!("Consumer endpoint (`to {to}`): inverse receive."),
             ChannelOpKind::Commit => {
                 format!(
                     "Consumer horizon endpoint (`to {to}`): consumes channel head at output horizon."
@@ -280,6 +276,9 @@ fn describe_op(doc: &Analysis, op: &ChannelOpInfo) -> String {
         }
         ChannelOpKind::Recv => {
             "Law L13 linearity: single-consumer ownership; destination place must be zeroed and non-secret before receive."
+        }
+        ChannelOpKind::Unsend | ChannelOpKind::Unrecv => {
+            "Use `recant` on the procedure to reverse a transfer."
         }
         ChannelOpKind::Commit => {
             "Law L13 horizon: consumes the channel head at an explicit output horizon; enclosing procedure requires `needs(Horizon)`."

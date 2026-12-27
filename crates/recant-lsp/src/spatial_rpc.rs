@@ -20,7 +20,6 @@ pub(crate) fn spatial_topology(
     let source = &doc.graph.files[0];
     let lines = &doc.lines[0];
     let edition = document_edition(&source.tokens);
-    let evaluated_caps = hydrate_capacities(doc);
 
     let regions: Vec<Json> = doc
         .spatial
@@ -33,18 +32,7 @@ pub(crate) fn spatial_topology(
         .spatial
         .channels
         .iter()
-        .map(|ch| {
-            let cap = ch
-                .capacity
-                .or_else(|| evaluated_caps.get(&ch.name).copied())
-                .or_else(|| {
-                    ch.capacity_expr
-                        .as_deref()
-                        .and_then(|expr| doc.const_value(0, expr))
-                        .and_then(|val| val.parse::<u32>().ok())
-                });
-            encode_channel(ch, cap, &source.text, lines)
-        })
+        .map(|ch| encode_channel(ch, &source.text, lines))
         .collect();
 
     let endpoints: Vec<Json> = doc
@@ -52,15 +40,6 @@ pub(crate) fn spatial_topology(
         .channels
         .iter()
         .map(|ch| {
-            let cap = ch
-                .capacity
-                .or_else(|| evaluated_caps.get(&ch.name).copied())
-                .or_else(|| {
-                    ch.capacity_expr
-                        .as_deref()
-                        .and_then(|expr| doc.const_value(0, expr))
-                        .and_then(|val| val.parse::<u32>().ok())
-                });
             let sites: Vec<Json> = doc
                 .spatial
                 .ops
@@ -82,7 +61,7 @@ pub(crate) fn spatial_topology(
                 ("to", opt_str(ch.to.as_deref())),
                 ("link", string(ch.effective_link())),
                 ("elem_type", opt_str(ch.elem_type.as_deref())),
-                ("capacity", opt_u32(cap)),
+                ("capacity", opt_u32(ch.capacity)),
                 ("sites", Json::Array(sites)),
             ])
         })
@@ -129,24 +108,6 @@ pub(crate) fn spatial_topology(
     ]))
 }
 
-fn hydrate_capacities(doc: &Analysis) -> BTreeMap<String, u32> {
-    let needs_eval = doc.spatial.spatial
-        && doc.diagnostics.is_empty()
-        && doc.spatial.channels.iter().any(|ch| ch.capacity.is_none());
-    if !needs_eval {
-        return BTreeMap::new();
-    }
-    let text = &doc.graph.files[0].text;
-    let Ok(graph) = recant_syntax::spatial::parse(text) else {
-        return BTreeMap::new();
-    };
-    graph
-        .channels
-        .into_iter()
-        .map(|ch| (ch.name, ch.capacity))
-        .collect()
-}
-
 fn encode_region(region: &RegionInfo, text: &str, lines: &crate::utf16::Lines) -> Json {
     let state: Vec<Json> = region
         .state
@@ -177,16 +138,11 @@ fn encode_region(region: &RegionInfo, text: &str, lines: &crate::utf16::Lines) -
     ])
 }
 
-fn encode_channel(
-    ch: &ChannelInfo,
-    capacity: Option<u32>,
-    text: &str,
-    lines: &crate::utf16::Lines,
-) -> Json {
+fn encode_channel(ch: &ChannelInfo, text: &str, lines: &crate::utf16::Lines) -> Json {
     object([
         ("name", string(&ch.name)),
         ("elem_type", opt_str(ch.elem_type.as_deref())),
-        ("capacity", opt_u32(capacity)),
+        ("capacity", opt_u32(ch.capacity)),
         ("capacity_expr", opt_str(ch.capacity_expr.as_deref())),
         ("from", opt_str(ch.from.as_deref())),
         ("to", opt_str(ch.to.as_deref())),

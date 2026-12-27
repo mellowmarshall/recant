@@ -286,6 +286,7 @@ pub mod solver;
 pub mod spatial_l13_cert;
 mod spatial_l13_fifo;
 mod spatial_l13_region;
+pub mod spatial_prog;
 pub mod spec_cert;
 #[doc = "Concrete model states for a refuted specification certificate."]
 pub mod spec_explain;

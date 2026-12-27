@@ -172,12 +172,12 @@ pub fn lift_pipeline(spec: &Pipeline<'_>) -> Result<LiftedPipeline, Error> {
     })
 }
 
-fn move_word(ops: &mut Vec<ChannelOp>, src: usize, dst: usize) {
+pub(crate) fn move_word(ops: &mut Vec<ChannelOp>, src: usize, dst: usize) {
     ops.push(ChannelOp::XorReg { dst, src });
     ops.push(ChannelOp::XorReg { dst: src, src: dst });
 }
 
-fn relocate(op: ChannelOp, base: usize) -> ChannelOp {
+pub(crate) fn relocate(op: ChannelOp, base: usize) -> ChannelOp {
     use ChannelOp::*;
     match op {
         XorReg { dst, src } => XorReg {

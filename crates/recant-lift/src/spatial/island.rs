@@ -5,7 +5,7 @@ use recant_mir::spatial::ChannelOp::{self, AddImm, RotlImm, XorReg};
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-pub(super) struct Circuit {
+pub(crate) struct Circuit {
     pub ops: Vec<ChannelOp>,
     pub words: usize,
     slots: BTreeMap<Value, usize>,

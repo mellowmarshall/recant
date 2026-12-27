@@ -1,5 +1,5 @@
 use super::LiftedPipeline;
-use recant_mir::spatial::{ChannelOp::*, RegionProgram, SpatialTopology};
+use recant_mir::spatial::{ChannelOp::*, RegionId, RegionProgram, SpatialProgram, SpatialTopology};
 use recant_mir::target::TargetArch;
 use std::collections::BTreeSet;
 use std::fmt::Write;
@@ -18,39 +18,46 @@ impl LiftedPipeline {
     /// for a burst spanning several firings. Local work between transfers
     /// can run together since only FIFO moves order different regions.
     pub fn source(&self) -> String {
-        let topology = &self.program.topology;
-        let mut out = String::from("edition \"2028\";\n");
-        let calls: Vec<_> = self
-            .program
-            .regions
-            .iter()
-            .map(|region| emit_region(&mut out, topology, region))
-            .collect();
-        out.push('\n');
-        for ch in &topology.channels {
-            let _ = writeln!(
-                out,
-                "channel {}: Stream<u{}, {}> from {} to {} via {};",
-                ch.name,
-                ch.word_bits,
-                ch.capacity,
-                topology.regions[ch.src.0 as usize].name,
-                topology.regions[ch.dst.0 as usize].name,
-                ch.link.name()
-            );
-        }
-        out.push_str("\nfn main() {\n");
-        let mut pcs = vec![0; calls.len()];
-        for id in &self.schedule {
-            let i = id.0 as usize;
-            if let Some(call) = &calls[i][pcs[i]] {
-                let _ = writeln!(out, "  cant {}::{call}();", topology.regions[i].name);
-            }
-            pcs[i] += 1;
-        }
-        out.push_str("}\n");
-        out
+        emit(&self.program, &self.schedule)
     }
+}
+
+pub(crate) fn emit(program: &SpatialProgram, schedule: &[RegionId]) -> String {
+    let topology = &program.topology;
+    let mut out = String::from("edition \"2028\";\n");
+    let calls: Vec<_> = program
+        .regions
+        .iter()
+        .map(|region| emit_region(&mut out, topology, region))
+        .collect();
+    out.push('\n');
+    for ch in &topology.channels {
+        let _ = writeln!(
+            out,
+            "channel {}: Stream<u{}, {}> from {} to {} via {};",
+            ch.name,
+            ch.word_bits,
+            ch.capacity,
+            topology.regions[ch.src.0 as usize].name,
+            topology.regions[ch.dst.0 as usize].name,
+            ch.link.name()
+        );
+    }
+    if program.regions.iter().any(|r| r.allows_horizon) {
+        out.push_str("\nfn main() needs(Horizon) {\n");
+    } else {
+        out.push_str("\nfn main() {\n");
+    }
+    let mut pcs = vec![0; calls.len()];
+    for id in schedule {
+        let i = id.0 as usize;
+        if let Some(call) = &calls[i][pcs[i]] {
+            let _ = writeln!(out, "  cant {}::{call}();", topology.regions[i].name);
+        }
+        pcs[i] += 1;
+    }
+    out.push_str("}\n");
+    out
 }
 
 fn emit_region(
@@ -74,6 +81,19 @@ fn emit_region(
     let mut pc = 0;
     while pc < body.ops.len() {
         let op = body.ops[pc];
+        if let Commit { channel } = op {
+            let name = format!("flush{}", channel.0);
+            if declared.insert(channel) {
+                let stream = &topology.channels[channel.0 as usize].name;
+                let _ = writeln!(
+                    out,
+                    "\n  fn {name}() needs(Horizon) {{\n    commit {stream};\n  }}"
+                );
+            }
+            calls[pc] = Some(name);
+            pc += 1;
+            continue;
+        }
         if let Send { channel, reg } | Recv { channel, reg } = op {
             let name = format!("transfer{}", channel.0);
             if declared.insert(channel) {
@@ -109,7 +129,7 @@ fn emit_region(
                     }
                     out.push_str(";\n");
                 }
-                Send { .. } | Recv { .. } => break,
+                Send { .. } | Recv { .. } | Commit { .. } => break,
                 _ => unreachable!("forward scalar lift"),
             }
             pc += 1;

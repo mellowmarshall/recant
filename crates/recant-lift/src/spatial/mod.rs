@@ -1,11 +1,11 @@
 //! Finite Edition 2028 pipelines of scalar LLVM functions.
 
-mod island;
-mod lower;
+pub(crate) mod island;
+pub(crate) mod lower;
 mod report;
-mod source;
+pub(crate) mod source;
 mod spec;
-mod validate;
+pub(crate) mod validate;
 mod verify;
 
 pub use lower::{Island, LiftedPipeline, lift_pipeline};

@@ -84,7 +84,7 @@ impl SpatialCluster<'_> {
     }
 }
 
-struct Scheduler<'a> {
+pub(crate) struct Scheduler<'a> {
     spec: &'a SpatialClusterSpec,
     policy: SchedulePolicy,
     backward: bool,
@@ -93,7 +93,11 @@ struct Scheduler<'a> {
 }
 
 impl<'a> Scheduler<'a> {
-    fn new(spec: &'a SpatialClusterSpec, policy: SchedulePolicy, backward: bool) -> Self {
+    pub(crate) fn new(
+        spec: &'a SpatialClusterSpec,
+        policy: SchedulePolicy,
+        backward: bool,
+    ) -> Self {
         Self {
             spec,
             policy,
@@ -120,8 +124,21 @@ impl<'a> Scheduler<'a> {
         }
     }
 
-    fn next(
-        &mut self,
+    pub(crate) fn pending(&self, i: usize) -> Option<IslandAction> {
+        let actions = &self.spec.islands[i].actions;
+        let count = self.issued[i];
+        (count < actions.len()).then(|| {
+            actions[if self.backward {
+                actions.len() - 1 - count
+            } else {
+                count
+            }]
+        })
+    }
+
+    /// Select without consuming the action. A debugger may pause inside it.
+    pub(crate) fn select(
+        &self,
         state: &ClusterState,
     ) -> Result<Option<(usize, IslandAction)>, ClusterError> {
         let n = self.issued.len();
@@ -135,17 +152,10 @@ impl<'a> Scheduler<'a> {
             } else {
                 k
             };
-            let actions = &self.spec.islands[i].actions;
-            let count = self.issued[i];
-            if count == actions.len() {
+            let Some(op) = self.pending(i) else {
                 continue;
-            }
+            };
             pending = true;
-            let op = actions[if self.backward {
-                actions.len() - 1 - count
-            } else {
-                count
-            }];
             if let Some(id) = op.channel()
                 && !state.channels[&id].ready(op, self.backward)
             {
@@ -153,7 +163,7 @@ impl<'a> Scheduler<'a> {
             }
             let rank = self.priority(op);
             if priority.is_none_or(|p| rank > p) {
-                best = Some((i, op, k));
+                best = Some((i, op));
                 priority = Some(rank);
                 if matches!(
                     self.policy,
@@ -163,14 +173,63 @@ impl<'a> Scheduler<'a> {
                 }
             }
         }
-        if let Some((i, op, k)) = best {
-            self.issued[i] += 1;
-            self.cursor = (k + 1) % n;
-            Ok(Some((i, op)))
-        } else if pending {
+        if pending && best.is_none() {
             Err(ClusterError::Deadlock)
         } else {
-            Ok(None)
+            Ok(best)
+        }
+    }
+
+    /// Complete a selected action and return the old rotation cursor.
+    pub(crate) fn advance(&mut self, i: usize) -> usize {
+        self.issued[i] += 1;
+        let n = self.issued.len();
+        let k = if self.policy == SchedulePolicy::ReverseRoundRobin {
+            n - 1 - i
+        } else {
+            i
+        };
+        std::mem::replace(&mut self.cursor, (k + 1) % n)
+    }
+
+    pub(crate) fn rewind(&mut self, i: usize, cursor: usize) {
+        self.issued[i] -= 1;
+        self.cursor = cursor;
+    }
+
+    fn next(
+        &mut self,
+        state: &ClusterState,
+    ) -> Result<Option<(usize, IslandAction)>, ClusterError> {
+        let selected = self.select(state)?;
+        if let Some((i, _)) = selected {
+            self.advance(i);
+        }
+        Ok(selected)
+    }
+}
+
+impl IslandAction {
+    pub(crate) fn segment_limit(self) -> u64 {
+        match self {
+            Self::RunPisa { steps } => steps,
+            Self::RunUntilHalt => DEFAULT_STEPS,
+            Self::RunPisaSegment { max_steps } => max_steps,
+            _ => unreachable!("channel action in a compute segment"),
+        }
+    }
+
+    /// Attempt one instruction. False means a permitted terminating HALT.
+    pub(crate) fn step_segment(
+        self,
+        id: IslandId,
+        machine: &mut Machine,
+    ) -> Result<bool, ClusterError> {
+        recant_meter::charge(recant_meter::Unit::Emu, 1);
+        match fstep(machine) {
+            Ok(()) => Ok(true),
+            Err(Trap::THalt) if !matches!(self, Self::RunPisa { .. }) => Ok(false),
+            Err(trap) => Err(ClusterError::Pisa(id, machine.pc, trap)),
         }
     }
 }
@@ -181,23 +240,15 @@ fn run_segment(
     op: IslandAction,
     profile: &mut IslandProfile,
 ) -> Result<u64, ClusterError> {
-    use IslandAction::*;
-    let limit = match op {
-        RunPisa { steps } => steps,
-        RunUntilHalt => DEFAULT_STEPS,
-        RunPisaSegment { max_steps } => max_steps,
-        _ => unreachable!("channel action in a compute segment"),
-    };
+    let limit = op.segment_limit();
     for done in 0..limit {
         let pc = machine.pc;
-        recant_meter::charge(recant_meter::Unit::Emu, 1);
-        match fstep(machine) {
-            Ok(()) => profile.record_pc(pc),
-            Err(Trap::THalt) if !matches!(op, RunPisa { .. }) => return Ok(done),
-            Err(trap) => return Err(ClusterError::Pisa(id, pc, trap)),
+        if !op.step_segment(id, machine)? {
+            return Ok(done);
         }
+        profile.record_pc(pc);
     }
-    if op == RunUntilHalt {
+    if op == IslandAction::RunUntilHalt {
         return Err(ClusterError::StepLimit(id));
     }
     Ok(limit)

@@ -22,6 +22,7 @@ pub mod smt_laws;
 mod smt_laws_hazards;
 pub mod spatial_l13_laws;
 pub mod spatial_l13_lower;
+pub mod spatial_l13_opt;
 mod text;
 
 pub use laws::{Generated, generate};

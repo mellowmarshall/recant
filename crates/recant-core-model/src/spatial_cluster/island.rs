@@ -23,7 +23,7 @@ pub struct IslandRun {
     segments: Vec<Range<u32>>,
     start: u64,
     samples: Vec<CycleSnap>,
-    transfers: u64,
+    pub(crate) transfers: Vec<(u64, u32, bool)>,
     waits: u64,
 }
 
@@ -54,7 +54,7 @@ impl IslandRun {
             segments,
             start: 0,
             samples: Vec::new(),
-            transfers: 0,
+            transfers: Vec::new(),
             waits: 0,
         })
     }
@@ -76,7 +76,7 @@ impl IslandRun {
 
     /// Slots used by host transfers.
     pub fn transfers(&self) -> u64 {
-        self.transfers
+        self.transfers.len() as u64
     }
 
     /// Token and credit stalls, excluding trailing idle clocks.
@@ -100,7 +100,7 @@ impl IslandRun {
             reference,
             segments: self.segments.clone(),
             samples: Vec::new(),
-            transfers: 0,
+            transfers: Vec::new(),
             waits: 0,
         })
     }
@@ -111,11 +111,16 @@ impl IslandRun {
         Ok(())
     }
 
-    pub(super) fn transfer(&mut self, ready: u64) -> Result<u64, SpatialError> {
+    pub(super) fn transfer(
+        &mut self,
+        ready: u64,
+        channel: u32,
+        launch: bool,
+    ) -> Result<u64, SpatialError> {
         let wait = ready.saturating_sub(self.events().cycles);
         self.waits += wait;
-        self.transfers += 1;
         self.idle(wait + 1)?;
+        self.transfers.push((self.events().cycles, channel, launch));
         Ok(self.events().cycles)
     }
 

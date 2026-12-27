@@ -135,13 +135,16 @@ impl Execution<'_> {
         self.islands[0].events().cycles
     }
 
-    fn agrees(&self, other: &Self) -> bool {
-        self.bridges == other.bridges
+    pub(crate) fn agrees(&self, other: &Self) -> bool {
+        self.back == other.back
+            && self.islands.len() == other.islands.len()
+            && self.bridges == other.bridges
             && self.islands.iter().zip(&other.islands).all(|(a, b)| {
                 a.machine() == b.machine()
                     && a.core.same_pipeline(&b.core)
                     && a.events() == b.events()
                     && a.samples() == b.samples()
+                    && a.transfers == b.transfers
                     && a.waits() == b.waits()
             })
     }
@@ -163,7 +166,7 @@ fn run(
         order.push((spec.id, index));
         let island = &mut islands[i];
         if let Some(ch) = op.channel() {
-            let end = island.transfer(ready)?;
+            let end = island.transfer(ready, ch, op.pushes(back))?;
             bridges
                 .get_mut(&ch)
                 .unwrap()

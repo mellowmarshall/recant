@@ -2,7 +2,7 @@ use recant_energy::calibrate::Pair;
 use recant_spice::tank_schema::PHASES;
 
 use super::{ArchDomain, BridgeLinkKind, BridgeSpec, Execution, SpatialError};
-use crate::energy::{Hold, Tables};
+use crate::energy::{Hold, Prices, Tables};
 use crate::front_measured::FrontPrices;
 use crate::tank::{core_bits, cycle_op_stages, reference_prices, stage_data, whole_stages};
 use crate::tank_stream::TankPeak;
@@ -150,15 +150,29 @@ impl Execution<'_> {
         })
     }
 
+    pub(crate) fn energy_prices() -> Result<&'static (Prices, FrontPrices), SpatialError> {
+        static INPUTS: recant_meter::Once<Result<(Prices, FrontPrices), SpatialError>> =
+            recant_meter::Once::new();
+        INPUTS
+            .get_or_init(|| {
+                let p = reference_prices()?;
+                if p.hz != 10e6
+                    || !p.params.calibration.calibrated
+                    || !p.params.calibration.gate_closed
+                {
+                    return Err(SpatialError::Model(
+                        "expected calibrated 10 MHz stage-2 inputs".into(),
+                    ));
+                }
+                Ok((p.clone(), FrontPrices::at(&Tables::committed()?, p)?))
+            })
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
     /// Price the same samples as the workload suite, with every context held.
     pub fn energy(&self) -> Result<ClusterEnergy, SpatialError> {
-        let p = reference_prices()?;
-        if p.hz != 10e6 || !p.params.calibration.calibrated || !p.params.calibration.gate_closed {
-            return Err(SpatialError::Model(
-                "expected calibrated 10 MHz stage-2 inputs".into(),
-            ));
-        }
-        let prices = (p.clone(), FrontPrices::at(&Tables::committed()?, p)?);
+        let prices = Self::energy_prices()?;
         let mut compute_j = (0.0, 0.0);
         let mut islands = Vec::new();
         for island in &self.islands {
@@ -174,8 +188,8 @@ impl Execution<'_> {
             let point = EnergyPoint::price(
                 island.events(),
                 &bits,
-                &prices,
-                p.etas()[0],
+                prices,
+                prices.0.etas()[0],
                 Hold::All,
                 None,
                 &[(0, stream.finish()?)],

@@ -6,7 +6,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
-pub(super) type Model = BTreeMap<String, u32>;
+pub(crate) type Model = BTreeMap<String, u32>;
 
 fn z3_path() -> PathBuf {
     let tools = std::env::var_os("RECANT_TOOLS").map_or_else(
@@ -26,7 +26,7 @@ fn z3_path() -> PathBuf {
     }
 }
 
-fn solve(script: &str) -> Result<String, String> {
+pub(crate) fn solve(script: &str) -> Result<String, String> {
     let bin = z3_path();
     let mut child = Command::new(&bin)
         .args(["-in", "-smt2", "-T:15"])
@@ -49,7 +49,7 @@ fn solve(script: &str) -> Result<String, String> {
     String::from_utf8(out.stdout).map_err(|err| err.to_string())
 }
 
-fn parse_model(output: &str, inputs: &BTreeMap<String, usize>) -> Result<Model, String> {
+pub(crate) fn parse_model(output: &str, inputs: &BTreeMap<String, usize>) -> Result<Model, String> {
     let spaced = output.replace('(', " ( ").replace(')', " ) ");
     let mut tokens = spaced.split_whitespace().peekable();
     let mut model = Model::new();

@@ -2,7 +2,7 @@
 
 pub(crate) fn summary(flag: &str) -> &'static str {
     match flag {
-        "--fabric" => "Override the link medium on all spatial channels",
+        "--fabric" => "Override all channel links for spatial run or select one fabric for signoff",
         "--pipeline" => "Select a spatial golden pipeline to report",
         "--roundtrip" => "Verify that spatial execution restores the complete input store",
         "--reverse" => "Run the inverse from the supplied spatial end store",
@@ -123,7 +123,7 @@ pub(crate) fn summary(flag: &str) -> &'static str {
         }
         "--backward" => "Run the inverse program backward",
         "--fuel" => "R-MIR interpreter call fuel limit",
-        "--budget" => "R-MIR interpreter loop iteration budget",
+        "--budget" => "Limit R-MIR loop iterations or total FIFO words for spatial retiming",
         "--steps" => "PISA-T emulator step limit",
         "--lift" => "Lift named function from an LLVM IR file",
         "--energy" => "Report energy figure against CMOS",

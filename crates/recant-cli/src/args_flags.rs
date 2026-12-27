@@ -319,7 +319,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "spatial",
-        summary: "Check, lower, run, emit C11 or benchmark Edition 2028 spatial programs",
+        summary: "Check, run, retime or benchmark Edition 2028 programs, emit C11, bindings or netlists, or report spatial signoff",
         choices: crate::spatial::args::ACTIONS,
         flags: crate::spatial::args::FLAGS,
     },

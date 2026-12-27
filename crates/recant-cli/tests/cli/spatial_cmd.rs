@@ -1,3 +1,5 @@
+mod capstone;
+
 use crate::cli_json::{Json, parse};
 use crate::stdin_cache_guards::{CLEAN_2027, Tree};
 use crate::support::{Temp, csv, recant, root, wait_bounded};
@@ -204,7 +206,7 @@ fn stdin_and_files_match_for_each_action() {
     let tree = Tree::new("spatial-stdin");
     let path = file("pipeline_2stage");
     let src = fs::read_to_string(&path).unwrap();
-    for action in ["check", "mir", "run", "cgen"] {
+    for action in ["check", "mir", "run", "cgen", "retime"] {
         let text = ok(&["spatial", action, &path]);
         assert_eq!(tree.ok(&format!("spatial {action} -"), &src), text);
         assert_eq!(
@@ -239,7 +241,7 @@ fn all_l13_diagnostics_reach_the_caller() {
         let human = tree.run("spatial check -", bad);
         human.says(Exit::Diagnostics, "-:");
         assert!(human.err.contains(&code), "{}", human.err);
-        for action in ["check", "mir", "run", "cgen"] {
+        for action in ["check", "mir", "run", "cgen", "retime"] {
             let result = tree.run(&format!("spatial {action} - --json"), bad);
             assert_eq!(result.code, Some(1));
             assert_eq!(result.err, "");
@@ -394,7 +396,7 @@ fn limits_and_unsupported_lowering_do_not_emit_partial_results() {
     let large = src.replace("u32, 4", "u32, 16777216");
     let wide = src.replace("u32", "u64");
     tree.run("spatial check -", &wide).ok();
-    for action in ["mir", "run"] {
+    for action in ["mir", "run", "retime"] {
         tree.run(&format!("spatial {action} -"), &large)
             .says(Exit::Limit, "recant: spatial store exceeds");
     }
@@ -416,7 +418,9 @@ fn spatial_actions_are_discoverable_and_the_agent_references_are_current() {
     assert!(synced.status.success(), "{synced:?}");
     let skill = fs::read_to_string(root().join("SKILL.md")).unwrap();
     let llms = fs::read_to_string(root().join("llms.txt")).unwrap();
-    for action in ["check", "mir", "run", "cgen", "bench"] {
+    for action in [
+        "check", "mir", "run", "cgen", "bench", "retime", "abi", "netlist", "signoff",
+    ] {
         for text in [&help, &manual, &skill, &llms] {
             assert!(
                 text.contains(&format!("recant spatial {action}")),
@@ -437,8 +441,50 @@ fn spatial_actions_are_discoverable_and_the_agent_references_are_current() {
     }
     for shell in ["bash", "zsh", "fish"] {
         let script = ok(&["completions", shell]);
-        for term in ["spatial", "roundtrip", "hybrid_bond", "rev_transformer"] {
+        for term in [
+            "spatial",
+            "roundtrip",
+            "hybrid_bond",
+            "rev_transformer",
+            "retime",
+            "abi",
+            "netlist",
+            "signoff",
+        ] {
             assert!(script.contains(term), "{shell}: {term}");
         }
     }
+}
+
+#[test]
+fn spatial_completions_offer_files_only_for_file_actions() {
+    let bash = Temp::with("spatial.bash", &ok(&["completions", "bash"]));
+    let probe = r#"source "$1" || exit 1
+for action in bench signoff retime abi netlist; do
+    COMP_WORDS=(recant spatial "$action" pipeline_2)
+    COMP_CWORD=3
+    _recant_completions
+    printf '%s=%s\n' "$action" "${COMPREPLY[*]}"
+done"#;
+    let result = Command::new("bash")
+        .args(["--noprofile", "--norc", "-c", probe, "probe"])
+        .arg(bash.path())
+        .current_dir(root().join("spec/lang/ed2028"))
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success() && result.stderr.is_empty(),
+        "{result:?}"
+    );
+    assert_eq!(
+        String::from_utf8(result.stdout).unwrap(),
+        "bench=\nsignoff=\nretime=pipeline_2stage.rc\nabi=pipeline_2stage.rc\nnetlist=pipeline_2stage.rc\n"
+    );
+
+    let fish = ok(&["completions", "fish"]);
+    assert!(fish.contains(concat!(
+        "complete -c recant -F -n '__fish_seen_subcommand_from spatial; ",
+        "and __fish_seen_subcommand_from check mir run cgen retime abi netlist'"
+    )));
+    assert!(fish.contains("-f -n '__fish_seen_subcommand_from spatial' -a 'signoff'"));
 }

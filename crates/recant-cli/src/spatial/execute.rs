@@ -49,6 +49,9 @@ pub(super) fn evaluate(net: &LoweredSpatialProgram, args: &Args) -> Result<Strin
     }
     .map_err(bad_store)?;
     let program = &net.program;
+    if args.action == Action::Retime {
+        return super::retime::render(program, &initial, args);
+    }
     if args.action == Action::Mir {
         let forward = verify_schedule_invariance(program, &initial).map_err(stop)?;
         let end = net.final_store(input, &forward).map_err(stop)?;

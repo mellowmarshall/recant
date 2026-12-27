@@ -326,7 +326,7 @@ pub fn usage() -> String {
              (run: both compares the two engines); native (run, test, bench): the program's C99
              (build --emit c) built once with the host cc into a cache in the temp directory
   --fuel N   R-MIR only (run --engine mir, profile, analyze, diff): core.bend fuel (default {DEFAULT_FUEL})
-  --budget N R-MIR only (run --engine mir, profile, analyze, diff): core.bend iteration budget (default {DEFAULT_BUDGET})
+  --budget N R-MIR iteration budget (default {DEFAULT_BUDGET}) or total FIFO words for spatial retime
   --steps N  emulator only (run --engine emu, profile, analyze, diff): the step limit, a word (default {DEFAULT_STEPS})
   --target-arch ARCH  pisa (pisa-t), 2lal (adiabatic-2lal), s2lal (adiabatic-s2lal),
              optical (optical-mzi) or native (native-host). With --opt, select the

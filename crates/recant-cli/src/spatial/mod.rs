@@ -1,7 +1,12 @@
+mod abi;
 pub(crate) mod args;
 mod bench;
 mod execute;
+mod netlist;
+mod package;
 mod report;
+mod retime;
+mod signoff;
 
 use crate::exit::Exit;
 use crate::stages::{fail, read, report, say};
@@ -12,9 +17,13 @@ use recant_mir::spatial_ast::lower_program;
 use recant_syntax::render::{json_all, string};
 
 pub(crate) fn command(args: Args) -> Result<Exit, Exit> {
-    if args.action == Action::Bench {
-        let text = bench::render(&args).map_err(|e| fail(Exit::Stop, e))?;
-        say(&text)?;
+    let summary = match args.action {
+        Action::Bench => Some(bench::render(&args)),
+        Action::Signoff => Some(signoff::render(&args)),
+        _ => None,
+    };
+    if let Some(result) = summary {
+        say(&result.map_err(|e| fail(Exit::Stop, e))?)?;
         return Ok(Exit::Ok);
     }
     let src = if args.stdin {
@@ -45,10 +54,11 @@ pub(crate) fn command(args: Args) -> Result<Exit, Exit> {
             channel.link = link;
         }
     }
-    if args.action == Action::Cgen {
-        emit(&lowered.program, args.out.as_deref(), args.json)?;
-    } else {
-        say(&execute::evaluate(&lowered, &args)?)?;
+    match args.action {
+        Action::Cgen => emit(&lowered.program, args.out.as_deref(), args.json)?,
+        Action::Abi => abi::emit(&lowered.program, &args)?,
+        Action::Netlist => netlist::emit(&lowered.program, &args)?,
+        _ => say(&execute::evaluate(&lowered, &args)?)?,
     }
     Ok(Exit::Ok)
 }

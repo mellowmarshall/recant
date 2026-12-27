@@ -177,7 +177,7 @@ fn bash_command(out: &mut String, spec: &CommandSpec) {
         );
     }
     if spec.name == "spatial" {
-        *out += "      if [[ \"${COMP_WORDS[2]}\" == bench ]]; then return 0; fi\n";
+        *out += "      if [[ \"${COMP_WORDS[2]}\" == bench || \"${COMP_WORDS[2]}\" == signoff ]]; then return 0; fi\n";
         *out += "      if (( COMP_CWORD > 2 )); then\n";
         *out += &bash_paths("        ", 'f');
         *out += "        return 0\n      fi\n";
@@ -286,7 +286,7 @@ fn fish() -> String {
             out += &format!("complete -c recant -f -n '{cond}' -a '{choice}'\n");
         }
         if spec.name == "spatial" {
-            out += "complete -c recant -F -n '__fish_seen_subcommand_from spatial; and __fish_seen_subcommand_from check mir run cgen'\n";
+            out += "complete -c recant -F -n '__fish_seen_subcommand_from spatial; and __fish_seen_subcommand_from check mir run cgen retime abi netlist'\n";
         }
         let no_files = spec.choices.is_empty() && !takes_files(spec.name);
         if no_files {

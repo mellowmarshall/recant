@@ -29,6 +29,7 @@ pub mod serial;
 pub mod shape;
 pub mod spatial_mir_opt;
 pub mod spatial_opt;
+pub mod spatial_retime;
 pub mod spatial_rewrite;
 pub mod swap_cancel;
 pub mod synth;

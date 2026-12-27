@@ -11,7 +11,7 @@ DEFAULT_WEIGHT = 0.1
 
 # Exact per-test Tier 2 durations (seconds) measured single-threaded.
 TIER2_EXACT: dict[str, float] = {
-    "selfhost_emit::tier2_stage1_c_matches_every_run_line_and_compiles_its_own_source": 48.0,
+    "selfhost_emit::tier2_stage1_c_matches_every_run_line_and_compiles_its_own_source": 58.5,
     "cost_pisa::tier2_pisa_worst_cases_cover_the_core_on_every_example_run": 36.1,
     "cgen::tier2_native_c_matches_every_run_line_of_spec_lang": 34.3,
     "cost::tier2_worst_cases_cover_seeded_runs_of_every_lifted_program": 17.4,
@@ -19,6 +19,7 @@ TIER2_EXACT: dict[str, float] = {
     "grammar::tier2_every_line_mutant_is_refused_by_both_gates_or_read_alike": 5.2,
     "slice::tests::tier2_two_level_and_places_two_columns": 4.3,
     "cost_pisa::tier2_pisa_worst_cases_cover_the_core_on_every_lifted_program": 4.1,
+    "selfhost_ed2028::tier2_ed2028_spatial_parity": 4.0,
     "stdlib_zlib::tier2_zlib_streams": 4.0,
     "far::tier2_a_wrong_far_branch_offset_is_caught": 3.7,
     "tier2_audit_reproduces_certs_lock": 3.3,
@@ -105,17 +106,23 @@ TIER3_MODULES: dict[str, float] = {
 
 # Exact per-test Tier 1 durations (seconds) for top single-test Tier 1 stragglers.
 # `selfhost::stage1_emit_smoke_accepts_core_and_refuses_invalid` builds the shared
-# disk-cached Stage-1 compiler (~49s cold; ~1.3s warm) so pinning it to 50.0s
+# disk-cached Stage-1 compiler (~76s cold; ~2s warm) so pinning it to 76.0s
 # starts `cli_selfhost` at t=0 on one shard while the sibling shard hits warm cache.
 TIER1_EXACT: dict[str, float] = {
+    "selfhost::stage1_emit_smoke_accepts_core_and_refuses_invalid": 76.0,
     "q16_round_div::q16_round_div_readers_agree_refuse_near_misses_and_build_certs": 63.8,
-    "selfhost::stage1_emit_smoke_accepts_core_and_refuses_invalid": 50.0,
+    "live_solver_and_rust_oracles_cover_every_bound": 34.2,
     "iir_push::iir_cascade_push_dual_readers_certs_near_misses_and_mutants": 29.0,
     "examples::scoped_examples_run_forward_and_backward_on_both_engines": 26.0,
+    "every_island_count_through_pisa_t": 25.1,
+    "independent_exports_are_identical_even_with_reordered_inputs": 16.9,
     "proc_infer_holes::number_example_and_four_ntt_convolutions_16_to_128_match_explicit_and_both_engines": 16.7,
+    "manifest_replays_all_three_live_suites": 16.1,
     "cost::worst_cases_cover_every_example_run": 13.2,
     "stdlib_ekf::stdlib_ekf_has_zero_erasure_and_is_canonical_and_documented": 12.9,
     "lint_uncompute::lint_001_scoped_transform_and_stdlib_have_no_broken_fixes": 11.4,
+    "panels_match_the_manifest_and_have_bounded_geometry": 8.5,
+    "adversarial_names_and_rejected_telemetry": 8.1,
     "stdlib_ekf::stdlib_ekf_update_matches_recant_workloads_on_both_engines": 6.4,
     "app_leak_locator::app_leak_locator_stops_on_a_sample_word_outside_q15": 5.3,
     "stdlib_xcorr::stdlib_xcorr_is_canonical_lint_clean_documented_and_erases_nothing": 5.1,
@@ -129,6 +136,8 @@ TIER1_EXACT: dict[str, float] = {
     "app_beamformer::app_beamformer_is_canonical_documented_and_erases_only_its_samples": 3.5,
     "proc_infer_holes::matrix_product_all_seven_subsets_and_row_shear_match_explicit_and_both_engines": 2.9,
     "proc_infer_holes::bit_transpose_byte_transpose_and_mtf_match_explicit_and_both_engines": 2.4,
+    "optimal_chain_and_live_ort_transport": 1.3,
+    "pool_and_view_probe_at_three_islands": 1.1,
 }
 
 # Per-test Tier 1 module weights (seconds/test) for heavy Tier 1 modules.
@@ -211,13 +220,14 @@ TIER1_MODULES: dict[str, float] = {
 # Fallback target-level per-test weights for binaries whose modules aren't individually listed.
 TIER1_TARGETS: dict[str, float] = {
     "recant-netlist::adiabatic": 1.5,
-    "recant-lsp::lsp": 0.3,
-    "recant-syntax::syntax": 0.2,
-    "recant-opt::egraph_parity": 0.5,
     "recant-cgen::spatial": 0.8,
+    "recant-opt::egraph_parity": 0.5,
+    "recant-viz::spatial_transient_atlas": 0.4,
+    "recant-lsp::lsp": 0.3,
     "recant-engine::engine": 0.25,
     "recant-core-model::model": 0.25,
     "recant-workloads::workloads": 0.25,
+    "recant-syntax::syntax": 0.2,
 }
 
 

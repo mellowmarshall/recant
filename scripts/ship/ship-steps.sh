@@ -35,7 +35,7 @@ ci() (
   local rc=0 ci_data_root tools work manifest cores build_jobs=4
   local t1_workers=2 t1_threads=2 t1_helpers=2 t2_workers=2 t2_threads=2 t3_shard_budget=2
   local t1_guard ci_target="" budget_lines bk bv
-  local sel_json sel_suites sel_packages sel_targets suite need_t1=0 need_t2=0 need_t3=0
+  local sel_json sel_suites sel_packages sel_targets suite need_t1=0 need_t2=0 need_t3=0 overlap_t1_t2=0
   local setup_log setup_pid="" setup_rc=0
   local shard_pids=()
   local pkg_args=() budget_args=()
@@ -140,6 +140,9 @@ if isinstance(tgts, dict) and tgts:
 
   if [ "$need_t2" -eq 1 ] && [ "$need_t3" -eq 1 ]; then
     budget_args=(--overlap-t2-t3)
+  elif [ "$need_t1" -eq 1 ] && [ "$need_t2" -eq 1 ] && [ "$need_t3" -eq 0 ]; then
+    overlap_t1_t2=1
+    budget_args=(--overlap-t1-t2)
   fi
   budget_lines=$(python3 scripts/ship/ci_budget.py "${budget_args[@]}") || return $?
   while IFS='=' read -r bk bv; do
@@ -232,17 +235,22 @@ for p in meta.get("packages", []):
   }
 
   # Phase 1: Tier 1 fail-fast gate across 2 weighted-LPT shards.
+  # When only Tier 1 and Tier 2 are selected (no Tier 3), overlap all 4 shards
+  # in one phase so 1-test Tier 2 targets (e.g. cli_selfhost) do not serialize
+  # behind Tier 1 or trip the parallel-execution judge (#2668).
+  shard_pids=()
   if [ "$need_t1" -eq 1 ]; then
-    shard_pids=()
     runlog --ci-suite tier1-0 -- runlog --name tier1-0 -- timeout -k 30 "$t1_guard" env RECANT_TOOLS="$tools" RECANT_CERT_HELPERS="$t1_helpers" python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$t1_workers" --test-threads "$t1_threads" --shard 0/2 "${pkg_args[@]}" &
     shard_pids+=("$!")
     runlog --ci-suite tier1-1 -- runlog --name tier1-1 -- timeout -k 30 "$t1_guard" env RECANT_TOOLS="$tools" RECANT_CERT_HELPERS="$t1_helpers" python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$t1_workers" --test-threads "$t1_threads" --shard 1/2 "${pkg_args[@]}" &
     shard_pids+=("$!")
-    wait_shards || return $?
+    if [ "$overlap_t1_t2" -eq 0 ]; then
+      wait_shards || return $?
+      shard_pids=()
+    fi
   fi
 
   # Phase 2: Overlap independent Tier 2 and Tier 3 execution once Tier 1 passes (#2632).
-  shard_pids=()
   if [ "$need_t2" -eq 1 ]; then
     runlog --ci-suite tier2-0 -- runlog --name tier2-0 -- timeout -k 30 900 env RECANT_TOOLS="$tools" RECANT_CERT_HELPERS=2 python3 scripts/ship/par-test.py --manifest "$manifest" --workers "$t2_workers" --test-threads "$t2_threads" --shard 0/2 "${pkg_args[@]}" -- --ignored tier2_ &
     shard_pids+=("$!")

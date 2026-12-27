@@ -23,6 +23,11 @@ import posixpath
 import subprocess
 import sys
 
+from ci_select_budgets import (
+    diff_budget_targets,
+    is_per_crate_budget_path,
+    read_merge_base_budget_blobs,
+)
 from ci_select_graph import (
     HEADER_RE,
     HUB_NARROWING,
@@ -200,6 +205,7 @@ def select_paths(
     manifests: dict[str, str],
     rs_sources: dict[str, str],
     precomputed: tuple[object, ...] | None = None,
+    budget_base_blobs: dict[str, str] | None = None,
 ) -> dict[str, object]:
     """Compute the selection dict for CHANGED paths against the HEAD crate graph."""
     if not changed:
@@ -338,7 +344,8 @@ def select_paths(
         elif p in ("energy.lock", "config/energy.budgets"):
             select_closure(["crates/recant-cli"], p)
         elif p in ("SKILL.md", "llms.txt"):
-            select_seeds_or_all(("crates/recant-cli",), p)
+            doc_narrow = {"crates/recant-cli": ("recant_cli", "cli")}
+            select_seeds_or_all(("crates/recant-cli",), p, hub_narrow=doc_narrow)
         elif p == "certs.lock":
             select_closure(["crates/recant-smt"], p)
         elif p == "config/tools-dir":
@@ -362,18 +369,28 @@ def select_paths(
                 select_all("unowned-crate-path")
                 continue
             # Per-crate budget module under recant-meter-budgets only affects
-            # its owning crate (plus workspace invariants in Tier 1).
-            if (
-                owner == "crates/recant-meter-budgets"
-                and p.startswith("crates/recant-meter-budgets/src/")
-                and p.endswith(".rs")
-                and posixpath.basename(p) != "lib.rs"
-            ):
+            # its owning crate (narrowed to the edited test target(s) when a
+            # base blob is available, else fail closed to all crate targets).
+            if owner == "crates/recant-meter-budgets" and is_per_crate_budget_path(p):
                 stem = posixpath.basename(p).removesuffix(".rs").replace("_", "-")
                 target_dir = f"crates/recant-{stem}"
                 if target_dir in manifest_dirs:
                     add_crate_targets(owner, None)
-                    add_crate_targets(target_dir, None)
+                    narrow_tgts: set[str] | None = None
+                    if budget_base_blobs and p in budget_base_blobs and p in rs_sources:
+                        narrow_tgts = diff_budget_targets(
+                            budget_base_blobs[p],
+                            rs_sources[p],
+                            target_dir,
+                            pkg_names[target_dir],
+                            rs_sources,
+                            opt_in_by_crate[target_dir],
+                            inclusion_readers,
+                        )
+                    if narrow_tgts is None:
+                        add_crate_targets(target_dir, None)
+                    elif narrow_tgts:
+                        add_crate_targets(target_dir, narrow_tgts)
                     forced_suites.add("tier1")
                     add_reason(f"recant-meter-budgets/{stem}")
                     continue
@@ -473,10 +490,12 @@ def _git(root: str, args: list[str], stdin: bytes | None = None) -> bytes:
     return proc.stdout
 
 
-def _read_head_files(root: str, paths: list[str]) -> dict[str, str]:
+def _read_tree_files(
+    root: str, ref: str, paths: list[str], strict: bool = True
+) -> dict[str, str]:
     if not paths:
         return {}
-    req = "".join(f"HEAD:{p}\n" for p in paths).encode("utf-8")
+    req = "".join(f"{ref}:{p}\n" for p in paths).encode("utf-8")
     raw = _git(root, ["cat-file", "--batch"], stdin=req)
     out: dict[str, str] = {}
     pos = 0
@@ -485,13 +504,21 @@ def _read_head_files(root: str, paths: list[str]) -> dict[str, str]:
         header = raw[pos:nl].decode("utf-8", errors="replace")
         pos = nl + 1
         parts = header.split()
-        if len(parts) < 3 or parts[1] == "missing":
-            raise RuntimeError(f"git cat-file missing HEAD:{p}")
-        size = int(parts[2])
-        body = raw[pos : pos + size]
-        pos += size + 1
-        out[p] = body.decode("utf-8", errors="replace")
+        if len(parts) == 3 and parts[2].isdigit():
+            size = int(parts[2])
+            body = raw[pos : pos + size]
+            pos += size + 1
+            if parts[1] == "blob":
+                out[p] = body.decode("utf-8", errors="replace")
+            elif strict:
+                raise RuntimeError(f"git cat-file non-blob {ref}:{p}: {parts[1]}")
+        elif strict:
+            raise RuntimeError(f"git cat-file missing {ref}:{p}")
     return out
+
+
+def _read_head_files(root: str, paths: list[str]) -> dict[str, str]:
+    return _read_tree_files(root, "HEAD", paths, strict=True)
 
 
 def _load_head_tree(root: str) -> tuple[dict[str, str], dict[str, str]]:
@@ -509,7 +536,8 @@ def select_from_repo(root: str, base: str) -> dict[str, object]:
     diff_raw = _git(root, ["diff", "--name-only", "--no-renames", "-z", f"{base}...HEAD"])
     changed = [x.decode("utf-8", errors="replace") for x in diff_raw.split(b"\0") if x]
     manifests, rs_sources = _load_head_tree(root)
-    return select_paths(changed, manifests, rs_sources)
+    budget_base_blobs = read_merge_base_budget_blobs(root, base, changed, _git, _read_tree_files)
+    return select_paths(changed, manifests, rs_sources, budget_base_blobs=budget_base_blobs)
 
 
 def main(argv: list[str] | None = None) -> int:

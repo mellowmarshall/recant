@@ -145,6 +145,13 @@ pub struct Verification {
 
 impl<'a> Program<'a> {
     pub(super) fn lower(net: &'a Network<'a>, plan: Plan) -> Result<Self, String> {
+        let fifo_words = plan
+            .links
+            .iter()
+            .try_fold(0usize, |acc, (_, link)| acc.checked_add(link.capacity));
+        if fifo_words.is_none_or(|n| n > crate::emit::MAX_ROM_WORDS) {
+            return Err("excessive channel storage".into());
+        }
         let mut owners = vec![0; net.graph.stages.len()];
         for (i, island) in plan.islands.iter().enumerate() {
             for &s in &island.stages {

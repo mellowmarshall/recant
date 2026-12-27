@@ -96,7 +96,7 @@ fn attr_f(name: &str, v: f32) -> Vec<u8> {
     out
 }
 
-fn attr_ints(name: &str, vals: &[i64]) -> Vec<u8> {
+pub(crate) fn attr_ints(name: &str, vals: &[i64]) -> Vec<u8> {
     let mut packed = Vec::new();
     for &v in vals {
         push_varint(&mut packed, v as u64);

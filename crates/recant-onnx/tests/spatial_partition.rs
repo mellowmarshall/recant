@@ -5,7 +5,7 @@ use recant_backend::exec::Outcome;
 use recant_emu::machine::Dir;
 use recant_mir::spatial::{self, ChannelOp, LinkKind, SchedulePolicy, SpatialState};
 use recant_onnx::spatial_partition::{
-    Graph, Network, Plan, Policy, encode_mixer_onnx,
+    Edge, Graph, MAX_EDGES, MAX_STAGES, Network, Plan, Policy, encode_mixer_onnx,
     report::{self, Case},
 };
 use recant_syntax::spatial::Operation;
@@ -275,6 +275,39 @@ fn threshold_boundaries_and_one_word_streams() {
         assert_eq!(run.output, [3, 59, -65]);
         assert_eq!(run.transfers, [10]);
     }
+}
+
+#[test]
+fn stage_limit_on_connected_graphs() {
+    let mut graph = Network::qdq(CHAIN, &INPUT).unwrap().graph().clone();
+    graph.stages.resize(MAX_STAGES + 1, graph.stages[0].clone());
+    graph.edges = (1..=MAX_STAGES)
+        .map(|dst| Edge {
+            src: dst - 1,
+            dst,
+            ..graph.edges[0].clone()
+        })
+        .collect();
+    assert_eq!(
+        graph.partition(2, Policy::default()).unwrap_err(),
+        "graph exceeds stage limit"
+    );
+    graph.stages.pop();
+    graph.edges.pop();
+    graph.partition(2, Policy::default()).unwrap();
+}
+
+#[test]
+fn edge_limit_on_parallel_tensors() {
+    let mut graph = Network::qdq(CHAIN, &INPUT).unwrap().graph().clone();
+    graph.edges.resize(MAX_EDGES, graph.edges[0].clone());
+    let plan = graph.partition(2, Policy::default()).unwrap();
+    assert_eq!(plan.links.len(), MAX_EDGES);
+    graph.edges.push(graph.edges[0].clone());
+    assert_eq!(
+        graph.partition(2, Policy::default()).unwrap_err(),
+        "graph exceeds edge limit"
+    );
 }
 
 #[test]

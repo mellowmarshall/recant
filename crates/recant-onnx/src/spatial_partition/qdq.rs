@@ -9,6 +9,7 @@ use std::fmt::Write;
 /// Eight nearby outputs fit as a minimum and eight three-bit offsets.
 /// Otherwise pack four independent bytes. Check the whole table first.
 fn lookup(site: &mut Island, rom: &mut Vec<u32>, name: &str, values: &[i32]) {
+    debug_assert!(values.len().is_multiple_of(8));
     let base = rom.len();
     let small = values
         .as_chunks::<8>()

@@ -2,6 +2,11 @@ use super::{Edge, Graph};
 use recant_mir::spatial::LinkKind;
 use std::collections::BTreeSet;
 
+/// Maximum number of compute stages in a partition.
+pub const MAX_STAGES: usize = 256;
+/// Maximum number of activation edges in a partition.
+pub const MAX_EDGES: usize = 4_096;
+
 /// Inclusive adjacent-link payload limits in logical bits per tensor.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Policy {
@@ -150,6 +155,12 @@ impl Graph {
     /// recursively. Crossings of several boundaries cost only one link.
     pub fn partition(&self, k: usize, policy: Policy) -> Result<Plan, String> {
         let n = self.stages.len();
+        if n > MAX_STAGES {
+            return Err("graph exceeds stage limit".into());
+        }
+        if self.edges.len() > MAX_EDGES {
+            return Err("graph exceeds edge limit".into());
+        }
         if !(1..=n).contains(&k) {
             return Err("invalid island count".into());
         }

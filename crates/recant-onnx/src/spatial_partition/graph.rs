@@ -198,6 +198,9 @@ impl<'a> Network<'a> {
     pub fn qdq(bytes: &[u8], sample: &[i32]) -> Result<Self, String> {
         let model = crate::proto::model(bytes).map_err(|e| e.to_string())?;
         let net = crate::graph::lower(&model).map_err(|e| e.to_string())?;
+        if net.stages.len() > super::MAX_STAGES {
+            return Err("QDQ network exceeds stage limit".into());
+        }
         let inputs = net.stages.first().ok_or("empty model")?.inputs();
         let outputs = net.stages.last().unwrap().outputs();
         let kernels = super::qdq::build(&net)?;

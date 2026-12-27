@@ -1,7 +1,7 @@
 //! Machine-readable and human-readable evidence from checked executions.
 
 use super::{Graph, Plan, Program, Verification};
-use crate::tcn_report::{escape_md_cell, push_i32_array, push_json_str};
+use crate::tcn_report::{escape_md_cell, push_i32_array, push_json_f64, push_json_str};
 use recant_mir::spatial::LinkKind;
 use std::fmt::Write;
 
@@ -22,6 +22,9 @@ impl Case {
             runs.push((x.to_vec(), program.verify(x)?));
         }
         let (_, first) = runs.first().ok_or("missing verification inputs")?;
+        if runs.iter().any(|(_, run)| run.transfers != first.transfers) {
+            return Err("data-dependent spatial transfer counts".into());
+        }
         let graph = program.net.graph();
         if graph
             .stages
@@ -74,13 +77,12 @@ impl Case {
         let (forward, backward) = self.flags();
         out.push_str(r#"{"model":"#);
         push_json_str(out, &self.name);
+        let _ = write!(out, r#","k":{},"balance":"#, p.islands.len());
+        push_json_f64(out, p.balance());
         let _ = write!(
             out,
-            r#","k":{},"balance":{:.6},"max_ops":{},"cut_bits":{},"forward_parity":{forward},"backward_parity":{backward},"islands":["#,
-            p.islands.len(),
-            p.balance(),
-            p.max_ops,
-            p.cut_bits
+            r#","max_ops":{},"cut_bits":{},"forward_parity":{forward},"backward_parity":{backward},"islands":["#,
+            p.max_ops, p.cut_bits
         );
         for (i, island) in p.islands.iter().enumerate() {
             if i > 0 {

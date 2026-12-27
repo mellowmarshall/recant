@@ -61,13 +61,14 @@ impl Clause {
             }
             open = open.checked_sub(2)?;
         }
-        if tokens[open].text != "[" {
+        let spatial_paren = tokens[open].text == "(" && recant_syntax::edition::is_spatial(tokens);
+        if tokens[open].text != "[" && !spatial_paren {
             return None;
         }
         let keyword = open.checked_sub(1)?;
         let clause = match tokens[keyword].text.as_str() {
             "needs" => Self::Needs,
-            "fails" => Self::Fails,
+            "fails" if !spatial_paren => Self::Fails,
             _ => return None,
         };
         let previous = tokens.get(keyword.checked_sub(1)?)?;

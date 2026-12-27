@@ -18,7 +18,7 @@ pub(crate) const CHARGE_AUDIT: &str = "recant/chargeAudit";
 pub(crate) const ARCH_COST_REPORT_SCHEMA: &str = "recant.lsp.arch_cost_report.v1";
 pub(crate) const CHARGE_AUDIT_SCHEMA: &str = "recant.lsp.charge_audit.v1";
 
-const DOC_NOT_OPEN: Fault = Fault(-32001, "Document is not open");
+pub(crate) const DOC_NOT_OPEN: Fault = Fault(-32001, "Document is not open");
 const DOC_UNAVAILABLE: Fault = Fault(-32003, "Document failed parse, check, or lowering to R-MIR");
 const UNKNOWN_PROCEDURE: Fault = Fault(-32602, "Unknown procedure");
 
@@ -28,11 +28,12 @@ pub(crate) fn capability() -> Json {
         object([
             ("archCostReport", Json::Bool(true)),
             ("chargeAudit", Json::Bool(true)),
+            ("spatialTopology", Json::Bool(true)),
         ]),
     )])
 }
 
-fn extract_uri(params: &Json) -> Result<&str, Fault> {
+pub(crate) fn extract_uri(params: &Json) -> Result<&str, Fault> {
     let Json::Object(fields) = params else {
         return Err(INVALID_PARAMS);
     };

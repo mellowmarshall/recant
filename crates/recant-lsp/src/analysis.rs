@@ -24,6 +24,7 @@ pub(crate) enum Stage {
 
 pub(crate) struct Analysis {
     pub(crate) graph: Graph,
+    pub(crate) spatial: crate::spatial_model::SpatialModel,
     pub(crate) indexes: Vec<Vec<Symbol>>,
     pub(crate) index: AnalysisIndex,
     pub(crate) lines: Vec<Lines>,
@@ -141,12 +142,14 @@ impl Analysis {
             .iter()
             .map(|file| Lines::new(&file.text))
             .collect();
+        let spatial = crate::spatial_model::SpatialModel::build(&graph.files[0]);
         let indexes: Vec<Vec<Symbol>> = graph.files.iter().map(symbols::index).collect();
         let index = AnalysisIndex::new(&graph, &indexes);
         let (stage, diagnostics, energy) = diagnose(&graph);
         let consts = crate::const_values::Cache::new(graph.files.len());
         Self {
             graph,
+            spatial,
             indexes,
             index,
             lines,
@@ -246,6 +249,9 @@ impl Analysis {
         if crate::keyword_docs::impl_header(tokens, index) {
             return None;
         }
+        if let Some(hit) = crate::spatial_symbols::resolve_spatial(self, file, index) {
+            return hit;
+        }
         if let Some((field, _, _)) = self.const_pattern_field(file, index, false) {
             return Some(field);
         }
@@ -310,8 +316,13 @@ impl Analysis {
                 .or_else(|| self.named(file, token.span.start, &token.text, Some(Class::Struct)))
                 .or_else(|| self.named(file, token.span.start, &token.text, Some(Class::Trait)))
                 .or_else(|| self.named(file, token.span.start, &token.text, Some(Class::TypeAlias)))
+                .or_else(|| self.named(file, token.span.start, &token.text, Some(Class::TypeParam)))
                 .or_else(|| {
-                    self.named(file, token.span.start, &token.text, Some(Class::TypeParam))
+                    recant_syntax::edition::is_spatial(tokens)
+                        .then(|| {
+                            self.named(file, token.span.start, &token.text, Some(Class::Region))
+                        })
+                        .flatten()
                 }),
             _ if receiver => self.named_matching(file, token.span.start, &token.text, |symbol| {
                 matches!(symbol.class, Class::Variable | Class::Array | Class::Const)
@@ -333,7 +344,7 @@ impl Analysis {
     }
 
     #[doc = "The innermost visible symbol the predicate accepts, else the first exported one of a reachable file."]
-    fn named_matching(
+    pub(crate) fn named_matching(
         &self,
         file: usize,
         offset: usize,

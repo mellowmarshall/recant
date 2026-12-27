@@ -14,7 +14,7 @@ pub fn optimize(
     costs: &LinkCosts,
     objective: Objective,
 ) -> Result<Partition, &'static str> {
-    Graph::new(stages, edges, costs)?.solve(objective, None)
+    Graph::new(stages, edges, Fabric::Fusible(costs))?.solve(objective, None)
 }
 
 /// Reoptimize under both choices for the indexed edge. Refuse the
@@ -29,7 +29,7 @@ pub fn advise_fusion(
     if edge >= edges.len() {
         return Err("unknown edge");
     }
-    let graph = Graph::new(stages, edges, costs)?;
+    let graph = Graph::new(stages, edges, Fabric::Fusible(costs))?;
     let fused = graph.solve(objective, Some((edge, false)))?;
     let split = graph.solve(objective, Some((edge, true)))?;
     let savings = |price: fn(&Cut) -> f64| {
@@ -43,10 +43,47 @@ pub fn advise_fusion(
     })
 }
 
+/// MIR retains every FIFO, even between regions of the same domain.
+/// The caller supplies width, clock and endpoint dependent physical prices.
+pub(crate) type PhysicalPrice<'a> =
+    dyn Fn(usize, SpatialDomain, SpatialDomain, SpatialLink) -> Option<(Cut, f64)> + 'a;
+
+pub(crate) fn optimize_physical(
+    stages: &[StageNode],
+    edges: &[DataflowEdge],
+    price: &PhysicalPrice<'_>,
+    objective: Objective,
+) -> Result<(Partition, Vec<usize>), &'static str> {
+    if stages.is_empty() && edges.is_empty() {
+        return Ok((
+            Partition {
+                domains: Vec::new(),
+                cuts: Vec::new(),
+                energy_pj: 0.0,
+                latency_ps: 0.0,
+            },
+            Vec::new(),
+        ));
+    }
+    let graph = Graph::new(stages, edges, Fabric::Physical(price))?;
+    let order = graph
+        .order
+        .iter()
+        .filter(|d| d.incoming.is_none())
+        .map(|d| d.stage)
+        .collect();
+    Ok((graph.solve(objective, None)?, order))
+}
+
+enum Fabric<'a> {
+    Fusible(&'a LinkCosts),
+    Physical(&'a PhysicalPrice<'a>),
+}
+
 struct Graph<'a> {
     stages: &'a [StageNode],
     edges: &'a [DataflowEdge],
-    costs: &'a LinkCosts,
+    fabric: Fabric<'a>,
     order: Vec<Decision>,
 }
 
@@ -64,15 +101,17 @@ impl<'a> Graph<'a> {
     fn new(
         stages: &'a [StageNode],
         edges: &'a [DataflowEdge],
-        costs: &'a LinkCosts,
+        fabric: Fabric<'a>,
     ) -> Result<Self, &'static str> {
         let n = stages.len();
         if n == 0 {
             return Err("empty graph");
         }
-        for price in costs.links.into_iter().chain([costs.eoe]) {
-            if !valid(price.pj_per_word) || !valid(price.latency_ps) {
-                return Err("invalid transmission cost");
+        if let Fabric::Fusible(costs) = fabric {
+            for price in costs.links.into_iter().chain([costs.eoe]) {
+                if !valid(price.pj_per_word) || !valid(price.latency_ps) {
+                    return Err("invalid transmission cost");
+                }
             }
         }
         let mut ids = BTreeMap::new();
@@ -93,7 +132,7 @@ impl<'a> Graph<'a> {
             let src = *ids.get(&edge.src_stage).ok_or("unknown source")?;
             let dst = *ids.get(&edge.dst_stage).ok_or("unknown destination")?;
             if src == dst
-                || edge.words_per_batch == 0
+                || (edge.words_per_batch == 0 && matches!(fabric, Fabric::Fusible(_)))
                 || edge.words_per_batch > stages[src].words_out
                 || edge.allowed_links.is_empty()
             {
@@ -129,7 +168,7 @@ impl<'a> Graph<'a> {
         Ok(Self {
             stages,
             edges,
-            costs,
+            fabric,
             order,
         })
     }
@@ -220,34 +259,66 @@ impl<'a> Graph<'a> {
             return None;
         }
         let edge = &self.edges[index];
-        let (delay, energy) = if split {
-            let link = SpatialLink::ALL[choice];
-            let eoe = (from == SpatialDomain::Optical) != (to == SpatialDomain::Optical);
-            if !edge.allowed_links.contains(&link) || (link == SpatialLink::OpticalWdm) != eoe {
-                return None;
+        let (delay, energy) = match self.fabric {
+            Fabric::Physical(price) => {
+                let link = SpatialLink::ALL[choice];
+                if !edge.allowed_links.contains(&link) {
+                    return None;
+                }
+                let checked_price = |link| {
+                    price(index, from, to, link).filter(|(cut, delay)| {
+                        valid(cut.link_pj) && valid(cut.eoe_pj) && valid(*delay)
+                    })
+                };
+                let (cut, delay) = checked_price(link)?;
+                let energy = cut.link_pj + cut.eoe_pj;
+                if edge.allowed_links.iter().any(|&other| {
+                    if other == link {
+                        return false;
+                    }
+                    let Some((alt, time)) = checked_price(other) else {
+                        return false;
+                    };
+                    let cost = alt.link_pj + alt.eoe_pj;
+                    cost <= energy
+                        && time <= delay
+                        && (cost < energy || time < delay || (other as usize) < choice)
+                }) {
+                    return None;
+                }
+                path.cuts.push(cut);
+                (delay, energy)
             }
-            let price = self.costs.links[choice];
-            let words = f64::from(edge.words_per_batch);
-            let mut delay = price.latency_ps;
-            let mut eoe_pj = 0.0;
-            if eoe {
-                delay += self.costs.eoe.latency_ps;
-                eoe_pj = self.costs.eoe.pj_per_word * words;
+            Fabric::Fusible(costs) if split => {
+                let link = SpatialLink::ALL[choice];
+                let eoe = (from == SpatialDomain::Optical) != (to == SpatialDomain::Optical);
+                if !edge.allowed_links.contains(&link) || (link == SpatialLink::OpticalWdm) != eoe {
+                    return None;
+                }
+                let price = costs.links[choice];
+                let words = f64::from(edge.words_per_batch);
+                let mut delay = price.latency_ps;
+                let mut eoe_pj = 0.0;
+                if eoe {
+                    delay += costs.eoe.latency_ps;
+                    eoe_pj = costs.eoe.pj_per_word * words;
+                }
+                let link_pj = price.pj_per_word * words;
+                path.cuts.push(Cut {
+                    edge: index,
+                    link,
+                    link_pj,
+                    eoe_pj,
+                    eoe,
+                });
+                (delay, link_pj + eoe_pj)
             }
-            let link_pj = price.pj_per_word * words;
-            path.cuts.push(Cut {
-                edge: index,
-                link,
-                link_pj,
-                eoe_pj,
-                eoe,
-            });
-            (delay, link_pj + eoe_pj)
-        } else if choice == 0 {
-            (0.0, 0.0)
-        } else {
-            return None;
+            Fabric::Fusible(_) if choice == 0 => (0.0, 0.0),
+            Fabric::Fusible(_) => return None,
         };
+        if edge.words_per_batch == 0 {
+            return Some(energy);
+        }
         let end = path.finish[src] + delay + stage.stage_latency_ps[to as usize];
         path.finish[dst] = path.finish[dst].max(end);
         Some(energy)

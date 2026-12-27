@@ -1,7 +1,7 @@
 #![doc = "Exact region placement and bounded burst scheduling for Edition 2028."]
 
 pub mod buffer;
-mod partition;
+pub(crate) mod partition;
 mod report;
 pub mod suite;
 

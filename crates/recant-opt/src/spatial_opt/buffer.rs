@@ -52,22 +52,45 @@ pub fn size_buffers(actors: &[Actor], channels: &[Channel]) -> Result<BufferSizi
     let peaks = network
         .run(u64::MAX)
         .ok_or("deadlock without backpressure")?;
-    let n_zero_stall = *peaks.iter().max().ok_or("empty network")?;
-    let mut lo = network.initial.iter().copied().max().unwrap_or(0).max(1);
-    let mut hi = n_zero_stall;
+    Ok(size_by_replay(peaks, &network.initial, |depth| {
+        network.run(depth).is_some()
+    }))
+}
+
+/// Both atomic actors and MIR steps supply an unbounded clock replay and
+/// their own completion predicate. Every declared FIFO needs at least one
+/// slot, including idle FIFOs with no launches in this batch.
+pub(crate) fn size_by_replay(
+    mut peaks: Vec<u64>,
+    floors: &[u64],
+    live: impl FnMut(u64) -> bool,
+) -> BufferSizing {
+    let mut lower = 0;
+    for (peak, &floor) in peaks.iter_mut().zip(floors) {
+        let min = floor.max(1);
+        *peak = (*peak).max(min);
+        lower = lower.max(min);
+    }
+    let n_zero_stall = peaks.iter().copied().max().unwrap_or(0);
+    BufferSizing {
+        n_min_live: minimum_live(lower, n_zero_stall, live),
+        n_zero_stall,
+        peaks,
+    }
+}
+
+/// Shared monotone credit search. The caller supplies a known live upper
+/// bound and the exact completion predicate for its firing granularity.
+pub(crate) fn minimum_live(mut lo: u64, mut hi: u64, mut live: impl FnMut(u64) -> bool) -> u64 {
     while lo < hi {
         let depth = lo + (hi - lo) / 2;
-        if network.run(depth).is_some() {
+        if live(depth) {
             hi = depth;
         } else {
             lo = depth + 1;
         }
     }
-    Ok(BufferSizing {
-        n_min_live: lo,
-        n_zero_stall,
-        peaks,
-    })
+    lo
 }
 
 struct Ports {

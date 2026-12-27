@@ -27,6 +27,7 @@ pub mod rules;
 pub mod scratch;
 pub mod select;
 pub mod size;
+pub mod spatial;
 pub mod spill;
 mod spill_run;
 pub mod worst;
@@ -38,6 +39,10 @@ use recant_mir::invert;
 use recant_mir::ir::{Dir, Instr, Module, Proc};
 use recant_mir::wf::Checked;
 use regs::{Layout, MAX_VARS};
+pub use spatial::{
+    LoweredSpatialPisa, SpatialBackendError, SpatialMemoryMap, SpatialRun, lower_spatial_to_pisa,
+    run_lowered_forward, run_lowered_roundtrip,
+};
 use std::borrow::Cow;
 use std::fmt;
 

@@ -27,6 +27,31 @@ This file is the crate's documentation (the crate root includes it).
 | `emitted` | The emitted code of a procedure or a block, and the parts the far fixpoint and the program checks read |
 | `worst` | The PISA-T worst case of each target: the R-MIR worst case's rules (`recant_mir::cost`) over each block's code (`BlockCode`) |
 
+## Edition 2028 spatial networks
+
+`spatial::lower_spatial_to_pisa` checks a finite `SpatialProgram` with the
+MIR validator, then schedules each region in trace order when it has the
+required FIFO token or credit. The selected MIR policy breaks ties.
+The default image starts with empty FIFOs. For resident tokens, both run
+helpers use `for_input` to specialize the schedule and slot addresses by
+input queue length. The same image works for all payloads of those lengths.
+
+`memory()` gives half-open EXCH-RAM ranges in words. Load each region in
+register order and each input FIFO from its first slot in head-to-tail
+order. Leave the other slots, receipt ranges and machine registers zero.
+Only r1 through r3 serve as scratch. A paired `PARKZ` and `WAKEZ` checks
+zero destinations and discarded high bits. A violation stops with `TNull`.
+
+`run_lowered_forward` stops at `HALT` and returns the raw machine and MIR
+execution, including transfer and commitment logs. Each `Commit` moves one
+word to a dedicated receipt in RAM. `run_lowered_roundtrip` refuses such
+traces at the spatial horizon. Otherwise it reverses every completed step
+and checks the entire entry machine, including park flags and unused slots.
+
+Run `cargo run --locked -p recant-backend --example spatial_pisa -- OUTPUT_DIR`
+to write the JSON and Markdown differential reports. Link estimates come
+from the MIR cost model and are **`[I] UNCALIBRATED`**.
+
 ## Register allocation
 
 The `regs` module documentation gives the layout, the one place that says

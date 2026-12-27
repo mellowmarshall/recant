@@ -71,6 +71,40 @@ pub(super) fn begin_panel(view: &str, height: f64, title: &str, note: &str) -> D
     doc
 }
 
+pub(super) fn trim_label(label: &str, columns: usize) -> String {
+    let width = |c: char| if c.is_ascii() { 1 } else { 2 };
+    if label.chars().map(width).sum::<usize>() <= columns {
+        return label.to_owned();
+    }
+    let mut used = 2;
+    let mut visible = String::new();
+    for ch in label.chars() {
+        used += width(ch);
+        if used > columns {
+            break;
+        }
+        visible.push(ch);
+    }
+    visible.push('…');
+    visible
+}
+
+pub(super) fn column_text(doc: &mut Doc, x: f64, y: f64, class: &str, label: &str, columns: usize) {
+    doc.open("g", &[]);
+    doc.text_el("title", &[], label);
+    doc.text_el(
+        "text",
+        &[
+            ("x", &Px(x)),
+            ("y", &Px(y)),
+            ("class", &class),
+            ("style", &"font:12px monospace"),
+        ],
+        &trim_label(label, columns),
+    );
+    doc.close();
+}
+
 pub(super) fn text(doc: &mut Doc, x: f64, y: f64, class: &str, label: &str) {
     doc.text_el(
         "text",
@@ -172,4 +206,104 @@ pub(super) fn label(value: &str, field: &'static str) -> Result<(), VizError> {
         return Err(invalid(field, "expected printable XML text"));
     }
     Ok(())
+}
+
+/// Validate printable XML text with a field-specific byte ceiling reported as
+/// [`VizError::InvalidParameter`].
+pub(super) fn bounded_label(
+    value: &str,
+    field: &'static str,
+    max_len: usize,
+) -> Result<(), VizError> {
+    if value.trim().is_empty() {
+        return Err(VizError::EmptyLabel(field));
+    }
+    if value.len() > max_len {
+        return Err(invalid(
+            field,
+            format!("label length {} exceeds limit {max_len}", value.len()),
+        ));
+    }
+    if value
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '\u{fffe}' | '\u{ffff}'))
+    {
+        return Err(invalid(field, "expected printable XML text"));
+    }
+    Ok(())
+}
+
+/// Canonicalize IEEE-754 negative zero (`-0.0`) to positive zero (`0.0`).
+pub(super) fn canon_zero(v: f64) -> f64 {
+    if v == 0.0 { 0.0 } else { v }
+}
+
+/// Begin a standalone panel with explicit canvas width and provenance badge.
+pub(super) fn begin_tagged_panel(
+    view: &str,
+    width: f64,
+    height: f64,
+    provenance: ProvenanceTag,
+    title: &str,
+    note: &str,
+) -> Doc {
+    let badge = provenance.badge();
+    let mut doc = Doc::new();
+    let f = Frame {
+        w: width,
+        h: height,
+        top: 0.0,
+        bottom: 0.0,
+        left: 28.0,
+        right: 52.0,
+    };
+    chart::begin(
+        &mut doc,
+        &f,
+        view,
+        &[("data-provenance", &badge)],
+        title,
+        note,
+    );
+    chart::heading(&mut doc, &f, title, note);
+    let bx = width - 230.0;
+    if provenance.is_calibrated() {
+        doc.leaf(
+            "rect",
+            &[
+                ("x", &Px(bx)),
+                ("y", &11),
+                ("width", &202),
+                ("height", &30),
+                ("rx", &6),
+                ("fill", &"var(--s5)"),
+                ("fill-opacity", &"0.12"),
+                ("stroke", &"var(--s5)"),
+                ("stroke-width", &"2"),
+            ],
+        );
+        doc.text_el(
+            "text",
+            &[
+                ("x", &Px(bx + 14.0)),
+                ("y", &32),
+                ("style", &"font:700 15px system-ui;fill:var(--s5)"),
+            ],
+            badge,
+        );
+    } else {
+        doc.leaf(
+            "rect",
+            &[
+                ("class", &"flag"),
+                ("x", &Px(bx)),
+                ("y", &11),
+                ("width", &202),
+                ("height", &30),
+                ("rx", &6),
+            ],
+        );
+        text(&mut doc, bx + 10.0, 32.0, "flag", badge);
+    }
+    doc
 }

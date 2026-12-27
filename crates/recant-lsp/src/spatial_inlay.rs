@@ -15,11 +15,10 @@ pub(crate) fn collect(doc: &Analysis, mut push: impl FnMut(usize, String)) {
             );
         }
     }
-    let routes: BTreeMap<_, _> = model
-        .channels
-        .iter()
-        .map(|ch| (ch.name.as_str(), ch.route()))
-        .collect();
+    let mut routes = BTreeMap::new();
+    for ch in &model.channels {
+        routes.entry(ch.name.as_str()).or_insert_with(|| ch.route());
+    }
     for op in &model.ops {
         if let Some(span) = op.channel_span
             && let Some(name) = op.channel.as_deref()

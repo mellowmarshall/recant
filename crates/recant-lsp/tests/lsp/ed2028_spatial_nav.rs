@@ -2,6 +2,8 @@ use crate::json::{Json, number, object, string};
 use crate::protocol::{Client, at, byte, doc, field, put};
 use crate::queries::{assert_clean, range_between, ranged_doc, started};
 
+mod qualified;
+mod recovery;
 mod renames;
 
 const URI: &str = "file:///spatial/pipeline.rc";

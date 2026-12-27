@@ -306,34 +306,51 @@ fn recover_channel(source: &Source, start: usize) -> Option<(ChannelInfo, usize)
     ))
 }
 
-fn operation(tokens: &[Token], i: usize) -> Option<ChannelOpKind> {
+fn operation(source: &Source, i: usize) -> Option<(ChannelOpKind, Option<&Token>)> {
+    let tokens = &source.tokens;
     let tok = tokens.get(i)?;
-    let inverse = || {
-        tokens
-            .get(i + 1)
-            .is_some_and(|t| t.kind == Kind::Identifier)
-            && tokens
-                .get(i + 2)
-                .is_none_or(|t| matches!(t.text.as_str(), "," | ";" | "}"))
+    let kind = match (tok.kind, tok.text.as_str()) {
+        (Kind::Terminal, "send") => ChannelOpKind::Send,
+        (Kind::Terminal, "recv") => ChannelOpKind::Recv,
+        (Kind::Terminal, "commit") => ChannelOpKind::Commit,
+        (Kind::Identifier, "unsend") => ChannelOpKind::Unsend,
+        (Kind::Identifier, "unrecv") => ChannelOpKind::Unrecv,
+        _ => return None,
     };
-    match (tok.kind, tok.text.as_str()) {
-        (Kind::Terminal, "send") => Some(ChannelOpKind::Send),
-        (Kind::Terminal, "recv") => Some(ChannelOpKind::Recv),
-        (Kind::Terminal, "commit") => Some(ChannelOpKind::Commit),
-        (Kind::Identifier, "unsend") if inverse() => Some(ChannelOpKind::Unsend),
-        (Kind::Identifier, "unrecv") if inverse() => Some(ChannelOpKind::Unrecv),
-        _ => None,
+    let next = tokens.get(i + 2);
+    let channel = tokens.get(i + 1).filter(|t| {
+        if t.kind != Kind::Identifier {
+            return false;
+        }
+        if kind == ChannelOpKind::Commit {
+            return next
+                .is_none_or(|n| matches!(n.text.as_str(), ";" | "}") || line_break(source, t, n));
+        }
+        if line_break(source, tok, t) {
+            return next.is_some_and(|n| n.text == ",");
+        }
+        next.is_none_or(|n| {
+            !matches!(
+                n.text.as_str(),
+                "+=" | "-=" | "^=" | "=" | "<=>" | "." | "[" | "(" | "::" | ":"
+            ) || line_break(source, t, n)
+        })
+    });
+    if matches!(kind, ChannelOpKind::Unsend | ChannelOpKind::Unrecv)
+        && (channel.is_none() || next.is_some_and(|n| !matches!(n.text.as_str(), "," | ";" | "}")))
+    {
+        return None;
     }
+    Some((kind, channel))
 }
 
 pub(crate) fn collect_ops(source: &Source, model: &mut SpatialModel) {
     let tokens = &source.tokens;
     let proc_spans = collect_proc_spans(source, model);
     for (i, tok) in tokens.iter().enumerate() {
-        let Some(kind) = operation(tokens, i) else {
+        let Some((kind, chan_tok)) = operation(source, i) else {
             continue;
         };
-        let chan_tok = tokens.get(i + 1).filter(|t| t.kind == Kind::Identifier);
         let mut end_span = chan_tok.map_or(tok.span, |t| t.span);
         let mut place = None;
         if kind != ChannelOpKind::Commit
@@ -349,7 +366,7 @@ pub(crate) fn collect_ops(source: &Source, model: &mut SpatialModel) {
                 if brackets == 0
                     && (t.text == ";"
                         || t.text == "}"
-                        || operation(tokens, cursor).is_some()
+                        || operation(source, cursor).is_some()
                         || (cursor > i + 3 && line_break(source, &tokens[cursor - 1], t)))
                 {
                     break;

@@ -3,7 +3,7 @@ use crate::json::{Json, object};
 use crate::protocol::{Client, apply, at, doc, field, invalid, rename};
 use crate::queries::{assert_clean, range_between, started};
 
-fn renamed(client: &mut Client, text: &str, offset: usize, name: &str) -> String {
+pub(super) fn renamed(client: &mut Client, text: &str, offset: usize, name: &str) -> String {
     let edit = client.result("textDocument/rename", rename(URI, text, offset, name));
     let changes = field(&edit, "changes");
     let edits = field(changes, URI);

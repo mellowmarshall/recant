@@ -77,18 +77,21 @@ impl Analysis {
         match parts.as_slice() {
             [name] => self.named(file, offset, name, None),
             [first, second] => {
-                if let Some(target) = self.module(file, first) {
-                    return self.exported_in(target, second, &[]);
+                let module = self.module(file, first);
+                if let Some(target) = module
+                    && let Some(export) = self.exported_in(target, second, &[])
+                {
+                    return Some(export);
                 }
                 if recant_syntax::edition::is_spatial(&self.graph.files[file].tokens)
                     && let Some(region) = self.named(file, offset, first, Some(Class::Region))
+                    && let Some(member) =
+                        crate::spatial_symbols::region_member(self, file, region.symbol, second)
                 {
-                    return crate::spatial_symbols::region_member(
-                        self,
-                        file,
-                        region.symbol,
-                        second,
-                    );
+                    return Some(member);
+                }
+                if module.is_some() {
+                    return None;
                 }
                 let (ty, _) = self
                     .resolve_record(file, offset, first, false)

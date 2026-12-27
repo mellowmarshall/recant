@@ -1,16 +1,20 @@
 use crate::analysis::{Analysis, Resolved};
-use crate::symbols::{self, Class};
+use crate::symbols::{self, Class, Symbol};
 use recant_ast::span::Span;
 use recant_syntax::lexer::{Kind, Token};
 
-fn qualifier(tokens: &[Token], index: usize) -> bool {
-    let Some([_, separator, member, next, ..]) = tokens.get(index..) else {
+fn qualifier(doc: &Analysis, index: usize, region: &Symbol) -> bool {
+    let tokens = &doc.graph.files[0].tokens;
+    let Some([_, separator, member, rest @ ..]) = tokens.get(index..) else {
         return false;
     };
     separator.text == "::"
         && member.kind == Kind::Identifier
-        && (next.text == "("
-            || (next.text == "::" && tokens.get(index + 4).is_some_and(|t| t.text == "<")))
+        && (rest
+            .first()
+            .is_some_and(|next| matches!(next.text.as_str(), "(" | "<"))
+            || matches!(rest, [sep, open, ..] if sep.text == "::" && open.text == "<")
+            || crate::spatial_symbols::region_member(doc, 0, region, &member.text).is_some())
 }
 
 pub(crate) fn target(doc: &Analysis, offset: usize) -> Option<(&Token, Resolved<'_>)> {
@@ -21,7 +25,7 @@ pub(crate) fn target(doc: &Analysis, offset: usize) -> Option<(&Token, Resolved<
     if hit.file == 0 && token.span != hit.symbol.selection {
         let valid = match hit.symbol.class {
             Class::Region => {
-                doc.spatial.is_channel_endpoint(token.span) || qualifier(tokens, index)
+                doc.spatial.is_channel_endpoint(token.span) || qualifier(doc, index, hit.symbol)
             }
             Class::Channel => doc.spatial.is_channel_op_target(token.span),
             _ => true,
@@ -52,7 +56,7 @@ pub(crate) fn spans(doc: &Analysis, hit: &Resolved<'_>, declaration: bool) -> Op
             let tokens = &doc.graph.files[0].tokens;
             for (index, token) in tokens.iter().enumerate() {
                 if token.text == name
-                    && qualifier(tokens, index)
+                    && qualifier(doc, index, hit.symbol)
                     && doc
                         .resolve(0, index)
                         .is_some_and(|other| std::ptr::eq(other.symbol, hit.symbol))

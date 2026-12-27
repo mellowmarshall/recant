@@ -3,7 +3,23 @@ use crate::json::{Json, object, string};
 use crate::symbols::{Class, Symbol};
 use recant_ast::span::Span;
 
+fn shared_qualifier(doc: &Analysis, name: &str) -> bool {
+    doc.graph.files[0]
+        .imports
+        .iter()
+        .any(|import| import.alias.as_deref() == Some(name))
+        || doc.index.by_name(0, name).iter().any(|&index| {
+            matches!(
+                doc.indexes[0][index].class,
+                Class::Struct | Class::Enum | Class::Trait | Class::TypeAlias | Class::TypeParam
+            )
+        })
+}
+
 pub(crate) fn unambiguous(doc: &Analysis, symbol: &Symbol) -> bool {
+    if symbol.class == Class::Region && shared_qualifier(doc, &symbol.name) {
+        return false;
+    }
     doc.index
         .by_name(0, &symbol.name)
         .iter()
@@ -14,11 +30,7 @@ pub(crate) fn unambiguous(doc: &Analysis, symbol: &Symbol) -> bool {
 fn conflicts(doc: &Analysis, symbol: &Symbol, name: &str) -> bool {
     doc.named_matching(0, symbol.selection.start, name, Symbol::top_level)
         .is_some()
-        || (symbol.class == Class::Region
-            && doc.graph.files[0]
-                .imports
-                .iter()
-                .any(|import| import.alias.as_deref() == Some(name)))
+        || (symbol.class == Class::Region && shared_qualifier(doc, name))
 }
 
 pub(crate) fn edits(doc: &Analysis, symbol: &Symbol, name: &str, sites: Vec<Span>) -> Option<Json> {

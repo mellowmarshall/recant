@@ -298,6 +298,7 @@ impl Analysis {
             }
             Some("for")
                 if index >= 3
+                    && !qualified_member
                     && tokens[index - 3].text == "proof"
                     && tokens[index - 2].kind == Kind::Identifier =>
             {
@@ -313,19 +314,31 @@ impl Analysis {
             _ if next == Some("for") => self
                 .named(file, token.span.start, &token.text, Some(Class::Trait))
                 .or_else(|| self.named(file, token.span.start, &token.text, None)),
-            _ if qualified_member => self
-                .named(file, token.span.start, &token.text, Some(Class::Enum))
-                .or_else(|| self.named(file, token.span.start, &token.text, Some(Class::Struct)))
-                .or_else(|| self.named(file, token.span.start, &token.text, Some(Class::Trait)))
-                .or_else(|| self.named(file, token.span.start, &token.text, Some(Class::TypeAlias)))
-                .or_else(|| self.named(file, token.span.start, &token.text, Some(Class::TypeParam)))
-                .or_else(|| {
-                    recant_syntax::edition::is_spatial(tokens)
-                        .then(|| {
-                            self.named(file, token.span.start, &token.text, Some(Class::Region))
-                        })
-                        .flatten()
-                }),
+            _ if qualified_member => {
+                let named = |class| self.named(file, token.span.start, &token.text, Some(class));
+                let mut region = None;
+                if recant_syntax::edition::is_spatial(tokens) {
+                    let member = &tokens.get(index + 2)?.text;
+                    if let Some(target) = self.module(file, &token.text)
+                        && self.exported_in(target, member, &[]).is_some()
+                    {
+                        return None;
+                    }
+                    region = named(Class::Region);
+                    if let Some(hit) = &region
+                        && crate::spatial_symbols::region_member(self, file, hit.symbol, member)
+                            .is_some()
+                    {
+                        return region;
+                    }
+                }
+                named(Class::Enum)
+                    .or_else(|| named(Class::Struct))
+                    .or_else(|| named(Class::Trait))
+                    .or_else(|| named(Class::TypeAlias))
+                    .or_else(|| named(Class::TypeParam))
+                    .or(region)
+            }
             _ if receiver => self.named_matching(file, token.span.start, &token.text, |symbol| {
                 matches!(symbol.class, Class::Variable | Class::Array | Class::Const)
             }),

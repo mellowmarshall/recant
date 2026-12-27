@@ -90,6 +90,7 @@ pub mod sdf;
 pub mod sim;
 pub mod sim_obi;
 pub mod spatial_crossover;
+pub mod spatial_roofline;
 pub mod spef;
 pub mod spef_nets;
 #[path = "../firmware/src/suite.rs"]

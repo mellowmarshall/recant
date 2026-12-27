@@ -33,6 +33,10 @@ impl Fabric {
         }
     }
 
+    pub(crate) fn pj_per_bit(self, c: Config) -> f64 {
+        self.price(c).pj_per_bit(c.distance_mm)
+    }
+
     pub(super) fn price(self, c: Config) -> Link {
         let wire = c.wire_pj_per_bit_mm;
         let bump = c.bump_pj_per_bit;

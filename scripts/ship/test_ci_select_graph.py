@@ -128,6 +128,17 @@ class CiSelectGraphRepoTests(unittest.TestCase):
                 f"{path}: {sel}",
             )
 
+        # recant-core-model and recant-spice soundly exclude cli_selfhost and cli_bindgen_cgen.
+        for path in ("crates/recant-core-model/src/lib.rs", "crates/recant-spice/src/lib.rs"):
+            sel = self._select([path])
+            cli_tgts = (sel.get("targets") or {}).get("recant-cli")
+            self.assertIsNotNone(cli_tgts, f"{path}: {sel}")
+            self.assertNotIn("cli_selfhost", cli_tgts, f"{path}: {sel}")
+            self.assertNotIn("cli_bindgen_cgen", cli_tgts, f"{path}: {sel}")
+            self.assertIn("cli", cli_tgts, f"{path}: {sel}")
+            self.assertIn("cli_prove", cli_tgts, f"{path}: {sel}")
+            self.assertIn("cli_stdlib", cli_tgts, f"{path}: {sel}")
+
         # Build transitive module -> crate dependency map inside recant-cli/src/ and recant-engine/src/.
         engine_mod_deps: dict[str, set[str]] = {}
         for path, text in self.rs_sources.items():
@@ -152,6 +163,8 @@ class CiSelectGraphRepoTests(unittest.TestCase):
             "crates/recant-cgen": ('"bindgen"', '"cgen"'),
             "crates/recant-engine": ('"fix"',),
             "crates/recant-baseline": ('"scorecard"',),
+            "crates/recant-core-model": ('"profile"', '"diff"'),
+            "crates/recant-spice": ('"profile"', '"netlist"', '"fix"'),
         }
 
         for src_crate, hub_map in ci_select_graph.HUB_NARROWING.items():
@@ -179,7 +192,7 @@ class CiSelectGraphRepoTests(unittest.TestCase):
                             if rust_dep in engine_mod_deps.get(em, ()):
                                 self.fail(f"{path} calls recant_engine::{em} -> {rust_dep}, omitted from HUB_NARROWING[{src_crate!r}][{hub_dir!r}] (target {tgt!r})")
                         for sub in cli_subcmds.get(src_crate, ()):
-                            if sub in code and ("recant(" in code or "recant_in(" in code):
+                            if re.search(rf"recant(?:_in|_stdin|_ok)?\s*\([^;]*?\[\s*{re.escape(sub)}", code):
                                 self.fail(f"{path} invokes CLI subcommand {sub} ({src_crate}), omitted from HUB_NARROWING[{src_crate!r}][{hub_dir!r}] (target {tgt!r})")
 
     def test_playbook_probes_all_pass_against_real_tree(self) -> None:

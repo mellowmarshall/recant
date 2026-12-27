@@ -54,8 +54,19 @@ HUB_NARROWING: dict[str, dict[str, tuple[str, ...]]] = {
             "cli",
         ),
     },
+    "crates/recant-core-model": {
+        "crates/recant-cli": ("recant_cli", "cli", "cli_prove", "cli_stdlib"),
+    },
     "crates/recant-spice": {
         "crates/recant-smt": ("recant_smt", "certs_cgen_netlist"),
+        "crates/recant-cli": (
+            "recant_cli",
+            "cli",
+            "cli_fmt",
+            "cli_netlist_onnx",
+            "cli_prove",
+            "cli_stdlib",
+        ),
     },
     "crates/recant-engine": {
         "crates/recant-cli": ("recant_cli", "cli_fmt", "cli_stdlib", "cli"),
@@ -240,61 +251,79 @@ def build_inclusion_readers(rs_sources: dict[str, str]) -> dict[str, set[str]]:
     """Map included file/dir path -> set of .rs files referencing it via #[path]/include*!/mod/CARGO_MANIFEST_DIR."""
     readers: dict[str, set[str]] = {}
     for src_path, text in rs_sources.items():
+        has_path_or_mod = "#[path" in text or "mod " in text or "mod\t" in text
+        has_include = "include" in text and "!" in text
+        has_cross_test = "/tests" in text
+        if not (has_path_or_mod or has_include or has_cross_test):
+            continue
+
         base_dir = posixpath.dirname(src_path)
         stem = posixpath.basename(src_path).removesuffix(".rs")
         sub_dir = base_dir if _is_mod_root(src_path) else posixpath.join(base_dir, stem)
 
+        need_code_text = has_include or has_cross_test
         code_lines: list[str] = []
         pending_path: str | None = None
         for raw in text.splitlines():
             line = raw.strip()
             if not line or line.startswith("//"):
                 continue
-            code_lines.append(line)
-            pm = PATH_ATTR_RE.search(line)
-            if pm:
-                pending_path = pm.group(1)
-            rest = LEADING_ATTRS_RE.sub("", line).strip()
-            if not rest:
+            if need_code_text:
+                code_lines.append(line)
+            if not has_path_or_mod:
                 continue
-            mm = MOD_DECL_RE.match(rest)
-            if mm:
-                mod_name = mm.group(1)
-                if pending_path is not None:
-                    rel = pending_path
-                    pending_path = None
-                    if "{" not in rel and "}" not in rel:
-                        for anchor in (base_dir, sub_dir):
-                            cand = posixpath.normpath(posixpath.join(anchor, rel))
-                            if not cand.startswith("..") and (cand in rs_sources or anchor == base_dir):
+            if "#[path" in line:
+                pm = PATH_ATTR_RE.search(line)
+                if pm:
+                    pending_path = pm.group(1)
+            if "mod " in line:
+                rest = LEADING_ATTRS_RE.sub("", line).strip() if line.startswith("#[") else line
+                if not rest:
+                    continue
+                mm = MOD_DECL_RE.match(rest)
+                if mm:
+                    mod_name = mm.group(1)
+                    if pending_path is not None:
+                        rel = pending_path
+                        pending_path = None
+                        if "{" not in rel and "}" not in rel:
+                            for anchor in (base_dir, sub_dir):
+                                cand = posixpath.normpath(posixpath.join(anchor, rel))
+                                if not cand.startswith("..") and (cand in rs_sources or anchor == base_dir):
+                                    readers.setdefault(cand, set()).add(src_path)
+                                    if cand in rs_sources:
+                                        break
+                    else:
+                        for cand in (
+                            posixpath.normpath(posixpath.join(sub_dir, f"{mod_name}.rs")),
+                            posixpath.normpath(posixpath.join(sub_dir, mod_name, "mod.rs")),
+                        ):
+                            if not cand.startswith("..") and cand in rs_sources:
                                 readers.setdefault(cand, set()).add(src_path)
-                                if cand in rs_sources:
-                                    break
-                else:
-                    for cand in (
-                        posixpath.normpath(posixpath.join(sub_dir, f"{mod_name}.rs")),
-                        posixpath.normpath(posixpath.join(sub_dir, mod_name, "mod.rs")),
-                    ):
-                        if not cand.startswith("..") and cand in rs_sources:
-                            readers.setdefault(cand, set()).add(src_path)
-                            break
-                continue
-            pending_path = None
+                                break
+                    continue
+            if pending_path is not None and (
+                not line.startswith("#[") or LEADING_ATTRS_RE.sub("", line).strip()
+            ):
+                pending_path = None
 
-        code_text = "\n".join(code_lines)
-        for im in INCLUDE_MACRO_RE.finditer(code_text):
-            rel = im.group(1)
-            if "{" not in rel and "}" not in rel:
-                target = posixpath.normpath(posixpath.join(base_dir, rel)).rstrip("/")
-                if target and not target.startswith(".."):
-                    readers.setdefault(target, set()).add(src_path)
+        if need_code_text:
+            code_text = "\n".join(code_lines)
+            if has_include:
+                for im in INCLUDE_MACRO_RE.finditer(code_text):
+                    rel = im.group(1)
+                    if "{" not in rel and "}" not in rel:
+                        target = posixpath.normpath(posixpath.join(base_dir, rel)).rstrip("/")
+                        if target and not target.startswith(".."):
+                            readers.setdefault(target, set()).add(src_path)
 
-        for cm in CROSS_CRATE_TEST_REF_RE.finditer(code_text):
-            rel_ref = cm.group(1)
-            abs_ref = cm.group(2)
-            target = posixpath.normpath(abs_ref if abs_ref else f"crates/{rel_ref}").rstrip("/")
-            if target and not target.startswith(".."):
-                readers.setdefault(target, set()).add(src_path)
+            if has_cross_test:
+                for cm in CROSS_CRATE_TEST_REF_RE.finditer(code_text):
+                    rel_ref = cm.group(1)
+                    abs_ref = cm.group(2)
+                    target = posixpath.normpath(abs_ref if abs_ref else f"crates/{rel_ref}").rstrip("/")
+                    if target and not target.startswith(".."):
+                        readers.setdefault(target, set()).add(src_path)
     return readers
 
 

@@ -28,9 +28,10 @@ class CiSelectPureTests(unittest.TestCase):
             str(p.relative_to(root)): p.read_text()
             for p in (root / "crates").rglob("*.rs")
         }
+        pre = ci_select.prepare_graph(manifests, sources)
         for changed in ("crates/recant-syntax/src/lib.rs", "spec/lang/grammar.ebnf"):
             with self.subTest(changed=changed):
-                selected = ci_select.select_paths([changed], manifests, sources)
+                selected = ci_select.select_paths([changed], manifests, sources, precomputed=pre)
                 self.assertFalse(selected["full"])
                 self.assertIn("recant-syntax", selected["packages"])
                 self.assertIn("recant-mir", selected["packages"])

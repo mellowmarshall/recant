@@ -66,10 +66,12 @@ class CiBudgetTests(unittest.TestCase):
         self.assertLessEqual(after_build, 10)
 
     def test_compute_build_jobs_caps_parallel_rustc_links_by_ram(self) -> None:
-        # 15 GiB host with 4.8 GiB available: cap Cargo -j to 2 so parallel links never OOM.
+        # 15 GiB host with 4.8 GiB available: cap Cargo -j to 2 (keeps 2 GiB reserve).
         self.assertEqual(ci_budget.compute_build_jobs(20, 20, avail_mem_mb=4800), 2)
-        # 15 GiB host with 12 GiB available: 6 build jobs (~2 GiB headroom each).
-        self.assertEqual(ci_budget.compute_build_jobs(20, 20, avail_mem_mb=12288), 6)
+        # 15 GiB host with 6.6 GiB available: cap Cargo -j to 3.
+        self.assertEqual(ci_budget.compute_build_jobs(20, 20, avail_mem_mb=6600), 3)
+        # 15 GiB host with 12 GiB available: 8 build jobs (~1.25 GiB each + 2 GiB reserve).
+        self.assertEqual(ci_budget.compute_build_jobs(20, 20, avail_mem_mb=12288), 8)
         # 32 GiB available on 16-core host: saturates all 16 cores.
         self.assertEqual(ci_budget.compute_build_jobs(16, 16, avail_mem_mb=32768), 16)
         # Tiny RAM still respects floor=2 (or 1 on 1-core).
@@ -77,7 +79,7 @@ class CiBudgetTests(unittest.TestCase):
         self.assertEqual(ci_budget.compute_build_jobs(1, 1, avail_mem_mb=1024), 1)
 
     def test_allocate_tiers_respects_total_budget_with_and_without_overlap(self) -> None:
-        for total in (1, 2, 4, 6, 10, 12, 16, 20, 32):
+        for total in (1, 2, 4, 6, 10, 12, 13, 14, 16, 20, 32):
             with self.subTest(total=total):
                 seq = ci_budget.allocate_tiers(total, overlap_t2_t3=False)
                 self.assertGreaterEqual(seq["t1_workers"], 1)
@@ -93,7 +95,11 @@ class CiBudgetTests(unittest.TestCase):
                 if total >= 18:
                     # Scales past static 2 workers per shard on idle large hosts.
                     self.assertGreater(seq["t1_workers"], 2)
-                if total >= 12:
+                if 12 <= total <= 13:
+                    # Keep 4 threads per Tier 3 shard so Z3 certs never starve at 2 threads.
+                    self.assertEqual(ov["t2_workers"], 2)
+                    self.assertGreaterEqual(ov["t3_shard_budget"], 4)
+                if total >= 14:
                     # Tier 2 gets 3 parallel single-threaded workers per shard.
                     self.assertEqual(ov["t2_workers"], 3)
                     self.assertEqual(ov["t2_threads"], 1)
@@ -128,7 +134,7 @@ class CiBudgetTests(unittest.TestCase):
         )
         kv = dict(line.split("=", 1) for line in proc.stdout.strip().splitlines())
         self.assertEqual(int(kv["total_budget"]), 12)
-        self.assertEqual(int(kv["build_jobs"]), 6)
+        self.assertEqual(int(kv["build_jobs"]), 8)
         self.assertIn("env:SHIP_QUEUE_CI_CORES", proc.stderr)
 
 

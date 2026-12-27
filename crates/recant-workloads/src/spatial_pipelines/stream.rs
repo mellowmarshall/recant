@@ -55,7 +55,7 @@ impl<T: Default + Eq> BoundedStream<T> {
         self.head = transfers % self.slots.len();
     }
 
-    pub(super) fn at_origin(&self) -> bool {
+    pub(crate) fn at_origin(&self) -> bool {
         self.head == 0
     }
 

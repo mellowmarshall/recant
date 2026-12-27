@@ -1,6 +1,6 @@
 use recant_mir::ir::Dir;
 
-use crate::array::Array;
+use crate::array::{Array, State};
 use crate::gals_channel::Channel;
 use crate::gals_exec::{GalsError, IslandClock, IslandStats};
 use crate::kernels::Plan;
@@ -24,22 +24,79 @@ struct Transfer {
     incoming: Option<u32>,
 }
 
+/// The calendar owns clock and edge accounting for both array slots and
+/// banked word traces. A core issues at most one local slot per edge.
+pub(crate) trait Core: Send + Sync {
+    fn state(&self) -> &State;
+    fn total_ops(&self, dir: Dir) -> u128;
+    fn halted(&self, dir: Dir) -> bool;
+    fn tick(
+        &mut self,
+        dir: Dir,
+        now: u128,
+        links: &mut [Channel],
+        stats: &mut IslandStats,
+    ) -> Result<Tick, GalsError>;
+}
+
 pub(crate) struct Island {
-    pub(crate) array: Array,
+    pub(crate) core: Box<dyn Core>,
     pub(crate) clock: IslandClock,
     pub(crate) stats: IslandStats,
     pub(crate) start_ops: u128,
+}
+
+impl Island {
+    pub(crate) fn new(clock: IslandClock, core: impl Core + 'static) -> Self {
+        Self {
+            clock,
+            core: Box::new(core),
+            stats: IslandStats::default(),
+            start_ops: 0,
+        }
+    }
+}
+
+pub(crate) struct ArrayCore {
+    array: Array,
     ports: Vec<Port>,
     transfers: Vec<Transfer>,
 }
 
 pub(crate) enum Tick {
     Progress,
+    Export(usize),
     Waiting,
     Blocked,
 }
 
-impl Island {
+/// Check the common credit and arrival gates before issuing any local effects.
+pub(crate) fn preflight(
+    channel: &Channel,
+    dir: Dir,
+    now: u128,
+    sending: bool,
+    stats: &mut IslandStats,
+) -> Result<Option<u32>, Tick> {
+    if sending {
+        if channel.can_send(now) {
+            return Ok(None);
+        }
+        stats.send_stalls += 1;
+    } else {
+        if let Some(word) = channel.ready(dir, now) {
+            return Ok(Some(word));
+        }
+        stats.recv_stalls += 1;
+    }
+    Err(if channel.in_flight(now) {
+        Tick::Waiting
+    } else {
+        Tick::Blocked
+    })
+}
+
+impl ArrayCore {
     pub(crate) fn new(clock: IslandClock, plan: Plan) -> Result<Self, GalsError> {
         clock.validate()?;
         let mut array = Array::new(plan.config).map_err(GalsError::Config)?;
@@ -52,9 +109,6 @@ impl Island {
         }
         Ok(Self {
             array,
-            clock,
-            stats: IslandStats::default(),
-            start_ops: 0,
             ports: vec![Port::default(); n],
             transfers: Vec::new(),
         })
@@ -84,86 +138,12 @@ impl Island {
         Ok(())
     }
 
-    /// Read the array's committed non-padding work without scanning its slots.
-    pub(crate) fn total_ops(&self, dir: Dir) -> u128 {
-        let counters = self.array.counters();
-        let activity = match dir {
-            Dir::Forward => &counters.forward,
-            Dir::Backward => &counters.backward,
-        };
-        activity.busy.iter().map(|&n| u128::from(n)).sum()
-    }
-
     fn pc(&self, dir: Dir) -> Option<u64> {
         let cycle = self.array.state().cycle;
         match dir {
             Dir::Forward => (!self.array.done()).then_some(cycle),
             Dir::Backward => cycle.checked_sub(1),
         }
-    }
-
-    pub(crate) fn halted(&self, dir: Dir) -> bool {
-        self.pc(dir).is_none()
-    }
-
-    /// Each side of a physical port can occur just once per slot. Check
-    /// all credits and arrival gates before touching any array or FIFO.
-    pub(crate) fn tick(
-        &mut self,
-        dir: Dir,
-        now: u128,
-        links: &mut [Channel],
-    ) -> Result<Tick, GalsError> {
-        self.transfers.clear();
-        let cfg = self.array.config();
-        let ops = cfg
-            .slot_at(self.pc(dir).expect("live island"))
-            .expect("valid cycle");
-        for (pe, &op) in ops.iter().enumerate() {
-            let Some(port) = op.dir().and_then(|side| cfg.topo.port(pe, side)) else {
-                continue;
-            };
-            let p = &self.ports[port];
-            let binding = match op {
-                Op::Send { .. } => p.tx,
-                Op::Recv { .. } => p.rx,
-                Op::Unsend { .. } if p.tx.is_some() => {
-                    return Err(GalsError::Invalid("forward unsend on link"));
-                }
-                Op::Unrecv { .. } if p.rx.is_some() => {
-                    return Err(GalsError::Invalid("forward unrecv on link"));
-                }
-                _ => None,
-            };
-            let Some(binding) = binding else { continue };
-            let channel = &links[binding.link];
-            let sending = matches!(op, Op::Send { .. }) == (dir == Dir::Forward);
-            let incoming = if sending {
-                None
-            } else {
-                channel.ready(dir, now)
-            };
-            if (sending && !channel.can_send(now)) || (!sending && incoming.is_none()) {
-                if sending {
-                    self.stats.send_stalls += 1;
-                } else {
-                    self.stats.recv_stalls += 1;
-                }
-                return Ok(if channel.in_flight(now) {
-                    Tick::Waiting
-                } else {
-                    Tick::Blocked
-                });
-            }
-            self.transfers.push(Transfer {
-                port,
-                binding,
-                incoming,
-            });
-        }
-        self.issue(dir, now, links)?;
-        self.stats.active_ticks += 1;
-        Ok(Tick::Progress)
     }
 
     /// Array checks the whole slot atomically. On a fault only the
@@ -204,5 +184,73 @@ impl Island {
             }
         }
         result.map(|_| ()).map_err(GalsError::Fault)
+    }
+}
+
+impl Core for ArrayCore {
+    fn state(&self) -> &State {
+        self.array.state()
+    }
+
+    /// Read the array's committed non-padding work without scanning its slots.
+    fn total_ops(&self, dir: Dir) -> u128 {
+        let counters = self.array.counters();
+        let activity = match dir {
+            Dir::Forward => &counters.forward,
+            Dir::Backward => &counters.backward,
+        };
+        activity.busy.iter().map(|&n| u128::from(n)).sum()
+    }
+
+    fn halted(&self, dir: Dir) -> bool {
+        self.pc(dir).is_none()
+    }
+
+    /// Each side of a physical port can occur just once per slot. Check
+    /// all credits and arrival gates before touching any array or FIFO.
+    fn tick(
+        &mut self,
+        dir: Dir,
+        now: u128,
+        links: &mut [Channel],
+        stats: &mut IslandStats,
+    ) -> Result<Tick, GalsError> {
+        self.transfers.clear();
+        let cfg = self.array.config();
+        let ops = cfg
+            .slot_at(self.pc(dir).expect("live island"))
+            .expect("valid cycle");
+        for (pe, &op) in ops.iter().enumerate() {
+            let Some(port) = op.dir().and_then(|side| cfg.topo.port(pe, side)) else {
+                continue;
+            };
+            let p = &self.ports[port];
+            let binding = match op {
+                Op::Send { .. } => p.tx,
+                Op::Recv { .. } => p.rx,
+                Op::Unsend { .. } if p.tx.is_some() => {
+                    return Err(GalsError::Invalid("forward unsend on link"));
+                }
+                Op::Unrecv { .. } if p.rx.is_some() => {
+                    return Err(GalsError::Invalid("forward unrecv on link"));
+                }
+                _ => None,
+            };
+            let Some(binding) = binding else { continue };
+            let channel = &links[binding.link];
+            let sending = matches!(op, Op::Send { .. }) == (dir == Dir::Forward);
+            let incoming = match preflight(channel, dir, now, sending, stats) {
+                Ok(word) => word,
+                Err(stall) => return Ok(stall),
+            };
+            self.transfers.push(Transfer {
+                port,
+                binding,
+                incoming,
+            });
+        }
+        self.issue(dir, now, links)?;
+        stats.active_ticks += 1;
+        Ok(Tick::Progress)
     }
 }

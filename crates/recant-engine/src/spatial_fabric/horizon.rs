@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use recant_energy::WORD_BITS;
 
-use crate::gals_exec::{Dir, GalsError, GalsState, IslandStats};
+use crate::gals_exec::{Dir, GalsError, GalsExecutor, GalsState, IslandStats};
 use crate::gals_wdm::LinkStats;
 use crate::hetero_bridge::IslandSpec;
 
@@ -208,8 +208,7 @@ impl HorizonTracker {
         port: usize,
         port_count: usize,
         bound_tx_ports: &BTreeSet<(usize, usize)>,
-        state: &GalsState,
-        elapsed_ps: u128,
+        machine: &GalsExecutor,
         history: &[ReplayStep],
     ) -> Result<HorizonEvent, SpatialFabricError> {
         if label.trim().is_empty() {
@@ -223,7 +222,8 @@ impl HorizonTracker {
                 "cannot commit internal channel port",
             ));
         }
-        let all_words = &state.islands[island].outputs[port];
+        let local = machine.island_state(island);
+        let all_words = &local.outputs[port];
         let offset = self
             .committed_port_offsets
             .get(&(island, port))
@@ -236,7 +236,7 @@ impl HorizonTracker {
         }
         if self.pre_commit.is_none() {
             self.pre_commit = Some(PreCommitCheckpoint {
-                state: state.clone(),
+                state: machine.state(),
                 history: history.to_vec(),
                 prior_internal_words: self.prior_internal_words,
                 horizon: self.horizon.clone(),
@@ -254,8 +254,8 @@ impl HorizonTracker {
             words: newly_committed,
             committed_words: word_count,
             committed_bits: bit_count,
-            at_elapsed_ps: elapsed_ps,
-            at_island_cycle: state.islands[island].cycle,
+            at_elapsed_ps: machine.elapsed_ps(),
+            at_island_cycle: local.cycle,
             internal_words_before_commit: self.horizon.internal_words,
         };
         self.committed_port_offsets

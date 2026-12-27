@@ -9,6 +9,7 @@ mod channel;
 pub mod exec;
 pub mod horizon;
 pub mod profiles;
+pub(crate) mod region;
 pub mod report;
 pub mod verify;
 

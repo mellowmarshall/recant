@@ -54,6 +54,7 @@ mod photonic_bench;
 mod pool_add;
 mod requant;
 mod reversibility;
+mod spatial_bridge;
 mod spatial_fabric;
 mod spatial_fabric_report;
 mod tank_trace;

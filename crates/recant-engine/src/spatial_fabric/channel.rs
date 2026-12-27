@@ -47,7 +47,55 @@ pub(crate) fn build_profile(
     to: &IslandSpec,
 ) -> Result<(Channel, LinkProfile), SpatialFabricError> {
     spec.validate(from.tech, to.tech, from.clock, to.clock)?;
-    let profile = match spec {
+    let profile = base_profile(spec, from, to);
+    Ok((profile.channel(spec), profile))
+}
+
+/// An electrical medium terminates at electrical pins. An optical core
+/// therefore needs an O/E adapter to launch and an E/O adapter to receive.
+/// Keep the fabric's fixed per-word converter costs and flight delays
+/// (including the SerDes serializer), and price transport at payload width.
+pub(crate) fn build_region_profile(
+    spec: SpatialLinkSpec,
+    from: &IslandSpec,
+    to: &IslandSpec,
+    bits: u16,
+) -> Result<(Channel, LinkProfile), SpatialFabricError> {
+    let optical = matches!(spec, SpatialLinkSpec::OpticalWdm { .. });
+    let pin = |tech| {
+        if !optical && tech == IslandTech::PhotonicMzi {
+            IslandTech::Adiabatic2Lal
+        } else {
+            tech
+        }
+    };
+    spec.validate(pin(from.tech), pin(to.tech), from.clock, to.clock)?;
+    let mut p = base_profile(spec, from, to);
+    p.transport_pj_per_word *= f64::from(bits) / WORD_BITS as f64;
+    if !optical {
+        let tx = Transceiver::default();
+        let src = u64::from(from.tech == IslandTech::PhotonicMzi);
+        let dst = u64::from(to.tech == IslandTech::PhotonicMzi);
+        p.fwd_oe_per_word = src;
+        p.fwd_eo_per_word = dst;
+        p.bwd_oe_per_word = dst;
+        p.bwd_eo_per_word = src;
+        p.fwd_conv_pj_per_word = src as f64 * tx.oe.pj_per_word + dst as f64 * tx.eo.pj_per_word;
+        p.bwd_conv_pj_per_word = dst as f64 * tx.oe.pj_per_word + src as f64 * tx.eo.pj_per_word;
+        p.fwd_flight_ps = p
+            .fwd_flight_ps
+            .checked_add(src * tx.oe.latency_ps + dst * tx.eo.latency_ps)
+            .ok_or(SpatialFabricError::Invalid("adapter delay overflow"))?;
+        p.bwd_flight_ps = p
+            .bwd_flight_ps
+            .checked_add(dst * tx.oe.latency_ps + src * tx.eo.latency_ps)
+            .ok_or(SpatialFabricError::Invalid("adapter delay overflow"))?;
+    }
+    Ok((p.channel(spec), p))
+}
+
+fn base_profile(spec: SpatialLinkSpec, from: &IslandSpec, to: &IslandSpec) -> LinkProfile {
+    match spec {
         SpatialLinkSpec::SyncWire {
             flight_ps,
             wire_pj_per_word,
@@ -135,19 +183,21 @@ pub(crate) fn build_profile(
                 bwd_conv_pj_per_word: bwd_conv_pj,
             }
         }
-    };
-    let forward = Transit {
-        flight_ps: profile.fwd_flight_ps,
-        word_pj: profile.transport_pj_per_word + profile.fwd_conv_pj_per_word,
-    };
-    let backward = Transit {
-        flight_ps: profile.bwd_flight_ps,
-        word_pj: profile.transport_pj_per_word + profile.bwd_conv_pj_per_word,
-    };
-    Ok((
-        Channel::new(spec.depth(), spec.lanes(), forward, backward),
-        profile,
-    ))
+    }
+}
+
+impl LinkProfile {
+    fn channel(self, spec: SpatialLinkSpec) -> Channel {
+        let forward = Transit {
+            flight_ps: self.fwd_flight_ps,
+            word_pj: self.transport_pj_per_word + self.fwd_conv_pj_per_word,
+        };
+        let backward = Transit {
+            flight_ps: self.bwd_flight_ps,
+            word_pj: self.transport_pj_per_word + self.bwd_conv_pj_per_word,
+        };
+        Channel::new(spec.depth(), spec.lanes(), forward, backward)
+    }
 }
 
 pub(crate) fn link_stats(

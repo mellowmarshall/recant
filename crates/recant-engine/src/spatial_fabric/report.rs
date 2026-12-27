@@ -44,7 +44,7 @@ pub(crate) fn md_number(x: f64, prec: usize) -> String {
     }
 }
 
-fn run_json(out: &mut String, run: &SpatialRunStats) {
+pub(crate) fn run_json(out: &mut String, run: &SpatialRunStats) {
     let _ = write!(
         out,
         concat!(

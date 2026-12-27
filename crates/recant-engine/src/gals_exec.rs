@@ -6,7 +6,7 @@ pub use recant_mir::ir::Dir;
 use crate::array::{Fault, State};
 use crate::config::ConfigError;
 use crate::gals_channel::{Channel, PendingWord, Transit};
-use crate::gals_island::{Binding, Island, Tick};
+use crate::gals_island::{ArrayCore, Binding, Island, Tick};
 use crate::gals_wdm::{InterconnectSpec, LinkStats};
 use crate::kernels::Plan;
 
@@ -108,6 +108,7 @@ pub struct GalsExecutor {
     now: u128,
     elapsed_ps: u128,
     ticks: u64,
+    pub(crate) export: Option<(usize, usize)>,
 }
 
 impl GalsExecutor {
@@ -140,16 +141,16 @@ impl GalsExecutor {
         }
         let mut islands = plans
             .into_iter()
-            .map(|(clock, plan)| Island::new(clock, plan))
+            .map(|(clock, plan)| ArrayCore::new(clock, plan).map(|core| (clock, core)))
             .collect::<Result<Vec<_>, _>>()?;
         let mut links = Vec::new();
         for (link, ((a, tx), (b, rx), spec)) in routes.into_iter().enumerate() {
             if a == b || a >= islands.len() || b >= islands.len() {
                 return Err(GalsError::Invalid("link endpoints"));
             }
-            let (sender, receiver) = (islands[a].clock, islands[b].clock);
+            let (sender, receiver) = (islands[a].0, islands[b].0);
             links.push(channel(spec, sender, receiver)?);
-            islands[a].bind(
+            islands[a].1.bind(
                 tx,
                 true,
                 Binding {
@@ -157,7 +158,7 @@ impl GalsExecutor {
                     peer_period: receiver.period_ps,
                 },
             )?;
-            islands[b].bind(
+            islands[b].1.bind(
                 rx,
                 false,
                 Binding {
@@ -166,7 +167,16 @@ impl GalsExecutor {
                 },
             )?;
         }
+        let islands = islands
+            .into_iter()
+            .map(|(clock, core)| Island::new(clock, core))
+            .collect();
+        Ok(Self::assemble(islands, links))
+    }
+
+    pub(crate) fn assemble(islands: Vec<Island>, links: Vec<Channel>) -> Self {
         let mut machine = Self {
+            export: None,
             islands,
             links,
             edges: BinaryHeap::new(),
@@ -177,7 +187,7 @@ impl GalsExecutor {
             ticks: 0,
         };
         machine.start(Dir::Forward);
-        Ok(machine)
+        machine
     }
 
     /// Inspect the whole machine without draining outputs.
@@ -186,7 +196,7 @@ impl GalsExecutor {
             islands: self
                 .islands
                 .iter()
-                .map(|i| i.array.state().clone())
+                .map(|i| i.core.state().clone())
                 .collect(),
             channels: self.links.iter().map(|l| l.snapshot(self.now)).collect(),
         }
@@ -208,7 +218,7 @@ impl GalsExecutor {
     pub(crate) fn issued_ops(&self) -> impl Iterator<Item = u128> + '_ {
         self.islands
             .iter()
-            .map(|i| i.total_ops(self.dir) - i.start_ops)
+            .map(|i| i.core.total_ops(self.dir) - i.start_ops)
     }
 
     fn start(&mut self, dir: Dir) {
@@ -216,8 +226,8 @@ impl GalsExecutor {
         self.blocked.clear();
         for (id, island) in self.islands.iter_mut().enumerate() {
             island.stats = IslandStats::default();
-            island.start_ops = island.total_ops(dir);
-            if !island.halted(dir) {
+            island.start_ops = island.core.total_ops(dir);
+            if !island.core.halted(dir) {
                 self.edges.push(Reverse((island.clock.phase_ps.into(), id)));
             }
         }
@@ -234,15 +244,21 @@ impl GalsExecutor {
         let &Reverse((now, id)) = self.edges.peek().expect("live island");
         let island = &mut self.islands[id];
         let next = now + u128::from(island.clock.period_ps);
-        let tick = island.tick(self.dir, now, &mut self.links)?;
+        let tick = island
+            .core
+            .tick(self.dir, now, &mut self.links, &mut island.stats)?;
         self.now = now;
         self.elapsed_ps = self.elapsed_ps.max(next);
         self.edges.pop();
-        if !island.halted(self.dir) {
+        if !island.core.halted(self.dir) {
             self.edges.push(Reverse((next, id)));
         }
         match tick {
             Tick::Progress => self.blocked.clear(),
+            Tick::Export(port) => {
+                self.blocked.clear();
+                self.export = Some((id, port));
+            }
             Tick::Waiting => {}
             Tick::Blocked => {
                 self.blocked.insert(id);
@@ -265,9 +281,10 @@ impl GalsExecutor {
         if self.dir != dir {
             self.start(dir);
         }
+        self.export = None;
         let mut spent = 0;
         let result = (|| {
-            while !self.edges.is_empty() && spent < max_ticks {
+            while !self.edges.is_empty() && spent < max_ticks && self.export.is_none() {
                 self.ticks = self
                     .ticks
                     .checked_add(1)
@@ -279,6 +296,34 @@ impl GalsExecutor {
         })();
         recant_meter::charge(recant_meter::Unit::Core, spent);
         result
+    }
+
+    pub(crate) fn island_state(&self, id: usize) -> &State {
+        self.islands[id].core.state()
+    }
+
+    pub(crate) fn elapsed_ps(&self) -> u128 {
+        self.elapsed_ps
+    }
+
+    pub(crate) fn ticks(&self) -> u64 {
+        self.ticks
+    }
+
+    pub(crate) fn launched(&self) -> u64 {
+        self.links.iter().map(|link| link.stats.words).sum()
+    }
+
+    pub(crate) fn received(&self) -> impl Iterator<Item = &[u32]> {
+        self.links.iter().map(Channel::received)
+    }
+
+    /// Retire outstanding flights on a halted trace with resident FIFO words.
+    pub(crate) fn settle(&mut self) {
+        for channel in &self.links {
+            self.now = self.now.max(channel.last_arrival());
+        }
+        self.elapsed_ps = self.elapsed_ps.max(self.now);
     }
 
     /// Require completion within the given total edge budget.

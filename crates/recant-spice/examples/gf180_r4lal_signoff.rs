@@ -36,7 +36,11 @@ fn main() -> ExitCode {
             } else {
                 print!("{}", suite_to_json(&suite));
             }
-            ExitCode::SUCCESS
+            if live && !suite.all_live_passed() {
+                ExitCode::FAILURE
+            } else {
+                ExitCode::SUCCESS
+            }
         }
         Err(e) => {
             eprintln!("{e}");

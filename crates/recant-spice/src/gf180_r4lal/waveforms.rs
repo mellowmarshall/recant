@@ -3,12 +3,50 @@
 use std::f64::consts::PI;
 use std::fmt::Write;
 
+use super::Gf180Error;
 use super::spec::R4lalSpec;
-use super::tank::TankSpec;
+use super::tank::{TankSpec, pulse_edge_s};
 
 fn flat_top_unit(phase_idx: usize, t_s: f64, w: f64, skew_rad: f64) -> f64 {
     let th = w * t_s - (phase_idx as f64) * (0.5 * PI) - (0.25 * PI) + skew_rad;
     (9.0 / 8.0) * (th.sin() + (3.0 * th).sin() / 9.0)
+}
+
+fn push_pwl_knot(knots: &mut Vec<(String, f64)>, t_s: f64, val: f64) -> Result<(), Gf180Error> {
+    if !t_s.is_finite() || !val.is_finite() || t_s < 0.0 {
+        return Err(Gf180Error::InvalidParameter("pwl knot"));
+    }
+    let key = format!("{t_s:.12e}");
+    if let Some((prev_key, prev_val)) = knots.last() {
+        if *prev_key == key {
+            if (*prev_val - val).abs() <= 1e-9 {
+                return Ok(());
+            }
+            return Err(Gf180Error::InvalidParameter("pwl knot collision"));
+        }
+        let prev_t: f64 = prev_key
+            .parse()
+            .map_err(|_| Gf180Error::InvalidParameter("pwl knot"))?;
+        let cur_t: f64 = key
+            .parse()
+            .map_err(|_| Gf180Error::InvalidParameter("pwl knot"))?;
+        if cur_t <= prev_t {
+            return Err(Gf180Error::InvalidParameter("pwl monotonicity"));
+        }
+    }
+    knots.push((key, val));
+    Ok(())
+}
+
+fn write_pwl(out: &mut String, name: &str, node: &str, knots: &[(String, f64)]) {
+    let _ = write!(out, "{name} {node} 0 PWL(");
+    for (idx, (t_str, v)) in knots.iter().enumerate() {
+        if idx > 0 {
+            out.push(' ');
+        }
+        let _ = write!(out, "{t_str} {v:.6}");
+    }
+    out.push_str(")\n");
 }
 
 #[doc = "Append four ideal two-harmonic flat-top (w + 3w) PWL voltage sources and return stop time."]
@@ -19,7 +57,7 @@ pub fn append_ideal_clocks(
     reverse_at: Option<usize>,
     pause_at_s: Option<f64>,
     pause_dur_s: f64,
-) -> f64 {
+) -> Result<f64, Gf180Error> {
     let period = 1.0 / spec.freq_hz;
     let tick = 0.25 * period;
     let w = 2.0 * PI * spec.freq_hz;
@@ -52,7 +90,8 @@ pub fn append_ideal_clocks(
     for k in 0..4 {
         let sign = if k % 2 == 1 { 1.0 } else { -1.0 };
         let skew_rad = skew_frac * (0.5 * PI) * sign;
-        let _ = write!(out, "Vp{k} p{k} 0 PWL(0 0");
+        let mut knots = Vec::with_capacity(ts_grid.len());
+        push_pwl_knot(&mut knots, 0.0, 0.0)?;
         for &ts in &ts_grid[1..] {
             let tc = if ts <= 0.49 * tick {
                 0.5 * tick
@@ -71,11 +110,11 @@ pub fn append_ideal_clocks(
                 }
             };
             let v = 0.5 * spec.vdd_v * (1.0 + flat_top_unit(k, tc, w, skew_rad));
-            let _ = write!(out, " {ts:.9e} {v:.6}");
+            push_pwl_knot(&mut knots, ts, v)?;
         }
-        out.push_str(")\n");
+        write_pwl(out, &format!("Vp{k}"), &format!("p{k}"), &knots);
     }
-    t_end
+    Ok(t_end)
 }
 
 #[doc = "Append one periodic shoulder-pulse PWL command driving a sustainer gate inverter chain."]
@@ -87,21 +126,22 @@ pub fn append_pulse_pwl(
     spec: &R4lalSpec,
     tank: TankSpec,
     active_low: bool,
-) {
+) -> Result<(), Gf180Error> {
     let period = 1.0 / spec.freq_hz;
-    let ramp_end = period + 100e-9;
+    let ramp_end = 1.10 * period;
+    let pulse_guard = 1.12 * period;
     let (hi, lo) = if active_low {
         (0.0, spec.vdd_v)
     } else {
         (spec.vdd_v, 0.0)
     };
-    let tr = (5.0e-9 / (spec.freq_hz / 1.0e6)).clamp(1.0e-9, 10.0e-9);
+    let tr = pulse_edge_s(spec.freq_hz);
     let mut events: Vec<(f64, f64)> = Vec::new();
     for cyc in 1..=spec.total_cycles {
         for &tc in centers {
             let a = (cyc as f64) * period + tc - 0.5 * tank.pulse_width_s;
             let b = (cyc as f64) * period + tc + 0.5 * tank.pulse_width_s;
-            if a > ramp_end + 20e-9 && b < ((spec.total_cycles as f64) + 0.5) * period {
+            if a - tr > pulse_guard && b + tr < ((spec.total_cycles as f64) + 0.5) * period {
                 events.push((a, b));
             }
         }
@@ -118,25 +158,21 @@ pub fn append_pulse_pwl(
         merged.push((a, b));
     }
 
-    let _ = write!(
-        out,
-        "{name} {node} 0 PWL(0 0 {period:.9e} 0 {ramp_end:.9e} {lo:.6}"
-    );
+    let mut knots = Vec::with_capacity(merged.len() * 4 + 4);
+    push_pwl_knot(&mut knots, 0.0, 0.0)?;
+    push_pwl_knot(&mut knots, period, 0.0)?;
+    push_pwl_knot(&mut knots, ramp_end, lo)?;
     let mut prev = ramp_end;
     for (a, b) in merged {
         if a - tr > prev + 1e-13 {
-            let _ = write!(out, " {:.9e} {lo:.6}", a - tr);
+            push_pwl_knot(&mut knots, a - tr, lo)?;
         }
-        let _ = write!(
-            out,
-            " {a:.9e} {hi:.6} {b:.9e} {hi:.6} {:.9e} {lo:.6}",
-            b + tr
-        );
+        push_pwl_knot(&mut knots, a, hi)?;
+        push_pwl_knot(&mut knots, b, hi)?;
+        push_pwl_knot(&mut knots, b + tr, lo)?;
         prev = b + tr;
     }
-    let _ = writeln!(
-        out,
-        " {:.9e} {lo:.6})",
-        ((spec.total_cycles + 1) as f64) * period
-    );
+    push_pwl_knot(&mut knots, ((spec.total_cycles + 1) as f64) * period, lo)?;
+    write_pwl(out, name, node, &knots);
+    Ok(())
 }

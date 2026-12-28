@@ -2,22 +2,15 @@
 
 use std::fmt::Write;
 
+use super::identity::cmos_run_id;
 use super::pdk::Gf180Pdk;
 use super::ring::{emit_cmos_control, swap_a, swap_b, unpack_word};
 use super::spec::CmosControlSpec;
 use super::{Gf180Error, MAX_DECK_BYTES};
 
-#[doc = "Deterministic first-line circuit title for the matched two-Fredkin CMOS control."]
+#[doc = "Deterministic first-line circuit title carrying the full unrounded CMOS run identity."]
 pub fn cmos_title(spec: &CmosControlSpec) -> String {
-    let mv = (spec.vdd_v * 1000.0).round() as u32;
-    let khz = (spec.freq_hz / 1000.0).round() as u32;
-    format!(
-        "gf180_cmos {} {} {} {}",
-        spec.name,
-        spec.corner.lib_name(),
-        mv,
-        khz
-    )
+    format!("gf180_cmos {} {}", spec.name, cmos_run_id(spec))
 }
 
 #[doc = "Build a bounded deterministic GF180MCU matched two-Fredkin pipelined static CMOS control deck."]
@@ -46,30 +39,31 @@ pub fn build_cmos_deck(spec: &CmosControlSpec, pdk: &Gf180Pdk) -> Result<String,
     let t_clk_rise = 0.50 * period;
     let tr = (2.0e-9 / (spec.freq_hz / 1.0e6)).clamp(0.5e-9, 2.0e-9);
     let pw = 0.50 * period - tr;
-    let _ = writeln!(out, "Vvdd vdd 0 PWL(0 0 {t_ramp:.9e} {})", spec.vdd_v);
+    let _ = writeln!(out, "Vvdd vdd 0 PWL(0 0 {t_ramp:.12e} {})", spec.vdd_v);
     let _ = writeln!(
         out,
-        "Vck ref 0 PULSE(0 {} {t_clk_rise:.9e} {tr:.9e} {tr:.9e} {pw:.9e} {period:.9e})",
+        "Vck ref 0 PULSE(0 {} {t_clk_rise:.12e} {tr:.12e} {tr:.12e} {pw:.12e} {period:.12e})",
         spec.vdd_v
     );
     let _ = writeln!(
         out,
-        "Vld ld 0 PWL(0 0 {t_ramp:.9e} {} {t_ld_off:.9e} {} {t_ld_done:.9e} 0)",
+        "Vld ld 0 PWL(0 0 {t_ramp:.12e} {} {t_ld_off:.12e} {} {t_ld_done:.12e} 0)",
         spec.vdd_v, spec.vdd_v
     );
     let _ = writeln!(
         out,
-        "Vldb ldb 0 PWL(0 0 {t_ld_off:.9e} 0 {t_ld_done:.9e} {})",
+        "Vldb ldb 0 PWL(0 0 {t_ld_off:.12e} 0 {t_ld_done:.12e} {})",
         spec.vdd_v
     );
 
     let (body, _fets, qa, qb) = emit_cmos_control(spec.wire_cap_ff, 5);
     out.push_str(&body);
+    out.push_str(".save v(vdd) i(vvdd) v(ref) i(vck) v(a0) v(a1) v(a2) v(b0) v(b1) v(b2)\n");
 
     let t_a = 2.25 * period;
     let t_b = 11.25 * period;
     let t_stop = 14.0 * period;
-    let step = (2.0e-9 / (spec.freq_hz / 1.0e6)).clamp(0.5e-9, 2.0e-9);
+    let step = spec.tran_step_s();
     out.push_str(".control\nset noaskquit\nset num_threads=1\nset numdgt=15\n");
     let _ = writeln!(out, "tran {step:.9e} {t_stop:.9e} 0 {step:.9e}");
     out.push_str("let cm_stop = time[length(time)-1]\nprint cm_stop\n");

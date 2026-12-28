@@ -2,30 +2,20 @@
 
 use std::fmt::Write;
 
+use super::identity::{expected_check_count, r4lal_run_id};
 use super::pdk::Gf180Pdk;
 use super::ring::{emit_r4lal_ring, expected_word};
 use super::spec::{DriveKind, R4lalSpec};
 use super::waveforms::{append_ideal_clocks, append_pulse_pwl};
 use super::{Gf180Error, MAX_DECK_BYTES};
 
-#[doc = "Deterministic first-line circuit title shared between deck emission and log parsing."]
+#[doc = "Deterministic first-line circuit title carrying the full unrounded run identity."]
 pub fn r4lal_title(spec: &R4lalSpec) -> String {
-    let mv = (spec.vdd_v * 1000.0).round() as u32;
-    let khz = (spec.freq_hz / 1000.0).round() as u32;
-    let mode = match spec.drive {
-        DriveKind::IdealFlatTop { .. } => "ideal",
-        DriveKind::SingleBatterySplitDivider(_) => "tank",
-    };
     format!(
-        "gf180_r4lal {} {} {} {} {} {} {} {}",
+        "gf180_r4lal {} {} {}",
         spec.name,
         spec.topology.id(),
-        mode,
-        spec.corner.lib_name(),
-        mv,
-        khz,
-        spec.rings,
-        spec.init_word
+        r4lal_run_id(spec)
     )
 }
 
@@ -77,7 +67,7 @@ pub fn build_r4lal_deck(spec: &R4lalSpec, pdk: &Gf180Pdk) -> Result<String, Gf18
             let pause_dur = 50.0e-6;
             let _ = writeln!(
                 out,
-                "Vbat bat 0 PWL(0 0 {:.9e} {})",
+                "Vbat bat 0 PWL(0 0 {:.12e} {})",
                 0.48 * tick,
                 spec.vdd_v
             );
@@ -89,10 +79,10 @@ pub fn build_r4lal_deck(spec: &R4lalSpec, pdk: &Gf180Pdk) -> Result<String, Gf18
                 reverse_at_cycle,
                 pause_t,
                 pause_dur,
-            );
+            )?;
             let _ = writeln!(
                 out,
-                "Vld ld 0 PWL(0 0 {:.9e} {} {:.9e} {} {:.9e} 0)",
+                "Vld ld 0 PWL(0 0 {:.12e} {} {:.12e} {} {:.12e} 0)",
                 0.48 * tick,
                 spec.vdd_v,
                 0.60 * tick,
@@ -101,7 +91,7 @@ pub fn build_r4lal_deck(spec: &R4lalSpec, pdk: &Gf180Pdk) -> Result<String, Gf18
             );
             let _ = writeln!(
                 out,
-                "Vldb ldb 0 PWL(0 0 {:.9e} 0 {:.9e} {})",
+                "Vldb ldb 0 PWL(0 0 {:.12e} 0 {:.12e} {})",
                 0.60 * tick,
                 0.76 * tick,
                 spec.vdd_v
@@ -110,7 +100,7 @@ pub fn build_r4lal_deck(spec: &R4lalSpec, pdk: &Gf180Pdk) -> Result<String, Gf18
                 for nd in &ring.nodes {
                     let _ = writeln!(
                         out,
-                        "Iinj_{nd} 0 {nd} PWL(0 0 {:.9e} 0 {:.9e} {inj}n {:.9e} {inj}n {:.9e} 0)",
+                        "Iinj_{nd} 0 {nd} PWL(0 0 {:.12e} 0 {:.12e} {inj}n {:.12e} {inj}n {:.12e} 0)",
                         pt + 1.0e-6,
                         pt + 1.01e-6,
                         pt + 49.0e-6,
@@ -122,10 +112,12 @@ pub fn build_r4lal_deck(spec: &R4lalSpec, pdk: &Gf180Pdk) -> Result<String, Gf18
         }
         DriveKind::SingleBatterySplitDivider(tank) => {
             let phases = spec.synthesize_tanks(tank)?;
-            let ramp_end = period + 100.0e-9;
+            let ramp_end = 1.10 * period;
+            let ld_hold = 1.14 * period;
+            let ld_off = 1.18 * period;
             let _ = writeln!(
                 out,
-                "Vbat bat 0 PWL(0 0 {period:.9e} 0 {ramp_end:.9e} {})",
+                "Vbat bat 0 PWL(0 0 {period:.12e} 0 {ramp_end:.12e} {})",
                 spec.vdd_v
             );
             out.push_str(
@@ -190,7 +182,7 @@ pub fn build_r4lal_deck(spec: &R4lalSpec, pdk: &Gf180Pdk) -> Result<String, Gf18
                     spec,
                     tank,
                     true,
-                );
+                )?;
                 append_pulse_pwl(
                     &mut out,
                     &format!("Vgn_in_{k}"),
@@ -199,7 +191,7 @@ pub fn build_r4lal_deck(spec: &R4lalSpec, pdk: &Gf180Pdk) -> Result<String, Gf18
                     spec,
                     tank,
                     false,
-                );
+                )?;
                 let _ = writeln!(out, "Xgdp_{k} gp_{k} gpin_{k} vdd_drv 0 gdrv");
                 let _ = writeln!(out, "Xgdn_{k} gn_{k} gnin_{k} vdd_drv 0 gdrv");
                 let _ = writeln!(
@@ -221,18 +213,12 @@ pub fn build_r4lal_deck(spec: &R4lalSpec, pdk: &Gf180Pdk) -> Result<String, Gf18
             }
             let _ = writeln!(
                 out,
-                "Vld ld 0 PWL(0 0 {period:.9e} 0 {:.9e} {} {:.9e} {} {:.9e} 0)",
-                period + 100e-9,
-                spec.vdd_v,
-                period + 140e-9,
-                spec.vdd_v,
-                period + 180e-9
+                "Vld ld 0 PWL(0 0 {period:.12e} 0 {ramp_end:.12e} {} {ld_hold:.12e} {} {ld_off:.12e} 0)",
+                spec.vdd_v, spec.vdd_v
             );
             let _ = writeln!(
                 out,
-                "Vldb ldb 0 PWL(0 0 {:.9e} 0 {:.9e} {})",
-                period + 140e-9,
-                period + 180e-9,
+                "Vldb ldb 0 PWL(0 0 {ld_hold:.12e} 0 {ld_off:.12e} {})",
                 spec.vdd_v
             );
             (
@@ -247,20 +233,23 @@ pub fn build_r4lal_deck(spec: &R4lalSpec, pdk: &Gf180Pdk) -> Result<String, Gf18
 
     out.push_str(&ring.lines);
 
-    let t_a = (spec.measure_start_cycle as f64) * period
-        + if pause_t_opt.is_some() { 50.0e-6 } else { 0.0 };
-    let t_b = (spec.measure_end_cycle as f64) * period
-        + if pause_t_opt.is_some() { 50.0e-6 } else { 0.0 };
-    let step = if pause_t_opt.is_some() {
-        10.0e-9
+    out.push_str(".save v(bat) i(vbat) v(p0) v(p1) v(p2) v(p3)");
+    if split_cap_opt.is_some() {
+        out.push_str(" v(vstar) i(vam_sus) i(vam_drv) i(vam_v)");
     } else {
-        (4.0e-9 / (spec.freq_hz / 1.0e6)).clamp(1.0e-9, 5.0e-9)
-    };
-    let max_step = if pause_t_opt.is_some() { 50.0e-9 } else { step };
+        out.push_str(" i(vp0) i(vp1) i(vp2) i(vp3)");
+    }
+    for nd in &ring.nodes {
+        let _ = write!(out, " v({nd})");
+    }
+    out.push('\n');
+
+    let (t_a, t_b) = spec.measurement_window_s();
+    let (step, max_step) = spec.tran_steps_s();
 
     out.push_str(".control\nset noaskquit\nset num_threads=1\nset numdgt=15\n");
     if let Some(seed) = spec.mc_seed {
-        let _ = writeln!(out, "set rndseed={seed}\nmc_source");
+        let _ = writeln!(out, "setseed {seed}\nmc_source");
     }
     let _ = writeln!(out, "tran {step:.9e} {t_stop:.9e} 0 {max_step:.9e}");
     out.push_str("let r4_stop = time[length(time)-1]\nprint r4_stop\n");
@@ -289,6 +278,8 @@ pub fn build_r4lal_deck(spec: &R4lalSpec, pdk: &Gf180Pdk) -> Result<String, Gf18
         );
         let _ = writeln!(out, "meas tran r4_star_a find v(vstar) at={t_a:.9e}");
         let _ = writeln!(out, "meas tran r4_star_b find v(vstar) at={t_b:.9e}");
+        let _ = writeln!(out, "meas tran r4_bat_a find v(bat) at={t_a:.9e}");
+        let _ = writeln!(out, "meas tran r4_bat_b find v(bat) at={t_b:.9e}");
     } else {
         out.push_str(
             "let p_bat = -v(bat)*i(vbat) - v(p0)*i(vp0) - v(p1)*i(vp1) - v(p2)*i(vp2) - v(p3)*i(vp3)\n",
@@ -309,14 +300,7 @@ pub fn build_r4lal_deck(spec: &R4lalSpec, pdk: &Gf180Pdk) -> Result<String, Gf18
         );
     }
 
-    let mut check_cycles = vec![spec.measure_start_cycle];
-    if spec.measure_start_cycle + 1 < spec.measure_end_cycle {
-        check_cycles.push(spec.measure_start_cycle + 1);
-    }
-    if spec.measure_end_cycle - 1 > *check_cycles.last().unwrap_or(&0) {
-        check_cycles.push(spec.measure_end_cycle - 1);
-    }
-
+    let check_cycles = spec.check_cycles();
     out.push_str("let r4_err_max = 0\n");
     let mut n_checks = 0usize;
     let t_shift = if pause_t_opt.is_some() { 50.0e-6 } else { 0.0 };
@@ -350,6 +334,9 @@ pub fn build_r4lal_deck(spec: &R4lalSpec, pdk: &Gf180Pdk) -> Result<String, Gf18
                 }
             }
         }
+    }
+    if n_checks != expected_check_count(spec) {
+        return Err(Gf180Error::InvalidParameter("check count mismatch"));
     }
     let _ = writeln!(
         out,

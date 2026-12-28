@@ -1,8 +1,9 @@
 #![doc = "Pinned GlobalFoundries GF180MCU BSIM4 PDK model locator and SHA-256 verification."]
 
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::asap7;
 
@@ -52,19 +53,84 @@ impl Gf180Pdk {
     pub fn locate_in(tools_dir: &Path) -> Result<Self, Gf180Error> {
         let dir = tools_dir.join(PDK_REL_DIR);
         let pdk = Self::symbolic(&dir);
-        verify_file(&pdk.design, DESIGN_NGSPICE_SHA256, "design.ngspice")?;
-        verify_file(&pdk.models, SM141064_NGSPICE_SHA256, "sm141064.ngspice")?;
-        verify_file(
-            &pdk.bbox_models,
+        pdk.verify()?;
+        Ok(pdk)
+    }
+
+    #[doc = "Verify all three pinned GF180MCU model files against their SHA-256 digests."]
+    pub fn verify(&self) -> Result<(), Gf180Error> {
+        let _ = read_and_verify_file(&self.design, DESIGN_NGSPICE_SHA256, "design.ngspice")?;
+        let _ = read_and_verify_file(&self.models, SM141064_NGSPICE_SHA256, "sm141064.ngspice")?;
+        let _ = read_and_verify_file(
+            &self.bbox_models,
             SMBB000149_NGSPICE_SHA256,
             "smbb000149.ngspice",
         )?;
-        Ok(pdk)
+        Ok(())
+    }
+
+    pub(super) fn verify_and_snapshot(&self) -> Result<VerifiedPdkSnapshot, Gf180Error> {
+        let design_bytes =
+            read_and_verify_file(&self.design, DESIGN_NGSPICE_SHA256, "design.ngspice")?;
+        let model_bytes =
+            read_and_verify_file(&self.models, SM141064_NGSPICE_SHA256, "sm141064.ngspice")?;
+        let bbox_bytes = read_and_verify_file(
+            &self.bbox_models,
+            SMBB000149_NGSPICE_SHA256,
+            "smbb000149.ngspice",
+        )?;
+        let base = std::env::temp_dir();
+        let pid = std::process::id();
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let mut dir = None;
+        for attempt in 0..64u64 {
+            let cand = base.join(format!("recant-gf180-pdk-{pid}-{stamp}-{attempt}"));
+            if fs::create_dir(&cand).is_ok() {
+                dir = Some(cand);
+                break;
+            }
+        }
+        let dir = dir.ok_or_else(|| {
+            Gf180Error::Simulation("failed to create private PDK snapshot".into())
+        })?;
+        let pdk = Self::symbolic(&dir);
+        let write_all = || -> std::io::Result<()> {
+            fs::write(&pdk.design, &design_bytes)?;
+            fs::write(&pdk.models, &model_bytes)?;
+            fs::write(&pdk.bbox_models, &bbox_bytes)?;
+            Ok(())
+        };
+        if let Err(err) = write_all() {
+            let _ = fs::remove_dir_all(&dir);
+            return Err(Gf180Error::Simulation(format!(
+                "failed to populate private PDK snapshot: {err}"
+            )));
+        }
+        Ok(VerifiedPdkSnapshot { dir, pdk })
     }
 
     #[doc = "Locate and SHA-256-verify the pinned GF180MCU PDK via the workspace tools locator."]
     pub fn locate() -> Result<Self, Gf180Error> {
         Self::locate_in(&asap7::tools_dir())
+    }
+}
+
+pub(super) struct VerifiedPdkSnapshot {
+    dir: PathBuf,
+    pdk: Gf180Pdk,
+}
+
+impl VerifiedPdkSnapshot {
+    pub(super) fn pdk(&self) -> &Gf180Pdk {
+        &self.pdk
+    }
+}
+
+impl Drop for VerifiedPdkSnapshot {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -106,11 +172,11 @@ impl DeviceSyntax {
     }
 }
 
-fn verify_file(
+fn read_and_verify_file(
     path: &Path,
     expected_hex: &'static str,
     name: &'static str,
-) -> Result<(), Gf180Error> {
+) -> Result<Vec<u8>, Gf180Error> {
     let file = File::open(path).map_err(|_| Gf180Error::PdkMissing(name))?;
     let mut bytes = Vec::new();
     file.take(MAX_PDK_FILE_BYTES + 1)
@@ -131,7 +197,7 @@ fn verify_file(
             actual,
         });
     }
-    Ok(())
+    Ok(bytes)
 }
 
 #[doc = "Compute a lowercase hexadecimal FIPS 180-4 SHA-256 digest without external crate dependencies."]

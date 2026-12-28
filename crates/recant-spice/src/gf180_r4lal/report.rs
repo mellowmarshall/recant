@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
-use crate::audit_report::{escape_json_str as quote, format_json_f64 as number};
+use crate::audit_report::{escape_json_str as quote, format_json_f64 as raw_number};
 
 use super::cmos_deck::build_cmos_deck;
 use super::deck::build_r4lal_deck;
@@ -11,8 +11,8 @@ use super::parse::{CmosMetrics, R4lalMetrics};
 use super::pdk::{GF180_PINNED_COMMIT, GF180_SOURCE_REPO, Gf180Pdk};
 use super::spec::{CmosControlSpec, DriveKind, R4lalSpec};
 use super::{
-    Gf180Error, MAX_SWEEP_CASES, READINESS_STATUS, SCHEMA, SPICE_PROVENANCE, simulate_cmos,
-    simulate_r4lal, tools,
+    Gf180Error, MAX_SWEEP_CASES, OFFLINE_PROVENANCE, READINESS_STATUS, SCHEMA, SPICE_PROVENANCE,
+    simulate_cmos, simulate_r4lal, tools,
 };
 
 #[doc = "Explicit pre-tapeout hardware gates still required before physical silicon freeze."]
@@ -97,7 +97,32 @@ pub struct Gf180SignoffSuite {
     pub cmos: BTreeMap<String, CmosCase>,
 }
 
-#[doc = "Validate and build every deck before optionally executing live ngspice 45.2 simulations."]
+impl Gf180SignoffSuite {
+    #[doc = "Return true when every executed case has a passing verdict and at least one live run occurred."]
+    pub fn all_live_passed(&self) -> bool {
+        let mut any = false;
+        for row in self.r4lal.values() {
+            if row.verdict() != Gf180SignoffVerdict::Pass {
+                return false;
+            }
+            any = true;
+        }
+        for row in self.cmos.values() {
+            if row.verdict() != Gf180SignoffVerdict::Pass {
+                return false;
+            }
+            any = true;
+        }
+        any
+    }
+
+    fn has_live_metrics(&self) -> bool {
+        self.r4lal.values().any(|r| r.metrics.is_some())
+            || self.cmos.values().any(|c| c.metrics.is_some())
+    }
+}
+
+#[doc = "Validate all cases, verify pinned PDK bytes into a private snapshot for live runs, and evaluate."]
 pub fn evaluate_suite(
     r4lal_specs: &[R4lalSpec],
     cmos_specs: &[CmosControlSpec],
@@ -138,15 +163,36 @@ pub fn evaluate_suite(
         );
     }
     if run_live {
+        let snap = pdk.verify_and_snapshot()?;
         let t = tools()?;
-        for row in r4lal.values_mut() {
-            row.metrics = Some(simulate_r4lal(&row.spec, &row.deck, &t)?);
+        let mut live_r4lal = Vec::with_capacity(r4lal.len());
+        for (key, row) in &r4lal {
+            live_r4lal.push((key.clone(), build_r4lal_deck(&row.spec, snap.pdk())?));
         }
-        for row in cmos.values_mut() {
-            row.metrics = Some(simulate_cmos(&row.spec, &row.deck, &t)?);
+        let mut live_cmos = Vec::with_capacity(cmos.len());
+        for (key, row) in &cmos {
+            live_cmos.push((key.clone(), build_cmos_deck(&row.spec, snap.pdk())?));
+        }
+        for (key, exec_deck) in live_r4lal {
+            if let Some(row) = r4lal.get_mut(&key) {
+                row.metrics = Some(simulate_r4lal(&row.spec, &exec_deck, &t)?);
+            }
+        }
+        for (key, exec_deck) in live_cmos {
+            if let Some(row) = cmos.get_mut(&key) {
+                row.metrics = Some(simulate_cmos(&row.spec, &exec_deck, &t)?);
+            }
         }
     }
     Ok(Gf180SignoffSuite { r4lal, cmos })
+}
+
+fn clean_f64(v: f64) -> f64 {
+    if v == 0.0 { 0.0 } else { v }
+}
+
+fn number(v: f64) -> String {
+    raw_number(clean_f64(v))
 }
 
 fn opt_num(v: Option<f64>) -> String {
@@ -156,12 +202,58 @@ fn opt_num(v: Option<f64>) -> String {
     }
 }
 
+fn opt_u32(v: Option<u32>) -> String {
+    match v {
+        Some(x) => x.to_string(),
+        None => "null".into(),
+    }
+}
+
+fn md_cell(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '|' => out.push_str("\\|"),
+            '\\' => out.push_str("\\\\"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '\n' | '\r' => out.push(' '),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn md_fixed(v: f64, prec: usize) -> String {
+    if !v.is_finite() {
+        return "—".into();
+    }
+    let x = clean_f64(v);
+    format!("{x:.prec$}")
+}
+
+fn md_signed(v: f64, prec: usize) -> String {
+    if !v.is_finite() {
+        return "—".into();
+    }
+    let x = clean_f64(v);
+    format!("{x:+.prec$}")
+}
+
 #[doc = "Serialize a suite to deterministic canonical JSON."]
 pub fn suite_to_json(suite: &Gf180SignoffSuite) -> String {
+    let live = suite.has_live_metrics();
+    let provenance = if live {
+        SPICE_PROVENANCE
+    } else {
+        OFFLINE_PROVENANCE
+    };
+    let mode = if live { "live" } else { "offline" };
     let mut out = String::with_capacity(4096);
     let _ = writeln!(out, "{{");
     let _ = writeln!(out, "  \"schema\": {},", quote(SCHEMA));
-    let _ = writeln!(out, "  \"provenance\": {},", quote(SPICE_PROVENANCE));
+    let _ = writeln!(out, "  \"execution_mode\": {},", quote(mode));
+    let _ = writeln!(out, "  \"provenance\": {},", quote(provenance));
     let _ = writeln!(out, "  \"readiness_status\": {},", quote(READINESS_STATUS));
     let _ = writeln!(out, "  \"pdk_repo\": {},", quote(GF180_SOURCE_REPO));
     let _ = writeln!(out, "  \"pdk_commit\": {},", quote(GF180_PINNED_COMMIT));
@@ -194,9 +286,16 @@ pub fn suite_to_json(suite: &Gf180SignoffSuite) -> String {
             "      \"corner\": {},",
             quote(row.spec.corner.lib_name())
         );
+        let _ = writeln!(out, "      \"temp_c\": {},", number(row.spec.temp_c));
         let _ = writeln!(out, "      \"vdd_v\": {},", number(row.spec.vdd_v));
         let _ = writeln!(out, "      \"freq_hz\": {},", number(row.spec.freq_hz));
+        let _ = writeln!(
+            out,
+            "      \"wire_cap_ff\": {},",
+            number(row.spec.wire_cap_ff)
+        );
         let _ = writeln!(out, "      \"rings\": {},", row.spec.rings);
+        let _ = writeln!(out, "      \"mc_seed\": {},", opt_u32(row.spec.mc_seed));
         let _ = writeln!(out, "      \"verdict\": {},", quote(row.verdict().as_str()));
         if let Some(m) = row.metrics {
             let _ = writeln!(
@@ -216,6 +315,16 @@ pub fn suite_to_json(suite: &Gf180SignoffSuite) -> String {
                 "      \"max_logic_err_v\": {},",
                 number(m.max_logic_err_v)
             );
+            let _ = writeln!(
+                out,
+                "      \"reverse_mirror_err_v\": {},",
+                opt_num(m.reverse_mirror_err_v)
+            );
+            let _ = writeln!(
+                out,
+                "      \"pause_drift_v\": {},",
+                opt_num(m.pause_drift_v)
+            );
             let _ = writeln!(out, "      \"logic_checks\": {}", m.logic_checks);
         } else {
             out.push_str("      \"metrics\": null\n");
@@ -232,7 +341,14 @@ pub fn suite_to_json(suite: &Gf180SignoffSuite) -> String {
             "      \"corner\": {},",
             quote(row.spec.corner.lib_name())
         );
+        let _ = writeln!(out, "      \"temp_c\": {},", number(row.spec.temp_c));
         let _ = writeln!(out, "      \"vdd_v\": {},", number(row.spec.vdd_v));
+        let _ = writeln!(out, "      \"freq_hz\": {},", number(row.spec.freq_hz));
+        let _ = writeln!(
+            out,
+            "      \"wire_cap_ff\": {},",
+            number(row.spec.wire_cap_ff)
+        );
         let _ = writeln!(out, "      \"verdict\": {},", quote(row.verdict().as_str()));
         if let Some(m) = row.metrics {
             let _ = writeln!(
@@ -254,44 +370,48 @@ pub fn suite_to_json(suite: &Gf180SignoffSuite) -> String {
     out
 }
 
-#[doc = "Render a deterministic Markdown signoff summary table."]
+#[doc = "Render a deterministic Markdown signoff summary table with safe cell escaping."]
 pub fn suite_to_markdown(suite: &Gf180SignoffSuite) -> String {
+    let live = suite.has_live_metrics();
+    let provenance = if live {
+        SPICE_PROVENANCE
+    } else {
+        OFFLINE_PROVENANCE
+    };
     let mut out = String::with_capacity(2048);
     let _ = writeln!(out, "# GF180MCU R4LAL-Q2 Signoff Report\n");
     let _ = writeln!(out, "- Schema: `{SCHEMA}`");
-    let _ = writeln!(out, "- Provenance: `{SPICE_PROVENANCE}`");
+    let _ = writeln!(out, "- Provenance: `{provenance}`");
     let _ = writeln!(out, "- Readiness: `{READINESS_STATUS}`");
     let _ = writeln!(out, "- PDK: `{GF180_SOURCE_REPO}@{GF180_PINNED_COMMIT}`\n");
-    out.push_str("| Case | Topology | Corner | Vdd (V) | Rings | Battery (fJ/op) | Delta Star (fJ/op) | Max Err (mV) | Verdict |\n");
-    out.push_str("|---|---|---|---:|---:|---:|---:|---:|---|\n");
+    out.push_str("| Case | Topology | Corner | Freq (MHz) | Vdd (V) | Rings | Battery (fJ/op) | Delta Star (fJ/op) | Max Err (mV) | Verdict |\n");
+    out.push_str("|---|---|---|---:|---:|---:|---:|---:|---:|---|\n");
     for row in suite.r4lal.values() {
+        let name = md_cell(&row.spec.name);
+        let f_mhz = md_fixed(row.spec.freq_hz / 1.0e6, 2);
+        let vdd = md_fixed(row.spec.vdd_v, 2);
         match row.metrics {
             Some(m) => {
                 let ds = m
                     .delta_star_fj_per_op
-                    .map_or_else(|| "—".into(), |d| format!("{d:+.4}"));
+                    .map_or_else(|| "—".into(), |d| md_signed(d, 4));
                 let _ = writeln!(
                     out,
-                    "| {} | {} | {} | {:.2} | {} | {:.3} | {} | {:.3} | {} |",
-                    row.spec.name,
+                    "| {name} | {} | {} | {f_mhz} | {vdd} | {} | {} | {ds} | {} | {} |",
                     row.spec.topology.id(),
                     row.spec.corner.lib_name(),
-                    row.spec.vdd_v,
                     row.spec.rings,
-                    m.battery_fj_per_op,
-                    ds,
-                    m.max_logic_err_v * 1e3,
+                    md_fixed(m.battery_fj_per_op, 3),
+                    md_fixed(m.max_logic_err_v * 1e3, 3),
                     row.verdict().as_str()
                 );
             }
             None => {
                 let _ = writeln!(
                     out,
-                    "| {} | {} | {} | {:.2} | {} | — | — | — | {} |",
-                    row.spec.name,
+                    "| {name} | {} | {} | {f_mhz} | {vdd} | {} | — | — | — | {} |",
                     row.spec.topology.id(),
                     row.spec.corner.lib_name(),
-                    row.spec.vdd_v,
                     row.spec.rings,
                     row.verdict().as_str()
                 );
@@ -300,30 +420,29 @@ pub fn suite_to_markdown(suite: &Gf180SignoffSuite) -> String {
     }
     if !suite.cmos.is_empty() {
         out.push_str(
-            "\n| CMOS Control | Corner | Vdd (V) | Total (fJ/op) | Max Err (mV) | Verdict |\n",
+            "\n| CMOS Control | Corner | Freq (MHz) | Vdd (V) | Total (fJ/op) | Max Err (mV) | Verdict |\n",
         );
-        out.push_str("|---|---|---:|---:|---:|---|\n");
+        out.push_str("|---|---|---:|---:|---:|---:|---|\n");
         for row in suite.cmos.values() {
+            let name = md_cell(&row.spec.name);
+            let f_mhz = md_fixed(row.spec.freq_hz / 1.0e6, 2);
+            let vdd = md_fixed(row.spec.vdd_v, 2);
             match row.metrics {
                 Some(m) => {
                     let _ = writeln!(
                         out,
-                        "| {} | {} | {:.2} | {:.3} | {:.4} | {} |",
-                        row.spec.name,
+                        "| {name} | {} | {f_mhz} | {vdd} | {} | {} | {} |",
                         row.spec.corner.lib_name(),
-                        row.spec.vdd_v,
-                        m.total_fj_per_op,
-                        m.max_logic_err_v * 1e3,
+                        md_fixed(m.total_fj_per_op, 3),
+                        md_fixed(m.max_logic_err_v * 1e3, 4),
                         row.verdict().as_str()
                     );
                 }
                 None => {
                     let _ = writeln!(
                         out,
-                        "| {} | {} | {:.2} | — | — | {} |",
-                        row.spec.name,
+                        "| {name} | {} | {f_mhz} | {vdd} | — | — | {} |",
                         row.spec.corner.lib_name(),
-                        row.spec.vdd_v,
                         row.verdict().as_str()
                     );
                 }

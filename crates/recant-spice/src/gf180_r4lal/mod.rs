@@ -2,6 +2,7 @@
 
 mod cmos_deck;
 mod deck;
+mod identity;
 mod parse;
 mod pdk;
 mod report;
@@ -18,6 +19,7 @@ use crate::schedule_signoff::runner::SpiceTools;
 
 pub use cmos_deck::{build_cmos_deck, cmos_title};
 pub use deck::{build_r4lal_deck, r4lal_title};
+pub use identity::{cmos_run_id, expected_check_count, r4lal_run_id};
 pub use parse::{CmosMetrics, R4lalMetrics, parse_cmos_log, parse_r4lal_log};
 pub use pdk::{
     DESIGN_NGSPICE_SHA256, DeviceSyntax, GF180_PINNED_COMMIT, GF180_SOURCE_REPO, Gf180Pdk,
@@ -32,18 +34,24 @@ pub use ring::{
     stage_control_bit, swap_a, swap_b, unpack_word,
 };
 pub use spec::{CmosControlSpec, Corner, DriveKind, R4lalSpec, R4lalTopology};
-pub use tank::{PhaseTank, TankSpec, synthesize_tanks};
+pub use tank::{PhaseTank, TankSpec, pulse_edge_s, synthesize_tanks};
 
 #[doc = "Measurement provenance for live GF180MCU BSIM4 simulations."]
 pub const SPICE_PROVENANCE: &str = "[S] SPICE-SIMULATED (GF180MCU BSIM4, ngspice 45.2)";
+#[doc = "Provenance label when a suite was generated offline without executing ngspice."]
+pub const OFFLINE_PROVENANCE: &str = "[D] DECK-ONLY (GF180MCU BSIM4 target, not executed)";
 #[doc = "Stable JSON report schema identifier."]
 pub const SCHEMA: &str = "recant.spice.gf180_r4lal.v1";
 #[doc = "Explicit hardware maturity classification pending layout PEX and VNA coil measurements."]
 pub const READINESS_STATUS: &str = "EXPERIMENTAL_PRE_LAYOUT";
 #[doc = "Maximum parallel ring multiplicity allowed in a single deck."]
 pub const MAX_RINGS: usize = 512;
-#[doc = "Maximum transient cycles allowed in a single deck."]
+#[doc = "Maximum transient cycles allowed in a coupled-tank deck."]
 pub const MAX_CYCLES: usize = 200;
+#[doc = "Maximum transient cycles allowed in an ideal flat-top PWL deck (bounded within MAX_DECK_BYTES)."]
+pub const MAX_IDEAL_CYCLES: usize = 48;
+#[doc = "Maximum estimated transient sample points allowed in a single ngspice run."]
+pub const MAX_TRAN_SAMPLES: usize = 60_000;
 #[doc = "Maximum generated batch deck size in bytes."]
 pub const MAX_DECK_BYTES: usize = 512 * 1024;
 #[doc = "Maximum total cases allowed in one suite invocation."]
@@ -136,16 +144,20 @@ pub(super) fn simulate_cmos(
     parse_cmos_log(spec, &log)
 }
 
-#[doc = "Validate, build, and execute a single GF180MCU R4LAL deck with pinned PDK verification."]
+#[doc = "Validate, verify pinned PDK bytes into a private snapshot, build, and execute a single GF180MCU R4LAL deck."]
 pub fn run_r4lal_ngspice(spec: &R4lalSpec) -> Result<R4lalMetrics, Gf180Error> {
+    spec.validate()?;
     let pdk = Gf180Pdk::locate()?;
-    let deck = build_r4lal_deck(spec, &pdk)?;
+    let snap = pdk.verify_and_snapshot()?;
+    let deck = build_r4lal_deck(spec, snap.pdk())?;
     simulate_r4lal(spec, &deck, &tools()?)
 }
 
-#[doc = "Validate, build, and execute a single matched GF180MCU static CMOS control deck."]
+#[doc = "Validate, verify pinned PDK bytes into a private snapshot, build, and execute a single matched GF180MCU static CMOS control deck."]
 pub fn run_cmos_ngspice(spec: &CmosControlSpec) -> Result<CmosMetrics, Gf180Error> {
+    spec.validate()?;
     let pdk = Gf180Pdk::locate()?;
-    let deck = build_cmos_deck(spec, &pdk)?;
+    let snap = pdk.verify_and_snapshot()?;
+    let deck = build_cmos_deck(spec, snap.pdk())?;
     simulate_cmos(spec, &deck, &tools()?)
 }

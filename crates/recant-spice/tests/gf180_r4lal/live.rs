@@ -144,3 +144,21 @@ fn live_gf180_single_battery_zero_ic_coupled_tank_beats_matched_cmos() {
     eprintln!("{}", suite_to_markdown(&suite));
     recant_spice::ngspice::assert_budget_kept();
 }
+
+#[test]
+#[ignore = "needs the ASAP7 SPICE tools (ngspice 45.2 + pinned GF180MCU PDK)"]
+fn live_gf180_boundary_envelope_completes_within_wall_and_rss_budget() {
+    let mut boundary = R4lalSpec::nominal_1p9v_q80();
+    boundary.name = "r4lal_q2_boundary_250k_512_48".into();
+    boundary.freq_hz = 250.0e3;
+    boundary.rings = MAX_RINGS;
+    boundary.total_cycles = MAX_CYCLES;
+    boundary.measure_start_cycle = 36;
+    boundary.measure_end_cycle = 46;
+    let m = run_r4lal_ngspice(&boundary).unwrap();
+    assert!(m.battery_fj_per_op.is_finite());
+    assert_eq!(m.logic_checks, expected_check_count(&boundary));
+    let (runs, bad) = recant_spice::ngspice::audit();
+    assert!(runs >= 1 && bad.is_empty(), "audit failed: {runs}, {bad:?}");
+    recant_spice::ngspice::assert_budget_kept();
+}

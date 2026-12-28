@@ -87,7 +87,7 @@ impl Gf180Pdk {
         let mut dir = None;
         for attempt in 0..64u64 {
             let cand = base.join(format!("recant-gf180-pdk-{pid}-{stamp}-{attempt}"));
-            if fs::create_dir(&cand).is_ok() {
+            if create_private_dir(&cand).is_ok() {
                 dir = Some(cand);
                 break;
             }
@@ -97,9 +97,9 @@ impl Gf180Pdk {
         })?;
         let pdk = Self::symbolic(&dir);
         let write_all = || -> std::io::Result<()> {
-            fs::write(&pdk.design, &design_bytes)?;
-            fs::write(&pdk.models, &model_bytes)?;
-            fs::write(&pdk.bbox_models, &bbox_bytes)?;
+            write_private_file(&pdk.design, &design_bytes)?;
+            write_private_file(&pdk.models, &model_bytes)?;
+            write_private_file(&pdk.bbox_models, &bbox_bytes)?;
             Ok(())
         };
         if let Err(err) = write_all() {
@@ -131,6 +131,59 @@ impl VerifiedPdkSnapshot {
 impl Drop for VerifiedPdkSnapshot {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+#[cfg(unix)]
+fn create_private_dir(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    fs::DirBuilder::new().mode(0o700).create(path)
+}
+
+#[cfg(not(unix))]
+fn create_private_dir(path: &Path) -> std::io::Result<()> {
+    fs::create_dir(path)
+}
+
+fn write_private_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(path)?;
+    file.write_all(bytes)
+}
+
+#[cfg(all(test, unix))]
+mod permission_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn private_snapshot_helpers_enforce_owner_only_modes() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!(
+            "recant-gf180-perm-test-{}-{stamp}",
+            std::process::id()
+        ));
+        create_private_dir(&dir).unwrap();
+        let file = dir.join("design.ngspice");
+        write_private_file(&file, b"* test\n").unwrap();
+        assert_eq!(
+            fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        assert_eq!(
+            fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 }
 

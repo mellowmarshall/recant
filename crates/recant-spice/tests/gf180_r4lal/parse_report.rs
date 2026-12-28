@@ -74,9 +74,27 @@ fn parser_rejects_window_swap_overflow_negative_errors_and_bad_logs() {
         Err(Gf180Error::InvalidMeasurement("r4_drv_e"))
     );
     assert_eq!(
+        parse_r4lal_log(&spec, &valid_log.replace("ngspice-45.2 done", "")),
+        Err(Gf180Error::InvalidLog)
+    );
+    assert_eq!(
         parse_r4lal_log(
             &spec,
             &valid_log.replace("r4_checks = 384", "r4_checks = 0.51")
+        ),
+        Err(Gf180Error::InvalidMeasurement("r4_checks"))
+    );
+    assert_eq!(
+        parse_r4lal_log(
+            &spec,
+            &valid_log.replace("r4_checks = 384", "r4_checks = 384.0000005")
+        ),
+        Err(Gf180Error::InvalidMeasurement("r4_checks"))
+    );
+    assert_eq!(
+        parse_r4lal_log(
+            &spec,
+            &valid_log.replace("r4_checks = 384", "r4_checks = 383.9999995")
         ),
         Err(Gf180Error::InvalidMeasurement("r4_checks"))
     );
@@ -94,6 +112,13 @@ fn parser_rejects_window_swap_overflow_negative_errors_and_bad_logs() {
     );
     assert_eq!(
         parse_r4lal_log(&spec, &format!("{valid_log}Error opening circuit file\n")),
+        Err(Gf180Error::InvalidLog)
+    );
+    assert_eq!(
+        parse_r4lal_log(
+            &spec,
+            &format!("{valid_log}Error: Library stray.cm couldn't be loaded!\n")
+        ),
         Err(Gf180Error::InvalidLog)
     );
     assert!(
@@ -116,7 +141,62 @@ fn parser_rejects_window_swap_overflow_negative_errors_and_bad_logs() {
     assert_eq!(
         parse_r4lal_log(
             &spec,
+            &valid_log.replace("ngspice-45.2 done", "cm_extra = 1.0\nngspice-45.2 done")
+        ),
+        Err(Gf180Error::InvalidLog)
+    );
+    assert_eq!(
+        parse_r4lal_log(
+            &spec,
+            &valid_log.replace(
+                "r4_bat_e = 1.610368e-10 from= 3.000000e-05 to= 4.000000e-05",
+                "r4_bat_e = 1.610368e-10 from= 2.000000e-05 from= 3.000000e-05 to= 4.000000e-05"
+            )
+        ),
+        Err(Gf180Error::InvalidLog)
+    );
+    assert_eq!(
+        parse_r4lal_log(
+            &spec,
             &valid_log.replace("to= 4.000000e-05", "to= 3.900000e-05")
+        ),
+        Err(Gf180Error::InvalidMeasurement("r4_bat_e"))
+    );
+
+    let mut paused = R4lalSpec::ideal_1x("endpoints", 1.9, Corner::Typical, 27.0, 5);
+    paused.freq_hz = 5.0e6;
+    paused.measure_start_cycle = 3;
+    paused.measure_end_cycle = 4;
+    paused.drive = DriveKind::IdealFlatTop {
+        paired_skew_frac: 0.0,
+        reverse_at_cycle: None,
+        pause_injection_na: Some(0.0),
+    };
+    let p_log = format!(
+        "Circuit: * {}\nr4_stop = 5.120000e-05\n\
+         r4_bat_e = 4.46709e-14 from= 5.06000e-05 to= 5.08000e-05\n\
+         r4_p0_min = 0.0\nr4_p0_max = 1.9\nr4_p1_min = 0.0\nr4_p1_max = 1.9\n\
+         r4_p2_min = 0.0\nr4_p2_max = 1.9\nr4_p3_min = 0.0\nr4_p3_max = 1.9\n\
+         r4_err_max = 1.0e-3\nr4_checks = {}\nr4_pause_drift = 1.0e-3\nngspice-45.2 done\n",
+        r4lal_title(&paused),
+        expected_check_count(&paused)
+    );
+    assert!(parse_r4lal_log(&paused, &p_log).is_ok());
+    assert_eq!(
+        parse_r4lal_log(
+            &paused,
+            &p_log
+                .replace("5.06000e-05", "5.05950e-05")
+                .replace("5.08000e-05", "5.08050e-05")
+        ),
+        Err(Gf180Error::InvalidMeasurement("r4_bat_e"))
+    );
+    assert_eq!(
+        parse_r4lal_log(
+            &paused,
+            &p_log
+                .replace("5.06000e-05", "5.06050e-05")
+                .replace("5.08000e-05", "5.07950e-05")
         ),
         Err(Gf180Error::InvalidMeasurement("r4_bat_e"))
     );
@@ -134,6 +214,27 @@ fn parser_rejects_window_swap_overflow_negative_errors_and_bad_logs() {
         cmos_title(&cmos)
     );
     assert!(parse_cmos_log(&cmos, &cm_log).unwrap().is_passing(&cmos));
+    assert_eq!(
+        parse_cmos_log(&cmos, &cm_log.replace("1.125000e-05", "1.125100e-05")),
+        Err(Gf180Error::InvalidMeasurement("cm_vdd_e"))
+    );
+    assert_eq!(
+        parse_cmos_log(
+            &cmos,
+            &cm_log.replace(
+                "from= 2.250000e-06",
+                "from= 1.000000e-06 from= 2.250000e-06"
+            )
+        ),
+        Err(Gf180Error::InvalidLog)
+    );
+    assert_eq!(
+        parse_cmos_log(
+            &cmos,
+            &cm_log.replace("ngspice-45.2 done", "r4_extra = 0\nngspice-45.2 done")
+        ),
+        Err(Gf180Error::InvalidLog)
+    );
     assert_eq!(
         parse_cmos_log(&cmos, &cm_log.replace("1.0e-4", "-0.9")),
         Err(Gf180Error::InvalidMeasurement("cm_err_max"))
@@ -195,6 +296,12 @@ fn report_is_deterministic_escaped_normalized_and_honest_about_execution() {
     assert!(m1.contains("Freq (MHz)"));
     assert!(m1.contains(OFFLINE_PROVENANCE));
     assert!(!suite.all_live_passed());
+    for row in suite.r4lal.values() {
+        assert_eq!(row.verdict(), Gf180SignoffVerdict::NotRun);
+    }
+    for row in suite.cmos.values() {
+        assert_eq!(row.verdict(), Gf180SignoffVerdict::NotRun);
+    }
 
     let row = suite.r4lal.get_mut("r4lal_q2_1p9v_q80").unwrap();
     row.spec.name = "bad|row\\<x>\nname".into();

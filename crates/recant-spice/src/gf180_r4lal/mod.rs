@@ -3,6 +3,7 @@
 mod cmos_deck;
 mod deck;
 mod identity;
+mod metrics;
 mod parse;
 mod pdk;
 mod report;
@@ -20,7 +21,8 @@ use crate::schedule_signoff::runner::SpiceTools;
 pub use cmos_deck::{build_cmos_deck, cmos_title};
 pub use deck::{build_r4lal_deck, r4lal_title};
 pub use identity::{cmos_run_id, expected_check_count, r4lal_run_id};
-pub use parse::{CmosMetrics, R4lalMetrics, parse_cmos_log, parse_r4lal_log};
+pub use metrics::{CmosMetrics, R4lalMetrics};
+pub use parse::{parse_cmos_log, parse_r4lal_log};
 pub use pdk::{
     DESIGN_NGSPICE_SHA256, DeviceSyntax, GF180_PINNED_COMMIT, GF180_SOURCE_REPO, Gf180Pdk,
     PDK_REL_DIR, SM141064_NGSPICE_SHA256, SMBB000149_NGSPICE_SHA256, sha256_hex,
@@ -46,12 +48,12 @@ pub const SCHEMA: &str = "recant.spice.gf180_r4lal.v1";
 pub const READINESS_STATUS: &str = "EXPERIMENTAL_PRE_LAYOUT";
 #[doc = "Maximum parallel ring multiplicity allowed in a single deck."]
 pub const MAX_RINGS: usize = 512;
-#[doc = "Maximum transient cycles allowed in a coupled-tank deck."]
-pub const MAX_CYCLES: usize = 200;
+#[doc = "Maximum transient cycles allowed in a coupled-tank deck (bounded within 180 s wall limit and 256 MiB admission)."]
+pub const MAX_CYCLES: usize = 48;
 #[doc = "Maximum transient cycles allowed in an ideal flat-top PWL deck (bounded within MAX_DECK_BYTES)."]
 pub const MAX_IDEAL_CYCLES: usize = 48;
-#[doc = "Maximum estimated transient sample points allowed in a single ngspice run."]
-pub const MAX_TRAN_SAMPLES: usize = 60_000;
+#[doc = "Maximum estimated fixed-step transient intervals (t_stop / step) before adaptive solver subdivision."]
+pub const MAX_TRAN_SAMPLES: usize = 30_000;
 #[doc = "Maximum generated batch deck size in bytes."]
 pub const MAX_DECK_BYTES: usize = 512 * 1024;
 #[doc = "Maximum total cases allowed in one suite invocation."]

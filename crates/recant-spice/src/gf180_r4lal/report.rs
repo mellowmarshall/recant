@@ -7,7 +7,7 @@ use crate::audit_report::{escape_json_str as quote, format_json_f64 as raw_numbe
 
 use super::cmos_deck::build_cmos_deck;
 use super::deck::build_r4lal_deck;
-use super::parse::{CmosMetrics, R4lalMetrics};
+use super::metrics::{CmosMetrics, R4lalMetrics};
 use super::pdk::{GF180_PINNED_COMMIT, GF180_SOURCE_REPO, Gf180Pdk};
 use super::spec::{CmosControlSpec, DriveKind, R4lalSpec};
 use super::{
@@ -17,10 +17,10 @@ use super::{
 
 #[doc = "Explicit pre-tapeout hardware gates still required before physical silicon freeze."]
 pub const HARDWARE_READINESS_CAVEATS: [&str; 4] = [
-    "Schematic BSIM4 netlists use fixed 5 fF node caps and 4 pF pad caps; routed KLayout DRC/LVS/PEX extraction is required before finalizing array count M.",
+    "Default presets use fixed schematic capacitances (5 fF node wire caps, 4 pF pad caps); routed KLayout DRC/LVS/PEX extraction is required before finalizing array count M (non-5 fF wire_cap_ff values act as detuning).",
     "Commercial miniature ferrite power chokes (e.g., 1812PS) degrade to Q=11-21 at 1-3 MHz; board bring-up requires VNA-verified high-Q RF toroids (FT50-61/T80-2) or tuned resonators.",
-    "Sustainer pulse timing in single-deck runs uses deterministic PWL commands; closed-loop on-chip timing integration (~10 uW at 1.9 V) must be co-simulated post-layout.",
-    "Low-voltage 1.9 V operation of GF180MCU 3.3 V FETs passes BSIM4 corners and MC but requires foundry signoff qualification for production yield.",
+    "Sustainer pulse timing in single-deck runs uses deterministic PWL commands; closed-loop on-chip timing integration (~10 uW at 1.9 V in separate characterization) must be co-simulated post-layout.",
+    "Low-voltage 1.9 V operation of GF180MCU 3.3 V FETs requires foundry signoff qualification for production yield; each report certifies only the specific cases executed live.",
 ];
 
 #[doc = "Pass/fail verdict for one evaluated GF180MCU case."]

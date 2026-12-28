@@ -239,7 +239,41 @@ fn decks_are_deterministic_bounded_zero_ic_saved_and_monotonic_pwl() {
 
 #[test]
 fn validator_rejects_malformed_windows_overlaps_and_budgets() {
+    let pdk = sym_pdk();
     let mut bad = R4lalSpec::nominal_1p9v_q80();
+    bad.vdd_v = f64::NAN;
+    assert_eq!(
+        build_r4lal_deck(&bad, &pdk),
+        Err(Gf180Error::InvalidParameter("vdd_v"))
+    );
+    bad = R4lalSpec::nominal_1p9v_q80();
+    bad.rings = MAX_RINGS + 1;
+    assert_eq!(
+        build_r4lal_deck(&bad, &pdk),
+        Err(Gf180Error::InvalidParameter("rings"))
+    );
+    bad = R4lalSpec::nominal_1p9v_q80();
+    bad.mc_seed = Some(7);
+    assert_eq!(
+        build_r4lal_deck(&bad, &pdk),
+        Err(Gf180Error::InvalidParameter(
+            "mismatch requires unit multiplicity"
+        ))
+    );
+    bad = R4lalSpec::nominal_1p9v_q80();
+    bad.init_word = 8;
+    assert_eq!(
+        build_r4lal_deck(&bad, &pdk),
+        Err(Gf180Error::InvalidParameter("init_word"))
+    );
+    bad = R4lalSpec::nominal_1p9v_q80();
+    bad.total_cycles = MAX_CYCLES + 1;
+    assert_eq!(
+        bad.validate(),
+        Err(Gf180Error::InvalidParameter("total_cycles"))
+    );
+
+    bad = R4lalSpec::nominal_1p9v_q80();
     bad.measure_end_cycle = usize::MAX;
     assert_eq!(
         bad.validate(),

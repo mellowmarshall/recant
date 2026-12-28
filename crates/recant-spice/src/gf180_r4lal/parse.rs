@@ -6,185 +6,83 @@ use super::Gf180Error;
 use super::cmos_deck::cmos_title;
 use super::deck::r4lal_title;
 use super::identity::expected_check_count;
+use super::metrics::{CmosMetrics, R4lalMetrics};
 use super::spec::{CmosControlSpec, DriveKind, R4lalSpec};
 use Gf180Error::{InvalidLog, InvalidMeasurement, MissingMeasurement};
 
-#[doc = "Parsed steady-window electrical and functional metrics for one GF180MCU R4LAL simulation."]
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct R4lalMetrics {
-    #[doc = "Total battery or source energy per nominal Fredkin evaluation in fJ/op."]
-    pub battery_fj_per_op: f64,
-    #[doc = "Sustainer rail energy per nominal Fredkin evaluation in fJ/op (coupled tank only)."]
-    pub sustainer_fj_per_op: Option<f64>,
-    #[doc = "Sustainer gate-driver rail energy per nominal Fredkin evaluation in fJ/op (coupled tank only)."]
-    pub driver_fj_per_op: Option<f64>,
-    #[doc = "Logic supply rail energy per nominal Fredkin evaluation in fJ/op (coupled tank only)."]
-    pub logic_rail_fj_per_op: Option<f64>,
-    #[doc = "Split star-divider stored energy delta across the measurement window in fJ/op."]
-    pub delta_star_fj_per_op: Option<f64>,
-    #[doc = "Minimum clock voltage across all four phases in the measurement window."]
-    pub clock_min_v: f64,
-    #[doc = "Maximum clock voltage across all four phases in the measurement window."]
-    pub clock_max_v: f64,
-    #[doc = "Worst sampled logic rail error across the measurement window in volts."]
-    pub max_logic_err_v: f64,
-    #[doc = "Count of sampled logic checks executed in the measurement window."]
-    pub logic_checks: usize,
-    #[doc = "Worst time-mirror discrepancy in volts when physical clock reversal is active."]
-    pub reverse_mirror_err_v: Option<f64>,
-    #[doc = "Worst node voltage drift in volts across a 50 us clock pause with current injection."]
-    pub pause_drift_v: Option<f64>,
-}
-
-impl R4lalMetrics {
-    #[doc = "Return true when all drive-required energy, rail, logic, and settling invariants pass."]
-    pub fn is_passing(self, spec: &R4lalSpec) -> bool {
-        if spec.validate().is_err() {
-            return false;
-        }
-        let limit = 0.1 * spec.vdd_v;
-        let basic = self.battery_fj_per_op.is_finite()
-            && self.battery_fj_per_op > 0.0
-            && self.clock_min_v.is_finite()
-            && self.clock_max_v.is_finite()
-            && self.clock_min_v <= self.clock_max_v
-            && self.clock_min_v > -0.35
-            && self.clock_max_v < spec.vdd_v + 0.35
-            && self.max_logic_err_v.is_finite()
-            && self.max_logic_err_v >= 0.0
-            && self.max_logic_err_v < limit
-            && self.logic_checks == expected_check_count(spec)
-            && self.logic_checks > 0;
-        if !basic {
-            return false;
-        }
-        match spec.drive {
-            DriveKind::SingleBatterySplitDivider(_) => {
-                let tank_ok = matches!(
-                    (
-                        self.sustainer_fj_per_op,
-                        self.driver_fj_per_op,
-                        self.logic_rail_fj_per_op,
-                        self.delta_star_fj_per_op,
-                    ),
-                    (Some(s), Some(d), Some(l), Some(ds))
-                        if s.is_finite() && d.is_finite() && l.is_finite() && ds.is_finite() && ds.abs() <= 0.2
-                );
-                tank_ok && self.reverse_mirror_err_v.is_none() && self.pause_drift_v.is_none()
-            }
-            DriveKind::IdealFlatTop {
-                reverse_at_cycle,
-                pause_injection_na,
-                ..
-            } => {
-                let no_tank = self.sustainer_fj_per_op.is_none()
-                    && self.driver_fj_per_op.is_none()
-                    && self.logic_rail_fj_per_op.is_none()
-                    && self.delta_star_fj_per_op.is_none();
-                let rev_ok = match (reverse_at_cycle, self.reverse_mirror_err_v) {
-                    (Some(_), Some(e)) => e.is_finite() && e >= 0.0 && e < limit,
-                    (None, None) => true,
-                    _ => false,
-                };
-                let pause_ok = match (pause_injection_na, self.pause_drift_v) {
-                    (Some(_), Some(e)) => e.is_finite() && e >= 0.0 && e < limit,
-                    (None, None) => true,
-                    _ => false,
-                };
-                no_tank && rev_ok && pause_ok
-            }
-        }
-    }
-}
-
-#[doc = "Parsed steady-window metrics for the matched 140-FET two-Fredkin pipelined static CMOS control."]
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct CmosMetrics {
-    #[doc = "VDD rail energy per Fredkin evaluation in fJ/op."]
-    pub vdd_fj_per_op: f64,
-    #[doc = "Clock input energy per Fredkin evaluation in fJ/op."]
-    pub clock_fj_per_op: f64,
-    #[doc = "Total energy per Fredkin evaluation in fJ/op."]
-    pub total_fj_per_op: f64,
-    #[doc = "Worst sampled logic rail error in volts."]
-    pub max_logic_err_v: f64,
-}
-
-impl CmosMetrics {
-    #[doc = "Return true when the CMOS reference switched cleanly with physical positive finite energy."]
-    pub fn is_passing(self, spec: &CmosControlSpec) -> bool {
-        spec.validate().is_ok()
-            && self.vdd_fj_per_op.is_finite()
-            && self.vdd_fj_per_op > 0.0
-            && self.clock_fj_per_op.is_finite()
-            && self.clock_fj_per_op >= 0.0
-            && self.total_fj_per_op.is_finite()
-            && self.total_fj_per_op > 0.0
-            && self.max_logic_err_v.is_finite()
-            && self.max_logic_err_v >= 0.0
-            && self.max_logic_err_v < 0.05 * spec.vdd_v
-    }
-}
+const OPTIONAL_CODE_MODELS: [&str; 7] = [
+    "/spice2poly.cm",
+    "/analog.cm",
+    "/digital.cm",
+    "/xtradev.cm",
+    "/xtraevt.cm",
+    "/table.cm",
+    "/tlines.cm",
+];
 
 #[derive(Clone, Copy, Debug)]
 struct MeasuredLine {
     val: f64,
     from: Option<f64>,
     to: Option<f64>,
+    at: Option<f64>,
 }
 
 fn is_optional_cm_warning(line: &str) -> bool {
-    (line.starts_with("error: library ") && line.ends_with(".cm couldn't be loaded!"))
-        || (line.starts_with("error opening code model \"") && line.ends_with(".cm\""))
+    if let Some(rest) = line
+        .strip_prefix("error: library ")
+        .and_then(|s| s.strip_suffix(" couldn't be loaded!"))
+    {
+        return OPTIONAL_CODE_MODELS.iter().any(|suf| rest.ends_with(suf));
+    }
+    if let Some(rest) = line
+        .strip_prefix("error opening code model \"")
+        .and_then(|s| s.strip_suffix('"'))
+    {
+        return OPTIONAL_CODE_MODELS.iter().any(|suf| rest.ends_with(suf));
+    }
+    false
+}
+
+fn parse_finite_f64(tok: &str, key: &'static str) -> Result<f64, Gf180Error> {
+    tok.parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite())
+        .ok_or(InvalidMeasurement(key))
 }
 
 fn parse_measured_rhs(rest: &str) -> Result<MeasuredLine, Gf180Error> {
     let mut iter = rest.split_whitespace();
-    let val_tok = iter.next().ok_or(InvalidLog)?;
-    let val = val_tok
-        .parse::<f64>()
-        .ok()
-        .filter(|v| v.is_finite())
-        .ok_or(InvalidMeasurement("scalar"))?;
+    let val = parse_finite_f64(iter.next().ok_or(InvalidLog)?, "scalar")?;
     let mut from = None;
     let mut to = None;
+    let mut at = None;
     while let Some(tok) = iter.next() {
-        if tok == "from=" {
-            let v = iter
-                .next()
-                .and_then(|s| s.parse::<f64>().ok())
-                .filter(|x| x.is_finite())
-                .ok_or(InvalidMeasurement("from"))?;
-            from = Some(v);
+        let (slot, raw, field) = if tok == "from=" {
+            (&mut from, iter.next().ok_or(InvalidLog)?, "from")
         } else if let Some(s) = tok.strip_prefix("from=") {
-            let v = s
-                .parse::<f64>()
-                .ok()
-                .filter(|x| x.is_finite())
-                .ok_or(InvalidMeasurement("from"))?;
-            from = Some(v);
+            (&mut from, s, "from")
         } else if tok == "to=" {
-            let v = iter
-                .next()
-                .and_then(|s| s.parse::<f64>().ok())
-                .filter(|x| x.is_finite())
-                .ok_or(InvalidMeasurement("to"))?;
-            to = Some(v);
+            (&mut to, iter.next().ok_or(InvalidLog)?, "to")
         } else if let Some(s) = tok.strip_prefix("to=") {
-            let v = s
-                .parse::<f64>()
-                .ok()
-                .filter(|x| x.is_finite())
-                .ok_or(InvalidMeasurement("to"))?;
-            to = Some(v);
+            (&mut to, s, "to")
+        } else if tok == "at=" {
+            (&mut at, iter.next().ok_or(InvalidLog)?, "at")
+        } else if let Some(s) = tok.strip_prefix("at=") {
+            (&mut at, s, "at")
+        } else {
+            return Err(InvalidLog);
+        };
+        if slot.is_some() {
+            return Err(InvalidLog);
         }
+        *slot = Some(parse_finite_f64(raw, field)?);
     }
-    Ok(MeasuredLine { val, from, to })
+    Ok(MeasuredLine { val, from, to, at })
 }
 
 fn scan_log(
     expected_title: &str,
-    prefix: &str,
     expected_circuits: usize,
     allowed_keys: &BTreeSet<&'static str>,
     log: &str,
@@ -229,7 +127,7 @@ fn scan_log(
         {
             return Err(InvalidLog);
         }
-        if !line.starts_with(prefix) {
+        if !(line.starts_with("r4_") || line.starts_with("cm_")) {
             continue;
         }
         if circuits != expected_circuits || done {
@@ -258,20 +156,54 @@ fn req(
     map.get(key).copied().ok_or(MissingMeasurement(key))
 }
 
+fn req_scalar(map: &BTreeMap<String, MeasuredLine>, key: &'static str) -> Result<f64, Gf180Error> {
+    let line = req(map, key)?;
+    if line.from.is_some() || line.to.is_some() || line.at.is_some() {
+        return Err(InvalidLog);
+    }
+    Ok(line.val)
+}
+
+fn ngspice_6sig_tol(t: f64) -> f64 {
+    if t == 0.0 {
+        return 1e-15;
+    }
+    let exp = (t.abs() * (1.0 + 1e-12)).log10().floor() as i32;
+    0.6 * 10.0_f64.powi(exp - 5)
+}
+
 fn check_window(
     line: MeasuredLine,
     t_a: f64,
     t_b: f64,
     key: &'static str,
 ) -> Result<(), Gf180Error> {
+    if line.at.is_some() {
+        return Err(InvalidLog);
+    }
     let from = line.from.ok_or(InvalidMeasurement(key))?;
     let to = line.to.ok_or(InvalidMeasurement(key))?;
-    let tol_a = (t_a.abs() * 1e-4).max(1e-12);
-    let tol_b = (t_b.abs() * 1e-4).max(1e-12);
-    if (from - t_a).abs() > tol_a || (to - t_b).abs() > tol_b {
+    if (from - t_a).abs() > ngspice_6sig_tol(t_a) || (to - t_b).abs() > ngspice_6sig_tol(t_b) {
         return Err(InvalidMeasurement(key));
     }
     Ok(())
+}
+
+fn check_extremum(
+    line: MeasuredLine,
+    t_a: f64,
+    t_b: f64,
+    key: &'static str,
+) -> Result<f64, Gf180Error> {
+    if line.from.is_some() || line.to.is_some() {
+        return Err(InvalidLog);
+    }
+    if let Some(at) = line.at
+        && (at < t_a - ngspice_6sig_tol(t_a) || at > t_b + ngspice_6sig_tol(t_b))
+    {
+        return Err(InvalidMeasurement(key));
+    }
+    Ok(line.val)
 }
 
 fn finite_fj(joules: f64, n_ops: f64, key: &'static str) -> Result<f64, Gf180Error> {
@@ -335,11 +267,11 @@ pub fn parse_r4lal_log(spec: &R4lalSpec, log: &str) -> Result<R4lalMetrics, Gf18
         }
     }
 
-    let m = scan_log(&r4lal_title(spec), "r4_", expected_circuits, &allowed, log)?;
+    let m = scan_log(&r4lal_title(spec), expected_circuits, &allowed, log)?;
     let expected_stop = spec.expected_stop_s();
     let (_, max_step) = spec.tran_steps_s();
     let stop_tol = (expected_stop * 1e-4).max(2.0 * max_step);
-    let stop = req(&m, "r4_stop")?.val;
+    let stop = req_scalar(&m, "r4_stop")?;
     if (stop - expected_stop).abs() > stop_tol {
         return Err(InvalidMeasurement("r4_stop"));
     }
@@ -351,14 +283,10 @@ pub fn parse_r4lal_log(spec: &R4lalSpec, log: &str) -> Result<R4lalMetrics, Gf18
     check_window(bat_line, t_a, t_b, "r4_bat_e")?;
     let battery_fj_per_op = finite_fj(bat_line.val, n_ops, "r4_bat_e")?;
 
-    let max_logic_err_v = finite_nonneg(req(&m, "r4_err_max")?.val, "r4_err_max")?;
-    let raw_checks = req(&m, "r4_checks")?.val;
+    let max_logic_err_v = finite_nonneg(req_scalar(&m, "r4_err_max")?, "r4_err_max")?;
+    let raw_checks = req_scalar(&m, "r4_checks")?;
     let expected_checks = expected_check_count(spec);
-    if !raw_checks.is_finite()
-        || raw_checks < 0.0
-        || (raw_checks - raw_checks.round()).abs() > 1e-6
-        || raw_checks.round() as usize != expected_checks
-    {
+    if raw_checks != expected_checks as f64 {
         return Err(InvalidMeasurement("r4_checks"));
     }
     let logic_checks = expected_checks;
@@ -371,8 +299,8 @@ pub fn parse_r4lal_log(spec: &R4lalSpec, log: &str) -> Result<R4lalMetrics, Gf18
         ("r4_p2_min", "r4_p2_max"),
         ("r4_p3_min", "r4_p3_max"),
     ] {
-        let lo = req(&m, min_k)?.val;
-        let hi = req(&m, max_k)?.val;
+        let lo = check_extremum(req(&m, min_k)?, t_a, t_b, min_k)?;
+        let hi = check_extremum(req(&m, max_k)?, t_a, t_b, max_k)?;
         if !lo.is_finite() || !hi.is_finite() || lo > hi {
             return Err(InvalidMeasurement("r4_p_range"));
         }
@@ -392,10 +320,10 @@ pub fn parse_r4lal_log(spec: &R4lalSpec, log: &str) -> Result<R4lalMetrics, Gf18
                 let sus = finite_fj(sus_l.val, n_ops, "r4_sus_e")?;
                 let drv = finite_fj(drv_l.val, n_ops, "r4_drv_e")?;
                 let vdd = finite_fj(vdd_l.val, n_ops, "r4_vdd_e")?;
-                let va = req(&m, "r4_star_a")?.val;
-                let vb = req(&m, "r4_star_b")?.val;
-                let vbat_a = req(&m, "r4_bat_a")?.val;
-                let vbat_b = req(&m, "r4_bat_b")?.val;
+                let va = req_scalar(&m, "r4_star_a")?;
+                let vb = req_scalar(&m, "r4_star_b")?;
+                let vbat_a = req_scalar(&m, "r4_bat_a")?;
+                let vbat_b = req_scalar(&m, "r4_bat_b")?;
                 let ea = 0.5 * tank.split_cap_f * (va * va + (vbat_a - va).powi(2));
                 let eb = 0.5 * tank.split_cap_f * (vb * vb + (vbat_b - vb).powi(2));
                 let ds = finite_fj(eb - ea, n_ops, "r4_star_delta")?;
@@ -408,7 +336,7 @@ pub fn parse_r4lal_log(spec: &R4lalSpec, log: &str) -> Result<R4lalMetrics, Gf18
         DriveKind::IdealFlatTop {
             reverse_at_cycle: Some(_),
             ..
-        } => Some(finite_nonneg(req(&m, "r4_rev_err")?.val, "r4_rev_err")?),
+        } => Some(finite_nonneg(req_scalar(&m, "r4_rev_err")?, "r4_rev_err")?),
         _ => None,
     };
     let pause_drift_v = match spec.drive {
@@ -416,7 +344,7 @@ pub fn parse_r4lal_log(spec: &R4lalSpec, log: &str) -> Result<R4lalMetrics, Gf18
             pause_injection_na: Some(_),
             ..
         } => Some(finite_nonneg(
-            req(&m, "r4_pause_drift")?.val,
+            req_scalar(&m, "r4_pause_drift")?,
             "r4_pause_drift",
         )?),
         _ => None,
@@ -443,11 +371,11 @@ pub fn parse_cmos_log(spec: &CmosControlSpec, log: &str) -> Result<CmosMetrics, 
     let allowed: BTreeSet<&'static str> = ["cm_stop", "cm_vdd_e", "cm_ck_e", "cm_err_max"]
         .into_iter()
         .collect();
-    let m = scan_log(&cmos_title(spec), "cm_", 1, &allowed, log)?;
+    let m = scan_log(&cmos_title(spec), 1, &allowed, log)?;
     let period = 1.0 / spec.freq_hz;
     let expected_stop = 14.0 * period;
     let stop_tol = (expected_stop * 1e-4).max(2.0 * spec.tran_step_s());
-    let stop = req(&m, "cm_stop")?.val;
+    let stop = req_scalar(&m, "cm_stop")?;
     if (stop - expected_stop).abs() > stop_tol {
         return Err(InvalidMeasurement("cm_stop"));
     }
@@ -464,7 +392,7 @@ pub fn parse_cmos_log(spec: &CmosControlSpec, log: &str) -> Result<CmosMetrics, 
     if !total_fj_per_op.is_finite() {
         return Err(InvalidMeasurement("cm_total_e"));
     }
-    let max_logic_err_v = finite_nonneg(req(&m, "cm_err_max")?.val, "cm_err_max")?;
+    let max_logic_err_v = finite_nonneg(req_scalar(&m, "cm_err_max")?, "cm_err_max")?;
     Ok(CmosMetrics {
         vdd_fj_per_op,
         clock_fj_per_op,

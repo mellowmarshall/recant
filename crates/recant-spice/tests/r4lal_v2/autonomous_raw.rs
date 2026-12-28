@@ -88,13 +88,13 @@ fn build_auto_waveform(
         for (k, slot) in p.iter_mut().enumerate() {
             let ph = -(k as f64) * PI * 0.5;
             let mut val = v_star + v_star * (om * t + ph).sin();
-            let drop_m1 = slip_mode == 1 && k == 1;
-            let drop_m2 =
-                slip_mode == 2 && (k == 2 || (k == 1 && t > 3.30 * tper && t < 3.45 * tper));
-            if t > 3.0 * tper && t < 4.0 * tper && (drop_m1 || drop_m2) {
+            let drop_m1 = slip_mode == 1 && k == 1 && t > 3.0 * tper && t < 4.0 * tper;
+            let dup_m2 = slip_mode == 2 && k == 1 && t > 3.30 * tper && t < 3.45 * tper;
+            let startup_m3 = slip_mode == 3 && k == 1 && t > 1.0 * tper && t < 2.0 * tper;
+            if drop_m1 || dup_m2 || startup_m3 {
                 val = 0.0;
             }
-            if truncate_last_p3_fall && k == 3 && t > (spec.measure_end_cycle as f64 + 0.05) * tper
+            if truncate_last_p3_fall && k == 3 && t > (spec.measure_end_cycle as f64 + 0.85) * tper
             {
                 val = vdd;
             }
@@ -172,16 +172,35 @@ fn autonomous_analyzer_verifies_quadrature_lock_ledger_and_catches_slips_leaks_a
     assert_eq!(m_dup_t.bad_checks, 0);
     assert!((m_dup_t.battery_fj_per_op - m_ok.battery_fj_per_op).abs() < 1.0e-6);
 
-    let (_, rows_slip) = build_auto_waveform(&spec, &built, 1, 0.0, false, false);
-    let raw_slip =
-        parse_raw_bytes(&encode_raw(&spec.deck_title(), &name_refs, &rows_slip)).unwrap();
-    let m_slip = analyze_v2_raw(&spec, &built, &raw_slip).unwrap();
-    assert!(m_slip.phase_slips > 0);
+    let (_, rows_missing_rise) = build_auto_waveform(&spec, &built, 1, 0.0, false, false);
+    let raw_missing_rise = parse_raw_bytes(&encode_raw(
+        &spec.deck_title(),
+        &name_refs,
+        &rows_missing_rise,
+    ))
+    .unwrap();
+    assert_eq!(
+        analyze_v2_raw(&spec, &built, &raw_missing_rise),
+        Err(R4lalV2Error::InvalidMeasurement(
+            "incomplete_measurement_window"
+        ))
+    );
 
-    let (_, rows_dd) = build_auto_waveform(&spec, &built, 2, 0.0, false, false);
-    let raw_dd = parse_raw_bytes(&encode_raw(&spec.deck_title(), &name_refs, &rows_dd)).unwrap();
-    let m_dd = analyze_v2_raw(&spec, &built, &raw_dd).unwrap();
-    assert!(m_dd.phase_slips > 0);
+    let (_, rows_dup_rise) = build_auto_waveform(&spec, &built, 2, 0.0, false, false);
+    let raw_dup_rise =
+        parse_raw_bytes(&encode_raw(&spec.deck_title(), &name_refs, &rows_dup_rise)).unwrap();
+    let m_dup_rise = analyze_v2_raw(&spec, &built, &raw_dup_rise).unwrap();
+    assert!(m_dup_rise.phase_slips > 0);
+
+    let (_, rows_startup_slip) = build_auto_waveform(&spec, &built, 3, 0.0, false, false);
+    let raw_startup_slip = parse_raw_bytes(&encode_raw(
+        &spec.deck_title(),
+        &name_refs,
+        &rows_startup_slip,
+    ))
+    .unwrap();
+    let m_startup_slip = analyze_v2_raw(&spec, &built, &raw_startup_slip).unwrap();
+    assert!(m_startup_slip.phase_slips > 0);
 
     let (_, rows_short) = build_auto_waveform(&spec, &built, 0, 0.0, true, false);
     let raw_short =

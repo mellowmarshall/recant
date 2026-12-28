@@ -1,9 +1,10 @@
 #![doc = "Deterministic JSON and Markdown report formatters for R4LAL-v2 dual-node suites."]
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use super::report::{
-    CmosRefResult, HARDWARE_READINESS_CAVEATS, R4lalV2Suite, find_matched_cmos_ref,
+    CmosRefResult, ComparisonMode, HARDWARE_READINESS_CAVEATS, R4lalV2Suite, find_matched_cmos_ref,
 };
 use super::spec::{ClockArchitecture, ProcessNode, V2Spec};
 
@@ -302,45 +303,86 @@ pub fn suite_to_markdown(suite: &R4lalV2Suite) -> String {
         }
     );
 
-    out.push_str("## Matched Static CMOS Controls\n\n");
-    out.push_str(
-        "Controls match node, cell, corner, target frequency, wire load, and whole data orbit. GF180MCU controls use an explicit 1.20 V low-voltage CMOS baseline against 1.90 V R4LAL-v2; ASAP7 controls match 0.70 V.\n\n",
-    );
-    out.push_str(
-        "| Label | Node | Cell | Vdd (V) | Freq | Energy | Worst Err (mV) | MOS Inst. |\n",
-    );
-    out.push_str("|---|---|---|---:|---:|---:|---:|---:|\n");
-    for r in &suite.cmos_refs {
-        let freq_s = fmt_freq(r.spec.freq_hz);
-        let unit = r.spec.cell.op_unit();
-        if let Some(m) = &r.metrics {
-            let _ = writeln!(
-                out,
-                "| `{}` | `{}` | `{}` | {} | {} | {}/{} | {} | {} |",
-                r.spec.label,
-                r.spec.node.slug(),
-                r.spec.cell.slug(),
-                fmt_md_f64(r.spec.vdd_v, 2),
-                freq_s,
-                fmt_energy(r.spec.node, m.energy_fj_per_op),
-                unit,
-                fmt_md_f64(m.worst_rail_err_mv, 3),
-                m.mos_instances
-            );
-        } else {
-            let _ = writeln!(
-                out,
-                "| `{}` | `{}` | `{}` | {} | {} | — | — | — |",
-                r.spec.label,
-                r.spec.node.slug(),
-                r.spec.cell.slug(),
-                fmt_md_f64(r.spec.vdd_v, 2),
-                freq_s
-            );
+    if !suite.cmos_refs.is_empty() {
+        let heading = match suite.verdict.comparison_mode {
+            ComparisonMode::Matched => "## Matched Static CMOS Controls\n\n",
+            ComparisonMode::Partial | ComparisonMode::Standalone => {
+                "## Supplied Static CMOS Controls\n\n"
+            }
+        };
+        out.push_str(heading);
+        match suite.verdict.comparison_mode {
+            ComparisonMode::Matched => {
+                let mut notes = BTreeSet::new();
+                for c in &suite.cases {
+                    if let Some(r) = matched_ref(suite, &c.spec) {
+                        let node = c.spec.node.slug();
+                        let cv = fmt_md_f64(c.spec.vdd_v, 2);
+                        let rv = fmt_md_f64(r.spec.vdd_v, 2);
+                        if cv == rv {
+                            notes.insert(format!("{node} matches {rv} V"));
+                        } else {
+                            notes.insert(format!(
+                                "{node} compares {rv} V CMOS against {cv} V R4LAL-v2"
+                            ));
+                        }
+                    }
+                }
+                let summary: Vec<String> = notes.into_iter().collect();
+                let _ = writeln!(
+                    out,
+                    "Each R4LAL-v2 case pairs uniquely with a static CMOS control matching node, cell, corner, target frequency, wire load, and whole data orbit ({}).\n",
+                    summary.join("; ")
+                );
+            }
+            ComparisonMode::Partial => {
+                out.push_str(
+                    "Only cases with a unique control matching node, cell, corner, target frequency, wire load, and whole data orbit show an energy ratio below; unmatched cases show `—`.\n\n",
+                );
+            }
+            ComparisonMode::Standalone => {
+                out.push_str(
+                    "No supplied control uniquely matches a case on node, cell, corner, target frequency, wire load, and whole data orbit; all energy ratios are omitted (`—`).\n\n",
+                );
+            }
         }
+        out.push_str(
+            "| Label | Node | Cell | Vdd (V) | Freq | Energy | Worst Err (mV) | MOS Inst. |\n",
+        );
+        out.push_str("|---|---|---|---:|---:|---:|---:|---:|\n");
+        for r in &suite.cmos_refs {
+            let freq_s = fmt_freq(r.spec.freq_hz);
+            let unit = r.spec.cell.op_unit();
+            if let Some(m) = &r.metrics {
+                let _ = writeln!(
+                    out,
+                    "| `{}` | `{}` | `{}` | {} | {} | {}/{} | {} | {} |",
+                    r.spec.label,
+                    r.spec.node.slug(),
+                    r.spec.cell.slug(),
+                    fmt_md_f64(r.spec.vdd_v, 2),
+                    freq_s,
+                    fmt_energy(r.spec.node, m.energy_fj_per_op),
+                    unit,
+                    fmt_md_f64(m.worst_rail_err_mv, 3),
+                    m.mos_instances
+                );
+            } else {
+                let _ = writeln!(
+                    out,
+                    "| `{}` | `{}` | `{}` | {} | {} | — | — | — |",
+                    r.spec.label,
+                    r.spec.node.slug(),
+                    r.spec.cell.slug(),
+                    fmt_md_f64(r.spec.vdd_v, 2),
+                    freq_s
+                );
+            }
+        }
+        out.push('\n');
     }
 
-    out.push_str("\n## R4LAL-v2 Autonomous & Pure-Sine Results\n\n");
+    out.push_str("## R4LAL-v2 Autonomous & Pure-Sine Results\n\n");
     out.push_str("| Label | Node | Cell | M | Window | Freq | Total Battery | vs CMOS (Ref Vdd) | Residual | Slips | Settled Gap (deg) | All Gap (deg) | Bad/Checks | Max Err (mV) |\n");
     out.push_str("|---|---|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n");
     for c in &suite.cases {

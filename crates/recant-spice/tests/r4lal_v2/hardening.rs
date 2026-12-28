@@ -103,12 +103,13 @@ fn evaluator_rejects_inconsistent_ledger_incomplete_checks_impossible_gaps_and_b
     );
 
     let mut wide_settled_gap = base_case.clone();
-    wide_settled_gap
-        .metrics
-        .as_mut()
-        .unwrap()
-        .settled_min_gap_deg = 70.0;
-    wide_settled_gap.metrics.as_mut().unwrap().all_min_gap_deg = 70.0;
+    {
+        let wm = wide_settled_gap.metrics.as_mut().unwrap();
+        wm.settled_min_gap_deg = 70.0;
+        wm.settled_max_gap_deg = 100.0;
+        wm.all_min_gap_deg = 70.0;
+        wm.all_max_gap_deg = 100.0;
+    }
     assert!(
         !evaluate_suite(vec![wide_settled_gap], vec![base_cmos.clone()])
             .unwrap()
@@ -121,6 +122,28 @@ fn evaluator_rejects_inconsistent_ledger_incomplete_checks_impossible_gaps_and_b
     impossible_gap.metrics.as_mut().unwrap().all_max_gap_deg = 100.0;
     assert!(
         !evaluate_suite(vec![impossible_gap], vec![base_cmos.clone()])
+            .unwrap()
+            .verdict
+            .passed
+    );
+
+    let mut impossible_settled_sum = base_case.clone();
+    impossible_settled_sum
+        .metrics
+        .as_mut()
+        .unwrap()
+        .settled_max_gap_deg = 90.1;
+    assert!(
+        !evaluate_suite(vec![impossible_settled_sum], vec![base_cmos.clone()])
+            .unwrap()
+            .verdict
+            .passed
+    );
+
+    let mut impossible_all_sum = base_case.clone();
+    impossible_all_sum.metrics.as_mut().unwrap().all_max_gap_deg = 200.0;
+    assert!(
+        !evaluate_suite(vec![impossible_all_sum], vec![base_cmos.clone()])
             .unwrap()
             .verdict
             .passed
@@ -163,9 +186,31 @@ fn matched_ratios_enforce_frequency_load_orbit_and_uniqueness() {
     let s_fp = evaluate_suite(vec![fixed_point], vec![base_cmos.clone()]).unwrap();
     assert_eq!(s_fp.verdict.comparison_mode, ComparisonMode::Standalone);
 
-    let s_ambig = evaluate_suite(vec![base_case], vec![base_cmos.clone(), base_cmos]).unwrap();
+    let s_ambig = evaluate_suite(
+        vec![base_case.clone()],
+        vec![base_cmos.clone(), base_cmos.clone()],
+    )
+    .unwrap();
     assert_eq!(s_ambig.verdict.comparison_mode, ComparisonMode::Standalone);
     assert!(suite_to_json(&s_ambig).contains("\"cmos_energy_ratio\": null"));
+
+    let md_unmatched = suite_to_markdown(&s_freq);
+    assert!(md_unmatched.contains("## Supplied Static CMOS Controls"));
+    assert!(!md_unmatched.contains("## Matched Static CMOS Controls"));
+    assert!(md_unmatched.contains("No supplied control uniquely matches"));
+
+    let s_no_refs = evaluate_suite(vec![base_case.clone()], vec![]).unwrap();
+    let md_no_refs = suite_to_markdown(&s_no_refs);
+    assert!(!md_no_refs.contains("Static CMOS Controls"));
+
+    let mut second_case = base_case.clone();
+    second_case.spec = V2Spec::asap7_xor2_1ghz_q60();
+    second_case.metrics.as_mut().unwrap().total_checks = 9 * AluCell::Xor2Cnot.symbol_count() * 4;
+    let s_partial = evaluate_suite(vec![base_case, second_case], vec![base_cmos]).unwrap();
+    assert_eq!(s_partial.verdict.comparison_mode, ComparisonMode::Partial);
+    let md_partial = suite_to_markdown(&s_partial);
+    assert!(md_partial.contains("## Supplied Static CMOS Controls"));
+    assert!(md_partial.contains("Only cases with a unique control"));
 }
 
 #[test]

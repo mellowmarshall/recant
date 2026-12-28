@@ -318,11 +318,15 @@ fn validate_v2_metrics(spec: &V2Spec, m: &V2Metrics, failures: &mut Vec<String>)
     if m.phase_slips != 0 {
         failures.push(format!("{tag}: {} phase slips", m.phase_slips));
     }
+    let gap_sum_ok = |lo: f64, hi: f64| -> bool {
+        lo + 3.0 * hi >= 360.0 - 1.0e-4 && hi + 3.0 * lo <= 360.0 + 1.0e-4
+    };
     let all_gap_ok = m.all_min_gap_deg > 0.0
         && m.all_min_gap_deg <= 90.0 + 1.0e-6
         && m.all_max_gap_deg >= 90.0 - 1.0e-6
         && m.all_max_gap_deg < 360.0
-        && m.all_min_gap_deg <= m.all_max_gap_deg;
+        && m.all_min_gap_deg <= m.all_max_gap_deg
+        && gap_sum_ok(m.all_min_gap_deg, m.all_max_gap_deg);
     let settled_lo = 90.0 - MAX_SETTLED_QUADRATURE_ERR_DEG;
     let settled_hi = 90.0 + MAX_SETTLED_QUADRATURE_ERR_DEG;
     let settled_gap_ok = m.settled_min_gap_deg >= settled_lo
@@ -331,7 +335,8 @@ fn validate_v2_metrics(spec: &V2Spec, m: &V2Metrics, failures: &mut Vec<String>)
         && m.settled_max_gap_deg <= settled_hi
         && m.settled_min_gap_deg <= m.settled_max_gap_deg
         && m.settled_min_gap_deg >= m.all_min_gap_deg - 1.0e-6
-        && m.settled_max_gap_deg <= m.all_max_gap_deg + 1.0e-6;
+        && m.settled_max_gap_deg <= m.all_max_gap_deg + 1.0e-6
+        && gap_sum_ok(m.settled_min_gap_deg, m.settled_max_gap_deg);
     if !all_gap_ok || !settled_gap_ok {
         failures.push(format!(
             "{tag}: phase-gap bounds failed (settled {:.2}..{:.2} deg, all {:.2}..{:.2} deg)",

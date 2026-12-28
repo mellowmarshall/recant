@@ -185,7 +185,13 @@ fn analyze_autonomous(
             let u = &up[idx];
             let lo = u.partition_point(|&x| x < a);
             let hi = lo + u[lo..].partition_point(|&x| x < b);
-            if hi - lo == 1 {
+            let count = hi - lo;
+            if in_window && count == 0 {
+                return Err(R4lalV2Error::InvalidMeasurement(
+                    "incomplete_measurement_window",
+                ));
+            }
+            if count == 1 {
                 marks[idx] = u[lo];
             } else {
                 count_ok = false;

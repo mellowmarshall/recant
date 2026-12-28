@@ -247,6 +247,7 @@ pub mod coupled_steady;
 pub mod deck;
 pub mod devices;
 pub mod energy;
+pub mod gf180_r4lal;
 pub mod harmonic;
 pub mod harmonic_shape;
 pub mod harness_env;

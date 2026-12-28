@@ -1,4 +1,4 @@
-#![doc = "Zero-series-TG Cuccaro MAJ 1-bit reversible Full-Adder netlist emitter across GF180MCU and ASAP7."]
+#![doc = "2-TG-depth joint-symbol Cuccaro MAJ reversible primitive netlist emitter across GF180MCU and ASAP7."]
 
 use super::cells::{CoreNetlist, MosEmitter, SymbolKey, SymbolNode};
 use super::orbit::{MajSymKind, is_maj_symbol_active, prev_word, unpack3};
@@ -229,7 +229,7 @@ pub(super) fn emit_maj_core(
 
     CoreNetlist {
         body: em.out,
-        device_count: em.count,
+        mos_instances: em.count,
         symbols,
     }
 }

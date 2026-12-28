@@ -1,6 +1,7 @@
 #![doc = "Canonical dual-node R4LAL-v2 and matched static CMOS reference presets for GF180MCU and ASAP7 7 nm."]
 
-use super::spec::{AluCell, ClockArchitecture, CmosRefSpec, Corner, ProcessNode, V2Spec};
+use super::cmos_cells::CmosRefSpec;
+use super::spec::{AluCell, ClockArchitecture, Corner, ProcessNode, V2Spec};
 
 impl V2Spec {
     #[doc = "GF180MCU autonomous 1.0 MHz Q=80 R4LAL-Q2 signoff preset (M=128)."]
@@ -27,7 +28,7 @@ impl V2Spec {
             c_wire_ff: 5.0,
             total_cycles: 44,
             measure_start_cycle: 30,
-            measure_end_cycle: 40,
+            measure_end_cycle: 39,
             steps_per_cycle: 230,
         }
     }
@@ -56,12 +57,12 @@ impl V2Spec {
             c_wire_ff: 5.0,
             total_cycles: 44,
             measure_start_cycle: 30,
-            measure_end_cycle: 40,
+            measure_end_cycle: 39,
             steps_per_cycle: 230,
         }
     }
 
-    #[doc = "GF180MCU autonomous 2.0 MHz Q=250 zero-series-TG Cuccaro MAJ Full-Adder preset (M=512)."]
+    #[doc = "GF180MCU autonomous 2.0 MHz Q=250 2-TG-depth joint-symbol Cuccaro MAJ preset (M=512)."]
     pub fn gf180_maj_auto_q250() -> Self {
         Self {
             label: "gf180_maj_2mhz_q250".into(),
@@ -114,7 +115,7 @@ impl V2Spec {
             c_wire_ff: 0.5,
             total_cycles: 30,
             measure_start_cycle: 14,
-            measure_end_cycle: 24,
+            measure_end_cycle: 23,
             steps_per_cycle: 160,
         }
     }
@@ -143,7 +144,7 @@ impl V2Spec {
             c_wire_ff: 0.5,
             total_cycles: 30,
             measure_start_cycle: 14,
-            measure_end_cycle: 24,
+            measure_end_cycle: 23,
             steps_per_cycle: 160,
         }
     }
@@ -172,22 +173,35 @@ impl V2Spec {
             c_wire_ff: 0.5,
             total_cycles: 30,
             measure_start_cycle: 14,
-            measure_end_cycle: 24,
+            measure_end_cycle: 23,
             steps_per_cycle: 160,
         }
     }
 }
 
 impl CmosRefSpec {
-    #[doc = "Matched 1.2 V GF180MCU static CMOS reference for the given primitive."]
+    #[doc = "Matched 1.20 V 1.0 MHz GF180MCU static CMOS reference for the given primitive."]
     pub fn gf180_1p2v(cell: AluCell) -> Self {
         Self {
-            label: format!("gf180_{}_cmos_1p2v", cell.slug()),
+            label: format!("gf180_{}_cmos_1p2v_1mhz", cell.slug()),
             node: ProcessNode::Gf180mcu,
             cell,
             corner: Corner::Typical,
             vdd_v: 1.2,
             freq_hz: 1.0e6,
+            c_wire_ff: 5.0,
+        }
+    }
+
+    #[doc = "Matched 1.20 V 2.0 MHz GF180MCU static CMOS reference for the given primitive."]
+    pub fn gf180_1p2v_2mhz(cell: AluCell) -> Self {
+        Self {
+            label: format!("gf180_{}_cmos_1p2v_2mhz", cell.slug()),
+            node: ProcessNode::Gf180mcu,
+            cell,
+            corner: Corner::Typical,
+            vdd_v: 1.2,
+            freq_hz: 2.0e6,
             c_wire_ff: 5.0,
         }
     }
@@ -201,6 +215,19 @@ impl CmosRefSpec {
             corner: Corner::Typical,
             vdd_v: 0.70,
             freq_hz: 1.0e9,
+            c_wire_ff: 0.5,
+        }
+    }
+
+    #[doc = "Matched 0.70 V 2.0 GHz ASAP7 LVT static CMOS reference for the given primitive."]
+    pub fn asap7_2ghz(cell: AluCell) -> Self {
+        Self {
+            label: format!("asap7_{}_cmos_2ghz", cell.slug()),
+            node: ProcessNode::Asap7,
+            cell,
+            corner: Corner::Typical,
+            vdd_v: 0.70,
+            freq_hz: 2.0e9,
             c_wire_ff: 0.5,
         }
     }

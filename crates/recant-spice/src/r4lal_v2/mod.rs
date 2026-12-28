@@ -24,22 +24,24 @@ use crate::ngspice;
 use crate::schedule_signoff::runner::SpiceTools;
 
 pub use cells::{CoreNetlist, SymbolKey, SymbolNode, emit_core, emit_pilot_ring};
-pub use cmos_cells::build_cmos_ref_deck;
+pub use cmos_cells::{CmosRefSpec, build_cmos_ref_deck};
 pub use deck::{BuiltV2Deck, StarPhaseTank, build_v2_deck, synthesize_star_tanks};
 pub use orbit::{
     MajSymKind, advance_word, expected_q2_stage, expected_xor2_stage, fredkin_a, fredkin_b,
-    inv_maj, is_maj_symbol_active, is_q2_or_xor2_active, pack2, pack3, prev_word, step_maj,
-    step_q2, step_xor2, unpack2, unpack3,
+    inv_maj, is_maj_symbol_active, is_q2_or_xor2_active, pack2, pack3, prev_word, same_orbit,
+    step_maj, step_q2, step_xor2, unpack2, unpack3,
 };
 pub use parse::{parse_cmos_ref_log, verify_ngspice_transcript};
 pub use raw_analyze::analyze_v2_raw;
 pub use raw_format::{RawTable, parse_raw_bytes, read_raw_file};
 pub use report::{
-    CmosRefMetrics, CmosRefResult, HARDWARE_READINESS_CAVEATS, R4lalV2Suite, R4lalV2Verdict,
-    V2CaseResult, V2Metrics, evaluate_suite,
+    CmosRefMetrics, CmosRefResult, ComparisonMode, HARDWARE_READINESS_CAVEATS,
+    MAX_SETTLED_QUADRATURE_ERR_DEG, R4lalV2Suite, R4lalV2Verdict, V2CaseResult, V2Metrics,
+    evaluate_suite, find_matched_cmos_ref,
 };
 pub use report_fmt::{suite_to_json, suite_to_markdown};
-pub use spec::{AluCell, ClockArchitecture, CmosRefSpec, Corner, ProcessNode, V2Spec};
+pub use spec::{AluCell, ClockArchitecture, Corner, ProcessNode, V2Spec};
+pub use stage::{Asap7ModelSummary, validate_asap7_converted_lib};
 
 #[doc = "Measurement provenance for live dual-node ngspice 45.2 runs."]
 pub const SPICE_PROVENANCE: &str =
@@ -177,15 +179,15 @@ pub fn canonical_v2_specs() -> Vec<V2Spec> {
     ]
 }
 
-#[doc = "Canonical matched static CMOS controls for every primitive on GF180MCU and ASAP7 7 nm."]
+#[doc = "Canonical matched static CMOS controls paired 1-to-1 by node, cell, frequency, and wire load with `canonical_v2_specs()`."]
 pub fn canonical_cmos_specs() -> Vec<CmosRefSpec> {
     vec![
         CmosRefSpec::gf180_1p2v(AluCell::Q2Fredkin),
-        CmosRefSpec::gf180_1p2v(AluCell::Xor2Cnot),
-        CmosRefSpec::gf180_1p2v(AluCell::CuccaroMaj),
+        CmosRefSpec::gf180_1p2v_2mhz(AluCell::Xor2Cnot),
+        CmosRefSpec::gf180_1p2v_2mhz(AluCell::CuccaroMaj),
         CmosRefSpec::asap7_1ghz(AluCell::Q2Fredkin),
         CmosRefSpec::asap7_1ghz(AluCell::Xor2Cnot),
-        CmosRefSpec::asap7_1ghz(AluCell::CuccaroMaj),
+        CmosRefSpec::asap7_2ghz(AluCell::Xor2Cnot),
     ]
 }
 

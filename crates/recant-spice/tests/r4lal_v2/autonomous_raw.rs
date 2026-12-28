@@ -1,37 +1,19 @@
-#![doc = "Fail-closed autonomous raw waveform analysis, phase-slip detection, and ledger integrity tests."]
+#![doc = "Fail-closed autonomous raw waveform analysis, phase-slip detection, incomplete-window rejection, and ledger integrity tests."]
 
 use std::f64::consts::PI;
 
 use recant_spice::r4lal_v2::*;
 
-fn encode_raw(vars: &[&str], rows: &[Vec<f64>]) -> Vec<u8> {
-    let mut header = format!(
-        "Title: synthetic_auto\nFlags: real\nNo. Variables: {}\nNo. Points: {}\nVariables:\n",
-        vars.len(),
-        rows.len()
-    );
-    for (i, v) in vars.iter().enumerate() {
-        header.push_str(&format!("\t{i}\t{v}\tvoltage\n"));
-    }
-    header.push_str("Binary:\n");
-    let mut bytes = header.into_bytes();
-    for row in rows {
-        for &val in row {
-            bytes.extend_from_slice(&val.to_le_bytes());
-        }
-    }
-    bytes
-}
+use super::encode_raw;
 
 #[test]
 fn raw_format_and_cmos_parser_enforce_duplicate_time_and_strict_window_bounds() {
-    let dup_rows = vec![vec![0.0, 0.1, 0.2]; 12];
-    let mut fixed_dup = dup_rows;
+    let mut fixed_dup = vec![vec![0.0, 0.1, 0.2]; 12];
     for (i, r) in fixed_dup.iter_mut().enumerate() {
         r[0] = i as f64 * 1.0e-9;
     }
     assert_eq!(
-        parse_raw_bytes(&encode_raw(&["time", "v(p0)", "v(p0)"], &fixed_dup)),
+        parse_raw_bytes(&encode_raw("dup", &["time", "v(p0)", "v(p0)"], &fixed_dup)),
         Err(R4lalV2Error::InvalidRaw("duplicate variable name"))
     );
 
@@ -40,7 +22,7 @@ fn raw_format_and_cmos_parser_enforce_duplicate_time_and_strict_window_bounds() 
         r[0] = (i as f64 - 1.0) * 1.0e-9;
     }
     assert_eq!(
-        parse_raw_bytes(&encode_raw(&["time", "v(p0)"], &neg_t)),
+        parse_raw_bytes(&encode_raw("neg", &["time", "v(p0)"], &neg_t)),
         Err(R4lalV2Error::InvalidRaw("negative initial time"))
     );
 
@@ -69,16 +51,15 @@ fn raw_format_and_cmos_parser_enforce_duplicate_time_and_strict_window_bounds() 
     );
 }
 
-#[test]
-fn autonomous_analyzer_verifies_quadrature_lock_ledger_and_catches_slips_and_leaks() {
-    let mut spec = V2Spec::asap7_xor2_1ghz_q60();
-    spec.total_cycles = 8;
-    spec.measure_start_cycle = 2;
-    spec.measure_end_cycle = 6;
-    spec.copies = 1;
-    let built = build_symbolic_v2_deck(&spec).unwrap();
+fn build_auto_waveform(
+    spec: &V2Spec,
+    built: &BuiltV2Deck,
+    slip_mode: u8,
+    leak_a: f64,
+    truncate_last_p3_fall: bool,
+    inject_duplicate_t: bool,
+) -> (Vec<String>, Vec<Vec<f64>>) {
     let tanks = built.tanks.unwrap();
-
     let mut vars: Vec<String> = [
         "time", "v(bat)", "v(star)", "v(init)", "i(vbat)", "i(vam)", "i(vos)", "i(vbu)",
         "i(vport)", "v(p0)", "v(p1)", "v(p2)", "v(p3)", "i(l0)", "i(l1)", "i(l2)", "i(l3)",
@@ -97,86 +78,124 @@ fn autonomous_analyzer_verifies_quadrature_lock_ledger_and_catches_slips_and_lea
     let om = 2.0 * PI * spec.freq_hz;
     let vdd = spec.vdd_v;
     let v_star = 0.5 * vdd;
-    let n_pts = 801usize;
+    let n_pts = spec.total_cycles * 100 + 1;
+    let mut rows = Vec::with_capacity(n_pts + 2);
 
-    let build_rows = |slip_mode: u8, leak_a: f64| -> Vec<Vec<f64>> {
-        let mut rows = Vec::with_capacity(n_pts);
-        for idx in 0..n_pts {
-            let t = (idx as f64 / (n_pts - 1) as f64) * spec.total_cycles as f64 * tper;
-            let init_v = if t < 0.17 * tper { vdd } else { 0.0 };
-            let mut p = [0.0f64; 4];
-            for (k, slot) in p.iter_mut().enumerate() {
-                let ph = -(k as f64) * PI * 0.5;
-                let mut val = v_star + v_star * (om * t + ph).sin();
-                if slip_mode == 1 && k == 1 && t > 3.0 * tper && t < 4.0 * tper {
-                    val = 0.0;
-                } else if slip_mode == 2 && t > 3.0 * tper && t < 4.0 * tper {
-                    if k == 2 {
-                        val = 0.0;
-                    } else if k == 1 && t > 3.30 * tper && t < 3.45 * tper {
-                        val = 0.0;
-                    }
-                }
-                *slot = val;
+    for idx in 0..n_pts {
+        let t = (idx as f64 / (n_pts - 1) as f64) * spec.total_cycles as f64 * tper;
+        let init_v = if t < 0.17 * tper { vdd } else { 0.0 };
+        let mut p = [0.0f64; 4];
+        for (k, slot) in p.iter_mut().enumerate() {
+            let ph = -(k as f64) * PI * 0.5;
+            let mut val = v_star + v_star * (om * t + ph).sin();
+            let drop_m1 = slip_mode == 1 && k == 1;
+            let drop_m2 =
+                slip_mode == 2 && (k == 2 || (k == 1 && t > 3.30 * tper && t < 3.45 * tper));
+            if t > 3.0 * tper && t < 4.0 * tper && (drop_m1 || drop_m2) {
+                val = 0.0;
             }
-            let p_div_w = ((vdd - v_star).powi(2) + v_star * v_star) / built.r_star_ohm;
-            let mut p_rf_w = 0.0;
-            for (k, tk) in tanks.iter().enumerate() {
-                let dv = p[k] - v_star;
-                p_rf_w += (dv * dv) / tk.rp_ohm;
+            if truncate_last_p3_fall && k == 3 && t > (spec.measure_end_cycle as f64 + 0.05) * tper
+            {
+                val = vdd;
             }
-            let i_am = 1.0e-6;
-            let i_bat = -((p_div_w + p_rf_w) / vdd + i_am + leak_a);
-            let mut row = Vec::with_capacity(vars.len());
-            row.extend([t, vdd, v_star, init_v, i_bat, i_am, 0.0, 0.0, 0.0]);
-            row.extend(p);
-            row.extend([0.0; 12]);
-            for sym in &built.symbols {
-                let cyc_f = (t / tper - 1.0 - 0.25 * sym.stage as f64).floor();
-                let cyc = cyc_f.max(0.0) as usize;
-                let bits = expected_xor2_stage(spec.init_word, cyc, sym.stage);
-                let act = match sym.key {
-                    SymbolKey::Indexed { bit, ctrl, val } => {
-                        is_q2_or_xor2_active(sym.stage, bit, ctrl, val, &bits)
-                    }
-                    SymbolKey::Maj { .. } => false,
-                };
-                let clk = p[sym.stage];
-                if act {
-                    row.push(clk);
-                    row.push(vdd - clk);
-                } else {
-                    row.push(0.0);
-                    row.push(vdd);
-                }
-            }
-            rows.push(row);
+            *slot = val;
         }
-        rows
-    };
+        let p_div_w = ((vdd - v_star).powi(2) + v_star * v_star) / built.r_star_ohm;
+        let mut p_rf_w = 0.0;
+        for (k, tk) in tanks.iter().enumerate() {
+            let dv = p[k] - v_star;
+            p_rf_w += (dv * dv) / tk.rp_ohm;
+        }
+        let i_am = 1.0e-6;
+        let i_bat = -((p_div_w + p_rf_w) / vdd + i_am + leak_a);
+        let mut row = Vec::with_capacity(vars.len());
+        row.extend([t, vdd, v_star, init_v, i_bat, i_am, 0.0, 0.0, 0.0]);
+        row.extend(p);
+        row.extend([0.0; 12]);
+        for sym in &built.symbols {
+            let cyc_f = (t / tper - 1.0 - 0.25 * sym.stage as f64).floor();
+            let cyc = cyc_f.max(0.0) as usize;
+            let bits = expected_xor2_stage(spec.init_word, cyc, sym.stage);
+            let act = match sym.key {
+                SymbolKey::Indexed { bit, ctrl, val } => {
+                    is_q2_or_xor2_active(sym.stage, bit, ctrl, val, &bits)
+                }
+                SymbolKey::Maj { .. } => false,
+            };
+            let clk = p[sym.stage];
+            if act {
+                row.push(clk);
+                row.push(vdd - clk);
+            } else {
+                row.push(0.0);
+                row.push(vdd);
+            }
+        }
+        if inject_duplicate_t && idx == 350 {
+            rows.push(row.clone());
+        }
+        rows.push(row);
+    }
+    (vars, rows)
+}
 
+#[test]
+fn autonomous_analyzer_verifies_quadrature_lock_ledger_and_catches_slips_leaks_and_short_windows() {
+    let mut spec = V2Spec::asap7_xor2_1ghz_q60();
+    spec.total_cycles = 8;
+    spec.measure_start_cycle = 2;
+    spec.measure_end_cycle = 5;
+    spec.copies = 1;
+    let built = build_symbolic_v2_deck(&spec).unwrap();
+
+    let (vars, rows_ok) = build_auto_waveform(&spec, &built, 0, 0.0, false, false);
     let name_refs: Vec<&str> = vars.iter().map(String::as_str).collect();
-    let raw_ok = parse_raw_bytes(&encode_raw(&name_refs, &build_rows(0, 0.0))).unwrap();
+    let raw_ok = parse_raw_bytes(&encode_raw(&spec.deck_title(), &name_refs, &rows_ok)).unwrap();
     let m_ok = analyze_v2_raw(&spec, &built, &raw_ok).unwrap();
     assert_eq!(m_ok.phase_slips, 0);
     assert_eq!(m_ok.bad_checks, 0);
+    assert_eq!(m_ok.total_checks, 3 * AluCell::Xor2Cnot.symbol_count() * 4);
     assert!(
         m_ok.energy_residual_pct < 0.01,
         "res={}",
         m_ok.energy_residual_pct
     );
-    assert!((m_ok.min_gap_deg - 90.0).abs() < 0.5);
-    assert!((m_ok.max_gap_deg - 90.0).abs() < 0.5);
+    assert!((m_ok.settled_min_gap_deg - 90.0).abs() < 0.5);
+    assert!((m_ok.settled_max_gap_deg - 90.0).abs() < 0.5);
+    assert!((m_ok.all_min_gap_deg - 90.0).abs() < 0.5);
+    assert!((m_ok.all_max_gap_deg - 90.0).abs() < 0.5);
 
-    let raw_slip = parse_raw_bytes(&encode_raw(&name_refs, &build_rows(1, 0.0))).unwrap();
+    let (_, rows_dup_t) = build_auto_waveform(&spec, &built, 0, 0.0, false, true);
+    let raw_dup_t =
+        parse_raw_bytes(&encode_raw(&spec.deck_title(), &name_refs, &rows_dup_t)).unwrap();
+    let m_dup_t = analyze_v2_raw(&spec, &built, &raw_dup_t).unwrap();
+    assert_eq!(m_dup_t.bad_checks, 0);
+    assert!((m_dup_t.battery_fj_per_op - m_ok.battery_fj_per_op).abs() < 1.0e-6);
+
+    let (_, rows_slip) = build_auto_waveform(&spec, &built, 1, 0.0, false, false);
+    let raw_slip =
+        parse_raw_bytes(&encode_raw(&spec.deck_title(), &name_refs, &rows_slip)).unwrap();
     let m_slip = analyze_v2_raw(&spec, &built, &raw_slip).unwrap();
     assert!(m_slip.phase_slips > 0);
 
-    let raw_double_drop = parse_raw_bytes(&encode_raw(&name_refs, &build_rows(2, 0.0))).unwrap();
-    let m_dd = analyze_v2_raw(&spec, &built, &raw_double_drop).unwrap();
+    let (_, rows_dd) = build_auto_waveform(&spec, &built, 2, 0.0, false, false);
+    let raw_dd = parse_raw_bytes(&encode_raw(&spec.deck_title(), &name_refs, &rows_dd)).unwrap();
+    let m_dd = analyze_v2_raw(&spec, &built, &raw_dd).unwrap();
     assert!(m_dd.phase_slips > 0);
 
-    let raw_leak = parse_raw_bytes(&encode_raw(&name_refs, &build_rows(0, 5.0e-5))).unwrap();
+    let (_, rows_short) = build_auto_waveform(&spec, &built, 0, 0.0, true, false);
+    let raw_short =
+        parse_raw_bytes(&encode_raw(&spec.deck_title(), &name_refs, &rows_short)).unwrap();
+    assert_eq!(
+        analyze_v2_raw(&spec, &built, &raw_short),
+        Err(R4lalV2Error::InvalidMeasurement(
+            "incomplete_measurement_window"
+        ))
+    );
+
+    let (_, rows_leak) = build_auto_waveform(&spec, &built, 0, 5.0e-5, false, false);
+    let raw_leak =
+        parse_raw_bytes(&encode_raw(&spec.deck_title(), &name_refs, &rows_leak)).unwrap();
     let m_leak = analyze_v2_raw(&spec, &built, &raw_leak).unwrap();
     assert!(m_leak.energy_residual_pct > 5.0);
 
@@ -189,6 +208,10 @@ fn autonomous_analyzer_verifies_quadrature_lock_ledger_and_catches_slips_and_lea
     )
     .unwrap();
     assert!(!bad_suite.verdict.passed);
+    assert_eq!(
+        bad_suite.verdict.comparison_mode,
+        ComparisonMode::Standalone
+    );
 
     let mut malformed = m_ok;
     malformed.clk_min_v = 0.8;

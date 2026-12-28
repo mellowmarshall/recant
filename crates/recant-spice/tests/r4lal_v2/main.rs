@@ -1,6 +1,8 @@
 #![doc = "Offline unit, bijection, deck, fail-closed raw/log parser, and report determinism tests for R4LAL-v2."]
 
 mod autonomous_raw;
+mod hardening;
+mod json_check;
 #[cfg(feature = "opt-in")]
 mod live;
 
@@ -22,6 +24,8 @@ fn all_three_alu_primitives_are_exact_bijections_with_verified_orbits() {
         .map(|c| advance_word(AluCell::Q2Fredkin, 5, c))
         .collect();
     assert_eq!(q2_orb.len(), 3);
+    assert!(same_orbit(AluCell::Q2Fredkin, 5, step_q2(5)));
+    assert!(!same_orbit(AluCell::Q2Fredkin, 5, 0));
 
     let mut xor_img = BTreeSet::new();
     for w in 0..4u8 {
@@ -34,6 +38,8 @@ fn all_three_alu_primitives_are_exact_bijections_with_verified_orbits() {
         .map(|c| advance_word(AluCell::Xor2Cnot, 2, c))
         .collect();
     assert_eq!(xor_orb.len(), 3);
+    assert!(same_orbit(AluCell::Xor2Cnot, 2, step_xor2(2)));
+    assert!(!same_orbit(AluCell::Xor2Cnot, 2, 0));
 
     let mut maj_img = BTreeSet::new();
     for w in 0..8u8 {
@@ -48,6 +54,8 @@ fn all_three_alu_primitives_are_exact_bijections_with_verified_orbits() {
         .map(|c| advance_word(AluCell::CuccaroMaj, 6, c))
         .collect();
     assert_eq!(maj_orb.len(), 6);
+    assert!(same_orbit(AluCell::CuccaroMaj, 6, step_maj(6)));
+    assert!(!same_orbit(AluCell::CuccaroMaj, 6, 0));
 }
 
 #[test]
@@ -139,6 +147,7 @@ fn spec_and_cmos_validation_fail_closed_on_out_of_domain_parameters() {
 fn symbolic_decks_enforce_zero_ic_single_battery_and_exact_tank_synthesis() {
     for spec in canonical_v2_specs() {
         let built = build_symbolic_v2_deck(&spec).unwrap();
+        assert_eq!(built.symbols.len(), spec.cell.symbol_count());
         assert!(built.text.contains(&spec.deck_title()));
         assert!(!built.text.contains(".ic "));
         assert!(!built.text.contains(".nodeset"));
@@ -180,24 +189,25 @@ fn symbolic_decks_enforce_zero_ic_single_battery_and_exact_tank_synthesis() {
     assert!(built_ideal.text.contains("Vp0 p0s p0 DC 0"));
 
     for cmos in canonical_cmos_specs() {
-        let (deck, fets) = build_symbolic_cmos_deck(&cmos).unwrap();
+        let (deck, mos) = build_symbolic_cmos_deck(&cmos).unwrap();
         assert!(deck.contains(&cmos.deck_title()));
         match cmos.cell {
-            AluCell::Q2Fredkin => assert_eq!(fets, 140),
-            AluCell::Xor2Cnot => assert_eq!(fets, 92),
-            AluCell::CuccaroMaj => assert_eq!(fets, 84),
+            AluCell::Q2Fredkin => assert_eq!(mos, 140),
+            AluCell::Xor2Cnot => assert_eq!(mos, 92),
+            AluCell::CuccaroMaj => assert_eq!(mos, 84),
         }
     }
 }
 
-fn encode_raw(vars: &[&str], rows: &[Vec<f64>]) -> Vec<u8> {
+pub(crate) fn encode_raw(title: &str, vars: &[&str], rows: &[Vec<f64>]) -> Vec<u8> {
     let mut header = format!(
-        "Title: synthetic\nFlags: real\nNo. Variables: {}\nNo. Points: {}\nVariables:\n",
+        "Title: * {title}\nPlotname: Transient Analysis\nFlags: real\nNo. Variables: {}\nNo. Points: {}\nVariables:\n",
         vars.len(),
         rows.len()
     );
     for (i, v) in vars.iter().enumerate() {
-        header.push_str(&format!("\t{i}\t{v}\tvoltage\n"));
+        let kind = if i == 0 { "time" } else { "voltage" };
+        header.push_str(&format!("\t{i}\t{v}\t{kind}\n"));
     }
     header.push_str("Binary:\n");
     let mut bytes = header.into_bytes();
@@ -215,8 +225,7 @@ fn raw_parser_and_ideal_analyzer_verify_exact_energy_and_fail_closed_on_corrupti
         parse_raw_bytes(b"not a raw file"),
         Err(R4lalV2Error::InvalidRaw("missing Binary header"))
     );
-    let complex_raw =
-        b"Flags: complex\nNo. Variables: 1\nNo. Points: 10\nVariables:\n\t0\ttime\ttime\nBinary:\n";
+    let complex_raw = b"Title: * t\nPlotname: Transient Analysis\nFlags: complex\nNo. Variables: 1\nNo. Points: 10\nVariables:\n\t0\ttime\ttime\nBinary:\n";
     assert_eq!(
         parse_raw_bytes(complex_raw),
         Err(R4lalV2Error::InvalidRaw("non-real raw flags"))
@@ -226,7 +235,7 @@ fn raw_parser_and_ideal_analyzer_verify_exact_energy_and_fail_closed_on_corrupti
     for i in 0..12 {
         good_rows.push(vec![i as f64 * 1.0e-9, 0.7]);
     }
-    let mut trunc = encode_raw(&["time", "v(p0)"], &good_rows);
+    let mut trunc = encode_raw("sample", &["time", "v(p0)"], &good_rows);
     trunc.pop();
     assert_eq!(
         parse_raw_bytes(&trunc),
@@ -238,7 +247,7 @@ fn raw_parser_and_ideal_analyzer_verify_exact_energy_and_fail_closed_on_corrupti
     let mut nan_rows = good_rows.clone();
     nan_rows[5][1] = f64::NAN;
     assert_eq!(
-        parse_raw_bytes(&encode_raw(&["time", "v(p0)"], &nan_rows)),
+        parse_raw_bytes(&encode_raw("sample", &["time", "v(p0)"], &nan_rows)),
         Err(R4lalV2Error::InvalidRaw(
             "non-finite sample in raw waveform"
         ))
@@ -247,7 +256,7 @@ fn raw_parser_and_ideal_analyzer_verify_exact_energy_and_fail_closed_on_corrupti
     let mut non_mono = good_rows;
     non_mono[4][0] = 2.0e-9;
     assert_eq!(
-        parse_raw_bytes(&encode_raw(&["time", "v(p0)"], &non_mono)),
+        parse_raw_bytes(&encode_raw("sample", &["time", "v(p0)"], &non_mono)),
         Err(R4lalV2Error::InvalidRaw("non-monotonic time vector"))
     );
 
@@ -315,10 +324,14 @@ fn raw_parser_and_ideal_analyzer_verify_exact_energy_and_fail_closed_on_corrupti
         rows.push(row);
     }
     let name_refs: Vec<&str> = var_names.iter().map(String::as_str).collect();
-    let raw_bytes = encode_raw(&name_refs, &rows);
+    let raw_bytes = encode_raw(&spec.deck_title(), &name_refs, &rows);
     let parsed = parse_raw_bytes(&raw_bytes).unwrap();
     let metrics = analyze_v2_raw(&spec, &built, &parsed).unwrap();
     assert_eq!(metrics.bad_checks, 0);
+    assert_eq!(
+        metrics.total_checks,
+        3 * AluCell::Xor2Cnot.symbol_count() * 4
+    );
     assert!(metrics.worst_rail_err_mv < 1.0e-3);
     assert!((metrics.battery_fj_per_op - 0.035).abs() < 1.0e-4);
 }
@@ -329,7 +342,7 @@ fn transcript_verifier_and_cmos_parser_reject_tampered_logs_and_windows() {
     let title = spec.deck_title();
     let good_log = format!(
         "Circuit: * {title}\n\
-         Error: library /opt/ngspice/analog.cm couldn't be loaded!\n\
+         Error: library lib/ngspice/analog.cm couldn't be loaded!\n\
          cm_tstop = 1.400000e-05 at= 1.400000e-05\n\
          cm_vdd_e = 1.800000e-12 from= 2.250000e-06 to= 1.125000e-05\n\
          cm_ck_e = 2.000000e-13 from= 2.250000e-06 to= 1.125000e-05\n\
@@ -339,7 +352,7 @@ fn transcript_verifier_and_cmos_parser_reject_tampered_logs_and_windows() {
     );
     let m = parse_cmos_ref_log(&spec, 92, &good_log).unwrap();
     assert!((m.energy_fj_per_op - (2.0e-12 / 18.0 * 1.0e15)).abs() < 1.0e-6);
-    assert_eq!(m.total_fets, 92);
+    assert_eq!(m.mos_instances, 92);
 
     let bad_err = good_log.replace("analog.cm", "custom_evil.cm");
     assert_eq!(
@@ -366,6 +379,7 @@ fn offline_canonical_suite_and_reports_are_byte_identical_and_fail_closed() {
     let s2 = build_offline_canonical_suite().unwrap();
     assert!(!s1.verdict.passed);
     assert!(!s1.verdict.live_measured);
+    assert_eq!(s1.verdict.comparison_mode, ComparisonMode::Matched);
     assert_eq!(s1.provenance, OFFLINE_PROVENANCE);
     assert_eq!(suite_to_json(&s1), suite_to_json(&s2));
     assert_eq!(suite_to_markdown(&s1), suite_to_markdown(&s2));
@@ -377,21 +391,23 @@ fn offline_canonical_suite_and_reports_are_byte_identical_and_fail_closed() {
         metrics: Some(V2Metrics {
             measured_freq_hz: 0.978e9,
             battery_fj_per_op: 0.3332,
-            active_fj_per_op: 0.247,
+            active_fj_per_op: 0.2472,
             rf_loss_fj_per_op: 0.085,
             divider_fj_per_op: 0.001,
             delta_star_fj_per_op: -0.0,
             delta_lc_fj_per_op: 0.0,
-            energy_residual_pct: 0.001,
+            energy_residual_pct: 0.0,
             phase_slips: 0,
-            min_gap_deg: 56.8,
-            max_gap_deg: 123.1,
+            all_min_gap_deg: 56.8,
+            all_max_gap_deg: 123.1,
+            settled_min_gap_deg: 87.3,
+            settled_max_gap_deg: 94.0,
             clk_min_v: -0.005,
             clk_max_v: 0.704,
             worst_rail_err_mv: 20.4,
             bad_checks: 0,
-            total_checks: 800,
-            total_fets: 340,
+            total_checks: 9 * AluCell::Xor2Cnot.symbol_count() * 4,
+            mos_instances: 340,
         }),
     };
     let cmos_case = CmosRefResult {
@@ -399,11 +415,12 @@ fn offline_canonical_suite_and_reports_are_byte_identical_and_fail_closed() {
         metrics: Some(CmosRefMetrics {
             energy_fj_per_op: 3.1597,
             worst_rail_err_mv: 0.006,
-            total_fets: 92,
+            mos_instances: 92,
         }),
     };
     let ok_suite = evaluate_suite(vec![live_case.clone()], vec![cmos_case.clone()]).unwrap();
-    assert!(ok_suite.verdict.passed);
+    assert!(ok_suite.verdict.passed, "{:?}", ok_suite.verdict.failures);
+    assert_eq!(ok_suite.verdict.comparison_mode, ComparisonMode::Matched);
     let ok_json = suite_to_json(&ok_suite);
     assert!(!ok_json.contains("-0.000000"));
     assert!(ok_json.contains("\"cmos_energy_ratio\": 9.482893"));

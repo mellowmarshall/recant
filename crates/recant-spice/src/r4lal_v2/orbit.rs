@@ -45,7 +45,7 @@ pub fn step_xor2(word: u8) -> u8 {
     pack2([a, b])
 }
 
-#[doc = "One full cycle of Cuccaro MAJ 1-bit reversible Full-Adder: `(a, b, c) -> (a^b, a^c, MAJ(a, b, c))`."]
+#[doc = "One full cycle of the Cuccaro MAJ reversible primitive: `(a, b, c) -> (a^b, a^c, MAJ(a, b, c))`."]
 pub fn step_maj(word: u8) -> u8 {
     let [a, b, c] = unpack3(word);
     let p = a ^ b;
@@ -83,6 +83,14 @@ pub fn prev_word(cell: AluCell, init_word: u8) -> u8 {
     advance_word(cell, init_word, cell.orbit_period() - 1)
 }
 
+#[doc = "Whether `word_a` and `word_b` lie on the same cyclic data orbit of `cell`."]
+pub fn same_orbit(cell: AluCell, word_a: u8, word_b: u8) -> bool {
+    if word_a >= cell.word_limit() || word_b >= cell.word_limit() {
+        return false;
+    }
+    (0..cell.orbit_period()).any(|k| advance_word(cell, word_a, k) == word_b)
+}
+
 #[doc = "Expected stage word for Q2 Fredkin at `(cycle, stage)`."]
 pub fn expected_q2_stage(init_word: u8, cycle: usize, stage: usize) -> [u8; 3] {
     let base = unpack3(advance_word(AluCell::Q2Fredkin, init_word, cycle));
@@ -109,7 +117,7 @@ pub fn is_q2_or_xor2_active(stage: usize, bit: usize, ctrl: i8, val: u8, bits: &
     bits[bit] == val && ctrl_ok
 }
 
-#[doc = "Whether a zero-series-TG Cuccaro MAJ symbol `(stage, sym_kind, k0, k1)` is active for cycle word `(a, b, c)`."]
+#[doc = "Whether a 2-TG-depth joint-symbol Cuccaro MAJ symbol `(stage, sym_kind, k0, k1)` is active for cycle word `(a, b, c)`."]
 pub fn is_maj_symbol_active(
     stage: usize,
     kind: MajSymKind,
@@ -139,7 +147,7 @@ pub fn is_maj_symbol_active(
     }
 }
 
-#[doc = "Symbol category inside one stage of the zero-series-TG Cuccaro MAJ ring."]
+#[doc = "Symbol category inside one stage of the 2-TG-depth joint-symbol Cuccaro MAJ ring."]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MajSymKind {
     #[doc = "Single-bit `a` rail."]

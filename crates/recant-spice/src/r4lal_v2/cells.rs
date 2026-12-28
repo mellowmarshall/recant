@@ -33,7 +33,7 @@ pub enum SymbolKey {
         #[doc = "Logic value `0` or `1`."]
         val: u8,
     },
-    #[doc = "Zero-series-TG Cuccaro MAJ symbol `(kind, k0, k1)`."]
+    #[doc = "2-TG-depth joint-symbol Cuccaro MAJ symbol `(kind, k0, k1)`."]
     Maj {
         #[doc = "Symbol category inside the stage."]
         kind: MajSymKind,
@@ -49,8 +49,8 @@ pub enum SymbolKey {
 pub struct CoreNetlist {
     #[doc = "SPICE device and capacitance statements."]
     pub body: String,
-    #[doc = "Total emitted MOS device count (excluding launch switches if separated)."]
-    pub device_count: usize,
+    #[doc = "Number of MOS instances emitted in the core deck (parallel copies scale via GF180 `m` or ASAP7 `nfin`)."]
+    pub mos_instances: usize,
     #[doc = "All dual-rail symbol pairs across stages `0..4`."]
     pub symbols: Vec<SymbolNode>,
 }
@@ -355,7 +355,7 @@ fn emit_indexed_core(
 
     CoreNetlist {
         body: em.out,
-        device_count: em.count,
+        mos_instances: em.count,
         symbols,
     }
 }

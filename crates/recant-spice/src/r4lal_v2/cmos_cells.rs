@@ -1,12 +1,99 @@
-#![doc = "Matched static CMOS reference decks for Q2 Fredkin, XOR2 CNOT, and Cuccaro MAJ Full-Adder across GF180MCU and ASAP7."]
+#![doc = "Matched static CMOS reference decks for Q2 Fredkin, XOR2 CNOT, and Cuccaro MAJ reversible primitives across GF180MCU and ASAP7."]
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::Path;
 
+use crate::gf180_r4lal::sha256_hex;
+
 use super::orbit::{advance_word, fredkin_a, fredkin_b, unpack3};
-use super::spec::{AluCell, CmosRefSpec, ProcessNode};
+use super::spec::{AluCell, Corner, ProcessNode, norm_bits};
 use super::{MAX_DECK_BYTES, R4lalV2Error};
+
+#[doc = "Validated specification for a matched static CMOS reference control."]
+#[derive(Clone, Debug, PartialEq)]
+pub struct CmosRefSpec {
+    #[doc = "Human-readable preset label."]
+    pub label: String,
+    #[doc = "Target semiconductor process node."]
+    pub node: ProcessNode,
+    #[doc = "Matched primitive (`Q2Fredkin`, `Xor2Cnot`, or `CuccaroMaj`)."]
+    pub cell: AluCell,
+    #[doc = "PVT corner."]
+    pub corner: Corner,
+    #[doc = "Supply voltage in volts."]
+    pub vdd_v: f64,
+    #[doc = "Clock frequency in Hz."]
+    pub freq_hz: f64,
+    #[doc = "Per-net wiring capacitance in fF."]
+    pub c_wire_ff: f64,
+}
+
+impl CmosRefSpec {
+    #[doc = "Validate CMOS reference parameters."]
+    pub fn validate(&self) -> Result<(), R4lalV2Error> {
+        use R4lalV2Error::InvalidParameter;
+        if self.label.is_empty()
+            || self.label.len() > 64
+            || !self
+                .label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        {
+            return Err(InvalidParameter("label"));
+        }
+        let (v_lo, v_hi) = match self.node {
+            ProcessNode::Gf180mcu => (1.0, 3.3),
+            ProcessNode::Asap7 => (0.55, 0.90),
+        };
+        if !self.vdd_v.is_finite() || self.vdd_v < v_lo || self.vdd_v > v_hi {
+            return Err(InvalidParameter("vdd_v"));
+        }
+        let (f_lo, f_hi) = match self.node {
+            ProcessNode::Gf180mcu => (1.0e5, 5.0e6),
+            ProcessNode::Asap7 => (5.0e7, 2.5e9),
+        };
+        if !self.freq_hz.is_finite() || self.freq_hz < f_lo || self.freq_hz > f_hi {
+            return Err(InvalidParameter("freq_hz"));
+        }
+        if !self.c_wire_ff.is_finite() || self.c_wire_ff < 0.0 || self.c_wire_ff > 50.0 {
+            return Err(InvalidParameter("c_wire_ff"));
+        }
+        Ok(())
+    }
+
+    #[doc = "Stable 16-hex-character SHA-256 fingerprint covering every validated parameter of this CMOS reference."]
+    pub fn spec_fingerprint(&self) -> String {
+        let p = format!(
+            "cmos|{}|{}|{}|{}|{:x}|{:x}|{:x}",
+            self.label,
+            self.node.slug(),
+            self.cell.slug(),
+            self.corner.slug(),
+            norm_bits(self.vdd_v),
+            norm_bits(self.freq_hz),
+            norm_bits(self.c_wire_ff),
+        );
+        sha256_hex(p.as_bytes())[..16].to_string()
+    }
+
+    #[doc = "Deterministic run identifier for this CMOS reference."]
+    pub fn run_id(&self) -> String {
+        format!(
+            "cmos_v2_{}_{}_{}_{}_h{}",
+            self.node.slug(),
+            self.cell.slug(),
+            self.corner.slug(),
+            self.label,
+            self.spec_fingerprint()
+        )
+    }
+
+    #[doc = "Deterministic SPICE title line matched strictly by log verification."]
+    pub fn deck_title(&self) -> String {
+        format!("recant_cmos_v2 {}", self.run_id())
+    }
+}
 
 #[doc = "Emit the complete matched static CMOS control SPICE deck."]
 pub fn build_cmos_ref_deck(

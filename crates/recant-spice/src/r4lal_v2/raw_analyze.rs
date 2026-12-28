@@ -18,6 +18,10 @@ pub fn analyze_v2_raw(
     raw: &RawTable,
 ) -> Result<V2Metrics, R4lalV2Error> {
     spec.validate()?;
+    raw.validate_invariants()?;
+    if !raw.title_matches(&spec.deck_title()) {
+        return Err(R4lalV2Error::InvalidRaw("raw title mismatch"));
+    }
     let t = col(raw, "time")?;
     let tper = 1.0 / spec.freq_hz;
     let stop = spec.total_cycles as f64 * tper;
@@ -38,6 +42,7 @@ fn analyze_ideal(
     t: &[f64],
 ) -> Result<V2Metrics, R4lalV2Error> {
     let tper = 1.0 / spec.freq_hz;
+    let t_last = t[t.len() - 1];
     let a = spec.measure_start_cycle as f64 * tper;
     let b = spec.measure_end_cycle as f64 * tper;
     let n_cyc = spec.measure_end_cycle - spec.measure_start_cycle;
@@ -64,6 +69,11 @@ fn analyze_ideal(
     for cyc in spec.measure_start_cycle..spec.measure_end_cycle {
         for j in 0..4usize {
             let ts = (cyc as f64 + 0.25 + 0.25 * j as f64) * tper;
+            if ts > t_last {
+                return Err(R4lalV2Error::InvalidMeasurement(
+                    "incomplete_measurement_window",
+                ));
+            }
             check_stage_symbols(
                 spec,
                 &deck.symbols,
@@ -106,14 +116,16 @@ fn analyze_ideal(
         delta_lc_fj_per_op: 0.0,
         energy_residual_pct: 0.0,
         phase_slips: 0,
-        min_gap_deg: 90.0,
-        max_gap_deg: 90.0,
+        all_min_gap_deg: 90.0,
+        all_max_gap_deg: 90.0,
+        settled_min_gap_deg: 90.0,
+        settled_max_gap_deg: 90.0,
         clk_min_v: 0.0,
         clk_max_v: spec.vdd_v,
         worst_rail_err_mv: worst_mv,
         bad_checks: bad,
         total_checks: checks,
-        total_fets: deck.total_fets,
+        mos_instances: deck.mos_instances,
     })
 }
 
@@ -127,6 +139,7 @@ fn analyze_autonomous(
         .tanks
         .ok_or(R4lalV2Error::InvalidMeasurement("missing_tanks"))?;
     let tper = 1.0 / spec.freq_hz;
+    let t_last = t[t.len() - 1];
     let v_mid = 0.5 * spec.vdd_v;
 
     let init_v = col(raw, "init")?;
@@ -146,51 +159,73 @@ fn analyze_autonomous(
     let up: [Vec<f64>; 4] = std::array::from_fn(|k| crossings(t, ph[k], v_mid, true, release));
     let dn: [Vec<f64>; 4] = std::array::from_fn(|k| crossings(t, ph[k], v_mid, false, release));
     let ref_edges = &up[0];
-    if ref_edges.len() <= spec.measure_end_cycle {
+    let first = spec.measure_start_cycle;
+    let end = spec.measure_end_cycle;
+    if ref_edges.len() <= end {
         return Err(R4lalV2Error::InvalidMeasurement("insufficient_cycles"));
     }
 
     let mut slips = 0usize;
-    let mut min_gap = f64::INFINITY;
-    let mut max_gap = 0.0f64;
+    let mut all_min_gap = f64::INFINITY;
+    let mut all_max_gap = 0.0f64;
+    let mut settled_min_gap = f64::INFINITY;
+    let mut settled_max_gap = 0.0f64;
     let mut stages: Vec<(usize, usize, bool, f64)> = Vec::new();
 
     for c in 0..ref_edges.len() - 1 {
         let a = ref_edges[c];
         let b = ref_edges[c + 1];
         let period = b - a;
-        let mut marks = vec![a];
+        let in_window = c >= first && c < end;
+        let mut marks = [0.0f64; 5];
+        marks[0] = a;
+        marks[4] = b;
         let mut count_ok = true;
-        for u in &up[1..4] {
-            let hits: Vec<f64> = u.iter().copied().filter(|&x| x >= a && x < b).collect();
-            if hits.len() != 1 {
+        for idx in 1..4usize {
+            let u = &up[idx];
+            let lo = u.partition_point(|&x| x < a);
+            let hi = lo + u[lo..].partition_point(|&x| x < b);
+            if hi - lo == 1 {
+                marks[idx] = u[lo];
+            } else {
                 count_ok = false;
             }
-            marks.extend(hits);
         }
-        marks.push(b);
         let mono_ok = marks.windows(2).all(|w| w[1] > w[0]);
         let period_ok = period > 0.70 * tper && period < 1.35 * tper;
-        if marks.len() != 5 || !count_ok || !mono_ok || !period_ok {
+        if !count_ok || !mono_ok || !period_ok {
             slips += 1;
             continue;
         }
         for w in marks.windows(2) {
             let deg = (w[1] - w[0]) * 360.0 / period;
-            min_gap = min_gap.min(deg);
-            max_gap = max_gap.max(deg);
+            all_min_gap = all_min_gap.min(deg);
+            all_max_gap = all_max_gap.max(deg);
+            if in_window {
+                settled_min_gap = settled_min_gap.min(deg);
+                settled_max_gap = settled_max_gap.max(deg);
+            }
         }
         let mut one = Vec::with_capacity(8);
+        let mut trailing_cutoff = false;
         for (j, &zt) in marks[..4].iter().enumerate() {
-            let falls: Vec<f64> = dn[j]
-                .iter()
-                .copied()
-                .filter(|&x| x > zt && x < zt + 0.85 * period)
-                .collect();
-            if falls.len() != 1 {
+            let lim = zt + 0.85 * period;
+            let d = &dn[j];
+            let lo = d.partition_point(|&x| x <= zt);
+            let hi = lo + d[lo..].partition_point(|&x| x < lim);
+            let count = hi - lo;
+            if count != 1 {
+                if in_window && count == 0 {
+                    return Err(R4lalV2Error::InvalidMeasurement(
+                        "incomplete_measurement_window",
+                    ));
+                }
+                if !in_window && c >= end && count == 0 && lim > t_last {
+                    trailing_cutoff = true;
+                }
                 break;
             }
-            let mid = 0.5 * (zt + falls[0]);
+            let mid = 0.5 * (zt + d[lo]);
             one.push((j, c, true, mid));
             let opp = (j + 2) % 4;
             let opp_c = c.wrapping_sub(usize::from(j < 2));
@@ -198,13 +233,11 @@ fn analyze_autonomous(
         }
         if one.len() == 8 {
             stages.extend(one);
-        } else if c + 2 < ref_edges.len() {
+        } else if !trailing_cutoff {
             slips += 1;
         }
     }
 
-    let first = spec.measure_start_cycle;
-    let end = spec.measure_end_cycle;
     let a = ref_edges[first];
     let b = ref_edges[end];
     let n_cyc = end - first;
@@ -311,6 +344,12 @@ fn analyze_autonomous(
 
     let mut clk_min = f64::INFINITY;
     let mut clk_max = f64::NEG_INFINITY;
+    for pk in &ph {
+        for endpoint in [interp(t, pk, a), interp(t, pk, b)] {
+            clk_min = clk_min.min(endpoint);
+            clk_max = clk_max.max(endpoint);
+        }
+    }
     for (idx, &tv) in t.iter().enumerate() {
         if tv >= a && tv <= b {
             for pk in &ph {
@@ -330,14 +369,24 @@ fn analyze_autonomous(
         delta_lc_fj_per_op: d_lc,
         energy_residual_pct: res_pct,
         phase_slips: slips,
-        min_gap_deg: if min_gap.is_finite() { min_gap } else { 0.0 },
-        max_gap_deg: max_gap,
+        all_min_gap_deg: if all_min_gap.is_finite() {
+            all_min_gap
+        } else {
+            0.0
+        },
+        all_max_gap_deg: all_max_gap,
+        settled_min_gap_deg: if settled_min_gap.is_finite() {
+            settled_min_gap
+        } else {
+            0.0
+        },
+        settled_max_gap_deg: settled_max_gap,
         clk_min_v: clk_min,
         clk_max_v: clk_max,
         worst_rail_err_mv: worst_mv,
         bad_checks: bad,
         total_checks: checks,
-        total_fets: deck.total_fets,
+        mos_instances: deck.mos_instances,
     })
 }
 
@@ -387,12 +436,10 @@ fn check_stage_symbols(
             SymbolKey::Maj { kind, k0, k1 } => is_maj_symbol_active(stage, kind, k0, k1, maj_w),
         };
         let hi_col = raw
-            .cols
-            .get(&sym.hi)
+            .col(&sym.hi)
             .ok_or(R4lalV2Error::MissingMeasurement("symbol_hi"))?;
         let lo_col = raw
-            .cols
-            .get(&sym.lo)
+            .col(&sym.lo)
             .ok_or(R4lalV2Error::MissingMeasurement("symbol_lo"))?;
         let hi_tgt = if peak && act { spec.vdd_v } else { 0.0 };
         let lo_tgt = if peak && act { 0.0 } else { spec.vdd_v };

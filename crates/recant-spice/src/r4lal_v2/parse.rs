@@ -3,8 +3,9 @@
 use std::collections::BTreeMap;
 
 use super::R4lalV2Error;
+use super::cmos_cells::CmosRefSpec;
 use super::report::CmosRefMetrics;
-use super::spec::{AluCell, CmosRefSpec};
+use super::spec::AluCell;
 use R4lalV2Error::{InvalidLog, InvalidMeasurement, MissingMeasurement};
 
 const MAX_LOG_BYTES: usize = 2 * 1024 * 1024;
@@ -67,6 +68,7 @@ pub fn verify_ngspice_transcript(expected_title: &str, log: &str) -> Result<(), 
             || line.contains("fatal error")
             || line.contains("unknown subckt")
             || line.contains("couldn't open")
+            || line.contains("error opening osdi lib")
             || (line.contains("error:") && !is_optional_cm_warning(&line))
             || (line.contains("error opening code model") && !is_optional_cm_warning(&line))
             || line.ends_with("failed!")
@@ -80,18 +82,37 @@ pub fn verify_ngspice_transcript(expected_title: &str, log: &str) -> Result<(), 
     Ok(())
 }
 
-#[doc = "Parse a matched static CMOS reference transcript with strict title, stop-time, and window checks."]
+struct ParsedScalar {
+    val: f64,
+    from: Option<f64>,
+    to: Option<f64>,
+    at: Option<f64>,
+}
+
+#[doc = "Parse a matched static CMOS reference transcript with strict title, verified-span, stop-time, and window checks."]
 pub fn parse_cmos_ref_log(
     spec: &CmosRefSpec,
-    device_count: usize,
+    mos_instances: usize,
     log: &str,
 ) -> Result<CmosRefMetrics, R4lalV2Error> {
     spec.validate()?;
+    if mos_instances == 0 {
+        return Err(R4lalV2Error::InvalidParameter("mos_instances"));
+    }
     verify_ngspice_transcript(&spec.deck_title(), log)?;
 
-    let mut scalars: BTreeMap<String, (f64, Option<f64>, Option<f64>)> = BTreeMap::new();
+    let mut scalars: BTreeMap<String, ParsedScalar> = BTreeMap::new();
+    let mut in_span = false;
     for raw in log.lines() {
         let line = raw.trim().to_ascii_lowercase();
+        if line.starts_with("circuit:") {
+            in_span = true;
+            continue;
+        }
+        if line == "ngspice-45.2 done" {
+            in_span = false;
+            continue;
+        }
         let Some((lhs, rhs)) = line.split_once('=') else {
             continue;
         };
@@ -102,7 +123,7 @@ pub fn parse_cmos_ref_log(
         ) {
             continue;
         }
-        if scalars.contains_key(key) {
+        if !in_span || scalars.contains_key(key) {
             return Err(InvalidLog);
         }
         let mut iter = rhs.split_whitespace();
@@ -143,7 +164,7 @@ pub fn parse_cmos_ref_log(
                     .ok_or(InvalidMeasurement(field))?,
             );
         }
-        scalars.insert(key.to_string(), (val, from, to));
+        scalars.insert(key.to_string(), ParsedScalar { val, from, to, at });
     }
 
     let (meas_cycles, expected_ops) = match spec.cell {
@@ -154,43 +175,62 @@ pub fn parse_cmos_ref_log(
     let exp_stop = (meas_cycles + 5) as f64 * tper;
     let exp_from = 2.25 * tper;
     let exp_to = (2.25 + meas_cycles as f64) * tper;
+    let tol_stop = exp_stop * 1.5e-5;
 
-    let (tstop, _, _) = *scalars
+    let tstop = scalars
         .get("cm_tstop")
         .ok_or(MissingMeasurement("cm_tstop"))?;
-    if tstop < exp_stop * (1.0 - 1.5e-5) || tstop > exp_stop * (1.0 + 1.5e-5) {
+    if tstop.from.is_some() || tstop.to.is_some() {
+        return Err(InvalidMeasurement("cm_tstop"));
+    }
+    let at_stop = tstop.at.ok_or(InvalidMeasurement("cm_tstop"))?;
+    if (tstop.val - exp_stop).abs() > tol_stop
+        || (at_stop - exp_stop).abs() > tol_stop
+        || (at_stop - tstop.val).abs() > tol_stop
+    {
         return Err(InvalidMeasurement("cm_tstop"));
     }
 
     let check_win = |key: &'static str| -> Result<f64, R4lalV2Error> {
-        let (v, f, t) = *scalars.get(key).ok_or(MissingMeasurement(key))?;
-        let f = f.ok_or(InvalidMeasurement(key))?;
-        let t = t.ok_or(InvalidMeasurement(key))?;
+        let entry = scalars.get(key).ok_or(MissingMeasurement(key))?;
+        if entry.at.is_some() {
+            return Err(InvalidMeasurement(key));
+        }
+        let f = entry.from.ok_or(InvalidMeasurement(key))?;
+        let t = entry.to.ok_or(InvalidMeasurement(key))?;
         let tol_f = exp_from.abs().max(tper) * 1.5e-5;
         let tol_t = exp_to.abs().max(tper) * 1.5e-5;
         if (f - exp_from).abs() > tol_f || (t - exp_to).abs() > tol_t {
             return Err(InvalidMeasurement(key));
         }
-        Ok(v)
+        Ok(entry.val)
     };
     let e_vdd = check_win("cm_vdd_e")?;
     let e_ck = check_win("cm_ck_e")?;
-    let (ops, _, _) = *scalars.get("cm_ops").ok_or(MissingMeasurement("cm_ops"))?;
-    if (ops - expected_ops).abs() > 1.0e-6 {
+
+    let ops = scalars.get("cm_ops").ok_or(MissingMeasurement("cm_ops"))?;
+    if ops.from.is_some() || ops.to.is_some() || ops.at.is_some() {
         return Err(InvalidMeasurement("cm_ops"));
     }
-    let (err_v, _, _) = *scalars.get("cm_err").ok_or(MissingMeasurement("cm_err"))?;
-    if err_v < 0.0 || err_v > spec.vdd_v {
+    if (ops.val - expected_ops).abs() > 1.0e-6 {
+        return Err(InvalidMeasurement("cm_ops"));
+    }
+
+    let err_v = scalars.get("cm_err").ok_or(MissingMeasurement("cm_err"))?;
+    if err_v.from.is_some() || err_v.to.is_some() || err_v.at.is_some() {
         return Err(InvalidMeasurement("cm_err"));
     }
-    let total_fj = (e_vdd + e_ck) / ops * 1.0e15;
+    if err_v.val < 0.0 || err_v.val > spec.vdd_v {
+        return Err(InvalidMeasurement("cm_err"));
+    }
+    let total_fj = (e_vdd + e_ck) / ops.val * 1.0e15;
     if !total_fj.is_finite() || total_fj <= 0.0 {
         return Err(InvalidMeasurement("cm_energy"));
     }
 
     Ok(CmosRefMetrics {
         energy_fj_per_op: total_fj,
-        worst_rail_err_mv: err_v * 1.0e3,
-        total_fets: device_count,
+        worst_rail_err_mv: err_v.val * 1.0e3,
+        mos_instances,
     })
 }

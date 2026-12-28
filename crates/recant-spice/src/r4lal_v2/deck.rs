@@ -29,8 +29,8 @@ pub struct StarPhaseTank {
 pub struct BuiltV2Deck {
     #[doc = "Complete batch ngspice netlist text."]
     pub text: String,
-    #[doc = "Total MOS count across core, pilot, launch controller, and optional assist."]
-    pub total_fets: usize,
+    #[doc = "Number of MOS instances in the emitted deck across core, pilot, launch, and optional assist (parallel copies scale via GF180 `m` or ASAP7 `nfin`)."]
+    pub mos_instances: usize,
     #[doc = "Synthesized 4-phase tanks (Some for AutonomousStar, None for IdealPureSine)."]
     pub tanks: Option<[StarPhaseTank; 4]>,
     #[doc = "Star divider bypass capacitance per branch in farads."]
@@ -222,7 +222,7 @@ fn build_ideal_sine_deck(
     }
     Ok(BuiltV2Deck {
         text: out,
-        total_fets: core.device_count,
+        mos_instances: core.mos_instances,
         tanks: None,
         c_star_f: 0.0,
         r_star_ohm: 0.0,
@@ -272,9 +272,9 @@ fn build_autonomous_star_deck(
         pilot_copies,
         pilot_pmos_scale,
         spec.c_wire_ff,
-        core.device_count,
+        core.mos_instances,
     );
-    let (launch_body, total_fets) =
+    let (launch_body, mos_instances) =
         emit_launch_and_assist(spec, boot_frac, toff_frac, assist_units, next_idx);
 
     let mut out =
@@ -357,7 +357,7 @@ fn build_autonomous_star_deck(
     }
     Ok(BuiltV2Deck {
         text: out,
-        total_fets,
+        mos_instances,
         tanks: Some(tanks),
         c_star_f,
         r_star_ohm,

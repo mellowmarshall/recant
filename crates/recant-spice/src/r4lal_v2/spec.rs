@@ -1,6 +1,16 @@
 #![doc = "Validated specifications and canonical dual-node presets for the R4LAL-v2 signoff harness."]
 
+use crate::gf180_r4lal::sha256_hex;
+
 use super::{MAX_COPIES, MAX_CYCLES, MAX_STEPS_PER_CYCLE, MAX_TRAN_SAMPLES, R4lalV2Error};
+
+pub(super) fn norm_bits(v: f64) -> u64 {
+    if v == 0.0 {
+        0.0_f64.to_bits()
+    } else {
+        v.to_bits()
+    }
+}
 
 #[doc = "Target semiconductor process node."]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -44,7 +54,7 @@ pub enum AluCell {
     Q2Fredkin,
     #[doc = "Native reversible 2-bit dual-CNOT ring (2 XOR2 ops per cycle)."]
     Xor2Cnot,
-    #[doc = "Zero-series-TG Cuccaro MAJ 1-bit reversible Full-Adder (1 FA op per cycle)."]
+    #[doc = "2-TG-depth joint-symbol Cuccaro MAJ reversible primitive (`(a, b, c) -> (a^b, a^c, MAJ(a, b, c))`, 1 MAJ step per cycle)."]
     CuccaroMaj,
 }
 
@@ -67,11 +77,20 @@ impl AluCell {
         }
     }
 
-    #[doc = "Unit label for energy per operation (`op` or `FA`)."]
+    #[doc = "Unit label for energy per operation (`op` or `MAJ`)."]
     pub const fn op_unit(self) -> &'static str {
         match self {
             Self::Q2Fredkin | Self::Xor2Cnot => "op",
-            Self::CuccaroMaj => "FA",
+            Self::CuccaroMaj => "MAJ",
+        }
+    }
+
+    #[doc = "Total number of dual-rail symbol pairs across all four pipeline stages."]
+    pub const fn symbol_count(self) -> usize {
+        match self {
+            Self::Q2Fredkin => 32,
+            Self::Xor2Cnot => 20,
+            Self::CuccaroMaj => 34,
         }
     }
 
@@ -320,6 +339,54 @@ impl V2Spec {
         Ok(())
     }
 
+    #[doc = "Stable 16-hex-character SHA-256 fingerprint covering every validated parameter of this specification."]
+    pub fn spec_fingerprint(&self) -> String {
+        let mut p = format!(
+            "v2|{}|{}|{}|{}|{:x}|{:x}|{}|{}|{:x}|{}|{}|{}|{}",
+            self.label,
+            self.node.slug(),
+            self.cell.slug(),
+            self.corner.slug(),
+            norm_bits(self.vdd_v),
+            norm_bits(self.freq_hz),
+            self.copies,
+            self.init_word,
+            norm_bits(self.c_wire_ff),
+            self.total_cycles,
+            self.measure_start_cycle,
+            self.measure_end_cycle,
+            self.steps_per_cycle,
+        );
+        match self.clock {
+            ClockArchitecture::IdealPureSine => p.push_str("|ideal"),
+            ClockArchitecture::AutonomousStar {
+                tank_q,
+                srf_hz,
+                pilot_copies,
+                pilot_pmos_scale,
+                assist_units,
+                inductor_mismatch: m,
+                boot_frac,
+                toff_frac,
+            } => p.push_str(&format!(
+                "|auto|{:x}|{}|{:x}|{}|{}|{}|{:x},{:x},{:x},{:x}|{:x}|{:x}",
+                norm_bits(tank_q),
+                u8::from(srf_hz.is_some()),
+                srf_hz.map_or(0u64, norm_bits),
+                pilot_copies,
+                pilot_pmos_scale,
+                assist_units,
+                norm_bits(m[0]),
+                norm_bits(m[1]),
+                norm_bits(m[2]),
+                norm_bits(m[3]),
+                norm_bits(boot_frac),
+                norm_bits(toff_frac),
+            )),
+        }
+        sha256_hex(p.as_bytes())[..16].to_string()
+    }
+
     #[doc = "Deterministic run identifier encoding all electrical and simulation parameters."]
     pub fn run_id(&self) -> String {
         let mode = match self.clock {
@@ -332,88 +399,20 @@ impl V2Spec {
             } => format!("auto_q{tank_q:.0}_p{pilot_copies}_a{assist_units}"),
         };
         format!(
-            "r4lal_v2_{}_{}_{}_{}_m{}_w{}_{}",
+            "r4lal_v2_{}_{}_{}_{}_m{}_w{}_{}_h{}",
             self.node.slug(),
             self.cell.slug(),
             self.corner.slug(),
             self.label,
             self.copies,
             self.init_word,
-            mode
+            mode,
+            self.spec_fingerprint()
         )
     }
 
     #[doc = "Deterministic SPICE title line matched strictly by log verification."]
     pub fn deck_title(&self) -> String {
         format!("recant_r4lal_v2 {}", self.run_id())
-    }
-}
-
-#[doc = "Validated specification for a matched static CMOS reference control."]
-#[derive(Clone, Debug, PartialEq)]
-pub struct CmosRefSpec {
-    #[doc = "Human-readable preset label."]
-    pub label: String,
-    #[doc = "Target semiconductor process node."]
-    pub node: ProcessNode,
-    #[doc = "Matched primitive (`Q2Fredkin`, `Xor2Cnot`, or `CuccaroMaj`)."]
-    pub cell: AluCell,
-    #[doc = "PVT corner."]
-    pub corner: Corner,
-    #[doc = "Supply voltage in volts."]
-    pub vdd_v: f64,
-    #[doc = "Clock frequency in Hz."]
-    pub freq_hz: f64,
-    #[doc = "Per-net wiring capacitance in fF."]
-    pub c_wire_ff: f64,
-}
-
-impl CmosRefSpec {
-    #[doc = "Validate CMOS reference parameters."]
-    pub fn validate(&self) -> Result<(), R4lalV2Error> {
-        use R4lalV2Error::InvalidParameter;
-        if self.label.is_empty()
-            || self.label.len() > 64
-            || !self
-                .label
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-        {
-            return Err(InvalidParameter("label"));
-        }
-        let (v_lo, v_hi) = match self.node {
-            ProcessNode::Gf180mcu => (1.0, 3.3),
-            ProcessNode::Asap7 => (0.55, 0.90),
-        };
-        if !self.vdd_v.is_finite() || self.vdd_v < v_lo || self.vdd_v > v_hi {
-            return Err(InvalidParameter("vdd_v"));
-        }
-        let (f_lo, f_hi) = match self.node {
-            ProcessNode::Gf180mcu => (1.0e5, 5.0e6),
-            ProcessNode::Asap7 => (5.0e7, 2.5e9),
-        };
-        if !self.freq_hz.is_finite() || self.freq_hz < f_lo || self.freq_hz > f_hi {
-            return Err(InvalidParameter("freq_hz"));
-        }
-        if !self.c_wire_ff.is_finite() || self.c_wire_ff < 0.0 || self.c_wire_ff > 50.0 {
-            return Err(InvalidParameter("c_wire_ff"));
-        }
-        Ok(())
-    }
-
-    #[doc = "Deterministic run identifier for this CMOS reference."]
-    pub fn run_id(&self) -> String {
-        format!(
-            "cmos_v2_{}_{}_{}_{}",
-            self.node.slug(),
-            self.cell.slug(),
-            self.corner.slug(),
-            self.label
-        )
-    }
-
-    #[doc = "Deterministic SPICE title line matched strictly by log verification."]
-    pub fn deck_title(&self) -> String {
-        format!("recant_cmos_v2 {}", self.run_id())
     }
 }

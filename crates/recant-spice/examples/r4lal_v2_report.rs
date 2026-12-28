@@ -2,10 +2,29 @@
 
 use std::env;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use recant_spice::r4lal_v2::{build_offline_canonical_suite, suite_to_json, suite_to_markdown};
+
+fn normalized_output_key(path: &Path) -> PathBuf {
+    if let Ok(canon) = fs::canonicalize(path) {
+        return canon;
+    }
+    let abs = if path.is_absolute() {
+        path.to_path_buf()
+    } else if let Ok(cwd) = env::current_dir() {
+        cwd.join(path)
+    } else {
+        path.to_path_buf()
+    };
+    if let (Some(parent), Some(name)) = (abs.parent(), abs.file_name())
+        && let Ok(canon_parent) = fs::canonicalize(parent)
+    {
+        return canon_parent.join(name);
+    }
+    abs
+}
 
 fn main() -> ExitCode {
     let mut live = false;
@@ -43,6 +62,13 @@ fn main() -> ExitCode {
                 return ExitCode::from(2);
             }
         }
+    }
+
+    if let (Some(j), Some(m)) = (&json_out, &md_out)
+        && (j == m || normalized_output_key(j) == normalized_output_key(m))
+    {
+        eprintln!("--json and --md output paths must be distinct");
+        return ExitCode::from(2);
     }
 
     if let Some(lbl) = dump_label {

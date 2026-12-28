@@ -312,6 +312,7 @@ pub mod ngspice_pool;
 pub mod pex;
 pub mod pex_tg;
 pub mod presets;
+pub mod r4lal_v2;
 pub mod s2lal;
 pub mod s2lal_bench;
 pub mod s2lal_cache;

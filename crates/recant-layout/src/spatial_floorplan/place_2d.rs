@@ -298,7 +298,7 @@ pub(super) fn place_2d_fm(
                 .wrapping_add(path_id.wrapping_mul(0xbf58_476d_1ce4_e5b9)),
             ..*config
         };
-        let res = bipartition_fm(&fm_graph, &sub_cfg);
+        let res = bipartition_fm(&fm_graph, &sub_cfg).ok()?;
         total_moves += res.moves_applied;
 
         let mut left = Vec::new();

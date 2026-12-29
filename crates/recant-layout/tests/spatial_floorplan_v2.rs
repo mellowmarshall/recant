@@ -7,9 +7,9 @@ use recant_layout::etg_floorplan::{
     systolic_4x4_r4lal, verify_placement,
 };
 use recant_layout::spatial_floorplan::{
-    FmConfig, FmGraph, FmHpwlConfig, FmHyperedge, bipartition_fm, canonical_suite,
-    optimize_floorplan, optimize_floorplan_verified, optimize_hypergraph, verify_legal,
-    verify_with_etg_gate,
+    FloorplanError, FmConfig, FmGraph, FmHpwlConfig, FmHyperedge, analyze_with_etg_gate,
+    bipartition_fm, canonical_suite, optimize_floorplan, optimize_floorplan_analyzed,
+    optimize_floorplan_verified, optimize_hypergraph, verify_legal, verify_with_etg_gate,
 };
 use recant_layout::spatial_links::SpatialLinkType;
 
@@ -67,7 +67,8 @@ fn fm_makes_nonzero_improving_moves_on_small_even_regions_even_at_tight_toleranc
                         max_passes: 16,
                         seed: 42,
                     },
-                );
+                )
+                .unwrap();
                 assert!(
                     res.moves_applied > 0,
                     "n={n} unequal={unequal} tol={tol_bps} must not lock up at 0 moves"
@@ -115,7 +116,8 @@ fn fm_terminal_propagation_and_n2_paired_swap_align_to_external_pins() {
             max_passes: 8,
             seed: 7,
         },
-    );
+    )
+    .unwrap();
     assert!(r2.moves_applied >= 2);
     assert_eq!(r2.final_cut, 0);
     assert!(r2.side[0] && !r2.side[1]);
@@ -152,7 +154,8 @@ fn fm_terminal_propagation_and_n2_paired_swap_align_to_external_pins() {
             max_passes: 12,
             seed: 19,
         },
-    );
+    )
+    .unwrap();
     assert!(r8.moves_applied > 0);
     assert_eq!(r8.final_cut, 5);
     for i in [0, 2, 4, 6] {
@@ -213,7 +216,7 @@ fn fm_beats_naive_cut_on_multicut_hypergraph_with_k3_nets() {
             },
         ],
     };
-    let res = bipartition_fm(&g, &FmConfig::default());
+    let res = bipartition_fm(&g, &FmConfig::default()).unwrap();
     assert!(res.moves_applied > 0);
     assert!(
         res.final_cut < res.initial_cut,
@@ -227,32 +230,46 @@ fn fm_beats_naive_cut_on_multicut_hypergraph_with_k3_nets() {
 #[test]
 fn all_canonical_2d_and_3d_specs_pass_both_spatial_and_etg_verifiers() {
     for (name, spec) in canonical_suite() {
-        let verified = optimize_floorplan_verified(&name, &spec).unwrap();
-        verify_legal(&spec, &verified.solution.baseline).unwrap();
-        verify_legal(&spec, &verified.solution.optimized).unwrap();
-        assert!(verified.solution.optimized.total_cost <= verified.solution.baseline.total_cost);
-        assert_eq!(verified.optimized_etg.track_capacity, spec.track_capacity);
-        assert!(verified.optimized_etg.evaluation.metrics.total_etg_bit_um > 0.0);
-        let recheck = verify_with_etg_gate(&name, &spec, &verified.solution.optimized).unwrap();
-        assert_eq!(recheck, verified.optimized_etg);
+        let analyzed = optimize_floorplan_analyzed(&name, &spec).unwrap();
+        verify_legal(&spec, &analyzed.solution.baseline).unwrap();
+        verify_legal(&spec, &analyzed.solution.optimized).unwrap();
+        assert!(analyzed.solution.optimized.total_cost <= analyzed.solution.baseline.total_cost);
+        assert_eq!(analyzed.optimized_etg.track_capacity, spec.track_capacity);
+        assert!(analyzed.optimized_etg.evaluation.metrics.total_etg_bit_um > 0.0);
+        let recheck = analyze_with_etg_gate(&name, &spec, &analyzed.solution.optimized).unwrap();
+        assert_eq!(recheck, analyzed.optimized_etg);
         if name != "linear_4" {
             assert!(
-                verified.optimized_etg.evaluation.metrics.total_hpwl_bit_um
-                    < verified.baseline_etg.evaluation.metrics.total_hpwl_bit_um,
+                analyzed.optimized_etg.evaluation.metrics.total_hpwl_bit_um
+                    < analyzed.baseline_etg.evaluation.metrics.total_hpwl_bit_um,
                 "{name} HPWL should improve"
             );
         }
         if name == "hybrid_3d_8" {
             assert_eq!(
-                verified.optimized_etg.evaluation.metrics.tier_counts,
+                analyzed.optimized_etg.evaluation.metrics.tier_counts,
                 [4, 4]
             );
-            assert_eq!(verified.solution.optimized.origins["island_0"].tier, 0);
-            assert_eq!(verified.solution.optimized.origins["island_4"].tier, 1);
-            assert!(
-                !verified.optimized_etg.atg_summary.all_pass,
-                "unmodified 32-track hybrid_3d_8 must fail ATG honestly"
+            assert_eq!(analyzed.solution.optimized.origins["island_0"].tier, 0);
+            assert_eq!(analyzed.solution.optimized.origins["island_4"].tier, 1);
+            assert!(!analyzed.atg_passed());
+            assert_eq!(
+                optimize_floorplan_verified(&name, &spec),
+                Err(FloorplanError::Limit("atg_gate_failed"))
             );
+            assert_eq!(
+                verify_with_etg_gate(&name, &spec, &analyzed.solution.optimized),
+                Err(EtgError::Limit("atg_wire_bound"))
+            );
+            let mut prov = spec.clone();
+            prov.track_capacity = 64;
+            let ok = optimize_floorplan_verified(&name, &prov).unwrap();
+            assert!(ok.atg_passed());
+            verify_with_etg_gate(&name, &prov, &ok.solution.optimized).unwrap();
+        } else {
+            let ok = optimize_floorplan_verified(&name, &spec).unwrap();
+            assert!(ok.atg_passed());
+            verify_with_etg_gate(&name, &spec, &ok.solution.optimized).unwrap();
         }
     }
 
@@ -378,8 +395,8 @@ fn cross_platform_bit_exact_determinism_on_repeat_runs() {
     }
 
     for (name, spec) in canonical_suite() {
-        let a = optimize_floorplan_verified(&name, &spec).unwrap();
-        let b = optimize_floorplan_verified(&name, &spec).unwrap();
+        let a = optimize_floorplan_analyzed(&name, &spec).unwrap();
+        let b = optimize_floorplan_analyzed(&name, &spec).unwrap();
         assert_eq!(a, b, "{name}");
     }
 }

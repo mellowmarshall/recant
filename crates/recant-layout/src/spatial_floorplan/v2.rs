@@ -4,31 +4,29 @@ use std::collections::BTreeMap;
 
 use crate::etg_floorplan::{
     self, EtgError, HypergraphSpec, MAX_HYPEREDGES, MAX_MACROS, StaticEtgAtgResult,
-    analyze_placement, from_spatial_floorplan_spec, pack_legal_placement,
+    analyze_placement, pack_legal_placement,
 };
 use crate::rules::Rules;
 use crate::spatial_links::{SpatialLinkRules, SpatialLinkType, TierCoord};
 
-use super::fm::FmConfig;
+use super::fm::{FmConfig, MAX_BALANCE_TOL_BPS, MAX_FM_PASSES, MAX_FM_STARTS};
 use super::geometry::{Problem, Site, Size};
 use super::hpwl_ils::refine_hpwl;
 use super::hpwl_refine::total_hpwl_dbu2;
 use super::place_2d::{PlaceEdge, PlaceGraph, place_2d_fm};
-use super::{
-    FloorplanError, FloorplanSolution, FloorplanSpec, Placement, Result, optimize_floorplan,
-    verify_legal,
-};
 
 #[doc = "Configuration for the v2 multi-start 2D FM bipartitioning and i128 HPWL local refiner."]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FmHpwlConfig {
     #[doc = "Deterministic PRNG seed."]
     pub seed: u64,
-    #[doc = "Number of FM multi-starts per recursive 2D bisection."]
+    #[doc = "Number of FM multi-starts per recursive 2D bisection (`1..=MAX_FM_STARTS`)."]
     pub fm_starts: usize,
-    #[doc = "FM balance tolerance in basis points (e.g. 2000 = 20%)."]
+    #[doc = "Maximum FM passes per bisection start (`0..=MAX_FM_PASSES`; `0` disables FM moves)."]
+    pub fm_max_passes: usize,
+    #[doc = "FM balance tolerance in basis points (`0..=10_000`, e.g. 2000 = 20%)."]
     pub balance_tol_bps: u32,
-    #[doc = "Maximum steepest-descent refinement passes per restart."]
+    #[doc = "Maximum steepest-descent HPWL refinement passes per restart."]
     pub refine_passes: usize,
     #[doc = "Number of seeded Iterated Local Search (ILS) restarts."]
     pub ils_restarts: usize,
@@ -39,6 +37,7 @@ impl Default for FmHpwlConfig {
         Self {
             seed: 2028,
             fm_starts: 8,
+            fm_max_passes: 16,
             balance_tol_bps: 2_000,
             refine_passes: 8,
             ils_restarts: 3,
@@ -46,34 +45,23 @@ impl Default for FmHpwlConfig {
     }
 }
 
-#[doc = "Three-stage verified hypergraph placement comparison: baseline, 2D FM seed, and 2D FM + HPWL."]
+#[doc = "Three-stage verified hypergraph placement comparison: baseline, 2D FM seed, and fail-safe optimized placement."]
 #[derive(Clone, Debug, PartialEq)]
 pub struct HypergraphFloorplanResult {
-    #[doc = "Static ETG/ATG analysis of the natural row-major baseline placement."]
+    #[doc = "Static ETG/ATG analysis of the legal input-order baseline placement."]
     pub baseline: StaticEtgAtgResult,
-    #[doc = "Static ETG/ATG analysis of the pure recursive 2D FM seed placement."]
+    #[doc = "Static ETG/ATG analysis of the pure recursive 2D FM seed placement (falls back to baseline only if FM packing fails)."]
     pub fm_seed: StaticEtgAtgResult,
-    #[doc = "Static ETG/ATG analysis of the 2D FM + i128 HPWL refined placement."]
+    #[doc = "Fail-safe best placement across baseline, 2D FM seed, and i128 HPWL refinement (never regresses ATG pass or HPWL vs baseline)."]
     pub optimized: StaticEtgAtgResult,
     #[doc = "Exact 2x-DBU weighted HPWL of the baseline placement."]
     pub baseline_hpwl_dbu2: i128,
     #[doc = "Exact 2x-DBU weighted HPWL of the 2D FM seed placement."]
     pub fm_seed_hpwl_dbu2: i128,
-    #[doc = "Exact 2x-DBU weighted HPWL of the 2D FM + HPWL refined placement."]
+    #[doc = "Exact 2x-DBU weighted HPWL of the optimized placement."]
     pub optimized_hpwl_dbu2: i128,
     #[doc = "Total FM trial moves and swaps executed across recursive 2D splits."]
     pub fm_moves_applied: usize,
-}
-
-#[doc = "Edition 2028 spatial floorplan solution paired with static ETG/ATG routing-bound verification."]
-#[derive(Clone, Debug, PartialEq)]
-pub struct VerifiedFloorplanSolution {
-    #[doc = "Native Edition 2028 legal solution with wirelength, congestion, thermal, and delay scores."]
-    pub solution: FloorplanSolution,
-    #[doc = "Static ETG/ATG verification of the baseline placement."]
-    pub baseline_etg: StaticEtgAtgResult,
-    #[doc = "Static ETG/ATG verification of the optimized placement."]
-    pub optimized_etg: StaticEtgAtgResult,
 }
 
 fn dbu_units(value: f64, pitch: f64) -> std::result::Result<f64, EtgError> {
@@ -208,11 +196,52 @@ fn origins_to_sites(
     Ok(sites)
 }
 
-#[doc = "Run multi-start 2D FM + deterministic i128 HPWL optimization on a hypergraph spec and verify every stage via static ETG/ATG."]
+fn candidate_better(
+    cand_etg: &StaticEtgAtgResult,
+    cand_hpwl2: i128,
+    cand_sites: &[Site],
+    best_etg: &StaticEtgAtgResult,
+    best_hpwl2: i128,
+    best_sites: &[Site],
+) -> bool {
+    let cp = cand_etg.atg_summary.all_pass;
+    let bp = best_etg.atg_summary.all_pass;
+    if cp != bp {
+        return cp;
+    }
+    if cand_hpwl2 != best_hpwl2 {
+        return cand_hpwl2 < best_hpwl2;
+    }
+    let co = cand_etg.evaluation.metrics.overflow_tracks;
+    let bo = best_etg.evaluation.metrics.overflow_tracks;
+    if co != bo {
+        return co < bo;
+    }
+    let ce = cand_etg.evaluation.metrics.total_etg_bit_um.to_bits();
+    let be = best_etg.evaluation.metrics.total_etg_bit_um.to_bits();
+    if ce != be {
+        return ce < be;
+    }
+    cand_sites < best_sites
+}
+
+#[doc = "Run multi-start 2D FM + deterministic i128 HPWL optimization with fail-safe baseline protection and static ETG/ATG verification."]
 pub fn optimize_hypergraph(
     spec: &HypergraphSpec,
     config: &FmHpwlConfig,
 ) -> std::result::Result<HypergraphFloorplanResult, EtgError> {
+    if config.fm_starts == 0 {
+        return Err(EtgError::Invalid("fm_starts"));
+    }
+    if config.fm_starts > MAX_FM_STARTS {
+        return Err(EtgError::Limit("fm_starts"));
+    }
+    if config.fm_max_passes > MAX_FM_PASSES {
+        return Err(EtgError::Limit("fm_max_passes"));
+    }
+    if config.balance_tol_bps > MAX_BALANCE_TOL_BPS {
+        return Err(EtgError::Invalid("balance_tol_bps"));
+    }
     let (graph, pitch) = graph_from_hypergraph(spec)?;
     let tier_plan = graph.solve_tiers().map_err(|_| EtgError::TierConflict)?;
 
@@ -223,34 +252,110 @@ pub fn optimize_hypergraph(
 
     let fm_cfg = FmConfig {
         balance_tol_bps: config.balance_tol_bps,
-        multi_starts: config.fm_starts.clamp(1, 64),
-        max_passes: 16,
+        multi_starts: config.fm_starts,
+        max_passes: config.fm_max_passes,
         seed: config.seed,
     };
-    let fm_placed = place_2d_fm(&graph, &tier_plan.initial, &fm_cfg).ok_or(EtgError::NoPacking)?;
-    let fm_seed_hpwl_dbu2 = total_hpwl_dbu2(&graph, &fm_placed.sites);
-    let fm_origins = sites_to_origins(spec, &fm_placed.sites, pitch);
-    let fm_seed = analyze_placement(spec, &fm_origins)?;
+    let (fm_sites, fm_moves_applied, fm_seed_hpwl_dbu2, fm_seed) =
+        if let Some(fm) = place_2d_fm(&graph, &tier_plan.initial, &fm_cfg) {
+            let fm_origins = sites_to_origins(spec, &fm.sites, pitch);
+            if let Ok(eval) = analyze_placement(spec, &fm_origins) {
+                let hpwl2 = total_hpwl_dbu2(&graph, &fm.sites);
+                (fm.sites, fm.fm_moves, hpwl2, eval)
+            } else {
+                (
+                    baseline_sites.clone(),
+                    fm.fm_moves,
+                    baseline_hpwl_dbu2,
+                    baseline.clone(),
+                )
+            }
+        } else {
+            (
+                baseline_sites.clone(),
+                0,
+                baseline_hpwl_dbu2,
+                baseline.clone(),
+            )
+        };
 
-    let (opt_sites, opt_hpwl_dbu2) = refine_hpwl(
-        &graph,
-        &tier_plan,
-        fm_placed.sites,
-        config.refine_passes.clamp(1, 64),
-        config.ils_restarts.min(32),
-        config.seed,
-    );
-    let opt_origins = sites_to_origins(spec, &opt_sites, pitch);
-    let optimized = analyze_placement(spec, &opt_origins)?;
+    let mut best_sites = baseline_sites.clone();
+    let mut best_hpwl_dbu2 = baseline_hpwl_dbu2;
+    let mut best_etg = baseline.clone();
+
+    if candidate_better(
+        &fm_seed,
+        fm_seed_hpwl_dbu2,
+        &fm_sites,
+        &best_etg,
+        best_hpwl_dbu2,
+        &best_sites,
+    ) {
+        best_sites.clone_from(&fm_sites);
+        best_hpwl_dbu2 = fm_seed_hpwl_dbu2;
+        best_etg = fm_seed.clone();
+    }
+
+    let refine_passes = config.refine_passes.min(64);
+    let ils_restarts = config.ils_restarts.min(32);
+    if refine_passes > 0 {
+        let (ref_sites, ref_hpwl2) = refine_hpwl(
+            &graph,
+            &tier_plan,
+            fm_sites,
+            refine_passes,
+            ils_restarts,
+            config.seed,
+        );
+        let ref_origins = sites_to_origins(spec, &ref_sites, pitch);
+        if let Ok(ref_etg) = analyze_placement(spec, &ref_origins)
+            && candidate_better(
+                &ref_etg,
+                ref_hpwl2,
+                &ref_sites,
+                &best_etg,
+                best_hpwl_dbu2,
+                &best_sites,
+            )
+        {
+            best_sites = ref_sites;
+            best_hpwl_dbu2 = ref_hpwl2;
+            best_etg = ref_etg;
+        }
+        if !best_etg.atg_summary.all_pass || best_hpwl_dbu2 >= baseline_hpwl_dbu2 {
+            let (b_sites, b_hpwl2) = refine_hpwl(
+                &graph,
+                &tier_plan,
+                baseline_sites,
+                refine_passes,
+                ils_restarts,
+                config.seed ^ 0x517c_c1b7_2722_0a95,
+            );
+            let b_origins = sites_to_origins(spec, &b_sites, pitch);
+            if let Ok(b_etg) = analyze_placement(spec, &b_origins)
+                && candidate_better(
+                    &b_etg,
+                    b_hpwl2,
+                    &b_sites,
+                    &best_etg,
+                    best_hpwl_dbu2,
+                    &best_sites,
+                )
+            {
+                best_hpwl_dbu2 = b_hpwl2;
+                best_etg = b_etg;
+            }
+        }
+    }
 
     Ok(HypergraphFloorplanResult {
         baseline,
         fm_seed,
-        optimized,
+        optimized: best_etg,
         baseline_hpwl_dbu2,
         fm_seed_hpwl_dbu2,
-        optimized_hpwl_dbu2: opt_hpwl_dbu2,
-        fm_moves_applied: fm_placed.fm_moves,
+        optimized_hpwl_dbu2: best_hpwl_dbu2,
+        fm_moves_applied,
     })
 }
 
@@ -342,49 +447,4 @@ pub(super) fn fm_hpwl_candidates(
         }
     }
     out
-}
-
-#[doc = "Validate a `spatial_floorplan` placement with native checks AND run the static `etg_floorplan` ETG/ATG routing-bound gate."]
-pub fn verify_with_etg_gate(
-    name: &str,
-    spec: &FloorplanSpec,
-    placement: &Placement,
-) -> std::result::Result<StaticEtgAtgResult, EtgError> {
-    verify_legal(spec, placement).map_err(|err| match err {
-        FloorplanError::Overlap => EtgError::Overlap,
-        FloorplanError::TierConflict => EtgError::TierConflict,
-        FloorplanError::NoPacking => EtgError::NoPacking,
-        FloorplanError::NonFinite => EtgError::NonFinite,
-        FloorplanError::InvalidPlacement => EtgError::InvalidPlacement,
-        FloorplanError::Limit(k) => EtgError::Limit(k),
-        FloorplanError::Invalid(k) => EtgError::Invalid(k),
-        FloorplanError::Inconsistent => EtgError::Invalid("inconsistent"),
-    })?;
-    let lifted = from_spatial_floorplan_spec(name, spec);
-    analyze_placement(&lifted, &placement.origins)
-}
-
-#[doc = "Optimize an Edition 2028 floorplan and verify both baseline and optimized placements via static ETG/ATG."]
-pub fn optimize_floorplan_verified(
-    name: &str,
-    spec: &FloorplanSpec,
-) -> Result<VerifiedFloorplanSolution> {
-    let solution = optimize_floorplan(spec)?;
-    let map_err = |err: EtgError| match err {
-        EtgError::Overlap => FloorplanError::Overlap,
-        EtgError::TierConflict | EtgError::FabricConflict(_) => FloorplanError::TierConflict,
-        EtgError::NoPacking => FloorplanError::NoPacking,
-        EtgError::NonFinite => FloorplanError::NonFinite,
-        EtgError::InvalidPlacement => FloorplanError::InvalidPlacement,
-        EtgError::Limit(k) => FloorplanError::Limit(k),
-        EtgError::Invalid(k) => FloorplanError::Invalid(k),
-        EtgError::NonCoprimeModuli => FloorplanError::Invalid("non_coprime_moduli"),
-    };
-    let baseline_etg = verify_with_etg_gate(name, spec, &solution.baseline).map_err(map_err)?;
-    let optimized_etg = verify_with_etg_gate(name, spec, &solution.optimized).map_err(map_err)?;
-    Ok(VerifiedFloorplanSolution {
-        solution,
-        baseline_etg,
-        optimized_etg,
-    })
 }

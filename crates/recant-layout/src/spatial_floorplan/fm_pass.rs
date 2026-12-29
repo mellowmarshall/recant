@@ -1,6 +1,7 @@
 #![doc = "Incremental FM pass engine: gain maintenance, single-move and paired-swap selection, and best-prefix rollback."]
 
-use super::fm::{ActiveEdge, TierBound};
+use super::fm::ActiveEdge;
+use super::fm_balance::TierBound;
 
 struct PassState<'a> {
     areas: &'a [i128],
@@ -53,9 +54,9 @@ impl<'a> PassState<'a> {
         self.area1 = [0; 2];
         for i in 0..self.side.len() {
             if self.side[i] {
-                let t = usize::from(self.tiers[i] & 1);
+                let t = usize::from(self.tiers[i]);
                 self.count1[t] += 1;
-                self.area1[t] += self.areas[i].max(1);
+                self.area1[t] += self.areas[i];
             }
         }
         self.cur_cut = 0;
@@ -94,10 +95,15 @@ impl<'a> PassState<'a> {
         }
     }
 
+    fn is_feasible(&self) -> bool {
+        self.bounds[0].allows(self.count1[0], self.area1[0])
+            && self.bounds[1].allows(self.count1[1], self.area1[1])
+    }
+
     fn apply_flip(&mut self, v: usize) {
         let from_one = self.side[v];
-        let t = usize::from(self.tiers[v] & 1);
-        let area = self.areas[v].max(1);
+        let t = usize::from(self.tiers[v]);
+        let area = self.areas[v];
         self.cur_cut -= self.gain[v];
         self.locked[v] = true;
         self.side[v] = !from_one;
@@ -159,8 +165,8 @@ impl<'a> PassState<'a> {
             if self.locked[v] {
                 continue;
             }
-            let t = usize::from(self.tiers[v] & 1);
-            let a = self.areas[v].max(1);
+            let t = usize::from(self.tiers[v]);
+            let a = self.areas[v];
             let (nc, na) = if self.side[v] {
                 (self.count1[t] - 1, self.area1[t] - a)
             } else {
@@ -184,13 +190,13 @@ impl<'a> PassState<'a> {
             if self.locked[u] || self.side[u] {
                 continue;
             }
-            let tu = usize::from(self.tiers[u] & 1);
-            let au = self.areas[u].max(1);
+            let tu = usize::from(self.tiers[u]);
+            let au = self.areas[u];
             for v in 0..self.side.len() {
-                if self.locked[v] || !self.side[v] || usize::from(self.tiers[v] & 1) != tu {
+                if self.locked[v] || !self.side[v] || usize::from(self.tiers[v]) != tu {
                     continue;
                 }
-                let av = self.areas[v].max(1);
+                let av = self.areas[v];
                 let na = self.area1[tu] + au - av;
                 if !self.bounds[tu].allows(self.count1[tu], na) {
                     continue;
@@ -240,12 +246,16 @@ pub(super) fn refine_start(
     let mut best_imb = state.total_imbalance();
     let mut moves_applied = 0usize;
     let mut improving_passes = 0usize;
+    if max_passes == 0 {
+        return (state.side, best_cut, 0, 0);
+    }
     let mut start_side = vec![false; n];
-    let mut history: Vec<(Vec<usize>, i128, i128)> = Vec::with_capacity(n);
+    let mut history: Vec<(Vec<usize>, i128, i128, bool)> = Vec::with_capacity(n);
 
-    for _ in 0..max_passes.max(1) {
+    for _ in 0..max_passes {
         start_side.copy_from_slice(&state.side);
         state.rebuild();
+        let start_ok = state.is_feasible();
         history.clear();
         let mut unlocked_left = n;
         while unlocked_left > 0 {
@@ -253,13 +263,23 @@ pub(super) fn refine_start(
                 state.apply_flip(v);
                 unlocked_left -= 1;
                 moves_applied += 1;
-                history.push((vec![v], state.cur_cut, state.total_imbalance()));
+                history.push((
+                    vec![v],
+                    state.cur_cut,
+                    state.total_imbalance(),
+                    state.is_feasible(),
+                ));
             } else if let Some((u, v)) = state.pick_swap_pair() {
                 state.apply_flip(u);
                 state.apply_flip(v);
                 unlocked_left -= 2;
                 moves_applied += 2;
-                history.push((vec![u, v], state.cur_cut, state.total_imbalance()));
+                history.push((
+                    vec![u, v],
+                    state.cur_cut,
+                    state.total_imbalance(),
+                    state.is_feasible(),
+                ));
             } else {
                 break;
             }
@@ -267,13 +287,14 @@ pub(super) fn refine_start(
         let best_step = history
             .iter()
             .enumerate()
-            .min_by_key(|(idx, (_, cut, imb))| (*cut, *imb, *idx));
+            .filter(|(_, (_, _, _, ok))| *ok)
+            .min_by_key(|(idx, (_, cut, imb, _))| (*cut, *imb, *idx));
         state.side.copy_from_slice(&start_side);
         match best_step {
-            Some((idx, (_, cut, imb)))
-                if *cut < best_cut || (*cut == best_cut && *imb < best_imb) =>
+            Some((idx, (_, cut, imb, _)))
+                if !start_ok || *cut < best_cut || (*cut == best_cut && *imb < best_imb) =>
             {
-                for (nodes, _, _) in &history[..=idx] {
+                for (nodes, _, _, _) in &history[..=idx] {
                     for &v in nodes {
                         state.side[v] = !state.side[v];
                     }

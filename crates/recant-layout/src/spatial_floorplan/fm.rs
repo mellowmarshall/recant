@@ -2,7 +2,16 @@
 
 use std::collections::VecDeque;
 
+use super::fm_balance::{TierBound, balanced_from_order, imbalance};
 use super::fm_pass::refine_start;
+use super::{FloorplanError, MAX_TIERS, Result};
+
+#[doc = "Maximum multi-start initializations permitted per FM bipartition."]
+pub const MAX_FM_STARTS: usize = 64;
+#[doc = "Maximum FM passes permitted per start."]
+pub const MAX_FM_PASSES: usize = 256;
+#[doc = "Maximum balance tolerance in basis points (100%)."]
+pub const MAX_BALANCE_TOL_BPS: u32 = 10_000;
 
 #[doc = "Weighted hyperedge over local movable indices with optional fixed boundary pins."]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,7 +31,7 @@ pub struct FmHyperedge {
 pub struct FmGraph {
     #[doc = "Positive integer area per movable node."]
     pub node_areas: Vec<i128>,
-    #[doc = "Per-node tier in `{0, 1}` for independent per-tier balance."]
+    #[doc = "Per-node tier in `{0, 1}` matching `node_areas.len()` for independent per-tier balance."]
     pub node_tiers: Vec<u8>,
     #[doc = "Weighted hyperedges with terminal propagation pins."]
     pub edges: Vec<FmHyperedge>,
@@ -31,11 +40,11 @@ pub struct FmGraph {
 #[doc = "Controls for deterministic multi-start FM bipartitioning."]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FmConfig {
-    #[doc = "Balance slack in basis points (e.g. 2000 = 20% around 50/50)."]
+    #[doc = "Balance slack in basis points in `0..=10_000` (e.g. 2000 = 20% around 50/50)."]
     pub balance_tol_bps: u32,
-    #[doc = "Number of multi-start initializations to refine."]
+    #[doc = "Number of multi-start initializations to refine (`1..=MAX_FM_STARTS`)."]
     pub multi_starts: usize,
-    #[doc = "Maximum FM passes per start."]
+    #[doc = "Maximum FM passes per start (`0..=MAX_FM_PASSES`; `0` executes zero moves)."]
     pub max_passes: usize,
     #[doc = "Deterministic PRNG seed."]
     pub seed: u64,
@@ -59,7 +68,7 @@ pub struct FmResult {
     pub side: Vec<bool>,
     #[doc = "Weighted cut of the initial balanced split before FM passes."]
     pub initial_cut: i128,
-    #[doc = "Weighted cut of the returned best split."]
+    #[doc = "Weighted cut of the returned best split (including permanently cut fixed-pin edges)."]
     pub final_cut: i128,
     #[doc = "Total trial moves and paired swaps executed across FM passes."]
     pub moves_applied: usize,
@@ -88,71 +97,6 @@ impl SplitMix64 {
     }
 }
 
-#[derive(Clone, Copy, Default)]
-pub(super) struct TierBound {
-    pub count: usize,
-    pub lo_count: usize,
-    pub hi_count: usize,
-    pub total_area: i128,
-    pub lo_area: i128,
-    pub hi_area: i128,
-}
-
-impl TierBound {
-    pub(super) fn from_nodes(areas: &[i128], tiers: &[u8], target: u8, tol_bps: u32) -> Self {
-        let mut count = 0usize;
-        let mut total_area = 0i128;
-        let mut max_area = 0i128;
-        let mut min_area = i128::MAX;
-        for (&a, &t) in areas.iter().zip(tiers) {
-            if t == target {
-                let pos = a.max(1);
-                count += 1;
-                total_area += pos;
-                max_area = max_area.max(pos);
-                min_area = min_area.min(pos);
-            }
-        }
-        if count <= 1 {
-            return Self {
-                count,
-                lo_count: 0,
-                hi_count: count,
-                total_area,
-                lo_area: 0,
-                hi_area: total_area,
-            };
-        }
-        let tol = i128::from(tol_bps.clamp(100, 4_500));
-        let count_slack = ((i128::try_from(count).unwrap_or(0) * tol + 9_999) / 10_000).max(1);
-        let cs = usize::try_from(count_slack).unwrap_or(1);
-        let lo_count = (count / 2).saturating_sub(cs).max(1);
-        let hi_count = (count - lo_count).min(count - 1).max(lo_count);
-        let area_slack = ((total_area * tol + 9_999) / 10_000).max(max_area);
-        let half = total_area / 2;
-        let lo_area = (half - area_slack).max(min_area);
-        let hi_area = (total_area - half + area_slack)
-            .min(total_area - min_area)
-            .max(lo_area);
-        Self {
-            count,
-            lo_count,
-            hi_count,
-            total_area,
-            lo_area,
-            hi_area,
-        }
-    }
-
-    pub(super) fn allows(self, count1: usize, area1: i128) -> bool {
-        if self.count <= 1 {
-            return true;
-        }
-        (self.lo_count..=self.hi_count).contains(&count1)
-            && (self.lo_area..=self.hi_area).contains(&area1)
-    }
-}
-
 pub(super) struct ActiveEdge {
     pub nodes: Vec<usize>,
     pub weight: i128,
@@ -160,15 +104,50 @@ pub(super) struct ActiveEdge {
     pub fixed1: bool,
 }
 
-fn active_incidence(graph: &FmGraph) -> (Vec<ActiveEdge>, Vec<Vec<usize>>) {
+fn validate_and_build(graph: &FmGraph) -> Result<(Vec<ActiveEdge>, Vec<Vec<usize>>, i128)> {
     let n = graph.node_areas.len();
+    if graph.node_tiers.len() != n {
+        return Err(FloorplanError::Invalid("node_tiers"));
+    }
+    let mut sum_all = 0i128;
+    for (&a, &t) in graph.node_areas.iter().zip(&graph.node_tiers) {
+        if a <= 0 {
+            return Err(FloorplanError::Invalid("node_area"));
+        }
+        if t >= MAX_TIERS {
+            return Err(FloorplanError::TierConflict);
+        }
+        sum_all = sum_all
+            .checked_add(a)
+            .ok_or(FloorplanError::Invalid("area_overflow"))?;
+    }
+    sum_all
+        .checked_mul(4)
+        .ok_or(FloorplanError::Invalid("area_overflow"))?;
+
     let mut edges = Vec::new();
     let mut of = vec![Vec::new(); n];
+    let mut total_w = 0i128;
+    let mut const_cut = 0i128;
     for e in &graph.edges {
-        if e.weight <= 0 || (e.fixed0 && e.fixed1) {
+        if e.weight <= 0 {
+            return Err(FloorplanError::Invalid("edge_weight"));
+        }
+        for &v in &e.nodes {
+            if v >= n {
+                return Err(FloorplanError::Invalid("node_index"));
+            }
+        }
+        total_w = total_w
+            .checked_add(e.weight)
+            .ok_or(FloorplanError::Invalid("weight_overflow"))?;
+        if e.fixed0 && e.fixed1 {
+            const_cut = const_cut
+                .checked_add(e.weight)
+                .ok_or(FloorplanError::Invalid("weight_overflow"))?;
             continue;
         }
-        let mut nodes: Vec<usize> = e.nodes.iter().copied().filter(|&v| v < n).collect();
+        let mut nodes = e.nodes.clone();
         nodes.sort_unstable();
         nodes.dedup();
         if nodes.is_empty() || (nodes.len() == 1 && !e.fixed0 && !e.fixed1) {
@@ -185,11 +164,14 @@ fn active_incidence(graph: &FmGraph) -> (Vec<ActiveEdge>, Vec<Vec<usize>>) {
             fixed1: e.fixed1,
         });
     }
-    (edges, of)
+    total_w
+        .checked_mul(4)
+        .ok_or(FloorplanError::Invalid("weight_overflow"))?;
+    Ok((edges, of, const_cut))
 }
 
-fn cut_of(side: &[bool], edges: &[ActiveEdge]) -> i128 {
-    let mut total = 0i128;
+fn cut_of(side: &[bool], edges: &[ActiveEdge], const_cut: i128) -> i128 {
+    let mut total = const_cut;
     for e in edges {
         let mut has0 = e.fixed0;
         let mut has1 = e.fixed1;
@@ -206,51 +188,6 @@ fn cut_of(side: &[bool], edges: &[ActiveEdge]) -> i128 {
         }
     }
     total
-}
-
-fn imbalance(side: &[bool], areas: &[i128], tiers: &[u8], bounds: &[TierBound; 2]) -> i128 {
-    let mut area1 = [0i128; 2];
-    for i in 0..side.len() {
-        if side[i] {
-            area1[usize::from(tiers[i] & 1)] += areas[i].max(1);
-        }
-    }
-    (0..2)
-        .map(|t| (bounds[t].total_area - 2 * area1[t]).abs())
-        .sum()
-}
-
-fn balanced_from_order(order: &[usize], areas: &[i128], tiers: &[u8]) -> Vec<bool> {
-    let n = areas.len();
-    let mut side = vec![false; n];
-    let mut tier_nodes = [Vec::new(), Vec::new()];
-    for &v in order {
-        tier_nodes[usize::from(tiers[v] & 1)].push(v);
-    }
-    for nodes in tier_nodes {
-        let m = nodes.len();
-        if m <= 1 {
-            continue;
-        }
-        let total: i128 = nodes.iter().map(|&v| areas[v].max(1)).sum();
-        let half = total / 2;
-        let mut acc = 0i128;
-        let mut on0 = 0usize;
-        for &v in &nodes {
-            let a = areas[v].max(1);
-            let remaining = m - on0;
-            if on0 == 0 || (remaining > 1 && (acc + a - half).abs() <= (acc - half).abs()) {
-                acc += a;
-                on0 += 1;
-            } else {
-                side[v] = true;
-            }
-        }
-        if on0 == m {
-            side[*nodes.last().unwrap()] = true;
-        }
-    }
-    side
 }
 
 fn terminal_bias_order(n: usize, edges: &[ActiveEdge], of: &[Vec<usize>]) -> Vec<usize> {
@@ -295,100 +232,106 @@ fn bfs_order(n: usize, edges: &[ActiveEdge], of: &[Vec<usize>], start: usize) ->
     order
 }
 
-#[doc = "Run deterministic multi-start FM bipartitioning with terminal propagation and deadlock-free balance."]
-pub fn bipartition_fm(graph: &FmGraph, config: &FmConfig) -> FmResult {
+#[doc = "Run deterministic multi-start FM bipartitioning with terminal propagation, strict balance enforcement, and fail-closed validation."]
+pub fn bipartition_fm(graph: &FmGraph, config: &FmConfig) -> Result<FmResult> {
+    if config.multi_starts == 0 {
+        return Err(FloorplanError::Invalid("multi_starts"));
+    }
+    if config.multi_starts > MAX_FM_STARTS {
+        return Err(FloorplanError::Limit("multi_starts"));
+    }
+    if config.max_passes > MAX_FM_PASSES {
+        return Err(FloorplanError::Limit("max_passes"));
+    }
+    if config.balance_tol_bps > MAX_BALANCE_TOL_BPS {
+        return Err(FloorplanError::Invalid("balance_tol_bps"));
+    }
+    let (edges, of, const_cut) = validate_and_build(graph)?;
     let n = graph.node_areas.len();
     if n == 0 {
-        return FmResult {
+        return Ok(FmResult {
             side: Vec::new(),
-            initial_cut: 0,
-            final_cut: 0,
+            initial_cut: const_cut,
+            final_cut: const_cut,
             moves_applied: 0,
             improving_passes: 0,
-        };
+        });
     }
-    let tiers = if graph.node_tiers.len() == n {
-        graph.node_tiers.clone()
-    } else {
-        vec![0; n]
-    };
+    let tiers = &graph.node_tiers;
     let bounds = [
-        TierBound::from_nodes(&graph.node_areas, &tiers, 0, config.balance_tol_bps),
-        TierBound::from_nodes(&graph.node_areas, &tiers, 1, config.balance_tol_bps),
+        TierBound::from_nodes(&graph.node_areas, tiers, 0, config.balance_tol_bps)?,
+        TierBound::from_nodes(&graph.node_areas, tiers, 1, config.balance_tol_bps)?,
     ];
-    let (edges, of) = active_incidence(graph);
     let nat_order: Vec<usize> = (0..n).collect();
-    let nat_side = balanced_from_order(&nat_order, &graph.node_areas, &tiers);
-    let initial_cut = cut_of(&nat_side, &edges);
+    let nat_side = balanced_from_order(&nat_order, &graph.node_areas, tiers, &bounds);
+    let initial_cut = cut_of(&nat_side, &edges, const_cut);
 
     if n == 1 {
         let mut best_side = vec![false];
-        let mut best_cut = cut_of(&best_side, &edges);
-        let alt = vec![true];
-        let alt_cut = cut_of(&alt, &edges);
+        let mut best_cut = initial_cut;
         let mut moves = 0;
-        if alt_cut < best_cut {
-            best_side = alt;
-            best_cut = alt_cut;
-            moves = 1;
+        if config.max_passes > 0 {
+            let alt = vec![true];
+            let alt_cut = cut_of(&alt, &edges, const_cut);
+            if alt_cut < best_cut {
+                best_side = alt;
+                best_cut = alt_cut;
+                moves = 1;
+            }
         }
-        return FmResult {
+        return Ok(FmResult {
             side: best_side,
             initial_cut,
             final_cut: best_cut,
             moves_applied: moves,
             improving_passes: usize::from(moves > 0),
-        };
+        });
     }
 
     let mut rng = SplitMix64(config.seed ^ (n as u64).wrapping_mul(0x517c_c1b7_2722_0a95));
-    let starts = config.multi_starts.max(1);
-    let mut seeds: Vec<Vec<bool>> = Vec::with_capacity(starts);
-    seeds.push(balanced_from_order(
-        &terminal_bias_order(n, &edges, &of),
-        &graph.node_areas,
-        &tiers,
-    ));
-    if starts >= 2 {
-        seeds.push(nat_side);
-    }
-    let bfs_slots = (starts.saturating_sub(2)) / 2;
-    for k in 0..bfs_slots {
-        let root = if k == 0 {
-            rng.index(n)
-        } else {
-            (k * n / bfs_slots.max(1) + rng.index(n)) % n
-        };
-        let ord = bfs_order(n, &edges, &of, root);
-        seeds.push(balanced_from_order(&ord, &graph.node_areas, &tiers));
-    }
-    while seeds.len() < starts {
-        let mut ord: Vec<usize> = (0..n).collect();
-        for i in (1..n).rev() {
-            ord.swap(i, rng.index(i + 1));
-        }
-        seeds.push(balanced_from_order(&ord, &graph.node_areas, &tiers));
-    }
-
+    let starts = config.multi_starts;
+    let bfs_slots = starts.saturating_sub(2) / 2;
     let mut best_side = Vec::new();
     let mut best_cut = i128::MAX;
     let mut best_imb = i128::MAX;
     let mut total_moves = 0usize;
     let mut total_improving = 0usize;
 
-    for init in seeds {
-        let (cand, cut, moves, imp) = refine_start(
+    for s_idx in 0..starts {
+        let init = if s_idx == 0 {
+            nat_side.clone()
+        } else if s_idx == 1 {
+            let ord = terminal_bias_order(n, &edges, &of);
+            balanced_from_order(&ord, &graph.node_areas, tiers, &bounds)
+        } else if s_idx < 2 + bfs_slots {
+            let k = s_idx - 2;
+            let root = if k == 0 {
+                rng.index(n)
+            } else {
+                (k * n / bfs_slots.max(1) + rng.index(n)) % n
+            };
+            let ord = bfs_order(n, &edges, &of, root);
+            balanced_from_order(&ord, &graph.node_areas, tiers, &bounds)
+        } else {
+            let mut ord: Vec<usize> = (0..n).collect();
+            for i in (1..n).rev() {
+                ord.swap(i, rng.index(i + 1));
+            }
+            balanced_from_order(&ord, &graph.node_areas, tiers, &bounds)
+        };
+        let (cand, active_cut, moves, imp) = refine_start(
             &graph.node_areas,
-            &tiers,
+            tiers,
             &bounds,
             &edges,
             &of,
             init,
             config.max_passes,
         );
+        let cut = active_cut + const_cut;
         total_moves += moves;
         total_improving += imp;
-        let imb = imbalance(&cand, &graph.node_areas, &tiers, &bounds);
+        let imb = imbalance(&cand, &graph.node_areas, tiers, &bounds);
         if best_side.is_empty()
             || cut < best_cut
             || (cut == best_cut && (imb < best_imb || (imb == best_imb && cand < best_side)))
@@ -399,11 +342,11 @@ pub fn bipartition_fm(graph: &FmGraph, config: &FmConfig) -> FmResult {
         }
     }
 
-    FmResult {
+    Ok(FmResult {
         side: best_side,
         initial_cut,
         final_cut: best_cut,
         moves_applied: total_moves,
         improving_passes: total_improving,
-    }
+    })
 }

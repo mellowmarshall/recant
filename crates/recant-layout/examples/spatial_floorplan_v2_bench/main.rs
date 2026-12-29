@@ -1,5 +1,7 @@
 #![doc = "Multi-seed (>= 16 seeds) honest benchmark runner for v2 spatial_floorplan 2D FM + HPWL + static ETG/ATG gate."]
 
+mod v1_sa;
+
 use std::fmt::Write;
 use std::fs;
 use std::path::PathBuf;
@@ -9,18 +11,15 @@ use recant_layout::etg_floorplan::{
     from_spatial_floorplan_spec, hybrid_3d_8_hypergraph, systolic_4x4_r4lal, systolic_8x8_r4lal,
 };
 use recant_layout::spatial_floorplan::{
-    FmHpwlConfig, canonical_suite, optimize_floorplan_verified, optimize_hypergraph,
+    FmHpwlConfig, canonical_suite, optimize_floorplan_analyzed, optimize_hypergraph,
 };
+use v1_sa::run_v1_sa_reference;
+
+const NUM_SEEDS: u64 = 16;
 
 fn quote(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
-
-fn cell(s: &str) -> &str {
-    s
-}
-
-const NUM_SEEDS: u64 = 16;
 
 #[derive(Clone, Copy, Debug)]
 struct Stats {
@@ -58,6 +57,15 @@ fn pct_delta(new: f64, base: f64) -> f64 {
         0.0
     } else {
         (new - base) / base * 100.0
+    }
+}
+
+fn baseline_kind(name: &str) -> &'static str {
+    match name {
+        "systolic_4x4_r4lal" | "systolic_8x8_r4lal" => "row-major grid",
+        "bcast_mux4_chain" | "adder4_chain" | "butterfly4_chain" => "decl-order pack",
+        "mesh_3x3" => "scrambled-suite pack",
+        _ => "input-order pack",
     }
 }
 
@@ -100,7 +108,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     writeln!(
         md,
-        "Comparison of (a) natural row-major baseline, (b) pure recursive 2D FM seed alone, and (c) 2D FM + deterministic `i128` HPWL local refinement, all verified through `etg_floorplan::analyze_placement`.\n"
+        "Honest comparison of (a) legal baseline (exact baseline kind noted per design), (b) pure recursive 2D FM seed alone, and (c) fail-safe 2D FM + deterministic `i128` HPWL refinement, all verified through `etg_floorplan::analyze_placement`.\n"
     )?;
     writeln!(
         md,
@@ -108,102 +116,111 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     writeln!(
         md,
-        "| Benchmark | Macros | k>=3 | Base HPWL | FM HPWL (mean [min, max]) | FM+HPWL (mean [min, max]) | HPWL Delta | Base k>=3 ETG | FM k>=3 ETG (mean [min, max]) | FM+HPWL k>=3 ETG (mean [min, max]) | k>=3 ETG Delta | Base -> Opt Peak/Cap | Mean FM Moves | ATG |"
+        "| Benchmark | Baseline Kind | Macros | k>=3 | Base HPWL | FM HPWL (mean [min, max]) | FM+HPWL (mean [min, max]) | HPWL Delta | Base k>=3 ETG | FM k>=3 ETG | FM+HPWL k>=3 ETG | k>=3 Delta | Base->Opt Peak (mean/max / Cap) | Base->Opt Max Ovf | Base ATG | Opt ATG |"
     )?;
     writeln!(
         md,
-        "|---|---:|---:|---:|---|---|---:|---:|---|---|---:|---|---:|---|"
+        "|---|---|---:|---:|---:|---|---|---:|---:|---|---|---:|---|---|---|---:|"
     )?;
 
     let mut json_rows = Vec::new();
     for spec in &specs {
         let mut fm_hpwl = Vec::new();
         let mut opt_hpwl = Vec::new();
-        let mut fm_k3_etg = Vec::new();
-        let mut opt_k3_etg = Vec::new();
-        let mut fm_tot_etg = Vec::new();
-        let mut opt_tot_etg = Vec::new();
+        let mut fm_k3 = Vec::new();
+        let mut opt_k3 = Vec::new();
         let mut fm_moves = Vec::new();
         let mut opt_peak = Vec::new();
+        let mut opt_ovf = Vec::new();
         let mut base_hpwl = 0.0;
-        let mut base_k3_etg = 0.0;
-        let mut base_tot_etg = 0.0;
+        let mut base_k3 = 0.0;
         let mut base_peak = 0u32;
+        let mut base_ovf = 0u64;
+        let mut base_atg = false;
         let mut k3_cnt = 0usize;
-        let mut atg_pass_count = 0usize;
+        let mut atg_pass = 0usize;
 
         for s in 1..=NUM_SEEDS {
-            let cfg = FmHpwlConfig {
-                seed: s,
-                ..FmHpwlConfig::default()
-            };
-            let res = optimize_hypergraph(spec, &cfg)?;
+            let res = optimize_hypergraph(
+                spec,
+                &FmHpwlConfig {
+                    seed: s,
+                    ..FmHpwlConfig::default()
+                },
+            )?;
             if s == 1 {
-                base_hpwl = res.baseline.evaluation.metrics.total_hpwl_bit_um;
-                base_k3_etg = res.baseline.evaluation.metrics.k3_etg_bit_um;
-                base_tot_etg = res.baseline.evaluation.metrics.total_etg_bit_um;
-                base_peak = res.baseline.evaluation.metrics.peak_tracks;
+                let bm = res.baseline.evaluation.metrics;
+                base_hpwl = bm.total_hpwl_bit_um;
+                base_k3 = bm.k3_etg_bit_um;
+                base_peak = bm.peak_tracks;
+                base_ovf = bm.overflow_tracks;
+                base_atg = res.baseline.atg_summary.all_pass;
                 k3_cnt = res.baseline.k3_hyperedge_count;
             }
+            let om = res.optimized.evaluation.metrics;
             fm_hpwl.push(res.fm_seed.evaluation.metrics.total_hpwl_bit_um);
-            opt_hpwl.push(res.optimized.evaluation.metrics.total_hpwl_bit_um);
-            fm_k3_etg.push(res.fm_seed.evaluation.metrics.k3_etg_bit_um);
-            opt_k3_etg.push(res.optimized.evaluation.metrics.k3_etg_bit_um);
-            fm_tot_etg.push(res.fm_seed.evaluation.metrics.total_etg_bit_um);
-            opt_tot_etg.push(res.optimized.evaluation.metrics.total_etg_bit_um);
+            opt_hpwl.push(om.total_hpwl_bit_um);
+            fm_k3.push(res.fm_seed.evaluation.metrics.k3_etg_bit_um);
+            opt_k3.push(om.k3_etg_bit_um);
             fm_moves.push(res.fm_moves_applied as f64);
-            opt_peak.push(f64::from(res.optimized.evaluation.metrics.peak_tracks));
+            opt_peak.push(f64::from(om.peak_tracks));
+            opt_ovf.push(om.overflow_tracks as f64);
             if res.optimized.atg_summary.all_pass {
-                atg_pass_count += 1;
+                atg_pass += 1;
             }
         }
 
         let st_fm_h = Stats::of(&fm_hpwl);
         let st_opt_h = Stats::of(&opt_hpwl);
-        let st_fm_k3 = Stats::of(&fm_k3_etg);
-        let st_opt_k3 = Stats::of(&opt_k3_etg);
-        let st_fm_tot = Stats::of(&fm_tot_etg);
-        let st_opt_tot = Stats::of(&opt_tot_etg);
+        let st_fm_k3 = Stats::of(&fm_k3);
+        let st_opt_k3 = Stats::of(&opt_k3);
         let st_moves = Stats::of(&fm_moves);
         let st_peak = Stats::of(&opt_peak);
+        let st_ovf = Stats::of(&opt_ovf);
         let h_delta = pct_delta(st_opt_h.mean, base_hpwl);
-        let k3_delta = pct_delta(st_opt_k3.mean, base_k3_etg);
-        let atg_label = format!("{atg_pass_count}/{NUM_SEEDS}");
-        let peak_label = format!(
-            "{base_peak} -> {:.0} / {}",
-            st_peak.mean, spec.track_capacity
+        let k3_delta = pct_delta(st_opt_k3.mean, base_k3);
+        let bkind = baseline_kind(&spec.name);
+        let peak_col = format!(
+            "{base_peak} -> {:.0}/{:.0} / {}",
+            st_peak.mean, st_peak.max, spec.track_capacity
         );
+        let ovf_col = format!("{base_ovf} -> {:.0}", st_ovf.max);
+        let batg = if base_atg { "PASS" } else { "FAIL" };
 
         writeln!(
             md,
-            "| {} | {} | {} | {:.1} | {} | {} | {:+.2}% | {:.1} | {} | {} | {:+.2}% | {} | {:.0} | {} |",
-            cell(&spec.name),
+            "| {} | {} | {} | {} | {:.1} | {} | {} | {:+.2}% | {:.1} | {} | {} | {:+.2}% | {} | {} | {} | {}/{} |",
+            spec.name,
+            bkind,
             spec.macros.len(),
             k3_cnt,
             base_hpwl,
             st_fm_h.md(),
             st_opt_h.md(),
             h_delta,
-            base_k3_etg,
+            base_k3,
             st_fm_k3.md(),
             st_opt_k3.md(),
             k3_delta,
-            peak_label,
-            st_moves.mean,
-            atg_label,
+            peak_col,
+            ovf_col,
+            batg,
+            atg_pass,
+            NUM_SEEDS,
         )?;
 
         json_rows.push(format!(
             concat!(
-                r#"{{"name":{},"macros":{},"hyperedges":{},"k3_nets":{},"tiers":{},"seeds":{},"#,
+                r#"{{"name":{},"baseline_kind":{},"macros":{},"hyperedges":{},"k3_nets":{},"tiers":{},"seeds":{},"#,
                 r#""baseline_hpwl_bit_um":{:.3},"fm_hpwl_bit_um":{},"fm_hpwl_refined_bit_um":{},"#,
                 r#""hpwl_delta_pct":{:.4},"baseline_k3_etg_bit_um":{:.3},"fm_k3_etg_bit_um":{},"#,
-                r#""fm_hpwl_k3_etg_bit_um":{},"k3_etg_delta_pct":{:.4},"baseline_total_etg_bit_um":{:.3},"#,
-                r#""fm_total_etg_bit_um":{},"fm_hpwl_total_etg_bit_um":{},"#,
+                r#""fm_hpwl_k3_etg_bit_um":{},"k3_etg_delta_pct":{:.4},"#,
                 r#""baseline_peak_tracks":{},"fm_hpwl_peak_tracks":{},"track_capacity":{},"#,
-                r#""fm_moves_applied":{},"atg_pass_seeds":{}}}"#
+                r#""baseline_overflow_tracks":{},"fm_hpwl_overflow_tracks":{},"#,
+                r#""baseline_atg_pass":{},"fm_moves_applied":{},"atg_pass_seeds":{}}}"#
             ),
             quote(&spec.name),
+            quote(bkind),
             spec.macros.len(),
             spec.hyperedges.len(),
             k3_cnt,
@@ -213,86 +230,102 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             st_fm_h.json(),
             st_opt_h.json(),
             h_delta,
-            base_k3_etg,
+            base_k3,
             st_fm_k3.json(),
             st_opt_k3.json(),
             k3_delta,
-            base_tot_etg,
-            st_fm_tot.json(),
-            st_opt_tot.json(),
             base_peak,
             st_peak.json(),
             spec.track_capacity,
+            base_ovf,
+            st_ovf.json(),
+            base_atg,
             st_moves.json(),
-            atg_pass_count,
+            atg_pass,
         ));
     }
 
     writeln!(
         md,
-        "\n## Edition 2028 Native `optimize_floorplan` Multi-Seed Summary ({NUM_SEEDS} Seeds)\n"
+        "\n## Edition 2028 Native `optimize_floorplan`: V2 vs V1 at Equal Iteration Budget ({NUM_SEEDS} Seeds)\n"
     )?;
     writeln!(
         md,
-        "| Topology | Base Cost | V2 Cost (mean [min, max]) | Base Wire (um) | V2 Wire (mean [min, max]) | Base ETG (bit-um) | V2 ETG (mean [min, max]) | ATG Pass |"
+        "| Topology | Method | Pack Base Cost | V1 Cost (same iters, mean [min, max]) | V2 Cost (same iters, mean [min, max]) | V2 vs V1 | Base->V2 Max Ovf | Base ATG | V2 ATG |"
     )?;
-    writeln!(md, "|---|---:|---|---:|---|---:|---|---|")?;
+    writeln!(md, "|---|---|---:|---|---|---:|---|---|---|")?;
 
     let mut ed_json = Vec::new();
     for (name, mut spec) in canonical_suite() {
-        let mut costs = Vec::new();
-        let mut wires = Vec::new();
-        let mut etgs = Vec::new();
+        let exact_bypass = spec.islands.len() <= 6;
+        let method = if exact_bypass {
+            "exact (n<=6, bypasses v2)"
+        } else {
+            "v2 FM+HPWL+SA vs v1 SA (4096 iters)"
+        };
+        let mut v1_costs = Vec::new();
+        let mut v2_costs = Vec::new();
+        let mut v2_ovfs = Vec::new();
         let mut base_cost = 0.0;
-        let mut base_wire = 0.0;
-        let mut base_etg = 0.0;
+        let mut base_ovf = 0u64;
+        let mut base_atg = false;
         let mut atg_pass = 0usize;
         for s in 1..=NUM_SEEDS {
             spec.seed = s;
-            let ver = optimize_floorplan_verified(&name, &spec)?;
+            let ver = optimize_floorplan_analyzed(&name, &spec)?;
             if s == 1 {
                 base_cost = ver.solution.baseline.total_cost;
-                base_wire = ver.solution.baseline.metrics.wirelength_um;
-                base_etg = ver.baseline_etg.evaluation.metrics.total_etg_bit_um;
+                base_ovf = ver.solution.baseline.metrics.overflow_tracks;
+                base_atg = ver.baseline_etg.atg_summary.all_pass;
             }
-            costs.push(ver.solution.optimized.total_cost);
-            wires.push(ver.solution.optimized.metrics.wirelength_um);
-            etgs.push(ver.optimized_etg.evaluation.metrics.total_etg_bit_um);
-            if ver.optimized_etg.atg_summary.all_pass {
+            let v1_cost = if exact_bypass {
+                ver.solution.optimized.total_cost
+            } else {
+                run_v1_sa_reference(&spec).total_cost
+            };
+            v1_costs.push(v1_cost);
+            v2_costs.push(ver.solution.optimized.total_cost);
+            v2_ovfs.push(ver.solution.optimized.metrics.overflow_tracks as f64);
+            if ver.atg_passed() {
                 atg_pass += 1;
             }
         }
-        let sc = Stats::of(&costs);
-        let sw = Stats::of(&wires);
-        let se = Stats::of(&etgs);
+        let s1 = Stats::of(&v1_costs);
+        let s2 = Stats::of(&v2_costs);
+        let so = Stats::of(&v2_ovfs);
+        let delta = pct_delta(s2.mean, s1.mean);
         writeln!(
             md,
-            "| {} | {:.2} | {} | {:.1} | {} | {:.1} | {} | {}/{} |",
-            cell(&name),
+            "| {} | {} | {:.2} | {} | {} | {:+.2}% | {} -> {:.0} | {} | {}/{} |",
+            name,
+            method,
             base_cost,
-            sc.md(),
-            base_wire,
-            sw.md(),
-            base_etg,
-            se.md(),
+            s1.md(),
+            s2.md(),
+            delta,
+            base_ovf,
+            so.max,
+            if base_atg { "PASS" } else { "FAIL" },
             atg_pass,
             NUM_SEEDS,
         )?;
         ed_json.push(format!(
-            r#"{{"name":{},"base_cost":{:.4},"v2_cost":{},"base_wirelength_um":{:.3},"v2_wirelength_um":{},"base_total_etg_bit_um":{:.3},"v2_total_etg_bit_um":{},"atg_pass_seeds":{}}}"#,
+            r#"{{"name":{},"method":{},"pack_base_cost":{:.4},"v1_cost":{},"v2_cost":{},"v2_vs_v1_pct":{:.4},"base_overflow_tracks":{},"v2_overflow_tracks":{},"base_atg_pass":{},"v2_atg_pass_seeds":{}}}"#,
             quote(&name),
+            quote(method),
             base_cost,
-            sc.json(),
-            base_wire,
-            sw.json(),
-            base_etg,
-            se.json(),
+            s1.json(),
+            s2.json(),
+            delta,
+            base_ovf,
+            so.json(),
+            base_atg,
             atg_pass,
         ));
     }
 
     let json = format!(
-        r#"{{"schema":"recant.layout.spatial_floorplan_v2_bench.v1","seeds":{},"hypergraphs":[{}],"edition_2028":[{}]}}"#,
+        r#"{{"schema":"recant.layout.spatial_floorplan_v2_bench.v2","seeds":{},"hypergraphs":[{}],"edition_2028":[{}]}}"#,
         NUM_SEEDS,
         json_rows.join(","),
         ed_json.join(","),

@@ -1,0 +1,7 @@
+import "lifting_rotary_mixer.rc"
+import "revnet_coupling_block.rc"
+x0 x1 y0 y1 token
+
+procedure main
+  call quarter_turn(y0, y1);
+  call couple(x0, x1, y0, y1, token)

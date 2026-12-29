@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::adiabatic::ClockPhase;
+use crate::gates::{Bit, Graph, MAX_NODES};
 use crate::optical::RevGate;
 use crate::r4lal::{
     R4lalCell, R4lalCellKind, R4lalError, R4lalMetrics, R4lalNetlist, R4lalWire, R4lalWireCollapse,
@@ -221,44 +222,89 @@ pub(crate) fn verify_zero_garbage(net: &R4lalNetlist) -> Result<(bool, usize), R
     let mut free_positions = Vec::new();
     for v in 0..net.vars.len() {
         if !net.zero_vars.contains(&v) {
+            if free_positions.len() + net.width > MAX_EXHAUSTIVE_FREE_BITS {
+                return prove_scratch_outputs(net);
+            }
             for b in 0..net.width {
                 free_positions.push((v, b));
             }
         }
     }
     let mut dirty_mask = vec![false; net.scratch_outputs.len()];
-    if free_positions.len() <= MAX_EXHAUSTIVE_FREE_BITS {
-        let total = 1usize << free_positions.len();
-        let mut store = vec![0u32; net.vars.len()];
-        for pat in 0..total {
-            store.fill(0);
-            for (bit_idx, &(v, b)) in free_positions.iter().enumerate() {
-                if ((pat >> bit_idx) & 1) == 1 {
-                    store[v] |= 1u32 << b;
-                }
-            }
-            let (_, scr) = net.simulate_with_scratch(&store)?;
-            for (slot, val) in dirty_mask.iter_mut().zip(scr) {
-                *slot |= val;
+    let total = 1usize << free_positions.len();
+    let mut store = vec![0u32; net.vars.len()];
+    for pat in 0..total {
+        store.fill(0);
+        for (bit_idx, &(v, b)) in free_positions.iter().enumerate() {
+            if ((pat >> bit_idx) & 1) == 1 {
+                store[v] |= 1u32 << b;
             }
         }
-        let dirty_count = dirty_mask.into_iter().filter(|&d| d).count();
-        return Ok((dirty_count == 0, dirty_count));
+        let (_, scr) = net.simulate_with_scratch(&store)?;
+        for (slot, val) in dirty_mask.iter_mut().zip(scr) {
+            *slot |= val;
+        }
     }
-    let store_bits = net.vars.len() * net.width;
-    let mut touched = vec![false; net.scratch_outputs.len()];
+    let dirty_count = dirty_mask.into_iter().filter(|&d| d).count();
+    Ok((dirty_count == 0, dirty_count))
+}
+
+fn prove_scratch_outputs(net: &R4lalNetlist) -> Result<(bool, usize), R4lalError> {
+    let mut graph = Graph::default();
+    let zero = Bit::Const(false);
+    let mut bits = vec![None; net.wires.len()];
+    for (i, &w) in net.inputs.iter().enumerate() {
+        let var = i / net.width;
+        bits[w] = Some(if net.zero_vars.contains(&var) {
+            zero
+        } else {
+            graph.input(var, i % net.width)
+        });
+    }
+    for &w in &net.scratch_inputs {
+        bits[w] = Some(zero);
+    }
     for cell in &net.cells {
-        if cell.kind == R4lalCellKind::Buf {
-            continue;
+        let mut inputs = [zero; 3];
+        for (slot, &w) in inputs.iter_mut().zip(&cell.inputs) {
+            *slot = bits[w].ok_or_else(|| R4lalError::Invalid(format!("undriven wire {w}")))?;
         }
-        for &l in &cell.lanes {
-            if l >= store_bits {
-                touched[l - store_bits] = true;
+        let [a, b, c] = inputs;
+        let outputs = match cell.kind {
+            R4lalCellKind::Buf => inputs,
+            R4lalCellKind::Inv => [!a, zero, zero],
+            R4lalCellKind::Swap => [b, a, zero],
+            R4lalCellKind::Cnot => [a, graph.xor(b, a), zero],
+            R4lalCellKind::Toffoli => {
+                let enabled = graph.and(a, b);
+                [a, b, graph.xor(c, enabled)]
             }
+            R4lalCellKind::CuccaroMaj => {
+                let ab = graph.xor(b, a);
+                let ac = graph.xor(c, a);
+                let carry = graph.and(ab, ac);
+                [graph.xor(a, carry), ab, ac]
+            }
+            R4lalCellKind::Fredkin => {
+                let diff = graph.xor(c, b);
+                let toggle = graph.and(a, diff);
+                let left = graph.xor(b, toggle);
+                [a, left, graph.xor(diff, left)]
+            }
+        };
+        for (&w, bit) in cell.outputs.iter().zip(outputs) {
+            bits[w] = Some(bit);
+        }
+        if graph.nodes.len() > MAX_NODES {
+            return Err(R4lalError::LimitExceeded("scratch proof nodes"));
         }
     }
-    let unverified_count = touched.into_iter().filter(|&t| t).count();
-    Ok((unverified_count == 0, unverified_count))
+    let unknown = net
+        .scratch_outputs
+        .iter()
+        .filter(|&&w| bits[w] != Some(zero))
+        .count();
+    Ok((unknown == 0, unknown))
 }
 
 pub(crate) fn check_bijective_invariants(net: &R4lalNetlist) -> Result<(), R4lalError> {

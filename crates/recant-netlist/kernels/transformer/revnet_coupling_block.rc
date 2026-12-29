@@ -1,0 +1,11 @@
+import "bitlinear_ternary_schoolbook.rc"
+import "branchless_relu_clamp.rc"
+x0 x1 y0 y1 token
+
+procedure couple(a, b, c, d, context)
+  call ternary(c, d, context, a, b);
+  call clamp8(a, c);
+  call relu16(b, d)
+
+procedure main
+  call couple(x0, x1, y0, y1, token)

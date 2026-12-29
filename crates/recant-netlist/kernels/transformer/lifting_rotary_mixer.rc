@@ -1,0 +1,9 @@
+real imag
+
+procedure quarter_turn(x, y)
+  x -= y;
+  y += x;
+  x -= y
+
+procedure main
+  call quarter_turn(real, imag)

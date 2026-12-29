@@ -142,20 +142,20 @@ pub fn candidates(n: usize) -> Result<Vec<(String, Tile)>, String> {
     let strassen_tile = strassen();
     let winograd_tile = winograd();
     for (name, base) in [("Strassen", &strassen_tile), ("Winograd", &winograd_tile)] {
-        out.push((name.to_string(), power(base, levels)));
+        out.push((name.to_string(), power(base, levels)?));
         for depth in 1..levels {
             out.push((
                 format!("{name}^{depth} x schoolbook"),
-                compose(&power(base, depth), &schoolbook(n >> depth)),
+                compose(&power(base, depth)?, &schoolbook(n >> depth))?,
             ));
         }
     }
 
     let poly = polynomial();
-    out.push(("polynomial".to_string(), power(&poly, levels)));
+    out.push(("polynomial".to_string(), power(&poly, levels)?));
     out.push((
         "Strassen x polynomial".to_string(),
-        compose(&power(&strassen_tile, levels - 1), &poly),
+        compose(&power(&strassen_tile, levels - 1)?, &poly)?,
     ));
 
     let sparse = coefficients(SPARSE);
@@ -171,11 +171,11 @@ pub fn candidates(n: usize) -> Result<Vec<(String, Tile)>, String> {
         } else {
             out.push((
                 format!("{label} x Strassen"),
-                compose(&base, &strassen_tile),
+                compose(&base, &strassen_tile)?,
             ));
             out.push((
                 format!("{label} x Winograd"),
-                compose(&base, &winograd_tile),
+                compose(&base, &winograd_tile)?,
             ));
         }
     }

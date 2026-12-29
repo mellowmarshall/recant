@@ -33,22 +33,10 @@ pub struct TileMetrics {
 
 /// Validate plane dimensions and power-of-two denominators, returning exact reduced dyadic rows for `(U, V, W)`.
 pub fn exact_rows(tile: &Tile) -> Result<[DyadicPlane; 3], String> {
-    let m = tile
-        .n
-        .checked_mul(tile.n)
-        .ok_or("tile dimension overflow")?;
-    let rank = tile.rank();
-    let specs = [(&tile.u, m, rank), (&tile.v, m, rank), (&tile.w, rank, m)];
+    tile.validate()?;
     let mut out: Vec<DyadicPlane> = Vec::with_capacity(3);
-    for (plane, inputs, outputs) in specs {
-        let d = plane.denominator;
-        if d == 0 || (d & (d - 1)) != 0 {
-            return Err("expected a positive power of two".to_string());
-        }
-        if plane.inputs != inputs || plane.outputs.len() != outputs {
-            return Err("inconsistent dimensions".to_string());
-        }
-        let shift = d.trailing_zeros();
+    for plane in tile.planes() {
+        let shift = plane.denominator.trailing_zeros();
         let rows = plane
             .checked_rows()?
             .into_iter()
@@ -143,21 +131,8 @@ fn prove_fast_i128(
 
 /// Prove exact bilinear equivalence over all `n^6` entries, returning `(entries_checked, max_abs_residual)`.
 pub fn prove(tile: &Tile) -> Result<(usize, Dyadic), String> {
-    let m = tile
-        .n
-        .checked_mul(tile.n)
-        .ok_or("tile dimension overflow")?;
-    let rank = tile.rank();
-    for (plane, inputs, outputs) in [(&tile.u, m, rank), (&tile.v, m, rank), (&tile.w, rank, m)] {
-        let d = plane.denominator;
-        if d == 0 || (d & (d - 1)) != 0 {
-            return Err("expected a positive power of two".to_string());
-        }
-        if plane.inputs != inputs || plane.outputs.len() != outputs {
-            return Err("inconsistent dimensions".to_string());
-        }
-    }
-
+    tile.validate()?;
+    let m = tile.n * tile.n;
     let su = tile.u.denominator.trailing_zeros();
     let sv = tile.v.denominator.trailing_zeros();
     let sw = tile.w.denominator.trailing_zeros();

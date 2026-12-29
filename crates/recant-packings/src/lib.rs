@@ -7,6 +7,7 @@ pub mod constructions;
 pub mod csv_export;
 pub mod dyadic;
 pub mod energy;
+mod error;
 pub mod fixed;
 pub mod int256;
 pub mod linear;
@@ -24,6 +25,7 @@ pub use constructions::{bilinear, polynomial, power, schoolbook, strassen, winog
 pub use csv_export::write_csv;
 pub use dyadic::{Dyadic, I256};
 pub use energy::{CNOT_AJ, EnergyEntry, FirstWinBits, PriceBasis, REPORT_BITS, crossover};
+pub use error::PackingError;
 pub use fixed::{
     FixedBench, Layout, checked_bounds, checked_layout, evaluate, execute, extremes, fixed_bench,
     layout,

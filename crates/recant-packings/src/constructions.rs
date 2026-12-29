@@ -1,5 +1,6 @@
 //! Base bilinear matrix-multiplication constructions (`schoolbook`, `Strassen`, `Winograd`, `polynomial`).
 
+use crate::PackingError;
 use crate::linear::{Tile, compose, synthesize};
 
 /// Build an `n x n` bilinear tile by synthesizing linear programs for `(u, v, w)` with power-of-two `scales`.
@@ -111,11 +112,7 @@ pub fn polynomial() -> Tile {
 }
 
 /// Recursive `levels`-fold composition of `tile` with itself (`levels >= 1`).
-#[must_use]
-pub fn power(tile: &Tile, levels: usize) -> Tile {
-    let mut result = tile.clone();
-    for _ in 1..levels {
-        result = compose(tile, &result);
-    }
-    result
+pub fn power(tile: &Tile, levels: usize) -> Result<Tile, PackingError> {
+    tile.validate()?;
+    (1..levels).try_fold(tile.clone(), |result, _| compose(tile, &result))
 }

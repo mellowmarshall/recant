@@ -5,9 +5,9 @@ use std::{
 };
 
 #[derive(Clone, Copy, Default)]
-struct Z {
-    re: f64,
-    im: f64,
+pub(crate) struct Z {
+    pub re: f64,
+    pub im: f64,
 }
 
 impl Add for Z {
@@ -79,7 +79,7 @@ fn eliminate(mut z: Vec<Vec<Z>>, mut rhs: Vec<Z>) -> Result<Vec<Z>> {
 
 pub(crate) struct Strip {
     reactance: Vec<Vec<f64>>,
-    length: Vec<f64>,
+    pub filaments: Vec<Loop>,
     bins: usize,
     width: f64,
     thickness: f64,
@@ -111,7 +111,7 @@ impl Strip {
         }
         Self {
             reactance,
-            length: loops.iter().map(|a| TAU * a.radius).collect(),
+            filaments: loops,
             bins,
             width: step,
             thickness,
@@ -119,7 +119,7 @@ impl Strip {
         }
     }
 
-    pub fn solve(&self, temp: f64) -> Result<(f64, f64)> {
+    pub fn solve(&self, temp: f64) -> Result<(f64, f64, Vec<Z>)> {
         let x = self.thickness / skin_depth(self.omega / TAU, temp)?;
         let dowell = if x > 50. {
             x * 0.5
@@ -130,10 +130,14 @@ impl Strip {
         };
         let per_m = dowell / (sigma(temp) * self.width * self.thickness);
         let z = |i: usize, j: usize| Z {
-            re: if i == j { self.length[i] * per_m } else { 0. },
+            re: if i == j {
+                TAU * self.filaments[i].radius * per_m
+            } else {
+                0.
+            },
             im: self.reactance[i][j],
         };
-        let n = self.length.len();
+        let n = self.filaments.len();
         let refs: Vec<_> = (0..n).step_by(self.bins).collect();
         let remaining: Vec<_> = (0..n).filter(|i| !i.is_multiple_of(self.bins)).collect();
         let base = |i: usize| i / self.bins * self.bins;
@@ -162,6 +166,6 @@ impl Strip {
         if !positive(port.re) || !positive(port.im) {
             return Err("non-passive filament network");
         }
-        Ok((port.im / self.omega, port.re))
+        Ok((port.im / self.omega, port.re, currents))
     }
 }

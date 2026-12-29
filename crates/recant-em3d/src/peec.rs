@@ -71,7 +71,7 @@ impl Loop {
         MU0 * self.radius * ((8. * self.radius / self.wire).ln() - 2.)
     }
 
-    fn field_at(self, b: Loop) -> (f64, f64) {
+    pub(crate) fn field_at(self, b: Loop) -> (f64, f64) {
         let (k, e, _) = elliptic(self, b);
         let r = self.radius;
         let s = b.radius;

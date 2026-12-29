@@ -11,6 +11,7 @@ repository.workspace = true
 opt-in = []
 
 [dependencies]
+recant-em3d = { path = "../recant-em3d" }
 recant-lab = { path = "../recant-lab" }
 serde_json = "1"
 

@@ -64,7 +64,7 @@ pub fn cli(mut args: impl Iterator<Item = String>) -> Result<String> {
     discover(&job)
 }
 
-fn margin(c: &Circuit, trace: &[Vec<f64>]) -> Result<f64> {
+pub(crate) fn margin(c: &Circuit, trace: &[Vec<f64>]) -> Result<f64> {
     if parity::bits(c, trace)? == 0 {
         return Err("missing logic checks".into());
     }

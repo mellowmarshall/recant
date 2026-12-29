@@ -3,7 +3,6 @@ import os
 import re
 import subprocess
 import tempfile
-import time
 from pathlib import Path
 
 import numpy as np
@@ -16,7 +15,6 @@ def digest(path):
 class Spice:
     def __init__(self, root, process):
         self.root = Path(root).resolve()
-        self.cache = self.root
         if any(c.isspace() for c in str(self.root)):
             raise ValueError("SPICE workspace path must be free of whitespace")
         self.process = process
@@ -45,8 +43,6 @@ class Spice:
         for file, expected in pins.items():
             if digest(self.root / file) != expected:
                 raise ValueError(f"model checksum mismatch for {file}")
-        self.key = str(pins) + version
-        self.elapsed = 0
 
     def run(self, circuit, actions, temp=27):
         deck = f"""* resonant {self.process}
@@ -67,7 +63,6 @@ quit
         with tempfile.TemporaryDirectory(dir=self.root) as directory:
             path = Path(directory)
             (path / "run.cir").write_text(deck)
-            start = time.perf_counter()
             result = subprocess.run(
                 [self.binary, "-n", "-b", "run.cir"],
                 cwd=path,
@@ -77,7 +72,6 @@ quit
                 stderr=subprocess.STDOUT,
                 text=True,
             )
-            self.elapsed = time.perf_counter() - start
             if (
                 result.returncode
                 or not (path / "out.raw").exists()

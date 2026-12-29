@@ -1,0 +1,17 @@
+[package]
+name = "recant-pss"
+description = "Sparse periodic steady-state simulation of four-phase charge-recovery logic"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+opt-in = []
+
+[dev-dependencies]
+recant-netlist = { path = "../recant-netlist" }
+
+[lints]
+workspace = true

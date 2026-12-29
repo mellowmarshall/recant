@@ -72,3 +72,6 @@ opt-level = 2
 
 [profile.dev.package.recant-ast]
 opt-level = 3
+
+[profile.dev.package.recant-pss]
+opt-level = 3

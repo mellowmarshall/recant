@@ -1,23 +1,13 @@
 import argparse
-import hashlib
+import struct
+import zlib
 import tempfile
 import time
 from pathlib import Path
 
 import numpy as np
 
-from spice import Spice, digest
-
-
-def geometry(kind, width, process):
-    if process == "asap7":
-        return f"{kind}mos_lvt l=2e-8 nfin=2"
-    area = width * 0.48
-    edge = 2 * (width + 0.48)
-    return (
-        f"{kind}mos_3p3 w={width:g}u l=0.28u ad={area:g}p as={area:g}p"
-        f" pd={edge:g}u ps={edge:g}u"
-    )
+from spice import Spice
 
 
 def integral(c, step):
@@ -31,7 +21,7 @@ def sweep(spice, model, n, step, start):
     sign = -1 if model.startswith("p") else 1
     fields = ["id" if gf else "ids", "gds", "qg", "qd", "qs"]
     if gf:
-        fields.extend(["cgdo", "cgso", "capbd", "capbs"])
+        fields.extend(["cgdo", "cgso", "capbd", "capbs", "ibd", "ibs"])
     saved = " ".join(f"@{name}[{k}]" for k in fields)
     device = f"{name} d g s 0 {model}"
     circuit = f"Vd d 0 0\nVg g 0 0\nVs s 0 0\n{device}"
@@ -70,7 +60,8 @@ def sweep(spice, model, n, step, start):
     )
     if gf:
         qd, qs = np.where(d < s, qs, qd), np.where(d < s, qd, qs)
-        cgd, cgs, cbd, cbs = caps
+        cgd, cgs, cbd, cbs, ibd, ibs = caps
+        junction = -np.stack((ibd[0, 0, :], ibs[:, 0, 0]), axis=-1)
 
         def overlap(c):
             values = np.r_[c[0, 0, :0:-1], c[0, :, 0]]
@@ -83,56 +74,72 @@ def sweep(spice, model, n, step, start):
         qd += integral(cbd[0, 0, :], step)[d] - gd
         qs += integral(cbs[:, 0, 0], step)[s] - gs
     else:
+        junction = np.zeros((n, 2))
         qg, qd, qs = sign * qg, sign * qd, sign * qs
     if not (conductance.max() > 1e-6 and all(np.ptp(q) > 1e-19 for q in (qg, qd, qs))):
         raise ValueError(f"missing current or charge for {model}")
-    return np.stack((np.log(np.maximum(1e-18, conductance)), qg, qd, qs), axis=-1)
+    data = np.stack((np.log(np.maximum(1e-18, conductance)), qg, qd, qs), axis=-1)
+    zero = round(-start / step)
+    high = n - 1 - zero
+    return data, junction, abs(current[zero, high, high])
 
 
-def tables(spice, models, intervals):
-    if not 12 <= intervals <= 80:
-        raise ValueError("expected 12..80 intervals")
-    step = (2.0 if spice.process == "gf180" else 0.8) / intervals
-    margin = max(3, round(0.12 * intervals))
+def export(spice, models, intervals, extended, output):
+    if not 12 <= intervals <= 80 or not models or len(models) > 128:
+        raise ValueError("expected 12..80 intervals and 1..128 models")
+    gf = spice.process == "gf180"
+    if extended and not gf:
+        raise ValueError("extended junction range requires GF180")
+    step = (2.0 if gf else 0.8) / intervals
+    floor = (0.45 if extended else 0.25) if gf else 0.08
+    margin = int(np.ceil(floor / step)) + 1
     n = intervals + 2 * margin + 1
     start = -margin * step
-    salt = (
-        spice.key
-        + digest(Path(__file__))
-        + digest(Path(__file__).with_name("spice.py"))
-    )
-    results = []
-    for model in models:
-        key = hashlib.sha256(f"{salt}:{intervals}:{model}".encode()).hexdigest()
-        path = spice.cache / (key + ".npy")
-        if not path.exists():
-            data = sweep(spice, model, n, step, start)
-            with tempfile.NamedTemporaryFile(dir=spice.cache, delete=False) as f:
-                np.save(f, data, allow_pickle=False)
-            Path(f.name).replace(path)
-        data = np.load(path, allow_pickle=False)
-        if (
-            data.shape != (n, n, n, 4)
-            or data.dtype != np.float64
-            or not np.isfinite(data).all()
-        ):
-            raise ValueError(f"invalid cached table {path}")
-        results.append(data)
-    return start, step, np.stack(results)
+    with tempfile.NamedTemporaryFile(dir=output.parent, delete=False) as f:
+        try:
+            checksum = 0
+
+            def emit(data):
+                nonlocal checksum
+                checksum = zlib.crc32(data, checksum)
+                f.write(data)
+
+            emit(
+                struct.pack("<8sIIddd", b"RPSSTT03", n, len(models), start, step, floor)
+            )
+            for model in models:
+                data, junction, dc = sweep(spice, model, n, step, start)
+                emit(struct.pack("<I", len(model)))
+                emit(model.encode("ascii"))
+                emit(struct.pack("<d", dc))
+                for block in (data, junction):
+                    if not np.isfinite(block).all():
+                        raise ValueError("nonfinite BSIM data")
+                    emit(block.astype("<f8", copy=False).tobytes())
+            f.write(struct.pack("<I", checksum))
+            f.flush()
+            Path(f.name).replace(output)
+        finally:
+            Path(f.name).unlink(missing_ok=True)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Extract TT BSIM tables at 27 C")
     parser.add_argument("workspace", type=Path)
     parser.add_argument("process", choices=["gf180", "asap7"])
-    parser.add_argument("--intervals", type=int, default=32)
-    args = parser.parse_args()
-    spice = Spice(args.workspace, args.process)
-    devices = [("n", 0.5), ("p", 1.0)]
-    if args.process == "gf180":
-        devices.append(("n", 0.28))
-    clock = time.perf_counter()
-    _, _, values = tables(
-        spice, [geometry(*d, args.process) for d in devices], args.intervals
+    parser.add_argument("models", type=Path, help="device geometries from recant-pss")
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--intervals", type=int, default=48)
+    parser.add_argument(
+        "--extended", action="store_true", help="cover -450 mV on internal nodes"
     )
-    print(args.process, values.shape, f"{time.perf_counter() - clock:.6f} s")
+    args = parser.parse_args()
+    clock = time.perf_counter()
+    export(
+        Spice(args.workspace, args.process),
+        args.models.read_text().splitlines(),
+        args.intervals,
+        args.extended,
+        args.output,
+    )
+    print(args.process, args.output, f"{time.perf_counter() - clock:.6f} s")

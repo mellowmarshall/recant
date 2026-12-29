@@ -258,3 +258,50 @@ fn extracted_zero_load_covers_all_four_phases() {
     devices[0].0 = "x0b00c0z1h".into();
     assert!(check(&devices).is_err());
 }
+
+#[test]
+fn selecting_one_winding_does_not_hide_an_invalid_certified_peer() {
+    let mut other = entry();
+    other["id"] = "b".into();
+    other["q_winding"] = 1.into();
+    assert!(load(&bundle(vec![entry(), other]), Some("a"), 27.).is_err());
+}
+
+#[test]
+fn frozen_catalog_size_cannot_bypass_validation() {
+    let mut doc = recant_em3d::interface_b::export().unwrap();
+    let first = doc["entries"][0]["id"].as_str().unwrap().to_owned();
+    load(&doc, Some(&first), 27.).unwrap();
+    let last = doc["entries"].as_array_mut().unwrap().pop().unwrap();
+    assert!(load(&doc, Some(&first), 27.).is_err());
+    doc["entries"]
+        .as_array_mut()
+        .unwrap()
+        .extend([last.clone(), last]);
+    assert!(load(&doc, Some(&first), 27.).is_err());
+}
+
+#[test]
+fn misspelled_gates_do_not_fall_back_to_defaults() {
+    let mut settings = case();
+    let required = settings
+        .as_object_mut()
+        .unwrap()
+        .remove("endurance_required")
+        .unwrap();
+    settings["endurance_requird"] = required;
+    for config in [settings.clone(), json!({"case":settings})] {
+        let error = analyze(&idle(), &config).unwrap_err();
+        assert!(error.to_string().contains("endurance_requird"));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn unbounded_devices_are_not_inputs() {
+    assert!(Trace::load("/dev/zero").is_err());
+    let mut settings = case();
+    settings["coil_json"] = json!("/dev/zero");
+    assert!(analyze(&idle(), &settings).is_err());
+    assert!(cli::run(&["check-interface-b".into(), "/dev/zero".into()]).is_err());
+}

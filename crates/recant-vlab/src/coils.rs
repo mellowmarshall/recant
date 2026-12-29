@@ -41,7 +41,19 @@ fn select<'a>(doc: &'a Value, id: Option<&str>) -> Result<&'a Value> {
     let pool = match (doc.get("entries"), doc.get("resonators")) {
         (Some(_), Some(_)) => return Err("ambiguous resonator collections".into()),
         (Some(a), None) | (None, Some(a)) => {
-            a.as_array().ok_or("expected resonator array")?.as_slice()
+            let entries = a.as_array().ok_or("expected resonator array")?;
+            if entries.iter().any(|e| {
+                e.get("c_p_provenance").is_some()
+                    || e.get("mesh_err_pct").is_some()
+                    || e.get("design").is_some()
+                    || matches!(
+                        e["domain"].as_str(),
+                        Some("glass_interposer_rf" | "thermal_stack")
+                    )
+            }) {
+                interface_b::validate(doc)?;
+            }
+            entries.as_slice()
         }
         _ => std::slice::from_ref(doc),
     };
@@ -57,11 +69,18 @@ fn select<'a>(doc: &'a Value, id: Option<&str>) -> Result<&'a Value> {
             .get("id")
             .or_else(|| e.get("coil_id"))
             .and_then(Value::as_str);
-        if e["domain"] == "wound_coil_1mhz" && (id.is_none() || id == name) {
-            wound += 1;
-            if e["verified_by_exact_pde"] == true && selected.replace(e).is_some() {
-                return Err("ambiguous verified coil".into());
+        if e["domain"] != "wound_coil_1mhz" {
+            continue;
+        }
+        if id.is_some() && id != name {
+            if e["verified_by_exact_pde"] == true {
+                winding(e, 27.)?;
             }
+            continue;
+        }
+        wound += 1;
+        if e["verified_by_exact_pde"] == true && selected.replace(e).is_some() {
+            return Err("ambiguous verified coil".into());
         }
     }
     if id.is_some() && wound != 1 {
@@ -72,9 +91,6 @@ fn select<'a>(doc: &'a Value, id: Option<&str>) -> Result<&'a Value> {
 
 #[doc = "Load one certified winding. Full frozen catalogs must also pass Engine 2 validation."]
 pub fn load(doc: &Value, id: Option<&str>, temp_c: f64) -> Result<Coil> {
-    if doc["entries"].as_array().is_some_and(|a| a.len() == 16) {
-        interface_b::validate(doc)?;
-    }
     winding(select(doc, id)?, temp_c)
 }
 

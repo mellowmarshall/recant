@@ -21,17 +21,25 @@ enum Live {
     },
 }
 
-type DeadKey = (String, String, Vec<String>);
+#[derive(Eq, Ord, PartialEq, PartialOrd)]
+enum DeadKey {
+    Card(String, String),
+    Tag(String, String, String),
+    Rule(String, String, Vec<String>),
+}
 
 fn dead_keys(conn: &Connection) -> Result<BTreeSet<DeadKey>> {
     let mut stmt =
-        conn.prepare("SELECT card_id,domain,measured_json FROM cards WHERE kind='DEAD'")?;
+        conn.prepare("SELECT card_id,domain,tags_json,measured_json FROM cards WHERE kind='DEAD'")?;
     let mut keys = BTreeSet::new();
     for row in stmt.query_map([], record)? {
         let row = row?;
         let id = card_id(&row)?.to_owned();
         let domain = crate::normalize::text(&row, "domain").to_lowercase();
-        keys.insert((id.clone(), domain.clone(), Vec::new()));
+        keys.insert(DeadKey::Card(id.clone(), domain.clone()));
+        for tag in crate::normalize::strings(&row, "tags")? {
+            keys.insert(DeadKey::Tag(id.clone(), domain.clone(), tag.to_lowercase()));
+        }
         let measured = crate::normalize::field(&row, "measured", json!({}))?;
         crate::rules::parse(&measured)?;
         for rule in measured["match_rules"].as_array().into_iter().flatten() {
@@ -42,7 +50,7 @@ fn dead_keys(conn: &Connection) -> Result<BTreeSet<DeadKey>> {
                 .map(canonical)
                 .collect::<Result<Vec<_>>>()?;
             conditions.sort();
-            keys.insert((id.clone(), domain.clone(), conditions));
+            keys.insert(DeadKey::Rule(id.clone(), domain.clone(), conditions));
         }
     }
     Ok(keys)
@@ -55,7 +63,7 @@ fn failure_keys(conn: &Connection) -> Result<BTreeSet<(String, String)>> {
         .collect::<rusqlite::Result<_>>()?)
 }
 
-fn live_counts(path: &Path) -> Result<Live> {
+fn live_counts(path: &Path, allow_shrink: bool) -> Result<Live> {
     if !path.try_exists()? {
         return Ok(Live::Missing);
     }
@@ -76,7 +84,9 @@ fn live_counts(path: &Path) -> Result<Live> {
             if t == Table::Runs {
                 failures = failure_keys(&conn)?;
             } else if t == Table::Cards {
-                dead = dead_keys(&conn)?;
+                if !allow_shrink {
+                    dead = dead_keys(&conn)?;
+                }
                 let mut cards = conn.prepare("SELECT card_id FROM cards")?;
                 for id in cards.query_map([], |row| row.get::<_, String>(0))? {
                     ids.insert(id?);
@@ -151,7 +161,7 @@ pub fn rebuild(root: &Path, allow_missing: bool, allow_shrink: bool) -> Result<V
     let _lock = lock(root, true)?;
     let db = root.join("lab.db");
     let dir = root.join("cards");
-    let live = live_counts(&db)?;
+    let live = live_counts(&db, allow_shrink)?;
     let tmp = NamedTempFile::new_in(root)?;
     let mut conn = connect(tmp.path())?;
     conn.execute_batch(SCHEMA)?;
@@ -195,7 +205,7 @@ pub fn rebuild(root: &Path, allow_missing: bool, allow_shrink: bool) -> Result<V
     if let Live::Counts { failures, dead, .. } = &live {
         ensure!(
             allow_shrink || dead.is_subset(&dead_keys(&tx)?),
-            "refusing to drop or change a live DEAD card or match rule, pass --allow-shrink"
+            "refusing to drop or change a live DEAD card, tag or match rule, pass --allow-shrink"
         );
         ensure!(
             allow_shrink || failures.is_subset(&failure_keys(&tx)?),

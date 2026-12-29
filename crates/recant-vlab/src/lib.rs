@@ -184,8 +184,7 @@ pub fn trim(result: &Value) -> Result<[f64; 4]> {
 #[doc = "Recompute verdicts from a trace and its case JSON. Cached verdicts are never reused."]
 pub fn analyze(t: &Trace, config: &Value) -> Result<Value> {
     let settings = config.get("case").unwrap_or(config);
-    let c: Case = serde_json::from_value(settings.clone())?;
-    c.validate()?;
+    let c = Case::parse(settings.clone())?;
     if let Some(key) = &t.key
         && config["input_sha256"] != *key
     {

@@ -3,7 +3,23 @@ use crate::{
     archive::{Array, array, members},
 };
 use serde_json::Value;
-use std::{collections::HashMap, path::Path};
+use std::{collections::HashMap, fs::File, io::Read, path::Path};
+
+pub(crate) const JSON_LIMIT: u64 = 4 * 1024 * 1024;
+
+pub(crate) fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>> {
+    let file = File::open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.len() > limit {
+        return Err(format!("expected a regular file of at most {limit} bytes").into());
+    }
+    let mut data = Vec::with_capacity(meta.len() as usize);
+    file.take(limit + 1).read_to_end(&mut data)?;
+    if data.len() as u64 > limit {
+        return Err(format!("input exceeds {limit} bytes").into());
+    }
+    Ok(data)
+}
 
 #[doc = "Transient samples on one strictly increasing time axis, in seconds."]
 #[derive(Debug)]
@@ -56,11 +72,7 @@ impl Trace {
 
     #[doc = "Read an Engine 4 NPZ or ngspice real transient binary."]
     pub fn load(path: impl AsRef<Path>) -> Result<Self> {
-        let path = path.as_ref();
-        if path.metadata()?.len() > 512 * 1024 * 1024 {
-            return Err("trace exceeds 512 MiB".into());
-        }
-        let bytes = std::fs::read(path)?;
+        let bytes = read_bounded(path.as_ref(), 512 * 1024 * 1024)?;
         if bytes.starts_with(b"PK") {
             Self::npz(&bytes)
         } else {

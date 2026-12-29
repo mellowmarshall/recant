@@ -1,8 +1,10 @@
 use crate::{
     Result,
     coils::{self, Coil},
+    raw::{JSON_LIMIT, read_bounded},
 };
 use serde::Deserialize;
+use serde_json::Value;
 use sha2::Digest;
 use std::path::PathBuf;
 
@@ -23,6 +25,32 @@ pub(crate) enum Tank {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum DeckOnlyField {
+    Vio,
+    Rows,
+    Steps,
+    Method,
+    Options,
+    StarOffsetV,
+    Abstol,
+    Park,
+    Pump,
+    Release,
+    TrimCode,
+    CoreMatchPf,
+    DirReqGateP0Low,
+    Observer,
+    AggressorS,
+    DriveGain,
+    EsdUm2,
+    EsdOhm,
+    Sentinel,
+    WellOhm,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Case {
     pub tag: String,
     pub vdd: f64,
@@ -82,10 +110,18 @@ fn default_quad() -> f64 {
 }
 
 impl Case {
+    pub fn parse(mut settings: Value) -> Result<Self> {
+        let fields = settings.as_object_mut().ok_or("expected case object")?;
+        fields.retain(|key, _| DeckOnlyField::deserialize(Value::String(key.clone())).is_err());
+        let case: Self = serde_json::from_value(settings)?;
+        case.validate()?;
+        Ok(case)
+    }
+
     pub fn gated(&self) -> bool {
         self.endurance_required || self.stimulus == Stimulus::AllZero
     }
-    pub fn validate(&self) -> Result<()> {
+    fn validate(&self) -> Result<()> {
         if self.vdd <= 0.
             || self.freq_hz <= 0.
             || self.cycles <= 0.
@@ -119,7 +155,7 @@ impl Case {
             _ => return Err("unknown corner".into()),
         });
         let mut coil = if let Some(path) = &self.coil_json {
-            let contents = std::fs::read(path)?;
+            let contents = read_bounded(path, JSON_LIMIT)?;
             hash.update(sha2::Sha256::digest(&contents));
             let doc = serde_json::from_slice(&contents)?;
             coils::load(&doc, self.coil_id.as_deref(), temp)?

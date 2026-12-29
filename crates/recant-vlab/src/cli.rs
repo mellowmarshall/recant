@@ -1,4 +1,7 @@
-use crate::{Result, analyze, coils, raw::Trace};
+use crate::{
+    Result, analyze, coils,
+    raw::{JSON_LIMIT, Trace, read_bounded},
+};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -10,7 +13,7 @@ Replay reads each NAME.npz or NAME.raw with NAME.json beside the trace or in the
 Exit 0 for all checks passed, 1 for a measured rejection, 2 for an input error.";
 
 fn document(path: &Path) -> Result<Value> {
-    Ok(serde_json::from_slice(&fs::read(path)?)?)
+    Ok(serde_json::from_slice(&read_bounded(path, JSON_LIMIT)?)?)
 }
 
 fn one(path: &Path, case: Option<&Path>) -> Result<Value> {

@@ -16,8 +16,9 @@ use recant_netlist::asta_types::{
 };
 use recant_netlist::kernels::ADDER;
 use recant_netlist::optical::{RevCircuit, RevGate};
+use recant_netlist::optical_synth::synthesize_module;
 use recant_netlist::r4lal::{R4lalCellKind, R4lalNetlist};
-use recant_netlist::r4lal_lower::{lower_kernel_r4lal, lower_rev_circuit_r4lal};
+use recant_netlist::r4lal_lower::lower_rev_circuit_r4lal;
 
 const ENGINE2_COIL_1MHZ_OPT1_JSON: &str = r#"{
   "schema_version": "recant.em3d_resonator.v1",
@@ -459,7 +460,8 @@ fn real_engine1_round2_fredkin_and_live_ngspice_energies_signoff_with_fixed_cloc
     .unwrap();
     let trap_lib = lib_from_engine1_payloads(&[p_tt, p_ss, p_ff]).expect("strict ngspice lib");
 
-    let (_, adder_net) = lower_kernel_r4lal(&ADDER).expect("adder4");
+    let adder = synthesize_module(&ADDER.module().unwrap(), ADDER.width, &[]).unwrap();
+    let adder_net = lower_rev_circuit_r4lal(&adder, ADDER.name).expect("adder4");
     let rc_adder = fixed_clock_island_rc(&adder_net, 128, 160.0e-12, Some(coil));
     let cfg_trap = AstaConfig::for_node(TechNode::Gf180Mcu5Lm9k);
     let rep_adder = run_asta(&adder_net, &trap_lib, &rc_adder, &cfg_trap).expect("adder asta");

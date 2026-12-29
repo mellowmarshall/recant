@@ -13,7 +13,7 @@ use crate::r4lal::foundry_lvs::{Plates, reference};
 use crate::r4lal::htree::MIN_BALLAST_F;
 use crate::r4lal::library::CellLibrary;
 use crate::r4lal::lvs;
-use crate::r4lal::post_spice;
+use crate::r4lal::post_spice::{ClockView, emit};
 use crate::r4lal::rc::{Mesh, meshes};
 use crate::r4lal::signoff::{ClockTreeRc, SignoffSetup, WireMap, network, reduce};
 use crate::r4lal::spice_in::SpiceLib;
@@ -44,6 +44,8 @@ pub struct SiliconBuild {
     pub gds: Vec<u8>,
     #[doc = "Post-route hierarchical SPICE netlist."]
     pub spice: String,
+    #[doc = "The same netlist with each clock mesh replaced by its Elmore-matched star, for long transients."]
+    pub sim_spice: String,
     #[doc = "Flat reference for the unmodified foundry LVS deck; MIM plates are isolated because that deck cannot connect them."]
     pub lvs_reference: String,
     #[doc = "Flat reference with MIM plates tied to `p0..p3` and `vss` as drawn."]
@@ -269,16 +271,20 @@ pub fn compile_netlist(
     routed.couple(&checked.anti_f);
     let asta = setup.run(&net, &network(&routed.clock, &routed.nets))?;
     let (core, top) = (&routed.core, &routed.top);
-    let spice = post_spice::emit(&net, lib, core, &top.attaches, &routed.mesh, &name)?;
+    let view = |clock| emit(&net, lib, core, &top.attaches, &routed.mesh, &name, clock);
+    let (spice, sim_spice) = (view(ClockView::Mesh)?, view(ClockView::Star)?);
     let mut check = checked.report;
-    let extracted = SpiceLib::parse(&spice)?.flatten(&name)?;
     let want = SpiceLib::parse(&schematic)?.flatten(&name)?;
-    if let Err(e) = lvs::compare(&extracted, &want) {
-        check.issues.push(format!("post-route SPICE: {e}"));
+    for text in [&spice, &sim_spice] {
+        let extracted = SpiceLib::parse(text)?.flatten(&name)?;
+        if let Err(e) = lvs::compare(&extracted, &want) {
+            check.issues.push(format!("post-route SPICE: {e}"));
+        }
     }
     let lvs_view = |view| reference(&lib.tech, &name, &want, &top.plates, view);
     Ok(SiliconBuild {
         spice,
+        sim_spice,
         lvs_reference: lvs_view(Plates::Isolated),
         lvs_reference_tied: lvs_view(Plates::Tied),
         check,

@@ -65,6 +65,7 @@ pub mod optical_emit;
 mod optical_expr;
 mod optical_mesh;
 pub mod optical_sim;
+mod optical_staged;
 pub mod optical_synth;
 pub mod phase_balance;
 mod phase_balance_render;

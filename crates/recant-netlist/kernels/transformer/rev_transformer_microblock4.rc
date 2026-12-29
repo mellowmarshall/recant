@@ -1,0 +1,10 @@
+import "lifting_rotary_mixer.rc"
+import "bitlinear_ternary_schoolbook.rc"
+import "branchless_relu_clamp4.rc"
+x0 x1 y0 y1 token
+
+procedure main
+  call quarter_turn(y0, y1);
+  call ternary(y0, y1, token, x0, x1);
+  call clamp2(x0, y0);
+  call relu4(x1, y1)

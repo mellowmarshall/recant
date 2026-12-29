@@ -255,3 +255,37 @@ fn fused_uma_and_mux_outputs_are_proven_to_uncompute_symbolically() {
         assert!((0..8).any(|v| dirty.simulate(&[v]).is_err()));
     }
 }
+
+#[test]
+fn staged_arithmetic_is_exact_and_clears_its_carry_lanes() {
+    let text = "a b c z\n\nprocedure main\n  b += a;\n  c -= b;\n  a += c & 6;\n  \
+                b -= (a ^ c) + 3;\n  c += z;\n  z += b & ~1 & 7;\n  a -= 1";
+    let text = text.replace("~1", "0xfffffffe");
+    for width in 1..=4usize {
+        for zero in [&[][..], &["z"][..]] {
+            let (_, net) = lower_rc_source_r4lal("arith", &text, width, zero).unwrap();
+            assert!(net.zero_garbage && net.dirty_scratch_bits == 0);
+            let mask = net.mask();
+            let bits = (4 - zero.len()) * width;
+            let step = if bits > 12 { 41 } else { 1 };
+            for v in (0..1u32 << bits).step_by(step) {
+                let mut x: Vec<u32> = (0..4).map(|k| (v >> (k * width)) & mask).collect();
+                if !zero.is_empty() {
+                    x[3] = 0;
+                }
+                let [mut a, mut b, mut c, mut z] = [x[0], x[1], x[2], x[3]];
+                b = b.wrapping_add(a);
+                c = c.wrapping_sub(b);
+                a = a.wrapping_add(c & 6);
+                b = b.wrapping_sub((a ^ c).wrapping_add(3));
+                c = c.wrapping_add(z);
+                z = z.wrapping_add(b & 6);
+                a = a.wrapping_sub(1);
+                let want: Vec<u32> = [a, b, c, z].iter().map(|w| w & mask).collect();
+                let out = net.simulate(&x).unwrap();
+                assert_eq!(out, want, "w={width} zero={zero:?} {x:?}");
+                assert_eq!(net.simulate_reverse(&out).unwrap(), x);
+            }
+        }
+    }
+}

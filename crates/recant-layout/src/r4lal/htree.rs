@@ -106,15 +106,22 @@ fn stack(t: &Tech, l: usize, c: i64, rows: impl Iterator<Item = i64>, out: &mut 
 
 #[doc = "Rows needed under the core for ballast plates holding `ballast_f` farads per phase."]
 pub(crate) fn ballast_rows(t: &Tech, ballast_f: [f64; 4]) -> i64 {
-    let used: i64 = ballast_f.iter().map(|&c| plate_height(t, c)).sum();
+    let used: i64 = ballast_f.iter().map(|&c| plate_size(t, c).1).sum();
     (used / t.pitch) + 1 + 4 * 2 + BALLAST_GAP_ROWS + 3
 }
 
-fn plate_height(t: &Tech, ballast_f: f64) -> i64 {
+#[doc = "Narrowest plate `(width, height)` for half of one phase's ballast inside the largest allowed MIM side."]
+fn plate_size(t: &Tech, ballast_f: f64) -> (i64, i64) {
     let um2 = 0.5 * ballast_f * 1e15 / t.rules.mim_cap_ff_per_um2;
-    let width_um = t.rules.um(BALLAST_WIDTH);
-    let half = (um2 / width_um / t.rules.um(1) / 2.0).round() as i64;
-    2 * half
+    let height = |width: i64| {
+        let half = (um2 / t.rules.um(width) / t.rules.um(1) / 2.0).round() as i64;
+        2 * half
+    };
+    let mut width = BALLAST_WIDTH;
+    while height(width) > t.rules.mim_max_side {
+        width += BALLAST_WIDTH;
+    }
+    (width, height(width))
 }
 
 fn draw_ballast(
@@ -135,7 +142,8 @@ fn draw_ballast(
         for (p, &c) in ballast_f.iter().enumerate() {
             let col = s + offset(p) + f.dx;
             let x1 = t.at(col) + half;
-            let plate = Rect::new(x1 - BALLAST_WIDTH, y1 - plate_height(t, c), x1, y1);
+            let (w, h) = plate_size(t, c);
+            let plate = Rect::new(x1 - w, y1 - h, x1, y1);
             out.push((y.fusetop, plate));
             let mark = PLATE_MARGIN / 2;
             let grown = Rect::new(
@@ -262,4 +270,22 @@ pub(crate) fn draw_tree(
         out.push((m5, Rect::new(r.x0 - half, r.y0, r.x1 + half, r.y1)));
     }
     (out, plates)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gf180_rules::Gf180Rules;
+
+    #[test]
+    fn ballast_plates_hold_their_capacitance_inside_the_side_limits() {
+        let t = Tech::new(Gf180Rules::gf180mcu_5lm_9k()).unwrap();
+        for k in 0..80 {
+            let want = MIN_BALLAST_F + f64::from(k) * 100.0e-15;
+            let (w, h) = plate_size(&t, want);
+            assert!(w.min(h) >= t.rules.mim_min_side && w.max(h) <= t.rules.mim_max_side);
+            let got = 2e-15 * t.um2(w * h) * t.rules.mim_cap_ff_per_um2;
+            assert!((got / want - 1.0).abs() < 2e-3, "{want:e} -> {got:e}");
+        }
+    }
 }

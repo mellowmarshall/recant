@@ -209,7 +209,17 @@ pub(crate) fn step_instr(
 #[doc = "Synthesize an R-MIR module at `width` bits with `zero` ancilla indices into a reversible gate circuit."]
 pub fn synthesize_module(m: &Module, width: usize, zero: &[usize]) -> Result<RevCircuit, String> {
     let validated_total = validate_module(m, width, zero)?.is_some();
-    synthesize_gates(m, width, zero, validated_total)
+    synthesize_gates(m, width, zero, validated_total, false)
+}
+
+/// Synthesize for few clock stages: fused carry cells and no waiting for scratch lanes.
+pub(crate) fn synthesize_staged(
+    m: &Module,
+    width: usize,
+    zero: &[usize],
+) -> Result<RevCircuit, String> {
+    let validated_total = validate_module(m, width, zero)?.is_some();
+    synthesize_gates(m, width, zero, validated_total, true)
 }
 
 /// Retain the validation graph for comparisons. Absorption and its inverse
@@ -222,7 +232,7 @@ pub(crate) fn synthesize_with_netlist(
     let Some(net) = validate_module(m, width, zero)? else {
         return Ok(None);
     };
-    Ok(Some((synthesize_gates(m, width, zero, true)?, net)))
+    Ok(Some((synthesize_gates(m, width, zero, true, false)?, net)))
 }
 
 fn validate_module(m: &Module, width: usize, zero: &[usize]) -> Result<Option<Netlist>, String> {
@@ -250,8 +260,10 @@ fn synthesize_gates(
     width: usize,
     zero: &[usize],
     validated_total: bool,
+    staged: bool,
 ) -> Result<RevCircuit, String> {
     let mut builder = RevBuilder::new(m.vars.clone(), width, zero.to_vec());
+    builder.staged = staged;
     let start: Vec<Vec<usize>> = (0..m.vars.len())
         .map(|v| (0..width).map(|b| v * width + b).collect())
         .collect();

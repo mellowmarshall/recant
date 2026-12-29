@@ -149,11 +149,17 @@ pub fn parse_emit_rc_args(args: &[String]) -> Result<EmitOpts, String> {
 /// well-formedness for the `.rc` file at `path`.
 pub fn load_module(path: &Path) -> Result<(String, Module), String> {
     let src = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let m = parse_module(path, &src)?;
+    Ok((src, m))
+}
+
+/// [`load_module`] for text already read from the `.rc` file at `path`.
+pub fn parse_module(path: &Path, src: &str) -> Result<Module, String> {
     let contracted =
-        recant_syntax::contracts::parse_file(path, &src).map_err(|ds| format_diags(path, &ds))?;
+        recant_syntax::contracts::parse_file(path, src).map_err(|ds| format_diags(path, &ds))?;
     let (m, _) = lower_contracted(&contracted).map_err(|ds| format_diags(path, &ds))?;
     wf::check(&m).map_err(|e| format!("{}: R-MIR check failed: {e:?}", path.display()))?;
-    Ok((src, m))
+    Ok(m)
 }
 
 /// Generate, optionally verify, schedule, structurally check, and emit 2LAL

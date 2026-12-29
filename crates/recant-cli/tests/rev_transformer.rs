@@ -8,6 +8,8 @@ use std::process::Command;
 #[test]
 fn reversible_transformer() {
     for kernel in cases::kernels() {
+        let on_disk = std::fs::read_to_string(&kernel.path).unwrap();
+        assert_eq!(on_disk, kernel.source, "{}", kernel.name);
         let input = kernel.inputs.last().unwrap();
         let store = input
             .iter()

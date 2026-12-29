@@ -27,6 +27,12 @@ pub struct ClockTreeRc {
     pub c_anti_f: f64,
 }
 
+const MEASURED: [&str; 3] = [
+    include_str!("../../rules/r4lal2w/engine1_tt.json"),
+    include_str!("../../rules/r4lal2w/engine1_ss.json"),
+    include_str!("../../rules/r4lal2w/engine1_ff.json"),
+];
+
 #[doc = "Characterization library and operating point for A-STA."]
 #[derive(Clone, Debug)]
 pub struct SignoffSetup {
@@ -41,6 +47,11 @@ impl SignoffSetup {
             lib: AdiabaticCharLib::gf180_r4lal_2w(),
             cfg: AstaConfig::for_node(TechNode::Gf180Mcu5Lm9k),
         }
+    }
+
+    #[doc = "Built-in cells measured after layout on ngspice at TT 27 C, SS -40 C, and FF 125 C by `recant-rc2gds --characterize`."]
+    pub fn measured() -> Result<Self, String> {
+        Self::from_engine1(&MEASURED.map(str::to_string))
     }
 
     #[doc = "Setup from Engine 1 JSON payloads: one file overlays the analytical library; several files must cover every used cell and corner."]

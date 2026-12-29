@@ -27,6 +27,8 @@ pub(crate) struct RevBuilder {
     pub(crate) free_scratch: Vec<usize>,
     pub(crate) gates: Vec<RevGate>,
     pub(crate) gate_counts: RevGateCounts,
+    pub(crate) staged: bool,
+    pub(crate) ready: Vec<usize>,
 }
 
 impl RevBuilder {
@@ -48,6 +50,8 @@ impl RevBuilder {
             free_scratch: Vec::new(),
             gates: Vec::new(),
             gate_counts: RevGateCounts::default(),
+            staged: false,
+            ready: vec![0; store_bits],
         }
     }
 
@@ -62,6 +66,8 @@ impl RevBuilder {
             free_scratch: self.free_scratch.clone(),
             gates: Vec::new(),
             gate_counts: RevGateCounts::default(),
+            staged: self.staged,
+            ready: self.ready.clone(),
         }
     }
 
@@ -69,6 +75,7 @@ impl RevBuilder {
         if other.total_bits > self.total_bits {
             self.total_bits = other.total_bits;
             self.known.resize(self.total_bits, Some(false));
+            self.ready.resize(self.total_bits, 0);
         }
         self.free_scratch = other.free_scratch.clone();
     }
@@ -81,6 +88,7 @@ impl RevBuilder {
         let w = self.total_bits;
         self.total_bits += 1;
         self.known.push(Some(false));
+        self.ready.push(0);
         w
     }
 
@@ -102,6 +110,7 @@ impl RevBuilder {
         let w = self.total_bits;
         self.total_bits += 1;
         self.known.push(Some(false));
+        self.ready.push(0);
         w
     }
 
@@ -111,6 +120,7 @@ impl RevBuilder {
                 "optical circuit exceeded {MAX_OPTICAL_GATES} reversible gates"
             ));
         }
+        self.advance(gate);
         self.gates.push(gate);
         self.gate_counts.record(gate);
         Ok(())
@@ -340,6 +350,9 @@ impl RevBuilder {
         if w == 1 {
             return self.emit_cnot(a[0], b[0]);
         }
+        if self.staged {
+            return self.emit_carry_add(a, b);
+        }
         let saved_a: Vec<Option<bool>> = a.iter().map(|&wire| self.known[wire]).collect();
         for i in 1..w - 1 {
             self.emit_cnot(a[i], b[i])?;
@@ -379,6 +392,9 @@ impl RevBuilder {
         }
         if w == 1 {
             return self.emit_cnot(a[0], b[0]);
+        }
+        if self.staged {
+            return self.emit_carry_sub(a, b);
         }
         let saved_a: Vec<Option<bool>> = a.iter().map(|&wire| self.known[wire]).collect();
         for i in (0..w - 1).rev() {

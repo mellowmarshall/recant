@@ -4,6 +4,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::r4lal::rc::Mesh;
 
+const ROOT: usize = 0;
+const WIRE: usize = 1;
+
 const MAX_FILL_DEGREE: usize = 10;
 
 impl Mesh {
@@ -60,6 +63,41 @@ impl Mesh {
         out.attaches = self.attaches.iter().map(|&(a, i)| (a, dense[i])).collect();
         out
     }
+
+    #[doc = "Uncoupled star with the Elmore delay of every loaded pin, the total capacitance, and the ramp loss of the mesh when all pins switch together; `load_f` is the pin load of each attachment."]
+    pub(crate) fn star(&self, root: usize, load_f: &[f64]) -> Result<Self, String> {
+        let n = self.cap_f.len();
+        let mut load = vec![0.0; n];
+        for (&(_, i), c) in self.attaches.iter().zip(load_f) {
+            load[i] += c;
+        }
+        let own: Vec<f64> = (0..n).map(|i| self.cap_f[i] + self.mim_f[i]).collect();
+        let total: Vec<f64> = own.iter().zip(&load).map(|(a, b)| a + b).collect();
+        let delay = self.solve(root, &total)?;
+        let sum: f64 = own.iter().sum();
+        let loss: f64 = own.iter().zip(&delay).map(|(c, d)| c * d).sum();
+        let mut out = Self {
+            cap_f: vec![0.0, self.wire_cap_f()],
+            mim_f: vec![0.0, self.mim_f.iter().sum()],
+            res: vec![(ROOT, WIRE, loss / (sum * sum))],
+            attaches: Vec::new(),
+        };
+        let mut place: BTreeMap<usize, usize> = BTreeMap::from([(root, ROOT)]);
+        for &(a, i) in &self.attaches {
+            let next = out.cap_f.len();
+            let at = *place.entry(i).or_insert(next);
+            if at == next {
+                if load[i] <= 0.0 {
+                    return Err("clock pin without a load".into());
+                }
+                out.cap_f.push(0.0);
+                out.mim_f.push(0.0);
+                out.res.push((ROOT, at, delay[i] / load[i]));
+            }
+            out.attaches.push((a, at));
+        }
+        Ok(out)
+    }
 }
 
 #[cfg(test)]
@@ -98,5 +136,34 @@ mod tests {
             );
             assert!((r - s).abs() < 1e-9);
         }
+    }
+
+    #[test]
+    fn star_keeps_pin_delay_capacitance_and_ramp_loss_without_coupling() {
+        let full = Mesh {
+            cap_f: vec![1.0, 2.0, 3.0, 4.0],
+            mim_f: vec![0.0, 5.0, 0.0, 0.0],
+            res: vec![(0, 1, 1.0), (1, 2, 2.0), (1, 3, 0.5), (2, 3, 4.0)],
+            attaches: vec![(7, 0), (8, 2), (9, 3), (4, 3)],
+        };
+        let load = [0.0, 3.0, 2.0, 1.0];
+        let star = full.star(0, &load).unwrap();
+        assert_eq!(star.res.len(), 3);
+        assert!(star.res.iter().all(|r| r.0 == ROOT));
+        let run = |m: &Mesh, root: usize| {
+            let mut c: Vec<f64> = m.cap_f.iter().zip(&m.mim_f).map(|(a, b)| a + b).collect();
+            for (&(_, i), l) in m.attaches.iter().zip(load) {
+                c[i] += l;
+            }
+            let v = m.solve(root, &c).unwrap();
+            let loss: f64 = c.iter().zip(&v).map(|(a, b)| a * b).sum();
+            (c.iter().sum::<f64>(), v, loss)
+        };
+        let ((c, v, loss), (d, w, kept)) = (run(&full, 0), run(&star, ROOT));
+        assert!((c - d).abs() < 1e-12 && (loss - kept).abs() < 1e-9);
+        for (&(a, i), &(b, j)) in full.attaches.iter().zip(&star.attaches) {
+            assert!(a == b && (v[i] - w[j]).abs() < 1e-9);
+        }
+        assert!(full.star(0, &[0.0; 4]).is_err());
     }
 }

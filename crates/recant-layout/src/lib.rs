@@ -38,6 +38,7 @@ pub use full_die::{FullDie, FullDieError, FullDieSpec, Schedule, assemble_full_d
 pub mod full_die_3d;
 pub mod gds;
 pub mod geometry;
+pub mod gf180_rules;
 pub mod grid;
 pub mod grid_route;
 mod history_board;

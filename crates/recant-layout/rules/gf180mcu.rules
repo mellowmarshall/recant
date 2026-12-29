@@ -1,0 +1,115 @@
+# GlobalFoundries GF180MCU 5LM 9K rules for 3.3V planar R4LAL-2W circuits.
+# Lengths in nm on the 5 nm (0.005 um) manufacturing grid; layers as GDS layer/datatype.
+# Note: wafer.space gf180mcuD shuttles offer 11K top metal (32-40 mOhm/sq);
+# this file pins the 5LM 9K stack (40 mOhm/sq typical, MT.1 = 440 nm, MT.2a = 460 nm).
+# 3.3V devices (L_min = 0.28 um) MUST NOT use Dualgate (55/0), which selects 5V/6V HV oxide.
+
+# grid and planar 3.3V row template
+dbu = 5                     # GF180MCU manufacturing grid 0.005 um
+row_height = 5040           # 3.3V planar bit-slice row height (9 x 560 nm M2 tracks)
+cpp = 800                   # contacted poly pitch (>= poly_w 280 + contact_w 220 + 2 * CO.7 150)
+poly_w = 280                # DRM 3.3V L_min = 0.28 um
+poly_space = 240            # DRM PL.3a
+poly_ext = 220              # DRM PL.4 poly endcap past COMP
+comp_w = 220                # DRM DF.1a min COMP width
+comp_space = 280            # DRM DF.3a min COMP spacing
+nmos_w = 500                # R4LAL-2W unit pass NMOS width (recant-spice gf180_r4lal)
+pmos_w = 1000               # R4LAL-2W unit pass PMOS width (recant-spice gf180_r4lal)
+nwell_enc = 430             # DRM DF.4c Nwell enclosure of P+ COMP
+implant_enc = 230           # DRM NP.5a / PP.5a implant enclosure of COMP (0.23 um)
+
+# contacts and lower routing metals (M1-M4)
+contact_w = 220             # DRM CO.1
+contact_space = 250         # DRM CO.2a
+contact_comp_enc = 70       # DRM CO.4
+contact_poly_enc = 70       # DRM CO.3 Contact enclosure by Poly2
+contact_m1_enc = 60         # DRM CO.6
+co_poly_space = 150         # DRM CO.7 min contact-to-Poly2 spacing
+m1_w = 230                  # DRM M1.1
+m1_space = 230              # DRM M1.2a
+m1_pitch = 560              # TRACKS M1
+rail_w = 600                # M1 VDD/VSS horizontal power rail width
+v1_w = 260                  # DRM V1.1
+v1_space = 260              # DRM V1.2a
+v1_m1_enc = 60              # DRM V1.4a
+v1_m2_enc = 60              # DRM V1.4b
+m2_w = 280                  # DRM M2.1
+m2_space = 280              # DRM M2.2a
+m2_pitch = 560              # TRACKS M2
+v2_w = 260                  # DRM V2.1
+v2_space = 260              # DRM V2.2a
+v2_m2_enc = 60              # DRM V2.4a
+v2_m3_enc = 60              # DRM V2.4b
+m3_w = 280                  # DRM M3.1
+m3_space = 280              # DRM M3.2a
+m3_pitch = 560              # TRACKS M3
+v3_w = 260                  # DRM V3.1
+v3_space = 260              # DRM V3.2a
+v3_m3_enc = 60              # DRM V3.4a
+v3_m4_enc = 60              # DRM V3.4b
+m4_w = 280                  # DRM M4.1
+m4_space = 280              # DRM M4.2a
+m4_pitch = 560              # TRACKS M4
+
+# 5LM 9K top metal (M5) and shielded H-tree geometry
+v4_w = 260                  # DRM V4.1
+v4_space = 260              # DRM V4.2a
+v4_m4_enc = 60              # DRM V4.4a
+v4_m5_enc = 60              # DRM V4.4b
+m5_w = 440                  # DRM MT.1 (9K top metal)
+m5_space = 460              # DRM MT.2a (9K top metal)
+m5_pitch = 900              # TRACKS M5
+htree_m5_w = 2000           # 2.0 um M5 H-tree clock trunk width
+htree_shield_w = 600        # Flanking M5 VSS coplanar shield bar width
+htree_shield_space = 460    # M5 clock-to-VSS-shield spacing (>= MT.2a)
+
+# guard-ringed MIM_TRIM (Option B: M4 bottom plate, FuseTop top plate, Via4)
+mim_min_side = 5000         # DRM MIM.8a minimum 5 um x 5 um MIM tile
+mim_max_side = 100000       # DRM MIM.8b maximum 100 um x 100 um MIM tile
+mim_bottom_enc = 600        # DRM MIM.3 bottom plate overlap of FuseTop
+mim_via_enc = 400           # DRM MIM.4 FuseTop overlap of Via4
+mim_space = 1200            # DRM MIM.1 clearance to unrelated metal
+guard_ring_w = 1000         # Continuous substrate-tap guard ring width
+mim_cap_ff_per_um2 = 2.0    # DRM 2.0 fF/um^2 low-voltage MIM capacitor option
+
+# electrical resistance (ohm/sq or ohm/via) and capacitance (aF/um)
+r_sq_m1 = 0.090             # GF180MCU typical M1 sheet resistance
+r_sq_m2 = 0.090             # GF180MCU typical M2 sheet resistance
+r_sq_m3 = 0.090             # GF180MCU typical M3 sheet resistance
+r_sq_m4 = 0.090             # GF180MCU typical M4 sheet resistance
+r_sq_m5 = 0.040             # GF180MCU 9K TopMetal typical sheet resistance (40 mOhm/sq)
+r_contact = 12.0            # Typical contact resistance
+r_v1 = 4.5                  # Typical Via1 resistance
+r_v2 = 4.5                  # Typical Via2 resistance
+r_v3 = 4.5                  # Typical Via3 resistance
+r_v4 = 4.5                  # Typical Via4 resistance
+c_m1_per_um_af = 185.0      # Nominal M1 line capacitance
+c_m2_per_um_af = 175.0      # Nominal M2 line capacitance
+c_m3_per_um_af = 165.0      # Nominal M3 line capacitance
+c_m4_per_um_af = 160.0      # Nominal M4 line capacitance
+c_m5_per_um_af = 195.0      # Nominal M5 9K line capacitance
+
+# official GF180MCU 5LM 3.3V GDSII layer/datatype map (gf180mcu.lyp, no 5V Dualgate)
+layer.boundary = 0/0        # PR_bndry
+layer.nwell = 21/0          # Nwell
+layer.comp = 22/0           # COMP (active diffusion)
+layer.poly2 = 30/0          # Poly2 (3.3V transistor gate)
+layer.pplus = 31/0          # Pplus implant
+layer.nplus = 32/0          # Nplus implant
+layer.contact = 33/0        # Contact
+layer.m1 = 34/0             # Metal1
+layer.v1 = 35/0             # Via1
+layer.m2 = 36/0             # Metal2
+layer.v2 = 38/0             # Via2
+layer.m3 = 42/0             # Metal3
+layer.v3 = 40/0             # Via3
+layer.m4 = 46/0             # Metal4
+layer.v4 = 41/0             # Via4
+layer.m5 = 81/0             # Metal5 (TopMetal 9K)
+layer.fusetop = 75/0        # FuseTop (MIM top plate)
+layer.cap_mk = 117/5        # CAP_MK (MIM recognition marker)
+layer.m1_pin = 34/10        # Metal1_Label
+layer.m2_pin = 36/10        # Metal2_Label
+layer.m3_pin = 42/10        # Metal3_Label
+layer.m4_pin = 46/10        # Metal4_Label
+layer.m5_pin = 81/10        # Metal5_Label

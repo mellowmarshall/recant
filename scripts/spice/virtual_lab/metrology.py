@@ -1,7 +1,15 @@
 import numpy as np
 
+from .endurance import stability
 from .energy import closes, energy, judge
-from .measure import fundamental, launch_release, stress, words
+from .measure import (
+    cycle_table,
+    fundamental,
+    launch_release,
+    phase_edges,
+    stress,
+    words,
+)
 from .silicon import SLOTS_PER_ROW
 
 SKEWS_PS = (-1000, -100, 100, 1000)
@@ -26,6 +34,8 @@ def analyse_drive(net, trace, case, meta, skip=3):
     a, b = first, first + count * period
     board = [f"tk{k}" if case.jumper else f"cj{k}" for k in range(4)]
     out["window_cycles"] = count
+    if count < 1:
+        return judge(out, window=False)
     amps = [(trace.v(f"sh{k}") - trace.v(board[k])) / case.shunt_ohm for k in range(4)]
     volts = [trace.v(board[k]) - trace.v("pgnd") for k in range(4)]
     out["ports"] = []
@@ -61,12 +71,17 @@ def analyse_drive(net, trace, case, meta, skip=3):
         "bench_fJ": rail + bench,
         "bench_skewed_fJ": skewed,
     }
-    peaks = [(n + 0.25) * period for n in range(int(first / period), int(b / period))]
-    out["logic"] = words(trace, [p for p in peaks if a <= p <= b], case.vdd)
+    peaks = [first + (n + 0.25) * period for n in range(count)]
+    out["logic"] = words(trace, peaks, case.vdd, stimulus=case.stimulus)
     out["steady"] = stress(trace, case, a, b)
     out["startup"] = stress(trace, case, case.enable_s, case.enable_s + 2 * period)
     out["energy"] = energy(net, trace, a, b, count, case)
     out["freq_MHz"], out["slips"] = case.freq_hz * 1e-6, 0
+    if case.endurance_required or case.stimulus == "all_zero" or case.tank != "none":
+        up, down = phase_edges(trace, case, a)
+        rows = cycle_table(up, down, period)
+        out["slips"] = sum(not r["clean"] for r in rows)
+        out["stability"] = stability(net, trace, case, rows, up)
     judge(
         out,
         logic=not out["logic"]["word_errors"] and not out["logic"]["bad_rails"],

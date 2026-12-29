@@ -173,8 +173,8 @@ class CacheTests(Folder, unittest.TestCase):
         inputs = (self.twin.file_sha256(case.coil_json),)
         return self.twin.Deck(net, coil, [], [], "", (), inputs).key()
 
-    def run_case(self):
-        case = self.twin.Case("cached", coil_json=self.record)
+    def run_case(self, **changes):
+        case = self.twin.Case("cached", coil_json=self.record, **changes)
 
         def worker(case):
             self.calls.append(case.tag)
@@ -204,6 +204,13 @@ class CacheTests(Folder, unittest.TestCase):
         stored.write_text(json.dumps({**data, "analysis_sha256": "old"}))
         self.run_case()
         self.assertEqual(len(self.calls), 2)
+
+    def test_changed_stability_limits_recheck_the_same_deck(self):
+        self.record.write_text(json.dumps(single()))
+        self.run_case()
+        self.run_case(endurance_required=True)
+        self.run_case(endurance_required=True, quad_limit_deg=5.0)
+        self.assertEqual(len(self.calls), 3)
 
 
 @unittest.skipIf(np is None, "numpy is not installed")
@@ -369,6 +376,155 @@ class ReturnCheckTests(unittest.TestCase):
 
         out = self.check([0, 1, 2, 3, 4, 5, 4, 3, 2, 1, 0], spoil)
         self.assertFalse(out["returned_home"])
+
+
+@unittest.skipIf(np is None, "numpy is not installed")
+class EnduranceTests(unittest.TestCase):
+    def measure(self, **changes):
+        from virtual_lab.measure import summarize
+        from virtual_lab.test_waveforms import endurance_trace
+
+        net, trace, case = endurance_trace(**changes)
+        return summarize(net, trace, case, {}, None)
+
+    def reject(self, reason, **changes):
+        out = self.measure(**changes)
+        self.assertFalse(out["passed"])
+        self.assertFalse(out["endurance_verified"])
+        self.assertFalse(out["tank_stable"])
+        self.assertEqual(out["stability_failures"], [reason])
+        return out
+
+    def test_only_long_healthy_trace_verifies_endurance(self):
+        out = self.measure()
+        self.assertTrue(out["passed"])
+        self.assertTrue(out["endurance_verified"])
+        self.assertTrue(out["tank_stable"])
+        metrics = out["stability"]
+        self.assertGreaterEqual(metrics["cycles"], 100)
+        self.assertLess(metrics["crest_droop_pct"], 0.5)
+        self.assertLess(metrics["tank_drain_pct"], 0.5)
+        self.assertLess(metrics["quad_err_deg"], 5)
+        self.reject("min_cycles", cycles=24)
+        self.reject("min_cycles", min_cycles=120)
+
+    def test_short_active_run_retains_stability_telemetry_without_gating(self):
+        out = self.measure(cycles=24, stimulus="active", required=False, drain=0.02)
+        self.assertTrue(out["passed"])
+        self.assertFalse(out["endurance_verified"])
+        self.assertNotIn("tank_stable", out["verdicts"])
+        self.assertFalse(out["tank_stable"])
+        self.assertEqual(out["stability_failures"], ["tank_drain"])
+        self.assertAlmostEqual(out["stability"]["tank_drain_pct"], 2.0)
+
+    def test_silicon_port_work_counts_once_in_dissipation(self):
+        out = self.measure(drain=0.02, port_current=3)
+        self.assertTrue(out["endurance_verified"])
+        self.assertAlmostEqual(out["stability"]["tank_drain_pct"], 0.5)
+        self.assertLess(out["stability"]["residual_pct"], 1e-8)
+
+    def test_crest_rise_fails_endurance(self):
+        out = self.reject("crest_rise", droop=-0.04)
+        self.assertAlmostEqual(out["stability"]["crest_rise_pct"], 4)
+
+    def test_nonfinite_rails_fail_even_when_the_word_decodes_as_zero(self):
+        for value in (np.nan, -np.inf):
+            self.reject("rails", spoil=lambda data, u: data["x0b01c0z1h"].fill(value))
+
+    def test_early_pass_then_crest_droop_or_oscillator_stop(self):
+        short = self.measure(cycles=16, droop=0.04, required=False, min_cycles=6)
+        self.assertTrue(short["passed"])
+        self.assertFalse(short["endurance_verified"])
+        self.reject("crest_droop", droop=0.04)
+        self.reject("crest_droop", cycles=24, required=False, droop=0.04)
+        self.reject("oscillation", stop=110)
+        for stop in (20, 72):
+            out = self.measure(stop=stop)
+            self.assertFalse(out["passed"])
+            self.assertEqual(out["stability_failures"], ["min_cycles", "oscillation"])
+
+    def test_drain_with_balanced_ledger_and_correct_words(self):
+        for drain in (0.05, -0.05):
+            out = self.reject("tank_drain", drain=drain)
+            self.assertEqual(out["logic"]["word_errors"], 0)
+            self.assertEqual(out["logic"]["bad_rails"], 0)
+            self.assertLess(out["energy"]["residual_pct"], 0.1)
+            self.assertLess(out["stability"]["residual_pct"], 0.1)
+            self.assertAlmostEqual(out["stability"]["tank_drain_pct"], 5)
+
+    def test_zero_dissipation_cannot_verify_tank_balance(self):
+        def no_power(data, u):
+            data["bat"] = np.zeros_like(u)
+            data["i(vbat)"] = np.zeros_like(u)
+
+        out = self.reject("tank_drain", drain=0, spoil=no_power)
+        self.assertIsNone(out["stability"]["tank_drain_pct"])
+
+    def test_raised_trough_with_unchanged_crest(self):
+        def raised(data, u):
+            wave = data["d_ck2"]
+            data["d_ck2"] = np.where(
+                (u > 72) & (wave < 0.9), 0.9 + 0.96 * (wave - 0.9), wave
+            )
+
+        out = self.reject("trough_droop", spoil=raised)
+        self.assertAlmostEqual(out["stability"]["trough_droop_pct"], 4)
+
+    def test_constant_data_phase_error_and_limit(self):
+        out = self.reject("quadrature", phase=20)
+        self.assertAlmostEqual(out["stability"]["quad_err_deg"], 20, places=3)
+        self.assertTrue(self.measure(phase=20, quad_limit_deg=21)["passed"])
+        self.reject("quadrature", cycles=22, required=False, phase=-20)
+
+    def test_reversal_checks_constant_words_against_zero(self):
+        from virtual_lab.measure import summarize
+        from virtual_lab.reversal import direction
+        from virtual_lab.test_waveforms import endurance_trace
+
+        net, trace, case = endurance_trace(
+            cycles=24, required=False, reverse_s=12.75e-6
+        )
+        trace.data["gate"] = np.where(trace.t >= case.reverse_s, case.vdd, 0)
+        out = direction(trace, case, summarize(net, trace, case, {}, None))
+        self.assertEqual(out["logic"]["word_errors"], 0)
+        self.assertTrue(out["passed"])
+
+    def test_zero_load_on_all_four_phases_of_extracted_core(self):
+        from virtual_lab import silicon
+        from virtual_lab.engine import Netlist
+
+        if not (DATA / silicon.ROW_DIR).exists():
+            self.skipTest("no extracted row on this host")
+        core = silicon.load_core(DATA)
+        net = Netlist()
+        silicon.emit_core(net, core, 1, [f"lf{k}" for k in range(4)], "all_zero")
+        for gate in ("ld", "ldb"):
+            switches = [line.split() for line in net.lines if line.startswith("M")]
+            for k in range(4):
+                loaded = [
+                    d for _, d, g, s, *_ in switches if g == gate and s == f"s{k}_int"
+                ]
+                self.assertEqual(len(loaded), 18)
+                self.assertTrue(
+                    all(d.startswith(f"x{k}b") and d.endswith("z0h") for d in loaded)
+                )
+
+    def test_late_rail_word_and_phase_slip(self):
+        def bad_rail(data, u):
+            data["x0b01c0z1h"] = np.where(u > 108, 0.6, 0)
+
+        def bad_word(data, u):
+            data["x0b01c0z1h"] = np.where(u > 108, 1.8, 0)
+            data["x0b01c0z0h"] = 1.8 - data["x0b01c0z1h"]
+
+        def missing_edge(data, u):
+            data["d_ck2"] = np.where((u > 108.9) & (u < 109.6), 0, data["d_ck2"])
+
+        self.reject("rails", spoil=bad_rail)
+        self.reject("words", spoil=bad_word)
+        out = self.measure(spoil=missing_edge)
+        self.assertFalse(out["passed"])
+        self.assertIn("phase_slips", out["stability_failures"])
 
 
 if __name__ == "__main__":

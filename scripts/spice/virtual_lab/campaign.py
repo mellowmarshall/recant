@@ -172,6 +172,7 @@ def show(name, results):
         "suite": name,
         "cases": len(results),
         "passed": sum(bool(r.get("passed")) for r in results),
+        "endurance_verified": sum(bool(r.get("endurance_verified")) for r in results),
         "no_result": [r["tag"] for r in results if "error" in r],
     }
     print(json.dumps(summary), flush=True)

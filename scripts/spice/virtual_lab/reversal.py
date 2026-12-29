@@ -68,10 +68,15 @@ def direction(trace, case, out):
     home = measure_return(trace, peaks, when, case.vdd, period)
     known = np.flatnonzero(np.isfinite(peaks))
     turn = int(known[np.argmin(np.abs(peaks[known] - when))])
-    first = words(trace, peaks[known[:1]], case.vdd)["first"] or 0
+    first = (
+        words(trace, peaks[known[:1]], case.vdd, stimulus=case.stimulus)["first"] or 0
+    )
     keep = [int(i) for i in known if abs(peaks[i] - when) > GUARD * period]
     path = [first + i if i <= turn else first + 2 * turn - i for i in keep]
-    out["logic"] = {**words(trace, peaks[keep], case.vdd, path), "first": first}
+    out["logic"] = {
+        **words(trace, peaks[keep], case.vdd, path, stimulus=case.stimulus),
+        "first": first,
+    }
     out["direction"].update(
         home,
         gate_us=when * 1e6,

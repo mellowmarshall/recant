@@ -289,12 +289,19 @@ def ledger(net, trace, a, b):
             mutual * (ends[la][1] * ends[lb][1] - ends[la][0] * ends[lb][0]),
         )
     supplied = sum(source.values())
-    used = sum(loss.values()) + sum(stored.values()) + sum(ports.values())
+    dissipated = sum(loss.values()) + sum(ports.values())
+    used = dissipated + sum(stored.values())
     scale = max(abs(supplied), 1e-30)
     return {
         "source_J": source,
         "loss_J": loss,
         "stored_J": stored,
+        "tank_delta_J": (
+            stored["coil_field"] + stored.get("board_trim", 0.0)
+            if "coil_field" in stored
+            else None
+        ),
+        "dissipated_J": dissipated,
         "ports_J": ports,
         "supplied_J": supplied,
         "used_J": used,

@@ -19,8 +19,8 @@ const FAILED_RUNS: &str = "SELECT run_id,verdict,domain,created_at,notes
         FROM runs WHERE params_hash=?1 AND verdict IN ('FAIL','BLOCK','RUNAWAY') AND run_id!=?2
         ORDER BY created_at DESC";
 
-const FAILURE_KEYS: &str =
-    "SELECT params_hash FROM runs WHERE verdict IN ('FAIL','BLOCK','RUNAWAY')";
+pub(crate) const FAILURE_KEYS: &str =
+    "SELECT params_hash,run_id FROM runs WHERE verdict IN ('FAIL','BLOCK','RUNAWAY')";
 
 fn failures(db: &Connection, hash: &str, exclude: &str) -> Result<Vec<Value>> {
     if hash.is_empty() {
@@ -203,6 +203,35 @@ mod tests {
     use super::*;
     use crate::log_run;
     use tempfile::tempdir;
+
+    #[test]
+    fn screen_waits_for_an_exclusive_writer() {
+        use std::{sync::mpsc, thread, time::Instant};
+
+        let dir = tempdir().unwrap();
+        let params = json!({"vb":1});
+        let run = json!({"run_id":"held","domain":"test","verdict":"BLOCK","params":params});
+        log_run(dir.path(), run, &[], None).unwrap();
+        let path = dir.path().join("lab.db");
+        let writer = Connection::open(&path).unwrap();
+        writer
+            .pragma_update(None, "journal_mode", "DELETE")
+            .unwrap();
+        let (locked, wait) = mpsc::sync_channel(0);
+        let handle = thread::spawn(recant_meter::carry(move || {
+            writer.execute_batch("BEGIN EXCLUSIVE").unwrap();
+            locked.send(()).unwrap();
+            thread::sleep(Duration::from_millis(250));
+            writer.execute_batch("COMMIT").unwrap();
+        }));
+        wait.recv().unwrap();
+        let start = Instant::now();
+        let screen = RetryScreen::open(&path);
+        let elapsed = start.elapsed();
+        handle.join().unwrap();
+        assert!(screen.unwrap().blocked(&params).unwrap());
+        assert!(elapsed >= Duration::from_millis(200), "{elapsed:?}");
+    }
 
     #[test]
     fn screen_uses_verdict_index() {

@@ -1,3 +1,5 @@
+from math import isfinite
+
 from .engine import ledger
 from .silicon import SLOTS_PER_ROW
 
@@ -31,11 +33,28 @@ def residual_pct(book, reference):
 
 
 def closes(book):
-    worst = max(book["residual_pct"], book["residual_bat_pct"])
-    return bool(worst <= LEDGER_LIMIT_PCT)
+    return all(
+        isfinite(value) and 0 <= value <= LEDGER_LIMIT_PCT
+        for value in (book["residual_pct"], book["residual_bat_pct"])
+    )
 
 
 def judge(result, **verdicts):
+    case = result.get("case", {})
+    required = case.get("endurance_required", False)
+    if required or case.get("stimulus") == "all_zero" or "stability" in result:
+        stability = result.get("stability", {})
+        cycles = stability.get("cycles", 0)
+        logic = result.get("logic", {})
+        checks = {
+            **(stability.get("checks") or {"window": False}),
+            "words": 0 < cycles <= logic.get("words", 0)
+            and logic.get("word_errors") == 0,
+            "rails": logic.get("rail_checks", 0) > 0 and logic.get("bad_rails") == 0,
+        }
+        result["stability_failures"] = [name for name, ok in checks.items() if not ok]
+        result["tank_stable"] = verdicts["tank_stable"] = all(checks.values())
     result["verdicts"] = {**result.get("verdicts", {}), **verdicts}
     result["passed"] = all(result["verdicts"].values())
+    result["endurance_verified"] = required and result["passed"]
     return result

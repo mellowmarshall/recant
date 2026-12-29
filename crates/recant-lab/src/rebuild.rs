@@ -13,7 +13,18 @@ use tempfile::NamedTempFile;
 enum Live {
     Missing,
     Corrupt,
-    Counts([i64; 3], BTreeSet<String>),
+    Counts {
+        counts: [i64; 3],
+        cards: BTreeSet<String>,
+        failures: BTreeSet<(String, String)>,
+    },
+}
+
+fn failure_keys(conn: &Connection) -> Result<BTreeSet<(String, String)>> {
+    let mut stmt = conn.prepare(crate::retry::FAILURE_KEYS)?;
+    Ok(stmt
+        .query_map([], |row| Ok((row.get(1)?, row.get(0)?)))?
+        .collect::<rusqlite::Result<_>>()?)
 }
 
 fn live_counts(path: &Path) -> Result<Live> {
@@ -27,19 +38,26 @@ fn live_counts(path: &Path) -> Result<Live> {
         let conn = connect(path)?;
         let mut counts = [0; 3];
         let mut ids = BTreeSet::new();
+        let mut failures = BTreeSet::new();
         for (i, t) in TABLES.into_iter().enumerate() {
             if !conn.table_exists(None, t.name())? {
                 continue;
             }
             counts[i] = t.count(&conn)?;
-            if t == Table::Cards {
+            if t == Table::Runs {
+                failures = failure_keys(&conn)?;
+            } else if t == Table::Cards {
                 let mut cards = conn.prepare("SELECT card_id FROM cards")?;
                 for id in cards.query_map([], |row| row.get::<_, String>(0))? {
                     ids.insert(id?);
                 }
             }
         }
-        Ok(Live::Counts(counts, ids))
+        Ok(Live::Counts {
+            counts,
+            cards: ids,
+            failures,
+        })
     };
     match read() {
         Ok(live) => Ok(live),
@@ -57,7 +75,7 @@ fn live_counts(path: &Path) -> Result<Live> {
 }
 
 fn known_card(live: &Live, path: &Path) -> bool {
-    let Live::Counts(_, ids) = live else {
+    let Live::Counts { cards: ids, .. } = live else {
         return false;
     };
     let Some(id) = path.file_stem().and_then(|s| s.to_str()) else {
@@ -133,7 +151,7 @@ pub fn rebuild(root: &Path, allow_missing: bool, allow_shrink: bool) -> Result<V
         };
         let count = table.count(&tx)?;
         let name = table.name();
-        if matches!(live, Live::Counts(counts, _) if counts[i] > count) {
+        if matches!(&live, Live::Counts { counts, .. } if counts[i] > count) {
             ensure!(
                 allow_shrink,
                 "refusing to shrink {name}, pass --allow-shrink"
@@ -142,6 +160,12 @@ pub fn rebuild(root: &Path, allow_missing: bool, allow_shrink: bool) -> Result<V
         result[format!("replayed_{name}")] = replayed.into();
         result[name] = count.into();
         total += count;
+    }
+    if let Live::Counts { failures, .. } = &live {
+        ensure!(
+            allow_shrink || failures.is_subset(&failure_keys(&tx)?),
+            "refusing to drop or change a live failure, pass --allow-shrink"
+        );
     }
     ensure!(
         allow_shrink || !matches!(live, Live::Corrupt) || total > 0,
@@ -164,7 +188,7 @@ pub fn rebuild(root: &Path, allow_missing: bool, allow_shrink: bool) -> Result<V
         staged.push(stage_card(&dir, &row)?);
     }
     drop(cards);
-    if let Live::Counts(_, ids) = &live {
+    if let Live::Counts { cards: ids, .. } = &live {
         ensure!(
             allow_shrink || ids.iter().all(|id| keep.contains(&format!("{id}.json"))),
             "refusing to drop a live card, pass --allow-shrink"

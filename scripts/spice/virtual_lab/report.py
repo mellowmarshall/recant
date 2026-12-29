@@ -33,6 +33,7 @@ GROUPS = (
     ("Direction reversal", ("dir_",)),
     ("External drive", ("ext_", "async_")),
     ("Settling", ("long_",)),
+    ("Endurance and constant data", ("endurance_", "all_zero_")),
     ("Engine 2 coils", ("em3d_",)),
 )
 
@@ -46,6 +47,14 @@ def summary(results):
     return {
         "cases": len(results),
         "passed": sum(bool(r.get("passed")) for r in results),
+        "endurance_verified": [
+            r["tag"] for r in results if r.get("endurance_verified")
+        ],
+        "stability_failures": {
+            r["tag"]: r["stability_failures"]
+            for r in results
+            if r.get("stability_failures")
+        },
         "failed": {r["tag"]: verdict(r) for r in results if failed(r)},
         "no_result": [r["tag"] for r in results if "error" in r],
         "ledgers": len(books),

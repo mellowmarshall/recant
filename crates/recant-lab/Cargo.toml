@@ -21,5 +21,8 @@ unicode-general-category = "1"
 [lints]
 workspace = true
 
+[dev-dependencies]
+recant-meter = { path = "../recant-meter" }
+
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 rustix = { version = "1", features = ["event", "fs"] }

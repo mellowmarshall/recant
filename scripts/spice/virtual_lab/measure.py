@@ -1,12 +1,12 @@
 import numpy as np
 
+from .endurance import LATE_CYCLES, stability
 from .energy import closes, energy, judge
 from .package import CLOCK_PADS
 from .silicon import decode, rail_errors, run_dot
 
 FORWARD_V = 0.2
 ENERGY_CYCLES = 12
-LATE_CYCLES = 6
 
 
 def phase_edges(trace, case, release):
@@ -68,7 +68,7 @@ def phase_error(trace, nodes, freq, a, b):
     return [float((base[k] - base[0] + 90 * k + 180) % 360 - 180) for k in range(4)]
 
 
-def words(trace, times, vdd, path=None):
+def words(trace, times, vdd, path=None, stimulus="active"):
     first, wrong, bad, worst, checks = None, 0, 0, 0.0, 0
     for i, when in enumerate(times):
 
@@ -79,7 +79,9 @@ def words(trace, times, vdd, path=None):
         worst, checks = max(worst, max(errors)), checks + len(errors)
         bad += sum(e >= 0.12 * vdd for e in errors)
         got = decode(at)
-        if path is not None:
+        if stimulus == "all_zero":
+            wrong += got != ((0, 0),) * 3
+        elif path is not None:
             wrong += got != run_dot(path[i])
         elif first is None:
             first = next((n for n in range(48) if run_dot(n) == got), None)
@@ -183,6 +185,7 @@ def summarize(net, trace, case, meta, coil, skip=8):
     up, down = phase_edges(trace, case, release)
     rows = cycle_table(up, down, period)
     used = rows[skip:]
+    out["stability"] = stability(net, trace, case, used, up)
     out["rotation"] = rotation(rows)
     out["cycles_seen"] = len(rows)
     out["started"] = min(swing) > 0.6 * case.vdd
@@ -203,7 +206,9 @@ def summarize(net, trace, case, meta, coil, skip=8):
     out["phase_error_deg"] = phase_error(
         trace, [f"d_ck{k}" for k in range(4)], freq, a, b
     )
-    out["logic"] = words(trace, [r["peak"] for r in used], case.vdd)
+    out["logic"] = words(
+        trace, [r["peak"] for r in used], case.vdd, stimulus=case.stimulus
+    )
     out["steady"] = stress(trace, case, a, b)
     compared = used[:ENERGY_CYCLES]
     out["energy"] = energy(

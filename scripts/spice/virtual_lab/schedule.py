@@ -9,7 +9,15 @@ from pathlib import Path
 import numpy as np
 
 
-ANALYSIS = ("engine", "energy", "measure", "metrology", "reversal", "silicon")
+ANALYSIS = (
+    "engine",
+    "energy",
+    "endurance",
+    "measure",
+    "metrology",
+    "reversal",
+    "silicon",
+)
 
 
 def available_gb():
@@ -88,7 +96,11 @@ def run_all(paths, cases, key, worker, limit=2, floor_gb=12.0):
     governor = Governor(limit, floor_gb)
 
     def one(case):
-        token = {"input_sha256": key(case), "analysis_sha256": ANALYSIS_SHA256}
+        token = {
+            "input_sha256": key(case),
+            "analysis_sha256": ANALYSIS_SHA256,
+            "case": clean(case.record()),
+        }
         done = load(paths, case.tag)
         if reusable(done, token) and done.get("error_kind") in (None, "StepError"):
             return done
@@ -101,6 +113,7 @@ def run_all(paths, cases, key, worker, limit=2, floor_gb=12.0):
                     "tag": case.tag,
                     "case": case.record(),
                     "passed": False,
+                    "endurance_verified": False,
                     "error_kind": type(error).__name__,
                     "error": str(error)[-400:],
                 }
@@ -120,6 +133,8 @@ def brief(result):
     fields = {
         "ok": result.get("passed"),
         "failed": [k for k, v in result.get("verdicts", {}).items() if not v],
+        "endurance_verified": result.get("endurance_verified", False),
+        "stability_failures": result.get("stability_failures", []),
         "f": result.get("freq_MHz"),
         "slips": result.get("slips"),
         "E": energy.get("E_bat_fJ"),

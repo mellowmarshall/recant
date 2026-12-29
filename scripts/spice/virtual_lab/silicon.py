@@ -141,8 +141,25 @@ def nearest(index, left, spot, model):
     return best[1]
 
 
-def emit_core(net, core, rows, leaves):
+def zero_load_sources(devices):
+    loads = {d for _, d, g, *_ in devices if g in ("ld", "ldb")}
+    sources = {}
+    for phase in range(4):
+        for bit in range(18):
+            prefix = f"x{phase}b{bit:02d}"
+            direct = prefix + "c0z0h"
+            zero = direct if direct in loads else prefix + "c1z0h"
+            if zero not in loads:
+                raise ValueError(f"missing zero load switch for {prefix}")
+            sources[zero] = f"s{phase}"
+    return sources
+
+
+def emit_core(net, core, rows, leaves, stimulus="active"):
     devices, pex = core
+    if stimulus not in ("active", "all_zero"):
+        raise ValueError(f"unknown stimulus {stimulus}")
+    zero = zero_load_sources(devices) if stimulus == "all_zero" else None
     clocks = {f"s{k}": f"s{k}_int" for k in range(4)}
 
     def node(name):
@@ -154,6 +171,8 @@ def emit_core(net, core, rows, leaves):
             f"Rclk{k} {leaves[k]} s{k}_int {pex['r_net_ohm'][f's{k}'] / rows:.6e}"
         )
     for name, d, g, s, b, model, size in devices:
+        if zero is not None and g in ("ld", "ldb"):
+            s = zero.get(d, "0")
         dims = " ".join(f"{k}={v}" for k, v in size.items())
         lines.append(
             f"{name}_c {node(d)} {node(g)} {node(s)} {node(b)} {model} {dims} m={rows}"

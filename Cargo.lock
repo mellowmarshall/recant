@@ -421,6 +421,7 @@ dependencies = [
  "anyhow",
  "clap",
  "hostname",
+ "recant-meter",
  "regex-lite",
  "rusqlite",
  "rustix",

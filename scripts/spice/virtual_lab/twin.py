@@ -22,6 +22,10 @@ class Case:
     rows: int = 32
     freq_hz: float = 1.0e6
     cycles: float = 22
+    endurance_required: bool = False
+    min_cycles: int = 3
+    stimulus: str = "active"
+    quad_limit_deg: float = 15.0
     steps: int = 200
     method: str = "trap"
     options: str = ""
@@ -115,7 +119,7 @@ def build(case, paths, core):
     emit_control(net, case, paths.artifacts)
     leaves = [f"lf{k}" for k in range(4)]
     emit_htree(net, paths.artifacts, [f"rt{k}" for k in range(4)], leaves)
-    emit_core(net, core, case.rows, leaves)
+    emit_core(net, core, case.rows, leaves, case.stimulus)
     net.save(*leaves, "pgnd", "star", "vdd", "osc", "launch", "vioa", "d_star")
     net.save(*(f"d_{name}" for name in CLOCK_PADS), *(f"rt{k}" for k in range(4)))
     check(net.lines, net.blocks)

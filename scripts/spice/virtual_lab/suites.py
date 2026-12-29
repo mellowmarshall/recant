@@ -195,6 +195,22 @@ def settle(paths):
     ]
 
 
+def endurance(paths):
+    return [
+        autonomous(
+            paths, c, "endurance", cycles=112, min_cycles=100, endurance_required=True
+        )
+        for c in CORNERS
+    ]
+
+
+def all_zero(paths):
+    return [
+        replace(case, tag=f"all_zero_{case.corner}", stimulus="all_zero")
+        for case in endurance(paths)
+    ]
+
+
 def unsynced(paths):
     base = drive_case("TT", 1.0e6)
     return [
@@ -331,6 +347,8 @@ SUITES = {
     "external": external,
     "drift": drift,
     "settle": settle,
+    "endurance": endurance,
+    "all_zero": all_zero,
     "edges": edges,
     "ready": ready,
     "unsynced": unsynced,

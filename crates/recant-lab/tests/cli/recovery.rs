@@ -334,6 +334,39 @@ fn init_discards_orphaned_sidecars_only_after_checking_empty_mirrors() {
 }
 
 #[test]
+fn rebuild_preserves_each_failed_run_and_its_parameters_until_shrink_is_allowed() {
+    for (verdict, key, replacement) in [
+        ("FAIL", "verdict", "PASS"),
+        ("BLOCK", "verdict", "CONDITIONAL"),
+        ("RUNAWAY", "verdict", "INDEXED"),
+        ("FAIL", "run_id", "other"),
+        ("FAIL", "params_json", r#"{"vb":1}"#),
+    ] {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path();
+        let params = json!({"vb":0});
+        log(root, "first", verdict, &params);
+        let mirror = root.join("lab_runs.jsonl");
+        let original = fs::read(&mirror).unwrap();
+        let mut row: Value = serde_json::from_slice(&original).unwrap();
+        row[key] = replacement.into();
+        write(&mirror, format!("{row}\n"));
+        if replacement == "PASS" {
+            assert_eq!(fs::read(&mirror).unwrap().len(), original.len());
+        }
+        let before = snapshot(root);
+        for flags in [0, MISSING] {
+            assert!(rejects(root, &args(flags)).contains("--allow-shrink"));
+            assert_eq!(snapshot(root), before);
+        }
+        assert_eq!(run(root, &args(SHRINK))["runs"], 1);
+        offsets(root);
+        gate(root, &params, key == "run_id");
+        assert_eq!(run(root, &args(0))["runs"], 1);
+    }
+}
+
+#[test]
 fn changing_a_card_id_without_reducing_count_requires_shrink() {
     let tmp = tempdir().unwrap();
     let root = tmp.path();

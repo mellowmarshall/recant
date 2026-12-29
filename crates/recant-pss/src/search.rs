@@ -3,7 +3,7 @@ use crate::{
     sizing::{self, BASE, Design},
 };
 use recant_lab::RetryScreen;
-use std::{io::ErrorKind, path::Path};
+use std::{fs::File, io::ErrorKind, path::Path};
 
 pub struct Trial {
     pub design: Design,
@@ -55,12 +55,30 @@ fn blocked(lab: &RetryScreen, design: Design, run: &crate::Run) -> Result<bool> 
     Ok(false)
 }
 
+fn missing_lab_notice(root: &Path) -> Result<&'static str> {
+    for name in ["lab_runs.jsonl", "lab_cards.jsonl"] {
+        let mirror = root.join(name);
+        match mirror.symlink_metadata() {
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            Ok(meta) if meta.is_file() && meta.len() == 0 && File::open(&mirror).is_ok() => {
+                continue;
+            }
+            _ => {
+                return Err(format!(
+                    "lab screening failed: lab.db missing and {name} is populated or unreadable, run recant-lab rebuild"
+                ));
+            }
+        }
+    }
+    Ok("No workspace lab.db found. Discovery will skip lab retry screening.")
+}
+
 pub fn screen(db: Option<&Path>, run: &crate::Run, weak: bool) -> Result<(Vec<Design>, usize)> {
     let default = run.root.join("lab.db");
     let path = db.unwrap_or(&default);
     let lab = match path.symlink_metadata() {
         Err(e) if db.is_none() && e.kind() == ErrorKind::NotFound => {
-            eprintln!("No workspace lab.db found. Discovery will skip lab retry screening.");
+            eprintln!("{}", missing_lab_notice(&run.root)?);
             None
         }
         _ => Some(RetryScreen::open(path).map_err(|e| format!("lab screening failed: {e:#}"))?),
@@ -84,6 +102,33 @@ pub fn screen(db: Option<&Path>, run: &crate::Run, weak: bool) -> Result<(Vec<De
     }
     let rejected = count - allowed.len();
     Ok((allowed, rejected))
+}
+
+#[test]
+fn only_absent_or_empty_mirrors_permit_skipping_screening() {
+    use std::fs;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let run = crate::parse(
+        [root.to_str().unwrap(), "xor"]
+            .map(String::from)
+            .into_iter(),
+    )
+    .unwrap();
+    let notice = "No workspace lab.db found. Discovery will skip lab retry screening.";
+    assert_eq!(missing_lab_notice(root).unwrap(), notice);
+    for name in ["lab_runs.jsonl", "lab_cards.jsonl"] {
+        let mirror = root.join(name);
+        fs::write(&mirror, b"{}\n").unwrap();
+        let error = screen(None, &run, false).unwrap_err();
+        assert!(error.contains(name) && error.contains("recant-lab rebuild"));
+        fs::remove_file(&mirror).unwrap();
+        fs::create_dir(&mirror).unwrap();
+        assert!(screen(None, &run, false).is_err());
+        fs::remove_dir(&mirror).unwrap();
+        fs::write(&mirror, "").unwrap();
+        assert_eq!(missing_lab_notice(root).unwrap(), notice);
+    }
 }
 
 pub fn select(pool: &mut Vec<Design>, tried: &[Trial], step: usize) -> Design {

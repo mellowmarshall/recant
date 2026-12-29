@@ -30,6 +30,7 @@ pub mod draw;
 pub mod drc_budget;
 mod drc_checks;
 mod drc_enclosure;
+pub mod etg_floorplan;
 pub mod extract;
 pub mod filler;
 pub mod fit;

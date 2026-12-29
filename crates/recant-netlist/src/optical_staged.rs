@@ -114,24 +114,29 @@ impl RevBuilder {
             return Ok(());
         };
         let saved: Vec<Option<bool>> = a.iter().map(|&w| self.known[w]).collect();
-        self.emit_cnot(a[top], b[top])?;
-        if top == 1 {
+        if top == 0 {
+            self.emit_cnot(a[0], b[0])?;
+        } else if top == 1 {
+            self.emit_cnot(a[1], b[1])?;
             self.emit_toffoli(a[0], b[0], b[1])?;
-        } else if top > 1 {
+            self.emit_cnot(a[0], b[0])?;
+        } else {
             let carry = self.alloc_scratch_for([a[0], b[0]].into_iter());
             let lanes: Vec<usize> = [carry].into_iter().chain(a[1..].iter().copied()).collect();
             self.emit_toffoli(a[0], b[0], carry)?;
-            for i in 1..top {
+            self.emit_toffoli(a[top - 1], b[top - 1], b[top])?;
+            self.emit_cnot(a[top - 1], b[top - 1])?;
+            for i in 1..top - 1 {
                 self.emit_maj(a[i], b[i], lanes[i - 1])?;
             }
-            self.emit_cnot(a[top - 1], b[top])?;
-            for i in (1..top).rev() {
+            self.emit_toffoli(b[top - 1], lanes[top - 2], b[top])?;
+            self.emit_cnot(lanes[top - 2], b[top - 1])?;
+            self.emit_cnot(a[top], b[top])?;
+            for i in (1..top - 1).rev() {
                 self.emit_uma(a[i], b[i], lanes[i - 1])?;
             }
             self.emit_toffoli(a[0], b[0], carry)?;
             self.free_scratch(carry);
-        }
-        if top > 0 {
             self.emit_cnot(a[0], b[0])?;
         }
         for (&w, k) in a.iter().zip(saved) {
@@ -140,8 +145,18 @@ impl RevBuilder {
         Ok(())
     }
 
-    #[doc = "`b -= a` as the complement of `!b + a`."]
+    #[doc = "`b -= a` as the exact inverse on narrow tails and the complement of `!b + a` for fused chains."]
     pub(crate) fn emit_carry_sub(&mut self, a: &[usize], b: &[usize]) -> Result<(), String> {
+        let low = a
+            .iter()
+            .take_while(|&&w| self.known[w] == Some(false))
+            .count();
+        let (a, b) = (&a[low..], &b[low..]);
+        if a.len() == 2 {
+            self.emit_cnot(a[0], b[0])?;
+            self.emit_toffoli(a[0], b[0], b[1])?;
+            return self.emit_cnot(a[1], b[1]);
+        }
         let flip = |s: &mut Self| b.iter().try_for_each(|&w| s.emit_not(w));
         flip(self)?;
         self.emit_carry_add(a, b)?;

@@ -13,6 +13,7 @@ mod extract;
 mod foundry_lvs;
 pub mod gds_in;
 mod htree;
+mod lane_order;
 pub mod library;
 mod lvs;
 mod maze;

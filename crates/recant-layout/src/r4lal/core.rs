@@ -4,8 +4,8 @@ use recant_netlist::r4lal::R4lalNetlist;
 
 use crate::r4lal::htree::TreePlan;
 use crate::r4lal::library::CellLibrary;
-use crate::r4lal::maze::{Maze, NetReq, Node, Wiring};
-use crate::r4lal::place::{PinRef, Rows, place_rows};
+use crate::r4lal::maze::{Maze, NetReq, Node, STEP, Wiring};
+use crate::r4lal::place::{PinRef, Rows, driver_weight, place_rows};
 
 const CHANNEL_START: i64 = 5;
 const CHANNEL_STEP: i64 = 3;
@@ -83,20 +83,27 @@ fn frame(placed: Rows, lib: &CellLibrary, channel: i64) -> Result<Core, String> 
 fn route(core: &mut Core, lib: &CellLibrary) -> Result<(), String> {
     let cols = core.placed.cols;
     let mut maze = Maze::new(cols, core.rows, 4);
-    let mut reqs = Vec::new();
+    let caps: [f64; 4] = std::array::from_fn(|l| lib.tech.cap_f_per_um(l));
+    let min_cap = caps.iter().copied().fold(f64::INFINITY, f64::min);
+    maze.set_layer_steps(caps.map(|c| (STEP as f64 * (c / min_cap)).round() as u64));
+    let mut jobs: Vec<(f64, usize, NetReq)> = Vec::with_capacity(core.placed.pieces.len());
     for (k, p) in core.placed.pieces.iter().enumerate() {
         let id = k as u32 + 1;
         let ends = [core.pin_node(lib, &p.from)?, core.pin_node(lib, &p.to)?];
         for n in ends {
             maze.claim(n, id)?;
         }
-        reqs.push(NetReq {
+        let span = f64::from((ends[0].x - ends[1].x).abs() + (ends[0].y - ends[1].y).abs());
+        let prio = driver_weight(&core.placed.insts[p.from.inst].role, lib) * span;
+        let req = NetReq {
             name: format!("wire {} rail {}", p.wire, if p.high { "h" } else { "l" }),
             id,
             terms: ends.iter().map(|n| vec![*n]).collect(),
             margin: 8,
-        });
+        };
+        jobs.push((prio, k, req));
     }
+    jobs.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
     for inst in &core.placed.insts {
         let base = core.row_base[inst.row];
         for n in &lib.cells[&inst.role].occupied {
@@ -115,7 +122,13 @@ fn route(core: &mut Core, lib: &CellLibrary) -> Result<(), String> {
     for (x, y) in core.tree.m4_nodes(&core.trunks) {
         maze.block(Node::new(3, x, y));
     }
-    core.wiring = maze.route_all(&reqs)?;
+    let (order, reqs): (Vec<usize>, Vec<NetReq>) = jobs.into_iter().map(|(_, k, r)| (k, r)).unzip();
+    let routed = maze.route_all(&reqs)?;
+    let mut wiring = vec![Wiring::default(); core.placed.pieces.len()];
+    for (k, w) in order.into_iter().zip(routed) {
+        wiring[k] = w;
+    }
+    core.wiring = wiring;
     Ok(())
 }
 

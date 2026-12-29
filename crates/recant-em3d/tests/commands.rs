@@ -49,7 +49,45 @@ fn evaluate_refined_optimization_and_check_margin() {
     let rows = run(&["optimize", "500000000"], &Value::Null, true);
     let results = rows.as_array().unwrap();
     assert_eq!(results.len(), 4);
-    for (row, name) in results.iter().zip(["air", "pcb", "package", "chip"]) {
+    let pins = [
+        (
+            "air",
+            [
+                2.3026102527488868e-08,
+                0.10319485719346307,
+                2.8848389174538486e-13,
+                569.110002108932,
+            ],
+        ),
+        (
+            "pcb",
+            [
+                1.5574886247928144e-08,
+                0.21691959149128673,
+                4.048136851880361e-13,
+                166.36904039408373,
+            ],
+        ),
+        (
+            "package",
+            [
+                3.56021492596278e-08,
+                0.7843018687475425,
+                2.3521626678497394e-13,
+                116.81644941439285,
+            ],
+        ),
+        (
+            "chip",
+            [
+                8.391122883014462e-09,
+                0.7586009567035652,
+                2.3827518568763054e-13,
+                26.376331201789306,
+            ],
+        ),
+    ];
+    for (row, (name, reference)) in results.iter().zip(pins) {
         let best = &row["best"];
         assert_eq!(row["family"], name);
         assert_eq!(best["design"]["family"], name);
@@ -58,6 +96,16 @@ fn evaluate_refined_optimization_and_check_margin() {
             &run(&["evaluate", "-", "500000000"], &best["design"], true)
         );
         let val = |k: &str| best[k].as_f64().unwrap();
+        for (key, expected) in ["l_h", "r_ac_cu_ohm", "c_p_f", "q_eff"]
+            .into_iter()
+            .zip(reference)
+        {
+            assert!(
+                (val(key) / expected - 1.).abs() < 1e-8,
+                "{name} {key}: {}",
+                val(key)
+            );
+        }
         assert!(val("f_srf_hz") >= 1.5e9);
         assert!(val("r_ac_cu_ohm") > val("r_dc_ohm"));
         assert!(val("q_winding") > val("q_eff") && val("q_eff") > 0.);

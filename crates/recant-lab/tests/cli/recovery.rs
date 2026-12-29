@@ -413,3 +413,41 @@ fn retry_screen_rejects_missing_or_unreconciled_mirrors_until_recovery() {
         assert!(open().err().unwrap().to_string().contains(name));
     }
 }
+
+#[test]
+fn rebuild_keeps_dead_cards_and_their_match_rules() {
+    for (kind, measured) in [
+        ("WIN", json!({})),
+        ("HYP", json!({})),
+        ("DEAD", json!({})),
+        ("DEAD", json!({"match_rules":[]})),
+        (
+            "DEAD",
+            json!({"match_rules":[{"all":[{"field":"vb","gte":4}]}]}),
+        ),
+    ] {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path();
+        seed(root);
+        let mirror = root.join("lab_cards.jsonl");
+        let mut card: Value = serde_json::from_slice(&fs::read(&mirror).unwrap()).unwrap();
+        card["measured_json"] = json!({"match_rules":[{"all":[{"field":"vb","gte":2}]}]})
+            .to_string()
+            .into();
+        write(&mirror, format!("{card}\n"));
+        run(root, &args(0));
+        let params = json!({"vb":3});
+        gate(root, &params, true);
+        card["kind"] = kind.into();
+        card["measured_json"] = measured.to_string().into();
+        write(&mirror, format!("{card}\n"));
+        let before = snapshot(root);
+        for flags in [0, MISSING] {
+            assert!(rejects(root, &args(flags)).contains("--allow-shrink"));
+            assert_eq!(snapshot(root), before);
+        }
+        run(root, &args(SHRINK));
+        offsets(root);
+        gate(root, &params, false);
+    }
+}

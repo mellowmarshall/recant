@@ -140,8 +140,12 @@ impl Stack {
         (1.30 * (a + b) / (a - b), 1.30 * (1. - f) + cu * f)
     }
 
+    fn tank_q(&self, dt: f64) -> f64 {
+        self.q_tank_ref / (1. + ALPHA * dt).max(0.5)
+    }
+
     fn power(&self, dt: f64) -> f64 {
-        let q = self.q_tank_ref / (1. + ALPHA * dt).max(0.5);
+        let q = self.tank_q(dt);
         self.p_circ_per_tier_w * (1. - (-TAU / q.max(1.)).exp())
             + self.p_active_per_tier_w
             + self.p_leak_ref_per_tier_w * (dt / self.t_double_k).exp2()
@@ -346,7 +350,7 @@ pub fn solve_stack(d: &Stack, n: usize) -> Result<Temperatures> {
             let drift: Vec<_> = mean
                 .iter()
                 .map(|&temp| {
-                    let q = d.q_tank_ref / (1. + ALPHA * temp);
+                    let q = d.tank_q(temp);
                     qmin = qmin.min(q);
                     -0.5 * alpha * temp + 125000. * (d.q_tank_ref.powi(-2) - q.powi(-2))
                 })

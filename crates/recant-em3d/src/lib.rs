@@ -6,7 +6,7 @@ mod coil_fem;
 mod coil_opt;
 mod core_loss;
 mod glass;
-mod interface_b;
+pub mod interface_b;
 mod neumann;
 mod peec;
 mod quad;

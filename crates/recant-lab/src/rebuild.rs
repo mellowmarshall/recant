@@ -16,8 +16,36 @@ enum Live {
     Counts {
         counts: [i64; 3],
         cards: BTreeSet<String>,
+        dead: BTreeSet<DeadKey>,
         failures: BTreeSet<(String, String)>,
     },
+}
+
+type DeadKey = (String, String, Vec<String>);
+
+fn dead_keys(conn: &Connection) -> Result<BTreeSet<DeadKey>> {
+    let mut stmt =
+        conn.prepare("SELECT card_id,domain,measured_json FROM cards WHERE kind='DEAD'")?;
+    let mut keys = BTreeSet::new();
+    for row in stmt.query_map([], record)? {
+        let row = row?;
+        let id = card_id(&row)?.to_owned();
+        let domain = crate::normalize::text(&row, "domain").to_lowercase();
+        keys.insert((id.clone(), domain.clone(), Vec::new()));
+        let measured = crate::normalize::field(&row, "measured", json!({}))?;
+        crate::rules::parse(&measured)?;
+        for rule in measured["match_rules"].as_array().into_iter().flatten() {
+            let mut conditions = rule["all"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(canonical)
+                .collect::<Result<Vec<_>>>()?;
+            conditions.sort();
+            keys.insert((id.clone(), domain.clone(), conditions));
+        }
+    }
+    Ok(keys)
 }
 
 fn failure_keys(conn: &Connection) -> Result<BTreeSet<(String, String)>> {
@@ -38,6 +66,7 @@ fn live_counts(path: &Path) -> Result<Live> {
         let conn = connect(path)?;
         let mut counts = [0; 3];
         let mut ids = BTreeSet::new();
+        let mut dead = BTreeSet::new();
         let mut failures = BTreeSet::new();
         for (i, t) in TABLES.into_iter().enumerate() {
             if !conn.table_exists(None, t.name())? {
@@ -47,6 +76,7 @@ fn live_counts(path: &Path) -> Result<Live> {
             if t == Table::Runs {
                 failures = failure_keys(&conn)?;
             } else if t == Table::Cards {
+                dead = dead_keys(&conn)?;
                 let mut cards = conn.prepare("SELECT card_id FROM cards")?;
                 for id in cards.query_map([], |row| row.get::<_, String>(0))? {
                     ids.insert(id?);
@@ -56,6 +86,7 @@ fn live_counts(path: &Path) -> Result<Live> {
         Ok(Live::Counts {
             counts,
             cards: ids,
+            dead,
             failures,
         })
     };
@@ -161,7 +192,11 @@ pub fn rebuild(root: &Path, allow_missing: bool, allow_shrink: bool) -> Result<V
         result[name] = count.into();
         total += count;
     }
-    if let Live::Counts { failures, .. } = &live {
+    if let Live::Counts { failures, dead, .. } = &live {
+        ensure!(
+            allow_shrink || dead.is_subset(&dead_keys(&tx)?),
+            "refusing to drop or change a live DEAD card or match rule, pass --allow-shrink"
+        );
         ensure!(
             allow_shrink || failures.is_subset(&failure_keys(&tx)?),
             "refusing to drop or change a live failure, pass --allow-shrink"

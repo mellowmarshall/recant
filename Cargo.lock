@@ -613,6 +613,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "recant-vlab"
+version = "0.1.0"
+dependencies = [
+ "recant-em3d",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "recant-workloads"
 version = "0.1.0"
 dependencies = [

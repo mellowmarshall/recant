@@ -1,3 +1,4 @@
+#![doc = "Frozen Interface B catalog. Glass and thermal entries use archived FastHenry series impedances. Export recomputes capacitance and response without running FastHenry."]
 use crate::{
     Result, Stack, catalog::*, coil_fem::Prepared, glass::Caps, positive, solve_stack, srf,
 };

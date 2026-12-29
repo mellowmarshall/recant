@@ -93,7 +93,7 @@ impl Geometry {
             || ![self.radius_m, self.width_m, self.thickness_m, self.pitch_m]
                 .into_iter()
                 .all(positive)
-            || self.pitch_m <= self.width_m
+            || self.pitch_m - self.width_m < 1e-7
             || self.thickness_m > self.width_m
             || (self.family.round() && self.thickness_m != self.width_m)
             || self.thickness_m < 1e-7
@@ -161,6 +161,7 @@ fn check_frequency(f: f64) -> Result<()> {
 }
 
 #[doc = "Compute a candidate response, rejecting operation at or above resonance."]
+#[doc = "Assumes a magnetic keep-out with no solid plane under the winding. Shield capacitance models electric loading only. A continuous metal plane requires a new eddy-current and inductance calculation."]
 pub fn evaluate(d: Geometry, f: f64) -> Result<Performance> {
     solve(d, f, 2)
 }
@@ -366,4 +367,24 @@ pub fn optimize(f: f64) -> Result<Vec<Search>> {
         });
     }
     Ok(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interturn_clearance() {
+        let mut d = Geometry {
+            family: Chip,
+            radius_m: 1e-4,
+            width_m: 1e-7,
+            thickness_m: 1e-7,
+            pitch_m: 2e-7,
+            turns: 2,
+        };
+        assert!(d.rings().is_ok());
+        d.pitch_m = d.pitch_m.next_down();
+        assert!(d.rings().is_err());
+    }
 }

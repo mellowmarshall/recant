@@ -413,3 +413,85 @@ fn retry_screen_rejects_missing_or_unreconciled_mirrors_until_recovery() {
         assert!(open().err().unwrap().to_string().contains(name));
     }
 }
+
+#[test]
+fn rebuild_keeps_dead_cards_and_their_match_rules() {
+    for (kind, measured) in [
+        ("WIN", json!({})),
+        ("HYP", json!({})),
+        ("DEAD", json!({})),
+        ("DEAD", json!({"match_rules":[]})),
+        (
+            "DEAD",
+            json!({"match_rules":[{"all":[{"field":"vb","gte":4}]}]}),
+        ),
+    ] {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path();
+        seed(root);
+        let mirror = root.join("lab_cards.jsonl");
+        let mut card: Value = serde_json::from_slice(&fs::read(&mirror).unwrap()).unwrap();
+        card["measured_json"] = json!({"match_rules":[{"all":[{"field":"vb","gte":2}]}]})
+            .to_string()
+            .into();
+        write(&mirror, format!("{card}\n"));
+        run(root, &args(0));
+        let params = json!({"vb":3});
+        gate(root, &params, true);
+        card["kind"] = kind.into();
+        card["measured_json"] = measured.to_string().into();
+        write(&mirror, format!("{card}\n"));
+        let before = snapshot(root);
+        for flags in [0, MISSING] {
+            assert!(rejects(root, &args(flags)).contains("--allow-shrink"));
+            assert_eq!(snapshot(root), before);
+        }
+        run(root, &args(SHRINK));
+        offsets(root);
+        gate(root, &params, false);
+    }
+}
+
+#[test]
+fn rebuild_protects_normalized_dead_tags() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    seed(root);
+    let mirror = root.join("lab_cards.jsonl");
+    let mut card: Value = serde_json::from_slice(&fs::read(&mirror).unwrap()).unwrap();
+    let mut tags = |list: Value| {
+        card["tags_json"] = list.to_string().into();
+        write(&mirror, format!("{card}\n"));
+    };
+    let check = ["check-retry", "--tags", "edge-launch,slow-ramp"];
+    tags(json!(["edge-launch", "slow-ramp"]));
+    run(root, &args(0));
+    tags(json!([" SLOW-RAMP ", "edge-launch"]));
+    run(root, &args(0));
+    assert!(checked(lab(root).args(check).output().unwrap(), 0).contains("BLOCKED"));
+    for list in [json!(["edge-launch", "fast-ramp"]), json!(["edge-launch"])] {
+        tags(list);
+        let before = snapshot(root);
+        assert!(rejects(root, &args(0)).contains("--allow-shrink"));
+        assert_eq!(snapshot(root), before);
+    }
+    run(root, &args(SHRINK));
+    assert!(checked(lab(root).args(check).output().unwrap(), 0).contains("CLEAR"));
+}
+
+#[test]
+fn explicit_shrink_can_replace_a_corrupt_live_rule() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    seed(root);
+    db(root)
+        .execute(
+            "UPDATE cards SET measured_json=?1 WHERE card_id='D'",
+            [json!({"match_rules":[{"all":[]}]}).to_string()],
+        )
+        .unwrap();
+    rejects(root, &args(0));
+    assert_eq!(run(root, &args(SHRINK))["cards"], 1);
+    assert_eq!(run(root, &args(0))["cards"], 1);
+    offsets(root);
+}

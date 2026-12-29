@@ -159,7 +159,7 @@ pub const DRIVE: &str = "nmos_3p3 w=0.5u l=0.28u ad=0.24p as=0.24p pd=1.96u ps=1
 const KEEP: &str = "nmos_3p3 w=0.28u l=0.28u ad=0.1344p as=0.1344p pd=1.52u ps=1.52u";
 const RESTORE: &str = "pmos_3p3 w=1u l=0.28u ad=0.48p as=0.48p pd=2.96u ps=2.96u";
 
-pub fn array(n: usize) -> Circuit {
+pub fn array(n: usize, columns: usize) -> Circuit {
     let mut c = Circuit::new(1.9, 1e6, 0., 1);
     for i in 0..n {
         let d = c.node(format!("x{i}"));
@@ -171,8 +171,11 @@ pub fn array(n: usize) -> Circuit {
             0,
             (20. + 70. * ((i * 7919) % 10007) as f64 / 10007.) * 1e-15,
         ));
-        if i > 0 {
+        if i % columns != 0 {
             c.caps.push((d - 1, d, 0.1e-15));
+        }
+        if i >= columns {
+            c.caps.push((d - columns, d, 0.1e-15));
         }
     }
     c

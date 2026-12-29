@@ -41,6 +41,10 @@ impl Ledger {
         if !(self.core > 0.
             && self.battery > 0.
             && self.conduction() > 0.
+            && self.channel.iter().all(|&loss| loss >= 0.)
+            && self.junction >= 0.
+            && self.weak >= 0.
+            && self.reverse >= 0.
             && self.recovery().is_finite()
             && self.tellegen().abs() <= 0.01
             && self.network().abs() <= 1.)

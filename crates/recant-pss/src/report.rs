@@ -53,7 +53,7 @@ pub fn json(
             1
         };
         format!(
-            r#","spice_instances":{},"spice_cycles":{},"spice_s":{},"spice_period_s":{},"spice_closure_v":{},"spice_bits":{},"spice_bit_errors":0,"spice_ledger_j":{},"core_err_pct":{},"battery_err_pct":{},"channel_err_pct":{},"gap_delta_pct":{},"recovery_err_pct":{},"phase_deg":{},"waveform_max_mv":{},"period_err_pct":{},"ledger_residual_pct":{}"#,
+            r#","spice_instances":{},"spice_cycles":{},"spice_s":{},"spice_period_s":{},"spice_closure_v":{},"spice_bits":{},"spice_bit_errors":0,"spice_ledger_j":{},"core_err_pct":{},"battery_err_pct":{},"channel_err_pct":{},"gap_delta_pct":{},"recovery_err_pct":{},"spice_phase_diff_deg":{},"spice_quad_phase_err_deg":{},"waveform_max_mv":{},"period_err_pct":{},"ledger_residual_pct":{}"#,
             physical * c.mos.len(),
             o.cycles,
             g.elapsed,
@@ -66,7 +66,8 @@ pub fn json(
             p.channel_pct,
             p.gap_delta_pct,
             p.recovery_pct,
-            p.phase_deg,
+            p.spice_phase_diff_deg,
+            p.spice_quad_phase_err_deg,
             p.peak_mv,
             p.period_pct,
             p.residual_pct
@@ -75,7 +76,7 @@ pub fn json(
         String::new()
     };
     format!(
-        r#"{{"circuit":"{}","tank":{},"trough_v":{},"copies":{},"physical_mos":{},"solved_mos":{},"unknowns":{},"factor_nnz":{},"steps":{},"orbit":{},"shots":{},"newton":{},"closure_v":{},"period_s":{},"bits":{bits},"bit_errors":0,"setup_s":{setup},"solve_s":{solve},"ledger_j":{},"tellegen_pct":{}{live}}}"#,
+        r#"{{"circuit":"{}","tank":{},"trough_v":{},"copies":{},"physical_mos":{},"solved_mos":{},"unknowns":{},"factor_nnz":{},"steps":{},"orbit":{},"shots":{},"newton":{},"closure_v":{},"period_s":{},"bits":{bits},"bit_errors":0,"setup_s":{setup},"solve_s":{solve},"ledger_j":{},"quad_phase_err_deg":{},"tellegen_pct":{}{live}}}"#,
         o.kind,
         c.tank.is_some(),
         c.low,
@@ -91,6 +92,7 @@ pub fn json(
         r.closure,
         r.period,
         ledger(&r.ledger, false),
+        r.quad_phase_err_deg,
         r.ledger.tellegen()
     )
 }
@@ -100,10 +102,17 @@ pub fn asta(o: &Run, r: &Orbit, p: &Parity) -> Result<String> {
     if c.tile_count != 1 || !c.memory.is_empty() {
         return Err("only a single Fredkin cell has a phase-stage mapping".into());
     }
-    encode(o, r.period, loads(c, r), &r.ledger, p)
+    encode(o, r.period, loads(c, r), &r.ledger, r.quad_phase_err_deg, p)
 }
 
-fn encode(o: &Run, period: f64, caps: [f64; 4], ledger: &Ledger, p: &Parity) -> Result<String> {
+fn encode(
+    o: &Run,
+    period: f64,
+    caps: [f64; 4],
+    ledger: &Ledger,
+    quad_phase_err_deg: f64,
+    p: &Parity,
+) -> Result<String> {
     let c = &o.cell;
     if caps.iter().any(|&v| v <= 0. || !v.is_finite()) {
         return Err("invalid phase capacitance".into());
@@ -117,11 +126,11 @@ fn encode(o: &Run, period: f64, caps: [f64; 4], ledger: &Ledger, p: &Parity) -> 
     }
     let pdk = if o.kind == "asap7" { "asap7" } else { "gf180" };
     Ok(format!(
-        r#"{{"schema_version":"recant.asta_char.v1","pdk":"{pdk}","corner":"TT","temp_c":27,"vdd_v":{},"f_clk_hz":{},"t_ramp_s":{ramp},"waveform":"sine","scope":"per_phase_stage","phase_err_basis":"maximum clock fundamental phase difference vs ngspice after p0 alignment","cells":[{{"name":"q2_fredkin","r_on_ohm":{resistance},"sine_r_on_ohm":{},"c_eff_f":{cap},"e_adiab_j":{on},"e_leak_j":{off},"e_nonadiab_j":{large},"phase_err_deg":{},"spice_ref_err_pct":{},"ledger_residual_pct":{}}}]}}"#,
+        r#"{{"schema_version":"recant.asta_char.v1","pdk":"{pdk}","corner":"TT","temp_c":27,"vdd_v":{},"f_clk_hz":{},"t_ramp_s":{ramp},"waveform":"sine","scope":"per_phase_stage","phase_err_basis":"maximum absolute deviation of adjacent settled clock fundamentals from 90 degrees","cells":[{{"name":"q2_fredkin","r_on_ohm":{resistance},"sine_r_on_ohm":{},"c_eff_f":{cap},"e_adiab_j":{on},"e_leak_j":{off},"e_nonadiab_j":{large},"phase_err_deg":{quad_phase_err_deg},"spice_phase_diff_deg":{},"spice_ref_err_pct":{},"ledger_residual_pct":{}}}]}}"#,
         c.vdd,
         1. / period,
         resistance * 8. / std::f64::consts::PI.powi(2),
-        p.phase_deg,
+        p.spice_phase_diff_deg,
         p.core_pct.abs().max(p.battery_pct.abs()),
         p.residual_pct
     ))
@@ -167,11 +176,29 @@ mod tests {
     }
 
     #[test]
+    fn balanced_but_negative_dissipation_is_invalid() {
+        let e = fredkin_192();
+        let mut broken = e.clone();
+        broken.mos_work += 2. * broken.junction;
+        broken.junction = -broken.junction;
+        assert!(broken.tellegen().abs() < 0.01);
+        assert!(broken.validate().is_err());
+        for i in 0..3 {
+            let mut broken = e.clone();
+            broken.mos_work += 2. * broken.channel[i];
+            broken.channel[i] = -broken.channel[i];
+            assert!(broken.tellegen().abs() < 0.01);
+            assert!(broken.validate().is_err());
+        }
+    }
+
+    #[test]
     fn measured_fredkin_round_trip_into_asta() {
         let o = crate::parse([".", "fredkin"].map(String::from).into_iter()).unwrap();
         let e = fredkin_192();
         let parity = Parity {
-            phase_deg: 0.000031916871243833396,
+            spice_quad_phase_err_deg: 1.3364311089442133e-5,
+            spice_phase_diff_deg: 0.000031916871243833396,
             core_pct: -0.14572891757992368,
             battery_pct: -0.14575861806473966,
             residual_pct: 0.1859253351114476,
@@ -181,6 +208,7 @@ mod tests {
             peak_mv: 0.16178301401074957,
             period_pct: 0.,
         };
+        let skew = 1.3480629277600366e-5;
         let payload = encode(
             &o,
             1e-6,
@@ -191,6 +219,7 @@ mod tests {
                 6.342567638904047e-14,
             ],
             &e,
+            skew,
             &parity,
         )
         .unwrap();
@@ -198,6 +227,8 @@ mod tests {
         assert_eq!(data.scope, Engine1Scope::PerPhaseStage);
         assert_eq!(data.cells[0].e_adiab_j * 4., e.channel[0]);
         assert_eq!(data.cells[0].name, "q2_fredkin");
+        assert_eq!(data.cells[0].phase_err_deg, skew);
+        assert_ne!(data.cells[0].phase_err_deg, parity.spice_phase_diff_deg);
         assert_eq!(data.cells[0].spice_ref_err_pct, parity.battery_pct.abs());
     }
 }

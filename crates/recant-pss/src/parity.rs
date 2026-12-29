@@ -7,7 +7,8 @@ pub struct Parity {
     pub channel_pct: f64,
     pub gap_delta_pct: f64,
     pub recovery_pct: f64,
-    pub phase_deg: f64,
+    pub spice_phase_diff_deg: f64,
+    pub spice_quad_phase_err_deg: f64,
     pub peak_mv: f64,
     pub period_pct: f64,
     pub residual_pct: f64,
@@ -64,6 +65,21 @@ fn fundamental(v: &[Vec<f64>], i: usize, orbit: usize) -> (f64, f64) {
     (2. * a / n, 2. * b / n)
 }
 
+pub fn quadrature(c: &Circuit, trace: &[Vec<f64>]) -> Result<f64> {
+    let phases: [_; 4] = std::array::from_fn(|k| fundamental(trace, 12 + k, c.orbit));
+    let mut error = 0_f64;
+    for (k, &(a, b)) in phases.iter().enumerate() {
+        let amplitude = a.hypot(b);
+        if !amplitude.is_finite() || amplitude < 0.2 * c.vdd {
+            return Err("insufficient clock amplitude".into());
+        }
+        let (x, y) = phases[(k + 1) % 4];
+        let skew = (a * x + b * y).atan2(b * x - a * y);
+        error = error.max(skew.to_degrees().abs());
+    }
+    Ok(error)
+}
+
 pub fn loads(c: &Circuit, r: &Orbit) -> [f64; 4] {
     std::array::from_fn(|k| {
         let (a, b) = fundamental(&r.trace, 12 + k, c.orbit);
@@ -83,9 +99,6 @@ pub fn compare(o: &Run, r: &Orbit, g: &Reference) -> Result<Parity> {
     for k in 12..16 {
         let (a, b) = fundamental(&r.trace, k, c.orbit);
         let (x, y) = fundamental(&g.trace, k, c.orbit);
-        if a.hypot(b).min(x.hypot(y)) < 0.2 * c.vdd {
-            return Err("insufficient clock amplitude".into());
-        }
         phase = phase.max((b * x - a * y).atan2(a * x + b * y).to_degrees().abs());
     }
     let mut peak = 0_f64;
@@ -107,7 +120,8 @@ pub fn compare(o: &Run, r: &Orbit, g: &Reference) -> Result<Parity> {
     let p = Parity {
         core_pct: relative(e.core, s.core),
         battery_pct: relative(e.battery, s.battery),
-        phase_deg: phase,
+        spice_phase_diff_deg: phase,
+        spice_quad_phase_err_deg: quadrature(c, &g.trace)?,
         peak_mv: peak * 1000.,
         period_pct: relative(r.period, g.period),
         recovery_pct: relative(e.recovery(), s.recovery()),
@@ -142,10 +156,10 @@ pub fn compare(o: &Run, r: &Orbit, g: &Reference) -> Result<Parity> {
     }
     let baseline = matches!(o.kind.as_str(), "fredkin" | "sram");
     let limit = if baseline { 0.5 } else { 1. };
-    if !(p.core_pct.abs() <= limit && p.phase_deg <= if baseline { 0.01 } else { 0.5 }) {
+    if !(p.core_pct.abs() <= limit && p.spice_phase_diff_deg <= if baseline { 0.01 } else { 0.5 }) {
         return Err(format!(
             "core deviation {}%, phase {} degrees",
-            p.core_pct, p.phase_deg
+            p.core_pct, p.spice_phase_diff_deg
         ));
     }
     if o.kind == "xor" && peak > 0.01 * c.vdd {

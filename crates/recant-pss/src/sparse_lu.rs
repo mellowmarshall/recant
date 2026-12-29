@@ -10,7 +10,8 @@ struct Column {
 
 pub struct Matrix {
     first: usize,
-    end: usize,
+    nodes: Vec<usize>,
+    position: Vec<usize>,
     offsets: Vec<usize>,
     rows: Vec<usize>,
     values: Vec<f64>,
@@ -28,12 +29,21 @@ impl Matrix {
         let mut columns = vec![Vec::new(); n];
         for (i, j) in pairs {
             if i >= first && j >= first {
-                columns[end - 1 - j].push(end - 1 - i);
+                columns[j - first].push(i - first);
             }
+        }
+        let nodes = crate::ordering::minimum_degree(first, &columns);
+        let mut position = vec![0; end];
+        for (i, &node) in nodes.iter().enumerate() {
+            position[node] = i;
         }
         let mut offsets = vec![0];
         let mut rows = Vec::new();
-        for mut c in columns {
+        for &node in &nodes {
+            let mut c = std::mem::take(&mut columns[node - first]);
+            for i in &mut c {
+                *i = position[*i + first];
+            }
             c.sort_unstable();
             c.dedup();
             rows.extend(c);
@@ -41,7 +51,8 @@ impl Matrix {
         }
         Self {
             first,
-            end,
+            nodes,
+            position,
             offsets,
             values: vec![0.; rows.len() + 1],
             rows,
@@ -58,11 +69,11 @@ impl Matrix {
         if i < self.first || j < self.first {
             return self.rows.len();
         }
-        let j = self.end - 1 - j;
+        let j = self.position[j];
         let start = self.offsets[j];
         start
             + self.rows[start..self.offsets[j + 1]]
-                .binary_search(&(self.end - 1 - i))
+                .binary_search(&self.position[i])
                 .expect("unstamped entry")
     }
 
@@ -113,7 +124,16 @@ impl Matrix {
     }
 
     pub fn solve(&mut self, b: &mut [f64]) -> Result<f64> {
-        let n = self.end - self.first;
+        let result = self.factor_solve(b);
+        if result.is_err() {
+            self.x.fill(0.);
+            self.valid = 0;
+        }
+        result
+    }
+
+    fn factor_solve(&mut self, b: &mut [f64]) -> Result<f64> {
+        let n = self.nodes.len();
         self.order.fill(n);
         for k in 0..n {
             let cached = k < self.valid;
@@ -133,13 +153,15 @@ impl Matrix {
                     self.x[r] -= l * *u;
                 }
             }
-            if cached {
-                c.lower.push((c.pivot, 0.));
-            }
             let mut largest = 0.;
             let mut pick = 0;
             let mut diag = None;
-            for (i, &(r, _)) in c.lower.iter().enumerate() {
+            let candidates = c
+                .lower
+                .iter()
+                .map(|&(r, _)| r)
+                .chain(cached.then_some(c.pivot));
+            for (i, r) in candidates.enumerate() {
                 let v = self.x[r].abs();
                 if v > largest {
                     largest = v;
@@ -152,7 +174,7 @@ impl Matrix {
             if largest == 0. || !largest.is_finite() {
                 return Err(format!(
                     "singular or nonfinite Jacobian at column {}",
-                    self.end - 1 - k
+                    self.nodes[k]
                 ));
             }
             if let Some(i) = diag
@@ -160,6 +182,9 @@ impl Matrix {
                 && self.x[k] != 0.
             {
                 pick = i;
+            }
+            if cached {
+                c.lower.push((c.pivot, 0.));
             }
             let pivot = c.lower.swap_remove(pick).0;
             if cached && c.pivot != pivot {
@@ -169,38 +194,38 @@ impl Matrix {
             self.order[pivot] = k;
             c.diagonal = self.x[pivot];
             self.x[pivot] = 0.;
-            let rhs = b[self.end - 1 - pivot];
+            let rhs = b[self.nodes[pivot]];
             for (r, l) in &mut c.lower {
                 *l = self.x[*r] / c.diagonal;
                 self.x[*r] = 0.;
-                b[self.end - 1 - *r] -= *l * rhs;
+                b[self.nodes[*r]] -= *l * rhs;
             }
             self.valid = self.valid.max(k + 1);
         }
         let mut norm = 0_f64;
         for (k, c) in self.factors.iter().enumerate().rev() {
-            let d = b[self.end - 1 - c.pivot] / c.diagonal;
+            let d = b[self.nodes[c.pivot]] / c.diagonal;
             if !d.is_finite() {
                 return Err("nonfinite Newton correction".into());
             }
             self.x[k] = d;
             norm = norm.max(d.abs());
             for &(j, u) in &c.upper {
-                b[self.end - 1 - self.factors[j].pivot] -= u * d;
+                b[self.nodes[self.factors[j].pivot]] -= u * d;
             }
         }
-        for (dst, x) in b[self.first..].iter_mut().rev().zip(&mut self.x) {
-            *dst = std::mem::take(x);
+        for (&node, x) in self.nodes.iter().zip(&mut self.x) {
+            b[node] = std::mem::take(x);
         }
         Ok(norm)
     }
 
     #[cfg(test)]
     pub fn multiply(&self, v: &[f64]) -> Vec<f64> {
-        let mut rhs = vec![0.; self.end];
+        let mut rhs = vec![0.; self.position.len()];
         for (j, range) in self.offsets.windows(2).enumerate() {
             for i in range[0]..range[1] {
-                rhs[self.end - 1 - self.rows[i]] += self.values[i] * v[self.end - 1 - j];
+                rhs[self.nodes[self.rows[i]]] += self.values[i] * v[self.nodes[j]];
             }
         }
         rhs
@@ -215,27 +240,4 @@ impl Matrix {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn numeric_repivot_and_singular() {
-        let mut a = Matrix::new(0, 3, (0..3).flat_map(|i| (0..3).map(move |j| (i, j))));
-        for p in [0., 4., -2., 0.] {
-            let mut b = [0.; 3];
-            a.clear();
-            for (i, row) in [[3., 2., 1.], [1., 5., 3.], [2., 1., p]].iter().enumerate() {
-                for (j, &v) in row.iter().enumerate() {
-                    a.add(a.slot(i, j), v);
-                    b[i] += v * [3., -2., 7.][j];
-                }
-            }
-            a.solve(&mut b).unwrap();
-            for (x, y) in b.into_iter().zip([3., -2., 7.]) {
-                assert!((x - y).abs() < 1e-12);
-            }
-        }
-        a.clear();
-        assert!(a.solve(&mut [1.; 3]).is_err());
-    }
-}
+mod tests;

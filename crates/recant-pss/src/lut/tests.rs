@@ -87,7 +87,7 @@ fn coupled_array_has_linear_factor_storage_and_accurate_solutions() {
     use crate::{bdf2::Stepper, circuit::array};
     let lut = [negative_sweep()];
     for n in [500, 2000, 10000] {
-        let mut c = array(n);
+        let mut c = array(n, n);
         for m in &mut c.mos {
             m.nodes[0] = 12;
         }

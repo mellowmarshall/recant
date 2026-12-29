@@ -5,6 +5,7 @@ pub struct Orbit {
     pub ledger: Ledger,
     pub period: f64,
     pub closure: f64,
+    pub quad_phase_err_deg: f64,
     pub shots: usize,
     pub iterations: usize,
     pub fill: usize,
@@ -98,6 +99,7 @@ pub fn solve(c: &Circuit, lut: &[Table], steps: usize) -> Result<Orbit> {
             shot.v.truncate(n + 2);
             shot.v.drain(..2);
             return Ok(Orbit {
+                quad_phase_err_deg: crate::parity::quadrature(c, &shot.v)?,
                 trace: shot.v,
                 period,
                 closure,

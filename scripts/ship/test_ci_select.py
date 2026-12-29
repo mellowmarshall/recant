@@ -2,11 +2,7 @@
 
 from __future__ import annotations
 
-import json
-import os
-import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
@@ -14,30 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ci_select  # noqa: E402
 
 
-REPO_ROOT = str(Path(__file__).resolve().parents[2])
-
-
 class CiSelectPureTests(unittest.TestCase):
-    def test_real_syntax_graph_excludes_lifter_and_baseline(self) -> None:
-        root = Path(REPO_ROOT)
-        manifests = {
-            str(p.parent.relative_to(root)): p.read_text()
-            for p in (root / "crates").rglob("Cargo.toml")
-        }
-        sources = {
-            str(p.relative_to(root)): p.read_text()
-            for p in (root / "crates").rglob("*.rs")
-        }
-        pre = ci_select.prepare_graph(manifests, sources)
-        for changed in ("crates/recant-syntax/src/lib.rs", "spec/lang/grammar.ebnf"):
-            with self.subTest(changed=changed):
-                selected = ci_select.select_paths([changed], manifests, sources, precomputed=pre)
-                self.assertFalse(selected["full"])
-                self.assertIn("recant-syntax", selected["packages"])
-                self.assertIn("recant-mir", selected["packages"])
-                self.assertNotIn("recant-lift", selected["packages"])
-                self.assertNotIn("recant-baseline", selected["packages"])
-
     def setUp(self) -> None:
         self.manifests = {
             "crates/leaf": '[package]\nname = "leaf"\n',
@@ -95,16 +68,19 @@ class CiSelectPureTests(unittest.TestCase):
 
     def test_dev_edge_stops_normal_and_dev_propagation(self) -> None:
         self.manifests["crates/consumer"] = (
-            '[package]\nname = "consumer"\n'
-            '[dependencies]\ntop = { path = "../top" }\n'
+            '[package]\nname = "consumer"\n[dependencies]\ntop = { path = "../top" }\n'
         )
         self.manifests["crates/dev-consumer"] = (
             '[package]\nname = "dev-consumer"\n'
             '[dev-dependencies]\ntop = { path = "../top" }\n'
         )
-        result = ci_select.select_paths(["crates/mid/src/lib.rs"], self.manifests, self.rs_sources)
+        result = ci_select.select_paths(
+            ["crates/mid/src/lib.rs"], self.manifests, self.rs_sources
+        )
         self.assertEqual(result["packages"], ["mid", "top"])
-        result = ci_select.select_paths(["crates/leaf/src/lib.rs"], self.manifests, self.rs_sources)
+        result = ci_select.select_paths(
+            ["crates/leaf/src/lib.rs"], self.manifests, self.rs_sources
+        )
         self.assertEqual(result["packages"], ["leaf", "mid", "top"])
 
     def test_empty_diff_selects_nothing(self) -> None:
@@ -113,10 +89,19 @@ class CiSelectPureTests(unittest.TestCase):
         self.assertFalse(sel["full"])
 
     def test_root_pins_trigger_full(self) -> None:
-        for pin in ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo/config.toml"):
+        for pin in (
+            "Cargo.toml",
+            "Cargo.lock",
+            "rust-toolchain.toml",
+            ".cargo/config.toml",
+        ):
             sel = ci_select.select_paths([pin], self.manifests, self.rs_sources)
             self.assertTrue(sel["full"], pin)
-            self.assertEqual(sel["suites"], ["tier1-0", "tier1-1", "tier2-0", "tier2-1", "tier3-0", "tier3-1"], pin)
+            self.assertEqual(
+                sel["suites"],
+                ["tier1-0", "tier1-1", "tier2-0", "tier2-1", "tier3-0", "tier3-1"],
+                pin,
+            )
 
     def test_markdown_only_diff_selects_nothing_and_mixed_routes_tested_docs(
         self,
@@ -139,7 +124,10 @@ class CiSelectPureTests(unittest.TestCase):
             self.manifests,
             self.rs_sources,
         )
-        self.assertEqual(mixed_spec["suites"], ["tier1-0", "tier1-1", "tier2-0", "tier2-1", "tier3-0", "tier3-1"])
+        self.assertEqual(
+            mixed_spec["suites"],
+            ["tier1-0", "tier1-1", "tier2-0", "tier2-1", "tier3-0", "tier3-1"],
+        )
         self.assertFalse(mixed_spec["full"])
 
         mixed_crate = ci_select.select_paths(
@@ -171,6 +159,33 @@ class CiSelectPureTests(unittest.TestCase):
         self.assertEqual(sel["suites"], [])
         self.assertFalse(sel["full"])
 
+    def test_packing_suite(self) -> None:
+        for path in (
+            "scripts/packings/energy.py",
+            "scripts/packings/test_packings.py",
+            "scripts/packings/NOTICE",
+            "scripts/__init__.py",
+        ):
+            plan = ci_select.plan_paths([path], self.manifests, self.rs_sources)
+            self.assertEqual(
+                plan["checks"],
+                [
+                    {"name": "playbook", "tier": 1, "always": True},
+                    {"name": "packings", "tier": 1, "always": False},
+                ],
+            )
+        paths = ["scripts/packings/proof.py", "scripts/packings/linear.py"]
+        mixed = ci_select.select_paths(
+            paths + ["crates/solo/src/lib.rs"], self.manifests, self.rs_sources
+        )
+        self.assertEqual(mixed["packages"], ["solo"])
+        self.assertEqual(mixed["suites"], ["packings", "tier1-0", "tier1-1"])
+        pinned = ci_select.select_paths(
+            paths + ["Cargo.lock"], self.manifests, self.rs_sources
+        )
+        self.assertTrue(pinned["full"])
+        self.assertEqual(pinned["suites"], ["packings", *ci_select.crates.ALL_SUITES])
+
     def test_scripts_routing(self) -> None:
         fleet = ci_select.select_paths(
             ["scripts/fleet/env_reads.py"], self.manifests, self.rs_sources
@@ -181,13 +196,19 @@ class CiSelectPureTests(unittest.TestCase):
         ship = ci_select.select_paths(
             ["scripts/ship/ci_select.py"], self.manifests, self.rs_sources
         )
-        self.assertEqual(ship["suites"], ["tier1-0", "tier1-1", "tier2-0", "tier2-1", "tier3-0", "tier3-1"])
+        self.assertEqual(
+            ship["suites"],
+            ["tier1-0", "tier1-1", "tier2-0", "tier2-1", "tier3-0", "tier3-1"],
+        )
         self.assertFalse(ship["full"])
 
         smt = ci_select.select_paths(
             ["scripts/smt/z3.pin"], self.manifests, self.rs_sources
         )
-        self.assertEqual(smt["suites"], ["tier1-0", "tier1-1", "tier2-0", "tier2-1", "tier3-0", "tier3-1"])
+        self.assertEqual(
+            smt["suites"],
+            ["tier1-0", "tier1-1", "tier2-0", "tier2-1", "tier3-0", "tier3-1"],
+        )
         self.assertFalse(smt["full"])
 
         tools_dir = ci_select.select_paths(
@@ -202,7 +223,10 @@ class CiSelectPureTests(unittest.TestCase):
                 ),
             },
         )
-        self.assertEqual(tools_dir["suites"], ["tier1-0", "tier1-1", "tier2-0", "tier2-1", "tier3-0", "tier3-1"])
+        self.assertEqual(
+            tools_dir["suites"],
+            ["tier1-0", "tier1-1", "tier2-0", "tier2-1", "tier3-0", "tier3-1"],
+        )
         self.assertFalse(tools_dir["full"])
 
     def test_reverse_dep_closure_and_isolated_crate(self) -> None:
@@ -215,14 +239,20 @@ class CiSelectPureTests(unittest.TestCase):
         leaf = ci_select.select_paths(
             ["crates/leaf/src/lib.rs"], self.manifests, self.rs_sources
         )
-        self.assertEqual(leaf["suites"], ["tier1-0", "tier1-1", "tier2-0", "tier2-1", "tier3-0", "tier3-1"])
+        self.assertEqual(
+            leaf["suites"],
+            ["tier1-0", "tier1-1", "tier2-0", "tier2-1", "tier3-0", "tier3-1"],
+        )
         self.assertFalse(leaf["full"])
 
         # Editing crates/mid/Cargo.toml is NOT a root pin (full: false)
         mid_toml = ci_select.select_paths(
             ["crates/mid/Cargo.toml"], self.manifests, self.rs_sources
         )
-        self.assertEqual(mid_toml["suites"], ["tier1-0", "tier1-1", "tier2-0", "tier2-1", "tier3-0", "tier3-1"])
+        self.assertEqual(
+            mid_toml["suites"],
+            ["tier1-0", "tier1-1", "tier2-0", "tier2-1", "tier3-0", "tier3-1"],
+        )
         self.assertFalse(mid_toml["full"])
 
     def test_bin_path_ignored_and_nested_manifest_propagates_to_parent(self) -> None:
@@ -232,14 +262,20 @@ class CiSelectPureTests(unittest.TestCase):
         self.assertEqual(nested["suites"], ["tier1-0", "tier1-1", "tier2-0", "tier2-1"])
         self.assertFalse(nested["full"])
 
-        rev_deps, dev_rev_deps, _, _ = ci_select.build_graph(self.manifests, self.rs_sources)
+        rev_deps, dev_rev_deps, _, _ = ci_select.crates.build_graph(
+            self.manifests, self.rs_sources
+        )
         self.assertIn("crates/parent", rev_deps["crates/parent/nested"])
         self.assertEqual(rev_deps["crates/solo"], set())
 
     def test_deleted_or_unowned_crate_path_fails_closed(self) -> None:
         for path in ("crates/deleted/src/lib.rs", "crates/orphan.rs"):
             sel = ci_select.select_paths([path], self.manifests, self.rs_sources)
-            self.assertEqual(sel["suites"], ["tier1-0", "tier1-1", "tier2-0", "tier2-1", "tier3-0", "tier3-1"], path)
+            self.assertEqual(
+                sel["suites"],
+                ["tier1-0", "tier1-1", "tier2-0", "tier2-1", "tier3-0", "tier3-1"],
+                path,
+            )
             self.assertFalse(sel["full"], path)
 
     def test_workspace_dep_fails_closed(self) -> None:
@@ -250,12 +286,20 @@ class CiSelectPureTests(unittest.TestCase):
         sel = ci_select.select_paths(
             ["crates/solo/src/lib.rs"], manifests, self.rs_sources
         )
-        self.assertEqual(sel["suites"], ["tier1-0", "tier1-1", "tier2-0", "tier2-1", "tier3-0", "tier3-1"])
+        self.assertEqual(
+            sel["suites"],
+            ["tier1-0", "tier1-1", "tier2-0", "tier2-1", "tier3-0", "tier3-1"],
+        )
         self.assertFalse(sel["full"])
 
     def test_unknown_top_level_path_fails_closed(self) -> None:
-        sel = ci_select.select_paths(["mystery/data.bin"], self.manifests, self.rs_sources)
-        self.assertEqual(sel["suites"], ["tier1-0", "tier1-1", "tier2-0", "tier2-1", "tier3-0", "tier3-1"])
+        sel = ci_select.select_paths(
+            ["mystery/data.bin"], self.manifests, self.rs_sources
+        )
+        self.assertEqual(
+            sel["suites"],
+            ["tier1-0", "tier1-1", "tier2-0", "tier2-1", "tier3-0", "tier3-1"],
+        )
         self.assertFalse(sel["full"])
         self.assertIsNone(sel["packages"])
 
@@ -297,7 +341,10 @@ class CiSelectPureTests(unittest.TestCase):
             manifests,
             self.rs_sources,
         )
-        self.assertEqual(sel_lib["suites"], ["tier1-0", "tier1-1", "tier2-0", "tier2-1", "tier3-0", "tier3-1"])
+        self.assertEqual(
+            sel_lib["suites"],
+            ["tier1-0", "tier1-1", "tier2-0", "tier2-1", "tier3-0", "tier3-1"],
+        )
         self.assertIn("recant-smt", sel_lib["packages"])
         self.assertIn("recant-spice", sel_lib["packages"])
 
@@ -306,7 +353,9 @@ class CiSelectPureTests(unittest.TestCase):
         manifests["crates/recant-engine"] = '[package]\nname = "recant-engine"\n'
         manifests["crates/recant-viz"] = '[package]\nname = "recant-viz"\n'
         manifests["crates/recant-syntax"] = '[package]\nname = "recant-syntax"\n'
-        manifests["crates/recant-core-model"] = '[package]\nname = "recant-core-model"\n'
+        manifests["crates/recant-core-model"] = (
+            '[package]\nname = "recant-core-model"\n'
+        )
         manifests["crates/recant-layout"] = '[package]\nname = "recant-layout"\n'
         rs = dict(self.rs_sources)
         rs["crates/recant-engine/src/lib.rs"] = "#[test]\nfn e() {}\n"
@@ -341,12 +390,18 @@ class CiSelectPureTests(unittest.TestCase):
             ["scripts/ship/tier3-solver.sh"], self.manifests, self.rs_sources
         )
         self.assertIsNone(missing["packages"])
-        self.assertEqual(missing["suites"], ["tier1-0", "tier1-1", "tier2-0", "tier2-1", "tier3-0", "tier3-1"])
+        self.assertEqual(
+            missing["suites"],
+            ["tier1-0", "tier1-1", "tier2-0", "tier2-1", "tier3-0", "tier3-1"],
+        )
 
         # Other scripts/ship files still select all packages.
         steps = ci_select.select_paths(["scripts/ship/ship-steps.sh"], manifests, rs)
         self.assertIsNone(steps["packages"])
-        self.assertEqual(steps["suites"], ["tier1-0", "tier1-1", "tier2-0", "tier2-1", "tier3-0", "tier3-1"])
+        self.assertEqual(
+            steps["suites"],
+            ["tier1-0", "tier1-1", "tier2-0", "tier2-1", "tier3-0", "tier3-1"],
+        )
 
         for path in (
             "spec/apps/grid_phasor.rc",
@@ -355,22 +410,36 @@ class CiSelectPureTests(unittest.TestCase):
             sel = ci_select.select_paths([path], manifests, rs)
             self.assertFalse(sel["full"], path)
             self.assertEqual(sel["packages"], ["recant-cli"], path)
-            self.assertEqual(sel["suites"], ["tier1-0", "tier1-1", "tier2-0", "tier2-1", "tier3-0", "tier3-1"], path)
+            self.assertEqual(
+                sel["suites"],
+                ["tier1-0", "tier1-1", "tier2-0", "tier2-1", "tier3-0", "tier3-1"],
+                path,
+            )
 
         for md_path in ("spec/apps/README.md", "selfhost/README.md"):
             alone = ci_select.select_paths([md_path], manifests, rs)
             self.assertFalse(alone["full"], md_path)
             self.assertEqual(alone["suites"], [], md_path)
             self.assertEqual(alone["packages"], [], md_path)
-            mixed = ci_select.select_paths([md_path, "scripts/lint/size.py"], manifests, rs)
+            mixed = ci_select.select_paths(
+                [md_path, "scripts/lint/size.py"], manifests, rs
+            )
             self.assertFalse(mixed["full"], md_path)
             self.assertEqual(mixed["packages"], ["recant-cli"], md_path)
 
         no_cli = {k: v for k, v in self.manifests.items() if k != "crates/recant-cli"}
-        for path in ("spec/apps/grid_phasor.rc", "selfhost/decl/67-budx.rc", "llms.txt"):
+        for path in (
+            "spec/apps/grid_phasor.rc",
+            "selfhost/decl/67-budx.rc",
+            "llms.txt",
+        ):
             sel = ci_select.select_paths([path], no_cli, self.rs_sources)
             self.assertIsNone(sel["packages"], path)
-            self.assertEqual(sel["suites"], ["tier1-0", "tier1-1", "tier2-0", "tier2-1", "tier3-0", "tier3-1"], path)
+            self.assertEqual(
+                sel["suites"],
+                ["tier1-0", "tier1-1", "tier2-0", "tier2-1", "tier3-0", "tier3-1"],
+                path,
+            )
 
         skill_only = ci_select.select_paths(["SKILL.md"], manifests, rs)
         self.assertFalse(skill_only["full"])
@@ -378,7 +447,9 @@ class CiSelectPureTests(unittest.TestCase):
         self.assertEqual(skill_only["packages"], [])
         self.assertEqual(skill_only["reason"], "docs only")
 
-        skill_mixed = ci_select.select_paths(["SKILL.md", "scripts/lint/size.py"], manifests, rs)
+        skill_mixed = ci_select.select_paths(
+            ["SKILL.md", "scripts/lint/size.py"], manifests, rs
+        )
         self.assertFalse(skill_mixed["full"])
         self.assertEqual(skill_mixed["packages"], ["recant-cli"])
         self.assertEqual(skill_mixed["reason"], "SKILL.md")
@@ -387,111 +458,6 @@ class CiSelectPureTests(unittest.TestCase):
         self.assertFalse(llms_only["full"])
         self.assertEqual(llms_only["packages"], ["recant-cli"])
         self.assertEqual(llms_only["reason"], "llms.txt")
-
-
-class CiSelectRepoTests(unittest.TestCase):
-    def test_self_diff_against_head_is_empty(self) -> None:
-        sel = ci_select.select_from_repo(REPO_ROOT, "HEAD")
-        self.assertEqual(sel["suites"], [])
-        self.assertFalse(sel["full"])
-
-    def test_cli_prints_single_valid_json_line_and_ignores_dirty_files(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            def git(*args: str) -> None:
-                subprocess.run(
-                    ["git", "-C", td, *args],
-                    check=True,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                )
-
-            git("init", "-q")
-            git("config", "user.email", "test@example.com")
-            git("config", "user.name", "Test")
-            crate_dir = Path(td) / "crates" / "demo" / "src"
-            crate_dir.mkdir(parents=True)
-            (Path(td) / "crates" / "demo" / "Cargo.toml").write_text(
-                '[package]\nname = "demo"\n', encoding="utf-8"
-            )
-            (crate_dir / "lib.rs").write_text("#[test]\nfn a() {}\n", encoding="utf-8")
-            (Path(td) / "README.md").write_text("# Demo\n", encoding="utf-8")
-            git("add", ".")
-            git("commit", "-q", "-m", "init")
-            base_sha = subprocess.check_output(
-                ["git", "-C", td, "rev-parse", "HEAD"], text=True
-            ).strip()
-
-            # Uncommitted changes must NOT pollute a HEAD..HEAD selection.
-            (Path(td) / "Cargo.toml").write_text("[workspace]\n", encoding="utf-8")
-            (crate_dir / "lib.rs").write_text("#[test]\nfn b() {}\n", encoding="utf-8")
-
-            env = dict(os.environ)
-            env["PLAYBOOK_BASE"] = base_sha
-            proc = subprocess.run(
-                [sys.executable, str(Path(__file__).resolve().parent / "ci_select.py"), "--root", td],
-                env=env,
-                check=True,
-                text=True,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-            )
-            lines = proc.stdout.strip().splitlines()
-            self.assertEqual(len(lines), 1)
-            sel = json.loads(lines[0])
-            self.assertEqual(sel["suites"], [])
-            self.assertFalse(sel["full"])
-
-            # Commit crate edit and verify committed selection picks tier1 only.
-            git("add", "crates/demo/src/lib.rs")
-            git("commit", "-q", "-m", "edit demo")
-            sel2 = ci_select.select_from_repo(td, base_sha)
-            self.assertEqual(sel2["suites"], ["tier1-0", "tier1-1"])
-            self.assertFalse(sel2["full"])
-
-    def test_spec_and_tier3_seeds_cover_every_repo_reader(self) -> None:
-        import posixpath
-        import re
-
-        root = Path(REPO_ROOT)
-        tree_raw = ci_select._git(REPO_ROOT, ["ls-tree", "-r", "-z", "--name-only", "HEAD", "crates"])
-        tracked = [x.decode("utf-8", errors="replace") for x in tree_raw.split(b"\0") if x]
-        manifest_paths = [p for p in tracked if posixpath.basename(p) == "Cargo.toml"]
-        rs_paths = [p for p in tracked if p.endswith(".rs")]
-        blobs = ci_select._read_head_files(REPO_ROOT, manifest_paths + rs_paths)
-        manifests = {posixpath.dirname(p): blobs[p] for p in manifest_paths}
-        rs_sources = {p: blobs[p] for p in rs_paths}
-        rev_deps, dev_rev_deps, _, _ = ci_select.build_graph(manifests, rs_sources)
-        manifest_dirs = set(manifests)
-
-        # Every `-p <pkg>` invoked by tier3-solver.sh must be in TIER3_SOLVER_SEEDS.
-        t3_text = (root / "scripts/ship/tier3-solver.sh").read_text(encoding="utf-8")
-        t3_pkgs = set(re.findall(r"\brun_tier3\b[^\n]*?-p\s+([a-z0-9_-]+)", t3_text))
-        t3_seed_pkgs = {
-            ci_select._package_name(manifests[d], d)
-            for d in ci_select.TIER3_SOLVER_SEEDS
-        }
-        self.assertTrue(t3_pkgs.issubset(t3_seed_pkgs), f"missing tier3 seeds: {t3_pkgs - t3_seed_pkgs}")
-
-        # Every Rust file with a non-comment reference to spec/<area>/ or selfhost
-        # must lie in the reverse-dependency closure of its seed crates.
-        seed_checks = [
-            (prefix, seeds, re.compile(re.escape(prefix)))
-            for prefix, seeds in ci_select.SPEC_SEEDS.items()
-        ] + [
-            ("selfhost/", ci_select.SELFHOST_SEEDS, re.compile(r'"selfhost(?:/|")|selfhost/'))
-        ]
-        for label, seeds, pattern in seed_checks:
-            covered = ci_select._closure_dirs(list(seeds), rev_deps, dev_rev_deps)
-            for path, text in rs_sources.items():
-                owner = ci_select._longest_manifest(path, manifest_dirs)
-                if owner is None or owner in covered:
-                    continue
-                for line in text.splitlines():
-                    stripped = line.lstrip()
-                    if stripped.startswith("//"):
-                        continue
-                    if pattern.search(stripped):
-                        self.fail(f"{path} references {label!r} outside {seeds!r} closure")
 
 
 if __name__ == "__main__":

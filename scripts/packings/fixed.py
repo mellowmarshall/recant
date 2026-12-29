@@ -10,8 +10,8 @@ def signed_bits(x):
     return 1 + (x if x >= 0 else ~x).bit_length()
 
 
-def bounds(plane, inputs):
-    temporary, result = plane.expanded()
+def bounds(forms, inputs):
+    temporary, result = forms
 
     def interval(row):
         lo = hi = 0
@@ -34,16 +34,17 @@ class Layout:
     accumulator: int
 
 
-def layout(tile: Tile, bits):
+def layout(tile: Tile, bits, forms=None):
+    u, v, w = forms or [p.expanded() for p in tile.planes]
     half = 1 << (bits - 1)
     inputs = [(-half, half - 1)] * tile.n**2
-    a, left = bounds(tile.u, inputs)
-    b, right = bounds(tile.v, inputs)
+    a, left = bounds(u, inputs)
+    b, right = bounds(v, inputs)
     products = []
     for x, y in zip(a, b):
         values = [i * j for i, j in product(x, y)]
         products.append((min(values), max(values)))
-    _, acc = bounds(tile.w, products)
+    _, acc = bounds(w, products)
     return Layout(left, right, acc)
 
 
@@ -60,7 +61,7 @@ def execute(plane, inputs, width):
         peak = max(peak, abs(value))
         wires.append(wrap(value, width))
     outputs = [wrap(wires[i] * scale, width) for i, scale in plane.outputs]
-    return outputs, peak
+    return outputs, max(peak, max(map(abs, outputs)))
 
 
 def evaluate(tile, a, b, widths):

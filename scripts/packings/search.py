@@ -1,4 +1,3 @@
-from fractions import Fraction
 from itertools import permutations, product
 from math import prod
 
@@ -83,22 +82,6 @@ def candidates(n):
             yield f"{label} x Winograd", compose(base, winograd())
 
 
-def objectives(row):
-    return (
-        row["rank"],
-        row["adds"],
-        row["signed_numerator_bits"],
-        row["max_denominator"],
-        Fraction(row["max_abs_w"]),
-        Fraction(row["frobenius_product_squared"]),
-        Fraction(row["unit_box_amplification_bound"]),
-        *(r["adder_cnot"] for r in row["fixed"].values()),
-        *(r["total_cnot"] for r in row["fixed"].values()),
-        *(r["total_toffoli"] for r in row["fixed"].values()),
-        *(r["accumulator_bits"] for r in row["fixed"].values()),
-    )
-
-
 def frontier(costs):
     for point in costs:
         yield not any(
@@ -108,13 +91,13 @@ def frontier(costs):
 
 
 def pareto(rows):
-    costs = [objectives(r) for r in rows]
-    sampled = [
-        cost
-        + tuple(-m["min_snr_db"] for m in row["mzi"])
-        + tuple(m["max_paired_loss_db"] for m in row["mzi"])
-        for row, cost in zip(rows, costs)
-    ]
+    costs = [(r["rank"], r["adds"]) for r in rows]
+    sampled = [(r["rank"], -min(m["min_snr_db"] for m in r["mzi"])) for r in rows]
     for row, exact, noisy in zip(rows, frontier(costs), frontier(sampled)):
         row["pareto_exact"] = exact
         row["pareto_with_noise"] = noisy
+    for bits in rows[0]["energy"]:
+        entries = [row["energy"][bits] for row in rows]
+        gates = [(r["total_cnot"], r["total_toffoli"]) for r in entries]
+        for entry, efficient in zip(entries, frontier(gates)):
+            entry["pareto_gates"] = efficient

@@ -31,6 +31,10 @@ tier1_guard() { # CORES
   echo "$secs"
 }
 
+packing_tests() {
+  runlog --ci-suite packings -- timeout -k 15 360 python3 -B -W error -m unittest discover -s scripts/packings -t .
+}
+
 ci() (
   local rc=0 ci_data_root tools work manifest cores build_jobs=4
   local t1_workers=2 t1_threads=2 t1_helpers=2 t2_workers=2 t2_threads=2 t3_shard_budget=2
@@ -66,6 +70,7 @@ if isinstance(tgts, dict) and tgts:
     print(json.dumps(tgts, separators=(",", ":")))' "$sel_json") || return $?
   while IFS= read -r suite; do
     case "$suite" in
+      packings) packing_tests || return $? ;;
       tier1-*) need_t1=1 ;;
       tier2-*) need_t2=1 ;;
       tier3-*) need_t3=1 ;;

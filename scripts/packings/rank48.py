@@ -1,6 +1,8 @@
 from .constructions import bilinear
 
-SOURCE = "https://github.com/jgdumas/plinopt/tree/8548506471782d3f68fe7ef3ff8b77c6457d4b49/data"
+PLINOPT_DATA = "https://github.com/jgdumas/plinopt/tree/8548506471782d3f68fe7ef3ff8b77c6457d4b49/data"
+
+FACTORS = ("4x4x4_48_accurate-Ginfinf128", "4x4x4_48_sparse-nnz616")
 
 HALF_UNITS = {".": 0, "+": 2, "-": -2, "p": 1, "m": -1, "P": 4, "M": -4}
 

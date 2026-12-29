@@ -93,9 +93,19 @@ def simulate(tile, cases, targets, bits, sigma, seed, receiver):
     return snr(signal, error), trial_snr
 
 
-def noise_report(tile, cases, targets, bits, sigma, seed, receiver, reference):
-    db, trials = simulate(tile, cases, targets, bits, sigma, seed, receiver)
-    base_db, base = reference.setdefault((bits, sigma), (db, trials))
+def noise_report(rows):
+    schoolbook = next(row for row in rows if row["scheme"] == "schoolbook")
+    reference = schoolbook["mzi"]
+    for row in rows:
+        row["mzi"] = [
+            noise_metrics(bits, sigma, run, reference[bits, sigma])
+            for (bits, sigma), run in row["mzi"].items()
+        ]
+
+
+def noise_metrics(bits, sigma, run, reference):
+    db, trials = run
+    base_db, base = reference
     worst = max(before - after for before, after in zip(base, trials, strict=True))
     return {
         "input_bits": bits,

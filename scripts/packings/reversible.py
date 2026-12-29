@@ -59,7 +59,9 @@ def linear(program, wires, width, counts, reverse=False):
         left = shifted(wires, a, width)
         right = shifted(wires, b, width)
         counts["copy_cnot"] += width - a.scale.bit_length() + 1 if a.scale else 0
-        counts["copy_cnot"] += 2 * (width - abs(b.scale).bit_length() + 1)
+        counts["copy_cnot"] += (
+            2 * (width - abs(b.scale).bit_length() + 1) if b.scale else 0
+        )
         dst = wires.pop() if reverse else left
         result = ripple(right, dst, (b.scale < 0) ^ reverse, counts, "adder")
         if reverse:
@@ -110,4 +112,54 @@ def replay(tile, bits, widths, cases, expected):
         counts["copy_cnot"] + counts["multiplier_cnot"] + counts["adder_cnot"]
     )
     counts["total_toffoli"] = counts["multiplier_toffoli"] + counts["adder_toffoli"]
+    counts.update(workspace(tile, bits, widths))
     return dict(counts)
+
+
+def workspace(tile, bits, widths):
+    left, right, acc = widths.left, widths.right, widths.accumulator
+    product = left + right
+    retained = peak = 0
+    for plane, width in ((tile.u, left), (tile.v, right)):
+        if plane.gates:
+            retained += len(plane.gates) * width
+            peak = max(peak, retained + width + 1)
+    retained += tile.rank * product
+    padding = sum(any(t.scale > 1 for t in plane.outputs) for plane in (tile.u, tile.v))
+    peak = max(peak, retained + product + 1 + padding)
+    if tile.w.gates:
+        peak = max(peak, retained + (len(tile.w.gates) + 1) * acc + 1)
+    io = tile.n**2 * (4 * bits + tile.n.bit_length() - 1)
+    return {"ancilla_bits": peak, "workspace_bits": peak + io}
+
+
+def copy_profile(plane):
+    words = omitted = 0
+    for a, b in plane.gates:
+        for tap, repeat in ((a, 1), (b, 2)):
+            if tap.scale:
+                words += repeat
+                omitted += repeat * (abs(tap.scale).bit_length() - 1)
+    return len(plane.gates), words, omitted
+
+
+def gate_counts(tile, bits, widths, profiles):
+    left, right = widths.left, widths.right
+    linear = 0
+    copies = 0
+    for (adds, words, omitted), width in zip(
+        profiles, (left, right, widths.accumulator), strict=True
+    ):
+        linear += adds * width
+        copies += words * width - omitted
+    copies = 2 * copies + tile.n**2 * (2 * bits + tile.n.bit_length() - 1)
+    partial = tile.rank * right * (2 * left + right + 1) // 2
+    return {
+        "adder_cnot": 8 * linear,
+        "adder_toffoli": 4 * linear,
+        "copy_cnot": copies,
+        "multiplier_cnot": 8 * partial,
+        "multiplier_toffoli": 8 * partial,
+        "total_cnot": 8 * (linear + partial) + copies,
+        "total_toffoli": 4 * linear + 8 * partial,
+    }

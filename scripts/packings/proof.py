@@ -20,7 +20,7 @@ def exact_rows(tile: Tile):
         yield [{i: Fraction(x, d) for i, x in row.items()} for row in rows]
 
 
-def prove(tile: Tile):
+def residual_blocks(tile: Tile):
     u, v, w = exact_rows(tile)
     n = tile.n
     m = n * n
@@ -29,8 +29,6 @@ def prove(tile: Tile):
         for left, right in zip(u, v, strict=True)
     ]
     zero = Fraction(0)
-    largest = zero
-    checked = 0
     for out, weights in enumerate(w):
         actual = [zero] * (m * m)
         for r, scale in weights.items():
@@ -39,6 +37,13 @@ def prove(tile: Tile):
         p, q = divmod(out, n)
         for j in range(n):
             actual[(p * n + j) * m + j * n + q] -= 1
+        yield actual
+
+
+def prove(tile: Tile):
+    checked = 0
+    largest = Fraction(0)
+    for actual in residual_blocks(tile):
         largest = max(largest, max(map(abs, actual)))
         checked += len(actual)
     return checked, largest

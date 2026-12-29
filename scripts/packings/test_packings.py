@@ -1,21 +1,36 @@
+import csv
 import json
 import math
 import subprocess
 import sys
+import tempfile
 import unittest
+from collections import Counter
+from pathlib import Path
 from fractions import Fraction
 
 from scripts.packings.constructions import polynomial, schoolbook
 from scripts.packings.energy import crossover
-from scripts.packings.linear import Tap
-from scripts.packings.photonic import Receiver, detect, field, quantize
+from scripts.packings.fixed import execute, extremes, layout, multiply
+from scripts.packings.linear import Linear, Tap
+from scripts.packings.reversible import linear, replay
+from scripts.packings.short_schedule import short_schedule
+from scripts.packings.photonic import (
+    Receiver,
+    detect,
+    field,
+    noise_report,
+    quantize,
+    samples,
+    simulate,
+)
 from scripts.packings.proof import prove
 from scripts.packings.search import frontier
 
 
 def command(*args):
     return subprocess.run(
-        [sys.executable, "-W", "error", "-m", "scripts.packings", *args],
+        [sys.executable, "-B", "-W", "error", "-m", "scripts.packings", *args],
         text=True,
         capture_output=True,
         timeout=240,
@@ -132,28 +147,127 @@ class PackingTests(unittest.TestCase):
         self.assertAlmostEqual(abs(bright) ** 2 / abs(dark) ** 2, 1e4)
         self.assertAlmostEqual(detect(bright, -bright, r, 0), -1)
         self.assertAlmostEqual(detect(dark, dark, r, 0), 1e-4)
+        self.assertAlmostEqual(detect(dark, dark.conjugate(), r, 0), -1e-4)
         self.assertGreater(r.variance(2), r.variance(0))
         self.assertGreater(r.variance(0), 0)
         self.assertAlmostEqual(field(1, math.pi, 0.5, 0).real, -1.5)
 
+    def test_schoolbook_reference_is_order_independent(self):
+        source = list(samples(2, 4, 17))
+        cases = [(quantize(a, 8), quantize(b, 8)) for a, b, _ in source]
+        targets = [c for _, _, c in source]
+        rows = [
+            {
+                "scheme": name,
+                "mzi": {
+                    (8, 0.01): simulate(tile, cases, targets, 8, 0.01, 18, Receiver())
+                },
+            }
+            for name, tile in (
+                ("polynomial", polynomial()),
+                ("schoolbook", schoolbook(2)),
+            )
+        ]
+        noise_report(rows)
+        self.assertEqual(rows[1]["mzi"][0]["loss_db"], 0)
+        self.assertGreater(rows[0]["mzi"][0]["loss_db"], 0)
+
+    def test_output_shift_and_zero_second_operand(self):
+        plane = Linear(1)
+        wire = plane.combine(Tap(0), Tap(0, 0))
+        plane.finish([wire.times(2)])
+        self.assertEqual(execute(plane, [-3], 4), ([-6], 6))
+        counts = Counter()
+        wires = [[1, 0, 1, 1]]
+        self.assertEqual(linear(plane, wires, 4, counts), [[0, 1, 0, 1]])
+        self.assertEqual(counts["copy_cnot"], 4)
+        linear(plane, wires, 4, counts, True)
+        self.assertEqual(wires, [[1, 0, 1, 1]])
+
     def test_energy_and_strict_crossover(self):
-        prices = self.tiles[4]["short"]["energy"]
-        self.assertEqual(
-            prices["word_add"]["beats_at_ratio"],
-            {"schoolbook": ">149/16", "Strassen": "always"},
-        )
-        self.assertEqual(prices["word_add"]["fJ"]["63.60/1.070"], 3263.59)
+        for n, name, threshold, first, mcnot in (
+            (4, "short", ">1427/8", 42, 99840),
+            (8, "short x Winograd", ">6295/44", 37, 927360),
+            (8, "accurate x Strassen", ">4261/22", 32, 698880),
+        ):
+            row = self.tiles[n][name]
+            self.assertEqual(row["first_win_bits"]["schoolbook_total_gates"], first)
+            self.assertGreaterEqual(
+                row["first_win_bits"]["schoolbook_both_gate_types"], first
+            )
+            self.assertEqual(
+                row["energy"]["8"]["bit_add_break_even_vs_schoolbook"], threshold
+            )
+            self.assertEqual(row["energy"]["8"]["multiplier_cnot"], mcnot)
+            for bits in ("8", "16"):
+                cost = row["energy"][bits]
+                base = self.tiles[n]["schoolbook"]["energy"][bits]
+                for k in ("total_cnot", "total_toffoli"):
+                    self.assertGreater(cost[k], base[k])
+                    self.assertEqual(cost[k], row["fixed"][bits][k])
+                self.assertAlmostEqual(cost["cnot_fJ"], cost["total_cnot"] * 1.07)
+                self.assertAlmostEqual(
+                    cost["equal_gate_fJ"], cost["total_gates"] * 1.07
+                )
+                self.assertGreater(cost["bit_add_delta_vs_schoolbook_at_30"], 0)
         self.assertEqual(crossover(64, 144, 64, 48), "never")
         self.assertEqual(crossover(64, 48, 49, 198), "<10")
-        self.assertGreater(
-            prices["adder_cnot_8"]["fJ"]["30"], prices["forward_bit_add_8"]["fJ"]["30"]
+
+    def test_width_boundary_with_gate_replay(self):
+        for bits in (41, 42):
+            cases = list(extremes(4, bits))
+            expected = [multiply(a, b, 4) for a, b in cases]
+            totals = []
+            for tile in (schoolbook(4), short_schedule()):
+                counts = replay(tile, bits, layout(tile, bits), cases, expected)
+                totals.append(counts["total_cnot"] + counts["total_toffoli"])
+            self.assertEqual(totals[1] < totals[0], bits == 42)
+
+    def test_workspace_and_frontiers(self):
+        for n, rows in self.tiles.items():
+            for r in rows.values():
+                self.assertEqual(set(r["energy"]), {"8", "16", "24", "32", "48", "64"})
+                for b, entry in r["energy"].items():
+                    io = n * n * (4 * int(b) + n.bit_length() - 1)
+                    self.assertEqual(
+                        entry["workspace_bits"], entry["ancilla_bits"] + io
+                    )
+                    self.assertGreaterEqual(
+                        entry["ancilla_bits"],
+                        r["rank"] * (entry["left_bits"] + entry["right_bits"]),
+                    )
+            self.assertTrue(rows["schoolbook"]["energy"]["8"]["pareto_gates"])
+            self.assertFalse(rows["polynomial"]["pareto_exact"])
+            self.assertFalse(rows["polynomial"]["pareto_with_noise"])
+        self.assertEqual(
+            self.tiles[4]["schoolbook"]["fixed"]["8"]["ancilla_bits"],
+            64 * 16 + 49 * 18 + 1,
         )
 
     def test_cli_replay_and_reject_invalid_trials(self):
-        run = command(
-            "--size", "4", "--seed", str(self.report["seed"]), "--trials", "3"
-        )
-        self.assertEqual(run.returncode, 0, run.stderr)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "results.csv"
+            run = command(
+                "--size",
+                "4",
+                "--seed",
+                str(self.report["seed"]),
+                "--trials",
+                "3",
+                "--csv",
+                str(path),
+            )
+            self.assertEqual(run.returncode, 0, run.stderr)
+            with path.open(newline="", encoding="utf-8") as csvfile:
+                rows = list(csv.DictReader(csvfile))
+        self.assertEqual(len(rows), 11 * 6)
+        for r in rows:
+            sample = self.tiles[4][r["scheme"]]
+            bits = r["input_bits"]
+            self.assertEqual(
+                int(r["total_gates"]), sample["energy"][bits]["total_gates"]
+            )
+            self.assertEqual(bool(r["mzi_0.01_snr_db"]), bits in ("8", "16"))
         self.assertEqual(
             json.loads(run.stdout)["tiles"], {"4": self.report["tiles"]["4"]}
         )

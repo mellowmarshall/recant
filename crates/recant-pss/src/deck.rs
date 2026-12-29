@@ -28,40 +28,48 @@ pub fn channel(i: usize, asap: bool) -> String {
     }
 }
 
+pub fn sensed_nodes(c: &Circuit) -> std::collections::BTreeSet<usize> {
+    c.mos
+        .iter()
+        .flat_map(|m| m.nodes.into_iter().chain([m.body]))
+        .filter(|&i| i != 0)
+        .collect()
+}
+
 fn deck(o: &Run) -> String {
     let c = &o.cell;
     let asap = o.kind == "asap7";
     let root = o.root.display();
+    let corner = o.corner.unwrap_or(crate::corners::TT);
+    let section = corner.section;
+    let temp = corner.temp;
+    let audit = o.corner.is_some();
     let header = if asap {
         format!(".include {root}/asap7_tt_osdi.lib")
     } else {
         format!(
-            ".include {root}/design.ngspice\n.param sw_stat_global=0 sw_stat_mismatch=0\n.lib {root}/sm141064.ngspice typical"
+            ".include {root}/design.ngspice\n.param sw_stat_global=0 sw_stat_mismatch=0\n.lib {root}/sm141064.ngspice {section}"
         )
     };
     let v = c.vdd;
     let a = 0.055 / c.hz;
     let b = 0.065 / c.hz;
     let mut text = format!(
-        "* four phase PSS reference\n{header}\n.temp 27\n.option klu method=trap maxord=2 gmin=1e-14 reltol=2e-5 abstol=1e-14 itl4=120\nVcore vdd 0 {v}\nVld ld 0 PWL(0 {v} {a:e} {v} {b:e} 0)\nVldb ldb 0 PWL(0 0 {a:e} 0 {b:e} {v})\n"
+        "* four phase PSS reference\n{header}\n.temp {temp}\n.option klu method=trap maxord=2 gmin=1e-14 reltol=2e-5 abstol=1e-14 itl4=120\nVcore vdd 0 {v}\nVld ld 0 PWL(0 {v} {a:e} {v} {b:e} 0)\nVldb ldb 0 PWL(0 0 {a:e} 0 {b:e} {v})\n"
     );
     let mut saved: Vec<_> = ["i(vcore)", "i(vld)", "i(vldb)", "v(ld)", "v(ldb)"]
         .map(String::from)
         .to_vec();
+    if c.shifted {
+        writeln!(text, "Vret vclamp 0 {}", c.low).unwrap();
+        saved.push("i(vret)".into());
+    }
     if c.tank.is_some() {
         oscillator(c, &mut text, &mut saved);
     }
     for k in 0..4 {
         if c.tank.is_none() {
-            writeln!(
-                text,
-                "Vp{k} p{k} 0 sin({} {} {} 0 0 {})",
-                (v + c.low) / 2.,
-                (v - c.low) / 2.,
-                c.hz,
-                -90 * (k as i32)
-            )
-            .unwrap();
+            c.drive(&mut text, k);
             saved.push(format!("i(vp{k})"));
         }
         writeln!(
@@ -94,20 +102,39 @@ fn deck(o: &Run) -> String {
         for &i in &c.memory {
             writeln!(text, ".ic v({})={}", net(i), c.initial[i]).unwrap();
         }
+        let terminal = |j| {
+            if audit && j != 0 {
+                format!("term{j}")
+            } else {
+                net(j)
+            }
+        };
+        if audit {
+            for j in sensed_nodes(c) {
+                writeln!(text, "Vsense{j} {} {} 0", net(j), terminal(j)).unwrap();
+                saved.push(format!("i(vsense{j})"));
+            }
+        }
         for (i, m) in c.mos.iter().enumerate() {
-            let [g, d, s] = m.nodes.map(net);
+            let [g, d, s] = m.nodes.map(terminal);
             writeln!(
                 text,
                 "{prefix}{copy}_{i} {d} {g} {s} {} {}{suffix}",
-                net(m.body),
+                terminal(m.body),
                 c.models[m.model]
             )
             .unwrap();
             if copy == 0 {
                 saved.push(channel(i, asap));
+                if audit {
+                    saved.extend([format!("@m0_{i}[ibd]"), format!("@m0_{i}[ibs]")]);
+                }
             }
         }
         for (i, &(a, b, cap)) in c.caps.iter().enumerate() {
+            if audit {
+                saved.push(format!("@c0_{i}[i]"));
+            }
             writeln!(
                 text,
                 "C{copy}_{i} {} {} {:e}",
@@ -191,7 +218,13 @@ fn verify(root: &Path, asap: bool) -> Result<()> {
 
 pub fn simulate(o: &Run) -> Result<(Vec<u8>, f64)> {
     verify(&o.root, o.kind == "asap7")?;
-    let run = o.root.join(format!("reference-{}", std::process::id()));
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    let run = o.root.join(format!(
+        "reference-{}-{}",
+        std::process::id(),
+        SEQUENCE.fetch_add(1, Ordering::Relaxed)
+    ));
     fs::create_dir(&run).map_err(|e| e.to_string())?;
     fs::write(run.join("run.cir"), deck(o)).map_err(|e| e.to_string())?;
     let start = Instant::now();

@@ -61,5 +61,91 @@ fn gf180_pss_and_troughs() {
             invoke(&[cell, "--trough", "-0.25", "--live", "--intervals", "32"]);
         }
     }
+    discovery_replay(&root);
+    weak_return(&root);
     fs::remove_dir_all(root).unwrap();
+}
+
+fn discovery_replay(root: &std::path::Path) {
+    use crate::{
+        corners::{Bank, CORNERS},
+        sizing::{BASE, Design},
+    };
+    let mut o = parse(
+        [root.to_str().unwrap(), "xor", "--steps", "576"]
+            .into_iter()
+            .map(String::from),
+    )
+    .unwrap();
+    let design = Design {
+        third: -80,
+        trough: -20,
+        shifted: true,
+        pass: 400,
+        keeper: 350,
+        ..BASE
+    };
+    o.cell = design.circuit(&o.cell).unwrap();
+    let mut bank = Bank::default();
+    bank.bind(root, &mut o.cell, 48).unwrap();
+    let (energy, _) = crate::discover::measure(&mut o, &bank, true).unwrap();
+    assert!(energy[2] > energy[1] && energy[1] > energy[0]);
+    let ss = fs::read_dir(root)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| {
+            p.file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with("discovery-SS-")
+                && p.extension().is_some_and(|s| s == "lut")
+        })
+        .unwrap();
+    let model = fs::read_to_string(ss.with_extension("models")).unwrap();
+    assert!(crate::lut::load(&ss, &[model], 48, true, CORNERS[0].name).is_err());
+}
+
+fn weak_return(root: &std::path::Path) {
+    use crate::{corners::TT, deck, lut, parity, reference, report, shooting};
+    let mut o = parse(
+        [root.to_str().unwrap(), "weak", "--trough", "-0.15"]
+            .into_iter()
+            .map(String::from),
+    )
+    .unwrap();
+    o.corner = Some(TT);
+    run(parse(
+        [root.to_str().unwrap(), "weak"]
+            .into_iter()
+            .map(String::from),
+    )
+    .unwrap())
+    .unwrap();
+    let tables = lut::load(
+        &root.join("weak-extended-48.lut"),
+        &o.cell.models,
+        48,
+        true,
+        "TT",
+    )
+    .unwrap();
+    let [fixed, shifted] = [false, true].map(|shifted| {
+        o.cell.shape(-0.15, 0., shifted).unwrap();
+        let r = shooting::solve(&o.cell, &tables, o.steps).unwrap();
+        let bits = parity::bits(&o.cell, &r.trace).unwrap();
+        let (bytes, seconds) = deck::simulate(&o).unwrap();
+        let g = reference::measure(&o, &bytes, seconds).unwrap();
+        let p = parity::compare(&o, &r, &g).unwrap();
+        assert!(p.core_pct.abs() <= 0.5);
+        println!(
+            "return shifted={shifted} {}",
+            report::json(&o, &r, 0., 0., bits, Some((&g, &p)))
+        );
+        g.ledger
+    });
+    assert!(fixed.reverse > fixed.core * 0.5);
+    assert!(shifted.reverse < fixed.reverse * 0.01);
+    assert!(shifted.core < fixed.core * 0.2);
 }

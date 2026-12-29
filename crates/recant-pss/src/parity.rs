@@ -170,7 +170,10 @@ pub fn compare(o: &Run, r: &Orbit, g: &Reference) -> Result<Parity> {
             && relative(e.weak, s.weak).abs() <= 1.
             && (c.low == 0. || relative(e.reverse, s.reverse).abs() <= 1.))
     {
-        return Err(format!("weak ground mismatch: {} vs {} J", e.weak, s.weak));
+        return Err(format!(
+            "weak ground mismatch: {} vs {} J, reverse {} vs {} J",
+            e.weak, s.weak, e.reverse, s.reverse
+        ));
     }
     Ok(p)
 }

@@ -105,7 +105,15 @@ def export(spice, models, intervals, extended, output):
                 f.write(data)
 
             emit(
-                struct.pack("<8sIIddd", b"RPSSTT03", n, len(models), start, step, floor)
+                struct.pack(
+                    "<8sIIddd",
+                    f"RPSS{spice.corner}03".encode("ascii"),
+                    n,
+                    len(models),
+                    start,
+                    step,
+                    floor,
+                )
             )
             for model in models:
                 data, junction, dc = sweep(spice, model, n, step, start)
@@ -124,11 +132,14 @@ def export(spice, models, intervals, extended, output):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Extract TT BSIM tables at 27 C")
+    parser = argparse.ArgumentParser(
+        description="Extract BSIM tables at a fixed PVT corner"
+    )
     parser.add_argument("workspace", type=Path)
     parser.add_argument("process", choices=["gf180", "asap7"])
     parser.add_argument("models", type=Path, help="device geometries from recant-pss")
     parser.add_argument("output", type=Path)
+    parser.add_argument("--corner", choices=["TT", "SS", "FF"], default="TT")
     parser.add_argument("--intervals", type=int, default=48)
     parser.add_argument(
         "--extended", action="store_true", help="cover -450 mV on internal nodes"
@@ -136,7 +147,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     clock = time.perf_counter()
     export(
-        Spice(args.workspace, args.process),
+        Spice(args.workspace, args.process, args.corner),
         args.models.read_text().splitlines(),
         args.intervals,
         args.extended,

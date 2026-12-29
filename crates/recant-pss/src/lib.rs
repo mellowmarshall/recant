@@ -1,7 +1,10 @@
 #![doc = "Four-phase periodic steady-state simulator."]
 mod bdf2;
 mod circuit;
+mod corners;
 mod deck;
+mod discover;
+mod external;
 mod ledger;
 #[cfg(test)]
 #[cfg(feature = "opt-in")]
@@ -12,10 +15,14 @@ mod parity;
 mod pex;
 mod reference;
 mod report;
+mod search;
 mod shooting;
+mod sizing;
 mod sparse_lu;
+mod waveform;
 
 use circuit::Circuit;
+pub use discover::{Discovery, discover};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -25,6 +32,7 @@ use std::{
 type Result<T> = std::result::Result<T, String>;
 
 struct Run {
+    corner: Option<corners::Corner>,
     root: PathBuf,
     kind: String,
     cell: Circuit,
@@ -150,6 +158,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Run> {
         return Err("expected 2 or more complete orbits up to 96 cycles".into());
     }
     Ok(Run {
+        corner: None,
         root,
         kind,
         cell,
@@ -197,7 +206,7 @@ fn run(opts: Run) -> Result<shooting::Orbit> {
             return Err(String::from_utf8_lossy(&output.stderr).into());
         }
     }
-    let tables = lut::load(&out, &c.models, opts.intervals, extended)?;
+    let tables = lut::load(&out, &c.models, opts.intervals, extended, "TT")?;
     let setup = start.elapsed().as_secs_f64();
     let ready = Instant::now();
     let r = shooting::solve(c, &tables, opts.steps)?;
@@ -225,6 +234,12 @@ fn run(opts: Run) -> Result<shooting::Orbit> {
 
 #[doc = "Run a simulation with the supplied command arguments, excluding the program name."]
 pub fn simulate(args: impl Iterator<Item = String>) -> std::result::Result<(), String> {
-    run(parse(args)?)?;
+    let mut args = args.peekable();
+    if args.peek().is_some_and(|s| s == "discover") {
+        args.next();
+        println!("{}", discover::cli(args)?);
+    } else {
+        run(parse(args)?)?;
+    }
     Ok(())
 }

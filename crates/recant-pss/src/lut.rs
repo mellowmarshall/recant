@@ -58,18 +58,28 @@ pub fn load(
     models: &[String],
     intervals: usize,
     extended: bool,
+    corner: &str,
 ) -> Result<Vec<Table>> {
     decode(
         &fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?,
         models,
         intervals,
         extended,
+        corner,
     )
 }
 
-fn decode(bytes: &[u8], models: &[String], intervals: usize, extended: bool) -> Result<Vec<Table>> {
+fn decode(
+    bytes: &[u8],
+    models: &[String],
+    intervals: usize,
+    extended: bool,
+    corner: &str,
+) -> Result<Vec<Table>> {
     let (mut buf, tail) = bytes.split_last_chunk::<4>().ok_or("empty LUT")?;
-    if crc32(buf) != u32::from_le_bytes(*tail) || &take::<8>(&mut buf)? != b"RPSSTT03" {
+    if crc32(buf) != u32::from_le_bytes(*tail)
+        || take::<8>(&mut buf)? != format!("RPSS{corner}03").as_bytes()
+    {
         return Err("bad LUT signature or checksum".into());
     }
     let n = u32::from_le_bytes(take(&mut buf)?) as usize;

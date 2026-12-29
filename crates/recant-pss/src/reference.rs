@@ -169,6 +169,9 @@ pub fn measure(o: &Run, bytes: &[u8], elapsed: f64) -> Result<Reference> {
         for y in &mut v[8..12] {
             *y *= c.tank.as_ref().map_or(0., |t| t.z);
         }
+        if c.shifted {
+            v[crate::waveform::CLAMP] = c.low;
+        }
         v
     };
     let channels = (0..c.mos.len())
@@ -190,6 +193,12 @@ pub fn measure(o: &Run, bytes: &[u8], elapsed: f64) -> Result<Reference> {
     } else {
         None
     };
+    let ret = c.shifted.then(|| raw.index("i(vret)")).transpose()?;
+    let audit = o
+        .corner
+        .is_some()
+        .then(|| Audit::new(&raw, c))
+        .transpose()?;
     let mut times = vec![start];
     times.extend(raw.times.iter().filter(|&&t| t > start && t < end));
     times.push(end);
@@ -199,7 +208,13 @@ pub fn measure(o: &Run, bytes: &[u8], elapsed: f64) -> Result<Reference> {
             / (2. * c.orbit as f64);
         let s = raw.sample(t);
         let v = nodes(&s);
-        let dc = -(1..4).map(|j| v[j] * s.at(sources[j - 1])).sum::<f64>() * dt;
+        let mut dc = -(1..4).map(|j| v[j] * s.at(sources[j - 1])).sum::<f64>() * dt;
+        if let Some(idx) = ret {
+            dc -= c.low * s.at(idx) * dt;
+        }
+        if let Some(meter) = &audit {
+            meter.step(&mut e, c, &v, &s, dt);
+        }
         e.core += dc;
         e.battery += dc;
         if let Some((bat, mid)) = battery {
@@ -241,6 +256,11 @@ pub fn measure(o: &Run, bytes: &[u8], elapsed: f64) -> Result<Reference> {
                 }
             }
         }
+    }
+    if audit.is_some() {
+        e.mos_work -= e.conduction() + e.junction;
+        e.validate()
+            .map_err(|why| format!("SPICE {why}, junction {} J", e.junction))?;
     }
     let initial = nodes(&raw.sample(start));
     let last = nodes(&raw.sample(end));
@@ -287,4 +307,50 @@ pub fn measure(o: &Run, bytes: &[u8], elapsed: f64) -> Result<Reference> {
         elapsed,
         extra_bits,
     })
+}
+
+struct Audit {
+    probes: Vec<(usize, usize)>,
+    caps: Vec<usize>,
+    junction: Vec<(usize, usize)>,
+}
+
+impl Audit {
+    fn new(raw: &Raw, c: &crate::circuit::Circuit) -> Result<Self> {
+        let probes = deck::sensed_nodes(c)
+            .into_iter()
+            .map(|i| Ok((i, raw.index(&format!("i(vsense{i})"))?)))
+            .collect::<Result<_>>()?;
+        let caps = (0..c.caps.len())
+            .map(|i| raw.index(&format!("@c0_{i}[i]")))
+            .collect::<Result<_>>()?;
+        let junction = (0..c.mos.len())
+            .map(|i| {
+                Ok((
+                    raw.index(&format!("@m0_{i}[ibd]"))?,
+                    raw.index(&format!("@m0_{i}[ibs]"))?,
+                ))
+            })
+            .collect::<Result<_>>()?;
+        Ok(Self {
+            probes,
+            caps,
+            junction,
+        })
+    }
+
+    fn step(&self, e: &mut Ledger, c: &crate::circuit::Circuit, v: &[f64], s: &Sample, dt: f64) {
+        for &(i, col) in &self.probes {
+            e.mos_work += v[i] * s.at(col) * dt;
+        }
+        for (&(a, b, _), &col) in c.caps.iter().zip(&self.caps) {
+            e.cap_work += (v[a] - v[b]) * s.at(col) * dt;
+        }
+        for (m, &(bd, bs)) in c.mos.iter().zip(&self.junction) {
+            let [_, d, source] = m.nodes;
+            let sign = if m.body == 1 { -1. } else { 1. };
+            e.junction +=
+                sign * ((v[m.body] - v[d]) * s.at(bd) + (v[m.body] - v[source]) * s.at(bs)) * dt;
+        }
+    }
 }

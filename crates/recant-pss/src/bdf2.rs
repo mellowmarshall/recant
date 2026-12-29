@@ -200,7 +200,12 @@ impl<'a> Stepper<'a> {
         let [now, prev, old] = v;
         let copies = self.c.copies as f64;
         let scale = copies / self.c.orbit as f64;
-        let dc = (1..4).map(|i| now[i] * self.residual[i]).sum::<f64>() * dt * scale;
+        let dc = (1..4)
+            .chain(self.c.shifted.then_some(crate::waveform::CLAMP))
+            .map(|i| now[i] * self.residual[i])
+            .sum::<f64>()
+            * dt
+            * scale;
         e.network_step(self.c, now, dc, dt / self.c.orbit as f64);
         for (total, p) in e.channel.iter_mut().zip(self.loss) {
             *total += p * dt * scale;

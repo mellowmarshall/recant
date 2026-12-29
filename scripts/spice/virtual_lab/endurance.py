@@ -5,7 +5,7 @@ from .engine import ledger
 
 ENDURANCE_CYCLES = 100
 LATE_CYCLES = 6
-DROOP_LIMIT_PCT = 2.0
+AMPLITUDE_LIMIT_PCT = 2.0
 DRAIN_LIMIT_PCT = 1.0
 
 
@@ -23,17 +23,25 @@ def retention(trace, rows, vdd):
     initial = (early - vdd / 2) * polarity
     remaining = (volts[:, width:] - vdd / 2) * polarity
     if not np.all(initial > 0):
-        return {"crest_droop_pct": None, "trough_droop_pct": None}
-    worst = np.min(remaining, axis=1)
-    droop = 100 * np.maximum(0, (initial - worst) / initial)
+        return {
+            "crest_droop_pct": None,
+            "trough_droop_pct": None,
+            "crest_rise_pct": None,
+            "trough_rise_pct": None,
+        }
+    change = 100 * (remaining - initial[:, None]) / initial[:, None]
+    droop = np.maximum(0, -change.min(axis=(0, 1)))
+    rise = np.maximum(0, change.max(axis=(0, 1)))
     return {
         "window_cycles": width,
         "early_crest_V": early[:, 0].tolist(),
         "early_trough_V": early[:, 1].tolist(),
         "late_crest_V": late[:, 0].tolist(),
         "late_trough_V": late[:, 1].tolist(),
-        "crest_droop_pct": float(droop[:, 0].max()),
-        "trough_droop_pct": float(droop[:, 1].max()),
+        "crest_droop_pct": float(droop[0]),
+        "trough_droop_pct": float(droop[1]),
+        "crest_rise_pct": float(rise[0]),
+        "trough_rise_pct": float(rise[1]),
     }
 
 
@@ -82,8 +90,10 @@ def stability(net, trace, case, rows, up):
     offsets = np.cumsum(gaps, axis=1) - np.arange(1, 5) * 90
     result["quad_err_deg"] = float(np.max(np.abs([gaps - 90, offsets])))
     checks.update(
-        crest_droop=within(result["crest_droop_pct"], DROOP_LIMIT_PCT),
-        trough_droop=within(result["trough_droop_pct"], DROOP_LIMIT_PCT),
+        crest_droop=within(result["crest_droop_pct"], AMPLITUDE_LIMIT_PCT),
+        trough_droop=within(result["trough_droop_pct"], AMPLITUDE_LIMIT_PCT),
+        crest_rise=within(result["crest_rise_pct"], AMPLITUDE_LIMIT_PCT),
+        trough_rise=within(result["trough_rise_pct"], AMPLITUDE_LIMIT_PCT),
         tank_drain=within(result["tank_drain_pct"], DRAIN_LIMIT_PCT),
         steady_energy=closes(result),
     )

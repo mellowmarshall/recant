@@ -198,7 +198,7 @@ def settle(paths):
 def endurance(paths):
     return [
         autonomous(
-            paths, c, "endurance", cycles=112, min_cycles=100, endurance_required=True
+            paths, c, "endurance", cycles=116, min_cycles=100, endurance_required=True
         )
         for c in CORNERS
     ]

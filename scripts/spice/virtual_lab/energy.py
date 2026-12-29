@@ -42,7 +42,8 @@ def closes(book):
 def judge(result, **verdicts):
     case = result.get("case", {})
     required = case.get("endurance_required", False)
-    if required or case.get("stimulus") == "all_zero" or "stability" in result:
+    gate = required or case.get("stimulus") == "all_zero"
+    if gate or "stability" in result:
         stability = result.get("stability", {})
         cycles = stability.get("cycles", 0)
         logic = result.get("logic", {})
@@ -53,7 +54,9 @@ def judge(result, **verdicts):
             "rails": logic.get("rail_checks", 0) > 0 and logic.get("bad_rails") == 0,
         }
         result["stability_failures"] = [name for name, ok in checks.items() if not ok]
-        result["tank_stable"] = verdicts["tank_stable"] = all(checks.values())
+        result["tank_stable"] = all(checks.values())
+        if gate:
+            verdicts["tank_stable"] = result["tank_stable"]
     result["verdicts"] = {**result.get("verdicts", {}), **verdicts}
     result["passed"] = all(result["verdicts"].values())
     result["endurance_verified"] = required and result["passed"]

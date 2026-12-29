@@ -224,8 +224,8 @@ mod tests {
             thread::sleep(Duration::from_millis(250));
             writer.execute_batch("COMMIT").unwrap();
         }));
-        let start = Instant::now();
         wait.recv().unwrap();
+        let start = Instant::now();
         let screen = RetryScreen::open(&path);
         let elapsed = start.elapsed();
         handle.join().unwrap();

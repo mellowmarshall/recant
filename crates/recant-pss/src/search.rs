@@ -131,6 +131,31 @@ fn only_absent_or_empty_mirrors_permit_skipping_screening() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn unreadable_empty_mirror_prevents_skipping_screening() {
+    use std::fs::{self, Permissions};
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    if root.metadata().unwrap().uid() == 0 {
+        return;
+    }
+    for name in ["lab_runs.jsonl", "lab_cards.jsonl"] {
+        let mirror = root.join(name);
+        fs::write(&mirror, "").unwrap();
+        fs::set_permissions(&mirror, Permissions::from_mode(0o000)).unwrap();
+        assert_eq!(
+            File::open(&mirror).unwrap_err().kind(),
+            ErrorKind::PermissionDenied
+        );
+        let error = missing_lab_notice(root).unwrap_err();
+        assert!(error.contains(name) && error.contains("recant-lab rebuild"));
+        fs::remove_file(mirror).unwrap();
+    }
+}
+
 pub fn select(pool: &mut Vec<Design>, tried: &[Trial], step: usize) -> Design {
     let seeds = [
         BASE,

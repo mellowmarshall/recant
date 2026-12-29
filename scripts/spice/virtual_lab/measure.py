@@ -77,7 +77,7 @@ def words(trace, times, vdd, path=None, stimulus="active"):
 
         errors = rail_errors(at, vdd)
         worst, checks = max(worst, max(errors)), checks + len(errors)
-        bad += sum(e >= 0.12 * vdd for e in errors)
+        bad += sum(not np.isfinite(e) or e >= 0.12 * vdd for e in errors)
         got = decode(at)
         if stimulus == "all_zero":
             wrong += got != ((0, 0),) * 3

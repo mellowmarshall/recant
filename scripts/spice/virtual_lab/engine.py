@@ -289,8 +289,8 @@ def ledger(net, trace, a, b):
             mutual * (ends[la][1] * ends[lb][1] - ends[la][0] * ends[lb][0]),
         )
     supplied = sum(source.values())
-    dissipated = sum(loss.values())
-    used = dissipated + sum(stored.values()) + sum(ports.values())
+    dissipated = sum(loss.values()) + sum(ports.values())
+    used = dissipated + sum(stored.values())
     scale = max(abs(supplied), 1e-30)
     return {
         "source_J": source,

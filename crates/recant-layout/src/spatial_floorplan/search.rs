@@ -1,4 +1,5 @@
 use super::geometry::{Problem, Site};
+use super::v2::fm_hpwl_candidates;
 use super::{FloorplanError, FloorplanSolution, MAX_TIERS, Result};
 use std::collections::BTreeMap;
 
@@ -283,9 +284,12 @@ impl Search<'_> {
         let mut current = Vec::new();
         let mut cost = 0.;
         let mut initial = 0.;
-        for step in 0..p.spec.iterations {
-            self.attempts += 1;
+        let mut fm_seeded = false;
+        let mut reset_done = false;
+        while self.attempts < p.spec.iterations {
             if current.is_empty() {
+                let step = self.attempts;
+                self.attempts += 1;
                 let mask = match step {
                     0 => 0,
                     1 => 0xaaaa_aaaa_aaaa_aaaa,
@@ -305,8 +309,28 @@ impl Search<'_> {
                 }
                 continue;
             }
+            if !fm_seeded && !p.edges.is_empty() {
+                fm_seeded = true;
+                let rem = (p.spec.iterations - self.attempts).min(8);
+                let cands = fm_hpwl_candidates(p, &tiers.initial, rem);
+                for cand in cands {
+                    if self.attempts >= p.spec.iterations {
+                        break;
+                    }
+                    self.attempts += 1;
+                    self.consider(&cand)?;
+                }
+                current.clone_from(&self.best);
+                cost = self.best_cost;
+                if self.attempts >= p.spec.iterations {
+                    break;
+                }
+            }
+            let step = self.attempts;
+            self.attempts += 1;
             let progress = step as f64 / p.spec.iterations as f64;
-            if step == p.spec.iterations * 3 / 4 {
+            if !reset_done && step >= p.spec.iterations * 3 / 4 {
+                reset_done = true;
                 current.clone_from(&self.best);
                 cost = self.best_cost;
             }

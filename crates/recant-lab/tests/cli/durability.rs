@@ -441,9 +441,62 @@ fn fifo_and_symlink_to_fifo_mirrors_fail_immediately_and_release_lock() {
     make_fifo(&db_root.join("lab.db"));
     let t0 = Instant::now();
     assert!(recant_lab::check_retry(&db_root, "virtual-lab", &params, &[]).is_err());
-    assert!(recant_lab::log_run_strict(&db_root, sample_run, &[], None).is_err());
+    assert!(recant_lab::log_run_strict(&db_root, sample_run.clone(), &[], None).is_err());
     assert!(recant_lab::rebuild(&db_root, false, false).is_err());
     assert!(recant_lab::RetryScreen::open(&db_root.join("lab.db")).is_err());
     assert!(t0.elapsed() < limit, "operations blocked on FIFO lab.db");
     assert_unlocked(&db_root);
+
+    for via_symlink in [false, true] {
+        let init_card_tmp = tempdir().unwrap();
+        let init_card_root = init_card_tmp.path().join("init-card-fifo");
+        recant_lab::init(&init_card_root).unwrap();
+        let card_path = init_card_root.join("cards/D.json");
+        if via_symlink {
+            let backing = init_card_tmp.path().join("card.fifo");
+            make_fifo(&backing);
+            symlink(&backing, &card_path).unwrap();
+        } else {
+            make_fifo(&card_path);
+        }
+        let t0 = Instant::now();
+        assert!(recant_lab::check_retry(&init_card_root, "virtual-lab", &params, &[]).is_err());
+        assert!(recant_lab::log_run(&init_card_root, sample_run.clone(), &[], None).is_err());
+        assert!(
+            recant_lab::log_run_strict(&init_card_root, sample_run.clone(), &[], None).is_err()
+        );
+        assert!(recant_lab::rebuild(&init_card_root, false, false).is_err());
+        assert!(recant_lab::RetryScreen::open(&init_card_root.join("lab.db")).is_err());
+        assert!(
+            t0.elapsed() < limit,
+            "operations blocked on initialized FIFO cards/D.json"
+        );
+        assert_unlocked(&init_card_root);
+    }
+
+    for sidecar in ["lab.db-journal", "lab.db-wal", "lab.db-shm"] {
+        let sc_tmp = tempdir().unwrap();
+        let sc_root = sc_tmp.path().join("sidecar-fifo");
+        recant_lab::init(&sc_root).unwrap();
+        let sc_path = sc_root.join(sidecar);
+        let _ = fs::remove_file(&sc_path);
+        make_fifo(&sc_path);
+        let t0 = Instant::now();
+        assert!(recant_lab::check_retry(&sc_root, "virtual-lab", &params, &[]).is_err());
+        assert!(recant_lab::log_run_strict(&sc_root, sample_run.clone(), &[], None).is_err());
+        assert!(recant_lab::rebuild(&sc_root, false, false).is_err());
+        assert!(recant_lab::RetryScreen::open(&sc_root.join("lab.db")).is_err());
+        assert!(t0.elapsed() < limit, "operations blocked on FIFO {sidecar}");
+        assert_unlocked(&sc_root);
+    }
+
+    let cold_lock_tmp = tempdir().unwrap();
+    let cold_lock_root = cold_lock_tmp.path().join("cold-lock-fifo");
+    fs::create_dir_all(&cold_lock_root).unwrap();
+    make_fifo(&cold_lock_root.join(".lab.lock"));
+    let t0 = Instant::now();
+    assert!(recant_lab::init(&cold_lock_root).is_err());
+    assert!(recant_lab::log_run_strict(&cold_lock_root, sample_run, &[], None).is_err());
+    assert!(recant_lab::rebuild(&cold_lock_root, true, true).is_err());
+    assert!(t0.elapsed() < limit, "operations blocked on FIFO .lab.lock");
 }

@@ -171,6 +171,13 @@ pub fn screen(root: &Path, case_json: &Value, case_path: Option<&Path>) -> GateR
         }
         Ok(_) => return Err(fail("lab root is not a directory".into())),
     }
+    let lock = root.join(".lab.lock");
+    match lock.symlink_metadata() {
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        Ok(m) if m.is_file() && fs::metadata(&lock).is_ok_and(|fm| fm.is_file()) => {}
+        Ok(_) => return Err(fail(format!("{} is not a regular file", lock.display()))),
+        Err(e) => return Err(fail(format!("{}: {e}", lock.display()))),
+    }
     let db = root.join("lab.db");
     match db.symlink_metadata() {
         Err(e) if e.kind() == ErrorKind::NotFound => {
@@ -208,15 +215,17 @@ pub fn default_run_id(
 ) -> GateResult<String> {
     let inputs = extract_inputs(case_json, case_path)?;
     let prefix = slug(&inputs.tag, "case");
+    let params_hash =
+        compute_params_hash(&inputs.params).map_err(|e| InvalidInput(format!("{e:#}")))?;
     let hash = match report_json["settings_sha256"].as_str() {
-        Some(s) if s.len() >= 12 && s.bytes().all(|b| b.is_ascii_hexdigit()) => s[..12].into(),
-        _ => compute_params_hash(&inputs.params).map_err(|e| InvalidInput(format!("{e:#}")))?[..12]
-            .to_owned(),
+        Some(s) if s.len() >= 12 && s.bytes().all(|b| b.is_ascii_hexdigit()) => s[..12].to_owned(),
+        _ => params_hash[..12].to_owned(),
     };
-    match case_path.and_then(virtual_lab_variant) {
+    match inputs.params.get("netlist_variant").and_then(Value::as_str) {
         Some(variant) => {
-            let v = slug(&variant, "variant");
-            Ok(format!("vlab-{v}-{prefix}-{hash}"))
+            let v = slug(variant, "variant");
+            let vhash = &params_hash[..8];
+            Ok(format!("vlab-{v}-{vhash}-{prefix}-{hash}"))
         }
         None => Ok(format!("vlab-{prefix}-{hash}")),
     }

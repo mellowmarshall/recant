@@ -283,33 +283,89 @@ fn batch_prevalidation_rejects_late_weakening_before_any_append() {
 
 #[test]
 fn virtual_lab_variant_matches_ingest_and_ignores_ordinary_dirs() {
-    for (input, expected) in [
-        ("invalid_pb0/dir_gated200ns_FF.json", Some("invalid_pb0")),
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let cases = [
         (
-            "/tmp/work/sim-engine4-virtual-lab/runs/invalid_pb0/dir_gated200ns_FF.json",
+            PathBuf::from("invalid_pb0/dir_gated200ns_FF.json"),
             Some("invalid_pb0"),
         ),
         (
-            "/tmp/work/sim-engine4-virtual-lab/runs/invalid_pb0/sub/case.json",
+            root.join("work/sim-engine4-virtual-lab/runs/invalid_pb0/dir_gated200ns_FF.json"),
             Some("invalid_pb0"),
         ),
         (
-            "/tmp/work/invalid_pb0/traces/dir_gated200ns_FF.raw",
+            root.join("work/sim-engine4-virtual-lab/runs/invalid_pb0/sub/case.json"),
             Some("invalid_pb0"),
         ),
         (
-            "/tmp/invalid_outer/sim-engine4-virtual-lab/runs/dir_gated200ns_FF.json",
+            root.join("work/sim-engine4-virtual-lab/runs/invalid_foo.json"),
+            Some("invalid_foo"),
+        ),
+        (
+            root.join("work/sim-engine4-virtual-lab/runs/sub/invalid_foo.json"),
             None,
         ),
-        ("invalid_pb0/../dir_gated200ns_FF.json", None),
-        ("runs/dir_gated200ns_FF.json", None),
-        ("dir_gated200ns_FF.json", None),
-        ("invalid_pb0.json", None),
-    ] {
+        (
+            root.join("work/invalid_pb0/traces/dir_gated200ns_FF.raw"),
+            Some("invalid_pb0"),
+        ),
+        (
+            root.join("invalid_outer/sim-engine4-virtual-lab/runs/dir_gated200ns_FF.json"),
+            None,
+        ),
+        (root.join("invalid_work/a/case.json"), None),
+        (root.join("invalid_work/a/traces/case.raw"), None),
+        (PathBuf::from("invalid_pb0/../dir_gated200ns_FF.json"), None),
+        (PathBuf::from("runs/dir_gated200ns_FF.json"), None),
+        (PathBuf::from("dir_gated200ns_FF.json"), None),
+        (PathBuf::from("invalid_pb0.json"), None),
+    ];
+    for (input, expected) in cases {
         assert_eq!(
-            recant_lab::virtual_lab_variant(Path::new(input)).as_deref(),
+            recant_lab::virtual_lab_variant(&input).as_deref(),
             expected,
-            "{input}"
+            "{}",
+            input.display()
+        );
+    }
+
+    let src = root.join("src");
+    let runs_dir = src.join("sim-engine4-virtual-lab/runs");
+    let case = json!({"tag":"invalid_foo","corner":"TT","vdd":1.8,"freq_hz":1e6});
+    write(
+        runs_dir.join("invalid_foo.json"),
+        json!({"case": case, "passed": false}).to_string(),
+    );
+    let rust_lab = root.join("rust-lab");
+    let py_lab = root.join("py-lab");
+    let summary = json_output(
+        lab(&rust_lab)
+            .args(["ingest-engines", "--source-root"])
+            .arg(&src),
+    );
+    assert_eq!(summary["engine4_runs"], 1);
+    json_output(
+        original(&py_lab)
+            .args(["ingest-program", "--source-root"])
+            .arg(&src),
+    );
+    compare(&rust_lab, &py_lab);
+    let q = run(&rust_lab, &["query", "--format", "json"]);
+    assert_eq!(q["runs"][0]["params"]["netlist_variant"], "invalid_foo");
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let real_inv = root.join("real/invalid_pb0");
+        fs::create_dir_all(&real_inv).unwrap();
+        let file = real_inv.join("case.json");
+        fs::write(&file, "{}").unwrap();
+        let link = root.join("real/current");
+        symlink(&real_inv, &link).unwrap();
+        assert_eq!(
+            recant_lab::virtual_lab_variant(&link.join("case.json")).as_deref(),
+            Some("invalid_pb0")
         );
     }
 }

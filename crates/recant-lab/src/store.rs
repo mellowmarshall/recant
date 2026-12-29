@@ -29,6 +29,44 @@ pub(crate) fn require_regular_file(path: &Path) -> Result<fs::Metadata> {
     Ok(meta)
 }
 
+pub(crate) fn check_sidecars(db_path: &Path) -> Result<()> {
+    let (Some(dir), Some(name)) = (
+        db_path.parent(),
+        db_path.file_name().and_then(|n| n.to_str()),
+    ) else {
+        return Ok(());
+    };
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let sidecar = dir.join(format!("{name}{suffix}"));
+        match fs::symlink_metadata(&sidecar) {
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Ok(_) => {
+                require_regular_file(&sidecar)?;
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn check_cards_dir(root: &Path) -> Result<()> {
+    let dir = root.join("cards");
+    match fs::symlink_metadata(&dir) {
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+        Ok(meta) if meta.is_dir() => {
+            for entry in fs::read_dir(&dir)? {
+                let p = entry?.path();
+                if p.extension().is_some_and(|e| e == "json") {
+                    require_regular_file(&p)?;
+                }
+            }
+            Ok(())
+        }
+        Ok(_) => anyhow::bail!("{} is not a directory, run rebuild", dir.display()),
+        Err(e) => Err(e.into()),
+    }
+}
+
 pub fn lock(root: &Path, create: bool) -> Result<File> {
     if create {
         fs::create_dir_all(root)?;
@@ -36,8 +74,9 @@ pub fn lock(root: &Path, create: bool) -> Result<File> {
     let path = root.join(".lab.lock");
     match fs::symlink_metadata(&path) {
         Err(e) if e.kind() == ErrorKind::NotFound => {}
-        Ok(meta) if meta.is_file() => {}
-        Ok(_) => anyhow::bail!("{} is not a regular file", path.display()),
+        Ok(_) => {
+            require_regular_file(&path)?;
+        }
         Err(e) => return Err(e.into()),
     }
     let lock = OpenOptions::new().create(true).append(true).open(&path)?;
@@ -46,6 +85,7 @@ pub fn lock(root: &Path, create: bool) -> Result<File> {
 }
 
 pub fn connect(path: &Path) -> Result<Connection> {
+    check_sidecars(path)?;
     let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     conn.busy_timeout(Duration::from_secs(10))?;
     conn.execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;")?;
@@ -76,6 +116,8 @@ fn init(root: &Path) -> Result<()> {
             Err(e) => return Err(e.into()),
         }
     }
+    check_sidecars(&root.join("lab.db"))?;
+    check_cards_dir(root)?;
     let db = NamedTempFile::new_in(root)?;
     {
         let conn = connect(db.path())?;
@@ -147,6 +189,7 @@ pub fn replay(
 }
 
 fn reconcile(root: &Path, conn: &mut Connection) -> Result<()> {
+    check_cards_dir(root)?;
     let tx = conn.transaction()?;
     let mut pending = vec![];
     for table in TABLES {
@@ -274,6 +317,20 @@ fn check_clean_cold_root(root: &Path) -> Result<()> {
     }
 }
 
+fn check_db_file(db: &Path, create: bool) -> Result<bool> {
+    match fs::symlink_metadata(db) {
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            ensure!(create, "lab.db missing, run init or rebuild");
+            Ok(false)
+        }
+        Ok(_) => {
+            require_regular_file(db)?;
+            Ok(true)
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
 impl<'a> Store<'a> {
     pub fn open(root: &'a Path, create: bool) -> Result<Self> {
         Self::open_inner(root, create, false)
@@ -285,30 +342,13 @@ impl<'a> Store<'a> {
 
     fn open_inner(root: &'a Path, create: bool, strict: bool) -> Result<Self> {
         let db = root.join("lab.db");
-        match fs::symlink_metadata(&db) {
-            Err(e) if e.kind() == ErrorKind::NotFound => {
-                ensure!(create, "lab.db missing, run init or rebuild");
-            }
-            Ok(meta) if !meta.is_file() => {
-                anyhow::bail!("{} is not a regular file, run rebuild", db.display());
-            }
-            Ok(_) => {}
-            Err(e) => return Err(e.into()),
-        }
+        check_db_file(&db, create)?;
         let lock = lock(root, create)?;
-        match fs::symlink_metadata(&db) {
-            Err(e) if e.kind() == ErrorKind::NotFound => {
-                ensure!(create, "lab.db missing, run init or rebuild");
-                if strict {
-                    check_clean_cold_root(root)?;
-                }
-                init(root)?;
+        if !check_db_file(&db, create)? {
+            if strict {
+                check_clean_cold_root(root)?;
             }
-            Ok(meta) if !meta.is_file() => {
-                anyhow::bail!("{} is not a regular file, run rebuild", db.display());
-            }
-            Ok(_) => {}
-            Err(e) => return Err(e.into()),
+            init(root)?;
         }
         let mut conn = connect(&db)?;
         if !conn.table_exists(None, "store_meta")? {

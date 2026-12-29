@@ -79,10 +79,28 @@ pub fn compact(data: &Value) -> Value {
     out
 }
 
-#[doc = "Derive an Engine 4 netlist_variant from an enclosing invalid_* directory component."]
+fn resolve_variant_path(path: &Path) -> PathBuf {
+    if let Ok(meta) = fs::metadata(path)
+        && meta.is_file()
+        && let Ok(canon) = fs::canonicalize(path)
+    {
+        return canon;
+    }
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+        && let Ok(canon_parent) = fs::canonicalize(parent)
+        && let Some(name) = path.file_name()
+    {
+        return canon_parent.join(name);
+    }
+    path.to_path_buf()
+}
+
+#[doc = "Derive an Engine 4 netlist_variant from the run layout or immediate invalid_* directory."]
 pub fn virtual_lab_variant(path: &Path) -> Option<String> {
+    let resolved = resolve_variant_path(path);
     let mut parts = Vec::new();
-    for comp in path.parent()?.components() {
+    for comp in resolved.parent()?.components() {
         match comp {
             Component::Normal(s) => {
                 if let Some(name) = s.to_str() {
@@ -99,16 +117,26 @@ pub fn virtual_lab_variant(path: &Path) -> Option<String> {
         .windows(2)
         .rposition(|w| w == ["sim-engine4-virtual-lab", "runs"])
     {
-        return parts
-            .get(idx + 2)
+        if let Some(first) = parts.get(idx + 2) {
+            return first.starts_with("invalid_").then(|| (*first).to_owned());
+        }
+        return resolved
+            .file_stem()
+            .and_then(|s| s.to_str())
             .filter(|name| name.starts_with("invalid_"))
-            .map(|&name| name.to_owned());
+            .map(str::to_owned);
     }
-    parts
-        .into_iter()
-        .rev()
-        .find(|name| name.starts_with("invalid_"))
-        .map(str::to_owned)
+    match parts.last().copied() {
+        Some(dir) if dir.starts_with("invalid_") => Some(dir.to_owned()),
+        Some("traces") => parts
+            .iter()
+            .rev()
+            .nth(1)
+            .copied()
+            .filter(|dir| dir.starts_with("invalid_"))
+            .map(str::to_owned),
+        _ => None,
+    }
 }
 
 #[doc = "Extract and normalize Engine 4 virtual-lab parameters identically to program ingest."]

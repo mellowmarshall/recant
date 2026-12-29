@@ -41,12 +41,12 @@ fn resolve_case_path(trace: &Path, case: Option<&Path>) -> Result<PathBuf> {
     Ok(config)
 }
 
-fn variant_source(config: &Path, trace: &Path, explicit_case: bool) -> PathBuf {
+fn variant_source(config: &Path, trace: &Path) -> PathBuf {
     let resolved_case = resolve_path(config);
-    if !explicit_case && recant_lab::virtual_lab_variant(&resolved_case).is_none() {
-        resolve_path(trace)
-    } else {
+    if recant_lab::virtual_lab_variant(&resolved_case).is_some() {
         resolved_case
+    } else {
+        resolve_path(trace)
     }
 }
 
@@ -61,7 +61,7 @@ fn one(
     let Some(root) = lab_root else {
         return analyze(&Trace::load(path)?, &input);
     };
-    let variant_path = variant_source(&config, path, case.is_some());
+    let variant_path = variant_source(&config, path);
     let screened = lab_gate::screen(root, &input, Some(&variant_path))?;
     let blocked = screened["blocked"] == true;
     if blocked && !allow_blocked {
@@ -227,14 +227,14 @@ fn run_analyze(args: &[&str]) -> Result<Value> {
             false,
         );
     }
-    let case_resolved = resolve_path(Path::new(case_file));
+    let variant_path = variant_source(Path::new(case_file), Path::new(trace_file));
     let input = document(Path::new(case_file))?;
     let mut screen_info = None;
     if let Some(root) = lab_root {
-        let screened = lab_gate::screen(Path::new(root), &input, Some(&case_resolved))?;
+        let screened = lab_gate::screen(Path::new(root), &input, Some(&variant_path))?;
         let blocked = screened["blocked"] == true;
         if blocked && !allow_blocked {
-            let tag = lab_gate::extract_inputs(&input, Some(&case_resolved))?.tag;
+            let tag = lab_gate::extract_inputs(&input, Some(&variant_path))?.tag;
             return Ok(json!({
                 "tag": tag,
                 "passed": false,
@@ -252,13 +252,13 @@ fn run_analyze(args: &[&str]) -> Result<Value> {
     if let Some(dir) = log_lab {
         let id = match run_id {
             Some(id) => id.to_owned(),
-            None => lab_gate::default_run_id(&input, &report, Some(&case_resolved))?,
+            None => lab_gate::default_run_id(&input, &report, Some(&variant_path))?,
         };
         let logged = lab_gate::log_verdict(
             Path::new(dir),
             &id,
             &input,
-            Some(&case_resolved),
+            Some(&variant_path),
             &report,
             reopen_reason.is_some(),
             reopen_reason,

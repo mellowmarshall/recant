@@ -107,10 +107,12 @@ impl RetryScreen {
     #[doc = "Read failure keys and compile every DEAD rule in one SQLite transaction."]
     pub fn open(path: &Path) -> Result<Self> {
         crate::store::require_regular_file(path)?;
+        crate::store::check_sidecars(path)?;
+        let root = path.parent().context("missing lab root")?;
+        crate::store::check_cards_dir(root)?;
         let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         db.busy_timeout(Duration::from_secs(10))?;
         let tx = db.transaction()?;
-        let root = path.parent().context("missing lab root")?;
         for table in [Table::Runs, Table::Cards] {
             let offset = table.offset(&tx)?;
             let path = table.mirror(root);

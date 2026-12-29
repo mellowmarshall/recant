@@ -1,6 +1,9 @@
 use crate::normalize::canonical;
 use crate::schema::{SCHEMA, TABLES, Table, card_id, now, record};
-use crate::store::{connect, lock, remove_sidecars, replay, require_regular_file, stage_card};
+use crate::store::{
+    check_cards_dir, check_sidecars, connect, lock, remove_sidecars, replay, require_regular_file,
+    stage_card,
+};
 use anyhow::{Result, ensure};
 use rusqlite::{Connection, ErrorCode};
 use serde_json::{Value, json};
@@ -169,6 +172,8 @@ fn recover_cards(db: &Connection, dir: &Path, mirror: &mut NamedTempFile) -> Res
 pub fn rebuild(root: &Path, allow_missing: bool, allow_shrink: bool) -> Result<Value> {
     let _lock = lock(root, true)?;
     let db = root.join("lab.db");
+    check_sidecars(&db)?;
+    check_cards_dir(root)?;
     let dir = root.join("cards");
     let live = live_counts(&db, allow_shrink)?;
     let tmp = NamedTempFile::new_in(root)?;

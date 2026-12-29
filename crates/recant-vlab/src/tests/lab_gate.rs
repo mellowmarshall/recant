@@ -128,17 +128,26 @@ fn extract_inputs_matches_ingest_params_and_preserves_deck_fields() {
 
     let inv = extract_inputs(&flat, Some(Path::new("invalid_pb0/dir_gated200ns_FF.json"))).unwrap();
     let ord = extract_inputs(&flat, Some(Path::new("runs/dir_gated200ns_FF.json"))).unwrap();
+    let distant = extract_inputs(&flat, Some(Path::new("invalid_work/a/case.json"))).unwrap();
     assert_eq!(inv.params["netlist_variant"], json!("invalid_pb0"));
     assert!(ord.params.get("netlist_variant").is_none());
+    assert!(distant.params.get("netlist_variant").is_none());
     assert_eq!(
         inv.params,
         recant_lab::virtual_lab_params(&flat, Some("invalid_pb0")).unwrap()
     );
     assert_eq!(ord.params, a.params);
+    assert_eq!(distant.params, a.params);
     assert_ne!(
         recant_lab::compute_params_hash(&inv.params).unwrap(),
         recant_lab::compute_params_hash(&ord.params).unwrap()
     );
+
+    let mut explicit_variant = flat.clone();
+    explicit_variant["netlist_variant"] = json!("invalid_pb0");
+    let exp = extract_inputs(&explicit_variant, Some(Path::new("runs/case.json"))).unwrap();
+    assert_eq!(exp.params["netlist_variant"], json!("invalid_pb0"));
+    assert_eq!(exp.params, inv.params);
 
     assert!(matches!(
         extract_inputs(&json!([]), None),
@@ -333,9 +342,49 @@ fn log_verdict_enforces_dead_cards_unicode_placeholders_and_evidence_preservatio
 
     let auto_id = default_run_id(&c, &fail_report, None).unwrap();
     assert_eq!(auto_id, "vlab-lab-0123456789ab");
+    let inv_params = recant_lab::virtual_lab_params(&c, Some("invalid_pb0")).unwrap();
+    let inv_hash = recant_lab::compute_params_hash(&inv_params).unwrap();
     let variant_id =
         default_run_id(&c, &fail_report, Some(Path::new("invalid_pb0/case.json"))).unwrap();
-    assert_eq!(variant_id, "vlab-invalid-pb0-lab-0123456789ab");
+    assert_eq!(
+        variant_id,
+        format!("vlab-invalid-pb0-{}-lab-0123456789ab", &inv_hash[..8])
+    );
+    let v_dash = default_run_id(
+        &c,
+        &pass_report,
+        Some(Path::new("invalid_pb0-v2/case.json")),
+    )
+    .unwrap();
+    let v_under = default_run_id(
+        &c,
+        &pass_report,
+        Some(Path::new("invalid_pb0_v2/case.json")),
+    )
+    .unwrap();
+    assert_ne!(v_dash, v_under);
+    let distinct_dir = TempDir::new("distinct-variants");
+    log_verdict(
+        distinct_dir.path(),
+        &v_dash,
+        &c,
+        Some(Path::new("invalid_pb0-v2/case.json")),
+        &pass_report,
+        false,
+        None,
+    )
+    .unwrap();
+    log_verdict(
+        distinct_dir.path(),
+        &v_under,
+        &c,
+        Some(Path::new("invalid_pb0_v2/case.json")),
+        &pass_report,
+        false,
+        None,
+    )
+    .unwrap();
+    assert_eq!(recant_lab::stats(distinct_dir.path()).unwrap()["runs"], 2);
 
     let logged = log_verdict(root, &auto_id, &c, None, &fail_report, false, None).unwrap();
     assert_eq!(logged["run"]["verdict"], "FAIL");
@@ -521,4 +570,83 @@ fn fifo_mirrors_fail_closed_immediately_and_release_lock() {
                 .is_ok()
         );
     }
+
+    let cold_lock = TempDir::new("fifo-cold-lock");
+    assert!(
+        Command::new("mkfifo")
+            .arg(cold_lock.path().join(".lab.lock"))
+            .status()
+            .unwrap()
+            .success()
+    );
+    let t_lock = Instant::now();
+    assert!(matches!(
+        screen(cold_lock.path(), &c, None),
+        Err(LabGateError::CorruptOrUnreadableStore(_))
+    ));
+    assert!(matches!(
+        log_verdict(cold_lock.path(), "r-lock", &c, None, &report, false, None),
+        Err(LabGateError::CorruptOrUnreadableStore(_))
+    ));
+    assert!(t_lock.elapsed() < limit);
+
+    let init_card = TempDir::new("fifo-init-card");
+    recant_lab::init(init_card.path()).unwrap();
+    assert!(
+        Command::new("mkfifo")
+            .arg(init_card.path().join("cards/D.json"))
+            .status()
+            .unwrap()
+            .success()
+    );
+    let t_card = Instant::now();
+    assert!(matches!(
+        screen(init_card.path(), &c, None),
+        Err(LabGateError::CorruptOrUnreadableStore(_))
+    ));
+    assert!(matches!(
+        log_verdict(init_card.path(), "r-card", &c, None, &report, false, None),
+        Err(LabGateError::CorruptOrUnreadableStore(_))
+    ));
+    assert!(t_card.elapsed() < limit);
+    assert!(
+        fs::File::open(init_card.path().join(".lab.lock"))
+            .unwrap()
+            .try_lock()
+            .is_ok()
+    );
+
+    let init_journal = TempDir::new("fifo-init-journal");
+    recant_lab::init(init_journal.path()).unwrap();
+    assert!(
+        Command::new("mkfifo")
+            .arg(init_journal.path().join("lab.db-journal"))
+            .status()
+            .unwrap()
+            .success()
+    );
+    let t_j = Instant::now();
+    assert!(matches!(
+        screen(init_journal.path(), &c, None),
+        Err(LabGateError::CorruptOrUnreadableStore(_))
+    ));
+    assert!(matches!(
+        log_verdict(
+            init_journal.path(),
+            "r-journal",
+            &c,
+            None,
+            &report,
+            false,
+            None
+        ),
+        Err(LabGateError::CorruptOrUnreadableStore(_))
+    ));
+    assert!(t_j.elapsed() < limit);
+    assert!(
+        fs::File::open(init_journal.path().join(".lab.lock"))
+            .unwrap()
+            .try_lock()
+            .is_ok()
+    );
 }

@@ -4,8 +4,6 @@ use std::collections::BTreeMap;
 
 use super::{EtgError, Result};
 
-const TOL: f64 = 1e-12;
-
 fn gcd(mut a: u64, mut b: u64) -> u64 {
     while b != 0 {
         let r = a % b;
@@ -101,7 +99,7 @@ pub struct AtgGateInput {
     pub alpha: f64,
     #[doc = "Modular/RNS p-adic truncation error exponent beta in [0, 1]."]
     pub beta: f64,
-    #[doc = "Wire capacity provisioned by the candidate floorplan in bit-um."]
+    #[doc = "Wire capacity independently provisioned by physical routing channels in bit-um."]
     pub provisioned_capacity_bit_um: f64,
 }
 
@@ -110,7 +108,7 @@ pub struct AtgGateInput {
 pub enum AtgVerdict {
     #[doc = "alpha + beta < 1 and provisioned wire capacity satisfies the ATG lower bound."]
     Pass,
-    #[doc = "alpha + beta < 1 yet provisioned capacity falls below (1 - alpha - beta) * ETG bound."]
+    #[doc = "alpha + beta < 1 yet provisioned capacity falls strictly below (1 - alpha - beta) * ETG bound."]
     WireBoundViolation,
     #[doc = "alpha + beta >= 1: combined Euclidean and p-adic truncation collapses distinguishing information."]
     InformationCollapse,
@@ -164,6 +162,10 @@ pub struct AtgGateReport {
 #[doc = "Aggregate ATG gate verdict across an entire multi-net floorplan."]
 #[derive(Clone, Debug, PartialEq)]
 pub struct AtgDesignSummary {
+    #[doc = "Euclidean quantization error exponent alpha used across the audited design."]
+    pub alpha: f64,
+    #[doc = "Modular/RNS p-adic error exponent beta used across the audited design."]
+    pub beta: f64,
     #[doc = "All per-net audit reports in input order."]
     pub reports: Vec<AtgGateReport>,
     #[doc = "Count of passing nets."]
@@ -176,7 +178,7 @@ pub struct AtgDesignSummary {
     pub all_pass: bool,
 }
 
-#[doc = "Audit a single hyperedge against the ATG alpha + beta < 1 wire-capacity lower bound."]
+#[doc = "Audit a single hyperedge against the exact ATG alpha + beta < 1 wire-capacity lower bound."]
 pub fn evaluate_atg_gate(input: &AtgGateInput) -> Result<AtgGateReport> {
     if input.net_id.trim().is_empty()
         || input.terminal_count < 2
@@ -194,7 +196,10 @@ pub fn evaluate_atg_gate(input: &AtgGateInput) -> Result<AtgGateReport> {
     }
     let alpha_plus_beta = input.alpha + input.beta;
     let etg_lower = 0.5 * input.hull_perimeter_um * f64::from(input.bit_width);
-    if alpha_plus_beta >= 1.0 - TOL {
+    if !alpha_plus_beta.is_finite() || !etg_lower.is_finite() {
+        return Err(EtgError::NonFinite);
+    }
+    if alpha_plus_beta >= 1.0 {
         return Ok(AtgGateReport {
             net_id: input.net_id.clone(),
             alpha: input.alpha,
@@ -208,27 +213,37 @@ pub fn evaluate_atg_gate(input: &AtgGateInput) -> Result<AtgGateReport> {
             required_extra_bits: u32::from(input.bit_width),
             verdict: AtgVerdict::InformationCollapse,
             diagnostic: format!(
-                "FAIL-CLOSED: alpha+beta={alpha_plus_beta:.4} >= 1 collapses full dynamic range on {}",
+                "FAIL-CLOSED: alpha+beta={alpha_plus_beta:.6} >= 1 collapses full dynamic range on {}",
                 input.net_id
             ),
         });
     }
     let remaining = 1.0 - alpha_plus_beta;
     let atg_lower = remaining * etg_lower;
+    if !atg_lower.is_finite() {
+        return Err(EtgError::NonFinite);
+    }
     let margin = input.provisioned_capacity_bit_um - atg_lower;
     let half_p = 0.5 * input.hull_perimeter_um;
-    let (verdict, required_extra_bits, diagnostic) = if margin + TOL < 0.0 {
-        let deficit = -margin;
-        let extra = if half_p > TOL {
-            (deficit / half_p).ceil() as u32
+    let (verdict, required_extra_bits, diagnostic) = if input.provisioned_capacity_bit_um
+        < atg_lower
+    {
+        let deficit = atg_lower - input.provisioned_capacity_bit_um;
+        let extra = if half_p > 0.0 {
+            let raw = (deficit / half_p).ceil();
+            if !raw.is_finite() || raw >= f64::from(u32::MAX) {
+                u32::MAX
+            } else {
+                (raw as u32).max(1)
+            }
         } else {
-            0
+            1
         };
         (
             AtgVerdict::WireBoundViolation,
             extra,
             format!(
-                "FAIL-CLOSED: {} provisions {:.2} bit-um < ATG bound {:.2} bit-um (alpha={:.3}, beta={:.3}, deficit={:.2}, need +{} bits)",
+                "FAIL-CLOSED: {} provisions {:.3} bit-um < ATG bound {:.3} bit-um (alpha={:.3}, beta={:.3}, deficit={:.3}, need +{} bits)",
                 input.net_id,
                 input.provisioned_capacity_bit_um,
                 atg_lower,
@@ -243,12 +258,8 @@ pub fn evaluate_atg_gate(input: &AtgGateInput) -> Result<AtgGateReport> {
             AtgVerdict::Pass,
             0,
             format!(
-                "PASS: {} provisions {:.2} bit-um >= ATG bound {:.2} bit-um (alpha+beta={:.3} < 1, margin={:.2})",
-                input.net_id,
-                input.provisioned_capacity_bit_um,
-                atg_lower,
-                alpha_plus_beta,
-                margin.max(0.0)
+                "PASS: {} provisions {:.3} bit-um >= ATG bound {:.3} bit-um (alpha+beta={:.3} < 1, margin={:.3})",
+                input.net_id, input.provisioned_capacity_bit_um, atg_lower, alpha_plus_beta, margin
             ),
         )
     };
@@ -287,6 +298,8 @@ pub fn check_design_atg_gate(inputs: &[AtgGateInput]) -> Result<AtgDesignSummary
         reports.push(rep);
     }
     Ok(AtgDesignSummary {
+        alpha: reports[0].alpha,
+        beta: reports[0].beta,
         all_pass: wire_violations == 0 && info_collapses == 0,
         reports,
         passed,

@@ -1,4 +1,4 @@
-#![doc = "Committed 2LAL `.chain` netlist lifting into real ASAP7 physical spatial hypergraphs."]
+#![doc = "Committed 2LAL `.chain` netlist lifting with strict `Chain::check` import and rotation verification."]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -9,13 +9,18 @@ use crate::drc_budget::ParasiticModel;
 use crate::rules::Rules;
 use crate::spatial_links::SpatialLinkType;
 
+use super::atg::{QuantizationSpec, RnsModuli};
 use super::{
     EtgError, Hyperedge, HyperedgeKind, HypergraphSpec, HypergraphWeights, MacroNode, Result,
+    SiliconBenchmarks,
 };
 
-const ADDER4_CHAIN: &str = include_str!("../../../recant-netlist/kernels/adder4.chain");
-const BUTTERFLY4_CHAIN: &str = include_str!("../../../recant-netlist/kernels/butterfly4.chain");
-const BCAST_MUX4_CHAIN: &str = include_str!("../../../recant-netlist/kernels/bcast_mux4.chain");
+#[doc = "Committed 4-bit reversible ripple-carry adder `.chain` source."]
+pub const ADDER4_CHAIN: &str = include_str!("../../../recant-netlist/kernels/adder4.chain");
+#[doc = "Committed 4-bit radix-2 Q3 FFT butterfly `.chain` source."]
+pub const BUTTERFLY4_CHAIN: &str = include_str!("../../../recant-netlist/kernels/butterfly4.chain");
+#[doc = "Committed 4-bit broadcast-select reversible mux `.chain` source."]
+pub const BCAST_MUX4_CHAIN: &str = include_str!("../../../recant-netlist/kernels/bcast_mux4.chain");
 
 fn stage_geometry_and_caps(
     op: Op,
@@ -41,7 +46,52 @@ fn stage_geometry_and_caps(
     (w_um, h_um, phase_cap, fets * 0.0025)
 }
 
-#[doc = "Lift any committed 2LAL `.chain` netlist into a physical spatial hypergraph on the ASAP7 grid."]
+fn assign_connected_lock_groups(macros: &mut [MacroNode], hyperedges: &[Hyperedge]) {
+    let n = macros.len();
+    let id_to_idx: BTreeMap<&str, usize> = macros
+        .iter()
+        .enumerate()
+        .map(|(i, m)| (m.id.as_str(), i))
+        .collect();
+    let mut adj = vec![Vec::new(); n];
+    for he in hyperedges {
+        let idxs: Vec<usize> = he
+            .terminals
+            .iter()
+            .filter_map(|t| id_to_idx.get(t.as_str()).copied())
+            .collect();
+        for &u in &idxs {
+            for &v in &idxs {
+                if u != v {
+                    adj[u].push(v);
+                }
+            }
+        }
+    }
+    let mut comp = vec![usize::MAX; n];
+    let mut next_comp = 0_usize;
+    for start in 0..n {
+        if comp[start] != usize::MAX {
+            continue;
+        }
+        let mut stack = vec![start];
+        comp[start] = next_comp;
+        while let Some(u) = stack.pop() {
+            for &v in &adj[u] {
+                if comp[v] == usize::MAX {
+                    comp[v] = next_comp;
+                    stack.push(v);
+                }
+            }
+        }
+        next_comp += 1;
+    }
+    for (i, m) in macros.iter_mut().enumerate() {
+        m.phase_lock_group = comp[i];
+    }
+}
+
+#[doc = "Lift a validated 2LAL `.chain` netlist into a physical spatial hypergraph on the ASAP7 grid, enforcing `Chain::check` and connected-component phase locking."]
 pub fn from_lal2_chain(
     name: &str,
     chain_text: &str,
@@ -50,6 +100,9 @@ pub fn from_lal2_chain(
 ) -> Result<HypergraphSpec> {
     let chain: Chain =
         lal2_chain_text::parse(chain_text).map_err(|_| EtgError::Invalid("chain_parse"))?;
+    chain
+        .check()
+        .map_err(|_| EtgError::Invalid("chain_check_failed"))?;
     let r = Rules::asap7();
     let pm = ParasiticModel::from_rules(&r);
     let scale = simd_copies.max(1) as f64;
@@ -74,7 +127,7 @@ pub fn from_lal2_chain(
                     power_mw: pwr * scale,
                     fixed_tier: None,
                     island_group: 0,
-                    phase_lock_group: macros.len(),
+                    phase_lock_group: 0,
                     intrinsic_phase_cap_ff: caps,
                     fixed_phase_rotation: None,
                 });
@@ -95,9 +148,9 @@ pub fn from_lal2_chain(
         let dst = name_to_macro[&sig.name].clone();
         for raw_in in fwd.iter().chain(rev.iter()) {
             let src_sig = polarity(raw_in).0.to_string();
-            let Some(src_macro) = name_to_macro.get(&src_sig) else {
-                continue;
-            };
+            let src_macro = name_to_macro
+                .get(&src_sig)
+                .ok_or(EtgError::Invalid("unknown_chain_input"))?;
             if src_macro.starts_with("io_") {
                 driven_used.insert(src_sig.clone());
             }
@@ -119,7 +172,7 @@ pub fn from_lal2_chain(
                 power_mw: 0.05 * scale,
                 fixed_tier: None,
                 island_group: 0,
-                phase_lock_group: macros.len(),
+                phase_lock_group: 0,
                 intrinsic_phase_cap_ff: caps,
                 fixed_phase_rotation: None,
             });
@@ -151,6 +204,7 @@ pub fn from_lal2_chain(
             link: SpatialLinkType::SyncWire,
         });
     }
+    assign_connected_lock_groups(&mut macros, &hyperedges);
 
     let total_area: f64 = macros.iter().map(|m| m.width_um * m.height_um).sum();
     let max_w = macros.iter().map(|m| m.width_um).fold(0.0_f64, f64::max);
@@ -167,7 +221,7 @@ pub fn from_lal2_chain(
         die_height_um: side,
         tiers: 1,
         tiles_per_axis: 8,
-        track_capacity: 64,
+        track_capacity: 512,
         macros,
         hyperedges,
         weights: HypergraphWeights::default(),
@@ -183,7 +237,41 @@ pub fn from_lal2_chain(
         max_trim_area_um2_per_island: 4_000.0,
         mim_cap_density_ff_per_um2: 2.0,
         max_trim_power_uw_per_island: 500.0,
+        atg_quant: QuantizationSpec {
+            total_bits: 16,
+            dropped_lsb_bits: 2.0,
+        },
+        atg_rns: RnsModuli {
+            full_moduli: vec![7, 11, 13, 17],
+            retained_moduli: vec![7, 11, 13],
+        },
+        silicon: SiliconBenchmarks::default(),
     })
+}
+
+#[doc = "Apply solved macro phase rotations to the parsed `.chain` and verify strict 2LAL `Chain::check` legality."]
+pub fn verify_chain_rotations(
+    chain_text: &str,
+    macro_rotations: &BTreeMap<String, u8>,
+) -> Result<()> {
+    let mut chain =
+        lal2_chain_text::parse(chain_text).map_err(|_| EtgError::Invalid("chain_parse"))?;
+    for sig in &mut chain.signals {
+        let key = match sig.kind {
+            Kind::Stage { .. } => format!("st_{}", sig.name),
+            Kind::Driven => format!("io_{}", sig.name),
+            Kind::Link { .. } => continue,
+        };
+        if let Some(&rot) = macro_rotations.get(&key) {
+            if rot >= 4 {
+                return Err(EtgError::Invalid("phase_rotation_out_of_range"));
+            }
+            sig.level += isize::from(rot);
+        }
+    }
+    chain
+        .check()
+        .map_err(|_| EtgError::Invalid("chain_rotation_breaks_2lal_timing"))
 }
 
 #[doc = "Real 4-bit reversible ripple-carry adder macro graph from `kernels/adder4.chain`."]

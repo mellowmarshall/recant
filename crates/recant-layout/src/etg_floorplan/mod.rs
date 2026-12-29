@@ -1,8 +1,10 @@
-#![doc = "Track 2: ETG/ATG k-way convex-hull perimeter hypergraph floorplan pass and strongly-polynomial convex QP resonant power-clock capacitance equalization."]
+#![doc = "Track 2: ETG/ATG k-way convex-hull perimeter hypergraph floorplan pass and projected-gradient / active-set convex QP resonant power-clock capacitance equalization."]
 
 pub mod atg;
 pub mod chain_graphs;
 pub mod clock_extract;
+pub mod escape;
+mod fm_partition;
 pub mod graphs;
 pub mod grid_eval;
 pub mod hull;
@@ -21,25 +23,32 @@ pub use atg::{
     check_design_atg_gate, evaluate_atg_gate,
 };
 pub use chain_graphs::{
-    adder4_macro_graph, bcast_mux4_macro_graph, butterfly4_macro_graph, from_lal2_chain,
+    ADDER4_CHAIN, BCAST_MUX4_CHAIN, BUTTERFLY4_CHAIN, adder4_macro_graph, bcast_mux4_macro_graph,
+    butterfly4_macro_graph, from_lal2_chain, verify_chain_rotations,
 };
 pub use clock_extract::{
     ClockEqualizationMethod, Dead008Audit, IslandClockMetrics, verify_dead008,
 };
+pub use escape::{
+    CopyGateTech, EscapeContext, EscapeMetrics, EscapeMode, EscapeSuiteSummary, EscapeTradeoff,
+    analyze_escape_tradeoff, summarize_escape_tradeoffs,
+};
 pub use graphs::{
-    from_spatial_floorplan_spec, r4lal_multi_copy_islands, systolic_4x4_r4lal, systolic_8x8_r4lal,
-    track2_benchmark_suite,
+    from_spatial_floorplan_spec, hybrid_3d_8_hypergraph, r4lal_multi_copy_islands,
+    systolic_4x4_r4lal, systolic_8x8_r4lal, track2_benchmark_suite,
 };
 pub use grid_eval::{
     BlindspotNet, HypergraphMetrics, HypergraphPlacement, evaluate_placement, verify_placement,
 };
 pub use hull::{
-    CopyGateTech, EscapeMetrics, EscapeMode, EscapeTradeoff, Point2D, analyze_escape_tradeoff,
-    convex_hull, etg_wire_capacity_bit_um, hpwl_bit_um, hull_perimeter, single_axis_span_bit_um,
+    Point2D, convex_hull, etg_wire_capacity_bit_um, hpwl_bit_um, hull_perimeter,
+    single_axis_span_bit_um,
 };
 pub use pass::{FloorplanComparison, run_floorplan_comparison};
 pub use qp_clock::{ClockEqualizationReport, solve_resonant_clock_qp};
-pub use qp_kkt::{MimTrimBank, project_bounded_budget_4, project_simplex_4, solve_trim_qp_exact};
+pub use qp_kkt::{
+    KktCertificate, MimTrimBank, project_bounded_budget_4, project_simplex_4, solve_trim_qp_exact,
+};
 pub use report::{Track2Report, render_track2_report};
 
 #[doc = "Maximum macro count supported in one ETG floorplan instance."]
@@ -48,25 +57,47 @@ pub const MAX_MACROS: usize = 256;
 pub const MAX_HYPEREDGES: usize = 512;
 #[doc = "Maximum stacked silicon tiers."]
 pub const MAX_TIERS: u8 = 2;
+#[doc = "Maximum search proposal iterations accepted by the floorplan pass."]
+pub const MAX_ITERATIONS: usize = 16_384;
 
-#[doc = "Real GF180 PEX WIN-S10 negative-trough (-150 mV) reversible copy-gate energy in fJ/op."]
-pub const WIN_S10_COPY_FJ_PER_OP: f64 = 1.070;
-#[doc = "Real GF180 PEX WIN-S10 adiabatic recovery efficiency fraction."]
-pub const WIN_S10_RECOVERY: f64 = 0.99504;
-#[doc = "Real GF180 PEX WIN-S02 standard 0V-trough XOR2 copy-gate energy in fJ/op."]
-pub const WIN_S02_COPY_FJ_PER_OP: f64 = 3.59;
-#[doc = "Real GF180 PEX WIN-S11 tightened 3-PE MAC row energy in fJ/MAC."]
-pub const WIN_S11_MAC_ROW_FJ: f64 = 63.60;
-#[doc = "Real GF180 PEX WIN-S11 cross-PE abutment wire capacitance in fF."]
-pub const WIN_S11_ABUTMENT_CAP_FF: f64 = 24.84;
-#[doc = "Real GF180 PEX WIN-S11 tightened 3-PE MAC row silicon area in um^2."]
-pub const WIN_S11_ROW_AREA_UM2: f64 = 31_548.0;
-#[doc = "Real GF180 PEX WIN-S12 8-bit MIM trim bank LSB capacitance in fF (0.10007 pF)."]
-pub const WIN_S12_MIM_LSB_FF: f64 = 100.07;
-#[doc = "Real GF180 PEX WIN-S12 8-bit MIM trim bank worst-case INL in LSBs."]
-pub const WIN_S12_MIM_INL_LSB: f64 = 0.230;
-#[doc = "Real GF180 PEX WIN-S12 8-bit MIM trim bank minimum quality factor Q."]
-pub const WIN_S12_MIM_Q: f64 = 496.5;
+#[doc = "Configurable GF180 silicon PEX benchmark parameters (WIN-S02, WIN-S10, WIN-S11, WIN-S12)."]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SiliconBenchmarks {
+    #[doc = "WIN-S10 negative-trough (-150 mV) reversible XOR/copy gate energy in fJ/op."]
+    pub win_s10_copy_fj_per_op: f64,
+    #[doc = "WIN-S10 adiabatic charge-recovery efficiency fraction."]
+    pub win_s10_recovery: f64,
+    #[doc = "WIN-S02 standard 0 V-trough PEX XOR2 copy gate energy in fJ/op."]
+    pub win_s02_copy_fj_per_op: f64,
+    #[doc = "WIN-S11 tightened 3-PE MAC row energy in fJ/MAC (R4LAL_2S_MAC_ROW_HIER_V2)."]
+    pub win_s11_mac_row_fj: f64,
+    #[doc = "WIN-S11 cross-PE abutment wire capacitance in fF."]
+    pub win_s11_abutment_cap_ff: f64,
+    #[doc = "WIN-S11 tightened 3-PE MAC row area in um^2."]
+    pub win_s11_row_area_um2: f64,
+    #[doc = "WIN-S12 8-bit non-clipping MIM trim bank LSB capacitance in fF (MIM_TRIM_8B: 0.10007 pF)."]
+    pub win_s12_mim_lsb_ff: f64,
+    #[doc = "WIN-S12 8-bit MIM trim bank worst-case INL in LSBs."]
+    pub win_s12_mim_inl_lsb: f64,
+    #[doc = "WIN-S12 8-bit MIM trim bank minimum quality factor Q."]
+    pub win_s12_mim_q: f64,
+}
+
+impl Default for SiliconBenchmarks {
+    fn default() -> Self {
+        Self {
+            win_s10_copy_fj_per_op: 1.070,
+            win_s10_recovery: 0.99504,
+            win_s02_copy_fj_per_op: 3.59,
+            win_s11_mac_row_fj: 63.60,
+            win_s11_abutment_cap_ff: 24.84,
+            win_s11_row_area_um2: 31_548.0,
+            win_s12_mim_lsb_ff: 100.07,
+            win_s12_mim_inl_lsb: 0.230,
+            win_s12_mim_q: 496.5,
+        }
+    }
+}
 
 #[doc = "A placed macro block carrying real physical 4-phase resonant clock capacitances."]
 #[derive(Clone, Debug, PartialEq)]
@@ -147,7 +178,7 @@ impl Default for HypergraphWeights {
     }
 }
 
-#[doc = "Complete physical floorplan, hypergraph, and resonant tank specification."]
+#[doc = "Complete physical floorplan, hypergraph, ATG design gate, and resonant tank specification."]
 #[derive(Clone, Debug, PartialEq)]
 pub struct HypergraphSpec {
     #[doc = "Benchmark identifier."]
@@ -168,7 +199,7 @@ pub struct HypergraphSpec {
     pub hyperedges: Vec<Hyperedge>,
     #[doc = "Objective coefficients."]
     pub weights: HypergraphWeights,
-    #[doc = "Deterministic search proposal budget."]
+    #[doc = "Deterministic search proposal budget (1..=MAX_ITERATIONS)."]
     pub iterations: usize,
     #[doc = "Deterministic PRNG seed."]
     pub seed: u64,
@@ -192,16 +223,22 @@ pub struct HypergraphSpec {
     pub mim_cap_density_ff_per_um2: f64,
     #[doc = "Per-island MIM trim reactive power budget in uW."]
     pub max_trim_power_uw_per_island: f64,
+    #[doc = "Design quantization specification checked by the integrated ATG gate."]
+    pub atg_quant: QuantizationSpec,
+    #[doc = "Design RNS modular truncation specification checked by the integrated ATG gate."]
+    pub atg_rns: RnsModuli,
+    #[doc = "Configurable measured silicon PEX benchmark parameters."]
+    pub silicon: SiliconBenchmarks,
 }
 
-#[doc = "Combined floorplan, ATG gate, and convex QP power-clock equalization result for one benchmark."]
+#[doc = "Combined floorplan, independent ATG gate, and convex QP power-clock equalization result."]
 #[derive(Clone, Debug, PartialEq)]
 pub struct Track2BenchmarkResult {
-    #[doc = "ETG vs 2-way min-cut vs naive floorplan comparison and escape trade-offs."]
+    #[doc = "ETG vs 2D FM min-cut vs naive floorplan comparison and escape trade-offs."]
     pub floorplan: FloorplanComparison,
-    #[doc = "ATG alpha + beta < 1 audit over all placed k >= 3 hyperedges."]
+    #[doc = "ATG alpha + beta < 1 audit driven by independent physical tile-channel track availability."]
     pub atg_summary: AtgDesignSummary,
-    #[doc = "Convex QP power-clock equalization and DEAD-008 audit on the placed coordinates."]
+    #[doc = "Convex QP power-clock equalization and DEAD-008 audits on the placed coordinates."]
     pub clock_qp: ClockEqualizationReport,
 }
 
@@ -224,7 +261,7 @@ pub enum EtgError {
     InvalidPlacement,
     #[doc = "A numeric evaluation produced NaN or infinity."]
     NonFinite,
-    #[doc = "DEAD-008 physical coordinate coupling or budget verification failed."]
+    #[doc = "DEAD-008 physical coordinate coupling, metric integrity, or budget verification failed."]
     Dead008Violation(&'static str),
 }
 
@@ -239,30 +276,42 @@ impl std::error::Error for EtgError {}
 #[doc = "Result alias for Track 2 ETG/ATG floorplan and QP clock equalization APIs."]
 pub type Result<T> = std::result::Result<T, EtgError>;
 
-#[doc = "Execute the complete Track 2 pipeline (ETG floorplan pass + ATG gate + convex QP clock equalization) on one spec."]
+#[doc = "Execute the complete Track 2 pipeline (ETG floorplan pass + independent ATG channel gate + convex QP clock equalization)."]
 pub fn run_track2_benchmark(spec: &HypergraphSpec) -> Result<Track2BenchmarkResult> {
-    let floorplan = run_floorplan_comparison(spec)?;
-    let mut atg_inputs = Vec::new();
-    for tr in &floorplan.escape_tradeoffs {
-        atg_inputs.push(AtgGateInput {
-            net_id: tr.net_id.clone(),
-            terminal_count: tr.terminal_count,
-            hull_perimeter_um: tr.hull_perimeter_um,
-            bit_width: tr.bit_width,
-            alpha: 0.25,
-            beta: 0.25,
-            provisioned_capacity_bit_um: tr.etg_wire_capacity_bit_um,
-        });
+    if spec.hyperedges.is_empty() {
+        return Err(EtgError::Invalid("no_hyperedges_for_atg"));
     }
-    if atg_inputs.is_empty() {
+    let floorplan = run_floorplan_comparison(spec)?;
+    let alpha = spec.atg_quant.alpha()?;
+    let beta = spec.atg_rns.beta()?;
+    let opt = &floorplan.etg_optimized;
+    let mut atg_inputs = Vec::with_capacity(spec.hyperedges.len());
+    for (idx, he) in spec.hyperedges.iter().enumerate() {
+        let mut pts = Vec::with_capacity(he.terminals.len());
+        for tid in &he.terminals {
+            let m = spec
+                .macros
+                .iter()
+                .find(|x| &x.id == tid)
+                .ok_or(EtgError::Invalid("terminal"))?;
+            let o = opt.origins.get(tid).ok_or(EtgError::InvalidPlacement)?;
+            pts.push(Point2D::new(
+                o.x_um + 0.5 * m.width_um,
+                o.y_um + 0.5 * m.height_um,
+            ));
+        }
+        let perim = hull_perimeter(&pts)?;
+        let peak_demand = opt.net_peak_demand_tracks[idx].max(1);
+        let avail_ratio = (f64::from(spec.track_capacity) / f64::from(peak_demand)).min(1.0);
+        let provisioned = 0.5 * perim * f64::from(he.bit_width) * avail_ratio;
         atg_inputs.push(AtgGateInput {
-            net_id: "fallback_net".into(),
-            terminal_count: 2,
-            hull_perimeter_um: 10.0,
-            bit_width: 8,
-            alpha: 0.0,
-            beta: 0.0,
-            provisioned_capacity_bit_um: 40.0,
+            net_id: he.id.clone(),
+            terminal_count: he.terminals.len(),
+            hull_perimeter_um: perim,
+            bit_width: he.bit_width,
+            alpha,
+            beta,
+            provisioned_capacity_bit_um: provisioned,
         });
     }
     let atg_summary = check_design_atg_gate(&atg_inputs)?;

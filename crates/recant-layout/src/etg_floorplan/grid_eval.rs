@@ -1,4 +1,4 @@
-#![doc = "ASAP7 grid validation, exact ETG/HPWL/2-way-cut hypergraph evaluation, and congestion blind-spot detection."]
+#![doc = "ASAP7 grid validation, exact i128-DBU coordinates, ETG/HPWL/2D-FM blind-spot evaluation, and tile-grid channel demand."]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -8,12 +8,14 @@ use crate::spatial_links::{SpatialLinkRules, TierCoord};
 use super::hull::{
     Point2D, etg_wire_capacity_bit_um, hpwl_bit_um, hull_perimeter, single_axis_span_bit_um,
 };
-use super::{EtgError, HypergraphSpec, MAX_HYPEREDGES, MAX_MACROS, MAX_TIERS, Result};
+use super::{
+    EtgError, HypergraphSpec, MAX_HYPEREDGES, MAX_ITERATIONS, MAX_MACROS, MAX_TIERS, Result,
+};
 
 #[doc = "Physical metrics evaluated from a verified legal placement on the ASAP7 grid."]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct HypergraphMetrics {
-    #[doc = "Total ETG wire capacity 0.5 * Perim(ConvHull) * log2(d) across all nets, bit-um."]
+    #[doc = "Total ETG wire capacity 0.5 * Perim(ConvHull) * log2(d) + vertical 3D span across all nets, bit-um."]
     pub total_etg_bit_um: f64,
     #[doc = "ETG wire capacity across k >= 3 multi-way hyperedges only, bit-um."]
     pub k3_etg_bit_um: f64,
@@ -25,9 +27,9 @@ pub struct HypergraphMetrics {
     pub k3_single_axis_span_bit_um: f64,
     #[doc = "Multi-way ETG capacity exceeding 1D 2-way projection bounds on k >= 3 nets, bit-um."]
     pub k3_etg_excess_over_2way_bit_um: f64,
-    #[doc = "Minimum balanced 2-way axis bisection cut width in logical bits."]
-    pub min_bisection_cut_bits: u32,
-    #[doc = "Count of k >= 3 hyperedges uncut by the global 2-way min-cut bisection."]
+    #[doc = "Root 2-way bipartition cut width in logical bits (on the active partition cut)."]
+    pub root_cut_bits: u32,
+    #[doc = "Count of k >= 3 hyperedges uncut by the root 2-way bipartition."]
     pub uncut_k3_blindspot_nets: usize,
     #[doc = "Total ETG wire capacity hidden inside uncut k >= 3 blind-spot nets, bit-um."]
     pub uncut_k3_blindspot_bit_um: f64,
@@ -39,9 +41,11 @@ pub struct HypergraphMetrics {
     pub thermal_coupling: f64,
     #[doc = "Total coordinate-derived 4-phase clock wirelength across placed macros, um."]
     pub clock_wirelength_um: f64,
+    #[doc = "Number of macros placed on each silicon tier [tier0, tier1]."]
+    pub tier_counts: [usize; 2],
 }
 
-#[doc = "A concrete k >= 3 hyperedge illustrating routing congestion missed by 2-way min-cut."]
+#[doc = "A concrete k >= 3 hyperedge illustrating routing congestion missed by the root 2-way FM cut."]
 #[derive(Clone, Debug, PartialEq)]
 pub struct BlindspotNet {
     #[doc = "Hyperedge identifier."]
@@ -50,8 +54,8 @@ pub struct BlindspotNet {
     pub terminal_count: usize,
     #[doc = "Logical bit width log2(d)."]
     pub bit_width: u16,
-    #[doc = "True if global 2-way min-cut bisection assigns zero cut to this hyperedge."]
-    pub uncut_by_global_bisection: bool,
+    #[doc = "True if the root 2-way FM bipartition assigns zero cut to this hyperedge."]
+    pub uncut_by_root_fm: bool,
     #[doc = "2D convex-hull perimeter in um."]
     pub hull_perimeter_um: f64,
     #[doc = "ETG wire capacity lower bound in bit-um."]
@@ -71,6 +75,8 @@ pub struct HypergraphPlacement {
     pub metrics: HypergraphMetrics,
     #[doc = "Composite ETG floorplan objective minimized by the pass."]
     pub total_cost: f64,
+    #[doc = "Peak traversed routing-channel track demand per hyperedge (in spec.hyperedges order)."]
+    pub net_peak_demand_tracks: Vec<u32>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Ord, PartialOrd)]
@@ -126,11 +132,13 @@ impl<'a> Problem<'a> {
         if spec.hyperedges.len() > MAX_HYPEREDGES {
             return Err(EtgError::Limit("hyperedges"));
         }
+        if spec.iterations == 0 || spec.iterations > MAX_ITERATIONS {
+            return Err(EtgError::Limit("iterations"));
+        }
         if !(1..=MAX_TIERS).contains(&spec.tiers)
             || spec.tiles_per_axis == 0
             || spec.tiles_per_axis > 32
             || spec.track_capacity == 0
-            || spec.iterations == 0
         {
             return Err(EtgError::Invalid("spec_bounds"));
         }
@@ -150,6 +158,15 @@ impl<'a> Problem<'a> {
             }
             if !m.power_mw.is_finite() || m.power_mw < 0.0 {
                 return Err(EtgError::Invalid("power_mw"));
+            }
+            if m.intrinsic_phase_cap_ff
+                .iter()
+                .any(|&c| !c.is_finite() || c < 0.0)
+            {
+                return Err(EtgError::Invalid("intrinsic_phase_cap_ff"));
+            }
+            if m.fixed_phase_rotation.is_some_and(|r| r >= 4) {
+                return Err(EtgError::Invalid("fixed_phase_rotation"));
             }
             if m.fixed_tier.is_some_and(|t| t >= spec.tiers) {
                 return Err(EtgError::TierConflict);
@@ -248,40 +265,50 @@ impl<'a> Problem<'a> {
         Ok(())
     }
 
+    pub fn centre_du2(&self, i: usize, s: Site) -> (i128, i128) {
+        (
+            2 * i128::from(s.x) + i128::from(self.sizes[i].w),
+            2 * i128::from(s.y) + i128::from(self.sizes[i].h),
+        )
+    }
+
     pub fn centre(&self, i: usize, s: Site) -> Point2D {
-        let x2 = 2 * s.x + self.sizes[i].w;
-        let y2 = 2 * s.y + self.sizes[i].h;
+        let (x2, y2) = self.centre_du2(i, s);
         Point2D::new(x2 as f64 * self.pitch * 0.5, y2 as f64 * self.pitch * 0.5)
     }
 
-    fn bisection_axes(&self, centres: &[Point2D]) -> (f64, f64, bool, u32) {
-        let n_m = centres.len();
-        let mut xs: Vec<f64> = centres.iter().map(|c| c.x_um).collect();
-        let mut ys: Vec<f64> = centres.iter().map(|c| c.y_um).collect();
-        xs.sort_by(f64::total_cmp);
-        ys.sort_by(f64::total_cmp);
-        let cut_x = 0.5 * (xs[(n_m - 1) / 2] + xs[n_m / 2]);
-        let cut_y = 0.5 * (ys[(n_m - 1) / 2] + ys[n_m / 2]);
-        let (mut cx_bits, mut cy_bits) = (0_u32, 0_u32);
-        for (he, members) in self.spec.hyperedges.iter().zip(&self.edges) {
-            if members.iter().any(|&i| centres[i].x_um < cut_x)
-                && members.iter().any(|&i| centres[i].x_um >= cut_x)
-            {
-                cx_bits = cx_bits.saturating_add(u32::from(he.bit_width));
-            }
-            if members.iter().any(|&i| centres[i].y_um < cut_y)
-                && members.iter().any(|&i| centres[i].y_um >= cut_y)
-            {
-                cy_bits = cy_bits.saturating_add(u32::from(he.bit_width));
-            }
+    fn geometric_bisection_side(&self, sites: &[Site]) -> Vec<bool> {
+        let n = sites.len();
+        let mut order: Vec<usize> = (0..n).collect();
+        order.sort_by(|&a, &b| {
+            let ca = self.centre_du2(a, sites[a]);
+            let cb = self.centre_du2(b, sites[b]);
+            ca.0.cmp(&cb.0)
+                .then(ca.1.cmp(&cb.1))
+                .then(self.spec.macros[a].id.cmp(&self.spec.macros[b].id))
+        });
+        let mut side = vec![false; n];
+        for &idx in &order[n / 2..] {
+            side[idx] = true;
         }
-        (cut_x, cut_y, cx_bits <= cy_bits, cx_bits.min(cy_bits))
+        side
     }
 
-    pub fn score(&self, sites: &[Site]) -> Result<(HypergraphMetrics, f64)> {
+    pub fn score_with_cut(
+        &self,
+        sites: &[Site],
+        root_side: Option<&[bool]>,
+    ) -> Result<(HypergraphMetrics, f64, Vec<u32>)> {
         let n_m = sites.len();
         let centres: Vec<Point2D> = (0..n_m).map(|i| self.centre(i, sites[i])).collect();
-        let (cut_x, cut_y, use_x_cut, min_bisection_cut_bits) = self.bisection_axes(&centres);
+        let fallback_side;
+        let active_side = match root_side {
+            Some(s) if s.len() == n_m => s,
+            _ => {
+                fallback_side = self.geometric_bisection_side(sites);
+                &fallback_side
+            }
+        };
 
         let tiles = usize::from(self.spec.tiles_per_axis);
         let mut demand = vec![0_u32; usize::from(self.spec.tiers) * 2 * tiles * tiles];
@@ -295,17 +322,34 @@ impl<'a> Problem<'a> {
             (col, row)
         };
 
+        let mut tier_counts = [0_usize; 2];
+        for s in sites {
+            if usize::from(s.tier) < 2 {
+                tier_counts[usize::from(s.tier)] += 1;
+            }
+        }
+
         let mut m = HypergraphMetrics {
-            min_bisection_cut_bits,
+            tier_counts,
             ..HypergraphMetrics::default()
         };
+        let tier_h = SpatialLinkRules::default().tier_thickness_um;
         let mut weighted_etg = 0.0_f64;
+        let mut traversed: Vec<Vec<usize>> = Vec::with_capacity(self.edges.len());
 
         for (he, members) in self.spec.hyperedges.iter().zip(&self.edges) {
             let pts: Vec<Point2D> = members.iter().map(|&idx| centres[idx]).collect();
-            let etg = etg_wire_capacity_bit_um(&pts, he.bit_width)?;
-            let hpwl = hpwl_bit_um(&pts, he.bit_width)?;
+            let min_t = members.iter().map(|&i| sites[i].tier).min().unwrap_or(0);
+            let max_t = members.iter().map(|&i| sites[i].tier).max().unwrap_or(0);
+            let vertical_bit_um = f64::from(max_t - min_t) * tier_h * f64::from(he.bit_width);
+            let etg = etg_wire_capacity_bit_um(&pts, he.bit_width)? + vertical_bit_um;
+            let hpwl = hpwl_bit_um(&pts, he.bit_width)? + vertical_bit_um;
             let span_1d = single_axis_span_bit_um(&pts, he.bit_width)?;
+            let is_cut =
+                members.iter().any(|&i| !active_side[i]) && members.iter().any(|&i| active_side[i]);
+            if is_cut {
+                m.root_cut_bits = m.root_cut_bits.saturating_add(u32::from(he.bit_width));
+            }
             m.total_etg_bit_um += etg;
             m.total_hpwl_bit_um += hpwl;
             weighted_etg += etg * he.weight;
@@ -314,11 +358,6 @@ impl<'a> Problem<'a> {
                 m.k3_hpwl_bit_um += hpwl;
                 m.k3_single_axis_span_bit_um += span_1d;
                 m.k3_etg_excess_over_2way_bit_um += (etg - span_1d).max(0.0);
-                let is_cut = if use_x_cut {
-                    pts.iter().any(|p| p.x_um < cut_x) && pts.iter().any(|p| p.x_um >= cut_x)
-                } else {
-                    pts.iter().any(|p| p.y_um < cut_y) && pts.iter().any(|p| p.y_um >= cut_y)
-                };
                 if !is_cut {
                     m.uncut_k3_blindspot_nets += 1;
                     m.uncut_k3_blindspot_bit_um += etg;
@@ -327,26 +366,42 @@ impl<'a> Problem<'a> {
             let mean_x = pts.iter().map(|p| p.x_um).sum::<f64>() / pts.len() as f64;
             let mean_y = pts.iter().map(|p| p.y_um).sum::<f64>() / pts.len() as f64;
             let (hc, hr) = tile_coord(Point2D::new(mean_x, mean_y));
-            let base = usize::from(sites[members[0]].tier) * 2 * tiles * tiles;
             let lanes = u32::from(he.bit_width);
-            for &p in &pts {
+            let mut net_slots = Vec::new();
+            for (&idx, &p) in members.iter().zip(&pts) {
+                let base = usize::from(sites[idx].tier) * 2 * tiles * tiles;
                 let (tc, tr) = tile_coord(p);
                 for x in tc.min(hc)..tc.max(hc) {
-                    let slot = &mut demand[base + tr * tiles + x];
-                    *slot = slot.saturating_add(lanes);
+                    let s_idx = base + tr * tiles + x;
+                    demand[s_idx] = demand[s_idx].saturating_add(lanes);
+                    net_slots.push(s_idx);
                 }
                 for y in tr.min(hr)..tr.max(hr) {
-                    let slot = &mut demand[base + tiles * tiles + y * tiles + hc];
-                    *slot = slot.saturating_add(lanes);
+                    let s_idx = base + tiles * tiles + y * tiles + hc;
+                    demand[s_idx] = demand[s_idx].saturating_add(lanes);
+                    net_slots.push(s_idx);
                 }
             }
+            traversed.push(net_slots);
         }
+
+        let net_peak_demand: Vec<u32> = traversed
+            .iter()
+            .zip(&self.spec.hyperedges)
+            .map(|(slots, he)| {
+                slots
+                    .iter()
+                    .map(|&s_idx| demand[s_idx])
+                    .max()
+                    .unwrap_or(u32::from(he.bit_width))
+            })
+            .collect();
+
         for tracks in demand {
             m.peak_tracks = m.peak_tracks.max(tracks);
             m.overflow_tracks += u64::from(tracks.saturating_sub(self.spec.track_capacity));
         }
 
-        let tier_h = SpatialLinkRules::default().tier_thickness_um;
         for i in 0..n_m {
             for j in 0..i {
                 let d_xy = centres[i].dist(centres[j]);
@@ -377,11 +432,16 @@ impl<'a> Problem<'a> {
         if !total.is_finite() {
             return Err(EtgError::NonFinite);
         }
-        Ok((m, total))
+        Ok((m, total, net_peak_demand))
     }
 
-    pub fn placement(&self, sites: &[Site]) -> Result<HypergraphPlacement> {
-        let (metrics, total_cost) = self.score(sites)?;
+    pub fn placement(
+        &self,
+        sites: &[Site],
+        root_side: Option<&[bool]>,
+    ) -> Result<HypergraphPlacement> {
+        let (metrics, total_cost, net_peak_demand_tracks) =
+            self.score_with_cut(sites, root_side)?;
         let origins = self
             .spec
             .macros
@@ -398,23 +458,24 @@ impl<'a> Problem<'a> {
             origins,
             metrics,
             total_cost,
+            net_peak_demand_tracks,
         })
     }
 
-    pub fn blindspots(&self, sites: &[Site]) -> Result<Vec<BlindspotNet>> {
+    pub fn blindspots_for_cut(
+        &self,
+        sites: &[Site],
+        root_side: &[bool],
+    ) -> Result<Vec<BlindspotNet>> {
         let centres: Vec<Point2D> = (0..sites.len()).map(|i| self.centre(i, sites[i])).collect();
-        let (cut_x, cut_y, use_x, _) = self.bisection_axes(&centres);
         let mut out = Vec::new();
         for (he, members) in self.spec.hyperedges.iter().zip(&self.edges) {
             if members.len() < 3 {
                 continue;
             }
             let pts: Vec<Point2D> = members.iter().map(|&i| centres[i]).collect();
-            let is_cut = if use_x {
-                pts.iter().any(|p| p.x_um < cut_x) && pts.iter().any(|p| p.x_um >= cut_x)
-            } else {
-                pts.iter().any(|p| p.y_um < cut_y) && pts.iter().any(|p| p.y_um >= cut_y)
-            };
+            let is_cut =
+                members.iter().any(|&i| !root_side[i]) && members.iter().any(|&i| root_side[i]);
             let perim = hull_perimeter(&pts)?;
             let etg = 0.5 * perim * f64::from(he.bit_width);
             let s1 = single_axis_span_bit_um(&pts, he.bit_width)?;
@@ -424,7 +485,7 @@ impl<'a> Problem<'a> {
                     net_id: he.id.clone(),
                     terminal_count: members.len(),
                     bit_width: he.bit_width,
-                    uncut_by_global_bisection: !is_cut,
+                    uncut_by_root_fm: !is_cut,
                     hull_perimeter_um: perim,
                     etg_bit_um: etg,
                     single_axis_bit_um: s1,
@@ -432,7 +493,11 @@ impl<'a> Problem<'a> {
                 });
             }
         }
-        out.sort_by(|a, b| b.etg_bit_um.total_cmp(&a.etg_bit_um));
+        out.sort_by(|a, b| {
+            b.etg_bit_um
+                .total_cmp(&a.etg_bit_um)
+                .then(a.net_id.cmp(&b.net_id))
+        });
         Ok(out)
     }
 }
@@ -445,12 +510,12 @@ pub fn verify_placement(
     Problem::new(spec)?.import(origins).map(|_| ())
 }
 
-#[doc = "Evaluate exact ETG, HPWL, 2-way min-cut, congestion, and clock metrics for a legal placement."]
+#[doc = "Evaluate exact ETG, HPWL, congestion, and clock metrics for a legal placement."]
 pub fn evaluate_placement(
     spec: &HypergraphSpec,
     origins: &BTreeMap<String, TierCoord>,
 ) -> Result<HypergraphPlacement> {
     let p = Problem::new(spec)?;
     let sites = p.import(origins)?;
-    p.placement(&sites)
+    p.placement(&sites, None)
 }

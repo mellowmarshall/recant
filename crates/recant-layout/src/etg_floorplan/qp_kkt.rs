@@ -1,8 +1,27 @@
-#![doc = "Strongly-polynomial KKT projection and exact convex trim-QP primitives plus discrete 5-bit and WIN-S12 8-bit MIM quantization."]
+#![doc = "Active-set O(K log K) trim-QP primitives, simplex projection, structured KKT certificates, and discrete MIM quantization."]
 
-use super::{WIN_S12_MIM_INL_LSB, WIN_S12_MIM_LSB_FF, WIN_S12_MIM_Q};
+use super::SiliconBenchmarks;
 
 pub(super) const TRIM_REG: f64 = 1e-4;
+
+#[doc = "Structured Karush-Kuhn-Tucker (KKT) optimality certificate for convex QP solves."]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct KktCertificate {
+    #[doc = "True iff all KKT residuals met the target convergence tolerance."]
+    pub converged: bool,
+    #[doc = "Solver iterations executed."]
+    pub iterations: usize,
+    #[doc = "Maximum primal constraint violation."]
+    pub primal_err: f64,
+    #[doc = "Maximum dual multiplier negativity violation."]
+    pub dual_err: f64,
+    #[doc = "Normalized stationarity / projected-gradient optimality error."]
+    pub stationarity_err: f64,
+    #[doc = "Normalized complementary slackness violation."]
+    pub complementarity_err: f64,
+    #[doc = "Overall maximum of all four KKT residual components."]
+    pub max_residual: f64,
+}
 
 #[doc = "Discrete binary-weighted MIM capacitor trim bank specification."]
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -20,7 +39,7 @@ pub struct MimTrimBank {
 }
 
 impl MimTrimBank {
-    #[doc = "Coarse 5-bit MIM trim bank (32 levels, 0..=31) spanning the target headroom."]
+    #[doc = "Coarse 5-bit MIM trim bank (32 levels, 0..=31, Q=400, 0.35 LSB INL) spanning target headroom."]
     pub fn five_bit(span_ff: f64) -> Self {
         let lsb_ff = (span_ff / 31.0).max(1.0);
         Self {
@@ -32,14 +51,14 @@ impl MimTrimBank {
         }
     }
 
-    #[doc = "Real-PEX GF180 8-bit non-clipping MIM trim bank (WIN-S12: 0.10007 pF LSB, Q >= 496.5, 0.230 LSB INL)."]
-    pub const fn win_s12_8bit() -> Self {
+    #[doc = "Real-PEX GF180 8-bit non-clipping MIM trim bank parameterized from `SiliconBenchmarks` (WIN-S12)."]
+    pub const fn win_s12_8bit(si: &SiliconBenchmarks) -> Self {
         Self {
             label: "win_s12_mim_trim_8b",
             bits: 8,
-            lsb_ff: WIN_S12_MIM_LSB_FF,
-            inl_lsb: WIN_S12_MIM_INL_LSB,
-            q_mim: WIN_S12_MIM_Q,
+            lsb_ff: si.win_s12_mim_lsb_ff,
+            inl_lsb: si.win_s12_mim_inl_lsb,
+            q_mim: si.win_s12_mim_q,
         }
     }
 
@@ -75,7 +94,7 @@ pub fn project_simplex_4(v: [f64; 4]) -> [f64; 4] {
     ]
 }
 
-#[doc = "Exact strongly-polynomial O(K log K) projection onto box [0, u_max]^4 with sum(u) <= budget."]
+#[doc = "Exact O(K log K) active-set projection onto box [0, u_max]^4 with sum(u) <= budget."]
 pub fn project_bounded_budget_4(v: [f64; 4], u_max: f64, budget: f64) -> [f64; 4] {
     let u_cap = u_max.max(0.0);
     let b_cap = budget.max(0.0).min(4.0 * u_cap);
@@ -121,12 +140,24 @@ pub fn project_bounded_budget_4(v: [f64; 4], u_max: f64, budget: f64) -> [f64; 4
     ]
 }
 
-#[doc = "Exact strongly-polynomial KKT solver for single-island trim QP: min 0.5*sum(b+u - mean)^2 + 0.5*reg*sum(u^2)."]
-pub fn solve_trim_qp_exact(base: [f64; 4], u_max: f64, budget: f64, reg: f64) -> ([f64; 4], f64) {
+#[doc = "Exact O(K log K) active-set KKT solver for single-island trim QP: min 0.5*sum(b+u - mean)^2 + 0.5*reg*sum(u^2)."]
+pub fn solve_trim_qp_exact(
+    base: [f64; 4],
+    u_max: f64,
+    budget: f64,
+    reg: f64,
+) -> ([f64; 4], KktCertificate) {
     let u_cap = u_max.max(0.0);
     let b_cap = budget.max(0.0).min(4.0 * u_cap);
     if u_cap <= 1e-15 || b_cap <= 1e-15 {
-        return ([0.0; 4], 0.0);
+        return (
+            [0.0; 4],
+            KktCertificate {
+                converged: true,
+                iterations: 1,
+                ..KktCertificate::default()
+            },
+        );
     }
     let scale = 1.0 + reg;
     let u_of = |theta: f64| -> [f64; 4] {
@@ -167,22 +198,25 @@ pub fn solve_trim_qp_exact(base: [f64; 4], u_max: f64, budget: f64, reg: f64) ->
         }
     }
     let mut u = u_of(theta_star);
+    let mut budget_active = false;
     if u.iter().sum::<f64>() > b_cap + 1e-12 {
+        budget_active = true;
         let s_of = |theta: f64| -> f64 { u_of(theta).iter().sum() };
         for pair in knots.windows(2) {
             let (a, b) = (pair[0], pair[1]);
             let (sa, sb) = (s_of(a), s_of(b));
             if sa - 1e-13 <= b_cap && sb + 1e-13 >= b_cap {
-                let th = if (sb - sa).abs() > 1e-15 {
+                theta_star = if (sb - sa).abs() > 1e-15 {
                     a + (b_cap - sa) * (b - a) / (sb - sa)
                 } else {
                     a
                 };
-                u = u_of(th);
+                u = u_of(theta_star);
                 break;
             }
         }
     }
+
     let mean = 0.25 * (0..4).map(|p| base[p] + u[p]).sum::<f64>();
     let grad = [
         (base[0] + u[0] - mean) + reg * u[0],
@@ -190,21 +224,46 @@ pub fn solve_trim_qp_exact(base: [f64; 4], u_max: f64, budget: f64, reg: f64) ->
         (base[2] + u[2] - mean) + reg * u[2],
         (base[3] + u[3] - mean) + reg * u[3],
     ];
-    let step = 0.5 / scale;
-    let proj = project_bounded_budget_4(
-        [
-            u[0] - step * grad[0],
-            u[1] - step * grad[1],
-            u[2] - step * grad[2],
-            u[3] - step * grad[3],
-        ],
-        u_cap,
-        b_cap,
-    );
-    let kkt_res = (0..4)
-        .map(|p| (u[p] - proj[p]).abs() / step)
-        .fold(0.0_f64, f64::max);
-    (u, kkt_res)
+    let mu = if budget_active {
+        (mean - theta_star).max(0.0)
+    } else {
+        0.0
+    };
+    let g_scale = grad.iter().map(|g| g.abs()).fold(1.0_f64, f64::max);
+    let mut primal_err = (u.iter().sum::<f64>() - b_cap).max(0.0);
+    let mut dual_err = (-mu).max(0.0);
+    let mut stat_err = 0.0_f64;
+    let mut comp_err = (mu * (b_cap - u.iter().sum::<f64>()).abs()) / (g_scale * b_cap.max(1.0));
+    for p in 0..4 {
+        primal_err = primal_err
+            .max((-u[p]).max(0.0))
+            .max((u[p] - u_cap).max(0.0));
+        let shifted = grad[p] + mu;
+        let nu_lo = if u[p] <= 1e-12 { shifted.max(0.0) } else { 0.0 };
+        let nu_hi = if u[p] >= u_cap - 1e-12 {
+            (-shifted).max(0.0)
+        } else {
+            0.0
+        };
+        dual_err = dual_err.max((-nu_lo).max(0.0)).max((-nu_hi).max(0.0));
+        stat_err = stat_err.max((shifted - nu_lo + nu_hi).abs() / g_scale);
+        comp_err = comp_err
+            .max((nu_lo * u[p]).abs() / (g_scale * u_cap.max(1.0)))
+            .max((nu_hi * (u_cap - u[p])).abs() / (g_scale * u_cap.max(1.0)));
+    }
+    let max_residual = primal_err.max(dual_err).max(stat_err).max(comp_err);
+    (
+        u,
+        KktCertificate {
+            converged: max_residual < 1e-9,
+            iterations: 1,
+            primal_err,
+            dual_err,
+            stationarity_err: stat_err,
+            complementarity_err: comp_err,
+            max_residual,
+        },
+    )
 }
 
 pub(super) fn quantize_trim_codes(

@@ -1,20 +1,35 @@
-#![doc = "R4LAL-2W systolic MAC arrays, multi-copy resonant islands, and Edition 2028 floorplan hypergraph builders."]
+#![doc = "Honest row-major R4LAL-2W systolic MAC arrays, multi-copy resonant islands, and 2-tier 3D Edition 2028 hypergraph builders."]
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use recant_spice::r4lal_v2::{AluCell, ProcessNode};
 use recant_spice::schedule_signoff::benchmarks as signoff_benches;
 
-use crate::spatial_floorplan::FloorplanSpec;
+use crate::spatial_floorplan::{self, FloorplanSpec};
 use crate::spatial_links::SpatialLinkType;
 
+use super::atg::{QuantizationSpec, RnsModuli};
 use super::chain_graphs::{adder4_macro_graph, bcast_mux4_macro_graph, butterfly4_macro_graph};
 use super::{
     Hyperedge, HyperedgeKind, HypergraphSpec, HypergraphWeights, MacroNode, Result,
-    WIN_S11_ABUTMENT_CAP_FF, WIN_S11_MAC_ROW_FJ,
+    SiliconBenchmarks,
 };
 
+fn default_atg() -> (QuantizationSpec, RnsModuli) {
+    (
+        QuantizationSpec {
+            total_bits: 16,
+            dropped_lsb_bits: 2.0,
+        },
+        RnsModuli {
+            full_moduli: vec![7, 11, 13, 17],
+            retained_moduli: vec![7, 11, 13],
+        },
+    )
+}
+
 fn systolic_r4lal_grid(name: &str, dim: usize, iterations: usize) -> HypergraphSpec {
+    let si = SiliconBenchmarks::default();
     let copies_per_pe = 128.0;
     let (q2_e, q2_o) = AluCell::Q2Fredkin.nominal_phase_cap_ff(ProcessNode::Gf180mcu);
     let (xor_e, xor_o) = AluCell::Xor2Cnot.nominal_phase_cap_ff(ProcessNode::Gf180mcu);
@@ -22,7 +37,8 @@ fn systolic_r4lal_grid(name: &str, dim: usize, iterations: usize) -> HypergraphS
 
     let pe_w = 100.0;
     let pe_h = 105.16;
-    let pe_power_mw = WIN_S11_MAC_ROW_FJ * 2.0e6 * 1e-12 * 1e3 * copies_per_pe / 3.0;
+    let freq_hz = 2.0e6;
+    let pe_power_mw = si.win_s11_mac_row_fj * 1e-15 * freq_hz * 1e3 * copies_per_pe / 3.0;
     let mut macros = Vec::with_capacity(dim * dim);
     for idx in 0..(dim * dim) {
         let r_idx = idx / dim;
@@ -32,27 +48,21 @@ fn systolic_r4lal_grid(name: &str, dim: usize, iterations: usize) -> HypergraphS
         } else {
             0
         };
-        let (ce, co, skew) = match (r_idx + 2 * c_idx) % 3 {
-            0 => (maj_e, maj_o, 1.0 + 0.08 * (r_idx as f64)),
-            1 => (q2_e, q2_o, 1.0 + 0.05 * (c_idx as f64)),
-            _ => (xor_e, xor_o, 1.0 + 0.06 * ((r_idx ^ c_idx) as f64)),
+        let (ce, co) = match (r_idx + c_idx) % 3 {
+            0 => (maj_e, maj_o),
+            1 => (q2_e, q2_o),
+            _ => (xor_e, xor_o),
         };
         let s = copies_per_pe / 16.0;
-        let intrinsic = [
-            ce * s * skew,
-            co * s,
-            ce * s * (0.94 + 0.02 * (c_idx % 3) as f64),
-            co * s * (0.86 + 0.04 * (r_idx % 2) as f64),
-        ];
         macros.push(MacroNode {
             id: format!("pe_{r_idx}_{c_idx}"),
             width_um: pe_w,
             height_um: pe_h,
-            power_mw: pe_power_mw * (1.0 + 0.15 * ((r_idx + c_idx) % 3) as f64),
+            power_mw: pe_power_mw,
             fixed_tier: None,
             island_group,
-            phase_lock_group: idx,
-            intrinsic_phase_cap_ff: intrinsic,
+            phase_lock_group: island_group,
+            intrinsic_phase_cap_ff: [ce * s, co * s, ce * s, co * s],
             fixed_phase_rotation: None,
         });
     }
@@ -87,48 +97,46 @@ fn systolic_r4lal_grid(name: &str, dim: usize, iterations: usize) -> HypergraphS
         link: SpatialLinkType::SyncWire,
     });
 
-    let mut scrambled = Vec::with_capacity(dim * dim);
-    let stride = if dim == 4 { 5 } else { 11 };
-    for k in 0..(dim * dim) {
-        scrambled.push(macros[(k * stride) % (dim * dim)].clone());
-    }
-
+    let (atg_quant, atg_rns) = default_atg();
     HypergraphSpec {
         name: name.to_string(),
         die_width_um: dim as f64 * pe_w,
         die_height_um: dim as f64 * pe_h,
         tiers: 1,
         tiles_per_axis: (dim as u8).clamp(4, 16),
-        track_capacity: 64,
-        macros: scrambled,
+        track_capacity: 128,
+        macros,
         hyperedges,
         weights: HypergraphWeights::default(),
         iterations,
         seed: 2028,
-        clock_freq_hz: 2.0e6,
+        clock_freq_hz: freq_hz,
         vdd_v: 1.9,
         tank_q: 250.0,
         c_ballast_per_phase_ff: 120_000.0,
         r_switch_ohm: 120.0,
-        wire_cap_ff_per_um: WIN_S11_ABUTMENT_CAP_FF / pe_w,
+        wire_cap_ff_per_um: si.win_s11_abutment_cap_ff / pe_w,
         wire_r_ohm_per_um: 0.95,
         max_trim_area_um2_per_island: 18_000.0,
         mim_cap_density_ff_per_um2: 1.8,
         max_trim_power_uw_per_island: 2_500.0,
+        atg_quant,
+        atg_rns,
+        silicon: si,
     }
 }
 
-#[doc = "Real-PEX 4x4 R4LAL-2W systolic MAC array (WIN-S11 PE footprint 10,516 um^2, GF180 caps)."]
+#[doc = "Honest row-major 4x4 R4LAL-2W systolic MAC array using measured GF180/WIN-S11 silicon parameters."]
 pub fn systolic_4x4_r4lal() -> HypergraphSpec {
     systolic_r4lal_grid("systolic_4x4_r4lal", 4, 2_048)
 }
 
-#[doc = "Real-PEX 8x8 R4LAL-2W systolic MAC array (64 macros, 4 clock islands, WIN-S11/GF180 caps)."]
+#[doc = "Honest row-major 8x8 R4LAL-2W systolic MAC array (64 macros, 4 synchronous clock islands)."]
 pub fn systolic_8x8_r4lal() -> HypergraphSpec {
-    systolic_r4lal_grid("systolic_8x8_r4lal", 8, 4_096)
+    systolic_r4lal_grid("systolic_8x8_r4lal", 8, 2_048)
 }
 
-#[doc = "Multi-copy R4LAL-2W + schedule_signoff heterogeneous 8-island resonant cluster."]
+#[doc = "Decoupled multi-copy R4LAL-2W + schedule_signoff 8-island cluster (includes phase_balanced alongside unbalanced and worst_skew)."]
 pub fn r4lal_multi_copy_islands() -> HypergraphSpec {
     let adder = signoff_benches::ripple_carry_adder_2lal();
     let fft = signoff_benches::fft8_q15_butterfly_2lal();
@@ -139,25 +147,25 @@ pub fn r4lal_multi_copy_islands() -> HypergraphSpec {
     let to_arr = |v: &[f64], s: f64| [v[0] * s, v[1] * s, v[2] * s, v[3] * s];
     let raw_caps = [
         to_arr(&adder.candidates[0].c_phase_f, 1e15),
-        to_arr(&adder.candidates[2].c_phase_f, 1e15),
+        to_arr(&adder.candidates[1].c_phase_f, 1e15),
         to_arr(&fft.candidates[0].c_phase_f, 1e15),
+        to_arr(&fft.candidates[1].c_phase_f, 1e15),
         to_arr(&fft.candidates[2].c_phase_f, 1e15),
         to_arr(&hybrid.candidates[0].c_phase_f, 1e15),
-        [q2_e * 256.0, q2_o * 256.0, q2_e * 230.0, q2_o * 220.0],
-        [xor_e * 320.0, xor_o * 320.0, xor_e * 290.0, xor_o * 270.0],
-        [q2_e * 192.0, q2_o * 256.0, xor_e * 240.0, xor_o * 210.0],
+        [q2_e * 256.0, q2_o * 256.0, q2_e * 256.0, q2_o * 256.0],
+        [xor_e * 320.0, xor_o * 320.0, xor_e * 320.0, xor_o * 320.0],
     ];
     let names = [
         "adder_unbal",
-        "adder_skew",
+        "adder_bal",
         "fft_unbal",
+        "fft_bal",
         "fft_skew",
         "hybrid_pri",
         "r4lal_q2_256",
         "r4lal_xor_320",
-        "r4lal_mix_192",
     ];
-    let powers = [140.0, 125.0, 180.0, 175.0, 160.0, 95.0, 88.0, 110.0];
+    let powers = [140.0, 120.0, 180.0, 165.0, 175.0, 160.0, 95.0, 88.0];
     let macros: Vec<MacroNode> = (0..8)
         .map(|i| MacroNode {
             id: names[i].into(),
@@ -183,46 +191,42 @@ pub fn r4lal_multi_copy_islands() -> HypergraphSpec {
     let hyperedges = vec![
         he(
             "shared_twiddle_bcast",
-            &["fft_unbal", "fft_skew", "hybrid_pri", "r4lal_q2_256"],
+            &["fft_unbal", "fft_bal", "fft_skew", "hybrid_pri"],
             32,
             2.0,
             HyperedgeKind::SharedWeight,
         ),
         he(
             "adder_fanout_tree",
-            &[
-                "adder_unbal",
-                "adder_skew",
-                "r4lal_xor_320",
-                "r4lal_mix_192",
-            ],
+            &["adder_unbal", "adder_bal", "r4lal_q2_256", "r4lal_xor_320"],
             32,
             1.5,
             HyperedgeKind::Fanout,
         ),
         he(
             "cross_bank_clk_sync",
-            &["adder_unbal", "fft_unbal", "r4lal_q2_256", "r4lal_mix_192"],
+            &["adder_unbal", "fft_unbal", "r4lal_q2_256", "r4lal_xor_320"],
             16,
             2.0,
             HyperedgeKind::ClockPhase,
         ),
         he(
             "hybrid_datapath_join",
-            &["adder_skew", "fft_skew", "hybrid_pri"],
+            &["adder_bal", "fft_skew", "hybrid_pri"],
             64,
             1.5,
             HyperedgeKind::Fanout,
         ),
     ];
 
+    let (atg_quant, atg_rns) = default_atg();
     HypergraphSpec {
         name: "r4lal_multi_copy_islands".into(),
         die_width_um: 480.0,
         die_height_um: 240.0,
         tiers: 1,
         tiles_per_axis: 8,
-        track_capacity: 64,
+        track_capacity: 256,
         macros,
         hyperedges,
         weights: HypergraphWeights::default(),
@@ -238,6 +242,9 @@ pub fn r4lal_multi_copy_islands() -> HypergraphSpec {
         max_trim_area_um2_per_island: 16_000.0,
         mim_cap_density_ff_per_um2: 2.0,
         max_trim_power_uw_per_island: 1_500.0,
+        atg_quant,
+        atg_rns,
+        silicon: SiliconBenchmarks::default(),
     }
 }
 
@@ -258,12 +265,7 @@ pub fn from_spatial_floorplan_spec(name: &str, spec: &FloorplanSpec) -> Hypergra
                 fixed_tier: isl.fixed_tier,
                 island_group: 0,
                 phase_lock_group: i,
-                intrinsic_phase_cap_ff: [
-                    q2_e * scale,
-                    q2_o * scale,
-                    q2_e * scale * 0.92,
-                    q2_o * scale * 0.88,
-                ],
+                intrinsic_phase_cap_ff: [q2_e * scale, q2_o * scale, q2_e * scale, q2_o * scale],
                 fixed_phase_rotation: None,
             }
         })
@@ -309,13 +311,14 @@ pub fn from_spatial_floorplan_spec(name: &str, spec: &FloorplanSpec) -> Hypergra
         });
     }
 
+    let (atg_quant, atg_rns) = default_atg();
     HypergraphSpec {
         name: name.to_string(),
         die_width_um: spec.die_width_um,
         die_height_um: spec.die_height_um,
         tiers: spec.tiers,
         tiles_per_axis: spec.tiles_per_axis,
-        track_capacity: spec.track_capacity,
+        track_capacity: spec.track_capacity.max(256),
         macros,
         hyperedges,
         weights: HypergraphWeights::default(),
@@ -331,10 +334,34 @@ pub fn from_spatial_floorplan_spec(name: &str, spec: &FloorplanSpec) -> Hypergra
         max_trim_area_um2_per_island: 8_000.0,
         mim_cap_density_ff_per_um2: 2.0,
         max_trim_power_uw_per_island: 800.0,
+        atg_quant,
+        atg_rns,
+        silicon: SiliconBenchmarks::default(),
     }
 }
 
-#[doc = "Canonical Track 2 benchmark suite covering committed 2LAL chains, R4LAL systolic arrays, and multi-copy islands."]
+#[doc = "Real 2-tier 3D stacked benchmark lifted from Edition 2028 `hybrid_3d_8` with multi-terminal cross-tier hyperedges."]
+pub fn hybrid_3d_8_hypergraph() -> HypergraphSpec {
+    let mut suite = spatial_floorplan::canonical_suite();
+    let base = suite.remove("hybrid_3d_8").unwrap();
+    let mut spec = from_spatial_floorplan_spec("hybrid_3d_8", &base);
+    spec.hyperedges.push(Hyperedge {
+        id: "tier_bcast_bus".into(),
+        terminals: vec![
+            "island_0".into(),
+            "island_2".into(),
+            "island_4".into(),
+            "island_7".into(),
+        ],
+        bit_width: 32,
+        weight: 2.0,
+        kind: HyperedgeKind::SharedWeight,
+        link: SpatialLinkType::HybridBond,
+    });
+    spec
+}
+
+#[doc = "Canonical Track 2 benchmark suite covering committed 2LAL chains, row-major R4LAL systolic arrays, multi-copy islands, and 2-tier 3D stacks."]
 pub fn track2_benchmark_suite() -> Result<Vec<HypergraphSpec>> {
     Ok(vec![
         bcast_mux4_macro_graph()?,
@@ -343,5 +370,6 @@ pub fn track2_benchmark_suite() -> Result<Vec<HypergraphSpec>> {
         systolic_4x4_r4lal(),
         systolic_8x8_r4lal(),
         r4lal_multi_copy_islands(),
+        hybrid_3d_8_hypergraph(),
     ])
 }

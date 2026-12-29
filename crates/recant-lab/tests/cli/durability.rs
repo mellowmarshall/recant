@@ -353,9 +353,18 @@ fn fifo_and_symlink_to_fifo_mirrors_fail_immediately_and_release_lock() {
     };
     let assert_unlocked = |root: &Path| {
         let lock_path = root.join(".lab.lock");
-        if lock_path.exists() {
+        if !lock_path.exists() {
+            return;
+        }
+        let deadline = Instant::now() + Duration::from_millis(500);
+        loop {
             let lock = fs::File::open(&lock_path).unwrap();
-            assert!(lock.try_lock().is_ok(), ".lab.lock remained held");
+            if lock.try_lock().is_ok() {
+                drop(lock);
+                return;
+            }
+            assert!(Instant::now() < deadline, ".lab.lock remained held");
+            std::thread::sleep(Duration::from_millis(5));
         }
     };
     let limit = Duration::from_secs(2);

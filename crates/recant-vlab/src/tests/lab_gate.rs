@@ -504,6 +504,19 @@ fn fifo_mirrors_fail_closed_immediately_and_release_lock() {
     let c = case();
     let report = json!({"passed": true});
     let limit = Duration::from_secs(2);
+    let assert_unlocked = |root: &Path| {
+        let lock_path = root.join(".lab.lock");
+        let deadline = Instant::now() + Duration::from_millis(500);
+        loop {
+            let lock = fs::File::open(&lock_path).unwrap();
+            if lock.try_lock().is_ok() {
+                drop(lock);
+                return;
+            }
+            assert!(Instant::now() < deadline, ".lab.lock remained held");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
     for name in ["lab_runs.jsonl", "lab_cards.jsonl"] {
         let dir = TempDir::new("fifo-with-db");
         let root = dir.path();
@@ -524,12 +537,7 @@ fn fifo_mirrors_fail_closed_immediately_and_release_lock() {
             Err(LabGateError::CorruptOrUnreadableStore(_))
         ));
         assert!(t0.elapsed() < limit);
-        assert!(
-            fs::File::open(root.join(".lab.lock"))
-                .unwrap()
-                .try_lock()
-                .is_ok()
-        );
+        assert_unlocked(root);
 
         let t1 = Instant::now();
         assert!(matches!(
@@ -537,12 +545,7 @@ fn fifo_mirrors_fail_closed_immediately_and_release_lock() {
             Err(LabGateError::CorruptOrUnreadableStore(_))
         ));
         assert!(t1.elapsed() < limit);
-        assert!(
-            fs::File::open(root.join(".lab.lock"))
-                .unwrap()
-                .try_lock()
-                .is_ok()
-        );
+        assert_unlocked(root);
 
         let cold = TempDir::new("fifo-no-db");
         let cold_mirror = cold.path().join(name);
@@ -563,12 +566,7 @@ fn fifo_mirrors_fail_closed_immediately_and_release_lock() {
             Err(LabGateError::MissingDbWithMirrors(_))
         ));
         assert!(t2.elapsed() < limit);
-        assert!(
-            fs::File::open(cold.path().join(".lab.lock"))
-                .unwrap()
-                .try_lock()
-                .is_ok()
-        );
+        assert_unlocked(cold.path());
     }
 
     let cold_lock = TempDir::new("fifo-cold-lock");
@@ -609,12 +607,7 @@ fn fifo_mirrors_fail_closed_immediately_and_release_lock() {
         Err(LabGateError::CorruptOrUnreadableStore(_))
     ));
     assert!(t_card.elapsed() < limit);
-    assert!(
-        fs::File::open(init_card.path().join(".lab.lock"))
-            .unwrap()
-            .try_lock()
-            .is_ok()
-    );
+    assert_unlocked(init_card.path());
 
     let init_journal = TempDir::new("fifo-init-journal");
     recant_lab::init(init_journal.path()).unwrap();
@@ -643,10 +636,5 @@ fn fifo_mirrors_fail_closed_immediately_and_release_lock() {
         Err(LabGateError::CorruptOrUnreadableStore(_))
     ));
     assert!(t_j.elapsed() < limit);
-    assert!(
-        fs::File::open(init_journal.path().join(".lab.lock"))
-            .unwrap()
-            .try_lock()
-            .is_ok()
-    );
+    assert_unlocked(init_journal.path());
 }

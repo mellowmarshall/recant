@@ -79,28 +79,9 @@ pub fn compact(data: &Value) -> Value {
     out
 }
 
-fn resolve_variant_path(path: &Path) -> PathBuf {
-    if let Ok(meta) = fs::metadata(path)
-        && meta.is_file()
-        && let Ok(canon) = fs::canonicalize(path)
-    {
-        return canon;
-    }
-    if let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
-        && let Ok(canon_parent) = fs::canonicalize(parent)
-        && let Some(name) = path.file_name()
-    {
-        return canon_parent.join(name);
-    }
-    path.to_path_buf()
-}
-
-#[doc = "Derive an Engine 4 netlist_variant from the run layout or immediate invalid_* directory."]
-pub fn virtual_lab_variant(path: &Path) -> Option<String> {
-    let resolved = resolve_variant_path(path);
+fn virtual_lab_variant_from_path(path: &Path) -> Option<String> {
     let mut parts = Vec::new();
-    for comp in resolved.parent()?.components() {
+    for comp in path.parent()?.components() {
         match comp {
             Component::Normal(s) => {
                 if let Some(name) = s.to_str() {
@@ -120,7 +101,7 @@ pub fn virtual_lab_variant(path: &Path) -> Option<String> {
         if let Some(first) = parts.get(idx + 2) {
             return first.starts_with("invalid_").then(|| (*first).to_owned());
         }
-        return resolved
+        return path
             .file_stem()
             .and_then(|s| s.to_str())
             .filter(|name| name.starts_with("invalid_"))
@@ -137,6 +118,24 @@ pub fn virtual_lab_variant(path: &Path) -> Option<String> {
             .map(str::to_owned),
         _ => None,
     }
+}
+
+#[doc = "Derive an Engine 4 netlist_variant from the run layout or immediate invalid_* directory."]
+pub fn virtual_lab_variant(path: &Path) -> Option<String> {
+    if let Some(variant) = virtual_lab_variant_from_path(path) {
+        return Some(variant);
+    }
+    let parent = path.parent()?;
+    let canon_parent = if parent.as_os_str().is_empty() {
+        fs::canonicalize(".").ok()?
+    } else {
+        fs::canonicalize(parent).ok()?
+    };
+    let resolved = match path.file_name() {
+        Some(name) => canon_parent.join(name),
+        None => canon_parent,
+    };
+    virtual_lab_variant_from_path(&resolved)
 }
 
 #[doc = "Extract and normalize Engine 4 virtual-lab parameters identically to program ingest."]

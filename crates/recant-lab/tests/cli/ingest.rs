@@ -367,5 +367,43 @@ fn virtual_lab_variant_matches_ingest_and_ignores_ordinary_dirs() {
             recant_lab::virtual_lab_variant(&link.join("case.json")).as_deref(),
             Some("invalid_pb0")
         );
+
+        let ordinary = root.join("ordinary.json");
+        fs::write(
+            &ordinary,
+            json!({"case": case, "passed": false}).to_string(),
+        )
+        .unwrap();
+        let sym_src = root.join("sym-src");
+        let sym_runs = sym_src.join("sim-engine4-virtual-lab/runs");
+        let sym_pb0 = sym_runs.join("invalid_pb0");
+        fs::create_dir_all(&sym_pb0).unwrap();
+        let file_sym_dir = sym_pb0.join("case.json");
+        let file_sym_stem = sym_runs.join("invalid_foo.json");
+        symlink(&ordinary, &file_sym_dir).unwrap();
+        symlink(&ordinary, &file_sym_stem).unwrap();
+        assert_eq!(
+            recant_lab::virtual_lab_variant(&file_sym_dir).as_deref(),
+            Some("invalid_pb0")
+        );
+        assert_eq!(
+            recant_lab::virtual_lab_variant(&file_sym_stem).as_deref(),
+            Some("invalid_foo")
+        );
+
+        let sym_rust_lab = root.join("sym-rust-lab");
+        let sym_py_lab = root.join("sym-py-lab");
+        let sym_summary = json_output(
+            lab(&sym_rust_lab)
+                .args(["ingest-engines", "--source-root"])
+                .arg(&sym_src),
+        );
+        assert_eq!(sym_summary["engine4_runs"], 2);
+        json_output(
+            original(&sym_py_lab)
+                .args(["ingest-program", "--source-root"])
+                .arg(&sym_src),
+        );
+        compare(&sym_rust_lab, &sym_py_lab);
     }
 }

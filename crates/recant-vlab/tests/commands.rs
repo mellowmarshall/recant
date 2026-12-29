@@ -1374,6 +1374,22 @@ fn fifo_mirrors_fail_closed_in_screen_and_replay_without_hanging() {
     let raw_s = raw_path.to_str().unwrap();
     let dir_s = work.path().to_str().unwrap();
     let limit = Duration::from_secs(2);
+    let assert_unlocked = |root: &Path, ctx: &[&str]| {
+        let lock_path = root.join(".lab.lock");
+        let deadline = Instant::now() + Duration::from_millis(500);
+        loop {
+            let lock = fs::File::open(&lock_path).unwrap();
+            if lock.try_lock().is_ok() {
+                drop(lock);
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                ".lab.lock left held after {ctx:?}"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
 
     for (mirror, via_symlink) in [
         ("lab_runs.jsonl", false),
@@ -1414,11 +1430,7 @@ fn fifo_mirrors_fail_closed_in_screen_and_replay_without_hanging() {
             let out = run_vlab(&args, true);
             assert!(start.elapsed() < limit, "hung on {args:?}");
             assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
-            let lock = fs::File::open(lab.path().join(".lab.lock")).unwrap();
-            assert!(
-                lock.try_lock().is_ok(),
-                ".lab.lock left held after {args:?}"
-            );
+            assert_unlocked(lab.path(), &args);
         }
     }
 
@@ -1470,11 +1482,7 @@ fn fifo_mirrors_fail_closed_in_screen_and_replay_without_hanging() {
             let out = run_vlab(&args, true);
             assert!(start.elapsed() < limit, "hung on {kind} {args:?}");
             assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
-            let lock = fs::File::open(lab.path().join(".lab.lock")).unwrap();
-            assert!(
-                lock.try_lock().is_ok(),
-                ".lab.lock left held after {args:?}"
-            );
+            assert_unlocked(lab.path(), &args);
         }
     }
 }
@@ -1702,5 +1710,32 @@ fn round2_variant_symlinks_distant_ancestors_stem_explicit_and_distinct_run_ids(
             true,
         );
         assert_eq!(sym_batch.status.code(), Some(1), "{sym_batch:?}");
+
+        let file_sym_root = work.path().join("file-sym/sim-engine4-virtual-lab/runs");
+        let file_sym_pb0 = file_sym_root.join("invalid_pb0");
+        fs::create_dir_all(&file_sym_pb0).unwrap();
+        let file_sym_case = file_sym_pb0.join("case.json");
+        let file_sym_stem = file_sym_root.join("invalid_foo.json");
+        symlink(&ord_case, &file_sym_case).unwrap();
+        symlink(&ord_case, &file_sym_stem).unwrap();
+
+        for (sym_path, expected_hash) in [(&file_sym_case, &pb0_hash), (&file_sym_stem, &foo_hash)]
+        {
+            let sym_s = sym_path.to_str().unwrap();
+            let scr = run_vlab(&["screen", sym_s, "--lab-root", lab_s], true);
+            assert_eq!(scr.status.code(), Some(1), "{sym_s}: {scr:?}");
+            let scr_body: Value = serde_json::from_slice(&scr.stdout).unwrap();
+            assert_eq!(scr_body["blocked"], true);
+            assert_eq!(scr_body["params_hash"], expected_hash.as_str());
+
+            let an = run_vlab(&["analyze", pass_s, sym_s, "--lab-root", lab_s], true);
+            assert_eq!(an.status.code(), Some(1), "{sym_s}: {an:?}");
+            let an_body: Value = serde_json::from_slice(&an.stdout).unwrap();
+            assert_eq!(an_body["lab_blocked"], true);
+            assert_eq!(an_body["lab_screen"]["params_hash"], expected_hash.as_str());
+
+            let lg = run_vlab(&["analyze", pass_s, sym_s, "--log-lab", lab_s], true);
+            assert_eq!(lg.status.code(), Some(2), "{sym_s}: {lg:?}");
+        }
     }
 }

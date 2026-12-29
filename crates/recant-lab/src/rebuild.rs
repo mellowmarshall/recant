@@ -164,6 +164,12 @@ pub fn rebuild(root: &Path, allow_missing: bool, allow_shrink: bool) -> Result<V
         staged.push(stage_card(&dir, &row)?);
     }
     drop(cards);
+    if let Live::Counts(_, ids) = &live {
+        ensure!(
+            allow_shrink || ids.iter().all(|id| keep.contains(&format!("{id}.json"))),
+            "refusing to drop a live card, pass --allow-shrink"
+        );
+    }
     let obsolete: Vec<_> = card_files(&dir)?
         .into_iter()
         .filter(|path| {

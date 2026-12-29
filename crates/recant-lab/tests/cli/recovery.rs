@@ -332,3 +332,51 @@ fn init_discards_orphaned_sidecars_only_after_checking_empty_mirrors() {
     assert!(files.iter().all(|p| !p.exists()));
     offsets(root);
 }
+
+#[test]
+fn changing_a_card_id_without_reducing_count_requires_shrink() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    seed(root);
+    let mirror = root.join("lab_cards.jsonl");
+    let mut card: Value = serde_json::from_slice(&fs::read(&mirror).unwrap()).unwrap();
+    card["card_id"] = "E".into();
+    write(&mirror, format!("{card}\n"));
+    for flags in [0, MISSING] {
+        let before = snapshot(root);
+        assert!(rejects(root, &args(flags)).contains("--allow-shrink"));
+        assert_eq!(snapshot(root), before);
+        assert!(!root.join("cards/E.json").exists());
+    }
+    assert_eq!(run(root, &args(SHRINK))["cards"], 1);
+    assert!(!root.join("cards/D.json").exists());
+    assert!(root.join("cards/E.json").exists());
+    offsets(root);
+}
+
+#[test]
+fn retry_screen_rejects_missing_or_unreconciled_mirrors_until_recovery() {
+    let tmp = tempdir().unwrap();
+    let source = tmp.path().join("source");
+    seed(&source);
+    for name in ["lab_runs.jsonl", "lab_cards.jsonl"] {
+        let root = tmp.path().join(name);
+        run(&root, &["init"]);
+        let open = || recant_lab::RetryScreen::open(&root.join("lab.db"));
+        open().unwrap();
+        let mirror = root.join(name);
+        fs::remove_file(&mirror).unwrap();
+        assert!(open().err().unwrap().to_string().contains(name));
+        fs::copy(source.join(name), &mirror).unwrap();
+        let before = snapshot(&root);
+        assert!(open().err().unwrap().to_string().contains(name));
+        assert_eq!(snapshot(&root), before);
+        let failed = name == "lab_runs.jsonl";
+        let params = json!({"vb":0});
+        gate(&root, &params, failed);
+        assert_eq!(open().unwrap().blocked(&params).unwrap(), failed);
+        offsets(&root);
+        write(mirror, "");
+        assert!(open().err().unwrap().to_string().contains(name));
+    }
+}

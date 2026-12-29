@@ -59,7 +59,10 @@ pub fn screen(db: Option<&Path>, run: &crate::Run, weak: bool) -> Result<(Vec<De
     let default = run.root.join("lab.db");
     let path = db.unwrap_or(&default);
     let lab = match path.symlink_metadata() {
-        Err(e) if db.is_none() && e.kind() == ErrorKind::NotFound => None,
+        Err(e) if db.is_none() && e.kind() == ErrorKind::NotFound => {
+            eprintln!("No workspace lab.db found. Discovery will skip lab retry screening.");
+            None
+        }
         _ => Some(RetryScreen::open(path).map_err(|e| format!("lab screening failed: {e:#}"))?),
     };
     let choices = sizing::domain(weak);

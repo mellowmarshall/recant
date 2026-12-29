@@ -1,11 +1,12 @@
 use crate::normalize::{field, normalize_params, normalized_hash, strings, text};
-use crate::schema::record;
+use crate::schema::{Table, record};
 use crate::store::Store;
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::time::Duration;
 
 fn specific(tags: &[String]) -> BTreeSet<String> {
     tags.iter()
@@ -17,6 +18,9 @@ fn specific(tags: &[String]) -> BTreeSet<String> {
 const FAILED_RUNS: &str = "SELECT run_id,verdict,domain,created_at,notes
         FROM runs WHERE params_hash=?1 AND verdict IN ('FAIL','BLOCK','RUNAWAY') AND run_id!=?2
         ORDER BY created_at DESC";
+
+const FAILURE_KEYS: &str =
+    "SELECT params_hash FROM runs WHERE verdict IN ('FAIL','BLOCK','RUNAWAY')";
 
 fn failures(db: &Connection, hash: &str, exclude: &str) -> Result<Vec<Value>> {
     if hash.is_empty() {
@@ -103,15 +107,30 @@ impl RetryScreen {
     #[doc = "Read failure keys and compile every DEAD rule in one SQLite transaction."]
     pub fn open(path: &Path) -> Result<Self> {
         let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        db.busy_timeout(Duration::from_secs(10))?;
         let tx = db.transaction()?;
-        let mut failed = BTreeSet::new();
-        let mut runs = tx.prepare("SELECT params_hash, verdict FROM runs")?;
-        let mut rows = runs.query([])?;
-        while let Some(row) = rows.next()? {
-            if crate::schema::failed(&row.get::<_, String>(1)?) {
-                failed.insert(row.get(0)?);
-            }
+        let root = path.parent().context("missing lab root")?;
+        for table in [Table::Runs, Table::Cards] {
+            let offset = table.offset(&tx)?;
+            let path = table.mirror(root);
+            let meta = path.metadata().with_context(|| {
+                format!(
+                    "required mirror {} unavailable, run rebuild",
+                    path.display()
+                )
+            })?;
+            ensure!(
+                meta.is_file()
+                    && Some(meta.len()) == offset
+                    && (meta.len() > 0 || table.count(&tx)? == 0),
+                "{} out of sync, run check-retry or rebuild",
+                path.display()
+            );
         }
+        let failed = tx
+            .prepare(FAILURE_KEYS)?
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
         let mut rules = vec![];
         let mut cards = tx.prepare("SELECT measured_json FROM cards WHERE kind='DEAD'")?;
         for measured in cards.query_map([], |row| row.get::<_, String>(0))? {
@@ -184,6 +203,19 @@ mod tests {
     use super::*;
     use crate::log_run;
     use tempfile::tempdir;
+
+    #[test]
+    fn screen_uses_verdict_index() {
+        let dir = tempdir().unwrap();
+        let store = Store::open(dir.path(), true).unwrap();
+        let plan: String = store
+            .conn
+            .query_row(&format!("EXPLAIN QUERY PLAN {FAILURE_KEYS}"), [], |row| {
+                row.get(3)
+            })
+            .unwrap();
+        assert!(plan.contains("idx_runs_verdict"), "{plan}");
+    }
 
     #[test]
     fn zero_spellings_share_the_indexed_failure_key() {

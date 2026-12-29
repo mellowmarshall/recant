@@ -1,0 +1,319 @@
+use crate::guard::{self, Update};
+use crate::normalize::{canonical, pretty, text};
+use crate::schema::{self, SCHEMA, TABLES, Table, card_id, now, unpack};
+use anyhow::{Context, Result, ensure};
+use rusqlite::{Connection, OpenFlags};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::fs::{self, File, OpenOptions};
+use std::io::{BufRead, BufReader, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+use tempfile::{NamedTempFile, TempPath};
+
+pub fn lock(root: &Path, create: bool) -> Result<File> {
+    if create {
+        fs::create_dir_all(root)?;
+    }
+    let lock = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(root.join(".lab.lock"))?;
+    lock.lock()?;
+    Ok(lock)
+}
+
+pub fn connect(path: &Path) -> Result<Connection> {
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    conn.busy_timeout(Duration::from_secs(10))?;
+    conn.execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;")?;
+    Ok(conn)
+}
+
+fn init(root: &Path) -> Result<()> {
+    for table in TABLES {
+        let path = table.mirror(root);
+        ensure!(
+            !path.try_exists()? || fs::metadata(path)?.len() == 0,
+            "lab.db missing with populated mirrors, run rebuild"
+        );
+    }
+    let db = NamedTempFile::new_in(root)?;
+    {
+        let conn = connect(db.path())?;
+        conn.execute_batch(SCHEMA)?;
+        for table in TABLES {
+            OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(table.mirror(root))?
+                .sync_all()?;
+            table.set_offset(&conn, 0)?;
+        }
+        fs::create_dir_all(root.join("cards"))?;
+    }
+    db.persist_noclobber(root.join("lab.db"))?;
+    File::open(root)?.sync_all()?;
+    Ok(())
+}
+
+pub fn replay(
+    conn: &Connection,
+    root: &Path,
+    table: Table,
+    start: u64,
+    mut restore_cards: Option<&mut BTreeMap<String, Value>>,
+) -> Result<usize> {
+    let path = table.mirror(root);
+    let mut reader = BufReader::new(File::open(&path)?);
+    if start > 0 {
+        reader.seek(SeekFrom::Start(start - 1))?;
+        ensure!(
+            reader.fill_buf()?.first() == Some(&b'\n'),
+            "{} truncated or invalid offset, run rebuild",
+            path.display()
+        );
+        reader.consume(1);
+    }
+    let mut line = String::new();
+    let mut count = 0;
+    let stamp = now(conn)?;
+    loop {
+        line.clear();
+        if reader.read_line(&mut line)? == 0 {
+            break;
+        }
+        ensure!(
+            line.ends_with('\n'),
+            "{} torn tail, run rebuild",
+            path.display()
+        );
+        if line.trim().is_empty() {
+            continue;
+        }
+        let raw: Value = serde_json::from_str(&line)
+            .with_context(|| format!("invalid {} record after offset {start}", table.name()))?;
+        let row = table.normalize(&raw, &stamp, true)?;
+        table.put(conn, &row)?;
+        if table == Table::Cards
+            && let Some(cards) = restore_cards.as_deref_mut()
+        {
+            cards.insert(card_id(&row)?.to_owned(), row);
+        }
+        count += 1;
+    }
+    table.set_offset(conn, reader.stream_position()?)?;
+    Ok(count)
+}
+
+fn reconcile(root: &Path, conn: &mut Connection) -> Result<()> {
+    let tx = conn.transaction()?;
+    let mut pending = vec![];
+    for table in TABLES {
+        let path = table.mirror(root);
+        ensure!(
+            tx.table_exists(None, table.name())?,
+            "missing {} table, run rebuild",
+            table.name()
+        );
+        let meta = fs::metadata(&path)
+            .with_context(|| format!("required mirror {} missing, run rebuild", path.display()))?;
+        let offset = table.offset(&tx)?;
+        let start = offset.unwrap_or(0);
+        ensure!(
+            meta.is_file() && meta.len() >= start && (meta.len() > 0 || table.count(&tx)? == 0),
+            "{} truncated or invalid, run rebuild",
+            path.display()
+        );
+        if meta.len() > start || offset.is_none() {
+            pending.push((table, start));
+        }
+    }
+    let mut cards = BTreeMap::new();
+    for (table, start) in pending {
+        replay(&tx, root, table, start, Some(&mut cards))?;
+    }
+    for row in cards.values() {
+        write_card(&root.join("cards"), row)?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+pub fn stage_card(dir: &Path, row: &Value) -> Result<(TempPath, PathBuf)> {
+    let target = dir.join(format!("{}.json", card_id(row)?));
+    ensure!(!target.is_dir(), "card destination is a directory");
+    let mut tmp = NamedTempFile::new_in(dir)?;
+    writeln!(tmp, "{}", pretty(&unpack(row)?)?)?;
+    tmp.as_file().sync_all()?;
+    Ok((tmp.into_temp_path(), target))
+}
+
+fn write_card(dir: &Path, row: &Value) -> Result<()> {
+    fs::create_dir_all(dir)?;
+    let (tmp, path) = stage_card(dir, row)?;
+    tmp.persist(path)?;
+    Ok(())
+}
+
+pub struct Store<'a> {
+    pub root: &'a Path,
+    pub conn: Connection,
+    _lock: File,
+}
+
+pub struct Change {
+    pub table: Table,
+    pub row: Value,
+    pub changed: bool,
+    pub preserved: bool,
+}
+
+impl Change {
+    pub fn result(&self, root: &Path) -> Value {
+        let mut result = json!({"changed":self.changed,"preserved":self.preserved});
+        let key = match self.table {
+            Table::Runs => "run",
+            Table::Cards => "card",
+            Table::Edges => "edge",
+        };
+        result[key] = self.row.clone();
+        if self.table == Table::Cards {
+            result["card_path"] = json!(
+                root.join("cards")
+                    .join(format!("{}.json", text(&self.row, "card_id")))
+            );
+        }
+        result
+    }
+}
+
+impl<'a> Store<'a> {
+    pub fn open(root: &'a Path, create: bool) -> Result<Self> {
+        let db = root.join("lab.db");
+        ensure!(
+            create || db.try_exists()?,
+            "lab.db missing, run init or rebuild"
+        );
+        let lock = lock(root, create)?;
+        if create && !db.try_exists()? {
+            init(root)?;
+        }
+        let mut conn = connect(&db)?;
+        if create && !conn.table_exists(None, "store_meta")? {
+            for t in TABLES {
+                t.count(&conn)?;
+            }
+            conn.execute_batch(
+                "CREATE TABLE store_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+            )?;
+        }
+        reconcile(root, &mut conn)?;
+        if create {
+            conn.pragma_update(None, "journal_mode", "WAL")?;
+        }
+        Ok(Self {
+            root,
+            conn,
+            _lock: lock,
+        })
+    }
+
+    pub fn info(&self) -> Value {
+        json!({"root":self.root,"db_path":self.root.join("lab.db"),
+         "runs_jsonl":Table::Runs.mirror(self.root),"cards_jsonl":Table::Cards.mirror(self.root),
+         "edges_jsonl":Table::Edges.mirror(self.root),"cards_dir":self.root.join("cards")})
+    }
+
+    pub fn prepare(&self, table: Table, mut raw: Value, update: Update<'_>) -> Result<Change> {
+        ensure!(raw.is_object(), "expected object");
+        let existing = table.existing(&self.conn, &raw)?;
+        if let Some(old) = &existing
+            && table == Table::Cards
+        {
+            guard::merge_card(old, &mut raw);
+        }
+        let mut row = table.normalize(&raw, &now(&self.conn)?, false)?;
+        let mut changed = true;
+        let mut preserved = false;
+        if let Some(old) = existing {
+            if update.preserve {
+                row = old;
+                changed = false;
+                preserved = true;
+            } else {
+                guard::check(table, &old, &mut row, update)?;
+                changed = row
+                    .as_object()
+                    .unwrap()
+                    .iter()
+                    .any(|(k, v)| k != table.stamp() && old[k] != *v);
+            }
+        }
+        Ok(Change {
+            table,
+            row,
+            changed,
+            preserved,
+        })
+    }
+
+    pub fn log(&mut self, table: Table, raw: Value, update: Update<'_>) -> Result<Value> {
+        let change = self.prepare(table, raw, update)?;
+        self.apply(std::slice::from_ref(&change))?;
+        Ok(change.result(self.root))
+    }
+
+    pub fn apply(&mut self, changes: &[Change]) -> Result<()> {
+        let mut offsets = vec![];
+        for table in TABLES {
+            let mut file = None;
+            for change in changes.iter().filter(|c| c.table == table && c.changed) {
+                if file.is_none() {
+                    file = Some(
+                        OpenOptions::new()
+                            .append(true)
+                            .open(table.mirror(self.root))?,
+                    );
+                }
+                writeln!(file.as_mut().unwrap(), "{}", canonical(&change.row)?)?;
+            }
+            if let Some(mut file) = file {
+                file.sync_all()?;
+                offsets.push((table, file.stream_position()?));
+            }
+        }
+        let tx = self.conn.transaction()?;
+        for change in changes {
+            if change.table == Table::Cards {
+                let dir = self.root.join("cards");
+                if change.changed
+                    || !dir
+                        .join(format!("{}.json", card_id(&change.row)?))
+                        .try_exists()?
+                {
+                    write_card(&dir, &change.row)?;
+                }
+            }
+            if change.changed {
+                change.table.put(&tx, &change.row)?;
+            }
+        }
+        for (t, offset) in offsets {
+            t.set_offset(&tx, offset)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn export(&self, dir: &Path) -> Result<Value> {
+        let mut cards = self.conn.prepare("SELECT * FROM cards ORDER BY card_id")?;
+        fs::create_dir_all(dir)?;
+        let mut count = 0;
+        for card in cards.query_map([], schema::record)? {
+            write_card(dir, &card?)?;
+            count += 1;
+        }
+        Ok(json!({"cards_dir":dir,"cards":count}))
+    }
+}

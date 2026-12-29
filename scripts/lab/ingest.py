@@ -257,53 +257,10 @@ def collect_track_and_moonshot_runs(
 
 
 def _build_evidence_map(run_ids: set[str]) -> dict[str, list[str]]:
-    def present(names: tuple[str, ...]) -> list[str]:
-        return [rid for rid in names if rid in run_ids]
-
+    program = program_cards.load_program()
     return {
-        "WIN-001": present(
-            (
-                "e1-m5-grouped-50k",
-                "e1-linux-verify-4",
-                "e1-linux-row",
-                "e1-m5-mac-verify-5",
-                "e1-char-asap7",
-                "e1-char-fredkin",
-            )
-        ),
-        "ENGINE-3": present(
-            (
-                "e3-review-r2-measures",
-                "e3-review-r3-recovery",
-                "e3-spice-check-suite",
-                "e3-review-r2-island-adder4",
-            )
-        ),
-        "HYP-003": present(
-            ("report-moonshot2-gf180-shuttle-top", "report-track8-algo-magnetics-dir")
-        ),
-        "HYP-004": present(
-            (
-                "e4-cal-std-ss",
-                "e4-cal-dir-ss",
-                "e4-cal-dir-tt",
-                "e4-cal-dir-ff",
-                "e4-bulk1uf-edge-100ns-tt",
-                "e4-bulk1uf-edge-300ns-tt",
-                "e4-dir-ss",
-            )
-        ),
-        "HYP-005": present(("artifact-track1-reversible-discovery-routeb-oracle",)),
-        "DEAD-003": present(("report-moonshot1-7nm-3d-cube",)),
-        "DEAD-007": present(
-            (
-                "e4-bulk1uf-edge-1000ns-tt",
-                "e4-first47nf-edge-1000ns-tt",
-                "e4-edge-1000ns-tt",
-                "e4-bulk1uf-edge-long-tt",
-            )
-        ),
-        "DEAD-008": present(("report-moonshot2-gf180-shuttle-top",)),
+        key: [rid for rid in names if rid in run_ids]
+        for key, names in program["evidence"].items()
     }
 
 

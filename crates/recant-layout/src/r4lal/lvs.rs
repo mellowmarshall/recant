@@ -155,7 +155,47 @@ pub(crate) fn compare(layout: &FetNet, schematic: &FetNet) -> Result<Vec<usize>,
     )
     .ok_or("LVS graphs are not isomorphic")?;
     let by_color: BTreeMap<u64, usize> = b.nets.iter().enumerate().map(|(i, &c)| (c, i)).collect();
-    Ok(a.nets.iter().map(|c| by_color[c]).collect())
+    let map: Vec<usize> = a.nets.iter().map(|c| by_color[c]).collect();
+    prove(layout, schematic, &map)?;
+    Ok(map)
+}
+
+#[doc = "Check directly that `map` is a net bijection that keeps ports and carries every transistor onto one of the schematic."]
+fn prove(layout: &FetNet, schematic: &FetNet, map: &[usize]) -> Result<(), String> {
+    let mut hit = vec![false; schematic.nets.len()];
+    for &m in map {
+        if std::mem::replace(&mut hit[m], true) {
+            return Err(format!("LVS maps two nets to {}", schematic.nets[m]));
+        }
+    }
+    let ports: BTreeMap<&str, usize> = schematic
+        .ports
+        .iter()
+        .map(|(p, n)| (p.as_str(), *n))
+        .collect();
+    let moved = layout
+        .ports
+        .iter()
+        .find(|(p, n)| ports.get(p.as_str()) != Some(&map[*n]));
+    if let Some((p, _)) = moved {
+        return Err(format!("LVS moves port {p:?} to another net"));
+    }
+    let list = |g: &FetNet, to: &dyn Fn(usize) -> usize| {
+        let mut v: Vec<_> = g
+            .fets
+            .iter()
+            .map(|f| {
+                let (d, s) = (to(f.d), to(f.s));
+                (f.pmos, f.w_nm, f.l_nm, d.min(s), d.max(s), to(f.g), to(f.b))
+            })
+            .collect();
+        v.sort_unstable();
+        v
+    };
+    if hit.contains(&false) || list(layout, &|n| map[n]) != list(schematic, &|n| n) {
+        return Err("LVS net map does not carry the layout transistors onto the schematic".into());
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -187,6 +227,13 @@ mod tests {
             let internal = same.nets[i] == "k" && good.nets[m] == "m";
             assert!(internal || same.nets[i] == good.nets[m]);
         }
+        prove(&same, &good, &map).unwrap();
+        let mut swapped = map.clone();
+        swapped.swap(0, 1);
+        assert!(prove(&same, &good, &swapped).is_err());
+        let mut merged = map;
+        merged[0] = merged[1];
+        assert!(prove(&same, &good, &merged).is_err());
         assert!(compare(&rewired, &good).is_err());
         assert!(compare(&resized, &good).is_err());
     }

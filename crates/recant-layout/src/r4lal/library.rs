@@ -145,11 +145,8 @@ fn pins_of(
     Ok(pins)
 }
 
-#[doc = "Subcircuit giving a renamed cell its canonical name and port order."]
+#[doc = "Subcircuit giving a renamed cell its canonical name and port order; a cell that keeps its canonical name must keep that order."]
 fn wrap(spec: &CellSpec, spice: &SpiceLib) -> Result<String, String> {
-    if spec.cell == spec.role {
-        return Ok(String::new());
-    }
     let mut pins = Vec::new();
     for ext in spice.ports(&spec.cell)? {
         let canon = spec.ports.iter().find(|(_, e)| *e == ext);
@@ -157,10 +154,24 @@ fn wrap(spec: &CellSpec, spice: &SpiceLib) -> Result<String, String> {
             .ok_or_else(|| format!("cell {} port {ext:?} maps to no R4LAL-2W port", spec.cell))?;
         pins.push(canon.as_str());
     }
+    let canonical = canonical_ports(&spec.role)?;
+    if pins.len() != canonical.len() || canonical.iter().any(|p| !pins.contains(&p.as_str())) {
+        return Err(format!("cell {} ports {pins:?} are incomplete", spec.cell));
+    }
+    if spec.cell == spec.role {
+        return if pins == canonical {
+            Ok(String::new())
+        } else {
+            Err(format!(
+                "cell {} port order {pins:?} differs from the R4LAL-2W order {canonical:?}",
+                spec.cell
+            ))
+        };
+    }
     Ok(format!(
         ".subckt {} {}\nX1 {} {}\n.ends {}\n",
         spec.role,
-        canonical_ports(&spec.role)?.join(" "),
+        canonical.join(" "),
         pins.join(" "),
         spec.cell,
         spec.role

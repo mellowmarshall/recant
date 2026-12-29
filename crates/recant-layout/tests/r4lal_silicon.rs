@@ -202,6 +202,46 @@ fn external_library_with_other_names_drops_in_and_bad_libraries_fail() {
 }
 
 #[test]
+fn external_library_rejects_reordered_ports_multiplicity_and_wrong_units() {
+    let dir = Scratch::new("cell-library-guards");
+    CellLibrary::builtin().unwrap().export(&dir.0).unwrap();
+    let manifest = dir.0.join("library.json");
+    CellLibrary::load(&manifest).unwrap();
+    let (spice, gds) = (dir.0.join("library.spice"), dir.0.join("library.gds"));
+    let text = std::fs::read_to_string(&spice).unwrap();
+    let load_with = |from: &str, to: &str| {
+        assert!(text.contains(from), "{from}");
+        std::fs::write(&spice, text.replacen(from, to, 1)).unwrap();
+        let err = CellLibrary::load(&manifest).unwrap_err();
+        std::fs::write(&spice, &text).unwrap();
+        err
+    };
+    let order = load_with(
+        ".subckt r4lal2w_cnot c_h c_l t_h t_l",
+        ".subckt r4lal2w_cnot t_h t_l c_h c_l",
+    );
+    assert!(order.contains("port order"), "{order}");
+    let double = load_with("nmos_3p3 w=0.500u", "nmos_3p3 m=2 w=0.500u");
+    assert!(double.contains("LVS device count"), "{double}");
+
+    let bytes = std::fs::read(&gds).unwrap();
+    let units = bytes.windows(4).position(|w| w == [0, 20, 3, 5]).unwrap() + 4;
+    let halve = |b: &mut [u8]| {
+        let mantissa = u64::from_be_bytes(b.try_into().unwrap()) & ((1 << 56) - 1);
+        b[1..].copy_from_slice(&(mantissa / 2).to_be_bytes()[1..]);
+    };
+    let mut second = bytes.clone();
+    halve(&mut second[units + 8..units + 16]);
+    std::fs::write(&gds, &second).unwrap();
+    let err = CellLibrary::load(&manifest).unwrap_err();
+    assert!(err.contains("UNITS are inconsistent"), "{err}");
+    let mut both = second;
+    halve(&mut both[units..units + 8]);
+    std::fs::write(&gds, &both).unwrap();
+    assert!(CellLibrary::load(&manifest).is_err());
+}
+
+#[test]
 fn engine1_payloads_drive_signoff_and_bad_input_fails_closed() {
     let entry = |name: &str, r: f64, c: f64, e: f64| {
         format!(

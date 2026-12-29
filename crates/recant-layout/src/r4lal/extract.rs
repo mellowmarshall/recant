@@ -28,7 +28,7 @@ pub(crate) struct Junction {
 pub(crate) struct Mim {
     pub(crate) top: usize,
     pub(crate) bottom: usize,
-    pub(crate) area_um2: f64,
+    pub(crate) area_du2: i64,
 }
 
 pub(crate) struct Conductors {
@@ -380,10 +380,19 @@ fn finish(mut b: Builder<'_>, mut fets: Vec<Fet>, junctions: Vec<[Junction; 2]>)
 }
 
 fn extract_mims(b: &mut Builder<'_>, wires: &Conductors) -> Vec<Mim> {
+    let y = &b.t.rules.layers;
+    let marks = [
+        layer_rects(b.flat, y.cap_mk),
+        layer_rects(b.flat, y.mim_l_mk),
+    ];
     let plates = &wires.rects[METAL + 3];
     let ix = RectIndex::new(plates);
     let mut out = Vec::new();
     for (i, top) in wires.rects[FUSETOP].iter().enumerate() {
+        if marks.iter().any(|m| !m.iter().any(|r| overlaps(r, top))) {
+            let what = format!("MIM at {top:?} lacks a CAP_MK or MIM_L_MK marker");
+            b.issues.push(what);
+        }
         let under = ix
             .near(top)
             .into_iter()
@@ -392,7 +401,7 @@ fn extract_mims(b: &mut Builder<'_>, wires: &Conductors) -> Vec<Mim> {
             Some(k) => out.push(Mim {
                 top: wires.net[FUSETOP][i],
                 bottom: wires.net[METAL + 3][k],
-                area_um2: b.t.um2(top.w() * top.h()),
+                area_du2: top.w() * top.h(),
             }),
             None => b
                 .issues

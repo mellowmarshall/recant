@@ -6,9 +6,10 @@ use crate::drc_budget::DrcViolation;
 use crate::r4lal::drc;
 use crate::r4lal::extract::{Conductors, METAL, Mim, extract};
 use crate::r4lal::gds_in::read_gds;
+use crate::r4lal::htree::Plate;
 use crate::r4lal::lvs;
 use crate::r4lal::region::{RectIndex, grow, overlaps};
-use crate::r4lal::spice_in::SpiceLib;
+use crate::r4lal::spice_in::{FetNet, SpiceLib};
 use crate::r4lal::tech::Tech;
 use crate::shapes::Rect;
 
@@ -157,35 +158,53 @@ fn anti_phase_coupling(t: &Tech, wires: &Conductors, phase: &[Option<usize>]) ->
     out
 }
 
-fn check_ballast(mims: &[Mim], names: &[String]) -> Vec<String> {
-    let tied = |m: &&Mim| {
-        let clock = matches!(names[m.top].as_str(), "p0" | "p1" | "p2" | "p3");
-        !clock || names[m.bottom] != "vss"
-    };
-    mims.iter()
-        .filter(tied)
-        .map(|m| {
-            format!(
-                "MIM of {:.1} um2 joins {} to {}",
-                m.area_um2, names[m.top], names[m.bottom]
-            )
-        })
-        .collect()
+fn check_ballast(mims: &[Mim], names: &[String], plates: &[Plate]) -> Vec<String> {
+    let mut got: Vec<(String, String, i64)> = mims
+        .iter()
+        .map(|m| (names[m.top].clone(), names[m.bottom].clone(), m.area_du2))
+        .collect();
+    let mut want: Vec<(String, String, i64)> = plates
+        .iter()
+        .map(|p| (format!("p{}", p.phase), "vss".into(), p.width * p.height))
+        .collect();
+    got.sort();
+    want.sort();
+    if got == want {
+        return Vec::new();
+    }
+    vec![format!(
+        "MIM ballast {got:?} differs from the drawn plan {want:?}"
+    )]
 }
 
-#[doc = "Read back a GDSII stream and check it against the schematic SPICE text."]
+#[doc = "Move labels that are not schematic ports out of the port list and return them."]
+fn split_wire_labels(graph: &mut FetNet, ports: &[(String, usize)]) -> Vec<(String, usize)> {
+    let known: BTreeSet<&str> = ports.iter().map(|p| p.0.as_str()).collect();
+    let all = std::mem::take(&mut graph.ports);
+    let (ports, wires) = all.into_iter().partition(|p| known.contains(p.0.as_str()));
+    graph.ports = ports;
+    wires
+}
+
+#[doc = "What an emitted macro must contain."]
+pub(crate) struct Expected<'a> {
+    pub(crate) schematic: &'a str,
+    pub(crate) pins: &'a [ExpectedPin],
+    pub(crate) plates: &'a [Plate],
+}
+
+#[doc = "Read back a GDSII stream and check it against the schematic, placed pins, and ballast plan."]
 pub(crate) fn check_gds(
     t: &Tech,
     gds: &[u8],
     top: &str,
-    schematic: &str,
-    pins: &[ExpectedPin],
+    expected: &Expected<'_>,
     phase_of: impl Fn(&str) -> Option<usize>,
 ) -> Result<Checked, String> {
     let file = read_gds(gds, t.rules.dbu)?;
     let mut flat = file.flatten(top)?;
     flat.labels = file.cell(top)?.labels.clone();
-    let got = extract(t, &flat)?;
+    let mut got = extract(t, &flat)?;
     let mut report = PhysicalCheck {
         drc: drc::check(t, &flat),
         issues: got.issues.clone(),
@@ -195,12 +214,20 @@ pub(crate) fn check_gds(
     };
     report
         .issues
-        .extend(check_ballast(&got.mims, &got.graph.nets));
-    trace(&got.wires, pins, &mut report);
-    let want = SpiceLib::parse(schematic)?.flatten(top)?;
+        .extend(check_ballast(&got.mims, &got.graph.nets, expected.plates));
+    trace(&got.wires, expected.pins, &mut report);
+    let want = SpiceLib::parse(expected.schematic)?.flatten(top)?;
+    let labels = split_wire_labels(&mut got.graph, &want.ports);
     let mut anti_f = BTreeMap::new();
     match lvs::compare(&got.graph, &want) {
         Ok(map) => {
+            for (name, n) in &labels {
+                let on = &want.nets[map[*n]];
+                if on != name {
+                    let what = format!("label {name:?} is on wire {on:?}");
+                    report.issues.push(what);
+                }
+            }
             let phase: Vec<Option<usize>> = map.iter().map(|&m| phase_of(&want.nets[m])).collect();
             let anti = anti_phase_coupling(t, &got.wires, &phase);
             for (m, c) in map.iter().zip(anti) {

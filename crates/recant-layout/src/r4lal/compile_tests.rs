@@ -2,7 +2,7 @@ use recant_netlist::r4lal_spice::emit_r4lal_spice;
 
 use super::*;
 use crate::gds::{CellRef, GdsCell, HierarchicalGds, write_hierarchical};
-use crate::r4lal::gds_in::{GdsFile, read_gds};
+use crate::r4lal::gds_in::{GdsFile, GdsStruct, read_gds};
 use crate::rules::Layer;
 use crate::shapes::{Layout, Rect};
 
@@ -60,9 +60,13 @@ impl Case {
     }
 
     fn check(&self, edit: impl FnOnce(&mut Vec<(Layer, Rect)>)) -> PhysicalCheck {
+        self.check_cell(|c| edit(&mut c.rects))
+    }
+
+    fn check_cell(&self, edit: impl FnOnce(&mut GdsStruct)) -> PhysicalCheck {
         let lib = self.routed.lib;
         let mut file = read_gds(&self.routed.top.gds, lib.tech.rules.dbu).unwrap();
-        edit(&mut file.cells.get_mut("cuccaro_maj").unwrap().rects);
+        edit(file.cells.get_mut("cuccaro_maj").unwrap());
         let gds = rewrite(&file, "cuccaro_maj", lib);
         self.routed
             .check(&self.net, &gds, &self.schematic)
@@ -123,6 +127,41 @@ fn damaged_polygons_are_reported_as_opens_shorts_and_drc_errors() {
 
     let tree = case.check(|rects| rects.retain(|(l, _)| *l != t.via(3)));
     assert!(tree.opens > 0 && !tree.is_clean(), "{}", tree.summary());
+}
+
+#[test]
+fn ballast_markers_plates_and_wire_labels_are_checked() {
+    let case = Case::new();
+    let t = &case.routed.lib.tech;
+    let y = &t.rules.layers;
+    for marker in [y.cap_mk, y.mim_l_mk] {
+        let bare = case.check(|rects| rects.retain(|(l, _)| *l != marker));
+        assert!(!bare.issues.is_empty(), "{}", bare.summary());
+    }
+    let lost = case.check(|rects| {
+        let k = rects.iter().position(|(l, _)| *l == y.fusetop).unwrap();
+        rects.remove(k);
+    });
+    assert!(lost.issues.iter().any(|i| i.contains("MIM ballast")));
+
+    let mislabelled = case.check_cell(|c| {
+        let inner: Vec<usize> = (0..c.labels.len())
+            .filter(|&k| c.labels[k].text.starts_with("w_"))
+            .collect();
+        assert_eq!(inner.len(), 16);
+        let (a, b) = (inner[0], inner[1]);
+        let text = c.labels[a].text.clone();
+        c.labels[a].text = std::mem::replace(&mut c.labels[b].text, text);
+    });
+    assert_eq!(mislabelled.lvs_error, None);
+    assert_eq!(
+        mislabelled
+            .issues
+            .iter()
+            .filter(|i| i.starts_with("label"))
+            .count(),
+        2
+    );
 }
 
 #[test]

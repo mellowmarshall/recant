@@ -14,7 +14,18 @@ const BALLAST_GAP_ROWS: i64 = 4;
 const PLATE_MARGIN: i64 = 200;
 pub(crate) const MIN_BALLAST_F: f64 = 122.0e-15;
 
+const LENGTH_MARK: i64 = 20;
+
 type Shapes = Vec<(Layer, Rect)>;
+
+#[doc = "One drawn MIM ballast capacitor from clock `phase` to VSS under spine `spine`."]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Plate {
+    pub(crate) spine: usize,
+    pub(crate) phase: usize,
+    pub(crate) width: i64,
+    pub(crate) height: i64,
+}
 
 #[doc = "Grid positions of the tree in core coordinates."]
 #[derive(Clone, Debug)]
@@ -112,12 +123,13 @@ fn draw_ballast(
     f: &Frame,
     ballast_f: [f64; 4],
     out: &mut Shapes,
-) -> [i64; 4] {
+) -> ([i64; 4], Vec<Plate>) {
     let y = &t.rules.layers;
     let half = t.rules.htree_m5_w / 2;
     let top = t.at(f.dy - BALLAST_GAP_ROWS);
     let mut ends = [0; 4];
-    for s in plan.spines {
+    let mut plates = Vec::new();
+    for (spine, s) in plan.spines.into_iter().enumerate() {
         let mut y1 = top;
         let (mut low_x, mut high_x) = (i64::MAX, i64::MIN);
         for (p, &c) in ballast_f.iter().enumerate() {
@@ -133,6 +145,14 @@ fn draw_ballast(
                 plate.y1 + mark,
             );
             out.push((y.cap_mk, grown));
+            let edge = Rect::new(plate.x0, plate.y0, plate.x1, plate.y0 + LENGTH_MARK);
+            out.push((y.mim_l_mk, edge));
+            plates.push(Plate {
+                spine,
+                phase: p,
+                width: plate.w(),
+                height: plate.h(),
+            });
             let keep = t.via_half + t.rules.mim_via_enc;
             let fits = |r: &i64| t.at(*r) - keep >= plate.y0 && t.at(*r) + keep <= plate.y1;
             let lowest = plate.y0.div_euclid(t.pitch);
@@ -160,7 +180,7 @@ fn draw_ballast(
             .filter(|&c| t.at(c) - inner >= base.x0);
         out.extend(cols.map(|c| (y.v4, t.via_rect(c, f.ring_low))));
     }
-    ends
+    (ends, plates)
 }
 
 #[doc = "Draw the four phase trees, their shields, the VSS ring, and the ballast plates."]
@@ -170,14 +190,14 @@ pub(crate) fn draw_tree(
     trunks: &[Trunk],
     f: &Frame,
     ballast_f: [f64; 4],
-) -> Shapes {
+) -> (Shapes, Vec<Plate>) {
     let mut out = Shapes::new();
     let (m4, m5) = (t.metal(3), t.metal(4));
     let half = t.rules.htree_m5_w / 2;
     let shield = t.rules.htree_shield_w / 2;
     let wide = t.pitch + t.wire_half;
     let mid = plan.mid + f.dy;
-    let ends = draw_ballast(t, plan, f, ballast_f, &mut out);
+    let (ends, plates) = draw_ballast(t, plan, f, ballast_f, &mut out);
     for p in 0..4 {
         let y = mid + offset(p);
         let [a, b] = plan.spines.map(|s| s + offset(p) + f.dx);
@@ -241,5 +261,5 @@ pub(crate) fn draw_tree(
         let r = flat_bar(t, f.ring_left, f.ring_right, y, half);
         out.push((m5, Rect::new(r.x0 - half, r.y0, r.x1 + half, r.y1)));
     }
-    out
+    (out, plates)
 }

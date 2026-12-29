@@ -1,12 +1,14 @@
 #![doc = "Top-level hierarchical GDSII assembly around a routed core."]
 
+use std::collections::BTreeSet;
+
 use crate::gds::{CellRef, GdsCell, HierarchicalGds, write_hierarchical};
 use crate::r4lal::core::Core;
 use crate::r4lal::gds_in::GdsStruct;
-use crate::r4lal::htree::{Frame, ballast_rows, draw_tree};
+use crate::r4lal::htree::{Frame, Plate, ballast_rows, draw_tree};
 use crate::r4lal::library::CellLibrary;
 use crate::r4lal::maze::draw;
-use crate::r4lal::place::Inst;
+use crate::r4lal::place::{Inst, PinRef};
 use crate::r4lal::rc::Attach;
 use crate::r4lal::tech::Tech;
 use crate::rules::Layer;
@@ -22,6 +24,7 @@ pub(crate) struct Top {
     pub(crate) gds: Vec<u8>,
     pub(crate) wiring: GdsStruct,
     pub(crate) attaches: Vec<Attach>,
+    pub(crate) plates: Vec<Plate>,
     pub(crate) width_um: f64,
     pub(crate) height_um: f64,
     dy: i64,
@@ -117,11 +120,13 @@ fn row_fill(c: &mut Canvas<'_>, core: &Core, lib: &CellLibrary) {
     }
 }
 
-#[doc = "Assemble the full hierarchical macro with `ballast_f` farads of MIM ballast per phase."]
+#[doc = "Assemble the full hierarchical macro with `ballast_f` farads of MIM ballast per phase, labelling every routed wire outside `ports` with its name from `names`."]
 pub(crate) fn assemble(
     name: &str,
     core: &Core,
     lib: &CellLibrary,
+    names: &[String],
+    ports: &BTreeSet<usize>,
     ballast_f: [f64; 4],
 ) -> Result<Top, String> {
     let t = &lib.tech;
@@ -135,9 +140,10 @@ pub(crate) fn assemble(
         ring_high: dy + core.rows + TOP_MARGIN,
     };
     let (cols, rows) = (f.ring_right + 3, f.ring_high + 3);
+    let (rects, plates) = draw_tree(t, &core.tree, &core.trunks, &f, ballast_f);
     let mut c = Canvas {
         t,
-        rects: draw_tree(t, &core.tree, &core.trunks, &f, ballast_f),
+        rects,
         f,
         labels: Vec::new(),
     };
@@ -146,6 +152,12 @@ pub(crate) fn assemble(
     for (p, w) in core.placed.pieces.iter().zip(&core.wiring) {
         let ends = [core.pin_node(lib, &p.from)?, core.pin_node(lib, &p.to)?];
         draw(t, w, &ends, LEFT, dy, &mut c.rects);
+        let stub = |e: &PinRef| core.placed.insts[e.inst].port_base.is_some();
+        if !ports.contains(&p.wire) && !stub(&p.from) && !stub(&p.to) {
+            let (x, y) = (i64::from(ends[0].x) + LEFT, i64::from(ends[0].y) + dy);
+            let text = format!("{}_{}", names[p.wire], if p.high { "h" } else { "l" });
+            c.label(ends[0].l.into(), t.at(x), t.at(y), &text);
+        }
     }
     let mut refs = Vec::new();
     let mut attaches = Vec::new();
@@ -239,6 +251,7 @@ pub(crate) fn assemble(
         gds: write_hierarchical(&hier, t.rules.dbu)?,
         wiring,
         attaches,
+        plates,
         width_um: t.rules.um(width),
         height_um: t.rules.um(height),
         dy,

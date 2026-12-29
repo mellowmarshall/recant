@@ -10,6 +10,7 @@ mod drc;
 mod drc_device;
 mod drc_mim;
 mod extract;
+mod foundry_lvs;
 pub mod gds_in;
 mod htree;
 pub mod library;

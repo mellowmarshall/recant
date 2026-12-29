@@ -56,16 +56,34 @@ fn i16_at(d: &[u8]) -> Result<i16, String> {
     }
 }
 
-fn points(d: &[u8]) -> Result<Vec<(i64, i64)>, String> {
+#[doc = "Factor from file database units to `dbu`; both UNITS values must describe a micrometre user unit."]
+fn unit_scale(d: &[u8], dbu: Dbu) -> Result<f64, String> {
+    let (Some(user), Some(metres)) = (d.get(..8), d.get(8..16)) else {
+        return Err("short GDSII UNITS record".into());
+    };
+    let (user, metres) = (real8(user), real8(metres));
+    if user <= 0.0 || metres <= 0.0 || (metres / (user * 1e-6) - 1.0).abs() > 1e-9 {
+        return Err(format!(
+            "GDSII UNITS are inconsistent: {user:e} um and {metres:e} m per database unit"
+        ));
+    }
+    Ok(metres / (dbu.um() * 1e-6))
+}
+
+fn points(d: &[u8], scale: Option<f64>) -> Result<Vec<(i64, i64)>, String> {
+    let scale = scale.ok_or("GDSII geometry before UNITS")?;
     if d.is_empty() || !d.len().is_multiple_of(8) {
         return Err("bad GDSII XY record length".into());
     }
-    let int = |b: &[u8]| i64::from(i32::from_be_bytes([b[0], b[1], b[2], b[3]]));
-    Ok(d.as_chunks::<8>()
-        .0
-        .iter()
-        .map(|c| (int(&c[..4]), int(&c[4..])))
-        .collect())
+    let int = |b: &[u8]| -> Result<i64, String> {
+        let v = f64::from(i32::from_be_bytes([b[0], b[1], b[2], b[3]])) * scale;
+        if (v - v.round()).abs() > 1e-4 {
+            return Err(format!("GDSII coordinate {v} is off the rule-deck grid"));
+        }
+        Ok(v.round() as i64)
+    };
+    let pairs = d.as_chunks::<8>().0.iter();
+    pairs.map(|c| Ok((int(&c[..4])?, int(&c[4..])?))).collect()
 }
 
 fn text(d: &[u8]) -> Result<String, String> {
@@ -152,13 +170,13 @@ impl Element {
     }
 }
 
-#[doc = "Parse a GDSII stream, requiring database unit `dbu` and Manhattan geometry."]
+#[doc = "Parse a Manhattan GDSII stream into database units `dbu`, rescaling by its UNITS record and rejecting off-grid coordinates."]
 pub fn read_gds(bytes: &[u8], dbu: Dbu) -> Result<GdsFile, String> {
     let mut file = GdsFile::default();
     let mut cur: Option<(String, GdsStruct)> = None;
     let mut elem: Option<Element> = None;
     let mut ended = false;
-    let mut units_ok = false;
+    let mut scale = None;
     let mut i = 0usize;
     while i + 4 <= bytes.len() && !ended {
         let len = usize::from(u16::from_be_bytes([bytes[i], bytes[i + 1]]));
@@ -168,10 +186,7 @@ pub fn read_gds(bytes: &[u8], dbu: Dbu) -> Result<GdsFile, String> {
         let (kind, d) = (bytes[i + 2], &bytes[i + 4..i + len]);
         i += len;
         match (kind, elem.as_mut()) {
-            (0x03, _) => {
-                let got = d.get(..8).map(real8).ok_or("short GDSII UNITS")?;
-                units_ok = (got - dbu.um()).abs() < 1e-9;
-            }
+            (0x03, _) => scale = Some(unit_scale(d, dbu)?),
             (0x05, _) => cur = Some((String::new(), GdsStruct::default())),
             (0x06, _) => cur.as_mut().ok_or("STRNAME outside structure")?.0 = text(d)?,
             (0x07, _) => {
@@ -188,7 +203,7 @@ pub fn read_gds(bytes: &[u8], dbu: Dbu) -> Result<GdsFile, String> {
             }
             (0x0d, Some(e)) => e.layer = i16_at(d)? as u16,
             (0x0e | 0x16, Some(e)) => e.datatype = i16_at(d)? as u16,
-            (0x10, Some(e)) => e.pts = points(d)?,
+            (0x10, Some(e)) => e.pts = points(d, scale)?,
             (0x12 | 0x19, Some(e)) => e.text = text(d)?,
             (0x1a, Some(e)) => {
                 let flags = i16_at(d)? as u16;
@@ -213,9 +228,6 @@ pub fn read_gds(bytes: &[u8], dbu: Dbu) -> Result<GdsFile, String> {
     }
     if !ended || cur.is_some() || elem.is_some() {
         return Err("GDSII stream has no clean ENDLIB".into());
-    }
-    if !units_ok {
-        return Err("GDSII database unit does not match the rule deck".into());
     }
     Ok(file)
 }
@@ -319,8 +331,45 @@ mod tests {
             got,
             [Rect::new(100, 50, 110, 54), Rect::new(200, 50, 204, 60)]
         );
-        assert!(read_gds(&bytes, Dbu { num: 1, den: 1 }).is_err());
         assert!(read_gds(&bytes[..bytes.len() - 4], DBU).is_err());
+    }
+
+    fn with_units(bytes: &[u8], user: f64, metres: f64) -> Vec<u8> {
+        let real = |v: f64| {
+            let mut exp = 64;
+            let mut m = v;
+            while m > 0.0 && m < 1.0 / 16.0 {
+                m *= 16.0;
+                exp -= 1;
+            }
+            let mut out = ((m * 2f64.powi(56)).round() as u64).to_be_bytes();
+            out[0] = exp;
+            out
+        };
+        let at = bytes.windows(4).position(|w| w == [0, 20, 3, 5]).unwrap() + 4;
+        let mut out = bytes.to_vec();
+        out[at..at + 8].copy_from_slice(&real(user));
+        out[at + 8..at + 16].copy_from_slice(&real(metres));
+        out
+    }
+
+    #[test]
+    fn units_record_scales_geometry_and_halved_units_are_caught() {
+        let leaf = Layout {
+            name: "leaf".into(),
+            rects: vec![(Layer(34, 0), Rect::new(0, 0, 10, 35))],
+            ..Layout::default()
+        };
+        let bytes = crate::gds::try_write(&leaf, DBU).unwrap();
+        let rect = |b: &[u8]| read_gds(b, DBU).map(|f| f.cells["leaf"].rects[0].1);
+        assert_eq!(rect(&with_units(&bytes, 5e-3, 5e-9)), rect(&bytes));
+        let halved = rect(&with_units(&bytes, 5e-3, 2.5e-9)).unwrap_err();
+        assert!(halved.contains("inconsistent"), "{halved}");
+        let off_grid = rect(&with_units(&bytes, 2.5e-3, 2.5e-9)).unwrap_err();
+        assert!(off_grid.contains("off the rule-deck grid"), "{off_grid}");
+        let fine = rect(&with_units(&bytes, 1e-3, 1e-9)).unwrap();
+        assert_eq!(fine, Rect::new(0, 0, 2, 7));
+        assert!(rect(&with_units(&bytes, 0.0, 0.0)).is_err());
     }
 
     #[test]

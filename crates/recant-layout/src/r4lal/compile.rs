@@ -1,6 +1,6 @@
 #![doc = "One-shot compiler from Recant source to checked GDSII, post-route SPICE, and A-STA."]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use recant_netlist::asta_types::{AstaReport, NetRc};
 use recant_netlist::r4lal::R4lalNetlist;
@@ -9,6 +9,7 @@ use recant_netlist::r4lal_spice::wire_port_bases;
 
 use crate::r4lal::assemble::{Top, assemble};
 use crate::r4lal::core::{Core, build_core};
+use crate::r4lal::foundry_lvs::{Plates, reference};
 use crate::r4lal::htree::MIN_BALLAST_F;
 use crate::r4lal::library::CellLibrary;
 use crate::r4lal::lvs;
@@ -16,7 +17,7 @@ use crate::r4lal::post_spice;
 use crate::r4lal::rc::{Mesh, meshes};
 use crate::r4lal::signoff::{ClockTreeRc, SignoffSetup, WireMap, network, reduce};
 use crate::r4lal::spice_in::SpiceLib;
-use crate::r4lal::verify::{Checked, ExpectedPin, PhysicalCheck, check_gds};
+use crate::r4lal::verify::{Checked, Expected, ExpectedPin, PhysicalCheck, check_gds};
 
 const BALANCE_PASSES: usize = 4;
 const BALANCE_GOAL: f64 = 1e-3;
@@ -43,6 +44,10 @@ pub struct SiliconBuild {
     pub gds: Vec<u8>,
     #[doc = "Post-route hierarchical SPICE netlist."]
     pub spice: String,
+    #[doc = "Flat reference for the unmodified foundry LVS deck; MIM plates are isolated because that deck cannot connect them."]
+    pub lvs_reference: String,
+    #[doc = "Flat reference with MIM plates tied to `p0..p3` and `vss` as drawn."]
+    pub lvs_reference_tied: String,
     #[doc = "Checks run on the emitted GDSII bytes."]
     pub check: PhysicalCheck,
     #[doc = "Per-phase clock-tree RC extracted from the polygons."]
@@ -177,10 +182,18 @@ fn implement<'a>(
 ) -> Result<Routed<'a>, String> {
     let core = build_core(net, lib)?;
     let wires = wire_map(net, &core);
+    let names = wire_port_bases(net);
+    let io = [
+        &net.inputs,
+        &net.scratch_inputs,
+        &net.outputs,
+        &net.scratch_outputs,
+    ];
+    let ports: BTreeSet<usize> = io.into_iter().flatten().copied().collect();
     let mut ballast = [MIN_BALLAST_F; 4];
     let mut passes = 0;
     loop {
-        let top = assemble(name, &core, lib, ballast)?;
+        let top = assemble(name, &core, lib, &names, &ports, ballast)?;
         let mesh = meshes(&lib.tech, &top.wiring, &top.attaches);
         let (clock, nets) = reduce(&top.attaches, &mesh, &wires)?;
         let rough = setup.run(net, &network(&clock, &nets))?;
@@ -191,7 +204,7 @@ fn implement<'a>(
                 lib,
                 core,
                 wires,
-                names: wire_port_bases(net),
+                names,
                 top,
                 mesh,
                 clock,
@@ -217,7 +230,12 @@ impl Routed<'_> {
             Some(net.wires[w].phase.index())
         };
         let t = &self.lib.tech;
-        check_gds(t, gds, &self.top.name, schematic, &pins, phase_of)
+        let expected = Expected {
+            schematic,
+            pins: &pins,
+            plates: &self.top.plates,
+        };
+        check_gds(t, gds, &self.top.name, &expected, phase_of)
     }
 
     fn couple(&mut self, anti_f: &BTreeMap<String, f64>) {
@@ -258,8 +276,11 @@ pub fn compile_netlist(
     if let Err(e) = lvs::compare(&extracted, &want) {
         check.issues.push(format!("post-route SPICE: {e}"));
     }
+    let lvs_view = |view| reference(&lib.tech, &name, &want, &top.plates, view);
     Ok(SiliconBuild {
         spice,
+        lvs_reference: lvs_view(Plates::Isolated),
+        lvs_reference_tied: lvs_view(Plates::Tied),
         check,
         clock: routed.clock,
         asta,

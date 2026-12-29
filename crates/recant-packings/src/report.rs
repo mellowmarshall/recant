@@ -129,7 +129,7 @@ pub fn benchmark(
                 let cases = if bits == 8 { &inputs_8 } else { &inputs_16 };
                 simulate(tile, cases, &targets, bits, sigma, mzi_seed, receiver)
             })
-            .collect::<Result<_, String>>()?;
+            .collect::<Result<_, _>>()?;
 
         let tm = metrics(tile)?;
         ranks.push((name.clone(), tm.rank));

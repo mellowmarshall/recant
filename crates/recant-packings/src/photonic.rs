@@ -1,7 +1,11 @@
 //! Coherent balanced MZI optical receiver noise model and Monte Carlo / analytical SNR evaluation.
 
+mod lanes;
+
+use lanes::{dot_f64_slice, dot_int_slice};
 use serde::{Deserialize, Serialize};
 
+use crate::PackingError;
 use crate::fixed::multiply_f64;
 use crate::linear::Tile;
 pub use crate::prng::PyRandom;
@@ -163,8 +167,8 @@ pub fn samples(n: usize, trials: usize, seed: u64) -> Result<Vec<SampleTriple>, 
     Ok(out)
 }
 
-/// Quantize finite `[-1, 1)` entries to signed Q1.(b-1) integers with round-half-to-even clamping.
-/// Fails closed on `NaN`, infinite inputs, or invalid `bits`.
+#[doc = "Scale by 2^(bits−1), round ties to even and clamp to the signed range as in Python."]
+#[doc = "Finite values outside [-1, 1) saturate. Reject non-finite inputs or scaled values and widths outside 1..=127."]
 pub fn quantize(row: &[f64], bits: usize) -> Result<Vec<i128>, String> {
     if bits == 0 || bits > 127 {
         return Err(format!("invalid quantization width {bits}"));
@@ -192,27 +196,6 @@ pub fn quantize(row: &[f64], bits: usize) -> Result<Vec<i128>, String> {
     Ok(out)
 }
 
-fn dot_int_slice(row: &[(usize, i128)], values: &[i128]) -> Result<f64, String> {
-    let mut sum = 0i128;
-    for &(i, coeff) in row {
-        let prod = coeff
-            .checked_mul(values[i])
-            .ok_or("optical lane integer mul overflow")?;
-        sum = sum
-            .checked_add(prod)
-            .ok_or("optical lane integer add overflow")?;
-    }
-    Ok(sum as f64)
-}
-
-fn dot_f64_slice(row: &[(usize, f64)], values: &[f64]) -> f64 {
-    let mut sum = 0.0f64;
-    for &(i, coeff) in row {
-        sum += coeff * values[i];
-    }
-    sum
-}
-
 /// Signal-to-noise ratio in dB (`10 * log10(signal / error)`).
 #[must_use]
 pub fn snr(signal: f64, error: f64) -> f64 {
@@ -228,13 +211,6 @@ pub struct SimulationRun {
     pub trial_snr: Vec<f64>,
 }
 
-struct OpticalLane {
-    left: Vec<(usize, i128)>,
-    right: Vec<(usize, i128)>,
-    s: f64,
-    t: f64,
-}
-
 /// Simulate optical MZI coherent detection for `tile` across quantized `cases` and unquantized `targets`.
 pub fn simulate(
     tile: &Tile,
@@ -244,43 +220,48 @@ pub fn simulate(
     sigma: f64,
     seed: u128,
     receiver: &Receiver,
-) -> Result<SimulationRun, String> {
+) -> Result<SimulationRun, PackingError> {
     if bits == 0 || bits > 127 {
-        return Err(format!("invalid quantization width {bits}"));
+        return Err(format!("invalid quantization width {bits}").into());
     }
     if cases.len() != targets.len() {
-        return Err("simulate cases and targets length mismatch".to_string());
+        return Err(PackingError::Invalid(
+            "simulate cases and targets length mismatch".into(),
+        ));
     }
-    let u = tile.u.checked_rows()?;
-    let v = tile.v.checked_rows()?;
+    validate_trials(cases.len())?;
+    tile.validate()?;
+    let leakage = receiver.leakage();
+    if ![
+        sigma,
+        leakage,
+        receiver.extinction_db,
+        receiver.watts_per_arm,
+        receiver.bandwidth_hz,
+        receiver.responsivity_a_w,
+        receiver.dark_a,
+        receiver.tia_a_per_sqrt_hz,
+        receiver.charge_c,
+    ]
+    .into_iter()
+    .all(f64::is_finite)
+    {
+        return Err(PackingError::NonFinite("receiver or noise parameter"));
+    }
+    let lanes = lanes::encode(tile)?;
     let w: Vec<Vec<(usize, f64)>> = tile
         .w
         .checked_rows()?
         .into_iter()
         .map(|row| row.into_iter().map(|(i, c)| (i, c as f64)).collect())
         .collect();
-    let lanes: Vec<OpticalLane> = u
-        .into_iter()
-        .zip(v)
-        .map(|(a, b)| {
-            let s: f64 = a.values().map(|c| c.unsigned_abs() as f64).sum();
-            let t: f64 = b.values().map(|c| c.unsigned_abs() as f64).sum();
-            OpticalLane {
-                left: a.into_iter().collect(),
-                right: b.into_iter().collect(),
-                s,
-                t,
-            }
-        })
-        .collect();
     let divisor = tile
         .u
         .denominator
         .checked_mul(tile.v.denominator)
         .and_then(|d| d.checked_mul(tile.w.denominator))
-        .ok_or("denominator product overflow")? as f64;
+        .ok_or(PackingError::DenominatorOverflow)? as f64;
     let half = (1u128 << (bits - 1)) as f64;
-    let leakage = receiver.leakage();
     let mut rng = PyRandom::from_u128(seed);
     let mut signal = 0.0f64;
     let mut error = 0.0f64;
@@ -288,6 +269,14 @@ pub fn simulate(
     let mut products = Vec::with_capacity(lanes.len());
 
     for ((a, b), truth) in cases.iter().zip(targets) {
+        if a.len() != tile.u.inputs || b.len() != tile.v.inputs || truth.len() != w.len() {
+            return Err(PackingError::Invalid(
+                "optical matrix shape mismatch".into(),
+            ));
+        }
+        if !truth.iter().all(|x| x.is_finite()) {
+            return Err(PackingError::NonFinite("target"));
+        }
         products.clear();
         for lane in &lanes {
             let x = field(
@@ -315,12 +304,17 @@ pub fn simulate(
             .sum();
         signal += power;
         error += residual;
-        trial_snr.push(snr(power, residual));
+        let trial = snr(power, residual);
+        if !trial.is_finite() {
+            return Err(PackingError::NonFinite("trial SNR"));
+        }
+        trial_snr.push(trial);
     }
-    Ok(SimulationRun {
-        snr_db: snr(signal, error),
-        trial_snr,
-    })
+    let snr_db = snr(signal, error);
+    if !snr_db.is_finite() {
+        return Err(PackingError::NonFinite("aggregate SNR"));
+    }
+    Ok(SimulationRun { snr_db, trial_snr })
 }
 
 /// Coherent optical MZI noise report entry for one `(input_bits, sigma)` operating point.

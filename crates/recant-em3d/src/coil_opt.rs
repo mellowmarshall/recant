@@ -1,11 +1,11 @@
 use crate::{
     Family::*,
-    Loop, Result, inductance,
+    Loop, ReferencePlane, Result, inductance,
     peec::round_loss,
     positive,
     rf_cap::{Parasitics, extract},
     sigma, srf,
-    strip::Strip,
+    strip::{Strip, Z},
 };
 use serde::{Deserialize, Serialize};
 use std::f64::consts::{PI, TAU};
@@ -61,7 +61,10 @@ pub struct Performance {
     pub r_dc_ohm: f64,
     #[doc = "Copper resistance including skin and proximity effects."]
     pub r_ac_cu_ohm: f64,
-    #[doc = "Series resistance including leads, radiation and magnetic substrate loss."]
+    #[doc = "Eddy-current resistance of the reference plane, in ohms. Zero for keep-out."]
+    #[serde(skip_serializing_if = "no_plane_loss")]
+    pub r_plane_ohm: f64,
+    #[doc = "Series resistance including leads, radiation, magnetic substrate and plane losses."]
     pub r_ac_ohm: f64,
     #[doc = "Parallel loss conductance."]
     pub g_loss_s: f64,
@@ -85,6 +88,10 @@ pub struct Performance {
     pub loss_w: f64,
     #[doc = "Thermal resistance to ambient."]
     pub theta_k_w: f64,
+}
+
+fn no_plane_loss(r: &f64) -> bool {
+    *r == 0.
 }
 
 impl Geometry {
@@ -161,14 +168,23 @@ fn check_frequency(f: f64) -> Result<()> {
 }
 
 #[doc = "Compute a candidate response, rejecting operation at or above resonance."]
-#[doc = "Assumes a magnetic keep-out with no solid plane under the winding. Shield capacitance models electric loading only. A continuous metal plane requires a new eddy-current and inductance calculation."]
+#[doc = "Assumes a magnetic keep-out. Use evaluate_with_plane for a continuous conductor."]
 pub fn evaluate(d: Geometry, f: f64) -> Result<Performance> {
-    solve(d, f, 2)
+    solve(d, f, 2, ReferencePlane::KeepOut)
 }
 
-fn solve(d: Geometry, f: f64, refine: usize) -> Result<Performance> {
+#[doc = "Evaluate magnetic plane loading with the same electric and thermal stack as evaluate."]
+pub fn evaluate_with_plane(d: Geometry, f: f64, plane: ReferencePlane) -> Result<Performance> {
+    match plane {
+        ReferencePlane::KeepOut => evaluate(d, f),
+        ReferencePlane::SolidCopper { .. } => solve(d, f, 2, plane),
+    }
+}
+
+fn solve(d: Geometry, f: f64, refine: usize, plane: ReferencePlane) -> Result<Performance> {
     check_frequency(f)?;
     let rings = d.rings()?;
+    plane.validate(d.thickness_m)?;
     let length = rings.iter().map(|a| TAU * a.radius).sum::<f64>();
     let area = if d.family.round() {
         PI * 0.25 * d.width_m.powi(2)
@@ -196,14 +212,23 @@ fn solve(d: Geometry, f: f64, refine: usize) -> Result<Performance> {
     };
     let strip = (!d.family.round())
         .then(|| Strip::new(&rings, d.width_m, d.thickness_m, f, 8 * refine + 1));
+    let unit = [Z { re: 1., im: 0. }; 16];
     let mut temp = 25.;
     for _ in 0..16 {
-        let (l, r) = if let Some(strip) = &strip {
-            strip.solve(temp)?
+        let (l, r, loading) = if let Some(strip) = &strip {
+            let (l, r, currents) = strip.solve(temp)?;
+            (l, r, plane.loading(&strip.filaments, &currents, f, temp)?)
         } else {
-            (external, round_loss(&rings, f, temp)?)
+            (
+                external,
+                round_loss(&rings, f, temp)?,
+                plane.loading(&rings, &unit[..rings.len()], f, temp)?,
+            )
         };
-        let l = l + correction;
+        let l = l + correction - loading.image_h;
+        if !positive(l) {
+            return Err("non-positive effective inductance");
+        }
         let dc = (length + leads) / (area * sigma(temp));
         let cu = (r * (1. + leads / length)).max(dc);
         let x = w * l;
@@ -212,7 +237,7 @@ fn solve(d: Geometry, f: f64, refine: usize) -> Result<Performance> {
         } else {
             0.
         };
-        let series = cu + r_contact + radiation + eddy;
+        let series = cu + r_contact + radiation + eddy + loading.loss_ohm;
         let denom = x * x + series * series;
         let resonance = srf(l, c.total(), series)?;
         if resonance <= f {
@@ -231,6 +256,7 @@ fn solve(d: Geometry, f: f64, refine: usize) -> Result<Performance> {
                 l_h: l,
                 r_dc_ohm: dc,
                 r_ac_cu_ohm: cu,
+                r_plane_ohm: loading.loss_ohm,
                 r_ac_ohm: series,
                 g_loss_s: g,
                 interturn_f: c.interturn,
@@ -342,7 +368,7 @@ pub fn optimize(f: f64) -> Result<Vec<Search>> {
         let grid = candidates(family);
         let mut valid = Vec::new();
         for &d in &grid {
-            match solve(d, f, 1) {
+            match solve(d, f, 1, ReferencePlane::KeepOut) {
                 Ok(v) if eligible(&v) => valid.push(v),
                 Ok(_) | Err("at or above resonance" | "invalid or overdamped resonator") => {}
                 Err(e) => return Err(e),
@@ -352,7 +378,7 @@ pub fn optimize(f: f64) -> Result<Vec<Search>> {
         let mut best: Option<Performance> = None;
         let mut refined = 0;
         for v in valid.iter().take(8) {
-            let candidate = solve(v.design, f, 2)?;
+            let candidate = solve(v.design, f, 2, ReferencePlane::KeepOut)?;
             refined += 1;
             if eligible(&candidate) && best.as_ref().is_none_or(|b| candidate.q_eff > b.q_eff) {
                 best = Some(candidate);

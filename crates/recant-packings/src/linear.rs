@@ -1,5 +1,6 @@
 //! Straight-line linear programs, common-pair synthesis, and recursive bilinear tile composition.
 
+use crate::PackingError;
 use std::collections::{BTreeMap, HashMap};
 
 /// Reference to a linear program wire multiplied by a signed power-of-two scale (or `0`).
@@ -97,18 +98,27 @@ impl Linear {
     }
 
     /// Inline another linear program onto the given input taps, returning its output taps.
-    pub fn inline(&mut self, program: &Self, args: impl IntoIterator<Item = Tap>) -> Vec<Tap> {
+    pub fn inline(
+        &mut self,
+        program: &Self,
+        args: impl IntoIterator<Item = Tap>,
+    ) -> Result<Vec<Tap>, String> {
         let mut wires: Vec<Tap> = args.into_iter().collect();
+        let resolve = |wires: &[Tap], t: Tap| {
+            wires
+                .get(t.index)
+                .and_then(|wire| wire.checked_times(t.scale))
+                .filter(|wire| wire.scale != i128::MIN)
+                .ok_or_else(|| "invalid tap index or scale overflow".to_string())
+        };
         for &(a, b) in &program.gates {
-            let left = wires[a.index].times(a.scale);
-            let right = wires[b.index].times(b.scale);
-            let wire = self.combine(left, right);
+            let wire = self.combine(resolve(&wires, a)?, resolve(&wires, b)?);
             wires.push(wire);
         }
         program
             .outputs
             .iter()
-            .map(|t| wires[t.index].times(t.scale))
+            .map(|&t| resolve(&wires, t))
             .collect()
     }
 
@@ -189,6 +199,9 @@ fn signed_pair(a: Tap, b: Tap) -> (Tap, Tap) {
 /// Synthesize a `Linear` straight-line program from an integer matrix of signed powers of two
 /// using greedy common-pair elimination with deterministic first-seen tie breaking.
 pub fn synthesize(matrix: &[Vec<i128>], denominator: u128) -> Result<Linear, String> {
+    if !denominator.is_power_of_two() {
+        return Err("expected a positive power of two".to_string());
+    }
     if matrix.is_empty() {
         return Err("empty or ragged linear form".to_string());
     }
@@ -201,7 +214,7 @@ pub fn synthesize(matrix: &[Vec<i128>], denominator: u128) -> Result<Linear, Str
         }
         if row.iter().any(|&x| {
             let ax = x.unsigned_abs();
-            ax != 0 && (ax & (ax - 1)) != 0
+            x == i128::MIN || (ax != 0 && !ax.is_power_of_two())
         }) {
             return Err("only signed shifts are supported".to_string());
         }
@@ -296,6 +309,24 @@ pub struct Tile {
 }
 
 impl Tile {
+    pub(crate) fn validate(&self) -> Result<(), String> {
+        let m = self
+            .n
+            .checked_mul(self.n)
+            .ok_or("tile dimension overflow")?;
+        let rank = self.rank();
+        for (plane, inputs, outputs) in [(&self.u, m, rank), (&self.v, m, rank), (&self.w, rank, m)]
+        {
+            if !plane.denominator.is_power_of_two() {
+                return Err("expected a positive power of two".to_string());
+            }
+            if m == 0 || rank == 0 || plane.inputs != inputs || plane.outputs.len() != outputs {
+                return Err("inconsistent dimensions".to_string());
+            }
+        }
+        Ok(())
+    }
+
     /// Bilinear rank (number of scalar products).
     #[must_use]
     pub fn rank(&self) -> usize {
@@ -327,13 +358,22 @@ pub fn block_order(outer: usize, inner: usize) -> Vec<usize> {
 }
 
 /// Recursively compose an `outer` tile with an `inner` tile into an `(outer.n * inner.n)` tile.
-#[must_use]
-pub fn compose(outer: &Tile, inner: &Tile) -> Tile {
+pub fn compose(outer: &Tile, inner: &Tile) -> Result<Tile, PackingError> {
+    outer.validate()?;
+    inner.validate()?;
+    let product = |a: &Linear, b: &Linear| {
+        a.denominator
+            .checked_mul(b.denominator)
+            .ok_or(PackingError::DenominatorOverflow)
+    };
+    let du = product(&outer.u, &inner.u)?;
+    let dv = product(&outer.v, &inner.v)?;
+    let dw = product(&outer.w, &inner.w)?;
     let order = block_order(outer.n, inner.n);
     let size = inner.n * inner.n;
 
-    let encode = |first: &Linear, second: &Linear| -> Linear {
-        let mut p = Linear::new(order.len(), first.denominator * second.denominator);
+    let encode = |first: &Linear, second: &Linear, denominator| -> Result<Linear, String> {
+        let mut p = Linear::new(order.len(), denominator);
         let columns: Vec<Vec<Tap>> = (0..size)
             .map(|k| {
                 let slice = order
@@ -343,27 +383,27 @@ pub fn compose(outer: &Tile, inner: &Tile) -> Tile {
                     .map(|&idx| Tap::unit(idx));
                 p.inline(first, slice)
             })
-            .collect();
+            .collect::<Result<_, _>>()?;
         let outer_rows = columns[0].len();
         let mut out = Vec::with_capacity(outer_rows * second.outputs.len());
         for r in 0..outer_rows {
             let block = columns.iter().map(|col| col[r]);
-            out.extend(p.inline(second, block));
+            out.extend(p.inline(second, block)?);
         }
         p.finish(out);
-        p
+        Ok(p)
     };
 
     let inner_rank = inner.rank();
     let total_rank = outer.rank() * inner_rank;
-    let mut w = Linear::new(total_rank, outer.w.denominator * inner.w.denominator);
+    let mut w = Linear::new(total_rank, dw);
     let blocks: Vec<Vec<Tap>> = (0..total_rank)
         .step_by(inner_rank)
         .map(|k| w.inline(&inner.w, (k..(k + inner_rank)).map(Tap::unit)))
-        .collect();
+        .collect::<Result<_, _>>()?;
     let columns: Vec<Vec<Tap>> = (0..size)
         .map(|pos| w.inline(&outer.w, blocks.iter().map(|b| b[pos])))
-        .collect();
+        .collect::<Result<_, _>>()?;
     let outer_m = columns[0].len();
     let mut result = vec![Tap::new(0, 0); order.len()];
     let mut flat = Vec::with_capacity(order.len());
@@ -377,10 +417,10 @@ pub fn compose(outer: &Tile, inner: &Tile) -> Tile {
     }
     w.finish(result);
 
-    Tile {
+    Ok(Tile {
         n: outer.n * inner.n,
-        u: encode(&outer.u, &inner.u),
-        v: encode(&outer.v, &inner.v),
+        u: encode(&outer.u, &inner.u, du)?,
+        v: encode(&outer.v, &inner.v, dv)?,
         w,
-    }
+    })
 }

@@ -9,6 +9,7 @@ mod glass;
 pub mod interface_b;
 mod neumann;
 mod peec;
+mod plane;
 mod quad;
 mod rf_cap;
 mod strip;
@@ -16,9 +17,12 @@ mod thermal_fem;
 mod thermal_validation;
 
 pub use coil_fem::{Winding, WoundResult, solve_winding};
-pub use coil_opt::{Family, Geometry, Performance, Search, evaluate, optimize};
+pub use coil_opt::{
+    Family, Geometry, Performance, Search, evaluate, evaluate_with_plane, optimize,
+};
 pub use interface_b::{export, sweep, validate};
 pub use peec::{Loop, inductance, skin_depth};
+pub use plane::ReferencePlane;
 pub use thermal_fem::{Stack, Temperatures, solve_stack};
 pub use thermal_validation::thermal_validation;
 

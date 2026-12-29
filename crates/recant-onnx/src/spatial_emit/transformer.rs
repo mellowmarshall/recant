@@ -79,8 +79,10 @@ pub(super) fn quantize(island: &mut Island, name: &str, l: &LinearLayer) -> Resu
     Ok(())
 }
 
-/// The controller supplies the first folded coefficient of each bank.
-/// All other coefficients are immediates local to their projections.
+/// The controller supplies the first folded coefficient of each bank when it
+/// is neither zero, unit (`±1`), nor a power of two (`±2^k`). Zero, unit, and
+/// power-of-two taps use specialized local add/subtract or shift updates, and
+/// all other coefficients are immediates local to their projections.
 fn matrix(body: &mut String, l: &LinearLayer, src: &[String], dst: &[String], bank: bool) {
     let (weights, bias) = folded_layer(l);
     for (token, row) in src.chunks_exact(l.k).enumerate() {
@@ -89,7 +91,12 @@ fn matrix(body: &mut String, l: &LinearLayer, src: &[String], dst: &[String], ba
             let _ = writeln!(body, "{y} += {}", b as u32);
             for (i, x) in row.iter().enumerate() {
                 let weight = weights[j * l.k + i];
-                if bank && j == 0 && i == 0 && weight.unsigned_abs() > 1 {
+                if bank
+                    && j == 0
+                    && i == 0
+                    && weight != 0
+                    && !weight.unsigned_abs().is_power_of_two()
+                {
                     let _ = writeln!(body, "{y} += {x} * parameter");
                 } else {
                     tap(body, y, x, weight);

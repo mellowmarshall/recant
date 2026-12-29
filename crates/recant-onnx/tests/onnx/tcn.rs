@@ -236,3 +236,159 @@ fn tcn_causal_invariance_and_dilation_tap_alignment() {
         "t=4 is not in dilation-4 kernel taps for t=7"
     );
 }
+
+#[test]
+fn tcn_unit_and_pow2_weights_lower_with_zero_mul_and_zero_weight_mxor() {
+    use recant_mir::ir::{BinOp, Expr, MemOp, ShiftOp, UpdateOp};
+    use recant_onnx::spatial_emit::{Backward, Config, emit_tcn};
+
+    // Folded weights (w - weight_zero) cover {-4, -2, -1, 0, +1, +2, +4}.
+    let spec = TcnStreamSpec {
+        name: "tcn_pow2_shift_add".to_string(),
+        window_len: 4,
+        in_channels: 2,
+        layers: vec![
+            TcnLayer::causal(
+                2,
+                2,
+                2,
+                1,
+                vec![-3, 1, 2, 3, -1, 0, 5, 1],
+                vec![3, -5],
+                TcnRequant::Shift {
+                    input_zero: -2,
+                    weight_zero: 1,
+                    output_zero: 0,
+                    shift: 1,
+                },
+                true,
+                false,
+            ),
+            TcnLayer::causal(
+                2,
+                2,
+                2,
+                2,
+                vec![4, -2, 0, 1, -4, 2, -1, 0],
+                vec![-1, 4],
+                TcnRequant::Shift {
+                    input_zero: 0,
+                    weight_zero: 0,
+                    output_zero: 0,
+                    shift: 1,
+                },
+                false,
+                false,
+            ),
+        ],
+        pool: TcnPool {
+            kind: TcnPoolKind::GlobalSum,
+            requant: TcnPoolRequant::Shift {
+                input_zero: 0,
+                output_zero: 0,
+                shift: 1,
+            },
+        },
+        head: TcnHead {
+            in_channels: 2,
+            num_classes: 3,
+            weights: vec![1, -1, 2, -2, 4, 0],
+            biases: vec![2, -1, 0],
+            requant: TcnHeadRequant::Exact {
+                input_zero: 0,
+                weight_zero: 0,
+            },
+        },
+        class_labels: vec!["C0".into(), "C1".into(), "C2".into()],
+    };
+
+    let prog = lower_tcn(&spec).expect("lower_tcn");
+    assert_eq!(prog.static_burn_ops, 0);
+    assert_eq!(prog.static_erased_bits, 0);
+    let md = prog.lowered_module().expect("lowered R-MIR");
+    let mut mac_procs = 0usize;
+    let mut unit_taps = 0usize;
+    let mut shift_taps = 0usize;
+    let mut proj_muls = 0usize;
+    let mut weight_mxors = 0usize;
+    for proc in &md.procs {
+        if !(proc.name.starts_with("tcn_mac_") || proc.name.starts_with("tcn_head_mac_")) {
+            continue;
+        }
+        mac_procs += 1;
+        let [block] = proc.blocks.as_slice() else {
+            panic!("{}", proc.name);
+        };
+        let Some((
+            Instr::Mem {
+                op: MemOp::Xor,
+                addr: Expr::Lit(_),
+                ..
+            },
+            taps,
+        )) = block.body.split_first()
+        else {
+            panic!("missing bias MXOR in {}", proc.name);
+        };
+        for instr in taps {
+            match instr {
+                Instr::Mem { op: MemOp::Xor, .. } => weight_mxors += 1,
+                Instr::Update {
+                    op: UpdateOp::Add | UpdateOp::Sub,
+                    e: Expr::Val(_),
+                    ..
+                } => unit_taps += 1,
+                Instr::Update {
+                    op: UpdateOp::Add | UpdateOp::Sub,
+                    e: Expr::Shift(ShiftOp::Left, inner, k),
+                    ..
+                } if matches!(&**inner, Expr::Val(_)) && (1..=31).contains(k) => {
+                    shift_taps += 1;
+                }
+                Instr::Update { e, .. } if e.any_bin(|op| op == BinOp::Mul) => {
+                    proj_muls += 1;
+                }
+                other => panic!("unexpected tap instruction in {}: {other:?}", proc.name),
+            }
+        }
+    }
+    assert!(mac_procs > 0);
+    assert!(unit_taps > 0 && shift_taps > 0);
+    assert_eq!(proj_muls, 0, "expected 0 lowered R-MIR Mul instructions");
+    assert_eq!(weight_mxors, 0, "expected 0 weight-ROM MXOR instructions");
+
+    let stream = vec![vec![12, -7], vec![-25, 18], vec![31, -4], vec![-9, 22]];
+    let mut runner = TcnStreamRunner::from_program(prog, -2);
+    let mut emu = PisaEmuTcnExecutor::new(runner.program());
+    let rep = runner
+        .run_stream_with(&stream, &mut emu)
+        .expect("emu stream");
+    assert!(rep.all_parity_verified);
+    assert!(rep.all_scratch_zero_verified);
+    assert!(rep.all_reverse_roundtrip_verified);
+
+    let spatial = emit_tcn(&spec, Config::default()).expect("spatial emit_tcn");
+    let mut spatial_muls = 0usize;
+    let mut spatial_shifts = 0usize;
+    for proc in &spatial.module().procs {
+        if proc.name.ends_with("::convolve") || proc.name == "EnumWatcher::predict" {
+            for instr in proc.blocks.iter().flat_map(|b| &b.body) {
+                if let Instr::Update { e, .. } = instr {
+                    if e.any_bin(|op| op == BinOp::Mul) {
+                        spatial_muls += 1;
+                    }
+                    if matches!(e, Expr::Shift(ShiftOp::Left, _, _)) {
+                        spatial_shifts += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(spatial_muls, 0, "expected 0 spatial TCN Mul instructions");
+    assert!(spatial_shifts > 0);
+    let win = [12, -25, 31, -9, -7, 18, -4, 22];
+    let sv = spatial.verify(&win).expect("spatial verify");
+    let reference = eval_tcn_reference(&spec, &win.map(|v| v as i8)).expect("ref");
+    assert_eq!(sv.output, [reference.predicted_class as i32]);
+    assert_eq!(sv.backward, Backward::Restored);
+}

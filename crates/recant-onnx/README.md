@@ -221,12 +221,21 @@ accumulator is found per output, in i64, over that output's own taps.
   the biases with the input zero point folded in, and the step table. The
   program reads the ROM only with `t ^= m[a]` (MXOR load, and the same
   statement again to unload). The program never writes the ROM.
-- **One output:** `mac<L>_<j>` accumulates into `acc`. The layer requantizes
-  `acc` into the output word with an 8-step binary search of the table,
-  with the signed compare `!((acc ^ 0x80000000) < (T ^ 0x80000000))`. Then
-  it uncalls `mac<L>_<j>`, which sets `acc` to 0 again.
-- **Convolution:** the same, with fixed-index MACs over each output's
-  taps (compile-time im2col). The kernel is in the ROM once.
+- **One output:** `mac<L>_<j>` accumulates into `acc`. Folded taps in
+  convolutions, linear/RevNet/attention/transformer projections, and TCNs
+  skip zero weights and specialize unit (`±1`) and power-of-two (`±2^k`)
+  coefficients to reversible add/subtract (`acc += x`, `acc -= x`) and
+  left-shift (`acc += x << k`, `acc -= x << k`) updates with zero ROM reads
+  and zero multiplies; other nonzero weights load from ROM with `t ^= m[a]`.
+  Legacy `Stage::Dense` layers and explicit parked weight banks retain their
+  ROM and banked MAC forms. The layer requantizes `acc` into the output word
+  with an 8-step binary search of the table, with the signed compare
+  `!((acc ^ 0x80000000) < (T ^ 0x80000000))`. Then it uncalls `mac<L>_<j>`,
+  which sets `acc` to 0 again.
+- **Convolution:** the same, with fixed-index taps over each output's window
+  (compile-time im2col), specializing `±1` and `±2^k` folded weights without
+  ROM reads while keeping the full kernel in the ROM once for non-power-of-two
+  taps.
 - **MaxPool:** the output word is 0 on entry. For each input `v_i` of the
   window, `if c_i then o += v_i else skip fi c_i`, where `c_i` says `v_i`
   is the first greatest (`v_i >$ v_j` before it, `v_i >=$ v_j` after it).

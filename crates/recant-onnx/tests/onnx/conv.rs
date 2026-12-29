@@ -624,3 +624,156 @@ fn a_conv_accumulator_that_can_pass_i32_is_refused() {
     }));
     assert!(matches!(e, ImportError::Range { layer: 0, .. }), "{e}");
 }
+
+#[test]
+fn conv_1d_and_2d_unit_and_pow2_taps_lower_with_zero_mul_and_zero_weight_mxor() {
+    use crate::onnx_builder::{
+        add_qdq_pair, add_qparams, attr_ints, build_model, node, tensor_i8, tensor_i32, value_info,
+        verify_rmir_and_pisa,
+    };
+    use recant_mir::ir::{BinOp, Expr, Instr, MemOp, ShiftOp, UpdateOp};
+    use recant_onnx::tensor::FLOAT;
+
+    let build_conv = |in_dims: &[i64],
+                      out_ch: i64,
+                      out_elems: i64,
+                      w_dims: &[i64],
+                      raw_w: &[i8],
+                      zw: i8,
+                      pads: &[i64],
+                      strides: &[i64]| {
+        let mut inits = Vec::new();
+        let mut nodes = Vec::new();
+        add_qdq_pair(&mut nodes, &mut inits, "x", ("x", "xq"), (0.5, -3), true);
+        add_qparams(&mut inits, "w", 0.5, zw);
+        add_qparams(&mut inits, "y", 0.5, 2);
+        inits.push(tensor_i8("wt", w_dims, raw_w));
+        inits.push(tensor_i32("b", &[out_ch], &[5, -7]));
+        nodes.push(node(
+            "QLinearConv",
+            "conv0",
+            &["xq", "x_s", "x_z", "wt", "w_s", "w_z", "y_s", "y_z", "b"],
+            &["yq"],
+            vec![attr_ints("pads", pads), attr_ints("strides", strides)],
+        ));
+        nodes.push(node("Flatten", "flat0", &["yq"], &["yf"], vec![]));
+        nodes.push(node(
+            "DequantizeLinear",
+            "dqy",
+            &["yf", "y_s", "y_z"],
+            &["y"],
+            vec![],
+        ));
+        build_model(
+            vec![value_info("x", FLOAT, in_dims)],
+            vec![value_info("y", FLOAT, &[1, out_elems])],
+            inits,
+            nodes,
+        )
+    };
+
+    // Folded weights (raw_w - zw) with zw = 2 cover {-4, -2, -1, 0, +1, +2, +4}.
+    let conv1d = build_conv(
+        &[1, 1, 5],
+        2,
+        10,
+        &[2, 1, 3],
+        &[0, 1, 4, -2, 2, 6],
+        2,
+        &[1, 1],
+        &[1],
+    );
+    let conv2d = build_conv(
+        &[1, 1, 3, 3],
+        2,
+        8,
+        &[2, 1, 2, 2],
+        &[-2, 0, 1, 3, 2, 4, 6, 1],
+        2,
+        &[0, 0, 0, 0],
+        &[1, 1],
+    );
+
+    let cases: [(&str, Vec<u8>, Vec<i32>); 2] = [
+        ("conv1d", conv1d, vec![-12, 7, 0, 19, -5]),
+        ("conv2d", conv2d, vec![-10, 4, 8, -3, 15, -7, 2, 11, -6]),
+    ];
+
+    for (label, bytes, x) in cases {
+        let imported = import(&bytes).expect(label);
+        let md = module(&imported.source);
+        let mut mac_procs = 0usize;
+        let mut unit_taps = 0usize;
+        let mut shift_taps = 0usize;
+        let mut proj_muls = 0usize;
+        let mut weight_mxors = 0usize;
+        for proc in &md.procs {
+            if !proc.name.starts_with("mac0_") {
+                continue;
+            }
+            mac_procs += 1;
+            let [block] = proc.blocks.as_slice() else {
+                panic!("{label}: {}", proc.name);
+            };
+            let Some((
+                Instr::Mem {
+                    op: MemOp::Xor,
+                    addr: Expr::Lit(_),
+                    ..
+                },
+                taps,
+            )) = block.body.split_first()
+            else {
+                panic!("{label}: missing bias MXOR in {}", proc.name);
+            };
+            for instr in taps {
+                match instr {
+                    Instr::Mem { op: MemOp::Xor, .. } => weight_mxors += 1,
+                    Instr::Update {
+                        op: UpdateOp::Add | UpdateOp::Sub,
+                        e: Expr::Val(_),
+                        ..
+                    } => unit_taps += 1,
+                    Instr::Update {
+                        op: UpdateOp::Add | UpdateOp::Sub,
+                        e: Expr::Shift(ShiftOp::Left, inner, k),
+                        ..
+                    } if matches!(&**inner, Expr::Val(_)) && (1..=31).contains(k) => {
+                        shift_taps += 1;
+                    }
+                    Instr::Update { e, .. } if e.any_bin(|op| op == BinOp::Mul) => {
+                        proj_muls += 1;
+                    }
+                    other => panic!(
+                        "{label}: unexpected tap instruction in {}: {other:?}",
+                        proc.name
+                    ),
+                }
+            }
+        }
+        assert!(mac_procs > 0, "{label}: expected mac procs");
+        assert!(
+            unit_taps > 0 && shift_taps > 0,
+            "{label}: expected unit and shift taps"
+        );
+        assert_eq!(
+            proj_muls, 0,
+            "{label}: expected 0 lowered R-MIR Mul instructions"
+        );
+        assert_eq!(
+            weight_mxors, 0,
+            "{label}: expected 0 weight-ROM MXOR instructions"
+        );
+
+        let want = stage(&imported.net.stages[0], std::slice::from_ref(&x));
+        let start = imported.layout.store(&x, &imported.rom);
+        verify_rmir_and_pisa(
+            &imported.source,
+            &imported.layout,
+            &start,
+            &want,
+            false,
+            true,
+        );
+    }
+}

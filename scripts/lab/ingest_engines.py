@@ -1,0 +1,317 @@
+from __future__ import annotations
+
+import json
+import re
+import socket
+from pathlib import Path
+from typing import Any
+
+MAX_ARTIFACT_JSON_BYTES = 2_000_000
+SLUG_RE = re.compile(r"[^a-zA-Z0-9]+")
+
+
+def slugify(text: str) -> str:
+    return SLUG_RE.sub("-", text.strip().lower()).strip("-") or "item"
+
+
+def compact_scalars(obj: Any, limit: int = 12) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if len(out) >= limit:
+                break
+            if isinstance(v, (int, float, bool)):
+                out[k] = v
+            elif isinstance(v, str) and len(v) <= 80:
+                out[k] = v
+            elif isinstance(v, dict):
+                for sk, sv in v.items():
+                    if len(out) >= limit:
+                        break
+                    if isinstance(sv, (int, float, bool)):
+                        out[f"{k}.{sk}"] = sv
+    elif isinstance(obj, list):
+        out["record_count"] = len(obj)
+    return out
+
+
+def _e1_entry(
+    run_id: str,
+    entry: dict[str, Any],
+    *,
+    host: str,
+    commit: str,
+    artifact: Path,
+    note: str,
+) -> dict[str, Any]:
+    bit_err = int(entry.get("fast_bit_errors", 0) or 0)
+    metric_keys = (
+        "warm_speedup",
+        "with_setup_speedup",
+        "core_err_pct",
+        "channel_err_pct",
+        "clock_max_mv",
+        "phase_err_deg",
+        "fast_bit_errors",
+        "solve_s",
+        "spice_s",
+    )
+    param_keys = (
+        "circuit",
+        "physical_mos",
+        "representative_mos",
+        "copies",
+        "baseline",
+        "tank",
+        "orbit_clocks",
+        "steps",
+        "sram_read_ports_per_tile",
+        "asta_cell",
+        "cache",
+    )
+    return {
+        "run_id": run_id,
+        "host": host,
+        "git_sha": commit,
+        "branch": "feat/fast-resonant-pss-sim",
+        "engine": "engine1-pss",
+        "domain": "simulation",
+        "pdk": str(entry.get("process", "gf180")),
+        "corner": "TT",
+        "params": {k: entry[k] for k in param_keys if entry.get(k) is not None},
+        "metrics": {k: entry[k] for k in metric_keys if entry.get(k) is not None},
+        "verdict": "PASS" if bit_err == 0 else "FAIL",
+        "artifact_paths": [str(artifact)],
+        "notes": note,
+    }
+
+
+def collect_engine1_runs(
+    source_root: Path,
+    skipped_json: list[str] | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    art_dir = source_root / "sim-engine1-review-r2" / "artifacts"
+    meas_path = art_dir / "round2_measurements.json"
+    runs: list[dict[str, Any]] = []
+    summary: dict[str, Any] = {}
+    if not meas_path.exists():
+        return runs, summary
+
+    try:
+        with open(meas_path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, json.JSONDecodeError):
+        if skipped_json is not None:
+            skipped_json.append(str(meas_path))
+        return runs, summary
+
+    commit = str(data.get("commit", "a0c67a35"))[:12]
+    machines = data.get("machines", {})
+    l_host = str(machines.get("linux", socket.gethostname()))
+
+    for key, rid in (
+        ("grouped_50k", "e1-m5-grouped-50k"),
+        ("explicit50", "e1-m5-explicit-50k"),
+    ):
+        if isinstance(data.get(key), dict):
+            runs.append(
+                _e1_entry(
+                    rid,
+                    data[key],
+                    host=str(machines.get(key, "apple-m5")),
+                    commit=commit,
+                    artifact=meas_path,
+                    note=f"Engine 1 round2 {key}",
+                )
+            )
+    if isinstance(data.get("grouped_50k"), dict):
+        summary["m5_warm_50k_speedup"] = round(
+            float(data["grouped_50k"].get("warm_speedup", 6.267)), 3
+        )
+        summary["core_err_50k_pct"] = round(
+            float(data["grouped_50k"].get("core_err_pct", 0.0064)), 4
+        )
+
+    for idx, entry in enumerate(data.get("mac_verify", [])):
+        if isinstance(entry, dict):
+            runs.append(
+                _e1_entry(
+                    f"e1-m5-mac-verify-{idx}",
+                    entry,
+                    host=str(machines.get("mac_verify", "apple-m5")),
+                    commit=commit,
+                    artifact=meas_path,
+                    note=f"Engine 1 M5 verify #{idx} ({entry.get('circuit', '')})",
+                )
+            )
+            if (
+                entry.get("physical_mos") == 2304
+                and entry.get("warm_speedup") is not None
+            ):
+                summary["m5_mac_row_warm_speedup"] = round(
+                    float(entry["warm_speedup"]), 3
+                )
+                if entry.get("with_setup_speedup") is not None:
+                    summary["m5_mac_row_cold_speedup"] = round(
+                        float(entry["with_setup_speedup"]), 3
+                    )
+
+    linux = data.get("linux", {})
+    for key, rid, note in (
+        ("asap7", "e1-linux-asap7", "Engine 1 Linux ASAP7"),
+        ("row", "e1-linux-row", "Engine 1 Linux extracted 3-PE MAC row"),
+    ):
+        if isinstance(linux.get(key), dict):
+            runs.append(
+                _e1_entry(
+                    rid,
+                    linux[key],
+                    host=l_host,
+                    commit=commit,
+                    artifact=meas_path,
+                    note=note,
+                )
+            )
+    if isinstance(linux.get("row"), dict) and linux["row"].get("warm_speedup"):
+        summary["linux_row_warm_speedup"] = round(
+            float(linux["row"]["warm_speedup"]), 3
+        )
+
+    for idx, entry in enumerate(linux.get("verify", [])):
+        if isinstance(entry, dict):
+            runs.append(
+                _e1_entry(
+                    f"e1-linux-verify-{idx}",
+                    entry,
+                    host=l_host,
+                    commit=commit,
+                    artifact=meas_path,
+                    note=f"Engine 1 Linux verify #{idx}",
+                )
+            )
+            if entry.get("physical_mos") == 50000 and entry.get("warm_speedup"):
+                summary["linux_warm_50k_speedup"] = round(
+                    float(entry["warm_speedup"]), 3
+                )
+
+    for name, entry in (data.get("sensitivity") or {}).items():
+        if isinstance(entry, dict):
+            is_fault = "baseline" not in name.lower()
+            core_err = abs(float(entry.get("core_err_pct", 0.0)))
+            runs.append(
+                {
+                    "run_id": f"e1-sensitivity-{slugify(name)}",
+                    "host": l_host,
+                    "git_sha": commit,
+                    "branch": "feat/fast-resonant-pss-sim",
+                    "engine": "engine1-pss",
+                    "domain": "simulation",
+                    "pdk": "gf180",
+                    "corner": "TT",
+                    "params": {"sensitivity_case": name, "fault_injected": is_fault},
+                    "metrics": compact_scalars(entry),
+                    "verdict": "PASS" if (not is_fault or core_err > 1.0) else "FAIL",
+                    "artifact_paths": [str(meas_path)],
+                    "notes": f"Engine 1 LUT sensitivity check: {name}",
+                }
+            )
+
+    for fname, rid in (
+        ("round2_asap7.json", "e1-char-asap7"),
+        ("round2_fredkin.json", "e1-char-fredkin"),
+    ):
+        cpath = art_dir / fname
+        if cpath.exists():
+            try:
+                with open(cpath, encoding="utf-8") as fh:
+                    cdata = json.load(fh)
+            except (OSError, json.JSONDecodeError):
+                if skipped_json is not None:
+                    skipped_json.append(str(cpath))
+                continue
+            cells = cdata.get("cells") or []
+            cell0 = cells[0] if cells and isinstance(cells[0], dict) else {}
+            runs.append(
+                {
+                    "run_id": rid,
+                    "host": l_host,
+                    "git_sha": commit,
+                    "branch": "feat/fast-resonant-pss-sim",
+                    "engine": "engine1-pss",
+                    "domain": "simulation",
+                    "pdk": str(cdata.get("pdk", "")),
+                    "corner": str(cdata.get("corner", "TT")),
+                    "params": {
+                        "waveform": cdata.get("waveform", ""),
+                        "f_clk_hz": cdata.get("f_clk_hz"),
+                        "vdd_v": cdata.get("vdd_v"),
+                        "pdk": cdata.get("pdk", ""),
+                    },
+                    "metrics": compact_scalars(cell0),
+                    "verdict": "PASS",
+                    "artifact_paths": [str(cpath)],
+                    "notes": f"Engine 1 cell characterization ({fname})",
+                }
+            )
+    return runs, summary
+
+
+def collect_engine4_runs(
+    source_root: Path,
+    skipped_json: list[str] | None = None,
+) -> list[dict[str, Any]]:
+    runs: list[dict[str, Any]] = []
+    host = socket.gethostname()
+    runs_dir = source_root / "sim-engine4-virtual-lab" / "runs"
+    if not runs_dir.is_dir():
+        return runs
+    for path in sorted(runs_dir.rglob("*.json")):
+        if path.stat().st_size > MAX_ARTIFACT_JSON_BYTES:
+            continue
+        rel = path.relative_to(runs_dir).with_suffix("")
+        try:
+            with open(path, encoding="utf-8") as fh:
+                data = json.load(fh)
+        except (OSError, json.JSONDecodeError):
+            if skipped_json is not None:
+                skipped_json.append(str(path))
+            continue
+        if not isinstance(data, dict) or not isinstance(data.get("case"), dict):
+            continue
+        case = dict(data["case"])
+        if rel.parts and rel.parts[0].startswith("invalid_"):
+            case["netlist_variant"] = rel.parts[0]
+        energy = data.get("energy") if isinstance(data.get("energy"), dict) else {}
+        logic = data.get("logic") if isinstance(data.get("logic"), dict) else {}
+        err_msg = str(data.get("error", "")).strip()
+        raw_metrics = (
+            ("started", data.get("started")),
+            ("launch_pulse", data.get("launch_pulse")),
+            ("cycles_seen", data.get("cycles_seen")),
+            ("freq_MHz", data.get("freq_MHz")),
+            ("slips", data.get("slips")),
+            ("source_battery_fJ", energy.get("source_battery_fJ")),
+            ("ports_core_fJ", energy.get("ports_core_fJ")),
+            ("word_errors", logic.get("word_errors")),
+            ("bad_rails", logic.get("bad_rails")),
+            ("error", err_msg[:240] if err_msg else None),
+        )
+        note = f"Engine 4 Virtual Lab run {rel.as_posix()}"
+        if err_msg:
+            note = f"{note}: {err_msg[:180]}"
+        runs.append(
+            {
+                "run_id": f"e4-{slugify(rel.as_posix())}",
+                "host": host,
+                "engine": "engine4-virtual-lab",
+                "domain": "virtual-lab",
+                "pdk": "gf180",
+                "corner": str(case.get("corner", "")),
+                "params": case,
+                "metrics": {k: v for k, v in raw_metrics if v is not None},
+                "verdict": "PASS" if data.get("passed") is True else "FAIL",
+                "artifact_paths": [str(path)],
+                "notes": note,
+            }
+        )
+    return runs

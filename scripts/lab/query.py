@@ -5,10 +5,11 @@ from pathlib import Path
 from typing import Any
 
 try:
-    from scripts.lab import db, schema
+    from scripts.lab import db, schema, store_sync
 except ImportError:
     import db
     import schema
+    import store_sync
 
 
 def _row_to_card(row: Any) -> dict[str, Any]:
@@ -138,8 +139,8 @@ def query_store(
     text: str | None = None,
     limit: int = 25,
 ) -> dict[str, Any]:
+    db_path = store_sync.prepare_read(root)
     with db.store_lock(root, shared=True):
-        db_path = db.require_initialized_db(root)
         with db.connect(db_path) as conn:
             card_rows = conn.execute(
                 "SELECT * FROM cards "

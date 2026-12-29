@@ -7,12 +7,13 @@ from pathlib import Path
 from typing import Any
 
 try:
-    from scripts.lab import db, ingest_engines, program_cards, schema
+    from scripts.lab import db, ingest_engines, program_cards, schema, store_sync
 except ImportError:
     import db
     import ingest_engines
     import program_cards
     import schema
+    import store_sync
 
 SKIP_JSON_NAMES = frozenset(
     {
@@ -262,7 +263,14 @@ def _build_evidence_map(run_ids: set[str]) -> dict[str, list[str]]:
                 "e1-char-fredkin",
             )
         ),
-        "HYP-002": present(("e3-spice-check-suite", "e3-review-r2-island-adder4")),
+        "ENGINE-3": present(
+            (
+                "e3-review-r2-measures",
+                "e3-review-r3-recovery",
+                "e3-spice-check-suite",
+                "e3-review-r2-island-adder4",
+            )
+        ),
         "HYP-003": present(
             ("report-moonshot2-gf180-shuttle-top", "report-track8-algo-magnetics-dir")
         ),
@@ -291,6 +299,31 @@ def _build_evidence_map(run_ids: set[str]) -> dict[str, list[str]]:
     }
 
 
+def _prevalidate_batch(
+    conn: Any,
+    runs: list[dict[str, Any]],
+    cards: list[dict[str, Any]],
+    edges: list[dict[str, Any]],
+    *,
+    preserve: bool,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    norm_runs = [schema.normalize_run(r) for r in runs]
+    norm_cards = [schema.normalize_card(c) for c in cards]
+    norm_edges = [schema.normalize_edge(e) for e in edges]
+    if not preserve:
+        for rec in norm_runs:
+            existing = conn.execute(
+                "SELECT * FROM runs WHERE run_id = ?", (rec["run_id"],)
+            ).fetchone()
+            db.check_run_guard(existing, rec, force=False, reopen_reason="")
+        for rec in norm_cards:
+            existing = conn.execute(
+                "SELECT * FROM cards WHERE card_id = ?", (rec["card_id"],)
+            ).fetchone()
+            db.check_card_guard(existing, rec, force=False, reopen_reason="")
+    return norm_runs, norm_cards, norm_edges
+
+
 def ingest_program(
     data_root: Path,
     *,
@@ -306,62 +339,37 @@ def ingest_program(
     tm_runs = collect_track_and_moonshot_runs(src, skipped_json)
     all_runs = e1_runs + e3_runs + e4_runs + tm_runs
 
+    evidence_map = _build_evidence_map({r["run_id"] for r in all_runs})
+    cards: list[dict[str, Any]] = []
+    edges: list[dict[str, Any]] = []
+    if include_cards:
+        cards, edges = program_cards.build_program_cards(
+            evidence_map, {"e1": e1_metrics, "e3": e3_metrics}
+        )
+
     preserve = not overwrite_manual
-    runs_changed = 0
-    runs_preserved = 0
-    cards_changed = 0
-    cards_preserved = 0
-    edges_changed = 0
-    total_cards = 0
-    total_edges = 0
+    runs_changed = runs_preserved = 0
+    cards_changed = cards_preserved = 0
+    edges_changed = edges_preserved = 0
 
     with db.store_lock(data_root):
-        db.ensure_store_locked(data_root)
-        db_path, runs_jsonl, cards_jsonl, edges_jsonl, _, _ = schema.paths_for_root(
-            data_root
-        )
-        known_runs = db.jsonl_id_set(runs_jsonl, ("run_id",))
-        known_cards = db.jsonl_id_set(cards_jsonl, ("card_id",))
-        known_edges = db.jsonl_id_set(edges_jsonl, ("src_id", "dst_id", "relation"))
+        db_path = store_sync.ensure_ready_for_write_locked(data_root)
         with db.connect(db_path) as conn:
+            _prevalidate_batch(conn, all_runs, cards, edges, preserve=preserve)
             for r in all_runs:
-                res = db.log_run_locked(
-                    data_root,
-                    conn,
-                    r,
-                    preserve_existing=preserve,
-                    known_jsonl_ids=known_runs,
+                res = db.log_run_locked(data_root, conn, r, preserve_existing=preserve)
+                runs_changed += int(res["changed"])
+                runs_preserved += int(res.get("preserved", False))
+            for c in cards:
+                res = db.log_card_locked(data_root, conn, c, preserve_existing=preserve)
+                cards_changed += int(res["changed"])
+                cards_preserved += int(res.get("preserved", False))
+            for e in edges:
+                res = db.link_records_locked(
+                    data_root, conn, e, preserve_existing=preserve
                 )
-                if res["changed"]:
-                    runs_changed += 1
-                if res.get("preserved"):
-                    runs_preserved += 1
-
-            evidence_map = _build_evidence_map({r["run_id"] for r in all_runs})
-            if include_cards:
-                cards, edges = program_cards.build_program_cards(
-                    evidence_map, {"e1": e1_metrics, "e3": e3_metrics}
-                )
-                total_cards = len(cards)
-                total_edges = len(edges)
-                for c in cards:
-                    res = db.log_card_locked(
-                        data_root,
-                        conn,
-                        c,
-                        preserve_existing=preserve,
-                        known_jsonl_ids=known_cards,
-                    )
-                    if res["changed"]:
-                        cards_changed += 1
-                    if res.get("preserved"):
-                        cards_preserved += 1
-                for e in edges:
-                    res = db.link_records_locked(
-                        data_root, conn, e, known_jsonl_edges=known_edges
-                    )
-                    if res["changed"]:
-                        edges_changed += 1
+                edges_changed += int(res["changed"])
+                edges_preserved += int(res.get("preserved", False))
             conn.commit()
 
     return {
@@ -374,11 +382,12 @@ def ingest_program(
         "engine3_runs": len(e3_runs),
         "engine4_runs": len(e4_runs),
         "track_moonshot_runs": len(tm_runs),
-        "cards_total": total_cards,
+        "cards_total": len(cards),
         "cards_changed": cards_changed,
         "cards_preserved": cards_preserved,
-        "edges_total": total_edges,
+        "edges_total": len(edges),
         "edges_changed": edges_changed,
+        "edges_preserved": edges_preserved,
         "skipped_unparseable_json": len(skipped_json),
         "skipped_json_paths": skipped_json,
     }

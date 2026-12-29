@@ -219,7 +219,11 @@ def _cmd_ingest(args: argparse.Namespace) -> int:
 
 
 def _cmd_rebuild(args: argparse.Namespace) -> int:
-    res = rebuild.rebuild_db(Path(args.root), allow_missing=args.allow_missing)
+    res = rebuild.rebuild_db(
+        Path(args.root),
+        allow_missing=args.allow_missing,
+        allow_shrink=args.allow_shrink,
+    )
     print(json.dumps(res, indent=2, sort_keys=True))
     return 0
 
@@ -329,6 +333,7 @@ def build_parser() -> argparse.ArgumentParser:
         "rebuild", help="Rebuild lab.db from append-only JSONL mirrors"
     )
     p_reb.add_argument("--allow-missing", action="store_true")
+    p_reb.add_argument("--allow-shrink", action="store_true")
     p_reb.set_defaults(func=_cmd_rebuild)
     return parser
 

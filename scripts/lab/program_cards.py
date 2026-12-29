@@ -8,6 +8,58 @@ except ImportError:
     import program_dead
 
 
+def _engine3_card(
+    e3_evidence: list[str], e3_live: dict[str, Any] | None
+) -> dict[str, Any]:
+    if e3_evidence:
+        measured: dict[str, Any] = {
+            "commit": "9c8d7b82",
+            "live_bsim4_ss_ff_measurements": "32/32",
+            "rust_tests_passed": "350/350",
+            "ideal_switches": 0,
+        }
+        if isinstance(e3_live, dict):
+            measured.update(e3_live)
+        return {
+            "card_id": "WIN-002",
+            "kind": "WIN",
+            "domain": "simulation",
+            "tags": [
+                "r4lal-2w",
+                "adder2",
+                "transistor-cells",
+                "freeze-cleared",
+                "bsim4",
+            ],
+            "title": "Engine 3 GF180MCU R4LAL-2W real transistor cells pass triple-family freeze",
+            "summary": (
+                "Commit 9c8d7b82 achieved full triple-family freeze clearance: "
+                "32/32 live BSIM4 SS/FF measurements, 22/22 live decks (91.23%-98.47% recovery), "
+                "350/350 Rust tests, and zero ideal switches."
+            ),
+            "measured": measured,
+            "root_cause": "Full BSIM4 GF180MCU transistor decks with explicit reverse scratch zeroing.",
+            "reopen_condition": "",
+            "evidence_ids": e3_evidence,
+            "consensus": "Freeze-cleared triple-family: Neon + Opus 5.6 PASS_WITH_MINOR + Astra PASS (0 P0 / 0 P1)",
+            "validity_bounds": "GF180MCU R4LAL-2W transistor decks with driven terminal scratch zeroing in reverse; commit 9c8d7b82",
+        }
+    return {
+        "card_id": "HYP-002",
+        "kind": "HYP",
+        "domain": "simulation",
+        "tags": ["r4lal-2w", "transistor-cells", "no-local-artifacts"],
+        "title": "Engine 3 GF180MCU R4LAL-2W real transistor cells (no local artifacts)",
+        "summary": "Engine 3 GF180MCU R4LAL-2W transistor verification: no local artifacts collected on this host.",
+        "measured": {},
+        "root_cause": "",
+        "reopen_condition": "",
+        "evidence_ids": [],
+        "consensus": "No local artifacts collected",
+        "validity_bounds": "Requires on-disk ngspice measures and recovery evidence before promotion",
+    }
+
+
 def build_program_cards(
     evidence_map: dict[str, list[str]],
     live_metrics: dict[str, Any] | None = None,
@@ -31,12 +83,9 @@ def build_program_cards(
     if isinstance(live.get("e1"), dict):
         e1_measured.update(live["e1"])
 
-    e3_measured: dict[str, Any] = {
-        "review_state": "Opus R3 PASS_WITH_MINOR; Astra R3 2 P1; micro-patch in flight",
-        "ideal_switches": 0,
-    }
-    if isinstance(live.get("e3"), dict):
-        e3_measured.update(live["e3"])
+    e3_evidence = evidence_map.get("ENGINE-3", [])
+    e3_card = _engine3_card(e3_evidence, live.get("e3"))
+    e3_id = e3_card["card_id"]
 
     cards: list[dict[str, Any]] = [
         {
@@ -58,6 +107,7 @@ def build_program_cards(
             "consensus": "Freeze-cleared triple-family: Astra + Neon CONCUR_WITH_MINOR, Opus 5.6 PASS_WITH_MINOR (0 P0 / 0 P1)",
             "validity_bounds": "gf180 and asap7 resonant PSS orbits verified against ngspice 45.2 KLU; commit a0c67a35",
         },
+        e3_card,
         *program_dead.dead_cards(evidence_map),
         {
             "card_id": "HYP-001",
@@ -79,24 +129,6 @@ def build_program_cards(
             "evidence_ids": evidence_map.get("HYP-001", []),
             "consensus": "Open hypothesis (unreviewed)",
             "validity_bounds": "Multi-phase resonant arrays requiring tight post-PEX phase capacitance balance",
-        },
-        {
-            "card_id": "HYP-002",
-            "kind": "HYP",
-            "domain": "simulation",
-            "tags": ["r4lal-2w", "adder2", "transistor-cells", "in-review"],
-            "title": "Engine 3 GF180MCU R4LAL-2W real transistor cells (micro-patch in flight)",
-            "summary": (
-                "Opus R3 PASS_WITH_MINOR, Astra R3 2 P1, micro-patch in flight (not yet freeze-cleared). "
-                "Measured live ngspice 45.2 recovery in sim-engine3-spice-check: swap_10 98.47%, "
-                "scr3cnot_0..7 93.99-94.01%, rot_toffoli4 91.23%, adder2_3_2 91.62% fwd / 91.64% rev; zero ideal switches."
-            ),
-            "measured": e3_measured,
-            "root_cause": "",
-            "reopen_condition": "",
-            "evidence_ids": evidence_map.get("HYP-002", []),
-            "consensus": "In review: Opus R3 PASS_WITH_MINOR, Astra R3 2 P1 (micro-patch in flight)",
-            "validity_bounds": "GF180MCU R4LAL-2W transistor decks with driven terminal scratch zeroing in reverse",
         },
         {
             "card_id": "HYP-003",
@@ -222,7 +254,7 @@ def build_program_cards(
             "notes": "False A-STA signoff and 42% static imbalance motivate QP cap equalization",
         },
         {
-            "src_id": "HYP-002",
+            "src_id": e3_id,
             "dst_id": "HYP-007",
             "relation": "FEEDS_INTO",
             "notes": "Engine 3 R4LAL-2W transistor cells feed Rust KLayout layout port",

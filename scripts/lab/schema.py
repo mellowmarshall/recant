@@ -30,6 +30,8 @@ NON_PHYSICAL_PARAM_KEYS = frozenset(
         "timestamp",
         "created_at",
         "file",
+        "coil_json",
+        "coil_id",
     }
 )
 PLACEHOLDER_REOPEN = frozenset(
@@ -116,17 +118,20 @@ def canonical_json(obj: Any) -> str:
     return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
 
 
-def canonicalize_params(obj: Any) -> Any:
+def normalize_params(obj: Any) -> Any:
     if isinstance(obj, dict):
         out: dict[str, Any] = {}
         for raw_k, raw_v in obj.items():
             key = str(raw_k).strip().lower()
             if not key or key in NON_PHYSICAL_PARAM_KEYS or raw_v is None:
                 continue
-            out[key] = canonicalize_params(raw_v)
+            val = normalize_params(raw_v)
+            if val == "":
+                continue
+            out[key] = val
         return out
     if isinstance(obj, (list, tuple)):
-        return [canonicalize_params(item) for item in obj]
+        return [normalize_params(item) for item in obj]
     if isinstance(obj, bool):
         return obj
     if isinstance(obj, int):
@@ -140,9 +145,20 @@ def canonicalize_params(obj: Any) -> Any:
     return obj
 
 
+def _check_finite_json(obj: Any, field_name: str) -> None:
+    if isinstance(obj, dict):
+        for v in obj.values():
+            _check_finite_json(v, field_name)
+    elif isinstance(obj, (list, tuple)):
+        for item in obj:
+            _check_finite_json(item, field_name)
+    elif isinstance(obj, float) and not math.isfinite(obj):
+        raise ValueError(f"Non-finite float in {field_name}: {obj!r}")
+
+
 def compute_params_hash(params: Any) -> str:
     return hashlib.sha256(
-        canonical_json(canonicalize_params(params)).encode("utf-8")
+        canonical_json(normalize_params(params)).encode("utf-8")
     ).hexdigest()
 
 
@@ -223,12 +239,13 @@ def normalize_run(raw: dict[str, Any]) -> dict[str, Any]:
         raise ValueError(
             f"verdict must be one of {sorted(VALID_VERDICTS)}, got {verdict!r}"
         )
-    params_obj = canonicalize_params(
+    params_obj = normalize_params(
         parse_json_field(raw.get("params", raw.get("params_json")), {}, "params")
     )
     metrics_obj = parse_json_field(
         raw.get("metrics", raw.get("metrics_json")), {}, "metrics"
     )
+    _check_finite_json(metrics_obj, "metrics")
     artifacts = clean_str_list(
         raw.get("artifact_paths", raw.get("artifact_paths_json")), "artifact_paths"
     )
@@ -283,6 +300,7 @@ def normalize_card(raw: dict[str, Any]) -> dict[str, Any]:
     measured = parse_json_field(
         raw.get("measured", raw.get("measured_json")), {}, "measured"
     )
+    _check_finite_json(measured, "measured")
     evidence_ids = clean_str_list(
         raw.get("evidence_ids", raw.get("evidence_ids_json")), "evidence_ids"
     )

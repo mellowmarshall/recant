@@ -11,11 +11,20 @@ from pathlib import Path
 from typing import Any
 
 try:
-    from scripts.lab import schema
+    from scripts.lab import schema, store_sync
 except ImportError:
     import schema
+    import store_sync
 
-SCHEMA_SQL = """
+STORE_META_SQL = """
+CREATE TABLE IF NOT EXISTS store_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+"""
+
+SCHEMA_SQL = (
+    """
 CREATE TABLE IF NOT EXISTS runs (
     run_id TEXT PRIMARY KEY,
     created_at TEXT NOT NULL,
@@ -69,6 +78,8 @@ CREATE INDEX IF NOT EXISTS idx_cards_domain ON cards(domain);
 CREATE INDEX IF NOT EXISTS idx_edges_src ON edges(src_id);
 CREATE INDEX IF NOT EXISTS idx_edges_dst ON edges(dst_id);
 """
+    + STORE_META_SQL
+)
 
 RUN_COLS = (
     "run_id",
@@ -105,7 +116,17 @@ CARD_COLS = (
     "updated_at",
 )
 EDGE_COLS = ("src_id", "dst_id", "relation", "notes", "created_at")
-REQUIRED_TABLES = frozenset({"runs", "cards", "edges"})
+REQUIRED_TABLES = frozenset({"runs", "cards", "edges", "store_meta"})
+PRESERVED_CARD_SCALARS = (
+    "domain",
+    "title",
+    "summary",
+    "root_cause",
+    "reopen_condition",
+    "consensus",
+    "validity_bounds",
+    "thread_link",
+)
 
 
 @contextmanager
@@ -146,60 +167,21 @@ def connect(db_path: Path, *, wal: bool = True) -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
-def require_initialized_db(root: Path) -> Path:
-    db_path, runs_jsonl, cards_jsonl, edges_jsonl, _, _ = schema.paths_for_root(root)
-    if not db_path.exists():
-        has_mirrors = any(
-            p.exists() and p.stat().st_size > 0
-            for p in (runs_jsonl, cards_jsonl, edges_jsonl)
-        )
-        hint = "JSONL mirrors exist; run rebuild" if has_mirrors else "run init first"
-        raise ValueError(f"Lab DB missing at {db_path} ({hint})")
-    try:
-        with connect(db_path, wal=False) as conn:
-            found = {
-                r[0]
-                for r in conn.execute(
-                    "SELECT name FROM sqlite_master WHERE type='table'"
-                ).fetchall()
-            }
-            missing = REQUIRED_TABLES - found
-            if missing:
-                raise ValueError(
-                    f"Uninitialized lab DB at {db_path}: missing tables {sorted(missing)}"
-                )
-    except sqlite3.DatabaseError as exc:
-        raise ValueError(f"Corrupt lab DB at {db_path}: {exc}") from exc
-    return db_path
-
-
-def ensure_store_locked(root: Path) -> dict[str, str]:
-    db_path, runs_jsonl, cards_jsonl, edges_jsonl, cards_dir, _ = schema.paths_for_root(
-        root
-    )
-    root.mkdir(parents=True, exist_ok=True)
-    cards_dir.mkdir(parents=True, exist_ok=True)
-    with connect(db_path) as conn:
-        conn.executescript(SCHEMA_SQL)
-        conn.commit()
-    for mirror in (runs_jsonl, cards_jsonl, edges_jsonl):
-        mirror.touch(exist_ok=True)
-    return {
-        "root": str(root),
-        "db_path": str(db_path),
-        "runs_jsonl": str(runs_jsonl),
-        "cards_jsonl": str(cards_jsonl),
-        "edges_jsonl": str(edges_jsonl),
-        "cards_dir": str(cards_dir),
-    }
-
-
 def init_store(root: Path) -> dict[str, str]:
     with store_lock(root):
-        return ensure_store_locked(root)
+        store_sync.ensure_ready_for_write_locked(root)
+        db_path, runs_j, cards_j, edges_j, cards_dir, _ = schema.paths_for_root(root)
+        return {
+            "root": str(root),
+            "db_path": str(db_path),
+            "runs_jsonl": str(runs_j),
+            "cards_jsonl": str(cards_j),
+            "edges_jsonl": str(edges_j),
+            "cards_dir": str(cards_dir),
+        }
 
 
-def append_jsonl_durable(path: Path, record: dict[str, Any]) -> None:
+def append_jsonl_durable(path: Path, record: dict[str, Any]) -> int:
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = (schema.canonical_json(record) + "\n").encode("utf-8")
     with open(path, "a+b") as fh:
@@ -211,13 +193,11 @@ def append_jsonl_durable(path: Path, record: dict[str, Any]) -> None:
         fh.write(payload)
         fh.flush()
         os.fsync(fh.fileno())
+        return int(fh.tell())
 
 
-def write_card_file(cards_dir: Path, card: dict[str, Any]) -> Path:
-    schema.validate_card_id(card["card_id"])
-    cards_dir.mkdir(parents=True, exist_ok=True)
-    target = cards_dir / f"{card['card_id']}.json"
-    pretty = {
+def card_pretty_payload(card: dict[str, Any]) -> dict[str, Any]:
+    return {
         "card_id": card["card_id"],
         "kind": card["kind"],
         "domain": card["domain"],
@@ -233,12 +213,18 @@ def write_card_file(cards_dir: Path, card: dict[str, Any]) -> Path:
         "thread_link": card["thread_link"],
         "updated_at": card["updated_at"],
     }
+
+
+def write_card_file(cards_dir: Path, card: dict[str, Any]) -> Path:
+    schema.validate_card_id(card["card_id"])
+    cards_dir.mkdir(parents=True, exist_ok=True)
+    target = cards_dir / f"{card['card_id']}.json"
     fd, tmp_name = tempfile.mkstemp(
         prefix=f".{card['card_id']}.", suffix=".tmp", dir=str(cards_dir)
     )
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(pretty, fh, indent=2, sort_keys=True)
+            json.dump(card_pretty_payload(card), fh, indent=2, sort_keys=True)
             fh.write("\n")
             fh.flush()
             os.fsync(fh.fileno())
@@ -269,22 +255,105 @@ def upsert_row(
     )
 
 
-def jsonl_id_set(path: Path, keys: tuple[str, ...]) -> set[tuple[str, ...]]:
-    out: set[tuple[str, ...]] = set()
-    if not path.exists() or path.stat().st_size == 0:
-        return out
-    with open(path, encoding="utf-8") as fh:
-        for line in fh:
-            stripped = line.strip()
-            if not stripped:
-                continue
-            try:
-                rec = json.loads(stripped)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(rec, dict) and all(k in rec for k in keys):
-                out.add(tuple(str(rec[k]) for k in keys))
-    return out
+def _rule_sigs(measured_json: str) -> set[str]:
+    parsed = json.loads(measured_json)
+    if not isinstance(parsed, dict):
+        return set()
+    rules = parsed.get("match_rules")
+    if not isinstance(rules, list):
+        return set()
+    sigs: set[str] = set()
+    for rule in rules:
+        if isinstance(rule, dict) and isinstance(rule.get("all"), list):
+            sigs.add(schema.canonical_json(rule["all"]))
+    return sigs
+
+
+def check_run_guard(
+    existing: sqlite3.Row | None,
+    rec: dict[str, Any],
+    *,
+    force: bool,
+    reopen_reason: str,
+) -> None:
+    if existing is None or existing["verdict"] not in schema.FAILED_VERDICTS:
+        return
+    reasons: list[str] = []
+    if rec["verdict"] not in schema.FAILED_VERDICTS:
+        reasons.append(f"verdict change {existing['verdict']} -> {rec['verdict']}")
+    if (
+        rec["params_hash"] != existing["params_hash"]
+        or rec["params_json"] != existing["params_json"]
+    ):
+        reasons.append("mutating physical params of failed run")
+    if not reasons:
+        return
+    if not force:
+        raise ValueError(
+            f"Refusing to weaken failed run {rec['run_id']} ({'; '.join(reasons)}); "
+            "pass --force and --reopen-reason"
+        )
+    validated = schema.validate_meaningful_text(reopen_reason, "reopen_reason")
+    rec["notes"] = (
+        f"{rec['notes']} [reopened: {validated}]".strip()
+        if rec["notes"]
+        else f"[reopened: {validated}]"
+    )
+
+
+def merge_card_update(
+    existing: sqlite3.Row | None, raw_card: dict[str, Any]
+) -> dict[str, Any]:
+    merged = dict(raw_card)
+    if existing is None:
+        return merged
+    if "kind" not in merged or merged["kind"] is None:
+        merged["kind"] = existing["kind"]
+    for field in PRESERVED_CARD_SCALARS:
+        if field not in merged or merged[field] is None:
+            merged[field] = existing[field]
+    for obj_key, json_key in (
+        ("tags", "tags_json"),
+        ("measured", "measured_json"),
+        ("evidence_ids", "evidence_ids_json"),
+    ):
+        if obj_key not in merged and json_key not in merged:
+            merged[json_key] = existing[json_key]
+    return merged
+
+
+def check_card_guard(
+    existing: sqlite3.Row | None,
+    rec: dict[str, Any],
+    *,
+    force: bool,
+    reopen_reason: str,
+) -> None:
+    if existing is None or existing["kind"] != "DEAD":
+        return
+    reasons: list[str] = []
+    if rec["kind"] != "DEAD":
+        reasons.append(f"downgrade DEAD -> {rec['kind']}")
+    if rec["domain"].lower() != existing["domain"].lower():
+        reasons.append(f"domain change {existing['domain']} -> {rec['domain']}")
+    old_tags = set(json.loads(existing["tags_json"]))
+    new_tags = set(json.loads(rec["tags_json"]))
+    if old_tags - new_tags:
+        reasons.append(f"removed tags {sorted(old_tags - new_tags)}")
+    old_rules = _rule_sigs(existing["measured_json"])
+    new_rules = _rule_sigs(rec["measured_json"])
+    if old_rules - new_rules:
+        reasons.append("removed or weakened match_rules")
+    if not reasons:
+        return
+    if not force:
+        raise ValueError(
+            f"Refusing to weaken DEAD card {rec['card_id']} ({'; '.join(reasons)}); "
+            "pass --force and --reopen-reason"
+        )
+    validated = schema.validate_meaningful_text(reopen_reason, "reopen_reason")
+    if rec["kind"] != "DEAD":
+        rec["reopen_condition"] = validated
 
 
 def log_run_locked(
@@ -295,48 +364,20 @@ def log_run_locked(
     force: bool = False,
     reopen_reason: str = "",
     preserve_existing: bool = False,
-    known_jsonl_ids: set[tuple[str, ...]] | None = None,
 ) -> dict[str, Any]:
     rec = schema.normalize_run(raw_run)
     runs_jsonl = schema.paths_for_root(root)[1]
-    key = (rec["run_id"],)
-    existing = conn.execute("SELECT * FROM runs WHERE run_id = ?", key).fetchone()
+    existing = conn.execute(
+        "SELECT * FROM runs WHERE run_id = ?", (rec["run_id"],)
+    ).fetchone()
     if existing is not None and preserve_existing:
-        if known_jsonl_ids is not None and key not in known_jsonl_ids:
-            append_jsonl_durable(runs_jsonl, dict(existing))
-            known_jsonl_ids.add(key)
         return {"run": dict(existing), "changed": False, "preserved": True}
-    if (
-        existing is not None
-        and existing["verdict"] in schema.FAILED_VERDICTS
-        and rec["verdict"] == "PASS"
-    ):
-        if not force:
-            raise ValueError(
-                f"Refusing to flip failed run {rec['run_id']} ({existing['verdict']}) "
-                "to PASS; pass --force and --reopen-reason"
-            )
-        reason = schema.validate_meaningful_text(reopen_reason, "reopen_reason")
-        rec["notes"] = (
-            f"{rec['notes']} [reopened: {reason}]".strip()
-            if rec["notes"]
-            else f"[reopened: {reason}]"
-        )
+    check_run_guard(existing, rec, force=force, reopen_reason=reopen_reason)
     if _same_fields(existing, rec, {"created_at"}):
-        present = (
-            key in known_jsonl_ids
-            if known_jsonl_ids is not None
-            else key in jsonl_id_set(runs_jsonl, ("run_id",))
-        )
-        if not present:
-            append_jsonl_durable(runs_jsonl, rec)
-            if known_jsonl_ids is not None:
-                known_jsonl_ids.add(key)
         return {"run": rec, "changed": False, "preserved": False}
-    append_jsonl_durable(runs_jsonl, rec)
-    if known_jsonl_ids is not None:
-        known_jsonl_ids.add(key)
+    new_offset = append_jsonl_durable(runs_jsonl, rec)
     upsert_row(conn, "runs", RUN_COLS, rec)
+    store_sync.write_offset(conn, "runs_offset", new_offset)
     return {"run": rec, "changed": True, "preserved": False}
 
 
@@ -348,8 +389,8 @@ def log_run(
     reopen_reason: str = "",
 ) -> dict[str, Any]:
     with store_lock(root):
-        ensure_store_locked(root)
-        with connect(schema.paths_for_root(root)[0]) as conn:
+        db_path = store_sync.ensure_ready_for_write_locked(root)
+        with connect(db_path) as conn:
             res = log_run_locked(
                 root, conn, raw_run, force=force, reopen_reason=reopen_reason
             )
@@ -365,17 +406,14 @@ def log_card_locked(
     force: bool = False,
     reopen_reason: str = "",
     preserve_existing: bool = False,
-    known_jsonl_ids: set[tuple[str, ...]] | None = None,
 ) -> dict[str, Any]:
     card_id = schema.validate_card_id(raw_card.get("card_id", ""))
     _, _, cards_jsonl, _, cards_dir, _ = schema.paths_for_root(root)
-    key = (card_id,)
-    existing = conn.execute("SELECT * FROM cards WHERE card_id = ?", key).fetchone()
+    existing = conn.execute(
+        "SELECT * FROM cards WHERE card_id = ?", (card_id,)
+    ).fetchone()
     card_path = cards_dir / f"{card_id}.json"
     if existing is not None and preserve_existing:
-        if known_jsonl_ids is not None and key not in known_jsonl_ids:
-            append_jsonl_durable(cards_jsonl, dict(existing))
-            known_jsonl_ids.add(key)
         if not card_path.exists():
             write_card_file(cards_dir, dict(existing))
         return {
@@ -384,28 +422,9 @@ def log_card_locked(
             "preserved": True,
             "card_path": str(card_path),
         }
-    merged = dict(raw_card)
-    if existing is not None and "tags" not in merged and "tags_json" not in merged:
-        merged["tags_json"] = existing["tags_json"]
-    rec = schema.normalize_card(merged)
-    if existing is not None and existing["kind"] == "DEAD" and rec["kind"] != "DEAD":
-        if not force:
-            raise ValueError(
-                f"Refusing to downgrade DEAD card {card_id} to {rec['kind']}; "
-                "pass --force and --reopen-reason"
-            )
-        reason = schema.validate_meaningful_text(reopen_reason, "reopen_reason")
-        rec["reopen_condition"] = reason
+    rec = schema.normalize_card(merge_card_update(existing, raw_card))
+    check_card_guard(existing, rec, force=force, reopen_reason=reopen_reason)
     if _same_fields(existing, rec, {"updated_at"}):
-        present = (
-            key in known_jsonl_ids
-            if known_jsonl_ids is not None
-            else key in jsonl_id_set(cards_jsonl, ("card_id",))
-        )
-        if not present:
-            append_jsonl_durable(cards_jsonl, rec)
-            if known_jsonl_ids is not None:
-                known_jsonl_ids.add(key)
         if not card_path.exists():
             write_card_file(cards_dir, rec)
         return {
@@ -414,11 +433,10 @@ def log_card_locked(
             "preserved": False,
             "card_path": str(card_path),
         }
-    append_jsonl_durable(cards_jsonl, rec)
-    if known_jsonl_ids is not None:
-        known_jsonl_ids.add(key)
+    new_offset = append_jsonl_durable(cards_jsonl, rec)
     write_card_file(cards_dir, rec)
     upsert_row(conn, "cards", CARD_COLS, rec)
+    store_sync.write_offset(conn, "cards_offset", new_offset)
     return {
         "card": rec,
         "changed": True,
@@ -435,8 +453,8 @@ def log_card(
     reopen_reason: str = "",
 ) -> dict[str, Any]:
     with store_lock(root):
-        ensure_store_locked(root)
-        with connect(schema.paths_for_root(root)[0]) as conn:
+        db_path = store_sync.ensure_ready_for_write_locked(root)
+        with connect(db_path) as conn:
             res = log_card_locked(
                 root, conn, raw_card, force=force, reopen_reason=reopen_reason
             )
@@ -449,7 +467,7 @@ def link_records_locked(
     conn: sqlite3.Connection,
     raw_edge: dict[str, Any],
     *,
-    known_jsonl_edges: set[tuple[str, ...]] | None = None,
+    preserve_existing: bool = False,
 ) -> dict[str, Any]:
     rec = schema.normalize_edge(raw_edge)
     edges_jsonl = schema.paths_for_root(root)[3]
@@ -458,28 +476,20 @@ def link_records_locked(
         "SELECT * FROM edges WHERE src_id = ? AND dst_id = ? AND relation = ?",
         key,
     ).fetchone()
+    if existing is not None and preserve_existing:
+        return {"edge": dict(existing), "changed": False, "preserved": True}
     if _same_fields(existing, rec, {"created_at"}):
-        present = (
-            key in known_jsonl_edges
-            if known_jsonl_edges is not None
-            else key in jsonl_id_set(edges_jsonl, ("src_id", "dst_id", "relation"))
-        )
-        if not present:
-            append_jsonl_durable(edges_jsonl, rec)
-            if known_jsonl_edges is not None:
-                known_jsonl_edges.add(key)
-        return {"edge": rec, "changed": False}
-    append_jsonl_durable(edges_jsonl, rec)
-    if known_jsonl_edges is not None:
-        known_jsonl_edges.add(key)
+        return {"edge": rec, "changed": False, "preserved": False}
+    new_offset = append_jsonl_durable(edges_jsonl, rec)
     upsert_row(conn, "edges", EDGE_COLS, rec)
-    return {"edge": rec, "changed": True}
+    store_sync.write_offset(conn, "edges_offset", new_offset)
+    return {"edge": rec, "changed": True, "preserved": False}
 
 
 def link_records(root: Path, raw_edge: dict[str, Any]) -> dict[str, Any]:
     with store_lock(root):
-        ensure_store_locked(root)
-        with connect(schema.paths_for_root(root)[0]) as conn:
+        db_path = store_sync.ensure_ready_for_write_locked(root)
+        with connect(db_path) as conn:
             res = link_records_locked(root, conn, raw_edge)
             conn.commit()
             return res

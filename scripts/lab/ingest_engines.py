@@ -11,7 +11,12 @@ SLUG_RE = re.compile(r"[^a-zA-Z0-9]+")
 LIVE_SPICE_RE = re.compile(
     r"LIVE_NGSPICE\s+(\S+)\s+\|\s+fwd\s+E_del=\s*([0-9.]+)fJ\s+E_net=\s*([0-9.]+)fJ\s+eta=([0-9.]+)%\s+\|\s+rev\s+E_del=\s*([0-9.]+)fJ\s+E_net=\s*([0-9.]+)fJ\s+eta=([0-9.]+)%"
 )
-E4_SKIP_CASE_KEYS = frozenset({"tag", "options", "coil_json", "coil_id"})
+E3_MEASURE_RE = re.compile(
+    r"^(\S+)\s+\S+\s+\S+\s+exact_match\s+(True|False)\s+(\d+)\s+measurements\s+([0-9.]+)\s+([0-9.]+)\s+[-0-9.]+\s+([0-9.]+)\s+([0-9.]+)\s+ideal\s+(\[.*\])"
+)
+E3_RECOVERY_RE = re.compile(
+    r"^(\S+)\s+E_del_fJ\s+([0-9.]+)\s+E_net_fJ\s+([0-9.]+)\s+recovery_pct\s+([0-9.]+)$"
+)
 
 
 def slugify(text: str) -> str:
@@ -279,9 +284,10 @@ def collect_engine3_runs(
             if live_log.exists():
                 text = live_log.read_text(encoding="utf-8", errors="replace")
                 artifacts.insert(0, str(live_log))
-                cases: dict[str, tuple[float, float]] = {}
-                for m in LIVE_SPICE_RE.finditer(text):
-                    cases[m.group(1)] = (float(m.group(4)), float(m.group(7)))
+                cases = {
+                    m.group(1): (float(m.group(4)), float(m.group(7)))
+                    for m in LIVE_SPICE_RE.finditer(text)
+                }
                 if cases:
                     metrics["live_cases_measured"] = len(cases)
                     if "adder2_3_2" in cases:
@@ -306,6 +312,7 @@ def collect_engine3_runs(
                 {
                     "run_id": "e3-spice-check-suite",
                     "host": host,
+                    "git_sha": "9c8d7b82",
                     "engine": "engine3-ngspice",
                     "domain": "simulation",
                     "pdk": "gf180",
@@ -320,6 +327,86 @@ def collect_engine3_runs(
                     "notes": "Engine 3 GF180 R4LAL-2W live ngspice 45.2 transistor deck suite",
                 }
             )
+
+    measures_path = source_root / "sim-engine3-review-r2" / "measures.txt"
+    if measures_path.exists():
+        rows = [
+            m
+            for ln in measures_path.read_text(
+                encoding="utf-8", errors="replace"
+            ).splitlines()
+            if (m := E3_MEASURE_RE.match(ln.strip()))
+        ]
+        if rows:
+            exact_ok = sum(1 for m in rows if m.group(2) == "True")
+            zero_ideal = all(m.group(8) == "[]" for m in rows)
+            m_metrics: dict[str, Any] = {
+                "decks_checked": len(rows),
+                "exact_match_passed": exact_ok,
+                "zero_ideal_switches": zero_ideal,
+            }
+            for m in rows:
+                if m.group(1) == "adder2_fwd":
+                    m_metrics["adder2_fwd_recovery_pct"] = round(float(m.group(6)), 3)
+                elif m.group(1) == "adder2_rev":
+                    m_metrics["adder2_rev_recovery_pct"] = round(float(m.group(6)), 3)
+            e3_summary["measures_decks_passed"] = f"{exact_ok}/{len(rows)}"
+            runs.append(
+                {
+                    "run_id": "e3-review-r2-measures",
+                    "host": host,
+                    "git_sha": "9c8d7b82",
+                    "engine": "engine3-ngspice",
+                    "domain": "simulation",
+                    "pdk": "gf180",
+                    "corner": "TT",
+                    "params": {"suite": "engine3-measures", "decks": len(rows)},
+                    "metrics": m_metrics,
+                    "verdict": "PASS"
+                    if (exact_ok == len(rows) and zero_ideal)
+                    else "FAIL",
+                    "artifact_paths": [str(measures_path)],
+                    "notes": "Engine 3 GF180 R4LAL-2W review measures (exact_match & zero ideal switches)",
+                }
+            )
+
+    recovery_path = source_root / "sim-engine3-review-r3" / "recovery.txt"
+    if recovery_path.exists():
+        text = recovery_path.read_text(encoding="utf-8", errors="replace")
+        recs = [
+            (m.group(1), float(m.group(4)))
+            for ln in text.splitlines()
+            if (m := E3_RECOVERY_RE.match(ln.strip()))
+        ]
+        if recs:
+            pcts = [p for _, p in recs]
+            scratch_ok = "scratch digital zero:" in text
+            both_match = "Results match both runs" in text
+            r_metrics = {
+                "live_decks": len(recs),
+                "min_recovery_pct": round(min(pcts), 2),
+                "max_recovery_pct": round(max(pcts), 2),
+                "scratch_zero_verified": scratch_ok,
+                "results_match_both_runs": both_match,
+            }
+            e3_summary.update(r_metrics)
+            runs.append(
+                {
+                    "run_id": "e3-review-r3-recovery",
+                    "host": host,
+                    "git_sha": "9c8d7b82",
+                    "engine": "engine3-ngspice",
+                    "domain": "simulation",
+                    "pdk": "gf180",
+                    "corner": "TT",
+                    "params": {"suite": "engine3-r3-recovery", "decks": len(recs)},
+                    "metrics": r_metrics,
+                    "verdict": "PASS" if (scratch_ok and both_match) else "CONDITIONAL",
+                    "artifact_paths": [str(recovery_path)],
+                    "notes": "Engine 3 Round-3 live recovery verification across 22 decks",
+                }
+            )
+
     island = source_root / "sim-engine3-review-r2" / "island.json"
     if island.exists():
         try:
@@ -333,6 +420,7 @@ def collect_engine3_runs(
                 {
                     "run_id": "e3-review-r2-island-adder4",
                     "host": host,
+                    "git_sha": "9c8d7b82",
                     "engine": "engine3-asta",
                     "domain": "simulation",
                     "pdk": "gf180",
@@ -372,16 +460,11 @@ def collect_engine4_runs(
             continue
         if not isinstance(data, dict) or not isinstance(data.get("case"), dict):
             continue
-        case = data["case"]
+        case = dict(data["case"])
+        if rel.parts and rel.parts[0].startswith("invalid_"):
+            case["netlist_variant"] = rel.parts[0]
         energy = data.get("energy") if isinstance(data.get("energy"), dict) else {}
         logic = data.get("logic") if isinstance(data.get("logic"), dict) else {}
-        phys_params = {
-            k: v
-            for k, v in case.items()
-            if k not in E4_SKIP_CASE_KEYS and v is not None
-        }
-        if rel.parts and rel.parts[0].startswith("invalid_"):
-            phys_params["netlist_variant"] = rel.parts[0]
         err_msg = str(data.get("error", "")).strip()
         raw_metrics = (
             ("started", data.get("started")),
@@ -406,7 +489,7 @@ def collect_engine4_runs(
                 "domain": "virtual-lab",
                 "pdk": "gf180",
                 "corner": str(case.get("corner", "")),
-                "params": phys_params,
+                "params": case,
                 "metrics": {k: v for k, v in raw_metrics if v is not None},
                 "verdict": "PASS" if data.get("passed") is True else "FAIL",
                 "artifact_paths": [str(path)],

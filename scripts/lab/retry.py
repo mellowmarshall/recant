@@ -6,10 +6,11 @@ from pathlib import Path
 from typing import Any
 
 try:
-    from scripts.lab import db, schema
+    from scripts.lab import db, schema, store_sync
 except ImportError:
     import db
     import schema
+    import store_sync
 
 
 def _lookup_field(params: dict[str, Any], aliases: list[str]) -> tuple[bool, Any]:
@@ -103,7 +104,7 @@ def _match_dead_card(
     } - schema.GENERIC_STOP_TAGS
     tag_hits = sorted(specific_req_tags & c_tags)
     if len(tag_hits) >= 2:
-        reasons.extend(f"tags:{'+'.join(tag_hits[:4])}" for _ in (0,))
+        reasons.append(f"tags:{'+'.join(tag_hits[:4])}")
     return list(dict.fromkeys(reasons))
 
 
@@ -115,22 +116,22 @@ def check_retry(
     tags: list[str] | None = None,
     exclude_run_id: str = "",
 ) -> dict[str, Any]:
+    db_path = store_sync.prepare_read(root)
+    raw_params = schema.parse_json_field(params, {}, "params")
+    clean_params = schema.normalize_params(raw_params) if raw_params else {}
+    if not isinstance(clean_params, dict):
+        clean_params = {}
+    p_hash = schema.compute_params_hash(clean_params) if clean_params else ""
+    specific_req_tags = {
+        t.strip().lower() for t in (tags or []) if t.strip()
+    } - schema.GENERIC_STOP_TAGS
+
+    failed_runs: list[dict[str, Any]] = []
+    dead_cards: list[dict[str, Any]] = []
+    fail_placeholders = ", ".join("?" for _ in schema.FAILED_VERDICTS)
+    fail_values = tuple(sorted(schema.FAILED_VERDICTS))
+
     with db.store_lock(root, shared=True):
-        db_path = db.require_initialized_db(root)
-        raw_params = schema.parse_json_field(params, {}, "params")
-        clean_params = schema.canonicalize_params(raw_params) if raw_params else {}
-        if not isinstance(clean_params, dict):
-            clean_params = {}
-        p_hash = schema.compute_params_hash(clean_params) if clean_params else ""
-        specific_req_tags = {
-            t.strip().lower() for t in (tags or []) if t.strip()
-        } - schema.GENERIC_STOP_TAGS
-
-        failed_runs: list[dict[str, Any]] = []
-        dead_cards: list[dict[str, Any]] = []
-        fail_placeholders = ", ".join("?" for _ in schema.FAILED_VERDICTS)
-        fail_values = tuple(sorted(schema.FAILED_VERDICTS))
-
         with db.connect(db_path) as conn:
             if p_hash:
                 rows = conn.execute(

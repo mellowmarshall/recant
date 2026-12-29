@@ -396,7 +396,7 @@ fn screen_subcommand_handles_clear_dead_fail_and_fail_closed_stores() {
     assert_eq!(body["dead_cards"][0]["card_id"], "DEAD-007");
 
     let fail_lab = TempDir::new("screen-fail");
-    let inputs = recant_vlab::lab_gate::extract_inputs(&cfg).unwrap();
+    let inputs = recant_vlab::lab_gate::extract_inputs(&cfg, None).unwrap();
     recant_lab::log_run(
         fail_lab.path(),
         json!({
@@ -895,6 +895,7 @@ fn malformed_duplicate_and_dangling_lab_flags_exit_two() {
     let c = case_path.to_str().unwrap();
     let r = raw_path.to_str().unwrap();
     let l = lab.path().to_str().unwrap();
+    let d = work.path().to_str().unwrap();
 
     for args in [
         vec!["screen"],
@@ -951,8 +952,790 @@ fn malformed_duplicate_and_dangling_lab_flags_exit_two() {
         ],
         vec!["analyze", r, c, "--unknown"],
         vec!["analyze", r, c, "extra"],
+        vec!["replay"],
+        vec!["replay", r, "--allow-blocked"],
+        vec!["replay", r, "--lab-root"],
+        vec!["replay", r, "--lab-root="],
+        vec!["replay", r, "--lab-root", "--allow-blocked"],
+        vec!["replay", r, "--lab-root", l, "--lab-root", l],
+        vec![
+            "replay",
+            r,
+            "--lab-root",
+            l,
+            "--allow-blocked",
+            "--allow-blocked",
+        ],
+        vec!["replay", r, "--lab-root", l, "--allow-blocked=true"],
+        vec!["replay", r, "--lab-root", l, "--unknown"],
+        vec!["replay", r, c, "extra", "--lab-root", l],
+        vec!["replay", d, c, "--lab-root", l],
     ] {
         let out = run_vlab(&args, true);
         assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
+    }
+}
+
+#[test]
+fn invalid_variant_directory_matches_ingest_and_isolates_ordinary_copy() {
+    let work = TempDir::new("invalid-variant");
+    let src = work.path().join("src");
+    let ingest_inv_dir = src.join("sim-engine4-virtual-lab/runs/invalid_pb0");
+    let probe_inv_dir = work.path().join("invalid_pb0");
+    let ordinary_dir = work.path().join("ordinary");
+    let lab = work.path().join("lab");
+    fs::create_dir_all(&ingest_inv_dir).unwrap();
+    fs::create_dir_all(&probe_inv_dir).unwrap();
+    fs::create_dir_all(&ordinary_dir).unwrap();
+
+    let mut cfg = settings("dir_gated200ns_FF");
+    cfg["corner"] = json!("FF");
+    cfg["temp"] = json!(27.0);
+    let failed_doc = json!({"case": cfg, "passed": false, "slips": 6});
+    let ingested_case = ingest_inv_dir.join("dir_gated200ns_FF.json");
+    let probe_inv_case = probe_inv_dir.join("dir_gated200ns_FF.json");
+    let ordinary_case = ordinary_dir.join("dir_gated200ns_FF.json");
+    fs::write(&ingested_case, failed_doc.to_string()).unwrap();
+    fs::write(&probe_inv_case, failed_doc.to_string()).unwrap();
+    fs::write(&ordinary_case, failed_doc.to_string()).unwrap();
+
+    let summary = recant_lab::ingest(&lab, &src, false, false).unwrap();
+    assert_eq!(summary["engine4_runs"], 1);
+    let queried = recant_lab::query(&lab, &recant_lab::Filters::default()).unwrap();
+    let expected_hash = queried["runs"][0]["params_hash"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        queried["runs"][0]["params"]["netlist_variant"],
+        json!("invalid_pb0")
+    );
+
+    let pass_raw = work.path().join("pass.raw");
+    fs::write(&pass_raw, capture(1., 16, Fault::None, false)).unwrap();
+    let lab_str = lab.to_str().unwrap();
+    let pass_str = pass_raw.to_str().unwrap();
+    let inv_str = probe_inv_case.to_str().unwrap();
+    let ord_str = ordinary_case.to_str().unwrap();
+
+    for case_path in [ingested_case.to_str().unwrap(), inv_str] {
+        let screened = run_vlab(&["screen", case_path, "--lab-root", lab_str], true);
+        assert_eq!(screened.status.code(), Some(1), "{screened:?}");
+        let body: Value = serde_json::from_slice(&screened.stdout).unwrap();
+        assert_eq!(body["passed"], false);
+        assert_eq!(body["blocked"], true);
+        assert_eq!(body["params_hash"], expected_hash);
+        assert_eq!(
+            body["failed_runs"][0]["run_id"],
+            "e4-invalid-pb0-dir-gated200ns-ff"
+        );
+    }
+
+    let rel_screen = Command::new(env!("CARGO_BIN_EXE_recant-vlab"))
+        .current_dir(work.path())
+        .env_remove("PATH")
+        .args([
+            "screen",
+            "invalid_pb0/dir_gated200ns_FF.json",
+            "--lab-root",
+            lab_str,
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(rel_screen.status.code(), Some(1), "{rel_screen:?}");
+    let rel_body: Value = serde_json::from_slice(&rel_screen.stdout).unwrap();
+    assert_eq!(rel_body["params_hash"], expected_hash);
+    assert_eq!(rel_body["blocked"], true);
+
+    let cwd_screen = Command::new(env!("CARGO_BIN_EXE_recant-vlab"))
+        .current_dir(&probe_inv_dir)
+        .env_remove("PATH")
+        .args(["screen", "dir_gated200ns_FF.json", "--lab-root", lab_str])
+        .output()
+        .unwrap();
+    assert_eq!(cwd_screen.status.code(), Some(1), "{cwd_screen:?}");
+    let cwd_body: Value = serde_json::from_slice(&cwd_screen.stdout).unwrap();
+    assert_eq!(cwd_body["params_hash"], expected_hash);
+    assert_eq!(cwd_body["blocked"], true);
+
+    let analyzed = run_vlab(&["analyze", pass_str, inv_str, "--lab-root", lab_str], true);
+    assert_eq!(analyzed.status.code(), Some(1), "{analyzed:?}");
+    let analyzed_body: Value = serde_json::from_slice(&analyzed.stdout).unwrap();
+    assert_eq!(analyzed_body["passed"], false);
+    assert_eq!(analyzed_body["lab_blocked"], true);
+    assert_eq!(analyzed_body["lab_screen"]["params_hash"], expected_hash);
+
+    let refused = run_vlab(&["analyze", pass_str, inv_str, "--log-lab", lab_str], true);
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+
+    let ord_screen = run_vlab(&["screen", ord_str, "--lab-root", lab_str], true);
+    assert_eq!(ord_screen.status.code(), Some(0), "{ord_screen:?}");
+    let ord_body: Value = serde_json::from_slice(&ord_screen.stdout).unwrap();
+    assert_eq!(ord_body["passed"], true);
+    assert_eq!(ord_body["blocked"], false);
+    assert_ne!(ord_body["params_hash"], expected_hash);
+
+    let ord_analyze = run_vlab(&["analyze", pass_str, ord_str, "--lab-root", lab_str], true);
+    assert_eq!(ord_analyze.status.code(), Some(0), "{ord_analyze:?}");
+    let ord_analyze_body: Value = serde_json::from_slice(&ord_analyze.stdout).unwrap();
+    assert_eq!(ord_analyze_body["passed"], true);
+    assert_eq!(ord_analyze_body["lab_blocked"], false);
+    assert_ne!(ord_analyze_body["lab_screen"]["params_hash"], expected_hash);
+
+    let ord_log = run_vlab(&["analyze", pass_str, ord_str, "--log-lab", lab_str], true);
+    assert_eq!(ord_log.status.code(), Some(0), "{ord_log:?}");
+    let ord_log_body: Value = serde_json::from_slice(&ord_log.stdout).unwrap();
+    assert_eq!(ord_log_body["passed"], true);
+    assert_eq!(ord_log_body["lab_log"]["verdict"], "PASS");
+}
+
+#[test]
+fn replay_lab_root_single_and_batch_screens_without_python() {
+    let work = TempDir::new("replay-lab");
+    let lab = work.path().join("lab");
+    let batch_dir = work.path().join("batch");
+    let inv_dir = work.path().join("invalid_pb0");
+    let inv_traces = inv_dir.join("traces");
+    let ord_dir = work.path().join("ordinary");
+    fs::create_dir_all(&batch_dir).unwrap();
+    fs::create_dir_all(&inv_traces).unwrap();
+    fs::create_dir_all(&ord_dir).unwrap();
+
+    let mut clear_cfg = settings("a_clear");
+    clear_cfg["options"] = json!("case=clear");
+    let mut blocked_cfg = settings("b_blocked");
+    blocked_cfg["options"] = json!("case=blocked");
+    let mut variant_cfg = settings("v_case");
+    variant_cfg["corner"] = json!("FF");
+    variant_cfg["temp"] = json!(27.0);
+
+    let clear_raw = batch_dir.join("a_clear.raw");
+    let clear_json = batch_dir.join("a_clear.json");
+    let blocked_raw = batch_dir.join("b_blocked.raw");
+    let blocked_json = batch_dir.join("b_blocked.json");
+    fs::write(&clear_json, clear_cfg.to_string()).unwrap();
+    fs::write(&clear_raw, capture(1., 16, Fault::None, false)).unwrap();
+    fs::write(&blocked_json, blocked_cfg.to_string()).unwrap();
+    fs::write(&blocked_raw, capture(1., 16, Fault::None, false)).unwrap();
+
+    let inv_case = inv_dir.join("v_case.json");
+    let inv_raw = inv_dir.join("v_case.raw");
+    let inv_sub_raw = inv_traces.join("v_case.raw");
+    let ord_case = ord_dir.join("v_case.json");
+    let ord_raw = ord_dir.join("v_case.raw");
+    fs::write(&inv_case, variant_cfg.to_string()).unwrap();
+    fs::write(&inv_raw, capture(1., 16, Fault::None, false)).unwrap();
+    fs::write(&inv_sub_raw, capture(1., 16, Fault::None, false)).unwrap();
+    fs::write(&ord_case, variant_cfg.to_string()).unwrap();
+    fs::write(&ord_raw, capture(1., 16, Fault::None, false)).unwrap();
+
+    let blocked_inputs = recant_vlab::lab_gate::extract_inputs(&blocked_cfg, None).unwrap();
+    recant_lab::log_run(
+        &lab,
+        json!({
+            "run_id": "prior-blocked-run",
+            "domain": blocked_inputs.domain,
+            "pdk": blocked_inputs.pdk,
+            "corner": blocked_inputs.corner,
+            "params": blocked_inputs.params,
+            "verdict": "FAIL"
+        }),
+        &[],
+        None,
+    )
+    .unwrap();
+    let inv_inputs = recant_vlab::lab_gate::extract_inputs(&variant_cfg, Some(&inv_case)).unwrap();
+    let inv_hash = recant_lab::compute_params_hash(&inv_inputs.params).unwrap();
+    recant_lab::log_run(
+        &lab,
+        json!({
+            "run_id": "prior-invalid-pb0-run",
+            "domain": inv_inputs.domain,
+            "pdk": inv_inputs.pdk,
+            "corner": inv_inputs.corner,
+            "params": inv_inputs.params,
+            "verdict": "FAIL"
+        }),
+        &[],
+        None,
+    )
+    .unwrap();
+
+    let lab_str = lab.to_str().unwrap();
+    let clear_raw_s = clear_raw.to_str().unwrap();
+    let blocked_raw_s = blocked_raw.to_str().unwrap();
+    let batch_s = batch_dir.to_str().unwrap();
+
+    let plain_single = run_vlab(&["replay", clear_raw_s], true);
+    assert_eq!(plain_single.status.code(), Some(0), "{plain_single:?}");
+    let plain_single_json: Value = serde_json::from_slice(&plain_single.stdout).unwrap();
+    assert!(plain_single_json.get("lab_blocked").is_none());
+    assert!(plain_single_json.get("lab_screen").is_none());
+
+    let plain_batch = run_vlab(&["replay", batch_s], true);
+    assert_eq!(plain_batch.status.code(), Some(0), "{plain_batch:?}");
+    let plain_batch_json: Value = serde_json::from_slice(&plain_batch.stdout).unwrap();
+    let rows = plain_batch_json.as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|r| r.get("lab_blocked").is_none()));
+
+    let single_clear = run_vlab(&["replay", clear_raw_s, "--lab-root", lab_str], true);
+    assert_eq!(single_clear.status.code(), Some(0), "{single_clear:?}");
+    let sc: Value = serde_json::from_slice(&single_clear.stdout).unwrap();
+    assert_eq!(sc["passed"], true);
+    assert_eq!(sc["lab_blocked"], false);
+    assert_eq!(sc["lab_screen"]["blocked"], false);
+
+    let single_blocked = run_vlab(&["replay", blocked_raw_s, "--lab-root", lab_str], true);
+    assert_eq!(single_blocked.status.code(), Some(1), "{single_blocked:?}");
+    let sb: Value = serde_json::from_slice(&single_blocked.stdout).unwrap();
+    assert_eq!(sb["passed"], false);
+    assert_eq!(sb["lab_blocked"], true);
+    assert_eq!(sb["lab_screen"]["blocked"], true);
+    assert_eq!(
+        sb["lab_screen"]["failed_runs"][0]["run_id"],
+        "prior-blocked-run"
+    );
+
+    let single_allowed = run_vlab(
+        &[
+            "replay",
+            blocked_raw_s,
+            "--lab-root",
+            lab_str,
+            "--allow-blocked",
+        ],
+        true,
+    );
+    assert_eq!(single_allowed.status.code(), Some(0), "{single_allowed:?}");
+    let sa: Value = serde_json::from_slice(&single_allowed.stdout).unwrap();
+    assert_eq!(sa["passed"], true);
+    assert_eq!(sa["lab_blocked"], true);
+
+    let single_explicit = run_vlab(
+        &[
+            "replay",
+            clear_raw_s,
+            inv_case.to_str().unwrap(),
+            "--lab-root",
+            lab_str,
+        ],
+        true,
+    );
+    assert_eq!(
+        single_explicit.status.code(),
+        Some(1),
+        "{single_explicit:?}"
+    );
+    let se: Value = serde_json::from_slice(&single_explicit.stdout).unwrap();
+    assert_eq!(se["lab_blocked"], true);
+    assert_eq!(se["lab_screen"]["params_hash"], inv_hash);
+
+    let batch_blocked = run_vlab(&["replay", batch_s, "--lab-root", lab_str], true);
+    assert_eq!(batch_blocked.status.code(), Some(1), "{batch_blocked:?}");
+    let bb: Value = serde_json::from_slice(&batch_blocked.stdout).unwrap();
+    let bb_rows = bb.as_array().unwrap();
+    assert_eq!(bb_rows.len(), 2);
+    assert_eq!(bb_rows[0]["tag"], "a_clear");
+    assert_eq!(bb_rows[0]["passed"], true);
+    assert_eq!(bb_rows[0]["lab_blocked"], false);
+    assert_eq!(bb_rows[1]["tag"], "b_blocked");
+    assert_eq!(bb_rows[1]["passed"], false);
+    assert_eq!(bb_rows[1]["lab_blocked"], true);
+    assert_eq!(bb_rows[1]["lab_screen"]["blocked"], true);
+
+    let batch_allowed = run_vlab(
+        &["replay", batch_s, "--lab-root", lab_str, "--allow-blocked"],
+        true,
+    );
+    assert_eq!(batch_allowed.status.code(), Some(0), "{batch_allowed:?}");
+    let ba: Value = serde_json::from_slice(&batch_allowed.stdout).unwrap();
+    let ba_rows = ba.as_array().unwrap();
+    assert_eq!(ba_rows[0]["passed"], true);
+    assert_eq!(ba_rows[0]["lab_blocked"], false);
+    assert_eq!(ba_rows[1]["passed"], true);
+    assert_eq!(ba_rows[1]["lab_blocked"], true);
+
+    fs::write(&blocked_raw, capture(2., 16, Fault::None, false)).unwrap();
+    let batch_fail_measured = run_vlab(
+        &["replay", batch_s, "--lab-root", lab_str, "--allow-blocked"],
+        true,
+    );
+    assert_eq!(
+        batch_fail_measured.status.code(),
+        Some(1),
+        "{batch_fail_measured:?}"
+    );
+    let bf: Value = serde_json::from_slice(&batch_fail_measured.stdout).unwrap();
+    assert_eq!(bf[0]["passed"], true);
+    assert_eq!(bf[1]["passed"], false);
+    assert_eq!(bf[1]["lab_blocked"], true);
+
+    let inv_single = run_vlab(
+        &["replay", inv_raw.to_str().unwrap(), "--lab-root", lab_str],
+        true,
+    );
+    assert_eq!(inv_single.status.code(), Some(1), "{inv_single:?}");
+    let inv_single_json: Value = serde_json::from_slice(&inv_single.stdout).unwrap();
+    assert_eq!(inv_single_json["lab_blocked"], true);
+    assert_eq!(inv_single_json["lab_screen"]["params_hash"], inv_hash);
+
+    let inv_batch = run_vlab(
+        &["replay", inv_dir.to_str().unwrap(), "--lab-root", lab_str],
+        true,
+    );
+    assert_eq!(inv_batch.status.code(), Some(1), "{inv_batch:?}");
+    let inv_batch_json: Value = serde_json::from_slice(&inv_batch.stdout).unwrap();
+    assert_eq!(inv_batch_json[0]["lab_blocked"], true);
+    assert_eq!(inv_batch_json[0]["lab_screen"]["params_hash"], inv_hash);
+
+    let inv_traces_batch = run_vlab(
+        &[
+            "replay",
+            inv_traces.to_str().unwrap(),
+            "--lab-root",
+            lab_str,
+        ],
+        true,
+    );
+    assert_eq!(
+        inv_traces_batch.status.code(),
+        Some(1),
+        "{inv_traces_batch:?}"
+    );
+    let inv_traces_json: Value = serde_json::from_slice(&inv_traces_batch.stdout).unwrap();
+    assert_eq!(inv_traces_json[0]["lab_blocked"], true);
+    assert_eq!(inv_traces_json[0]["lab_screen"]["params_hash"], inv_hash);
+
+    let ord_batch = run_vlab(
+        &["replay", ord_dir.to_str().unwrap(), "--lab-root", lab_str],
+        true,
+    );
+    assert_eq!(ord_batch.status.code(), Some(0), "{ord_batch:?}");
+    let ord_batch_json: Value = serde_json::from_slice(&ord_batch.stdout).unwrap();
+    assert_eq!(ord_batch_json[0]["passed"], true);
+    assert_eq!(ord_batch_json[0]["lab_blocked"], false);
+    assert_ne!(ord_batch_json[0]["lab_screen"]["params_hash"], inv_hash);
+
+    let empty_lab = TempDir::new("replay-empty-lab");
+    let empty_res = run_vlab(
+        &[
+            "replay",
+            ord_dir.to_str().unwrap(),
+            "--lab-root",
+            empty_lab.path().to_str().unwrap(),
+        ],
+        true,
+    );
+    assert_eq!(empty_res.status.code(), Some(0), "{empty_res:?}");
+    assert!(String::from_utf8_lossy(&empty_res.stderr).contains("No workspace lab.db found"));
+
+    let missing_lab = work.path().join("no-such-lab");
+    let corrupt_lab = TempDir::new("replay-corrupt");
+    fs::write(corrupt_lab.path().join("lab.db"), b"corrupt").unwrap();
+    fs::write(corrupt_lab.path().join("lab_runs.jsonl"), "").unwrap();
+    fs::write(corrupt_lab.path().join("lab_cards.jsonl"), "").unwrap();
+    let wal_lab = TempDir::new("replay-wal");
+    fs::write(wal_lab.path().join("lab.db-wal"), b"orphan").unwrap();
+    let mirror_lab = TempDir::new("replay-mirror");
+    fs::write(
+        mirror_lab.path().join("lab_runs.jsonl"),
+        b"{\"run_id\":\"x\"}\n",
+    )
+    .unwrap();
+
+    for bad_root in [
+        missing_lab.as_path(),
+        corrupt_lab.path(),
+        wal_lab.path(),
+        mirror_lab.path(),
+    ] {
+        let bad_s = bad_root.to_str().unwrap();
+        for target in [clear_raw_s, batch_s] {
+            let out = run_vlab(&["replay", target, "--lab-root", bad_s], true);
+            assert_eq!(out.status.code(), Some(2), "{target} {bad_s}: {out:?}");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn fifo_mirrors_fail_closed_in_screen_and_replay_without_hanging() {
+    use std::os::unix::fs::symlink;
+    use std::time::{Duration, Instant};
+
+    let work = TempDir::new("fifo-cli");
+    let case_path = work.path().join("case.json");
+    let raw_path = work.path().join("case.raw");
+    fs::write(&case_path, settings("fifo_case").to_string()).unwrap();
+    fs::write(&raw_path, capture(1., 16, Fault::None, false)).unwrap();
+
+    let case_s = case_path.to_str().unwrap();
+    let raw_s = raw_path.to_str().unwrap();
+    let dir_s = work.path().to_str().unwrap();
+    let limit = Duration::from_secs(2);
+    let assert_unlocked = |root: &Path, ctx: &[&str]| {
+        let lock_path = root.join(".lab.lock");
+        let deadline = Instant::now() + Duration::from_millis(500);
+        loop {
+            let lock = fs::File::open(&lock_path).unwrap();
+            if lock.try_lock().is_ok() {
+                drop(lock);
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                ".lab.lock left held after {ctx:?}"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+
+    for (mirror, via_symlink) in [
+        ("lab_runs.jsonl", false),
+        ("lab_cards.jsonl", false),
+        ("lab_runs.jsonl", true),
+    ] {
+        let lab = TempDir::new("fifo-cli-lab");
+        recant_lab::init(lab.path()).unwrap();
+        let target = lab.path().join(mirror);
+        fs::remove_file(&target).unwrap();
+        if via_symlink {
+            let backing = lab.path().join("backing.fifo");
+            assert!(
+                Command::new("mkfifo")
+                    .arg(&backing)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            symlink(&backing, &target).unwrap();
+        } else {
+            assert!(
+                Command::new("mkfifo")
+                    .arg(&target)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+        let lab_s = lab.path().to_str().unwrap();
+
+        for args in [
+            vec!["screen", case_s, "--lab-root", lab_s],
+            vec!["replay", raw_s, "--lab-root", lab_s],
+            vec!["replay", dir_s, "--lab-root", lab_s],
+        ] {
+            let start = Instant::now();
+            let out = run_vlab(&args, true);
+            assert!(start.elapsed() < limit, "hung on {args:?}");
+            assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
+            assert_unlocked(lab.path(), &args);
+        }
+    }
+
+    let cold_lock = TempDir::new("fifo-cold-lock-cli");
+    assert!(
+        Command::new("mkfifo")
+            .arg(cold_lock.path().join(".lab.lock"))
+            .status()
+            .unwrap()
+            .success()
+    );
+    let cold_s = cold_lock.path().to_str().unwrap();
+    for args in [
+        vec!["screen", case_s, "--lab-root", cold_s],
+        vec!["analyze", raw_s, case_s, "--lab-root", cold_s],
+        vec!["analyze", raw_s, case_s, "--log-lab", cold_s],
+        vec!["replay", raw_s, "--lab-root", cold_s],
+        vec!["replay", dir_s, "--lab-root", cold_s],
+    ] {
+        let start = Instant::now();
+        let out = run_vlab(&args, true);
+        assert!(start.elapsed() < limit, "hung on cold .lab.lock {args:?}");
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
+    }
+
+    for kind in ["cards", "journal"] {
+        let lab = TempDir::new(&format!("fifo-cli-{kind}"));
+        recant_lab::init(lab.path()).unwrap();
+        let trap = if kind == "cards" {
+            lab.path().join("cards/D.json")
+        } else {
+            lab.path().join("lab.db-journal")
+        };
+        assert!(
+            Command::new("mkfifo")
+                .arg(&trap)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let lab_s = lab.path().to_str().unwrap();
+        for args in [
+            vec!["screen", case_s, "--lab-root", lab_s],
+            vec!["analyze", raw_s, case_s, "--lab-root", lab_s],
+            vec!["replay", raw_s, "--lab-root", lab_s],
+            vec!["replay", dir_s, "--lab-root", lab_s],
+        ] {
+            let start = Instant::now();
+            let out = run_vlab(&args, true);
+            assert!(start.elapsed() < limit, "hung on {kind} {args:?}");
+            assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
+            assert_unlocked(lab.path(), &args);
+        }
+    }
+}
+
+#[test]
+fn round2_variant_symlinks_distant_ancestors_stem_explicit_and_distinct_run_ids() {
+    let work = TempDir::new("round2-variants");
+    let src = work.path().join("src");
+    let runs_dir = src.join("sim-engine4-virtual-lab/runs");
+    let inv_dir = runs_dir.join("invalid_pb0");
+    fs::create_dir_all(&inv_dir).unwrap();
+
+    let mut cfg = settings("dir_gated200ns_FF");
+    cfg["corner"] = json!("FF");
+    cfg["temp"] = json!(27.0);
+    let doc = json!({"case": cfg, "passed": false, "slips": 5});
+    let inv_case = inv_dir.join("dir_gated200ns_FF.json");
+    let stem_case = runs_dir.join("invalid_foo.json");
+    fs::write(&inv_case, doc.to_string()).unwrap();
+    fs::write(&stem_case, doc.to_string()).unwrap();
+
+    let lab = work.path().join("lab");
+    let summary = recant_lab::ingest(&lab, &src, false, false).unwrap();
+    assert_eq!(summary["engine4_runs"], 2);
+    let queried = recant_lab::query(&lab, &recant_lab::Filters::default()).unwrap();
+    let runs = queried["runs"].as_array().unwrap();
+    let hash_for = |id: &str| {
+        runs.iter().find(|r| r["run_id"] == id).unwrap()["params_hash"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let pb0_hash = hash_for("e4-invalid-pb0-dir-gated200ns-ff");
+    let foo_hash = hash_for("e4-invalid-foo");
+    assert_ne!(pb0_hash, foo_hash);
+
+    let pass_raw = work.path().join("pass.raw");
+    fs::write(&pass_raw, capture(1., 16, Fault::None, false)).unwrap();
+    let lab_s = lab.to_str().unwrap();
+    let pass_s = pass_raw.to_str().unwrap();
+
+    let stem_screen = run_vlab(
+        &["screen", stem_case.to_str().unwrap(), "--lab-root", lab_s],
+        true,
+    );
+    assert_eq!(stem_screen.status.code(), Some(1), "{stem_screen:?}");
+    let stem_body: Value = serde_json::from_slice(&stem_screen.stdout).unwrap();
+    assert_eq!(stem_body["blocked"], true);
+    assert_eq!(stem_body["params_hash"], foo_hash);
+
+    let mut explicit_cfg = cfg.clone();
+    explicit_cfg["netlist_variant"] = json!("invalid_pb0");
+    let explicit_dir = work.path().join("explicit");
+    fs::create_dir_all(&explicit_dir).unwrap();
+    let explicit_case = explicit_dir.join("case.json");
+    let explicit_raw = explicit_dir.join("case.raw");
+    fs::write(&explicit_case, explicit_cfg.to_string()).unwrap();
+    fs::write(&explicit_raw, capture(1., 16, Fault::None, false)).unwrap();
+    let exp_case_s = explicit_case.to_str().unwrap();
+    let exp_raw_s = explicit_raw.to_str().unwrap();
+
+    let exp_plain = run_vlab(&["replay", exp_raw_s], true);
+    assert_eq!(exp_plain.status.code(), Some(0), "{exp_plain:?}");
+    let exp_screen = run_vlab(&["screen", exp_case_s, "--lab-root", lab_s], true);
+    assert_eq!(exp_screen.status.code(), Some(1), "{exp_screen:?}");
+    let exp_screen_body: Value = serde_json::from_slice(&exp_screen.stdout).unwrap();
+    assert_eq!(exp_screen_body["params_hash"], pb0_hash);
+    let exp_analyze = run_vlab(&["analyze", pass_s, exp_case_s, "--lab-root", lab_s], true);
+    assert_eq!(exp_analyze.status.code(), Some(1), "{exp_analyze:?}");
+    let exp_replay = run_vlab(&["replay", exp_raw_s, "--lab-root", lab_s], true);
+    assert_eq!(exp_replay.status.code(), Some(1), "{exp_replay:?}");
+
+    let ord_lab = work.path().join("ord-lab");
+    let ord_inputs = recant_vlab::lab_gate::extract_inputs(&cfg, None).unwrap();
+    let ord_hash = recant_lab::compute_params_hash(&ord_inputs.params).unwrap();
+    recant_lab::log_run(
+        &ord_lab,
+        json!({
+            "run_id": "ordinary-fail",
+            "domain": ord_inputs.domain,
+            "pdk": ord_inputs.pdk,
+            "corner": ord_inputs.corner,
+            "params": ord_inputs.params,
+            "verdict": "FAIL"
+        }),
+        &[],
+        None,
+    )
+    .unwrap();
+    let distant_dir = work.path().join("invalid_work/a");
+    fs::create_dir_all(&distant_dir).unwrap();
+    let distant_case = distant_dir.join("case.json");
+    let distant_raw = distant_dir.join("case.raw");
+    fs::write(&distant_case, cfg.to_string()).unwrap();
+    fs::write(&distant_raw, capture(1., 16, Fault::None, false)).unwrap();
+    let ord_lab_s = ord_lab.to_str().unwrap();
+
+    let dist_screen = run_vlab(
+        &[
+            "screen",
+            distant_case.to_str().unwrap(),
+            "--lab-root",
+            ord_lab_s,
+        ],
+        true,
+    );
+    assert_eq!(dist_screen.status.code(), Some(1), "{dist_screen:?}");
+    let dist_body: Value = serde_json::from_slice(&dist_screen.stdout).unwrap();
+    assert_eq!(dist_body["blocked"], true);
+    assert_eq!(dist_body["params_hash"], ord_hash);
+
+    let dist_replay = run_vlab(
+        &[
+            "replay",
+            distant_raw.to_str().unwrap(),
+            "--lab-root",
+            ord_lab_s,
+        ],
+        true,
+    );
+    assert_eq!(dist_replay.status.code(), Some(1), "{dist_replay:?}");
+    let dist_replay_body: Value = serde_json::from_slice(&dist_replay.stdout).unwrap();
+    assert_eq!(dist_replay_body["lab_blocked"], true);
+    assert_eq!(dist_replay_body["lab_screen"]["params_hash"], ord_hash);
+
+    let distinct_lab = work.path().join("distinct-lab");
+    let v1_dir = work.path().join("invalid_pb0-v2");
+    let v2_dir = work.path().join("invalid_pb0_v2");
+    fs::create_dir_all(&v1_dir).unwrap();
+    fs::create_dir_all(&v2_dir).unwrap();
+    let v1_case = v1_dir.join("case.json");
+    let v2_case = v2_dir.join("case.json");
+    fs::write(&v1_case, cfg.to_string()).unwrap();
+    fs::write(&v2_case, cfg.to_string()).unwrap();
+    let distinct_lab_s = distinct_lab.to_str().unwrap();
+
+    let log_v1 = run_vlab(
+        &[
+            "analyze",
+            pass_s,
+            v1_case.to_str().unwrap(),
+            "--log-lab",
+            distinct_lab_s,
+        ],
+        true,
+    );
+    assert_eq!(log_v1.status.code(), Some(0), "{log_v1:?}");
+    let log_v2 = run_vlab(
+        &[
+            "analyze",
+            pass_s,
+            v2_case.to_str().unwrap(),
+            "--log-lab",
+            distinct_lab_s,
+        ],
+        true,
+    );
+    assert_eq!(log_v2.status.code(), Some(0), "{log_v2:?}");
+    let logged = recant_lab::query(&distinct_lab, &recant_lab::Filters::default()).unwrap();
+    let logged_runs = logged["runs"].as_array().unwrap();
+    assert_eq!(logged_runs.len(), 2);
+    assert_ne!(logged_runs[0]["run_id"], logged_runs[1]["run_id"]);
+    assert_ne!(logged_runs[0]["params_hash"], logged_runs[1]["params_hash"]);
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let real_inv = work.path().join("real/invalid_pb0");
+        fs::create_dir_all(&real_inv).unwrap();
+        fs::write(real_inv.join("dir_gated200ns_FF.json"), doc.to_string()).unwrap();
+        fs::write(
+            real_inv.join("dir_gated200ns_FF.raw"),
+            capture(1., 16, Fault::None, false),
+        )
+        .unwrap();
+        let current_link = work.path().join("real/current");
+        symlink(&real_inv, &current_link).unwrap();
+
+        let sym_case = current_link.join("dir_gated200ns_FF.json");
+        let sym_raw = current_link.join("dir_gated200ns_FF.raw");
+        let sym_case_s = sym_case.to_str().unwrap();
+        let sym_raw_s = sym_raw.to_str().unwrap();
+
+        let sym_screen = run_vlab(&["screen", sym_case_s, "--lab-root", lab_s], true);
+        assert_eq!(sym_screen.status.code(), Some(1), "{sym_screen:?}");
+        let sym_screen_body: Value = serde_json::from_slice(&sym_screen.stdout).unwrap();
+        assert_eq!(sym_screen_body["blocked"], true);
+        assert_eq!(sym_screen_body["params_hash"], pb0_hash);
+
+        let sym_analyze = run_vlab(&["analyze", pass_s, sym_case_s, "--lab-root", lab_s], true);
+        assert_eq!(sym_analyze.status.code(), Some(1), "{sym_analyze:?}");
+        let sym_analyze_body: Value = serde_json::from_slice(&sym_analyze.stdout).unwrap();
+        assert_eq!(sym_analyze_body["lab_blocked"], true);
+        assert_eq!(sym_analyze_body["lab_screen"]["params_hash"], pb0_hash);
+
+        let sym_log = run_vlab(&["analyze", pass_s, sym_case_s, "--log-lab", lab_s], true);
+        assert_eq!(sym_log.status.code(), Some(2), "{sym_log:?}");
+
+        let ord_case = work.path().join("ord_shared.json");
+        fs::write(&ord_case, cfg.to_string()).unwrap();
+        let trace_fallback = run_vlab(
+            &[
+                "analyze",
+                sym_raw_s,
+                ord_case.to_str().unwrap(),
+                "--lab-root",
+                lab_s,
+            ],
+            true,
+        );
+        assert_eq!(trace_fallback.status.code(), Some(1), "{trace_fallback:?}");
+        let tf_body: Value = serde_json::from_slice(&trace_fallback.stdout).unwrap();
+        assert_eq!(tf_body["lab_blocked"], true);
+        assert_eq!(tf_body["lab_screen"]["params_hash"], pb0_hash);
+
+        let sym_replay = run_vlab(&["replay", sym_raw_s, "--lab-root", lab_s], true);
+        assert_eq!(sym_replay.status.code(), Some(1), "{sym_replay:?}");
+        let sym_batch = run_vlab(
+            &[
+                "replay",
+                current_link.to_str().unwrap(),
+                "--lab-root",
+                lab_s,
+            ],
+            true,
+        );
+        assert_eq!(sym_batch.status.code(), Some(1), "{sym_batch:?}");
+
+        let file_sym_root = work.path().join("file-sym/sim-engine4-virtual-lab/runs");
+        let file_sym_pb0 = file_sym_root.join("invalid_pb0");
+        fs::create_dir_all(&file_sym_pb0).unwrap();
+        let file_sym_case = file_sym_pb0.join("case.json");
+        let file_sym_stem = file_sym_root.join("invalid_foo.json");
+        symlink(&ord_case, &file_sym_case).unwrap();
+        symlink(&ord_case, &file_sym_stem).unwrap();
+
+        for (sym_path, expected_hash) in [(&file_sym_case, &pb0_hash), (&file_sym_stem, &foo_hash)]
+        {
+            let sym_s = sym_path.to_str().unwrap();
+            let scr = run_vlab(&["screen", sym_s, "--lab-root", lab_s], true);
+            assert_eq!(scr.status.code(), Some(1), "{sym_s}: {scr:?}");
+            let scr_body: Value = serde_json::from_slice(&scr.stdout).unwrap();
+            assert_eq!(scr_body["blocked"], true);
+            assert_eq!(scr_body["params_hash"], expected_hash.as_str());
+
+            let an = run_vlab(&["analyze", pass_s, sym_s, "--lab-root", lab_s], true);
+            assert_eq!(an.status.code(), Some(1), "{sym_s}: {an:?}");
+            let an_body: Value = serde_json::from_slice(&an.stdout).unwrap();
+            assert_eq!(an_body["lab_blocked"], true);
+            assert_eq!(an_body["lab_screen"]["params_hash"], expected_hash.as_str());
+
+            let lg = run_vlab(&["analyze", pass_s, sym_s, "--log-lab", lab_s], true);
+            assert_eq!(lg.status.code(), Some(2), "{sym_s}: {lg:?}");
+        }
     }
 }

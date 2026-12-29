@@ -24,7 +24,7 @@ use std::path::Path;
 use store::Store;
 
 pub use cli::run;
-pub use ingest::{ingest, virtual_lab_params};
+pub use ingest::{ingest, virtual_lab_params, virtual_lab_variant};
 pub use normalize::{compute_params_hash, normalize_params};
 pub use query::Filters;
 pub use rebuild::rebuild;

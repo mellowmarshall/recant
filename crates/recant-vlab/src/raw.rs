@@ -8,6 +8,15 @@ use std::{collections::HashMap, fs::File, io::Read, path::Path};
 pub(crate) const JSON_LIMIT: u64 = 4 * 1024 * 1024;
 
 pub(crate) fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>> {
+    let lmeta = std::fs::symlink_metadata(path)?;
+    let pre = if lmeta.is_symlink() {
+        std::fs::metadata(path)?
+    } else {
+        lmeta
+    };
+    if !pre.is_file() || pre.len() > limit {
+        return Err(format!("expected a regular file of at most {limit} bytes").into());
+    }
     let file = File::open(path)?;
     let meta = file.metadata()?;
     if !meta.is_file() || meta.len() > limit {

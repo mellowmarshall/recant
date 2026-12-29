@@ -47,6 +47,7 @@ enum DeckOnlyField {
     EsdOhm,
     Sentinel,
     WellOhm,
+    NetlistVariant,
 }
 
 #[derive(Deserialize)]

@@ -1,12 +1,15 @@
 use crate::normalize::canonical;
 use crate::schema::{SCHEMA, TABLES, Table, card_id, now, record};
-use crate::store::{connect, lock, remove_sidecars, replay, stage_card};
+use crate::store::{
+    check_cards_dir, check_sidecars, connect, lock, remove_sidecars, replay, require_regular_file,
+    stage_card,
+};
 use anyhow::{Result, ensure};
 use rusqlite::{Connection, ErrorCode};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::fs::{self, File};
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
 
@@ -64,10 +67,13 @@ fn failure_keys(conn: &Connection) -> Result<BTreeSet<(String, String)>> {
 }
 
 fn live_counts(path: &Path, allow_shrink: bool) -> Result<Live> {
-    if !path.try_exists()? {
-        return Ok(Live::Missing);
-    }
-    if path.metadata()?.len() == 0 {
+    let meta = match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Live::Missing),
+        Err(e) => return Err(e.into()),
+        Ok(m) => m,
+    };
+    ensure!(meta.is_file(), "{} is not a regular file", path.display());
+    if meta.len() == 0 {
         return Ok(Live::Corrupt);
     }
     let read = || -> Result<_> {
@@ -123,6 +129,7 @@ fn known_card(live: &Live, path: &Path) -> bool {
         return false;
     };
     ids.contains(id)
+        && fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
         && fs::read(path)
             .ok()
             .and_then(|data| serde_json::from_slice::<Value>(&data).ok())
@@ -134,7 +141,11 @@ fn card_files(dir: &Path) -> Result<Vec<PathBuf>> {
     for entry in fs::read_dir(dir)? {
         let p = entry?.path();
         if p.extension().is_some_and(|e| e == "json") {
-            ensure!(!p.is_dir(), "invalid card file");
+            ensure!(
+                fs::symlink_metadata(&p)?.is_file(),
+                "invalid card file {}",
+                p.display()
+            );
             files.push(p);
         }
     }
@@ -145,7 +156,8 @@ fn card_files(dir: &Path) -> Result<Vec<PathBuf>> {
 fn recover_cards(db: &Connection, dir: &Path, mirror: &mut NamedTempFile) -> Result<usize> {
     let mut count = 0;
     for path in card_files(dir)? {
-        let raw: Value = serde_json::from_reader(File::open(path)?)?;
+        require_regular_file(&path)?;
+        let raw: Value = serde_json::from_reader(File::open(&path)?)?;
         let row = Table::Cards.normalize(&raw, &now(db)?, true)?;
         if Table::Cards.existing(db, &row)?.is_none() {
             writeln!(mirror, "{}", canonical(&row)?)?;
@@ -160,6 +172,8 @@ fn recover_cards(db: &Connection, dir: &Path, mirror: &mut NamedTempFile) -> Res
 pub fn rebuild(root: &Path, allow_missing: bool, allow_shrink: bool) -> Result<Value> {
     let _lock = lock(root, true)?;
     let db = root.join("lab.db");
+    check_sidecars(&db)?;
+    check_cards_dir(root)?;
     let dir = root.join("cards");
     let live = live_counts(&db, allow_shrink)?;
     let tmp = NamedTempFile::new_in(root)?;
@@ -171,24 +185,31 @@ pub fn rebuild(root: &Path, allow_missing: bool, allow_shrink: bool) -> Result<V
     let mut total = 0;
     for (i, table) in TABLES.into_iter().enumerate() {
         let path = table.mirror(root);
-        let replayed = if path.try_exists()? {
-            replay(&tx, root, table, 0, None)?
-        } else {
-            ensure!(
-                allow_missing,
-                "missing {}, pass --allow-missing",
-                path.display()
-            );
-            let mut mirror = NamedTempFile::new_in(root)?;
-            let count = if table == Table::Cards && dir.try_exists()? {
-                recover_cards(&tx, &dir, &mut mirror)?
-            } else {
-                0
-            };
-            mirror.as_file().sync_all()?;
-            table.set_offset(&tx, mirror.as_file().metadata()?.len())?;
-            mirrors.push((mirror, path));
-            count
+        let replayed = match fs::symlink_metadata(&path) {
+            Ok(_) => replay(&tx, root, table, 0, None)?,
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                ensure!(
+                    allow_missing,
+                    "missing {}, pass --allow-missing",
+                    path.display()
+                );
+                let mut mirror = NamedTempFile::new_in(root)?;
+                let count = if table == Table::Cards {
+                    match fs::symlink_metadata(&dir) {
+                        Err(e) if e.kind() == ErrorKind::NotFound => 0,
+                        Ok(m) if m.is_dir() => recover_cards(&tx, &dir, &mut mirror)?,
+                        Ok(_) => anyhow::bail!("{} is not a directory", dir.display()),
+                        Err(e) => return Err(e.into()),
+                    }
+                } else {
+                    0
+                };
+                mirror.as_file().sync_all()?;
+                table.set_offset(&tx, mirror.as_file().metadata()?.len())?;
+                mirrors.push((mirror, path));
+                count
+            }
+            Err(e) => return Err(e.into()),
         };
         let count = table.count(&tx)?;
         let name = table.name();
